@@ -10,6 +10,24 @@ const runesJsonPath = path.resolve(__dirname, '../../../apps/web/public/data/poe
 const editorPath = path.resolve(__dirname, '../../../apps/web/src/utils/poe2/poe2RuneEditor.ts');
 const { getLocalizedPoe2RuneName } = await import(editorPath);
 
+describe('official 1.0 rune names', () => {
+  const tw = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../apps/web/public/data/poe2-i18n-zh-TW.json'), 'utf8')).bases;
+  const names = [
+    'Ancient Rune of Extraction', 'Ancient Rune of Blades', 'Ancient Rune of Mechanism', 'Rune of Liberation',
+    'Legacy of Horns of Brynden', 'Legacy of Mjölner', 'Legacy of Eyes of the Runefather',
+    "Legacy of Winter's Bite", 'Legacy of Shiversting', 'Legacy of Greentusk', 'Legacy of Bluetongue',
+    'Legacy of Redbeak', 'Legacy of Aegis Aurora', 'Legacy of The Fallen Formation',
+    "Legacy of Seske's Spoon", "Legacy of Ervig's Cane", 'Legacy of Gatecrasher',
+  ];
+  it.each(names)('resolves EN, CN and official TW for %s', name => {
+    expect(typeof tw[name]).toBe('string');
+    for (const alias of [name, getLocalizedPoe2RuneName(name, 'zh-CN'), tw[name]]) {
+      expect(resolvePoe2RuneNameToEn(alias)).toBe(name);
+      for (const dot of ['·', '．', '・']) expect(resolvePoe2RuneNameToEn(alias.replace(/[·．・]/g, dot))).toBe(name);
+    }
+  });
+});
+
 describe('full PoE 2 augment contract', () => {
   const names = Object.keys(JSON.parse(fs.readFileSync(runesJsonPath, 'utf8')).runes);
   it('covers all 322 canonical dataset entries', () => expect(names).toHaveLength(322));

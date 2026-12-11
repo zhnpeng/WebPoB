@@ -29,6 +29,8 @@ function signedVal(amount: string, kind: string): { type: ModType; value: number
 
 function weaponToFlag(weapon: string): number {
   const w = weapon.toLowerCase();
+  // Traps use a keyword scope, including spell traps, rather than all attacks.
+  if (w === 'trap' || w === 'traps') return 0;
   if (w.includes('two handed') || w.includes('two-handed')) return ModFlag.Weapon2H;
   if (w.includes('one handed') || w.includes('one-handed')) return ModFlag.Weapon1H;
   if (w.includes('quartersta')) return ModFlag.Quarterstaff;
@@ -159,6 +161,39 @@ function scopedPoe2Clause(line: string, source: string, tag: ModTag, keywordFlag
 }
 
 export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
+  { pattern: /^Charms gain (\d+(?:\.\d+)?) charges per Second$/i,
+    build: (m, src) => [mkMod('CharmChargesPerSecond', 'BASE', Number(m[1]), src)] },
+  { pattern: /^\+(\d+(?:\.\d+)?) metres to Dodge Roll distance$/i,
+    build: (m, src) => [mkMod('DodgeRollDistance', 'BASE', Number(m[1]), src)] },
+  { pattern: /^(\d+)% increased Armour if you haven't Dodge Rolled Recently$/i,
+    build: (m, src) => [{ ...mkMod('Armour', 'INC', Number(m[1]), src),
+      tags: [{ type: 'Condition', var: 'DodgeRolledRecently', neg: true }] }] },
+  { pattern: /^Sword Skills used from Ready Stance have (\d+)% chance to be Echoed$/i,
+    build: (m, src) => [{ ...mkMod('EchoChance', 'BASE', Number(m[1]), src, ModFlag.Sword),
+      tags: [{ type: 'Condition', var: 'Readied' }] }] },
+  { pattern: /^Off-hand Hits inflict Runefather's Challenge$/i,
+    build: (_, src) => [mkMod('OffHandHitsInflictRunefathersChallenge', 'FLAG', true, src)] },
+  { pattern: /^Treat Cold Damage as though it was Physical for determining Impale Magnitude$/i,
+    build: (_, src) => [mkMod('ColdDamageContributesToImpale', 'FLAG', true, src)] },
+  { pattern: /^Parried Debuff lasts for an additional \+(\d+(?:\.\d+)?) seconds?$/i,
+    build: (m, src) => [mkMod('ParriedDebuffDuration', 'BASE', Number(m[1]), src)] },
+  { pattern: /^Allies in your Presence Regenerate (Life|Mana) equal to (\d+(?:\.\d+)?)% of your maximum \1 per second$/i,
+    build: (m, src) => [mkMod(`Ally${capFirst(m[1]!)}RegenFromPlayerMaximum`, 'BASE', Number(m[2]), src)] },
+  { pattern: /^Hits Daze enemies that are on full life$/i,
+    build: (_, src) => [{ ...mkMod('DazeChance', 'BASE', 100, src, ModFlag.Hit),
+      tags: [{ type: 'Condition', var: 'EnemyFullLife' }] }] },
+  { pattern: /^(\d+)% increased Critical Hit chance with Ambushing Skills$/i,
+    build: (m, src) => [{ ...mkMod('CritChance', 'INC', Number(m[1]), src),
+      tags: [{ type: 'SkillType', skillType: 'Ambushing' }] }] },
+  { pattern: /^Enemies you Heavy Stun are permanently Crushed$/i,
+    build: (_, src) => [mkMod('HeavyStunInflictsPermanentCrushed', 'FLAG', true, src)] },
+  { pattern: /^Cannot be Light Stunned while Channell?ing$/i,
+    build: (_, src) => [{ ...mkMod('CannotBeLightStunned', 'FLAG', true, src),
+      tags: [{ type: 'Condition', var: 'Channelling' }] }] },
+  { pattern: /^Physical Damage from Hits also Contributes to Shock Chance$/i,
+    build: (_, src) => [mkMod('PhysicalDamageCanShock', 'FLAG', true, src)] },
+  { pattern: /^\+(\d+) base number of crossbow bolts$/i,
+    build: (m, src) => [mkMod('CrossbowBoltCount', 'BASE', Number(m[1]), src)] },
   // Upstream #2705/#2706: consume scopes before general rules can discard them.
   { pattern: /^Gain (\d+) Rage on Melee Hit while a Buried Blade is in your Presence$/i,
     build: (m, src) => [{ ...mkMod('RageOnHit', 'BASE', Number(m[1]), src, ModFlag.Melee), tags: [{ type: 'MultiplierThreshold', var: 'BuriedBladesInPresence', threshold: 1 }] }] },
@@ -1782,7 +1817,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     pattern: /^(\d+)% (increased|reduced) Critical Damage Bonus with (Two Handed Weapons|One Handed Weapons|Quarterstaves|Spears|Crossbows|Bows|Maces|Flails|Staves|Wands|Swords|Axes|Daggers|Claws|Traps|Melee Weapons|Attack Skills|Spell Skills)$/i,
     build: (m, src) => {
       const { type, value } = signedVal(m[1]!, m[2]!);
-      return [mkMod('CritDamageBonusInc', type, value, src, weaponToFlag(m[3]!))];
+      return [mkMod('CritDamageBonusInc', type, value, src, weaponToFlag(m[3]!), elementKeywordFlag(m[3]!))];
     },
   },
   {
@@ -1899,7 +1934,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     pattern: /^(\d+)% (increased|reduced) Critical Hit Chance with (Two Handed Weapons|One Handed Weapons|Quarterstaves|Spears|Crossbows|Bows|Maces|Flails|Staves|Wands|Swords|Axes|Daggers|Claws|Traps)$/i,
     build: (m, src) => {
       const { type, value } = signedVal(m[1]!, m[2]!);
-      return [mkMod('CritChance', type, value, src, weaponToFlag(m[3]!))];
+      return [mkMod('CritChance', type, value, src, weaponToFlag(m[3]!), elementKeywordFlag(m[3]!))];
     },
   },
   {
@@ -2389,7 +2424,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     },
   },
   {
-    pattern: /^(\d+)% increased Damage with (Two Handed Weapons|One Handed Weapons|Quarterstaves|Spears|Crossbows|Bows|Maces|Flails|Staves|Wands|Swords|Axes|Daggers|Claws|Plant Skills|Warcries)$/i,
+    pattern: /^(\d+)% increased Damage with (Two Handed Weapons|One Handed Weapons|Quarterstaves|Spears|Crossbows|Bows|Maces|Flails|Staves|Wands|Swords|Axes|Daggers|Claws|Traps|Plant Skills|Warcries)$/i,
     build: (m, src) => {
       const target = m[2]!.toLowerCase();
       if (target === 'warcries') {
@@ -2403,7 +2438,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
           },
         ];
       }
-      return [mkMod('Damage', 'INC', Number(m[1]), src, weaponToFlag(m[2]!))];
+      return [mkMod('Damage', 'INC', Number(m[1]), src, weaponToFlag(m[2]!), elementKeywordFlag(m[2]!))];
     },
   },
   {
@@ -3522,7 +3557,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   },
   // Skullcrusher (Tree:2645): "20% more Damage against Heavy Stunned Enemies with Maces"
   {
-    pattern: /^(\d+)% (more|less|increased|reduced) Damage against Heavy Stunned Enemies with (Two Handed Weapons|One Handed Weapons|Quarterstaves|Spears|Crossbows|Bows|Maces|Flails|Staves|Wands|Swords|Axes|Daggers|Claws)$/i,
+    pattern: /^(\d+)% (more|less|increased|reduced) Damage against Heavy Stunned Enemies with (Two Handed Weapons|One Handed Weapons|Quarterstaves|Spears|Crossbows|Bows|Maces|Flails|Staves|Wands|Swords|Axes|Daggers|Claws|Traps)$/i,
     build: (m, src) => {
       const { type, value } = signedVal(m[1]!, m[2]!);
       return [
@@ -3531,7 +3566,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
           type,
           value,
           flags: weaponToFlag(m[3]!),
-          keywordFlags: 0,
+          keywordFlags: elementKeywordFlag(m[3]!),
           source: src,
           tags: [{ type: 'Condition', var: 'EnemyHeavyStunned' }],
         },

@@ -59,8 +59,21 @@ export const POE2_IDOL_ZH_TO_EN: Readonly<Record<string, string>> = {
 };
 
 
-// Matches the 305-entry static data contract and the rune editor localization table.
+// Canonical CN names plus official TW legacy aliases (whose wording can differ).
 const AUGMENT_ZH_TO_EN: Readonly<Record<string, string>> = {
+  '傳承．賓登之角': 'Legacy of Horns of Brynden',
+  '傳承．沉默之雷': 'Legacy of Mjölner',
+  '傳承．符文之父的視界': 'Legacy of Eyes of the Runefather',
+  '傳承．寒冬嚙蝕': "Legacy of Winter's Bite",
+  '傳承．寒光劍': 'Legacy of Shiversting',
+  '傳承．綠獠牙': 'Legacy of Greentusk',
+  '傳承．藍舌': 'Legacy of Bluetongue',
+  '傳承．赤紅短刃': 'Legacy of Redbeak',
+  '傳承．幻芒聖盾': 'Legacy of Aegis Aurora',
+  '傳承．殞落之形': 'Legacy of The Fallen Formation',
+  '傳承．瑟絲可的湯匙': "Legacy of Seske's Spoon",
+  '傳承．厄維格之杖': "Legacy of Ervig's Cane",
+  '傳承．破門者': 'Legacy of Gatecrasher',
   "灵巧符文": "Adept Rune",
   "奥尔杜尔的传承": "Aldur's Legacy",
   "阿曼纳姆的凝视": "Amanamu's Gaze",
@@ -552,6 +565,7 @@ const AUGMENT_TRAD_TO_SIMP: ReadonlyMap<string, string> = new Map(Object.entries
   "劍": "剑",
   "綠": "绿",
   "殞": "陨",
+  "隕": "陨",
   "關": "关",
   "裡": "里",
   "鵰": "雕",
@@ -569,6 +583,7 @@ const BASE_RUNE_ALIASES: ReadonlyArray<readonly [string, string]> = [
 
 function normalizeAugmentName(raw: string): string {
   let name = [...raw].map(ch => AUGMENT_TRAD_TO_SIMP.get(ch) ?? ch).join('')
+    .replace(/[·．・]/g, '·')
     .replace(/神像/g, '雕像')
     .replace(/灵魂核心|灵魂之核|魂核/g, '灵魂核心')
     .replace(/[的之]/g, '')

@@ -1,6 +1,6 @@
 /** PoE 2 rune catalog, socketed rune matching and unbaked item stat resolution. */
 import { ModFlag, type EquipmentSlotId, type GameId, type Item, type Mod } from '@webpob/core';
-import { resolvePoe2RuneNameToEn } from '@webpob/data';
+import { getBaseItemStats, resolvePoe2RuneNameToEn } from '@webpob/data';
 import { scaleStatLineNumeric } from '../jewelAndTreeSetup.js';
 import { mkMod, stripPobTags } from '../timelessRuntimeHelpers.js';
 export type Poe2RuneSlotCategory = 'weapon' | 'caster' | 'sceptre' | 'armour';
@@ -728,8 +728,9 @@ function resolveDatasetRuneCandidateKeys(
 ): string[] {
   const keys: string[] = [];
   const baseLower = item.baseName.trim().toLowerCase();
-  const wt = item.weaponStats?.weaponType;
-  const twoHanded = Boolean(item.weaponStats?.twoHanded);
+  const weapon = item.weaponStats ?? getBaseItemStats(item.baseName, 0, 'poe2')?.weapon;
+  const wt = weapon?.weaponType;
+  const twoHanded = Boolean(weapon?.twoHanded);
 
   const impersonated = extractImpersonatedRuneSlotKey(item);
   if (impersonated) {
@@ -773,7 +774,13 @@ function resolveDatasetRuneCandidateKeys(
     keys.push('bow', 'weapon', 'martial weapon wand or staff');
   } else if (wt === 'Crossbow' || /crossbow/.test(baseLower)) {
     keys.push('crossbow', 'weapon', 'martial weapon wand or staff');
-  } else if (/\bspear\b/.test(baseLower)) {
+  } else if (wt === 'Sword' && !/\bspear\b/.test(baseLower)) {
+    keys.push(twoHanded ? 'two hand sword' : 'one hand sword', 'sword', 'weapon', 'martial weapon wand or staff');
+  } else if (wt === 'Dagger') {
+    keys.push('dagger', 'weapon', 'martial weapon wand or staff');
+  } else if (wt === 'Trap') {
+    keys.push('trap', 'weapon', 'martial weapon wand or staff');
+  } else if (wt === 'Spear' || /\bspear\b/.test(baseLower)) {
     keys.push('spear', 'weapon', 'martial weapon wand or staff');
   } else if (/\btalisman\b/.test(baseLower)) {
     keys.push('talisman', 'weapon', 'martial weapon wand or staff');

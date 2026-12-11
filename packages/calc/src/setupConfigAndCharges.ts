@@ -11,7 +11,7 @@ import {
   type PassiveNode,
   type PassiveTreeData,
 } from '@webpob/core';
-import { getGemById } from '@webpob/data';
+import { getBaseItemStats, getGemById } from '@webpob/data';
 import { injectChargeScaling, resolveGemLevelEntry } from './calcSharedHelpers.js';
 import { type SpecialUniqueGearResult } from './equipmentAndFlasks.js';
 import { applyMountainsTeachings } from './poe2/martialArtistRuntime.js';
@@ -550,17 +550,21 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   }
 
   // Populate ModDB Tag Evaluation Context (Conditions, Multipliers, Equipment Stats)
-  const wtMain = mainWeaponResolved?.weaponType;
+  const mainWeapon = mainWeaponResolved ?? (build.game === 'poe2' && activeWeapons.main
+    ? getBaseItemStats(activeWeapons.main.baseName, 0, 'poe2')?.weapon : undefined);
+  const wtMain = mainWeapon?.weaponType;
   if (build.game === 'poe2') {
     const martialWeapons = new Set(['Bow', 'Crossbow', 'Claw', 'Dagger', 'Flail', 'Mace',
-      'Quarterstaff', 'Spear', 'Sword', 'Axe']);
-    const wtOff = activeWeapons.off ? resolveItemEffectiveStats(activeWeapons.off, build.game).weaponStats?.weaponType : undefined;
+      'Quarterstaff', 'Spear', 'Sword', 'Axe', 'Trap']);
+    const wtOff = activeWeapons.off ? (resolveItemEffectiveStats(activeWeapons.off, build.game).weaponStats
+      ?? getBaseItemStats(activeWeapons.off.baseName, 0, 'poe2')?.weapon)?.weaponType : undefined;
     db.setCondition('UsingMartialWeapon', [wtMain, wtOff]
       .some(type => type !== undefined && martialWeapons.has(type)));
+    db.setCondition('UsingTrap', wtMain === 'Trap' || wtOff === 'Trap');
   }
   const usingStaff = wtMain === 'Staff' || wtMain === 'Quarterstaff';
-  const usingTwoHanded = Boolean(mainWeaponResolved?.twoHanded);
-  const usingOneHanded = Boolean(mainWeaponResolved && !mainWeaponResolved.twoHanded);
+  const usingTwoHanded = Boolean(mainWeapon?.twoHanded);
+  const usingOneHanded = Boolean(mainWeapon && !mainWeapon.twoHanded);
   const activeHeraldCount = auraEval.auras.filter((a) => a.isHerald).length;
   const hasActiveHerald = activeHeraldCount > 0;
   for (const a of auraEval.auras) {
