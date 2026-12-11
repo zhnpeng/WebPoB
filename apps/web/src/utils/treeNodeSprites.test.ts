@@ -95,6 +95,27 @@ describe('Official Passive Tree Node Sprite Manifests (PoE 1 & PoE 2)', () => {
       expect(resolveNodeSpriteDrawPlan({ ...params, replaced: true })).toBeNull();
     });
 
+    if (game === 'poe2') {
+      it('resolves distinct version-specific icons for reused PoE 2 0_5 vs 1_0 node IDs', () => {
+        const manifest = readManifest('poe2');
+        const image = {} as HTMLImageElement;
+        vi.mocked(getCachedArtImage).mockReturnValue(image);
+        // Node 151 is Accuracy in 0_5 vs Frenzy Charge Duration in 1_0.
+        const icon10 = manifest.nodeIcons['151'];
+        const icon05 = manifest.versionNodeIcons?.['0_5']?.['151'];
+        expect(icon10).toBeDefined();
+        expect(icon05).toBeDefined();
+        expect(icon05).not.toBe(icon10);
+        const plan10 = resolveNodeSpriteDrawPlan({ manifest, treeVersion: '1_0', node: { id: 151, kind: 'small' }, state: 'allocated' });
+        const plan05 = resolveNodeSpriteDrawPlan({ manifest, treeVersion: '0_5', node: { id: 151, kind: 'small' }, state: 'allocated' });
+        const rect10 = manifest.activeIcons[icon10!]!;
+        const rect05 = manifest.activeIcons[icon05!]!;
+        expect(plan10?.icon).toMatchObject({ sx: rect10.x, sy: rect10.y, sw: rect10.w, sh: rect10.h });
+        expect(plan05?.icon).toMatchObject({ sx: rect05.x, sy: rect05.y, sw: rect05.w, sh: rect05.h });
+        expect({ sx: plan05?.icon?.sx, sy: plan05?.icon?.sy }).not.toEqual({ sx: plan10?.icon?.sx, sy: plan10?.icon?.sy });
+      });
+    }
+
     it(`keeps the complete ${game} vector fallback until both icon and frame are ready`, () => {
       const manifest = readManifest(game);
       const node = { id: Number(Object.keys(manifest.nodeIcons)[0]), kind: 'small' as const };

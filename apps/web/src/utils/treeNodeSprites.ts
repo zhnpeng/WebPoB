@@ -24,6 +24,8 @@ export interface TreeNodeSpriteManifest {
   activeIcons: Record<string, SpriteRect>;
   inactiveIcons: Record<string, SpriteRect>;
   nodeIcons: Record<string, string>;
+  /** Optional per-tree-version icon overrides for reused historical node IDs (e.g. PoE 2 `0_5`). */
+  versionNodeIcons?: Record<string, Record<string, string>>;
   masteryIcons?: Record<string, { i: string; c: string; a: string }>;
   frames: Record<string, SpriteRect>;
   jewelArt?: Record<string, SpriteRect>;
@@ -303,7 +305,7 @@ export function resolveNodeSpriteDrawPlan(params: {
 
   const iconId = (manifest.game === 'poe2' && params.attributeChoice
     ? resolvePoe2AttributeChoiceIconIds(manifest, params.treeNodes)[params.attributeChoice]
-    : undefined) ?? manifest.nodeIcons[String(node.id)];
+    : undefined) ?? manifest.versionNodeIcons?.[treeVersion]?.[String(node.id)] ?? manifest.nodeIcons[String(node.id)];
   const iconRect =
     iconId !== undefined
       ? state === 'allocated'
