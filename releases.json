@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.8.3",
+      "tag": "v0.8.3",
+      "commit": "d429e47",
+      "deploymentId": "8d0e9d04-b911-4238-889a-50dc2045dfa7",
+      "previewUrl": "https://8d0e9d04.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Complete PoE 2 1.0 ascendancy zh-CN/zh-TW localization and granted-skill cards (Issue #19); ship Warband choices, 1.0 export metadata, version-scoped passive/TW isolation, upstream PoB2 #2704-#2706 combat/config support, and first 1_0 LuaJIT goldens",
+      "status": "active",
+      "deployedAt": "2026-12-11T06:16:26.364Z"
+    },
+    {
       "version": "0.8.2",
       "tag": "v0.8.2",
       "commit": "e917467",
@@ -11,7 +22,7 @@
       "previewUrl": "https://84b8ff08.webpob.pages.dev",
       "branch": "main",
       "notes": "Fix desktop click-to-unallocate and mobile detail-card unallocate UX for passive tree (Issue #18); expand PoE 2 1.0 passive, ascendancy, and keystone calculation coverage with upstream LuaJIT golden parity",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-11T05:26:05.856Z"
     },
     {
@@ -586,5 +597,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-11T05:26:05.856Z"
+  "updatedAt": "2026-12-11T06:16:26.364Z"
 }
