@@ -392,4 +392,16 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite', () => {
       }
     });
   }
+
+  it('strictly verifies PoE 2 #2609 passive spell block parity against upstream LuaJIT golden', () => {
+    const snap = snapshots.find((s) => s.id === 'poe2_passive_block_spell_hits_2609');
+    expect(snap).toBeDefined();
+    const out = calculateBuild(xmlToBuild(snap!.xml));
+    expect(snap!.oracle.BlockChance).toBe(52);
+    expect(snap!.oracle.SpellBlockChance).toBe(52);
+    expect(out.defence.blockChance).toBe(snap!.oracle.BlockChance);
+    expect(out.defence.spellBlockChance).toBe(snap!.oracle.SpellBlockChance);
+    expect(snap!.oracle.Life).toBeTypeOf('number');
+    expectWithinPct(out.defence.life, snap!.oracle.Life!, 0.5, 1);
+  });
 });
