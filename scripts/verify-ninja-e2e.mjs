@@ -2545,8 +2545,8 @@ async function verifyForeignTree(port, viewport) {
     };
     const focusNode = async node => {
       await fillControl(cdp, visible('main input[type="text"]'), node.en);
-      await waitForBrowser(cdp, `Boolean(${visible('main button[title="Jump to next match"]')})`, 'unique search result ' + node.en);
-      await cdpClick(cdp, viewport, visible('main button[title="Jump to next match"]'), 'Jump to ' + node.en);
+      await waitForBrowser(cdp, `Boolean(${visible('main button[data-testid="tree-search-next-btn"]')})`, 'unique search result ' + node.en);
+      await cdpClick(cdp, viewport, visible('main button[data-testid="tree-search-next-btn"]'), 'Jump to ' + node.en);
       await sleep(650);
       await cdp.evaluate(`document.activeElement?.blur()`);
     };
@@ -2685,7 +2685,7 @@ async function verifyExperimentalTreeCompare(port, viewport, builds) {
     const leafAllocated = await cdp.evaluate(`window.__WEBPOB_STATE__().build.allocatedNodeIds.includes(${leafId})`);
     if (!leafAllocated) throw new Error('Real PoE 2 build no longer allocates the expected leaf');
     await fillControl(cdp, visible('main input[type="text"]'), leaf.en);
-    await cdpClick(cdp, viewport, visible('main button[title="Jump to next match"]'), 'Focus allocated First Principle notable');
+    await cdpClick(cdp, viewport, visible('main button[data-testid="tree-search-next-btn"]'), 'Focus allocated First Principle notable');
     await sleep(650);
     await cdp.evaluate('document.activeElement?.blur()');
     await cdpUnallocateCanvasNode(cdp, viewport, 'document.querySelector("main canvas")', 'Deallocate one real notable');
@@ -2705,11 +2705,16 @@ async function verifyExperimentalTreeCompare(port, viewport, builds) {
     const drawerLayout = await cdp.evaluate(`(() => {
       const drawer = document.querySelector('[data-testid="tree-spec-compare-drawer"]').getBoundingClientRect();
       const bar = document.querySelector('[data-testid="tree-spec-bar"]').getBoundingClientRect();
-      const reset = Array.from(document.querySelectorAll('main button')).find(button => button.getClientRects().length && button.textContent.trim() === '重置天赋');
-      const toolbar = reset?.getBoundingClientRect();
-      return { belowToolbar: Boolean(toolbar) && drawer.top >= toolbar.bottom, aboveSpecBar: drawer.bottom <= bar.top };
+      const topBar = document.querySelector('[data-testid="tree-top-bar"]')?.getBoundingClientRect();
+      const camera = document.querySelector('[data-testid="tree-camera-controls"]')?.getBoundingClientRect();
+      return {
+        belowToolbar: Boolean(topBar) && drawer.top >= topBar.bottom,
+        aboveSpecBar: drawer.bottom <= bar.top,
+        clearOfCamera: !camera || camera.right <= drawer.left + 1 || camera.top >= drawer.bottom - 1,
+      };
     })()`);
-    if (!viewport.mobile && !drawerLayout.belowToolbar) issues.push('Comparison drawer overlaps the desktop Reset Tree toolbar');
+    if (!viewport.mobile && !drawerLayout.belowToolbar) issues.push('Comparison drawer overlaps the desktop tree top toolbar');
+    if (!viewport.mobile && !drawerLayout.clearOfCamera) issues.push('Comparison drawer overlaps the desktop camera control cluster');
     if (!drawerLayout.aboveSpecBar) issues.push('Comparison drawer overlaps the bottom spec bar');
     for (const name of ['TreeSpecManagerModal', 'TreeSpecCompareDrawer'])
       if (!requested.some(url => url.includes(name + '-'))) throw new Error('Enabled feature did not request lazy chunk ' + name);
@@ -2866,8 +2871,8 @@ async function verifyPoe2JewelWorkshop(port, viewport, builds) {
       await cdpClick(cdp, viewport, navButton(treeLabel), 'Tree for Warrior neighbor allocation');
       await waitForBrowser(cdp, `Boolean(document.querySelector('main canvas'))`, 'Split Personality passive canvas');
       await fillControl(cdp, visible('main input[type="text"]'), '#3936');
-      await waitForBrowser(cdp, `Boolean(${visible('main button[title="Jump to next match"]')})`, 'Warrior neighbor #3936 search');
-      await cdpClick(cdp, viewport, visible('main button[title="Jump to next match"]'), 'Center Warrior Melee Damage #3936');
+      await waitForBrowser(cdp, `Boolean(${visible('main button[data-testid="tree-search-next-btn"]')})`, 'Warrior neighbor #3936 search');
+      await cdpClick(cdp, viewport, visible('main button[data-testid="tree-search-next-btn"]'), 'Center Warrior Melee Damage #3936');
       await sleep(650);
       await cdp.evaluate('document.activeElement?.blur()');
       // Canvas activation invokes togglePassiveNode(3936) through the production
@@ -4388,7 +4393,7 @@ Attribute Requirements can be satisfied by 20% of Omniscience
 
       // Verify Omniscience card in sidebar (desktop) or mobile stats drawer
       if (isMobile) {
-        const statsBtn = `Array.from(document.querySelectorAll('nav button')).find(b => /面板|Stats/.test(b.textContent || ''))`;
+        const statsBtn = `Array.from(document.querySelectorAll('nav button')).find(b => b.getClientRects().length && /面板|Stats/.test(b.textContent || ''))`;
         await waitForBrowser(cdp, `Boolean(${statsBtn})`, `Mobile stats drawer button (${lang})`);
         await cdpClick(cdp, viewport, statsBtn, `Open mobile stats drawer (${lang})`);
       }

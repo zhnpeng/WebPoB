@@ -212,11 +212,11 @@ describe('passive tree toolbar structure and interactions', () => {
     const desktopToggle = byId(view, 'tree-tools-menu-btn');
     expect(desktopToggle.props['aria-haspopup']).toBe('menu');
     expect(desktopToggle.props['aria-expanded']).toBe(false);
-    expect(byId(view, 'tree-tools-popover').props.hidden).toBe(true);
+    expect(find(view, el => el.props['data-testid'] === 'tree-tools-popover')).toBeUndefined();
     desktopToggle.props.onClick();
     view = render();
     const popover = byId(view, 'tree-tools-popover');
-    expect(popover.props.hidden).toBe(false);
+    expect(popover.props.hidden).toBeUndefined();
     const html = renderToStaticMarkup(popover);
     expect(html).toContain(locale === 'en' ? 'Anoint' : locale === 'zh-TW' ? '塗油' : '涂油');
     expect(html).not.toMatch(/\[[^\]]+\|[^\]]+\]/);
