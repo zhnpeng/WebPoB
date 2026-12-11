@@ -144,7 +144,9 @@ describe('official PoE 2 1.0 tree and classes calculation regressions', () => {
     build.equipped = { 'Weapon 1': 'bow', 'Weapon 2': 'wand' };
     const baseline = expectCleanCalculation({ ...build, tree: { ...build.tree, allocatedNodeIds: [] } });
     const result = expectCleanCalculation(build);
-    expect(result.defence.life).toBeGreaterThan(baseline.defence.life);
+    // +80 flat Life on Wand scaled by official 1.0 "50% less bonuses gained from Equipped Wand" = +40 base Life (* 1.05 PoE 2 campaign quest bonus = +42).
+    expect(runCalcSetup(build).db.sum('BASE', 'Life') - runCalcSetup({ ...build, tree: { ...build.tree, allocatedNodeIds: [] } }).db.sum('BASE', 'Life')).toBe(40);
+    expect(result.defence.life - baseline.defence.life).toBe(42);
     const conditions = runCalcSetup(build).db.getEvalContext().conditions;
     expect(conditions.UsingBow).toBe(true);
     expect(conditions.UsingWand).toBe(true);

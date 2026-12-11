@@ -207,7 +207,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (_, src) => [mkMod('ArcaneArchery', 'FLAG', true, src)],
   },
   {
-    pattern: /^(\d+)% (increased|reduced) bonuses gained from equipped Wand$/i,
+    pattern: /^(\d+)% (increased|reduced|more|less) bonuses gained from equipped Wand$/i,
     build: (m, src) => {
       const { type, value } = signedVal(m[1]!, m[2]!);
       return [mkMod('EffectOfBonusesFromWand', type, value, src)];
