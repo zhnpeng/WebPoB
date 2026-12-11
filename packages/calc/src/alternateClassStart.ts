@@ -1,5 +1,5 @@
 import type { Build, GameId, Item, PassiveTreeData } from '@webpob/core';
-import { resolvePassiveUnlockSet, areNodeUnlockConstraintsMet, getAscendancyStartNodeId } from '@webpob/data';
+import { resolvePassiveUnlockSet, areNodeUnlockConstraintsMet, getAscendancyStartNodeId, getSelectedPassiveVariantEffect } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { filterPoe2LimitedJewels, getPoe2JewelRadiusBounds, getPoe2JewelRadiusPx } from './poe2/jewelAndTreePoe2.js';
 import { getJewelRadiusPx, type JewelRadiusLabel } from './jewelAndTreeSetup.js';
@@ -369,7 +369,11 @@ export function resolveActiveTreeReachability(
           if (traversable.has(adj)) add(adj);
         }
         if (!traversable.has(id)) continue;
-        for (const raw of tree.nodes[id]?.stats ?? []) {
+        const node = tree.nodes[id];
+        const variantStats = build.game === 'poe2'
+          ? getSelectedPassiveVariantEffect(node, build.tree.masteryEffects?.[id])?.stats ?? []
+          : [];
+        for (const raw of [...(node?.stats ?? []), ...variantStats]) {
           const line = normalizeStatLineToEn(raw);
           if (allowPassiveAlternateGrants || Boolean(tree.nodes[id]?.ascendancyId)) {
             addGrant(line, 'passive', id);

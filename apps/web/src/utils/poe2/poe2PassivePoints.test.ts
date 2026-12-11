@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { resolveActiveAlternateClassStartIds, resolveActiveTreeReachability } from '@webpob/calc';
 import type { Build } from '@webpob/core';
 import {
   createEmptyBuild,
@@ -70,6 +71,54 @@ function makePoe2Build(opts: {
 }
 
 describe('poe2PassivePoints', () => {
+  it.each([[12795, 'Sorceress'], [57253, 'Warrior']] as const)('unlocks only the selected %s / %s start and allocated neighboring nodes', (effect, classId) => {
+    const build = makePoe2Build({
+      allocatedNodeIds: [tree.classStartNodeIds.Ranger!,
+        ...Object.values(tree.nodes).filter(node => node.ascendancyId === 'Pathfinder').map(node => node.id)],
+    });
+    build.tree.masteryEffects = { 16433: String(effect) };
+    const startId = tree.classStartNodeIds[classId]!;
+    const neighbor = tree.nodes[startId]!.adjacent.find(id => tree.nodes[id]?.kind !== 'start')!;
+    expect(neighbor).toBeDefined();
+    build.tree.allocatedNodeIds.push(neighbor);
+    expect(resolveActiveAlternateClassStartIds(build, tree)).toEqual(new Set([startId]));
+    const reachable = resolveActiveTreeReachability(build, tree).reachable;
+    expect(reachable.has(startId)).toBe(true);
+    expect(reachable.has(neighbor)).toBe(true);
+    expect(build.tree.allocatedNodeIds).not.toContain(startId);
+    for (const invalid of [
+      { ...build, tree: { ...build.tree, masteryEffects: {} } },
+      { ...build, tree: { ...build.tree, masteryEffects: { 16433: '99999' } } },
+      { ...build, tree: { ...build.tree, allocatedNodeIds: build.tree.allocatedNodeIds.filter(id => id !== 16433) } },
+      { ...build, tree: { ...build.tree, allocatedNodeIds: [tree.classStartNodeIds.Ranger!, 16433, neighbor] } },
+    ]) {
+      expect(resolveActiveAlternateClassStartIds(invalid, tree)).toEqual(new Set());
+      expect(resolveActiveTreeReachability(invalid, tree).reachable.has(neighbor)).toBe(false);
+    }
+  });
+
+  it.each(['57253', '12795'])('grants four extra points for allocated Path Seeker variant %s', effect => {
+    const build = makePoe2Build({
+      allocatedNodeIds: [tree.classStartNodeIds.Ranger!, pathfinderStartId, 16433, 16433],
+    });
+    const baseline = computePoe2PassivePoints(build, tree);
+    build.tree.masteryEffects = { 16433: effect };
+    const selected = computePoe2PassivePoints(build, tree);
+    expect(selected.extraPassivePoints).toBe(4);
+    expect(selected.totalBudget).toBe(baseline.totalBudget + 4);
+    expect(selected.maxEndgameTotal).toBe(baseline.maxEndgameTotal + 4);
+    expect(selected.ascendancyUsed).toBe(1);
+    expect(selected.extraWeaponSetPoints).toBe(0);
+    for (const invalid of [
+      { ...build, tree: { ...build.tree, masteryEffects: {} } },
+      { ...build, tree: { ...build.tree, masteryEffects: { 16433: '99999' } } },
+      { ...build, tree: { ...build.tree, allocatedNodeIds: build.tree.allocatedNodeIds.filter(id => id !== 16433) } },
+    ]) {
+      expect(computePoe2PassivePoints(invalid, tree).extraPassivePoints).toBe(0);
+      expect(computePoe2PassivePoints(invalid, tree).totalBudget).toBe(baseline.totalBudget);
+    }
+  });
+
   it('computes campaign quest point milestones and level clamping accurately', () => {
     expect(POE2_MAX_QUEST_POINTS).toBe(24);
     expect(POE2_MAX_ASCENDANCY_POINTS).toBe(8);

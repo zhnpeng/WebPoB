@@ -1,6 +1,7 @@
 import type { Build, PassiveTreeData } from '@webpob/core';
 import {
   getAscendancyStartNodeId,
+  getSelectedPassiveVariantEffect,
   resolveCanonicalPassiveNodeId,
   resolvePassiveNodeForClass,
 } from '@webpob/data';
@@ -158,7 +159,8 @@ export function computePoe2PassivePoints(build: Build, tree: PassiveTreeData): P
     const rawNode = tree.nodes[id];
     if (!rawNode) continue;
     const resolved = resolvePassiveNodeForClass(rawNode, 'poe2', build.classId, build.ascendancyId);
-    for (const rawLine of resolved.stats ?? []) {
+    const variantStats = getSelectedPassiveVariantEffect(rawNode, build.tree.masteryEffects?.[id])?.stats ?? [];
+    for (const rawLine of [...(resolved.stats ?? []), ...variantStats]) {
       for (const line of rawLine.split(/\r?\n/)) {
         const trimmed = line.trim();
         if (!trimmed) continue;

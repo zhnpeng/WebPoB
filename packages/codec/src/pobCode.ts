@@ -341,7 +341,7 @@ export function buildToPobXml(build: Build): string {
     const specTree = getTreeForGame(build.game, spec.treeVersion);
     const variantPairs = Object.entries(spec.masteryEffects ?? {}).filter(([id, value]) =>
       build.game === 'poe2' && getSelectedPassiveVariantEffect(specTree.nodes[Number(id)], value));
-    // WebPoB extension: upstream desktop currently has no native variant encoding.
+    // Retain the legacy extension for older WebPoB readers alongside native overrides.
     const variantAttr = variantPairs.length
       ? ` webpobVariantEffects="${variantPairs.map(([id, value]) => `{${id},${value}}`).join(',')}"` : '';
     const masteryAttrStr = serializeMasteryEffectsAttr(Object.fromEntries(
@@ -360,7 +360,8 @@ export function buildToPobXml(build: Build): string {
       strOverrides.length > 0 || dexOverrides.length > 0 || intOverrides.length > 0;
     const nodeOverrideLines = serializeNodeOverrides(spec.nodeOverrides);
     const hasNodeOverrides = nodeOverrideLines.length > 0;
-    const hasOverrides = hasAttrOverrides || hasNodeOverrides;
+    const hasVariantOverrides = variantPairs.length > 0;
+    const hasOverrides = hasAttrOverrides || hasNodeOverrides || hasVariantOverrides;
 
     const specBloodline =
       build.game === 'poe1'
@@ -394,6 +395,9 @@ export function buildToPobXml(build: Build): string {
         }
         for (const overrideLine of nodeOverrideLines) {
           lines.push(overrideLine);
+        }
+        for (const [id, value] of variantPairs) {
+          lines.push(`        <VariantOverride nodeId="${id}" effectId="${escapeXml(value)}" />`);
         }
         lines.push(`      </Overrides>`);
       }
@@ -1253,6 +1257,19 @@ export function xmlToBuild(xml: string): Build {
     if (game === 'poe2') {
       for (const [id, value] of Object.entries(parseMasteryEffectsAttr(specAttrs.webpobVariantEffects))) {
         if (getSelectedPassiveVariantEffect(specTree.nodes[Number(id)], value)) masteryEffects[Number(id)] = value;
+      }
+      const variantOverrideRegex = /<VariantOverride\b([^>]*)\/?>/gi;
+      let variantMatch: RegExpExecArray | null;
+      while ((variantMatch = variantOverrideRegex.exec(specInner)) !== null) {
+        const attrs = parseAttributes(variantMatch[1]!);
+        const nodeId = Number(attrs.nodeId);
+        const effectId = Number(attrs.effectId);
+        if (!Number.isSafeInteger(nodeId) || nodeId <= 0 || !Number.isSafeInteger(effectId) || effectId <= 0) continue;
+        const value = String(effectId);
+        // Cold imports must retain choices until the official tree is hydrated.
+        if (!isFullSpecTree || getSelectedPassiveVariantEffect(specTree.nodes[nodeId], value)) {
+          masteryEffects[nodeId] = value;
+        }
       }
     }
     const specNodeOverrides = parseNodeOverrides(specInner);
