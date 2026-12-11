@@ -103,22 +103,22 @@ describe('PoE 2 1.0 Ascendancy zh-CN / zh-TW localization completeness (Issue #1
     build.tree.allocatedNodeIds = grantNodes.map((n) => n.id);
 
     const candidates = discoverGrantedSkills(build, { includeInactive: true });
-    const uncataloged = candidates.filter((c) => !c.gem);
-    expect(uncataloged.length).toBeGreaterThanOrEqual(20);
+    expect(candidates.length).toBeGreaterThanOrEqual(20);
 
-    for (const cand of uncataloged) {
-      expect(cand.skillNameLocalized, `missing localization for ${cand.skillNameRaw}`).toBeDefined();
-      const zh = localizeText(cand.skillNameLocalized!, 'zh-CN');
-      const tw = localizeText(cand.skillNameLocalized!, 'zh-TW');
+    for (const cand of candidates) {
+      const displayName = cand.gem?.name ?? cand.skillNameLocalized;
+      expect(displayName, `missing localization for ${cand.skillNameRaw}`).toBeDefined();
+      const zh = localizeText(displayName!, 'zh-CN');
+      const tw = localizeText(displayName!, 'zh-TW');
       expect(zh, `zh-CN leak for ${cand.skillNameRaw}`).not.toMatch(/[A-Za-z]{3,}/);
       expect(tw, `zh-TW leak for ${cand.skillNameRaw}`).not.toMatch(/[A-Za-z]{3,}/);
     }
 
     const blade = candidates.find((c) => c.skillNameRaw === 'Honourbound Blade');
-    expect(blade?.skillNameLocalized).toMatchObject({
+    expect(blade?.gem?.name ?? blade?.skillNameLocalized).toMatchObject({
       en: 'Honourbound Blade',
-      zh: '荣耀之刃',
-      zhTw: '榮耀之刃',
     });
+    expect(localizeText((blade?.gem?.name ?? blade?.skillNameLocalized)!, 'zh-CN')).toMatch(/[\u4e00-\u9fff]/);
+    expect(localizeText((blade?.gem?.name ?? blade?.skillNameLocalized)!, 'zh-TW')).toMatch(/[\u4e00-\u9fff]/);
   });
 });

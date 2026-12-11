@@ -652,6 +652,7 @@ export type BaseSubtypeKey =
   | 'two_hand_mace'
   | 'dagger'
   | 'claw'
+  | 'trap'
   | 'armour'
   | 'evasion'
   | 'es'
@@ -727,6 +728,7 @@ const BASE_SUBTYPE_LABELS: Record<BaseSubtypeKey, readonly [string, string, stri
   two_hand_mace: ['双手锤', '2H Mace', '雙手錘'],
   dagger: ['匕首', 'Dagger', '匕首'],
   claw: ['爪', 'Claw', '爪'],
+  trap: ['陷阱', 'Trap', '陷阱'],
   armour: ['护甲', 'Armour', '護甲'],
   evasion: ['闪避', 'Evasion', '閃避'],
   es: ['能量护盾', 'Energy Shield', '能量護盾'],
@@ -753,6 +755,7 @@ const BASE_SUBTYPE_SEARCH_SYNONYMS: Partial<Record<BaseSubtypeKey, string>> = {
   two_hand_axe: 'axe 斧',
   one_hand_mace: 'mace 锤 錘',
   two_hand_mace: 'mace 锤 錘',
+  trap: 'trap traptool 陷阱',
 };
 
 export function getBaseSubtypeLabel(subtype: BaseSubtypeKey, locale: Locale): string {
@@ -801,6 +804,7 @@ export function getBaseSubtypeKey(
     if (/^Two Hand(?:ed)? Mace$/i.test(type)) return 'two_hand_mace';
     if (/^(?:Rune )?Dagger$/i.test(type)) return 'dagger';
     if (type === 'Claw') return 'claw';
+    if (type === 'Trap' || type === 'TrapTool') return 'trap';
 
     if (tags.includes('sceptre')) return 'sceptre';
     if (tags.includes('spear')) return 'spear';
@@ -819,6 +823,7 @@ export function getBaseSubtypeKey(
     if (tags.includes('one_hand_mace')) return 'one_hand_mace';
     if (tags.includes('dagger') || tags.includes('rune_dagger')) return 'dagger';
     if (tags.includes('claw')) return 'claw';
+    if (tags.includes('trap_tool') || tags.includes('trap')) return 'trap';
 
     const weaponType = entry.weapon?.weaponType;
     const twoHanded = Boolean(entry.weapon?.twoHanded);
@@ -830,6 +835,7 @@ export function getBaseSubtypeKey(
     if (weaponType === 'Talisman') return 'talisman';
     if (weaponType === 'Dagger') return 'dagger';
     if (weaponType === 'Claw') return 'claw';
+    if (weaponType === 'Trap') return 'trap';
     if (weaponType === 'Sword') return twoHanded ? 'two_hand_sword' : 'one_hand_sword';
     if (weaponType === 'Axe') return twoHanded ? 'two_hand_axe' : 'one_hand_axe';
     if (weaponType === 'Mace') return twoHanded ? 'two_hand_mace' : 'one_hand_mace';

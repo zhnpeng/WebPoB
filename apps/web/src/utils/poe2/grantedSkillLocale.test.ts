@@ -37,37 +37,45 @@ function buildFor(effect: number) {
 }
 
 describe('Warband granted skill card localization without catalog data', () => {
-  it.each([19007, 19993, 20051])('renders selection %s in EN/CN/TW with honest catalog status', effectId => {
+  it.each([19007, 19993, 20051])('renders selection %s in EN/CN/TW with honest catalog status when uncataloged', effectId => {
+    const original = getGemsForGame('poe2');
     const effect = tree.nodes[635]!.variantEffects!.find(v => v.id === effectId)!;
-    state.build = buildFor(effectId);
-    const candidate = discoverGrantedSkills(state.build).find(g => g.sourceNodeId === 635)!;
-    expect(candidate.gem).toBeUndefined();
-    expect(candidate.skillNameLocalized).toEqual(effect.name);
-    expect(candidate.skillNameRaw).toBe(effect.name.en);
-    expect(candidate.sourceTag).toBe('Ascendancy:Lessons in War');
-    const originalKey = candidate.key;
-    for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
-      state.locale = locale;
-      const display = localizeText(effect.name, locale);
-      if (locale !== 'en') expect(display).not.toBe(effect.name.en);
-      const html = renderToStaticMarkup(createElement(SkillsTab));
-      expect(html).toContain(`class="font-semibold text-zinc-100 truncate">${display}</span>`);
-      expect(html).toContain(locale === 'en' ? 'Not in catalog' : locale === 'zh-CN' ? '待词库入库' : '待技能資料更新');
-      expect(html).not.toContain('data-testid="granted-skill-link-btn"');
-      expect(discoverGrantedSkills(state.build).find(g => g.sourceNodeId === 635)!.key).toBe(originalKey);
-    }
-    state.build.skills = [{ id: 'canonical-link', enabled: true, label: '', source: candidate.sourceTag,
-      gems: [{ instanceId: 'canonical', gemId: 'unknown-warband', nameSpec: candidate.skillNameRaw,
-        level: 20, quality: 0, enabled: true, fromItem: true }] }];
-    expect(discoverGrantedSkills(state.build).find(g => g.sourceNodeId === 635)!.alreadyLinkedGroupId).toBe('canonical-link');
+    // Clear catalog temporarily to exercise the uncataloged fallback path cleanly
+    setRegisteredGems('poe2', []);
+    try {
+      state.build = buildFor(effectId);
+      const candidate = discoverGrantedSkills(state.build).find(g => g.sourceNodeId === 635)!;
+      expect(candidate.gem).toBeUndefined();
+      expect(candidate.skillNameLocalized).toEqual(effect.name);
+      expect(candidate.skillNameRaw).toBe(effect.name.en);
+      expect(candidate.sourceTag).toBe('Ascendancy:Lessons in War');
+      const originalKey = candidate.key;
+      for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
+        state.locale = locale;
+        const display = localizeText(effect.name, locale);
+        if (locale !== 'en') expect(display).not.toBe(effect.name.en);
+        const html = renderToStaticMarkup(createElement(SkillsTab));
+        expect(html).toContain(`class="font-semibold text-zinc-100 truncate">${display}</span>`);
+        expect(html).toContain(locale === 'en' ? 'Not in catalog' : locale === 'zh-CN' ? '待词库入库' : '待技能資料更新');
+        expect(html).not.toContain('data-testid="granted-skill-link-btn"');
+        expect(discoverGrantedSkills(state.build).find(g => g.sourceNodeId === 635)!.key).toBe(originalKey);
+      }
+      state.build.skills = [{ id: 'canonical-link', enabled: true, label: '', source: candidate.sourceTag,
+        gems: [{ instanceId: 'canonical', gemId: 'unknown-warband', nameSpec: candidate.skillNameRaw,
+          level: 20, quality: 0, enabled: true, fromItem: true }] }];
+      expect(discoverGrantedSkills(state.build).find(g => g.sourceNodeId === 635)!.alreadyLinkedGroupId).toBe('canonical-link');
+    } finally { setRegisteredGems('poe2', original); }
   });
 
   it('prefers the catalog localized name when a canonical catalog match exists', () => {
     const original = getGemsForGame('poe2');
     const name = tree.nodes[635]!.variantEffects![0]!.name.en;
-    setRegisteredGems('poe2', [...original, { id: 'synthetic-warband', game: 'poe2',
-      name: { en: name, zh: '目录技能名称', zhTw: '目錄技能名稱' }, category: 'active', color: 'white',
-      tags: [], stats: [], qualityStats: [], modFlags: 0, keywordFlags: 0 }]);
+    setRegisteredGems('poe2', [
+      ...original.filter(g => g.name.en.toLowerCase() !== name.toLowerCase()),
+      { id: 'synthetic-warband', game: 'poe2',
+        name: { en: name, zh: '目录技能名称', zhTw: '目錄技能名稱' }, category: 'active', color: 'white',
+        tags: [], stats: [], qualityStats: [], modFlags: 0, keywordFlags: 0 },
+    ]);
     try {
       state.build = buildFor(19007);
       state.locale = 'zh-CN';
