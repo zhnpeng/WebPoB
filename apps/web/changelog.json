@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.8.4",
+    "date": "2026-12-11",
+    "notes": {
+      "zh-CN": [
+        "修复技能标签排序截断导致 PoE 2 精华吸取、瘟疫等 89 个法术技能卡片缺失「法术」标签的问题（Issue #20）：按主类别（法术 / 攻击 / 召唤等）→ 伤害与形态 → 次要元数据优先排序并最多展示 5 个核心标签",
+        "配置面板新增双端三语「处于满魔力状态 (>90% 魔力 · 触发天顶等)」条件开关（并在挂载天顶 I/II 等满魔力辅助时自动高亮相关配置），同步对齐计算层满魔力条件初始化逻辑",
+        "技能卡片辅助行新增可一键开启的「需满魔力 (>90%) · 点击开启」状态提示，并在官方 PoE 2 1.0 LuaJIT 黄金测试中补齐精华吸取 DoT 与瘟疫 + 天顶 I + 满魔力 + 法术伤害对拍回归"
+      ],
+      "zh-TW": [
+        "修復技能標籤排序截斷導致 PoE 2 精華吸取、瘟疫等 89 個法術技能卡片缺少「法術」標籤的問題（Issue #20）：依主類別（法術／攻擊／召喚等）→ 傷害與形態 → 次要中繼資料優先排序並最多顯示 5 個核心標籤",
+        "設定面板新增雙端三語「處於滿魔力狀態 (>90% 魔力・觸發極盛等)」條件開關（並在掛載極盛 I/II 等滿魔力輔助時自動標記相關設定），同步對齊計算層滿魔力條件初始化邏輯",
+        "技能卡片輔助列新增可一鍵開啟的「需滿魔力 (>90%)・點擊開啟」狀態提示，並在官方 PoE 2 1.0 LuaJIT 黃金測試中補齊精華吸取 DoT 與瘟疫 + 極盛 I + 滿魔力 + 法術傷害對拍回歸"
+      ],
+      "en": [
+        "Fixed skill tag ordering/truncation hiding the Spell tag on 89 PoE 2 active spells including Essence Drain and Contagion (Issue #20): prioritize primary skill-class tags (Spell, Attack, Minion, etc.) before damage/delivery and low-signal metadata tags and show up to 5 tags",
+        "Added trilingual 'Are you on Full Mana? (>90% Mana, e.g. Zenith)' Config toggle for both PoE 1 & PoE 2 with automatic build-relevance detection (Zenith I/II and FullMana mods) and aligned pre-defence FullMana initialization with upstream PoB",
+        "Added a 1-click 'Requires Full Mana (>90%) · Enable' hint pill on socketed FullMana-gated supports (such as Zenith I/II) in SkillsTab, plus 2 new upstream PoB2 1.0 LuaJIT golden snapshots verifying Essence Drain DoT & Contagion Spell/Zenith parity"
+      ]
+    }
+  },
+  {
     "version": "0.8.3",
     "date": "2026-12-11",
     "notes": {
