@@ -299,7 +299,7 @@ it("uses the actual default remote service and hydrated isolated worker for a co
   )) as Build;
   expect(reference.classId).toBe("Sorceress");
   expect(reference.ascendancyId).toBe("Stormweaver");
-  expect(reference.tree.treeVersion).toBe("0_5");
+  expect(reference.tree.treeVersion).toBe("1_0");
   expect(reference.tree.allocatedNodeIds).toContain(allocated);
   expect(
     reference.skills.some((group) =>

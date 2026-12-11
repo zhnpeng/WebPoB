@@ -118,19 +118,26 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
   const earlyCustomModLines = build.game === 'poe2' && cfg.customMods
     ? cfg.customMods.split(/\r?\n/).map(line => normalizeStatLineToPoe2En(line).replace(/\{[^}]*\}/g, '').trim()).filter(Boolean)
     : [];
-  const customWandEffect = earlyCustomModLines.reduce((sum, line) => {
-    const m = line.match(/^(\d+)% (increased|reduced) bonuses gained from equipped Wand$/i);
-    if (!m) return sum;
-    return sum + (m[2]!.toLowerCase() === 'reduced' ? -Number(m[1]) : Number(m[1]));
-  }, 0);
+  const customWandEffect = earlyCustomModLines.reduce((acc, line) => {
+    const m = line.match(/^(\d+)% (increased|reduced|more|less) bonuses gained from equipped Wand$/i);
+    if (!m) return acc;
+    const n = Number(m[1]);
+    const dir = m[2]!.toLowerCase();
+    if (dir === 'more') acc.more *= Math.max(0, 1 + n / 100);
+    else if (dir === 'less') acc.more *= Math.max(0, 1 - n / 100);
+    else acc.inc += dir === 'reduced' ? -n : n;
+    return acc;
+  }, { inc: 0, more: 1 });
   // Equipment is collected before every passive special case and customMods have been applied.
   // Accept the semantic flag, allocated modifier text, and customMods during that early pass.
   const arcaneArcheryActive = build.game === 'poe2' && (
     db.flag('ArcaneArchery') ||
     allAllocatedNodeDefs.some(node =>
-      (node.stats ?? []).some(line => /^You can equip a Wand while wielding a Bow$/i.test(
-        normalizeStatLineToPoe2En(line).replace(/\{[^}]*\}/g, '').trim(),
-      ))) ||
+      (node.stats ?? [])
+        .flatMap(rawLine => rawLine.split(/\r?\n/))
+        .some(line => /^You can equip a Wand while wielding a Bow$/i.test(
+          normalizeStatLineToPoe2En(line).replace(/\{[^}]*\}/g, '').trim(),
+        ))) ||
     earlyCustomModLines.some(line => /^You can equip a Wand while wielding a Bow$/i.test(line))
   );
   if (build.game === 'poe2') {
@@ -661,9 +668,10 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     const globalImpMods = stampSlotSocketedIn(parsedImpMods);
     const globalExpMods = stampSlotSocketedIn(parsedExpMods);
     if (build.game === 'poe2' && resolved.weaponStats?.weaponType === 'Wand') {
-      const wandEffect = db.sum('INC', 'EffectOfBonusesFromWand') + customWandEffect;
-      if (wandEffect !== 0) {
-        const scale = Math.max(0, 1 + wandEffect / 100);
+      const wandEffectInc = db.sum('INC', 'EffectOfBonusesFromWand') + customWandEffect.inc;
+      const wandEffectMore = db.more('EffectOfBonusesFromWand') * customWandEffect.more;
+      const scale = Math.max(0, (1 + wandEffectInc / 100) * wandEffectMore);
+      if (Math.abs(scale - 1) > 1e-9) {
         // Upstream PoB2 CalcSetup.lua + ModStore:ScaleAddMod: merge equivalent numeric
         // modifiers on the Wand first, then scale with stat-specific precision/truncation
         // so integer stats (e.g. +3 Gem Levels, +41 Life) never become fractional (1.5 / 20.5).
