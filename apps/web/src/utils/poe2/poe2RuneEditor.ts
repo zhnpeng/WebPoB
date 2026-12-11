@@ -1,5 +1,5 @@
 import type { EquipmentSlotId, Item, Locale, Poe2RunesDataset } from '@webpob/core';
-import { getBaseItemStats, getLocaleOverlay, getLocalizedBaseName, getLocalizedUniqueName, lookupUniqueNameZh, getPoe2RunesData, resolvePoe2RuneNameToEn } from '@webpob/data';
+import { getBaseItemStats, getLocaleOverlay, getLocalizedBaseName, getLocalizedUniqueName, lookupPoe2LegacyRuneName, lookupUniqueNameZh, getPoe2RunesData, resolvePoe2RuneNameToEn } from '@webpob/data';
 import { localizeStatLine, normalizeStatLineToPoe2En, toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
 
 export type Poe2RuneCategory = 'weapon' | 'caster' | 'sceptre' | 'armour';
@@ -441,6 +441,8 @@ function toZhCnRuneName(canonical: string): string {
   if (exact) return exact;
 
   if (canonical.startsWith('Legacy of ')) {
+    const staticLabel = lookupPoe2LegacyRuneName(canonical, 'zh-CN');
+    if (staticLabel) return staticLabel;
     const officialTw = officialLegacyTwName(canonical);
     if (officialTw) return toSimplifiedZh(officialTw).replace(/^传承[．・·]/, '传承·');
     const unique = legacyUniqueNames(canonical, 'zh-CN').find(name => /[\u3400-\u9fff]/.test(name));
@@ -542,6 +544,7 @@ export function getLocalizedPoe2RuneName(runeName: string, locale: Locale): stri
   if (locale === 'zh-TW') {
     const uniqueTw = legacyUniqueNames(canonicalName, 'zh-TW').find(name => /[\u3400-\u9fff]/.test(name));
     return officialLegacyTwName(canonicalName)
+      ?? lookupPoe2LegacyRuneName(canonicalName, 'zh-TW')
       ?? SPECIAL_AUGMENT_ZH_TW[normalizeLegacySpelling(canonicalName)]
       ?? (uniqueTw ? `傳承．${uniqueTw}` : undefined)
       ?? toTraditionalZh(zhCn).replace(/远/g, '遠');

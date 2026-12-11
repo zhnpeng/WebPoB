@@ -143,4 +143,17 @@ describe('unique display/import round trips', () => {
     expect(JSON.stringify(getUniquesForGame('poe1'))).not.toMatch(/Allow Duplicate Variants/i);
     registerUniques(read<CompactUniquesPayload>('poe1-uniques.json'));
   });
+
+  it('disambiguates exact and Magic affix-wrapped bases with English, CN, and TW item class headers', () => {
+    expect(resolveBaseItemName('詛咒之刃', 'poe2', 'Daggers')).toBe('Hexed Blade');
+    expect(resolveBaseItemName('詛咒之刃', 'poe2', 'Two Hand Swords')).toBe('Cursed Blade');
+    expect(resolveBaseItemName('詛咒之刃', 'poe2', '匕首')).toBe('Hexed Blade');
+    expect(resolveBaseItemName('詛咒之刃', 'poe2', '雙手劍')).toBe('Cursed Blade');
+    expect(resolveBaseItemName('詛咒之刃', 'poe2', '双手剑')).toBe('Cursed Blade');
+    // Affix-wrapped Magic TW dagger/2H sword names must still respect itemClassHint.
+    expect(resolveBaseItemName('殘忍詛咒之刃之迅捷', 'poe2', 'Daggers')).toBe('Hexed Blade');
+    expect(resolveBaseItemName('殘忍詛咒之刃之迅捷', 'poe2', '匕首')).toBe('Hexed Blade');
+    expect(resolveBaseItemName('殘忍詛咒之刃之迅捷', 'poe2', 'Two Hand Swords')).toBe('Cursed Blade');
+    expect(resolveBaseItemName('殘忍詛咒之刃之迅捷', 'poe2', '雙手劍')).toBe('Cursed Blade');
+  });
 });

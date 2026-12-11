@@ -4607,7 +4607,11 @@ function localizePoe2Jewel(line: string, locale: Locale): string | undefined {
   const grantedSkill = line.match(/^Grants Skill: Level (\d+) (.+)$/i);
   if (grantedSkill) {
     const skill = POE2_JEWEL_SKILLS.find(([en]) => en.toLowerCase() === grantedSkill[2]!.toLowerCase());
-    if (skill) return tw ? `授予技能：等級 ${grantedSkill[1]} ${skill[2]}` : `授予技能：等级 ${grantedSkill[1]} ${skill[1]}`;
+    if (skill) {
+      // Keep Ice Fragments distinct from Ice Shards (both are 寒冰碎片 in TW) for round-trip fidelity.
+      const twSkillName = skill[0] === 'Ice Fragments' ? '冰霜碎片' : skill[2];
+      return tw ? `授予技能：等級 ${grantedSkill[1]} ${twSkillName}` : `授予技能：等级 ${grantedSkill[1]} ${skill[1]}`;
+    }
   }
   const skillLevel = line.match(/^\+(\d+) to Level of all (.+) Skills$/i);
   const anoint = line.match(/^Allocates (.+)$/i);

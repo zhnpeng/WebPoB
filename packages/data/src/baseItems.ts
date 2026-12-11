@@ -274,8 +274,56 @@ const baseNameEnToZh: Record<GameId, Map<string, string>> = { poe1: new Map(), p
 const baseNameEnToZhTw: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
 const baseNameCatalogCache: Partial<Record<GameId, {
   known: Set<string>;
-  candidates: ReadonlyArray<readonly [string, string]>;
+  candidates: ReadonlyArray<readonly [string, string[]]>;
 }>> = {};
+
+const LOCALIZED_ITEM_CLASS_TO_CANONICAL: Readonly<Record<string, string>> = {
+  匕首: 'dagger',
+  单手剑: 'one hand sword',
+  双手剑: 'two hand sword',
+  细剑: 'thrusting one hand sword',
+  单手斧: 'one hand axe',
+  双手斧: 'two hand axe',
+  单手锤: 'one hand mace',
+  双手锤: 'two hand mace',
+  爪: 'claw',
+  长矛: 'spear',
+  战矛: 'spear',
+  连枷: 'flail',
+  链锤: 'flail',
+  弓: 'bow',
+  弩: 'crossbow',
+  十字弓: 'crossbow',
+  节杖: 'quarterstaff',
+  细杖: 'quarterstaff',
+  长杖: 'staff',
+  法杖: 'wand',
+  权杖: 'sceptre',
+  陷阱: 'trap',
+  陷阱工具: 'trap',
+  盾: 'shield',
+  盾牌: 'shield',
+  轻盾: 'buckler',
+  箭袋: 'quiver',
+  法器: 'focus',
+  护手: 'gloves',
+  手套: 'gloves',
+  鞋子: 'boots',
+  头盔: 'helmet',
+  头部: 'helmet',
+  胸甲: 'body armour',
+  腰带: 'belt',
+  戒指: 'ring',
+  项链: 'amulet',
+  护身符: 'amulet',
+  珠宝: 'jewel',
+  咒符: 'charm',
+  护符: 'charm',
+  魔符: 'talisman',
+  药剂: 'flask',
+  生命药剂: 'life flask',
+  魔力药剂: 'mana flask',
+};
 
 /** Looks up a Simplified Chinese base name from loaded base contracts and curated aliases. */
 export function lookupBaseNameZh(enBaseName: string, game: GameId): string | undefined {
@@ -354,12 +402,20 @@ export function refreshBaseItemLocaleIndex(game: GameId): void {
   for (const [traditional, names] of tw) {
     for (const en of names) add(simplifiedTw, toSimplifiedZh(traditional), en);
   }
-  const candidates: Array<readonly [string, string]> = [];
+  const grouped = new Map<string, string[]>();
+  const addCandidate = (alias: string, en: string) => {
+    const list = grouped.get(alias);
+    if (!list) grouped.set(alias, [en]);
+    else if (!list.includes(en)) list.push(en);
+  };
   for (const index of [tw, cn, simplifiedTw]) {
-    for (const [alias, names] of index) for (const en of names) candidates.push([alias, en]);
+    for (const [alias, names] of index) for (const en of names) addCandidate(alias, en);
   }
-  for (const en of known) candidates.push([en, en]);
-  candidates.sort((a, b) => b[0].length - a[0].length || a[1].localeCompare(b[1]));
+  for (const en of known) addCandidate(en, en);
+  const candidates: Array<readonly [string, string[]]> = [...grouped.entries()].map(
+    ([alias, names]) => [alias, names.sort()] as const,
+  );
+  candidates.sort((a, b) => b[0].length - a[0].length || a[0].localeCompare(b[0]));
   baseNameCatalogCache[game] = { known, candidates };
 }
 
@@ -371,7 +427,12 @@ export function resolveBaseItemName(baseName: string, game: GameId, itemClassHin
   const { known, candidates } = baseNameCatalogCache[game]!;
   if (known.has(name)) return name;
   const aliases = game === 'poe2' ? POE2_CN_BASE_ALIASES : POE1_CN_BASE_ALIASES;
-  const normalizeClass = (value: string) => value.toLowerCase().replace(/handed/g, 'hand').replace(/s$/, '').trim();
+  const normalizeClass = (value: string): string => {
+    const simplifiedValue = toSimplifiedZh(value).trim();
+    const mapped = LOCALIZED_ITEM_CLASS_TO_CANONICAL[simplifiedValue];
+    if (mapped) return mapped;
+    return simplifiedValue.toLowerCase().replace(/handed/g, 'hand').replace(/\s+tools?$/, '').replace(/s$/, '').trim();
+  };
   const choose = (names: string[] | undefined, alias: string): string | undefined => {
     if (!names?.length) return undefined;
     const hint = itemClassHint && normalizeClass(itemClassHint);
@@ -400,13 +461,13 @@ export function resolveBaseItemName(baseName: string, game: GameId, itemClassHin
     const enhanced = `${/师匠|炼/.test(runic[1]!) ? 'Runemastered' : 'Runeforged'} ${inner}`;
     if (known.has(enhanced)) return enhanced;
   }
-  for (const [alias, canonical] of candidates) {
+  for (const [alias, matchedCanonicals] of candidates) {
     const source = name.includes(alias) ? name : simplified.includes(alias) ? simplified : charmName;
     const index = source.indexOf(alias);
     if (index < 0) continue;
     if (/^[\x00-\x7f]+$/.test(alias) &&
       (/[A-Za-z]/.test(source[index - 1] ?? '') || /[A-Za-z]/.test(source[index + alias.length] ?? ''))) continue;
-    return canonical;
+    return choose(matchedCanonicals, alias);
   }
   return undefined;
 }

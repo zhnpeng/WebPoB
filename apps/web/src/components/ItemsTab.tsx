@@ -238,10 +238,10 @@ export function ItemsTab() {
     return getTreeForGame(build.game, build.tree.treeVersion);
   }, [build.game, build.tree.treeVersion, treeRevision]);
 
-  const jewelSocketEntries = useMemo(
-    () => listBuildJewelSocketEntries(build, tree, locale),
-    [build, tree, locale],
-  );
+  const jewelSocketEntries = useMemo(() => {
+    void treeRevision;
+    return listBuildJewelSocketEntries(build, tree, locale);
+  }, [build, tree, locale, treeRevision]);
 
   const occupiedJewelCount = useMemo(
     () => jewelSocketEntries.filter((e) => Boolean(e.item)).length,

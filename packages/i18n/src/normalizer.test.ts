@@ -749,6 +749,15 @@ describe('PoE 2 1.0 skill, notable, and class-option localization', () => {
     for (const locale of ['zh-CN', 'zh-TW'] as const) {
       expect(normalizeStatLineToEn(localizeStatLine(en, locale), 'poe2')).toBe(en);
     }
+    // Keep TW Ice Fragments distinct from Ice Shards on Grants Skill round-trip.
+    for (const skill of ['Ice Fragments', 'Ice Shards'] as const) {
+      const line = `Grants Skill: Level 10 ${skill}`;
+      for (const locale of ['zh-CN', 'zh-TW'] as const) {
+        const localized = localizeStatLine(line, locale);
+        expect(localized).not.toMatch(/[A-Za-z]/);
+        expect(normalizeStatLineToEn(localized, 'poe2'), `${skill}:${locale}`).toBe(line);
+      }
+    }
   });
 
   const classOptionStats = [

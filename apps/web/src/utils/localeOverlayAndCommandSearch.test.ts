@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
-import type { PassiveNode } from '@webpob/core';
+import type { PassiveNode, PassiveTreeData } from '@webpob/core';
 import {
   createEmptyBuild, getLocaleOverlay, getTreeForGame, getUniquesForGame,
   hydrateCompactTree, registerGemsData, registerLocaleOverlay, registerTreeData, registerUniques,
@@ -142,5 +142,17 @@ describe('async locale overlay memo invalidation', () => {
     }
     const fallback = { ...projected, statsZh: undefined, statsZhTw: undefined };
     expect(search({ visibleNodes: [fallback], searchQuery: '生命', treeRevision: 1, locale: 'zh-CN', localizeStatLine, toSimplifiedZh })).toEqual([fallback]);
+  });
+
+  it('recomputes ItemsTab jewelSocketEntries when treeRevision increments after TW overlay arrival', () => {
+    const jewelEntries = memoRunner<string[]>('ItemsTab', 'jewelSocketEntries');
+    const fakeTree = { version: '1_0', nodes: { 100: { name: { en: 'Jewel Socket', zh: '珠宝插槽' } } } } as unknown as PassiveTreeData;
+    const listBuildJewelSocketEntries = (_build: unknown, t: PassiveTreeData) => [
+      (t.nodes[100] as { name: { zhTw?: string; zh: string } }).name.zhTw ?? (t.nodes[100] as { name: { zh: string } }).name.zh,
+    ];
+    const build = createEmptyBuild('poe2');
+    expect(jewelEntries({ build, tree: fakeTree, locale: 'zh-TW', treeRevision: 0, listBuildJewelSocketEntries })).toEqual(['珠宝插槽']);
+    (fakeTree.nodes[100] as { name: { zhTw?: string } }).name.zhTw = '珠寶插槽';
+    expect(jewelEntries({ build, tree: fakeTree, locale: 'zh-TW', treeRevision: 1, listBuildJewelSocketEntries })).toEqual(['珠寶插槽']);
   });
 });

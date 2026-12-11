@@ -733,8 +733,15 @@ describe('PoE 2 1.0 catalog-first rune routing', () => {
       // already-imported English record while both catalog entries exist.
       expect(resolvePoe2RuneEffectForItem('Legacy of Mjolner', 'Weapon 1', makeWeapon('One Hand Mace'), poe2RunesDataset)?.limit).toBe(1);
       expect(resolvePoe2RuneEffectForItem('Legacy of Mjölner', 'Weapon 1', makeWeapon('One Hand Mace'), poe2RunesDataset)?.limit).toBe(3);
-      // A loaded PoE 1 unique still supplies the CN alias before TW data arrives.
+      // Fresh CN/TW session before the optional TW overlay loads must still localize all 76 Legacy runes.
       registerLocaleOverlay('poe2', 'zh-TW', { ...official, bases: {} });
+      for (const en of legacy) {
+        for (const locale of ['zh-CN', 'zh-TW'] as const) {
+          const localized = getLocalizedPoe2RuneName(en, locale);
+          expect(localized, `pre-overlay ${en} (${locale})`).toMatch(/[\u3400-\u9fff]/);
+          expect(localized, `pre-overlay ${en} (${locale})`).not.toMatch(/[A-Za-z\u00c0-\u024f]/);
+        }
+      }
       expect(getLocalizedPoe2RuneName('Legacy of Quill Rain', 'zh-CN')).toContain('骤雨');
     } finally {
       registerLocaleOverlay('poe2', 'zh-TW', previous ?? official);
