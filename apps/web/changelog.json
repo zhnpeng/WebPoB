@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.0",
+    "date": "2026-12-11",
+    "notes": {
+      "zh-CN": [
+        "【PoE 2 1.0.0.1 首发全量内容上屏】第一时间从官方 1.0.0.1 补丁服解包并接入 379 颗全新主动与辅助技能宝石（总数 986→1,365，含剑系裂地斩/裂地刃落/剑刃斩、匕首与暗影毒蛇打击/灵魂抽取/暗夜血契、盾牌投掷、恶魔玛格思、纯粹残暴/奇袭/元素穿透/无情暴击等 1.0 辅助），支持简中/繁中/英文搜索、点击装备、官方描述与 Lv.1–40 缩放曲线",
+        "新增 124 件 PoE 2 1.0.0.1 全新装备底材（总数 1,732→1,856，含 12 把单手剑、29 把双手剑、12 把匕首、22 种暗影陷阱工具、9 把细杖及 32 件新护甲/法器），并在装备面板与词缀工作台新增「陷阱（Trap）」子类筛选与穿戴支持",
+        "新增 17 颗 PoE 2 1.0.0.1 全新符文与传奇传承魂核（总数 305→322，含崇敬解放符文、远古刀刃/榨取/机关符文及传承·沉默之雷/幻芒圣盾/赤红短刃等），同步更新 1.0 官中繁中词库与 1,494 份静态资源哈希校验"
+      ],
+      "zh-TW": [
+        "【PoE 2 1.0.0.1 首發全量內容上線】第一時間從官方 1.0.0.1 補丁服解包並接入 379 顆全新主動與輔助技能寶石（總數 986→1,365，含劍系裂地斬／裂地刃落／劍刃斬、匕首與暗影毒蛇打擊／靈魂抽取／暗夜血契、盾牌投擲、惡魔瑪格思、純粹殘暴／奇襲／元素穿透／無情暴擊等 1.0 輔助），支援簡中／繁中／英文搜尋、點擊裝備、官方說明與 Lv.1–40 成長曲線",
+        "新增 124 件 PoE 2 1.0.0.1 全新裝備底材（總數 1,732→1,856，含 12 把單手劍、29 把雙手劍、12 把匕首、22 種暗影陷阱工具、9 把細杖及 32 件新護甲／法器），並在裝備面板與詞綴工作台新增「陷阱（Trap）」子類篩選與穿戴支援",
+        "新增 17 顆 PoE 2 1.0.0.1 全新符文與傳奇傳承魂核（總數 305→322，含崇敬解放符文、遠古刀刃／榨取／機關符文及傳承·沉默之雷／幻芒聖盾／赤紅短刃等），同步更新 1.0 官中繁中詞庫與 1,494 份靜態資源雜湊校驗"
+      ],
+      "en": [
+        "PoE 2 1.0.0.1 Day-0 Full Content Drop: unpacked and integrated 379 new playable Active & Support gems directly from GGG 1.0.0.1 patch CDN (986→1,365 total, including Sword/Dagger/Shadow/Trap/Companion skills such as Earthrend, Blade Plunge, Sword Slash, Viper Strike, Soul Extraction, Dark Pact, Shield Throw, Demon Magus, Pure Brutality, Surprise Attack, Elemental Penetration, and Lv.1–40 scaling curves) with full EN/zh-CN/zh-TW names and descriptions",
+        "Added 124 new PoE 2 1.0.0.1 base items (1,732→1,856 total, including 12 One-Hand Swords, 29 Two-Hand Swords, 12 Daggers, 22 Shadow Trap Tools, 9 Quarterstaves, and 32 new Armours/Foci) plus full Trap weapon slot & Rare Workbench subtype support",
+        "Added 17 new PoE 2 1.0.0.1 Runes & Legacy augments (305→322 total, including Rune of Liberation, Ancient Rune of Blades/Extraction/Mechanism, Legacy of Mjölner, Legacy of Aegis Aurora, and Legacy of Redbeak) with full trilingual localization and refreshed manifest hashes"
+      ]
+    }
+  },
+  {
     "version": "0.8.4",
     "date": "2026-12-11",
     "notes": {

@@ -506,12 +506,12 @@ export function baseMatchesEquipmentSlot(
   const tags = entry.craftTags ?? [];
   const type = entry.itemType;
   const offhand = ['Shield', 'Buckler', 'Focus', 'Quiver'].includes(type ?? '') || tags.some(t => ['shield', 'buckler', 'focus', 'quiver'].includes(t));
-  const weaponType = /^(?:Wand|Staff|Quarterstaff|Warstaff|Bow|Crossbow|Spear|Sceptre|Talisman|Flail|(?:One|Two) Hand(?:ed)? (?:Mace|Axe|Sword)|Thrusting One Hand(?:ed)? Sword|Dagger|Rune Dagger|Claw)$/.test(type ?? '');
+  const weaponType = /^(?:Wand|Staff|Quarterstaff|Warstaff|Bow|Crossbow|Spear|Sceptre|Talisman|Flail|Trap|(?:One|Two) Hand(?:ed)? (?:Mace|Axe|Sword)|Thrusting One Hand(?:ed)? Sword|Dagger|Rune Dagger|Claw)$/.test(type ?? '');
   const weapon = !offhand && (weaponType || Boolean(entry.weapon) || tags.some(t => ['weapon', 'wand', 'staff', 'sceptre', 'warstaff'].includes(t)));
   if (slot === 'Weapon 1' || slot === 'Weapon 1 Swap') return weapon;
   if (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') {
     if (offhand) return true;
-    if (type) return /^(?:Wand|Sceptre|Dagger|Rune Dagger|Claw|Flail|Spear|One Hand(?:ed)? (?:Mace|Axe|Sword)|Thrusting One Hand(?:ed)? Sword)$/.test(type);
+    if (type) return /^(?:Wand|Sceptre|Dagger|Rune Dagger|Claw|Flail|Spear|Trap|One Hand(?:ed)? (?:Mace|Axe|Sword)|Thrusting One Hand(?:ed)? Sword)$/.test(type);
     return weapon && (entry.weapon ? !entry.weapon.twoHanded : tags.includes('one_hand_weapon') || tags.includes('wand') || tags.includes('sceptre'));
   }
   if (slot.startsWith('Flask ')) return type === 'Flask' || (game === 'poe1' && type === 'Tincture');

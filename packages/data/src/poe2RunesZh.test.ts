@@ -12,7 +12,7 @@ const { getLocalizedPoe2RuneName } = await import(editorPath);
 
 describe('full PoE 2 augment contract', () => {
   const names = Object.keys(JSON.parse(fs.readFileSync(runesJsonPath, 'utf8')).runes);
-  it('covers all 305 canonical dataset entries', () => expect(names).toHaveLength(305));
+  it('covers all 322 canonical dataset entries', () => expect(names).toHaveLength(322));
   it.each(names)('resolves CN, TW and English casing for %s', (name) => {
     expect(resolvePoe2RuneNameToEn(getLocalizedPoe2RuneName(name, 'zh-CN'))).toBe(name);
     expect(resolvePoe2RuneNameToEn(getLocalizedPoe2RuneName(name, 'zh-TW'))).toBe(name);

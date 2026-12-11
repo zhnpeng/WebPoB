@@ -55,7 +55,7 @@ describe('real 1.0 Warband variant effects', () => {
     }
     const grants = discoverGrantedSkills(build).filter(g => g.sourceNodeId === 635);
     expect(grants.map(g => g.skillNameRaw)).toEqual([skill]);
-    expect(grants[0]!.gem).toBeUndefined(); // No fabricated 1.0 skill damage tables.
+    expect(grants[0]!.gem?.name.en).toBe(skill); // Official 1.0.0.1 catalog skill
     expect(runCalcSetup(build).allAllocatedNodeDefs.some(n => n.id === 635)).toBe(true);
   });
 

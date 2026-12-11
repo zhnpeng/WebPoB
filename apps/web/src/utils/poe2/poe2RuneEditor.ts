@@ -378,6 +378,23 @@ const SPECIAL_AUGMENT_ZH: Readonly<Record<string, string>> = {
   "Thrud's Might": '斯鲁德之力',
   "Uhtred's Sidereus": '乌特雷德的星芒',
   "Vorana's Carnage": '沃拉娜的屠戮',
+  'Rune of Liberation': '崇敬解放符文',
+  'Ancient Rune of Extraction': '远古榨取符文',
+  'Ancient Rune of Blades': '远古刀刃符文',
+  'Ancient Rune of Mechanism': '远古机关符文',
+  'Legacy of Horns of Brynden': '传承·宾登之角',
+  'Legacy of Mjölner': '传承·沉默之雷',
+  'Legacy of Eyes of the Runefather': '传承·符文之父的视界',
+  "Legacy of Winter's Bite": '传承·寒冬啮蚀',
+  'Legacy of Shiversting': '传承·寒光剑',
+  'Legacy of Greentusk': '传承·绿獠牙',
+  'Legacy of Bluetongue': '传承·蓝舌',
+  'Legacy of Redbeak': '传承·赤红短刃',
+  'Legacy of Aegis Aurora': '传承·幻芒圣盾',
+  'Legacy of The Fallen Formation': '传承·陨落之形',
+  "Legacy of Seske's Spoon": '传承·瑟丝可的汤匙',
+  "Legacy of Ervig's Cane": '传承·厄维格之杖',
+  'Legacy of Gatecrasher': '传承·破门者',
 };
 
 function toZhCnRuneName(canonical: string): string {
@@ -510,7 +527,7 @@ function extractImpersonatedRuneSlotKey(item: Item): string | null {
   for (const raw of [...item.implicits, ...item.explicits]) {
     const line = stripTags(raw);
     const m = line.match(
-      /gains bonuses from Socketed Items as though it (?:was|were) (?:a |an )?(Body Armour|Helmet|Gloves|Boots|Shield|Buckler|Focus|Wand|Staff|Sceptre|Bow|Crossbow|Quarterstaff|Spear|Talisman|Flail|One Hand Mace|Two Hand Mace|Martial Weapon|Weapon)\b/i,
+      /gains bonuses from Socketed Items as though it (?:was|were) (?:a |an )?(Body Armour|Helmet|Gloves|Boots|Shield|Buckler|Focus|Wand|Staff|Sceptre|Bow|Crossbow|Quarterstaff|Spear|Talisman|Flail|One Hand Mace|Two Hand Mace|One Hand Sword|Two Hand Sword|Sword|Dagger|Trap|Martial Weapon|Weapon)\b/i,
     );
     if (m) return m[1]!.trim().toLowerCase();
   }
@@ -535,7 +552,12 @@ export function classifyPoe2ItemRuneCategory(
       impersonated === 'talisman' ||
       impersonated === 'flail' ||
       impersonated === 'one hand mace' ||
-      impersonated === 'two hand mace'
+      impersonated === 'two hand mace' ||
+      impersonated === 'one hand sword' ||
+      impersonated === 'two hand sword' ||
+      impersonated === 'sword' ||
+      impersonated === 'dagger' ||
+      impersonated === 'trap'
     ) {
       return 'weapon';
     }
@@ -562,7 +584,7 @@ export function classifyPoe2ItemRuneCategory(
   }
   if (
     item.weaponStats ||
-    /\b(?:bow|crossbow|quarterstaff|mace|hammer|maul|club|spear|sword|axe|claw|dagger|flail|talisman)\b/i.test(base)
+    /\b(?:bow|crossbow|quarterstaff|mace|hammer|maul|club|spear|sword|blade|sabre|kopis|claymore|axe|claw|dagger|flail|talisman|trap)\b/i.test(base)
   ) {
     return 'weapon';
   }
@@ -623,6 +645,12 @@ export function resolvePoe2RuneCandidateKeys(
     keys.push('talisman', 'weapon', 'martial weapon wand or staff');
   } else if (/\bflail\b/.test(baseLower)) {
     keys.push('flail', 'weapon', 'martial weapon wand or staff');
+  } else if (wt === 'Sword' || /\bsword\b|\blongsword\b|\bshortsword\b|\bgreatsword\b|\bsabre\b|\bkopis\b|\bclaymore\b|\bmachete\b|\bmontante\b/.test(baseLower)) {
+    keys.push(twoHanded ? 'two hand sword' : 'one hand sword', 'sword', 'weapon', 'martial weapon wand or staff');
+  } else if (wt === 'Dagger' || /\bdagger\b/.test(baseLower)) {
+    keys.push('dagger', 'weapon', 'martial weapon wand or staff');
+  } else if (wt === 'Trap' || /\btrap\b/.test(baseLower)) {
+    keys.push('trap', 'weapon', 'martial weapon wand or staff');
   } else if (wt === 'Mace' || /\bmace\b|\bhammer\b|\bmaul\b|\bclub\b/.test(baseLower)) {
     keys.push(twoHanded ? 'two hand mace' : 'one hand mace', 'weapon', 'martial weapon wand or staff');
   } else if (slotCategory === 'caster') {
