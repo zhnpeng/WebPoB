@@ -36,6 +36,7 @@ import {
   loadOfficialStatMatcher,
   loadOfficialTree,
   loadOfficialUniques,
+  normalizeTreeVersion,
   removePassiveNodeWithWeaponSets,
   resolveCanonicalPassiveNodeId,
 } from '@webpob/data';
@@ -105,6 +106,7 @@ interface WebPobState {
 
   // Character & Tree
   setBuildMeta: (patch: Partial<Pick<Build, 'name' | 'level' | 'classId' | 'ascendancyId' | 'secondaryAscendancyId' | 'activeWeaponSet' | 'bandit' | 'notes'>>) => void;
+  setTreeVersion: (treeVersion: string) => Promise<void>;
   togglePassiveNode: (nodeId: number) => void;
   unallocatePassiveNode: (nodeId: number) => void;
   setAttributeOverride: (nodeId: number, attr: 'str' | 'dex' | 'int' | null) => void;
@@ -237,6 +239,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
   const initialExperiments = resolveInitialExperiments(experimentSearch, loadPersistedExperiments());
   if (parseExperimentQuery(experimentSearch).mode === 'clear') savePersistedExperiments(null);
   let calcSeq = 0;
+  let treeVersionSeq = 0;
 
   const scheduleCalc = (targetBuild: Build): Promise<void> => {
     const ticket = ++calcSeq;
@@ -675,6 +678,39 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         });
       }
       return picked;
+    },
+
+    setTreeVersion: async (requestedVersion) => {
+      const nextVersion = normalizeTreeVersion(requestedVersion);
+      if (!nextVersion) return;
+      const ticket = ++treeVersionSeq;
+      const initialBuild = get().build;
+      if (normalizeTreeVersion(initialBuild.tree.treeVersion) === nextVersion && hasOfficialTreeLoaded(initialBuild.game, nextVersion)) return;
+      const tree = await loadOfficialTree(initialBuild.game, '/data', nextVersion);
+      const cur = get().build;
+      if (ticket !== treeVersionSeq || cur.id !== initialBuild.id || cur.game !== initialBuild.game || cur.tree.treeVersion !== initialBuild.tree.treeVersion || cur.activeTreeSpecIndex !== initialBuild.activeTreeSpecIndex) return;
+      if (normalizeTreeVersion(tree.version) !== nextVersion) throw new Error('Requested passive tree version is unavailable');
+      const exists = (id: number) => Boolean(tree.nodes[id]);
+      const prune = <T,>(entries: Record<number, T> | undefined) => entries && Object.fromEntries(Object.entries(entries).filter(([id]) => exists(Number(id))));
+      const startId = tree.classStartNodeIds[cur.classId];
+      const activeIndex = Math.max(0, Math.min((cur.treeSpecs?.length ?? 1) - 1, cur.activeTreeSpecIndex ?? 0));
+      const nextTree = {
+        ...cur.tree,
+        title: cur.treeSpecs?.[activeIndex]?.title ?? cur.tree.title,
+        treeVersion: nextVersion,
+        allocatedNodeIds: [...new Set([...cur.tree.allocatedNodeIds.filter(exists), ...(startId === undefined ? [] : [startId])])],
+        weaponSet1NodeIds: cur.tree.weaponSet1NodeIds.filter(exists),
+        weaponSet2NodeIds: cur.tree.weaponSet2NodeIds.filter(exists),
+        attributeOverrides: prune(cur.tree.attributeOverrides),
+        masteryEffects: prune(cur.tree.masteryEffects) ?? {},
+        socketedJewels: prune(cur.tree.socketedJewels),
+        nodeOverrides: prune(cur.tree.nodeOverrides),
+        clusterNodeIds: cur.tree.clusterNodeIds?.filter(exists),
+      };
+      set({ treeRevision: get().treeRevision + 1 });
+      await commitBuild({ ...cur, tree: nextTree,
+        treeSpecs: cur.treeSpecs?.map((spec, index) => index === activeIndex ? { ...nextTree, title: spec.title } : spec),
+      });
     },
 
     setBuildMeta: (patch) => {
