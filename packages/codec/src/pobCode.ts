@@ -5,6 +5,7 @@ import {
   KeywordFlag,
   ModFlag,
   POE1_NESTED_EXPANSION_SOCKET_IDS,
+  sanitizeOrderIdsForSpec,
   type Build,
   type EquipmentSlotId,
   type GameId,
@@ -328,6 +329,11 @@ export function buildToPobXml(build: Build): string {
       for (const id of spec.weaponSet2NodeIds) allNodesSet.add(id);
     }
     const nodesStr = [...allNodesSet].join(',');
+    const allocOrder = sanitizeOrderIdsForSpec(spec.allocationOrder, allNodesSet);
+    const ascOrder = sanitizeOrderIdsForSpec(spec.ascendancyAllocationOrder, allNodesSet);
+    const allocationOrderAttrs =
+      (allocOrder?.length ? ` webpobAllocationOrder="${allocOrder.join(',')}"` : '') +
+      (ascOrder?.length ? ` webpobAscendancyOrder="${ascOrder.join(',')}"` : '');
     const ws1Str = spec.weaponSet1NodeIds.join(',');
     const ws2Str = spec.weaponSet2NodeIds.join(',');
     const wsAttrs =
@@ -364,7 +370,7 @@ export function buildToPobXml(build: Build): string {
 
     if (jewelSockets.length > 0 || hasWsChildren || hasOverrides) {
       lines.push(
-        `    <Spec title="${escapeXml(spec.title)}" treeVersion="${escapeXml(spec.treeVersion)}" classId="${classNum}" ascendClassId="${ascendClassNum}"${secondaryAscSpecAttr}${poe2InternalClassAttrs} nodes="${nodesStr}"${wsAttrs}${masteryAttr}${variantAttr}>`,
+        `    <Spec title="${escapeXml(spec.title)}" treeVersion="${escapeXml(spec.treeVersion)}" classId="${classNum}" ascendClassId="${ascendClassNum}"${secondaryAscSpecAttr}${poe2InternalClassAttrs} nodes="${nodesStr}"${wsAttrs}${masteryAttr}${variantAttr}${allocationOrderAttrs}>`,
       );
       if (build.game === 'poe2' && spec.weaponSet1NodeIds.length > 0) {
         lines.push(`      <WeaponSet1 nodes="${ws1Str}" />`);
@@ -394,7 +400,7 @@ export function buildToPobXml(build: Build): string {
       lines.push(`    </Spec>`);
     } else {
       lines.push(
-        `    <Spec title="${escapeXml(spec.title)}" treeVersion="${escapeXml(spec.treeVersion)}" classId="${classNum}" ascendClassId="${ascendClassNum}"${secondaryAscSpecAttr}${poe2InternalClassAttrs} nodes="${nodesStr}"${wsAttrs}${masteryAttr}${variantAttr} />`,
+        `    <Spec title="${escapeXml(spec.title)}" treeVersion="${escapeXml(spec.treeVersion)}" classId="${classNum}" ascendClassId="${ascendClassNum}"${secondaryAscSpecAttr}${poe2InternalClassAttrs} nodes="${nodesStr}"${wsAttrs}${masteryAttr}${variantAttr}${allocationOrderAttrs} />`,
       );
     }
   }
@@ -882,6 +888,13 @@ function parseNodeList(raw: string | undefined): number[] {
     .filter((n) => Number.isFinite(n) && n > 0);
 }
 
+function parseAllocationOrderIds(raw: string | undefined): number[] {
+  return (raw ?? '').split(',')
+    .map((token) => token.trim())
+    .filter((token) => /^\d+$/.test(token))
+    .map(Number);
+}
+
 function parsePositiveIntAttr(raw: string | undefined): number | undefined {
   if (raw === undefined || raw.trim() === '') return undefined;
   const n = Number(raw);
@@ -1184,6 +1197,16 @@ export function xmlToBuild(xml: string): Build {
     if (specStartNodeId && !allocatedNodeIds.includes(specStartNodeId)) {
       allocatedNodeIds = [specStartNodeId, ...allocatedNodeIds];
     }
+    // Preserve imported order before official tree hydration; membership in this spec is sufficient.
+    const specAllocatedSet = new Set([
+      ...allocatedNodeIds, ...clusterNodeIds, ...weaponSet1NodeIds, ...weaponSet2NodeIds,
+    ]);
+    const allocationOrder = sanitizeOrderIdsForSpec(
+      parseAllocationOrderIds(specAttrs.webpobAllocationOrder), specAllocatedSet,
+    );
+    const ascendancyAllocationOrder = sanitizeOrderIdsForSpec(
+      parseAllocationOrderIds(specAttrs.webpobAscendancyOrder), specAllocatedSet,
+    );
     // Preserve ALL <Spec><Sockets> jewel nodeIds (including Voices / cluster jewel / legacy socket IDs absent from tree.nodes)
     const specJewels: Record<number, string> = {};
     const jewelSocketRegex = /<Socket\b([^>]*)\/?>/gi;
@@ -1229,6 +1252,8 @@ export function xmlToBuild(xml: string): Build {
       title: specAttrs.title || (treeSpecs.length === 0 ? 'Default' : `Spec ${treeSpecs.length + 1}`),
       treeVersion: specAttrs.treeVersion || specTree.version,
       allocatedNodeIds,
+      ...(allocationOrder ? { allocationOrder } : {}),
+      ...(ascendancyAllocationOrder ? { ascendancyAllocationOrder } : {}),
       ...(clusterNodeIds.length > 0 ? { clusterNodeIds } : {}),
       weaponSet1NodeIds,
       weaponSet2NodeIds,

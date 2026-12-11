@@ -1,8 +1,11 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import type { Build, GameId, TreeSpec } from '@webpob/core';
 import {
   createSamplePoe1Build,
   createSamplePoe2Build,
   resolveDefaultEnemyDefences,
+  getTreeForGame,
 } from '@webpob/data';
 import { buildToPobXml, encodeBuildToPobCode, importBuildFromCode, xmlToBuild } from './index.js';
 
@@ -272,6 +275,197 @@ describe('pobCode enemy defense config round-trip & upstream defaults', () => {
       const xml = `<PathOfBuilding><Build ${attrs} /><Tree activeSpec="1"><Spec treeVersion="1_0" nodes="" /></Tree><Skills /><Items /></PathOfBuilding>`;
       const decoded = importBuildFromCode(xml).build;
       expect(decoded.game, attrs).toBe('poe2');
+    }
+  });
+});
+
+function allocationOrderBuild(game: GameId): Build {
+  const build = game === 'poe1' ? createSamplePoe1Build() : createSamplePoe2Build();
+  const version = game === 'poe1' ? '3_30' : '1_0';
+  // Use shipped IDs without registering/hydrating a tree: these tests also exercise cold URL imports.
+  const payload = JSON.parse(readFileSync(new URL(
+    `../../../apps/web/public/data/${game}-tree-${version}.json`, import.meta.url,
+  ), 'utf8')) as { nodes: Array<{ id: number; k: string; asc?: string; st?: string[] }> };
+  const primary = payload.nodes.filter(n => !n.asc && n.k === 's').slice(0, 5).map(n => n.id);
+  const ascName = game === 'poe1' ? 'Elementalist' : 'Stormweaver';
+  const asc = payload.nodes.filter(n => n.asc === ascName && n.st?.length).slice(0, 2).map(n => n.id);
+  const bloodline = game === 'poe1'
+    ? payload.nodes.filter(n => n.asc === 'bloodline_aul' && n.st?.length).slice(0, 2).map(n => n.id) : [];
+  expect(primary).toHaveLength(5);
+  expect(asc).toHaveLength(2);
+  if (game === 'poe1') expect(bloodline).toHaveLength(2);
+  build.classId = game === 'poe1' ? 'Witch' : 'Sorceress';
+  build.ascendancyId = ascName;
+  build.treeSpecs = undefined;
+  build.activeTreeSpecIndex = undefined;
+  build.tree = {
+    title: 'Allocation order', treeVersion: version, masteryEffects: {},
+    allocatedNodeIds: [...(game === 'poe1' ? primary : primary.slice(0, 2)), ...asc, ...bloodline],
+    weaponSet1NodeIds: game === 'poe2' ? [primary[2]!, primary[4]!] : [],
+    weaponSet2NodeIds: game === 'poe2' ? [primary[3]!] : [],
+    ...(game === 'poe1' ? { clusterNodeIds: [65536, 65537], secondaryAscendancyId: 'bloodline_aul' } : {}),
+    allocationOrder: game === 'poe1'
+      ? [primary[1]!, primary[0]!, 65537, ...primary.slice(2), 65536]
+      : [primary[1]!, primary[2]!, primary[3]!, primary[0]!, primary[4]!],
+    ascendancyAllocationOrder: game === 'poe1'
+      ? [asc[1]!, bloodline[1]!, asc[0]!, bloodline[0]!] : [asc[1]!, asc[0]!],
+  };
+  return build;
+}
+
+function roundTrips(build: Build): Build[] {
+  const xml = buildToPobXml(build);
+  const shareUrl = new URL(`https://example.test/#pob=${encodeBuildToPobCode(build)}`);
+  // The frontend takes the #pob= payload and passes it to the public codec entrypoint.
+  return [xmlToBuild(xml), importBuildFromCode(shareUrl.hash.slice('#pob='.length)).build];
+}
+
+function expectOrders(actual: TreeSpec, expected: TreeSpec): void {
+  expect(actual.allocationOrder).toEqual(expected.allocationOrder);
+  expect(actual.ascendancyAllocationOrder).toEqual(expected.ascendancyAllocationOrder);
+  if (!expected.allocationOrder) expect(actual).not.toHaveProperty('allocationOrder');
+  if (!expected.ascendancyAllocationOrder) expect(actual).not.toHaveProperty('ascendancyAllocationOrder');
+}
+
+describe('passive allocation order XML and #pob= share-code round-trips', () => {
+  it.each(['poe1', 'poe2'] as const)('preserves exact %s order before official tree hydration', game => {
+    const build = allocationOrderBuild(game);
+    const coldTree = getTreeForGame(game, build.tree.treeVersion);
+    expect(Object.keys(coldTree.nodes).length).toBeLessThan(500);
+    expect(build.tree.allocationOrder!.some(id => !coldTree.nodes[id])).toBe(true);
+    const xml = buildToPobXml(build);
+    expect(xml).toContain(` webpobAllocationOrder="${build.tree.allocationOrder!.join(',')}"`);
+    expect(xml).toContain(` webpobAscendancyOrder="${build.tree.ascendancyAllocationOrder!.join(',')}"`);
+    for (const decoded of roundTrips(build)) {
+      expect(decoded.game).toBe(game);
+      expectOrders(decoded.tree, build.tree);
+      expect(decoded.tree.weaponSet1NodeIds).toEqual(build.tree.weaponSet1NodeIds);
+      expect(decoded.tree.weaponSet2NodeIds).toEqual(build.tree.weaponSet2NodeIds);
+      if (game === 'poe1') {
+        expect(decoded.tree.clusterNodeIds).toEqual([65536, 65537]);
+        expect(decoded.tree.secondaryAscendancyId).toBe('bloodline_aul');
+      }
+    }
+  });
+
+  it.each(['poe1', 'poe2'] as const)('round-trips %s metadata on both self-closing and socket-containing Specs', game => {
+    const build = allocationOrderBuild(game);
+    build.tree.allocatedNodeIds.push(...build.tree.weaponSet1NodeIds, ...build.tree.weaponSet2NodeIds);
+    build.tree.weaponSet1NodeIds = [];
+    build.tree.weaponSet2NodeIds = [];
+    const selfClosingXml = buildToPobXml(build);
+    expect(selfClosingXml).toMatch(/<Spec\b[^>]*webpobAllocationOrder="[^"]+" webpobAscendancyOrder="[^"]+" \/>/);
+    for (const decoded of roundTrips(build)) expectOrders(decoded.tree, build.tree);
+
+    build.items = { ...build.items, order_jewel: {
+      id: 'order_jewel', name: 'Order Jewel', baseName: 'Cobalt Jewel', rarity: 'RARE',
+      slotType: 'Any', quality: 0, implicits: [], explicits: ['+10 to Intelligence'],
+    } };
+    build.tree.socketedJewels = { 60735: 'order_jewel' };
+    const expandedXml = buildToPobXml(build);
+    expect(expandedXml).toMatch(/<Spec\b[^>]*webpobAllocationOrder="[^"]+" webpobAscendancyOrder="[^"]+">\s*<Sockets>/);
+    expect(expandedXml).toContain('</Sockets>');
+    expect(expandedXml).toContain('</Spec>');
+    for (const decoded of roundTrips(build)) {
+      expectOrders(decoded.tree, build.tree);
+      expect(decoded.tree.socketedJewels?.[60735]).toBeTruthy();
+    }
+  });
+
+  it.each(['poe1', 'poe2'] as const)('keeps %s multi-spec orders independent with either active index', game => {
+    for (const secondHasOrder of [false, true]) {
+      for (const activeIndex of [0, 1]) {
+        const build = allocationOrderBuild(game);
+        const first = build.tree;
+        const second: TreeSpec = { ...first, title: 'Second spec',
+          allocationOrder: secondHasOrder ? [...first.allocationOrder!].reverse() : undefined,
+          ascendancyAllocationOrder: secondHasOrder ? [...first.ascendancyAllocationOrder!].reverse() : undefined,
+        };
+        build.treeSpecs = [first, second];
+        build.activeTreeSpecIndex = activeIndex;
+        build.tree = build.treeSpecs[activeIndex]!;
+        for (const decoded of roundTrips(build)) {
+          expect(decoded.treeSpecs).toHaveLength(2);
+          expect(decoded.activeTreeSpecIndex).toBe(activeIndex);
+          expectOrders(decoded.treeSpecs![0]!, first);
+          expectOrders(decoded.treeSpecs![1]!, second);
+          expectOrders(decoded.tree, build.tree);
+        }
+      }
+    }
+  });
+
+  it.each(['poe1', 'poe2'] as const)('preserves either %s order field when the other is absent', game => {
+    for (const absent of ['allocationOrder', 'ascendancyAllocationOrder'] as const) {
+      const build = allocationOrderBuild(game);
+      delete build.tree[absent];
+      const xml = buildToPobXml(build);
+      expect(xml).not.toContain(absent === 'allocationOrder' ? 'webpobAllocationOrder' : 'webpobAscendancyOrder');
+      expect(xml).toContain(absent === 'allocationOrder' ? 'webpobAscendancyOrder' : 'webpobAllocationOrder');
+      for (const decoded of roundTrips(build)) expectOrders(decoded.tree, build.tree);
+    }
+  });
+
+  it.each(['poe1', 'poe2'] as const)('sanitizes invalid %s encode lists without mutating their source', game => {
+    const build = allocationOrderBuild(game);
+    const expected: TreeSpec = { ...build.tree };
+    const dirty = (ids: number[]) => [0, ids[0]!, ids[0]!, -1, 1.25, NaN, Infinity,
+      Number.MAX_SAFE_INTEGER + 1, 999999, ...ids.slice(1)];
+    build.tree = { ...build.tree, allocationOrder: dirty(build.tree.allocationOrder!),
+      ascendancyAllocationOrder: dirty(build.tree.ascendancyAllocationOrder!) };
+    const original = structuredClone(build.tree);
+    for (const decoded of roundTrips(build)) expectOrders(decoded.tree, expected);
+    expect(build.tree).toEqual(original);
+  });
+
+  it.each(['poe1', 'poe2'] as const)('strips invalid %s XML tokens and retains allocated rank order', game => {
+    const build = allocationOrderBuild(game);
+    const dirty = (ids: number[]) => `, ,0,-1,1.25,NaN,Infinity,9007199254740992,999999,` +
+      `${ids[0]}junk,0x${ids[0]!.toString(16)},${ids[0]}e0, ${ids[0]} ,${ids[0]},${ids.slice(1).join(',')},`;
+    const xml = buildToPobXml(build)
+      .replace(/webpobAllocationOrder="[^"]*"/, `webpobAllocationOrder="${dirty(build.tree.allocationOrder!)}"`)
+      .replace(/webpobAscendancyOrder="[^"]*"/, `webpobAscendancyOrder="${dirty(build.tree.ascendancyAllocationOrder!)}"`);
+    const decoded = xmlToBuild(xml);
+    expectOrders(decoded.tree, build.tree);
+    expectOrders(importBuildFromCode(encodeBuildToPobCode(decoded)).build.tree, build.tree);
+  });
+
+  it.each(['poe1', 'poe2'] as const)('omits %s metadata keys and attributes when both lists sanitize to empty', game => {
+    const build = allocationOrderBuild(game);
+    build.tree.allocationOrder = undefined;
+    build.tree.ascendancyAllocationOrder = undefined;
+    const legacyXml = buildToPobXml(build);
+    for (const raw of ['', ' , , ', '0,-1,1.5,NaN,999999,9007199254740992']) {
+      const xml = legacyXml.replace(/(<Spec\b)/, `$1 webpobAllocationOrder="${raw}" webpobAscendancyOrder="${raw}"`);
+      const decoded = xmlToBuild(xml);
+      expectOrders(decoded.tree, build.tree);
+    }
+    for (const ids of [[], [0, -1, 999999, NaN]]) {
+      build.tree.allocationOrder = ids;
+      build.tree.ascendancyAllocationOrder = ids;
+      expect(buildToPobXml(build)).toBe(legacyXml);
+    }
+  });
+
+  it.each(['poe1', 'poe2'] as const)('preserves legacy %s XML bytes and whitespace when order metadata is absent', game => {
+    const build = allocationOrderBuild(game);
+    const orderedXml = buildToPobXml(build);
+    delete build.tree.allocationOrder;
+    delete build.tree.ascendancyAllocationOrder;
+    const legacyXml = buildToPobXml(build);
+    expect(legacyXml).not.toContain('webpobAllocationOrder');
+    expect(legacyXml).not.toContain('webpobAscendancyOrder');
+    expect(legacyXml).toBe(orderedXml.replace(/ webpob(?:AllocationOrder|AscendancyOrder)="[^"]*"/g, ''));
+    for (const decoded of roundTrips(build)) expectOrders(decoded.tree, build.tree);
+
+    // Pin the original self-closing Spec spelling, including exactly one space before />.
+    build.tree = { title: 'Legacy', treeVersion: game === 'poe1' ? '3_30' : '1_0',
+      allocatedNodeIds: [54447], weaponSet1NodeIds: [], weaponSet2NodeIds: [], masteryEffects: {} };
+    const line = buildToPobXml(build).split('\n').find(value => value.includes('<Spec '));
+    if (game === 'poe1') {
+      expect(line).toBe('    <Spec title="Legacy" treeVersion="3_30" classId="3" ascendClassId="2" nodes="54447" />');
+    } else {
+      expect(line).toBe('    <Spec title="Legacy" treeVersion="1_0" classId="7" ascendClassId="1" classInternalId="7" ascendancyInternalId="Sorceress1" nodes="54447" weaponSet1Nodes="" weaponSet2Nodes="" />');
     }
   });
 });
