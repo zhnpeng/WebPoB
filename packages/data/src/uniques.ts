@@ -1,6 +1,6 @@
 import type { EquipmentSlotId, GameId, Item } from '@webpob/core';
 import { getBaseItemStats } from './baseItems.js';
-import { applyLocaleOverlayToUniques } from './localeOverlay.js';
+import { applyLocaleOverlayToUniques, getLocaleOverlay } from './localeOverlay.js';
 import { fetchVersionedDataJson, loadDataManifest } from './manifestResolver.js';
 
 export interface CompactUniqueVariant {
@@ -92,8 +92,9 @@ export function refreshUniqueLocaleIndex(game: GameId): void {
         uniqueNameEnToOfficialBaseZh[game].set(enKey, u.bz);
       }
     }
-    if (u.zhTw && !uniqueNameEnToZhTw[game].has(enKey)) {
-      uniqueNameEnToZhTw[game].set(enKey, u.zhTw);
+    if (u.zhTw) {
+      if (!uniqueNameEnToZhTw[game].has(enKey)) uniqueNameEnToZhTw[game].set(enKey, u.zhTw);
+      if (!uniqueNameZhToEn[game].has(u.zhTw)) uniqueNameZhToEn[game].set(u.zhTw, u.en);
     }
     const baseKey = u.b.trim().toLowerCase();
     if (u.bz && !uniqueBaseEnToZh[game].has(baseKey)) {
@@ -101,6 +102,15 @@ export function refreshUniqueLocaleIndex(game: GameId): void {
     }
     if (u.bzTw && !uniqueBaseEnToZhTw[game].has(baseKey)) {
       uniqueBaseEnToZhTw[game].set(baseKey, u.bzTw);
+    }
+  }
+  const twOverlay = getLocaleOverlay(game, 'zh-TW');
+  if (twOverlay?.uniques) {
+    for (const [en, tw] of Object.entries(twOverlay.uniques)) {
+      const twTrim = typeof tw === 'string' ? tw.trim() : '';
+      if (twTrim && /[\u3400-\u9fff]/.test(twTrim) && !uniqueNameZhToEn[game].has(twTrim)) {
+        uniqueNameZhToEn[game].set(twTrim, en);
+      }
     }
   }
 }
