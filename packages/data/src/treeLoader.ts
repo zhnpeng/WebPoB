@@ -93,6 +93,8 @@ export interface CompactGemLevelEntry {
   cc?: number;
   mc?: number;
   st?: string[];
+  stZh?: string[];
+  stZhTw?: string[];
   cmods?: CompactCompiledMod[];
   sdata?: Record<string, number>;
 }
@@ -153,6 +155,8 @@ export interface CompactGemEntry {
   de?: number;
   mc?: number;
   st?: string[];
+  stZh?: string[];
+  stZhTw?: string[];
   cmods?: CompactCompiledMod[];
   qmods?: CompactCompiledMod[];
   sdata?: Record<string, number | boolean | string>;
@@ -2061,6 +2065,8 @@ function synthesizeGemDefinition(
           },
         }
       : {}),
+    ...(Array.isArray(entry.stZh) && entry.stZh.length > 0 ? { statsZh: entry.stZh } : {}),
+    ...(Array.isArray(entry.stZhTw) && entry.stZhTw.length > 0 ? { statsZhTw: entry.stZhTw } : {}),
     ...(Array.isArray(entry.reqLv) && entry.reqLv.length === 2
       ? { reqLevels: [entry.reqLv[0], entry.reqLv[1]] as [number, number] }
       : {}),
