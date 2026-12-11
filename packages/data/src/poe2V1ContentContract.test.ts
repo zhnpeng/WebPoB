@@ -10,7 +10,11 @@ import {
   resolveBaseItemName,
   type CompactBaseItemsPayload,
 } from './baseItems.js';
-import type { CompactUniquesPayload } from './uniques.js';
+import {
+  lookupUniqueNameEnFromZh,
+  registerUniques,
+  type CompactUniquesPayload,
+} from './uniques.js';
 import { registerLocaleOverlay, applyLocaleOverlayToUniques, type LocaleOverlayPack } from './localeOverlay.js';
 import { registerGemsData, type CompactGemsPayload } from './treeLoader.js';
 
@@ -129,6 +133,19 @@ describe('PoE 2 1.0.0.1 official content contract (gems, bases, runes, i18n)', (
     } finally {
       registerLocaleOverlay('poe2', 'zh-TW', official);
     }
+  });
+
+  it('reverse-resolves official Traditional Chinese unique names back to English in PoE 1 and PoE 2', () => {
+    registerUniques(readJson<CompactUniquesPayload>('poe2-uniques.json'));
+    registerLocaleOverlay('poe2', 'zh-TW', readJson<LocaleOverlayPack>('poe2-i18n-zh-TW.json'));
+    registerUniques(readJson<CompactUniquesPayload>('poe1-uniques.json'));
+    registerLocaleOverlay('poe1', 'zh-TW', readJson<LocaleOverlayPack>('poe1-i18n-zh-TW.json'));
+
+    expect(lookupUniqueNameEnFromZh('夏烏拉之眼', 'poe2')).toBe('Eye of Chayula');
+    expect(lookupUniqueNameEnFromZh('拒絕命運', 'poe2')).toBe('Defiance of Destiny');
+    expect(lookupUniqueNameEnFromZh('時空之物', 'poe2')).toBe('Temporalis');
+    expect(lookupUniqueNameEnFromZh('獵首', 'poe1')).toBe('Headhunter');
+    expect(lookupUniqueNameEnFromZh('魔血', 'poe1')).toBe('Mageblood');
   });
 
   it('round-trips Cursed Blade and Hexed Blade without ambiguous Chinese aliases', () => {
