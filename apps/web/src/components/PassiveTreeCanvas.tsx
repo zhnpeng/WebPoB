@@ -1,4 +1,12 @@
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+
+const ALLOCATION_ORDER_COLORS = {
+  shared: { border: '#f59e0b', text: '#fef3c7' },
+  set1: { border: '#22d3ee', text: '#cffafe' },
+  set2: { border: '#e879f9', text: '#fae8ff' },
+  asc: { border: '#fbbf24', text: '#fde68a' },
+  bloodline: { border: '#fb7185', text: '#ffe4e6' },
+};
 import {
   Camera,
   Check,
@@ -11,6 +19,7 @@ import {
   Trash2,
   Flame,
   ListTree,
+  ListOrdered,
   Loader2,
   Maximize2,
   Minimize2,
@@ -25,6 +34,8 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import {
+  buildAllocationOrderBadgeMap,
+  type AllocationOrderBadge,
   getCleanItemModLines,
   stripItemModTags,
   type Item,
@@ -224,6 +235,8 @@ export function PassiveTreeCanvas() {
     treeRevision,
     treePaintMode,
     treeFocusMode,
+    showAllocationOrder,
+    toggleAllocationOrder,
     toggleTreeFocusMode,
     setTreeFocusMode,
     setTreePaintMode,
@@ -698,6 +711,57 @@ export function PassiveTreeCanvas() {
     return { x: cx, y: cy, radius: maxDist + 180, count: secNodes.length };
   }, [visibleNodes, build.game, secondaryAscTreeKey]);
 
+  // Synthesize PoE 1 Cluster Jewel sub-graphs recursively (Large -> Medium -> Small) with exact PoB 1 proxy geometry
+  const clusterSubGraphs = useMemo(
+    () => synthesizePoE1ClusterSubgraphs(build, tree, isOfficialFull),
+    [build, tree, isOfficialFull],
+  );
+
+  const allocationOrderBadges = useMemo(() => {
+    if (!showAllocationOrder) return new Map<number, AllocationOrderBadge>();
+    const primaryRootIds = [tree.classStartNodeIds[build.classId], ...resolveActiveAlternateClassStartIds(build, tree)]
+      .filter((id): id is number => id !== undefined);
+    const ascendancyRootIds = [getAscendancyStartNodeId(tree, build.ascendancyId),
+      build.game === 'poe1' ? getAscendancyStartNodeId(tree, build.secondaryAscendancyId) : undefined,
+    ].filter((id): id is number => id !== undefined);
+    // Match the store's connected cluster graph so a later main-tree click never
+    // displaces earlier cluster steps merely because they are absent from static data.
+    const nodes = { ...tree.nodes };
+    for (const subgraph of clusterSubGraphs) {
+      for (const node of subgraph.nodes) {
+        nodes[node.id] = { ...nodes[node.id], id: node.id, kind: node.kind,
+          name: { en: node.name, zh: node.nameZh ?? node.name },
+          x: node.x, y: node.y, stats: [], adjacent: [...(nodes[node.id]?.adjacent ?? [])] };
+      }
+    }
+    for (const subgraph of clusterSubGraphs) {
+      for (const edge of subgraph.connectors) {
+        for (const [from, to] of [[edge.fromId, edge.toId], [edge.toId, edge.fromId]] as const) {
+          const node = nodes[from];
+          if (node && !node.adjacent.includes(to)) nodes[from] = { ...node, adjacent: [...node.adjacent, to] };
+        }
+      }
+    }
+    return buildAllocationOrderBadgeMap(clusterSubGraphs.length ? { ...tree, nodes } : tree,
+      build.tree, primaryRootIds, ascendancyRootIds);
+  }, [showAllocationOrder, tree, build, clusterSubGraphs]);
+
+  const orderBadgePill = (nodeId: number) => {
+    const badge = showAllocationOrder ? allocationOrderBadges.get(nodeId) : undefined;
+    if (!badge) return null;
+    const colors = ALLOCATION_ORDER_COLORS[badge.kind];
+    return <span data-testid="tree-node-order-badge"
+      className="inline-flex items-center gap-1 rounded-full border bg-[#0a0d16] px-2 py-0.5 text-[11px] font-bold tabular-nums"
+      style={{ borderColor: colors.border, color: colors.text }}>
+      {badge.kind === 'asc'
+        ? uiText(locale, `升华顺序 ${badge.label}`, `Ascendancy ${badge.label}`, `昇華順序 ${badge.label}`)
+        : badge.kind === 'bloodline'
+          ? uiText(locale, `血脉顺序 ${badge.label}`, `Bloodline ${badge.label}`, `血脈順序 ${badge.label}`)
+          : uiText(locale, `加点顺序 #${badge.label}`, `Order #${badge.label}`, `點法順序 #${badge.label}`)}
+      {(badge.kind === 'set1' || badge.kind === 'set2') && <span className="opacity-70">{badge.kind === 'set1' ? 'I' : 'II'}</span>}
+    </span>;
+  };
+
   // Expose live projected ascendancy, camera focus & coordinate-dedup geometry metrics for browser E2E drift detection
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -722,6 +786,8 @@ export function PassiveTreeCanvas() {
     }
     const safeZoom = Math.max(1e-6, camera.zoom);
     (window as unknown as Record<string, unknown>).__WEBPOB_TREE_METRICS__ = {
+      getAllocationOrderMap: (): Record<string, AllocationOrderBadge> => showAllocationOrder
+        ? Object.fromEntries([...allocationOrderBadges].map(([id, badge]) => [String(id), { ...badge }])) : {},
       game: build.game,
       classId: build.classId,
       ascendancyId: build.ascendancyId,
@@ -793,6 +859,8 @@ export function PassiveTreeCanvas() {
     timelessAnnotations,
     camera,
     isOfficialFull,
+    showAllocationOrder,
+    allocationOrderBadges,
   ]);
 
   const bloodlineDef = useMemo(
@@ -812,12 +880,6 @@ export function PassiveTreeCanvas() {
     }
     return count;
   }, [build.tree.allocatedNodeIds, secondaryAscTreeKey, secondaryAscStartNodeId, tree]);
-
-  // Synthesize PoE 1 Cluster Jewel sub-graphs recursively (Large -> Medium -> Small) with exact PoB 1 proxy geometry
-  const clusterSubGraphs = useMemo(
-    () => synthesizePoE1ClusterSubgraphs(build, tree, isOfficialFull),
-    [build, tree, isOfficialFull],
-  );
 
   // Expose live Canvas cluster geometry & binding invariants for deterministic browser E2E verification
   useEffect(() => {
@@ -2059,6 +2121,20 @@ export function PassiveTreeCanvas() {
     }
 
     // 2. Draw visible nodes with LOD
+    const pendingOrderBadges: Array<{ x: number; y: number; badge: AllocationOrderBadge; r: number }> = [];
+    const maxPrimaryStep = Math.max(0, ...[...allocationOrderBadges.values()]
+      .filter(badge => badge.kind === 'shared' || badge.kind === 'set1' || badge.kind === 'set2')
+      .map(badge => badge.step));
+    const collectOrderBadge = (id: number, x: number, y: number, r: number, kind: string, highlighted: boolean) => {
+      if (!showAllocationOrder || allocationOrderBadges.size === 0) return;
+      const badge = allocationOrderBadges.get(id);
+      if (!badge || x < viewMinX || x > viewMaxX || y < viewMinY || y > viewMaxY) return;
+      if (!isOfficialFull || camera.zoom >= 0.055 || ['keystone', 'notable', 'jewel'].includes(kind) ||
+          badge.kind === 'asc' || badge.kind === 'bloodline' || highlighted || badge.step === 1 ||
+          badge.step % 10 === 0 || badge.step === maxPrimaryStep) {
+        pendingOrderBadges.push({ x, y, r, badge });
+      }
+    };
     const showKeystoneLabels = isOfficialFull ? camera.zoom >= 0.055 : true;
     const showNotableLabels = isOfficialFull ? camera.zoom >= 0.14 : true;
     const showSmallLabels = isOfficialFull ? camera.zoom >= 0.34 : camera.zoom >= 0.95;
@@ -2435,6 +2511,8 @@ export function PassiveTreeCanvas() {
 
       // Transformation markers stay above the official artwork and outside its frame.
       const visualRadius = r * (spritePlan?.frame ? spritePlan.frameDiameterScale : 1);
+      collectOrderBadge(node.id, node.x, node.y, visualRadius, node.kind,
+        isHovered || isSearchHit || isJumpHighlighted || sameNameHighlightSet.has(node.id));
       if (timelessAnn) {
         const isReplace = timelessAnn.mode === 'replace';
         const haloR = visualRadius + 10 * (isOfficialFull ? 2 : 1);
@@ -2588,6 +2666,7 @@ export function PassiveTreeCanvas() {
       for (const cn of sg.nodes) {
         const cr = getNodeRadius(cn.kind, isOfficialFull);
         const isClusterHovered = hoveredClusterNode?.id === cn.id || highlightedNodeId === cn.id;
+        collectOrderBadge(cn.id, cn.x, cn.y, cr, cn.kind, isClusterHovered);
 
         if (isClusterHovered) {
           ctx.beginPath();
@@ -2685,9 +2764,36 @@ export function PassiveTreeCanvas() {
       ctx.restore();
     }
 
+    // Capsules are painted last so connectors, sprites and labels cannot obscure steps.
+    if (pendingOrderBadges.length > 0) {
+      ctx.save();
+      const fontPx = Math.min(12, Math.max(10, 10 + camera.zoom * 4)) * invZoom;
+      ctx.font = `700 ${fontPx}px ui-monospace, monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = invZoom;
+      for (const { x, y, r, badge } of pendingOrderBadges) {
+        const bx = x + r * 0.72;
+        const by = y - r * 0.72;
+        const width = Math.max(17 * invZoom, ctx.measureText(badge.label).width + 8 * invZoom);
+        const height = fontPx + 5 * invZoom;
+        const colors = ALLOCATION_ORDER_COLORS[badge.kind];
+        ctx.beginPath();
+        ctx.roundRect(bx - width / 2, by - height / 2, width, height, height / 2);
+        ctx.fillStyle = 'rgba(10, 13, 22, 0.92)';
+        ctx.fill();
+        ctx.strokeStyle = colors.border;
+        ctx.stroke();
+        ctx.fillStyle = colors.text;
+        ctx.fillText(badge.label, bx, by);
+      }
+      ctx.restore();
+    }
     ctx.restore();
   }, [
     camera,
+    showAllocationOrder,
+    allocationOrderBadges,
     jewelRings,
     jewelModalNodeId,
     visibleNodes,
@@ -3449,6 +3555,14 @@ export function PassiveTreeCanvas() {
             )}
 
             <div className="grid grid-cols-3 gap-1.5">
+              <button type="button" data-testid="mobile-tree-allocation-order-btn" aria-pressed={showAllocationOrder}
+                onClick={() => { toggleAllocationOrder(); setMobileToolsOpen(false); }}
+                className={`flex min-w-0 items-center justify-center gap-1 px-2 py-1.5 rounded border ${showAllocationOrder
+                  ? 'bg-amber-500/25 border-amber-400/60 text-amber-200'
+                  : 'bg-[#141824]/90 border-[#2a3147] text-zinc-300 hover:text-amber-200'}`}>
+                <ListOrdered className="w-3.5 h-3.5 shrink-0" />
+                <span>{uiText(locale, '加点顺序', 'Allocation Order', '點法順序')}</span>
+              </button>
               <button type="button" onClick={() => { fitAllocated(); setMobileToolsOpen(false); }} className="flex items-center justify-center gap-1 px-2 py-1.5 rounded border border-cyan-500/45 bg-cyan-500/15 text-cyan-200">
                 <Scan className="w-3.5 h-3.5" />{uiText(locale, '框选', 'Fit', '框選')}
               </button>
@@ -3849,6 +3963,16 @@ export function PassiveTreeCanvas() {
           >
             <ListTree className="w-3.5 h-3.5" />
             <span className="hidden 2xl:inline">{uiText(locale, '已点总览', 'Allocated', '已點總覽')}</span>
+          </button>
+          <button type="button" data-testid="tree-allocation-order-btn" aria-pressed={showAllocationOrder}
+            onClick={toggleAllocationOrder}
+            aria-label={uiText(locale, '加点顺序', 'Allocation Order', '點法順序')}
+            title={uiText(locale, '加点顺序：在已点天赋旁显示编号，便于制作开荒路线并随分享码传播', 'Allocation Order: show step numbers beside allocated passives for leveling guides & share links', '點法順序：在已點天賦旁顯示編號，便於製作開荒路線並隨分享碼傳播')}
+            className={`flex h-[30px] min-w-[30px] justify-center items-center gap-1 px-1.5 2xl:px-2 rounded border text-xs cursor-pointer transition whitespace-nowrap shrink-0 ${showAllocationOrder
+              ? 'bg-amber-500/25 border-amber-400/60 text-amber-200'
+              : 'bg-[#141824]/90 border-[#2a3147] text-zinc-300 hover:text-amber-200'}`}>
+            <ListOrdered className="w-3.5 h-3.5" />
+            <span className="hidden 2xl:inline">{uiText(locale, '加点顺序', 'Allocation Order', '點法順序')}</span>
           </button>
           <div ref={toolsMenuRef} className="relative">
             <button
@@ -5027,6 +5151,7 @@ export function PassiveTreeCanvas() {
             top: Math.min(mousePos.y + 18, (containerRef.current?.clientHeight ?? 600) - 220),
           }}
         >
+          {orderBadgePill(hoveredClusterNode.id)}
           <div className="flex items-center justify-between gap-2 border-b border-[#262d40] pb-1.5 mb-2">
             <div className="min-w-0">
               <div className="font-bold text-amber-200 text-sm truncate">
@@ -5145,6 +5270,7 @@ export function PassiveTreeCanvas() {
             maxHeight: maxTooltipHeight,
           }}
         >
+          {orderBadgePill(hoveredNode.id)}
           {timelessAnn && isTimelessReplace && (
             <div
               data-testid="timeless-tooltip-badge"
@@ -5407,6 +5533,7 @@ export function PassiveTreeCanvas() {
                     : 'border-amber-500/45'
             }`}
           >
+            {orderBadgePill(mobileInspectedNode.id)}
             {timelessAnn && isTimelessReplace && (
               <div className="inline-flex items-center gap-1 rounded border border-purple-400/50 bg-purple-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-purple-200 max-w-full truncate">
                 {uiText(

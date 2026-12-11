@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { hasSpecAllocationOrder, reconcileSpecAllocationOrder, type PassiveTreeData } from '@webpob/core';
 import {
   getPoe2ClassesForTree,
   isPoe2CharacterCompatible,
@@ -67,6 +68,7 @@ import {
   CLUSTER_NODE_SIGNAL_BIT,
   POE1_NESTED_PROXY_SOCKET_IDS,
   pruneDisconnectedClusterSubgraphNodes,
+  synthesizePoE1ClusterSubgraphs,
   toggleClusterSubgraphNode,
 } from '../utils/poe1/clusterSubgraphLayout';
 
@@ -87,6 +89,9 @@ interface WebPobState {
   activeTab: ActiveTab;
   treePaintMode: TreePaintMode;
   treeFocusMode: boolean;
+  showAllocationOrder: boolean;
+  setShowAllocationOrder: (enabled: boolean) => void;
+  toggleAllocationOrder: () => void;
   corsProxyUrl: string;
   dataLoading: boolean;
   calcReady: boolean;
@@ -253,6 +258,52 @@ function persistState(build: Build, locale: Locale): void {
 
 const initial = loadInitialBuild();
 
+function reconcileBuildAllocationOrder(
+  build: Build,
+  tree: PassiveTreeData,
+  opts?: { force?: boolean; appendedPath?: readonly number[] },
+): Build {
+  if (!opts?.force && !hasSpecAllocationOrder(build.tree)) return build;
+  const startId = tree.classStartNodeIds[build.classId];
+  const primaryRootIds = [startId, ...resolveActiveAlternateClassStartIds(build, tree)]
+    .filter((id): id is number => id !== undefined);
+  const ascendancyRootIds = [
+    getAscendancyStartNodeId(tree, build.ascendancyId),
+    build.game === 'poe1' ? getAscendancyStartNodeId(tree, build.secondaryAscendancyId) : undefined,
+  ].filter((id): id is number => id !== undefined);
+  // Generated cluster passives are absent from the static tree. Supply their edges
+  // so path appends and subsequent repairs obey the same prefix rules as the main tree.
+  let orderTree = tree;
+  if (build.game === 'poe1' && build.tree.clusterNodeIds?.length) {
+    const subgraphs = synthesizePoE1ClusterSubgraphs(build, tree);
+    if (subgraphs.length) {
+      const nodes = { ...tree.nodes };
+      for (const subgraph of subgraphs) {
+        for (const node of subgraph.nodes) {
+          nodes[node.id] = { ...nodes[node.id], id: node.id, kind: node.kind,
+            name: { en: node.name, zh: node.nameZh ?? node.name },
+            x: node.x, y: node.y, stats: [], adjacent: [...(nodes[node.id]?.adjacent ?? [])] };
+        }
+      }
+      for (const subgraph of subgraphs) {
+        for (const edge of subgraph.connectors) {
+          for (const [from, to] of [[edge.fromId, edge.toId], [edge.toId, edge.fromId]] as const) {
+            const node = nodes[from];
+            if (node && !node.adjacent.includes(to)) nodes[from] = { ...node, adjacent: [...node.adjacent, to] };
+          }
+        }
+      }
+      orderTree = { ...tree, nodes };
+    }
+  }
+  const result = reconcileSpecAllocationOrder({ tree: orderTree, spec: build.tree, primaryRootIds, ascendancyRootIds,
+    appendedPath: opts?.appendedPath });
+  return { ...build, tree: { ...build.tree,
+    allocationOrder: result.allocationOrder.length > 0 ? result.allocationOrder : undefined,
+    ascendancyAllocationOrder: result.ascendancyAllocationOrder.length > 0 ? result.ascendancyAllocationOrder : undefined,
+  } };
+}
+
 const MAX_HISTORY = 40;
 
 const DEFAULT_CORS_PROXY =
@@ -302,7 +353,13 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     const prevBuild = get().build;
     const reconciled = rawNext.game === 'poe2' && hasOfficialTreeLoaded(rawNext.game, rawNext.tree.treeVersion)
       ? reconcilePoe2Unlocks(prevBuild, rawNext, getTreeForGame(rawNext.game, rawNext.tree.treeVersion)) : rawNext;
-    const nextBuild = reconcileGrantedSkillGroups(normalizeActiveBuildSets(reconciled));
+    // Repair after unlock/jewel pruning too, then synchronize the active spec.
+    // Imports keep their exact metadata until their versioned tree has loaded.
+    const ordered = opts?.clearHistory ? reconciled : reconcileBuildAllocationOrder(
+      reconciled, getTreeForGame(reconciled.game, reconciled.tree.treeVersion),
+      { force: get().showAllocationOrder },
+    );
+    const nextBuild = reconcileGrantedSkillGroups(normalizeActiveBuildSets(ordered));
     persistState(nextBuild, get().locale);
     if (get().treeVersionError) set({ treeVersionError: null });
     if (opts?.clearHistory) {
@@ -379,6 +436,16 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     activeTab: 'tree',
     treePaintMode: 'shared',
     treeFocusMode: false,
+    showAllocationOrder: hasSpecAllocationOrder(initial.build.tree),
+    setShowAllocationOrder: (enabled) => {
+      set({ showAllocationOrder: enabled });
+      if (enabled) {
+        const cur = get().build;
+        void commitBuild(reconcileBuildAllocationOrder(cur, getTreeForGame(cur.game, cur.tree.treeVersion),
+          { force: true }), { recordHistory: false });
+      }
+    },
+    toggleAllocationOrder: () => get().setShowAllocationOrder(!get().showAllocationOrder),
     corsProxyUrl: DEFAULT_CORS_PROXY,
     dataLoading: !hasOfficialTreeLoaded(initial.build.game, initial.build.tree.treeVersion),
     calcReady: false,
@@ -666,25 +733,25 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     switchGame: (game) => {
       if (get().build.game === game) return;
       const sample = withPoe2DefaultTree(getSampleBuild(game));
-      set({ treePaintMode: 'shared' });
+      set({ treePaintMode: 'shared', showAllocationOrder: false });
       void commitBuild(sample, { clearHistory: true });
       void get().ensureOfficialDataLoaded(game);
     },
 
     loadSampleBuild: (game) => {
       const targetGame = game ?? get().build.game;
-      set({ treePaintMode: 'shared' });
+      set({ treePaintMode: 'shared', showAllocationOrder: false });
       void commitBuild(withPoe2DefaultTree(getSampleBuild(targetGame)), { clearHistory: true });
     },
 
     createNewBuild: (game) => {
       const targetGame = game ?? get().build.game;
-      set({ treePaintMode: 'shared' });
+      set({ treePaintMode: 'shared', showAllocationOrder: false });
       void commitBuild(withPoe2DefaultTree(createEmptyBuild(targetGame)), { clearHistory: true });
     },
 
     replaceBuild: async (nextBuild, options) => {
-      set({ treePaintMode: 'shared' });
+      set({ treePaintMode: 'shared', showAllocationOrder: hasSpecAllocationOrder(nextBuild.tree) });
       const snapshotBuild = nextBuild;
       const calcPromise = commitBuild(nextBuild, { clearHistory: true });
       // Imported builds may target a historical tree version (old share links). Load
@@ -853,6 +920,9 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           tree: {
             ...next.tree,
             allocatedNodeIds: [...new Set(seeded)],
+            allocationOrder: undefined,
+            ascendancyAllocationOrder: undefined,
+            clusterNodeIds: [],
             weaponSet1NodeIds: [],
             weaponSet2NodeIds: [],
           },
@@ -969,7 +1039,11 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         (rawNodeId >= CLUSTER_NODE_SIGNAL_BIT || POE1_NESTED_PROXY_SOCKET_IDS.has(rawNodeId))
       ) {
         const nextBuild = toggleClusterSubgraphNode(cur, tree, rawNodeId);
-        if (nextBuild !== cur) commitBuild(nextBuild);
+        if (nextBuild !== cur) commitBuild(reconcileBuildAllocationOrder(nextBuild, tree, {
+          force: get().showAllocationOrder,
+          appendedPath: [...nextBuild.tree.allocatedNodeIds, ...(nextBuild.tree.clusterNodeIds ?? [])]
+            .filter(id => !cur.tree.allocatedNodeIds.includes(id) && !cur.tree.clusterNodeIds?.includes(id)),
+        }));
         return;
       }
 
@@ -1053,7 +1127,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             otherSet.delete(id);
             targetSet.add(id);
           }
-          commitBuild({
+          commitBuild(reconcileBuildAllocationOrder({
             ...canonicalCur,
             tree: {
               ...canonicalCur.tree,
@@ -1061,7 +1135,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
               weaponSet1NodeIds: [...set1Set],
               weaponSet2NodeIds: [...set2Set],
             },
-          });
+          }, tree, { force: get().showAllocationOrder, appendedPath: path }));
           return;
         }
         return;
@@ -1088,7 +1162,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         if (path.length === 0 || path.some(id => !areNodeUnlockConstraintsMet(tree.nodes[id], unlockSet, cur.ascendancyId))) return;
         const nextAllocated = [...new Set([...baseAlloc, ...path])];
         const nextSet = new Set(nextAllocated);
-        commitBuild({
+        commitBuild(reconcileBuildAllocationOrder({
           ...canonicalCur,
           tree: {
             ...canonicalCur.tree,
@@ -1096,7 +1170,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             weaponSet1NodeIds: canonicalWs1.filter((id) => !nextSet.has(id)),
             weaponSet2NodeIds: canonicalWs2.filter((id) => !nextSet.has(id)),
           },
-        });
+        }, tree, { force: get().showAllocationOrder, appendedPath: path }));
       }
     },
 
@@ -1138,6 +1212,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         tree: {
           ...cur.tree,
           allocatedNodeIds: [startId],
+          allocationOrder: undefined,
+          ascendancyAllocationOrder: undefined,
           clusterNodeIds: [],
           weaponSet1NodeIds: [],
           weaponSet2NodeIds: [],
