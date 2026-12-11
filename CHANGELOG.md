@@ -1,3 +1,7 @@
+## v0.9.1 - 2026-12-11
+
+- PoE 2 1.0.0.1 polish & trilingual fixes: Duelist/Shadow gem class filters, authentic metadata/stats & per-second ManaPerMinute costs for new gems, Trap Rare Workbench tab, 20 new rune CN/TW translations + calc/WeGame/Trap runtime fixes, 104 new 1.0 anoint recipes, and 1,285 PoE 1 + 1,824 PoE 2 official Traditional Chinese unique names
+
 ## v0.9.0 - 2026-12-11
 
 - PoE 2 1.0.0.1 Day-0 Full Content Drop: +379 new playable Active & Support gems (1,365 total) with complete Lv.1-40 curves & trilingual descriptions, +124 new 1.0 weapon/armour bases (1,856 total: 1H/2H Swords, Daggers, 22 Shadow Trap Tools, Staves, Armours) with Trap slot/workbench support, +17 new 1.0 Runes & Legacy augments (322 total) with Sword/Dagger/Trap socket support, refreshed zh-TW overlay & 1,494 manifest hashes
