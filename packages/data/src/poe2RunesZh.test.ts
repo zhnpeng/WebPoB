@@ -32,10 +32,11 @@ describe('full PoE 2 augment contract', () => {
   const names = Object.keys(JSON.parse(fs.readFileSync(runesJsonPath, 'utf8')).runes);
   it('covers all 322 canonical dataset entries', () => expect(names).toHaveLength(322));
   it.each(names)('resolves CN, TW and English casing for %s', (name) => {
-    expect(resolvePoe2RuneNameToEn(getLocalizedPoe2RuneName(name, 'zh-CN'))).toBe(name);
-    expect(resolvePoe2RuneNameToEn(getLocalizedPoe2RuneName(name, 'zh-TW'))).toBe(name);
-    expect(resolvePoe2RuneNameToEn(name.toLowerCase())).toBe(name);
-    expect(resolvePoe2RuneNameToEn(name.toUpperCase())).toBe(name);
+    const canonical = name.replace('Mjolner', 'Mjölner').replace('Horns of Bynden', 'Horns of Brynden');
+    expect(resolvePoe2RuneNameToEn(getLocalizedPoe2RuneName(name, 'zh-CN'))).toBe(canonical);
+    expect(resolvePoe2RuneNameToEn(getLocalizedPoe2RuneName(name, 'zh-TW'))).toBe(canonical);
+    expect(resolvePoe2RuneNameToEn(name.toLowerCase())).toBe(canonical);
+    expect(resolvePoe2RuneNameToEn(name.toUpperCase())).toBe(canonical);
   });
   it.each([
     ['完美钢铁符文', 'Perfect Iron Rune'], ['完美鋼鐵符文', 'Perfect Iron Rune'],
@@ -119,6 +120,31 @@ describe('resolvePoe2RuneNameToEn (F9 complete CN/TW/suffix coverage for all 35 
       const resolved = resolvePoe2RuneNameToEn(protoKey);
       expect(typeof resolved).toBe('string');
       expect(resolved).toBe(protoKey);
+    }
+  });
+});
+
+describe('complete Legacy rune locale contract', () => {
+  it('provides all 76 official labels without Latin letters and canonicalizes spelling aliases', async () => {
+    const { POE2_LEGACY_RUNE_LABELS, POE2_IDOL_ZH_TO_EN, lookupPoe2LegacyRuneName } = await import('./poe2RunesZh.js');
+    const names = Object.keys(JSON.parse(fs.readFileSync(runesJsonPath, 'utf8')).runes)
+      .filter(name => name.startsWith('Legacy of '));
+    expect(names).toHaveLength(76);
+    expect(Object.keys(POE2_LEGACY_RUNE_LABELS).sort()).toEqual(names.sort());
+    const official = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../apps/web/public/data/poe2-i18n-zh-TW.json'), 'utf8')).bases;
+    for (const en of names) {
+      const canonical = en.replace('Mjolner', 'Mjölner').replace('Horns of Bynden', 'Horns of Brynden');
+      for (const locale of ['zh-CN', 'zh-TW'] as const) {
+        const label = lookupPoe2LegacyRuneName(en, locale)!;
+        expect(label, en).toMatch(locale === 'zh-CN' ? /^传承·/ : /^傳承．/);
+        expect(label, en).not.toMatch(/[A-Za-z]/);
+        if (locale === 'zh-CN') expect(label, en).not.toMatch(/[薔鐘踐禍]/);
+        if (locale === 'zh-TW') expect(label).toBe(official[en]);
+        expect(resolvePoe2RuneNameToEn(label), en).toBe(canonical);
+        expect(POE2_IDOL_ZH_TO_EN[label], en).toBe(canonical);
+      }
+      expect(resolvePoe2RuneNameToEn(en)).toBe(canonical);
+      expect(POE2_IDOL_ZH_TO_EN[en]).toBe(canonical);
     }
   });
 });

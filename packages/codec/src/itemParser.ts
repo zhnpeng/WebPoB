@@ -1,5 +1,5 @@
 import type { ArmourBaseStats, EquipmentSlotId, GameId, Item, ItemRarity, WeaponBaseStats } from '@webpob/core';
-import { getBaseItemStats, getLocaleOverlay, listBaseItemsForGame, resolveBaseItemName, resolvePoe2RuneNameToEn } from '@webpob/data';
+import { getBaseItemStats, listBaseItemsForGame, resolveBaseItemName, resolvePoe2RuneNameToEn } from '@webpob/data';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
 import {
   extractModRanges,
@@ -44,20 +44,8 @@ export function parseCatalystQualityProperty(name: string, value: string | numbe
 }
 
 /** Shared canonical base resolution for clipboard imports and Desktop PoB XML. */
-export function resolveItemBaseName(baseName: string, game: GameId): string {
-  const name = toSimplifiedZh(baseName).trim();
-  const runic = game === 'poe2' && name.match(/^(符文师匠|符炼|符锻|符文)(.+)$/);
-  if (runic) {
-    const inner = resolveItemBaseName(runic[2]!, game);
-    const candidate = `${/师匠|炼/.test(runic[1]!) ? 'Runemastered' : 'Runeforged'} ${inner}`;
-    if (getBaseItemStats(candidate, 0, game)) return candidate;
-  }
-  const known = resolveBaseItemName(baseName.trim(), game) ?? resolveBaseItemName(name, game);
-  if (known) return known;
-  const overlay = Object.entries(getLocaleOverlay(game, 'zh-TW')?.bases ?? {})
-    .sort((a, b) => b[1].length - a[1].length)
-    .find(([, localized]) => name.includes(toSimplifiedZh(localized)));
-  return overlay?.[0] ?? baseName;
+export function resolveItemBaseName(baseName: string, game: GameId, itemClassHint?: string): string {
+  return resolveBaseItemName(baseName, game, itemClassHint) ?? baseName;
 }
 
 /** An unknown generic offhand still needs a real base for Desktop PoB to retain it. */
@@ -404,7 +392,7 @@ export function parseItemText(
     }
   }
   const unresolvedBaseName = baseName;
-  baseName = resolveItemBaseName(baseName, game);
+  baseName = resolveItemBaseName(baseName, game, itemClassHint);
 
   const rawStatCandidates: string[] = [];
   const rawTaggedImplicits: string[] = [];

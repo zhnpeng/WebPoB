@@ -12,7 +12,8 @@
     }
   },
   "dependencies": {
-    "@webpob/core": "workspace:*"
+    "@webpob/core": "workspace:*",
+    "@webpob/i18n": "workspace:*"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

@@ -1,4 +1,5 @@
 import type { EquipmentSlotId, GameId, Item } from '@webpob/core';
+import { toTraditionalZh } from '@webpob/i18n';
 import { getBaseItemStats, resolveBaseItemName } from './baseItems.js';
 import { applyLocaleOverlayToUniques, getLocaleOverlay } from './localeOverlay.js';
 import { fetchVersionedDataJson, loadDataManifest } from './manifestResolver.js';
@@ -130,6 +131,11 @@ export function refreshUniqueLocaleIndex(game: GameId): void {
       }
     }
   }
+  // Match the display fallback too. Add it after exact client names so converted
+  // aliases cannot steal the canonical name of another unique.
+  for (const u of registeredUniques[game]) {
+    if (u.zh) addZhCandidate(toTraditionalZh(u.zh), u.en, u.b.trim().toLowerCase());
+  }
 }
 
 export function lookupUniqueNameZh(enName: string, game: GameId): string | undefined {
@@ -200,6 +206,14 @@ export const OFFICIAL_UNIQUES_FILES: Record<GameId, string> = {
 };
 
 export function registerUniques(payload: CompactUniquesPayload): number {
+  for (const entry of payload.uniques) {
+    entry.i = entry.i?.filter(isUniqueModifier);
+    entry.e = entry.e.filter(isUniqueModifier);
+    for (const variant of entry.variants ?? []) {
+      variant.i = variant.i?.filter(isUniqueModifier);
+      variant.e = variant.e.filter(isUniqueModifier);
+    }
+  }
   applyLocaleOverlayToUniques(payload.game, payload.uniques);
   registeredUniques[payload.game] = payload.uniques;
   loadedUniquesFlag[payload.game] = true;
@@ -232,6 +246,11 @@ export function getUniquesForGame(game: GameId): CompactUniqueEntry[] {
   return registeredUniques[game];
 }
 
+/** PoB catalog instructions describe variants, not item modifiers. */
+function isUniqueModifier(line: string): boolean {
+  return !/^\s*Allow Duplicate Variants:/i.test(line);
+}
+
 /**
  * Instantiates a live WebPoB `Item` from a compact Unique catalog entry,
  * hydrating official base stats & local weapon/armour modifiers at Quality 20%.
@@ -247,8 +266,8 @@ export function instantiateUniqueItem(
     variantId && entry.variants
       ? entry.variants.find((v) => v.id.toLowerCase() === variantId.toLowerCase())
       : undefined;
-  const implicits = matchedVariant?.i ?? entry.i ?? [];
-  const explicits = matchedVariant?.e ?? entry.e ?? [];
+  const implicits = (matchedVariant?.i ?? entry.i ?? []).filter(isUniqueModifier);
+  const explicits = (matchedVariant?.e ?? entry.e ?? []).filter(isUniqueModifier);
   const base = getBaseItemStats(entry.b, 0, game);
   const rawMetaLines: string[] = [];
   if (typeof entry.limit === 'number' && entry.limit > 0) {

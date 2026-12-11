@@ -1,4 +1,6 @@
 import type { ArmourBaseStats, EquipmentSlotId, GameId, WeaponBaseStats } from '@webpob/core';
+import { toSimplifiedZh } from '@webpob/i18n';
+import { getLocaleOverlay } from './localeOverlay.js';
 import { fetchVersionedDataJson, loadDataManifest } from './manifestResolver.js';
 
 export interface BaseItemStatsEntry {
@@ -264,7 +266,10 @@ const dynamicBases: Record<GameId, Record<string, BaseItemStatsEntry>> = {
   poe2: {},
 };
 const loadedBasesFlag: Partial<Record<GameId, boolean>> = {};
-const localizedBaseNames: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
+type BaseNameIndex = Map<string, string[]>;
+const exactTwBaseNames: Record<GameId, BaseNameIndex> = { poe1: new Map(), poe2: new Map() };
+const exactCnBaseNames: Record<GameId, BaseNameIndex> = { poe1: new Map(), poe2: new Map() };
+const simplifiedTwBaseNames: Record<GameId, BaseNameIndex> = { poe1: new Map(), poe2: new Map() };
 const baseNameEnToZh: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
 const baseNameEnToZhTw: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
 const baseNameCatalogCache: Partial<Record<GameId, {
@@ -312,29 +317,83 @@ const POE2_NON_EQUIPMENT_BASES = [
   'Ruby', 'Emerald', 'Sapphire', 'Diamond', 'Time-Lost Ruby', 'Time-Lost Emerald', 'Time-Lost Sapphire', 'Time-Lost Diamond', 'Timeless Jewel',
 ] as const;
 
-/** Resolve an exact base or the base embedded in a Magic item's display name. */
-export function resolveBaseItemName(baseName: string, game: GameId): string | undefined {
-  const name = baseName.trim();
-  const localized = localizedBaseNames[game];
-  const charmName = name.replace(/护符/g, '咒符');
-  const exact = localized.get(name) ?? (game === 'poe2' ? POE2_CN_BASE_ALIASES[name] ?? POE2_CN_BASE_ALIASES[charmName] : undefined);
-  if (exact) return exact;
-  const known = baseNameCatalogCache[game]?.known ?? new Set([
+/** Rebuild after either catalog or overlay registration, regardless of load order. */
+export function refreshBaseItemLocaleIndex(game: GameId): void {
+  const tw = exactTwBaseNames[game];
+  const cn = exactCnBaseNames[game];
+  const simplifiedTw = simplifiedTwBaseNames[game];
+  for (const index of [tw, cn, simplifiedTw]) index.clear();
+  const aliases = game === 'poe2' ? POE2_CN_BASE_ALIASES : POE1_CN_BASE_ALIASES;
+  const known = new Set([
     ...Object.keys(loadedBasesFlag[game] ? dynamicBases[game] : BASE_ITEM_STATS),
-    ...(game === 'poe2' ? [...POE2_NON_EQUIPMENT_BASES, ...Object.values(POE2_CN_BASE_ALIASES)] : []),
+    ...Object.values(aliases),
+    ...(game === 'poe2' ? POE2_NON_EQUIPMENT_BASES : []),
   ]);
-  if (known.has(name)) return name;
-  const candidates = baseNameCatalogCache[game]?.candidates ?? [
-    ...localized.entries(),
-    ...(game === 'poe2' ? Object.entries(POE2_CN_BASE_ALIASES) : []),
-    ...[...known].map(value => [value, value] as const),
-  ].sort((a, b) => b[0].length - a[0].length);
+  const add = (index: BaseNameIndex, alias: string, en: string) => {
+    const key = alias.trim();
+    if (!key) return;
+    const list = index.get(key) ?? [];
+    if (!list.includes(en)) index.set(key, [...list, en].sort());
+  };
+  for (const [zh, en] of Object.entries(aliases)) add(cn, toSimplifiedZh(zh), en);
+  for (const en of known) {
+    const zh = baseNameEnToZh[game].get(en.toLowerCase());
+    if (zh) add(cn, toSimplifiedZh(zh), en);
+    const traditional = baseNameEnToZhTw[game].get(en.toLowerCase());
+    if (traditional) add(tw, traditional, en);
+  }
+  for (const [en, traditional] of Object.entries(getLocaleOverlay(game, 'zh-TW')?.bases ?? {})) {
+    if (/[\u3400-\u9fff]/.test(traditional)) add(tw, traditional, en);
+  }
+  for (const [traditional, names] of tw) {
+    for (const en of names) add(simplifiedTw, toSimplifiedZh(traditional), en);
+  }
+  const candidates: Array<readonly [string, string]> = [];
+  for (const index of [tw, cn, simplifiedTw]) {
+    for (const [alias, names] of index) for (const en of names) candidates.push([alias, en]);
+  }
+  for (const en of known) candidates.push([en, en]);
+  candidates.sort((a, b) => b[0].length - a[0].length || a[1].localeCompare(b[1]));
   baseNameCatalogCache[game] = { known, candidates };
+}
+
+/** Resolve exact EN, official TW, and CN names before considering Magic affixes. */
+export function resolveBaseItemName(baseName: string, game: GameId, itemClassHint?: string): string | undefined {
+  const name = baseName.trim();
+  if (!name) return undefined;
+  if (!baseNameCatalogCache[game]) refreshBaseItemLocaleIndex(game);
+  const { known, candidates } = baseNameCatalogCache[game]!;
+  if (known.has(name)) return name;
+  const aliases = game === 'poe2' ? POE2_CN_BASE_ALIASES : POE1_CN_BASE_ALIASES;
+  const normalizeClass = (value: string) => value.toLowerCase().replace(/handed/g, 'hand').replace(/s$/, '').trim();
+  const choose = (names: string[] | undefined, alias: string): string | undefined => {
+    if (!names?.length) return undefined;
+    const hint = itemClassHint && normalizeClass(itemClassHint);
+    const matched = hint && names.find(en => normalizeClass(dynamicBases[game][en]?.itemType ?? '') === hint);
+    return matched || (Object.hasOwn(aliases, alias) && names.includes(aliases[alias]!) ? aliases[alias] : names[0]);
+  };
+  const simplified = toSimplifiedZh(name);
+  const charmName = simplified.replace(/护符/g, '咒符');
+  const exact = choose(exactTwBaseNames[game].get(name), name)
+    ?? choose(exactCnBaseNames[game].get(name), name)
+    ?? choose(exactCnBaseNames[game].get(simplified), simplified)
+    ?? choose(exactCnBaseNames[game].get(charmName), charmName)
+    ?? choose(simplifiedTwBaseNames[game].get(simplified), simplified);
+  if (exact) return exact;
+  // Older CN exports use compositional runic prefixes absent from the catalog.
+  // Resolve the complete enhanced base before an embedded ordinary base.
+  const runic = game === 'poe2' && simplified.match(/^(符文师匠|符炼|符锻|符文)(.+)$/);
+  if (runic) {
+    const inner = resolveBaseItemName(runic[2]!, game, itemClassHint);
+    const enhanced = `${/师匠|炼/.test(runic[1]!) ? 'Runemastered' : 'Runeforged'} ${inner}`;
+    if (known.has(enhanced)) return enhanced;
+  }
   for (const [alias, canonical] of candidates) {
-    const index = name.indexOf(alias) >= 0 ? name.indexOf(alias) : charmName.indexOf(alias);
+    const source = name.includes(alias) ? name : charmName;
+    const index = source.indexOf(alias);
     if (index < 0) continue;
     if (/^[\x00-\x7f]+$/.test(alias) &&
-      (/[A-Za-z]/.test(name[index - 1] ?? '') || /[A-Za-z]/.test(name[index + alias.length] ?? ''))) continue;
+      (/[A-Za-z]/.test(source[index - 1] ?? '') || /[A-Za-z]/.test(source[index + alias.length] ?? ''))) continue;
     return canonical;
   }
   return undefined;
@@ -383,17 +442,15 @@ export function registerBaseItems(payload: CompactBaseItemsPayload): number {
     }
     target[name] = entry;
     if (compact.zh) {
-      localizedBaseNames[payload.game].set(compact.zh, name);
       baseNameEnToZh[payload.game].set(name.toLowerCase(), compact.zh);
     }
     if (compact.zhTw) {
-      localizedBaseNames[payload.game].set(compact.zhTw, name);
       baseNameEnToZhTw[payload.game].set(name.toLowerCase(), compact.zhTw);
     }
     count++;
   }
   loadedBasesFlag[payload.game] = true;
-  delete baseNameCatalogCache[payload.game];
+  refreshBaseItemLocaleIndex(payload.game);
   return count;
 }
 

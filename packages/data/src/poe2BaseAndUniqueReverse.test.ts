@@ -1,0 +1,146 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
+import { registerBaseItems, resolveBaseItemName, type CompactBaseItemsPayload } from './baseItems.js';
+import { registerLocaleOverlay, type LocaleOverlayPack } from './localeOverlay.js';
+import { instantiateUniqueItem, lookupUniqueNameEnFromZh, registerUniques, getUniquesForGame, type CompactUniquesPayload } from './uniques.js';
+
+const dataDir = path.resolve(import.meta.dirname, '../../../apps/web/public/data');
+const read = <T>(file: string): T => JSON.parse(fs.readFileSync(path.join(dataDir, file), 'utf8'));
+
+describe('locale-aware base reverse indexing', () => {
+  const bases = read<CompactBaseItemsPayload>('poe2-bases.json');
+  const overlay = read<LocaleOverlayPack>('poe2-i18n-zh-TW.json');
+
+  it.each(['bases-first', 'overlay-first'] as const)('refreshes indexes in %s order', order => {
+    const synthetic: CompactBaseItemsPayload = { game: 'poe2', count: 1, bases: {
+      'Synthetic Locale Base': { t: 'Gloves', zh: '合成基底' },
+    } };
+    const pack = { ...overlay, bases: { ...overlay.bases, 'Synthetic Locale Base': '測試護手' } };
+    registerLocaleOverlay('poe2', 'zh-TW', { ...overlay, bases: {} });
+    if (order === 'bases-first') {
+      registerBaseItems(synthetic);
+      expect(resolveBaseItemName('測試護手', 'poe2')).toBeUndefined();
+      registerLocaleOverlay('poe2', 'zh-TW', pack);
+    } else {
+      registerLocaleOverlay('poe2', 'zh-TW', pack);
+      registerBaseItems(synthetic);
+    }
+    expect(resolveBaseItemName('測試護手', 'poe2', 'Gloves')).toBe('Synthetic Locale Base');
+    expect(resolveBaseItemName('测试护手', 'poe2')).toBe('Synthetic Locale Base');
+    registerLocaleOverlay('poe2', 'zh-TW', overlay);
+    expect(resolveBaseItemName('測試護手', 'poe2')).toBeUndefined();
+    registerBaseItems(bases);
+  });
+
+  it.each([
+    ['華麗護手', 'Gloves', 'Ornate Gauntlets'],
+    ['紅玉戒指', 'Ring', 'Ruby Ring'],
+    ['符鍛羽毛便帽', 'Helmet', 'Runeforged Plumed Cap'],
+    ['符炼精锐巨盔', 'Helmet', 'Runemastered Elite Greathelm'],
+    ['短彎刀', 'One Hand Sword', 'Scimitar'],
+    ['彎刀', 'One Hand Sword', 'Machete'],
+    ['詛咒之刃', 'Two Hand Sword', 'Cursed Blade'],
+    ['詛咒之刃', 'Dagger', 'Hexed Blade'],
+    ['诅咒巨刃', 'Two Hand Sword', 'Cursed Blade'],
+    ['诅咒之刃', 'Dagger', 'Hexed Blade'],
+  ])('resolves %s with %s hint to %s', (name, hint, en) => {
+    registerBaseItems(bases);
+    registerLocaleOverlay('poe2', 'zh-TW', overlay);
+    expect(resolveBaseItemName(name, 'poe2', hint)).toBe(en);
+    expect(resolveBaseItemName(en, 'poe2', hint)).toBe(en);
+  });
+
+  it('prefers exact names over shorter aliases, preserves all collisions, and scopes games', () => {
+    registerBaseItems(bases);
+    registerLocaleOverlay('poe2', 'zh-TW', overlay);
+    expect(resolveBaseItemName('紅玉戒指', 'poe2')).toBe('Ruby Ring');
+    expect(resolveBaseItemName('華麗護手', 'poe2')).toBe('Ornate Gauntlets');
+    expect(resolveBaseItemName('闪耀的红玉戒指之烈焰', 'poe2')).toBe('Ruby Ring');
+    expect(resolveBaseItemName('UnknownRuby Ringlet', 'poe2')).toBeUndefined();
+    registerBaseItems({ game: 'poe2', count: 2, bases: {
+      'Synthetic Sword': { t: 'Two Hand Sword', zh: '合成弯刀' },
+      'Synthetic Dagger': { t: 'Dagger', zh: '合成弯刀' },
+    } });
+    expect(resolveBaseItemName('合成弯刀', 'poe2', 'Two Hand Swords')).toBe('Synthetic Sword');
+    expect(resolveBaseItemName('合成弯刀', 'poe2', 'Daggers')).toBe('Synthetic Dagger');
+    expect(resolveBaseItemName('合成弯刀', 'poe2')).toBe('Synthetic Dagger');
+    expect(resolveBaseItemName('合成弯刀', 'poe1')).toBeUndefined();
+  });
+
+  it('keeps every official PoE 2 base localized with unmixed CN names and exact TW candidates', () => {
+    registerBaseItems(bases);
+    registerLocaleOverlay('poe2', 'zh-TW', overlay);
+    for (const [en, base] of Object.entries(bases.bases)) {
+      expect(base.zh, en).toMatch(/[\u3400-\u9fff]/);
+      expect([...base.zh!].every(ch => toSimplifiedZh(ch) === ch), en).toBe(true);
+      expect(overlay.bases[en], en).toMatch(/[\u3400-\u9fff]/);
+      const resolved = resolveBaseItemName(overlay.bases[en]!, 'poe2', base.t);
+      expect(resolved, en).toBeDefined();
+      // Exact aliases can legitimately share the same item class; retain a
+      // deterministic candidate with that exact displayed name.
+      expect(overlay.bases[resolved!], en).toBe(overlay.bases[en]);
+    }
+  });
+});
+
+describe('unique display/import round trips', () => {
+  beforeAll(() => {
+    for (const game of ['poe1', 'poe2'] as const) {
+      registerBaseItems(read<CompactBaseItemsPayload>(game + '-bases.json'));
+      registerUniques(read<CompactUniquesPayload>(game + '-uniques.json'));
+      registerLocaleOverlay(game, 'zh-TW', read<LocaleOverlayPack>(game + '-i18n-zh-TW.json'));
+    }
+  });
+
+  it.each(['poe1', 'poe2'] as const)('indexes all %s native and converted display aliases', game => {
+    const payload = read<CompactUniquesPayload>(game + '-uniques.json');
+    registerBaseItems(read<CompactBaseItemsPayload>(game + '-bases.json'));
+    registerUniques(payload);
+    registerLocaleOverlay(game, 'zh-TW', read<LocaleOverlayPack>(game + '-i18n-zh-TW.json'));
+    expect(payload.uniques.length).toBe(game === 'poe1' ? 1304 : 435);
+    for (const unique of payload.uniques) {
+      for (const name of [unique.zh, unique.zhTw, unique.zh && toTraditionalZh(unique.zh)].filter((s): s is string => Boolean(s))) {
+        expect(lookupUniqueNameEnFromZh(name, game, unique.b), unique.en + ':' + name).toBe(unique.en);
+      }
+    }
+  });
+
+  it.each([
+    'Forbidden Gaze', 'Sandstorm Visage', 'Guiding Palm', 'Byrnabas', 'The Road Warrior', 'Reverie',
+    "Eshtera's Path", "Safrin's Resolve", "Zaida's Longevity", 'Splinter of Lorrata',
+  ])('round trips %s in both locales', en => {
+    const unique = getUniquesForGame('poe2').find(u => u.en === en)!;
+    expect(unique, en).toBeDefined();
+    for (const name of [unique.zh, unique.zhTw ?? toTraditionalZh(unique.zh!)]) {
+      expect(name, en).toMatch(/[\u3400-\u9fff]/);
+      expect(lookupUniqueNameEnFromZh(name!, 'poe2', unique.b)).toBe(en);
+    }
+  });
+
+  it('disambiguates unique names using localized base hints', () => {
+    expect(lookupUniqueNameEnFromZh('死亡之聲', 'poe2', '華麗護手')).toBe('Death Articulated');
+    expect(lookupUniqueNameEnFromZh('禁忌凝视', 'poe2')).toBe('Forbidden Gaze');
+    expect(lookupUniqueNameEnFromZh('禁忌凝視', 'poe2')).toBe('Forbidden Gaze');
+    expect(lookupUniqueNameEnFromZh('沙瀑面纱', 'poe2')).toBe('Sandstorm Visage');
+    expect(lookupUniqueNameEnFromZh('沙瀑面紗', 'poe2')).toBe('Sandstorm Visage');
+    expect(lookupUniqueNameEnFromZh('引导之掌', 'poe2')).toBe('Guiding Palm');
+    expect(lookupUniqueNameEnFromZh('引導之掌', 'poe2')).toBe('Guiding Palm');
+  });
+
+  it('strips catalog directives during registration and direct instantiation, including variants', () => {
+    const native = getUniquesForGame('poe1').find(u => u.en === 'Mageblood')!;
+    const injected = { ...native, i: ['Allow Duplicate Variants: true', '+10 to maximum Life'],
+      e: ['allow duplicate variants: false', '+10 to maximum Mana'],
+      variants: [{ id: 'test', en: 'Test', i: ['Allow Duplicate Variants: true'], e: ['Allow Duplicate Variants: true', '+20 to maximum Life'] }] };
+    for (const variant of [undefined, 'test']) {
+      const item = instantiateUniqueItem('poe1', injected, 20, variant);
+      expect([...item.implicits, ...item.explicits].join('\n')).not.toMatch(/Allow Duplicate Variants/i);
+      expect(item.explicits).toContain(variant ? '+20 to maximum Life' : '+10 to maximum Mana');
+    }
+    registerUniques({ game: 'poe1', count: 1, uniques: [injected] });
+    expect(JSON.stringify(getUniquesForGame('poe1'))).not.toMatch(/Allow Duplicate Variants/i);
+    registerUniques(read<CompactUniquesPayload>('poe1-uniques.json'));
+  });
+});
