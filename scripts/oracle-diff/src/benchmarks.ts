@@ -7886,3 +7886,28 @@ Waxed Jacket
 <Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="Cannot inflict Elemental Ailments"/></ConfigSet></Config></PathOfBuilding2>`,
   },
 );
+
+// PoB2 v0.25.0 (#2697): Archmage's added base cost receives support multipliers.
+ORACLE_BENCHMARKS.push({
+  id: "poe2_v025_archmage_base_mana_support_multiplier",
+  title: "PoE 2 1.0 — Archmage base Mana cost with Lightning Penetration (PoB2 v0.25.0)",
+  game: "poe2",
+  xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1">
+<Skill enabled="true" mainActiveSkill="1" slot="Body Armour" set1="true" set2="true">
+<Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" level="20" quality="0" enabled="true"/>
+<Gem gemId="Metadata/Items/Gems/SupportGemLightningPenetration" skillId="SupportLightningPenetrationPlayer" nameSpec="Lightning Penetration" level="1" quality="0" enabled="true"/>
+</Skill>
+<Skill enabled="true" mainActiveSkill="1" slot="Helmet" set1="true" set2="true">
+<Gem gemId="Metadata/Items/Gems/SkillGemArchmage" skillId="ArchmagePlayer" nameSpec="Archmage" level="20" quality="0" enabled="true"/>
+</Skill>
+</SkillSet></Skills>
+<Items activeItemSet="1"><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="+3000 to maximum Mana
++100 to Spirit
+
+"/></ConfigSet></Config>
+</PathOfBuilding2>`,
+});
