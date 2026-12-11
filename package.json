@@ -24,6 +24,7 @@
     "oracle:diff": "tsx scripts/oracle-diff/src/diff.ts",
     "oracle:matrix": "tsx scripts/oracle-diff/src/matrixScan.ts",
     "test:e2e:ninja": "node scripts/verify-ninja-e2e.mjs",
+    "test:e2e:poe2-1_0": "node scripts/poe2/run-v1-e2e.mjs",
     "test:e2e:experience": "node scripts/verify-build-experience.mjs",
     "test:e2e": "pnpm test:e2e:ninja && pnpm test:e2e:experience",
     "test:e2e:edge": "BROWSER=edge node scripts/verify-ninja-e2e.mjs",

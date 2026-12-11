@@ -115,22 +115,24 @@ describe('viewport LPT scheduling and deterministic report assembly', () => {
     ...cnFixtures.builds,
   ];
 
-  it('retains all 18 builds and 27 functional checks: 89 viewport tasks in the original report order', () => {
+  it('retains the original 45 rows and appends 15 PoE 2 1.0 checks: 119 viewport tasks', () => {
     const rows = buildE2eRows(builds, parse([]));
-    expect(rows).toHaveLength(45);
+    expect(rows).toHaveLength(60);
     expect(rows.slice(0, 18).map(entry => entry.id)).toEqual(builds.map(entry => entry.id));
     expect(rows[18].id).toBe('fn-poe1-nested-cluster-walkthrough');
     expect(rows[44].id).toBe('fn-issue15-equipment-paperdoll-icons');
+    expect(rows.slice(45)).toHaveLength(15);
+    expect(rows.slice(45).every(entry => entry.game === 'poe2' && entry.id.startsWith('fn-poe2-1_0-'))).toBe(true);
     const schedule = buildViewportSchedule(rows);
-    expect(schedule).toHaveLength(89);
-    expect(new Set(schedule.map(task => `${task.row.id}:${task.viewport.name}`)).size).toBe(89);
+    expect(schedule).toHaveLength(119);
+    expect(new Set(schedule.map(task => `${task.row.id}:${task.viewport.name}`)).size).toBe(119);
     expect(rows.filter(entry => entry.desktopOnly).map(entry => entry.id)).toEqual(['fn-edge-win-canvas-clipboard']);
-    expect(schedule.filter(task => task.viewport.mobile)).toHaveLength(44);
+    expect(schedule.filter(task => task.viewport.mobile)).toHaveLength(59);
   });
 
   it('filters both row kinds without changing report order or the fixture inputs', () => {
     expect(buildE2eRows(builds, parse(['--builds-only'])).map(entry => entry.id)).toEqual(builds.map(entry => entry.id));
-    expect(buildE2eRows(builds, parse(['--fn-only']))).toHaveLength(27);
+    expect(buildE2eRows(builds, parse(['--fn-only']))).toHaveLength(42);
     expect(buildE2eRows(builds, parse([`--only=${fnId},${buildId}`])).map(entry => entry.id)).toEqual([buildId, fnId]);
     for (const game of ['poe1', 'poe2']) {
       const rows = buildE2eRows(builds, parse([`--game=${game}`]));
