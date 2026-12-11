@@ -23,7 +23,9 @@ import {
   setLatestTreeVersion,
 } from './trees.js';
 import {
+  getAvailableTreeVersions,
   getDataManifest,
+  hydrateCompactTree,
   loadDataManifest,
   loadOfficialClasses,
   loadOfficialTree,
@@ -31,6 +33,7 @@ import {
   resolveTreeFileFromManifest,
   resolveVersionedDataUrl,
   type DataManifest,
+  type CompactTreePayload,
 } from './treeLoader.js';
 import {
   DEFAULT_DATA_CDN_TIMEOUT_MS,
@@ -66,8 +69,39 @@ describe('manifest.json data contract', () => {
     const poe2 = manifest.games.poe2;
     expect(poe1.latestTreeVersion).toBe('3_30');
     expect(poe1.trees[poe1.latestTreeVersion]).toBe('poe1-tree-3_30.json');
-    expect(poe2.latestTreeVersion).toBe('0_5');
-    expect(poe2.trees[poe2.latestTreeVersion]).toBe('poe2-tree-0_5.json');
+    expect(poe2.latestTreeVersion).toBe('1_0');
+    expect(poe2.trees['1_0']).toBe('poe2-tree-1_0.json');
+    expect(poe2.trees['0_5']).toBe('poe2-tree-0_5.json');
+    const historical = readJson<CompactTreePayload>(path.join(PUBLIC_DATA_DIR, poe2.trees['0_5']!));
+    expect(historical.game).toBe('poe2');
+    expect(historical.version).toBe('0_5');
+    expect(Object.keys(hydrateCompactTree(historical).nodes).length).toBeGreaterThan(4000);
+  });
+
+  it('hydrates the PoE 2 1.0 tree and provides matching offline classes', () => {
+    const payload = readJson<CompactTreePayload>(path.join(PUBLIC_DATA_DIR, 'poe2-tree-1_0.json'));
+    const tree = hydrateCompactTree(payload);
+    const nodes = Object.values(tree.nodes);
+    expect(tree.game).toBe('poe2');
+    expect(tree.version).toBe('1_0');
+    expect(nodes.length).toBeGreaterThanOrEqual(4900);
+    expect(nodes.filter((node) => node.kind === 'jewel').length).toBeGreaterThanOrEqual(60);
+    expect(nodes.filter((node) => node.kind === 'keystone').length).toBeGreaterThanOrEqual(38);
+    for (const classId of ['Duelist', 'Shadow']) {
+      expect(tree.nodes[tree.classStartNodeIds[classId]!]).toBeDefined();
+    }
+    const { classes } = readJson<{ classes: CharacterClassDef[] }>(path.join(PUBLIC_DATA_DIR, 'poe2-classes.json'));
+    expect(classes).toHaveLength(10);
+    expect(classes.flatMap((entry) => entry.ascendancies)).toHaveLength(27);
+    for (const entry of classes) {
+      expect(entry.name.zh).toMatch(/[\u3400-\u9fff]/u);
+      const fallback = POE2_CLASSES.find((candidate) => candidate.id === entry.id)!;
+      // Ascendancy order can differ; names, summaries and base attributes must agree.
+      expect({ ...fallback, ascendancies: undefined }).toEqual({ ...entry, ascendancies: undefined });
+      expect([...fallback.ascendancies].sort((a, b) => a.id.localeCompare(b.id)))
+        .toEqual([...entry.ascendancies].sort((a, b) => a.id.localeCompare(b.id)));
+      for (const ascendancy of entry.ascendancies) expect(ascendancy.name.zh).toMatch(/[\u3400-\u9fff]/u);
+    }
   });
 
   it('every referenced data file exists under apps/web/public/data', () => {
@@ -116,6 +150,12 @@ describe('manifest.json data contract', () => {
 
     expect(poe2Pack.classes.Sorceress).toBe('女術者');
     expect(poe2Pack.classes.Monk).toBe('僧侶');
+    expect(poe2Pack.classes.Duelist).toBe('決鬥者');
+    expect(poe2Pack.classes.Shadow).toBe('暗影刺客');
+    expect(poe2Pack.ascendancies.Knight).toBe('騎士');
+    expect(poe2Pack.ascendancies['Master at Arms']).toBe('武器大師');
+    expect(poe2Pack.ascendancies.Assassin).toBe('刺客');
+    expect(poe2Pack.ascendancies.Infiltrator).toBe('潛入者');
     expect(poe2Pack.ascendancies.Infernalist).toBe('獄火師');
     expect(poe2Pack.ascendancies.Chronomancer).toBe('時空幻術師');
     expect(poe2Pack.ascendancies['Gemling Legionnaire']).toBe('古靈軍團');
@@ -380,8 +420,8 @@ const sampleManifest = (): DataManifest => ({
       ascendancyArt: 'ascendancy-art.json',
     },
     poe2: {
-      latestTreeVersion: '0_5',
-      trees: { '0_5': 'poe2-tree-0_5.json' },
+      latestTreeVersion: '1_0',
+      trees: { '0_5': 'poe2-tree-0_5.json', '1_0': 'poe2-tree-1_0.json' },
       classes: 'poe2-classes.json',
       gems: 'poe2-gems.json',
       bases: 'poe2-bases.json',
@@ -393,6 +433,30 @@ const sampleManifest = (): DataManifest => ({
 
 describe('manifest loading helpers', () => {
   beforeEach(() => registerDataManifest(null));
+  afterEach(() => registerDataManifest(null));
+
+  it('lists both games newest-first using numeric semantic version components', () => {
+    const manifest = sampleManifest();
+    manifest.games.poe2.trees = Object.fromEntries(
+      ['0_1', '0_3', '1_0', '0_5', '0_2', '0_4'].map((version) => [version, `poe2-tree-${version}.json`]),
+    );
+    expect(getAvailableTreeVersions('poe2', manifest)).toEqual(['1_0', '0_5', '0_4', '0_3', '0_2', '0_1']);
+    manifest.games.poe1.trees = { '3_9': 'old.json', '3_30': 'latest.json', '3_29': 'previous.json' };
+    expect(getAvailableTreeVersions('poe1', manifest)).toEqual(['3_30', '3_29', '3_9']);
+    expect(Object.keys(manifest.games.poe1.trees)).toEqual(['3_9', '3_30', '3_29']);
+  });
+
+  it('uses the registered manifest when omitted or null and tolerates missing data', () => {
+    expect(getAvailableTreeVersions('poe2')).toEqual([]);
+    registerDataManifest(sampleManifest());
+    expect(getAvailableTreeVersions('poe2')).toEqual(['1_0', '0_5']);
+    expect(getAvailableTreeVersions('poe2', null)).toEqual(['1_0', '0_5']);
+    const explicit = sampleManifest();
+    explicit.games.poe2.trees = {};
+    expect(getAvailableTreeVersions('poe2', explicit)).toEqual([]);
+    delete (explicit.games as Partial<DataManifest['games']>).poe2;
+    expect(getAvailableTreeVersions('poe2', explicit)).toEqual([]);
+  });
 
   it('registerDataManifest / getDataManifest round-trip', () => {
     expect(getDataManifest()).toBeNull();
@@ -445,7 +509,7 @@ describe('resolveTreeFileFromManifest', () => {
 
   it('falls back to latestTreeVersion for a missing/omitted version', () => {
     expect(resolveTreeFileFromManifest(sampleManifest(), 'poe1')).toBe('poe1-tree-3_30.json');
-    expect(resolveTreeFileFromManifest(sampleManifest(), 'poe2', '9_9')).toBe('poe2-tree-0_5.json');
+    expect(resolveTreeFileFromManifest(sampleManifest(), 'poe2', '9_9')).toBe('poe2-tree-1_0.json');
   });
 
   it('returns undefined when the manifest or game entry is missing', () => {
@@ -488,6 +552,28 @@ describe('loadOfficialTree / loadOfficialClasses manifest resolution', () => {
     globalThis.fetch = realFetch;
     registerDataManifest(null);
     clearRegisteredClasses();
+  });
+
+  it('loads and caches historical PoE 2 0.5 and latest 1.0 trees independently', async () => {
+    for (const version of ['0_5', '1_0']) {
+      registerTreeData({ ...makeTree('poe2', version), isOfficialFull: false });
+    }
+    const requestedUrls: string[] = [];
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (!url.includes('poe2-tree-')) return new Response('missing', { status: 404 });
+      requestedUrls.push(url);
+      const version = url.includes('0_5') ? '0_5' : '1_0';
+      return new Response(JSON.stringify(makeCompactPayload('poe2', version)), { status: 200 });
+    }) as typeof fetch;
+    const historical = await loadOfficialTree('poe2', '/data', '0_5');
+    const latest = await loadOfficialTree('poe2', '/data', '1_0');
+    expect(historical.version).toBe('0_5');
+    expect(latest.version).toBe('1_0');
+    expect(await loadOfficialTree('poe2', '/data', '0_5')).toBe(historical);
+    expect(await loadOfficialTree('poe2', '/data', '1_0')).toBe(latest);
+    expect(requestedUrls).toEqual(['/data/poe2-tree-0_5.json', '/data/poe2-tree-1_0.json']);
+    expect(getLatestTreeVersion('poe2')).toBe('1_0');
   });
 
   it('loadOfficialTree resolves the filename from the manifest for a historical version', async () => {
