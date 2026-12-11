@@ -4416,11 +4416,11 @@ async function verifyTopbarAndSearchPolish(port, viewport) {
           const classTargets = game === 'poe1' ? ['Ranger', 'Templar'] : ['Sorceress', 'Druid'];
           const dimViewport = { ...viewport, width: dim.width, height: dim.height };
           if (!viewport.mobile && locale === 'zh-CN' && dim.width === 1440 && game === 'poe1') {
-            // Verify clicking the clickable prefix label ("职业") opens the popover and Escape dismisses it
+            // 1) Verify clicking the clickable prefix label ("职业") opens the popover and Escape dismisses it with focus kept on trigger
             await cdpClick(
               cdp,
               dimViewport,
-              `(() => { const btn = document.querySelector('[data-testid="topbar-class-select"]'); return btn?.id ? document.querySelector('label[for="' + btn.id + '"]') : null; })()`,
+              `(() => { const btn = document.querySelector('[data-testid="topbar-class-select"]'); return btn?.id ? Array.from(document.querySelectorAll('label')).find(l => l.htmlFor === btn.id) : null; })()`,
               'Click class prefix label to open popover',
             );
             await waitForBrowser(
@@ -4432,8 +4432,93 @@ async function verifyTopbarAndSearchPolish(port, viewport) {
             await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
             await waitForBrowser(
               cdp,
+              `!document.querySelector('[data-testid="topbar-class-select-menu"]') && document.activeElement?.getAttribute('data-testid') === 'topbar-class-select'`,
+              'Topbar class menu closed via Escape with focus restored',
+            );
+
+            // 2) Verify Command Palette focus isolation: open Class -> ArrowDown -> Ctrl+K -> type Space in palette input must NOT commit class or steal focus
+            const beforeClass = await cdp.evaluate(`document.querySelector('[data-testid="topbar-class-select"]')?.getAttribute('data-value') || ''`);
+            await cdpClick(
+              cdp,
+              dimViewport,
+              `document.querySelector('[data-testid="topbar-class-select"]')`,
+              'Open class popover before Ctrl+K focus check',
+            );
+            await waitForBrowser(
+              cdp,
+              `Boolean(document.querySelector('[data-testid="topbar-class-select-menu"]'))`,
+              'Class menu open before ArrowDown + Ctrl+K',
+            );
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 });
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 });
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'k', code: 'KeyK', modifiers: 2, windowsVirtualKeyCode: 75 });
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'k', code: 'KeyK', modifiers: 2, windowsVirtualKeyCode: 75 });
+            await waitForBrowser(
+              cdp,
+              `!document.querySelector('[data-testid="topbar-class-select-menu"]') && document.activeElement?.tagName === 'INPUT' && (document.activeElement.getAttribute('placeholder') || '').includes('输入命令')`,
+              'Ctrl+K dismissed class popover and focused command palette input',
+            );
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', text: ' ', unmodifiedText: ' ', windowsVirtualKeyCode: 32 });
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+            await sleep(50);
+            const paletteCheck = await cdp.evaluate(`(() => {
+              const cls = document.querySelector('[data-testid="topbar-class-select"]')?.getAttribute('data-value') || '';
+              const activeTag = document.activeElement?.tagName || '';
+              const activeVal = activeTag === 'INPUT' ? document.activeElement.value : '';
+              return { cls, activeTag, activeVal };
+            })()`);
+            if (paletteCheck.cls !== beforeClass || paletteCheck.activeTag !== 'INPUT' || !paletteCheck.activeVal.includes(' ')) {
+              issues.push(`Command Palette focus isolation failed: before=${beforeClass}, got=${JSON.stringify(paletteCheck)}`);
+            }
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+            await waitForBrowser(
+              cdp,
+              `!Array.from(document.querySelectorAll('input')).some(i => (i.getAttribute('placeholder') || '').includes('输入命令'))`,
+              'Closed Command Palette after focus check',
+            );
+
+            // 3) Verify mixed pointer -> keyboard flow: click an option, confirm focus stays on combobox (not body), then ArrowDown reopens menu
+            const pickTarget = beforeClass === 'Ranger' ? 'Templar' : 'Ranger';
+            await cdpClick(
+              cdp,
+              dimViewport,
+              `document.querySelector('[data-testid="topbar-class-select"]')`,
+              'Open class popover for mixed pointer-keyboard check',
+            );
+            await waitForBrowser(
+              cdp,
+              `Boolean(document.querySelector('[data-testid="topbar-class-select-menu"]'))`,
+              'Class menu open for pointer pick',
+            );
+            const optionTabIndex = await cdp.evaluate(`document.querySelector('[data-testid="topbar-class-select-option-${pickTarget}"]')?.getAttribute('tabindex')`);
+            if (optionTabIndex !== '-1') {
+              issues.push(`Expected option tabindex="-1", got ${JSON.stringify(optionTabIndex)}`);
+            }
+            await cdpClick(
+              cdp,
+              dimViewport,
+              `document.querySelector('[data-testid="topbar-class-select-option-${pickTarget}"]')`,
+              `Pointer-pick class ${pickTarget}`,
+            );
+            await waitForBrowser(
+              cdp,
+              `!document.querySelector('[data-testid="topbar-class-select-menu"]') && document.querySelector('[data-testid="topbar-class-select"]')?.getAttribute('data-value') === '${pickTarget}' && document.activeElement?.getAttribute('data-testid') === 'topbar-class-select'`,
+              'Pointer commit preserved combobox trigger focus',
+            );
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 });
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 });
+            await waitForBrowser(
+              cdp,
+              `Boolean(document.querySelector('[data-testid="topbar-class-select-menu"]'))`,
+              'ArrowDown immediately reopened combobox after pointer selection',
+            );
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+            await waitForBrowser(
+              cdp,
               `!document.querySelector('[data-testid="topbar-class-select-menu"]')`,
-              'Topbar class menu closed via Escape',
+              'Dismissed reopened class menu via Escape',
             );
           }
           for (const targetClass of (viewport.mobile ? [classTargets[0]] : classTargets)) {
