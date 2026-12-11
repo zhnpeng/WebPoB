@@ -9,7 +9,7 @@ import {
   computeSkillResourceCosts,
   primeOffenceScaling,
 } from './offenceCostAndScaling.js';
-import { computeOffenceCriticalHit, hasWitheringDisintegration } from './offenceCritAndMitigation.js';
+import { computeOffenceCriticalHit } from './offenceCritAndMitigation.js';
 import { buildOffenceBreakdowns } from './offenceBreakdown.js';
 import { computeOffenceBaseDamage } from './offenceWeaponAndBaseDamage.js';
 import { computeSkillCadence } from './trapMineTotemOffence.js';
@@ -2428,8 +2428,7 @@ function computeGroupOffence(
   } as Parameters<typeof computeAuthenticAilmentAndSkillDots>[0]);
 
   const DOT_DPS_CAP = 35_791_394; // floor((2^31 - 1) / 60), shared by both games
-  const dealNoDot = build.game === 'poe2' &&
-    (skillDb.flag('DealNoDoT', flags, kwFlags) || hasWitheringDisintegration(build));
+  const dealNoDot = build.game === 'poe2' && skillDb.flag('DealNoDoT', flags, kwFlags);
   const capPoe1Dot = (v: number) => dealNoDot ? 0 : Math.min(DOT_DPS_CAP, v);
   const igniteDps = capPoe1Dot(dotResult.ignite.totalDps);
   const bleedDps = capPoe1Dot(dotResult.bleed.totalDps);

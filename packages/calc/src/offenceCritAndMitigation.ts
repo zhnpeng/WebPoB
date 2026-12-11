@@ -1,6 +1,6 @@
 /** Critical strike rules and typed hit mitigation across PoE 1 and PoE 2. */
 import type { GameRuleset, WeaponBaseStats } from '@webpob/core';
-import { getGameRuntimeConstants, getTreeForGame } from '@webpob/data';
+import { getGameRuntimeConstants } from '@webpob/data';
 import type { DamagePackets } from './damageConversion.js';
 import type { ResolvedSkillPartStats } from './multiPartAndMetaRuntime.js';
 import type { SkillSpecialDamageResult } from './offenceUpgrade.js';
@@ -21,12 +21,6 @@ import type { SpecialUniqueGearResult } from './equipmentAndFlasks.js';
 import { ModDB } from './modDb.js';
 import { computeEffectiveEnemyResistance, computePoe2CritMultiplier } from './offenceUpgrade.js';
 import type { PostPoolUniqueResult, PreStatUniqueResult } from './uniqueMechanicsRuntime.js';
-
-export function hasWitheringDisintegration(build: Build): boolean {
-  if (build.game !== 'poe2') return false;
-  const tree = getTreeForGame('poe2', build.tree.treeVersion);
-  return build.tree.allocatedNodeIds.some(id => tree?.nodes[id]?.name.en === 'Withering Disintegration');
-}
 
 /** PoB1 caps the inverted branch at 100%, independently of the normal resistance cap. */
 export function computePoe1HitEnemyResistance(
@@ -910,8 +904,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
       resistModeByType[dt] = eleResMode;
     } else if (dt === 'Chaos') {
       typeDmgTakenInc += groupEnemyDb.sum('INC', 'ChaosDamageTaken', flags, kwFlags);
-      if (build.game === 'poe2' &&
-        (skillDb.flag('WitheredAppliesToChaosHits', flags, kwFlags) || hasWitheringDisintegration(build))) {
+      if (build.game === 'poe2' && skillDb.flag('WitheredAppliesToChaosHits', flags, kwFlags)) {
         // Reuse the already scaled Withered debuff, including stacks inflicted by skills.
         typeDmgTakenInc += groupEnemyDb.calcStat('DamageTakenOverTime', flags, kwFlags).sources
           .filter(source => source.type === 'INC' && /^Wither/i.test(source.source))
