@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  POE2_JEWEL_SKILLS,
   hasOfficialItemTemplatesLoaded,
   localizeStatLine,
   normalizeStatLineToEn,
@@ -701,6 +702,86 @@ describe('normalizer bilingual parity (PoE 1 & PoE 2)', () => {
     const pubPath = path.resolve(process.cwd(), 'apps/web/public/data/i18n-item-templates.json');
     if (fs.existsSync(pkgPath) && fs.existsSync(pubPath)) {
       expect(fs.readFileSync(pubPath, 'utf8')).toBe(fs.readFileSync(pkgPath, 'utf8'));
+    }
+  });
+});
+
+describe('PoE 2 1.0 skill, notable, and class-option localization', () => {
+  it('keeps every skill CN label in Simplified Chinese', () => {
+    for (const [en, cn] of POE2_JEWEL_SKILLS) {
+      expect([...cn].every(ch => toSimplifiedZh(ch) === ch), en + ':' + cn).toBe(true);
+    }
+  });
+
+  it.each([
+    ['Crushing Fear', '恐惧碾压', '恐懼碾壓'],
+    ['Repulsion', '反斥', '排斥'],
+    ['Bastion of Light', '光明堡垒', '光明堡壘'],
+    ['Apocalypse', '天启', '天啟'],
+  ])('keeps Allocates %s independent from the skill name namespace', (en, cn, tw) => {
+    expect(localizeStatLine('Allocates ' + en, 'zh-CN')).toBe('配置 ' + cn);
+    expect(localizeStatLine('Allocates ' + en, 'zh-TW')).toBe('配置 ' + tw);
+    expect(normalizeStatLineToEn('配置 ' + cn, 'poe2')).toBe('Allocates ' + en);
+    expect(normalizeStatLineToEn('配置 ' + tw, 'poe2')).toBe('Allocates ' + en);
+    const skill = POE2_JEWEL_SKILLS.find(row => row[0] === en)!;
+    expect(localizeStatLine('+3 to Level of all ' + en + ' Skills', 'zh-CN')).toContain(skill[1]);
+  });
+
+  it('round trips all 27 notable names that overlap the active skill namespace', () => {
+    const tree = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'apps/web/public/data/poe2-tree-1_0.json'), 'utf8'));
+    const overlay = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'apps/web/public/data/poe2-i18n-zh-TW.json'), 'utf8'));
+    const overlaps = tree.nodes.filter((node: { k: string; en: string }) => node.k === 'n' && POE2_JEWEL_SKILLS.some(([en]) => en === node.en));
+    expect(overlaps).toHaveLength(27);
+    for (const node of overlaps) {
+      for (const locale of ['zh-CN', 'zh-TW'] as const) {
+        const name = locale === 'zh-CN' ? node.zh : overlay.treeOverlays['1_0'].nodes[node.id];
+        const localized = localizeStatLine('Allocates ' + node.en, locale);
+        expect(localized, node.en).toBe('配置 ' + name);
+        expect(normalizeStatLineToEn(localized, 'poe2'), node.en).toBe('Allocates ' + node.en);
+      }
+    }
+  });
+
+  it('localizes and imports Grants Skill with a known level and name', () => {
+    const en = 'Grants Skill: Level 10 Lightning Bolt';
+    expect(localizeStatLine(en, 'zh-CN')).toBe('授予技能：等级 10 闪电箭');
+    expect(localizeStatLine(en, 'zh-TW')).toBe('授予技能：等級 10 雷彈');
+    for (const locale of ['zh-CN', 'zh-TW'] as const) {
+      expect(normalizeStatLineToEn(localizeStatLine(en, locale), 'poe2')).toBe(en);
+    }
+  });
+
+  const classOptionStats = [
+    ["Gain 10 Life on dealing an Opening Blow","造成先手一击时获得 10 点生命","造成先手一擊時獲得 10 生命"],
+    ["Attack Skills deal 20% increased Damage while holding a Shield","持盾时，攻击技能造成的伤害提高 20%","持盾時，攻擊技能造成的傷害增加 20%"],
+    ["15% increased Physical Damage while Shapeshifted","变形状态下，物理伤害提高 15%","變形狀態下，物理傷害增加 15%"],
+    ["30% increased Evasion Rating while Parrying","招架时闪避值提高 30%","招架期間增加 30% 閃避值"],
+    ["20% increased Stun Threshold while Parrying","招架时的晕眩阈值提高 20%","招架期間增加 20% 暈眩門檻"],
+    ["20% increased Blind Duration","致盲持续时间延长 20%","增加 20% 致盲持續時間"],
+    ["Enemies are Intimidated for 4 seconds when you Immobilise them","当你对敌人施加不可移动时，敌人被威吓 4 秒","當你禁錮敵人時，對其造成威嚇，持續 4 秒"],
+    ["10% increased Critical Hit Chance against targets that are on Low Life","对低血目标的暴击几率提高 10%","對低血目標增加 10% 暴擊率"],
+    ["Recover 10 Mana when you Kill an Enemy with a Critical Hit","使用暴击击败敌人时恢复 10 点魔力","以暴擊擊殺敵人時回復 10 魔力"],
+    ["16% increased Damage if your Hits have Extracted Impale in the past 8 seconds","若过去 8 秒内你的击中提取过穿刺，伤害提高 16%","若過去 8 秒內你的擊中曾抽取穿刺，增加 16% 傷害"],
+    ["16% increased Damage if you've inflicted a Damaging Ailment in the past 8 seconds","若过去 8 秒内你施加过伤害性异常状态，伤害提高 16%","若過去 8 秒內你曾施加傷害性異常狀態，增加 16% 傷害"],
+    ["15% increased Critical Hit Chance with One Handed Melee Weapons","单手近战武器的暴击几率提高 15%","單手近戰武器增加 15% 暴擊率"],
+    ["15% increased Area of Effect while wielding a Two Handed Melee Weapon","持双手近战武器时，效果区域扩大 15%","持雙手近戰武器時，增加 15% 範圍效果"],
+    ["25% increased Stun Threshold while on Full Life","满血时晕眩阈值提高 25%","滿血狀態時增加 25% 暈眩門檻"],
+    ["20% increased Evasion Rating if you have Hit an Enemy Recently","若你近期内击中过敌人，则闪避值提高 20%","若你近期擊中過一名敵人，增加 20% 閃避值"],
+    ["30% increased Damage with Ambushing Skills","伏击技能造成的伤害提高 30%","伏擊技能增加 30% 傷害"],
+    ["30% increased Evasion Rating if Stealth has broken Recently","若近期内潜行被打破，则闪避值提高 30%","若近期內潛行被打破，增加 30% 閃避值"],
+    ["6% increased Movement Speed while in Stealth","潜行状态下，移动速度提高 6%","潛行狀態下，增加 6% 移動速度"],
+  ];
+  it.each(classOptionStats)('localizes and reverses class-option stat: %s', (en, cn, tw) => {
+    expect(localizeStatLine(en!, 'zh-CN')).toBe(cn);
+    expect(localizeStatLine(en!, 'zh-TW')).toBe(tw);
+    expect(normalizeStatLineToEn(cn!, 'poe2')).toBe(en);
+    expect(normalizeStatLineToEn(tw!, 'poe2')).toBe(en);
+    // Mechanism templates must accept arbitrary rolls, not just the tree fixture.
+    const changed = en!.replace(/\d+/, '37');
+    for (const locale of ['zh-CN', 'zh-TW'] as const) {
+      const localized = localizeStatLine(changed, locale);
+      expect(localized).not.toMatch(/[A-Za-z]/);
+      expect(normalizeStatLineToEn(localized, 'poe2')).toBe(changed);
     }
   });
 });

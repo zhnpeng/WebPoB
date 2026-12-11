@@ -155,3 +155,47 @@ describe('PoE 2 switchable class-option shadow deduplication (Issues #4/#5)', ()
     }
   });
 });
+
+describe('explicit PoE 2 1.0 class-option locales', () => {
+  it('projects all 89 nodes with their complete native CN/TW names and stats', () => {
+    const payload = loadJson<CompactTreePayload>('poe2-tree-1_0.json');
+    const tree = hydrateCompactTree(payload);
+    const options = payload.nodes.filter(node => node.co);
+    expect(options).toHaveLength(89);
+    for (const node of options) {
+      for (const [cls, option] of Object.entries(node.co!)) {
+        const projected = resolvePassiveNodeForClass(tree.nodes[node.id]!, 'poe2', cls, cls);
+        expect(projected.name, node.id + ':' + cls).toEqual({ en: option.en, zh: option.zh, zhTw: option.zhTw });
+        expect(projected.statsZh).toEqual(option.sz);
+        expect(projected.statsZhTw).toEqual(option.szTw);
+        for (const localized of [projected.name.zh, projected.name.zhTw, ...projected.statsZh!, ...projected.statsZhTw!]) {
+          expect(localized, node.id + ':' + cls).toMatch(/[\u3400-\u9fff]/);
+          expect(localized, node.id + ':' + cls).not.toMatch(/[A-Za-z]|@\d|\[[^\]]*\|/);
+        }
+        expect(projected.statsZh).toHaveLength(projected.stats.length);
+        expect(projected.statsZhTw).toHaveLength(projected.stats.length);
+      }
+    }
+    for (const [id, cls] of [[2455, 'Duelist'], [11037, 'Duelist'], [7344, 'Shadow'], [63064, 'Shadow']] as const) {
+      const node = resolvePassiveNodeForClass(tree.nodes[id]!, 'poe2', cls);
+      expect(node.name.zh, String(id)).toBe(payload.nodes.find(n => n.id === id)!.co![cls]!.zh);
+      expect(node.name.zh).not.toBe(node.name.en);
+    }
+  });
+
+  it('keeps explicit class-option locales ahead of legacy shadow metadata', () => {
+    const payload = loadJson<CompactTreePayload>('poe2-tree-0_5.json');
+    const primary = payload.nodes.find(n => n.co)!;
+    const [cls, option] = Object.entries(primary.co!)[0]!;
+    option.zh = '原生名称';
+    option.zhTw = '原生名稱';
+    option.sz = option.st.map(() => '原生属性');
+    option.szTw = option.st.map(() => '原生屬性');
+    const tree = hydrateCompactTree(payload);
+    const projected = resolvePassiveNodeForClass(tree.nodes[primary.id]!, 'poe2', cls, cls);
+    expect(projected.name.zh).toBe('原生名称');
+    expect(projected.name.zhTw).toBe('原生名稱');
+    expect(projected.statsZh).toEqual(option.sz);
+    expect(projected.statsZhTw).toEqual(option.szTw);
+  });
+});

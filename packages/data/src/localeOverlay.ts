@@ -5,7 +5,7 @@ import type {
   Locale,
   PassiveTreeData,
 } from '@webpob/core';
-import { lookupBaseNameZh, lookupBaseNameZhTw } from './baseItems.js';
+import { lookupBaseNameZh, lookupBaseNameZhTw, refreshBaseItemLocaleIndex } from './baseItems.js';
 import { getClassesForGame } from './classes.js';
 import type { ClusterNotableDef } from './clusters.js';
 import { getAllClusterNotables } from './clusters.js';
@@ -250,6 +250,7 @@ export function registerLocaleOverlay(
   }
   applyLocaleOverlayToGems(game, getGemsForGame(game));
   applyLocaleOverlayToUniques(game, getUniquesForGame(game));
+  refreshBaseItemLocaleIndex(game);
   refreshUniqueLocaleIndex(game);
   if (game === 'poe1') {
     applyLocaleOverlayToClusters(getAllClusterNotables());

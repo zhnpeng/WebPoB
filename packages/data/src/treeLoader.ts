@@ -1,3 +1,4 @@
+import { toTraditionalZh } from '@webpob/i18n';
 import {
   KeywordFlag,
   ModFlag,
@@ -51,7 +52,7 @@ export interface CompactTreeNode {
   asc?: string;
   me?: Array<{ id: number; st: string[]; sz?: string[] }>;
   /** PoE 2 class/ascendancy-switched starting/ascendancy node variants (`tree.lua` `options`). */
-  co?: Record<string, { en: string; st: string[] }>;
+  co?: Record<string, { en: string; zh?: string; zhTw?: string; st: string[]; sz?: string[]; szTw?: string[] }>;
 }
 
 export interface CompactTreePayload {
@@ -866,7 +867,12 @@ export function hydrateCompactTree(payload: CompactTreePayload): PassiveTreeData
       ...(cn.co
         ? {
             classOptions: Object.fromEntries(
-              Object.entries(cn.co).map(([cls, opt]) => [cls, { name: opt.en, stats: opt.st }]),
+              Object.entries(cn.co).map(([cls, opt]) => [cls, {
+                name: opt.en, nameZh: opt.zh, nameZhTw: opt.zhTw,
+                stats: opt.st,
+                statsZh: opt.sz?.map((line, i) => interpolateLocaleStat(line, opt.st[i] ?? '')),
+                statsZhTw: opt.szTw?.map((line, i) => interpolateLocaleStat(line, opt.st[i] ?? '')),
+              }]),
             ),
           }
         : {}),
@@ -912,18 +918,18 @@ export function hydrateCompactTree(payload: CompactTreePayload): PassiveTreeData
         opt.shadowNodeId = candidate.id;
         const zhName = candidate.name.zh?.trim();
         if (zhName && zhName !== candidate.name.en && CJK_CHAR_RE.test(zhName)) {
-          opt.nameZh = zhName;
+          opt.nameZh ??= zhName;
         }
         const zhTwName = candidate.name.zhTw?.trim();
         if (zhTwName && zhTwName !== candidate.name.en && CJK_CHAR_RE.test(zhTwName)) {
-          opt.nameZhTw = zhTwName;
+          opt.nameZhTw ??= zhTwName;
         }
         if (candidate.statsZh && candidate.statsZh.length === opt.stats.length) {
           const sanitized = candidate.statsZh.map((zhLine, i) =>
             sanitizePoe2ClassOptionStatZh(zhLine, opt.stats[i] ?? ''),
           );
           if (sanitized.some(Boolean)) {
-            opt.statsZh = sanitized.map((line, i) => line ?? opt.stats[i] ?? '');
+            opt.statsZh ??= sanitized.map((line, i) => line ?? opt.stats[i] ?? '');
           }
         }
       }
@@ -2039,6 +2045,9 @@ function synthesizeGemDefinition(
   } = applyUpstreamTagPatchesToGem(game, entry.id, compiledMods, rawLevelScaling, rawParts);
 
   const structuredFields = {
+    ...(game === 'poe2' && tagSet.has('support') && !entry.zh?.trim() &&
+      (/^Support[A-Z].*Player$/.test(entry.en) || entry.en === 'SpiritVesselSupport')
+      ? { internalOnly: true } : {}),
     ...(altIds ? { altIds } : {}),
     ...(skillTypes ? { skillTypes } : {}),
     ...(minionSkillTypes ? { minionSkillTypes } : {}),
@@ -2066,7 +2075,10 @@ function synthesizeGemDefinition(
         }
       : {}),
     ...(Array.isArray(entry.stZh) && entry.stZh.length > 0 ? { statsZh: entry.stZh } : {}),
-    ...(Array.isArray(entry.stZhTw) && entry.stZhTw.length > 0 ? { statsZhTw: entry.stZhTw } : {}),
+    ...(Array.isArray(entry.stZhTw) && entry.stZhTw.length > 0 ? {
+      statsZhTw: (entry.st ?? entry.stZhTw).map((line, i) =>
+        entry.stZhTw?.[i] || (entry.stZh?.[i] ? toTraditionalZh(entry.stZh[i]!) : line)),
+    } : {}),
     ...(Array.isArray(entry.reqLv) && entry.reqLv.length === 2
       ? { reqLevels: [entry.reqLv[0], entry.reqLv[1]] as [number, number] }
       : {}),

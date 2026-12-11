@@ -318,3 +318,28 @@ describe('localized catalyst quality and rune clipboard regression', () => {
     }
   });
 });
+
+describe('PoE 2 exact Traditional base clipboard imports', () => {
+  it.each([
+    ['華麗護手', 'Gloves', 'Ornate Gauntlets'],
+    ['紅玉戒指', 'Rings', 'Ruby Ring'],
+    ['符鍛羽毛便帽', 'Helmets', 'Runeforged Plumed Cap'],
+    ['符炼精锐巨盔', 'Helmets', 'Runemastered Elite Greathelm'],
+    ['詛咒之刃', 'Two Hand Swords', 'Cursed Blade'],
+    ['詛咒之刃', 'Daggers', 'Hexed Blade'],
+    ['短彎刀', 'One Hand Swords', 'Scimitar'],
+    ['彎刀', 'One Hand Swords', 'Machete'],
+  ])('preserves %s with Item Class: %s as %s', async (name, itemClass, expected) => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const { registerBaseItems, registerLocaleOverlay } = await import('@webpob/data');
+    const read = (name: string) => JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'apps/web/public/data', name), 'utf8'));
+    registerBaseItems(read('poe2-bases.json'));
+    registerLocaleOverlay('poe2', 'zh-TW', read('poe2-i18n-zh-TW.json'));
+    for (const separator of ['', '\n--------']) {
+      const item = parseItemText(`Item Class: ${itemClass}\nRarity: Normal\n${name}${separator}\nImplicits: 0\n+10 to maximum Life`, 'synthetic', 'poe2')!;
+      expect(item.baseName).toBe(expected);
+      expect(item.explicits).toContain('+10 to maximum Life');
+    }
+  });
+});

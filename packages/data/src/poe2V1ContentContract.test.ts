@@ -241,3 +241,73 @@ describe('PoE 2 1.0.0.1 official content contract (gems, bases, runes, i18n)', (
     expect(recipes['6229']).toEqual(['ConcentratedLiquidFear', 'DilutedLiquidIre', 'LiquidDisgust']);
   });
 });
+
+describe('Round 1 gem and tree data regressions', () => {
+  const payload = readJson<CompactGemsPayload>('poe2-gems.json');
+  it('keeps gem stat formatting clean, neutral supports current, and internal records addressable', () => {
+    const gems = registerGemsData('poe2', payload);
+    expect(gems.filter(g => g.internalOnly)).toHaveLength(12);
+    for (const compact of payload.gems) {
+      for (const value of [compact.st, compact.stZh, compact.stZhTw].flat()) {
+        expect(value ?? '', compact.id).not.toMatch(/@\d/);
+      }
+      if (compact.cat === 'support') expect(compact.cls?.length, compact.id).not.toBe(8);
+      const internal = compact.tags.includes('support') && !compact.zh &&
+        (/^Support[A-Z].*Player$/.test(compact.en) || compact.en === 'SpiritVesselSupport');
+      const gem = gems.find(g => g.id === compact.id || g.altIds?.includes(compact.id));
+      expect(gem, compact.id).toBeDefined();
+      expect(Boolean(gem!.internalOnly), compact.id).toBe(internal);
+    }
+    const byId = new Map(gems.map(g => [g.id, g]));
+    expect(byId.get('poe2_remnantpotencysupportthree')!.name.zhTw).toBe('痕跡強度 III');
+    expect(byId.get('poe2_upwellingsupporttwo')!.name.zhTw).toBe('湧升流 II');
+    const abiding = byId.get('poe2_abidinghexsupport')!;
+    expect(abiding.description?.en).toContain('Power Charges');
+    expect(abiding.description?.zh).toContain('暴击球');
+    expect(abiding.description?.zhTw).toContain('暴擊球');
+  });
+
+  it('preserves every localized stat line for the three restored gems', () => {
+    const gems = registerGemsData('poe2', payload);
+    for (const id of ['poe2_chainreactionsupport', 'poe2_whirlingblades', 'poe2_castwhilechannelling']) {
+      const gem = gems.find(g => g.id === id)!;
+      const source = payload.gems.find(g => g.id === id)!;
+      expect(gem.stats, id).toEqual(source.st);
+      for (const lines of [gem.statsZh, gem.statsZhTw]) {
+        expect(lines, id).toHaveLength(source.st!.length);
+        for (const line of lines!) expect(line, id).toMatch(/[\u3400-\u9fff]/);
+      }
+    }
+    expect(gems.find(g => g.id === 'poe2_castwhilechannelling')!.statsZhTw![1]).toContain('25');
+  });
+
+  it('retains the localized Zarokh gift stat', () => {
+    const tree = readJson<{ nodes: Array<{ id: number; sz?: string[] }> }>('poe2-tree-1_0.json');
+    expect(tree.nodes.find(n => n.id === 11184)?.sz).toEqual(['邪恶珠宝插槽']);
+  });
+
+  it('upgrades the legacy all-class support set while preserving curated specialization', async () => {
+    const os = await import('node:os');
+    const modulePath = path.resolve(__dirname, '../../../scripts/sync-data/src/enrichGemArchetypes.ts');
+    const { enrichGemsFileFromUpstream, POE2_CLASS_IDS } = await import(modulePath);
+    const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'webpob-enrichment-'));
+    try {
+      fs.mkdirSync(path.join(temporary, 'src/Data/Skills'), { recursive: true });
+      fs.writeFileSync(path.join(temporary, 'src/Data/Gems.lua'), 'return {}');
+      const gemsJsonPath = path.join(temporary, 'gems.json');
+      const legacy = POE2_CLASS_IDS.filter((id: string) => !['Duelist', 'Shadow'].includes(id));
+      fs.writeFileSync(gemsJsonPath, JSON.stringify({ game: 'poe2', count: 3, gems: [
+        { id: 'neutral', en: 'Neutral Support', cat: 'support', color: 'white', tags: ['support'], cls: legacy },
+        { id: 'curated', en: 'Curated Support', cat: 'support', color: 'white', tags: ['support'], cls: ['Warrior'] },
+        { id: 'active', en: 'Curated Active', cat: 'active', color: 'white', tags: [], cls: legacy },
+      ] }));
+      enrichGemsFileFromUpstream({ game: 'poe2', gemsJsonPath, upstreamPobDir: temporary });
+      const actual = JSON.parse(fs.readFileSync(gemsJsonPath, 'utf8')).gems;
+      expect(actual[0].cls).toEqual(POE2_CLASS_IDS);
+      expect(actual[1].cls).toEqual(['Warrior']);
+      expect(actual[2].cls).toEqual(legacy);
+    } finally {
+      fs.rmSync(temporary, { recursive: true, force: true });
+    }
+  });
+});

@@ -577,7 +577,16 @@ export function enrichGemsFileFromUpstream(params: {
     if (tier !== undefined && tier > 0) gem.tier ??= tier;
     if (gtype) gem.gtype ??= gtype;
     if (wreq) gem.wreq ??= wreq;
-    gem.cls ??= cls;
+    // The eight pre-1.0 classes meant "all classes" for neutral supports.
+    // Upgrade only that complete legacy set; preserve curated specializations.
+    const previousClasses = Array.isArray(gem.cls) ? gem.cls : undefined;
+    const legacyAllClasses = POE2_CLASS_IDS.filter(id => id !== 'Duelist' && id !== 'Shadow');
+    if (game === 'poe2' && cat === 'support' && previousClasses?.length === 8 &&
+      legacyAllClasses.every(id => previousClasses.includes(id))) {
+      gem.cls = [...POE2_CLASS_IDS];
+    } else {
+      gem.cls ??= cls;
+    }
   }
 
   fs.writeFileSync(gemsJsonPath, JSON.stringify(payload), 'utf8');

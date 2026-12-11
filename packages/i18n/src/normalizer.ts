@@ -10,6 +10,25 @@ export type { OfficialItemTemplateTuple };
 // Specific jewel sentences run before the broad client templates in both directions.
 // A numeric placeholder keeps the canonical English and both localized word orders together.
 const POE2_JEWEL_SENTENCES: ReadonlyArray<readonly [string, string, string]> = [
+  // PoE 2 1.0 class-option mechanics, with variable rolls in both directions.
+  ["Gain # Life on dealing an Opening Blow","造成先手一击时获得 # 点生命","造成先手一擊時獲得 # 生命"],
+  ["Attack Skills deal #% increased Damage while holding a Shield","持盾时，攻击技能造成的伤害提高 #%","持盾時，攻擊技能造成的傷害增加 #%"],
+  ["#% increased Physical Damage while Shapeshifted","变形状态下，物理伤害提高 #%","變形狀態下，物理傷害增加 #%"],
+  ["#% increased Evasion Rating while Parrying","招架时闪避值提高 #%","招架期間增加 #% 閃避值"],
+  ["#% increased Stun Threshold while Parrying","招架时的晕眩阈值提高 #%","招架期間增加 #% 暈眩門檻"],
+  ["#% increased Blind Duration","致盲持续时间延长 #%","增加 #% 致盲持續時間"],
+  ["Enemies are Intimidated for # seconds when you Immobilise them","当你对敌人施加不可移动时，敌人被威吓 # 秒","當你禁錮敵人時，對其造成威嚇，持續 # 秒"],
+  ["#% increased Critical Hit Chance against targets that are on Low Life","对低血目标的暴击几率提高 #%","對低血目標增加 #% 暴擊率"],
+  ["Recover # Mana when you Kill an Enemy with a Critical Hit","使用暴击击败敌人时恢复 # 点魔力","以暴擊擊殺敵人時回復 # 魔力"],
+  ["#% increased Damage if your Hits have Extracted Impale in the past 8 seconds","若过去 8 秒内你的击中提取过穿刺，伤害提高 #%","若過去 8 秒內你的擊中曾抽取穿刺，增加 #% 傷害"],
+  ["#% increased Damage if you've inflicted a Damaging Ailment in the past 8 seconds","若过去 8 秒内你施加过伤害性异常状态，伤害提高 #%","若過去 8 秒內你曾施加傷害性異常狀態，增加 #% 傷害"],
+  ["#% increased Critical Hit Chance with One Handed Melee Weapons","单手近战武器的暴击几率提高 #%","單手近戰武器增加 #% 暴擊率"],
+  ["#% increased Area of Effect while wielding a Two Handed Melee Weapon","持双手近战武器时，效果区域扩大 #%","持雙手近戰武器時，增加 #% 範圍效果"],
+  ["#% increased Stun Threshold while on Full Life","满血时晕眩阈值提高 #%","滿血狀態時增加 #% 暈眩門檻"],
+  ["#% increased Evasion Rating if you have Hit an Enemy Recently","若你近期内击中过敌人，则闪避值提高 #%","若你近期擊中過一名敵人，增加 #% 閃避值"],
+  ["#% increased Damage with Ambushing Skills","伏击技能造成的伤害提高 #%","伏擊技能增加 #% 傷害"],
+  ["#% increased Evasion Rating if Stealth has broken Recently","若近期内潜行被打破，则闪避值提高 #%","若近期內潛行被打破，增加 #% 閃避值"],
+  ["#% increased Movement Speed while in Stealth","潜行状态下，移动速度提高 #%","潛行狀態下，增加 #% 移動速度"],
   ['#% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels', '含有腐化魔法珠宝的珠宝插槽天赋效果提高 #%', '鑲嵌已汙染魔法珠寶的珠寶插槽天賦效果增加 #%'],
   ['#% increased Effect of Jewel Socket Passive Skills', '珠宝插槽天赋效果提高 #%', '珠寶插槽天賦效果增加 #%'],
   ['containing Corrupted Magic Jewels', '含有腐化魔法珠宝', '鑲嵌已汙染魔法珠寶'],
@@ -3843,9 +3862,8 @@ const POE2_JEWEL_KEYSTONES: ReadonlyArray<readonly [string, string, string]> = [
   ["Hollow Palm Technique", "空明之掌", "空掌之術"],
 ];
 
-// Active gems from poe2-gems.json; Bloodbarrier and Thorns lack Chinese names
-// in that contract and use descriptive Chinese fallbacks.
-const POE2_JEWEL_SKILLS: ReadonlyArray<readonly [string, string, string]> = [
+// Active gem names from the official PoE 2 catalog.
+export const POE2_JEWEL_SKILLS: ReadonlyArray<readonly [string, string, string]> = [
   ["Abyssal Apparition", "深渊幻象", "深淵幻象"],
   ["Acidic Concoction", "酸性灵药", "酸性靈藥"],
   ["Alchemist's Boon", "炼金师的恩典", "煉金師恩惠"],
@@ -3880,7 +3898,7 @@ const POE2_JEWEL_SKILLS: ReadonlyArray<readonly [string, string, string]> = [
   ["Blink", "闪现", "閃現"],
   ["Blood Boil", "血沸", "鮮血沸騰"],
   ["Blood Hunt", "猎血寻腥", "鮮血狩獵"],
-  ["Bloodbarrier", "鲜血屏障", "鮮血屏障"],
+  ["Bloodbarrier", "鲜血壁垒", "鮮血壁壘"],
   ["Bloodhound's Mark", "血犬印记", "鮮血獵犬印記"],
   ["Bone Blast", "针刺爆发", "骨之爆破"],
   ["Bone Cage", "画地为牢", "骨牢"],
@@ -4052,7 +4070,7 @@ const POE2_JEWEL_SKILLS: ReadonlyArray<readonly [string, string, string]> = [
   ["Leylines", "地脉", "地脈"],
   ["Life Remnants", "生命残片", "生命痕跡"],
   ["Lightning Arrow", "闪电箭矢", "閃電箭矢"],
-  ["Lightning Bolt", "闪电", "雷彈"],
+  ["Lightning Bolt", "闪电箭", "雷彈"],
   ["Lightning Conduit", "闪电通道", "導雷"],
   ["Lightning Rod", "引雷针", "雷霆之杖"],
   ["Lightning Spear", "闪电战矛", "閃電長矛"],
@@ -4254,24 +4272,24 @@ const POE2_JEWEL_SKILLS: ReadonlyArray<readonly [string, string, string]> = [
   ["Wolf Pack", "狼群", "召喚惡狼"],
   ["Punch", "空手打击", "空手打击"],
   ["Abyssal Pact","深渊冥约","深淵冥約"],
-  ["Anchor Drop","錨落","錨落"],
-  ["Arcane Parry","祕法招架","祕法招架"],
+  ["Anchor Drop","锚落","錨落"],
+  ["Arcane Parry","秘法招架","祕法招架"],
   ["Arctic Cyclone","极地冰旋","極地冰旋"],
   ["Arctic Tomb","极寒墓守","極寒墓守"],
   ["Arohongui's Bloodmoon","艾萝红薇的血月","艾蘿紅薇的血月"],
   ["Assassin's Mark","刺客印记","刺客印記"],
-  ["Axe Slash","斧鉞斩","斧鉞斬"],
+  ["Axe Slash","斧钺斩","斧鉞斬"],
   ["Bastion of Light","光辉壁垒","光輝壁壘"],
   ["Batwing Brume","蝠翼薄雾","蝠翼薄霧"],
   ["Beetle Swarm","甲虫潮群","甲蟲潮群"],
-  ["Bind Spectre","束縛幽魂","束縛幽魂"],
+  ["Bind Spectre","束缚幽魂","束縛幽魂"],
   ["Blade Conduit","雷刃聚导","雷刃聚導"],
   ["Blade of Night","夜刃","夜刃"],
   ["Blade Plunge","裂地刃落","裂地刃落"],
   ["Blade Vortex","飞刃风暴","飛刃風暴"],
   ["Blades of the Blackguard","乌旗守卫之刃","烏旗守衛之刃"],
   ["Blazing Glare","怒炎之视","怒炎之視"],
-  ["Blazing Vortex","燃焰漩渦","燃焰漩渦"],
+  ["Blazing Vortex","燃焰漩涡","燃焰漩渦"],
   ["Blessing of Lunaris","月影祝福","月影祝福"],
   ["Blood of the Arena","竞技场之血","競技場之血"],
   ["Blood Pool","血池","血池"],
@@ -4286,7 +4304,7 @@ const POE2_JEWEL_SKILLS: ReadonlyArray<readonly [string, string, string]> = [
   ["Bunkerbuster","掩体爆弹","掩體爆彈"],
   ["Burning Effigy","燃烧密偶","燃燒密偶"],
   ["Cadigan's Masterwork","卡迪根的巨作","卡迪根的巨作"],
-  ["Candlemaker's Incinerate","制燭者的焚炎","製燭者的焚炎"],
+  ["Candlemaker's Incinerate","制烛者的焚炎","製燭者的焚炎"],
   ["Cast on Death","死亡时施放","死亡時施放"],
   ["Cast on Freeze","冰冻时施放","冰凍時施放"],
   ["Cast on Ignite","点燃时施放","點燃時施放"],
@@ -4300,7 +4318,7 @@ const POE2_JEWEL_SKILLS: ReadonlyArray<readonly [string, string, string]> = [
   ["Claw Stab","利爪刺击","利爪刺擊"],
   ["Cluster Trap","集束陷阱","集束陷阱"],
   ["Cobra Lash","毒蛇鞭笞","毒蛇鞭笞"],
-  ["Concussive Trap","震盪陷阱","震盪陷阱"],
+  ["Concussive Trap","震荡陷阱","震盪陷阱"],
   ["Conductivity","导电","導電"],
   ["Conduit","陷阱导雷","陷阱導雷"],
   ["Conduit of the Stormy Seas","怒海导引","怒海導引"],
@@ -4314,7 +4332,7 @@ const POE2_JEWEL_SKILLS: ReadonlyArray<readonly [string, string, string]> = [
   ["Dagger Stab","匕首刺击","匕首刺擊"],
   ["Dancing Mirages","舞砂影","舞砂影"],
   ["Dark Pact","暗夜血契","暗夜血契"],
-  ["Dart Traps","飞鏢陷阱","飛鏢陷阱"],
+  ["Dart Traps","飞镖陷阱","飛鏢陷阱"],
   ["Dead Ringer","亡者替身","亡者替身"],
   ["Demon Magus","恶魔玛格思","惡魔瑪格思"],
   ["Detonate","引爆","引爆"],
@@ -4322,18 +4340,18 @@ const POE2_JEWEL_SKILLS: ReadonlyArray<readonly [string, string, string]> = [
   ["Dreamer's Path","幻梦者之径","幻夢者之徑"],
   ["Duplicity","复影瞬身","複影瞬身"],
   ["Earthrend","裂地斩","裂地斬"],
-  ["Echoing Strikes","迴响打击","迴響打擊"],
+  ["Echoing Strikes","回响打击","迴響打擊"],
   ["Eclipse","日蚀","日蝕"],
   ["Electrocution Trap","触电陷阱","觸電陷阱"],
   ["Elemental Siphon","元素虹吸","元素虹吸"],
   ["Empower Medallion","强化圣徽","強化聖徽"],
   ["Enduring Legacy","传承坚决","傳承堅決"],
   ["Engage","无畏突刺","無畏突刺"],
-  ["Engulf in Darkness","沒于影中","沒於影中"],
-  ["Eternal Screams","永恒尖嘯","永恆尖嘯"],
+  ["Engulf in Darkness","没于影中","沒於影中"],
+  ["Eternal Screams","永恒尖啸","永恆尖嘯"],
   ["Ethereal Knives","虚空匕首","虛空匕首"],
   ["Eviscerate","剔骨","剔骨"],
-  ["Ezomyte Standard","艾茲麦之律","艾茲麥之律"],
+  ["Ezomyte Standard","艾兹麦之律","艾茲麥之律"],
   ["Fangs of Agnar","艾格纳之牙","艾格納之牙"],
   ["Feasting Blade","狂宴之刃","狂宴之刃"],
   ["Fervent Cry","热切战吼","熱切戰吼"],
@@ -4351,7 +4369,7 @@ const POE2_JEWEL_SKILLS: ReadonlyArray<readonly [string, string, string]> = [
   ["Graven Stakes","铭文桩矢","銘文樁矢"],
   ["Grim Bargain","幽冥血契","幽冥血契"],
   ["Guillotine","断头台","斷頭台"],
-  ["Haemorrhage","弒血连斩","弒血連斬"],
+  ["Haemorrhage","弑血连斩","弒血連斬"],
   ["Herald of Chayula","夏乌拉之捷","夏烏拉之捷"],
   ["His Grave Command","他的死墓命令","他的死墓命令"],
   ["Holyflame Link","连结：圣焰","連結：聖焰"],
@@ -4360,14 +4378,14 @@ const POE2_JEWEL_SKILLS: ReadonlyArray<readonly [string, string, string]> = [
   ["Hypothermia","急冻","急凍"],
   ["Idle Hands","两手空空","兩手空空"],
   ["Infernal Step","炼狱步伐","煉獄步伐"],
-  ["Intimidate","威嚇","威嚇"],
+  ["Intimidate","威吓","威嚇"],
   ["Into The Shadows","步入阴影","步入陰影"],
   ["Izaro's Prototype","伊泽洛的原型","伊澤洛的原型"],
   ["Jagged Edge","裂碎刺刃","裂碎刺刃"],
   ["Kalguuran Standard","卡尔葛之律","卡爾葛之律"],
   ["Karui Standard","卡鲁之律","卡魯之律"],
   ["Keeper of the Flame","黯焰看守者","黯焰看守者"],
-  ["Kelari's Deception","克拉里的欺瞞","克拉里的欺瞞"],
+  ["Kelari's Deception","克拉里的欺瞒","克拉里的欺瞞"],
   ["Kelari's Judgement","克拉里的审判","克拉里的審判"],
   ["Kinetic Overload","动能过载","動能過載"],
   ["Liberator's Chariot","解放者战车","解放者戰車"],
@@ -4375,15 +4393,15 @@ const POE2_JEWEL_SKILLS: ReadonlyArray<readonly [string, string, string]> = [
   ["Mana Battery","永恒魔力风暴","永恆魔力風暴"],
   ["Maraketh Standard","马拉克斯之律","馬拉克斯之律"],
   ["Molten Forge","炎火熔炉","炎火熔爐"],
-  ["Mountain's Wake","山岭復甦","山嶺復甦"],
+  ["Mountain's Wake","山岭复苏","山嶺復甦"],
   ["Navira's Fracturing","纳维拉的封冻","納維拉的封凍"],
   ["Navira's Oasis","纳维拉的绿洲","納維拉的綠洲"],
   ["Navira's Well","纳维拉的水井","納維拉的水井"],
-  ["Nightmare","梦魘","夢魘"],
+  ["Nightmare","梦魇","夢魘"],
   ["Null Trap","空无陷阱","空無陷阱"],
   ["Oaksworn Flame","橡木炎道","橡木炎道"],
   ["Perfect Draw","完美拔刀","完美拔刀"],
-  ["Perfect Squall","完美颮风","完美颮風"],
+  ["Perfect Squall","完美飙风","完美颮風"],
   ["Perforate","裂地刺穿","裂地刺穿"],
   ["Pestilent Volley","染疫齐射","染疫齊射"],
   ["Poison Trap","剧毒陷阱","劇毒陷阱"],
@@ -4394,14 +4412,14 @@ const POE2_JEWEL_SKILLS: ReadonlyArray<readonly [string, string, string]> = [
   ["Queen's Procession","女王进军","女王進軍"],
   ["Radiance","辉耀","輝耀"],
   ["Rain of Steel","钢铁暴雨","鋼鐵暴雨"],
-  ["Raise Husk","唤醒軀壳","喚醒軀殼"],
+  ["Raise Husk","唤醒躯壳","喚醒軀殼"],
   ["Rapid Reposition","迅捷换位","迅捷換位"],
   ["Redirection","导转偏移","導轉偏移"],
   ["Reflection","倒影","倒影"],
   ["Release Toxins","毒素释放","毒素釋放"],
   ["Rending Dash","风切突刺","風切突刺"],
   ["Ruzhan's Fury","鲁兹安的怒火","魯兹安的怒火"],
-  ["Ruzhan's Gambit","鲁兹安的豪賭","魯兹安的豪賭"],
+  ["Ruzhan's Gambit","鲁兹安的豪赌","魯兹安的豪賭"],
   ["Ruzhan's Reckoning","鲁兹安的清算","魯兹安的清算"],
   ["Sand Blink","沙影之瞬","沙影之瞬"],
   ["Sand of the Dunes","沙丘之沙","沙丘之沙"],
@@ -4411,20 +4429,20 @@ const POE2_JEWEL_SKILLS: ReadonlyArray<readonly [string, string, string]> = [
   ["Scrap Collector","碎屑回收","碎屑回收"],
   ["Seething Metal","狂躁金属","狂躁金屬"],
   ["Self Sacrifice","自我献祭","自我獻祭"],
-  ["Serpent Bearer","怀蛇之難","懷蛇之難"],
+  ["Serpent Bearer","怀蛇之难","懷蛇之難"],
   ["Shadow Assault","潜影突袭","潛影突襲"],
   ["Shadow Extraction","潜影撤离","潛影撤離"],
   ["Shadow Illusion","暗影幻象","暗影幻象"],
   ["Shadowstep","潜影步伐","潛影步伐"],
-  ["Shard of Winter","凜冬裂片","凜冬裂片"],
-  ["Shield Throw","盾牌投擲","盾牌投擲"],
+  ["Shard of Winter","凛冬裂片","凜冬裂片"],
+  ["Shield Throw","盾牌投掷","盾牌投擲"],
   ["Shock and Awe","雷霆震慑","雷霆震懾"],
   ["Shockburst Shards","震爆碎片","震爆碎片"],
   ["Shrapnel Trap","破片陷阱","破片陷阱"],
   ["Shroud","暗影斗篷","暗影斗篷"],
   ["Siege of Sands","群沙狂袭","群沙狂襲"],
   ["Siege of Time","凝时狂袭","凝時狂襲"],
-  ["Siren's Scales","海妖之鱗","海妖之鱗"],
+  ["Siren's Scales","海妖之鳞","海妖之鱗"],
   ["Skewer","无情刺穿","無情刺穿"],
   ["Slicing Winds","风切居合","風切居合"],
   ["Soul Extraction","灵魂抽取","靈魂抽取"],
@@ -4437,11 +4455,11 @@ const POE2_JEWEL_SKILLS: ReadonlyArray<readonly [string, string, string]> = [
   ["Sulphite Grenade","硫酸爆弹","硫酸爆彈"],
   ["Summon Companion","召唤盟友","召喚盟友"],
   ["Summon Squire","召唤侍从","召喚侍從"],
-  ["Suspend in Time","时禁凝滯","時禁凝滯"],
+  ["Suspend in Time","时禁凝滞","時禁凝滯"],
   ["Sword Slash","剑刃斩","劍刃斬"],
   ["Tasalio's Charge","塔萨里奥的冲锋","塔薩里奧的衝鋒"],
   ["Tear Through Reality","撕裂现实","撕裂現實"],
-  ["Tempest of the Snowy Peaks","雪峰狂嵐","雪峰狂嵐"],
+  ["Tempest of the Snowy Peaks","雪峰狂岚","雪峰狂嵐"],
   ["Thunderous Impact","雷霆冲击","雷霆衝擊"],
   ["Transience","瞬息","瞬息"],
   ["Untether","解脱","解脫"],
@@ -4451,12 +4469,42 @@ const POE2_JEWEL_SKILLS: ReadonlyArray<readonly [string, string, string]> = [
   ["Warmth","温暖","溫暖"],
   ["Weaver's Trap","编织者陷阱","編織者陷阱"],
   ["Werewolf Pack","狼人群","狼人群"],
-  ["Whirling Blades","迴旋之刃","迴旋之刃"],
+  ["Whirling Blades","回旋之刃","迴旋之刃"],
   ["Whispers of the Damned","诅亡低语","詛亡低語"],
   ["Worldcutter","灭世天切","滅世天切"],
 ];
 
-const POE2_JEWEL_NAMES = [...POE2_JEWEL_KEYSTONES, ...POE2_JEWEL_SKILLS];
+// Passive names have a separate namespace: skill translations can differ for the same English name.
+const POE2_PASSIVE_NOTABLES: ReadonlyArray<readonly [string, string, string]> = [
+  ["Mirage Deadeye","蜃影神射","幻影銳眼"],
+  ["Crushing Fear","恐惧碾压","恐懼碾壓"],
+  ["Elemental Surge","元素涌动","元素湧動"],
+  ["Repulsion","反斥","排斥"],
+  ["Navira's Fracturing","纳薇拉之裂","納維拉的分裂"],
+  ["Ruzhan's Fury","鲁詹之怒火","魯兹安的狂怒"],
+  ["Kelari's Deception","凯拉里之诡计","克拉里的欺瞞"],
+  ["Fulmination","轰鸣烈焰","劇烈爆發"],
+  ["Kelari's Judgement","凯拉莉的审判","凱拉莉的審判"],
+  ["Ruzhan's Reckoning","鲁詹之清算","魯兹安的清算"],
+  ["Pyromantic Pact","火卜契约","火祭協議"],
+  ["Archon of Chayula","夏乌拉执政官","夏烏拉統治者"],
+  ["Kelari's Malediction","凯拉里之诅咒","克拉里的惡咒"],
+  ["Convalescence","康复","恢復期"],
+  ["Whirling Assault","旋风击","迴旋擊"],
+  ["Bastion of Light","光明堡垒","光明堡壘"],
+  ["Apocalypse","天启","天啟"],
+  ["Staggering Palm","惊风掌","撼敵之掌"],
+  ["Vivid Stampede","雄鹿践踏","靈現奔竄"],
+  ["Navira's Well","纳薇拉之井","納維拉之井"],
+  ["Lightning Rod","引雷针","雷霆之杖"],
+  ["Navira's Oasis","纳薇拉之绿洲","納維拉綠洲"],
+  ["Primal Bounty","枭羽馈赠","原始賞金"],
+  ["Called Shots","言出箭随","預告射擊"],
+  ["Wild Protector","野性守护","荒野守護"],
+  ["Flamewalker","火焰行者","火焰行者"],
+  ["Ruzhan's Gambit","鲁赞的奇计","魯讚的奇計"],
+];
+const POE2_PASSIVE_NAMES = [...POE2_PASSIVE_NOTABLES, ...POE2_JEWEL_KEYSTONES];
 const POE2_JEWEL_ZH_SENTENCES = POE2_JEWEL_SENTENCES.map(([en, ...localized]) => ({
   en,
   templates: localized.map(value => toSimplifiedZh(value).replace(/汙/g, '污')),
@@ -4472,6 +4520,9 @@ const POE2_JEWEL_SKILL_TO_EN = new Map<string, string>();
 for (const [en, ...names] of POE2_JEWEL_SKILLS) {
   for (const name of names) POE2_JEWEL_SKILL_TO_EN.set(toSimplifiedZh(name), en);
 }
+// Preserve imports made before the official 1.0 name was available.
+POE2_JEWEL_SKILL_TO_EN.set('鲜血屏障', 'Bloodbarrier');
+POE2_JEWEL_SKILL_TO_EN.set('闪电', 'Lightning Bolt');
 
 const POE2_JEWEL_NAME_TO_EN = new Map<string, string>([
   ...POE2_JEWEL_SKILL_TO_EN,
@@ -4516,6 +4567,11 @@ function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | unde
   const keystone = POE2_JEWEL_KEYSTONES.find(([, ...names]) => names.some(name => toSimplifiedZh(name) === zh));
   if (keystone && game !== 'poe1' && (game === 'poe2' || zh !== '心灵升华')) return keystone[0];
   if (zh === '混沌接种' || zh === '混沌接種') return 'Chaos Inoculation';
+  const grantedSkill = zh.match(/^授予技能[：:]\s*等级\s*(\d+)\s+(.+)$/);
+  if (grantedSkill) {
+    const skill = POE2_JEWEL_SKILL_TO_EN.get(grantedSkill[2]!);
+    if (skill) return `Grants Skill: Level ${grantedSkill[1]} ${skill}`;
+  }
   const skillLevel = zh.match(/^所有【?([^】]+?)】?技能的?等级\s*\+(\d+)$/);
   if (skillLevel) {
     const name = POE2_JEWEL_SKILL_TO_EN.get(skillLevel[1]!);
@@ -4524,7 +4580,8 @@ function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | unde
   const anoint = zh.match(/^(?:配置|分配|已配置|涂油[:：])\s*(.+)$/);
   if (anoint) {
     const entity = ITEM_ENTITY_NAMES.find(([, cn, tw]) => [cn, tw].some(name => name && toSimplifiedZh(name) === anoint[1]));
-    return `Allocates ${POE2_JEWEL_NAME_TO_EN.get(anoint[1]!) ?? entity?.[0] ?? anoint[1]}`;
+    const notable = POE2_PASSIVE_NAMES.find(([, ...names]) => names.some(name => toSimplifiedZh(name) === anoint[1]));
+    return `Allocates ${notable?.[0] ?? entity?.[0] ?? anoint[1]}`;
   }
   const tribute = zh.match(/^(.*?)当你(?:拥有|有)至少\s*(\d+)\s*点?(?:贡品|贡礼)时$/);
   if (tribute) return `${tribute[1] ? `${normalizeStatLineToEn(tribute[1]!.trim(), game)} ` : ''}while you have at least ${tribute[2]} Tribute`;
@@ -4547,6 +4604,11 @@ function localizePoe2Jewel(line: string, locale: Locale): string | undefined {
     if (entry) return tw ? `僅影響${entry[2]}內的天賦` : `仅影响${entry[1]}内的天赋`;
   }
   const fromNothing = line.match(/^Passives in radius of (.+) can be Allocated without being connected to your tree$/i);
+  const grantedSkill = line.match(/^Grants Skill: Level (\d+) (.+)$/i);
+  if (grantedSkill) {
+    const skill = POE2_JEWEL_SKILLS.find(([en]) => en.toLowerCase() === grantedSkill[2]!.toLowerCase());
+    if (skill) return tw ? `授予技能：等級 ${grantedSkill[1]} ${skill[2]}` : `授予技能：等级 ${grantedSkill[1]} ${skill[1]}`;
+  }
   const skillLevel = line.match(/^\+(\d+) to Level of all (.+) Skills$/i);
   const anoint = line.match(/^Allocates (.+)$/i);
   const name = fromNothing?.[1] ?? skillLevel?.[2] ?? anoint?.[1] ?? line;
@@ -4554,13 +4616,13 @@ function localizePoe2Jewel(line: string, locale: Locale): string | undefined {
     ? POE2_JEWEL_SKILLS
     : fromNothing || !anoint
       ? POE2_JEWEL_KEYSTONES
-      : POE2_JEWEL_NAMES;
+      : POE2_PASSIVE_NAMES;
   const entry = searchPool.find(([en]) => en.toLowerCase() === name.toLowerCase());
   if (entry) {
     // The official TW data calls both Ice Fragments and Ice Shards 寒冰碎片.
     // Use the converted CN name for Ice Fragments to keep modifier round trips unambiguous.
     const localized = tw
-      ? entry[0] === 'Ice Fragments' ? '冰霜碎片' : toTraditionalZh(entry[2] ?? entry[1])
+      ? entry[0] === 'Ice Fragments' ? '冰霜碎片' : anoint ? entry[2] : toTraditionalZh(entry[2] ?? entry[1])
       : entry[1];
     if (fromNothing) return tw ? `${localized}範圍內的天賦無須連結天賦樹便進行配置` : `${localized}范围内的天赋无需连接天赋树即可配置`;
     if (skillLevel) return tw ? `所有【${localized}】技能等級 +${skillLevel[1]}` : `所有【${localized}】技能等级 +${skillLevel[1]}`;

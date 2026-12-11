@@ -23,6 +23,8 @@ importers:
 
   apps/cors-proxy: {}
 
+  apps/feedback-quota-do: {}
+
   apps/web:
     dependencies:
       '@webpob/calc':
@@ -114,6 +116,9 @@ importers:
       '@webpob/core':
         specifier: workspace:*
         version: link:../core
+      '@webpob/i18n':
+        specifier: workspace:*
+        version: link:../i18n
 
   packages/i18n:
     dependencies:

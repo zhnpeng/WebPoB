@@ -1,5 +1,95 @@
+/** Official 1.0 Legacy labels; English spelling aliases share a canonical rune. */
+export const POE2_LEGACY_RUNE_LABELS: Readonly<Record<string, Readonly<Record<'zh-CN' | 'zh-TW', string>>>> = {
+  "Legacy of A Worthy Foe": { 'zh-CN': '传承·可敬的对手', 'zh-TW': '傳承．可敬的對手' },
+  "Legacy of Adonia's Ego": { 'zh-CN': '传承·艾多尼亚的自负', 'zh-TW': '傳承．艾多尼亞的自負' },
+  "Legacy of Alkem Eira": { 'zh-CN': '传承·神谕', 'zh-TW': '傳承．神諭' },
+  "Legacy of Amor Mandragora": { 'zh-CN': '传承·阿莫尔·曼德拉戈拉', 'zh-TW': '傳承．阿莫爾．曼德拉戈拉' },
+  "Legacy of Ashrend": { 'zh-CN': '传承·拂烬', 'zh-TW': '傳承．拂燼' },
+  "Legacy of Blackbraid": { 'zh-CN': '传承·黑辫', 'zh-TW': '傳承．黑辮' },
+  "Legacy of Brain Rattler": { 'zh-CN': '传承·脑乱者', 'zh-TW': '傳承．腦亂者' },
+  "Legacy of Bramblejack": { 'zh-CN': '传承·刺棘宝甲', 'zh-TW': '傳承．刺棘寶甲' },
+  "Legacy of Briarpatch": { 'zh-CN': '传承·蔷薇眼罩', 'zh-TW': '傳承．薔薇眼罩' },
+  "Legacy of Briskwrap": { 'zh-CN': '传承·荒途', 'zh-TW': '傳承．荒途' },
+  "Legacy of Bristleboar": { 'zh-CN': '传承·鬃猪', 'zh-TW': '傳承．鬃豬' },
+  "Legacy of Brynhand's Mark": { 'zh-CN': '传承·布林汉的印记', 'zh-TW': '傳承．布林漢的印記' },
+  "Legacy of Bushwhack": { 'zh-CN': '传承·突袭', 'zh-TW': '傳承．突襲' },
+  "Legacy of Candlemaker": { 'zh-CN': '传承·制烛者', 'zh-TW': '傳承．製燭者' },
+  "Legacy of Chernobog's Pillar": { 'zh-CN': '传承·五芒屏障', 'zh-TW': '傳承．五芒屏障' },
+  "Legacy of Crown of Thorns": { 'zh-CN': '传承·刺棘之冠', 'zh-TW': '傳承．刺棘之冠' },
+  "Legacy of Cursecarver": { 'zh-CN': '传承·咒刻者', 'zh-TW': '傳承．咒刻者' },
+  "Legacy of Deathblow": { 'zh-CN': '传承·致命一击', 'zh-TW': '傳承．致命一擊' },
+  "Legacy of Deidbell": { 'zh-CN': '传承·丧钟', 'zh-TW': '傳承．喪鐘' },
+  "Legacy of Dionadair": { 'zh-CN': '传承·捍卫者', 'zh-TW': '傳承．捍衛者' },
+  "Legacy of Duality": { 'zh-CN': '传承·二元性', 'zh-TW': '傳承．二元性' },
+  "Legacy of Dunkelhalt": { 'zh-CN': '传承·唐克哈特', 'zh-TW': '傳承．唐克哈特' },
+  "Legacy of Dusk Vigil": { 'zh-CN': '传承·暗暮守夜', 'zh-TW': '傳承．暗暮守夜' },
+  "Legacy of Edyrn's Tusks": { 'zh-CN': '传承·埃狄恩的曲牙', 'zh-TW': '傳承．埃狄恩的曲牙' },
+  "Legacy of Elevore": { 'zh-CN': '传承·爱勒弗', 'zh-TW': '傳承．愛勒弗' },
+  "Legacy of Erian's Cobble": { 'zh-CN': '传承·埃里安的鹅卵石', 'zh-TW': '傳承．埃里安的鵝卵石' },
+  "Legacy of Ezomyte Peak": { 'zh-CN': '传承·艾兹麦的荣光', 'zh-TW': '傳承．艾茲麥的榮光' },
+  "Legacy of Facebreaker": { 'zh-CN': '传承·毁面者', 'zh-TW': '傳承．毀面者' },
+  "Legacy of Foxshade": { 'zh-CN': '传承·狐毛铠', 'zh-TW': '傳承．狐毛鎧' },
+  "Legacy of Greymake": { 'zh-CN': '传承·灰制', 'zh-TW': '傳承．灰製' },
+  "Legacy of Hoghunt": { 'zh-CN': '传承·猎猪', 'zh-TW': '傳承．獵豬' },
+  "Legacy of Horns of Bynden": { 'zh-CN': '传承·宾登之角', 'zh-TW': '傳承．賓登之角' },
+  "Legacy of Hrimnor's Hymn": { 'zh-CN': '传承·雷姆诺的夺命乐具', 'zh-TW': '傳承．雷姆諾的奪命樂具' },
+  "Legacy of Ironbound": { 'zh-CN': '传承·铁缚者', 'zh-TW': '傳承．鐵縛者' },
+  "Legacy of Keeper of the Arc": { 'zh-CN': '传承·弧之守护者', 'zh-TW': '傳承．弧之守護者' },
+  "Legacy of Kingsguard": { 'zh-CN': '传承·皇家卫甲', 'zh-TW': '傳承．皇家衛甲' },
+  "Legacy of Legionstride": { 'zh-CN': '传承·帝国之靴', 'zh-TW': '傳承．帝國之靴' },
+  "Legacy of Lifesprig": { 'zh-CN': '传承·生机之记', 'zh-TW': '傳承．生機之記' },
+  "Legacy of Mjolner": { 'zh-CN': '传承·沉默之雷', 'zh-TW': '傳承．沉默之雷' },
+  "Legacy of Northpaw": { 'zh-CN': '传承·北方之爪', 'zh-TW': '傳承．北方之爪' },
+  "Legacy of Oaksworn": { 'zh-CN': '传承·橡誓者', 'zh-TW': '傳承．橡誓者' },
+  "Legacy of Obern's Bastion": { 'zh-CN': '传承·欧伯恩的壁垒', 'zh-TW': '傳承．歐伯恩的壁壘' },
+  "Legacy of Olrovasara": { 'zh-CN': '传承·欧洛瓦沙拉', 'zh-TW': '傳承．歐洛瓦沙拉' },
+  "Legacy of Quill Rain": { 'zh-CN': '传承·骤雨之弦', 'zh-TW': '傳承．驟雨之弦' },
+  "Legacy of Rondel de Ezo": { 'zh-CN': '传承·隆德尔·德·艾佐', 'zh-TW': '傳承．隆德爾．德．艾佐' },
+  "Legacy of Runeseeker's Call": { 'zh-CN': '传承·符文探求者之唤', 'zh-TW': '傳承．符文探求者之喚' },
+  "Legacy of Serle's Grit": { 'zh-CN': '传承·瑟雷之握', 'zh-TW': '傳承．瑟雷之握' },
+  "Legacy of Spiteful Floret": { 'zh-CN': '传承·怨毒花蕊', 'zh-TW': '傳承．怨毒花蕊' },
+  "Legacy of Starkonja's Head": { 'zh-CN': '传承·斯塔空加之首', 'zh-TW': '傳承．斯塔空加之首' },
+  "Legacy of Svalinn": { 'zh-CN': '传承·史瓦林', 'zh-TW': '傳承．史瓦林' },
+  "Legacy of The Blood Thorn": { 'zh-CN': '传承·血棘', 'zh-TW': '傳承．血棘' },
+  "Legacy of The Knight-errant": { 'zh-CN': '传承·漂泊骑士', 'zh-TW': '傳承．漂泊騎士' },
+  "Legacy of The Sentry": { 'zh-CN': '传承·哨兵', 'zh-TW': '傳承．哨兵' },
+  "Legacy of The Smiling Knight": { 'zh-CN': '传承·微笑骑士', 'zh-TW': '傳承．微笑騎士' },
+  "Legacy of The Unleashed": { 'zh-CN': '传承·束缚', 'zh-TW': '傳承．束縛' },
+  "Legacy of The Vile Knight": { 'zh-CN': '传承·恶劣骑士', 'zh-TW': '傳承．惡劣騎士' },
+  "Legacy of Trampletoe": { 'zh-CN': '传承·践踏之鞋', 'zh-TW': '傳承．踐踏之鞋' },
+  "Legacy of Trenchtimbre": { 'zh-CN': '传承·壕沟之音', 'zh-TW': '傳承．壕溝之音' },
+  "Legacy of Twisted Empyrean": { 'zh-CN': '传承·畸变星穹', 'zh-TW': '傳承．畸變星穹' },
+  "Legacy of Tyranny's Grip": { 'zh-CN': '传承·暴政之握', 'zh-TW': '傳承．暴政之握' },
+  "Legacy of Wanderlust": { 'zh-CN': '传承·苦行之履', 'zh-TW': '傳承．苦行之履' },
+  "Legacy of Wings of Caelyn": { 'zh-CN': '传承·凯林之翼', 'zh-TW': '傳承．凱林之翼' },
+  "Legacy of Wulfsbane": { 'zh-CN': '传承·狼之祸', 'zh-TW': '傳承．狼之禍' },
+  "Legacy of Horns of Brynden": { 'zh-CN': '传承·宾登之角', 'zh-TW': '傳承．賓登之角' },
+  "Legacy of Mjölner": { 'zh-CN': '传承·沉默之雷', 'zh-TW': '傳承．沉默之雷' },
+  "Legacy of Eyes of the Runefather": { 'zh-CN': '传承·符文之父的视界', 'zh-TW': '傳承．符文之父的視界' },
+  "Legacy of Winter's Bite": { 'zh-CN': '传承·寒冬啮蚀', 'zh-TW': '傳承．寒冬嚙蝕' },
+  "Legacy of Shiversting": { 'zh-CN': '传承·寒光剑', 'zh-TW': '傳承．寒光劍' },
+  "Legacy of Greentusk": { 'zh-CN': '传承·绿獠牙', 'zh-TW': '傳承．綠獠牙' },
+  "Legacy of Bluetongue": { 'zh-CN': '传承·蓝舌', 'zh-TW': '傳承．藍舌' },
+  "Legacy of Redbeak": { 'zh-CN': '传承·赤红短刃', 'zh-TW': '傳承．赤紅短刃' },
+  "Legacy of Aegis Aurora": { 'zh-CN': '传承·幻芒圣盾', 'zh-TW': '傳承．幻芒聖盾' },
+  "Legacy of The Fallen Formation": { 'zh-CN': '传承·殒落之形', 'zh-TW': '傳承．殞落之形' },
+  "Legacy of Seske's Spoon": { 'zh-CN': '传承·瑟丝可的汤匙', 'zh-TW': '傳承．瑟絲可的湯匙' },
+  "Legacy of Ervig's Cane": { 'zh-CN': '传承·厄维格之杖', 'zh-TW': '傳承．厄維格之杖' },
+  "Legacy of Gatecrasher": { 'zh-CN': '传承·破门者', 'zh-TW': '傳承．破門者' },
+};
+
+function canonicalLegacyName(en: string): string {
+  return en.replace(/Mjolner$/i, "Mjölner").replace(/Horns of Bynden$/i, "Horns of Brynden");
+}
+
+export function lookupPoe2LegacyRuneName(en: string, locale: 'zh-CN' | 'zh-TW'): string | undefined {
+  return POE2_LEGACY_RUNE_LABELS[canonicalLegacyName(en)]?.[locale];
+}
+
 /** Canonical PoE 2 augment names, independent of UI and i18n runtime modules. */
 export const POE2_IDOL_ZH_TO_EN: Readonly<Record<string, string>> = {
+  ...Object.fromEntries(Object.entries(POE2_LEGACY_RUNE_LABELS).flatMap(([en, labels]) =>
+    [en, ...Object.values(labels)].map(alias => [alias, canonicalLegacyName(en)]))),
   '巨熊雕像': 'Bear Idol',
   '野猪雕像': 'Boar Idol',
   '雕琢诡诈': 'Carved Cunning',
@@ -602,8 +692,8 @@ function normalizeAugmentName(raw: string): string {
 
 const AUGMENT_NAMES = new Map<string, string>();
 for (const [zh, en] of [...Object.entries(AUGMENT_ZH_TO_EN), ...Object.entries(POE2_IDOL_ZH_TO_EN)]) {
-  AUGMENT_NAMES.set(normalizeAugmentName(zh), en);
-  AUGMENT_NAMES.set(en.toLowerCase(), en);
+  AUGMENT_NAMES.set(normalizeAugmentName(zh), canonicalLegacyName(en));
+  AUGMENT_NAMES.set(en.toLowerCase(), canonicalLegacyName(en));
 }
 // The UI's TW phrase conversion currently treats 护符 within these rune names as 咒符.
 AUGMENT_NAMES.set(normalizeAugmentName('涌现守咒符文'), 'Emergent Protection');
@@ -613,7 +703,7 @@ AUGMENT_NAMES.set(normalizeAugmentName('结界庇咒符文'), 'Warding Rune of P
 export function resolvePoe2RuneNameToEn(raw: string): string {
   if (typeof raw !== 'string') return '';
   const trimmed = raw.trim();
-  return AUGMENT_NAMES.get(trimmed.toLowerCase())
+  return AUGMENT_NAMES.get(canonicalLegacyName(trimmed).toLowerCase())
     ?? AUGMENT_NAMES.get(normalizeAugmentName(trimmed))
     ?? trimmed;
 }
