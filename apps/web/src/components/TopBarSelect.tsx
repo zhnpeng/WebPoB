@@ -41,8 +41,84 @@ export interface TopBarSelectProps {
   accent?: 'amber' | 'rose';
 }
 
+export interface TopBarSelectKeyDecisionInput {
+  open: boolean;
+  key: string;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  altKey?: boolean;
+  focusWithin: boolean;
+}
+
+export type TopBarSelectKeyAction =
+  | { type: 'ignore' }
+  | { type: 'open'; direction: 'down' | 'up' }
+  | { type: 'move'; key: 'ArrowDown' | 'ArrowUp' | 'Home' | 'End' }
+  | { type: 'commit' }
+  | { type: 'close'; restoreFocus: boolean; preventDefault: boolean };
+
 export function getTopBarOptionTestId(testId: string, optionValue: string): string {
   return `${testId}-option-${optionValue === '' ? 'none' : optionValue}`;
+}
+
+export interface FocusScopeContainer {
+  contains: (node: Node | null) => boolean;
+}
+
+export function isTopBarSelectFocusWithin(
+  target: EventTarget | null,
+  triggerEl: FocusScopeContainer | null,
+  menuEl: FocusScopeContainer | null,
+): boolean {
+  if (!target) return false;
+  if (triggerEl && target === (triggerEl as unknown)) return true;
+  if (menuEl && target === (menuEl as unknown)) return true;
+  if (typeof Node !== 'undefined' && !(target instanceof Node)) return false;
+  const node = target as Node;
+  if (triggerEl?.contains(node)) return true;
+  if (menuEl?.contains(node)) return true;
+  return false;
+}
+
+export function resolveTopBarSelectKeyAction(
+  input: TopBarSelectKeyDecisionInput,
+): TopBarSelectKeyAction {
+  if (!input.focusWithin) {
+    return input.open
+      ? { type: 'close', restoreFocus: false, preventDefault: false }
+      : { type: 'ignore' };
+  }
+  if (input.ctrlKey || input.metaKey || input.altKey) {
+    return input.open
+      ? { type: 'close', restoreFocus: false, preventDefault: false }
+      : { type: 'ignore' };
+  }
+  if (!input.open) {
+    if (input.key === 'ArrowDown') return { type: 'open', direction: 'down' };
+    if (input.key === 'ArrowUp') return { type: 'open', direction: 'up' };
+    return { type: 'ignore' };
+  }
+  if (input.key === 'Escape') {
+    return { type: 'close', restoreFocus: true, preventDefault: true };
+  }
+  if (input.key === 'Tab') {
+    return { type: 'close', restoreFocus: false, preventDefault: false };
+  }
+  if (input.key === 'Enter' || input.key === ' ') {
+    return { type: 'commit' };
+  }
+  if (
+    input.key === 'ArrowDown' ||
+    input.key === 'ArrowUp' ||
+    input.key === 'Home' ||
+    input.key === 'End'
+  ) {
+    return { type: 'move', key: input.key };
+  }
+  if (input.key === '?') {
+    return { type: 'close', restoreFocus: false, preventDefault: false };
+  }
+  return { type: 'ignore' };
 }
 
 export function resolveTopBarSelectNextIndex(
@@ -140,12 +216,19 @@ export function TopBarSelect({
   );
   const selectedOption = selectedIndex >= 0 ? options[selectedIndex] : options[0];
 
-  const closeMenu = useCallback((restoreFocus: boolean) => {
-    setOpen(false);
-    if (restoreFocus) {
-      triggerRef.current?.focus();
-    }
+  const focusTrigger = useCallback(() => {
+    triggerRef.current?.focus({ preventScroll: true });
   }, []);
+
+  const closeMenu = useCallback(
+    (restoreFocus: boolean) => {
+      setOpen(false);
+      if (restoreFocus) {
+        focusTrigger();
+      }
+    },
+    [focusTrigger],
+  );
 
   const openMenu = useCallback(
     (initialIndex?: number) => {
@@ -175,8 +258,9 @@ export function TopBarSelect({
             : 0;
       setActiveIndex(nextIndex);
       setOpen(true);
+      focusTrigger();
     },
-    [menuMaxWidth, menuMinWidth, options.length, selectedIndex],
+    [focusTrigger, menuMaxWidth, menuMinWidth, options.length, selectedIndex],
   );
 
   const commitValue = useCallback(
@@ -191,27 +275,73 @@ export function TopBarSelect({
 
   const handleTriggerClick = useCallback(() => {
     if (open) {
-      closeMenu(false);
+      closeMenu(true);
     } else {
       openMenu();
     }
   }, [closeMenu, open, openMenu]);
 
-  const handleTriggerKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLButtonElement>) => {
-      if (open) return;
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+  const handleScopedKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLElement>) => {
+      const focusTarget =
+        typeof document !== 'undefined' && document.activeElement
+          ? document.activeElement
+          : e.target;
+      const focusWithin = isTopBarSelectFocusWithin(
+        focusTarget,
+        triggerRef.current,
+        menuRef.current,
+      );
+      const action = resolveTopBarSelectKeyAction({
+        open,
+        key: e.key,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        altKey: e.altKey,
+        focusWithin,
+      });
+      if (action.type === 'ignore') return;
+      if (action.type === 'open') {
         e.preventDefault();
+        e.stopPropagation();
         const fallback =
           selectedIndex >= 0
             ? selectedIndex
-            : e.key === 'ArrowDown'
+            : action.direction === 'down'
               ? 0
               : Math.max(0, options.length - 1);
         openMenu(fallback);
+        return;
+      }
+      if (action.type === 'close') {
+        if (action.preventDefault) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        closeMenu(action.restoreFocus);
+        return;
+      }
+      if (action.type === 'commit') {
+        e.preventDefault();
+        e.stopPropagation();
+        const target = options[activeIndex] ?? selectedOption;
+        if (target) {
+          commitValue(target.value, true);
+        } else {
+          closeMenu(true);
+        }
+        return;
+      }
+      if (action.type === 'move') {
+        const nextIndex = resolveTopBarSelectNextIndex(activeIndex, options.length, action.key);
+        if (nextIndex !== null) {
+          e.preventDefault();
+          e.stopPropagation();
+          setActiveIndex(nextIndex);
+        }
       }
     },
-    [open, openMenu, options.length, selectedIndex],
+    [activeIndex, closeMenu, commitValue, open, openMenu, options, selectedIndex, selectedOption],
   );
 
   useEffect(() => {
@@ -239,34 +369,12 @@ export function TopBarSelect({
   useEffect(() => {
     if (!open || typeof window === 'undefined' || typeof document === 'undefined') return;
 
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        closeMenu(true);
-        return;
-      }
-      if (e.key === 'Tab') {
+    const handleDismiss = () => closeMenu(false);
+    const handleFocusIn = (e: FocusEvent) => {
+      if (!isTopBarSelectFocusWithin(e.target, triggerRef.current, menuRef.current)) {
         closeMenu(false);
-        return;
-      }
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        const target = options[activeIndex] ?? selectedOption;
-        if (target) {
-          commitValue(target.value, true);
-        } else {
-          closeMenu(true);
-        }
-        return;
-      }
-      const nextIndex = resolveTopBarSelectNextIndex(activeIndex, options.length, e.key);
-      if (nextIndex !== null) {
-        e.preventDefault();
-        setActiveIndex(nextIndex);
       }
     };
-
-    const handleDismiss = () => closeMenu(false);
     const handleScroll = (e: Event) => {
       if (menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) {
         return;
@@ -274,17 +382,17 @@ export function TopBarSelect({
       closeMenu(false);
     };
 
-    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('focusin', handleFocusIn, true);
     window.addEventListener('resize', handleDismiss);
     window.addEventListener('blur', handleDismiss);
     window.addEventListener('scroll', handleScroll, true);
     return () => {
-      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('focusin', handleFocusIn, true);
       window.removeEventListener('resize', handleDismiss);
       window.removeEventListener('blur', handleDismiss);
       window.removeEventListener('scroll', handleScroll, true);
     };
-  }, [activeIndex, closeMenu, commitValue, open, options, selectedOption]);
+  }, [closeMenu, open]);
 
   const activeOptionId =
     open && activeIndex >= 0 && activeIndex < options.length
@@ -315,7 +423,7 @@ export function TopBarSelect({
       data-testid={testId}
       data-value={value}
       onClick={handleTriggerClick}
-      onKeyDown={handleTriggerKeyDown}
+      onKeyDown={handleScopedKeyDown}
       className={`pob-input rounded inline-flex items-center justify-between gap-1.5 text-left transition-colors cursor-pointer hover:border-[#475375] hover:bg-[#131724] ${
         fullWidth ? 'w-full min-w-0' : ''
       } ${open ? openTriggerBorder : ''} ${buttonClassName ?? ''}`}
@@ -349,6 +457,7 @@ export function TopBarSelect({
               role="listbox"
               aria-label={ariaLabel}
               data-testid={`${testId}-menu`}
+              onKeyDown={handleScopedKeyDown}
               className="fixed z-[90] overflow-y-auto rounded-md border border-[#343d58] bg-[#101420] py-1 shadow-[0_14px_36px_rgba(0,0,0,0.72)] select-none"
               style={{
                 left: menuPos.left,
@@ -379,15 +488,19 @@ export function TopBarSelect({
                       id={`${listboxId}-opt-${idx}`}
                       type="button"
                       role="option"
+                      tabIndex={-1}
                       aria-selected={isSelected}
                       data-active={isActive ? 'true' : undefined}
                       data-option-value={opt.value}
                       data-testid={getTopBarOptionTestId(testId, opt.value)}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                      }}
                       onMouseEnter={() => setActiveIndex(idx)}
                       onClick={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
-                        commitValue(opt.value, false);
+                        commitValue(opt.value, true);
                       }}
                       className={`w-full px-2.5 py-1.5 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                         isSelected

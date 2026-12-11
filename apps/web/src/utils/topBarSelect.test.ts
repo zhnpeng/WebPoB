@@ -8,6 +8,8 @@ import {
   TopBarSelect,
   computeTopBarMenuPosition,
   getTopBarOptionTestId,
+  isTopBarSelectFocusWithin,
+  resolveTopBarSelectKeyAction,
   resolveTopBarSelectNextIndex,
   type TopBarSelectOption,
 } from '../components/TopBarSelect';
@@ -16,7 +18,7 @@ import {
   resolveCanvasHoverMoveAction,
 } from './canvasHoverPolicy';
 
-describe('TopBarSelect positioning, keyboard navigation & trilingual SSR', () => {
+describe('TopBarSelect positioning, keyboard navigation, focus scope & trilingual SSR', () => {
   it('places popover below trigger and clamps within desktop and mobile viewports', () => {
     const desktop = computeTopBarMenuPosition(
       { left: 380, top: 12, bottom: 40, width: 88 },
@@ -74,6 +76,78 @@ describe('TopBarSelect positioning, keyboard navigation & trilingual SSR', () =>
     expect(resolveTopBarSelectNextIndex(3, 7, 'End')).toBe(6);
     expect(resolveTopBarSelectNextIndex(0, 0, 'ArrowDown')).toBeNull();
     expect(resolveTopBarSelectNextIndex(2, 7, 'KeyA')).toBeNull();
+  });
+
+  it('scopes keyboard handling to trigger/menu and dismisses without stealing focus on shortcuts or palette focus', () => {
+    const optionChild = { id: 'opt-1' } as unknown as Node;
+    const paletteInput = { id: 'palette-input' } as unknown as Node;
+    const trigger = { contains: (node: Node | null) => node === (trigger as unknown as Node) };
+    const menu = {
+      contains: (node: Node | null) =>
+        node === (menu as unknown as Node) || node === optionChild,
+    };
+
+    expect(isTopBarSelectFocusWithin(trigger as unknown as EventTarget, trigger, menu)).toBe(true);
+    expect(isTopBarSelectFocusWithin(optionChild as unknown as EventTarget, trigger, menu)).toBe(true);
+    expect(isTopBarSelectFocusWithin(paletteInput as unknown as EventTarget, trigger, menu)).toBe(false);
+    expect(isTopBarSelectFocusWithin(null, trigger, menu)).toBe(false);
+
+    // Ctrl+K / Cmd+K while open must dismiss without preventing default or stealing focus
+    expect(
+      resolveTopBarSelectKeyAction({
+        open: true,
+        key: 'k',
+        ctrlKey: true,
+        focusWithin: true,
+      }),
+    ).toEqual({ type: 'close', restoreFocus: false, preventDefault: false });
+    expect(
+      resolveTopBarSelectKeyAction({
+        open: true,
+        key: 'k',
+        metaKey: true,
+        focusWithin: true,
+      }),
+    ).toEqual({ type: 'close', restoreFocus: false, preventDefault: false });
+
+    // Space typed in an external focused input (e.g. Command Palette) must NEVER commit or steal focus
+    expect(
+      resolveTopBarSelectKeyAction({
+        open: true,
+        key: ' ',
+        focusWithin: false,
+      }),
+    ).toEqual({ type: 'close', restoreFocus: false, preventDefault: false });
+
+    // Focused combobox trigger opens cleanly on ArrowDown/ArrowUp (mixed pointer -> keyboard flow)
+    expect(
+      resolveTopBarSelectKeyAction({
+        open: false,
+        key: 'ArrowDown',
+        focusWithin: true,
+      }),
+    ).toEqual({ type: 'open', direction: 'down' });
+    expect(
+      resolveTopBarSelectKeyAction({
+        open: true,
+        key: 'Enter',
+        focusWithin: true,
+      }),
+    ).toEqual({ type: 'commit' });
+    expect(
+      resolveTopBarSelectKeyAction({
+        open: true,
+        key: 'Escape',
+        focusWithin: true,
+      }),
+    ).toEqual({ type: 'close', restoreFocus: true, preventDefault: true });
+    expect(
+      resolveTopBarSelectKeyAction({
+        open: true,
+        key: 'Tab',
+        focusWithin: true,
+      }),
+    ).toEqual({ type: 'close', restoreFocus: false, preventDefault: false });
   });
 
   it('generates stable option test IDs including empty none value', () => {
