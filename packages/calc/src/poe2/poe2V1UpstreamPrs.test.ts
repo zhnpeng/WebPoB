@@ -183,7 +183,7 @@ describe('PoE 2 upstream #2706: combat states and modifier scopes', () => {
     const leech = parse(`${prefix}30% increased amount Leeched`);
     expect(leech.map(mod => mod.name)).toEqual(['LifeLeechAmount', 'ManaLeechAmount', 'EnergyShieldLeechAmount']);
     expect(parse(`${prefix}40% increased Bleeding Magnitude`)).toEqual([expect.objectContaining({
-      name: 'AilmentMagnitude', type: 'INC', value: 40, keywordFlags: KeywordFlag.Bleed,
+      name: 'BleedingMagnitude', type: 'INC', value: 40, keywordFlags: KeywordFlag.Bleed,
     })]);
   });
 
@@ -207,8 +207,8 @@ describe('PoE 2 upstream #2706: combat states and modifier scopes', () => {
       }
       expect(db.sum('BASE', 'DamageGainAsPhysical')).toBe(enabled ? 5 : 0);
       expect(db.more('Damage')).toBe(enabled ? 1.4 : 1);
-      expect(db.sum('INC', 'AilmentMagnitude', 0, KeywordFlag.Bleed)).toBe(enabled ? 40 : 0);
-      expect(db.sum('INC', 'AilmentMagnitude', 0, KeywordFlag.Poison)).toBe(0);
+      expect(db.sum('INC', 'BleedingMagnitude', 0, KeywordFlag.Bleed)).toBe(enabled ? 40 : 0);
+      expect(db.sum('INC', 'BleedingMagnitude', 0, KeywordFlag.Poison)).toBe(0);
     }
   });
 
@@ -273,7 +273,7 @@ describe('PoE 2 upstream #2706: combat states and modifier scopes', () => {
 
   it('composes scopes without losing prior conditions or bleed keywords', () => {
     expect(parse('Skills used while Readied have 40% increased Bleeding Magnitude per Buried Blade in your Presence'))
-      .toEqual([expect.objectContaining({ name: 'AilmentMagnitude', keywordFlags: KeywordFlag.Bleed,
+      .toEqual([expect.objectContaining({ name: 'BleedingMagnitude', keywordFlags: KeywordFlag.Bleed,
         tags: [{ type: 'Multiplier', var: 'BuriedBladesInPresence' }, { type: 'Condition', var: 'Readied' }] })]);
   });
 });

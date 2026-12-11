@@ -7671,4 +7671,48 @@ Implicits: 0
 <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyDamageType" string="Spell"/><Input name="customMods" string="100% increased Block chance
 +10% to maximum Block Chance"/></ConfigSet></Config></PathOfBuilding2>`,
   },
+  {
+    id: 'poe2_v1_sorceress_spark_tree10',
+    title: 'PoE 2 1.0 — Sorceress Spark Baseline on Official 1_0 Tree (Upstream #2699)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" set1="true" set2="true"><Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"/></Config></PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_duelist_base_tree10',
+    title: 'PoE 2 1.0 — Duelist New Class Baseline on Official 1_0 Tree (Upstream #2699)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Duelist" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" classId="3" classInternalId="3" ascendClassId="0" nodes="50986"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" set1="true" set2="true"><Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"/></Config></PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_shadow_base_tree10',
+    title: 'PoE 2 1.0 — Shadow New Class Baseline on Official 1_0 Tree (Upstream #2699)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Shadow" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" classId="4" classInternalId="4" ascendClassId="0" nodes="61525"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" set1="true" set2="true"><Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"/></Config></PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_ranger_deadeye_path_tree10',
+    title: 'PoE 2 1.0 — Ranger Deadeye 9-Node Allocated Path on Official 1_0 Tree (Upstream #2699)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="Deadeye" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" classId="2" classInternalId="2" ascendClassId="1" nodes="50459,46990,56651,35234,6789,4313,28992,22795,42781"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" set1="true" set2="true"><Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"/></Config></PathOfBuilding2>`,
+  },
 );

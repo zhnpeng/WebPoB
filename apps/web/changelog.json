@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.8.3",
+    "date": "2026-12-11",
+    "notes": {
+      "zh-CN": [
+        "全面补全 PoE 2 1.0 全职业升华中文与繁中翻译（Issue #19）：全部 260 个 1.0 升华节点名、词缀（含决斗者·骑士「引领圣战 / Lead the Crusade」、「誓守荣耀 / Honourbound」的英勇与荣耀词缀）及 24 个升华赋予技能卡片（如荣耀之刃、解放者战车、替罪羊、遁入暗影等）均实现简/繁中完整显示，并新增 1.0 精确繁中作用域防止复用旧节点 ID 串味",
+        "PoE 2 1.0 树与构筑核心体验升级：新增兵圣（Master at Arms）战团三选一交互与分支解锁、决斗者/暗影刺客官方 1.0 PoB 导出元数据、冷启动精确版本树加载与跨版本不兼容降级保护，并隔离 0.5 旧版结构化节点数据避免污染 1.0 复用节点",
+        "同步上游 PoB2 1.0 机制与配置项（#2699 / #2704–#2706）：支持最大能量护盾按比例计入晕眩/异常/冰冻阈值、充能消耗/药剂使用/武术武器条件与 7 项 PoE 2 1.0 战斗状态配置控件（先手一击、已备战、近期解除潜行、备战姿态技能、埋藏之刃数量、生命/魔力药剂），并落地首批 4 份上游 1.0 LuaJIT 黄金对拍快照"
+      ],
+      "zh-TW": [
+        "全面補齊 PoE 2 1.0 全職業昇華簡中與繁中翻譯（Issue #19）：全部 260 個 1.0 昇華節點名、詞綴（含決鬥者·騎士「引領聖戰／Lead the Crusade」、「誓守榮耀／Honourbound」的英勇與榮耀詞綴）及 24 個昇華賦予技能卡片（如榮耀之刃、解放者戰車、替罪羊、遁入暗影等）均完整中文化，並新增 1.0 精確繁中作用域防止復用舊節點 ID 汙染",
+        "PoE 2 1.0 天賦樹與構築核心升級：新增兵聖（Master at Arms）戰團三選一互動與分支解鎖、決鬥者／暗影刺客官方 1.0 PoB 匯出中繼資料、冷啟動精確版本樹載入與跨版本不相容降級防護，並隔離 0.5 舊版結構化節點資料避免汙染 1.0 復用節點",
+        "同步上游 PoB2 1.0 機制與設定項（#2699／#2704–#2706）：支援最大能量護盾按比例計入暈眩／異常／冰凍門檻、充能消耗／藥劑使用／武術武器條件與 7 項 PoE 2 1.0 戰鬥狀態設定控制項（先手一擊、已處於備戰狀態、近期解除潛行、備戰姿態技能、埋藏之刃數量、生命／魔力藥劑），並落地首批 4 份上游 1.0 LuaJIT 黃金對拍快照"
+      ],
+      "en": [
+        "Complete PoE 2 1.0 Ascendancy Localization (Issue #19): localized all 260 PoE 2 1.0 ascendancy node names, stat lines (including Knight's Lead the Crusade and Honourbound Valour/Glory lines), and 24 uncataloged ascendancy granted-skill cards in zh-CN and zh-TW, plus version-scoped 1.0 Traditional Chinese overlays to prevent reused-ID pollution",
+        "PoE 2 1.0 Tree & Build Integrity Upgrades: added Master at Arms Warband variant selection & branch unlocking, official 1.0 Duelist/Shadow PoB export metadata, exact-version cold-start tree restoration, incompatible historical tree downgrade guards, and 0.5-vs-1.0 structured passive mod isolation",
+        "Upstream PoB2 1.0 Parity (#2699 / #2704–#2706): implemented Energy Shield to Stun/Ailment/Freeze Threshold scaling, charge-consumed / flask-used / martial weapon conditions, 7 trilingual PoE 2 combat-state Config controls, and the first 4 strict upstream PoB2 1.0 LuaJIT golden snapshots"
+      ]
+    }
+  },
+  {
     "version": "0.8.2",
     "date": "2026-12-11",
     "notes": {
