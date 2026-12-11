@@ -388,9 +388,27 @@ describe('PoE 2 1.0 R2 ModParser, Conditions & Ascendancy Fixes', () => {
           ], 'Unknown scope', { game: 'poe2' })).toEqual([
             expect.objectContaining({ name: 'Damage', type: 'INC', value: 10 }),
           ]);
+          // Separately packed newline-wrapped child must still respect the unknown parent header
+          expect(parseModLines([
+            `Some Unknown Skill Type${colon}`, `${prefix}50% less\nduration`,
+          ], 'Unknown wrapped scope', { game: 'poe2' })).toEqual([]);
+          expect(parseModLines([
+            `Some Unknown Skill Type${colon}`, `${prefix}50% less Damage\ntaken`,
+          ], 'Unknown wrapped scope', { game: 'poe2' })).toEqual([]);
         }
       },
     );
+
+    it('preserves Wildsurge scope when bulleted clauses wrap across lines inside a separate array entry', () => {
+      const node = rawV1Tree.nodes.find(entry => entry.id === 49363)!;
+      const expected = parseModLines(node.st!, 'Wildsurge', { game: 'poe2' });
+      expect(parseModLines([
+        'Storm and Plant Spells:',
+        '• deal 50% more\ndamage',
+        '• cost 50%\nless',
+        '• have 75% less\nduration',
+      ], 'Wildsurge', { game: 'poe2' })).toEqual(expected);
+    });
 
     it('collects exact shipped Hollow Palm Technique (64601) speed and crit scaling clauses', () => {
       const stats = nodeStats(64601);

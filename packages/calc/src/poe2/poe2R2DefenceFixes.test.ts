@@ -322,15 +322,55 @@ describe('PoE 2 R2 Defence: Nightguard all-or-nothing (C-02) & Darkness separati
     expect(ehp(600, 500, mods, rawInputs)).toBe(ehp(600, 0, mods, rawInputs));
   });
 
-  it('R2-Rev3-01: whole-hit reservation retains Mana payment and Chaos double-ES ordering with block', () => {
+  it('R2-Closure3-01: whole-hit reservation retains Mana payment and later post-ES Chaos reservations with block & mixed outcomes', () => {
     const block = [mkMod('BlockChance', 'BASE', 50)];
     expect(ehp(500, 250, [...block, mkMod('Mana', 'OVERRIDE', 1000),
       mkMod('DamageTakenFromManaBeforeLife', 'BASE', 50)])).toBe(4500);
-    const build = makePoe2Build({ level: 1, rawInputs: { enemyPhysicalDamage: 0, enemyChaosDamage: 100 } });
-    const mods = [...barePools.filter(mod => mod.name !== 'EnergyShield'),
-      mkMod('EnergyShield', 'OVERRIDE', 1000), mkMod('ChaosResist', 'OVERRIDE', 0), ...block];
-    expect(evalDefence(build, [...mods, ...nightguardMods(100)]).defence.effectiveHitPool)
-      .toBe(evalDefence(build, mods).defence.effectiveHitPool);
+
+    // Single-damaging-outcome Chaos + ES + 50% block:
+    // First 5 hits lose 200 ES each (> 100 NG), 6th hit loses 100 Life and reserves 100 NG, then 10 hits kill 1000 Life -> 16 * 2 * 100 = 3200.
+    const chaosBuild = makePoe2Build({ level: 1, rawInputs: { enemyPhysicalDamage: 0, enemyChaosDamage: 100 } });
+    const baseChaosMods = [...barePools.filter(mod => mod.name !== 'EnergyShield'),
+      mkMod('EnergyShield', 'OVERRIDE', 1000), mkMod('ChaosResist', 'OVERRIDE', 0)];
+    expect(evalDefence(chaosBuild, baseChaosMods).defence.effectiveHitPool).toBe(1500);
+    expect(evalDefence(chaosBuild, [...baseChaosMods, ...nightguardMods(100)]).defence.effectiveHitPool).toBe(1600);
+    expect(evalDefence(chaosBuild, [...baseChaosMods, ...block]).defence.effectiveHitPool).toBe(3000);
+    expect(evalDefence(chaosBuild, [...baseChaosMods, ...block, ...nightguardMods(100)]).defence.effectiveHitPool).toBe(3200);
+
+    // Mixed-outcome (50% crit) Chaos + ES + 50% block:
+    // Neither non-crit (200 ES) nor crit (400 ES) fits in 100 NG initially,
+    // but once ES depletes the 100-Chaos non-crit becomes reservable and raises EHP over the no-Nightguard control.
+    const critChaosBuild = makePoe2Build({
+      level: 1,
+      rawInputs: { enemyPhysicalDamage: 0, enemyChaosDamage: 100, enemyCritChance: 50, enemyCritDamage: 100 },
+    });
+    const critChaosNoNg = evalDefence(critChaosBuild, [...baseChaosMods, ...block]).defence.effectiveHitPool;
+    const critChaosWithNg = evalDefence(critChaosBuild, [...baseChaosMods, ...block, ...nightguardMods(100)]).defence.effectiveHitPool;
+    expect(critChaosWithNg).toBeGreaterThan(critChaosNoNg);
+  });
+
+  it('R2-Closure3-02: armour + partial crit stays strictly monotonic across Nightguard threshold crossings (0 / 99 / 100 / 363 / 364)', () => {
+    const build = makePoe2Build({
+      level: 1,
+      rawInputs: { enemyPhysicalDamage: 1000, enemyCritChance: 50, enemyCritDamage: 100 },
+    });
+    const baseMods = [
+      mkMod('Life', 'OVERRIDE', 2000),
+      mkMod('EnergyShield', 'OVERRIDE', 0),
+      mkMod('Armour', 'OVERRIDE', 90000),
+      mkMod('Evasion', 'OVERRIDE', 0),
+    ];
+    const ehp0 = evalDefence(build, baseMods).defence.effectiveHitPool;
+    const ehp99 = evalDefence(build, [...baseMods, ...nightguardMods(99)]).defence.effectiveHitPool;
+    const ehp100 = evalDefence(build, [...baseMods, ...nightguardMods(100)]).defence.effectiveHitPool;
+    const ehp363 = evalDefence(build, [...baseMods, ...nightguardMods(363)]).defence.effectiveHitPool;
+    const ehp364 = evalDefence(build, [...baseMods, ...nightguardMods(364)]).defence.effectiveHitPool;
+
+    expect(ehp0).toBe(9333);
+    expect(ehp99).toBe(9333);
+    expect(ehp100).toBeGreaterThan(ehp99);
+    expect(ehp363).toBeGreaterThan(ehp100);
+    expect(ehp364).toBeGreaterThan(ehp363);
   });
 
   it('R2-Rev3-01: combined probabilistic branches remain deterministic and finite with a large pool', () => {
