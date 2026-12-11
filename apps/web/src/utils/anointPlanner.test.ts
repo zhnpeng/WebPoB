@@ -15,7 +15,7 @@ function recipes(game: GameId): AnointRecipes {
 }
 
 describe('official anoint planner contract', () => {
-  it.each([['poe1', 472], ['poe2', 875]] as const)('loads %s official recipes with complete trilingual reagent labels', async (game, count) => {
+  it.each([['poe1', 472], ['poe2', 979]] as const)('loads %s official recipes with complete trilingual reagent labels', async (game, count) => {
     const data = recipes(game);
     expect(Object.keys(data)).toHaveLength(count);
     for (const recipe of Object.values(data)) {

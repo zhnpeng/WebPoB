@@ -186,4 +186,29 @@ describe('PoE 2 1.0.0.1 official content contract (gems, bases, runes, i18n)', (
       expect(twOverlay.bases[runeName], `${runeName}:tw`).toMatch(/[\u4e00-\u9fff]/);
     }
   });
+
+  it('stores per-second mana costs for ManaPerMinute channeling gems and full 1_0 anoint recipes', () => {
+    const byId = new Map(gemsPayload.gems.map((g) => [g.id, g]));
+    for (const [id, maxMc] of [
+      ['poe2_cyclone', 60],
+      ['poe2_bladeplunge', 60],
+      ['poe2_soulextraction', 100],
+      ['poe2_stormhunt', 60],
+      ['poe2_candlemakersincinerate', 60],
+      ['poe2_kelarisjudgement', 60],
+      ['poe2_bladevortex', 40],
+      ['poe2_maligarosextraction', 40],
+      ['poe2_liberatorschariot', 15],
+      ['poe2_holyflamelink', 10],
+    ] as const) {
+      const gem = byId.get(id);
+      expect(gem, id).toBeDefined();
+      expect(gem!.mc, id).toBeGreaterThan(0);
+      expect(gem!.mc, id).toBeLessThanOrEqual(maxMc);
+    }
+    const recipes = readJson<Record<string, [string, string, string]>>('poe2-anoint-recipes.json');
+    expect(Object.keys(recipes).length).toBeGreaterThanOrEqual(979);
+    expect(recipes['4544']).toEqual(['DilutedLiquidGreed', 'DilutedLiquidGuilt', 'LiquidDespair']);
+    expect(recipes['6229']).toEqual(['ConcentratedLiquidFear', 'DilutedLiquidIre', 'LiquidDisgust']);
+  });
 });

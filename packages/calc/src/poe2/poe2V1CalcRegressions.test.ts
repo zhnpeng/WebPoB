@@ -147,4 +147,16 @@ describe.each([false, true])('1.0 weapon runes with weaponStats=%s', withStats =
     expect(flags & ModFlag.WeaponRanged).not.toBe(0);
     expect(flags & (ModFlag.Sword | ModFlag.WeaponMelee)).toBe(0);
   });
+
+  it('scales socketed sword/dagger/trap runes with increased effect of Socketed Runes in localItem', () => {
+    const build = attackBuild('Kopis', withStats);
+    build.items.weapon!.runes = ['Legacy of Redbeak'];
+    build.items.weapon!.implicits = ['{rune}75% increased Damage while on Low Life'];
+    build.items.weapon!.explicits = ['100% increased effect of Socketed Runes'];
+    build.config.conditionLowLife = true;
+    build.config.rawInputs = { conditionLowLife: true };
+    const baseline = calculateBuild(attackBuild('Kopis', withStats)).offence.totalDps;
+    const scaled = calculateBuild(build).offence.totalDps;
+    expect(scaled / baseline).toBeCloseTo(2.5, 2);
+  });
 });
