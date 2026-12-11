@@ -33,34 +33,56 @@ describe('Official Passive Tree Node Sprite Manifests (PoE 1 & PoE 2)', () => {
     const tree = hydrateCompactTree(JSON.parse(fs.readFileSync(path.join(PUBLIC_DATA, 'poe2-tree-0_5.json'), 'utf8')) as CompactTreePayload);
     expect(resolvePoe2AttributeChoiceIconIds(null)).toEqual({});
     expect(resolvePoe2AttributeChoiceIconIds(readManifest('poe1'), tree.nodes)).toEqual({});
-    expect(resolvePoe2AttributeChoiceIconIds(manifest)).toEqual({ str: '557', dex: '555', int: '556' });
+    expect(resolvePoe2AttributeChoiceIconIds(manifest)).toEqual({ str: '235', dex: '35', int: '221' });
     const icons = resolvePoe2AttributeChoiceIconIds(manifest, tree.nodes);
-    expect(icons).toEqual({ str: '557', dex: '555', int: '556' });
+    expect(icons).toEqual({ str: '235', dex: '35', int: '221' });
     expect(resolvePoe2AttributeChoiceIconIds(manifest, tree.nodes)).toBe(icons);
-    const futureManifest = { ...manifest, activeIcons: { custom: manifest.activeIcons['557']! }, nodeIcons: { '1': 'custom' } };
+    const futureManifest = { ...manifest, activeIcons: { custom: manifest.activeIcons['235']! }, nodeIcons: { '1': 'custom' } };
     expect(resolvePoe2AttributeChoiceIconIds(futureManifest, { 1: { id: 1, kind: 'small', stats: ['+10 to Strength'] } })).toEqual({ str: 'custom' });
     expect(resolvePoe2AttributeChoiceIconIds({ ...futureManifest, activeIcons: {} })).toEqual({});
+    const legacy = { ...manifest, activeIcons: Object.fromEntries(['557', '555', '556'].map(id => [id, manifest.activeIcons['235']!])) };
+    expect(resolvePoe2AttributeChoiceIconIds(legacy)).toEqual({ str: '557', dex: '555', int: '556' });
   });
 
-  it.each(['str', 'dex', 'int', undefined] as const)('renders authentic %s attribute choice and rejects replaced or mismatched nodes', choice => {
-    const manifest = readManifest('poe2');
-    const tree = hydrateCompactTree(JSON.parse(fs.readFileSync(path.join(PUBLIC_DATA, 'poe2-tree-0_5.json'), 'utf8')) as CompactTreePayload);
-    const node = Object.values(tree.nodes).find(n => n.kind === 'small' && n.stats.includes('+5 to any Attribute'))!;
-    const iconId = choice ? { str: '557', dex: '555', int: '556' }[choice] : '554';
-    expect(manifest.nodeIcons[String(node.id)]).toBe('554');
-    vi.mocked(getCachedArtImage).mockReturnValue({} as HTMLImageElement);
-    for (const state of ['allocated', 'unallocated'] as const) {
-      const rect = (state === 'allocated' ? manifest.activeIcons : manifest.inactiveIcons)[iconId]!;
-      const params = { manifest, treeVersion: tree.version, treeNodes: tree.nodes, node, state, attributeChoice: choice };
-      expect(resolveNodeSpriteDrawPlan(params)?.icon).toMatchObject({ sx: rect.x, sy: rect.y, sw: rect.w, sh: rect.h });
-      expect(resolveNodeSpriteDrawPlan({ ...params, replaced: true })).toBeNull();
-      expect(resolveNodeSpriteDrawPlan({ ...params, treeVersion: '0_4' })).toBeNull();
-    }
-  });
+  for (const version of ['1_0', '0_5']) {
+    it(`renders authentic base and ascendancy sprites on PoE 2 ${version}`, () => {
+      const manifest = readManifest('poe2');
+      const tree = hydrateCompactTree(JSON.parse(fs.readFileSync(path.join(PUBLIC_DATA, `poe2-tree-${version}.json`), 'utf8')) as CompactTreePayload);
+      expect(manifest.supportedVersions).toContain(version);
+      vi.mocked(getCachedArtImage).mockReturnValue({} as HTMLImageElement);
+      const nodes = Object.values(tree.nodes);
+      for (const kind of ['small', 'notable', 'keystone', 'jewel'] as const) {
+        const node = nodes.find(n => n.kind === kind && !n.ascendancyId && manifest.nodeIcons[String(n.id)])!;
+        expect(node).toBeDefined();
+        for (const state of ['allocated', 'unallocated', 'canAllocate'] as const) {
+          expect(resolveNodeSpriteDrawPlan({ manifest, treeVersion: tree.version, node, state })).toMatchObject(kind === 'jewel' ? { frame: {} } : { icon: {}, frame: {} });
+        }
+      }
+      const ascendancy = nodes.find(n => n.kind === 'notable' && n.ascendancyId && manifest.nodeIcons[String(n.id)])!;
+      expect(resolveNodeSpriteDrawPlan({ manifest, treeVersion: tree.version, node: ascendancy, state: 'allocated' })).toMatchObject({ icon: {}, frame: {} });
+    });
+
+    it.each(['str', 'dex', 'int', undefined] as const)(`${version} renders authentic %s attribute choice and rejects replaced or mismatched nodes`, choice => {
+      const manifest = readManifest('poe2');
+      const tree = hydrateCompactTree(JSON.parse(fs.readFileSync(path.join(PUBLIC_DATA, `poe2-tree-${version}.json`), 'utf8')) as CompactTreePayload);
+      const node = Object.values(tree.nodes).find(n => n.kind === 'small' && n.stats.includes('+5 to any Attribute'))!;
+      const iconId = choice ? { str: '235', dex: '35', int: '221' }[choice] : manifest.nodeIcons[String(node.id)]!;
+      expect(resolvePoe2AttributeChoiceIconIds(manifest, tree.nodes)).toEqual({ str: '235', dex: '35', int: '221' });
+      vi.mocked(getCachedArtImage).mockReturnValue({} as HTMLImageElement);
+      for (const state of ['allocated', 'unallocated'] as const) {
+        const rect = (state === 'allocated' ? manifest.activeIcons : manifest.inactiveIcons)[iconId]!;
+        const params = { manifest, treeVersion: tree.version, treeNodes: tree.nodes, node, state, attributeChoice: choice };
+        expect(resolveNodeSpriteDrawPlan(params)?.icon).toMatchObject({ sx: rect.x, sy: rect.y, sw: rect.w, sh: rect.h });
+        expect(resolveNodeSpriteDrawPlan({ ...params, replaced: true })).toBeNull();
+        expect(resolveNodeSpriteDrawPlan({ ...params, treeVersion: '0_4' })).toBeNull();
+      }
+    });
+  }
 
   for (const game of ['poe1', 'poe2'] as const) {
     it(`uses ${game} art only for its catalog version and effective base nodes`, () => {
       const manifest = readManifest(game);
+      expect(manifest.treeVersion).toBe(game === 'poe1' ? '3_30' : '1_0');
       const id = Number(Object.keys(manifest.nodeIcons)[0]);
       const node = { id, kind: 'small' as const };
       const image = {} as HTMLImageElement;

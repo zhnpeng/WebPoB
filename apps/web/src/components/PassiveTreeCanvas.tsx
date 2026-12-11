@@ -39,6 +39,7 @@ import {
   getAllClusterNotables,
   getAscendancyStartNodeId,
   getBloodlineById,
+  getDataManifest,
   getTreeForGame,
   getUniquesForGame,
   instantiateUniqueItem,
@@ -207,6 +208,7 @@ export function PassiveTreeCanvas() {
     treeRevision,
     treePaintMode,
     setTreePaintMode,
+    setTreeVersion,
     togglePassiveNode,
     unallocatePassiveNode,
     setAttributeOverride,
@@ -392,6 +394,21 @@ export function PassiveTreeCanvas() {
     void treeRevision;
     return getTreeForGame(build.game, build.tree.treeVersion);
   }, [build.game, build.tree.treeVersion, treeRevision]);
+  const treeVersions = [...new Set([tree.version, ...Object.keys(getDataManifest()?.games?.[build.game]?.trees ?? {})])]
+    .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+  const versionSelect = (mobile = false) => (
+    <select
+      data-testid={mobile ? 'tree-version-select-mobile' : 'tree-version-select'}
+      aria-label={uiText(locale, '切换天赋树版本', 'Switch passive tree version', '切換天賦樹版本')}
+      title={uiText(locale, '切换天赋树版本', 'Switch passive tree version', '切換天賦樹版本')}
+      value={tree.version}
+      disabled={dataLoading}
+      onChange={(event) => { void setTreeVersion(event.target.value).catch(error => console.warn('[WebPoB] Tree version switch failed:', error)); }}
+      className="min-w-0 max-w-28 rounded border border-[#2a3147] bg-[#141824] px-1 py-1 text-[10px] font-mono text-zinc-300 cursor-pointer disabled:opacity-50"
+    >
+      {treeVersions.map(version => <option key={version} value={version}>v{version.replaceAll('_', '.')}</option>)}
+    </select>
+  );
 
   const sameNameNodeIndex = useMemo(() => buildSameNameNodeIndex(tree), [tree]);
   const sameNameHighlightSet = useMemo(
@@ -3453,10 +3470,11 @@ export function PassiveTreeCanvas() {
             </div>
 
             <div className="flex items-center justify-between pt-1 border-t border-[#20263a]">
-              <span className="text-[10px] font-mono text-zinc-500">
+              <span className="min-w-0 flex items-center gap-1 text-[10px] font-mono text-zinc-500">
+                {versionSelect(true)}
                 {dataLoading
                   ? uiText(locale, '加载官方天赋树中...', 'Loading official tree...')
-                  : `v${tree.version} · ${visibleNodes.length.toLocaleString()} nodes`}
+                  : `${visibleNodes.length.toLocaleString()} ${uiText(locale, '节点', 'nodes', '節點')}`}
               </span>
               <button
                 type="button"
@@ -3512,14 +3530,15 @@ export function PassiveTreeCanvas() {
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
           )}
-          <span className="hidden sm:inline-block rounded bg-[#111521]/90 border border-[#252c40] px-2 py-1 text-[10px] font-mono text-zinc-400 whitespace-nowrap">
+          <span className="hidden sm:inline-flex items-center gap-1 rounded bg-[#111521]/90 border border-[#252c40] px-2 py-1 text-[10px] font-mono text-zinc-400 whitespace-nowrap">
+            {versionSelect()}
             {dataLoading ? (
               <span className="inline-flex items-center gap-1 text-amber-300">
-                <Loader2 className="w-3 h-3 animate-spin" /> Loading official tree...
+                <Loader2 className="w-3 h-3 animate-spin" /> {uiText(locale, '加载官方天赋树中...', 'Loading official tree...', '載入官方天賦樹中...')}
               </span>
             ) : (
               <span>
-                v{tree.version} · {visibleNodes.length.toLocaleString()} nodes
+                {visibleNodes.length.toLocaleString()} {uiText(locale, '节点', 'nodes', '節點')}
               </span>
             )}
           </span>

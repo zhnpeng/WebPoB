@@ -19,6 +19,7 @@ export interface TreeNodeSpriteManifest {
   schemaVersion: 1;
   game: GameId;
   treeVersion: string;
+  supportedVersions?: string[];
   sheets: Record<string, string>;
   activeIcons: Record<string, SpriteRect>;
   inactiveIcons: Record<string, SpriteRect>;
@@ -60,8 +61,9 @@ export function resolvePoe2AttributeChoiceIconIds(
       }
     }
   }
-  for (const [choice, icon] of Object.entries({ str: '557', dex: '555', int: '556' }) as [AttributeChoice, string][]) {
-    if (!icons[choice] && manifest.activeIcons[icon]) icons[choice] = icon;
+  for (const [choice, candidates] of Object.entries({ str: ['235', '557'], dex: ['35', '555'], int: ['221', '556'] }) as [AttributeChoice, string[]][]) {
+    const fallback = candidates.find(icon => Boolean(manifest.activeIcons[icon]));
+    if (!icons[choice] && fallback) icons[choice] = fallback;
   }
   attributeIconCache.set(manifest, { nodes, icons });
   return icons;
@@ -271,8 +273,8 @@ export function resolveNodeSpriteDrawPlan(params: {
   onSheetReady?: () => void;
 }): NodeSpriteDrawPlan | null {
   const { manifest, treeVersion, node, state, replaced = false, masteryConnected = false, socketedJewel, onSheetReady } = params;
-  // Node IDs can be reused between tree versions; never borrow a newer node's icon.
-  if (!manifest || manifest.treeVersion !== treeVersion || replaced || node.kind === 'start') return null;
+  // Node IDs can be reused; share sprites only across explicitly supported versions.
+  if (!manifest || !(manifest.treeVersion === treeVersion || manifest.supportedVersions?.includes(treeVersion)) || replaced || node.kind === 'start') return null;
 
   const scales = getNodeSpriteScales(manifest.game, node);
 
