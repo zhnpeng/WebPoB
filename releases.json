@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.8.4",
+      "tag": "v0.8.4",
+      "commit": "de7b3fd",
+      "deploymentId": "c078361b-fc6f-48d3-9da1-9208862f24c2",
+      "previewUrl": "https://c078361b.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Issue #20: fix PoE 2 Spell tag visibility on 89 active spells (Essence Drain, Contagion), add trilingual Full Mana (>90%) Config toggle & 1-click Zenith support hint, align FullMana calc init, and add 2 upstream PoB2 1.0 LuaJIT golden snapshots",
+      "status": "active",
+      "deployedAt": "2026-12-11T06:50:56.229Z"
+    },
+    {
       "version": "0.8.3",
       "tag": "v0.8.3",
       "commit": "d429e47",
@@ -11,7 +22,7 @@
       "previewUrl": "https://8d0e9d04.webpob.pages.dev",
       "branch": "main",
       "notes": "Complete PoE 2 1.0 ascendancy zh-CN/zh-TW localization and granted-skill cards (Issue #19); ship Warband choices, 1.0 export metadata, version-scoped passive/TW isolation, upstream PoB2 #2704-#2706 combat/config support, and first 1_0 LuaJIT goldens",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-11T06:16:26.364Z"
     },
     {
@@ -597,5 +608,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-11T06:16:26.364Z"
+  "updatedAt": "2026-12-11T06:50:56.229Z"
 }
