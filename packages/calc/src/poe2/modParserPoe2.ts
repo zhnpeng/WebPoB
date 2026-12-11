@@ -154,6 +154,74 @@ function parsePoe2Clause(line: string, source: string): Mod[] {
   return parseModCompositional(line, source);
 }
 
+const POE2_EXTRA_CONDITIONAL_SUFFIXES: ReadonlyArray<{
+  regex: RegExp;
+  toTag: (match: RegExpMatchArray) => ModTag;
+}> = [
+  { regex: /\s+while\s+Parrying$/i, toTag: () => ({ type: 'Condition', var: 'Parrying|ParryActive' }) },
+  { regex: /\s+if\s+you(?:'ve|\s+have)\s+successfully\s+Parried\s+Recently$/i, toTag: () => ({ type: 'Condition', var: 'ParriedRecently|ParryActive' }) },
+  { regex: /\s+while\s+stationary$/i, toTag: () => ({ type: 'Condition', var: 'Stationary' }) },
+  { regex: /\s+while\s+moving$/i, toTag: () => ({ type: 'Condition', var: 'Moving' }) },
+  { regex: /\s+while\s+(Shocked|Ignited|Chilled|Frozen|Bleeding|Poisoned)$/i, toTag: (m) => ({ type: 'Condition', var: capFirst(m[1]!) }) },
+  { regex: /\s+if\s+you(?:'ve|\s+have)\s+(Shocked|Ignited|Chilled|Frozen|Stunned|Impaled|Poisoned)\s+an\s+Enemy\s+Recently$/i, toTag: (m) => ({ type: 'Condition', var: `${capFirst(m[1]!)}EnemyRecently` }) },
+  {
+    regex: /\s+if\s+you\s+haven't\s+been\s+(Heavy\s+Stunned|Stunned|Frozen|Chilled|Ignited|Shocked|Bleeding|Poisoned)\s+Recently$/i,
+    toTag: (m) => ({
+      type: 'Condition',
+      var: `Been${m[1]!.split(/\s+/).map(capFirst).join('')}Recently`,
+      neg: true,
+    }),
+  },
+  {
+    regex: /\s+if\s+you(?:'ve|\s+have)\s+been\s+(Heavy\s+Stunned|Stunned|Frozen|Chilled|Ignited|Shocked|Bleeding|Poisoned)\s+Recently$/i,
+    toTag: (m) => ({
+      type: 'Condition',
+      var: `Been${m[1]!.split(/\s+/).map(capFirst).join('')}Recently`,
+    }),
+  },
+  { regex: /\s+against\s+targets\s+that\s+are\s+on\s+(Low|Full)\s+Life$/i, toTag: (m) => ({ type: 'Condition', var: `Enemy${capFirst(m[1]!)}Life` }) },
+  { regex: /\s+if\s+your\s+Hits\s+have\s+Extracted\s+Impale\s+in\s+the\s+past\s+\d+\s+seconds$/i, toTag: () => ({ type: 'Condition', var: 'ExtractedImpaleRecently' }) },
+  { regex: /\s+if\s+you(?:'ve|\s+have)\s+inflicted\s+a\s+Damaging\s+Ailment\s+in\s+the\s+past\s+\d+\s+seconds$/i, toTag: () => ({ type: 'Condition', var: 'InflictedDamagingAilmentRecently|InflictedAilmentRecently' }) },
+  { regex: /\s+if\s+a\s+Minion\s+has\s+been\s+killed\s+Recently$/i, toTag: () => ({ type: 'Condition', var: 'MinionDiedRecently' }) },
+  { regex: /\s+if\s+you(?:'ve|\s+have)\s+killed\s+a\s+Bleeding\s+Enemy\s+Recently$/i, toTag: () => ({ type: 'Condition', var: 'KilledBleedingEnemyRecently' }) },
+  { regex: /\s+while\s+you\s+have\s+an\s+active\s+Charm$/i, toTag: () => ({ type: 'Condition', var: 'ActiveCharm' }) },
+  { regex: /\s+while\s+you\s+have\s+no\s+Life\s+Flask\s+uses\s+left$/i, toTag: () => ({ type: 'Condition', var: 'NoLifeFlaskUsesLeft' }) },
+  { regex: /\s+against\s+Enemies\s+that\s+have\s+exited\s+your\s+Presence\s+Recently$/i, toTag: () => ({ type: 'Condition', var: 'EnemyExitedPresenceRecently' }) },
+  { regex: /\s+against\s+Undead\s+enemies$/i, toTag: () => ({ type: 'Condition', var: 'EnemyUndead' }) },
+  { regex: /\s+against\s+Demons$/i, toTag: () => ({ type: 'Condition', var: 'EnemyDemon' }) },
+  { regex: /\s+against\s+High\s+Alert\s+Enemies$/i, toTag: () => ({ type: 'Condition', var: 'EnemyHighAlert' }) },
+  { regex: /\s+against\s+Immobilised\s+Enemies$/i, toTag: () => ({ type: 'Condition', var: 'EnemyImmobilised' }) },
+  { regex: /\s+against\s+Rare\s+(?:or|and)\s+Unique\s+Enemies$/i, toTag: () => ({ type: 'Condition', var: 'EnemyRareOrUnique' }) },
+  { regex: /\s+while\s+Surrounded$/i, toTag: () => ({ type: 'Condition', var: 'Surrounded' }) },
+  { regex: /\s+during\s+Empowered\s+Attacks$/i, toTag: () => ({ type: 'Condition', var: 'EmpoweredAttack|Empowered' }) },
+  { regex: /\s+while\s+you\s+have\s+a\s+Totem$/i, toTag: () => ({ type: 'Condition', var: 'HaveTotem' }) },
+];
+
+function parsePoe2ConditionalSuffix(line: string): { baseLine: string; tags: ModTag[] } {
+  const shared = parseConditionalSuffix(line);
+  if (shared.tags.length > 0) return shared;
+  for (const entry of POE2_EXTRA_CONDITIONAL_SUFFIXES) {
+    const match = line.match(entry.regex);
+    if (match) {
+      return {
+        baseLine: line.slice(0, match.index).trim(),
+        tags: [entry.toTag(match)],
+      };
+    }
+  }
+  return { baseLine: line, tags: [] };
+}
+
+function thresholdStatNames(raw: string): string[] {
+  const lower = raw.trim().toLowerCase();
+  if (lower === 'stun') return ['StunThreshold'];
+  if (lower === 'ailment' || lower === 'elemental ailment') return ['AilmentThreshold'];
+  if (lower === 'freeze') return ['FreezeThreshold'];
+  if (lower === 'ailment and stun' || lower === 'stun and ailment') return ['AilmentThreshold', 'StunThreshold'];
+  if (lower === 'culling strike') return ['CullPercent'];
+  return [];
+}
+
 function scopedPoe2Clause(line: string, source: string, tag: ModTag, keywordFlags = 0): Mod[] {
   return parsePoe2Clause(line, source).map(mod => ({
     ...mod, keywordFlags: mod.keywordFlags | keywordFlags, tags: [...(mod.tags ?? []), tag],
@@ -403,8 +471,8 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('ValourPerGloryConsumed', 'BASE', Number(m[1]) / Number(m[2]), src)] },
   { pattern: /^Gain Guard for (\d+) seconds equal to (\d+)% of Damage Blocked$/i,
     build: (m, src) => [mkMod('GuardFromDamageBlocked', 'BASE', Number(m[2]), src), mkMod('GuardOnBlockDuration', 'BASE', Number(m[1]), src)] },
-  { pattern: /^Projectiles deal (\d+)% increased Damage for each time they have pierced$/i,
-    build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Projectile), tags: [{ type: 'PerStat', stat: 'PiercedCount', div: 1 }] }] },
+  { pattern: /^Projectiles deal (\d+)% increased Damage( with Hits)? for each time they have pierced$/i,
+    build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Projectile, m[2] ? KeywordFlag.Hit : 0), tags: [{ type: 'PerStat', stat: 'PiercedCount', div: 1 }] }] },
   { pattern: /^Projectiles have (\d+)% increased Critical Damage Bonus for each time they have pierced$/i,
     build: (m, src) => [{ ...mkMod('CritDamageBonusInc', 'INC', Number(m[1]), src, ModFlag.Projectile), tags: [{ type: 'PerStat', stat: 'PiercedCount', div: 1 }] }] },
   { pattern: /^Non-Persistent Area Fire Skills are Detonators$/i,
@@ -414,7 +482,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   { pattern: /^Projectiles have (\d+)% increased Critical Damage Bonus against Enemies (within|further than) (\d+)m$/i,
     build: (m, src) => [{ ...mkMod('CritDamageBonusInc', 'INC', Number(m[1]), src, ModFlag.Projectile), tags: [{ type: 'Condition', var: `${/^within$/i.test(m[2]!) ? 'EnemyDistanceLe' : 'EnemyDistanceGt'}:${Math.round(Number(m[3]) * 10)}` }] }] },
   { pattern: /^•?\s*\+(\d+) to maximum Runic Ward per (\d+) (Armour and Evasion|Energy Shield) on Equipped Body Armour$/i,
-    build: (m, src) => [{ ...mkMod('RunicWard', 'BASE', Number(m[1]), src), tags: [{ type: 'PerStat', stat: 'BodyArmourES', ...(/^Armour/i.test(m[3]!) ? { statList: ['BodyArmourArmour', 'BodyArmourEvasion'] } : {}), div: Number(m[2]) }] }] },
+    build: (m, src) => [{ ...mkMod('Ward', 'BASE', Number(m[1]), src), tags: [{ type: 'PerStat', stat: 'BodyArmourES', ...(/^Armour/i.test(m[3]!) ? { statList: ['BodyArmourArmour', 'BodyArmourEvasion'] } : {}), div: Number(m[2]) }] }] },
   { pattern: /^Boosted Skills have a (\d+)% chance to Intimidate on hit$/i,
     build: (m, src) => [{ ...mkMod('IntimidateChance', 'BASE', Number(m[1]), src), tags: [{ type: 'Condition', var: 'Boosted' }] }] },
   { pattern: /^Fragment Skills fire (\d+) additional Projectiles$/i,
@@ -468,21 +536,99 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     pattern: /^(?:Removes? all Spirit|You have no Spirit)\.?$/i,
     build: (_, src) => [mkMod('Spirit', 'OVERRIDE', 0, src), mkMod('ZeroSpirit', 'FLAG', true, src)],
   },
+  // Nightguard (PoE 2 1.0 Embrace the Night) — strictly separated from offensive Darkness resource.
   {
-    pattern: /^Base Maximum (?:Darkness|Nightguard) is (\d+)\.?$/i,
-    build: (m, src) => [mkMod('PlayerHasDarkness', 'FLAG', true, src), mkMod('Darkness', 'BASE', Number(m[1]), src)],
+    pattern: /^Base Maximum Nightguard is (\d+)\.?$/i,
+    build: (m, src) => [mkMod('PlayerHasNightguard', 'FLAG', true, src), mkMod('Nightguard', 'BASE', Number(m[1]), src)],
   },
   {
-    pattern: /^\+(\d+) to Maximum (?:Darkness|Nightguard) per level\.?$/i,
+    pattern: /^\+(\d+) to Maximum Nightguard per level\.?$/i,
+    build: (m, src) => [{ ...mkMod('Nightguard', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'Multiplier', var: 'Level' }] }],
+  },
+  {
+    pattern: /^\+(\d+) to Maximum Nightguard\.?$/i,
+    build: (m, src) => [mkMod('Nightguard', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% (increased|reduced|more|less) Maximum Nightguard\.?$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [mkMod('Nightguard', type, value, src)];
+    },
+  },
+  {
+    pattern: /^If you would lose (?:Energy Shield or Life|Life or Energy Shield) from taking Damage,\s*Reserve that much Nightguard instead(?: if able)?\.?$/i,
+    build: (_, src) => [mkMod('PlayerHasNightguard', 'FLAG', true, src), mkMod('NightguardAbsorbsDamage', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Nightguard Reservation lasts for (\d+(?:\.\d+)?) seconds?\.?$/i,
+    build: (m, src) => [mkMod('NightguardReservationDuration', 'BASE', Number(m[1]), src)],
+  },
+  // Darkness (PoE 2 1.0 combat resource) — never sets Nightguard or absorption flags.
+  {
+    pattern: /^Base Maximum Darkness is (\d+)\.?$/i,
+    build: (m, src) => [mkMod('Darkness', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^\+(\d+) to Maximum Darkness per level\.?$/i,
     build: (m, src) => [{ ...mkMod('Darkness', 'BASE', Number(m[1]), src),
       tags: [{ type: 'Multiplier', var: 'Level' }] }],
   },
   {
-    pattern: /^(\d+)% (increased|reduced|more|less) Maximum (?:Darkness|Nightguard)\.?$/i,
+    pattern: /^\+(\d+) to Maximum Darkness\.?$/i,
+    build: (m, src) => [mkMod('Darkness', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% (increased|reduced|more|less) Maximum Darkness\.?$/i,
     build: (m, src) => {
       const { type, value } = signedVal(m[1]!, m[2]!);
       return [mkMod('Darkness', type, value, src)];
     },
+  },
+  {
+    pattern: /^(?:If you would lose (?:Energy Shield or Life|Life or Energy Shield) from taking Damage,\s*Reserve that much Darkness instead(?: if able)?|Reserve Darkness instead)\.?$/i,
+    build: (_, src) => [mkMod('PlayerHasDarkness', 'FLAG', true, src), mkMod('DarknessAbsorbsDamage', 'FLAG', true, src)],
+  },
+  // PoE 2 1.0 Warband branch numeric mechanics (Forge / Tempest / Conduit)
+  {
+    pattern: /^Gain added (Physical|Fire|Cold|Lightning|Chaos) Attack damage equal to (\d+)% of thrown weapon's (Physical|Fire|Cold|Lightning|Chaos) damage$/i,
+    build: (m, src) => {
+      const to = capFirst(m[1]!);
+      const from = capFirst(m[3]!);
+      return [mkMod(`${from}DamageGainAs${to}`, 'BASE', Number(m[2]), src, ModFlag.Attack)];
+    },
+  },
+  {
+    pattern: /^Brinerot Arc Chains an additional time$/i,
+    build: (_, src) => [{ ...mkMod('ChainCountMax', 'BASE', 1, src), tags: [{ type: 'SkillName', skillName: 'Brinerot Arc' }] }],
+  },
+  {
+    pattern: /^Conduit of the Stormy Seas creates two Conduits$/i,
+    build: (_, src) => [mkMod('ConduitLimit', 'BASE', 1, src)],
+  },
+  {
+    pattern: /^Lightning damage from Hits does not Contribute to Shock Chance$/i,
+    build: (_, src) => [mkMod('LightningCannotShock', 'FLAG', true, src, ModFlag.Hit)],
+  },
+  {
+    pattern: /^Targets you Electrocute are Shocked$/i,
+    build: (_, src) => [mkMod('ElectrocutedEnemiesAreShocked', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Freeze you inflict can be Consumed \+(\d+) times before being removed$/i,
+    build: (m, src) => [mkMod('FreezeConsumeCount', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Create (\d+) Tempests with (\d+)% less Durability$/i,
+    build: (m, src) => [
+      mkMod('TempestCount', 'BASE', Number(m[1]), src),
+      mkMod('TempestDurability', 'MORE', -Number(m[2]), src),
+    ],
+  },
+  {
+    pattern: /^Tempests no longer copy Projectiles$/i,
+    build: (_, src) => [mkMod('TempestsNoLongerCopyProjectiles', 'FLAG', true, src)],
   },
   // PoB 2 #2680: Arcane Archery equipment permission and Wand bonus scaling.
   {
@@ -1397,7 +1543,20 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (_, src) => [mkMod('Accuracy', 'MORE', 100, src)],
   },
 
-  // Pain Attunement (PoE 2: Critical Damage Bonus on Low/Full Life)
+  // Pain Attunement (PoE 2 1.0 Low-Life hit trigger + legacy 0.4/0.5 Critical Damage Bonus wording)
+  {
+    pattern: /^Deal (\d+)% more Damage for \d+ seconds when you are Hit by an Enemy when on Low Life$/i,
+    build: (m, src) => [
+      mkMod('PainAttunement', 'FLAG', true, src),
+      {
+        ...mkMod('Damage', 'MORE', Number(m[1]), src),
+        tags: [
+          { type: 'Condition', var: 'LowLife' },
+          { type: 'Condition', var: 'BeenHitRecently' },
+        ],
+      },
+    ],
+  },
   {
     pattern: /^(\d+)% more Critical Damage Bonus when on Low Life$/i,
     build: (m, src) => [
@@ -1722,11 +1881,17 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     ],
   },
   {
-    pattern: /^Take (\d+)% (less|more) Damage over Time if you(?:'ve| have| haven't) started taking Damage over Time in the past second$/i,
-    build: (m, src) => [
-      mkMod('Heartstopper', 'FLAG', true, src),
-      mkMod('DotDamageTaken', 'MORE', m[2]!.toLowerCase() === 'less' ? -Number(m[1]) : Number(m[1]), src),
-    ],
+    pattern: /^Take (\d+)% (less|more) Damage over Time if you('ve| have| haven't| have not) started taking Damage over Time in the past second$/i,
+    build: (m, src) => {
+      const negated = /haven't|have not/i.test(m[3]!);
+      return [
+        mkMod('Heartstopper', 'FLAG', true, src),
+        {
+          ...mkMod('DotDamageTaken', 'MORE', m[2]!.toLowerCase() === 'less' ? -Number(m[1]) : Number(m[1]), src),
+          tags: [{ type: 'Condition', var: 'StartedTakingDotInPastSecond', ...(negated ? { neg: true } : {}) }],
+        },
+      ];
+    },
   },
   {
     pattern: /^If you would gain a Charge, Allies in your Presence gain that Charge instead$/i,
@@ -1745,7 +1910,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (_, src) => [mkMod('EsRecoveryCappedByArmour', 'FLAG', true, src)],
   },
   {
-    pattern: /^(\d+)% of Physical Damage prevented Recouped as Energy Shield per enemy Power$/i,
+    pattern: /^(\d+)% of Physical Damage prevented Recouped as Energy Shield per (?:enemy|monster) Power$/i,
     build: (m, src) => [
       mkMod('ScarredFaith', 'FLAG', true, src),
       mkMod('PhysPreventedRecoupAsEsPerPower', 'BASE', Number(m[1]), src),
@@ -1881,7 +2046,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     pattern: /^(\d+)% (increased|reduced|more|less) Critical Damage Bonus (?:if|while|when|against) .+$/i,
     build: (m, src) => {
       const { type, value } = signedVal(m[1]!, m[2]!);
-      const { baseLine, tags } = parseConditionalSuffix(m[0]!);
+      const { baseLine, tags } = parsePoe2ConditionalSuffix(m[0]!);
       if (
         tags.length > 0 &&
         /^\d+% (?:increased|reduced|more|less) Critical Damage Bonus$/i.test(baseLine)
@@ -1891,8 +2056,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
       }
       const comp = parseModCompositional(m[0]!, src);
       if (comp.length > 0 && comp.every((c) => (c.tags?.length ?? 0) > 0)) return comp;
-      if (type === 'MORE') return [];
-      return [mkMod('ConditionalCritDamageBonusInc', type, value, src)];
+      return [];
     },
   },
 
@@ -1941,7 +2105,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     pattern: /^(\d+)% (increased|reduced|more|less) Critical (?:Hit|Strike) Chance (?:against|while|when|if) .+$/i,
     build: (m, src) => {
       const { type, value } = signedVal(m[1]!, m[2]!);
-      const { baseLine, tags } = parseConditionalSuffix(m[0]!);
+      const { baseLine, tags } = parsePoe2ConditionalSuffix(m[0]!);
       if (
         tags.length > 0 &&
         /^\d+% (?:increased|reduced|more|less) Critical (?:Hit|Strike) Chance$/i.test(baseLine)
@@ -1950,23 +2114,22 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
       }
       const comp = parseModCompositional(m[0]!, src);
       if (comp.length > 0 && comp.every((c) => (c.tags?.length ?? 0) > 0)) return comp;
-      if (type === 'MORE') return [];
-      return [mkMod('ConditionalCritChance', type, value, src)];
+      return [];
     },
   },
   {
     pattern: /^Projectiles have (\d+)% increased Critical Hit Chance(?: .+)?$/i,
     build: (m, src) => {
-      const { baseLine, tags } = parseConditionalSuffix(m[0]!);
+      const { baseLine, tags } = parsePoe2ConditionalSuffix(m[0]!);
       if (tags.length > 0 && /^Projectiles have \d+% increased Critical Hit Chance$/i.test(baseLine)) {
         return [{ ...mkMod('CritChance', 'INC', Number(m[1]), src, ModFlag.Projectile), tags }];
       }
-      if (m[0]!.length > 'Projectiles have 00% increased Critical Hit Chance'.length + 2) {
-        const comp = parseModCompositional(m[0]!, src);
-        if (comp.length > 0) return comp;
-        return [mkMod('ConditionalCritChance', 'INC', Number(m[1]), src, ModFlag.Projectile)];
+      if (/^Projectiles have \d+% increased Critical Hit Chance$/i.test(m[0]!)) {
+        return [mkMod('CritChance', 'INC', Number(m[1]), src, ModFlag.Projectile)];
       }
-      return [mkMod('CritChance', 'INC', Number(m[1]), src, ModFlag.Projectile)];
+      const comp = parseModCompositional(m[0]!, src);
+      if (comp.length > 0 && comp.every((c) => (c.tags?.length ?? 0) > 0)) return comp;
+      return [];
     },
   },
   // Sniper (Tree:11526, PoB 2 ModParser.lua:4995): Arrows gain Crit Chance over distance (0 at <=3.5m -> 100% at >=7m)
@@ -1981,8 +2144,22 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     ],
   },
   {
-    pattern: /^Hits against you have (\d+)% reduced Critical Damage Bonus$/i,
-    build: (m, src) => [mkMod('CritDamageReduction', 'INC', Number(m[1]), src)],
+    pattern: /^Hits against you have (\d+)% (reduced|increased|more|less) Critical Damage Bonus(?: (?:while|if|when) .+)?$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      const fullLine = m[0]!;
+      if (/^Hits against you have \d+% (?:reduced|increased|more|less) Critical Damage Bonus$/i.test(fullLine)) {
+        return [mkMod('CritExtraDamageTaken', type, value, src)];
+      }
+      const { baseLine, tags } = parsePoe2ConditionalSuffix(fullLine);
+      if (
+        tags.length > 0 &&
+        /^Hits against you have \d+% (?:reduced|increased|more|less) Critical Damage Bonus$/i.test(baseLine)
+      ) {
+        return [{ ...mkMod('CritExtraDamageTaken', type, value, src), tags }];
+      }
+      return [];
+    },
   },
 
   // Skill Speed & Attack/Cast Speed variants
@@ -2014,17 +2191,14 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
       const comp = parseModCompositional(m[0]!, src);
       if (comp.length > 0 && comp.every((c) => (c.tags?.length ?? 0) > 0)) return comp;
       const { type, value } = signedVal(m[1]!, m[2]!);
-      const { baseLine, tags } = parseConditionalSuffix(m[0]!);
+      const { baseLine, tags } = parsePoe2ConditionalSuffix(m[0]!);
       if (tags.length > 0 && /^\d+% (?:increased|reduced|more|less) Skill Speed$/i.test(baseLine)) {
         return [
           { ...mkMod('Speed', type, value, src, ModFlag.Attack), tags },
           { ...mkMod('Speed', type, value, src, ModFlag.Spell), tags },
         ];
       }
-      return [
-        mkMod('ConditionalSpeed', type, value, src, ModFlag.Attack),
-        mkMod('ConditionalSpeed', type, value, src, ModFlag.Spell),
-      ];
+      return [];
     },
   },
   {
@@ -2060,11 +2234,11 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
       const comp = parseModCompositional(m[0]!, src);
       if (comp.length > 0 && comp.every((c) => (c.tags?.length ?? 0) > 0)) return comp;
       const { type, value } = signedVal(m[1]!, m[2]!);
-      const { baseLine, tags } = parseConditionalSuffix(m[0]!);
+      const { baseLine, tags } = parsePoe2ConditionalSuffix(m[0]!);
       if (tags.length > 0 && /^\d+% (?:increased|reduced|more|less) Attack Speed$/i.test(baseLine)) {
         return [{ ...mkMod('Speed', type, value, src, ModFlag.Attack), tags }];
       }
-      return [mkMod('ConditionalSpeed', type, value, src, ModFlag.Attack)];
+      return [];
     },
   },
   {
@@ -2073,11 +2247,11 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
       const comp = parseModCompositional(m[0]!, src);
       if (comp.length > 0 && comp.every((c) => (c.tags?.length ?? 0) > 0)) return comp;
       const { type, value } = signedVal(m[1]!, m[2]!);
-      const { baseLine, tags } = parseConditionalSuffix(m[0]!);
+      const { baseLine, tags } = parsePoe2ConditionalSuffix(m[0]!);
       if (tags.length > 0 && /^\d+% (?:increased|reduced|more|less) Cast Speed$/i.test(baseLine)) {
         return [{ ...mkMod('Speed', type, value, src, ModFlag.Spell), tags }];
       }
-      return [mkMod('ConditionalSpeed', type, value, src, ModFlag.Spell)];
+      return [];
     },
   },
   {
@@ -2096,7 +2270,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
       const comp = parseModCompositional(m[0]!, src);
       if (comp.length > 0 && comp.every((c) => (c.tags?.length ?? 0) > 0)) return comp;
       const { type, value } = signedVal(m[1]!, m[2]!);
-      const { baseLine, tags } = parseConditionalSuffix(m[0]!);
+      const { baseLine, tags } = parsePoe2ConditionalSuffix(m[0]!);
       if (
         tags.length > 0 &&
         /^\d+% (?:increased|reduced|more|less) Attack and Cast Speed$/i.test(baseLine)
@@ -2106,10 +2280,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
           { ...mkMod('Speed', type, value, src, ModFlag.Spell), tags },
         ];
       }
-      return [
-        mkMod('ConditionalSpeed', type, value, src, ModFlag.Attack),
-        mkMod('ConditionalSpeed', type, value, src, ModFlag.Spell),
-      ];
+      return [];
     },
   },
   {
@@ -2273,14 +2444,26 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     pattern: /^(\d+)% (increased|reduced) Life Regeneration [Rr]ate (?:while|if) .+$/i,
     build: (m, src) => {
       const { type, value } = signedVal(m[1]!, m[2]!);
-      return [mkMod('ConditionalLifeRegen', type, value, src)];
+      const { baseLine, tags } = parsePoe2ConditionalSuffix(m[0]!);
+      if (tags.length > 0 && /^\d+% (?:increased|reduced) Life Regeneration [Rr]ate$/i.test(baseLine)) {
+        return [{ ...mkMod('LifeRegen', type, value, src), tags }];
+      }
+      const comp = parseModCompositional(m[0]!, src);
+      if (comp.length > 0 && comp.every((c) => (c.tags?.length ?? 0) > 0)) return comp;
+      return [];
     },
   },
   {
     pattern: /^(\d+)% (increased|reduced) Mana Regeneration [Rr]ate (?:while|if) .+$/i,
     build: (m, src) => {
       const { type, value } = signedVal(m[1]!, m[2]!);
-      return [mkMod('ConditionalManaRegen', type, value, src)];
+      const { baseLine, tags } = parsePoe2ConditionalSuffix(m[0]!);
+      if (tags.length > 0 && /^\d+% (?:increased|reduced) Mana Regeneration [Rr]ate$/i.test(baseLine)) {
+        return [{ ...mkMod('ManaRegen', type, value, src), tags }];
+      }
+      const comp = parseModCompositional(m[0]!, src);
+      if (comp.length > 0 && comp.every((c) => (c.tags?.length ?? 0) > 0)) return comp;
+      return [];
     },
   },
   {
@@ -2736,10 +2919,23 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('StunThreshold', 'BASE', Number(m[1]), src)],
   },
   {
-    pattern: /^(\d+)% (increased|reduced) (Stun|Elemental Ailment|Freeze|Culling Strike) Threshold(?: (?:while|if) .+)?$/i,
+    pattern: /^(\d+)% (increased|reduced) (Stun|Elemental Ailment|Ailment|Freeze|Ailment and Stun|Stun and Ailment|Culling Strike) Threshold(?: (?:while|if|during|against) .+)?$/i,
     build: (m, src) => {
       const { type, value } = signedVal(m[1]!, m[2]!);
-      return [mkMod(`${m[3]!.replace(/\s+/g, '')}Threshold`, type, value, src)];
+      const stats = thresholdStatNames(m[3]!);
+      if (stats.length === 0) return [];
+      const fullLine = m[0]!;
+      const plainRe = /^\d+% (?:increased|reduced) (?:Stun|Elemental Ailment|Ailment|Freeze|Ailment and Stun|Stun and Ailment|Culling Strike) Threshold$/i;
+      if (plainRe.test(fullLine)) {
+        return stats.map((stat) => mkMod(stat, type, value, src));
+      }
+      const { baseLine, tags } = parsePoe2ConditionalSuffix(fullLine);
+      if (tags.length > 0 && plainRe.test(baseLine)) {
+        return stats.map((stat) => ({ ...mkMod(stat, type, value, src), tags }));
+      }
+      const comp = parseModCompositional(fullLine, src);
+      if (comp.length > 0 && comp.every((c) => (c.tags?.length ?? 0) > 0)) return comp;
+      return [];
     },
   },
   {
@@ -2961,7 +3157,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => {
       const { type, value } = signedVal(m[1]!, m[2]!);
       const scope = (m[3] ?? '').trim().toLowerCase();
-      const { baseLine, tags } = parseConditionalSuffix(m[0]!);
+      const { baseLine, tags } = parsePoe2ConditionalSuffix(m[0]!);
       if (tags.length > 0) {
         const baseMatch = baseLine.match(
           /^\d+% (?:increased|reduced|more|less) (?:(Attack|Spell|Melee|Projectile|Area|Elemental|Fire|Cold|Lightning|Physical|Chaos) )?Damage( with Hits)?$/i,
@@ -2997,16 +3193,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
               keywordFlags: mod.keywordFlags | KeywordFlag.Hit }))
           : comp;
       }
-      // Only absorb unmatched "increased" lines into ConditionalDamage; let specialized more/less/reduced rules match below
-      if (m[2]!.toLowerCase() !== 'increased') return [];
-      if (scope === 'attack') return [mkMod('ConditionalDamage', type, value, src, ModFlag.Attack)];
-      if (scope === 'spell') return [mkMod('ConditionalDamage', type, value, src, ModFlag.Spell)];
-      if (scope === 'melee') return [mkMod('ConditionalDamage', type, value, src, ModFlag.Melee)];
-      if (scope) {
-        const cap = scope.charAt(0).toUpperCase() + scope.slice(1);
-        return [mkMod(`Conditional${cap}Damage`, type, value, src)];
-      }
-      return [mkMod('ConditionalDamage', type, value, src)];
+      return [];
     },
   },
   // Empowered Attacks Gain X% as Extra Damage (Cremating Cries, Hail) — gated on EmpoweredAttack so it never leaks unconditionally
@@ -3074,7 +3261,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
           },
         ];
       }
-      const { baseLine, tags } = parseConditionalSuffix(m[0]!);
+      const { baseLine, tags } = parsePoe2ConditionalSuffix(m[0]!);
       if (tags.length > 0) {
         const hitFlag = /\bwith Hits\b/i.test(baseLine) ? ModFlag.Hit : 0;
         if (subject === 'projectiles') {
@@ -3085,7 +3272,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
         }
       }
       const comp = parseModCompositional(m[0]!, src);
-      if (comp.length > 0) return comp;
+      if (comp.length > 0 && comp.every((c) => (c.tags?.length ?? 0) > 0)) return comp;
       const hasTrailingCondition = /\b(?:against|while|when|if|per|for each)\b/i.test(m[0]!);
       if (subject === 'attack skills' && !hasTrailingCondition) {
         return [mkMod('Damage', 'INC', val, src, ModFlag.Attack)];
@@ -3093,14 +3280,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
       if (subject === 'projectiles' && !hasTrailingCondition) {
         return [mkMod('Damage', 'INC', val, src, ModFlag.Projectile)];
       }
-      const flags = subject.includes('attack')
-        ? ModFlag.Attack
-        : subject.includes('spell')
-          ? ModFlag.Spell
-          : subject.includes('projectile')
-            ? ModFlag.Projectile
-            : 0;
-      return [mkMod('ConditionalDamage', 'INC', val, src, flags)];
+      return [];
     },
   },
   {
@@ -4515,7 +4695,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     pattern: /^(\d+)% increased Culling Strike Threshold against Rare or Unique Enemies$/i,
     build: (m, src) => [
       {
-        ...mkMod('CullThreshold', 'INC', Number(m[1]), src),
+        ...mkMod('CullPercent', 'INC', Number(m[1]), src),
         tags: [{ type: 'Condition', var: 'EnemyRareOrUnique' }],
       },
     ],

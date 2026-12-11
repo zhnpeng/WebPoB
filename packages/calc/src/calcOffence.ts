@@ -55,7 +55,8 @@ import { isMartialArtistSkill, martialArtistOption, type HollowBellInput } from 
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
 import {
-  getPoe2SkillWeaponTypes,
+  getEffectivePoe2SkillWeaponTypes,
+  matchesPoe2WeaponType,
   POE2_HOLLOW_PALM_PHYSICAL,
   resolvePoe1TotemLimit,
 } from './multiPartAndMetaRuntime.js';
@@ -256,8 +257,14 @@ function computeGroupOffence(
     ...(activeLevelEntry?.skillData ?? {}),
     ...(usePartOverride && resolvedPartStats ? resolvedPartStats.skillData : {}),
   };
-  if (build.game === 'poe2' && effectiveSkillTypeSet.has('activeblock') && effectiveSkillTypeSet.has('requiresshield')) {
-    mergedActiveSkillData.setOffHandAttackTime = Number(mergedActiveSkillData.attackTime ?? 550);
+  if (
+    build.game === 'poe2' &&
+    ((effectiveSkillTypeSet.has('activeblock') && effectiveSkillTypeSet.has('requiresshield')) ||
+      (effectiveSkillTypeSet.has('shieldskill') && (activeDef.modFlags & ModFlag.Attack) !== 0))
+  ) {
+    mergedActiveSkillData.setOffHandAttackTime = Number(
+      mergedActiveSkillData.attackTime ?? (effectiveSkillTypeSet.has('shieldskill') ? 1000 : 550),
+    );
   }
   if (build.game === 'poe1' && usePartOverride && resolvedPartStats?.selectedPart &&
     !Object.keys(resolvedPartStats.selectedPart.levels ?? {}).length) {
@@ -531,7 +538,7 @@ function computeGroupOffence(
     const pm = minionRes.perMinion;
     const minionCostFlags = activeDef.modFlags | ModFlag.Spell;
     const minionCostKw = activeDef.keywordFlags | KeywordFlag.Minion;
-    const { manaCost, lifeCost } = computeSkillResourceCosts({
+    const { manaCost, manaPerSecond: minionManaPerSecond, lifeCost } = computeSkillResourceCosts({
       activeLevelEntry,
       activeDef,
       activeLevel,
@@ -595,15 +602,19 @@ function computeGroupOffence(
         poisonDps: pm.poisonDps,
         totalDps: pm.totalDps,
         manaCost,
-        manaPerSecond: Math.round(manaCost * castSpeed * 10) / 10,
+        manaPerSecond: minionManaPerSecond ?? Math.round(manaCost * castSpeed * 10) / 10,
         ...(lifeCost > 0 ? { lifeCost } : {}),
       },
     };
   }
 
   const activeWeapons = getActiveWeapons(build);
-  if (build.game === 'poe2' && effectiveSkillTypeSet.has('requiresshield') &&
-      !skillDb.getEvalContext().conditions.UsingShield) {
+  if (
+    build.game === 'poe2' &&
+    (effectiveSkillTypeSet.has('requiresshield') ||
+      (effectiveSkillTypeSet.has('shieldskill') && (activeDef.modFlags & ModFlag.Attack) !== 0)) &&
+    !skillDb.getEvalContext().conditions.UsingShield
+  ) {
     const disabled = computeGroupOffence(build, baseBuses, _defence, undefined);
     disabled.offence.skillType = 'Attack';
     disabled.offence.mainSkillName = activeDef.name;
@@ -683,7 +694,8 @@ function computeGroupOffence(
     typeof (activeSkillData?.setOffHandPhysicalMin ?? activeDef.skillData?.setOffHandPhysicalMin) === 'number' ||
     typeof (activeSkillData?.setOffHandFireMin ?? activeDef.skillData?.setOffHandFireMin) === 'number' ||
     (typeof (activeSkillData?.setOffHandAttackTime ?? activeDef.skillData?.setOffHandAttackTime) === 'number' &&
-      Number(activeSkillData?.setOffHandAttackTime ?? activeDef.skillData?.setOffHandAttackTime) > 0);
+      Number(activeSkillData?.setOffHandAttackTime ?? activeDef.skillData?.setOffHandAttackTime) > 0) ||
+    (build.game === 'poe2' && isAttack && effectiveSkillTypeSet.has('shieldskill'));
   const isUnarmedConcoctionEarly =
     effectiveSkillTypeSet.has('requiresoffhandnotweapon') ||
     (build.game === 'poe2' && /\bconcoction\b/i.test(activeDef.name.en));
@@ -691,25 +703,54 @@ function computeGroupOffence(
     effectiveSkillTypeSet.has('useglobalstats');
   if (build.game === 'poe2' && isAttack && !effectiveSkillTypeSet.has('usedbytotem')) {
     const requiredWeapons = activeDef.id === 'poe2_defaultunarmedattack'
-      ? undefined : getPoe2SkillWeaponTypes(activeDef, chosenActiveInst?.skillIdAttr);
+      ? undefined
+      : getEffectivePoe2SkillWeaponTypes(activeDef, {
+          skillId: chosenActiveInst?.skillIdAttr,
+          canUseGrenadesWithAnyMartialWeapon: skillDb.flag('CanUseGrenadesWithAnyMartialWeapon'),
+        });
+    const isDualWieldOnly =
+      effectiveSkillTypeSet.has('dualwieldonly') &&
+      (activeDef.id !== 'poe2_playerdefault1hmace' ||
+        chosenActiveInst?.skillIdAttr === 'MeleeMaceMacePlayer' ||
+        chosenActiveInst?.skillIdAttr === 'PlayerDefaultMaceMace');
+    const isRequiresBothHands = effectiveSkillTypeSet.has('requiresbothhands');
+    if (
+      (isDualWieldOnly && !isDualWield) ||
+      (isRequiresBothHands && !isDualWield && !mainWeaponStats?.twoHanded)
+    ) {
+      const disabled = computeGroupOffence(build, baseBuses, _defence, undefined);
+      disabled.offence.skillType = 'Attack';
+      disabled.offence.mainSkillName = activeDef.name;
+      return disabled;
+    }
     const hasUsableWeaponBase = !activeWeapons.main?.rawText ||
       !/^(?:Bow|Crossbow|Quarterstaff|Spear|Mace|Talisman|Sword|Axe|Dagger|Trap|Claw|Flail)$/i.test(activeWeapons.main.baseName) ||
       Boolean(getBaseItemStats(activeWeapons.main.baseName, 0, 'poe2')?.weapon);
-    const matchesWeapon = (type: string) => {
-      if (type === 'None') return isUnarmedConcoctionEarly || !mainWeaponStats;
-      if (type === 'Staff' && hollowPalmActive) return true;
-      if (!hasUsableWeaponBase) return false;
-      if (type === 'Spear') return /\bspear\b/i.test(activeWeapons.main?.baseName ?? '') || getBaseItemStats(activeWeapons.main?.baseName ?? '', 0, 'poe2')?.itemType === 'Spear';
-      if (type === 'Staff') return hollowPalmActive || mainWeaponStats?.weaponType === 'Quarterstaff';
-      if (type === 'One Hand Mace') return mainWeaponStats?.weaponType === 'Mace' && !mainWeaponStats.twoHanded;
-      if (type === 'Two Hand Mace') return mainWeaponStats?.weaponType === 'Mace' && mainWeaponStats.twoHanded;
-      if (type === 'One Hand Sword') return mainWeaponStats?.weaponType === 'Sword' && !mainWeaponStats.twoHanded;
-      if (type === 'Two Hand Sword') return mainWeaponStats?.weaponType === 'Sword' && mainWeaponStats.twoHanded;
-      if (type === 'One Hand Axe') return mainWeaponStats?.weaponType === 'Axe' && !mainWeaponStats.twoHanded;
-      if (type === 'Two Hand Axe') return mainWeaponStats?.weaponType === 'Axe' && mainWeaponStats.twoHanded;
-      return mainWeaponStats?.weaponType === type;
-    };
-    if (requiredWeapons?.length && !requiredWeapons.some(matchesWeapon)) {
+    const usingShieldCond = Boolean(skillDb.getEvalContext().conditions.UsingShield);
+    const matchesMainWeapon = (type: string) =>
+      matchesPoe2WeaponType(type, {
+        weaponStats: mainWeaponStats,
+        item: activeWeapons.main,
+        usingShield: usingShieldCond,
+        hollowPalmActive,
+        isUnarmedConcoction: isUnarmedConcoctionEarly,
+        hasUsableWeaponBase,
+      });
+    const offHandMismatch =
+      isDualWield &&
+      (isDualWieldOnly || isRequiresBothHands) &&
+      Boolean(requiredWeapons?.length) &&
+      !requiredWeapons!.some((type) =>
+        matchesPoe2WeaponType(type, {
+          weaponStats: offWeaponStats,
+          item: activeWeapons.off,
+          usingShield: false,
+          hollowPalmActive: false,
+          isUnarmedConcoction: false,
+          hasUsableWeaponBase: true,
+        }),
+      );
+    if ((requiredWeapons?.length && !requiredWeapons.some(matchesMainWeapon)) || offHandMismatch) {
       const disabled = computeGroupOffence(build, baseBuses, _defence, undefined);
       disabled.offence.skillType = 'Attack';
       disabled.offence.mainSkillName = activeDef.name;
@@ -1590,6 +1631,39 @@ function computeGroupOffence(
       }
     }
   }
+  // PoE 2 support penetration fallback when a compatible support lists
+  // "Supported Skills Penetrate X% of Enemy ... Resistances" without compiled mods
+  // (e.g. `Elemental Penetration`). Guarded against double-counting if parsed upstream.
+  if (build.game === 'poe2') {
+    for (const sc of supportCandidates) {
+      if (!sc.enabled) continue;
+      const supNameLower = sc.gem.name.en.trim().toLowerCase().replace(/\s+support$/i, '');
+      if (!compatibleSupportNames.has(supNameLower)) continue;
+      const supLv = supportEffectiveLevels.get(sc.instance.instanceId) ?? sc.instance.level;
+      const supStats = resolveGemLevelEntry(sc.gem, supLv)?.stats ?? sc.gem.stats ?? [];
+      for (const line of supStats) {
+        const mPen = line
+          .trim()
+          .match(/^Supported Skills Penetrate (\d+)% of Enemy (Elemental|Fire|Cold|Lightning|Chaos) Resistances?$/i);
+        if (!mPen) continue;
+        const penKey = `${mPen[2]!.charAt(0).toUpperCase()}${mPen[2]!.slice(1).toLowerCase()}Penetration`;
+        const supSrc = `Support: ${sc.gem.name.en}`;
+        const alreadyInjected = skillDb
+          .calcStat(penKey, flags, kwFlags)
+          .sources.some((s) => s.source === supSrc || s.source.startsWith(`${supSrc} (`));
+        if (!alreadyInjected) {
+          skillDb.addMod({
+            name: penKey,
+            type: 'BASE',
+            value: Number(mPen[1]),
+            flags: ModFlag.Hit,
+            keywordFlags: 0,
+            source: supSrc,
+          });
+        }
+      }
+    }
+  }
   let {
     repeatCountVal,
     repeatQueryFlags,
@@ -1597,6 +1671,7 @@ function computeGroupOffence(
     linkedGeneralsCryGem,
     isExertableMelee,
     manaCost: resolvedManaCost,
+    manaPerSecond: resolvedManaPerSecond,
     lifeCost: resolvedLifeCost,
   } = computeOffenceCostAndExertion({
     activeLevelEntry, activeDef, activeLevel, build,
@@ -1678,6 +1753,7 @@ function computeGroupOffence(
   const hasPoe2HitSource = isAttack || Boolean(activeSkillData?.usesDefaultSkillFlags) || effectiveSkillTypeSet.has('damage') ||
     effectiveSkillTypeSet.has('projectile') ||
     Object.values(resolvedPartOrBaseDmg ?? {}).some((range) => range[1] > 0) ||
+    Object.values(computeOffenceBaseDamageResult.preFlatBaseDamageByType).some((range) => range.max > 0) ||
     Object.values(specialSkillDmg.flatAddedDamage).some((range) => range.max > 0);
   const effectiveCanCrit = specialSkillDmg.canHit && !isPoe2DegenOnly && !activeSkillData?.noDirectHit &&
     (build.game !== 'poe2' || hasPoe2HitSource);
@@ -2317,6 +2393,92 @@ function computeGroupOffence(
         }
       : {}),
   };
+  if (build.game === 'poe2') {
+    const statLines = activeLevelEntry?.stats ?? activeDef.stats ?? [];
+    if (effectiveSkillTypeSet.has('degenonlyspelldamage')) {
+      mergedSkillData.spellDmgAppliesToDot = true;
+    }
+    const enemyHasDecay = Boolean(
+      skillDb.getEvalContext().conditions.EnemyHasDecay ||
+        build.config.rawInputs?.conditionEnemyHasDecay === true,
+    );
+    for (const rawLine of statLines) {
+      const line = rawLine.trim();
+      if (/^Modifiers to Spell Damage apply to .*Damage over Time$/i.test(line)) {
+        mergedSkillData.spellDmgAppliesToDot = true;
+        continue;
+      }
+      const mDot = line.match(
+        /^Deals\s+([\d.]+)\s+(Physical|Fire|Cold|Lightning|Chaos)\s+damage\s+per\s+second$/i,
+      );
+      if (mDot) {
+        const dt = `${mDot[2]!.charAt(0).toUpperCase()}${mDot[2]!.slice(1).toLowerCase()}`;
+        const dotKey = `${dt}Dot`;
+        if (typeof mergedSkillData[dotKey] !== 'number' || (mergedSkillData[dotKey] as number) <= 0) {
+          mergedSkillData[dotKey] = Number(mDot[1]);
+        }
+        continue;
+      }
+      const mDecayDot = line.match(
+        /^Deals\s+\+([\d.]+)\s+(Physical|Fire|Cold|Lightning|Chaos)\s+damage\s+per\s+second\s+if\s+target\s+has\s+Decay$/i,
+      );
+      if (mDecayDot && enemyHasDecay) {
+        const dt = `${mDecayDot[2]!.charAt(0).toUpperCase()}${mDecayDot[2]!.slice(1).toLowerCase()}`;
+        const dotKey = `${dt}Dot`;
+        const prev = typeof mergedSkillData[dotKey] === 'number' ? (mergedSkillData[dotKey] as number) : 0;
+        mergedSkillData[dotKey] = prev + Number(mDecayDot[1]);
+        continue;
+      }
+      if (/^Hits\s+(?:always\s+)?inflict\s+Poison$/i.test(line)) {
+        const skillSrc = `Skill: ${activeDef.name.en}`;
+        const alreadyHasSkillPoison = skillDb
+          .calcStat('PoisonChance', flags, kwFlags | KeywordFlag.Poison)
+          .sources.some((s) => s.source === skillSrc && s.type === 'BASE' && typeof s.value === 'number' && s.value >= 100);
+        if (!alreadyHasSkillPoison) {
+          skillDb.addMod({
+            name: 'PoisonChance',
+            type: 'BASE',
+            value: 100,
+            flags: ModFlag.Hit,
+            keywordFlags: 0,
+            source: skillSrc,
+          });
+        }
+        continue;
+      }
+      const mDualPoison = line.match(
+        /^Targets can be affected by \+(\d+) Poisons? from this Skill at the same time while you are Dual Wielding$/i,
+      );
+      if (mDualPoison) {
+        const skillSrc = `Skill: ${activeDef.name.en}`;
+        const alreadyHasDualStack = skillDb
+          .entriesByPrefix('PoisonStacks')
+          .some(([, mods]) => mods.some((m) => m.source === skillSrc && m.tags?.some((t) => t.type === 'Condition' && t.var === 'DualWielding')));
+        if (!alreadyHasDualStack) {
+          skillDb.addMod({
+            name: 'PoisonStacks',
+            type: 'BASE',
+            value: Number(mDualPoison[1]),
+            flags: 0,
+            keywordFlags: KeywordFlag.Poison,
+            source: skillSrc,
+            tags: [{ type: 'Condition', var: 'DualWielding' }],
+          });
+        }
+      }
+    }
+    if (activeDef.id === 'poe2_viperstrike') {
+      const skillSrc = `Skill: ${activeDef.name.en}`;
+      for (const [, mods] of skillDb.entriesByPrefix('AilmentMagnitude')) {
+        for (let i = 0; i < mods.length; i++) {
+          const m = mods[i]!;
+          if (m.source === skillSrc && m.keywordFlags === 0) {
+            mods[i] = { ...m, keywordFlags: KeywordFlag.Poison };
+          }
+        }
+      }
+    }
+  }
   if (fowAvgMult > 1) mergedSkillData.fistOfWarAilmentEffect = fowAvgMult;
   if (specialSkillDmg.ailmentMoreMult !== 1) {
     skillDb.addMod({
@@ -2536,8 +2698,13 @@ function computeGroupOffence(
       skillDb.getEvalContext().conditions.WarcryMaxHit ||
         String(build.config.rawInputs?.warcryMode ?? '').toUpperCase() === 'MAX',
     );
+  const pureNonHitDotPoe2 =
+    build.game === 'poe2' &&
+    !effectiveCanHit &&
+    spellDotDps + igniteDps + bleedDps + poisonDps + causticGroundDps + burningGroundDps > 0;
   const showAverage =
     !hollowFormChannel && !sustainedFocus && !sustainedResonance &&
+    !pureNonHitDotPoe2 &&
     (Boolean(activeSkillData?.showAverage) || warcryMaxHitShowAvg) &&
     triggerRate === undefined &&
     !isPoe2CrossbowNonGrenade &&
@@ -2573,7 +2740,10 @@ function computeGroupOffence(
     triggerRate === undefined;
   const displaySpeed = isPoe1InstantBuffDisplayZeroSpeed ? 0 : speed;
   const manaCost = resolvedManaCost;
-  const manaPerSecond = Math.round(manaCost * displaySpeed * 10) / 10;
+  const manaPerSecond =
+    resolvedManaPerSecond !== undefined
+      ? resolvedManaPerSecond
+      : Math.round(manaCost * displaySpeed * 10) / 10;
   const dotCanStack = Boolean(
     activeSkillData?.dotCanStack ||
       skillDb.flag('DotCanStack', flags, kwFlags) ||

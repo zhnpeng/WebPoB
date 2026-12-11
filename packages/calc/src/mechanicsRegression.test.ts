@@ -179,12 +179,13 @@ describe('Upstream keystone and mitigation parity', () => {
   });
   it.each(['Shade', 'Totem', 'Companion'])('redirecting 20%% of hits to the nearest %s grants 25%% more EHP', ally => {
     const stat = `DamageTakenFromNearest${ally}BeforeLife`;
-    const base = defence('poe2', []), redirected = defence('poe2', [mod(stat, 20)]);
-    expect(defence('poe2', [mod(stat, 0)])).toEqual(base);
+    const activeMods = ally === 'Shade' ? [mod('HasActiveShade', true, 'FLAG')] : [];
+    const base = defence('poe2', activeMods), redirected = defence('poe2', [...activeMods, mod(stat, 20)]);
+    expect(defence('poe2', [...activeMods, mod(stat, 0)])).toEqual(base);
     expect(redirected.maxPhysHitTaken / base.maxPhysHitTaken).toBeCloseTo(1.25, 2);
     expect(redirected.effectiveHitPool / base.effectiveHitPool).toBeCloseTo(1.25, 1);
-    expect(defence('poe2', [mod(stat, 200)]).maxPhysHitTaken / base.maxPhysHitTaken).toBeCloseTo(10, 1);
-    expect(defence('poe1', [mod(stat, 20)])).toEqual(defence('poe1', []));
+    expect(defence('poe2', [...activeMods, mod(stat, 200)]).maxPhysHitTaken / base.maxPhysHitTaken).toBeCloseTo(10, 1);
+    expect(defence('poe1', [...activeMods, mod(stat, 20)])).toEqual(defence('poe1', activeMods));
   });
   it.each([[-120, 100], [-50, 50], [50, -50]])('PoE 1 inverts %s%% resistance to %s%%', (resist, expected) => {
     expect(computePoe1HitEnemyResistance(resist, { invertEnemyEleRes: true }).effectiveResist).toBeCloseTo(expected);

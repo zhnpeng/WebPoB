@@ -94,7 +94,19 @@ export function doesTypeExpressionMatch(
  */
 export function extractActiveSkillTypes(gem: SkillGemDef): Set<string> {
   if (gem.skillTypes && gem.skillTypes.length > 0) {
-    return toNormalizedSkillTypeSet(gem.skillTypes);
+    const out = toNormalizedSkillTypeSet(gem.skillTypes);
+    // PoE 2 dual-actor trap gems (throw actor `*ThrowPlayer` + triggered damage actor)
+    // retain `TriggeredByTrap` on the exported damage actor while the owning throw actor
+    // carries `ThrowsTrap`. Preserve `ThrowsTrap` strictly for dual-actor trap throws,
+    // without loosening checks for non-throwing trap utility skills (e.g. Detonate).
+    if (
+      gem.game === 'poe2' &&
+      out.has('triggeredbytrap') &&
+      (gem.altIds ?? []).some((id) => /ThrowPlayer$/i.test(id))
+    ) {
+      out.add('throwstrap');
+    }
+    return out;
   }
 
   const out = toNormalizedSkillTypeSet(gem.tags);

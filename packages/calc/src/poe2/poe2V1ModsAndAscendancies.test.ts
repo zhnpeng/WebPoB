@@ -159,7 +159,7 @@ describe('PoE 2 1.0 notable build collection', () => {
     ['Leave No Trace', 'Damage', 'MORE', 20],
     ['Stolen Sight', 'EnemyCritChance', 'INC', -30],
     ['Perfect Crime', 'DamageTakenFromNearestShadeBeforeLife', 'BASE', 20],
-    ["Target: Cadigan's Forge", 'RunicWard', 'BASE', 1],
+    ["Target: Cadigan's Forge", 'Ward', 'BASE', 1],
     ['Lead the Crusade', 'GloryGeneration', 'BASE', 1.5],
     ['Honourbound', 'ValourPerGloryConsumed', 'BASE', 0.4],
     ['Righteous Bastion', 'GuardFromDamageBlocked', 'BASE', 25],
@@ -193,8 +193,8 @@ describe('PoE 2 1.0 notable build collection', () => {
     db.setStat('BodyArmourArmour', 103);
     db.setStat('BodyArmourEvasion', 104);
     db.setStat('BodyArmourES', 109);
-    expect(db.sum('BASE', 'RunicWard')).toBe(Math.floor(207 / 5) + 2 * Math.floor(109 / 5));
+    expect(db.sum('BASE', 'Ward')).toBe(Math.floor(207 / 5) + 2 * Math.floor(109 / 5));
     db.addMod({ name: 'Armour', type: 'INC', value: 100, flags: 0, keywordFlags: 0, source: 'Regression' } satisfies Mod);
-    expect(db.sum('BASE', 'RunicWard')).toBe(83);
+    expect(db.sum('BASE', 'Ward')).toBe(83);
   });
 });

@@ -658,8 +658,28 @@ export interface OffenceCostAndExertionResult {
   linkedGeneralsCryGem: GemInstance | undefined;
   isExertableMelee: boolean;
   manaCost: number;
+  /** Defined for continuous `ManaPerMinute` skills whose cost is per-second rather than per-use. */
+  manaPerSecond?: number;
   lifeCost: number;
 }
+
+/**
+ * PoE 2 1.0 skills whose upstream `ManaPerMinute` cost (`upfront = false` in PoB2
+ * `CalcOffence.lua:2206`) was converted to per-second mana rates in `poe2-gems.json`.
+ * Their cost applies continuously per second and must NOT be multiplied by skill rate again.
+ */
+const POE2_PER_SECOND_MANA_COST_SKILL_IDS = new Set<string>([
+  'poe2_candlemakersincinerate',
+  'poe2_soulextraction',
+  'poe2_bladeplunge',
+  'poe2_stormhunt',
+  'poe2_kelarisjudgement',
+  'poe2_holyflamelink',
+  'poe2_cyclone',
+  'poe2_liberatorschariot',
+  'poe2_bladevortex',
+  'poe2_maligarosextraction',
+]);
 
 /**
  * Shared upstream-aligned resource cost resolver (`CalcOffence.lua:1718-1865`)
@@ -679,14 +699,23 @@ export function computeSkillResourceCosts(input: {
   isAttack: boolean;
   effectiveSkillTypeSet: Set<string>;
   _defence: CalcDefenceOutput;
-}): { manaCost: number; lifeCost: number } {
+}): { manaCost: number; manaPerSecond?: number; lifeCost: number } {
   const {
     activeLevelEntry, activeDef, activeLevel, build,
     compatibleSupportNames, poe1SupportCostMultiplier, skillDb, flags,
     kwFlags, isAttack, effectiveSkillTypeSet, _defence,
   } = input;
+  const isPerSecondManaCost =
+    build.game === 'poe2' &&
+    (POE2_PER_SECOND_MANA_COST_SKILL_IDS.has(activeDef.id) ||
+      Boolean(
+        activeLevelEntry?.skillData?.manaCostIsPerSecond ??
+          activeDef.skillData?.manaCostIsPerSecond,
+      ));
   if (skillDb.flag('HasNoCost', flags, kwFlags)) {
-    return { manaCost: 0, lifeCost: 0 };
+    return isPerSecondManaCost
+      ? { manaCost: 0, manaPerSecond: 0, lifeCost: 0 }
+      : { manaCost: 0, lifeCost: 0 };
   }
   const hasLevelManaCost = activeLevelEntry?.manaCost !== undefined;
   const hasOfficialLevelEntry = activeLevelEntry !== undefined;
@@ -738,7 +767,23 @@ export function computeSkillResourceCosts(input: {
   );
   const manaFlatTotal = skillDb.sum('BASE', ['ManaCost', 'Cost'], flags, kwFlags);
   let estManaCost = 0;
-  if (!costLifeInstead && !costEsInstead && (rawFinalBaseMana > 0 || manaFlatTotal > 0)) {
+  let estManaPerSecond: number | undefined;
+  if (isPerSecondManaCost) {
+    if (!costLifeInstead && !costEsInstead && (baseManaTotal > 0 || manaCostNoMult > 0 || manaFlatTotal > 0)) {
+      let c = Math.max(0, baseManaTotal * supCostMult + manaCostNoMult);
+      c = Math.max(0, (1 + manaInc / 100) * c);
+      c = Math.max(0, manaMoreType * c);
+      c = Math.max(0, manaMoreCost * c);
+      c = Math.max(0, c / manaCostEff);
+      c = Math.max(0, c + manaFlatTotal);
+      if (hybridLifeCostPct > 0) {
+        c = Math.max(0, (1 - hybridLifeCostPct / 100) * c);
+      }
+      estManaPerSecond = Math.round(Math.max(0, c) * 10) / 10;
+    } else {
+      estManaPerSecond = 0;
+    }
+  } else if (!costLifeInstead && !costEsInstead && (rawFinalBaseMana > 0 || manaFlatTotal > 0)) {
     let c = rawFinalBaseMana;
     c =
       manaInc < 0
@@ -820,7 +865,11 @@ export function computeSkillResourceCosts(input: {
     lc = Math.max(0, Math.round(lc / lifeCostEff));
     estLifeCost = Math.max(0, Math.round(lc + lifeFlatTotal));
   }
-  return { manaCost: estManaCost, lifeCost: estLifeCost };
+  return {
+    manaCost: estManaCost,
+    ...(estManaPerSecond !== undefined ? { manaPerSecond: estManaPerSecond } : {}),
+    lifeCost: estLifeCost,
+  };
 }
 
 export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput): OffenceCostAndExertionResult {
@@ -850,7 +899,11 @@ export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput
   if (linkedGeneralsCryGem) {
     skillDb.addMod({ name: 'HasNoCost', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: "General's Cry" });
   }
-  const { manaCost: estManaCost, lifeCost: estLifeCost } = computeSkillResourceCosts({
+  const {
+    manaCost: estManaCost,
+    manaPerSecond: estManaPerSecond,
+    lifeCost: estLifeCost,
+  } = computeSkillResourceCosts({
     activeLevelEntry, activeDef, activeLevel, build,
     compatibleSupportNames, poe1SupportCostMultiplier, skillDb, flags,
     kwFlags, isAttack, effectiveSkillTypeSet, _defence,
@@ -1434,6 +1487,7 @@ export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput
     linkedGeneralsCryGem,
     isExertableMelee,
     manaCost: estManaCost,
+    ...(estManaPerSecond !== undefined ? { manaPerSecond: estManaPerSecond } : {}),
     lifeCost: estLifeCost,
   };
 }

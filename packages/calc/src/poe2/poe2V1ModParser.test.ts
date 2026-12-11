@@ -218,12 +218,13 @@ describe('PoE 2 1.0 shield wording', () => {
 });
 
 describe('PoE 2 1.0 Embrace the Darkness wording', () => {
-  it('parses the base Darkness pool and level scaling with upstream semantic stats', () => {
+  it('parses the base Darkness pool and level scaling without granting Nightguard absorption', () => {
     const db = new ModDB();
     db.addMods(parse('Base Maximum Darkness is 100.'));
     db.addMods(parse('+10 to Maximum Darkness per level.'));
     db.setMultiplier('Level', 90);
-    expect(db.flag('PlayerHasDarkness')).toBe(true);
+    expect(db.flag('PlayerHasNightguard')).toBe(false);
+    expect(db.flag('DarknessAbsorbsDamage')).toBe(false);
     expect(db.sum('BASE', 'Darkness')).toBe(1000);
   });
 

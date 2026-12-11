@@ -55,11 +55,18 @@ export function primePoe2ArmourBreakConditions(build: Build, db: ModDB, enemyDb:
 
 /** Prime explicit combat state before aura and buff evaluation; typed controls override imported inputs. */
 export function primeCombatStancesAndResources(cfg: BuildConfig, db: ModDB, enemyDb: ModDB): void {
+  const typedStance = typeof cfg.stance === 'string' ? cfg.stance.trim().toLowerCase() : '';
+  const hasTypedStance = ['none', 'ready', 'blood', 'sand'].includes(typedStance);
   const stance = String(cfg.stance ?? cfg.rawInputs?.bloodSandStance ?? cfg.rawInputs?.stance ?? '').trim().toLowerCase();
   if (['none', 'ready', 'blood', 'sand'].includes(stance)) {
     for (const name of ['Ready', 'Blood', 'Sand']) {
       db.setCondition(`${name}Stance`, stance === name.toLowerCase());
       enemyDb.setCondition(`${name}Stance`, stance === name.toLowerCase());
+    }
+    if (stance === 'ready') {
+      db.setCondition('Readied', true);
+    } else if (hasTypedStance) {
+      db.setCondition('Readied', false);
     }
   }
   if (cfg.conditionSurrounded !== undefined) db.setCondition('Surrounded', cfg.conditionSurrounded);
@@ -1184,6 +1191,9 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     const emptyCharmCount = Math.max(0, totalCharmSlots - activeCharms);
     db.setStat('EmptyCharms', emptyCharmCount);
     db.setMultiplier('EmptyCharmSlot', emptyCharmCount);
+    if (activeCharms > 0 && cfg.rawInputs?.conditionActiveCharm !== false) {
+      db.setCondition('ActiveCharm', true);
+    }
   }
   db.setMultiplier('CorruptedItem', corruptedEquippedCount);
   const distinctMasteryTypes = new Set<string>();

@@ -1283,11 +1283,40 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       ? Math.max(0, Math.floor(wardEval.total))
       : Math.round(wardEval.total + poe2WardTotalExtra);
   const spirit = ruleset.supportsSpirit && !db.flag('ZeroSpirit') ? Math.round(spiritEval.total) : 0;
-  const hasDarkness = build.game === 'poe2' && db.flag('PlayerHasDarkness');
-  const darknessBase = build.game === 'poe2' ? db.sum('BASE', 'Darkness') : 0;
-  const darkness = hasDarkness || darknessBase > 0
-    ? Math.floor(Math.max(0, darknessBase * Math.max(0, 1 + db.sum('INC', 'Darkness') / 100) * db.more('Darkness')))
+  const hasNightguard =
+    build.game === 'poe2' && (db.flag('PlayerHasNightguard') || db.flag('NightguardAbsorbsDamage'));
+  const nightguardPool = hasNightguard
+    ? Math.floor(
+        Math.max(
+          0,
+          db.sum('BASE', 'Nightguard') *
+            Math.max(0, 1 + db.sum('INC', 'Nightguard') / 100) *
+            db.more('Nightguard'),
+        ),
+      )
     : 0;
+  const nightguardAbsorbsDamage =
+    hasNightguard && nightguardPool > 0 && db.flag('NightguardAbsorbsDamage');
+  const hasLegacyDarknessAbsorb = build.game === 'poe2' && db.flag('DarknessAbsorbsDamage');
+  const legacyDarknessAbsorbPool = hasLegacyDarknessAbsorb
+    ? Math.floor(
+        Math.max(
+          0,
+          db.sum('BASE', 'Darkness') *
+            Math.max(0, 1 + db.sum('INC', 'Darkness') / 100) *
+            db.more('Darkness'),
+        ),
+      )
+    : 0;
+  const darknessDisplay =
+    hasNightguard
+      ? nightguardPool
+      : legacyDarknessAbsorbPool > 0
+        ? legacyDarknessAbsorbPool
+        : undefined;
+  if (hasNightguard) {
+    db.setStat('Nightguard', nightguardPool);
+  }
 
   const evasionAsExtraArmourPct = Math.max(0, db.sum('BASE', 'EvasionAsExtraArmour'));
   const effEvasionBaseForExtra =
@@ -1766,7 +1795,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     manaUnreserved,
     manaRegen,
     spirit,
-    ...(darkness > 0 || hasDarkness ? { darkness } : {}),
+    ...(darknessDisplay !== undefined ? { darkness: darknessDisplay } : {}),
     spiritReserved: totalSpiritReserved,
     ...(spiritReservation ? { spiritReservations: spiritReservation.entries } : {}),
     spiritUnreserved,
@@ -1964,6 +1993,64 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     defence.energyShield = postUniqueRes.energyBlade.postBladeEs;
     db.setStat('EnergyShield', postUniqueRes.energyBlade.postBladeEs);
   }
+  if (build.game === 'poe2') {
+    const finalEs = defence.energyShield;
+    let stunThresholdBase = 0;
+    if (db.flag('StunThresholdBasedOnEnergyShieldInsteadOfLife')) {
+      const pct = db.sum('BASE', 'StunThresholdEnergyShieldPercent') || 100;
+      stunThresholdBase = finalEs * (pct / 100);
+    } else if (db.flag('StunThresholdBasedOnManaInsteadOfLife')) {
+      const pct = db.sum('BASE', 'StunThresholdManaPercent') || 100;
+      stunThresholdBase = mana * (pct / 100);
+    } else if (isCiFinal) {
+      // Upstream PoB2 CalcDefence.lua:2756-2758: Chaos Inoculation uses base Life before CI.
+      stunThresholdBase = lifeEval.base;
+    } else {
+      stunThresholdBase = life;
+    }
+    if (db.flag('AddESToStunThreshold')) {
+      stunThresholdBase += finalEs * db.sum('BASE', 'ESToStunThresholdPercent') / 100;
+    }
+    const stunThresholdFromArmour =
+      armour * Math.max(0, db.sum('BASE', 'StunThresholdFromArmourPct')) / 100;
+    const stunThresholdVal = Math.round(
+      Math.max(
+        0,
+        (stunThresholdBase + db.sum('BASE', 'StunThreshold') + stunThresholdFromArmour) *
+          Math.max(0, 1 + db.sum('INC', 'StunThreshold') / 100) *
+          db.more('StunThreshold'),
+      ),
+    );
+    // Upstream PoB2 Misc.lua:103 (`PlayerAilmentThresholdLifeFactor = 0.5`) & CalcSetup.lua:73:
+    // base Ailment / Freeze threshold is 50% of Maximum Life (rounded up via PercentStat).
+    const ailmentThresholdBase = Math.ceil(life * 0.5);
+    const chaosResAilmentInc = db.flag('AilmentThresholdIncreasedByUncappedChaosRes') ? chaosRaw : 0;
+    const ailmentThresholdVal = Math.round(
+      Math.max(
+        0,
+        (ailmentThresholdBase + db.sum('BASE', 'AilmentThreshold')) *
+          Math.max(0, 1 + (db.sum('INC', 'AilmentThreshold') + chaosResAilmentInc) / 100) *
+          db.more('AilmentThreshold'),
+      ),
+    );
+    const freezeThresholdVal = Math.round(
+      Math.max(
+        0,
+        (ailmentThresholdBase + db.sum('BASE', ['AilmentThreshold', 'FreezeThreshold'])) *
+          Math.max(
+            0,
+            1 + (db.sum('INC', ['AilmentThreshold', 'FreezeThreshold']) + chaosResAilmentInc) / 100,
+          ) *
+          db.more(['AilmentThreshold', 'FreezeThreshold']),
+      ),
+    );
+    defence.stunThreshold = stunThresholdVal;
+    defence.ailmentThreshold = ailmentThresholdVal;
+    defence.freezeThreshold = freezeThresholdVal;
+    db.setStat('StunThreshold', stunThresholdVal);
+    db.setStat('AilmentThreshold', ailmentThresholdVal);
+    db.setStat('FreezeThreshold', freezeThresholdVal);
+  }
   db.setStat('Ward', ward);
   const totalWardChaosPct = Math.max(nightgripWardChaosPct, db.sum('BASE', 'WardAsChaosPct'));
   if (totalWardChaosPct > 0 && ward > 0) {
@@ -2044,11 +2131,37 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   }
   const immortalCallPhysical = guardGem?.gemId === 'poe1_immortalcall' ? 1 + guardValue('PhysicalDamageTaken') / 100 : 1;
   const immortalCallElemental = guardGem?.gemId === 'poe1_immortalcall' ? 1 + guardValue('ElementalDamageTaken') / 100 : 1;
-  const nearestAllyTakenMult = build.game === 'poe2' ? 1 - clamp(db.sum('BASE', [
-    'DamageTakenFromNearestShadeBeforeLife',
-    'DamageTakenFromNearestTotemBeforeLife',
-    'DamageTakenFromNearestCompanionBeforeLife',
-  ]), 0, 90) / 100 : 1;
+  const explicitShadeFlag =
+    cfg.rawInputs?.conditionHasActiveShade ??
+    cfg.rawInputs?.conditionHaveShade ??
+    cfg.rawInputs?.hasActiveShade;
+  const evalConds = db.getEvalContext().conditions;
+  const hasShadeSkill = build.game === 'poe2' && build.skills.some((group) =>
+    group.enabled &&
+    group.gems.some((gem) => {
+      if (!gem.enabled) return false;
+      const def = getGemById('poe2', gem.gemId);
+      return Boolean(def?.skillTypes?.some((st) => st === 'CreatesShades'));
+    }),
+  );
+  const hasActiveShade = build.game === 'poe2' && explicitShadeFlag !== false && (
+    explicitShadeFlag === true ||
+    Boolean(evalConds.HasActiveShade || evalConds.HaveShade || evalConds.ActiveShade) ||
+    db.flag(['HasActiveShade', 'HaveShade', 'ActiveShade', 'Condition:HasActiveShade', 'Condition:HaveShade', 'Condition:ActiveShade']) ||
+    (db.getEvalContext().multipliers.ActiveShade ?? 0) > 0 ||
+    Number(cfg.rawInputs?.multiplierActiveShade ?? cfg.rawInputs?.activeShades ?? 0) > 0 ||
+    hasShadeSkill
+  );
+  const nearestAllyTransferPct = build.game === 'poe2'
+    ? (hasActiveShade ? db.sum('BASE', 'DamageTakenFromNearestShadeBeforeLife') : 0) +
+      db.sum('BASE', [
+        'DamageTakenFromNearestTotemBeforeLife',
+        'DamageTakenFromNearestCompanionBeforeLife',
+      ])
+    : 0;
+  const nearestAllyTakenMult = build.game === 'poe2'
+    ? 1 - clamp(nearestAllyTransferPct, 0, 90) / 100
+    : 1;
   const taken = (incoming: readonly number[], suppression: number) => {
     const shifted = types.map((_, j) => incoming.reduce((sum, hit, i) => sum + hit * conversion[i]![j]!, 0));
     return shifted.map((hit, i) => {
@@ -2144,16 +2257,34 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     }
     const afterWard = Math.max(0, perHit * hits - wardAbsorbed);
     const afterGuard = afterWard - Math.min(guardPool, afterWard * guardRate);
-    // Darkness reserves post-mitigation damage before Life or ES can be consumed.
-    const afterDarkness = Math.max(0, afterGuard - darkness);
+    // Legacy PoE 2 Darkness (0.4/0.5 Embrace the Darkness) partially reserves post-mitigation damage.
+    const afterLegacyDarkness = Math.max(0, afterGuard - legacyDarknessAbsorbPool);
     let remainingEs = esProtectingLife;
+    let esLost = 0;
     let lifeAndManaDamage = 0;
     for (let i = types.length - 1; i >= 0; i--) {
-      const amount = perHit > 0 ? damage[i]! / perHit * afterDarkness : 0;
+      const amount = perHit > 0 ? damage[i]! / perHit * afterLegacyDarkness : 0;
       const esMultiplier = !isPoe1 && i === 4 && !db.flag('ChaosNotDoubleESDamage') ? 2 : 1;
       const absorbed = Math.min(remainingEs / esMultiplier, amount * (1 - esBypass[i]!));
-      remainingEs -= absorbed * esMultiplier;
+      const esHitLoss = absorbed * esMultiplier;
+      remainingEs -= esHitLoss;
+      esLost += esHitLoss;
       lifeAndManaDamage += amount - absorbed;
+    }
+    if (nightguardAbsorbsDamage && hits <= 1) {
+      // PoE 2 1.0 Embrace the Night (all-or-nothing):
+      // "If you would lose Energy Shield or Life from taking Damage, Reserve that much Nightguard instead if able."
+      const manaAbsorbed = Math.min(manaPool, lifeAndManaDamage * (momPct / 100));
+      const lifeDamage = lifeAndManaDamage - manaAbsorbed;
+      const aboveHalfLife = Math.max(0, lifePool - halfLife);
+      const immediateLoss = lifeDamage * lifeLossMult;
+      const appliedLifeLoss =
+        Math.min(aboveHalfLife, immediateLoss) +
+        Math.max(0, immediateLoss - aboveHalfLife) * lowLifeLossMult;
+      const qualifyingNightguardLoss = esLost + appliedLifeLoss;
+      if (qualifyingNightguardLoss <= nightguardPool + 1e-9) {
+        return true;
+      }
     }
     return lifeAndManaDamage <= lifeDamagePool + effectiveManaBuffer;
   };
@@ -2240,11 +2371,16 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       (1 + (db.sum('INC', 'EnemyCritChance') + auraEnemyDb.sum('INC', 'CritChance')) / 100) * (1 - evadeForCrit), 0, 100) / 100;
   const enemyCritDamage = Math.max(0, (inputNumber('enemyCritDamage', 30) + auraEnemyDb.sum('BASE', 'CritMultiplier')) *
     (isPoe1 ? 1 : 1 + auraEnemyDb.sum('INC', 'CritMultiplier', ModFlag.Hit) / 100)) / 100;
-  const critReduction = clamp(db.sum('BASE', ['ReduceCritExtraDamage', 'CritExtraDamageReduction', 'CritDamageReduction']) -
-    db.sum('INC', 'CritExtraDamageTaken'), 0, 100) / 100;
+  const critExtraReductionBase = db.sum('BASE', [
+    'ReduceCritExtraDamage',
+    'CritExtraDamageReduction',
+    'CritDamageReduction',
+  ]);
+  const critExtraTakenInc = db.sum('INC', 'CritExtraDamageTaken');
+  const critExtraTakenIncMult = Math.max(0, 1 + (critExtraTakenInc - critExtraReductionBase) / 100);
   const effectiveCritChance = !isPoe1 && db.flag('EnemyUnluckyCrit') ? enemyCritChance ** 2 : enemyCritChance;
-  const enemyCriticalMultiplier = 1 + enemyCritDamage * (1 - critReduction) *
-    (db.flag(['NoCritExtraDamage', 'CritImmune']) ? 0 : db.more('CritExtraDamageTaken'));
+  const enemyCriticalMultiplier = 1 + enemyCritDamage *
+    (db.flag(['NoCritExtraDamage', 'CritImmune']) ? 0 : critExtraTakenIncMult * db.more('CritExtraDamageTaken'));
   const unmitigatedDamage = incoming.map((hit, i) => {
     const names = ['Damage', types[i]! + 'Damage', ...(i > 0 && i < 4 ? ['ElementalDamage'] : [])];
     return hit * Math.max(0, 1 + auraEnemyDb.sum('INC', names) / 100) * auraEnemyDb.more(names);
@@ -2283,7 +2419,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     let remainingMana = maxMana;
     let remainingEs = maxEs;
     let remainingGuard = guardPool;
-    let remainingDarkness = darkness;
+    let remainingDarkness = legacyDarknessAbsorbPool;
+    let remainingNightguard = nightguardAbsorbsDamage ? nightguardPool : 0;
     let wardActiveChance = 1;
     let hits = 0;
     while (damagePerHit * hits < 1e8 && hits < 10000) {
@@ -2292,6 +2429,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       const previousEs = remainingEs;
       const previousGuard = remainingGuard;
       const previousDarkness = remainingDarkness;
+      const previousNightguard = remainingNightguard;
       const previousWardActiveChance = wardActiveChance;
       remainingLife = Math.min(lifePool, remainingLife + (lifePool - remainingLife) * missingLifeGain);
       remainingMana = Math.min(maxMana, remainingMana + (maxMana - remainingMana) * missingManaGain);
@@ -2308,36 +2446,60 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       remainingGuard -= absorbGuard;
       const absorbDarkness = Math.min(remainingDarkness, afterWard - absorbGuard);
       remainingDarkness -= absorbDarkness;
+      const postShieldDamage = afterWard - absorbGuard - absorbDarkness;
+      let trialEs = remainingEs;
+      let trialMana = remainingMana;
+      let trialEsLost = 0;
       let lifeDamage = 0;
       for (let i = types.length - 1; i >= 0; i--) {
-        const hit = damage[i]! / damagePerHit * (afterWard - absorbGuard - absorbDarkness);
+        const hit = damage[i]! / damagePerHit * postShieldDamage;
         const esMultiplier = !isPoe1 && i === 4 && !db.flag('ChaosNotDoubleESDamage') ? 2 : 1;
-        const absorbEs = eldritchBattery ? 0 : Math.min(remainingEs / esMultiplier, hit * (1 - esBypass[i]!));
-        remainingEs -= absorbEs * esMultiplier;
+        const absorbEs = eldritchBattery ? 0 : Math.min(trialEs / esMultiplier, hit * (1 - esBypass[i]!));
+        const esHitLoss = absorbEs * esMultiplier;
+        trialEs -= esHitLoss;
+        trialEsLost += esHitLoss;
         let manaDamage = (hit - absorbEs) * momPct / 100;
         if (eldritchBattery) {
-          const absorbManaEs = Math.min(remainingEs, manaDamage * (1 - esBypass[i]!));
-          remainingEs -= absorbManaEs;
+          const absorbManaEs = Math.min(trialEs, manaDamage * (1 - esBypass[i]!));
+          trialEs -= absorbManaEs;
           manaDamage -= absorbManaEs;
           lifeDamage -= absorbManaEs;
         }
-        const absorbMana = Math.min(remainingMana, manaDamage);
-        remainingMana -= absorbMana;
+        const absorbMana = Math.min(trialMana, manaDamage);
+        trialMana -= absorbMana;
         lifeDamage += hit - absorbEs - absorbMana;
       }
-      const lifeAvailable = recoverableLifeAsDamage(remainingLife);
-      if (lifeDamage >= lifeAvailable) return hits + 1 - (lifeDamage - lifeAvailable) / damagePerHit;
       const aboveHalfLife = Math.max(0, remainingLife - halfLife);
       const immediateLoss = lifeDamage * lifeLossMult;
       const appliedLifeLoss = Math.min(aboveHalfLife, immediateLoss) + Math.max(0, immediateLoss - aboveHalfLife) * lowLifeLossMult;
-      remainingLife = Math.min(lifePool, remainingLife - appliedLifeLoss + lifeGain);
-      remainingMana = Math.min(maxMana, remainingMana + manaGain);
-      remainingEs = Math.min(maxEs, remainingEs + shieldGain);
-      hits++;
+      const qualifyingNightguardLoss = trialEsLost + appliedLifeLoss;
+      if (
+        nightguardAbsorbsDamage &&
+        qualifyingNightguardLoss > 0 &&
+        remainingNightguard >= qualifyingNightguardLoss - 1e-9
+      ) {
+        // All-or-nothing Nightguard: reserve the full qualifying ES+Life loss;
+        // ES and Life lose 0, while Mana (MoM) still pays its share of the hit.
+        remainingNightguard = Math.max(0, remainingNightguard - qualifyingNightguardLoss);
+        remainingMana = Math.min(maxMana, trialMana + manaGain);
+        remainingLife = Math.min(lifePool, remainingLife + lifeGain);
+        remainingEs = Math.min(maxEs, remainingEs + shieldGain);
+        hits++;
+      } else {
+        remainingEs = trialEs;
+        remainingMana = trialMana;
+        const lifeAvailable = recoverableLifeAsDamage(remainingLife);
+        if (lifeDamage >= lifeAvailable) return hits + 1 - (lifeDamage - lifeAvailable) / damagePerHit;
+        remainingLife = Math.min(lifePool, remainingLife - appliedLifeLoss + lifeGain);
+        remainingMana = Math.min(maxMana, remainingMana + manaGain);
+        remainingEs = Math.min(maxEs, remainingEs + shieldGain);
+        hits++;
+      }
       // Temporary hit buffers can leave every recoverable pool full while depleting.
       // Convergence also requires those buffers to have stopped changing.
       if (remainingLife >= previousLife - 1e-9 && remainingMana >= previousMana - 1e-9 &&
-          remainingEs >= previousEs - 1e-9 && remainingGuard === previousGuard && remainingDarkness === previousDarkness &&
+          remainingEs >= previousEs - 1e-9 && remainingGuard === previousGuard &&
+          remainingDarkness === previousDarkness && remainingNightguard === previousNightguard &&
           (persistentWard || previousWardActiveChance <= 1e-9 || wardPool === 0)) {
         return Infinity;
       }
@@ -2345,7 +2507,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     return damagePerHit * hits >= 1e8 ? Infinity : hits;
   };
   const useDiscreteHitLoop =
-    hasHitRecovery || (wardPool > 0 && wardAvoidBreakChance > 0 && wardAvoidBreakChance < 1);
+    hasHitRecovery ||
+    nightguardAbsorbsDamage ||
+    (wardPool > 0 && wardAvoidBreakChance > 0 && wardAvoidBreakChance < 1);
   const mitigatedHits = damage.every(hit => hit === 0) ? Infinity
     : useDiscreteHitLoop ? recoveryHits() : solve(hits => survives(damage, hits));
   defence.effectiveHitPool = enemyTotal === 0 ? 0
