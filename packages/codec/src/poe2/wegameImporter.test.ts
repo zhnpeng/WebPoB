@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { hydrateCompactTree, registerGemsData, registerTreeData, setLatestTreeVersion } from '@webpob/data';
+import { getBaseItemStats, hydrateCompactTree, registerBaseItems, registerGemsData, registerTreeData, setLatestTreeVersion } from '@webpob/data';
 import { normalizeStatLineToEn, toTraditionalZh } from '@webpob/i18n';
 import {
   cleanWeGameMarkup,
@@ -26,6 +26,46 @@ beforeAll(() => {
   if (fs.existsSync(gemsPath)) {
     registerGemsData('poe2', JSON.parse(fs.readFileSync(gemsPath, 'utf8')));
   }
+});
+
+describe('1.0 authoritative weapon base types', () => {
+  const catalog = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'apps/web/public/data/poe2-bases.json'), 'utf8')).bases;
+  const tw = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'apps/web/public/data/poe2-i18n-zh-TW.json'), 'utf8')).bases;
+  beforeAll(() => registerBaseItems({ game: 'poe2', count: 6, bases: Object.fromEntries(
+    ['Basket Trap', 'Bladed Trap', 'Phantom Kris', 'Claymore', 'Bladed Spear', 'Temple Spear'].map(name => [name, catalog[name]]),
+  ) }));
+  it.each(['Basket Trap', 'Bladed Trap', 'Phantom Kris', 'Claymore', 'Bladed Spear', 'Temple Spear'])(
+    'retains catalog type and handedness for %s in EN/CN/TW without class properties', base => {
+      for (const baseType of [base, catalog[base].zh, tw[base]]) {
+        for (const properties of [undefined, [
+          { name: 'Physical Damage', values: [['25-50', 0]] as [string, number][] },
+          { name: 'Attacks per Second', values: [['1.5', 0]] as [string, number][] },
+          { name: 'Critical Hit Chance', values: [['10%', 0]] as [string, number][] },
+        ]]) {
+          const build = parseWeGamePoe2Build({ equipments: { equipments: [{
+            id: 'weapon', inventoryId: 'Weapon', baseType, properties,
+          }] } });
+          const item = Object.values(build.items)[0]!;
+          expect(item.baseName, baseType).toBe(base);
+          expect(item.weaponStats?.weaponType, baseType).toBe(getBaseItemStats(base, 0, 'poe2')!.weapon!.weaponType);
+          expect(item.weaponStats?.twoHanded, baseType).toBe(base === 'Claymore');
+          if (properties) expect(item.weaponStats?.physicalMin).toBe(25);
+        }
+      }
+    },
+  );
+
+  it.each([['Synthetic Trap', 'Trap'], ['Synthetic Spear', 'Spear'], ['Synthetic Kris', 'Dagger']])(
+    'recognizes uncatalogued %s by the fallback heuristic', (baseType, weaponType) => {
+      const build = parseWeGamePoe2Build({ equipments: { equipments: [{
+        id: 'weapon', inventoryId: 'Weapon', baseType, properties: [
+          { name: 'Physical Damage', values: [['25-50', 0]] },
+          { name: 'Attacks per Second', values: [['1.5', 0]] },
+        ],
+      }] } });
+      expect(Object.values(build.items)[0]!.weaponStats?.weaponType).toBe(weaponType);
+    },
+  );
 });
 
 describe('special jewel WeGame import parity', () => {

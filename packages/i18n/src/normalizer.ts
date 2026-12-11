@@ -3800,8 +3800,14 @@ export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 
   }).join('\n');
 }
 
-// PoE 2 0_5 non-ascendancy keystones from the compact tree and official TW overlay.
+// PoE 2 non-ascendancy keystones through 1_0 and their official CN/TW names.
 const POE2_JEWEL_KEYSTONES: ReadonlyArray<readonly [string, string, string]> = [
+  ['Embrace the Night', '拥抱黑夜', '擁抱黑夜'],
+  ['Indomitable Will', '不屈意志', '不屈意志'],
+  ['Emergency Aid', '紧急救护', '緊急救護'],
+  ['Trarthan Ingenuity', '塔萨奇巧', '塔薩奇巧'],
+  ['Arcane Archery', '奥术箭术', '奧術箭術'],
+  ['Withering Disintegration', '凋零崩解', '凋零崩解'],
   ["Zealot's Oath", "狂热者誓言", "狂熱者的誓言"],
   ["Crimson Assault", "猩红强袭", "緋紅突擊"],
   ["Ritual Cadence", "仪式节律", "祭祀終章"],
@@ -4393,7 +4399,6 @@ const POE2_JEWEL_SKILLS: ReadonlyArray<readonly [string, string, string]> = [
   ["Redirection","导转偏移","導轉偏移"],
   ["Reflection","倒影","倒影"],
   ["Release Toxins","毒素释放","毒素釋放"],
-  ["Removed Skill","已移除技能","已移除技能"],
   ["Rending Dash","风切突刺","風切突刺"],
   ["Ruzhan's Fury","鲁兹安的怒火","魯兹安的怒火"],
   ["Ruzhan's Gambit","鲁兹安的豪賭","魯兹安的豪賭"],
@@ -4578,6 +4583,45 @@ function localizePoe2Jewel(line: string, locale: Locale): string | undefined {
   return undefined;
 }
 
+// GGG 1.0.0.1 rune descriptions must also work before the optional client
+// template payload loads. Keep native TW wording and reversible numeric slots.
+const POE2_V1_RUNE_TEMPLATES: OfficialItemRule[] = [
+  ['Break {0}% increased Armour', '粉碎的护甲提高 {0}%', '增加{0}%護甲值破壞'],
+  ['+{0} Charm Slot', '咒符栏 +{0}', '+{0}護符欄位'],
+  ['+{0} metres to Dodge Roll distance', '闪避翻滚距离 +{0} 米', '+{0} 米閃避翻滾距離'],
+  ["{0}% increased Armour if you haven't Dodge Rolled Recently", '若你近期没有使用闪避翻滚，则护甲提高 {0}%', '若你近期沒有使用閃避翻滾，增加 {0}% 護甲'],
+  ['+{0} Intelligence Requirement', '+{0} 智慧需求', '+{0} 智慧需求'],
+  ["Off-hand Hits inflict Runefather's Challenge", '副手武器击中会施加符文先祖的挑战', '副手擊中會施加符文之父的挑戰'],
+  ['Cannot be Frozen', '无法被冰冻', '不能被冰凍'],
+  ['{0}% Surpassing chance to extract an additional Impale', '有 {0}% 溢出几率额外提取一层穿刺', '{0}%滿溢機率穿刺可以被額外抽取一次'],
+  ['{0}% reduced Movement Speed Penalty while Readied', '移动时使用预备姿态的移动速度惩罚降低 {0}%', '減少 {0}% 在準備姿態下移動的移動速度懲罰'],
+  ['{0}% increased Movement Speed Penalty while Readied', '移动时使用预备姿态的移动速度惩罚提高 {0}%', '增加 {0}% 在準備姿態下移動的移動速度懲罰'],
+  ['Sword Skills used from Ready Stance have {0}% chance to be Echoed', '在就绪姿态下使用的剑类技能有 {0}% 的几率被回响', '從準備姿態下使用的劍技能有 {0}% 機率會被迴響'],
+  ['Traps have {0}% Surpassing Chance to Rearm', '陷阱有 {0}% 溢出几率重新武装', '陷阱有 {0}% 滿溢機率會於觸發後再次武裝'],
+  ['{0}% increased Impale Magnitude', '穿刺强度提高 {0}%', '增加 {0}% 穿刺幅度'],
+  ['Every Rage also grants {0}% increased Armour', '每一点怒火还会使护甲提高 {0}%', '每層盛怒增加 {0}% 護甲'],
+  ['Treat Cold Damage as though it was Physical for determining Impale Magnitude', '计算穿刺强度时，将冰霜伤害视作物理伤害', '判定穿刺幅度時會將冰冷傷害視同為物理'],
+  ['Parried Debuff lasts for an additional +{0} second', '被招架减益额外持续 +{0} 秒', '受招架減益會額外 +{0} 秒持續時間'],
+  ['{0}% increased Parry Hit Area of Effect', '招架击中效果范围提高 {0}%', '增加 {0}% 招架擊中的範圍效果'],
+  ['{0}% increased Damage while on Low Mana', '伤害在低魔时提高 {0}%', '貧魔時增加 {0}% 傷害'],
+  ['{0}% increased Damage while on Low Life', '伤害在低血时提高 {0}%', '貧血狀態時增加 {0}% 傷害'],
+  ['Allies in your Presence Regenerate Life equal to {0}% of your maximum Life per second', '在场的友军每秒回复等同于你生命上限 {0}% 的生命', '你存在範圍內的友方會每秒回復等同於你 {0}% 最大生命的生命'],
+  ['Allies in your Presence Regenerate Mana equal to {0}% of your maximum Mana per second', '在场的友军每秒回复等同于你魔力上限 {0}% 的魔力', '你存在範圍內的友方會每秒回復等同於你 {0}% 最大魔力的魔力'],
+  ['Banner Skills have {0}% increased Aura Magnitudes', '战旗技能的光环强度提高 {0}%', '鬥旗技能增加 {0}% 光環幅度'],
+  ['Hits Daze enemies that are on full life', '击中满血的敌人会使其恍惚', '擊中會使滿血的敵人目眩'],
+  ['{0}% increased Critical Hit chance with Ambushing Skills', '伏击技能的暴击率提高 {0}%', '伏擊技能增加 {0}% 暴擊率'],
+  ['Enemies you Heavy Stun are permanently Crushed', '被你重度晕眩的敌人永久被碾压', '被你沉重暈眩的敵人會被永久壓碎'],
+  ['Cannot be Light Stunned while Channeling', '吟唱时无法被轻度晕眩', '引導期間無法被輕微暈眩'],
+  ['Physical Damage from Hits also Contributes to Shock Chance', '击中造成的物理伤害也会作用于感电几率', '擊中的物理傷害也會貢獻至感電機率'],
+  ['+{0} base number of crossbow bolts', '基础十字弓弩箭数量 +{0}', '基礎十字弓弩箭數量 +{0}'],
+].map(([en, cn, tw]) => ({ en: en!, cn: cn!, tw: tw! }));
+
+function canonicalPoe2RuneLine(line: string): string {
+  return line.replace(/(Parried Debuff lasts for an additional \+[\d.]+ second)s$/i, '$1')
+    .replace(/(Banner Skills have [\d.]+% increased Aura Magnitude)$/i, '$1s')
+    .replace(/Channelling$/i, 'Channeling');
+}
+
 export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): string {
   if (typeof rawLine !== 'string') return '';
   if (rawLine.length > MAX_STAT_LINE_CHARS) return rawLine;
@@ -4638,6 +4682,15 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
   // Normalize Traditional Chinese (International TW) modifiers to Simplified Chinese
   // so both CN and TW client lines reuse the full rule table seamlessly.
   const normalized = toSimplifiedZh(cleaned);
+  if (game !== 'poe1') {
+    for (const rule of POE2_V1_RUNE_TEMPLATES) {
+      for (const compiled of [getRuleChinese(rule), getRuleTraditional(rule)]) {
+        const match = normalized.match(compiled.pattern);
+        if (match) return wrapBonded(formatClientTemplate(rule.en, compiled, match)
+          .replace(/^Break (.+)% increased Armour$/, '$1% increased Armour Break'));
+      }
+    }
+  }
   const classStart = normalized.match(/^可以从(.+?)的起点(?:配置|设定|分配)天赋(?:技能)?$/);
   if (classStart) {
     const classes: Record<string, string> = {
@@ -4854,6 +4907,12 @@ export function localizeStatLine(enLine: string, locale: Locale): string {
   const bondedMatch = trimmed.match(/^Bonded:\s*(.+)$/i);
   const body = bondedMatch ? bondedMatch[1]!.trim() : trimmed;
   const prefix = bondedMatch ? (locale === 'zh-TW' ? '羈絆：' : '羁绊：') : '';
+  const runeBody = canonicalPoe2RuneLine(body);
+  for (const rule of POE2_V1_RUNE_TEMPLATES) {
+    const compiled = getRuleEnglish(rule);
+    const match = runeBody.match(compiled.pattern);
+    if (match) return prefix + formatClientTemplate(locale === 'zh-TW' ? rule.tw! : rule.cn, compiled, match);
+  }
   const jewel = localizePoe2Jewel(body, locale);
   if (jewel) return prefix + jewel;
   const classStart = body.match(/^Can Allocate (Passive Skills|Passives) from (?:the )?(.+?)(?:'s)? starting point$/i);

@@ -421,6 +421,10 @@ export function weaponTypeToModFlags(weaponType: string | undefined, twoHanded?:
     case 'Crossbow':
       wf |= ModFlag.Crossbow | ModFlag.WeaponRanged;
       break;
+    case 'Trap':
+      // Trap tools are ranged weapons; the skill supplies KeywordFlag.Trap.
+      wf |= ModFlag.WeaponRanged;
+      break;
     default:
       break;
   }

@@ -331,13 +331,15 @@ function inferWeaponType(
   rawProps: WeGameProperty[] | undefined,
   baseName: string,
 ): { weaponType: WeaponBaseStats['weaponType']; twoHanded: boolean } {
-  const joined = `${baseName} ${(rawProps ?? []).map((p) => cleanWeGameMarkup(p.name)).join(' ')}`;
+  const joined = toSimplifiedZh(`${baseName} ${(rawProps ?? []).map((p) => cleanWeGameMarkup(p.name)).join(' ')}`);
+  if (/陷阱|Trap/i.test(joined)) return { weaponType: 'Trap', twoHanded: false };
+  if (/长矛|战矛|Spear/i.test(joined)) return { weaponType: 'Spear', twoHanded: false };
   if (/战弩|弩|Crossbow/i.test(joined)) return { weaponType: 'Crossbow', twoHanded: true };
   if (/长弓|弓|Bow/i.test(joined)) return { weaponType: 'Bow', twoHanded: true };
   if (/细杖|节杖|Quarterstaff/i.test(joined)) return { weaponType: 'Quarterstaff', twoHanded: true };
   if (/长杖|Staff/i.test(joined)) return { weaponType: 'Staff', twoHanded: true };
   if (/法杖|Wand/i.test(joined)) return { weaponType: 'Wand', twoHanded: false };
-  if (/匕首|Dagger/i.test(joined)) return { weaponType: 'Dagger', twoHanded: false };
+  if (/匕首|短匕|Dagger|Kris/i.test(joined)) return { weaponType: 'Dagger', twoHanded: false };
   if (/爪|Claw/i.test(joined)) return { weaponType: 'Claw', twoHanded: false };
   if (/斧|Axe/i.test(joined)) return { weaponType: 'Axe', twoHanded: /双手|Two Hand/i.test(joined) };
   if (/锤|权杖|Mace|Sceptre|Flail/i.test(joined)) {
@@ -810,7 +812,12 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
     const name = canonicalName;
 
     const fallbackStats = getBaseItemStats(baseName, 0, game) ?? getBaseItemStats(rawBaseZh, 0, game);
-    const weaponStats = parsedProps.weapon ?? fallbackStats?.weapon;
+    const weaponStats = parsedProps.weapon
+      ? { ...parsedProps.weapon, ...(fallbackStats?.weapon ? {
+        weaponType: fallbackStats.weapon.weaponType,
+        twoHanded: fallbackStats.weapon.twoHanded,
+      } : {}) }
+      : fallbackStats?.weapon;
     const armourStats = parsedProps.armour ?? fallbackStats?.armour;
     const localStatsPrecomputed = Boolean(parsedProps.weapon || parsedProps.armour);
 

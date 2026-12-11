@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   hasOfficialItemTemplatesLoaded,
   localizeStatLine,
@@ -8,6 +8,72 @@ import {
   normalizeStatLineToPoe2En,
 } from './normalizer.js';
 import { toSimplifiedZh, toTraditionalZh } from './traditional.js';
+
+describe('PoE 2 1.0 rune and keystone localization', () => {
+  const names = [
+    'Ancient Rune of Extraction', 'Ancient Rune of Blades', 'Ancient Rune of Mechanism', 'Rune of Liberation',
+    'Legacy of Horns of Brynden', 'Legacy of Mjölner', 'Legacy of Eyes of the Runefather',
+    "Legacy of Winter's Bite", 'Legacy of Shiversting', 'Legacy of Greentusk', 'Legacy of Bluetongue',
+    'Legacy of Redbeak', 'Legacy of Aegis Aurora', 'Legacy of The Fallen Formation',
+    "Legacy of Seske's Spoon", "Legacy of Ervig's Cane", 'Legacy of Gatecrasher',
+  ];
+  const runes = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'apps/web/public/data/poe2-runes.json'), 'utf8')).runes;
+  const lines = names.flatMap(name => Object.values(runes[name] as Record<string, { lines: string[]; bonded: string[] }>)
+    .flatMap(entry => [...entry.lines, ...entry.bonded]));
+
+  it.each([false, true])('localizes all 41 effects with official templates registered=%s', async registered => {
+    vi.resetModules();
+    vi.doMock('./officialItemTemplatesSource.js', () => ({ INITIAL_OFFICIAL_ITEM_TEMPLATES: [] }));
+    try {
+      const normalizer = await import('./normalizer.js');
+      expect(normalizer.hasOfficialItemTemplatesLoaded()).toBe(false);
+      if (registered) normalizer.registerOfficialItemTemplates(JSON.parse(fs.readFileSync(
+        path.resolve(process.cwd(), 'apps/web/public/data/i18n-item-templates.json'), 'utf8')));
+      expect(lines).toHaveLength(41);
+      for (const line of lines) for (const locale of ['zh-CN', 'zh-TW'] as const) {
+        const translated = normalizer.localizeStatLine(line, locale);
+        expect.soft(translated, `${line} / ${locale}`).not.toMatch(/[a-z]+/i);
+        expect.soft(translated).toMatch(/[\u3400-\u9fff]/);
+        const reversed = normalizer.normalizeStatLineToEn(translated, 'poe2');
+        expect.soft(reversed, translated).not.toMatch(/[\u3400-\u9fff]/);
+      }
+    } finally {
+      vi.doUnmock('./officialItemTemplatesSource.js');
+      vi.resetModules();
+    }
+  });
+
+  it.each([
+    ['Embrace the Night', '拥抱黑夜', '擁抱黑夜'], ['Indomitable Will', '不屈意志', '不屈意志'],
+    ['Emergency Aid', '紧急救护', '緊急救護'], ['Trarthan Ingenuity', '塔萨奇巧', '塔薩奇巧'],
+    ['Arcane Archery', '奥术箭术', '奧術箭術'], ['Withering Disintegration', '凋零崩解', '凋零崩解'],
+  ])('round trips the 1.0 keystone %s', (en, cn, tw) => {
+    for (const [locale, name] of [['zh-CN', cn], ['zh-TW', tw]] as const) {
+      const localized = localizeStatLine(`Allocates ${en}`, locale);
+      expect(localized).toContain(name!);
+      expect(normalizeStatLineToEn(localized, 'poe2')).toBe(`Allocates ${en}`);
+    }
+  });
+
+  it.each([
+    ['Parried Debuff lasts for an additional +2 seconds', '被招架减益额外持续 +2 秒', '受招架減益會額外 +2 秒持續時間'],
+    ['Banner Skills have 15% increased Aura Magnitude', '战旗技能的光环强度提高 15%', '鬥旗技能增加 15% 光環幅度'],
+    ['Cannot be Light Stunned while Channelling', '吟唱时无法被轻度晕眩', '引導期間無法被輕微暈眩'],
+    ['20% increased Movement Speed Penalty while Readied', '移动时使用预备姿态的移动速度惩罚提高 20%', '增加 20% 在準備姿態下移動的移動速度懲罰'],
+  ])('retains native wording for the rune variant %s', (en, cn, tw) => {
+    expect(localizeStatLine(en!, 'zh-CN')).toBe(cn);
+    expect(localizeStatLine(en!, 'zh-TW')).toBe(tw);
+    expect(normalizeStatLineToEn(cn!, 'poe2')).toBe(normalizeStatLineToEn(tw!, 'poe2'));
+  });
+
+  it.each([
+    ['制裁者外衣', '制裁者外衣'], ['盾牌投掷', '盾牌投擲'], ['束缚幽魂', '束縛幽魂'],
+    ['唤醒躯壳', '喚醒軀殼'], ['编笼陷阱', '編籠陷阱'],
+  ])('converts 1.0 naming %s / %s', (cn, tw) => {
+    expect(toTraditionalZh(cn!)).toBe(tw);
+    expect(toSimplifiedZh(tw!)).toBe(cn);
+  });
+});
 
 describe('PoE 2 special jewels trilingual modifier regressions', () => {
   function roundTrip(en: string) {

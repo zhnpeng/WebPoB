@@ -508,7 +508,7 @@ export interface WeaponBaseStats {
   elementalDamage?: Partial<Record<'Fire' | 'Cold' | 'Lightning' | 'Chaos', [number, number]>>;
   attacksPerSecond: number;
   critChance: number;
-  weaponType: 'Sword' | 'Axe' | 'Mace' | 'Bow' | 'Wand' | 'Staff' | 'Dagger' | 'Claw' | 'Crossbow' | 'Quarterstaff' | 'Talisman' | 'Trap';
+  weaponType: 'Sword' | 'Axe' | 'Mace' | 'Bow' | 'Wand' | 'Staff' | 'Dagger' | 'Claw' | 'Crossbow' | 'Quarterstaff' | 'Talisman' | 'Trap' | 'Spear';
   twoHanded: boolean;
 }
 
