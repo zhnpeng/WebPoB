@@ -86,6 +86,7 @@ interface WebPobState {
   locale: Locale;
   activeTab: ActiveTab;
   treePaintMode: TreePaintMode;
+  treeFocusMode: boolean;
   corsProxyUrl: string;
   dataLoading: boolean;
   calcReady: boolean;
@@ -109,6 +110,8 @@ interface WebPobState {
   setLocale: (locale: Locale) => void;
   setActiveTab: (tab: ActiveTab) => void;
   setTreePaintMode: (mode: TreePaintMode) => void;
+  setTreeFocusMode: (enabled: boolean) => void;
+  toggleTreeFocusMode: () => void;
   setCorsProxyUrl: (url: string) => void;
   switchGame: (game: GameId) => void;
   loadSampleBuild: (game?: GameId) => void;
@@ -375,6 +378,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     locale: initial.locale,
     activeTab: 'tree',
     treePaintMode: 'shared',
+    treeFocusMode: false,
     corsProxyUrl: DEFAULT_CORS_PROXY,
     dataLoading: !hasOfficialTreeLoaded(initial.build.game, initial.build.tree.treeVersion),
     calcReady: false,
@@ -647,8 +651,16 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       }
     },
 
-    setActiveTab: (activeTab) => set({ activeTab }),
+    setActiveTab: (activeTab) =>
+      set((state) => ({
+        activeTab,
+        ...(activeTab !== 'tree' && state.treeFocusMode ? { treeFocusMode: false } : {}),
+      })),
     setTreePaintMode: (treePaintMode) => set({ treePaintMode }),
+    setTreeFocusMode: (treeFocusMode) =>
+      set((state) => ({ treeFocusMode: state.activeTab === 'tree' ? treeFocusMode : false })),
+    toggleTreeFocusMode: () =>
+      set((state) => ({ treeFocusMode: state.activeTab === 'tree' ? !state.treeFocusMode : false })),
     setCorsProxyUrl: (corsProxyUrl) => set({ corsProxyUrl }),
 
     switchGame: (game) => {
