@@ -122,20 +122,27 @@ describe('PoE 2 1.0.0.1 official content contract (gems, bases, runes, i18n)', (
     if (game === 'poe2') expect(Object.keys(overlay.uniques).length).toBeGreaterThanOrEqual(1800);
   });
 
-  it('rejects English TW unique and base overlays without replacing existing translations', () => {
+  it('rejects non-CJK TW unique and base overlays without replacing existing translations', () => {
     const official = readJson<LocaleOverlayPack>('poe2-i18n-zh-TW.json');
-    registerLocaleOverlay('poe2', 'zh-TW', { ...official, uniques: { 'Synthetic Unique': ' synthetic unique ' }, bases: { 'Synthetic Base': 'Synthetic Base' } });
+    registerLocaleOverlay('poe2', 'zh-TW', {
+      ...official,
+      uniques: { 'Synthetic Unique': ' synthetic unique ', 'Other Unique': 'Different English' },
+      bases: { 'Synthetic Base': 'Synthetic Base', 'Other Base': 'Other English Base' },
+    });
     try {
       const unique = { en: 'Synthetic Unique', b: 'Synthetic Base', s: 'Amulet', e: [], zhTw: '繁體傳奇', bzTw: '繁體基底' };
-      applyLocaleOverlayToUniques('poe2', [unique]);
+      const other = { en: 'Other Unique', b: 'Other Base', s: 'Ring', e: [], zhTw: '保留繁體', bzTw: '保留基底' };
+      applyLocaleOverlayToUniques('poe2', [unique, other]);
       expect(unique.zhTw).toBe('繁體傳奇');
       expect(unique.bzTw).toBe('繁體基底');
+      expect(other.zhTw).toBe('保留繁體');
+      expect(other.bzTw).toBe('保留基底');
     } finally {
       registerLocaleOverlay('poe2', 'zh-TW', official);
     }
   });
 
-  it('reverse-resolves official Traditional Chinese unique names back to English in PoE 1 and PoE 2', () => {
+  it('reverse-resolves official Traditional Chinese unique names back to English and disambiguates collisions by base', () => {
     registerUniques(readJson<CompactUniquesPayload>('poe2-uniques.json'));
     registerLocaleOverlay('poe2', 'zh-TW', readJson<LocaleOverlayPack>('poe2-i18n-zh-TW.json'));
     registerUniques(readJson<CompactUniquesPayload>('poe1-uniques.json'));
@@ -146,6 +153,11 @@ describe('PoE 2 1.0.0.1 official content contract (gems, bases, runes, i18n)', (
     expect(lookupUniqueNameEnFromZh('時空之物', 'poe2')).toBe('Temporalis');
     expect(lookupUniqueNameEnFromZh('獵首', 'poe1')).toBe('Headhunter');
     expect(lookupUniqueNameEnFromZh('魔血', 'poe1')).toBe('Mageblood');
+    // Colliding CN/TW aliases disambiguated cleanly by base item type
+    expect(lookupUniqueNameEnFromZh('野火', 'poe1', 'Opal Sceptre')).toBe('Balefire');
+    expect(lookupUniqueNameEnFromZh('野火', 'poe1', 'Crimson Jewel')).toBe('Wildfire');
+    expect(lookupUniqueNameEnFromZh('死亡之聲', 'poe2', 'Ornate Gauntlets')).toBe('Death Articulated');
+    expect(lookupUniqueNameEnFromZh('死亡之聲', 'poe2', 'Twig Focus')).toBe('Deathrattle');
   });
 
   it('round-trips Cursed Blade and Hexed Blade without ambiguous Chinese aliases', () => {

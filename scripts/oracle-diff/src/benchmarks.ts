@@ -7737,4 +7737,20 @@ Implicits: 0
 <Items activeItemSet="1"><ItemSet id="1"/></Items>
 <Config activeConfigSet="1"><ConfigSet id="1"><Input name="conditionFullMana" boolean="true"/><Input name="customMods" string="100% increased Spell Damage"/></ConfigSet></Config></PathOfBuilding2>`,
   },
+  {
+    id: 'poe2_v1_trap_crit_isolation_martial_weapon',
+    title: 'PoE 2 1.0 — Trap Crit Isolation + One-Handed Attack Parity (v0.9.1)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Warrior" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" classId="6" classInternalId="6" ascendClassId="0" nodes="47175"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true"><Gem nameSpec="Perfect Strike" gemId="Metadata/Items/Gems/SkillGemPerfectStrike" skillId="PerfectStrikePlayer" level="20" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: NORMAL
+Wooden Club
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyIsBoss" string="None"/><Input name="customMods" string="100% increased Critical Hit Chance with Traps
+50% increased Critical Damage Bonus with Traps
+100% increased Attack Damage"/></ConfigSet></Config></PathOfBuilding2>`,
+  },
 );

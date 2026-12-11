@@ -1,5 +1,5 @@
 import type { EquipmentSlotId, GameId, Item } from '@webpob/core';
-import { getBaseItemStats } from './baseItems.js';
+import { getBaseItemStats, resolveBaseItemName } from './baseItems.js';
 import { applyLocaleOverlayToUniques, getLocaleOverlay } from './localeOverlay.js';
 import { fetchVersionedDataJson, loadDataManifest } from './manifestResolver.js';
 
@@ -41,6 +41,10 @@ const loadedUniquesFlag: Partial<Record<GameId, boolean>> = {};
 
 const uniqueNameEnToZh: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
 const uniqueNameZhToEn: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
+const uniqueNameZhToCandidates: Record<GameId, Map<string, Array<{ en: string; baseLower: string }>>> = {
+  poe1: new Map(),
+  poe2: new Map(),
+};
 const uniqueNameEnToZhTw: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
 const uniqueNameEnToOfficialBaseZh: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
 const uniqueBaseEnToZh: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
@@ -79,28 +83,41 @@ const LEGACY_UNIQUE_ZH_TO_EN: Record<GameId, Readonly<Record<string, string>>> =
 export function refreshUniqueLocaleIndex(game: GameId): void {
   uniqueNameEnToZh[game].clear();
   uniqueNameZhToEn[game].clear();
+  uniqueNameZhToCandidates[game].clear();
   uniqueNameEnToZhTw[game].clear();
   uniqueNameEnToOfficialBaseZh[game].clear();
   uniqueBaseEnToZh[game].clear();
   uniqueBaseEnToZhTw[game].clear();
+  const baseByEnLower = new Map<string, string>();
+  const addZhCandidate = (zhAlias: string, en: string, baseLower: string) => {
+    const key = zhAlias.trim();
+    if (!key) return;
+    if (!uniqueNameZhToEn[game].has(key)) uniqueNameZhToEn[game].set(key, en);
+    const list = uniqueNameZhToCandidates[game].get(key) ?? [];
+    if (!list.some((item) => item.en === en && item.baseLower === baseLower)) {
+      list.push({ en, baseLower });
+      uniqueNameZhToCandidates[game].set(key, list);
+    }
+  };
   for (const u of registeredUniques[game]) {
     const enKey = u.en.trim().toLowerCase();
+    const baseKey = u.b.trim().toLowerCase();
+    if (baseKey && !baseByEnLower.has(enKey)) baseByEnLower.set(enKey, baseKey);
     if (u.zh) {
       if (!uniqueNameEnToZh[game].has(enKey)) uniqueNameEnToZh[game].set(enKey, u.zh);
-      if (!uniqueNameZhToEn[game].has(u.zh)) uniqueNameZhToEn[game].set(u.zh, u.en);
+      addZhCandidate(u.zh, u.en, baseKey);
       if (u.bz && !uniqueNameEnToOfficialBaseZh[game].has(enKey)) {
         uniqueNameEnToOfficialBaseZh[game].set(enKey, u.bz);
       }
     }
-    if (u.zhTw) {
+    if (u.zhTw && /[\u3400-\u9fff]/.test(u.zhTw)) {
       if (!uniqueNameEnToZhTw[game].has(enKey)) uniqueNameEnToZhTw[game].set(enKey, u.zhTw);
-      if (!uniqueNameZhToEn[game].has(u.zhTw)) uniqueNameZhToEn[game].set(u.zhTw, u.en);
+      addZhCandidate(u.zhTw, u.en, baseKey);
     }
-    const baseKey = u.b.trim().toLowerCase();
     if (u.bz && !uniqueBaseEnToZh[game].has(baseKey)) {
       uniqueBaseEnToZh[game].set(baseKey, u.bz);
     }
-    if (u.bzTw && !uniqueBaseEnToZhTw[game].has(baseKey)) {
+    if (u.bzTw && /[\u3400-\u9fff]/.test(u.bzTw) && !uniqueBaseEnToZhTw[game].has(baseKey)) {
       uniqueBaseEnToZhTw[game].set(baseKey, u.bzTw);
     }
   }
@@ -108,8 +125,8 @@ export function refreshUniqueLocaleIndex(game: GameId): void {
   if (twOverlay?.uniques) {
     for (const [en, tw] of Object.entries(twOverlay.uniques)) {
       const twTrim = typeof tw === 'string' ? tw.trim() : '';
-      if (twTrim && /[\u3400-\u9fff]/.test(twTrim) && !uniqueNameZhToEn[game].has(twTrim)) {
-        uniqueNameZhToEn[game].set(twTrim, en);
+      if (twTrim && /[\u3400-\u9fff]/.test(twTrim)) {
+        addZhCandidate(twTrim, en, baseByEnLower.get(en.trim().toLowerCase()) ?? '');
       }
     }
   }
@@ -127,9 +144,22 @@ export function lookupUniqueNameZhTw(enName: string, game: GameId): string | und
   return uniqueNameEnToZhTw[game].get(key) ?? CURATED_UNIQUE_LOCALIZATIONS[game][key]?.zhTw;
 }
 
-export function lookupUniqueNameEnFromZh(zhName: string, game: GameId): string | undefined {
+export function lookupUniqueNameEnFromZh(zhName: string, game: GameId, baseName?: string): string | undefined {
   const trimmed = zhName.trim();
   if (!trimmed) return undefined;
+  const candidates = uniqueNameZhToCandidates[game].get(trimmed);
+  if (candidates?.length) {
+    if (baseName?.trim()) {
+      const rawBase = baseName.trim();
+      const canonicalBase = (/[\u3400-\u9fff]/.test(rawBase) ? resolveBaseItemName(rawBase, game) : undefined) ?? rawBase;
+      const baseLower = canonicalBase.trim().toLowerCase();
+      const byBase = candidates.find((item) => item.baseLower === baseLower);
+      if (byBase) return byBase.en;
+    }
+    if (candidates.length === 1 || !baseName?.trim()) {
+      return candidates[0]!.en;
+    }
+  }
   const fromCatalog = uniqueNameZhToEn[game].get(trimmed);
   if (fromCatalog) return fromCatalog;
   const fromLegacy = LEGACY_UNIQUE_ZH_TO_EN[game][trimmed];

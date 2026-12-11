@@ -79,9 +79,27 @@ describe('Unified trilingual item & base localization and official Trade URL bui
     const item = makeItem({ name: 'Synthetic Unique', nameZhTw: ' Synthetic Unique ', nameZh: '测试传奇',
       baseName: 'Synthetic Base', baseNameZhTw: 'SYNTHETIC BASE', baseNameZh: '测试基底', rarity: 'UNIQUE' });
     expect(resolveLocalizedItemDisplay(item, 'zh-TW', 'poe2')).toMatchObject({ displayName: '測試傳奇', displayBase: '測試基底' });
+    const diffEnglish = makeItem({
+      name: 'Synthetic Unique', nameZh: '测试传奇', nameZhTw: 'Different English',
+      baseName: 'Iron Ring', baseNameZhTw: 'Different Base', rarity: 'UNIQUE',
+    });
+    expect(resolveLocalizedItemDisplay(diffEnglish, 'zh-TW', 'poe2')).toMatchObject({ displayName: '測試傳奇', displayBase: '鍛鐵戒指' });
     expect(isMeaningfulTraditionalName('  the anvil ', 'The Anvil')).toBe(false);
+    expect(isMeaningfulTraditionalName('Different English', 'Synthetic Unique')).toBe(false);
     expect(isMeaningfulTraditionalName('信念之砧', 'The Anvil')).toBe(true);
-    expect(isMeaningfulTraditionalName('Distinct localized name', 'Original')).toBe(true);
+
+    // Colliding CN/TW unique names disambiguate cleanly by base item type in Trade search URLs
+    const balefireQuery = JSON.parse(decodeURIComponent(
+      buildItemTradeSearchUrl(makeItem({ name: '野火', baseName: 'Opal Sceptre', rarity: 'UNIQUE' }), 'poe1', { realm: 'intl' }).split('?q=')[1]!,
+    ));
+    expect(balefireQuery.query.name).toBe('Balefire');
+    expect(balefireQuery.query.type).toBe('Opal Sceptre');
+
+    const deathArticulatedQuery = JSON.parse(decodeURIComponent(
+      buildItemTradeSearchUrl(makeItem({ name: '死亡之聲', baseName: 'Ornate Gauntlets', rarity: 'UNIQUE' }), 'poe2', { realm: 'intl' }).split('?q=')[1]!,
+    ));
+    expect(deathArticulatedQuery.query.name).toBe('Death Articulated');
+    expect(deathArticulatedQuery.query.type).toBe('Ornate Gauntlets');
   });
 
   describe('resolveLocalizedItemDisplay — EN-imported Uniques & Rares across PoE 1 & PoE 2', () => {

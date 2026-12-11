@@ -10,8 +10,8 @@ import { toTraditionalZh } from '@webpob/i18n';
 
 const HAS_CJK_RE = /[\u3400-\u9fff]/;
 
-export function isMeaningfulTraditionalName(value: string | undefined, english: string): value is string {
-  return Boolean(value?.trim() && (HAS_CJK_RE.test(value) || value.trim().toLowerCase() !== english.trim().toLowerCase()));
+export function isMeaningfulTraditionalName(value: string | undefined, _english?: string): value is string {
+  return Boolean(value?.trim() && HAS_CJK_RE.test(value));
 }
 
 export type TradeRealm = 'intl' | 'tencent';
@@ -272,7 +272,7 @@ export function buildItemTradeSearchUrl(
       : item.baseName;
     if (item.rarity === 'UNIQUE') {
       const enName = HAS_CJK_RE.test(item.name)
-        ? (lookupUniqueNameEnFromZh(item.name, game) ?? item.name)
+        ? (lookupUniqueNameEnFromZh(item.name, game, enBase) ?? item.name)
         : item.name;
       if (enName.trim()) queryFields.name = enName.trim();
     }

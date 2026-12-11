@@ -186,9 +186,9 @@ export function applyLocaleOverlayToUniques(game: GameId, uniques: CompactUnique
   if (!pack) return;
   for (const u of uniques) {
     const twName = pack.uniques[u.en] ?? uniqueLookupLower[game].get(u.en.toLowerCase());
-    if (twName && (HAS_CJK_RE.test(twName) || twName.trim().toLowerCase() !== u.en.trim().toLowerCase())) u.zhTw = twName;
+    if (twName && HAS_CJK_RE.test(twName)) u.zhTw = twName;
     const twBase = pack.bases[u.b] ?? baseLookupLower[game].get(u.b.toLowerCase());
-    if (twBase && (HAS_CJK_RE.test(twBase) || twBase.trim().toLowerCase() !== u.b.trim().toLowerCase())) u.bzTw = twBase;
+    if (twBase && HAS_CJK_RE.test(twBase)) u.bzTw = twBase;
   }
 }
 
@@ -274,10 +274,10 @@ export function getLocalizedBaseName(
   const key = enBaseName.toLowerCase().trim();
   if (locale === 'zh-TW') {
     const overlayTw = baseLookupLower[game].get(key);
-    const tw = overlayTw && (overlayTw !== enBaseName || HAS_CJK_RE.test(overlayTw))
+    const tw = overlayTw && HAS_CJK_RE.test(overlayTw)
       ? overlayTw
       : lookupBaseNameZhTw(enBaseName, game) ?? lookupUniqueBaseNameZhTw(enBaseName, game);
-    if (tw && (tw !== enBaseName || HAS_CJK_RE.test(tw))) return tw;
+    if (tw && HAS_CJK_RE.test(tw)) return tw;
   }
   if (locale === 'zh-CN') {
     const cn = lookupBaseNameZh(enBaseName, game) ?? lookupUniqueBaseNameZh(enBaseName, game);
@@ -300,10 +300,10 @@ export function getLocalizedUniqueName(
   const key = enName.toLowerCase().trim();
   if (locale === 'zh-TW') {
     const overlayTw = uniqueLookupLower[game].get(key);
-    const tw = overlayTw && (overlayTw !== enName || HAS_CJK_RE.test(overlayTw))
+    const tw = overlayTw && HAS_CJK_RE.test(overlayTw)
       ? overlayTw
       : lookupUniqueNameZhTw(enName, game);
-    if (tw && (tw !== enName || HAS_CJK_RE.test(tw))) return tw;
+    if (tw && HAS_CJK_RE.test(tw)) return tw;
   }
   if (locale === 'zh-CN') {
     const cn = lookupUniqueNameZh(enName, game);
