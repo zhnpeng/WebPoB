@@ -7,6 +7,23 @@ import {
 import { buildToPobXml, encodeBuildToPobCode, importBuildFromCode, xmlToBuild } from './index.js';
 
 describe('pobCode enemy defense config round-trip & upstream defaults', () => {
+  it.each([true, false])('preserves PoE 2 Armour Broken=%s and custom break amounts in XML and codes', enabled => {
+    for (const amount of [undefined, 0, 5000]) {
+      const build = createSamplePoe2Build();
+      build.config.rawInputs = { conditionEnemyArmourBroken: enabled,
+        ...(amount === undefined ? {} : { multiplierArmourBreak: amount }) };
+      const xml = buildToPobXml(build);
+      expect(xml).toContain(`<Input name="conditionEnemyArmourBroken" boolean="${enabled}" />`);
+      if (amount === undefined) expect(xml).not.toContain('name="multiplierArmourBreak"');
+      else expect(xml).toContain(`<Input name="multiplierArmourBreak" number="${amount}" />`);
+      for (const decoded of [xmlToBuild(xml), importBuildFromCode(encodeBuildToPobCode(build)).build]) {
+        expect(decoded.game).toBe('poe2');
+        expect(decoded.config.rawInputs?.conditionEnemyArmourBroken).toBe(enabled);
+        expect(decoded.config.rawInputs?.multiplierArmourBreak).toBe(amount);
+      }
+    }
+  });
+
   it('round-trips custom PoE 1 & PoE 2 enemy resists, armour, and evasion losslessly (including 0 and negative values)', () => {
     for (const game of ['poe1', 'poe2'] as const) {
       const base = game === 'poe1' ? createSamplePoe1Build() : createSamplePoe2Build();
