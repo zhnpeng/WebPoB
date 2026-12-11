@@ -19,6 +19,8 @@ import { computeSkillCadence } from './trapMineTotemOffence.js';
  *   hits, crit, damage conversion, ailments/DoT, totems, traps/mines, meta triggers, and minions.
  */
 import {
+  isSlotActiveForWeaponSet,
+  getWeaponSlotsForSet,
   DAMAGE_TYPES,
   KeywordFlag,
   ModFlag,
@@ -473,7 +475,7 @@ function computeGroupOffence(
     if (build.game === 'poe1' && /^poe1_summonholyrelic/.test(activeDef.id) && !evaluatingRelicTrigger) {
       let fastestAttack = 0;
       const weaponSlotIsActive = (slot: string | undefined) =>
-        !slot || !/^Weapon [12](?: Swap)?$/.test(slot) || slot.endsWith('Swap') === (build.activeWeaponSet === 2);
+        isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game);
       for (const sourceGroup of build.skills) {
         if (!sourceGroup.enabled || !weaponSlotIsActive(sourceGroup.slot) ||
           (sourceGroup.weaponSets?.length && !sourceGroup.weaponSets.includes(build.activeWeaponSet)) ||
@@ -510,13 +512,13 @@ function computeGroupOffence(
         ? resolvePoe2PersistentMinionTypes(build.skills, build.activeWeaponSet, id => getGemById('poe2', id)) : undefined,
       equipmentAugments: build.game === 'poe2' ? countPoe2EquipmentAugments(
         Object.entries(build.equipped)
-          .filter(([slot]) => !slot.startsWith('Weapon ') || slot.includes('Swap') === (build.activeWeaponSet === 2))
+          .filter(([slot]) => isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game))
           .flatMap(([, id]) => id && build.items[id] ? [build.items[id]!] : []),
       ) : undefined,
       mainWeaponStats: (() => {
         const weapon = getActiveWeapons(build).main;
         if (!weapon) return undefined;
-        const slot = build.activeWeaponSet === 2 ? 'Weapon 1 Swap' : 'Weapon 1';
+        const slot = getWeaponSlotsForSet(build.activeWeaponSet).main;
         return resolveItemEffectiveStats(expandPoe2LocalRunes ? expandPoe2LocalRunes(slot, weapon) : weapon, build.game).weaponStats;
       })(),
       spiritReserved: totalGroupSpirit,
@@ -623,13 +625,9 @@ function computeGroupOffence(
   const hollowPalmActive = build.game === 'poe2' && !activeWeapons.main && !activeWeapons.off &&
     (skillDb.flag('HollowPalmTechnique') || Boolean(skillDb.getEvalContext().conditions.HollowPalm));
   const mainSlotLabel =
-    build.game === 'poe2' && build.activeWeaponSet === 2
-      ? 'Weapon 1 Swap'
-      : 'Weapon 1';
+    getWeaponSlotsForSet(build.game === 'poe2' ? build.activeWeaponSet : 1).main;
   const offSlotLabel =
-    build.game === 'poe2' && build.activeWeaponSet === 2
-      ? 'Weapon 2 Swap'
-      : 'Weapon 2';
+    getWeaponSlotsForSet(build.game === 'poe2' ? build.activeWeaponSet : 1).off;
   const energyBladeWeaponStats = postUniqueRes?.energyBlade?.active
     ? postUniqueRes.energyBlade.weaponStats
     : undefined;
@@ -2778,7 +2776,7 @@ function computeGroupOffence(
   const innateBaseDamageSource = isAttack
     ? isShieldOffHandAttack
       ? activeWeapons.off
-        ? `Item (${build.activeWeaponSet === 2 ? 'Weapon 2 Swap' : 'Weapon 2'}): ${activeWeapons.off.name}`
+        ? `Item (${getWeaponSlotsForSet(build.activeWeaponSet).off}): ${activeWeapons.off.name}`
         : `Skill: ${activeDef.name.en}`
       : isUnarmedConcoction
         ? `Skill: ${activeDef.name.en}`

@@ -84,6 +84,7 @@ export function createEmptyCalcOutput(game: GameId): CalcOutput {
     allocatedPoints: 0,
     weaponSet1Points: 0,
     weaponSet2Points: 0,
+    weaponSet3Points: 0,
     warnings: [],
   };
 }

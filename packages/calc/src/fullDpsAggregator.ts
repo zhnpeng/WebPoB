@@ -1,5 +1,11 @@
 /** FullDPS group evaluation and strongest non-stacking ailment aggregation. */
-import { type Build, type CalcDefenceOutput, type CalcOffenceOutput, type Item } from '@webpob/core';
+import {
+  isSlotActiveForWeaponSet,
+  type Build,
+  type CalcDefenceOutput,
+  type CalcOffenceOutput,
+  type Item,
+} from '@webpob/core';
 import { getGemById } from '@webpob/data';
 import { computeAllActiveGemQualityBonuses } from './activeSkillResolver.js';
 import { getActiveEquippedItems, mergeModDbInto } from './calcSharedHelpers.js';
@@ -216,7 +222,10 @@ export function aggregateFullDps(
     (g) =>
       g.enabled &&
       g.includeInFullDps &&
-      (build.game !== 'poe2' || !g.weaponSets || g.weaponSets.includes(build.activeWeaponSet)),
+      (build.game !== 'poe2' || (
+        (!g.weaponSets?.length || g.weaponSets.includes(build.activeWeaponSet)) &&
+        isSlotActiveForWeaponSet(g.slot, build.activeWeaponSet, build.game)
+      )),
   );
   if (fullDpsGroups.length > 0) {
     let sumHitAndProxyDps = 0;

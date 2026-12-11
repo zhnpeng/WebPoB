@@ -1,3 +1,4 @@
+import { isOffHandWeaponSlot, getWeaponSlotsForSet } from '@webpob/core';
 import type { Build, EquipmentSlotId, GameId, Item, Mod } from '@webpob/core';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import type { ModDB } from './modDb.js';
@@ -216,8 +217,8 @@ const RANGED_WEAPON_BASE_RE = /\b(?:bow|wand|crossbow)\b/i;
  * (excludes Bows, Wands, Crossbows, Quivers, Shields, Focuses, and Unarmed).
  */
 function hasEquippedMeleeWeapon(build: Build): boolean {
-  const mainSlot: EquipmentSlotId = build.activeWeaponSet === 2 ? 'Weapon 1 Swap' : 'Weapon 1';
-  const offSlot: EquipmentSlotId = build.activeWeaponSet === 2 ? 'Weapon 2 Swap' : 'Weapon 2';
+  const mainSlot: EquipmentSlotId = getWeaponSlotsForSet(build.activeWeaponSet).main;
+  const offSlot: EquipmentSlotId = getWeaponSlotsForSet(build.activeWeaponSet).off;
   for (const slot of [mainSlot, offSlot]) {
     const itemId = build.equipped[slot];
     if (!itemId) continue;
@@ -231,8 +232,8 @@ function hasEquippedMeleeWeapon(build: Build): boolean {
 }
 
 function hasEquippedRangedWeapon(build: Build): boolean {
-  const mainSlot: EquipmentSlotId = build.activeWeaponSet === 2 ? 'Weapon 1 Swap' : 'Weapon 1';
-  const offSlot: EquipmentSlotId = build.activeWeaponSet === 2 ? 'Weapon 2 Swap' : 'Weapon 2';
+  const mainSlot: EquipmentSlotId = getWeaponSlotsForSet(build.activeWeaponSet).main;
+  const offSlot: EquipmentSlotId = getWeaponSlotsForSet(build.activeWeaponSet).off;
   for (const slot of [mainSlot, offSlot]) {
     const itemId = build.equipped[slot];
     if (!itemId) continue;
@@ -876,10 +877,10 @@ export function evaluatePoe2MagebloodLegacies(item: Item): string[] {
 }
 
 const ABYSSAL_SOCKET_RE =
-  /^(Belt|Body Armour|Boots|Gloves|Helmet|Weapon 1|Weapon 2|Weapon 1 Swap|Weapon 2 Swap) Abyssal Socket (\d+)$/i;
+  /^(Belt|Body Armour|Boots|Gloves|Helmet|Weapon 1|Weapon 2|Weapon 1 Swap|Weapon 2 Swap|Weapon 1 Set 3|Weapon 2 Set 3) Abyssal Socket (\d+)$/i;
 const GRAFTED_LIMB_RE = /^(Arm|Leg|Graft) (\d+)$/i;
 const EQUIP_JEWEL_SOCKET_RE =
-  /^(Gloves|Helmet|Boots|Body Armour|Belt|Weapon 1|Weapon 2|Weapon 1 Swap|Weapon 2 Swap) Jewel Socket (\d+)$/i;
+  /^(Gloves|Helmet|Boots|Body Armour|Belt|Weapon 1|Weapon 2|Weapon 1 Swap|Weapon 2 Swap|Weapon 1 Set 3|Weapon 2 Set 3) Jewel Socket (\d+)$/i;
 
 /**
  * Extracts `(\d+)% increased Effect of Socketed (?:Abyss(?:al)? Jewels|Jewels|Items)` from a parent item
@@ -1417,7 +1418,7 @@ export function evaluateSpecialUniqueGearMechanics(
   if (totalQuiverBonusPct > 0) {
     const quiverEntry = equippedItems.find(
       ({ slot, item }) =>
-        (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') &&
+        isOffHandWeaponSlot(slot) &&
         item.baseName.toLowerCase().includes('quiver'),
     );
     if (quiverEntry) {
@@ -1465,7 +1466,7 @@ export function evaluateSpecialUniqueGearMechanics(
   if (totalFocusBonusPct !== 0 && !db.flag('FocusEffectApplied')) {
     const focusEntry = equippedItems.find(
       ({ slot, item }) =>
-        (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') &&
+        isOffHandWeaponSlot(slot) &&
         /\bfocus\b/i.test(item.baseName),
     );
     if (focusEntry) {

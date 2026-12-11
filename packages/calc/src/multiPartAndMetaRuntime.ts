@@ -1,4 +1,5 @@
 import {
+  getWeaponSetForSlot,
   DAMAGE_TYPES,
   KeywordFlag,
   ModFlag,
@@ -2080,8 +2081,8 @@ export function evaluatePersistentBuffAndStanceSkills(
 // ============================================================================
 
 /**
- * Resolves the effective PoE 2 weapon set (`1` or `2`) for a skill group when the group
- * exclusively targets `[1]` or `[2]`, otherwise returning `defaultWeaponSet`.
+ * Resolves the effective PoE 2 weapon set from an item slot or an exclusive set
+ * binding, otherwise returning `defaultWeaponSet`.
  */
 export function resolveEffectiveWeaponSetForSkill(
   mainGroup: SkillGroup | undefined,
@@ -2091,18 +2092,14 @@ export function resolveEffectiveWeaponSetForSkill(
   if (game !== 'poe2' || !mainGroup) {
     return defaultWeaponSet;
   }
-  if (mainGroup.slot === 'Weapon 1 Swap' || mainGroup.slot === 'Weapon 2 Swap') {
-    return 2;
-  }
-  if (mainGroup.slot === 'Weapon 1' || mainGroup.slot === 'Weapon 2') {
-    return 1;
-  }
+  const slotSet = getWeaponSetForSlot(mainGroup.slot);
+  if (slotSet !== null) return slotSet;
   if (!mainGroup.weaponSets || mainGroup.weaponSets.length === 0) {
     return defaultWeaponSet;
   }
   const uniqueSets = Array.from(new Set(mainGroup.weaponSets));
   if (uniqueSets.length === 1) {
-    return uniqueSets[0] === 2 ? 2 : 1;
+    return uniqueSets[0]!;
   }
   return defaultWeaponSet;
 }

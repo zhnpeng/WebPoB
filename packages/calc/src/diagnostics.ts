@@ -1,3 +1,4 @@
+import { getWeaponSetNodeIds } from '@webpob/core';
 import type { Build, CalcOutput, LocalizedText } from '@webpob/core';
 import { getTreeForGame } from '@webpob/data';
 
@@ -163,9 +164,7 @@ export function analyzeBuildDiagnostics(build: Build, calc: CalcOutput): BuildDi
   const allAllocated = new Set<number>([
     ...build.tree.allocatedNodeIds,
     ...(build.game === 'poe2'
-      ? build.activeWeaponSet === 2
-        ? build.tree.weaponSet2NodeIds
-        : build.tree.weaponSet1NodeIds
+      ? getWeaponSetNodeIds(build.tree, build.activeWeaponSet)
       : []),
   ]);
   let emptyJewelSockets = 0;

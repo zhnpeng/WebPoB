@@ -3,6 +3,9 @@ import type { BuildConfig, SkillGroup, WeaponBaseStats } from '@webpob/core';
 import type { AuraAndWatchersEyeResult } from './clusterAndReservation.js';
 import type { ActiveFlaskEvaluation } from './equipmentAndFlasks.js';
 import {
+  isSlotActiveForWeaponSet,
+  isOffHandWeaponSlot,
+  isMainHandWeaponSlot,
   KeywordFlag,
   ModFlag,
   type Build,
@@ -510,7 +513,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     const hasEnabledFrostBomb = build.skills.some(
       (grp) =>
         grp.enabled &&
-        (!attackAuraMain || !grp.slot?.endsWith('Swap') || build.activeWeaponSet === 2) &&
+        (!attackAuraMain || isSlotActiveForWeaponSet(grp.slot, build.activeWeaponSet, build.game)) &&
         grp.gems.some((gm) => gm.enabled && getGemById('poe1', gm.gemId)?.name.en.trim().toLowerCase() === 'frost bomb'),
     );
     const wocExposureEl =
@@ -717,7 +720,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   db.setCondition('UsingBow', wtMain === 'Bow');
   const usingArcaneArcheryWand = build.game === 'poe2' && wtMain === 'Bow' &&
     nonFlaskEquippedForUniques.some(({ slot, item }) =>
-      (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') &&
+      isOffHandWeaponSlot(slot) &&
       (item.weaponStats?.weaponType === 'Wand' || /\bwand\b/i.test(item.baseName)));
   db.setCondition('UsingWand', wtMain === 'Wand' || usingArcaneArcheryWand);
   db.setCondition('UsingClaw', wtMain === 'Claw');
@@ -727,7 +730,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   db.setCondition('UsingMace', wtMain === 'Mace');
   db.setCondition('UsingQuarterstaff', wtMain === 'Quarterstaff');
   db.setCondition('UsingCrossbow', wtMain === 'Crossbow');
-  const mainHandItemForCond = nonFlaskEquippedForUniques.find((e) => e.slot === 'Weapon 1')?.item;
+  const mainHandItemForCond = nonFlaskEquippedForUniques.find((e) => isMainHandWeaponSlot(e.slot))?.item;
   db.setCondition(
     'UsingSpear',
     (wtMain as string | undefined) === 'Spear' || Boolean(mainHandItemForCond && /spear/i.test(mainHandItemForCond.baseName)),
@@ -1303,8 +1306,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       const slotCongMore = new Map<string, number>();
       for (const grp of build.skills) {
         if (!grp.enabled || !grp.slot) continue;
-        if (build.activeWeaponSet === 1 && (grp.slot === 'Weapon 1 Swap' || grp.slot === 'Weapon 2 Swap')) continue;
-        if (build.activeWeaponSet === 2 && (grp.slot === 'Weapon 1' || grp.slot === 'Weapon 2')) continue;
+        if (!isSlotActiveForWeaponSet(grp.slot, build.activeWeaponSet, build.game)) continue;
         for (const gm of grp.gems) {
           if (!gm.enabled) continue;
           const gd = getGemById('poe1', gm.gemId);
@@ -1319,8 +1321,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       for (const grp of build.skills) {
         if (!grp.enabled) continue;
         if (grp.slot) {
-          if (build.activeWeaponSet === 1 && (grp.slot === 'Weapon 1 Swap' || grp.slot === 'Weapon 2 Swap')) continue;
-          if (build.activeWeaponSet === 2 && (grp.slot === 'Weapon 1' || grp.slot === 'Weapon 2')) continue;
+          if (!isSlotActiveForWeaponSet(grp.slot, build.activeWeaponSet, build.game)) continue;
         }
         let grpCongMore = 0;
         for (const gm of grp.gems) {
@@ -1763,6 +1764,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   }
   db.setCondition('WeaponSet1', build.activeWeaponSet === 1);
   db.setCondition('WeaponSet2', build.activeWeaponSet === 2);
+  db.setCondition('WeaponSet3', build.activeWeaponSet === 3);
 
   if (build.game === 'poe1' && activePower > 0) {
     db.addMod({

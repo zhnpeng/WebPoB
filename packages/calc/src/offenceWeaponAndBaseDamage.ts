@@ -5,6 +5,11 @@ import type { SocketedGemBonusRule } from './gemBonus.js';
 import type { ResolvedSkillPartStats } from './multiPartAndMetaRuntime.js';
 import type { SkillSpecialDamageResult } from './offenceUpgrade.js';
 import {
+  type EquipmentSlotId,
+  hasThirdWeaponSetState,
+  getWeaponSetNodeIds,
+  isSlotActiveForWeaponSet,
+  ALL_WEAPON_SETS,
   DAMAGE_TYPES,
   KeywordFlag,
   ModFlag,
@@ -57,7 +62,7 @@ export interface OffenceBaseDamageInput {
   hollowPalmActive: boolean;
   activeWeapons: { main?: Item; off?: Item; };
   expandPoe2LocalRunes: ((slot: string, item: Item) => Item) | undefined;
-  mainSlotLabel: "Weapon 1 Swap" | "Weapon 1";
+  mainSlotLabel: EquipmentSlotId;
   groupEnemyDb: ModDB;
   compatibleSupportNames: Set<string>;
   mainGroup: SkillGroup;
@@ -493,10 +498,7 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
         continue;
       }
       if (grp.slot) {
-        const isSwapSlot = grp.slot === 'Weapon 1 Swap' || grp.slot === 'Weapon 2 Swap';
-        const isMainWeaponSlot = grp.slot === 'Weapon 1' || grp.slot === 'Weapon 2';
-        if (build.activeWeaponSet === 1 && isSwapSlot) continue;
-        if (build.activeWeaponSet === 2 && isMainWeaponSlot) continue;
+        if (!isSlotActiveForWeaponSet(grp.slot, build.activeWeaponSet, build.game)) continue;
       }
       for (const gi of grp.gems) {
         if (!gi.enabled) continue;
@@ -943,7 +945,7 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
         let cdrMore = 1;
         const gemBonus = resolveGemBonuses(icDef, baseBuses.playerDb, []);
         const roar = grp.gems.find((gem) => gem.enabled && gem.gemId === 'poe2_ferociousroar');
-        const roarWeaponSet = roar ? ([build.activeWeaponSet, build.activeWeaponSet === 1 ? 2 : 1] as const)
+        const roarWeaponSet = roar ? [build.activeWeaponSet, ...ALL_WEAPON_SETS.filter(set => set !== build.activeWeaponSet && (set !== 3 || hasThirdWeaponSetState(build)))]
           .find((set) => {
             if (grp.weaponSets?.length && !grp.weaponSets.includes(set)) return false;
             const item = getActiveWeapons({ ...build, activeWeaponSet: set }).main;
@@ -1009,10 +1011,10 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
       const cryTree = getTreeForGame(build.game, build.tree.treeVersion);
       const crySmallPassiveMult = computeSmallPassiveEffectMultiplier(build.tree.allocatedNodeIds
         .map((id) => cryTree.nodes[id]).filter((node): node is PassiveNode => Boolean(node)));
-      const passiveDbForSet = (weaponSet: number) => {
+      const passiveDbForSet = (weaponSet: WeaponSetId) => {
         const passiveDb = new ModDB();
         const shared = new Set(build.tree.allocatedNodeIds);
-        const ids = weaponSet === 2 ? build.tree.weaponSet2NodeIds : build.tree.weaponSet1NodeIds;
+        const ids = getWeaponSetNodeIds(build.tree, weaponSet);
         for (const id of new Set(ids)) {
           if (shared.has(id)) continue;
           const node = cryTree.nodes[id];

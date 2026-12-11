@@ -8,6 +8,10 @@ import type {
 } from '@webpob/core';
 import type { ActiveFlaskEvaluation } from './equipmentAndFlasks.js';
 import {
+  isSlotActiveForWeaponSet,
+  isOffHandWeaponSlot,
+  isMainHandWeaponSlot,
+  isWeaponSlot,
   KeywordFlag,
   ModFlag,
   type Build,
@@ -54,7 +58,7 @@ export interface SetupEquipmentCollectionInput {
   allAllocatedNodeDefs: PassiveNode[];
   cantUseBodyArmour: boolean;
   cantUseHelmet?: boolean;
-  offWeaponSlot: "Weapon 2" | "Weapon 2 Swap";
+  offWeaponSlot: EquipmentSlotId;
   mainWeaponResolved: WeaponBaseStats | undefined;
   mainFitsOneHand: boolean;
   db: ModDB;
@@ -445,7 +449,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     const effArmour = resolved.armourStats?.armour ?? 0;
     const effEvasion = Math.round((resolved.armourStats?.evasion ?? 0) * slotEvaMult);
     const effEs = resolved.armourStats?.energyShield ?? 0;
-    const isShield = (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') &&
+    const isShield = isOffHandWeaponSlot(slot) &&
       ((resolved.armourStats?.blockChance ?? 0) > 0 || /shield|buckler/i.test(item.baseName));
     const penaltyFreeBase = build.game === 'poe1'
       ? ['Glorious Plate', "Assassin's Garb", 'Golden Mantle'].includes(item.baseName)
@@ -479,7 +483,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       bootsLocalArmour = effArmour;
       bootsLocalEvasion = effEvasion;
       bootsLocalEs = effEs;
-    } else if ((slot === 'Weapon 2' || slot === 'Weapon 2 Swap') && resolved.armourStats) {
+    } else if (isOffHandWeaponSlot(slot) && resolved.armourStats) {
       if (/\bfocus\b/i.test(item.baseName)) {
         focusLocalEs = effEs;
       } else {
@@ -509,13 +513,13 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     }
     // Imported virtual/unknown weapons may have cached local damage text without
     // weaponStats. Bare local damage must not become global added spell damage.
-    const unresolvedWeapon = /^Weapon [12](?: Swap)?$/.test(slot) &&
+    const unresolvedWeapon = isWeaponSlot(slot) &&
       !resolved.weaponStats && !resolved.armourStats && !/shield|buckler|quiver|focus/i.test(item.baseName);
     const keepGlobalWeaponMod = (mod: Mod): boolean => !(unresolvedWeapon &&
       mod.type === 'BASE' && mod.flags === 0 && mod.keywordFlags === 0 &&
       /^(Physical|Lightning|Cold|Fire|Chaos)(Min|Max)$/.test(mod.name));
-    const isOffHandSlot = slot === 'Weapon 2' || slot === 'Weapon 2 Swap';
-    const isMainHandSlot = slot === 'Weapon 1' || slot === 'Weapon 1 Swap';
+    const isOffHandSlot = isOffHandWeaponSlot(slot);
+    const isMainHandSlot = isMainHandWeaponSlot(slot);
     const filterAndStripHandSlot = (lines: readonly string[]): string[] => {
       const out: string[] = [];
       for (const line of lines) {
@@ -558,7 +562,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     if (
       build.game === 'poe2' &&
       isInitialMainUnarmedConcoction &&
-      (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') &&
+      isOffHandWeaponSlot(slot) &&
       /\bquiver\b/i.test(item.baseName)
     ) {
       for (const m of [...parsedImpMods, ...parsedExpMods]) {
@@ -842,8 +846,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       continue;
     }
     if (
-      (build.activeWeaponSet === 1 && /^Weapon [12] Swap\s+Abyssal\s+Socket/i.test(slot)) ||
-      (build.activeWeaponSet === 2 && /^Weapon [12]\s+Abyssal\s+Socket/i.test(slot))
+      !isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game)
     ) {
       continue;
     }

@@ -1,3 +1,4 @@
+import { isOffHandWeaponSlot, isWeaponSlot, getBaseWeaponSlotName } from '@webpob/core';
 import type { Build, EquipmentSlotId, Item } from '@webpob/core';
 import { getBaseItemStats, getUniquesForGame, instantiateUniqueItem, type CompactUniqueEntry } from '@webpob/data';
 import { calculateBuild, canWieldTwoHandedMartialInOneHand, canWieldWeaponInOneHand } from './engine.js';
@@ -24,9 +25,8 @@ function slotMatchesUnique(
   if ((slot === 'Ring 1' || slot === 'Ring 2' || slot === 'Ring 3') && uniqueSlot === 'Ring 1') return true;
   if (slot.startsWith('Flask ') && uniqueSlot === 'Flask 1') return true;
   if (slot.startsWith('Charm ') && uniqueSlot === 'Charm 1') return true;
-  if (slot === 'Weapon 1 Swap' && uniqueSlot === 'Weapon 1') return true;
-  if (slot === 'Weapon 2 Swap' && uniqueSlot === 'Weapon 2') return true;
-  if ((slot === 'Weapon 2' || slot === 'Weapon 2 Swap') && uniqueSlot === 'Weapon 1') {
+  if (isWeaponSlot(slot) && getBaseWeaponSlotName(slot) === uniqueSlot) return true;
+  if (isOffHandWeaponSlot(slot) && uniqueSlot === 'Weapon 1') {
     const base = getBaseItemStats(unique.b, 0, build.game);
     return canWieldWeaponInOneHand(base?.weapon, canWield2HIn1H);
   }

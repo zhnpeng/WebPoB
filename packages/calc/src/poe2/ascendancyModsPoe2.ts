@@ -1,4 +1,5 @@
 import {
+  MANIFOLD_MASTER_NODE_ID,
   KeywordFlag,
   ModFlag,
   type BuildConfig,
@@ -28,6 +29,7 @@ export const POE2_SUPPORTED_ASCENDANCY_NOTABLES: readonly AscendancyNotableDescr
   { game: 'poe2', ascendancy: 'Knight', name: 'Lead the Crusade', phase: 'pre' },
   { game: 'poe2', ascendancy: 'Knight', name: 'Honourbound', phase: 'pre' },
   { game: 'poe2', ascendancy: 'Knight', name: 'Righteous Bastion', phase: 'pre' },
+  { game: 'poe2', ascendancy: 'Master at Arms', name: 'Manifold Master', phase: 'pre' },
   // PoE 2 Ascendancies (24 notables across 10 ascendancies)
   { game: 'poe2', ascendancy: 'Titan', name: 'Hulking Form', phase: 'small-passive' },
   { game: 'poe2', ascendancy: 'Invoker', name: 'Lead me through Grace...', phase: 'pre' },
@@ -420,6 +422,11 @@ export function applyPoe2PreStatAscendancies(
 
   if (nodes.has('stalking panther')) {
     addMod(db, 'StalkingPanther', 'FLAG', true, 'Ascendancy: Stalking Panther');
+  }
+
+  // --- PoE 2 Master at Arms ---
+  if (allocatedNodes.some(node => node.id === MANIFOLD_MASTER_NODE_ID) || nodes.has('manifold master')) {
+    addMod(db, 'AdditionalWeaponSet', 'FLAG', true, 'Ascendancy: Manifold Master');
   }
 
   // --- PoE 2 Ritualist ---

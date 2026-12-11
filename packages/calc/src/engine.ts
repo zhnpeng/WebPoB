@@ -8,12 +8,25 @@
  *   4. `calcBreakdown.ts`   — Post-offence leech caps, transparent Calcs Breakdown rows & tree node power deltas
  *   5. `calcSharedHelpers.ts` — Shared equipment, weapon-set, attribute/charge scaling & gem curve helpers
  */
-import { ModFlag, type Build, type CalcOutput, type NodePowerDelta, type Mod, type GemDefinition, type PassiveNode, type WeaponSetId } from '@webpob/core';
+import {
+  hasThirdWeaponSetState,
+  getWeaponSlotsForSet,
+  ALL_WEAPON_SETS,
+  ModFlag,
+  type Build,
+  type CalcOutput,
+  type NodePowerDelta,
+  type Mod,
+  type GemDefinition,
+  type PassiveNode,
+  type WeaponSetId,
+} from '@webpob/core';
 import { getBaseItemStats, getGemById, getTreeForGame } from '@webpob/data';
 import { assembleCalcOutput, computeNodePowerWithRunner } from './calcBreakdown.js';
 import { runCalcDefence, type CalcDefenceResult } from './calcDefence.js';
 import { computeOffence } from './calcOffence.js';
 import { runCalcSetup, type CalcSetupResult } from './calcSetup.js';
+import { hasPoe2AdditionalWeaponSet } from './poe2/weaponSets.js';
 import { setReservationDefaultWeaponSet } from './poe2/spiritReservation.js';
 import {
   getEffectivePoe2SkillWeaponTypes,
@@ -124,8 +137,8 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
       const candidateWeapons = mainActiveDef ? getEffectivePoe2SkillWeaponTypes(mainActiveDef, {
         skillId: chosenActiveInst?.skillIdAttr, canUseGrenadesWithAnyMartialWeapon,
       }) : undefined;
-      const w1Slot = setId === 2 ? 'Weapon 1 Swap' : 'Weapon 1';
-      const w2Slot = setId === 2 ? 'Weapon 2 Swap' : 'Weapon 2';
+      const w1Slot = getWeaponSlotsForSet(setId).main;
+      const w2Slot = getWeaponSlotsForSet(setId).off;
       const w1 = inputBuild.equipped[w1Slot] ? inputBuild.items[inputBuild.equipped[w1Slot]!] : undefined;
       const w2 = inputBuild.equipped[w2Slot] ? inputBuild.items[inputBuild.equipped[w2Slot]!] : undefined;
       const bn = (w1?.baseName ?? '').toLowerCase();
@@ -197,28 +210,28 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
         effectiveSkillWeapons?.length,
     );
     if (isHumanSpell || hasWeaponConstraint) {
-      const curSlot = resolvedWeaponSet === 2 ? 'Weapon 1 Swap' : 'Weapon 1';
-      const altSet: 1 | 2 = resolvedWeaponSet === 2 ? 1 : 2;
-      const altSlot = altSet === 2 ? 'Weapon 1 Swap' : 'Weapon 1';
-      const curWep = inputBuild.equipped[curSlot] ? inputBuild.items[inputBuild.equipped[curSlot]!] : undefined;
-      const altWep = inputBuild.equipped[altSlot] ? inputBuild.items[inputBuild.equipped[altSlot]!] : undefined;
-      if (
-        isHumanSpell &&
-        curWep &&
-        /\btalisman\b/i.test(curWep.baseName) &&
-        altWep &&
-        !/\btalisman\b/i.test(altWep.baseName)
-      ) {
-        resolvedWeaponSet = altSet;
-      } else if (
-        hasWeaponConstraint &&
-        !isSetWeaponCompatible(resolvedWeaponSet) &&
-        isSetWeaponCompatible(altSet)
-      ) {
-        return calculateBuildSingleWeaponSet({
-          ...inputBuild,
-          activeWeaponSet: altSet,
-        }, inputBuild.activeWeaponSet);
+      const curSlot = getWeaponSlotsForSet(resolvedWeaponSet).main;
+      const curWep = inputBuild.items[inputBuild.equipped[curSlot] ?? ''];
+      const hasAdditionalWeaponSet = hasPoe2AdditionalWeaponSet(inputBuild);
+      const availableSets = ALL_WEAPON_SETS.filter(set =>
+        set !== resolvedWeaponSet &&
+        (set !== 3 || hasThirdWeaponSetState(inputBuild, hasAdditionalWeaponSet)) &&
+        (!initialMainGroup.weaponSets?.length || initialMainGroup.weaponSets.includes(set)),
+      );
+      for (const altSet of availableSets) {
+        const altSlot = getWeaponSlotsForSet(altSet).main;
+        const altWep = inputBuild.items[inputBuild.equipped[altSlot] ?? ''];
+        if (isHumanSpell && curWep && /\btalisman\b/i.test(curWep.baseName) &&
+            altWep && !/\btalisman\b/i.test(altWep.baseName)) {
+          resolvedWeaponSet = altSet;
+          break;
+        }
+        if (hasWeaponConstraint && !isSetWeaponCompatible(resolvedWeaponSet) && isSetWeaponCompatible(altSet)) {
+          return calculateBuildSingleWeaponSet({
+            ...inputBuild,
+            activeWeaponSet: altSet,
+          }, inputBuild.activeWeaponSet);
+        }
       }
     }
   }
@@ -296,7 +309,7 @@ function canReuseSetup(build: Build, forNodes = false): boolean {
   if ((forNodes && build.ascendancyId && build.ascendancyId !== 'None') || /gemling/i.test(build.ascendancyId ?? '') || build.config.customMods.trim() ||
     Object.keys(build.tree.socketedJewels ?? {}).length || Object.keys(build.tree.masteryEffects).length ||
     Object.keys(build.tree.nodeOverrides ?? {}).length || Object.keys(build.tree.attributeOverrides ?? {}).length ||
-    build.tree.weaponSet1NodeIds.length || build.tree.weaponSet2NodeIds.length ||
+    build.tree.weaponSet1NodeIds.length || build.tree.weaponSet2NodeIds.length || (build.tree.weaponSet3NodeIds?.length ?? 0) ||
     build.tree.allocatedNodeIds.some(id => id >= 65536 || (forNodes && tree.nodes[id]?.ascendancyId) || tree.nodes[id]?.kind === 'keystone' || tree.nodes[id]?.stats.some(line => /support gem|support.*(?:colour|color)|(?:red|green|blue).*support/i.test(line)))) return false;
   // Unique, flask, skill-granting and gem-scaling equipment can depend on the supported group.
   for (const [slot, id] of Object.entries(build.equipped)) {

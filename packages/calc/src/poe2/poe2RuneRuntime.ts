@@ -1,5 +1,13 @@
 /** PoE 2 rune catalog, socketed rune matching and unbaked item stat resolution. */
-import { ModFlag, type EquipmentSlotId, type GameId, type Item, type Mod } from '@webpob/core';
+import {
+  isOffHandWeaponSlot,
+  isMainHandWeaponSlot,
+  ModFlag,
+  type EquipmentSlotId,
+  type GameId,
+  type Item,
+  type Mod,
+} from '@webpob/core';
 import { getBaseItemStats, resolvePoe2RuneNameToEn } from '@webpob/data';
 import { scaleStatLineNumeric } from '../jewelAndTreeSetup.js';
 import { mkMod, stripPobTags } from '../timelessRuntimeHelpers.js';
@@ -586,7 +594,7 @@ export function classifyPoe2RuneSlotCategory(
   }
 
   const base = item.baseName.trim();
-  if (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') {
+  if (isOffHandWeaponSlot(slot)) {
     if (item.armourStats || /\b(?:shield|buckler|focus|quiver)\b/i.test(base)) {
       return 'armour';
     }
@@ -602,7 +610,7 @@ export function classifyPoe2RuneSlotCategory(
     wt === 'Staff' ||
     /\b(?:wand|runic fork)\b/i.test(base) ||
     (/\bstaff\b|\bstaves\b/i.test(base) && !/quarterstaff/i.test(base)) ||
-    ((slot === 'Weapon 1' || slot === 'Weapon 1 Swap') &&
+    (isMainHandWeaponSlot(slot) &&
       !item.weaponStats &&
       !item.armourStats &&
       !/\b(?:bow|crossbow|quarterstaff|mace|hammer|maul|club|spear|sword|axe|claw|dagger|flail|talisman)\b/i.test(
@@ -630,7 +638,7 @@ export function classifyPoe2RuneSlotCategory(
     return 'armour';
   }
 
-  if (slot === 'Weapon 1' || slot === 'Weapon 1 Swap') {
+  if (isMainHandWeaponSlot(slot)) {
     return 'weapon';
   }
   return 'armour';
@@ -753,7 +761,7 @@ function resolveDatasetRuneCandidateKeys(
   else if (slot === 'Body Armour') keys.push('body armour');
   else if (slot === 'Gloves') keys.push('gloves');
   else if (slot === 'Boots') keys.push('boots');
-  else if (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') {
+  else if (isOffHandWeaponSlot(slot)) {
     if (/\bfocus\b/.test(baseLower)) keys.push('focus');
     else if (/\bbuckler\b/.test(baseLower)) keys.push('buckler', 'shield');
     else if (item.armourStats || /\bshield\b/.test(baseLower)) keys.push('shield');

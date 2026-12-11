@@ -11,6 +11,9 @@ import type { ActiveSocketedJewel } from './jewelAndTreeSetup.js';
 import type { TimelessJewelResult } from './timelessAndTattooRuntime.js';
 import { hydratePoe1NodeOverrides } from './poe1/tattooPassivesData.js';
 import {
+  type EquipmentSlotId,
+  getWeaponSetNodeIds,
+  getWeaponSlotsForSet,
   ModFlag,
   type Build,
   type CalcOutput,
@@ -82,7 +85,7 @@ export interface SetupTreeCollectionResult {
   allAllocatedNodeDefs: PassiveNode[];
   cantUseBodyArmour: boolean;
   cantUseHelmet: boolean;
-  offWeaponSlot: "Weapon 2" | "Weapon 2 Swap";
+  offWeaponSlot: EquipmentSlotId;
   mainWeaponResolved: WeaponBaseStats | undefined;
   mainFitsOneHand: boolean;
   db: ModDB;
@@ -114,9 +117,7 @@ export function resolveActiveTreeNodes(build: Build, tree: PassiveTreeData): Set
   }
   if (getRuleset(build.game).supportsWeaponSetPassives) {
     const setNodes =
-      build.activeWeaponSet === 2
-        ? build.tree.weaponSet2NodeIds
-        : build.tree.weaponSet1NodeIds;
+      getWeaponSetNodeIds(build.tree, build.activeWeaponSet);
     for (const id of setNodes) {
       activeTreeNodes.add(resolveCanonicalPassiveNodeId(tree, id));
     }
@@ -1027,8 +1028,8 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   const canWield2HIn1H = canWieldTwoHandedMartialInOneHand(build, allAllocatedNodeDefs);
   const cantUseBodyArmour = hasCantUseBodyArmour(build);
   const cantUseHelmet = hasCantUseHelmet(build, allAllocatedNodeDefs, db);
-  const mainWeaponSlot = build.game === 'poe2' && build.activeWeaponSet === 2 ? 'Weapon 1 Swap' : 'Weapon 1';
-  const offWeaponSlot = build.game === 'poe2' && build.activeWeaponSet === 2 ? 'Weapon 2 Swap' : 'Weapon 2';
+  const mainWeaponSlot = getWeaponSlotsForSet(build.game === 'poe2' ? build.activeWeaponSet : 1).main;
+  const offWeaponSlot = getWeaponSlotsForSet(build.game === 'poe2' ? build.activeWeaponSet : 1).off;
   const mainWeaponResolved = activeWeapons.main
     ? resolveItemEffectiveStats(expandPoe2LocalRunes(mainWeaponSlot, activeWeapons.main), build.game).weaponStats
     : undefined;

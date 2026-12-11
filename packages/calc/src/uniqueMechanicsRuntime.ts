@@ -1,4 +1,6 @@
 import {
+  isSlotActiveForWeaponSet,
+  isMainHandWeaponSlot,
   KeywordFlag,
   ModFlag,
   type Build,
@@ -1210,7 +1212,7 @@ export function resolveActiveSkillsForUniqueMechanics(
   return build.skills.filter((group) => {
     if (!group.enabled) return false;
     if (group.slot?.startsWith('Weapon ')) {
-      return group.slot.includes('Swap') === (build.activeWeaponSet === 2);
+      return isSlotActiveForWeaponSet(group.slot, build.activeWeaponSet, build.game);
     }
     return true;
   }).flatMap((group) => {
@@ -2034,7 +2036,7 @@ export function evaluatePostPoolBuildEnablingUniques(
       ctx.energyBlade?.twoHanded ??
         ctx.isTwoHanded ??
         allEntries.some(
-          (e) => (e.slot === 'Weapon 1' || e.slot === 'Weapon 1 Swap') && e.item.weaponStats?.twoHanded,
+          (e) => isMainHandWeaponSlot(e.slot) && e.item.weaponStats?.twoHanded,
         ),
     );
     // PoE 3.23+ (act_int.lua:5118): always 50% less Maximum Energy Shield;

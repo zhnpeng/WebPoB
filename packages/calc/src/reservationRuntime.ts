@@ -1,5 +1,10 @@
 /** Ordered aura, curse and Watcher's Eye application and reservation accounting. */
-import { KeywordFlag, ModFlag, type Mod } from '@webpob/core';
+import {
+  isSlotActiveForWeaponSet,
+  KeywordFlag,
+  ModFlag,
+  type Mod,
+} from '@webpob/core';
 import {
   findSpectreCompanionEntry,
   resolveGemFromPobRef,
@@ -1249,10 +1254,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
     for (const grp of build.skills) {
       if (!grp.enabled) continue;
       if (grp.slot) {
-        const isSwapSlot = grp.slot === 'Weapon 1 Swap' || grp.slot === 'Weapon 2 Swap';
-        const isMainWeaponSlot = grp.slot === 'Weapon 1' || grp.slot === 'Weapon 2';
-        if (build.activeWeaponSet === 1 && isSwapSlot) continue;
-        if (build.activeWeaponSet === 2 && isMainWeaponSlot) continue;
+        if (!isSlotActiveForWeaponSet(grp.slot, build.activeWeaponSet, build.game)) continue;
       }
       // 1. Non-Vaal Guard Skill condition
       for (const gm of grp.gems) {
@@ -1448,10 +1450,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
     for (const grp of build.skills) {
       if (!grp.enabled) continue;
       if (grp.slot) {
-        const isSwapSlot = grp.slot === 'Weapon 1 Swap' || grp.slot === 'Weapon 2 Swap';
-        const isMainWeaponSlot = grp.slot === 'Weapon 1' || grp.slot === 'Weapon 2';
-        if (build.activeWeaponSet === 1 && isSwapSlot) continue;
-        if (build.activeWeaponSet === 2 && isMainWeaponSlot) continue;
+        if (!isSlotActiveForWeaponSet(grp.slot, build.activeWeaponSet, build.game)) continue;
       }
       for (const gm of grp.gems) {
         if (!gm.enabled) continue;
@@ -1940,10 +1939,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
     for (const grp of build.skills) {
       if (!grp.enabled) continue;
       if (grp.slot) {
-        const isSwapSlot = grp.slot === 'Weapon 1 Swap' || grp.slot === 'Weapon 2 Swap';
-        const isMainWeaponSlot = grp.slot === 'Weapon 1' || grp.slot === 'Weapon 2';
-        if (build.activeWeaponSet === 1 && isSwapSlot) continue;
-        if (build.activeWeaponSet === 2 && isMainWeaponSlot) continue;
+        if (!isSlotActiveForWeaponSet(grp.slot, build.activeWeaponSet, build.game)) continue;
       }
       const slotKey = grp.slot ?? grp.id;
       for (const gm of grp.gems) {
@@ -1978,8 +1974,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
     let hasDarkMonarchDouble = false;
     for (const [slot, itemId] of Object.entries(build.equipped)) {
       if (!itemId) continue;
-      if (build.activeWeaponSet === 1 && (slot === 'Weapon 1 Swap' || slot === 'Weapon 2 Swap')) continue;
-      if (build.activeWeaponSet === 2 && (slot === 'Weapon 1' || slot === 'Weapon 2')) continue;
+      if (!isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game)) continue;
       const item = build.items[itemId];
       if (!item) continue;
       for (const line of collectCleanItemLines(item)) {

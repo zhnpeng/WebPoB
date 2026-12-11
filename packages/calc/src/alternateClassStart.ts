@@ -1,3 +1,4 @@
+import { isSlotActiveForWeaponSet } from '@webpob/core';
 import type { Build, GameId, Item, PassiveTreeData } from '@webpob/core';
 import { resolvePassiveUnlockSet, areNodeUnlockConstraintsMet, getAscendancyStartNodeId, getSelectedPassiveVariantEffect } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
@@ -70,6 +71,7 @@ export interface AlternateClassStartResolveOptions {
    * - `0`: shared allocations only (`allocatedNodeIds`)
    * - `1`: shared + Weapon Set 1 (`allocatedNodeIds` + `weaponSet1NodeIds`)
    * - `2`: shared + Weapon Set 2 (`allocatedNodeIds` + `weaponSet2NodeIds`)
+   * - `3`: shared + Weapon Set 3 (`allocatedNodeIds` + `weaponSet3NodeIds`)
    * - `'all'` (default): union of shared + Weapon Set 1 + Weapon Set 2
    */
   mode?: 0 | 1 | 2 | 3 | 'all';
@@ -208,10 +210,11 @@ export function resolveActiveTreeReachability(
   const mode = options?.mode ?? 'all';
   const ws1 = new Set(build.tree.weaponSet1NodeIds);
   const ws2 = new Set(build.tree.weaponSet2NodeIds);
-  const nodeMode = (id: number) => (ws2.has(id) ? 2 : ws1.has(id) ? 1 : 0);
+  const ws3 = new Set(build.tree.weaponSet3NodeIds ?? []);
+  const nodeMode = (id: number) => (ws3.has(id) ? 3 : ws2.has(id) ? 2 : ws1.has(id) ? 1 : 0);
   const traversable = new Set(build.tree.allocatedNodeIds);
   if (build.game === 'poe2') {
-    for (const id of [...ws1, ...ws2]) {
+    for (const id of [...ws1, ...ws2, ...ws3]) {
       if (mode === 'all' || nodeMode(id) === mode) traversable.add(id);
     }
     // Weapon-set annotations take precedence over a duplicate shared entry.
@@ -511,8 +514,7 @@ export function resolveActiveTreeReachability(
   for (const [slot, itemId] of Object.entries(build.equipped ?? {})) {
     if (!itemId) continue;
     if (build.game === 'poe2') {
-      if (build.activeWeaponSet === 2 && (slot === 'Weapon 1' || slot === 'Weapon 2')) continue;
-      if (build.activeWeaponSet !== 2 && (slot === 'Weapon 1 Swap' || slot === 'Weapon 2 Swap')) continue;
+      if (!isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game)) continue;
     }
     const eqItem = build.items[itemId];
     if (!eqItem) continue;

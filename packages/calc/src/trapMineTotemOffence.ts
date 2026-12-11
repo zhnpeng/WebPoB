@@ -5,6 +5,8 @@ import type { GroupOffenceCalculator } from './offenceRuntimeTypes.js';
 import type { SkillSpecialDamageResult } from './offenceUpgrade.js';
 /** Attack/cast, trap/mine, cooldown and triggered/proxy skill cadence. */
 import {
+  type EquipmentSlotId,
+  isSlotActiveForWeaponSet,
   KeywordFlag,
   ModFlag,
   type Build,
@@ -53,10 +55,10 @@ export interface SkillCadenceInput {
   usePartOverride: boolean;
   resolvedPartStats: ResolvedSkillPartStats | undefined;
   activeWeapons: { main?: Item; off?: Item; };
-  offSlotLabel: "Weapon 2" | "Weapon 2 Swap";
+  offSlotLabel: EquipmentSlotId;
   isAttack: boolean;
   expandPoe2LocalRunes: ((slot: string, item: Item) => Item) | undefined;
-  mainSlotLabel: "Weapon 1" | "Weapon 1 Swap";
+  mainSlotLabel: EquipmentSlotId;
   compatibleSupportNames: Set<string>;
   postUniqueRes: PostPoolUniqueResult | undefined;
   specialSkillDmg: SkillSpecialDamageResult;
@@ -908,8 +910,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
       for (const grp of build.skills) {
         if (!grp.enabled || grp.id === mainGroup.id) continue;
         if (grp.slot) {
-          if (build.activeWeaponSet === 1 && (grp.slot === 'Weapon 1 Swap' || grp.slot === 'Weapon 2 Swap')) continue;
-          if (build.activeWeaponSet === 2 && (grp.slot === 'Weapon 1' || grp.slot === 'Weapon 2')) continue;
+          if (!isSlotActiveForWeaponSet(grp.slot, build.activeWeaponSet, build.game)) continue;
         }
         let activeIdx = 0;
         for (const gm of grp.gems) {
