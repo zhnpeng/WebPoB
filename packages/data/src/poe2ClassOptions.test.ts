@@ -171,6 +171,7 @@ describe('explicit PoE 2 1.0 class-option locales', () => {
         for (const localized of [projected.name.zh, projected.name.zhTw, ...projected.statsZh!, ...projected.statsZhTw!]) {
           expect(localized, node.id + ':' + cls).toMatch(/[\u3400-\u9fff]/);
           expect(localized, node.id + ':' + cls).not.toMatch(/[A-Za-z]|@\d|\[[^\]]*\|/);
+          expect(localized, node.id + ':' + cls).not.toMatch(/该装备|該裝備/);
         }
         expect(projected.statsZh).toHaveLength(projected.stats.length);
         expect(projected.statsZhTw).toHaveLength(projected.stats.length);
@@ -197,5 +198,15 @@ describe('explicit PoE 2 1.0 class-option locales', () => {
     expect(projected.name.zhTw).toBe('原生名稱');
     expect(projected.statsZh).toEqual(option.sz);
     expect(projected.statsZhTw).toEqual(option.szTw);
+  });
+
+  it('sanitizes mislabeled local-equipment CN prefixes on explicit global class-option stats', () => {
+    const payload = loadJson<CompactTreePayload>('poe2-tree-1_0.json');
+    const druidNode = payload.nodes.find(n => n.id === 5777)!;
+    druidNode.co!.Druid!.sz = ['该装备的护甲提高 16%', '该装备的闪避值提高 15%'];
+    druidNode.co!.Druid!.st = ['16% increased Armour', '15% increased Evasion Rating'];
+    const tree = hydrateCompactTree(payload);
+    const projected = resolvePassiveNodeForClass(tree.nodes[5777]!, 'poe2', 'Druid');
+    expect(projected.statsZh).toEqual(['护甲提高 16%', '闪避值提高 15%']);
   });
 });
