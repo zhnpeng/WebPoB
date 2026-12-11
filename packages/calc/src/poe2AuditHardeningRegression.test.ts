@@ -102,7 +102,7 @@ describe('PoE 2 calculation audit regressions', () => {
     }
   });
 
-  it('adds Archmage’s percentage of maximum mana after support cost multipliers', () => {
+  it('adds Archmage’s percentage of maximum mana into base mana cost before support cost multipliers (PoB2 v0.25.0 #2697)', () => {
     const build = auditBuild('archmage');
     const result = calculateBuild(build);
     const extraCost = Math.ceil(result.defence.mana * 0.061);
@@ -110,7 +110,7 @@ describe('PoE 2 calculation audit regressions', () => {
     build.skills[0]!.gems.push({
       instanceId: 'acceleration', gemId: 'poe2_projectileaccelerationsupport', level: 1, quality: 0, enabled: true,
     });
-    expect(calculateBuild(build).offence.manaCost).toBe(67 + extraCost);
+    expect(calculateBuild(build).offence.manaCost).toBe(Math.floor((56 + extraCost) * 1.2 + 1e-9));
   });
 
   it('applies Minion Pact I when a summonable minion is in presence', () => {
