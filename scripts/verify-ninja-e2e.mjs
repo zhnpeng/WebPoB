@@ -7498,12 +7498,15 @@ async function verifyPoe2WeaponSet3(port, viewport) {
     const snapshot = () => cdp.evaluate(`(() => {
       const build = ${persisted}, calc = ${state}.calc;
       const weapon = build.items[build.equipped['Weapon 1 Set 3']];
-      const skill = build.skills.find(group => group.label === 'Set III Sword');
+      const skill = build.skills.find(group => group.label === 'Main Sword');
+      const set3Only = build.skills.find(group => group.label === 'Set III Exclusive');
       return { activeWeaponSet: build.activeWeaponSet, nodes: build.tree.weaponSet3NodeIds,
         weapon: weapon && { name: weapon.name, baseName: weapon.baseName, weaponStats: weapon.weaponStats, explicits: weapon.explicits },
         skill: skill && { main: build.mainSkillGroupId === skill.id, weaponSets: skill.weaponSets, gems: skill.gems.map(gem => ({
           gemId: gem.gemId, level: gem.level, quality: gem.quality, enabled: gem.enabled,
-        })) }, dps: calc.totalDps, life: calc.life };
+        })) },
+        set3Only: set3Only && { weaponSets: set3Only.weaponSets },
+        dps: calc.totalDps, life: calc.life };
     })()`);
     const points = async () => {
       await cdpClick(cdp, viewport, navButton('Tree'), 'Set III tree');
@@ -7530,7 +7533,8 @@ async function verifyPoe2WeaponSet3(port, viewport) {
 
     await coldImport(`#pob=${code}`);
     const initial = await snapshot();
-    assert(initial.skill?.main && initial.skill.weaponSets?.length === 1 && initial.skill.weaponSets[0] === 3, 'Imported main skill must belong exclusively to Set III');
+    assert(initial.skill?.main && initial.skill.weaponSets?.join(',') === '1,2,3', 'Imported main skill must stay enabled across all three sets');
+    assert(initial.set3Only?.weaponSets?.length === 1 && initial.set3Only.weaponSets[0] === 3, 'Imported Set III exclusive skill must belong exclusively to Set III');
     assert(initial.weapon && initial.nodes.length > 0, 'Imported Set III weapon and passive must be retained');
     // An otherwise identical cold import proves that the Set III passive itself contributes damage.
     const noPassiveCode = deflateSync(Buffer.from(xml.replace('<WeaponSet3 nodes="59915"/>', '<WeaponSet3 nodes=""/>'))).toString('base64url');
@@ -7559,6 +7563,11 @@ async function verifyPoe2WeaponSet3(port, viewport) {
     const first = await snapshot();
     assert(first.dps < initial.dps && first.life < initial.life, 'Set I must lose the stronger Set III sword damage and Strength');
     await inspectFunctionalTab(cdp, 'Set I isolated paperdoll', issues);
+    await switchSet(2);
+    await waitForBrowser(cdp, `${ready} && ${state}.calc.totalDps !== ${first.dps} && ${state}.calc.totalDps !== ${initial.dps} &&
+      !(${control('paperdoll-slot-Weapon 1 Set 3')}) && Boolean(${control('paperdoll-slot-Weapon 1 Swap')})`, 'Set II isolates Set III weapon and damage');
+    const second = await snapshot();
+    assert(second.dps > first.dps && second.dps < initial.dps && second.life > first.life && second.life < initial.life, 'Set II must calculate its own weapon between Set I and Set III');
     await switchSet(3);
     await waitForBrowser(cdp, `${ready} && ${state}.calc.totalDps === ${initial.dps} && ${state}.calc.life === ${initial.life} &&
       Boolean(${control('paperdoll-slot-Weapon 1 Set 3')})`, 'Set III restores identical damage, stats and slot');
@@ -7570,13 +7579,14 @@ async function verifyPoe2WeaponSet3(port, viewport) {
     });
     const exportedXml = inflateSync(Buffer.from(decodeURIComponent(hash.slice(5)), 'base64url')).toString('utf8');
     assert(/weaponSet="3"/.test(exportedXml) && /<WeaponSet3\b[^>]*nodes="[^"]+"/.test(exportedXml), 'Export must encode active Set III and its passive nodes');
-    assert(/set3="true"/.test(exportedXml) && /Weapon 1 Set 3/.test(exportedXml), 'Export must encode the Set III skill and weapon');
+    assert(/set1="false" set2="false" set3="true"/.test(exportedXml) && /Weapon 1 Set 3/.test(exportedXml), 'Export must encode the Set III exclusive skill and weapon');
     await coldImport(hash);
     const restored = await snapshot();
-    assert(JSON.stringify(restored) === JSON.stringify(initial), 'Cold share round-trip changed Set III weapon, passive, skill, active set or calculation');
+    assert(JSON.stringify(restored) === JSON.stringify(initial),
+      `Cold share round-trip changed Set III state: initial=${JSON.stringify(initial)} restored=${JSON.stringify(restored)}`);
     await points();
     await items();
-    return { initial, set1: { dps: first.dps, life: first.life }, restored, roundTrip: true };
+    return { initial, set1: { dps: first.dps, life: first.life }, set2: { dps: second.dps, life: second.life }, restored, roundTrip: true };
   });
 }
 
