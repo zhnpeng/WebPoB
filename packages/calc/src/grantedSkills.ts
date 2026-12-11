@@ -97,6 +97,20 @@ function isActiveSlotForWeaponSet(slot: EquipmentSlotId, activeWeaponSet: 1 | 2)
   return slot !== 'Weapon 1 Swap' && slot !== 'Weapon 2 Swap';
 }
 
+const GRANTED_SKILL_LOCALIZED_RE =
+  /^(?:获得技能|赋予技能|獲得技能|賦予技能)\s*[：:]\s*(?:(?:等级|等級)\s*\d+\s*)?(.+?)$/;
+
+function extractLocalizedGrantedSkillName(rawLine: string | undefined): string | undefined {
+  if (!rawLine) return undefined;
+  const cleaned = rawLine
+    .trim()
+    .replace(/<underline>\{([^}]+)\}/g, '$1')
+    .replace(/\[[^|\]]+\|([^\]]+)\]/g, '$1');
+  const m = cleaned.match(GRANTED_SKILL_LOCALIZED_RE);
+  const name = m?.[1]?.trim();
+  return name && name.length > 0 ? name : undefined;
+}
+
 /**
  * Scans equipped items and allocated passive/ascendancy nodes for built-in granted skills.
  */
@@ -216,22 +230,43 @@ export function discoverGrantedSkills(
         ((node.ascendancyId && node.ascendancyId !== build.ascendancyId) || !variantReachable?.has(nodeId) ||
          !areNodeUnlockConstraintsMet(node, unlockSet, build.ascendancyId))) continue;
     const grantStats = selectedVariant?.stats ?? node.stats;
+    const grantStatsZh = selectedVariant ? selectedVariant.statsZh : node.statsZh;
+    const grantStatsZhTw = selectedVariant ? selectedVariant.statsZhTw : node.statsZhTw;
     const isAsc = Boolean(node.ascendancyId);
     const nodeName = node.name.en;
-    for (const rawLine of grantStats.flatMap((s) => s.split(/\r?\n/))) {
-      const parsed = parseGrantedSkillLine(rawLine.replace(/<underline>\{([^}]+)\}/g, '$1'));
-      if (!parsed) continue;
-      pushCandidate(
-        isAsc ? 'ascendancy' : 'passive',
-        isAsc ? `${node.ascendancyId}: ${nodeName}` : nodeName,
-        `${isAsc ? 'Ascendancy' : 'Tree'}:${nodeName}`,
-        parsed.skillName,
-        parsed.level,
-        undefined,
-        nodeId,
-        selectedVariant?.name.en.trim().toLowerCase() === parsed.skillName.toLowerCase()
-          ? selectedVariant.name : undefined,
-      );
+    for (let statIdx = 0; statIdx < grantStats.length; statIdx++) {
+      const enLines = grantStats[statIdx]!.split(/\r?\n/);
+      const zhLines = grantStatsZh?.[statIdx]?.split(/\r?\n/);
+      const zhTwLines = grantStatsZhTw?.[statIdx]?.split(/\r?\n/);
+      for (let lineIdx = 0; lineIdx < enLines.length; lineIdx++) {
+        const rawLine = enLines[lineIdx]!;
+        const parsed = parseGrantedSkillLine(rawLine.replace(/<underline>\{([^}]+)\}/g, '$1'));
+        if (!parsed) continue;
+        let skillNameLocalized: LocalizedText | undefined;
+        if (selectedVariant?.name.en.trim().toLowerCase() === parsed.skillName.toLowerCase()) {
+          skillNameLocalized = selectedVariant.name;
+        } else {
+          const zhName = extractLocalizedGrantedSkillName(zhLines?.[lineIdx]);
+          const zhTwName = extractLocalizedGrantedSkillName(zhTwLines?.[lineIdx]);
+          if (zhName || zhTwName) {
+            skillNameLocalized = {
+              en: parsed.skillName,
+              zh: zhName ?? zhTwName ?? parsed.skillName,
+              ...(zhTwName ? { zhTw: zhTwName } : {}),
+            };
+          }
+        }
+        pushCandidate(
+          isAsc ? 'ascendancy' : 'passive',
+          isAsc ? `${node.ascendancyId}: ${nodeName}` : nodeName,
+          `${isAsc ? 'Ascendancy' : 'Tree'}:${nodeName}`,
+          parsed.skillName,
+          parsed.level,
+          undefined,
+          nodeId,
+          skillNameLocalized,
+        );
+      }
     }
   }
 

@@ -228,7 +228,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
       const { type, value } = signedVal(m[1]!, m[2]!);
       return /^amount/i.test(m[3]!)
         ? ['LifeLeechAmount', 'ManaLeechAmount', 'EnergyShieldLeechAmount'].map(name => mkMod(name, type, value, src))
-        : [mkMod('AilmentMagnitude', type, value, src, 0, KeywordFlag.Bleed)];
+        : [mkMod('BleedingMagnitude', type, value, src, 0, KeywordFlag.Bleed)];
     },
   },
   {
