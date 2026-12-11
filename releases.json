@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.4",
+      "tag": "v0.9.4",
+      "commit": "0091c6f",
+      "deploymentId": "fad64733-2801-4ccd-9c1e-2d78fc9c9fa9",
+      "previewUrl": "https://fad64733.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Passive tree Allocation Order mode with topological repair & shareable #pob= links, expanded tree canvas workspace & Focus Mode (Issue #21), PoB 2 v0.25.0 parity (Archmage ManaCostBase + 9a094f8 LuaJIT golden, Pathfinder Path Seeker variants & native VariantOverride XML, numeric weaponSet=N compat), and Round 2 PoE 2 1.0 calculation engine fixes",
+      "status": "active",
+      "deployedAt": "2026-12-11T16:57:49.641Z"
+    },
+    {
       "version": "0.9.3",
       "tag": "v0.9.3",
       "commit": "16aeaa4",
@@ -11,7 +22,7 @@
       "previewUrl": "https://cb599bf6.webpob.pages.dev",
       "branch": "main",
       "notes": "PoE 2 1.0 Fully Broken Armour config & calc parity (Issue #22), used/total passive & weapon set points bar (Issue #23), ReDoS-safe regex tree search & 164x typing lag fix (Issues #24/#25), 22 Trap base craft affixes, and official zh-TW terminology alignment",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-11T13:42:49.626Z"
     },
     {
@@ -652,5 +663,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-11T13:42:49.626Z"
+  "updatedAt": "2026-12-11T16:57:49.641Z"
 }
