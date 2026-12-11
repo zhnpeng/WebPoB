@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { GameId, GemDefinition, Locale } from '@webpob/core';
 import { getGemsForGame, registerGemsData, type CompactGemsPayload } from '@webpob/data';
-import { localizeGemTag } from './skillsDpsAndSpectre';
-import { buildGemDetailViewModel, localizeWeaponRequirement } from './gemEngravingModel';
+import { getLocalizedGemStatLines, localizeGemTag } from './skillsDpsAndSpectre';
+import { buildGemDetailViewModel, cleanGemText, isPublicGem, localizeWeaponRequirement, resolveEngravingCatalogView } from './gemEngravingModel';
 import { gemMatchesClassFilter, getGemClassFilterOptions, resolveGemArchetypeBadge, searchGemsCatalog } from './gemSearch';
 
 function makeGem(
@@ -398,6 +398,52 @@ describe('PoE 2 1.0 class filters and localized skill details', () => {
   const payload = JSON.parse(readFileSync(new URL('../../public/data/poe2-gems.json', import.meta.url), 'utf8')) as CompactGemsPayload;
   let gems: GemDefinition[];
   beforeAll(() => { gems = registerGemsData('poe2', payload); });
+
+  it.each(['zh-CN', 'zh-TW'] as const)('localizes every shipped tag specifically in %s', locale => {
+    expect(gems).toHaveLength(1364);
+    const tags = [...new Set(gems.flatMap(gem => gem.tags))];
+    expect(tags).toHaveLength(65);
+    for (const tag of tags) {
+      expect(localizeGemTag(tag, locale), tag).not.toBe('技能');
+      expect(localizeGemTag(tag, locale), tag).toMatch(/[\u3400-\u9fff]/);
+    }
+  });
+
+  it('keeps internal support records out of public catalogs while retaining registry access', () => {
+    const internal = gems.filter(gem => gem.internalOnly || /^(?:Support[A-Z].*Player|SpiritVesselSupport)$/.test(gem.name.en));
+    expect(internal.length).toBeGreaterThan(0);
+    for (const query of ['', 'Support', 'SpiritVesselSupport']) {
+      const view = resolveEngravingCatalogView({ gems, game: 'poe2', locale: 'en', query, pinnedClassFilter: 'all', pinnedSubCategory: 'all' });
+      expect(view.items.filter(gem => internal.includes(gem))).toEqual([]);
+    }
+    expect(getGemsForGame('poe2')).toEqual(gems);
+    expect(isPublicGem({ ...makeGem('internal', 'SupportSyntheticPlayer', 'SupportSyntheticPlayer'), internalOnly: undefined })).toBe(false);
+    expect(isPublicGem(makeGem('public', 'SupportSyntheticPlayer', '公开辅助'))).toBe(true);
+    expect(isPublicGem({ ...makeGem('hidden', 'Normal Support', '辅助'), internalOnly: true })).toBe(false);
+  });
+
+  it.each(['zh-CN', 'zh-TW'] as const)('retains both Chain Reaction mechanics and omitted-index fallbacks in %s', locale => {
+    const chain = gems.find(gem => gem.id === 'poe2_chainreactionsupport')!;
+    expect(getLocalizedGemStatLines(chain, locale)).toHaveLength(2);
+    expect(buildGemDetailViewModel(chain, 20, 0, locale).statLines).toHaveLength(2);
+    const partial = { ...makeGem('partial', 'Partial Stats', '部分翻译'), stats: ['10% increased Damage', '+20 to maximum Life'],
+      statsZh: ['伤害提高 10%'], statsZhTw: ['增加 10% 傷害'] };
+    const lines = getLocalizedGemStatLines(partial, locale);
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toContain('20');
+    expect(buildGemDetailViewModel(partial, 20, 0, locale).statLines).toEqual(lines);
+    const duplicate = { ...partial, stats: ['10% increased Damage', '10% increased Damage'] };
+    expect(new Set(getLocalizedGemStatLines(duplicate, locale)).size).toBe(getLocalizedGemStatLines(duplicate, locale).length);
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('renders all 1364 gem details without numeric @ separators in %s', locale => {
+    for (const gem of gems) {
+      expect(JSON.stringify(buildGemDetailViewModel(gem, 20, 20, locale)), gem.id).not.toMatch(/@\d/);
+    }
+    expect(cleanGemText('Damage@25%', locale)).toBe(locale === 'en' ? 'Damage: 25%' : 'Damage：25%');
+    expect(cleanGemText('伤害@25%', locale)).toBe(locale === 'en' ? '伤害: 25%' : '伤害：25%');
+    expect(cleanGemText('Contact test@123.example.test or @someone', locale)).toBe('Contact test@123.example.test or @someone');
+  });
 
   it.each(['en', 'zh-CN', 'zh-TW'] as const)('shows Duelist and Shadow pills and weapon requirements in %s', locale => {
     const options = getGemClassFilterOptions('poe2', locale);

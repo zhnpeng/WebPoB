@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi, afterEach } from 'vitest';
-import { createEmptyBuild, getTreeForGame } from '@webpob/data';
+import { createEmptyBuild, getTreeForGame, hydrateCompactTree, type CompactTreePayload } from '@webpob/data';
 import { encodeBuildToPobCode, importBuildFromCode } from '@webpob/codec';
 import type { GameId, PassiveNode } from '@webpob/core';
-import { anointCandidates, anointReagents, applyAnointToItem, getCurrentAnointNotableName, loadAnointRecipes, matchesAnointSearch, rankAnointNotables, withAmuletAnoint, type AnointRecipes } from './anointPlanner';
+import { anointCandidates, anointReagents, applyAnointToItem, getCurrentAnointNotableName, isAnointRecipeAllowedForTree, loadAnointRecipes, matchesAnointSearch, rankAnointNotables, withAmuletAnoint, type AnointRecipes } from './anointPlanner';
 import { calculateBatchInWorker } from '../workers/calcWorkerClient';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
 
@@ -15,6 +15,31 @@ function recipes(game: GameId): AnointRecipes {
 }
 
 describe('official anoint planner contract', () => {
+  it('isolates all nine 1.0 recipes from colliding historical PoE 2 node IDs', () => {
+    const ids = [4423, 27290, 27417, 37688, 46565, 56366, 59263, 62001, 63659];
+    const build = createEmptyBuild('poe2');
+    const data = recipes('poe2');
+    for (const version of ['0_5', '1_0']) {
+      const payload = JSON.parse(readFileSync(new URL(`../../public/data/poe2-tree-${version}.json`, import.meta.url), 'utf8')) as CompactTreePayload;
+      const tree = hydrateCompactTree(payload);
+      const candidates = anointCandidates(build, tree, data);
+      const selected = new Set(candidates.map(node => node.id));
+      for (const id of ids) {
+        expect(tree.nodes[id], `${version}: ${id}`).toBeDefined();
+        expect(isAnointRecipeAllowedForTree(id, tree)).toBe(version === '1_0');
+        expect(selected.has(id), `${version}: ${id}`).toBe(version === '1_0');
+      }
+      if (version === '1_0') expect(candidates).toHaveLength(959);
+      for (const normalized of ['0.1', 'v0.5', '0_5']) {
+        expect(isAnointRecipeAllowedForTree(ids[0]!, { ...tree, version: normalized })).toBe(false);
+      }
+      for (const normalized of ['1.0', 'v1_0', '1_1', '2.0']) {
+        expect(isAnointRecipeAllowedForTree(ids[0]!, { ...tree, version: normalized })).toBe(true);
+      }
+      expect(isAnointRecipeAllowedForTree(ids[0]!, { ...tree, game: 'poe1', version: '0_5' })).toBe(true);
+    }
+  });
+
   it.each([['poe1', 472], ['poe2', 979]] as const)('loads %s official recipes with complete trilingual reagent labels', async (game, count) => {
     const data = recipes(game);
     expect(Object.keys(data)).toHaveLength(count);

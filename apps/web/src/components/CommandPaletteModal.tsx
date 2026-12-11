@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { encodeBuildToPobCode } from '@webpob/codec';
 import { getClassesForGame } from '@webpob/data';
-import { localizeText, uiText } from '@webpob/i18n';
+import { localizeText, toSimplifiedZh, uiText } from '@webpob/i18n';
 import { useWebPobStore, type ActiveTab } from '../store/useWebPobStore';
 import { buildSummaryToMarkdown, downloadBuildSummaryPng } from '../utils/exportBuildCard';
 
@@ -112,10 +112,10 @@ function formatNumber(value: number): string {
   return Math.round(value).toLocaleString('en-US');
 }
 
-function matchesQuery(command: PaletteCommand, rawQuery: string): boolean {
-  const query = rawQuery.trim().toLowerCase();
+export function matchesCommandPaletteQuery(command: Pick<PaletteCommand, 'labelEn' | 'labelZh' | 'keywords'>, rawQuery: string): boolean {
+  const query = toSimplifiedZh(rawQuery.trim().toLowerCase());
   if (!query) return true;
-  const haystack = [command.labelEn, command.labelZh, ...command.keywords].join(' ').toLowerCase();
+  const haystack = toSimplifiedZh([command.labelEn, command.labelZh, uiText('zh-TW', command.labelZh, command.labelEn), ...command.keywords].join(' ').toLowerCase());
   if (haystack.includes(query)) return true;
   let queryIndex = 0;
   for (const char of haystack) {
@@ -399,7 +399,7 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
   ]);
 
   const filteredCommands = useMemo(
-    () => commands.filter((command) => matchesQuery(command, query)),
+    () => commands.filter((command) => matchesCommandPaletteQuery(command, query)),
     [commands, query],
   );
 

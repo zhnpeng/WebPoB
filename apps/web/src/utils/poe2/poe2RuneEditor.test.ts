@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Build, Item, Poe2RunesDataset } from '@webpob/core';
-import { getBaseItemStats, getSampleBuild, registerLocaleOverlay, getLocaleOverlay, type LocaleOverlayPack, type CompactBaseItemsPayload, registerBaseItems, registerPoe2RunesData } from '@webpob/data';
+import { getBaseItemStats, getSampleBuild, registerUniques, registerLocaleOverlay, getLocaleOverlay, type LocaleOverlayPack, type CompactBaseItemsPayload, registerBaseItems, registerPoe2RunesData } from '@webpob/data';
 import { encodeBuildToPobCode, formatItemToPobText, importBuildFromCode, parseItemText } from '@webpob/codec';
 import { calculateBuild, resolveItemEffectiveStats } from '@webpob/calc';
 import {
@@ -95,7 +95,10 @@ describe('PoE 2 Runes & Soul Cores Socket Editor', () => {
     const bases = ['Synthetic Armour', 'Wand', 'Staff', 'Sceptre', 'Shield', 'Buckler', 'Focus', 'Bow', 'Crossbow', 'Quarterstaff', 'Spear', 'Talisman', 'Flail', 'One Hand Mace', 'Two Hand Mace', 'One Hand Sword', 'Two Hand Sword', 'Dagger', 'Trap'];
     for (const name of names) {
       const localized = getLocalizedPoe2RuneName(name, locale);
-      expect(resolveCanonicalPoe2RuneName(localized, poe2RunesDataset), localized).toBe(name);
+      // Duplicate English spellings share one official Chinese label. Chinese
+      // imports choose the official spelling; direct English IDs remain intact.
+      const expectedName = locale === 'en' ? name : name.replace('Mjolner', 'Mjölner').replace('Horns of Bynden', 'Horns of Brynden');
+      expect(resolveCanonicalPoe2RuneName(localized, poe2RunesDataset), localized).toBe(expectedName);
       let checked = false;
       for (const slot of slots) {
         for (const baseName of bases) {
@@ -110,7 +113,7 @@ describe('PoE 2 Runes & Soul Cores Socket Editor', () => {
           } : baseName === 'Trap' ? {
             weaponStats: { physicalMin: 10, physicalMax: 20, attacksPerSecond: 1, critChance: 5, weaponType: 'Trap', twoHanded: false },
           } : {}) };
-          const expected = resolvePoe2RuneEffectForItem(name, slot, target, poe2RunesDataset);
+          const expected = resolvePoe2RuneEffectForItem(expectedName, slot, target, poe2RunesDataset);
           if (!expected) continue;
           expect(resolvePoe2RuneEffectForItem(localized, slot, target, poe2RunesDataset), localized).toEqual(expected);
           checked = true;
@@ -697,9 +700,51 @@ describe('PoE 2 1.0 catalog-first rune routing', () => {
     }
   });
 
-  it('displays and reverse-resolves all 13 official TW Legacy names before and after overlay registration', () => {
+  it('localizes all 76 Legacy runes and searches underlying unique names across games', () => {
     const official = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../public/data/poe2-i18n-zh-TW.json'), 'utf8')) as LocaleOverlayPack;
-    const legacy = Object.entries(official.bases).filter(([name]) => name.startsWith('Legacy of '));
+    const previous = getLocaleOverlay('poe2', 'zh-TW');
+    for (const game of ['poe1', 'poe2']) {
+      registerUniques(JSON.parse(fs.readFileSync(path.resolve(__dirname, `../../../public/data/${game}-uniques.json`), 'utf8')));
+    }
+    try {
+      registerLocaleOverlay('poe2', 'zh-TW', official);
+      const legacy = Object.keys(poe2RunesDataset.runes!).filter(name => name.startsWith('Legacy of '));
+      expect(legacy).toHaveLength(76);
+      expect(Object.keys(official.bases).filter(name => name.startsWith('Legacy of '))).toHaveLength(76);
+      for (const en of legacy) {
+        for (const locale of ['zh-CN', 'zh-TW'] as const) {
+          const localized = getLocalizedPoe2RuneName(en, locale);
+          expect(localized, en).toMatch(/[\u3400-\u9fff]/);
+          expect(localized, en).not.toMatch(/[A-Za-z\u00c0-\u024f]/);
+          expect(resolveCanonicalPoe2RuneName(localized, poe2RunesDataset), localized).toBe(en.replace('Mjolner', 'Mjölner').replace('Horns of Bynden', 'Horns of Brynden'));
+        }
+      }
+      for (const query of ['骤雨', '驟雨', 'Quill Rain']) {
+        for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
+          expect(filterPoe2RunesForItem('Weapon 1', makeWeapon('Bow'), query, locale, poe2RunesDataset).map(rune => rune.name)).toContain('Legacy of Quill Rain');
+        }
+      }
+      for (const locale of ['zh-CN', 'zh-TW'] as const) {
+        expect(getLocalizedPoe2RuneName('Legacy of Mjolner', locale)).toBe(getLocalizedPoe2RuneName('Legacy of Mjölner', locale));
+        expect(getLocalizedPoe2RuneName('Legacy of Mjolner', locale)).not.toMatch(/[A-Za-z]/);
+        expect(getLocalizedPoe2RuneName('Legacy of Horns of Bynden', locale)).toBe(getLocalizedPoe2RuneName('Legacy of Horns of Brynden', locale));
+      }
+      // Presentation aliases must not change the effects or limits of an
+      // already-imported English record while both catalog entries exist.
+      expect(resolvePoe2RuneEffectForItem('Legacy of Mjolner', 'Weapon 1', makeWeapon('One Hand Mace'), poe2RunesDataset)?.limit).toBe(1);
+      expect(resolvePoe2RuneEffectForItem('Legacy of Mjölner', 'Weapon 1', makeWeapon('One Hand Mace'), poe2RunesDataset)?.limit).toBe(3);
+      // A loaded PoE 1 unique still supplies the CN alias before TW data arrives.
+      registerLocaleOverlay('poe2', 'zh-TW', { ...official, bases: {} });
+      expect(getLocalizedPoe2RuneName('Legacy of Quill Rain', 'zh-CN')).toContain('骤雨');
+    } finally {
+      registerLocaleOverlay('poe2', 'zh-TW', previous ?? official);
+    }
+  });
+
+  it('displays and reverse-resolves the 13 curated TW Legacy names before and after overlay registration', () => {
+    const official = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../public/data/poe2-i18n-zh-TW.json'), 'utf8')) as LocaleOverlayPack;
+    const curated = new Set(["Horns of Brynden", "Mjölner", "Eyes of the Runefather", "Winter's Bite", "Shiversting", "Greentusk", "Bluetongue", "Redbeak", "Aegis Aurora", "The Fallen Formation", "Seske's Spoon", "Ervig's Cane", "Gatecrasher"]);
+    const legacy = Object.entries(official.bases).filter(([name]) => curated.has(name.replace(/^Legacy of /, '')));
     expect(legacy).toHaveLength(13);
     const previous = getLocaleOverlay('poe2', 'zh-TW');
     try {
@@ -708,11 +753,11 @@ describe('PoE 2 1.0 catalog-first rune routing', () => {
         for (const [en, tw] of legacy) {
           const cn = getLocalizedPoe2RuneName(en, 'zh-CN');
           expect(getLocalizedPoe2RuneName(cn, 'zh-TW')).toBe(tw);
-          expect(getLocalizedPoe2RuneName(tw, 'en')).toBe(en);
+          expect(getLocalizedPoe2RuneName(tw, 'en')).toBe(resolveCanonicalPoe2RuneName(en, poe2RunesDataset));
           expect(getLocalizedPoe2RuneName(tw, 'zh-CN')).toBe(cn);
           expect(getLocalizedPoe2RuneName(en, 'zh-TW')).toBe(tw);
           for (const name of [tw, tw.replace('．', '・'), tw.replace('．', '·')]) {
-            expect(resolveCanonicalPoe2RuneName(name, poe2RunesDataset)).toBe(en);
+            expect(resolveCanonicalPoe2RuneName(name, poe2RunesDataset)).toBe(resolveCanonicalPoe2RuneName(en, poe2RunesDataset));
             expect(resolveCanonicalPoe2RuneName(name, { ...poe2RunesDataset, runes: {} })).toBe(en);
           }
           const targets = [

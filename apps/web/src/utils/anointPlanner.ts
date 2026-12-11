@@ -97,9 +97,17 @@ export function matchesAnointSearch(node: PassiveNode, recipe: string[], query: 
   return query.trim().toLocaleLowerCase().split(/\s+/).every(word => cached.text.includes(word));
 }
 
+const POE2_V1_ANOINT_IDS = new Set([4423, 27290, 27417, 37688, 46565, 56366, 59263, 62001, 63659]);
+
+/** These recipe IDs referred to unrelated, un-anointable notables before 1.0. */
+export function isAnointRecipeAllowedForTree(nodeId: number, tree: PassiveTreeData): boolean {
+  const version = tree.version.trim().replace(/^v/i, '').replace(/\./g, '_');
+  return !(tree.game === 'poe2' && /^0(?:_|$)/.test(version) && POE2_V1_ANOINT_IDS.has(nodeId));
+}
+
 export function anointCandidates(build: Build, tree: PassiveTreeData, recipes: AnointRecipes): PassiveNode[] {
   const allocated = new Set([...build.tree.allocatedNodeIds, ...build.tree.weaponSet1NodeIds, ...build.tree.weaponSet2NodeIds]);
-  return Object.values(tree.nodes).filter(node => !node.isClassOptionShadow && node.kind === 'notable' && recipes[node.id] && !allocated.has(node.id));
+  return Object.values(tree.nodes).filter(node => !node.isClassOptionShadow && node.kind === 'notable' && recipes[node.id] && isAnointRecipeAllowedForTree(node.id, tree) && !allocated.has(node.id));
 }
 
 export interface RankedAnoint { nodeId: number; dpsPct: number; ehpPct: number }

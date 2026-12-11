@@ -5,6 +5,7 @@ import type { GemEngravingPanelProps, GemEngravingSubCategory } from '../utils/g
 import { GEM_ENGRAVING_NEW_GROUP_ID, GEM_ENGRAVING_TEST_IDS as ids } from '../utils/gemEngravingContract';
 import { buildGemDetailViewModel, cleanGemText, gemDisplayName, resolveEngravingCatalogView } from '../utils/gemEngravingModel';
 import { resolveGemArchetypeBadge } from '../utils/gemSearch';
+import { useWebPobStore } from '../store/useWebPobStore';
 import { GemIcon } from './GemIcon';
 
 interface Selection { id: string; level: number; quality: number; targetGroupId: string }
@@ -16,13 +17,14 @@ const activeStyle = 'border-amber-400/65 bg-amber-500/15 text-amber-100';
 const inactiveStyle = 'border-zinc-700/70 bg-zinc-900/50 text-zinc-400 hover:border-amber-400/40 hover:text-zinc-100';
 
 export function GemEngravingPanel({ build, gemsCatalog, locale, query, onQueryChange, inspectTarget, onEquipGem, onClose }: GemEngravingPanelProps) {
+  const treeRevision = useWebPobStore(s => s.treeRevision);
   const [stored, setStored] = useState<PanelState>(() => initialState(build.game));
   // Derive safe state on the first render of a new game, before effects run.
   const state = stored.game === build.game ? stored : initialState(build.game);
   const inspected = useRef<string | null>(null);
   useEffect(() => { setStored(previous => previous.game === build.game ? previous : initialState(build.game)); }, [build.game]);
   const view = useMemo(() => resolveEngravingCatalogView({ gems: gemsCatalog, game: build.game, locale, query, buildClassId: build.classId,
-    pinnedClassFilter: state.classFilter, pinnedSubCategory: state.subCategory }), [gemsCatalog, build.game, build.classId, locale, query, state.classFilter, state.subCategory]);
+    pinnedClassFilter: state.classFilter, pinnedSubCategory: state.subCategory }), [gemsCatalog, treeRevision, build.game, build.classId, locale, query, state.classFilter, state.subCategory]);
   const defaultTarget = (gem: GemDefinition) => gem.category === 'active' ? GEM_ENGRAVING_NEW_GROUP_ID
     : build.skills.find(group => group.id === build.mainSkillGroupId)?.id ?? build.skills[0]?.id ?? GEM_ENGRAVING_NEW_GROUP_ID;
   const validTarget = (target: string) => target === GEM_ENGRAVING_NEW_GROUP_ID || build.skills.some(group => group.id === target);

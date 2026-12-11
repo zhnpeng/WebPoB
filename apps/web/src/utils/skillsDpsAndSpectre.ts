@@ -826,6 +826,10 @@ const GEM_TAG_ZH_LABELS: Readonly<Record<string, [zhCn: string, zhTw: string]>> 
   undead: ['亡灵', '不死族'],
   wind: ['疾风', '疾風'],
   wolf: ['狼人', '狼人'],
+  bear: ['熊', '熊'],
+  wyvern: ['飞龙', '飛龍'],
+  shapeshift: ['变形', '變形'],
+  invocation: ['祈愿', '祈願'],
   spell: ['法术', '法術'],
   attack: ['攻击', '攻擊'],
   projectile: ['投射物', '投射物'],
@@ -895,7 +899,9 @@ export function getLocalizedGemStatLines(gem: GemDefinition, locale: Locale): st
       : gem.statsZh?.length
         ? gem.statsZh
         : gem.stats;
-  return rawList
+  // Localized exports can omit trailing mechanics. Retain each omitted index,
+  // using the stat translator where available and English as a last resort.
+  return [...new Set([...rawList, ...gem.stats.slice(rawList.length)]
     .map((s) => localizeStatLine(s, locale))
-    .filter((line) => /[\u4e00-\u9fff]/.test(line));
+    .filter(Boolean))];
 }

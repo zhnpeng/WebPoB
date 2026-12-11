@@ -1,5 +1,5 @@
 import type { EquipmentSlotId, Item, Locale, Poe2RunesDataset } from '@webpob/core';
-import { getBaseItemStats, getLocaleOverlay, getPoe2RunesData, resolvePoe2RuneNameToEn } from '@webpob/data';
+import { getBaseItemStats, getLocaleOverlay, getLocalizedBaseName, getLocalizedUniqueName, lookupUniqueNameZh, getPoe2RunesData, resolvePoe2RuneNameToEn } from '@webpob/data';
 import { localizeStatLine, normalizeStatLineToPoe2En, toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
 
 export type Poe2RuneCategory = 'weapon' | 'caster' | 'sceptre' | 'armour';
@@ -413,9 +413,39 @@ const SPECIAL_AUGMENT_ZH_TW: Readonly<Record<string, string>> = {
   "Legacy of Gatecrasher": "傳承．破門者"
 };
 
+function normalizeLegacySpelling(name: string): string {
+  return name.replace(/\bMjolner\b/gi, 'Mjölner').replace(/\bHorns of Bynden\b/gi, 'Horns of Brynden');
+}
+
+function legacySpellings(name: string): string[] {
+  const canonical = normalizeLegacySpelling(name);
+  return [...new Set([name, canonical, canonical.replace('Mjölner', 'Mjolner').replace('Horns of Brynden', 'Horns of Bynden')])];
+}
+
+function officialLegacyTwName(name: string): string | undefined {
+  return legacySpellings(name).map(alias => getLocalizedBaseName(alias, 'zh-TW', 'poe2'))
+    .find(value => /[\u3400-\u9fff]/.test(value));
+}
+
+function legacyUniqueNames(name: string, locale: Locale): string[] {
+  if (!name.startsWith('Legacy of ')) return [];
+  return legacySpellings(name.slice('Legacy of '.length)).flatMap(alias =>
+    (['poe2', 'poe1'] as const).map(game => locale === 'zh-CN'
+      ? lookupUniqueNameZh(alias, game) ?? getLocalizedUniqueName(alias, locale, game)
+      : getLocalizedUniqueName(alias, locale, game)));
+}
+
 function toZhCnRuneName(canonical: string): string {
+  canonical = normalizeLegacySpelling(canonical);
   const exact = SPECIAL_AUGMENT_ZH[canonical] ?? BASE_RUNE_ZH[canonical];
   if (exact) return exact;
+
+  if (canonical.startsWith('Legacy of ')) {
+    const officialTw = officialLegacyTwName(canonical);
+    if (officialTw) return toSimplifiedZh(officialTw).replace(/^传承[．・·]/, '传承·');
+    const unique = legacyUniqueNames(canonical, 'zh-CN').find(name => /[\u3400-\u9fff]/.test(name));
+    if (unique) return `传承·${unique}`;
+  }
 
   // Tiered base runes: Lesser / Greater / Perfect <Base Rune>
   const mTier = canonical.match(/^(Lesser|Greater|Perfect)\s+(.+)$/);
@@ -510,8 +540,10 @@ export function getLocalizedPoe2RuneName(runeName: string, locale: Locale): stri
   if (locale === 'en') return canonicalName;
   const zhCn = toZhCnRuneName(canonicalName);
   if (locale === 'zh-TW') {
-    return getLocaleOverlay('poe2', 'zh-TW')?.bases[canonicalName]
-      ?? SPECIAL_AUGMENT_ZH_TW[canonicalName]
+    const uniqueTw = legacyUniqueNames(canonicalName, 'zh-TW').find(name => /[\u3400-\u9fff]/.test(name));
+    return officialLegacyTwName(canonicalName)
+      ?? SPECIAL_AUGMENT_ZH_TW[normalizeLegacySpelling(canonicalName)]
+      ?? (uniqueTw ? `傳承．${uniqueTw}` : undefined)
       ?? toTraditionalZh(zhCn).replace(/远/g, '遠');
   }
   return zhCn;
@@ -786,17 +818,17 @@ export function resolveCanonicalPoe2RuneName(runeName: string, dataset?: Poe2Run
   const catalog = getRuneCatalogMap(dataset);
   const names = Object.keys(catalog);
   const findEnglish = (name: string) => Object.hasOwn(catalog, name)
-    ? name : names.find((key) => key.toLowerCase() === name.toLowerCase());
+    ? name : names.find((key) => normalizeLegacySpelling(key).toLowerCase() === normalizeLegacySpelling(name).toLowerCase());
   const direct = findEnglish(trimmed) ?? findEnglish(resolvePoe2RuneNameToEn(trimmed));
   if (direct) return direct;
   const normalized = normalizeCjkRuneName(trimmed);
   // Official Legacy names must round-trip even before either catalog or overlay loads.
   for (const [canonical, twName] of Object.entries(SPECIAL_AUGMENT_ZH_TW)) {
-    if ([canonical, twName, SPECIAL_AUGMENT_ZH[canonical]!].some(name => normalizeCjkRuneName(name) === normalized)) return canonical;
+    if ([canonical, twName, SPECIAL_AUGMENT_ZH[canonical]!].some(name => normalizeCjkRuneName(name) === normalized)) return findEnglish(canonical) ?? canonical;
   }
   const overlayBases = getLocaleOverlay('poe2', 'zh-TW')?.bases;
-  const overlayMatch = names.find(key => overlayBases?.[key] && normalizeCjkRuneName(overlayBases[key]!) === normalized);
-  if (overlayMatch) return overlayMatch;
+  const overlayMatch = Object.entries(overlayBases ?? {}).find(([, name]) => normalizeCjkRuneName(name) === normalized)?.[0];
+  if (overlayMatch) return findEnglish(overlayMatch) ?? overlayMatch;
   return names.find((key) => normalizeCjkRuneName(toZhCnRuneName(key)) === normalized) ?? trimmed;
 }
 
@@ -905,8 +937,9 @@ export function filterPoe2RunesForItem(
       locale === 'zh-TW'
         ? [...entry.lines, ...entry.bonded].map((l) => localizeStatLine(l, 'zh-TW')).join(' ')
         : toTraditionalZh(statHayZhCn);
-    const hay = `${entry.name} ${entry.nameZh} ${entry.nameZhTw} ${statHayEn} ${statHayZhCn} ${statHayZhTw}`.toLowerCase();
-    return hay.includes(q);
+    const uniqueNames = (['en', 'zh-CN', 'zh-TW'] as const).flatMap(lang => legacyUniqueNames(entry.name, lang));
+    const hay = `${legacySpellings(entry.name).join(' ')} ${entry.nameZh} ${entry.nameZhTw} ${uniqueNames.join(' ')} ${statHayEn} ${statHayZhCn} ${statHayZhTw}`.toLowerCase();
+    return hay.includes(q) || toSimplifiedZh(hay).includes(toSimplifiedZh(q));
   });
 }
 
