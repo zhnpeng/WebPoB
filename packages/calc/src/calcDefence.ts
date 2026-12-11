@@ -1496,11 +1496,12 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     blockMaxOverride != null
       ? Math.min(90, Math.max(0, Math.round(blockMaxOverride)))
       : Math.min(90, Math.max(0, ruleset.maxBlockChance + Math.round(db.sum('BASE', 'BlockChanceMax'))));
-  const spellBlockMaxOverride = db.override('SpellBlockChanceMax');
+  const spellBlockMaxOverride = db.override('SpellBlockChanceMax') ?? (build.game === 'poe2' ? blockMaxOverride : undefined);
   const maxSpellBlock =
     spellBlockMaxOverride != null
       ? Math.min(90, Math.max(0, Math.round(spellBlockMaxOverride)))
-      : Math.min(90, Math.max(0, ruleset.maxBlockChance + Math.round(db.sum('BASE', 'SpellBlockChanceMax'))));
+      : Math.min(90, Math.max(0, ruleset.maxBlockChance + Math.round(db.sum('BASE', 'SpellBlockChanceMax') +
+          (build.game === 'poe2' ? db.sum('BASE', 'BlockChanceMax') : 0))));
   const shieldBlockOverride = usingShield
     ? db.override(build.game === 'poe2' ? 'ShieldBlockChanceOverride' : 'ShieldBlockOverride')
     : null;
@@ -1528,7 +1529,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     ? 0
     : Math.min(maxAttackBlock, Math.max(0, Math.floor(rawAttackBlock + 1e-6)));
   db.setStat('BlockChance', blockChance);
-  let rawSpellBlock = cannotBlockSpells ? 0 : db.calcStat('SpellBlockChance').total;
+  let rawSpellBlock = cannotBlockSpells ? 0 : build.game === 'poe2'
+    ? db.sum('BASE', 'SpellBlockChance') * (1 + db.sum('INC', 'BlockChance') / 100) * db.more('BlockChance')
+    : db.calcStat('SpellBlockChance').total;
   if (!cannotBlockSpells && keystonePoolResult.versatileCombatant) {
     const finalOvercap = Math.max(0, Math.floor(rawAttackBlock + 1e-6) - maxAttackBlock);
     const deltaBonus = finalOvercap * 2 - keystonePoolResult.versatileCombatantSpellBlockBonus;
@@ -1538,7 +1541,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   }
   const spellBlockChance = cannotBlockSpells
     ? 0
-    : Math.min(maxSpellBlock, Math.max(0, Math.round(rawSpellBlock)));
+    : Math.min(maxSpellBlock, Math.max(0, build.game === 'poe2' ? blockChance + rawSpellBlock : Math.round(rawSpellBlock)));
   db.setStat('SpellBlockChance', spellBlockChance);
   const spellSuppressionChance = ruleset.supportsSpellSuppression &&
     !(build.game === 'poe1' && (db.flag('Acrobatics') || db.flag('ConvertSpellSuppressionToSpellDodge')))
@@ -2026,6 +2029,11 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   }
   const immortalCallPhysical = guardGem?.gemId === 'poe1_immortalcall' ? 1 + guardValue('PhysicalDamageTaken') / 100 : 1;
   const immortalCallElemental = guardGem?.gemId === 'poe1_immortalcall' ? 1 + guardValue('ElementalDamageTaken') / 100 : 1;
+  const nearestAllyTakenMult = build.game === 'poe2' ? 1 - clamp(db.sum('BASE', [
+    'DamageTakenFromNearestShadeBeforeLife',
+    'DamageTakenFromNearestTotemBeforeLife',
+    'DamageTakenFromNearestCompanionBeforeLife',
+  ]), 0, 90) / 100 : 1;
   const taken = (incoming: readonly number[], suppression: number) => {
     const shifted = types.map((_, j) => incoming.reduce((sum, hit, i) => sum + hit * conversion[i]![j]!, 0));
     return shifted.map((hit, i) => {
@@ -2062,7 +2070,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       ];
       const multiplier = Math.max(0, 1 + db.sum('INC', names) / 100) * db.more(names) * fortifyTakenMult;
       const guardMultiplier = i === 0 ? immortalCallPhysical : elemental ? immortalCallElemental : 1;
-      return afterResist * (1 - Math.max(0, reduction - overwhelm)) * multiplier * suppression * guardMultiplier * windDancerTaken;
+      return afterResist * (1 - Math.max(0, reduction - overwhelm)) * multiplier * suppression * guardMultiplier * windDancerTaken * nearestAllyTakenMult;
     });
   };
 
@@ -2184,8 +2192,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     : luck(clamp(chance - auraEnemyDb.sum('BASE', 'reduceEnemyBlock'), 0, 100) / 100,
       db.flag([stat + 'IsLucky', 'BlockIsLucky', 'BlockChanceLucky']), db.flag(stat + 'IsUnlucky'));
   const projectileBlock = Math.min(maxAttackBlock, defence.blockChance + db.sum('BASE', 'ProjectileBlockChance'));
-  const spellBlock = isPoe1 ? defence.spellBlockChance
-    : cannotBlockSpells ? 0 : Math.min(maxSpellBlock, defence.blockChance + defence.spellBlockChance);
+  const spellBlock = defence.spellBlockChance;
   const spellProjectileBlock = Math.min(maxSpellBlock, spellBlock + db.sum('BASE', 'ProjectileSpellBlockChance'));
   const effectiveBlock = [
     blockRoll(defence.blockChance, 'BlockChance'),
