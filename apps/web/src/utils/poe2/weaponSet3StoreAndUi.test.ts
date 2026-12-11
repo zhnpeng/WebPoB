@@ -123,6 +123,11 @@ describe('native Set III store transitions', () => {
     const gem = getGemsForGame('poe2').find(gem => gem.category === 'active')!;
     const granting = { ...weapon('granting', 'Sword'), explicits: [`Grants Level 1 ${gem.name.en} Skill`] };
     store.getState().addItem(granting, 'Weapon 1 Set 3');
+    // Without AdditionalWeaponSet while Set I is active, Set III item grants stay gated off (PoB2 parity).
+    store.getState().addGrantedSkillGroup({ label: 'Granted', gemId: gem.id, level: 1, source: 'Item:Weapon 1 Set 3:granting', slot: 'Weapon 1 Set 3' });
+    expect(store.getState().build.skills.some(group => group.source === 'Item:Weapon 1 Set 3:granting')).toBe(false);
+    // Switching to Set III (or enabling Gain an additional Weapon Set) admits the grant bound strictly to [3].
+    store.getState().setBuildMeta({ activeWeaponSet: 3 });
     store.getState().addGrantedSkillGroup({ label: 'Granted', gemId: gem.id, level: 1, source: 'Item:Weapon 1 Set 3:granting', slot: 'Weapon 1 Set 3' });
     expect(store.getState().build.skills.at(-1)?.weaponSets).toEqual([3]);
   });
