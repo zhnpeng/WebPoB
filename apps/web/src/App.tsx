@@ -10,6 +10,8 @@ import {
   LayoutDashboard,
   GitCompare,
   MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
   Shield,
   Sliders,
   Sparkles,
@@ -27,6 +29,7 @@ import { formatRemoteImportError } from './utils/importErrors';
 import type { CommandPaletteMode } from './components/CommandPaletteModal';
 import { BuildInspectorProvider } from './components/BuildInspector';
 import { containDialog } from './utils/experienceDialog';
+import { formatCompactChromeDps, readDesktopStatsCollapsed, shouldHandleTreeFocusShortcut, writeDesktopStatsCollapsed } from './utils/desktopWorkspaceChrome';
 
 const BuildOverview = lazyWithRetry(() => import('./components/BuildOverview').then(m => ({ default: m.BuildOverview })));
 const BuildCompare = lazyWithRetry(() => import('./components/BuildCompare').then(m => ({ default: m.BuildCompare })));
@@ -56,8 +59,15 @@ const NAV_TABS: Array<{ id: ActiveTab; labelKey: MessageKey; icon: typeof GitBra
 ];
 
 export function App() {
-  const { locale, activeTab, setActiveTab, build, calc, calcReady, dataLoading, ensureOfficialDataLoaded, ensureBuildCodecDataLoaded, ensureSecondaryDataLoaded, replaceBuild, loadSampleBuild, undo, redo } =
+  const { locale, activeTab, setActiveTab, treeFocusMode, setTreeFocusMode, toggleTreeFocusMode, build, calc, calcReady, dataLoading, ensureOfficialDataLoaded, ensureBuildCodecDataLoaded, ensureSecondaryDataLoaded, replaceBuild, loadSampleBuild, undo, redo } =
     useWebPobStore();
+  const isTreeFocusActive = activeTab === 'tree' && treeFocusMode;
+  // Resolve localStorage inside the helper's try/catch: its getter can throw too.
+  const [desktopStatsCollapsed, setDesktopStatsCollapsed] = useState<boolean>(() => readDesktopStatsCollapsed());
+  const toggleDesktopStats = useCallback(() => {
+    setDesktopStatsCollapsed(collapsed => !collapsed);
+  }, []);
+  useEffect(() => { writeDesktopStatsCollapsed(desktopStatsCollapsed); }, [desktopStatsCollapsed]);
   const [hashToast, setHashToast] = useState<string | null>(null);
   const [labsOpen, setLabsOpen] = useState(false);
   const openLabs = useCallback(() => setLabsOpen(true), []);
@@ -165,6 +175,26 @@ export function App() {
   // Global keyboard shortcuts (Ctrl/Cmd+K palette, ? cheatsheet, Ctrl/Cmd+Z undo, Ctrl/Cmd+Y or Shift+Z redo, 1-7 switch tabs)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const focusShortcut = shouldHandleTreeFocusShortcut({
+        key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey,
+        shiftKey: e.shiftKey, repeat: e.repeat,
+        targetTagName: target?.tagName, isContentEditable: target?.isContentEditable,
+      }, {
+        activeTab, commandPaletteOpen,
+        hasOpenModal: labsOpen || mobileStatsOpen || moreOpen || Boolean(document.querySelector('[role="dialog"][aria-modal="true"]')),
+      });
+      if (focusShortcut === 'toggle') {
+        e.preventDefault();
+        toggleTreeFocusMode();
+        return;
+      }
+      if (focusShortcut === 'exit' && treeFocusMode && !e.defaultPrevented &&
+          !document.querySelector('[data-testid="tree-tools-popover"], [role="dialog"], [role="menu"], [role="listbox"]')) {
+        e.preventDefault();
+        setTreeFocusMode(false);
+        return;
+      }
       // A contained dialog owns keyboard input. The palette may toggle itself.
       if (!commandPaletteOpen && document.querySelector('[role="dialog"][aria-modal="true"]')) {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') e.preventDefault();
@@ -206,7 +236,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [commandPaletteOpen, setActiveTab, undo, redo, openCommandPalette, closeCommandPalette]);
+  }, [activeTab, treeFocusMode, setTreeFocusMode, toggleTreeFocusMode, labsOpen, mobileStatsOpen, moreOpen, commandPaletteOpen, setActiveTab, undo, redo, openCommandPalette, closeCommandPalette]);
 
   // Auto-load shared build from URL query (?import=https://pobb.in/... or poe.ninja/poe2/pob/...) or hash (#pob=...)
   useEffect(() => {
@@ -347,6 +377,10 @@ export function App() {
   }, []);
 
   const ready = calcReady && !dataLoading;
+  const compactDps = formatCompactChromeDps(calc.offence.fullDps ?? calc.offence.totalDps);
+  const desktopStatsLabel = desktopStatsCollapsed
+    ? uiText(locale, '展开属性面板', 'Show stats sidebar', '展開屬性面板')
+    : uiText(locale, '收起属性面板', 'Hide stats sidebar', '收起屬性面板');
   const mobileDps = Math.round(calc.offence.fullDps ?? calc.offence.totalDps);
   const compactMobileDps =
     mobileDps >= 1_000_000
@@ -357,13 +391,15 @@ export function App() {
 
   return (
     <BuildInspectorProvider><div className="h-[100dvh] w-full flex flex-col bg-[#0b0d12] text-zinc-100 overflow-hidden">
-      <TopBar onOpenCommandPalette={() => openCommandPalette('command')} onOpenLabs={openLabs} />
+      <div data-testid="workspace-topbar" className={isTreeFocusActive ? 'hidden' : 'shrink-0'}>
+        <TopBar onOpenCommandPalette={() => openCommandPalette('command')} onOpenLabs={openLabs} />
+      </div>
 
       <div className="flex-1 flex min-h-0 overflow-hidden relative">
         {/* Desktop fixed sidebar */}
-        <div className="hidden md:flex shrink-0 h-full">
+        {!desktopStatsCollapsed && !isTreeFocusActive && <div className="hidden md:flex shrink-0 h-full">
           <SidebarStats />
-        </div>
+        </div>}
 
         {/* Mobile slide-over stats drawer */}
         {mobileStatsOpen && (
@@ -389,7 +425,21 @@ export function App() {
 
         <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
           {/* PoB Navigation Tab Strip */}
-          <nav className="h-10 shrink-0 border-b border-[#232838] bg-[#10131c] px-2 md:px-3 flex items-center gap-1 overflow-x-auto select-none">
+          <nav className={`h-10 md:h-9 shrink-0 border-b border-[#232838] bg-[#10131c] px-2 md:px-3 ${isTreeFocusActive ? 'hidden' : 'flex'} items-center gap-1 overflow-x-auto select-none`}>
+            <button
+              type="button"
+              onClick={toggleDesktopStats}
+              data-testid="desktop-stats-toggle"
+              aria-expanded={!desktopStatsCollapsed}
+              aria-label={desktopStatsLabel}
+              title={desktopStatsLabel}
+              className="hidden md:inline-flex items-center gap-1 px-1.5 py-1 rounded border border-amber-500/30 bg-amber-500/10 text-amber-200 text-xs shrink-0 cursor-pointer whitespace-nowrap"
+            >
+              {desktopStatsCollapsed ? <PanelLeftOpen className="w-3.5 h-3.5" /> : <PanelLeftClose className="w-3.5 h-3.5" />}
+              {desktopStatsCollapsed
+                ? <span data-testid="desktop-stats-collapsed-dps" className="font-mono text-[11px]">{uiText(locale, `面板 · ${ready ? compactDps : '—'}`, `Stats · ${ready ? compactDps : '—'}`, `面板 · ${ready ? compactDps : '—'}`)}</span>
+                : <span>{uiText(locale, '面板', 'Stats', '面板')}</span>}
+            </button>
             <button
               type="button"
               onClick={() => setMobileStatsOpen(true)}
@@ -487,7 +537,7 @@ export function App() {
           </div>
         </main>
       </div>
-      <nav aria-label={uiText(locale, '移动主导航', 'Mobile primary navigation', '行動主導覽')} className="experience-bottom-nav md:hidden">
+      <nav aria-label={uiText(locale, '移动主导航', 'Mobile primary navigation', '行動主導覽')} className="experience-bottom-nav md:hidden" style={isTreeFocusActive ? { display: 'none' } : undefined}>
         {([{ id: 'overview' as const, label: uiText(locale, '总览', 'Overview', '總覽'), icon: LayoutDashboard }, { id: 'tree' as const, label: t(locale, 'nav.tree'), icon: GitBranch }, { id: 'skills' as const, label: t(locale, 'nav.skills'), icon: Sparkles }, { id: 'items' as const, label: t(locale, 'nav.items'), icon: Shield }]).map(({ id, label, icon: Icon }) => <button type="button" key={id} aria-current={activeTab === id ? 'page' : undefined} onClick={() => setActiveTab(id)}><Icon size={18} /><span>{label}</span></button>)}
         <button type="button" data-testid="mobile-more" aria-expanded={moreOpen} aria-haspopup="dialog" onClick={() => setMoreOpen(true)}><MoreHorizontal size={18} /><span>{uiText(locale, '更多', 'More')}</span></button>
       </nav>

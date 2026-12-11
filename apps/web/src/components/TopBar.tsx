@@ -210,7 +210,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
       className="shrink-0 rounded border border-amber-500/50 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">Beta</button>
   ) : null;
   return (
-    <header className="h-12 md:h-14 shrink-0 border-b border-[#252b3d] bg-[#10131c] px-2.5 md:px-3 xl:px-4 flex items-center justify-between gap-2 md:gap-2.5 select-none relative z-30">
+    <header className="h-12 shrink-0 border-b border-[#252b3d] bg-[#10131c] px-2.5 md:px-3 xl:px-4 flex items-center justify-between gap-2 md:gap-2.5 select-none relative z-30">
       {treeVersionError && <div role="alert" className="absolute top-full inset-x-0 bg-rose-950 px-3 py-2 text-xs text-rose-100 break-words">{treeVersionError}</div>}
       {/* Mobile Compact Header (< md) */}
       <div className="flex md:hidden items-center justify-between gap-2 w-full min-w-0">
