@@ -987,6 +987,8 @@ export function xmlToBuild(xml: string): Build {
   const isPoe2 =
     /<PathOfBuilding2\b/i.test(trimmedXml) ||
     /className="(?:Sorceress|Monk|Warrior|Mercenary|Huntress|Druid)"/i.test(trimmedXml) ||
+    /ascendClassName="(?:Master at Arms|Knight|Paladin|Infiltrator|Warband|Stormweaver|Chronomancer|Infernalist|Blood Mage|Lich|Titan|Warbringer|Smith of Kitava|Invoker|Acolyte of Chayula|Witchhunter|Gemling Legionnaire|Tactician|Amazon|Ritualist|Oracle|Shaman)"/i.test(trimmedXml) ||
+    /treeVersion="1_0"/i.test(trimmedXml) ||
     /weaponSet1Nodes="/i.test(trimmedXml);
   const game: GameId = isPoe2 ? 'poe2' : 'poe1';
 
