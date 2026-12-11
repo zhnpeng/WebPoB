@@ -870,7 +870,11 @@ export function hydrateCompactTree(payload: CompactTreePayload): PassiveTreeData
               Object.entries(cn.co).map(([cls, opt]) => [cls, {
                 name: opt.en, nameZh: opt.zh, nameZhTw: opt.zhTw,
                 stats: opt.st,
-                statsZh: opt.sz?.map((line, i) => interpolateLocaleStat(line, opt.st[i] ?? '')),
+                statsZh: opt.sz?.map((line, i) => {
+                  const enLine = opt.st[i] ?? '';
+                  const interpolated = interpolateLocaleStat(line, enLine);
+                  return sanitizePoe2ClassOptionStatZh(interpolated, enLine) ?? interpolated;
+                }),
                 statsZhTw: opt.szTw?.map((line, i) => interpolateLocaleStat(line, opt.st[i] ?? '')),
               }]),
             ),
