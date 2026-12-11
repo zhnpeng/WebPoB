@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import poe1Fixtures from '../fixtures/ninja/poe1-builds.json' with { type: 'json' };
 import poe2Fixtures from '../fixtures/ninja/poe2-builds.json' with { type: 'json' };
 import cnFixtures from '../fixtures/ninja/cn-share-links.json' with { type: 'json' };
+import { poe2V1Definitions } from './poe2/v1-e2e.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -6958,6 +6959,8 @@ function getFunctionalDefinitions(builds = [], gameFilter = 'all') {
       verifyIssue13CharacterImportGuidance],
     ['both', 'fn-issue15-equipment-paperdoll-icons', 'Issue #15 poe.ninja-style Equipment Paperdoll & Item Artwork (PoE 2 & PoE 1, zh-TW/zh-CN/en, Unique vs Base vs Fallback, Desktop/Mobile 0 overflow)',
       (port, viewport) => verifyIssue15EquipmentPaperdollIcons(port, viewport, builds)],
+    ...poe2V1Definitions({ functionalViewport, cdpClick, waitForBrowser, inspectFunctionalTab,
+      navButton, visible, setMobileMenu, withClipboardLock, baseUrl: BASE_URL }),
   ];
   return definitions.map(([game, id, title, verify, desktopOnly]) => ({
     game, id, title, verify, desktopOnly,
