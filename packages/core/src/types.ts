@@ -676,6 +676,10 @@ export interface TreeSpec {
 export interface ItemSetSpec {
   id: string;
   title: string;
+  /** Active weapon set supported by the runtime for this loadout. */
+  weaponSet?: WeaponSetId;
+  /** Imported weapon set beyond runtime support; clear when switching to Set 1 or 2. */
+  rawWeaponSet?: number;
   equipped: Partial<Record<EquipmentSlotId, string>>;
   activeFlaskSlots?: Partial<Record<EquipmentSlotId, boolean>>;
 }
