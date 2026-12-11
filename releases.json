@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.3",
+      "tag": "v0.9.3",
+      "commit": "16aeaa4",
+      "deploymentId": "cb599bf6-6eb3-4cca-8aaa-996d90f1dbe1",
+      "previewUrl": "https://cb599bf6.webpob.pages.dev",
+      "branch": "main",
+      "notes": "PoE 2 1.0 Fully Broken Armour config & calc parity (Issue #22), used/total passive & weapon set points bar (Issue #23), ReDoS-safe regex tree search & 164x typing lag fix (Issues #24/#25), 22 Trap base craft affixes, and official zh-TW terminology alignment",
+      "status": "active",
+      "deployedAt": "2026-12-11T13:42:49.626Z"
+    },
+    {
       "version": "0.9.2",
       "tag": "v0.9.2",
       "commit": "13cc5e9",
@@ -11,7 +22,7 @@
       "previewUrl": "https://b4154aa3.webpob.pages.dev",
       "branch": "main",
       "notes": "PoE 2 1.0 full gem & item icon overhaul (+354 1.0 gem icons, 862/862 cuttable gems, Sword/Dagger/Trap atlases + preserved historical artwork) and Round 1 trilingual/search/reverse-lookup fixes",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-11T12:17:31.030Z"
     },
     {
@@ -641,5 +652,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-11T12:17:31.031Z"
+  "updatedAt": "2026-12-11T13:42:49.626Z"
 }
