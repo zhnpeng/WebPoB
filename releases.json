@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.1",
+      "tag": "v0.9.1",
+      "commit": "a66cdf6",
+      "deploymentId": "fceb770e-1695-4b08-a941-5d6e58d3699e",
+      "previewUrl": "https://fceb770e.webpob.pages.dev",
+      "branch": "main",
+      "notes": "PoE 2 1.0.0.1 polish & trilingual fixes: Duelist/Shadow gem class filters, authentic metadata/stats & per-second ManaPerMinute costs for new gems, Trap Rare Workbench tab, 20 new rune CN/TW translations + calc/WeGame/Trap runtime fixes, 104 new 1.0 anoint recipes, and 1,285 PoE 1 + 1,824 PoE 2 official Traditional Chinese unique names",
+      "status": "active",
+      "deployedAt": "2026-12-11T10:07:30.642Z"
+    },
+    {
       "version": "0.9.0",
       "tag": "v0.9.0",
       "commit": "17824a8",
@@ -11,7 +22,7 @@
       "previewUrl": "https://e45ed203.webpob.pages.dev",
       "branch": "main",
       "notes": "PoE 2 1.0.0.1 Day-0 Full Content Drop: +379 new playable Active & Support gems (1,365 total) with complete Lv.1-40 curves & trilingual descriptions, +124 new 1.0 weapon/armour bases (1,856 total: 1H/2H Swords, Daggers, 22 Shadow Trap Tools, Staves, Armours) with Trap slot/workbench support, +17 new 1.0 Runes & Legacy augments (322 total) with Sword/Dagger/Trap socket support, refreshed zh-TW overlay & 1,494 manifest hashes",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-11T08:49:04.388Z"
     },
     {
@@ -619,5 +630,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-11T08:49:04.388Z"
+  "updatedAt": "2026-12-11T10:07:30.642Z"
 }
