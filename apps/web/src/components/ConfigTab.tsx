@@ -1389,6 +1389,28 @@ export function ConfigTab() {
               </label>
             )}
 
+            {isVisible('conditionFullMana') && (
+              <label className="flex min-w-0 items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid="config-conditionFullMana"
+                  checked={Boolean(cfg.rawInputs?.conditionFullMana)}
+                  onChange={(e) => updateConfig({
+                    rawInputs: { ...(cfg.rawInputs ?? {}), conditionFullMana: e.target.checked },
+                  })}
+                  className="accent-sky-400 shrink-0"
+                />
+                <span className="min-w-0 break-words">
+                  {uiText(
+                    locale,
+                    '处于满魔力状态 (>90% 魔力 · 触发天顶等)',
+                    'Are you on Full Mana? (>90% Mana, e.g. Zenith)',
+                    '處於滿魔力狀態 (>90% 魔力・觸發極盛等)',
+                  )}
+                </span>
+              </label>
+            )}
+
             {isVisible('buffArcaneSurge') && (
               <label className="flex min-w-0 items-center gap-2 cursor-pointer">
                 <input

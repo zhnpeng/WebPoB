@@ -130,6 +130,7 @@ interface BuildMechanicsSignals {
   hasCritInvestment: boolean;
   hasEvasionInvestment: boolean;
   hasLowLifeSetup: boolean;
+  hasFullManaCondition: boolean;
   dealsDamage: Record<DamageType, boolean>;
   hasIgnite: boolean;
   hasBleed: boolean;
@@ -232,6 +233,7 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
   let hasBanner = false;
   let hasGuardSkill = false;
   let hasSigilOfPower = false;
+  let hasFullManaCondition = false;
 
   const dmgByType = calc?.offence?.damageByType;
   const dealsDamage: Record<DamageType, boolean> = {
@@ -260,7 +262,18 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
         hasSigilOfPower = true;
       }
       if (!def) continue;
-      corpusParts.push(def.name.en, def.name.zh, ...def.stats);
+      corpusParts.push(def.name.en, def.name.zh, def.name.zhTw ?? '', ...def.stats);
+      const modGroups = [
+        def.compiledMods,
+        ...Object.values(def.levelScaling ?? {}).map((level) => level.compiledMods),
+        ...(def.parts ?? []).flatMap((part) => [
+          part.compiledMods,
+          ...Object.values(part.levels ?? {}).map((level) => level.compiledMods),
+        ]),
+      ];
+      hasFullManaCondition ||= modGroups.some((mods) => mods?.some((mod) => mod.tags?.some(
+        (tag) => tag.type === 'Condition' && tag.var === 'FullMana' && !tag.neg,
+      )));
       const tagsLower = new Set([
         ...def.tags.map((t) => t.toLowerCase()),
         ...(def.skillTypes ?? []).map((t) => t.toLowerCase()),
@@ -387,6 +400,8 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
     hasCritInvestment,
     hasEvasionInvestment,
     hasLowLifeSetup,
+    hasFullManaCondition:
+      hasFullManaCondition || /\bfull mana\b|above 90%.*mana|\bzenith\b|满魔力|滿魔力|天顶|極盛/.test(corpus),
     dealsDamage,
     hasIgnite: (calc?.offence?.igniteDps ?? 0) > 0 || /\bignite\b|\bburning\b|点燃|點燃|燃烧/.test(corpus),
     hasBleed: (calc?.offence?.bleedDps ?? 0) > 0 || /\bbleed|\bbleeding\b|流血/.test(corpus),
@@ -791,6 +806,17 @@ export function analyzeConfigRelevance(
     keywords: ['full life', 'damage on full life', '满血', '滿血'],
     mechanicallyRelevant: /\bfull life\b|满血|滿血/.test(sig.corpus),
     isCustomized: Boolean(cfg.conditionFullLife || raw.conditionFullLife),
+  });
+
+  pushControl({
+    id: 'conditionFullMana',
+    section: 'buffsAndAilments',
+    labelEn: 'Are you on Full Mana? (>90% Mana, e.g. Zenith)',
+    labelZhCn: '处于满魔力状态 (>90% 魔力 · 触发天顶等)',
+    labelZhTw: '處於滿魔力狀態 (>90% 魔力・觸發極盛等)',
+    keywords: ['full mana', 'zenith', '90%', 'mana', '满魔力', '滿魔力', '天顶', '極盛'],
+    mechanicallyRelevant: sig.hasFullManaCondition,
+    isCustomized: Boolean(raw.conditionFullMana),
   });
 
   pushControl({
