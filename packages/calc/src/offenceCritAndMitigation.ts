@@ -120,6 +120,7 @@ export interface OffenceCriticalHitResult {
   penetrationByType: Partial<Record<DamageType, number>>;
   damageTakenIncByType: Partial<Record<DamageType, number>>;
   damageTakenMoreByType: Partial<Record<DamageType, number>>;
+  fullyBrokenArmourDamageTakenByType?: Partial<Record<DamageType, number>>;
 }
 export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): OffenceCriticalHitResult {
   const {
@@ -611,6 +612,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
   const penetrationByType: Partial<Record<DamageType, number>> = {};
   const damageTakenIncByType: Partial<Record<DamageType, number>> = {};
   const damageTakenMoreByType: Partial<Record<DamageType, number>> = {};
+  const fullyBrokenArmourDamageTakenByType: Partial<Record<DamageType, number>> = {};
 
   const { enabled: poe2ArmourBroken, fullyBroken: poe2ArmourFullyBroken,
     brokenAmount, canBreakBelowZero } = resolvePoe2ArmourBreak(build, skillDb, groupEnemyDb, flags, kwFlags);
@@ -715,6 +717,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
       typeDmgTakenMore *= groupEnemyDb.more('PhysicalDamageTaken', flags, kwFlags);
       if (poe2ArmourFullyBroken) {
         typeDmgTakenInc += poe2ArmourBrokenEffect;
+        if (poe2ArmourBrokenEffect > 0) fullyBrokenArmourDamageTakenByType[dt] = poe2ArmourBrokenEffect;
       }
       const baseEnemyArmour = Math.max(
         0,
@@ -786,6 +789,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
         (poe2ArmourBreakAllHits || skillDb.flag(`ArmourBreak${dt}DamageTaken`, flags, kwFlags))
       ) {
         typeDmgTakenInc += poe2ArmourBrokenEffect;
+        if (poe2ArmourBrokenEffect > 0) fullyBrokenArmourDamageTakenByType[dt] = poe2ArmourBrokenEffect;
       }
       const hasRakiata =
         linkedSupportNames.has("rakiata's flow") ||
@@ -913,6 +917,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
       typeDmgTakenMore *= groupEnemyDb.more('ChaosDamageTaken', flags, kwFlags);
       if (poe2ArmourBreakAllHits) {
         typeDmgTakenInc += poe2ArmourBrokenEffect;
+        if (poe2ArmourBrokenEffect > 0) fullyBrokenArmourDamageTakenByType[dt] = poe2ArmourBrokenEffect;
       }
       const chaosPen = skillDb.sum('BASE', 'ChaosPenetration', flags, kwFlags);
       const baseChaosEnemyRes =
@@ -1033,5 +1038,6 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
     penetrationByType,
     damageTakenIncByType,
     damageTakenMoreByType,
+    fullyBrokenArmourDamageTakenByType,
   };
 }
