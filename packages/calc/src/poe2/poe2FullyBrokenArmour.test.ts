@@ -108,7 +108,11 @@ describe('PoE 2 Fully Broken Armour mechanisms', () => {
     expect(auraEnemyDb.getEvalContext().conditions).toMatchObject({ ArmourFullyBroken: false, ArmourPartiallyBroken: true });
   });
 
-  it.each([0, 5000, 90000])('applies enemy base/increased/more armour before break amount %s', amount => {
+  it.each([
+    [0, -15000],
+    [5000, 27000],
+    [90000, -15000],
+  ])('matches upstream PoB 2 enemy armour floor and BASE-before-INC/MORE break ordering for amount %s', (amount, remaining) => {
     const build = buildFor();
     const hit = physicalHit(build);
     build.config.enemyArmour = 15000;
@@ -119,11 +123,29 @@ describe('PoE 2 Fully Broken Armour mechanisms', () => {
         auraEnemyDb.addMod({ name: 'Armour', type, value, flags: 0, keywordFlags: 0, source: 'Synthetic' });
       }
     });
-    // (15000 + 5000) * 1.5 * 1.2 = 36000; the signed floor uses this same base.
-    const remaining = amount === 0 ? -36000 : Math.max(-36000, 36000 - amount);
+    // Upstream be5bcfb CalcOffence.lua:4452-4455: floor is -Config BASE (-15000);
+    // partial break subtracts from BASE before INC/MORE: (15000 + 5000 - 5000) * 1.5 * 1.2 = 27000.
     const pdr = remaining / (Math.abs(remaining) + getRuleset('poe2').armourFormulaFactor * hit);
     expect(result.damageByType.Physical.average / hit).toBeCloseTo(
       (1 - Math.min(0.75, pdr)) * (amount === 0 ? 1.25 : 1), 4);
+  });
+
+  it('applies Nearby Enemies increased Armour before partial break scaling while capping below-zero at Config base', () => {
+    const build = buildFor();
+    const hit = physicalHit(build);
+    const factor = getRuleset('poe2').armourFormulaFactor;
+    build.config.enemyArmour = 15000;
+    build.config.customMods = `${belowZero}\nNearby Enemies have 50% increased Armour`;
+
+    // Partial break 5000: (15000 - 5000) * 1.5 = 15000
+    build.config.rawInputs = { conditionEnemyArmourBroken: true, multiplierArmourBreak: 5000 };
+    const partialPdr = 15000 / (15000 + factor * hit);
+    expect(physicalHit(build) / hit).toBeCloseTo(1 - partialPdr, 4);
+
+    // Full break below zero: floor stays at -15000 (not -22500)
+    build.config.rawInputs = { conditionEnemyArmourBroken: true, multiplierArmourBreak: 0 };
+    const belowZeroPdr = -15000 / (15000 + factor * hit);
+    expect(physicalHit(build) / hit).toBeCloseTo((1 - belowZeroPdr) * 1.25, 4);
   });
 
   it.each([0, 50, 100])('evaluates signed armour separately for non-crits and crits (%s%% base crit)', crit => {

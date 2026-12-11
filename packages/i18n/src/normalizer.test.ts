@@ -824,4 +824,23 @@ describe('PoE 2 1.0 skill, notable, and class-option localization', () => {
     // Preserve legacy 2-argument caller behavior
     expect(localizeStatLine('+10% to all Elemental Resistances', 'zh-TW').replace(/\s/g, '')).toBe('+10%全部元素抗性');
   });
+
+  it('round-trips all 7 PoE 2 1.0 Trap craft affix templates losslessly in CN and TW', () => {
+    const trapLines = [
+      '12% increased Cooldown Recovery Rate for throwing Traps',
+      '+1 to Trap Limit',
+      'Skills which Throw Traps have +1 Cooldown Use',
+      '18% increased Hazard Area of Effect',
+      '25% increased Hazard Immobilisation buildup',
+      '30% increased Immobilisation Buildup with Ambushing Skills',
+      'You can apply +1 Maximum Impales on targets',
+    ];
+    for (const en of trapLines) {
+      for (const locale of ['zh-CN', 'zh-TW'] as const) {
+        const localized = localizeStatLine(en, locale, 'poe2');
+        expect(localized).not.toMatch(/[A-Za-z]/);
+        expect(normalizeStatLineToEn(localized, 'poe2')).toBe(en);
+      }
+    }
+  });
 });

@@ -719,16 +719,26 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
         typeDmgTakenInc += poe2ArmourBrokenEffect;
         if (poe2ArmourBrokenEffect > 0) fullyBrokenArmourDamageTakenByType[dt] = poe2ArmourBrokenEffect;
       }
-      const baseEnemyArmour = Math.max(
-        0,
-        (build.config.enemyArmour + groupEnemyDb.sum('BASE', 'Armour')) *
-          Math.max(0, 1 + groupEnemyDb.sum('INC', 'Armour') / 100) *
-          groupEnemyDb.more('Armour'),
-      );
-      const armourFloor = canBreakBelowZero ? -baseEnemyArmour : 0;
-      const eArm = !poe2ArmourBroken ? baseEnemyArmour
-        : brokenAmount >= 1 ? Math.max(armourFloor, baseEnemyArmour - brokenAmount)
-        : armourFloor;
+      const configuredEnemyArmour = Math.max(0, build.config.enemyArmour);
+      const enemyArmourBase =
+        build.config.enemyArmour +
+        groupEnemyDb.sum('BASE', 'Armour') +
+        skillDb.sum('BASE', 'EnemyArmour', flags, kwFlags);
+      const enemyArmourMult =
+        Math.max(
+          0,
+          1 + (groupEnemyDb.sum('INC', 'Armour') + skillDb.sum('INC', 'EnemyArmour', flags, kwFlags)) / 100,
+        ) *
+        groupEnemyDb.more('Armour') *
+        skillDb.more('EnemyArmour', flags, kwFlags);
+      // Upstream PoB 2 CalcOffence.lua:4452-4455: below-zero floor uses only Config BASE armour,
+      // while partial multiplierArmourBreak subtracts from BASE armour before INC/MORE scaling.
+      const armourFloor = canBreakBelowZero ? -configuredEnemyArmour : 0;
+      const eArm = !poe2ArmourBroken
+        ? Math.max(0, enemyArmourBase * enemyArmourMult)
+        : brokenAmount >= 1
+          ? Math.max(armourFloor, (enemyArmourBase - brokenAmount) * enemyArmourMult)
+          : armourFloor;
       const isEnemyCrushed =
         (skillDb.flag('CrushesEnemiesOnHit', flags, kwFlags) ||
           Boolean(build.config.rawInputs?.conditionEnemyCrushed) ||

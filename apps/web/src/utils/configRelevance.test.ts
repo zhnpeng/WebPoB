@@ -73,7 +73,10 @@ describe('PoE 2 Fully Broken Armour relevance', () => {
 
   it.each([
     [{ enemyIsArmourBroken: true }, true],
+    [{ conditionEnemyArmourFullyBroken: true }, true],
+    [{ enemyIsArmourBroken: false, conditionEnemyArmourFullyBroken: true }, false],
     [{ enemyIsArmourBroken: true, conditionEnemyArmourBroken: false }, false],
+    [{ conditionEnemyArmourFullyBroken: true, conditionEnemyArmourBroken: false }, false],
     [{ multiplierArmourBreak: 250 }, true],
     [{ multiplierArmourBreak: 0 }, false],
   ])('honors legacy checkbox precedence and partial amounts: %j', (rawInputs, customized) => {
