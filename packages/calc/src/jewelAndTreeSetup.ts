@@ -1,6 +1,8 @@
 import { filterPoe2LimitedJewels, getPoe2TimeLostRadiusScale, resolvePoe2JewelRadiusLabel } from './poe2/jewelAndTreePoe2.js';
 import { computeSmallPassiveEffectMultiplier } from './ascendancyMods.js';
 import {
+  getInactiveWeaponSetNodeIds,
+  isSlotActiveForWeaponSet,
   ModFlag,
   type Build,
   type GameId,
@@ -141,20 +143,7 @@ function getActiveEquippedItemsForAnoints(build: Build): Item[] {
 
   for (const [slot, itemId] of Object.entries(build.equipped)) {
     if (!itemId) continue;
-    if (build.game === 'poe2') {
-      if (
-        build.activeWeaponSet === 1 &&
-        (slot === 'Weapon 1 Swap' || slot === 'Weapon 2 Swap')
-      ) {
-        continue;
-      }
-      if (
-        build.activeWeaponSet === 2 &&
-        (slot === 'Weapon 1' || slot === 'Weapon 2')
-      ) {
-        continue;
-      }
-    }
+    if (build.game === 'poe2' && !isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game)) continue;
     const item = build.items[itemId];
     if (item) items.push(item);
   }
@@ -872,10 +861,7 @@ export function resolveActiveSocketedJewels(
 
   const inactiveWeaponSetNodes = new Set<number>();
   if (build.game === 'poe2') {
-    const inactiveList =
-      build.activeWeaponSet === 2
-        ? build.tree.weaponSet1NodeIds
-        : build.tree.weaponSet2NodeIds;
+    const inactiveList = getInactiveWeaponSetNodeIds(build.tree, build.activeWeaponSet);
     for (const id of inactiveList ?? []) {
       inactiveWeaponSetNodes.add(id);
     }

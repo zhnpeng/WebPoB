@@ -3,6 +3,9 @@
  * and passive tree nodes (`Grants Skill: Level X <Skill>` / `Triggers Level X <Skill>`),
  * enabling players to create support-linkable skill groups in 1 click (PoE 1 & PoE 2 1.0).
  */
+
+import { hasPoe2AdditionalWeaponSet } from './poe2/weaponSets.js';
+import { getAllWeaponSetNodeIds, getWeaponSetNodeIds, isSlotActiveForWeaponSet, getWeaponSetForSlot, ALL_WEAPON_SETS } from '@webpob/core';
 import type { Build, EquipmentSlotId, GemDefinition, LocalizedText, WeaponSetId } from '@webpob/core';
 import { areNodeUnlockConstraintsMet, getSelectedPassiveVariantEffect, resolvePassiveUnlockSet, getGemsForGame, getTreeForGame, resolveGemFromPobRef } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
@@ -90,16 +93,6 @@ function resolveGrantedGem(game: Build['game'], skillName: string): GemDefinitio
   );
 }
 
-function isActiveSlotForWeaponSet(slot: EquipmentSlotId, activeWeaponSet: WeaponSetId): boolean {
-  if (activeWeaponSet === 3) {
-    return slot !== 'Weapon 1' && slot !== 'Weapon 2' && slot !== 'Weapon 1 Swap' && slot !== 'Weapon 2 Swap';
-  }
-  if (activeWeaponSet === 2) {
-    return slot !== 'Weapon 1' && slot !== 'Weapon 2' && slot !== 'Weapon 1 Set 3' && slot !== 'Weapon 2 Set 3';
-  }
-  return slot !== 'Weapon 1 Swap' && slot !== 'Weapon 2 Swap' && slot !== 'Weapon 1 Set 3' && slot !== 'Weapon 2 Set 3';
-}
-
 const GRANTED_SKILL_LOCALIZED_RE =
   /^(?:获得技能|赋予技能|獲得技能|賦予技能)\s*[：:]\s*(?:(?:等级|等級)\s*\d+\s*)?(.+?)$/;
 
@@ -160,12 +153,14 @@ export function discoverGrantedSkills(
     const alreadyLinkedGroupId = findExistingGroupId(sourceTag, skillNameRaw, gem, slot);
     let weaponSets: WeaponSetId[] | undefined;
     if (build.game === 'poe2') {
-      if (slot?.startsWith('Weapon ')) weaponSets = slot.includes('Swap') ? [2] : [1];
-      else if (sourceNodeId === undefined || build.tree.allocatedNodeIds.includes(sourceNodeId)) weaponSets = [1, 2];
+      const slotSet = getWeaponSetForSlot(slot);
+      if (slotSet !== null) weaponSets = [slotSet];
+      else if (sourceNodeId === undefined || build.tree.allocatedNodeIds.includes(sourceNodeId)) weaponSets = [...ALL_WEAPON_SETS];
       else {
         weaponSets = [];
         if (build.tree.weaponSet1NodeIds?.includes(sourceNodeId)) weaponSets.push(1);
         if (build.tree.weaponSet2NodeIds?.includes(sourceNodeId)) weaponSets.push(2);
+        if (build.tree.weaponSet3NodeIds?.includes(sourceNodeId)) weaponSets.push(3);
       }
     }
     candidates.push({
@@ -184,11 +179,14 @@ export function discoverGrantedSkills(
     });
   };
 
+  const thirdSetUnlocked = build.activeWeaponSet === 3 || hasPoe2AdditionalWeaponSet(build);
+
   // 1. Equipped items (respecting active Weapon Set & active Flask/Charm toggles unless includeInactive)
   for (const [rawSlot, itemId] of Object.entries(build.equipped)) {
     if (!itemId) continue;
     const slot = rawSlot as EquipmentSlotId;
-    if (!includeInactive && !isActiveSlotForWeaponSet(slot, build.activeWeaponSet)) continue;
+    if (build.game === 'poe2' && getWeaponSetForSlot(slot) === 3 && !thirdSetUnlocked) continue;
+    if (!includeInactive && !isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game)) continue;
     if (!includeInactive && (slot.startsWith('Flask ') || slot.startsWith('Charm ')) && !build.activeFlaskSlots?.[slot]) {
       continue;
     }
@@ -214,10 +212,8 @@ export function discoverGrantedSkills(
   // 2. Allocated passive & ascendancy nodes
   const tree = getTreeForGame(build.game, build.tree.treeVersion);
   const wsNodes = includeInactive
-    ? [...(build.tree.weaponSet1NodeIds ?? []), ...(build.tree.weaponSet2NodeIds ?? [])]
-    : build.activeWeaponSet === 2
-      ? build.tree.weaponSet2NodeIds ?? []
-      : build.tree.weaponSet1NodeIds ?? [];
+    ? getAllWeaponSetNodeIds(build.tree)
+    : getWeaponSetNodeIds(build.tree, build.activeWeaponSet);
   const activeNodeIds = new Set<number>([...build.tree.allocatedNodeIds, ...wsNodes]);
 
   const unlockSet = resolvePassiveUnlockSet(tree, activeNodeIds, build.tree.masteryEffects, build.ascendancyId);

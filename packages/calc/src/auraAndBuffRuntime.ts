@@ -1,5 +1,9 @@
 /** Aura candidate discovery, equipped-item hooks and pre-pass buff activation. */
 import {
+  getWeaponSetNodeIds,
+  isSlotActiveForWeaponSet,
+  getWeaponSetForSlot,
+  getWeaponSlotsForSet,
   KeywordFlag,
   ModFlag,
   type Build,
@@ -237,18 +241,10 @@ export function stripSupportSuffix(name: string): string {
 
 export function getActiveEquippedItemsSimple(build: Build): Array<{ slot: EquipmentSlotId; item: Item }> {
   const result: Array<{ slot: EquipmentSlotId; item: Item }> = [];
-  const hasSwap = Boolean(
-    build.equipped['Weapon 1 Swap'] || build.equipped['Weapon 2 Swap'],
-  );
   for (const [slotKey, itemId] of Object.entries(build.equipped)) {
     if (!itemId) continue;
     const slot = slotKey as EquipmentSlotId;
-    if (build.activeWeaponSet === 1 && (slot === 'Weapon 1 Swap' || slot === 'Weapon 2 Swap')) {
-      continue;
-    }
-    if (build.activeWeaponSet === 2 && hasSwap && (slot === 'Weapon 1' || slot === 'Weapon 2')) {
-      continue;
-    }
+    if (!isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game)) continue;
     const item = build.items[itemId];
     if (item) result.push({ slot, item });
   }
@@ -612,9 +608,8 @@ export function resolvePoe2SkillGroupSourceWeaponSet(
   group: SkillGroup,
   activeWeaponSet: WeaponSetId,
 ): WeaponSetId {
-  if (group.slot === 'Weapon 1 Set 3' || group.slot === 'Weapon 2 Set 3') return 3;
-  if (group.slot === 'Weapon 1 Swap' || group.slot === 'Weapon 2 Swap') return 2;
-  if (group.slot === 'Weapon 1' || group.slot === 'Weapon 2') return 1;
+  const slotSet = getWeaponSetForSlot(group.slot);
+  if (slotSet !== null) return slotSet;
   if (
     group.weaponSets &&
     group.weaponSets.length > 0 &&
@@ -653,7 +648,7 @@ export function buildInactiveWeaponSetGemBonusDb(
 
   const scopedDb = new ModDB();
   const activeWeaponSlots: readonly EquipmentSlotId[] =
-    build.activeWeaponSet === 2 ? ['Weapon 1 Swap', 'Weapon 2 Swap'] : ['Weapon 1', 'Weapon 2'];
+    Object.values(getWeaponSlotsForSet(build.activeWeaponSet));
   const isFromActiveWeaponSlot = (source: string): boolean =>
     source.startsWith('Focus Effect (') ||
     source.startsWith('Quiver Effect (') ||
@@ -683,7 +678,7 @@ export function buildInactiveWeaponSetGemBonusDb(
   }
 
   const sourceSlots: readonly EquipmentSlotId[] =
-    sourceWeaponSet === 2 ? ['Weapon 1 Swap', 'Weapon 2 Swap'] : ['Weapon 1', 'Weapon 2'];
+    Object.values(getWeaponSlotsForSet(sourceWeaponSet));
   const mainSlot = sourceSlots[0]!;
   const offSlot = sourceSlots[1]!;
   const mainSourceItem = build.equipped[mainSlot] ? build.items[build.equipped[mainSlot]!] : undefined;
@@ -694,7 +689,7 @@ export function buildInactiveWeaponSetGemBonusDb(
     const tree = getTreeForGame('poe2', build.tree.treeVersion);
     const sourceTreeNodes = new Set<number>([
       ...build.tree.allocatedNodeIds,
-      ...(sourceWeaponSet === 2 ? build.tree.weaponSet2NodeIds : build.tree.weaponSet1NodeIds),
+      ...getWeaponSetNodeIds(build.tree, sourceWeaponSet),
     ]);
     for (const nodeId of sourceTreeNodes) {
       if (tree.nodes[nodeId]?.name.en === 'Instruments of Power') {
@@ -797,12 +792,8 @@ export function buildInactiveWeaponSetGemBonusDb(
   }
 
   // Extra abyssal / jewel sockets on inactive weapon slots
-  const sourceSocketSlotRe =
-    sourceWeaponSet === 2
-      ? /^Weapon [12] Swap\s+(?:Abyssal|Jewel)\s+Socket/i
-      : /^Weapon [12]\s+(?:Abyssal|Jewel)\s+Socket/i;
   for (const { slot, item: extraItem, effectMult } of collectExtraSocketedEquipment(build)) {
-    if (!sourceSocketSlotRe.test(slot)) continue;
+    if (getWeaponSetForSlot(slot) !== sourceWeaponSet) continue;
     const src = `Socketed (${slot}): ${extraItem.name}`;
     const lines = [...extraItem.implicits, ...extraItem.explicits];
     const scaled = effectMult !== 1 ? lines.map((l) => scaleModLineByMultiplier(l, effectMult)) : lines;
@@ -1181,13 +1172,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           group.weaponSets.length > 0 &&
           !group.weaponSets.includes(build.activeWeaponSet),
       );
-    let isInactiveWeaponSlotGroup = false;
-    if (group.slot) {
-      const isSwapSlot = group.slot === 'Weapon 1 Swap' || group.slot === 'Weapon 2 Swap';
-      const isMainWeaponSlot = group.slot === 'Weapon 1' || group.slot === 'Weapon 2';
-      if (build.activeWeaponSet === 1 && isSwapSlot) isInactiveWeaponSlotGroup = true;
-      if (build.activeWeaponSet === 2 && isMainWeaponSlot) isInactiveWeaponSlotGroup = true;
-    }
+    const isInactiveWeaponSlotGroup = !isSlotActiveForWeaponSet(group.slot, build.activeWeaponSet, build.game);
     const isInactiveWeaponContext = isInactiveWeaponSetGroup || isInactiveWeaponSlotGroup;
     // Blazing Critical's five-second attack buff can persist after a weapon swap,
     // provided the linked attack meets the source weapon set's weapon requirement.

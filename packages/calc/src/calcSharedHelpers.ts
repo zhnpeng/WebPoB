@@ -4,6 +4,10 @@
  *   gem level curve lookup, and ModDB merging.
  */
 import {
+  getWeaponSetNodeIds,
+  isSlotActiveForWeaponSet,
+  getWeaponSlotsForSet,
+  POE2_WEAPON_SET_3_SLOTS,
   DAMAGE_TYPES,
   ModFlag,
   type Build,
@@ -22,19 +26,15 @@ export function getActiveEquippedItems(build: Build): Array<{ slot: EquipmentSlo
   const result: Array<{ slot: EquipmentSlotId; item: Item }> = [];
   const ruleset = getRuleset(build.game);
 
-  for (const slot of ruleset.equipmentSlots) {
-    // Handle PoE 2 Weapon Set 1 vs Weapon Set 2 slots cleanly (PoB2 ItemsTab.lua:233-244).
-    // Note: Weapon Set 2 with empty swap slots is intentionally Unarmed (e.g. Hollow Palm Technique).
-    if (build.game === 'poe2') {
-      if (build.activeWeaponSet === 1 && (slot === 'Weapon 1 Swap' || slot === 'Weapon 2 Swap')) {
-        continue;
-      }
-      if (build.activeWeaponSet === 2 && (slot === 'Weapon 1' || slot === 'Weapon 2')) {
-        // When Weapon Set 2 is explicitly active (e.g. useSecondWeaponSet="true" for Hollow Palm unarmed),
-        // never leak Weapon Set 1 items into the active equipment set.
-        continue;
-      }
+  const slots = [...ruleset.equipmentSlots];
+  if (build.game === 'poe2' && build.activeWeaponSet === 3) {
+    for (const slot of POE2_WEAPON_SET_3_SLOTS) {
+      if (!slots.includes(slot)) slots.push(slot);
     }
+  }
+  for (const slot of slots) {
+    // Empty active weapon sets remain unarmed; other sets never supply fallback gear.
+    if (build.game === 'poe2' && !isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game)) continue;
 
     const itemId = build.equipped[slot];
     if (!itemId) continue;
@@ -101,7 +101,7 @@ export function canWieldTwoHandedMartialInOneHand(
     const out: PassiveNode[] = [];
     const seen = new Set<number>();
     const activeSetNodes =
-      build.activeWeaponSet === 2 ? build.tree.weaponSet2NodeIds : build.tree.weaponSet1NodeIds;
+      getWeaponSetNodeIds(build.tree, build.activeWeaponSet);
     for (const id of [...build.tree.allocatedNodeIds, ...activeSetNodes]) {
       if (seen.has(id)) continue;
       seen.add(id);
@@ -188,16 +188,9 @@ export function hasCantUseHelmet(
 }
 
 export function getActiveWeapons(build: Build): { main?: Item; off?: Item } {
-  if (build.game === 'poe2' && build.activeWeaponSet === 2) {
-    const mId = build.equipped['Weapon 1 Swap'];
-    const oId = build.equipped['Weapon 2 Swap'];
-    return {
-      main: mId ? build.items[mId] : undefined,
-      off: oId ? build.items[oId] : undefined,
-    };
-  }
-  const mId = build.equipped['Weapon 1'];
-  const oId = build.equipped['Weapon 2'];
+  const slots = getWeaponSlotsForSet(build.game === 'poe2' ? build.activeWeaponSet : 1);
+  const mId = build.equipped[slots.main];
+  const oId = build.equipped[slots.off];
   return {
     main: mId ? build.items[mId] : undefined,
     off: oId ? build.items[oId] : undefined,

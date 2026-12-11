@@ -294,7 +294,8 @@ export function prunePoe2OrphanAllocations(build: Build, tree: PassiveTreeData, 
   let curShared = [...build.tree.allocatedNodeIds];
   let curWs1 = [...build.tree.weaponSet1NodeIds];
   let curWs2 = [...build.tree.weaponSet2NodeIds];
-  const initialAll = new Set([...curShared, ...curWs1, ...curWs2]);
+  let curWs3 = [...(build.tree.weaponSet3NodeIds ?? [])];
+  const initialAll = new Set([...curShared, ...curWs1, ...curWs2, ...curWs3]);
   const classRoot = tree.classStartNodeIds[build.classId];
   // Partial modifier-only fixtures deliberately have no allocated class root.
   if (classRoot === undefined || !initialAll.has(classRoot)) return;
@@ -313,8 +314,8 @@ export function prunePoe2OrphanAllocations(build: Build, tree: PassiveTreeData, 
   // source (e.g. a shared jewel socket bridged only by a weapon set) revokes
   // any weapon-set branch that depended on its grant.
   for (;;) {
-    const sets = [new Set(curWs1), new Set(curWs2)];
-    const all = new Set([...curShared, ...sets[0]!, ...sets[1]!]);
+    const sets = [new Set(curWs1), new Set(curWs2), new Set(curWs3)];
+    const all = new Set([...curShared, ...curWs1, ...curWs2, ...curWs3]);
     const iterBuild: Build = {
       ...build,
       tree: {
@@ -322,25 +323,28 @@ export function prunePoe2OrphanAllocations(build: Build, tree: PassiveTreeData, 
         allocatedNodeIds: curShared,
         weaponSet1NodeIds: curWs1,
         weaponSet2NodeIds: curWs2,
+        weaponSet3NodeIds: curWs3,
       },
     };
-    const reachable = ([0, 1, 2] as const).map((mode) =>
+    const reachable = ([0, 1, 2, 3] as const).map((mode) =>
       resolveActiveTreeReachability(iterBuild, tree, { mode }).reachable,
     );
     const keep = (id: number) => {
       if (!tree.nodes[id] || !all.has(id) || isPreservedUnrootedAsc(id)) return true;
-      const mode = sets[1]!.has(id) ? 2 : sets[0]!.has(id) ? 1 : 0;
+      const mode = sets[2]!.has(id) ? 3 : sets[1]!.has(id) ? 2 : sets[0]!.has(id) ? 1 : 0;
       return reachable[mode]!.has(id);
     };
     const nextShared = curShared.filter(keep);
     const nextWs1 = curWs1.filter(keep);
     const nextWs2 = curWs2.filter(keep);
+    const nextWs3 = curWs3.filter(keep);
     if (
       nextShared.length === curShared.length &&
       nextWs1.length === curWs1.length &&
-      nextWs2.length === curWs2.length
+      nextWs2.length === curWs2.length &&
+      nextWs3.length === curWs3.length
     ) {
-      const surviving = new Set([...curShared, ...curWs1, ...curWs2]);
+      const surviving = new Set([...curShared, ...curWs1, ...curWs2, ...curWs3]);
       for (const id of [...active]) {
         if (!tree.nodes[id] || !initialAll.has(id) || isPreservedUnrootedAsc(id)) continue;
         if (!surviving.has(id)) active.delete(id);
@@ -350,6 +354,7 @@ export function prunePoe2OrphanAllocations(build: Build, tree: PassiveTreeData, 
     curShared = nextShared;
     curWs1 = nextWs1;
     curWs2 = nextWs2;
+    curWs3 = nextWs3;
   }
 }
 

@@ -229,6 +229,8 @@ function scopedPoe2Clause(line: string, source: string, tag: ModTag, keywordFlag
 }
 
 export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
+  { pattern: /^(?:Gain an additional Weapon Set|获得额外一个武器组|獲得額外一個武器組)(?:\r?\n[\s\S]*)?$/i,
+    build: (_m, src) => [mkMod('AdditionalWeaponSet', 'FLAG', true, src)] },
   { pattern: /^Charms gain (\d+(?:\.\d+)?) charges per Second$/i,
     build: (m, src) => [mkMod('CharmChargesPerSecond', 'BASE', Number(m[1]), src)] },
   { pattern: /^\+(\d+(?:\.\d+)?) metres to Dodge Roll distance$/i,

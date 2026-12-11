@@ -1,4 +1,10 @@
-import { type Build, type GemDefinition, type GemInstance, type SkillGroup, type SpiritReservationEntry, type WeaponSetId } from '@webpob/core';
+import { hasPoe2AdditionalWeaponSet } from './weaponSets.js';
+import {
+  ALL_WEAPON_SETS, getWeaponSetNodeIds, getWeaponSetForSlot, getWeaponSlotsForSet,
+  hasThirdWeaponSetState, isOffHandWeaponSlot,
+  type Build, type GemDefinition, type GemInstance, type SkillGroup,
+  type SpiritReservationEntry, type WeaponSetId,
+} from '@webpob/core';
 import { getBaseItemStats, getGemById, getTreeForGame } from '@webpob/data';
 import { ModDB } from '../modDb.js';
 import { resolveGemBonuses, parseSocketedGemBonuses } from '../gemBonus.js';
@@ -46,17 +52,18 @@ function resolvePoe2EquippedWeaponType(weapon: Build['items'][string] | undefine
 }
 
 function hasHollowPalm(build: Build, set = build.activeWeaponSet): boolean {
-  if (build.equipped[set === 2 ? 'Weapon 2 Swap' : 'Weapon 2']) return false;
+  if (build.equipped[getWeaponSlotsForSet(set).off]) return false;
   const tree = getTreeForGame('poe2', build.tree.treeVersion);
-  return [...build.tree.allocatedNodeIds, ...(set === 2 ? build.tree.weaponSet2NodeIds : build.tree.weaponSet1NodeIds)]
+  return [...build.tree.allocatedNodeIds, ...getWeaponSetNodeIds(build.tree, set)]
     .some(id => tree.nodes[id]?.stats.some(line => /Can Attack as though using a Quarterstaff/i.test(line)));
 }
 
 function selectedWeaponSet(build: Build, group: SkillGroup, gem: GemInstance, def: GemDefinition): WeaponSetId {
-  if (group.slot?.startsWith('Weapon ')) return group.slot.endsWith(' Set 3') ? 3 : group.slot.endsWith(' Swap') ? 2 : 1;
+  const slotSet = getWeaponSetForSlot(group.slot);
+  if (slotSet !== null) return slotSet;
   if (group.weaponSets?.length === 1) return group.weaponSets[0]!;
   const compatible = (set: WeaponSetId) => {
-    const item = build.items[build.equipped[set === 3 ? 'Weapon 1 Set 3' : set === 2 ? 'Weapon 1 Swap' : 'Weapon 1'] ?? ''];
+    const item = build.items[build.equipped[getWeaponSlotsForSet(set).main] ?? ''];
     const type = item?.weaponStats?.weaponType;
     if (def.skillTypes?.includes('CrossbowAmmoSkill') && item && [...item.implicits, ...item.explicits].some(line => /Cannot load or fire Ammunition/i.test(line))) return false;
     if (/concoction/i.test(def.id)) return !item;
@@ -67,8 +74,12 @@ function selectedWeaponSet(build: Build, group: SkillGroup, gem: GemInstance, de
     return req.includes(normalized) || normalized === 'Unarmed' && req.includes('Staff') && hasHollowPalm(build, set);
   };
   const preferred = reservationDefaultSets.get(build) ?? build.activeWeaponSet;
-  const other: WeaponSetId = preferred === 1 ? 2 : 1;
-  return !compatible(preferred) && compatible(other) ? other : preferred;
+  const availableSets = ALL_WEAPON_SETS.filter(set =>
+    (set !== 3 || hasThirdWeaponSetState(build, hasPoe2AdditionalWeaponSet(build)) || group.weaponSets?.includes(3)) &&
+    (!group.weaponSets?.length || group.weaponSets.includes(set)),
+  );
+  if (availableSets.includes(preferred) && compatible(preferred)) return preferred;
+  return availableSets.find(compatible) ?? preferred;
 }
 
 /** Item source groups follow their granting weapon, regardless of saved set checkboxes. */
@@ -84,8 +95,8 @@ export function meetsPoe2SkillWeaponRequirement(
     const sourceId = group.source?.match(/^Item:([^:]+)/)?.[1];
     const itemId = group.slot ? build.equipped[group.slot] : undefined;
     if (!itemId || (sourceId && sourceId !== itemId && !itemId.endsWith(`_${sourceId}`))) return false;
-    if (group.slot?.startsWith('Weapon 2')) {
-      const mainSlot = group.slot.endsWith(' Swap') ? 'Weapon 1 Swap' : 'Weapon 1';
+    if (isOffHandWeaponSlot(group.slot)) {
+      const mainSlot = getWeaponSlotsForSet(getWeaponSetForSlot(group.slot) ?? weaponSet).main;
       const main = build.items[build.equipped[mainSlot] ?? ''];
       const item = build.items[itemId];
       const martialInOneHand = main?.weaponStats && ['Axe', 'Mace', 'Sword'].includes(main.weaponStats.weaponType) && canWieldTwoHandedMartialInOneHand(build);
@@ -95,7 +106,7 @@ export function meetsPoe2SkillWeaponRequirement(
     }
   }
   const requirements = getPoe2SkillWeaponTypes(def, gem.skillIdAttr);
-  const slot = weaponSet === 2 ? 'Weapon 1 Swap' : 'Weapon 1';
+  const slot = getWeaponSlotsForSet(weaponSet).main;
   const weapon = build.items[build.equipped[slot] ?? ''];
   if (requirements) {
     const weaponType = resolvePoe2EquippedWeaponType(weapon);
@@ -120,8 +131,8 @@ export function spiritSkillAvailability(build: Build, group: SkillGroup, gem: Ge
   const mainGem = mainGroup?.gems.filter(g => g.enabled && getGemById('poe2', g.gemId)?.category === 'active')[(mainGroup.mainActiveSkillIndex ?? 1) - 1];
   const mainDef = mainGem ? getGemById('poe2', mainGem.gemId) : undefined;
   if (mainGroup && mainGem && mainDef && selectedWeaponSet(build, group, gem, def) !== selectedWeaponSet(build, mainGroup, mainGem, mainDef)) return 'inactive_weapon_set';
-  const swap = group.slot?.endsWith(' Swap');
-  if (group.slot?.startsWith('Weapon ') && (swap ? 2 : 1) !== build.activeWeaponSet) return 'inactive_weapon_set';
+  const slotSet = getWeaponSetForSlot(group.slot);
+  if (slotSet !== null && slotSet !== build.activeWeaponSet) return 'inactive_weapon_set';
   if (group.weaponSets?.length && !group.weaponSets.includes(build.activeWeaponSet)) return 'inactive_weapon_set';
   if (!meetsPoe2SkillWeaponRequirement(build, group, gem, def, build.activeWeaponSet, db)) return 'weapon_requirement';
   return undefined;

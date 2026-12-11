@@ -1,3 +1,4 @@
+import { isOffHandWeaponSlot } from '@webpob/core';
 import type { Build, Item, Mod, ModType, PassiveNode } from '@webpob/core';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { isKalandrasTouch } from '../calcSharedHelpers.js';
@@ -405,7 +406,7 @@ export function evaluateEquippedFocusScaling(
   const scale = multiplier - 1;
   const focusEntry = entries.find(
     ({ slot, item }) =>
-      (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') && /\bfocus\b/i.test(item.baseName),
+      isOffHandWeaponSlot(slot) && /\bfocus\b/i.test(item.baseName),
   );
 
   if (!focusEntry || Math.abs(scale) < 1e-9 || db.flag('FocusEffectApplied')) {

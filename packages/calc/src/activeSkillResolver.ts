@@ -3,6 +3,7 @@ import type { SocketedGemBonusRule } from './gemBonus.js';
 import type { Poe2MetaGemResolution, ResolvedSkillPartStats } from './multiPartAndMetaRuntime.js';
 /** Active skill, socketed support and item-granted skill selection and effective gem setup. */
 import {
+  getWeaponSlotsForSet,
   KeywordFlag,
   ModFlag,
   type Build,
@@ -1705,7 +1706,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     const activeBonus = resolveGemBonuses(defForBonus, baseBuses.playerDb, socketedRules, {
       isCorrupted: activeIsCorrupted,
       ...(build.game === 'poe2' && /\b(?:acidic|poisonous|shattering) concoction\b/i.test(activeDef.name.en)
-        ? { excludedLevelSource: `Item (Weapon 2${build.activeWeaponSet === 2 ? ' Swap' : ''}):` }
+        ? { excludedLevelSource: `Item (${getWeaponSlotsForSet(build.activeWeaponSet).off}):` }
         : {}),
     });
     const prismBonus =

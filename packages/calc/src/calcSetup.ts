@@ -9,6 +9,7 @@ import { collectSetupTree } from './setupTreeCollection.js';
  *   and build configuration (charges, onslaught, rage, custom mods) into a typed `CalcSetupResult`.
  */
 import {
+  isSlotActiveForWeaponSet,
   KeywordFlag,
   ModFlag,
   type Build,
@@ -277,7 +278,7 @@ export function runCalcSetup(build: Build): CalcSetupResult {
     if (neededLimits.size > 0) {
       for (const group of build.skills) {
         if (!group.enabled) continue;
-        if (group.slot?.includes('Weapon') && group.slot.includes('Swap') !== (build.activeWeaponSet === 2)) continue;
+        if (!isSlotActiveForWeaponSet(group.slot, build.activeWeaponSet, build.game)) continue;
         const item = group.slot && build.equipped[group.slot] ? build.items[build.equipped[group.slot]!] : undefined;
         const socketed = item ? parseSocketedGemBonuses([...item.implicits, ...item.explicits]) : [];
         for (const gem of group.gems) {
@@ -1069,8 +1070,7 @@ export function runCalcSetup(build: Build): CalcSetupResult {
   const attackAuraMain = build.game === 'poe1' && Boolean(initialMainGroup?.gems.some((gem) =>
     gem.enabled && ((getGemById('poe1', gem.gemId)?.modFlags ?? 0) & ModFlag.Attack)));
   const attackAuraSkills = attackAuraMain ? normalizedSkillsForAuras.map((group) => {
-    const swapped = group.slot?.endsWith('Swap') && build.activeWeaponSet === 1 ||
-      (group.slot === 'Weapon 1' || group.slot === 'Weapon 2') && build.activeWeaponSet === 2;
+    const swapped = !isSlotActiveForWeaponSet(group.slot, build.activeWeaponSet, build.game);
     return { ...group, enabled: group.enabled && !swapped };
   }) : normalizedSkillsForAuras;
   if (attackAuraMain && Object.values(build.items).some((item) =>
