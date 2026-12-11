@@ -34,20 +34,34 @@ describe('PoE 2 1.0 Embrace the Night / Nightguard (#2683)', () => {
     },
   );
 
-  it.each(['Nightguard', 'Darkness'])('keeps %s base and level scaling on the Darkness stat', name => {
-    const base = parse(`Base Maximum ${name} is 100`);
-    const perLevel = parse(`+10 to Maximum ${name} per level`);
-    expect(base).toEqual([mod('PlayerHasDarkness', 'FLAG', true), mod('Darkness', 'BASE', 100)]);
+  it('keeps Nightguard base and level scaling isolated on the Nightguard stat', () => {
+    const base = parse('Base Maximum Nightguard is 100');
+    const perLevel = parse('+10 to Maximum Nightguard per level');
+    expect(base).toEqual([mod('PlayerHasNightguard', 'FLAG', true), mod('Nightguard', 'BASE', 100)]);
+    expect(perLevel).toEqual([mod('Nightguard', 'BASE', 10, [{ type: 'Multiplier', var: 'Level' }])]);
+    const db = new ModDB();
+    db.addMods([...base, ...perLevel]);
+    db.setMultiplier('Level', 80);
+    expect(db.flag('PlayerHasNightguard')).toBe(true);
+    expect(db.sum('BASE', 'Nightguard')).toBe(900);
+    expect(db.sum('BASE', 'Darkness')).toBe(0);
+  });
+
+  it('keeps Darkness base and level scaling on Darkness without granting Nightguard absorption', () => {
+    const base = parse('Base Maximum Darkness is 100');
+    const perLevel = parse('+10 to Maximum Darkness per level');
+    expect(base).toEqual([mod('Darkness', 'BASE', 100)]);
     expect(perLevel).toEqual([mod('Darkness', 'BASE', 10, [{ type: 'Multiplier', var: 'Level' }])]);
     const db = new ModDB();
     db.addMods([...base, ...perLevel]);
     db.setMultiplier('Level', 80);
-    expect(db.flag('PlayerHasDarkness')).toBe(true);
+    expect(db.flag('PlayerHasNightguard')).toBe(false);
+    expect(db.flag('DarknessAbsorbsDamage')).toBe(false);
     expect(db.sum('BASE', 'Darkness')).toBe(900);
   });
 
-  it.each(scaling)('parses %s Maximum Nightguard with the correct sign and type', (kind, type, value) => {
-    expect(parse(`20% ${kind} Maximum Nightguard`)).toEqual([mod('Darkness', type, value)]);
+  it.each(scaling)('parses %s Maximum Nightguard and Darkness into distinct stats', (kind, type, value) => {
+    expect(parse(`20% ${kind} Maximum Nightguard`)).toEqual([mod('Nightguard', type, value)]);
     expect(parse(`20% ${kind} Maximum Darkness`)).toEqual([mod('Darkness', type, value)]);
   });
 

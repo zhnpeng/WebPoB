@@ -13,8 +13,10 @@ import {
   type Mod,
   type SkillGroup,
   type SkillPartDefinition,
+  type WeaponBaseStats,
   type WeaponSetId,
 } from '@webpob/core';
+import { getBaseItemStats } from '@webpob/data';
 import { ModDB } from './modDb.js';
 import { parseSocketedGemBonuses, resolveGemBonuses, resolveSupportGemLevelBonus } from './gemBonus.js';
 import { getPoe2MonsterLife } from './offenceUpgrade.js';
@@ -2723,12 +2725,184 @@ const POE2_SKILL_WEAPONS: Record<string, readonly string[]> = {
   "WalkingCalamityMeteorPlayer": ["Talisman"],
   "WingBlastPlayer": ["Talisman"],
 };
+export const POE2_ALL_MARTIAL_WEAPON_TYPES: readonly string[] = [
+  'Bow',
+  'Claw',
+  'Crossbow',
+  'Dagger',
+  'Flail',
+  'One Hand Axe',
+  'One Hand Mace',
+  'One Hand Sword',
+  'Spear',
+  'Staff',
+  'Talisman',
+  'Trap',
+  'Two Hand Axe',
+  'Two Hand Mace',
+  'Two Hand Sword',
+];
+
+const POE2_MELEE_MARTIAL_WEAPON_TYPES: readonly string[] = [
+  'Claw',
+  'Dagger',
+  'Flail',
+  'One Hand Axe',
+  'One Hand Mace',
+  'One Hand Sword',
+  'Spear',
+  'Staff',
+  'Talisman',
+  'Two Hand Axe',
+  'Two Hand Mace',
+  'Two Hand Sword',
+];
+
+const POE2_NON_TALISMAN_MARTIAL_WEAPON_TYPES: readonly string[] =
+  POE2_ALL_MARTIAL_WEAPON_TYPES.filter((type) => type !== 'Talisman');
+
+const POE2_NON_TALISMAN_MELEE_MARTIAL_WEAPON_TYPES: readonly string[] =
+  POE2_MELEE_MARTIAL_WEAPON_TYPES.filter((type) => type !== 'Talisman');
+
+/**
+ * Parses PoE 2 catalog `weaponRequirements` strings (including all 1.0 Sword, Dagger,
+ * Trap, Flail, Claw, Shield, Unarmed, and Martial Weapon variants) into canonical
+ * weapon requirement tokens matching `POE2_SKILL_WEAPONS`.
+ */
+export function parsePoe2WeaponRequirements(req?: string): readonly string[] | undefined {
+  if (!req) return undefined;
+  const trimmed = req.trim();
+  if (!trimmed) return undefined;
+  const parts = trimmed.split(/\s*(?:,|\bor\b)\s*/i).map((p) => p.trim()).filter(Boolean);
+  if (parts.length === 0) return undefined;
+  const out = new Set<string>();
+  for (const part of parts) {
+    const lower = part.toLowerCase();
+    if (lower === 'any martial weapon') {
+      for (const t of POE2_ALL_MARTIAL_WEAPON_TYPES) out.add(t);
+    } else if (lower === 'any non-talisman martial weapon') {
+      for (const t of POE2_NON_TALISMAN_MARTIAL_WEAPON_TYPES) out.add(t);
+    } else if (lower === 'any melee martial weapon') {
+      for (const t of POE2_MELEE_MARTIAL_WEAPON_TYPES) out.add(t);
+    } else if (lower === 'any non-talisman melee martial weapon') {
+      for (const t of POE2_NON_TALISMAN_MELEE_MARTIAL_WEAPON_TYPES) out.add(t);
+    } else if (lower === 'unarmed' || lower === 'none') {
+      out.add('None');
+    } else if (lower === 'quarterstaff' || lower === 'staff') {
+      out.add('Staff');
+    } else if (lower === 'shield' || lower === 'any shield' || lower === 'armoured shield') {
+      out.add('Shield');
+    } else if (lower === 'one hand sword') {
+      out.add('One Hand Sword');
+    } else if (lower === 'two hand sword') {
+      out.add('Two Hand Sword');
+    } else if (lower === 'one hand axe') {
+      out.add('One Hand Axe');
+    } else if (lower === 'two hand axe') {
+      out.add('Two Hand Axe');
+    } else if (lower === 'one hand mace') {
+      out.add('One Hand Mace');
+    } else if (lower === 'two hand mace') {
+      out.add('Two Hand Mace');
+    } else if (lower === 'bow') {
+      out.add('Bow');
+    } else if (lower === 'crossbow') {
+      out.add('Crossbow');
+    } else if (lower === 'spear') {
+      out.add('Spear');
+    } else if (lower === 'dagger') {
+      out.add('Dagger');
+    } else if (lower === 'claw') {
+      out.add('Claw');
+    } else if (lower === 'flail') {
+      out.add('Flail');
+    } else if (lower === 'trap') {
+      out.add('Trap');
+    } else if (lower === 'talisman') {
+      out.add('Talisman');
+    } else {
+      out.add(part);
+    }
+  }
+  return out.size > 0 ? Array.from(out) : undefined;
+}
+
+export function isPoe2GrenadeSkill(def: GemDefinition): boolean {
+  if (def.category !== 'active') return false;
+  return (
+    (def.skillTypes ?? []).some((t) => t.toLowerCase() === 'grenade') ||
+    def.tags.some((t) => t.toLowerCase() === 'grenade')
+  );
+}
+
 export function getPoe2SkillWeaponTypes(def: GemDefinition, skillId?: string): readonly string[] | undefined {
   if (skillId && POE2_SKILL_WEAPONS[skillId]) return POE2_SKILL_WEAPONS[skillId];
   for (const id of def.altIds ?? []) {
     if (POE2_SKILL_WEAPONS[id]) return POE2_SKILL_WEAPONS[id];
   }
-  return undefined;
+  return parsePoe2WeaponRequirements(def.weaponRequirements);
+}
+
+export function getEffectivePoe2SkillWeaponTypes(
+  def: GemDefinition,
+  opts?: {
+    skillId?: string;
+    canUseGrenadesWithAnyMartialWeapon?: boolean;
+  },
+): readonly string[] | undefined {
+  if (opts?.canUseGrenadesWithAnyMartialWeapon && isPoe2GrenadeSkill(def)) {
+    return POE2_ALL_MARTIAL_WEAPON_TYPES;
+  }
+  return getPoe2SkillWeaponTypes(def, opts?.skillId);
+}
+
+export function matchesPoe2WeaponType(
+  type: string,
+  opts: {
+    weaponStats?: WeaponBaseStats;
+    item?: Item;
+    usingShield?: boolean;
+    hollowPalmActive?: boolean;
+    isUnarmedConcoction?: boolean;
+    hasUsableWeaponBase?: boolean;
+  },
+): boolean {
+  const { weaponStats, item, usingShield, hollowPalmActive, isUnarmedConcoction } = opts;
+  const hasUsableWeaponBase = opts.hasUsableWeaponBase ?? true;
+  if (type === 'None') return Boolean(isUnarmedConcoction) || !weaponStats;
+  if (type === 'Shield') return Boolean(usingShield);
+  if (type === 'Staff' && hollowPalmActive) return true;
+  if (!hasUsableWeaponBase) return false;
+  const baseName = item?.baseName ?? '';
+  const baseEntry = baseName ? getBaseItemStats(baseName, 0, 'poe2') : undefined;
+  const baseItemType = baseEntry?.itemType;
+  const resolvedStats = weaponStats ?? baseEntry?.weapon;
+  const wt = resolvedStats?.weaponType;
+  const isTwoHanded = Boolean(resolvedStats?.twoHanded);
+  if (type === 'Spear') {
+    return wt === 'Spear' || /\bspear\b/i.test(baseName) || baseItemType === 'Spear';
+  }
+  if (type === 'Staff') {
+    return (
+      Boolean(hollowPalmActive) ||
+      wt === 'Quarterstaff' ||
+      (wt === 'Staff' && (baseItemType === 'Quarterstaff' || /\bquarterstaff\b/i.test(baseName)))
+    );
+  }
+  if (type === 'Flail') {
+    return (wt as string | undefined) === 'Flail' || baseItemType === 'Flail' || /\bflail\b/i.test(baseName);
+  }
+  if (type === 'One Hand Mace') {
+    return wt === 'Mace' && !isTwoHanded && baseItemType !== 'Flail' && !/\bflail\b/i.test(baseName);
+  }
+  if (type === 'Two Hand Mace') return wt === 'Mace' && isTwoHanded;
+  if (type === 'One Hand Sword') {
+    return wt === 'Sword' && !isTwoHanded && baseItemType !== 'Spear' && !/\bspear\b/i.test(baseName);
+  }
+  if (type === 'Two Hand Sword') return wt === 'Sword' && isTwoHanded;
+  if (type === 'One Hand Axe') return wt === 'Axe' && !isTwoHanded;
+  if (type === 'Two Hand Axe') return wt === 'Axe' && isTwoHanded;
+  return wt === type;
 }
 
 export const POE2_HOLLOW_PALM_PHYSICAL: readonly (readonly [number, number])[] = [[11, 17], [18, 27], [27, 41], [37, 55], [47, 70], [57, 86], [67, 100], [78, 117], [88, 132], [99, 148], [109, 164], [114, 171], [118, 177], [128, 192], [138, 207], [146, 219], [155, 233], [164, 245], [172, 258], [180, 270], [187, 281], [194, 291], [200, 300], [207, 310], [213, 320], [219, 329], [226, 339], [232, 348], [239, 358], [245, 367], [251, 377], [258, 387], [264, 396], [270, 405], [276, 415], [283, 424], [289, 434], [295, 443], [302, 452], [308, 462]];

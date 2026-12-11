@@ -11,7 +11,12 @@ import { computeMinionGroupOffence } from '../minionOffenceEngine.js';
 const mod = (name: string, value: Mod['value'], type: Mod['type'] = 'BASE'): Mod => ({
   name, value, type, flags: 0, keywordFlags: 0, source: 'Synthetic regression',
 });
-const darknessLines = ['Removes all Spirit', 'Base Maximum Darkness is 100', '+10 to Maximum Darkness per level'];
+const nightguardLines = [
+  'Removes all Spirit',
+  'Base Maximum Nightguard is 100',
+  '+10 to Maximum Nightguard per level',
+  'If you would lose Energy Shield or Life from taking Damage, Reserve that much Nightguard instead if able',
+];
 
 function emptyBuild(game: GameId = 'poe2', level = 1): Build {
   const build = createEmptyBuild(game);
@@ -40,46 +45,59 @@ function defence(build: Build, mods: Mod[] = []) {
   return runCalcDefence(build, setup).defence;
 }
 
-describe('PoE 2 1.0 Darkness hit pool', () => {
-  it.each([[1, 110], [90, 1000]])('consumes Embrace the Darkness before Life and ES at level %s', (level, pool) => {
+describe('PoE 2 1.0 Nightguard vs Darkness hit pool', () => {
+  it.each([[1, 110], [90, 1000]])('reserves Embrace the Night all-or-nothing without inflating single-hit max above Life+ES at level %s', (level, pool) => {
     const build = emptyBuild('poe2', level);
     const baseline = defence(build);
-    const result = defence(build, parseModLines(darknessLines, 'Synthetic keystone', { game: 'poe2' }));
+    const result = defence(build, parseModLines(nightguardLines, 'Synthetic keystone', { game: 'poe2' }));
     expect(result.darkness).toBe(pool);
     expect(result.spirit).toBe(0);
     expect(result.spiritUnreserved).toBe(0);
     expect(baseline.maxPhysHitTaken).toBe(1200);
     expect(baseline.maxChaosHitTaken).toBe(1100);
-    for (const field of ['maxPhysHitTaken', 'maxEleHitTaken', 'maxFireHitTaken', 'maxColdHitTaken',
-      'maxLightningHitTaken', 'maxChaosHitTaken', 'effectiveHitPool'] as const) {
-      expect(result[field]).toBe(baseline[field]! + pool);
-    }
+    // All-or-nothing reservation: a single hit > Nightguard cannot be partially reserved,
+    // so max hit stays max(Life+ES, Nightguard) while repeated 100-damage hits reserve whole hits first.
+    expect(result.maxPhysHitTaken).toBe(Math.max(baseline.maxPhysHitTaken!, pool));
+    expect(result.maxChaosHitTaken).toBe(Math.max(baseline.maxChaosHitTaken!, pool));
+    expect(result.effectiveHitPool).toBeGreaterThan(baseline.effectiveHitPool);
   });
 
-  it('applies increased/more Darkness, floors the result, and absorbs after mitigation', () => {
+  it('applies increased/more Nightguard, floors the result, and absorbs whole hits after mitigation', () => {
     const build = emptyBuild();
-    const mods = [mod('Darkness', 101), mod('Darkness', 25, 'INC'), mod('Darkness', 10, 'MORE'),
-      ...['Fire', 'Cold', 'Lightning'].map(type => mod(`${type}Resist`, 50, 'OVERRIDE'))];
+    const mods = [
+      mod('PlayerHasNightguard', true, 'FLAG'),
+      mod('NightguardAbsorbsDamage', true, 'FLAG'),
+      mod('Nightguard', 101), mod('Nightguard', 25, 'INC'), mod('Nightguard', 10, 'MORE'),
+      ...['Fire', 'Cold', 'Lightning'].map(type => mod(`${type}Resist`, 50, 'OVERRIDE')),
+    ];
     const result = defence(build, mods);
     expect(result.darkness).toBe(138);
-    expect(result.maxPhysHitTaken).toBe(1338);
-    expect(result.maxEleHitTaken).toBe(2676);
-    expect(result.maxChaosHitTaken).toBe(1238);
+    expect(result.maxPhysHitTaken).toBe(1200);
+    expect(result.maxEleHitTaken).toBe(2400);
+    expect(result.maxChaosHitTaken).toBe(1100);
   });
 
-  it('depletes Darkness once in the recovery hit loop without reporting infinite EHP', () => {
-    const result = defence(emptyBuild(), [mod('Darkness', 250), mod('MissingManaBeforeEnemyHit', 1)]);
-    expect(result.effectiveHitPool).toBe(1450);
+  it('depletes Nightguard by whole hits in the recovery hit loop without reporting infinite EHP', () => {
+    const result = defence(emptyBuild(), [
+      mod('PlayerHasNightguard', true, 'FLAG'),
+      mod('NightguardAbsorbsDamage', true, 'FLAG'),
+      mod('Nightguard', 250),
+      mod('MissingManaBeforeEnemyHit', 1),
+    ]);
+    // 2 whole 100-damage hits reserved into 250 Nightguard (remaining 50 cannot reserve a 3rd 100-damage hit),
+    // followed by 12 hits into 1200 Life+ES = 1400 EHP.
+    expect(result.effectiveHitPool).toBe(1400);
   });
 
-  it('exposes a zero pool only when the Darkness flag is present', () => {
-    expect(defence(emptyBuild(), [mod('PlayerHasDarkness', true, 'FLAG')]).darkness).toBe(0);
-    expect(defence(emptyBuild(), [mod('Darkness', 100), mod('Darkness', -200, 'INC')])).not.toHaveProperty('darkness');
-    expect(defence(emptyBuild(), [mod('PlayerHasDarkness', true, 'FLAG'), mod('Darkness', -100)]).darkness).toBe(0);
+  it('exposes a zero pool only when the Nightguard flag is present and never treats bare Darkness as a shield', () => {
+    expect(defence(emptyBuild(), [mod('PlayerHasNightguard', true, 'FLAG')]).darkness).toBe(0);
+    expect(defence(emptyBuild(), [mod('Darkness', 100)])).not.toHaveProperty('darkness');
+    expect(defence(emptyBuild(), [mod('PlayerHasNightguard', true, 'FLAG'), mod('Nightguard', -100)]).darkness).toBe(0);
   });
 
-  it('keeps existing PoE 2 output identical when there is no base Darkness or flag', () => {
+  it('keeps existing PoE 2 output identical when there is no Nightguard ability flag', () => {
     const build = emptyBuild();
+    expect(defence(build, [mod('Darkness', 50, 'BASE')])).toEqual(defence(build));
     expect(defence(build, [mod('Darkness', 50, 'INC')])).toEqual(defence(build));
     expect(defence(build)).not.toHaveProperty('darkness');
   });

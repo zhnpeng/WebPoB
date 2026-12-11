@@ -932,8 +932,12 @@ export interface CalcDefenceOutput {
   spiritReserved: number;
   spiritUnreserved: number;
   spiritReservations?: SpiritReservationEntry[];
-  /** PoE 2 1.0 `Embrace the Darkness` Darkness pool absorbed before Life/ES. */
+  /** PoE 2 1.0 `Embrace the Night` Nightguard pool (or legacy Darkness absorption pool). */
   darkness?: number;
+  /** PoE 2 defensive thresholds (Stun / Elemental Ailment / Freeze). */
+  stunThreshold?: number;
+  ailmentThreshold?: number;
+  freezeThreshold?: number;
   armour: number;
   /** Effective armour defence percentage when modified (e.g. Decree of Loyalty 212% while you have ES). */
   armourDefendPct?: number;

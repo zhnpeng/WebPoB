@@ -2030,7 +2030,7 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
         ),
       ).toEqual([
         expect.objectContaining({
-          name: 'CullThreshold',
+          name: 'CullPercent',
           type: 'INC',
           value: 40,
           tags: [{ type: 'Condition', var: 'EnemyRareOrUnique' }],

@@ -570,18 +570,20 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
           return `+${m[1]} to ${attrName}`;
         })
       : rawNodeStats;
+    const stripLeadingBullet = (line: string): string =>
+      line.replace(/^(?:[•·]\s+|-\s+)/, '').trim();
     const splitEffectiveStats = rawEffectiveStats.flatMap((line) =>
       line
         .replace(/\r?\n(?=[a-z])/g, ' ')
         .split(/\r?\n/)
-        .map((s) => s.trim())
+        .map((s) => stripLeadingBullet(s.trim()))
         .filter(Boolean),
     );
     const effectiveStats =
       build.game === 'poe2' &&
       splitEffectiveStats.length >= 2 &&
       /^(?:Storm and Plant|Plant and Storm) Spells(?:\s+you cast yourself)?:$/i.test(splitEffectiveStats[0]!)
-        ? splitEffectiveStats.slice(1).map((sub) => `${splitEffectiveStats[0]} ${sub}`)
+        ? splitEffectiveStats.slice(1).map((sub) => `${splitEffectiveStats[0]} ${stripLeadingBullet(sub)}`)
         : splitEffectiveStats;
     const nodeSource = `Tree: ${tattooOverride?.name ?? poe2ClassOpt?.name ?? node.name.en}`;
     const parserOptions = { game: build.game };

@@ -2723,6 +2723,13 @@ export function parseModLineWithProvenance(rawLine: string, source: string, opts
   // Legacy clipboard phrasings are normalized here because these effects now have semantic owners.
   if (/^(?:获得|獲得)等同[于於]力量\s*2\s*倍的命中[值率]$/u.test(canonical)) canonical = 'Gain Accuracy Rating equal to twice your Strength';
   if (/^(?:镜像|鏡像)?(?:反映|反射|映照|映射)(?:你的)?(?:另一枚|对侧|對側)戒指$/u.test(canonical)) canonical = 'Reflects your other Ring';
+  // Normalize list bullets (`• `, `· `, `- `) including after joined section headers
+  // (e.g. PoE 2 keystones Hollow Palm Technique & Wildsurge Incantation) without altering `-10%` signs
+  // or unspaced Overgrown Totem bullets (`•Fissures...`).
+  canonical = canonical
+    .replace(/^(?:[•·]\s+|-\s+)/, '')
+    .replace(/:\s*(?:[•·]\s+|-\s+)/g, ': ')
+    .trim();
   const result = (mods: Mod[], status: ModParseStatus, layer?: ModParserLayer, ruleIndex?: number): ModParseProvenance => ({
     mods: canonicalModNames(mods), status, normalizedLine: canonical, ...(layer ? { layer } : {}), ...(ruleIndex !== undefined ? { ruleIndex } : {}),
   });
@@ -2823,8 +2830,24 @@ export function parseModLines(
     flatLines.push(...parts);
   }
 
+  let activeHeaderPrefix = '';
   for (let i = 0; i < flatLines.length; i++) {
-    const line = flatLines[i]!;
+    const raw = flatLines[i]!;
+    if (
+      opts?.game === 'poe2' &&
+      /^(?:Storm and Plant|Plant and Storm) Spells(?:\s+you cast yourself)?:$/i.test(raw)
+    ) {
+      activeHeaderPrefix = raw;
+      continue;
+    }
+    const isWildsurgeClause =
+      Boolean(activeHeaderPrefix) && /^(?:(?:[•·]\s+|-\s+))?(?:deal|cost|have)\b/i.test(raw);
+    const line = isWildsurgeClause
+      ? `${activeHeaderPrefix} ${raw.replace(/^(?:[•·]\s+|-\s+)/, '').trim()}`
+      : raw;
+    if (activeHeaderPrefix && !isWildsurgeClause) {
+      activeHeaderPrefix = '';
+    }
     const mods = parseModLine(line, source, opts);
     if (mods.length > 0) {
       result.push(...mods);

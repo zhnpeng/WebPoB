@@ -159,7 +159,8 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
   const isShieldOffHandAttack =
     offHandSetMin !== undefined ||
     offHandFireMin !== undefined ||
-    offHandAttackTimeMs !== undefined;
+    offHandAttackTimeMs !== undefined ||
+    (build.game === 'poe2' && isAttack && effectiveSkillTypeSet.has('shieldskill'));
   if (isShieldOffHandAttack) {
     skillDb.setCondition('OffHandAttack', true);
   }
@@ -218,8 +219,34 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
         (skillDb.getEvalContext().stats['ArmourOnWeapon 2'] ?? 0) +
         (skillDb.getEvalContext().stats['EvasionOnWeapon 2'] ?? 0);
       const chunks15 = Math.floor(shieldArmEva / 15);
-      if (chunks15 > 1) {
-        const cmodsList = activeLevelEntry?.compiledMods ?? activeDef.compiledMods ?? [];
+      const cmodsList = activeLevelEntry?.compiledMods ?? activeDef.compiledMods ?? [];
+      const hasPerStatShieldScaling = cmodsList.some(
+        (m) =>
+          (m.name === 'PhysicalMin' || m.name === 'PhysicalMax') &&
+          m.tags?.some(
+            (t) =>
+              t.type === 'PerStat' &&
+              (t.stat === 'ArmourOnWeapon 2' ||
+                t.stat === 'EvasionOnWeapon 2' ||
+                t.stat === 'ArmourOrEvasionOnWeapon 2' ||
+                t.stat === 'ArmourEvasionOnWeapon 2'),
+          ),
+      );
+      if (
+        build.game === 'poe2' &&
+        effectiveSkillTypeSet.has('shieldskill') &&
+        offHandSetMin === undefined &&
+        offHandFireMin === undefined &&
+        !hasPerStatShieldScaling
+      ) {
+        // PoE 2 1.0 `ShieldSkill` attacks (e.g. `Shield Throw`) whose compact gem entry omits
+        // `setOffHandPhysicalMin/Max` and per-15 shield Armour/Evasion scaling still attack
+        // exclusively with the equipped shield rather than main-hand weapon stats.
+        const shieldBaseMin = Math.max(3, Math.round(activeLevel * 4.25));
+        const shieldBaseMax = Math.max(5, Math.round(activeLevel * 6.4));
+        baseMin.Physical += (shieldBaseMin + chunks15 * 5) * atkMult;
+        baseMax.Physical += (shieldBaseMax + chunks15 * 7) * atkMult;
+      } else if (chunks15 > 1) {
         const per15Min = cmodsList.find(
           (m) =>
             m.name === 'PhysicalMin' &&
@@ -433,6 +460,21 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
           : stats!.elementalDamage?.[dt] ?? [0, 0]);
         baseMin[dt] += Math.floor(ranges.reduce((sum, range) => sum + range[0]!, 0) * mult);
         baseMax[dt] += Math.floor(ranges.reduce((sum, range) => sum + range[1]!, 0) * mult);
+      }
+    }
+  }
+
+  // Supplement any missing PoE 2 non-attack hit base damage listed in `stats`
+  // when compact gem export omitted `baseDamage` (e.g. `Blazing Glare`: "Deals 300 to 520 Fire Damage").
+  if (build.game === 'poe2' && !isAttack) {
+    const statLines = activeLevelEntry?.stats ?? activeDef.stats ?? [];
+    for (const line of statLines) {
+      const m = line.trim().match(/^Deals\s+([\d.]+)\s+to\s+([\d.]+)\s+(Physical|Fire|Cold|Lightning|Chaos)\s+Damage$/i);
+      if (!m) continue;
+      const dt = (m[3]!.charAt(0).toUpperCase() + m[3]!.slice(1).toLowerCase()) as DamageType;
+      if (baseMin[dt] === 0 && baseMax[dt] === 0) {
+        baseMin[dt] = Number(m[1]) * levelFactor;
+        baseMax[dt] = Number(m[2]) * levelFactor;
       }
     }
   }
