@@ -1,3 +1,4 @@
+import { getAllWeaponSetNodeIds } from '@webpob/core';
 import type { Build, EquipmentSlotId, Item, PassiveTreeData } from '@webpob/core';
 import { getAscendancyStartNodeId } from '@webpob/data';
 import { pruneInvalidJumpNodes } from './passiveJumpAlloc';
@@ -103,7 +104,7 @@ export function socketJewelInBuild(cur: Build, nodeId: number, item: Item | null
     for (const [id, itemId] of Object.entries(nextSockets).sort((a, b) => Number(a[0]) - Number(b[0]))) {
       const jewel = nextItems[itemId];
       if (!jewel || poe2LimitedJewelKey(jewel) !== 'Voices' ||
-          ![...cur.tree.allocatedNodeIds, ...cur.tree.weaponSet1NodeIds, ...cur.tree.weaponSet2NodeIds].includes(Number(id))) continue;
+          ![...cur.tree.allocatedNodeIds, ...getAllWeaponSetNodeIds(cur.tree)].includes(Number(id))) continue;
       count = Number([...jewel.explicits, jewel.rawText ?? ''].join('\n').match(/Allocates ([234]) Sinister Jewel sockets/i)?.[1] ?? 0);
       break;
     }

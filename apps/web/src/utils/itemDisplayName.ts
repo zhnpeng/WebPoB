@@ -1,3 +1,4 @@
+import { isOffHandWeaponSlot, isMainHandWeaponSlot } from '@webpob/core';
 import type { EquipmentSlotId, GameId, Item, Locale } from '@webpob/core';
 import {
   getLocalizedBaseName,
@@ -210,7 +211,7 @@ function inferFallbackTradeCategory(item: LocalizableItemFields, game: GameId): 
   if (slot === 'Amulet') return 'accessory.amulet';
   if (slot === 'Ring 1' || slot === 'Ring 2') return 'accessory.ring';
   if (slot === 'Belt') return 'accessory.belt';
-  if (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') {
+  if (isOffHandWeaponSlot(slot)) {
     if (/\bquiver\b|箭袋/i.test(hint)) return 'armour.quiver';
     if (/\bfocus\b|法器/i.test(hint)) return 'armour.focus';
     if (/\bbuckler\b|轻盾|輕盾/i.test(hint)) return game === 'poe2' ? 'armour.buckler' : 'armour.shield';
@@ -219,7 +220,7 @@ function inferFallbackTradeCategory(item: LocalizableItemFields, game: GameId): 
     }
     return 'weapon';
   }
-  if (slot === 'Weapon 1' || slot === 'Weapon 1 Swap' || item.weaponStats) return 'weapon';
+  if (isMainHandWeaponSlot(slot) || item.weaponStats) return 'weapon';
   return undefined;
 }
 

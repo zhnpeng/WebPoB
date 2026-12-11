@@ -1,3 +1,4 @@
+import { getWeaponSetRomanLabel, hasThirdWeaponSetState } from '@webpob/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { isPublicGem, resolveGemPresetTarget, type SkillGroupGemPreset } from '../utils/gemEngravingModel';
 import { resolveSkillGemQualityBadge } from '../utils/skillGemQuality';
@@ -1145,7 +1146,8 @@ export function SkillsTab() {
   );
 
   const toggleWeaponSet = (groupId: string, current: WeaponSetId[] | undefined, ws: WeaponSetId) => {
-    const list = current ?? [1, 2];
+    const available: WeaponSetId[] = hasThirdWeaponSetState(build) ? [1, 2, 3] : [1, 2];
+    const list = (current ?? available).filter(set => available.includes(set));
     const next = list.includes(ws) ? list.filter((x) => x !== ws) : [...list, ws];
     updateSkillGroup(groupId, { weaponSets: next.length > 0 ? next : [ws] });
   };
@@ -1643,22 +1645,25 @@ export function SkillsTab() {
                   ) : (
                     <div className="flex items-center gap-1 text-xs">
                       <span className="text-zinc-400">{t(locale, 'skills.weaponSets')}:</span>
-                      {([1, 2] as const).map((ws) => {
-                        const active = (group.weaponSets ?? [1, 2]).includes(ws);
+                      {(hasThirdWeaponSetState(build) || (group.weaponSets?.includes(3) && (!group.weaponSets.includes(1) || !group.weaponSets.includes(2))) ? [1, 2, 3] as const : [1, 2] as const).map((ws) => {
+                        const active = (group.weaponSets ?? [1, 2, 3]).includes(ws);
                         return (
                           <button
                             key={ws}
+                            data-testid={`skill-weapon-set-${ws}-${group.id}`}
+                            aria-pressed={active}
                             type="button"
                             onClick={() => toggleWeaponSet(group.id, group.weaponSets, ws)}
                             className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${
                               active
                                 ? ws === 1
                                   ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/40'
-                                  : 'bg-fuchsia-500/25 text-fuchsia-200 border border-fuchsia-400/40'
+                                  : ws === 2 ? 'bg-fuchsia-500/25 text-fuchsia-200 border border-fuchsia-400/40'
+                                    : 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40'
                                 : 'bg-[#0b0d14] text-zinc-500 border border-[#252b3d]'
                             }`}
                           >
-                            {ws === 1 ? 'I' : 'II'}
+                            {getWeaponSetRomanLabel(ws)}
                           </button>
                         );
                       })}

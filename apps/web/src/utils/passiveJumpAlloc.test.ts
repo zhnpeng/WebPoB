@@ -88,6 +88,21 @@ describe('passiveJumpAlloc', () => {
     expect(pruneInvalidJumpNodes(build, build, tree, [1]).allocatedNodeIds).toEqual(build.tree.allocatedNodeIds);
   });
 
+  it('prunes Set III alternate-start branches while preserving unrelated historical orphans', () => {
+    const { tree, build } = splitFixture();
+    build.tree.weaponSet3NodeIds = [43, 12];
+    const next = { ...build, tree: { ...build.tree, socketedJewels: {} } };
+    expect(pruneInvalidJumpNodes(build, next, tree, [1]).weaponSet3NodeIds).toEqual([12]);
+    expect(pruneInvalidJumpNodes(build, build, tree, [1]).weaponSet3NodeIds).toEqual([43, 12]);
+  });
+
+  it('returns an explicit empty Set III array when only the previous build had one', () => {
+    const { tree, build } = splitFixture();
+    build.tree.weaponSet3NodeIds = [43];
+    const next = { ...build, tree: { ...build.tree, weaponSet3NodeIds: undefined } };
+    expect(pruneInvalidJumpNodes(build, next, tree, [1]).weaponSet3NodeIds).toEqual([]);
+  });
+
   it('prunes the old class branch when the jewel changes variant', () => {
     const { tree, build } = splitFixture();
     const next = { ...build, items: { ...build.items, split: createPoe2SplitPersonalityItem('Sorceress', 'split') } };

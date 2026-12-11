@@ -33,6 +33,8 @@ const FALLBACK_BASE: Partial<Record<EquipmentSlotId, string>> = {
   'Weapon 2': 'Prophecy Wand',
   'Weapon 1 Swap': 'Prophecy Wand',
   'Weapon 2 Swap': 'Prophecy Wand',
+  'Weapon 1 Set 3': 'Prophecy Wand',
+  'Weapon 2 Set 3': 'Prophecy Wand',
   Helmet: 'Hubris Circlet',
   'Body Armour': 'Vaal Regalia',
   Gloves: 'Fingerless Silk Gloves',

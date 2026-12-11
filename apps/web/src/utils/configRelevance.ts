@@ -1,3 +1,4 @@
+import { getWeaponSetNodeIds } from '@webpob/core';
 import {
   KeywordFlag,
   ModFlag,
@@ -168,9 +169,7 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
   const activeNodeIds = new Set<number>([
     ...build.tree.allocatedNodeIds,
     ...(game === 'poe2'
-      ? build.activeWeaponSet === 2
-        ? build.tree.weaponSet2NodeIds
-        : build.tree.weaponSet1NodeIds
+      ? getWeaponSetNodeIds(build.tree, build.activeWeaponSet)
       : []),
   ]);
 

@@ -34,13 +34,15 @@ const SUB_SOCKET_PARENT_SLOTS = new Set<string>([
   'Weapon 2',
   'Weapon 1 Swap',
   'Weapon 2 Swap',
+  'Weapon 1 Set 3',
+  'Weapon 2 Set 3',
 ]);
 
 const ABYSSAL_SLOT_RE =
-  /^(Belt|Body Armour|Boots|Gloves|Helmet|Weapon 1|Weapon 2|Weapon 1 Swap|Weapon 2 Swap) Abyssal Socket (\d+)$/i;
+  /^(Belt|Body Armour|Boots|Gloves|Helmet|Weapon 1|Weapon 2|Weapon 1 Swap|Weapon 2 Swap|Weapon 1 Set 3|Weapon 2 Set 3) Abyssal Socket (\d+)$/i;
 
 const JEWEL_SLOT_RE =
-  /^(Belt|Body Armour|Boots|Gloves|Helmet|Weapon 1|Weapon 2|Weapon 1 Swap|Weapon 2 Swap) Jewel Socket (\d+)$/i;
+  /^(Belt|Body Armour|Boots|Gloves|Helmet|Weapon 1|Weapon 2|Weapon 1 Swap|Weapon 2 Swap|Weapon 1 Set 3|Weapon 2 Set 3) Jewel Socket (\d+)$/i;
 
 export function isSubSocketKey(slotKey: string): boolean {
   return ABYSSAL_SLOT_RE.test(slotKey) || JEWEL_SLOT_RE.test(slotKey);

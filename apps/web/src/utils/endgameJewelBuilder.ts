@@ -1,3 +1,4 @@
+import { isSlotActiveForWeaponSet } from '@webpob/core';
 import type {
   Build,
   Item,
@@ -631,7 +632,7 @@ export function detectActiveWatchersEyeAuras(build: Build): WatchersEyeAuraId[] 
 
   for (const grp of build.skills) {
     if (!grp.enabled) continue;
-    if (grp.slot?.includes('Weapon') && grp.slot.includes('Swap') !== (build.activeWeaponSet === 2)) {
+    if (!isSlotActiveForWeaponSet(grp.slot, build.activeWeaponSet, build.game)) {
       continue;
     }
     const hasGenerosity = grp.gems.some((gm) => {
@@ -670,7 +671,7 @@ export function detectActiveWatchersEyeAuras(build: Build): WatchersEyeAuraId[] 
 
   // Item-granted `Grants Level X <Aura> Skill`
   for (const [slot, itemId] of Object.entries(build.equipped)) {
-    if (/^Weapon [12](?: Swap)?$/.test(slot) && slot.endsWith('Swap') !== (build.activeWeaponSet === 2)) continue;
+    if (!isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game)) continue;
     const item = itemId ? build.items[itemId] : undefined;
     if (!item) continue;
     for (const line of [...item.implicits, ...item.explicits]) {

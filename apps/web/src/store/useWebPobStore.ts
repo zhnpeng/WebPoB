@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { hasSpecAllocationOrder, reconcileSpecAllocationOrder, type PassiveTreeData } from '@webpob/core';
+import { getWeaponSetForSlot, hasThirdWeaponSetState, hasSpecAllocationOrder, reconcileSpecAllocationOrder, type PassiveTreeData } from '@webpob/core';
 import {
   getPoe2ClassesForTree,
   isPoe2CharacterCompatible,
@@ -378,6 +378,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     );
     const nextBuild = reconcileGrantedSkillGroups(normalizeActiveBuildSets(ordered));
     persistState(nextBuild, get().locale);
+    if (get().treePaintMode === 'set3' && !hasThirdWeaponSetState(nextBuild)) set({ treePaintMode: 'shared' });
     if (get().treeVersionError) set({ treeVersionError: null });
     if (opts?.clearHistory) {
       set({ build: nextBuild, calcReady: false, past: [], future: [], canUndo: false, canRedo: false,
@@ -411,6 +412,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           allocatedNodeIds: [...target.allocatedNodeIds],
           weaponSet1NodeIds: [...target.weaponSet1NodeIds],
           weaponSet2NodeIds: [...target.weaponSet2NodeIds],
+          weaponSet3NodeIds: [...(target.weaponSet3NodeIds ?? [])],
           masteryEffects: { ...target.masteryEffects },
           ...(target.socketedJewels ? { socketedJewels: { ...target.socketedJewels } } : {}),
           ...(target.attributeOverrides ? { attributeOverrides: { ...target.attributeOverrides } } : {}),
@@ -699,6 +701,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
                   allocatedNodeIds: [startId],
                   weaponSet1NodeIds: [],
                   weaponSet2NodeIds: [],
+                  weaponSet3NodeIds: [],
                 },
               };
               set({ treeRevision: get().treeRevision + 1 });
@@ -800,7 +803,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       await calcPromise;
       const hasWeaponSwap = Boolean(
         nextBuild.equipped['Weapon 1 Swap'] ||
-          nextBuild.equipped['Weapon 2 Swap'] ||
+          nextBuild.equipped['Weapon 2 Swap'] || nextBuild.equipped['Weapon 1 Set 3'] || nextBuild.equipped['Weapon 2 Set 3'] || (nextBuild.tree.weaponSet3NodeIds?.length ?? 0) > 0 ||
           (nextBuild.game === 'poe2' && (nextBuild.tree.weaponSet2NodeIds?.length ?? 0) > 0),
       );
       if (
@@ -919,6 +922,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         allocatedNodeIds: [...new Set([...cur.tree.allocatedNodeIds.filter(exists), ...(startId === undefined ? [] : [startId])])],
         weaponSet1NodeIds: cur.tree.weaponSet1NodeIds.filter(exists),
         weaponSet2NodeIds: cur.tree.weaponSet2NodeIds.filter(exists),
+        weaponSet3NodeIds: (cur.tree.weaponSet3NodeIds ?? []).filter(exists),
         attributeOverrides: prune(cur.tree.attributeOverrides),
         masteryEffects: prune(cur.tree.masteryEffects) ?? {},
         socketedJewels: prune(cur.tree.socketedJewels),
@@ -963,6 +967,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             clusterNodeIds: [],
             weaponSet1NodeIds: [],
             weaponSet2NodeIds: [],
+            weaponSet3NodeIds: [],
           },
         };
       } else if (patch.ascendancyId !== undefined && patch.ascendancyId !== cur.ascendancyId) {
@@ -1002,7 +1007,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       if (cur.game === 'poe2' && (next.classId !== cur.classId || next.ascendancyId !== cur.ascendancyId)) {
         const shared = resolvePassiveUnlockSet(tree, new Set(next.tree.allocatedNodeIds), next.tree.masteryEffects, next.ascendancyId);
         const unlocked = (id: number) => areNodeUnlockConstraintsMet(tree.nodes[id], shared, next.ascendancyId);
-        const modes = [0, 1, 2] as const;
+        const modes = [0, 1, 2, 3] as const;
         const before = modes.map(mode => resolveActiveTreeReachability(cur, tree, { mode }).reachable);
         const after = modes.map(mode => resolveActiveTreeReachability(next, tree, { mode }).reachable);
         const keep = (id: number, mode: number) => unlocked(id) && !(before[mode]!.has(id) && !after[mode]!.has(id));
@@ -1010,8 +1015,9 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           allocatedNodeIds: next.tree.allocatedNodeIds.filter(id => keep(id, 0)),
           weaponSet1NodeIds: next.tree.weaponSet1NodeIds.filter(id => keep(id, 1)),
           weaponSet2NodeIds: next.tree.weaponSet2NodeIds.filter(id => keep(id, 2)),
+          weaponSet3NodeIds: (next.tree.weaponSet3NodeIds ?? []).filter(id => keep(id, 3)),
         } };
-        const allocated = new Set([...next.tree.allocatedNodeIds, ...next.tree.weaponSet1NodeIds, ...next.tree.weaponSet2NodeIds]);
+        const allocated = new Set([...next.tree.allocatedNodeIds, ...next.tree.weaponSet1NodeIds, ...next.tree.weaponSet2NodeIds, ...(next.tree.weaponSet3NodeIds ?? [])]);
         next.tree.attributeOverrides = Object.fromEntries(Object.entries(next.tree.attributeOverrides ?? {}).filter(([id]) => allocated.has(Number(id))));
       }
       commitBuild(next);
@@ -1042,6 +1048,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         allocatedNodeIds: canonicalize(cur.tree.allocatedNodeIds),
         weaponSet1NodeIds: canonicalize(cur.tree.weaponSet1NodeIds),
         weaponSet2NodeIds: canonicalize(cur.tree.weaponSet2NodeIds),
+        weaponSet3NodeIds: canonicalize(cur.tree.weaponSet3NodeIds ?? []),
       } };
       const cid = resolveCanonicalPassiveNodeId(tree, rawNodeId);
       const startId = tree.classStartNodeIds[cur.classId] ?? canonicalCur.tree.allocatedNodeIds[0] ?? 0;
@@ -1051,7 +1058,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       if (rootIds.includes(cid)) return;
       const mode = canonicalCur.tree.allocatedNodeIds.includes(cid) ? 'shared'
         : canonicalCur.tree.weaponSet1NodeIds.includes(cid) ? 'set1'
-          : canonicalCur.tree.weaponSet2NodeIds.includes(cid) ? 'set2' : null;
+          : canonicalCur.tree.weaponSet2NodeIds.includes(cid) ? 'set2' : canonicalCur.tree.weaponSet3NodeIds?.includes(cid) ? 'set3' : null;
       if (!mode) return;
       const removalRoots = [...new Set([...rootIds, ...resolveActiveAlternateClassStartIds(canonicalCur, tree)])];
       const next = removePassiveNodeWithWeaponSets(tree, canonicalCur.tree, removalRoots, cid, mode);
@@ -1059,7 +1066,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const pruned = pruneInvalidJumpNodes(canonicalCur, candidate, tree, rootIds);
       const withJumpPruned: Build = { ...candidate, tree: { ...candidate.tree, ...pruned } };
       const finalTree = cur.game === 'poe1' ? pruneDisconnectedClusterSubgraphNodes(withJumpPruned, tree) : withJumpPruned.tree;
-      const allocated = new Set([...finalTree.allocatedNodeIds, ...finalTree.weaponSet1NodeIds, ...finalTree.weaponSet2NodeIds]);
+      const allocated = new Set([...finalTree.allocatedNodeIds, ...finalTree.weaponSet1NodeIds, ...finalTree.weaponSet2NodeIds, ...(finalTree.weaponSet3NodeIds ?? [])]);
       const attributeOverrides = { ...finalTree.attributeOverrides };
       for (const id of Object.keys(attributeOverrides)) {
         if (!allocated.has(Number(id))) delete attributeOverrides[Number(id)];
@@ -1102,6 +1109,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const canonicalShared = canonicalizeIds(cur.tree.allocatedNodeIds);
       const canonicalWs1 = canonicalizeIds(cur.tree.weaponSet1NodeIds);
       const canonicalWs2 = canonicalizeIds(cur.tree.weaponSet2NodeIds);
+      const canonicalWs3 = canonicalizeIds(cur.tree.weaponSet3NodeIds ?? []);
       const canonicalCur: Build = {
         ...cur,
         tree: {
@@ -1109,6 +1117,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           allocatedNodeIds: canonicalShared,
           weaponSet1NodeIds: canonicalWs1,
           weaponSet2NodeIds: canonicalWs2,
+          weaponSet3NodeIds: canonicalWs3,
         },
       };
 
@@ -1137,24 +1146,25 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const sharedSet = new Set(baseAlloc);
       const unlockSet = resolvePassiveUnlockSet(tree, sharedSet, cur.tree.masteryEffects, cur.ascendancyId);
       if (!areNodeUnlockConstraintsMet(clickedNode, unlockSet, cur.ascendancyId) &&
-          !canonicalShared.includes(nodeId) && !canonicalWs1.includes(nodeId) && !canonicalWs2.includes(nodeId)) return;
+          !canonicalShared.includes(nodeId) && !canonicalWs1.includes(nodeId) && !canonicalWs2.includes(nodeId) && !canonicalWs3.includes(nodeId)) return;
       const set1Set = new Set(canonicalWs1);
       const set2Set = new Set(canonicalWs2);
+      const set3Set = new Set(canonicalWs3);
 
-      if (cur.game === 'poe2' && (mode === 'set1' || mode === 'set2') && !clickedNode?.ascendancyId) {
-        const targetSet = mode === 'set1' ? set1Set : set2Set;
-        const otherSet = mode === 'set1' ? set2Set : set1Set;
+      if (cur.game === 'poe2' && (mode === 'set1' || mode === 'set2' || mode === 'set3') && !clickedNode?.ascendancyId) {
+        const targetSet = mode === 'set1' ? set1Set : mode === 'set2' ? set2Set : set3Set;
+        const otherSets = [set1Set, set2Set, set3Set].filter(set => set !== targetSet);
         if (targetSet.has(nodeId)) {
           get().unallocatePassiveNode(nodeId);
           return;
         } else if (!sharedSet.has(nodeId)) {
           const combined = new Set([...sharedSet, ...targetSet]);
-          const fullAlloc = new Set([...sharedSet, ...set1Set, ...set2Set]);
+          const fullAlloc = new Set([...sharedSet, ...set1Set, ...set2Set, ...set3Set]);
           let path: number[];
           if (canAllocateDisconnectedNode(canonicalCur, tree, nodeId, fullAlloc)) {
             path = [nodeId];
           } else {
-            const altStarts = resolveActiveAlternateClassStartIds(canonicalCur, tree, { mode: mode === 'set1' ? 1 : 2 });
+            const altStarts = resolveActiveAlternateClassStartIds(canonicalCur, tree, { mode: mode === 'set1' ? 1 : mode === 'set2' ? 2 : 3 });
             path = findShortestPathToNode(tree, new Set(resolvePassiveUnlockSet(tree, new Set([...combined, ...altStarts]), cur.tree.masteryEffects, cur.ascendancyId)), nodeId);
             if (path.length === 0 && canAllocateDisconnectedNode(canonicalCur, tree, nodeId, fullAlloc, { graphUnreachable: true })) {
               path = [nodeId];
@@ -1162,7 +1172,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           }
           if (path.length === 0 || path.some(id => !areNodeUnlockConstraintsMet(tree.nodes[id], unlockSet, cur.ascendancyId))) return;
           for (const id of path) {
-            otherSet.delete(id);
+            for (const otherSet of otherSets) otherSet.delete(id);
             targetSet.add(id);
           }
           commitBuild(reconcileBuildAllocationOrder({
@@ -1172,6 +1182,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
               allocatedNodeIds: baseAlloc,
               weaponSet1NodeIds: [...set1Set],
               weaponSet2NodeIds: [...set2Set],
+              weaponSet3NodeIds: [...set3Set],
             },
           }, tree, { force: get().showAllocationOrder, appendedPath: path }));
           return;
@@ -1185,14 +1196,14 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       } else {
         const effectiveAllocSet =
           cur.game === 'poe2'
-            ? new Set([...sharedSet, ...set1Set, ...set2Set])
+            ? new Set([...sharedSet, ...set1Set, ...set2Set, ...set3Set])
             : sharedSet;
         let path: number[];
         if (canAllocateDisconnectedNode(canonicalCur, tree, nodeId, effectiveAllocSet)) {
           path = [nodeId];
         } else {
           const altStarts = resolveActiveAlternateClassStartIds(canonicalCur, tree, { mode: cur.game === 'poe2' ? 0 : 'all' });
-          path = findShortestPathToNode(tree, new Set(resolvePassiveUnlockSet(tree, new Set([...effectiveAllocSet, ...altStarts]), cur.tree.masteryEffects, cur.ascendancyId)), nodeId);
+          path = findShortestPathToNode(tree, new Set(resolvePassiveUnlockSet(tree, new Set([...sharedSet, ...altStarts]), cur.tree.masteryEffects, cur.ascendancyId)), nodeId);
           if (path.length === 0 && canAllocateDisconnectedNode(canonicalCur, tree, nodeId, effectiveAllocSet, { graphUnreachable: true })) {
             path = [nodeId];
           }
@@ -1207,6 +1218,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             allocatedNodeIds: nextAllocated,
             weaponSet1NodeIds: canonicalWs1.filter((id) => !nextSet.has(id)),
             weaponSet2NodeIds: canonicalWs2.filter((id) => !nextSet.has(id)),
+            weaponSet3NodeIds: canonicalWs3.filter((id) => !nextSet.has(id)),
           },
         }, tree, { force: get().showAllocationOrder, appendedPath: path }));
       }
@@ -1255,6 +1267,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           clusterNodeIds: [],
           weaponSet1NodeIds: [],
           weaponSet2NodeIds: [],
+          weaponSet3NodeIds: [],
           attributeOverrides: {},
           masteryEffects: {},
         },
@@ -1278,7 +1291,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             label: `Skill Group ${cur.skills.length + 1}`,
             enabled: true,
             slot: cur.game === 'poe1' ? 'Gloves' : undefined,
-            weaponSets: cur.game === 'poe2' ? [1, 2] : undefined,
+            weaponSets: cur.game === 'poe2' ? [1, 2, 3] : undefined,
             gems: [
               {
                 instanceId: `g_${Date.now()}`,
@@ -1332,7 +1345,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             source,
             ...(slot ? { slot } : {}),
             weaponSets: cur.game === 'poe2'
-              ? weaponSets ?? (slot?.includes('Swap') ? [2] : slot?.startsWith('Weapon ') ? [1] : [1, 2])
+              ? weaponSets ?? (getWeaponSetForSlot(slot) ? [getWeaponSetForSlot(slot)!] : [1, 2, 3])
               : undefined,
             gems: [
               {
@@ -1476,7 +1489,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
               label: 'Main Skill',
               enabled: true,
               slot: cur.game === 'poe1' ? ('Body Armour' as EquipmentSlotId) : undefined,
-              weaponSets: cur.game === 'poe2' ? ([1, 2] as WeaponSetId[]) : undefined,
+              weaponSets: cur.game === 'poe2' ? ([1, 2, 3] as WeaponSetId[]) : undefined,
               gems: [{ instanceId: `g_${stamp}_0_0`, gemId: defaultGem.id, level: 20, quality: 0, enabled: true }],
             },
           ];
@@ -1587,6 +1600,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
               : {}),
             weaponSet1NodeIds: [],
             weaponSet2NodeIds: [],
+            weaponSet3NodeIds: [],
             masteryEffects: {},
           };
       const nextSpecs = [...specs, newSpec];
@@ -1639,12 +1653,12 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         const outgoing = sets[curIdx]!;
         const outgoingWeaponSet =
           cur.game === 'poe2'
-            ? outgoing.rawWeaponSet !== undefined && cur.activeWeaponSet === 1
+            ? (outgoing.rawWeaponSet ?? 0) > 3 && cur.activeWeaponSet === 1
               ? (outgoing.weaponSet ?? 1)
               : cur.activeWeaponSet
             : outgoing.weaponSet;
         const { rawWeaponSet: outgoingRaw, ...outgoingRest } = outgoing;
-        const keepRaw = outgoingRaw !== undefined && cur.activeWeaponSet === 1;
+        const keepRaw = (outgoingRaw ?? 0) > 3 && cur.activeWeaponSet === 1;
         sets[curIdx] = {
           ...outgoingRest,
           equipped: { ...cur.equipped },
@@ -1672,12 +1686,15 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           : [{ id: '1', title: 'Default', equipped: { ...cur.equipped }, activeFlaskSlots: { ...(cur.activeFlaskSlots ?? {}) } }];
       const curIdx = Math.max(0, Math.min(sets.length - 1, cur.activeItemSetIndex ?? 0));
       const prevActive = sets[curIdx]!;
+      const { rawWeaponSet: previousRaw, ...previousRest } = prevActive;
+      const preserveRaw = (previousRaw ?? 0) > 3 && cur.activeWeaponSet === 1;
       sets[curIdx] = {
-        ...prevActive,
+        ...previousRest,
+        ...(preserveRaw ? { rawWeaponSet: previousRaw } : {}),
         equipped: { ...cur.equipped },
         activeFlaskSlots: { ...(cur.activeFlaskSlots ?? {}) },
         ...(cur.game === 'poe2'
-          ? { weaponSet: prevActive.rawWeaponSet !== undefined ? (prevActive.weaponSet ?? 1) : cur.activeWeaponSet }
+          ? { weaponSet: preserveRaw ? (prevActive.weaponSet ?? 1) : cur.activeWeaponSet }
           : {}),
       };
       const newSet = {
@@ -1688,7 +1705,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         ...(cur.game === 'poe2'
           ? {
               weaponSet: cloneCurrent ? cur.activeWeaponSet : (1 as const),
-              ...(cloneCurrent && prevActive.rawWeaponSet !== undefined ? { rawWeaponSet: prevActive.rawWeaponSet } : {}),
+              ...(cloneCurrent && preserveRaw ? { rawWeaponSet: previousRaw } : {}),
             }
           : {}),
       };

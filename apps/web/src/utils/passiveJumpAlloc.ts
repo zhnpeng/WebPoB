@@ -36,6 +36,7 @@ function getEffectiveAllocatedSet(build: Build, overrideSet?: ReadonlySet<number
         ...build.tree.allocatedNodeIds,
         ...build.tree.weaponSet1NodeIds,
         ...build.tree.weaponSet2NodeIds,
+        ...(build.tree.weaponSet3NodeIds ?? []),
       ])
     : new Set<number>(build.tree.allocatedNodeIds);
 }
@@ -247,24 +248,26 @@ function computeForwardModeSupported(
   build: Build,
   tree: PassiveTreeData,
   rootIds: number[],
-  mode: 0 | 1 | 2 | 'all',
+  mode: 0 | 1 | 2 | 3 | 'all',
   validSharedOverride?: ReadonlySet<number>,
 ): Set<number> {
   const shared = canonicalizeNodeSet(tree, build.tree.allocatedNodeIds);
   const ws1 = build.game === 'poe2' ? canonicalizeNodeSet(tree, build.tree.weaponSet1NodeIds) : new Set<number>();
   const ws2 = build.game === 'poe2' ? canonicalizeNodeSet(tree, build.tree.weaponSet2NodeIds) : new Set<number>();
+  const ws3 = build.game === 'poe2' ? canonicalizeNodeSet(tree, build.tree.weaponSet3NodeIds ?? []) : new Set<number>();
 
   const traversable = new Set<number>();
   if (build.game !== 'poe2' || mode === 'all') {
     for (const id of shared) traversable.add(id);
     for (const id of ws1) traversable.add(id);
     for (const id of ws2) traversable.add(id);
+    for (const id of ws3) traversable.add(id);
   } else if (mode === 0) {
     for (const id of shared) traversable.add(id);
   } else {
     const baseShared = validSharedOverride ?? shared;
     for (const id of baseShared) traversable.add(id);
-    for (const id of mode === 1 ? ws1 : ws2) traversable.add(id);
+    for (const id of mode === 1 ? ws1 : mode === 2 ? ws2 : ws3) traversable.add(id);
   }
 
   const canonicalBuild: Build = {
@@ -274,6 +277,7 @@ function computeForwardModeSupported(
       allocatedNodeIds: [...(validSharedOverride && mode !== 0 ? validSharedOverride : shared)],
       weaponSet1NodeIds: mode === 0 ? [] : [...ws1],
       weaponSet2NodeIds: mode === 0 ? [] : [...ws2],
+      weaponSet3NodeIds: mode === 0 ? [] : [...ws3],
     },
   };
 
@@ -338,15 +342,16 @@ function computeSupportedByMode(
   build: Build,
   tree: PassiveTreeData,
   rootIds: number[],
-): { shared: Set<number>; set1: Set<number>; set2: Set<number> } {
+): { shared: Set<number>; set1: Set<number>; set2: Set<number>; set3: Set<number> } {
   if (build.game !== 'poe2') {
     const shared = computeForwardModeSupported(build, tree, rootIds, 'all');
-    return { shared, set1: shared, set2: shared };
+    return { shared, set1: shared, set2: shared, set3: shared };
   }
   const shared = computeForwardModeSupported(build, tree, rootIds, 0);
   const set1 = computeForwardModeSupported(build, tree, rootIds, 1, shared);
   const set2 = computeForwardModeSupported(build, tree, rootIds, 2, shared);
-  return { shared, set1, set2 };
+  const set3 = computeForwardModeSupported(build, tree, rootIds, 3, shared);
+  return { shared, set1, set2, set3 };
 }
 
 /**
@@ -366,11 +371,13 @@ export function pruneInvalidJumpNodes(
   allocatedNodeIds: number[];
   weaponSet1NodeIds: number[];
   weaponSet2NodeIds: number[];
+  weaponSet3NodeIds?: number[];
 } {
   const prev = computeSupportedByMode(prevBuild, tree, rootIds);
   let curAllocated = nextBuild.tree.allocatedNodeIds;
   let curSet1 = nextBuild.tree.weaponSet1NodeIds;
   let curSet2 = nextBuild.tree.weaponSet2NodeIds;
+  let curSet3 = nextBuild.tree.weaponSet3NodeIds ?? [];
   const canonicalId = (rawId: number) => tree.nodes[rawId]?.shadowOfNodeId ?? rawId;
   const shouldPrune = (rawId: number, prevMode: ReadonlySet<number>, nextMode: ReadonlySet<number>): boolean => {
     const id = canonicalId(rawId);
@@ -388,27 +395,32 @@ export function pruneInvalidJumpNodes(
         allocatedNodeIds: curAllocated,
         weaponSet1NodeIds: curSet1,
         weaponSet2NodeIds: curSet2,
+        weaponSet3NodeIds: curSet3,
       },
     };
     const next = computeSupportedByMode(candidateBuild, tree, rootIds);
     const nextAllocated = curAllocated.filter((id) => !shouldPrune(id, prev.shared, next.shared));
     const nextSet1 = curSet1.filter((id) => !shouldPrune(id, prev.set1, next.set1));
     const nextSet2 = curSet2.filter((id) => !shouldPrune(id, prev.set2, next.set2));
+    const nextSet3 = curSet3.filter((id) => !shouldPrune(id, prev.set3, next.set3));
     if (
       nextAllocated.length === curAllocated.length &&
       nextSet1.length === curSet1.length &&
-      nextSet2.length === curSet2.length
+      nextSet2.length === curSet2.length &&
+      nextSet3.length === curSet3.length
     ) {
       break;
     }
     curAllocated = nextAllocated;
     curSet1 = nextSet1;
     curSet2 = nextSet2;
+    curSet3 = nextSet3;
   }
 
   return {
     allocatedNodeIds: curAllocated,
     weaponSet1NodeIds: curSet1,
     weaponSet2NodeIds: curSet2,
+    ...(prevBuild.tree.weaponSet3NodeIds !== undefined || nextBuild.tree.weaponSet3NodeIds !== undefined ? { weaponSet3NodeIds: curSet3 } : {}),
   };
 }

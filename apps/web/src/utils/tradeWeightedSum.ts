@@ -1,3 +1,4 @@
+import { isOffHandWeaponSlot } from '@webpob/core';
 import type { Build, CalcOutput, EquipmentSlotId, GameId, Item } from '@webpob/core';
 import { calculateBuildInWorker } from '../workers/calcWorkerClient';
 
@@ -211,7 +212,7 @@ export function slotTradeCategory(
   equippedItem?: Pick<Item, 'baseName' | 'baseNameZh' | 'armourStats' | 'weaponStats'>,
   game?: GameId,
 ): string {
-  if (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') {
+  if (isOffHandWeaponSlot(slot)) {
     if (equippedItem) {
       const hint = `${equippedItem.baseName ?? ''} ${equippedItem.baseNameZh ?? ''}`;
       if (/\bquiver\b|箭袋/i.test(hint)) return 'armour.quiver';

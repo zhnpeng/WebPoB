@@ -1,3 +1,4 @@
+import { getWeaponSetNodeIds } from '@webpob/core';
 import type { Build, Item, Locale, PassiveTreeData } from '@webpob/core';
 import { localizeText, uiText } from '@webpob/i18n';
 
@@ -64,9 +65,7 @@ export function getJewelTransparencyHint(
     const sockNode = tree.nodes[socketNodeId];
     const activeNodeIds = new Set<number>([
       ...build.tree.allocatedNodeIds,
-      ...(build.activeWeaponSet === 2
-        ? build.tree.weaponSet2NodeIds
-        : build.tree.weaponSet1NodeIds),
+      ...(getWeaponSetNodeIds(build.tree, build.activeWeaponSet)),
     ]);
 
     const replacedKeystones: string[] = [];

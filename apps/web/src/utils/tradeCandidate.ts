@@ -1,3 +1,4 @@
+import { getBaseWeaponSlotName, isOffHandWeaponSlot } from '@webpob/core';
 import type { Build, CalcOutput, EquipmentSlotId, GameId, Item, Locale, PassiveTreeData } from '@webpob/core';
 import { baseMatchesEquipmentSlot, getTreeForGame, type BaseItemStatsEntry } from '@webpob/data';
 import { isJewelItem } from './jewelSockets';
@@ -65,7 +66,7 @@ export function materializeCandidate(draft: CandidateDraft, base: BaseItemStatsE
 export function candidateFitsSlot(item: Item, base: BaseItemStatsEntry | undefined, slot: EquipmentSlotId, game: GameId, jewel: boolean, build?: Build): boolean {
   if (jewel) return isJewelItem(item, game);
   if (isJewelItem(item, game)) return false;
-  if (build && (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') &&
+  if (build && (isOffHandWeaponSlot(slot)) &&
     !validatePoe2OffHandSlot(build, item, slot).valid) return false;
   const offhand = /(?:Shield|Buckler|Focus|Quiver)$|盾$|法器$|箭袋$/i.test(item.baseName);
   // Legacy/offline base entries contain properties without official type tags.
@@ -76,7 +77,7 @@ export function candidateFitsSlot(item: Item, base: BaseItemStatsEntry | undefin
   if (base) return false;
   // Clipboard contracts may predate loaded official bases. Use the actual item
   // classification, retaining ring/flask/charm and alternate weapon-set families.
-  const family = (value: string) => value.replace(/ Swap$/, '').replace(/^(Ring|Flask|Charm) \d$/, '$1');
+  const family = (value: string) => getBaseWeaponSlotName(value).replace(/^(Ring|Flask|Charm) \d$/, '$1');
   if (slot.startsWith('Weapon')) {
     if (offhand) return slot.startsWith('Weapon 2');
     if (!item.weaponStats) return false;

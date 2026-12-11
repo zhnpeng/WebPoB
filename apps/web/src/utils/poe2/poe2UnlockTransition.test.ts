@@ -22,10 +22,10 @@ const tree: PassiveTreeData = {
       { id: 101, name: { en: 'First', zh: '第一' }, stats: [] },
       { id: 102, name: { en: 'Second', zh: '第二' }, stats: [] },
     ] }),
-    4: node(4, [2, 5, 7, 8], { unlockConstraint: { ascendancy: 'Knight', nodes: [101] } }),
+    4: node(4, [2, 5, 7, 8, 9], { unlockConstraint: { ascendancy: 'Knight', nodes: [101] } }),
     5: node(5, [4]),
     6: node(6, [2], { unlockConstraint: { ascendancy: 'Knight', nodes: [102] } }),
-    7: node(7, [4]), 8: node(8, [4]), 99: node(99, []),
+    7: node(7, [4]), 8: node(8, [4]), 9: node(9, [4]), 99: node(99, []),
   },
 };
 
@@ -33,7 +33,7 @@ function chosenBuild(): Build {
   const build = createEmptyBuild('poe2');
   return { ...build, id: 'variant-regression', classId: 'Duelist', ascendancyId: 'Knight', tree: {
     ...build.tree, treeVersion: tree.version, allocatedNodeIds: [1, 2, 3, 4],
-    weaponSet1NodeIds: [4], weaponSet2NodeIds: [4], masteryEffects: { 3: '101' },
+    weaponSet1NodeIds: [4], weaponSet2NodeIds: [4], weaponSet3NodeIds: [4, 9], masteryEffects: { 3: '101' },
     attributeOverrides: { 4: 'str' }, socketedJewels: { 4: 'jewel-kept-in-items' },
   } };
 }
@@ -51,11 +51,12 @@ describe('PoE 2 effect-choice store invariants', () => {
   it('removes imported effect IDs and refuses their branches without a valid parent choice', () => {
     const base = chosenBuild();
     const injected = { ...base, tree: { ...base.tree, allocatedNodeIds: [1, 2, 101, 4],
-      weaponSet1NodeIds: [101, 4], weaponSet2NodeIds: [101, 4], masteryEffects: {} } };
+      weaponSet1NodeIds: [101, 4], weaponSet2NodeIds: [101, 4], weaponSet3NodeIds: [101, 4], masteryEffects: {} } };
     const next = reconcilePoe2Unlocks(injected, injected, tree);
     expect(next.tree.allocatedNodeIds).toEqual([1, 2]);
     expect(next.tree.weaponSet1NodeIds).toEqual([]);
     expect(next.tree.weaponSet2NodeIds).toEqual([]);
+    expect(next.tree.weaponSet3NodeIds).toEqual([]);
   });
 
   it('cleans all sets and node metadata on a transformBuild choice change and restores exact undo references', () => {
@@ -66,6 +67,7 @@ describe('PoE 2 effect-choice store invariants', () => {
     expect(state.build.tree.allocatedNodeIds).not.toContain(4);
     expect(state.build.tree.weaponSet1NodeIds).toEqual([]);
     expect(state.build.tree.weaponSet2NodeIds).toEqual([]);
+    expect(state.build.tree.weaponSet3NodeIds).toEqual([]);
     expect(state.build.tree.attributeOverrides).toEqual({});
     expect(state.build.tree.socketedJewels).toEqual({});
     expect(state.past[0]).toBe(prior);
@@ -85,11 +87,12 @@ describe('PoE 2 effect-choice store invariants', () => {
     expect(next.tree.allocatedNodeIds).not.toContain(4);
     expect(next.tree.weaponSet1NodeIds).toEqual([]);
     expect(next.tree.weaponSet2NodeIds).toEqual([]);
+    expect(next.tree.weaponSet3NodeIds).toEqual([]);
   });
 
   it('accepts the selected effect in allocation gates and rejects a different effect branch', () => {
     const previous = chosenBuild();
-    useWebPobStore.setState({ build: { ...previous, tree: { ...previous.tree, allocatedNodeIds: [1, 2, 3], weaponSet1NodeIds: [], weaponSet2NodeIds: [] } } });
+    useWebPobStore.setState({ build: { ...previous, tree: { ...previous.tree, allocatedNodeIds: [1, 2, 3], weaponSet1NodeIds: [], weaponSet2NodeIds: [], weaponSet3NodeIds: [] } } });
     useWebPobStore.getState().togglePassiveNode(4);
     expect(useWebPobStore.getState().build.tree.allocatedNodeIds).toContain(4);
     const before = useWebPobStore.getState().build;
@@ -106,7 +109,7 @@ describe('PoE 2 effect-choice store invariants', () => {
 
   it.each(['choice', 'parent', 'bridge'] as const)('prunes newly disconnected shared/weapon branches after %s loss and keeps unrelated floating nodes', mode => {
     const base = chosenBuild();
-    const previous = { ...base, tree: { ...base.tree, allocatedNodeIds: [1, 2, 3, 4, 5, 99], weaponSet1NodeIds: [7], weaponSet2NodeIds: [8] } };
+    const previous = { ...base, tree: { ...base.tree, allocatedNodeIds: [1, 2, 3, 4, 5, 99], weaponSet1NodeIds: [7], weaponSet2NodeIds: [8], weaponSet3NodeIds: [9] } };
     const candidate = { ...previous, tree: { ...previous.tree,
       allocatedNodeIds: previous.tree.allocatedNodeIds.filter(id => id !== (mode === 'parent' ? 3 : mode === 'bridge' ? 4 : -1)),
       masteryEffects: { 3: mode === 'choice' ? '102' : '101' },
@@ -117,5 +120,6 @@ describe('PoE 2 effect-choice store invariants', () => {
     expect(next.tree.allocatedNodeIds).toContain(99);
     expect(next.tree.weaponSet1NodeIds).toEqual([]);
     expect(next.tree.weaponSet2NodeIds).toEqual([]);
+    expect(next.tree.weaponSet3NodeIds).toEqual([]);
   });
 });
