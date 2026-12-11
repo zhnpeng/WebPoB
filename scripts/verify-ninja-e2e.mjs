@@ -7483,30 +7483,53 @@ async function verifyPoe2WeaponSet3(port, viewport) {
     const ready = `typeof window.__WEBPOB_STATE__ === 'function' && ${state}.calcReady && !${state}.dataLoading`;
     const xml = weaponSet3FixtureXml();
     const code = deflateSync(Buffer.from(xml)).toString('base64url');
-    const coldImport = async (hash, expectedNodeCount = 1) => {
+    const coldImport = async (hash, expectedSet = 3, expectedNodeCount = 1) => {
       await cdp.send('Page.navigate', { url: 'about:blank' });
       await waitForBrowser(cdp, "location.href === 'about:blank'", 'fresh Weapon Set III document');
       await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
       await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=en${hash}` });
       await waitForBrowser(cdp, `${ready} && ${state}.build.game === 'poe2' &&
         ${state}.build.classId === 'Duelist' && ${state}.build.ascendancyId === 'Master at Arms' &&
-        ${state}.build.activeWeaponSet === 3 && ${state}.build.hasThirdWeaponSet === true &&
+        ${state}.build.activeWeaponSet === ${expectedSet} && ${state}.build.hasThirdWeaponSet === true &&
         ${state}.build.weaponSet3NodeCount === ${expectedNodeCount} && ${state}.calc.totalDps > 0 &&
         (JSON.parse(localStorage.getItem('webpob_state_v1'))?.build?.tree?.weaponSet3NodeIds?.length ?? -1) === ${expectedNodeCount}`,
-        'cold import activates Manifold Master Set III');
+        `cold import activates Manifold Master Set ${expectedSet}`);
     };
     const snapshot = () => cdp.evaluate(`(() => {
       const build = ${persisted}, calc = ${state}.calc;
-      const weapon = build.items[build.equipped['Weapon 1 Set 3']];
-      const skill = build.skills.find(group => group.label === 'Main Sword');
-      const set3Only = build.skills.find(group => group.label === 'Set III Exclusive');
-      return { activeWeaponSet: build.activeWeaponSet, nodes: build.tree.weaponSet3NodeIds,
-        weapon: weapon && { name: weapon.name, baseName: weapon.baseName, weaponStats: weapon.weaponStats, explicits: weapon.explicits },
-        skill: skill && { main: build.mainSkillGroupId === skill.id, weaponSets: skill.weaponSets, gems: skill.gems.map(gem => ({
-          gemId: gem.gemId, level: gem.level, quality: gem.quality, enabled: gem.enabled,
-        })) },
-        set3Only: set3Only && { weaponSets: set3Only.weaponSets },
-        dps: calc.totalDps, life: calc.life };
+      const slots = ['Weapon 1', 'Weapon 1 Swap', 'Weapon 1 Set 3'];
+      const weapons = Object.fromEntries(slots.map(slot => {
+        const w = build.items[build.equipped[slot]];
+        return [slot, w ? { name: w.name, baseName: w.baseName, weaponStats: w.weaponStats, explicits: w.explicits } : null];
+      }));
+      const sortNums = arr => [...(arr || [])].sort((a, b) => a - b);
+      const skills = build.skills.map(group => ({
+        label: group.label,
+        main: build.mainSkillGroupId === group.id,
+        enabled: group.enabled,
+        weaponSets: sortNums(group.weaponSets),
+        gems: group.gems.map(gem => ({ gemId: gem.gemId, level: gem.level, quality: gem.quality, enabled: gem.enabled })),
+      }));
+      const itemSets = (build.itemSets || []).map(setSpec => ({
+        title: setSpec.title,
+        weaponSet: setSpec.weaponSet,
+        rawWeaponSet: setSpec.rawWeaponSet ?? null,
+        slots: Object.keys(setSpec.equipped || {}).sort(),
+      }));
+      return {
+        activeWeaponSet: build.activeWeaponSet,
+        tree: {
+          allocated: sortNums(build.tree.allocatedNodeIds),
+          ws1: sortNums(build.tree.weaponSet1NodeIds),
+          ws2: sortNums(build.tree.weaponSet2NodeIds),
+          ws3: sortNums(build.tree.weaponSet3NodeIds),
+        },
+        weapons,
+        skills,
+        itemSets,
+        dps: calc.totalDps,
+        life: calc.life,
+      };
     })()`);
     const points = async () => {
       await cdpClick(cdp, viewport, navButton('Tree'), 'Set III tree');
@@ -7530,20 +7553,67 @@ async function verifyPoe2WeaponSet3(port, viewport) {
       await setMobileMenu(cdp, viewport, false);
       await waitForBrowser(cdp, `${ready} && ${state}.build.activeWeaponSet === ${set}`, `Weapon Set ${set} calculation`);
     };
+    const exportShareHash = async label => {
+      const oldHash = await cdp.evaluate('location.hash');
+      return withClipboardLock(cdp, async () => {
+        await cdpClick(cdp, viewport, visible('header button[title^="Copy Shareable URL"]'), label);
+        return waitForBrowser(cdp, `location.hash.startsWith('#pob=') && location.hash !== ${JSON.stringify(oldHash)} ? location.hash : null`, `${label} updated hash`);
+      });
+    };
+    const setMainSkillByLabel = async skillLabel => {
+      await cdpClick(cdp, viewport, navButton('Skills'), 'Open Skills tab');
+      const cardBtnExpr = `(() => {
+        const inputs = Array.from(document.querySelectorAll('main input'));
+        const inp = inputs.find(el => el.value === ${JSON.stringify(skillLabel)});
+        if (!inp) return null;
+        let card = inp.parentElement;
+        while (card && card !== document.body) {
+          const btn = Array.from(card.querySelectorAll('button')).find(b => /Set Main|Main Skill/i.test((b.textContent || '').trim()));
+          if (btn) return btn;
+          card = card.parentElement;
+        }
+        return null;
+      })()`;
+      await waitForBrowser(cdp, `Boolean(${cardBtnExpr})`, `Find Set Main button for ${skillLabel}`);
+      await cdpClick(cdp, viewport, cardBtnExpr, `Select ${skillLabel} as Main Skill`);
+    };
 
-    await coldImport(`#pob=${code}`);
+    // 1. Cold import on Set III + BEFORE-switch lossless export & cold re-import (F3)
+    await coldImport(`#pob=${code}`, 3, 1);
     const initial = await snapshot();
-    assert(initial.skill?.main && initial.skill.weaponSets?.join(',') === '1,2,3', 'Imported main skill must stay enabled across all three sets');
-    assert(initial.set3Only?.weaponSets?.length === 1 && initial.set3Only.weaponSets[0] === 3, 'Imported Set III exclusive skill must belong exclusively to Set III');
-    assert(initial.weapon && initial.nodes.length > 0, 'Imported Set III weapon and passive must be retained');
-    // An otherwise identical cold import proves that the Set III passive itself contributes damage.
+    const mainSkill = initial.skills.find(s => s.label === 'Main Sword');
+    const set3OnlySkill = initial.skills.find(s => s.label === 'Set III Exclusive');
+    const set1OnlySkill = initial.skills.find(s => s.label === 'Set I Exclusive');
+    assert(mainSkill?.main && mainSkill.weaponSets.join(',') === '1,2,3', 'Imported main skill must stay enabled across all three sets');
+    assert(set3OnlySkill?.weaponSets.join(',') === '3' && set3OnlySkill.gems.length === 1, 'Imported Set III exclusive skill must retain its gem and [3] mask');
+    assert(set1OnlySkill?.weaponSets.join(',') === '1' && set1OnlySkill.gems.length === 1, 'Imported Set I exclusive skill must retain its gem and [1] mask');
+    assert(initial.weapons['Weapon 1'] && initial.weapons['Weapon 1 Swap'] && initial.weapons['Weapon 1 Set 3'] && initial.tree.ws3.length === 1,
+      'Imported build must retain all three weapon slots and Set III passive');
+
+    const beforeSwitchHash = await exportShareHash('Export Set III before switching');
+    const beforeSwitchXml = inflateSync(Buffer.from(decodeURIComponent(beforeSwitchHash.slice(5)), 'base64url')).toString('utf8');
+    assert(/weaponSet="3"/.test(beforeSwitchXml) && /<WeaponSet3\b[^>]*nodes="59915"/.test(beforeSwitchXml), 'Before-switch export must encode Set III and its passive');
+    assert(/set1="false" set2="false" set3="true"/.test(beforeSwitchXml) && /Weapon 1 Set 3/.test(beforeSwitchXml), 'Before-switch export must encode Set III exclusive skill and weapon');
+    await coldImport(beforeSwitchHash, 3, 1);
+    const restoredBeforeSwitch = await snapshot();
+    assert(JSON.stringify(restoredBeforeSwitch) === JSON.stringify(initial),
+      `Before-switch share round-trip changed Set III state: initial=${JSON.stringify(initial)} restored=${JSON.stringify(restoredBeforeSwitch)}`);
+
+    // 2. Identical no-passive control across ALL THREE sets (proves positive Set III gain AND exact Set I & II passive isolation — F2)
     const noPassiveCode = deflateSync(Buffer.from(xml.replace('<WeaponSet3 nodes="59915"/>', '<WeaponSet3 nodes=""/>'))).toString('base64url');
-    await coldImport(`#pob=${noPassiveCode}`, 0);
-    const withoutPassive = await snapshot();
-    assert(withoutPassive.dps < initial.dps, 'Set III exclusive Attack Damage passive must increase DPS');
-    await coldImport(`#pob=${code}`);
+    await coldImport(`#pob=${noPassiveCode}`, 3, 0);
+    const noPassiveSet3 = await snapshot();
+    assert(noPassiveSet3.dps < initial.dps, 'Set III exclusive Attack Damage passive must increase Set III DPS');
+    await switchSet(1);
+    await waitForBrowser(cdp, `${ready} && ${state}.calc.totalDps < ${noPassiveSet3.dps}`, 'No-passive Set I calculation');
+    const noPassiveSet1 = await snapshot();
+    await switchSet(2);
+    await waitForBrowser(cdp, `${ready} && ${state}.calc.totalDps > ${noPassiveSet1.dps} && ${state}.calc.totalDps < ${noPassiveSet3.dps}`, 'No-passive Set II calculation');
+    const noPassiveSet2 = await snapshot();
+
+    // 3. Reload full Set III build, check responsive layout + compact widths, switch III -> I -> II -> III and compare exact controls
+    await coldImport(`#pob=${code}`, 3, 1);
     await points();
-    // Check the extra pill at compact desktop widths as well as the scheduled viewport.
     if (!viewport.mobile) {
       try {
         for (const [width, height] of [[1280, 720], [768, 860]]) {
@@ -7558,35 +7628,70 @@ async function verifyPoe2WeaponSet3(port, viewport) {
     }
     await items();
     await switchSet(1);
-    await waitForBrowser(cdp, `${ready} && ${state}.calc.totalDps !== ${initial.dps} &&
-      !(${control('paperdoll-slot-Weapon 1 Set 3')}) && Boolean(${control('paperdoll-slot-Weapon 1')})`, 'Set I isolates Set III weapon and damage');
+    await waitForBrowser(cdp, `${ready} && ${state}.calc.totalDps === ${noPassiveSet1.dps} &&
+      !(${control('paperdoll-slot-Weapon 1 Set 3')}) && Boolean(${control('paperdoll-slot-Weapon 1')})`, 'Set I matches no-Set-III-passive control exactly');
     const first = await snapshot();
-    assert(first.dps < initial.dps && first.life < initial.life, 'Set I must lose the stronger Set III sword damage and Strength');
+    assert(first.dps === noPassiveSet1.dps && first.dps < initial.dps && first.life < initial.life,
+      `Set I must isolate both Set III sword and Set III passive: first=${first.dps}, control=${noPassiveSet1.dps}`);
     await inspectFunctionalTab(cdp, 'Set I isolated paperdoll', issues);
+
+    // 4. Mid-switch Set I export & cold re-import (F3), PLUS verify Set III Exclusive skill drives Set III calculation in SkillsTab (F1)
+    const set1ExportHash = await exportShareHash('Export while on Set I');
+    const set1ExportXml = inflateSync(Buffer.from(decodeURIComponent(set1ExportHash.slice(5)), 'base64url')).toString('utf8');
+    assert(/weaponSet="1"/.test(set1ExportXml) && /<WeaponSet3\b[^>]*nodes="59915"/.test(set1ExportXml) && /Weapon 1 Set 3/.test(set1ExportXml),
+      'Mid-switch Set I export must preserve active Set I while retaining inactive Set III gear and passives');
+    await coldImport(set1ExportHash, 1, 1);
+    const restoredSet1 = await snapshot();
+    assert(JSON.stringify(restoredSet1) === JSON.stringify(first),
+      `Mid-switch Set I share round-trip changed state: first=${JSON.stringify(first)} restored=${JSON.stringify(restoredSet1)}`);
+
+    // Open Skills tab while activeWeaponSet === 1, verify Set III chip and select Set III Exclusive as Main Skill (F1)
+    await setMainSkillByLabel('Set III Exclusive');
+    await waitForBrowser(cdp, `${ready} && ${state}.calc.totalDps === ${initial.dps} && ${state}.calc.life === ${first.life}`,
+      'Selecting Set III Exclusive skill calculates offence in Set III while retaining active Set I defence');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid^="skill-weapon-set-3-"]'))`, 'Visible Set III skill toggle chip');
+    await inspectFunctionalTab(cdp, 'Set III Skills tab', issues);
+    await setMainSkillByLabel('Main Sword');
+    await waitForBrowser(cdp, `${ready} && ${state}.calc.totalDps === ${first.dps} && ${state}.calc.life === ${first.life}`,
+      'Returning to unrestricted Main Sword restores Set I isolation');
+
+    // 5. Switch I -> II (verify exact passive isolation against noPassiveSet2) -> III (verify exact restoration)
+    await cdpClick(cdp, viewport, navButton('Items'), 'Return to Items tab');
+    await waitForBrowser(cdp, `Boolean(${control('paperdoll-slot-Weapon 1')})`, 'Set I paperdoll slot visible');
     await switchSet(2);
-    await waitForBrowser(cdp, `${ready} && ${state}.calc.totalDps !== ${first.dps} && ${state}.calc.totalDps !== ${initial.dps} &&
-      !(${control('paperdoll-slot-Weapon 1 Set 3')}) && Boolean(${control('paperdoll-slot-Weapon 1 Swap')})`, 'Set II isolates Set III weapon and damage');
+    await waitForBrowser(cdp, `${ready} && ${state}.calc.totalDps === ${noPassiveSet2.dps} &&
+      !(${control('paperdoll-slot-Weapon 1 Set 3')}) && Boolean(${control('paperdoll-slot-Weapon 1 Swap')})`, 'Set II matches no-Set-III-passive control exactly');
     const second = await snapshot();
-    assert(second.dps > first.dps && second.dps < initial.dps && second.life > first.life && second.life < initial.life, 'Set II must calculate its own weapon between Set I and Set III');
+    assert(second.dps === noPassiveSet2.dps && second.dps > first.dps && second.dps < initial.dps && second.life > first.life && second.life < initial.life,
+      `Set II must isolate Set III passive and calculate Set II sword: second=${second.dps}, control=${noPassiveSet2.dps}`);
     await switchSet(3);
     await waitForBrowser(cdp, `${ready} && ${state}.calc.totalDps === ${initial.dps} && ${state}.calc.life === ${initial.life} &&
       Boolean(${control('paperdoll-slot-Weapon 1 Set 3')})`, 'Set III restores identical damage, stats and slot');
 
-    const oldHash = await cdp.evaluate('location.hash');
-    const hash = await withClipboardLock(cdp, async () => {
-      await cdpClick(cdp, viewport, visible('header button[title^="Copy Shareable URL"]'), 'Export Set III share URL');
-      return waitForBrowser(cdp, `location.hash.startsWith('#pob=') && location.hash !== ${JSON.stringify(oldHash)} ? location.hash : null`, 'new share export after switching');
-    });
-    const exportedXml = inflateSync(Buffer.from(decodeURIComponent(hash.slice(5)), 'base64url')).toString('utf8');
-    assert(/weaponSet="3"/.test(exportedXml) && /<WeaponSet3\b[^>]*nodes="[^"]+"/.test(exportedXml), 'Export must encode active Set III and its passive nodes');
-    assert(/set1="false" set2="false" set3="true"/.test(exportedXml) && /Weapon 1 Set 3/.test(exportedXml), 'Export must encode the Set III exclusive skill and weapon');
-    await coldImport(hash);
-    const restored = await snapshot();
-    assert(JSON.stringify(restored) === JSON.stringify(initial),
-      `Cold share round-trip changed Set III state: initial=${JSON.stringify(initial)} restored=${JSON.stringify(restored)}`);
+    // 6. Post-switch Set III export & cold re-import + re-verify Set I/II isolation after re-import (F3)
+    const afterSwitchHash = await exportShareHash('Export Set III after switching');
+    const afterSwitchXml = inflateSync(Buffer.from(decodeURIComponent(afterSwitchHash.slice(5)), 'base64url')).toString('utf8');
+    assert(/weaponSet="3"/.test(afterSwitchXml) && /<WeaponSet3\b[^>]*nodes="59915"/.test(afterSwitchXml), 'After-switch export must encode active Set III and its passive nodes');
+    assert(/set1="false" set2="false" set3="true"/.test(afterSwitchXml) && /Weapon 1 Set 3/.test(afterSwitchXml), 'After-switch export must encode the Set III exclusive skill and weapon');
+    await coldImport(afterSwitchHash, 3, 1);
+    const restoredAfterSwitch = await snapshot();
+    assert(JSON.stringify(restoredAfterSwitch) === JSON.stringify(initial),
+      `After-switch share round-trip changed Set III state: initial=${JSON.stringify(initial)} restored=${JSON.stringify(restoredAfterSwitch)}`);
+    await switchSet(1);
+    await waitForBrowser(cdp, `${ready} && ${state}.calc.totalDps === ${noPassiveSet1.dps}`, 'Post-reimport Set I isolation matches control');
+    await switchSet(2);
+    await waitForBrowser(cdp, `${ready} && ${state}.calc.totalDps === ${noPassiveSet2.dps}`, 'Post-reimport Set II isolation matches control');
+    await switchSet(3);
+    await waitForBrowser(cdp, `${ready} && ${state}.calc.totalDps === ${initial.dps}`, 'Post-reimport Set III restoration matches initial');
     await points();
     await items();
-    return { initial, set1: { dps: first.dps, life: first.life }, set2: { dps: second.dps, life: second.life }, restored, roundTrip: true };
+    return {
+      initial: { dps: initial.dps, life: initial.life },
+      set1: { dps: first.dps, life: first.life, noPassiveControl: noPassiveSet1.dps },
+      set2: { dps: second.dps, life: second.life, noPassiveControl: noPassiveSet2.dps },
+      noPassiveSet3: noPassiveSet3.dps,
+      roundTrip: { beforeSwitch: true, midSwitchSet1: true, afterSwitch: true },
+    };
   });
 }
 

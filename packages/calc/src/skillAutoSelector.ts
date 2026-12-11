@@ -1,6 +1,7 @@
 import type { Build, CalcOutput, GemDefinition, LocalizedText, SkillGroup, WeaponSetId } from '@webpob/core';
 import { getGemById } from '@webpob/data';
 import { calculateBuild } from './engine.js';
+import { hasPoe2AdditionalWeaponSet } from './poe2/weaponSets.js';
 
 export interface BestDpsSkillSelection {
   mainSkillGroupId: string;
@@ -88,9 +89,17 @@ function allowedWeaponSetsForGroup(group: SkillGroup, availableSets: WeaponSetId
 export function pickBestDpsSkillAndWeaponSet(build: Build): BestDpsSkillSelection {
   const baseline = calculateBuild(build);
   const availableSets: WeaponSetId[] = hasSecondWeaponSet(build) ? [1, 2] : [1];
-  if (build.game === 'poe2' && (build.activeWeaponSet === 3 ||
-      build.equipped['Weapon 1 Set 3'] || build.equipped['Weapon 2 Set 3'] ||
-      (build.tree.weaponSet3NodeIds?.length ?? 0) > 0)) availableSets.push(3);
+  const thirdSetUnlocked =
+    build.game === 'poe2' && (build.activeWeaponSet === 3 || hasPoe2AdditionalWeaponSet(build));
+  if (
+    thirdSetUnlocked &&
+    (build.activeWeaponSet === 3 ||
+      build.equipped['Weapon 1 Set 3'] ||
+      build.equipped['Weapon 2 Set 3'] ||
+      (build.tree.weaponSet3NodeIds?.length ?? 0) > 0)
+  ) {
+    availableSets.push(3);
+  }
 
   const primaryCandidates: Array<{ group: SkillGroup; def: GemDefinition }> = [];
   const fallbackCandidates: Array<{ group: SkillGroup; def: GemDefinition }> = [];

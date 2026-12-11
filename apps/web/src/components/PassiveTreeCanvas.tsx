@@ -37,6 +37,7 @@ import {
 import {
   buildAllocationOrderBadgeMap,
   getWeaponSetNodeIds,
+  hasThirdWeaponSetState,
   type AllocationOrderBadge,
   getCleanItemModLines,
   stripItemModTags,
@@ -3095,7 +3096,10 @@ export function PassiveTreeCanvas() {
             setTreePaintMode(targetMode);
             togglePassiveNode(clickedId);
           } finally {
-            setTreePaintMode(previousMode);
+            const postBuild = useWebPobStore.getState().build;
+            setTreePaintMode(
+              previousMode === 'set3' && !hasThirdWeaponSetState(postBuild) ? 'shared' : previousMode,
+            );
           }
           if (isMobileViewport) setMobileInspectedNodeId(clickedId);
           const afterTree = useWebPobStore.getState().build.tree;

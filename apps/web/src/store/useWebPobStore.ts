@@ -213,6 +213,41 @@ function getUrlLocaleOverride(): Locale | null {
   return null;
 }
 
+export function reconcileTreePaintMode(mode: TreePaintMode, build: Build): TreePaintMode {
+  return mode === 'set3' && !hasThirdWeaponSetState(build) ? 'shared' : mode;
+}
+
+/**
+ * Promotes legacy persisted PoE 2 Set III item-set metadata (`weaponSet: 1, rawWeaponSet: 3`)
+ * into native `weaponSet: 3` while preserving unknown future sets (`rawWeaponSet > 3`).
+ */
+export function migrateLegacyWeaponSet3Build(build: Build): { build: Build; changed: boolean } {
+  if (build.game !== 'poe2' || !build.itemSets || build.itemSets.length === 0) {
+    return { build, changed: false };
+  }
+  let changed = false;
+  const activeIdx = Math.max(0, Math.min(build.itemSets.length - 1, build.activeItemSetIndex ?? 0));
+  let activePromotedToSet3 = false;
+  const nextItemSets = build.itemSets.map((setSpec, idx) => {
+    if (setSpec.rawWeaponSet !== 3) return setSpec;
+    changed = true;
+    if (idx === activeIdx) activePromotedToSet3 = true;
+    const { rawWeaponSet: _dropped, ...rest } = setSpec;
+    return { ...rest, weaponSet: 3 as WeaponSetId };
+  });
+  if (!changed) return { build, changed: false };
+  const nextActiveWeaponSet: WeaponSetId =
+    activePromotedToSet3 && build.activeWeaponSet === 1 ? 3 : build.activeWeaponSet;
+  return {
+    build: {
+      ...build,
+      activeWeaponSet: nextActiveWeaponSet,
+      itemSets: nextItemSets,
+    },
+    changed: true,
+  };
+}
+
 function loadInitialBuild(): { build: Build; locale: Locale } {
   const urlLocale = getUrlLocaleOverride();
   try {
@@ -229,13 +264,14 @@ function loadInitialBuild(): { build: Build; locale: Locale } {
           hasUrlImport: hasPendingUrlBuildImport(),
           createDefaultSample: () => getSampleBuild('poe2'),
         });
+        const ws3Migrated = migrateLegacyWeaponSet3Build(migrated.build);
         if (migrated.writeEpoch) {
           try { localStorage.setItem(POE2_TREE_EPOCH_KEY, POE2_CURRENT_TREE_EPOCH); } catch { /* ignore */ }
         }
-        if (migrated.upgraded) {
-          persistState(migrated.build, locale);
+        if (migrated.upgraded || ws3Migrated.changed) {
+          persistState(ws3Migrated.build, locale);
         }
-        return { build: migrated.build, locale };
+        return { build: ws3Migrated.build, locale };
       }
     }
   } catch {
@@ -376,9 +412,10 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       reconciled, getTreeForGame(reconciled.game, reconciled.tree.treeVersion),
       { force: get().showAllocationOrder },
     );
-    const nextBuild = reconcileGrantedSkillGroups(normalizeActiveBuildSets(ordered));
+    const nextBuild = reconcileGrantedSkillGroups(normalizeActiveBuildSets(migrateLegacyWeaponSet3Build(ordered).build));
     persistState(nextBuild, get().locale);
-    if (get().treePaintMode === 'set3' && !hasThirdWeaponSetState(nextBuild)) set({ treePaintMode: 'shared' });
+    const nextPaintMode = reconcileTreePaintMode(get().treePaintMode, nextBuild);
+    if (nextPaintMode !== get().treePaintMode) set({ treePaintMode: nextPaintMode });
     if (get().treeVersionError) set({ treeVersionError: null });
     if (opts?.clearHistory) {
       set({ build: nextBuild, calcReady: false, past: [], future: [], canUndo: false, canRedo: false,
@@ -493,7 +530,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const { past, future, build, showAllocationOrder } = get();
       if (past.length === 0) return;
       const rawPrevious = past[past.length - 1]!;
-      const previous =
+      const previous = migrateLegacyWeaponSet3Build(
         showAllocationOrder && !hasSpecAllocationOrder(rawPrevious.tree)
           ? normalizeActiveBuildSets(
               reconcileBuildAllocationOrder(
@@ -502,12 +539,14 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
                 { force: true },
               ),
             )
-          : rawPrevious;
+          : rawPrevious,
+      ).build;
       const nextPast = past.slice(0, -1);
       const nextFuture = [build, ...future].slice(0, MAX_HISTORY);
       persistState(previous, get().locale);
       set({
         build: previous,
+        treePaintMode: reconcileTreePaintMode(get().treePaintMode, previous),
         calcReady: false,
         past: nextPast,
         future: nextFuture,
@@ -521,7 +560,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const { past, future, build, showAllocationOrder } = get();
       if (future.length === 0) return;
       const rawNext = future[0]!;
-      const next =
+      const next = migrateLegacyWeaponSet3Build(
         showAllocationOrder && !hasSpecAllocationOrder(rawNext.tree)
           ? normalizeActiveBuildSets(
               reconcileBuildAllocationOrder(
@@ -530,12 +569,14 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
                 { force: true },
               ),
             )
-          : rawNext;
+          : rawNext,
+      ).build;
       const nextFuture = future.slice(1);
       const nextPast = [...past, build].slice(-MAX_HISTORY);
       persistState(next, get().locale);
       set({
         build: next,
+        treePaintMode: reconcileTreePaintMode(get().treePaintMode, next),
         calcReady: false,
         past: nextPast,
         future: nextFuture,
@@ -763,7 +804,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         activeTab,
         ...(activeTab !== 'tree' && state.treeFocusMode ? { treeFocusMode: false } : {}),
       })),
-    setTreePaintMode: (treePaintMode) => set({ treePaintMode }),
+    setTreePaintMode: (treePaintMode) =>
+      set((state) => ({ treePaintMode: reconcileTreePaintMode(treePaintMode, state.build) })),
     setTreeFocusMode: (treeFocusMode) =>
       set((state) => ({ treeFocusMode: state.activeTab === 'tree' ? treeFocusMode : false })),
     toggleTreeFocusMode: () =>
@@ -1151,8 +1193,9 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const set2Set = new Set(canonicalWs2);
       const set3Set = new Set(canonicalWs3);
 
-      if (cur.game === 'poe2' && (mode === 'set1' || mode === 'set2' || mode === 'set3') && !clickedNode?.ascendancyId) {
-        const targetSet = mode === 'set1' ? set1Set : mode === 'set2' ? set2Set : set3Set;
+      const effectiveMode = reconcileTreePaintMode(mode, canonicalCur);
+      if (cur.game === 'poe2' && (effectiveMode === 'set1' || effectiveMode === 'set2' || effectiveMode === 'set3') && !clickedNode?.ascendancyId) {
+        const targetSet = effectiveMode === 'set1' ? set1Set : effectiveMode === 'set2' ? set2Set : set3Set;
         const otherSets = [set1Set, set2Set, set3Set].filter(set => set !== targetSet);
         if (targetSet.has(nodeId)) {
           get().unallocatePassiveNode(nodeId);
@@ -1164,7 +1207,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           if (canAllocateDisconnectedNode(canonicalCur, tree, nodeId, fullAlloc)) {
             path = [nodeId];
           } else {
-            const altStarts = resolveActiveAlternateClassStartIds(canonicalCur, tree, { mode: mode === 'set1' ? 1 : mode === 'set2' ? 2 : 3 });
+            const altStarts = resolveActiveAlternateClassStartIds(canonicalCur, tree, { mode: effectiveMode === 'set1' ? 1 : effectiveMode === 'set2' ? 2 : 3 });
             path = findShortestPathToNode(tree, new Set(resolvePassiveUnlockSet(tree, new Set([...combined, ...altStarts]), cur.tree.masteryEffects, cur.ascendancyId)), nodeId);
             if (path.length === 0 && canAllocateDisconnectedNode(canonicalCur, tree, nodeId, fullAlloc, { graphUnreachable: true })) {
               path = [nodeId];
@@ -1642,7 +1685,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     },
 
     switchItemSet: (index) => {
-      const cur = get().build;
+      const cur = migrateLegacyWeaponSet3Build(get().build).build;
       const sets =
         cur.itemSets && cur.itemSets.length > 0
           ? [...cur.itemSets]
@@ -1679,7 +1722,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     },
 
     addItemSet: (title, cloneCurrent = true) => {
-      const cur = get().build;
+      const cur = migrateLegacyWeaponSet3Build(get().build).build;
       const sets =
         cur.itemSets && cur.itemSets.length > 0
           ? [...cur.itemSets]

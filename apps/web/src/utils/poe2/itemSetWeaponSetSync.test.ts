@@ -15,7 +15,7 @@ vi.mock('../../workers/calcWorkerClient', () => ({
   pickBestSkillInWorker: pickBestSkillMock,
 }));
 
-import { useWebPobStore } from '../../store/useWebPobStore';
+import { migrateLegacyWeaponSet3Build, useWebPobStore } from '../../store/useWebPobStore';
 
 const MULTI_SET_XML = `<?xml version="1.0" encoding="UTF-8"?>
 <PathOfBuilding2>
@@ -156,5 +156,47 @@ describe('PoE 2 ItemSet weaponSet store synchronization', () => {
     expect(useWebPobStore.getState().build.itemSets?.[0]?.weaponSet).toBe(2);
     useWebPobStore.getState().switchItemSet(0);
     expect(useWebPobStore.getState().build.activeWeaponSet).toBe(2);
+  });
+
+  it('migrates persisted legacy rawWeaponSet: 3 item sets (active & inactive) without losing Set III or Set IV', () => {
+    const base = useWebPobStore.getState().build;
+    const legacyPersisted: Build = {
+      ...base,
+      activeWeaponSet: 1,
+      activeItemSetIndex: 0,
+      itemSets: [
+        { id: '1', title: 'Legacy Active Third', equipped: {}, weaponSet: 1, rawWeaponSet: 3 },
+        { id: '2', title: 'Second', equipped: {}, weaponSet: 2 },
+        { id: '3', title: 'Legacy Inactive Third', equipped: {}, weaponSet: 1, rawWeaponSet: 3 },
+        { id: '4', title: 'Future Fourth', equipped: {}, weaponSet: 1, rawWeaponSet: 4 },
+      ],
+    };
+    const migrated = migrateLegacyWeaponSet3Build(legacyPersisted);
+    expect(migrated.changed).toBe(true);
+    expect(migrated.build.activeWeaponSet).toBe(3);
+    expect(migrated.build.itemSets?.[0]).toMatchObject({ weaponSet: 3 });
+    expect(migrated.build.itemSets?.[0]?.rawWeaponSet).toBeUndefined();
+    expect(migrated.build.itemSets?.[2]).toMatchObject({ weaponSet: 3 });
+    expect(migrated.build.itemSets?.[2]?.rawWeaponSet).toBeUndefined();
+    expect(migrated.build.itemSets?.[3]).toMatchObject({ weaponSet: 1, rawWeaponSet: 4 });
+
+    // Even if an unmigrated legacy build enters store actions directly, switching & cloning preserve Set III and Set IV.
+    useWebPobStore.setState({ build: legacyPersisted, calc: createEmptyCalcOutput(legacyPersisted), calcReady: true });
+    useWebPobStore.getState().switchItemSet(1);
+    expect(useWebPobStore.getState().build.activeWeaponSet).toBe(2);
+    expect(useWebPobStore.getState().build.itemSets?.[0]).toMatchObject({ weaponSet: 3 });
+    expect(useWebPobStore.getState().build.itemSets?.[0]?.rawWeaponSet).toBeUndefined();
+    useWebPobStore.getState().switchItemSet(0);
+    expect(useWebPobStore.getState().build.activeWeaponSet).toBe(3);
+    useWebPobStore.getState().addItemSet('Cloned Legacy Third', true);
+    expect(useWebPobStore.getState().build.activeWeaponSet).toBe(3);
+    expect(useWebPobStore.getState().build.itemSets?.at(-1)).toMatchObject({ weaponSet: 3 });
+    useWebPobStore.getState().switchItemSet(2);
+    expect(useWebPobStore.getState().build.activeWeaponSet).toBe(3);
+    useWebPobStore.getState().switchItemSet(3);
+    expect(useWebPobStore.getState().build.activeWeaponSet).toBe(1);
+    expect(useWebPobStore.getState().build.itemSets?.[3]?.rawWeaponSet).toBe(4);
+    expect(buildToPobXml(useWebPobStore.getState().build)).toContain('title="Legacy Active Third" weaponSet="3"');
+    expect(buildToPobXml(useWebPobStore.getState().build)).toContain('title="Future Fourth" weaponSet="4"');
   });
 });

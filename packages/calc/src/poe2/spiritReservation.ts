@@ -1,7 +1,7 @@
 import { hasPoe2AdditionalWeaponSet } from './weaponSets.js';
 import {
   ALL_WEAPON_SETS, getWeaponSetNodeIds, getWeaponSetForSlot, getWeaponSlotsForSet,
-  hasThirdWeaponSetState, isOffHandWeaponSlot,
+  isOffHandWeaponSlot,
   type Build, type GemDefinition, type GemInstance, type SkillGroup,
   type SpiritReservationEntry, type WeaponSetId,
 } from '@webpob/core';
@@ -74,12 +74,13 @@ function selectedWeaponSet(build: Build, group: SkillGroup, gem: GemInstance, de
     return req.includes(normalized) || normalized === 'Unarmed' && req.includes('Staff') && hasHollowPalm(build, set);
   };
   const preferred = reservationDefaultSets.get(build) ?? build.activeWeaponSet;
+  const thirdSetAllowed = build.activeWeaponSet === 3 || hasPoe2AdditionalWeaponSet(build);
   const availableSets = ALL_WEAPON_SETS.filter(set =>
-    (set !== 3 || hasThirdWeaponSetState(build, hasPoe2AdditionalWeaponSet(build)) || group.weaponSets?.includes(3)) &&
+    (set !== 3 || thirdSetAllowed) &&
     (!group.weaponSets?.length || group.weaponSets.includes(set)),
   );
   if (availableSets.includes(preferred) && compatible(preferred)) return preferred;
-  return availableSets.find(compatible) ?? preferred;
+  return availableSets.find(compatible) ?? availableSets[0] ?? preferred;
 }
 
 /** Item source groups follow their granting weapon, regardless of saved set checkboxes. */

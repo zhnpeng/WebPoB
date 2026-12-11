@@ -5,8 +5,9 @@ import {
   type Build, type GemDefinition, type Item, type PassiveNode, type PassiveTreeData,
   type SkillGroup, type WeaponSetId,
 } from '@webpob/core';
+import { parseCharacterJsonToBuild } from '@webpob/codec';
 import {
-  createEmptyBuild, getGemById, getGemsForGame, hydrateCompactTree, registerBaseItems,
+  createEmptyBuild, getGemById, getGemsForGame, getTreeForGame, hydrateCompactTree, registerBaseItems,
   registerGemsData, registerPoe2RunesData, registerTreeData, setRegisteredGems,
 } from '@webpob/data';
 import { calculateBuild, computeNodePower } from '../engine.js';
@@ -341,7 +342,12 @@ describe('PoE 2 Weapon Set III mechanisms', () => {
     expect(resolveEffectiveWeaponSetForSkill(b.skills[1], 1, 'poe2')).toBe(3);
     b.mainSkillGroupId = 'first';
     expect(calculateBuild(withSet(b, 1)).offence.fullDps).toBeLessThan(own.offence.fullDps!);
-    expect(pickBestDpsSkillAndWeaponSet(withSet(b, 1)).activeWeaponSet).toBe(3);
+    // Without AdditionalWeaponSet while Set I is active, best-DPS picker stays within Sets I/II;
+    // with AdditionalWeaponSet unlocked, it promotes the stronger Set III group and set.
+    expect(pickBestDpsSkillAndWeaponSet(withSet(b, 1)).activeWeaponSet).toBe(1);
+    const unlocked = withSet(b, 1);
+    unlocked.config = { ...unlocked.config, customMods: `${unlocked.config.customMods}\nGain an additional Weapon Set` };
+    expect(pickBestDpsSkillAndWeaponSet(unlocked)).toMatchObject({ mainSkillGroupId: 'third', activeWeaponSet: 3 });
     // Item source slots also isolate groups whose saved set checkboxes are absent.
     const firstOnly = calculateBuild(withSet(b, 1)).offence.fullDps;
     b.skills[1]!.weaponSets = undefined;
@@ -365,16 +371,61 @@ describe('PoE 2 Weapon Set III mechanisms', () => {
     expect(calculateBuild(withSet(b, 2)).offence).toEqual(own.offence);
   });
 
-  it('auto-selects compatible Set III weapons without leaking outside explicit allowed sets', () => {
+  it('gates automatic Set III weapon & best-DPS selection behind AdditionalWeaponSet (upstream GetWeaponSetCount)', () => {
     const b = buildFor(1);
     b.skills = [group('main', 'poe2_swordslash')];
     const sword = weapon('sword', 200);
     sword.weaponStats!.weaponType = 'Sword';
     sword.baseName = 'Synthetic Sword';
     equip(b, 3, sword);
+    // Without AdditionalWeaponSet while Set I is active, stored Set III gear must NOT auto-select into Set III.
+    expect(hasPoe2AdditionalWeaponSet(b)).toBe(false);
+    expect(calculateBuild(b).offence.hitDps).toBe(0);
+    expect(pickBestDpsSkillAndWeaponSet(b).activeWeaponSet).not.toBe(3);
+
+    // Once Gain an additional Weapon Set is granted, auto-selection admits Set III,
+    // and when Set I holds a weaker compatible sword, best-DPS picker switches to Set III.
+    b.config.customMods = 'Gain an additional Weapon Set';
+    expect(hasPoe2AdditionalWeaponSet(b)).toBe(true);
     expect(calculateBuild(b).offence.hitDps).toBeGreaterThan(0);
+    const weakSword = weapon('weak_sword', 10);
+    weakSword.weaponStats!.weaponType = 'Sword';
+    weakSword.baseName = 'Synthetic Sword';
+    equip(b, 1, weakSword);
+    expect(pickBestDpsSkillAndWeaponSet(b).activeWeaponSet).toBe(3);
+    // Without the unlock, best-DPS picker must ignore the stronger stored Set III sword.
+    const lockedWithWeak = { ...b, config: { ...b.config, customMods: '' } };
+    expect(pickBestDpsSkillAndWeaponSet(lockedWithWeak).activeWeaponSet).toBe(1);
+
+    delete b.equipped['Weapon 1'];
     b.skills[0]!.weaponSets = [1, 2];
     expect(calculateBuild(b).offence.hitDps).toBe(0);
+    expect(pickBestDpsSkillAndWeaponSet(b).activeWeaponSet).not.toBe(3);
+  });
+
+  it('respects two-set skill masks ([1,2], [1,3], [2,3]) without calculating on an excluded weapon set', () => {
+    expect(resolveEffectiveWeaponSetForSkill(group('s', 'poe2_spark', [1, 2]), 3, 'poe2')).toBe(1);
+    expect(resolveEffectiveWeaponSetForSkill(group('s', 'poe2_spark', [1, 3]), 2, 'poe2')).toBe(1);
+    expect(resolveEffectiveWeaponSetForSkill(group('s', 'poe2_spark', [2, 3]), 1, 'poe2')).toBe(2);
+    expect(resolveEffectiveWeaponSetForSkill(group('s', 'poe2_spark', [2, 3]), 3, 'poe2')).toBe(3);
+
+    const b = buildFor(3);
+    b.config.customMods = 'Gain an additional Weapon Set';
+    const set1Wand = weapon('w1', 10);
+    set1Wand.weaponStats!.weaponType = 'Wand';
+    set1Wand.baseName = 'Withered Wand';
+    const set3Wand = weapon('w3', 10);
+    set3Wand.weaponStats!.weaponType = 'Wand';
+    set3Wand.baseName = 'Withered Wand';
+    set3Wand.explicits = ['100% increased Spell Damage'];
+    equip(b, 1, set1Wand);
+    equip(b, 3, set3Wand);
+    b.skills = [group('spark', 'poe2_spark', [1, 2])];
+    const maskedOut = calculateBuild(b);
+    const set1Baseline = calculateBuild(withSet(b, 1));
+    expect(maskedOut.offence.totalDps).toBe(set1Baseline.offence.totalDps);
+    const set3Allowed = calculateBuild({ ...b, skills: [group('spark', 'poe2_spark', [1, 2, 3])] });
+    expect(set3Allowed.offence.totalDps).toBeGreaterThan(maskedOut.offence.totalDps);
   });
 
   it('reserves Spirit only in Set III and resolves its item-granted off-hand requirements', () => {
@@ -394,6 +445,35 @@ describe('PoE 2 Weapon Set III mechanisms', () => {
     expect(meetsPoe2SkillWeaponRequirement(b, buff, buff.gems[0]!, def, 3)).toBe(false);
     b.tree.weaponSet3NodeIds = [31, 34];
     expect(meetsPoe2SkillWeaponRequirement(b, buff, buff.gems[0]!, def, 3)).toBe(true);
+  });
+
+  it('isolates Set III passives from direct character JSON imports in Set I and Set II calculation', () => {
+    const imported = parseCharacterJsonToBuild({
+      game: 'poe2',
+      itemsJson: {
+        character: {
+          name: 'ExampleHero',
+          class: 'Mercenary',
+          level: 90,
+          passives: {
+            hashes: [50986],
+            specialisations: { set3: [59779] },
+          },
+          equipment: [],
+        },
+      },
+    });
+    expect(imported.tree.allocatedNodeIds).not.toContain(59779);
+    expect(imported.tree.weaponSet3NodeIds).toEqual([59779]);
+    const officialTree = getTreeForGame('poe2', imported.tree.treeVersion);
+    expect(resolveActiveTreeNodes({ ...imported, activeWeaponSet: 1 }, officialTree).has(59779)).toBe(false);
+    expect(resolveActiveTreeNodes({ ...imported, activeWeaponSet: 2 }, officialTree).has(59779)).toBe(false);
+    expect(resolveActiveTreeNodes({ ...imported, activeWeaponSet: 3 }, officialTree).has(59779)).toBe(true);
+    const set1Armour = calculateBuild({ ...imported, activeWeaponSet: 1 }).defence.armour;
+    const set2Armour = calculateBuild({ ...imported, activeWeaponSet: 2 }).defence.armour;
+    const set3Armour = calculateBuild({ ...imported, activeWeaponSet: 3 }).defence.armour;
+    expect(set1Armour).toBe(set2Armour);
+    expect(set3Armour).toBeGreaterThan(set1Armour);
   });
 
   it('projects inactive Set III gem bonuses without leaking active-set bonuses', () => {

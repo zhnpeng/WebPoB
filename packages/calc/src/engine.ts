@@ -9,7 +9,6 @@
  *   5. `calcSharedHelpers.ts` — Shared equipment, weapon-set, attribute/charge scaling & gem curve helpers
  */
 import {
-  hasThirdWeaponSetState,
   getWeaponSlotsForSet,
   ALL_WEAPON_SETS,
   ModFlag,
@@ -213,9 +212,10 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
       const curSlot = getWeaponSlotsForSet(resolvedWeaponSet).main;
       const curWep = inputBuild.items[inputBuild.equipped[curSlot] ?? ''];
       const hasAdditionalWeaponSet = hasPoe2AdditionalWeaponSet(inputBuild);
+      const allowSet3 = inputBuild.activeWeaponSet === 3 || hasAdditionalWeaponSet;
       const availableSets = ALL_WEAPON_SETS.filter(set =>
         set !== resolvedWeaponSet &&
-        (set !== 3 || hasThirdWeaponSetState(inputBuild, hasAdditionalWeaponSet)) &&
+        (set !== 3 || allowSet3) &&
         (!initialMainGroup.weaponSets?.length || initialMainGroup.weaponSets.includes(set)),
       );
       for (const altSet of availableSets) {
