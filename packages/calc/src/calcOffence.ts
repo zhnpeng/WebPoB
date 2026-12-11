@@ -693,16 +693,20 @@ function computeGroupOffence(
     const requiredWeapons = activeDef.id === 'poe2_defaultunarmedattack'
       ? undefined : getPoe2SkillWeaponTypes(activeDef, chosenActiveInst?.skillIdAttr);
     const hasUsableWeaponBase = !activeWeapons.main?.rawText ||
-      !/^(?:Bow|Crossbow|Quarterstaff|Spear|Mace|Talisman)$/i.test(activeWeapons.main.baseName) ||
+      !/^(?:Bow|Crossbow|Quarterstaff|Spear|Mace|Talisman|Sword|Axe|Dagger|Trap|Claw|Flail)$/i.test(activeWeapons.main.baseName) ||
       Boolean(getBaseItemStats(activeWeapons.main.baseName, 0, 'poe2')?.weapon);
     const matchesWeapon = (type: string) => {
       if (type === 'None') return isUnarmedConcoctionEarly || !mainWeaponStats;
       if (type === 'Staff' && hollowPalmActive) return true;
       if (!hasUsableWeaponBase) return false;
-      if (type === 'Spear') return /\bspear\b/i.test(activeWeapons.main?.baseName ?? '');
+      if (type === 'Spear') return /\bspear\b/i.test(activeWeapons.main?.baseName ?? '') || getBaseItemStats(activeWeapons.main?.baseName ?? '', 0, 'poe2')?.itemType === 'Spear';
       if (type === 'Staff') return hollowPalmActive || mainWeaponStats?.weaponType === 'Quarterstaff';
       if (type === 'One Hand Mace') return mainWeaponStats?.weaponType === 'Mace' && !mainWeaponStats.twoHanded;
       if (type === 'Two Hand Mace') return mainWeaponStats?.weaponType === 'Mace' && mainWeaponStats.twoHanded;
+      if (type === 'One Hand Sword') return mainWeaponStats?.weaponType === 'Sword' && !mainWeaponStats.twoHanded;
+      if (type === 'Two Hand Sword') return mainWeaponStats?.weaponType === 'Sword' && mainWeaponStats.twoHanded;
+      if (type === 'One Hand Axe') return mainWeaponStats?.weaponType === 'Axe' && !mainWeaponStats.twoHanded;
+      if (type === 'Two Hand Axe') return mainWeaponStats?.weaponType === 'Axe' && mainWeaponStats.twoHanded;
       return mainWeaponStats?.weaponType === type;
     };
     if (requiredWeapons?.length && !requiredWeapons.some(matchesWeapon)) {

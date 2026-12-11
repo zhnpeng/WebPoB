@@ -341,7 +341,7 @@ export function countPoe2EquipmentAugments(items: readonly Item[]): { idols: num
   return counts;
 }
 
-function getItemAugmentSlotTypes(item: Item): { broad: string; specific: string } {
+function getItemAugmentSlotTypes(item: Item): { broad: string; specific: string; extraSpecifics?: string[] } {
   const allLines = [...item.implicits, ...item.explicits];
   for (const raw of allLines) {
     const clean = normalizeStatLineToEn(raw.replace(/\{[^}]*\}/g, '').trim()).toLowerCase();
@@ -352,8 +352,9 @@ function getItemAugmentSlotTypes(item: Item): { broad: string; specific: string 
   }
   const slot = (item.slotType ?? '').toLowerCase();
   const base = item.baseName.toLowerCase();
-  if (item.weaponStats) {
-    const wt = (item.weaponStats.weaponType ?? '').toLowerCase();
+  const resolvedWeapon = item.weaponStats ?? getBaseItemStats(item.baseName, 0, 'poe2')?.weapon;
+  if (resolvedWeapon) {
+    const wt = (resolvedWeapon.weaponType ?? '').toLowerCase();
     if (wt.includes('wand') || /\bwand\b/.test(base)) return { broad: 'weapon', specific: 'wand' };
     if (wt.includes('staff') || /\bstaff\b|quarterstaff|fork/.test(base)) {
       return { broad: 'weapon', specific: wt.includes('quarterstaff') || base.includes('quarterstaff') ? 'quarterstaff' : 'staff' };
@@ -361,6 +362,12 @@ function getItemAugmentSlotTypes(item: Item): { broad: string; specific: string 
     if (wt.includes('bow') || /\bbow\b/.test(base)) return { broad: 'weapon', specific: 'bow' };
     if (wt.includes('crossbow') || /\bcrossbow\b/.test(base)) return { broad: 'weapon', specific: 'crossbow' };
     if (wt.includes('sceptre') || /\bsceptre\b/.test(base)) return { broad: 'weapon', specific: 'sceptre' };
+    if (wt === 'sword' || wt === 'one hand sword' || wt === 'two hand sword') {
+      const handed = resolvedWeapon.twoHanded || wt === 'two hand sword' ? 'two hand sword' : 'one hand sword';
+      return { broad: 'weapon', specific: handed, extraSpecifics: ['sword'] };
+    }
+    if (wt === 'dagger') return { broad: 'weapon', specific: 'dagger' };
+    if (wt === 'trap') return { broad: 'weapon', specific: 'trap' };
     return { broad: 'weapon', specific: wt || 'weapon' };
   }
   if (slot === 'body armour' || /\b(?:regalia|robe|cuirass|plate|garb|vestment|jacket|doublet|brigandine|coat|tunic|mail|raiment|mantle|garment)\b/.test(base)) {
@@ -551,7 +558,7 @@ function applyPoe2SocketedAugmentBonuses(
 
   // 2. Scale unscaled {rune} lines when item has Socketed Augment/Rune/SoulCore effect
   if (augmentEffectPct > 0 || runeEffectPct > 0 || soulCoreEffectPct > 0) {
-    const { broad, specific } = getItemAugmentSlotTypes(item);
+    const { broad, specific, extraSpecifics } = getItemAugmentSlotTypes(item);
     // Aggregate raw unscaled numeric sums per (template, isBonded) across all socketed runes
     const rawSums = new Map<string, { nums: number[]; augType: string }>();
     for (const rn of runeNames) {
@@ -567,10 +574,16 @@ function applyPoe2SocketedAugmentBonuses(
           }
         }
       } else {
-        if (entry[broad]) slotEntries.push(entry[broad]!);
-        if (specific !== broad && entry[specific]) slotEntries.push(entry[specific]!);
+        const seenKeys = new Set<string>();
+        for (const key of [broad, specific, ...(extraSpecifics ?? [])]) {
+          if (key && !seenKeys.has(key) && entry[key]) {
+            seenKeys.add(key);
+            slotEntries.push(entry[key]!);
+          }
+        }
         for (const scType of extraSoulCoreTypes) {
-          if (scType !== broad && scType !== specific && entry[scType]?.type === 'SoulCore') {
+          if (!seenKeys.has(scType) && entry[scType]?.type === 'SoulCore') {
+            seenKeys.add(scType);
             slotEntries.push(entry[scType]!);
           }
         }
