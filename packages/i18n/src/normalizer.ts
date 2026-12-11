@@ -1,4 +1,4 @@
-import type { Locale } from '@webpob/core';
+import type { GameId, Locale } from '@webpob/core';
 import { toSimplifiedZh, toTraditionalZh } from './traditional.js';
 import {
   INITIAL_OFFICIAL_ITEM_TEMPLATES,
@@ -4950,10 +4950,35 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
   return wrapBonded(cleaned);
 }
 
+// Official GGG Traditional Chinese terminology splits between PoE 1 and PoE 2.
+// Applied only when `localizeStatLine(..., 'zh-TW', game)` is called with an explicit `game`
+// so existing 2-argument callers keep exact backward-compatible output, and every output
+// round-trips losslessly back to the canonical English line.
+const GAME_SCOPED_TW_RULES: Record<
+  GameId,
+  ReadonlyArray<{ enPattern: RegExp; toTw: (...args: string[]) => string }>
+> = {
+  poe1: [
+    { enPattern: /^(\d+(?:\.\d+)?)% increased Armour$/i, toTw: (_, v) => `增加 ${v}% 護甲` },
+    { enPattern: /^(\d+(?:\.\d+)?)% increased Mana Regeneration Rate$/i, toTw: (_, v) => `增加 ${v}% 魔力恢復率` },
+    { enPattern: /^(\d+(?:\.\d+)?)% increased Cast Speed$/i, toTw: (_, v) => `增加 ${v}% 施放速度` },
+    { enPattern: /^(\d+(?:\.\d+)?)% increased Totem Placement speed$/i, toTw: (_, v) => `增加 ${v}% 圖騰放置速度` },
+  ],
+  poe2: [
+    { enPattern: /^([+-]?\d+(?:\.\d+)?) to Armour$/i, toTw: (_, v) => `${v} 護甲值` },
+    { enPattern: /^([+-]?\d+(?:\.\d+)?) to Evasion Rating$/i, toTw: (_, v) => `${v} 閃避值` },
+    { enPattern: /^([+-]?\d+(?:\.\d+)?)% to all Elemental Resistances$/i, toTw: (_, v) => `${v}% 全元素抗性` },
+    { enPattern: /^Minions deal (\d+(?:\.\d+)?)% increased Damage$/i, toTw: (_, v) => `增加 ${v}% 召喚物造成的傷害` },
+    { enPattern: /^([+-]?\d+(?:\.\d+)?) to Strength and Dexterity$/i, toTw: (_, v) => `${v} 點力量與敏捷` },
+  ],
+};
+
 /**
  * Formats a canonical English stat line into the active UI locale.
+ * Pass optional `game` to honor official per-game Traditional Chinese wording differences
+ * between PoE 1 and PoE 2 without breaking legacy 2-argument callers.
  */
-export function localizeStatLine(enLine: string, locale: Locale): string {
+export function localizeStatLine(enLine: string, locale: Locale, game?: GameId): string {
   if (typeof enLine !== 'string') return '';
   if (enLine.length > MAX_STAT_LINE_CHARS) return enLine;
   // Crafting data uses the same inline links as PoE 2 client descriptions.
@@ -4962,10 +4987,10 @@ export function localizeStatLine(enLine: string, locale: Locale): string {
   if (locale === 'en') return clean;
   if (/\r?\n/.test(clean)) {
     // Lua descriptions can wrap one sentence or list several independent stats.
-    const joined = localizeStatLine(clean.replace(/\s+/g, ' '), locale);
+    const joined = localizeStatLine(clean.replace(/\s+/g, ' '), locale, game);
     if (isLocalizedItemDescription(joined)) return joined;
 
-    const lines = clean.split(/\r?\n/).map(line => localizeStatLine(line, locale));
+    const lines = clean.split(/\r?\n/).map(line => localizeStatLine(line, locale, game));
     if (lines.every(line => !line || isLocalizedItemDescription(line))) return lines.join('\n');
     return locale === 'zh-TW' ? toTraditionalZh(clean) : clean;
   }
@@ -4973,6 +4998,12 @@ export function localizeStatLine(enLine: string, locale: Locale): string {
   const bondedMatch = trimmed.match(/^Bonded:\s*(.+)$/i);
   const body = bondedMatch ? bondedMatch[1]!.trim() : trimmed;
   const prefix = bondedMatch ? (locale === 'zh-TW' ? '羈絆：' : '羁绊：') : '';
+  if (locale === 'zh-TW' && game) {
+    for (const rule of GAME_SCOPED_TW_RULES[game]) {
+      const match = body.match(rule.enPattern);
+      if (match) return prefix + rule.toTw(...match);
+    }
+  }
   const runeBody = canonicalPoe2RuneLine(body);
   for (const rule of POE2_V1_RUNE_TEMPLATES) {
     const compiled = getRuleEnglish(rule);
@@ -5032,7 +5063,7 @@ export function localizeStatLine(enLine: string, locale: Locale): string {
   );
   if (conqueredGrantEn) {
     const kind = conqueredGrantEn[1]!.toLowerCase();
-    const innerLocalized = localizeStatLine(conqueredGrantEn[2]!.trim(), locale);
+    const innerLocalized = localizeStatLine(conqueredGrantEn[2]!.trim(), locale, game);
     const kindZh =
       kind === 'attribute'
         ? '属性'
