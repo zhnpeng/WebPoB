@@ -1,6 +1,19 @@
 import type { Locale, PassiveNode, TreeSpec } from '@webpob/core';
 import { localizeStatLine, toSimplifiedZh } from '@webpob/i18n';
 
+export type PassiveSearchMode = 'empty' | 'id' | 'text' | 'regex' | 'regex-fallback';
+
+export interface CompiledPassiveSearch {
+  mode: PassiveSearchMode;
+  rawQuery: string;
+  targetId?: number;
+  q?: string;
+  qSimp?: string;
+  rawRegex?: RegExp;
+  simpRegex?: RegExp;
+  fallbackReason?: 'invalid' | 'unsafe';
+}
+
 export interface PassiveSearchEntry {
   node: PassiveNode;
   raw: string;
@@ -141,10 +154,302 @@ function buildEffectiveNodeParts(
   return parts;
 }
 
+const EXACT_ID_RE = /^#(\d+)$/;
+const SLASH_REGEX_RE = /^\/(.+)\/([gimsuy]*)$/;
+const REGEX_META_RE = /[\\^$.*+?()[\]{}|]/;
+const QUANTIFIER_BRACE_RE = /^\{(\d+)(?:,(\d*))?\}/;
+
+const MAX_REGEX_PATTERN_LENGTH = 160;
+const MAX_REGEX_GROUP_DEPTH = 6;
+const MAX_REGEX_QUANTIFIER_REPEAT = 50;
+const MAX_REGEX_WILDCARD_UNBOUNDED = 6;
+const REGEX_SCAN_BUDGET_MS = 80;
+
+interface GroupFrame {
+  hasQuantifier: boolean;
+  hasAlternation: boolean;
+}
+
 /**
- * Precompute lowercased and simplified-Chinese search haystacks once per
- * tree/build-override/locale revision instead of re-running `localizeStatLine`
- * and `toSimplifiedZh` across all ~5,000 passive nodes on every keystroke.
+ * Rejects patterns that are excessively long, deeply nested, or contain
+ * catastrophic backtracking (ReDoS) constructs such as nested quantifiers,
+ * quantified alternations, excessive `{m,n}` repeat bounds, backreferences,
+ * or adjacent unescaped quantifiers. Leaves syntax errors (e.g. unclosed `[`
+ * or `(`) unflagged so `compilePassiveSearchQuery` classifies them as `'invalid'`.
+ */
+export function isUnsafeRegexPattern(pattern: string): boolean {
+  if (pattern.length > MAX_REGEX_PATTERN_LENGTH) return true;
+
+  const groupStack: GroupFrame[] = [];
+  let inCharClass = false;
+  let lastToken: 'none' | 'atom' | 'wildcard' | 'group' | 'quantifier' = 'none';
+  let lastQuantifierLazy = false;
+  let lastClosedGroup: GroupFrame | null = null;
+  let unboundedWildcards = 0;
+
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i]!;
+
+    if (ch === '\\') {
+      if (i + 1 >= pattern.length) {
+        // Trailing backslash — syntax error, let RegExp report 'invalid'.
+        break;
+      }
+      const next = pattern[i + 1]!;
+      if (!inCharClass && ((next >= '1' && next <= '9') || next === 'k')) {
+        // Backreferences can cause exponential backtracking.
+        return true;
+      }
+      i++;
+      if (!inCharClass) {
+        lastToken = next === 'b' || next === 'B' ? 'none' : 'atom';
+        lastClosedGroup = null;
+        lastQuantifierLazy = false;
+      }
+      continue;
+    }
+
+    if (inCharClass) {
+      if (ch === ']') {
+        inCharClass = false;
+        lastToken = 'atom';
+        lastClosedGroup = null;
+        lastQuantifierLazy = false;
+      }
+      continue;
+    }
+
+    if (ch === '[') {
+      inCharClass = true;
+      continue;
+    }
+
+    if (ch === '(') {
+      if (groupStack.length + 1 > MAX_REGEX_GROUP_DEPTH) return true;
+      groupStack.push({ hasQuantifier: false, hasAlternation: false });
+      lastToken = 'none';
+      lastClosedGroup = null;
+      lastQuantifierLazy = false;
+
+      // Skip non-capturing / lookaround / named-group prefix after `(?`.
+      if (i + 1 < pattern.length && pattern[i + 1] === '?') {
+        const mod = pattern[i + 2];
+        if (mod === ':' || mod === '=' || mod === '!') {
+          i += 2;
+        } else if (mod === '<') {
+          const mod2 = pattern[i + 3];
+          if (mod2 === '=' || mod2 === '!') {
+            i += 3;
+          } else {
+            const closeIdx = pattern.indexOf('>', i + 3);
+            if (closeIdx !== -1) {
+              i = closeIdx;
+            } else {
+              i += 2;
+            }
+          }
+        }
+      }
+      continue;
+    }
+
+    if (ch === ')') {
+      const closed = groupStack.pop();
+      if (!closed) {
+        // Unmatched `)` — syntax error, let RegExp report 'invalid'.
+        lastToken = 'none';
+        lastClosedGroup = null;
+        lastQuantifierLazy = false;
+        continue;
+      }
+      if (groupStack.length > 0) {
+        const parent = groupStack[groupStack.length - 1]!;
+        if (closed.hasQuantifier) parent.hasQuantifier = true;
+        if (closed.hasAlternation) parent.hasAlternation = true;
+      }
+      lastClosedGroup = closed;
+      lastToken = 'group';
+      lastQuantifierLazy = false;
+      continue;
+    }
+
+    if (ch === '|') {
+      if (groupStack.length > 0) {
+        groupStack[groupStack.length - 1]!.hasAlternation = true;
+      }
+      lastToken = 'none';
+      lastClosedGroup = null;
+      lastQuantifierLazy = false;
+      continue;
+    }
+
+    if (ch === '^' || ch === '$') {
+      lastToken = 'none';
+      lastClosedGroup = null;
+      lastQuantifierLazy = false;
+      continue;
+    }
+
+    let isQuantifier = false;
+    let isRepeating = false;
+    let isUnbounded = false;
+    let maxRepeat = 1;
+
+    if (ch === '*' || ch === '+') {
+      isQuantifier = true;
+      isRepeating = true;
+      isUnbounded = true;
+      maxRepeat = Infinity;
+    } else if (ch === '?') {
+      if (lastToken === 'quantifier') {
+        if (lastQuantifierLazy) return true;
+        lastQuantifierLazy = true;
+        continue;
+      }
+      isQuantifier = true;
+      isRepeating = false;
+      isUnbounded = false;
+      maxRepeat = 1;
+    } else if (ch === '{') {
+      const match = QUANTIFIER_BRACE_RE.exec(pattern.slice(i));
+      if (match) {
+        const min = Number(match[1]);
+        const hasComma = match[0].includes(',');
+        const max = hasComma ? (match[2] === '' ? Infinity : Number(match[2])) : min;
+        if (
+          min > MAX_REGEX_QUANTIFIER_REPEAT ||
+          (Number.isFinite(max) && max > MAX_REGEX_QUANTIFIER_REPEAT)
+        ) {
+          return true;
+        }
+        isQuantifier = true;
+        isRepeating = max > 1;
+        isUnbounded = !Number.isFinite(max);
+        maxRepeat = max;
+        i += match[0].length - 1;
+      }
+    }
+
+    if (isQuantifier) {
+      if (lastToken === 'quantifier') {
+        // Adjacent unescaped quantifiers (e.g. `a++`, `a+*`, `a*{2}`).
+        return true;
+      }
+      if (lastToken === 'wildcard' && isUnbounded) {
+        unboundedWildcards++;
+        if (unboundedWildcards > MAX_REGEX_WILDCARD_UNBOUNDED) {
+          return true;
+        }
+      }
+      if (lastToken === 'group' && lastClosedGroup && isRepeating) {
+        if (lastClosedGroup.hasQuantifier) {
+          return true;
+        }
+        if (lastClosedGroup.hasAlternation && (isUnbounded || maxRepeat > 3)) {
+          return true;
+        }
+      }
+      if (groupStack.length > 0) {
+        groupStack[groupStack.length - 1]!.hasQuantifier = true;
+      }
+      lastToken = 'quantifier';
+      lastQuantifierLazy = false;
+      lastClosedGroup = null;
+      continue;
+    }
+
+    lastToken = ch === '.' ? 'wildcard' : 'atom';
+    lastClosedGroup = null;
+    lastQuantifierLazy = false;
+  }
+
+  return false;
+}
+
+/**
+ * Compiles a passive-tree search query once per keystroke into an exact ID,
+ * plain-text, safe multi-line regex, or graceful plain-text fallback matcher.
+ */
+export function compilePassiveSearchQuery(rawQuery: string): CompiledPassiveSearch {
+  const trimmed = rawQuery.trim();
+  if (!trimmed) {
+    return { mode: 'empty', rawQuery };
+  }
+
+  const exactIdMatch = EXACT_ID_RE.exec(trimmed);
+  if (exactIdMatch) {
+    return {
+      mode: 'id',
+      rawQuery,
+      targetId: Number(exactIdMatch[1]),
+    };
+  }
+
+  const q = trimmed.toLowerCase();
+  const qSimp = toSimplifiedZh(q);
+
+  const slashMatch = SLASH_REGEX_RE.exec(trimmed);
+  const pattern = slashMatch ? slashMatch[1]! : trimmed;
+  const isRegexQuery = Boolean(slashMatch) || REGEX_META_RE.test(trimmed);
+
+  if (!isRegexQuery) {
+    return {
+      mode: 'text',
+      rawQuery,
+      q,
+      qSimp,
+    };
+  }
+
+  if (isUnsafeRegexPattern(pattern)) {
+    return {
+      mode: 'regex-fallback',
+      rawQuery,
+      q,
+      qSimp,
+      fallbackReason: 'unsafe',
+    };
+  }
+
+  let rawRegex: RegExp;
+  try {
+    rawRegex = new RegExp(pattern, 'im');
+  } catch {
+    return {
+      mode: 'regex-fallback',
+      rawQuery,
+      q,
+      qSimp,
+      fallbackReason: 'invalid',
+    };
+  }
+
+  const patternSimp = toSimplifiedZh(pattern);
+  let simpRegex: RegExp | undefined;
+  if (patternSimp !== pattern) {
+    try {
+      simpRegex = new RegExp(patternSimp, 'im');
+    } catch {
+      simpRegex = undefined;
+    }
+  }
+
+  return {
+    mode: 'regex',
+    rawQuery,
+    q,
+    qSimp,
+    rawRegex,
+    simpRegex,
+  };
+}
+
+/**
+ * Precompute lowercased, newline-delimited, and simplified-Chinese search
+ * haystacks once per tree/build-override/locale revision instead of re-running
+ * `localizeStatLine` and `toSimplifiedZh` across all ~5,000 passive nodes on
+ * every keystroke. Joining lines with `\n` keeps regex anchors (`^`, `$`) and
+ * `.` wildcards scoped to individual names and stat lines.
  */
 export function buildPassiveSearchIndex(
   nodes: readonly PassiveNode[],
@@ -154,11 +459,15 @@ export function buildPassiveSearchIndex(
   const entries: PassiveSearchEntry[] = new Array(nodes.length);
   for (let i = 0; i < nodes.length; i++) {
     const node = nodes[i]!;
-    const raw = buildEffectiveNodeParts(node, options).join(' ').toLowerCase();
+    const raw = buildEffectiveNodeParts(node, options)
+      .filter(Boolean)
+      .join('\n')
+      .toLowerCase();
+    const simpCandidate = toSimplifiedZh(raw);
     entries[i] = {
       node,
       raw,
-      simp: toSimplifiedZh(raw),
+      simp: simpCandidate === raw ? raw : simpCandidate,
     };
   }
   return entries;
@@ -169,26 +478,69 @@ export function matchesPassiveSearchEntry(
   q: string,
   qSimp: string,
 ): boolean {
-  return entry.raw.includes(q) || entry.simp.includes(qSimp);
+  if (entry.raw.includes(q)) return true;
+  if (qSimp !== q) return entry.simp.includes(qSimp);
+  return entry.simp !== entry.raw && entry.simp.includes(qSimp);
+}
+
+export function matchesCompiledPassiveSearch(
+  entry: PassiveSearchEntry,
+  compiled: CompiledPassiveSearch,
+): boolean {
+  switch (compiled.mode) {
+    case 'empty':
+      return false;
+    case 'id':
+      return entry.node.id === compiled.targetId;
+    case 'regex': {
+      const { rawRegex, simpRegex } = compiled;
+      if (!rawRegex) return false;
+      if (rawRegex.test(entry.raw)) return true;
+      if (simpRegex) return simpRegex.test(entry.simp);
+      return entry.simp !== entry.raw && rawRegex.test(entry.simp);
+    }
+    case 'text':
+    case 'regex-fallback': {
+      const { q, qSimp } = compiled;
+      if (!q || !qSimp) return false;
+      return matchesPassiveSearchEntry(entry, q, qSimp);
+    }
+  }
 }
 
 export function filterPassiveSearchIndex(
   entries: readonly PassiveSearchEntry[],
   rawQuery: string,
 ): PassiveNode[] {
-  const q = rawQuery.trim().toLowerCase();
-  if (!q) return [];
-  const exactIdMatch = q.match(/^#(\d+)$/);
-  if (exactIdMatch) {
-    const targetId = Number(exactIdMatch[1]);
+  const compiled = compilePassiveSearchQuery(rawQuery);
+  if (compiled.mode === 'empty') return [];
+
+  if (compiled.mode === 'id') {
     const exact: PassiveNode[] = [];
     for (let i = 0; i < entries.length; i++) {
       const node = entries[i]!.node;
-      if (node.id === targetId) exact.push(node);
+      if (node.id === compiled.targetId) exact.push(node);
     }
     return exact;
   }
-  const qSimp = toSimplifiedZh(q);
+
+  if (compiled.mode === 'regex') {
+    const matches: PassiveNode[] = [];
+    const t0 = performance.now();
+    for (let i = 0; i < entries.length; i++) {
+      if (i > 0 && (i & 255) === 0 && performance.now() - t0 > REGEX_SCAN_BUDGET_MS) {
+        return matches;
+      }
+      const entry = entries[i]!;
+      if (matchesCompiledPassiveSearch(entry, compiled)) {
+        matches.push(entry.node);
+      }
+    }
+    return matches;
+  }
+
+  const q = compiled.q!;
+  const qSimp = compiled.qSimp!;
   const matches: PassiveNode[] = [];
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i]!;

@@ -40,8 +40,9 @@ import { WarbandChoiceSelector } from './poe2/WarbandChoiceSelector';
 import { canAllocateDisconnectedNode, resolveEntwinedRealitiesRings } from '../utils/passiveJumpAlloc';
 import {
   buildPassiveSearchIndex,
+  compilePassiveSearchQuery,
   filterPassiveSearchIndex,
-  matchesPassiveSearchEntry,
+  matchesCompiledPassiveSearch,
 } from '../utils/passiveTreeSearch';
 import {
   findShortestPathToNode,
@@ -71,7 +72,7 @@ import {
   createPoe2SplitPersonalityItem,
   isPoe2SplitPersonalityJewel,
 } from '@webpob/calc';
-import { isChineseLocale, localizeStatLine, localizeText, t, toSimplifiedZh, toTraditionalZh, uiText } from '@webpob/i18n';
+import { isChineseLocale, localizeStatLine, localizeText, t, toTraditionalZh, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { computeHeatmapInWorker, computeNodePowerInWorker } from '../workers/calcWorkerClient';
 import type { NodePowerHeatItem } from '../workers/calc.worker';
@@ -1285,6 +1286,11 @@ export function PassiveTreeCanvas() {
     [searchIndex],
   );
 
+  const compiledSearch = useMemo(
+    () => compilePassiveSearchQuery(searchQuery),
+    [searchQuery],
+  );
+
   const matchedSearchList = useMemo(() => {
     void treeRevision;
     void locale;
@@ -1314,7 +1320,7 @@ export function PassiveTreeCanvas() {
   );
 
   const jumpDrawerNodes = useMemo(() => {
-    const q = jumpQuery.trim().toLowerCase();
+    const compiledJump = compilePassiveSearchQuery(jumpQuery);
     const pool = visibleNodes.filter((node) => {
       if (jumpFilter === 'keystone') return node.kind === 'keystone';
       if (jumpFilter === 'jewel') return node.kind === 'jewel';
@@ -1322,13 +1328,13 @@ export function PassiveTreeCanvas() {
         (node.kind === 'notable' || node.kind === 'keystone') && allocatedTreeSet.has(node.id)
       );
     });
-    const qSimp = toSimplifiedZh(q);
-    const filtered = q
-      ? pool.filter((node) => {
-          const entry = searchEntryById.get(node.id);
-          return entry ? matchesPassiveSearchEntry(entry, q, qSimp) : false;
-        })
-      : pool;
+    const filtered =
+      compiledJump.mode !== 'empty'
+        ? pool.filter((node) => {
+            const entry = searchEntryById.get(node.id);
+            return entry ? matchesCompiledPassiveSearch(entry, compiledJump) : false;
+          })
+        : pool;
     return filtered
       .slice()
       .sort((a, b) => {
@@ -3292,13 +3298,44 @@ export function PassiveTreeCanvas() {
               onKeyDown={(e) => {
                 if (e.key === 'Enter') jumpToSearchMatch(searchIdx + 1);
               }}
-              placeholder={uiText(locale, '搜索天赋 / 词缀...', 'Search passives...', '搜尋天賦 / 詞綴...')}
-              className={`pob-input rounded-md pl-8 ${searchQuery.trim() ? 'pr-8' : 'pr-2.5'} py-1.5 text-xs w-full shadow-lg`}
+              placeholder={t(locale, 'tree.searchMobilePlaceholder')}
+              style={
+                compiledSearch.mode === 'regex-fallback'
+                  ? { borderColor: 'rgba(245, 158, 11, 0.6)' }
+                  : undefined
+              }
+              className={`pob-input rounded-md pl-8 ${
+                compiledSearch.mode === 'regex' || compiledSearch.mode === 'regex-fallback'
+                  ? 'pr-16'
+                  : searchQuery.trim()
+                    ? 'pr-10'
+                    : 'pr-2.5'
+              } py-1.5 text-xs w-full shadow-lg`}
             />
             {searchQuery.trim() && (
-              <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-amber-300 font-mono">
-                {matchedSearchList.length}
-              </span>
+              <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                {compiledSearch.mode === 'regex' && (
+                  <span
+                    data-testid="mobile-tree-search-regex-badge"
+                    title={t(locale, 'tree.searchRegexActive')}
+                    className="text-[9px] font-mono leading-none px-1 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/35 select-none"
+                  >
+                    .*
+                  </span>
+                )}
+                {compiledSearch.mode === 'regex-fallback' && (
+                  <span
+                    data-testid="mobile-tree-search-regex-fallback"
+                    title={t(locale, 'tree.searchRegexFallback')}
+                    className="text-[9px] font-mono leading-none px-1 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 select-none"
+                  >
+                    Aa
+                  </span>
+                )}
+                <span className="text-[10px] text-amber-300 font-mono tabular-nums pointer-events-none">
+                  {matchedSearchList.length}
+                </span>
+              </div>
             )}
           </div>
           {matchedSearchList.length > 0 && (
@@ -3569,12 +3606,43 @@ export function PassiveTreeCanvas() {
                 if (e.key === 'Enter') jumpToSearchMatch(searchIdx + 1);
               }}
               placeholder={t(locale, 'tree.searchPlaceholder')}
-              className={`pob-input rounded-md pl-8 ${searchQuery.trim() ? 'pr-10' : 'pr-3'} py-1.5 text-xs w-64 lg:w-72 shadow-lg`}
+              style={
+                compiledSearch.mode === 'regex-fallback'
+                  ? { borderColor: 'rgba(245, 158, 11, 0.6)' }
+                  : undefined
+              }
+              className={`pob-input rounded-md pl-8 ${
+                compiledSearch.mode === 'regex' || compiledSearch.mode === 'regex-fallback'
+                  ? 'pr-[4.5rem]'
+                  : searchQuery.trim()
+                    ? 'pr-10'
+                    : 'pr-3'
+              } py-1.5 text-xs w-64 lg:w-72 shadow-lg`}
             />
             {searchQuery.trim() && (
-              <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-amber-300 font-mono">
-                {matchedSearchList.length}
-              </span>
+              <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+                {compiledSearch.mode === 'regex' && (
+                  <span
+                    data-testid="tree-search-regex-badge"
+                    title={t(locale, 'tree.searchRegexActive')}
+                    className="text-[9px] font-mono leading-none px-1 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/35 select-none"
+                  >
+                    .*
+                  </span>
+                )}
+                {compiledSearch.mode === 'regex-fallback' && (
+                  <span
+                    data-testid="tree-search-regex-fallback"
+                    title={t(locale, 'tree.searchRegexFallback')}
+                    className="text-[9px] font-mono leading-none px-1 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 select-none"
+                  >
+                    Aa
+                  </span>
+                )}
+                <span className="text-[10px] text-amber-300 font-mono tabular-nums pointer-events-none">
+                  {matchedSearchList.length}
+                </span>
+              </div>
             )}
           </div>
           {matchedSearchList.length > 0 && (

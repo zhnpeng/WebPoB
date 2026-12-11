@@ -2,59 +2,261 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { PassiveNode } from '@webpob/core';
 import { hydrateCompactTree, type CompactTreePayload } from '@webpob/data';
-import { buildPassiveSearchIndex, filterPassiveSearchIndex } from './passiveTreeSearch';
+import {
+  buildPassiveSearchIndex,
+  compilePassiveSearchQuery,
+  filterPassiveSearchIndex,
+  isUnsafeRegexPattern,
+  matchesCompiledPassiveSearch,
+  matchesPassiveSearchEntry,
+} from './passiveTreeSearch';
+
+function loadTreeNodes(filename: string): PassiveNode[] {
+  const raw = JSON.parse(
+    readFileSync(new URL(`../../public/data/${filename}`, import.meta.url), 'utf8'),
+  ) as CompactTreePayload;
+  const tree = hydrateCompactTree(raw);
+  return Object.values(tree.nodes);
+}
 
 describe('passiveTreeSearch', () => {
+  const syntheticNodes: PassiveNode[] = [
+    {
+      id: 101,
+      name: { en: 'Arcane Surge', zh: '秘术增强', zhTw: '秘術增強' },
+      kind: 'notable',
+      x: 0,
+      y: 0,
+      stats: ['+20 to maximum Life', '15% increased Life Recovery rate'],
+      statsZh: ['最大生命 +20', '生命回复率提高 15%'],
+      statsZhTw: ['+20 最大生命', '生命回復率增加 15%'],
+      adjacent: [],
+    },
+    {
+      id: 202,
+      name: { en: 'Split Line Node', zh: '分行节点' },
+      kind: 'small',
+      x: 10,
+      y: 10,
+      stats: ['+30 to maximum Life', '10% increased Mana Recovery rate'],
+      statsZh: ['最大生命 +30', '魔力回复率提高 10%'],
+      adjacent: [],
+    },
+    {
+      id: 303,
+      name: { en: 'Elemental Mastery', zh: '元素专精' },
+      kind: 'notable',
+      x: 20,
+      y: 20,
+      stats: ['+10% (local) to Fire Resistance', '12% increased Critical Strike Chance'],
+      statsZh: ['+10% (本地) 火焰抗性', '暴击率提高 12%', '火焰伤害'],
+      adjacent: [],
+    },
+    {
+      id: 404,
+      name: { en: 'Traditional Crit', zh: '', zhTw: '暴擊大師' },
+      kind: 'notable',
+      x: 30,
+      y: 30,
+      stats: ['25% increased Critical Damage Bonus'],
+      statsZh: [],
+      statsZhTw: ['暴擊加成增加 25%'],
+      adjacent: [],
+    },
+  ];
+
   it('matches English, Simplified/Traditional Chinese, exact #id, and fallback stats', () => {
-    const nodes: PassiveNode[] = [
-      {
-        id: 101,
-        name: { en: 'Arcane Surge', zh: '秘术增强', zhTw: '秘術增強' },
-        kind: 'notable',
-        x: 0,
-        y: 0,
-        stats: ['+20 to maximum Life'],
-        statsZh: ['最大生命 +20'],
-        statsZhTw: ['+20 最大生命'],
-        adjacent: [],
-      },
-      {
-        id: 202,
-        name: { en: 'Fallback Node', zh: '回退节点' },
-        kind: 'small',
-        x: 10,
-        y: 10,
-        stats: ['+30 to maximum Life'],
-        adjacent: [],
-      },
-    ];
+    const fallbackNode: PassiveNode = {
+      id: 205,
+      name: { en: 'Fallback Node', zh: '回退节点' },
+      kind: 'small',
+      x: 15,
+      y: 15,
+      stats: ['+30 to maximum Life'],
+      adjacent: [],
+    };
+    const nodes = [syntheticNodes[0]!, fallbackNode];
 
     const cnIndex = buildPassiveSearchIndex(nodes, 'zh-CN');
     expect(filterPassiveSearchIndex(cnIndex, '')).toEqual([]);
+    expect(filterPassiveSearchIndex(cnIndex, '   ')).toEqual([]);
     expect(filterPassiveSearchIndex(cnIndex, '#101').map((n) => n.id)).toEqual([101]);
     expect(filterPassiveSearchIndex(cnIndex, '秘術增強').map((n) => n.id)).toEqual([101]);
     expect(filterPassiveSearchIndex(cnIndex, '秘术增强').map((n) => n.id)).toEqual([101]);
-    expect(filterPassiveSearchIndex(cnIndex, '生命').map((n) => n.id)).toEqual([101, 202]);
+    expect(filterPassiveSearchIndex(cnIndex, '生命').map((n) => n.id)).toEqual([101, 205]);
 
     const twIndex = buildPassiveSearchIndex(nodes, 'zh-TW');
-    expect(filterPassiveSearchIndex(twIndex, '最大生命').map((n) => n.id)).toEqual([101, 202]);
+    expect(filterPassiveSearchIndex(twIndex, '最大生命').map((n) => n.id)).toEqual([101, 205]);
+
+    // Backward-compatible direct entry matcher
+    expect(matchesPassiveSearchEntry(cnIndex[0]!, 'arcane surge', 'arcane surge')).toBe(true);
+    expect(matchesPassiveSearchEntry(cnIndex[1]!, 'arcane surge', 'arcane surge')).toBe(false);
   });
 
-  it('filters the full 4,982-node PoE 2 1.0 passive tree in well under 50ms per keystroke', () => {
-    const raw = JSON.parse(
-      readFileSync(new URL('../../public/data/poe2-tree-1_0.json', import.meta.url), 'utf8'),
-    ) as CompactTreePayload;
-    const tree = hydrateCompactTree(raw);
-    const visibleNodes = Object.values(tree.nodes);
-    expect(visibleNodes.length).toBeGreaterThan(4500);
+  it('scopes regex wildcards and line anchors to individual name/stat lines', () => {
+    const index = buildPassiveSearchIndex(syntheticNodes, 'zh-CN');
 
-    const index = buildPassiveSearchIndex(visibleNodes, 'zh-CN');
-    const t0 = performance.now();
-    const hits = filterPassiveSearchIndex(index, '暴击');
-    const elapsedMs = performance.now() - t0;
+    // `生命.*回复` matches node 101 ("生命回复率提高 15%") but NOT node 202
+    // where "生命" and "回复" appear on two separate stat lines.
+    expect(filterPassiveSearchIndex(index, '生命.*回复').map((n) => n.id)).toEqual([101]);
+    expect(filterPassiveSearchIndex(index, '生命.*?回复').map((n) => n.id)).toEqual([101]);
 
-    expect(hits.length).toBeGreaterThan(50);
-    expect(elapsedMs).toBeLessThan(50);
+    // Line-start and line-end anchors work per line via /im.
+    expect(filterPassiveSearchIndex(index, '^暴击').map((n) => n.id)).toEqual([303, 404]);
+    expect(filterPassiveSearchIndex(index, '^暴擊').map((n) => n.id)).toEqual([303, 404]);
+    expect(filterPassiveSearchIndex(index, '伤害$').map((n) => n.id)).toEqual([303]);
+
+    // Cross-script grouped alternation & character class regexes.
+    expect(filterPassiveSearchIndex(index, '暴擊(率|加成)').map((n) => n.id)).toEqual([303, 404]);
+    expect(filterPassiveSearchIndex(index, '\\+\\d+%').map((n) => n.id)).toEqual([303]);
+    expect(filterPassiveSearchIndex(index, '[0-9]+%').map((n) => n.id)).toEqual([101, 202, 303, 404]);
+
+    // Optional `/pattern/flags` slash-delimited syntax.
+    const slashCompiled = compilePassiveSearchQuery('/^暴击|火焰抗性/i');
+    expect(slashCompiled.mode).toBe('regex');
+    expect(filterPassiveSearchIndex(index, '/^暴击|火焰抗性/i').map((n) => n.id)).toEqual([303, 404]);
+
+    // `matchesCompiledPassiveSearch` matches all modes directly.
+    const idCompiled = compilePassiveSearchQuery('#303');
+    expect(idCompiled.mode).toBe('id');
+    expect(matchesCompiledPassiveSearch(index[2]!, idCompiled)).toBe(true);
+    expect(matchesCompiledPassiveSearch(index[0]!, idCompiled)).toBe(false);
+  });
+
+  it('gracefully falls back to literal substring matching on invalid/incomplete regexes without throwing', () => {
+    const index = buildPassiveSearchIndex(syntheticNodes, 'zh-CN');
+
+    for (const invalidQuery of ['[', '(', '\\', '火焰|(', '+10% (']) {
+      const compiled = compilePassiveSearchQuery(invalidQuery);
+      expect(compiled.mode, invalidQuery).toBe('regex-fallback');
+      expect(compiled.fallbackReason, invalidQuery).toBe('invalid');
+      expect(() => filterPassiveSearchIndex(index, invalidQuery)).not.toThrow();
+    }
+
+    // Literal substring fallback still finds nodes containing `+10% (`!
+    expect(filterPassiveSearchIndex(index, '+10% (').map((n) => n.id)).toEqual([303]);
+  });
+
+  it('blocks ReDoS / unsafe regex patterns while allowing legitimate regexes', () => {
+    const allowedPatterns = [
+      '火焰|冰冷',
+      '生命.*回复',
+      '^暴击',
+      'attack|spell',
+      '(物理|混沌).*伤害',
+      '(火焰|冰冷|闪电)抗性',
+      '\\+\\d+',
+      '[0-9]+%',
+      '暴击(率|伤害)',
+      '护甲.*闪避|能量护盾',
+      '(最大)?生命',
+      '生命.*?回复',
+      '(?=.*生命).*回复',
+    ];
+    for (const pattern of allowedPatterns) {
+      expect(isUnsafeRegexPattern(pattern), `should allow: ${pattern}`).toBe(false);
+      expect(compilePassiveSearchQuery(pattern).mode, `should compile: ${pattern}`).toBe('regex');
+    }
+
+    const unsafePatterns = [
+      '(a+)+b',
+      '([a-z]+)+$',
+      '(.*a){100}',
+      `${'a'.repeat(200)}|b`,
+      '(a|aa)+b',
+      '((a+))+$',
+      'a++',
+      'a{51}',
+      '(((((((a)))))))',
+      '/(a+)+b/i',
+    ];
+    for (const query of unsafePatterns) {
+      const body = query.startsWith('/') ? query.slice(1, query.lastIndexOf('/')) : query;
+      expect(isUnsafeRegexPattern(body), `should reject: ${query}`).toBe(true);
+      const compiled = compilePassiveSearchQuery(query);
+      expect(compiled.mode, `should fallback: ${query}`).toBe('regex-fallback');
+      expect(compiled.fallbackReason, `should be unsafe: ${query}`).toBe('unsafe');
+    }
+  });
+
+  describe('real PoE 2 1.0 passive tree (4,982 nodes)', () => {
+    const poe2Nodes = loadTreeNodes('poe2-tree-1_0.json');
+    const poe2Index = buildPassiveSearchIndex(poe2Nodes, 'zh-CN');
+
+    it('supports alternation, line-scoped wildcards, anchors, groups, cross-script, and slash regexes', () => {
+      expect(poe2Nodes.length).toBeGreaterThan(4500);
+
+      const fireHits = filterPassiveSearchIndex(poe2Index, '火焰');
+      const coldHits = filterPassiveSearchIndex(poe2Index, '冰冷');
+      const fireOrColdHits = filterPassiveSearchIndex(poe2Index, '火焰|冰冷');
+      expect(fireHits.length).toBeGreaterThan(20);
+      expect(coldHits.length).toBeGreaterThan(20);
+      expect(fireOrColdHits.length).toBeGreaterThanOrEqual(
+        Math.max(fireHits.length, coldHits.length),
+      );
+      expect(fireOrColdHits.length).toBeLessThanOrEqual(fireHits.length + coldHits.length);
+
+      // Slash syntax matches the same set as bare alternation.
+      const slashFireOrColdHits = filterPassiveSearchIndex(poe2Index, '/火焰|冰冷/i');
+      expect(slashFireOrColdHits.map((n) => n.id)).toEqual(fireOrColdHits.map((n) => n.id));
+
+      // Case-insensitive English alternation.
+      const atkOrSpell = filterPassiveSearchIndex(poe2Index, 'attack|spell');
+      const upperAtkOrSpell = filterPassiveSearchIndex(poe2Index, 'ATTACK|SPELL');
+      expect(atkOrSpell.length).toBeGreaterThan(100);
+      expect(upperAtkOrSpell.map((n) => n.id)).toEqual(atkOrSpell.map((n) => n.id));
+
+      // Line-scoped wildcard: every hit must have `生命.*回复` on a single line.
+      const lifeRecovery = filterPassiveSearchIndex(poe2Index, '生命.*回复');
+      expect(lifeRecovery.length).toBeGreaterThan(0);
+      const entryById = new Map(poe2Index.map((e) => [e.node.id, e]));
+      for (const node of lifeRecovery) {
+        const entry = entryById.get(node.id)!;
+        expect(/生命.*回复/im.test(entry.raw) || /生命.*回复/im.test(entry.simp)).toBe(true);
+      }
+
+      // Anchors, grouped alternation, character classes, and Traditional -> Simplified cross-script.
+      const startsWithCritCn = filterPassiveSearchIndex(poe2Index, '^暴击');
+      const startsWithCritTw = filterPassiveSearchIndex(poe2Index, '^暴擊');
+      expect(startsWithCritCn.length).toBeGreaterThan(10);
+      expect(startsWithCritTw.map((n) => n.id)).toEqual(startsWithCritCn.map((n) => n.id));
+
+      expect(filterPassiveSearchIndex(poe2Index, '伤害$').length).toBeGreaterThan(10);
+      expect(filterPassiveSearchIndex(poe2Index, '(火焰|冰冷).*抗性').length).toBeGreaterThan(0);
+      expect(filterPassiveSearchIndex(poe2Index, '\\+\\d+').length).toBeGreaterThan(100);
+    });
+
+    it('runs plain text, regex, and ReDoS-guarded queries well within performance budgets', () => {
+      const queries = ['暴击', '火焰|冰冷', '生命.*回复', '^暴击'];
+      for (const query of queries) {
+        const t0 = performance.now();
+        const hits = filterPassiveSearchIndex(poe2Index, query);
+        const elapsedMs = performance.now() - t0;
+        expect(hits.length, query).toBeGreaterThan(0);
+        expect(elapsedMs, `${query} took ${elapsedMs.toFixed(1)}ms`).toBeLessThan(50);
+      }
+
+      for (const unsafe of ['(a+)+b', '([a-z]+)+$', '(.*a){100}', `${'a'.repeat(200)}|b`]) {
+        const t0 = performance.now();
+        filterPassiveSearchIndex(poe2Index, unsafe);
+        const elapsedMs = performance.now() - t0;
+        expect(elapsedMs, `${unsafe} took ${elapsedMs.toFixed(1)}ms`).toBeLessThan(10);
+      }
+    });
+  });
+
+  describe('real PoE 1 3.30 passive tree compatibility', () => {
+    const poe1Nodes = loadTreeNodes('poe1-tree-3_30.json');
+    const poe1Index = buildPassiveSearchIndex(poe1Nodes, 'zh-CN');
+
+    it('supports English and Chinese regex queries on PoE 1 trees', () => {
+      expect(poe1Nodes.length).toBeGreaterThan(1000);
+
+      const enHits = filterPassiveSearchIndex(poe1Index, 'fire|cold');
+      const zhHits = filterPassiveSearchIndex(poe1Index, '火焰|冰霜');
+      expect(enHits.length).toBeGreaterThan(30);
+      expect(zhHits.length).toBeGreaterThan(30);
+    });
   });
 
   it('retains TW fallback search vocabulary (distinct CN/TW wording) in EN, zh-CN, and zh-TW before overlay loads', () => {
