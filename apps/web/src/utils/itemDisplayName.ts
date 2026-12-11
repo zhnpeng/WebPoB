@@ -10,6 +10,10 @@ import { toTraditionalZh } from '@webpob/i18n';
 
 const HAS_CJK_RE = /[\u3400-\u9fff]/;
 
+export function isMeaningfulTraditionalName(value: string | undefined, english: string): value is string {
+  return Boolean(value?.trim() && (HAS_CJK_RE.test(value) || value.trim().toLowerCase() !== english.trim().toLowerCase()));
+}
+
 export type TradeRealm = 'intl' | 'tencent';
 export type TradeLeague = 'current' | 'standard';
 export type TradeStatusOption = 'any' | 'securable' | 'online';
@@ -59,7 +63,7 @@ export function resolveLocalizedBaseName(
     return rawBase;
   }
   // zh-TW
-  if (baseNameZhTw?.trim()) return baseNameZhTw.trim();
+  if (isMeaningfulTraditionalName(baseNameZhTw, rawBase)) return baseNameZhTw.trim();
   const twFromOverlay = getLocalizedBaseName(rawBase, 'zh-TW', game);
   if (twFromOverlay !== rawBase && HAS_CJK_RE.test(twFromOverlay)) return twFromOverlay;
   if (baseNameZh?.trim()) return toTraditionalZh(baseNameZh.trim());
@@ -108,7 +112,7 @@ export function resolveLocalizedItemDisplay(
       displayName = displayBase;
     }
   } else if (locale === 'zh-TW') {
-    if (item.nameZhTw?.trim()) {
+    if (isMeaningfulTraditionalName(item.nameZhTw, item.name)) {
       displayName = item.nameZhTw.trim();
     } else if (item.rarity === 'UNIQUE') {
       const twUnique = getLocalizedUniqueName(item.name, 'zh-TW', game);

@@ -15,6 +15,7 @@ import {
   buildTradeSearchUrlWithPayload,
   getOfficialTradeBaseUrl,
   resolveLocalizedBaseName,
+  isMeaningfulTraditionalName,
   resolveLocalizedItemDisplay,
 } from './itemDisplayName';
 
@@ -56,6 +57,31 @@ describe('Unified trilingual item & base localization and official Trade URL bui
       registerUniques(readJson<CompactUniquesPayload>(`${game}-uniques.json`));
       registerLocaleOverlay(game, 'zh-TW', readJson<LocaleOverlayPack>(`${game}-i18n-zh-TW.json`));
     }
+  });
+
+
+  it.each(['poe1', 'poe2'] as const)('uses official %s TW unique names despite poisoned English overrides', game => {
+    for (const [name, expected] of [
+      ['The Anvil', '信念之砧'], ['Eye of Chayula', '夏烏拉之眼'],
+      ['Headhunter', '獵首'], ['Defiance of Destiny', '拒絕命運'],
+    ]) {
+      const baseName = name === 'Headhunter' ? (game === 'poe2' ? 'Heavy Belt' : 'Leather Belt') : 'Amber Amulet';
+      for (const poisoned of [name!, '  ' + name!.toUpperCase() + '  ']) {
+        const item = makeItem({ name: name!, nameZhTw: poisoned, baseName, baseNameZhTw: baseName,
+          nameZh: '简体回退名称', rarity: 'UNIQUE' });
+        expect(resolveLocalizedItemDisplay(item, 'zh-TW', game).displayName).toBe(expected);
+        expect(resolveLocalizedItemDisplay(item, 'zh-TW', game).displayBase).toMatch(/[\u3400-\u9fff]/);
+      }
+    }
+  });
+
+  it('falls back to traditional CN when poisoned TW fields have no dictionary entry', () => {
+    const item = makeItem({ name: 'Synthetic Unique', nameZhTw: ' Synthetic Unique ', nameZh: '测试传奇',
+      baseName: 'Synthetic Base', baseNameZhTw: 'SYNTHETIC BASE', baseNameZh: '测试基底', rarity: 'UNIQUE' });
+    expect(resolveLocalizedItemDisplay(item, 'zh-TW', 'poe2')).toMatchObject({ displayName: '測試傳奇', displayBase: '測試基底' });
+    expect(isMeaningfulTraditionalName('  the anvil ', 'The Anvil')).toBe(false);
+    expect(isMeaningfulTraditionalName('信念之砧', 'The Anvil')).toBe(true);
+    expect(isMeaningfulTraditionalName('Distinct localized name', 'Original')).toBe(true);
   });
 
   describe('resolveLocalizedItemDisplay — EN-imported Uniques & Rares across PoE 1 & PoE 2', () => {

@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import type { GameId, GemDefinition, Locale } from '@webpob/core';
 import { getGemsForGame, registerGemsData, type CompactGemsPayload } from '@webpob/data';
+import { localizeGemTag } from './skillsDpsAndSpectre';
+import { buildGemDetailViewModel, localizeWeaponRequirement } from './gemEngravingModel';
 import { gemMatchesClassFilter, getGemClassFilterOptions, resolveGemArchetypeBadge, searchGemsCatalog } from './gemSearch';
 
 function makeGem(
@@ -109,7 +111,7 @@ const locales: Locale[] = ['zh-CN', 'en', 'zh-TW'];
 const games: GameId[] = ['poe1', 'poe2'];
 const classIds = {
   poe1: ['Marauder', 'Duelist', 'Ranger', 'Shadow', 'Witch', 'Templar', 'Scion'],
-  poe2: ['Sorceress', 'Witch', 'Druid', 'Warrior', 'Monk', 'Ranger', 'Mercenary', 'Huntress'],
+  poe2: ['Sorceress', 'Witch', 'Druid', 'Warrior', 'Duelist', 'Monk', 'Shadow', 'Ranger', 'Mercenary', 'Huntress'],
 };
 
 describe('class options and deterministic fallback', () => {
@@ -168,8 +170,8 @@ describe('class options and deterministic fallback', () => {
     [{ attrWeights: [50, 0, 50] }, ['Druid']],
     [{ attrWeights: [75, 0, 25] }, ['Druid', 'Warrior']],
     [{ attrWeights: [25, 0, 75] }, ['Sorceress', 'Witch']],
-    [{ attrWeights: [50, 50, 0] }, ['Mercenary']],
-    [{ attrWeights: [0, 50, 50] }, ['Monk']],
+    [{ attrWeights: [50, 50, 0] }, ['Duelist', 'Mercenary']],
+    [{ attrWeights: [0, 50, 50] }, ['Monk', 'Shadow']],
     [{ attrWeights: [0, 100, 0] }, ['Ranger', 'Huntress']],
     [{ attrWeights: [0, 0, 100], tags: ['physical'] }, ['Witch']],
   ] as Array<[Partial<GemDefinition>, string[]]>)('resolves PoE 2 metadata %j', (metadata, expected) => {
@@ -219,7 +221,7 @@ describe('class and category counters', () => {
     expect(result.totalAcrossClasses).toBe(2);
     expect(result.totalActive).toBe(1);
     expect(result.totalSupport).toBe(1);
-    expect(result.classCounts).toEqual({ all: 2, Sorceress: 1, Witch: 1, Druid: 0, Warrior: 0, Monk: 0, Ranger: 0, Mercenary: 0, Huntress: 0 });
+    expect(result.classCounts).toEqual({ all: 2, Sorceress: 1, Witch: 1, Druid: 0, Warrior: 0, Duelist: 0, Monk: 0, Shadow: 0, Ranger: 0, Mercenary: 0, Huntress: 0 });
     const support = searchGemsCatalog(gems, '冰霜', { game: 'poe2', classFilter: 'Witch', category: 'support' });
     expect(support.totalAcrossClasses).toBe(1);
     expect(support.totalActive).toBe(0);
@@ -390,4 +392,110 @@ describe('hydrated official gem catalogs', () => {
     expect(searchGemsCatalog(gems, 'infernalist').items.map(({ id }) => id)).toEqual(['p2']);
     expect(searchGemsCatalog(gems, 'infernalist', { game: 'poe1' }).totalMatched).toBe(0);
   });
+});
+
+describe('PoE 2 1.0 class filters and localized skill details', () => {
+  const payload = JSON.parse(readFileSync(new URL('../../public/data/poe2-gems.json', import.meta.url), 'utf8')) as CompactGemsPayload;
+  let gems: GemDefinition[];
+  beforeAll(() => { gems = registerGemsData('poe2', payload); });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('shows Duelist and Shadow pills and weapon requirements in %s', locale => {
+    const options = getGemClassFilterOptions('poe2', locale);
+    expect(options.find(option => option.id === 'Duelist')).toMatchObject({
+      shortLabel: locale === 'en' ? 'Duelist' : locale === 'zh-TW' ? '決鬥者' : '决斗者',
+      colors: ['red', 'green'],
+    });
+    expect(options.find(option => option.id === 'Shadow')).toMatchObject({
+      shortLabel: locale === 'en' ? 'Shadow' : '暗影', colors: ['green', 'blue'],
+    });
+    for (const weapon of ['One Hand Sword', 'Two Hand Sword', 'Dagger', 'Trap', 'Tower Shield', 'Armoured Shield', 'Any Shield', 'Any Melee Martial Weapon', 'Any Martial Weapon', 'Any non-Talisman Melee Martial Weapon']) {
+      const localized = localizeWeaponRequirement(weapon, locale);
+      if (locale === 'en') expect(localized).toBe(weapon);
+      else {
+        expect(localized).toMatch(/[\u3400-\u9fff]/);
+        expect(localized).not.toMatch(/特定武器|[a-z]/i);
+      }
+    }
+  });
+
+  it.each([
+    ['Sword Slash', 'Duelist'], ['Blade Plunge', 'Duelist'],
+    ['Dagger Stab', 'Shadow'], ['Viper Strike', 'Shadow'], ['Shrapnel Trap', 'Shadow'],
+  ])('routes %s to %s with and without hydrated classes', (name, classId) => {
+    const gem = gems.find(gem => gem.name.en === name)!;
+    expect(gem, name).toBeDefined();
+    for (const candidate of [gem, { ...gem, gemClasses: undefined }]) {
+      expect(gemMatchesClassFilter(candidate, classId)).toBe(true);
+      for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
+        const badge = resolveGemArchetypeBadge(candidate, locale);
+        expect(badge).toBeTruthy();
+        if (locale !== 'en') expect(badge).toMatch(/[\u3400-\u9fff]/);
+      }
+    }
+  });
+
+  it.each(['盾牌投掷', '束缚幽魂', '唤醒躯壳'])('finds the exact Chinese skill %s first', query => {
+    const result = searchGemsCatalog(gems, query, { game: 'poe2', locale: 'zh-CN' });
+    expect(result.items[0]?.name.zh).toBe(query);
+  });
+
+  it.each(['剑', '单手剑', '双手剑', '匕首'])('searches weapon tag alias %s', query => {
+    const tag = query === '匕首' ? 'dagger' : 'sword';
+    const gem = makeGem('synthetic-weapon', 'Synthetic weapon skill', '测试武器技能', 'active', [tag]);
+    expect(searchGemsCatalog([gem], query, { locale: 'zh-CN' }).items).toContain(gem);
+  });
+
+  it('keeps exact localized stat lines in the engraving model', () => {
+    const gem = { ...makeGem('localized', 'Localized', '本地化'), stats: ['10% increased Damage'],
+      statsZh: ['伤害提高 10%'], statsZhTw: ['增加 10% 傷害'], weaponRequirements: 'Trap' };
+    expect(buildGemDetailViewModel(gem, 20, 0, 'zh-CN').statLines).toContain('伤害提高 10%');
+    expect(buildGemDetailViewModel(gem, 20, 0, 'zh-TW').statLines).toContain('增加 10% 傷害');
+  });
+
+  it.each([
+    ['red', ['Duelist']], ['green', ['Duelist', 'Shadow']], ['blue', ['Shadow']],
+  ] as const)('routes %s supports to new attribute classes', (color, expected) => {
+    const gem = { ...makeGem('support-attributes', 'Support', '辅助', 'support', []), color };
+    for (const classId of expected) expect(gemMatchesClassFilter(gem, classId)).toBe(true);
+  });
+});
+
+it.each([
+  ['active_blocking', '主动格挡', '格擋'],
+  ['ammunition', '弹药', '彈藥'],
+  ['bone', '骸骨', '骨'],
+  ['command', '号令', '號令'],
+  ['conditional', '条件', '條件'],
+  ['detonator', '引爆', '引爆器'],
+  ['dexterity', '敏捷', '敏捷'],
+  ['fragment', '碎片', '碎片'],
+  ['grants_active_skill', '赋予技能', '賦予技能'],
+  ['hazard', '危害', '危險'],
+  ['intelligence', '智慧', '智慧'],
+  ['lineage', '血脉', '族裔'],
+  ['merging', '融合', '融合'],
+  ['pack', '兽群', '巢群'],
+  ['payoff', '终结', '遣散'],
+  ['plant', '植物', '植物'],
+  ['remnant', '痕迹', '痕跡'],
+  ['repeatable', '可重复', '可重複'],
+  ['stages', '叠层', '獲得疊層'],
+  ['storm', '风暴', '風暴'],
+  ['strength', '力量', '力量'],
+  ['support', '辅助', '輔助'],
+  ['sustained', '持续性', '持續性'],
+  ['sword', '剑', '劍'],
+  ['undead', '亡灵', '不死族'],
+  ['wind', '疾风', '疾風'],
+  ['wolf', '狼人', '狼人'],
+])('localizes gem tag %s with official CN/TW labels', (tag, cn, tw) => {
+  expect(localizeGemTag(tag!, 'en')).toBe(tag);
+  expect(localizeGemTag(tag!, 'zh-CN')).toBe(cn);
+  expect(localizeGemTag(tag!, 'zh-TW')).toBe(tw);
+});
+
+it.each(['en', 'zh-CN', 'zh-TW'] as const)('finds Simplified queries against Traditional gem names in %s', locale => {
+  const exact = { ...makeGem('mixed-exact', 'Shield Throw', '盾牌投擲'), name: { en: 'Shield Throw', zh: '盾牌投擲', zhTw: '盾牌投擲' } };
+  const longer = { ...exact, id: 'mixed-longer', name: { en: 'Greater Shield Throw', zh: '强化盾牌投擲', zhTw: '強化盾牌投擲' } };
+  expect(searchGemsCatalog([longer, exact], '盾牌投掷', { locale }).items.map(gem => gem.id)).toEqual(['mixed-exact', 'mixed-longer']);
 });

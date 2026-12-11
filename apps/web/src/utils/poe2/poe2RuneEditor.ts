@@ -1,5 +1,5 @@
 import type { EquipmentSlotId, Item, Locale, Poe2RunesDataset } from '@webpob/core';
-import { getBaseItemStats, getPoe2RunesData, resolvePoe2RuneNameToEn } from '@webpob/data';
+import { getBaseItemStats, getLocaleOverlay, getPoe2RunesData, resolvePoe2RuneNameToEn } from '@webpob/data';
 import { localizeStatLine, normalizeStatLineToPoe2En, toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
 
 export type Poe2RuneCategory = 'weapon' | 'caster' | 'sceptre' | 'armour';
@@ -397,6 +397,22 @@ const SPECIAL_AUGMENT_ZH: Readonly<Record<string, string>> = {
   'Legacy of Gatecrasher': '传承·破门者',
 };
 
+const SPECIAL_AUGMENT_ZH_TW: Readonly<Record<string, string>> = {
+  "Legacy of Horns of Brynden": "傳承．賓登之角",
+  "Legacy of Mjölner": "傳承．沉默之雷",
+  "Legacy of Eyes of the Runefather": "傳承．符文之父的視界",
+  "Legacy of Winter's Bite": "傳承．寒冬嚙蝕",
+  "Legacy of Shiversting": "傳承．寒光劍",
+  "Legacy of Greentusk": "傳承．綠獠牙",
+  "Legacy of Bluetongue": "傳承．藍舌",
+  "Legacy of Redbeak": "傳承．赤紅短刃",
+  "Legacy of Aegis Aurora": "傳承．幻芒聖盾",
+  "Legacy of The Fallen Formation": "傳承．殞落之形",
+  "Legacy of Seske's Spoon": "傳承．瑟絲可的湯匙",
+  "Legacy of Ervig's Cane": "傳承．厄維格之杖",
+  "Legacy of Gatecrasher": "傳承．破門者"
+};
+
 function toZhCnRuneName(canonical: string): string {
   const exact = SPECIAL_AUGMENT_ZH[canonical] ?? BASE_RUNE_ZH[canonical];
   if (exact) return exact;
@@ -494,7 +510,9 @@ export function getLocalizedPoe2RuneName(runeName: string, locale: Locale): stri
   if (locale === 'en') return canonicalName;
   const zhCn = toZhCnRuneName(canonicalName);
   if (locale === 'zh-TW') {
-    return toTraditionalZh(zhCn).replace(/远/g, '遠');
+    return getLocaleOverlay('poe2', 'zh-TW')?.bases[canonicalName]
+      ?? SPECIAL_AUGMENT_ZH_TW[canonicalName]
+      ?? toTraditionalZh(zhCn).replace(/远/g, '遠');
   }
   return zhCn;
 }
@@ -566,6 +584,18 @@ export function classifyPoe2ItemRuneCategory(
   if (slot === 'Helmet' || slot === 'Body Armour' || slot === 'Gloves' || slot === 'Boots') {
     return 'armour';
   }
+  const catalogBase = getBaseItemStats(item.baseName, 0, 'poe2');
+  const weapon = item.weaponStats ?? catalogBase?.weapon;
+  const armour = item.armourStats ?? catalogBase?.armour;
+  const itemType = catalogBase?.itemType?.toLowerCase();
+  if (weapon || armour || itemType) {
+    if (itemType === 'sceptre') return 'sceptre';
+    if (weapon?.weaponType === 'Wand' || weapon?.weaponType === 'Staff' || itemType === 'wand' || itemType === 'staff') return 'caster';
+    if (weapon) return 'weapon';
+    if (armour || /shield|buckler|focus|quiver/.test(itemType ?? '')) return 'armour';
+    if (/sword|dagger|trap|mace|spear|talisman|flail|bow|staff|axe|claw/.test(itemType ?? '')) return 'weapon';
+    return 'armour';
+  }
   const base = item.baseName.trim();
   if (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') {
     if (item.armourStats || /\b(?:shield|buckler|focus|quiver)\b/i.test(base)) {
@@ -597,9 +627,13 @@ export function resolvePoe2RuneCandidateKeys(
 ): string[] {
   const slotCategory = classifyPoe2ItemRuneCategory(slot, item);
   const keys: string[] = [];
-  const baseLower = item.baseName.trim().toLowerCase();
-  const wt = item.weaponStats?.weaponType;
-  const twoHanded = Boolean(item.weaponStats?.twoHanded);
+  const catalogBase = getBaseItemStats(item.baseName, 0, 'poe2');
+  const weapon = item.weaponStats ?? catalogBase?.weapon;
+  const armour = item.armourStats ?? catalogBase?.armour;
+  // With metadata available, match type labels instead of guessing from the item name.
+  const baseLower = (catalogBase?.itemType ?? (weapon || armour ? '' : item.baseName)).trim().toLowerCase();
+  const wt = weapon?.weaponType;
+  const twoHanded = weapon?.twoHanded ?? /two hand/.test(baseLower);
 
   const impersonated = extractImpersonatedRuneSlotKey(item);
   if (impersonated) {
@@ -624,7 +658,7 @@ export function resolvePoe2RuneCandidateKeys(
   else if (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') {
     if (/\bfocus\b/.test(baseLower)) keys.push('focus');
     else if (/\bbuckler\b/.test(baseLower)) keys.push('buckler', 'shield');
-    else if (item.armourStats || /\bshield\b/.test(baseLower)) keys.push('shield');
+    else if (armour || /\bshield\b/.test(baseLower)) keys.push('shield');
   }
 
   if (/\bsceptre\b/.test(baseLower) || slotCategory === 'sceptre') {
@@ -702,10 +736,11 @@ export function getPoe2RuneSocketCapacity(
     const tokens = item.sockets.split(/[\s-]+/).filter(Boolean);
     explicitS = tokens.filter((t) => /^S$/i.test(t)).length;
   }
-  const isTwoHand =
-    Boolean(item.weaponStats?.twoHanded) ||
-    /\b(?:bow|crossbow|quarterstaff|warstaff|two hand)\b/i.test(item.baseName) ||
-    (/\bstaff\b/i.test(item.baseName) && !/quarterstaff/i.test(item.baseName));
+  const catalogBase = getBaseItemStats(item.baseName, 0, 'poe2');
+  const weapon = item.weaponStats ?? catalogBase?.weapon;
+  const typeHint = catalogBase?.itemType ?? (weapon || item.armourStats || catalogBase?.armour ? '' : item.baseName);
+  const isTwoHand = weapon?.twoHanded
+    ?? /\b(?:bow|crossbow|quarterstaff|warstaff|two hand|staff|staves)\b/i.test(typeHint);
   const defaultCap = slot === 'Body Armour' || isTwoHand ? 2 : 1;
   const currentSockets = Math.max(explicitS || defaultCap, currentRunes.length);
   const maxSockets = Math.max(currentSockets, slot === 'Body Armour' || isTwoHand ? 3 : 2);
@@ -732,7 +767,7 @@ function normalizeRuneKind(rawType?: string, name?: string): Poe2RuneKind {
 }
 
 function normalizeCjkRuneName(name: string): string {
-  return toSimplifiedZh(name).replace(/遠/g, '远')
+  return toSimplifiedZh(name).replace(/[．・]/g, '·').replace(/遠/g, '远')
     .replace(/^(?:进阶|高级|强效)/, '高阶')
     .replace(/^(?:初阶|次级|弱效)/, '低阶')
     .replace(/^(?:无瑕|极致)/, '完美')
@@ -755,6 +790,13 @@ export function resolveCanonicalPoe2RuneName(runeName: string, dataset?: Poe2Run
   const direct = findEnglish(trimmed) ?? findEnglish(resolvePoe2RuneNameToEn(trimmed));
   if (direct) return direct;
   const normalized = normalizeCjkRuneName(trimmed);
+  // Official Legacy names must round-trip even before either catalog or overlay loads.
+  for (const [canonical, twName] of Object.entries(SPECIAL_AUGMENT_ZH_TW)) {
+    if ([canonical, twName, SPECIAL_AUGMENT_ZH[canonical]!].some(name => normalizeCjkRuneName(name) === normalized)) return canonical;
+  }
+  const overlayBases = getLocaleOverlay('poe2', 'zh-TW')?.bases;
+  const overlayMatch = names.find(key => overlayBases?.[key] && normalizeCjkRuneName(overlayBases[key]!) === normalized);
+  if (overlayMatch) return overlayMatch;
   return names.find((key) => normalizeCjkRuneName(toZhCnRuneName(key)) === normalized) ?? trimmed;
 }
 
@@ -780,7 +822,7 @@ export function resolvePoe2RuneEffectForItem(
     return {
       name: canonicalName,
       nameZh: zhCn,
-      nameZhTw: toTraditionalZh(zhCn).replace(/远/g, '遠'),
+      nameZhTw: getLocalizedPoe2RuneName(canonicalName, 'zh-TW'),
       kind: normalizeRuneKind(sub.type, canonicalName),
       slotKey: key,
       lines,
@@ -821,7 +863,7 @@ export function listPoe2RunesForItem(
     results.push({
       name: canonicalName,
       nameZh: zhCn,
-      nameZhTw: toTraditionalZh(zhCn).replace(/远/g, '遠'),
+      nameZhTw: getLocalizedPoe2RuneName(canonicalName, 'zh-TW'),
       kind: normalizeRuneKind(matchedSub.type, canonicalName),
       slotKey: matchedKey,
       lines: Array.isArray(matchedSub.lines) ? matchedSub.lines.filter(Boolean) : [],

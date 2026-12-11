@@ -24,6 +24,7 @@ import { getSlotLabel, localizeStatLine, t, toTraditionalZh, uiText } from '@web
 import { useWebPobStore } from '../store/useWebPobStore';
 import {
   buildItemTradeSearchUrl,
+  isMeaningfulTraditionalName,
   resolveLocalizedItemDisplay,
   type TradeRealm,
 } from '../utils/itemDisplayName';
@@ -474,7 +475,7 @@ export function ItemsTab() {
             locale,
             `已将传奇珠宝「${entry.zh ?? entry.en}」镶嵌至 ${targetJewelSocket.label}`,
             `Socketed unique jewel "${entry.en}" into ${targetJewelSocket.label}`,
-            `已將傳奇珠寶「${entry.zhTw ?? entry.zh ?? entry.en}」鑲嵌至 ${targetJewelSocket.label}`,
+            `已將傳奇珠寶「${isMeaningfulTraditionalName(entry.zhTw, entry.en) ? entry.zhTw : entry.zh ? toTraditionalZh(entry.zh) : entry.en}」鑲嵌至 ${targetJewelSocket.label}`,
           ),
         });
       } else {
@@ -485,7 +486,7 @@ export function ItemsTab() {
             locale,
             `已将传奇珠宝「${entry.zh ?? entry.en}」加入物品栏，可在左侧选中珠宝插槽或前往天赋树镶嵌`,
             `Added unique jewel "${entry.en}" to stash. Select a Jewel Socket on the left or on the Tree to socket it.`,
-            `已將傳奇珠寶「${entry.zhTw ?? entry.zh ?? entry.en}」加入物品欄，可在左側選中珠寶插槽或前往天賦樹鑲嵌`,
+            `已將傳奇珠寶「${isMeaningfulTraditionalName(entry.zhTw, entry.en) ? entry.zhTw : entry.zh ? toTraditionalZh(entry.zh) : entry.en}」加入物品欄，可在左側選中珠寶插槽或前往天賦樹鑲嵌`,
           ),
         });
       }
@@ -505,7 +506,7 @@ export function ItemsTab() {
 
   const displayUniqueEntryName = (u: CompactUniqueEntry) =>
     locale === 'zh-TW'
-      ? u.zhTw || (u.zh ? toTraditionalZh(u.zh) : u.en)
+      ? isMeaningfulTraditionalName(u.zhTw, u.en) ? u.zhTw : (u.zh ? toTraditionalZh(u.zh) : u.en)
       : locale === 'zh-CN'
         ? u.zh || u.en
         : u.en;
@@ -1769,7 +1770,7 @@ export function ItemsTab() {
                         </div>
                         <div className="text-[10px] text-zinc-400 truncate">
                           {locale === 'zh-TW'
-                            ? rec.unique.bzTw || (rec.unique.bz ? toTraditionalZh(rec.unique.bz) : rec.unique.b)
+                            ? isMeaningfulTraditionalName(rec.unique.bzTw, rec.unique.b) ? rec.unique.bzTw : (rec.unique.bz ? toTraditionalZh(rec.unique.bz) : rec.unique.b)
                             : locale === 'zh-CN' && rec.unique.bz
                               ? rec.unique.bz
                               : rec.unique.b}
@@ -1876,7 +1877,7 @@ export function ItemsTab() {
                     </div>
                     <div className="text-[10px] text-zinc-400 truncate">
                       {locale === 'zh-TW' && (u.bzTw || u.bz)
-                        ? `${u.bzTw || toTraditionalZh(u.bz!)} (${u.en})`
+                        ? `${isMeaningfulTraditionalName(u.bzTw, u.b) ? u.bzTw : u.bz ? toTraditionalZh(u.bz) : u.b} (${u.en})`
                         : locale === 'zh-CN' && u.bz
                           ? `${u.bz} (${u.en})`
                           : u.b}{' '}

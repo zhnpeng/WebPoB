@@ -693,6 +693,7 @@ const BASE_SUBTYPE_ORDER: readonly BaseSubtypeKey[] = [
   'two_hand_mace',
   'dagger',
   'claw',
+  'trap',
   'armour',
   'evasion',
   'es',
@@ -755,7 +756,7 @@ const BASE_SUBTYPE_SEARCH_SYNONYMS: Partial<Record<BaseSubtypeKey, string>> = {
   two_hand_axe: 'axe 斧',
   one_hand_mace: 'mace 锤 錘',
   two_hand_mace: 'mace 锤 錘',
-  trap: 'trap traptool 陷阱',
+  trap: '陷阱 陷阱工具 trap tool traptool',
 };
 
 export function getBaseSubtypeLabel(subtype: BaseSubtypeKey, locale: Locale): string {

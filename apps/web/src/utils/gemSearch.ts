@@ -32,7 +32,9 @@ const CLASS_DEFINITIONS: Record<GameId, ClassDefinition[]> = {
     { id: 'Witch', name: ['女巫', 'Witch', '女巫'], archetype: ['秘术', 'Occult', '秘術'], colors: ['blue'], aliases: '狱术师 獄術師 血法师 血法師 巫妖 infernalist bloodmage lich' },
     { id: 'Druid', name: ['德鲁伊', 'Druid', '德魯伊'], archetype: ['原始', 'Primal', '原始'], colors: ['red', 'blue'], aliases: '萨满 薩滿 变形 變形 护符 護符 shaman shapeshift talisman' },
     { id: 'Warrior', name: ['战士', 'Warrior', '戰士'], archetype: ['重锤', 'Mace', '重錘'], colors: ['red'], aliases: '泰坦 战争使者 戰爭使者 古铁匠 古鐵匠 单手锤 單手錘 双手锤 雙手錘 盾牌 titan warbringer smithofkitava shield' },
+    { id: 'Duelist', name: ['决斗者', 'Duelist', '決鬥者'], archetype: ['剑术', 'Sword', '劍術'], colors: ['red', 'green'], aliases: '剑 劍 单手剑 單手劍 双手剑 雙手劍 骑士 騎士 角斗士 鬥士 武器大师 武器大師 盾牌 sword gladiator paladin masteratarms warband' },
     { id: 'Monk', name: ['武僧', 'Monk', '武僧'], archetype: ['细杖', 'Quarterstaff', '細杖'], colors: ['green', 'blue'], aliases: '祈求者 夏乌拉 夏烏拉 节杖 節杖 掌法 空手 invoker chayula unarmed' },
+    { id: 'Shadow', name: ['暗影', 'Shadow', '暗影'], archetype: ['匕首/陷阱', 'Dagger & Trap', '匕首/陷阱'], colors: ['green', 'blue'], aliases: '刺客 匕首 陷阱 诡计 詭計 欺诈师 詐欺師 破坏者 破壞者 毒素 毒药 毒藥 assassin trickster saboteur dagger trap' },
     { id: 'Ranger', name: ['游侠', 'Ranger', '遊俠'], archetype: ['弓箭', 'Bow', '弓箭'], colors: ['green'], aliases: '锐眼 銳眼 追猎者 追獵者 deadeye pathfinder' },
     { id: 'Mercenary', name: ['佣兵', 'Mercenary', '傭兵'], archetype: ['十字弓', 'Crossbow', '十字弓'], colors: ['red', 'green'], aliases: '猎巫人 獵巫人 古灵使徒 古靈使徒 战术家 戰術家 弩 榴弹 榴彈 弹药 彈藥 战旗 戰旗 witchhunter gemling tactician grenade ammunition banner' },
     { id: 'Huntress', name: ['女猎手', 'Huntress', '女獵手'], archetype: ['长矛', 'Spear', '長矛'], colors: ['green'], aliases: '亚马逊 亞馬遜 仪祭师 儀祭師 枪矛 槍矛 amazon ritualist' },
@@ -53,12 +55,20 @@ function localized(label: LocalizedLabel, locale: Locale): string {
 }
 
 const CLASS_ALIASES = Object.fromEntries(
-  Object.entries(CLASS_DEFINITIONS).map(([game, definitions]) => [game, new Map(
-    definitions.flatMap((definition) => [definition.id, ...definition.name,
-      ...(game === 'poe2' ? definition.archetype : []), ...definition.aliases.split(' ')]
-      .map((alias) => [toSimplifiedZh(alias.toLowerCase()), definition.id] as const)),
-  )]),
-) as Record<GameId, Map<string, string>>;
+  Object.entries(CLASS_DEFINITIONS).map(([game, definitions]) => {
+    const aliases = new Map<string, string[]>();
+    for (const definition of definitions) {
+      for (const alias of [definition.id, ...definition.name,
+        ...(game === 'poe2' ? definition.archetype : []), ...definition.aliases.split(' ')]) {
+        const key = toSimplifiedZh(alias.toLowerCase());
+        const classes = aliases.get(key) ?? [];
+        if (!classes.includes(definition.id)) classes.push(definition.id);
+        aliases.set(key, classes);
+      }
+    }
+    return [game, aliases];
+  }),
+) as Record<GameId, Map<string, string[]>>;
 
 export function getGemClassFilterOptions(game: GameId, locale: Locale): GemClassFilterOption[] {
   return [
@@ -111,7 +121,8 @@ function resolveEffectiveGemClasses(gem: GemDefinition, game: GameId = gem.game)
   if (/^Ancestral Spirits$/i.test(name)) return ['Warrior'];
   if (/^Apocalypse$/i.test(name)) return ['Druid'];
 
-  if (cuttable || hasAttr || gem.category === 'support' || gem.color !== 'white') {
+  const newWeaponFamily = weapon.includes('sword') || weapon.includes('dagger') || weapon.includes('trap') || tags.has('sword') || tags.has('trap');
+  if (cuttable || hasAttr || gem.category === 'support' || gem.color !== 'white' || newWeaponFamily) {
     const weapons: string[] = [];
     if (hasAffirmativeTalismanRequirement(weapon) || type === 'shapeshift' || tags.has('talisman') || tags.has('shapeshift')) weapons.push('Druid');
     if (weapon.includes('mace') || weapon.includes('shield')) weapons.push('Warrior');
@@ -119,21 +130,23 @@ function resolveEffectiveGemClasses(gem: GemDefinition, game: GameId = gem.game)
     if (/\bbow\b/.test(weapon) || tags.has('bow')) weapons.push('Ranger');
     if (weapon.includes('crossbow') || type === 'banner' || tags.has('crossbow') || tags.has('ammunition') || tags.has('grenade')) weapons.push('Mercenary');
     if (weapon.includes('spear') || tags.has('spear')) weapons.push('Huntress');
+    if (weapon.includes('sword') || tags.has('sword')) weapons.push('Duelist');
+    if (weapon.includes('dagger') || weapon.includes('trap') || tags.has('trap')) weapons.push('Shadow');
     if (weapons.length > 0) return ordered(weapons);
   }
 
   if (gem.category === 'support') {
     const classes: string[] = [];
-    if (str > 0 || tags.has('strength') || (!hasAttr && gem.color === 'red')) classes.push('Warrior', 'Mercenary', 'Druid');
-    if (dex > 0 || tags.has('dexterity') || (!hasAttr && gem.color === 'green')) classes.push('Ranger', 'Huntress', 'Mercenary', 'Monk');
-    if (int > 0 || tags.has('intelligence') || (!hasAttr && gem.color === 'blue')) classes.push('Sorceress', 'Witch', 'Monk', 'Druid');
+    if (str > 0 || tags.has('strength') || (!hasAttr && gem.color === 'red')) classes.push('Warrior', 'Mercenary', 'Druid', 'Duelist');
+    if (dex > 0 || tags.has('dexterity') || (!hasAttr && gem.color === 'green')) classes.push('Ranger', 'Huntress', 'Mercenary', 'Monk', 'Duelist', 'Shadow');
+    if (int > 0 || tags.has('intelligence') || (!hasAttr && gem.color === 'blue')) classes.push('Sorceress', 'Witch', 'Monk', 'Druid', 'Shadow');
     return classes.length ? ordered(classes) : all();
   }
   if (!cuttable && !hasAttr && gem.color === 'white') return [];
   if (/^Firestorm$/i.test(name)) return ['Sorceress'];
   if ((str > 0 && dex === 0 && int === 0) || type === 'warcry') return ['Warrior'];
-  if (str > 0 && dex > 0 && int === 0) return ['Mercenary'];
-  if (str === 0 && dex > 0 && int > 0) return ['Monk'];
+  if (str > 0 && dex > 0 && int === 0) return ['Duelist', 'Mercenary'];
+  if (str === 0 && dex > 0 && int > 0) return ['Monk', 'Shadow'];
   if (str > 0 && dex === 0 && int > 0) {
     if (str > int) return ['Warrior', 'Druid'];
     return int > str ? ['Sorceress', 'Witch'] : ['Druid'];
@@ -175,12 +188,17 @@ export function resolveGemArchetypeBadge(gem: GemDefinition, locale: Locale): st
   const weapon = (gem.weaponRequirements ?? '').toLowerCase();
   const tags = new Set(gem.tags.map((tag) => tag.toLowerCase()));
   const schools: Array<[boolean, LocalizedLabel]> = [
+    [weapon.includes('sword') || tags.has('sword'), ['剑术', 'Sword', '劍術']],
+    [weapon.includes('dagger') || tags.has('dagger'), ['匕首', 'Dagger', '匕首']],
+    [weapon.includes('trap') || tags.has('trap'), ['陷阱', 'Trap', '陷阱']],
     [weapon.includes('quarterstaff') || tags.has('quarterstaff'), ['细杖', 'Quarterstaff', '細杖']],
     [weapon.includes('spear') || tags.has('spear'), ['长矛', 'Spear', '長矛']],
     [weapon.includes('crossbow') || tags.has('crossbow'), ['十字弓', 'Crossbow', '十字弓']],
     [/\bbow\b/.test(weapon) || tags.has('bow'), ['弓箭', 'Bow', '弓箭']],
     [weapon.includes('mace'), ['重锤', 'Mace', '重錘']],
     [weapon.includes('shield'), ['盾牌', 'Shield', '盾牌']],
+    [classes.length === 1 && classes[0] === 'Duelist', ['剑术', 'Sword', '劍術']],
+    [classes.length === 1 && classes[0] === 'Shadow', ['匕首/陷阱', 'Dagger & Trap', '匕首/陷阱']],
     [classes.length === 1 && classes[0] === 'Witch', ['秘术', 'Occult', '秘術']],
     [classes.length === 1 && classes[0] === 'Sorceress', ['元素', 'Elemental', '元素']],
     [hasAffirmativeTalismanRequirement(weapon) || tags.has('talisman') || ((tags.has('shapeshift') || gem.gemType?.toLowerCase() === 'shapeshift') && (classes.length === 0 || classes.includes('Druid'))) || (classes.length === 1 && classes[0] === 'Druid'), ['原始', 'Primal', '原始']],
@@ -190,6 +208,10 @@ export function resolveGemArchetypeBadge(gem: GemDefinition, locale: Locale): st
 }
 
 const ZH_TAG_ALIASES: Record<string, string[]> = {
+  '剑': ['sword'],
+  '单手剑': ['sword'],
+  '双手剑': ['sword'],
+  '匕首': ['dagger'],
   '法术': ['spell'],
   '攻击': ['attack'],
   '投射物': ['projectile'],
@@ -263,9 +285,9 @@ function scoreGemMatch(
   classes: string[],
 ): number | null {
   const en = gem.name.en.toLowerCase();
-  const zh = gem.name.zh.toLowerCase();
-  const zhTw = (gem.name.zhTw ?? '').toLowerCase();
-  const primary = localizeText(gem.name, locale).toLowerCase();
+  const zh = toSimplifiedZh(gem.name.zh.toLowerCase());
+  const zhTw = toSimplifiedZh((gem.name.zhTw ?? '').toLowerCase());
+  const primary = toSimplifiedZh(localizeText(gem.name, locale).toLowerCase());
   const extraSynonyms = (GEM_SEARCH_SYNONYMS[gem.id] ?? []).map((s) => s.toLowerCase());
   const secondaries = [en, zh, zhTw, ...extraSynonyms].filter((s) => s && s !== primary);
   const tagsLower = [...gem.tags, gem.weaponRequirements ?? '', gem.gemType ?? ''].map((tag) => tag.toLowerCase());
@@ -280,8 +302,8 @@ function scoreGemMatch(
   let tokenScore = 0;
   for (const tok of tokens) {
     const candidates = expandToken(tok);
-    const classId = CLASS_ALIASES[game].get(toSimplifiedZh(tok));
-    let bestTok = classId && classes.some((id) => id.toLowerCase() === classId.toLowerCase()) ? 30 : Infinity;
+    const classIds = CLASS_ALIASES[game].get(toSimplifiedZh(tok));
+    let bestTok = classIds?.some(classId => classes.some(id => id.toLowerCase() === classId.toLowerCase())) ? 30 : Infinity;
     for (const c of candidates) {
       if (primary === c) bestTok = Math.min(bestTok, 0);
       else if (secondaries.some((s) => s === c)) bestTok = Math.min(bestTok, 2);
@@ -297,6 +319,7 @@ function scoreGemMatch(
   }
 
   // Bonus for matching the full query string directly
+  rawQuery = toSimplifiedZh(rawQuery);
   if (primary === rawQuery || secondaries.some((s) => s === rawQuery)) tokenScore -= 50;
   else if (primary.startsWith(rawQuery) || secondaries.some((s) => s.startsWith(rawQuery))) tokenScore -= 20;
   else if (primary.includes(rawQuery) || secondaries.some((s) => s.includes(rawQuery))) tokenScore -= 8;

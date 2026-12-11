@@ -21,7 +21,9 @@ export const POE2_CLASS_IDS = [
   'Witch',
   'Druid',
   'Warrior',
+  'Duelist',
   'Monk',
+  'Shadow',
   'Ranger',
   'Mercenary',
   'Huntress',
@@ -101,7 +103,8 @@ export function classifyPoe2GemClasses(input: GemArchetypeInput): string[] {
   if (/^Apocalypse$/i.test(enTrim)) return ['Druid'];
 
   // Weapon / explicit family match (applies to cuttable gems, attributed gems, or non-white gems)
-  if (isCuttable || hasAttr || input.cat === 'support' || input.color !== 'white') {
+  const newWeaponFamily = wreq.includes('sword') || wreq.includes('dagger') || wreq.includes('trap') || tagSet.has('sword') || tagSet.has('trap');
+  if (isCuttable || hasAttr || input.cat === 'support' || input.color !== 'white' || newWeaponFamily) {
     const weaponMatched = new Set<string>();
     if (hasAffirmativeTalismanRequirement(wreq) || gtype === 'shapeshift' || tagSet.has('talisman') || tagSet.has('shapeshift')) {
       weaponMatched.add('Druid');
@@ -127,6 +130,8 @@ export function classifyPoe2GemClasses(input: GemArchetypeInput): string[] {
     if (wreq.includes('spear') || tagSet.has('spear')) {
       weaponMatched.add('Huntress');
     }
+    if (wreq.includes('sword') || tagSet.has('sword')) weaponMatched.add('Duelist');
+    if (wreq.includes('dagger') || wreq.includes('trap') || tagSet.has('trap')) weaponMatched.add('Shadow');
     if (weaponMatched.size > 0) {
       return ordered(weaponMatched);
     }
@@ -138,17 +143,21 @@ export function classifyPoe2GemClasses(input: GemArchetypeInput): string[] {
     const hasDex = dex > 0 || tagSet.has('dexterity') || (!hasAttr && input.color === 'green');
     const hasInt = int > 0 || tagSet.has('intelligence') || (!hasAttr && input.color === 'blue');
     if (hasStr) {
+      sup.add('Duelist');
       sup.add('Warrior');
       sup.add('Mercenary');
       sup.add('Druid');
     }
     if (hasDex) {
+      sup.add('Duelist');
+      sup.add('Shadow');
       sup.add('Ranger');
       sup.add('Huntress');
       sup.add('Mercenary');
       sup.add('Monk');
     }
     if (hasInt) {
+      sup.add('Shadow');
       sup.add('Sorceress');
       sup.add('Witch');
       sup.add('Monk');
@@ -167,6 +176,8 @@ export function classifyPoe2GemClasses(input: GemArchetypeInput): string[] {
     if (/^Witch/i.test(icon)) return ['Witch'];
     if (/^Druid/i.test(icon)) return ['Druid'];
     if (/^Warrior/i.test(icon)) return ['Warrior'];
+    if (/^Duelist/i.test(icon)) return ['Duelist'];
+    if (/^Shadow/i.test(icon)) return ['Shadow'];
     if (/^Monk/i.test(icon)) return ['Monk'];
     if (/^Ranger/i.test(icon)) return ['Ranger'];
     if (/^Mercenary/i.test(icon)) return ['Mercenary'];
@@ -180,6 +191,8 @@ export function classifyPoe2GemClasses(input: GemArchetypeInput): string[] {
   if (/^Witch/i.test(icon)) return ['Witch'];
   if (/^Druid/i.test(icon)) return ['Druid'];
   if (/^Warrior/i.test(icon)) return ['Warrior'];
+  if (/^Duelist/i.test(icon)) return ['Duelist'];
+  if (/^Shadow/i.test(icon)) return ['Shadow'];
   if (/^Monk/i.test(icon)) return ['Monk'];
   if (/^Ranger/i.test(icon)) return ['Ranger'];
   if (/^Mercenary/i.test(icon)) return ['Mercenary'];
@@ -187,8 +200,8 @@ export function classifyPoe2GemClasses(input: GemArchetypeInput): string[] {
 
   // Attribute ratio & mechanic classification for active / spirit skills
   if ((str > 0 && dex === 0 && int === 0) || gtype === 'warcry') return ['Warrior'];
-  if (str > 0 && dex > 0 && int === 0) return ['Mercenary'];
-  if (str === 0 && dex > 0 && int > 0) return ['Monk'];
+  if (str > 0 && dex > 0 && int === 0) return ['Duelist', 'Mercenary'];
+  if (str === 0 && dex > 0 && int > 0) return ['Monk', 'Shadow'];
   if (str > 0 && dex === 0 && int > 0) {
     if (str > int) return ['Warrior', 'Druid'];
     if (int > str) return ['Sorceress', 'Witch'];

@@ -97,10 +97,13 @@ export function resolveEngravingCatalogView({ gems, game, locale, query, buildCl
 }
 
 const WEAPONS: Record<string, readonly [string, string]> = {
+  'Tower Shield': ['塔盾', '塔盾'], 'Armoured Shield': ['重盾', '重盾'], 'Any Shield': ['任意盾牌', '任意盾牌'],
+  'Any Melee Martial Weapon': ['任意近战武术武器', '任意近戰武術武器'], 'Any Martial Weapon': ['任意武术武器', '任意武術武器'],
+  'Any non-Talisman Melee Martial Weapon': ['任意非战符近战武术武器', '任意非戰符近戰武術武器'],
   Spear: ['长矛', '長矛'], Bow: ['弓', '弓'], Quarterstaff: ['细杖', '細杖'], Crossbow: ['十字弓', '十字弓'], Talisman: ['战符', '戰符'],
   'One Hand Mace': ['单手锤', '單手錘'], 'Two Hand Mace': ['双手锤', '雙手錘'], Mace: ['锤', '錘'], Shield: ['盾牌', '盾牌'], Buckler: ['轻盾', '輕盾'],
   Sceptre: ['权杖', '權杖'], Wand: ['法杖', '法杖'], Staff: ['长杖', '長杖'], Sword: ['剑', '劍'], Axe: ['斧', '斧'], Dagger: ['匕首', '匕首'], Claw: ['爪', '爪'],
-  Flail: ['链锤', '鏈錘'], Unarmed: ['空手', '空手'], 'Martial Weapon': ['武术武器', '武術武器'],
+  Trap: ['陷阱', '陷阱'], Flail: ['链锤', '鏈錘'], Unarmed: ['空手', '空手'], 'Martial Weapon': ['武术武器', '武術武器'],
   'Any non-Talisman Martial Weapon': ['任意非战符武术武器', '任意非戰符武術武器'],
   'One Hand Sword': ['单手剑', '單手劍'], 'Two Hand Sword': ['双手剑', '雙手劍'], 'One Hand Axe': ['单手斧', '單手斧'], 'Two Hand Axe': ['双手斧', '雙手斧'],
   'Thrusting One Hand Sword': ['刺剑', '刺劍'], 'Warstaff': ['战杖', '戰杖'], 'Fishing Rod': ['鱼竿', '魚竿'],

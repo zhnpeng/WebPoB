@@ -186,9 +186,9 @@ export function applyLocaleOverlayToUniques(game: GameId, uniques: CompactUnique
   if (!pack) return;
   for (const u of uniques) {
     const twName = pack.uniques[u.en] ?? uniqueLookupLower[game].get(u.en.toLowerCase());
-    if (twName) u.zhTw = twName;
+    if (twName && (HAS_CJK_RE.test(twName) || twName.trim().toLowerCase() !== u.en.trim().toLowerCase())) u.zhTw = twName;
     const twBase = pack.bases[u.b] ?? baseLookupLower[game].get(u.b.toLowerCase());
-    if (twBase) u.bzTw = twBase;
+    if (twBase && (HAS_CJK_RE.test(twBase) || twBase.trim().toLowerCase() !== u.b.trim().toLowerCase())) u.bzTw = twBase;
   }
 }
 
