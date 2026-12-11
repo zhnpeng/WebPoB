@@ -3322,8 +3322,8 @@ export function PassiveTreeCanvas() {
         className={`w-full h-full block touch-none ${canvasCursorClass}`}
       />
 
-      {/* Mobile Compact Top Overlay (< md) */}
-      <div data-testid="mobile-tree-top-overlay" className="flex md:hidden flex-col gap-1.5 absolute top-2 left-2 right-2 z-20 pointer-events-none">
+      {/* Mobile & Compact Tablet Top Overlay (< xl) */}
+      <div data-testid="mobile-tree-top-overlay" className="flex xl:hidden flex-col gap-1.5 absolute top-2 left-2 right-2 z-20 pointer-events-none">
         <div className="flex items-center gap-1.5 pointer-events-auto">
           <div className="relative flex-1 min-w-0">
             <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -3403,6 +3403,19 @@ export function PassiveTreeCanvas() {
             <SlidersHorizontal className="w-3.5 h-3.5" />
             <span>{uiText(locale, '工具', 'Tools')}</span>
           </button>
+          {treeFocusMode && (
+            <button
+              type="button"
+              data-testid="tree-exit-focus-btn"
+              onClick={() => setTreeFocusMode(false)}
+              title={uiText(locale, '退出专注 (F)', 'Exit Focus (F)', '退出專注 (F)')}
+              aria-label={uiText(locale, '退出专注 (F)', 'Exit Focus (F)', '退出專注 (F)')}
+              className="flex items-center gap-1 px-2 py-1.5 rounded border border-amber-400/60 bg-amber-500/20 text-xs font-semibold text-amber-200 cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              <Minimize2 className="w-3.5 h-3.5" />
+              <span>{uiText(locale, '退出专注', 'Exit Focus', '退出專注')}</span>
+            </button>
+          )}
         </div>
 
         {build.game === 'poe2' && poe2Points && (
@@ -3624,8 +3637,8 @@ export function PassiveTreeCanvas() {
         )}
       </div>
 
-      {/* Desktop Top Overlay Controls (md+) */}
-      <div data-testid="tree-top-bar" style={toolsMenuOpen ? { zIndex: 40 } : undefined} className="hidden md:flex absolute top-2.5 left-2.5 right-2.5 z-20 items-center justify-between gap-1.5 flex-nowrap pointer-events-none max-h-10">
+      {/* Desktop Top Overlay Controls (xl+) */}
+      <div data-testid="tree-top-bar" style={toolsMenuOpen ? { zIndex: 40 } : undefined} className="hidden xl:flex absolute top-2.5 left-2.5 right-2.5 z-20 items-center justify-between gap-1.5 flex-nowrap pointer-events-none max-h-10">
         {/* Bilingual Search with Jump-to-Match */}
         <div className="flex items-center gap-1.5 min-w-0 shrink pointer-events-auto">
           <div className="relative shrink-0">
@@ -3876,7 +3889,7 @@ export function PassiveTreeCanvas() {
           )}
         </div>
       </div>
-      {warbandControls && <div className="hidden md:block absolute top-14 left-2.5 z-20 pointer-events-auto max-w-[calc(100%-1.25rem)]">{warbandControls}</div>}
+      {warbandControls && <div className="hidden xl:block absolute top-14 left-2.5 z-20 pointer-events-auto max-w-[calc(100%-1.25rem)]">{warbandControls}</div>}
 
       <div data-testid="tree-camera-controls" className={`hidden md:flex flex-col gap-1 absolute bottom-14 z-10 pointer-events-auto transition-[right] duration-150 rounded-lg bg-[#0e121c]/90 border border-[#2a3147] p-1 shadow-xl ${getTreeCameraControlsRightClass(activeRightDrawer)}`}>
         <button type="button" onClick={() => { cancelCameraAnimation(); setCamera(c => ({ ...c, zoom: Math.min(isOfficialFull ? 0.75 : 2.2, c.zoom * 1.25) })); }} title={t(locale, 'tree.zoomIn')} aria-label={t(locale, 'tree.zoomIn')} className={cameraButtonClass}><ZoomIn className="w-4 h-4" /></button>

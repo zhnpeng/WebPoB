@@ -166,27 +166,38 @@ describe('passive tree toolbar structure and interactions', () => {
   it('keeps contextual Warband controls visible outside the desktop row and bloodline in mobile tools', () => {
     const source = fs.readFileSync(new URL('../components/PassiveTreeCanvas.tsx', import.meta.url), 'utf8');
     const desktop = source.slice(source.indexOf('{/* Desktop Top Overlay Controls'), source.indexOf('data-testid="tree-camera-controls"'));
-    expect(desktop).toContain('hidden md:block absolute top-14 left-2.5');
+    expect(desktop).toContain('hidden xl:flex absolute top-2.5');
+    expect(desktop).toContain('hidden xl:block absolute top-14 left-2.5');
     expect(desktop.indexOf('{warbandControls &&')).toBeGreaterThan(desktop.indexOf('data-testid="tree-exit-focus-btn"'));
-    const mobile = source.slice(source.indexOf('{/* Mobile Compact Top Overlay'), source.indexOf('{/* Desktop Top Overlay Controls'));
+    const mobile = source.slice(source.indexOf('{/* Mobile & Compact Tablet Top Overlay'), source.indexOf('{/* Desktop Top Overlay Controls'));
+    expect(mobile).toContain('flex xl:hidden flex-col');
     expect(mobile.indexOf('{warbandControls &&')).toBeLessThan(mobile.indexOf('{mobileToolsOpen &&'));
     expect(mobile.indexOf('data-testid="mobile-focus-bloodline-btn"')).toBeGreaterThan(mobile.indexOf('{mobileToolsOpen &&'));
     expect(mobile).toContain('{craftTools()}');
   });
 
-  it.each<Locale>(['en', 'zh-CN', 'zh-TW'])('renders localized focus and camera controls in %s', locale => {
+  it.each<Locale>(['en', 'zh-CN', 'zh-TW'])('renders localized focus and camera controls in %s (including compact touch exit)', locale => {
     seed('poe2', locale);
     let view = render();
     const focus = byId(view, 'tree-focus-mode-btn');
     const expected = locale === 'en' ? 'Focus Canvas (F)' : locale === 'zh-TW' ? '專注畫布 (F)' : '专注画布 (F)';
     expect(focus.props['aria-label']).toBe(expected);
     expect(renderToStaticMarkup(focus)).toContain(expected);
+    expect(find(byId(view, 'mobile-tree-top-overlay'), el => el.props['data-testid'] === 'tree-exit-focus-btn')).toBeUndefined();
     focus.props.onClick();
     view = render();
-    const exit = byId(view, 'tree-exit-focus-btn');
-    expect(exit.props['aria-label']).toBe(locale === 'en' ? 'Exit Focus (F)' : locale === 'zh-TW' ? '退出專注 (F)' : '退出专注 (F)');
-    expect(exit.props.className).toContain('text-amber-200');
-    exit.props.onClick();
+    const desktopExit = byId(byId(view, 'tree-top-bar'), 'tree-exit-focus-btn');
+    const compactExit = byId(byId(view, 'mobile-tree-top-overlay'), 'tree-exit-focus-btn');
+    const expectedExitLabel = locale === 'en' ? 'Exit Focus (F)' : locale === 'zh-TW' ? '退出專注 (F)' : '退出专注 (F)';
+    expect(desktopExit.props['aria-label']).toBe(expectedExitLabel);
+    expect(compactExit.props['aria-label']).toBe(expectedExitLabel);
+    expect(desktopExit.props.className).toContain('text-amber-200');
+    expect(compactExit.props.className).toContain('text-amber-200');
+    compactExit.props.onClick();
+    expect(store.getState().treeFocusMode).toBe(false);
+    focus.props.onClick();
+    view = render();
+    byId(byId(view, 'tree-top-bar'), 'tree-exit-focus-btn').props.onClick();
     expect(store.getState().treeFocusMode).toBe(false);
     const camera = byId(view, 'tree-camera-controls');
     expect(camera.props.className).toContain('bottom-14');

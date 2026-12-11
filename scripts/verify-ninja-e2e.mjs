@@ -4603,6 +4603,54 @@ async function verifyIssue21TreeCanvasLayout(port, viewport) {
       })()`);
       if (!search || search.available <= 0 || search.textWidth > search.available + 2 || search.left < 0 || search.right > search.viewportWidth) issues.push(`1280x720 tree search placeholder clipped/missing: ${JSON.stringify(search)}`);
       evidence.laptopSearch = search;
+
+      // Verify narrow desktop widths (1024px & 768px with expanded sidebar) switch cleanly to the
+      // compact overlay with zero pairwise bounding-rect overlap and zero horizontal overflow.
+      const checkPairwiseNonOverlap = async (label, containerTestId) => {
+        const audit = await cdp.evaluate(`(() => {
+          const root = document.querySelector('[data-testid="${containerTestId}"]');
+          if (!root || !root.getClientRects().length) return { visible: false, overlaps: [], overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth };
+          const els = Array.from(root.querySelectorAll('input, button, select')).filter(el => {
+            const r = el.getBoundingClientRect();
+            return r.width > 1 && r.height > 1;
+          });
+          const overlaps = [];
+          for (let i = 0; i < els.length; i++) {
+            const a = els[i].getBoundingClientRect();
+            for (let j = i + 1; j < els.length; j++) {
+              const b = els[j].getBoundingClientRect();
+              const xOverlap = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+              const yOverlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+              if (xOverlap > 1 && yOverlap > 1) {
+                overlaps.push({ a: els[i].dataset.testid || els[i].textContent?.trim(), b: els[j].dataset.testid || els[j].textContent?.trim(), xOverlap, yOverlap });
+              }
+            }
+          }
+          return { visible: true, count: els.length, overlaps, overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth };
+        })()`);
+        if (!audit.visible || audit.overflow || audit.overlaps.length > 0) {
+          issues.push(`${label} narrow-desktop toolbar overlap/overflow: ${JSON.stringify(audit)}`);
+        }
+        return audit;
+      };
+      evidence.laptopNonOverlap = await checkPairwiseNonOverlap('PoE 2 zh-CN 1280x720', 'tree-top-bar');
+      for (const narrowW of [1024, 768]) {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: narrowW, height: 860, deviceScaleFactor: 1, mobile: false });
+        await waitForBrowser(cdp, `innerWidth === ${narrowW}`, `narrow desktop ${narrowW}px`);
+        evidence[`narrow_${narrowW}`] = await checkPairwiseNonOverlap(`PoE 2 zh-CN ${narrowW}x860`, 'mobile-tree-top-overlay');
+      }
+
+      // Breakpoint-crossing Focus Mode touch exit: enter Focus at desktop, resize below md (390x844),
+      // exit via visible touch button, and confirm header/nav restore cleanly.
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: false });
+      await waitForBrowser(cdp, `innerWidth === ${viewport.width}`, 'Desktop before breakpoint focus test');
+      await click('tree-focus-mode-btn', 'Enter Focus before shrinking below md');
+      await checkFocus('Focus active before breakpoint shrink');
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+      await waitForBrowser(cdp, `innerWidth === 390 && Boolean(${control('tree-exit-focus-btn')})`, 'Mobile touch exit visible after breakpoint shrink');
+      await click('tree-exit-focus-btn', 'Touch exit Focus Mode at 390px');
+      await waitForBrowser(cdp, `!(${control('tree-exit-focus-btn')}) && Boolean(${visible('header')}) && Boolean(${visible('nav')})`, 'Chrome restored after mobile touch focus exit');
+      evidence.breakpointFocusExit = true;
     } finally {
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: false });
       await waitForBrowser(cdp, `innerWidth === ${viewport.width} && innerHeight === ${viewport.height}`, 'Restored desktop viewport');
