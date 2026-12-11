@@ -278,6 +278,8 @@ describe('Split Personality variant controls in all locales', () => {
   it.each(['en', 'zh-CN', 'zh-TW'] as const)('offers six socket picker and socketed variant switches in %s', locale => {
     seed(locale);
     let canvas = renderCanvas();
+    byTestId(canvas, 'tree-tools-menu-btn').props.onClick();
+    canvas = renderCanvas();
     byTestId(canvas, 'open-poe2-jewel-workshop-btn').props.onClick();
     canvas = renderCanvas();
     const workshop = findElement(canvas, el => typeof el.props.onOpenPicker === 'function')!;
