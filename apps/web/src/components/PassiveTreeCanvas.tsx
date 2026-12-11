@@ -71,6 +71,7 @@ import {
   type AscendancyArtManifest,
 } from '../utils/ascendancyArt';
 import { loadAnointRecipes, type AnointRecipes } from '../utils/anointPlanner';
+import { HOVER_NODE_POWER_DEBOUNCE_MS, resolveCanvasHoverMoveAction } from '../utils/canvasHoverPolicy';
 import { AnointRecipeChips } from './AnointRecipeChips';
 import {
   getLoadedTreeNodeSprites,
@@ -1551,15 +1552,18 @@ export function PassiveTreeCanvas() {
     }
     let cancelled = false;
     setHoveredPower((prev) => (prev?.nodeId === hoveredNodeId ? prev : null));
-    void computeNodePowerInWorker(build, hoveredNodeId, locale)
-      .then((delta) => {
-        if (!cancelled) setHoveredPower(delta);
-      })
-      .catch(() => {
-        if (!cancelled) setHoveredPower(null);
-      });
+    const timerId = window.setTimeout(() => {
+      void computeNodePowerInWorker(build, hoveredNodeId, locale)
+        .then((delta) => {
+          if (!cancelled) setHoveredPower(delta);
+        })
+        .catch(() => {
+          if (!cancelled) setHoveredPower(null);
+        });
+    }, HOVER_NODE_POWER_DEBOUNCE_MS);
     return () => {
       cancelled = true;
+      window.clearTimeout(timerId);
     };
   }, [hoveredNodeId, tree, build, locale]);
 
@@ -2742,36 +2746,57 @@ export function PassiveTreeCanvas() {
     const sy = e.clientY - rect.top;
 
     if (dragRef.current.active) {
-      setMousePos({ x: sx, y: sy });
       const dx = e.clientX - dragRef.current.startX;
       const dy = e.clientY - dragRef.current.startY;
       if (!dragRef.current.moved && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) {
         dragRef.current.moved = true;
         setIsDragging(true);
+        if (tooltipLeaveTimerRef.current !== null) {
+          window.clearTimeout(tooltipLeaveTimerRef.current);
+          tooltipLeaveTimerRef.current = null;
+        }
+        setHoveredNodeId((prev) => (prev === null ? prev : null));
+        setHoveredClusterNode((prev) => (prev === null ? prev : null));
       }
       setCamera((c) => ({ ...c, x: dragRef.current.camX + dx, y: dragRef.current.camY + dy }));
       return;
     }
 
     const clusterHit = hitTestClusterNode(sx, sy);
-    if (clusterHit) {
-      setMousePos({ x: sx, y: sy });
-      setHoveredNodeId(null);
-      setHoveredClusterNode(clusterHit);
+    const hit = clusterHit ? null : hitTestNode(sx, sy);
+    const action = resolveCanvasHoverMoveAction({
+      isDragging: false,
+      hasClusterHit: Boolean(clusterHit),
+      hitNodeId: hit,
+      tooltipOverflowing,
+      currentHoveredNodeId: hoveredNodeId,
+    });
+
+    if (action.mode === 'cluster' && clusterHit) {
+      if (action.updateMousePos) {
+        setMousePos((prev) => (prev.x === sx && prev.y === sy ? prev : { x: sx, y: sy }));
+      }
+      if (action.clearHoveredNode) {
+        setHoveredNodeId((prev) => (prev === null ? prev : null));
+      }
+      setHoveredClusterNode((prev) => (prev?.id === clusterHit.id ? prev : clusterHit));
       return;
     }
+
     if (hoveredClusterNode !== null) {
       setHoveredClusterNode(null);
     }
-    const hit = hitTestNode(sx, sy);
-    if (hit !== null) {
-      setMousePos({ x: sx, y: sy });
+
+    if (action.mode === 'node' && hit !== null) {
+      if (action.updateMousePos) {
+        setMousePos((prev) => (prev.x === sx && prev.y === sy ? prev : { x: sx, y: sy }));
+      }
       if (tooltipLeaveTimerRef.current !== null) {
         window.clearTimeout(tooltipLeaveTimerRef.current);
         tooltipLeaveTimerRef.current = null;
       }
-      setHoveredNodeId(hit);
-    } else if (tooltipOverflowing && hoveredNodeId !== null) {
+      setHoveredNodeId((prev) => (prev === hit ? prev : hit));
+    } else if (action.mode === 'grace') {
       // Freeze tooltip position during the brief grace window so the pointer can enter and scroll it
       if (tooltipLeaveTimerRef.current === null) {
         tooltipLeaveTimerRef.current = window.setTimeout(() => {
@@ -2781,9 +2806,8 @@ export function PassiveTreeCanvas() {
           }
         }, 180);
       }
-    } else {
-      setMousePos({ x: sx, y: sy });
-      setHoveredNodeId(null);
+    } else if (action.clearHoveredNode) {
+      setHoveredNodeId((prev) => (prev === null ? prev : null));
     }
   };
 
