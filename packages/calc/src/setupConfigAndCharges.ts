@@ -16,6 +16,7 @@ import { injectChargeScaling, resolveGemLevelEntry } from './calcSharedHelpers.j
 import { type SpecialUniqueGearResult } from './equipmentAndFlasks.js';
 import { applyMountainsTeachings } from './poe2/martialArtistRuntime.js';
 import { ModDB } from './modDb.js';
+import { resolveItemEffectiveStats } from './localItem.js';
 import { isPoe2MetaGemDefinition, resolveEffectiveBuffGemLevel } from './multiPartAndMetaRuntime.js';
 import { resolveEffectiveChargesAndRage } from './offenceUpgrade.js';
 import { hasConfiguredPoe2Companion } from './skillActorRuntime.js';
@@ -34,6 +35,21 @@ export function primeCombatStancesAndResources(cfg: BuildConfig, db: ModDB, enem
   if (typeof stealth === 'boolean') {
     db.setCondition('InStealth', stealth);
     db.setCondition('Stealth', stealth);
+  }
+  for (const name of ['UsingLifeFlask', 'UsingManaFlask', 'OpeningBlow', 'Readied',
+    'StealthBrokenRecently', 'UsedSkillFromReadyStanceRecently']) {
+    const enabled = cfg.rawInputs?.[`condition${name}`];
+    if (typeof enabled !== 'boolean') continue;
+    db.setCondition(name, enabled);
+    if (enabled && (name === 'UsingLifeFlask' || name === 'UsingManaFlask')) db.setCondition('UsingFlask', true);
+    if (enabled && name === 'UsedSkillFromReadyStanceRecently') db.setCondition('UsedSkillRecently', true);
+  }
+  const buriedBlades = cfg.rawInputs?.multiplierBuriedBladesInPresence;
+  if (typeof buriedBlades === 'number') {
+    const value = Number.isFinite(buriedBlades) ? Math.max(0, Math.floor(buriedBlades)) : 0;
+    db.setMultiplier('BuriedBladesInPresence', value);
+    db.setStat('BuriedBladesInPresence', value);
+    db.setCondition('BuriedBladeInPresence', value >= 1);
   }
   for (const [field, name] of [['valour', 'Valour'], ['glory', 'Glory'], ['darkness', 'Darkness']] as const) {
     const raw = cfg[field] ?? cfg.rawInputs?.[`multiplier${name}`];
@@ -535,6 +551,13 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
 
   // Populate ModDB Tag Evaluation Context (Conditions, Multipliers, Equipment Stats)
   const wtMain = mainWeaponResolved?.weaponType;
+  if (build.game === 'poe2') {
+    const martialWeapons = new Set(['Bow', 'Crossbow', 'Claw', 'Dagger', 'Flail', 'Mace',
+      'Quarterstaff', 'Spear', 'Sword', 'Axe']);
+    const wtOff = activeWeapons.off ? resolveItemEffectiveStats(activeWeapons.off, build.game).weaponStats?.weaponType : undefined;
+    db.setCondition('UsingMartialWeapon', [wtMain, wtOff]
+      .some(type => type !== undefined && martialWeapons.has(type)));
+  }
   const usingStaff = wtMain === 'Staff' || wtMain === 'Quarterstaff';
   const usingTwoHanded = Boolean(mainWeaponResolved?.twoHanded);
   const usingOneHanded = Boolean(mainWeaponResolved && !mainWeaponResolved.twoHanded);

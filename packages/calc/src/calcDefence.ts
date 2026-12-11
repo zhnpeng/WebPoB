@@ -1306,6 +1306,21 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     evasion = 0;
   }
   db.setStat('EnergyShield', energyShield);
+  // Substitute Mana on threshold modifiers only. Clone each
+  // changed modifier/tag so cached parser results and item data stay reusable.
+  if (build.game === 'poe2' && db.flag('EsThresholdUsesManaInstead')) {
+    for (const name of ['StunThreshold', 'AilmentThreshold']) {
+      for (const [stat, mods] of db.entriesByPrefix(name)) {
+        if (stat !== name) continue;
+        for (let i = 0; i < mods.length; i++) {
+          const mod = mods[i]!;
+          if (mod.type !== 'BASE' || !mod.tags?.some(tag => tag.type === 'PercentStat' && tag.stat === 'EnergyShield')) continue;
+          mods[i] = { ...mod, tags: mod.tags.map(tag => tag.type === 'PercentStat' && tag.stat === 'EnergyShield'
+            ? { ...tag, stat: 'Mana' } : tag) };
+        }
+      }
+    }
+  }
   db.setStat('Armour', armour);
   db.setStat('Evasion', evasion);
   db.setStat('ShieldArmour', shieldLocalArmour);
