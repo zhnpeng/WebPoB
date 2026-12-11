@@ -364,8 +364,9 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       const extraGain = Math.trunc(effQuality * 0.05 + 1e-9);
       if (extraGain > 0) scaledQualityMods.push({ name: 'DamageGainAsLightning', type: 'BASE',
         value: extraGain, target: 'player', flags: 0, keywordFlags: 0, tags });
-      if (effQuality > 0) scaledQualityMods.push({ name: 'ManaCostNoMult', type: 'BASE',
-        value: effQuality * 0.1, target: 'player', flags: 0, keywordFlags: 0, tags });
+      const manaCostTags = def.compiledMods?.find((mod) => mod.name === 'ManaCostBase')?.tags;
+      if (effQuality > 0) scaledQualityMods.push({ name: 'ManaCostBase', type: 'BASE',
+        value: effQuality * 0.1, target: 'player', flags: 0, keywordFlags: 0, tags: manaCostTags });
     }
     if (build.game === 'poe2' && def.id === 'poe2_snipersmark' && playerDb.flag('GemlingQuality')) {
       // The mark applies its alternate-quality penalty to the marked enemy.
