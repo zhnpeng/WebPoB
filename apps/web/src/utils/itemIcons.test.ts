@@ -178,6 +178,29 @@ describe('optional catalog and shared sheet lifecycle', () => {
     }
   });
 
+  it('preserves historical shipped PoE 2 base and unique artwork mappings alongside 1.0 additions', () => {
+    for (const baseName of [
+      'Armoured Cap', 'Armoured Vest', 'Ancient Greatblade', 'Arcane Dirk', 'Arced Longsword',
+      'Blessed Claymore', 'Broad Greatsword', 'Elegant Focus', 'Mail Coat', 'Steeltoe Boots',
+      'Sword Spear', 'Wyrm Quarterstaff',
+    ]) {
+      const icon = resolveItemIcon(catalogs.poe2, 'poe2', { baseName, rarity: 'RARE' });
+      expect(icon?.matchKind, baseName).toBe('base');
+      expect(icon?.canonicalKey, baseName).toBe(foldItemIconKey(baseName));
+    }
+    for (const [name, baseName] of [
+      ['Infernoclasp', 'Plate Belt'],
+      ['Kingsguard', 'Full Plate'],
+      ['The Dancing Mirage', 'Quarterstaff'],
+      ["Aerisvane's Wings", 'Chest'],
+      ['Horns of Bynden', 'Horned Crown'],
+    ] as const) {
+      const icon = resolveItemIcon(catalogs.poe2, 'poe2', { name, baseName, rarity: 'UNIQUE' });
+      expect(icon?.matchKind, name).toBe('unique');
+      expect(icon?.canonicalKey, name).toBe(foldItemIconKey(name));
+    }
+  });
+
   it.each([[0, -1, 0, 10, 10, 1, 1], [0, 0, 0, 0, 10, 1, 1], [0, 4090, 0, 100, 10, 1, 1], [99, 0, 0, 10, 10, 1, 1], [0, 0, 0, NaN, 10, 1, 1]])('rejects invalid rectangles %j', (...tuple) => {
     const catalog = { ...catalogs.poe1, bases: { test: 'test' }, sprites: { test: tuple } } as ItemIconCatalog;
     expect(resolveItemIcon(catalog, 'poe1', { baseName: 'test' })).toBeNull();
