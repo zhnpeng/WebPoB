@@ -14,7 +14,7 @@ import {
   spiritSkillStatus,
   type SpiritBuffKey,
 } from '../utils/combatControls';
-import { analyzeConfigRelevance, clampPoe2CriticalWeaknessStacks, matchesConfigSearchQuery } from '../utils/configRelevance';
+import { analyzeConfigRelevance, clampPoe2ArmourBreakAmount, clampPoe2CriticalWeaknessStacks, isPoe2EnemyArmourBrokenChecked, matchesConfigSearchQuery } from '../utils/configRelevance';
 import {
   getEffectivePoe1AnimateGuardianState,
   getEffectivePoe1SpectreBuffStates,
@@ -1980,6 +1980,48 @@ export function ConfigTab() {
                   )}
                 </span>
               </label>
+            )}
+
+            {build.game === 'poe2' && isVisible('enemyArmourBroken') && (
+              <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                <label className="flex min-w-0 items-center gap-2 cursor-pointer">
+                  <input
+                    data-testid="config-poe2-enemy-armour-broken"
+                    type="checkbox"
+                    checked={isPoe2EnemyArmourBrokenChecked(raw)}
+                    onChange={(e) => setRawBool('conditionEnemyArmourBroken', e.target.checked)}
+                    className="accent-purple-400 shrink-0"
+                  />
+                  <span className="min-w-0 break-words text-purple-200">
+                    {uiText(locale,
+                      '敌人护甲完全破损（护甲归零，物理击中承伤 +25%）',
+                      'Enemy Armour is Fully Broken (0 Armour, +25% Phys Hit Damage Taken)',
+                      '敵人護甲完全破損（護甲歸零，物理擊中承受傷害 +25%）',
+                    )}
+                  </span>
+                </label>
+                {isPoe2EnemyArmourBrokenChecked(raw) && (
+                  <label className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span className="min-w-0 break-words text-xs text-gray-400">
+                      {uiText(locale,
+                        '破甲值：0=完全破损，>0=部分破甲',
+                        'Broken Armour: 0=Fully Broken, >0=Partial',
+                        '破甲值：0=完全破損，>0=部分破甲',
+                      )}
+                    </span>
+                    <input
+                      data-testid="config-poe2-armour-break-amount"
+                      type="number"
+                      min={0}
+                      step={1}
+                      placeholder={uiText(locale, '0=完全破损', '0=Full', '0=完全破損')}
+                      value={raw.multiplierArmourBreak !== undefined && Number(raw.multiplierArmourBreak) > 0 ? clampPoe2ArmourBreakAmount(raw.multiplierArmourBreak) : ''}
+                      onChange={(e) => setRawNum('multiplierArmourBreak', clampPoe2ArmourBreakAmount(e.target.value))}
+                      className="pob-input rounded w-28 max-w-full min-w-0 px-2 py-1 text-center font-mono"
+                    />
+                  </label>
+                )}
+              </div>
             )}
 
             {build.game === 'poe2' && isVisible('enemyCriticalWeakness') && (

@@ -27,6 +27,71 @@ vi.mock('../store/useWebPobStore', () => ({
   useWebPobStore: () => mockStore,
 }));
 
+describe('PoE 2 Fully Broken Armour relevance', () => {
+  function elementalBuild(): Build {
+    const build = createEmptyBuild('poe2');
+    build.mainSkillGroupId = 'spark';
+    build.skills = [{
+      id: 'spark', label: 'Spark', enabled: true,
+      gems: [{ instanceId: 'spark', gemId: 'poe2_spark', enabled: true, level: 20, quality: 0 }],
+    }];
+    return build;
+  }
+
+  it('belongs to PoE 2 enemy debuffs and never appears for PoE 1', () => {
+    const result = analyzeConfigRelevance(elementalBuild(), null, { relevantOnly: false });
+    expect(result.byId.enemyArmourBroken).toMatchObject({ section: 'buffsAndAilments', game: 'poe2', visible: true });
+    const poe1 = createEmptyBuild('poe1');
+    poe1.config.rawInputs = { conditionEnemyArmourBroken: true, multiplierArmourBreak: 200 };
+    expect(analyzeConfigRelevance(poe1, null, { relevantOnly: false }).byId.enemyArmourBroken).toBeUndefined();
+  });
+
+  it('is relevant for Physical damage without an armour-break text mention', () => {
+    const build = createEmptyBuild('poe2');
+    const calc = calculateBuild(build);
+    calc.offence.damageByType.Physical.average = 100;
+    expect(analyzeConfigRelevance(build, calc).byId.enemyArmourBroken).toMatchObject({ relevant: true, visible: true, isCustomized: false });
+  });
+
+  it.each(['Break 20% increased Armour', 'Fully Broken Armour', 'Armour Break', 'Broken Armour', '破甲', '护甲完全破损', '護甲完全破損'])(
+    'detects Material Solidification passive text %s even with an elemental main skill', stats => {
+      const build = elementalBuild();
+      expect(analyzeConfigRelevance(build, null).byId.enemyArmourBroken?.relevant).toBe(false);
+      const node = Object.values(getTreeForGame('poe2').nodes)[0]!;
+      build.tree.allocatedNodeIds = [node.id];
+      build.tree.nodeOverrides = { [node.id]: { name: 'Material Solidification', stats: [stats] } };
+      expect(analyzeConfigRelevance(build, null).byId.enemyArmourBroken).toMatchObject({ relevant: true, visible: true, isCustomized: false });
+    },
+  );
+
+  it('hides an unrelated elemental control but retains a customized checkbox', () => {
+    const build = elementalBuild();
+    expect(analyzeConfigRelevance(build, null).byId.enemyArmourBroken).toMatchObject({ relevant: false, visible: false, isCustomized: false });
+    build.config.rawInputs = { conditionEnemyArmourBroken: true };
+    expect(analyzeConfigRelevance(build, null).byId.enemyArmourBroken).toMatchObject({ relevant: true, visible: true, isCustomized: true });
+  });
+
+  it.each([
+    [{ enemyIsArmourBroken: true }, true],
+    [{ enemyIsArmourBroken: true, conditionEnemyArmourBroken: false }, false],
+    [{ multiplierArmourBreak: 250 }, true],
+    [{ multiplierArmourBreak: 0 }, false],
+  ])('honors legacy checkbox precedence and partial amounts: %j', (rawInputs, customized) => {
+    const build = elementalBuild();
+    build.config.rawInputs = rawInputs;
+    expect(analyzeConfigRelevance(build, null).byId.enemyArmourBroken).toMatchObject({ isCustomized: customized, visible: customized });
+  });
+
+  it.each(['护甲完全破损', '破甲', '護甲完全破損', 'fully broken armour', 'broken armour'])(
+    'matches trilingual search %s with one visible debuff', searchQuery => {
+      const result = analyzeConfigRelevance(elementalBuild(), null, { relevantOnly: false, searchQuery });
+      expect(result.byId.enemyArmourBroken).toMatchObject({ matchesSearch: true, visible: true });
+      expect(result.visibleCount).toBe(1);
+      expect(result.sections.buffsAndAilments.visibleCount).toBe(1);
+    },
+  );
+});
+
 describe('PoE 2 1.0 debuff controls', () => {
   it.each([
     [undefined, 10], [20, 10], [100, 10], [-2, 0], [0, 0], [6, 6], [6.9, 6],
