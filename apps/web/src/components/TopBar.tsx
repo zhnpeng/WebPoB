@@ -316,19 +316,32 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
               </span>
               <span>{uiText(locale, '更新', 'New', '更新')}</span>
             </button>
-          ) : hasUnseenVersion ? (
+          ) : (
             <button
               type="button"
               data-testid="mobile-version-btn"
-              data-unseen="true"
+              data-unseen={hasUnseenVersion ? 'true' : 'false'}
               onClick={openVersionModal}
-              title={uiText(
-                locale,
-                `已更新至 v${APP_VERSION}，点击查看版本更新内容`,
-                `Updated to v${APP_VERSION} — tap to view release notes`,
-                `已更新至 v${APP_VERSION}，點擊查看版本更新內容`,
-              )}
-              className="relative p-1.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/70 shadow-[0_0_10px_rgba(245,158,11,0.25)] transition cursor-pointer shrink-0"
+              title={
+                hasUnseenVersion
+                  ? uiText(
+                      locale,
+                      `已更新至 v${APP_VERSION}，点击查看版本更新内容`,
+                      `Updated to v${APP_VERSION} — tap to view release notes`,
+                      `已更新至 v${APP_VERSION}，點擊查看版本更新內容`,
+                    )
+                  : uiText(
+                      locale,
+                      `当前版本 v${APP_VERSION} · 点击查看更新日志与检查更新`,
+                      `Current version v${APP_VERSION} · tap for release notes & updates`,
+                      `目前版本 v${APP_VERSION} · 點擊查看更新日誌與檢查更新`,
+                    )
+              }
+              className={`relative p-1.5 rounded border transition cursor-pointer shrink-0 ${
+                hasUnseenVersion
+                  ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border-amber-400/70 shadow-[0_0_10px_rgba(245,158,11,0.25)]'
+                  : 'bg-[#161b29] hover:bg-[#1f263a] text-zinc-300 hover:text-amber-200 border-[#2c3348] hover:border-amber-500/45'
+              }`}
               aria-label={uiText(
                 locale,
                 `查看 v${APP_VERSION} 更新日志`,
@@ -336,13 +349,15 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                 `查看 v${APP_VERSION} 更新日誌`,
               )}
             >
-              <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-              <span className="absolute -top-0.5 -right-0.5 flex h-2 w-2">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-300 opacity-75" />
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-400" />
-              </span>
+              <Sparkles className={`w-3.5 h-3.5 ${hasUnseenVersion ? 'text-amber-300' : 'text-zinc-300'}`} />
+              {hasUnseenVersion && (
+                <span className="absolute -top-0.5 -right-0.5 flex h-2 w-2">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-300 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-400" />
+                </span>
+              )}
             </button>
-          ) : null}
+          )}
           <button
             type="button"
             onClick={() => setMobileMenuOpen((v) => !v)}
