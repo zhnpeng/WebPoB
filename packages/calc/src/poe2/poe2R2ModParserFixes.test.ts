@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   createEmptyBuild,
@@ -103,6 +104,19 @@ function bodyArmourItem(armour: number, evasion: number, energyShield: number): 
 }
 
 describe('PoE 2 1.0 R2 ModParser, Conditions & Ascendancy Fixes', () => {
+  it('preserves all PoE 1 3.30 node and individual stat parser outputs', () => {
+    const tree = loadPublicJson<CompactTreePayload>('poe1-tree-3_30');
+    expect(tree.nodes).toHaveLength(2897);
+    expect(tree.nodes.reduce((count, node) => count + (node.st?.length ?? 0), 0)).toBe(4179);
+    const output = tree.nodes.map(node => ({
+      id: node.id,
+      mods: parseModLines(node.st ?? [], 'PoE 1 baseline', { game: 'poe1' }),
+      lines: (node.st ?? []).map(line => parseModLine(line, 'PoE 1 baseline', { game: 'poe1' })),
+    }));
+    // Captured before the R2 review fixes: node-wide and individual-line parsing.
+    expect(createHash('sha256').update(JSON.stringify(output)).digest('hex'))
+      .toBe('0e6bcb68038ce71d3e3a6058a5b1b23394ba53f405d4404908c787bf26c09629');
+  });
   describe('F01 — Cadigan Forge canonical Ward', () => {
     it('emits canonical Ward with separate integer rounding and scales into defence.ward', () => {
       const stats = nodeStats(15622);
@@ -227,8 +241,7 @@ describe('PoE 2 1.0 R2 ModParser, Conditions & Ascendancy Fixes', () => {
           type: 'MORE',
           value: 20,
           tags: [
-            { type: 'Condition', var: 'LowLife' },
-            { type: 'Condition', var: 'BeenHitRecently' },
+            { type: 'Condition', var: 'HitByEnemyOnLowLifeInPast8Seconds' },
           ],
         }),
       );
@@ -240,7 +253,7 @@ describe('PoE 2 1.0 R2 ModParser, Conditions & Ascendancy Fixes', () => {
         }),
       );
 
-      // DPS check: requires BOTH LowLife AND BeenHitRecently
+      // The triggered eight-second buff persists after recovering from Low Life.
       const baseDps = calculateBuild(makePoe2Build()).offence.totalDps;
       const paInactiveDps = calculateBuild(makePoe2Build({ ids: [55048] })).offence.totalDps;
       const paLowLifeOnly = calculateBuild(
@@ -252,14 +265,34 @@ describe('PoE 2 1.0 R2 ModParser, Conditions & Ascendancy Fixes', () => {
       const paBoth = calculateBuild(
         makePoe2Build({
           ids: [55048],
-          config: { conditionLowLife: true, rawInputs: { conditionBeenHitRecently: true } },
+          config: { conditionLowLife: true, rawInputs: {
+            conditionBeenHitRecently: true, conditionHitByEnemyOnLowLifeInPast8Seconds: false,
+          } },
         }),
       ).offence.totalDps;
 
       expect(paInactiveDps).toBeCloseTo(baseDps, 4);
       expect(paLowLifeOnly).toBeCloseTo(baseDps, 4);
       expect(paHitOnly).toBeCloseTo(baseDps, 4);
-      expect(paBoth / baseDps).toBeCloseTo(1.2, 2);
+      expect(paBoth).toBeCloseTo(baseDps, 4);
+      const triggered = makePoe2Build({ ids: [55048], config: {
+        conditionLowLife: false,
+        rawInputs: { conditionBeenHitRecently: false, conditionHitByEnemyOnLowLifeInPast8Seconds: true },
+      } });
+      expect(runCalcSetup(triggered).db.more('Damage')).toBe(1.2);
+      // The offence pipeline rounds damage before final DPS.
+      expect(calculateBuild(triggered).offence.totalDps / baseDps).toBeCloseTo(1.2, 3);
+
+      const db = new ModDB();
+      db.addMods(mods);
+      db.setCondition('LowLife', false);
+      db.setCondition('BeenHitRecently', false);
+      db.setCondition('HitByEnemyOnLowLifeInPast8Seconds', true);
+      expect(db.more('Damage')).toBe(1.2);
+      db.setCondition('LowLife', true);
+      db.setCondition('BeenHitRecently', true);
+      db.setCondition('HitByEnemyOnLowLifeInPast8Seconds', false);
+      expect(db.more('Damage')).toBe(1);
 
       // Incoming crit penalty lowers EHP when enemies crit
       const critCfg: Partial<Build['config']> = {
@@ -268,6 +301,24 @@ describe('PoE 2 1.0 R2 ModParser, Conditions & Ascendancy Fixes', () => {
       const critBaseEhp = calculateBuild(makePoe2Build({ config: critCfg })).defence.effectiveHitPool;
       const critPaEhp = calculateBuild(makePoe2Build({ ids: [55048], config: critCfg })).defence.effectiveHitPool;
       expect(critPaEhp).toBeLessThan(critBaseEhp);
+    });
+
+    it('preserves legacy PoE 2 critical bonuses and PoE 1 Low Life spell damage', () => {
+      const legacy = parseModLines([
+        '30% more Critical Damage Bonus when on Low Life',
+        '30% less Critical Damage Bonus when on Full Life',
+      ], 'Legacy', { game: 'poe2' });
+      expect(legacy).toContainEqual(expect.objectContaining({ name: 'CritDamageBonusLowLifeMore', value: 30 }));
+      expect(legacy).toContainEqual(expect.objectContaining({ name: 'CritDamageBonusFullLifeMore', value: -30 }));
+      const line = '30% more Spell Damage when on Low Life';
+      expect(parseModLine(line, 'Legacy', { game: 'poe1' })).toEqual([
+        expect.objectContaining({ name: 'PainAttunement', type: 'FLAG', value: true }),
+      ]);
+      const build = createEmptyBuild('poe1');
+      build.config.customMods = line;
+      expect(runCalcSetup(build).db.more('Damage', ModFlag.Spell)).toBe(1);
+      build.config.conditionLowLife = true;
+      expect(runCalcSetup(build).db.more('Damage', ModFlag.Spell)).toBe(1.3);
     });
 
     it('routes all 11 incoming critical damage nodes to canonical CritExtraDamageTaken and preserves totem condition', () => {
@@ -311,6 +362,36 @@ describe('PoE 2 1.0 R2 ModParser, Conditions & Ascendancy Fixes', () => {
   });
 
   describe('F04 — Bullet-prefixed keystone clauses', () => {
+    it('keeps shipped Chinese Wildsurge stats identical to English, including their scope', () => {
+      const node = rawV1Tree.nodes.find(node => node.id === 49363)!;
+      const expected = parseModLines(node.st!, 'Wildsurge', { game: 'poe2' });
+      expect(expected).toHaveLength(3);
+      expect(parseModLines(node.sz!, 'Wildsurge', { game: 'poe2' })).toEqual(expected);
+      for (const header of ['風暴與植物法術：', '風暴和植物法術：']) {
+        expect(parseModLines([
+          header, '•造成的傷害總增 50%', '• 消耗總降 50%', '• 持續時間總降 75%',
+        ], 'Wildsurge', { game: 'poe2' })).toEqual(expected);
+      }
+      expect(parseModLines([
+        'Storm and Plant Spells:', '  deal 50% more damage', '  cost 50% less', '  have 75% less duration',
+      ], 'Wildsurge', { game: 'poe2' })).toEqual(expected);
+    });
+
+    it.each(['• ', '•', '· ', '● ', '▪ ', '‣ ', '- ', '  '])(
+      'does not leak clauses under an unknown colon header with prefix %j', prefix => {
+        for (const colon of [':', '：']) {
+          expect(parseModLines([
+            `Some Unknown Skill Type${colon}`, `${prefix}50% less Duration`,
+          ], 'Unknown scope', { game: 'poe2' })).toEqual([]);
+          expect(parseModLines([
+            `Some Unknown Skill Type${colon}\n${prefix}50% less Duration`, '10% increased Damage',
+          ], 'Unknown scope', { game: 'poe2' })).toEqual([
+            expect.objectContaining({ name: 'Damage', type: 'INC', value: 10 }),
+          ]);
+        }
+      },
+    );
+
     it('collects exact shipped Hollow Palm Technique (64601) speed and crit scaling clauses', () => {
       const stats = nodeStats(64601);
       const parsed = parseModLines(stats, 'Tree: Hollow Palm Technique', { game: 'poe2' });
@@ -396,6 +477,74 @@ describe('PoE 2 1.0 R2 ModParser, Conditions & Ascendancy Fixes', () => {
   });
 
   describe('F05 — Dead Conditional* stat elimination', () => {
+    it('never treats generic ailments as damaging ailments, directly or through setup', () => {
+      const stats = v1Tree.nodes[36479]!.classOptions!.Shadow!.stats;
+      const mods = parseModLines(stats, 'Weak Points', { game: 'poe2' });
+      expect(mods).toContainEqual(expect.objectContaining({ name: 'Damage', type: 'INC', value: 16,
+        tags: [{ type: 'Condition', var: 'InflictedDamagingAilmentInPast8Seconds|InflictedDamagingAilmentRecently' }],
+      }));
+      for (const active of ['', 'InflictedDamagingAilmentInPast8Seconds', 'InflictedDamagingAilmentRecently']) {
+        const db = new ModDB();
+        db.addMods(mods);
+        const conditions = {
+          InflictedAilmentRecently: true,
+          InflictedDamagingAilmentInPast8Seconds: active === 'InflictedDamagingAilmentInPast8Seconds',
+          InflictedDamagingAilmentRecently: active === 'InflictedDamagingAilmentRecently',
+        };
+        for (const [name, value] of Object.entries(conditions)) db.setCondition(name, value);
+        const expected = active ? 16 : 0;
+        expect(db.sum('INC', 'Damage')).toBe(expected);
+        const build = makePoe2Build({ ids: [36479], classId: 'Shadow', config: {
+          rawInputs: Object.fromEntries(Object.entries(conditions).map(([name, value]) => [`condition${name}`, value])),
+        } });
+        expect(runCalcSetup(build).db.sum('INC', 'Damage')).toBe(expected);
+      }
+    });
+
+    it.each([false, true])('keeps Parrying=%s separate from the enemy Parry debuff', parrying => {
+      const build = makePoe2Build({ ids: [13379, 65265], config: {
+        rawInputs: { parryActive: true, conditionParrying: parrying, conditionParriedRecently: false },
+      } });
+      const db = runCalcSetup(build).db;
+      expect(db.sum('INC', 'StunThreshold')).toBe(parrying ? 20 : 0);
+      expect(db.sum('INC', 'Speed', ModFlag.Attack)).toBe(0);
+      const direct = new ModDB();
+      direct.addMods(parseModLines([...nodeStats(13379), ...nodeStats(65265)], 'Parry', { game: 'poe2' }));
+      direct.setCondition('ParryActive', true);
+      expect(direct.sum('INC', 'StunThreshold')).toBe(0);
+      expect(direct.sum('INC', 'Speed', ModFlag.Attack)).toBe(0);
+    });
+
+    it.each([
+      [{}, false, false],
+      [{ conditionUsingCharm: true }, false, true],
+      [{ conditionActiveCharm: true }, false, true],
+      [{}, true, true],
+      [{ conditionUsingCharm: false }, true, false],
+      [{ conditionActiveCharm: false }, true, false],
+      [{ conditionUsingCharm: false, conditionActiveCharm: true }, true, false],
+      [{ conditionUsingCharm: true, conditionActiveCharm: false }, false, true],
+    ] as const)('resolves canonical and legacy charm inputs %j with active slot=%s', (rawInputs, active, enabled) => {
+      const build = makePoe2Build({ ids: [59303], config: { rawInputs } });
+      if (active) {
+        build.items.charm = { id: 'charm', name: 'Synthetic Charm', baseName: 'Ruby Charm',
+          rarity: 'NORMAL', slotType: 'Charm 1', quality: 0, implicits: [], explicits: [] };
+        build.equipped['Charm 1'] = 'charm';
+        build.activeFlaskSlots = { 'Charm 1': true };
+      }
+      const db = runCalcSetup(build).db;
+      expect(db.sum('INC', 'Damage')).toBe(enabled ? 30 : 0);
+      expect(db.getEvalContext().conditions.UsingCharm).toBe(enabled);
+      expect(db.getEvalContext().conditions.ActiveCharm).toBe(enabled);
+      const baseDps = calculateBuild(makePoe2Build({ ids: [59303] })).offence.totalDps;
+      const dps = calculateBuild(build).offence.totalDps;
+      expect(baseDps).toBeGreaterThan(0);
+      if (enabled) expect(dps).toBeGreaterThan(baseDps);
+      else expect(dps).toBeCloseTo(baseDps, 6);
+      expect(parseModLines(nodeStats(59303), 'Lucky Rabbit Foot', { game: 'poe2' })
+        .every(mod => mod.tags?.some(tag => tag.type === 'Condition' && tag.var === 'UsingCharm'))).toBe(true);
+    });
+
     it('emits zero dead Conditional* stats across the entire shipped poe2-tree-1_0.json (base + classOptions + variants)', () => {
       const deadRe = /^Conditional(?:CritChance|Damage|Speed|ManaRegen|LifeRegen|CritDamageBonusInc)$/;
       const offending: string[] = [];
@@ -440,7 +589,7 @@ describe('PoE 2 1.0 R2 ModParser, Conditions & Ascendancy Fixes', () => {
       expect(dbWeak.sum('INC', 'Damage')).toBe(0);
       dbWeak.setCondition('ExtractedImpaleRecently', true);
       expect(dbWeak.sum('INC', 'Damage')).toBe(16);
-      dbWeak.setCondition('InflictedAilmentRecently', true);
+      dbWeak.setCondition('InflictedDamagingAilmentRecently', true);
       expect(dbWeak.sum('INC', 'Damage')).toBe(32);
 
       // 65265 Swift Interruption
@@ -489,7 +638,6 @@ describe('PoE 2 1.0 R2 ModParser, Conditions & Ascendancy Fixes', () => {
     it('gates conditional Stun and Ailment thresholds strictly on their conditions', () => {
       const cases: Array<{ id: number; stat: string; expected: number; cond: string; neg?: boolean }> = [
         { id: 13379, stat: 'StunThreshold', expected: 20, cond: 'Parrying' },
-        { id: 13379, stat: 'StunThreshold', expected: 20, cond: 'ParryActive' },
         { id: 63064, stat: 'StunThreshold', expected: 30, cond: 'FullLife' },
         { id: 17059, stat: 'StunThreshold', expected: 25, cond: 'Channelling' },
         { id: 41935, stat: 'StunThreshold', expected: 25, cond: 'Shapeshifted' },
@@ -618,54 +766,38 @@ describe('PoE 2 1.0 R2 ModParser, Conditions & Ascendancy Fixes', () => {
   });
 
   describe('F08 — Warband branch numeric lines & Scarred Faith (49547)', () => {
-    it('parses the three 30% thrown weapon elemental gain lines (15234, 38214, 62321) into Attack DamageGainAs', () => {
+    it('parses thrown weapon elemental bonuses as dedicated weapon-source modifiers', () => {
       expect(parseModLines(nodeStats(15234), 'Tree: Molten Offering', { game: 'poe2' })).toContainEqual(
-        expect.objectContaining({ name: 'FireDamageGainAsFire', type: 'BASE', value: 30, flags: ModFlag.Attack }),
+        expect.objectContaining({ name: 'ThrownWeaponFireDamagePctAsAddedFire', type: 'BASE', value: 30, flags: ModFlag.Attack, keywordFlags: 0 }),
       );
       expect(parseModLines(nodeStats(38214), "Tree: Mountain's Favour", { game: 'poe2' })).toContainEqual(
-        expect.objectContaining({ name: 'ColdDamageGainAsCold', type: 'BASE', value: 30, flags: ModFlag.Attack }),
+        expect.objectContaining({ name: 'ThrownWeaponColdDamagePctAsAddedCold', type: 'BASE', value: 30, flags: ModFlag.Attack, keywordFlags: 0 }),
       );
       expect(parseModLines(nodeStats(62321), "Tree: Tsoatha's Blessing", { game: 'poe2' })).toContainEqual(
-        expect.objectContaining({ name: 'LightningDamageGainAsLightning', type: 'BASE', value: 30, flags: ModFlag.Attack }),
+        expect.objectContaining({ name: 'ThrownWeaponLightningDamagePctAsAddedLightning', type: 'BASE', value: 30, flags: ModFlag.Attack, keywordFlags: 0 }),
       );
 
-      // End-to-end elemental sword attack check: +30% extra Fire Attack damage from weapon's Fire damage
-      const fireSword: Item = {
-        id: 'sw_fire',
-        name: 'Synthetic Fire Sword',
-        baseName: 'One Hand Sword',
-        rarity: 'RARE',
-        slotType: 'Weapon 1',
-        quality: 0,
-        implicits: [],
-        explicits: ['Adds 100 to 100 Fire Damage'],
-        weaponStats: {
-          physicalMin: 0,
-          physicalMax: 0,
-          attacksPerSecond: 1.5,
-          critChance: 5,
-          weaponType: 'Sword',
-          twoHanded: false,
-        },
-      };
-      const baseDps = calculateBuild(
-        makePoe2Build({
-          gemId: 'poe2_swordslash',
-          items: { sw_fire: fireSword },
-          equipped: { 'Weapon 1': 'sw_fire' },
-        }),
-      ).offence.totalDps;
-      const forgeDps = calculateBuild(
-        makePoe2Build({
-          gemId: 'poe2_swordslash',
-          items: { sw_fire: fireSword },
-          equipped: { 'Weapon 1': 'sw_fire' },
-          customMods: nodeStats(15234).join('\n'),
-        }),
-      ).offence.totalDps;
-      expect(baseDps).toBeGreaterThan(0);
-      expect(forgeDps / baseDps).toBeCloseTo(1.3, 2);
+      for (const id of [15234, 38214, 62321]) {
+        const mods = parseModLines(nodeStats(id), 'Tree: Warband', { game: 'poe2' });
+        expect(mods.some(mod => /DamageGainAs/.test(mod.name))).toBe(false);
+      }
     });
+
+    it.each([[19007, 'Fire'], [19993, 'Cold'], [20051, 'Lightning']] as const)(
+      'selects only the weapon-source bonus for Master at Arms variant %s', (variant, element) => {
+        const build = makePoe2Build({ classId: 'Duelist', ascendancyId: 'Master at Arms',
+          ids: [50986, ...Object.values(v1Tree.nodes)
+            .filter(node => node.ascendancyId === 'Master at Arms').map(node => node.id)],
+        });
+        build.tree.masteryEffects = { 635: String(variant) };
+        const { db } = runCalcSetup(build);
+        for (const candidate of ['Fire', 'Cold', 'Lightning']) {
+          const name = `ThrownWeapon${candidate}DamagePctAsAdded${candidate}`;
+          expect(db.sum('BASE', name, ModFlag.Attack)).toBe(candidate === element ? 30 : 0);
+          expect(db.sum('BASE', `${candidate}DamageGainAs${candidate}`, ModFlag.Attack)).toBe(0);
+        }
+      },
+    );
 
     it('parses Warband utility numeric lines (2349, 9029, 54987, 40578) and Scarred Faith (49547)', () => {
       const deadlyCurrent = parseModLines(nodeStats(2349), 'Tree: Deadly Current', { game: 'poe2' });

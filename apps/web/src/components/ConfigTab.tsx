@@ -1356,6 +1356,23 @@ export function ConfigTab() {
             )}
           </h3>
           <div className="grid min-w-0 grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-5 gap-y-2.5">
+            {build.game === 'poe2' && isVisible('conditionHitByEnemyOnLowLifeInPast8Seconds') && (
+              <label className="flex min-w-0 items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid="config-conditionHitByEnemyOnLowLifeInPast8Seconds"
+                  checked={Boolean(cfg.rawInputs?.conditionHitByEnemyOnLowLifeInPast8Seconds)}
+                  onChange={(e) => updateConfig({
+                    rawInputs: { ...(cfg.rawInputs ?? {}), conditionHitByEnemyOnLowLifeInPast8Seconds: e.target.checked },
+                  })}
+                  className="accent-rose-500 shrink-0"
+                />
+                <span className="min-w-0 break-words">
+                  {t(locale, 'conditionHitByEnemyOnLowLifeInPast8Seconds')}
+                </span>
+              </label>
+            )}
+
             {isVisible('conditionLowLife') && (
               <label className="flex min-w-0 items-center gap-2 cursor-pointer">
                 <input

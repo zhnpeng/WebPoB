@@ -2795,6 +2795,19 @@ export function parseModLine(rawLine: string, source: string, opts?: ParseModOpt
   return parseModLineWithProvenance(rawLine, source, opts).mods;
 }
 
+const WILDSURGE_HEADER = /^(?:(?:Storm and Plant|Plant and Storm) Spells(?:\s+you cast yourself)?|风暴和植物法术|風暴[與和]植物法術)[:：]$/i;
+const HOLLOW_PALM_HEADER = /^(?:Unarmed Attacks that would use an Equipped Quarterstaff's damage have|会使用已装备节杖伤害的徒手攻击获得以下效果|會使用已裝備節杖傷害的徒手攻擊獲得以下效果)[:：]$/i;
+const RUNEFORGING_HEADER = /^(?:You infiltrated the forges of Kalguur, and returned with the secrets of Runeforging|你潜入卡古尔的锻炉，带回符文锻造的秘密|你潛入卡古爾的鍛爐，帶回符文鍛造的秘密)[:：]$/i;
+const STRUCTURED_BULLET = /^(?:[•·●▪‣]\s*|-\s+)/;
+
+/** Translate only within a recognized Wildsurge scope, including unspaced Chinese bullets. */
+function wildsurgeClause(line: string): string {
+  return line.replace(STRUCTURED_BULLET, '').trim()
+    .replace(/^(?:造成的)?[伤傷]害[总總]增\s*(\d+)%$/, 'deal $1% more damage')
+    .replace(/^消耗[总總]降\s*(\d+)%$/, 'cost $1% less')
+    .replace(/^持[续續][时時][间間][总總]降\s*(\d+)%$/, 'have $1% less duration');
+}
+
 export function parseModLines(
   lines: readonly string[],
   source: string,
@@ -2803,13 +2816,11 @@ export function parseModLines(
   if (!Array.isArray(lines)) return [];
   const result: Mod[] = [];
   // Expand `\n`-packed entries (official PoB passive nodes pack multiple lines or mid-sentence wraps)
-  const flatLines: string[] = [];
+  const flatLines: Array<{ text: string; indented: boolean }> = [];
   for (const rawEntry of lines) {
     if (typeof rawEntry !== 'string') continue;
-    const parts = rawEntry
-      .split(/\r?\n/)
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const rawParts = rawEntry.split(/\r?\n/).filter(s => s.trim());
+    const parts = rawParts.map(s => s.trim());
     if (parts.length === 0) continue;
     if (parts.length > 1) {
       // If a continuation line starts with a lowercase word (mid-sentence wrap like "dealing up\nto 30%..."
@@ -2818,7 +2829,7 @@ export function parseModLines(
       const hasLowercaseWrap =
         parts.slice(1).some((p) => /^[a-z]/.test(p)) ||
         (/\b(?:per|for|of|to|by|at|with|in|on|up)$/i.test(parts[0]!) && /^\d/.test(parts[1]!));
-      if (hasLowercaseWrap) {
+      if (hasLowercaseWrap && !(opts?.game === 'poe2' && /[:：]$/.test(parts[0]!))) {
         const joinedWhole = parts.join(' ');
         const wholeMods = parseModLine(joinedWhole, source, opts);
         if (wholeMods.length > 0) {
@@ -2827,26 +2838,30 @@ export function parseModLines(
         }
       }
     }
-    flatLines.push(...parts);
+    flatLines.push(...rawParts.map(text => ({ text: text.trim(), indented: /^\s/.test(text) })));
   }
 
-  let activeHeaderPrefix = '';
+  let activeHeader: 'wildsurge' | 'selfScoped' | 'unknown' | undefined;
   for (let i = 0; i < flatLines.length; i++) {
-    const raw = flatLines[i]!;
-    if (
-      opts?.game === 'poe2' &&
-      /^(?:Storm and Plant|Plant and Storm) Spells(?:\s+you cast yourself)?:$/i.test(raw)
-    ) {
-      activeHeaderPrefix = raw;
-      continue;
-    }
-    const isWildsurgeClause =
-      Boolean(activeHeaderPrefix) && /^(?:(?:[•·]\s+|-\s+))?(?:deal|cost|have)\b/i.test(raw);
-    const line = isWildsurgeClause
-      ? `${activeHeaderPrefix} ${raw.replace(/^(?:[•·]\s+|-\s+)/, '').trim()}`
-      : raw;
-    if (activeHeaderPrefix && !isWildsurgeClause) {
-      activeHeaderPrefix = '';
+    const { text: raw, indented } = flatLines[i]!;
+    let line = raw;
+    if (opts?.game === 'poe2') {
+      if (/[:：]$/.test(raw)) {
+        activeHeader = WILDSURGE_HEADER.test(raw) ? 'wildsurge'
+          : HOLLOW_PALM_HEADER.test(raw) || RUNEFORGING_HEADER.test(raw) ? 'selfScoped' : 'unknown';
+        continue;
+      }
+      const clause = wildsurgeClause(raw);
+      const isChild = STRUCTURED_BULLET.test(raw) || indented ||
+        (activeHeader === 'wildsurge' && /^(?:deal|cost|have)\b/i.test(clause));
+      if (activeHeader && isChild) {
+        // An unknown scope must not turn its child clauses into global modifiers.
+        if (activeHeader === 'unknown') continue;
+        if (activeHeader === 'wildsurge') line = `Storm and Plant Spells: ${clause}`;
+        // Hollow Palm and Runeforging child rules already carry their own semantics.
+      } else {
+        activeHeader = undefined;
+      }
     }
     const mods = parseModLine(line, source, opts);
     if (mods.length > 0) {
@@ -2856,7 +2871,7 @@ export function parseModLines(
     // Wrapped two-line item/tree modifiers (e.g. The Taming, Master of Metal, Murderous Eye Jewel)
     // Only join consecutive unparsed fragments so independent valid lines are never merged.
     if (i + 1 < flatLines.length) {
-      const next = flatLines[i + 1]!;
+      const next = flatLines[i + 1]!.text;
       if (parseModLine(next, source, opts).length === 0) {
         const joined = `${line} ${next}`;
         const joinedMods = parseModLine(joined, source, opts);

@@ -2,6 +2,7 @@ import type { EquipmentSlotId, Locale } from '@webpob/core';
 
 export const UI_MESSAGES = {
   en: {
+    conditionHitByEnemyOnLowLifeInPast8Seconds: 'Hit by an Enemy on Low Life in the past 8 seconds (Pain Attunement)',
     treeVersion: 'Tree version',
     switchTreeVersion: 'Switch tree version',
     'timeless.jewel.festeringVengeance': "Festering Vengeance",
@@ -283,6 +284,7 @@ export const UI_MESSAGES = {
     'notes.placeholder': 'Write leveling notes, gear progression, regex filters, or bossing tips...',
   },
   'zh-CN': {
+    conditionHitByEnemyOnLowLifeInPast8Seconds: '过去 8 秒内曾在低血时被敌人击中（苦痛灵曲）',
     treeVersion: '天赋树版本',
     switchTreeVersion: '切换天赋树版本',
     'timeless.jewel.festeringVengeance': "溃烂复仇",
@@ -563,6 +565,7 @@ export const UI_MESSAGES = {
     'notes.placeholder': '记录开荒思路、装备迭代路线、正则过滤词条或打宝/攻坚要点...',
   },
   'zh-TW': {
+    conditionHitByEnemyOnLowLifeInPast8Seconds: '過去 8 秒內曾在低血時被敵人擊中（苦痛靈曲）',
     treeVersion: '天賦樹版本',
     switchTreeVersion: '切換天賦樹版本',
     'timeless.jewel.festeringVengeance': "潰爛複仇",

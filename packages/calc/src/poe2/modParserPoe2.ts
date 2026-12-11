@@ -158,8 +158,8 @@ const POE2_EXTRA_CONDITIONAL_SUFFIXES: ReadonlyArray<{
   regex: RegExp;
   toTag: (match: RegExpMatchArray) => ModTag;
 }> = [
-  { regex: /\s+while\s+Parrying$/i, toTag: () => ({ type: 'Condition', var: 'Parrying|ParryActive' }) },
-  { regex: /\s+if\s+you(?:'ve|\s+have)\s+successfully\s+Parried\s+Recently$/i, toTag: () => ({ type: 'Condition', var: 'ParriedRecently|ParryActive' }) },
+  { regex: /\s+while\s+Parrying$/i, toTag: () => ({ type: 'Condition', var: 'Parrying' }) },
+  { regex: /\s+if\s+you(?:'ve|\s+have)\s+successfully\s+Parried\s+Recently$/i, toTag: () => ({ type: 'Condition', var: 'ParriedRecently' }) },
   { regex: /\s+while\s+stationary$/i, toTag: () => ({ type: 'Condition', var: 'Stationary' }) },
   { regex: /\s+while\s+moving$/i, toTag: () => ({ type: 'Condition', var: 'Moving' }) },
   { regex: /\s+while\s+(Shocked|Ignited|Chilled|Frozen|Bleeding|Poisoned)$/i, toTag: (m) => ({ type: 'Condition', var: capFirst(m[1]!) }) },
@@ -181,10 +181,10 @@ const POE2_EXTRA_CONDITIONAL_SUFFIXES: ReadonlyArray<{
   },
   { regex: /\s+against\s+targets\s+that\s+are\s+on\s+(Low|Full)\s+Life$/i, toTag: (m) => ({ type: 'Condition', var: `Enemy${capFirst(m[1]!)}Life` }) },
   { regex: /\s+if\s+your\s+Hits\s+have\s+Extracted\s+Impale\s+in\s+the\s+past\s+\d+\s+seconds$/i, toTag: () => ({ type: 'Condition', var: 'ExtractedImpaleRecently' }) },
-  { regex: /\s+if\s+you(?:'ve|\s+have)\s+inflicted\s+a\s+Damaging\s+Ailment\s+in\s+the\s+past\s+\d+\s+seconds$/i, toTag: () => ({ type: 'Condition', var: 'InflictedDamagingAilmentRecently|InflictedAilmentRecently' }) },
+  { regex: /\s+if\s+you(?:'ve|\s+have)\s+inflicted\s+a\s+Damaging\s+Ailment\s+in\s+the\s+past\s+8\s+seconds$/i, toTag: () => ({ type: 'Condition', var: 'InflictedDamagingAilmentInPast8Seconds|InflictedDamagingAilmentRecently' }) },
   { regex: /\s+if\s+a\s+Minion\s+has\s+been\s+killed\s+Recently$/i, toTag: () => ({ type: 'Condition', var: 'MinionDiedRecently' }) },
   { regex: /\s+if\s+you(?:'ve|\s+have)\s+killed\s+a\s+Bleeding\s+Enemy\s+Recently$/i, toTag: () => ({ type: 'Condition', var: 'KilledBleedingEnemyRecently' }) },
-  { regex: /\s+while\s+you\s+have\s+an\s+active\s+Charm$/i, toTag: () => ({ type: 'Condition', var: 'ActiveCharm' }) },
+  { regex: /\s+while\s+you\s+have\s+an\s+active\s+Charm$/i, toTag: () => ({ type: 'Condition', var: 'UsingCharm' }) },
   { regex: /\s+while\s+you\s+have\s+no\s+Life\s+Flask\s+uses\s+left$/i, toTag: () => ({ type: 'Condition', var: 'NoLifeFlaskUsesLeft' }) },
   { regex: /\s+against\s+Enemies\s+that\s+have\s+exited\s+your\s+Presence\s+Recently$/i, toTag: () => ({ type: 'Condition', var: 'EnemyExitedPresenceRecently' }) },
   { regex: /\s+against\s+Undead\s+enemies$/i, toTag: () => ({ type: 'Condition', var: 'EnemyUndead' }) },
@@ -596,7 +596,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => {
       const to = capFirst(m[1]!);
       const from = capFirst(m[3]!);
-      return [mkMod(`${from}DamageGainAs${to}`, 'BASE', Number(m[2]), src, ModFlag.Attack)];
+      return [mkMod(`ThrownWeapon${from}DamagePctAsAdded${to}`, 'BASE', Number(m[2]), src, ModFlag.Attack)];
     },
   },
   {
@@ -1545,14 +1545,13 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
 
   // Pain Attunement (PoE 2 1.0 Low-Life hit trigger + legacy 0.4/0.5 Critical Damage Bonus wording)
   {
-    pattern: /^Deal (\d+)% more Damage for \d+ seconds when you are Hit by an Enemy when on Low Life$/i,
+    pattern: /^Deal (\d+)% more Damage for 8 seconds when you are Hit by an Enemy when on Low Life$/i,
     build: (m, src) => [
       mkMod('PainAttunement', 'FLAG', true, src),
       {
         ...mkMod('Damage', 'MORE', Number(m[1]), src),
         tags: [
-          { type: 'Condition', var: 'LowLife' },
-          { type: 'Condition', var: 'BeenHitRecently' },
+          { type: 'Condition', var: 'HitByEnemyOnLowLifeInPast8Seconds' },
         ],
       },
     ],

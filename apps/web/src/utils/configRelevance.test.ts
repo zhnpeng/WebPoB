@@ -1,4 +1,4 @@
-import { createElement } from 'react';
+import { createElement, isValidElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { Build, CalcOutput, Locale } from '@webpob/core';
@@ -7,6 +7,7 @@ import {
   createSamplePoe2Build,
   getSampleBuild,
   getTreeForGame,
+  registerTreeData,
 } from '@webpob/data';
 import { calculateBuild } from '@webpob/calc';
 import { ConfigTab } from '../components/ConfigTab';
@@ -26,6 +27,85 @@ const mockStore = vi.hoisted(() => ({
 vi.mock('../store/useWebPobStore', () => ({
   useWebPobStore: () => mockStore,
 }));
+
+describe('PoE 2 Pain Attunement triggered buff control', () => {
+  const key = 'conditionHitByEnemyOnLowLifeInPast8Seconds';
+  const labels = [
+    ['en', 'Hit by an Enemy on Low Life in the past 8 seconds (Pain Attunement)'],
+    ['zh-CN', '过去 8 秒内曾在低血时被敌人击中（苦痛灵曲）'],
+    ['zh-TW', '過去 8 秒內曾在低血時被敵人擊中（苦痛靈曲）'],
+  ] as const;
+
+  it('is relevant when Pain Attunement is allocated and hidden for unrelated builds', () => {
+    const build = createEmptyBuild('poe2');
+    expect(analyzeConfigRelevance(build, null).byId[key]).toMatchObject({ visible: false, isCustomized: false });
+    const tree = getTreeForGame('poe2');
+    const node = { ...Object.values(tree.nodes)[0]!, id: 55048,
+      name: { en: 'Pain Attunement', zh: '苦痛灵曲' },
+      stats: ['Deal 20% more Damage for 8 seconds when you are Hit by an Enemy when on Low Life'],
+    };
+    registerTreeData({ ...tree, version: '999_0', isOfficialFull: false, nodes: { [node.id]: node } });
+    build.tree.treeVersion = '999_0';
+    build.tree.allocatedNodeIds = [node.id];
+    expect(analyzeConfigRelevance(build, null).byId[key]).toMatchObject({
+      game: 'poe2', section: 'buffsAndAilments', visible: true, relevant: true, isCustomized: false,
+    });
+  });
+
+  it('recognizes custom Pain Attunement text and keeps an imported true checkbox visible', () => {
+    const build = createEmptyBuild('poe2');
+    build.config.customMods = 'Deal 20% more Damage for 8 seconds when you are Hit by an Enemy when on Low Life';
+    expect(analyzeConfigRelevance(build, null).byId[key]?.visible).toBe(true);
+    build.config.customMods = '';
+    build.config.rawInputs = { [key]: true };
+    expect(analyzeConfigRelevance(build, null).byId[key]).toMatchObject({ visible: true, isCustomized: true });
+    build.config.rawInputs[key] = false;
+    expect(analyzeConfigRelevance(build, null).byId[key]).toMatchObject({ visible: false, isCustomized: false });
+  });
+
+  it('never exposes the PoE 2 trigger for PoE 1 even with imported inputs', () => {
+    const build = createEmptyBuild('poe1');
+    build.config.rawInputs = { [key]: true };
+    expect(analyzeConfigRelevance(build, null, { relevantOnly: false }).byId[key]).toBeUndefined();
+    mockStore.build = build;
+    mockStore.locale = 'en';
+    mockStore.calc = calculateBuild(build);
+    expect(renderToStaticMarkup(createElement(ConfigTab))).not.toContain(`config-${key}`);
+  });
+
+  it.each(labels)('renders and searches the %s label with immutable raw-input updates', (locale, label) => {
+    const build = createEmptyBuild('poe2');
+    build.config.rawInputs = Object.freeze({ [key]: true, conditionBeenHitRecently: false, enemyDistance: 20 });
+    const originalRaw = build.config.rawInputs;
+    mockStore.build = build;
+    mockStore.locale = locale;
+    mockStore.calc = calculateBuild(build);
+    mockStore.updateConfig.mockClear();
+    let rendered: ReactNode;
+    function Probe() {
+      rendered = ConfigTab();
+      return rendered;
+    }
+    const html = renderToStaticMarkup(createElement(Probe));
+    expect(html).toContain(label);
+    expect(html).toMatch(new RegExp(`data-testid="config-${key}"[^>]*checked=""`));
+    const result = analyzeConfigRelevance(build, null, { searchQuery: label });
+    expect(result.byId[key]).toMatchObject({ visible: true, matchesSearch: true });
+    expect(result.visibleCount).toBe(1);
+    function findInput(node: ReactNode): Record<string, unknown> | undefined {
+      if (Array.isArray(node)) return node.map(findInput).find(Boolean);
+      if (!isValidElement<Record<string, unknown>>(node)) return undefined;
+      return node.props['data-testid'] === `config-${key}` ? node.props : findInput(node.props.children as ReactNode);
+    }
+    const input = findInput(rendered);
+    expect(input).toBeDefined();
+    (input!.onChange as (event: { target: { checked: boolean } }) => void)({ target: { checked: false } });
+    const update = mockStore.updateConfig.mock.calls[0]![0] as Partial<Build['config']>;
+    expect(update).toEqual({ rawInputs: { [key]: false, conditionBeenHitRecently: false, enemyDistance: 20 } });
+    expect(update.rawInputs).not.toBe(originalRaw);
+    expect(originalRaw[key]).toBe(true);
+  });
+});
 
 describe('PoE 2 Fully Broken Armour relevance', () => {
   function elementalBuild(): Build {
