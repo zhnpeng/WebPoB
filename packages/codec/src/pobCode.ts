@@ -339,13 +339,30 @@ export function buildToPobXml(build: Build): string {
     const wsAttrs =
       build.game === 'poe2' ? ` weaponSet1Nodes="${ws1Str}" weaponSet2Nodes="${ws2Str}"` : '';
     const specTree = getTreeForGame(build.game, spec.treeVersion);
+    const isFullSpecTree = Object.keys(specTree.nodes).length >= 500;
+    const isColdPoe2VariantEntry = (id: string, value: string): boolean => {
+      if (build.game !== 'poe2' || isFullSpecTree) return false;
+      const nodeId = Number(id);
+      const effectId = Number(value);
+      return (
+        Number.isSafeInteger(nodeId) &&
+        nodeId > 0 &&
+        Number.isSafeInteger(effectId) &&
+        effectId > 0 &&
+        !specTree.nodes[nodeId]?.masteryEffects?.length
+      );
+    };
     const variantPairs = Object.entries(spec.masteryEffects ?? {}).filter(([id, value]) =>
-      build.game === 'poe2' && getSelectedPassiveVariantEffect(specTree.nodes[Number(id)], value));
+      build.game === 'poe2' &&
+      (Boolean(getSelectedPassiveVariantEffect(specTree.nodes[Number(id)], value)) ||
+        isColdPoe2VariantEntry(id, value)),
+    );
+    const variantIdSet = new Set(variantPairs.map(([id]) => id));
     // Retain the legacy extension for older WebPoB readers alongside native overrides.
     const variantAttr = variantPairs.length
       ? ` webpobVariantEffects="${variantPairs.map(([id, value]) => `{${id},${value}}`).join(',')}"` : '';
     const masteryAttrStr = serializeMasteryEffectsAttr(Object.fromEntries(
-      Object.entries(spec.masteryEffects ?? {}).filter(([id]) => !specTree.nodes[Number(id)]?.variantEffects?.length)), specTree);
+      Object.entries(spec.masteryEffects ?? {}).filter(([id]) => !variantIdSet.has(id) && !specTree.nodes[Number(id)]?.variantEffects?.length)), specTree);
     const masteryAttr = masteryAttrStr ? ` masteryEffects="${escapeXml(masteryAttrStr)}"` : '';
     const jewelSockets = Object.entries(spec.socketedJewels ?? {})
       .map(([nodeId, itemId]) => ({ nodeId, numId: idToNum.get(itemId) }))

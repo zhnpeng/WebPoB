@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Build } from '@webpob/core';
 import { buildToPobXml, xmlToBuild } from '@webpob/codec';
+import { registerTreeData } from '@webpob/data';
 import { createEmptyCalcOutput } from '../emptyCalcOutput';
+
+const pickBestSkillMock = vi.hoisted(() => vi.fn());
 
 vi.mock('../../workers/calcWorkerClient', () => ({
   calculateBuildInWorker: vi.fn(async (build: Build) => createEmptyCalcOutput(build)),
@@ -9,7 +12,7 @@ vi.mock('../../workers/calcWorkerClient', () => ({
   computeHeatmapInWorker: vi.fn(),
   computeNodePowerInWorker: vi.fn(),
   warmCalcWorker: vi.fn(),
-  pickBestSkillInWorker: vi.fn(),
+  pickBestSkillInWorker: pickBestSkillMock,
 }));
 
 import { useWebPobStore } from '../../store/useWebPobStore';
@@ -31,6 +34,16 @@ const MULTI_SET_XML = `<?xml version="1.0" encoding="UTF-8"?>
 
 describe('PoE 2 ItemSet weaponSet store synchronization', () => {
   beforeEach(() => {
+    pickBestSkillMock.mockReset();
+    registerTreeData({
+      game: 'poe2',
+      version: '1_0',
+      isOfficialFull: true,
+      nodes: {
+        50459: { id: 50459, name: { en: 'Start', zh: '起点' }, kind: 'start', x: 0, y: 0, stats: [], adjacent: [] },
+      },
+      classStartNodeIds: { Duelist: 50459 },
+    });
     const imported = xmlToBuild(MULTI_SET_XML);
     useWebPobStore.setState({
       build: imported,
@@ -68,5 +81,56 @@ describe('PoE 2 ItemSet weaponSet store synchronization', () => {
     expect(reimported.activeWeaponSet).toBe(2);
     expect(reimported.itemSets?.[2]?.weaponSet).toBe(2);
     expect(reimported.itemSets?.[2]?.rawWeaponSet).toBeUndefined();
+  });
+
+  it('persists best-DPS weaponSet selection into the active ItemSet across switch, clone, and delete', async () => {
+    const store = useWebPobStore.getState();
+    store.switchItemSet(0);
+    expect(useWebPobStore.getState().build.activeWeaponSet).toBe(1);
+    store.addSkillGroup();
+    const activeSkillId = useWebPobStore.getState().build.skills[0]!.id;
+    const baseBuild = useWebPobStore.getState().build;
+    pickBestSkillMock.mockResolvedValueOnce({
+      changed: true,
+      mainSkillGroupId: activeSkillId,
+      activeWeaponSet: 2,
+      totalDps: 25000,
+      output: createEmptyCalcOutput({ ...baseBuild, activeWeaponSet: 2 }),
+    });
+
+    await useWebPobStore.getState().autoPickBestDpsSkill();
+    expect(useWebPobStore.getState().build.activeWeaponSet).toBe(2);
+    expect(useWebPobStore.getState().build.itemSets?.[0]?.weaponSet).toBe(2);
+
+    // Switching away to ItemSet 3 and returning to ItemSet 1 preserves Set II.
+    useWebPobStore.getState().switchItemSet(2);
+    expect(useWebPobStore.getState().build.activeWeaponSet).toBe(1);
+    useWebPobStore.getState().switchItemSet(0);
+    expect(useWebPobStore.getState().build.activeWeaponSet).toBe(2);
+
+    // Cloning ItemSet 1 carries Set II; deleting the clone moves to index 2 (Third, Set I), and returning to index 0 still preserves Set II.
+    useWebPobStore.getState().addItemSet('Clone', true);
+    expect(useWebPobStore.getState().build.activeWeaponSet).toBe(2);
+    expect(useWebPobStore.getState().build.itemSets?.[0]?.weaponSet).toBe(2);
+    expect(useWebPobStore.getState().build.itemSets?.[3]?.weaponSet).toBe(2);
+    useWebPobStore.getState().deleteItemSet(3);
+    expect(useWebPobStore.getState().build.activeItemSetIndex).toBe(2);
+    expect(useWebPobStore.getState().build.activeWeaponSet).toBe(1);
+    useWebPobStore.getState().switchItemSet(0);
+    expect(useWebPobStore.getState().build.activeWeaponSet).toBe(2);
+  });
+
+  it('preserves explicit <Build activeWeaponSet> choice on active ItemSet when switching away and back', () => {
+    const divergentXml = MULTI_SET_XML.replace(
+      'mainSocketGroup="1" />',
+      'mainSocketGroup="1" activeWeaponSet="2" />',
+    ).replace('activeItemSet="2" weaponSet="2"', 'activeItemSet="1" weaponSet="1"');
+    const imported = xmlToBuild(divergentXml);
+    expect(imported.activeWeaponSet).toBe(2);
+    useWebPobStore.setState({ build: imported, calc: createEmptyCalcOutput(imported), calcReady: true });
+    useWebPobStore.getState().switchItemSet(2);
+    expect(useWebPobStore.getState().build.itemSets?.[0]?.weaponSet).toBe(2);
+    useWebPobStore.getState().switchItemSet(0);
+    expect(useWebPobStore.getState().build.activeWeaponSet).toBe(2);
   });
 });

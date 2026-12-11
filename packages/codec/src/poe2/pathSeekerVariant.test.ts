@@ -115,6 +115,12 @@ describe('native PoB2 VariantOverride XML interoperability', () => {
         '<VariantOverride effectId="57253" />',
       ].join('')));
       expect(build.tree.masteryEffects).toEqual({ 16433: '57253', 635: '19007' });
+      // Cold export before full tree hydration must preserve native <VariantOverride> rather than masteryEffects.
+      const coldXml = buildToPobXml(build);
+      expect(coldXml).toContain('<VariantOverride nodeId="16433" effectId="57253" />');
+      expect(coldXml).toContain('<VariantOverride nodeId="635" effectId="19007" />');
+      expect(coldXml).not.toContain('masteryEffects="{16433,57253}');
+      expect(coldXml).not.toContain('masteryEffects="{635,19007}');
       registerTreeData(tree);
       expect(importBuildFromCode(encodeBuildToPobCode(build)).build.tree.masteryEffects)
         .toEqual({ 16433: '57253', 635: '19007' });

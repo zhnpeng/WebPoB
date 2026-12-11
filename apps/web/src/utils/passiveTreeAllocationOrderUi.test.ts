@@ -3,6 +3,7 @@ import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildAllocationOrderBadgeMap, type Build, type GameId, type Locale, type PassiveNode, type PassiveTreeData } from '@webpob/core';
+import { buildToPobXml, xmlToBuild } from '@webpob/codec';
 import { createEmptyBuild, findShortestPathToNode, hydrateCompactTree, registerTreeData } from '@webpob/data';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
 import { synthesizePoE1ClusterSubgraphs } from './poe1/clusterSubgraphLayout';
@@ -251,6 +252,47 @@ describe('allocation order store lifecycle', () => {
     expect(store.getState().build.tree.clusterNodeIds).toEqual([]);
     expect(store.getState().build.tree.allocationOrder).toEqual([...trunk, mainLeaf]);
   });
+  it('materializes order metadata when Undo/Redo crosses unordered history snapshots while Allocation Order is enabled', () => {
+    seed('poe2', [1]);
+    store.getState().togglePassiveNode(2);
+    store.getState().togglePassiveNode(3);
+    expect(store.getState().build.tree.allocationOrder).toBeUndefined();
+    expect(store.getState().past.every(snapshot => snapshot.tree.allocationOrder === undefined)).toBe(true);
+
+    store.getState().setShowAllocationOrder(true);
+    expect(store.getState().build.tree.allocationOrder).toEqual([2, 3]);
+
+    // Undo into an unordered past snapshot must still materialize persisted & shareable order metadata.
+    store.getState().undo();
+    const afterUndo = store.getState().build;
+    expect(store.getState().showAllocationOrder).toBe(true);
+    expect(afterUndo.tree.allocatedNodeIds).toEqual([1, 2]);
+    expect(afterUndo.tree.allocationOrder).toEqual([2]);
+    expect(afterUndo.treeSpecs?.[afterUndo.activeTreeSpecIndex ?? 0]?.allocationOrder).toEqual([2]);
+    render();
+    expect(exposeMetrics().getAllocationOrderMap()['2']?.step).toBe(1);
+    const undoXml = buildToPobXml(afterUndo);
+    expect(undoXml).toContain('webpobAllocationOrder="2"');
+    expect(xmlToBuild(undoXml).tree.allocationOrder).toEqual([2]);
+
+    // Redo counterpart: undo while mode is OFF, enable mode, then redo into an unordered future snapshot.
+    seed('poe2', [1]);
+    store.getState().togglePassiveNode(2);
+    store.getState().togglePassiveNode(3);
+    store.getState().undo();
+    expect(store.getState().future[0]?.tree.allocationOrder).toBeUndefined();
+    store.getState().setShowAllocationOrder(true);
+    store.getState().redo();
+    const afterRedo = store.getState().build;
+    expect(store.getState().showAllocationOrder).toBe(true);
+    expect(afterRedo.tree.allocatedNodeIds).toEqual([1, 2, 3]);
+    expect(afterRedo.tree.allocationOrder).toEqual([2, 3]);
+    expect(afterRedo.treeSpecs?.[afterRedo.activeTreeSpecIndex ?? 0]?.allocationOrder).toEqual([2, 3]);
+    const redoXml = buildToPobXml(afterRedo);
+    expect(redoXml).toContain('webpobAllocationOrder="2,3"');
+    expect(xmlToBuild(redoXml).tree.allocationOrder).toEqual([2, 3]);
+  });
+
   it.each(['createNewBuild', 'loadSampleBuild', 'switchGame'] as const)('resets the view on %s', action => {
     store.getState().setShowAllocationOrder(true);
     store.getState()[action]('poe2'); expect(store.getState().showAllocationOrder).toBe(false);
