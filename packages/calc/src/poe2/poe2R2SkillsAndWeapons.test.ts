@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { Build, GemDefinition, Item } from '@webpob/core';
+import { ModFlag, type Build, type GemDefinition, type Item, type Mod } from '@webpob/core';
 import {
   createEmptyBuild,
   getBaseItemStats,
@@ -13,6 +13,11 @@ import {
 import { calculateBuild } from '../engine.js';
 import { getPoe2SkillWeaponTypes } from '../multiPartAndMetaRuntime.js';
 import { canSupportActiveSkill } from '../supportCompatibility.js';
+import { runCalcSetup } from '../calcSetup.js';
+import { runCalcDefence } from '../calcDefence.js';
+import { computeOffence } from '../calcOffence.js';
+import { computeSkillResourceCosts } from '../offenceCostAndScaling.js';
+import { ModDB } from '../modDb.js';
 
 const DATA_DIR = path.resolve(__dirname, '../../../../apps/web/public/data');
 
@@ -465,5 +470,285 @@ describe('PoE 2 1.0 Round 2 — Skills, Weapons & Offence Regressions (A-01..A-0
       const pen0 = makeBuild('Shard of Winter', 'Kopis', ['Elemental Penetration']);
       expect(calculateBuild(pen0).offence.hitDps).toBeCloseTo(calculateBuild(base0).offence.hitDps, 2);
     });
+  });
+});
+
+describe('Round 2 review regressions — authoritative levels and scoped modifiers', () => {
+  it('keeps Viper Strike quality magnitude exclusive to Poison', () => {
+    const build = makeBuild('Viper Strike', 'Winged Dagger');
+    build.items.w!.weaponStats = {
+      weaponType: 'Dagger', twoHanded: false, physicalMin: 100, physicalMax: 100,
+      attacksPerSecond: 1, critChance: 0,
+    };
+    build.config.customMods += '\nNever deal Critical Strikes\n100% chance to inflict Bleeding on Hit';
+    const q0 = calculateBuild(build).offence;
+    build.skills[0]!.gems[0]!.quality = 20;
+    const q20 = calculateBuild(build).offence;
+    expect(q0.bleedDps).toBeGreaterThan(0);
+    expect(q20.bleedDps).toBe(q0.bleedDps);
+    expect(q20.poisonDps).toBeGreaterThan(q0.poisonDps * 1.15);
+  });
+
+  it('scopes older Viper Strike quality metadata through the defensive fallback', () => {
+    const active = gemByNameOrId('Viper Strike');
+    const originalBase = active.compiledMods;
+    const originalQuality = active.qualityCompiledMods;
+    const unscoped = (mods: typeof originalBase) => mods?.map(mod =>
+      mod.name === 'AilmentMagnitude' ? { ...mod, keywordFlags: 0 } : mod);
+    try {
+      active.compiledMods = unscoped(originalBase);
+      active.qualityCompiledMods = unscoped(originalQuality);
+      const build = makeBuild('Viper Strike', 'Winged Dagger');
+      build.items.w!.weaponStats = {
+        weaponType: 'Dagger', twoHanded: false, physicalMin: 100, physicalMax: 100,
+        attacksPerSecond: 1, critChance: 0,
+      };
+      build.config.customMods += '\nNever deal Critical Strikes\n100% chance to inflict Bleeding on Hit';
+      const q0 = calculateBuild(build).offence;
+      build.skills[0]!.gems[0]!.quality = 20;
+      const q20 = calculateBuild(build).offence;
+      expect(q0.bleedDps).toBeCloseTo(32.55, 2);
+      expect(q20.bleedDps).toBe(q0.bleedDps);
+      expect(q20.poisonDps).toBeGreaterThan(q0.poisonDps * 1.15);
+    } finally {
+      active.compiledMods = originalBase;
+      active.qualityCompiledMods = originalQuality;
+    }
+  });
+
+  it.each(['Spark', 'Fireball', 'Arc', 'Frostbolt', 'Lightning Bolt', 'Eye of Winter',
+    'Ball Lightning', 'Shard of Winter', "Candlemaker's Incinerate"])(
+    'supports the hitting component of %s with Elemental Penetration', name => {
+      const active = gemByNameOrId(name);
+      expect(canSupportActiveSkill(gemByNameOrId('Elemental Penetration'), active)).toBe(true);
+      const build = makeBuild(name);
+      Object.assign(build.config, { enemyFireResist: 50, enemyColdResist: 50, enemyLightningResist: 50 });
+      build.config.customMods += '\nNever deal Critical Strikes';
+      const before = calculateBuild(build).offence;
+      build.skills[0]!.gems.push({ instanceId: 'pen', gemId: gemByNameOrId('Elemental Penetration').id,
+        level: 20, quality: 0, enabled: true });
+      const after = calculateBuild(build).offence;
+      expect(before.hitDps).toBeGreaterThan(0);
+      expect(after.offenceSummary?.dominantPenetrationPct).toBe(30);
+      expect(after.hitDps).toBeCloseTo(before.hitDps * 1.6, 1);
+    },
+  );
+
+  it.each(['Soulrend', 'Contagion', 'Soul Extraction', 'Essence Drain'])(
+    'does not change chaos or pure DoT damage for %s', name => {
+      const build = makeBuild(name);
+      build.config.enemyChaosResist = 50;
+      const before = calculateBuild(build).offence;
+      build.skills[0]!.gems.push({ instanceId: 'pen', gemId: gemByNameOrId('Elemental Penetration').id,
+        level: 20, quality: 0, enabled: true });
+      const after = calculateBuild(build).offence;
+      expect(after.totalDps).toBe(before.totalDps);
+      if (name === 'Contagion' || name === 'Soul Extraction') {
+        expect(canSupportActiveSkill(gemByNameOrId('Elemental Penetration'), gemByNameOrId(name))).toBe(false);
+      } else {
+        expect(canSupportActiveSkill(gemByNameOrId('Elemental Penetration'), gemByNameOrId(name))).toBe(true);
+      }
+    },
+  );
+
+  it('preserves PoE 1 Elemental Penetration and does not normalize PoE 1 Damage to Hit', () => {
+    const gems = registerGemsData('poe1', JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'poe1-gems.json'), 'utf8')));
+    const spark = gems.find(g => g.id === 'poe1_spark')!;
+    const pen = gems.find(g => g.id === 'poe1_supportelementalpenetration')!;
+    expect(canSupportActiveSkill(pen, spark)).toBe(true);
+    expect(canSupportActiveSkill({ ...pen, requireSkillTypes: ['Hit'], excludeSkillTypes: [] },
+      { ...spark, skillTypes: ['Spell', 'Damage'] })).toBe(false);
+    const build = createEmptyBuild('poe1');
+    build.config.enemyIsBoss = 'None';
+    build.config.enemyLightningResist = 50;
+    build.config.customMods = 'Never deal Critical Strikes';
+    build.skills = [{ id: 'main', enabled: true, label: '', gems: [
+      { instanceId: 'spark', gemId: spark.id, level: 20, quality: 0, enabled: true },
+    ] }];
+    build.mainSkillGroupId = 'main';
+    const before = calculateBuild(build).offence.hitDps;
+    build.skills[0]!.gems.push({ instanceId: 'pen', gemId: pen.id, level: 20, quality: 0, enabled: true });
+    expect(before).toBeGreaterThan(0);
+    expect(calculateBuild(build).offence.hitDps).toBeCloseTo(before * 1.56, 1);
+  });
+
+  const dotCases = [
+    ['Soul Extraction', [2.5833, 151.6, 789.3667], [25.9, 1515.9667, 7893.6], [5.5167, 209.6333, 1113.2], [55.1333, 2096.3167, 11132.0667]],
+    ["Candlemaker's Incinerate", [11.65, 348.4333, 1248.6167], [0, 0, 0], [21.3833, 450.3667, 1615.9667], [0, 0, 0]],
+    ['Blood Pool', [9.1667, 536.9, 2795.65], [0, 0, 0], [19.5333, 742.45, 3942.6], [0, 0, 0]],
+  ] as const;
+  for (const [name, base, decay, boosted, boostedDecay] of dotCases) {
+    it.each([1, 20, 30])(`${name} uses GGG 1.0.0.1 level %i DoT and +2 levels`, level => {
+      const index = [1, 20, 30].indexOf(level);
+      for (const bonus of [0, 2]) {
+        for (const hasDecay of [false, true]) {
+          const build = makeBuild(name);
+          build.skills[0]!.gems[0]!.level = level;
+          build.skills[0]!.includeInFullDps = true;
+          build.config.customMods += '\nNever deal Critical Strikes';
+          if (bonus) build.config.customMods += '\n+2 to Level of all Skills';
+          build.config.rawInputs = { conditionEnemyHasDecay: hasDecay };
+          const offence = calculateBuild(build).offence;
+          const actualDot = offence.fullDps! - offence.hitDps - offence.igniteDps - offence.poisonDps - offence.bleedDps;
+          const expected = (bonus ? boosted : base)[index]! + (hasDecay ? (bonus ? boostedDecay : decay)[index]! : 0);
+          expect(actualDot).toBeCloseTo(expected, 1);
+        }
+      }
+    });
+  }
+
+  it.each(['tree', 'weapon'] as const)('evaluates Trarthan Ingenuity on the candidate set via %s', source => {
+    const build = makeBuild('Explosive Grenade', 'Attuned Wand');
+    build.items.alt = makeBaseItem('Kopis', 'alt');
+    build.equipped['Weapon 1 Swap'] = 'alt';
+    delete build.skills[0]!.weaponSets;
+    if (source === 'tree') build.tree.weaponSet2NodeIds = [33420];
+    else build.items.alt.explicits = trarthanNodeStats;
+    const automatic = calculateBuild(build).offence.hitDps;
+    build.skills[0]!.weaponSets = [2];
+    expect(automatic).toBeGreaterThan(0);
+    expect(automatic).toBe(calculateBuild(build).offence.hitDps);
+  });
+
+  it.each(['tree', 'weapon'] as const)('does not leak Set 1 Trarthan Ingenuity from %s onto Set 2', source => {
+    const build = makeBuild('Explosive Grenade', 'Attuned Wand');
+    build.items.alt = makeBaseItem('Kopis', 'alt');
+    build.equipped['Weapon 1 Swap'] = 'alt';
+    delete build.skills[0]!.weaponSets;
+    if (source === 'tree') build.tree.weaponSet1NodeIds = [33420];
+    else build.items.w!.explicits = trarthanNodeStats;
+    expect(calculateBuild(build).offence.hitDps).toBe(0);
+    build.skills[0]!.weaponSets = [2];
+    expect(calculateBuild(build).offence.hitDps).toBe(0);
+  });
+
+  it.each([
+    ['Melee1HMacePlayer', 'Bandit Mace', false],
+    ['Melee2HMacePlayer', 'Temple Maul', false],
+    ['MeleeMaceMacePlayer', 'Bandit Mace', true],
+  ] as const)('selects %s consistently for pinned and automatic weapon sets', (skillId, base, dual) => {
+    const build = makeBuild('Mace Strike', 'Kopis');
+    build.skills[0]!.gems[0]!.skillIdAttr = skillId;
+    build.items.alt = makeBaseItem(base, 'alt');
+    build.equipped['Weapon 1 Swap'] = 'alt';
+    if (dual) {
+      build.items.off = makeBaseItem('Bandit Mace', 'off');
+      build.equipped['Weapon 2 Swap'] = 'off';
+    }
+    expect(calculateBuild(build).offence.hitDps).toBe(0);
+    delete build.skills[0]!.weaponSets;
+    const automatic = calculateBuild(build).offence.hitDps;
+    build.skills[0]!.weaponSets = [2];
+    expect(automatic).toBeGreaterThan(0);
+    expect(automatic).toBe(calculateBuild(build).offence.hitDps);
+    if (dual) {
+      delete build.equipped['Weapon 2 Swap'];
+      expect(calculateBuild(build).offence.hitDps).toBe(0);
+      delete build.skills[0]!.weaponSets;
+      expect(calculateBuild(build).offence.hitDps).toBe(0);
+    }
+  });
+
+  it.each(['-10 to Total Mana Cost of Skills', '-10 to Mana Cost of Skills'])(
+    'ignores upfront flat reduction %s for continuous costs', line => {
+      const build = makeBuild("Candlemaker's Incinerate");
+      build.config.customMods += `\n${line}`;
+      expect(calculateBuild(build).offence).toMatchObject({ manaCost: 0, manaPerSecond: 49 });
+    },
+  );
+
+  it.each([['20% reduced Mana Cost of Skills', 39.2], ['20% increased Mana Cost of Skills', 58.8]] as const)(
+    'applies continuous percentage modifier %s', (line, expected) => {
+      const build = makeBuild("Candlemaker's Incinerate");
+      build.config.customMods += `\n${line}`;
+      expect(calculateBuild(build).offence).toMatchObject({ manaCost: 0, manaPerSecond: expected });
+    },
+  );
+
+  it('converts continuous mana costs into Life per second without adding upfront reductions', () => {
+    const build = makeBuild("Candlemaker's Incinerate");
+    build.config.customMods += '\nBlood Magic\n-10 to Total Mana Cost of Skills\n100% increased Cast Speed';
+    expect(calculateBuild(build).offence).toMatchObject({ manaCost: 0, manaPerSecond: 0, lifePerSecond: 49 });
+    expect(calculateBuild(build).offence.lifeCost ?? 0).toBe(0);
+  });
+
+  it('excludes all upfront buckets and preserves fractional continuous resource conversions', () => {
+    const build = makeBuild("Candlemaker's Incinerate");
+    const db = new ModDB();
+    for (const name of ['ManaCost', 'Cost', 'ManaCostBase', 'ManaCostNoMult']) {
+      db.addMod({ name, type: 'BASE', value: 100, flags: 0, keywordFlags: 0, source: 'Synthetic' });
+    }
+    db.addMod({ name: 'HybridManaAndLifeCost_Life', type: 'BASE', value: 50, flags: 0, keywordFlags: 0, source: 'Synthetic' });
+    const input = {
+      activeLevelEntry: undefined, activeDef: gemByNameOrId("Candlemaker's Incinerate"), activeLevel: 20,
+      build, compatibleSupportNames: new Set<string>(), poe1SupportCostMultiplier: 1,
+      skillDb: db, flags: ModFlag.Spell, kwFlags: 0, isAttack: false,
+      effectiveSkillTypeSet: new Set(['channel']), _defence: calculateBuild(build).defence,
+    };
+    expect(computeSkillResourceCosts(input)).toMatchObject({
+      manaCost: 0, lifeCost: 0, manaPerSecond: 24.5, lifePerSecond: 24.5,
+    });
+    db.addMod({ name: 'CostESInsteadOfManaOrLife', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'Synthetic' });
+    expect(computeSkillResourceCosts(input)).toMatchObject({
+      manaCost: 0, lifeCost: 0, manaPerSecond: 0, lifePerSecond: 0, energyShieldPerSecond: 49,
+    });
+  });
+
+  it.each([[1, 3, 5, 0.4], [20, 20, 29, 1.25], [30, 34, 51, 2.03]])(
+    'uses authoritative Shield Throw level %i base and per-15 shield scaling', (level, min, max, multiplier) => {
+      for (const [armour, evasion] of [[0, 0], [149, 0], [0, 151], [104, 50]]) {
+        const build = makeBuild('Shield Throw');
+        build.skills[0]!.gems[0]!.level = level!;
+        build.config.customMods += '\nNever deal Critical Strikes';
+        build.items.s!.armourStats = { armour, evasion, blockChance: 25 };
+        const chunks = Math.floor((armour! + evasion!) / 15);
+        const physical = calculateBuild(build).offence.damageByType.Physical;
+        expect(physical.min).toBe(Math.round((min! + 3 * chunks) * multiplier!));
+        expect(physical.max).toBe(Math.round((max! + 5 * chunks) * multiplier!));
+        // Output averages round to two decimals; allow either floating-point tie direction.
+        const expectedAverage = ((min! + max!) / 2 + 4 * chunks) * multiplier!;
+        expect(Math.abs(physical.average - expectedAverage)).toBeLessThanOrEqual(0.00500001);
+      }
+    },
+  );
+
+  function withCanonicalMods(build: Build, mods: Mod[]) {
+    const setup = runCalcSetup(build);
+    setup.db.addMods(mods);
+    const defence = runCalcDefence(build, setup);
+    return computeOffence(build, setup.db, defence.defence, setup.uniqueGearResult, setup.activePower,
+      setup.auraMinionDb, setup.auraEnemyDb, setup.preUniqueRes, defence.postUniqueRes, setup.expandPoe2LocalRunes);
+  }
+
+  it.each(['Fire', 'Cold', 'Lightning'] as const)('scales only weapon-local %s for Warband thrown-weapon modifiers', element => {
+    const build = makeBuild('Sword Slash');
+    build.config.customMods += '\nNever deal Critical Strikes\nAdds 100 to 100 ' + element + ' Damage to Attacks';
+    build.items.w!.weaponStats = {
+      weaponType: 'Sword', twoHanded: false, physicalMin: 100, physicalMax: 100,
+      attacksPerSecond: 1, critChance: 0, elementalDamage: { [element]: [20, 40] },
+    };
+    const canonical: Mod = { name: `ThrownWeapon${element}DamagePctAsAdded${element}`,
+      type: 'BASE', value: 50, flags: ModFlag.Attack, keywordFlags: 0, source: 'Synthetic Warband' };
+    const before = withCanonicalMods(build, []);
+    const after = withCanonicalMods(build, [canonical]);
+    const multiplier = gemByNameOrId('Sword Slash').attackDamageMultiplierPct! / 100;
+    expect(before.damageByType[element].min).toBe(Math.round(120 * multiplier));
+    expect(after.damageByType[element].min).toBe(Math.round(130 * multiplier));
+    expect(before.damageByType[element].max).toBe(Math.round(140 * multiplier));
+    expect(after.damageByType[element].max).toBe(Math.round(160 * multiplier));
+    // Both hands contribute only their local ranges, averaged exactly once.
+    build.items.off = { ...build.items.w!, id: 'off', weaponStats: { ...build.items.w!.weaponStats!,
+      elementalDamage: { [element]: [60, 80] } } };
+    build.equipped['Weapon 2'] = 'off';
+    const dualBefore = withCanonicalMods(build, []);
+    const dualAfter = withCanonicalMods(build, [canonical]);
+    expect(dualBefore.damageByType[element].min).toBe(Math.round(140 * multiplier));
+    expect(dualAfter.damageByType[element].min).toBe(Math.round(160 * multiplier));
+    expect(dualBefore.damageByType[element].max).toBe(Math.round(160 * multiplier));
+    expect(dualAfter.damageByType[element].max).toBe(Math.round(190 * multiplier));
+    delete build.equipped['Weapon 2'];
+    delete build.items.w!.weaponStats!.elementalDamage;
+    build.config.customMods += '\n50% of Physical Damage Converted to ' + element + ' Damage';
+    expect(withCanonicalMods(build, [canonical]).damageByType[element]).toEqual(withCanonicalMods(build, []).damageByType[element]);
   });
 });

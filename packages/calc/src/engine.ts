@@ -51,10 +51,13 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
     (!initialMainGroup.weaponSets || initialMainGroup.weaponSets.length !== 1)
   ) {
     // In PoE 2, non-Shapeshift Spells (e.g. Volcano) auto-swap away from an Animal Talisman set if the alternate set holds a non-Talisman weapon
-    const mainActiveDef = initialMainGroup.gems
-      .filter((gm) => gm.enabled)
-      .map((gm) => getGemById('poe2', gm.gemId))
-      .find((d) => d && d.category === 'active' && !isPoe2MetaGemDefinition(d));
+    const activeCandidates = initialMainGroup.gems.filter((gm) => {
+      const def = gm.enabled ? getGemById('poe2', gm.gemId) : undefined;
+      return def && def.category === 'active' && !isPoe2MetaGemDefinition(def);
+    });
+    const chosenActiveInst = activeCandidates[Math.max(0, Math.min(activeCandidates.length - 1,
+      (initialMainGroup.mainActiveSkillIndex ?? 1) - 1))];
+    const mainActiveDef = chosenActiveInst ? getGemById('poe2', chosenActiveInst.gemId) : undefined;
     const isHumanSpell =
       mainActiveDef &&
       (mainActiveDef.tags.includes('spell') || (mainActiveDef.skillTypes ?? []).some((t) => t.toLowerCase() === 'spell')) &&
@@ -80,20 +83,9 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
         !/shield/i.test(mainActiveDef.name.en),
     );
     const isGrenadeMain = Boolean(mainActiveDef && isPoe2GrenadeSkill(mainActiveDef));
-    const altSetCandidate: 1 | 2 = resolvedWeaponSet === 2 ? 1 : 2;
-    const altSlotCandidate = altSetCandidate === 2 ? 'Weapon 1 Swap' : 'Weapon 1';
-    const hasAltWeaponCandidate = Boolean(
-      inputBuild.equipped[altSlotCandidate] && inputBuild.items[inputBuild.equipped[altSlotCandidate]!],
-    );
-    const canUseGrenadesWithAnyMartialWeapon = Boolean(
-      isGrenadeMain && hasAltWeaponCandidate && runCalcSetup(inputBuild).db.flag('CanUseGrenadesWithAnyMartialWeapon'),
-    );
-    const effectiveSkillWeapons =
-      isAttackMain && mainActiveDef && mainActiveDef.id !== 'poe2_defaultunarmedattack'
-        ? getEffectivePoe2SkillWeaponTypes(mainActiveDef, {
-            canUseGrenadesWithAnyMartialWeapon,
-          })
-        : undefined;
+    const effectiveSkillWeapons = isAttackMain && mainActiveDef && mainActiveDef.id !== 'poe2_defaultunarmedattack'
+      ? getPoe2SkillWeaponTypes(mainActiveDef, chosenActiveInst?.skillIdAttr) : undefined;
+    const grenadeSetFlags = new Map<1 | 2, boolean>();
     const reqCrossbow = Boolean(
       isAttackMain &&
         mainActiveDef &&
@@ -112,7 +104,9 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
       isAttackMain &&
         mainActiveDef &&
         (mainActiveDef.skillTypes ?? []).some((t) => t.toLowerCase() === 'dualwieldonly') &&
-        mainActiveDef.id !== 'poe2_playerdefault1hmace',
+        (mainActiveDef.id !== 'poe2_playerdefault1hmace' ||
+          chosenActiveInst?.skillIdAttr === 'MeleeMaceMacePlayer' ||
+          chosenActiveInst?.skillIdAttr === 'PlayerDefaultMaceMace'),
     );
     const reqBothHands = Boolean(
       isAttackMain &&
@@ -121,6 +115,15 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
     );
     const reqBow = Boolean(isAttackMain && mainActiveDef && (mainActiveDef.modFlags & ModFlag.Bow) !== 0);
     const isSetWeaponCompatible = (setId: 1 | 2): boolean => {
+      if (isGrenadeMain && !grenadeSetFlags.has(setId)) {
+        // A weapon-set passive or equipped weapon can grant this flag only in one set.
+        const candidate = { ...inputBuild, activeWeaponSet: setId };
+        grenadeSetFlags.set(setId, runCalcSetup(candidate).db.flag('CanUseGrenadesWithAnyMartialWeapon'));
+      }
+      const canUseGrenadesWithAnyMartialWeapon = grenadeSetFlags.get(setId) ?? false;
+      const candidateWeapons = mainActiveDef ? getEffectivePoe2SkillWeaponTypes(mainActiveDef, {
+        skillId: chosenActiveInst?.skillIdAttr, canUseGrenadesWithAnyMartialWeapon,
+      }) : undefined;
       const w1Slot = setId === 2 ? 'Weapon 1 Swap' : 'Weapon 1';
       const w2Slot = setId === 2 ? 'Weapon 2 Swap' : 'Weapon 2';
       const w1 = inputBuild.equipped[w1Slot] ? inputBuild.items[inputBuild.equipped[w1Slot]!] : undefined;
@@ -138,6 +141,8 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
       );
       if (reqDualWieldOnly && !isDualWieldSet) return false;
       if (reqBothHands && !isDualWieldSet && !w1Stats?.twoHanded) return false;
+      if (isDualWieldSet && (reqDualWieldOnly || reqBothHands) && candidateWeapons?.length &&
+        !candidateWeapons.some((t) => matchesPoe2WeaponType(t, { weaponStats: w2Stats, item: w2 }))) return false;
       if (reqTalisman) return Boolean(w1 && /\btalisman\b/i.test(bn));
       if (reqQuarterstaff) {
         const unarmedHollowPalm = !w1 && !w2;
@@ -149,16 +154,16 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
         );
       }
       if (reqMaceOnly) {
-        if (effectiveSkillWeapons?.length) {
-          return effectiveSkillWeapons.some((t) =>
+        if (candidateWeapons?.length) {
+          return candidateWeapons.some((t) =>
             matchesPoe2WeaponType(t, { weaponStats: w1Stats, item: w1, usingShield: w2Shield }),
           );
         }
         return Boolean(wt === 'Mace' || /\b(?:mace|maul|club|hammer|greathammer)\b/i.test(bn));
       }
       if (reqCrossbow) {
-        if (isGrenadeMain && canUseGrenadesWithAnyMartialWeapon && effectiveSkillWeapons?.length) {
-          return effectiveSkillWeapons.some((t) =>
+        if (isGrenadeMain && canUseGrenadesWithAnyMartialWeapon && candidateWeapons?.length) {
+          return candidateWeapons.some((t) =>
             matchesPoe2WeaponType(t, { weaponStats: w1Stats, item: w1, usingShield: w2Shield }),
           );
         }
@@ -172,16 +177,11 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
         return true;
       }
       if (reqBow) return Boolean(wt === 'Bow' || /\bbow\b/i.test(bn));
-      if (effectiveSkillWeapons?.length) {
-        const mainOk = effectiveSkillWeapons.some((t) =>
+      if (candidateWeapons?.length) {
+        const mainOk = candidateWeapons.some((t) =>
           matchesPoe2WeaponType(t, { weaponStats: w1Stats, item: w1, usingShield: w2Shield }),
         );
         if (!mainOk) return false;
-        if (isDualWieldSet && (reqDualWieldOnly || reqBothHands)) {
-          return effectiveSkillWeapons.some((t) =>
-            matchesPoe2WeaponType(t, { weaponStats: w2Stats, item: w2, usingShield: false }),
-          );
-        }
         return true;
       }
       return true;

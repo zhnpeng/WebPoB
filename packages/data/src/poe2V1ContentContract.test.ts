@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import type { Poe2RunesDataset } from '@webpob/core';
+import { KeywordFlag, type Poe2RunesDataset } from '@webpob/core';
 import {
   baseMatchesEquipmentSlot,
   registerBaseItems,
@@ -308,6 +308,72 @@ describe('Round 1 gem and tree data regressions', () => {
       expect(actual[2].cls).toEqual(legacy);
     } finally {
       fs.rmSync(temporary, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Round 2 authoritative GGG 1.0.0.1 damage contracts', () => {
+  const payload = readJson<CompactGemsPayload>('poe2-gems.json');
+  const byId = new Map(payload.gems.map(g => [g.id, g]));
+
+  it.each([
+    ['poe2_viperstrike', KeywordFlag.Poison],
+    ['poe2_serpentbearer', KeywordFlag.Poison],
+    ['poe2_vipersbite', KeywordFlag.Poison],
+    ['poe2_guillotine', KeywordFlag.Bleed],
+    ['poe2_bloodiedblade', KeywordFlag.Bleed],
+    ['poe2_gladiatorsprowess', KeywordFlag.Bleed],
+  ] as const)('scopes %s magnitude modifiers to their named ailment', (id, keyword) => {
+    const gem = byId.get(id)!;
+    const magnitude = [...(gem.cmods ?? []), ...(gem.qmods ?? [])].filter(m => m.n === 'AilmentMagnitude');
+    expect(magnitude.length).toBeGreaterThan(0);
+    for (const mod of magnitude) expect(mod.k).toBe(keyword);
+    if (id === 'poe2_viperstrike') {
+      expect(gem.cmods!.some(m => m.n === 'AilmentMagnitude' && m.k === keyword)).toBe(true);
+      expect(gem.qmods!.some(m => m.n === 'AilmentMagnitude' && m.k === keyword)).toBe(true);
+    }
+  });
+
+  it.each([
+    ['poe2_candlemakersincinerate', 'FireDot', [11.65, 348.4333, 1248.6167]],
+    ['poe2_soulextraction', 'ChaosDot', [2.5833, 151.6, 789.3667]],
+    ['poe2_soulextraction', 'ChaosDotDecayBonus', [25.9, 1515.9667, 7893.6]],
+    ['poe2_bloodpool', 'PhysicalDot', [9.1667, 536.9, 2795.65]],
+  ] as const)('preserves exact %s %s at every level', (id, key, expected) => {
+    const gem = byId.get(id)!;
+    for (let level = 1; level <= 40; level++) {
+      if (level !== 20) expect(gem.ls?.[level]?.sdata?.[key], id + ':' + level).toBeGreaterThan(0);
+      const data = { ...gem.sdata, ...gem.ls?.[level]?.sdata };
+      expect(data[key], id + ':' + level).toBeGreaterThan(0);
+      if ([1, 20, 30].includes(level)) expect(data[key]).toBe(expected[[1, 20, 30].indexOf(level)]);
+    }
+    const hydrated = registerGemsData('poe2', payload).find(g => g.id === id)!;
+    for (const [index, level] of [1, 20, 30].entries()) {
+      const data = { ...hydrated.skillData, ...hydrated.levelScaling?.[level]?.skillData };
+      expect(data[key]).toBe(expected[index]);
+    }
+  });
+
+  it('preserves native Shield Throw base damage and per-15 Armour plus Evasion modifiers', () => {
+    const gem = byId.get('poe2_shieldthrow')!;
+    for (const [level, min, max] of [[1, 3, 5], [20, 20, 29], [30, 34, 51]]) {
+      const data = { ...gem.sdata, ...gem.ls?.[level!]?.sdata };
+      expect(data.setOffHandPhysicalMin).toBe(min);
+      expect(data.setOffHandPhysicalMax).toBe(max);
+    }
+    for (const [name, value] of [['PhysicalMin', 3], ['PhysicalMax', 5]] as const) {
+      expect(gem.cmods).toContainEqual(expect.objectContaining({
+        n: name, t: 'BASE', v: value,
+        tags: expect.arrayContaining([
+          { type: 'Condition', var: 'OffHandAttack' },
+          { type: 'PerStat', stat: 'ArmourEvasionOnWeapon 2', div: 15 },
+        ]),
+      }));
+    }
+    // The only other 1.0 ShieldSkill without base damage is non-damaging Arcane Parry.
+    for (const entry of payload.gems.filter(g => g.stypes?.includes('ShieldSkill'))) {
+      expect(typeof entry.sdata?.setOffHandPhysicalMin === 'number' ||
+        entry.cmods?.some(m => m.n === 'DealNoDamage' && m.v === true), entry.id).toBe(true);
     }
   });
 });
