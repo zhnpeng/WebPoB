@@ -878,6 +878,10 @@ export interface CalcOffenceOutput {
   triggerRate?: number;
   manaCost: number;
   manaPerSecond: number;
+  /** Continuous Life cost per second for channeling/per-minute skills converted to Life. */
+  lifePerSecond?: number;
+  /** Continuous Energy Shield cost per second for channeling/per-minute skills converted to ES. */
+  energyShieldPerSecond?: number;
   /** Upfront Life cost per use (e.g. Exsanguinate, Reap, Blood Rage, Lifetap, Blood Magic). */
   lifeCost?: number;
 }
