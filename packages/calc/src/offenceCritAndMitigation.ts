@@ -20,6 +20,7 @@ import { DMG_BIT, ELE_MASK } from './damageConversion.js';
 import type { SpecialUniqueGearResult } from './equipmentAndFlasks.js';
 import { ModDB } from './modDb.js';
 import { computeEffectiveEnemyResistance, computePoe2CritMultiplier } from './offenceUpgrade.js';
+import { resolvePoe2ArmourBreak } from './setupConfigAndCharges.js';
 import type { PostPoolUniqueResult, PreStatUniqueResult } from './uniqueMechanicsRuntime.js';
 
 /** PoB1 caps the inverted branch at 100%, independently of the normal resistance cap. */
@@ -611,21 +612,15 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
   const damageTakenIncByType: Partial<Record<DamageType, number>> = {};
   const damageTakenMoreByType: Partial<Record<DamageType, number>> = {};
 
-  const poe2ArmourBroken =
-    build.game === 'poe2' &&
-    Boolean(
-      build.config.rawInputs?.conditionEnemyArmourBroken ||
-        build.config.rawInputs?.enemyIsArmourBroken ||
-        groupEnemyDb.getEvalContext().conditions.ArmourBroken ||
-        skillDb.getEvalContext().conditions.EnemyArmourBroken,
-    );
+  const { enabled: poe2ArmourBroken, fullyBroken: poe2ArmourFullyBroken,
+    brokenAmount, canBreakBelowZero } = resolvePoe2ArmourBreak(build, skillDb, groupEnemyDb, flags, kwFlags);
   // PoE 2 1.0 Fully Broken Armour base 25% scales with FullyBrokenArmourEffect.
   // and applies to Physical (or all hits / specific elements via ArmourBreak*DamageTaken flags).
-  const poe2ArmourBrokenEffect = poe2ArmourBroken
+  const poe2ArmourBrokenEffect = poe2ArmourFullyBroken
     ? 25 * Math.max(0, 1 + skillDb.sum('INC', 'FullyBrokenArmourEffect', flags, kwFlags) / 100)
     : 0;
   const poe2ArmourBreakAllHits =
-    poe2ArmourBroken && skillDb.flag('FullyBrokenArmourIncreasesAllDamageFromHits', flags, kwFlags);
+    poe2ArmourFullyBroken && skillDb.flag('FullyBrokenArmourIncreasesAllDamageFromHits', flags, kwFlags);
 
   for (const dt of DAMAGE_TYPES) {
     const isEle = dt === 'Fire' || dt === 'Cold' || dt === 'Lightning';
@@ -718,17 +713,19 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
     if (dt === 'Physical') {
       typeDmgTakenInc += groupEnemyDb.sum('INC', 'PhysicalDamageTaken', flags, kwFlags);
       typeDmgTakenMore *= groupEnemyDb.more('PhysicalDamageTaken', flags, kwFlags);
-      if (poe2ArmourBroken) {
+      if (poe2ArmourFullyBroken) {
         typeDmgTakenInc += poe2ArmourBrokenEffect;
       }
-      const eArm = poe2ArmourBroken
-        ? 0
-        : Math.max(
-            0,
-            (build.config.enemyArmour + groupEnemyDb.sum('BASE', 'Armour')) *
-              Math.max(0, 1 + groupEnemyDb.sum('INC', 'Armour') / 100) *
-              groupEnemyDb.more('Armour'),
-          );
+      const baseEnemyArmour = Math.max(
+        0,
+        (build.config.enemyArmour + groupEnemyDb.sum('BASE', 'Armour')) *
+          Math.max(0, 1 + groupEnemyDb.sum('INC', 'Armour') / 100) *
+          groupEnemyDb.more('Armour'),
+      );
+      const armourFloor = canBreakBelowZero ? -baseEnemyArmour : 0;
+      const eArm = !poe2ArmourBroken ? baseEnemyArmour
+        : brokenAmount >= 1 ? Math.max(armourFloor, baseEnemyArmour - brokenAmount)
+        : armourFloor;
       const isEnemyCrushed =
         (skillDb.flag('CrushesEnemiesOnHit', flags, kwFlags) ||
           Boolean(build.config.rawInputs?.conditionEnemyCrushed) ||
@@ -742,12 +739,15 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
         100;
       const pdrFloor = build.game === 'poe2' ? -1.0 : 0;
       const pdrCap = 0.75;
-      if ((eArm > 0 || baseEnemyPdr !== 0) && rawAvg > 0) {
+      if ((eArm !== 0 || baseEnemyPdr !== 0) && rawAvg > 0) {
         // Fist of War modifies the physical hit before armour is evaluated.
         // Its damage multiplier is applied after this pass, so scale only the
         // hit used by the armour formula here, using the same exert attack rate.
         const armourHit = rawAvg * doubleDamageMult * poe1FistOfWarHitEffect;
-        const armPdrNonCrit = eArm > 0 ? eArm / (eArm + ruleset.armourFormulaFactor * armourHit) : 0;
+        // Signed armour uses its magnitude in the denominator for both hit branches.
+        const armourReduction = (hit: number) => eArm === 0 ? 0
+          : eArm / (Math.abs(eArm) + ruleset.armourFormulaFactor * hit);
+        const armPdrNonCrit = armourReduction(armourHit);
         const ignorePdr = skillDb.sum('BASE', 'ChanceToIgnoreEnemyPhysicalDamageReduction', flags, kwFlags);
         const legacyIgnorePdr = build.game === 'poe1'
           ? skillDb.sum('BASE', 'EnemyPhysicalDamageReductionIgnoreChance', flags, kwFlags) +
@@ -769,8 +769,8 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
         const pdrNonCrit = effectivePdr(armPdrNonCrit);
         const critFactor = neverCrit || noCritExtra ? 1 : Math.max(1, critMultiplier / 100);
         const critFrac = neverCrit || noCritExtra ? 0 : critChance / 100;
-        if (eArm > 0 && critFrac > 0 && critFactor > 1) {
-          const armPdrCrit = eArm / (eArm + ruleset.armourFormulaFactor * armourHit * critFactor);
+        if (eArm !== 0 && critFrac > 0 && critFactor > 1) {
+          const armPdrCrit = armourReduction(armourHit * critFactor);
           const pdrCrit = effectivePdr(armPdrCrit);
           const weightedPhys = (1 - critFrac) * (1 - pdrNonCrit) + critFrac * critFactor * (1 - pdrCrit);
           enemyFactor = weightedPhys / effectiveCritMultiplier;
@@ -782,7 +782,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
       typeDmgTakenInc += groupEnemyDb.sum('INC', ['ElementalDamageTaken', `${dt}DamageTaken`], flags, kwFlags);
       typeDmgTakenMore *= groupEnemyDb.more(['ElementalDamageTaken', `${dt}DamageTaken`], flags, kwFlags);
       if (
-        poe2ArmourBroken &&
+        poe2ArmourFullyBroken &&
         (poe2ArmourBreakAllHits || skillDb.flag(`ArmourBreak${dt}DamageTaken`, flags, kwFlags))
       ) {
         typeDmgTakenInc += poe2ArmourBrokenEffect;

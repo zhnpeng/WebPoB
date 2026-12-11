@@ -25,6 +25,7 @@ import { isMartialArtistSkill, martialArtistOption } from './poe2/martialArtistR
 import { ModDB } from './modDb.js';
 import { isMinionSupportCombatStat } from './actorBusRuntime.js';
 import { parseModLines } from './modParser.js';
+import { primePoe2ArmourBreakConditions } from './setupConfigAndCharges.js';
 import {
   computeSkillInstanceCountMultiplier,
   evaluatePoe2AlternateQualityBuffs,
@@ -164,13 +165,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       (id) => getGemById('poe2', id));
   }
 
-  if (build.game === 'poe2' && build.config.rawInputs?.conditionEnemyArmourBroken &&
-    Number(build.config.rawInputs.multiplierArmourBreak ?? 0) < 1) {
-    // The Armour Broken checkbox defaults to Fully Broken Armour; an explicit
-    // positive broken amount selects partial break instead (ConfigOptions).
-    skillDb.setCondition('EnemyArmourFullyBroken', true);
-    groupEnemyDb.setCondition('ArmourFullyBroken', true);
-  }
+  primePoe2ArmourBreakConditions(build, skillDb, groupEnemyDb);
   if (build.game === 'poe2') {
     // Unlike PoE 1's attack-only Intimidate, PoB 2 applies its enemy damage
     // taken modifier to every damage source, including spells and ailments.

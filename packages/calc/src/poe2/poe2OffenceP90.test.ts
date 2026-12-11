@@ -809,7 +809,8 @@ describe('PoE 2 player offence parity mechanisms', () => {
     build.skills[0]!.gems.push(gem('poe2_exploitweaknesssupport', { level: 1 }));
     expect(calculateBuild(build).offence.averageHit / before).toBeCloseTo(1.4, 2);
     build.config.rawInputs.multiplierArmourBreak = 100;
-    expect(calculateBuild(build).offence.averageHit).toBeCloseTo(before, 1);
+    // Partial break disables both Exploit Weakness and the base 25% fully broken hit bonus.
+    expect(calculateBuild(build).offence.averageHit).toBeCloseTo(before / 1.25, 1);
   });
 
   it('enemy Frozen activates non-negative elemental resistance ignoring hits', () => {

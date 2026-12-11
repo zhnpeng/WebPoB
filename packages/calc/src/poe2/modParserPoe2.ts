@@ -2711,6 +2711,19 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
 
   // Buildup, Stun/Ailment Threshold, Armour Break, Duration, Projectile Speed
   {
+    pattern: /^You can Break Enemy Armour to below 0$/i,
+    build: (_, src) => [mkMod('CanArmourBreakBelowZero', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Break Armour equal to (\d+)% of Hit Damage dealt$/i,
+    build: (_, src) => [mkMod('CanArmourBreak', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Projectiles Pierce enemies with Fully Broken Armour$/i,
+    build: (_, src) => [{ ...mkMod('PierceCount', 'BASE', 1, src),
+      tags: [{ type: 'Condition', var: 'EnemyArmourBroken' }] }],
+  },
+  {
     pattern: /^(?:Causes )?(\d+)% increased (?:Projectile )?(Stun|Freeze|Pin|Electrocute|Immobilisation) [Bb]uildup(?: with .+)?$/i,
     build: (m, src) => [mkMod(`${m[2]}Buildup`, 'INC', Number(m[1]), src)],
   },

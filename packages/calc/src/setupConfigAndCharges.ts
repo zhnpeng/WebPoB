@@ -21,6 +21,38 @@ import { isPoe2MetaGemDefinition, resolveEffectiveBuffGemLevel } from './multiPa
 import { resolveEffectiveChargesAndRage } from './offenceUpgrade.js';
 import { hasConfiguredPoe2Companion } from './skillActorRuntime.js';
 
+/** Share PoE 2 config interpretation across setup, skill conditions and hit mitigation. */
+export function resolvePoe2ArmourBreak(
+  build: Build, db: ModDB, enemyDb: ModDB, flags = 0, keywordFlags = 0,
+): { enabled: boolean; fullyBroken: boolean; brokenAmount: number; canBreakBelowZero: boolean } {
+  const rawInputs = build.config.rawInputs;
+  const brokenAmount = Math.max(0, Math.trunc(Number(rawInputs?.multiplierArmourBreak ?? 0) || 0));
+  const configured = rawInputs?.conditionEnemyArmourBroken ??
+    rawInputs?.enemyIsArmourBroken ?? rawInputs?.conditionEnemyArmourFullyBroken;
+  const enabled = build.game === 'poe2' && Boolean(configured ?? (
+    db.getEvalContext().conditions.EnemyArmourFullyBroken ||
+    db.getEvalContext().conditions.EnemyArmourBroken ||
+    enemyDb.getEvalContext().conditions.ArmourFullyBroken ||
+    enemyDb.getEvalContext().conditions.ArmourBroken
+  ));
+  // PoB 2 be5bcfb ConfigOptions:1696 replaces the original flag AND its tags
+  // (ModList:ReplaceModInternal). A positive custom amount disables Fully Broken
+  // even with CanArmourBreakBelowZero, including when remaining armour is <= 0.
+  return { enabled, fullyBroken: enabled && brokenAmount < 1, brokenAmount,
+    canBreakBelowZero: build.game === 'poe2' && db.flag('CanArmourBreakBelowZero', flags, keywordFlags) };
+}
+
+export function primePoe2ArmourBreakConditions(build: Build, db: ModDB, enemyDb: ModDB): void {
+  if (build.game !== 'poe2') return;
+  const { enabled, fullyBroken } = resolvePoe2ArmourBreak(build, db, enemyDb);
+  db.setCondition('EnemyArmourFullyBroken', fullyBroken);
+  // Legacy parser suffixes use EnemyArmourBroken for Fully Broken Armour only.
+  db.setCondition('EnemyArmourBroken', fullyBroken);
+  enemyDb.setCondition('ArmourFullyBroken', fullyBroken);
+  enemyDb.setCondition('ArmourBroken', fullyBroken);
+  enemyDb.setCondition('ArmourPartiallyBroken', enabled && !fullyBroken);
+}
+
 /** Prime explicit combat state before aura and buff evaluation; typed controls override imported inputs. */
 export function primeCombatStancesAndResources(cfg: BuildConfig, db: ModDB, enemyDb: ModDB): void {
   const stance = String(cfg.stance ?? cfg.rawInputs?.bloodSandStance ?? cfg.rawInputs?.stance ?? '').trim().toLowerCase();
@@ -134,6 +166,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     shieldLocalEs, slotAttrReqs, beltCharmSlots, corruptedEquippedCount,
     tree, uniqueGearResult,
   } = input;
+  primePoe2ArmourBreakConditions(build, db, auraEnemyDb);
   if (build.game === 'poe1') {
     const pantheonMajor = cfg.pantheonMajor ?? 'None';
     if (pantheonMajor === 'Solaris') {
