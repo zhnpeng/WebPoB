@@ -4426,6 +4426,234 @@ Attribute Requirements can be satisfied by 20% of Omniscience
   });
 }
 
+async function verifyPassiveAllocationOrder(port, viewport) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    const state = 'window.__WEBPOB_STATE__()';
+    const metrics = 'window.__WEBPOB_TREE_METRICS__';
+    const control = id => visible(`[data-testid="${id}"]`);
+    const toggle = control(viewport.mobile ? 'mobile-tree-allocation-order-btn' : 'tree-allocation-order-btn');
+    const labels = { 'zh-CN': '加点顺序', 'zh-TW': '點法順序', en: 'Allocation Order' };
+    const evidence = {};
+    const assert = (condition, message) => { if (!condition) throw new Error(message); };
+    const frames = () => cdp.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    const ready = (game, locale) => waitForBrowser(cdp, `document.documentElement.lang === ${JSON.stringify(locale)} &&
+      ${state}.build.game === ${JSON.stringify(game)} && ${state}.calcReady && !${state}.dataLoading &&
+      ${metrics}?.game === ${JSON.stringify(game)} && typeof ${metrics}.getAllocationOrderMap === 'function' &&
+      document.querySelector('main canvas')?.getBoundingClientRect().width > 0`, `${game} ${locale} allocation order ready`);
+    const switchGame = async (game, locale) => {
+      if (await cdp.evaluate(`${state}.build.game`) !== game) {
+        await setMobileMenu(cdp, viewport, true);
+        await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('header button')).find(b =>
+          b.getClientRects().length && b.textContent.trim() === '${game === 'poe2' ? 'PoE 2' : 'PoE 1'}')`, `Switch to ${game}`);
+        await setMobileMenu(cdp, viewport, false);
+      }
+      await ready(game, locale);
+    };
+    const coldSample = async (game, locale) => {
+      await cdp.send('Page.navigate', { url: 'about:blank' });
+      await waitForBrowser(cdp, `location.href === 'about:blank'`, 'fresh sample document');
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${locale}` });
+      await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().calcReady && !${state}.dataLoading`, 'default sample');
+      await switchGame(game, locale);
+      assert(await cdp.evaluate(`${state}.showAllocationOrder === false`), `${game} sample must start with allocation order OFF`);
+    };
+    const checkToggle = async (locale, enabled) => {
+      if (viewport.mobile) await setTreeToolsOpen(cdp, viewport, true);
+      await waitForBrowser(cdp, `Boolean(${toggle})`, `${locale} allocation order toggle`);
+      const actual = await cdp.evaluate(`({ text: (${toggle}).textContent.trim(), pressed: (${toggle}).getAttribute('aria-pressed'),
+        enabled: ${state}.showAllocationOrder, sliders: document.querySelector('main canvas').parentElement.querySelectorAll('input[type="range"]').length })`);
+      assert(actual.text === labels[locale], `${locale} toggle label: ${JSON.stringify(actual)}`);
+      assert(actual.pressed === String(enabled) && actual.enabled === enabled, `${locale} toggle state: ${JSON.stringify(actual)}`);
+      assert(actual.sliders === 0, 'Allocation order workspace must not contain a playback slider');
+      if (viewport.mobile) await setTreeToolsOpen(cdp, viewport, false);
+    };
+    const setOrder = async (locale, enabled) => {
+      await checkToggle(locale, !enabled);
+      if (viewport.mobile) await setTreeToolsOpen(cdp, viewport, true);
+      await cdpClick(cdp, viewport, toggle, `${locale} allocation order ${enabled ? 'ON' : 'OFF'}`);
+      await waitForBrowser(cdp, `${state}.showAllocationOrder === ${enabled}`, 'allocation order state transition');
+      await checkToggle(locale, enabled);
+    };
+    const readMap = async (context, expectedCount) => {
+      const snapshot = await cdp.evaluate(`({ map: ${metrics}.getAllocationOrderMap(), count: ${state}.allocationOrderCount,
+        ascCount: ${state}.ascendancyAllocationOrderCount })`);
+      const primary = Object.values(snapshot.map).filter(entry => ['shared', 'set1', 'set2'].includes(entry.kind));
+      const steps = primary.map(entry => entry.step).sort((a, b) => a - b);
+      assert(primary.length > 0, `${context}: primary order must be non-empty`);
+      assert(JSON.stringify(steps) === JSON.stringify(Array.from({ length: primary.length }, (_, i) => i + 1)), `${context}: primary steps have gaps or duplicates: ${steps}`);
+      assert(snapshot.count === primary.length, `${context}: store count disagrees with canvas map`);
+      assert(Object.values(snapshot.map).filter(entry => ['asc', 'bloodline'].includes(entry.kind)).length === snapshot.ascCount,
+        `${context}: ascendancy count disagrees with canvas map`);
+      if (expectedCount !== undefined) assert(snapshot.count === expectedCount, `${context}: expected ${expectedCount} steps, got ${snapshot.count}`);
+      return snapshot.map;
+    };
+    const closeDetails = async () => {
+      const close = visible('[data-testid="mobile-node-detail-card"] button[aria-label]');
+      if (viewport.mobile && await cdp.evaluate(`Boolean(${close})`)) {
+        await cdpClick(cdp, viewport, close, 'Close mobile node details');
+        await waitForBrowser(cdp, `!(${control('mobile-node-detail-card')})`, 'mobile node details closed');
+      }
+    };
+    const nodePoint = async nodeId => {
+      await closeDetails();
+      assert(await cdp.evaluate(`${metrics}.getVisibleNodeInfo(${nodeId}) !== null && ${metrics}.centerOnNode(${nodeId})`), `Node ${nodeId} must be visible`);
+      await frames();
+      return waitForBrowser(cdp, `(() => {
+        const p = ${metrics}.getNodeClientPos(${nodeId});
+        const canvas = document.querySelector('main canvas'), r = canvas.getBoundingClientRect();
+        return p && Math.abs(p.x - (r.left + r.width / 2)) < 2 && Math.abs(p.y - (r.top + r.height / 2)) < 2 &&
+          document.elementFromPoint(p.x, p.y) === canvas ? p : null;
+      })()`, `centered, unobstructed canvas node ${nodeId}`);
+    };
+    const clickNode = async (nodeId, description) => {
+      const point = await nodePoint(nodeId);
+      await cdpClick(cdp, viewport, `document.querySelector('main canvas')`, description);
+      return point;
+    };
+    const badge = async (nodeId, step, locale) => {
+      const point = await nodePoint(nodeId);
+      if (viewport.mobile) await cdpClick(cdp, viewport, `document.querySelector('main canvas')`, 'Inspect numbered node');
+      else {
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x + 48, y: point.y + 48 });
+        await frames();
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+      }
+      const selector = `[data-testid="${viewport.mobile ? 'mobile-node-detail-card' : 'tree-node-tooltip'}"] [data-testid="tree-node-order-badge"]`;
+      const text = await waitForBrowser(cdp, `(${visible(selector)})?.textContent.trim()`, `${locale} visible order badge`);
+      assert(text === `${labels[locale]} #${step}`, `${locale} step badge must be localized exactly, got ${JSON.stringify(text)}`);
+      await inspectFunctionalTab(cdp, `${locale} numbered node ${viewport.name}`, issues);
+      await closeDetails();
+      return text;
+    };
+    const paint = async mode => {
+      const button = control(`${viewport.mobile ? 'mobile-poe2' : 'poe2'}-points-${mode}`);
+      await cdpClick(cdp, viewport, button, `Paint ${mode}`);
+      await waitForBrowser(cdp, `(${button}).getAttribute('aria-pressed') === 'true'`, `paint ${mode} selected`);
+    };
+
+    try {
+      await coldSample('poe2', 'zh-CN');
+      await setOrder('zh-CN', true);
+      evidence.sampleCount = Object.keys(await readMap('PoE 2 sample')).length;
+      if (!viewport.mobile) {
+        try {
+          await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
+          await frames();
+          const layout = await cdp.evaluate(`(() => {
+            const bar = document.querySelector('[data-testid="tree-top-bar"]'), r = bar.getBoundingClientRect();
+            const controls = Array.from(bar.querySelectorAll('button, input, select')).filter(el => el.getClientRects().length)
+              .map(el => ({ id: el.dataset.testid || el.tagName, rect: el.getBoundingClientRect() })).filter(el => el.rect.width > 0 && el.rect.height > 0);
+            const overlaps = [];
+            for (let i = 0; i < controls.length; i++) for (let j = i + 1; j < controls.length; j++) {
+              const a = controls[i].rect, b = controls[j].rect;
+              if (Math.min(a.right, b.right) > Math.max(a.left, b.left) && Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top))
+                overlaps.push([controls[i].id, controls[j].id]);
+            }
+            return { height: r.height, count: controls.length, overlaps, overflow: bar.scrollWidth > bar.clientWidth,
+              outside: controls.filter(({ rect: c }) => c.left < r.left || c.right > r.right || c.top < r.top || c.bottom > r.bottom).map(c => c.id),
+              toggle: controls.some(c => c.id === 'tree-allocation-order-btn') };
+          })()`);
+          assert(layout.toggle && layout.count > 1 && layout.height > 0 && layout.height <= 44 && !layout.overflow &&
+            layout.overlaps.length === 0 && layout.outside.length === 0, `1280x720 single-row tree bar: ${JSON.stringify(layout)}`);
+          await inspectFunctionalTab(cdp, 'Allocation order desktop 1280x720', issues);
+          evidence.compactDesktop = layout;
+        } finally {
+          await cdp.send('Emulation.setDeviceMetricsOverride', { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: false });
+          await frames();
+        }
+      }
+
+      // These shipped 1.0 nodes form a unique three-step path from the sample's
+      // Sorceress root, a WS I continuation, and an independent WS II root branch.
+      // Read the actual adjacency; do not invent a metrics API or write store state.
+      const tree = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'apps/web/public/data/poe2-tree-1_0.json'), 'utf8'));
+      const nodes = new Map(tree.nodes.map(node => [node.id, node]));
+      const chain = [44871, 30346, 29695], ws1 = 43736, ws2 = 4739;
+      const root = tree.classStartNodeIds.Sorceress;
+      for (const [from, to] of [[root, chain[0]], [chain[0], chain[1]], [chain[1], chain[2]], [chain[2], ws1], [root, ws2]]) {
+        assert(nodes.get(from)?.adj.includes(to), `Allocation fixture edge ${from} -> ${to} changed`);
+      }
+      assert(await cdp.evaluate(`${state}.build.classId === 'Sorceress' && JSON.parse(localStorage.getItem('webpob_state_v1')).build.tree.treeVersion === '1_0'`),
+        'Allocation fixture requires the shipped Sorceress 1.0 sample');
+      await setTreeToolsOpen(cdp, viewport, true);
+      await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('main button')).find(b => b.getClientRects().length && b.textContent.trim() === '重置天赋')`, 'Reset Tree');
+      await waitForBrowser(cdp, `${state}.allocationOrderCount === 0 && ${state}.ascendancyAllocationOrderCount === 0 && ${state}.calcReady`, 'empty allocation order after reset');
+      assert(Object.keys(await cdp.evaluate(`${metrics}.getAllocationOrderMap()`)).length === 0, 'Reset must clear all canvas order badges');
+      await paint('normal');
+      await clickNode(chain[2], 'Allocate three-node path on canvas');
+      await waitForBrowser(cdp, `${state}.allocationOrderCount === 3 && ${state}.calcReady`, 'exact three-node path allocation');
+      let map = await readMap('Three-node chain', 3);
+      for (const [i, nodeId] of chain.entries()) assert(map[nodeId]?.step === i + 1 && map[nodeId].kind === 'shared', `Chain node ${nodeId} must have shared step ${i + 1}`);
+      await closeDetails();
+      await paint('set1');
+      await clickNode(ws1, 'Allocate Weapon Set I continuation');
+      await waitForBrowser(cdp, `${state}.allocationOrderCount === 4 && ${state}.calcReady`, 'four primary steps including WS I');
+      map = await readMap('Weapon Set I', 4);
+      assert(map[ws1]?.step === 4 && map[ws1].label === '4' && map[ws1].kind === 'set1', 'WS I must continue primary numbering at 4');
+      await closeDetails();
+      await paint('set2');
+      await clickNode(ws2, 'Allocate independent Weapon Set II root branch');
+      await waitForBrowser(cdp, `${state}.allocationOrderCount === 5 && ${state}.calcReady`, 'five primary steps including WS II');
+      map = await readMap('Weapon Set II', 5);
+      assert(map[ws2]?.step === 5 && map[ws2].label === '5' && map[ws2].kind === 'set2', 'WS II must continue primary numbering at 5');
+      await closeDetails();
+      await paint('normal');
+      evidence.cnBadge = await badge(chain[1], 2, 'zh-CN');
+      await nodePoint(chain[1]);
+      await cdpUnallocateCanvasNode(cdp, viewport, `document.querySelector('main canvas')`, 'Delete earlier shared branch node');
+      await waitForBrowser(cdp, `${state}.allocationOrderCount === 2 && ${state}.calcReady`, 'branch deletion removes three nodes');
+      map = await readMap('Deletion topological repair', 2);
+      assert(map[chain[0]]?.step === 1 && map[ws2]?.step === 2 && map[ws2].kind === 'set2' &&
+        !map[chain[1]] && !map[chain[2]] && !map[ws1], 'Deletion must preserve the independent branch and renumber its old step 5 to 2');
+      evidence.afterDeletion = map;
+      await closeDetails();
+      await inspectFunctionalTab(cdp, 'PoE 2 allocation/deletion', issues);
+
+      const exported = map;
+      const exactSteps = value => Object.entries(value).map(([id, entry]) => [id, entry.step]).sort(([a], [b]) => Number(a) - Number(b));
+      const hash = await withClipboardLock(cdp, async () => {
+        await cdpClick(cdp, viewport, visible('header button[title^="复制直达分享链接"]'), 'Copy Share URL');
+        return waitForBrowser(cdp, `location.hash.startsWith('#pob=') && location.hash.length > 10 ? location.hash : null`, 'share hash generated by TopBar');
+      });
+      const xml = inflateSync(Buffer.from(decodeURIComponent(hash.slice(5)), 'base64url')).toString('utf8');
+      assert(/webpobAllocationOrder="[^"]+"/.test(xml), 'Share XML must carry explicit allocation order');
+      const ascCount = await cdp.evaluate(`${state}.ascendancyAllocationOrderCount`);
+      if (ascCount > 0) assert(/webpobAscendancyOrder="[^"]+"/.test(xml), 'Share XML must carry allocated ascendancy order');
+      await cdp.send('Page.navigate', { url: 'about:blank' });
+      await waitForBrowser(cdp, `location.href === 'about:blank'`, 'fresh share import document');
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW${hash}` });
+      await ready('poe2', 'zh-TW');
+      await waitForBrowser(cdp, `${state}.showAllocationOrder === true && ${state}.allocationOrderCount === 2`, 'shared order auto-enabled without local storage');
+      const restored = await readMap('Cold share round-trip', 2);
+      assert(JSON.stringify(exactSteps(restored)) === JSON.stringify(exactSteps(exported)), 'Share round-trip changed exact node-to-step mapping');
+      for (const id of Object.keys(exported)) assert(restored[id].kind === exported[id].kind && restored[id].label === exported[id].label, `Share round-trip changed badge ${id}`);
+      await checkToggle('zh-TW', true);
+      evidence.twBadge = await badge(chain[0], 1, 'zh-TW');
+      await setOrder('zh-TW', false);
+      await setOrder('zh-TW', true);
+      await inspectFunctionalTab(cdp, 'PoE 2 zh-TW cold share', issues);
+      evidence.roundTripSteps = exactSteps(restored);
+
+      await coldSample('poe2', 'en');
+      await setOrder('en', true);
+      await readMap('PoE 2 English sample');
+      await inspectFunctionalTab(cdp, 'PoE 2 English allocation order', issues);
+      await switchGame('poe1', 'en');
+      assert(await cdp.evaluate(`${state}.showAllocationOrder === false`), 'Switching to the PoE 1 sample must reset allocation order OFF');
+      await setOrder('en', true);
+      evidence.poe1Count = Object.keys(await readMap('PoE 1 parity')).length;
+      await inspectFunctionalTab(cdp, 'PoE 1 English allocation order', issues);
+      return evidence;
+    } finally {
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: viewport.width, height: viewport.height, deviceScaleFactor: viewport.mobile ? 2 : 1, mobile: viewport.mobile,
+      });
+    }
+  });
+}
+
 async function verifyIssue21TreeCanvasLayout(port, viewport) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
     const evidence = {};
@@ -7302,6 +7530,7 @@ function getFunctionalDefinitions(builds = [], gameFilter = 'all') {
     ...poe2V1Definitions({ functionalViewport, cdpClick, waitForBrowser, inspectFunctionalTab,
       navButton, visible, setMobileMenu, withClipboardLock, baseUrl: BASE_URL }),
     ['both', 'fn-issue21-tree-canvas-layout', 'Issue #21 Option A Passive Tree Canvas Space, Single-Row Bar, Tools Popover, Camera Controls, Sidebar Collapse & Focus Mode (Desktop 1440x860 / 1280x720 & Mobile 390x844)', verifyIssue21TreeCanvasLayout],
+    ['both', 'fn-passive-allocation-order', 'Passive Tree Allocation Order mode, deletion topological repair, Weapon Set primary numbering & #pob= share round-trip (Desktop 1440x860 / 1280x720 & Mobile 390x844)', verifyPassiveAllocationOrder],
   ];
   return definitions.map(([game, id, title, verify, desktopOnly]) => ({
     game, id, title, verify, desktopOnly,
