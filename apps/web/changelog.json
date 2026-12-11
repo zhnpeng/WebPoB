@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.8.2",
+    "date": "2026-12-11",
+    "notes": {
+      "zh-CN": [
+        "修复桌面端与移动端天赋退点交互（Issue #18）：桌面端左键点击已分配的普通小点 / 核心 / 基石 / 星团节点恢复直接退点（同时保留 Ctrl/⌘+点击快捷退点），点击可切换属性点 / 珠宝孔 / 专精时仍优先打开切换/配置弹窗防止误删整条分支；移动端点击任意已分配天赋打开底部详情卡并可通过红色「取消分配此节点」按钮一键退点（无需 Ctrl 键）",
+        "PoE 2 1.0 天赋与升华计算覆盖大幅提升：新增 1.0 新词缀与 Assassin / Infiltrator / Knight 升华核心节点及新基石解析（1.0 天赋树词缀未支持率降至 8.26%），同步补齐 Withering Disintegration、PoE 2 法术格挡上限、最近友军代承伤与 PoE 1 敌人抗性反转 100% 上限对齐"
+      ],
+      "zh-TW": [
+        "修復桌面端與行動端天賦退點互動（Issue #18）：桌面端左鍵點擊已配置的普通小點／核心／基石／星團節點恢復直接退點（同時保留 Ctrl/⌘+點擊快捷退點），點擊可切換屬性點／珠寶孔／專精時仍優先開啟切換／配置彈窗防止誤刪整條分支；行動端點擊任意已配置天賦開啟底部詳情卡並可透過紅色「取消配置此節點」按鈕一鍵退點（無需 Ctrl 鍵）",
+        "PoE 2 1.0 天賦與昇華計算覆蓋大幅提升：新增 1.0 新詞綴與 Assassin / Infiltrator / Knight 昇華核心節點及新基石解析（1.0 天賦樹詞綴未支援率降至 8.26%），同步補齊 Withering Disintegration、PoE 2 法術格擋上限、最近友軍代承傷與 PoE 1 敵人抗性反轉 100% 上限對齊"
+      ],
+      "en": [
+        "Fixed Desktop & Mobile Passive Unallocation UX (Issue #18): desktop left-click now directly toggles regular allocated Small / Notable / Keystone / Cluster nodes back off (while Ctrl/⌘+Click still works), whereas allocated PoE 2 selectable Attribute nodes, Jewel sockets, and Masteries continue opening their switcher/config modal to prevent accidental branch wipes; on mobile, tapping any allocated node opens the bottom detail card with a clear red Unallocate Node button (no Ctrl key required)",
+        "Expanded PoE 2 1.0 Passive & Ascendancy Calculation Coverage: added 1.0 modifier rules, 11 Assassin / Infiltrator / Knight ascendancy notables, and new keystone semantics (cutting 1.0 tree runtime unsupported rate to 8.26%), alongside Withering Disintegration, PoE 2 Spell Block cap parity, nearest-ally hit redirection, and PoE 1 inverted enemy resistance 100% cap parity"
+      ]
+    }
+  },
+  {
     "version": "0.8.1",
     "date": "2026-12-11",
     "notes": {

@@ -1416,10 +1416,10 @@ async function cdpClick(cdp, viewport, locatorJs, description, offset = { x: 0, 
 
 async function cdpUnallocateCanvasNode(cdp, viewport, locatorJs, description, offset = { x: 0, y: 0 }) {
   if (!viewport.mobile) {
-    await cdpClick(cdp, viewport, locatorJs, description, { ...offset, modifiers: 2 });
+    await cdpClick(cdp, viewport, locatorJs, description, { modifiers: 0, ...offset });
     return;
   }
-  await cdpClick(cdp, viewport, locatorJs, description + ' (inspect on mobile)', offset);
+  await cdpClick(cdp, viewport, locatorJs, description + ' (inspect on mobile)', { ...offset, modifiers: 0 });
   await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="mobile-node-unallocate-btn"]'))`, description + ' mobile unallocate control');
   await cdpClick(cdp, viewport, `document.querySelector('[data-testid="mobile-node-unallocate-btn"]')`, description + ' (confirm mobile unallocate)');
 }
@@ -2530,11 +2530,6 @@ async function verifyForeignTree(port, viewport) {
     await clickLeaf(fixture.ascendancyLeaf);
     const afterAsc = await preserve(beforeCount - 1, [fixture.ascendancyLeaf.id]);
     const beforeMainCalc = await settledCalcSnapshot(cdp);
-    if (!viewport.mobile) {
-      await focusNode(fixture.mainLeaf);
-      await cdpClick(cdp, viewport, `document.querySelector('main canvas')`, 'Plain click preserves allocated notable', { modifiers: 0 });
-      await preserve(beforeCount - 1, [fixture.ascendancyLeaf.id]);
-    }
     await clickLeaf(fixture.mainLeaf);
     const afterMain = await preserve(beforeCount - 2, [fixture.ascendancyLeaf.id, fixture.mainLeaf.id]);
     const afterMainCalc = await settledCalcSnapshot(cdp);
@@ -2561,6 +2556,7 @@ async function verifyForeignTree(port, viewport) {
     await cdpUnallocateCanvasNode(cdp, viewport, `document.querySelector('main canvas')`, 'Cut foreign-root connected branch', {
       x: (fixture.pruneProbe.x - fixture.mainLeaf.x) * 0.22,
       y: (fixture.pruneProbe.y - fixture.mainLeaf.y) * 0.22,
+      modifiers: 2,
     });
     await sleep(300);
     const pruned = await preserve(beforeCount - fixture.probeRemoved.length, fixture.probeRemoved);

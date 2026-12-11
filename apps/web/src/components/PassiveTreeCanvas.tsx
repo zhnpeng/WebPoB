@@ -2756,12 +2756,12 @@ export function PassiveTreeCanvas() {
     setJewelSearch('');
   };
 
-  const handleClusterNodeActivate = (cn: VisualClusterNode) => {
+  const handleClusterNodeActivate = (cn: VisualClusterNode, isMobileViewport = false) => {
     if (cn.kind === 'jewel' && (cn.allocated || Boolean(cn.socketedItem))) {
       openJewelSocketModal(cn.id);
       return;
     }
-    if (!cn.allocated) togglePassiveNode(cn.id);
+    if (!cn.allocated || !isMobileViewport) togglePassiveNode(cn.id);
   };
 
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -2869,7 +2869,7 @@ export function PassiveTreeCanvas() {
         if (isMobileViewport && !(clickedCluster.kind === 'jewel' && (clickedCluster.allocated || Boolean(clickedCluster.socketedItem)))) {
           setMobileInspectedNodeId(clickedCluster.id);
         }
-        handleClusterNodeActivate(clickedCluster);
+        handleClusterNodeActivate(clickedCluster, isMobileViewport);
         return;
       }
       const clickedId = hitTestNode(sx, sy);
@@ -2914,7 +2914,7 @@ export function PassiveTreeCanvas() {
           if (!isAllocated) togglePassiveNode(clickedId);
           const afterTree = useWebPobStore.getState().build.tree;
           if (!isMobileViewport && (afterTree.allocatedNodeIds.includes(clickedId) || afterTree.weaponSet1NodeIds.includes(clickedId) || afterTree.weaponSet2NodeIds.includes(clickedId))) setAttrModalNodeId(clickedId);
-        } else if (!isAllocated) {
+        } else if (!isAllocated || !isMobileViewport) {
           togglePassiveNode(clickedId);
         }
       }
@@ -3014,7 +3014,7 @@ export function PassiveTreeCanvas() {
         if (!(tappedCluster.kind === 'jewel' && (tappedCluster.allocated || Boolean(tappedCluster.socketedItem)))) {
           setMobileInspectedNodeId(tappedCluster.id);
         }
-        handleClusterNodeActivate(tappedCluster);
+        handleClusterNodeActivate(tappedCluster, true);
       } else {
         const tappedId = hitTestNode(sx, sy);
         if (tappedId !== null) {
@@ -5250,7 +5250,7 @@ export function PassiveTreeCanvas() {
                 ? uiText(locale, '点击切换力量/敏捷/智慧 · Ctrl/⌘ + 点击取消分配', 'Click to switch Str/Dex/Int · Ctrl/⌘ + Click to unallocate', '點擊切換力量/敏捷/智慧 · Ctrl/⌘ + 點擊取消配置')
                 : hoveredNode.kind === 'mastery' || hoveredNode.kind === 'jewel'
                   ? uiText(locale, '点击打开配置 · Ctrl/⌘ + 点击取消分配', 'Click to configure · Ctrl/⌘ + Click to unallocate', '點擊開啟配置 · Ctrl/⌘ + 點擊取消配置')
-                  : uiText(locale, 'Ctrl/⌘ + 点击取消分配此天赋', 'Ctrl/⌘ + Click to unallocate passive', 'Ctrl/⌘ + 點擊取消配置此天賦')}
+                  : uiText(locale, '点击取消分配此天赋', 'Click to unallocate passive', '點擊取消配置此天賦')}
             </div>
           )}
         </div>

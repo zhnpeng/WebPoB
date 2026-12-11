@@ -282,16 +282,23 @@ describe('canvas allocation gestures and picker controls', () => {
     expect(preventDefault).toHaveBeenCalledOnce();
   });
 
-  it('ignores plain right-click and protects ordinary allocated nodes in every paint mode', () => {
+  it('ignores plain right-click and toggles ordinary allocated nodes on desktop left-click', () => {
     mouse(4, { button: 2 });
     expect(store.getState().build.tree.allocatedNodeIds).not.toContain(4);
-    mouse(4);
-    expect(store.getState().build.tree.allocatedNodeIds).toContain(4);
     for (const mode of ['shared', 'set1', 'set2'] as const) {
       store.setState({ treePaintMode: mode }); render();
-      const before = store.getState().build;
       mouse(4);
-      expect(store.getState().build).toBe(before);
+      const afterAlloc = store.getState().build.tree;
+      const isAllocated =
+        afterAlloc.allocatedNodeIds.includes(4) ||
+        afterAlloc.weaponSet1NodeIds.includes(4) ||
+        afterAlloc.weaponSet2NodeIds.includes(4);
+      expect(isAllocated).toBe(true);
+      mouse(4);
+      const afterUnalloc = store.getState().build.tree;
+      expect(afterUnalloc.allocatedNodeIds).not.toContain(4);
+      expect(afterUnalloc.weaponSet1NodeIds).not.toContain(4);
+      expect(afterUnalloc.weaponSet2NodeIds).not.toContain(4);
     }
   });
 
@@ -312,6 +319,34 @@ describe('canvas allocation gestures and picker controls', () => {
     render();
     expect(store.getState().build.tree.allocatedNodeIds).toEqual([1]);
     expect(byId('mobile-node-detail-card')).toBeUndefined();
+  });
+
+  it('lets mobile users inspect and unallocate regular nodes without Ctrl while protecting start nodes', () => {
+    vi.stubGlobal('window', { innerWidth: 390 });
+    const tapRegular = { currentTarget: surface, touches: [{ clientX: 580, clientY: 300 }], changedTouches: [{ clientX: 580, clientY: 300 }] };
+    const before = store.getState().build;
+    canvas().props.onTouchStart(tapRegular);
+    canvas().props.onTouchEnd({ ...tapRegular, touches: [] });
+    render();
+    // Tapping an allocated regular node on mobile opens the detail card instead of deleting it blindly.
+    expect(store.getState().build).toBe(before);
+    expect(byId('mobile-node-detail-card')).toBeDefined();
+    expect(byId('mobile-node-unallocate-btn')).toBeDefined();
+    // Synthetic mouseup on mobile viewport must also keep the node until the user taps the explicit button.
+    mouse(3);
+    expect(store.getState().build.tree.allocatedNodeIds).toContain(3);
+    byId('mobile-node-unallocate-btn').props.onClick();
+    render();
+    expect(store.getState().build.tree.allocatedNodeIds).toEqual([1, 2]);
+    expect(byId('mobile-node-detail-card')).toBeUndefined();
+    // Start node cannot be unallocated and never shows the unallocate button.
+    const tapStart = { currentTarget: surface, touches: [{ clientX: 500, clientY: 300 }], changedTouches: [{ clientX: 500, clientY: 300 }] };
+    canvas().props.onTouchStart(tapStart);
+    canvas().props.onTouchEnd({ ...tapStart, touches: [] });
+    render();
+    expect(byId('mobile-node-detail-card')).toBeDefined();
+    expect(byId('mobile-node-unallocate-btn')).toBeUndefined();
+    expect(store.getState().build.tree.allocatedNodeIds).toContain(1);
   });
 
   it('clears chosen masteries with Ctrl-click without allocating or toggling the node', () => {
