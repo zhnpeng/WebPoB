@@ -1,3 +1,7 @@
+## v0.8.4 - 2026-12-11
+
+- Issue #20: fix PoE 2 Spell tag visibility on 89 active spells (Essence Drain, Contagion), add trilingual Full Mana (>90%) Config toggle & 1-click Zenith support hint, align FullMana calc init, and add 2 upstream PoB2 1.0 LuaJIT golden snapshots
+
 ## v0.8.3 - 2026-12-11
 
 - Complete PoE 2 1.0 ascendancy zh-CN/zh-TW localization and granted-skill cards (Issue #19); ship Warband choices, 1.0 export metadata, version-scoped passive/TW isolation, upstream PoB2 #2704-#2706 combat/config support, and first 1_0 LuaJIT goldens
