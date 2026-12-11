@@ -10,6 +10,7 @@ import poe1Fixtures from '../fixtures/ninja/poe1-builds.json' with { type: 'json
 import poe2Fixtures from '../fixtures/ninja/poe2-builds.json' with { type: 'json' };
 import cnFixtures from '../fixtures/ninja/cn-share-links.json' with { type: 'json' };
 import { poe2V1Definitions } from './poe2/v1-e2e.mjs';
+import { weaponSet3FixtureXml } from './poe2/v1-fixtures.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -4478,7 +4479,7 @@ async function verifyPassiveAllocationOrder(port, viewport) {
     const readMap = async (context, expectedCount) => {
       const snapshot = await cdp.evaluate(`({ map: ${metrics}.getAllocationOrderMap(), count: ${state}.allocationOrderCount,
         ascCount: ${state}.ascendancyAllocationOrderCount })`);
-      const primary = Object.values(snapshot.map).filter(entry => ['shared', 'set1', 'set2'].includes(entry.kind));
+      const primary = Object.values(snapshot.map).filter(entry => ['shared', 'set1', 'set2', 'set3'].includes(entry.kind));
       const steps = primary.map(entry => entry.step).sort((a, b) => a - b);
       assert(primary.length > 0, `${context}: primary order must be non-empty`);
       assert(JSON.stringify(steps) === JSON.stringify(Array.from({ length: primary.length }, (_, i) => i + 1)), `${context}: primary steps have gaps or duplicates: ${steps}`);
@@ -5974,7 +5975,8 @@ async function verifyRareTradeAndTimelessTooltip(port, viewport, builds, gameFil
         // Toggle Weapon Set 1 -> Weapon Set 2 -> verify inactive socket annotations drop to 0, then switch back to Set 1
         const mobileMenuBtn = `Array.from(document.querySelectorAll('header button[aria-expanded]')).find(b => /菜单|菜單|選單|menu/i.test(b.getAttribute('aria-label') || ''))`;
         const clickWeaponSet = async (setNum) => {
-          const targetLabel = viewport.mobile ? (setNum === 2 ? 'Set II' : 'Set I') : (setNum === 2 ? 'II' : 'I');
+          const roman = setNum === 3 ? 'III' : setNum === 2 ? 'II' : 'I';
+          const targetLabel = viewport.mobile ? `Set ${roman}` : roman;
           if (viewport.mobile) {
             const expanded = await cdp.evaluate(`(${mobileMenuBtn})?.getAttribute('aria-expanded')`);
             if (expanded !== 'true') {
@@ -5985,7 +5987,7 @@ async function verifyRareTradeAndTimelessTooltip(port, viewport, builds, gameFil
           await cdpClick(
             cdp,
             viewport,
-            `Array.from(document.querySelectorAll('header button')).find(b => (b.textContent || '').trim() === ${JSON.stringify(targetLabel)} && b.getClientRects().length > 0)`,
+            `${visible(`[data-testid="${viewport.mobile ? 'mobile' : 'topbar'}-weapon-set-${setNum}"]`)} || Array.from(document.querySelectorAll('header button')).find(b => (b.textContent || '').trim() === ${JSON.stringify(targetLabel)} && b.getClientRects().length > 0)`,
             `Switch PoE 2 Weapon Set to ${targetLabel}`,
           );
           if (viewport.mobile) {
@@ -7472,6 +7474,112 @@ async function verifyIssue15EquipmentPaperdollIcons(port, viewport, builds) {
   });
 }
 
+async function verifyPoe2WeaponSet3(port, viewport) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    const state = 'window.__WEBPOB_STATE__()';
+    const persisted = "JSON.parse(localStorage.getItem('webpob_state_v1')).build";
+    const control = id => visible(`[data-testid="${id}"]`);
+    const assert = (condition, message) => { if (!condition) throw new Error(message); };
+    const ready = `typeof window.__WEBPOB_STATE__ === 'function' && ${state}.calcReady && !${state}.dataLoading`;
+    const xml = weaponSet3FixtureXml();
+    const code = deflateSync(Buffer.from(xml)).toString('base64url');
+    const coldImport = async (hash, expectedNodeCount = 1) => {
+      await cdp.send('Page.navigate', { url: 'about:blank' });
+      await waitForBrowser(cdp, "location.href === 'about:blank'", 'fresh Weapon Set III document');
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=en${hash}` });
+      await waitForBrowser(cdp, `${ready} && ${state}.build.game === 'poe2' &&
+        ${state}.build.classId === 'Duelist' && ${state}.build.ascendancyId === 'Master at Arms' &&
+        ${state}.build.activeWeaponSet === 3 && ${state}.build.hasThirdWeaponSet === true &&
+        ${state}.build.weaponSet3NodeCount === ${expectedNodeCount} && ${state}.calc.totalDps > 0 &&
+        (JSON.parse(localStorage.getItem('webpob_state_v1'))?.build?.tree?.weaponSet3NodeIds?.length ?? -1) === ${expectedNodeCount}`,
+        'cold import activates Manifold Master Set III');
+    };
+    const snapshot = () => cdp.evaluate(`(() => {
+      const build = ${persisted}, calc = ${state}.calc;
+      const weapon = build.items[build.equipped['Weapon 1 Set 3']];
+      const skill = build.skills.find(group => group.label === 'Set III Sword');
+      return { activeWeaponSet: build.activeWeaponSet, nodes: build.tree.weaponSet3NodeIds,
+        weapon: weapon && { name: weapon.name, baseName: weapon.baseName, weaponStats: weapon.weaponStats, explicits: weapon.explicits },
+        skill: skill && { main: build.mainSkillGroupId === skill.id, weaponSets: skill.weaponSets, gems: skill.gems.map(gem => ({
+          gemId: gem.gemId, level: gem.level, quality: gem.quality, enabled: gem.enabled,
+        })) }, dps: calc.totalDps, life: calc.life };
+    })()`);
+    const points = async () => {
+      await cdpClick(cdp, viewport, navButton('Tree'), 'Set III tree');
+      await waitForBrowser(cdp, `Boolean(${control(viewport.mobile ? 'poe2-mobile-strip-points-set3' : 'poe2-points-set3')})`, 'visible Set III points pill');
+      await inspectFunctionalTab(cdp, 'Set III tree', issues);
+      if (viewport.mobile) {
+        await setTreeToolsOpen(cdp, viewport, true);
+        await waitForBrowser(cdp, `Boolean(${control('poe2-mobile-drawer-points-set3')})`, 'visible Set III drawer pill');
+        await inspectFunctionalTab(cdp, 'Set III tools drawer', issues);
+        await setTreeToolsOpen(cdp, viewport, false);
+      }
+    };
+    const items = async () => {
+      await cdpClick(cdp, viewport, navButton('Items'), 'Set III Items');
+      await waitForBrowser(cdp, `Boolean(${control('paperdoll-weapon-set-3')}) && Boolean(${control('paperdoll-slot-Weapon 1 Set 3')})`, 'Set III paperdoll and weapon slot');
+      await inspectFunctionalTab(cdp, 'Set III paperdoll', issues);
+    };
+    const switchSet = async set => {
+      await setMobileMenu(cdp, viewport, true);
+      await cdpClick(cdp, viewport, control(`${viewport.mobile ? 'mobile' : 'topbar'}-weapon-set-${set}`), `Switch to Weapon Set ${set}`);
+      await setMobileMenu(cdp, viewport, false);
+      await waitForBrowser(cdp, `${ready} && ${state}.build.activeWeaponSet === ${set}`, `Weapon Set ${set} calculation`);
+    };
+
+    await coldImport(`#pob=${code}`);
+    const initial = await snapshot();
+    assert(initial.skill?.main && initial.skill.weaponSets?.length === 1 && initial.skill.weaponSets[0] === 3, 'Imported main skill must belong exclusively to Set III');
+    assert(initial.weapon && initial.nodes.length > 0, 'Imported Set III weapon and passive must be retained');
+    // An otherwise identical cold import proves that the Set III passive itself contributes damage.
+    const noPassiveCode = deflateSync(Buffer.from(xml.replace('<WeaponSet3 nodes="59915"/>', '<WeaponSet3 nodes=""/>'))).toString('base64url');
+    await coldImport(`#pob=${noPassiveCode}`, 0);
+    const withoutPassive = await snapshot();
+    assert(withoutPassive.dps < initial.dps, 'Set III exclusive Attack Damage passive must increase DPS');
+    await coldImport(`#pob=${code}`);
+    await points();
+    // Check the extra pill at compact desktop widths as well as the scheduled viewport.
+    if (!viewport.mobile) {
+      try {
+        for (const [width, height] of [[1280, 720], [768, 860]]) {
+          await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+          await cdp.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+          await waitForBrowser(cdp, `Boolean(${control(width < 1280 ? 'poe2-mobile-strip-points-set3' : 'poe2-points-set3')})`, `Set III pill at ${width}px`);
+          await inspectFunctionalTab(cdp, `Set III ${width}x${height}`, issues);
+        }
+      } finally {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: false });
+      }
+    }
+    await items();
+    await switchSet(1);
+    await waitForBrowser(cdp, `${ready} && ${state}.calc.totalDps !== ${initial.dps} &&
+      !(${control('paperdoll-slot-Weapon 1 Set 3')}) && Boolean(${control('paperdoll-slot-Weapon 1')})`, 'Set I isolates Set III weapon and damage');
+    const first = await snapshot();
+    assert(first.dps < initial.dps && first.life < initial.life, 'Set I must lose the stronger Set III sword damage and Strength');
+    await inspectFunctionalTab(cdp, 'Set I isolated paperdoll', issues);
+    await switchSet(3);
+    await waitForBrowser(cdp, `${ready} && ${state}.calc.totalDps === ${initial.dps} && ${state}.calc.life === ${initial.life} &&
+      Boolean(${control('paperdoll-slot-Weapon 1 Set 3')})`, 'Set III restores identical damage, stats and slot');
+
+    const oldHash = await cdp.evaluate('location.hash');
+    const hash = await withClipboardLock(cdp, async () => {
+      await cdpClick(cdp, viewport, visible('header button[title^="Copy Shareable URL"]'), 'Export Set III share URL');
+      return waitForBrowser(cdp, `location.hash.startsWith('#pob=') && location.hash !== ${JSON.stringify(oldHash)} ? location.hash : null`, 'new share export after switching');
+    });
+    const exportedXml = inflateSync(Buffer.from(decodeURIComponent(hash.slice(5)), 'base64url')).toString('utf8');
+    assert(/weaponSet="3"/.test(exportedXml) && /<WeaponSet3\b[^>]*nodes="[^"]+"/.test(exportedXml), 'Export must encode active Set III and its passive nodes');
+    assert(/set3="true"/.test(exportedXml) && /Weapon 1 Set 3/.test(exportedXml), 'Export must encode the Set III skill and weapon');
+    await coldImport(hash);
+    const restored = await snapshot();
+    assert(JSON.stringify(restored) === JSON.stringify(initial), 'Cold share round-trip changed Set III weapon, passive, skill, active set or calculation');
+    await points();
+    await items();
+    return { initial, set1: { dps: first.dps, life: first.life }, restored, roundTrip: true };
+  });
+}
+
 function getFunctionalDefinitions(builds = [], gameFilter = 'all') {
   const parityBuilds = () => ['poe1-hierophant-spark-nova', 'poe2-stormweaver-spark'].map(id => {
     const entry = builds.find(entry => entry.id === id);
@@ -7532,6 +7640,7 @@ function getFunctionalDefinitions(builds = [], gameFilter = 'all') {
       navButton, visible, setMobileMenu, withClipboardLock, baseUrl: BASE_URL }),
     ['both', 'fn-issue21-tree-canvas-layout', 'Issue #21 Option A Passive Tree Canvas Space, Single-Row Bar, Tools Popover, Camera Controls, Sidebar Collapse & Focus Mode (Desktop 1440x860 / 1280x720 & Mobile 390x844)', verifyIssue21TreeCanvasLayout],
     ['both', 'fn-passive-allocation-order', 'Passive Tree Allocation Order mode, deletion topological repair, Weapon Set primary numbering & #pob= share round-trip (Desktop 1440x860 / 1280x720 & Mobile 390x844)', verifyPassiveAllocationOrder],
+    ['poe2', 'fn-poe2-weapon-set-3', 'PoE 2 Manifold Master Set III cold import, weapon/passive/skill isolation and lossless share round-trip', verifyPoe2WeaponSet3],
   ];
   return definitions.map(([game, id, title, verify, desktopOnly]) => ({
     game, id, title, verify, desktopOnly,

@@ -18,6 +18,7 @@ export function selectWarbandChoice(build: Build, tree: PassiveTreeData, parentI
     allocatedNodeIds: withoutPreviews(build.tree.allocatedNodeIds),
     weaponSet1NodeIds: withoutPreviews(build.tree.weaponSet1NodeIds),
     weaponSet2NodeIds: withoutPreviews(build.tree.weaponSet2NodeIds),
+    ...(build.tree.weaponSet3NodeIds ? { weaponSet3NodeIds: withoutPreviews(build.tree.weaponSet3NodeIds) } : {}),
   } };
 }
 

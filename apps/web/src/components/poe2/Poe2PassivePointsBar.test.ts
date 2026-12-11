@@ -82,6 +82,7 @@ describe('Poe2PassivePointsBar & formatPoe2PassivePointsTooltip', () => {
       'tree.pointsSharedShort',
       'tree.pointsSet1Short',
       'tree.pointsSet2Short',
+      'tree.pointsSet3Short',
       'tree.pointsAscShort',
       'tree.pointsShortcutHint',
     ] as const;
@@ -261,5 +262,38 @@ describe('Poe2PassivePointsBar & formatPoe2PassivePointsTooltip', () => {
     expect(html).toContain('26/24');
     expect(html).toMatch(/data-testid="mobile-drawer-poe2-points-normal"[^>]*aria-pressed="true"/);
     expect(html).toContain('bg-rose-500/25 text-rose-200 border-rose-500/60');
+  });
+});
+
+describe('Weapon Set III passive points', () => {
+  it('hides Set III for ordinary two-set builds', () => {
+    expect(renderBar()).not.toContain('points-set3');
+    expect(formatPoe2PassivePointsTooltip(BASE_SUMMARY, 'en')).not.toContain('III');
+  });
+  it.each(['desktop', 'mobile-strip', 'mobile-drawer'] as const)('renders the locked Set III testid and emerald selection in %s', variant => {
+    const prefix = variant === 'desktop' ? 'poe2' : variant === 'mobile-strip' ? 'poe2-mobile-strip' : 'poe2-mobile-drawer';
+    const html = renderBar({ variant, paintMode: 'set3', summary: { ...BASE_SUMMARY, hasThirdWeaponSet: true, weaponSet3Used: 12 } });
+    expect(html).toContain('data-testid="' + prefix + '-points-set3" aria-pressed="true"');
+    expect(html).toContain('bg-emerald-500/25 text-emerald-200 border-emerald-400/40');
+    expect(html).toContain('12/24');
+    expect(renderBar({ variant, summary: { ...BASE_SUMMARY, weaponSet3Used: 1 } })).toContain('points-set3');
+    expect(renderBar({ variant, paintMode: 'set3' })).toContain('points-set3');
+  });
+  it('marks Set III over-cap on both the pill and bar', () => {
+    const html = renderBar({ summary: { ...BASE_SUMMARY, weaponSet3Used: 25, isWeaponSet3OverCap: true } });
+    expect(html).toMatch(/data-testid="poe2-points-set3"[^>]*bg-rose-500\/25/);
+    expect(html).toContain('border-rose-500/50');
+  });
+  it.each<Locale>(['en', 'zh-CN', 'zh-TW'])('lists all spare sets and Set III usage and warnings in %s', locale => {
+    const summary = { ...BASE_SUMMARY, hasThirdWeaponSet: true, weaponSet1Used: 10, weaponSet2Used: 4, weaponSet3Used: 2,
+      spareWeaponSets: [{ set: 2 as const, count: 6 }, { set: 3 as const, count: 8 }] };
+    const tooltip = formatPoe2PassivePointsTooltip(summary, locale);
+    const label = locale === 'en' ? 'Weapon Set' : locale === 'zh-CN' ? '武器组' : '武器組';
+    expect(tooltip).toContain(label + ' III 2/24');
+    expect(tooltip).toContain(label + ' II ' + (locale === 'en' ? 'has 6 free spare points' : locale === 'zh-CN' ? '尚有 6 点可免费分配' : '尚有 6 點可免費配置'));
+    expect(tooltip).toContain(label + ' III ' + (locale === 'en' ? 'has 8 free spare points' : locale === 'zh-CN' ? '尚有 8 点可免费分配' : '尚有 8 點可免費配置'));
+    const over = formatPoe2PassivePointsTooltip({ ...summary, weaponSet3Used: 27, isWeaponSet3OverCap: true }, locale);
+    expect(over).toContain(locale === 'en' ? 'max(Set I, Set II, Set III) 27' : locale === 'zh-CN' ? '武器组较大值 27' : '武器組較大值 27');
+    expect(over).toContain(locale === 'en' ? 'Warning: Over Weapon Set III cap by 3' : label + ' III 超出上限 3');
   });
 });

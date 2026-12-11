@@ -1,3 +1,4 @@
+import { getWeaponSetNodeIds } from '@webpob/core';
 import type { Build, Item, PassiveNode, PassiveTreeData } from '@webpob/core';
 import {
   filterActiveHistoricJewels,
@@ -188,10 +189,7 @@ function resolvePoe2OverrideNameZh(
 
 function resolvePoe2ActiveTreeNodes(build: Build, tree: PassiveTreeData): Set<number> {
   const activeTreeNodes = new Set<number>(build.tree.allocatedNodeIds);
-  const activeSetIds =
-    build.activeWeaponSet === 2
-      ? build.tree.weaponSet2NodeIds
-      : build.tree.weaponSet1NodeIds;
+  const activeSetIds = getWeaponSetNodeIds(build.tree, build.activeWeaponSet);
   for (const id of activeSetIds ?? []) {
     activeTreeNodes.add(id);
   }

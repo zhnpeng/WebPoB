@@ -12,7 +12,7 @@ export function restoreFixture(version) {
   if (!['1_0', '0_5'].includes(version)) throw new Error('Unsupported regression fixture version');
   const common = [54447,4739,22419,18407,47555,53697,3041,59795,10156,6744,49357,32194,55933,22558,51052,22616,17468,53405,27373,16725,36629,51921,13241,48670,51299,35265];
   const tree = { title: 'Version control', treeVersion: version, allocatedNodeIds: [...common, ...(version === '1_0' ? [31903,34747,151] : [6274,56567,151])],
-    weaponSet1NodeIds: [], weaponSet2NodeIds: [], masteryEffects: {} };
+    weaponSet1NodeIds: [], weaponSet2NodeIds: [], weaponSet3NodeIds: [], masteryEffects: {} };
   return { id: `synthetic-poe2-${version}`, name: 'Synthetic version regression', game: 'poe2', level: 90,
     classId: 'Sorceress', ascendancyId: '', activeWeaponSet: 1, tree,
     treeSpecs: [tree], activeTreeSpecIndex: 0, skills: [], mainSkillGroupId: '', items: {}, equipped: {},
@@ -44,4 +44,41 @@ Iron Ring
 +1 to Level of all Conduit Skills
 Passives in radius of Conduit can be Allocated without being connected to your tree
 </Item><Slot name="Ring 1" itemId="1"/></Items>`);
+}
+
+/** Self-contained Manifold Master fixture: each set has a distinct sword. */
+export function weaponSet3FixtureXml() {
+  const sword = (id, name, damage, strength) => `<Item id="${id}">Rarity: Rare
+${name}
+Kopis
+--------
+Physical Damage: ${damage}
+Critical Hit Chance: 8.00%
+Attacks per Second: 1.40
+--------
++${strength} to Strength
+</Item>`;
+  return `<PathOfBuilding2>
+    <Build level="90" className="Duelist" ascendClassName="Master at Arms" mainSocketGroup="1"/>
+    <Tree activeSpec="1"><Spec title="Manifold Master control" treeVersion="1_0" nodes="50986,62386,34463,50042">
+      <WeaponSet1 nodes=""/><WeaponSet2 nodes=""/><WeaponSet3 nodes="59915"/>
+    </Spec></Tree>
+    <Skills>
+      <Skill enabled="true" mainActiveSkill="1" label="Set III Sword" set1="false" set2="false" set3="true">
+        <Gem nameSpec="Sword Slash" level="1" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" label="Set I Sword" set1="true" set2="false" set3="false">
+        <Gem nameSpec="Sword Slash" level="1" quality="0" enabled="true"/>
+      </Skill>
+    </Skills>
+    <Items activeItemSet="1" weaponSet="3">
+      ${sword(1, 'First Control', '10-20', 10)}
+      ${sword(2, 'Second Control', '30-50', 30)}
+      ${sword(3, 'Third Control', '100-150', 80)}
+      <ItemSet id="1" weaponSet="3">
+        <Slot name="Weapon 1" itemId="1"/><Slot name="Weapon 1 Swap" itemId="2"/><Slot name="Weapon 1 Set 3" itemId="3"/>
+      </ItemSet>
+    </Items>
+    <Config><Input name="enemyLevel" number="1"/><Input name="enemyEvasion" number="0"/></Config>
+  </PathOfBuilding2>`;
 }

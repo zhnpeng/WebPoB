@@ -250,7 +250,7 @@ export function poe2V1Definitions(adapter) {
       await wait(cdp, `${persisted}.tree.masteryEffects[635] === '${effect}' && ${metrics}.getVisibleNodeInfo(${ids[0]}) && ${ready}`, 'chosen branch and Worker');
       const shown = await cdp.evaluate(`${JSON.stringify(Object.values(WARBANDS).flat())}.filter(id => ${metrics}.getVisibleNodeInfo(id))`);
       assert.deepEqual(shown.sort((a,b) => a-b), [...ids].sort((a,b) => a-b));
-      const allocated = await cdp.evaluate(`['allocatedNodeIds','weaponSet1NodeIds','weaponSet2NodeIds'].flatMap(key => ${persisted}.tree[key] ?? [])`);
+      const allocated = await cdp.evaluate(`['allocatedNodeIds','weaponSet1NodeIds','weaponSet2NodeIds','weaponSet3NodeIds'].flatMap(key => ${persisted}.tree[key] ?? [])`);
       if (previousNotable !== null) assert.ok(!allocated.includes(previousNotable), 'obsolete Warband notable was hidden but still allocated');
       for (const effectId of Object.keys(WARBANDS)) assert.ok(!allocated.includes(Number(effectId)), 'effect ID allocated as a node');
       await allocate(cdp, viewport, ids[0]);
