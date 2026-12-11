@@ -55,6 +55,27 @@ describe('PoE 2 1.0.0.1 official content contract (gems, bases, runes, i18n)', (
     for (const gem of hydrated) {
       expect(gem.name.en).not.toMatch(/^\[DNT|\bDNT\b|UNUSED|\bWIP\b|Coming Soon|^Playtest\b/i);
     }
+
+    // Regression: preserve explicit 100% attackDamageMultiplierPct entries in levelScaling (never fall back to Lv20 am!)
+    const viper = byEn.get('Viper Strike')!;
+    expect(viper.levelScaling?.[6]?.attackDamageMultiplierPct).toBe(93);
+    expect(viper.levelScaling?.[7]?.attackDamageMultiplierPct).toBe(100);
+    expect(viper.levelScaling?.[8]?.attackDamageMultiplierPct).toBe(106);
+
+    const forge = byEn.get('Forge of the Molten One')!;
+    expect(forge.levelScaling?.[11]?.attackDamageMultiplierPct).toBe(94);
+    expect(forge.levelScaling?.[12]?.attackDamageMultiplierPct).toBe(100);
+    expect(forge.levelScaling?.[13]?.attackDamageMultiplierPct).toBe(106);
+
+    // Every new 1.0 attack gem with levelScaling must keep explicit am across every level in its curve
+    for (const compact of gemsPayload.gems.slice(986)) {
+      if (compact.am == null || !compact.ls) continue;
+      const levels = Object.keys(compact.ls).map(Number).sort((a, b) => a - b);
+      for (let lv = levels[0]!; lv <= levels[levels.length - 1]!; lv++) {
+        if (lv === 20) continue;
+        expect(compact.ls[lv]?.am, `${compact.id} lv=${lv} missing explicit am`).toBeTypeOf('number');
+      }
+    }
   });
 
   it('includes PoE 2 1.0 Swords, Daggers, and Trap Tools with 100% zh-CN coverage and slot equippability', () => {

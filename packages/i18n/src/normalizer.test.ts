@@ -129,6 +129,15 @@ describe('PoE 2 special jewels trilingual modifier regressions', () => {
       expect(normalizeStatLineToEn(`所有【${cn}】技能的等级 +3`, 'poe2')).toBe(en);
       roundTrip(en);
     }
+    expect(localizeStatLine('+1 to Level of all Conduit Skills', 'zh-CN')).toBe('所有【陷阱导雷】技能等级 +1');
+    expect(localizeStatLine('+1 to Level of all Conduit Skills', 'zh-TW')).toBe('所有【陷阱導雷】技能等級 +1');
+    expect(normalizeStatLineToEn('所有【陷阱导雷】技能等级 +1', 'poe2')).toBe('+1 to Level of all Conduit Skills');
+    expect(localizeStatLine('Passives in radius of Conduit can be Allocated without being connected to your tree', 'zh-CN'))
+      .toBe('能量连接范围内的天赋无需连接天赋树即可配置');
+    expect(localizeStatLine('Passives in radius of Conduit can be Allocated without being connected to your tree', 'zh-TW'))
+      .toBe('能量連結範圍內的天賦無須連結天賦樹便進行配置');
+    expect(normalizeStatLineToEn('能量连接范围内的天赋无需连接天赋树即可配置', 'poe2'))
+      .toBe('Passives in radius of Conduit can be Allocated without being connected to your tree');
   });
 
   it('supports Megalomaniac anoint prefixes', () => {

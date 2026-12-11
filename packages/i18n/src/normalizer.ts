@@ -4456,12 +4456,22 @@ const POE2_JEWEL_ZH_SENTENCES = POE2_JEWEL_SENTENCES.map(([en, ...localized]) =>
   en,
   templates: localized.map(value => toSimplifiedZh(value).replace(/汙/g, '污')),
 }));
-const POE2_JEWEL_NAME_TO_EN = new Map<string, string>();
-for (const [en, ...names] of POE2_JEWEL_NAMES) {
-  for (const name of names) POE2_JEWEL_NAME_TO_EN.set(toSimplifiedZh(name), en);
+const POE2_JEWEL_KEYSTONE_TO_EN = new Map<string, string>();
+for (const [en, ...names] of POE2_JEWEL_KEYSTONES) {
+  for (const name of names) POE2_JEWEL_KEYSTONE_TO_EN.set(toSimplifiedZh(name), en);
 }
-POE2_JEWEL_NAME_TO_EN.set('混沌接种', 'Chaos Inoculation');
-POE2_JEWEL_NAME_TO_EN.set('混沌接種', 'Chaos Inoculation');
+POE2_JEWEL_KEYSTONE_TO_EN.set('混沌接种', 'Chaos Inoculation');
+POE2_JEWEL_KEYSTONE_TO_EN.set('混沌接種', 'Chaos Inoculation');
+
+const POE2_JEWEL_SKILL_TO_EN = new Map<string, string>();
+for (const [en, ...names] of POE2_JEWEL_SKILLS) {
+  for (const name of names) POE2_JEWEL_SKILL_TO_EN.set(toSimplifiedZh(name), en);
+}
+
+const POE2_JEWEL_NAME_TO_EN = new Map<string, string>([
+  ...POE2_JEWEL_SKILL_TO_EN,
+  ...POE2_JEWEL_KEYSTONE_TO_EN,
+]);
 
 function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | undefined {
   const zh = toSimplifiedZh(line).replace(/汙/g, '污');
@@ -4495,7 +4505,7 @@ function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | unde
   if (effect && game === 'poe2') return `${effect[2]}% increased Effect of ${effect[1]!.startsWith('小') ? 'Small' : 'Notable'} Passive Skills in Radius`;
   const fromNothing = zh.match(/^(?:在)?(.+?)范围内的天赋(?:无需|无须|可以在未)(?:连接|连结)(?:至)?天赋树(?:即可|的情况下|便进行)配置$/);
   if (fromNothing) {
-    const name = POE2_JEWEL_NAME_TO_EN.get(fromNothing[1]!);
+    const name = POE2_JEWEL_KEYSTONE_TO_EN.get(fromNothing[1]!) ?? POE2_JEWEL_NAME_TO_EN.get(fromNothing[1]!);
     if (name) return `Passives in radius of ${name} can be Allocated without being connected to your tree`;
   }
   const keystone = POE2_JEWEL_KEYSTONES.find(([, ...names]) => names.some(name => toSimplifiedZh(name) === zh));
@@ -4503,7 +4513,7 @@ function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | unde
   if (zh === '混沌接种' || zh === '混沌接種') return 'Chaos Inoculation';
   const skillLevel = zh.match(/^所有【?([^】]+?)】?技能的?等级\s*\+(\d+)$/);
   if (skillLevel) {
-    const name = POE2_JEWEL_NAME_TO_EN.get(skillLevel[1]!);
+    const name = POE2_JEWEL_SKILL_TO_EN.get(skillLevel[1]!);
     if (name) return `+${skillLevel[2]} to Level of all ${name} Skills`;
   }
   const anoint = zh.match(/^(?:配置|分配|已配置|涂油[:：])\s*(.+)$/);
@@ -4535,7 +4545,12 @@ function localizePoe2Jewel(line: string, locale: Locale): string | undefined {
   const skillLevel = line.match(/^\+(\d+) to Level of all (.+) Skills$/i);
   const anoint = line.match(/^Allocates (.+)$/i);
   const name = fromNothing?.[1] ?? skillLevel?.[2] ?? anoint?.[1] ?? line;
-  const entry = POE2_JEWEL_NAMES.find(([en]) => en.toLowerCase() === name.toLowerCase());
+  const searchPool = skillLevel
+    ? POE2_JEWEL_SKILLS
+    : fromNothing || !anoint
+      ? POE2_JEWEL_KEYSTONES
+      : POE2_JEWEL_NAMES;
+  const entry = searchPool.find(([en]) => en.toLowerCase() === name.toLowerCase());
   if (entry) {
     // The official TW data calls both Ice Fragments and Ice Shards 寒冰碎片.
     // Use the converted CN name for Ice Fragments to keep modifier round trips unambiguous.
@@ -4546,7 +4561,7 @@ function localizePoe2Jewel(line: string, locale: Locale): string | undefined {
     if (skillLevel) return tw ? `所有【${localized}】技能等級 +${skillLevel[1]}` : `所有【${localized}】技能等级 +${skillLevel[1]}`;
     if (anoint) return `配置 ${localized}`;
     // Only bare keystones have modifier semantics; active skill names are localized above.
-    if (POE2_JEWEL_KEYSTONES.some(([en]) => en === entry[0])) return localized;
+    return localized;
   }
   const grant = line.match(/^(Notable|Small) Passive Skills in Radius also grant (.+)$/i);
   if (grant) {
