@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 import type { GameId, WeaponBaseStats } from '@webpob/core';
 import type { CompactBaseItemsPayload } from '../../../packages/data/src/baseItems.js';
 import type { CraftModFamily, CraftModKind, CraftModPoolId, CraftModTier } from '../../../packages/data/src/craftMods.js';
@@ -18,7 +19,7 @@ const list = (value: unknown): string[] => Array.isArray(value) ? value : [];
 const influence = /_(shaper|elder|crusader|adjudicator|basilisk|eyrie)$/;
 const wearableTypes = new Set(['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Ring', 'Amulet', 'Belt',
   'Shield', 'Buckler', 'Focus', 'Quiver', 'Wand', 'Staff', 'Quarterstaff', 'Warstaff', 'Bow', 'Crossbow',
-  'Spear', 'Sceptre', 'Talisman', 'Flail', 'One Handed Mace', 'Two Handed Mace', 'One Handed Axe',
+  'Spear', 'Sceptre', 'Talisman', 'Flail', 'Trap', 'TrapTool', 'One Handed Mace', 'Two Handed Mace', 'One Handed Axe',
   'Two Handed Axe', 'One Handed Sword', 'Two Handed Sword', 'Thrusting One Handed Sword',
   'One Hand Axe', 'One Hand Sword', 'One Hand Mace', 'Two Hand Axe', 'Two Hand Sword', 'Two Hand Mace',
   'Dagger', 'Rune Dagger', 'Claw']);
@@ -30,7 +31,356 @@ function typeTag(type: string): string {
   if (handed) return `${handed[1]!.toLowerCase()}_hand_${handed[2]!.toLowerCase()}`;
   if (type === 'Quarterstaff' || type === 'Warstaff') return 'warstaff';
   if (type === 'Rune Dagger') return 'rune_dagger';
+  if (type === 'Trap' || type === 'TrapTool') return 'trap';
   return type.toLowerCase().replace(/ /g, '_');
+}
+
+const POE2_TRAP_BASE_TWOHAND_FAMILIES = new Set([
+  'base:prefix:LocalFireDamage',
+  'base:prefix:LocalColdDamage',
+  'base:prefix:LocalLightningDamage',
+]);
+
+const POE2_TRAP_BASE_ALL_NON_TOP_FAMILIES = new Set([
+  'base:suffix:Dexterity',
+  'base:suffix:Intelligence',
+]);
+
+// Official PoE 2 1.0.0.1 Traps (ItemClass=TrapTool, AbstractTrapTool) are Two-Handed ranged
+// martial weapons, matching Crossbow's 2H/ranged Essence tiers without melee-only tiers.
+const POE2_TRAP_ESSENCE_TIER_MATCHERS: Readonly<Record<string, (tierId: string) => boolean>> = {
+  'essence:prefix:DamageasExtraCold': (id) => id === 'EssenceDamageasExtraCold2H',
+  'essence:prefix:DamageasExtraFire': (id) => id === 'EssenceDamageasExtraFire2H',
+  'essence:prefix:DamageasExtraLightning': (id) => id === 'EssenceDamageasExtraLightning2H',
+  'essence:prefix:DamageasExtraPhysical': (id) => id === 'EssenceDamageasExtraPhysical2H',
+  'essence:prefix:LocalColdDamage': (id) => /^LocalAddedColdDamageTwoHand/.test(id),
+  'essence:prefix:LocalFireDamage': (id) => /^LocalAddedFireDamageTwoHand/.test(id),
+  'essence:prefix:LocalLightningDamage': (id) => /^LocalAddedLightningDamageTwoHand/.test(id),
+  'essence:prefix:LocalPhysicalDamage': (id) => /^LocalAddedPhysicalDamageTwoHand/.test(id),
+  'essence:prefix:LocalAccuracyRating': () => true,
+  'essence:prefix:IncreasedAccuracy': () => true,
+  'essence:suffix:EssenceAttackSkillLevel': (id) => id === 'EssenceAttackSkillLevel2H1',
+  'essence:suffix:EssenceOnslaughtonKill': () => true,
+  'essence:suffix:LocalBaseCriticalStrikeChance': () => true,
+  'essence:suffix:LocalIncreasedAttackSpeed': (id) =>
+    id === 'LocalIncreasedAttackSpeed4' || id === 'LocalIncreasedAttackSpeed3' || id === 'LocalIncreasedAttackSpeed2',
+};
+
+// Official PoE 2 1.0.0.1 GGG datc64 Trap-exclusive base suffixes & Abyss (Domain 28) families.
+const POE2_TRAP_EXCLUSIVE_FAMILIES: readonly CraftModFamily[] = [
+  {
+    id: 'base:suffix:GlobalIncreaseTrapSkillGemLevelWeapon',
+    pool: 'base',
+    kind: 'suffix',
+    group: 'GlobalIncreaseTrapSkillGemLevelWeapon',
+    weightKeys: ['trap'],
+    modTags: [],
+    tiers: [
+      { id: 'GlobalTrapSkillGemLevelWeapon5', tier: 1, ilvl: 81, template: '+5 to Level of all Trap Skills', affix: 'of Pyrotechnics' },
+      { id: 'GlobalTrapSkillGemLevelWeapon4', tier: 2, ilvl: 55, template: '+4 to Level of all Trap Skills', affix: 'of Detonation' },
+      { id: 'GlobalTrapSkillGemLevelWeapon3', tier: 3, ilvl: 36, template: '+3 to Level of all Trap Skills', affix: 'of Sabotage' },
+      { id: 'GlobalTrapSkillGemLevelWeapon2', tier: 4, ilvl: 18, template: '+2 to Level of all Trap Skills', affix: 'of Shrapnel' },
+    ],
+  },
+  {
+    id: 'base:suffix:TrapCooldownRecoveryWeapon',
+    pool: 'base',
+    kind: 'suffix',
+    group: 'TrapCooldownRecoveryWeapon',
+    weightKeys: ['trap'],
+    modTags: [],
+    tiers: [
+      { id: 'TrapCooldownRecoveryWeapon3', tier: 1, ilvl: 80, template: '(32-38)% increased Cooldown Recovery Rate for throwing Traps', affix: 'of Improvisation' },
+      { id: 'TrapCooldownRecoveryWeapon2', tier: 2, ilvl: 66, template: '(24-31)% increased Cooldown Recovery Rate for throwing Traps', affix: 'of Recycling' },
+      { id: 'TrapCooldownRecoveryWeapon1', tier: 3, ilvl: 42, template: '(15-23)% increased Cooldown Recovery Rate for throwing Traps', affix: 'of Tinkering' },
+    ],
+  },
+  {
+    id: 'base:suffix:TrapGlobalLimit',
+    pool: 'base',
+    kind: 'suffix',
+    group: 'TrapGlobalLimit',
+    weightKeys: ['trap'],
+    modTags: [],
+    tiers: [
+      { id: 'TrapGlobalLimit2', tier: 1, ilvl: 70, template: '+2 to Trap Limit', affix: 'of Scheming' },
+      { id: 'TrapGlobalLimit1', tier: 2, ilvl: 50, template: '+1 to Trap Limit', affix: 'of Preparation' },
+    ],
+  },
+  {
+    id: 'abyss:prefix:AdditionalImpaleExtractionSurpassingChance',
+    pool: 'abyss',
+    kind: 'prefix',
+    group: 'AdditionalImpaleExtractionSurpassingChance',
+    weightKeys: ['trap'],
+    modTags: ['amanamu_mod', 'physical', 'unveiled_mod'],
+    tiers: [
+      {
+        id: 'AbyssModTrapAmanamuPrefixAdditionalImpaleExtractionSurpassingChance',
+        tier: 1,
+        ilvl: 65,
+        template: '(30-50)% Surpassing chance to extract an additional Impale',
+        affix: "Amanamu's",
+      },
+    ],
+  },
+  {
+    id: 'abyss:prefix:AdditionalTrapCooldown',
+    pool: 'abyss',
+    kind: 'prefix',
+    group: 'AdditionalTrapCooldown',
+    weightKeys: ['trap'],
+    modTags: ['kurgal_mod', 'unveiled_mod'],
+    tiers: [
+      {
+        id: 'AbyssModTrapKurgalPrefixAdditionalTrapCooldown',
+        tier: 1,
+        ilvl: 65,
+        template: 'Skills which Throw Traps have +1 Cooldown Use',
+        affix: "Kurgal's",
+      },
+    ],
+  },
+  {
+    id: 'abyss:prefix:HazardAreaOfEffect',
+    pool: 'abyss',
+    kind: 'prefix',
+    group: 'HazardAreaOfEffect',
+    weightKeys: ['trap'],
+    modTags: ['kurgal_mod', 'unveiled_mod'],
+    tiers: [
+      {
+        id: 'AbyssModTrapKurgalPrefixHazardAreaOfEffect',
+        tier: 1,
+        ilvl: 65,
+        template: '(10-20)% increased Hazard Area of Effect',
+        affix: "Kurgal's",
+      },
+    ],
+  },
+  {
+    id: 'abyss:prefix:ImpaleEffect',
+    pool: 'abyss',
+    kind: 'prefix',
+    group: 'ImpaleEffect',
+    weightKeys: ['trap'],
+    modTags: ['amanamu_mod', 'physical', 'unveiled_mod'],
+    tiers: [
+      {
+        id: 'AbyssModTrapAmanamuPrefixImpaleEffect',
+        tier: 1,
+        ilvl: 65,
+        template: '(20-30)% increased Impale Magnitude',
+        affix: "Amanamu's",
+      },
+    ],
+  },
+  {
+    id: 'abyss:prefix:TrapSurpassingRearmChance',
+    pool: 'abyss',
+    kind: 'prefix',
+    group: 'TrapSurpassingRearmChance',
+    weightKeys: ['trap'],
+    modTags: ['ulaman_mod', 'unveiled_mod'],
+    tiers: [
+      {
+        id: 'AbyssModTrapUlamanPrefixTrapSurpassingRearmChance',
+        tier: 1,
+        ilvl: 65,
+        template: 'Traps have (15-25)% Surpassing Chance to Rearm',
+        affix: "Ulaman's",
+      },
+    ],
+  },
+  {
+    id: 'abyss:suffix:AmbushingSkillCriticalHitChance',
+    pool: 'abyss',
+    kind: 'suffix',
+    group: 'AmbushingSkillCriticalHitChance',
+    weightKeys: ['trap'],
+    modTags: ['critical', 'ulaman_mod', 'unveiled_mod'],
+    tiers: [
+      {
+        id: 'AbyssModTrapUlamanSuffixAmbushingSkillCriticalHitChance',
+        tier: 1,
+        ilvl: 65,
+        template: '(30-40)% increased Critical Hit chance with Ambushing Skills',
+        affix: 'of Ulaman',
+      },
+    ],
+  },
+  {
+    id: 'abyss:suffix:AmbushingSkillImmobilisationBuildup',
+    pool: 'abyss',
+    kind: 'suffix',
+    group: 'AmbushingSkillImmobilisationBuildup',
+    weightKeys: ['trap'],
+    modTags: ['amanamu_mod', 'unveiled_mod'],
+    tiers: [
+      {
+        id: 'AbyssModTrapAmanamuSuffixAmbushingSkillImmobilisationBuildup',
+        tier: 1,
+        ilvl: 65,
+        template: '(25-35)% increased Immobilisation Buildup with Ambushing Skills',
+        affix: 'of Amanamu',
+      },
+    ],
+  },
+  {
+    id: 'abyss:suffix:HazardImmobilisationBuildup',
+    pool: 'abyss',
+    kind: 'suffix',
+    group: 'HazardImmobilisationBuildup',
+    weightKeys: ['trap'],
+    modTags: ['kurgal_mod', 'unveiled_mod'],
+    tiers: [
+      {
+        id: 'AbyssModTrapKurgalSuffixHazardImmobilisationBuildup',
+        tier: 1,
+        ilvl: 65,
+        template: '(20-30)% increased Hazard Immobilisation buildup',
+        affix: 'of Kurgal',
+      },
+    ],
+  },
+  {
+    id: 'abyss:suffix:MaximumImpales',
+    pool: 'abyss',
+    kind: 'suffix',
+    group: 'MaximumImpales',
+    weightKeys: ['trap'],
+    modTags: ['amanamu_mod', 'physical', 'unveiled_mod'],
+    tiers: [
+      {
+        id: 'AbyssModTrapAmanamuSuffixMaximumImpales',
+        tier: 1,
+        ilvl: 65,
+        template: 'You can apply +(3-5) Maximum Impales on targets',
+        affix: 'of Amanamu',
+      },
+    ],
+  },
+  {
+    id: 'abyss:suffix:TrapCooldownRecoveryRate',
+    pool: 'abyss',
+    kind: 'suffix',
+    group: 'TrapCooldownRecoveryRate',
+    weightKeys: ['trap'],
+    modTags: ['kurgal_mod', 'unveiled_mod'],
+    tiers: [
+      {
+        id: 'AbyssModTrapKurgalSuffixTrapCooldownRecoveryRate',
+        tier: 1,
+        ilvl: 65,
+        template: '(15-25)% increased Cooldown Recovery Rate for throwing Traps',
+        affix: 'of Kurgal',
+      },
+    ],
+  },
+  {
+    id: 'abyss:suffix:TrapGlobalLimit',
+    pool: 'abyss',
+    kind: 'suffix',
+    group: 'TrapGlobalLimit',
+    weightKeys: ['trap'],
+    modTags: ['ulaman_mod', 'unveiled_mod'],
+    tiers: [
+      {
+        id: 'AbyssModTrapUlamanSuffixTrapLimit',
+        tier: 1,
+        ilvl: 65,
+        template: '+1 to Trap Limit',
+        affix: 'of Ulaman',
+      },
+    ],
+  },
+];
+
+/**
+ * Applies the official PoE 2 1.0.0.1 Trap crafting affix & Essence overlay onto
+ * a PoE 2 CraftModFamily array without altering any non-Trap base's resolved mods.
+ */
+export function applyPoe2TrapCraftModsOverlay(families: readonly CraftModFamily[]): CraftModFamily[] {
+  const exclusiveIds = new Set(POE2_TRAP_EXCLUSIVE_FAMILIES.map((f) => f.id));
+  const updated: CraftModFamily[] = families
+    .filter((f) => !exclusiveIds.has(f.id))
+    .map((family) => {
+      if (POE2_TRAP_BASE_TWOHAND_FAMILIES.has(family.id)) {
+        const nextWk = sorted([...family.weightKeys, 'trap']);
+        return {
+          ...family,
+          weightKeys: nextWk,
+          tiers: family.tiers.map((tier) => {
+            if (!/TwoHand/.test(tier.id)) return tier;
+            const tierWk = sorted([...(tier.wk ?? family.weightKeys), 'trap']);
+            return {
+              ...tier,
+              ...(JSON.stringify(tierWk) !== JSON.stringify(nextWk) ? { wk: tierWk } : {}),
+            };
+          }),
+        };
+      }
+
+      if (POE2_TRAP_BASE_ALL_NON_TOP_FAMILIES.has(family.id)) {
+        return {
+          ...family,
+          weightKeys: sorted([...family.weightKeys, 'trap']),
+        };
+      }
+
+      if (family.id === 'abyss:prefix:DamagingAilmentEffect') {
+        const baseTiers = family.tiers.filter(
+          (t) => t.id !== 'AbyssModTrapUlamanPrefixDamagingAilmentMagnitude',
+        );
+        const nextWk = sorted([...family.weightKeys, 'trap']);
+        const mergedTiers: CraftModTier[] = [
+          ...baseTiers.map((t) => ({
+            ...t,
+            wk: sorted([...(t.wk ?? family.weightKeys)].filter((k) => k !== 'trap')),
+          })),
+          {
+            id: 'AbyssModTrapUlamanPrefixDamagingAilmentMagnitude',
+            tier: 0,
+            ilvl: 65,
+            template: '(40-64)% increased Magnitude of Damaging Ailments you inflict',
+            affix: "Ulaman's",
+            wk: ['trap'],
+          },
+        ]
+          .sort((a, b) => b.ilvl - a.ilvl || a.id.localeCompare(b.id))
+          .map((t, idx) => ({ ...t, tier: idx + 1 }));
+        return {
+          ...family,
+          weightKeys: nextWk,
+          tiers: mergedTiers,
+        };
+      }
+
+      const essenceMatcher = POE2_TRAP_ESSENCE_TIER_MATCHERS[family.id];
+      if (essenceMatcher) {
+        const nextWk = sorted([...family.weightKeys, 'trap']);
+        return {
+          ...family,
+          weightKeys: nextWk,
+          tiers: family.tiers.map((tier) => {
+            const existingWk = tier.wk ? [...tier.wk] : [...family.weightKeys];
+            const tierWk = essenceMatcher(tier.id)
+              ? sorted([...existingWk, 'trap'])
+              : sorted(existingWk.filter((k) => k !== 'trap'));
+            const { wk: _oldWk, ...rest } = tier;
+            return JSON.stringify(tierWk) !== JSON.stringify(nextWk)
+              ? { ...rest, wk: tierWk }
+              : rest;
+          }),
+        };
+      }
+
+      return family;
+    });
+
+  updated.push(...POE2_TRAP_EXCLUSIVE_FAMILIES);
+  updated.sort((a, b) => a.id.localeCompare(b.id));
+  return updated;
 }
 
 async function readTable(dir: string, file: string): Promise<Lua> {
@@ -44,6 +394,7 @@ async function readBases(dir: string, game: GameId): Promise<Map<string, Lua>> {
     for (const match of source.matchAll(/itemBases\["((?:[^"\\]|\\.)+)"\]\s*=\s*(\{[\s\S]*?\n\})/g)) {
       const base = parseLuaTable(match[2]!) as Lua;
       if (game === 'poe2' && base.type === 'Staff' && (base.tags?.warstaff || base.subType === 'Warstaff')) base.type = 'Quarterstaff';
+      if (game === 'poe2' && base.type === 'TrapTool') base.type = 'Trap';
       result.set(match[1]!.replace(/\\"/g, '"'), base);
     }
   }
@@ -79,12 +430,17 @@ async function exportGame(game: GameId): Promise<void> {
   const equipmentTags = new Set<string>();
   for (const base of bases.values()) {
     if (!wearableTypes.has(base.type)) continue;
+    // Upstream PoB2 0.5 traptool.lua predates the 1.0 martial Trap rework and
+    // carries obsolete caster-trap weights; applyPoe2TrapCraftModsOverlay below
+    // supplies the official PoE 2 1.0.0.1 Trap affix & Essence pools.
+    if (game === 'poe2' && base.type === 'Trap') continue;
     for (const tag of Object.keys(base.tags ?? {}).filter(keepTag)) equipmentTags.add(tag);
     equipmentTags.add(typeTag(base.type));
   }
   const baseFile = path.join(OUTPUT_DIR, `${game}-bases.json`);
   const payload = JSON.parse(await fs.readFile(baseFile, 'utf8')) as CompactBaseItemsPayload;
   for (const [name, base] of bases) {
+    if (game === 'poe2' && base.type === 'Trap') continue;
     if (!payload.bases[name] && !craftable(base)) continue;
     const existing = payload.bases[name];
     const compact = existing ?? {};
@@ -235,11 +591,17 @@ async function exportGame(game: GameId): Promise<void> {
     });
   }
   families.sort((a, b) => a.id.localeCompare(b.id));
-  await fs.writeFile(path.join(OUTPUT_DIR, `${game}-craft-mods.json`), JSON.stringify({ game, version: game === 'poe1' ? '3_30' : '0_5', families }) + '\n');
-  console.log(game, JSON.stringify(Object.fromEntries(sorted(families.map(f => f.pool)).map(pool => [pool, {
-    families: families.filter(f => f.pool === pool).length,
-    tiers: families.filter(f => f.pool === pool).reduce((n, f) => n + f.tiers.length, 0),
+  const finalFamilies = game === 'poe2' ? applyPoe2TrapCraftModsOverlay(families) : families;
+  await fs.writeFile(path.join(OUTPUT_DIR, `${game}-craft-mods.json`), JSON.stringify({ game, version: game === 'poe1' ? '3_30' : '0_5', families: finalFamilies }) + '\n');
+  console.log(game, JSON.stringify(Object.fromEntries(sorted(finalFamilies.map(f => f.pool)).map(pool => [pool, {
+    families: finalFamilies.filter(f => f.pool === pool).length,
+    tiers: finalFamilies.filter(f => f.pool === pool).reduce((n, f) => n + f.tiers.length, 0),
   }]))));
 }
 
-for (const game of ['poe1', 'poe2'] as const) await exportGame(game);
+const invokedPath = process.argv[1];
+if (invokedPath && import.meta.url === pathToFileURL(path.resolve(invokedPath)).href) {
+  void (async () => {
+    for (const game of ['poe1', 'poe2'] as const) await exportGame(game);
+  })();
+}

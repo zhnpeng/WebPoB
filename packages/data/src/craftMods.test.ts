@@ -181,6 +181,174 @@ describe('upstream craft contracts', () => {
     expect(ids).not.toContain(twoHanded ? 'EssenceAttackSkillLevel1H1' : 'EssenceAttackSkillLevel2H1');
   });
 
+  it('gives all 22 PoE2 1.0 Trap bases complete base, Abyss, Essence, and Corrupted pools without cross-class leaks', () => {
+    const trapNames = Object.entries(contracts.poe2.bases.bases)
+      .filter(([, base]) => base.t === 'Trap')
+      .map(([name]) => name)
+      .sort();
+    expect(trapNames).toHaveLength(22);
+
+    for (const trapName of trapNames) {
+      const basePrefixes = query('poe2', 'Weapon 1', trapName, 'base', 'prefix');
+      const baseSuffixes = query('poe2', 'Weapon 1', trapName, 'base', 'suffix');
+      const abyssPrefixes = query('poe2', 'Weapon 1', trapName, 'abyss', 'prefix');
+      const abyssSuffixes = query('poe2', 'Weapon 1', trapName, 'abyss', 'suffix');
+      const essencePrefixes = query('poe2', 'Weapon 1', trapName, 'essence', 'prefix');
+      const essenceSuffixes = query('poe2', 'Weapon 1', trapName, 'essence', 'suffix');
+      const corrupted = query('poe2', 'Weapon 1', trapName, 'corrupted', 'corrupted');
+      const breach = query('poe2', 'Weapon 1', trapName, 'breach');
+
+      expect(basePrefixes, `${trapName} base prefixes`).toHaveLength(8);
+      expect(baseSuffixes, `${trapName} base suffixes`).toHaveLength(15);
+      expect(abyssPrefixes, `${trapName} abyss prefixes`).toHaveLength(9);
+      expect(abyssSuffixes, `${trapName} abyss suffixes`).toHaveLength(9);
+      expect(essencePrefixes, `${trapName} essence prefixes`).toHaveLength(10);
+      expect(essenceSuffixes, `${trapName} essence suffixes`).toHaveLength(4);
+      expect(corrupted, `${trapName} corrupted`).toHaveLength(9);
+      expect(breach, `${trapName} breach`).toHaveLength(0);
+
+      const allFamilies = [
+        ...basePrefixes,
+        ...baseSuffixes,
+        ...abyssPrefixes,
+        ...abyssSuffixes,
+        ...essencePrefixes,
+        ...essenceSuffixes,
+        ...corrupted,
+      ];
+      const allTierIds = new Set(allFamilies.flatMap(f => f.tiers.map(t => t.id)));
+      const allGroups = new Set(allFamilies.map(f => f.group));
+
+      // Official PoE 2 1.0.0.1 Trap martial 2H/ranged & Trap-exclusive mods
+      for (const expectedTier of [
+        'LocalAddedPhysicalDamageTwoHand9',
+        'LocalAddedFireDamageTwoHand10',
+        'LocalAddedColdDamageTwoHand10',
+        'LocalAddedLightningDamageTwoHand10',
+        'WeaponElementalDamageOnTwohandWeapon6',
+        'LocalIncreasedPhysicalDamagePercent8',
+        'LocalIncreasedAccuracy10',
+        'GlobalTrapSkillGemLevelWeapon5',
+        'TrapCooldownRecoveryWeapon3',
+        'TrapGlobalLimit2',
+        'Dexterity8',
+        'Intelligence8',
+        'LocalIncreasedAttackSpeed5',
+        'AbyssModTrapUlamanPrefixTrapSurpassingRearmChance',
+        'AbyssModTrapUlamanPrefixDamagingAilmentMagnitude',
+        'AbyssModTrapAmanamuPrefixImpaleEffect',
+        'AbyssModTrapAmanamuPrefixAdditionalImpaleExtractionSurpassingChance',
+        'AbyssModTrapKurgalPrefixAdditionalTrapCooldown',
+        'AbyssModTrapKurgalPrefixHazardAreaOfEffect',
+        'AbyssModTrapUlamanSuffixTrapLimit',
+        'AbyssModTrapUlamanSuffixAmbushingSkillCriticalHitChance',
+        'AbyssModTrapAmanamuSuffixMaximumImpales',
+        'AbyssModTrapAmanamuSuffixAmbushingSkillImmobilisationBuildup',
+        'AbyssModTrapKurgalSuffixHazardImmobilisationBuildup',
+        'AbyssModTrapKurgalSuffixTrapCooldownRecoveryRate',
+        'EssenceDamageasExtraPhysical2H',
+        'EssenceAttackSkillLevel2H1',
+        'LocalAddedFireDamageTwoHand7',
+        'LocalIncreasedAttackSpeed4',
+        'EssenceOnslaughtonKill1',
+      ]) {
+        expect(allTierIds.has(expectedTier), `${trapName} missing ${expectedTier}`).toBe(true);
+      }
+
+      // Zero-weight, 1H-only, melee-only, caster-only, bow/crossbow-only, armour/shield leaks must never appear
+      for (const forbiddenTier of [
+        'GlobalTrapSkillGemLevelWeapon1',
+        'LocalAddedPhysicalDamage9',
+        'LocalAddedFireDamage10_',
+        'LocalAddedColdDamage10__',
+        'LocalAddedLightningDamage10',
+        'WeaponElementalDamage6_',
+        'EssenceAttackSkillLevel1H1',
+        'EssenceDamageasExtraPhysical1',
+        'LocalIncreasedAttackSpeed8',
+        'LocalIncreasedAttackSpeed7',
+        'GlobalMeleeSkillGemLevelWeapon5',
+        'GlobalProjectileSkillGemLevelTwoHandWeapon5',
+        'AdditionalAmmo1',
+        'CorruptionAdditionalArrows1',
+        'SpellDamageOnWeapon6',
+        'IncreasedCastSpeed5',
+        'AbyssModStaffUlamanPrefixMagnitudeOfDamagingAilments',
+      ]) {
+        expect(allTierIds.has(forbiddenTier), `${trapName} leaked ${forbiddenTier}`).toBe(false);
+      }
+
+      for (const forbiddenGroup of [
+        'GlobalIncreaseMeleeSkillGemLevel',
+        'StunDamageIncrease',
+        'Strength',
+        'IncreasedLife',
+        'IncreasedMana',
+        'ManaRegeneration',
+        'MovementVelocity',
+        'LocalIncreasedArmour',
+        'BaseBlockChance',
+        'WeaponSpellDamage',
+      ]) {
+        expect(allGroups.has(forbiddenGroup), `${trapName} leaked group ${forbiddenGroup}`).toBe(false);
+      }
+    }
+  });
+
+  it('keeps existing PoE2 weapon classes intact and free of Trap-only mods', () => {
+    const samples: Array<[string, string]> = [
+      ['Broadsword', 'One Hand Sword'],
+      ['Ancient Greatblade', 'Two Hand Sword'],
+      ['Glass Shank', 'Dagger'],
+      ['Adherent Bow', 'Bow'],
+      ['Wrapped Quarterstaff', 'Quarterstaff'],
+      ['Dueling Wand', 'Wand'],
+      ['Makeshift Crossbow', 'Crossbow'],
+      ['Ashen Staff', 'Staff'],
+    ];
+    for (const [name, expectedType] of samples) {
+      const entry = getBaseItemStats(name, 0, 'poe2')!;
+      expect(entry.itemType).toBe(expectedType);
+      const all = query('poe2', 'Weapon 1', name);
+      expect(all.filter(f => f.pool === 'base' && f.kind === 'prefix').length, `${name} base prefix`).toBeGreaterThan(0);
+      expect(all.filter(f => f.pool === 'base' && f.kind === 'suffix').length, `${name} base suffix`).toBeGreaterThan(0);
+      expect(all.filter(f => f.pool === 'essence').length, `${name} essence`).toBeGreaterThan(0);
+      const tierIds = all.flatMap(f => f.tiers.map(t => t.id));
+      expect(tierIds.some(id => /^GlobalTrapSkillGemLevelWeapon|^TrapCooldownRecoveryWeapon|^TrapGlobalLimit|^AbyssModTrap/.test(id)), name).toBe(false);
+    }
+    // Staff keeps its own Abyss DamagingAilmentEffect tier without picking up the Trap tier
+    const staffAbyss = query('poe2', 'Weapon 1', 'Ashen Staff', 'abyss', 'prefix')
+      .flatMap(f => f.tiers.map(t => t.id));
+    expect(staffAbyss).toContain('AbyssModStaffUlamanPrefixMagnitudeOfDamagingAilments');
+    expect(staffAbyss).not.toContain('AbyssModTrapUlamanPrefixDamagingAilmentMagnitude');
+  });
+
+  it('matches PoE2 1.0 Trap explicit and Abyss lines on Basket Trap', () => {
+    const opts = {
+      game: 'poe2' as const,
+      slot: 'Weapon 1' as const,
+      baseEntry: getBaseItemStats('Basket Trap', 0, 'poe2'),
+    };
+    expect(matchItemModLineToCraftFamily('+5 to Level of all Trap Skills', opts)).toMatchObject({
+      family: { pool: 'base', group: 'GlobalIncreaseTrapSkillGemLevelWeapon' },
+      tier: { id: 'GlobalTrapSkillGemLevelWeapon5' },
+    });
+    expect(matchItemModLineToCraftFamily('35% increased Cooldown Recovery Rate for throwing Traps', opts)).toMatchObject({
+      family: { pool: 'base', group: 'TrapCooldownRecoveryWeapon' },
+      tier: { id: 'TrapCooldownRecoveryWeapon3' },
+      roll: 50,
+    });
+    expect(matchItemModLineToCraftFamily('+2 to Trap Limit', opts)).toMatchObject({
+      family: { pool: 'base', group: 'TrapGlobalLimit' },
+      tier: { id: 'TrapGlobalLimit2' },
+    });
+    expect(matchItemModLineToCraftFamily('{desecrated}Traps have 20% Surpassing Chance to Rearm', opts)).toMatchObject({
+      family: { pool: 'abyss', group: 'TrapSurpassingRearmChance' },
+      tier: { id: 'AbyssModTrapUlamanPrefixTrapSurpassingRearmChance' },
+      roll: 50,
+    });
+  });
+
   it('uses tier eligibility and explicit empty exclusion overrides without mutating the registry', () => {
     registerCraftMods({ game: 'poe2', version: 'test', families: [{
       id: 'base:suffix:Example', pool: 'base', kind: 'suffix', group: 'Example',
