@@ -116,8 +116,11 @@ export function clampPoe2ArmourBreakAmount(value: unknown): number {
 }
 
 export function isPoe2EnemyArmourBrokenChecked(raw: Record<string, unknown> | undefined): boolean {
-  if (raw?.conditionEnemyArmourBroken !== undefined) return Boolean(raw.conditionEnemyArmourBroken);
-  return Boolean(raw?.enemyIsArmourBroken || raw?.conditionEnemyArmourFullyBroken);
+  const rawEnabled =
+    raw?.conditionEnemyArmourBroken ??
+    raw?.enemyIsArmourBroken ??
+    raw?.conditionEnemyArmourFullyBroken;
+  return Boolean(rawEnabled);
 }
 
 interface BuildMechanicsSignals {
@@ -1190,7 +1193,7 @@ export function analyzeConfigRelevance(
     labelZhTw: '敵人護甲完全破損（護甲歸零，物理擊中承受傷害 +25%）',
     keywords: ['armour', 'armor', 'broken', 'fully broken', 'armour break', 'break armour', 'physical', '护甲', '破甲', '护甲完全破损', '完全破损', '護甲', '護甲完全破損', '完全破損'],
     mechanicallyRelevant: Boolean(sig.dealsDamage.Physical || /armour\s*break|break\b[^.\n]{0,40}\barmour|fully\s*broken\s*armour|broken\s*armour|破甲|护甲.*破损|護甲.*破損/i.test(sig.corpus)),
-    isCustomized: Boolean(raw.conditionEnemyArmourBroken || (raw.conditionEnemyArmourBroken === undefined && raw.enemyIsArmourBroken) || Number(raw.multiplierArmourBreak ?? 0) > 0),
+    isCustomized: isPoe2EnemyArmourBrokenChecked(raw) || clampPoe2ArmourBreakAmount(raw.multiplierArmourBreak) > 0,
   });
 
   pushControl({

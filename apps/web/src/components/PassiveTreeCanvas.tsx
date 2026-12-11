@@ -1256,8 +1256,23 @@ export function PassiveTreeCanvas() {
 
   const searchIndex = useMemo(() => {
     void treeRevision;
-    return buildPassiveSearchIndex(visibleNodes, locale);
-  }, [visibleNodes, treeRevision, locale]);
+    return buildPassiveSearchIndex(visibleNodes, locale, {
+      nodeOverrides: build.tree.nodeOverrides,
+      attributeOverrides: build.tree.attributeOverrides,
+      masteryEffects: build.tree.masteryEffects,
+      resolveOverrideNames: (override) => [
+        overrideLabel(override, 'zh-CN'),
+        overrideLabel(override, 'zh-TW'),
+      ],
+    });
+  }, [
+    visibleNodes,
+    treeRevision,
+    locale,
+    build.tree.nodeOverrides,
+    build.tree.attributeOverrides,
+    build.tree.masteryEffects,
+  ]);
 
   const searchEntryById = useMemo(
     () => new Map(searchIndex.map((entry) => [entry.node.id, entry])),

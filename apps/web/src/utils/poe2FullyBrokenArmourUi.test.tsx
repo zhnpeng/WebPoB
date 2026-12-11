@@ -134,14 +134,26 @@ describe('Fully Broken Armour ConfigTab controls', () => {
     expect(html).not.toContain(`data-testid="${amountId}"`);
   });
 
-  it.each(['enemyIsArmourBroken', 'conditionEnemyArmourFullyBroken'])('renders legacy %s then respects canonical false', key => {
+  it.each(['enemyIsArmourBroken', 'conditionEnemyArmourFullyBroken'])('renders legacy %s under default relevant-only filtering without customMods, then respects canonical false', key => {
+    store.build.config.customMods = '';
     store.build.config.rawInputs = { [key]: true };
     render();
     expect(byId(checkboxId).props.checked).toBe(true);
     expect(byId(amountId).props.value).toBe('');
     change(checkboxId, { checked: false });
-    expect(byId(checkboxId).props.checked).toBe(false);
     expect(store.build.config.rawInputs).toEqual({ [key]: true, conditionEnemyArmourBroken: false });
+    // After unchecking on an unrelated build, relevantOnly hides it until revealed or relevant.
+    expect(elements().some(element => element.props?.['data-testid'] === checkboxId)).toBe(false);
+    store.build.config.customMods = 'Fully Broken Armour';
+    render();
+    expect(byId(checkboxId).props.checked).toBe(false);
+  });
+
+  it('respects explicit false in enemyIsArmourBroken over conditionEnemyArmourFullyBroken', () => {
+    store.build.config.rawInputs = { enemyIsArmourBroken: false, conditionEnemyArmourFullyBroken: true };
+    render();
+    expect(byId(checkboxId).props.checked).toBe(false);
+    expect(elements().some(element => element.props?.['data-testid'] === amountId)).toBe(false);
   });
 
   it('enters, truncates, and clears partial amounts while preserving the checked state and latest sibling inputs', () => {

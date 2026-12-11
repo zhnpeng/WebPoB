@@ -7793,4 +7793,45 @@ Break Armour equal to 10% of Hit Damage dealt
 You can Break Enemy Armour to below 0
 Fully Broken Armour you inflict increases all Damage taken from Hits instead"/></ConfigSet></Config></PathOfBuilding2>`,
   },
+  {
+    id: 'poe2_v1_armour_break_partial_enemy_mods_ordering',
+    title: 'PoE 2 1.0 — Partial Armour Break Subtracts Before Enemy Increased Armour (Issue #22)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Warrior" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" classId="6" classInternalId="6" ascendClassId="0" nodes="47175"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" set1="true" set2="true"><Gem gemId="Metadata/Items/Gems/SkillGemBoneshatter" skillId="BoneshatterPlayer" nameSpec="Boneshatter" variantId="Boneshatter" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: NORMAL
+Massive Greathammer
+Quality: 0%
+Implicits: 0
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="15000"/><Input name="conditionEnemyArmourBroken" boolean="true"/><Input name="multiplierArmourBreak" number="5000"/><Input name="customMods" string="Your Hits can't be Evaded
+Never deal Critical Hits
+Break Armour equal to 10% of Hit Damage dealt
+You can Break Enemy Armour to below 0
+Nearby Enemies have 50% increased Armour"/></ConfigSet></Config></PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_armour_break_below_zero_enemy_mods_floor',
+    title: 'PoE 2 1.0 — Below-Zero Armour Floor Uses Config Base Armour Only (Issue #22)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Warrior" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" classId="6" classInternalId="6" ascendClassId="0" nodes="47175"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" set1="true" set2="true"><Gem gemId="Metadata/Items/Gems/SkillGemBoneshatter" skillId="BoneshatterPlayer" nameSpec="Boneshatter" variantId="Boneshatter" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: NORMAL
+Massive Greathammer
+Quality: 0%
+Implicits: 0
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="15000"/><Input name="conditionEnemyArmourBroken" boolean="true"/><Input name="customMods" string="Your Hits can't be Evaded
+Never deal Critical Hits
+Break Armour equal to 10% of Hit Damage dealt
+You can Break Enemy Armour to below 0
+Nearby Enemies have 50% increased Armour
+Fully Broken Armour you inflict increases all Damage taken from Hits instead"/></ConfigSet></Config></PathOfBuilding2>`,
+  },
 );
