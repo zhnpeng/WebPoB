@@ -52,15 +52,17 @@ describe('passive tree drawer clearance', () => {
     if (width) expect(Number(offset.match(/\[([\d.]+)rem\]/)?.[1]) - width).toBe(0.75 + 0.5);
   });
 
-  it('starts drawers at 56px below the single desktop toolbar', () => {
-    expect(getDesktopTreeTopDrawerClass()).toBe('top-14 md:top-14 right-2 md:right-3');
+  it('clears the compact two-row overlay below xl while keeping 56px below the single xl desktop toolbar', () => {
+    expect(getDesktopTreeTopDrawerClass()).toBe('top-20 xl:top-14 right-2 md:right-3');
+    expect(getDesktopTreeTopDrawerClass({ hasCompactWarband: true })).toBe('top-32 xl:top-14 right-2 md:right-3');
+    expect(getDesktopTreeTopDrawerClass({ mobileBottomDocked: true })).toBe('bottom-16 top-auto md:bottom-auto md:top-20 xl:top-14 right-2 md:right-3');
+    expect(getDesktopTreeTopDrawerClass({ mobileBottomDocked: true, hasCompactWarband: true })).toBe('bottom-16 top-auto md:bottom-auto md:top-32 xl:top-14 right-2 md:right-3');
     const canvas = fs.readFileSync(new URL('../components/PassiveTreeCanvas.tsx', import.meta.url), 'utf8');
     const compare = fs.readFileSync(new URL('../components/TreeSpecCompareDrawer.tsx', import.meta.url), 'utf8');
-    expect(canvas.match(/getDesktopTreeTopDrawerClass\(\)/g)).toHaveLength(3);
+    expect(canvas.match(/getDesktopTreeTopDrawerClass\(/g)).toHaveLength(3);
     for (const source of [canvas, compare]) {
-      expect(source).toContain('getDesktopTreeTopDrawerClass()');
-      expect(source).toContain('md:max-h-[calc(100%-7.5rem)]');
-      expect(source).not.toMatch(/md:top-(16|24)\b/);
+      expect(source).toContain('getDesktopTreeTopDrawerClass(');
+      expect(source).toContain('xl:max-h-[calc(100%-7.5rem)]');
     }
   });
 

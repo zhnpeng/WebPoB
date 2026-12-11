@@ -24,8 +24,13 @@ export function getTreeCameraControlsRightClass(activeDrawer: ActiveTreeRightDra
   return activeDrawer === 'power' ? 'md:right-[19.25rem]' : 'md:right-[21.25rem]';
 }
 
-export function getDesktopTreeTopDrawerClass(): string {
-  return 'top-14 md:top-14 right-2 md:right-3';
+export function getDesktopTreeTopDrawerClass(opts?: { hasCompactWarband?: boolean; mobileBottomDocked?: boolean }): string {
+  const compactTop = opts?.hasCompactWarband ? 'top-32' : 'top-20';
+  if (opts?.mobileBottomDocked) {
+    const mdTop = opts?.hasCompactWarband ? 'md:top-32' : 'md:top-20';
+    return `bottom-16 top-auto md:bottom-auto ${mdTop} xl:top-14 right-2 md:right-3`;
+  }
+  return `${compactTop} xl:top-14 right-2 md:right-3`;
 }
 
 /** Count configured tools, rather than all available menu actions, in either game. */

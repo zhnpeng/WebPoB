@@ -54,12 +54,14 @@ export function TreeSpecCompareDrawer({
   onClose,
   onSwitch,
   treeRevision,
+  hasCompactWarband = false,
 }: {
   build: Build;
   baseline: TreeSpec;
   calc: CalcOutput;
   locale: Locale;
   treeRevision: number;
+  hasCompactWarband?: boolean;
   diff: {
     added: Set<number>;
     removed: Set<number>;
@@ -106,7 +108,7 @@ export function TreeSpecCompareDrawer({
     <aside
       data-testid="tree-spec-compare-drawer"
       aria-label={text('方案属性对比', 'Tree Spec Comparison')}
-      className={`absolute bottom-16 top-auto md:bottom-auto ${getDesktopTreeTopDrawerClass().replace('top-14 ', '')} z-30 w-[calc(100%-1rem)] sm:w-80 max-h-[55%] md:max-h-[calc(100%-7.5rem)] overflow-y-auto rounded-lg border border-emerald-700 bg-[#0e121c]/95 text-xs text-zinc-200 shadow-2xl`}
+      className={`absolute ${getDesktopTreeTopDrawerClass({ mobileBottomDocked: true, hasCompactWarband })} z-30 w-[calc(100%-1rem)] sm:w-80 max-h-[55%] md:max-h-[calc(100%-8.5rem)] xl:max-h-[calc(100%-7.5rem)] overflow-y-auto rounded-lg border border-emerald-700 bg-[#0e121c]/95 text-xs text-zinc-200 shadow-2xl`}
     >
       <div className="sticky top-0 bg-[#131826] p-3 border-b border-zinc-700">
         <div className="break-words font-semibold">
