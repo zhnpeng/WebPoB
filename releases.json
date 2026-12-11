@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.8.2",
+      "tag": "v0.8.2",
+      "commit": "e917467",
+      "deploymentId": "84b8ff08-7aa0-4c3a-9643-0445e48a9452",
+      "previewUrl": "https://84b8ff08.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Fix desktop click-to-unallocate and mobile detail-card unallocate UX for passive tree (Issue #18); expand PoE 2 1.0 passive, ascendancy, and keystone calculation coverage with upstream LuaJIT golden parity",
+      "status": "active",
+      "deployedAt": "2026-12-11T05:26:05.856Z"
+    },
+    {
       "version": "0.8.1",
       "tag": "v0.8.1",
       "commit": "2bf606f",
@@ -11,7 +22,7 @@
       "previewUrl": "https://a9b5195d.webpob.pages.dev",
       "branch": "main",
       "notes": "Add always-visible TopBar version and release notes indicator with unread badge and manual update check, and backfill v0.7.4-v0.8.1 trilingual changelogs",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-11T03:47:21.171Z"
     },
     {
@@ -575,5 +586,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-11T03:47:21.171Z"
+  "updatedAt": "2026-12-11T05:26:05.856Z"
 }
