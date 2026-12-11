@@ -1,5 +1,29 @@
 [
   {
+    "version": "0.9.4",
+    "date": "2026-12-12",
+    "notes": {
+      "zh-CN": [
+        "【天赋树「加点顺序」开荒引导模式】新增三语「加点顺序」开关（无回放滑块），在已点天赋旁展示自适应缩放编号徽章与悬浮步骤提示：主天赋与 PoE 2 武器组 I/II 共享连续主编号（按共享金／武器组 I 青／武器组 II 紫区分，严防跨武器组非法解锁），升华独立编号（A1..A4 / PoE 1 血脉 B1..B4）；删点或级联裁剪自动拓扑重排且无断号，并兼容桌面 PoB 随 `#pob=` 分享码无损传播（打开携带顺序的分享链接自动开启显示）",
+        "【天赋树画布空间大幅扩大（Issue #21）】精简桌面顶部两栏至 84px，新增可持久化折叠的左侧属性面板（折叠后在导航栏保留实时 DPS 胶囊，释放 +256–288px 横向画布宽度），新增一键专注画布模式（快捷键 `F` / `Esc` 及移动端触控退出）；桌面工具栏收口为严格单行并收纳二级工具至「工具 ▾」菜单、右下角重构地图式垂直相机控制条并全面消除窄屏/战团长抽屉遮挡",
+        "【PoB 2 v0.25.0 同步：大法师魔耗、寻路者变体与数字武器组】修复大法师（Archmage）额外魔耗由 `ManaCostNoMult` 迁至 `ManaCostBase`（辅助消耗倍率生效、引导技能排除，附上游 9a094f8 LuaJIT 黄金快照）；补齐追猎者「寻路者（16433）」魔巫道途/战士道途三语变体、异职业起点、+4 天赋点预算、画布选择器及原生 `<VariantOverride>` XML 双向互通；修复新版 `weaponSet=\"N\"` 武器组导入静默回退与多装备方案切换同步（无损透传第 3 组槽位）",
+        "【PoE 2 1.0 计算引擎 Round 2 深度修复】修复 1.0 新武器/盾牌/陷阱/连续魔耗与双持暴击公式、补齐 1.0.0.1 权威等级 DoT 与盾牌投掷/炙热凝视数值曲线、修复 1.0 战团/痛苦调谐/招架/护符/暗影天赋词缀作用域与夜卫按真实击中结果的 EHP 预留模型（新增 4 条上游 LuaJIT 黄金快照与 15 项 PoE 2 1.0 三语实机回归）"
+      ],
+      "zh-TW": [
+        "【天賦樹「點法順序」開荒引導模式】新增三語「點法順序」開關（無回放滑桿），在已點天賦旁顯示自適應縮放編號徽章與懸浮步驟提示：主天賦與 PoE 2 武器組 I/II 共用連續主編號（依共用金／武器組 I 青／武器組 II 紫區分，嚴防跨武器組非法解鎖），昇華獨立編號（A1..A4 / PoE 1 血脈 B1..B4）；刪點或級聯裁剪自動拓撲重排且無斷號，並相容桌面 PoB 隨 `#pob=` 分享碼無損傳播（開啟攜帶順序的分享連結自動啟用顯示）",
+        "【天賦樹畫布空間大幅擴大（Issue #21）】精簡桌面頂部兩列至 84px，新增可持久化折疊的左側屬性面板（折疊後於導覽列保留即時 DPS 膠囊，釋放 +256–288px 橫向畫布寬度），新增一鍵專注畫布模式（快捷鍵 `F` / `Esc` 與行動端觸控退出）；桌面工具列收口為嚴格單行並收納二級工具至「工具 ▾」選單、右下角重構地圖式垂直相機控制列並全面消除窄螢幕／戰團長抽屜遮擋",
+        "【PoB 2 v0.25.0 同步：大法師魔耗、道路探求者變體與數字武器組】修復大法師（Archmage）額外魔耗由 `ManaCostNoMult` 遷至 `ManaCostBase`（輔助消耗倍率生效、引導技能排除，附上游 9a094f8 LuaJIT 黃金快照）；補齊追獵者「道路探求者（16433）」女術者之道／戰士之道三語變體、異職業起點、+4 天賦點預算、畫布選擇器與原生 `<VariantOverride>` XML 雙向互通；修復新版 `weaponSet=\"N\"` 武器組匯入靜默回退與多裝備方案切換同步（無損透傳第 3 組槽位）",
+        "【PoE 2 1.0 計算引擎 Round 2 深度修復】修復 1.0 新武器／盾牌／陷阱／連續魔耗與雙持暴擊公式、補齊 1.0.0.1 權威等級 DoT 與盾牌投擲／炙熱凝視數值曲線、修復 1.0 戰團／痛苦調諧／招架／護符／暗影天賦詞綴作用域與夜衛依真實擊中結果的 EHP 保留模型（新增 4 筆上游 LuaJIT 黃金快照與 15 項 PoE 2 1.0 三語實機回歸）"
+      ],
+      "en": [
+        "Passive Tree Allocation Order Mode: added trilingual Allocation Order toggle (no playback slider) with zoom-adaptive canvas step badges and tooltip/card step pills; main tree passives and PoE 2 Weapon Set I/II share continuous primary numbering (`1..N`, color-coded Shared/WS1/WS2 with strict cross-set prerequisite isolation) while Ascendancy uses independent `A1..A4` (`B1..B4` for PoE 1 Bloodlines); node removal and cascade pruning trigger minimal-perturbation topological renumbering, and desktop-PoB-compatible `<Spec>` attributes round-trip losslessly via `#pob=` share links (auto-enabling on import)",
+        "Expanded Passive Tree Canvas Workspace (Issue #21): slimmed desktop top chrome to 84px, added a persisted collapsible stats sidebar (+256–288px canvas width with a live DPS pill when collapsed) and one-click Focus Canvas Mode (`F` / `Esc` + mobile touch exit), condensed the desktop toolbar to a strict single row with a game-gated Tools popover, moved camera controls to a drawer-aware bottom-right vertical cluster, and ensured all floating drawers clear compact and Warband overlays across every breakpoint",
+        "PoB 2 v0.25.0 Parity (Archmage Mana Cost, Path Seeker & Numeric Weapon Sets): migrated Archmage added mana cost and Gemling quality to `ManaCostBase` (scaled by support cost multipliers, channelling excluded, locked with an upstream 9a094f8 LuaJIT golden); added Pathfinder Path Seeker (`16433`) Path of the Warrior/Sorceress trilingual variants, alternate class starts, +4 passive point budget, canvas selector/tooltip projection, and native `<VariantOverride>` XML interop; fixed numeric `weaponSet=\"N\"` import/export and per-ItemSet weapon-set sync with lossless Set III passthrough",
+        "PoE 2 1.0 Calculation Engine Round 2 Fixes: resolved 17 P1 and 6 P2 issues across 1.0 weapon matching, shield skills, trap supports, continuous life/ES/mana costs, dual-wield crit, GGG 1.0.0.1 Lv.1–40 DoT & Shield Throw/Blazing Glare curves, scoped Warband/Pain Attunement/Parry/Charm/Wildsurge modifiers, and Nightguard per-outcome EHP reservation (backed by 4 new upstream 1_0 LuaJIT goldens and 15 trilingual 1.0 browser E2E regressions)"
+      ]
+    }
+  },
+  {
     "version": "0.9.3",
     "date": "2026-12-11",
     "notes": {
