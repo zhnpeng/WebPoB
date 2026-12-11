@@ -30,6 +30,8 @@ import {
 } from './localeOverlay.js';
 
 export interface CompactTreeNode {
+  /** Official multiple-choice variant effects (not passive graph nodes). */
+  ve?: Array<{ id: number; en: string; zh?: string; tw?: string; st: string[]; sz?: string[]; stz?: string[] }>;
   /** Compact PoE 2 node unlock constraint. */
   uc?: { asc?: string; n: number[] };
   id: number;
@@ -844,6 +846,13 @@ export function hydrateCompactTree(payload: CompactTreePayload): PassiveTreeData
       adjacent: cn.adj,
       classStartId: cn.cs,
       ascendancyId: cn.asc,
+      ...(cn.ve ? { variantEffects: cn.ve.map(v => ({
+        id: v.id,
+        name: { en: v.en, zh: v.zh ?? v.en, ...(v.tw ? { zhTw: v.tw } : {}) },
+        stats: v.st,
+        statsZh: v.sz,
+        statsZhTw: v.stz,
+      })) } : {}),
       ...(cn.uc ? { unlockConstraint: { ...(cn.uc.asc ? { ascendancy: cn.uc.asc } : {}), nodes: [...cn.uc.n] } } : {}),
       masteryEffects: cn.me?.map((m) => ({
         id: m.id,

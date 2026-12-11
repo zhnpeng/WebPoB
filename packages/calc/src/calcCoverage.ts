@@ -171,7 +171,7 @@ export function collectBuildModCoverage(
       !tattooOverride &&
       !classOption &&
       !attrOverrides[nodeId] &&
-      Boolean(getStructuredPassiveMods(build.game, nodeId, source)?.mods.length);
+      Boolean(getStructuredPassiveMods(build.game, nodeId, source, tree.version)?.mods.length);
 
     for (const line of lines) {
       const chosen = attrOverrides[nodeId];

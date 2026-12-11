@@ -1,6 +1,6 @@
 import type { Build, Item, PassiveTreeData } from '@webpob/core';
 import { getJewelRadiusPx, resolveActiveAlternateClassStartIds } from '@webpob/calc';
-import { areNodeUnlockConstraintsMet } from '@webpob/data';
+import { areNodeUnlockConstraintsMet, resolvePassiveUnlockSet } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { resolveJewelRadiusSpec, type JewelRadiusSpec } from './jewelRadius';
 
@@ -282,8 +282,15 @@ function computeForwardModeSupported(
     ...[...traversable].filter((id) => Boolean(tree.nodes[id]?.ascendancyId)),
   ];
   const supported = new Set<number>();
-  const isConstraintMet = (id: number): boolean =>
-    areNodeUnlockConstraintsMet(tree.nodes[id], supported, build.ascendancyId);
+  let supportedSize = -1;
+  let unlocks: ReadonlySet<number> = supported;
+  const isConstraintMet = (id: number): boolean => {
+    if (supported.size !== supportedSize) {
+      unlocks = resolvePassiveUnlockSet(tree, supported, build.tree.masteryEffects, build.ascendancyId);
+      supportedSize = supported.size;
+    }
+    return areNodeUnlockConstraintsMet(tree.nodes[id], unlocks, build.ascendancyId);
+  };
   for (const id of bfsReachable(tree, traversable, activeSeedRoots, isConstraintMet)) {
     supported.add(id);
   }

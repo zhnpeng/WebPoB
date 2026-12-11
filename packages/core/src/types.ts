@@ -201,7 +201,18 @@ export interface PassiveNodeClassOption {
   shadowNodeId?: number;
 }
 
+/** Official PoE 2 multiple-choice effect; its ID is an effect, not a graph node. */
+export interface PassiveNodeVariantEffect {
+  id: number;
+  name: LocalizedText;
+  stats: string[];
+  statsZh?: string[];
+  statsZhTw?: string[];
+}
+
 export interface PassiveNode {
+  /** Official multiple-choice effects, persisted as masteryEffects[parentId] = String(effectId). */
+  variantEffects?: PassiveNodeVariantEffect[];
   /** PoE 2 ascendancy/node unlock prerequisite (e.g. Oracle The Unseen Path). */
   unlockConstraint?: { ascendancy?: string; nodes: number[] };
   id: number;

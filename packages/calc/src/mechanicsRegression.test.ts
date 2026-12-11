@@ -21,11 +21,14 @@ import {
   registerGemsData,
   registerPoe2RunesData,
   registerTreeData,
+  registerPassiveMods,
+  getPassiveMods,
   resolveBaseItemName,
   type CompactBaseItemsPayload,
   type CompactClusterNotablesPayload,
   type CompactGemsPayload,
   type CompactTreePayload,
+  type PassiveStructuredModsPayload,
 } from '@webpob/data';
 import {
   calculateBuild,
@@ -11935,5 +11938,52 @@ Implicits: 2
       expect(withKeystone.db.sum('BASE', 'Life') - withoutKeystone.db.sum('BASE', 'Life')).toBe(20);
       expect(withKeystone.db.sum('BASE', 'GemLevel:spell')).toBe(1);
     });
+  });
+});
+
+describe('PoE 2 structured passive version mechanism and historical LuaJIT parity', () => {
+  it('recovers an unparsed historical node while rejecting its reused 1.0 ID', () => {
+    const originalTable = getPassiveMods('poe2');
+    const originalTrees = ['0_5', '1_0'].map(version => hydrateCompactTree(JSON.parse(
+      fs.readFileSync(new URL(`../../../apps/web/public/data/poe2-tree-${version}.json`, import.meta.url), 'utf8'),
+    ) as CompactTreePayload));
+    const nodeId = 900151;
+    try {
+      registerPassiveMods({ game: 'poe2', source: 'ggg-cdn-0.5.5.10', generatedAt: '',
+        defs: [[{ n: 'Life', t: 'BASE' }]], nodes: { [nodeId]: [[0, 40]] } });
+      for (const version of ['0_5', '1_0']) {
+        registerTreeData({ game: 'poe2', version, classStartNodeIds: {},
+          nodes: { [nodeId]: { id: nodeId, name: { en: 'Synthetic passive', zh: '测试天赋' },
+            kind: 'notable', stats: ['Synthetic unsupported text'], adjacent: [], x: 0, y: 0 } } });
+        const build = createEmptyBuild('poe2');
+        build.classId = 'Monk';
+        build.ascendancyId = '';
+        build.tree = { ...build.tree, treeVersion: version, allocatedNodeIds: [nodeId], weaponSet1NodeIds: [], weaponSet2NodeIds: [] };
+        build.items = {};
+        build.equipped = {};
+        build.skills = [];
+        const actual = runCalcSetup(build).db.sum('BASE', 'Life');
+        const baseline = runCalcSetup({ ...build, tree: { ...build.tree, allocatedNodeIds: [] } }).db.sum('BASE', 'Life');
+        expect(actual - baseline).toBe(version === '0_5' ? 40 : 0);
+      }
+    } finally {
+      originalTrees.forEach(registerTreeData);
+      registerPassiveMods(originalTable ?? { game: 'poe2', source: '', generatedAt: '', defs: [], nodes: {} });
+    }
+  });
+
+  it('retains real 0.5 anoint attributes and critical multiplier within 0.5% of LuaJIT', () => {
+    const read = <T,>(file: string): T => JSON.parse(fs.readFileSync(new URL(file, import.meta.url), 'utf8')) as T;
+    const tree = hydrateCompactTree(read<CompactTreePayload>('../../../apps/web/public/data/poe2-tree-0_5.json'));
+    registerTreeData(tree);
+    registerGemsData('poe2', read<CompactGemsPayload>('../../../apps/web/public/data/poe2-gems.json'));
+    registerBaseItems(read<CompactBaseItemsPayload>('../../../apps/web/public/data/poe2-bases.json'));
+    registerPassiveMods(read<PassiveStructuredModsPayload>('../../../apps/web/public/data/poe2-passive-mods.json'));
+    const snapshots = read<{ snapshots: Array<{ id: string; xml: string; oracle: { Int: number; CritMultiplier: number } }> }>('../../../fixtures/oracle/snapshots.json').snapshots;
+    const golden = snapshots.find(s => s.id === 'poe2_legacy_05_reused_node_20677')!;
+    const build = xmlToBuild(golden.xml);
+    const actual = calculateBuild(build);
+    expect(Math.abs(actual.defence.int / golden.oracle.Int - 1)).toBeLessThanOrEqual(0.005);
+    expect(Math.abs(actual.offence.critMultiplier / (golden.oracle.CritMultiplier * 100) - 1)).toBeLessThanOrEqual(0.005);
   });
 });

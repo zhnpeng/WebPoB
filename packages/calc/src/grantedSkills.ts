@@ -3,9 +3,10 @@
  * and passive tree nodes (`Grants Skill: Level X <Skill>` / `Triggers Level X <Skill>`),
  * enabling players to create support-linkable skill groups in 1 click (PoE 1 & PoE 2 1.0).
  */
-import type { Build, EquipmentSlotId, GemDefinition, WeaponSetId } from '@webpob/core';
-import { getGemsForGame, getTreeForGame, resolveGemFromPobRef } from '@webpob/data';
+import type { Build, EquipmentSlotId, GemDefinition, LocalizedText, WeaponSetId } from '@webpob/core';
+import { areNodeUnlockConstraintsMet, getSelectedPassiveVariantEffect, resolvePassiveUnlockSet, getGemsForGame, getTreeForGame, resolveGemFromPobRef } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
+import { resolveActiveTreeReachability } from './alternateClassStart.js';
 
 export type GrantedSkillSourceKind = 'item' | 'ascendancy' | 'passive';
 
@@ -25,6 +26,8 @@ export interface GrantedSkillCandidate {
   weaponSets?: WeaponSetId[];
   /** Canonical extracted skill name (EN). */
   skillNameRaw: string;
+  /** Display name from a selected effect representing this exact granted skill. */
+  skillNameLocalized?: LocalizedText;
   /** Granted skill level (defaults to 20 when omitted on the mod line). */
   level: number;
   /** Resolved gem definition from the game's gem catalog, if already present. */
@@ -131,6 +134,7 @@ export function discoverGrantedSkills(
     level: number,
     slot?: EquipmentSlotId,
     sourceNodeId?: number,
+    skillNameLocalized?: LocalizedText,
   ) => {
     const key = `${sourceTag.toLowerCase()}|${skillNameRaw.toLowerCase()}`;
     if (seenKeys.has(key)) return;
@@ -156,6 +160,7 @@ export function discoverGrantedSkills(
       ...(sourceNodeId !== undefined ? { sourceNodeId } : {}),
       ...(weaponSets ? { weaponSets } : {}),
       skillNameRaw,
+      ...(skillNameLocalized ? { skillNameLocalized } : {}),
       level,
       ...(gem ? { gem } : {}),
       ...(alreadyLinkedGroupId ? { alreadyLinkedGroupId } : {}),
@@ -198,13 +203,23 @@ export function discoverGrantedSkills(
       : build.tree.weaponSet1NodeIds ?? [];
   const activeNodeIds = new Set<number>([...build.tree.allocatedNodeIds, ...wsNodes]);
 
+  const unlockSet = resolvePassiveUnlockSet(tree, activeNodeIds, build.tree.masteryEffects, build.ascendancyId);
+  const variantReachable = build.game === 'poe2' && [...activeNodeIds].some(id => tree.nodes[id]?.variantEffects?.length)
+    ? resolveActiveTreeReachability(build, tree, { mode: includeInactive ? 'all' : build.activeWeaponSet }).reachable
+    : undefined;
   for (const nodeId of activeNodeIds) {
     const node = tree.nodes[nodeId];
     if (!node || !node.stats?.length) continue;
+    const selectedVariant = build.game === 'poe2'
+      ? getSelectedPassiveVariantEffect(node, build.tree.masteryEffects?.[nodeId]) : undefined;
+    if (build.game === 'poe2' && node.variantEffects?.length &&
+        ((node.ascendancyId && node.ascendancyId !== build.ascendancyId) || !variantReachable?.has(nodeId) ||
+         !areNodeUnlockConstraintsMet(node, unlockSet, build.ascendancyId))) continue;
+    const grantStats = selectedVariant?.stats ?? node.stats;
     const isAsc = Boolean(node.ascendancyId);
     const nodeName = node.name.en;
-    for (const rawLine of node.stats.flatMap((s) => s.split(/\r?\n/))) {
-      const parsed = parseGrantedSkillLine(rawLine);
+    for (const rawLine of grantStats.flatMap((s) => s.split(/\r?\n/))) {
+      const parsed = parseGrantedSkillLine(rawLine.replace(/<underline>\{([^}]+)\}/g, '$1'));
       if (!parsed) continue;
       pushCandidate(
         isAsc ? 'ascendancy' : 'passive',
@@ -214,6 +229,8 @@ export function discoverGrantedSkills(
         parsed.level,
         undefined,
         nodeId,
+        selectedVariant?.name.en.trim().toLowerCase() === parsed.skillName.toLowerCase()
+          ? selectedVariant.name : undefined,
       );
     }
   }

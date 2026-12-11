@@ -1,5 +1,5 @@
 import type { Build, GameId, Item, PassiveTreeData } from '@webpob/core';
-import { areNodeUnlockConstraintsMet, getAscendancyStartNodeId } from '@webpob/data';
+import { resolvePassiveUnlockSet, areNodeUnlockConstraintsMet, getAscendancyStartNodeId } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { filterPoe2LimitedJewels, getPoe2JewelRadiusBounds, getPoe2JewelRadiusPx } from './poe2/jewelAndTreePoe2.js';
 import { getJewelRadiusPx, type JewelRadiusLabel } from './jewelAndTreeSetup.js';
@@ -222,7 +222,7 @@ export function resolveActiveTreeReachability(
     }
   }
 
-  const shared = new Set(build.tree.allocatedNodeIds);
+  const shared = resolvePassiveUnlockSet(tree, new Set(build.tree.allocatedNodeIds), build.tree.masteryEffects, build.ascendancyId);
   const isUnlocked = (id: number) => areNodeUnlockConstraintsMet(tree.nodes[id], shared, build.ascendancyId);
   if (build.game === 'poe2') {
     for (const id of traversable) if (!isUnlocked(id)) traversable.delete(id);

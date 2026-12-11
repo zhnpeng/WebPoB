@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import { getPoe2ClassesForTree, isPoe2CharacterCompatible, poe2TreeCompatibilityError, withPoe2DefaultTree } from '../utils/poe2/poe2TreeCompatibility';
+import { reconcilePoe2Unlocks } from '../utils/poe2/poe2UnlockTransition';
 import type {
   Build,
   BuildConfig,
@@ -39,6 +41,7 @@ import {
   normalizeTreeVersion,
   removePassiveNodeWithWeaponSets,
   resolveCanonicalPassiveNodeId,
+  resolvePassiveUnlockSet,
 } from '@webpob/data';
 import { loadOfficialItemTemplates, type OfficialItemTemplateTuple } from '@webpob/i18n';
 import {
@@ -79,6 +82,7 @@ interface WebPobState {
   dataLoading: boolean;
   calcReady: boolean;
   treeRevision: number;
+  treeVersionError: string | null;
   build: Build;
   calc: CalcOutput;
   past: Build[];
@@ -240,14 +244,24 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
   if (parseExperimentQuery(experimentSearch).mode === 'clear') savePersistedExperiments(null);
   let calcSeq = 0;
   let treeVersionSeq = 0;
+  let treeSpecSeq = 0;
+  let officialLoadCount = 0;
 
   const scheduleCalc = (targetBuild: Build): Promise<void> => {
     const ticket = ++calcSeq;
     const locale = get().locale;
     set({ calcReady: false });
-    return calculateBuildInWorker(targetBuild, locale)
+    const version = targetBuild.tree.treeVersion;
+    const calculation = targetBuild.game === 'poe2' && !hasOfficialTreeLoaded(targetBuild.game, version)
+      ? loadOfficialTree(targetBuild.game, '/data', version).then(() => {
+          if (ticket !== calcSeq || get().build !== targetBuild || get().locale !== locale ||
+              !hasOfficialTreeLoaded(targetBuild.game, version)) return;
+          return calculateBuildInWorker(targetBuild, locale);
+        })
+      : calculateBuildInWorker(targetBuild, locale);
+    return calculation
       .then((output) => {
-        if (ticket === calcSeq && get().build === targetBuild && get().locale === locale) {
+        if (output && ticket === calcSeq && get().build === targetBuild && get().locale === locale) {
           set({ calc: output, calcReady: true });
         }
       })
@@ -261,8 +275,11 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     opts?: { recordHistory?: boolean; clearHistory?: boolean },
   ): Promise<void> => {
     const prevBuild = get().build;
-    const nextBuild = reconcileGrantedSkillGroups(normalizeActiveBuildSets(rawNext));
+    const reconciled = rawNext.game === 'poe2' && hasOfficialTreeLoaded(rawNext.game, rawNext.tree.treeVersion)
+      ? reconcilePoe2Unlocks(prevBuild, rawNext, getTreeForGame(rawNext.game, rawNext.tree.treeVersion)) : rawNext;
+    const nextBuild = reconcileGrantedSkillGroups(normalizeActiveBuildSets(reconciled));
     persistState(nextBuild, get().locale);
+    if (get().treeVersionError) set({ treeVersionError: null });
     if (opts?.clearHistory) {
       set({ build: nextBuild, calcReady: false, past: [], future: [], canUndo: false, canRedo: false,
         ...(nextBuild.id !== prevBuild.id ? { calc: createEmptyCalcOutput(nextBuild), calcReady: false } : {}) });
@@ -275,8 +292,58 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     return scheduleCalc(nextBuild);
   };
 
+  const activateTreeSpec = (cur: Build, specs: NonNullable<Build['treeSpecs']>, index: number): void => {
+    ++treeVersionSeq;
+    const ticket = ++treeSpecSeq;
+    const target = specs[index]!;
+    const activate = () => {
+      if (ticket !== treeSpecSeq || get().build !== cur) return;
+      const tree = getTreeForGame(cur.game, target.treeVersion);
+      if (cur.game === 'poe2' && tree.isOfficialFull &&
+          ((target.treeVersion && normalizeTreeVersion(tree.version) !== normalizeTreeVersion(target.treeVersion)) ||
+            !isPoe2CharacterCompatible(tree, cur.classId, cur.ascendancyId))) {
+        set({ treeVersionError: poe2TreeCompatibilityError(get().locale) });
+        return;
+      }
+      void commitBuild({
+        ...cur,
+        tree: {
+          ...target,
+          allocatedNodeIds: [...target.allocatedNodeIds],
+          weaponSet1NodeIds: [...target.weaponSet1NodeIds],
+          weaponSet2NodeIds: [...target.weaponSet2NodeIds],
+          masteryEffects: { ...target.masteryEffects },
+          ...(target.socketedJewels ? { socketedJewels: { ...target.socketedJewels } } : {}),
+          ...(target.attributeOverrides ? { attributeOverrides: { ...target.attributeOverrides } } : {}),
+        },
+        ...(cur.game === 'poe1' ? { secondaryAscendancyId: target.secondaryAscendancyId } : {}),
+        treeSpecs: specs,
+        activeTreeSpecIndex: index,
+      });
+      if (target.treeVersion && !hasOfficialTreeLoaded(cur.game, target.treeVersion)) {
+        void get().ensureOfficialDataLoaded(cur.game, target.treeVersion);
+      }
+    };
+    if (cur.game !== 'poe2' || hasOfficialTreeLoaded(cur.game, target.treeVersion)) {
+      activate();
+      return;
+    }
+    // Validate the exact historical dataset before publishing any spec or history change.
+    void loadOfficialTree(cur.game, '/data', target.treeVersion).then(tree => {
+      if (ticket !== treeSpecSeq || get().build !== cur) return;
+      if (!hasOfficialTreeLoaded(cur.game, target.treeVersion) ||
+          normalizeTreeVersion(tree.version) !== normalizeTreeVersion(target.treeVersion)) {
+        set({ treeVersionError: poe2TreeCompatibilityError(get().locale) });
+        return;
+      }
+      activate();
+    }).catch(() => {
+      if (ticket === treeSpecSeq && get().build === cur) set({ treeVersionError: poe2TreeCompatibilityError(get().locale) });
+    });
+  };
+
   queueMicrotask(() => {
-    if (calcSeq === 0 && !(hasPendingUrlBuildImport() &&
+    if (calcSeq === 0 && hasOfficialTreeLoaded(initial.build.game, initial.build.tree.treeVersion) && !(hasPendingUrlBuildImport() &&
       (initial.build.id === 'sample-poe1-arc' || initial.build.id === 'sample-poe2-spark'))) {
       void scheduleCalc(initial.build);
     }
@@ -287,9 +354,10 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     activeTab: 'tree',
     treePaintMode: 'shared',
     corsProxyUrl: DEFAULT_CORS_PROXY,
-    dataLoading: false,
+    dataLoading: !hasOfficialTreeLoaded(initial.build.game, initial.build.tree.treeVersion),
     calcReady: false,
     treeRevision: 0,
+    treeVersionError: null,
     experiments: initialExperiments,
     setExperimentEnabled: (id, enabled) => {
       const experiments = { ...get().experiments, [id]: enabled };
@@ -421,6 +489,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
 
     ensureOfficialDataLoaded: async (gameArg, treeVersionArg) => {
       const game = gameArg ?? get().build.game;
+      // For the active game, an omitted version means the selected tree, not latest.
+      treeVersionArg ??= get().build.game === game ? get().build.tree.treeVersion : undefined;
       const activeLocale = get().locale;
       const pendingUrlImport = hasPendingUrlBuildImport();
       // Boot the calc Web Worker in parallel with main-thread Stage 1 data fetches.
@@ -428,15 +498,21 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       // A specific historical tree version only short-circuits when THAT version is loaded.
       if (treeVersionArg ? hasOfficialTreeLoaded(game, treeVersionArg) : hasOfficialTreeLoaded(game)) {
         await Promise.all([
+          loadOfficialClasses(game, '/data'),
           pendingUrlImport ? get().ensureBuildCodecDataLoaded(game) : Promise.resolve(),
           activeLocale === 'zh-TW' ? get().ensureLocaleOverlayLoaded(game, activeLocale) : Promise.resolve(),
         ]);
+        if (get().build.game === game && normalizeTreeVersion(get().build.tree.treeVersion) === normalizeTreeVersion(treeVersionArg)) {
+          if (!officialLoadCount) set({ dataLoading: false });
+          if (!get().calcReady) await scheduleCalc(get().build);
+        }
         return;
       }
       const activeBuild = get().build;
       const affectsActiveBuild = activeBuild.game === game &&
         (!treeVersionArg || activeBuild.tree.treeVersion === treeVersionArg);
       if (affectsActiveBuild) ++calcSeq;
+      ++officialLoadCount;
       set({ dataLoading: true, ...(affectsActiveBuild ? { calcReady: false } : {}) });
       try {
         const curInitial = get().build;
@@ -477,13 +553,12 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           const validCount = cur.tree.allocatedNodeIds.filter((id) => Boolean(tree.nodes[id])).length;
           if ((cur.id === 'sample-poe1-arc' || cur.id === 'sample-poe2-spark') && hasPendingUrlBuildImport()) {
             // The URL importer replaces this starter after critical data is ready.
-            set({ treeRevision: get().treeRevision + 1, dataLoading: false });
+            set({ treeRevision: get().treeRevision + 1 });
           } else if (isStarterSample || validCount === 0) {
             if (cur.id === 'sample-poe1-arc' || cur.id === 'sample-poe2-spark') {
               const upgraded = getSampleBuild(game);
               set({ treeRevision: get().treeRevision + 1 });
               await commitBuild(upgraded, { clearHistory: true });
-              set({ dataLoading: false });
             } else {
               const startId = tree.classStartNodeIds[cur.classId] ?? Object.values(tree.classStartNodeIds)[0]!;
               const nextBuild: Build = {
@@ -498,15 +573,13 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
               };
               set({ treeRevision: get().treeRevision + 1 });
               await commitBuild(nextBuild, { clearHistory: true });
-              set({ dataLoading: false });
             }
           } else {
             set({ treeRevision: get().treeRevision + 1 });
             await commitBuild(cur, { recordHistory: false });
-            set({ dataLoading: false });
           }
         } else {
-          set({ treeRevision: get().treeRevision + 1, dataLoading: false });
+          set({ treeRevision: get().treeRevision + 1 });
         }
 
         // Stage 2 (Post-load Idle): hydrate main-thread gems & item templates from HTTP/SW cache
@@ -536,7 +609,9 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         }
       } catch (err) {
         console.warn('[WebPoB] Failed to load official dataset, using built-in fallback:', err);
-        set({ dataLoading: false });
+      } finally {
+        --officialLoadCount;
+        set({ dataLoading: officialLoadCount > 0 });
       }
     },
 
@@ -556,7 +631,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
 
     switchGame: (game) => {
       if (get().build.game === game) return;
-      const sample = getSampleBuild(game);
+      const sample = withPoe2DefaultTree(getSampleBuild(game));
       set({ treePaintMode: 'shared' });
       void commitBuild(sample, { clearHistory: true });
       void get().ensureOfficialDataLoaded(game);
@@ -565,13 +640,13 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     loadSampleBuild: (game) => {
       const targetGame = game ?? get().build.game;
       set({ treePaintMode: 'shared' });
-      void commitBuild(getSampleBuild(targetGame), { clearHistory: true });
+      void commitBuild(withPoe2DefaultTree(getSampleBuild(targetGame)), { clearHistory: true });
     },
 
     createNewBuild: (game) => {
       const targetGame = game ?? get().build.game;
       set({ treePaintMode: 'shared' });
-      void commitBuild(createEmptyBuild(targetGame), { clearHistory: true });
+      void commitBuild(withPoe2DefaultTree(createEmptyBuild(targetGame)), { clearHistory: true });
     },
 
     replaceBuild: async (nextBuild, options) => {
@@ -683,6 +758,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     setTreeVersion: async (requestedVersion) => {
       const nextVersion = normalizeTreeVersion(requestedVersion);
       if (!nextVersion) return;
+      ++treeSpecSeq;
+      set({ treeVersionError: null });
       const ticket = ++treeVersionSeq;
       const initialBuild = get().build;
       if (normalizeTreeVersion(initialBuild.tree.treeVersion) === nextVersion && hasOfficialTreeLoaded(initialBuild.game, nextVersion)) return;
@@ -690,6 +767,11 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const cur = get().build;
       if (ticket !== treeVersionSeq || cur.id !== initialBuild.id || cur.game !== initialBuild.game || cur.tree.treeVersion !== initialBuild.tree.treeVersion || cur.activeTreeSpecIndex !== initialBuild.activeTreeSpecIndex) return;
       if (normalizeTreeVersion(tree.version) !== nextVersion) throw new Error('Requested passive tree version is unavailable');
+      if (cur.game === 'poe2' && !isPoe2CharacterCompatible(tree, cur.classId, cur.ascendancyId)) {
+        const message = poe2TreeCompatibilityError(get().locale);
+        set({ treeVersionError: message });
+        throw new Error(message);
+      }
       const exists = (id: number) => Boolean(tree.nodes[id]);
       const prune = <T,>(entries: Record<number, T> | undefined) => entries && Object.fromEntries(Object.entries(entries).filter(([id]) => exists(Number(id))));
       const startId = tree.classStartNodeIds[cur.classId];
@@ -716,9 +798,12 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     setBuildMeta: (patch) => {
       const cur = get().build;
       const tree = getTreeForGame(cur.game, cur.tree.treeVersion);
+      const classes = cur.game === 'poe2' ? getPoe2ClassesForTree(getClassesForGame(cur.game), tree) : getClassesForGame(cur.game);
+      const selectedClass = classes.find(c => c.id === (patch.classId ?? cur.classId));
+      if (cur.game === 'poe2' && tree.isOfficialFull && ((patch.classId !== undefined && !selectedClass) ||
+        (patch.ascendancyId && getAscendancyStartNodeId(tree, patch.ascendancyId) === undefined))) return;
       let next: Build = { ...cur, ...patch };
       if (patch.classId && patch.classId !== cur.classId) {
-        const classes = getClassesForGame(cur.game);
         const classDef = classes.find((c) => c.id === patch.classId) ?? classes[0]!;
         const startId = tree.classStartNodeIds[classDef.id] ?? Object.values(tree.classStartNodeIds)[0]!;
         const nextAsc = classDef.ascendancies[0]?.id ?? '';
@@ -773,7 +858,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         };
       }
       if (cur.game === 'poe2' && (next.classId !== cur.classId || next.ascendancyId !== cur.ascendancyId)) {
-        const shared = new Set(next.tree.allocatedNodeIds);
+        const shared = resolvePassiveUnlockSet(tree, new Set(next.tree.allocatedNodeIds), next.tree.masteryEffects, next.ascendancyId);
         const unlocked = (id: number) => areNodeUnlockConstraintsMet(tree.nodes[id], shared, next.ascendancyId);
         const modes = [0, 1, 2] as const;
         const before = modes.map(mode => resolveActiveTreeReachability(cur, tree, { mode }).reachable);
@@ -904,7 +989,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           : canonicalShared;
 
       const sharedSet = new Set(baseAlloc);
-      if (!areNodeUnlockConstraintsMet(clickedNode, sharedSet, cur.ascendancyId) &&
+      const unlockSet = resolvePassiveUnlockSet(tree, sharedSet, cur.tree.masteryEffects, cur.ascendancyId);
+      if (!areNodeUnlockConstraintsMet(clickedNode, unlockSet, cur.ascendancyId) &&
           !canonicalShared.includes(nodeId) && !canonicalWs1.includes(nodeId) && !canonicalWs2.includes(nodeId)) return;
       const set1Set = new Set(canonicalWs1);
       const set2Set = new Set(canonicalWs2);
@@ -923,12 +1009,12 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             path = [nodeId];
           } else {
             const altStarts = resolveActiveAlternateClassStartIds(canonicalCur, tree, { mode: mode === 'set1' ? 1 : 2 });
-            path = findShortestPathToNode(tree, new Set([...combined, ...altStarts]), nodeId);
+            path = findShortestPathToNode(tree, new Set(resolvePassiveUnlockSet(tree, new Set([...combined, ...altStarts]), cur.tree.masteryEffects, cur.ascendancyId)), nodeId);
             if (path.length === 0 && canAllocateDisconnectedNode(canonicalCur, tree, nodeId, fullAlloc, { graphUnreachable: true })) {
               path = [nodeId];
             }
           }
-          if (path.length === 0) return;
+          if (path.length === 0 || path.some(id => !areNodeUnlockConstraintsMet(tree.nodes[id], unlockSet, cur.ascendancyId))) return;
           for (const id of path) {
             otherSet.delete(id);
             targetSet.add(id);
@@ -960,12 +1046,12 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           path = [nodeId];
         } else {
           const altStarts = resolveActiveAlternateClassStartIds(canonicalCur, tree, { mode: cur.game === 'poe2' ? 0 : 'all' });
-          path = findShortestPathToNode(tree, new Set([...effectiveAllocSet, ...altStarts]), nodeId);
+          path = findShortestPathToNode(tree, new Set(resolvePassiveUnlockSet(tree, new Set([...effectiveAllocSet, ...altStarts]), cur.tree.masteryEffects, cur.ascendancyId)), nodeId);
           if (path.length === 0 && canAllocateDisconnectedNode(canonicalCur, tree, nodeId, effectiveAllocSet, { graphUnreachable: true })) {
             path = [nodeId];
           }
         }
-        if (path.length === 0) return;
+        if (path.length === 0 || path.some(id => !areNodeUnlockConstraintsMet(tree.nodes[id], unlockSet, cur.ascendancyId))) return;
         const nextAllocated = [...new Set([...baseAlloc, ...path])];
         const nextSet = new Set(nextAllocated);
         commitBuild({
@@ -1319,25 +1405,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const cur = get().build;
       const specs = cur.treeSpecs && cur.treeSpecs.length > 0 ? cur.treeSpecs : [cur.tree];
       if (!Number.isInteger(index) || index < 0 || index >= specs.length) return;
-      const target = specs[index]!;
-      commitBuild({
-        ...cur,
-        tree: {
-          ...target,
-          allocatedNodeIds: [...target.allocatedNodeIds],
-          weaponSet1NodeIds: [...target.weaponSet1NodeIds],
-          weaponSet2NodeIds: [...target.weaponSet2NodeIds],
-          masteryEffects: { ...target.masteryEffects },
-          ...(target.socketedJewels ? { socketedJewels: { ...target.socketedJewels } } : {}),
-          ...(target.attributeOverrides ? { attributeOverrides: { ...target.attributeOverrides } } : {}),
-        },
-        ...(cur.game === 'poe1' ? { secondaryAscendancyId: target.secondaryAscendancyId } : {}),
-        treeSpecs: specs,
-        activeTreeSpecIndex: index,
-      });
-      if (target.treeVersion && !hasOfficialTreeLoaded(cur.game, target.treeVersion)) {
-        void get().ensureOfficialDataLoaded(cur.game, target.treeVersion);
-      }
+      activateTreeSpec(cur, specs, index);
     },
 
     addTreeSpec: (title, cloneCurrent = true) => {
@@ -1407,12 +1475,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const active = cur.activeTreeSpecIndex ?? 0;
       specs.splice(index, 1);
       const nextIdx = index < active ? active - 1 : index === active ? Math.min(active, specs.length - 1) : active;
-      commitBuild({
-        ...cur,
-        tree: specs[nextIdx]!,
-        treeSpecs: specs,
-        activeTreeSpecIndex: nextIdx,
-      });
+      if (index === active) activateTreeSpec(cur, specs, nextIdx);
+      else void commitBuild({ ...cur, treeSpecs: specs, activeTreeSpecIndex: nextIdx });
     },
 
     switchItemSet: (index) => {

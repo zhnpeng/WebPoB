@@ -1288,7 +1288,9 @@ export function SkillsTab() {
             {grantedSkills.map((cand) => {
               const displaySkill = cand.gem
                 ? localizeText(cand.gem.name, locale)
-                : cand.skillNameRaw;
+                : cand.skillNameLocalized
+                  ? localizeText(cand.skillNameLocalized, locale)
+                  : cand.skillNameRaw;
               const badgeLabel =
                 cand.sourceKind === 'item'
                   ? uiText(locale, '装备', 'Gear', '裝備')

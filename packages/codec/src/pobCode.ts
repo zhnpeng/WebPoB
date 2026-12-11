@@ -1,3 +1,4 @@
+import { isPoe2V1Tree, POE2_V1_CLASSES, POE2_V1_NEW_ASCENDANCIES } from './poe2/exportMetadata.js';
 import { deflate, Inflate } from 'pako';
 import { normalizeStatLineToPoe2En } from '@webpob/i18n';
 import {
@@ -26,6 +27,7 @@ import {
   getGemsForGame,
   getRuleset,
   getTreeForGame,
+  getSelectedPassiveVariantEffect,
   resolveBloodlineAscendancyId,
   resolveDefaultEnemyDefences,
   resolveDefaultEnemyLevel,
@@ -215,23 +217,6 @@ export function buildToPobXml(build: Build): string {
     1,
     build.skills.findIndex((s) => s.id === build.mainSkillGroupId) + 1,
   );
-  const poe2ClassMeta = build.game === 'poe2' ? POE2_CLASS_META[build.classId] : undefined;
-  const poe2AscMeta =
-    build.game === 'poe2' && build.ascendancyId
-      ? POE2_ASCENDANCY_META[build.ascendancyId]
-      : undefined;
-  const classNum =
-    build.game === 'poe2'
-      ? (poe2ClassMeta?.treeClassId ?? 3)
-      : (POE1_CLASS_TO_NUM[build.classId] ?? 3);
-  const ascendClassNum =
-    build.game === 'poe2'
-      ? (poe2AscMeta?.ascendClassId ?? 0)
-      : (POE1_ASCENDANCY_TO_NUM[build.ascendancyId] ?? 0);
-  const poe2InternalClassAttrs =
-    build.game === 'poe2'
-      ? `${poe2ClassMeta ? ` classInternalId="${poe2ClassMeta.internalId}"` : ''} ascendancyInternalId="${escapeXml(poe2AscMeta?.internalId ?? '')}"`
-      : '';
   const gemsCatalog = getGemsForGame(build.game);
   const tree = getTreeForGame(build.game);
   const targetVersion = build.game === 'poe2' ? '0_1' : '3_0';
@@ -318,6 +303,24 @@ export function buildToPobXml(build: Build): string {
 
   lines.push(`  <Tree activeSpec="${activeSpecAttr}">`);
   for (const spec of specsToWrite) {
+    const poe2ClassMeta = build.game === 'poe2' ? (isPoe2V1Tree(spec.treeVersion) ? POE2_V1_CLASSES : POE2_CLASS_META)[build.classId] : undefined;
+    const poe2AscMeta =
+      build.game === 'poe2' && build.ascendancyId
+        ? (isPoe2V1Tree(spec.treeVersion) ? { ...POE2_ASCENDANCY_META, ...POE2_V1_NEW_ASCENDANCIES } : POE2_ASCENDANCY_META)[build.ascendancyId]
+        : undefined;
+    const classNum =
+      build.game === 'poe2'
+        ? (poe2ClassMeta?.treeClassId ?? 3)
+        : (POE1_CLASS_TO_NUM[build.classId] ?? 3);
+    const ascendClassNum =
+      build.game === 'poe2'
+        ? (poe2AscMeta?.ascendClassId ?? 0)
+        : (POE1_ASCENDANCY_TO_NUM[build.ascendancyId] ?? 0);
+    const poe2InternalClassAttrs =
+      build.game === 'poe2'
+        ? `${poe2ClassMeta ? ` classInternalId="${poe2ClassMeta.internalId}"` : ''} ascendancyInternalId="${escapeXml(poe2AscMeta?.internalId ?? '')}"`
+        : '';
+
     const allNodesSet = new Set<number>(spec.allocatedNodeIds);
     for (const cid of spec.clusterNodeIds ?? []) allNodesSet.add(cid);
     if (build.game === 'poe2') {
@@ -329,7 +332,14 @@ export function buildToPobXml(build: Build): string {
     const ws2Str = spec.weaponSet2NodeIds.join(',');
     const wsAttrs =
       build.game === 'poe2' ? ` weaponSet1Nodes="${ws1Str}" weaponSet2Nodes="${ws2Str}"` : '';
-    const masteryAttrStr = serializeMasteryEffectsAttr(spec.masteryEffects, tree);
+    const specTree = getTreeForGame(build.game, spec.treeVersion);
+    const variantPairs = Object.entries(spec.masteryEffects ?? {}).filter(([id, value]) =>
+      build.game === 'poe2' && getSelectedPassiveVariantEffect(specTree.nodes[Number(id)], value));
+    // WebPoB extension: upstream desktop currently has no native variant encoding.
+    const variantAttr = variantPairs.length
+      ? ` webpobVariantEffects="${variantPairs.map(([id, value]) => `{${id},${value}}`).join(',')}"` : '';
+    const masteryAttrStr = serializeMasteryEffectsAttr(Object.fromEntries(
+      Object.entries(spec.masteryEffects ?? {}).filter(([id]) => !specTree.nodes[Number(id)]?.variantEffects?.length)), specTree);
     const masteryAttr = masteryAttrStr ? ` masteryEffects="${escapeXml(masteryAttrStr)}"` : '';
     const jewelSockets = Object.entries(spec.socketedJewels ?? {})
       .map(([nodeId, itemId]) => ({ nodeId, numId: idToNum.get(itemId) }))
@@ -354,7 +364,7 @@ export function buildToPobXml(build: Build): string {
 
     if (jewelSockets.length > 0 || hasWsChildren || hasOverrides) {
       lines.push(
-        `    <Spec title="${escapeXml(spec.title)}" treeVersion="${escapeXml(spec.treeVersion)}" classId="${classNum}" ascendClassId="${ascendClassNum}"${secondaryAscSpecAttr}${poe2InternalClassAttrs} nodes="${nodesStr}"${wsAttrs}${masteryAttr}>`,
+        `    <Spec title="${escapeXml(spec.title)}" treeVersion="${escapeXml(spec.treeVersion)}" classId="${classNum}" ascendClassId="${ascendClassNum}"${secondaryAscSpecAttr}${poe2InternalClassAttrs} nodes="${nodesStr}"${wsAttrs}${masteryAttr}${variantAttr}>`,
       );
       if (build.game === 'poe2' && spec.weaponSet1NodeIds.length > 0) {
         lines.push(`      <WeaponSet1 nodes="${ws1Str}" />`);
@@ -384,7 +394,7 @@ export function buildToPobXml(build: Build): string {
       lines.push(`    </Spec>`);
     } else {
       lines.push(
-        `    <Spec title="${escapeXml(spec.title)}" treeVersion="${escapeXml(spec.treeVersion)}" classId="${classNum}" ascendClassId="${ascendClassNum}"${secondaryAscSpecAttr}${poe2InternalClassAttrs} nodes="${nodesStr}"${wsAttrs}${masteryAttr} />`,
+        `    <Spec title="${escapeXml(spec.title)}" treeVersion="${escapeXml(spec.treeVersion)}" classId="${classNum}" ascendClassId="${ascendClassNum}"${secondaryAscSpecAttr}${poe2InternalClassAttrs} nodes="${nodesStr}"${wsAttrs}${masteryAttr}${variantAttr} />`,
       );
     }
   }
@@ -1194,6 +1204,11 @@ export function xmlToBuild(xml: string): Build {
       for (const id of parseNodeList(attrs.intNodes)) specAttributeOverrides[id] = 'int';
     }
     const masteryEffects = parseMasteryEffectsAttr(specAttrs.masteryEffects, specTree);
+    if (game === 'poe2') {
+      for (const [id, value] of Object.entries(parseMasteryEffectsAttr(specAttrs.webpobVariantEffects))) {
+        if (getSelectedPassiveVariantEffect(specTree.nodes[Number(id)], value)) masteryEffects[Number(id)] = value;
+      }
+    }
     const specNodeOverrides = parseNodeOverrides(specInner);
     let specSecondaryAscendancyId =
       game === 'poe1'

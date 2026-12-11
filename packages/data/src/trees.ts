@@ -1,4 +1,4 @@
-import type { GameId, PassiveNode, PassiveTreeData } from '@webpob/core';
+import type { GameId, PassiveNode, PassiveNodeVariantEffect, PassiveTreeData } from '@webpob/core';
 import { getBloodlineById } from './bloodlineAscendancies.js';
 
 interface NodeSeed {
@@ -408,6 +408,36 @@ export function getTreeForGame(game: GameId, treeVersion?: string): PassiveTreeD
     return preferred ?? official[official.length - 1]!;
   }
   return game === 'poe2' ? POE2_TREE : POE1_TREE;
+}
+
+/** Resolve an official effect ID without treating it as a passive graph node. */
+export function getSelectedPassiveVariantEffect(
+  node: PassiveNode | undefined,
+  value: string | undefined,
+): PassiveNodeVariantEffect | undefined {
+  return node?.variantEffects?.find(effect => String(effect.id) === value);
+}
+
+/** Add valid selected effect IDs for prerequisite checks only; never persist this set as allocations. */
+export function resolvePassiveUnlockSet(
+  tree: PassiveTreeData,
+  allocatedSet: ReadonlySet<number>,
+  masteryEffects: Record<number, string> = {},
+  activeAscendancyId?: string,
+): ReadonlySet<number> {
+  const effectIds = new Set(Object.values(tree.nodes).flatMap(node => node.variantEffects?.map(effect => effect.id) ?? []));
+  // Imported numeric allocation lists cannot select an effect. Preserve unrelated synthetic
+  // cluster IDs, but remove variant IDs until an allocated parent's choice validates them.
+  const unlocked = new Set([...allocatedSet].filter(id => !effectIds.has(id)));
+  for (const [parentId, value] of Object.entries(masteryEffects)) {
+    const parent = tree.nodes[Number(parentId)];
+    if (!parent || !allocatedSet.has(parent.id)) continue;
+    if (activeAscendancyId !== undefined && parent.ascendancyId &&
+        normalizeAscendancyTreeKey(parent.ascendancyId) !== normalizeAscendancyTreeKey(activeAscendancyId)) continue;
+    const selected = getSelectedPassiveVariantEffect(parent, value);
+    if (selected) unlocked.add(selected.id);
+  }
+  return unlocked;
 }
 
 /** Whether a passive is unlocked by the active shared prerequisites and ascendancy. */

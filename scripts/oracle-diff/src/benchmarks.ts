@@ -54,6 +54,26 @@ function normalizedModifierGolden(
 
 export const ORACLE_BENCHMARKS: OracleBenchmarkCase[] = [
   {
+    id: 'poe2_legacy_05_reused_node_20677',
+    title: 'PoE 2 0.5 — For the Jugular historical anoint attributes and critical bonus',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Monk" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="0_5" classId="10" classInternalId="10" ascendClassId="0" ascendancyInternalId="" nodes="44683"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" set1="true" set2="true">
+    <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" level="20" quality="0" enabled="true"/>
+  </Skill></SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">
+Rarity: RARE
+Synthetic Anoint
+Gold Amulet
+Implicits: 0
+Allocates For the Jugular
+    </Item><ItemSet id="1"><Slot name="Amulet" itemId="1"/></ItemSet></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+</PathOfBuilding2>`,
+  },
+  {
     id: 'poe1_naked_witch_fireball',
     title: 'PoE 1 — Naked Lv.90 Witch (Fireball Lv.20, 0Q)',
     game: 'poe1',

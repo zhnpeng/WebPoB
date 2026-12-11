@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Build } from '@webpob/core';
-import { createEmptyBuild, getTreeForGame, hydrateCompactTree, loadOfficialClasses, type CompactTreePayload } from '@webpob/data';
+import { createEmptyBuild, getAscendancyStartNodeId, getClassesForGame, getTreeForGame, hydrateCompactTree, loadOfficialClasses, type CompactTreePayload } from '@webpob/data';
+import { getPoe2ClassesForTree, poe2TreeCompatibilityError } from './poe2TreeCompatibility';
 import { useWebPobStore } from '../../store/useWebPobStore';
 import { calculateBuildInWorker } from '../../workers/calcWorkerClient';
 import { resolvePoe2PortraitFile, type AscendancyArtManifest } from '../ascendancyArt';
@@ -124,5 +125,106 @@ describe('PoE 2 official tree version transitions', () => {
     expect(useWebPobStore.getState().build).toBe(selectedBuild);
     expect(useWebPobStore.getState().treeRevision).toBe(30);
     expect(calculateBuildInWorker).not.toHaveBeenCalled();
+  });
+
+  it.each([['Duelist', 'Knight'], ['Duelist', 'Master at Arms'], ['Shadow', 'Assassin'], ['Shadow', 'Infiltrator']])(
+    'rejects a 0.5 downgrade of %s / %s without changing build, specs or history', async (classId, ascendancyId) => {
+      const build = { ...buildFor('1_0'), classId, ascendancyId };
+      const past = [buildFor('0_5')];
+      useWebPobStore.setState({ build, past, future: [], treeRevision: 40 });
+      await expect(useWebPobStore.getState().setTreeVersion('0_5')).rejects.toThrow('passive tree version');
+      const state = useWebPobStore.getState();
+      expect(state.build).toBe(build);
+      expect(state.past).toBe(past);
+      expect(state.treeRevision).toBe(40);
+      expect(state.treeVersionError).toBe(poe2TreeCompatibilityError(state.locale));
+      expect(calculateBuildInWorker).not.toHaveBeenCalled();
+    },
+  );
+
+  it('uses truthful historical class/ascendancy options and class-change defaults', async () => {
+    await useWebPobStore.getState().replaceBuild(buildFor('0_5'));
+    const classes = getPoe2ClassesForTree(getClassesForGame('poe2'), trees['0_5']!);
+    expect(classes.flatMap(c => c.ascendancies.map(a => a.id))).not.toEqual(expect.arrayContaining(['Knight']));
+    expect(classes.flatMap(c => c.ascendancies.map(a => a.id))).not.toContain('Master at Arms');
+    expect(classes.flatMap(c => c.ascendancies.map(a => a.id))).not.toContain('Assassin');
+    expect(classes.flatMap(c => c.ascendancies.map(a => a.id))).not.toContain('Infiltrator');
+    for (const classId of ['Duelist', 'Shadow']) {
+      const prior = useWebPobStore.getState().build;
+      useWebPobStore.getState().setBuildMeta({ classId });
+      const next = useWebPobStore.getState().build;
+      const available = classes.find(c => c.id === classId);
+      if (!available) expect(next).toBe(prior);
+      else expect(next.ascendancyId).toBe(available.ascendancies[0]?.id ?? '');
+      const beforeInvalid = useWebPobStore.getState().build;
+      useWebPobStore.getState().setBuildMeta({ ascendancyId: classId === 'Duelist' ? 'Knight' : 'Assassin' });
+      expect(useWebPobStore.getState().build).toBe(beforeInvalid);
+    }
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('provides readable compatibility feedback in %s', locale => {
+    const text = poe2TreeCompatibilityError(locale);
+    expect(text.length).toBeGreaterThan(20);
+    expect(text).not.toMatch(/\[.*\|.*\]|topbar\./);
+    if (locale !== 'en') expect(text).toMatch(/[\u4e00-\u9fff]/);
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('rejects saved historical spec activation after the actual class-switch sequence in %s', async locale => {
+    await useWebPobStore.getState().replaceBuild(buildFor('0_5'));
+    await useWebPobStore.getState().setTreeVersion('1_0');
+    useWebPobStore.getState().setBuildMeta({ classId: 'Duelist' });
+    useWebPobStore.getState().setBuildMeta({ ascendancyId: 'Master at Arms' });
+    useWebPobStore.setState({ locale });
+    const before = useWebPobStore.getState();
+    expect(before.build.treeSpecs![0]!.treeVersion).toBe('0_5');
+    expect(before.build.activeTreeSpecIndex).toBe(1);
+    expect(before.build.ascendancyId).toBe('Master at Arms');
+    vi.mocked(calculateBuildInWorker).mockClear();
+    expect(before.switchTreeSpec(0)).toBeUndefined();
+    const after = useWebPobStore.getState();
+    expect(after.build).toBe(before.build);
+    expect(after.build.treeSpecs).toBe(before.build.treeSpecs);
+    expect(after.past).toBe(before.past);
+    expect(after.future).toBe(before.future);
+    expect(after.treeRevision).toBe(before.treeRevision);
+    expect(after.treeVersionError).toBe(poe2TreeCompatibilityError(locale));
+    expect(calculateBuildInWorker).not.toHaveBeenCalled();
+  });
+
+  it('rejects deleting the active spec when the automatic replacement is incompatible', async () => {
+    await useWebPobStore.getState().replaceBuild(buildFor('0_5'));
+    await useWebPobStore.getState().setTreeVersion('1_0');
+    useWebPobStore.getState().setBuildMeta({ classId: 'Duelist' });
+    useWebPobStore.getState().setBuildMeta({ ascendancyId: 'Knight' });
+    const before = useWebPobStore.getState();
+    before.deleteTreeSpec(1);
+    const after = useWebPobStore.getState();
+    expect(after.build).toBe(before.build);
+    expect(after.build.treeSpecs).toBe(before.build.treeSpecs);
+    expect(after.past).toBe(before.past);
+    expect(after.future).toBe(before.future);
+    expect(after.treeVersionError).toBe(poe2TreeCompatibilityError(after.locale));
+  });
+
+  it('cleans the actual shipped Warband choice branches through transformBuild without allocating effect IDs', async () => {
+    await useWebPobStore.getState().replaceBuild(buildFor('1_0'));
+    const tree = getTreeForGame('poe2', '1_0');
+    expect(tree.nodes[635]?.variantEffects?.map(e => e.id)).toEqual([19007, 19993, 20051]);
+    const branch = Object.values(tree.nodes).find(n => n.unlockConstraint?.nodes.includes(19007))!;
+    expect(branch).toBeDefined();
+    const current = useWebPobStore.getState().build;
+    const prior = { ...current, classId: 'Duelist', ascendancyId: 'Master at Arms', tree: { ...current.tree,
+      allocatedNodeIds: [tree.classStartNodeIds.Duelist!, getAscendancyStartNodeId(tree, 'Master at Arms')!, 635, branch.id],
+      weaponSet1NodeIds: [branch.id], weaponSet2NodeIds: [branch.id], masteryEffects: { 635: '19007' },
+    } };
+    useWebPobStore.setState({ build: prior, past: [], future: [] });
+    useWebPobStore.getState().transformBuild(cur => ({ ...cur, tree: { ...cur.tree, masteryEffects: { 635: '19993' } } }));
+    const state = useWebPobStore.getState();
+    expect(state.build.tree.masteryEffects[635]).toBe('19993');
+    expect(state.build.tree.allocatedNodeIds).not.toContain(branch.id);
+    expect(state.build.tree.weaponSet1NodeIds).toEqual([]);
+    expect(state.build.tree.weaponSet2NodeIds).toEqual([]);
+    expect(state.build.tree.allocatedNodeIds).not.toEqual(expect.arrayContaining([19007, 19993, 20051]));
+    expect(state.past[0]).toBe(prior);
   });
 });
