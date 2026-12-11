@@ -220,33 +220,9 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
         (skillDb.getEvalContext().stats['EvasionOnWeapon 2'] ?? 0);
       const chunks15 = Math.floor(shieldArmEva / 15);
       const cmodsList = activeLevelEntry?.compiledMods ?? activeDef.compiledMods ?? [];
-      const hasPerStatShieldScaling = cmodsList.some(
-        (m) =>
-          (m.name === 'PhysicalMin' || m.name === 'PhysicalMax') &&
-          m.tags?.some(
-            (t) =>
-              t.type === 'PerStat' &&
-              (t.stat === 'ArmourOnWeapon 2' ||
-                t.stat === 'EvasionOnWeapon 2' ||
-                t.stat === 'ArmourOrEvasionOnWeapon 2' ||
-                t.stat === 'ArmourEvasionOnWeapon 2'),
-          ),
-      );
-      if (
-        build.game === 'poe2' &&
-        effectiveSkillTypeSet.has('shieldskill') &&
-        offHandSetMin === undefined &&
-        offHandFireMin === undefined &&
-        !hasPerStatShieldScaling
-      ) {
-        // PoE 2 1.0 `ShieldSkill` attacks (e.g. `Shield Throw`) whose compact gem entry omits
-        // `setOffHandPhysicalMin/Max` and per-15 shield Armour/Evasion scaling still attack
-        // exclusively with the equipped shield rather than main-hand weapon stats.
-        const shieldBaseMin = Math.max(3, Math.round(activeLevel * 4.25));
-        const shieldBaseMax = Math.max(5, Math.round(activeLevel * 6.4));
-        baseMin.Physical += (shieldBaseMin + chunks15 * 5) * atkMult;
-        baseMax.Physical += (shieldBaseMax + chunks15 * 7) * atkMult;
-      } else if (chunks15 > 1) {
+      // All damaging ShieldSkill entries carry authoritative off-hand base data.
+      // Utility shield skills must not acquire fabricated weapon damage.
+      if (chunks15 > 1) {
         const per15Min = cmodsList.find(
           (m) =>
             m.name === 'PhysicalMin' &&
@@ -340,8 +316,11 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
         const mRange = mainWeaponStats.elementalDamage?.[dt];
         const oRange = forceMainHand ? undefined : offWeaponStats.elementalDamage?.[dt];
         if (mRange || oRange) {
-          const mainScale = handDamageScale(dt, 'main');
-          const offScale = handDamageScale(dt, 'off');
+          const thrownPct = build.game === 'poe2' && dt !== 'Chaos'
+            ? skillDb.sum('BASE', `ThrownWeapon${dt}DamagePctAsAdded${dt}`, flags, kwFlags) : 0;
+          const localMultiplier = 1 + thrownPct / 100;
+          const mainScale = handDamageScale(dt, 'main') * localMultiplier;
+          const offScale = handDamageScale(dt, 'off') * localMultiplier;
           baseMin[dt] += (((mRange?.[0] ?? 0) * mainScale + (oRange?.[0] ?? 0) * offScale) / dwDiv) * atkMult;
           baseMax[dt] += (((mRange?.[1] ?? 0) * mainScale + (oRange?.[1] ?? 0) * offScale) / dwDiv) * atkMult;
         }
@@ -399,8 +378,10 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
         for (const [el, range] of Object.entries(weaponStats.elementalDamage)) {
           if (!range) continue;
           const dt = el as DamageType;
-          baseMin[dt] += range[0] * atkMult;
-          baseMax[dt] += range[1] * atkMult;
+          const thrownPct = build.game === 'poe2' && (dt === 'Fire' || dt === 'Cold' || dt === 'Lightning')
+            ? skillDb.sum('BASE', `ThrownWeapon${dt}DamagePctAsAdded${dt}`, flags, kwFlags) : 0;
+          baseMin[dt] += range[0] * (1 + thrownPct / 100) * atkMult;
+          baseMax[dt] += range[1] * (1 + thrownPct / 100) * atkMult;
         }
       }
       const srcDmg = resolvedPartOrBaseDmg;

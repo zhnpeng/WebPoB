@@ -660,6 +660,8 @@ export interface OffenceCostAndExertionResult {
   manaCost: number;
   /** Defined for continuous `ManaPerMinute` skills whose cost is per-second rather than per-use. */
   manaPerSecond?: number;
+  lifePerSecond?: number;
+  energyShieldPerSecond?: number;
   lifeCost: number;
 }
 
@@ -699,7 +701,7 @@ export function computeSkillResourceCosts(input: {
   isAttack: boolean;
   effectiveSkillTypeSet: Set<string>;
   _defence: CalcDefenceOutput;
-}): { manaCost: number; manaPerSecond?: number; lifeCost: number } {
+}): { manaCost: number; manaPerSecond?: number; lifeCost: number; lifePerSecond?: number; energyShieldPerSecond?: number } {
   const {
     activeLevelEntry, activeDef, activeLevel, build,
     compatibleSupportNames, poe1SupportCostMultiplier, skillDb, flags,
@@ -753,6 +755,28 @@ export function computeSkillResourceCosts(input: {
       skillDb.sum('BASE', ['ManaCostAsLifeCost', 'BaseManaCostAsLifeCost', 'ManaCostGainAsLifeCost'], flags, kwFlags),
     ) + (skillDb.flag('SkillsGainBaseLifeCostEqualToManaCost', flags, kwFlags) ? 100 : 0);
 
+  if (isPerSecondManaCost) {
+    // ManaPerMinute has upfront=false: catalog values are already per second.
+    // Flat upfront cost buckets never contribute, including after resource conversion.
+    const baseRate = Math.max(0, levelScaledMana * supCostMult);
+    const rateFor = (resource: 'Mana' | 'Life' | 'ES', base: number): number => {
+      const inc = skillDb.sum('INC', [`${resource}Cost`, 'Cost', 'SkillCost'], flags, kwFlags);
+      const more = skillDb.more(`${resource}Cost`, flags, kwFlags) * skillDb.more('Cost', flags, kwFlags);
+      const efficiency = Math.max(0.01,
+        (1 + skillDb.sum('INC', [`${resource}CostEfficiency`, 'CostEfficiency'], flags, kwFlags) / 100) *
+        skillDb.more([`${resource}CostEfficiency`, 'CostEfficiency'], flags, kwFlags));
+      return Math.round(Math.max(0, base * (1 + inc / 100) * more / efficiency) * 10) / 10;
+    };
+    const lifeFraction = costLifeInstead ? 1 : hybridLifeCostPct / 100;
+    return {
+      manaCost: 0,
+      lifeCost: 0,
+      manaPerSecond: costLifeInstead || costEsInstead ? 0 : rateFor('Mana', baseRate * (1 - lifeFraction)),
+      lifePerSecond: costEsInstead ? 0 : rateFor('Life', baseRate * (lifeFraction + additionalLifeCostPct / 100)),
+      energyShieldPerSecond: costEsInstead ? rateFor('ES', baseRate) : 0,
+    };
+  }
+
   // Unified upstream PoB 1 & PoB 2 resource cost pipeline (`CalcOffence.lua:2215-2342`)
   const baseManaTotal = levelScaledMana + skillDb.sum('BASE', 'ManaCostBase', flags, kwFlags);
   const manaCostNoMult = skillDb.sum('BASE', 'ManaCostNoMult', flags, kwFlags);
@@ -767,23 +791,7 @@ export function computeSkillResourceCosts(input: {
   );
   const manaFlatTotal = skillDb.sum('BASE', ['ManaCost', 'Cost'], flags, kwFlags);
   let estManaCost = 0;
-  let estManaPerSecond: number | undefined;
-  if (isPerSecondManaCost) {
-    if (!costLifeInstead && !costEsInstead && (baseManaTotal > 0 || manaCostNoMult > 0 || manaFlatTotal > 0)) {
-      let c = Math.max(0, baseManaTotal * supCostMult + manaCostNoMult);
-      c = Math.max(0, (1 + manaInc / 100) * c);
-      c = Math.max(0, manaMoreType * c);
-      c = Math.max(0, manaMoreCost * c);
-      c = Math.max(0, c / manaCostEff);
-      c = Math.max(0, c + manaFlatTotal);
-      if (hybridLifeCostPct > 0) {
-        c = Math.max(0, (1 - hybridLifeCostPct / 100) * c);
-      }
-      estManaPerSecond = Math.round(Math.max(0, c) * 10) / 10;
-    } else {
-      estManaPerSecond = 0;
-    }
-  } else if (!costLifeInstead && !costEsInstead && (rawFinalBaseMana > 0 || manaFlatTotal > 0)) {
+  if (!costLifeInstead && !costEsInstead && (rawFinalBaseMana > 0 || manaFlatTotal > 0)) {
     let c = rawFinalBaseMana;
     c =
       manaInc < 0
@@ -867,7 +875,6 @@ export function computeSkillResourceCosts(input: {
   }
   return {
     manaCost: estManaCost,
-    ...(estManaPerSecond !== undefined ? { manaPerSecond: estManaPerSecond } : {}),
     lifeCost: estLifeCost,
   };
 }
@@ -902,6 +909,8 @@ export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput
   const {
     manaCost: estManaCost,
     manaPerSecond: estManaPerSecond,
+    lifePerSecond: estLifePerSecond,
+    energyShieldPerSecond: estEnergyShieldPerSecond,
     lifeCost: estLifeCost,
   } = computeSkillResourceCosts({
     activeLevelEntry, activeDef, activeLevel, build,
@@ -1487,7 +1496,11 @@ export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput
     linkedGeneralsCryGem,
     isExertableMelee,
     manaCost: estManaCost,
-    ...(estManaPerSecond !== undefined ? { manaPerSecond: estManaPerSecond } : {}),
+    ...(estManaPerSecond !== undefined ? {
+      manaPerSecond: estManaPerSecond,
+      lifePerSecond: estLifePerSecond,
+      energyShieldPerSecond: estEnergyShieldPerSecond,
+    } : {}),
     lifeCost: estLifeCost,
   };
 }

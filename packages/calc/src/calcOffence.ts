@@ -1672,6 +1672,8 @@ function computeGroupOffence(
     isExertableMelee,
     manaCost: resolvedManaCost,
     manaPerSecond: resolvedManaPerSecond,
+    lifePerSecond: resolvedLifePerSecond,
+    energyShieldPerSecond: resolvedEnergyShieldPerSecond,
     lifeCost: resolvedLifeCost,
   } = computeOffenceCostAndExertion({
     activeLevelEntry, activeDef, activeLevel, build,
@@ -2402,6 +2404,18 @@ function computeGroupOffence(
       skillDb.getEvalContext().conditions.EnemyHasDecay ||
         build.config.rawInputs?.conditionEnemyHasDecay === true,
     );
+    // Structured level data takes precedence over rounded display text, including
+    // conditional bonuses. Remember the original keys before the text fallback runs.
+    const structuredDotTypes = new Set(DAMAGE_TYPES.filter((dt) =>
+      mergedSkillData[`${dt}Dot`] !== undefined || mergedSkillData[`${dt}DotDecayBonus`] !== undefined));
+    if (enemyHasDecay) {
+      for (const dt of DAMAGE_TYPES) {
+        const bonus = mergedSkillData[`${dt}DotDecayBonus`];
+        if (typeof bonus === 'number' && bonus > 0) {
+          mergedSkillData[`${dt}Dot`] = Number(mergedSkillData[`${dt}Dot`] ?? 0) + bonus;
+        }
+      }
+    }
     for (const rawLine of statLines) {
       const line = rawLine.trim();
       if (/^Modifiers to Spell Damage apply to .*Damage over Time$/i.test(line)) {
@@ -2414,7 +2428,7 @@ function computeGroupOffence(
       if (mDot) {
         const dt = `${mDot[2]!.charAt(0).toUpperCase()}${mDot[2]!.slice(1).toLowerCase()}`;
         const dotKey = `${dt}Dot`;
-        if (typeof mergedSkillData[dotKey] !== 'number' || (mergedSkillData[dotKey] as number) <= 0) {
+        if (!structuredDotTypes.has(dt as DamageType)) {
           mergedSkillData[dotKey] = Number(mDot[1]);
         }
         continue;
@@ -2425,6 +2439,7 @@ function computeGroupOffence(
       if (mDecayDot && enemyHasDecay) {
         const dt = `${mDecayDot[2]!.charAt(0).toUpperCase()}${mDecayDot[2]!.slice(1).toLowerCase()}`;
         const dotKey = `${dt}Dot`;
+        if (structuredDotTypes.has(dt as DamageType)) continue;
         const prev = typeof mergedSkillData[dotKey] === 'number' ? (mergedSkillData[dotKey] as number) : 0;
         mergedSkillData[dotKey] = prev + Number(mDecayDot[1]);
         continue;
@@ -2472,7 +2487,7 @@ function computeGroupOffence(
       for (const [, mods] of skillDb.entriesByPrefix('AilmentMagnitude')) {
         for (let i = 0; i < mods.length; i++) {
           const m = mods[i]!;
-          if (m.source === skillSrc && m.keywordFlags === 0) {
+          if ((m.source === skillSrc || m.source.startsWith(`${skillSrc} (`)) && m.keywordFlags === 0) {
             mods[i] = { ...m, keywordFlags: KeywordFlag.Poison };
           }
         }
@@ -2929,6 +2944,10 @@ function computeGroupOffence(
       ...(triggerRate !== undefined ? { triggerRate } : {}),
       manaCost,
       manaPerSecond,
+      ...(resolvedManaPerSecond !== undefined ? {
+        lifePerSecond: resolvedLifePerSecond,
+        energyShieldPerSecond: resolvedEnergyShieldPerSecond,
+      } : {}),
       ...(resolvedLifeCost > 0 ? { lifeCost: resolvedLifeCost } : {}),
     };
   mainSkillLeechMetaByOffence.set(offenceOutput, {
