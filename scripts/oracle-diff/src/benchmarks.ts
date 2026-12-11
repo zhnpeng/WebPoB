@@ -7715,4 +7715,26 @@ Implicits: 0
 <Items activeItemSet="1"><ItemSet id="1"/></Items>
 <Config activeConfigSet="1"><ConfigSet id="1"/></Config></PathOfBuilding2>`,
   },
+  {
+    id: 'poe2_v1_essence_drain_dot_zenith_fullmana',
+    title: 'PoE 2 1.0 — Essence Drain DoT + Zenith I + Full Mana + Spell Damage (Issue #20)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" set1="true" set2="true"><Gem gemId="Metadata/Items/Gems/SkillGemEssenceDrain" skillId="EssenceDrainPlayer" nameSpec="Essence Drain" variantId="EssenceDrain" level="20" quality="0" statSetIndex="2" statSetIndexCalcs="2" enabled="true"><StatSetIndex grantedEffect="EssenceDrainPlayer" index="2"/><StatSetCalcsIndex grantedEffect="EssenceDrainPlayer" index="2"/></Gem><Gem gemId="Metadata/Items/Gem/SupportGemZenith" skillId="SupportZenithPlayer" nameSpec="Zenith I" variantId="ZenithSupport" level="1" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="conditionFullMana" boolean="true"/><Input name="customMods" string="100% increased Spell Damage"/></ConfigSet></Config></PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_contagion_zenith_fullmana',
+    title: 'PoE 2 1.0 — Contagion DoT + Zenith I + Full Mana + Spell Damage (Issue #20)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" set1="true" set2="true"><Gem gemId="Metadata/Items/Gems/SkillGemContagion" skillId="ContagionPlayer" nameSpec="Contagion" variantId="Contagion" level="20" quality="0" enabled="true"/><Gem gemId="Metadata/Items/Gem/SupportGemZenith" skillId="SupportZenithPlayer" nameSpec="Zenith I" variantId="ZenithSupport" level="1" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="conditionFullMana" boolean="true"/><Input name="customMods" string="100% increased Spell Damage"/></ConfigSet></Config></PathOfBuilding2>`,
+  },
 );
