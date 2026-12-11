@@ -4519,9 +4519,10 @@ async function verifyPassiveAllocationOrder(port, viewport) {
         await frames();
         await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
       }
+      const badgePrefixes = { 'zh-CN': '加点顺序', 'zh-TW': '點法順序', en: 'Order' };
       const selector = `[data-testid="${viewport.mobile ? 'mobile-node-detail-card' : 'tree-node-tooltip'}"] [data-testid="tree-node-order-badge"]`;
       const text = await waitForBrowser(cdp, `(${visible(selector)})?.textContent.trim()`, `${locale} visible order badge`);
-      assert(text === `${labels[locale]} #${step}`, `${locale} step badge must be localized exactly, got ${JSON.stringify(text)}`);
+      assert(text === `${badgePrefixes[locale]} #${step}`, `${locale} step badge must be localized exactly, got ${JSON.stringify(text)}`);
       await inspectFunctionalTab(cdp, `${locale} numbered node ${viewport.name}`, issues);
       await closeDetails();
       return text;

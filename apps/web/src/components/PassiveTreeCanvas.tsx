@@ -49,7 +49,7 @@ import { buildSameNameNodeIndex, getSameNameSiblingIds, resolveClickTreePaintMod
 import { computePoe2PassivePoints } from '../utils/poe2/poe2PassivePoints';
 import { isWarbandPreviewNode, selectWarbandChoice } from '../utils/poe2/warbandChoices';
 import { Poe2PassivePointsBar } from './poe2/Poe2PassivePointsBar';
-import { WarbandChoiceSelector } from './poe2/WarbandChoiceSelector';
+import { PathSeekerChoiceSelector, WarbandChoiceSelector } from './poe2/WarbandChoiceSelector';
 import { canAllocateDisconnectedNode, resolveEntwinedRealitiesRings } from '../utils/passiveJumpAlloc';
 import {
   buildPassiveSearchIndex,
@@ -541,11 +541,17 @@ export function PassiveTreeCanvas() {
     [build.game, build.secondaryAscendancyId],
   );
   const warbandParent = build.game === 'poe2' && ascTreeKey === 'master at arms' ? tree.nodes[635] : undefined;
+  const pathSeekerParent = build.game === 'poe2' && ascTreeKey === 'pathfinder' ? tree.nodes[16433] : undefined;
   const warbandControls = warbandParent?.variantEffects ? <WarbandChoiceSelector
     parent={warbandParent} locale={locale} allocated={build.tree.allocatedNodeIds.includes(warbandParent.id)}
     value={build.tree.masteryEffects[warbandParent.id]}
     onAllocate={() => togglePassiveNode(warbandParent.id)}
     onChange={value => transformBuild(current => selectWarbandChoice(current, tree, warbandParent.id, value))}
+  /> : pathSeekerParent?.variantEffects ? <PathSeekerChoiceSelector
+    parent={pathSeekerParent} locale={locale} allocated={build.tree.allocatedNodeIds.includes(pathSeekerParent.id)}
+    value={build.tree.masteryEffects[pathSeekerParent.id]}
+    onAllocate={() => togglePassiveNode(pathSeekerParent.id)}
+    onChange={value => transformBuild(current => selectWarbandChoice(current, tree, pathSeekerParent.id, value))}
   /> : null;
 
   // In PoE 2, project the active Ascendancy sub-tree directly into the center (0, 0) medallion (matching in-game PoE 2!).
@@ -3294,25 +3300,45 @@ export function PassiveTreeCanvas() {
     return ann.stats.map((s) => localizeStatLine(s, locale));
   };
 
-  const getDisplayStats = (node: PassiveNode): string[] => {
-    const choice = effectiveAttributeChoice(node);
-    if (choice) return formatPoe2ChosenAttributeDisplay(node, choice, locale).stats;
+  const formatLocalizedStatLines = (stats: string[], statsZh?: string[], statsZhTw?: string[]): string[] => {
     if (locale === 'zh-TW') {
-      if (node.statsZhTw && node.statsZhTw.length > 0) {
-        return node.statsZhTw.map((s, i) =>
-          /[\u4e00-\u9fff]/.test(s) ? s : localizeStatLine(node.stats[i] ?? s, locale),
+      if (statsZhTw && statsZhTw.length > 0) {
+        return statsZhTw.map((s, i) =>
+          /[\u4e00-\u9fff]/.test(s) ? s : localizeStatLine(stats[i] ?? s, locale),
         );
       }
-      if (node.statsZh && node.statsZh.length > 0) {
-        return node.statsZh.map((s) =>
+      if (statsZh && statsZh.length > 0) {
+        return statsZh.map((s) =>
           /[\u4e00-\u9fff]/.test(s) ? toTraditionalZh(s) : localizeStatLine(s, locale),
         );
       }
     }
-    if (locale === 'zh-CN' && node.statsZh && node.statsZh.length > 0) {
-      return node.statsZh.map((s) => (/[\u4e00-\u9fff]/.test(s) ? s : localizeStatLine(s, locale)));
+    if (locale === 'zh-CN' && statsZh && statsZh.length > 0) {
+      return statsZh.map((s) => (/[\u4e00-\u9fff]/.test(s) ? s : localizeStatLine(s, locale)));
     }
-    return node.stats.map((s) => localizeStatLine(s, locale));
+    return stats.map((s) => localizeStatLine(s, locale));
+  };
+
+  const getDisplayStats = (node: PassiveNode): string[] => {
+    const choice = effectiveAttributeChoice(node);
+    if (choice) return formatPoe2ChosenAttributeDisplay(node, choice, locale).stats;
+    const baseLines = formatLocalizedStatLines(node.stats, node.statsZh, node.statsZhTw);
+    if (build.game === 'poe2' && node.variantEffects?.length) {
+      const selectedVariant = getSelectedPassiveVariantEffect(node, build.tree.masteryEffects?.[node.id]);
+      if (selectedVariant) {
+        const variantLines = formatLocalizedStatLines(
+          selectedVariant.stats,
+          selectedVariant.statsZh,
+          selectedVariant.statsZhTw,
+        );
+        return [...baseLines, ...variantLines.filter((line) => !baseLines.includes(line))];
+      }
+      if (baseLines.length === 0) {
+        const optionNames = node.variantEffects.map((effect) => localizeText(effect.name, locale)).join(' / ');
+        return [uiText(locale, `可选项：${optionNames}`, `Options: ${optionNames}`, `可選項：${optionNames}`)];
+      }
+    }
+    return baseLines;
   };
 
   const resolveEffectiveNodeDisplay = (node: PassiveNode) => {
@@ -3321,11 +3347,17 @@ export function PassiveTreeCanvas() {
     const override = !isTimelessReplace ? build.tree.nodeOverrides?.[node.id] : undefined;
     const chosenAttr = effectiveAttributeChoice(node);
     const attributeDisplay = chosenAttr ? formatPoe2ChosenAttributeDisplay(node, chosenAttr, locale) : undefined;
+    const selectedVariant =
+      !isTimelessReplace && !override && !chosenAttr && build.game === 'poe2'
+        ? getSelectedPassiveVariantEffect(node, build.tree.masteryEffects?.[node.id])
+        : undefined;
     const title = isTimelessReplace
       ? (formatTimelessNewName(timelessAnn) ?? localizeText(node.name, locale))
       : override
         ? overrideLabel(override, locale)
-        : localizeText(node.name, locale);
+        : selectedVariant
+          ? `${localizeText(node.name, locale)} — ${localizeText(selectedVariant.name, locale)}`
+          : localizeText(node.name, locale);
     const secondaryTitle = isTimelessReplace
       ? (timelessAnn.newNameZh && timelessAnn.newNameEn && timelessAnn.newNameZh !== timelessAnn.newNameEn
           ? uiText(locale, timelessAnn.newNameEn, timelessAnn.newNameZh)
@@ -3337,9 +3369,13 @@ export function PassiveTreeCanvas() {
             `Original: ${localizeText(node.name, locale)}`,
             `原天賦：${localizeText(node.name, locale)}`,
           )
-        : (node.name.zh !== node.name.en
-            ? uiText(locale, node.name.en, node.name.zh)
-            : null);
+        : selectedVariant
+          ? (selectedVariant.name.zh !== selectedVariant.name.en
+              ? uiText(locale, selectedVariant.name.en, selectedVariant.name.zh)
+              : null)
+          : (node.name.zh !== node.name.en
+              ? uiText(locale, node.name.en, node.name.zh)
+              : null);
     return {
       timelessAnn,
       isTimelessReplace,
@@ -3363,7 +3399,7 @@ export function PassiveTreeCanvas() {
       setTooltipHeight(measured);
     }
     setTooltipOverflowing(el.scrollHeight > el.clientHeight + 1);
-  }, [hoveredNodeId, timelessAnnotations, hoveredPower, locale, build.tree.nodeOverrides, build.tree.attributeOverrides]);
+  }, [hoveredNodeId, timelessAnnotations, hoveredPower, locale, build.tree.nodeOverrides, build.tree.attributeOverrides, build.tree.masteryEffects]);
 
   useEffect(() => {
     return () => {
@@ -4315,19 +4351,7 @@ export function PassiveTreeCanvas() {
               jumpDrawerNodes.map((node) => {
                 const allocated = allocatedTreeSet.has(node.id);
                 const isHighlighted = highlightedNodeId === node.id;
-                const rawFirstStat =
-                  locale === 'zh-TW' && node.statsZhTw && node.statsZhTw.length > 0
-                    ? node.statsZhTw[0]!
-                    : locale === 'zh-TW' && node.statsZh && node.statsZh.length > 0
-                      ? toTraditionalZh(node.statsZh[0]!)
-                      : locale === 'zh-CN' && node.statsZh && node.statsZh.length > 0
-                        ? node.statsZh[0]!
-                        : node.stats[0];
-                const firstStat = rawFirstStat
-                  ? /[\u4e00-\u9fff]/.test(rawFirstStat) && isChineseLocale(locale)
-                    ? rawFirstStat
-                    : localizeStatLine(rawFirstStat, locale)
-                  : uiText(locale, '未提供词缀', 'No stat text');
+                const firstStat = getDisplayStats(node)[0] ?? uiText(locale, '未提供词缀', 'No stat text', '未提供詞綴');
                 return (
                   <button
                     key={node.id}
@@ -5358,13 +5382,16 @@ export function PassiveTreeCanvas() {
                   </div>
                 );
               })()
-            ) : hoveredNode.stats.length === 0 ? (
-              <div className="text-zinc-400 italic">{t(locale, 'tree.start')}</div>
-            ) : (
-              getDisplayStats(hoveredNode).map((stat, idx) => (
-                <div key={idx}>• {stat}</div>
-              ))
-            )}
+            ) : (() => {
+              const displayStats = getDisplayStats(hoveredNode);
+              return displayStats.length === 0 ? (
+                <div className="text-zinc-400 italic">{t(locale, 'tree.start')}</div>
+              ) : (
+                displayStats.map((stat, idx) => (
+                  <div key={idx}>• {stat}</div>
+                ))
+              );
+            })()}
 
             {timelessAnn && timelessAnn.mode === 'add' && (
               <div

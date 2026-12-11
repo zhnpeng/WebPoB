@@ -304,6 +304,22 @@ function reconcileBuildAllocationOrder(
   } };
 }
 
+function syncActiveItemSetWeaponSet(build: Build, nextWeaponSet: WeaponSetId): Build {
+  if (build.game !== 'poe2' || !build.itemSets || build.itemSets.length === 0) {
+    return { ...build, activeWeaponSet: nextWeaponSet };
+  }
+  const activeIdx = Math.max(0, Math.min(build.itemSets.length - 1, build.activeItemSetIndex ?? 0));
+  return {
+    ...build,
+    activeWeaponSet: nextWeaponSet,
+    itemSets: build.itemSets.map((setSpec, idx) => {
+      if (idx !== activeIdx) return setSpec;
+      const { rawWeaponSet: _clearedRaw, ...rest } = setSpec;
+      return { ...rest, weaponSet: nextWeaponSet };
+    }),
+  };
+}
+
 const MAX_HISTORY = 40;
 
 const DEFAULT_CORS_PROXY =
@@ -471,9 +487,19 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     transformBuild: (updater) => { void commitBuild(updater(get().build)); },
 
     undo: () => {
-      const { past, future, build } = get();
+      const { past, future, build, showAllocationOrder } = get();
       if (past.length === 0) return;
-      const previous = past[past.length - 1]!;
+      const rawPrevious = past[past.length - 1]!;
+      const previous =
+        showAllocationOrder && !hasSpecAllocationOrder(rawPrevious.tree)
+          ? normalizeActiveBuildSets(
+              reconcileBuildAllocationOrder(
+                rawPrevious,
+                getTreeForGame(rawPrevious.game, rawPrevious.tree.treeVersion),
+                { force: true },
+              ),
+            )
+          : rawPrevious;
       const nextPast = past.slice(0, -1);
       const nextFuture = [build, ...future].slice(0, MAX_HISTORY);
       persistState(previous, get().locale);
@@ -489,9 +515,19 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     },
 
     redo: () => {
-      const { past, future, build } = get();
+      const { past, future, build, showAllocationOrder } = get();
       if (future.length === 0) return;
-      const next = future[0]!;
+      const rawNext = future[0]!;
+      const next =
+        showAllocationOrder && !hasSpecAllocationOrder(rawNext.tree)
+          ? normalizeActiveBuildSets(
+              reconcileBuildAllocationOrder(
+                rawNext,
+                getTreeForGame(rawNext.game, rawNext.tree.treeVersion),
+                { force: true },
+              ),
+            )
+          : rawNext;
       const nextFuture = future.slice(1);
       const nextPast = [...past, build].slice(-MAX_HISTORY);
       persistState(next, get().locale);
@@ -782,11 +818,10 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             picked.changed &&
             picked.totalDps > 0
           ) {
-            let upgraded: Build = {
-              ...cur,
-              mainSkillGroupId: picked.mainSkillGroupId,
-              activeWeaponSet: picked.activeWeaponSet,
-            };
+            let upgraded: Build = syncActiveItemSetWeaponSet(
+              { ...cur, mainSkillGroupId: picked.mainSkillGroupId },
+              picked.activeWeaponSet,
+            );
             if (upgraded.skillSets && upgraded.skillSets.length > 0) {
               const idx = Math.max(
                 0,
@@ -823,11 +858,10 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const latest = get().build;
       if (latest !== snapshotBuild || calcSeq !== startSeq) return null;
       if (picked.changed && picked.totalDps > 0) {
-        let upgraded: Build = {
-          ...latest,
-          mainSkillGroupId: picked.mainSkillGroupId,
-          activeWeaponSet: picked.activeWeaponSet,
-        };
+        let upgraded: Build = syncActiveItemSetWeaponSet(
+          { ...latest, mainSkillGroupId: picked.mainSkillGroupId },
+          picked.activeWeaponSet,
+        );
         if (upgraded.skillSets && upgraded.skillSets.length > 0) {
           const idx = Math.max(
             0,
@@ -903,18 +937,10 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const selectedClass = classes.find(c => c.id === (patch.classId ?? cur.classId));
       if (cur.game === 'poe2' && tree.isOfficialFull && ((patch.classId !== undefined && !selectedClass) ||
         (patch.ascendancyId && getAscendancyStartNodeId(tree, patch.ascendancyId) === undefined))) return;
-      let next: Build = { ...cur, ...patch };
-      if (cur.game === 'poe2' && patch.activeWeaponSet !== undefined && cur.itemSets && cur.itemSets.length > 0) {
-        const activeIdx = Math.max(0, Math.min(cur.itemSets.length - 1, cur.activeItemSetIndex ?? 0));
-        next = {
-          ...next,
-          itemSets: cur.itemSets.map((setSpec, idx) => {
-            if (idx !== activeIdx) return setSpec;
-            const { rawWeaponSet: _clearedRaw, ...rest } = setSpec;
-            return { ...rest, weaponSet: patch.activeWeaponSet };
-          }),
-        };
-      }
+      let next: Build =
+        patch.activeWeaponSet !== undefined
+          ? syncActiveItemSetWeaponSet({ ...cur, ...patch }, patch.activeWeaponSet)
+          : { ...cur, ...patch };
       if (patch.classId && patch.classId !== cur.classId) {
         const classDef = classes.find((c) => c.id === patch.classId) ?? classes[0]!;
         const startId = tree.classStartNodeIds[classDef.id] ?? Object.values(tree.classStartNodeIds)[0]!;
@@ -1604,9 +1630,28 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const cur = get().build;
       const sets =
         cur.itemSets && cur.itemSets.length > 0
-          ? cur.itemSets
+          ? [...cur.itemSets]
           : [{ id: '1', title: 'Default', equipped: cur.equipped, activeFlaskSlots: cur.activeFlaskSlots }];
       if (index < 0 || index >= sets.length) return;
+      const curIdx = Math.max(0, Math.min(sets.length - 1, cur.activeItemSetIndex ?? 0));
+      if (curIdx !== index) {
+        const outgoing = sets[curIdx]!;
+        const outgoingWeaponSet =
+          cur.game === 'poe2'
+            ? outgoing.rawWeaponSet !== undefined && cur.activeWeaponSet === 1
+              ? (outgoing.weaponSet ?? 1)
+              : cur.activeWeaponSet
+            : outgoing.weaponSet;
+        const { rawWeaponSet: outgoingRaw, ...outgoingRest } = outgoing;
+        const keepRaw = outgoingRaw !== undefined && cur.activeWeaponSet === 1;
+        sets[curIdx] = {
+          ...outgoingRest,
+          equipped: { ...cur.equipped },
+          activeFlaskSlots: { ...(cur.activeFlaskSlots ?? {}) },
+          ...(outgoingWeaponSet !== undefined ? { weaponSet: outgoingWeaponSet } : {}),
+          ...(keepRaw ? { rawWeaponSet: outgoingRaw } : {}),
+        };
+      }
       const target = sets[index]!;
       commitBuild({
         ...cur,
@@ -1630,7 +1675,9 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         ...prevActive,
         equipped: { ...cur.equipped },
         activeFlaskSlots: { ...(cur.activeFlaskSlots ?? {}) },
-        ...(cur.game === 'poe2' ? { weaponSet: prevActive.weaponSet ?? cur.activeWeaponSet } : {}),
+        ...(cur.game === 'poe2'
+          ? { weaponSet: prevActive.rawWeaponSet !== undefined ? (prevActive.weaponSet ?? 1) : cur.activeWeaponSet }
+          : {}),
       };
       const newSet = {
         id: String(Date.now()),
