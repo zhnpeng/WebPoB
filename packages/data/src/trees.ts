@@ -299,17 +299,20 @@ const POE2_EDGES: Array<[number, number]> = [
 
 export const POE2_TREE: PassiveTreeData = buildRadialTree(
   'poe2',
-  '0_5',
+  '1_0',
   POE2_SEEDS,
   POE2_EDGES,
   {
     Sorceress: 5100,
     Witch: 5100,
     Monk: 5200,
+    Shadow: 5200,
     Ranger: 5300,
     Huntress: 5300,
     Mercenary: 5400,
+    Duelist: 5400,
     Warrior: 5500,
+    Druid: 5600,
   },
 );
 

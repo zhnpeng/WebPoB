@@ -1,5 +1,13 @@
 import { create } from 'zustand';
-import { getPoe2ClassesForTree, isPoe2CharacterCompatible, poe2TreeCompatibilityError, withPoe2DefaultTree } from '../utils/poe2/poe2TreeCompatibility';
+import {
+  getPoe2ClassesForTree,
+  isPoe2CharacterCompatible,
+  migratePersistedPoe2Build,
+  POE2_CURRENT_TREE_EPOCH,
+  POE2_TREE_EPOCH_KEY,
+  poe2TreeCompatibilityError,
+  withPoe2DefaultTree,
+} from '../utils/poe2/poe2TreeCompatibility';
 import { reconcilePoe2Unlocks } from '../utils/poe2/poe2UnlockTransition';
 import type {
   Build,
@@ -207,7 +215,18 @@ function loadInitialBuild(): { build: Build; locale: Locale } {
           parsed.locale === 'en' ? 'en' : parsed.locale === 'zh-TW' ? 'zh-TW' : 'zh-CN';
         const locale: Locale = urlLocale ?? storedLocale;
         syncDocumentLang(locale);
-        return { build: parsed.build, locale };
+        const migrated = migratePersistedPoe2Build(parsed.build, {
+          persistedEpoch: localStorage.getItem(POE2_TREE_EPOCH_KEY),
+          hasUrlImport: hasPendingUrlBuildImport(),
+          createDefaultSample: () => getSampleBuild('poe2'),
+        });
+        if (migrated.writeEpoch) {
+          try { localStorage.setItem(POE2_TREE_EPOCH_KEY, POE2_CURRENT_TREE_EPOCH); } catch { /* ignore */ }
+        }
+        if (migrated.upgraded) {
+          persistState(migrated.build, locale);
+        }
+        return { build: migrated.build, locale };
       }
     }
   } catch {
@@ -221,6 +240,9 @@ function loadInitialBuild(): { build: Build; locale: Locale } {
 function persistState(build: Build, locale: Locale): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ build, locale }));
+    if (build.game === 'poe2') {
+      localStorage.setItem(POE2_TREE_EPOCH_KEY, POE2_CURRENT_TREE_EPOCH);
+    }
   } catch {
     // ignore quota errors
   }
@@ -556,7 +578,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             set({ treeRevision: get().treeRevision + 1 });
           } else if (isStarterSample || validCount === 0) {
             if (cur.id === 'sample-poe1-arc' || cur.id === 'sample-poe2-spark') {
-              const upgraded = getSampleBuild(game);
+              const upgraded = withPoe2DefaultTree(getSampleBuild(game));
               set({ treeRevision: get().treeRevision + 1 });
               await commitBuild(upgraded, { clearHistory: true });
             } else {

@@ -1,6 +1,11 @@
 import fs from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
-import { poe2TreeCompatibilityError } from './poe2TreeCompatibility';
+import {
+  migratePersistedPoe2Build,
+  POE2_CURRENT_TREE_EPOCH,
+  POE2_TREE_EPOCH_KEY,
+  poe2TreeCompatibilityError,
+} from './poe2TreeCompatibility';
 
 vi.mock('../../workers/calcWorkerClient', () => ({
   calculateBuildInWorker: vi.fn(async () => ({})), pickBestSkillInWorker: vi.fn(), warmCalcWorker: vi.fn(),
@@ -36,7 +41,12 @@ it.each([
   build.treeSpecs = [{ ...build.tree, treeVersion: '0_5', title: 'Saved historical spec' }, { ...build.tree, title: 'Current' }];
   build.tree = build.treeSpecs[1]!;
   build.activeTreeSpecIndex = 1;
-  vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'webpob_state_v1' ? JSON.stringify({ build, locale: 'en' }) : null, setItem: vi.fn() });
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) =>
+      key === 'webpob_state_v1' ? JSON.stringify({ build, locale: 'en' }) :
+      key === POE2_TREE_EPOCH_KEY ? POE2_CURRENT_TREE_EPOCH : null,
+    setItem: vi.fn(),
+  });
   const { useWebPobStore: store } = await import('../../store/useWebPobStore');
   const before = store.getState();
   const loader = vi.spyOn(data, 'loadOfficialTree');
@@ -110,7 +120,12 @@ it.each(['compatible', 'incompatible', 'edited', 'latest selection', 'unavailabl
     build.treeSpecs = [{ ...build.tree, treeVersion: '0_5', title: 'Historical' }, { ...build.tree, title: 'Current' }];
     build.tree = build.treeSpecs[1]!;
     build.activeTreeSpecIndex = 1;
-    vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'webpob_state_v1' ? JSON.stringify({ build, locale: 'en' }) : null, setItem: vi.fn() });
+    vi.stubGlobal('localStorage', {
+    getItem: (key: string) =>
+      key === 'webpob_state_v1' ? JSON.stringify({ build, locale: 'en' }) :
+      key === POE2_TREE_EPOCH_KEY ? POE2_CURRENT_TREE_EPOCH : null,
+    setItem: vi.fn(),
+  });
     const { useWebPobStore: store } = await import('../../store/useWebPobStore');
     const loader = vi.spyOn(data, 'loadOfficialTree');
     const before = store.getState();
@@ -155,7 +170,12 @@ it('ignores a delayed restored-tree hydration after a newer imported build has s
   const historical = data.createEmptyBuild('poe2');
   historical.id = 'delayed-restoration';
   historical.tree = { ...historical.tree, treeVersion: '0_5', allocatedNodeIds: [54447, 151] };
-  vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'webpob_state_v1' ? JSON.stringify({ build: historical, locale: 'en' }) : null, setItem: vi.fn() });
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) =>
+      key === 'webpob_state_v1' ? JSON.stringify({ build: historical, locale: 'en' }) :
+      key === POE2_TREE_EPOCH_KEY ? POE2_CURRENT_TREE_EPOCH : null,
+    setItem: vi.fn(),
+  });
   let release!: () => void;
   const delayed = new Promise<void>(resolve => { release = resolve; });
   const requests: string[] = [];
@@ -193,7 +213,12 @@ it('cold restores persisted 0.5 from real assets before rendering or calculating
   build.tree = { ...build.tree, treeVersion: '0_5', allocatedNodeIds: [54447, 151] };
   build.treeSpecs = [{ ...build.tree, title: 'Saved historical spec' }, { ...build.tree, treeVersion: '1_0', title: 'Other version' }];
   build.activeTreeSpecIndex = 0;
-  vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'webpob_state_v1' ? JSON.stringify({ build, locale: 'en' }) : null, setItem: vi.fn() });
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) =>
+      key === 'webpob_state_v1' ? JSON.stringify({ build, locale: 'en' }) :
+      key === POE2_TREE_EPOCH_KEY ? POE2_CURRENT_TREE_EPOCH : null,
+    setItem: vi.fn(),
+  });
   let release!: () => void;
   const treeResponse = new Promise<void>(resolve => { release = resolve; });
   const requests: string[] = [];
@@ -230,4 +255,48 @@ it('cold restores persisted 0.5 from real assets before rendering or calculating
   expect(store.getState().build.tree.treeVersion).toBe('1_0');
   await store.getState().ensureOfficialDataLoaded('poe2');
   expect(data.getTreeForGame('poe2', store.getState().build.tree.treeVersion).version).toBe('1_0');
+});
+
+it('auto-switches pre-1.0 cached 0.5 PoE 2 sessions and stale 0.5 starter samples straight to 1.0', async () => {
+  vi.resetModules();
+  const data = await import('@webpob/data');
+  const staleSample = {
+    ...data.getSampleBuild('poe2'),
+    id: 'sample-poe2-spark',
+    tree: { ...data.getSampleBuild('poe2').tree, treeVersion: '0_5' },
+  };
+  const staleCustom = {
+    ...data.createEmptyBuild('poe2'),
+    id: 'old-pre-1_0-custom',
+    tree: { ...data.createEmptyBuild('poe2').tree, treeVersion: '0_5', allocatedNodeIds: [54447, 151] },
+  };
+
+  // 1. Stale 0.5 starter sample always upgrades straight to 1.0 (even if epoch key exists).
+  const resSample = migratePersistedPoe2Build(staleSample, {
+    persistedEpoch: POE2_CURRENT_TREE_EPOCH,
+    hasUrlImport: false,
+    createDefaultSample: () => data.getSampleBuild('poe2'),
+  });
+  expect(resSample.upgraded).toBe(true);
+  expect(resSample.build.tree.treeVersion).toBe('1_0');
+
+  // 2. Pre-1.0 cached custom 0.5 build (no epoch key) upgrades straight to 1.0 on cold load.
+  const storage = new Map<string, string>([['webpob_state_v1', JSON.stringify({ build: staleCustom, locale: 'zh-CN' })]]);
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, val: string) => { storage.set(key, val); },
+  });
+  const { useWebPobStore: store } = await import('../../store/useWebPobStore');
+  expect(store.getState().build.game).toBe('poe2');
+  expect(store.getState().build.tree.treeVersion).toBe('1_0');
+  expect(storage.get(POE2_TREE_EPOCH_KEY)).toBe(POE2_CURRENT_TREE_EPOCH);
+
+  // 3. URL share import (?import= / #pob=) is not overridden.
+  const resUrl = migratePersistedPoe2Build(staleCustom, {
+    persistedEpoch: null,
+    hasUrlImport: true,
+    createDefaultSample: () => data.getSampleBuild('poe2'),
+  });
+  expect(resUrl.upgraded).toBe(false);
+  expect(resUrl.build.tree.treeVersion).toBe('0_5');
 });
