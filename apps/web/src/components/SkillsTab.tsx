@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { resolveGemPresetTarget, type SkillGroupGemPreset } from '../utils/gemEngravingModel';
+import { isPublicGem, resolveGemPresetTarget, type SkillGroupGemPreset } from '../utils/gemEngravingModel';
 import { resolveSkillGemQualityBadge } from '../utils/skillGemQuality';
 import {
   ArrowLeftRight,
@@ -452,6 +452,7 @@ export function GemSearchPicker({
   onAddOrReplaceGem,
 }: GemSearchPickerProps) {
   const [open, setOpen] = useState(false);
+  const treeRevision = useWebPobStore(s => s.treeRevision);
   const [localQuery, setLocalQuery] = useState('');
   const [category, setCategory] = useState<GemCategoryFilter>(hasActiveGem ? 'support' : 'active');
   const prevHasActiveGem = useRef(hasActiveGem);
@@ -472,7 +473,7 @@ export function GemSearchPicker({
   const classFilterGame = useRef(build.game);
 
   const effectiveQuery = localQuery.trim() ? localQuery : globalQuery;
-  const classOptions = useMemo(() => getGemClassFilterOptions(build.game, locale), [build.game, locale]);
+  const classOptions = useMemo(() => getGemClassFilterOptions(build.game, locale), [build.game, locale, treeRevision]);
   const effectiveClassFilter = classFilterGame.current === build.game && classOptions.some((option) => option.id === classFilter) ? classFilter : 'all';
 
   useEffect(() => {
@@ -515,7 +516,7 @@ export function GemSearchPicker({
 
   const result = useMemo(
     () =>
-      searchGemsCatalog(gemsCatalog, effectiveQuery, {
+      searchGemsCatalog(gemsCatalog.filter(isPublicGem), effectiveQuery, {
         category,
         classFilter: effectiveClassFilter,
         game: build.game,
@@ -523,12 +524,12 @@ export function GemSearchPicker({
         limit: sortByDps ? 1000 : 80,
         preferActive: !hasActiveGem && !sortByDps,
       }),
-    [gemsCatalog, effectiveQuery, category, effectiveClassFilter, build.game, locale, hasActiveGem, sortByDps],
+    [gemsCatalog, treeRevision, effectiveQuery, category, effectiveClassFilter, build.game, locale, hasActiveGem, sortByDps],
   );
 
   const displayItems = useMemo(
-    () => mergeAndSortGemsByDps(result.items, rankedForPicker, sortByDps).slice(0, 80),
-    [result.items, rankedForPicker, sortByDps],
+    () => mergeAndSortGemsByDps(result.items, rankedForPicker, sortByDps).filter(item => isPublicGem(item.gem)).slice(0, 80),
+    [result.items, rankedForPicker, sortByDps, treeRevision, locale],
   );
 
   useEffect(() => {

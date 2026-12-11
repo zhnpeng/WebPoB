@@ -224,7 +224,7 @@ export function ItemsTab() {
   const officialUniques = useMemo(() => {
     void treeRevision;
     return getUniquesForGame(build.game);
-  }, [build.game, treeRevision]);
+  }, [build.game, treeRevision, locale]);
 
   const canWield2HIn1H = useMemo(() => {
     void treeRevision;
@@ -348,7 +348,7 @@ export function ItemsTab() {
       if (list.length >= 60) break;
     }
     return list;
-  }, [officialUniques, uniqueSearch, uniqueSlotFilter, build.game, canWield2HIn1H]);
+  }, [officialUniques, uniqueSearch, uniqueSlotFilter, build.game, canWield2HIn1H, treeRevision, locale]);
 
   const handleParse = (autoEquip: boolean) => {
     const parsed = parseItemText(pasteText, undefined, build.game);

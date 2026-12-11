@@ -20,8 +20,8 @@ export default function AnointSelectorModal({ onClose }: { onClose: () => void }
   const [error, setError] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const tree = useMemo(() => getTreeForGame(build.game, build.tree.treeVersion), [build.game, build.tree.treeVersion, treeRevision]);
-  const candidates = useMemo(() => anointCandidates(build, tree, recipes), [build, tree, recipes]);
-  const matchingCandidates = useMemo(() => candidates.filter(node => matchesAnointSearch(node, recipes[node.id]!, query)), [candidates, recipes, query]);
+  const candidates = useMemo(() => anointCandidates(build, tree, recipes), [build, tree, recipes, treeRevision, locale]);
+  const matchingCandidates = useMemo(() => candidates.filter(node => matchesAnointSearch(node, recipes[node.id]!, query)), [candidates, recipes, query, treeRevision, locale]);
   useEffect(() => {
     let active = true;
     loadAnointRecipes(build.game).then(data => { if (active) { setRecipes(data); setLoaded(true); } }).catch(() => { if (active) setError(true); });

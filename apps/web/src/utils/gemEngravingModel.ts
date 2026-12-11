@@ -5,13 +5,16 @@ import type { GemEngravingSubCategory } from './gemEngravingContract';
 import { gemMatchesClassFilter, getGemClassFilterOptions, searchGemsCatalog } from './gemSearch';
 import { getLocalizedGemStatLines, localizeGemTag } from './skillsDpsAndSpectre';
 
-export const cleanGemText = (text?: string): string => (text ?? '')
+export const cleanGemText = (text?: string, locale?: Locale): string => (text ?? '')
   .replace(/<[^>]+>\{([^{}]*)\}/g, '$1')
   .replace(/<[^>]+>/g, '')
   .replace(/([。！？])\s*\]+\.?/g, '$1')
   .replace(/\[(?:[^|\]\r\n]+\|)?([^\]\r\n]+)\]/g, '$1')
   .replace(/\[[A-Za-z][A-Za-z0-9_ ]*\|/g, '')
   .replace(/\b[A-Za-z][A-Za-z0-9_]*\|(?=[\u4e00-\u9fff])/g, '')
+  // Numeric export separators are not email addresses or ordinary @ mentions.
+  .replace(/([^\s@]+)@([+-]?\d+(?:\.\d+)?%?)(?![\w.@])/g, (_token, label: string, value: string) =>
+    `${label}${locale === 'en' || (!locale && !/[\u4e00-\u9fff]/.test(label)) ? ': ' : '：'}${value}`)
   .trim();
 const hasCjk = (text: string) => /[\u4e00-\u9fff]/u.test(text);
 const safeLocalized = (text: string, locale: Locale) => locale === 'en' || (hasCjk(text) && !/[|\[\]<>]|[A-Za-z]{2,}/.test(text));
@@ -71,12 +74,17 @@ export interface EngravingCatalogOptions {
   pinnedSubCategory: GemEngravingSubCategory | null;
 }
 
+/** Engine records stay in the registry for imported builds, outside public pickers. */
+export function isPublicGem(gem: GemDefinition): boolean {
+  return gem.internalOnly !== true && !(/^(?:Support[A-Z].*Player|SpiritVesselSupport)$/.test(gem.name.en) && !hasCjk(gem.name.zh));
+}
+
 export function resolveEngravingCatalogView({ gems, game, locale, query, buildClassId, pinnedClassFilter, pinnedSubCategory }: EngravingCatalogOptions) {
   const classOptions = getGemClassFilterOptions(game, locale);
   const validClass = (id?: string | null) => classOptions.find(option => option.id === id)?.id;
   let effectiveClassFilter = validClass(pinnedClassFilter) ?? validClass(buildClassId) ?? 'all';
   let effectiveSubCategory = pinnedSubCategory ?? 'active';
-  const searched = searchGemsCatalog(gems.filter(gem => gem.game === game), query, { game, locale, category: 'all', classFilter: 'all', limit: Infinity }).items;
+  const searched = searchGemsCatalog(gems.filter(gem => gem.game === game && isPublicGem(gem)), query, { game, locale, category: 'all', classFilter: 'all', limit: Infinity }).items;
   const select = (cls: string, sub: GemEngravingSubCategory) => searched.filter(gem => gemMatchesClassFilter(gem, cls, game) && matchesEngravingSubCategory(gem, sub));
   // Widen against the complete search domain: a support gem from another class
   // must recover both defaults, rather than each filter blocking the other.
@@ -250,10 +258,12 @@ export function buildGemDetailViewModel(gem: GemDefinition, previewLevel: number
   }
   // Prefer exact-level lines. Never append the level-20 values to another preview.
   const localizedStats = lvStats?.stats?.length
-    ? lvStats.stats.map(line => cleanGemText(localizeStatLine(line, locale)))
-    : getLocalizedGemStatLines(gem, locale).map(cleanGemText);
+    ? lvStats.stats.map(line => cleanGemText(localizeStatLine(line, locale), locale))
+    : getLocalizedGemStatLines(gem, locale).map(line => cleanGemText(line, locale));
   const safeStats = localizedStats.filter(line => line && safeLocalized(line, locale));
-  statLines.push(...safeStats);
+  // Keep translated mechanics and their omitted-index fallbacks together. If
+  // none translate, prefer exact-level compiled modifiers before raw English.
+  if (safeStats.length) statLines.push(...localizedStats.filter(Boolean));
   if (!safeStats.length) {
     for (const mod of lvStats?.compiledMods ?? gem.compiledMods ?? []) {
       const line = synthesizedModLine(mod, locale);
@@ -266,6 +276,7 @@ export function buildGemDetailViewModel(gem: GemDefinition, previewLevel: number
       if (minion.baseLimit !== undefined) statLines.push(uiText(locale, `召唤物基础上限：${minion.baseLimit}`, `Base Minion Limit: ${minion.baseLimit}`, `召喚物基礎上限：${minion.baseLimit}`));
     }
   }
+  if (!statLines.length) statLines.push(...localizedStats.filter(Boolean));
   if (!statLines.length) statLines.push(...scalingLines);
   const qualityLines = previewQuality > 0 ? (gem.qualityStats ?? []).map(q => {
     const value = previewQuality * q.perQuality;

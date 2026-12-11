@@ -587,6 +587,8 @@ export function PassiveTreeCanvas() {
     build.tree.allocatedNodeIds,
     build.tree.masteryEffects,
     previewUnlockNodeId,
+    treeRevision,
+    locale,
     isOfficialFull,
     ascTreeKey,
     secondaryAscTreeKey,
@@ -1264,17 +1266,17 @@ export function PassiveTreeCanvas() {
         node.name.zh,
         node.name.zhTw ?? '',
         ...node.stats,
-        ...(node.statsZh ?? []),
-        ...(node.statsZhTw ?? []),
+        ...(node.statsZh ?? node.stats.map(stat => localizeStatLine(stat, 'zh-CN'))),
+        ...(node.statsZhTw ?? node.stats.map(stat => localizeStatLine(stat, 'zh-TW'))),
       ]
         .join(' ')
         .toLowerCase();
-      if (hay.includes(q) || (qSimp !== q && hay.includes(qSimp))) {
+      if (hay.includes(q) || toSimplifiedZh(hay).includes(qSimp)) {
         matches.push(node);
       }
     }
     return matches;
-  }, [visibleNodes, searchQuery]);
+  }, [visibleNodes, searchQuery, treeRevision, locale]);
 
   const matchedSearchIds = useMemo(
     () => new Set(matchedSearchList.map((n) => n.id)),
@@ -1315,12 +1317,12 @@ export function PassiveTreeCanvas() {
             node.name.zh,
             node.name.zhTw ?? '',
             ...node.stats,
-            ...(node.statsZh ?? []),
-            ...(node.statsZhTw ?? []),
+            ...(node.statsZh ?? node.stats.map(stat => localizeStatLine(stat, 'zh-CN'))),
+            ...(node.statsZhTw ?? node.stats.map(stat => localizeStatLine(stat, 'zh-TW'))),
           ]
             .join(' ')
             .toLowerCase();
-          return hay.includes(q) || (qSimp !== q && hay.includes(qSimp));
+          return hay.includes(q) || toSimplifiedZh(hay).includes(qSimp);
         })
       : pool;
     return filtered
