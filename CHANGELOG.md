@@ -1,3 +1,7 @@
+## v0.8.1 - 2026-12-11
+
+- Add always-visible TopBar version and release notes indicator with unread badge and manual update check, and backfill v0.7.4-v0.8.1 trilingual changelogs
+
 ## v0.8.0 - 2026-12-11
 
 - Launch PoE 2 1.0 official passive skill tree (4,982 nodes, 61 jewel sockets, 38 keystones, Duelist/Shadow 4 new ascendancies with official portraits and 1.0 node sprites), add desktop/mobile passive tree version switcher (v1.0/v0.5) with full 0_5 build backward compatibility, expand PoE 2 to 6 charm slots, add pob.codes sharing and PoE 2 1.0 combat/keystone mechanics (Embrace the Night, Arcane Archery, Critical Weakness, Withered, Fully Broken Armour, Poison 3s, independent Life/ES recharge, dynamic supports, and stances).
