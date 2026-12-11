@@ -242,8 +242,9 @@ export function getStructuredPassiveMods(
   game: GameId,
   nodeId: number,
   source: string,
+  treeVersion?: string,
 ): { mods: Mod[]; statCount: number } | null {
-  const table = getPassiveMods(game);
+  const table = getPassiveMods(game, treeVersion);
   if (!table) return null;
   const entries = table.nodes[String(nodeId)];
   if (!entries || entries.length === 0) return null;

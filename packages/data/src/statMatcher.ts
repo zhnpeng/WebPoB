@@ -43,6 +43,8 @@ export interface PassiveStructuredModsPayload {
   game: GameId;
   source: string;
   generatedAt: string;
+  /** Tree major/minor for node-ID compatibility; older payloads encode it in source. */
+  treeVersion?: string;
   defs: CompiledStatModEmit[][];
   nodes: Record<string, Array<[number, ...number[]]>>;
 }
@@ -76,8 +78,13 @@ export function registerPassiveMods(payload: PassiveStructuredModsPayload): void
   passiveModsPromises[payload.game] = undefined;
 }
 
-export function getPassiveMods(game: GameId): PassiveStructuredModsPayload | null {
-  return passiveModsMap[game] ?? null;
+export function getPassiveMods(game: GameId, treeVersion?: string): PassiveStructuredModsPayload | null {
+  const payload = passiveModsMap[game] ?? null;
+  if (!payload || game !== 'poe2' || !treeVersion) return payload;
+  // Node IDs are reused between releases. Never recover old stats into a new tree.
+  const sourceVersion = payload.treeVersion ?? payload.source.match(/^ggg-cdn-(\d+\.\d+)(?:\.|$)/)?.[1];
+  const majorMinor = (version: string) => version.replace(/_/g, '.').split('.').slice(0, 2).join('.');
+  return sourceVersion && majorMinor(sourceVersion) === majorMinor(treeVersion) ? payload : null;
 }
 
 export async function loadOfficialStatMatcher(

@@ -1,4 +1,5 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { hasOfficialTreeLoaded } from '@webpob/data';
 import {
   Activity,
   Calculator,
@@ -150,8 +151,8 @@ export function App() {
   useEffect(() => {
     // When opening via ?import=... or #pob=..., wait for URL game detection so we don't waste bandwidth downloading PoE 1 data before switching to PoE 2!
     if (pendingUrlImportRef.current) return;
-    void ensureOfficialDataLoaded(build.game);
-  }, [build.game, ensureOfficialDataLoaded]);
+    void ensureOfficialDataLoaded(build.game, build.tree.treeVersion);
+  }, [build.game, build.tree.treeVersion, ensureOfficialDataLoaded]);
 
   useEffect(() => {
     if (activeTab === 'items' || activeTab === 'calcs' || activeTab === 'import') {
@@ -458,7 +459,12 @@ export function App() {
                   <BuildCompare active={activeTab === 'compare'} />
                 </div>
               </Suspense>
-              {activeTab === 'tree' && <PassiveTreeCanvas />}
+              {activeTab === 'tree' && (hasOfficialTreeLoaded(build.game, build.tree.treeVersion) ? <PassiveTreeCanvas /> : (
+                <div role="status" className="h-full flex items-center justify-center gap-2 text-xs text-zinc-400">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  {uiText(locale, '加载天赋树中...', 'Loading passive tree...', '載入天賦樹中...')}
+                </div>
+              ))}
               {activeTab !== 'tree' && (
                 <Suspense
                   fallback={

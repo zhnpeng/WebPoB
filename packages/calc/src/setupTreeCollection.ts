@@ -23,6 +23,8 @@ import {
 import {
   areNodeUnlockConstraintsMet,
   getClassDef,
+  getSelectedPassiveVariantEffect,
+  resolvePassiveUnlockSet,
   getClusterNotable,
   getGemById,
   getPoe2RunesData,
@@ -61,6 +63,7 @@ import { resolveItemEffectiveStats } from './localItem.js';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
 import { getStructuredPassiveMods } from './statMatcher.js';
+import { resolveActiveTreeReachability } from './alternateClassStart.js';
 import {
   createBinaryDatasetTimelessLutLookup,
   evaluateTattoosAndRunegrafts,
@@ -123,7 +126,15 @@ export function resolveActiveTreeNodes(build: Build, tree: PassiveTreeData): Set
     prunePoe2OrphanAllocations(build, tree, activeTreeNodes);
   }
   if (build.game === 'poe2') {
-    const shared = new Set(build.tree.allocatedNodeIds.map(id => resolveCanonicalPassiveNodeId(tree, id)));
+    // Partial legacy fixtures preserve unrooted ascendancy nodes, but a real
+    // variant must have an allocation path before its effect can unlock nodes.
+    if ([...activeTreeNodes].some(id => tree.nodes[id]?.variantEffects?.length)) {
+      const reachable = resolveActiveTreeReachability(build, tree).reachable;
+      for (const id of activeTreeNodes) {
+        if (tree.nodes[id]?.variantEffects?.length && !reachable.has(id)) activeTreeNodes.delete(id);
+      }
+    }
+    const shared = resolvePassiveUnlockSet(tree, activeTreeNodes, build.tree.masteryEffects, build.ascendancyId);
     for (const id of activeTreeNodes) {
       if (!areNodeUnlockConstraintsMet(tree.nodes[id], shared, build.ascendancyId)) activeTreeNodes.delete(id);
     }
@@ -542,7 +553,9 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     if (!node) continue;
     const tattooOverride = nodeOverrides[nodeId];
     const poe2ClassOpt = !tattooOverride ? resolvePoe2ClassOption(node) : undefined;
-    const rawNodeStats = tattooOverride
+    const selectedVariant = build.game === 'poe2' && (!node.ascendancyId || node.ascendancyId === build.ascendancyId)
+      ? getSelectedPassiveVariantEffect(node, build.tree.masteryEffects?.[nodeId]) : undefined;
+    const rawNodeStats = selectedVariant ? selectedVariant.stats : tattooOverride
       ? tattooOverride.stats
       : poe2ClassOpt
         ? poe2ClassOpt.stats
@@ -573,9 +586,9 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     const nodeSource = `Tree: ${tattooOverride?.name ?? poe2ClassOpt?.name ?? node.name.en}`;
     const parserOptions = { game: build.game };
     const parsedNodeMods = parseModLines(effectiveStats, nodeSource, parserOptions);
-    if (!tattooOverride && !poe2ClassOpt && !chosenAttr &&
+    if (!selectedVariant && !tattooOverride && !poe2ClassOpt && !chosenAttr &&
         effectiveStats.some(line => parseModLines([line], nodeSource, parserOptions).length === 0)) {
-      const structured = getStructuredPassiveMods(build.game, nodeId, nodeSource);
+      const structured = getStructuredPassiveMods(build.game, nodeId, nodeSource, tree.version);
       if (structured) {
         // The structured payload lacks per-line provenance and conditions.
         // Prefer any text-derived modifier with the same stat and scope.
@@ -723,7 +736,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
       ...parseModLines(gameAwareAnointStats, anointSource, { game: build.game }),
     ];
     if (splitAnointStats.some(line => parseModLines([line], anointSource, { game: build.game }).length === 0)) {
-      const structured = getStructuredPassiveMods(build.game, anointNode.id, anointSource);
+      const structured = getStructuredPassiveMods(build.game, anointNode.id, anointSource, tree.version);
       if (structured && structured.mods.length > 0) {
         parsedAnointMods.push(...structured.mods.filter(mod => !parsedAnointMods.some(parsed => parsed.name === mod.name && parsed.type === mod.type && parsed.flags === mod.flags && parsed.keywordFlags === mod.keywordFlags)));
       }
@@ -736,7 +749,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
 
   // Mastery effects chosen on PoE 1 mastery nodes
   for (const [nodeIdStr, statText] of Object.entries(build.tree.masteryEffects ?? {})) {
-    if (!statText) continue;
+    if (!statText || (build.game === 'poe2' && tree.nodes[Number(nodeIdStr)]?.variantEffects?.length)) continue;
     // Runegrafts replace the node's chosen mastery; its original effect no
     // longer applies alongside the replacement stats parsed above.
     if (build.game === 'poe1' && build.tree.nodeOverrides?.[Number(nodeIdStr)]) continue;

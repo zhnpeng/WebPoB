@@ -33,6 +33,8 @@ import {
 } from '@webpob/core';
 import { resolveJewelRadiusSpec } from '../utils/jewelRadius';
 import { buildSameNameNodeIndex, getSameNameSiblingIds, resolveClickTreePaintMode } from '../utils/poe2/poe2TreeInteractions';
+import { isWarbandPreviewNode, selectWarbandChoice } from '../utils/poe2/warbandChoices';
+import { WarbandChoiceSelector } from './poe2/WarbandChoiceSelector';
 import { canAllocateDisconnectedNode, resolveEntwinedRealitiesRings } from '../utils/passiveJumpAlloc';
 import {
   findShortestPathToNode,
@@ -50,6 +52,8 @@ import {
   normalizeAscendancyTreeKey,
   resolveCanonicalPassiveNodeId,
   resolvePassiveNodeForClass,
+  resolvePassiveUnlockSet,
+  getSelectedPassiveVariantEffect,
 } from '@webpob/data';
 import {
   parseTimelessJewel,
@@ -219,6 +223,7 @@ export function PassiveTreeCanvas() {
     switchTreeSpec,
     addTreeSpec,
     deleteTreeSpec,
+    transformBuild,
   } = useWebPobStore();
 
   const treeCompareEnabled = Boolean(experiments['tree-compare']);
@@ -484,6 +489,13 @@ export function PassiveTreeCanvas() {
     () => (build.game === 'poe1' ? normalizeAscendancyTreeKey(build.secondaryAscendancyId) : ''),
     [build.game, build.secondaryAscendancyId],
   );
+  const warbandParent = build.game === 'poe2' && ascTreeKey === 'master at arms' ? tree.nodes[635] : undefined;
+  const warbandControls = warbandParent?.variantEffects ? <WarbandChoiceSelector
+    parent={warbandParent} locale={locale} allocated={build.tree.allocatedNodeIds.includes(warbandParent.id)}
+    value={build.tree.masteryEffects[warbandParent.id]}
+    onAllocate={() => togglePassiveNode(warbandParent.id)}
+    onChange={value => transformBuild(current => selectWarbandChoice(current, tree, warbandParent.id, value))}
+  /> : null;
 
   // In PoE 2, project the active Ascendancy sub-tree directly into the center (0, 0) medallion (matching in-game PoE 2!).
   // Derive the exact translation from live tree geometry: the ascendancy start hub anchors on the inner medallion rim
@@ -540,10 +552,13 @@ export function PassiveTreeCanvas() {
   const visibleNodes = useMemo(() => {
     const out: PassiveNode[] = [];
     const shiftAsc = ascOffset.dx !== 0 || ascOffset.dy !== 0;
-    const allocatedSet = new Set<number>(
+    const allocatedSet = resolvePassiveUnlockSet(tree, new Set<number>(
       build.tree.allocatedNodeIds.map((id) => resolveCanonicalPassiveNodeId(tree, id)),
-    );
+    ), build.tree.masteryEffects, build.ascendancyId);
+    const warbandSelected = build.game === 'poe2' && allocatedSet.has(635) &&
+      Boolean(getSelectedPassiveVariantEffect(tree.nodes[635], build.tree.masteryEffects[635]));
     for (const n of Object.values(tree.nodes)) {
+      if (warbandSelected && isWarbandPreviewNode(n.name.en)) continue;
       if (!isPassiveNodeUnlockedForDisplay(n, allocatedSet, ascTreeKey, previewUnlockNodeId)) continue;
       if (n.isClassOptionShadow) {
         continue;
@@ -570,6 +585,7 @@ export function PassiveTreeCanvas() {
     build.classId,
     build.ascendancyId,
     build.tree.allocatedNodeIds,
+    build.tree.masteryEffects,
     previewUnlockNodeId,
     isOfficialFull,
     ascTreeKey,
@@ -1530,7 +1546,7 @@ export function PassiveTreeCanvas() {
     if (canAllocateDisconnectedNode(build, tree, hoveredNodeId, effectiveAll)) {
       return new Set([hoveredNodeId]);
     }
-    const path = findShortestPathToNode(tree, baseAllocated, hoveredNodeId);
+    const path = findShortestPathToNode(tree, new Set(resolvePassiveUnlockSet(tree, baseAllocated, build.tree.masteryEffects, build.ascendancyId)), hoveredNodeId);
     if (path.length === 0 && canAllocateDisconnectedNode(build, tree, hoveredNodeId, effectiveAll, { graphUnreachable: true })) {
       return new Set([hoveredNodeId]);
     }
@@ -2876,6 +2892,10 @@ export function PassiveTreeCanvas() {
       const clickedId = hitTestNode(sx, sy);
       if (clickedId !== null) {
         const clickedNode = tree.nodes[clickedId];
+        if (warbandParent && isWarbandPreviewNode(clickedNode?.name.en ?? '')) {
+          if (!build.tree.allocatedNodeIds.includes(warbandParent.id)) togglePassiveNode(warbandParent.id);
+          return;
+        }
         const isAllocated = sharedSet.has(clickedId) || set1Set.has(clickedId) || set2Set.has(clickedId);
         const isSelectableAttr = isPoe2SelectableAttributeNode(clickedNode, build.game) && timelessAnnotations.get(clickedId)?.mode !== 'replace' && !build.tree.nodeOverrides?.[clickedId];
         if (isWeaponSetShortcut) {
@@ -3022,6 +3042,11 @@ export function PassiveTreeCanvas() {
         const tappedId = hitTestNode(sx, sy);
         if (tappedId !== null) {
           const tappedNode = tree.nodes[tappedId];
+          if (warbandParent && isWarbandPreviewNode(tappedNode?.name.en ?? '')) {
+            if (!build.tree.allocatedNodeIds.includes(warbandParent.id)) togglePassiveNode(warbandParent.id);
+            touchRef.current.mode = 'none';
+            return;
+          }
           setMobileInspectedNodeId(tappedId);
           const isAllocated = sharedSet.has(tappedId) || set1Set.has(tappedId) || set2Set.has(tappedId);
           if (tappedNode?.kind === 'mastery' && tappedNode.masteryEffects?.length) {
@@ -3245,6 +3270,7 @@ export function PassiveTreeCanvas() {
       <div className="flex md:hidden flex-col gap-1.5 absolute top-2 left-2 right-2 z-20 pointer-events-none">
         {build.game === 'poe2' && <button type="button" data-testid="open-poe2-jewel-workshop-btn" onClick={() => setWorkshopSocket(0)} className="pointer-events-auto max-w-full self-start rounded border border-purple-500/40 bg-[#141824]/95 px-2 py-1 text-xs text-purple-200">{uiText(locale, 'PoE 2 特殊珠宝工坊', 'PoE 2 Jewel Workshop')}</button>}
         {plannerControls}
+        {warbandControls && <div className="pointer-events-auto max-w-full">{warbandControls}</div>}
         {build.game === 'poe1' && <button type="button" data-testid="open-timeless-finder-btn" onClick={() => setFinderSocket(0)} className="pointer-events-auto max-w-full self-start rounded border border-amber-500/40 bg-[#141824]/95 px-2 py-1 text-xs text-amber-200">{t(locale, 'timeless.open')}</button>}
         <div className="flex items-center gap-1.5 pointer-events-auto">
           <div className="relative flex-1 min-w-0">
@@ -3522,6 +3548,7 @@ export function PassiveTreeCanvas() {
       {/* Desktop Top Overlay Controls (md+) */}
       <div className="hidden md:flex absolute top-3 left-3 right-3 flex-wrap items-center justify-between gap-2 pointer-events-none">
         {plannerControls}
+        {warbandControls && <div className="pointer-events-auto max-w-full">{warbandControls}</div>}
         {build.game === 'poe1' && <button type="button" data-testid="open-timeless-finder-btn" onClick={() => setFinderSocket(0)} className="pointer-events-auto max-w-full rounded border border-amber-500/40 bg-[#141824]/95 px-2 py-1.5 text-xs text-amber-200">{t(locale, 'timeless.open')}</button>}
         {/* Bilingual Search with Jump-to-Match */}
         <div className="flex items-center gap-1.5 pointer-events-auto">

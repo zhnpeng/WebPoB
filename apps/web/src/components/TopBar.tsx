@@ -14,6 +14,7 @@ import {
 } from '../utils/updateChecker';
 import { GitHubStarButton } from './GitHubStarButton';
 import { TopBarSelect, type TopBarSelectOption } from './TopBarSelect';
+import { getPoe2ClassesForTree } from '../utils/poe2/poe2TreeCompatibility';
 
 const BuildLibraryModal = lazyWithRetry(() =>
   import('./BuildLibraryModal').then((m) => ({ default: m.BuildLibraryModal })),
@@ -57,6 +58,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
     calcReady,
     dataLoading,
     treeRevision,
+    treeVersionError,
     canUndo,
     canRedo,
     undo,
@@ -97,7 +99,10 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
   };
   const currentLocaleOption = LOCALE_OPTIONS.find((o) => o.id === locale) ?? LOCALE_OPTIONS[0]!;
 
-  const classes = getClassesForGame(build.game);
+  const classes = useMemo(() => {
+    const all = getClassesForGame(build.game);
+    return build.game === 'poe2' ? getPoe2ClassesForTree(all, getTreeForGame(build.game, build.tree.treeVersion)) : all;
+  }, [build.game, build.tree.treeVersion, treeRevision]);
   const currentClass = classes.find((c) => c.id === build.classId) ?? classes[0]!;
   const currentAsc = currentClass.ascendancies.find((a) => a.id === build.ascendancyId);
   const availableBloodlines = useMemo(
@@ -206,6 +211,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
   ) : null;
   return (
     <header className="h-12 md:h-14 shrink-0 border-b border-[#252b3d] bg-[#10131c] px-2.5 md:px-3 xl:px-4 flex items-center justify-between gap-2 md:gap-2.5 select-none relative z-30">
+      {treeVersionError && <div role="alert" className="absolute top-full inset-x-0 bg-rose-950 px-3 py-2 text-xs text-rose-100 break-words">{treeVersionError}</div>}
       {/* Mobile Compact Header (< md) */}
       <div className="flex md:hidden items-center justify-between gap-2 w-full min-w-0">
         <div className="flex items-center gap-2 min-w-0 flex-1">
