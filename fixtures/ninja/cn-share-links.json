@@ -55,8 +55,8 @@
         "exactResists": {
           "fire": 75,
           "cold": 75,
-          "lightning": 67,
-          "chaos": -7
+          "lightning": 62,
+          "chaos": 0
         }
       }
     },
