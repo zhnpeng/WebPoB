@@ -4,18 +4,43 @@ import { uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import {
   getLocalizedReleaseNotes,
+  normalizeVersionString,
   refreshAppPreservingBuild,
+  resolveModalChangelogEntries,
   type AvailableUpdate,
+  type ChangelogEntry,
+  type UpdateCheckFeedback,
 } from '../utils/updateChecker';
 
 interface UpdateNotesModalProps {
   open: boolean;
-  update: AvailableUpdate;
+  update: AvailableUpdate | null;
+  currentVersion: string;
+  currentGitSha?: string;
+  builtAt?: string;
+  bundledEntries?: readonly ChangelogEntry[];
+  checking?: boolean;
+  checkFeedback?: UpdateCheckFeedback;
+  locale?: import('@webpob/core').Locale;
+  onCheckNow?: () => void | Promise<unknown>;
   onClose: () => void;
 }
 
-export function UpdateNotesModal({ open, update, onClose }: UpdateNotesModalProps) {
-  const { locale, build } = useWebPobStore();
+export function UpdateNotesModal({
+  open,
+  update,
+  currentVersion,
+  currentGitSha,
+  builtAt,
+  bundledEntries = [],
+  checking = false,
+  checkFeedback = 'idle',
+  locale: localeProp,
+  onCheckNow,
+  onClose,
+}: UpdateNotesModalProps) {
+  const { locale: storeLocale, build } = useWebPobStore();
+  const locale = localeProp ?? storeLocale;
   const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
@@ -31,11 +56,15 @@ export function UpdateNotesModal({ open, update, onClose }: UpdateNotesModalProp
 
   if (!open) return null;
 
+  const isUpdateMode = update !== null;
+  const normalizedCurrent = normalizeVersionString(update?.currentVersion ?? currentVersion);
+  const rawBuiltAt = update?.builtAt || builtAt || '';
   const builtDate = (() => {
-    if (!update.builtAt) return '';
-    const d = new Date(update.builtAt);
+    if (!rawBuiltAt) return '';
+    const d = new Date(rawBuiltAt);
     return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
   })();
+  const entries = resolveModalChangelogEntries(normalizedCurrent, bundledEntries, update);
 
   const handleRefreshNow = async () => {
     if (refreshing) return;
@@ -63,21 +92,42 @@ export function UpdateNotesModal({ open, update, onClose }: UpdateNotesModalProp
             </div>
             <div className="min-w-0">
               <h2 id="update-notes-modal-title" className="text-sm font-bold text-amber-100">
-                {uiText(locale, '发现 WebPoB 新版本', 'New WebPoB Version Available', '發現 WebPoB 新版本')}
+                {isUpdateMode
+                  ? uiText(locale, '发现 WebPoB 新版本', 'New WebPoB Version Available', '發現 WebPoB 新版本')
+                  : uiText(locale, 'WebPoB 版本更新日志', 'WebPoB Release Notes', 'WebPoB 版本更新日誌')}
               </h2>
               <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className="font-mono px-1.5 py-0.5 rounded bg-[#0a0d16] border border-[#2a3248] text-zinc-400">
-                  v{update.currentVersion}
-                  {update.isSameVersionHotfix && update.currentGitSha ? ` (${update.currentGitSha})` : ''}
-                </span>
-                <ArrowRight className="w-3 h-3 text-amber-400 shrink-0" />
-                <span
-                  data-testid="update-latest-version-badge"
-                  className="font-mono font-semibold px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200"
-                >
-                  v{update.latestVersion}
-                  {update.isSameVersionHotfix && update.latestGitSha ? ` (${update.latestGitSha})` : ''}
-                </span>
+                {isUpdateMode ? (
+                  <>
+                    <span className="font-mono px-1.5 py-0.5 rounded bg-[#0a0d16] border border-[#2a3248] text-zinc-400">
+                      v{update.currentVersion}
+                      {update.isSameVersionHotfix && update.currentGitSha ? ` (${update.currentGitSha})` : ''}
+                    </span>
+                    <ArrowRight className="w-3 h-3 text-amber-400 shrink-0" />
+                    <span
+                      data-testid="update-latest-version-badge"
+                      className="font-mono font-semibold px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200"
+                    >
+                      v{update.latestVersion}
+                      {update.isSameVersionHotfix && update.latestGitSha ? ` (${update.latestGitSha})` : ''}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span
+                      data-testid="update-latest-version-badge"
+                      className="font-mono font-semibold px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200"
+                    >
+                      v{normalizedCurrent}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 leading-none">
+                      {uiText(locale, '当前版本', 'Current', '目前版本')}
+                    </span>
+                    {currentGitSha && currentGitSha !== 'dev' && (
+                      <span className="font-mono text-zinc-500">{currentGitSha}</span>
+                    )}
+                  </>
+                )}
                 {builtDate && <span className="text-zinc-500 font-mono">{builtDate}</span>}
               </div>
             </div>
@@ -98,12 +148,14 @@ export function UpdateNotesModal({ open, update, onClose }: UpdateNotesModalProp
           {/* Release Notes */}
           <div className="space-y-3">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
-              {uiText(locale, '本次更新内容', "What's New", '本次更新內容')}
+              {isUpdateMode
+                ? uiText(locale, '本次更新内容', "What's New", '本次更新內容')
+                : uiText(locale, '近期版本更新', 'Recent Releases', '近期版本更新')}
             </div>
 
-            {update.entries.length > 0 ? (
+            {entries.length > 0 ? (
               <div className="space-y-2.5" data-testid="update-changelog-list">
-                {update.entries.map((entry, idx) => {
+                {entries.map((entry, idx) => {
                   const bullets = getLocalizedReleaseNotes(entry, locale);
                   if (bullets.length === 0) return null;
                   return (
@@ -136,55 +188,121 @@ export function UpdateNotesModal({ open, update, onClose }: UpdateNotesModalProp
               </div>
             ) : (
               <div className="rounded-lg bg-[#0b0e17] border border-[#232b40] p-3 text-zinc-300 leading-relaxed">
-                {uiText(
-                  locale,
-                  '已发布最新改进与问题修复，刷新页面即可切换到最新版本。',
-                  'New improvements and bug fixes are live. Refresh the page whenever ready to switch to the latest version.',
-                  '已發布最新改進與問題修正，重新整理頁面即可切換至最新版本。',
-                )}
+                {isUpdateMode
+                  ? uiText(
+                      locale,
+                      '已发布最新改进与问题修复，刷新页面即可切换到最新版本。',
+                      'New improvements and bug fixes are live. Refresh the page whenever ready to switch to the latest version.',
+                      '已發布最新改進與問題修正，重新整理頁面即可切換至最新版本。',
+                    )
+                  : uiText(
+                      locale,
+                      '当前版本已包含最新改进与问题修复。',
+                      'You are running the latest build with recent improvements and fixes.',
+                      '目前版本已包含最新改進與問題修正。',
+                    )}
               </div>
             )}
           </div>
 
-          {/* Non-intrusive refresh reassurance */}
-          <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/30 px-3 py-2.5 flex items-start gap-2 text-[11px] text-emerald-200/95 leading-relaxed">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-            <div>
+          {isUpdateMode ? (
+            <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/30 px-3 py-2.5 flex items-start gap-2 text-[11px] text-emerald-200/95 leading-relaxed">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+              <div>
+                {uiText(
+                  locale,
+                  '刷新页面即可立即使用新版本（当前正在编辑的构筑会自动保留，不会丢失）。不会自动强制刷新，您也可以先继续编辑，随时再点右上角更新。',
+                  'Refresh whenever you are ready to load the new version — your current build is preserved automatically. We will never auto-refresh or interrupt your work.',
+                  '重新整理頁面即可立即使用新版本（目前正在編輯的構築會自動保留，不會遺失）。不會自動強制重新整理，您也可以先繼續編輯，隨時再點右上角更新。',
+                )}
+              </div>
+            </div>
+          ) : checkFeedback === 'up-to-date' ? (
+            <div
+              data-testid="update-check-feedback"
+              className="rounded-lg bg-emerald-500/10 border border-emerald-500/30 px-3 py-2 flex items-center gap-2 text-[11px] text-emerald-200"
+            >
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>
+                {uiText(
+                  locale,
+                  `当前已是最新版本 v${normalizedCurrent}，有新版本发布时右上角会自动提示。`,
+                  `You are up to date on v${normalizedCurrent}. Future releases will appear automatically in the top bar.`,
+                  `目前已是最新版本 v${normalizedCurrent}，有新版本發布時右上角會自動提示。`,
+                )}
+              </span>
+            </div>
+          ) : checkFeedback === 'error' ? (
+            <div
+              data-testid="update-check-feedback"
+              className="rounded-lg bg-amber-500/10 border border-amber-500/30 px-3 py-2 text-[11px] text-amber-200"
+            >
               {uiText(
                 locale,
-                '刷新页面即可立即使用新版本（当前正在编辑的构筑会自动保留，不会丢失）。不会自动强制刷新，您也可以先继续编辑，随时再点右上角更新。',
-                'Refresh whenever you are ready to load the new version — your current build is preserved automatically. We will never auto-refresh or interrupt your work.',
-                '重新整理頁面即可立即使用新版本（目前正在編輯的構築會自動保留，不會遺失）。不會自動強制重新整理，您也可以先繼續編輯，隨時再點右上角更新。',
+                '暂时无法连接更新服务，请稍后重试。',
+                'Could not reach the version check endpoint right now. Please try again later.',
+                '暫時無法連線至更新服務，請稍後重試。',
               )}
             </div>
-          </div>
+          ) : null}
         </div>
 
         {/* Footer */}
         <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-[#252c40] bg-[#0c101a] shrink-0">
-          <button
-            type="button"
-            data-testid="update-later-btn"
-            onClick={onClose}
-            disabled={refreshing}
-            className="rounded-md px-3 py-1.5 text-xs font-medium text-zinc-300 bg-[#181e2f] hover:bg-[#232b42] border border-[#2d3650] transition cursor-pointer disabled:opacity-50"
-          >
-            {uiText(locale, '稍后再说', 'Later', '稍後再說')}
-          </button>
-          <button
-            type="button"
-            data-testid="update-refresh-btn"
-            onClick={() => void handleRefreshNow()}
-            disabled={refreshing}
-            className="flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold text-amber-950 bg-amber-400 hover:bg-amber-300 transition cursor-pointer shadow-sm disabled:opacity-70"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-            <span>
-              {refreshing
-                ? uiText(locale, '正在刷新...', 'Refreshing...', '正在重新整理...')
-                : uiText(locale, '立即刷新更新', 'Refresh Now', '立即重新整理更新')}
-            </span>
-          </button>
+          {isUpdateMode ? (
+            <>
+              <button
+                type="button"
+                data-testid="update-later-btn"
+                onClick={onClose}
+                disabled={refreshing}
+                className="rounded-md px-3 py-1.5 text-xs font-medium text-zinc-300 bg-[#181e2f] hover:bg-[#232b42] border border-[#2d3650] transition cursor-pointer disabled:opacity-50"
+              >
+                {uiText(locale, '稍后再说', 'Later', '稍後再說')}
+              </button>
+              <button
+                type="button"
+                data-testid="update-refresh-btn"
+                onClick={() => void handleRefreshNow()}
+                disabled={refreshing}
+                className="flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold text-amber-950 bg-amber-400 hover:bg-amber-300 transition cursor-pointer shadow-sm disabled:opacity-70"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                <span>
+                  {refreshing
+                    ? uiText(locale, '正在刷新...', 'Refreshing...', '正在重新整理...')
+                    : uiText(locale, '立即刷新更新', 'Refresh Now', '立即重新整理更新')}
+                </span>
+              </button>
+            </>
+          ) : (
+            <>
+              {onCheckNow && (
+                <button
+                  type="button"
+                  data-testid="update-check-now-btn"
+                  onClick={() => void onCheckNow()}
+                  disabled={checking}
+                  className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium text-amber-200 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 transition cursor-pointer disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${checking ? 'animate-spin' : ''}`} />
+                  <span>
+                    {checking
+                      ? uiText(locale, '正在检查...', 'Checking...', '正在檢查...')
+                      : uiText(locale, '检查更新', 'Check for Updates', '檢查更新')}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="update-close-btn"
+                onClick={onClose}
+                className="rounded-md px-3.5 py-1.5 text-xs font-semibold text-amber-950 bg-amber-400 hover:bg-amber-300 transition cursor-pointer shadow-sm"
+              >
+                {uiText(locale, '知道了', 'Got it', '知道了')}
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

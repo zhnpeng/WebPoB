@@ -1,10 +1,22 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import type { Locale } from '@webpob/core';
+import { UpdateNotesModal } from '../components/UpdateNotesModal';
 import {
+  LAST_SEEN_VERSION_STORAGE_KEY,
   compareSemver,
   detectAppUpdate,
   fetchLatestVersionPayload,
   getLocalizedReleaseNotes,
+  hasUnseenCurrentVersion,
+  markVersionSeen,
   normalizeRemoteVersionPayload,
+  readLastSeenVersion,
+  resolveModalChangelogEntries,
+  type ChangelogEntry,
   type RemoteVersionPayload,
 } from './updateChecker';
 
@@ -108,6 +120,143 @@ describe('updateChecker', () => {
     const cnOnly = { version: '0.5.2', notes: { 'zh-CN': ['仅简体'] } };
     expect(getLocalizedReleaseNotes(cnOnly, 'zh-TW')).toEqual(['仅简体']);
     expect(getLocalizedReleaseNotes(cnOnly, 'en')).toEqual(['仅简体']);
+  });
+
+  it('tracks last-seen version in storage and flags unseen releases accurately', () => {
+    const store = new Map<string, string>();
+    const memoryStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+    };
+
+    expect(readLastSeenVersion(memoryStorage)).toBeNull();
+    expect(hasUnseenCurrentVersion('0.8.0', null)).toBe(true);
+    expect(hasUnseenCurrentVersion('0.8.0', '0.7.6')).toBe(true);
+    expect(hasUnseenCurrentVersion('0.8.0', '0.8.0')).toBe(false);
+    expect(hasUnseenCurrentVersion('0.8.0', '0.8.1')).toBe(false);
+    expect(hasUnseenCurrentVersion('invalid', null)).toBe(false);
+
+    markVersionSeen('v0.8.0', memoryStorage);
+    expect(store.get(LAST_SEEN_VERSION_STORAGE_KEY)).toBe('0.8.0');
+    expect(readLastSeenVersion(memoryStorage)).toBe('0.8.0');
+    expect(hasUnseenCurrentVersion('0.8.0', readLastSeenVersion(memoryStorage))).toBe(false);
+    expect(hasUnseenCurrentVersion('0.8.1', readLastSeenVersion(memoryStorage))).toBe(true);
+  });
+
+  it('resolves changelog entries cleanly for both live-update mode and current-version changelog mode', () => {
+    const bundled: ChangelogEntry[] = [
+      { version: '0.8.1', date: '2026-12-11', notes: { 'zh-CN': ['0.8.1 尚未发布'] } },
+      { version: '0.8.0', date: '2026-12-11', notes: { 'zh-CN': ['PoE 2 1.0 上线'] } },
+      { version: '0.7.6', date: '2026-12-11', notes: { 'zh-CN': ['顶栏秒开下拉'] } },
+    ];
+    expect(resolveModalChangelogEntries('0.8.0', bundled, null).map((e) => e.version)).toEqual([
+      '0.8.0',
+      '0.7.6',
+    ]);
+    expect(resolveModalChangelogEntries('0.8.1', bundled, null).map((e) => e.version)).toEqual([
+      '0.8.1',
+      '0.8.0',
+      '0.7.6',
+    ]);
+
+    const pendingUpdate = detectAppUpdate(
+      { version: '0.7.6', gitSha: 'aaa1111' },
+      { version: '0.8.0', gitSha: 'bbb2222', changelog: bundled },
+    );
+    expect(pendingUpdate).not.toBeNull();
+    expect(resolveModalChangelogEntries('0.7.6', bundled, pendingUpdate).map((e) => e.version)).toEqual([
+      '0.8.0',
+    ]);
+  });
+
+  it('keeps apps/web/changelog.json valid, descending, trilingual, and free of raw markup', () => {
+    const changelogPath = path.resolve(__dirname, '../../changelog.json');
+    const entries = JSON.parse(fs.readFileSync(changelogPath, 'utf8')) as ChangelogEntry[];
+    expect(entries.length).toBeGreaterThanOrEqual(8);
+    const versions = entries.map((e) => e.version);
+    for (const required of ['0.8.0', '0.7.6', '0.7.5', '0.7.4', '0.7.3']) {
+      expect(versions).toContain(required);
+    }
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i]!;
+      expect(entry.version).toMatch(/^\d+\.\d+\.\d+$/);
+      if (i > 0) {
+        expect(compareSemver(entries[i - 1]!.version, entry.version)).toBe(1);
+      }
+      for (const loc of ['zh-CN', 'zh-TW', 'en'] as Locale[]) {
+        const bullets = entry.notes[loc];
+        expect(Array.isArray(bullets) && bullets.length > 0).toBe(true);
+        for (const line of bullets ?? []) {
+          expect(line.trim().length).toBeGreaterThan(0);
+          expect(line).not.toMatch(/\[[^|\]]+\|[^\]]+\]/);
+        }
+      }
+    }
+  });
+
+  it('renders UpdateNotesModal cleanly in both changelog mode and live-update mode across all 3 locales', () => {
+    const entries: ChangelogEntry[] = [
+      {
+        version: '0.8.0',
+        date: '2026-12-11',
+        notes: {
+          'zh-CN': ['PoE 2 1.0 官方天赋树上线'],
+          'zh-TW': ['PoE 2 1.0 官方天賦樹上線'],
+          en: ['PoE 2 1.0 official passive tree'],
+        },
+      },
+    ];
+    const expectedByLocale: Record<Locale, string> = {
+      'zh-CN': 'PoE 2 1.0 官方天赋树上线',
+      'zh-TW': 'PoE 2 1.0 官方天賦樹上線',
+      en: 'PoE 2 1.0 official passive tree',
+    };
+    for (const locale of ['zh-CN', 'zh-TW', 'en'] as Locale[]) {
+      const changelogHtml = renderToStaticMarkup(
+        createElement(UpdateNotesModal, {
+          open: true,
+          update: null,
+          currentVersion: '0.8.0',
+          currentGitSha: '459c787',
+          builtAt: '2026-12-11T02:00:00.000Z',
+          bundledEntries: entries,
+          checkFeedback: 'up-to-date',
+          locale,
+          onCheckNow: () => {},
+          onClose: () => {},
+        }),
+      );
+      expect(changelogHtml).toContain('data-testid="update-notes-modal"');
+      expect(changelogHtml).toContain('v0.8.0');
+      expect(changelogHtml).toContain(expectedByLocale[locale]);
+      expect(changelogHtml).toContain('data-testid="update-check-now-btn"');
+      expect(changelogHtml).toContain('data-testid="update-close-btn"');
+      expect(changelogHtml).toContain('data-testid="update-check-feedback"');
+      expect(changelogHtml).not.toContain('data-testid="update-refresh-btn"');
+    }
+
+    const updateHtml = renderToStaticMarkup(
+      createElement(UpdateNotesModal, {
+        open: true,
+        update: {
+          currentVersion: '0.7.6',
+          currentGitSha: '7224b08',
+          latestVersion: '0.8.0',
+          latestGitSha: '459c787',
+          builtAt: '2026-12-11T02:00:00.000Z',
+          isSameVersionHotfix: false,
+          entries,
+        },
+        currentVersion: '0.7.6',
+        locale: 'zh-CN',
+        onClose: () => {},
+      }),
+    );
+    expect(updateHtml).toContain('data-testid="update-refresh-btn"');
+    expect(updateHtml).toContain('data-testid="update-later-btn"');
+    expect(updateHtml).toContain('v0.8.0');
   });
 
   it('fetches /version.json with cache: no-store and returns null gracefully on non-JSON or network errors', async () => {

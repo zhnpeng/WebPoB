@@ -1,5 +1,98 @@
 [
   {
+    "version": "0.8.1",
+    "date": "2026-12-11",
+    "notes": {
+      "zh-CN": [
+        "顶栏常驻版本与更新日志提示：桌面端与移动端顶栏现常驻可点击版本号入口（首次进入新版本时带琥珀色脉动提示点，不主动弹窗打断构筑），点击即可查看历次版本更新说明并支持随时一键手动检查更新；旧标签页后台检测到新版本时仍保留无感「有更新」提示与保构筑刷新",
+        "补齐 v0.7.4 至 v0.8.0 完整三语版本更新记录（含 PoE 2 1.0 官方天赋树与核心机制上线说明）"
+      ],
+      "zh-TW": [
+        "頂欄常駐版本與更新日誌提示：桌面端與行動端頂欄現常駐可點擊版本號入口（首次進入新版本時帶琥珀色脈動提示點，不主動彈窗打斷構築），點擊即可查看歷次版本更新說明並支援隨時一鍵手動檢查更新；舊分頁背景偵測到新版本時仍保留無感「有更新」提示與保構築重新整理",
+        "補齊 v0.7.4 至 v0.8.0 完整三語版本更新紀錄（含 PoE 2 1.0 官方天賦樹與核心機制上線說明）"
+      ],
+      "en": [
+        "Always-Visible TopBar Version & Release Notes Indicator: added a compact clickable version badge across Desktop and Mobile (with a subtle pulsing unread dot when a new version lands, without ever auto-opening a modal or interrupting builds) so players can open full release notes and manually check for updates anytime alongside passive background update detection",
+        "Backfilled complete trilingual release notes for v0.7.4 through v0.8.0 (including the PoE 2 1.0 passive tree and combat mechanics launch)"
+      ]
+    }
+  },
+  {
+    "version": "0.8.0",
+    "date": "2026-12-11",
+    "notes": {
+      "zh-CN": [
+        "PoE 2 1.0 官方天赋树与美术全面上线：内置 4,982 节点 / 61 珠宝孔 / 38 基石 / 18 涂油浮空大点、10 职业 / 27 升华全量汉化、决斗者与暗影刺客 6 张官方立绘、759 枚 1.0 节点图标，并在画布顶栏新增 v1.0 ↔ v0.5 天赋树版本一键切换器",
+        "PoE 2 1.0 核心配装与导入升级：全链路支持 6 护符槽位（纸娃娃/装备页/计算/WeGame/角色导入）、新增 pob.codes 分享码导入、装备与天赋赋予技能支持一键关联辅助宝石（切换武器组与开关药水/护符自动保留）",
+        "PoE 2 1.0 战斗机制与基石更新：支持 Embrace the Night / Nightguard、Arcane Archery、暴击弱点（Critical Weakness）、凋零（Withered）、完全破甲 25%、中毒 3 秒基础时长、独立生命与护盾充能、双持同时击中平均攻速、姿态/英勇/荣耀/潜行及同名节点高亮与 Ctrl/⌘+Shift+点击武器组快捷键"
+      ],
+      "zh-TW": [
+        "PoE 2 1.0 官方天賦樹與美術全面上線：內建 4,982 節點／61 珠寶孔／38 基石／18 塗油浮空大點、10 職業／27 昇華全量中文化、決鬥者與暗影刺客 6 張官方立繪、759 枚 1.0 節點圖示，並於畫布頂欄新增 v1.0 ↔ v0.5 天賦樹版本一鍵切換器",
+        "PoE 2 1.0 核心配裝與匯入升級：全鏈路支援 6 護符槽位（紙娃娃／裝備頁／計算／WeGame／角色匯入）、新增 pob.codes 分享碼匯入、裝備與天賦賦予技能支援一鍵關聯輔助寶石（切換武器組與開關藥水／護符自動保留）",
+        "PoE 2 1.0 戰鬥機制與基石更新：支援 Embrace the Night / Nightguard、Arcane Archery、暴擊弱點（Critical Weakness）、凋零（Withered）、完全破甲 25%、中毒 3 秒基礎時間、獨立生命與能量護盾充能、雙持同時擊中平均攻速、姿態／英勇／榮耀／潛行及同名節點高亮與 Ctrl/⌘+Shift+點擊武器組快捷鍵"
+      ],
+      "en": [
+        "PoE 2 1.0 Official Passive Tree & Artwork: shipped the 4,982-node / 61-socket / 38-keystone / 18-floating-anoint 1.0 tree, all 10 classes & 27 ascendancies fully localized, 6 Duelist/Shadow portraits, 759 updated 1.0 node icons, and a v1.0 ↔ v0.5 tree version switcher",
+        "PoE 2 1.0 Gear & Import Upgrades: full 6-Charm slot support across paperdoll, items, calc, and imports, pob.codes share link import, and 1-click support linking for item- and passive-granted skills that persists across weapon set and flask/charm toggles",
+        "PoE 2 1.0 Combat & Keystone Mechanics: added Embrace the Night / Nightguard, Arcane Archery, Critical Weakness, Withered, 25% Fully Broken Armour, 3s base Poison duration, independent Life/ES recharge, dual-wield simultaneous-hit speed, Stances/Valour/Glory/Stealth, same-name node highlights, and Ctrl/⌘+Shift+Click weapon-set allocation"
+      ]
+    }
+  },
+  {
+    "version": "0.7.6",
+    "date": "2026-12-11",
+    "notes": {
+      "zh-CN": [
+        "顶栏「职业 / 升华 / 血脉」下拉秒开优化：替换为自定义暗色 Portal 弹层，彻底消除 macOS 原生菜单跨进程弹窗延迟，支持直接点击左侧标签展开、职业列表中预览全部升华、血脉分组展示与完整键盘焦点隔离",
+        "天赋树画布悬停性能优化：空白画布移动与拖拽不再触发多余重渲染，节点收益预测 Worker 调用增加 70ms 防抖，鼠标划过画布切向顶栏更跟手"
+      ],
+      "zh-TW": [
+        "頂欄「職業／昇華／血脈」下拉秒開最佳化：替換為自訂暗色 Portal 彈層，徹底消除 macOS 原生選單跨程序彈窗延遲，支援直接點擊左側標籤展開、職業列表中預覽全部昇華、血脈分組展示與完整鍵盤焦點隔離",
+        "天賦樹畫布懸停效能最佳化：空白畫布移動與拖曳不再觸發多餘重繪，節點收益預測 Worker 呼叫新增 70ms 防抖，滑鼠劃過畫布移向頂欄更跟手"
+      ],
+      "en": [
+        "Instant TopBar Class / Ascendancy / Bloodline Popovers: replaced native selects with custom dark Portal comboboxes to eliminate OS menu IPC lag, adding clickable prefix labels, ascendancy previews per class, Bloodline groups, and scoped keyboard/focus handling",
+        "Passive Tree Hover Responsiveness: skipped redundant empty-space and drag mouse-position state updates and added a 70ms debounce to hover node-power Worker calculations"
+      ]
+    }
+  },
+  {
+    "version": "0.7.5",
+    "date": "2026-12-10",
+    "notes": {
+      "zh-CN": [
+        "双端能量护盾再生与充能统计：侧边栏防御面板与计算明细新增每秒能量护盾再生、充能速度与充能延迟展示及词缀来源拆解（支持狂热誓言、幽灵舞步、永恒青春与异能魔力）",
+        "PoE 1 3.30 柳条人（Wickerman）4 脏器槽位与技能宝石灵活等级/品质：装备页新增 PoE 1 柳条人头/躯干/上肢/下肢脏器槽位粘贴编辑与灵体支持；技能宝石支持 1–40 级、0–100% 品质自由调整与瓦尔 21/23 快捷预设",
+        "PoE 2 特殊暗金珠宝与隐藏天赋完整支持：补齐 73 条妄想/失落/历史/永恒等特殊珠宝词缀与半径缩放机制，并在 0.5/1.0 天赋树中精准支持隐藏条件节点与 17 个涂油浮空核心大点"
+      ],
+      "zh-TW": [
+        "雙端能量護盾再生與充能統計：側邊欄防禦面板與計算明細新增每秒能量護盾再生、充能速度與充能延遲展示及詞綴來源拆解（支援狂熱誓言、幽靈舞步、永恆青春與異能魔力）",
+        "PoE 1 3.30 柳條人（Wickerman）4 臟器槽位與技能寶石彈性等級／品質：裝備頁新增 PoE 1 柳條人頭／軀幹／上肢／下肢臟器槽位貼上編輯與幽魂支援；技能寶石支援 1–40 級、0–100% 品質自由調整與瓦爾 21/23 快捷預設",
+        "PoE 2 特殊傳奇珠寶與隱藏天賦完整支援：補齊 73 條妄想／失落／歷史／永恆等特殊珠寶詞綴與半徑縮放機制，並於天賦樹中精準支援隱藏條件節點與涂油浮空核心大點"
+      ],
+      "en": [
+        "Dual-Game ES Regeneration & Recharge Breakdowns: added ES Regen/s, ES Recharge/s, and Recharge Delay to SidebarStats and CalcsTab with full modifier source breakdowns (Zealot's Oath, Ghost Reaver, Eternal Youth, Eldritch Battery)",
+        "PoE 1 3.30 Wickerman Viscera Slots & Flexible Gem Levels/Quality: added PoE 1 Wickerman 4-organ equipment slots with paste/edit support and flexible gem level 1–40, quality 0–100, and Vaal 21/23 presets",
+        "Complete PoE 2 Special Jewels & Hidden/Distilled Passives: added full modifier, radius, and limit parity for PoE 2 unique jewels plus unlock-constrained hidden passives and floating distilled notables"
+      ]
+    }
+  },
+  {
+    "version": "0.7.4",
+    "date": "2026-12-10",
+    "notes": {
+      "zh-CN": [
+        "PoE 2 暗金珠宝「人格分裂（Split Personality）」完整支持：支持从其他职业起点延伸分配天赋树并精准计算异职业起点路径、节点裁剪与珠宝工坊选择"
+      ],
+      "zh-TW": [
+        "PoE 2 傳奇珠寶「人格分裂（Split Personality）」完整支援：支援從其他職業起點延伸配置天賦樹並精準計算異職業起點路徑、節點裁剪與珠寶工坊選擇"
+      ],
+      "en": [
+        "PoE 2 Split Personality Unique Jewel Support: added alternate class-start allocation, pathing, orphan pruning, and Jewel Workshop support for PoE 2 Split Personality variants"
+      ]
+    }
+  },
+  {
     "version": "0.7.3",
     "date": "2026-12-09",
     "notes": {

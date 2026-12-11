@@ -5,7 +5,13 @@ import { getAvailableBloodlinesForTree, getClassesForGame, getTreeForGame } from
 import { localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
-import { useAppUpdateChecker } from '../utils/updateChecker';
+import {
+  hasUnseenCurrentVersion,
+  markVersionSeen,
+  readLastSeenVersion,
+  useAppUpdateStatus,
+  type ChangelogEntry,
+} from '../utils/updateChecker';
 import { GitHubStarButton } from './GitHubStarButton';
 import { TopBarSelect, type TopBarSelectOption } from './TopBarSelect';
 
@@ -33,6 +39,10 @@ interface TopBarProps {
 const APP_VERSION = __APP_VERSION__;
 const GIT_SHA = __GIT_SHA__;
 const BUILT_AT = __BUILT_AT__;
+const APP_CHANGELOG: readonly ChangelogEntry[] =
+  typeof __APP_CHANGELOG__ !== 'undefined' && Array.isArray(__APP_CHANGELOG__)
+    ? __APP_CHANGELOG__
+    : [];
 const BUILD_DATE = (() => {
   const d = new Date(BUILT_AT);
   return Number.isNaN(d.getTime()) ? BUILT_AT : d.toISOString().slice(0, 10);
@@ -65,10 +75,26 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [copiedMd, setCopiedMd] = useState(false);
-  const availableUpdate = useAppUpdateChecker({
+  const [hasUnseenVersion, setHasUnseenVersion] = useState(() =>
+    hasUnseenCurrentVersion(APP_VERSION, readLastSeenVersion()),
+  );
+  const {
+    availableUpdate,
+    checking: checkingUpdate,
+    checkFeedback,
+    checkNow,
+    clearCheckFeedback,
+  } = useAppUpdateStatus({
     currentVersion: APP_VERSION,
     currentGitSha: GIT_SHA,
   });
+  const openVersionModal = () => {
+    if (!availableUpdate && hasUnseenVersion) {
+      markVersionSeen(APP_VERSION);
+      setHasUnseenVersion(false);
+    }
+    setUpdateModalOpen(true);
+  };
   const currentLocaleOption = LOCALE_OPTIONS.find((o) => o.id === locale) ?? LOCALE_OPTIONS[0]!;
 
   const classes = getClassesForGame(build.game);
@@ -270,11 +296,11 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
               </>
             )}
           </div>
-          {availableUpdate && (
+          {availableUpdate ? (
             <button
               type="button"
               data-testid="mobile-update-btn"
-              onClick={() => setUpdateModalOpen(true)}
+              onClick={openVersionModal}
               title={uiText(
                 locale,
                 `发现新版本 v${availableUpdate.latestVersion}，点击查看更新内容`,
@@ -290,7 +316,33 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
               </span>
               <span>{uiText(locale, '更新', 'New', '更新')}</span>
             </button>
-          )}
+          ) : hasUnseenVersion ? (
+            <button
+              type="button"
+              data-testid="mobile-version-btn"
+              data-unseen="true"
+              onClick={openVersionModal}
+              title={uiText(
+                locale,
+                `已更新至 v${APP_VERSION}，点击查看版本更新内容`,
+                `Updated to v${APP_VERSION} — tap to view release notes`,
+                `已更新至 v${APP_VERSION}，點擊查看版本更新內容`,
+              )}
+              className="relative p-1.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/70 shadow-[0_0_10px_rgba(245,158,11,0.25)] transition cursor-pointer shrink-0"
+              aria-label={uiText(
+                locale,
+                `查看 v${APP_VERSION} 更新日志`,
+                `View v${APP_VERSION} release notes`,
+                `查看 v${APP_VERSION} 更新日誌`,
+              )}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+              <span className="absolute -top-0.5 -right-0.5 flex h-2 w-2">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-300 opacity-75" />
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-400" />
+              </span>
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => setMobileMenuOpen((v) => !v)}
@@ -544,6 +596,46 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
               <span>{uiText(locale, '问题反馈 / 建议', 'Feedback / Report Bug', '問題回饋 / 建議')}</span>
             </button>
 
+            <button
+              type="button"
+              data-testid="mobile-changelog-btn"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                openVersionModal();
+              }}
+              className={`w-full flex items-center justify-between gap-2 rounded px-3 py-2 text-xs font-medium border transition cursor-pointer ${
+                availableUpdate || hasUnseenVersion
+                  ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/45 text-amber-200'
+                  : 'bg-[#161b29] hover:bg-[#1f263a] border-[#2a3147] text-zinc-200'
+              }`}
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <span className="truncate">
+                  {availableUpdate
+                    ? uiText(
+                        locale,
+                        `发现新版本 v${availableUpdate.latestVersion}`,
+                        `New version v${availableUpdate.latestVersion}`,
+                        `發現新版本 v${availableUpdate.latestVersion}`,
+                      )
+                    : uiText(
+                        locale,
+                        `版本更新日志 · v${APP_VERSION}`,
+                        `Release Notes · v${APP_VERSION}`,
+                        `版本更新日誌 · v${APP_VERSION}`,
+                      )}
+                </span>
+              </span>
+              {(availableUpdate || hasUnseenVersion) && (
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-400/20 text-amber-200 border border-amber-400/50 shrink-0">
+                  {availableUpdate
+                    ? uiText(locale, '更新', 'Update', '更新')
+                    : uiText(locale, '新', 'New', '新')}
+                </span>
+              )}
+            </button>
+
             <GitHubStarButton
               locale={locale}
               variant="mobile"
@@ -588,12 +680,6 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                 {t(locale, 'app.subtitle')}
               </div>
             </div>
-            <span
-              className="hidden 2xl:inline text-[10px] font-mono text-zinc-500 leading-none self-start mt-0.5"
-              title={`WebPoB v${APP_VERSION} (${GIT_SHA}) · ${BUILT_AT}`}
-            >
-              v{APP_VERSION}
-            </span>
           </div>
         </div>
 
@@ -893,11 +979,11 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
 
         <GitHubStarButton locale={locale} />
 
-        {availableUpdate && (
+        {availableUpdate ? (
           <button
             type="button"
             data-testid="topbar-update-btn"
-            onClick={() => setUpdateModalOpen(true)}
+            onClick={openVersionModal}
             title={uiText(
               locale,
               `发现新版本 v${availableUpdate.latestVersion}，点击查看更新内容与刷新`,
@@ -918,6 +1004,46 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
               </span>
             </span>
           </button>
+        ) : (
+          <button
+            type="button"
+            data-testid="topbar-version-btn"
+            data-unseen={hasUnseenVersion ? 'true' : 'false'}
+            onClick={openVersionModal}
+            title={
+              hasUnseenVersion
+                ? uiText(
+                    locale,
+                    `已更新至 v${APP_VERSION}，点击查看版本更新内容与检查更新`,
+                    `Updated to v${APP_VERSION} — click to view release notes or check for updates`,
+                    `已更新至 v${APP_VERSION}，點擊查看版本更新內容與檢查更新`,
+                  )
+                : uiText(
+                    locale,
+                    `当前版本 v${APP_VERSION} (${GIT_SHA}) · 点击查看更新日志与检查更新`,
+                    `Current version v${APP_VERSION} (${GIT_SHA}) · click for release notes & updates`,
+                    `目前版本 v${APP_VERSION} (${GIT_SHA}) · 點擊查看更新日誌與檢查更新`,
+                  )
+            }
+            className={`flex items-center gap-1 rounded-md px-1.5 xl:px-2 py-1 text-[11px] font-mono transition cursor-pointer whitespace-nowrap border ${
+              hasUnseenVersion
+                ? 'font-semibold text-amber-100 bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/75 shadow-[0_0_12px_rgba(245,158,11,0.24)]'
+                : 'text-zinc-300 bg-[#161b29] hover:bg-[#1f263a] hover:text-amber-200 border-[#2c3348] hover:border-amber-500/45'
+            }`}
+          >
+            {hasUnseenVersion && (
+              <span className="relative flex h-1.5 w-1.5 shrink-0">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-300 opacity-75" />
+                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-amber-400" />
+              </span>
+            )}
+            <span>v{APP_VERSION}</span>
+            {hasUnseenVersion && (
+              <span className="hidden 2xl:inline font-sans text-[11px] text-amber-200 ml-0.5">
+                {uiText(locale, '更新', 'New', '更新')}
+              </span>
+            )}
+          </button>
         )}
       </div>
       </div>
@@ -936,12 +1062,22 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
           />
         </Suspense>
       )}
-      {updateModalOpen && availableUpdate && (
+      {updateModalOpen && (
         <Suspense fallback={null}>
           <UpdateNotesModal
             open={updateModalOpen}
             update={availableUpdate}
-            onClose={() => setUpdateModalOpen(false)}
+            currentVersion={APP_VERSION}
+            currentGitSha={GIT_SHA}
+            builtAt={BUILT_AT}
+            bundledEntries={APP_CHANGELOG}
+            checking={checkingUpdate}
+            checkFeedback={checkFeedback}
+            onCheckNow={checkNow}
+            onClose={() => {
+              setUpdateModalOpen(false);
+              clearCheckFeedback();
+            }}
           />
         </Suspense>
       )}

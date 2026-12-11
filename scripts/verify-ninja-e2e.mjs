@@ -5761,6 +5761,82 @@ async function verifyNativeFeedbackModal(port, viewport) {
 
 async function verifyUpdateNotification(port, viewport) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
+    const versionBtnSelector = viewport.mobile
+      ? '[data-testid="mobile-version-btn"]'
+      : '[data-testid="topbar-version-btn"]';
+    const btnSelector = viewport.mobile
+      ? '[data-testid="mobile-update-btn"]'
+      : '[data-testid="topbar-update-btn"]';
+
+    // 0. Fresh visit on latest version: always-visible version badge with unread dot (no auto-popup),
+    //    opens What's New changelog modal with PoE 2 1.0 notes & manual "Check for Updates", and clears unread dot after viewing.
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
+    await waitForBrowser(
+      cdp,
+      `typeof window.__WEBPOB_STATE__ === 'function' && window.__WEBPOB_STATE__().calcReady === true && !window.__WEBPOB_STATE__().dataLoading && Boolean(document.querySelector('${versionBtnSelector}'))`,
+      `Current-version badge (${viewport.mobile ? 'mobile' : 'desktop'})`,
+      12_000,
+    );
+    const currentBadgeCheck = await cdp.evaluate(`(() => {
+      const btn = document.querySelector('${versionBtnSelector}');
+      const rect = btn ? btn.getBoundingClientRect() : null;
+      return {
+        unseen: btn ? btn.getAttribute('data-unseen') : null,
+        modalAutoOpened: Boolean(document.querySelector('[data-testid="update-notes-modal"]')),
+        pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        inTopRight: Boolean(rect && rect.top >= 0 && rect.top < 64 && rect.right <= window.innerWidth + 1 && rect.left > window.innerWidth * 0.45),
+      };
+    })()`);
+    if (currentBadgeCheck.modalAutoOpened) {
+      issues.push('Changelog modal must NOT auto-open on initial load');
+    }
+    if (currentBadgeCheck.unseen !== 'true' || currentBadgeCheck.pageOverflow || !currentBadgeCheck.inTopRight) {
+      issues.push(`Current-version top-right indicator invalid: ${JSON.stringify(currentBadgeCheck)}`);
+    }
+
+    await cdpClick(cdp, viewport, `document.querySelector('${versionBtnSelector}')`, 'Open current-version changelog modal');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="update-notes-modal"]'))`, 'Changelog modal visible', 10_000);
+    const changelogCheck = await cdp.evaluate(`(() => {
+      const modal = document.querySelector('[data-testid="update-notes-modal"]');
+      return {
+        text: modal ? modal.innerText : '',
+        hasCheckBtn: Boolean(document.querySelector('[data-testid="update-check-now-btn"]')),
+        hasCloseBtn: Boolean(document.querySelector('[data-testid="update-close-btn"]')),
+        hasRefreshBtn: Boolean(document.querySelector('[data-testid="update-refresh-btn"]')),
+        modalOverflow: modal ? modal.scrollWidth > modal.clientWidth : true,
+        pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      };
+    })()`);
+    if (
+      !changelogCheck.hasCheckBtn ||
+      !changelogCheck.hasCloseBtn ||
+      changelogCheck.hasRefreshBtn ||
+      changelogCheck.modalOverflow ||
+      changelogCheck.pageOverflow ||
+      !changelogCheck.text.includes('PoE 2 1.0')
+    ) {
+      issues.push(`Current-version changelog modal check failed: ${JSON.stringify({ ...changelogCheck, text: changelogCheck.text.slice(0, 180) })}`);
+    }
+
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="update-check-now-btn"]')`, 'Click Check for Updates');
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="update-check-feedback"]'))`,
+      'Manual up-to-date check feedback visible',
+      10_000,
+    );
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="update-close-btn"]')`, 'Close changelog modal');
+    await waitForBrowser(cdp, `!document.querySelector('[data-testid="update-notes-modal"]')`, 'Changelog modal closed', 5_000);
+    const seenAfterClose = await cdp.evaluate(`({
+      seen: localStorage.getItem('webpob_last_seen_version_v1') || '',
+      desktopUnseen: document.querySelector('[data-testid="topbar-version-btn"]')?.getAttribute('data-unseen') || null,
+      mobileUnseenBtn: Boolean(document.querySelector('[data-testid="mobile-version-btn"]')),
+    })`);
+    if (!seenAfterClose.seen || (!viewport.mobile && seenAfterClose.desktopUnseen !== 'false') || (viewport.mobile && seenAfterClose.mobileUnseenBtn)) {
+      issues.push(`Expected last-seen version to clear unread badge after viewing: ${JSON.stringify(seenAfterClose)}`);
+    }
+
     const mockVersionPayload = {
       version: '9.9.9',
       gitSha: '9999999',
@@ -5797,10 +5873,6 @@ async function verifyUpdateNotification(port, viewport) {
         };
       })();`,
     });
-
-    const btnSelector = viewport.mobile
-      ? '[data-testid="mobile-update-btn"]'
-      : '[data-testid="topbar-update-btn"]';
 
     // 1. zh-CN: verify top-right badge appears passively WITHOUT auto-opening modal or reloading
     await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });

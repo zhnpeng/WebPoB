@@ -210,6 +210,7 @@ export default defineConfig(({ mode }) => {
       __APP_VERSION__: JSON.stringify(appVersion),
       __GIT_SHA__: JSON.stringify(gitSha),
       __BUILT_AT__: JSON.stringify(builtAt),
+      __APP_CHANGELOG__: JSON.stringify(versionInfo.changelog),
       'import.meta.env.VITE_DATA_CDN_BASE': JSON.stringify(resolvedCdnBase),
     },
   resolve: {
