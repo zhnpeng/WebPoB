@@ -7834,4 +7834,55 @@ You can Break Enemy Armour to below 0
 Nearby Enemies have 50% increased Armour
 Fully Broken Armour you inflict increases all Damage taken from Hits instead"/></ConfigSet></Config></PathOfBuilding2>`,
   },
+  {
+    id: 'poe2_v1_r2_cull_the_hordes_boss',
+    title: 'PoE 2 1.0 — Cull the Hordes Culling Strike Threshold Against Bosses (Round 2 C-07)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" set1="true" set2="true"><Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyIsBoss" string="Boss"/><Input name="customMods" string="Culling Strike
+40% increased Culling Strike Threshold against Rare or Unique Enemies"/></ConfigSet></Config></PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_r2_incoming_crit_reduction_ehp',
+    title: 'PoE 2 1.0 — Incoming Critical Damage Bonus Reduction EHP Parity (Round 2 F07)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" set1="true" set2="true"><Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyCritChance" number="100"/><Input name="enemyCritDamage" number="100"/><Input name="customMods" string="Hits against you have 30% reduced Critical Damage Bonus"/></ConfigSet></Config></PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_r2_hollow_palm_bullet_scaling',
+    title: 'PoE 2 1.0 — Hollow Palm Technique Bullet-Prefixed Evasion & ES Scaling (Round 2 F04)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Monk" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" classId="4" classInternalId="4" ascendClassId="0" nodes="44683,10364,55342,17248,53960,8975,61196,56045,11604,17088,16387,24958,41877,64601"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" set1="true" set2="true"><Gem skillId="PlayerDefaultQuarterstaff" nameSpec="Quarterstaff Strike" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: RARE
+Test Vest
+Waxed Jacket
++750 to Evasion Rating
++100 to maximum Energy Shield
+</Item><ItemSet id="1"><Slot name="Body Armour" itemId="1"/></ItemSet></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="Your Hits can't be Evaded"/></ConfigSet></Config></PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_r2_wildsurge_bullet_firestorm',
+    title: 'PoE 2 1.0 — Wildsurge Incantation Bullet-Prefixed Storm Spell Scaling (Round 2 F04)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447,4739,22419,18407,47555,53697,3041,19240,46358,30979,44733,1433,15782,46628,49363"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" set1="true" set2="true"><Gem gemId="Metadata/Items/Gems/SkillGemFirestorm" skillId="FirestormPlayer" nameSpec="Firestorm" variantId="Firestorm" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="Cannot inflict Elemental Ailments"/></ConfigSet></Config></PathOfBuilding2>`,
+  },
 );
