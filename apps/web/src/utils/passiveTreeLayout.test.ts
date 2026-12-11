@@ -52,17 +52,25 @@ describe('passive tree drawer clearance', () => {
     if (width) expect(Number(offset.match(/\[([\d.]+)rem\]/)?.[1]) - width).toBe(0.75 + 0.5);
   });
 
-  it('clears the compact two-row overlay below xl while keeping 56px below the single xl desktop toolbar', () => {
-    expect(getDesktopTreeTopDrawerClass()).toBe('top-20 xl:top-14 right-2 md:right-3');
-    expect(getDesktopTreeTopDrawerClass({ hasCompactWarband: true })).toBe('top-32 xl:top-14 right-2 md:right-3');
-    expect(getDesktopTreeTopDrawerClass({ mobileBottomDocked: true })).toBe('bottom-16 top-auto md:bottom-auto md:top-20 xl:top-14 right-2 md:right-3');
-    expect(getDesktopTreeTopDrawerClass({ mobileBottomDocked: true, hasCompactWarband: true })).toBe('bottom-16 top-auto md:bottom-auto md:top-32 xl:top-14 right-2 md:right-3');
+  it('clears the compact two-row overlay, Warband controls, and bottom spec bar below xl while keeping xl geometry', () => {
+    const cases: Array<[Parameters<typeof getDesktopTreeTopDrawerClass>[0], string, number, number]> = [
+      [undefined, 'top-20 xl:top-14 right-2 md:right-3 max-h-[calc(100%-8.5rem)] xl:max-h-[calc(100%-7.5rem)]', 5, 8.5],
+      [{ hasCompactWarband: true }, 'top-32 xl:top-14 right-2 md:right-3 max-h-[calc(100%-11.5rem)] xl:max-h-[calc(100%-7.5rem)]', 8, 11.5],
+      [{ mobileBottomDocked: true }, 'bottom-16 top-auto md:bottom-auto md:top-20 xl:top-14 right-2 md:right-3 max-h-[55%] md:max-h-[calc(100%-8.5rem)] xl:max-h-[calc(100%-7.5rem)]', 5, 8.5],
+      [{ mobileBottomDocked: true, hasCompactWarband: true }, 'bottom-16 top-auto md:bottom-auto md:top-32 xl:top-14 right-2 md:right-3 max-h-[55%] md:max-h-[calc(100%-11.5rem)] xl:max-h-[calc(100%-7.5rem)]', 8, 11.5],
+    ];
+    for (const [opts, expected, topRem, reserveRem] of cases) {
+      const cls = getDesktopTreeTopDrawerClass(opts);
+      expect(cls).toBe(expected);
+      // Bottom clearance above the spec bar must stay >= 3.5rem (56px) in both ordinary and Warband modes.
+      expect(reserveRem - topRem).toBe(3.5);
+    }
     const canvas = fs.readFileSync(new URL('../components/PassiveTreeCanvas.tsx', import.meta.url), 'utf8');
     const compare = fs.readFileSync(new URL('../components/TreeSpecCompareDrawer.tsx', import.meta.url), 'utf8');
     expect(canvas.match(/getDesktopTreeTopDrawerClass\(/g)).toHaveLength(3);
     for (const source of [canvas, compare]) {
       expect(source).toContain('getDesktopTreeTopDrawerClass(');
-      expect(source).toContain('xl:max-h-[calc(100%-7.5rem)]');
+      expect(source).not.toContain('max-h-[calc(100%-8.5rem)]');
     }
   });
 

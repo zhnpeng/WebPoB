@@ -4641,43 +4641,62 @@ async function verifyIssue21TreeCanvasLayout(port, viewport) {
       }
       // At 768x860 with expanded sidebar and populated PoE 2 points strip, open the Keystones drawer
       // via compact Tools and verify it clears BOTH the two-row compact overlay AND camera controls.
-      await click('mobile-tree-tools-btn', 'Open compact Tools at 768x860');
-      const openKeystonesAt768 = `Array.from(document.querySelectorAll('[data-testid="mobile-tree-top-overlay"] button')).find(b => b.getClientRects().length && /基石|Keystones/.test(b.textContent || ''))`;
-      await waitForBrowser(cdp, `Boolean(${openKeystonesAt768})`, 'Compact Keystones drawer button at 768px');
-      await cdpClick(cdp, viewport, openKeystonesAt768, 'Open Keystones drawer at 768x860');
-      await waitForBrowser(cdp, `Boolean(${control('tree-jump-drawer')})`, 'Keystones drawer open at 768x860');
+      const verifyOpenKeystonesAt768 = async (label) => {
+        await click('mobile-tree-tools-btn', `Open compact Tools at 768x860 (${label})`);
+        const openKeystonesAt768 = `Array.from(document.querySelectorAll('[data-testid="mobile-tree-top-overlay"] button')).find(b => b.getClientRects().length && /基石|Keystones/.test(b.textContent || ''))`;
+        await waitForBrowser(cdp, `Boolean(${openKeystonesAt768})`, `Compact Keystones drawer button at 768px (${label})`);
+        await cdpClick(cdp, viewport, openKeystonesAt768, `Open Keystones drawer at 768x860 (${label})`);
+        await waitForBrowser(cdp, `Boolean(${control('tree-jump-drawer')})`, `Keystones drawer open at 768x860 (${label})`);
+        await waitForBrowser(
+          cdp,
+          `(() => {
+            const cam = document.querySelector('[data-testid="tree-camera-controls"]');
+            if (!cam) return false;
+            const running = typeof cam.getAnimations === 'function' ? cam.getAnimations().filter(a => a.playState === 'running') : [];
+            return running.length === 0;
+          })()`,
+          `Camera controls right transition settled at 768x860 (${label})`,
+        );
+        const audit = await cdp.evaluate(`(() => {
+          const overlay = document.querySelector('[data-testid="mobile-tree-top-overlay"]')?.getBoundingClientRect();
+          const drawer = document.querySelector('[data-testid="tree-jump-drawer"]')?.getBoundingClientRect();
+          const camera = document.querySelector('[data-testid="tree-camera-controls"]')?.getBoundingClientRect();
+          const spec = document.querySelector('[data-testid="tree-spec-bar"]')?.getBoundingClientRect();
+          const canvas = document.querySelector('main canvas')?.getBoundingClientRect();
+          return {
+            clearOfOverlay: Boolean(overlay && drawer) && drawer.top >= overlay.bottom - 1,
+            clearOfCamera: Boolean(camera && drawer) && (camera.right <= drawer.left + 1 || camera.top >= drawer.bottom - 1),
+            aboveSpecBar: Boolean(spec && drawer) && drawer.bottom <= spec.top + 1,
+            overlayBottom: overlay?.bottom, drawerTop: drawer?.top, drawerBottom: drawer?.bottom,
+            cameraLeft: camera?.left, cameraRight: camera?.right,
+            drawerLeft: drawer?.left, drawerRight: drawer?.right, drawerWidth: drawer?.width,
+            canvasRight: canvas?.right, innerWidth, specTop: spec?.top,
+          };
+        })()`);
+        if (!audit.clearOfOverlay || !audit.clearOfCamera || !audit.aboveSpecBar) {
+          issues.push(`768x860 (${label}) open drawer overlaps compact overlay, camera, or spec bar: ${JSON.stringify(audit)}`);
+        }
+        await cdpClick(cdp, viewport, `document.querySelector('[data-testid="tree-jump-drawer"] button')`, `Close Keystones drawer at 768x860 (${label})`);
+        await waitForBrowser(cdp, `!(${control('tree-jump-drawer')})`, `Keystones drawer closed at 768x860 (${label})`);
+        return audit;
+      };
+      evidence.narrow768OpenDrawer = await verifyOpenKeystonesAt768('ordinary');
+
+      // Switch to PoE 2 1.0 Duelist / Master at Arms so the Warband strip is rendered inside the compact overlay,
+      // then verify a full-height Keystones drawer clears BOTH the taller Warband overlay AND the bottom spec bar at 768x860.
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: false });
+      await waitForBrowser(cdp, `innerWidth === ${viewport.width}`, 'Desktop before selecting Master at Arms');
+      await click('topbar-class-select', 'Open class selector for Master at Arms');
+      await waitForBrowser(cdp, `Boolean(${control('topbar-class-select-option-Duelist')})`, 'Duelist class option');
+      await click('topbar-class-select-option-Duelist', 'Select Duelist (Master at Arms)');
+      await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().build?.ascendancyId === 'Master at Arms'`, 'Master at Arms selected');
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 768, height: 860, deviceScaleFactor: 1, mobile: false });
       await waitForBrowser(
         cdp,
-        `(() => {
-          const cam = document.querySelector('[data-testid="tree-camera-controls"]');
-          if (!cam) return false;
-          const running = typeof cam.getAnimations === 'function' ? cam.getAnimations().filter(a => a.playState === 'running') : [];
-          return running.length === 0;
-        })()`,
-        'Camera controls right transition settled at 768x860',
+        `innerWidth === 768 && Boolean(document.querySelector('[data-testid="mobile-tree-top-overlay"] [data-testid="poe2-warband-choice"]'))`,
+        'Master at Arms Warband controls rendered in compact overlay at 768x860',
       );
-      const narrowDrawerAudit = await cdp.evaluate(`(() => {
-        const overlay = document.querySelector('[data-testid="mobile-tree-top-overlay"]')?.getBoundingClientRect();
-        const drawer = document.querySelector('[data-testid="tree-jump-drawer"]')?.getBoundingClientRect();
-        const camera = document.querySelector('[data-testid="tree-camera-controls"]')?.getBoundingClientRect();
-        const spec = document.querySelector('[data-testid="tree-spec-bar"]')?.getBoundingClientRect();
-        const canvas = document.querySelector('main canvas')?.getBoundingClientRect();
-        return {
-          clearOfOverlay: Boolean(overlay && drawer) && drawer.top >= overlay.bottom - 1,
-          clearOfCamera: Boolean(camera && drawer) && (camera.right <= drawer.left + 1 || camera.top >= drawer.bottom - 1),
-          aboveSpecBar: Boolean(spec && drawer) && drawer.bottom <= spec.top + 1,
-          overlayBottom: overlay?.bottom, drawerTop: drawer?.top, drawerBottom: drawer?.bottom,
-          cameraLeft: camera?.left, cameraRight: camera?.right,
-          drawerLeft: drawer?.left, drawerRight: drawer?.right, drawerWidth: drawer?.width,
-          canvasRight: canvas?.right, innerWidth, specTop: spec?.top,
-        };
-      })()`);
-      if (!narrowDrawerAudit.clearOfOverlay || !narrowDrawerAudit.clearOfCamera || !narrowDrawerAudit.aboveSpecBar) {
-        issues.push(`768x860 open drawer overlaps compact overlay, camera, or spec bar: ${JSON.stringify(narrowDrawerAudit)}`);
-      }
-      evidence.narrow768OpenDrawer = narrowDrawerAudit;
-      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="tree-jump-drawer"] button')`, 'Close Keystones drawer at 768x860');
-      await waitForBrowser(cdp, `!(${control('tree-jump-drawer')})`, 'Keystones drawer closed at 768x860');
+      evidence.narrow768WarbandOpenDrawer = await verifyOpenKeystonesAt768('warband');
 
       // Breakpoint-crossing Focus Mode touch exit: enter Focus at desktop, resize below md (390x844),
       // exit via visible touch button, and confirm header/nav restore cleanly.
