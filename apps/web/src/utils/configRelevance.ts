@@ -108,6 +108,18 @@ export function clampPoe2CriticalWeaknessStacks(value: unknown): number {
   return Math.max(0, Math.min(10, Math.trunc(Number(value) || 0)));
 }
 
+/** Zero means Fully Broken; positive whole values specify partial broken armour. */
+export function clampPoe2ArmourBreakAmount(value: unknown): number {
+  if (typeof value !== 'number' && typeof value !== 'string') return 0;
+  const amount = Number(value);
+  return Number.isFinite(amount) ? Math.max(0, Math.trunc(amount)) : 0;
+}
+
+export function isPoe2EnemyArmourBrokenChecked(raw: Record<string, unknown> | undefined): boolean {
+  if (raw?.conditionEnemyArmourBroken !== undefined) return Boolean(raw.conditionEnemyArmourBroken);
+  return Boolean(raw?.enemyIsArmourBroken || raw?.conditionEnemyArmourFullyBroken);
+}
+
 interface BuildMechanicsSignals {
   game: GameId;
   corpus: string;
@@ -1167,6 +1179,18 @@ export function analyzeConfigRelevance(
     keywords: ['electrocute', 'electrocuted', 'lightning', '触电', '觸電'],
     mechanicallyRelevant: /\belectrocut|触电|觸電/.test(sig.corpus),
     isCustomized: Boolean(raw.conditionEnemyElectrocuted),
+  });
+
+  pushControl({
+    id: 'enemyArmourBroken',
+    section: 'buffsAndAilments',
+    game: 'poe2',
+    labelEn: 'Enemy Armour is Fully Broken (0 Armour, +25% Phys Hit Damage Taken)',
+    labelZhCn: '敌人护甲完全破损（护甲归零，物理击中承伤 +25%）',
+    labelZhTw: '敵人護甲完全破損（護甲歸零，物理擊中承受傷害 +25%）',
+    keywords: ['armour', 'armor', 'broken', 'fully broken', 'armour break', 'break armour', 'physical', '护甲', '破甲', '护甲完全破损', '完全破损', '護甲', '護甲完全破損', '完全破損'],
+    mechanicallyRelevant: Boolean(sig.dealsDamage.Physical || /armour\s*break|break\b[^.\n]{0,40}\barmour|fully\s*broken\s*armour|broken\s*armour|破甲|护甲.*破损|護甲.*破損/i.test(sig.corpus)),
+    isCustomized: Boolean(raw.conditionEnemyArmourBroken || (raw.conditionEnemyArmourBroken === undefined && raw.enemyIsArmourBroken) || Number(raw.multiplierArmourBreak ?? 0) > 0),
   });
 
   pushControl({
