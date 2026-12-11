@@ -3821,7 +3821,7 @@ async function verifySkillsDpsSortAndSpectre(port, viewport) {
             pillCount: bar.querySelectorAll('button[data-testid^="gem-picker-class-"]').length,
           } : null;
         })()`);
-        const expectedPillCount = fx.game === 'poe2' ? 9 : 8;
+        const expectedPillCount = fx.game === 'poe2' ? 11 : 8;
         if (
           !initialClassBarAudit ||
           initialClassBarAudit.overflow ||
