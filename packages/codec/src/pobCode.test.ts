@@ -245,4 +245,16 @@ describe('pobCode enemy defense config round-trip & upstream defaults', () => {
     expect(decoded.config.rawInputs?.enemyMultiplierEnemyPresenceSeconds).toBe(4);
     expect(decoded.config.rawInputs?.customStringOption).toBe('PermaBuff');
   });
+
+  it('detects PoE 2 XML for new 1.0 Duelist/Shadow ascendancies and treeVersion 1_0 without PathOfBuilding2 tag', () => {
+    for (const attrs of [
+      'className="Duelist" ascendClassName="Master at Arms" level="90"',
+      'className="Duelist" ascendClassName="Knight" level="90"',
+      'className="Shadow" ascendClassName="Infiltrator" level="90"',
+    ]) {
+      const xml = `<PathOfBuilding><Build ${attrs} /><Tree activeSpec="1"><Spec treeVersion="1_0" nodes="" /></Tree><Skills /><Items /></PathOfBuilding>`;
+      const decoded = importBuildFromCode(xml).build;
+      expect(decoded.game, attrs).toBe('poe2');
+    }
+  });
 });

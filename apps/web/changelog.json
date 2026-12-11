@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.1",
+    "date": "2026-12-11",
+    "notes": {
+      "zh-CN": [
+        "【PoE 2 1.0 深度质量修复】刻宝石台新增「决斗者·剑术」与「暗影·匕首/陷阱」流派筛选，补齐全部 378 颗 1.0 新技能石真实属性色/职业归属/武器要求/等级与官方三语数值描述，修复旋风斩/裂地刃落等 10 颗引导技能每秒魔耗换算、27 个新标签汉化与简中搜词残字（盾牌投掷/束缚幽魂/唤醒躯壳全命中），移除废条目并同步 104 条 1.0 新涂油配方",
+        "【装备制作台与符文计算】稀有装备制作台主/副手补齐 22 种「陷阱（Trap）」底材分类入口；全部 17 颗新符文/传承魂核的 20 条漏译词缀补齐官方简/繁翻译，修复 9 颗剑/匕首/陷阱符文在计算引擎被跳过及无 weaponStats 时 38/75 新武器错配，修复 WeGame 导入陷阱/匕首/双手剑武器类型识别、单/双手剑武器校验与陷阱暴击隔离/武术武器条件",
+        "【暗金装备繁体中文全量修复】修复官方 Words.Text2 列的读取遗漏与非中文兜底防护：PoE 1 补齐 1,285 件、PoE 2 补齐 1,824 条官方繁体中文暗金名称及药剂/魔符基底，三语自由切换零英文回漏"
+      ],
+      "zh-TW": [
+        "【PoE 2 1.0 深度品質修復】刻寶石台新增「決鬥者·劍術」與「暗影·匕首/陷阱」流派篩選，補齊全部 378 顆 1.0 新技能寶石真實屬性色／職業歸屬／武器需求／等級與官方三語數值說明，修復旋風斬／裂地刃落等 10 顆引導技能每秒魔耗換算、27 個新標籤漢化與簡繁搜尋，移除無效條目並同步 104 條 1.0 新塗油配方",
+        "【裝備製作台與符文計算】稀有裝備製作台主／副手補齊 22 種「陷阱（Trap）」基底分類頁籤；全部 17 顆新符文／傳承魂核的 20 條漏譯詞綴補齊官方簡／繁翻譯與「傳承．…」正統繁中名稱，修復 9 顆劍／匕首／陷阱符文在計算引擎被略過及無 weaponStats 時 38/75 新武器錯配，修復 WeGame 匯入陷阱／匕首／雙手劍武器類型識別與陷阱暴擊隔離／武術武器條件",
+        "【傳奇裝備繁體中文全量修復】修復官方 Words.Text2 欄讀取遺漏與非中文防護：PoE 1 補齊 1,285 件、PoE 2 補齊 1,824 條官方繁體中文傳奇名稱及藥劑／魔符基底，三語切換零英文回漏"
+      ],
+      "en": [
+        "PoE 2 1.0 Polish & Class Filters: added Duelist (Sword) and Shadow (Dagger & Trap) class filters in Gem Engraving, populated authentic gem colors, classes, weapon requirements, level ranges, and official trilingual stat lines across all 378 new 1.0 gems, converted ManaPerMinute channeling costs to per-second mana across 10 gems (Cyclone, Blade Plunge, etc.), localized all 27 new gem tags, eliminated mixed Traditional/Simplified search breaks, removed poe2_removedskill (1,365→1,364), and merged 104 new 1.0 anoint recipes (875→979)",
+        "Workbench, Runes & Calc Fixes: restored the Trap (22 bases) subtype filter tab in Rare Workbench, added official CN/TW translations & calc parsing for all 17 new Runes/Legacies (all 20 previously untranslated lines + all 13 official TW Legacy names), fixed catalog-first rune slot matching & calc evaluation for Sword/Dagger/Trap weapons, fixed WeGame importer weapon typing for Traps/Daggers/Spears/2H Swords, and fixed Trap crit isolation plus Trap Martial Weapon conditions",
+        "Official Traditional Chinese Uniques Overhaul: fixed Words.Text2 extraction and added non-CJK overlay guards, restoring 1,285 official zh-TW Unique names in PoE 1 and 1,824 in PoE 2 (plus missing flask/talisman/ring base names) with zero non-CJK leaks"
+      ]
+    }
+  },
+  {
     "version": "0.9.0",
     "date": "2026-12-11",
     "notes": {
