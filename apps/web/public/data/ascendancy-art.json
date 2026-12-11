@@ -173,7 +173,11 @@
       "Warbringer": "poe2-asc/warbringer.jpg",
       "Warrior": "poe2-asc/warrior.jpg",
       "Witch": "poe2-asc/witch.jpg",
-      "Witchhunter": "poe2-asc/witchhunter.jpg"
+      "Witchhunter": "poe2-asc/witchhunter.jpg",
+      "Knight": "poe2-asc/knight.jpg",
+      "Master at Arms": "poe2-asc/master-at-arms.jpg",
+      "Assassin": "poe2-asc/assassin.jpg",
+      "Infiltrator": "poe2-asc/infiltrator.jpg"
     },
     "ascendancies": {
       "Deadeye": {
@@ -336,6 +340,34 @@
         "width": 1500,
         "height": 1500,
         "file": "poe2-asc/acolyte-of-chayula.jpg"
+      },
+      "Knight": {
+        "x": -598.4,
+        "y": 17970.8,
+        "width": 1500,
+        "height": 1500,
+        "file": "poe2-asc/knight.jpg"
+      },
+      "Master at Arms": {
+        "x": 1227.1,
+        "y": 15454.5,
+        "width": 1500,
+        "height": 1500,
+        "file": "poe2-asc/master-at-arms.jpg"
+      },
+      "Assassin": {
+        "x": 13404.1,
+        "y": -10682.1,
+        "width": 1500,
+        "height": 1500,
+        "file": "poe2-asc/assassin.jpg"
+      },
+      "Infiltrator": {
+        "x": 11708.4,
+        "y": -8321.7,
+        "width": 1500,
+        "height": 1500,
+        "file": "poe2-asc/infiltrator.jpg"
       }
     }
   }
