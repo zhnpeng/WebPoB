@@ -664,7 +664,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       db.flag('Condition:FullLife') ||
       db.flag('ChaosInoculation'),
   );
-  db.setCondition('FullMana', cfg.rawInputs?.conditionFullMana !== false && !hasManaResActive);
+  db.setCondition('FullMana', Boolean(cfg.rawInputs?.conditionFullMana) || db.flag('Condition:FullMana'));
   db.setCondition('DualWielding', isDualWielding);
   db.setCondition('UsingShield', usingShield);
   db.setCondition('UsingStaff', usingStaff);
