@@ -109,6 +109,20 @@ describe('verified gem artwork export', () => {
       expect(catalog.bundledCompatibility[category].mapped).toBe(ids.filter((id) => catalog.icons[id]).length);
     }
   });
+  it('covers 100% of cuttable (tier > 0) PoE 2 1.0 gems and flagship 1.0 skills in the exported catalog', () => {
+    const publicDir = path.resolve('apps/web/public');
+    const catalog = JSON.parse(fs.readFileSync(path.join(publicDir, 'data/gem-icons/poe2.json'), 'utf8')) as IconCatalog;
+    const { gems } = JSON.parse(fs.readFileSync(path.join(publicDir, 'data/poe2-gems.json'), 'utf8')) as { gems: Array<{ id: string; tier?: number }> };
+    const missingCuttable = gems.filter((g) => (g.tier ?? 0) > 0 && !catalog.icons[g.id]).map((g) => g.id);
+    expect(missingCuttable).toEqual([]);
+    for (const id of [
+      'poe2_earthrend', 'poe2_bladeplunge', 'poe2_cyclone', 'poe2_viperstrike',
+      'poe2_concussivetrap', 'poe2_shieldthrow', 'poe2_purebrutalitysupport',
+      'poe2_elementalpenetrationsupport', 'poe2_inexorablecriticalsupport',
+    ]) {
+      expect(catalog.icons[id]).toBeDefined();
+    }
+  });
   it('decodes the requested one-based DDS array slice including mip stride and rejects invalid slices', () => {
     const stride = 2048 + 512;
     const dds = Buffer.alloc(148 + stride * 2);

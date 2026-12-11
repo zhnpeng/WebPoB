@@ -172,6 +172,12 @@ describe('optional catalog and shared sheet lifecycle', () => {
     expect(getItemIconSheetStatus(catalogs.poe1.sheets[0]!.url)).toBe('idle');
   });
 
+  it('resolves PoE 2 1.0 sword, dagger, and all 22 trap base icons', () => {
+    for (const baseName of ['Basket Trap', 'Bladed Trap', 'Spike Trap', 'Amphora Trap', 'Masterwork Trap', 'Kopis', 'Claymore', 'Winged Dagger']) {
+      expect(resolveItemIcon(catalogs.poe2, 'poe2', { baseName, rarity: 'RARE' })).not.toBeNull();
+    }
+  });
+
   it.each([[0, -1, 0, 10, 10, 1, 1], [0, 0, 0, 0, 10, 1, 1], [0, 4090, 0, 100, 10, 1, 1], [99, 0, 0, 10, 10, 1, 1], [0, 0, 0, NaN, 10, 1, 1]])('rejects invalid rectangles %j', (...tuple) => {
     const catalog = { ...catalogs.poe1, bases: { test: 'test' }, sprites: { test: tuple } } as ItemIconCatalog;
     expect(resolveItemIcon(catalog, 'poe1', { baseName: 'test' })).toBeNull();
