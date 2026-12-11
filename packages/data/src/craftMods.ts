@@ -116,6 +116,36 @@ export async function loadOfficialCraftMods(game: GameId, basePath = '/data'): P
   return promise;
 }
 
+function resolveActiveCraftTags(opts: {
+  game: GameId;
+  slot: EquipmentSlotId;
+  baseEntry?: BaseItemStatsEntry;
+}): Set<string> {
+  const isPoe2TrapType = opts.game === 'poe2' &&
+    (opts.baseEntry?.itemType === 'Trap' || opts.baseEntry?.itemType === 'TrapTool');
+  const active = new Set(
+    opts.baseEntry?.craftTags?.length
+      ? opts.baseEntry.craftTags
+      : isPoe2TrapType
+        ? ['trap', 'trap_tool', 'weapon', 'two_hand_weapon', 'twohand', 'ranged']
+        : getFallbackCraftTagsForSlot(opts.slot, opts.game),
+  );
+  // Official PoE 2 1.0.0.1 Traps (ItemClass=TrapTool, AbstractTrapTool) are
+  // two-handed ranged martial weapons. Normalize legacy one_hand_weapon tags
+  // when present so Trap bases match their official 1.0 TwoHand/ranged/trap
+  // affix & Essence pools without leaking melee or 1H-only modifiers.
+  if (opts.game === 'poe2' && (isPoe2TrapType || active.has('trap') || active.has('trap_tool'))) {
+    active.delete('one_hand_weapon');
+    active.delete('onehand');
+    active.add('trap');
+    active.add('weapon');
+    active.add('two_hand_weapon');
+    active.add('twohand');
+    active.add('ranged');
+  }
+  return active;
+}
+
 export function queryCraftModFamilies(opts: {
   game: GameId;
   slot: EquipmentSlotId;
@@ -124,8 +154,7 @@ export function queryCraftModFamilies(opts: {
   pool?: CraftModPoolId | 'all';
 }): CraftModFamily[] {
   const { game, kind, pool = 'all' } = opts;
-  const active = new Set(opts.baseEntry?.craftTags?.length
-    ? opts.baseEntry.craftTags : getFallbackCraftTagsForSlot(opts.slot, game));
+  const active = resolveActiveCraftTags(opts);
   const eligible = (wk: readonly string[], ek: readonly string[] = []) =>
     wk.some(k => active.has(k)) && !ek.some(k => active.has(k));
   return dynamicCraftMods[game].filter(f => f.kind === kind && (pool === 'all' || f.pool === pool))

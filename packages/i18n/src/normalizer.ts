@@ -4680,6 +4680,13 @@ const POE2_V1_RUNE_TEMPLATES: OfficialItemRule[] = [
   ['Cannot be Light Stunned while Channeling', '吟唱时无法被轻度晕眩', '引導期間無法被輕微暈眩'],
   ['Physical Damage from Hits also Contributes to Shock Chance', '击中造成的物理伤害也会作用于感电几率', '擊中的物理傷害也會貢獻至感電機率'],
   ['+{0} base number of crossbow bolts', '基础十字弓弩箭数量 +{0}', '基礎十字弓弩箭數量 +{0}'],
+  ['{0}% increased Cooldown Recovery Rate for throwing Traps', '陷阱冷却回复速度提高 {0}%', '陷阱冷卻回復速度提高 {0}%'],
+  ['+{0} to Trap Limit', '陷阱上限 +{0}', '陷阱上限 +{0}'],
+  ['Skills which Throw Traps have +{0} Cooldown Use', '陷阱投掷技能 +{0} 冷却时间次数', '陷阱投擲技能 +{0} 冷卻時間次數'],
+  ['{0}% increased Hazard Area of Effect', '危害效果范围提高 {0}%', '危險增加 {0}% 範圍效果'],
+  ['{0}% increased Hazard Immobilisation buildup', '危害的不可移动积蓄提高 {0}%', '增加 {0}% 危險的禁錮累積'],
+  ['{0}% increased Immobilisation Buildup with Ambushing Skills', '伏击技能的不可移动积蓄提高 {0}%', '伏擊技能的定身積蓄提高 {0}%'],
+  ['You can apply +{0} Maximum Impales on targets', '你对目标施加的穿刺上限 +{0}', '你對目標施加的穿刺上限 +{0}'],
 ].map(([en, cn, tw]) => ({ en: en!, cn: cn!, tw: tw! }));
 
 function canonicalPoe2RuneLine(line: string): string {
