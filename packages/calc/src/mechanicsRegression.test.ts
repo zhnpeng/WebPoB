@@ -60,6 +60,91 @@ import { parseModLines } from './modParser.js';
 import { scaleModNumericValue } from './equipmentAndFlasks.js';
 import { resolveActiveTreeNodes } from './setupTreeCollection.js';
 import { prunePoe2OrphanAllocations } from './poe2/jewelAndTreePoe2.js';
+import { computePoe1HitEnemyResistance } from './offenceCritAndMitigation.js';
+
+describe('Upstream keystone and mitigation parity', () => {
+  const mod = (name: string, value: number | boolean, type: CompiledGemMod['type'] = 'BASE'): CompiledGemMod =>
+    ({ name, value, type, flags: 0, keywordFlags: 0 });
+  function offence(mods: CompiledGemMod[], stacks = 0, allocated = false, customMods = '') {
+    const original = getGemsForGame('poe2');
+    const gem: GemDefinition = { id: 'parity_probe', game: 'poe2', name: { en: 'Parity Probe', zh: '测试' },
+      category: 'active', color: 'white', tags: ['Spell', 'Hit', 'Duration'], modFlags: ModFlag.Spell,
+      keywordFlags: 0, stats: [], qualityStats: [], baseDamage: { Physical: [100, 100], Fire: [100, 100], Chaos: [100, 100] },
+      castTime: 1, baseCritChance: 0, skillData: { FireDot: 100 }, compiledMods: [
+        mod('PoisonChance', 100), mod('BleedChance', 100), mod('IgniteChance', 100), ...mods] };
+    setRegisteredGems('poe2', [...original, gem]);
+    const tree = getTreeForGame('poe2');
+    const node = Object.values(tree.nodes).find(n => n.kind === 'keystone')!;
+    const originalName = node.name;
+    try {
+      const build = createEmptyBuild('poe2');
+      build.tree.allocatedNodeIds = allocated ? [node.id] : [];
+      // Name-only fallback must work before the new static tree/parser is integrated.
+      if (allocated) node.name = { en: 'Withering Disintegration', zh: '测试' };
+      build.skills = [{ id: 'main', label: '', enabled: true,
+        gems: [{ instanceId: 'main', gemId: gem.id, level: 1, quality: 0, enabled: true }] }];
+      build.mainSkillGroupId = 'main';
+      build.config = { ...build.config, enemyIsBoss: 'None', enemyArmour: 0, enemyEvasion: 0,
+        enemyFireResist: 0, enemyColdResist: 0, enemyLightningResist: 0, enemyChaosResist: 0,
+        enemyShocked: false, witheredStacks: stacks, customMods };
+      return calculateBuild(build).offence;
+    } finally { node.name = originalName; setRegisteredGems('poe2', original); }
+  }
+  it('leaves chaos hits unchanged by Withered without the keystone, while poison works', () => {
+    const base = offence([]), withered = offence([], 10);
+    expect(withered.damageByType.Chaos.average).toBe(base.damageByType.Chaos.average);
+    expect(base.poisonDps).toBeGreaterThan(0);
+    expect(withered.poisonDps).toBeGreaterThan(base.poisonDps);
+    expect(base.igniteDps).toBeGreaterThan(0);
+    expect(base.bleedDps).toBeGreaterThan(0);
+    expect(base.totalDps).toBeGreaterThan(base.hitDps + base.poisonDps + base.igniteDps + base.bleedDps);
+  });
+  it.each([false, true])('Withering Disintegration boosts chaos hits and suppresses every DoT (name fallback=%s)', allocated => {
+    const mods = allocated ? [] : [mod('WitheredAppliesToChaosHits', true, 'FLAG'), mod('DealNoDoT', true, 'FLAG')];
+    const base = offence(mods, 0, allocated), withered = offence(mods, 10, allocated);
+    expect(withered.damageByType.Chaos.average / base.damageByType.Chaos.average).toBeCloseTo(1.5);
+    for (const result of [base, withered]) {
+      expect(result.igniteDps).toBe(0); expect(result.bleedDps).toBe(0); expect(result.poisonDps).toBe(0);
+      expect(result.totalDps).toBeCloseTo(result.hitDps, 2);
+    }
+  });
+  it('uses the effective magnitude of configured Withered', () => {
+    const mods = [mod('WitheredAppliesToChaosHits', true, 'FLAG')];
+    expect(offence(mods, 10, false, '60% increased Effect of Withered').damageByType.Chaos.average /
+      offence(mods).damageByType.Chaos.average).toBeCloseTo(1.8);
+  });
+  function defence(game: 'poe1' | 'poe2', mods: CompiledGemMod[]) {
+    const build = createEmptyBuild(game);
+    build.config.rawInputs = { enemyDamageType: 'Spell', enemyPhysicalDamage: 100, enemyFireDamage: 0,
+      enemyColdDamage: 0, enemyLightningDamage: 0, enemyChaosDamage: 0, enemyCritChance: 0 };
+    const setup = runCalcSetup(build);
+    setup.db.addMods(mods.map(m => ({ ...m, source: 'Synthetic parity' })));
+    return runCalcDefence(build, setup).defence;
+  }
+  it.each(['poe1', 'poe2'] as const)('%s preserves its spell block formula and maximum', game => {
+    const out = defence(game, [mod('BlockChance', 70), mod('SpellBlockChance', 15), mod('BlockChanceMax', 35)]);
+    expect(out.blockChance).toBe(70);
+    expect(out.spellBlockChance).toBe(game === 'poe2' ? 85 : 15);
+    const scaled = defence(game, [mod('BlockChance', 10), mod('SpellBlockChance', 5), mod('BlockChance', 100, 'INC')]);
+    expect(scaled.spellBlockChance).toBe(game === 'poe2' ? 30 : 5);
+    const overridden = defence(game, [mod('BlockChance', 90), mod('BlockChanceMax', 60, 'OVERRIDE')]);
+    expect(overridden.spellBlockChance).toBe(game === 'poe2' ? 60 : 0);
+  });
+  it.each(['Shade', 'Totem', 'Companion'])('redirecting 20%% of hits to the nearest %s grants 25%% more EHP', ally => {
+    const stat = `DamageTakenFromNearest${ally}BeforeLife`;
+    const base = defence('poe2', []), redirected = defence('poe2', [mod(stat, 20)]);
+    expect(defence('poe2', [mod(stat, 0)])).toEqual(base);
+    expect(redirected.maxPhysHitTaken / base.maxPhysHitTaken).toBeCloseTo(1.25, 2);
+    expect(redirected.effectiveHitPool / base.effectiveHitPool).toBeCloseTo(1.25, 1);
+    expect(defence('poe2', [mod(stat, 200)]).maxPhysHitTaken / base.maxPhysHitTaken).toBeCloseTo(10, 1);
+    expect(defence('poe1', [mod(stat, 20)])).toEqual(defence('poe1', []));
+  });
+  it.each([[-120, 100], [-50, 50], [50, -50]])('PoE 1 inverts %s%% resistance to %s%%', (resist, expected) => {
+    expect(computePoe1HitEnemyResistance(resist, { invertEnemyEleRes: true }).effectiveResist).toBeCloseTo(expected);
+    const partial = computePoe1HitEnemyResistance(resist, { invertChance: 0.25 });
+    expect(partial.effectiveResist).toBeCloseTo(resist * 0.75 + expected * 0.25);
+  });
+});
 
 describe('Issue #16: PoE 2 Split Personality (AlternateClassStart) & Pathfinder class-start mechanics', () => {
   const dataDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../apps/web/public/data');

@@ -1,6 +1,6 @@
 /** Critical strike rules and typed hit mitigation across PoE 1 and PoE 2. */
 import type { GameRuleset, WeaponBaseStats } from '@webpob/core';
-import { getGameRuntimeConstants } from '@webpob/data';
+import { getGameRuntimeConstants, getTreeForGame } from '@webpob/data';
 import type { DamagePackets } from './damageConversion.js';
 import type { ResolvedSkillPartStats } from './multiPartAndMetaRuntime.js';
 import type { SkillSpecialDamageResult } from './offenceUpgrade.js';
@@ -21,6 +21,34 @@ import type { SpecialUniqueGearResult } from './equipmentAndFlasks.js';
 import { ModDB } from './modDb.js';
 import { computeEffectiveEnemyResistance, computePoe2CritMultiplier } from './offenceUpgrade.js';
 import type { PostPoolUniqueResult, PreStatUniqueResult } from './uniqueMechanicsRuntime.js';
+
+export function hasWitheringDisintegration(build: Build): boolean {
+  if (build.game !== 'poe2') return false;
+  const tree = getTreeForGame('poe2', build.tree.treeVersion);
+  return build.tree.allocatedNodeIds.some(id => tree?.nodes[id]?.name.en === 'Withering Disintegration');
+}
+
+/** PoB1 caps the inverted branch at 100%, independently of the normal resistance cap. */
+export function computePoe1HitEnemyResistance(
+  resist: number,
+  opts: Parameters<typeof computeEffectiveEnemyResistance>[1] = {},
+): ReturnType<typeof computeEffectiveEnemyResistance> {
+  const result = computeEffectiveEnemyResistance(resist, opts);
+  if (!result.inverted) return result;
+  const cap = opts.maxResistCap ?? 75;
+  const floor = opts.resistFloor ?? -200;
+  const base = opts.useLowestEleRes && opts.allElementalResists
+    ? Math.min(...Object.values(opts.allElementalResists)) : resist;
+  const clamped = Math.max(floor, Math.min(cap, base - (opts.exposurePct ?? 0) - (opts.curseReductionPct ?? 0)));
+  if (-clamped <= cap) return result;
+  const chance = opts.invertEnemyEleRes ? 1 : Math.max(0, Math.min(1, opts.invertChance ?? 0));
+  const delta = -(Math.min(-clamped, 100) - cap) / 100 * chance;
+  const critRatio = result.ignoredOnCrit ? Math.max(0, Math.min(1, (opts.critChancePct ?? 100) / 100)) : 0;
+  const damageMult = result.damageMult + delta * (1 - critRatio);
+  return { ...result, damageMult, effectiveResist: 100 - damageMult * 100,
+    nonCritDamageMult: result.nonCritDamageMult + delta,
+    critDamageMult: result.ignoredOnCrit ? result.critDamageMult : result.critDamageMult + delta };
+}
 
 export interface OffenceCriticalHitInput {
   skillDb: ModDB;
@@ -825,7 +853,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
         enemyFactor = 1;
         eleResMode = 'ignored';
       } else if (hasRakiata || invertEleResChance > 0 || uniqueGearResult?.enemyResistLowestElement) {
-        const resEval = computeEffectiveEnemyResistance(effBaseEnemyRes, {
+        const resEval = (build.game === 'poe1' ? computePoe1HitEnemyResistance : computeEffectiveEnemyResistance)(effBaseEnemyRes, {
           element: dt,
           allElementalResists: allEnemyEle,
           penetrationPct: pen,
@@ -882,6 +910,13 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
       resistModeByType[dt] = eleResMode;
     } else if (dt === 'Chaos') {
       typeDmgTakenInc += groupEnemyDb.sum('INC', 'ChaosDamageTaken', flags, kwFlags);
+      if (build.game === 'poe2' &&
+        (skillDb.flag('WitheredAppliesToChaosHits', flags, kwFlags) || hasWitheringDisintegration(build))) {
+        // Reuse the already scaled Withered debuff, including stacks inflicted by skills.
+        typeDmgTakenInc += groupEnemyDb.calcStat('DamageTakenOverTime', flags, kwFlags).sources
+          .filter(source => source.type === 'INC' && /^Wither/i.test(source.source))
+          .reduce((sum, source) => sum + (typeof source.value === 'number' ? source.value : 0), 0);
+      }
       typeDmgTakenMore *= groupEnemyDb.more('ChaosDamageTaken', flags, kwFlags);
       if (poe2ArmourBreakAllHits) {
         typeDmgTakenInc += poe2ArmourBrokenEffect;
