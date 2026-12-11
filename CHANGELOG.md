@@ -1,3 +1,7 @@
+## v0.7.6 - 2026-12-11
+
+- Replace TopBar class, ascendancy, and bloodline native selects with instant dark portal comboboxes, clickable labels, and debounced passive tree hover updates
+
 ## v0.7.5 - 2026-12-10
 
 - Add dual-game ES regen/recharge stats and Calcs breakdowns, PoE 1 3.30 Wickerman Viscera slots & spectre, flexible gem level/quality & Vaal 21/23 presets, full PoE 2 special jewel mechanics/workshop, and PoE 2 hidden passives & floating distilled notables.
