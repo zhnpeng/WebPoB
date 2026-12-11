@@ -2831,10 +2831,21 @@ export function parseModLines(
         (/\b(?:per|for|of|to|by|at|with|in|on|up)$/i.test(parts[0]!) && /^\d/.test(parts[1]!));
       if (hasLowercaseWrap && !(opts?.game === 'poe2' && /[:：]$/.test(parts[0]!))) {
         const joinedWhole = parts.join(' ');
-        const wholeMods = parseModLine(joinedWhole, source, opts);
-        if (wholeMods.length > 0) {
-          result.push(...wholeMods);
-          continue;
+        if (opts?.game === 'poe2') {
+          // Defer PoE 2 joined clauses to the scoped-header loop so an unknown parent header
+          // in an earlier array entry cannot be bypassed by wrapped bullet/indented children.
+          const firstRaw = rawParts[0]!;
+          const startsAsChild = STRUCTURED_BULLET.test(parts[0]!) || /^\s/.test(firstRaw);
+          if (startsAsChild || parseModLine(joinedWhole, source, opts).length > 0) {
+            flatLines.push({ text: joinedWhole, indented: /^\s/.test(firstRaw) });
+            continue;
+          }
+        } else {
+          const wholeMods = parseModLine(joinedWhole, source, opts);
+          if (wholeMods.length > 0) {
+            result.push(...wholeMods);
+            continue;
+          }
         }
       }
     }

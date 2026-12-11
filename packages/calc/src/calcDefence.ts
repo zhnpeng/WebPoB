@@ -2415,7 +2415,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const noNightguardHits = (): number => hasHitRecovery || (wardPool > 0 && wardAvoidBreakChance > 0 && wardAvoidBreakChance < 1)
     ? recoveryHits(averagedDamage, 1, false)
     : solve(hits => survives(averagedDamage, hits, false));
-  type HitOutcome = { probability: number; damage: number[] };
+  type HitOutcome = { probability: number; damage: number[]; poolDamage?: number[] };
   const nightguardHitOutcomes = (): HitOutcome[] => {
     // Keep each damaging outcome whole until after the reservation threshold.
     // In particular, full block/avoidance changes frequency, never hit size.
@@ -2470,9 +2470,37 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     let remainingDarkness = legacyDarknessAbsorbPool;
     let remainingNightguard = allowNightguard ? nightguardPool : 0;
     let nightguardStates = new Map([[remainingNightguard, 1]]);
+    let everReservedNightguard = false;
     let outcomeWork = 0;
     let wardActiveChance = 1;
     let hits = 0;
+    const evalOutcomeOnPools = (hitVec: number[]) => {
+      const total = hitVec.reduce((sum, hit) => sum + hit, 0);
+      const rawWard = Math.min(total * (1 - wardBypass), wardPool);
+      const afterWard = Math.max(0, total - rawWard * wardActiveChance);
+      const guardLoss = Math.min(remainingGuard, afterWard * guardRate);
+      const darknessLoss = Math.min(remainingDarkness, afterWard - guardLoss);
+      const postShield = afterWard - guardLoss - darknessLoss;
+      let trialEs = remainingEs;
+      let trialMana = remainingMana;
+      let lifeDamage = 0;
+      for (let i = types.length - 1; i >= 0; i--) {
+        const hit = total > 0 ? hitVec[i]! / total * postShield : 0;
+        const esMultiplier = i === 4 && !db.flag('ChaosNotDoubleESDamage') ? 2 : 1;
+        const absorbed = Math.min(trialEs / esMultiplier, hit * (1 - esBypass[i]!));
+        trialEs -= absorbed * esMultiplier;
+        const manaAbsorbed = Math.min(trialMana, (hit - absorbed) * momPct / 100);
+        trialMana -= manaAbsorbed;
+        lifeDamage += hit - absorbed - manaAbsorbed;
+      }
+      const aboveHalf = Math.max(0, remainingLife - halfLife);
+      const immediateLoss = lifeDamage * lifeLossMult;
+      const lifeLoss = Math.min(aboveHalf, immediateLoss) + Math.max(0, immediateLoss - aboveHalf) * lowLifeLossMult;
+      const esLoss = remainingEs - trialEs;
+      const manaLoss = remainingMana - trialMana;
+      const nextWardChance = wardActiveChance * (rawWard > 0 && !persistentWard ? wardAvoidBreakChance : 1);
+      return { total, esLoss, lifeLoss, lifeDamage, manaLoss, guardLoss, darknessLoss, nextWardChance };
+    };
     while (damagePerHit * hits < 1e8 && hits < 10000) {
       const previousLife = remainingLife;
       const previousMana = remainingMana;
@@ -2495,55 +2523,30 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         let expectedGuardLoss = 0;
         let expectedDarknessLoss = 0;
         let expectedWardChance = 0;
-        let reserved = false;
-        let protectedDamagingOutcome = false;
         for (const outcome of outcomes) {
-          const total = outcome.damage.reduce((sum, hit) => sum + hit, 0);
-          const rawWard = Math.min(total * (1 - wardBypass), wardPool);
-          const afterWard = Math.max(0, total - rawWard * wardActiveChance);
-          const guardLoss = Math.min(remainingGuard, afterWard * guardRate);
-          const darknessLoss = Math.min(remainingDarkness, afterWard - guardLoss);
-          const postShield = afterWard - guardLoss - darknessLoss;
-          let trialEs = remainingEs;
-          let trialMana = remainingMana;
-          let lifeDamage = 0;
-          for (let i = types.length - 1; i >= 0; i--) {
-            const hit = total > 0 ? outcome.damage[i]! / total * postShield : 0;
-            const esMultiplier = i === 4 && !db.flag('ChaosNotDoubleESDamage') ? 2 : 1;
-            const absorbed = Math.min(trialEs / esMultiplier, hit * (1 - esBypass[i]!));
-            trialEs -= absorbed * esMultiplier;
-            const manaAbsorbed = Math.min(trialMana, (hit - absorbed) * momPct / 100);
-            trialMana -= manaAbsorbed;
-            lifeDamage += hit - absorbed - manaAbsorbed;
-          }
-          const aboveHalf = Math.max(0, remainingLife - halfLife);
-          const immediateLoss = lifeDamage * lifeLossMult;
-          const lifeLoss = Math.min(aboveHalf, immediateLoss) + Math.max(0, immediateLoss - aboveHalf) * lowLifeLossMult;
-          const esLoss = remainingEs - trialEs;
-          const qualifyingLoss = esLoss + lifeLoss;
-          if (total > 0 && qualifyingLoss === 0) protectedDamagingOutcome = true;
+          // Reservation eligibility always evaluates the exact actual per-outcome hit size,
+          // while unreserved pool depletion uses poolDamage (matching the baseline armour/crit
+          // expectation so adding Nightguard is strictly monotonic across all armour/crit setups).
+          const actualEval = evalOutcomeOnPools(outcome.damage);
+          const poolEval = outcome.poolDamage ? evalOutcomeOnPools(outcome.poolDamage) : actualEval;
+          const qualifyingLoss = actualEval.esLoss + actualEval.lifeLoss;
           let unreservedProbability = 0;
           for (const [balance, probability] of nightguardStates) {
             const weight = probability * outcome.probability;
             const canReserve = qualifyingLoss > 0 && qualifyingLoss <= balance + 1e-9;
             const nextBalance = canReserve ? Math.max(0, balance - qualifyingLoss) : balance;
             nextStates.set(nextBalance, (nextStates.get(nextBalance) ?? 0) + weight);
-            if (canReserve) reserved = true;
+            if (canReserve) everReservedNightguard = true;
             else unreservedProbability += weight;
             outcomeWork++;
           }
-          expectedLifeDamage += lifeDamage * unreservedProbability;
-          expectedLifeLoss += lifeLoss * unreservedProbability;
-          expectedEsLoss += esLoss * unreservedProbability;
-          expectedManaLoss += (remainingMana - trialMana) * outcome.probability;
-          expectedGuardLoss += guardLoss * outcome.probability;
-          expectedDarknessLoss += darknessLoss * outcome.probability;
-          expectedWardChance += wardActiveChance * (rawWard > 0 && !persistentWard ? wardAvoidBreakChance : 1) * outcome.probability;
-        }
-        if (!reserved && !protectedDamagingOutcome && hits === 0) {
-          // No actual branch can reserve: preserve the no-Nightguard control,
-          // including its legacy armour/crit expectation and pool solver.
-          return noNightguardHits();
+          expectedLifeDamage += poolEval.lifeDamage * unreservedProbability;
+          expectedLifeLoss += poolEval.lifeLoss * unreservedProbability;
+          expectedEsLoss += poolEval.esLoss * unreservedProbability;
+          expectedManaLoss += poolEval.manaLoss * outcome.probability;
+          expectedGuardLoss += poolEval.guardLoss * outcome.probability;
+          expectedDarknessLoss += poolEval.darknessLoss * outcome.probability;
+          expectedWardChance += poolEval.nextWardChance * outcome.probability;
         }
         // Bound combinatorial balances without inventing additional Nightguard.
         // Only pathological distributions are coalesced, always downwards.
@@ -2559,7 +2562,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         nightguardStates = nextStates;
         remainingNightguard = [...nextStates].reduce((sum, [balance, probability]) => sum + balance * probability, 0);
         const lifeAvailable = recoverableLifeAsDamage(remainingLife);
-        if (expectedLifeDamage >= lifeAvailable) return (hits + 1 - (expectedLifeDamage - lifeAvailable) / damagePerHit) * incomingHitsPerStep;
+        if (expectedLifeDamage >= lifeAvailable) {
+          if (allowNightguard && !everReservedNightguard) return noNightguardHits();
+          return (hits + 1 - (expectedLifeDamage - lifeAvailable) / damagePerHit) * incomingHitsPerStep;
+        }
         remainingLife = Math.min(lifePool, remainingLife - expectedLifeLoss + lifeGain * incomingHitsPerStep);
         remainingMana = Math.min(maxMana, remainingMana - expectedManaLoss + manaGain * incomingHitsPerStep);
         remainingEs = Math.min(maxEs, remainingEs - expectedEsLoss + shieldGain * incomingHitsPerStep);
@@ -2569,7 +2575,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         hits++;
         // Keep the existing bounded EHP loop even for tiny hits / many outcomes.
         // Discarding the residual buffer is conservative; it cannot create EHP.
-        if (outcomeWork >= 4096 || remainingNightguard <= 1e-9) {
+        if ((outcomeWork >= 4096 && (everReservedNightguard || outcomeWork >= 16384)) || remainingNightguard <= 1e-9) {
           outcomes = undefined;
           remainingNightguard = 0;
         }
@@ -2614,9 +2620,6 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         const immediateLoss = lifeDamage * lifeLossMult;
         const appliedLifeLoss = Math.min(aboveHalfLife, immediateLoss) + Math.max(0, immediateLoss - aboveHalfLife) * lowLifeLossMult;
         const qualifyingNightguardLoss = trialEsLost + appliedLifeLoss;
-        if (allowNightguard && hits === 0 && incomingHitsPerStep !== 1 && qualifyingNightguardLoss > remainingNightguard + 1e-9) {
-          return noNightguardHits();
-        }
         if (
           allowNightguard &&
           qualifyingNightguardLoss > 0 &&
@@ -2624,6 +2627,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         ) {
           // All-or-nothing Nightguard: reserve the full qualifying ES+Life loss;
           // ES and Life lose 0, while Mana (MoM) still pays its share of the hit.
+          everReservedNightguard = true;
           remainingNightguard = Math.max(0, remainingNightguard - qualifyingNightguardLoss);
           remainingMana = Math.min(maxMana, trialMana + manaGain * incomingHitsPerStep);
           remainingLife = Math.min(lifePool, remainingLife + lifeGain * incomingHitsPerStep);
@@ -2633,7 +2637,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
           remainingEs = trialEs;
           remainingMana = trialMana;
           const lifeAvailable = recoverableLifeAsDamage(remainingLife);
-          if (lifeDamage >= lifeAvailable) return (hits + 1 - (lifeDamage - lifeAvailable) / damagePerHit) * incomingHitsPerStep;
+          if (lifeDamage >= lifeAvailable) {
+            if (allowNightguard && !everReservedNightguard) return noNightguardHits();
+            return (hits + 1 - (lifeDamage - lifeAvailable) / damagePerHit) * incomingHitsPerStep;
+          }
           remainingLife = Math.min(lifePool, remainingLife - appliedLifeLoss + lifeGain * incomingHitsPerStep);
           remainingMana = Math.min(maxMana, remainingMana + manaGain * incomingHitsPerStep);
           remainingEs = Math.min(maxEs, remainingEs + shieldGain * incomingHitsPerStep);
@@ -2646,9 +2653,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
           remainingEs >= previousEs - 1e-9 && remainingGuard === previousGuard &&
           remainingDarkness === previousDarkness && remainingNightguard === previousNightguard &&
           (persistentWard || previousWardActiveChance <= 1e-9 || wardPool === 0)) {
-        return Infinity;
+        return allowNightguard && !everReservedNightguard ? noNightguardHits() : Infinity;
       }
     }
+    if (allowNightguard && !everReservedNightguard) return noNightguardHits();
     return damagePerHit * hits >= 1e8 ? Infinity : hits * incomingHitsPerStep;
   };
   const nightguardHits = () => {
@@ -2656,15 +2664,27 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const damaging = outcomes.filter(outcome => outcome.damage.some(hit => hit > 0));
     if (damaging.length === 0) return Infinity;
     const damagingChance = damaging.reduce((sum, outcome) => sum + outcome.probability, 0);
+    const incomingHitsPerStep = 1 / damagingChance;
     // Integrate zero-damage events analytically. Recovery is still counted per
     // incoming hit, including full blocks, using the same expectation as before.
     if (damaging.length === 1) {
       const outcome = damaging[0]!;
-      return recoveryHits(outcome.damage, 1 / damagingChance);
+      return recoveryHits(outcome.damage, incomingHitsPerStep, true);
     }
+    const conditionalBaselineDamage = types.map((_, i) => averagedDamage[i]! * incomingHitsPerStep);
     const conditional = damaging.map(outcome => ({ ...outcome, probability: outcome.probability / damagingChance }));
-    const conditionalDamage = types.map((_, i) => conditional.reduce((sum, outcome) => sum + outcome.damage[i]! * outcome.probability, 0));
-    return recoveryHits(conditionalDamage, 1 / damagingChance, true, conditional);
+    const rawConditionalMean = types.map((_, i) => conditional.reduce((sum, outcome) => sum + outcome.damage[i]! * outcome.probability, 0));
+    const poolDamageScale = types.map((_, i) =>
+      rawConditionalMean[i]! > 0 ? conditionalBaselineDamage[i]! / rawConditionalMean[i]! : 1,
+    );
+    const hasNonlinearScale = poolDamageScale.some(scale => Math.abs(scale - 1) > 1e-9);
+    const normalizedOutcomes = hasNonlinearScale
+      ? conditional.map(outcome => ({
+        ...outcome,
+        poolDamage: outcome.damage.map((hit, i) => hit * poolDamageScale[i]!),
+      }))
+      : conditional;
+    return recoveryHits(conditionalBaselineDamage, incomingHitsPerStep, true, normalizedOutcomes);
   };
   const useDiscreteHitLoop =
     hasHitRecovery ||
