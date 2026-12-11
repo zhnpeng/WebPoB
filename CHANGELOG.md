@@ -1,3 +1,7 @@
+## v0.9.4 - 2026-12-11
+
+- Passive tree Allocation Order mode with topological repair & shareable #pob= links, expanded tree canvas workspace & Focus Mode (Issue #21), PoB 2 v0.25.0 parity (Archmage ManaCostBase + 9a094f8 LuaJIT golden, Pathfinder Path Seeker variants & native VariantOverride XML, numeric weaponSet=N compat), and Round 2 PoE 2 1.0 calculation engine fixes
+
 ## v0.9.3 - 2026-12-11
 
 - PoE 2 1.0 Fully Broken Armour config & calc parity (Issue #22), used/total passive & weapon set points bar (Issue #23), ReDoS-safe regex tree search & 164x typing lag fix (Issues #24/#25), 22 Trap base craft affixes, and official zh-TW terminology alignment
