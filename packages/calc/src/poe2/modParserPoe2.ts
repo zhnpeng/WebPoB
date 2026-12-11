@@ -141,7 +141,101 @@ function dmgModName(raw?: string): string {
   return capFirst(clean) + 'Damage';
 }
 
+/** Re-enter PoE 2 rules after removing a scope, then use the shared clause grammar. */
+function parsePoe2Clause(line: string, source: string): Mod[] {
+  for (const rule of POE2_EXTRA_MOD_RULES) {
+    const match = line.match(rule.pattern);
+    if (!match) continue;
+    const mods = rule.build(match, source);
+    if (mods.length) return mods;
+  }
+  return parseModCompositional(line, source);
+}
+
+function scopedPoe2Clause(line: string, source: string, tag: ModTag, keywordFlags = 0): Mod[] {
+  return parsePoe2Clause(line, source).map(mod => ({
+    ...mod, keywordFlags: mod.keywordFlags | keywordFlags, tags: [...(mod.tags ?? []), tag],
+  }));
+}
+
 export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
+  // Upstream #2705/#2706: consume scopes before general rules can discard them.
+  { pattern: /^Gain (\d+) Rage on Melee Hit while a Buried Blade is in your Presence$/i,
+    build: (m, src) => [{ ...mkMod('RageOnHit', 'BASE', Number(m[1]), src, ModFlag.Melee), tags: [{ type: 'MultiplierThreshold', var: 'BuriedBladesInPresence', threshold: 1 }] }] },
+  {
+    pattern: /^Recover (\d+)% of (?:maximum )?Life on Kill if you[' ]h?a?ve used a Life Flask in the past \d+ seconds?$/i,
+    build: (m, src) => [{ ...mkMod('LifeOnKill', 'BASE', 1, src), tags: [
+      { type: 'PercentStat', stat: 'Life', percent: Number(m[1]) },
+      { type: 'Condition', var: 'UsingLifeFlask' },
+    ] }],
+  },
+  {
+    pattern: /^Skills used while Readied (have|deal|gain) (.+)$/i,
+    build: (m, src) => scopedPoe2Clause(/^gain$/i.test(m[1]!) ? `Gain ${m[2]}` : m[2]!, src,
+      { type: 'Condition', var: 'Readied' }),
+  },
+  {
+    pattern: /^Opening Blows (?:have|deal) (.+)$/i,
+    build: (m, src) => scopedPoe2Clause(m[1]!, src, { type: 'Condition', var: 'OpeningBlow' }, KeywordFlag.Hit),
+  },
+  {
+    pattern: /^(.+) if you[' ]h?a?ve consumed an? (Power|Frenzy|Endurance) Charge in the past \d+ seconds?$/i,
+    build: (m, src) => scopedPoe2Clause(m[1]!, src,
+      { type: 'Multiplier', var: `Removable${capFirst(m[2]!)}Charge`, limit: 1 }),
+  },
+  {
+    pattern: /^(.+) while wielding a Martial Weapon$/i,
+    build: (m, src) => scopedPoe2Clause(m[1]!, src, { type: 'Condition', var: 'UsingMartialWeapon' }),
+  },
+  {
+    pattern: /^(.+) if you[' ]h?a?ve used a (Life |Mana )?Flask in the past \d+ seconds?$/i,
+    build: (m, src) => scopedPoe2Clause(m[1]!, src,
+      { type: 'Condition', var: `Using${m[2] ? capFirst(m[2].trim()) : ''}Flask` }),
+  },
+  {
+    pattern: /^(.+) if you[' ]h?a?ve used a Mana Flask Recently$/i,
+    build: (m, src) => scopedPoe2Clause(m[1]!, src, { type: 'Condition', var: 'UsingManaFlask' }),
+  },
+  {
+    pattern: /^(.+) while a Buried Blade is in your Presence$/i,
+    build: (m, src) => scopedPoe2Clause(m[1]!, src,
+      { type: 'MultiplierThreshold', var: 'BuriedBladesInPresence', threshold: 1 }),
+  },
+  {
+    pattern: /^(.+) while at least (\d+) Buried Blades are in your Presence$/i,
+    build: (m, src) => scopedPoe2Clause(m[1]!, src,
+      { type: 'MultiplierThreshold', var: 'BuriedBladesInPresence', threshold: Number(m[2]) }),
+  },
+  {
+    pattern: /^(.+) per Buried Blade in your Presence$/i,
+    build: (m, src) => scopedPoe2Clause(m[1]!, src, { type: 'Multiplier', var: 'BuriedBladesInPresence' }),
+  },
+  {
+    pattern: /^(.+) while in Stealth$/i,
+    build: (m, src) => scopedPoe2Clause(m[1]!, src, { type: 'Condition', var: 'InStealth' }),
+  },
+  {
+    pattern: /^(.+) if Stealth has broken Recently$/i,
+    build: (m, src) => scopedPoe2Clause(m[1]!, src, { type: 'Condition', var: 'StealthBrokenRecently' }),
+  },
+  {
+    pattern: /^(.+) if you[' ]h?a?ve used a Skill from Ready Stance Recently$/i,
+    build: (m, src) => scopedPoe2Clause(m[1]!, src, { type: 'Condition', var: 'UsedSkillFromReadyStanceRecently' }),
+  },
+  {
+    pattern: /^(\d+)% (increased|reduced|more|less) (amount Leeched|Bleeding Magnitude)$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return /^amount/i.test(m[3]!)
+        ? ['LifeLeechAmount', 'ManaLeechAmount', 'EnergyShieldLeechAmount'].map(name => mkMod(name, type, value, src))
+        : [mkMod('AilmentMagnitude', type, value, src, 0, KeywordFlag.Bleed)];
+    },
+  },
+  {
+    pattern: /^Gain (\d+) Life on dealing an Opening Blow$/i,
+    build: (m, src) => [{ ...mkMod('LifeOnHit', 'BASE', Number(m[1]), src, ModFlag.Hit),
+      tags: [{ type: 'Condition', var: 'OpeningBlow' }] }],
+  },
   // 1.0 mechanics keep their skill/condition scope even where the calculator does
   // not yet expose the corresponding skill or combat counter.
   {
@@ -168,7 +262,8 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (_, src) => [mkMod('CompanionsUseLifeFlasksOnLowLife', 'FLAG', true, src)] },
   {
     pattern: /^Add (\d+)% of maximum Energy Shield to your (Stun|Ailment|Freeze) Threshold$/i,
-    build: (m, src) => [mkMod(`${capFirst(m[2]!)}ThresholdEnergyShieldPercent`, 'BASE', Number(m[1]), src)],
+    build: (m, src) => [{ ...mkMod(`${capFirst(m[2]!)}Threshold`, 'BASE', 1, src),
+      tags: [{ type: 'PercentStat', stat: 'EnergyShield', percent: Number(m[1]) }] }],
   },
   {
     pattern: /^(\d+)% of Damage from Hits is taken from your (?:nearest (Totem|Shade)|(?:nearest )?(Damageable Companion))'s Life before you$/i,
@@ -179,18 +274,20 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [{ ...mkMod(m[3]!.toLowerCase() === 'damage' ? 'Damage' : m[3]!.toLowerCase().startsWith('critical') ? 'CritDamageBonusInc' : 'ImmobilisationBuildup', 'INC', signedVal(m[1]!, m[2]!).value, src), tags: [{ type: 'SkillType', skillType: 'Ambushing' }] }],
   },
   {
-    pattern: /^(Opening Blows|Boosted Skills|Fragment Skills|Skills which create Fissures|Skills used while Readied|Invocation Spells) (?:deal|have) (\d+)% (increased|reduced) (Damage|Critical Damage Bonus|Freeze Buildup|Detonation Time|Area of Effect|Duration|amount Leeched|Bleeding Magnitude)$/i,
+    pattern: /^(Boosted Skills|Fragment Skills|Skills which create Fissures|Invocation Spells) (?:deal|have) (\d+)% (increased|reduced) (Damage|Critical Damage Bonus|Freeze Buildup|Detonation Time|Area of Effect|Duration|amount Leeched|Bleeding Magnitude)$/i,
     build: (m, src) => {
-      const stats: Record<string, string> = { damage: 'Damage', 'critical damage bonus': 'CritDamageBonusInc', 'freeze buildup': 'FreezeBuildup', 'detonation time': 'DetonationTime', 'area of effect': 'AreaOfEffect', duration: 'Duration', 'amount leeched': 'Leech', 'bleeding magnitude': 'BleedMagnitude' };
+      const stats: Record<string, string> = { damage: 'Damage', 'critical damage bonus': 'CritDamageBonusInc', 'freeze buildup': 'FreezeBuildup', 'detonation time': 'DetonationTime', 'area of effect': 'AreaOfEffect', duration: 'Duration' };
       const scopes: Record<string, ModTag> = {
-        'opening blows': { type: 'Condition', var: 'OpeningBlow' },
         'boosted skills': { type: 'Condition', var: 'Boosted' },
         'fragment skills': { type: 'SkillType', skillType: 'Fragment' },
         'skills which create fissures': { type: 'SkillType', skillType: 'Fissure' },
-        'skills used while readied': { type: 'Condition', var: 'Readied' },
         'invocation spells': { type: 'SkillType', skillType: 'Invocation' },
       };
-      return [{ ...mkMod(stats[m[4]!.toLowerCase()]!, 'INC', signedVal(m[2]!, m[3]!).value, src), tags: [scopes[m[1]!.toLowerCase()]!] }];
+      const stat = m[4]!.toLowerCase();
+      const mods = stats[stat]
+        ? [mkMod(stats[stat]!, 'INC', signedVal(m[2]!, m[3]!).value, src)]
+        : parsePoe2Clause(`${m[2]}% ${m[3]} ${m[4]}`, src);
+      return mods.map(mod => ({ ...mod, tags: [...(mod.tags ?? []), scopes[m[1]!.toLowerCase()]!] }));
     },
   },
   {
@@ -238,11 +335,11 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   { pattern: /^(\d+)% increased effect of Intimidate$/i,
     build: (m, src) => [mkMod('IntimidateEffect', 'INC', Number(m[1]), src)] },
   { pattern: /^(\d+)% reduced Movement Speed Penalty while (Readied|Blocking)$/i,
-    build: (m, src) => [mkMod(`MovementSpeedPenalty${capFirst(m[2]!)}`, 'INC', -Number(m[1]), src)] },
+    build: (m, src) => /^Readied$/i.test(m[2]!)
+      ? [{ ...mkMod('MovementSpeedPenalty', 'INC', -Number(m[1]), src), tags: [{ type: 'Condition', var: 'Readied' }] }]
+      : [mkMod('MovementSpeedPenaltyBlocking', 'INC', -Number(m[1]), src)] },
   { pattern: /^(\d+)% increased Armour while Bleeding$/i,
     build: (m, src) => [{ ...mkMod('Armour', 'INC', Number(m[1]), src), tags: [{ type: 'Condition', var: 'Bleeding' }] }] },
-  { pattern: /^(\d+)% increased Armour if you've consumed an Endurance Charge in the past (\d+) seconds$/i,
-    build: (m, src) => [{ ...mkMod('Armour', 'INC', Number(m[1]), src), tags: [{ type: 'Condition', var: `ConsumedEnduranceChargeInPast${m[2]}Seconds` }] }] },
   { pattern: /^Skills which require Glory generate (\d+) Glory every (\d+) seconds$/i,
     build: (m, src) => [mkMod('GloryGeneration', 'BASE', Number(m[1]) / Number(m[2]), src)] },
   { pattern: /^(\d+)% increased Mana Cost Efficiency of Skills used by Totems$/i,
@@ -283,8 +380,6 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [{ ...mkMod('CritDamageBonusInc', 'INC', Number(m[1]), src, ModFlag.Projectile), tags: [{ type: 'Condition', var: `${/^within$/i.test(m[2]!) ? 'EnemyDistanceLe' : 'EnemyDistanceGt'}:${Math.round(Number(m[3]) * 10)}` }] }] },
   { pattern: /^•?\s*\+(\d+) to maximum Runic Ward per (\d+) (Armour and Evasion|Energy Shield) on Equipped Body Armour$/i,
     build: (m, src) => [{ ...mkMod('RunicWard', 'BASE', Number(m[1]), src), tags: [{ type: 'PerStat', stat: 'BodyArmourES', ...(/^Armour/i.test(m[3]!) ? { statList: ['BodyArmourArmour', 'BodyArmourEvasion'] } : {}), div: Number(m[2]) }] }] },
-  { pattern: /^Gain (\d+) Rage on Melee Hit while a Buried Blade is in your Presence$/i,
-    build: (m, src) => [{ ...mkMod('RageOnHit', 'BASE', Number(m[1]), src, ModFlag.Melee), tags: [{ type: 'Condition', var: 'BuriedBladeInPresence' }] }] },
   { pattern: /^Boosted Skills have a (\d+)% chance to Intimidate on hit$/i,
     build: (m, src) => [{ ...mkMod('IntimidateChance', 'BASE', Number(m[1]), src), tags: [{ type: 'Condition', var: 'Boosted' }] }] },
   { pattern: /^Fragment Skills fire (\d+) additional Projectiles$/i,
@@ -843,8 +938,9 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod(`Flask${capFirst(m[2]!)}Recovery`, 'INC', Number(m[1]), src)],
   },
   {
-    pattern: /^(\d+)% increased (?:Mana )?Cost Efficiency(?: of (?:Attacks|Spells|Skills|Curse Skills|Link Skills))?$/i,
-    build: (m, src) => [mkMod('ManaCostEfficiency', 'INC', Number(m[1]), src)],
+    pattern: /^(\d+)% increased (?:Mana )?Cost Efficiency(?: of (Attacks|Spells|Skills|Curse Skills|Link Skills))?$/i,
+    build: (m, src) => [mkMod('ManaCostEfficiency', 'INC', Number(m[1]), src,
+      /^Attacks$/i.test(m[2] ?? '') ? ModFlag.Attack : /^Spells$/i.test(m[2] ?? '') ? ModFlag.Spell : 0)],
   },
   {
     pattern: /^(\d+)% of Damage taken Recouped as (Life|Mana|Energy Shield)$/i,
@@ -2599,12 +2695,14 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     },
   },
   {
-    pattern: /^Gain additional (Stun|Ailment|Elemental Ailment) Threshold equal to (\d+)% of maximum Energy Shield$/i,
-    build: (m, src) => [mkMod(`${m[1]!.replace(/\s+/g, '')}ThresholdFromEsPct`, 'BASE', Number(m[2]), src)],
+    pattern: /^Gain additional (Stun|Ailment|Freeze|Elemental Ailment) Threshold equal to (\d+)% of maximum Energy Shield$/i,
+    build: (m, src) => [{ ...mkMod(`${capFirst(m[1]!.replace(/^Elemental /i, ''))}Threshold`, 'BASE', 1, src),
+      tags: [{ type: 'PercentStat', stat: 'EnergyShield', percent: Number(m[2]) }] }],
   },
   {
     pattern: /^Gain (\d+)% of maximum Energy Shield as additional Freeze Threshold$/i,
-    build: (m, src) => [mkMod('FreezeThresholdFromEsPct', 'BASE', Number(m[1]), src)],
+    build: (m, src) => [{ ...mkMod('FreezeThreshold', 'BASE', 1, src),
+      tags: [{ type: 'PercentStat', stat: 'EnergyShield', percent: Number(m[1]) }] }],
   },
   {
     pattern: /^(?:Hits )?Break (\d+)% increased Armour(?: on targets with Ailments)?$/i,

@@ -47,9 +47,9 @@ describe('PoE 2 1.0 semantic contracts', () => {
     expect(parse(line)).toContainEqual(expect.objectContaining({ name: `DamageTakenFromNearest${pool === 'Damageable Companion' ? 'Companion' : pool}BeforeLife`, type: 'BASE', value: 20 }));
   });
   it.each([
-    ['Add 8% of maximum Energy Shield to your Stun Threshold', 'StunThresholdEnergyShieldPercent', 'BASE', 8],
-    ['Add 12% of maximum Energy Shield to your Ailment Threshold', 'AilmentThresholdEnergyShieldPercent', 'BASE', 12],
-    ['Add 15% of maximum Energy Shield to your Freeze Threshold', 'FreezeThresholdEnergyShieldPercent', 'BASE', 15],
+    ['Add 8% of maximum Energy Shield to your Stun Threshold', 'StunThreshold', 'BASE', 1],
+    ['Add 12% of maximum Energy Shield to your Ailment Threshold', 'AilmentThreshold', 'BASE', 1],
+    ['Add 15% of maximum Energy Shield to your Freeze Threshold', 'FreezeThreshold', 'BASE', 1],
     ['15% increased Damage with Ambushing Skills', 'Damage', 'INC', 15],
     ['Opening Blows deal 24% increased Damage', 'Damage', 'INC', 24],
     ['Boosted Skills deal 15% increased Damage', 'Damage', 'INC', 15],
@@ -84,7 +84,7 @@ describe('PoE 2 1.0 semantic contracts', () => {
     ['Critical Hits Break 25% increased Armour', 'ArmourBreak', 'INC', 25],
     ['Leech Mana 10% faster', 'ManaLeechRate', 'INC', 10],
     ['10% increased effect of Intimidate', 'IntimidateEffect', 'INC', 10],
-    ['10% reduced Movement Speed Penalty while Readied', 'MovementSpeedPenaltyReadied', 'INC', -10],
+    ['10% reduced Movement Speed Penalty while Readied', 'MovementSpeedPenalty', 'INC', -10],
     ['10% reduced Movement Speed Penalty while Blocking', 'MovementSpeedPenaltyBlocking', 'INC', -10],
     ['Skills which require Glory generate 3 Glory every 2 seconds', 'GloryGeneration', 'BASE', 1.5],
     ['12% increased Mana Cost Efficiency of Skills used by Totems', 'ManaCostEfficiency', 'INC', 12],
