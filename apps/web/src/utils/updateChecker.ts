@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Build, Locale } from '@webpob/core';
 
 export interface ChangelogEntry {
@@ -27,6 +27,7 @@ export interface AvailableUpdate {
 }
 
 const STORAGE_KEY = 'webpob_state_v1';
+export const LAST_SEEN_VERSION_STORAGE_KEY = 'webpob_last_seen_version_v1';
 const DEFAULT_INITIAL_DELAY_MS = 3_000;
 const DEFAULT_POLL_INTERVAL_MS = 5 * 60 * 1000;
 const DEFAULT_MIN_CHECK_GAP_MS = 60_000;
@@ -173,6 +174,64 @@ export function getLocalizedReleaseNotes(entry: ChangelogEntry, locale: Locale):
   return [];
 }
 
+export function readLastSeenVersion(
+  storage?: Pick<Storage, 'getItem'> | null,
+): string | null {
+  try {
+    const target = storage !== undefined ? storage : typeof window !== 'undefined' ? window.localStorage : null;
+    if (!target) return null;
+    const raw = target.getItem(LAST_SEEN_VERSION_STORAGE_KEY);
+    if (!raw) return null;
+    const normalized = normalizeVersionString(raw);
+    return /^\d+\.\d+\.\d+/.test(normalized) ? normalized : null;
+  } catch {
+    return null;
+  }
+}
+
+export function markVersionSeen(
+  version: string,
+  storage?: Pick<Storage, 'setItem'> | null,
+): void {
+  const normalized = normalizeVersionString(version);
+  if (!normalized || !/^\d+\.\d+\.\d+/.test(normalized)) return;
+  try {
+    const target = storage !== undefined ? storage : typeof window !== 'undefined' ? window.localStorage : null;
+    target?.setItem(LAST_SEEN_VERSION_STORAGE_KEY, normalized);
+  } catch {
+    // ignore storage quota / privacy mode errors
+  }
+}
+
+export function hasUnseenCurrentVersion(
+  currentVersion: string,
+  lastSeenVersion: string | null,
+): boolean {
+  const cur = normalizeVersionString(currentVersion);
+  if (!cur || !/^\d+\.\d+\.\d+/.test(cur)) return false;
+  const seen = lastSeenVersion ? normalizeVersionString(lastSeenVersion) : '';
+  if (!seen || !/^\d+\.\d+\.\d+/.test(seen)) return true;
+  return compareSemver(cur, seen) > 0;
+}
+
+export function resolveModalChangelogEntries(
+  currentVersion: string,
+  bundledChangelog: readonly ChangelogEntry[],
+  availableUpdate: AvailableUpdate | null,
+): ChangelogEntry[] {
+  if (availableUpdate) return availableUpdate.entries;
+  const cur = normalizeVersionString(currentVersion);
+  const validCur = /^\d+\.\d+\.\d+/.test(cur);
+  return [...bundledChangelog]
+    .filter((entry) => {
+      const ver = normalizeVersionString(entry.version);
+      if (!/^\d+\.\d+\.\d+/.test(ver)) return false;
+      return !validCur || compareSemver(ver, cur) <= 0;
+    })
+    .sort((a, b) => compareSemver(b.version, a.version))
+    .slice(0, 8);
+}
+
 export async function fetchLatestVersionPayload(
   fetchImpl: typeof fetch = fetch,
 ): Promise<RemoteVersionPayload | null> {
@@ -201,35 +260,70 @@ export interface UseAppUpdateCheckerOptions {
   minCheckGapMs?: number;
 }
 
+export type UpdateCheckFeedback = 'idle' | 'up-to-date' | 'error';
+
+export interface AppUpdateStatus {
+  availableUpdate: AvailableUpdate | null;
+  checking: boolean;
+  checkFeedback: UpdateCheckFeedback;
+  checkNow: () => Promise<AvailableUpdate | null>;
+  clearCheckFeedback: () => void;
+}
+
 /**
- * Passively checks `/version.json` in the background and exposes `AvailableUpdate | null`.
+ * Passively checks `/version.json` in the background and exposes update status + manual `checkNow`.
  * Never auto-reloads and never auto-opens any modal.
  */
-export function useAppUpdateChecker({
+export function useAppUpdateStatus({
   currentVersion,
   currentGitSha,
   enabled = true,
   initialDelayMs = DEFAULT_INITIAL_DELAY_MS,
   pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
   minCheckGapMs = DEFAULT_MIN_CHECK_GAP_MS,
-}: UseAppUpdateCheckerOptions): AvailableUpdate | null {
+}: UseAppUpdateCheckerOptions): AppUpdateStatus {
   const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdate | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [checkFeedback, setCheckFeedback] = useState<UpdateCheckFeedback>('idle');
   const lastCheckAtRef = useRef(0);
-  const inflightRef = useRef(false);
+  const inflightFetchRef = useRef<Promise<RemoteVersionPayload | null> | null>(null);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
-    if (!enabled || typeof window === 'undefined' || typeof fetch !== 'function') return;
-    let cancelled = false;
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
-    const runCheck = async (force: boolean) => {
-      if (cancelled || inflightRef.current) return;
+  const performCheck = useCallback(
+    async (force: boolean, manual: boolean): Promise<AvailableUpdate | null> => {
+      if (!enabled || typeof window === 'undefined' || typeof fetch !== 'function') return null;
       const now = Date.now();
-      if (!force && now - lastCheckAtRef.current < minCheckGapMs) return;
-      inflightRef.current = true;
-      lastCheckAtRef.current = now;
+      if (!force && !manual && (inflightFetchRef.current || now - lastCheckAtRef.current < minCheckGapMs)) {
+        return null;
+      }
+      if (manual && mountedRef.current) {
+        setChecking(true);
+        setCheckFeedback('idle');
+      }
+      let fetchPromise = inflightFetchRef.current;
+      if (!fetchPromise) {
+        lastCheckAtRef.current = now;
+        fetchPromise = fetchLatestVersionPayload().finally(() => {
+          if (inflightFetchRef.current === fetchPromise) {
+            inflightFetchRef.current = null;
+          }
+        });
+        inflightFetchRef.current = fetchPromise;
+      }
       try {
-        const remote = await fetchLatestVersionPayload();
-        if (cancelled) return;
+        const remote = await fetchPromise;
+        if (!mountedRef.current) return null;
+        if (!remote) {
+          if (manual) setCheckFeedback('error');
+          return null;
+        }
         const detected = detectAppUpdate({ version: currentVersion, gitSha: currentGitSha }, remote);
         if (detected) {
           setAvailableUpdate((prev) => {
@@ -243,45 +337,66 @@ export function useAppUpdateChecker({
             }
             return detected;
           });
+          if (manual) setCheckFeedback('idle');
+          return detected;
         }
+        if (manual) setCheckFeedback('up-to-date');
+        return null;
       } finally {
-        inflightRef.current = false;
+        if (manual && mountedRef.current) {
+          setChecking(false);
+        }
       }
-    };
+    },
+    [currentGitSha, currentVersion, enabled, minCheckGapMs],
+  );
+
+  useEffect(() => {
+    if (!enabled || typeof window === 'undefined' || typeof fetch !== 'function') return;
 
     const initialTimer = window.setTimeout(() => {
-      void runCheck(true);
+      void performCheck(true, false);
     }, initialDelayMs);
 
     const intervalId = window.setInterval(() => {
       if (typeof document === 'undefined' || document.visibilityState === 'visible') {
-        void runCheck(false);
+        void performCheck(false, false);
       }
     }, pollIntervalMs);
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        void runCheck(false);
+        void performCheck(false, false);
       }
     };
 
     const handleOnline = () => {
-      void runCheck(false);
+      void performCheck(false, false);
     };
 
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('online', handleOnline);
 
     return () => {
-      cancelled = true;
       window.clearTimeout(initialTimer);
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('online', handleOnline);
     };
-  }, [currentVersion, currentGitSha, enabled, initialDelayMs, pollIntervalMs, minCheckGapMs]);
+  }, [enabled, initialDelayMs, performCheck, pollIntervalMs]);
 
-  return availableUpdate;
+  const checkNow = useCallback(() => performCheck(true, true), [performCheck]);
+  const clearCheckFeedback = useCallback(() => setCheckFeedback('idle'), []);
+
+  return { availableUpdate, checking, checkFeedback, checkNow, clearCheckFeedback };
+}
+
+/**
+ * Passively checks `/version.json` in the background and exposes `AvailableUpdate | null`.
+ * Never auto-reloads and never auto-opens any modal.
+ */
+export function useAppUpdateChecker(options: UseAppUpdateCheckerOptions): AvailableUpdate | null {
+  return useAppUpdateStatus(options).availableUpdate;
 }
 
 /**
