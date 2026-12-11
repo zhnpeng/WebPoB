@@ -1191,9 +1191,15 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     const emptyCharmCount = Math.max(0, totalCharmSlots - activeCharms);
     db.setStat('EmptyCharms', emptyCharmCount);
     db.setMultiplier('EmptyCharmSlot', emptyCharmCount);
-    if (activeCharms > 0 && cfg.rawInputs?.conditionActiveCharm !== false) {
-      db.setCondition('ActiveCharm', true);
-    }
+    // The generic raw-input pass in calcSetup runs first. Resolve aliases here
+    // so the canonical checkbox, including explicit false, has final precedence.
+    const usingCharm = cfg.rawInputs?.conditionUsingCharm === true ||
+      (cfg.rawInputs?.conditionUsingCharm !== false && (
+        cfg.rawInputs?.conditionActiveCharm === true ||
+        (activeCharms > 0 && cfg.rawInputs?.conditionActiveCharm !== false)
+      ));
+    db.setCondition('UsingCharm', usingCharm);
+    db.setCondition('ActiveCharm', usingCharm);
   }
   db.setMultiplier('CorruptedItem', corruptedEquippedCount);
   const distinctMasteryTypes = new Set<string>();
@@ -1679,6 +1685,13 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   // Auto-populate `HitRecently`, `HitWithMeleeAttackRecently`, and `SummonedTotem` when main skill matches.
   if (build.game === 'poe2') {
     db.setCondition('BeenHitRecently', Boolean(cfg.rawInputs?.conditionBeenHitRecently));
+    // Triggered windows persist independently of current Life and the four-second
+    // Recently window. Generic ailments must never imply a damaging ailment.
+    for (const name of ['HitByEnemyOnLowLifeInPast8Seconds',
+      'InflictedDamagingAilmentInPast8Seconds', 'InflictedDamagingAilmentRecently']) {
+      const configured = cfg.rawInputs?.[`condition${name}`];
+      if (typeof configured === 'boolean') db.setCondition(name, configured);
+    }
   }
   if (build.game === 'poe2' && initialMainGroup) {
     const mainActiveForDef = initialMainGroup.gems

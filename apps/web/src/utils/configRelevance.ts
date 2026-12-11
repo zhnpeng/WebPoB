@@ -8,7 +8,7 @@ import {
 } from '@webpob/core';
 import { getGemsForGame, getTreeForGame, resolveDefaultEnemyDefences } from '@webpob/data';
 import { collectAllocatedAnointNodes } from '@webpob/calc';
-import { toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
+import { t, toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
 import {
   buildSpiritSkillRows,
   martialArtistControls,
@@ -144,6 +144,7 @@ interface BuildMechanicsSignals {
   hasConsecratedGroundFlask: boolean;
   hasCritInvestment: boolean;
   hasEvasionInvestment: boolean;
+  hasPainAttunement: boolean;
   hasLowLifeSetup: boolean;
   hasFullManaCondition: boolean;
   dealsDamage: Record<DamageType, boolean>;
@@ -414,6 +415,7 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
     hasConsecratedGroundFlask,
     hasCritInvestment,
     hasEvasionInvestment,
+    hasPainAttunement,
     hasLowLifeSetup,
     hasFullManaCondition:
       hasFullManaCondition || /\bfull mana\b|above 90%.*mana|\bzenith\b|满魔力|滿魔力|天顶|極盛/.test(corpus),
@@ -801,6 +803,18 @@ export function analyzeConfigRelevance(
   });
 
   // 5. Endgame Buffs, Debuffs, Ailments & Combat Conditions
+  pushControl({
+    id: 'conditionHitByEnemyOnLowLifeInPast8Seconds',
+    section: 'buffsAndAilments',
+    game: 'poe2',
+    labelEn: t('en', 'conditionHitByEnemyOnLowLifeInPast8Seconds'),
+    labelZhCn: t('zh-CN', 'conditionHitByEnemyOnLowLifeInPast8Seconds'),
+    labelZhTw: t('zh-TW', 'conditionHitByEnemyOnLowLifeInPast8Seconds'),
+    keywords: ['pain attunement', '8 seconds', '苦痛灵曲', '苦痛靈曲'],
+    mechanicallyRelevant: sig.hasPainAttunement ||
+      /pain attunement|苦痛灵曲|苦痛靈曲|hit by an enemy when on low life/.test(sig.corpus),
+    isCustomized: Boolean(cfg.rawInputs?.conditionHitByEnemyOnLowLifeInPast8Seconds),
+  });
   pushControl({
     id: 'conditionLowLife',
     section: 'buffsAndAilments',
