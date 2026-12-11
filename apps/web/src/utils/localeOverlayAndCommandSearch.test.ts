@@ -12,6 +12,7 @@ import { localizeStatLine, toSimplifiedZh, uiText } from '@webpob/i18n';
 import { matchesCommandPaletteQuery } from '../components/CommandPaletteModal';
 import { anointCandidates, matchesAnointSearch, type AnointRecipes } from './anointPlanner';
 import { isPublicGem, resolveEngravingCatalogView } from './gemEngravingModel';
+import { buildPassiveSearchIndex, filterPassiveSearchIndex } from './passiveTreeSearch';
 import { searchGemsCatalog } from './gemSearch';
 
 vi.mock('../store/useWebPobStore', () => ({ useWebPobStore: vi.fn() }));
@@ -57,7 +58,7 @@ describe('command palette Chinese script normalization', () => {
 
 describe('async locale overlay memo invalidation', () => {
   it.each([
-    ['PassiveTreeCanvas', 'visibleNodes'], ['PassiveTreeCanvas', 'matchedSearchList'],
+    ['PassiveTreeCanvas', 'visibleNodes'], ['PassiveTreeCanvas', 'searchIndex'], ['PassiveTreeCanvas', 'matchedSearchList'],
     ['ItemsTab', 'officialUniques'], ['ItemsTab', 'filteredUniques'],
     ['GemEngravingPanel', 'view'], ['SkillsTab', 'classOptions'], ['SkillsTab', 'result'], ['SkillsTab', 'displayItems'],
     ['AnointSelectorModal', 'candidates'], ['AnointSelectorModal', 'matchingCandidates'],
@@ -83,6 +84,7 @@ describe('async locale overlay memo invalidation', () => {
     const build = createEmptyBuild('poe2');
     const recipes = read<AnointRecipes>('poe2-anoint-recipes.json');
     const visibleNodes = [tree.nodes[94]!];
+    const treeSearchIndex = memoRunner<ReturnType<typeof buildPassiveSearchIndex>>('PassiveTreeCanvas', 'searchIndex');
     const treeSearch = memoRunner<PassiveNode[]>('PassiveTreeCanvas', 'matchedSearchList');
     const uniqueCatalog = memoRunner<typeof uniques>('ItemsTab', 'officialUniques');
     const uniqueSearch = memoRunner<typeof uniques>('ItemsTab', 'filteredUniques');
@@ -95,8 +97,9 @@ describe('async locale overlay memo invalidation', () => {
       const common = { treeRevision, locale: 'zh-TW', build };
       const officialUniques = uniqueCatalog({ ...common, getUniquesForGame });
       const candidates = anoints({ ...common, tree, recipes, anointCandidates });
+      const searchIndex = treeSearchIndex({ ...common, visibleNodes, buildPassiveSearchIndex });
       return {
-        nodes: treeSearch({ ...common, visibleNodes, searchQuery: '高效獵殺', toSimplifiedZh, localizeStatLine }),
+        nodes: treeSearch({ ...common, searchIndex, searchQuery: '高效獵殺', filterPassiveSearchIndex }),
         uniques: uniqueSearch({ ...common, officialUniques, uniqueSearch: '阿基斯的信標', uniqueSlotFilter: 'ALL', canWield2HIn1H: false, POE2_SPLIT_PERSONALITY_VARIANTS: [] }),
         gems: gemSearch({ ...common, gemsCatalog: gems, query: '疾速施法 I', state: { classFilter: 'all', subCategory: 'all' }, resolveEngravingCatalogView }).items,
         picker: pickerSearch({ ...common, gemsCatalog: gems, effectiveQuery: '疾速施法 I', category: 'all', effectiveClassFilter: 'all', hasActiveGem: true, sortByDps: false, searchGemsCatalog, isPublicGem }).items,
@@ -136,12 +139,15 @@ describe('async locale overlay memo invalidation', () => {
       Warrior: { name: 'Class Option', nameZh: '职业特选', nameZhTw: '職業特選', stats: ['+20 to maximum Life'], statsZh: ['中文专属词缀'], statsZhTw: ['繁體專屬詞綴'] },
     } } as unknown as PassiveNode;
     const projected = resolvePassiveNodeForClass(node, 'poe2', 'Warrior');
+    const searchIndex = memoRunner<ReturnType<typeof buildPassiveSearchIndex>>('PassiveTreeCanvas', 'searchIndex');
     const search = memoRunner<PassiveNode[]>('PassiveTreeCanvas', 'matchedSearchList');
+    const projectedIndex = searchIndex({ visibleNodes: [projected], treeRevision: 1, locale: 'zh-TW', buildPassiveSearchIndex });
     for (const query of ['Class Option', '职业特选', '職業特選', '中文专属词缀', '繁體專屬詞綴']) {
-      expect(search({ visibleNodes: [projected], searchQuery: query, treeRevision: 1, locale: 'zh-TW', localizeStatLine, toSimplifiedZh })).toEqual([projected]);
+      expect(search({ searchIndex: projectedIndex, searchQuery: query, treeRevision: 1, locale: 'zh-TW', filterPassiveSearchIndex })).toEqual([projected]);
     }
     const fallback = { ...projected, statsZh: undefined, statsZhTw: undefined };
-    expect(search({ visibleNodes: [fallback], searchQuery: '生命', treeRevision: 1, locale: 'zh-CN', localizeStatLine, toSimplifiedZh })).toEqual([fallback]);
+    const fallbackIndex = searchIndex({ visibleNodes: [fallback], treeRevision: 2, locale: 'zh-CN', buildPassiveSearchIndex });
+    expect(search({ searchIndex: fallbackIndex, searchQuery: '生命', treeRevision: 2, locale: 'zh-CN', filterPassiveSearchIndex })).toEqual([fallback]);
   });
 
   it('recomputes ItemsTab jewelSocketEntries when treeRevision increments after TW overlay arrival', () => {

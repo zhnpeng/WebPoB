@@ -37,6 +37,11 @@ import { isWarbandPreviewNode, selectWarbandChoice } from '../utils/poe2/warband
 import { WarbandChoiceSelector } from './poe2/WarbandChoiceSelector';
 import { canAllocateDisconnectedNode, resolveEntwinedRealitiesRings } from '../utils/passiveJumpAlloc';
 import {
+  buildPassiveSearchIndex,
+  filterPassiveSearchIndex,
+  matchesPassiveSearchEntry,
+} from '../utils/passiveTreeSearch';
+import {
   findShortestPathToNode,
   getAllClusterNotables,
   getAscendancyStartNodeId,
@@ -1249,34 +1254,21 @@ export function PassiveTreeCanvas() {
     };
   }, [heatmapEnabled, build, tree, visibleNodes, sharedSet]);
 
+  const searchIndex = useMemo(() => {
+    void treeRevision;
+    return buildPassiveSearchIndex(visibleNodes, locale);
+  }, [visibleNodes, treeRevision, locale]);
+
+  const searchEntryById = useMemo(
+    () => new Map(searchIndex.map((entry) => [entry.node.id, entry])),
+    [searchIndex],
+  );
+
   const matchedSearchList = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return [];
-    const exactIdMatch = q.match(/^#(\d+)$/);
-    if (exactIdMatch) {
-      const targetId = Number(exactIdMatch[1]);
-      return visibleNodes.filter((node) => node.id === targetId);
-    }
-    const qSimp = toSimplifiedZh(q);
-    const matches: PassiveNode[] = [];
-    for (const node of visibleNodes) {
-      const hay = [
-        `#${node.id}`,
-        node.name.en,
-        node.name.zh,
-        node.name.zhTw ?? '',
-        ...node.stats,
-        ...(node.statsZh ?? node.stats.map(stat => localizeStatLine(stat, 'zh-CN'))),
-        ...(node.statsZhTw ?? node.stats.map(stat => localizeStatLine(stat, 'zh-TW'))),
-      ]
-        .join(' ')
-        .toLowerCase();
-      if (hay.includes(q) || toSimplifiedZh(hay).includes(qSimp)) {
-        matches.push(node);
-      }
-    }
-    return matches;
-  }, [visibleNodes, searchQuery, treeRevision, locale]);
+    void treeRevision;
+    void locale;
+    return filterPassiveSearchIndex(searchIndex, searchQuery);
+  }, [searchIndex, searchQuery, treeRevision, locale]);
 
   const matchedSearchIds = useMemo(
     () => new Set(matchedSearchList.map((n) => n.id)),
@@ -1312,17 +1304,8 @@ export function PassiveTreeCanvas() {
     const qSimp = toSimplifiedZh(q);
     const filtered = q
       ? pool.filter((node) => {
-          const hay = [
-            node.name.en,
-            node.name.zh,
-            node.name.zhTw ?? '',
-            ...node.stats,
-            ...(node.statsZh ?? node.stats.map(stat => localizeStatLine(stat, 'zh-CN'))),
-            ...(node.statsZhTw ?? node.stats.map(stat => localizeStatLine(stat, 'zh-TW'))),
-          ]
-            .join(' ')
-            .toLowerCase();
-          return hay.includes(q) || toSimplifiedZh(hay).includes(qSimp);
+          const entry = searchEntryById.get(node.id);
+          return entry ? matchesPassiveSearchEntry(entry, q, qSimp) : false;
         })
       : pool;
     return filtered
@@ -1334,7 +1317,7 @@ export function PassiveTreeCanvas() {
         return localizeText(a.name, locale).localeCompare(localizeText(b.name, locale));
       })
       .slice(0, 120);
-  }, [visibleNodes, jumpFilter, jumpQuery, allocatedTreeSet, locale]);
+  }, [visibleNodes, jumpFilter, jumpQuery, allocatedTreeSet, searchEntryById, locale]);
 
   const allocatedSummary = useMemo(() => {
     const allocatedNodes = [...allocatedTreeSet]
