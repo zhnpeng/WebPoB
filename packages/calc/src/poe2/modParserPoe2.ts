@@ -684,7 +684,48 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   },
   {
     pattern: /^(\d+)% chance for Trigger skills to refund half of Energy Spent$/i,
-    build: (m, src) => [mkMod('EnergyRefundChance', 'BASE', Number(m[1]), src)],
+    build: (m, src) => [
+      { ...mkMod('EnergyRefundChance', 'BASE', Number(m[1]), src), tags: [{ type: 'SkillType', skillType: 'Triggers' }] },
+    ],
+  },
+  {
+    pattern: /^Trigger skills refund half of Energy Spent$/i,
+    build: (_, src) => [
+      { ...mkMod('EnergyRefundChance', 'BASE', 100, src), tags: [{ type: 'SkillType', skillType: 'Triggers' }] },
+    ],
+  },
+  {
+    pattern: /^Invocated skills have (\d+)% (increased|reduced) Maximum Energy$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('MaximumEnergy', 'INC', m[2]!.toLowerCase() === 'reduced' ? -Number(m[1]) : Number(m[1]), src),
+        tags: [{ type: 'SkillType', skillType: 'Invocation' }],
+      },
+    ],
+  },
+  {
+    pattern: /^Invocated Spells have (\d+)% chance to consume half as much Energy$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('EnergyConsumeHalfChance', 'BASE', Number(m[1]), src),
+        tags: [{ type: 'SkillType', skillType: 'Invocation' }],
+      },
+    ],
+  },
+  {
+    pattern: /^(\d+)% faster Dodge Roll$/i,
+    build: (m, src) => [mkMod('DodgeRollSpeed', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^You are Immune to Bleeding$/i,
+    build: (_, src) => [mkMod('BleedImmune', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^\+(\d+) to Stun and Ailment Threshold$/i,
+    build: (m, src) => [
+      mkMod('StunThreshold', 'BASE', Number(m[1]), src),
+      mkMod('AilmentThreshold', 'BASE', Number(m[1]), src),
+    ],
   },
   {
     pattern: /^(\d+)% increased Ice Crystal Life$/i,
@@ -1725,7 +1766,11 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   },
   {
     pattern: /^Cannot Dodge Roll or Sprint$/i,
-    build: (_, src) => [mkMod('CannotDodgeRoll', 'FLAG', true, src)],
+    build: (_, src) => [
+      mkMod('CannotDodgeRoll', 'FLAG', true, src),
+      mkMod('Condition:CannotDodgeRoll', 'FLAG', true, src),
+      mkMod('Condition:CannotSprint', 'FLAG', true, src),
+    ],
   },
   {
     pattern: /^Chance to Evade is Unlucky$/i,
@@ -3413,8 +3458,20 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod(`${m[2]}ChargeBonusChance`, 'BASE', Number(m[1]), src)],
   },
   {
-    pattern: /^Meta Skills gain (\d+)% increased Energy$/i,
-    build: (m, src) => [mkMod('MetaEnergyGain', 'INC', Number(m[1]), src)],
+    pattern: /^Meta Skills gain (\d+)% (increased|reduced|more|less) Energy(?: (if you've dealt a Critical Hit Recently|while on Full Mana))?$/i,
+    build: (m, src) => {
+      const kind = m[2]!.toLowerCase();
+      const val = Number(m[1]);
+      const type = kind === 'more' || kind === 'less' ? 'MORE' : 'INC';
+      const signed = kind === 'reduced' || kind === 'less' ? -val : val;
+      const cond = m[3]?.toLowerCase();
+      const tags: Array<{ type: 'SkillType'; skillType: string } | { type: 'Condition'; var: string }> = [
+        { type: 'SkillType', skillType: 'Meta' },
+      ];
+      if (cond?.includes('critical hit recently')) tags.push({ type: 'Condition', var: 'CritRecently' });
+      else if (cond?.includes('full mana')) tags.push({ type: 'Condition', var: 'FullMana' });
+      return [{ ...mkMod('EnergyGenerated', type, signed, src), tags }];
+    },
   },
   {
     pattern: /^(\d+)% increased Glory generation(?: for Banner Skills)?$/i,
@@ -3445,7 +3502,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('VolatilityOnKillChance', 'BASE', Number(m[1]), src)],
   },
   {
-    pattern: /^(\d+)% chance (?:for Projectiles )?to Pierce (?:an Enemy|Enemies(?: within \d+m distance of you)?)$/i,
+    pattern: /^\+?(\d+)% (?:Surpassing )?chance (?:for Projectiles )?to Pierce (?:an Enemy|a target|Enemies(?: within \d+m distance of you)?)$/i,
     build: (m, src) => [mkMod('PierceChance', 'BASE', Number(m[1]), src, ModFlag.Projectile)],
   },
   {

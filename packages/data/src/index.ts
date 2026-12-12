@@ -3,6 +3,7 @@ export * from './classes.js';
 export * from './trees.js';
 export * from './gems.js';
 export * from './baseItems.js';
+export * from './poe2RenamedBases.js';
 export * from './uniques.js';
 export * from './clusters.js';
 export * from './items.js';

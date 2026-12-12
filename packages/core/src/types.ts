@@ -439,6 +439,16 @@ export interface GemDefinition {
   };
   /** Optional multi-part / PoE 2 multi-statSet definitions (1-based index). */
   parts?: SkillPartDefinition[];
+  /**
+   * PoB2 #2725 support-granted secondary skill context (`attack` or `spell`), parsed from
+   * upstream `(<<support_context_attack>>)` / `(<<support_context_spell>>)` skill names.
+   */
+  supportContext?: 'attack' | 'spell';
+  /**
+   * Upstream `additionalGrantedEffectId1..N` identifiers for supports granting one or more
+   * secondary active skills (e.g. Mana Flare, Fan The Flames I/II, Cloud Of Vipers).
+   */
+  additionalGrantedEffectIds?: string[];
 }
 
 export interface GemInstance {
@@ -888,6 +898,18 @@ export interface CalcOffenceOutput {
     dps: number;
   }>;
   triggerRate?: number;
+  /** PoE 2 Meta trigger maximum Energy required to trigger all socketed skills (or Invocation cost). */
+  maxEnergy?: number;
+  /** PoE 2 Meta trigger Energy gained per second from the trigger source. */
+  energyPerSecond?: number;
+  /** PoE 2 Meta trigger rate cap imposed by skill/invocation cooldowns & Energy storage. */
+  triggerRateCap?: number;
+  /** Human-readable trigger source summary (e.g. `Cast on Dodge`, `Elemental Invocation`). */
+  triggerSource?: string;
+  /** Total Energy cost summed across all socketed payload skills in a PoE 2 Meta group. */
+  energyCostTotal?: number;
+  /** Diagnostic message when a PoE 2 Meta trigger cannot fire (e.g. over Energy capacity). */
+  triggerInfoMessage?: string;
   manaCost: number;
   manaPerSecond: number;
   /** Continuous Life cost per second for channeling/per-minute skills converted to Life. */

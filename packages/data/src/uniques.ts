@@ -23,6 +23,8 @@ export interface CompactUniqueEntry {
   s: string;
   i?: string[];
   e: string[];
+  /** Explicit item sockets string from upstream unique definition (e.g. `S S S S S`). */
+  sk?: string;
   limit?: number;
   corrupted?: boolean;
   variants?: CompactUniqueVariant[];
@@ -270,9 +272,16 @@ export function instantiateUniqueItem(
   const explicits = (matchedVariant?.e ?? entry.e ?? []).filter(isUniqueModifier);
   const base = getBaseItemStats(entry.b, 0, game);
   const rawMetaLines: string[] = [];
+  if (typeof entry.sk === 'string' && entry.sk.trim().length > 0) {
+    rawMetaLines.push(`Sockets: ${entry.sk.trim()}`);
+  }
   if (typeof entry.limit === 'number' && entry.limit > 0) {
     rawMetaLines.push(`Limited to: ${entry.limit}`);
   }
+  const socketTokens =
+    typeof entry.sk === 'string' && entry.sk.trim().length > 0
+      ? entry.sk.trim().match(/[RGBWASJ]/gi) ?? []
+      : [];
   const rawText =
     rawMetaLines.length > 0 || entry.corrupted
       ? [
@@ -298,6 +307,7 @@ export function instantiateUniqueItem(
     rarity: 'UNIQUE',
     slotType,
     quality: slotType === 'Amulet' || slotType === 'Ring 1' || slotType === 'Belt' || slotType === 'Flask 1' || entry.s === 'Jewel' ? 0 : quality,
+    ...(socketTokens.length > 0 ? { sockets: entry.sk!.trim(), socketCount: socketTokens.length } : {}),
     armourStats: base?.armour ? { ...base.armour } : undefined,
     weaponStats: base?.weapon ? { ...base.weapon } : undefined,
     implicits,
