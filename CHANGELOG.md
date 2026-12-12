@@ -1,3 +1,7 @@
+## v0.9.6 - 2026-12-12
+
+- PoE 2 (1.0) energy meta triggers, support-granted secondary skills, renamed bases/uniques/runes updates, minion/ailment balance sync, poe2db.tw share-link import, and legacy Timeless asset removal
+
 ## v0.9.5 - 2026-12-12
 
 - Full PoE 2 Weapon Set III support (slots, emerald passives, points bar, Allocation Order, strict 3-set calc isolation, upstream GetWeaponSetCount gating, 2 PoB2 v0.25.0 LuaJIT goldens, and lossless XML/share round-trip)
