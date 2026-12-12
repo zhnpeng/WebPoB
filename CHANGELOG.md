@@ -1,3 +1,7 @@
+## v0.9.7 - 2026-12-12
+
+- Restore PoE 1 & PoE 2 Timeless Jewels (finder, LUT assets, R2 gateway, workshop & tooltips); add PoE 2 Pathfinder Acidic Concoction (1.0 & pre-1.0 isolation, Flammability ignite accumulation) and Toxic/Serrated/Penetrating Quiver updates
+
 ## v0.9.6 - 2026-12-12
 
 - PoE 2 (1.0) energy meta triggers, support-granted secondary skills, renamed bases/uniques/runes updates, minion/ailment balance sync, poe2db.tw share-link import, and legacy Timeless asset removal
