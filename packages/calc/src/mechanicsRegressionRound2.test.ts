@@ -2436,10 +2436,10 @@ Implicits: 1
       const byId1 = new Map<string, any>(poe1Raw.gems.map((g: any) => [g.id, g]));
       const byId2 = new Map<string, any>(poe2Raw.gems.map((g: any) => [g.id, g]));
 
-      // PoE 2 Tamed Companion (Mighty Silverfist: dmg=4.63, spread=0.2, atkTime=1.995, cc=25, SpectreBeastDamageFixup=1.25)
+      // PoE 2 Tamed Companion (Mighty Silverfist: dmg=4.63, spread=0.2, atkTime=1.995, cc=15, no bonus crit damage, SpectreBeastDamageFixup=1.25)
       expect(byId2.get('poe2_summonbeast')?.mb).toEqual({
         aps: 0.501,
-        cc: 25,
+        cc: 15,
         cm: 200,
         pMax: 1417,
         pMin: 945,

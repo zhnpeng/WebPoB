@@ -32,6 +32,7 @@ import {
 import { convertDamage, addDamagePacket } from './damageConversion.js';
 import { ModDB } from './modDb.js';
 import { computePoe2CritMultiplier } from './offenceUpgrade.js';
+import monsterReservations from './poe2/poe2MonsterReservations.json';
 
 export const POE2_MINION_DAMAGE = [
   3.1099998950958, 4.4200000762939, 5.8200001716614, 7.3099999427795, 8.9200000762939, 10.630000114441, 12.460000038147, 14.420000076294,
@@ -112,6 +113,11 @@ export function resolvePoe2MinionProfile(
   fallback?: MinionBaseProfile,
   effectiveLevel = 20,
 ): MinionBaseProfile | undefined {
+  // Retain historical selections in build data, but never create an actor for
+  // an explicit monster removed from the current upstream Spectres table.
+  if (gem?.skillMinion?.startsWith('Metadata/Monsters/') &&
+    /^poe2_(?:summonspectre|summonbeast|tamebeast)$/.test(gem.gemId ?? '') &&
+    !Object.hasOwn(monsterReservations, gem.skillMinion)) return undefined;
   const level = clamp(Math.floor(effectiveLevel), 1, 40);
   const water = gem?.gemId === 'poe2_ascendancysummonwaterdjinn';
   const sand = gem?.gemId === 'poe2_ascendancysummonsanddjinn';
@@ -146,8 +152,8 @@ export function resolvePoe2MinionProfile(
   let attackTime: number;
   let critChance = 5;
   let spread = 0.2;
-  if (/QuadrillaBossMinion1|Mighty Silverfist/i.test(identity)) {
-    damage = 4.63; attackTime = 1.995; critChance = 25; hostile = true;
+  if (/(?:^|[\\/\s])QuadrillaBossMinion1\b|Mighty Silverfist/i.test(identity)) {
+    damage = 4.63; attackTime = 1.995; critChance = 15; hostile = true;
   } else if (/PlagueBringer|Plague Harvester/i.test(identity)) {
     damage = 2; attackTime = 1.755; hostile = true;
   } else if (/VaalZealotDaggersLightning|Powered Zealot/i.test(identity)) {
@@ -155,7 +161,7 @@ export function resolvePoe2MinionProfile(
   } else if (gem?.gemId === 'poe2_wildprotector') {
     damage = 4.5; attackTime = 0.8 / 1.2;
   } else if (gem?.gemId === 'poe2_skeletalbrute') {
-    damage = 2; attackTime = 1.75; spread = 0.3;
+    damage = 2.4; attackTime = 1.75; spread = 0.3;
   } else if (gem?.gemId === 'poe2_skeletalarsonist') {
     damage = 0.7; attackTime = 1; spread = 0.3;
   } else if (gem?.gemId === 'poe2_skeletalsniper') {
@@ -311,6 +317,7 @@ export function resolvePoe2PersistentMinionTypes(
       if (!gem.enabled || def?.category !== 'active') return false;
       if (['poe2_summonspectre', 'poe2_summonbeast', 'poe2_tamebeast'].includes(gem.gemId) &&
         (!gem.skillMinion?.trim() || /^(?:none|nil)$/i.test(gem.skillMinion.trim()))) return false;
+      if (gem.skillMinion?.startsWith('Metadata/Monsters/') && !resolvePoe2MinionProfile(gem, def.minionBase)) return false;
       return def.skillTypes?.includes('Minion') && (def.skillTypes.includes('Persistent') || gem.gemId === 'poe2_tamebeast');
     }).map(gem => gem.gemId))).size;
 }
@@ -412,8 +419,19 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
   const { game, enemyDb, enemyConfig } = input;
   const effLevel = clamp(Math.floor(input.effLevel ?? input.gemInst?.level ?? 20), 1, 40);
   const minionBase = game === 'poe2'
-    ? resolvePoe2MinionProfile(input.gemInst, input.minionBase, effLevel)!
+    ? resolvePoe2MinionProfile(input.gemInst, input.minionBase, effLevel)
     : input.minionBase;
+  if (!minionBase) {
+    const zeroDps = { hitDps: 0, impaleDps: 0, poisonDps: 0, bleedDps: 0, igniteDps: 0, skillDotDps: 0, totalDps: 0 };
+    return {
+      game, effLevel, levelDamageScale: 0, activeCount: 0, cullMultiplier: 1,
+      perMinion: { ...zeroDps, damageByType: emptyDamageRanges(), averageHit: 0, speed: 0,
+        hitChance: 0, critChance: 0, critMultiplier: 0, effectiveCritMultiplier: 0 },
+      total: { ...zeroDps },
+      ailments: computeAuthenticAilmentAndSkillDots({ game, skillDb: new ModDB(),
+        enemyDb: new ModDB(), baseDamageByType: {}, speed: 0 }),
+    };
+  }
   const minionDb = input.minionDb.clone();
   const ruleset = getRuleset(game);
   const baseLevel = minionBase.baseLevel ?? 20;
@@ -519,10 +537,6 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
     if (input.equipmentAugments) {
       playerDb?.setMultiplier('IdolsInEquipment', input.equipmentAugments.idols);
       playerDb?.setMultiplier('NonIdolAugmentsInEquipment', input.equipmentAugments.nonIdols);
-    }
-    const identity = `${input.gemInst?.skillMinion ?? ''} ${input.gemInst?.nameSpec ?? ''}`;
-    if (/QuadrillaBossMinion1|Mighty Silverfist/i.test(identity)) {
-      minionDb.addMod({ name: 'CritMultiplier', type: 'INC', value: 150, flags: 0, keywordFlags: 0, source: 'Monster: Tamed critical damage' });
     }
     const companion = /poe2_(?:summonbeast|tamebeast|wildprotector|wolfpack)/.test(gemIdLower);
     if (playerDb) {

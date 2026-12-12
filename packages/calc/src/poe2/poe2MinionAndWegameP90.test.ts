@@ -37,12 +37,12 @@ describe('PoE 2 selected minion actors and upstream damage snapshots', () => {
     expect(poe2MinionDamageAtLevel(28)).toBe(512.65997314453);
     const low = resolvePoe2MinionProfile({ gemId: 'poe2_skeletalbrute' }, base, 1)!;
     const high = resolvePoe2MinionProfile({ gemId: 'poe2_skeletalbrute' }, base, 28)!;
-    expect([low.physicalMin, low.physicalMax]).toEqual([5, 10]);
-    expect([high.physicalMin, high.physicalMax]).toEqual([716, 1331]);
+    expect([low.physicalMin, low.physicalMax]).toEqual([6, 12]);
+    expect([high.physicalMin, high.physicalMax]).toEqual([860, 1597]);
   });
 
   it.each([
-    ['Metadata/Monsters/Quadrilla/QuadrillaBossMinion1', 25, 1 / 1.995],
+    ['Metadata/Monsters/Quadrilla/QuadrillaBossMinion1', 15, 1 / 1.995],
     ['Metadata/Monsters/PlagueBringer/PlagueBringer', 5, 1 / 1.755],
     ['Metadata/Monsters/VaalMonsters/Zealots/VaalZealotDaggersLightning', 5, 1 / 1.245],
   ])('resolves selected monster %s instead of the summoning gem default', (skillMinion, crit, rate) => {
