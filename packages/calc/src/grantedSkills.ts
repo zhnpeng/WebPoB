@@ -6,9 +6,10 @@
 
 import { hasPoe2AdditionalWeaponSet } from './poe2/weaponSets.js';
 import { getAllWeaponSetNodeIds, getWeaponSetNodeIds, isSlotActiveForWeaponSet, getWeaponSetForSlot, ALL_WEAPON_SETS } from '@webpob/core';
-import type { Build, EquipmentSlotId, GemDefinition, LocalizedText, WeaponSetId } from '@webpob/core';
+import type { Build, EquipmentSlotId, GemDefinition, LocalizedText, SkillGroup, WeaponSetId } from '@webpob/core';
 import { areNodeUnlockConstraintsMet, getSelectedPassiveVariantEffect, resolvePassiveUnlockSet, getGemsForGame, getTreeForGame, resolveGemFromPobRef } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
+import { isPoe2Pre1Tree } from '@webpob/data';
 import { resolveActiveTreeReachability } from './alternateClassStart.js';
 
 export type GrantedSkillSourceKind = 'item' | 'ascendancy' | 'passive';
@@ -37,6 +38,24 @@ export interface GrantedSkillCandidate {
   gem?: GemDefinition;
   /** Existing SkillGroup ID if this granted skill is already mounted in `build.skills`. */
   alreadyLinkedGroupId?: string;
+}
+
+const brewNodeId = 57141;
+const acidicGemId = 'poe2_ascendancypoisonousconcoction';
+
+function isBrewSource(source?: string): boolean {
+  const tag = source?.trim().toLowerCase();
+  return tag === `tree:${brewNodeId}` || tag === 'ascendancy:brew concoction';
+}
+
+// Keep user-disabled groups and gems disabled when the grant returns.
+interface SuspendedGrantGroup extends SkillGroup {
+  suspendedGrant?: { groupEnabled: boolean; gemEnabled: boolean };
+}
+
+function importedAcidicGem(group: SkillGroup) {
+  if (group.id.startsWith('sg_grant_') || !isBrewSource(group.source)) return;
+  return group.gems.find(gem => gem.gemId === acidicGemId);
 }
 
 const GRANTS_LEVEL_SKILL_RE = /^Grants\s+Skill:\s*Level\s+(\d+)\s+(.+)$/i;
@@ -123,9 +142,11 @@ export function discoverGrantedSkills(
     skillName: string,
     gem: GemDefinition | undefined,
     slot?: EquipmentSlotId,
+    sourceNodeId?: number,
   ): string | undefined => {
     for (const grp of build.skills) {
-      const sameSource = grp.source?.toLowerCase() === sourceTag.toLowerCase();
+      const sameSource = grp.source?.toLowerCase() === sourceTag.toLowerCase() ||
+        (build.game === 'poe2' && sourceNodeId === brewNodeId && isBrewSource(grp.source));
       const sameSlot = slot !== undefined && grp.slot === slot;
       // One source can grant multiple skills; linking one must not hide the others.
       if (grp.gems.some((gi) => {
@@ -150,7 +171,7 @@ export function discoverGrantedSkills(
     if (seenKeys.has(key)) return;
     seenKeys.add(key);
     const gem = resolveGrantedGem(build.game, skillNameRaw);
-    const alreadyLinkedGroupId = findExistingGroupId(sourceTag, skillNameRaw, gem, slot);
+    const alreadyLinkedGroupId = findExistingGroupId(sourceTag, skillNameRaw, gem, slot, sourceNodeId);
     let weaponSets: WeaponSetId[] | undefined;
     if (build.game === 'poe2') {
       const slotSet = getWeaponSetForSlot(slot);
@@ -278,19 +299,39 @@ export function discoverGrantedSkills(
  * active item/passive grants:
  * - Removes a linked granted group if its granting item/node is no longer equipped/allocated.
  * - Refreshes the granted primary gem's level when the granting source's level changes.
- * Non-linker skill groups (manual or imported from PoB) are left untouched.
+ * Imported Acidic Concoction links are suspended while their variant is unavailable.
  */
 export function reconcileGrantedSkillGroups(build: Build): Build {
-  if (!build.skills.some((group) => group.id.startsWith('sg_grant_') && Boolean(group.source))) {
+  const manageImportedVariants = build.game === 'poe2' && !isPoe2Pre1Tree(build.tree.treeVersion);
+  if (!build.skills.some(group => (group.id.startsWith('sg_grant_') && group.source) ||
+      (manageImportedVariants && importedAcidicGem(group)))) {
     return build;
   }
   const activeByKey = new Map<string, GrantedSkillCandidate>();
+  let acidicAvailable = false;
   for (const grant of discoverGrantedSkills(build, { includeInactive: true })) {
     if (!grant.gem) continue;
+    if (grant.sourceNodeId === brewNodeId && grant.gem.id === acidicGemId) acidicAvailable = true;
     activeByKey.set(`${grant.sourceTag}::${grant.gem.id}`, grant);
   }
   let changed = false;
-  const nextSkills = build.skills.flatMap((group) => {
+  const nextSkills = build.skills.flatMap((group: SuspendedGrantGroup) => {
+    const acidic = manageImportedVariants && importedAcidicGem(group);
+    if (acidic) {
+      const { suspendedGrant, ...original } = group;
+      if (acidicAvailable && !suspendedGrant) return [group];
+      if (!acidicAvailable && !group.enabled && !acidic.enabled) return [group];
+      changed = true;
+      // The selected main group is evaluated even when its group toggle is off.
+      // Disable the granted gem too, leaving all supports and stat sets intact.
+      const saved = suspendedGrant ?? { groupEnabled: group.enabled, gemEnabled: acidic.enabled };
+      return [{
+        ...original,
+        ...(!acidicAvailable ? { suspendedGrant: saved } : {}),
+        enabled: acidicAvailable && saved.groupEnabled,
+        gems: group.gems.map(gem => gem === acidic ? { ...gem, enabled: acidicAvailable && saved.gemEnabled } : gem),
+      }];
+    }
     if (!group.id.startsWith('sg_grant_') || !group.source) return [group];
     const primary = group.gems.find((gem) => gem.fromItem) ?? group.gems[0];
     if (!primary) {

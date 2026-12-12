@@ -1005,7 +1005,7 @@ export function SkillsTab() {
     }
   };
 
-  const gemsCatalog = getGemsForGame(build.game);
+  const gemsCatalog = getGemsForGame(build.game, build.tree.treeVersion);
   const grantedSkills = useMemo(() => discoverGrantedSkills(build), [build, treeRevision]);
 
   const handleEquipFromEngraving = ({ gem, level, quality, targetGroupId }: GemEngravingEquipPayload) => {

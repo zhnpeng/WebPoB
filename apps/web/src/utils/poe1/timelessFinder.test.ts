@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Build, Item } from '@webpob/core';
-import { createEmptyBuild } from '@webpob/data';
+import { createEmptyBuild, findShortestPathToNode, getTreeForGame } from '@webpob/data';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { listSearchableTimelessMods } from '@webpob/calc';
@@ -218,13 +218,19 @@ describe('Timeless finder frontend integration', () => {
 
   it('atomically sockets and allocates a seed, synchronizes only the active spec, and preserves the original', () => {
     const build = createEmptyBuild('poe1');
+    build.classId = 'Witch';
+    build.tree.treeVersion = '3_30';
+    build.tree.allocatedNodeIds = [54447];
     build.treeSpecs = [{ ...build.tree, title: 'first' }, { ...build.tree, title: 'active' }];
     build.activeTreeSpecIndex = 1;
     const before = structuredClone(build);
     const next = equipTimelessFinderItem(build, 26725, item);
     expect(next.items.seed).toEqual(item);
     expect(next.tree.socketedJewels?.[26725]).toBe('seed');
-    expect(next.tree.allocatedNodeIds).toContain(26725);
+    const path = findShortestPathToNode(getTreeForGame('poe1', '3_30'), new Set([54447]), 26725);
+    expect(path.length).toBeGreaterThan(1);
+    expect(next.tree.allocatedNodeIds).toEqual([54447, ...path]);
+    expect(() => equipTimelessFinderItem(build, 54447, item)).toThrow(RangeError);
     expect(next.treeSpecs?.[1]).toEqual(next.tree);
     expect(next.treeSpecs?.[0]).toEqual(before.treeSpecs?.[0]);
     expect(equipTimelessFinderItem(next, 26725, item).tree.allocatedNodeIds.filter(id => id === 26725)).toHaveLength(1);
@@ -258,11 +264,13 @@ describe('Timeless finder frontend integration', () => {
     const build = createEmptyBuild('poe1');
     build.items.historic = { ...item, id: 'historic', explicits: ['Limited to: 1 Historic'] };
     build.items.ordinary = { ...item, id: 'ordinary', baseName: 'Crimson Jewel', name: 'Thread of Hope' };
-    build.tree.socketedJewels = { 1: 'historic', 3: 'ordinary' };
+    build.items.placeholder = { ...item, id: 'placeholder', name: 'Glorious Vanity' };
+    build.tree.socketedJewels = { 1: 'historic', 3: 'ordinary', 61419: 'placeholder' };
     build.treeSpecs = [{ ...build.tree }, { ...build.tree }];
     build.activeTreeSpecIndex = 1;
-    const next = equipTimelessFinderItem(build, 2, item);
-    expect(next.tree.socketedJewels).toEqual({ 2: 'seed', 3: 'ordinary' });
+    const next = equipTimelessFinderItem(build, 26725, item);
+    expect(next.tree.socketedJewels).toEqual({ 26725: 'seed', 3: 'ordinary' });
+    expect(next.items.placeholder).toEqual(build.items.placeholder);
     expect(next.items.historic).toEqual(build.items.historic);
     expect(next.treeSpecs?.[0]?.socketedJewels).toEqual(build.tree.socketedJewels);
     expect(next.treeSpecs?.[1]).toEqual(next.tree);
@@ -270,9 +278,9 @@ describe('Timeless finder frontend integration', () => {
 
   it('maintains unrelated socket contents when replacing a jewel', () => {
     const build: Build = createEmptyBuild('poe1');
-    build.tree.socketedJewels = { 1: 'other', 2: 'old' };
-    const next = equipTimelessFinderItem(build, 2, item);
-    expect(next.tree.socketedJewels).toEqual({ 1: 'other', 2: 'seed' });
+    build.tree.socketedJewels = { 1: 'other', 26725: 'old' };
+    const next = equipTimelessFinderItem(build, 26725, item);
+    expect(next.tree.socketedJewels).toEqual({ 1: 'other', 26725: 'seed' });
   });
 
   it.each([

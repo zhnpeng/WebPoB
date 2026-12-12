@@ -1,21 +1,13 @@
 import { getWeaponSetNodeIds } from '@webpob/core';
 import type { Build, Item, Locale, PassiveTreeData } from '@webpob/core';
-import { localizeText, uiText } from '@webpob/i18n';
+import { localizeText, toTraditionalZh, uiText } from '@webpob/i18n';
+import { POE2_CONQUEROR_KEYSTONES } from './poe2/poe2TimelessNodeTooltip';
 
 export interface JewelTransparencyHint {
   tone: 'amber' | 'sky';
   shortBadge: string;
   detailText: string;
 }
-
-const POE2_HEROIC_TRAGEDY_KEYSTONE_BY_LEADER: Record<
-  'vorana' | 'medved' | 'olroth',
-  { en: string; zh: string; zhTw: string }
-> = {
-  vorana: { en: 'Circular Teaching', zh: '循环教义', zhTw: '循環教義' },
-  medved: { en: 'Circular Teachings', zh: '循环教义（护甲）', zhTw: '循環教義（護甲）' },
-  olroth: { en: 'Knightly Tenets', zh: '骑士信条', zhTw: '騎士信條' },
-};
 
 // PoE 2 Heroic Tragedy / Undying Hate: Very Large = 1500 * PassiveTreeJewelDistanceMultiplier (1.2) = 1800px
 // (matches upstream PoB 2 Data/Uniques/jewel.lua + Modules/Data.lua and WeGame talent_tree.jewel_data.radius)
@@ -60,8 +52,10 @@ export function getJewelTransparencyHint(
   if (build.game === 'poe2' && (nameLower === 'heroic tragedy' || item.nameZh === '英雄的悲歌')) {
     const leader = detectPoe2HeroicLeader(item);
     if (!leader) return null;
-    const targetKs = POE2_HEROIC_TRAGEDY_KEYSTONE_BY_LEADER[leader];
-    const targetLabel = uiText(locale, targetKs.zh, targetKs.en, targetKs.zhTw);
+    const targetKs = POE2_CONQUEROR_KEYSTONES[`heroic tragedy:${leader}`];
+    if (!targetKs) return null;
+    const targetLabel = uiText(locale, targetKs.nameZh, targetKs.nameEn,
+      leader === 'vorana' ? '黑鐮的訓練' : toTraditionalZh(targetKs.nameZh));
     const sockNode = tree.nodes[socketNodeId];
     const activeNodeIds = new Set<number>([
       ...build.tree.allocatedNodeIds,
@@ -85,7 +79,7 @@ export function getJewelTransparencyHint(
       const fromKs = replacedKeystones.join(' / ');
       return {
         tone: 'sky',
-        shortBadge: uiText(locale, `基石→${targetKs.zh}`, `KS→${targetKs.en}`, `基石→${targetKs.zhTw}`),
+        shortBadge: uiText(locale, `基石→${targetLabel}`, `KS→${targetLabel}`, `基石→${targetLabel}`),
         detailText: uiText(
           locale,
           `已自动生效领袖基石（${fromKs} → ${targetLabel}）；种子对应的半径大点由 PoE 2 服务端计算，接口未返回暂无法自动还原。`,
@@ -97,7 +91,7 @@ export function getJewelTransparencyHint(
 
     return {
       tone: 'sky',
-      shortBadge: uiText(locale, `基石:${targetKs.zh}`, `KS:${targetKs.en}`, `基石:${targetKs.zhTw}`),
+      shortBadge: uiText(locale, `基石:${targetLabel}`, `KS:${targetLabel}`, `基石:${targetLabel}`),
       detailText: uiText(
         locale,
         `范围内基石将自动生效领袖基石（${targetLabel}）；种子对应的半径大点由 PoE 2 服务端计算，接口未返回暂无法自动还原。`,

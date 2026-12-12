@@ -1,6 +1,9 @@
 import type { Build, Item } from '@webpob/core';
+import { findShortestPathToNode, getTreeForGame, resolvePassiveUnlockSet } from '@webpob/data';
+import { normalizeActiveBuildSets, socketJewelInBuild } from '../itemBuildTransition';
 import {
   parseTimelessJewel,
+  resolveActiveAlternateClassStartIds,
   type TimelessFinderJewel,
   type TimelessFinderJewelId,
   type TimelessFinderSocket,
@@ -142,13 +145,19 @@ export function hasSmallPassiveTimelessChanges(jewelKey: TimelessFinderJewelId):
 }
 
 export function equipTimelessFinderItem(build: Build, socketNodeId: number, item: Item): Build {
-  const socketedJewels = { ...build.tree.socketedJewels };
-  for (const [nodeId, itemId] of Object.entries(socketedJewels)) {
-    const other = build.items[itemId];
-    if (other && (parseTimelessJewel(other) || /Limited to:\s*1\s*Historic/i.test([other.rawText, ...other.implicits, ...other.explicits].join('\n')))) delete socketedJewels[Number(nodeId)];
+  const tree = getTreeForGame(build.game, build.tree.treeVersion);
+  const socket = tree.nodes[socketNodeId];
+  if (build.game !== 'poe1' || socket?.kind !== 'jewel' || socket.ascendancyId || socketNodeId >= 65536) {
+    throw new RangeError('Invalid Timeless Jewel socket');
   }
-  const tree = { ...build.tree, allocatedNodeIds: [...new Set([...build.tree.allocatedNodeIds, socketNodeId])],
-    socketedJewels: { ...socketedJewels, [socketNodeId]: item.id } };
-  return { ...build, tree, items: { ...build.items, [item.id]: item },
-    ...(build.treeSpecs?.length ? { treeSpecs: build.treeSpecs.map((spec, index) => index === (build.activeTreeSpecIndex ?? 0) ? tree : spec) } : {}) };
+  const allocated = new Set(build.tree.allocatedNodeIds);
+  if (!allocated.has(socketNodeId)) {
+    const starts = resolveActiveAlternateClassStartIds(build, tree, { mode: 'all' });
+    const unlocked = resolvePassiveUnlockSet(tree, new Set([...allocated, ...starts]), build.tree.masteryEffects, build.ascendancyId);
+    const path = findShortestPathToNode(tree, new Set(unlocked), socketNodeId);
+    if (!path.length) throw new RangeError('Unreachable Timeless Jewel socket');
+    for (const id of path) allocated.add(id);
+  }
+  const candidate = { ...build, tree: { ...build.tree, allocatedNodeIds: [...allocated] } };
+  return normalizeActiveBuildSets(socketJewelInBuild(candidate, socketNodeId, item, tree));
 }

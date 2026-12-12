@@ -506,7 +506,7 @@ describe('configRelevance smart filter & trilingual search', () => {
       'zh-CN',
     );
     expect(heroicHint?.tone).toBe('sky');
-    expect(heroicHint?.detailText).toContain('循环教义');
+    expect(heroicHint?.detailText).toContain('黑镰的训练');
     expect(heroicHint?.detailText).toContain('服务端');
     expect(heroicHint?.detailText).not.toContain('手动覆写');
 

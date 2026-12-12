@@ -312,7 +312,9 @@ export function collectAllocatedAnointNodes(
   tree: PassiveTreeData,
   activeTreeNodes: Set<number>,
 ): PassiveNode[] {
-  // Build case-insensitive name lookup over tree nodes (EN + localized ZH/ZHTW)
+  // Lazily build case-insensitive name lookup over tree nodes (EN + localized ZH/ZHTW)
+  // so builds without anoints skip scanning all ~5k tree nodes on every calculation.
+  let mapsBuilt = false;
   const notableByName = new Map<string, PassiveNode>();
   const ascendancyNotableByName = new Map<string, PassiveNode>();
   const ascendancyChoiceByName = new Map<string, PassiveNode>();
@@ -327,27 +329,31 @@ export function collectAllocatedAnointNodes(
     }
   };
 
-  for (const node of Object.values(tree.nodes)) {
-    const key = node.name.en.trim().toLowerCase();
-    if (!key) continue;
-    if (node.kind === 'notable') {
-      if (node.ascendancyId) {
-        registerKeys(ascendancyNotableByName, node);
+  const ensureNodeMaps = () => {
+    if (mapsBuilt) return;
+    mapsBuilt = true;
+    for (const node of Object.values(tree.nodes)) {
+      const key = node.name.en.trim().toLowerCase();
+      if (!key) continue;
+      if (node.kind === 'notable') {
+        if (node.ascendancyId) {
+          registerKeys(ascendancyNotableByName, node);
+        } else {
+          registerKeys(notableByName, node);
+        }
+      } else if (
+        node.ascendancyId &&
+        node.stats.length >= 2 &&
+        !/^(?:Passive Point|Strength|Dexterity|Intelligence)\b/i.test(node.name.en)
+      ) {
+        // Scion Ascendant sub-ascendancy notables & Reliquarian relic nodes carry kind='small' in compact JSON
+        registerKeys(ascendancyChoiceByName, node);
+        registerKeys(fallbackByName, node);
       } else {
-        registerKeys(notableByName, node);
+        registerKeys(fallbackByName, node);
       }
-    } else if (
-      node.ascendancyId &&
-      node.stats.length >= 2 &&
-      !/^(?:Passive Point|Strength|Dexterity|Intelligence)\b/i.test(node.name.en)
-    ) {
-      // Scion Ascendant sub-ascendancy notables & Reliquarian relic nodes carry kind='small' in compact JSON
-      registerKeys(ascendancyChoiceByName, node);
-      registerKeys(fallbackByName, node);
-    } else {
-      registerKeys(fallbackByName, node);
     }
-  }
+  };
 
 /**
  * Official PoE 1 3.30 off-tree (`orbit = 0`) Blight-exclusive anoint notables and
@@ -609,6 +615,7 @@ const POE1_OFF_TREE_NOTABLES: Readonly<
   const lookupNode = (name: string, preferAscendancy: boolean): PassiveNode | undefined => {
     const key = name.trim().toLowerCase();
     if (!key) return undefined;
+    ensureNodeMaps();
     const fromTree = preferAscendancy
       ? (ascendancyNotableByName.get(key) ??
           ascendancyChoiceByName.get(key) ??

@@ -315,12 +315,13 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
     ...(jewelKey === 'militantFaith' ? { devotionVariant1, devotionVariant2 } : {}) });
   async function equip(seed: number) {
     try {
-      const files = resolveTimelessJewelLutFiles({ jewelKey, socketNodeId: socket, tree: getTreeForGame('poe1', build.tree.treeVersion),
-        classId: build.classId, allocatedNodeIds: [...new Set([...build.tree.allocatedNodeIds, socket])] });
-      if (!files.length || (await Promise.all(files.map(file => loadTimelessLutBuffer(file, '/data')))).some(buffer => !buffer)) throw new Error('LUT');
       const item = parseItemText(buildTimelessJewelItemText(itemParams(seed)), `timeless-${crypto.randomUUID()}`, 'poe1');
       if (!item) throw new Error('item');
-      transformBuild(current => equipTimelessFinderItem(current, socket, item));
+      const candidate = equipTimelessFinderItem(build, socket, item);
+      const files = resolveTimelessJewelLutFiles({ jewelKey, socketNodeId: socket, tree: getTreeForGame('poe1', build.tree.treeVersion),
+        classId: build.classId, allocatedNodeIds: candidate.tree.allocatedNodeIds });
+      if (!files.length || (await Promise.all(files.map(file => loadTimelessLutBuffer(file, '/data')))).some(buffer => !buffer)) throw new Error('LUT');
+      transformBuild(current => current === build ? candidate : equipTimelessFinderItem(current, socket, item));
       setNotice(t(locale, 'timeless.equipped'));
     } catch (error) { setError(error instanceof TimelessTimeoutError ? "timeout" : true); }
   }

@@ -19,7 +19,7 @@ beforeAll(() => {
 // PoB2 1.0 export d6633d6424, src/TreeData/1_0/tree.lua and src/Data/Skills/other.lua.
 describe('Pathfinder Acidic Concoction (#26)', () => {
   it('uses the Ranger fallback only for this unarmed PoE 2 attack', () => {
-    const ranger = { game: 'poe2', classId: 'Ranger' } as const;
+    const ranger = { game: 'poe2', classId: 'Ranger', tree: { treeVersion: '1_0' } } as const;
     expect(acidicConcoctionUnarmedBase(ranger, { id }, false)).toEqual({ physicalMin: 2, physicalMax: 5 });
     expect(acidicConcoctionUnarmedBase(ranger, { id }, true)).toBeUndefined();
     expect(acidicConcoctionUnarmedBase(ranger, { id: 'poe2_ascendancybleedingconcoction' }, false)).toBeUndefined();

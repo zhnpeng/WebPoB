@@ -364,6 +364,15 @@ describe('R2 Timeless shards — synthetic clean-clone coverage and optional rea
         jewelKey, scope: 'allocated', desiredMods: [{ modId: 0, weight: 1 }],
       };
       const zero = searchTimelessJewelSeeds({ ...search, exactSeed: 103 })[0]!;
+      const subset = { ...search, allocatedNodeIds: [socket, 1, 4], exactSeed: 101, selectedNodeIds: [4] };
+      const scoped = searchTimelessJewelSeeds(subset)[0]!;
+      expect(scoped.totalScore).toBe(1);
+      expect(scoped.notableChanges.map(n => n.nodeId)).toEqual([1, 4]);
+      const radius = searchTimelessJewelSeeds({ ...subset, scope: 'all_in_radius' })[0]!;
+      expect(radius.totalScore).toBe(3);
+      expect(radius.notableChanges.map(n => n.nodeId)).toEqual([1, 2, 3, 4]);
+      const unchecked = searchTimelessJewelSeeds({ ...subset, selectedNodeIds: [99] })[0]!;
+      expect(unchecked.notableChanges.map(n => n.nodeId)).toEqual([1]);
       expect(zero.totalScore).toBe(0);
       expect(zero.matchedCounts[0]).toBe(0);
       expect(searchTimelessJewelSeeds({ ...search, exactSeed: 103, minTotalWeight: 1 })).toEqual([]);
