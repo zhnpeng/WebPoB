@@ -262,6 +262,7 @@ return gems
         game: 'poe2' as const, luajitBin: lua,
         luaScript: path.join(ROOT, 'scripts/sync-data/lua/export_pob_data.lua'),
         upstreamSrc: path.join(dir, 'src'), clibsDir: path.join(CACHE, 'clibs'), targetPaths: targets,
+        validation: { requireExactGemKeyCount: true },
       };
       if (commit === PRE_2718) {
         const result = runProtectedLuaExport(options);
@@ -271,11 +272,15 @@ return gems
       } else {
         const exported = await runProtectedLuaExport(options);
         expect(exported.counts.bases).toBeGreaterThanOrEqual(1780);
-        expect(exported.counts.gems).toBeGreaterThanOrEqual(970);
+        // Metadata variants sharing a granted effect occupy one identity key.
+        expect(exported.counts.gems).toBe(969);
         expect(exported.counts.uniques).toBeGreaterThanOrEqual(420);
         const gems = JSON.parse(await fs.readFile(targets.gems, 'utf8')).gems;
-        expect(gems['synthetic vaal spark']).toBeDefined();
-        expect(gems['synthetic vaal spark']).toEqual({ ...gems.spark, en: 'Synthetic Vaal Spark' });
+        // Both gem metadata records grant SparkPlayer, so sorted identity keying
+        // retains the later synthetic variant under that one granted effect.
+        expect(gems.SparkPlayer).toMatchObject({ en: 'Synthetic Vaal Spark',
+          gemId: 'Metadata/Items/Gems/SkillGemVaalSyntheticSpark', grantedEffectId: 'SparkPlayer' });
+        expect(Object.keys(gems)).toHaveLength(exported.counts.gems);
         const xmlPath = path.join(dir, 'spark.xml');
         await fs.writeFile(xmlPath, `<?xml version="1.0"?>
 <PathOfBuilding2>

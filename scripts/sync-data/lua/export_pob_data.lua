@@ -32,6 +32,13 @@ end
 
 dofile("HeadlessWrapper.lua")
 
+-- HeadlessWrapper may print an initialization error and still return control to
+-- this script on older/incomplete checkouts.  Fail before opening any output
+-- file so a failed export can never replace a live data contract.
+assert(data and data.itemBases and next(data.itemBases), "HeadlessWrapper failed to initialize data.itemBases")
+assert(data and data.gems and next(data.gems), "HeadlessWrapper failed to initialize data.gems")
+assert(data and data.uniques and next(data.uniques), "HeadlessWrapper failed to initialize data.uniques")
+
 -- Minimal JSON encoder (deterministic key order)
 local function escapeStr(s)
   return s:gsub('\\', '\\\\'):gsub('"', '\\"'):gsub('\n', '\\n'):gsub('\r', '\\r'):gsub('\t', '\\t')
@@ -65,7 +72,9 @@ local function toJson(val)
     -- Empty table -> [] only if explicitly empty array? Use {} for maps.
     local keys = {}
     for k, _ in pairs(val) do
-      if type(k) == "string" or type(k) == "number" then
+      -- Evaluated stat maps point back to their parent granted effect. This
+      -- runtime-only link is cyclic and is not part of the JSON contract.
+      if k ~= "_grantedEffect" and (type(k) == "string" or type(k) == "number") then
         table.insert(keys, k)
       end
     end
@@ -717,8 +726,13 @@ end
 
 -- 3. Export Enriched Official Gems
 local gemsOut = {}
-local gemCount = 0
-for gemId, g in pairs(data.gems or {}) do
+local gemKeys = {}
+for gemKey, _ in pairs(data.gems or {}) do
+  table.insert(gemKeys, gemKey)
+end
+table.sort(gemKeys)
+for _, gemKey in ipairs(gemKeys) do
+  local g = data.gems[gemKey]
   local ge = g.grantedEffect
   if ge and type(g.name) == "string" and #g.name > 0 then
     local ss = isPoe2 and (ge.statSets and ge.statSets[1]) or nil
@@ -727,6 +741,8 @@ for gemId, g in pairs(data.gems or {}) do
       local lv20, stats20, lvl20, ssLvl20 = extractLevelSnapshot(ge, ss, targetLv)
       if lv20 then
         local rec = {
+          gemId = gemKey,
+          grantedEffectId = g.grantedEffectId,
           en = g.name,
           sup = ge.support and 1 or 0,
         }
@@ -741,6 +757,7 @@ for gemId, g in pairs(data.gems or {}) do
           if type(k) == "string" and k:match("^additionalGrantedEffectId%d+$") and type(v) == "string" then table.insert(additional, v) end
         end
         if g.secondaryGrantedEffectId then table.insert(additional, g.secondaryGrantedEffectId) end
+        table.sort(additional)
         if #additional > 0 then rec.additionalGrantedEffectIds = additional end
         if ge.skillData then rec.sdata = ge.skillData end
         if ge.statSets and #ge.statSets > 1 then rec.statSets = ge.statSets end
@@ -803,13 +820,17 @@ for gemId, g in pairs(data.gems or {}) do
         end
         if lsCount > 0 then rec.ls = ls end
 
-        gemsOut[g.name:lower()] = rec
-        gemCount = gemCount + 1
+        -- Metadata identity is stable across display-name translations and
+        -- allows distinct skills with the same name to coexist.
+        local exportKey = g.grantedEffectId or gemKey
+        gemsOut[exportKey] = rec
       end
     end
   end
 end
 
+local gemCount = 0
+for _ in pairs(gemsOut) do gemCount = gemCount + 1 end
 local fh2 = assert(io.open(outGemsPath, "w"))
 fh2:write(toJson({ game = game, count = gemCount, gems = gemsOut }))
 fh2:close()

@@ -1,0 +1,127 @@
+import fs from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { indexExportedLuaGems, resolveExportedLuaGemRecord } from './gemExportIdentity.js';
+import { POE2_TARGET_UPSTREAM_COMMIT, resolveLuaCacheDir, runProtectedLuaExport } from './exportGuard.js';
+
+const execFileAsync = promisify(execFile);
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const CACHE = resolveLuaCacheDir(ROOT);
+const normal = { en: 'Lightning Bolt', gemId: 'Metadata/Items/Gems/SkillGemLightningBolt', grantedEffectId: 'LightningBoltPlayer', ct: 0.85 };
+const breach = { en: 'Lightning Bolt', gemId: 'Metadata/Items/Gems/SkillGemUniqueBreachLightningBolt', grantedEffectId: 'UniqueBreachLightningBoltPlayer', ct: 0.85, cd: 0.5 };
+const spark = { en: 'Spark', gemId: 'SkillGemSpark', grantedEffectId: 'SparkPlayer' };
+const gems = { LightningBoltPlayer: normal, UniqueBreachLightningBoltPlayer: breach, SparkPlayer: spark };
+
+describe('Lua export skill identity', () => {
+  it('indexes both same-name skills by identity and excludes ambiguous name fallback', () => {
+    const index = indexExportedLuaGems(gems);
+    expect(index.byIdentity.get('lightningboltplayer')).toBe(normal);
+    expect(index.byIdentity.get('skillgemuniquebreachlightningbolt')).toBe(breach);
+    expect(index.duplicateNames).toEqual(new Set(['lightning bolt']));
+    expect(index.byUniqueName.has('lightning bolt')).toBe(false);
+    expect(index.byUniqueName.get('spark')).toBe(spark);
+    expect(resolveExportedLuaGemRecord({ en: 'Lightning Bolt' }, gems)).toBeUndefined();
+  });
+
+  it.each([
+    [{ altIds: ['LightningBoltPlayer'] }, normal],
+    [{ altIds: ['sKiLlGeMuNiQuEbReAcHlIgHtNiNgBoLt'] }, breach],
+    [{ grantedEffectId: 'uniquebreachlightningboltplayer' }, breach],
+    [{ gemId: 'Metadata/Items/Gems/SkillGemLightningBolt' }, normal],
+    [{ gemId: 'SkillGemLightningBolt' }, normal],
+  ])('resolves explicit identity before a conflicting display name: %j', (identity, expected) => {
+    for (const map of [gems, Object.fromEntries(Object.entries(gems).reverse())]) {
+      expect(resolveExportedLuaGemRecord({ ...identity, en: 'Spark' }, map)).toBe(expected);
+    }
+  });
+
+  it('falls back only to a unique case-insensitive display name', () => {
+    expect(resolveExportedLuaGemRecord({ en: ' SPARK ' }, gems)).toBe(spark);
+    expect(resolveExportedLuaGemRecord({ en: 'Unknown' }, gems)).toBeUndefined();
+    expect(resolveExportedLuaGemRecord({ en: 'Lightning Bolt' }, { LightningBoltPlayer: normal })).toBe(normal);
+    expect(resolveExportedLuaGemRecord({ en: 'Lightning Bolt' }, {})).toBeUndefined();
+  });
+
+  it('reuses a pure index and rejects ambiguous legacy keys and shared aliases', () => {
+    const index = indexExportedLuaGems(gems);
+    expect(resolveExportedLuaGemRecord({ altIds: ['UniqueBreachLightningBoltPlayer'] }, index)).toBe(breach);
+    const legacy = { 'lightning bolt': normal, UniqueBreachLightningBoltPlayer: breach };
+    expect(resolveExportedLuaGemRecord({ id: 'Lightning Bolt', en: 'Lightning Bolt' }, legacy)).toBeUndefined();
+    const shared = {
+      normal: { ...normal, altIds: ['shared'] },
+      breach: { ...breach, altIds: ['shared'] },
+    };
+    expect(indexExportedLuaGems(shared).byIdentity.has('shared')).toBe(false);
+    expect(resolveExportedLuaGemRecord({ altIds: ['shared'], en: 'Lightning Bolt' }, shared)).toBeUndefined();
+  });
+});
+
+// Bare CI may omit the optional upstream/tool cache; a partial cache must fail.
+describe.skipIf(!existsSync(CACHE))('real LuaJIT deterministic skill identity', () => {
+  it('exports both Lightning Bolt IDs and exact unique counts on four consecutive runs', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'webpob-gem-identity-'));
+    try {
+      const archive = path.join(dir, 'upstream.tar');
+      await execFileAsync('git', ['archive', '--format=tar', `--output=${archive}`, POE2_TARGET_UPSTREAM_COMMIT, 'src', 'runtime'], {
+        cwd: path.join(CACHE, 'upstream-pob2'),
+      });
+      await execFileAsync('tar', ['-xf', archive, '-C', dir]);
+      await fs.unlink(archive);
+      const targetPaths = { bases: path.join(dir, 'bases.json'), gems: path.join(dir, 'gems.json'), uniques: path.join(dir, 'uniques.json') };
+      const catalog = JSON.parse(await fs.readFile(path.join(ROOT, 'apps/web/public/data/poe2-gems.json'), 'utf8'));
+      let expectedKeys: string[] | undefined;
+      let expectedPair: unknown;
+      for (let run = 1; run <= 4; run++) {
+        const result = await runProtectedLuaExport({
+          game: 'poe2', luajitBin: path.join(CACHE, 'luajit-src/src/luajit'),
+          luaScript: path.join(ROOT, 'scripts/sync-data/lua/export_pob_data.lua'),
+          upstreamSrc: path.join(dir, 'src'), clibsDir: path.join(CACHE, 'clibs'), targetPaths,
+          validation: { requireExactGemKeyCount: true },
+        });
+        const payload = JSON.parse(await fs.readFile(targetPaths.gems, 'utf8'));
+        const keys = Object.keys(payload.gems);
+        expect(keys).toHaveLength(payload.count);
+        expect(result.counts.gems).toBe(payload.count);
+        expect(payload.gems.LightningBoltPlayer).toMatchObject(normal);
+        expect(payload.gems.LightningBoltPlayer).not.toHaveProperty('cd');
+        expect(payload.gems.UniqueBreachLightningBoltPlayer).toMatchObject(breach);
+        const pair = [payload.gems.LightningBoltPlayer, payload.gems.UniqueBreachLightningBoltPlayer];
+        for (const [offset, id] of ['poe2_lightningbolt', 'poe2_uniquebreachlightningbolt'].entries()) {
+          const committed = catalog.gems.find((gem: { id: string }) => gem.id === id);
+          expect(pair[offset].ct).toBe(committed.ct);
+          expect(pair[offset].cc).toBe(committed.cc);
+          expect(pair[offset].bd).toEqual(committed.bd);
+          expect(pair[offset].cd).toBe(committed.cd);
+          for (const [level, snapshot] of Object.entries(pair[offset].ls) as Array<[string, { bd: unknown }]>) {
+            expect(snapshot.bd, `${id} level ${level}`).toEqual(committed.ls[level].bd);
+          }
+        }
+        if (expectedKeys) {
+          expect(keys).toEqual(expectedKeys);
+          expect(pair).toEqual(expectedPair);
+        } else { expectedKeys = keys; expectedPair = pair; }
+        console.info(`Lua identity run ${run}/4: keys=count=${keys.length}; normal cd=absent; unique cd=${pair[1].cd}`);
+      }
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it.each(['itemBases', 'gems', 'uniques'])('aborts before touching output files when headless initialization lacks %s', async (missing) => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'webpob-headless-empty-'));
+    try {
+      await fs.writeFile(path.join(dir, 'HeadlessWrapper.lua'), `data = { itemBases = { ok = {} }, gems = { ok = {} }, uniques = { ok = {} } }; data.${missing} = {}`);
+      const outputs = ['bases.json', 'gems.json', 'uniques.json'].map(name => path.join(dir, name));
+      for (const output of outputs) await fs.writeFile(output, 'sentinel');
+      await expect(execFileAsync(path.join(CACHE, 'luajit-src/src/luajit'), [
+        path.join(ROOT, 'scripts/sync-data/lua/export_pob_data.lua'), 'poe2', ...outputs,
+      ], { cwd: dir })).rejects.toThrow(`HeadlessWrapper failed to initialize data.${missing}`);
+      for (const output of outputs) expect(await fs.readFile(output, 'utf8')).toBe('sentinel');
+    } finally { await fs.rm(dir, { recursive: true, force: true }); }
+  });
+});
