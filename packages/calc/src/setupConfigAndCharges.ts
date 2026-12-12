@@ -176,6 +176,14 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     shieldLocalEs, slotAttrReqs, beltCharmSlots, corruptedEquippedCount,
     tree, uniqueGearResult,
   } = input;
+  if (build.game === 'poe2') {
+    // PoB2 CalcTriggers defaults (Data.lua / CalcTriggers.lua).
+    db.addMod({ name: 'DodgeRollDistance', type: 'BASE', value: 4.6, flags: 0, keywordFlags: 0, source: 'PoE2 default' });
+    db.addMod({ name: 'DodgeRollTime', type: 'BASE', value: 1, flags: 0, keywordFlags: 0, source: 'PoE2 default' });
+    db.addMod({ name: 'MonsterPower', type: 'BASE', value: 20, flags: 0, keywordFlags: 0, source: 'PoE2 default' });
+    const override = Number(build.config.rawInputs?.monsterPower);
+    if (Number.isFinite(override) && override >= 0) db.addMod({ name: 'MonsterPower', type: 'OVERRIDE', value: override, flags: 0, keywordFlags: 0, source: 'Config: monsterPower' });
+  }
   primePoe2ArmourBreakConditions(build, db, auraEnemyDb);
   if (build.game === 'poe1') {
     const pantheonMajor = cfg.pantheonMajor ?? 'None';

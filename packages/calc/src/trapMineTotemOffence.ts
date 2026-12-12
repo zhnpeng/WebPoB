@@ -1297,7 +1297,8 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     zeroSpeedReason = undefined;
   }
   const effectiveTriggerRate =
-    triggerRate ?? (sustainedFocus || sustainedResonance ? Math.round(speedExact * 100) / 100 : undefined);
+    triggerRate ?? (poe2MetaResolution?.energy?.triggered ? poe2MetaResolution.energy.triggerRate : undefined) ??
+    (sustainedFocus || sustainedResonance ? Math.round(speedExact * 100) / 100 : undefined);
   const speedBreakdownMeta: SpeedBreakdownMeta = {
     rawBaseSpeed: hollowFormChannel ? 0.7 : rawBaseSpeed,
     baseSpeedKind,

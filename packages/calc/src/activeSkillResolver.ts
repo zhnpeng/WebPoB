@@ -42,6 +42,7 @@ import {
   routeModsToActorBuses,
   type ActorModBuses,
 } from './skillActorRuntime.js';
+import { resolvePoe2SupportGrantedEffects } from './poe2/poe2SupportGrantedSkills.js';
 
 const DYNAMIC_INHERIT_SKILL_TYPE_RE = /^(?:DynamicDamageTag|InheritDamageTag)$/i;
 const DYNAMIC_INHERIT_STAT_RE =
@@ -544,10 +545,13 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       }
     } else if (def.category === 'support') {
       supportCandidates.push({ gem: def, instance: gemInst, enabled: true });
-      const secondary = getPoe2SecondaryGrantedEffect(def, (id) => getGemById(build.game, id));
-      if (secondary) {
-        const parent = activeCandidates.find((candidate) => candidate.def.category === 'active');
-        const parentBonus = parent ? resolveGemBonuses(parent.def, baseBuses.playerDb, socketedRules).levelBonus : 0;
+      const granted = build.game === 'poe2'
+        ? resolvePoe2SupportGrantedEffects(def, (id) => getGemById(build.game, id))
+        : [];
+      const legacySecondary = granted.length === 0 ? getPoe2SecondaryGrantedEffect(def, (id) => getGemById(build.game, id)) : undefined;
+      const parent = activeCandidates.find((candidate) => candidate.def.category === 'active');
+      const parentBonus = parent ? resolveGemBonuses(parent.def, baseBuses.playerDb, socketedRules).levelBonus : 0;
+      for (const secondary of [...granted, ...(legacySecondary ? [legacySecondary] : [])]) {
         activeCandidates.push({ inst: { ...gemInst, level: parent ? parent.inst.level + parentBonus : gemInst.level,
           fromItem: true }, def: secondary });
       }
@@ -701,10 +705,30 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     }
   }
 
+  // Upstream CalcSetup prunes context variants against every non-context active in the group.
+  // Keep both variants when both attack and spell payloads are present; standalone supports keep first.
+  const supportedContexts = activeCandidates.reduce((ctx, candidate) => {
+    if (candidate.def.supportContext) return ctx;
+    const attack = (candidate.def.modFlags & ModFlag.Attack) !== 0 || candidate.def.skillTypes?.some(t => /^Attack$/i.test(t));
+    const spell = (candidate.def.modFlags & ModFlag.Spell) !== 0 || candidate.def.skillTypes?.some(t => /^Spell$/i.test(t));
+    return { attack: ctx.attack || Boolean(attack), spell: ctx.spell || Boolean(spell) };
+  }, { attack: false, spell: false });
+  const contextSeen = new Set<string>();
+  const contextPruned = activeCandidates.filter(candidate => {
+    const context = candidate.def.supportContext;
+    if (!context) return true;
+    const parent = candidate.inst.gemId;
+    if (contextSeen.has(`${parent}:${context}`)) return false;
+    if (supportedContexts.attack || supportedContexts.spell) {
+      if (!supportedContexts[context]) return false;
+    } else if (contextSeen.has(parent)) return false;
+    contextSeen.add(`${parent}:${context}`); contextSeen.add(parent);
+    return true;
+  });
   const effectiveActiveCandidates =
     poe2MetaResolution?.isMetaGroup && poe2MetaResolution.payloadActives.length > 0
       ? poe2MetaResolution.payloadActives
-      : activeCandidates;
+      : contextPruned;
 
   if (effectiveActiveCandidates.length > 0 || (input.targetActiveInstanceId && activeCandidates.length > 0)) {
     let pickIdx = Math.max(
