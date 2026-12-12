@@ -42,6 +42,7 @@ interface ExportedGemData {
       st?: string[];
     }
   >;
+  [k: string]: unknown;
 }
 
 interface ExistingGemsFile {
@@ -238,6 +239,7 @@ async function runGameExport(game: 'poe1' | 'poe2') {
     if (!lua) return entry;
     enrichedCount++;
     const enriched: Record<string, unknown> = {
+      ...entry,
       id: entry.id,
       en: entry.en,
       ...(entry.zh ? { zh: entry.zh } : {}),
@@ -261,6 +263,9 @@ async function runGameExport(game: 'poe1' | 'poe2') {
     if (lua.st !== undefined && lua.st.length > 0) enriched.st = lua.st;
     if (lua.qs !== undefined) enriched.qs = lua.qs;
     if (lua.ls !== undefined) enriched.ls = lua.ls;
+    for (const key of ['cmods', 'qmods', 'stypes', 'reqTypes', 'addTypes', 'excTypes', 'parts', 'altIds', 'supportContext', 'additionalGrantedEffectIds', 'zhTw', 'desc', 'descZh', 'descZhTw', 'cls', 'tier', 'attr', 'statSets']) {
+      if (lua[key] !== undefined) enriched[key] = lua[key];
+    }
     return enriched;
   });
 

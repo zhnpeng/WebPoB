@@ -730,6 +730,20 @@ for gemId, g in pairs(data.gems or {}) do
           en = g.name,
           sup = ge.support and 1 or 0,
         }
+        -- Preserve structured PoE2 metadata needed by the web contract.
+        if ge.skillTypes then rec.stypes = ge.skillTypes end
+        if ge.requireSkillTypes then rec.reqTypes = ge.requireSkillTypes end
+        if ge.excludeSkillTypes then rec.excTypes = ge.excludeSkillTypes end
+        if ge.addSkillTypes then rec.addTypes = ge.addSkillTypes end
+        if ge.supportContext then rec.supportContext = ge.supportContext end
+        local additional = {}
+        for k, v in pairs(g) do
+          if type(k) == "string" and k:match("^additionalGrantedEffectId%d+$") and type(v) == "string" then table.insert(additional, v) end
+        end
+        if g.secondaryGrantedEffectId then table.insert(additional, g.secondaryGrantedEffectId) end
+        if #additional > 0 then rec.additionalGrantedEffectIds = additional end
+        if ge.skillData then rec.sdata = ge.skillData end
+        if ge.statSets and #ge.statSets > 1 then rec.statSets = ge.statSets end
         if ge.castTime and ge.castTime > 0 then rec.ct = ge.castTime end
         local cd = (lvl20 and lvl20.cooldown) or (ssLvl20 and ssLvl20.cooldown)
         if cd and cd > 0 then rec.cd = cd end

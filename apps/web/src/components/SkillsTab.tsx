@@ -28,7 +28,7 @@ import type {
   WeaponSetId,
 } from '@webpob/core';
 import { getGemsForGame, getRuleset, getTreeForGame, type SpectreCompanionRole } from '@webpob/data';
-import { discoverGrantedSkills, resolveSkillGroupPseudoLinks, type RankedSupportRecommendation } from '@webpob/calc';
+import { discoverGrantedSkills, resolvePoe2SupportGrantedEffects, resolveSkillGroupPseudoLinks, type RankedSupportRecommendation } from '@webpob/calc';
 import { getSlotLabel, localizeStatLine, localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
@@ -1610,6 +1610,15 @@ export function SkillsTab() {
                       .filter((gi) => gi.enabled)
                       .map((gi) => ({ gi, def: gemsCatalog.find((g) => g.id === gi.gemId) }))
                       .filter((x) => x.def && x.def.category === 'active' && !x.def.isAuraOrBuff);
+                    if (build.game === 'poe2') {
+                      for (const gi of group.gems.filter((g) => g.enabled)) {
+                        const support = gemsCatalog.find((g) => g.id === gi.gemId);
+                        if (!support || support.category !== 'support') continue;
+                        for (const def of resolvePoe2SupportGrantedEffects(support, (id) => gemsCatalog.find((g) => g.id === id || g.altIds?.includes(id)))) {
+                          activeInGroup.push({ gi: { ...gi, instanceId: `${gi.instanceId}:${def.id}` }, def });
+                        }
+                      }
+                    }
                     if (activeInGroup.length < 2) return null;
                     return (
                       <select

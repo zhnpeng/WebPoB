@@ -570,7 +570,7 @@ export const POE2_GEMS: GemDefinition[] = [
     keywordFlags: KeywordFlag.Spell | KeywordFlag.Cold | KeywordFlag.Hit,
     baseDamage: { Cold: [787, 1181] },
     damageEffectivenessPct: 100,
-    castTime: 2.0,
+    castTime: 2.4,
     baseCritChance: 13,
     manaCost: 173,
     stats: [],

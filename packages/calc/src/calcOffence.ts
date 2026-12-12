@@ -1750,7 +1750,7 @@ function computeGroupOffence(
   const isPoe2DegenOnly = build.game === 'poe2' && effectiveSkillTypeSet.has('degenonlyspelldamage');
   const isPoe2PureDotPart = isPoe2DegenOnly ||
     (build.game === 'poe2' && activeNameLower === 'essence drain' && (resolvedPartStats?.partIndex ?? 1) === 2);
-  const hasPoe2HitSource = isAttack || Boolean(activeSkillData?.usesDefaultSkillFlags) || effectiveSkillTypeSet.has('damage') ||
+  const hasPoe2HitSource = isAttack || Boolean(activeSkillData?.usesDefaultSkillFlags) || effectiveSkillTypeSet.has('damage') || effectiveSkillTypeSet.has('hit') ||
     effectiveSkillTypeSet.has('projectile') ||
     Object.values(resolvedPartOrBaseDmg ?? {}).some((range) => range[1] > 0) ||
     Object.values(computeOffenceBaseDamageResult.preFlatBaseDamageByType).some((range) => range.max > 0) ||
@@ -2564,7 +2564,7 @@ function computeGroupOffence(
     }
   }
   // A non-hitting damage skill may still carry an intrinsic ailment, such as a poison cloud.
-  const hasAilmentDamageSource = build.game !== 'poe2' || effectiveCanHit || effectiveSkillTypeSet.has('damage');
+  const hasAilmentDamageSource = build.game !== 'poe2' || effectiveCanHit || effectiveSkillTypeSet.has('damage') || effectiveSkillTypeSet.has('hit');
   const dotResult = computeAuthenticAilmentAndSkillDots({
     game: build.game,
     skillDb,
@@ -2913,6 +2913,14 @@ function computeGroupOffence(
       mainSkillBaseQuality: activeBaseQuality,
       ...(globalSkillQualityBonus > 0 ? { globalSkillQualityBonus } : {}),
       skillType: isAttack ? 'Attack' : 'Spell',
+      ...(poe2MetaResolution?.energy ? {
+        maxEnergy: poe2MetaResolution.energy.maxEnergy,
+        energyPerSecond: poe2MetaResolution.energy.energyPerSecond,
+        triggerRateCap: poe2MetaResolution.energy.triggerRateCap,
+        ...(poe2MetaResolution.energy.triggerSource ? { triggerSource: poe2MetaResolution.energy.triggerSource } : {}),
+        energyCostTotal: poe2MetaResolution.energy.energyCostTotal,
+        ...(poe2MetaResolution.energy.triggerInfoMessage ? { triggerInfoMessage: poe2MetaResolution.energy.triggerInfoMessage } : {}),
+      } : {}),
       damageByType,
       averageHit: avgHitWithCrit,
       speed: displaySpeed,

@@ -22,6 +22,8 @@ import { ModDB } from './modDb.js';
 import { parseSocketedGemBonuses, resolveGemBonuses, resolveSupportGemLevelBonus } from './gemBonus.js';
 import { getPoe2MonsterLife } from './offenceUpgrade.js';
 import { resolveCompatibleSupports } from './skillActorRuntime.js';
+import { resolvePoe2EnergyTrigger, type Poe2EnergyResult } from './poe2/poe2MetaTriggers.js';
+import { resolvePoe2SupportGrantedEffects } from './poe2/poe2SupportGrantedSkills.js';
 
 export type GemDefLookup = (gemId: string) => GemDefinition | undefined;
 
@@ -750,6 +752,7 @@ export interface Poe2MetaGemResolution {
   /** Extra SkillTypes granted to the payload active skill by the meta wrapper (e.g. `UsedByTotem`, `Totem`). */
   addedSkillTypes?: string[];
   estimatedTriggerRate: number;
+  energy?: Poe2EnergyResult;
 }
 
 function isSpellTotemMetaDef(def: GemDefinition): boolean {
@@ -889,6 +892,35 @@ export function resolvePoe2MetaGemGroup(
   const routedSupports = resolved.filter(
     ({ inst, def }) => inst !== metaGem && def.category === 'support',
   );
+  for (const support of routedSupports) {
+    for (const def of resolvePoe2SupportGrantedEffects(support.def, getGemDef)) {
+      payloadActives.push({ inst: { ...support.inst, fromItem: true }, def });
+    }
+  }
+  const contextSupport = payloadActives.filter(p => p.def.supportContext);
+  if (contextSupport.length) {
+    const supported = payloadActives.reduce((r, p) => {
+      if (p.def.supportContext) return r;
+      return {
+        attack: r.attack || (p.def.modFlags & ModFlag.Attack) !== 0 || p.def.skillTypes?.includes('Attack') === true,
+        spell: r.spell || (p.def.modFlags & ModFlag.Spell) !== 0 || p.def.skillTypes?.includes('Spell') === true,
+      };
+    }, { attack: false, spell: false });
+    const seen = new Set<string>();
+    for (let i = payloadActives.length - 1; i >= 0; i--) {
+      const p = payloadActives[i]!;
+      if (!p.def.supportContext) continue;
+      const key = p.inst.gemId;
+      if (seen.has(`${key}:${p.def.supportContext}`) ||
+        ((supported.attack || supported.spell) && !supported[p.def.supportContext]) ||
+        (!(supported.attack || supported.spell) && seen.has(key))) payloadActives.splice(i, 1);
+      else { seen.add(`${key}:${p.def.supportContext}`); seen.add(key); }
+    }
+  }
+
+  const energy = resolvePoe2EnergyTrigger({ meta: { inst: metaGem, def: metaDef },
+    payloads: payloadActives.map(({ inst, def }) => ({ inst, def })),
+    supports: routedSupports.map(({ inst, def }) => ({ inst, def })) });
 
   if (payloadActives.length === 0) {
     return {
@@ -898,7 +930,8 @@ export function resolvePoe2MetaGemGroup(
       metaDef,
       payloadActives: [],
       routedSupports,
-      estimatedTriggerRate: 0,
+      estimatedTriggerRate: energy.triggerRate,
+      energy,
     };
   }
 
@@ -934,6 +967,7 @@ export function resolvePoe2MetaGemGroup(
       metaSupportMods,
       addedSkillTypes: ['UsedByTotem', 'UsedByProxy', 'SupportedBySpellTotem', 'Totem'],
       estimatedTriggerRate: 0,
+      energy,
     };
   }
 
@@ -984,6 +1018,7 @@ export function resolvePoe2MetaGemGroup(
       metaSupportMods,
       addedSkillTypes: ['UsedByTotem', 'UsedByProxy', 'SupportedByMortarTotem', 'Totem'],
       estimatedTriggerRate: 0,
+      energy,
     };
   }
 
@@ -1095,17 +1130,14 @@ export function resolvePoe2MetaGemGroup(
     };
   }
 
-  // Official PoB 2 (`CalcTriggers.lua`) does NOT override Speed with a synthetic energy trigger rate
-  // for PoE 2 energy-meta gems (`Cast on Critical`, `Cast on Shock/Freeze/Ignite`, `Elemental Invocation`,
-  // etc.); it computes the payload spell's own cast speed (e.g. Comet `+1.0s` total cast time -> `0.68/s`).
-  // Returning `estimatedTriggerRate: 0` lets `engine.ts` compute the exact payload spell cast speed.
   return {
     isMetaGroup: true,
     metaGem,
     metaDef,
     payloadActives,
     routedSupports,
-    estimatedTriggerRate: 0,
+    estimatedTriggerRate: energy.triggered ? energy.triggerRate : 0,
+    energy,
   };
 }
 
@@ -2477,6 +2509,10 @@ const POE2_SECONDARY_EFFECTS: Record<string, GemDefinition> = {
 
 export function getPoe2SecondaryGrantedEffect(def: GemDefinition, lookup: GemDefLookup): GemDefinition | undefined {
   if (def.game !== 'poe2') return undefined;
+  if (def.additionalGrantedEffectIds?.length) {
+    const granted = resolvePoe2SupportGrantedEffects(def, lookup);
+    if (granted[0]) return granted[0];
+  }
   const zeroCostScaling = def.levelScaling
     ? Object.fromEntries(
         Object.entries(def.levelScaling).map(([lv, entry]) => [lv, { ...entry, manaCost: 0 }]),
