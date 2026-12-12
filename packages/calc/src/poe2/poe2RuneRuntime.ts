@@ -65,6 +65,7 @@ export interface Poe2RuneDef {
   weapon?: Poe2RuneEntry;
   caster?: Poe2RuneEntry;
   sceptre?: Poe2RuneEntry;
+  slots?: Readonly<Partial<Record<string, Poe2RuneEntry>>>;
 }
 
 export interface Poe2RunesLookup {
@@ -386,31 +387,40 @@ export const POE2_RUNE_CATALOG: Readonly<Record<string, Poe2RuneDef>> = {
     "name": "Soul Core of Jiquani",
     "isSoulCore": true,
     "weapon": {"stats": ["Recover 5% of maximum Life on Kill"]},
+    "slots": {"body armour": {"stats": ["5% increased maximum Life"]}},
   },
   "soul core of zalatl": {
     "name": "Soul Core of Zalatl",
     "isSoulCore": true,
     "weapon": {"stats": ["Recover 4% of maximum Mana on Kill"]},
+    "slots": {"helmet": {"stats": ["5% increased maximum Mana"]}},
   },
   "soul core of azcapa": {
     "name": "Soul Core of Azcapa",
     "isSoulCore": true,
     "weapon": {"stats": ["+15 to Spirit"]},
+    "slots": {"gloves": {"stats": ["10% increased Quantity of Gold Dropped by Slain Enemies"]}},
   },
   "soul core of topotante": {
     "name": "Soul Core of Topotante",
     "isSoulCore": true,
     "weapon": {"stats": ["Attacks with this Weapon Penetrate 25% Elemental Resistances"]},
+    "slots": {"boots": {"stats": ["25% reduced Effect of Non-Damaging Ailments on you"]}},
   },
   "soul core of quipolatl": {
     "name": "Soul Core of Quipolatl",
     "isSoulCore": true,
     "weapon": {"stats": ["5% increased Attack Speed"], "isLocalDefenceOrPhys": true},
+    "slots": {"boots": {"stats": ["15% reduced Slowing Potency of Debuffs on You"]}},
   },
   "soul core of ticaba": {
     "name": "Soul Core of Ticaba",
     "isSoulCore": true,
     "weapon": {"stats": ["+5% to Critical Damage Bonus"]},
+    "slots": {
+      "body armour": {"stats": ["Hits against you have 50% reduced Critical Damage Bonus"]},
+      "shield": {"stats": ["Hits against you have 50% reduced Critical Damage Bonus"]},
+    },
   },
   "soul core of atmohua": {
     "name": "Soul Core of Atmohua",
@@ -439,6 +449,7 @@ export const POE2_RUNE_CATALOG: Readonly<Record<string, Poe2RuneDef>> = {
     "name": "Soul Core of Puhuarte",
     "isSoulCore": true,
     "weapon": {"stats": ["40% increased Ignite Magnitude"]},
+    "slots": {"gloves": {"stats": ["+2% to Maximum Fire Resistance"]}},
   },
   "soul core of tzamoto": {
     "name": "Soul Core of Tzamoto",
@@ -904,7 +915,16 @@ export function resolvePoe2ItemLocalRuneLines(
     const fallback = Object.prototype.hasOwnProperty.call(POE2_RUNE_CATALOG, lowerName)
       ? POE2_RUNE_CATALOG[lowerName]
       : undefined;
-    const fbSub = fallback?.[slotCategory];
+    let fbSub: Poe2RuneEntry | undefined;
+    if (fallback?.slots) {
+      for (const k of candidateKeys) {
+        if (fallback.slots[k]) {
+          fbSub = fallback.slots[k];
+          break;
+        }
+      }
+    }
+    fbSub ??= fallback?.[slotCategory];
     if (fbSub?.isLocalDefenceOrPhys) {
       const mult = fallback?.isSoulCore ? soulCoreMult : runeMult;
       for (const l of fbSub.stats) {
@@ -1086,7 +1106,16 @@ export function evaluatePoe2UnbakedSocketedRunes(
         continue;
       }
 
-      const entry =
+      let entry: Poe2RuneEntry | undefined;
+      if (def.slots) {
+        for (const k of candidateKeys) {
+          if (def.slots[k]) {
+            entry = def.slots[k];
+            break;
+          }
+        }
+      }
+      entry ??=
         def[slotCategory] ??
         (slotCategory === 'sceptre' ? def.weapon ?? def.caster : undefined);
       if (!entry) {

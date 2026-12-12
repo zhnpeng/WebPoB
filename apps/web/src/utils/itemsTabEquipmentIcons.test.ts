@@ -263,7 +263,7 @@ describe('ItemsTab equipment artwork integration', () => {
     (byTestId('poe2-rune-search').props.onChange as (event: { target: { value: string } }) => void)({ target: { value: 'Perfect Iron' } });
     renderPanel();
     const perfect = renderToStaticMarkup(byTestId('poe2-rune-option-Perfect Iron Rune'));
-    expect(perfect).toContain(localizeStatLine('35% increased Spell Damage', locale));
+    expect(perfect).toContain(localizeStatLine('60% increased Spell Damage', locale));
     expect(perfect).toContain(`${uiText(locale, '羁绊', 'Bonded', '羈絆')}:`);
   });
 

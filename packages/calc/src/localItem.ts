@@ -508,9 +508,12 @@ function applyPoe2SocketedAugmentBonuses(
       }
     }
     const mult = 1 + (augmentEffectPct + Math.max(runeEffectPct, soulCoreEffectPct)) / 100;
-    const settled = new Set((item.rawText ?? '').split(/\r?\n/).filter(l => /\{enchant\}\{rune\}/i.test(l)).map(l => normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim()).toLowerCase()));
+    const preserveSettledEnchantRune = augmentEffectPct === 0;
+    const settled = preserveSettledEnchantRune
+      ? new Set((item.rawText ?? '').split(/\r?\n/).filter(l => /\{enchant\}\{rune\}/i.test(l)).map(l => normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim()).toLowerCase()))
+      : new Set<string>();
     const scaledImps = implicits.map((rawLine) => {
-      if (/\{enchant\}\{rune\}/i.test(rawLine) || settled.has(normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim()).toLowerCase())) return rawLine;
+      if (preserveSettledEnchantRune && (/\{enchant\}\{rune\}/i.test(rawLine) || settled.has(normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim()).toLowerCase()))) return rawLine;
       const clean = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
       const isRuneLine =
         /\{rune\}/i.test(rawLine) || (clean.length > 0 && rawRuneNormalized.has(clean.toLowerCase()));
@@ -622,9 +625,7 @@ function applyPoe2SocketedAugmentBonuses(
       }
     }
 
-    const settled = new Set((item.rawText ?? '').split(/\r?\n/).filter(l => /\{enchant\}\{rune\}/i.test(l)).map(l => normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim()).toLowerCase()));
     const scaleIfUnscaled = (rawLine: string): string => {
-      if (/\{enchant\}\{rune\}/i.test(rawLine) || settled.has(normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim()).toLowerCase())) return rawLine;
       const clean = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
       const isBonded = /^Bonded\s*:/i.test(clean);
       const key = `${isBonded ? '1' : '0'}:${normalizeBondedTemplate(clean)}`;

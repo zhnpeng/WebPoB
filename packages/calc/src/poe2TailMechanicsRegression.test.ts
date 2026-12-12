@@ -98,7 +98,8 @@ describe('PoE 2 tail mechanics regressions', () => {
     expect(poisonBase.speed).toBe(4);
     expect(poisonFaster.speed).toBe(6);
     expect(poisonBase.poisonDps).toBeGreaterThan(0);
-    expect(poisonFaster.poisonDps / poisonBase.poisonDps).toBeCloseTo(1.5, 2);
+    // PoE 2 1.0 base poison duration is 4s: 4 * 0.05 * 4 = 0.80 -> min(1, 6 * 0.05 * 4) = 1.00 => 1.25x.
+    expect(poisonFaster.poisonDps / poisonBase.poisonDps).toBeCloseTo(1.25, 2);
   });
 
   it('keeps the Combust hit from Temper Weapon without an independent attack rate', () => {

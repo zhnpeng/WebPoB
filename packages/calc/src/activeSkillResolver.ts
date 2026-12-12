@@ -700,18 +700,16 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     }
   }
 
-  const enumerated = build.game === 'poe2' ? enumerateGroupActiveSkills(build.game, mainGroup,
-    id => getGemById(build.game, id), (def, inst) =>
-      inst.level + resolveGemBonuses(def, baseBuses.playerDb, socketedRules).levelBonus) : activeCandidates;
   if (build.game === 'poe2') {
     const original = [...activeCandidates];
-    activeCandidates.splice(0, activeCandidates.length, ...enumerated.map(entry =>
-      'supportInstanceId' in entry ? entry : original.find(candidate => candidate.inst.instanceId === entry.inst.instanceId &&
-        candidate.def.id === entry.def.id) ?? entry));
-    // Explicit quality evaluation also needs utility skills, which are not DPS choices.
-    if (input.targetActiveInstanceId && !activeCandidates.some(c => c.inst.instanceId === input.targetActiveInstanceId)) {
-      activeCandidates.push(...original.filter(c => c.inst.instanceId === input.targetActiveInstanceId));
-    }
+    const enumerated = enumerateGroupActiveSkills(
+      build.game,
+      mainGroup,
+      id => getGemById(build.game, id),
+      (def, inst) => inst.level + resolveGemBonuses(def, baseBuses.playerDb, socketedRules).levelBonus,
+      original,
+    );
+    activeCandidates.splice(0, activeCandidates.length, ...enumerated);
   }
   const effectiveActiveCandidates =
     poe2MetaResolution?.isMetaGroup && poe2MetaResolution.payloadActives.length > 0

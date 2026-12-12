@@ -323,14 +323,14 @@ describe('evaluatePoe2UnbakedSocketedRunes', () => {
     const db = new ModDB();
     applyResultToDb(db, res);
 
-    // Glacial Rune (+12 Cold) + Citaqualotl (+5 all Ele)
-    expect(db.sum('BASE', 'ColdResist')).toBe(17);
-    expect(db.sum('BASE', 'FireResist')).toBe(5);
-    expect(db.sum('BASE', 'LightningResist')).toBe(5);
-    // Soul Core of Tacati (+7 Chaos)
-    expect(db.sum('BASE', 'ChaosResist')).toBe(7);
-    // Soul Core of Jiquani (2% inc max Life)
-    expect(db.sum('INC', 'Life')).toBe(2);
+    // Glacial Rune (+14 Cold) + Citaqualotl (+6 all Ele)
+    expect(db.sum('BASE', 'ColdResist')).toBe(20);
+    expect(db.sum('BASE', 'FireResist')).toBe(6);
+    expect(db.sum('BASE', 'LightningResist')).toBe(6);
+    // Soul Core of Tacati (+13 Chaos)
+    expect(db.sum('BASE', 'ChaosResist')).toBe(13);
+    // Soul Core of Jiquani (5% inc max Life on Body Armour)
+    expect(db.sum('INC', 'Life')).toBe(5);
   });
 
   it('skips items that already contain {rune} or (rune) lines to prevent double-counting', () => {
@@ -415,9 +415,9 @@ describe('evaluatePoe2UnbakedSocketedRunes', () => {
     // Local Iron Runes skipped -> ZERO Armour/ES/Evasion or Phys INC added!
     expect(db.sum('INC', 'Armour')).toBe(0);
     expect(db.sum('INC', 'PhysicalDamage')).toBe(0);
-    // Global Body Rune (+25 Life) & Soul Core of Citaqualotl on weapon (30% inc Ele Damage with Attacks) applied!
-    expect(db.sum('BASE', 'Life')).toBe(25);
-    expect(db.sum('INC', 'ElementalDamage', ModFlag.Attack)).toBe(30);
+    // Global Body Rune (+60 Life) & Soul Core of Citaqualotl on weapon (40% inc Ele Damage with Attacks) applied!
+    expect(db.sum('BASE', 'Life')).toBe(60);
+    expect(db.sum('INC', 'ElementalDamage', ModFlag.Attack)).toBe(40);
     expect(res.details[0]?.skippedRunes.map((s) => s.reason)).toEqual([
       'local-armour-already-in-header',
       'local-armour-already-in-header',
@@ -464,10 +464,26 @@ describe('evaluatePoe2UnbakedSocketedRunes', () => {
       armourStats: { armour: 300, energyShield: 120, blockChance: 25 },
       explicits: ['100% increased effect of Socketed Soul Cores'],
       rawText: [
-        'Rune: Soul Core of Puhuarte',
-        'Rune: Soul Core of Zalatl',
+        'Rune: Soul Core of Citaqualotl',
+        'Rune: Soul Core of Tacati',
         'Implicits: 0',
       ].join('\n'),
+    });
+    const gloves = mkItem({
+      id: 'gloves-puhuarte',
+      name: 'Puhuarte Gloves',
+      baseName: 'Vaal Mitts',
+      slotType: 'Gloves',
+      armourStats: { armour: 100 },
+      rawText: 'Rune: Soul Core of Puhuarte\nImplicits: 0',
+    });
+    const helm = mkItem({
+      id: 'helm-zalatl',
+      name: 'Zalatl Helm',
+      baseName: 'Iron Circlet',
+      slotType: 'Helmet',
+      armourStats: { energyShield: 100 },
+      rawText: 'Rune: Soul Core of Zalatl\nImplicits: 0',
     });
 
     const res = evaluatePoe2UnbakedSocketedRunes(
@@ -475,6 +491,8 @@ describe('evaluatePoe2UnbakedSocketedRunes', () => {
         { slot: 'Weapon 2', item: sceptre },
         { slot: 'Weapon 1', item: qstaff },
         { slot: 'Weapon 2', item: shield },
+        { slot: 'Gloves', item: gloves },
+        { slot: 'Helmet', item: helm },
       ],
       'poe2',
     );
@@ -483,14 +501,21 @@ describe('evaluatePoe2UnbakedSocketedRunes', () => {
     applyResultToDb(db, res);
 
     expect(db.sum('BASE', 'Spirit')).toBe(15);
-    expect(db.sum('BASE', 'FirePenetration', ModFlag.Attack)).toBe(15);
-    expect(db.sum('BASE', 'ColdPenetration', ModFlag.Attack)).toBe(15);
-    expect(db.sum('BASE', 'LightningPenetration', ModFlag.Attack)).toBe(15);
-    expect(db.sum('INC', 'Speed', ModFlag.Attack)).toBe(5);
-    expect(db.sum('BASE', 'CritDamageBonusFlat')).toBe(12);
-    // Mahuxotl 100% increased effect of Socketed Soul Cores -> 2x Puhuarte (+2% max Fire Res) & 2x Zalatl (4% inc max Mana)
+    expect(db.sum('BASE', 'FirePenetration', ModFlag.Attack)).toBe(25);
+    expect(db.sum('BASE', 'ColdPenetration', ModFlag.Attack)).toBe(25);
+    expect(db.sum('BASE', 'LightningPenetration', ModFlag.Attack)).toBe(25);
+    // Quipolatl's local 5% increased Attack Speed is skipped here when the weapon header is present (prevents double-counting).
+    expect(db.sum('INC', 'Speed', ModFlag.Attack)).toBe(0);
+    expect(res.details[1]?.skippedRunes).toEqual([
+      { name: 'Soul Core of Quipolatl', reason: 'local-weapon-phys-already-in-header' },
+    ]);
+    expect(db.sum('BASE', 'CritDamageBonusFlat')).toBe(5);
+    // Mahuxotl 100% increased effect of Socketed Soul Cores -> 2x Citaqualotl (+12% all Ele Res) & 2x Tacati (+26% Chaos Res)
+    expect(db.sum('BASE', 'FireResist')).toBe(12);
+    expect(db.sum('BASE', 'ChaosResist')).toBe(26);
+    // Slot-specific PoE 2 1.0 Soul Cores: Puhuarte on Gloves (+2% max Fire Res) & Zalatl on Helmet (5% inc max Mana)
     expect(db.sum('BASE', 'FireResistMax')).toBe(2);
-    expect(db.sum('INC', 'Mana')).toBe(4);
+    expect(db.sum('INC', 'Mana')).toBe(5);
   });
 
   it('returns empty for PoE 1 and supports item.runes array + custom Poe2RunesLookup overrides', () => {
@@ -530,8 +555,8 @@ describe('evaluatePoe2UnbakedSocketedRunes', () => {
 
     const db = new ModDB();
     applyResultToDb(db, poe2Res);
-    expect(db.sum('INC', 'EnergyShieldRecharge')).toBe(15);
-    expect(db.sum('BASE', 'StunThreshold')).toBe(40);
+    expect(db.sum('INC', 'ManaRegen')).toBe(15);
+    expect(db.sum('BASE', 'StunThreshold')).toBe(80);
     expect(db.sum('BASE', 'Str')).toBe(15);
     expect(db.sum('BASE', 'Dex')).toBe(15);
     expect(db.sum('BASE', 'Int')).toBe(15);
