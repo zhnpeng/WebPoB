@@ -1,3 +1,4 @@
+import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
 import { getWeaponSetForSlot, type Build, type CalcOutput, type GameId, type GemDefinition, type LocalizedText, type SkillGroup, type WeaponSetId } from '@webpob/core';
 import { getGemById } from '@webpob/data';
 import { calculateBuild } from './engine.js';
@@ -34,14 +35,7 @@ function resolvePrimaryActiveGemDef(
   game: Build['game'],
   group: SkillGroup,
 ): GemDefinition | undefined {
-  const activeDefs: GemDefinition[] = [];
-  for (const gm of group.gems) {
-    if (!gm.enabled) continue;
-    const def = getGemById(game, gm.gemId);
-    if (def && def.category === 'active') {
-      activeDefs.push(def);
-    }
-  }
+  const activeDefs = enumerateGroupActiveSkills(game, group, id => getGemById(game, id)).map(entry => entry.def);
   if (activeDefs.length === 0) return undefined;
   const idx = group.mainActiveSkillIndex ?? 1;
   const primary = activeDefs[Math.max(0, Math.min(activeDefs.length - 1, idx - 1))] ?? activeDefs[0]!;

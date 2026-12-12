@@ -1,3 +1,4 @@
+import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
 /**
  * Pure TypeScript Path of Building calculation engine (5-Stage Pipeline Orchestrator).
  *
@@ -63,13 +64,11 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
     (!initialMainGroup.weaponSets || initialMainGroup.weaponSets.length !== 1)
   ) {
     // In PoE 2, non-Shapeshift Spells (e.g. Volcano) auto-swap away from an Animal Talisman set if the alternate set holds a non-Talisman weapon
-    const activeCandidates = initialMainGroup.gems.filter((gm) => {
-      const def = gm.enabled ? getGemById('poe2', gm.gemId) : undefined;
-      return def && def.category === 'active' && !isPoe2MetaGemDefinition(def);
-    });
-    const chosenActiveInst = activeCandidates[Math.max(0, Math.min(activeCandidates.length - 1,
+    const activeCandidates = enumerateGroupActiveSkills('poe2', initialMainGroup, id => getGemById('poe2', id));
+    const chosenActive = activeCandidates[Math.max(0, Math.min(activeCandidates.length - 1,
       (initialMainGroup.mainActiveSkillIndex ?? 1) - 1))];
-    const mainActiveDef = chosenActiveInst ? getGemById('poe2', chosenActiveInst.gemId) : undefined;
+    const chosenActiveInst = chosenActive?.inst;
+    const mainActiveDef = chosenActive?.def;
     const isHumanSpell =
       mainActiveDef &&
       (mainActiveDef.tags.includes('spell') || (mainActiveDef.skillTypes ?? []).some((t) => t.toLowerCase() === 'spell')) &&

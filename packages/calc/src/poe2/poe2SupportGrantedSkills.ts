@@ -1,61 +1,380 @@
-import { ModFlag, type GemDefinition } from '@webpob/core';
+import { ModFlag, type GameId, type GemDefinition, type GemInstance, type SkillGroup, type DamageType } from '@webpob/core';
+import { canSupportActiveSkill } from '../supportCompatibility.js';
+import { getPoe2SecondaryGrantedEffect, isPoe2MetaGemDefinition } from '../multiPartAndMetaRuntime.js';
 
-/** Resolves every secondary effect granted by a PoE2 support gem. */
-export function resolvePoe2SupportGrantedEffects(
-  support: GemDefinition,
+interface SupportEffectMetadata {
+  supportContext: 'attack' | 'spell';
+  skillTypes: string[];
+  castTime: number;
+  cooldown: number;
+  baseCritChance: number;
+  attackMultipliers?: number[];
+  damageType?: DamageType;
+  damageByLevel?: number[][];
+  triggerOnCrit: boolean;
+  allowTriggered: boolean;
+  manaFlareCurrentManaPct?: number;
+  triggerOnUse?: boolean;
+  requiresFullMana?: boolean;
+}
+
+/** Explicit secondary-effect contract from PoB2 d6633d64 Data/Skills/sup_*.lua.
+ * IDs are opaque: FanTheFlamesPlayer is an attack despite lacking an Attack suffix. */
+const SUPPORT_EFFECTS: Record<string, SupportEffectMetadata> = {
+  TriggeredExplosiveGrowthPlayerTwo: {
+    supportContext: "spell",
+    skillTypes: ["Triggerable", "Triggered", "InbuiltTrigger", "Hit", "Area", "SkillGrantedBySupport", "AttackInPlace", "Spell", "Physical"],
+    castTime: 0.0,
+    cooldown: 0.0,
+    baseCritChance: 10.0,
+    damageType: "Physical",
+    damageByLevel: [[5.0, 7.0], [7.0, 10.0], [10.0, 15.0], [13.0, 20.0], [17.0, 26.0], [22.0, 33.0], [27.0, 40.0], [33.0, 49.0], [40.0, 59.0], [47.0, 71.0], [56.0, 84.0], [66.0, 100.0], [78.0, 117.0], [91.0, 137.0], [107.0, 160.0], [124.0, 186.0], [144.0, 216.0], [168.0, 251.0], [194.0, 292.0], [225.0, 338.0], [261.0, 392.0], [303.0, 454.0], [351.0, 526.0], [406.0, 609.0], [471.0, 706.0], [546.0, 819.0], [633.0, 950.0], [735.0, 1103.0], [855.0, 1282.0], [994.0, 1491.0], [1157.0, 1736.0], [1349.0, 2023.0], [1574.0, 2361.0], [1838.0, 2758.0], [2150.0, 3226.0], [2519.0, 3778.0], [2954.0, 4431.0], [3469.0, 5204.0], [4080.0, 6120.0], [4806.0, 7209.0]],
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
+  TriggeredExplosiveGrowthPlayer: {
+    supportContext: "spell",
+    skillTypes: ["Triggerable", "Triggered", "InbuiltTrigger", "Hit", "Area", "SkillGrantedBySupport", "AttackInPlace", "Spell", "Physical"],
+    castTime: 0.0,
+    cooldown: 0.0,
+    baseCritChance: 10.0,
+    damageType: "Physical",
+    damageByLevel: [[3.0, 5.0], [5.0, 7.0], [7.0, 10.0], [9.0, 13.0], [11.0, 17.0], [15.0, 22.0], [18.0, 27.0], [22.0, 33.0], [26.0, 40.0], [32.0, 47.0], [37.0, 56.0], [44.0, 66.0], [52.0, 78.0], [61.0, 91.0], [71.0, 107.0], [83.0, 124.0], [96.0, 144.0], [112.0, 168.0], [130.0, 194.0], [150.0, 225.0], [174.0, 261.0], [202.0, 303.0], [234.0, 351.0], [271.0, 406.0], [314.0, 471.0], [364.0, 546.0], [422.0, 633.0], [490.0, 735.0], [570.0, 855.0], [663.0, 994.0], [772.0, 1157.0], [899.0, 1349.0], [1049.0, 1574.0], [1226.0, 1838.0], [1434.0, 2150.0], [1679.0, 2519.0], [1969.0, 2954.0], [2313.0, 3469.0], [2720.0, 4080.0], [3204.0, 4806.0]],
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
+  TriggeredCatalysingDischargePlayer: {
+    supportContext: "spell",
+    skillTypes: ["Spell", "Hit", "SkillGrantedBySupport", "Triggerable", "Cooldown", "Triggered", "InbuiltTrigger", "Area", "AttackInPlace", "Cold", "Fire", "Lightning", "UseGlobalStats"],
+    castTime: 0.0,
+    cooldown: 0.5,
+    baseCritChance: 0.0,
+    damageType: "Fire",
+    damageByLevel: [],
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
+  TriggeredDeadlyCurrentPlayer: {
+    supportContext: "spell",
+    skillTypes: ["Triggerable", "Triggered", "InbuiltTrigger", "Hit", "Lightning", "SkillGrantedBySupport", "AttackInPlace", "Projectile", "ProjectilesNotFromUser", "Chains", "Spell", "Cooldown", "UseGlobalStats"],
+    castTime: 0.0,
+    cooldown: 0.2,
+    baseCritChance: 10.0,
+    damageType: "Lightning",
+    damageByLevel: [[1.0, 11.0], [1.0, 14.0], [1.0, 19.0], [1.0, 25.0], [1.0, 32.0], [1.0, 39.0], [1.0, 47.0], [1.0, 56.0], [2.0, 66.0], [2.0, 77.0], [2.0, 89.0], [3.0, 103.0], [3.0, 119.0], [3.0, 136.0], [4.0, 156.0], [5.0, 177.0], [5.0, 202.0], [6.0, 229.0], [7.0, 259.0], [8.0, 294.0], [9.0, 332.0], [10.0, 375.0], [11.0, 423.0], [12.0, 478.0], [14.0, 539.0], [16.0, 608.0], [18.0, 686.0], [20.0, 773.0], [22.0, 872.0], [25.0, 984.0], [28.0, 1111.0], [32.0, 1254.0], [36.0, 1417.0], [41.0, 1601.0], [46.0, 1811.0], [53.0, 2049.0], [59.0, 2320.0], [67.0, 2629.0], [76.0, 2981.0], [87.0, 3383.0]],
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
+  TriggeredShockingRiftPlayer: {
+    supportContext: "spell",
+    skillTypes: ["Triggerable", "Triggered", "InbuiltTrigger", "SkillGrantedBySupport", "Area", "Sustained", "Lightning", "AttackInPlace", "Hit", "Spell", "UseGlobalStats"],
+    castTime: 0.0,
+    cooldown: 0.0,
+    baseCritChance: 9.0,
+    damageType: "Lightning",
+    damageByLevel: [[1.0, 6.0], [1.0, 7.0], [1.0, 10.0], [1.0, 13.0], [1.0, 16.0], [1.0, 20.0], [1.0, 24.0], [2.0, 29.0], [2.0, 34.0], [2.0, 40.0], [2.0, 47.0], [3.0, 54.0], [3.0, 62.0], [4.0, 71.0], [4.0, 81.0], [5.0, 93.0], [6.0, 105.0], [6.0, 120.0], [7.0, 135.0], [8.0, 153.0], [9.0, 173.0], [10.0, 196.0], [12.0, 221.0], [13.0, 249.0], [15.0, 281.0], [17.0, 317.0], [19.0, 358.0], [21.0, 404.0], [24.0, 455.0], [27.0, 514.0], [31.0, 580.0], [34.0, 655.0], [39.0, 740.0], [44.0, 836.0], [50.0, 945.0], [56.0, 1070.0], [64.0, 1211.0], [72.0, 1372.0], [82.0, 1556.0], [93.0, 1766.0]],
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
+  TriggeredManaFlarePlayer: {
+    supportContext: "spell",
+    skillTypes: ["Spell", "Hit", "SkillGrantedBySupport", "Triggerable", "Cooldown", "Triggered", "InbuiltTrigger", "Area", "AttackInPlace", "UseGlobalStats"],
+    castTime: 1.0,
+    cooldown: 1.0,
+    baseCritChance: 7.0,
+    triggerOnCrit: true,
+    allowTriggered: false,
+    manaFlareCurrentManaPct: 25,
+  },
+  TriggeredStaticShocksPlayer: {
+    supportContext: "spell",
+    skillTypes: ["Triggerable", "Triggered", "InbuiltTrigger", "Hit", "Area", "SkillGrantedBySupport", "Lightning", "AttackInPlace", "Cooldown", "Sustained", "Spell", "Duration", "UseGlobalStats"],
+    castTime: 0.0,
+    cooldown: 0.4,
+    baseCritChance: 9.0,
+    damageType: "Lightning",
+    damageByLevel: [[1.0, 4.0], [1.0, 6.0], [1.0, 8.0], [1.0, 11.0], [1.0, 13.0], [1.0, 17.0], [1.0, 20.0], [1.0, 24.0], [2.0, 29.0], [2.0, 34.0], [2.0, 40.0], [2.0, 46.0], [3.0, 54.0], [3.0, 62.0], [4.0, 71.0], [4.0, 82.0], [5.0, 94.0], [6.0, 108.0], [7.0, 124.0], [7.0, 142.0], [9.0, 162.0], [10.0, 185.0], [11.0, 211.0], [13.0, 241.0], [15.0, 276.0], [17.0, 315.0], [19.0, 360.0], [22.0, 411.0], [25.0, 470.0], [28.0, 538.0], [32.0, 616.0], [37.0, 706.0], [43.0, 809.0], [49.0, 929.0], [56.0, 1067.0], [65.0, 1226.0], [74.0, 1411.0], [86.0, 1626.0], [99.0, 1876.0], [114.0, 2166.0]],
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
+  TriggeredExplosiveGrowthAttackPlayer: {
+    supportContext: "attack",
+    skillTypes: ["Triggerable", "Triggered", "InbuiltTrigger", "Hit", "Area", "SkillGrantedBySupport", "AttackInPlace", "Attack", "NonWeaponAttack", "UseGlobalStats"],
+    castTime: 0.0,
+    cooldown: 0.0,
+    baseCritChance: 0.0,
+    attackMultipliers: [30.0, 33.0, 36.0, 40.0, 43.0, 47.0, 51.0, 55.0, 59.0, 63.0, 68.0, 73.0, 79.0, 86.0, 93.0, 101.0, 111.0, 121.0, 133.0, 146.0, 161.0, 177.0, 194.0, 214.0, 235.0, 259.0, 285.0, 313.0, 344.0, 379.0, 417.0, 458.0, 504.0, 555.0, 610.0, 671.0, 738.0, 812.0, 893.0, 983.0],
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
+  TriggeredCatalysingDischargeAttackPlayer: {
+    supportContext: "attack",
+    skillTypes: ["Attack", "Hit", "SkillGrantedBySupport", "Triggerable", "Cooldown", "Triggered", "InbuiltTrigger", "Area", "AttackInPlace", "Cold", "Fire", "Lightning", "NonWeaponAttack", "UseGlobalStats"],
+    castTime: 0.0,
+    cooldown: 0.5,
+    baseCritChance: 0.0,
+    damageType: "Fire",
+    damageByLevel: [],
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
+  TriggeredDeadlyCurrentAttackPlayer: {
+    supportContext: "attack",
+    skillTypes: ["Triggerable", "Triggered", "InbuiltTrigger", "Hit", "Lightning", "SkillGrantedBySupport", "AttackInPlace", "Attack", "Projectile", "ProjectilesNotFromUser", "Chains", "NonWeaponAttack", "Cooldown", "UseGlobalStats"],
+    castTime: 0.0,
+    cooldown: 0.2,
+    baseCritChance: 0.0,
+    attackMultipliers: [40.0, 44.0, 48.0, 53.0, 57.0, 61.0, 65.0, 69.0, 72.0, 75.0, 79.0, 82.0, 86.0, 90.0, 94.0, 98.0, 102.0, 107.0, 111.0, 116.0, 121.0, 126.0, 131.0, 137.0, 143.0, 149.0, 155.0, 161.0, 168.0, 175.0, 182.0, 190.0, 198.0, 206.0, 215.0, 224.0, 234.0, 243.0, 254.0, 264.0],
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
+  TriggeredShockingRiftAttackPlayer: {
+    supportContext: "attack",
+    skillTypes: ["Triggerable", "Triggered", "InbuiltTrigger", "SkillGrantedBySupport", "Area", "Sustained", "Lightning", "AttackInPlace", "Hit", "Attack", "NonWeaponAttack", "UseGlobalStats"],
+    castTime: 0.0,
+    cooldown: 0.0,
+    baseCritChance: 0.0,
+    attackMultipliers: [20.0, 22.0, 24.0, 26.0, 28.0, 30.0, 33.0, 34.0, 36.0, 38.0, 39.0, 41.0, 43.0, 45.0, 47.0, 49.0, 51.0, 53.0, 56.0, 58.0, 60.0, 63.0, 66.0, 68.0, 71.0, 74.0, 77.0, 81.0, 84.0, 88.0, 91.0, 95.0, 99.0, 103.0, 108.0, 112.0, 117.0, 122.0, 127.0, 132.0],
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
+  TriggeredExplosiveGrowthAttackPlayerTwo: {
+    supportContext: "attack",
+    skillTypes: ["Triggerable", "Triggered", "InbuiltTrigger", "Hit", "Area", "SkillGrantedBySupport", "AttackInPlace", "Attack", "NonWeaponAttack", "UseGlobalStats"],
+    castTime: 0.0,
+    cooldown: 0.0,
+    baseCritChance: 0.0,
+    attackMultipliers: [45.0, 49.0, 55.0, 60.0, 65.0, 71.0, 77.0, 83.0, 88.0, 95.0, 102.0, 110.0, 119.0, 128.0, 140.0, 152.0, 166.0, 182.0, 199.0, 219.0, 241.0, 265.0, 292.0, 321.0, 353.0, 388.0, 427.0, 470.0, 517.0, 568.0, 625.0, 688.0, 756.0, 832.0, 915.0, 1007.0, 1107.0, 1218.0, 1340.0, 1474.0],
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
+  TriggeredManaFlareTwoPlayer: {
+    supportContext: "spell",
+    skillTypes: ["Spell", "Hit", "SkillGrantedBySupport", "Triggerable", "Cooldown", "Triggered", "InbuiltTrigger", "Area", "AttackInPlace", "UseGlobalStats"],
+    castTime: 1.0,
+    cooldown: 1.0,
+    baseCritChance: 7.0,
+    triggerOnCrit: false,
+    allowTriggered: true,
+    manaFlareCurrentManaPct: 25,
+    triggerOnUse: true,
+    requiresFullMana: true,
+  },
+  TriggeredManaFlareTwoAttackPlayer: {
+    supportContext: "attack",
+    skillTypes: ["Attack", "Hit", "SkillGrantedBySupport", "Triggerable", "Cooldown", "Triggered", "InbuiltTrigger", "Area", "AttackInPlace", "UseGlobalStats", "NonWeaponAttack"],
+    castTime: 1.0,
+    cooldown: 1.0,
+    baseCritChance: 7.0,
+    triggerOnCrit: false,
+    allowTriggered: true,
+    manaFlareCurrentManaPct: 25,
+    triggerOnUse: true,
+    requiresFullMana: true,
+  },
+  TriggeredManaFlareAttackPlayer: {
+    supportContext: "attack",
+    skillTypes: ["Attack", "Hit", "SkillGrantedBySupport", "Triggerable", "Cooldown", "Triggered", "InbuiltTrigger", "Area", "AttackInPlace", "UseGlobalStats", "NonWeaponAttack"],
+    castTime: 1.0,
+    cooldown: 1.0,
+    baseCritChance: 7.0,
+    triggerOnCrit: true,
+    allowTriggered: false,
+    manaFlareCurrentManaPct: 25,
+  },
+  TriggeredSupportSplinteringIceIceFragmentSpellPlayer: {
+    supportContext: "spell",
+    skillTypes: ["InbuiltTrigger", "Triggered", "Triggerable", "Hit", "Projectile", "ProjectileNoCollision", "DetonatesAfterTime", "Area", "Cold", "AttackInPlace", "Fragment", "IceFragment", "SkillGrantedBySupport", "Spell", "Cooldown"],
+    castTime: 0.0,
+    cooldown: 0.2,
+    baseCritChance: 13.0,
+    damageType: "Cold",
+    damageByLevel: [[4.0, 7.0], [6.0, 9.0], [8.0, 12.0], [10.0, 16.0], [13.0, 20.0], [16.0, 24.0], [20.0, 29.0], [23.0, 35.0], [28.0, 41.0], [32.0, 49.0], [38.0, 57.0], [44.0, 66.0], [51.0, 76.0], [58.0, 88.0], [67.0, 101.0], [77.0, 115.0], [88.0, 132.0], [100.0, 150.0], [114.0, 171.0], [130.0, 195.0], [148.0, 222.0], [168.0, 252.0], [191.0, 287.0], [217.0, 325.0], [246.0, 370.0], [280.0, 420.0], [318.0, 477.0], [361.0, 541.0], [410.0, 615.0], [466.0, 699.0], [530.0, 795.0], [603.0, 905.0], [687.0, 1030.0], [783.0, 1174.0], [893.0, 1339.0], [1019.0, 1528.0], [1163.0, 1745.0], [1330.0, 1995.0], [1522.0, 2283.0], [1743.0, 2615.0]],
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
+  TriggeredSupportSplinteringIceIceFragmentAttackPlayer: {
+    supportContext: "attack",
+    skillTypes: ["InbuiltTrigger", "Triggered", "Triggerable", "Hit", "Projectile", "ProjectileNoCollision", "DetonatesAfterTime", "Area", "Cold", "AttackInPlace", "Fragment", "IceFragment", "SkillGrantedBySupport", "Attack", "RangedAttack", "Cooldown"],
+    castTime: 0.0,
+    cooldown: 0.2,
+    baseCritChance: 0.0,
+    attackMultipliers: [45.0, 49.0, 54.0, 59.0, 64.0, 69.0, 74.0, 78.0, 82.0, 86.0, 90.0, 95.0, 100.0, 105.0, 110.0, 115.0, 121.0, 127.0, 134.0, 140.0, 147.0, 155.0, 162.0, 171.0, 179.0, 188.0, 197.0, 207.0, 218.0, 229.0, 240.0, 252.0, 265.0, 278.0, 292.0, 306.0, 322.0, 338.0, 355.0, 372.0],
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
+  TriggeredStaticShocksAttackPlayer: {
+    supportContext: "attack",
+    skillTypes: ["Triggerable", "Triggered", "InbuiltTrigger", "Hit", "Area", "SkillGrantedBySupport", "Lightning", "AttackInPlace", "Cooldown", "Sustained", "Attack", "Duration", "NonWeaponAttack", "UseGlobalStats"],
+    castTime: 0.0,
+    cooldown: 0.4,
+    baseCritChance: 9.0,
+    damageType: "Lightning",
+    damageByLevel: [[1.0, 4.0], [1.0, 6.0], [1.0, 8.0], [1.0, 11.0], [1.0, 13.0], [1.0, 17.0], [1.0, 20.0], [1.0, 24.0], [2.0, 29.0], [2.0, 34.0], [2.0, 40.0], [2.0, 46.0], [3.0, 54.0], [3.0, 62.0], [4.0, 71.0], [4.0, 82.0], [5.0, 94.0], [6.0, 108.0], [7.0, 124.0], [7.0, 142.0], [9.0, 162.0], [10.0, 185.0], [11.0, 211.0], [13.0, 241.0], [15.0, 276.0], [17.0, 315.0], [19.0, 360.0], [22.0, 411.0], [25.0, 470.0], [28.0, 538.0], [32.0, 616.0], [37.0, 706.0], [43.0, 809.0], [49.0, 929.0], [56.0, 1067.0], [65.0, 1226.0], [74.0, 1411.0], [86.0, 1626.0], [99.0, 1876.0], [114.0, 2166.0]],
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
+  TriggeredFanTheFlamesPlayer: {
+    supportContext: "attack",
+    skillTypes: ["Triggerable", "Triggered", "InbuiltTrigger", "Hit", "Area", "Fire", "SkillGrantedBySupport", "AttackInPlace", "Attack", "UseGlobalStats", "Cooldown", "NonWeaponAttack"],
+    castTime: 0.0,
+    cooldown: 0.1,
+    baseCritChance: 7.0,
+    attackMultipliers: [45.0, 49.0, 54.0, 60.0, 64.0, 70.0, 75.0, 80.0, 84.0, 89.0, 94.0, 100.0, 106.0, 112.0, 119.0, 127.0, 135.0, 143.0, 153.0, 163.0, 174.0, 185.0, 198.0, 211.0, 225.0, 240.0, 256.0, 273.0, 291.0, 311.0, 331.0, 353.0, 377.0, 402.0, 429.0, 457.0, 488.0, 520.0, 555.0, 592.0],
+    damageType: "Fire",
+    damageByLevel: [[7.0, 11.0], [12.0, 18.0], [18.0, 28.0], [25.0, 38.0], [33.0, 49.0], [41.0, 61.0], [49.0, 73.0], [57.0, 86.0], [67.0, 100.0], [76.0, 114.0], [86.0, 129.0], [97.0, 145.0], [108.0, 161.0], [119.0, 178.0], [131.0, 196.0], [143.0, 214.0], [156.0, 233.0], [169.0, 253.0], [182.0, 273.0], [196.0, 294.0], [211.0, 316.0], [226.0, 338.0], [241.0, 361.0], [257.0, 385.0], [273.0, 409.0], [289.0, 434.0], [307.0, 460.0], [324.0, 486.0], [342.0, 513.0], [360.0, 541.0], [379.0, 569.0], [399.0, 598.0], [418.0, 628.0], [439.0, 658.0], [459.0, 689.0], [480.0, 720.0], [502.0, 753.0], [524.0, 785.0], [546.0, 819.0], [569.0, 853.0]],
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
+  TriggeredFanTheFlamesPlayerTwo: {
+    supportContext: "attack",
+    skillTypes: ["Triggerable", "Triggered", "InbuiltTrigger", "Hit", "Area", "Fire", "SkillGrantedBySupport", "AttackInPlace", "Attack", "UseGlobalStats", "Cooldown", "NonWeaponAttack"],
+    castTime: 0.0,
+    cooldown: 0.1,
+    baseCritChance: 7.0,
+    attackMultipliers: [45.0, 49.0, 54.0, 60.0, 64.0, 70.0, 75.0, 80.0, 84.0, 89.0, 94.0, 100.0, 106.0, 112.0, 119.0, 127.0, 135.0, 143.0, 153.0, 163.0, 174.0, 185.0, 198.0, 211.0, 225.0, 240.0, 256.0, 273.0, 291.0, 311.0, 331.0, 353.0, 377.0, 402.0, 429.0, 457.0, 488.0, 520.0, 555.0, 592.0],
+    damageType: "Fire",
+    damageByLevel: [[7.0, 11.0], [12.0, 18.0], [18.0, 28.0], [25.0, 38.0], [33.0, 49.0], [41.0, 61.0], [49.0, 73.0], [57.0, 86.0], [67.0, 100.0], [76.0, 114.0], [86.0, 129.0], [97.0, 145.0], [108.0, 161.0], [119.0, 178.0], [131.0, 196.0], [143.0, 214.0], [156.0, 233.0], [169.0, 253.0], [182.0, 273.0], [196.0, 294.0], [211.0, 316.0], [226.0, 338.0], [241.0, 361.0], [257.0, 385.0], [273.0, 409.0], [289.0, 434.0], [307.0, 460.0], [324.0, 486.0], [342.0, 513.0], [360.0, 541.0], [379.0, 569.0], [399.0, 598.0], [418.0, 628.0], [439.0, 658.0], [459.0, 689.0], [480.0, 720.0], [502.0, 753.0], [524.0, 785.0], [546.0, 819.0], [569.0, 853.0]],
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
+  TriggeredFanTheFlamesSpellPlayer: {
+    supportContext: "spell",
+    skillTypes: ["Triggerable", "Triggered", "InbuiltTrigger", "Hit", "Area", "Fire", "SkillGrantedBySupport", "AttackInPlace", "UseGlobalStats", "Cooldown", "Spell"],
+    castTime: 0.0,
+    cooldown: 0.1,
+    baseCritChance: 7.0,
+    attackMultipliers: [45.0, 49.0, 54.0, 60.0, 64.0, 70.0, 75.0, 80.0, 84.0, 89.0, 94.0, 100.0, 106.0, 112.0, 119.0, 127.0, 135.0, 143.0, 153.0, 163.0, 174.0, 185.0, 198.0, 211.0, 225.0, 240.0, 256.0, 273.0, 291.0, 311.0, 331.0, 353.0, 377.0, 402.0, 429.0, 457.0, 488.0, 520.0, 555.0, 592.0],
+    damageType: "Fire",
+    damageByLevel: [[7.0, 11.0], [12.0, 18.0], [18.0, 28.0], [25.0, 38.0], [33.0, 49.0], [41.0, 61.0], [49.0, 73.0], [57.0, 86.0], [67.0, 100.0], [76.0, 114.0], [86.0, 129.0], [97.0, 145.0], [108.0, 161.0], [119.0, 178.0], [131.0, 196.0], [143.0, 214.0], [156.0, 233.0], [169.0, 253.0], [182.0, 273.0], [196.0, 294.0], [211.0, 316.0], [226.0, 338.0], [241.0, 361.0], [257.0, 385.0], [273.0, 409.0], [289.0, 434.0], [307.0, 460.0], [324.0, 486.0], [342.0, 513.0], [360.0, 541.0], [379.0, 569.0], [399.0, 598.0], [418.0, 628.0], [439.0, 658.0], [459.0, 689.0], [480.0, 720.0], [502.0, 753.0], [524.0, 785.0], [546.0, 819.0], [569.0, 853.0]],
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
+  TriggeredFanTheFlamesSpellPlayerTwo: {
+    supportContext: "spell",
+    skillTypes: ["Triggerable", "Triggered", "InbuiltTrigger", "Hit", "Area", "Fire", "SkillGrantedBySupport", "AttackInPlace", "UseGlobalStats", "Cooldown", "Spell"],
+    castTime: 0.0,
+    cooldown: 0.1,
+    baseCritChance: 7.0,
+    attackMultipliers: [45.0, 49.0, 54.0, 60.0, 64.0, 70.0, 75.0, 80.0, 84.0, 89.0, 94.0, 100.0, 106.0, 112.0, 119.0, 127.0, 135.0, 143.0, 153.0, 163.0, 174.0, 185.0, 198.0, 211.0, 225.0, 240.0, 256.0, 273.0, 291.0, 311.0, 331.0, 353.0, 377.0, 402.0, 429.0, 457.0, 488.0, 520.0, 555.0, 592.0],
+    damageType: "Fire",
+    damageByLevel: [[7.0, 11.0], [12.0, 18.0], [18.0, 28.0], [25.0, 38.0], [33.0, 49.0], [41.0, 61.0], [49.0, 73.0], [57.0, 86.0], [67.0, 100.0], [76.0, 114.0], [86.0, 129.0], [97.0, 145.0], [108.0, 161.0], [119.0, 178.0], [131.0, 196.0], [143.0, 214.0], [156.0, 233.0], [169.0, 253.0], [182.0, 273.0], [196.0, 294.0], [211.0, 316.0], [226.0, 338.0], [241.0, 361.0], [257.0, 385.0], [273.0, 409.0], [289.0, 434.0], [307.0, 460.0], [324.0, 486.0], [342.0, 513.0], [360.0, 541.0], [379.0, 569.0], [399.0, 598.0], [418.0, 628.0], [439.0, 658.0], [459.0, 689.0], [480.0, 720.0], [502.0, 753.0], [524.0, 785.0], [546.0, 819.0], [569.0, 853.0]],
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
+  CloudOfVipersAttackPlayer: {
+    supportContext: "attack",
+    skillTypes: ["Attack", "Physical", "Unleashable", "Area", "Duration", "Sustained", "Hit", "Triggered", "Triggerable", "InbuiltTrigger", "SkillGrantedBySupport", "Totemable", "Nature"],
+    castTime: 1.0,
+    cooldown: 0.0,
+    baseCritChance: 0.0,
+    attackMultipliers: [15.0, 17.0, 18.0, 20.0, 22.0, 24.0, 25.0, 27.0, 29.0, 31.0, 33.0, 35.0, 37.0, 40.0, 43.0, 46.0, 49.0, 53.0, 57.0, 61.0, 66.0, 71.0, 77.0, 82.0, 89.0, 96.0, 103.0, 111.0, 120.0, 129.0, 139.0, 150.0, 161.0, 174.0, 187.0, 202.0, 217.0, 234.0, 252.0, 271.0],
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
+  CloudOfVipersSpellPlayer: {
+    supportContext: "spell",
+    skillTypes: ["Spell", "Physical", "Unleashable", "Area", "Duration", "Sustained", "Hit", "Triggered", "Triggerable", "InbuiltTrigger", "SkillGrantedBySupport", "Totemable", "Nature"],
+    castTime: 1.0,
+    cooldown: 0.0,
+    baseCritChance: 0.0,
+    damageType: "Physical",
+    damageByLevel: [[1.0, 2.0], [2.0, 3.0], [3.0, 4.0], [4.0, 5.0], [5.0, 7.0], [6.0, 8.0], [7.0, 10.0], [8.0, 12.0], [10.0, 15.0], [12.0, 18.0], [14.0, 21.0], [16.0, 24.0], [19.0, 28.0], [22.0, 33.0], [25.0, 38.0], [29.0, 44.0], [33.0, 50.0], [39.0, 58.0], [44.0, 67.0], [51.0, 77.0], [59.0, 88.0], [67.0, 101.0], [77.0, 116.0], [89.0, 133.0], [102.0, 153.0], [117.0, 176.0], [135.0, 202.0], [155.0, 232.0], [178.0, 267.0], [205.0, 308.0], [237.0, 355.0], [273.0, 410.0], [315.0, 473.0], [364.0, 547.0], [422.0, 633.0], [489.0, 733.0], [567.0, 850.0], [658.0, 987.0], [765.0, 1147.0], [890.0, 1336.0]],
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
+};
+
+/** Resolves secondary skills without inheriting the granting support's modifiers. */
+export function resolvePoe2SupportGrantedEffects(support: GemDefinition,
+  lookup: (id: string) => GemDefinition | undefined): GemDefinition[] {
+  if (support.game !== 'poe2' || support.category !== 'support') return [];
+  return (support.additionalGrantedEffectIds ?? []).flatMap(id => {
+    const metadata = SUPPORT_EFFECTS[id];
+    const existing = lookup(id) ?? lookup(`poe2_${id.toLowerCase()}`);
+    if (!metadata) return existing ? [existing] : [];
+    const attack = metadata.supportContext === 'attack';
+    const flags = (attack ? ModFlag.Attack : ModFlag.Spell) | ModFlag.Hit |
+      (metadata.skillTypes.includes('Area') ? ModFlag.Area : 0) |
+      (metadata.skillTypes.includes('Projectile') ? ModFlag.Projectile : 0);
+    const levelScaling = Object.fromEntries(Array.from({ length: Math.max(metadata.damageByLevel?.length ?? 0,
+      metadata.attackMultipliers?.length ?? 0) }, (_, i) => [i + 1, {
+        ...(metadata.damageType && metadata.damageByLevel?.[i] ? {
+          baseDamage: { [metadata.damageType]: metadata.damageByLevel[i] as [number, number] },
+        } : {}),
+        ...(metadata.attackMultipliers?.[i] !== undefined ? { attackDamageMultiplierPct: metadata.attackMultipliers[i] } : {}),
+      }]));
+    return [{
+      ...existing,
+      id: `poe2_${id.toLowerCase()}`, altIds: [id], game: 'poe2' as const, category: 'active' as const,
+      color: support.color,
+      name: { en: `${support.name.en} (${attack ? 'Attack' : 'Spell'})`,
+        zh: `${support.name.zh}（${attack ? '攻击' : '法术'}）`,
+        ...(support.name.zhTw ? { zhTw: `${support.name.zhTw}（${attack ? '攻擊' : '法術'}）` } : {}) },
+      supportContext: metadata.supportContext, skillTypes: metadata.skillTypes,
+      tags: metadata.skillTypes.map(type => type.toLowerCase()),
+      modFlags: flags, keywordFlags: 0, stats: [], compiledMods: [], manaCost: 0,
+      castTime: metadata.castTime, cooldown: metadata.cooldown, baseCritChance: metadata.baseCritChance,
+      ...levelScaling[20], levelScaling,
+      skillData: { fromSupport: 1, triggered: 1, triggerOnCrit: Number(metadata.triggerOnCrit),
+        allowTriggered: Number(metadata.allowTriggered),
+        triggerOnUse: Number(metadata.triggerOnUse ?? false), requiresFullMana: Number(metadata.requiresFullMana ?? false), ...(metadata.manaFlareCurrentManaPct !== undefined
+          ? { manaFlareCurrentManaPct: metadata.manaFlareCurrentManaPct } : {}) },
+    }];
+  });
+}
+
+export interface GroupActiveSkill { inst: GemInstance; def: GemDefinition; supportInstanceId?: string; supportedBy?: string[] }
+
+/** Two passes ensure compatibility and inherited levels are independent of gem order.
+ * Contexts belong to individual support instances, including the standalone-first fallback. */
+export function enumerateGroupActiveSkills(game: GameId, group: SkillGroup,
   lookup: (id: string) => GemDefinition | undefined,
-): GemDefinition[] {
-  if (support.game !== 'poe2' || !support.additionalGrantedEffectIds?.length) return [];
-  return support.additionalGrantedEffectIds
-    .map(id => lookup(id) ?? lookupByAlt(id, lookup) ?? syntheticGrantedEffect(support, id))
-    .filter((x): x is GemDefinition => Boolean(x));
+  resolveLevel: (def: GemDefinition, inst: GemInstance) => number = (_def, inst) => inst.level,
+): GroupActiveSkill[] {
+  const resolved = group.gems.filter(inst => inst.enabled).flatMap(inst => {
+    const def = lookup(inst.gemId);
+    return def ? [{ inst, def }] : [];
+  });
+  const actives: GroupActiveSkill[] = resolved.filter(({ def }) => def.category === 'active' &&
+    !def.supportContext && (game !== 'poe2' || (!def.isAuraOrBuff && !isPoe2MetaGemDefinition(def))));
+  if (game !== 'poe2') return actives;
+  const out: GroupActiveSkill[] = [];
+  for (const active of actives) {
+    out.push(active);
+    const secondary = getPoe2SecondaryGrantedEffect(active.def, lookup);
+    if (secondary) out.push({ inst: secondary.id === 'poe2_defaultunarmedattack'
+      ? { ...active.inst, level: 1, quality: 0, fromItem: true } : active.inst, def: secondary });
+  }
+  for (const support of resolved.filter(({ def }) => def.category === 'support')) {
+    const supported = actives.filter(active => canSupportActiveSkill(support.def, active.def,
+      { activeIsFromItem: Boolean(active.inst.fromItem), effectiveSkillTypes: [
+        ...(active.def.skillTypes ?? active.def.tags),
+        ...(active.def.modFlags & ModFlag.Hit ? ['Hit'] : []),
+      ] }));
+    for (const active of supported) (active.supportedBy ??= []).push(support.inst.instanceId);
+    const contexts = { attack: supported.some(({ def }) => Boolean(def.modFlags & ModFlag.Attack)),
+      spell: supported.some(({ def }) => Boolean(def.modFlags & ModFlag.Spell)) };
+    const effects = resolvePoe2SupportGrantedEffects(support.def, lookup);
+    const legacy = effects.length === 0 ? getPoe2SecondaryGrantedEffect(support.def, lookup) : undefined;
+    for (const { def } of prunePoe2SupportContexts([...effects, ...(legacy ? [legacy] : [])].map(def => ({ def })), contexts)) {
+      const parent = supported.find(({ def: active }) => !def.supportContext ||
+        Boolean(active.modFlags & (def.supportContext === 'attack' ? ModFlag.Attack : ModFlag.Spell)));
+      out.push({ def, supportInstanceId: support.inst.instanceId,
+        inst: { ...support.inst, level: parent ? resolveLevel(parent.def, parent.inst) : support.inst.level, fromItem: true } });
+    }
+  }
+  return out;
 }
 
-function syntheticGrantedEffect(parent: GemDefinition, id: string): GemDefinition {
-  const attack = /attack/i.test(id) && !/spell/i.test(id);
-  const spell = /spell|player$/i.test(id) && !attack;
-  const context = attack ? 'attack' : 'spell';
-  const tags = [...parent.tags.filter(t => !/^support$/i.test(t)), ...(attack ? ['Attack'] : ['Spell'])];
-  return {
-    ...parent,
-    id: `poe2_${id.toLowerCase()}`,
-    altIds: [id],
-    name: {
-      ...parent.name,
-      en: `${parent.name.en} (${attack ? 'Attack' : 'Spell'})`,
-      zh: `${parent.name.zh}（${attack ? '攻击' : '法术'}）`,
-      ...(parent.name.zhTw ? { zhTw: `${parent.name.zhTw}（${attack ? '攻擊' : '法術'}）` } : {}),
-    },
-    category: 'active',
-    supportContext: context,
-    tags,
-    skillTypes: [...(parent.skillTypes ?? []), attack ? 'Attack' : 'Spell', 'Hit', 'Triggered', 'SkillGrantedBySupport'],
-    modFlags: attack ? ModFlag.Attack | ModFlag.Hit : ModFlag.Spell | ModFlag.Hit,
-    keywordFlags: parent.keywordFlags,
-    castTime: 0,
-    manaCost: 0,
-    skillData: { ...(parent.skillData ?? {}), fromSupport: 1, triggered: 1 },
-  };
-}
-
-function lookupByAlt(id: string, lookup: (id: string) => GemDefinition | undefined): GemDefinition | undefined {
-  // The compact data loader indexes alternate IDs, so this fallback is for synthetic tests.
-  return lookup(id.replace(/^Triggered/, 'poe2_triggered').toLowerCase());
-}
-
-/** Context-aware pruning shared by calc and UI callers. */
-export function prunePoe2SupportContexts<T extends { def: GemDefinition }>(
-  entries: readonly T[],
-  supported: { attack: boolean; spell: boolean },
-): T[] {
-  const seen = new Set<string>();
-  return entries.filter(entry => {
-    const context = entry.def.supportContext;
-    if (!context) return true;
-    const key = entry.def.id;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    if (supported.attack || supported.spell) return supported[context];
-    return seen.size === 1;
+export function prunePoe2SupportContexts<T extends { def: GemDefinition }>(entries: readonly T[],
+  supported: { attack: boolean; spell: boolean }): T[] {
+  let keptFallback = false;
+  return entries.filter(({ def }) => {
+    if (!def.supportContext) return true;
+    if (supported.attack || supported.spell) return supported[def.supportContext];
+    if (keptFallback) return false;
+    keptFallback = true;
+    return true;
   });
 }

@@ -186,9 +186,9 @@ export function SidebarStats() {
             </div>
             {offence.fullDpsBreakdown && offence.fullDpsBreakdown.length > 0 && (
               <div className="space-y-0.5">
-                {offence.fullDpsBreakdown.map((item) => (
+                {offence.fullDpsBreakdown.map((item, index) => (
                   <div
-                    key={item.groupId}
+                    key={`${item.groupId}-${index}`}
                     className="flex items-center justify-between gap-1 text-[10px] text-zinc-400"
                   >
                     <span className="truncate">

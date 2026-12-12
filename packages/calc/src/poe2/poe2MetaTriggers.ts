@@ -1,5 +1,6 @@
-import type { GemDefinition, GemInstance } from '@webpob/core';
+import { ModFlag, type CalcOffenceOutput, type GemDefinition, type GemInstance } from '@webpob/core';
 import { ModDB } from '../modDb.js';
+import { getPoe2MonsterLife } from '../offenceUpgrade.js';
 
 /** PoB2 d6633d64 Data.lua: server ticks are 33ms, not 1/30 seconds. */
 export const POE2_SERVER_TICK = 0.033;
@@ -7,6 +8,8 @@ export const roundPoe2Cooldown = (seconds: number): number =>
   Math.ceil(seconds / POE2_SERVER_TICK - 1e-9) * POE2_SERVER_TICK;
 
 export interface Poe2TriggerSkill { inst: GemInstance; def: GemDefinition }
+/** Unrounded rates from the ordinary offence calculation, before display formatting. */
+export interface Poe2TriggerSourceRates { hitRate: number; useRate: number; critChance: number }
 export interface Poe2EnergySource {
   name: string;
   hitRate: number;
@@ -18,6 +21,39 @@ export interface Poe2EnergySource {
   freezeRate?: number;
   energyMultiplier?: number;
   melee?: boolean;
+}
+
+/** Build an energy source from an ordinary skill's calculated offence, never from
+ * its tooltip base damage. The public offence output has no shock/freeze event
+ * counters, so those rates are estimated from damage and the enemy threshold. */
+export function estimatePoe2EnergySource(input: {
+  def: GemDefinition;
+  offence: CalcOffenceOutput;
+  db: ModDB;
+  enemyLevel: number;
+  ailmentThreshold?: number;
+  attackHitRate?: number;
+  rates?: Poe2TriggerSourceRates;
+}): Poe2EnergySource {
+  const { def, offence, db } = input;
+  const flags = def.modFlags | ModFlag.Hit;
+  const keywords = def.keywordFlags;
+  const threshold = Math.max(1, input.ailmentThreshold ?? getPoe2MonsterLife(input.enemyLevel));
+  const chance = (ailment: string, damage: number) => db.flag(`Cannot${ailment}`, flags, keywords) ? 0 :
+    Math.min(100, Math.max(0, (db.sum('BASE', [`${ailment}Chance`, `Enemy${ailment}Chance`], flags, keywords) +
+      100 * damage / threshold) * (1 + db.sum('INC', [`${ailment}Chance`, `Enemy${ailment}Chance`], flags, keywords) / 100) *
+      db.more([`${ailment}Chance`, `Enemy${ailment}Chance`], flags, keywords)));
+  const hitRate = input.rates?.hitRate ?? (offence.skillType === 'Attack'
+    ? input.attackHitRate ?? 0 : offence.speed * offence.hitChance / 100);
+  return {
+    name: def.name.en, hitRate, critChance: input.rates?.critChance ?? offence.critChance,
+    shockChance: chance('Shock', offence.damageByType.Lightning.average),
+    igniteChance: chance('Ignite', offence.damageByType.Fire.average),
+    igniteDamage: offence.igniteDps, ailmentThreshold: threshold,
+    freezeRate: db.flag('CannotFreeze', flags, keywords) ? 0 :
+      Math.min(hitRate, hitRate * offence.damageByType.Cold.average / threshold),
+    melee: def.skillTypes?.includes('Melee') || def.tags.includes('melee'),
+  };
 }
 export interface Poe2EnergyResult {
   triggered: boolean;
@@ -145,6 +181,7 @@ export function resolvePoe2EnergyTrigger(input: {
   const energyPerEvent = Math.floor(energy * energyMult * 100 + 1e-9) / 100;
   if (energyPerEvent * eventRate <= 0 && !result.triggerSource) return fallback(`${meta.def.name.en} gains no Energy`);
   if (eventRate <= 0 && data.energyPerMetreDodgeRolling !== undefined) return fallback(`${meta.def.name.en} gains no Energy from dodge roll metres`);
+  if (energyPerEvent <= 0 || eventRate <= 0) return fallback(`${meta.def.name.en} gains no Energy`);
   let events = 0, averageCost = 0;
   for (const [refund, chance] of poe2EnergyRefundOutcomes(costs, db.sum('BASE', 'EnergyRefundChance') / 100,
     invocation ? db.sum('BASE', 'EnergyConsumeHalfChance') / 100 : 0)) {
