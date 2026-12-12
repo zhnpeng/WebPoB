@@ -480,7 +480,7 @@ describe('PoE 2 1.0 class filters and localized skill details', () => {
     }
   });
 
-  it.each(['盾牌投掷', '束缚幽魂', '唤醒躯壳'])('finds the exact Chinese skill %s first', query => {
+  it.each(['盾牌投掷', '束缚灵体', '躯壳复苏'])('finds the exact Chinese skill %s first', query => {
     const result = searchGemsCatalog(gems, query, { game: 'poe2', locale: 'zh-CN' });
     expect(result.items[0]?.name.zh).toBe(query);
   });

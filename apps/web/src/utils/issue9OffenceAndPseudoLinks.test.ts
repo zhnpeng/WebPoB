@@ -194,7 +194,7 @@ describe('Issue #9 Offence Telemetry, Gloves Pseudo-Links, Projectiles & Enemy D
 
     expect(
       localizeBreakdownSource('Support: Slower Projectiles (Gloves Lv.25)', 'zh-CN', 'poe1'),
-    ).toBe('装备自带辅助 (手套 Lv.25): 投射物减速(辅)');
+    ).toBe('装备自带辅助 (手套 Lv.25): 投射物减速（辅）');
     expect(
       localizeBreakdownSource('Support: Faster Attacks', 'zh-CN', 'poe1'),
     ).toBe('辅助宝石: 快速攻击（辅）');
