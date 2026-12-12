@@ -18,7 +18,6 @@ vi.mock('@webpob/data', async original => ({
 import { useWebPobStore as store } from '../store/useWebPobStore';
 import { buildWithCandidate, startCandidateComparison, type CandidateTarget } from './tradeCandidate';
 import { normalizeActiveBuildSets, socketJewelInBuild } from './itemBuildTransition';
-import { isHistoricTimelessJewel } from '@webpob/calc';
 
 function item(patch: Partial<Item> = {}): Item {
   return { id: 'candidate', name: 'Example', baseName: 'Crimson Jewel', rarity: 'RARE', slotType: 'Any',
@@ -78,35 +77,6 @@ beforeEach(() => {
 
 describe('captured candidate versus actual store save contract', () => {
   for (const game of ['poe1', 'poe2'] as const) {
-    for (const historic of [
-      { name: 'Renamed jewel', explicits: [game === 'poe1' ? 'Subjugating 1 souls in the thrall of Tecrod' : 'Honouring 425 souls desecrated in the name of Amanamu'] },
-      { name: 'Historic text', explicits: ['{crafted}Historic'] },
-      { name: '[HeroicTragedy|Heroic Tragedy]', explicits: ['Remembrancing 421 songworthy deeds by the line of Vorana'] },
-      ...(game === 'poe1' ? [
-        { name: '殘酷的約束', explicits: ['Denoted service of 500 dekhara in the akhara of Balbala'] },
-        { name: '恶念之缝', explicits: ['Subjugating 1 souls in the thrall of Tecrod'] },
-        { name: '惡念之縫', explicits: ['Subjugating 1 souls in the thrall of Tecrod'] },
-      ] : []),
-      { name: '未知珠寶', explicits: ['歷史'] },
-    ]) {
-      it(`${game} uses the engine Historic identity for ${historic.name} in both replacement directions`, () => {
-        const replacement = item({ ...historic, baseName: game === 'poe1' ? 'Crimson Jewel' : 'Diamond', rarity: 'UNIQUE' });
-        expect(isHistoricTimelessJewel(replacement, game)).toBe(true);
-        const build = createEmptyBuild(game); build.tree.allocatedNodeIds = [1, 2, 3];
-        build.items.old = item({ id: 'old', explicits: ['Historic'] }); build.tree.socketedJewels = { 2: 'old' };
-        const saved = compareSaved(build, replacement, { slot: 'Weapon 1', jewelSocketNodeId: 3 });
-        expect(saved.tree.socketedJewels).toEqual({ 3: 'candidate' });
-        const reversed = compareSaved(saved, item({ id: 'reverse', explicits: ['Historic'] }), { slot: 'Weapon 1', jewelSocketNodeId: 2 });
-        expect(reversed.tree.socketedJewels).toEqual({ 2: 'reverse' });
-      });
-    }
-    it(`${game} does not remove an existing Historic jewel for a bricked rare Timeless base`, () => {
-      const build = createEmptyBuild(game); build.tree.allocatedNodeIds = [1, 2, 3];
-      build.items.old = item({ id: 'old', explicits: ['Historic'] }); build.tree.socketedJewels = { 2: 'old' };
-      const bricked = item({ baseName: 'Timeless Jewel', rarity: 'RARE', explicits: [] });
-      expect(isHistoricTimelessJewel(bricked, game)).toBe(false);
-      expect(compareSaved(build, bricked, { slot: 'Weapon 1', jewelSocketNodeId: 3 }).tree.socketedJewels).toEqual({ 2: 'old', 3: 'candidate' });
-    });
     it.each(['absent', 'empty', 'default index'] as const)(`${game} preserves %s active-set representations`, representation => {
       const build = createEmptyBuild(game);
       if (representation === 'empty') { build.itemSets = []; build.treeSpecs = []; build.skillSets = []; }
@@ -140,16 +110,6 @@ describe('captured candidate versus actual store save contract', () => {
       expect(saved.itemSets![1]!.equipped.Helmet).toBe('candidate');
       expect(saved.treeSpecs![1]).toEqual(saved.tree);
       expect(saved.skillSets![1]!.skills).toEqual(saved.skills);
-    });
-    it(`${game} removes the previous Historic socket while keeping ordinary jewels and inactive specs`, () => {
-      const build = createEmptyBuild(game); build.tree.allocatedNodeIds = [1, 2, 3];
-      build.items.old = item({ id: 'old', explicits: ['Limited to: 1 Historic'] });
-      build.items.ordinary = item({ id: 'ordinary' });
-      build.tree.socketedJewels = { 2: 'old', 12: 'ordinary' }; withSets(build);
-      const saved = compareSaved(build, item({ explicits: ['{crafted}Historic'] }), { slot: 'Weapon 1', jewelSocketNodeId: 3 });
-      expect(saved.tree.socketedJewels).toEqual({ 3: 'candidate', 12: 'ordinary' });
-      expect(saved.treeSpecs![0]!.socketedJewels).toEqual(build.tree.socketedJewels);
-      expect(saved.items.old).toEqual(build.items.old);
     });
     it(`${game} prunes only revoked jump allocations on jewel replacement`, () => {
       const build = createEmptyBuild(game); build.classId = game === 'poe1' ? 'Witch' : 'Druid';

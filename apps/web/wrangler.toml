@@ -9,10 +9,6 @@ FEEDBACK_RATE_LIMIT_MAX = "10"
 FEEDBACK_COOLDOWN_SEC = "5"
 
 [[r2_buckets]]
-binding = "TIMELESS_LUTS"
-bucket_name = "webpob-timeless-luts"
-
-[[r2_buckets]]
 binding = "FEEDBACK_ASSETS"
 bucket_name = "webpob-feedback"
 
@@ -27,10 +23,6 @@ FEEDBACK_REQUIRE_SHARED_LIMITER = "true"
 FEEDBACK_GLOBAL_LIMIT_MAX = "120"
 FEEDBACK_RATE_LIMIT_MAX = "10"
 FEEDBACK_COOLDOWN_SEC = "5"
-
-[[env.preview.r2_buckets]]
-binding = "TIMELESS_LUTS"
-bucket_name = "webpob-timeless-luts"
 
 [[env.preview.r2_buckets]]
 binding = "FEEDBACK_ASSETS"

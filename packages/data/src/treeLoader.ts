@@ -15,7 +15,6 @@ import {
   type PassiveTreeData,
   type Poe2RunesDataset,
   type SkillPartDefinition,
-  type TimelessJewelDataset,
 } from '@webpob/core';
 import { loadOfficialGameConstants } from './rulesets.js';
 import { getGemsForGame, POE1_GEMS, POE2_GEMS, setRegisteredGems } from './gems.js';
@@ -200,7 +199,6 @@ export const OFFICIAL_CLASSES_FILES: Record<GameId, string> = {
 
 import {
   DataFetchHttpError,
-  fetchVersionedDataBytes,
   fetchVersionedDataJson,
   getDataManifest,
   loadDataManifest,
@@ -2259,136 +2257,9 @@ export async function loadOfficialGems(game: GameId, basePath = '/data'): Promis
   return promise;
 }
 
-export const OFFICIAL_TIMELESS_JEWELS_FILES: Record<GameId, string> = {
-  poe1: 'poe1-timeless-jewels.json',
-  poe2: 'poe2-timeless-jewels.json',
-};
-
 export const OFFICIAL_POE2_RUNES_FILE = 'poe2-runes.json';
 
-const timelessJewelStore: Partial<Record<GameId, TimelessJewelDataset | null>> = {};
-const timelessLutBufferStore: Record<string, Uint8Array> = {};
-const timelessR2Lru = new Map<string, true>();
-const timelessLutInflight = new Map<string, Promise<Uint8Array | null>>();
-const timelessR2Key = /^r2:(gv|abyss-(?:tecrod|ulaman|kurgal|amanamu|zorath))\/[a-z0-9-]+\.bin$/;
-
-const timelessR2Pins = new Map<string, number>();
-
-function trimTimelessR2(): void {
-  while (timelessR2Lru.size > Math.max(16, timelessR2Pins.size)) {
-    const oldest = [...timelessR2Lru.keys()].find(key => !timelessR2Pins.has(key));
-    if (!oldest) break;
-    timelessR2Lru.delete(oldest);
-    delete timelessLutBufferStore[oldest];
-  }
-}
-
-/** Keeps R2 shards resident until the caller releases its calculation lease. */
-export function pinTimelessLutKeys(files: readonly string[]): () => void {
-  const keys = [...new Set(files.map(normalizeLutKey).filter(key => key.startsWith('r2:')))];
-  for (const key of keys) timelessR2Pins.set(key, (timelessR2Pins.get(key) ?? 0) + 1);
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    for (const key of keys) {
-      const count = timelessR2Pins.get(key) ?? 0;
-      if (count <= 1) timelessR2Pins.delete(key);
-      else timelessR2Pins.set(key, count - 1);
-    }
-    trimTimelessR2();
-  };
-}
-
-function touchTimelessR2(key: string): void {
-  if (!key.startsWith('r2:')) return;
-  timelessR2Lru.delete(key);
-  timelessR2Lru.set(key, true);
-  trimTimelessR2();
-}
 let poe2RunesStore: Poe2RunesDataset | null = null;
-
-function normalizeLutKey(file: string): string {
-  return file.trim().replace(/^\/+/, '').replace(/^data\/+/i, '');
-}
-
-/** Registers an inflated raw binary LUT buffer (e.g. `timeless/poe1-lethal-pride.bin`) in memory. */
-export function registerTimelessLutBuffer(file: string, rawBytes: Uint8Array): void {
-  const key = normalizeLutKey(file);
-  if (key) {
-    timelessLutBufferStore[key] = rawBytes;
-    touchTimelessR2(key);
-  }
-}
-
-/** Returns a previously registered raw binary Timeless Jewel LUT buffer, or `null`. */
-export function getTimelessLutBuffer(file: string): Uint8Array | null {
-  const key = normalizeLutKey(file);
-  const buffer = timelessLutBufferStore[key] ?? null;
-  if (buffer) touchTimelessR2(key);
-  return buffer;
-}
-
-import { TimelessTimeoutError, withTimelessTimeout } from "./manifestResolver.js";
-
-/**
- * Lazily fetches and inflates a `deflate-raw` compressed Timeless Jewel LUT shard
- * (e.g. `timeless/poe1-lethal-pride.bin`) using Web `DecompressionStream('deflate-raw')`.
- */
-export async function loadTimelessLutBuffer(
-  file: string,
-  basePath = "/data",
-  timeoutMs = 20_000,
-): Promise<Uint8Array | null> {
-  const key = normalizeLutKey(file);
-  const cached = getTimelessLutBuffer(key);
-  if (cached) return cached;
-  if (key.startsWith("r2:") && !timelessR2Key.test(key)) return null;
-  const pending = timelessLutInflight.get(key);
-  if (pending) return pending;
-  if (typeof fetch !== "function") return null;
-  const task = withTimelessTimeout(async signal => {
-    let body: Response["body"];
-    let rawAb: ArrayBuffer | undefined;
-    if (key.startsWith("r2:")) {
-      const origin = /^https?:\/\//.test(basePath) ? new URL(basePath).origin : "";
-      const res = await fetch(`${origin}/api/timeless-lut/${key.slice(3)}`, { signal });
-      if (!res.ok || /^text\/html\b/i.test(res.headers.get("content-type") ?? "")) return null;
-      if (typeof DecompressionStream !== "function" || !res.body) return null;
-      body = res.body;
-    } else {
-      const manifest = await loadDataManifest(basePath);
-      signal.throwIfAborted();
-      rawAb = await fetchVersionedDataBytes(basePath, key, manifest, timeoutMs, signal);
-      body = new Response(rawAb).body;
-    }
-    signal.throwIfAborted();
-    if (body && typeof DecompressionStream === "function") {
-      rawAb = await new Response(body.pipeThrough(new DecompressionStream("deflate-raw"), { signal })).arrayBuffer();
-    }
-    signal.throwIfAborted();
-    if (!rawAb) return null;
-    const bytes = new Uint8Array(rawAb);
-    registerTimelessLutBuffer(key, bytes);
-    return bytes;
-  }, timeoutMs).catch(error => {
-    if (error instanceof TimelessTimeoutError) throw error;
-    return null;
-  });
-  timelessLutInflight.set(key, task);
-  try { return await task; } finally { timelessLutInflight.delete(key); }
-}
-
-/** Registers optional Timeless Jewel dataset in memory for a game. */
-export function registerTimelessJewelData(game: GameId, data: unknown): void {
-  timelessJewelStore[game] =
-    data && typeof data === 'object' ? (data as TimelessJewelDataset) : null;
-}
-
-/** Returns the currently registered Timeless Jewel dataset for `game`, or `null`. */
-export function getTimelessJewelData(game: GameId): TimelessJewelDataset | null {
-  return timelessJewelStore[game] ?? null;
-}
 
 /** Registers optional PoE 2 Runes / Soul Cores dataset in memory. */
 export function registerPoe2RunesData(data: unknown): void {
@@ -2398,27 +2269,6 @@ export function registerPoe2RunesData(data: unknown): void {
 /** Returns the currently registered PoE 2 Runes dataset, or `null`. */
 export function getPoe2RunesData(): Poe2RunesDataset | null {
   return poe2RunesStore;
-}
-
-/**
- * Optionally fetches and registers the Timeless Jewel dataset from `/data`.
- * Gracefully no-ops and returns `null` on 404 or offline environments.
- */
-export async function loadOfficialTimelessJewels(
-  game: GameId,
-  basePath = '/data',
-): Promise<TimelessJewelDataset | null> {
-  if (timelessJewelStore[game]) return timelessJewelStore[game] ?? null;
-  if (typeof fetch !== 'function') return null;
-  try {
-    const manifest = await loadDataManifest(basePath);
-    const file = manifest?.games?.[game]?.timelessJewels ?? OFFICIAL_TIMELESS_JEWELS_FILES[game];
-    const payload = await fetchVersionedDataJson<unknown>(basePath, file, manifest);
-    registerTimelessJewelData(game, payload);
-    return getTimelessJewelData(game);
-  } catch {
-    return null;
-  }
 }
 
 /**

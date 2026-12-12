@@ -21,7 +21,6 @@ vi.mock('../workers/calcWorkerClient', () => ({
   computeHeatmapInWorker: vi.fn(async () => []),
   computeNodePowerInWorker: vi.fn(async () => ({ dpsDeltaPct: 0, ehpDeltaPct: 0 })),
   rankSupportGemsInWorker: vi.fn(async () => []),
-  searchTimelessJewelsInWorker: vi.fn(async () => []),
 }));
 
 import { useWebPobStore } from '../store/useWebPobStore';

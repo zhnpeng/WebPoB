@@ -42,8 +42,9 @@ describe('game-correct advice without survival promises', () => {
       expect(advice?.title.en).toContain('1 Empty');
       for (const locale of locales) {
         const text = localizeText(advice!.detail, locale);
-        expect(text).toMatch(/Timeless|永恒|永恆/);
+        expect(text).toMatch(/Jewel|珠宝|珠寶/);
         expect(text).not.toMatch(/Cluster|星团|星團/);
+        expect(text).not.toMatch(/Timeless|永恒|永恆/);
       }
       build.tree.socketedJewels[900003] = 'filled';
       expect(analyzeBuildDiagnostics(build, calc).some(d => d.id === 'empty_jewel_sockets')).toBe(false);

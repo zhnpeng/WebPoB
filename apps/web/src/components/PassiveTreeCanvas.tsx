@@ -69,9 +69,7 @@ import {
   getTreeForGame,
   getUniquesForGame,
   instantiateUniqueItem,
-  loadOfficialTimelessJewels,
   loadOfficialUniques,
-  loadTimelessLutBuffer,
   isBloodlineAscendancyId,
   normalizeAscendancyTreeKey,
   resolveCanonicalPassiveNodeId,
@@ -80,8 +78,6 @@ import {
   getSelectedPassiveVariantEffect,
 } from '@webpob/data';
 import {
-  parseTimelessJewel,
-  resolveActiveSocketedJewels,
   resolveActiveAlternateClassStarts,
   resolveActiveAlternateClassStartIds,
   POE2_SPLIT_PERSONALITY_VARIANTS,
@@ -118,11 +114,6 @@ import { collectCanonicalSpecNodeSet, computeTreeSpecNodeDiff, resolveTreeSpecCo
 import { resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 import { overrideLabel, overrideStatLabel } from '../utils/poe1/tattooEditor';
-import {
-  buildTimelessNodeAnnotations,
-  collectTimelessLutFilesForBuild,
-  type TimelessNodeAnnotation,
-} from '../utils/timelessNodeTooltip';
 import { plannerText } from './PlannerDialog';
 import {
   POE1_EXPANSION_SOCKET_PROXIES,
@@ -190,7 +181,6 @@ export function formatPoe2ChosenAttributeDisplay(
     stats,
   };
 }
-const TimelessFinder = lazyWithRetry(() => import('./poe1/TimelessJewelFinderModal').then(module => ({ default: module.TimelessJewelFinderModal })));
 const Poe2Workshop = lazyWithRetry(() => import('./poe2/Poe2JewelWorkshopModal').then(module => ({ default: module.Poe2JewelWorkshopModal })));
 const EndgameJewelBuilder = lazyWithRetry(() => import('./EndgameJewelBuilderModal').then(module => ({ default: module.EndgameJewelBuilderModal })));
 
@@ -269,7 +259,6 @@ export function PassiveTreeCanvas() {
   const [searchIdx, setSearchIdx] = useState(0);
   const [hoveredNodeId, setHoveredNodeId] = useState<number | null>(null);
   const [mobileInspectedNodeId, setMobileInspectedNodeId] = useState<number | null>(null);
-  const [timelessDataTick, setTimelessDataTick] = useState(0);
   const tooltipRef = useRef<HTMLDivElement | null>(null);
   const tooltipHoverRef = useRef(false);
   const tooltipLeaveTimerRef = useRef<number | null>(null);
@@ -285,14 +274,12 @@ export function PassiveTreeCanvas() {
     return () => window.removeEventListener('keydown', closeOnEscape);
   }, [attrModalNodeId]);
   const [jewelModalNodeId, setJewelModalNodeId] = useState<number | null>(null);
-  const [jewelModalTab, setJewelModalTab] = useState<'standard' | 'cluster' | 'timeless'>('standard');
-  const [finderSocket, setFinderSocket] = useState<number | null>(null);
+  const [jewelModalTab, setJewelModalTab] = useState<'standard' | 'cluster'>('standard');
   const [endgameBuilderSocket, setEndgameBuilderSocket] = useState<number | null>(null);
   const closeEndgameBuilder = useCallback(() => setEndgameBuilderSocket(null), []);
   const [workshopSocket, setWorkshopSocket] = useState<number | null>(null);
   const closeWorkshop = useCallback(() => setWorkshopSocket(null), []);
   const [pickerPreview, setPickerPreview] = useState<Item | null>(null);
-  const closeFinder = useCallback(() => setFinderSocket(null), []);
   const [hoveredClusterNode, setHoveredClusterNode] = useState<VisualClusterNode | null>(null);
   const [jewelSearch, setJewelSearch] = useState('');
   const [clusterSize, setClusterSize] = useState<'Large' | 'Medium' | 'Small'>('Large');
@@ -476,57 +463,9 @@ export function PassiveTreeCanvas() {
     [tree, sameNameNodeIndex, hoveredNodeId, mobileInspectedNodeId],
   );
 
-  const timelessAnnotations = useMemo(() => {
-    void timelessDataTick;
-    return buildTimelessNodeAnnotations(build, tree);
-  }, [build, tree, timelessDataTick]);
-
   useEffect(() => {
     setMobileInspectedNodeId(null);
-  }, [build.game, build.id, mobileToolsOpen, specManagerOpen, compareDrawerOpen, anointOpen, tattooOpen, jewelModalNodeId, finderSocket]);
-
-  // Auto-load official Timeless Jewel metadata & required PoE 1 binary LUT shards in background
-  // whenever any ACTIVE socketed Timeless Jewel is present on the active tree.
-  useEffect(() => {
-    const activeNodes = new Set<number>(build.tree.allocatedNodeIds);
-    for (const cid of build.tree.clusterNodeIds ?? []) activeNodes.add(cid);
-    if (build.game === 'poe2') {
-      const setIds = getWeaponSetNodeIds(build.tree, build.activeWeaponSet);
-      for (const id of setIds ?? []) activeNodes.add(id);
-    }
-    const activeJewels = resolveActiveSocketedJewels(build, tree, activeNodes);
-    const hasTimeless = activeJewels.some(({ jewel }) =>
-      Boolean(parseTimelessJewel(jewel, build.game)),
-    );
-    if (!hasTimeless) return;
-    let alive = true;
-    void (async () => {
-      await loadOfficialTimelessJewels(build.game, '/data');
-      if (!alive) return;
-      if (build.game === 'poe1') {
-        const lutFiles = collectTimelessLutFilesForBuild(build, tree);
-        if (lutFiles.length > 0) {
-          await Promise.all(lutFiles.map((file) => loadTimelessLutBuffer(file, '/data')));
-        }
-      }
-      if (alive) setTimelessDataTick((n) => n + 1);
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [
-    build.game,
-    build.items,
-    build.activeWeaponSet,
-    build.tree.socketedJewels,
-    build.tree.allocatedNodeIds,
-    build.tree.clusterNodeIds,
-    build.tree.weaponSet1NodeIds,
-    build.tree.weaponSet2NodeIds,
-    build.tree.weaponSet3NodeIds,
-    build.classId,
-    tree,
-  ]);
+  }, [build.game, build.id, mobileToolsOpen, specManagerOpen, compareDrawerOpen, anointOpen, tattooOpen, jewelModalNodeId]);
 
   const specDiff = useMemo(() => computeTreeSpecNodeDiff(build.tree, effectiveCompareSpec ?? build.tree, tree), [build.tree, effectiveCompareSpec, tree]);
   const { added: diffAddedSet, removed: diffRemovedSet } = specDiff;
@@ -812,8 +751,6 @@ export function PassiveTreeCanvas() {
         viewWorldX: Math.round(-camera.x / safeZoom),
         viewWorldY: Math.round(-camera.y / safeZoom),
       },
-      timelessAnnotatedCount: timelessAnnotations.size,
-      sampleTimelessNodeId: timelessAnnotations.keys().next().value ?? null,
       getVisibleNodeInfo: (nodeId: number) => {
         const n = visibleNodes.find((item) => item.id === nodeId);
         return n
@@ -863,7 +800,6 @@ export function PassiveTreeCanvas() {
     visibleNodes,
     ascOffset,
     secondaryAscendancyCenter,
-    timelessAnnotations,
     camera,
     isOfficialFull,
     showAllocationOrder,
@@ -1488,7 +1424,7 @@ export function PassiveTreeCanvas() {
     };
     for (const node of allocatedNodes) {
       const choice = build.tree.attributeOverrides?.[node.id];
-      if (choice && isPoe2SelectableAttributeNode(node, build.game) && timelessAnnotations.get(node.id)?.mode !== 'replace' && !build.tree.nodeOverrides?.[node.id]) {
+      if (choice && isPoe2SelectableAttributeNode(node, build.game) && !build.tree.nodeOverrides?.[node.id]) {
         for (const stat of formatPoe2ChosenAttributeDisplay(node, choice, locale).stats) addLine(stat, true);
         continue;
       }
@@ -1540,7 +1476,6 @@ export function PassiveTreeCanvas() {
     allocatedTreeSet,
     build.tree.attributeOverrides,
     build.tree.nodeOverrides,
-    timelessAnnotations,
     visibleNodeMap,
     tree.nodes,
     build.game,
@@ -2198,7 +2133,6 @@ export function PassiveTreeCanvas() {
       const isHovered = hoveredNodeId === node.id;
       const isSearchHit = matchedSearchIds.has(node.id);
       const isJumpHighlighted = highlightedNodeId === node.id;
-      const timelessAnn = timelessAnnotations.get(node.id);
       if (node.kind === 'start' && activeAlternateStartSet.has(node.id)) {
         ctx.beginPath();
         ctx.arc(node.x, node.y, r + 18 * (isOfficialFull ? 2 : 0.85), 0, Math.PI * 2);
@@ -2289,13 +2223,13 @@ export function PassiveTreeCanvas() {
           ? build.items[build.tree.socketedJewels[node.id]!] ?? null
           : null;
       const useOfficialSprites = isOfficialFull && r * camera.zoom >= 2.2;
-      const chosenAttr = timelessAnn?.mode !== 'replace' && !build.tree.nodeOverrides?.[node.id] && isPoe2SelectableAttributeNode(node, build.game)
+      const chosenAttr = !build.tree.nodeOverrides?.[node.id] && isPoe2SelectableAttributeNode(node, build.game)
         ? build.tree.attributeOverrides?.[node.id] : undefined;
       const spritePlan = useOfficialSprites
         ? resolveNodeSpriteDrawPlan({
             manifest: nodeSprites,
             treeVersion: tree.version,
-            replaced: timelessAnn?.mode === 'replace' || Boolean(build.tree.nodeOverrides?.[node.id]),
+            replaced: Boolean(build.tree.nodeOverrides?.[node.id]),
             node,
             attributeChoice: chosenAttr,
             treeNodes: tree.nodes,
@@ -2551,33 +2485,6 @@ export function PassiveTreeCanvas() {
       const visualRadius = r * (spritePlan?.frame ? spritePlan.frameDiameterScale : 1);
       collectOrderBadge(node.id, node.x, node.y, visualRadius, node.kind,
         isHovered || isSearchHit || isJumpHighlighted || sameNameHighlightSet.has(node.id));
-      if (timelessAnn) {
-        const isReplace = timelessAnn.mode === 'replace';
-        const haloR = visualRadius + 10 * (isOfficialFull ? 2 : 1);
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, haloR, 0, Math.PI * 2);
-        ctx.fillStyle = isReplace ? 'rgba(192, 132, 252, 0.16)' : 'rgba(251, 191, 36, 0.14)';
-        ctx.fill();
-        ctx.strokeStyle = isReplace ? 'rgba(192, 132, 252, 0.82)' : 'rgba(251, 191, 36, 0.82)';
-        ctx.lineWidth = Math.max(3, 1.6 * invZoom);
-        ctx.stroke();
-
-        // Subtle corner diamond spark indicating Timeless Jewel transformation
-        const dx = node.x + visualRadius * 0.82;
-        const dy = node.y - visualRadius * 0.82;
-        const dSize = Math.max(5, r * 0.28);
-        ctx.beginPath();
-        ctx.moveTo(dx, dy - dSize);
-        ctx.lineTo(dx + dSize, dy);
-        ctx.lineTo(dx, dy + dSize);
-        ctx.lineTo(dx - dSize, dy);
-        ctx.closePath();
-        ctx.fillStyle = isReplace ? '#e9d5ff' : '#fde68a';
-        ctx.fill();
-        ctx.strokeStyle = isReplace ? '#7e22ce' : '#b45309';
-        ctx.lineWidth = Math.max(1.5, 0.9 * invZoom);
-        ctx.stroke();
-      }
       if (build.tree.nodeOverrides?.[node.id]) {
         ctx.beginPath();
         ctx.arc(node.x, node.y, visualRadius + 12 * (isOfficialFull ? 2 : 1), 0, Math.PI * 2);
@@ -2614,9 +2521,7 @@ export function PassiveTreeCanvas() {
         );
         const labelRadius = spritePlan?.frame ? r * spritePlan.frameDiameterScale : r;
         pendingLabels.push({
-          text: timelessAnn?.mode === 'replace'
-            ? formatTimelessNewName(timelessAnn) ?? localizeText(node.name, locale)
-            : localizeText(node.name, locale),
+          text: localizeText(node.name, locale),
           x: node.x,
           y: node.y + labelRadius + 4 * invZoom,
           font: `${node.kind === 'keystone' || node.kind === 'start' ? '700' : '600'} ${fontPx}px sans-serif`,
@@ -2857,7 +2762,6 @@ export function PassiveTreeCanvas() {
     build.activeWeaponSet,
     build.tree.masteryEffects,
     build.tree.socketedJewels,
-    timelessAnnotations,
     locale,
     isOfficialFull,
     ascendancyCenter,
@@ -3080,7 +2984,7 @@ export function PassiveTreeCanvas() {
           return;
         }
         const isAllocated = sharedSet.has(clickedId) || set1Set.has(clickedId) || set2Set.has(clickedId) || set3Set.has(clickedId);
-        const isSelectableAttr = isPoe2SelectableAttributeNode(clickedNode, build.game) && timelessAnnotations.get(clickedId)?.mode !== 'replace' && !build.tree.nodeOverrides?.[clickedId];
+        const isSelectableAttr = isPoe2SelectableAttributeNode(clickedNode, build.game) && !build.tree.nodeOverrides?.[clickedId];
         if (isWeaponSetShortcut) {
           const previousMode = useWebPobStore.getState().treePaintMode;
           const clickMode = resolveClickTreePaintMode({
@@ -3301,40 +3205,8 @@ export function PassiveTreeCanvas() {
   const masteryModalNode = resolveDisplayNodeById(masteryModalNodeId);
   const attrModalNode = resolveDisplayNodeById(attrModalNodeId);
   const isNodeAllocated = (node: PassiveNode) => sharedSet.has(node.id) || set1Set.has(node.id) || set2Set.has(node.id) || set3Set.has(node.id) || (build.tree.clusterNodeIds ?? []).includes(node.id) || Boolean(clusterNodeById.get(node.id)?.allocated) || (node.kind === 'mastery' && Boolean(build.tree.masteryEffects[node.id]));
-  const effectiveAttributeChoice = (node: PassiveNode) => isPoe2SelectableAttributeNode(node, build.game) && timelessAnnotations.get(node.id)?.mode !== 'replace' && !build.tree.nodeOverrides?.[node.id]
+  const effectiveAttributeChoice = (node: PassiveNode) => isPoe2SelectableAttributeNode(node, build.game) && !build.tree.nodeOverrides?.[node.id]
     ? build.tree.attributeOverrides?.[node.id] : undefined;
-
-  const formatTimelessJewelLabel = (ann: TimelessNodeAnnotation): string => {
-    if (locale === 'zh-TW') {
-      return ann.jewelNameZh ? toTraditionalZh(ann.jewelNameZh) : ann.jewelName;
-    }
-    if (locale === 'zh-CN') {
-      return ann.jewelNameZh ?? ann.jewelName;
-    }
-    return ann.jewelName;
-  };
-
-  const formatTimelessNewName = (ann: TimelessNodeAnnotation): string | undefined => {
-    if (locale === 'zh-TW') {
-      if (ann.newNameZh) return toTraditionalZh(ann.newNameZh);
-      return ann.newNameEn ? `永恆替換天賦（${ann.newNameEn}）` : undefined;
-    }
-    if (locale === 'zh-CN') {
-      if (ann.newNameZh) return ann.newNameZh;
-      return ann.newNameEn ? `永恒替换天赋（${ann.newNameEn}）` : undefined;
-    }
-    return ann.newNameEn;
-  };
-
-  const formatTimelessStats = (ann: TimelessNodeAnnotation): string[] => {
-    if (locale === 'zh-TW' && ann.statsZh && ann.statsZh.length > 0) {
-      return ann.statsZh.map((s) => toTraditionalZh(s));
-    }
-    if (locale === 'zh-CN' && ann.statsZh && ann.statsZh.length > 0) {
-      return ann.statsZh;
-    }
-    return ann.stats.map((s) => localizeStatLine(s, locale));
-  };
 
   const formatLocalizedStatLines = (stats: string[], statsZh?: string[], statsZhTw?: string[]): string[] => {
     if (locale === 'zh-TW') {
@@ -3378,43 +3250,33 @@ export function PassiveTreeCanvas() {
   };
 
   const resolveEffectiveNodeDisplay = (node: PassiveNode) => {
-    const timelessAnn = timelessAnnotations.get(node.id);
-    const isTimelessReplace = timelessAnn?.mode === 'replace';
-    const override = !isTimelessReplace ? build.tree.nodeOverrides?.[node.id] : undefined;
+    const override = build.tree.nodeOverrides?.[node.id];
     const chosenAttr = effectiveAttributeChoice(node);
     const attributeDisplay = chosenAttr ? formatPoe2ChosenAttributeDisplay(node, chosenAttr, locale) : undefined;
     const selectedVariant =
-      !isTimelessReplace && !override && !chosenAttr && build.game === 'poe2'
+      !override && !chosenAttr && build.game === 'poe2'
         ? getSelectedPassiveVariantEffect(node, build.tree.masteryEffects?.[node.id])
         : undefined;
-    const title = isTimelessReplace
-      ? (formatTimelessNewName(timelessAnn) ?? localizeText(node.name, locale))
-      : override
-        ? overrideLabel(override, locale)
-        : selectedVariant
-          ? `${localizeText(node.name, locale)} — ${localizeText(selectedVariant.name, locale)}`
-          : localizeText(node.name, locale);
-    const secondaryTitle = isTimelessReplace
-      ? (timelessAnn.newNameZh && timelessAnn.newNameEn && timelessAnn.newNameZh !== timelessAnn.newNameEn
-          ? uiText(locale, timelessAnn.newNameEn, timelessAnn.newNameZh)
-          : null)
-      : override
-        ? uiText(
-            locale,
-            `原天赋：${localizeText(node.name, locale)}`,
-            `Original: ${localizeText(node.name, locale)}`,
-            `原天賦：${localizeText(node.name, locale)}`,
-          )
-        : selectedVariant
-          ? (selectedVariant.name.zh !== selectedVariant.name.en
-              ? uiText(locale, selectedVariant.name.en, selectedVariant.name.zh)
-              : null)
-          : (node.name.zh !== node.name.en
-              ? uiText(locale, node.name.en, node.name.zh)
-              : null);
+    const title = override
+      ? overrideLabel(override, locale)
+      : selectedVariant
+        ? `${localizeText(node.name, locale)} — ${localizeText(selectedVariant.name, locale)}`
+        : localizeText(node.name, locale);
+    const secondaryTitle = override
+      ? uiText(
+          locale,
+          `原天赋：${localizeText(node.name, locale)}`,
+          `Original: ${localizeText(node.name, locale)}`,
+          `原天賦：${localizeText(node.name, locale)}`,
+        )
+      : selectedVariant
+        ? (selectedVariant.name.zh !== selectedVariant.name.en
+            ? uiText(locale, selectedVariant.name.en, selectedVariant.name.zh)
+            : null)
+        : (node.name.zh !== node.name.en
+            ? uiText(locale, node.name.en, node.name.zh)
+            : null);
     return {
-      timelessAnn,
-      isTimelessReplace,
       override,
       chosenAttr,
       title: attributeDisplay?.title ?? title,
@@ -3435,7 +3297,7 @@ export function PassiveTreeCanvas() {
       setTooltipHeight(measured);
     }
     setTooltipOverflowing(el.scrollHeight > el.clientHeight + 1);
-  }, [hoveredNodeId, timelessAnnotations, hoveredPower, locale, build.tree.nodeOverrides, build.tree.attributeOverrides, build.tree.masteryEffects]);
+  }, [hoveredNodeId, hoveredPower, locale, build.tree.nodeOverrides, build.tree.attributeOverrides, build.tree.masteryEffects]);
 
   useEffect(() => {
     return () => {
@@ -3457,7 +3319,6 @@ export function PassiveTreeCanvas() {
     <div className="space-y-1 border-b border-[#2d3650] pb-1">
       <div className="px-2 py-1 text-[10px] text-zinc-400">{uiText(locale, '工艺与珠宝', 'Craft & Jewels', '工藝與珠寶')}</div>
       {build.game === 'poe2' && <button type="button" role={menu ? 'menuitem' : undefined} data-testid="open-poe2-jewel-workshop-btn" onClick={() => { closeTreeTools(); setWorkshopSocket(0); }} className={toolItemClass + ' text-purple-200'}>{uiText(locale, 'PoE 2 特殊珠宝工坊', 'PoE 2 Jewel Workshop', 'PoE 2 特殊珠寶工坊')}</button>}
-      {build.game === 'poe1' && <button type="button" role={menu ? 'menuitem' : undefined} data-testid="open-timeless-finder-btn" onClick={() => { closeTreeTools(); setFinderSocket(0); }} className={toolItemClass + ' text-amber-200'}>{t(locale, 'timeless.open')}</button>}
       <button type="button" role={menu ? 'menuitem' : undefined} data-testid="tree-open-anoint-btn" onClick={() => { closeTreeTools(); setAnointOpen(true); }} className={toolItemClass + ' text-amber-200'}>{plannerText(locale, 'Anoint', '涂油', '塗油')}</button>
       {build.game === 'poe1' && <button type="button" role={menu ? 'menuitem' : undefined} data-testid="open-tattoo-modal-btn" onClick={() => { closeTreeTools(); setTattooOpen(true); }} className={toolItemClass + ' text-teal-200'}>{plannerText(locale, 'Tattoo / Runegraft', '纹身 / 符文嫁接', '紋身 / 符文嫁接')}</button>}
     </div>
@@ -3474,7 +3335,6 @@ export function PassiveTreeCanvas() {
       {workshopSocket !== null && build.game === 'poe2' && <Suspense fallback={null}><Poe2Workshop socketNodeId={workshopSocket || undefined} onClose={closeWorkshop} onOpenPicker={nodeId => { setWorkshopSocket(null); setJewelModalNodeId(nodeId); }} /></Suspense>}
       {anointOpen && <Suspense fallback={null}><AnointSelectorModal onClose={closeAnoint} /></Suspense>}
       {tattooOpen && build.game === 'poe1' && <Suspense fallback={null}><TattooNodeModal onClose={closeTattoo} /></Suspense>}
-      {finderSocket !== null && build.game === 'poe1' && <Suspense fallback={null}><TimelessFinder socketNodeId={finderSocket || undefined} onClose={closeFinder} /></Suspense>}
       {endgameBuilderSocket !== null && build.game === 'poe1' && <Suspense fallback={null}><EndgameJewelBuilder socketNodeId={endgameBuilderSocket || undefined} onClose={closeEndgameBuilder} /></Suspense>}
       <canvas
         ref={canvasRef}
@@ -4643,17 +4503,6 @@ export function PassiveTreeCanvas() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setJewelModalTab('timeless')}
-                  className={`px-3 py-1 rounded border cursor-pointer ${
-                    jewelModalTab === 'timeless'
-                      ? 'bg-purple-500/20 border-purple-400/60 text-purple-200 font-semibold'
-                      : 'bg-[#121623] border-[#262d40] text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  {uiText(locale, '永恒珠宝 (军团基石)', 'Timeless Jewels', '永恆珠寶 (軍團基石)')}
-                </button>
-                <button
-                  type="button"
                   data-testid="jewel-modal-open-endgame-builder-btn"
                   onClick={() => {
                     setEndgameBuilderSocket(jewelModalNodeId);
@@ -4713,88 +4562,7 @@ export function PassiveTreeCanvas() {
                 );
               })()}
 
-            {jewelModalTab === 'timeless' && build.game === 'poe1' ? (
-              <div className="space-y-2 text-xs">
-                <button type="button" onClick={() => { setFinderSocket(jewelModalNodeId); setJewelModalNodeId(null); }} className="max-w-full rounded border border-amber-500/40 px-3 py-2 text-amber-200">{t(locale, 'timeless.open')}</button>
-                <div className="text-[11px] text-zinc-400">
-                  {uiText(locale, '选择经典军团永恒珠宝与征服者核心基石（直接生效于当前计算）:', 'Choose an iconic Timeless Jewel & Conqueror Keystone (applies live to calculations):')}
-                </div>
-                <div className="space-y-1.5 max-h-72 overflow-y-auto">
-                  {[
-                    {
-                      name: 'Glorious Vanity (Doryani)',
-                      nameZh: '荣耀幻景 · 多里亚尼 (堕落之魂)',
-                      desc: 'Corrupted Soul — Gain 15% of Maximum Life as Extra Maximum Energy Shield',
-                      descZh: '堕落之魂 — 获得等同于最大生命 15% 的额外最大能量护盾',
-                      explicits: ['Corrupted Soul'],
-                    },
-                    {
-                      name: 'Glorious Vanity (Xibaqua)',
-                      nameZh: '荣耀幻景 · 希巴夸 (血肉神圣)',
-                      desc: 'Divine Flesh — +5% max Chaos Res, 50% Elemental Damage taken as Chaos',
-                      descZh: '血肉神圣 — 混沌抗性上限 +5%，50% 元素承伤转为混沌伤害',
-                      explicits: ['Divine Flesh'],
-                    },
-                    {
-                      name: 'Militant Faith (Dominus)',
-                      nameZh: '军团信仰 · 多米纳斯 (内在信念)',
-                      desc: 'Inner Conviction — 3% more Spell Damage per Power Charge',
-                      descZh: '内在信念 — 每个暴击球使法术伤害总增 3%',
-                      explicits: ['Inner Conviction'],
-                    },
-                    {
-                      name: 'Lethal Pride (Kaom)',
-                      nameZh: '致命骄傲 · 卡鲁 (力量与双倍伤害)',
-                      desc: '+20 Strength, 10% chance to deal Double Damage, 10% increased maximum Life',
-                      descZh: '+20 力量、10% 几率造成双倍伤害、最大生命提高 10%',
-                      explicits: [
-                        '+20 to Strength',
-                        '10% chance to deal Double Damage',
-                        '10% increased maximum Life',
-                      ],
-                    },
-                    {
-                      name: 'Brutal Restraint (Balbala)',
-                      nameZh: '残酷约束 · 巴尔巴拉 (敏捷与速度)',
-                      desc: '+20 Dexterity, 8% increased Movement Speed, 12% increased Attack and Cast Speed',
-                      descZh: '+20 敏捷、移动速度提高 8%、攻击与施法速度提高 12%',
-                      explicits: [
-                        '+20 to Dexterity',
-                        '8% increased Movement Speed',
-                        '12% increased Attack and Cast Speed',
-                      ],
-                    },
-                  ].map((tj) => (
-                    <button
-                      key={tj.name}
-                      type="button"
-                      onClick={() => {
-                        socketJewel(jewelModalNodeId, {
-                          id: `timeless_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-                          name: tj.name,
-                          nameZh: tj.nameZh,
-                          baseName: 'Timeless Jewel',
-                          rarity: 'UNIQUE',
-                          slotType: 'Any',
-                          quality: 0,
-                          implicits: [],
-                          explicits: tj.explicits,
-                        });
-                        setJewelModalNodeId(null);
-                      }}
-                      className="w-full text-left rounded p-2.5 bg-[#110e1c] hover:bg-[#1a152c] border border-purple-500/35 cursor-pointer"
-                    >
-                      <div className="font-semibold text-purple-200">
-                        {uiText(locale, tj.nameZh, tj.name)}
-                      </div>
-                      <div className="text-[11px] text-indigo-200/80 mt-0.5">
-                        {uiText(locale, tj.descZh, tj.desc)}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ) : jewelModalTab === 'cluster' && build.game === 'poe1' ? (
+            {jewelModalTab === 'cluster' && build.game === 'poe1' ? (
               <div className="space-y-3 text-xs">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <label className="space-y-1">
@@ -5007,11 +4775,11 @@ export function PassiveTreeCanvas() {
                     className="w-full rounded border border-cyan-500/40 bg-cyan-950/30 hover:bg-cyan-900/40 px-3 py-2 text-left text-xs font-medium text-cyan-200 cursor-pointer"
                   >
                     {locale === 'zh-TW'
-                      ? '✦ 打開 PoE 2 特殊珠寶工坊（從無到有 / 可控變形 / 逆暗 / 永恆珠寶…）'
+                      ? '✦ 打開 PoE 2 特殊珠寶工坊（從無到有 / 可控變形 / 逆暗…）'
                       : uiText(
                           locale,
-                          '✦ 打开 PoE 2 特殊珠宝工坊（从无到有 / 可控变形 / 逆暗 / 永恒珠宝…）',
-                          '✦ Open PoE 2 Special Jewel Workshop (From Nothing / Controlled Metamorphosis / Timeless…)',
+                          '✦ 打开 PoE 2 特殊珠宝工坊（从无到有 / 可控变形 / 逆暗…）',
+                          '✦ Open PoE 2 Special Jewel Workshop (From Nothing / Controlled Metamorphosis / Against the Darkness…)',
                         )}
                   </button>
                 )}
@@ -5281,11 +5049,9 @@ export function PassiveTreeCanvas() {
         </div>
       )}
 
-      {/* Rich Bilingual Hover Tooltip with Live Node Power Delta & Timeless Jewel Annotations */}
+      {/* Rich Bilingual Hover Tooltip with Live Node Power Delta */}
       {hoveredNode && !masteryModalNode && (() => {
         const {
-          timelessAnn,
-          isTimelessReplace,
           override,
           chosenAttr,
           title: displayTitle,
@@ -5321,13 +5087,7 @@ export function PassiveTreeCanvas() {
               e.stopPropagation();
             }
           }}
-          className={`${tooltipOverflowing ? 'pointer-events-auto' : 'pointer-events-none'} hidden md:block absolute z-30 w-80 overflow-y-auto rounded-md border bg-[#0e111a]/95 shadow-2xl p-3 text-xs backdrop-blur-sm ${
-            isTimelessReplace
-              ? 'border-purple-400/60'
-              : timelessAnn
-                ? 'border-amber-400/65'
-                : 'border-amber-500/45'
-          }`}
+          className={`${tooltipOverflowing ? 'pointer-events-auto' : 'pointer-events-none'} hidden md:block absolute z-30 w-80 overflow-y-auto rounded-md border border-amber-500/45 bg-[#0e111a]/95 shadow-2xl p-3 text-xs backdrop-blur-sm`}
           style={{
             left: tooltipLeft,
             top: tooltipTop,
@@ -5335,27 +5095,12 @@ export function PassiveTreeCanvas() {
           }}
         >
           {orderBadgePill(hoveredNode.id)}
-          {timelessAnn && isTimelessReplace && (
-            <div
-              data-testid="timeless-tooltip-badge"
-              className="mb-1.5 inline-flex items-center gap-1 rounded border border-purple-400/50 bg-purple-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-purple-200 max-w-full truncate"
-            >
-              <span>
-                {uiText(
-                  locale,
-                  `✦ 永恒珠宝替换 · ${formatTimelessJewelLabel(timelessAnn)}`,
-                  `✦ Timeless Replaced · ${formatTimelessJewelLabel(timelessAnn)}`,
-                  `✦ 永恆珠寶替換 · ${formatTimelessJewelLabel(timelessAnn)}`,
-                )}
-              </span>
-            </div>
-          )}
 
           <div className="flex items-center justify-between gap-2 border-b border-[#262d40] pb-1.5 mb-2">
             <div className="min-w-0">
               <div
                 className={`font-bold text-sm truncate ${
-                  isTimelessReplace ? 'text-purple-200' : chosenAttr ? ATTRIBUTE_TEXT_CLASS[chosenAttr] : 'text-amber-200'
+                  chosenAttr ? ATTRIBUTE_TEXT_CLASS[chosenAttr] : 'text-amber-200'
                 }`}
               >
                 {displayTitle}
@@ -5370,30 +5115,7 @@ export function PassiveTreeCanvas() {
           </div>
 
           <div className={`space-y-1 ${chosenAttr ? ATTRIBUTE_TEXT_CLASS[chosenAttr] : 'text-sky-200/95'}`}>
-            {timelessAnn && isTimelessReplace ? (
-              <div data-testid="timeless-tooltip-section" className="space-y-2">
-                <div className="space-y-1 text-purple-200 font-medium">
-                  {formatTimelessStats(timelessAnn).map((stat, idx) => (
-                    <div key={idx}>• {stat}</div>
-                  ))}
-                </div>
-                <div className="pt-1.5 border-t border-[#262d40]/80 text-[11px] text-zinc-400 space-y-0.5">
-                  <div className="text-[10px] text-zinc-500">
-                    {uiText(
-                      locale,
-                      `原天赋：${localizeText(hoveredNode.name, locale)}`,
-                      `Original: ${localizeText(hoveredNode.name, locale)}`,
-                      `原天賦：${localizeText(hoveredNode.name, locale)}`,
-                    )}
-                  </div>
-                  {getDisplayStats(hoveredNode).map((stat, idx) => (
-                    <div key={idx} className="line-through decoration-zinc-600/70">
-                      • {stat}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : override ? (
+            {override ? (
               <div className="text-teal-200 space-y-0.5"><p className="font-medium">{overrideLabel(override, locale)}</p>{override.stats.map((stat, index) => <p key={index}>• {overrideStatLabel(stat, locale)}</p>)}</div>
             ) : hoveredNode.kind === 'mastery' ? (
               <div className="text-sky-300">
@@ -5432,27 +5154,6 @@ export function PassiveTreeCanvas() {
                 ))
               );
             })()}
-
-            {timelessAnn && timelessAnn.mode === 'add' && (
-              <div
-                data-testid="timeless-tooltip-section"
-                className="mt-2 rounded border border-amber-400/45 bg-amber-500/12 px-2 py-1.5 space-y-0.5"
-              >
-                <div className="text-[10px] font-semibold text-amber-300">
-                  {uiText(
-                    locale,
-                    `✦ 永恒珠宝附加效果 · ${formatTimelessJewelLabel(timelessAnn)}`,
-                    `✦ Timeless Added · ${formatTimelessJewelLabel(timelessAnn)}`,
-                    `✦ 永恆珠寶附加效果 · ${formatTimelessJewelLabel(timelessAnn)}`,
-                  )}
-                </div>
-                {formatTimelessStats(timelessAnn).map((stat, idx) => (
-                  <div key={idx} className="text-amber-100">
-                    + {stat}
-                  </div>
-                ))}
-              </div>
-            )}
 
             {hoveredNode.kind === 'start' && activeAlternateStartSet.has(hoveredNode.id) && <p
               data-testid="alternate-class-start-unlocked" className="rounded border border-amber-500/50 bg-amber-950/30 p-2 text-xs text-amber-200">
@@ -5548,7 +5249,7 @@ export function PassiveTreeCanvas() {
           )}
           {isNodeAllocated(hoveredNode) && hoveredNode.kind !== 'start' && (
             <div className="text-[10px] text-zinc-400 pt-1.5 border-t border-[#262d40]/80">
-              {isPoe2SelectableAttributeNode(hoveredNode, build.game) && !isTimelessReplace && !override
+              {isPoe2SelectableAttributeNode(hoveredNode, build.game) && !override
                 ? uiText(locale, '点击切换力量/敏捷/智慧 · Ctrl/⌘ + 点击取消分配', 'Click to switch Str/Dex/Int · Ctrl/⌘ + Click to unallocate', '點擊切換力量/敏捷/智慧 · Ctrl/⌘ + 點擊取消配置')
                 : hoveredNode.kind === 'mastery' || hoveredNode.kind === 'jewel'
                   ? uiText(locale, '点击打开配置 · Ctrl/⌘ + 点击取消分配', 'Click to configure · Ctrl/⌘ + Click to unallocate', '點擊開啟配置 · Ctrl/⌘ + 點擊取消配置')
@@ -5559,8 +5260,8 @@ export function PassiveTreeCanvas() {
         );
       })()}
 
-      {/* Mobile Tap Node Detail Card (shares effective override + Timeless Jewel resolution with Desktop) */}
-      {attrModalNode && isPoe2SelectableAttributeNode(attrModalNode, build.game) && timelessAnnotations.get(attrModalNode.id)?.mode !== 'replace' && !build.tree.nodeOverrides?.[attrModalNode.id] && (
+      {/* Mobile Tap Node Detail Card (shares effective override resolution with Desktop) */}
+      {attrModalNode && isPoe2SelectableAttributeNode(attrModalNode, build.game) && !build.tree.nodeOverrides?.[attrModalNode.id] && (
         <div className="fixed inset-0 z-50 hidden md:flex items-center justify-center bg-black/65 p-4" onClick={() => setAttrModalNodeId(null)}>
           <div role="dialog" aria-modal="true" aria-labelledby="poe2-attribute-picker-title" data-testid="poe2-attribute-picker-modal" className="w-full max-w-sm rounded-lg border border-amber-500/40 bg-[#10141f] p-4 shadow-2xl" onClick={event => event.stopPropagation()}>
             <div className="mb-4 flex items-center justify-between gap-3">
@@ -5580,8 +5281,6 @@ export function PassiveTreeCanvas() {
       )}
       {mobileInspectedNode && !masteryModalNode && jewelModalNodeId === null && (() => {
         const {
-          timelessAnn,
-          isTimelessReplace,
           override,
           chosenAttr,
           title: displayTitle,
@@ -5591,43 +5290,18 @@ export function PassiveTreeCanvas() {
           <div
             data-testid="mobile-node-detail-card"
             className={`md:hidden absolute left-2 right-2 ${treeCompareEnabled ? 'bottom-14' : 'bottom-2'} z-30 max-w-full rounded-lg border bg-[#0e111a]/95 p-3 text-xs shadow-2xl backdrop-blur-sm space-y-1.5 ${
-              isTimelessReplace
-                ? 'border-purple-400/60'
-                : timelessAnn
-                  ? 'border-amber-400/65'
-                  : override
-                    ? 'border-teal-400/60'
-                    : 'border-amber-500/45'
+              override ? 'border-teal-400/60' : 'border-amber-500/45'
             }`}
           >
             {orderBadgePill(mobileInspectedNode.id)}
-            {timelessAnn && isTimelessReplace && (
-              <div className="inline-flex items-center gap-1 rounded border border-purple-400/50 bg-purple-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-purple-200 max-w-full truncate">
-                {uiText(
-                  locale,
-                  `✦ 永恒珠宝替换 · ${formatTimelessJewelLabel(timelessAnn)}`,
-                  `✦ Timeless Replaced · ${formatTimelessJewelLabel(timelessAnn)}`,
-                  `✦ 永恆珠寶替換 · ${formatTimelessJewelLabel(timelessAnn)}`,
-                )}
-              </div>
-            )}
             <div className="flex items-start justify-between gap-2 border-b border-[#262d40] pb-1">
               <div className="min-w-0">
-                <div className={`font-bold text-sm truncate ${isTimelessReplace ? 'text-purple-200' : override ? 'text-teal-200' : chosenAttr ? ATTRIBUTE_TEXT_CLASS[chosenAttr] : 'text-amber-200'}`}>
+                <div className={`font-bold text-sm truncate ${override ? 'text-teal-200' : chosenAttr ? ATTRIBUTE_TEXT_CLASS[chosenAttr] : 'text-amber-200'}`}>
                   {displayTitle}
                 </div>
-                {isTimelessReplace ? (
-                  <div className="text-[10px] text-zinc-400 truncate">
-                    {uiText(
-                      locale,
-                      `原天赋：${localizeText(mobileInspectedNode.name, locale)}`,
-                      `Original: ${localizeText(mobileInspectedNode.name, locale)}`,
-                      `原天賦：${localizeText(mobileInspectedNode.name, locale)}`,
-                    )}
-                  </div>
-                ) : displaySecondaryTitle ? (
+                {displaySecondaryTitle && (
                   <div className="text-[10px] text-zinc-400 truncate">{displaySecondaryTitle}</div>
-                ) : null}
+                )}
               </div>
               <button
                 type="button"
@@ -5639,59 +5313,18 @@ export function PassiveTreeCanvas() {
               </button>
             </div>
             <div className={`max-h-40 overflow-y-auto space-y-1 ${chosenAttr ? ATTRIBUTE_TEXT_CLASS[chosenAttr] : 'text-sky-200/95'}`}>
-              {timelessAnn && isTimelessReplace ? (
-                <div data-testid="mobile-timeless-tooltip-section" className="space-y-1.5">
-                  <div className="space-y-0.5 text-purple-200 font-medium">
-                    {formatTimelessStats(timelessAnn).map((stat, idx) => (
-                      <div key={idx} className="break-words">• {stat}</div>
-                    ))}
-                  </div>
-                  {getDisplayStats(mobileInspectedNode).length > 0 && (
-                    <div className="pt-1 border-t border-[#262d40]/80 text-[11px] text-zinc-400 space-y-0.5">
-                      {getDisplayStats(mobileInspectedNode).map((stat, idx) => (
-                        <div key={idx} className="line-through decoration-zinc-600/70 break-words">
-                          • {stat}
-                        </div>
-                      ))}
-                    </div>
-                  )}
+              {override ? (
+                <div data-testid="mobile-node-override-section" className="text-teal-200 space-y-0.5">
+                  {override.stats.map((stat, idx) => (
+                    <div key={idx} className="break-words">• {overrideStatLabel(stat, locale)}</div>
+                  ))}
                 </div>
               ) : (
-                <>
-                  {override ? (
-                    <div data-testid="mobile-node-override-section" className="text-teal-200 space-y-0.5">
-                      {override.stats.map((stat, idx) => (
-                        <div key={idx} className="break-words">• {overrideStatLabel(stat, locale)}</div>
-                      ))}
-                    </div>
-                  ) : (
-                    getDisplayStats(mobileInspectedNode).map((stat, idx) => (
-                      <div key={idx} className="break-words">• {stat}</div>
-                    ))
-                  )}
-                  {timelessAnn && timelessAnn.mode === 'add' && (
-                    <div
-                      data-testid="mobile-timeless-tooltip-section"
-                      className="mt-1.5 rounded border border-amber-400/45 bg-amber-500/12 px-2 py-1 space-y-0.5"
-                    >
-                      <div className="text-[10px] font-semibold text-amber-300">
-                        {uiText(
-                          locale,
-                          `✦ 永恒珠宝附加效果 · ${formatTimelessJewelLabel(timelessAnn)}`,
-                          `✦ Timeless Added · ${formatTimelessJewelLabel(timelessAnn)}`,
-                          `✦ 永恆珠寶附加效果 · ${formatTimelessJewelLabel(timelessAnn)}`,
-                        )}
-                      </div>
-                      {formatTimelessStats(timelessAnn).map((stat, idx) => (
-                        <div key={idx} className="text-amber-100 break-words">
-                          + {stat}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </>
+                getDisplayStats(mobileInspectedNode).map((stat, idx) => (
+                  <div key={idx} className="break-words">• {stat}</div>
+                ))
               )}
-              {isNodeAllocated(mobileInspectedNode) && !isTimelessReplace && !override && isPoe2SelectableAttributeNode(mobileInspectedNode, build.game) && (
+              {isNodeAllocated(mobileInspectedNode) && !override && isPoe2SelectableAttributeNode(mobileInspectedNode, build.game) && (
                 <div className="flex flex-wrap gap-1.5 pt-2">
                   {ATTRIBUTE_CHOICES.map(choice => (
                     <button key={choice} type="button" data-testid={`mobile-attr-choice-${choice}`} aria-pressed={chosenAttr === choice} onClick={() => setAttributeOverride(mobileInspectedNode.id, choice)} className={`rounded-full border border-current/30 px-2 py-1 hover:bg-white/10 ${ATTRIBUTE_TEXT_CLASS[choice]}`}>

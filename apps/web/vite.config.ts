@@ -3,7 +3,6 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
-import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { localEdgeRoutesPlugin } from './tooling/localEdgeRoutes';
 
@@ -16,27 +15,6 @@ function readGit(cmd: string, fallback: string): string {
   } catch {
     return fallback;
   }
-}
-
-function timelessR2Development(): Plugin {
-  const middleware = (req: IncomingMessage, res: ServerResponse, next: () => void) => {
-    if (!req.url?.startsWith('/api/timeless-lut/')) return next();
-    const directory = process.env.WEBPOB_TIMELESS_R2_DIR;
-    if (!directory) { res.statusCode = 404; res.end('Not found'); return; }
-    const key = req.url.split('?')[0]!.slice('/api/timeless-lut/'.length);
-    if (!/^(gv|abyss-(?:tecrod|ulaman|kurgal|amanamu|zorath))\/[a-z0-9-]+\.bin$/.test(key)) { res.statusCode = 400; res.end('Invalid key'); return; }
-    const stream = fs.createReadStream(path.join(directory, key));
-    stream.on('error', () => { res.statusCode = 404; res.end('Not found'); });
-    stream.on('open', () => {
-      res.setHeader('Content-Type', 'application/octet-stream');
-      res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
-      if (req.method === 'HEAD') { stream.destroy(); res.end(); } else stream.pipe(res);
-    });
-  };
-  return { name: 'timeless-r2-development', configureServer(server) { server.middlewares.use(middleware); },
-    configurePreviewServer(server) { server.middlewares.use(middleware); } };
 }
 
 const appVersion: string =
@@ -200,7 +178,6 @@ export default defineConfig(({ mode }) => {
       tailwindcss(),
       localEdgeRoutesPlugin(versionJson),
       dataCdnHtmlHintPlugin,
-      timelessR2Development(),
     ],
     worker: {
       format: 'es',

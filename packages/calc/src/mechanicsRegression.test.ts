@@ -5521,38 +5521,6 @@ Implicits: 2
       });
       expect(zeroEsOut.defence.energyShield).toBe(0);
       expect(zeroEsOut.defence.armourDefendPct).toBeUndefined();
-
-      // PoE 2 Heroic Tragedy (Vorana -> Circular Teaching) must NOT block HaveEnergyShield / ArmourDefendPct
-      const voranaJewel = {
-        id: 'j_vorana_poe2',
-        name: 'Heroic Tragedy',
-        baseName: 'Timeless Jewel',
-        rarity: 'UNIQUE' as const,
-        slotType: 'Any' as const,
-        quality: 0,
-        implicits: [],
-        explicits: [
-          'Remembrancing 5839 songworthy deeds by the line of Vorana',
-          'Passives in radius are Conquered by the Kalguur',
-        ],
-      };
-      const withVorana = makeDecreeBuild([
-        '+5% to Maximum Chaos Resistance',
-        'Convert 1% of maximum Life to twice as much Armour per 1% Chaos Resistance above 0%',
-        'Defend with 212% of Armour while you have Energy Shield',
-        'Damage over Time cannot bypass your Energy Shield',
-      ]);
-      const voranaOut = calculateBuild({
-        ...withVorana,
-        items: { ...withVorana.items, [voranaJewel.id]: voranaJewel },
-        tree: {
-          ...withVorana.tree,
-          allocatedNodeIds: [...new Set([...withVorana.tree.allocatedNodeIds, 26196, 11420])],
-          socketedJewels: { 26196: voranaJewel.id },
-        },
-      });
-      expect(voranaOut.defence.energyShield).toBeGreaterThan(0);
-      expect(voranaOut.defence.armourDefendPct).toBe(212);
     });
 
     it('supports PoE 2 Sigil of Power stages 0 (disabled), 1 (default), and 4 (max)', () => {

@@ -74,7 +74,7 @@ export function classifyBreakdownSourceCategory(rawSource: string): BreakdownSou
     return 'gear';
   }
   if (
-    /^(?:Tree:|Ascendancy:|Mastery:|Anoint:|Keystone:|Cluster (?:Notable|Small)|Jewel\s*\(|Timeless Jewel|Class:)/i.test(s)
+    /^(?:Tree:|Ascendancy:|Mastery:|Anoint:|Keystone:|Cluster (?:Notable|Small)|Jewel\s*\(|Class:)/i.test(s)
   ) {
     return 'tree';
   }
@@ -969,13 +969,6 @@ function localizeCoreSource(
       }
     }
     return `${uiText(locale, '珠宝', 'Jewel', '珠寶')}: ${locJewel}`;
-  }
-
-  if (core.startsWith('Timeless Jewel (')) {
-    return core.replace(
-      /^Timeless Jewel \(/,
-      `${uiText(locale, '永恒珠宝', 'Timeless Jewel', '永恆珠寶')} (`,
-    );
   }
 
   const mChargesPlain = core.match(/^(Power|Frenzy|Endurance) Charges?\s*\((\d+)\)$/i);

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Computes deterministic 10-char SHA-256 content hashes for every static asset
- * under `apps/web/public/data/` (excluding `manifest.json` itself and local-only `timeless-r2/`)
+ * under `apps/web/public/data/` (excluding `manifest.json` itself)
  * and writes/verifies `manifest.hashes` in `apps/web/public/data/manifest.json`.
  */
 import crypto from 'node:crypto';
@@ -22,7 +22,7 @@ export function computeDataDirHashes(dataDir = DEFAULT_DATA_DIR) {
     for (const entry of entries) {
       if (entry.name.startsWith('.')) continue;
       const relPath = prefix ? `${prefix}/${entry.name}` : entry.name;
-      if (relPath === 'manifest.json' || relPath === 'timeless-r2' || relPath.startsWith('timeless-r2/')) {
+      if (relPath === 'manifest.json') {
         continue;
       }
       const absPath = path.join(currentDir, entry.name);

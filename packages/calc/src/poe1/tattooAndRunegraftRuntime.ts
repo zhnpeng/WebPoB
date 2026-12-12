@@ -3,13 +3,13 @@ import { ModFlag, type Build, type Item, type Mod, type PassiveTreeData } from '
 import { getJewelRadiusPx, resolveActiveSocketedJewels, scaleStatLineNumeric } from '../jewelAndTreeSetup.js';
 import { parseModLines } from '../modParser.js';
 import {
+  canonicalCapitalize,
   getAllocatedNodesInRadius,
   mkMod,
   resolveRadiusLabelFromItem,
   scaleStatLineDelta,
   stripPobTags,
 } from '../timelessRuntimeHelpers.js';
-import { canonicalCapitalize } from '../timelessTreeRuntime.js';
 import { hydratePoe1NodeOverrides } from './tattooPassivesData.js';
 const KNOWN_KARUI_TRIBES: readonly string[] = [
   'Ramako',
@@ -55,7 +55,7 @@ export interface EvaluateTattoosAndRunegraftsOptions {
    * Defaults to `false`.
    */
   skipNativelyParsedRunegraftStats?: boolean;
-  /** Nodes whose original overrides are suppressed by Timeless conquest. */
+  /** Nodes whose original overrides are suppressed by radius jewels (e.g. Unnatural Instinct). */
   suppressedNodeIds?: ReadonlySet<number>;
 }
 

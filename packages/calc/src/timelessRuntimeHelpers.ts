@@ -1,4 +1,4 @@
-/** Shared Timeless/Tattoo item normalization, radius and path graph primitives. */
+/** Shared Tattoo/Rune item normalization and radius primitives. */
 import {
   type Item,
   type Mod,
@@ -119,28 +119,6 @@ export function getAllocatedNodesInRadius(
   return out;
 }
 
-/** Upstream path ignores jewel/keystone/class roots. An allocated connection wins over an unallocated shortcut. */
-export function resolveTimelessZorathPath(tree: PassiveTreeData, socketNodeId: number, classId?: string, allocatedNodeIds?: Iterable<number>, options?: { requireAllocatedPath?: boolean }): number[] {
-  const starts = Object.values(tree.nodes).filter(n => n.kind === 'start' && !n.ascendancyId && (!classId || n.classStartId?.toLowerCase() === classId.toLowerCase()));
-  const roots = new Set(starts.map(n => n.id));
-  const allocated = new Set(allocatedNodeIds ?? []);
-  const walk = (restricted: boolean): number[] | null => {
-    const parents = new Map<number, number>([[socketNodeId, -1]]), queue = [socketNodeId];
-    for (let i = 0; i < queue.length; i++) {
-      const id = queue[i]!;
-      if (roots.has(id)) {
-        const result: number[] = []; let current = id;
-        while (current !== -1) { const node = tree.nodes[current]; if (node && !['start', 'jewel', 'keystone', 'mastery'].includes(node.kind)) result.push(current); current = parents.get(current) ?? -1; }
-        return result;
-      }
-      for (const next of tree.nodes[id]?.adjacent ?? []) {
-        const node = tree.nodes[next];
-        if (!node || node.ascendancyId || next >= 65536 || parents.has(next) || (restricted && !allocated.has(next) && !roots.has(next))) continue;
-        parents.set(next, id); queue.push(next);
-      }
-    }
-    return null;
-  };
-  if (options?.requireAllocatedPath) return allocated.has(socketNodeId) ? (walk(true) ?? []) : [];
-  return (allocated.has(socketNodeId) ? walk(true) : null) ?? walk(false) ?? [];
+export function canonicalCapitalize(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
 }

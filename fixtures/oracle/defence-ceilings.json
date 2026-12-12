@@ -28,10 +28,6 @@
   "poe1_keystone_eb_mom_witch": {"TotalEHP":22.243},
   "poe1_w11w3_infusion-on": {"TotalEHP":11.958,"PhysicalMaximumHitTaken":12.053,"ElementalMaximumHitTaken":12.055},
   "poe1_v054_p90_runegraft_local_ward_percentstat": {"TotalEHP":161.392,"PhysicalMaximumHitTaken":268.357,"ElementalMaximumHitTaken":312.122},
-  "poe1-timeless-militant-faith-devotion-lut": {"TotalEHP":1.842,"ElementalMaximumHitTaken":2.22},
-  "poe1-timeless-glorious-vanity-r2-lut": {"TotalEHP":8.168,"PhysicalMaximumHitTaken":3.9,"ElementalMaximumHitTaken":3.911},
-  "poe1-timeless-abyss-tecrod-r2-lut": {"TotalEHP":4.357,"PhysicalMaximumHitTaken":0.8,"ElementalMaximumHitTaken":3.687},
-  "poe1-timeless-abyss-zorath-r2-lut": {"TotalEHP":1.868,"PhysicalMaximumHitTaken":0.829,"ElementalMaximumHitTaken":2.78},
   "poe2_decree_of_loyalty_life_to_armour": {"TotalEHP":4.312},
   "poe1_animate_guardian_kingmaker_tyrant": {"TotalEHP":1.312},
   "poe2_p95_other_gemling_wind_serpent_and_snipers_mark": {"PhysicalMaximumHitTaken":12.037,"ElementalMaximumHitTaken":12.067}

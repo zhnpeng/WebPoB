@@ -115,11 +115,11 @@ describe('viewport LPT scheduling and deterministic report assembly', () => {
     ...cnFixtures.builds,
   ];
 
-  it('retains rows 0..61 and appends Weapon Set III at index 62: 125 viewport tasks', () => {
+  it('retains rows 0..59 and appends Weapon Set III at index 60: 121 viewport tasks', () => {
     const rows = buildE2eRows(builds, parse([]));
-    expect(rows).toHaveLength(63);
+    expect(rows).toHaveLength(61);
     expect(rows.slice(0, 18).map(entry => entry.id)).toEqual(builds.map(entry => entry.id));
-    expect(rows.slice(18, 45).map(entry => entry.id)).toEqual([
+    expect(rows.slice(18, 43).map(entry => entry.id)).toEqual([
       'fn-poe1-nested-cluster-walkthrough',
       'fn-poe1-bloodline-ascendancy',
       'fn-config-filter-and-endgame-jewels',
@@ -133,11 +133,9 @@ describe('viewport LPT scheduling and deterministic report assembly', () => {
       'fn-trilingual-ui-and-calc-parity',
       'fn-edge-win-canvas-clipboard',
       'fn-passive-tree-dealloc-undo',
-      'fn-poe1-timeless-jewel-finder',
-      'fn-poe1-timeless-trade-e2e',
       'fn-items-runes-abyss-workbench',
       'fn-skills-dps-sort-and-spectre',
-      'fn-rare-trade-and-timeless-tooltip',
+      'fn-rare-trade-and-tooltip-parity',
       'fn-native-feedback-modal',
       'fn-update-notification',
       'fn-quality-badges-and-self-chill',
@@ -148,29 +146,29 @@ describe('viewport LPT scheduling and deterministic report assembly', () => {
       'fn-issue13-poe2-char-import-guidance',
       'fn-issue15-equipment-paperdoll-icons',
     ]);
-    expect(rows.slice(45, 60).map(entry => entry.id)).toEqual(
+    expect(rows.slice(43, 58).map(entry => entry.id)).toEqual(
       ['restore', 'classes', 'warband', 'skills', 'namespaces'].flatMap(scenario =>
         ['en', 'zh-cn', 'zh-tw'].map(locale => `fn-poe2-1_0-${scenario}-${locale}`)),
     );
-    expect(rows.slice(45, 60)).toHaveLength(15);
-    expect(rows.slice(45, 60).every(entry => entry.game === 'poe2' && entry.id.startsWith('fn-poe2-1_0-'))).toBe(true);
-    expect(rows[60].id).toBe('fn-issue21-tree-canvas-layout');
-    expect(rows[60].game).toBe('both');
-    expect(rows[61].id).toBe('fn-passive-allocation-order');
-    expect(rows[61].game).toBe('both');
-    expect(rows[62].id).toBe('fn-poe2-weapon-set-3');
-    expect(rows[62].game).toBe('poe2');
-    expect(rows.filter(entry => entry.id.startsWith('fn-'))).toHaveLength(45);
+    expect(rows.slice(43, 58)).toHaveLength(15);
+    expect(rows.slice(43, 58).every(entry => entry.game === 'poe2' && entry.id.startsWith('fn-poe2-1_0-'))).toBe(true);
+    expect(rows[58].id).toBe('fn-issue21-tree-canvas-layout');
+    expect(rows[58].game).toBe('both');
+    expect(rows[59].id).toBe('fn-passive-allocation-order');
+    expect(rows[59].game).toBe('both');
+    expect(rows[60].id).toBe('fn-poe2-weapon-set-3');
+    expect(rows[60].game).toBe('poe2');
+    expect(rows.filter(entry => entry.id.startsWith('fn-'))).toHaveLength(43);
     const schedule = buildViewportSchedule(rows);
-    expect(schedule).toHaveLength(125);
-    expect(new Set(schedule.map(task => `${task.row.id}:${task.viewport.name}`)).size).toBe(125);
+    expect(schedule).toHaveLength(121);
+    expect(new Set(schedule.map(task => `${task.row.id}:${task.viewport.name}`)).size).toBe(121);
     expect(rows.filter(entry => entry.desktopOnly).map(entry => entry.id)).toEqual(['fn-edge-win-canvas-clipboard']);
-    expect(schedule.filter(task => task.viewport.mobile)).toHaveLength(62);
+    expect(schedule.filter(task => task.viewport.mobile)).toHaveLength(60);
   });
 
   it('filters both row kinds without changing report order or the fixture inputs', () => {
     expect(buildE2eRows(builds, parse(['--builds-only'])).map(entry => entry.id)).toEqual(builds.map(entry => entry.id));
-    expect(buildE2eRows(builds, parse(['--fn-only']))).toHaveLength(45);
+    expect(buildE2eRows(builds, parse(['--fn-only']))).toHaveLength(43);
     expect(buildE2eRows(builds, parse([`--only=${fnId},${buildId}`])).map(entry => entry.id)).toEqual([buildId, fnId]);
     for (const game of ['poe1', 'poe2']) {
       const rows = buildE2eRows(builds, parse([`--game=${game}`]));
@@ -218,10 +216,10 @@ describe('viewport LPT scheduling and deterministic report assembly', () => {
   });
 
   it('keeps all measured priority weights, including stable ties', () => {
-    const ids = ['fn-trade-weighted-sum', 'fn-config-filter-and-endgame-jewels', 'fn-poe1-timeless-trade-e2e', 'fn-poe1-timeless-jewel-finder', 'fn-issue9-offence-projectiles-gloves', fnId, 'fn-rare-trade-and-timeless-tooltip', 'fn-anoint-and-tattoo'];
+    const ids = ['fn-trade-weighted-sum', 'fn-config-filter-and-endgame-jewels', 'fn-issue9-offence-projectiles-gloves', fnId, 'fn-rare-trade-and-tooltip-parity', 'fn-anoint-and-tattoo'];
     const tasks = buildViewportSchedule(ids.map(id => row(id, true)));
     expect(tasks.map(task => task.row.id)).toEqual(ids);
-    expect(tasks.map(task => task.weight)).toEqual([50, 35, 25, 22, 19, 18, 18, 17]);
+    expect(tasks.map(task => task.weight)).toEqual([50, 35, 19, 18, 18, 17]);
   });
 
   it('emits only desktop for desktopOnly and retains the exact skipped mobile report', async () => {
