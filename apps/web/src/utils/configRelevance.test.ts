@@ -464,7 +464,7 @@ describe('configRelevance smart filter & trilingual search', () => {
     expect(html).toContain('data-testid="sigil-stage-btn-4"');
   });
 
-  it('produces trilingual jewel transparency hints for empty Megalomaniac, plus Flameblast default max stages', () => {
+  it('produces trilingual jewel transparency hints for empty Megalomaniac and PoE 2 Heroic Tragedy, plus Flameblast default max stages', () => {
     const poe2Build = getSampleBuild('poe2');
     const tree = getTreeForGame('poe2');
 
@@ -487,6 +487,28 @@ describe('configRelevance smart filter & trilingual search', () => {
     );
     expect(emptyMegaHint?.tone).toBe('amber');
     expect(emptyMegaHint?.detailText).toContain('WeGame');
+
+    const heroicHint = getJewelTransparencyHint(
+      {
+        id: 'j_heroic',
+        name: 'Heroic Tragedy',
+        nameZh: '英雄的悲歌',
+        baseName: 'Timeless Jewel',
+        rarity: 'UNIQUE',
+        slotType: 'Any',
+        quality: 0,
+        implicits: [],
+        explicits: ['Remembrancing 5839 songworthy deeds by the line of Vorana'],
+      },
+      26196,
+      poe2Build,
+      tree,
+      'zh-CN',
+    );
+    expect(heroicHint?.tone).toBe('sky');
+    expect(heroicHint?.detailText).toContain('循环教义');
+    expect(heroicHint?.detailText).toContain('服务端');
+    expect(heroicHint?.detailText).not.toContain('手动覆写');
 
     expect(
       getGemDefaultMaxStages({

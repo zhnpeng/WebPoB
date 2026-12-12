@@ -73,6 +73,17 @@ export function resolvePoe2JewelRadiusLabel(jewel: Item): JewelRadiusLabel {
   if (lowerName === 'unnatural instinct' || lowerName === 'from nothing' || lowerName === '从无到有' || lowerName === '无中生有' || lowerName === '无根之源') {
     return 'Small';
   }
+  if (
+    lowerName === 'undying hate' ||
+    lowerName === 'heroic tragedy' ||
+    lowerName === '不朽之恨' ||
+    lowerName === '不朽恨意' ||
+    lowerName === '英雄的悲歌' ||
+    lowerName === '英雄悲剧' ||
+    lowerName === '英雄悲劇'
+  ) {
+    return 'Very Large';
+  }
   if (lowerName === 'against the darkness' || lowerName === '抗击黑暗' || lowerName === '抗衡黑暗') {
     return 'Small';
   }

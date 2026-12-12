@@ -1,12 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { inflateRawSync } from 'node:zlib';
 import {
   hydrateCompactTree,
   registerBaseItems,
   registerClusterNotables,
   registerGemsData,
   registerPoe2RunesData,
+  registerTimelessJewelData,
+  registerTimelessLutBuffer,
   registerTreeData,
   type CompactBaseItemsPayload,
   type CompactClusterNotablesPayload,
@@ -47,4 +50,15 @@ export function registerOracleData() {
   registerBaseItems(poe2Bases);
   registerClusterNotables(poe1Clusters);
   registerPoe2RunesData(poe2Runes);
+  for (const game of ['poe1', 'poe2'] as const) {
+    const file = path.join(dataDir, `${game}-timeless-jewels.json`);
+    if (fs.existsSync(file)) registerTimelessJewelData(game, JSON.parse(fs.readFileSync(file, 'utf8')));
+  }
+  for (const file of fs.readdirSync(path.join(dataDir, 'timeless')).filter(name => /^poe1-.*\.bin$/.test(name))) {
+    registerTimelessLutBuffer(`timeless/${file}`, inflateRawSync(fs.readFileSync(path.join(dataDir, 'timeless', file))));
+  }
+  const shardFile = path.join(rootDir, 'fixtures/oracle/timeless-r2-golden-shards.json');
+  // Deflate-raw cells retain the original seed columns; unrelated cells are empty.
+  const shards = JSON.parse(fs.readFileSync(shardFile, 'utf8')) as Record<string, string>;
+  for (const [key, encoded] of Object.entries(shards)) registerTimelessLutBuffer(key, inflateRawSync(Buffer.from(encoded, 'base64')));
 }

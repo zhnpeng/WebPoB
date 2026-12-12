@@ -506,7 +506,7 @@ describe('Tab black-screen resilience: lazyWithRetry, vite:preloadError, ErrorBo
       return responded;
     };
 
-    const targetUrl = 'https://example.test/data/poe1-test-asset.bin?v=deadbeef';
+    const targetUrl = 'https://example.test/data/timeless/poe1-glorious.bin?v=deadbeef';
     const [first, second] = await Promise.allSettled([
       dispatchFetch(targetUrl),
       dispatchFetch(targetUrl),
@@ -603,9 +603,9 @@ describe('Tab black-screen resilience: lazyWithRetry, vite:preloadError, ErrorBo
         return responded;
       };
 
-      const errUrl = 'https://example.test/data/poe1-errored-abort.bin?v=cafe0001';
+      const errUrl = 'https://example.test/data/timeless/poe1-errored-abort.bin?v=cafe0001';
       await expect(dispatchErrFetch(errUrl)).rejects.toMatchObject({ name: 'AbortError' });
-      const lateUrl = 'https://example.test/data/poe1-late-headers.bin?v=cafe0002';
+      const lateUrl = 'https://example.test/data/timeless/poe1-late-headers.bin?v=cafe0002';
       await expect(dispatchErrFetch(lateUrl)).rejects.toMatchObject({ name: 'AbortError' });
       // Allow late headers + cancel rejection microtasks/timers to flush
       await new Promise((r) => setTimeout(r, 60));

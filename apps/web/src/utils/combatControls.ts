@@ -107,6 +107,7 @@ export function localizeSkillPartLabel(def: GemDefinition, part: SkillPartDefini
     projectiles: ['投射物', 'Projectiles', '投射物'], thrust: ['突刺', 'Thrust', '突刺'],
     serpent: ['灵蛇', 'Serpent', '靈蛇'], 'initial hit': ['初始击中', 'Initial Hit', '初始擊中'],
     aftershock: ['余震', 'Aftershock', '餘震'], explosion: ['爆炸', 'Explosion', '爆炸'],
+    flask: ['药剂', 'Flask', '藥劑'], 'gas cloud': ['毒气云', 'Gas Cloud', '毒氣雲'],
     beam: ['光束', 'Beam', '光束'], shockwave: ['冲击波', 'Shockwave', '衝擊波'],
     'first form': ['第一形态', 'First Form', '第一型態'], 'second form': ['第二形态', 'Second Form', '第二型態'],
     blood: ['血姿态', 'Blood', '血姿態'], 'blood stance': ['血姿态', 'Blood Stance', '血姿態'],

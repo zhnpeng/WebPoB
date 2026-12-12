@@ -33,6 +33,7 @@ import {
 import {
   calculateBuild,
   computeNodePower,
+  discoverGrantedSkills,
   pickBestDpsSkillAndWeaponSet,
   canWieldTwoHandedMartialInOneHand,
   canWieldWeaponInOneHand,
@@ -64,6 +65,33 @@ import { scaleModNumericValue } from './equipmentAndFlasks.js';
 import { resolveActiveTreeNodes } from './setupTreeCollection.js';
 import { prunePoe2OrphanAllocations } from './poe2/jewelAndTreePoe2.js';
 import { computePoe1HitEnemyResistance } from './offenceCritAndMitigation.js';
+
+describe('PoE 2 grant and ailment regressions', () => {
+  it('grants only the selected concoction while the Pathfinder branch is connected', () => {
+    const tree = hydrateCompactTree(JSON.parse(fs.readFileSync(
+      new URL('../../../apps/web/public/data/poe2-tree-1_0.json', import.meta.url), 'utf8')));
+    registerTreeData(tree);
+    const build = createEmptyBuild('poe2');
+    build.classId = 'Ranger';
+    build.ascendancyId = 'Pathfinder';
+    build.tree.treeVersion = '1_0';
+    build.tree.allocatedNodeIds = [tree.classStartNodeIds.Ranger!, 1583, 49503, 57141];
+    const grants = () => discoverGrantedSkills(build).filter(g => g.sourceNodeId === 57141).map(g => g.skillNameRaw);
+    expect(grants()).toEqual([]);
+    build.tree.masteryEffects[57141] = '58379';
+    expect(grants()).toEqual(['Acidic Concoction']);
+    build.tree.masteryEffects[57141] = '38004';
+    expect(grants()).toEqual(['Explosive Concoction']);
+    build.tree.masteryEffects[57141] = '58379';
+    build.tree.allocatedNodeIds = build.tree.allocatedNodeIds.filter(id => id !== 49503);
+    expect(grants()).toEqual([]);
+  });
+
+  it('keeps poison magnitude separate from attack poison chance on quivers', () => {
+    const mods = parseModLine('20% increased Magnitude of Poison you inflict', 'Quiver', { game: 'poe2' });
+    expect(mods).toEqual([expect.objectContaining({ name: 'PoisonMagnitude', type: 'INC', value: 20 })]);
+  });
+});
 
 describe('Upstream keystone and mitigation parity', () => {
   const mod = (name: string, value: number | boolean, type: CompiledGemMod['type'] = 'BASE'): CompiledGemMod =>
@@ -5521,6 +5549,38 @@ Implicits: 2
       });
       expect(zeroEsOut.defence.energyShield).toBe(0);
       expect(zeroEsOut.defence.armourDefendPct).toBeUndefined();
+
+      // PoE 2 Heroic Tragedy (Vorana -> Circular Teaching) must NOT block HaveEnergyShield / ArmourDefendPct
+      const voranaJewel = {
+        id: 'j_vorana_poe2',
+        name: 'Heroic Tragedy',
+        baseName: 'Timeless Jewel',
+        rarity: 'UNIQUE' as const,
+        slotType: 'Any' as const,
+        quality: 0,
+        implicits: [],
+        explicits: [
+          'Remembrancing 5839 songworthy deeds by the line of Vorana',
+          'Passives in radius are Conquered by the Kalguur',
+        ],
+      };
+      const withVorana = makeDecreeBuild([
+        '+5% to Maximum Chaos Resistance',
+        'Convert 1% of maximum Life to twice as much Armour per 1% Chaos Resistance above 0%',
+        'Defend with 212% of Armour while you have Energy Shield',
+        'Damage over Time cannot bypass your Energy Shield',
+      ]);
+      const voranaOut = calculateBuild({
+        ...withVorana,
+        items: { ...withVorana.items, [voranaJewel.id]: voranaJewel },
+        tree: {
+          ...withVorana.tree,
+          allocatedNodeIds: [...new Set([...withVorana.tree.allocatedNodeIds, 26196, 11420])],
+          socketedJewels: { 26196: voranaJewel.id },
+        },
+      });
+      expect(voranaOut.defence.energyShield).toBeGreaterThan(0);
+      expect(voranaOut.defence.armourDefendPct).toBe(212);
     });
 
     it('supports PoE 2 Sigil of Power stages 0 (disabled), 1 (default), and 4 (max)', () => {

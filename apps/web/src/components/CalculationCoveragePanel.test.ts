@@ -5,7 +5,7 @@ import type { Locale, ModCoverageEvidence, ModParseCoverage } from '@webpob/core
 import { CalculationCoveragePanel, coverageEvidencePage } from './CalculationCoveragePanel';
 
 const entry = (index: number): ModCoverageEvidence => ({ category: 'custom', source: 'Original source', sourceId: `custom:${index}`, original: `Unknown ${index}`, canonical: `Unknown ${index}`, status: 'unknown', reason: 'parser-unsupported-not-exclusion-proof', occurrences: 1 });
-const coverage: ModParseCoverage = { totalLines: 42, parsedLines: 0, unparsedMods: [], details: { entries: Array.from({ length: 42 }, (_, i) => entry(i)), omittedKnownEntries: 8, limitations: ['recognition-not-application', 'tattoo-radius-partial'] } };
+const coverage: ModParseCoverage = { totalLines: 42, parsedLines: 0, unparsedMods: [], details: { entries: Array.from({ length: 42 }, (_, i) => entry(i)), omittedKnownEntries: 8, limitations: ['recognition-not-application', 'timeless-tattoo-radius-partial'] } };
 const render = (locale: Locale, ready = true, supplied = coverage) => renderToStaticMarkup(createElement(CalculationCoveragePanel, { locale, ready, coverage: supplied }));
 
 describe('worker metadata coverage panel', () => {
@@ -35,7 +35,7 @@ describe('worker metadata coverage panel', () => {
     expect(html).toContain('aria-live="polite"');
     expect(html).not.toContain('parser-unsupported-not-exclusion-proof');
     expect(html).toContain(locale === 'en' ? 'not proof' : locale === 'zh-CN' ? '不代表' : '不代表');
-    expect(html).toContain(locale === 'en' ? 'radius jewel' : locale === 'zh-CN' ? '纹身' : '紋身');
+    expect(html).toContain(locale === 'en' ? 'Both games' : locale === 'zh-CN' ? '两代游戏' : '兩代遊戲');
   });
 
   it('pages through every record, filters all statuses and clamps after input replacement', () => {

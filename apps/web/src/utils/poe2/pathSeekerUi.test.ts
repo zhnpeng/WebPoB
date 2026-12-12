@@ -44,7 +44,7 @@ vi.mock('../../workers/calcWorkerClient', () => ({
 
 import { useWebPobStore as store } from '../../store/useWebPobStore';
 import { PassiveTreeCanvas } from '../../components/PassiveTreeCanvas';
-import { PathSeekerChoiceSelector } from '../../components/poe2/WarbandChoiceSelector';
+import { PathfinderChoiceSelector } from '../../components/poe2/WarbandChoiceSelector';
 
 const tree: PassiveTreeData = hydrateCompactTree(
   JSON.parse(fs.readFileSync(new URL('../../../public/data/poe2-tree-1_0.json', import.meta.url), 'utf8')),
@@ -60,8 +60,8 @@ function find(value: unknown, predicate: (el: Element) => boolean): Element | un
   } else if (value && typeof value === 'object' && 'props' in value) {
     const el = value as Element;
     if (predicate(el)) return el;
-    if (el.type === PathSeekerChoiceSelector) {
-      return find(PathSeekerChoiceSelector(el.props as Parameters<typeof PathSeekerChoiceSelector>[0]), predicate);
+    if (el.type === PathfinderChoiceSelector) {
+      return find(PathfinderChoiceSelector(el.props as Parameters<typeof PathfinderChoiceSelector>[0]), predicate);
     }
     return find(el.props.children, predicate);
   }
@@ -115,6 +115,23 @@ describe('Pathfinder Path Seeker (16433) UI selector & variant display', () => {
   beforeEach(() => {
     hooks.cursor = 0;
     hooks.slots = [];
+  });
+
+  it.each([
+    ['en', 'Acidic Concoction'], ['zh-CN', '酸性灵药'], ['zh-TW', '酸性靈藥'],
+  ] as const)('selects and clears a concoction independently of Path Seeker in %s', (locale, label) => {
+    seedPathfinder(locale);
+    byId(render(), 'poe2-path-seeker-allocate-parent').props.onClick();
+    byId(render(), 'poe2-path-seeker-select').props.onChange({ target: { value: '57253' } });
+    byId(render(), 'poe2-concoction-allocate-parent').props.onClick();
+    const select = byId(render(), 'poe2-concoction-select');
+    expect(select.props.disabled).toBe(false);
+    expect(renderToStaticMarkup(select)).toContain(label);
+    select.props.onChange({ target: { value: '58379' } });
+    expect(store.getState().build.tree.masteryEffects).toMatchObject({ 16433: '57253', 57141: '58379' });
+    expect(store.getState().build.tree.allocatedNodeIds).not.toContain(58379);
+    byId(render(), 'poe2-concoction-select').props.onChange({ target: { value: '' } });
+    expect(store.getState().build.tree.masteryEffects).toEqual({ 16433: '57253' });
   });
 
   it.each<[Locale, string, string, string]>([

@@ -1,16 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { inflateRawSync } from 'node:zlib';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { ModFlag, type Build, type GameId, type Mod, type PassiveTreeData } from '@webpob/core';
 import {
   createEmptyBuild, getGemsForGame, getTreeForGame, hydrateCompactTree, registerBaseItems,
-  registerGemsData, registerTreeData,
+  registerGemsData, registerTreeData, registerTimelessJewelData, registerTimelessLutBuffer,
 } from '@webpob/data';
+import { parseItemText } from '@webpob/codec';
 import { ModDB } from './modDb.js';
 import * as engine from './engine.js';
 import * as setupPipeline from './calcSetup.js';
 import { computeNodePowerBatch } from './calcBreakdown.js';
 import { rankSupportGemsForGroup } from './supportOptimizer.js';
+import { buildTimelessJewelItemText } from './poe1/timelessJewelFinder.js';
 
 const dataDir = path.resolve(__dirname, '../../../apps/web/public/data');
 const read = (file: string) => JSON.parse(fs.readFileSync(path.join(dataDir, file), 'utf8'));
@@ -32,6 +35,11 @@ beforeAll(() => {
         x: i, y: 0, adjacent: [100], stats: i === 160 ? ['Your hits can\'t be Evaded', 'Never deal Critical Strikes'] : [`${i - 100}% increased Damage`] };
     }
     registerTreeData({ game, version: 'advisor-parity', classStartNodeIds: { Marauder: 100, Witch: 100 }, nodes });
+  }
+  const timeless = read('poe1-timeless-jewels.json');
+  registerTimelessJewelData('poe1', timeless);
+  for (const jewel of Object.values(timeless.jewels) as Array<{ file?: string }>) {
+    if (jewel.file) registerTimelessLutBuffer(jewel.file, inflateRawSync(fs.readFileSync(path.join(dataDir, jewel.file))));
   }
 });
 
@@ -258,7 +266,7 @@ describe('Incremental advisors preserve full-calculation numerical identity', ()
     });
   }
 
-  it('falls back for reservation supports and radius-jewel affected passive nodes', () => {
+  it('falls back for reservation supports and Timeless-conquered radius nodes', () => {
     const build = buildFor('poe1');
     const runner = engine.prepareBuildOffenceRunner(build);
     const support = getGemsForGame('poe1').find(g => /^Arrogance(?: Support)?$/.test(g.name.en))!;
@@ -271,20 +279,8 @@ describe('Incremental advisors preserve full-calculation numerical identity', ()
     const tree = getTreeForGame('poe1', '3_30'), socket = tree.nodes[26725]!;
     const ids = Object.values(tree.nodes).filter(n => n.kind === 'notable' &&
       (n.x - socket.x) ** 2 + (n.y - socket.y) ** 2 <= 1800 ** 2).slice(0, 3).map(n => n.id);
-    build.items.radiusJewel = {
-      id: 'radiusJewel',
-      name: 'Might of the Meek',
-      baseName: 'Crimson Jewel',
-      slotType: 'Any',
-      rarity: 'UNIQUE',
-      quality: 0,
-      implicits: [],
-      explicits: [
-        '50% increased Effect of non-Keystone Passive Skills in Radius',
-        'Notable Passive Skills in Radius grant nothing',
-      ],
-    };
-    build.tree.socketedJewels = { 26725: 'radiusJewel' };
+    build.items.timeless = parseItemText(buildTimelessJewelItemText({ jewelKey: 'lethalPride', seed: 12345, conqueror: 'Kaom' }), 'timeless', 'poe1')!;
+    build.tree.socketedJewels = { 26725: 'timeless' };
     build.tree.allocatedNodeIds = [tree.classStartNodeIds.Marauder!, 26725, ...ids];
     expect(engine.prepareBuildOffenceRunner(build).canReuse).toBe(false);
     const baseline = engine.calculateBuild(build), results = computeNodePowerBatch(build, ids, baseline);

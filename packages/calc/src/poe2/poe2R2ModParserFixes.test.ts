@@ -484,7 +484,10 @@ describe('PoE 2 1.0 R2 ModParser, Conditions & Ascendancy Fixes', () => {
 
       const baseFirestorm = calculateBuild(makePoe2Build({ classId: 'Druid', gemId: 'poe2_firestorm' })).offence;
       const wildFirestorm = calculateBuild(makePoe2Build({ ids: [49363], classId: 'Druid', gemId: 'poe2_firestorm' })).offence;
-      expect(wildFirestorm.totalDps / baseFirestorm.totalDps).toBeCloseTo(1.5, 2);
+      // Ignite uptime also scales with the damage of each hit via Flammability.
+      expect(wildFirestorm.hitDps / baseFirestorm.hitDps).toBeCloseTo(1.5, 2);
+      expect(wildFirestorm.igniteDps).toBeGreaterThan(baseFirestorm.igniteDps);
+      expect(wildFirestorm.totalDps).toBeCloseTo(wildFirestorm.hitDps + wildFirestorm.igniteDps, 1);
       expect(wildFirestorm.manaCost).toBeLessThan(baseFirestorm.manaCost);
     });
 
@@ -876,7 +879,9 @@ describe('PoE 2 1.0 R2 ModParser, Conditions & Ascendancy Fixes', () => {
         makeSwordBuild({ localPhys: [0, 0], localFire: [100, 100], customMods: warbandFireLine }),
       ).offence;
       expect(localWithWarband.damageByType.Fire.average / localBase.damageByType.Fire.average).toBeCloseTo(1.3, 3);
-      expect(localWithWarband.totalDps / localBase.totalDps).toBeCloseTo(1.3, 3);
+      expect(localWithWarband.hitDps / localBase.hitDps).toBeCloseTo(1.3, 3);
+      expect(localWithWarband.igniteDps).toBeGreaterThan(localBase.igniteDps);
+      expect(localWithWarband.totalDps).toBeCloseTo(localWithWarband.hitDps + localWithWarband.igniteDps, 1);
     });
 
     it('parses Warband utility numeric lines (2349, 9029, 54987, 40578) and Scarred Faith (49547)', () => {

@@ -41,6 +41,14 @@ export * from './uniqueMechanicsRuntime.js';
 export * from './timelessAndTattooRuntime.js';
 export { resolveActiveSocketedJewels } from './jewelAndTreeSetup.js';
 export {
+  parseTimelessJewel,
+  evaluateTimelessJewels,
+  filterActiveHistoricJewels,
+  isHistoricTimelessJewel,
+  getConquerorKeystoneSpec,
+} from './timelessTreeRuntime.js';
+export * from './poe1/timelessJewelFinder.js';
+export {
   resolveDefaultEnemyDefences,
   resolveDefaultEnemyLevel,
   type EnemyDefensePreset,

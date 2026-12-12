@@ -1227,7 +1227,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
       skillDb.flag('ChaosContributesToIgnite', flags, igniteKw) ||
       skillDb.flag('ChaosCanIgnite', flags, igniteKw);
 
-    // Precompute PoE 2 unmitigated ignite source damage for scaling threshold ignite chance (CalcOffence.lua:5614-5635)
+    // Flammability uses pre-mitigation source damage (PoB2 CalcOffence.lua:5966-5979).
     let poe2IgnitePreTotal = 0;
     const poe2IgniteTypes: DamageType[] = [];
     if (game === 'poe2' && !cannotIgnite) {
@@ -1266,18 +1266,18 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
         const enemyThreshold = getPoe2EnemyAilmentThreshold(enemyConfig?.enemyLevel ?? 82, enemyDb);
         const threshHitPct = useThresholdChance ? (nonCritHitAvg / enemyThreshold) * 20 : 0;
         const threshCritPct = useThresholdChance ? (critHitAvg / enemyThreshold) * 20 : 0;
+        const chanceMult = Math.max(0, 1 + incChance / 100) * moreChance;
+        const hitFlammability = (threshHitPct + baseChance) * chanceMult;
+        const critFlammability = (threshCritPct + baseChance) * chanceMult;
+        // PoB2 CalcOffence.lua:5981-5992. Previous hits contribute their average
+        // Flammability to either roll. The current hit already contributes once.
+        const duration = Number(skillData?.baseFlammabilityDuration ?? 0);
+        const previousHits = Math.max(effectiveHitRate * duration - 1, 0);
+        const otherFlammability = previousHits * (hitFlammability * (1 - critFrac) + critFlammability * critFrac);
         igniteChanceOnHitPct = nonCritsNoAilments
           ? 0
-          : clamp(
-              (threshHitPct + baseChance) * Math.max(0, 1 + incChance / 100) * moreChance * enemyAvoidIgniteMult,
-              0,
-              100,
-            );
-        igniteChanceOnCritPct = clamp(
-          (threshCritPct + baseChance) * Math.max(0, 1 + incChance / 100) * moreChance * enemyAvoidIgniteMult,
-          0,
-          100,
-        );
+          : clamp((hitFlammability + otherFlammability) * enemyAvoidIgniteMult, 0, 100);
+        igniteChanceOnCritPct = clamp((critFlammability + otherFlammability) * enemyAvoidIgniteMult, 0, 100);
       } else {
         const critsDontAlwaysIgnite = skillDb.flag('CritsDontAlwaysIgnite', flags, igniteKw);
         const rawHitChance = withTemporaryCondition(skillDb, 'CriticalStrike', false, () =>

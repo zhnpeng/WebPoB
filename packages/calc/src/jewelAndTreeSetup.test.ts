@@ -3,8 +3,11 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Build, Item, PassiveNode, PassiveTreeData } from '@webpob/core';
 import {
+  getTimelessJewelData,
   getTreeForGame,
   hydrateCompactTree,
+  registerTimelessJewelData,
+  registerTimelessLutBuffer,
   registerTreeData,
 } from '@webpob/data';
 import {
@@ -697,6 +700,95 @@ describe('evaluateRadiusAndDistanceJewels', () => {
     ]);
   });
 
+  it('evaluates Transcendent Flesh overlapping Lethal Pride (+4/+2 Str small passives) with exact PoB 1 getPerStat floor rounding', () => {
+    // Socket 1 = Transcendent Flesh (Medium 1440px) at (0, 0)
+    // Socket 2 = Lethal Pride (Large 1800px) at (500, 0)
+    const nodes: PassiveTreeData['nodes'] = {
+      1: mkNode(1, 'Jewel Socket', 'jewel', 0, 0),
+      2: mkNode(2, 'Jewel Socket', 'jewel', 500, 0),
+      // Unallocated Notable (+20 Str, untouched by Lethal Pride small-node rule)
+      10: mkNode(10, 'Path of the Warrior', 'notable', 300, 0, ['+20 to Strength']),
+      // Unallocated Attribute small (+10 Str base +2 Str Karui = 12 Str)
+      11: mkNode(11, 'Strength', 'small', 400, 0, ['+10 to Strength']),
+      // Unallocated non-attr small (+4 Str Karui each): 27 nodes -> 27 * 4 = 108 Str
+      // Wait: 20 + 12 + 110 -> let's construct exact 142 Str = 20 (notable) + 12 (attr small) + 27 * 4 (non-attr small) + 2 (tattooed attr small)!
+      12: mkNode(12, 'Tattooed Node', 'small', 450, 0, ['+10 to Strength']),
+      // Allocated non-attr smalls inside both radii: 6 nodes * +4 Str = 24 alloc Str -> -24 Str & +7% Life Recovery Rate
+    };
+    const active = new Set<number>([1, 2]);
+    for (let i = 0; i < 27; i++) {
+      nodes[100 + i] = mkNode(100 + i, `Life ${i}`, 'small', 200 + i * 10, 100, [
+        '5% increased maximum Life',
+      ]);
+    }
+    for (let i = 0; i < 6; i++) {
+      const id = 200 + i;
+      nodes[id] = mkNode(id, `Proj ${i}`, 'small', 200 + i * 10, -100, [
+        '8% increased Projectile Damage',
+      ]);
+      active.add(id);
+    }
+
+    const tree: PassiveTreeData = {
+      game: 'poe1',
+      version: '3_28',
+      nodes,
+      classStartNodeIds: {},
+    };
+
+    const tFlesh = mkItem({
+      id: 'tf',
+      name: 'Transcendent Flesh',
+      baseName: 'Crimson Jewel',
+      rarity: 'UNIQUE',
+      explicits: [
+        '-1 Strength per 1 Strength on Allocated Passives in Radius',
+        '+7% to Critical Strike Multiplier per 10 Strength on Unallocated Passives in Radius',
+        '3% increased Life Recovery Rate per 10 Strength on Allocated Passives in Radius',
+        '2% reduced Life Recovery Rate per 10 Strength on Unallocated Passives in Radius',
+      ],
+    });
+    const lethalPride = mkItem({
+      id: 'lp',
+      name: 'Lethal Pride',
+      baseName: 'Timeless Jewel',
+      rarity: 'UNIQUE',
+      explicits: [
+        'Commanded leadership over 14954 warriors under Kaom',
+        'Passives in radius are Conquered by the Karui',
+      ],
+    });
+
+    // Override node 12 with a non-Str Tattoo (so base Str = 0, Karui adds +2 Str for tattooed small!)
+    const nodeOverrides = {
+      12: { name: 'Tattoo of the Ngamahu Firewalker', stats: ['+6% to Fire Resistance'] },
+    };
+
+    const res = evaluateRadiusAndDistanceJewels(
+      [
+        { nodeId: 1, jewel: tFlesh },
+        { nodeId: 2, jewel: lethalPride },
+      ],
+      tree,
+      active,
+      0,
+      undefined,
+      nodeOverrides,
+    );
+
+    // Unallocated Str = 20 (notable) + (10 + 2) (Strength small) + (0 + 2) (tattooed small) + 27 * 4 (non-attr smalls) = 142
+    // PoB 1 ModParser.lua:6504 exact floor: floor(142 * 7 / 10) = +99% CritMulti, floor(142 * 2 / 10) = 28% reduced Life Recovery Rate
+    // Allocated Str = 6 * 4 = 24 -> -24 Str mod and floor(24 * 3 / 10) = 7% increased Life Recovery Rate
+    expect(res.addedMods).toEqual([
+      expect.objectContaining({ name: 'Str', type: 'BASE', value: -24 }),
+    ]);
+    expect(res.addedStatLines[0]!.lines).toEqual([
+      '+99% to Critical Strike Multiplier',
+      '7% increased Life Recovery Rate',
+      '28% reduced Life Recovery Rate',
+    ]);
+  });
+
   it('evaluates Foulborn The Red Dream (including Ngamahu Firewalker Tattoos) and Nightmare resistance-in-radius conversions', () => {
     const tree: PassiveTreeData = {
       game: 'poe1',
@@ -837,7 +929,7 @@ describe('applyClusterJewelAllocationFix', () => {
   });
 });
 
-describe('PoE 2 The Adorned Sinister Sockets & Radius Jewels', () => {
+describe('PoE 2 The Adorned Sinister Sockets & Undying Hate Conquered Passives', () => {
   it('excludes PoE 2 Voices Sinister Jewel sockets from The Adorned scaling while still scaling normal tree sockets', () => {
     const tree: PassiveTreeData = {
       game: 'poe2',
@@ -917,6 +1009,85 @@ describe('PoE 2 The Adorned Sinister Sockets & Radius Jewels', () => {
 
     expect(computeJewelEffectScale(normalJewel, allJewels, 'poe2').globalScale).toBeCloseTo(1.48, 4);
     expect(computeJewelEffectScale(sinisterJewel, allJewels, 'poe2').globalScale).toBe(1);
+  });
+
+  it('evaluates PoE 2 Undying Hate Conquered Attribute/Small/Notable Passive Skills in Very Large (1800px) radius', () => {
+    const tree: PassiveTreeData = {
+      game: 'poe2',
+      version: '0_3',
+      classStartNodeIds: { witch: 1 },
+      nodes: {
+        1: mkNode(1, 'Start', 'start', 0, 0),
+        21984: mkNode(21984, 'Jewel Socket', 'jewel', 0, 0),
+        10382: mkNode(10382, 'Attribute', 'small', 954, 0, ['+5 to Intelligence']),
+        4059: mkNode(4059, 'Attribute', 'small', 1620, 0, ['+5 to Intelligence']),
+        9999: mkNode(9999, 'Attribute Far', 'small', 1950, 0, ['+5 to Intelligence']),
+      },
+    };
+    const undyingHate = mkItem({
+      id: 'uh-1',
+      name: 'Undying Hate',
+      baseName: 'Timeless Jewel',
+      rarity: 'UNIQUE',
+      explicits: [
+        'Glorifying the defilement of 712 souls in tribute to Tecrod',
+        'Passives in radius are Conquered by the Abyssals',
+        'Conquered Attribute Passive Skills also grant +8 to Strength',
+      ],
+    });
+    const res = evaluateRadiusAndDistanceJewels(
+      [{ nodeId: 21984, jewel: undyingHate }],
+      tree,
+      new Set([1, 21984, 10382, 4059, 9999]),
+      1,
+    );
+    const uhLines = res.addedStatLines.find((s) => s.source.includes('Undying Hate'))?.lines ?? [];
+    // Both 954px and 1620px are inside Very Large (1800px), while 1950px is outside -> 2 x "+8 to Strength"
+    expect(uhLines).toEqual(['+8 to Strength', '+8 to Strength']);
+  });
+
+  it('suppresses pre-conquest Time-Lost deltas while preserving radius grants', () => {
+    const tree: PassiveTreeData = {
+      game: 'poe2',
+      version: '0_5',
+      classStartNodeIds: { Witch: 1 },
+      nodes: {
+        1: mkNode(1, 'Start', 'start', 0, 0),
+        2: mkNode(2, 'Jewel Socket', 'jewel', 0, 0),
+        3: mkNode(3, 'Jewel Socket', 'jewel', 100, 0),
+        4: mkNode(4, 'Life', 'small', 200, 0, ['+40 to maximum Life']),
+      },
+    };
+    const previous = getTreeForGame('poe2', tree.version);
+    const hate = mkItem({
+      id: 'hate', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+      explicits: ['Glorifying the defilement of 4575 souls in tribute to Amanamu', 'Passives in radius are Conquered by the Abyssals'],
+    });
+    const timeLost = mkItem({
+      id: 'time-lost', name: 'Time-Lost Sapphire', baseName: 'Time-Lost Sapphire',
+      explicits: ['50% increased Effect of Small Passive Skills in Radius'],
+    });
+    const build = mkBuild({
+      level: 13, classId: 'Witch', ascendancyId: '',
+      config: { ...mkBuild().config, customMods: '-16 to maximum Life' },
+      items: { [hate.id]: hate, [timeLost.id]: timeLost },
+      tree: { title: 'Test', treeVersion: tree.version, allocatedNodeIds: [1, 2, 3, 4],
+        masteryEffects: {}, weaponSet1NodeIds: [], weaponSet2NodeIds: [], socketedJewels: { 2: hate.id, 3: timeLost.id } },
+    });
+    registerTreeData(tree);
+    try {
+      delete build.tree.socketedJewels![3];
+      const baseline = calculateBuild(build).defence.life;
+      expect(baseline).toBe(200);
+      build.tree.socketedJewels![3] = timeLost.id;
+      expect(calculateBuild(build).defence.life).toBe(baseline);
+      timeLost.explicits.push('Small Passive Skills in Radius also grant +10 to maximum Life');
+      expect(calculateBuild(build).defence.life).toBeGreaterThan(baseline);
+      delete build.tree.socketedJewels![2];
+      expect(calculateBuild(build).defence.life).toBeGreaterThan(baseline + 40);
+    } finally {
+      registerTreeData(previous);
+    }
   });
 
   it('scales PoE 2 Time-Lost Notable grants (including overlapping jewels) and base crit decimals (Struck Through +1% -> +0.22%)', () => {
@@ -1026,7 +1197,7 @@ describe('PoE 2 The Adorned Sinister Sockets & Radius Jewels', () => {
     expect(res.addedMods.some((m) => Math.abs(Number(m.value)) === 30)).toBe(false);
   });
 
-  it('evaluates PoE 1 Unnatural Instinct (Small 960px default) overlapping The Light of Meaning', () => {
+  it('evaluates PoE 1 Unnatural Instinct (Small 960px default) overlapping The Light of Meaning and Timeless Jewels (Elegant Hubris / Lethal Pride)', () => {
     const tree: PassiveTreeData = {
       game: 'poe1',
       version: '3_30',
@@ -1035,10 +1206,11 @@ describe('PoE 2 The Adorned Sinister Sockets & Radius Jewels', () => {
         1: mkNode(1, 'Scion', 'start', 0, 0),
         10: mkNode(10, 'UI Socket', 'jewel', 0, 0),
         20: mkNode(20, 'LoM Socket', 'jewel', 400, 0),
+        30: mkNode(30, 'LP Socket', 'jewel', -400, 0),
         // Allocated small inside UI Small radius (500px <= 960px): suppressed by UI and excluded from LoM
         101: mkNode(101, 'Dexterity', 'small', 500, 0, ['+10 to Dexterity']),
-        // Unallocated small inside UI (600px <= 960px) and LoM (200px <= 1800px):
-        // granted by UI + receives LoM bonus
+        // Unallocated small inside UI (600px <= 960px), LoM (200px <= 1800px), AND LP (1000px <= 1800px):
+        // granted by UI + receives LoM bonus + receives LP +4 Str!
         102: mkNode(102, 'Life Small', 'small', 600, 0, ['5% increased maximum Life']),
         // Unallocated small at 1100px from UI (> 960px Small radius, <= 1440px Medium): must NOT be granted!
         103: mkNode(103, 'Outside Small Radius', 'small', 1100, 0, ['+10 to Dexterity']),
@@ -1065,14 +1237,25 @@ describe('PoE 2 The Adorned Sinister Sockets & Radius Jewels', () => {
       rarity: 'UNIQUE',
       explicits: ['Passive Skills in Radius also grant 3% increased maximum Energy Shield'],
     });
+    const lethalPride = mkItem({
+      id: 'lp-1',
+      name: 'Lethal Pride',
+      baseName: 'Timeless Jewel',
+      rarity: 'UNIQUE',
+      explicits: [
+        'Commanded leadership over 12000 warriors under Kaom',
+        'Passives in radius are Conquered by the Karui',
+      ],
+    });
 
     const res = evaluateRadiusAndDistanceJewels(
       [
         { nodeId: 10, jewel: unnatural },
         { nodeId: 20, jewel: lightOfMeaning },
+        { nodeId: 30, jewel: lethalPride },
       ],
       tree,
-      new Set([1, 10, 20, 101, 104]),
+      new Set([1, 10, 20, 30, 101, 104]),
       1,
     );
 
@@ -1081,7 +1264,14 @@ describe('PoE 2 The Adorned Sinister Sockets & Radius Jewels', () => {
     const uiEntry = res.addedStatLines.find((e) => e.source.includes('Unnatural Instinct'));
     expect(uiEntry?.lines).toEqual(['5% increased maximum Life']);
 
-    // 2. The Light of Meaning counts 2 passives: allocated notable 104 + UI-granted unallocated small 102
+    // 2. Lethal Pride +4 Str granted on unallocated small 102 via Unnatural Instinct
+    expect(res.addedMods).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'Str', type: 'BASE', value: 4 }),
+      ]),
+    );
+
+    // 3. The Light of Meaning counts 2 passives: allocated notable 104 + UI-granted unallocated small 102
     //    (excludes UI-suppressed allocated small 101!)
     const lomEntry = res.addedStatLines.find((e) => e.source.includes('The Light of Meaning'));
     expect(lomEntry?.lines).toEqual([
@@ -1531,6 +1721,80 @@ describe('PoE 2 The Adorned Sinister Sockets & Radius Jewels', () => {
     );
     expect(farRes.details[0]?.radiusLabel).toBe('Very Large');
     expect(farRes.addedStatLines.flatMap((e) => e.lines)).toContain('8% increased Critical Strike Chance');
+  });
+
+  it('counts Lethal Pride LUT +20 Strength on overlapping unallocated Notables for Transcendent Flesh Crit Multi', () => {
+    const prevDataset = getTimelessJewelData('poe1');
+    const lutFile = 'timeless/test-lp-transcendent.bin';
+    try {
+      registerTimelessJewelData('poe1', {
+        game: 'poe1',
+        reachableNodeIds: [37078],
+        jewels: {
+          lethal_pride: {
+            name: 'Lethal Pride',
+            file: lutFile,
+            numNodes: 1,
+            numSeeds: 1,
+            minSeed: 12315,
+            maxSeed: 12315,
+            seedStep: 1,
+          },
+        },
+        legionPassives: {
+          '1': { dn: 'Add Strength', kind: 'addition', sd: ['+20 to Strength'] },
+        },
+      } as any);
+      registerTimelessLutBuffer(lutFile, new Uint8Array([1]));
+
+      const tree: PassiveTreeData = {
+        game: 'poe1',
+        version: '3_28',
+        bounds: { minX: -2000, maxX: 2000, minY: -2000, maxY: 2000 },
+        nodes: {
+          6230: mkNode(6230, 'Jewel Socket', 'jewel', -770, -437),
+          48768: mkNode(48768, 'Jewel Socket', 'jewel', 776, -439),
+          37078: mkNode(37078, 'Path of the Savant', 'notable', 0, -437, ['+20 to Intelligence']),
+          16775: mkNode(16775, 'Strength', 'small', -770, 0, ['+10 to Strength']),
+        },
+        groups: {},
+        classStartNodeIds: {},
+      };
+      const tf = mkItem({
+        id: 'tf-1',
+        name: 'Transcendent Flesh',
+        baseName: 'Crimson Jewel',
+        rarity: 'UNIQUE',
+        explicits: ['+7% to Critical Strike Multiplier per 10 Strength on Unallocated Passives in Radius'],
+        rawText: 'Rarity: UNIQUE\nTranscendent Flesh\nCrimson Jewel\nRadius: Medium',
+      });
+      const lp = mkItem({
+        id: 'lp-1',
+        name: 'Lethal Pride',
+        baseName: 'Timeless Jewel',
+        rarity: 'UNIQUE',
+        explicits: [
+          'Commanded leadership over 12315 warriors under Kaom',
+          'Passives in radius are Conquered by the Karui',
+        ],
+        rawText: 'Rarity: UNIQUE\nLethal Pride\nTimeless Jewel\nRadius: Large',
+      });
+
+      const res = evaluateRadiusAndDistanceJewels(
+        [
+          { nodeId: 6230, jewel: tf },
+          { nodeId: 48768, jewel: lp },
+        ],
+        tree,
+        new Set([6230, 48768]),
+        1,
+      );
+      const tfLines = res.addedStatLines.find((s) => s.source.includes('Transcendent Flesh'))?.lines ?? [];
+      // 10 Str (small 16775) + 2 Str (LP on small 16775? outside LP 1800px: dist=1607 <= 1800 -> +2) + 20 Str (LP LUT on notable 37078) = 32 Str -> floor(7 * 32 / 10) = +22% Crit Multi!
+      expect(tfLines).toContain('+22% to Critical Strike Multiplier');
+    } finally {
+      if (prevDataset) registerTimelessJewelData('poe1', prevDataset);
+    }
   });
 
   it('retains a Small expansion sub-socket (e.g. 41876) when a Medium Cluster Jewel is socketed directly into an outer Large socket (21984)', () => {

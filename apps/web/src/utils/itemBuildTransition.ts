@@ -2,7 +2,7 @@ import { getAllWeaponSetNodeIds } from '@webpob/core';
 import type { Build, EquipmentSlotId, Item, PassiveTreeData } from '@webpob/core';
 import { getAscendancyStartNodeId } from '@webpob/data';
 import { pruneInvalidJumpNodes } from './passiveJumpAlloc';
-import { isPoe2SplitPersonalityJewel } from '@webpob/calc';
+import { isHistoricTimelessJewel, isPoe2SplitPersonalityJewel } from '@webpob/calc';
 import { canSocketPoe2JewelInNode } from './poe2/poe2JewelSockets';
 import { autoAllocateSocketedClusterSubgraph, isClusterJewelItem, pruneDisconnectedClusterSubgraphNodes } from './poe1/clusterSubgraphLayout';
 
@@ -68,6 +68,16 @@ export function socketJewelInBuild(cur: Build, nodeId: number, item: Item | null
   if (!item) {
     delete nextSockets[nodeId];
   } else {
+    if (isHistoricTimelessJewel(item, cur.game)) {
+      for (const [otherNodeIdStr, otherItemId] of Object.entries(nextSockets)) {
+        const otherNodeId = Number(otherNodeIdStr);
+        if (otherNodeId === nodeId) continue;
+        const otherItem = nextItems[otherItemId];
+        if (otherItem && isHistoricTimelessJewel(otherItem, cur.game)) {
+          delete nextSockets[otherNodeId];
+        }
+      }
+    }
     if (isPoe2SplitPersonalityJewel(item, cur.game)) {
       for (const [otherNodeId, otherItemId] of Object.entries(nextSockets)) {
         const otherItem = nextItems[otherItemId];
