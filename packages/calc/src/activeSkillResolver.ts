@@ -483,7 +483,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
 
   for (const gemInst of mainGroup.gems) {
     if (!gemInst.enabled) continue;
-    let def = getGemById(build.game, gemInst.gemId);
+    let def = getGemById(build.game, gemInst.gemId, build.tree.treeVersion);
     // The former Artillery effect's second stat set predates the current
     // Ripwire metadata alias. PoB migrates those instances to Siege Ballista.
     if (build.game === 'poe2' && def?.id === 'poe2_artilleryballista' &&

@@ -421,6 +421,22 @@ export function getSelectedPassiveVariantEffect(
   return node?.variantEffects?.find(effect => String(effect.id) === value);
 }
 
+const variantEffectIdsCache = new WeakMap<PassiveTreeData, ReadonlySet<number>>();
+
+function getTreeVariantEffectIds(tree: PassiveTreeData): ReadonlySet<number> {
+  if (tree.isOfficialFull) {
+    const cached = variantEffectIdsCache.get(tree);
+    if (cached) return cached;
+  }
+  const effectIds = new Set<number>();
+  for (const node of Object.values(tree.nodes)) {
+    if (!node.variantEffects) continue;
+    for (const effect of node.variantEffects) effectIds.add(effect.id);
+  }
+  if (tree.isOfficialFull) variantEffectIdsCache.set(tree, effectIds);
+  return effectIds;
+}
+
 /** Add valid selected effect IDs for prerequisite checks only; never persist this set as allocations. */
 export function resolvePassiveUnlockSet(
   tree: PassiveTreeData,
@@ -428,10 +444,13 @@ export function resolvePassiveUnlockSet(
   masteryEffects: Record<number, string> = {},
   activeAscendancyId?: string,
 ): ReadonlySet<number> {
-  const effectIds = new Set(Object.values(tree.nodes).flatMap(node => node.variantEffects?.map(effect => effect.id) ?? []));
+  const effectIds = getTreeVariantEffectIds(tree);
   // Imported numeric allocation lists cannot select an effect. Preserve unrelated synthetic
   // cluster IDs, but remove variant IDs until an allocated parent's choice validates them.
-  const unlocked = new Set([...allocatedSet].filter(id => !effectIds.has(id)));
+  const unlocked = new Set<number>();
+  for (const id of allocatedSet) {
+    if (!effectIds.has(id)) unlocked.add(id);
+  }
   for (const [parentId, value] of Object.entries(masteryEffects)) {
     const parent = tree.nodes[Number(parentId)];
     if (!parent || !allocatedSet.has(parent.id)) continue;

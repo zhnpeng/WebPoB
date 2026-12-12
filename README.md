@@ -80,6 +80,8 @@ BASE_URL=http://127.0.0.1:4173 pnpm test:e2e:experience
 
 Vite dev **and** preview register `/api/proxy` before SPA fallback, converting Node requests/responses through the production [Pages Function](./apps/web/functions/api/proxy.ts). Missing or forbidden targets return JSON errors. This is a transport adapter, not a separate proxy allowlist. Both modes also serve local version metadata and the optional local Timeless LUT route.
 
+The Timeless browser check uses the committed deterministic LUT cells when a loopback preview returns 404 for the R2 route. It reports this mode explicitly and leaves ordinary browsing unchanged. Set `WEBPOB_TIMELESS_R2_DIR` to a directory of complete shards to exercise local R2 data instead. Remote targets always require real R2 responses and never substitute fixtures.
+
 Game-scoped checks are available as `pnpm test:poe1`, `pnpm test:poe2` and `pnpm test:e2e:ninja -- --game poe1` / `--game poe2`. The required integration gate uses the full unfiltered suite. Upstream data and Oracle maintenance commands include `pnpm sync:data`, `pnpm sync:lua` and `pnpm oracle:diff`; read their tooling before regenerating assets.
 
 ## Releases and self-hosting

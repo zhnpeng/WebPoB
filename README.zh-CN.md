@@ -80,6 +80,8 @@ BASE_URL=http://127.0.0.1:4173 pnpm test:e2e:experience
 
 Vite 开发与 preview 均在 SPA 回退前注册 `/api/proxy`，把 Node 请求/响应转换后委托给生产 [Pages Function](./apps/web/functions/api/proxy.ts)。缺少目标或目标不被允许时返回 JSON 错误；本地适配层不维护第二套代理白名单。两种模式还提供版本元数据和可选本地 Timeless LUT 路由。
 
+永恒珠宝浏览器检查遇到本机回环预览的 R2 路由返回 404 时，会使用仓库内的固定 LUT 样例，并明确记录该模式。普通浏览不受影响。将 `WEBPOB_TIMELESS_R2_DIR` 指向完整分片目录后，检查会直接使用本地 R2 数据。远程环境始终要求真实 R2 响应，不会替换为样例。
+
 可使用 `pnpm test:poe1`、`pnpm test:poe2` 和 `pnpm test:e2e:ninja -- --game poe1` / `--game poe2` 进行单游戏验证，集成验收必须运行完整未过滤套件。上游数据和 Oracle 维护命令包括 `pnpm sync:data`、`pnpm sync:lua`、`pnpm oracle:diff`；重新生成资源前请阅读相应工具。
 
 ## 发布与自托管

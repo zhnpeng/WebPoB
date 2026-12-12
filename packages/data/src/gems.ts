@@ -1,5 +1,6 @@
 import { KeywordFlag, ModFlag, type GameId, type GemDefinition } from '@webpob/core';
 import { POE1_SPECTRE_CATALOG, findSpectreCompanionEntry } from './spectreCatalog.js';
+import { getLatestTreeVersion, normalizeTreeVersion } from './trees.js';
 
 export const POE1_GEMS: GemDefinition[] = [
   // Active Spells (Synced from official PoB 3.30 Lv.20 values)
@@ -1058,24 +1059,35 @@ function buildGemLookupIndex(gems: GemDefinition[]): GemLookupIndex {
 }
 
 const registeredOfficialGems: Partial<Record<GameId, GemDefinition[]>> = {};
-const gemIndexCache: Partial<Record<GameId, { source: GemDefinition[]; index: GemLookupIndex }>> = {};
+const gemIndexCache = new WeakMap<GemDefinition[], GemLookupIndex>();
+const pre1Catalogs = new WeakMap<GemDefinition[], GemDefinition[]>();
 
-function getGemLookupIndex(game: GameId): GemLookupIndex {
-  const gems = getGemsForGame(game);
-  const cached = gemIndexCache[game];
-  if (cached && cached.source === gems) return cached.index;
+function getGemLookupIndex(game: GameId, treeVersion?: string): GemLookupIndex {
+  const gems = getGemsForGame(game, treeVersion);
+  const cached = gemIndexCache.get(gems);
+  if (cached) return cached;
   const index = buildGemLookupIndex(gems);
-  gemIndexCache[game] = { source: gems, index };
+  gemIndexCache.set(gems, index);
   return index;
 }
 
-export function setRegisteredGems(game: GameId, gems: GemDefinition[]): void {
+export function setRegisteredGems(game: GameId, gems: GemDefinition[], pre1Gems?: GemDefinition[]): void {
   registeredOfficialGems[game] = gems;
-  gemIndexCache[game] = { source: gems, index: buildGemLookupIndex(gems) };
+  gemIndexCache.set(gems, buildGemLookupIndex(gems));
+  if (game === 'poe2' && pre1Gems?.length) {
+    const replacements = new Map(pre1Gems.map(gem => [gem.id, gem]));
+    pre1Catalogs.set(gems, gems.map(gem => replacements.get(gem.id) ?? gem));
+  }
 }
 
-export function getGemsForGame(game: GameId): GemDefinition[] {
-  return registeredOfficialGems[game] ?? (game === 'poe2' ? POE2_GEMS : POE1_GEMS);
+export function isPoe2Pre1Tree(treeVersion?: string): boolean {
+  const version = normalizeTreeVersion(treeVersion) || normalizeTreeVersion(getLatestTreeVersion('poe2'));
+  return /^0_\d+/.test(version);
+}
+
+export function getGemsForGame(game: GameId, treeVersion?: string): GemDefinition[] {
+  const gems = registeredOfficialGems[game] ?? (game === 'poe2' ? POE2_GEMS : POE1_GEMS);
+  return game === 'poe2' && isPoe2Pre1Tree(treeVersion) ? pre1Catalogs.get(gems) ?? gems : gems;
 }
 
 const METADATA_GEM_PATH_RE = /^metadata\/items\/gems?\//i;
@@ -1092,9 +1104,9 @@ function lookupGemInIndex(index: GemLookupIndex, key: string): GemDefinition | u
  * Looks up a gem by canonical WebPoB `id` or any lowercased `altIds` alias
  * (such as PoB `grantedEffect.id`, `variantId`, or `gemData.id`).
  */
-export function getGemById(game: GameId, gemId: string): GemDefinition | undefined {
+export function getGemById(game: GameId, gemId: string, treeVersion?: string): GemDefinition | undefined {
   if (!gemId) return undefined;
-  const index = getGemLookupIndex(game);
+  const index = getGemLookupIndex(game, treeVersion);
   const exact = index.byId.get(gemId);
   if (exact) return exact;
 

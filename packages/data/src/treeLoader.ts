@@ -175,6 +175,8 @@ export interface CompactGemsPayload {
   game: GameId;
   count: number;
   gems: CompactGemEntry[];
+  /** Same-ID replacements for historical PoE 2 trees only. */
+  pre1Gems?: CompactGemEntry[];
 }
 
 const KIND_MAP: Record<CompactTreeNode['k'], PassiveNode['kind']> = {
@@ -2239,7 +2241,9 @@ export function registerGemsData(game: GameId, payload: CompactGemsPayload): Gem
     merged.push(synthesizeGemDefinition(game, entry));
   }
   applyLocaleOverlayToGems(game, merged);
-  setRegisteredGems(game, merged);
+  const pre1Gems = payload.pre1Gems?.map(entry => synthesizeGemDefinition(game, entry));
+  if (pre1Gems) applyLocaleOverlayToGems(game, pre1Gems);
+  setRegisteredGems(game, merged, pre1Gems);
   loadedGemsFlag[game] = true;
   return merged;
 }

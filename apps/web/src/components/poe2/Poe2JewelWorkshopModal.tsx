@@ -17,6 +17,21 @@ import { calculateBatchInWorker } from '../../workers/calcWorkerClient';
 import { resolveJewelRadiusSpec } from '../../utils/jewelRadius';
 import { poe2LimitedJewelKey, socketJewelInBuild } from '../../utils/itemBuildTransition';
 
+const minSeed = 100;
+const maxSeed = 8000;
+
+function clampSeed(raw: number) {
+  return Number.isFinite(raw) ? Math.max(minSeed, Math.min(maxSeed, Math.trunc(raw))) : minSeed;
+}
+
+export function workshopSeedInput(value: string, update: (value: string) => void) {
+  return {
+    min: minSeed, max: maxSeed, value,
+    onChange: (e: { currentTarget: { value: string } }) => update(e.currentTarget.value),
+    onBlur: (e: { currentTarget: { value: string } }) => update(String(clampSeed(Number(e.currentTarget.value)))),
+  };
+}
+
 const names = [
   ['Against the Darkness', '抗衡黑暗', '抗衡黑暗'], ['Controlled Metamorphosis', '可控变形', '可控變形'],
   ['From Nothing', '无根之源', '無根之源'], ['Undying Hate', '不朽之恨', '不朽恨意'],
@@ -309,7 +324,8 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
   const [splitClass, setSplitClass] = useState<Poe2SplitPersonalityClassId>(() => currentJewel ? detectPoe2SplitPersonalityClassId(currentJewel) ?? 'Warrior' : 'Warrior');
   const [radius, setRadius] = useState('Small');
   const [ring, setRing] = useState('Large');
-  const [seed, setSeed] = useState(100);
+  const [seedText, setSeedText] = useState(String(minSeed));
+  const seed = Number(seedText);
   const [conquerors, setConquerors] = useState<Conqueror[]>([]);
   const [conqueror, setConqueror] = useState('');
   const [filter, setFilter] = useState('');
@@ -360,14 +376,6 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
     return () => { document.removeEventListener('keydown', key); previous?.focus(); };
   }, [onClose]);
   const timeless = kind === 'Undying Hate' || kind === 'Heroic Tragedy';
-  const minSeed = 100;
-  const maxSeed = 8000;
-  const clampSeed = (raw: number, _nextKind = kind) => {
-    const lo = 100;
-    const hi = 8000;
-    if (!Number.isFinite(raw)) return lo;
-    return Math.max(lo, Math.min(hi, Math.trunc(raw)));
-  };
   const choices = conquerors.filter(entry => entry.jewel === kind);
   const selected = choices.find(entry => entry.conqueror === conqueror) ?? choices[0];
   const gem = gems.find(entry => entry.id === gemId);
@@ -382,7 +390,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
           : kind === 'Against the Darkness'
             ? 'Small'
             : radius;
-    const safeSeed = clampSeed(seed, kind);
+    const safeSeed = clampSeed(seed);
     if (timeless && selected) {
       explicits.push('Limited to: 1 Historic');
       explicits.push(kind === 'Undying Hate'
@@ -467,7 +475,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
       <div className="mb-4 flex items-start justify-between gap-2"><h2 id="poe2-workshop-title" className="font-semibold text-purple-200">{text('PoE 2 特殊珠宝工坊', 'PoE 2 Jewel Workshop')}</h2>
         <button ref={close} type="button" onClick={onClose} aria-label={text('关闭', 'Close')} className="px-2">×</button></div>
       <div className="grid min-w-0 gap-3">
-        <label>{text('珠宝', 'Jewel')}<select data-testid="poe2-workshop-kind" className={control} value={kind} onChange={e => { const nextKind = e.target.value; setKind(nextKind); setFilter(''); if (nextKind === 'Grand Spectrum' && base === 'Diamond') setBase('Ruby'); if (nextKind === 'Time-Lost') { setBonus1(timeLostModsForBase(base)[0]!); setBonus2(timeLostModsForBase(base)[1]!); } else { setBonus1(bonuses[0]!); setBonus2(bonuses[2]!); } if (nextKind === 'Heroic Tragedy' || nextKind === 'Undying Hate') setSeed(prev => clampSeed(prev, nextKind)); }}>
+        <label>{text('珠宝', 'Jewel')}<select data-testid="poe2-workshop-kind" className={control} value={kind} onChange={e => { const nextKind = e.target.value; setKind(nextKind); setFilter(''); if (nextKind === 'Grand Spectrum' && base === 'Diamond') setBase('Ruby'); if (nextKind === 'Time-Lost') { setBonus1(timeLostModsForBase(base)[0]!); setBonus2(timeLostModsForBase(base)[1]!); } else { setBonus1(bonuses[0]!); setBonus2(bonuses[2]!); } }}>
           {names.map(([en, zhCn, zhTw]) => <option key={en} value={en}>{locale === 'zh-TW' ? zhTw : text(zhCn, en)}</option>)}</select></label>
         <label>{text('已分配的珠宝插槽', 'Allocated jewel socket')}<select data-testid="poe2-workshop-socket" className={control} value={socket} onChange={e => setSocket(Number(e.target.value))}>
           {!sockets.length && <option value={0}>{text('请先分配一个珠宝插槽', 'Allocate a jewel socket first')}</option>}
@@ -506,7 +514,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
         {timeless && <>
           <label>{text('征服者 / 替换基石', 'Conqueror / replacement keystone')}<select className={control} value={selected?.conqueror ?? ''} onChange={e => setConqueror(e.target.value)}>
             {choices.map(entry => <option key={entry.conqueror} value={entry.conqueror}>{text(`${conquerorZh[entry.conqueror]} — ${keystoneZh[entry.keystoneId]}`, `${entry.conqueror} — ${entry.name}`)}</option>)}</select></label>
-          <label>{text('种子', 'Seed')}<input type="number" step={1} min={minSeed} max={maxSeed} className={control} value={seed} onChange={e => setSeed(clampSeed(Number(e.target.value), kind))} /></label>
+          <label>{text('种子', 'Seed')}<input type="number" step={1} className={control} {...workshopSeedInput(seedText, setSeedText)} /></label>
           {selected && <div data-testid="poe2-workshop-keystone-preview" className="rounded bg-purple-950/30 p-2 text-sm">{selected.stats.map(line => <p key={line}>{localizeStatLine(line, locale)}</p>)}
             <p>{text('范围内已分配基石替换数量', 'Allocated keystones replaced in radius')}: {affected.filter(node => node.kind === 'keystone' && allocated.has(node.id)).length}</p>
             {affected.filter(node => node.kind === 'keystone').map(node => <p key={node.id}>{localizeText(node.name, locale)} → {text(keystoneZh[selected.keystoneId]!, selected.name)}</p>)}

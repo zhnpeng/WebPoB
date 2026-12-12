@@ -228,6 +228,21 @@ interface EdgeRecord {
   maxY: number;
 }
 
+// A failed shard must not discard annotations already available from metadata or other shards.
+export async function loadTimelessAnnotations(
+  game: 'poe1' | 'poe2',
+  files: () => readonly string[],
+): Promise<boolean> {
+  try {
+    if (!await loadOfficialTimelessJewels(game, '/data')) return false;
+    if (game === 'poe2') return true;
+    const results = await Promise.allSettled(files().map(file => loadTimelessLutBuffer(file, '/data')));
+    return results.every(result => result.status === 'fulfilled' && Boolean(result.value));
+  } catch {
+    return false;
+  }
+}
+
 export function PassiveTreeCanvas() {
   const {
     locale,
@@ -500,17 +515,11 @@ export function PassiveTreeCanvas() {
     );
     if (!hasTimeless) return;
     let alive = true;
-    void (async () => {
-      await loadOfficialTimelessJewels(build.game, '/data');
+    void loadTimelessAnnotations(build.game, () => alive ? collectTimelessLutFilesForBuild(build, tree) : []).then(complete => {
       if (!alive) return;
-      if (build.game === 'poe1') {
-        const lutFiles = collectTimelessLutFilesForBuild(build, tree);
-        if (lutFiles.length > 0) {
-          await Promise.all(lutFiles.map((file) => loadTimelessLutBuffer(file, '/data')));
-        }
-      }
-      if (alive) setTimelessDataTick((n) => n + 1);
-    })();
+      if (!complete) console.warn('Timeless Jewel annotations are incomplete');
+      setTimelessDataTick((n) => n + 1);
+    });
     return () => {
       alive = false;
     };

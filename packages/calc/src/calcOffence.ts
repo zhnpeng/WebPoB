@@ -2318,7 +2318,9 @@ function computeGroupOffence(
     hitRateForDps = Math.min(hitRateForDps, 1 / activeSkillData.maxHitRatePerEnemy);
   }
   const avgHitWithCrit = effectiveCanHit
-    ? Math.round(totalAvgHit * effectiveCritMultiplier * doubleDamageMult * fowAvgMult * 100) / 100
+    ? build.game === 'poe2'
+      ? totalAvgHit * effectiveCritMultiplier * doubleDamageMult * fowAvgMult
+      : Math.round(totalAvgHit * effectiveCritMultiplier * doubleDamageMult * fowAvgMult * 100) / 100
     : 0;
   const whirlingStrikes = build.game === 'poe2' &&
     isMartialArtistSkill(activeDef, 'poe2_whirlingassault', 'WhirlingAssaultPlayer')
@@ -2969,7 +2971,7 @@ function computeGroupOffence(
         ...(poe2MetaResolution.energy.triggerInfoMessage ? { triggerInfoMessage: poe2MetaResolution.energy.triggerInfoMessage } : {}),
       } : {}),
       damageByType,
-      averageHit: avgHitWithCrit,
+      averageHit: Math.round(avgHitWithCrit * 100) / 100,
       speed: displaySpeed,
       critChance,
       preEffectiveCritChance: critHitResult.preEffectiveCritChance,

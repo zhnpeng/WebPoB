@@ -11,6 +11,7 @@ import poe2Fixtures from '../fixtures/ninja/poe2-builds.json' with { type: 'json
 import cnFixtures from '../fixtures/ninja/cn-share-links.json' with { type: 'json' };
 import { poe2V1Definitions } from './poe2/v1-e2e.mjs';
 import { weaponSet3FixtureXml } from './poe2/v1-fixtures.mjs';
+import { installLocalTimelessFixtures } from './timelessE2eFixtures.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1832,6 +1833,9 @@ async function verifyTimelessSocketFinder(cdp, viewport, issues) {
 
 async function verifyTimelessFinder(port, viewport, builds) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
+    const fixtureSession = await installLocalTimelessFixtures(cdp, BASE_URL);
+    const localFixtures = Boolean(fixtureSession);
+    if (localFixtures) console.log(`Timeless ${viewport.name}: local fixture cells; remote R2 acceptance remains separate.`);
     const socketFinder = await verifyTimelessSocketFinder(cdp, viewport, issues);
     const poe2 = builds.find(entry => entry.id === 'poe2-stormweaver-spark');
     const poe1 = builds.find(entry => entry.id === 'poe1-juggernaut-heavy-strike');
@@ -1966,7 +1970,10 @@ async function verifyTimelessFinder(port, viewport, builds) {
     const shardRequests = [];
     await cdp.send('Network.enable');
     cdp.on('Network.responseReceived', event => {
-      if (event.response.url.includes('/api/timeless-lut/')) shardRequests.push({ url: new URL(event.response.url).pathname, status: event.response.status });
+      if (event.response.url.includes('/api/timeless-lut/')) shardRequests.push({
+        url: new URL(event.response.url).pathname, status: event.response.status,
+        fixture: Object.keys(event.response.headers ?? {}).some(key => key.toLowerCase() === 'x-webpob-e2e-fixture'),
+      });
     });
     const selectJewel = async (key, readySelector) => {
       await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="timeless-jewel-select"]');
@@ -1978,15 +1985,27 @@ async function verifyTimelessFinder(port, viewport, builds) {
     const jewelCount = await cdp.evaluate(`document.querySelector('[data-testid="timeless-jewel-select"]').options.length`);
     if (jewelCount !== 11) issues.push(`Expected all 11 Timeless jewels, got ${jewelCount}`);
     await selectJewel('gloriousVanity', '[data-testid="timeless-preset-chip"]');
+    if (localFixtures) {
+      await cdp.evaluate(`(() => {
+        const select = document.querySelector('[data-testid="timeless-socket-select"]');
+        select.value = '6230';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      await waitForBrowser(cdp, `document.querySelector('[data-testid="timeless-socket-select"]').value === '6230'`, 'Fixture socket #6230');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-scope-all_in_radius"]')`, 'Fixture full-radius scope');
+    }
     const r2Socket = await cdp.evaluate(`Number(document.querySelector('[data-testid="timeless-socket-select"]').value)`);
+    const r2Preset = localFixtures
+      ? `Array.from(document.querySelectorAll('[data-testid="timeless-preset-chip"]')).find(button => button.textContent.includes('双倍伤害'))`
+      : `document.querySelector('[data-testid="timeless-preset-chip"]')`;
     await setMinimumScore(1);
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-preset-chip"]')`, 'Timeless control');
+    await cdpClick(cdp, viewport, r2Preset, 'Timeless control');
     await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-seed-row"]'))`, 'R2 Timeless seed search', 90_000);
     const r2Scores = await cdp.evaluate(`Array.from(document.querySelectorAll('[data-testid="timeless-seed-row"]'), row => Number(row.textContent.match(/得分:\\s*(-?\\d+(?:\\.\\d+)?)/)?.[1] ?? -1))`);
     if (!r2Scores.length || r2Scores.some(score => score < 1)) issues.push('Glorious Vanity results failed minimum score of 1');
     if (r2Scores.some((score, index) => index > 0 && score > r2Scores[index - 1])) issues.push('Glorious Vanity scores are not descending');
     if (await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="timeless-finder-modal"]'); return el.scrollWidth > el.clientWidth; })()`)) issues.push('Glorious Vanity results overflow horizontally');
-    if (!await cdp.evaluate(`document.querySelector('[data-testid="timeless-preset-chip"]').getAttribute('aria-pressed') === 'true'`)) issues.push('Glorious Vanity preset is missing selected state');
+    if (!await cdp.evaluate(`(${r2Preset}).getAttribute('aria-pressed') === 'true'`)) issues.push('Glorious Vanity preset is missing selected state');
     await inspectFunctionalTab(cdp, `R2 results ${viewport.name}`, issues);
     if (!await cdp.evaluate(`Boolean(document.querySelector('[data-testid="timeless-batch-trade-btn"]') && document.querySelector('[data-testid="timeless-batch-copy-btn"]') && document.querySelector('[data-testid="timeless-open-trade-btn"]') && document.querySelector('[data-testid="timeless-copy-query-btn"]'))`)) issues.push('Missing single-seed or batch official trade actions');
     const r2Seed = await cdp.evaluate(`document.querySelector('[data-testid="timeless-seed-row"] strong').textContent`);
@@ -2014,6 +2033,7 @@ async function verifyTimelessFinder(port, viewport, builds) {
     const r2After = await settledCalcSnapshot(cdp);
     if (!['life', 'energyShield', 'armour', 'totalDps', 'effectiveHitPool'].some(key => r2After[key] !== after[key])) issues.push('R2 jewel equip did not change live calculation');
     if (!shardRequests.some(request => request.url.includes('/gv/socket-') && request.status === 200)) issues.push('No successful on-demand Glorious Vanity R2 shard response');
+    if (IS_REMOTE_TARGET && shardRequests.some(request => request.fixture)) issues.push('Remote Timeless acceptance received fixture data');
     await selectJewel('militantFaith', '[data-testid="timeless-devotion-1"]');
     if (!await cdp.evaluate(`Boolean(document.querySelector('[data-testid="timeless-devotion-2"]'))`)) issues.push('Missing second Devotion modifier');
     await selectJewel('reclaimedMalevolence', '[data-testid="timeless-zorath-ascendancy"]');
@@ -2033,7 +2053,8 @@ async function verifyTimelessFinder(port, viewport, builds) {
     if (!tw.text.includes('永恆')) issues.push('Timeless finder missing Traditional Chinese title');
     const twOverflow = await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="timeless-finder-modal"]'); return el.scrollWidth > el.clientWidth; })()`);
     if (twOverflow) issues.push('Traditional Chinese Timeless modal overflow');
-    return { socketFinder, socket, seed, before, after, beforeStrength, afterStrength, beforeJewels, equipped, r2Socket, r2Seed, r2After, shardRequests };
+    if (fixtureSession) issues.push(...fixtureSession.errors);
+    return { socketFinder, socket, seed, before, after, beforeStrength, afterStrength, beforeJewels, equipped, r2Socket, r2Seed, r2After, shardRequests, localFixtures };
   });
 }
 

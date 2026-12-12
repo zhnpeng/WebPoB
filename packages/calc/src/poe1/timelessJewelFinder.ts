@@ -204,7 +204,8 @@ export function searchTimelessJewelSeeds(params: TimelessSeedSearchParams): Time
   const nodes = [...possible].map(id => tree.nodes[id]).filter((n): n is PassiveNode => Boolean(n && n.id < 65536 && !['start', 'jewel', 'mastery', 'keystone'].includes(n.kind)
     && (r2 ? true : n.kind === 'notable') && (r2 || distance(n, socket) <= data.radius ** 2)
     && (jewelKey === 'reclaimedMalevolence' ? path!.has(n.id) || Boolean(n.ascendancyId) : !n.ascendancyId)
-    && (selectedSet
+    // The checkbox list contains notables only. Small passives still follow the search scope.
+    && (selectedSet && n.kind !== 'small'
       ? selectedSet.has(n.id) || (jewelKey === 'reclaimedMalevolence' && Boolean(n.ascendancyId))
       : (scope === 'all_in_radius' || allocated.has(n.id) || (jewelKey === 'reclaimedMalevolence' && Boolean(n.ascendancyId))))));
   const nodeSet = new Set(nodes.map(n => n.id)), indices = new Map(data.reachableNodeIds.map((id, i) => [id, i]));
