@@ -7060,3 +7060,88 @@ Adds 80 to 120 Physical Damage
 </PathOfBuilding2>`,
   },
 );
+
+// PoE 2 1.0 (#2725 / #2718): Comet 2.4s cast time, Cast on Dodge energy meta trigger rate,
+// 1.0 Bleed/Poison/Ignite defaults, and normal Lightning Bolt skill identity.
+ORACLE_BENCHMARKS.push(
+  {
+    id: 'poe2_p2725_comet_cast_time_2_4',
+    title: 'PoE 2 1.0 — Standalone Comet Lv.20 2.4s Base Cast Time',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1">
+<Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+<Gem gemId="Metadata/Items/Gems/SkillGemComet" skillId="CometPlayer" nameSpec="Comet" level="20" quality="0" enabled="true"/>
+</Skill>
+</SkillSet></Skills>
+<Items activeItemSet="1"><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_p2725_cast_on_dodge_comet_spark',
+    title: 'PoE 2 1.0 — Cast on Dodge + Comet + Spark Energy Meta Trigger Rate',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1">
+<Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+<Gem gemId="Metadata/Items/Gems/SkillGemComet" skillId="CometPlayer" nameSpec="Comet" level="20" quality="0" enabled="true"/>
+<Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" level="20" quality="0" enabled="true"/>
+<Gem gemId="Metadata/Items/Gems/SkillGemMetaCastOnDodge" skillId="MetaCastOnDodgePlayer" nameSpec="Cast on Dodge" level="20" quality="0" enabled="true"/>
+</Skill>
+</SkillSet></Skills>
+<Items activeItemSet="1"><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="+100 to Spirit"/></ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_p2725_ailment_bleed_poison_ignite_defaults',
+    title: 'PoE 2 1.0 — Bleed, Poison and Ignite 1.0 Baseline Defaults',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Duelist" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" classId="3" classInternalId="3" ascendClassId="0" nodes="50986"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1">
+<Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+<Gem gemId="Metadata/Items/Gems/SkillGemSwordSlash" skillId="SwordSlashPlayer" nameSpec="Sword Slash" level="1" quality="0" enabled="true"/>
+</Skill>
+</SkillSet></Skills>
+<Items activeItemSet="1">
+<Item id="1">
+Rarity: RARE
+Ailment Sword
+Kopis
+Implicits: 0
+Adds 100 to 100 Physical Damage
+Adds 100 to 100 Fire Damage
+</Item>
+<ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+</Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="Your Hits can't be Evaded
+100% chance to inflict Bleeding on Hit
+100% chance to Poison on Hit
+100% chance to Ignite on Hit
+Targets can be affected by +2 of your Poisons at the same time"/></ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_p2718_lightning_bolt_normal',
+    title: 'PoE 2 1.0 — Normal Lightning Bolt Skill Identity',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1">
+<Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+<Gem skillId="LightningBoltPlayer" nameSpec="Lightning Bolt" level="20" quality="0" enabled="true"/>
+</Skill>
+</SkillSet></Skills>
+<Items activeItemSet="1"><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="200% increased Cast Speed"/></ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+);
