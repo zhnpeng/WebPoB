@@ -63,6 +63,8 @@ export interface ExportCounts {
 
 export interface ExportValidationOptions {
   minimumCounts?: Partial<ExportCounts>;
+  /** Legacy exports key gems by display name, so duplicate names can lower map size. */
+  requireExactGemKeyCount?: boolean;
 }
 
 const MINIMUM_COUNTS: ExportCounts = { bases: 100, gems: 100, uniques: 50, clusters: 1 };
@@ -95,7 +97,17 @@ export async function validateExportedJsonFiles(
       // Even custom thresholds cannot authorize empty exports.
       const minimum = Math.max(1, opts.minimumCounts?.[key] ?? MINIMUM_COUNTS[key]);
       if (!Number.isInteger(minimum)) throw new Error(`invalid minimum count=${minimum}`);
-      if (typeof count !== 'number' || !Number.isInteger(count) || count < minimum || actual !== count) {
+      if (typeof count !== 'number' || !Number.isInteger(count) || count < minimum) {
+        throw new Error(`count=${String(count)}, actual entries=${actual}, minimum=${minimum}; expected matching non-empty ${key === 'uniques' ? 'array' : 'map'}`);
+      }
+      if (key === 'gems') {
+        if (actual < minimum || actual > count) {
+          throw new Error(`count=${String(count)}, actual entries=${actual}, minimum=${minimum}; gems map must contain at least the minimum and no more entries than count`);
+        }
+        if (opts.requireExactGemKeyCount && actual !== count) {
+          throw new Error(`count=${count}, actual entries=${actual}; exact gem key count required`);
+        }
+      } else if (actual !== count) {
         throw new Error(`count=${String(count)}, actual entries=${actual}, minimum=${minimum}; expected matching non-empty ${key === 'uniques' ? 'array' : 'map'}`);
       }
       counts[key] = count;
@@ -196,6 +208,9 @@ export async function runProtectedLuaExport(options: ProtectedLuaExportOptions):
       const captured = error as { stdout?: string | Buffer; stderr?: string | Buffer };
       stdout = String(captured.stdout ?? '');
       stderr = String(captured.stderr ?? '');
+      if ((error as NodeJS.ErrnoException & { killed?: boolean }).killed) {
+        stderr += '\nPoB2 headless initialization timed out (possible table index is nil on pre-#2718 upstream).';
+      }
     }
     const failures = detectLuaHeadlessErrors(stdout, stderr);
     if (executionError) failures.unshift(`LuaJIT execution failed: ${executionError instanceof Error ? executionError.message : String(executionError)}`);
