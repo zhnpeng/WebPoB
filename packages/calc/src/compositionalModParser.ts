@@ -1256,7 +1256,7 @@ function matchFormAndLookup(state: PeelState, source: string): Mod[] {
 
   // 5. Standard numeric forms: INC / RED / FASTER / SLOWER / MORE / LESS / CHANCE / BASE
   const formAttempts: Array<{ regex: RegExp; type: ModType; sign: 1 | -1; stemGroup: number }> = [
-    { regex: /^(\d+(?:\.\d+)?)% increased (.+)$/i, type: 'INC', sign: 1, stemGroup: 2 },
+    { regex: /^(-?\d+(?:\.\d+)?)% increased (.+)$/i, type: 'INC', sign: 1, stemGroup: 2 },
     { regex: /^(\d+(?:\.\d+)?)% reduced (.+)$/i, type: 'INC', sign: -1, stemGroup: 2 },
     { regex: /^(\d+(?:\.\d+)?)% faster (.+)$/i, type: 'INC', sign: 1, stemGroup: 2 },
     { regex: /^(\d+(?:\.\d+)?)% slower (.+)$/i, type: 'INC', sign: -1, stemGroup: 2 },

@@ -165,6 +165,8 @@ export interface CompactGemEntry {
   qs?: Array<{ t: string; q: number }> | Record<string, never>;
   ls?: Record<string, CompactGemLevelEntry>;
   parts?: CompactSkillPartEntry[];
+  supportContext?: 'attack' | 'spell';
+  additionalGrantedEffectIds?: string[];
 }
 
 export interface CompactGemsPayload {
@@ -2063,6 +2065,10 @@ function synthesizeGemDefinition(
     ...(skillData ? { skillData } : {}),
     ...(minionBase ? { minionBase } : {}),
     ...(parts ? { parts } : {}),
+    ...(entry.supportContext ? { supportContext: entry.supportContext } : {}),
+    ...(Array.isArray(entry.additionalGrantedEffectIds) && entry.additionalGrantedEffectIds.length > 0
+      ? { additionalGrantedEffectIds: [...entry.additionalGrantedEffectIds] }
+      : {}),
     ...(entry.attr ? { attrWeights: [entry.attr[0], entry.attr[1], entry.attr[2]] as [number, number, number] } : {}),
     ...(entry.tier !== undefined && entry.tier > 0 ? { uncutTier: entry.tier } : {}),
     ...(entry.gtype ? { gemType: entry.gtype } : {}),
