@@ -1003,6 +1003,14 @@ function buildGemLookupIndex(gems: GemDefinition[]): GemLookupIndex {
   const byExactNameLower = new Map<string, GemDefinition>();
   const byBaseNameLower = new Map<string, GemDefinition>();
 
+  const indexName = (index: Map<string, GemDefinition>, name: string, gem: GemDefinition): void => {
+    if (!name) return;
+    const previous = index.get(name);
+    // Name-only historical imports select the first public skill even if an
+    // item-granted/internal skill with the same display name appears earlier.
+    if (!previous || (previous.internalOnly && !gem.internalOnly)) index.set(name, gem);
+  };
+
   for (const gem of gems) {
     if (!byId.has(gem.id)) byId.set(gem.id, gem);
 
@@ -1027,16 +1035,16 @@ function buildGemLookupIndex(gems: GemDefinition[]): GemLookupIndex {
     }
 
     const enLower = gem.name.en.toLowerCase().trim();
-    if (enLower && !byExactNameLower.has(enLower)) byExactNameLower.set(enLower, gem);
+    indexName(byExactNameLower, enLower, gem);
 
     const baseEn = enLower.replace(SUPPORT_SUFFIX_RE, '');
-    if (baseEn && !byBaseNameLower.has(baseEn)) byBaseNameLower.set(baseEn, gem);
+    indexName(byBaseNameLower, baseEn, gem);
 
     const zhLower = gem.name.zh.toLowerCase().trim();
-    if (zhLower && !byExactNameLower.has(zhLower)) byExactNameLower.set(zhLower, gem);
+    indexName(byExactNameLower, zhLower, gem);
 
     const zhTwLower = gem.name.zhTw?.toLowerCase().trim();
-    if (zhTwLower && !byExactNameLower.has(zhTwLower)) byExactNameLower.set(zhTwLower, gem);
+    if (zhTwLower) indexName(byExactNameLower, zhTwLower, gem);
   }
 
   return {
@@ -1203,19 +1211,19 @@ export function resolveGemFromPobRef(game: GameId, ref: PobGemRef): GemDefinitio
     if (byVariant) return byVariant;
   }
 
-  // 2. Preserve WebPoB canonical gem.id round-trips when skillId/variantId are absent
+  // 2. Preserve gem.id and metadata alias round-trips when skillId/variantId are absent
   //    (buildToPobXml strips " Support" from nameSpec, e.g. Barrage Support -> "Barrage").
   //    If nameSpec names a different, more specific gem (e.g. "Heavy Strike of Trarthus"),
   //    let step 3 resolve nameSpec instead of returning a base gem.
   if (!rawSkillId && !rawVariantId && rawGemId) {
-    const exactCanonical = index.byId.get(rawGemId);
-    if (exactCanonical) {
+    const identityMatch = getGemById(game, rawGemId);
+    if (identityMatch) {
       if (
         !rawNameSpec ||
-        normalizeGemBaseName(exactCanonical.name.en) === normalizeGemBaseName(rawNameSpec) ||
-        exactCanonical.name.zh.toLowerCase().trim() === rawNameSpec.toLowerCase().trim()
+        normalizeGemBaseName(identityMatch.name.en) === normalizeGemBaseName(rawNameSpec) ||
+        identityMatch.name.zh.toLowerCase().trim() === rawNameSpec.toLowerCase().trim()
       ) {
-        return exactCanonical;
+        return identityMatch;
       }
     }
   }

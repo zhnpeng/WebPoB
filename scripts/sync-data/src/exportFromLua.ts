@@ -1,20 +1,19 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseTranslationCsv } from './csvParser.js';
+import { runProtectedLuaExport, resolveLuaCacheDir } from './exportGuard.js';
+import { indexExportedLuaGems, resolveExportedLuaGemRecord, type ExportedLuaGemRecord } from './gemExportIdentity.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../../..');
-const CACHE_DIR = process.env.WEBPOB_CACHE_DIR
-  ? path.resolve(process.env.WEBPOB_CACHE_DIR)
-  : path.join(ROOT_DIR, '.cache');
+const CACHE_DIR = resolveLuaCacheDir(ROOT_DIR);
 const PUBLIC_DATA_DIR = path.join(ROOT_DIR, 'apps/web/public/data');
 const LUAJIT_BIN = path.join(CACHE_DIR, 'luajit-src/src/luajit');
 const CLIBS_DIR = path.join(CACHE_DIR, 'clibs');
 const EXPORT_LUA = path.join(__dirname, '../lua/export_pob_data.lua');
 
-interface ExportedGemData {
+interface ExportedGemData extends ExportedLuaGemRecord {
   en: string;
   sup: number;
   ct?: number;
@@ -149,16 +148,19 @@ async function runGameExport(game: 'poe1' | 'poe2') {
     fetchUniqueZhDict(game),
     game === 'poe1' ? fetchClusterZhDict() : Promise.resolve(null),
   ]);
-  const luaArgs = [EXPORT_LUA, game, outBases, tmpGems, outUniques, ...(outClusters ? [outClusters] : [])];
-  const stdout = execFileSync(LUAJIT_BIN, luaArgs, {
-    cwd: upstreamSrc,
-    env: {
-      ...process.env,
-      LUA_PATH: './?.lua;../runtime/lua/?.lua;../runtime/lua/?/init.lua;;',
-      LUA_CPATH: `${CLIBS_DIR}/?.so;;`,
+  const { stdout } = await runProtectedLuaExport({
+    game,
+    luajitBin: LUAJIT_BIN,
+    luaScript: EXPORT_LUA,
+    upstreamSrc,
+    clibsDir: CLIBS_DIR,
+    targetPaths: {
+      bases: outBases,
+      gems: tmpGems,
+      uniques: outUniques,
+      ...(outClusters ? { clusters: outClusters } : {}),
     },
-    encoding: 'utf-8',
-    maxBuffer: 32 * 1024 * 1024,
+    validation: { requireExactGemKeyCount: true },
   });
   for (const line of stdout.split('\n')) {
     if (line.startsWith('Exported ')) console.log('  ' + line);
@@ -230,12 +232,14 @@ async function runGameExport(game: 'poe1' | 'poe2') {
   const luaPayload = JSON.parse(await fs.readFile(tmpGems, 'utf-8')) as {
     gems: Record<string, ExportedGemData>;
   };
+  const luaGems = indexExportedLuaGems(luaPayload.gems);
 
   let enrichedCount = 0;
   const mergedGems = existing.gems.map((entry) => {
-    const key = entry.en.toLowerCase().trim();
-    const altKey = key.replace(/\s+support$/i, '');
-    const lua = luaPayload.gems[key] ?? luaPayload.gems[altKey];
+    const lua = resolveExportedLuaGemRecord(entry, luaGems) ??
+      (entry.cat === 'support'
+        ? resolveExportedLuaGemRecord({ ...entry, en: entry.en.replace(/\s+support$/i, '') }, luaGems)
+        : undefined);
     if (!lua) return entry;
     enrichedCount++;
     const enriched: Record<string, unknown> = {
@@ -249,6 +253,7 @@ async function runGameExport(game: 'poe1' | 'poe2') {
     };
     if (lua.ct !== undefined) enriched.ct = lua.ct;
     if (lua.cd !== undefined) enriched.cd = lua.cd;
+    else delete enriched.cd;
     if (lua.dm !== undefined) enriched.dm = lua.dm;
     if (lua.cc !== undefined) enriched.cc = lua.cc;
     if (lua.asm !== undefined) enriched.asm = lua.asm;

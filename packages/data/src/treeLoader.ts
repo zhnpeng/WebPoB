@@ -118,6 +118,8 @@ export interface CompactSkillPartEntry {
 }
 
 export interface CompactGemEntry {
+  /** Item-granted/internal skills are resolvable but hidden from gem pickers. */
+  internalOnly?: boolean;
   id: string;
   baseLv?: number;
   altIds?: string[];
@@ -2049,8 +2051,8 @@ function synthesizeGemDefinition(
   } = applyUpstreamTagPatchesToGem(game, entry.id, compiledMods, rawLevelScaling, rawParts);
 
   const structuredFields = {
-    ...(game === 'poe2' && tagSet.has('support') && !entry.zh?.trim() &&
-      (/^Support[A-Z].*Player$/.test(entry.en) || entry.en === 'SpiritVesselSupport')
+    ...(entry.internalOnly || (game === 'poe2' && tagSet.has('support') && !entry.zh?.trim() &&
+      (/^Support[A-Z].*Player$/.test(entry.en) || entry.en === 'SpiritVesselSupport'))
       ? { internalOnly: true } : {}),
     ...(altIds ? { altIds } : {}),
     ...(skillTypes ? { skillTypes } : {}),
@@ -2194,13 +2196,22 @@ function gemCategoryKey(category: 'active' | 'support', name: string): string {
 
 export function registerGemsData(game: GameId, payload: CompactGemsPayload): GemDefinition[] {
   const curated = game === 'poe2' ? POE2_GEMS : POE1_GEMS;
-  const payloadByKey = new Map(payload.gems.map((e) => [gemCategoryKey(e.cat, e.en), e]));
-  const seenKeys = new Set<string>();
+  const payloadById = new Map<string, CompactGemEntry>();
+  const payloadByKey = new Map<string, CompactGemEntry>();
+  for (const entry of payload.gems) {
+    if (!payloadById.has(entry.id)) payloadById.set(entry.id, entry);
+    const key = gemCategoryKey(entry.cat, entry.en);
+    const previous = payloadByKey.get(key);
+    // Legacy name-only builds prefer the first public skill, never a later
+    // same-name item trigger. Distinct IDs are retained below.
+    if (!previous || (previous.internalOnly && !entry.internalOnly)) payloadByKey.set(key, entry);
+  }
+  const consumedIds = new Set<string>();
   const merged: GemDefinition[] = curated.map((g) => {
     const key = gemCategoryKey(g.category, g.name.en);
-    seenKeys.add(key);
-    const official = payloadByKey.get(key);
-    if (!official) return g;
+    const official = payloadById.get(g.id) ?? payloadByKey.get(key);
+    if (!official || consumedIds.has(official.id)) return g;
+    consumedIds.add(official.id);
     const synth = synthesizeGemDefinition(game, official);
     const altIds = mergeAltIds(
       g.altIds,
@@ -2221,9 +2232,8 @@ export function registerGemsData(game: GameId, payload: CompactGemsPayload): Gem
   });
 
   for (const entry of payload.gems) {
-    const key = gemCategoryKey(entry.cat, entry.en);
-    if (seenKeys.has(key)) continue;
-    seenKeys.add(key);
+    if (consumedIds.has(entry.id)) continue;
+    consumedIds.add(entry.id);
     merged.push(synthesizeGemDefinition(game, entry));
   }
   applyLocaleOverlayToGems(game, merged);
