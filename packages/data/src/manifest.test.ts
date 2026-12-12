@@ -44,6 +44,7 @@ import {
   resetDataCdnState,
 } from './manifestResolver.js';
 import { registerLocaleOverlay, type LocaleOverlayPack } from './localeOverlay.js';
+import { POE1_GEMS, POE2_GEMS } from './gems.js';
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DATA_DIR = path.resolve(currentDir, '../../../apps/web/public/data');
@@ -938,5 +939,84 @@ describe('VITE_DATA_CDN_BASE static data CDN, auto-fallback, and session circuit
       '/data/poe1-uniques.json?v=7777dddd88',
       '/data/poe1-tree-3_30.json?v=1111aaaa22',
     ]);
+  });
+});
+
+describe('Official Tencent CN unpacked skill names regression', () => {
+  interface CompactGemRecord {
+    id: string;
+    en: string;
+    zh?: string;
+    cat?: string;
+  }
+
+  it('locks official Tencent CN unpacked gem names for PoE 1 with full-width support suffix', () => {
+    const { gems } = readJson<{ gems: CompactGemRecord[] }>(path.join(PUBLIC_DATA_DIR, 'poe1-gems.json'));
+    const byEn = new Map(gems.map((g) => [g.en, g.zh]));
+    const expected: ReadonlyArray<readonly [string, string]> = [
+      ['Divine Ire', '圣怨'],
+      ['Sunder', '大地震击'],
+      ['Blight', '枯萎'],
+      ["Assassin's Mark", '刺客印记'],
+      ['Blasphemy', '诅咒光环（辅）'],
+      ['Spell Echo', '施法回响（辅）'],
+      ['Essence Drain', '精华吸取'],
+      ['Shock Nova', '闪电新星'],
+      ['Advanced Traps', '陷阱冷却（辅）'],
+      ['Barrage', '弹幕'],
+      ['Impale', '穿刺（辅）'],
+      ['Slower Projectiles', '投射物减速（辅）'],
+      ['Ice Nova of Frostbolts', '寒冰弹之冰霜新星'],
+    ];
+    for (const [en, zh] of expected) {
+      expect(byEn.get(en), `poe1 ${en}`).toBe(zh);
+    }
+    expect(gems.filter((g) => g.zh?.includes('(辅)'))).toEqual([]);
+    expect(gems.filter((g) => g.zh && /\[[^\]]*\|[^\]]*\]/.test(g.zh))).toEqual([]);
+
+    const curatedById = new Map(POE1_GEMS.map((g) => [g.id, g.name.zh]));
+    expect(curatedById.get('poe1_ice_nova')).toBe('寒冰弹之冰霜新星');
+    expect(curatedById.get('poe1_sup_spell_echo')).toBe('施法回响（辅）');
+  });
+
+  it('locks official Tencent CN unpacked gem names for PoE 2 and aligns curated fallbacks', () => {
+    const { gems } = readJson<{ gems: CompactGemRecord[] }>(path.join(PUBLIC_DATA_DIR, 'poe2-gems.json'));
+    const byEn = new Map(gems.map((g) => [g.en, g.zh]));
+    const expected: ReadonlyArray<readonly [string, string]> = [
+      ['Cast on Dodge', '翻滚时施放'],
+      ['Bind Spectre', '束缚灵体'],
+      ['Summon Companion', '召唤同伴'],
+      ['Raise Husk', '躯壳复苏'],
+      ['Comet', '彗星落'],
+      ['Ice Strike', '幽寒打'],
+      ['Hammer of the Gods', '诸天之锤'],
+      ['Grim Feast', '饕餮飨宴'],
+      ['Rapid Casting I', '快速施法 I'],
+      ['Rapid Attacks I', '快速攻击 I'],
+      ['Elemental Armament I', '元素军械 I'],
+      ['Lightning Attunement', '闪电协调'],
+      ['Supercritical', '特化暴击'],
+      ['Armour Break II', '护甲粉碎 II'],
+      ['Exploit Weakness', '弱点击破'],
+      ['Immolate', '焚祭'],
+      ['Measured Ammo Conservation', '从容节省弹药'],
+      ["Ruzhan's Gambit", '鲁詹之布局'],
+      ['Wasting Hex', '衰败魔蛊'],
+    ];
+    for (const [en, zh] of expected) {
+      expect(byEn.get(en), `poe2 ${en}`).toBe(zh);
+    }
+    expect(gems.filter((g) => g.zh && /\[[^\]]*\|[^\]]*\]/.test(g.zh))).toEqual([]);
+
+    const curatedById = new Map(POE2_GEMS.map((g) => [g.id, g.name.zh]));
+    expect(curatedById.get('poe2_comet')).toBe('彗星落');
+    expect(curatedById.get('poe2_ice_strike')).toBe('幽寒打');
+    expect(curatedById.get('poe2_hammer_of_the_gods')).toBe('诸天之锤');
+    expect(curatedById.get('poe2_grim_feast')).toBe('饕餮飨宴');
+    expect(curatedById.get('poe2_rapidcastingsupport')).toBe('快速施法 I');
+    expect(curatedById.get('poe2_addedlightningdamagesupport')).toBe('闪电协调');
+    expect(curatedById.get('poe2_rapidattackssupport')).toBe('快速攻击 I');
+    expect(curatedById.get('poe2_elementalarmamentsupport')).toBe('元素军械 I');
+    expect(curatedById.get('poe2_sup_supercritical')).toBe('特化暴击');
   });
 });

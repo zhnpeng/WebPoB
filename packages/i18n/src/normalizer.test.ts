@@ -196,9 +196,9 @@ describe('PoE 2 special jewels trilingual modifier regressions', () => {
       expect(normalizeStatLineToEn(`所有【${cn}】技能的等级 +3`, 'poe2')).toBe(en);
       roundTrip(en);
     }
-    expect(localizeStatLine('+1 to Level of all Conduit Skills', 'zh-CN')).toBe('所有【陷阱导雷】技能等级 +1');
+    expect(localizeStatLine('+1 to Level of all Conduit Skills', 'zh-CN')).toBe('所有【能量连接】技能等级 +1');
     expect(localizeStatLine('+1 to Level of all Conduit Skills', 'zh-TW')).toBe('所有【陷阱導雷】技能等級 +1');
-    expect(normalizeStatLineToEn('所有【陷阱导雷】技能等级 +1', 'poe2')).toBe('+1 to Level of all Conduit Skills');
+    expect(normalizeStatLineToEn('所有【能量连接】技能等级 +1', 'poe2')).toBe('+1 to Level of all Conduit Skills');
     expect(localizeStatLine('Passives in radius of Conduit can be Allocated without being connected to your tree', 'zh-CN'))
       .toBe('能量连接范围内的天赋无需连接天赋树即可配置');
     expect(localizeStatLine('Passives in radius of Conduit can be Allocated without being connected to your tree', 'zh-TW'))
@@ -751,7 +751,7 @@ describe('PoE 2 1.0 skill, notable, and class-option localization', () => {
 
   it('localizes and imports Grants Skill with a known level and name', () => {
     const en = 'Grants Skill: Level 10 Lightning Bolt';
-    expect(localizeStatLine(en, 'zh-CN')).toBe('授予技能：等级 10 闪电箭');
+    expect(localizeStatLine(en, 'zh-CN')).toBe('授予技能：等级 10 闪电');
     expect(localizeStatLine(en, 'zh-TW')).toBe('授予技能：等級 10 雷彈');
     for (const locale of ['zh-CN', 'zh-TW'] as const) {
       expect(normalizeStatLineToEn(localizeStatLine(en, locale), 'poe2')).toBe(en);

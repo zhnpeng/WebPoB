@@ -41,7 +41,7 @@ export const POE1_GEMS: GemDefinition[] = [
   },
   {
     id: 'poe1_ice_nova',
-    name: { en: 'Ice Nova of Frostbolts', zh: '冰霜新星（寒冰弹）' },
+    name: { en: 'Ice Nova of Frostbolts', zh: '寒冰弹之冰霜新星' },
     category: 'active',
     game: 'poe1',
     color: 'blue',
@@ -350,7 +350,7 @@ export const POE1_GEMS: GemDefinition[] = [
   // Supports (PoE 1 3.30 Lv.20)
   {
     id: 'poe1_sup_spell_echo',
-    name: { en: 'Spell Echo Support', zh: '法术回响（辅）' },
+    name: { en: 'Spell Echo Support', zh: '施法回响（辅）' },
     category: 'support',
     game: 'poe1',
     color: 'blue',
@@ -562,7 +562,7 @@ export const POE2_GEMS: GemDefinition[] = [
   },
   {
     id: 'poe2_comet',
-    name: { en: 'Comet', zh: '彗星' },
+    name: { en: 'Comet', zh: '彗星落' },
     category: 'active',
     game: 'poe2',
     color: 'blue',
@@ -580,7 +580,7 @@ export const POE2_GEMS: GemDefinition[] = [
   // Active Attacks (PoE 2)
   {
     id: 'poe2_ice_strike',
-    name: { en: 'Ice Strike', zh: '寒冰打击' },
+    name: { en: 'Ice Strike', zh: '幽寒打' },
     category: 'active',
     game: 'poe2',
     color: 'green',
@@ -612,7 +612,7 @@ export const POE2_GEMS: GemDefinition[] = [
   },
   {
     id: 'poe2_hammer_of_the_gods',
-    name: { en: 'Hammer of the Gods', zh: '众神之锤' },
+    name: { en: 'Hammer of the Gods', zh: '诸天之锤' },
     category: 'active',
     game: 'poe2',
     color: 'red',
@@ -667,7 +667,7 @@ export const POE2_GEMS: GemDefinition[] = [
   },
   {
     id: 'poe2_grim_feast',
-    name: { en: 'Grim Feast', zh: '冷酷盛宴' },
+    name: { en: 'Grim Feast', zh: '饕餮飨宴' },
     category: 'active',
     game: 'poe2',
     color: 'blue',
@@ -682,7 +682,7 @@ export const POE2_GEMS: GemDefinition[] = [
   {
     id: 'poe2_rapidcastingsupport',
     altIds: ['poe2_sup_arcane_tempo', 'SupportGemArcaneTempo', 'SupportFasterCastPlayer', 'ArcaneTempo'],
-    name: { en: 'Rapid Casting I', zh: '疾速施法 I' },
+    name: { en: 'Rapid Casting I', zh: '快速施法 I' },
     category: 'support',
     game: 'poe2',
     color: 'blue',
@@ -706,7 +706,7 @@ export const POE2_GEMS: GemDefinition[] = [
   {
     id: 'poe2_addedlightningdamagesupport',
     altIds: ['poe2_sup_lightning_infusion', 'SupportGemLightningInfusion', 'SupportAddedLightningDamagePlayer'],
-    name: { en: 'Lightning Attunement', zh: '闪电调和' },
+    name: { en: 'Lightning Attunement', zh: '闪电协调' },
     category: 'support',
     game: 'poe2',
     color: 'blue',
@@ -718,7 +718,7 @@ export const POE2_GEMS: GemDefinition[] = [
   {
     id: 'poe2_rapidattackssupport',
     altIds: ['poe2_sup_martial_tempo', 'SupportGemMartialTempo', 'SupportFasterAttackPlayer', 'MartialTempo'],
-    name: { en: 'Rapid Attacks I', zh: '疾速攻击 I' },
+    name: { en: 'Rapid Attacks I', zh: '快速攻击 I' },
     category: 'support',
     game: 'poe2',
     color: 'green',
@@ -730,7 +730,7 @@ export const POE2_GEMS: GemDefinition[] = [
   {
     id: 'poe2_elementalarmamentsupport',
     altIds: ['poe2_sup_primal_armament', 'SupportGemPrimalArmament', 'SupportElementalArmamentPlayer', 'PrimalArmament'],
-    name: { en: 'Elemental Armament I', zh: '元素武装 I' },
+    name: { en: 'Elemental Armament I', zh: '元素军械 I' },
     category: 'support',
     game: 'poe2',
     color: 'red',
@@ -742,7 +742,7 @@ export const POE2_GEMS: GemDefinition[] = [
   {
     id: 'poe2_sup_supercritical',
     altIds: ['poe2_increasedcriticaldamagesupport', 'SupportGemSupercritical', 'SupportIncreasedCriticalDamagePlayer'],
-    name: { en: 'Supercritical', zh: '超级暴击' },
+    name: { en: 'Supercritical', zh: '特化暴击' },
     category: 'support',
     game: 'poe2',
     color: 'blue',
@@ -1247,10 +1247,10 @@ export function resolveGemFromPobRef(game: GameId, ref: PobGemRef): GemDefinitio
     const byName = findGemByName(game, rawNameSpec);
     if (byName) return byName;
     if (game === 'poe2') {
-      if (/^(?:companion|伴侣)\s*[：:]/i.test(rawNameSpec)) {
+      if (/^(?:companion|伴侣|同伴|伙伴|召唤同伴)\s*[：:]/i.test(rawNameSpec)) {
         const companionGem = getGemById(game, 'poe2_summonbeast');
         if (companionGem) return companionGem;
-      } else if (/^(?:spectre|幽魂|束缚幽魂)\s*[：:]/i.test(rawNameSpec)) {
+      } else if (/^(?:spectre|幽魂|束缚幽魂|灵体|束缚灵体)\s*[：:]/i.test(rawNameSpec)) {
         const spectreGem = getGemById(game, 'poe2_summonspectre');
         if (spectreGem) return spectreGem;
       }
