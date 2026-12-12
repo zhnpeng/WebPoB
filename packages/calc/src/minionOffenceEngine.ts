@@ -146,17 +146,27 @@ export function resolvePoe2MinionProfile(
       modFlags: ModFlag.Spell | ModFlag.Cast | ModFlag.Hit | ModFlag.Area,
     };
   }
-  const identity = `${gem?.skillMinion ?? ''} ${gem?.nameSpec ?? ''}`;
+  const skillMinion = (gem?.skillMinion ?? '').trim();
+  const nameSpec = (gem?.nameSpec ?? '').trim();
   let hostile = false;
   let damage: number;
   let attackTime: number;
   let critChance = 5;
   let spread = 0.2;
-  if (/(?:^|[\\/\s])QuadrillaBossMinion1\b|Mighty Silverfist/i.test(identity)) {
+  const isSilverfist = skillMinion
+    ? /(?:^|[\\/\s])QuadrillaBossMinion1\b|^Mighty Silverfist$/i.test(skillMinion)
+    : /^Mighty Silverfist$/i.test(nameSpec);
+  const isPlagueHarvester = skillMinion
+    ? /PlagueBringer|^Plague Harvester$/i.test(skillMinion)
+    : /PlagueBringer|^Plague Harvester$/i.test(nameSpec);
+  const isPoweredZealot = skillMinion
+    ? /VaalZealotDaggersLightning|^Powered Zealot$/i.test(skillMinion)
+    : /VaalZealotDaggersLightning|^Powered Zealot$/i.test(nameSpec);
+  if (isSilverfist) {
     damage = 4.63; attackTime = 1.995; critChance = 15; hostile = true;
-  } else if (/PlagueBringer|Plague Harvester/i.test(identity)) {
+  } else if (isPlagueHarvester) {
     damage = 2; attackTime = 1.755; hostile = true;
-  } else if (/VaalZealotDaggersLightning|Powered Zealot/i.test(identity)) {
+  } else if (isPoweredZealot) {
     damage = 1; attackTime = 1.245; hostile = true;
   } else if (gem?.gemId === 'poe2_wildprotector') {
     damage = 4.5; attackTime = 0.8 / 1.2;

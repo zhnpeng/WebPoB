@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { findGemByName, getGemById, registerGemsData, type CompactGemEntry } from '@webpob/data';
+import { findGemByName, getGemById, registerGemsData, resolveGemFromPobRef, type CompactGemEntry } from '@webpob/data';
 import { xmlToBuild } from '@webpob/codec';
 import { calculateBuild } from '../engine.js';
 
@@ -98,6 +98,27 @@ describe('PoE2 Lightning Bolt identity through XML import and calculation', () =
       expect(importBolt('gemId="SkillGemUniqueBreachLightningBolt"').skills[0]!.gems[0]!.gemId).toBe(breachId);
       expect(getGemById('poe2', breachId)?.cooldown).toBe(0.5);
     } finally { registerGemsData('poe2', payload); }
+  });
+
+  it('preserves explicit unique Lightning Bolt identity across EN, ZH-CN and ZH-TW nameSpec values', () => {
+    for (const gemId of ['SkillGemUniqueBreachLightningBolt', breachId]) {
+      for (const nameSpec of ['Lightning Bolt', '闪电', '雷彈']) {
+        const resolved = resolveGemFromPobRef('poe2', { gemId, nameSpec });
+        expect(resolved?.id, `${gemId} + ${nameSpec}`).toBe(breachId);
+        expect(resolved?.cooldown, `${gemId} + ${nameSpec}`).toBe(0.5);
+      }
+    }
+    const twBuild = xmlToBuild(`<PathOfBuilding2>
+      <Build level="90" className="Sorceress" ascendClassName="None" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" ascendClassId="0" nodes=""/></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+        <Gem gemId="SkillGemUniqueBreachLightningBolt" nameSpec="雷彈" level="20" quality="0" enabled="true"/>
+      </Skill></SkillSet></Skills>
+      <Items activeItemSet="1"><ItemSet id="1"/></Items>
+      <Config><Input name="customMods" string="200% increased Cast Speed"/></Config>
+    </PathOfBuilding2>`);
+    expect(twBuild.skills[0]!.gems[0]!.gemId).toBe(breachId);
+    expect(calculateBuild(twBuild).offence.speed).toBeLessThanOrEqual(2);
   });
 
   it('prefers the first public entry for curated name fallback while preserving internal identities', () => {

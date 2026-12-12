@@ -1218,10 +1218,12 @@ export function resolveGemFromPobRef(game: GameId, ref: PobGemRef): GemDefinitio
   if (!rawSkillId && !rawVariantId && rawGemId) {
     const identityMatch = getGemById(game, rawGemId);
     if (identityMatch) {
+      const normalizedNameSpec = (rawNameSpec ?? '').toLowerCase().trim();
       if (
         !rawNameSpec ||
         normalizeGemBaseName(identityMatch.name.en) === normalizeGemBaseName(rawNameSpec) ||
-        identityMatch.name.zh.toLowerCase().trim() === rawNameSpec.toLowerCase().trim()
+        identityMatch.name.zh.toLowerCase().trim() === normalizedNameSpec ||
+        (identityMatch.name.zhTw && identityMatch.name.zhTw.toLowerCase().trim() === normalizedNameSpec)
       ) {
         return identityMatch;
       }
