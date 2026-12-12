@@ -10,10 +10,15 @@ import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
 import {
   classifyPoe2RuneSlotCategory,
+  createCompactTimelessLutLookup,
   evaluatePoe2UnbakedSocketedRunes,
   evaluateTattoosAndRunegrafts,
+  evaluateTimelessJewels,
   extractRawRuneNames,
   hasBakedRuneImplicits,
+  parseTimelessJewel,
+  type CompactTimelessLutPayload,
+  type TimelessLutLookup,
 } from './timelessAndTattooRuntime.js';
 
 function mkNode(
@@ -111,6 +116,502 @@ function applyResultToDb(
   }
   db.addMods(res.addedMods);
 }
+
+// ============================================================================
+// 1. Timeless Jewel Evaluator Tests
+// ============================================================================
+
+describe('evaluateTimelessJewels', () => {
+  const poe1Tree: PassiveTreeData = {
+    game: 'poe1',
+    version: '3_30',
+    classStartNodeIds: { templar: 1 },
+    nodes: {
+      1: mkNode(1, 'Templar Start', 'start', 0, 0),
+      100: mkNode(100, 'Jewel Socket', 'jewel', 0, 0),
+      // Within PoE 1 Large radius (1800px)
+      101: mkNode(101, 'Mind Over Matter', 'keystone', 1200, 0, [
+        '40% of Damage is taken from Mana before Life',
+      ]),
+      102: mkNode(102, 'Strength Travel', 'small', 400, 0, ['+10 to Strength']),
+      103: mkNode(103, 'Dexterity Travel', 'small', 600, 0, ['+10 to Dexterity']),
+      104: mkNode(104, 'Life Small', 'small', 800, 0, ['5% increased maximum Life']),
+      105: mkNode(105, 'Heart and Soul', 'notable', 1000, 0, [
+        '8% increased maximum Life',
+        '12% increased maximum Mana',
+      ]),
+      106: mkNode(106, 'Cruel Preparation', 'notable', 1500, 0, [
+        '10% increased maximum Life',
+        '+5% to all Elemental Resistances',
+      ]),
+      // Ascendancy node inside coordinates (must NEVER be affected)
+      107: mkNode(
+        107,
+        'Ascendancy Small',
+        'small',
+        200,
+        0,
+        ['10% increased Elemental Damage'],
+        'inquisitor',
+      ),
+      // Outside PoE 1 Large radius (>1800px)
+      200: mkNode(200, 'Far Small', 'small', 2000, 0, ['+10 to Intelligence']),
+      201: mkNode(201, 'Far Keystone', 'keystone', 2500, 0, [
+        'Never deal Critical Strikes',
+      ]),
+    },
+  };
+
+  it('evaluates Glorious Vanity (Doryani -> Corrupted Soul 15% Life as Extra ES) and respects 1800px boundary', () => {
+    const jewel = mkItem({
+      id: 'gv-doryani',
+      name: 'Glorious Vanity',
+      baseName: 'Timeless Jewel',
+      explicits: [
+        'Bathed in the blood of 4512 sacrificed in the name of Doryani',
+        'Passives in radius are Conquered by the Vaal',
+      ],
+    });
+
+    const parsed = parseTimelessJewel(jewel, 'poe1');
+    expect(parsed?.jewelType).toBe('Glorious Vanity');
+    expect(parsed?.seed).toBe(4512);
+    expect(parsed?.conqueror).toBe('Doryani');
+    expect(parsed?.keystoneName).toBe('Corrupted Soul');
+
+    const activeNodes = new Set([100, 101, 102, 201]);
+    const res = evaluateTimelessJewels(
+      [{ nodeId: 100, jewel }],
+      poe1Tree,
+      activeNodes,
+    );
+
+    expect(res.lifeGainAsEsPct).toBe(15);
+    expect(res.suppressedNodeIds.has(101)).toBe(true);
+    expect(res.suppressedNodeIds.has(201)).toBe(false);
+    expect(res.replacedKeystones).toHaveLength(1);
+    expect(res.replacedKeystones[0]?.keystoneName).toBe('Corrupted Soul');
+
+    const db = new ModDB();
+    applyResultToDb(db, res);
+    expect(db.flag('CorruptedSoul')).toBe(true);
+    expect(db.sum('BASE', 'LifeAsExtraES')).toBe(15);
+    expect(db.sum('BASE', 'NonChaosDamageBypassEs')).toBe(50);
+  });
+
+  it('evaluates Glorious Vanity (Xibaqua -> Divine Flesh +5% max Chaos Res & 50% Ele taken as Chaos)', () => {
+    const jewel = mkItem({
+      id: 'gv-xibaqua',
+      name: 'Glorious Vanity',
+      baseName: 'Timeless Jewel',
+      explicits: [
+        'Bathed in the blood of 3120 sacrificed in the name of Xibaqua',
+        'Passives in radius are Conquered by the Vaal',
+      ],
+    });
+
+    const res = evaluateTimelessJewels(
+      [{ nodeId: 100, jewel }],
+      poe1Tree,
+      new Set([100, 101]),
+    );
+
+    expect(res.suppressedNodeIds.has(101)).toBe(true);
+    const db = new ModDB();
+    applyResultToDb(db, res);
+    expect(db.flag('DivineFlesh')).toBe(true);
+    expect(db.sum('BASE', 'ChaosResistMax')).toBe(5);
+    expect(db.sum('BASE', 'EleTakenAsChaos')).toBe(50);
+  });
+
+  it('evaluates Glorious Vanity (Ahuana -> Immortal Ambition) and applies LUT node replacement', () => {
+    const jewel = mkItem({
+      id: 'gv-ahuana',
+      name: 'Glorious Vanity',
+      baseName: 'Timeless Jewel',
+      explicits: [
+        'Bathed in the blood of 777 sacrificed in the name of Ahuana',
+      ],
+    });
+    const lutLookup: TimelessLutLookup = {
+      lookupNode(jewelType, seed, nodeId) {
+        if (jewelType === 'Glorious Vanity' && seed === 777 && nodeId === 105) {
+          return {
+            mode: 'replace',
+            name: 'Cult of Chaos',
+            stats: ['+25% to Chaos Resistance', '15% increased Chaos Damage'],
+          };
+        }
+        return null;
+      },
+    };
+
+    const res = evaluateTimelessJewels(
+      [{ nodeId: 100, jewel }],
+      poe1Tree,
+      new Set([100, 101, 105]),
+      { lutLookup },
+    );
+
+    expect(res.suppressedNodeIds.has(101)).toBe(true);
+    expect(res.suppressedNodeIds.has(105)).toBe(true);
+    const db = new ModDB();
+    applyResultToDb(db, res);
+    expect(db.flag('ImmortalAmbition')).toBe(true);
+    expect(db.flag('Overleech')).toBe(true);
+    expect(db.sum('BASE', 'ChaosResist')).toBe(25);
+    expect(db.sum('INC', 'ChaosDamage')).toBe(15);
+  });
+
+  it('evaluates Elegant Hubris (Caspiro -> Supreme Ostentation + suppresses ALL non-ascendancy small passives in radius)', () => {
+    const jewel = mkItem({
+      id: 'eh-caspiro',
+      name: 'Elegant Hubris',
+      baseName: 'Timeless Jewel',
+      explicits: [
+        'Commissioned 81400 coins to commemorate Caspiro',
+        'Passives in radius are Conquered by the Eternal Empire',
+      ],
+    });
+    const lutLookup: TimelessLutLookup = {
+      lookupNode(jewelType, seed, nodeId) {
+        if (jewelType === 'Elegant Hubris' && seed === 81400 && nodeId === 105) {
+          return {
+            mode: 'replace',
+            name: 'Slum Lord',
+            stats: ['80% increased Minion Damage'],
+          };
+        }
+        return null;
+      },
+    };
+
+    const active = new Set([100, 101, 102, 103, 104, 105, 106, 107, 200]);
+    const res = evaluateTimelessJewels(
+      [{ nodeId: 100, jewel }],
+      poe1Tree,
+      active,
+      { lutLookup },
+    );
+
+    expect(res.supremeOstentation).toBe(true);
+    // All non-ascendancy smalls in radius suppressed (102, 103, 104)
+    expect(res.suppressedNodeIds.has(102)).toBe(true);
+    expect(res.suppressedNodeIds.has(103)).toBe(true);
+    expect(res.suppressedNodeIds.has(104)).toBe(true);
+    // Keystone replaced (101) and LUT-replaced notable (105) suppressed
+    expect(res.suppressedNodeIds.has(101)).toBe(true);
+    expect(res.suppressedNodeIds.has(105)).toBe(true);
+    // Non-LUT notable (106), ascendancy small (107), and out-of-radius small (200) NOT suppressed
+    expect(res.suppressedNodeIds.has(106)).toBe(false);
+    expect(res.suppressedNodeIds.has(107)).toBe(false);
+    expect(res.suppressedNodeIds.has(200)).toBe(false);
+
+    const db = new ModDB();
+    applyResultToDb(db, res);
+    expect(db.flag('SupremeOstentation')).toBe(true);
+    expect(db.flag('NoAttributeBonuses')).toBe(true);
+    expect(db.sum('INC', 'MinionDamage')).toBe(80);
+  });
+
+  it('evaluates Lethal Pride (+2 Str/small, +4 Str/notable, LUT additive notable bonus, and Tempered by War)', () => {
+    const jewel = mkItem({
+      id: 'lp-rakiata',
+      name: 'Lethal Pride',
+      baseName: 'Timeless Jewel',
+      explicits: [
+        'Commanded leadership over 14200 warriors under Rakiata',
+        'Passives in radius are Conquered by the Karui',
+      ],
+    });
+    const lutLookup: TimelessLutLookup = {
+      lookupNode(jewelType, seed, nodeId) {
+        if (jewelType === 'Lethal Pride' && seed === 14200 && nodeId === 105) {
+          return {
+            mode: 'add',
+            stats: ['5% chance to deal Double Damage', '+20 to Strength'],
+          };
+        }
+        return null;
+      },
+    };
+
+    // 3 smalls in radius (102, 103, 104) -> 3*2 = 6 Str
+    // 2 notables in radius (105, 106) -> 2*4 = 8 Str
+    // Total base LP Str = 14, plus +20 from LUT = 34 Str
+    const res = evaluateTimelessJewels(
+      [{ nodeId: 100, jewel }],
+      poe1Tree,
+      new Set([100, 101, 102, 103, 104, 105, 106, 200]),
+      { lutLookup },
+    );
+
+    expect(res.suppressedNodeIds.has(101)).toBe(true);
+    expect(res.suppressedNodeIds.has(105)).toBe(false); // Lethal Pride LUT is additive!
+
+    const db = new ModDB();
+    applyResultToDb(db, res);
+    expect(db.sum('BASE', 'Str')).toBe(34);
+    expect(db.sum('BASE', 'DoubleDamageChance')).toBe(5);
+    expect(db.flag('TemperedByWar')).toBe(true);
+    expect(db.more('ColdResist')).toBe(0.5);
+    expect(db.more('LightningResist')).toBe(0.5);
+  });
+
+  it('evaluates Brutal Restraint (+2 Dex/small, +4 Dex/notable, Dance with Death & Second Sight)', () => {
+    const nasimaJewel = mkItem({
+      id: 'br-nasima',
+      name: 'Brutal Restraint',
+      baseName: 'Timeless Jewel',
+      explicits: [
+        'Denoted service of 3500 dekhara in the akhara of Nasima',
+        'Passives in radius are Conquered by the Maraketh',
+      ],
+    });
+
+    // 2 smalls (102, 104) -> 4 Dex, 1 notable (105) -> 4 Dex => +8 Dex
+    const res = evaluateTimelessJewels(
+      [{ nodeId: 100, jewel: nasimaJewel }],
+      poe1Tree,
+      new Set([100, 101, 102, 104, 105]),
+    );
+
+    const db = new ModDB();
+    applyResultToDb(db, res);
+    expect(db.sum('BASE', 'Dex')).toBe(8);
+    expect(db.flag('SecondSight')).toBe(true);
+    expect(db.flag('Blind')).toBe(true);
+    expect(db.more('CritChance', ModFlag.Melee)).toBe(1.25);
+    expect(db.more('CritChance', ModFlag.Spell)).toBe(1);
+
+    const asenathJewel = mkItem({
+      id: 'br-asenath',
+      name: 'Brutal Restraint',
+      baseName: 'Timeless Jewel',
+      explicits: ['Denoted service of 1200 dekhara in the akhara of Asenath'],
+    });
+    const res2 = evaluateTimelessJewels(
+      [{ nodeId: 100, jewel: asenathJewel }],
+      poe1Tree,
+      new Set([100, 101]),
+    );
+    const db2 = new ModDB();
+    applyResultToDb(db2, res2);
+    expect(db2.flag('DanceWithDeath')).toBe(true);
+    expect(db2.flag('CritChanceLucky')).toBe(true);
+  });
+
+  it('evaluates Militant Faith (Devotion accumulation, per-10 Devotion bonuses, and Dominus Inner Conviction 3% MORE Spell Damage per Power Charge)', () => {
+    const jewel = mkItem({
+      id: 'mf-dominus',
+      name: 'Militant Faith',
+      baseName: 'Timeless Jewel',
+      explicits: [
+        'Carved to glorify 5120 new faithful converted by High Templar Dominus',
+        '+4% to all Elemental Resistances per 10 Devotion',
+        '4% increased Area Damage per 10 Devotion',
+        '1% reduced Mana Cost of Skills per 10 Devotion',
+        'Passives in radius are Conquered by the Templars',
+      ],
+    });
+
+    // In radius:
+    // 102 (+10 Str travel) -> suppressed, +10 Devotion
+    // 103 (+10 Dex travel) -> suppressed, +10 Devotion
+    // 104 (non-attr small) -> kept, +5 Devotion
+    // 105 (notable) -> kept, +10 Devotion
+    // 106 (notable) -> kept, +10 Devotion
+    // Total Devotion = 45 -> 4 steps of 10 Devotion!
+    const res = evaluateTimelessJewels(
+      [{ nodeId: 100, jewel }],
+      poe1Tree,
+      new Set([100, 101, 102, 103, 104, 105, 106]),
+    );
+
+    expect(res.totalDevotion).toBe(45);
+    expect(res.suppressedNodeIds.has(101)).toBe(true);
+    expect(res.suppressedNodeIds.has(102)).toBe(true);
+    expect(res.suppressedNodeIds.has(103)).toBe(true);
+    expect(res.suppressedNodeIds.has(104)).toBe(false);
+
+    const db = new ModDB();
+    applyResultToDb(db, res);
+    db.setMultiplier('PowerCharge', 6);
+
+    expect(db.sum('BASE', 'Devotion')).toBe(45);
+    expect(db.sum('BASE', 'FireResist')).toBe(16); // 4 * 4%
+    expect(db.sum('BASE', 'ColdResist')).toBe(16);
+    expect(db.sum('BASE', 'LightningResist')).toBe(16);
+    expect(db.sum('INC', 'Damage', ModFlag.Area)).toBe(16); // 4 * 4%
+    expect(db.sum('INC', 'ManaCost')).toBe(-4); // 4 * -1%
+    // Inner Conviction: 6 Power Charges * 3% = 18% MORE Spell Damage
+    expect(db.more('Damage', ModFlag.Spell)).toBeCloseTo(1.18, 4);
+    expect(db.more('Damage', ModFlag.Attack)).toBe(1);
+  });
+
+  it('evaluates Militant Faith Maxarius (Transcendence -15% max Ele Res) and Avarius (Power of Purpose)', () => {
+    const maxarius = mkItem({
+      id: 'mf-maxarius',
+      name: 'Militant Faith',
+      baseName: 'Timeless Jewel',
+      explicits: [
+        'Carved to glorify 3333 new faithful converted by High Templar Maxarius',
+      ],
+    });
+    const resMax = evaluateTimelessJewels(
+      [{ nodeId: 100, jewel: maxarius }],
+      poe1Tree,
+      new Set([100, 101]),
+    );
+    const dbMax = new ModDB();
+    applyResultToDb(dbMax, resMax);
+    expect(dbMax.flag('Transcendence')).toBe(true);
+    expect(dbMax.sum('BASE', 'ArmourAppliesToEle')).toBe(100);
+    expect(dbMax.sum('BASE', 'FireResistMax')).toBe(-15);
+    expect(dbMax.sum('BASE', 'ColdResistMax')).toBe(-15);
+    expect(dbMax.sum('BASE', 'LightningResistMax')).toBe(-15);
+
+    const avarius = mkItem({
+      id: 'mf-avarius',
+      name: 'Militant Faith',
+      baseName: 'Timeless Jewel',
+      explicits: [
+        'Carved to glorify 4444 new faithful converted by High Templar Avarius',
+      ],
+    });
+    const resAva = evaluateTimelessJewels(
+      [{ nodeId: 100, jewel: avarius }],
+      poe1Tree,
+      new Set([100, 101]),
+    );
+    expect(resAva.powerOfPurpose).toEqual({
+      manaConvertedPct: 80,
+      armourMultiplier: 2,
+    });
+    const dbAva = new ModDB();
+    applyResultToDb(dbAva, resAva);
+    expect(dbAva.flag('PowerOfPurpose')).toBe(true);
+    expect(dbAva.sum('BASE', 'ManaConvertToArmourPct')).toBe(80);
+  });
+
+  it('evaluates Heroic Tragedy across PoE 2 (1800px Very Large radius, Vorana Black Scythe Training) and PoE 1 (Black Scythe Training)', () => {
+    const poe2Tree: PassiveTreeData = {
+      game: 'poe2',
+      version: '0_5',
+      classStartNodeIds: { warrior: 1 },
+      nodes: {
+        1: mkNode(1, 'Start', 'start', 0, 0),
+        10: mkNode(10, 'Jewel Socket', 'jewel', 0, 0),
+        // 1778px (e.g. Socket 54127 -> Vaal Pact) is INSIDE PoE 2 Very Large (1800px)!
+        11: mkNode(11, 'Inner Keystone', 'keystone', 1778, 0, ["Giant's Blood"]),
+        // 1850px is OUTSIDE PoE 2 Very Large (1800px)!
+        12: mkNode(12, 'Outer Keystone', 'keystone', 1850, 0, ['Chaos Inoculation']),
+      },
+    };
+    const vorana = mkItem({
+      id: 'ht-vorana',
+      name: 'Heroic Tragedy',
+      baseName: 'Timeless Jewel',
+      explicits: [
+        'Remembrancing 4050 songworthy deeds by the line of Vorana',
+        'Passives in radius are Conquered by the Kalguur',
+      ],
+    });
+
+    const resPoe2 = evaluateTimelessJewels(
+      [{ nodeId: 10, jewel: vorana }],
+      poe2Tree,
+      new Set([10, 11, 12]),
+    );
+    expect(resPoe2.details[0]?.radiusPx).toBe(1800);
+    expect(resPoe2.suppressedNodeIds.has(11)).toBe(true);
+    expect(resPoe2.suppressedNodeIds.has(12)).toBe(false);
+    expect(resPoe2.noStrLifeBonus).toBe(true);
+    expect(resPoe2.replacedKeystones[0]?.keystoneName).toBe('Black Scythe Training');
+
+    const db2 = new ModDB();
+    applyResultToDb(db2, resPoe2);
+    db2.setStat('Str', 200);
+    expect(db2.sum('INC', 'EnergyShield')).toBe(100); // 200 / 2 = 100% inc ES
+
+    // PoE 1 Black Scythe Training retains its own defence mechanics
+    const resPoe1 = evaluateTimelessJewels(
+      [{ nodeId: 100, jewel: vorana }],
+      poe1Tree,
+      new Set([100, 101]),
+    );
+    expect(resPoe1.noStrLifeBonus).toBe(false);
+    expect(resPoe1.replacedKeystones[0]?.keystoneName).toBe(
+      'Black Scythe Training',
+    );
+  });
+
+  it('decodes compact base64 Uint8Array & Uint16Array timeless LUT payloads accurately', () => {
+    // Seeds 1000..1006 step 2 -> 4 slots: [0, 1, 2, 1]
+    const bytesU8 = Uint8Array.from([0, 1, 2, 1]);
+    const b64U8 = Buffer.from(bytesU8).toString('base64');
+
+    // Uint16 LE for Elegant Hubris: slots [0, 2]
+    const bytesU16 = Uint8Array.from([0, 0, 2, 0]);
+    const b64U16 = Buffer.from(bytesU16).toString('base64');
+
+    const payload: CompactTimelessLutPayload = {
+      'Lethal Pride': {
+        minSeed: 1000,
+        maxSeed: 1006,
+        seedStep: 2,
+        legionPassives: [
+          { name: 'Strength of Karui', stats: ['+20 to Strength'] },
+          { name: 'Double Damage', stats: ['5% chance to deal Double Damage'] },
+        ],
+        nodes: {
+          105: b64U8,
+          106: [1, 0, 2, 0],
+        },
+      },
+      'Elegant Hubris': {
+        minSeed: 2000,
+        maxSeed: 2020,
+        seedStep: 20,
+        bytesPerEntry: 2,
+        legionPassives: [
+          { name: 'Superiority', stats: ['+40% to Critical Strike Multiplier'] },
+          { name: 'Axiom Warden', stats: ['80% increased Spell Damage'] },
+        ],
+        nodes: {
+          105: b64U16,
+        },
+      },
+    };
+
+    const lookup = createCompactTimelessLutLookup(payload);
+    // Slot 0 (seed 1000) -> 0 => null
+    expect(lookup.lookupNode?.('Lethal Pride', 1000, 105)).toBeNull();
+    // Slot 1 (seed 1002) -> 1 => +20 to Strength (add mode)
+    expect(lookup.lookupNode?.('Lethal Pride', 1002, 105)).toEqual({
+      mode: 'add',
+      name: 'Strength of Karui',
+      stats: ['+20 to Strength'],
+    });
+    // Slot 2 (seed 1004) -> 2 => 5% Double Damage
+    expect(lookup.lookupNode?.('Lethal Pride', 1004, 105)?.stats).toEqual([
+      '5% chance to deal Double Damage',
+    ]);
+    // Direct number[] node table
+    expect(lookup.lookupNode?.('Lethal Pride', 1004, 106)?.stats).toEqual([
+      '5% chance to deal Double Damage',
+    ]);
+    // Uint16 Elegant Hubris slot 1 (seed 2020) -> replace mode
+    expect(lookup.lookupNode?.('Elegant Hubris', 2020, 105)).toEqual({
+      mode: 'replace',
+      name: 'Axiom Warden',
+      stats: ['80% increased Spell Damage'],
+    });
+    // Out of range or misaligned step -> null
+    expect(lookup.lookupNode?.('Lethal Pride', 1001, 105)).toBeNull();
+    expect(lookup.lookupNode?.('Lethal Pride', 2000, 105)).toBeNull();
+  });
+});
 
 // ============================================================================
 // 2. Tattoo & Runegraft Evaluator Tests
@@ -743,6 +1244,62 @@ describe('evaluatePoe2UnbakedSocketedRunes', () => {
     expect(brRes.addedStatLines[0]?.lines).toEqual(['+45 to maximum Life']);
   });
 
+  it('evaluates PoE 2 Undying Hate Timeless Jewel in Very Large (1800px) radius and conquers Keystones to Abyssal Sacrifices', () => {
+    const tree: PassiveTreeData = {
+      game: 'poe2',
+      version: '0_3',
+      classStartNodeIds: { witch: 1 },
+      nodes: {
+        1: mkNode(1, 'Start', 'start', 0, 0),
+        21984: mkNode(21984, 'Jewel Socket', 'jewel', 0, 0),
+        33979: mkNode(33979, 'Conduit', 'keystone', 1664, 0, [
+          'If you would gain a Charge, Allies in your Presence gain that Charge instead',
+        ]),
+        99999: mkNode(99999, 'Far Keystone', 'keystone', 2100, 0, ['Far']),
+      },
+    };
+    const undyingTecrod = mkItem({
+      id: 'uh-tecrod',
+      name: 'Undying Hate',
+      baseName: 'Timeless Jewel',
+      rarity: 'UNIQUE',
+      explicits: [
+        'Glorifying the defilement of 712 souls in tribute to Tecrod',
+        'Passives in radius are Conquered by the Abyssals',
+        'Conquered Attribute Passive Skills also grant +8 to Strength',
+      ],
+    });
+
+    const parsed = parseTimelessJewel(undyingTecrod, 'poe2');
+    expect(parsed).toEqual(
+      expect.objectContaining({
+        jewelType: 'Undying Hate',
+        seed: 712,
+        conqueror: 'Tecrod',
+        keystoneName: 'Sacrifice of Blood',
+        radiusLabel: 'Very Large',
+      }),
+    );
+
+    const res = evaluateTimelessJewels(
+      [{ nodeId: 21984, jewel: undyingTecrod }],
+      tree,
+      new Set([1, 21984, 33979, 99999]),
+      { game: 'poe2' },
+    );
+    // 1664px is inside Very Large (1800px) -> conquered; 2100px is outside -> untouched
+    expect(res.suppressedNodeIds.has(33979)).toBe(true);
+    expect(res.suppressedNodeIds.has(99999)).toBe(false);
+    expect(res.replacedKeystones).toHaveLength(1);
+    expect(res.replacedKeystones[0]?.keystoneName).toBe('Sacrifice of Blood');
+    expect(res.addedMods).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'SacrificeOfBlood', type: 'FLAG', value: true }),
+        expect.objectContaining({ name: 'LifeCost', type: 'MORE', value: 20 }),
+      ]),
+    );
+  });
+
   it('unlocks Idol Bonded modifiers on unbaked items carrying "Idols socketed in this item gain the benefits of their Bonded modifiers" without unlocking non-Idol Runes', () => {
     const datasetRunes: import('@webpob/core').Poe2RunesDataset = {
       schemaVersion: 1,
@@ -843,6 +1400,51 @@ describe('evaluatePoe2UnbakedSocketedRunes', () => {
     );
   });
 
+  it('replaces non-attribute small passives with +5 Tribute and adds +3 Tribute on attribute travel nodes for PoE 2 Undying Hate (PassiveSpec.lua:1779-1786)', () => {
+    const tree: PassiveTreeData = {
+      game: 'poe2',
+      version: '0_5',
+      nodes: {
+        26196: mkNode(26196, 'Jewel Socket', 'jewel', 0, 0),
+        101: mkNode(101, 'Attribute', 'small', 400, 0, ['+5 to Intelligence']),
+        102: mkNode(102, 'Cast Speed', 'small', 600, 0, ['6% increased Cast Speed']),
+        103: mkNode(103, 'Spell Damage', 'small', 900, 0, ['12% increased Spell Damage']),
+        104: mkNode(104, 'Arcane Surge Notable', 'notable', 1000, 0, ['25% increased Spell Damage']),
+      },
+      groups: {},
+      classStartNodeIds: {},
+      bounds: { minX: -2000, maxX: 2000, minY: -2000, maxY: 2000 },
+    };
+    const undyingHate = mkItem({
+      id: 'uh-1',
+      name: 'Undying Hate',
+      baseName: 'Timeless Jewel',
+      rarity: 'UNIQUE',
+      explicits: [
+        'Glorifying the defilement of 4575 souls in tribute to Ulaman',
+        'Passives in radius are Conquered by the Abyssals',
+      ],
+    });
+
+    const res = evaluateTimelessJewels(
+      [{ nodeId: 26196, jewel: undyingHate }],
+      tree,
+      new Set([26196, 101, 102, 103, 104]),
+      { game: 'poe2' },
+    );
+
+    // Non-attribute small passives (102, 103) are replaced; attribute travel node (101) is NOT suppressed
+    expect(res.suppressedNodeIds.has(101)).toBe(false);
+    expect(res.suppressedNodeIds.has(102)).toBe(true);
+    expect(res.suppressedNodeIds.has(103)).toBe(true);
+    // Tribute = 3 (1 attr node) + 2 * 5 (2 non-attr smalls) = 13
+    expect(res.addedMods).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'Tribute', type: 'BASE', value: 13 }),
+      ]),
+    );
+  });
+
   it('evaluates PoE 2 Carved Majesty (+3 to Spirit per Idol socketed in your Equipment) on baked rune items', () => {
     const body = mkItem({
       id: 'body-temporalis',
@@ -890,6 +1492,44 @@ describe('evaluatePoe2UnbakedSocketedRunes', () => {
     expect(res.addedMods).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ name: 'Spirit', type: 'BASE', value: 18 }),
+      ]),
+    );
+  });
+
+  it('evaluates Militant Faith Devotion Minion Attack and Cast Speed as MinionSpeed INC', () => {
+    const tree: PassiveTreeData = {
+      game: 'poe1',
+      version: '3_28',
+      nodes: {
+        1: mkNode(1, 'Jewel Socket', 'jewel', 0, 0),
+        2: mkNode(2, 'Small Str', 'small', 200, 0, ['+10 to Strength']),
+        3: mkNode(3, 'Small Int', 'small', 300, 0, ['+10 to Intelligence']),
+        4: mkNode(4, 'Notable A', 'notable', 400, 0, ['20% increased Damage']),
+      },
+      groups: {},
+      classStartNodeIds: {},
+      bounds: { minX: -2000, maxX: 2000, minY: -2000, maxY: 2000 },
+    };
+    const mf = mkItem({
+      id: 'mf-minion-speed',
+      name: 'Militant Faith',
+      baseName: 'Timeless Jewel',
+      rarity: 'UNIQUE',
+      explicits: [
+        'Carved to glorify 2000 new faithful converted by High Templar Dominus',
+        '1% increased Minion Attack and Cast Speed per 10 Devotion',
+      ],
+    });
+    const res = evaluateTimelessJewels(
+      [{ nodeId: 1, jewel: mf }],
+      tree,
+      new Set([1, 2, 3, 4]),
+      { game: 'poe1' },
+    );
+    // 30 Devotion -> floor(30/10) = 3% MinionSpeed
+    expect(res.addedMods).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'MinionSpeed', type: 'INC', value: 3 }),
       ]),
     );
   });
@@ -949,6 +1589,65 @@ describe('evaluatePoe2UnbakedSocketedRunes', () => {
       '+120 to maximum Energy Shield',
       '+120 to maximum Energy Shield',
     ]);
+  });
+
+  it('resolves Militant Faith 150-Devotion notable threshold lines when Devotion >= 150 and suppresses when < 150', () => {
+    const nodes: PassiveTreeData['nodes'] = {
+      1: mkNode(1, 'Jewel Socket', 'jewel', 0, 0),
+      100: mkNode(100, 'Notable Target', 'notable', 300, 0, ['20% increased Damage']),
+    };
+    const activeHigh = new Set<number>([1, 100]);
+    for (let i = 2; i <= 16; i++) {
+      nodes[i] = mkNode(i, `Str ${i}`, 'small', 100 + i * 20, 0, ['+10 to Strength']);
+      activeHigh.add(i);
+    }
+    const tree: PassiveTreeData = {
+      game: 'poe1',
+      version: '3_28',
+      nodes,
+      groups: {},
+      classStartNodeIds: {},
+      bounds: { minX: -2000, maxX: 2000, minY: -2000, maxY: 2000 },
+    };
+    const mf = mkItem({
+      id: 'mf-150',
+      name: 'Militant Faith',
+      baseName: 'Timeless Jewel',
+      rarity: 'UNIQUE',
+      explicits: ['Carved to glorify 4904 new faithful converted by High Templar Dominus'],
+    });
+    const lutLookup = {
+      lookupNode: (_jt: string, _seed: number, nodeId: number) =>
+        nodeId === 100
+          ? {
+              mode: 'replace' as const,
+              stats: [
+                '+5 to Devotion',
+                'Gain 5% of Maximum Mana as Extra Maximum Energy Shield while you have at least 150 Devotion',
+                '+1% to all maximum Resistances if you have at least 150 Devotion',
+              ],
+            }
+          : null,
+    };
+
+    // 15 small travel nodes * 10 + 5 from notable = 155 Devotion >= 150 -> threshold lines unlocked
+    const resHigh = evaluateTimelessJewels([{ nodeId: 1, jewel: mf }], tree, activeHigh, {
+      game: 'poe1',
+      lutLookup,
+    });
+    const highLines = resHigh.addedStatLines.flatMap((e) => e.lines);
+    expect(highLines).toContain('Gain 5% of Maximum Mana as Extra Maximum Energy Shield');
+    expect(highLines).toContain('+1% to all maximum Resistances');
+
+    // Only 5 small travel nodes * 10 + 5 = 55 Devotion < 150 -> threshold lines suppressed
+    const activeLow = new Set<number>([1, 2, 3, 4, 5, 6, 100]);
+    const resLow = evaluateTimelessJewels([{ nodeId: 1, jewel: mf }], tree, activeLow, {
+      game: 'poe1',
+      lutLookup,
+    });
+    const lowLines = resLow.addedStatLines.flatMap((e) => e.lines);
+    expect(lowLines).not.toContain('Gain 5% of Maximum Mana as Extra Maximum Energy Shield');
+    expect(lowLines).not.toContain('+1% to all maximum Resistances');
   });
 
   it('emits Unexciting flag for Runegraft of Stability, OffHandAttack-scoped speed for Sinistral, and Chain/Fork for Refraction', () => {
@@ -1015,5 +1714,63 @@ describe('evaluatePoe2UnbakedSocketedRunes', () => {
         expect.objectContaining({ name: 'ForkCountMax', type: 'BASE', value: 1 }),
       ]),
     );
+  });
+
+  it('resolves all 15 PoE 1 Legion Timeless Keystones + Black Scythe Training with exact PoB1 3.30 flags and descriptions', () => {
+    const tree: PassiveTreeData = {
+      game: 'poe1',
+      version: '3_30',
+      bounds: { minX: -2000, maxX: 2000, minY: -2000, maxY: 2000 },
+      nodes: {
+        100: mkNode(100, 'Jewel Socket', 'jewel', 0, 0, []),
+        101: mkNode(101, 'Minion Instability', 'keystone', 600, 0, ['Minions explode']),
+      },
+      groups: {},
+      classStartNodeIds: {},
+    };
+    const mkTimeless = (id: string, name: string, line: string) =>
+      mkItem({ id, name, baseName: 'Timeless Jewel', explicits: [line] });
+    const cases: Array<{ line: string; keystone: string; expectedFlag: string }> = [
+      { line: 'Bathed in the blood of 1234 sacrificed in the name of Doryani', keystone: 'Corrupted Soul', expectedFlag: 'CorruptedSoul' },
+      { line: 'Bathed in the blood of 1234 sacrificed in the name of Xibaqua', keystone: 'Divine Flesh', expectedFlag: 'DivineFlesh' },
+      { line: 'Bathed in the blood of 1234 sacrificed in the name of Ahuana', keystone: 'Immortal Ambition', expectedFlag: 'ImmortalAmbition' },
+      { line: 'Commanded leadership over 12000 warriors under Kaom', keystone: 'Strength of Blood', expectedFlag: 'StrengthOfBlood' },
+      { line: 'Commanded leadership over 12000 warriors under Rakiata', keystone: 'Tempered by War', expectedFlag: 'TemperedByWar' },
+      { line: 'Commanded leadership over 12000 warriors under Akoya', keystone: 'Chainbreaker', expectedFlag: 'Chainbreaker' },
+      { line: 'Denoted service of 1500 dekhara in the akhara of Balbala', keystone: 'The Traitor', expectedFlag: 'TheTraitor' },
+      { line: 'Denoted service of 1500 dekhara in the akhara of Asenath', keystone: 'Dance with Death', expectedFlag: 'DanceWithDeath' },
+      { line: 'Denoted service of 1500 dekhara in the akhara of Nasima', keystone: 'Second Sight', expectedFlag: 'SecondSight' },
+      { line: 'Carved to glorify 3000 new faithful converted by High Templar Dominus', keystone: 'Inner Conviction', expectedFlag: 'GainPowerInsteadOfFrenzy' },
+      { line: 'Carved to glorify 3000 new faithful converted by High Templar Maxarius', keystone: 'Transcendence', expectedFlag: 'Transcendence' },
+      { line: 'Carved to glorify 3000 new faithful converted by High Templar Avarius', keystone: 'Power of Purpose', expectedFlag: 'PowerOfPurpose' },
+      { line: 'Commissioned 12000 coins to commemorate Cadiro', keystone: 'Supreme Decadence', expectedFlag: 'SupremeDecadence' },
+      { line: 'Commissioned 12000 coins to commemorate Victario', keystone: 'Supreme Grandstanding', expectedFlag: 'SupremeGrandstanding' },
+      { line: 'Commissioned 12000 coins to commemorate Caspiro', keystone: 'Supreme Ostentation', expectedFlag: 'SupremeOstentation' },
+      { line: 'Remembrancing 1525 songworthy deeds by the line of Vorana', keystone: 'Black Scythe Training', expectedFlag: 'BlackScytheTraining' },
+    ];
+
+    for (const c of cases) {
+      const jewel = mkTimeless(`tl_${c.keystone}`, c.keystone, c.line);
+      const res = evaluateTimelessJewels([{ nodeId: 100, jewel }], tree, new Set([100, 101]));
+      expect(res.replacedKeystones[0]?.keystoneName).toBe(c.keystone);
+      expect(res.addedMods.some((m) => m.name === c.expectedFlag && m.type === 'FLAG' && m.value === true)).toBe(true);
+    }
+
+    // Verify PoE 1 3.30 Chainbreaker emits NoManaRegen (not stale +3 RageRegen) and Black Scythe Training removes stale +50% WardRestoration
+    const akoya = evaluateTimelessJewels(
+      [{ nodeId: 100, jewel: mkTimeless('akoya', 'Lethal Pride', 'Commanded leadership over 12000 warriors under Akoya') }],
+      tree,
+      new Set([100, 101]),
+    );
+    expect(akoya.addedMods.some((m) => m.name === 'NoManaRegen' && m.type === 'FLAG')).toBe(true);
+    expect(akoya.addedMods.some((m) => m.name === 'RageRegen')).toBe(false);
+
+    const vorana = evaluateTimelessJewels(
+      [{ nodeId: 100, jewel: mkTimeless('vorana', 'Heroic Tragedy', 'Remembrancing 1525 songworthy deeds by the line of Vorana') }],
+      tree,
+      new Set([100, 101]),
+    );
+    expect(vorana.replacedKeystones[0]?.descriptionLines[0]).toBe('Removes all Energy Shield');
+    expect(vorana.addedMods.some((m) => m.name === 'WardRestoration')).toBe(false);
   });
 });

@@ -183,8 +183,8 @@ export function analyzeBuildDiagnostics(build: Build, calc: CalcOutput): BuildDi
         zh: `天赋树有 ${emptyJewelSockets} 个已点亮的空珠宝槽`,
       },
       detail: {
-        en: build.game === 'poe1' ? 'Open an allocated Jewel Socket to choose a compatible Jewel or Cluster Jewel. Check socket and radius restrictions.' : 'Open an allocated Jewel Socket to choose a compatible Jewel or open the Jewel Workshop. Check socket and radius restrictions.',
-        zh: build.game === 'poe1' ? '点击已分配的珠宝槽，选择适用的普通珠宝或星团珠宝，并确认插槽与半径限制。' : '点击已分配的珠宝槽，选择适用的珠宝或使用珠宝工坊，并确认插槽与半径限制。',
+        en: build.game === 'poe1' ? 'Open an allocated Jewel Socket to choose a compatible Jewel, Cluster Jewel, or Timeless Jewel. Check socket and radius restrictions.' : 'Open an allocated Jewel Socket to choose a compatible Jewel or use the Timeless Jewel workshop. Check socket and radius restrictions.',
+        zh: build.game === 'poe1' ? '点击已分配的珠宝槽，选择适用的普通珠宝、星团珠宝或永恒珠宝，并确认插槽与半径限制。' : '点击已分配的珠宝槽，选择适用的珠宝或使用永恒珠宝工坊，并确认插槽与半径限制。',
       },
       actionTab: 'tree',
     });

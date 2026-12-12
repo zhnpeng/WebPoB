@@ -52,6 +52,18 @@ describe('Path Seeker official variant data', () => {
 });
 
 describe('native PoB2 VariantOverride XML interoperability', () => {
+  it('preserves both Pathfinder choices through XML and compressed build codes', () => {
+    const build = buildFor('57253');
+    build.tree.masteryEffects[57141] = '58379';
+    const xml = buildToPobXml(build);
+    expect(xml).toContain('<VariantOverride nodeId="57141" effectId="58379" />');
+    for (const restored of [xmlToBuild(xml), importBuildFromCode(encodeBuildToPobCode(build)).build]) {
+      expect(restored.tree.masteryEffects).toEqual({ 16433: '57253', 57141: '58379' });
+      expect(restored.tree.allocatedNodeIds).toContain(57141);
+      expect(restored.tree.allocatedNodeIds).not.toContain(58379);
+    }
+  });
+
   it.each([12795, 57253])('imports and round-trips Path Seeker effect %s in XML and compressed codes', effect => {
     const build = xmlToBuild(desktopXml(`<VariantOverride nodeId="16433" effectId="${effect}"/>`));
     expect(build.tree.masteryEffects).toEqual({ 16433: String(effect) });

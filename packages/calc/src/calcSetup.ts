@@ -3,7 +3,7 @@ import { primeCombatStancesAndResources, primeSetupConfig } from './setupConfigA
 import { collectSetupTree } from './setupTreeCollection.js';
 /**
  * Stage 1 — CalcSetup:
- *   Collects character base stats, passive tree + cluster/jewel/tattoo mods,
+ *   Collects character base stats, passive tree + cluster/jewel/timeless/tattoo mods,
  *   equipped items + local armour/weapon/rune resolution + flasks,
  *   pool-zeroing keystones + global auras/curses/buffs + Watcher's Eye,
  *   and build configuration (charges, onslaught, rage, custom mods) into a typed `CalcSetupResult`.
@@ -41,6 +41,7 @@ import {
 import { computePoe2BlasphemyCurseMultiplier } from './offenceUpgrade.js';
 import { injectCompiledGemMods } from './skillActorRuntime.js';
 import { spiritSkillAvailability } from './poe2/spiritReservation.js';
+import { evaluateTimelessJewels } from './timelessAndTattooRuntime.js';
 import {
   resolveCrystallisedOmniscience,
   type PreStatUniqueResult,
@@ -78,6 +79,7 @@ export interface CalcSetupResult {
   focusLocalEs: number;
   usingShield: boolean;
   usingTwoHanded: boolean;
+  timelessEval: ReturnType<typeof evaluateTimelessJewels>;
   uniqueGearResult: SpecialUniqueGearResult;
   preUniqueRes: PreStatUniqueResult;
   keystonePoolResult: ReturnType<typeof applyPoolZeroingAndKeystoneRules>;
@@ -100,7 +102,7 @@ export function runCalcSetup(build: Build): CalcSetupResult {
     isInitialMainUnarmedConcoction, cfg, allJewelItems, poe2RunesDataset,
     initialMainGroup, activeTreeNodes, tree, classDef,
     activeSocketedJewels, ruleset, activeWeapons, isDualWielding,
-    warnings, nodeOverrides,
+    warnings, nodeOverrides, timelessEval,
   } = collectSetupTree({ build });
 
   // 3. Equipped Items & Active Utility Flasks (with PoB-authentic Local Armour/Weapon resolution)
@@ -1796,6 +1798,7 @@ export function runCalcSetup(build: Build): CalcSetupResult {
     focusLocalEs,
     usingShield,
     usingTwoHanded,
+    timelessEval,
     uniqueGearResult,
     preUniqueRes,
     keystonePoolResult,

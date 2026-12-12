@@ -15,6 +15,7 @@ export interface DataManifestGame {
   uniques: string;
   clusters?: string;
   ascendancyArt?: string;
+  timelessJewels?: string;
   runes?: string;
   statMatcher?: string;
   passiveMods?: string;
@@ -355,6 +356,74 @@ export async function fetchVersionedDataJson<T>(
     throw new DataFetchHttpError(res.status, sameOriginUrl);
   }
   return (await res.json()) as T;
+}
+
+/**
+ * Fetches raw binary bytes for a versioned `/data/*` asset (e.g. `timeless/poe1-*.bin`)
+ * with automatic CDN timeout, circuit-breaker accounting, and same-origin fallback.
+ */
+export class TimelessTimeoutError extends Error {
+  constructor() {
+    super("Timeless jewel lookup timed out");
+    this.name = "TimelessTimeoutError";
+  }
+}
+
+/** Bound both response headers and consumption of the response body. */
+export async function withTimelessTimeout<T>(
+  operation: (signal: AbortSignal) => Promise<T>,
+  timeoutMs = 20_000,
+  parentSignal?: AbortSignal,
+): Promise<T> {
+  const controller = new AbortController();
+  const abort = () => controller.abort(parentSignal?.reason);
+  const timer = setTimeout(() => controller.abort(new TimelessTimeoutError()), timeoutMs);
+  parentSignal?.addEventListener("abort", abort, { once: true });
+  if (parentSignal?.aborted) abort();
+  try {
+    controller.signal.throwIfAborted();
+    const aborted = new Promise<never>((_, reject) => {
+      controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true });
+    });
+    return await Promise.race([aborted, operation(controller.signal)]);
+  } finally {
+    clearTimeout(timer);
+    parentSignal?.removeEventListener("abort", abort);
+  }
+}
+
+export async function fetchVersionedDataBytes(
+  basePath: string,
+  file: string,
+  manifest: DataManifest | null | undefined = cachedManifest,
+  timeoutMs = 20_000,
+  signal?: AbortSignal,
+): Promise<ArrayBuffer> {
+  const sameOriginUrl = resolveSameOriginDataUrl(basePath, file, manifest);
+  const primaryUrl = resolveVersionedDataUrl(basePath, file, manifest);
+  const usingCdn = primaryUrl !== sameOriginUrl;
+  const download = async (url: string, requestSignal: AbortSignal, mode?: RequestMode) => {
+    const res = await fetch(url, { signal: requestSignal, mode });
+    if (!res.ok || isHtmlResponse(res)) throw new DataFetchHttpError(res.status, url);
+    return await res.arrayBuffer();
+  };
+
+  if (usingCdn) {
+    const wasTrippedBefore = cdnTripped;
+    try {
+      cdnBreakerController ??= new AbortController();
+      const breakerSignal = cdnBreakerController.signal;
+      const cdnSignal = signal ? AbortSignal.any([signal, breakerSignal]) : breakerSignal;
+      const bytes = await withTimelessTimeout(requestSignal => download(primaryUrl, requestSignal, "cors"), cdnTimeoutMs, cdnSignal);
+      recordDataCdnSuccess();
+      return bytes;
+    } catch {
+      signal?.throwIfAborted();
+      if (!wasTrippedBefore && !cdnTripped) recordDataCdnFailure();
+    }
+  }
+
+  return withTimelessTimeout(requestSignal => download(sameOriginUrl, requestSignal), timeoutMs, signal);
 }
 
 /**

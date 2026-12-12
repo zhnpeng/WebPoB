@@ -7,6 +7,7 @@ import { gemMatchesFilterKey } from '../gemBonus.js';
 import { parseModLines } from '../modParser.js';
 import { collectSetupTree } from '../setupTreeCollection.js';
 import { calculateBuild } from '../engine.js';
+import { evaluateTimelessJewels, getConquerorKeystoneSpec } from '../timelessTreeRuntime.js';
 import { resolveActiveTreeReachability } from '../alternateClassStart.js';
 
 const node = (id: number, x = 0, extra: Partial<PassiveNode> = {}): PassiveNode => ({
@@ -194,7 +195,7 @@ describe('Prism of Belief exact skill names precede tag matching', () => {
   it('does not strip of suffixes from PoE 2 skill names', () => expect(gemMatchesFilterKey(gem('Wave of Frost'), 'wave')).toBe(false));
 });
 
-describe('Megalomaniac, Flesh Crucible and Voices jewels', () => {
+describe('Megalomaniac, Flesh Crucible, Voices and Historic jewels', () => {
   it('parses Megalomaniac notables through PoE 2 rules', () => {
     const f = fixture([jewel('Megalomaniac', ['Allocates Wrapped Quiver'])], [node(1, 10000, { kind: 'notable', name: { en: 'Wrapped Quiver', zh: '箭袋' }, stats: ['30% increased bonuses gained from Equipped Quiver'] })]);
     f.active.delete(1); f.build.tree.allocatedNodeIds = [...f.active];
@@ -241,6 +242,27 @@ describe('Megalomaniac, Flesh Crucible and Voices jewels', () => {
     const f = fixture([], [node(11184, 0, { kind: 'notable', name: { en: "Zarokh's Gift", zh: '赠礼' } })]);
     f.build.items.basic = jewel('Basic', [], { rarity: 'RARE' }); f.build.tree.socketedJewels![11184] = 'basic';
     expect(f.sockets()).toHaveLength(1);
+  });
+  it('enforces the shared Historic limit across Heroic Tragedy and Undying Hate', () => {
+    const f = fixture([jewel('Heroic Tragedy', ['Remembrancing 123 songworthy deeds by the line of Vorana']), jewel('Undying Hate', ['Honouring 123 souls desecrated in the name of Kulemak'])]);
+    const result = evaluateTimelessJewels(f.sockets(), f.tree, f.active, { game: 'poe2' });
+    expect(result.details).toHaveLength(1);
+    expect(result.details[0]?.jewelName).toBe('Heroic Tragedy');
+  });
+  it('Vorana does not enable Circular Teaching', () => {
+    const mods = getConquerorKeystoneSpec('Heroic Tragedy', 'Vorana', 'poe2')!.buildMods('Synthetic');
+    expect(mods.some(m => m.name === 'CircularTeaching')).toBe(false); expect(mods.some(m => m.name === 'NoStrLifeBonus')).toBe(true);
+  });
+  it('Kulemak reduces minion life', () => expect(getConquerorKeystoneSpec('Undying Hate', 'Kulemak', 'poe2')!.buildMods('Synthetic')).toContainEqual(expect.objectContaining({ name: 'MinionLife', type: 'MORE', value: -25 })));
+  it('Undying Hate preserves +8/+12 attributes and scales conquered Tribute with Hulking Form', () => {
+    const f = fixture([jewel('Undying Hate', ['Honouring 123 souls desecrated in the name of Kulemak'])], [node(1, 100, { name: { en: 'Strength', zh: '力量' }, stats: ['+8 to Strength'] }), node(2, 100, { name: { en: 'Intelligence', zh: '智慧' }, stats: ['+12 to Intelligence'] }), node(3, 100, { stats: ['3% increased Damage'] }), node(4, 10000, { kind: 'notable', stats: ['50% increased Effect of Small Passive Skills'] })]);
+    const result = evaluateTimelessJewels(f.sockets(), f.tree, f.active, { game: 'poe2' });
+    expect(result.suppressedNodeIds.has(1)).toBe(false); expect(result.suppressedNodeIds.has(2)).toBe(false); expect(result.suppressedNodeIds.has(3)).toBe(true);
+    expect(result.addedMods.find(m => m.name === 'Tribute')?.value).toBe(13);
+  });
+  it('adds local Time-Lost effect to conquered Tribute before truncation', () => {
+    const f = fixture([jewel('Undying Hate', ['Honouring 123 souls desecrated in the name of Kulemak']), jewel('Synthetic', ['25% increased Effect of Small Passive Skills in Radius'], { rarity: 'RARE', baseName: 'Time-Lost Ruby' })], [node(1, 100, { stats: ['3% increased Damage'] }), node(2, 10000, { kind: 'notable', stats: ['50% increased Effect of Small Passive Skills'] })]);
+    expect(evaluateTimelessJewels(f.sockets(), f.tree, f.active, { game: 'poe2' }).addedMods.find(m => m.name === 'Tribute')?.value).toBe(8);
   });
 });
 

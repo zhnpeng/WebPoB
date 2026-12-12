@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.7",
+    "date": "2026-12-12",
+    "notes": {
+      "zh-CN": [
+        "PoE 1 恢复永恒珠宝查找器。可从天赋树工具或珠宝插槽选择词缀、比较种子并直接装备。PoE 2 恢复永恒珠宝工坊和天赋效果预览。",
+        "PoE 2 追猎者可在酿造灵药中选择酸性灵药，分别查看药剂、毒气云和爆炸的伤害。修正连续命中时的点燃几率。",
+        "PoE 2 淬毒箭袋改为提高中毒强度，更新锯齿和穿射箭袋的固有词缀。导入旧装备时保留原有词缀。"
+      ],
+      "zh-TW": [
+        "PoE 1 恢復永恆珠寶搜尋器。可從天賦樹工具或珠寶插槽選擇詞綴、比較種子並直接裝備。PoE 2 恢復永恆珠寶工坊與天賦效果預覽。",
+        "PoE 2 追獵者可在釀造靈藥中選擇酸性靈藥，分別查看藥劑、毒氣雲與爆炸的傷害。修正連續擊中時的點燃機率。",
+        "PoE 2 劇毒箭袋改為增加中毒幅度，並更新另外兩款箭袋的固定詞綴。匯入舊裝備時保留原有詞綴。"
+      ],
+      "en": [
+        "Timeless Jewel search is back in PoE 1. Choose modifiers, compare seeds and equip a jewel from the tree tools or a jewel socket. PoE 2 also regains its Timeless Jewel workshop and passive previews.",
+        "PoE 2 Pathfinders can select Acidic Concoction under Brew Concoction and inspect Flask, Gas Cloud and Explosion damage separately. Repeated hits now build up Flammability for ignite chance.",
+        "PoE 2 Toxic Quivers now increase poison magnitude. Serrated and Penetrating Quivers also have updated implicits. Imported legacy items keep their original rolls."
+      ]
+    }
+  },
+  {
     "version": "0.9.6",
     "date": "2026-12-12",
     "notes": {

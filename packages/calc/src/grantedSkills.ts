@@ -222,13 +222,14 @@ export function discoverGrantedSkills(
     : undefined;
   for (const nodeId of activeNodeIds) {
     const node = tree.nodes[nodeId];
-    if (!node || !node.stats?.length) continue;
+    if (!node) continue;
     const selectedVariant = build.game === 'poe2'
       ? getSelectedPassiveVariantEffect(node, build.tree.masteryEffects?.[nodeId]) : undefined;
     if (build.game === 'poe2' && node.variantEffects?.length &&
         ((node.ascendancyId && node.ascendancyId !== build.ascendancyId) || !variantReachable?.has(nodeId) ||
          !areNodeUnlockConstraintsMet(node, unlockSet, build.ascendancyId))) continue;
     const grantStats = selectedVariant?.stats ?? node.stats;
+    if (!grantStats?.length) continue;
     const grantStatsZh = selectedVariant ? selectedVariant.statsZh : node.statsZh;
     const grantStatsZhTw = selectedVariant ? selectedVariant.statsZhTw : node.statsZhTw;
     const isAsc = Boolean(node.ascendancyId);

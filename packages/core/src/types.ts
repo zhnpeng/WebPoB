@@ -320,6 +320,12 @@ export interface SkillPartDefinition {
   levels?: Record<number, GemLevelStats>;
 }
 
+export interface TimelessJewelDataset {
+  game?: GameId;
+  version?: string;
+  [key: string]: unknown;
+}
+
 export interface Poe2RunesDataset {
   version?: string;
   runes?: Record<string, unknown>;

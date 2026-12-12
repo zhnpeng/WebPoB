@@ -89,7 +89,7 @@ export function collectBuildModCoverage(
     opts?: { allowBonded?: boolean; preParsed?: boolean; route?: ModCoverageEvidence['status']; original?: string; reason?: string; evidenceOnly?: boolean; textOrigin?: ModCoverageEvidence['textOrigin'] },
   ) => {
     const canonicalEn = normalizeStatLineToEn(rawLine);
-    const parserSource = category === 'tree' ? `Tree: ${source}` : source;
+    const parserSource = category === 'tree' && !source.startsWith('Timeless') ? `Tree: ${source}` : source;
     const parsed = parseModLineWithProvenance(rawLine, parserSource, {
       game: build.game,
       allowBonded: opts?.allowBonded ?? allowBonded,
@@ -179,12 +179,13 @@ export function collectBuildModCoverage(
         chosen && /^\+(\d+) to any Attribute$/i.test(line)
           ? `+${line.match(/\d+/)![0]} to ${chosen === 'str' ? 'Strength' : chosen === 'dex' ? 'Dexterity' : 'Intelligence'}`
           : line;
+      const suppressed = setup.timelessEval.suppressedNodeIds.has(nodeId);
       const effectiveNode = setup.allAllocatedNodeDefs.some(n => n.id === nodeId);
       recordLine('tree', source, effectiveLine, {
         preParsed: isKeystone || hasStructured,
-        route: !effectiveNode ? 'context-limited' : hasStructured ? 'structured' : 'special-route',
-        reason: !effectiveNode ? 'tree-route-unverified' : hasStructured ? 'structured-node-not-line-proof' : 'dedicated-route-unverified',
-        evidenceOnly: !effectiveNode,
+        route: suppressed ? 'inactive' : !effectiveNode ? 'context-limited' : hasStructured ? 'structured' : 'special-route',
+        reason: suppressed ? 'timeless-suppressed-base' : !effectiveNode ? 'tree-route-unverified' : hasStructured ? 'structured-node-not-line-proof' : 'dedicated-route-unverified',
+        evidenceOnly: suppressed || !effectiveNode,
         original: line,
         textOrigin: tattooOverride || classOption ? 'effective' : 'input',
       });
@@ -260,7 +261,12 @@ export function collectBuildModCoverage(
     }
   }
 
+  // Expose actual generated text separately from raw base-node/jewel descriptions.
   // Direct Mod objects, scaling and other radius/tattoo routes are explicitly outside this scan.
+  for (const [index, generated] of setup.timelessEval.addedStatLines.entries()) {
+    sourceId = `timeless:${index}:${generated.source}`;
+    for (const line of splitStatLines(generated.lines)) recordLine('tree', generated.source, line, { evidenceOnly: true, route: 'context-limited', reason: 'timeless-generated-text', textOrigin: 'generated' });
+  }
   for (const [slot, id] of Object.entries(build.equipped)) {
     const item = id ? build.items[id] : undefined;
     if (!item || equippedItems.some(e => e.slot === slot && e.item.id === id)) continue;
@@ -289,7 +295,7 @@ export function collectBuildModCoverage(
     details: {
       entries: [...unknown, ...known.slice(0, 400)],
       omittedKnownEntries: Math.max(0, known.length - 400),
-      limitations: ['recognition-not-application', 'raw-effective-scope', 'structured-node-not-line-proof', 'tattoo-radius-partial', 'skills-config-actors-partial'],
+      limitations: ['recognition-not-application', 'raw-effective-scope', 'structured-node-not-line-proof', 'timeless-tattoo-radius-partial', 'skills-config-actors-partial'],
     },
   };
 }

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { onRequest as proxyOnRequest, resolveSafeProxyContentType } from '../../functions/api/proxy';
+import { onRequest as timelessLutOnRequest } from '../../functions/api/timeless-lut/[[key]]';
 import corsWorker from '../../../cors-proxy/src/worker';
 
 describe('Edge Function security boundaries', () => {
@@ -237,6 +238,29 @@ describe('Edge Function security boundaries', () => {
     expect(hitRes.headers.get('X-WebPoB-Cache')).toBe('HIT');
     expect(await hitRes.text()).toBe('{"hashes":[54447]}');
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('sets nosniff and sandbox CSP headers on Timeless R2 gateway responses', async () => {
+    vi.stubGlobal('caches', {});
+    const res = await timelessLutOnRequest({
+      request: new Request('https://example.test/api/timeless-lut/gv/socket-26725.bin'),
+      params: { key: ['gv', 'socket-26725.bin'] },
+      env: {
+        TIMELESS_LUTS: {
+          get: async () => ({
+            body: new Response(Uint8Array.of(7, 8, 9)).body!,
+            httpEtag: '"etag-1"',
+          }),
+        },
+      },
+      waitUntil: () => undefined,
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Content-Type')).toBe('application/octet-stream');
+    expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(res.headers.get('Content-Security-Policy')).toBe("default-src 'none'; sandbox");
+    expect(res.headers.get('Referrer-Policy')).toBe('no-referrer');
   });
 
   it.each([

@@ -57,9 +57,11 @@ const TASK_WEIGHTS = {
   'fn-skills-dps-sort-and-spectre': 85,
   'fn-trade-weighted-sum': 50,
   'fn-config-filter-and-endgame-jewels': 35,
+  'fn-poe1-timeless-trade-e2e': 25,
+  'fn-poe1-timeless-jewel-finder': 22,
   'fn-issue9-offence-projectiles-gloves': 19,
   'fn-passive-tree-dealloc-undo': 18,
-  'fn-rare-trade-and-tooltip-parity': 18,
+  'fn-rare-trade-and-timeless-tooltip': 18,
   'fn-anoint-and-tattoo': 17,
 };
 
@@ -129,7 +131,7 @@ const BAD_TEXT_PATTERNS = [
   },
   {
     name: 'raw i18n key',
-    re: /\b(?:topbar|tree|stats|nav|sidebar|skills|items|calcs|config|import|notes)\.[a-zA-Z0-9_]+\b/,
+    re: /\b(?:topbar|tree|stats|nav|sidebar|skills|items|calcs|config|import|notes|timeless)\.[a-zA-Z0-9_]+\b/,
   },
 ];
 
@@ -1743,6 +1745,678 @@ async function verifyTrilingualParity(port, viewport, entries) {
   });
 }
 
+async function verifyTimelessSocketFinder(cdp, viewport, issues) {
+  // Witch to #61419 with Cruel Preparation and Deep Thoughts in range.
+  const xml = `<PathOfBuilding>
+    <Build level="90" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+    <Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0"
+      nodes="54447,57264,37569,36542,4397,7938,1031,19635,53279,61419,33755,21958,60388,24362"/></Tree>
+    <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1">
+      <Gem nameSpec="Arc" level="20" quality="0" enabled="true"/>
+    </Skill></SkillSet></Skills>
+    <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  </PathOfBuilding>`;
+  const control = id => visible(`[data-testid="${id}"]`);
+  const click = async id => {
+    await waitForBrowser(cdp, `Boolean(${control(id)})`, id);
+    await cdpClick(cdp, viewport, control(id), id);
+  };
+  await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=en#pob=${deflateSync(xml).toString('base64url')}` });
+  await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().build.allocatedNodeIds.includes(61419) &&
+    Boolean(${visible('main canvas')})`, 'PoE 1 synthetic socket #61419');
+  const before = await settledCalcSnapshot(cdp);
+  await fillControl(cdp, visible('main input[type="text"]'), '#61419');
+  const jump = visible('main button[data-testid="tree-search-next-btn"]');
+  await waitForBrowser(cdp, `Boolean(${jump})`, 'Socket #61419 search match');
+  await cdpClick(cdp, viewport, jump, 'Center socket #61419');
+  await sleep(650);
+  await cdp.evaluate('document.activeElement?.blur()');
+  await cdpClick(cdp, viewport, visible('main canvas'), 'Open socket #61419');
+  await click('jewel-modal-timeless-tab');
+  await click('jewel-modal-open-timeless-btn');
+  await waitForBrowser(cdp, `(${control('timeless-finder-modal')})?.dataset.initialSynced === 'true' &&
+    (${control('timeless-socket-select')})?.value === '61419'`, 'Finder preselected socket #61419');
+  await cdp.evaluate(`(() => {
+    const select = ${control('timeless-jewel-select')};
+    select.value = 'brutalRestraint';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await waitForBrowser(cdp, `(${control('timeless-jewel-select')})?.value === 'brutalRestraint'`, 'Brutal Restraint selected');
+  await click('timeless-mod-search-input');
+  await fillControl(cdp, control('timeless-mod-search-input'), 'maximum Life');
+  const lifeMod = `Array.from(document.querySelectorAll('[data-testid="timeless-mod-option"]'))
+    .find(el => el.textContent.includes('4% increased maximum Life'))`;
+  await waitForBrowser(cdp, `Boolean(${lifeMod})`, 'Brutal Restraint life modifier');
+  await cdpClick(cdp, viewport, lifeMod, 'Select maximum life modifier');
+  await waitForBrowser(cdp, `(${lifeMod})?.getAttribute('aria-selected') === 'true'`, 'Selected life modifier');
+  await click('timeless-mod-dropdown-toggle');
+  await waitForBrowser(cdp, `!${control('timeless-mod-listbox')}`, 'Affix list collapsed');
+  await click('timeless-search-btn');
+  await waitForBrowser(cdp, `Boolean(${control('timeless-seed-row')})`, 'Socket #61419 seed results', 60_000);
+  const rows = await cdp.evaluate(`Array.from(document.querySelectorAll('[data-testid="timeless-seed-row"]'), row => ({
+    seed: Number(row.querySelector('strong').textContent.slice(1)),
+    score: Number(row.textContent.match(/Score: (\\d+)/)?.[1] ?? -1),
+    dps: parseFloat(row.textContent.match(/([+-]?[\\d.]+)% DPS/)?.[1]),
+    ehp: parseFloat(row.textContent.match(/([+-]?[\\d.]+)% EHP/)?.[1]),
+  }))`);
+  // Unit weights and allocated scope make the hit counts equal to the score, leaving seed as the tie-break.
+  const top = rows[0];
+  if (top?.seed !== 603 || top.score !== 2 || rows.at(-1).score !== 1 ||
+      rows.some(({ seed, score }, i) => !Number.isInteger(seed) || seed < 500 || seed > 8000 ||
+        (i && (score > rows[i - 1].score || (score === rows[i - 1].score && seed <= rows[i - 1].seed))))) {
+    issues.push(`Unexpected #61419 ranking: ${JSON.stringify(rows.map(({ seed, score }) => [seed, score]))}`);
+  }
+  await cdpClick(cdp, viewport, `(${control('timeless-seed-row')}).querySelector('summary')`, 'Preview top seed');
+  await waitForBrowser(cdp, `['Cruel Preparation', 'Deep Thoughts'].every(name =>
+    (${control('timeless-seed-row')}).querySelector('details[open]')?.innerText.includes(name))`, 'Both allocated notables in preview');
+  await inspectFunctionalTab(cdp, `Socket #61419 preview ${viewport.name}`, issues);
+  await click('timeless-equip-btn');
+  const persisted = await waitForBrowser(cdp, `(() => {
+    const b = JSON.parse(localStorage.getItem('webpob_state_v1') || '{}').build;
+    const id = b?.tree.socketedJewels?.[61419];
+    const item = b?.items[id];
+    return b?.tree.allocatedNodeIds.includes(61419) && item?.name === 'Brutal Restraint' &&
+      item.rawText.includes('service of ${top.seed} dekhara') && id;
+  })()`, 'Persisted Brutal Restraint seed at #61419');
+  await waitForBrowser(cdp, `window.__WEBPOB_STATE__().calc.life > ${before.life}`, 'Socket #61419 maximum life increase');
+  const after = await settledCalcSnapshot(cdp);
+  const delta = key => Number(((after[key] - before[key]) / Math.max(1, before[key]) * 100).toFixed(1));
+  if (top.dps !== delta('totalDps') || top.ehp !== delta('effectiveHitPool')) issues.push('Socket #61419 preview differs from equipped DPS/EHP');
+  await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW` });
+  await waitForBrowser(cdp, `document.documentElement.lang === 'zh-TW' &&
+    window.__WEBPOB_STATE__?.().build.socketedJewels[61419] === ${JSON.stringify(persisted)}`, 'Reloaded socket #61419');
+  const reloaded = await settledCalcSnapshot(cdp);
+  if (reloaded.life !== after.life) issues.push('Socket #61419 life changed after reload');
+  return { top, lifeBefore: before.life, lifeAfter: after.life, lifeReloaded: reloaded.life };
+}
+
+async function verifyTimelessFinder(port, viewport, builds) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    const socketFinder = await verifyTimelessSocketFinder(cdp, viewport, issues);
+    const poe2 = builds.find(entry => entry.id === 'poe2-stormweaver-spark');
+    const poe1 = builds.find(entry => entry.id === 'poe1-juggernaut-heavy-strike');
+    for (const entry of [poe2, poe1]) {
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${entry.pobCode.trim()}` });
+      await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().build.game === ${JSON.stringify(entry.game)} &&
+        window.__WEBPOB_STATE__?.().calcReady === true &&
+        !['sample-poe1-arc', 'sample-poe2-spark'].includes(window.__WEBPOB_STATE__?.().build.id) &&
+        window.__WEBPOB_STATE__?.().build.level === ${entry.level} && !window.__WEBPOB_STATE__?.().dataLoading`, `${entry.game} finder fixture`);
+      await settledCalcSnapshot(cdp);
+      if (entry.game === 'poe2') {
+        await setTreeToolsOpen(cdp, viewport, true);
+        await waitForBrowser(cdp, `Boolean(${visible('[data-testid="open-poe2-jewel-workshop-btn"]')})`, 'PoE 2 tools mounted for Timeless exclusion');
+        if (await cdp.evaluate(`document.querySelectorAll('[data-testid="open-timeless-finder-btn"]').length`)) issues.push('PoE 2 unexpectedly renders Timeless Jewel finder');
+        await setTreeToolsOpen(cdp, viewport, false);
+      }
+    }
+    const before = await settledCalcSnapshot(cdp);
+    const beforeStrength = await cdp.evaluate(`Number(Array.from(document.querySelectorAll('aside .text-rose-400')).find(el => el.textContent.trim() === '力量')?.parentElement.querySelector('.font-bold')?.textContent)`);
+    const beforeJewels = await cdp.evaluate(`JSON.parse(localStorage.getItem('webpob_state_v1')).build.tree.socketedJewels || {}`);
+    await openTreeToolButton(cdp, viewport, 'open-timeless-finder-btn', 'Timeless control');
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="timeless-preset-chip"]')) && document.querySelector('[data-testid="timeless-finder-modal"]')?.getAttribute('data-initial-synced') === 'true'`,
+      'Timeless presets',
+      60_000,
+    );
+    await inspectFunctionalTab(cdp, `Timeless CN ${viewport.name}`, issues);
+    const socket = await cdp.evaluate(`Number(document.querySelector('[data-testid="timeless-socket-select"]').value)`);
+    const modalOverflow = await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="timeless-finder-modal"]'); return el.scrollWidth > el.clientWidth; })()`);
+    if (modalOverflow) issues.push('Timeless finder modal horizontal overflow');
+    const emptyHint = await cdp.evaluate(`(() => {
+      const hint = document.querySelector('[data-testid="timeless-desired-empty-hint"]');
+      return Boolean(hint?.getClientRects().length && document.querySelector('[data-testid="timeless-finder-modal"]').textContent.includes('已选 0 项'));
+    })()`);
+    if (!emptyHint) issues.push('Missing Timeless empty modifier hint or selected count');
+    const setMinimumScore = async minimum => {
+      await cdp.evaluate(`(() => {
+        const input = document.querySelector('[data-testid="timeless-min-score-input"]');
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, String(${minimum}));
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+    };
+    await setMinimumScore(1);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-search-btn"]')`, 'Search without target affixes');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-search-guidance"]') && document.querySelector('[data-testid="timeless-mod-listbox"]'))`, 'Empty criteria guidance and open affix list');
+    if (await cdp.evaluate(`document.querySelectorAll('[data-testid="timeless-seed-row"]').length`)) issues.push('Empty Timeless criteria returned seed rows');
+    await setMinimumScore(0);
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    // Exercise Thread of Hope ring linkage + quick scope & per-node filter (Desktop + Mobile 0 overflow)
+    const tohToggleReady = await cdp.evaluate(`(() => {
+      const el = document.querySelector('[data-testid="timeless-toh-toggle"]');
+      return Boolean(el && !el.disabled);
+    })()`);
+    if (!tohToggleReady) {
+      issues.push('Timeless finder Thread of Hope toggle missing or unexpectedly disabled');
+    } else {
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-toh-toggle"]')`, 'Enable Thread of Hope linkage');
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="timeless-toh-socket-select"]') && document.querySelector('[data-testid="timeless-toh-size-select"]') && document.querySelectorAll('[data-testid="timeless-toh-node-badge"]').length > 0)`,
+        'Thread of Hope ring controls & overlapping notable badges',
+        10_000,
+      );
+      const tohOverflow = await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="timeless-finder-modal"]'); return el.scrollWidth > el.clientWidth; })()`);
+      if (tohOverflow) issues.push('Timeless finder modal horizontal overflow with Thread of Hope panel open');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-scope-toh_only"]')`, 'Select Thread of Hope ring only scope');
+      await sleep(80);
+      const tohCounts = await cdp.evaluate(`(() => {
+        const badges = document.querySelectorAll('[data-testid="timeless-toh-node-badge"]').length;
+        const checked = document.querySelectorAll('[data-testid="timeless-node-filter-item"] input[type="checkbox"]:checked').length;
+        return { badges, checked };
+      })()`);
+      if (!(tohCounts.badges > 0 && tohCounts.checked === tohCounts.badges)) {
+        issues.push(`Thread of Hope ring-only scope mismatch: badges=${tohCounts.badges}, checked=${tohCounts.checked}`);
+      }
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-node-filter-item"] input[type="checkbox"]:checked')`, 'Toggle individual notable checkbox');
+      await sleep(80);
+      const afterUncheck = await cdp.evaluate(`document.querySelectorAll('[data-testid="timeless-node-filter-item"] input[type="checkbox"]:checked').length`);
+      if (afterUncheck !== tohCounts.checked - 1) {
+        issues.push(`Per-node checkbox toggle failed: expected ${tohCounts.checked - 1}, got ${afterUncheck}`);
+      }
+      // Run an actual seed search with Thread of Hope + Allocated scope enabled to verify selectedNodeIds end-to-end
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-scope-allocated_plus_toh"]')`, 'Select Allocated + Thread of Hope scope');
+      await sleep(60);
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-preset-chip"]')`, 'Run ToH-filtered seed search');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-seed-row"]'))`, 'ToH-filtered Timeless seed search results', 60_000);
+      const tohSearchOverflow = await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="timeless-finder-modal"]'); return el.scrollWidth > el.clientWidth; })()`);
+      if (tohSearchOverflow) issues.push('Timeless finder modal horizontal overflow after ToH-filtered seed search');
+      // Remove added preset mod & restore default state before running baseline Lethal Pride search
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-finder-modal"] button[aria-label="移除"]')`, 'Remove ToH test desired mod');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-toh-toggle"]')`, 'Disable Thread of Hope linkage');
+      await sleep(80);
+    }
+    // Exercise target affix searchable combobox (bilingual keyword filtering + zero dropdown overflow)
+    await cdp.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="timeless-mod-search-input"]');
+      if (!input) throw new Error('Missing Timeless mod search input');
+      input.focus();
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+      setter.call(input, '双倍');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="timeless-mod-option"]').length > 0`, 'Timeless target affix search results', 15_000);
+    const searchOverflow = await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="timeless-finder-modal"]'); return el.scrollWidth > el.clientWidth; })()`);
+    if (searchOverflow) issues.push('Timeless finder modal horizontal overflow while mod search open');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-mod-search-clear"]')`, 'Timeless control');
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    // The cold search must expose a cancel action without overflowing the modal.
+    await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="timeless-preset-chip"]')).find(button => button.textContent.includes('20'))`, 'Start cancellable Timeless search');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-cancel"]'))`, 'Timeless cancel button');
+    const cancelOverflow = await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="timeless-finder-modal"]'); return el.scrollWidth > el.clientWidth; })()`);
+    if (cancelOverflow) issues.push('Timeless finder modal horizontal overflow while searching');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-cancel"]')`, 'Cancel Timeless search');
+    await waitForBrowser(cdp, `!document.querySelector('[data-testid="timeless-cancel"]')`, 'Timeless search cancellation');
+    await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="timeless-preset-chip"]')).find(button => button.textContent.includes('20'))`, 'Timeless control');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-seed-row"]'))`, 'Timeless seed search', 90_000);
+    const seed = await cdp.evaluate(`document.querySelector('[data-testid="timeless-seed-row"] strong').textContent`);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-equip-btn"]')`, 'Timeless control');
+    await waitForBrowser(cdp, `(() => { const build = JSON.parse(localStorage.getItem('webpob_state_v1')).build;
+      const id = build.tree.socketedJewels?.[${socket}]; return Boolean(id && build.items[id]?.name === 'Lethal Pride'); })()`, 'equipped seed', 60_000);
+    await waitForBrowser(cdp, `(() => { const calc = window.__WEBPOB_STATE__().calc; return calc.life !== ${before.life} || calc.armour !== ${before.armour} || calc.totalDps !== ${before.totalDps}; })()`, 'real Timeless worker impact', 60_000);
+    const after = await settledCalcSnapshot(cdp);
+    const afterStrength = await cdp.evaluate(`Number(Array.from(document.querySelectorAll('aside .text-rose-400')).find(el => el.textContent.trim() === '力量')?.parentElement.querySelector('.font-bold')?.textContent)`);
+    if (!(afterStrength > beforeStrength)) issues.push(`Lethal Pride should increase Strength at the allocated socket (${beforeStrength} -> ${afterStrength})`);
+    const equipped = await cdp.evaluate(`(() => { const b = JSON.parse(localStorage.getItem('webpob_state_v1')).build; return { id: b.tree.socketedJewels[${socket}], allocated: b.tree.allocatedNodeIds.includes(${socket}) }; })()`);
+    if (!equipped.allocated) issues.push('Equipped Timeless socket was not allocated');
+    // Exercise socket-specific R2 hydration, then reload the shard in a fresh worker.
+    const shardRequests = [];
+    await cdp.send('Network.enable');
+    cdp.on('Network.responseReceived', event => {
+      if (event.response.url.includes('/api/timeless-lut/')) shardRequests.push({ url: new URL(event.response.url).pathname, status: event.response.status });
+    });
+    const selectJewel = async (key, readySelector) => {
+      await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="timeless-jewel-select"]');
+        el.value = ${JSON.stringify(key)}; el.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+      await waitForBrowser(cdp, `document.querySelector('[data-testid="timeless-jewel-select"]').value === ${JSON.stringify(key)} && Boolean(document.querySelector(${JSON.stringify(readySelector)}))`, `${key} controls`);
+      await inspectFunctionalTab(cdp, `${key} ${viewport.name}`, issues);
+      if (await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="timeless-finder-modal"]'); return el.scrollWidth > el.clientWidth; })()`)) issues.push(`${key} modal horizontal overflow`);
+    };
+    const jewelCount = await cdp.evaluate(`document.querySelector('[data-testid="timeless-jewel-select"]').options.length`);
+    if (jewelCount !== 11) issues.push(`Expected all 11 Timeless jewels, got ${jewelCount}`);
+    await selectJewel('gloriousVanity', '[data-testid="timeless-preset-chip"]');
+    const r2Socket = await cdp.evaluate(`Number(document.querySelector('[data-testid="timeless-socket-select"]').value)`);
+    await setMinimumScore(1);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-preset-chip"]')`, 'Timeless control');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-seed-row"]'))`, 'R2 Timeless seed search', 90_000);
+    const r2Scores = await cdp.evaluate(`Array.from(document.querySelectorAll('[data-testid="timeless-seed-row"]'), row => Number(row.textContent.match(/得分:\\s*(-?\\d+(?:\\.\\d+)?)/)?.[1] ?? -1))`);
+    if (!r2Scores.length || r2Scores.some(score => score < 1)) issues.push('Glorious Vanity results failed minimum score of 1');
+    if (r2Scores.some((score, index) => index > 0 && score > r2Scores[index - 1])) issues.push('Glorious Vanity scores are not descending');
+    if (await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="timeless-finder-modal"]'); return el.scrollWidth > el.clientWidth; })()`)) issues.push('Glorious Vanity results overflow horizontally');
+    if (!await cdp.evaluate(`document.querySelector('[data-testid="timeless-preset-chip"]').getAttribute('aria-pressed') === 'true'`)) issues.push('Glorious Vanity preset is missing selected state');
+    await inspectFunctionalTab(cdp, `R2 results ${viewport.name}`, issues);
+    if (!await cdp.evaluate(`Boolean(document.querySelector('[data-testid="timeless-batch-trade-btn"]') && document.querySelector('[data-testid="timeless-batch-copy-btn"]') && document.querySelector('[data-testid="timeless-open-trade-btn"]') && document.querySelector('[data-testid="timeless-copy-query-btn"]'))`)) issues.push('Missing single-seed or batch official trade actions');
+    const r2Seed = await cdp.evaluate(`document.querySelector('[data-testid="timeless-seed-row"] strong').textContent`);
+    const r2SeedNum = Number((r2Seed || '').replace(/[^0-9]/g, ''));
+    await cdp.evaluate(`(() => { window.__R2_TRADE_OPENED__ = []; const orig = window.open; window.__ORIG_OPEN__ = orig; window.open = (url, target, features) => { window.__R2_TRADE_OPENED__.push({ url: String(url || ''), target: String(target || ''), features: String(features || '') }); return null; }; })()`);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-batch-trade-btn"]')`, 'Open Glorious Vanity batch trade');
+    const r2Trade = await cdp.evaluate(`(() => { const item = (window.__R2_TRADE_OPENED__ || []).pop(); if (window.__ORIG_OPEN__) window.open = window.__ORIG_OPEN__; return item || null; })()`);
+    if (!r2Trade?.url) {
+      issues.push('Glorious Vanity batch trade click did not open official Trade URL');
+    } else {
+      const r2Url = new URL(r2Trade.url);
+      const r2Payload = JSON.parse(r2Url.searchParams.get('q') || '{}');
+      if (`${r2Url.origin}${r2Url.pathname}` !== 'https://poe.game.qq.com/trade/search') issues.push(`Glorious Vanity unexpected trade endpoint: ${r2Url.origin}${r2Url.pathname}`);
+      if (r2Trade.url.length > 4600) issues.push(`Glorious Vanity Tencent trade URL exceeded 4600 chars: ${r2Trade.url.length}`);
+      if (r2Payload?.query?.name !== '光彩夺目' || r2Payload?.query?.type !== '永恒珠宝') issues.push(`Glorious Vanity unexpected CN name/type: ${r2Payload?.query?.name}/${r2Payload?.query?.type}`);
+      if (r2Payload?.query?.status?.option !== 'securable') issues.push(`Glorious Vanity expected Tencent securable status, got ${r2Payload?.query?.status?.option}`);
+      const firstFilter = r2Payload?.query?.stats?.[0]?.filters?.[0];
+      if (!firstFilter || firstFilter.id !== 'explicit.pseudo_timeless_jewel_doryani' || firstFilter.value?.min !== r2SeedNum || firstFilter.value?.max !== r2SeedNum) {
+        issues.push(`Glorious Vanity trade filter mismatch: ${JSON.stringify(firstFilter)} vs seed #${r2SeedNum}`);
+      }
+    }
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-equip-btn"]')`, 'Timeless control');
+    await waitForBrowser(cdp, `(() => { const b = JSON.parse(localStorage.getItem('webpob_state_v1')).build;
+      return b.items[b.tree.socketedJewels?.[${r2Socket}]]?.name === 'Glorious Vanity'; })()`, 'R2 equipped seed', 60_000);
+    const r2After = await settledCalcSnapshot(cdp);
+    if (!['life', 'energyShield', 'armour', 'totalDps', 'effectiveHitPool'].some(key => r2After[key] !== after[key])) issues.push('R2 jewel equip did not change live calculation');
+    if (!shardRequests.some(request => request.url.includes('/gv/socket-') && request.status === 200)) issues.push('No successful on-demand Glorious Vanity R2 shard response');
+    await selectJewel('militantFaith', '[data-testid="timeless-devotion-1"]');
+    if (!await cdp.evaluate(`Boolean(document.querySelector('[data-testid="timeless-devotion-2"]'))`)) issues.push('Missing second Devotion modifier');
+    await selectJewel('reclaimedMalevolence', '[data-testid="timeless-zorath-ascendancy"]');
+    // Keep the equipped build in storage when switching locale, proving reload LUT hydration too.
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW` });
+    await waitForBrowser(cdp, `document.documentElement?.lang === 'zh-TW' && typeof window.__WEBPOB_STATE__ === 'function' && !window.__WEBPOB_STATE__().dataLoading`, 'TW equipped build');
+    await settledCalcSnapshot(cdp);
+    await openTreeToolButton(cdp, viewport, 'open-timeless-finder-btn', 'Timeless control');
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="timeless-preset-chip"]')) && document.querySelector('[data-testid="timeless-finder-modal"]')?.getAttribute('data-initial-synced') === 'true'`,
+      'TW finder metadata',
+      60_000,
+    );
+    await waitForBrowser(cdp, `document.querySelector('[data-testid="timeless-jewel-select"]').value === 'gloriousVanity' && Number(document.querySelector('[data-testid="timeless-socket-select"]').value) === ${r2Socket}`, 'Equipped Glorious Vanity auto-detection');
+    const tw = await inspectFunctionalTab(cdp, `Timeless TW ${viewport.name}`, issues);
+    if (!tw.text.includes('永恆')) issues.push('Timeless finder missing Traditional Chinese title');
+    const twOverflow = await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="timeless-finder-modal"]'); return el.scrollWidth > el.clientWidth; })()`);
+    if (twOverflow) issues.push('Traditional Chinese Timeless modal overflow');
+    return { socketFinder, socket, seed, before, after, beforeStrength, afterStrength, beforeJewels, equipped, r2Socket, r2Seed, r2After, shardRequests };
+  });
+}
+
+async function verifyTimelessTradeE2E(port, viewport, builds) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    await cdp.send('Browser.grantPermissions', {
+      origin: BASE_URL,
+      permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'],
+    });
+    const poe1 =
+      builds.find(entry => entry.id === 'poe1-juggernaut-heavy-strike') ??
+      builds.find(entry => entry.game === 'poe1');
+    if (!poe1) throw new Error('Missing PoE 1 fixture for Timeless Trade E2E');
+
+    const installOpenSpy = async () => {
+      await cdp.evaluate(`(() => {
+        window.__OPENED_TRADES__ = [];
+        window.open = (url, target, features) => {
+          window.__OPENED_TRADES__.push({ url: String(url || ''), target: String(target || ''), features: String(features || '') });
+          return null;
+        };
+      })()`);
+    };
+
+    const popOpenedTrade = async (label) => {
+      const entry = await cdp.evaluate(`(() => (window.__OPENED_TRADES__ || []).pop() || null)()`);
+      if (!entry?.url) {
+        issues.push(`${label}: window.open was not called`);
+        return null;
+      }
+      if (entry.target !== '_blank' || !entry.features.includes('noopener') || !entry.features.includes('noreferrer')) {
+        issues.push(`${label}: unexpected window.open flags (${entry.target}, ${entry.features})`);
+      }
+      const parsedUrl = new URL(entry.url);
+      const qRaw = parsedUrl.searchParams.get('q');
+      let payload = null;
+      try {
+        payload = JSON.parse(qRaw || 'null');
+      } catch {
+        issues.push(`${label}: invalid JSON in trade ?q= parameter`);
+      }
+      return {
+        ...entry,
+        originPath: `${parsedUrl.origin}${parsedUrl.pathname}`,
+        qRaw,
+        payload,
+      };
+    };
+
+    const copyAndReadClipboard = async (selector, label) => withClipboardLock(cdp, async () => {
+      const sentinel = `timeless-trade-sentinel-${Date.now()}-${Math.random()}`;
+      await cdp.evaluate(`navigator.clipboard.writeText(${JSON.stringify(sentinel)})`);
+      await cdpClick(cdp, viewport, selector, label);
+      const deadline = Date.now() + 8_000;
+      let text = sentinel;
+      while (Date.now() < deadline) {
+        text = await cdp.evaluate('navigator.clipboard.readText()');
+        if (text && text !== sentinel) break;
+        await sleep(60);
+      }
+      if (!text || text === sentinel) {
+        issues.push(`${label}: clipboard did not update`);
+        return '';
+      }
+      return text;
+    });
+
+    const setSelect = async (selector, value) => {
+      await cdp.evaluate(`(() => {
+        const el = document.querySelector(${JSON.stringify(selector)});
+        if (!el) throw new Error('Missing select: ' + ${JSON.stringify(selector)});
+        Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set.call(el, ${JSON.stringify(value)});
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      await waitForBrowser(cdp, `document.querySelector(${JSON.stringify(selector)})?.value === ${JSON.stringify(value)}`, `${selector}=${value}`);
+    };
+
+    const setInput = async (selector, value) => {
+      await cdp.evaluate(`(() => {
+        const el = document.querySelector(${JSON.stringify(selector)});
+        if (!el) throw new Error('Missing input: ' + ${JSON.stringify(selector)});
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(value)});
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+    };
+
+    const assertNoOverflow = async (label) => {
+      const ov = await cdp.evaluate(`(() => {
+        const modal = document.querySelector('[data-testid="timeless-finder-modal"]');
+        return {
+          modal: modal ? modal.scrollWidth > modal.clientWidth : true,
+          page: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        };
+      })()`);
+      if (ov.modal || ov.page) issues.push(`${label}: horizontal overflow on ${viewport.name} (modal=${ov.modal}, page=${ov.page})`);
+    };
+
+    const readTopSeeds = async (limit = 10) =>
+      cdp.evaluate(`Array.from(document.querySelectorAll('[data-testid="timeless-seed-row"]')).slice(0, ${limit}).map(row => Number((row.querySelector('strong')?.textContent || '').replace(/[^0-9]/g, '')))`);
+
+    const openFinderInLocale = async (locale) => {
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${locale}#pob=${poe1.pobCode.trim()}` });
+      await waitForBrowser(
+        cdp,
+        `window.__WEBPOB_STATE__?.().build.game === 'poe1' && window.__WEBPOB_STATE__?.().calcReady === true && !['sample-poe1-arc', 'sample-poe2-spark'].includes(window.__WEBPOB_STATE__?.().build.id) && !window.__WEBPOB_STATE__?.().dataLoading`,
+        `PoE 1 Timeless trade fixture (${locale})`,
+      );
+      await settledCalcSnapshot(cdp);
+      await installOpenSpy();
+      await openTreeToolButton(cdp, viewport, 'open-timeless-finder-btn', `Open Timeless Finder (${locale})`);
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="timeless-preset-chip"]')) && document.querySelector('[data-testid="timeless-finder-modal"]')?.getAttribute('data-initial-synced') === 'true'`,
+        `Timeless presets & initial socket sync (${locale})`,
+        60_000,
+      );
+    };
+
+    const evidence = {};
+
+    // ------------------------------------------------------------------
+    // Scenario 1: zh-CN Lethal Pride — Tencent CN default (securable)
+    // Single-seed Open Trade + Copy Query + Copy Item + Batch Open/Copy
+    // ------------------------------------------------------------------
+    await openFinderInLocale('zh-CN');
+    const cnInit = await cdp.evaluate(`(() => {
+      const realm = document.querySelector('[data-testid="timeless-trade-realm-select"]')?.value;
+      const league = document.querySelector('[data-testid="timeless-trade-league-select"]')?.value;
+      const conqueror = document.querySelector('[data-testid="timeless-conqueror-select"]')?.value;
+      const statusSel = document.querySelector('[data-testid="timeless-trade-status-select"]');
+      return {
+        realm,
+        league,
+        conqueror,
+        status: statusSel?.value,
+        statusOptions: Array.from(statusSel?.options || [], o => o.value),
+      };
+    })()`);
+    if (cnInit.realm !== 'tencent' || cnInit.league !== 'current' || cnInit.status !== 'securable' || cnInit.statusOptions.join(',') !== 'securable' || !cnInit.conqueror || cnInit.conqueror === 'any') {
+      issues.push(`zh-CN initial trade defaults mismatch: ${JSON.stringify(cnInit)}`);
+    }
+    const lpConqueror = cnInit.conqueror || 'Kaom';
+    const lpConquerorStatId = `explicit.pseudo_timeless_jewel_${lpConqueror.toLowerCase()}`;
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-scope-all_in_radius"]')`, 'Lethal Pride all_in_radius scope');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-preset-chip"]')`, 'Lethal Pride preset search');
+    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="timeless-seed-row"]').length >= 10`, 'Lethal Pride 10+ seed rows', 90_000);
+    await assertNoOverflow('zh-CN Lethal Pride results');
+    const lpSeeds = await readTopSeeds(10);
+
+    // Single-seed Open Trade
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-open-trade-btn"]')`, 'Lethal Pride single-seed open trade');
+    const lpSingle = await popOpenedTrade('Lethal Pride CN single');
+    if (lpSingle?.payload) {
+      if (lpSingle.originPath !== 'https://poe.game.qq.com/trade/search') issues.push(`Lethal Pride CN single wrong base: ${lpSingle.originPath}`);
+      if (lpSingle.url.length > 4600) issues.push(`Lethal Pride CN single exceeded 4600 chars: ${lpSingle.url.length}`);
+      if (lpSingle.payload.query?.name !== '致命的骄傲' || lpSingle.payload.query?.type !== '永恒珠宝') {
+        issues.push(`Lethal Pride CN name/type mismatch: ${lpSingle.payload.query?.name}/${lpSingle.payload.query?.type}`);
+      }
+      if (lpSingle.payload.query?.status?.option !== 'securable') {
+        issues.push(`Lethal Pride CN single status mismatch: ${lpSingle.payload.query?.status?.option}`);
+      }
+      if (lpSingle.payload.sort?.price !== 'asc') issues.push('Lethal Pride CN single missing sort.price=asc');
+      const f = lpSingle.payload.query?.stats?.[0]?.filters;
+      if (!Array.isArray(f) || f.length !== 1 || f[0].id !== lpConquerorStatId || f[0].value?.min !== lpSeeds[0] || f[0].value?.max !== lpSeeds[0]) {
+        issues.push(`Lethal Pride CN single filter mismatch: ${JSON.stringify(f)} vs ${lpConquerorStatId} #${lpSeeds[0]}`);
+      }
+    }
+
+    // Single-seed Copy Query must match opened ?q= JSON verbatim
+    const lpSingleCopied = await copyAndReadClipboard(`document.querySelector('[data-testid="timeless-copy-query-btn"]')`, 'Lethal Pride single copy query');
+    if (lpSingle?.qRaw && lpSingleCopied !== lpSingle.qRaw) {
+      issues.push('Lethal Pride CN single copied JSON does not match opened Trade URL ?q=');
+    }
+
+    // Single-seed Copy Item Text
+    const lpItemText = await copyAndReadClipboard(`document.querySelector('[data-testid="timeless-copy-item-btn"]')`, 'Lethal Pride copy item text');
+    if (!lpItemText.includes('Rarity: UNIQUE') || !lpItemText.includes('Lethal Pride') || !lpItemText.includes(`Commanded leadership over ${lpSeeds[0]} warriors under ${lpConqueror}`)) {
+      issues.push(`Lethal Pride copied item text mismatch for ${lpConqueror} seed #${lpSeeds[0]}`);
+    }
+
+    // Batch Open Trade + Batch Copy Query (Tencent CN Current League)
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-batch-trade-btn"]')`, 'Lethal Pride CN batch open trade');
+    const lpBatchCn = await popOpenedTrade('Lethal Pride CN batch');
+    const lpBatchCnCopied = await copyAndReadClipboard(`document.querySelector('[data-testid="timeless-batch-copy-btn"]')`, 'Lethal Pride CN batch copy query');
+    if (lpBatchCn?.payload) {
+      if (lpBatchCn.originPath !== 'https://poe.game.qq.com/trade/search') issues.push(`Lethal Pride CN batch wrong base: ${lpBatchCn.originPath}`);
+      if (lpBatchCn.url.length > 4600) issues.push(`Lethal Pride CN batch exceeded 4600 chars: ${lpBatchCn.url.length}`);
+      if (lpBatchCn.qRaw !== lpBatchCnCopied) issues.push('Lethal Pride CN batch copied JSON does not match opened URL ?q=');
+      const batchFilters = lpBatchCn.payload.query?.stats?.[0]?.filters || [];
+      const emittedSeeds = batchFilters.map(item => item.value?.min);
+      if (batchFilters.length < 1 || batchFilters.length > 10 || JSON.stringify(emittedSeeds) !== JSON.stringify(lpSeeds.slice(0, batchFilters.length))) {
+        issues.push(`Lethal Pride CN batch seeds mismatch: emitted=${JSON.stringify(emittedSeeds)} vs dom=${JSON.stringify(lpSeeds)}`);
+      }
+      evidence.lethalPrideCnBatch = { urlLen: lpBatchCn.url.length, includedSeeds: batchFilters.length };
+    }
+
+    // ------------------------------------------------------------------
+    // Scenario 2: Switch to International + Standard + Online Only + Any Conqueror
+    // ------------------------------------------------------------------
+    await setSelect('[data-testid="timeless-trade-realm-select"]', 'intl');
+    const intlSwitch = await cdp.evaluate(`(() => {
+      const s = document.querySelector('[data-testid="timeless-trade-status-select"]');
+      return { status: s?.value, options: Array.from(s?.options || [], o => o.value) };
+    })()`);
+    if (intlSwitch.status !== 'any' || intlSwitch.options.join(',') !== 'any,securable,online') {
+      issues.push(`Switching realm to intl did not reset status to any/securable/online: ${JSON.stringify(intlSwitch)}`);
+    }
+    await setSelect('[data-testid="timeless-trade-league-select"]', 'standard');
+    await setSelect('[data-testid="timeless-trade-status-select"]', 'online');
+    await setSelect('[data-testid="timeless-conqueror-select"]', 'any');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-search-btn"]')`, 'Lethal Pride any-conqueror search');
+    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="timeless-seed-row"]').length >= 10`, 'Lethal Pride any-conqueror rows', 90_000);
+    const lpAnySeeds = await readTopSeeds(10);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-batch-trade-btn"]')`, 'Lethal Pride Intl Standard Online batch open');
+    const lpBatchIntl = await popOpenedTrade('Lethal Pride Intl batch');
+    const lpBatchIntlCopied = await copyAndReadClipboard(`document.querySelector('[data-testid="timeless-batch-copy-btn"]')`, 'Lethal Pride Intl batch copy');
+    if (lpBatchIntl?.payload) {
+      if (lpBatchIntl.originPath !== 'https://www.pathofexile.com/trade/search/Standard') {
+        issues.push(`Lethal Pride Intl Standard wrong base: ${lpBatchIntl.originPath}`);
+      }
+      if (lpBatchIntl.payload.query?.status?.option !== 'online') {
+        issues.push(`Lethal Pride Intl status expected online, got ${lpBatchIntl.payload.query?.status?.option}`);
+      }
+      if (lpBatchIntl.payload.query?.name !== 'Lethal Pride' || lpBatchIntl.payload.query?.type !== 'Timeless Jewel') {
+        issues.push(`Lethal Pride Intl name/type mismatch: ${lpBatchIntl.payload.query?.name}/${lpBatchIntl.payload.query?.type}`);
+      }
+      if (lpBatchIntl.qRaw !== lpBatchIntlCopied) issues.push('Lethal Pride Intl batch clipboard mismatch');
+      const intlFilters = lpBatchIntl.payload.query?.stats?.[0]?.filters || [];
+      const conquerorSet = [...new Set(intlFilters.map(f => f.id))].sort();
+      if (intlFilters.length !== lpAnySeeds.length * 3 || conquerorSet.join(',') !== 'explicit.pseudo_timeless_jewel_akoya,explicit.pseudo_timeless_jewel_kaom,explicit.pseudo_timeless_jewel_rakiata') {
+        issues.push(`Lethal Pride Intl any-conqueror filter mismatch: count=${intlFilters.length}, conquerors=${conquerorSet.join(',')}`);
+      }
+      evidence.lethalPrideIntlAnyBatch = { filters: intlFilters.length, status: lpBatchIntl.payload.query.status.option };
+    }
+
+    // ------------------------------------------------------------------
+    // Scenario 3: Militant Faith — Tencent CN + Standard (/永久) + Securable
+    // + Any Conqueror + 2 Distinct Devotion Variants + 4600-char Packing
+    // ------------------------------------------------------------------
+    await setSelect('[data-testid="timeless-jewel-select"]', 'militantFaith');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-devotion-1"]') && document.querySelector('[data-testid="timeless-devotion-2"]'))`, 'Militant Faith Devotion selects');
+    await setSelect('[data-testid="timeless-trade-realm-select"]', 'tencent');
+    const backCnStatus = await cdp.evaluate(`(() => {
+      const s = document.querySelector('[data-testid="timeless-trade-status-select"]');
+      return { status: s?.value, options: Array.from(s?.options || [], o => o.value) };
+    })()`);
+    if (backCnStatus.status !== 'securable' || backCnStatus.options.join(',') !== 'securable') {
+      issues.push(`Switching realm back to tencent did not lock status to securable: ${JSON.stringify(backCnStatus)}`);
+    }
+    await setSelect('[data-testid="timeless-conqueror-select"]', 'any');
+    await setSelect('[data-testid="timeless-devotion-1"]', '2');
+    await setSelect('[data-testid="timeless-devotion-2"]', '7');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-scope-all_in_radius"]')`, 'Militant Faith all_in_radius scope');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-preset-chip"]')`, 'Militant Faith preset search');
+    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="timeless-seed-row"]').length >= 10`, 'Militant Faith 10+ seed rows', 90_000);
+    await assertNoOverflow('zh-CN Militant Faith Devotion results');
+    const mfSeeds = await readTopSeeds(10);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-batch-trade-btn"]')`, 'Militant Faith CN Standard Devotion batch open');
+    const mfBatch = await popOpenedTrade('Militant Faith CN Standard Devotion batch');
+    const mfBatchCopied = await copyAndReadClipboard(`document.querySelector('[data-testid="timeless-batch-copy-btn"]')`, 'Militant Faith CN Standard Devotion batch copy');
+    if (mfBatch?.payload) {
+      if (mfBatch.originPath !== 'https://poe.game.qq.com/trade/search/%E6%B0%B8%E4%B9%85') {
+        issues.push(`Militant Faith CN Standard wrong base: ${mfBatch.originPath}`);
+      }
+      if (mfBatch.url.length > 4600) {
+        issues.push(`Militant Faith CN Standard batch exceeded 4600-char limit: ${mfBatch.url.length}`);
+      }
+      if (mfBatch.qRaw !== mfBatchCopied) issues.push('Militant Faith CN batch clipboard mismatch');
+      if (mfBatch.payload.query?.name !== '好战的信仰' || mfBatch.payload.query?.type !== '永恒珠宝' || mfBatch.payload.query?.status?.option !== 'securable') {
+        issues.push(`Militant Faith CN header mismatch: ${JSON.stringify(mfBatch.payload.query)}`);
+      }
+      const stats = mfBatch.payload.query?.stats || [];
+      const seedFilters = stats[0]?.filters || [];
+      const includedCount = seedFilters.length / 3;
+      const mfConquerors = [...new Set(seedFilters.map(f => f.id))].sort();
+      if (
+        stats.length !== 2 ||
+        seedFilters.length % 3 !== 0 ||
+        includedCount < 1 ||
+        includedCount >= 10 ||
+        mfConquerors.join(',') !== 'explicit.pseudo_timeless_jewel_avarius,explicit.pseudo_timeless_jewel_dominus,explicit.pseudo_timeless_jewel_maxarius'
+      ) {
+        issues.push(`Militant Faith CN batch conqueror/packing mismatch: len=${seedFilters.length}, conquerors=${mfConquerors.join(',')}`);
+      }
+      const packedSeeds = Array.from({ length: Math.floor(includedCount) }, (_, idx) => seedFilters[idx * 3]?.value?.min);
+      if (JSON.stringify(packedSeeds) !== JSON.stringify(mfSeeds.slice(0, packedSeeds.length))) {
+        issues.push(`Militant Faith CN packed seed rank mismatch: ${JSON.stringify(packedSeeds)} vs ${JSON.stringify(mfSeeds)}`);
+      }
+      const devGroup = stats[1];
+      if (
+        devGroup?.type !== 'and' ||
+        JSON.stringify(devGroup?.filters) !== JSON.stringify([
+          { id: 'explicit.stat_2566390555', disabled: false },
+          { id: 'explicit.stat_1910205563', disabled: false },
+        ])
+      ) {
+        issues.push(`Militant Faith CN Devotion AND filter mismatch: ${JSON.stringify(devGroup)}`);
+      }
+      evidence.militantFaithCnDevotionBatch = { urlLen: mfBatch.url.length, includedSeeds: includedCount, devotionCount: devGroup?.filters?.length ?? 0 };
+    }
+
+    // ------------------------------------------------------------------
+    // Scenario 4: English Locale (/?lang=en) — Default Intl + Brutal Restraint,
+    // Elegant Hubris (step 20), and Heroic Tragedy
+    // ------------------------------------------------------------------
+    await openFinderInLocale('en');
+    const enInit = await cdp.evaluate(`({
+      realm: document.querySelector('[data-testid="timeless-trade-realm-select"]')?.value,
+      league: document.querySelector('[data-testid="timeless-trade-league-select"]')?.value,
+      status: document.querySelector('[data-testid="timeless-trade-status-select"]')?.value,
+    })`);
+    if (enInit.realm !== 'intl' || enInit.league !== 'current' || enInit.status !== 'any') {
+      issues.push(`en initial trade defaults mismatch: ${JSON.stringify(enInit)}`);
+    }
+    const intlJewelChecks = [
+      { key: 'brutalRestraint', conqueror: 'Asenath', name: 'Brutal Restraint', statId: 'explicit.pseudo_timeless_jewel_asenath', min: 500, max: 8000, step: 1 },
+      { key: 'elegantHubris', conqueror: 'Caspiro', name: 'Elegant Hubris', statId: 'explicit.pseudo_timeless_jewel_caspiro', min: 2000, max: 160000, step: 20 },
+      { key: 'heroicTragedy', conqueror: 'Vorana', name: 'Heroic Tragedy', statId: 'explicit.pseudo_timeless_jewel_vorana', min: 100, max: 8000, step: 1 },
+    ];
+    for (const spec of intlJewelChecks) {
+      await setSelect('[data-testid="timeless-jewel-select"]', spec.key);
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-preset-chip"]'))`, `${spec.key} presets`);
+      await setSelect('[data-testid="timeless-conqueror-select"]', spec.conqueror);
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-scope-all_in_radius"]')`, `${spec.key} all_in_radius`);
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-preset-chip"]')`, `${spec.key} preset search`);
+      await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="timeless-seed-row"]').length >= 1`, `${spec.key} seed results`, 90_000);
+      await assertNoOverflow(`en ${spec.key} results`);
+      const [topSeed] = await readTopSeeds(1);
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-open-trade-btn"]')`, `${spec.key} single-seed open trade`);
+      const opened = await popOpenedTrade(`en ${spec.key} single`);
+      if (opened?.payload) {
+        if (opened.originPath !== 'https://www.pathofexile.com/trade/search') issues.push(`en ${spec.key} wrong base: ${opened.originPath}`);
+        if (opened.payload.query?.name !== spec.name || opened.payload.query?.type !== 'Timeless Jewel' || opened.payload.query?.status?.option !== 'any') {
+          issues.push(`en ${spec.key} header mismatch: ${JSON.stringify(opened.payload.query)}`);
+        }
+        const f = opened.payload.query?.stats?.[0]?.filters?.[0];
+        if (!f || f.id !== spec.statId || f.value?.min !== topSeed || f.value?.max !== topSeed || topSeed < spec.min || topSeed > spec.max || (topSeed - spec.min) % spec.step !== 0) {
+          issues.push(`en ${spec.key} filter/seed invariant failed: ${JSON.stringify(f)} vs #${topSeed}`);
+        }
+        if (spec.key === 'brutalRestraint') {
+          const copied = await copyAndReadClipboard(`document.querySelector('[data-testid="timeless-copy-query-btn"]')`, 'Brutal Restraint copy query');
+          if (copied !== opened.qRaw) issues.push('en Brutal Restraint copied JSON mismatch');
+        }
+        evidence[spec.key] = { seed: topSeed, conqueror: spec.conqueror };
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // Scenario 5: Traditional Chinese (/?lang=zh-TW) — Exact Seed Trade
+    // Default Intl -> Switch to Tencent CN (auto securable)
+    // ------------------------------------------------------------------
+    await openFinderInLocale('zh-TW');
+    await inspectFunctionalTab(cdp, `Timeless Trade TW ${viewport.name}`, issues);
+    await assertNoOverflow('zh-TW Timeless Trade initial');
+    await setSelect('[data-testid="timeless-jewel-select"]', 'militantFaith');
+    await setInput('[data-testid="timeless-exact-seed-input"]', '2000');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-search-btn"]')`, 'TW Militant Faith exact seed 2000');
+    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="timeless-seed-row"]').length === 1`, 'TW exact seed row', 60_000);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-open-trade-btn"]')`, 'TW Militant Faith Intl open trade');
+    const twIntl = await popOpenedTrade('zh-TW Militant Faith Intl');
+    if (twIntl?.payload) {
+      if (twIntl.originPath !== 'https://www.pathofexile.com/trade/search' || twIntl.payload.query?.name !== 'Militant Faith' || twIntl.payload.query?.status?.option !== 'any') {
+        issues.push(`zh-TW Intl trade mismatch: ${twIntl.originPath} / ${JSON.stringify(twIntl.payload.query)}`);
+      }
+      const f = twIntl.payload.query?.stats?.[0]?.filters?.[0];
+      if (!f || f.value?.min !== 2000 || f.value?.max !== 2000) issues.push(`zh-TW Intl seed filter mismatch: ${JSON.stringify(f)}`);
+    }
+    await setSelect('[data-testid="timeless-trade-realm-select"]', 'tencent');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-open-trade-btn"]')`, 'TW Militant Faith Tencent CN open trade');
+    const twCn = await popOpenedTrade('zh-TW Militant Faith Tencent CN');
+    if (twCn?.payload) {
+      if (twCn.originPath !== 'https://poe.game.qq.com/trade/search' || twCn.payload.query?.name !== '好战的信仰' || twCn.payload.query?.type !== '永恒珠宝' || twCn.payload.query?.status?.option !== 'securable') {
+        issues.push(`zh-TW Tencent CN trade mismatch: ${twCn.originPath} / ${JSON.stringify(twCn.payload.query)}`);
+      }
+      const f = twCn.payload.query?.stats?.[0]?.filters?.[0];
+      if (!f || f.value?.min !== 2000 || f.value?.max !== 2000) issues.push(`zh-TW Tencent CN seed filter mismatch: ${JSON.stringify(f)}`);
+    }
+
+    return evidence;
+  });
+}
+
 async function setMobileMenu(cdp, viewport, open) {
   if (!viewport.mobile) return;
   const locator = `document.querySelector('header button[aria-expanded][aria-label="打开菜单"], header button[aria-expanded][aria-label="打開菜單"], header button[aria-expanded][aria-label="打開選單"], header button[aria-expanded][aria-label="Open menu"]')`;
@@ -2163,15 +2837,28 @@ async function verifyTradeWeightedSum(port, viewport, builds) {
       for (const locale of ['en', 'zh-CN', 'zh-TW']) {
         await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
         await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${locale}#pob=${entry.pobCode.trim()}` });
-        await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().build.game === '${game}' && window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__?.().dataLoading && !['sample-poe1-arc', 'sample-poe2-spark'].includes(window.__WEBPOB_STATE__?.().build.id)`, `${game} weighted fixture`);
+        await waitForBrowser(cdp, `document.documentElement?.lang === ${JSON.stringify(locale)} && window.__WEBPOB_STATE__?.().build.game === '${game}' && window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__?.().dataLoading && !['sample-poe1-arc', 'sample-poe2-spark'].includes(window.__WEBPOB_STATE__?.().build.id)`, `${game} ${locale} weighted fixture`);
         await settledCalcSnapshot(cdp);
         await cdpClick(cdp, viewport, navButton(locale === 'en' ? 'Items' : locale === 'zh-TW' ? '裝備' : '装备'), 'Weighted Items tab');
         await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="open-trade-weighted-btn"]'))`, 'Lazy Items tab');
         await cdpClick(cdp, viewport, `document.querySelector('[data-testid="open-trade-weighted-btn"]')`, 'Open weighted trade');
-        await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="trade-weighted-results"]'))`, 'Initial marginal weights', 60_000);
+        const weightedResultsReady = mode => `(() => {
+          const results = document.querySelector('[data-testid="trade-weighted-results"]');
+          const status = document.querySelector('[data-testid="trade-weighted-sum-modal"] [role="status"]');
+          const modeButton = document.querySelector('[data-testid="trade-weighted-mode-${mode}"]');
+          const copy = document.querySelector('[data-testid="trade-weighted-copy-btn"]');
+          return Boolean(results && !status && modeButton?.getAttribute('aria-pressed') === 'true' && copy && !copy.disabled);
+        })()`;
+        await waitForBrowser(cdp, weightedResultsReady('dps'), 'Initial marginal weights', 60_000);
         for (const mode of ['dps', 'ehp', 'balanced']) {
-          await cdpClick(cdp, viewport, `document.querySelector('[data-testid="trade-weighted-mode-${mode}"]')`, `Weight mode ${mode}`);
-          await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="trade-weighted-results"]')) && document.querySelector('[data-testid="trade-weighted-mode-${mode}"]').getAttribute('aria-pressed') === 'true'`, `${mode} marginal weights`, 60_000);
+          const alreadySelected = await cdp.evaluate(`document.querySelector('[data-testid="trade-weighted-mode-${mode}"]')?.getAttribute('aria-pressed') === 'true'`);
+          if (!alreadySelected) {
+            await cdpClick(cdp, viewport, `document.querySelector('[data-testid="trade-weighted-mode-${mode}"]')`, `Weight mode ${mode}`);
+            // Let React commit the mode change before polling the result. The modal
+            // removes the result container while the worker calculation is pending.
+            await cdp.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+          }
+          await waitForBrowser(cdp, weightedResultsReady(mode), `${mode} marginal weights`, 60_000);
           await inspectFunctionalTab(cdp, `${game} ${locale} weighted ${mode} ${viewport.name}`, issues);
         }
         const query = await withClipboardLock(cdp, async () => {
@@ -2715,9 +3402,12 @@ async function verifyItemsGroupingAndStructuredWorkbench(port, viewport) {
     await waitForBrowser(
       cdp,
       `(() => {
-        const picker = document.querySelector('[data-testid="workbench-base-picker"]');
-        if (!picker || Number(picker.dataset.baseCount) < 3) return false;
-        const pool = document.querySelector('[data-testid="workbench-slot-pool-prefix-0"]');
+        // Body Armour also has an Abyss pool. The slot-change effect resets the loaded draft and closes the picker.
+        const bench = document.querySelector('[data-testid="rare-workbench"]');
+        const picker = bench?.querySelector('[data-testid="workbench-base-picker"]');
+        if (!picker || !(Number(picker.dataset.baseCount) >= 3) || !/Ring|Signet|Hoop/i.test(picker.dataset.baseName) ||
+            picker.getAttribute('aria-expanded') !== 'false' || bench.querySelector('[role="status"]')) return false;
+        const pool = bench.querySelector('[data-testid="workbench-slot-pool-prefix-0"]');
         return Boolean(pool && Array.from(pool.options).some(o => o.value === 'abyss' && !o.textContent.includes('(0)')));
       })()`,
       'Ring 1 official bases and Abyss/Breach pools ready',
@@ -2725,7 +3415,8 @@ async function verifyItemsGroupingAndStructuredWorkbench(port, viewport) {
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-base-picker"]')`, 'Open Ring 1 searchable base menu');
     await waitForBrowser(
       cdp,
-      `document.querySelectorAll('[data-testid="workbench-base-option"]').length >= 3`,
+      `document.querySelector('[data-testid="workbench-base-picker"]')?.getAttribute('aria-expanded') === 'true' &&
+        document.querySelectorAll('[data-testid="workbench-base-option"]').length >= 3`,
       'Ring 1 base options visible in submenu',
     );
     const ringBaseCheck = await cdp.evaluate(`(() => {
@@ -2836,11 +3527,33 @@ async function verifyItemsGroupingAndStructuredWorkbench(port, viewport) {
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick Corrupted Implicit');
     await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="workbench-corrupted-clear"]'))`, 'Corrupted Implicit selected');
 
-    // Equip crafted corrupted ring (with 4 expanded prefixes + suffixes) and verify build state updates cleanly
+    // The finished delta wraps the equip button onto a new line on mobile. Wait before measuring its click point.
+    await waitForBrowser(cdp, `(() => {
+      const delta = document.querySelector('[data-testid="rare-workbench"] [aria-live="polite"]')?.textContent;
+      return delta?.includes('ΔDPS') && delta.includes('ΔEHP');
+    })()`, 'Corrupted Breach Ring worker preview');
+    const ringDraft = await cdp.evaluate(`(() => {
+      const filled = kind => document.querySelectorAll('[data-testid^="workbench-' + kind + '-slot-"] button[aria-pressed]').length;
+      document.addEventListener('click', event => {
+        window.__ringClickTarget = event.target.closest('[data-testid]')?.dataset.testid || event.target.tagName;
+      }, { capture: true, once: true });
+      return { prefixes: filled('prefix'), suffixes: filled('suffix'),
+        corrupted: Boolean(document.querySelector('[data-testid="workbench-corrupted-clear"]')) };
+    })()`);
+    if (ringDraft.prefixes !== 4 || ringDraft.suffixes < 2 || !ringDraft.corrupted) {
+      throw new Error(`Incomplete Breach Ring draft: ${JSON.stringify(ringDraft)}`);
+    }
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-equip-btn"]')`, 'Equip crafted PoE 2 Ring');
-    await waitForBrowser(
+    const ringClickTarget = await cdp.evaluate('window.__ringClickTarget');
+    if (ringClickTarget !== 'workbench-equip-btn') throw new Error(`Ring equip click hit ${ringClickTarget || 'no target'}`);
+    const savedRing = await waitForBrowser(
       cdp,
-      `(() => { const b = JSON.parse(localStorage.getItem('webpob_state_v1')).build; const r = b.items[b.equipped['Ring 1']]; return Boolean(r && r.name.startsWith('Crafted ') && r.corrupted === true && r.implicits.length > 0 && r.explicits.length >= 6); })()`,
+      `(() => {
+        const b = JSON.parse(localStorage.getItem('webpob_state_v1')).build;
+        const r = b.items[b.equipped['Ring 1']];
+        return r && r.name.startsWith('Crafted ') && r.corrupted === true && r.implicits.length > 0 && r.explicits.length >= 6 &&
+          { corrupted: r.corrupted, implicits: r.implicits.length, explicits: r.explicits.length };
+      })()`,
       'Crafted corrupted Ring with 4+ prefixes equipped',
     );
     await inspectFunctionalTab(cdp, `PoE 2 zh-TW Grouped Items & Workbench ${viewport.name}`, issues);
@@ -2888,6 +3601,7 @@ async function verifyItemsGroupingAndStructuredWorkbench(port, viewport) {
     return {
       poe2RingBases: ringBaseCheck.count,
       poe2TierCount: tierChange.tierCount,
+      ringDraft, ringClickTarget, savedRing,
     };
   });
 }
@@ -3068,10 +3782,30 @@ async function verifyConfigFilterAndEndgameJewels(port, viewport, builds) {
 
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="forbidden-search-input"]')`, 'Focus Forbidden search');
     await cdp.send('Input.insertText', { text: '致命华舞' });
-    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="forbidden-notable-row"]').length === 1`, 'Filtered Fatal Flourish notable');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="forbidden-notable-row"]')`, 'Select Fatal Flourish');
-    await waitForBrowser(cdp, `document.querySelector('[data-testid="forbidden-worker-preview"]')?.dataset.ready === 'true'`, 'Forbidden Worker preview', 60_000);
-    const ffPreviewText = await cdp.evaluate(`document.querySelector('[data-testid="forbidden-worker-preview"]')?.textContent || ''`);
+    const fatalRow = `document.querySelector('[data-testid="forbidden-notable-row"][data-notable-en="Fatal Flourish"]')`;
+    const ffPreview = `document.querySelector('[data-testid="forbidden-worker-preview"]')`;
+    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="forbidden-notable-row"]').length === 1 &&
+      Boolean(${fatalRow})`, 'Filtered Fatal Flourish notable');
+    // The banner is reused. Observe the reset before clicking so even a fast worker cannot hide it between polls.
+    await cdp.evaluate(`(() => {
+      const row = ${fatalRow};
+      const preview = ${ffPreview};
+      const selected = () => row.getAttribute('aria-pressed') === 'true';
+      window.__fatalPreviewStarted = selected();
+      if (window.__fatalPreviewStarted) return;
+      const observer = new MutationObserver(() => {
+        if (selected() && preview.dataset.ready === 'false') {
+          window.__fatalPreviewStarted = true;
+          observer.disconnect();
+        }
+      });
+      observer.observe(row, { attributeFilter: ['aria-pressed'] });
+      observer.observe(preview, { attributeFilter: ['data-ready'] });
+    })()`);
+    await cdpClick(cdp, viewport, fatalRow, 'Select Fatal Flourish');
+    const ffPreviewText = await waitForBrowser(cdp, `window.__fatalPreviewStarted &&
+      ${fatalRow}?.getAttribute('aria-pressed') === 'true' && ${ffPreview}?.dataset.ready === 'true' &&
+      ${ffPreview}.textContent`, 'Fatal Flourish Worker preview', 60_000);
     if (!/DPS \+\d+\.\d+% · EHP [+-]?\d+\.\d+%/.test(ffPreviewText)) {
       issues.push(`Expected positive DPS Forbidden preview for Fatal Flourish, got "${ffPreviewText}"`);
     }
@@ -4128,7 +4862,7 @@ async function verifyIssue21TreeCanvasLayout(port, viewport) {
       await setTreeToolsOpen(cdp, viewport, true);
       const required = game === 'poe2'
         ? ['open-poe2-jewel-workshop-btn', 'tree-open-anoint-btn']
-        : ['open-tattoo-modal-btn', 'tree-open-anoint-btn'];
+        : ['open-timeless-finder-btn', 'open-tattoo-modal-btn', 'tree-open-anoint-btn'];
       for (const id of required) await waitForBrowser(cdp, `Boolean(${control(id)})`, `${game} tools ${id}`);
       if (!viewport.mobile) {
         await waitForBrowser(cdp, `Boolean(${control('tree-tools-popover')})`, 'Desktop tree tools popover');
@@ -4867,7 +5601,7 @@ Implicits: 2
   });
 }
 
-async function verifyRareTradeAndTooltipParity(port, viewport, builds, gameFilter = 'all') {
+async function verifyRareTradeAndTimelessTooltip(port, viewport, builds, gameFilter = 'all') {
   return functionalViewport(port, viewport, async (cdp, issues) => {
     const gamesToTest = gameFilter === 'all' ? ['poe1', 'poe2'] : [gameFilter];
     const evidence = {};
@@ -4878,7 +5612,7 @@ async function verifyRareTradeAndTooltipParity(port, viewport, builds, gameFilte
         builds.find((entry) => entry.id === 'poe1-juggernaut-heavy-strike') ??
         builds.find((entry) => entry.game === 'poe1');
       if (!poe1) {
-        issues.push('Missing PoE 1 fixture for rare trade & tattoo tooltip check');
+        issues.push('Missing PoE 1 fixture for rare trade & timeless tooltip check');
         return;
       }
 
@@ -4887,7 +5621,7 @@ async function verifyRareTradeAndTooltipParity(port, viewport, builds, gameFilte
       await waitForBrowser(
         cdp,
         `window.__WEBPOB_STATE__?.().build.game === 'poe1' && window.__WEBPOB_STATE__?.().calcReady === true && !['sample-poe1-arc', 'sample-poe2-spark'].includes(window.__WEBPOB_STATE__?.().build.id) && !window.__WEBPOB_STATE__?.().dataLoading`,
-        'PoE 1 rare trade & tattoo fixture load',
+        'PoE 1 rare trade & timeless fixture load',
       );
       await settledCalcSnapshot(cdp);
 
@@ -5004,16 +5738,84 @@ async function verifyRareTradeAndTooltipParity(port, viewport, builds, gameFilte
         evidence.poe1Trade = { matchedRows: modalCheck.matchedRows, labelText: anyBaseCheck.labelText };
       }
 
-      // Part B (PoE 1 Mobile): Tattoo / Node Override parity via real tap
-      if (viewport.mobile) {
-        await cdpClick(
-          cdp,
-          viewport,
-          `Array.from(document.querySelectorAll('nav button, header button')).find(b => (b.textContent || '').trim() === '天赋树')`,
-          'Switch to 天赋树 tab',
-        );
-        await waitForBrowser(cdp, `Boolean(window.__WEBPOB_TREE_METRICS__)`, 'PassiveTreeCanvas metrics ready');
+      // Part B (PoE 1): Real pointer hover (Desktop) / real touch tap (Mobile) on Timeless-affected passive node + Mobile Tattoo override tap
+      await cdpClick(
+        cdp,
+        viewport,
+        `Array.from(document.querySelectorAll('nav button, header button')).find(b => (b.textContent || '').trim() === '天赋树')`,
+        'Switch to 天赋树 tab',
+      );
+      await waitForBrowser(cdp, `Boolean(window.__WEBPOB_TREE_METRICS__)`, 'PassiveTreeCanvas metrics ready');
+      await waitForBrowser(cdp, `(window.__WEBPOB_TREE_METRICS__?.timelessAnnotatedCount ?? 0) > 0`, 'PoE 1 Timeless annotations ready', 30_000);
 
+      // Pan to an annotated node and use real mouseMoved (desktop) or real touch tap (mobile)
+      const targetNodeId = await cdp.evaluate(`(() => {
+        const m = window.__WEBPOB_TREE_METRICS__;
+        if (!m || !m.sampleTimelessNodeId) return null;
+        m.centerOnNode?.(m.sampleTimelessNodeId);
+        return m.sampleTimelessNodeId;
+      })()`);
+      await sleep(300);
+
+      const pos = await cdp.evaluate(`window.__WEBPOB_TREE_METRICS__?.getNodeClientPos?.(${targetNodeId})`);
+      if (!targetNodeId || !pos) {
+        issues.push('Could not resolve client coordinates for Timeless-affected node');
+      } else if (!viewport.mobile) {
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pos.x, y: pos.y });
+        await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="tree-node-tooltip"]'))`, 'Desktop real hover tooltip visible', 10_000);
+        const desktopCheck = await cdp.evaluate(`(() => {
+          const tip = document.querySelector('[data-testid="tree-node-tooltip"]');
+          const sec = document.querySelector('[data-testid="timeless-tooltip-section"]');
+          const canvas = document.querySelector('canvas');
+          const tipRect = tip?.getBoundingClientRect();
+          const canvasRect = canvas?.getBoundingClientRect();
+          return {
+            hasSection: Boolean(sec),
+            text: tip ? tip.innerText : '',
+            overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+            clippedBottom: Boolean(tipRect && canvasRect && tipRect.bottom > canvasRect.bottom + 2),
+            clippedRight: Boolean(tipRect && canvasRect && tipRect.right > canvasRect.right + 2),
+          };
+        })()`);
+        if (!desktopCheck.hasSection || !/永恒珠宝(替换|附加效果)/.test(desktopCheck.text)) {
+          issues.push(`Desktop real hover Timeless tooltip missing Chinese section: "${desktopCheck.text.slice(0, 140)}"`);
+        }
+        if (!HAS_CJK_RE.test(desktopCheck.text)) {
+          issues.push('Desktop Timeless tooltip missing Chinese text');
+        }
+        if (desktopCheck.overflow || desktopCheck.clippedBottom || desktopCheck.clippedRight) {
+          issues.push(`Desktop Timeless tooltip clipped/overflowed: ${JSON.stringify({ overflow: desktopCheck.overflow, clippedBottom: desktopCheck.clippedBottom, clippedRight: desktopCheck.clippedRight })}`);
+        }
+        evidence.poe1DesktopHover = { targetNodeId, clippedBottom: desktopCheck.clippedBottom };
+      } else {
+        // Real touch tap on Mobile
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchStart',
+          touchPoints: [{ x: Math.round(pos.x), y: Math.round(pos.y), id: 1 }],
+        });
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchEnd',
+          touchPoints: [],
+        });
+        await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="mobile-node-detail-card"]'))`, 'Mobile real tap detail card visible', 10_000);
+        const mobileCheck = await cdp.evaluate(`(() => {
+          const card = document.querySelector('[data-testid="mobile-node-detail-card"]');
+          const sec = document.querySelector('[data-testid="mobile-timeless-tooltip-section"]');
+          return {
+            hasSection: Boolean(sec),
+            text: card ? card.innerText : '',
+            overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+          };
+        })()`);
+        if (!mobileCheck.hasSection || !/永恒珠宝(替换|附加效果)/.test(mobileCheck.text)) {
+          issues.push(`Mobile real tap Timeless card missing Chinese section: "${mobileCheck.text.slice(0, 140)}"`);
+        }
+        if (mobileCheck.overflow) {
+          issues.push('Mobile horizontal overflow displaying Timeless node card');
+        }
+
+        // P1 #4 Mobile Tattoo / Node Override parity via real tap
+        await cdpClick(cdp, viewport, visible('[data-testid="mobile-node-detail-card"] button[aria-label*="关闭"], [data-testid="mobile-node-detail-card"] button[aria-label*="Close"], [data-testid="mobile-node-detail-card"] button[aria-label*="關閉"]'), 'Close node details before tattoo tools');
         await setTreeToolsOpen(cdp, viewport, true);
         await waitForBrowser(cdp, `Boolean(${visible('[data-testid="tree-open-anoint-btn"]')})`, 'Mobile tree tools contents mounted');
         const tattooBtnExists = await cdp.evaluate(`Boolean(Array.from(document.querySelectorAll('[data-testid="open-tattoo-modal-btn"]')).find(b => b.getClientRects().length))`);
@@ -5173,25 +5975,194 @@ async function verifyRareTradeAndTooltipParity(port, viewport, builds, gameFilte
         evidence.poe2TradeTw = { matchedRows: poe2Modal.matchedRows, labelText: poe2Modal.labelText };
       }
 
-      // Part D (R4): Desktop overflowing tooltip must be interactively wheel-scrollable to reveal bottom lines
-      if (!viewport.mobile) {
-        const poe2TreeRaw = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'apps/web/public/data/poe2-tree-0_5.json'), 'utf8'));
-        const poe2Nodes = Object.values(poe2TreeRaw.nodes || {});
-        const longTooltipNode =
-          poe2Nodes.find((n) => n.k === 'N' && !n.asc && !n.isClassOptionShadow) ??
-          poe2Nodes.find((n) => n.k === 's' && !n.asc && !n.isClassOptionShadow);
-        const longTooltipNodeId = longTooltipNode?.id;
-        if (!longTooltipNodeId) {
-          issues.push('Could not locate a PoE 2 non-ascendancy passive node for desktop long tooltip scroll check');
+      // Part C (R3): PoE 2 Timeless Jewel (Undying Hate) real hover/tap tooltip + Weapon Set 1 -> 2 -> 1 active socket toggle
+      const poe2TreeRaw = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'apps/web/public/data/poe2-tree-0_5.json'), 'utf8'));
+      const poe2Nodes = Object.values(poe2TreeRaw.nodes || {});
+      let poe2SocketId = null;
+      const rSq = 1800 * 1800;
+      for (const n of poe2Nodes) {
+        if (n.k !== 'J' || n.asc) continue;
+        const nearKs = poe2Nodes.some(
+          (other) =>
+            other.id !== n.id &&
+            !other.asc &&
+            other.k === 'K' &&
+            (other.x - n.x) ** 2 + (other.y - n.y) ** 2 <= rSq,
+        );
+        const nearSmall = poe2Nodes.some(
+          (other) =>
+            other.id !== n.id &&
+            !other.asc &&
+            other.k === 's' &&
+            (other.x - n.x) ** 2 + (other.y - n.y) ** 2 <= rSq,
+        );
+        if (nearKs && nearSmall) {
+          poe2SocketId = n.id;
+          break;
+        }
+      }
+      if (!poe2SocketId) {
+        issues.push('Could not locate a PoE 2 jewel socket near keystone + small passives for R3 check');
+      } else {
+        // Compute a real connected path from Sorceress class start (54447) to poe2SocketId so PoE 2 connectivity pruning keeps it active in Set 1
+        const poe2NodeById = new Map(poe2Nodes.map((n) => [n.id, n]));
+        const sorcStart = poe2TreeRaw.classStartNodeIds?.Sorceress ?? 54447;
+        const parentMap = new Map([[sorcStart, null]]);
+        const q = [sorcStart];
+        while (q.length > 0 && !parentMap.has(poe2SocketId)) {
+          const cur = q.shift();
+          for (const nextId of poe2NodeById.get(cur)?.adj || []) {
+            if (parentMap.has(nextId)) continue;
+            const nextNode = poe2NodeById.get(nextId);
+            if (!nextNode || nextNode.asc) continue;
+            parentMap.set(nextId, cur);
+            q.push(nextId);
+          }
+        }
+        const pathToSocket = [];
+        for (let cur = poe2SocketId; cur !== null && cur !== undefined; cur = parentMap.get(cur)) {
+          pathToSocket.push(cur);
+        }
+        const sharedPathNodes = pathToSocket.filter((id) => id !== poe2SocketId);
+        const poe2TimelessXml = [
+          '<PathOfBuilding2>',
+          '  <Build level="90" className="Sorceress" ascendClassName="Stormweaver" ascendancyName="Stormweaver" buildName="PoE 2 Timeless Tooltip E2E" activeWeaponSet="1"/>',
+          '  <Tree activeSpec="1">',
+          `    <Spec title="Timeless Set1" treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="1" nodes="${[...sharedPathNodes, poe2SocketId].join(',')}" weaponSet1Nodes="${poe2SocketId}" weaponSet2Nodes="">`,
+          `      <WeaponSet1 nodes="${poe2SocketId}"/>`,
+          `      <Sockets><Socket nodeId="${poe2SocketId}" itemId="1"/></Sockets>`,
+          '    </Spec>',
+          '  </Tree>',
+          '  <Items activeItemSet="1">',
+          '    <Item id="1">',
+          'Rarity: UNIQUE',
+          'Undying Hate',
+          'Timeless Jewel',
+          'Implicits: 0',
+          'Glorifying the defilement of 12345 souls in tribute to Ulaman',
+          'Passives in radius are Conquered by the Abyssals',
+          '    </Item>',
+          '    <ItemSet id="1"/>',
+          '  </Items>',
+          '  <Skills/><Config/><Notes/>',
+          '</PathOfBuilding2>',
+        ].join('\n');
+        const poe2TimelessCode = deflateSync(poe2TimelessXml).toString('base64url');
+        await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+        await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW&r3=1#pob=${poe2TimelessCode}` });
+        await waitForBrowser(
+          cdp,
+          `document.documentElement?.lang === 'zh-TW' && window.__WEBPOB_STATE__?.().build.game === 'poe2' && window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__?.().dataLoading && Boolean(window.__WEBPOB_TREE_METRICS__)`,
+          'PoE 2 Timeless E2E build load',
+        );
+        await waitForBrowser(cdp, `(window.__WEBPOB_TREE_METRICS__?.timelessAnnotatedCount ?? 0) > 0`, 'PoE 2 Timeless annotations active in Weapon Set 1', 20_000);
+
+        // A tap on an unallocated passive also allocates its path in shared mode.
+        // Inspect the allocated neighbour so the socket stays exclusive to set 1.
+        const poe2TargetNodeId = sharedPathNodes[0];
+        await cdp.evaluate(`window.__WEBPOB_TREE_METRICS__.centerOnNode(${poe2TargetNodeId})`);
+        await sleep(300);
+        const poe2Pos = await cdp.evaluate(`window.__WEBPOB_TREE_METRICS__?.getNodeClientPos?.(${poe2TargetNodeId})`);
+        if (!poe2TargetNodeId || !poe2Pos) {
+          issues.push('Could not resolve client coordinates for PoE 2 Timeless-affected node');
+        } else if (!viewport.mobile) {
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: poe2Pos.x, y: poe2Pos.y });
+          await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="tree-node-tooltip"]'))`, 'PoE 2 Desktop real hover Timeless tooltip', 10_000);
+          const poe2DesktopTip = await cdp.evaluate(`(() => {
+            const tip = document.querySelector('[data-testid="tree-node-tooltip"]');
+            const sec = document.querySelector('[data-testid="timeless-tooltip-section"]');
+            return {
+              hasSection: Boolean(sec),
+              text: tip ? tip.innerText : '',
+              overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+            };
+          })()`);
+          if (!poe2DesktopTip.hasSection || !/永恆珠寶(替換|附加效果)/.test(poe2DesktopTip.text)) {
+            issues.push(`PoE 2 Desktop Timeless tooltip missing Traditional Chinese header: "${poe2DesktopTip.text.slice(0, 140)}"`);
+          }
+          if (!/貢品|視野獻祭/.test(poe2DesktopTip.text)) {
+            issues.push(`PoE 2 Desktop Timeless tooltip missing translated Undying Hate stats: "${poe2DesktopTip.text.slice(0, 140)}"`);
+          }
+          if (poe2DesktopTip.overflow) {
+            issues.push('PoE 2 Desktop horizontal overflow while displaying Timeless tooltip');
+          }
         } else {
+          await cdp.send('Input.dispatchTouchEvent', {
+            type: 'touchStart',
+            touchPoints: [{ x: Math.round(poe2Pos.x), y: Math.round(poe2Pos.y), id: 3 }],
+          });
+          await cdp.send('Input.dispatchTouchEvent', {
+            type: 'touchEnd',
+            touchPoints: [],
+          });
+          await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="mobile-node-detail-card"]'))`, 'PoE 2 Mobile real tap Timeless detail card', 10_000);
+          const poe2MobileCard = await cdp.evaluate(`(() => {
+            const card = document.querySelector('[data-testid="mobile-node-detail-card"]');
+            const sec = document.querySelector('[data-testid="mobile-timeless-tooltip-section"]');
+            return {
+              hasSection: Boolean(sec),
+              text: card ? card.innerText : '',
+              overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+            };
+          })()`);
+          if (!poe2MobileCard.hasSection || !/永恆珠寶(替換|附加效果)/.test(poe2MobileCard.text)) {
+            issues.push(`PoE 2 Mobile Timeless card missing Traditional Chinese header: "${poe2MobileCard.text.slice(0, 140)}"`);
+          }
+          if (!/貢品|視野獻祭/.test(poe2MobileCard.text)) {
+            issues.push(`PoE 2 Mobile Timeless card missing translated Undying Hate stats: "${poe2MobileCard.text.slice(0, 140)}"`);
+          }
+          if (poe2MobileCard.overflow) {
+            issues.push('PoE 2 Mobile horizontal overflow displaying Timeless node card');
+          }
+        }
+
+        // Toggle Weapon Set 1 -> Weapon Set 2 -> verify inactive socket annotations drop to 0, then switch back to Set 1
+        const mobileMenuBtn = `Array.from(document.querySelectorAll('header button[aria-expanded]')).find(b => /菜单|菜單|選單|menu/i.test(b.getAttribute('aria-label') || ''))`;
+        const clickWeaponSet = async (setNum) => {
+          const roman = setNum === 3 ? 'III' : setNum === 2 ? 'II' : 'I';
+          const targetLabel = viewport.mobile ? `Set ${roman}` : roman;
+          if (viewport.mobile) {
+            const expanded = await cdp.evaluate(`(${mobileMenuBtn})?.getAttribute('aria-expanded')`);
+            if (expanded !== 'true') {
+              await cdpClick(cdp, viewport, mobileMenuBtn, 'Open mobile topbar menu');
+              await sleep(150);
+            }
+          }
+          await cdpClick(
+            cdp,
+            viewport,
+            `${visible(`[data-testid="${viewport.mobile ? 'mobile' : 'topbar'}-weapon-set-${setNum}"]`)} || Array.from(document.querySelectorAll('header button')).find(b => (b.textContent || '').trim() === ${JSON.stringify(targetLabel)} && b.getClientRects().length > 0)`,
+            `Switch PoE 2 Weapon Set to ${targetLabel}`,
+          );
+          await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().build.activeWeaponSet === ${setNum}`, `Selected weapon set ${setNum}`);
+          if (viewport.mobile) {
+            const expanded = await cdp.evaluate(`(${mobileMenuBtn})?.getAttribute('aria-expanded')`);
+            if (expanded === 'true') {
+              await cdpClick(cdp, viewport, mobileMenuBtn, 'Close mobile topbar menu');
+            }
+          }
+        };
+
+        await waitForBrowser(cdp, `(() => {
+          const tree = JSON.parse(localStorage.getItem('webpob_state_v1')).build.tree;
+          return tree.weaponSet1NodeIds.includes(${poe2SocketId}) && !tree.allocatedNodeIds.includes(${poe2SocketId});
+        })()`, 'Timeless socket still exclusive to set 1 after inspection');
+        await clickWeaponSet(2);
+        await waitForBrowser(cdp, `(window.__WEBPOB_TREE_METRICS__?.timelessAnnotatedCount ?? -1) === 0`, 'PoE 2 inactive Weapon Set 2 clears Timeless annotations', 10_000);
+        await clickWeaponSet(1);
+        await waitForBrowser(cdp, `(window.__WEBPOB_TREE_METRICS__?.timelessAnnotatedCount ?? 0) > 0`, 'PoE 2 active Weapon Set 1 restores Timeless annotations', 10_000);
+        evidence.poe2TimelessWeaponSet = { poe2SocketId, poe2TargetNodeId, set2Cleared: true, set1Restored: true };
+
+        // Part D (R4): Desktop overflowing tooltip must be interactively wheel-scrollable to reveal bottom lines
+        if (!viewport.mobile) {
           const longStats = Array.from({ length: 42 }, (_, idx) => `+${idx + 1} to Maximum Life`).join('\n');
           const longXml = [
             '<PathOfBuilding2>',
             '  <Build level="90" className="Sorceress" ascendClassName="Stormweaver" ascendancyName="Stormweaver" buildName="Long Tooltip Scroll E2E" activeWeaponSet="1"/>',
             '  <Tree activeSpec="1">',
-            `    <Spec title="Long Override" treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="1" nodes="${longTooltipNodeId}">`,
+            `    <Spec title="Long Override" treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="1" nodes="${poe2TargetNodeId}">`,
             '      <Overrides>',
-            `        <Override nodeId="${longTooltipNodeId}" dn="Long Scrollable Override">${longStats}</Override>`,
+            `        <Override nodeId="${poe2TargetNodeId}" dn="Long Scrollable Override">${longStats}</Override>`,
             '      </Overrides>',
             '    </Spec>',
             '  </Tree>',
@@ -5206,9 +6177,9 @@ async function verifyRareTradeAndTooltipParity(port, viewport, builds, gameFilte
             `window.__WEBPOB_STATE__?.().build.game === 'poe2' && window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__?.().dataLoading && Boolean(window.__WEBPOB_TREE_METRICS__)`,
             'Long tooltip scroll fixture load',
           );
-          await cdp.evaluate(`window.__WEBPOB_TREE_METRICS__?.centerOnNode?.(${longTooltipNodeId})`);
+          await cdp.evaluate(`window.__WEBPOB_TREE_METRICS__?.centerOnNode?.(${poe2TargetNodeId})`);
           await sleep(250);
-          const longPos = await cdp.evaluate(`window.__WEBPOB_TREE_METRICS__?.getNodeClientPos?.(${longTooltipNodeId})`);
+          const longPos = await cdp.evaluate(`window.__WEBPOB_TREE_METRICS__?.getNodeClientPos?.(${poe2TargetNodeId})`);
           if (longPos) {
             await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: longPos.x, y: longPos.y });
             await waitForBrowser(
@@ -6901,12 +7872,16 @@ function getFunctionalDefinitions(builds = [], gameFilter = 'all') {
       (port, viewport) => verifyTrilingualParity(port, viewport, parityBuilds())],
     ['poe1', 'fn-edge-win-canvas-clipboard', 'HiDPI 1.25x Desktop Canvas Wheel Zoom + Real Clipboard + CN Guidance', verifyDesktopClipboard, true],
     ['poe2', 'fn-passive-tree-dealloc-undo', 'Foreign-start Gemling real canvas deallocation and Undo', verifyForeignTree],
+    ['both', 'fn-poe1-timeless-jewel-finder', 'Timeless seed search and live LUT equip impact',
+      (port, viewport) => verifyTimelessFinder(port, viewport, builds)],
+    ['poe1', 'fn-poe1-timeless-trade-e2e', 'PoE 1 Legion / Timeless Jewel official Trade E2E (Tencent CN & Intl, single & batch, Devotion, 4600-char packing, EN/ZH-CN/ZH-TW)',
+      (port, viewport) => verifyTimelessTradeE2E(port, viewport, builds)],
     ['both', 'fn-items-runes-abyss-workbench', 'PoE 2 Rune Editor + Abyssal Sub-Sockets + Prefix/Suffix Rare Workbench',
       verifyItemsRunesAbyssWorkbench],
     ['both', 'fn-skills-dps-sort-and-spectre', 'Dual-game support DPS sort/replace & trilingual Spectre/Companion selector',
       verifySkillsDpsSortAndSpectre],
-    ['both', 'fn-rare-trade-and-tooltip-parity', 'Dual-game (PoE 1/2, zh-CN/zh-TW) rare affix Trade modal, mobile Tattoo override & desktop long tooltip scroll',
-      (port, viewport) => verifyRareTradeAndTooltipParity(port, viewport, builds, gameFilter)],
+    ['both', 'fn-rare-trade-and-timeless-tooltip', 'Dual-game (PoE 1/2, zh-CN/zh-TW) rare affix Trade modal & real pointer Timeless/Tattoo tooltips',
+      (port, viewport) => verifyRareTradeAndTimelessTooltip(port, viewport, builds, gameFilter)],
     ['both', 'fn-native-feedback-modal', 'Native Feedback Modal (zh-CN/zh-TW, Desktop/Mobile 0 overflow, sanitization & mocked POST submit)',
       (port, viewport) => verifyNativeFeedbackModal(port, viewport)],
     ['both', 'fn-update-notification', 'Top-Right Update Indicator & Changelog Modal (no auto-reload/popup, zh-CN/zh-TW, Desktop/Mobile 0 overflow)',

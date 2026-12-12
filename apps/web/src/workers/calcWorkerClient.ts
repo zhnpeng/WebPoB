@@ -11,12 +11,57 @@ import type {
   RankedSupportRecommendation,
   RankedUniqueUpgrade,
 } from '@webpob/calc';
-import { isDataCdnDisabledBySearch } from '@webpob/data';
+import { isDataCdnDisabledBySearch, TimelessTimeoutError } from '@webpob/data';
 import type {
   CalcWorkerRequest,
   CalcWorkerResponse,
   NodePowerHeatItem,
+  TimelessSearchOptions,
+  TimelessLiveMatch,
 } from './calc.worker';
+
+/** A dedicated worker lets cancellation discard all pending asset loads and CPU work. */
+export function searchTimelessJewelsInWorker(
+  build: Build,
+  options: TimelessSearchOptions,
+  locale?: Locale,
+  signal?: AbortSignal,
+  timeoutMs = 30_000,
+): Promise<TimelessLiveMatch[]> {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    const worker = new Worker(new URL("./calc.worker.ts", import.meta.url), { type: "module" });
+    const requestId = ++seq;
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", cancel);
+      worker.terminate();
+    };
+    const fail = (error: unknown) => { cleanup(); reject(error); };
+    const cancel = () => fail(signal?.reason);
+    const timer = setTimeout(() => fail(new TimelessTimeoutError()), timeoutMs);
+    signal?.addEventListener("abort", cancel, { once: true });
+    worker.onmessage = (event: MessageEvent<CalcWorkerResponse>) => {
+      const msg = event.data;
+      if (msg.requestId !== requestId) return;
+      if (msg.type === "ERROR") {
+        fail(msg.name === "TimelessTimeoutError" ? new TimelessTimeoutError() : new Error(msg.message));
+      } else if (msg.type === "SEARCH_TIMELESS_JEWEL_RESULT") {
+        cleanup();
+        resolve(msg.items);
+      }
+    };
+    worker.onerror = event => fail(new Error(event.message || "Calc worker error"));
+    try {
+      if (isDataCdnDisabledBySearch()) {
+        worker.postMessage({ type: "CONFIG_DATA_CDN", requestId: 0, forceDisable: true } satisfies CalcWorkerRequest);
+      }
+      worker.postMessage({ type: "SEARCH_TIMELESS_JEWEL", requestId, build, options, locale } satisfies CalcWorkerRequest);
+    } catch (error) {
+      fail(error);
+    }
+  });
+}
 
 let workerInstance: Worker | null = null;
 let seq = 0;

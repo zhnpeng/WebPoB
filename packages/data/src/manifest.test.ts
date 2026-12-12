@@ -191,7 +191,7 @@ describe('manifest.json data contract', () => {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         if (entry.name.startsWith('.')) continue;
         const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
-        if (rel === 'manifest.json') continue;
+        if (rel === 'manifest.json' || rel === 'timeless-r2' || rel.startsWith('timeless-r2/')) continue;
         const abs = path.join(dir, entry.name);
         if (entry.isDirectory()) walk(abs, rel);
         else if (entry.isFile()) {
@@ -222,15 +222,15 @@ describe('resolveVersionedDataUrl', () => {
       ...sampleManifest(),
       hashes: {
         'poe1-tree-3_30.json': 'a1b2c3d4e5',
-        'poe1-gems.json': '9988776655',
+        'timeless/poe1-lethal-pride.bin': '9988776655',
       },
     };
     expect(resolveVersionedDataUrl('/data', 'manifest.json', withHashes)).toBe('/data/manifest.json');
     expect(resolveVersionedDataUrl('/data/', 'poe1-tree-3_30.json', withHashes)).toBe(
       '/data/poe1-tree-3_30.json?v=a1b2c3d4e5',
     );
-    expect(resolveVersionedDataUrl('/data', '/data/poe1-gems.json', withHashes)).toBe(
-      '/data/poe1-gems.json?v=9988776655',
+    expect(resolveVersionedDataUrl('/data', '/data/timeless/poe1-lethal-pride.bin', withHashes)).toBe(
+      '/data/timeless/poe1-lethal-pride.bin?v=9988776655',
     );
     // Missing hash entry or null manifest stays backward-compatible without ?v=
     expect(resolveVersionedDataUrl('/data', 'poe1-tree-3_25.json', withHashes)).toBe(
@@ -682,7 +682,7 @@ describe('VITE_DATA_CDN_BASE static data CDN, auto-fallback, and session circuit
       'poe1-classes.json': '3333bbbb44',
       'poe1-bases.json': '5555cccc66',
       'poe1-uniques.json': '7777dddd88',
-      'poe1-gems.json': '9999eeee00',
+      'timeless/poe1-lethal-pride.bin': '9999eeee00',
     },
   });
 

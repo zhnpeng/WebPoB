@@ -11,10 +11,12 @@ import {
   type PassiveNode,
   type PassiveTreeData,
 } from '@webpob/core';
-import { getClassesForGame } from '@webpob/data';
+import { getAscendancyStartNodeId, getClassesForGame, getTimelessJewelData, getTimelessLutBuffer } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { POE1_EXPANSION_SOCKETS, isClusterJewelItem, decodeClusterNodeId, parseClusterJewelMeta, getClusterTemplateLayout, reachableClusterPositions, LARGE_SOCKET_NODE_INDEX_TO_MED_INDEX } from './poe1/clusterJewelGraph.js';
+import { createBinaryDatasetTimelessLutLookup } from './poe1/timelessLutCodec.js';
 import { parseModLines } from './modParser.js';
+import { filterActiveHistoricJewels, isHistoricTimelessJewel, parseTimelessJewel } from './timelessTreeRuntime.js';
 import {
   POE2_OFF_TREE_NOTABLES,
   evaluatePoe2FromNothingJewel,
@@ -252,6 +254,9 @@ export function resolveJewelRadiusLabel(jewel: Item, game: GameId): JewelRadiusL
   if (lowerName === 'unnatural instinct' || lowerName === 'from nothing' || lowerName === '从无到有' || lowerName === '无中生有' || lowerName === '无根之源') {
     return 'Small';
   }
+  if (lowerName === 'undying hate') {
+    return 'Very Large';
+  }
   if (lowerName === 'against the darkness' || lowerName === '抗击黑暗' || lowerName === '抗衡黑暗') {
     return 'Large';
   }
@@ -266,6 +271,11 @@ export function resolveJewelRadiusLabel(jewel: Item, game: GameId): JewelRadiusL
     lowerName === 'careful planning' ||
     lowerName === 'fertile mind' ||
     lowerName === 'inertia' ||
+    lowerName === 'lethal pride' ||
+    lowerName === 'brutal restraint' ||
+    lowerName === 'militant faith' ||
+    lowerName === 'elegant hubris' ||
+    lowerName === 'glorious vanity' ||
     /\b(?:red|green|blue)\s+(?:dream|nightmare)\b/i.test(lowerName)
   ) {
     return 'Large';
@@ -875,12 +885,21 @@ export function resolveActiveSocketedJewels(
       continue;
     }
 
-    // If this node exists directly on the passive tree, it must be allocated
+    // If this node exists directly on the passive tree, it must be allocated, and Historic/Timeless jewels require an actual outer jewel socket
+    const isNestedPoe1ExpansionSocket =
+      build.game === 'poe1' &&
+      (nodeId >= 65536 || POE1_EXPANSION_SOCKETS[nodeId]?.parentSocketId !== undefined);
     const treeNode = _tree.nodes[nodeId];
     if (treeNode) {
       if (!activeTreeNodes.has(nodeId) && !(build.game === 'poe2' && nodeId === 11184 && zarokhAllocated)) {
         continue;
       }
+      if ((treeNode.kind !== 'jewel' || isNestedPoe1ExpansionSocket) && isHistoricTimelessJewel(jewel, build.game)) {
+        continue;
+      }
+    } else if (isHistoricTimelessJewel(jewel, build.game)) {
+      // Historic/Timeless jewels require an allocated passive-tree jewel socket center and cannot live in virtual/Voices/Sinister/stale sockets.
+      continue;
     }
 
     // In PoE 1 full passive trees, filter out unallocated / orphaned nested expansion sockets and stale socket IDs
@@ -970,7 +989,7 @@ export function resolveActiveSocketedJewels(
         const layout = getClusterTemplateLayout(meta.sizeIndex, meta.totalAdded, meta.socketCount, meta.notableNames.length);
         if (!layout.socketIndices.includes(child.nodeIndex)) continue;
         const childJewel = build.items[itemId];
-        if (!childJewel) continue;
+        if (!childJewel || isHistoricTimelessJewel(childJewel, 'poe1')) continue;
         reachableSockets.add(childId);
         results.push({ nodeId: childId, jewel: childJewel, isVoicesOrVirtual: false });
       }
@@ -1512,6 +1531,237 @@ function getAllNodesInRadius(
   return out;
 }
 
+interface TimelessSmallAttrAdjustment {
+  replaceBaseAttrs?: boolean;
+  addStr?: number;
+  addDex?: number;
+  addInt?: number;
+}
+
+type Poe1TimelessSmallFaction = 'karui' | 'maraketh' | 'templar' | 'eternal';
+
+function extractPoe1TimelessSeed(lines: readonly string[]): number | null {
+  for (const line of lines) {
+    const m =
+      line.match(/Commanded leadership over (\d+) warriors under\b/i) ??
+      line.match(/Denoted service of (\d+) dekhara in the akhara of\b/i) ??
+      line.match(/Carved to glorify (\d+) new faithful converted by High Templar\b/i) ??
+      line.match(/Commissioned (\d+) coins to commemorate\b/i);
+    if (m) return Number(m[1]);
+  }
+  return null;
+}
+
+const FACTION_TO_TIMELESS_NAME: Record<Poe1TimelessSmallFaction, string> = {
+  karui: 'lethal pride',
+  maraketh: 'brutal restraint',
+  templar: 'militant faith',
+  eternal: 'elegant hubris',
+};
+
+function detectPoe1TimelessSmallFaction(
+  jewel: Item,
+  lines: readonly string[],
+): Poe1TimelessSmallFaction | null {
+  const lowerName = jewel.name.trim().toLowerCase();
+  if (lowerName === 'lethal pride') return 'karui';
+  if (lowerName === 'brutal restraint') return 'maraketh';
+  if (lowerName === 'militant faith') return 'templar';
+  if (lowerName === 'elegant hubris') return 'eternal';
+  for (const line of lines) {
+    if (
+      /^Passives in radius are Conquered by the Karui$/i.test(line) ||
+      /^Commanded leadership over \d+ warriors under\b/i.test(line)
+    ) {
+      return 'karui';
+    }
+    if (
+      /^Passives in radius are Conquered by the Maraketh$/i.test(line) ||
+      /^Denoted service of \d+ dekhara in the akhara of\b/i.test(line)
+    ) {
+      return 'maraketh';
+    }
+    if (
+      /^Passives in radius are Conquered by the Templars$/i.test(line) ||
+      /^Carved to glorify \d+ new faithful converted by High Templar\b/i.test(line)
+    ) {
+      return 'templar';
+    }
+    if (
+      /^Passives in radius are Conquered by the Eternal Empire$/i.test(line) ||
+      /^Commissioned \d+ coins to commemorate\b/i.test(line)
+    ) {
+      return 'eternal';
+    }
+  }
+  return null;
+}
+
+function isPoe1AttributeSmallPassive(node: PassiveNode): boolean {
+  const nameLower = node.name.en.trim().toLowerCase();
+  if (nameLower === 'strength' || nameLower === 'dexterity' || nameLower === 'intelligence') {
+    return true;
+  }
+  if (node.stats.length === 1) {
+    return /^\+10 to (?:Strength|Dexterity|Intelligence)$/i.test(node.stats[0]!.trim());
+  }
+  return false;
+}
+
+/**
+ * Computes PoE 1 Timeless Jewel post-conquest passive attribute changes (`PassiveSpec.lua:1388-1433`)
+ * across BOTH allocated and unallocated passives so overlapping `Self` / `SelfUnalloc` radius jewels
+ * (`Tempered` / `Transcendent` Flesh, Mind, Spirit, `Fluid Motion`, etc.) observe exact conquered
+ * node attributes — including `Glorious Vanity` and PoE 1 Abyssal replacement LUT passives.
+ */
+function buildTimelessSmallAttrMap(
+  jewels: ReadonlyArray<{ nodeId: number; jewel: Item }>,
+  tree: PassiveTreeData,
+  activeTreeNodes: Set<number>,
+  nodeOverrides?: Readonly<Record<number, { name?: string; stats?: string[] }>>,
+  options?: { classId?: string; ascendancyId?: string },
+): Map<number, TimelessSmallAttrAdjustment> {
+  const map = new Map<number, TimelessSmallAttrAdjustment>();
+  if (tree.game !== 'poe1') return map;
+
+  const tlDataset = getTimelessJewelData('poe1');
+  const lutLookup = createBinaryDatasetTimelessLutLookup(tlDataset, getTimelessLutBuffer);
+  const addAttrModsFromStats = (stats: readonly string[], adj: TimelessSmallAttrAdjustment) => {
+    if (stats.length === 0) return;
+    const mods = parseModLines([...stats], 'Timeless LUT');
+    for (const mod of mods) {
+      if (mod.type !== 'BASE' || typeof mod.value !== 'number' || (mod.tags && mod.tags.length > 0)) continue;
+      if (mod.name === 'Str') adj.addStr = (adj.addStr ?? 0) + mod.value;
+      else if (mod.name === 'Dex') adj.addDex = (adj.addDex ?? 0) + mod.value;
+      else if (mod.name === 'Int') adj.addInt = (adj.addInt ?? 0) + mod.value;
+    }
+  };
+
+  const activeJewels = filterActiveHistoricJewels(
+    jewels.filter(
+      ({ nodeId }) =>
+        Number.isFinite(nodeId) &&
+        nodeId > 0 &&
+        tree.nodes[nodeId]?.kind === 'jewel' &&
+        activeTreeNodes.has(nodeId) &&
+        !(nodeId >= 65536 || POE1_EXPANSION_SOCKETS[nodeId]?.parentSocketId !== undefined),
+    ),
+    'poe1',
+  );
+
+  for (const { nodeId, jewel } of activeJewels) {
+    const socketNode = tree.nodes[nodeId];
+    if (!socketNode) continue;
+    const parsed = parseTimelessJewel(jewel, 'poe1');
+    if (parsed) {
+      const isAbyssal = [
+        'Festering Vengeance',
+        'Extinguishing Grasp',
+        'Baleful Dominion',
+        'Destructive Aspiration',
+        'Reclaimed Malevolence',
+      ].includes(parsed.jewelType);
+      if (isAbyssal) {
+        const affectedIds =
+          lutLookup?.affectedNodes?.(
+            parsed.jewelType,
+            parsed.seed,
+            nodeId,
+            tree,
+            activeTreeNodes,
+            options?.classId,
+            options?.ascendancyId,
+            { requireAllocatedPath: true },
+          ) ?? [];
+        for (const nid of affectedIds) {
+          const n = tree.nodes[nid];
+          if (!n || (n.kind !== 'small' && n.kind !== 'notable')) continue;
+          const hit = lutLookup?.lookupNode?.(parsed.jewelType, parsed.seed, n.id, nodeId);
+          if (!hit) continue;
+          const adj: TimelessSmallAttrAdjustment = {};
+          if (hit.mode === 'replace') adj.replaceBaseAttrs = true;
+          addAttrModsFromStats(hit.stats, adj);
+          if (adj.replaceBaseAttrs || adj.addStr || adj.addDex || adj.addInt) {
+            map.set(n.id, adj);
+          }
+        }
+        continue;
+      }
+
+      const radiusPx = getJewelRadiusPx(parsed.radiusLabel, 'poe1', tree.version);
+      const nodesInRadius = getAllNodesInRadius(socketNode, tree, radiusPx);
+      for (const n of nodesInRadius) {
+        if (n.kind !== 'small' && n.kind !== 'notable') continue;
+        const adj: TimelessSmallAttrAdjustment = {};
+        if (n.kind === 'small') {
+          const isAttrOrTattoo = nodeOverrides?.[n.id] != null || isPoe1AttributeSmallPassive(n);
+          if (parsed.jewelType === 'Lethal Pride') {
+            adj.addStr = isAttrOrTattoo ? 2 : 4;
+          } else if (parsed.jewelType === 'Brutal Restraint') {
+            adj.addDex = isAttrOrTattoo ? 2 : 4;
+          } else if (parsed.jewelType === 'Militant Faith' && isAttrOrTattoo) {
+            adj.replaceBaseAttrs = true;
+          } else if (parsed.jewelType === 'Elegant Hubris' || parsed.jewelType === 'Glorious Vanity') {
+            adj.replaceBaseAttrs = true;
+          }
+        } else if (n.kind === 'notable') {
+          if (parsed.jewelType === 'Elegant Hubris' || parsed.jewelType === 'Glorious Vanity') {
+            adj.replaceBaseAttrs = true;
+          }
+        }
+        if (parsed.jewelType !== 'Elegant Hubris' || n.kind === 'notable') {
+          const hit = lutLookup?.lookupNode?.(parsed.jewelType, parsed.seed, n.id, nodeId);
+          if (hit) {
+            if (hit.mode === 'replace') adj.replaceBaseAttrs = true;
+            addAttrModsFromStats(hit.stats, adj);
+          }
+        }
+        if (adj.replaceBaseAttrs || adj.addStr || adj.addDex || adj.addInt) {
+          map.set(n.id, adj);
+        }
+      }
+      continue;
+    }
+
+    const rawLines = joinWrappedJewelLines([...jewel.implicits, ...jewel.explicits]);
+    const faction = detectPoe1TimelessSmallFaction(jewel, rawLines);
+    if (!faction) continue;
+
+    const seed = extractPoe1TimelessSeed(rawLines);
+    const radiusPx = getJewelRadiusPx('Large', 'poe1', tree.version);
+    const nodesInRadius = getAllNodesInRadius(socketNode, tree, radiusPx);
+    for (const n of nodesInRadius) {
+      if (n.kind === 'small') {
+        const isAttrOrTattoo = nodeOverrides?.[n.id] != null || isPoe1AttributeSmallPassive(n);
+        if (faction === 'karui') {
+          map.set(n.id, { addStr: isAttrOrTattoo ? 2 : 4 });
+        } else if (faction === 'maraketh') {
+          map.set(n.id, { addDex: isAttrOrTattoo ? 2 : 4 });
+        } else if (faction === 'templar') {
+          if (isAttrOrTattoo) {
+            map.set(n.id, { replaceBaseAttrs: true });
+          }
+        } else if (faction === 'eternal') {
+          map.set(n.id, { replaceBaseAttrs: true });
+        }
+      } else if (n.kind === 'notable' && seed !== null) {
+        const hit = lutLookup?.lookupNode?.(FACTION_TO_TIMELESS_NAME[faction], seed, n.id, nodeId);
+        if (!hit) continue;
+        const adj: TimelessSmallAttrAdjustment = {};
+        if (hit.mode === 'replace' || faction === 'eternal') {
+          adj.replaceBaseAttrs = true;
+        }
+        addAttrModsFromStats(hit.stats, adj);
+        if (adj.replaceBaseAttrs || adj.addStr || adj.addDex || adj.addInt) {
+          map.set(n.id, adj);
+        }
+      }
+    }
+  }
+
+  return map;
+}
+
 /**
  * Exact PoB 1 `ModParser.lua:6504` `getPerStat` scaling: `math.floor((value * attrSum) / div)`.
  * Returns `null` when every scaled numeric value truncates to `0`.
@@ -1543,16 +1793,27 @@ function sumBaseAttributeOnNodes(
   nodes: readonly PassiveNode[],
   attr: 'Str' | 'Dex' | 'Int',
   nodeOverrides?: Readonly<Record<number, { name?: string; stats?: string[] }>>,
+  timelessSmallAttrs?: ReadonlyMap<number, TimelessSmallAttrAdjustment>,
 ): number {
   let total = 0;
   for (const n of nodes) {
-    const ovStats = nodeOverrides?.[n.id]?.stats;
-    const stats = ovStats && ovStats.length > 0 ? ovStats : n.stats;
-    const mods = parseModLines(stats, `Tree: ${n.name.en}`);
-    for (const mod of mods) {
-      if (mod.name === attr && mod.type === 'BASE' && typeof mod.value === 'number') {
-        total += mod.value;
+    const timelessAdj = timelessSmallAttrs?.get(n.id);
+    if (!timelessAdj?.replaceBaseAttrs) {
+      const ovStats = nodeOverrides?.[n.id]?.stats;
+      const stats = ovStats && ovStats.length > 0 ? ovStats : n.stats;
+      const mods = parseModLines(stats, `Tree: ${n.name.en}`);
+      for (const mod of mods) {
+        if (mod.name === attr && mod.type === 'BASE' && typeof mod.value === 'number') {
+          total += mod.value;
+        }
       }
+    }
+    if (attr === 'Str' && timelessAdj?.addStr) {
+      total += timelessAdj.addStr;
+    } else if (attr === 'Dex' && timelessAdj?.addDex) {
+      total += timelessAdj.addDex;
+    } else if (attr === 'Int' && timelessAdj?.addInt) {
+      total += timelessAdj.addInt;
     }
   }
   return total;
@@ -1564,7 +1825,7 @@ function sumBaseAttributeOnNodes(
  * - PoE 2 `From Nothing` (`Passives in Radius of <Keystone> can be Allocated without being connected`)
  * - PoE 1 `The Light of Meaning` (`Passive Skills in Radius also grant <ModLine>`)
  * - PoE 1 `Might of the Meek` (`50% increased Effect of non-Keystone Passive Skills in Radius` + suppresses Notables in radius)
- * - PoE 1 `Unnatural Instinct`
+ * - PoE 1 `Unnatural Instinct` & `Elegant Hubris`
  * - PoE 1 `Tempered` & `Transcendent` Flesh / Mind / Spirit (per-Attribute on Allocated/Unallocated Passives in Radius)
  * - PoE 1 `Split Personality` (BFS distance `D` from `classStartNodeId`, scaling explicit stats by `1 + 0.25 * D` via delta)
  * - PoE 1 Attribute Conversion Jewels (`Fluid Motion`, `Brute Force Solution`, `Careful Planning`, `Fertile Mind`, `Inertia`)
@@ -1577,6 +1838,8 @@ export function evaluateRadiusAndDistanceJewels(
   classStartNodeId: number,
   extraAdjacency?: ReadonlyMap<number, readonly number[]>,
   nodeOverrides?: Readonly<Record<number, { name?: string; stats?: string[] }>>,
+  conqueredNodeIds?: ReadonlySet<number>,
+  options?: { classId?: string; ascendancyId?: string },
 ): RadiusAndDistanceJewelResult {
   const addedStatLines: RadiusJewelStatLines[] = [];
   const addedMods: Mod[] = [];
@@ -1584,6 +1847,13 @@ export function evaluateRadiusAndDistanceJewels(
   const details: RadiusAndDistanceJewelDetail[] = [];
   const radiusJewels = tree.game === 'poe2' ? filterPoe2LimitedJewels(jewels) : jewels;
   const allJewelItems = radiusJewels.map((entry) => entry.jewel);
+  const timelessSmallAttrs = buildTimelessSmallAttrMap(
+    radiusJewels.filter(({ nodeId, jewel }) => !isPoe2NoRadiusSocket(nodeId, jewel, tree.game)),
+    tree,
+    activeTreeNodes,
+    nodeOverrides,
+    options,
+  );
   const allocatedNodeDefs = [...activeTreeNodes].map(id => tree.nodes[id]).filter((node): node is PassiveNode => Boolean(node));
   const radiusScale = (jewel: Item) => tree.game === 'poe2' ? getPoe2TimeLostRadiusScale(jewel, allocatedNodeDefs) : 1;
 
@@ -1718,7 +1988,7 @@ export function evaluateRadiusAndDistanceJewels(
       const rPx = getJewelRadiusPx(rLabel, tree.game, tree.version);
       if (preDisablesSmalls) {
         for (const n of getAllocatedNodesInRadius(socketNode, tree, activeTreeNodes, rPx)) {
-          if (n.kind === 'small' && !n.ascendancyId) {
+          if (n.kind === 'small' && !n.ascendancyId && !conqueredNodeIds?.has(n.id)) {
             unnaturalSuppressedIds.add(n.id);
           }
         }
@@ -1753,6 +2023,7 @@ export function evaluateRadiusAndDistanceJewels(
         ...unnaturalGrantedUnallocNodes.values()].filter(node =>
         (node.x - socketNode.x) ** 2 + (node.y - socketNode.y) ** 2 <= radius ** 2);
       for (const node of nodes) {
+        if (conqueredNodeIds?.has(node.id)) continue;
         if (node.kind === 'notable' && disables) poe1DisabledNotables.add(node.id);
         if (node.kind === 'small' || node.kind === 'notable') {
           poe1PassiveEffectByNode.set(node.id, (poe1PassiveEffectByNode.get(node.id) ?? 0) + effect);
@@ -1842,6 +2113,7 @@ export function evaluateRadiusAndDistanceJewels(
     let disablesNotables = false;
     let disablesAllocatedSmalls = false;
     let grantsUnallocatedSmalls = false;
+    let eternalHubrisConquered = false;
     let fromNothingKeystone: string | null = null;
     let lioneyesFall = false;
     const statTransforms: Array<{ fromNames: readonly string[]; toName: string; pct: number }> = [];
@@ -1915,6 +2187,10 @@ export function evaluateRadiusAndDistanceJewels(
       }
       if (/^Grants all (?:bonuses|Effects) of Unallocated Small Passive Skills in Radius$/i.test(line)) {
         grantsUnallocatedSmalls = true;
+        continue;
+      }
+      if (/^Passives in radius are Conquered by the Eternal Empire$/i.test(line)) {
+        eternalHubrisConquered = true;
         continue;
       }
       m = line.match(
@@ -2021,6 +2297,7 @@ export function evaluateRadiusAndDistanceJewels(
       disablesNotables ||
       disablesAllocatedSmalls ||
       grantsUnallocatedSmalls ||
+      eternalHubrisConquered ||
       fromNothingKeystone !== null ||
       lioneyesFall ||
       statTransforms.length > 0 ||
@@ -2217,7 +2494,7 @@ export function evaluateRadiusAndDistanceJewels(
 
       for (const entry of transcendentLines) {
         const pool = entry.allocated ? allocRadiusNodes : unallocRadiusNodes;
-        const attrSum = sumBaseAttributeOnNodes(pool, entry.attr, nodeOverrides);
+        const attrSum = sumBaseAttributeOnNodes(pool, entry.attr, nodeOverrides, timelessSmallAttrs);
         if (attrSum <= 0) continue;
         if (entry.negativeSelfAttr) {
           const scaledAmt = Math.floor((entry.negativeSelfAttr.amt * attrSum) / entry.div + 1e-9);
@@ -2264,11 +2541,12 @@ export function evaluateRadiusAndDistanceJewels(
     if (allAlsoGrants.length > 0) {
       const effectiveNodes = nonJewelPassives.filter(n =>
         n.kind !== 'keystone' &&
+        !(tree.game === 'poe1' && conqueredNodeIds?.has(n.id)) &&
         !unnaturalSuppressedIds.has(n.id) &&
         !poe1DisabledNotables.has(n.id));
       const rSq = radiusPx * radiusPx;
       for (const n of unnaturalGrantedUnallocNodes.values()) {
-        if (n.id === socketNode.id) continue;
+        if (n.id === socketNode.id || (tree.game === 'poe1' && conqueredNodeIds?.has(n.id))) continue;
         const dx = n.x - socketNode.x;
         const dy = n.y - socketNode.y;
         if (dx * dx + dy * dy <= rSq) effectiveNodes.push(n);
@@ -2298,20 +2576,25 @@ export function evaluateRadiusAndDistanceJewels(
     if (nonKeystoneEffectPct > 0 || disablesNotables) {
       if (disablesNotables) {
         for (const n of notables) {
+          if (tree.game === 'poe1' && conqueredNodeIds?.has(n.id)) continue;
           suppressedNodeIds.add(n.id);
         }
       }
       if (nonKeystoneEffectPct > 0) {
         const mult = 1 + nonKeystoneEffectPct / 100;
-        const affected = disablesNotables ? [...smalls] : [...smalls, ...notables];
+        // Non-keystone passives whose stats are not disabled or conquered (upstream PoB 1 `ModParser.lua:6689-6697`)
+        const affected = (disablesNotables ? [...smalls] : [...smalls, ...notables]).filter(
+          (n) => !(tree.game === 'poe1' && conqueredNodeIds?.has(n.id)),
+        );
         if (tree.game === 'poe1') {
           // Unnatural Instinct grants the modified passive's bonuses. Meek's
-          // effect therefore also scales unallocated smalls it grants.
+          // effect therefore also scales unconquered unallocated smalls it grants.
           for (let index = affected.length - 1; index >= 0; index--) {
             if (unnaturalSuppressedIds.has(affected[index]!.id)) affected.splice(index, 1);
           }
           const rSq = radiusPx * radiusPx;
           for (const node of unnaturalGrantedUnallocNodes.values()) {
+            if (conqueredNodeIds?.has(node.id)) continue;
             const dx = node.x - socketNode.x;
             const dy = node.y - socketNode.y;
             if (dx * dx + dy * dy <= rSq && !affected.some(existing => existing.id === node.id)) affected.push(node);
@@ -2346,12 +2629,14 @@ export function evaluateRadiusAndDistanceJewels(
       });
     }
 
-    // --- D2. PoE 1 Unnatural Instinct (Small passive suppression / unallocated grants) ---
-    if (disablesAllocatedSmalls) {
-      const effPx = getJewelRadiusPx(radiusLabel, tree.game, tree.version);
+    // --- D2. PoE 1 Unnatural Instinct & Elegant Hubris (Small passive suppression / unallocated grants) ---
+    if (disablesAllocatedSmalls || eternalHubrisConquered) {
+      const effRadius: JewelRadiusLabel = eternalHubrisConquered ? 'Large' : radiusLabel;
+      const effPx = getJewelRadiusPx(effRadius, tree.game, tree.version);
       const effAllocated = getAllocatedNodesInRadius(socketNode, tree, activeTreeNodes, effPx);
       for (const n of effAllocated) {
         if (n.kind === 'small' && !n.ascendancyId) {
+          if (!eternalHubrisConquered && tree.game === 'poe1' && conqueredNodeIds?.has(n.id)) continue;
           suppressedNodeIds.add(n.id);
         }
       }
@@ -2366,9 +2651,34 @@ export function evaluateRadiusAndDistanceJewels(
         const dx = n.x - socketNode.x;
         const dy = n.y - socketNode.y;
         if (dx * dx + dy * dy <= rSq) {
+          const timelessAdj = timelessSmallAttrs.get(n.id);
+          // Do not grant base small stats when replaced by Elegant Hubris or Militant Faith (attribute small).
           // Honor PoE 1 Tattoo/Runegraft `nodeOverrides` on unallocated small passives in radius!
-          const ovStats = nodeOverrides?.[n.id]?.stats;
-          unallocLines.push(...(ovStats && ovStats.length > 0 ? ovStats : n.stats));
+          if (!timelessAdj?.replaceBaseAttrs) {
+            const ovStats = nodeOverrides?.[n.id]?.stats;
+            unallocLines.push(...(ovStats && ovStats.length > 0 ? ovStats : n.stats));
+          }
+          // Grant deterministic Lethal Pride (+2/+4 Str) or Brutal Restraint (+2/+4 Dex) on conquered unallocated smalls
+          if (timelessAdj?.addStr) {
+            addedMods.push({
+              name: 'Str',
+              type: 'BASE',
+              value: timelessAdj.addStr,
+              flags: 0,
+              keywordFlags: 0,
+              source: src,
+            });
+          }
+          if (timelessAdj?.addDex) {
+            addedMods.push({
+              name: 'Dex',
+              type: 'BASE',
+              value: timelessAdj.addDex,
+              flags: 0,
+              keywordFlags: 0,
+              source: src,
+            });
+          }
         }
       }
       if (unallocLines.length > 0) {
@@ -2387,7 +2697,7 @@ export function evaluateRadiusAndDistanceJewels(
           // PoB1 ModParser.lua:25: do not convert attribute stats from tattooed nodes
           const ov = nodeOverrides?.[n.id];
           if (ov && ov.stats && ov.stats.length > 0) continue;
-          totalFrom += sumBaseAttributeOnNodes([n], from, undefined);
+          totalFrom += sumBaseAttributeOnNodes([n], from, undefined, timelessSmallAttrs);
         }
         if (totalFrom > 0) {
           const src = `Jewel Conversion (${nodeId}): ${jewel.name}`;
@@ -2524,6 +2834,21 @@ export function evaluateRadiusAndDistanceJewels(
     }
 
     if (nonUniqueAttrGrants.length > 0 || nonUniqueDmgTransforms.length > 0) {
+      // Collect nodes conquered by any socketed Timeless Jewel (`not node.conqueredBy` in PoB1)
+      const conqueredNodeIds = new Set<number>();
+      for (const { nodeId: tlSocketId, jewel: tlJewel, socketNode: tlSocket } of preparedJewels) {
+        if (tlJewel.baseName.trim().toLowerCase() !== 'timeless jewel') continue;
+        if (!tlSocket) continue;
+        const tlRadPx = getJewelRadiusPx('Large', tree.game, tree.version);
+        for (const id of activeTreeNodes) {
+          const n = tree.nodes[id];
+          if (!n || n.id === tlSocketId || n.ascendancyId || n.classStartId) continue;
+          if (Math.hypot(n.x - tlSocket.x, n.y - tlSocket.y) <= tlRadPx) {
+            conqueredNodeIds.add(n.id);
+          }
+        }
+      }
+
       const ALL_INC_DMG_MODS = new Set([
         'PhysicalDamage',
         'FireDamage',
@@ -2548,6 +2873,7 @@ export function evaluateRadiusAndDistanceJewels(
             if (
               !n ||
               n.id === nodeId ||
+              conqueredNodeIds.has(n.id) ||
               n.ascendancyId ||
               n.classStartId ||
               (n.kind !== 'small' && n.kind !== 'notable')
@@ -2587,7 +2913,7 @@ export function evaluateRadiusAndDistanceJewels(
           }
           const src = `${xform.sourceNodeName} (${nodeId}: ${jewel.name})`;
           for (const id of activeTreeNodes) {
-            if (seenSet.has(id) || id === nodeId) continue;
+            if (seenSet.has(id) || conqueredNodeIds.has(id) || id === nodeId) continue;
             const n = tree.nodes[id];
             if (
               !n ||

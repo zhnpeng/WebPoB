@@ -3,7 +3,7 @@ import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
  * Pure TypeScript Path of Building calculation engine (5-Stage Pipeline Orchestrator).
  *
  * Pipeline stages:
- *   1. `calcSetup.ts`       — Character base, passive tree/jewels/tattoos, items/runes/flasks, auras/curses, config
+ *   1. `calcSetup.ts`       — Character base, passive tree/jewels/timeless/tattoos, items/runes/flasks, auras/curses, config
  *   2. `calcDefence.ts`     — Attributes, resource pools & conversions, mitigation, EHP & post-pool unique mechanics
  *   3. `calcOffence.ts`     — Active skill selection, support resolution, hits/crit/ailments/DoT/totems/meta/minions
  *   4. `calcBreakdown.ts`   — Post-offence leech caps, transparent Calcs Breakdown rows & tree node power deltas

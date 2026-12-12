@@ -66,6 +66,7 @@ import {
   resolvePoe1TotemLimit,
 } from './multiPartAndMetaRuntime.js';
 import { getPoe2MonsterLife } from './offenceUpgrade.js';
+import { baseFlammabilityDuration } from './poe2/flammability.js';
 import { resolvePoe1SelectedMinion } from './poe1/poe1MinionRuntime.js';
 import {
   computeAuthenticAilmentAndSkillDots,
@@ -2438,6 +2439,8 @@ function computeGroupOffence(
       : {}),
   };
   if (build.game === 'poe2') {
+    const flammability = baseFlammabilityDuration(build.tree.treeVersion);
+    if (flammability !== undefined) mergedSkillData.baseFlammabilityDuration = flammability;
     const statLines = activeLevelEntry?.stats ?? activeDef.stats ?? [];
     if (effectiveSkillTypeSet.has('degenonlyspelldamage')) {
       mergedSkillData.spellDmgAppliesToDot = true;

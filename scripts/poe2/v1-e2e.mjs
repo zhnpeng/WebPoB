@@ -97,9 +97,24 @@ export function poe2V1Definitions(adapter) {
   }
   async function nodePoint(cdp, nodeId) {
     assert.equal(await cdp.evaluate(`${metrics}.centerOnNode(${nodeId})`), true, `Visible node ${nodeId}`);
-    const point = await wait(cdp, `(() => { const p = ${metrics}.getNodeClientPos(${nodeId}); const r = document.querySelector('canvas').getBoundingClientRect(); return p && Math.abs(p.x - (r.left+r.width/2)) < 2 && Math.abs(p.y - (r.top+r.height/2)) < 2 && document.elementFromPoint(p.x,p.y)?.tagName === 'CANVAS' ? p : null; })()`, `centered reachable node ${nodeId}`);
-    await cdp.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-    return point;
+    // A late tree revision can reframe the allocated nodes during these frames.
+    // Recheck the live projection before sending any pointer input.
+    return wait(cdp, `(async () => {
+      const centered = () => {
+        const p = ${metrics}.getNodeClientPos(${nodeId});
+        const canvas = document.querySelector('canvas');
+        const r = canvas.getBoundingClientRect();
+        return p && Math.abs(p.x - (r.left + r.width / 2)) < 2 &&
+          Math.abs(p.y - (r.top + r.height / 2)) < 2 &&
+          document.elementFromPoint(p.x, p.y) === canvas ? p : null;
+      };
+      if (!centered()) {
+        ${metrics}.centerOnNode(${nodeId});
+        return null;
+      }
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return centered();
+    })()`, `centered reachable node ${nodeId}`);
   }
   async function hover(cdp, point) {
     // A reloaded canvas can sit under an unmoved pointer from the prior document.
@@ -337,7 +352,10 @@ export function poe2V1Definitions(adapter) {
   async function namespaces(cdp, viewport, locale, issues) {
     await importXml(cdp, locale, conduitFixtureXml());
     await tab(cdp, viewport, locale, 'skills');
-    await wait(cdp, `Boolean(document.querySelector('[data-testid="inspect-socketed-gem-btn"][data-gem-id="poe2_conduit"]'))`, 'imported Conduit skill identity');
+    // This single-group fixture renders the standalone DPS badge above the
+    // gem row after the Skills tab's separate Worker batch completes.
+    await wait(cdp, `Boolean(document.querySelector('[data-testid="inspect-socketed-gem-btn"][data-gem-id="poe2_conduit"]') &&
+      document.querySelector('[data-testid="skill-group-dps-badge"]'))`, 'imported Conduit skill identity and group DPS');
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="inspect-socketed-gem-btn"][data-gem-id="poe2_conduit"]')`, 'Inspect Conduit skill namespace');
     const gemText = await wait(cdp, `document.querySelector('[data-testid="engraving-detail-card"][data-gem-id="poe2_conduit"] h4')?.textContent`, 'Conduit gem title');
     assert.equal(gemText, locale === 'en' ? 'Conduit' : locale === 'zh-CN' ? '陷阱导雷' : '陷阱導雷');
