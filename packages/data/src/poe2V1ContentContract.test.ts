@@ -33,11 +33,11 @@ describe('PoE 2 1.0.0.1 official content contract (gems, bases, runes, i18n)', (
 
   it('includes playable PoE 2 1.0 active & support gems with clean trilingual names and zero DNT/WIP leaks', () => {
     const hydrated = registerGemsData('poe2', gemsPayload);
-    expect(hydrated.length).toBe(1364);
+    expect(hydrated.length).toBe(1365);
 
     expect(hydrated.some(gem => gem.id === 'poe2_removedskill')).toBe(false);
     const added = gemsPayload.gems.slice(986);
-    expect(added).toHaveLength(378);
+    expect(added).toHaveLength(379);
     expect(new Set(added.map(gem => gem.color))).toEqual(new Set(['red', 'green', 'blue', 'white']));
     for (const gem of added) {
       expect(Array.isArray(gem.cls), gem.id).toBe(true);
@@ -171,7 +171,7 @@ describe('PoE 2 1.0.0.1 official content contract (gems, bases, runes, i18n)', (
 
   it('includes PoE 2 1.0 Swords, Daggers, and Trap Tools with 100% zh-CN coverage and slot equippability', () => {
     registerBaseItems(basesPayload);
-    expect(Object.keys(basesPayload.bases).length).toBe(1856);
+    expect(Object.keys(basesPayload.bases).length).toBe(1830);
 
     const checks: Array<[string, string, 'Weapon 1' | 'Weapon 2']> = [
       ['Kopis', 'One Hand Sword', 'Weapon 1'],
@@ -198,7 +198,7 @@ describe('PoE 2 1.0.0.1 official content contract (gems, bases, runes, i18n)', (
 
   it('includes PoE 2 1.0 Runes and Legacy Soul Cores with rendered English lines and TW overlay', () => {
     const runes = runesPayload.runes ?? {};
-    expect(Object.keys(runes).length).toBe(322);
+    expect(Object.keys(runes).length).toBe(319);
     for (const runeName of [
       'Rune of Liberation',
       'Ancient Rune of Blades',
@@ -246,14 +246,14 @@ describe('Round 1 gem and tree data regressions', () => {
   const payload = readJson<CompactGemsPayload>('poe2-gems.json');
   it('keeps gem stat formatting clean, neutral supports current, and internal records addressable', () => {
     const gems = registerGemsData('poe2', payload);
-    expect(gems.filter(g => g.internalOnly)).toHaveLength(12);
+    expect(gems.filter(g => g.internalOnly)).toHaveLength(13);
     for (const compact of payload.gems) {
       for (const value of [compact.st, compact.stZh, compact.stZhTw].flat()) {
         expect(value ?? '', compact.id).not.toMatch(/@\d/);
       }
       if (compact.cat === 'support') expect(compact.cls?.length, compact.id).not.toBe(8);
-      const internal = compact.tags.includes('support') && !compact.zh &&
-        (/^Support[A-Z].*Player$/.test(compact.en) || compact.en === 'SpiritVesselSupport');
+      const internal = Boolean(compact.internalOnly) || (compact.tags.includes('support') && !compact.zh &&
+        (/^Support[A-Z].*Player$/.test(compact.en) || compact.en === 'SpiritVesselSupport'));
       const gem = gems.find(g => g.id === compact.id || g.altIds?.includes(compact.id));
       expect(gem, compact.id).toBeDefined();
       expect(Boolean(gem!.internalOnly), compact.id).toBe(internal);

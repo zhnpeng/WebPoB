@@ -1376,7 +1376,8 @@
     "poe2_swiftafflictionsupportthree": "/data/gem-icons/art/955994ca8d3d26e238b791c8.webp",
     "poe2_thrillofthekillsupport": "/data/gem-icons/art/6fe2cbf7c1ef57d7ce78a7bf.webp",
     "poe2_upheavalsupport": "/data/gem-icons/art/4ba78961bbca6639fd442444.webp",
-    "poe2_upheavalsupporttwo": "/data/gem-icons/art/4ba78961bbca6639fd442444.webp"
+    "poe2_upheavalsupporttwo": "/data/gem-icons/art/4ba78961bbca6639fd442444.webp",
+    "poe2_uniquebreachlightningbolt": "/data/gem-icons/art/115057d9c29286316bfdb02c.webp"
   },
   "assets": {
     "/data/gem-icons/art/18cf2536c31664ad09228986.webp": {
@@ -9939,8 +9940,8 @@
   },
   "coverage": {
     "active": {
-      "mapped": 599,
-      "total": 608,
+      "mapped": 600,
+      "total": 609,
       "unmapped": [
         "poe2_batwingbrume",
         "poe2_beetleswarm",

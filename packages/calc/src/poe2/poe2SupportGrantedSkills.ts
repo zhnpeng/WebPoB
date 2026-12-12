@@ -331,20 +331,25 @@ export interface GroupActiveSkill { inst: GemInstance; def: GemDefinition; suppo
 export function enumerateGroupActiveSkills(game: GameId, group: SkillGroup,
   lookup: (id: string) => GemDefinition | undefined,
   resolveLevel: (def: GemDefinition, inst: GemInstance) => number = (_def, inst) => inst.level,
+  overrideActives?: readonly GroupActiveSkill[],
 ): GroupActiveSkill[] {
   const resolved = group.gems.filter(inst => inst.enabled).flatMap(inst => {
     const def = lookup(inst.gemId);
     return def ? [{ inst, def }] : [];
   });
-  const actives: GroupActiveSkill[] = resolved.filter(({ def }) => def.category === 'active' &&
-    !def.supportContext && (game !== 'poe2' || (!def.isAuraOrBuff && !isPoe2MetaGemDefinition(def))));
+  const actives: GroupActiveSkill[] = overrideActives
+    ? overrideActives.filter(({ def }) => !def.supportContext)
+    : resolved.filter(({ def }) => def.category === 'active' &&
+        !def.supportContext && (game !== 'poe2' || (!def.isAuraOrBuff && !isPoe2MetaGemDefinition(def))));
   if (game !== 'poe2') return actives;
-  const out: GroupActiveSkill[] = [];
-  for (const active of actives) {
-    out.push(active);
-    const secondary = getPoe2SecondaryGrantedEffect(active.def, lookup);
-    if (secondary) out.push({ inst: secondary.id === 'poe2_defaultunarmedattack'
-      ? { ...active.inst, level: 1, quality: 0, fromItem: true } : active.inst, def: secondary });
+  const out: GroupActiveSkill[] = overrideActives ? [...overrideActives] : [];
+  if (!overrideActives) {
+    for (const active of actives) {
+      out.push(active);
+      const secondary = getPoe2SecondaryGrantedEffect(active.def, lookup);
+      if (secondary) out.push({ inst: secondary.id === 'poe2_defaultunarmedattack'
+        ? { ...active.inst, level: 1, quality: 0, fromItem: true } : active.inst, def: secondary });
+    }
   }
   for (const support of resolved.filter(({ def }) => def.category === 'support')) {
     const supported = actives.filter(active => canSupportActiveSkill(support.def, active.def,

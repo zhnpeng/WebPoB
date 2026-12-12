@@ -88,9 +88,9 @@ describe('PoE 2 Runes & Soul Cores Socket Editor', () => {
     }
   });
 
-  it.each(['en', 'zh-CN', 'zh-TW'] as const)('round-trips every one of the 322 catalog names and effects in %s', (locale) => {
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('round-trips every one of the 319 catalog names and effects in %s', (locale) => {
     const names = Object.keys(poe2RunesDataset.runes!);
-    expect(names).toHaveLength(322);
+    expect(names).toHaveLength(319);
     const slots = ['Body Armour', 'Helmet', 'Gloves', 'Boots', 'Weapon 1', 'Weapon 2'];
     const bases = ['Synthetic Armour', 'Wand', 'Staff', 'Sceptre', 'Shield', 'Buckler', 'Focus', 'Bow', 'Crossbow', 'Quarterstaff', 'Spear', 'Talisman', 'Flail', 'One Hand Mace', 'Two Hand Mace', 'One Hand Sword', 'Two Hand Sword', 'Dagger', 'Trap'];
     for (const name of names) {
@@ -255,16 +255,16 @@ describe('PoE 2 Runes & Soul Cores Socket Editor', () => {
       expect(cleared.runes).toBeUndefined();
     }
 
-    // 2. Direct Body Rune (+45 Life) preserves unrelated +100 Life and consumes only one +45 Life when duplicated
+    // 2. Direct Body Rune (+60 Life) preserves unrelated +100 Life and consumes only one +60 Life when duplicated
     const withBodyRune: Item = {
       ...body,
       sockets: 'S',
       runes: ['身躯符文'],
-      implicits: ['+100 to maximum Life', '+45 to maximum Life', '+45 to maximum Life'],
+      implicits: ['+100 to maximum Life', '+60 to maximum Life', '+60 to maximum Life'],
       explicits: [],
     };
     const clearedBodyRune = applyPoe2RunesToItem(withBodyRune, 'Body Armour', [], poe2RunesDataset);
-    expect(clearedBodyRune.implicits).toEqual(['+100 to maximum Life', '+45 to maximum Life']);
+    expect(clearedBodyRune.implicits).toEqual(['+100 to maximum Life', '+60 to maximum Life']);
 
     // 3. Combined 2-rune implicit (40% EN or CJK) + Bonded lines + unrelated +100 Life implicit:
     //    both full removal and single-rune replacement strip the combined 40% bonus cleanly across export/import
@@ -395,7 +395,7 @@ describe('PoE 2 Runes & Soul Cores Socket Editor', () => {
       expect(replaced.rawText).not.toContain('60% increased Armour, Evasion and Energy Shield');
     }
 
-    // 2. Tagged `{rune}+45 to maximum Life` alongside an unrelated `+45 to maximum Life` base implicit
+    // 2. Tagged `{rune}+60 to maximum Life` alongside an unrelated `+60 to maximum Life` base implicit
     const parsedTaggedDup = parseItemText(
       [
         'Rarity: RARE',
@@ -404,21 +404,21 @@ describe('PoE 2 Runes & Soul Cores Socket Editor', () => {
         'Sockets: S',
         'Rune: Body Rune',
         'Implicits: 2',
-        '{rune}+45 to maximum Life',
-        '+45 to maximum Life',
+        '{rune}+60 to maximum Life',
+        '+60 to maximum Life',
         '+30% to Cold Resistance',
       ].join('\n'),
       undefined,
       'poe2',
     )!;
     const clearedTaggedDup = applyPoe2RunesToItem(parsedTaggedDup, 'Helmet', [], poe2RunesDataset);
-    expect(clearedTaggedDup.implicits).toEqual(['+45 to maximum Life']);
+    expect(clearedTaggedDup.implicits).toEqual(['+60 to maximum Life']);
     const reparsedTaggedDup = parseItemText(clearedTaggedDup.rawText!, undefined, 'poe2')!;
-    expect(reparsedTaggedDup.implicits).toEqual(['+45 to maximum Life']);
+    expect(reparsedTaggedDup.implicits).toEqual(['+60 to maximum Life']);
     expect(reparsedTaggedDup.explicits).toEqual(['+30% to Cold Resistance']);
 
-    // 3. Raw CJK implicit (`生命上限 +45`) + base `+100 to maximum Life` + explicit `+45 to maximum Life`
-    //    must strip `生命上限 +45` inside the `Implicits: 2` block without deleting the explicit `+45 to maximum Life`!
+    // 3. Raw CJK implicit (`生命上限 +60`) + base `+100 to maximum Life` + explicit `+60 to maximum Life`
+    //    must strip `生命上限 +60` inside the `Implicits: 2` block without deleting the explicit `+60 to maximum Life`!
     const parsedCjkRaw = parseItemText(
       [
         'Rarity: RARE',
@@ -427,30 +427,30 @@ describe('PoE 2 Runes & Soul Cores Socket Editor', () => {
         'Sockets: S',
         '符文: 身躯符文',
         'Implicits: 2',
-        '生命上限 +45',
+        '生命上限 +60',
         '+100 to maximum Life',
-        '+45 to maximum Life',
+        '+60 to maximum Life',
       ].join('\n'),
       undefined,
       'poe2',
     )!;
     const clearedCjkRaw = applyPoe2RunesToItem(parsedCjkRaw, 'Helmet', [], poe2RunesDataset);
     expect(clearedCjkRaw.implicits).toEqual(['+100 to maximum Life']);
-    expect(clearedCjkRaw.explicits).toEqual(['+45 to maximum Life']);
-    expect(clearedCjkRaw.rawText).not.toContain('生命上限 +45');
-    expect(clearedCjkRaw.rawText).toContain('Implicits: 1\n+100 to maximum Life\n+45 to maximum Life');
+    expect(clearedCjkRaw.explicits).toEqual(['+60 to maximum Life']);
+    expect(clearedCjkRaw.rawText).not.toContain('生命上限 +60');
+    expect(clearedCjkRaw.rawText).toContain('Implicits: 1\n+100 to maximum Life\n+60 to maximum Life');
     const reparsedCjkRaw = parseItemText(clearedCjkRaw.rawText!, undefined, 'poe2')!;
     expect(reparsedCjkRaw.implicits).toEqual(['+100 to maximum Life']);
-    expect(reparsedCjkRaw.explicits).toEqual(['+45 to maximum Life']);
+    expect(reparsedCjkRaw.explicits).toEqual(['+60 to maximum Life']);
 
     // 4. Direct model implicits carrying `{rune}` + matching rawText must decrement staleRawCounts
-    //    so a sibling base `+45 to maximum Life` implicit is preserved in both implicits and rawText
+    //    so a sibling base `+60 to maximum Life` implicit is preserved in both implicits and rawText
     const modelTaggedDup: Item = {
       ...body,
       baseName: 'Iron Circlet',
       sockets: 'S',
       runes: ['Body Rune'],
-      implicits: ['{rune}+45 to maximum Life', '+45 to maximum Life'],
+      implicits: ['{rune}+60 to maximum Life', '+60 to maximum Life'],
       explicits: ['+30% to Cold Resistance'],
       rawText: [
         'Rarity: RARE',
@@ -459,21 +459,21 @@ describe('PoE 2 Runes & Soul Cores Socket Editor', () => {
         'Sockets: S',
         'Rune: Body Rune',
         'Implicits: 2',
-        '{rune}+45 to maximum Life',
-        '+45 to maximum Life',
+        '{rune}+60 to maximum Life',
+        '+60 to maximum Life',
         '+30% to Cold Resistance',
       ].join('\n'),
     };
     const clearedModelTaggedDup = applyPoe2RunesToItem(modelTaggedDup, 'Helmet', [], poe2RunesDataset);
-    expect(clearedModelTaggedDup.implicits).toEqual(['+45 to maximum Life']);
-    expect(clearedModelTaggedDup.rawText).toContain('Implicits: 1\n+45 to maximum Life\n+30% to Cold Resistance');
+    expect(clearedModelTaggedDup.implicits).toEqual(['+60 to maximum Life']);
+    expect(clearedModelTaggedDup.rawText).toContain('Implicits: 1\n+60 to maximum Life\n+30% to Cold Resistance');
     const reparsedModelTaggedDup = parseItemText(clearedModelTaggedDup.rawText!, undefined, 'poe2')!;
-    expect(reparsedModelTaggedDup.implicits).toEqual(['+45 to maximum Life']);
+    expect(reparsedModelTaggedDup.implicits).toEqual(['+60 to maximum Life']);
     expect(reparsedModelTaggedDup.explicits).toEqual(['+30% to Cold Resistance']);
 
-    // 5. Parenthesized CJK/EN rune suffixes (`生命上限 +45（符文）` / `+45 to maximum Life (rune)`)
-    //    must normalize cleanly and consume the Body Rune budget without deleting unrelated `+45` base implicits
-    for (const suffixedRuneLine of ['生命上限 +45（符文）', '+45 to maximum Life (rune)']) {
+    // 5. Parenthesized CJK/EN rune suffixes (`生命上限 +60（符文）` / `+60 to maximum Life (rune)`)
+    //    must normalize cleanly and consume the Body Rune budget without deleting unrelated `+60` base implicits
+    for (const suffixedRuneLine of ['生命上限 +60（符文）', '+60 to maximum Life (rune)']) {
       const parsedSuffixed = parseItemText(
         [
           'Rarity: RARE',
@@ -483,16 +483,16 @@ describe('PoE 2 Runes & Soul Cores Socket Editor', () => {
           'Rune: Body Rune',
           'Implicits: 2',
           suffixedRuneLine,
-          '+45 to maximum Life',
+          '+60 to maximum Life',
           '+25% to Fire Resistance',
         ].join('\n'),
         undefined,
         'poe2',
       )!;
       const clearedSuffixed = applyPoe2RunesToItem(parsedSuffixed, 'Helmet', [], poe2RunesDataset);
-      expect(clearedSuffixed.implicits).toEqual(['+45 to maximum Life']);
+      expect(clearedSuffixed.implicits).toEqual(['+60 to maximum Life']);
       const reparsedSuffixed = parseItemText(clearedSuffixed.rawText!, undefined, 'poe2')!;
-      expect(reparsedSuffixed.implicits).toEqual(['+45 to maximum Life']);
+      expect(reparsedSuffixed.implicits).toEqual(['+60 to maximum Life']);
       expect(reparsedSuffixed.explicits).toEqual(['+25% to Fire Resistance']);
     }
   });
@@ -504,7 +504,7 @@ describe('PoE 2 Runes & Soul Cores Socket Editor', () => {
 
     const ironWand = resolvePoe2RuneEffectForItem('Greater Iron Rune', 'Weapon 1', wand, poe2RunesDataset);
     const ironArmour = resolvePoe2RuneEffectForItem('Greater Iron Rune', 'Body Armour', body, poe2RunesDataset);
-    expect(ironWand?.lines).toContain('30% increased Spell Damage');
+    expect(ironWand?.lines).toContain('50% increased Spell Damage');
     expect(ironArmour?.lines).toContain('18% increased Armour, Evasion and Energy Shield');
 
     expect(getLocalizedPoe2RuneName('Greater Desert Rune', 'zh-CN')).toBe('高阶沙漠符文');
@@ -700,7 +700,7 @@ describe('PoE 2 1.0 catalog-first rune routing', () => {
     }
   });
 
-  it('localizes all 76 Legacy runes and searches underlying unique names across games', () => {
+  it('localizes all 74 Legacy runes and searches underlying unique names across games', () => {
     const official = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../public/data/poe2-i18n-zh-TW.json'), 'utf8')) as LocaleOverlayPack;
     const previous = getLocaleOverlay('poe2', 'zh-TW');
     for (const game of ['poe1', 'poe2']) {
@@ -709,7 +709,7 @@ describe('PoE 2 1.0 catalog-first rune routing', () => {
     try {
       registerLocaleOverlay('poe2', 'zh-TW', official);
       const legacy = Object.keys(poe2RunesDataset.runes!).filter(name => name.startsWith('Legacy of '));
-      expect(legacy).toHaveLength(76);
+      expect(legacy).toHaveLength(74);
       expect(Object.keys(official.bases).filter(name => name.startsWith('Legacy of '))).toHaveLength(76);
       for (const en of legacy) {
         for (const locale of ['zh-CN', 'zh-TW'] as const) {
@@ -729,10 +729,9 @@ describe('PoE 2 1.0 catalog-first rune routing', () => {
         expect(getLocalizedPoe2RuneName('Legacy of Mjolner', locale)).not.toMatch(/[A-Za-z]/);
         expect(getLocalizedPoe2RuneName('Legacy of Horns of Bynden', locale)).toBe(getLocalizedPoe2RuneName('Legacy of Horns of Brynden', locale));
       }
-      // Presentation aliases must not change the effects or limits of an
-      // already-imported English record while both catalog entries exist.
+      // Both spellings preserve the canonical PoE 2 1.0 limit: 1 metadata.
       expect(resolvePoe2RuneEffectForItem('Legacy of Mjolner', 'Weapon 1', makeWeapon('One Hand Mace'), poe2RunesDataset)?.limit).toBe(1);
-      expect(resolvePoe2RuneEffectForItem('Legacy of Mjölner', 'Weapon 1', makeWeapon('One Hand Mace'), poe2RunesDataset)?.limit).toBe(3);
+      expect(resolvePoe2RuneEffectForItem('Legacy of Mjölner', 'Weapon 1', makeWeapon('One Hand Mace'), poe2RunesDataset)?.limit).toBe(1);
       // Fresh CN/TW session before the optional TW overlay loads must still localize all 76 Legacy runes.
       registerLocaleOverlay('poe2', 'zh-TW', { ...official, bases: {} });
       for (const en of legacy) {

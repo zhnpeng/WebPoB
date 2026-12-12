@@ -1073,12 +1073,12 @@ describe('skillActorRuntime — 5. PoB 1 & PoB 2 Ailment, Skill DoT, Routing & M
       preMitigationHitByType: { Physical: 1500 },
       hitDamageRangeByType: { Physical: { min: 500, max: 1500, average: 1000 } },
       flags: ModFlag.Attack | ModFlag.Hit,
-      speed: 1.8, // 1.8 * 5s = 9 stacks -> roll = 9/10 = 0.9 -> rollUplift = (500 + 1000*0.9)/1000 = 1.4
-      critChancePct: 50, // overCrit = 1 - 0.5^9 = 0.998047 -> effPre = 1000 * 1.998047 = 1998.047
+      speed: 1.8, // 1.8 * 8s = 14.4 hits -> roll = 14.4/15.4 = 0.9351 -> rollUplift = (500 + 1000*0.9351)/1000 = 1.4351
+      critChancePct: 50, // overCrit = 1 - 0.5^14.4 = 0.999954 -> effPre = 1000 * 1.999954 = 1999.954
       critMultiplierPct: 200,
     });
-    // 0.15 * 1998.047 * 1.4 * 1.5 * 1.2 = 755.26
-    expect(poe2Bleed.bleed.totalDps).toBeCloseTo(755.26, 0);
+    // 0.30 * 1999.954 * 1.435065 * 1.5 * 1.2 = 1549.83
+    expect(poe2Bleed.bleed.totalDps).toBeCloseTo(1549.83, 0);
 
     // Case C: PoE 2 Ignite level-82 threshold (71303) & linear uptime min(1, hitChance * chance * speed * dur)
     const ignRes = computeAuthenticAilmentAndSkillDots({
@@ -1088,14 +1088,14 @@ describe('skillActorRuntime — 5. PoB 1 & PoB 2 Ailment, Skill DoT, Routing & M
       baseDamageByType: {},
       preMitigationHitByType: { Fire: 7130.3 }, // 7130.3 / 71303 * 20 = 2.0% ignite chance!
       flags: ModFlag.Attack | ModFlag.Hit,
-      speed: 2, // 2% * 2 APS * 4s = 0.16 linear uptime (NOT binomial 1 - 0.98^8 = 0.1492!)
+      speed: 2, // 2% * 2 APS * 5s = 0.20 linear uptime (NOT binomial 1 - 0.98^10!)
       critChancePct: 0,
       enemyConfig: { enemyLevel: 82, enemyFireResist: 0 },
     });
     expect(ignRes.ignite.effectiveChancePct).toBeCloseTo(2, 2);
-    expect(ignRes.ignite.effectiveStacks).toBeCloseTo(0.16, 4);
+    expect(ignRes.ignite.effectiveStacks).toBeCloseTo(0.20, 4);
     expect(ignRes.ignite.singleStackDps).toBeCloseTo(0.2 * 7130.3, 1);
-    expect(ignRes.ignite.totalDps).toBeCloseTo(0.2 * 7130.3 * 0.16, 1);
+    expect(ignRes.ignite.totalDps).toBeCloseTo(0.2 * 7130.3 * 0.20, 1);
   });
 
   it('applies minion ActionSpeed, Blind Evasion MORE, Eye of Malice resist INC, and TripleDamageChance', () => {
@@ -1220,8 +1220,8 @@ describe('skillActorRuntime — 5. PoB 1 & PoB 2 Ailment, Skill DoT, Routing & M
       enemyConfig: { enemyChaosResist: 0 },
     });
 
-    // PoE 2 1.0 duration = 3.0 * (1 + (40 + 60)/100) / 1.22 = 6.0 / 1.22 = 4.9180s
-    expect(res.poison.effectiveDurationSec).toBeCloseTo(4.92, 2);
+    // PoE 2 1.0 duration = 4.0 * (1 + (40 + 60)/100) / 1.22 = 8.0 / 1.22 = 6.5574s
+    expect(res.poison.effectiveDurationSec).toBeCloseTo(6.56, 2);
     expect(res.poison.maxStacks).toBe(6);
     expect(res.poison.effectiveStacks).toBe(6);
     // Single stack = 0.20 * (1000 + 500) * 2.0 (mag) * 1.22 (faster) = 732 -> 6 stacks = 4392
@@ -1376,7 +1376,7 @@ describe('skillActorRuntime — 5. PoB 1 & PoB 2 Ailment, Skill DoT, Routing & M
       ...mkMod('BleedingMagnitude', 'INC', 100),
       tags: [{ type: 'Condition', var: 'CriticalStrike' }],
     });
-    // 0% crit -> CriticalStrike=false -> magMult = 1.0 -> 0.15 * 1000 = 150
+    // 0% crit -> CriticalStrike=false -> magMult = 1.0 -> 0.30 * 1000 = 300
     const nonCritBleed = computeAuthenticAilmentAndSkillDots({
       game: 'poe2',
       skillDb: critBleedDb,
@@ -1388,9 +1388,9 @@ describe('skillActorRuntime — 5. PoB 1 & PoB 2 Ailment, Skill DoT, Routing & M
       critChancePct: 0,
       critMultiplierPct: 200,
     });
-    expect(nonCritBleed.bleed.singleStackDps).toBeCloseTo(150, 1);
+    expect(nonCritBleed.bleed.singleStackDps).toBeCloseTo(300, 1);
 
-    // 100% crit -> CriticalStrike=true -> magMult = 2.0 -> 0.15 * 1000 * 2.0 = 300
+    // 100% crit -> CriticalStrike=true -> magMult = 2.0 -> 0.30 * 1000 * 2.0 = 600
     const fullCritBleed = computeAuthenticAilmentAndSkillDots({
       game: 'poe2',
       skillDb: critBleedDb,
@@ -1402,7 +1402,7 @@ describe('skillActorRuntime — 5. PoB 1 & PoB 2 Ailment, Skill DoT, Routing & M
       critChancePct: 100,
       critMultiplierPct: 200,
     });
-    expect(fullCritBleed.bleed.singleStackDps).toBeCloseTo(300, 1);
+    expect(fullCritBleed.bleed.singleStackDps).toBeCloseTo(600, 1);
 
     // 3. Minion CritChance OVERRIDE (SRS of Enormity = 100% CritChance)
     const minionDb = new ModDB();

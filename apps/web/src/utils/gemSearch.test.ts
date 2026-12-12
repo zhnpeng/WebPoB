@@ -400,7 +400,7 @@ describe('PoE 2 1.0 class filters and localized skill details', () => {
   beforeAll(() => { gems = registerGemsData('poe2', payload); });
 
   it.each(['zh-CN', 'zh-TW'] as const)('localizes every shipped tag specifically in %s', locale => {
-    expect(gems).toHaveLength(1364);
+    expect(gems).toHaveLength(1365);
     const tags = [...new Set(gems.flatMap(gem => gem.tags))];
     expect(tags).toHaveLength(65);
     for (const tag of tags) {
@@ -436,7 +436,7 @@ describe('PoE 2 1.0 class filters and localized skill details', () => {
     expect(new Set(getLocalizedGemStatLines(duplicate, locale)).size).toBe(getLocalizedGemStatLines(duplicate, locale).length);
   });
 
-  it.each(['en', 'zh-CN', 'zh-TW'] as const)('renders all 1364 gem details without numeric @ separators in %s', locale => {
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('renders all 1365 gem details without numeric @ separators in %s', locale => {
     for (const gem of gems) {
       expect(JSON.stringify(buildGemDetailViewModel(gem, 20, 20, locale)), gem.id).not.toMatch(/@\d/);
     }

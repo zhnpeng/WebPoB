@@ -32,7 +32,7 @@ function findGem(payload: CompactGemsPayload, name: string) {
 describe('gem export alignment (PoE 1 + PoE 2)', () => {
   it.each([
     ['poe1', poe1GemsPayload, 1131, { active: [826, 825, 823, 826], support: [283, 283, 283, 305] }],
-    ['poe2', poe2GemsPayload, 1364, { active: [404, 405, 405, 405], support: [566, 566, 566, 579] }],
+    ['poe2', poe2GemsPayload, 1365, { active: [404, 405, 405, 405], support: [566, 566, 566, 579] }],
   ] as const)('hydrates official trilingual descriptions and required levels at high coverage for %s', (game, payload, total, minimums) => {
     expect(payload.gems).toHaveLength(total);
     const hydrated = registerGemsData(game, payload);
