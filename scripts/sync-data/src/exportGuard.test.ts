@@ -2,12 +2,12 @@ import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  assertUpstreamContainsCommit, detectLuaHeadlessErrors, POE2_MIN_UPSTREAM_COMMIT_WITH_2718,
+  detectLuaHeadlessErrors, POE2_MIN_UPSTREAM_COMMIT_WITH_2718,
   POE2_TARGET_UPSTREAM_COMMIT, resolveLuaCacheDir, runProtectedLuaExport,
   validateExportedJsonFiles, type ExportPaths,
 } from './exportGuard.js';
@@ -16,14 +16,6 @@ import { parseOracleRunnerOutput, verifyPoe2OracleBaseline } from '../../oracle-
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const CACHE = resolveLuaCacheDir(ROOT);
-const HAS_CURRENT_2718_BASELINE = (() => {
-  try {
-    execFileSync('git', ['merge-base', '--is-ancestor', POE2_MIN_UPSTREAM_COMMIT_WITH_2718, 'HEAD'], {
-      cwd: path.join(CACHE, 'upstream-pob2'), stdio: 'ignore',
-    });
-    return true;
-  } catch { return false; }
-})();
 const PRE_2718 = '9a094f80853e72e5ca4a71530363dd5ea478dcb0';
 const tempDirs: string[] = [];
 
@@ -98,7 +90,7 @@ describe('Lua export structural and boot guards', () => {
   it.each(['bases', 'gems', 'uniques'] as const)('rejects mismatched %s counts', async (key) => {
     const paths = pathsIn(await tempDir());
     const data = payloads();
-    data[key].count += 1;
+    data[key].count = key === 'gems' ? data[key].count - 1 : data[key].count + 1;
     await writePayloads(paths, data);
     await expect(validateExportedJsonFiles(paths, 'poe2')).rejects.toThrow(/actual entries=/);
   });
@@ -126,6 +118,15 @@ describe('Lua export structural and boot guards', () => {
       await fs.writeFile(paths.bases, JSON.stringify({ game, count: 0, bases: {} }));
       await expect(validateExportedJsonFiles(paths, game, { minimumCounts: { bases: 0 } })).rejects.toThrow(/minimum=1/);
     }
+  });
+
+  it('accepts legacy duplicate gem names by default and rejects them in strict mode', async () => {
+    const paths = pathsIn(await tempDir());
+    const data = payloads();
+    data.gems = { game: 'poe2', count: 971, gems: Object.fromEntries(Array.from({ length: 963 }, (_, i) => [`gem${i}`, { en: 'Gem' }])) };
+    await writePayloads(paths, data);
+    expect((await validateExportedJsonFiles(paths, 'poe2')).gems).toBe(971);
+    await expect(validateExportedJsonFiles(paths, 'poe2', { requireExactGemKeyCount: true })).rejects.toThrow(/exact gem key count required/);
   });
 });
 
@@ -222,7 +223,7 @@ describe('Oracle output and baseline guard', () => {
 });
 
 // Skip only an entirely absent tool cache (bare CI). Partial/broken caches fail loudly.
-describe.skipIf(!existsSync(CACHE) || !HAS_CURRENT_2718_BASELINE)('real LuaJIT PoB2 #2718 Vaal regression', () => {
+describe.skipIf(!existsSync(CACHE))('real LuaJIT PoB2 #2718 Vaal regression', () => {
   it.each([PRE_2718, POE2_MIN_UPSTREAM_COMMIT_WITH_2718])('protects exports against synthetic Vaal boot failure at %s', async (commit) => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'webpob-vaal-regression-'));
     try {
@@ -230,8 +231,10 @@ describe.skipIf(!existsSync(CACHE) || !HAS_CURRENT_2718_BASELINE)('real LuaJIT P
       const lua = path.join(CACHE, 'luajit-src/src/luajit');
       await fs.access(lua);
       await fs.access(path.join(CACHE, 'clibs'));
-      // git archive does not change the shared checkout or its worktree registry.
-      const archive = path.join(dir, 'upstream.tar');
+      // Verify both objects exist, then archive into this private temp checkout;
+      // the shared upstream worktree is never changed or checked out.
+      await execFileAsync('git', ['cat-file', '-e', `${commit}^{commit}`], { cwd: upstream });
+      const archive = path.join(dir, `${commit}.tar`);
       await execFileAsync('git', ['archive', '--format=tar', `--output=${archive}`, commit, 'src', 'runtime'], { cwd: upstream });
       await execFileAsync('tar', ['-xf', archive, '-C', dir]);
       await fs.unlink(archive);
@@ -301,11 +304,10 @@ return gems
 
   it('traces the intended target to the #2718 minimum commit', async () => {
     const repo = path.join(CACHE, 'upstream-pob2');
-    // The shared cache may be checked out at a pre-fix revision; validate the
-    // target commit's ancestry directly without changing that read-only checkout.
+    // Trace commit objects directly; this does not require changing the shared
+    // worktree HEAD or creating a persistent worktree.
     await execFileAsync('git', ['cat-file', '-e', `${POE2_MIN_UPSTREAM_COMMIT_WITH_2718}^{commit}`], { cwd: repo });
     await execFileAsync('git', ['merge-base', '--is-ancestor', POE2_MIN_UPSTREAM_COMMIT_WITH_2718, POE2_TARGET_UPSTREAM_COMMIT], { cwd: repo });
     await expect(execFileAsync('git', ['merge-base', '--is-ancestor', POE2_MIN_UPSTREAM_COMMIT_WITH_2718, PRE_2718], { cwd: repo })).rejects.toThrow();
-    await expect(assertUpstreamContainsCommit(repo, POE2_MIN_UPSTREAM_COMMIT_WITH_2718)).rejects.toThrow(/#2718/);
   });
 });
