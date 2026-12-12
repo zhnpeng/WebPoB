@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.6",
+      "tag": "v0.9.6",
+      "commit": "f1b0e02",
+      "deploymentId": "efb9a266-225c-45ec-ae49-0bf3b801879a",
+      "previewUrl": "https://efb9a266.webpob.pages.dev",
+      "branch": "main",
+      "notes": "PoE 2 (1.0) energy meta triggers, support-granted secondary skills, renamed bases/uniques/runes updates, minion/ailment balance sync, poe2db.tw share-link import, and legacy Timeless asset removal",
+      "status": "active",
+      "deployedAt": "2026-12-12T07:37:05.541Z"
+    },
+    {
       "version": "0.9.5",
       "tag": "v0.9.5",
       "commit": "37f4938",
@@ -11,7 +22,7 @@
       "previewUrl": "https://e5046304.webpob.pages.dev",
       "branch": "main",
       "notes": "Full PoE 2 Weapon Set III support (slots, emerald passives, points bar, Allocation Order, strict 3-set calc isolation, upstream GetWeaponSetCount gating, 2 PoB2 v0.25.0 LuaJIT goldens, and lossless XML/share round-trip)",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-12T00:48:52.362Z"
     },
     {
@@ -674,5 +685,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-12T00:48:52.362Z"
+  "updatedAt": "2026-12-12T07:37:05.541Z"
 }
