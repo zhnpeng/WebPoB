@@ -23,7 +23,7 @@ import { parseSocketedGemBonuses, resolveGemBonuses, resolveSupportGemLevelBonus
 import { getPoe2MonsterLife } from './offenceUpgrade.js';
 import { resolveCompatibleSupports } from './skillActorRuntime.js';
 import { resolvePoe2EnergyTrigger, type Poe2EnergyResult } from './poe2/poe2MetaTriggers.js';
-import { resolvePoe2SupportGrantedEffects } from './poe2/poe2SupportGrantedSkills.js';
+import { enumerateGroupActiveSkills, resolvePoe2SupportGrantedEffects } from './poe2/poe2SupportGrantedSkills.js';
 
 export type GemDefLookup = (gemId: string) => GemDefinition | undefined;
 
@@ -729,7 +729,8 @@ function normalizeGemLookupName(name: string): string {
   return name.trim().toLowerCase().replace(/\s+support$/i, '');
 }
 
-export function isPoe2MetaGemDefinition(def: GemDefinition): boolean {
+export function isPoe2MetaGemDefinition(def: GemDefinition | undefined): boolean {
+  if (!def) return false;
   const key = normalizeGemLookupName(def.name.en);
   if (key in POE2_META_GEM_BASE_RATES) return true;
   const hasMetaTag =
@@ -837,6 +838,7 @@ function isAncestralWarriorTotemMetaDef(def: GemDefinition): boolean {
 export function resolvePoe2MetaGemGroup(
   group: SkillGroup,
   getGemDef: GemDefLookup,
+  energyContext: Pick<Parameters<typeof resolvePoe2EnergyTrigger>[0], 'db' | 'sources' | 'movementSpeedMod' | 'actionSpeedMod'> = {},
 ): Poe2MetaGemResolution {
   let metaGem: GemInstance | undefined;
   let metaDef: GemDefinition | undefined;
@@ -876,49 +878,13 @@ export function resolvePoe2MetaGemGroup(
   const isMirageDeadeye = isMirageDeadeyeMetaDef(metaDef);
   const isMirageArcher = isMirageArcherMetaDef(metaDef);
   const isAncestralWarriorTotem = isAncestralWarriorTotemMetaDef(metaDef);
-  const payloadActives = resolved.filter(
-    ({ inst, def }) =>
-      inst !== metaGem &&
-      def.category === 'active' &&
-      !def.isAuraOrBuff &&
-      !isPoe2MetaGemDefinition(def) &&
-      !isSpellTotemMetaDef(def) &&
-      !isMortarCannonMetaDef(def) &&
-      !isHollowFormMetaDef(def) &&
-      !isMirageDeadeyeMetaDef(def) &&
-      !isMirageArcherMetaDef(def) &&
-      !isAncestralWarriorTotemMetaDef(def),
-  );
-  const routedSupports = resolved.filter(
-    ({ inst, def }) => inst !== metaGem && def.category === 'support',
-  );
-  for (const support of routedSupports) {
-    for (const def of resolvePoe2SupportGrantedEffects(support.def, getGemDef)) {
-      payloadActives.push({ inst: { ...support.inst, fromItem: true }, def });
-    }
-  }
-  const contextSupport = payloadActives.filter(p => p.def.supportContext);
-  if (contextSupport.length) {
-    const supported = payloadActives.reduce((r, p) => {
-      if (p.def.supportContext) return r;
-      return {
-        attack: r.attack || (p.def.modFlags & ModFlag.Attack) !== 0 || p.def.skillTypes?.includes('Attack') === true,
-        spell: r.spell || (p.def.modFlags & ModFlag.Spell) !== 0 || p.def.skillTypes?.includes('Spell') === true,
-      };
-    }, { attack: false, spell: false });
-    const seen = new Set<string>();
-    for (let i = payloadActives.length - 1; i >= 0; i--) {
-      const p = payloadActives[i]!;
-      if (!p.def.supportContext) continue;
-      const key = p.inst.gemId;
-      if (seen.has(`${key}:${p.def.supportContext}`) ||
-        ((supported.attack || supported.spell) && !supported[p.def.supportContext]) ||
-        (!(supported.attack || supported.spell) && seen.has(key))) payloadActives.splice(i, 1);
-      else { seen.add(`${key}:${p.def.supportContext}`); seen.add(key); }
-    }
-  }
+  const payloadActives = enumerateGroupActiveSkills('poe2', group, getGemDef).filter(({ inst, def }) =>
+    inst !== metaGem && !isSpellTotemMetaDef(def) && !isMortarCannonMetaDef(def) &&
+    !isHollowFormMetaDef(def) && !isMirageDeadeyeMetaDef(def) && !isMirageArcherMetaDef(def) &&
+    !isAncestralWarriorTotemMetaDef(def));
+  const routedSupports = resolved.filter(({ inst, def }) => inst !== metaGem && def.category === 'support');
 
-  const energy = resolvePoe2EnergyTrigger({ meta: { inst: metaGem, def: metaDef },
+  const energy = resolvePoe2EnergyTrigger({ ...energyContext, meta: { inst: metaGem, def: metaDef },
     payloads: payloadActives.map(({ inst, def }) => ({ inst, def })),
     supports: routedSupports.map(({ inst, def }) => ({ inst, def })) });
 

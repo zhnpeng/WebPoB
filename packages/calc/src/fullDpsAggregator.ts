@@ -1,3 +1,4 @@
+import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
 /** FullDPS group evaluation and strongest non-stacking ailment aggregation. */
 import {
   isSlotActiveForWeaponSet,
@@ -237,80 +238,95 @@ export function aggregateFullDps(
     let maxCullMult = 1;
     let maxReservationDpsMult = 1;
     const breakdown: NonNullable<CalcOffenceOutput['fullDpsBreakdown']> = [];
-    for (const grp of fullDpsGroups) {
-      const res =
-        grp === mainGroup
-          ? mainResult
-          : computeGroupOffence(
-              build,
-              baseBuses,
-              defence,
-              grp,
-              uniqueGearResult,
-              activePowerCharges,
-              squireBridge.bridgedSupports,
-              preUniqueRes,
-              postUniqueRes,
-              expandPoe2LocalRunes,
-              hollowBellInput,
-              false,
-            );
-      if (res.offence.skillType === 'None') continue;
-      const count = Math.max(1, res.activeCount);
-      const comp = res.fullDpsComponents;
-      let groupContribRaw = 0;
-      if (comp) {
-        const scaleCount = comp.alreadyCountScaled ? 1 : count;
-        const hitAndProxy = (comp.hitDps + comp.impaleDps + comp.mirageAndWispsDps) * scaleCount;
-        const stackingDot =
-          (comp.poisonDps + (comp.mirageAndWispsPoisonDps ?? 0)) * scaleCount +
-          comp.spellDotDps * (comp.dotCanStack ? scaleCount : 1);
-        sumHitAndProxyDps += hitAndProxy;
-        sumStackingDotDps += stackingDot;
-        if (comp.igniteDps > maxIgnite) maxIgnite = comp.igniteDps;
-        if (comp.bleedDps > maxBleed) maxBleed = comp.bleedDps;
-        if (comp.burningGroundDps > maxBurningGround) maxBurningGround = comp.burningGroundDps;
-        if (comp.causticGroundDps > maxCausticGround) maxCausticGround = comp.causticGroundDps;
-        if (comp.cullMult > maxCullMult) maxCullMult = comp.cullMult;
-        if (comp.reservationDpsMult > maxReservationDpsMult) {
-          maxReservationDpsMult = comp.reservationDpsMult;
+    for (const originalGroup of fullDpsGroups) {
+      const entries = build.game === 'poe2' ? enumerateGroupActiveSkills('poe2', originalGroup,
+        id => getGemById('poe2', id)) : [];
+      const selectedIndex = (originalGroup.mainActiveSkillIndex ?? 1) - 1;
+      const indices = build.game === 'poe2' ? entries.flatMap((entry, index) => {
+        if (entry.def.supportContext) return [index + 1];
+        // Legacy secondary effects are alternative calculations of one active gem.
+        // Preserve its selected effect while counting separate socketed gems once each.
+        const chosen = entries[selectedIndex]?.inst.instanceId === entry.inst.instanceId ? selectedIndex :
+          entries.findIndex(candidate => candidate.inst.instanceId === entry.inst.instanceId);
+        return index === chosen ? [index + 1] : [];
+      }) : [originalGroup.mainActiveSkillIndex ?? 1];
+      for (const activeIndex of indices) {
+        const grp = activeIndex === (originalGroup.mainActiveSkillIndex ?? 1) ? originalGroup
+          : { ...originalGroup, mainActiveSkillIndex: activeIndex };
+        const res =
+          grp === mainGroup
+            ? mainResult
+            : computeGroupOffence(
+                build,
+                baseBuses,
+                defence,
+                grp,
+                uniqueGearResult,
+                activePowerCharges,
+                squireBridge.bridgedSupports,
+                preUniqueRes,
+                postUniqueRes,
+                expandPoe2LocalRunes,
+                hollowBellInput,
+                false,
+              );
+        if (res.offence.skillType === 'None') continue;
+        const count = Math.max(1, res.activeCount);
+        const comp = res.fullDpsComponents;
+        let groupContribRaw = 0;
+        if (comp) {
+          const scaleCount = comp.alreadyCountScaled ? 1 : count;
+          const hitAndProxy = (comp.hitDps + comp.impaleDps + comp.mirageAndWispsDps) * scaleCount;
+          const stackingDot =
+            (comp.poisonDps + (comp.mirageAndWispsPoisonDps ?? 0)) * scaleCount +
+            comp.spellDotDps * (comp.dotCanStack ? scaleCount : 1);
+          sumHitAndProxyDps += hitAndProxy;
+          sumStackingDotDps += stackingDot;
+          if (comp.igniteDps > maxIgnite) maxIgnite = comp.igniteDps;
+          if (comp.bleedDps > maxBleed) maxBleed = comp.bleedDps;
+          if (comp.burningGroundDps > maxBurningGround) maxBurningGround = comp.burningGroundDps;
+          if (comp.causticGroundDps > maxCausticGround) maxCausticGround = comp.causticGroundDps;
+          if (comp.cullMult > maxCullMult) maxCullMult = comp.cullMult;
+          if (comp.reservationDpsMult > maxReservationDpsMult) {
+            maxReservationDpsMult = comp.reservationDpsMult;
+          }
+          groupContribRaw =
+            (hitAndProxy +
+              Math.min(
+                DOT_DPS_CAP,
+                stackingDot +
+                  comp.igniteDps +
+                  comp.bleedDps +
+                  comp.burningGroundDps +
+                  comp.causticGroundDps,
+              )) *
+            comp.cullMult *
+            comp.reservationDpsMult;
+        } else if (res.groupStackingDps !== undefined) {
+          sumHitAndProxyDps += res.groupStackingDps;
+          if (res.offence.igniteDps > maxIgnite) maxIgnite = res.offence.igniteDps;
+          if (res.offence.bleedDps > maxBleed) maxBleed = res.offence.bleedDps;
+          groupContribRaw = res.groupStackingDps + res.offence.igniteDps + res.offence.bleedDps;
+        } else {
+          const groupHit = (res.offence.hitDps + (res.offence.impaleDps ?? 0)) * count;
+          const groupPoison = res.offence.poisonDps * count;
+          sumHitAndProxyDps += groupHit;
+          sumStackingDotDps += groupPoison;
+          if (res.offence.igniteDps > maxIgnite) maxIgnite = res.offence.igniteDps;
+          if (res.offence.bleedDps > maxBleed) maxBleed = res.offence.bleedDps;
+          groupContribRaw =
+            groupHit +
+            Math.min(DOT_DPS_CAP, groupPoison + res.offence.igniteDps + res.offence.bleedDps);
         }
-        groupContribRaw =
-          (hitAndProxy +
-            Math.min(
-              DOT_DPS_CAP,
-              stackingDot +
-                comp.igniteDps +
-                comp.bleedDps +
-                comp.burningGroundDps +
-                comp.causticGroundDps,
-            )) *
-          comp.cullMult *
-          comp.reservationDpsMult;
-      } else if (res.groupStackingDps !== undefined) {
-        sumHitAndProxyDps += res.groupStackingDps;
-        if (res.offence.igniteDps > maxIgnite) maxIgnite = res.offence.igniteDps;
-        if (res.offence.bleedDps > maxBleed) maxBleed = res.offence.bleedDps;
-        groupContribRaw = res.groupStackingDps + res.offence.igniteDps + res.offence.bleedDps;
-      } else {
-        const groupHit = (res.offence.hitDps + (res.offence.impaleDps ?? 0)) * count;
-        const groupPoison = res.offence.poisonDps * count;
-        sumHitAndProxyDps += groupHit;
-        sumStackingDotDps += groupPoison;
-        if (res.offence.igniteDps > maxIgnite) maxIgnite = res.offence.igniteDps;
-        if (res.offence.bleedDps > maxBleed) maxBleed = res.offence.bleedDps;
-        groupContribRaw =
-          groupHit +
-          Math.min(DOT_DPS_CAP, groupPoison + res.offence.igniteDps + res.offence.bleedDps);
+        const contribDps = Math.round(groupContribRaw * 100) / 100;
+        breakdown.push({
+          groupId: grp.id,
+          label: grp.label,
+          skillName: res.offence.mainSkillName,
+          count,
+          dps: contribDps,
+        });
       }
-      const contribDps = Math.round(groupContribRaw * 100) / 100;
-      breakdown.push({
-        groupId: grp.id,
-        label: grp.label,
-        skillName: res.offence.mainSkillName,
-        count,
-        dps: contribDps,
-      });
     }
     if (breakdown.length > 0) {
       const totalDot = Math.min(

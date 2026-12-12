@@ -28,7 +28,7 @@ import type {
   WeaponSetId,
 } from '@webpob/core';
 import { getGemsForGame, getRuleset, getTreeForGame, type SpectreCompanionRole } from '@webpob/data';
-import { discoverGrantedSkills, resolvePoe2SupportGrantedEffects, resolveSkillGroupPseudoLinks, type RankedSupportRecommendation } from '@webpob/calc';
+import { discoverGrantedSkills, enumerateGroupActiveSkills, resolveSkillGroupPseudoLinks, type RankedSupportRecommendation } from '@webpob/calc';
 import { getSlotLabel, localizeStatLine, localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
@@ -1124,12 +1124,15 @@ export function SkillsTab() {
       .sort((a, b) => b.dps - a.dps)
       .map((row, index) => ({
         ...row,
+        rowKey: `${row.groupId}:${index}`,
+        label: breakdown.filter(entry => entry.groupId === row.groupId).length > 1
+          ? `${row.label} · ${localizeText(row.skillName, locale)}` : row.label,
         sharePct: fullDps > 0 ? (row.dps / fullDps) * 100 : 0,
         color: FULL_DPS_SHARE_COLORS[index % FULL_DPS_SHARE_COLORS.length]!,
       }));
     if (rows.length === 0) return null;
-    return { fullDps, rows };
-  }, [calc]);
+    return { fullDps, rows, groupCount: new Set(rows.map(row => row.groupId)).size };
+  }, [calc, locale]);
 
   const applyGemPreset = (groupId: string, preset: SkillGroupGemPreset) => {
     const target = build.skills.find((g) => g.id === groupId);
@@ -1418,7 +1421,7 @@ export function SkillsTab() {
               <Gauge className="w-3.5 h-3.5 text-emerald-400" />
               {uiText(locale, '全技能总 DPS 贡献', 'Full DPS Breakdown', '全技能總 DPS 貢獻')}
               <span className="text-[10px] font-mono font-normal text-emerald-300/70">
-                {fullDpsBreakdown.rows.length} {uiText(locale, '组', 'groups', '組')}
+                {fullDpsBreakdown.groupCount} {uiText(locale, '组', 'groups', '組')}
               </span>
             </div>
             <span className="font-mono text-[11px] font-bold text-emerald-300">
@@ -1432,7 +1435,7 @@ export function SkillsTab() {
           <div className="flex h-2 w-full overflow-hidden rounded-full bg-[#0f1720] border border-[#1d2a26]">
             {fullDpsBreakdown.rows.map((row) => (
               <div
-                key={`share-${row.groupId}`}
+                key={`share-${row.rowKey}`}
                 style={{ width: `${Math.max(0.5, row.sharePct)}%`, backgroundColor: row.color }}
                 title={`${row.label}: ${formatDps(row.dps)} DPS (${row.sharePct.toFixed(1)}%)`}
               />
@@ -1440,7 +1443,7 @@ export function SkillsTab() {
           </div>
           <div className="flex flex-wrap gap-x-3 gap-y-1">
             {fullDpsBreakdown.rows.map((row) => (
-              <div key={`legend-${row.groupId}`} className="flex items-center gap-1.5 min-w-0">
+              <div key={`legend-${row.rowKey}`} className="flex items-center gap-1.5 min-w-0">
                 <span
                   className="w-2 h-2 rounded-sm shrink-0"
                   style={{ backgroundColor: row.color }}
@@ -1571,16 +1574,15 @@ export function SkillsTab() {
                     const dps = groupDps.get(group.id);
                     if (dps === undefined) return null;
                     const fullDps = calc.offence.fullDps ?? 0;
-                    const contrib = calc.offence.fullDpsBreakdown?.find(
-                      (row) => row.groupId === group.id,
-                    );
-                    const contributingGroups = calc.offence.fullDpsBreakdown?.length ?? 0;
+                    const contrib = calc.offence.fullDpsBreakdown?.filter(row => row.groupId === group.id)
+                      .reduce((sum, row) => sum + row.dps, 0) ?? 0;
+                    const contributingGroups = new Set(calc.offence.fullDpsBreakdown?.map(row => row.groupId)).size;
                     const share =
                       group.includeInFullDps &&
                       fullDps > 0 &&
-                      contrib &&
+                      contrib > 0 &&
                       contributingGroups > 1
-                        ? (contrib.dps / fullDps) * 100
+                        ? (contrib / fullDps) * 100
                         : null;
                     const tone = group.enabled
                       ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-200'
@@ -1606,19 +1608,10 @@ export function SkillsTab() {
 
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
                   {(() => {
-                    const activeInGroup = group.gems
-                      .filter((gi) => gi.enabled)
-                      .map((gi) => ({ gi, def: gemsCatalog.find((g) => g.id === gi.gemId) }))
-                      .filter((x) => x.def && x.def.category === 'active' && !x.def.isAuraOrBuff);
-                    if (build.game === 'poe2') {
-                      for (const gi of group.gems.filter((g) => g.enabled)) {
-                        const support = gemsCatalog.find((g) => g.id === gi.gemId);
-                        if (!support || support.category !== 'support') continue;
-                        for (const def of resolvePoe2SupportGrantedEffects(support, (id) => gemsCatalog.find((g) => g.id === id || g.altIds?.includes(id)))) {
-                          activeInGroup.push({ gi: { ...gi, instanceId: `${gi.instanceId}:${def.id}` }, def });
-                        }
-                      }
-                    }
+                    const activeInGroup = enumerateGroupActiveSkills(build.game, group,
+                      id => gemsCatalog.find(g => g.id === id || g.altIds?.includes(id)))
+                      .filter(({ def }) => !def.isAuraOrBuff)
+                      .map(({ inst, def }) => ({ gi: { ...inst, instanceId: `${inst.instanceId}:${def.id}` }, def }));
                     if (activeInGroup.length < 2) return null;
                     return (
                       <select

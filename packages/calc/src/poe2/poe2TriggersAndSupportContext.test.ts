@@ -1,5 +1,13 @@
-import { describe, expect, it } from 'vitest';
-import { ModFlag, type GemDefinition } from '@webpob/core';
+// Real compact catalog + imported XML exercise the public engine entry point.
+import fs from 'node:fs';
+import path from 'node:path';
+import { createEmptyBuild, getGemById, registerGemsData, registerBaseItems, getBaseItemStats } from '@webpob/data';
+import { buildToPobXml, xmlToBuild } from '@webpob/codec';
+import { calculateBuild } from '../engine.js';
+import { enumerateGroupActiveSkills, resolvePoe2SupportGrantedEffects } from './poe2SupportGrantedSkills.js';
+
+import { beforeAll, describe, expect, it } from 'vitest';
+import { ModFlag, type Build, type SkillGroup, type GemDefinition } from '@webpob/core';
 import { calcSocketedSkillEnergy, poe2EnergyRefundOutcomes, resolvePoe2EnergyTrigger } from './poe2MetaTriggers.js';
 import { prunePoe2SupportContexts } from './poe2SupportGrantedSkills.js';
 
@@ -37,5 +45,280 @@ describe('PoE2 energy trigger and support contexts', () => {
     expect(prunePoe2SupportContexts([{ def: spell }, { def: attack }], { attack: false, spell: true })).toHaveLength(1);
     expect(prunePoe2SupportContexts([{ def: spell }, { def: attack }], { attack: true, spell: true })).toHaveLength(2);
     expect(prunePoe2SupportContexts([{ def: spell }, { def: attack }], { attack: false, spell: false })).toHaveLength(1);
+  });
+});
+
+
+let catalog: GemDefinition[];
+beforeAll(() => {
+  const data = path.resolve(__dirname, '../../../../apps/web/public/data');
+  catalog = registerGemsData('poe2', JSON.parse(fs.readFileSync(path.join(data, 'poe2-gems.json'), 'utf8')));
+  registerBaseItems(JSON.parse(fs.readFileSync(path.join(data, 'poe2-bases.json'), 'utf8')));
+});
+const lookup = (id: string) => getGemById('poe2', id);
+function definition(name: string): GemDefinition {
+  const def = catalog.find(g => g.name.en === name || g.id === name);
+  if (!def) throw new Error(`Missing gem: ${name}`);
+  return def;
+}
+function group(names: string[], id = 'main'): SkillGroup {
+  return { id, label: id, enabled: true, mainActiveSkillIndex: 1, gems: names.map((name, i) => ({
+    ...inst(definition(name).id), instanceId: `${id}-${i}`,
+  })) };
+}
+function build(names: string[], index = 1): Build {
+  const b = createEmptyBuild('poe2');
+  b.level = 90;
+  b.skills = [group(names)];
+  b.mainSkillGroupId = 'main';
+  b.skills[0]!.mainActiveSkillIndex = index;
+  b.config.enemyLevel = 1;
+  b.config.enemyIsBoss = 'None';
+  b.config.enemyArmour = 0;
+  b.config.enemyEvasion = 0;
+  const weapon = getBaseItemStats('Wrapped Quarterstaff', 0, 'poe2')?.weapon;
+  if (weapon) {
+    b.items.staff = { id: 'staff', name: 'Wrapped Quarterstaff', baseName: 'Wrapped Quarterstaff',
+      rarity: 'NORMAL', slotType: 'Weapon 1', quality: 0, implicits: [], explicits: [], sockets: '', weaponStats: weapon };
+    b.equipped['Weapon 1'] = 'staff';
+  }
+  return b;
+}
+function effects(names: string[]) {
+  return enumerateGroupActiveSkills('poe2', group(names), lookup).filter(e => e.def.supportContext);
+}
+function imported(b: Build): Build { return xmlToBuild(buildToPobXml(b)); }
+
+describe('PoB2 d6633d64 end-to-end triggers', () => {
+  it('calculates catalog Comet at 1/2.4 casts per second without extra TotalCastTime', () => {
+    const b = build(['Comet']);
+    for (const candidate of [b, imported(b)]) {
+      const out = calculateBuild(candidate).offence;
+      expect(out.speed).toBe(0.42);
+      expect(out.triggerRate).toBeUndefined();
+      expect(out.averageHit).toBeGreaterThan(0);
+      expect(out.hitDps).toBeCloseTo(out.averageHit / 2.4, 0);
+    }
+  });
+
+  it.each([1, 2])('uses the complete Cast on Dodge payload cost for active index %s', index => {
+    const b = build(['Cast on Dodge', 'Comet', 'Spark'], index);
+    for (const candidate of [b, imported(b)]) {
+      const out = calculateBuild(candidate).offence;
+      expect(out.maxEnergy).toBe(310);
+      expect(out.energyCostTotal).toBe(310);
+      expect(out.triggerRate).toBeCloseTo(4 / 99, 6);
+      expect(out.speed).toBe(0.04);
+      expect(out.hitDps).toBeCloseTo(out.averageHit * out.triggerRate!, 0);
+      expect(out.totalDps).toBeGreaterThan(0);
+    }
+  });
+
+  it('applies Energy Retention per payload and player Energy and movement modifiers', () => {
+    const b = build(['Cast on Dodge', 'Comet', 'Spark']);
+    const baseline = calculateBuild(b).offence;
+    b.skills[0]!.gems.push({ ...inst(definition('Energy Retention').id), instanceId: 'retention' });
+    const retained = calculateBuild(b).offence;
+    expect(retained.maxEnergy).toBe(310);
+    const expectedMetres = [...poe2EnergyRefundOutcomes([240, 70], 0.35)]
+      .reduce((sum, [refund, probability]) => sum + probability * Math.ceil((310 - refund) / 3.14), 0);
+    expect(retained.triggerRate).toBeCloseTo(4 / expectedMetres, 10);
+    b.config.customMods = 'Meta Skills gain 100% increased Energy\n100% increased Movement Speed';
+    const boosted = calculateBuild(b).offence;
+    expect(boosted.energyPerSecond!).toBeGreaterThan(retained.energyPerSecond!);
+    expect(boosted.triggerRate!).toBeGreaterThan(retained.triggerRate!);
+  });
+
+  it('passes action speed independently from movement speed into Dodge rolls', () => {
+    const b = build(['Cast on Dodge', 'Comet', 'Spark']);
+    b.config.customMods = '25% faster Dodge Roll\n10% increased Action Speed';
+    const out = calculateBuild(b).offence;
+    expect(out.energyPerSecond).toBeCloseTo(2 * 1.57 * 4 * Math.sqrt(1.25) * 1.1, 8);
+    expect(out.triggerRate).toBeCloseTo(4 * Math.sqrt(1.25) * 1.1 / 99, 8);
+  });
+
+  it.each(['Cast on Critical', 'Cast on Elemental Ailment'])
+    ('uses ordinary source groups for %s and ignores meta-only sources', meta => {
+      const b = build([meta, 'Comet']);
+      b.skills.push(group(['Wind Blast', 'Spark'], 'source'));
+      const out = calculateBuild(b).offence;
+      expect(out.triggerRate).toBeGreaterThan(0);
+      expect(out.energyPerSecond).toBeGreaterThan(0);
+      b.skills[1]!.gems.unshift({ ...inst(definition('Cast on Dodge').id), instanceId: 'other-meta' });
+      expect(calculateBuild(b).offence.triggerRate).toBeUndefined();
+    });
+
+  it('restricts melee-hit energy sources to melee skills', () => {
+    const meta = gem('melee-meta', 'Melee Hit Meta', { skillData: { energyPerPowerOnMeleeHit: 1 } });
+    const input = { meta: { def: meta, inst: inst(meta.id) }, payloads: [
+      { def: definition('Comet'), inst: inst(definition('Comet').id) },
+    ] };
+    expect(resolvePoe2EnergyTrigger({ ...input, sources: [
+      { name: 'Spark', hitRate: 10, critChance: 9 },
+    ] }).triggered).toBe(false);
+    expect(resolvePoe2EnergyTrigger({ ...input, sources: [
+      { name: 'Wind Blast', hitRate: 2, critChance: 5, melee: true },
+    ] }).triggerRate).toBeCloseTo(2 / 12, 8);
+  });
+
+  it.each(['default', 'custom', 'capacitor'])('handles Elemental Invocation capacity: %s', mode => {
+    const b = build(['Elemental Invocation', 'Comet', 'Comet', 'Spark']);
+    b.skills.push(group(['Spark'], 'source'));
+    if (mode === 'custom') b.config.customMods = 'Invocated skills have 30% increased Maximum Energy';
+    if (mode === 'capacitor') b.skills[0]!.gems.push({ ...inst(definition('Energy Capacitor').id), instanceId: 'capacitor' });
+    for (const candidate of [b, imported(b)]) {
+      const out = calculateBuild(candidate).offence;
+      expect(out.maxEnergy).toBe(550);
+      expect(out.energyCostTotal).toBe(550);
+      if (mode === 'default') {
+        expect(out.triggerRate).toBeUndefined();
+        expect(out.triggerInfoMessage).toContain('cannot store enough Energy');
+        expect(out.speed).toBe(0.42);
+      } else {
+        expect(out.triggerRate).toBeGreaterThan(0);
+        expect(out.energyPerSecond).toBeGreaterThan(0);
+        expect(out.triggerRateCap).toBeGreaterThan(0);
+      }
+    }
+  });
+});
+
+describe('catalog support context selection and Full DPS', () => {
+  it.each(['Mana Flare', 'Fan The Flames I', 'Fan The Flames II'])('selects Spell and Attack variants for %s', support => {
+    expect(effects(['Spark', support]).map(e => e.def.supportContext)).toEqual(['spell']);
+    expect(effects(['Wind Blast', support]).map(e => e.def.supportContext)).toEqual(['attack']);
+    for (const [active, context] of [['Spark', 'Spell'], ['Wind Blast', 'Attack']]) {
+      const b = build([active!, support], 2);
+      for (const candidate of [b, imported(b)]) {
+        const out = calculateBuild(candidate).offence;
+        expect(out.mainSkillName.en).toContain(`(${context})`);
+      }
+    }
+  });
+
+  it('retains both supported Mana Flare contexts and evaluates both', () => {
+    expect(effects(['Spark', 'Wind Blast', 'Mana Flare']).map(e => e.def.supportContext)).toEqual(['spell', 'attack']);
+    expect(calculateBuild(build(['Spark', 'Wind Blast', 'Mana Flare'], 3)).offence.mainSkillName.en).toContain('(Spell)');
+    expect(calculateBuild(build(['Spark', 'Wind Blast', 'Mana Flare'], 4)).offence.mainSkillName.en).toContain('(Attack)');
+  });
+
+  it('checks compatibility per support, not the union of all active contexts', () => {
+    // Spark is not Wind: only the Wind Blast attack supports Fan the Flames.
+    expect(effects(['Spark', 'Wind Blast', 'Mana Flare', 'Fan The Flames I']).map(e => e.def.altIds?.[0]))
+      .toEqual(['TriggeredManaFlarePlayer', 'TriggeredManaFlareAttackPlayer', 'TriggeredFanTheFlamesPlayer']);
+    expect(effects(['Cloud Of Vipers', 'Spark']).map(e => e.def.altIds?.[0])).toEqual(['CloudOfVipersAttackPlayer']);
+    expect(effects(['Gas Arrow', 'Cloud Of Vipers']).map(e => e.def.supportContext)).toEqual(['attack']);
+  });
+
+  it('keeps each standalone support instance first effect, including incompatible skills', () => {
+    expect(effects(['Mana Flare', 'Cloud Of Vipers']).map(e => e.def.altIds?.[0]))
+      .toEqual(['TriggeredManaFlarePlayer', 'CloudOfVipersAttackPlayer']);
+    expect(effects(['Mana Flare', 'Mana Flare'])).toHaveLength(2);
+    expect(effects(['Cloud Of Vipers'])).toHaveLength(1);
+    for (const names of [['Cloud Of Vipers'], ['Spark', 'Cloud Of Vipers']]) {
+      const b = build(names, names.length);
+      for (const candidate of [b, imported(b)]) {
+        expect(calculateBuild(candidate).offence.mainSkillName.en).toBe('Cloud Of Vipers (Attack)');
+      }
+    }
+  });
+
+  it.each(['Fan The Flames I', 'Fan The Flames II', 'Cloud Of Vipers'])
+    ('retains both contexts of %s only when both satisfy its own requirements', support => {
+      // Controlled active definitions supply both contexts for Wind/gas requirements;
+      // the support and all secondary effects still come from the real catalog.
+      const spark = definition('Spark');
+      const wind = definition('Wind Blast');
+      const withRequirements = (def: GemDefinition) => ({ ...def,
+        skillTypes: [...(def.skillTypes ?? []), 'Hit', 'Wind', 'CreatesGasCloud'],
+      });
+      const variants = enumerateGroupActiveSkills('poe2', group(['Spark', 'Wind Blast', support]),
+        id => id === spark.id ? withRequirements(spark) : id === wind.id ? withRequirements(wind) : lookup(id));
+      expect(new Set(variants.filter(e => e.def.supportContext).map(e => e.def.supportContext)))
+        .toEqual(new Set(['attack', 'spell']));
+      const disabled = group(['Spark', support]);
+      disabled.gems[1]!.enabled = false;
+      expect(enumerateGroupActiveSkills('poe2', disabled, lookup)).toHaveLength(1);
+    });
+
+  it('inherits the supported active level regardless of gem order', () => {
+    for (const names of [['Mana Flare', 'Spark'], ['Spark', 'Mana Flare']]) {
+      const b = build(names, 2);
+      b.skills[0]!.gems.find(g => g.gemId === definition('Spark').id)!.level = 15;
+      b.skills[0]!.gems.find(g => g.gemId === definition('Mana Flare').id)!.level = 1;
+      expect(enumerateGroupActiveSkills('poe2', b.skills[0]!, lookup)[1]!.inst.level).toBe(15);
+      expect(calculateBuild(b).offence.mainSkillLevel).toBe(15);
+    }
+  });
+
+  it('Mana Flare uses current Mana and cannot trigger from a CoC payload', () => {
+    const b = build(['Spark', 'Mana Flare'], 2);
+    const full = calculateBuild(b);
+    expect(full.offence.mainSkillName.en).toBe('Mana Flare (Spell)');
+    expect(full.offence.triggerRate).toBeGreaterThan(0);
+    expect(full.offence.triggerRate).toBeCloseTo((1 / 0.7) * 0.09, 8);
+    expect(full.offence.damageByType.Fire.average).toBeGreaterThan(0);
+    b.config.rawInputs = { ...b.config.rawInputs, currentManaPercentage: 50 };
+    const half = calculateBuild(b);
+    expect(half.offence.damageByType.Fire.average / full.offence.damageByType.Fire.average).toBeCloseTo(0.5, 2);
+    const coc = build(['Cast on Critical', 'Comet', 'Mana Flare'], 2);
+    coc.skills.push(group(['Spark'], 'source'));
+    const out = calculateBuild(coc).offence;
+    expect(out.mainSkillName.en).toBe('Mana Flare (Spell)');
+    expect(out.triggerRate).toBeUndefined();
+    expect(out.speed).toBe(0);
+  });
+
+  it('uses Mana Burst on-use metadata instead of Mana Flare on-critical metadata', () => {
+    const effects = resolvePoe2SupportGrantedEffects(definition('Mana Burst'), lookup);
+    expect(effects).toHaveLength(2);
+    for (const effect of effects) {
+      expect(effect.skillData).toMatchObject({ triggerOnCrit: 0, triggerOnUse: 1,
+        requiresFullMana: 1, manaFlareCurrentManaPct: 25 });
+    }
+  });
+
+  it.each([['Spark', 'Mana Flare'], ['Cast on Dodge', 'Comet', 'Spark']])('Full DPS includes each retained skill once: %j', (...names) => {
+    const b = build(names);
+    const entries = enumerateGroupActiveSkills('poe2', b.skills[0]!, lookup);
+    const outputs = entries.map((_, i) => {
+      b.skills[0]!.mainActiveSkillIndex = i + 1;
+      return calculateBuild(b).offence;
+    });
+    b.skills[0]!.mainActiveSkillIndex = 1;
+    b.skills[0]!.includeInFullDps = true;
+    const out = calculateBuild(b).offence;
+    expect(out.fullDpsBreakdown).toHaveLength(2);
+    expect(out.fullDpsBreakdown?.map(row => row.skillName.en)).toEqual(outputs.map(o => o.mainSkillName.en));
+    expect(out.fullDps).toBeCloseTo(outputs.reduce((sum, o) => sum + o.hitDps + o.poisonDps, 0) + Math.max(...outputs.map(o => o.igniteDps)) + Math.max(...outputs.map(o => o.bleedDps)), 0);
+    b.skills[0]!.mainActiveSkillIndex = 2;
+    expect(calculateBuild(b).offence.fullDps).toBe(out.fullDps);
+  });
+
+  it('keeps exact upstream Fan the Flames contexts, cooldowns and level multipliers', () => {
+    for (const name of ['Fan The Flames I', 'Fan The Flames II']) {
+      const [spell, attack] = resolvePoe2SupportGrantedEffects(definition(name), lookup);
+      expect(spell).toMatchObject({ supportContext: 'spell', cooldown: 0.1, baseDamage: { Fire: [196, 294] } });
+      expect(attack).toMatchObject({ supportContext: 'attack', cooldown: 0.1, attackDamageMultiplierPct: 163 });
+      expect(attack!.levelScaling![12]!.attackDamageMultiplierPct).toBe(100);
+      expect(spell!.modFlags & ModFlag.Spell).not.toBe(0);
+      expect(attack!.modFlags & ModFlag.Attack).not.toBe(0);
+    }
+  });
+
+  it('keeps the selected secondary of a single legacy gem as one Full DPS contribution', () => {
+    const b = build(['Artillery Ballista']);
+    b.skills[0]!.includeInFullDps = true;
+    for (const index of [1, 2]) {
+      b.skills[0]!.mainActiveSkillIndex = index;
+      expect(calculateBuild(b).offence.fullDpsBreakdown).toHaveLength(1);
+    }
+  });
+
+  it('encodes all catalog dual-context effect IDs explicitly', () => {
+    const supports = catalog.filter(g => (g.additionalGrantedEffectIds?.length ?? 0) >= 2);
+    for (const support of supports) {
+      expect(resolvePoe2SupportGrantedEffects(support, lookup), support.name.en).toHaveLength(support.additionalGrantedEffectIds!.length);
+    }
   });
 });

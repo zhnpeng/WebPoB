@@ -14,7 +14,7 @@ import {
 } from '@webpob/core';
 import { getGemById, resolveGemFromPobRef } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
-import { resolveGemLevelEntry } from './calcSharedHelpers.js';
+import { calcActionSpeedMod, resolveGemLevelEntry } from './calcSharedHelpers.js';
 import type { SpecialUniqueGearResult } from './equipmentAndFlasks.js';
 import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import {
@@ -42,7 +42,7 @@ import {
   routeModsToActorBuses,
   type ActorModBuses,
 } from './skillActorRuntime.js';
-import { resolvePoe2SupportGrantedEffects } from './poe2/poe2SupportGrantedSkills.js';
+import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
 
 const DYNAMIC_INHERIT_SKILL_TYPE_RE = /^(?:DynamicDamageTag|InheritDamageTag)$/i;
 const DYNAMIC_INHERIT_STAT_RE =
@@ -127,6 +127,7 @@ export interface ActiveSkillResolutionInput {
    * main skill without triggering Aura -> Default Attack fallback.
    */
   targetActiveInstanceId?: string;
+  energySources?: import('./poe2/poe2MetaTriggers.js').Poe2EnergySource[];
 }
 export interface ActiveSkillResolutionResult {
   activeCount: number;
@@ -545,16 +546,6 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       }
     } else if (def.category === 'support') {
       supportCandidates.push({ gem: def, instance: gemInst, enabled: true });
-      const granted = build.game === 'poe2'
-        ? resolvePoe2SupportGrantedEffects(def, (id) => getGemById(build.game, id))
-        : [];
-      const legacySecondary = granted.length === 0 ? getPoe2SecondaryGrantedEffect(def, (id) => getGemById(build.game, id)) : undefined;
-      const parent = activeCandidates.find((candidate) => candidate.def.category === 'active');
-      const parentBonus = parent ? resolveGemBonuses(parent.def, baseBuses.playerDb, socketedRules).levelBonus : 0;
-      for (const secondary of [...granted, ...(legacySecondary ? [legacySecondary] : [])]) {
-        activeCandidates.push({ inst: { ...gemInst, level: parent ? parent.inst.level + parentBonus : gemInst.level,
-          fromItem: true }, def: secondary });
-      }
       // PoE 1 support gems that also grant a triggered active skill (e.g. Shockwave Support, Void Shockwave Support)
       if (build.game === 'poe1' && def.tags.includes('grants_active_skill')) {
         const grantedActiveId =
@@ -669,7 +660,11 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
   // Detect PoE 2 Meta Gem wrapper groups (`Cast on Critical`, `Cast on Shock`, `Cast on Freeze`, `Elemental Invocation`, etc.)
   const poe2MetaResolution =
     build.game === 'poe2'
-      ? resolvePoe2MetaGemGroup(mainGroup, (id) => getGemById(build.game, id))
+      ? resolvePoe2MetaGemGroup(mainGroup, (id) => getGemById(build.game, id), {
+          db: baseBuses.playerDb, sources: input.energySources,
+          movementSpeedMod: Math.max(0, baseBuses.playerDb.calcStat('MovementSpeed').total / 100),
+          actionSpeedMod: calcActionSpeedMod(baseBuses.playerDb, build.game, 0, 0),
+        })
       : null;
 
   let triggerAttackDef: GemDefinition | undefined;
@@ -705,30 +700,24 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     }
   }
 
-  // Upstream CalcSetup prunes context variants against every non-context active in the group.
-  // Keep both variants when both attack and spell payloads are present; standalone supports keep first.
-  const supportedContexts = activeCandidates.reduce((ctx, candidate) => {
-    if (candidate.def.supportContext) return ctx;
-    const attack = (candidate.def.modFlags & ModFlag.Attack) !== 0 || candidate.def.skillTypes?.some(t => /^Attack$/i.test(t));
-    const spell = (candidate.def.modFlags & ModFlag.Spell) !== 0 || candidate.def.skillTypes?.some(t => /^Spell$/i.test(t));
-    return { attack: ctx.attack || Boolean(attack), spell: ctx.spell || Boolean(spell) };
-  }, { attack: false, spell: false });
-  const contextSeen = new Set<string>();
-  const contextPruned = activeCandidates.filter(candidate => {
-    const context = candidate.def.supportContext;
-    if (!context) return true;
-    const parent = candidate.inst.gemId;
-    if (contextSeen.has(`${parent}:${context}`)) return false;
-    if (supportedContexts.attack || supportedContexts.spell) {
-      if (!supportedContexts[context]) return false;
-    } else if (contextSeen.has(parent)) return false;
-    contextSeen.add(`${parent}:${context}`); contextSeen.add(parent);
-    return true;
-  });
+  const enumerated = build.game === 'poe2' ? enumerateGroupActiveSkills(build.game, mainGroup,
+    id => getGemById(build.game, id), (def, inst) =>
+      inst.level + resolveGemBonuses(def, baseBuses.playerDb, socketedRules).levelBonus) : activeCandidates;
+  if (build.game === 'poe2') {
+    const original = [...activeCandidates];
+    activeCandidates.splice(0, activeCandidates.length, ...enumerated.map(entry =>
+      'supportInstanceId' in entry ? entry : original.find(candidate => candidate.inst.instanceId === entry.inst.instanceId &&
+        candidate.def.id === entry.def.id) ?? entry));
+    // Explicit quality evaluation also needs utility skills, which are not DPS choices.
+    if (input.targetActiveInstanceId && !activeCandidates.some(c => c.inst.instanceId === input.targetActiveInstanceId)) {
+      activeCandidates.push(...original.filter(c => c.inst.instanceId === input.targetActiveInstanceId));
+    }
+  }
   const effectiveActiveCandidates =
     poe2MetaResolution?.isMetaGroup && poe2MetaResolution.payloadActives.length > 0
-      ? poe2MetaResolution.payloadActives
-      : contextPruned;
+      ? poe2MetaResolution.payloadActives.map(entry => activeCandidates.find(candidate =>
+          candidate.inst.instanceId === entry.inst.instanceId && candidate.def.id === entry.def.id) ?? entry)
+      : activeCandidates;
 
   if (effectiveActiveCandidates.length > 0 || (input.targetActiveInstanceId && activeCandidates.length > 0)) {
     let pickIdx = Math.max(

@@ -1,3 +1,5 @@
+import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
+import { roundPoe2Cooldown, type Poe2TriggerSourceRates } from './poe2/poe2MetaTriggers.js';
 import type { SkillGroup, WeaponBaseStats } from '@webpob/core';
 import type { SocketedGemBonusRule } from './gemBonus.js';
 import type { Poe2MetaGemResolution, ResolvedSkillPartStats } from './multiPartAndMetaRuntime.js';
@@ -68,7 +70,9 @@ export interface SkillCadenceInput {
   linkedSnipe: { inst: GemInstance; def: GemDefinition; fromVaalGem?: boolean; } | undefined;
   linkedSnipeStages: number;
   activeCandidates: { inst: GemInstance; def: GemDefinition; fromVaalGem?: boolean; }[];
-  computeGroupOffence: GroupOffenceCalculator;
+  computeGroupOffence: (...args: Parameters<GroupOffenceCalculator>) => ReturnType<GroupOffenceCalculator> & {
+    triggerSourceRates?: Poe2TriggerSourceRates;
+  };
   baseBuses: ActorModBuses;
   _defence: CalcDefenceOutput;
   uniqueGearResult: SpecialUniqueGearResult | undefined;
@@ -731,7 +735,44 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
   let triggerLabelZh: string | undefined;
   let triggerLabelZhTw: string | undefined;
 
-  if (linkedSnipe && linkedSnipeStages > 0) {
+  if (build.game === 'poe2' && activeDef.skillData?.fromSupport) {
+    const lookup = (id: string) => getGemById('poe2', id);
+    const candidates = enumerateGroupActiveSkills('poe2', mainGroup, lookup);
+    const selected = candidates[Math.max(0, (mainGroup.mainActiveSkillIndex ?? 1) - 1)];
+    const supportInstance = mainGroup.gems.find(inst => inst.instanceId === selected?.supportInstanceId);
+    const support = supportInstance && lookup(supportInstance.gemId);
+    let rate = 0;
+    const canTriggerAtCurrentMana = !activeDef.skillData.requiresFullMana ||
+      Number(build.config.rawInputs?.currentManaPercentage ?? 100) >= 100;
+    for (const [index, candidate] of candidates.entries()) {
+      if (!canTriggerAtCurrentMana || !support || candidate.def.skillData?.fromSupport ||
+          (activeDef.supportContext === 'attack' && !(candidate.def.modFlags & ModFlag.Attack)) ||
+          (activeDef.supportContext === 'spell' && !(candidate.def.modFlags & ModFlag.Spell)) ||
+          (!activeDef.skillData.allowTriggered && (poe2MetaResolution?.isMetaGroup || candidate.def.skillTypes?.includes('Triggered'))) ||
+          !candidate.supportedBy?.includes(supportInstance!.instanceId)) continue;
+      const source = computeGroupOffence(build, baseBuses, _defence,
+        { ...mainGroup, mainActiveSkillIndex: index + 1 }, uniqueGearResult,
+        activePowerCharges, squireBridgedSupports, preUniqueRes, postUniqueRes, expandPoe2LocalRunes);
+      if (!activeDef.skillData.allowTriggered && source.offence.triggerRate !== undefined) continue;
+      const hitRate = activeDef.skillData.triggerOnUse
+        ? source.triggerSourceRates?.useRate ?? source.offence.speed
+        : source.triggerSourceRates?.hitRate ?? (source.offence.skillType === 'Attack'
+          ? source.attackHitRate ?? 0 : source.offence.speed * source.offence.hitChance / 100);
+      const sourceCritChance = source.triggerSourceRates?.critChance ?? source.offence.critChance;
+      rate = Math.max(rate, hitRate * (activeDef.skillData.triggerOnCrit ? sourceCritChance / 100 : 1));
+    }
+    const recovery = Math.max(0.01, (1 + skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags) / 100) *
+      skillDb.more('CooldownRecovery', flags, kwFlags));
+    speedExact = Math.min(rate, effCooldown ? 1 / roundPoe2Cooldown(effCooldown / recovery) : Infinity);
+    if (rate > 0) {
+      triggerRate = speedExact;
+      triggerKind = 'poe2_meta';
+      triggerLabel = support?.name.en;
+      triggerLabelZh = support?.name.zh;
+      triggerLabelZhTw = support?.name.zhTw;
+      zeroSpeedReason = undefined;
+    }
+  } else if (linkedSnipe && linkedSnipeStages > 0) {
     const index = activeCandidates.indexOf(linkedSnipe);
     const source = computeGroupOffence(build, baseBuses, _defence,
       { ...mainGroup, mainActiveSkillIndex: index + 1 }, uniqueGearResult,
@@ -1297,7 +1338,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     zeroSpeedReason = undefined;
   }
   const effectiveTriggerRate =
-    triggerRate ?? (poe2MetaResolution?.energy?.triggered ? poe2MetaResolution.energy.triggerRate : undefined) ??
+    triggerRate ?? (!activeDef.skillData?.fromSupport && poe2MetaResolution?.energy?.triggered ? poe2MetaResolution.energy.triggerRate : undefined) ??
     (sustainedFocus || sustainedResonance ? Math.round(speedExact * 100) / 100 : undefined);
   const speedBreakdownMeta: SpeedBreakdownMeta = {
     rawBaseSpeed: hollowFormChannel ? 0.7 : rawBaseSpeed,
