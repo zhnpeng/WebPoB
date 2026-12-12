@@ -50,6 +50,7 @@ describe('URL imports and worker calculation settlement', () => {
   it('recognizes URL imports without requiring a browser and excludes ordinary routes', async () => {
     const { hasPendingUrlBuildImport } = await import('../store/useWebPobStore');
     for (const loc of [{ search: '?import=https%3A%2F%2Fexample.test', hash: '' }, { search: '?import=', hash: '' },
+      { search: '?lang=zh-CN&import=https://poe2db.tw/pob/JsTnqkI30P', hash: '' },
       { search: '?lang=zh-TW', hash: '#pob=encoded' }]) expect(hasPendingUrlBuildImport(loc)).toBe(true);
     expect(hasPendingUrlBuildImport({ search: '?lang=en', hash: '' })).toBe(false);
     expect(hasPendingUrlBuildImport({ search: '', hash: '#notes' })).toBe(false);

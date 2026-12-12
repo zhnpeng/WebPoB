@@ -28,8 +28,11 @@ describe('formatRemoteImportError', () => {
   it('formats UPSTREAM_HTML and falls back cleanly for generic errors', () => {
     const htmlErr = new RemoteBuildFetchError('UPSTREAM_HTML', 'Raw HTML error');
     expect(formatRemoteImportError(htmlErr, 'zh-CN')).toContain('网页 HTML');
+    expect(formatRemoteImportError(htmlErr, 'zh-CN')).toContain('poe2db.tw');
     expect(formatRemoteImportError(htmlErr, 'zh-TW')).toContain('網頁 HTML');
+    expect(formatRemoteImportError(htmlErr, 'zh-TW')).toContain('poe2db.tw');
     expect(formatRemoteImportError(htmlErr, 'en')).toContain('HTML webpage');
+    expect(formatRemoteImportError(htmlErr, 'en')).toContain('poe2db.tw');
 
     expect(formatRemoteImportError(new Error('HTTP 502 fetching sample'), 'zh-CN')).toBe(
       'HTTP 502 fetching sample',
