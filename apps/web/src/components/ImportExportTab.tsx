@@ -1365,7 +1365,7 @@ export function ImportExportTab() {
             {t(locale, 'import.importBtn')}
           </h3>
           <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-200">
-            {uiText(locale, '支持 PoB 码 · pob.codes · pobb.in · poe.ninja · maxroll.gg · WeGame 降临助手国服分享链接', 'Supports PoB code · pob.codes · pobb.in · poe.ninja · maxroll.gg · WeGame PoE 2 CN share links', '支援 PoB 碼 · pob.codes · pobb.in · poe.ninja · maxroll.gg · WeGame 降臨助手國服分享連結')}
+            {uiText(locale, '支持 PoB 码 · pob.codes · pobb.in · poe2db.tw · poe.ninja · maxroll.gg · WeGame 降临助手国服分享链接', 'Supports PoB code · pob.codes · pobb.in · poe2db.tw · poe.ninja · maxroll.gg · WeGame PoE 2 CN share links', '支援 PoB 碼 · pob.codes · pobb.in · poe2db.tw · poe.ninja · maxroll.gg · WeGame 降臨助手國服分享連結')}
           </span>
         </div>
         <textarea

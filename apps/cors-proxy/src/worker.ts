@@ -8,6 +8,8 @@
 const ALLOWED_HOSTS = new Set([
   'pobb.in',
   'www.pobb.in',
+  'poe2db.tw',
+  'www.poe2db.tw',
   'pastebin.com',
   'www.pastebin.com',
   'poe.ninja',
