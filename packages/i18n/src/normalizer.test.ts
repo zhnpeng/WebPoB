@@ -696,12 +696,19 @@ describe('normalizer bilingual parity (PoE 1 & PoE 2)', () => {
     }
   });
 
-  it('keeps externalized browser i18n-item-templates.json byte-identical to Node templates and preloaded in Node', () => {
+  it('preserves the shared Node template prefix and localizes browser extensions before loading them', () => {
     expect(hasOfficialItemTemplatesLoaded()).toBe(true);
     const pkgPath = path.resolve(process.cwd(), 'packages/i18n/src/officialItemTemplates.json');
     const pubPath = path.resolve(process.cwd(), 'apps/web/public/data/i18n-item-templates.json');
     if (fs.existsSync(pkgPath) && fs.existsSync(pubPath)) {
-      expect(fs.readFileSync(pubPath, 'utf8')).toBe(fs.readFileSync(pkgPath, 'utf8'));
+      const shared: string[][] = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+      const browser: string[][] = JSON.parse(fs.readFileSync(pubPath, 'utf8'));
+      expect(browser.slice(0, shared.length)).toEqual(shared);
+      for (const [en, cn, tw] of browser.slice(shared.length)) {
+        const sample = (line: string) => line.replace(/\{\d+\}/g, '15');
+        expect(localizeStatLine(sample(en!), 'zh-CN', 'poe2')).toBe(sample(cn!));
+        expect(localizeStatLine(sample(en!), 'zh-TW', 'poe2')).toBe(sample(tw!));
+      }
     }
   });
 });

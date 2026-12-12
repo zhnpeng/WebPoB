@@ -1,3 +1,4 @@
+import { resolvePoe2RenamedBaseName } from '@webpob/data';
 import { isOffHandWeaponSlot, isMainHandWeaponSlot } from '@webpob/core';
 import type { EquipmentSlotId, GameId } from '@webpob/core';
 import { lookupUniqueNameEnFromZh, resolveBaseItemName } from '@webpob/data';
@@ -213,7 +214,8 @@ export function resolveItemIcon(
   }
   const candidates = [item.baseName, item.baseNameZh, item.baseNameZhTw,
     ...(item.rarity === 'NORMAL' || item.rarity === 'MAGIC' ? [item.name, item.nameZh, item.nameZhTw] : [])];
-  const cleaned = candidates.filter((name): name is string => Boolean(name)).map(name => name.trim()
+  const canonicalCandidates = candidates.map(name => name && game === 'poe2' ? resolvePoe2RenamedBaseName(name) : name);
+  const cleaned = canonicalCandidates.filter((name): name is string => Boolean(name)).map(name => name.trim()
     .replace(/\s*\([^)]+\)\s*$/, '').replace(/^(?:(?:superior|runemastered|synthesised|fractured)\s+)+/i, ''));
   for (const clean of cleaned) { const icon = lookup(clean, 'base'); if (icon) return icon; }
   // Some current PoE 2 bases include Runemastered in their canonical name.

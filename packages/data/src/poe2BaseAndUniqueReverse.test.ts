@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
-import { registerBaseItems, resolveBaseItemName, type CompactBaseItemsPayload } from './baseItems.js';
+import { POE2_CN_BASE_ALIASES, registerBaseItems, resolveBaseItemName, type CompactBaseItemsPayload } from './baseItems.js';
+import { POE2_RENAMED_BASES_1_0 } from './poe2RenamedBases.js';
 import { registerLocaleOverlay, type LocaleOverlayPack } from './localeOverlay.js';
 import { instantiateUniqueItem, lookupUniqueNameEnFromZh, registerUniques, getUniquesForGame, type CompactUniquesPayload } from './uniques.js';
 
@@ -12,6 +13,32 @@ const read = <T>(file: string): T => JSON.parse(fs.readFileSync(path.join(dataDi
 describe('locale-aware base reverse indexing', () => {
   const bases = read<CompactBaseItemsPayload>('poe2-bases.json');
   const overlay = read<LocaleOverlayPack>('poe2-i18n-zh-TW.json');
+
+  it('keeps the 1.0 picker canonical while retaining historical EN/CN/TW imports', () => {
+    registerBaseItems(bases);
+    registerLocaleOverlay('poe2', 'zh-TW', overlay);
+    for (const [oldName, canonical] of Object.entries(POE2_RENAMED_BASES_1_0)) {
+      expect(bases.bases[oldName]).toBeUndefined();
+      expect(bases.bases[canonical]).toBeDefined();
+      expect(resolveBaseItemName(oldName, 'poe2')).toBe(canonical);
+      expect(resolveBaseItemName(overlay.bases[oldName]!, 'poe2')).toBe(canonical);
+    }
+    for (const [alias, canonical] of Object.entries(POE2_CN_BASE_ALIASES)) {
+      if (Object.values(POE2_RENAMED_BASES_1_0).includes(canonical)) {
+        expect(resolveBaseItemName(alias, 'poe2'), alias).toBe(canonical);
+      }
+    }
+    expect(resolveBaseItemName('Sturdy Runemastered Torment Jacket of the Fox', 'poe2')).toBe('Runemastered Torment Jacket');
+    expect(bases.bases['Reckoner Jacket']?.a).toEqual([0, 234, 72, 0]);
+    expect(bases.bases['Adorned Coat']?.a).toEqual([0, 451, 0, 0]);
+    expect(bases.bases["Scholar's Raiment"]?.a).toEqual([0, 0, 126, 0]);
+    expect(bases.bases['Aeonic Quarterstaff']?.w).toEqual([49, 82, 1.3, 10, 'Quarterstaff', 1]);
+    expect(bases.bases['Bladed Spear']?.w).toEqual([33, 62, 1.5, 5, 'Spear', 0]);
+    expect(bases.bases['Runemastered Torment Jacket']?.a).toEqual([0, 223, 68, 0]);
+    expect(bases.bases['Wooden Club']?.w).toEqual([6, 10, 1.45, 5, 'Mace', 0]);
+    expect(bases.bases['Massive Greathammer']?.w).toEqual([119, 161, 1.1, 5, 'Mace', 1]);
+    expect(bases.bases['Waxed Jacket']?.a).toEqual([0, 53, 25, 0]);
+  });
 
   it.each(['bases-first', 'overlay-first'] as const)('refreshes indexes in %s order', order => {
     const synthetic: CompactBaseItemsPayload = { game: 'poe2', count: 1, bases: {
