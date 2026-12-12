@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.7",
+      "tag": "v0.9.7",
+      "commit": "fddf9c9",
+      "deploymentId": "246314fe-92ae-427c-9ce2-12ccab6a6dfc",
+      "previewUrl": "https://246314fe.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Restore PoE 1 & PoE 2 Timeless Jewels (finder, LUT assets, R2 gateway, workshop & tooltips); add PoE 2 Pathfinder Acidic Concoction (1.0 & pre-1.0 isolation, Flammability ignite accumulation) and Toxic/Serrated/Penetrating Quiver updates",
+      "status": "active",
+      "deployedAt": "2026-12-12T14:23:47.093Z"
+    },
+    {
       "version": "0.9.6",
       "tag": "v0.9.6",
       "commit": "f1b0e02",
@@ -11,7 +22,7 @@
       "previewUrl": "https://efb9a266.webpob.pages.dev",
       "branch": "main",
       "notes": "PoE 2 (1.0) energy meta triggers, support-granted secondary skills, renamed bases/uniques/runes updates, minion/ailment balance sync, poe2db.tw share-link import, and legacy Timeless asset removal",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-12T07:37:05.541Z"
     },
     {
@@ -685,5 +696,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-12T07:37:05.541Z"
+  "updatedAt": "2026-12-12T14:23:47.093Z"
 }
