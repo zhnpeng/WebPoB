@@ -30,7 +30,7 @@ describe('official 1.0 rune names', () => {
 
 describe('full PoE 2 augment contract', () => {
   const names = Object.keys(JSON.parse(fs.readFileSync(runesJsonPath, 'utf8')).runes);
-  it('covers all 322 canonical dataset entries', () => expect(names).toHaveLength(322));
+  it('covers all 319 canonical dataset entries', () => expect(names).toHaveLength(319));
   it.each(names)('resolves CN, TW and English casing for %s', (name) => {
     const canonical = name.replace('Mjolner', 'Mjölner').replace('Horns of Bynden', 'Horns of Brynden');
     expect(resolvePoe2RuneNameToEn(getLocalizedPoe2RuneName(name, 'zh-CN'))).toBe(canonical);
@@ -125,12 +125,14 @@ describe('resolvePoe2RuneNameToEn (F9 complete CN/TW/suffix coverage for all 35 
 });
 
 describe('complete Legacy rune locale contract', () => {
-  it('provides all 76 official labels without Latin letters and canonicalizes spelling aliases', async () => {
+  it('provides official labels for all 74 active Legacy runes without Latin letters and canonicalizes spelling aliases', async () => {
     const { POE2_LEGACY_RUNE_LABELS, POE2_IDOL_ZH_TO_EN, lookupPoe2LegacyRuneName } = await import('./poe2RunesZh.js');
     const names = Object.keys(JSON.parse(fs.readFileSync(runesJsonPath, 'utf8')).runes)
       .filter(name => name.startsWith('Legacy of '));
-    expect(names).toHaveLength(76);
-    expect(Object.keys(POE2_LEGACY_RUNE_LABELS).sort()).toEqual(names.sort());
+    expect(names).toHaveLength(74);
+    for (const en of names) {
+      expect(en in POE2_LEGACY_RUNE_LABELS, en).toBe(true);
+    }
     const official = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../apps/web/public/data/poe2-i18n-zh-TW.json'), 'utf8')).bases;
     for (const en of names) {
       const canonical = en.replace('Mjolner', 'Mjölner').replace('Horns of Bynden', 'Horns of Brynden');
