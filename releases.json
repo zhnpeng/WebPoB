@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.5",
+      "tag": "v0.9.5",
+      "commit": "37f4938",
+      "deploymentId": "e5046304-95ab-480c-ab29-4429557eaf0e",
+      "previewUrl": "https://e5046304.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Full PoE 2 Weapon Set III support (slots, emerald passives, points bar, Allocation Order, strict 3-set calc isolation, upstream GetWeaponSetCount gating, 2 PoB2 v0.25.0 LuaJIT goldens, and lossless XML/share round-trip)",
+      "status": "active",
+      "deployedAt": "2026-12-12T00:48:52.362Z"
+    },
+    {
       "version": "0.9.4",
       "tag": "v0.9.4",
       "commit": "0091c6f",
@@ -11,7 +22,7 @@
       "previewUrl": "https://fad64733.webpob.pages.dev",
       "branch": "main",
       "notes": "Passive tree Allocation Order mode with topological repair & shareable #pob= links, expanded tree canvas workspace & Focus Mode (Issue #21), PoB 2 v0.25.0 parity (Archmage ManaCostBase + 9a094f8 LuaJIT golden, Pathfinder Path Seeker variants & native VariantOverride XML, numeric weaponSet=N compat), and Round 2 PoE 2 1.0 calculation engine fixes",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-11T16:57:49.641Z"
     },
     {
@@ -663,5 +674,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-11T16:57:49.641Z"
+  "updatedAt": "2026-12-12T00:48:52.362Z"
 }
