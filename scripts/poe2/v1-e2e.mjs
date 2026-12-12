@@ -358,7 +358,7 @@ export function poe2V1Definitions(adapter) {
       document.querySelector('[data-testid="skill-group-dps-badge"]'))`, 'imported Conduit skill identity and group DPS');
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="inspect-socketed-gem-btn"][data-gem-id="poe2_conduit"]')`, 'Inspect Conduit skill namespace');
     const gemText = await wait(cdp, `document.querySelector('[data-testid="engraving-detail-card"][data-gem-id="poe2_conduit"] h4')?.textContent`, 'Conduit gem title');
-    assert.equal(gemText, locale === 'en' ? 'Conduit' : locale === 'zh-CN' ? '陷阱导雷' : '陷阱導雷');
+    assert.equal(gemText, locale === 'en' ? 'Conduit' : locale === 'zh-CN' ? '能量连接' : '陷阱導雷');
     await inspect(cdp, `${locale} Conduit gem detail`, issues);
     await tab(cdp, viewport, locale, 'items');
     await wait(cdp, `Boolean(document.querySelector('[data-testid="equipment-slot-Ring 1"]'))`, 'imported ring slot');
@@ -366,7 +366,7 @@ export function poe2V1Definitions(adapter) {
     const expected = locale === 'en'
       ? ['+1 to Level of all Conduit Skills', 'Passives in radius of Conduit can be Allocated without being connected to your tree']
       : locale === 'zh-CN'
-        ? ['所有【陷阱导雷】技能等级 +1', '能量连接范围内的天赋无需连接天赋树即可配置']
+        ? ['所有【能量连接】技能等级 +1', '能量连接范围内的天赋无需连接天赋树即可配置']
         : ['所有【陷阱導雷】技能等級 +1', '能量連結範圍內的天賦無須連結天賦樹便進行配置'];
     await wait(cdp, `${JSON.stringify(expected)}.every(line => document.querySelector('main').innerText.includes(line))`, 'distinct skill-level and keystone-radius modifier translations');
     await inspect(cdp, `${locale} namespace item details`, issues);
