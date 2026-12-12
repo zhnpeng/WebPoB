@@ -73,25 +73,21 @@ describe('conservative worker coverage evidence', () => {
     expect(entry?.effective).toBe(`+${build.level} to maximum Life`);
   });
 
-  it.each(['poe1', 'poe2'] as const)('separates %s Timeless suppressed bases and actual generated text; labels structured/special routes', game => {
+  it.each(['poe1', 'poe2'] as const)('labels %s ineffective nodes, structured routes, keystones and attribute overrides', game => {
     const build = game === 'poe1' ? createSamplePoe1Build() : createSamplePoe2Build();
     const setup = runCalcSetup(build);
-    const nodes = [node(900001, ['Unknown base suppressed']), node(900002, ['Unknown structured description']), node(900003, ['Unknown keystone description'], 'keystone'), node(900004, ['+5 to any Attribute'])];
+    const nodes = [node(900001, ['Unknown ineffective node']), node(900002, ['Unknown structured description']), node(900003, ['Unknown keystone description'], 'keystone'), node(900004, ['+5 to any Attribute'])];
     setup.tree = { ...setup.tree, nodes: Object.fromEntries(nodes.map(n => [n.id, n])) };
     setup.activeTreeNodes = new Set(nodes.map(n => n.id));
     setup.allAllocatedNodeDefs = nodes.slice(1);
     setup.nodeOverrides = {};
     build.tree.attributeOverrides = { 900004: 'dex' };
-    setup.timelessEval = { ...setup.timelessEval, suppressedNodeIds: new Set([900001]), addedStatLines: [{ source: 'Timeless generated 900001', lines: ['+7 to Strength', 'Unknown generated effect'] }] };
     vi.spyOn(matcher, 'getStructuredPassiveMods').mockImplementation((_game, id) => id === 900002 ? { statCount: 1, mods: [{ name: 'Life', type: 'BASE', value: 5, flags: 0, keywordFlags: 0, source: 'Structured' }] } : null);
     const entries = coverageModule.collectBuildModCoverage(build, setup).details!.entries;
-    expect(entries.find(e => e.sourceId === 'tree:900001')).toMatchObject({ status: 'inactive', reason: 'timeless-suppressed-base' });
+    expect(entries.find(e => e.sourceId === 'tree:900001')).toMatchObject({ status: 'context-limited', reason: 'tree-route-unverified' });
     expect(entries.find(e => e.sourceId === 'tree:900002')).toMatchObject({ status: 'structured', parserStatus: 'unsupported' });
     expect(entries.find(e => e.sourceId === 'tree:900003')).toMatchObject({ status: 'special-route', parserStatus: 'unsupported' });
     expect(entries.find(e => e.sourceId === 'tree:900004')).toMatchObject({ original: '+5 to any Attribute', effective: '+5 to Dexterity' });
-    expect(entries.filter(e => e.reason === 'timeless-generated-text')).toHaveLength(2);
-    expect(entries.filter(e => e.reason === 'timeless-generated-text').every(e => e.textOrigin === 'generated')).toBe(true);
-    expect(entries.find(e => e.original === 'Unknown generated effect')).toMatchObject({ status: 'context-limited', parserStatus: 'unsupported' });
   });
 
   it('keeps tattoo override/base identity separate and does not conflate equal node names', () => {
@@ -128,7 +124,7 @@ describe('conservative worker coverage evidence', () => {
     expect(result.unparsedMods.some(e => e.text.includes('Bonded: 80%'))).toBe(false);
   });
 
-  it('uses actual class-option text and retains rune refresh originals; direct Timeless Mods are not invented as text', () => {
+  it('uses actual class-option text and retains rune refresh originals', () => {
     const build = createSamplePoe2Build();
     const setup = runCalcSetup(build);
     const base = node(900007, ['Unknown base class text']);
@@ -139,14 +135,12 @@ describe('conservative worker coverage evidence', () => {
     setup.nodeOverrides = {};
     setup.equippedItems = [{ slot: 'Ring 1', item: item('auditRune', ['Old rune text']) }];
     setup.expandPoe2LocalRunes = (_slot, raw) => ({ ...raw, explicits: ['+10 to maximum Life'] });
-    setup.timelessEval = { ...setup.timelessEval, addedStatLines: [], addedMods: [{ name: 'Life', type: 'BASE', value: 99, flags: 0, keywordFlags: 0, source: 'Direct Timeless Mod' }] };
     const result = coverageModule.collectBuildModCoverage(build, setup);
     expect(result.details!.entries.find(e => e.sourceId === 'tree:900007' && e.status !== 'inactive')).toMatchObject({ source: 'Effective class', original: '+12 to Strength' });
     expect(result.details!.entries.find(e => e.original === 'Unknown base class text')).toMatchObject({ status: 'inactive', reason: 'overridden-base' });
     expect(result.details!.entries.find(e => e.original === 'Old rune text')).toMatchObject({ status: 'context-limited', reason: 'rune-refresh-original' });
     expect(result.details!.entries.find(e => e.original === '+10 to maximum Life' && e.sourceId.includes('auditRune'))).toMatchObject({ textOrigin: 'effective' });
-    expect(result.details!.entries.some(e => e.source === 'Direct Timeless Mod')).toBe(false);
-    expect(result.details!.limitations).toContain('timeless-tattoo-radius-partial');
+    expect(result.details!.limitations).toContain('tattoo-radius-partial');
   });
 
   it.each([createSamplePoe1Build, createSamplePoe2Build])('leaves all combat and breakdown output identical with detail metadata removed (%#)', create => {

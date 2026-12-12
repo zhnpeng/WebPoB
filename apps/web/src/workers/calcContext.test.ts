@@ -151,14 +151,14 @@ describe("resolved worker data context", () => {
     build.tree.socketedJewels = {};
     const tree = { ...(game === 'poe1' ? POE1_TREE : POE2_TREE), game, version: build.tree.treeVersion, isOfficialFull: true };
     const loaded = { core, gems: true, tree };
-    const file = core.manifest!.games[game].timelessJewels!;
+    const file = core.manifest!.games[game].uniques!;
     const ordinary = resolveWorkerContext(build, loaded);
-    const timeless = resolveWorkerContext(build, loaded, [{ file, required: true, status: 'ready' }]);
-    expect(ordinary.status, JSON.stringify(ordinary.reasons)).toBe('ready'); expect(timeless.status, JSON.stringify(timeless.reasons)).toBe('ready');
-    expect(ordinary.dataRevision).toBe(timeless.dataRevision);
-    const output = { game, context: timeless } as CalcOutput;
+    const withExtra = resolveWorkerContext(build, loaded, [{ file, required: true, status: 'ready' }]);
+    expect(ordinary.status, JSON.stringify(ordinary.reasons)).toBe('ready'); expect(withExtra.status, JSON.stringify(withExtra.reasons)).toBe('ready');
+    expect(ordinary.dataRevision).toBe(withExtra.dataRevision);
+    const output = { game, context: withExtra } as CalcOutput;
     expect(verifiedOutputContext(output, build)).toBe(true);
-    timeless.assets.find(asset => asset.file === file)!.hash = 'conflicting-observation';
+    withExtra.assets.find(asset => asset.file === file)!.hash = 'conflicting-observation';
     expect(verifiedOutputContext(output, build)).toBe(false);
   });
   it.each(['大型星团珠宝', '大型星團珠寶', 'Voices', 'Megalomaniac'])('requires missing cluster metadata for %s', name => {
@@ -296,7 +296,7 @@ describe("resolved worker data context", () => {
       resolveWorkerContext(build, { core, tree, gems: true }),
     ).toMatchObject({ status: "partial", dataRevision: null });
   });
-  it("marks missing required datasets and unversioned Timeless/R2 dependencies partial", () => {
+  it("marks missing required datasets and unversioned extra dependencies partial", () => {
     const { build, tree, core } = fixture();
     core.matcher = false;
     expect(
@@ -305,7 +305,7 @@ describe("resolved worker data context", () => {
     core.matcher = true;
     expect(
       resolveWorkerContext(build, { core, tree, gems: true }, [
-        { file: "r2:gv/socket-1.bin", required: true, status: "ready" },
+        { file: "unversioned:synthetic/asset.bin", required: true, status: "ready" },
       ]),
     ).toMatchObject({ status: "partial", dataRevision: null });
   });

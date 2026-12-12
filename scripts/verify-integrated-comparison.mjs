@@ -104,7 +104,6 @@ export async function verifyIntegratedComparison({ cdp, viewport }) {
         if(mode==='unknown')output.context.dataRevision=null;
         if(mode==='mismatch')output.context.dataRevision='synthetic-negative-context';
         if(mode==='asset')output.context.assets=output.context.assets.filter(a=>!a.required);
-        if(mode==='r2'){output.context.status='partial';output.context.dataRevision=null;output.context.reasons=['DATA_REVISION_UNKNOWN'];}
         if(mode==='nonfinite')output.defence.life=NaN;
         if(mode==='overflow'){copy.outputs.baseline.defence.life=-Number.MAX_VALUE;output.defence.life=Number.MAX_VALUE;}
         if(mode==='delay'){probe.delayed++;delete output.context;setTimeout(()=>handler(new MessageEvent('message',{data:copy})),350);return;}
@@ -146,16 +145,6 @@ export async function verifyIntegratedComparison({ cdp, viewport }) {
       ['drawer', '[data-testid=drawer-candidate-open]'],
     ];
     const checked = [];
-    const staticTimeless = async () => {
-      const game = await cdp.evaluate('window.__WEBPOB_STATE__().build.game');
-      const name = game === 'poe1' ? 'Lethal Pride' : 'Heroic Tragedy';
-      const line = game === 'poe1' ? 'Commanded leadership over 10000 warriors under Kaom' : 'Remembrancing 421 songworthy deeds by the line of Vorana';
-      if (!await cdp.evaluate('Boolean(document.querySelector("[data-testid=item-compare-modal] textarea[rows=\\"4\\"]"))')) await click('[data-testid=candidate-paste-toggle]');
-      await input('[data-testid=item-compare-modal] textarea[rows="4"]', `Rarity: Unique\n${name}\nTimeless Jewel\n--------\n${line}\nHistoric`);
-      await click('[data-testid=candidate-parse]');
-      await wait('document.querySelector("[data-testid=item-compare-modal]")?.dataset.comparisonState === "ready"', 'static Timeless subset numeric pair');
-      assert.equal(await cdp.evaluate('(()=>{const b=window.__candidateProbe.batch.find(entry=>entry.key==="candidate").build;return Object.values(b.tree.socketedJewels).some(id=>b.items[id].name==='+JSON.stringify(name)+')})()'), true);
-    };
     for (const [entry, opener] of entries) {
       if (entry === 'flask') {
         // The row's second button is its existing active/off toggle. Exercise the
@@ -168,7 +157,6 @@ export async function verifyIntegratedComparison({ cdp, viewport }) {
       if (entry === 'drawer') await click('[data-testid=gear-summary-open]');
       await click(opener);
       await wait('document.querySelector("[data-testid=item-compare-modal]")?.dataset.comparisonState === "ready"', `${entry} actual verified pair`);
-      if (entry === 'jewel') await staticTimeless();
       assert.ok(await cdp.evaluate('document.querySelectorAll("[data-testid=candidate-delta]").length') > 0);
       assert.equal(await cdp.evaluate('document.querySelector("[data-testid=candidate-save]").disabled'), false);
       if (entry === 'equipment') {
@@ -190,7 +178,7 @@ export async function verifyIntegratedComparison({ cdp, viewport }) {
       await capture(`${entry}-verified`);
       const quality = '[data-testid=item-compare-modal] [data-candidate-quality]';
       let edit = 0;
-      for (const mode of ['missing', 'partial', 'unavailable', 'fallback', 'wrong-game', 'output-game', 'warning', 'unknown', 'mismatch', 'asset', 'r2', 'nonfinite', 'overflow']) {
+      for (const mode of ['missing', 'partial', 'unavailable', 'fallback', 'wrong-game', 'output-game', 'warning', 'unknown', 'mismatch', 'asset', 'nonfinite', 'overflow']) {
         await cdp.evaluate(`window.__candidateProbe.mode=${JSON.stringify(mode)}`);
         await input(quality, String(++edit));
         await wait('document.querySelector("[data-testid=item-compare-modal]")?.dataset.comparisonState === "error"', `${entry} ${mode} rejection`);
@@ -216,7 +204,6 @@ export async function verifyIntegratedComparison({ cdp, viewport }) {
       await wait('!document.querySelector("[data-testid=item-compare-modal]")', 'candidate Escape');
       await click(opener);
       await wait('document.querySelector("[data-testid=item-compare-modal]")?.dataset.comparisonState === "ready"', `${entry} reopen`);
-      if (entry === 'jewel') await staticTimeless();
       await key('Tab');
       assert.equal(await cdp.evaluate('document.querySelector("[data-testid=item-compare-modal]").contains(document.activeElement)'), true, 'candidate keyboard containment');
       const expectedBuild = await cdp.evaluate('window.__candidateProbe.batch.find(entry=>entry.key==="candidate").build');
@@ -245,7 +232,7 @@ export async function verifyIntegratedComparison({ cdp, viewport }) {
       }
       checked.push(entry);
     }
-    return { auditMounted: true, overviewIcons: true, actualWorkerPairs: checked, contextFaultsPerEntry: 13, lateCompletionRejected: true, stateRenderStable: true, previewSaveBuildAndMetricsEqual: true, inactiveFlaskActivated: true, staticTimelessComparedAndSaved: true };
+    return { auditMounted: true, overviewIcons: true, actualWorkerPairs: checked, contextFaultsPerEntry: 12, lateCompletionRejected: true, stateRenderStable: true, previewSaveBuildAndMetricsEqual: true, inactiveFlaskActivated: true };
   } finally {
     await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: installed.identifier });
   }

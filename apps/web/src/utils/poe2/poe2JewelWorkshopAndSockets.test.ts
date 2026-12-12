@@ -8,7 +8,6 @@ import { listPoe2JewelSocketEntries, isPoE2JewelItem } from './poe2JewelSockets'
 import { resolveJewelRadiusSpec } from '../jewelRadius';
 import { canAllocateDisconnectedNode } from '../passiveJumpAlloc';
 import { socketJewelInBuild } from '../itemBuildTransition';
-import { buildPoe2TimelessNodeAnnotations } from './poe2TimelessNodeTooltip';
 
 const hooks = vi.hoisted(() => ({ cursor: 0, slots: [] as unknown[] }));
 vi.mock('react', async original => ({
@@ -184,16 +183,6 @@ describe('PoE 2 jewel catalog, workshop contracts and sockets', () => {
     expect(resolveJewelRadiusSpec({ ...item, rarity: 'UNIQUE' }, 'poe2', tree, tree.nodes[2], new Set([36891]))?.outerRadius).toBe(1200);
   });
 
-  it.each([8, 12])('preserves +%i cluster attributes alongside +3 Tribute', amount => {
-    const { build, tree } = fixture();
-    tree.nodes[20] = { ...node(20, 'small', 300, 'Strength'), stats: [`+${amount} to Strength`] };
-    const item = jewel('Undying Hate', ['Glorifying the defilement of 100 souls in tribute to Amanamu', 'Passives in radius are Conquered by the Abyssals']);
-    build.items[item.id] = item; build.tree.socketedJewels = { 2: item.id };
-    const annotation = buildPoe2TimelessNodeAnnotations(build, tree).get(20);
-    expect(annotation?.mode).toBe('add'); expect(annotation?.stats).toContain('+3 to Tribute');
-    expect(annotation?.stats).not.toContain('+5 to Tribute');
-  });
-
   it('honors four XML variant choices over template body defaults', () => {
     const text = ['Rarity: UNIQUE', 'Heart of the Well', 'Diamond', 'Selected Variant: 1', 'Selected Alt Variant: 2', 'Selected Alt Variant Two: 3', 'Selected Alt Variant Three: 4', 'Implicits: 0', ...Array.from({ length: 8 }, (_, i) => `{variant:${i + 1}}+${i + 1} to Strength`)].join('\n');
     const item = parseItemText(text, undefined, 'poe2', { variant: 5, variantAlts: [6, 7, 8] });
@@ -251,13 +240,6 @@ describe('PoE 2 workshop interactions', () => {
     expect(lines).toHaveLength(4);
     for (const line of lines.slice(0, 2)) expect(POE2_HEART_PREFIXES).toContain(line.replace('{desecrated}', ''));
     for (const line of lines.slice(2)) expect(POE2_HEART_SUFFIXES).toContain(line.replace('{desecrated}', ''));
-  });
-  it('bounds Undying Hate seeds to 100..8000 in Traditional Chinese', () => {
-    store.setState({ locale: 'zh-TW' });
-    const modal = choose('Undying Hate');
-    const seed = find(modal, el => el.type === 'input' && el.props.type === 'number');
-    expect(seed?.props.min).toBe(100); expect(seed?.props.max).toBe(8000);
-    expect(byId(modal, 'poe2-workshop-kind').props.children.find((el: Element) => el.props.value === 'Undying Hate').props.children).toBe('不朽恨意');
   });
   it("exposes Zarokh's Gift (#11184) as an allocated Sinister socket when anointed on an equipped Amulet across locales", () => {
     const { tree, build } = fixture();

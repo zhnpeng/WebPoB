@@ -200,7 +200,6 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     focusLocalEs,
     usingShield,
     usingTwoHanded,
-    timelessEval,
     uniqueGearResult,
     preUniqueRes,
     keystonePoolResult,
@@ -245,12 +244,11 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   injectAttributeScaling(db, str, dex, int);
 
   const skipAllAttrInherent =
-    timelessEval.supremeOstentation || db.flag('NoAttributeBonuses') || db.flag('SupremeOstentation');
+    db.flag('NoAttributeBonuses') || db.flag('SupremeOstentation');
 
   if (
     ruleset.lifePerStrength > 0 &&
     !skipAllAttrInherent &&
-    !timelessEval.noStrLifeBonus &&
     !db.flag('NoStrLifeBonus')
   ) {
     const effLifePerStr = db.flag('StrLifeHalved')
@@ -300,7 +298,6 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   if (
     ruleset.accuracyPerDexterity > 0 &&
     !skipAllAttrInherent &&
-    !timelessEval.noDexAccuracyBonus &&
     !db.flag('NoDexAccuracyBonus')
   ) {
     db.addMod({ name: 'Accuracy', type: 'BASE', value: Math.floor(dex * ruleset.accuracyPerDexterity), flags: 0, keywordFlags: 0, source: `Dexterity (${dex})` });
@@ -319,7 +316,6 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   if (
     ruleset.manaPerIntelligence > 0 &&
     !skipAllAttrInherent &&
-    !timelessEval.noIntManaBonus &&
     !db.flag('NoIntManaBonus')
   ) {
     db.addMod({ name: 'Mana', type: 'BASE', value: Math.floor(int * ruleset.manaPerIntelligence), flags: 0, keywordFlags: 0, source: `Intelligence (${int})` });
@@ -527,16 +523,14 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     deferIronReflexes: true,
   });
   // Power of Purpose (80% of Maximum Mana converted to twice that much Armour)
-  if (timelessEval.powerOfPurpose) {
+  if (db.flag('PowerOfPurpose')) {
     const prePopMana = Math.round(db.calcStat('Mana').total);
-    const convertedMana = Math.round(
-      prePopMana * (timelessEval.powerOfPurpose.manaConvertedPct / 100),
-    );
+    const convertedMana = Math.round(prePopMana * 0.8);
     if (convertedMana > 0) {
       db.addMod({
         name: 'Armour',
         type: 'BASE',
-        value: convertedMana * timelessEval.powerOfPurpose.armourMultiplier,
+        value: convertedMana * 2,
         flags: 0,
         keywordFlags: 0,
         source: 'Power of Purpose (Mana -> Armour)',
@@ -544,7 +538,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       db.addMod({
         name: 'Mana',
         type: 'MORE',
-        value: -timelessEval.powerOfPurpose.manaConvertedPct,
+        value: -80,
         flags: 0,
         keywordFlags: 0,
         source: 'Power of Purpose',

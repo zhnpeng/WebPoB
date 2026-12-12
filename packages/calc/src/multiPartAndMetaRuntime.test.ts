@@ -9,10 +9,8 @@ import {
 } from '@webpob/core';
 import {
   getPoe2RunesData,
-  getTimelessJewelData,
   registerGemsData,
   registerPoe2RunesData,
-  registerTimelessJewelData,
   getGemsForGame,
 } from '@webpob/data';
 import { ModDB } from './modDb.js';
@@ -714,7 +712,7 @@ describe('multiPartAndMetaRuntime', () => {
     expect(computeSkillInstanceCountMultiplier(makeGemInst({ gemId: 'x', count: 4.6 }))).toBe(5);
   });
 
-  it('hydrates CompactSkillPartEntry into GemDefinition.parts and stores optional timeless/runes datasets', () => {
+  it('hydrates CompactSkillPartEntry into GemDefinition.parts and stores optional runes datasets', () => {
     const beforePoe2 = getGemsForGame('poe2');
     registerGemsData('poe2', {
       game: 'poe2',
@@ -749,14 +747,10 @@ describe('multiPartAndMetaRuntime', () => {
     expect(hydrated?.parts?.[1]?.levels?.[20]?.baseDamage?.Physical).toEqual([50, 100]);
     expect(beforePoe2.length).toBeGreaterThan(0);
 
-    registerTimelessJewelData('poe1', { game: 'poe1', version: '3_30', seeds: { 1234: {} } });
-    expect(getTimelessJewelData('poe1')?.version).toBe('3_30');
-
     registerPoe2RunesData({ version: '0_5', runes: { 'Perfect Mind Rune': { mana: 35 } } });
     expect(getPoe2RunesData()?.version).toBe('0_5');
 
     // Clean up test registries
-    registerTimelessJewelData('poe1', null);
     registerPoe2RunesData(null);
   });
 

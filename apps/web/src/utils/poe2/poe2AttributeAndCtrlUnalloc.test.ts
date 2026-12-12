@@ -5,15 +5,9 @@ import { createEmptyBuild, getTreeForGame, hydrateCompactTree, registerTreeData,
 import { calculateBuild } from '@webpob/calc';
 import { encodeBuildToPobCode, importBuildFromCode } from '@webpob/codec';
 import { createEmptyCalcOutput } from '../emptyCalcOutput';
-import type { TimelessNodeAnnotation } from '../timelessNodeTooltip';
 
 // Exercise the real canvas handlers and store together without mounting browser effects.
 const hooks = vi.hoisted(() => ({ cursor: 0, slots: [] as any[] }));
-const annotations = vi.hoisted(() => ({ value: null as Map<number, TimelessNodeAnnotation> | null }));
-vi.mock('../timelessNodeTooltip', async original => {
-  const actual = await original<typeof import('../timelessNodeTooltip')>();
-  return { ...actual, buildTimelessNodeAnnotations: (...args: Parameters<typeof actual.buildTimelessNodeAnnotations>) => annotations.value ?? actual.buildTimelessNodeAnnotations(...args) };
-});
 vi.mock('react', async original => ({
   ...await original<typeof import('react')>(),
   useState: (initial: any) => {
@@ -65,7 +59,7 @@ function seed(game: GameId = 'poe2'): Build {
   return build;
 }
 
-beforeEach(() => { annotations.value = null; seed(); });
+beforeEach(() => { seed(); });
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('selectable attribute display', () => {
@@ -376,24 +370,5 @@ describe('canvas allocation gestures and picker controls', () => {
     const after = store.getState().build;
     mouse(4, { metaKey: true });
     expect(store.getState().build).toBe(after);
-  });
-
-  it.each(['add', 'replace'] as const)('respects Timeless %s precedence on desktop tooltips and mobile choices', mode => {
-    annotations.value = new Map([[2, { jewelNodeId: 4, jewelType: "Synthetic Timeless", mode, jewelName: 'Synthetic Timeless', jewelNameZh: '测试珠宝', newNameEn: 'Tribute', newNameZh: '贡品', stats: ['+3 to Tribute'], statsZh: ['+3 贡品'] }]]);
-    store.setState({ locale: 'zh-CN' });
-    render();
-    canvas().props.onMouseMove({ currentTarget: surface, clientX: 540, clientY: 300 });
-    render();
-    const content = (node: any): string => Array.isArray(node) ? node.map(content).join(' ') : node && typeof node === 'object' ? content(node.props?.children) : String(node ?? '');
-    const tooltip = content(byId('tree-node-tooltip'));
-    expect(tooltip).toContain('+3 贡品');
-    if (mode === 'add') {
-      expect(tooltip).toContain('+10 力量');
-      expect(tooltip).toContain('永恒珠宝附加效果');
-    } else expect(tooltip).not.toContain('+10 力量');
-    vi.stubGlobal('window', { innerWidth: 390 });
-    mouse(2);
-    expect(Boolean(byId('mobile-attr-choice-str'))).toBe(mode === 'add');
-    expect(content(byId('mobile-node-detail-card'))).toContain('+3 贡品');
   });
 });

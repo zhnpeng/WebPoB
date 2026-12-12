@@ -250,12 +250,12 @@ describe("current-schema comparison and display", () => {
     a.tree.treeVersion = b.tree.treeVersion = "";
     expect(comparisonCompatibility(a, b)).toBe("tree");
   });
-  it("includes secondary ascendancy, tattoos/Timeless, full skill selectors, subsockets and inactive sets", () => {
+  it("includes secondary ascendancy, tattoos/jewel sockets, full skill selectors, subsockets and inactive sets", () => {
     const a = fixture(),
       b = structuredClone(a);
     b.secondaryAscendancyId = "bloodline_test";
     b.tree.nodeOverrides = { 1: { name: "Tattoo", stats: ["+5 to Strength"] } };
-    b.tree.socketedJewels = { 2: "timeless" };
+    b.tree.socketedJewels = { 2: "jewel-1" };
     Object.assign(b.skills[0]!.gems[0]!, {
       skillPart: 2,
       statSetIndex: 3,

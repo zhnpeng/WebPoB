@@ -11,7 +11,6 @@
  *   4. All weighted-sum & gear-drawer `statId`s exist in the official stats schema.
  *   5. `poe{1,2}-bases.json` have 100% zh-CN coverage & key endgame bases match official API `type`s.
  *   6. `poe{1,2}-uniques.json` have 0 invalid `(name, type)` pairs among Tencent-known uniques.
- *   7. PoE 1 Legion / Timeless Jewels (all 11 jewels, 23 active conqueror seed filters, 16 Militant Faith Devotion statIds).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -324,20 +323,6 @@ const REQUIRED_UNIQUES = {
   poe2: ['奇思妙想', '均衡之符', '智行之手', '抗衡黑暗', '无根之源', '信念的棱镜', '轰天雷', '禁域面容', '英雄的悲歌'],
 };
 
-const REQUIRED_POE1_TIMELESS_PAIRS = [
-  ['致命的骄傲', '永恒珠宝'],
-  ['残酷的约束', '永恒珠宝'],
-  ['好战的信仰', '永恒珠宝'],
-  ['优雅的狂妄', '永恒珠宝'],
-  ['英勇悲剧', '永恒珠宝'],
-  ['光彩夺目', '永恒珠宝'],
-  ['溃烂复仇', '凶残之凝珠宝'],
-  ['熄灭之握', '锐利之凝珠宝'],
-  ['噩兆统御', '安睡之凝珠宝'],
-  ['毁灭渴望', '苍白之凝珠宝'],
-  ['再造恶意', '聚合之凝珠宝'],
-];
-
 async function fetchJson(url) {
   const res = await fetch(url, { headers: { Accept: 'application/json' } });
   if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url}`);
@@ -477,52 +462,6 @@ async function verifyGame(game) {
     missingIconicUniques.length === 0,
     missingIconicUniques.length ? `missing: ${missingIconicUniques.join(', ')}` : `${REQUIRED_UNIQUES[game].length}/${REQUIRED_UNIQUES[game].length}`,
   );
-
-  // 7. PoE 1 Legion / Timeless Jewel Trade contract (all 11 jewels, 23 conquerors, 16 Devotion variants)
-  if (game === 'poe1') {
-    const missingTimelessPairs = REQUIRED_POE1_TIMELESS_PAIRS.filter(
-      ([name, type]) => !officialUniqueTypes.get(name)?.includes(type),
-    );
-    check(
-      'all 11 PoE 1 Timeless jewel (name, type) pairs exist verbatim in Tencent API',
-      missingTimelessPairs.length === 0,
-      missingTimelessPairs.length
-        ? `mismatched: ${missingTimelessPairs.map(([n, t]) => `${n}|${t}`).join(', ')}`
-        : `${REQUIRED_POE1_TIMELESS_PAIRS.length}/${REQUIRED_POE1_TIMELESS_PAIRS.length}`,
-    );
-
-    const timelessData = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'poe1-timeless-jewels.json'), 'utf8'));
-    const conquerorIds = [
-      ...timelessData.conquerorKeystones
-        .filter((c) => !c.legacy)
-        .map((c) => `explicit.pseudo_timeless_jewel_${String(c.conqueror).toLowerCase()}`),
-      'explicit.pseudo_timeless_jewel_zorath',
-    ];
-    const badConquerorStats = conquerorIds.filter((id) => {
-      const text = statTextById.get(id);
-      return !text || !text.includes('#');
-    });
-    check(
-      'all 23 PoE 1 Timeless conqueror seed statIds exist with numeric # slot in Tencent API',
-      badConquerorStats.length === 0 && conquerorIds.length === 23,
-      badConquerorStats.length
-        ? `invalid: ${badConquerorStats.join(', ')}`
-        : `${conquerorIds.length}/${conquerorIds.length}`,
-    );
-
-    const devotionVariants = timelessData.devotionVariants ?? [];
-    const badDevotionStats = devotionVariants.filter((v) => {
-      const text = statTextById.get(v.tradeStatId);
-      return !text || !text.includes('奉献');
-    });
-    check(
-      'all 16 Militant Faith Devotion tradeStatIds exist with 奉献 semantics in Tencent API',
-      badDevotionStats.length === 0 && devotionVariants.length === 16,
-      badDevotionStats.length
-        ? `invalid: ${badDevotionStats.map((v) => `${v.id}:${v.tradeStatId}`).join(', ')}`
-        : `${devotionVariants.length}/${devotionVariants.length}`,
-    );
-  }
 }
 
 try {

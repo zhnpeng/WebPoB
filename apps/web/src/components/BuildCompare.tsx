@@ -144,9 +144,9 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
     ),
     tree: uiText(
       locale,
-      "天赋、纹身、覆盖与永恒珠宝插槽",
-      "Tree, tattoos, overrides and Timeless sockets",
-      "天賦、紋身、覆寫與永恆珠寶插槽",
+      "天赋、纹身、覆盖与珠宝插槽",
+      "Tree, tattoos, overrides and jewel sockets",
+      "天賦、紋身、覆寫與珠寶插槽",
     ),
     skills: uiText(
       locale,

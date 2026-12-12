@@ -20,7 +20,6 @@
       "bases": "poe1-bases.json",
       "uniques": "poe1-uniques.json",
       "clusters": "poe1-clusters.json",
-      "timelessJewels": "poe1-timeless-jewels.json",
       "statMatcher": "poe1-stat-matcher.json",
       "passiveMods": "poe1-passive-mods.json",
       "ascendancyArt": "ascendancy-art.json",
@@ -43,7 +42,6 @@
       "gems": "poe2-gems.json",
       "bases": "poe2-bases.json",
       "uniques": "poe2-uniques.json",
-      "timelessJewels": "poe2-timeless-jewels.json",
       "runes": "poe2-runes.json",
       "statMatcher": "poe2-stat-matcher.json",
       "passiveMods": "poe2-passive-mods.json",
@@ -1755,7 +1753,6 @@
     "poe1-i18n-zh-TW.json": "29a6bcdaa7",
     "poe1-passive-mods.json": "8893032edc",
     "poe1-stat-matcher.json": "a7817b7805",
-    "poe1-timeless-jewels.json": "72cbab4091",
     "poe1-tree-3_22.json": "bb767f120a",
     "poe1-tree-3_25.json": "7c421531cd",
     "poe1-tree-3_26.json": "62720e72b4",
@@ -1815,7 +1812,6 @@
     "poe2-passive-mods.json": "9e87048f6b",
     "poe2-runes.json": "8fe4a71cf6",
     "poe2-stat-matcher.json": "f58a6219db",
-    "poe2-timeless-jewels.json": "33785c3585",
     "poe2-tree-0_1.json": "4f2db43571",
     "poe2-tree-0_2.json": "09258c1751",
     "poe2-tree-0_3.json": "5192483664",
@@ -1833,11 +1829,6 @@
     "sprites/poe2-oils.png": "9d28f5114e",
     "sprites/poe2-skills-active.jpg": "e3a8dd0575",
     "sprites/poe2-skills-inactive.jpg": "720d4894e9",
-    "sprites/poe2-tree-sprites.json": "1a01a2f794",
-    "timeless/poe1-brutal-restraint.bin": "33e976e588",
-    "timeless/poe1-elegant-hubris.bin": "f674233a1f",
-    "timeless/poe1-heroic-tragedy.bin": "457f6e9dde",
-    "timeless/poe1-lethal-pride.bin": "454210fde0",
-    "timeless/poe1-militant-faith.bin": "f8572f5d3a"
+    "sprites/poe2-tree-sprites.json": "1a01a2f794"
   }
 }
