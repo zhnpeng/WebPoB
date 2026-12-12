@@ -1,5 +1,29 @@
 [
   {
+    "version": "0.9.6",
+    "date": "2026-12-12",
+    "notes": {
+      "zh-CN": [
+        "【PoE 2（1.0）技能与触发计算补全】补全能量类元技能（如闪避时施放、元素祈愿等）的充能阈值、触发频率与能量保留计算；修正彗星基础施法时间；支持辅助宝石附带的衍生技能筛选（如魔力耀斑、魔力爆发、扇动烈焰等）与总 DPS 汇总；区分普通「闪电」与传奇装备附带「闪电」的冷却表现",
+        "【PoE 2（1.0）装备、传奇与符文数据更新】同步 1.0 重命名基底兼容、新增传奇装备与固定插槽布局，修正符文与灵魂核心在不同装备部位及高效果倍率下的词缀解析与导入去重，补全简繁中文译文",
+        "【PoE 2（1.0）召唤物与异常状态平衡同步】更新幽魂/伴侣保留值表、巨力银拳与骷髅巨兽属性，以及 1.0 流血、中毒、点燃的基础持续时间与伤害系数，并补全相关天赋词缀解析",
+        "【分享链接扩展与资源精简】新增支持直接导入 `poe2db.tw` 构筑分享链接；移除永恒珠宝离线资源包，整体加载体积缩减约 6 MB"
+      ],
+      "zh-TW": [
+        "【PoE 2（1.0）技能與觸發計算補全】補全能量類元技能（如閃避時施放、元素祈願等）的充能上限、觸發頻率與能量保留計算；修正彗星基礎施放時間；支援輔助寶石附帶的衍生技能篩選（如魔力耀斑、魔力爆發、扇動烈焰等）與總 DPS 彙整；區分一般「雷彈」與傳奇裝備附帶「雷彈」的冷卻表現",
+        "【PoE 2（1.0）裝備、傳奇與符文資料更新】同步 1.0 更名基底相容、新增傳奇裝備與固定插槽配置，修正符文與靈魂核心在不同裝備部位及高效果倍率下的詞綴解析與匯入去重，補全簡繁中文譯文",
+        "【PoE 2（1.0）召喚物與異常狀態平衡同步】更新幽魂／夥伴保留值表、巨力銀拳與骷髏巨獸屬性，以及 1.0 流血、中毒、點燃的基礎持續時間與傷害係數，並補全相關天賦詞綴解析",
+        "【分享連結擴充與資源精簡】新增支援直接匯入 `poe2db.tw` 構筑分享連結；移除永恆珠寶離線資源包，整體載入體積縮減約 6 MB"
+      ],
+      "en": [
+        "PoE 2 (1.0) Meta Triggers & Support-Granted Skills: added Energy threshold, trigger rate, and Energy Retention calculations for Meta skills (Cast on Dodge, Elemental Invocation, etc.); corrected Comet base cast time; enabled compatibility-filtered secondary skills granted by supports (Mana Flare, Mana Burst, Fan The Flames, etc.) with unified Full DPS aggregation; separated normal Lightning Bolt from the unique-granted cooldown variant",
+        "PoE 2 (1.0) Bases, Uniques & Runes Update: synced 1.0 renamed base compatibility, new uniques with explicit socket layouts, slot-specific Soul Core and high-multiplier rune resolution/deduplication, and updated EN/CN/TW item wording",
+        "PoE 2 (1.0) Minions & Ailments Balance Sync: updated Spectre/Companion reservation values, Mighty Silverfist and Skeletal Brute stats, 1.0 Bleed/Poison/Ignite base durations and magnitudes, and matching passive modifier parsing",
+        "Share Links & Bundle Optimization: added direct `poe2db.tw` build share-link import support and removed legacy Timeless Jewel offline asset packs (~6 MB smaller bundle)"
+      ]
+    }
+  },
+  {
     "version": "0.9.5",
     "date": "2026-12-12",
     "notes": {
