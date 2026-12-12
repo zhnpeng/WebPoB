@@ -44,129 +44,218 @@ const SOCKETABLE_BASE_SLOTS = new Set<string>([
 
 /** Minimal built-in fallback used only before `/data/poe2-runes.json` finishes loading. */
 const FALLBACK_POE2_RUNES: Readonly<Record<string, Record<string, DatasetRuneSubEntry>>> = {
-  'Desert Rune': {
-    armour: { type: 'Rune', lines: ['+14% to Fire Resistance'], bonded: ['+20 to maximum Life', '+20 to maximum Mana'], levelReq: 15 },
-    wand: { type: 'Rune', lines: ['Gain 8% of Damage as Extra Fire Damage'], levelReq: 15 },
-    staff: { type: 'Rune', lines: ['Gain 8% of Damage as Extra Fire Damage'], levelReq: 15 },
-    weapon: { type: 'Rune', localMod: true, isLocalBaked: true, lines: ['Adds 7 to 11 Fire Damage'], levelReq: 15 },
+  "Desert Rune": {
+    "armour": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+14% to Fire Resistance"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 15},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Gain 14% of Damage as Extra Fire Damage"], "bonded": ["30% increased Ignite Magnitude"], "levelReq": 15},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Gain 14% of Damage as Extra Fire Damage"], "bonded": ["30% increased Ignite Magnitude"], "levelReq": 15},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": true, "lines": ["Adds 7 to 11 Fire Damage"], "bonded": ["30% increased Ignite Magnitude"], "levelReq": 15},
   },
-  'Greater Desert Rune': {
-    armour: { type: 'Rune', lines: ['+18% to Fire Resistance'], bonded: ['+20 to maximum Life', '+20 to maximum Mana'], levelReq: 30 },
-    wand: { type: 'Rune', lines: ['Gain 10% of Damage as Extra Fire Damage'], levelReq: 30 },
-    staff: { type: 'Rune', lines: ['Gain 10% of Damage as Extra Fire Damage'], levelReq: 30 },
-    weapon: { type: 'Rune', localMod: true, isLocalBaked: true, lines: ['Adds 13 to 16 Fire Damage'], levelReq: 30 },
+  "Greater Desert Rune": {
+    "armour": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+18% to Fire Resistance"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 30},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Gain 16% of Damage as Extra Fire Damage"], "bonded": ["30% increased Ignite Magnitude"], "levelReq": 30},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Gain 16% of Damage as Extra Fire Damage"], "bonded": ["30% increased Ignite Magnitude"], "levelReq": 30},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": true, "lines": ["Adds 13 to 16 Fire Damage"], "bonded": ["30% increased Ignite Magnitude"], "levelReq": 30},
   },
-  'Glacial Rune': {
-    armour: { type: 'Rune', lines: ['+14% to Cold Resistance'], bonded: ['+20 to maximum Life', '+20 to maximum Mana'], levelReq: 15 },
-    wand: { type: 'Rune', lines: ['Gain 8% of Damage as Extra Cold Damage'], levelReq: 15 },
-    staff: { type: 'Rune', lines: ['Gain 8% of Damage as Extra Cold Damage'], levelReq: 15 },
-    weapon: { type: 'Rune', localMod: true, isLocalBaked: true, lines: ['Adds 6 to 10 Cold Damage'], levelReq: 15 },
+  "Glacial Rune": {
+    "armour": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+14% to Cold Resistance"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 15},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Gain 14% of Damage as Extra Cold Damage"], "bonded": ["30% increased Freeze Buildup"], "levelReq": 15},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Gain 14% of Damage as Extra Cold Damage"], "bonded": ["30% increased Freeze Buildup"], "levelReq": 15},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": true, "lines": ["Adds 6 to 10 Cold Damage"], "bonded": ["30% increased Freeze Buildup"], "levelReq": 15},
   },
-  'Greater Glacial Rune': {
-    armour: { type: 'Rune', lines: ['+18% to Cold Resistance'], bonded: ['+20 to maximum Life', '+20 to maximum Mana'], levelReq: 30 },
-    wand: { type: 'Rune', lines: ['Gain 10% of Damage as Extra Cold Damage'], levelReq: 30 },
-    staff: { type: 'Rune', lines: ['Gain 10% of Damage as Extra Cold Damage'], levelReq: 30 },
-    weapon: { type: 'Rune', localMod: true, isLocalBaked: true, lines: ['Adds 9 to 15 Cold Damage'], levelReq: 30 },
+  "Greater Glacial Rune": {
+    "armour": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+18% to Cold Resistance"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 30},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Gain 16% of Damage as Extra Cold Damage"], "bonded": ["30% increased Freeze Buildup"], "levelReq": 30},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Gain 16% of Damage as Extra Cold Damage"], "bonded": ["30% increased Freeze Buildup"], "levelReq": 30},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": true, "lines": ["Adds 9 to 15 Cold Damage"], "bonded": ["30% increased Freeze Buildup"], "levelReq": 30},
   },
-  'Storm Rune': {
-    armour: { type: 'Rune', lines: ['+14% to Lightning Resistance'], bonded: ['+20 to maximum Life', '+20 to maximum Mana'], levelReq: 15 },
-    wand: { type: 'Rune', lines: ['Gain 8% of Damage as Extra Lightning Damage'], levelReq: 15 },
-    staff: { type: 'Rune', lines: ['Gain 8% of Damage as Extra Lightning Damage'], levelReq: 15 },
-    weapon: { type: 'Rune', localMod: true, isLocalBaked: true, lines: ['Adds 1 to 20 Lightning Damage'], levelReq: 15 },
+  "Storm Rune": {
+    "armour": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+14% to Lightning Resistance"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 15},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Gain 14% of Damage as Extra Lightning Damage"], "bonded": ["30% increased Magnitude of Shock you inflict"], "levelReq": 15},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Gain 14% of Damage as Extra Lightning Damage"], "bonded": ["30% increased Magnitude of Shock you inflict"], "levelReq": 15},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": true, "lines": ["Adds 1 to 20 Lightning Damage"], "bonded": ["30% increased Magnitude of Shock you inflict"], "levelReq": 15},
   },
-  'Greater Storm Rune': {
-    armour: { type: 'Rune', lines: ['+18% to Lightning Resistance'], bonded: ['+20 to maximum Life', '+20 to maximum Mana'], levelReq: 30 },
-    wand: { type: 'Rune', lines: ['Gain 10% of Damage as Extra Lightning Damage'], levelReq: 30 },
-    staff: { type: 'Rune', lines: ['Gain 10% of Damage as Extra Lightning Damage'], levelReq: 30 },
-    weapon: { type: 'Rune', localMod: true, isLocalBaked: true, lines: ['Adds 1 to 30 Lightning Damage'], levelReq: 30 },
+  "Greater Storm Rune": {
+    "armour": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+18% to Lightning Resistance"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 30},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Gain 16% of Damage as Extra Lightning Damage"], "bonded": ["30% increased Magnitude of Shock you inflict"], "levelReq": 30},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Gain 16% of Damage as Extra Lightning Damage"], "bonded": ["30% increased Magnitude of Shock you inflict"], "levelReq": 30},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": true, "lines": ["Adds 1 to 30 Lightning Damage"], "bonded": ["30% increased Magnitude of Shock you inflict"], "levelReq": 30},
   },
-  'Iron Rune': {
-    armour: { type: 'Rune', localMod: true, isLocalBaked: true, lines: ['16% increased Armour, Evasion and Energy Shield'], levelReq: 15 },
-    wand: { type: 'Rune', lines: ['25% increased Spell Damage'], levelReq: 15 },
-    staff: { type: 'Rune', lines: ['25% increased Spell Damage'], levelReq: 15 },
-    weapon: { type: 'Rune', localMod: true, isLocalBaked: true, lines: ['16% increased Physical Damage'], levelReq: 15 },
+  "Iron Rune": {
+    "armour": {"type": "Rune", "localMod": true, "isLocalBaked": true, "lines": ["16% increased Armour, Evasion and Energy Shield"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 15},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["40% increased Spell Damage"], "bonded": ["15% increased Immobilisation Buildup"], "levelReq": 15},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["40% increased Spell Damage"], "bonded": ["15% increased Immobilisation Buildup"], "levelReq": 15},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": true, "lines": ["16% increased Physical Damage"], "bonded": ["20% increased effect of Fully Broken Armour"], "levelReq": 15},
   },
-  'Greater Iron Rune': {
-    armour: { type: 'Rune', localMod: true, isLocalBaked: true, lines: ['18% increased Armour, Evasion and Energy Shield'], levelReq: 30 },
-    wand: { type: 'Rune', lines: ['30% increased Spell Damage'], levelReq: 30 },
-    staff: { type: 'Rune', lines: ['30% increased Spell Damage'], levelReq: 30 },
-    weapon: { type: 'Rune', localMod: true, isLocalBaked: true, lines: ['18% increased Physical Damage'], levelReq: 30 },
+  "Greater Iron Rune": {
+    "armour": {"type": "Rune", "localMod": true, "isLocalBaked": true, "lines": ["18% increased Armour, Evasion and Energy Shield"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 30},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["50% increased Spell Damage"], "bonded": ["15% increased Immobilisation Buildup"], "levelReq": 30},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["50% increased Spell Damage"], "bonded": ["15% increased Immobilisation Buildup"], "levelReq": 30},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": true, "lines": ["18% increased Physical Damage"], "bonded": ["20% increased effect of Fully Broken Armour"], "levelReq": 30},
   },
-  'Perfect Iron Rune': {
-    armour: { type: 'Rune', localMod: true, isLocalBaked: true, lines: ['20% increased Armour, Evasion and Energy Shield'], bonded: ['+20 to maximum Life', '+20 to maximum Mana'], levelReq: 50 },
-    wand: { type: 'Rune', lines: ['35% increased Spell Damage'], bonded: ['Break Armour on Critical Hit with Spells equal to 12% of Physical Damage dealt'], levelReq: 50 },
-    staff: { type: 'Rune', lines: ['35% increased Spell Damage'], bonded: ['Break Armour on Critical Hit with Spells equal to 12% of Physical Damage dealt'], levelReq: 50 },
-    weapon: { type: 'Rune', localMod: true, isLocalBaked: true, lines: ['20% increased Physical Damage'], bonded: ['20% increased effect of Fully Broken Armour'], levelReq: 50 },
+  "Perfect Iron Rune": {
+    "armour": {"type": "Rune", "localMod": true, "isLocalBaked": true, "lines": ["20% increased Armour, Evasion and Energy Shield"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 50},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["60% increased Spell Damage"], "bonded": ["15% increased Immobilisation Buildup"], "levelReq": 50},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["60% increased Spell Damage"], "bonded": ["15% increased Immobilisation Buildup"], "levelReq": 50},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": true, "lines": ["20% increased Physical Damage"], "bonded": ["20% increased effect of Fully Broken Armour"], "levelReq": 50},
   },
-  'Body Rune': {
-    armour: { type: 'Rune', lines: ['+45 to maximum Life'], levelReq: 15 },
-    wand: { type: 'Rune', lines: ['+40 to maximum Energy Shield'], levelReq: 15 },
-    staff: { type: 'Rune', lines: ['+40 to maximum Energy Shield'], levelReq: 15 },
-    weapon: { type: 'Rune', localMod: true, lines: ['Leeches 4% of Physical Damage as Life'], levelReq: 15 },
+  "Body Rune": {
+    "armour": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+60 to maximum Life"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 15},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+45 to maximum Energy Shield"], "bonded": ["5% increased maximum Life"], "levelReq": 15},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+45 to maximum Energy Shield"], "bonded": ["5% increased maximum Life"], "levelReq": 15},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": false, "lines": ["Leeches 6% of Physical Damage as Life"], "bonded": ["5% increased maximum Life"], "levelReq": 15},
   },
-  'Greater Body Rune': {
-    armour: { type: 'Rune', lines: ['+60 to maximum Life'], levelReq: 30 },
-    wand: { type: 'Rune', lines: ['+50 to maximum Energy Shield'], levelReq: 30 },
-    staff: { type: 'Rune', lines: ['+50 to maximum Energy Shield'], levelReq: 30 },
-    weapon: { type: 'Rune', localMod: true, lines: ['Leeches 5% of Physical Damage as Life'], levelReq: 30 },
+  "Greater Body Rune": {
+    "armour": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+75 to maximum Life"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 30},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+60 to maximum Energy Shield"], "bonded": ["5% increased maximum Life"], "levelReq": 30},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+60 to maximum Energy Shield"], "bonded": ["5% increased maximum Life"], "levelReq": 30},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": false, "lines": ["Leeches 7% of Physical Damage as Life"], "bonded": ["5% increased maximum Life"], "levelReq": 30},
   },
-  'Mind Rune': {
-    armour: { type: 'Rune', lines: ['+30 to maximum Mana'], levelReq: 15 },
-    wand: { type: 'Rune', lines: ['+60 to maximum Mana'], levelReq: 15 },
-    staff: { type: 'Rune', lines: ['+60 to maximum Mana'], levelReq: 15 },
-    weapon: { type: 'Rune', localMod: true, lines: ['Leeches 3% of Physical Damage as Mana'], levelReq: 15 },
+  "Mind Rune": {
+    "armour": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+30 to maximum Mana"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 15},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+60 to maximum Mana"], "bonded": ["5% increased maximum Mana"], "levelReq": 15},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+60 to maximum Mana"], "bonded": ["5% increased maximum Mana"], "levelReq": 15},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": false, "lines": ["Leeches 6% of Physical Damage as Mana"], "bonded": ["5% increased maximum Mana"], "levelReq": 15},
   },
-  'Greater Mind Rune': {
-    armour: { type: 'Rune', lines: ['+40 to maximum Mana'], levelReq: 30 },
-    wand: { type: 'Rune', lines: ['+75 to maximum Mana'], levelReq: 30 },
-    staff: { type: 'Rune', lines: ['+75 to maximum Mana'], levelReq: 30 },
-    weapon: { type: 'Rune', localMod: true, lines: ['Leeches 4% of Physical Damage as Mana'], levelReq: 30 },
+  "Greater Mind Rune": {
+    "armour": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+40 to maximum Mana"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 30},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+75 to maximum Mana"], "bonded": ["5% increased maximum Mana"], "levelReq": 30},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+75 to maximum Mana"], "bonded": ["5% increased maximum Mana"], "levelReq": 30},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": false, "lines": ["Leeches 7% of Physical Damage as Mana"], "bonded": ["5% increased maximum Mana"], "levelReq": 30},
   },
-  'Soul Core of Tacati': {
-    armour: { type: 'SoulCore', lines: ['+11% to Chaos Resistance'], levelReq: 35 },
-    weapon: { type: 'SoulCore', lines: ['15% chance to Poison on Hit'], levelReq: 35 },
+  "Soul Core of Tacati": {
+    "armour": {"type": "SoulCore", "localMod": false, "isLocalBaked": false, "lines": ["+13% to Chaos Resistance"], "levelReq": 0},
+    "weapon": {"type": "SoulCore", "localMod": false, "isLocalBaked": false, "lines": ["25% increased Magnitude of Poison you inflict"], "levelReq": 0},
   },
-  'Soul Core of Citaqualotl': {
-    armour: { type: 'SoulCore', lines: ['+5% to all Elemental Resistances'], levelReq: 35 },
-    weapon: { type: 'SoulCore', lines: ['30% increased Elemental Damage with Attacks'], levelReq: 35 },
+  "Soul Core of Citaqualotl": {
+    "armour": {"type": "SoulCore", "localMod": false, "isLocalBaked": false, "lines": ["+6% to all Elemental Resistances"], "levelReq": 0},
+    "weapon": {"type": "SoulCore", "localMod": false, "isLocalBaked": false, "lines": ["40% increased Elemental Damage with Attacks"], "levelReq": 0},
   },
-  'Soul Core of Jiquani': {
-    armour: { type: 'SoulCore', lines: ['2% increased maximum Life'], levelReq: 35 },
-    weapon: { type: 'SoulCore', lines: ['Recover 2% of Life on Kill'], levelReq: 35 },
+  "Soul Core of Jiquani": {
+    "body armour": {"type": "SoulCore", "localMod": false, "isLocalBaked": false, "lines": ["5% increased maximum Life"], "limit": 1, "levelReq": 0},
+    "weapon": {"type": "SoulCore", "localMod": false, "isLocalBaked": false, "lines": ["Recover 5% of maximum Life on Kill"], "limit": 1, "levelReq": 0},
   },
-  'Soul Core of Zalatl': {
-    armour: { type: 'SoulCore', lines: ['2% increased maximum Mana'], levelReq: 35 },
-    weapon: { type: 'SoulCore', lines: ['Recover 2% of Mana on Kill'], levelReq: 35 },
+  "Soul Core of Zalatl": {
+    "helmet": {"type": "SoulCore", "localMod": false, "isLocalBaked": false, "lines": ["5% increased maximum Mana"], "limit": 1, "levelReq": 0},
+    "weapon": {"type": "SoulCore", "localMod": false, "isLocalBaked": false, "lines": ["Recover 4% of maximum Mana on Kill"], "limit": 1, "levelReq": 0},
   },
-  'Soul Core of Azcapa': {
-    armour: { type: 'SoulCore', lines: ['10% increased Rarity of Items found'], levelReq: 35 },
-    weapon: { type: 'SoulCore', lines: ['+15 to Spirit'], levelReq: 35 },
-    caster: { type: 'SoulCore', lines: ['+15 to Spirit'], levelReq: 35 },
-    sceptre: { type: 'SoulCore', lines: ['+15 to Spirit'], levelReq: 35 },
+  "Soul Core of Azcapa": {
+    "gloves": {"type": "SoulCore", "localMod": false, "isLocalBaked": false, "lines": ["10% increased Quantity of Gold Dropped by Slain Enemies"], "levelReq": 0},
+    "weapon": {"type": "SoulCore", "localMod": false, "isLocalBaked": false, "lines": ["+15 to Spirit"], "levelReq": 0},
   },
-  'Soul Core of Topotante': {
-    armour: { type: 'SoulCore', lines: ['15% increased Elemental Ailment Threshold'], levelReq: 35 },
-    weapon: { type: 'SoulCore', lines: ['Attacks with this Weapon Penetrate 15% Elemental Resistances'], levelReq: 35 },
+  "Soul Core of Topotante": {
+    "boots": {"type": "SoulCore", "localMod": false, "isLocalBaked": false, "lines": ["25% reduced Effect of Non-Damaging Ailments on you"], "limit": 1, "levelReq": 0},
+    "weapon": {"type": "SoulCore", "localMod": true, "isLocalBaked": false, "lines": ["Attacks with this Weapon Penetrate 25% Elemental Resistances"], "limit": 1, "levelReq": 0},
   },
-  'Soul Core of Quipolatl': {
-    armour: { type: 'SoulCore', lines: ['10% reduced Slowing Potency of Debuffs on You'], levelReq: 35 },
-    weapon: { type: 'SoulCore', lines: ['5% increased Attack Speed'], levelReq: 35 },
+  "Soul Core of Quipolatl": {
+    "boots": {"type": "SoulCore", "localMod": false, "isLocalBaked": false, "lines": ["15% reduced Slowing Potency of Debuffs on You"], "limit": 1, "levelReq": 0},
+    "weapon": {"type": "SoulCore", "localMod": true, "isLocalBaked": true, "lines": ["5% increased Attack Speed"], "limit": 1, "levelReq": 0},
   },
-  'Soul Core of Ticaba': {
-    armour: { type: 'SoulCore', lines: ['Hits against you have 10% reduced Critical Damage Bonus'], levelReq: 35 },
-    weapon: { type: 'SoulCore', lines: ['+12% to Critical Damage Bonus'], levelReq: 35 },
+  "Soul Core of Ticaba": {
+    "body armour": {"type": "SoulCore", "localMod": false, "isLocalBaked": false, "lines": ["Hits against you have 50% reduced Critical Damage Bonus"], "limit": 1, "levelReq": 0},
+    "shield": {"type": "SoulCore", "localMod": false, "isLocalBaked": false, "lines": ["Hits against you have 50% reduced Critical Damage Bonus"], "limit": 1, "levelReq": 0},
+    "weapon": {"type": "SoulCore", "localMod": true, "isLocalBaked": false, "lines": ["+5% to Critical Damage Bonus"], "limit": 1, "levelReq": 0},
   },
-  'Soul Core of Puhuarte': {
-    armour: { type: 'SoulCore', lines: ['+1% to maximum Fire Resistance'], levelReq: 35 },
-    weapon: { type: 'SoulCore', lines: ['30% increased chance to Ignite'], levelReq: 35 },
+  "Soul Core of Puhuarte": {
+    "gloves": {"type": "SoulCore", "localMod": false, "isLocalBaked": false, "lines": ["+2% to Maximum Fire Resistance"], "limit": 1, "levelReq": 0},
+    "weapon": {"type": "SoulCore", "localMod": false, "isLocalBaked": false, "lines": ["40% increased Ignite Magnitude"], "limit": 1, "levelReq": 0},
   },
-  'Soul Core of Tzamoto': {
-    armour: { type: 'SoulCore', lines: ['+1% to maximum Cold Resistance'], levelReq: 35 },
-    weapon: { type: 'SoulCore', lines: ['20% increased Freeze Buildup'], levelReq: 35 },
+  "Soul Core of Tzamoto": {
+    "helmet": {"type": "SoulCore", "localMod": false, "isLocalBaked": false, "lines": ["+2% to Maximum Cold Resistance"], "limit": 1, "levelReq": 0},
+    "weapon": {"type": "SoulCore", "localMod": false, "isLocalBaked": false, "lines": ["60% increased Freeze Buildup"], "limit": 1, "levelReq": 0},
   },
-  'Soul Core of Xopec': {
-    armour: { type: 'SoulCore', lines: ['+1% to maximum Lightning Resistance'], levelReq: 35 },
-    weapon: { type: 'SoulCore', lines: ['30% increased chance to Shock'], levelReq: 35 },
+  "Soul Core of Xopec": {
+    "boots": {"type": "SoulCore", "localMod": false, "isLocalBaked": false, "lines": ["+2% to Maximum Lightning Resistance"], "limit": 1, "levelReq": 0},
+    "weapon": {"type": "SoulCore", "localMod": false, "isLocalBaked": false, "lines": ["25% increased Magnitude of Shock you inflict"], "limit": 1, "levelReq": 0},
+  },
+  "Lesser Desert Rune": {
+    "armour": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+10% to Fire Resistance"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 0},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Gain 12% of Damage as Extra Fire Damage"], "bonded": ["30% increased Ignite Magnitude"], "levelReq": 0},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Gain 12% of Damage as Extra Fire Damage"], "bonded": ["30% increased Ignite Magnitude"], "levelReq": 0},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": true, "lines": ["Adds 4 to 6 Fire Damage"], "bonded": ["30% increased Ignite Magnitude"], "levelReq": 0},
+  },
+  "Lesser Glacial Rune": {
+    "armour": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+10% to Cold Resistance"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 0},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Gain 12% of Damage as Extra Cold Damage"], "bonded": ["30% increased Freeze Buildup"], "levelReq": 0},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Gain 12% of Damage as Extra Cold Damage"], "bonded": ["30% increased Freeze Buildup"], "levelReq": 0},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": true, "lines": ["Adds 3 to 5 Cold Damage"], "bonded": ["30% increased Freeze Buildup"], "levelReq": 0},
+  },
+  "Lesser Storm Rune": {
+    "armour": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+10% to Lightning Resistance"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 0},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Gain 12% of Damage as Extra Lightning Damage"], "bonded": ["30% increased Magnitude of Shock you inflict"], "levelReq": 0},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Gain 12% of Damage as Extra Lightning Damage"], "bonded": ["30% increased Magnitude of Shock you inflict"], "levelReq": 0},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": true, "lines": ["Adds 1 to 10 Lightning Damage"], "bonded": ["30% increased Magnitude of Shock you inflict"], "levelReq": 0},
+  },
+  "Lesser Iron Rune": {
+    "armour": {"type": "Rune", "localMod": true, "isLocalBaked": true, "lines": ["14% increased Armour, Evasion and Energy Shield"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 0},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["25% increased Spell Damage"], "bonded": ["15% increased Immobilisation Buildup"], "levelReq": 0},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["25% increased Spell Damage"], "bonded": ["15% increased Immobilisation Buildup"], "levelReq": 0},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": true, "lines": ["14% increased Physical Damage"], "bonded": ["20% increased effect of Fully Broken Armour"], "levelReq": 0},
+  },
+  "Lesser Body Rune": {
+    "armour": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+30 to maximum Life"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 0},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+30 to maximum Energy Shield"], "bonded": ["5% increased maximum Life"], "levelReq": 0},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+30 to maximum Energy Shield"], "bonded": ["5% increased maximum Life"], "levelReq": 0},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": false, "lines": ["Leeches 5% of Physical Damage as Life"], "bonded": ["5% increased maximum Life"], "levelReq": 0},
+  },
+  "Lesser Mind Rune": {
+    "armour": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+20 to maximum Mana"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 0},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+45 to maximum Mana"], "bonded": ["5% increased maximum Mana"], "levelReq": 0},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+45 to maximum Mana"], "bonded": ["5% increased maximum Mana"], "levelReq": 0},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": false, "lines": ["Leeches 5% of Physical Damage as Mana"], "bonded": ["5% increased maximum Mana"], "levelReq": 0},
+  },
+  "Lesser Stone Rune": {
+    "armour": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+50 to Stun and Ailment Threshold"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 0},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Add 10% of maximum Energy Shield to your Stun Threshold"], "bonded": ["30% increased Immobilisation Buildup"], "levelReq": 0},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Add 10% of maximum Energy Shield to your Stun Threshold"], "bonded": ["30% increased Immobilisation Buildup"], "levelReq": 0},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": false, "lines": ["Causes 20% increased Stun Buildup"], "bonded": ["40% increased Damage against Immobilised Enemies"], "levelReq": 0},
+  },
+  "Greater Stone Rune": {
+    "armour": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+110 to Stun and Ailment Threshold"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 30},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Add 14% of maximum Energy Shield to your Stun Threshold"], "bonded": ["30% increased Immobilisation Buildup"], "levelReq": 30},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Add 14% of maximum Energy Shield to your Stun Threshold"], "bonded": ["30% increased Immobilisation Buildup"], "levelReq": 30},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": false, "lines": ["Causes 40% increased Stun Buildup"], "bonded": ["40% increased Damage against Immobilised Enemies"], "levelReq": 30},
+  },
+  "Perfect Body Rune": {
+    "armour": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+90 to maximum Life"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 50},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+75 to maximum Energy Shield"], "bonded": ["5% increased maximum Life"], "levelReq": 50},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+75 to maximum Energy Shield"], "bonded": ["5% increased maximum Life"], "levelReq": 50},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": false, "lines": ["Leeches 8% of Physical Damage as Life"], "bonded": ["5% increased maximum Life"], "levelReq": 50},
+  },
+  "Perfect Desert Rune": {
+    "armour": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+22% to Fire Resistance"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 50},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Gain 18% of Damage as Extra Fire Damage"], "bonded": ["30% increased Ignite Magnitude"], "levelReq": 50},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Gain 18% of Damage as Extra Fire Damage"], "bonded": ["30% increased Ignite Magnitude"], "levelReq": 50},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": true, "lines": ["Adds 17 to 20 Fire Damage"], "bonded": ["30% increased Ignite Magnitude"], "levelReq": 50},
+  },
+  "Perfect Glacial Rune": {
+    "armour": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+22% to Cold Resistance"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 50},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Gain 18% of Damage as Extra Cold Damage"], "bonded": ["30% increased Freeze Buildup"], "levelReq": 50},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Gain 18% of Damage as Extra Cold Damage"], "bonded": ["30% increased Freeze Buildup"], "levelReq": 50},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": true, "lines": ["Adds 16 to 20 Cold Damage"], "bonded": ["30% increased Freeze Buildup"], "levelReq": 50},
+  },
+  "Perfect Mind Rune": {
+    "armour": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+50 to maximum Mana"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 50},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+90 to maximum Mana"], "bonded": ["5% increased maximum Mana"], "levelReq": 50},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+90 to maximum Mana"], "bonded": ["5% increased maximum Mana"], "levelReq": 50},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": false, "lines": ["Leeches 8% of Physical Damage as Mana"], "bonded": ["5% increased maximum Mana"], "levelReq": 50},
+  },
+  "Perfect Stone Rune": {
+    "armour": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+140 to Stun and Ailment Threshold"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 50},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Add 16% of maximum Energy Shield to your Stun Threshold"], "bonded": ["30% increased Immobilisation Buildup"], "levelReq": 50},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Add 16% of maximum Energy Shield to your Stun Threshold"], "bonded": ["30% increased Immobilisation Buildup"], "levelReq": 50},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": false, "lines": ["Causes 50% increased Stun Buildup"], "bonded": ["40% increased Damage against Immobilised Enemies"], "levelReq": 50},
+  },
+  "Perfect Storm Rune": {
+    "armour": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+22% to Lightning Resistance"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 50},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Gain 18% of Damage as Extra Lightning Damage"], "bonded": ["30% increased Magnitude of Shock you inflict"], "levelReq": 50},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Gain 18% of Damage as Extra Lightning Damage"], "bonded": ["30% increased Magnitude of Shock you inflict"], "levelReq": 50},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": true, "lines": ["Adds 1 to 40 Lightning Damage"], "bonded": ["30% increased Magnitude of Shock you inflict"], "levelReq": 50},
+  },
+  "Stone Rune": {
+    "armour": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["+80 to Stun and Ailment Threshold"], "bonded": ["+20 to maximum Life", "+20 to maximum Mana"], "levelReq": 15},
+    "staff": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Add 12% of maximum Energy Shield to your Stun Threshold"], "bonded": ["30% increased Immobilisation Buildup"], "levelReq": 15},
+    "wand": {"type": "Rune", "localMod": false, "isLocalBaked": false, "lines": ["Add 12% of maximum Energy Shield to your Stun Threshold"], "bonded": ["30% increased Immobilisation Buildup"], "levelReq": 15},
+    "weapon": {"type": "Rune", "localMod": true, "isLocalBaked": false, "lines": ["Causes 30% increased Stun Buildup"], "bonded": ["40% increased Damage against Immobilised Enemies"], "levelReq": 15},
   },
 };
 
@@ -678,7 +767,7 @@ export function resolvePoe2RuneCandidateKeys(
     if (impersonated === 'martial weapon') {
       keys.push('weapon', 'martial weapon wand or staff');
     } else if (impersonated === 'buckler') {
-      keys.push('buckler', 'shield');
+      keys.push('buckler or targe', 'buckler', 'shield');
     } else if (impersonated === 'wand' || impersonated === 'staff') {
       keys.push(impersonated, 'caster', 'martial weapon wand or staff');
     } else if (impersonated === 'sceptre') {
@@ -695,8 +784,8 @@ export function resolvePoe2RuneCandidateKeys(
   else if (slot === 'Boots') keys.push('boots');
   else if (isOffHandWeaponSlot(slot)) {
     if (/\bfocus\b/.test(baseLower)) keys.push('focus');
-    else if (/\bbuckler\b/.test(baseLower)) keys.push('buckler', 'shield');
-    else if (armour || /\bshield\b/.test(baseLower)) keys.push('shield');
+    else if (catalogBase?.craftTags?.includes('buckler') || /\b(?:buckler|targe)\b/i.test(item.baseName)) keys.push('buckler or targe', 'buckler', 'shield');
+    else if (armour || /\bshield\b/.test(baseLower)) keys.push('non-parrying shields', 'shield');
   }
 
   if (/\bsceptre\b/.test(baseLower) || slotCategory === 'sceptre') {

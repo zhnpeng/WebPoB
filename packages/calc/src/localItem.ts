@@ -352,7 +352,12 @@ function getItemAugmentSlotTypes(item: Item): { broad: string; specific: string;
   }
   const slot = (item.slotType ?? '').toLowerCase();
   const base = item.baseName.toLowerCase();
-  const resolvedWeapon = item.weaponStats ?? getBaseItemStats(item.baseName, 0, 'poe2')?.weapon;
+  const catalogBase = getBaseItemStats(item.baseName, 0, 'poe2');
+  const casterType = catalogBase?.itemType?.toLowerCase();
+  if (casterType === 'wand' || /\b(?:wand|runic fork)\b/.test(base)) return { broad: 'caster', specific: 'wand', extraSpecifics: ['martial weapon wand or staff'] };
+  if (casterType === 'staff' || /\bstaff\b/.test(base)) return { broad: 'caster', specific: 'staff', extraSpecifics: ['martial weapon wand or staff'] };
+  if (casterType === 'sceptre' || /\bsceptre\b/.test(base)) return { broad: 'caster', specific: 'sceptre' };
+  const resolvedWeapon = item.weaponStats ?? catalogBase?.weapon;
   if (resolvedWeapon) {
     const wt = (resolvedWeapon.weaponType ?? '').toLowerCase();
     if (wt.includes('wand') || /\bwand\b/.test(base)) return { broad: 'weapon', specific: 'wand' };
@@ -383,8 +388,8 @@ function getItemAugmentSlotTypes(item: Item): { broad: string; specific: string;
     return { broad: 'armour', specific: 'boots' };
   }
   if (/\b(?:focus)\b/.test(base)) return { broad: 'armour', specific: 'focus' };
-  if (/\b(?:buckler)\b/.test(base)) return { broad: 'armour', specific: 'buckler' };
-  if (/\b(?:shield|targe)\b/.test(base)) return { broad: 'armour', specific: 'shield' };
+  if (/\b(?:buckler|targe)\b/.test(base)) return { broad: 'armour', specific: 'buckler', extraSpecifics: ['buckler or targe', 'shield'] };
+  if (/\b(?:shield|targe)\b/.test(base)) return { broad: 'armour', specific: 'shield', extraSpecifics: ['non-parrying shields'] };
   if (/\bquiver\b/.test(base)) return { broad: 'quiver', specific: 'quiver' };
   return { broad: 'armour', specific: slot || 'armour' };
 }
@@ -491,7 +496,7 @@ function applyPoe2SocketedAugmentBonuses(
   // `{rune}` lines in PoB XML are always unscaled raw augment lines (`Item.lua:2218-2228`).
   // Note: `itemParser.ts` strips `{enchant}{rune}` tags from `item.implicits`, so also check `item.rawText`!
   if (runeNames.length === 0) {
-    if (augmentEffectPct <= 0) {
+    if (augmentEffectPct + runeEffectPct + soulCoreEffectPct <= 0) {
       return { implicits: [...implicits], explicits: [...explicits] };
     }
     const rawRuneNormalized = new Set<string>();
@@ -502,8 +507,10 @@ function applyPoe2SocketedAugmentBonuses(
         if (norm) rawRuneNormalized.add(norm);
       }
     }
-    const mult = 1 + augmentEffectPct / 100;
+    const mult = 1 + (augmentEffectPct + Math.max(runeEffectPct, soulCoreEffectPct)) / 100;
+    const settled = new Set((item.rawText ?? '').split(/\r?\n/).filter(l => /\{enchant\}\{rune\}/i.test(l)).map(l => normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim()).toLowerCase()));
     const scaledImps = implicits.map((rawLine) => {
+      if (/\{enchant\}\{rune\}/i.test(rawLine) || settled.has(normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim()).toLowerCase())) return rawLine;
       const clean = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
       const isRuneLine =
         /\{rune\}/i.test(rawLine) || (clean.length > 0 && rawRuneNormalized.has(clean.toLowerCase()));
@@ -615,7 +622,9 @@ function applyPoe2SocketedAugmentBonuses(
       }
     }
 
+    const settled = new Set((item.rawText ?? '').split(/\r?\n/).filter(l => /\{enchant\}\{rune\}/i.test(l)).map(l => normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim()).toLowerCase()));
     const scaleIfUnscaled = (rawLine: string): string => {
+      if (/\{enchant\}\{rune\}/i.test(rawLine) || settled.has(normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim()).toLowerCase())) return rawLine;
       const clean = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
       const isBonded = /^Bonded\s*:/i.test(clean);
       const key = `${isBonded ? '1' : '0'}:${normalizeBondedTemplate(clean)}`;

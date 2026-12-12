@@ -1,3 +1,4 @@
+import { refreshPoe2ItemRunesFromDataset } from './poe2/poe2RuneRuntime.js';
 /** Aura candidate discovery, equipped-item hooks and pre-pass buff activation. */
 import {
   getWeaponSetNodeIds,
@@ -728,6 +729,10 @@ export function buildInactiveWeaponSetGemBonusDb(
   if (mainSourceItem) sourceEquipped.push({ slot: mainSlot, item: mainSourceItem });
   if (offSourceItem && allowOffHandWithTwoHander) {
     sourceEquipped.push({ slot: offSlot, item: offSourceItem });
+  }
+
+  if (build.game === 'poe2') {
+    for (const entry of sourceEquipped) entry.item = refreshPoe2ItemRunesFromDataset(entry.item, getPoe2RunesData());
   }
 
   const allowBonded =

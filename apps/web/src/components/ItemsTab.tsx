@@ -12,7 +12,7 @@ import {
   listBaseItemsForGame,
   type CompactUniqueEntry,
 } from '@webpob/data';
-import { parseItemText } from '@webpob/codec';
+import { formatItemToPobText, parseItemText } from '@webpob/codec';
 import type { RankedUniqueUpgrade } from '@webpob/calc';
 import {
   POE2_SPLIT_PERSONALITY_VARIANTS,
@@ -465,6 +465,14 @@ export function ItemsTab() {
     const item = build.game === 'poe2' && entry.en === 'Split Personality' && !entry.variants?.length
       ? createPoe2SplitPersonalityItem((variantId ?? 'Warrior') as Poe2SplitPersonalityClassId)
       : instantiateUniqueItem(build.game, entry, 20, variantId);
+    // Resolve catalog ranges before granted-skill discovery (e.g. Level (1-20) Sand Blink).
+    if (build.game === 'poe2') {
+      const rolled = parseItemText(formatItemToPobText(item, 'poe2'), item.id, 'poe2');
+      if (rolled) {
+        item.implicits = rolled.implicits;
+        item.explicits = rolled.explicits;
+      }
+    }
     if (entry.s === 'Jewel') {
       const targetJewelSocket = findCompatibleTargetJewelSocket(item);
       if (targetJewelSocket) {

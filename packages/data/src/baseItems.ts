@@ -1,4 +1,5 @@
 import type { ArmourBaseStats, EquipmentSlotId, GameId, WeaponBaseStats } from '@webpob/core';
+import { POE2_RENAMED_BASES_1_0, resolvePoe2RenamedBaseName } from './poe2RenamedBases.js';
 import { toSimplifiedZh } from '@webpob/i18n';
 import { getLocaleOverlay } from './localeOverlay.js';
 import { fetchVersionedDataJson, loadDataManifest } from './manifestResolver.js';
@@ -68,6 +69,65 @@ export const BASE_ITEM_STATS: Record<string, BaseItemStatsEntry> = {
 
 /** CN client base names, shared by imports and Desktop PoB exports. */
 export const POE2_CN_BASE_ALIASES: Readonly<Record<string, string>> = {
+  // Historical client names remain import aliases after 1.0 removed their base entries.
+  "铠装背心": "Adorned Coat",
+  "裝甲背心": "Adorned Coat",
+  "虔心束衣": "Umbral Garb",
+  "虔誠裝束": "Umbral Garb",
+  "锁环外套": "Belted Coat",
+  "鎖甲外套": "Belted Coat",
+  "嵌板之衣": "Scholar's Raiment",
+  "鎧甲之衣": "Scholar's Raiment",
+  "符文铠装背心": "Runeforged Adorned Coat",
+  "符鍛裝甲背心": "Runeforged Adorned Coat",
+  "符文虔心束衣": "Runeforged Umbral Garb",
+  "符鍛虔誠裝束": "Runeforged Umbral Garb",
+  "符文锁环外套": "Runeforged Belted Coat",
+  "符鍛鎖甲外套": "Runeforged Belted Coat",
+  "符文嵌板之衣": "Runeforged Scholar's Raiment",
+  "符鍛鎧甲之衣": "Runeforged Scholar's Raiment",
+  "符文惩罚者护甲": "Runeforged Overclad Armour",
+  "符鍛處刑者護甲": "Runeforged Overclad Armour",
+  "符文磨难外衣": "Runeforged Reckoner Jacket",
+  "符鍛苦難外衣": "Runeforged Reckoner Jacket",
+  "符文师匠铠装背心": "Runemastered Adorned Coat",
+  "符煉裝甲背心": "Runemastered Adorned Coat",
+  "符文师匠启迪长袍": "Runemastered Arcane Raiment",
+  "符煉啟蒙長袍": "Runemastered Arcane Raiment",
+  "符文师匠嵌板之衣": "Runemastered Scholar's Raiment",
+  "符煉鎧甲之衣": "Runemastered Scholar's Raiment",
+  "惩罚者护甲": "Overclad Armour",
+  "處刑者護甲": "Overclad Armour",
+  "磨难外衣": "Reckoner Jacket",
+  "苦難外衣": "Reckoner Jacket",
+  "符文钢趾靴": "Runeforged Studded Boots",
+  "符鍛鐵趾長靴": "Runeforged Studded Boots",
+  "符文师匠钢趾靴": "Runemastered Studded Boots",
+  "符煉鐵趾長靴": "Runemastered Studded Boots",
+  "钢趾靴": "Studded Boots",
+  "鐵趾長靴": "Studded Boots",
+  "高雅法器": "Attuned Focus",
+  "玛格思法器": "Oracular Focus",
+  "瑪格思法器": "Oracular Focus",
+  "堂皇护手": "Destroyer Mitts",
+  "宏偉長手套": "Destroyer Mitts",
+  "符文堂皇护手": "Runeforged Destroyer Mitts",
+  "符鍛宏偉長手套": "Runeforged Destroyer Mitts",
+  "覆甲帽": "Plumed Cap",
+  "裝甲便帽": "Plumed Cap",
+  "符文覆甲帽": "Runeforged Plumed Cap",
+  "符鍛裝甲便帽": "Runeforged Plumed Cap",
+  "符文师匠覆甲帽": "Runemastered Plumed Cap",
+  "符煉裝甲便帽": "Runemastered Plumed Cap",
+  "虔信权杖": "Chronal Sceptre",
+  "敬神權杖": "Chronal Sceptre",
+  "剑刃长矛": "Bladed Spear",
+  "劍刃長矛": "Bladed Spear",
+  "鬼灵长杖": "Druidic Staff",
+  "狡詐長杖": "Druidic Staff",
+  "腾龙节杖": "Aeonic Quarterstaff",
+  "蠕蟲細杖": "Aeonic Quarterstaff",
+
   圣礼束衣: 'Sacramental Robe',
   圣礼长袍: 'Sacramental Robe',
   邪恶束衣: 'Vile Robe',
@@ -113,7 +173,6 @@ export const POE2_CN_BASE_ALIASES: Readonly<Record<string, string>> = {
   精锐巨盔: 'Elite Greathelm',
   毒蝰帽: 'Viper Cap',
   部族之面: 'Tribal Mask',
-  覆甲帽: 'Armoured Cap',
   烁金头冠: 'Gold Circlet',
   // Body Armour
   恢弘盛装: 'Grand Regalia',
@@ -378,6 +437,7 @@ export function refreshBaseItemLocaleIndex(game: GameId): void {
     ...(game === 'poe2' ? POE2_NON_EQUIPMENT_BASES : []),
   ]);
   const add = (index: BaseNameIndex, alias: string, en: string) => {
+    if (game === 'poe2') en = resolvePoe2RenamedBaseName(en);
     const key = alias.trim();
     if (!key) return;
     const list = index.get(key) ?? [];
@@ -412,6 +472,9 @@ export function refreshBaseItemLocaleIndex(game: GameId): void {
     for (const [alias, names] of index) for (const en of names) addCandidate(alias, en);
   }
   for (const en of known) addCandidate(en, en);
+  if (game === 'poe2') {
+    for (const [oldName, canonical] of Object.entries(POE2_RENAMED_BASES_1_0)) addCandidate(oldName, canonical);
+  }
   const candidates: Array<readonly [string, string[]]> = [...grouped.entries()].map(
     ([alias, names]) => [alias, names.sort()] as const,
   );
@@ -421,7 +484,7 @@ export function refreshBaseItemLocaleIndex(game: GameId): void {
 
 /** Resolve exact EN, official TW, and CN names before considering Magic affixes. */
 export function resolveBaseItemName(baseName: string, game: GameId, itemClassHint?: string): string | undefined {
-  const name = baseName.trim();
+  const name = game === 'poe2' ? resolvePoe2RenamedBaseName(baseName) : baseName.trim();
   if (!name) return undefined;
   if (!baseNameCatalogCache[game]) refreshBaseItemLocaleIndex(game);
   const { known, candidates } = baseNameCatalogCache[game]!;
@@ -460,6 +523,12 @@ export function resolveBaseItemName(baseName: string, game: GameId, itemClassHin
     const inner = resolveBaseItemName(runic[2]!, game, itemClassHint);
     const enhanced = `${/师匠|炼/.test(runic[1]!) ? 'Runemastered' : 'Runeforged'} ${inner}`;
     if (known.has(enhanced)) return enhanced;
+    // Some enhanced bases retain their old name even when the ordinary base was renamed.
+    const prefix = /师匠|炼/.test(runic[1]!) ? 'Runemastered' : 'Runeforged';
+    for (const [oldName, canonical] of Object.entries(POE2_RENAMED_BASES_1_0)) {
+      const historicalEnhanced = `${prefix} ${oldName}`;
+      if (canonical === inner && known.has(historicalEnhanced)) return historicalEnhanced;
+    }
   }
   for (const [alias, matchedCanonicals] of candidates) {
     const source = name.includes(alias) ? name : simplified.includes(alias) ? simplified : charmName;
@@ -582,6 +651,7 @@ export function getBaseItemStats(
   quality = 0,
   game: GameId = 'poe1',
 ): BaseItemStatsEntry | undefined {
+  if (game === 'poe2') baseName = resolvePoe2RenamedBaseName(baseName);
   const entry =
     dynamicBases[game][baseName] ??
     (loadedBasesFlag[game] ? undefined : BASE_ITEM_STATS[baseName]);

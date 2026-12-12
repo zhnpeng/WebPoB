@@ -9,9 +9,48 @@ import {
   type Mod,
 } from '@webpob/core';
 import { getBaseItemStats, resolvePoe2RuneNameToEn } from '@webpob/data';
+import { normalizeStatLineToEn } from '@webpob/i18n';
 import { scaleStatLineNumeric } from '../jewelAndTreeSetup.js';
 import { mkMod, stripPobTags } from '../timelessRuntimeHelpers.js';
 export type Poe2RuneSlotCategory = 'weapon' | 'caster' | 'sceptre' | 'armour';
+
+/** Replace exported rune lines with current dataset effects, including wrapped PoB lines. */
+export function refreshPoe2ItemRunesFromDataset(
+  item: Item,
+  dataset: import('@webpob/core').Poe2RunesDataset | null | undefined,
+): Item {
+  if (!dataset?.runes || !item.rawText || !/\{rune\}/i.test(item.rawText)) return item;
+  const names = [...item.rawText.matchAll(/^\s*Rune\s*[:：]\s*(.+?)\s*$/gim)]
+    .map(m => resolvePoe2RuneNameToEn(m[1]!.trim())).filter(n => n && !/^none$/i.test(n));
+  const known = new Set(Object.keys(dataset.runes).map(n => n.toLowerCase()));
+  if (!names.length || !names.every(n => known.has(n.toLowerCase()))) return item;
+  const clean = (line: string) => normalizeStatLineToEn(line.replace(/\{[^}]*\}/g, '').trim()).toLowerCase();
+  const groups: string[] = [];
+  const retained: string[] = [];
+  let pending = '';
+  const dangling = /\b(?:for|per|between|while|among|with|from|into|of|to|an|or|and|is|are|as|than|their|your|if|when|until|without|containing)$/i;
+  for (const line of item.rawText.split(/\r?\n/)) {
+    const tagged = /\{rune\}/i.test(line);
+    const body = line.replace(/\{[^}]*\}/g, '').trim();
+    if (pending && body && (tagged || !/^\w+\s*:/.test(body)) && (dangling.test(pending) || /^[a-z]/.test(body))) {
+      pending += ` ${body}`;
+      continue;
+    }
+    if (pending) { groups.push(pending); pending = ''; }
+    if (tagged) pending = body;
+    else retained.push(line);
+  }
+  if (pending) groups.push(pending);
+  const counts = new Map<string, number>();
+  for (const line of groups) counts.set(clean(line), (counts.get(clean(line)) ?? 0) + 1);
+  const implicits = item.implicits.filter(line => {
+    const key = clean(line), count = counts.get(key) ?? 0;
+    if (!count) return true;
+    counts.set(key, count - 1);
+    return false;
+  });
+  return { ...item, implicits, rawText: retained.join('\n'), __poe2RunesRefreshed: true } as Item;
+}
 
 export interface Poe2RuneEntry {
   stats: string[];
@@ -64,388 +103,376 @@ export interface EvaluatePoe2UnbakedRunesOptions {
  * Built-in canonical PoE 2 Rune (Lesser / Standard / Greater / Perfect) and Soul Core catalog.
  */
 export const POE2_RUNE_CATALOG: Readonly<Record<string, Poe2RuneDef>> = {
-  // --- Elemental Resistance / Elemental Damage Runes ---
-  'lesser desert rune': {
-    name: 'Lesser Desert Rune',
-    armour: { stats: ['+10% to Fire Resistance'] },
-    weapon: { stats: ['Adds 4 to 7 Fire Damage to Attacks'] },
+  "lesser desert rune": {
+    "name": "Lesser Desert Rune",
+    "armour": {"stats": ["+10% to Fire Resistance"]},
+    "weapon": {"stats": ["Adds 4 to 6 Fire Damage"], "isLocalDefenceOrPhys": true},
+    "caster": {"stats": ["Gain 12% of Damage as Extra Fire Damage"]},
   },
-  'desert rune': {
-    name: 'Desert Rune',
-    armour: { stats: ['+12% to Fire Resistance'] },
-    weapon: { stats: ['Adds 7 to 11 Fire Damage to Attacks'] },
+  "desert rune": {
+    "name": "Desert Rune",
+    "armour": {"stats": ["+14% to Fire Resistance"]},
+    "weapon": {"stats": ["Adds 7 to 11 Fire Damage"], "isLocalDefenceOrPhys": true},
+    "caster": {"stats": ["Gain 14% of Damage as Extra Fire Damage"]},
   },
-  'greater desert rune': {
-    name: 'Greater Desert Rune',
-    armour: { stats: ['+14% to Fire Resistance'] },
-    weapon: { stats: ['Adds 11 to 18 Fire Damage to Attacks'] },
+  "greater desert rune": {
+    "name": "Greater Desert Rune",
+    "armour": {"stats": ["+18% to Fire Resistance"]},
+    "weapon": {"stats": ["Adds 13 to 16 Fire Damage"], "isLocalDefenceOrPhys": true},
+    "caster": {"stats": ["Gain 16% of Damage as Extra Fire Damage"]},
   },
-
-  'lesser glacial rune': {
-    name: 'Lesser Glacial Rune',
-    armour: { stats: ['+10% to Cold Resistance'] },
-    weapon: { stats: ['Adds 3 to 6 Cold Damage to Attacks'] },
+  "lesser glacial rune": {
+    "name": "Lesser Glacial Rune",
+    "armour": {"stats": ["+10% to Cold Resistance"]},
+    "weapon": {"stats": ["Adds 3 to 5 Cold Damage"], "isLocalDefenceOrPhys": true},
+    "caster": {"stats": ["Gain 12% of Damage as Extra Cold Damage"]},
   },
-  'glacial rune': {
-    name: 'Glacial Rune',
-    armour: { stats: ['+12% to Cold Resistance'] },
-    weapon: { stats: ['Adds 6 to 10 Cold Damage to Attacks'] },
+  "glacial rune": {
+    "name": "Glacial Rune",
+    "armour": {"stats": ["+14% to Cold Resistance"]},
+    "weapon": {"stats": ["Adds 6 to 10 Cold Damage"], "isLocalDefenceOrPhys": true},
+    "caster": {"stats": ["Gain 14% of Damage as Extra Cold Damage"]},
   },
-  'greater glacial rune': {
-    name: 'Greater Glacial Rune',
-    armour: { stats: ['+14% to Cold Resistance'] },
-    weapon: { stats: ['Adds 10 to 16 Cold Damage to Attacks'] },
+  "greater glacial rune": {
+    "name": "Greater Glacial Rune",
+    "armour": {"stats": ["+18% to Cold Resistance"]},
+    "weapon": {"stats": ["Adds 9 to 15 Cold Damage"], "isLocalDefenceOrPhys": true},
+    "caster": {"stats": ["Gain 16% of Damage as Extra Cold Damage"]},
   },
-
-  'lesser storm rune': {
-    name: 'Lesser Storm Rune',
-    armour: { stats: ['+10% to Lightning Resistance'] },
-    weapon: { stats: ['Adds 1 to 13 Lightning Damage to Attacks'] },
+  "lesser storm rune": {
+    "name": "Lesser Storm Rune",
+    "armour": {"stats": ["+10% to Lightning Resistance"]},
+    "weapon": {"stats": ["Adds 1 to 10 Lightning Damage"], "isLocalDefenceOrPhys": true},
+    "caster": {"stats": ["Gain 12% of Damage as Extra Lightning Damage"]},
   },
-  'storm rune': {
-    name: 'Storm Rune',
-    armour: { stats: ['+12% to Lightning Resistance'] },
-    weapon: { stats: ['Adds 1 to 20 Lightning Damage to Attacks'] },
+  "storm rune": {
+    "name": "Storm Rune",
+    "armour": {"stats": ["+14% to Lightning Resistance"]},
+    "weapon": {"stats": ["Adds 1 to 20 Lightning Damage"], "isLocalDefenceOrPhys": true},
+    "caster": {"stats": ["Gain 14% of Damage as Extra Lightning Damage"]},
   },
-  'greater storm rune': {
-    name: 'Greater Storm Rune',
-    armour: { stats: ['+14% to Lightning Resistance'] },
-    weapon: { stats: ['Adds 1 to 32 Lightning Damage to Attacks'] },
+  "greater storm rune": {
+    "name": "Greater Storm Rune",
+    "armour": {"stats": ["+18% to Lightning Resistance"]},
+    "weapon": {"stats": ["Adds 1 to 30 Lightning Damage"], "isLocalDefenceOrPhys": true},
+    "caster": {"stats": ["Gain 16% of Damage as Extra Lightning Damage"]},
   },
-
-  // --- Local Defence / Local Physical Runes (skipped when item headers already reflect local stats) ---
-  'lesser iron rune': {
-    name: 'Lesser Iron Rune',
-    armour: {
-      stats: ['16% increased Armour, Evasion and Energy Shield'],
-      isLocalDefenceOrPhys: true,
-    },
-    weapon: {
-      stats: ['16% increased Physical Damage'],
-      isLocalDefenceOrPhys: true,
-    },
+  "lesser iron rune": {
+    "name": "Lesser Iron Rune",
+    "armour": {"stats": ["14% increased Armour, Evasion and Energy Shield"], "isLocalDefenceOrPhys": true},
+    "weapon": {"stats": ["14% increased Physical Damage"], "isLocalDefenceOrPhys": true},
+    "caster": {"stats": ["25% increased Spell Damage"]},
   },
-  'iron rune': {
-    name: 'Iron Rune',
-    armour: {
-      stats: ['20% increased Armour, Evasion and Energy Shield'],
-      isLocalDefenceOrPhys: true,
-    },
-    weapon: {
-      stats: ['20% increased Physical Damage'],
-      isLocalDefenceOrPhys: true,
-    },
+  "iron rune": {
+    "name": "Iron Rune",
+    "armour": {"stats": ["16% increased Armour, Evasion and Energy Shield"], "isLocalDefenceOrPhys": true},
+    "weapon": {"stats": ["16% increased Physical Damage"], "isLocalDefenceOrPhys": true},
+    "caster": {"stats": ["40% increased Spell Damage"]},
   },
-  'greater iron rune': {
-    name: 'Greater Iron Rune',
-    armour: {
-      stats: ['25% increased Armour, Evasion and Energy Shield'],
-      isLocalDefenceOrPhys: true,
-    },
-    weapon: {
-      stats: ['25% increased Physical Damage'],
-      isLocalDefenceOrPhys: true,
-    },
+  "greater iron rune": {
+    "name": "Greater Iron Rune",
+    "armour": {"stats": ["18% increased Armour, Evasion and Energy Shield"], "isLocalDefenceOrPhys": true},
+    "weapon": {"stats": ["18% increased Physical Damage"], "isLocalDefenceOrPhys": true},
+    "caster": {"stats": ["50% increased Spell Damage"]},
   },
-  'perfect iron rune': {
-    name: 'Perfect Iron Rune',
-    armour: {
-      stats: ['30% increased Armour, Evasion and Energy Shield'],
-      isLocalDefenceOrPhys: true,
-    },
-    weapon: {
-      stats: ['30% increased Physical Damage'],
-      isLocalDefenceOrPhys: true,
-    },
+  "perfect iron rune": {
+    "name": "Perfect Iron Rune",
+    "armour": {"stats": ["20% increased Armour, Evasion and Energy Shield"], "isLocalDefenceOrPhys": true},
+    "weapon": {"stats": ["20% increased Physical Damage"], "isLocalDefenceOrPhys": true},
+    "caster": {"stats": ["60% increased Spell Damage"]},
   },
-  'lesser tempered rune': {
-    name: 'Lesser Tempered Rune',
-    weapon: {
-      stats: ['Adds 2 to 4 Physical Damage'],
-      isLocalDefenceOrPhys: true,
-    },
+  "lesser tempered rune": {
+    "name": "Lesser Tempered Rune",
+    "armour": {"stats": ["6 to 9 Physical Thorns damage"]},
+    "weapon": {"stats": ["Adds 3 to 4 Physical Damage"], "isLocalDefenceOrPhys": true},
   },
-  'tempered rune': {
-    name: 'Tempered Rune',
-    weapon: {
-      stats: ['Adds 4 to 7 Physical Damage'],
-      isLocalDefenceOrPhys: true,
-    },
+  "tempered rune": {
+    "name": "Tempered Rune",
+    "armour": {"stats": ["14 to 21 Physical Thorns damage"]},
+    "weapon": {"stats": ["Adds 6 to 9 Physical Damage"], "isLocalDefenceOrPhys": true},
   },
-  'greater tempered rune': {
-    name: 'Greater Tempered Rune',
-    weapon: {
-      stats: ['Adds 6 to 10 Physical Damage'],
-      isLocalDefenceOrPhys: true,
-    },
+  "greater tempered rune": {
+    "name": "Greater Tempered Rune",
+    "armour": {"stats": ["31 to 52 Physical Thorns damage"]},
+    "weapon": {"stats": ["Adds 9 to 12 Physical Damage"], "isLocalDefenceOrPhys": true},
   },
-
-  // --- Resource & Utility Runes ---
-  'lesser body rune': {
-    name: 'Lesser Body Rune',
-    armour: { stats: ['+20 to maximum Life'] },
-    weapon: { stats: ['2% of Physical Damage Leeched as Life'] },
+  "lesser body rune": {
+    "name": "Lesser Body Rune",
+    "armour": {"stats": ["+30 to maximum Life"]},
+    "weapon": {"stats": ["Leeches 5% of Physical Damage as Life"]},
+    "caster": {"stats": ["+30 to maximum Energy Shield"]},
   },
-  'body rune': {
-    name: 'Body Rune',
-    armour: { stats: ['+25 to maximum Life'] },
-    weapon: { stats: ['2.5% of Physical Damage Leeched as Life'] },
+  "body rune": {
+    "name": "Body Rune",
+    "armour": {"stats": ["+60 to maximum Life"]},
+    "weapon": {"stats": ["Leeches 6% of Physical Damage as Life"]},
+    "caster": {"stats": ["+45 to maximum Energy Shield"]},
   },
-  'greater body rune': {
-    name: 'Greater Body Rune',
-    armour: { stats: ['+30 to maximum Life'] },
-    weapon: { stats: ['3% of Physical Damage Leeched as Life'] },
+  "greater body rune": {
+    "name": "Greater Body Rune",
+    "armour": {"stats": ["+75 to maximum Life"]},
+    "weapon": {"stats": ["Leeches 7% of Physical Damage as Life"]},
+    "caster": {"stats": ["+60 to maximum Energy Shield"]},
   },
-  'perfect body rune': {
-    name: 'Perfect Body Rune',
-    armour: { stats: ['+40 to maximum Life'] },
-    weapon: { stats: ['3.5% of Physical Damage Leeched as Life'] },
+  "perfect body rune": {
+    "name": "Perfect Body Rune",
+    "armour": {"stats": ["+90 to maximum Life"]},
+    "weapon": {"stats": ["Leeches 8% of Physical Damage as Life"]},
+    "caster": {"stats": ["+75 to maximum Energy Shield"]},
   },
-
-  'lesser mind rune': {
-    name: 'Lesser Mind Rune',
-    armour: { stats: ['+20 to maximum Mana'] },
-    weapon: { stats: ['1.5% of Physical Damage Leeched as Mana'] },
+  "lesser mind rune": {
+    "name": "Lesser Mind Rune",
+    "armour": {"stats": ["+20 to maximum Mana"]},
+    "weapon": {"stats": ["Leeches 5% of Physical Damage as Mana"]},
+    "caster": {"stats": ["+45 to maximum Mana"]},
   },
-  'mind rune': {
-    name: 'Mind Rune',
-    armour: { stats: ['+25 to maximum Mana'] },
-    weapon: { stats: ['2% of Physical Damage Leeched as Mana'] },
+  "mind rune": {
+    "name": "Mind Rune",
+    "armour": {"stats": ["+30 to maximum Mana"]},
+    "weapon": {"stats": ["Leeches 6% of Physical Damage as Mana"]},
+    "caster": {"stats": ["+60 to maximum Mana"]},
   },
-  'greater mind rune': {
-    name: 'Greater Mind Rune',
-    armour: { stats: ['+30 to maximum Mana'] },
-    weapon: { stats: ['2.5% of Physical Damage Leeched as Mana'] },
+  "greater mind rune": {
+    "name": "Greater Mind Rune",
+    "armour": {"stats": ["+40 to maximum Mana"]},
+    "weapon": {"stats": ["Leeches 7% of Physical Damage as Mana"]},
+    "caster": {"stats": ["+75 to maximum Mana"]},
   },
-  'perfect mind rune': {
-    name: 'Perfect Mind Rune',
-    armour: { stats: ['+40 to maximum Mana'] },
-    weapon: { stats: ['3% of Physical Damage Leeched as Mana'] },
+  "perfect mind rune": {
+    "name": "Perfect Mind Rune",
+    "armour": {"stats": ["+50 to maximum Mana"]},
+    "weapon": {"stats": ["Leeches 8% of Physical Damage as Mana"]},
+    "caster": {"stats": ["+90 to maximum Mana"]},
   },
-
-  'lesser rebirth rune': {
-    name: 'Lesser Rebirth Rune',
-    armour: { stats: ['Regenerate 0.25% of Life per second'] },
-    weapon: { stats: ['Gain 15 Life per Enemy Killed'] },
+  "lesser rebirth rune": {
+    "name": "Lesser Rebirth Rune",
+    "armour": {"stats": ["Regenerate 0.35% of maximum Life per second"]},
+    "weapon": {"stats": ["Gain 15 Life per enemy killed"]},
+    "caster": {"stats": ["6% increased Energy Shield Recharge Rate"]},
   },
-  'rebirth rune': {
-    name: 'Rebirth Rune',
-    armour: { stats: ['Regenerate 0.3% of Life per second'] },
-    weapon: { stats: ['Gain 20 Life per Enemy Killed'] },
+  "rebirth rune": {
+    "name": "Rebirth Rune",
+    "armour": {"stats": ["Regenerate 0.4% of maximum Life per second"]},
+    "weapon": {"stats": ["Gain 25 Life per enemy killed"]},
+    "caster": {"stats": ["8% increased Energy Shield Recharge Rate"]},
   },
-  'greater rebirth rune': {
-    name: 'Greater Rebirth Rune',
-    armour: { stats: ['Regenerate 0.4% of Life per second'] },
-    weapon: { stats: ['Gain 25 Life per Enemy Killed'] },
+  "greater rebirth rune": {
+    "name": "Greater Rebirth Rune",
+    "armour": {"stats": ["Regenerate 0.45% of maximum Life per second"]},
+    "weapon": {"stats": ["Gain 35 Life per enemy killed"]},
+    "caster": {"stats": ["10% increased Energy Shield Recharge Rate"]},
   },
-
-  'lesser inspiration rune': {
-    name: 'Lesser Inspiration Rune',
-    armour: { stats: ['12% increased Energy Shield Recharge Rate'] },
-    weapon: { stats: ['Gain 12 Mana per Enemy Killed'] },
+  "lesser inspiration rune": {
+    "name": "Lesser Inspiration Rune",
+    "armour": {"stats": ["12% increased Mana Regeneration Rate"]},
+    "weapon": {"stats": ["Gain 10 Mana per enemy killed"]},
+    "caster": {"stats": ["20% increased Mana Regeneration Rate"]},
   },
-  'inspiration rune': {
-    name: 'Inspiration Rune',
-    armour: { stats: ['15% increased Energy Shield Recharge Rate'] },
-    weapon: { stats: ['Gain 15 Mana per Enemy Killed'] },
+  "inspiration rune": {
+    "name": "Inspiration Rune",
+    "armour": {"stats": ["15% increased Mana Regeneration Rate"]},
+    "weapon": {"stats": ["Gain 20 Mana per enemy killed"]},
+    "caster": {"stats": ["25% increased Mana Regeneration Rate"]},
   },
-  'greater inspiration rune': {
-    name: 'Greater Inspiration Rune',
-    armour: { stats: ['18% increased Energy Shield Recharge Rate'] },
-    weapon: { stats: ['Gain 20 Mana per Enemy Killed'] },
+  "greater inspiration rune": {
+    "name": "Greater Inspiration Rune",
+    "armour": {"stats": ["18% increased Mana Regeneration Rate"]},
+    "weapon": {"stats": ["Gain 30 Mana per enemy killed"]},
+    "caster": {"stats": ["30% increased Mana Regeneration Rate"]},
   },
-
-  'lesser stone rune': {
-    name: 'Lesser Stone Rune',
-    armour: { stats: ['+30 to Stun Threshold'] },
-    weapon: { stats: ['20% increased Stun Buildup'] },
+  "lesser stone rune": {
+    "name": "Lesser Stone Rune",
+    "armour": {"stats": ["+50 to Stun and Ailment Threshold"]},
+    "weapon": {"stats": ["Causes 20% increased Stun Buildup"]},
+    "caster": {"stats": ["Add 10% of maximum Energy Shield to your Stun Threshold"]},
   },
-  'stone rune': {
-    name: 'Stone Rune',
-    armour: { stats: ['+40 to Stun Threshold'] },
-    weapon: { stats: ['25% increased Stun Buildup'] },
+  "stone rune": {
+    "name": "Stone Rune",
+    "armour": {"stats": ["+80 to Stun and Ailment Threshold"]},
+    "weapon": {"stats": ["Causes 30% increased Stun Buildup"]},
+    "caster": {"stats": ["Add 12% of maximum Energy Shield to your Stun Threshold"]},
   },
-  'greater stone rune': {
-    name: 'Greater Stone Rune',
-    armour: { stats: ['+50 to Stun Threshold'] },
-    weapon: { stats: ['30% increased Stun Buildup'] },
+  "greater stone rune": {
+    "name": "Greater Stone Rune",
+    "armour": {"stats": ["+110 to Stun and Ailment Threshold"]},
+    "weapon": {"stats": ["Causes 40% increased Stun Buildup"]},
+    "caster": {"stats": ["Add 14% of maximum Energy Shield to your Stun Threshold"]},
   },
-
-  'lesser vision rune': {
-    name: 'Lesser Vision Rune',
-    armour: { stats: ['8% increased Life and Mana Recovery from Flasks'] },
-    weapon: { stats: ['+80 to Accuracy Rating'] },
+  "lesser vision rune": {
+    "name": "Lesser Vision Rune",
+    "armour": {"stats": ["8% increased Life and Mana Recovery from Flasks"]},
+    "weapon": {"stats": ["+60 to Accuracy Rating"]},
+    "caster": {"stats": ["16% increased Critical Hit Chance for Spells"]},
   },
-  'vision rune': {
-    name: 'Vision Rune',
-    armour: { stats: ['10% increased Life and Mana Recovery from Flasks'] },
-    weapon: { stats: ['+100 to Accuracy Rating'] },
+  "vision rune": {
+    "name": "Vision Rune",
+    "armour": {"stats": ["12% increased Life and Mana Recovery from Flasks"]},
+    "weapon": {"stats": ["+90 to Accuracy Rating"]},
+    "caster": {"stats": ["20% increased Critical Hit Chance for Spells"]},
   },
-  'greater vision rune': {
-    name: 'Greater Vision Rune',
-    armour: { stats: ['12% increased Life and Mana Recovery from Flasks'] },
-    weapon: { stats: ['+120 to Accuracy Rating'] },
+  "greater vision rune": {
+    "name": "Greater Vision Rune",
+    "armour": {"stats": ["16% increased Life and Mana Recovery from Flasks"]},
+    "weapon": {"stats": ["+120 to Accuracy Rating"]},
+    "caster": {"stats": ["24% increased Critical Hit Chance for Spells"]},
   },
-
-  // --- Attribute Runes ---
-  'lesser robust rune': {
-    name: 'Lesser Robust Rune',
-    armour: { stats: ['+6 to Strength'] },
-    weapon: { stats: ['+6 to Strength'] },
-    caster: { stats: ['+6 to Strength'] },
-    sceptre: { stats: ['+6 to Strength'] },
+  "lesser robust rune": {
+    "name": "Lesser Robust Rune",
+    "armour": {"stats": ["+6 to Strength"]},
+    "weapon": {"stats": ["+6 to Strength"]},
+    "caster": {"stats": []},
   },
-  'robust rune': {
-    name: 'Robust Rune',
-    armour: { stats: ['+8 to Strength'] },
-    weapon: { stats: ['+8 to Strength'] },
-    caster: { stats: ['+8 to Strength'] },
-    sceptre: { stats: ['+8 to Strength'] },
+  "robust rune": {
+    "name": "Robust Rune",
+    "armour": {"stats": ["+9 to Strength"]},
+    "weapon": {"stats": ["+9 to Strength"]},
+    "caster": {"stats": []},
   },
-  'greater robust rune': {
-    name: 'Greater Robust Rune',
-    armour: { stats: ['+10 to Strength'] },
-    weapon: { stats: ['+10 to Strength'] },
-    caster: { stats: ['+10 to Strength'] },
-    sceptre: { stats: ['+10 to Strength'] },
+  "greater robust rune": {
+    "name": "Greater Robust Rune",
+    "armour": {"stats": ["+12 to Strength"]},
+    "weapon": {"stats": ["+12 to Strength"]},
+    "caster": {"stats": []},
   },
-
-  'lesser adept rune': {
-    name: 'Lesser Adept Rune',
-    armour: { stats: ['+6 to Dexterity'] },
-    weapon: { stats: ['+6 to Dexterity'] },
-    caster: { stats: ['+6 to Dexterity'] },
-    sceptre: { stats: ['+6 to Dexterity'] },
+  "lesser adept rune": {
+    "name": "Lesser Adept Rune",
+    "armour": {"stats": ["+6 to Dexterity"]},
+    "weapon": {"stats": ["+6 to Dexterity"]},
+    "caster": {"stats": []},
   },
-  'adept rune': {
-    name: 'Adept Rune',
-    armour: { stats: ['+8 to Dexterity'] },
-    weapon: { stats: ['+8 to Dexterity'] },
-    caster: { stats: ['+8 to Dexterity'] },
-    sceptre: { stats: ['+8 to Dexterity'] },
+  "adept rune": {
+    "name": "Adept Rune",
+    "armour": {"stats": ["+9 to Dexterity"]},
+    "weapon": {"stats": ["+9 to Dexterity"]},
+    "caster": {"stats": []},
   },
-  'greater adept rune': {
-    name: 'Greater Adept Rune',
-    armour: { stats: ['+10 to Dexterity'] },
-    weapon: { stats: ['+10 to Dexterity'] },
-    caster: { stats: ['+10 to Dexterity'] },
-    sceptre: { stats: ['+10 to Dexterity'] },
+  "greater adept rune": {
+    "name": "Greater Adept Rune",
+    "armour": {"stats": ["+12 to Dexterity"]},
+    "weapon": {"stats": ["+12 to Dexterity"]},
+    "caster": {"stats": []},
   },
-
-  'lesser resolve rune': {
-    name: 'Lesser Resolve Rune',
-    armour: { stats: ['+6 to Intelligence'] },
-    weapon: { stats: ['+6 to Intelligence'] },
-    caster: { stats: ['+6 to Intelligence'] },
-    sceptre: { stats: ['+6 to Intelligence'] },
+  "lesser resolve rune": {
+    "name": "Lesser Resolve Rune",
+    "armour": {"stats": ["+6 to Intelligence"]},
+    "weapon": {"stats": ["+6 to Intelligence"]},
+    "caster": {"stats": []},
   },
-  'resolve rune': {
-    name: 'Resolve Rune',
-    armour: { stats: ['+8 to Intelligence'] },
-    weapon: { stats: ['+8 to Intelligence'] },
-    caster: { stats: ['+8 to Intelligence'] },
-    sceptre: { stats: ['+8 to Intelligence'] },
+  "resolve rune": {
+    "name": "Resolve Rune",
+    "armour": {"stats": ["+9 to Intelligence"]},
+    "weapon": {"stats": ["+9 to Intelligence"]},
+    "caster": {"stats": []},
   },
-  'greater resolve rune': {
-    name: 'Greater Resolve Rune',
-    armour: { stats: ['+10 to Intelligence'] },
-    weapon: { stats: ['+10 to Intelligence'] },
-    caster: { stats: ['+10 to Intelligence'] },
-    sceptre: { stats: ['+10 to Intelligence'] },
+  "greater resolve rune": {
+    "name": "Greater Resolve Rune",
+    "armour": {"stats": ["+12 to Intelligence"]},
+    "weapon": {"stats": ["+12 to Intelligence"]},
+    "caster": {"stats": []},
   },
-
-  // --- All 15 PoE 2 Soul Cores ---
-  'soul core of tacati': {
-    name: 'Soul Core of Tacati',
-    isSoulCore: true,
-    armour: { stats: ['+7% to Chaos Resistance'] },
-    weapon: { stats: ['15% chance to Poison on Hit'] },
+  "soul core of tacati": {
+    "name": "Soul Core of Tacati",
+    "isSoulCore": true,
+    "armour": {"stats": ["+13% to Chaos Resistance"]},
+    "weapon": {"stats": ["25% increased Magnitude of Poison you inflict"]},
   },
-  'soul core of citaqualotl': {
-    name: 'Soul Core of Citaqualotl',
-    isSoulCore: true,
-    armour: { stats: ['+5% to all Elemental Resistances'] },
-    weapon: { stats: ['30% increased Elemental Damage with Attacks'] },
+  "soul core of citaqualotl": {
+    "name": "Soul Core of Citaqualotl",
+    "isSoulCore": true,
+    "armour": {"stats": ["+6% to all Elemental Resistances"]},
+    "weapon": {"stats": ["40% increased Elemental Damage with Attacks"]},
   },
-  'soul core of jiquani': {
-    name: 'Soul Core of Jiquani',
-    isSoulCore: true,
-    armour: { stats: ['2% increased maximum Life'] },
-    weapon: { stats: ['Recover 2% of Life on Kill'] },
+  "soul core of jiquani": {
+    "name": "Soul Core of Jiquani",
+    "isSoulCore": true,
+    "weapon": {"stats": ["Recover 5% of maximum Life on Kill"]},
   },
-  'soul core of zalatl': {
-    name: 'Soul Core of Zalatl',
-    isSoulCore: true,
-    armour: { stats: ['2% increased maximum Mana'] },
-    weapon: { stats: ['Recover 2% of Mana on Kill'] },
+  "soul core of zalatl": {
+    "name": "Soul Core of Zalatl",
+    "isSoulCore": true,
+    "weapon": {"stats": ["Recover 4% of maximum Mana on Kill"]},
   },
-  'soul core of azcapa': {
-    name: 'Soul Core of Azcapa',
-    isSoulCore: true,
-    armour: { stats: ['10% increased Rarity of Items found'] },
-    weapon: { stats: ['+15 to Spirit'] },
-    caster: { stats: ['+15 to Spirit'] },
-    sceptre: { stats: ['+15 to Spirit'] },
+  "soul core of azcapa": {
+    "name": "Soul Core of Azcapa",
+    "isSoulCore": true,
+    "weapon": {"stats": ["+15 to Spirit"]},
   },
-  'soul core of topotante': {
-    name: 'Soul Core of Topotante',
-    isSoulCore: true,
-    armour: { stats: ['15% increased Elemental Ailment Threshold'] },
-    weapon: { stats: ['Attacks with this Weapon Penetrate 15% Elemental Resistances'] },
+  "soul core of topotante": {
+    "name": "Soul Core of Topotante",
+    "isSoulCore": true,
+    "weapon": {"stats": ["Attacks with this Weapon Penetrate 25% Elemental Resistances"]},
   },
-  'soul core of quipolatl': {
-    name: 'Soul Core of Quipolatl',
-    isSoulCore: true,
-    armour: { stats: ['10% reduced Slowing Potency of Debuffs on You'] },
-    weapon: { stats: ['5% increased Attack Speed'] },
+  "soul core of quipolatl": {
+    "name": "Soul Core of Quipolatl",
+    "isSoulCore": true,
+    "weapon": {"stats": ["5% increased Attack Speed"], "isLocalDefenceOrPhys": true},
   },
-  'soul core of ticaba': {
-    name: 'Soul Core of Ticaba',
-    isSoulCore: true,
-    armour: { stats: ['Hits against you have 10% reduced Critical Damage Bonus'] },
-    weapon: { stats: ['+12% to Critical Damage Bonus'] },
+  "soul core of ticaba": {
+    "name": "Soul Core of Ticaba",
+    "isSoulCore": true,
+    "weapon": {"stats": ["+5% to Critical Damage Bonus"]},
   },
-  'soul core of atmohua': {
-    name: 'Soul Core of Atmohua',
-    isSoulCore: true,
-    armour: { stats: ['Convert 20% of Requirements to Strength'] },
-    weapon: { stats: ['Convert 20% of Requirements to Strength'] },
+  "soul core of atmohua": {
+    "name": "Soul Core of Atmohua",
+    "isSoulCore": true,
+    "armour": {"stats": ["Convert 40% of Requirements to Strength"]},
+    "weapon": {"stats": ["Convert 40% of Requirements to Strength"]},
   },
-  'soul core of cholotl': {
-    name: 'Soul Core of Cholotl',
-    isSoulCore: true,
-    armour: { stats: ['Convert 20% of Requirements to Dexterity'] },
-    weapon: { stats: ['Convert 20% of Requirements to Dexterity'] },
+  "soul core of cholotl": {
+    "name": "Soul Core of Cholotl",
+    "isSoulCore": true,
+    "armour": {"stats": ["Convert 40% of Requirements to Dexterity"]},
+    "weapon": {"stats": ["Convert 40% of Requirements to Dexterity"]},
   },
-  'soul core of zantipi': {
-    name: 'Soul Core of Zantipi',
-    isSoulCore: true,
-    armour: { stats: ['Convert 20% of Requirements to Intelligence'] },
-    weapon: { stats: ['Convert 20% of Requirements to Intelligence'] },
+  "soul core of zantipi": {
+    "name": "Soul Core of Zantipi",
+    "isSoulCore": true,
+    "armour": {"stats": ["Convert 40% of Requirements to Intelligence"]},
+    "weapon": {"stats": ["Convert 40% of Requirements to Intelligence"]},
   },
-  'soul core of opiloti': {
-    name: 'Soul Core of Opiloti',
-    isSoulCore: true,
-    armour: { stats: ['10% increased Charm Charges gained'] },
-    weapon: { stats: ['15% chance to cause Bleeding on Hit'] },
+  "soul core of opiloti": {
+    "name": "Soul Core of Opiloti",
+    "isSoulCore": true,
+    "weapon": {"stats": ["40% increased Magnitude of Bleeding you inflict"]},
   },
-  'soul core of puhuarte': {
-    name: 'Soul Core of Puhuarte',
-    isSoulCore: true,
-    armour: { stats: ['+1% to maximum Fire Resistance'] },
-    weapon: { stats: ['30% increased chance to Ignite'] },
+  "soul core of puhuarte": {
+    "name": "Soul Core of Puhuarte",
+    "isSoulCore": true,
+    "weapon": {"stats": ["40% increased Ignite Magnitude"]},
   },
-  'soul core of tzamoto': {
-    name: 'Soul Core of Tzamoto',
-    isSoulCore: true,
-    armour: { stats: ['+1% to maximum Cold Resistance'] },
-    weapon: { stats: ['20% increased Freeze Buildup'] },
+  "soul core of tzamoto": {
+    "name": "Soul Core of Tzamoto",
+    "isSoulCore": true,
+    "weapon": {"stats": ["60% increased Freeze Buildup"]},
   },
-  'soul core of xopec': {
-    name: 'Soul Core of Xopec',
-    isSoulCore: true,
-    armour: { stats: ['+1% to maximum Lightning Resistance'] },
-    weapon: { stats: ['30% increased chance to Shock'] },
+  "soul core of xopec": {
+    "name": "Soul Core of Xopec",
+    "isSoulCore": true,
+    "weapon": {"stats": ["25% increased Magnitude of Shock you inflict"]},
+  },
+  "perfect desert rune": {
+    "name": "Perfect Desert Rune",
+    "armour": {"stats": ["+22% to Fire Resistance"]},
+    "weapon": {"stats": ["Adds 17 to 20 Fire Damage"], "isLocalDefenceOrPhys": true},
+    "caster": {"stats": ["Gain 18% of Damage as Extra Fire Damage"]},
+  },
+  "perfect glacial rune": {
+    "name": "Perfect Glacial Rune",
+    "armour": {"stats": ["+22% to Cold Resistance"]},
+    "weapon": {"stats": ["Adds 16 to 20 Cold Damage"], "isLocalDefenceOrPhys": true},
+    "caster": {"stats": ["Gain 18% of Damage as Extra Cold Damage"]},
+  },
+  "perfect stone rune": {
+    "name": "Perfect Stone Rune",
+    "armour": {"stats": ["+140 to Stun and Ailment Threshold"]},
+    "weapon": {"stats": ["Causes 50% increased Stun Buildup"]},
+    "caster": {"stats": ["Add 16% of maximum Energy Shield to your Stun Threshold"]},
+  },
+  "perfect storm rune": {
+    "name": "Perfect Storm Rune",
+    "armour": {"stats": ["+22% to Lightning Resistance"]},
+    "weapon": {"stats": ["Adds 1 to 40 Lightning Damage"], "isLocalDefenceOrPhys": true},
+    "caster": {"stats": ["Gain 18% of Damage as Extra Lightning Damage"]},
   },
 };
 
@@ -604,7 +631,10 @@ export function classifyPoe2RuneSlotCategory(
     return 'sceptre';
   }
 
-  const wt = item.weaponStats?.weaponType;
+  const catalogBase = getBaseItemStats(item.baseName, 0, 'poe2');
+  if (catalogBase?.itemType === 'Sceptre') return 'sceptre';
+  if (catalogBase?.itemType === 'Wand' || catalogBase?.itemType === 'Staff') return 'caster';
+  const wt = item.weaponStats?.weaponType ?? catalogBase?.weapon?.weaponType;
   if (
     wt === 'Wand' ||
     wt === 'Staff' ||
@@ -613,7 +643,7 @@ export function classifyPoe2RuneSlotCategory(
     (isMainHandWeaponSlot(slot) &&
       !item.weaponStats &&
       !item.armourStats &&
-      !/\b(?:bow|crossbow|quarterstaff|mace|hammer|maul|club|spear|sword|axe|claw|dagger|flail|talisman)\b/i.test(
+      !/\b(?:bow|crossbow|quarterstaff|mace|hammer|maul|club|spear|sword|axe|claw|dagger|flail|blade|sabre|kopis|claymore|montante|scimitar|falchion|kris|trap|talisman)\b/i.test(
         base,
       ))
   ) {
@@ -621,8 +651,8 @@ export function classifyPoe2RuneSlotCategory(
   }
 
   if (
-    item.weaponStats ||
-    /\b(?:bow|crossbow|quarterstaff|mace|hammer|maul|club|spear|sword|axe|claw|dagger|flail)\b/i.test(
+    item.weaponStats || catalogBase?.weapon ||
+    /\b(?:bow|crossbow|quarterstaff|mace|hammer|maul|club|spear|sword|axe|claw|dagger|flail|blade|sabre|kopis|claymore|montante|scimitar|falchion|kris|trap)\b/i.test(
       base,
     )
   ) {
@@ -745,7 +775,7 @@ function resolveDatasetRuneCandidateKeys(
     if (impersonated === 'martial weapon') {
       keys.push('weapon', 'martial weapon wand or staff');
     } else if (impersonated === 'buckler') {
-      keys.push('buckler', 'shield');
+      keys.push('buckler or targe', 'buckler', 'shield');
     } else if (impersonated === 'wand' || impersonated === 'staff') {
       keys.push(impersonated, 'caster', 'martial weapon wand or staff');
     } else if (impersonated === 'sceptre') {
@@ -763,8 +793,8 @@ function resolveDatasetRuneCandidateKeys(
   else if (slot === 'Boots') keys.push('boots');
   else if (isOffHandWeaponSlot(slot)) {
     if (/\bfocus\b/.test(baseLower)) keys.push('focus');
-    else if (/\bbuckler\b/.test(baseLower)) keys.push('buckler', 'shield');
-    else if (item.armourStats || /\bshield\b/.test(baseLower)) keys.push('shield');
+    else if (/\b(?:buckler|targe)\b/.test(baseLower) || /\btarge\b/i.test(item.baseName)) keys.push('buckler or targe', 'buckler', 'shield');
+    else if (item.armourStats || /\bshield\b/.test(baseLower)) keys.push('non-parrying shields', 'shield');
   }
 
   if (/\bsceptre\b/.test(baseLower) || slotCategory === 'sceptre') {
@@ -995,6 +1025,7 @@ export function evaluatePoe2UnbakedSocketedRunes(
       const dsEntry = !options?.runesLookup ? dsMap?.get(lowerName) : undefined;
       if (dsEntry) {
         const skipCompositeSlotKey = Boolean(
+          !(item as Item & { __poe2RunesRefreshed?: boolean }).__poe2RunesRefreshed &&
           item.rawText && /^\s*Unique ID\s*:/im.test(item.rawText) && !/\{rune\}/i.test(item.rawText),
         );
         let sub: DatasetRuneSubEntry | undefined;

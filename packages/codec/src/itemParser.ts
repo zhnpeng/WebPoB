@@ -1,5 +1,5 @@
 import type { ArmourBaseStats, EquipmentSlotId, GameId, Item, ItemRarity, WeaponBaseStats } from '@webpob/core';
-import { getBaseItemStats, listBaseItemsForGame, resolveBaseItemName, resolvePoe2RuneNameToEn } from '@webpob/data';
+import { getPoe2RunesData, isPoe2RenamedOldBase, getBaseItemStats, listBaseItemsForGame, resolveBaseItemName, resolvePoe2RuneNameToEn } from '@webpob/data';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
 import {
   extractModRanges,
@@ -15,6 +15,66 @@ export interface ParseItemOptions {
   variant?: number;
   /** Additional selected alt variant indices from `<Item variantAlt="N" ...>`. */
   variantAlts?: number[];
+}
+
+/** Recover a bounded multiset of augments from the totals on a game clipboard item. */
+function inferPastedPoe2Runes(baseName: string, socketCount: number, runeLines: string[], mods: string[]): string[] {
+  const dataset = getPoe2RunesData() as import('@webpob/core').Poe2RunesDataset | null;
+  if (!dataset?.runes || socketCount < 1 || socketCount > 10 || !runeLines.length) return [];
+  const base = getBaseItemStats(baseName, 0, 'poe2');
+  const type = (base?.itemType ?? baseName).toLowerCase();
+  const keys = /wand|runic fork/.test(type) ? ['wand', 'caster', 'martial weapon wand or staff']
+    : /sceptre/.test(type) ? ['sceptre', 'caster']
+    : type === 'staff' ? ['staff', 'caster', 'martial weapon wand or staff']
+    : base?.weapon ? [type, 'weapon', 'martial weapon wand or staff']
+    : /buckler|targe/.test(type) ? ['buckler or targe', 'buckler', 'shield', 'armour']
+    : /shield/.test(type) ? ['non-parrying shields', 'shield', 'armour'] : [type, 'armour'];
+  const signature = (line: string) => normalizeStatLineToEn(line).toLowerCase().replace(/[+-]?\d+(?:\.\d+)?/g, '#');
+  const numbers = (line: string) => [...line.matchAll(/[+-]?\d+(?:\.\d+)?/g)].map(m => Number(m[0]));
+  const targets = runeLines.map(line => ({ key: signature(line), nums: numbers(line) }));
+  const remaining = targets.flatMap(t => t.nums);
+  const candidates: Array<{ name: string; values: number[]; limit: number }> = [];
+  const effect = (kind: string) => 1 + mods.reduce((sum, line) => {
+    const m = line.match(/^(\d+)% increased effect of Socketed (Runes|Soul Cores|Runes and Soul Cores|Augment Items)$/i);
+    return sum + (m && (m[2] === 'Augment Items' || m[2] === 'Runes and Soul Cores' || m[2] === (kind === 'SoulCore' ? 'Soul Cores' : 'Runes')) ? Number(m[1]) : 0);
+  }, 0) / 100;
+  for (const [name, rawSlots] of Object.entries(dataset.runes)) {
+    if (name !== resolvePoe2RuneNameToEn(name)) continue;
+    const slots = rawSlots as Record<string, { lines?: string[]; type?: string; limit?: number }>;
+    const sub = keys.map(key => slots[key]).find(Boolean);
+    if (!sub?.lines?.length) continue;
+    const values = remaining.map(() => 0);
+    let valid = true;
+    for (const line of sub.lines) {
+      const index = targets.findIndex(t => t.key === signature(line));
+      const nums = numbers(line);
+      if (index < 0 || nums.length !== targets[index]!.nums.length) { valid = false; break; }
+      const offset = targets.slice(0, index).reduce((n, t) => n + t.nums.length, 0);
+      nums.forEach((n, i) => { values[offset + i]! += Math.trunc(n * effect(sub.type ?? 'Rune') * 1000) / 1000; });
+    }
+    if (valid && values.some(n => n !== 0) && values.every((n, i) => n >= 0 && n <= remaining[i]! + 1e-6)) {
+      candidates.push({ name, values, limit: sub.limit ?? socketCount });
+    }
+  }
+  let best: string[] = [], bestKinds = Infinity, attempts = 0;
+  const search = (start: number, rest: number[], chosen: string[], kinds: number) => {
+    if (++attempts > 50000 || kinds > bestKinds) return;
+    if (rest.every(n => Math.abs(n) < 1e-6)) {
+      if (kinds < bestKinds || (kinds === bestKinds && chosen.length < best.length)) { best = chosen; bestKinds = kinds; }
+      return;
+    }
+    if (chosen.length >= socketCount) return;
+    for (let i = start; i < candidates.length; i++) {
+      const c = candidates[i]!;
+      for (let count = Math.min(c.limit, socketCount - chosen.length); count > 0; count--) {
+        const next = rest.map((n, j) => n - c.values[j]! * count);
+        if (next.some(n => n < -1e-6)) continue;
+        search(i + 1, next, [...chosen, ...Array<string>(count).fill(c.name)], kinds + 1);
+      }
+    }
+  };
+  search(0, remaining, [], 0);
+  return best;
 }
 
 const CATALYST_KINDS_ZH: ReadonlyMap<string, string> = new Map(Object.entries({
@@ -363,6 +423,7 @@ export function parseItemText(
     const expectedHeaderLines = rarity === 'NORMAL' || rarity === 'MAGIC' ? 1 : 2;
     for (let k = 0; k < expectedHeaderLines && idx < lines.length; k++) {
       const candidate = lines[idx]!;
+      if (/^(?:Unidentified|未鉴定|未鑑定)$/i.test(candidate)) break;
       if (/^(?:Unique ID|Item Level|Quality|Sockets|LevelReq|Implicits|Armour|Evasion|Energy Shield|Runic Ward|Ward|Physical Damage)\s*[:：]/i.test(candidate)) {
         break;
       }
@@ -465,7 +526,7 @@ export function parseItemText(
       continue;
     }
 
-    const lvlMatch = line.match(/^(?:LevelReq|Level|等级)\s*[:：]\s*(\d+)/i);
+    const lvlMatch = line.match(/^(?:(?:LevelReq|Level|等级)\s*[:：]\s*|Requires\s*:?\s*Level\s+)(\d+)/i);
     if (lvlMatch) {
       levelReq = Number(lvlMatch[1]);
       continue;
@@ -808,6 +869,7 @@ export function parseItemText(
     if (isRuneLine(rawLine)) {
       runeImplicitsCount++;
     }
+    rawLine = rawLine.replace(/\s*[—–]\s*Unscalable Value\s*$/i, '');
     const inlineRanges = parseModLineRangeTag(rawLine);
     const modRangeOverride =
       inlineRanges ?? (rawModIndex !== undefined ? modRanges.get(rawModIndex) : undefined);
@@ -1037,7 +1099,7 @@ export function parseItemText(
   // Only recompute PoE 2 XML local stats when `localItem.ts` can resolve the exact `baseName` directly
   // (e.g. `Superior Soldier Cuirass` carries precomputed `Armour: 961` and cannot be looked up verbatim in localItem.ts).
   const recomputePoe2XmlLocal =
-    game === 'poe2' && !hasSeparators && unresolvedBaseName === baseName && Boolean(directRawOfficialBase?.armour || directRawOfficialBase?.weapon);
+    game === 'poe2' && !hasSeparators && (unresolvedBaseName === baseName || isPoe2RenamedOldBase(unresolvedBaseName)) && Boolean(directRawOfficialBase?.armour || directRawOfficialBase?.weapon);
   const localStatsPrecomputed = recomputePoe2XmlLocal
     ? false
     : explicitWeaponInHeader || explicitArmourInHeader;
@@ -1081,6 +1143,10 @@ export function parseItemText(
     armourStats.blockChance = officialBase.armour.blockChance;
   }
 
+  if (game === 'poe2' && runes.length === 0 && socketCount && hasSeparators) {
+    const pastedRunes = rawTaggedImplicits.filter(isRuneLine).map(line => normalizeStatLineToEn(line));
+    runes.push(...inferPastedPoe2Runes(baseName, socketCount, pastedRunes, [...implicits, ...explicits]));
+  }
   const isChineseName = /[\u4e00-\u9fff]/.test(name);
   const rawFilledSockets = Math.max(runes.length, runeImplicitsCount);
   const filledSocketCount =
@@ -1161,8 +1227,13 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
     : safeBaseName;
   const rawImplicits = coerceItemModStrings(item.implicits);
   const rawExplicits = coerceItemModStrings(item.explicits);
+  const exportedRuneTags = new Map((item.rawText ?? '').split(/\r?\n/)
+    .filter(line => /\{rune\}|\(rune\)|（符文）/i.test(line))
+    .map(line => [normalizeStatLineToEn(line.replace(/\{[^}]+\}/g, '')),
+      /\{rune\}/i.test(line) && !/\{enchant\}/i.test(line) ? '{rune}' : '{enchant}{rune}']));
   const canonicalMods = (mods: readonly string[]): string[] => mods.flatMap(raw => {
     let tags = raw.match(/\{[^}]+\}/g)?.join('') ?? '';
+    if (game === 'poe2' && !/\{rune\}/i.test(tags)) tags += exportedRuneTags.get(normalizeStatLineToEn(raw)) ?? '';
     // PoB rebuilds Bonded rune modifiers from Rune headers instead of parsing
     // the display prefix as an unconditional modifier.
     if (game === 'poe2' && safeRunes.length > 0 && /^(?:\{[^}]+\})*Bonded:/i.test(raw) && !/\{rune\}/i.test(tags)) tags += '{rune}';

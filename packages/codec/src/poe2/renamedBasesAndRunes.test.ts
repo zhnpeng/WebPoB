@@ -1,0 +1,144 @@
+import fs from 'node:fs';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { createSamplePoe2Build, getBaseItemStats, getGemsForGame, instantiateUniqueItem, POE2_RENAMED_BASES_1_0, registerBaseItems, registerGemsData, registerLocaleOverlay, registerPoe2RunesData, resolveBaseItemName } from '@webpob/data';
+import { formatItemToPobText, parseItemText } from '../itemParser.js';
+import { buildToPobXml, xmlToBuild } from '../pobCode.js';
+
+const read = (name: string) => JSON.parse(fs.readFileSync(new URL(`../../../../apps/web/public/data/${name}.json`, import.meta.url), 'utf8'));
+const bases = read('poe2-bases');
+const uniques = read('poe2-uniques');
+beforeAll(() => {
+  registerBaseItems(bases);
+  registerLocaleOverlay('poe2', 'zh-TW', read('poe2-i18n-zh-TW'));
+  registerPoe2RunesData(read('poe2-runes'));
+  registerGemsData('poe2', read('poe2-gems'));
+});
+
+describe('PoB2 #2725 historical base imports', () => {
+  it.each([
+    ['Rare\nPhoenix Shell\nArmoured Vest', 'Adorned Coat'],
+    ['Normal\nSuperior Mail Coat', 'Belted Coat'],
+    ['Magic\nSturdy Torment Jacket of the Fox', 'Reckoner Jacket'],
+    ['Magic\nSturdy Runemastered Torment Jacket of the Fox', 'Runemastered Torment Jacket'],
+    ['Unique\nArmoured Vest\nUnidentified', 'Adorned Coat'],
+  ])('canonicalizes %s without replacing historical modifiers', (header, canonical) => {
+    const item = parseItemText(`Rarity: ${header}\nImplicits: 1\n30% increased Elemental Ailment Threshold\n+37 to maximum Life`, 'legacy', 'poe2')!;
+    expect(item.baseName).toBe(canonical);
+    expect(item.implicits).toEqual(['30% increased Elemental Ailment Threshold']);
+    expect(item.explicits).toEqual(['+37 to maximum Life']);
+    const exported = formatItemToPobText(item, 'poe2');
+    expect(exported).toContain(canonical);
+    const again = parseItemText(exported, 'legacy', 'poe2')!;
+    expect(again.baseName).toBe(canonical);
+    expect(again.implicits).toEqual(item.implicits);
+    expect(again.explicits).toEqual(item.explicits);
+  });
+
+  it.each(Object.entries(POE2_RENAMED_BASES_1_0))('resolves old EN base %s and its stats to %s', (old, canonical) => {
+    expect(bases.bases[old]).toBeUndefined();
+    expect(resolveBaseItemName(old, 'poe2')).toBe(canonical);
+    expect(getBaseItemStats(old, 0, 'poe2')).toEqual(getBaseItemStats(canonical, 0, 'poe2'));
+    expect(resolveBaseItemName(`Sturdy ${old} of the Fox`, 'poe2')).toBe(canonical);
+  });
+
+  it.each([
+    ['铠装背心', 'Adorned Coat'], ['裝甲背心', 'Adorned Coat'],
+    ['磨难外衣', 'Reckoner Jacket'], ['苦難外衣', 'Reckoner Jacket'],
+    ['覆甲帽', 'Plumed Cap'], ['符文师匠磨难外衣', 'Runemastered Torment Jacket'],
+  ])('preserves old CN/TW alias %s', (name, canonical) => {
+    expect(resolveBaseItemName(name, 'poe2')).toBe(canonical);
+  });
+
+  it('recomputes old XML defences from 1.0 while retaining historical mods', () => {
+    const item = parseItemText('Rarity: Rare\nPhoenix Shell\nTorment Jacket\nEvasion: 248\nEnergy Shield: 76\nImplicits: 1\n30% increased Elemental Ailment Threshold\n+37 to maximum Life', 'legacy', 'poe2')!;
+    expect(item.localStatsPrecomputed).toBe(false);
+    expect(getBaseItemStats(item.baseName, 0, 'poe2')?.armour).toMatchObject({ evasion: 234, energyShield: 72 });
+    const build = createSamplePoe2Build();
+    build.items = { legacy: item }; build.equipped = { 'Body Armour': 'legacy' };
+    const again = Object.values(xmlToBuild(buildToPobXml(build)).items)[0]!;
+    expect(again.baseName).toBe('Reckoner Jacket');
+    expect(again.implicits).toEqual(item.implicits);
+    expect(again.explicits).toEqual(item.explicits);
+    expect(again.localStatsPrecomputed).toBe(false);
+  });
+});
+
+// Pinned upstream TestItemParse_spec.lua:1113-1183, including unscalable clipboard annotations.
+const pasted = `Item Class: Wands
+Rarity: Unique
+Runeseeker's Call
+Runic Fork
+--------
+Quality: +20% (augmented)
+--------
+Requires: Level 90 (unmet)
+--------
+Sockets: S S S S S
+--------
+Item Level: 86
+--------
+Gain 192% of Damage as Extra Lightning Damage (rune)
+Remnants you create have 75% reduced effect (rune)
+Remnants can be collected from 150% further away (rune)
+--------
+Grants Skill: Level 20 The Stars Answer
+--------
+{ Unique Modifier }
+Only Runes can be Socketed in this item — Unscalable Value
+{ Unique Modifier }
+200% increased effect of Socketed Runes — Unscalable Value
+--------
+Smithed from ancient metal
+wrought from the very stars.
+It is a means to call upon them,
+for one capable of wielding it.
+--------
+Corrupted`;
+
+describe('pasted Runeseeker rune recovery', () => {
+  it('retains the distinction between raw and settled rune lines on export', () => {
+    for (const tags of ['{rune}', '{enchant}{rune}']) {
+      const item = parseItemText(`Rarity: Rare\nTest\nRunic Fork\nRune: Lesser Desert Rune\nImplicits: 1\n${tags}Gain 12% of Damage as Extra Fire Damage\n200% increased effect of Socketed Runes`, 'raw-rune', 'poe2')!;
+      expect(formatItemToPobText(item, 'poe2')).toContain(`\n${tags}Gain 12% of Damage as Extra Fire Damage`);
+    }
+  });
+  it.each(['Requires: Level 90 (unmet)', 'Requires Level 90'])('recovers five runes and %s losslessly', requirement => {
+    const item = parseItemText(pasted.replace('Requires: Level 90 (unmet)', requirement), 'runes', 'poe2')!;
+    expect(item.levelReq).toBe(90);
+    expect(item.socketCount).toBe(5);
+    expect(item.runes?.filter(n => n === 'Greater Storm Rune')).toHaveLength(4);
+    expect(item.runes?.filter(n => n === 'Rune of Reach')).toHaveLength(1);
+    expect(item.explicits).toContain('200% increased effect of Socketed Runes');
+    expect(item.explicits.join('\n')).not.toContain('Unscalable Value');
+    const text = formatItemToPobText(item, 'poe2');
+    expect(text.match(/^Rune:/gm)).toHaveLength(5);
+    expect(text).toContain('LevelReq: 90');
+    expect(text).toContain('{enchant}{rune}Gain 192% of Damage as Extra Lightning Damage');
+    const again = parseItemText(text, 'runes', 'poe2')!;
+    expect(again.runes).toEqual(item.runes);
+    expect(again.implicits).toEqual(item.implicits);
+    expect(again.explicits).toEqual(item.explicits);
+    expect(again.implicits).toContain('Gain 192% of Damage as Extra Lightning Damage');
+  });
+});
+
+describe('1.0 unique picker instantiation', () => {
+  it.each([
+    ["Hyrri's Ire", 'Adorned Coat'], ['Vis Mortis', "Scholar's Raiment"],
+    ['Sands of Silk', 'Shrouded Vest'], ["Runeseeker's Call", 'Runic Fork'], ["Voll's Protector", 'Plated Vestments'],
+  ])('hydrates %s on %s', (name, baseName) => {
+    const entry = uniques.uniques.find((u: { en: string }) => u.en === name)!;
+    const item = instantiateUniqueItem('poe2', entry, 20);
+    expect(item.baseName).toBe(baseName);
+    expect(item.armourStats).toEqual(getBaseItemStats(baseName, 0, 'poe2')?.armour);
+    expect(item.weaponStats).toEqual(getBaseItemStats(baseName, 0, 'poe2')?.weapon);
+    expect(item.implicits).toEqual(entry.i ?? []);
+    if (name === "Hyrri's Ire") expect(item.implicits).toEqual(['You are Immune to Bleeding']);
+    if (name === "Runeseeker's Call") expect(item.socketCount).toBe(5);
+    if (name === 'Sands of Silk') {
+      const rolled = parseItemText(formatItemToPobText(item, 'poe2'), item.id, 'poe2')!;
+      const skillName = rolled.implicits[0]!.replace(/^Grants Skill: Level \d+ /, '');
+      expect(getGemsForGame('poe2').find(gem => gem.name.en === skillName)?.id).toBe('poe2_sandblink');
+    }
+  });
+});

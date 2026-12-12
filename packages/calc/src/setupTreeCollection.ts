@@ -1,3 +1,4 @@
+import { refreshPoe2ItemRunesFromDataset } from './poe2/poe2RuneRuntime.js';
 /** Character, passive tree, cluster and socketed-jewel setup collection. */
 import type {
   BuildConfig,
@@ -164,50 +165,9 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   const warnings: CalcOutput['warnings'] = [];
   const cfg = build.config;
   const poe2RunesDataset = build.game === 'poe2' ? getPoe2RunesData() : null;
-  const refreshPoe2ItemRunesFromDataset = (item: Item): Item => {
-    if (build.game !== 'poe2' || !poe2RunesDataset?.runes || !item.rawText || !/\{rune\}/i.test(item.rawText)) {
-      return item;
-    }
-    const rawRuneMatches = [...item.rawText.matchAll(/^\s*Rune\s*[:：]\s*(.+?)\s*$/gim)]
-      .map((m) => resolvePoe2RuneNameToEn(m[1]!.trim()))
-      .filter((r) => Boolean(r) && !/^none$/i.test(r));
-    if (rawRuneMatches.length === 0) return item;
-    const lowerDatasetKeys = new Set(Object.keys(poe2RunesDataset.runes).map((k) => k.trim().toLowerCase()));
-    if (!rawRuneMatches.every((r) => lowerDatasetKeys.has(r.toLowerCase()))) {
-      return item;
-    }
-    const staleRuneCounts = new Map<string, number>();
-    for (const l of item.rawText.split(/\r?\n/)) {
-      if (!/\{rune\}/i.test(l)) continue;
-      const cleaned = l.replace(/\{[^}]*\}/g, '').trim().toLowerCase();
-      if (!cleaned) continue;
-      staleRuneCounts.set(cleaned, (staleRuneCounts.get(cleaned) ?? 0) + 1);
-    }
-    if (staleRuneCounts.size === 0) return item;
-    const cleanedImplicits: string[] = [];
-    for (const imp of item.implicits) {
-      const key = imp.replace(/\{[^}]*\}/g, '').trim().toLowerCase();
-      const rem = staleRuneCounts.get(key) ?? 0;
-      if (rem > 0) {
-        staleRuneCounts.set(key, rem - 1);
-      } else {
-        cleanedImplicits.push(imp);
-      }
-    }
-    const cleanedRawText = item.rawText
-      .split(/\r?\n/)
-      .filter((l) => !/\{rune\}/i.test(l))
-      .join('\n');
-    return {
-      ...item,
-      implicits: cleanedImplicits,
-      rawText: cleanedRawText,
-      __poe2RunesRefreshed: true,
-    } as Item;
-  };
   const expandPoe2LocalRunes = (slot: string, rawInItem: Item): Item => {
     if (build.game !== 'poe2') return rawInItem;
-    const item = refreshPoe2ItemRunesFromDataset(rawInItem);
+    const item = refreshPoe2ItemRunesFromDataset(rawInItem, poe2RunesDataset);
     const localRuneLines = resolvePoe2ItemLocalRuneLines(slot, item, poe2RunesDataset);
     return localRuneLines.length > 0
       ? { ...item, implicits: [...localRuneLines, ...item.implicits] }
@@ -1085,7 +1045,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   }
   return {
     allAllocatedNodeDefs, cantUseBodyArmour, cantUseHelmet, offWeaponSlot, mainWeaponResolved,
-    mainFitsOneHand, db, refreshPoe2ItemRunesFromDataset, expandPoe2LocalRunes,
+    mainFitsOneHand, db, refreshPoe2ItemRunesFromDataset: item => refreshPoe2ItemRunesFromDataset(item, poe2RunesDataset), expandPoe2LocalRunes,
     isInitialMainUnarmedConcoction, cfg, allJewelItems, poe2RunesDataset,
     initialMainGroup, activeTreeNodes, tree, classDef,
     activeSocketedJewels, ruleset, activeWeapons, isDualWielding,

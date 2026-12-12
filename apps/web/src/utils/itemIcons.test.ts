@@ -1,8 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { importBuildFromCode } from '@webpob/codec';
-import { registerBaseItems, registerUniques, type CompactBaseItemsPayload, type CompactUniquesPayload } from '@webpob/data';
+import { registerBaseItems, registerUniques, resolvePoe2RenamedBaseName, type CompactBaseItemsPayload, type CompactUniquesPayload } from '@webpob/data';
 import { toTraditionalZh } from '@webpob/i18n';
+import type { Item, Poe2RunesDataset } from '@webpob/core';
+import { resolvePoe2RuneEffectForItem } from './poe2/poe2RuneEditor';
 import { foldItemIconKey, getCachedItemIconCatalog, getItemIconSheetStatus, inferItemSilhouetteCategory, loadItemIconCatalog, markItemIconSheetErrorForTests, preloadItemIconSheet, resetItemIconCatalogCacheForTests, resolveItemIcon, resolveRuneIcon, setItemIconCatalogForTests, subscribeItemIconSheet, type ItemIconCatalog } from './itemIcons';
 
 const readData = <T,>(file: string): T => JSON.parse(readFileSync(new URL(`../../public/data/${file}`, import.meta.url), 'utf8'));
@@ -17,6 +19,21 @@ beforeAll(() => {
 afterEach(() => { resetItemIconCatalogCacheForTests(); vi.unstubAllGlobals(); });
 
 describe('real item atlas coverage', () => {
+  it.each([
+    ['Plated Buckler', 'Ancient Rune of Dueling', 'buckler or targe'],
+    ['Painted Targe', 'Idol of Greust', 'buckler or targe'],
+    ['Crest Shield', 'Idol of Greust', 'non-parrying shields'],
+  ])('offers the 1.0 rune slot for %s', (baseName, rune, slotKey) => {
+    const item: Item = { id: 'shield', name: baseName, baseName, rarity: 'NORMAL', slotType: 'Weapon 2', quality: 0, implicits: [], explicits: [] };
+    expect(resolvePoe2RuneEffectForItem(rune, 'Weapon 2', item, readData<Poe2RunesDataset>('poe2-runes.json'))?.slotKey).toBe(slotKey);
+  });
+  it.each(['Armoured Vest', 'Mail Coat', 'Armoured Cap', 'Steeltoe Boots', 'Sword Spear', 'Wyrm Quarterstaff'])(
+    'resolves the pre-1.0 stored base icon for %s', baseName => {
+      const icon = resolveItemIcon(catalogs.poe2, 'poe2', { baseName, rarity: 'RARE' });
+      expect(icon).not.toBeNull();
+      expect(icon?.matchKind).toBe('base');
+    },
+  );
   it.each(['poe1', 'poe2'] as const)('resolves all player equipment and passive jewels in all six %s builds with the right match priority', game => {
     const fixtures = JSON.parse(readFileSync(new URL(`../../../../fixtures/ninja/${game}-builds.json`, import.meta.url), 'utf8')) as { builds: { pobCode: string }[] };
     expect(fixtures.builds).toHaveLength(6);
@@ -186,7 +203,7 @@ describe('optional catalog and shared sheet lifecycle', () => {
     ]) {
       const icon = resolveItemIcon(catalogs.poe2, 'poe2', { baseName, rarity: 'RARE' });
       expect(icon?.matchKind, baseName).toBe('base');
-      expect(icon?.canonicalKey, baseName).toBe(foldItemIconKey(baseName));
+      expect(icon?.canonicalKey, baseName).toBe(foldItemIconKey(resolvePoe2RenamedBaseName(baseName)));
     }
     for (const [name, baseName] of [
       ['Infernoclasp', 'Plate Belt'],
