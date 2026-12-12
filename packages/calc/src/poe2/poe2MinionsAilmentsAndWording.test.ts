@@ -118,8 +118,16 @@ describe('PoB2 #2725 monster availability and reservations', () => {
     },
   );
 
-  it('does not recognize an Abominable Yeti name as Mighty Silverfist', () => {
+  it('does not recognize an Abominable Yeti name or arbitrary Mighty Silverfist substrings as Mighty Silverfist', () => {
     expect(resolvePoe2MinionProfile({ gemId: 'poe2_summonspectre', nameSpec: 'IcyQuadrillaBossMinion1' })).toBeUndefined();
+    expect(resolvePoe2MinionProfile({ gemId: 'poe2_summonspectre', nameSpec: 'Not Mighty Silverfist' })).toBeUndefined();
+    const octopusProfile = resolvePoe2MinionProfile({
+      gemId: 'poe2_summonspectre',
+      skillMinion: octopus,
+      nameSpec: 'Not Mighty Silverfist',
+    });
+    expect(octopusProfile?.critChance).not.toBe(15);
+    expect(octopusProfile?.attacksPerSecond).not.toBeCloseTo(1 / 1.995, 3);
     expect(findSpectreCompanionEntry('poe2', yeti)).toBeUndefined();
   });
 

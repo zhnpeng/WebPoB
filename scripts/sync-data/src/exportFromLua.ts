@@ -120,6 +120,41 @@ async function fetchClusterZhDict(): Promise<{ dn: Map<string, string>; sd: Map<
   return { dn, sd };
 }
 
+export interface RawLuaUniqueEntry {
+  en: string;
+  b: string;
+  s: string;
+  sk?: string;
+  i?: string[];
+  e: string[];
+}
+
+export function enrichExportedUniques(
+  uniques: ReadonlyArray<RawLuaUniqueEntry>,
+  zhDict: ReadonlyMap<string, string>,
+  prevUniqueZh: ReadonlyMap<string, { zh?: string; bz?: string }>,
+) {
+  let zhUniqueHits = 0;
+  const enrichedUniques = uniques.map((u) => {
+    const prev = prevUniqueZh.get(u.en);
+    const zh = zhDict.get(u.en) ?? prev?.zh;
+    const bzh = zhDict.get(u.b) ?? prev?.bz;
+    if (zh) zhUniqueHits++;
+    const sk = typeof u.sk === 'string' && u.sk.trim().length > 0 ? u.sk.trim() : undefined;
+    return {
+      en: u.en,
+      ...(zh ? { zh } : {}),
+      b: u.b,
+      ...(bzh ? { bz: bzh } : {}),
+      s: u.s,
+      ...(sk ? { sk } : {}),
+      ...(Array.isArray(u.i) && u.i.length > 0 ? { i: u.i } : {}),
+      e: Array.isArray(u.e) ? u.e : [],
+    };
+  });
+  return { enrichedUniques, zhUniqueHits };
+}
+
 async function runGameExport(game: 'poe1' | 'poe2') {
   const upstreamSrc = path.join(
     CACHE_DIR,
@@ -198,24 +233,9 @@ async function runGameExport(game: 'poe1' | 'poe2') {
   const rawUniques = JSON.parse(await fs.readFile(outUniques, 'utf-8')) as {
     game: 'poe1' | 'poe2';
     count: number;
-    uniques: Array<{ en: string; b: string; s: string; i?: string[]; e: string[] }>;
+    uniques: RawLuaUniqueEntry[];
   };
-  let zhUniqueHits = 0;
-  const enrichedUniques = rawUniques.uniques.map((u) => {
-    const prev = prevUniqueZh.get(u.en);
-    const zh = zhDict.get(u.en) ?? prev?.zh;
-    const bzh = zhDict.get(u.b) ?? prev?.bz;
-    if (zh) zhUniqueHits++;
-    return {
-      en: u.en,
-      ...(zh ? { zh } : {}),
-      b: u.b,
-      ...(bzh ? { bz: bzh } : {}),
-      s: u.s,
-      ...(Array.isArray(u.i) && u.i.length > 0 ? { i: u.i } : {}),
-      e: Array.isArray(u.e) ? u.e : [],
-    };
-  });
+  const { enrichedUniques, zhUniqueHits } = enrichExportedUniques(rawUniques.uniques, zhDict, prevUniqueZh);
   await fs.writeFile(
     outUniques,
     JSON.stringify({ game, count: enrichedUniques.length, uniques: enrichedUniques }),
@@ -293,7 +313,9 @@ async function main() {
   console.log('\nDone!');
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

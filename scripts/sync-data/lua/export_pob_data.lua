@@ -920,13 +920,18 @@ if outUniquesPath then
           local pickVar = variantCount > 0 and variantCount or 1
           local name = stripTags(lines[1])
           local baseName = nil
+          local sockets = nil
           local impCount = 0
           local modLines = {}
           local inMods = false
           for i = 2, #lines do
             local l = lines[i]
-            local isMeta = l:match("^Variant:") or l:match("^Version:") or l:match("^League:") or l:match("^Source:") or l:match("^Requires") or l:match("^Selected") or l:match("^Has Alt") or l:match("^Upgrade") or l:match("^LevelReq:") or l:match("^Sockets:") or l:match("^Limited") or l:match("^Radius:") or l:match("^Item Level:") or l:match("^Quality:") or l == "Corrupted" or l == "Elder Item" or l == "Shaper Item" or l == "Historic" or l == "Synthesised Item" or l == "Fractured Item" or l == "Mirrored" or l == "Searing Exarch Item" or l == "Eater of Worlds Item" or l == "Crusader Item" or l == "Hunter Item" or l == "Redeemer Item" or l == "Warlord Item" or l:match("^Implicit Modifier") or l:match("^Prefix Modifier") or l:match("^Suffix Modifier")
-            if l:match("^Implicits:%s*(%d+)") then
+            local strippedLine = stripTags(l)
+            local socketVal = strippedLine:match("^Sockets:%s*(.+)$")
+            local isMeta = l:match("^Variant:") or l:match("^Version:") or l:match("^League:") or l:match("^Source:") or l:match("^Requires") or l:match("^Selected") or l:match("^Has Alt") or l:match("^Upgrade") or l:match("^LevelReq:") or socketVal ~= nil or l:match("^Limited") or l:match("^Radius:") or l:match("^Item Level:") or l:match("^Quality:") or l == "Corrupted" or l == "Elder Item" or l == "Shaper Item" or l == "Historic" or l == "Synthesised Item" or l == "Fractured Item" or l == "Mirrored" or l == "Searing Exarch Item" or l == "Eater of Worlds Item" or l == "Crusader Item" or l == "Hunter Item" or l == "Redeemer Item" or l == "Warlord Item" or l:match("^Implicit Modifier") or l:match("^Prefix Modifier") or l:match("^Suffix Modifier")
+            if socketVal and variantMatches(l, pickVar) then
+              sockets = socketVal:match("^%s*(.-)%s*$")
+            elseif l:match("^Implicits:%s*(%d+)") then
               impCount = tonumber(l:match("^Implicits:%s*(%d+)")) or 0
               inMods = true
             elseif not baseName and not isMeta then
@@ -957,6 +962,7 @@ if outUniquesPath then
               e = exps,
             }
             if #imps > 0 then entry.i = imps end
+            if sockets and #sockets > 0 then entry.sk = sockets end
             table.insert(uniquesOut, entry)
           end
         end

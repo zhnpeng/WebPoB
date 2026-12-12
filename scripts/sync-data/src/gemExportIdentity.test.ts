@@ -6,6 +6,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { instantiateUniqueItem } from '@webpob/data';
+import { enrichExportedUniques, type RawLuaUniqueEntry } from './exportFromLua.js';
 import { indexExportedLuaGems, resolveExportedLuaGemRecord } from './gemExportIdentity.js';
 import { POE2_TARGET_UPSTREAM_COMMIT, resolveLuaCacheDir, runProtectedLuaExport } from './exportGuard.js';
 
@@ -59,6 +61,23 @@ describe('Lua export skill identity', () => {
     expect(indexExportedLuaGems(shared).byIdentity.has('shared')).toBe(false);
     expect(resolveExportedLuaGemRecord({ altIds: ['shared'], en: 'Lightning Bolt' }, shared)).toBeUndefined();
   });
+
+  it('preserves explicit unique socket layouts through unique enrichment and instantiation', async () => {
+    const rawUniques = JSON.parse(await fs.readFile(path.join(ROOT, 'apps/web/public/data/poe2-uniques.json'), 'utf8')) as {
+      uniques: RawLuaUniqueEntry[];
+    };
+    const expectedLayouts = rawUniques.uniques.filter(u => u.sk).map(u => [u.en, u.sk] as const);
+    expect(expectedLayouts.length).toBeGreaterThanOrEqual(9);
+    const { enrichedUniques } = enrichExportedUniques(rawUniques.uniques, new Map(), new Map());
+    const afterLayouts = enrichedUniques.filter(u => u.sk).map(u => [u.en, u.sk] as const);
+    expect(afterLayouts).toEqual(expectedLayouts);
+    const runeseeker = enrichedUniques.find(u => u.en === "Runeseeker's Call");
+    expect(runeseeker?.sk).toBe('S S S S S');
+    const instantiated = instantiateUniqueItem('poe2', runeseeker!);
+    expect(instantiated.sockets).toBe('S S S S S');
+    expect(instantiated.socketCount).toBe(5);
+    expect(instantiated.rawText).toContain('Sockets: S S S S S');
+  });
 });
 
 // Bare CI may omit the optional upstream/tool cache; a partial cache must fail.
@@ -105,6 +124,31 @@ describe.skipIf(!existsSync(CACHE))('real LuaJIT deterministic skill identity', 
           expect(keys).toEqual(expectedKeys);
           expect(pair).toEqual(expectedPair);
         } else { expectedKeys = keys; expectedPair = pair; }
+        if (run === 1) {
+          const uniquesPayload = JSON.parse(await fs.readFile(targetPaths.uniques, 'utf8')) as {
+            uniques: RawLuaUniqueEntry[];
+          };
+          const { enrichedUniques } = enrichExportedUniques(uniquesPayload.uniques, new Map(), new Map());
+          const exportedSockets = new Map(enrichedUniques.filter(u => u.sk).map(u => [u.en, u.sk]));
+          expect(exportedSockets.get("Runeseeker's Call")).toBe('S S S S S');
+          for (const name of [
+            "Runeseeker's Call",
+            'Darkness Enthroned',
+            "Atziri's Splendour",
+            'Morior Invictus',
+            'Tabula Rasa',
+            "Serle's Grit",
+            "Eshtera's Path",
+            "Safrin's Resolve",
+            "Zaida's Longevity",
+          ]) {
+            expect(exportedSockets.get(name), name).toBeTruthy();
+          }
+          const runeseeker = enrichedUniques.find(u => u.en === "Runeseeker's Call")!;
+          const item = instantiateUniqueItem('poe2', runeseeker);
+          expect(item.sockets).toBe('S S S S S');
+          expect(item.socketCount).toBe(5);
+        }
         console.info(`Lua identity run ${run}/4: keys=count=${keys.length}; normal cd=absent; unique cd=${pair[1].cd}`);
       }
     } finally {
