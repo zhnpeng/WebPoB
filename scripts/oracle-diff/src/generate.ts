@@ -5,12 +5,19 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { ORACLE_BENCHMARKS, type OracleBenchmarkCase } from './benchmarks.js';
+import {
+  assertUpstreamContainsCommit,
+  detectLuaHeadlessErrors,
+  POE2_MIN_UPSTREAM_COMMIT_WITH_2718,
+  resolveLuaCacheDir,
+} from '../../sync-data/src/exportGuard.js';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../../..');
 // Upstream checkouts may be shared read-only across independent worktrees.
 const ORACLE_ROOT = path.resolve(process.env.WEBPOB_ORACLE_ROOT || ROOT_DIR);
+const CACHE_DIR = resolveLuaCacheDir(ORACLE_ROOT);
 const LUA_RUNNER = path.resolve(__dirname, '../lua/run_oracle.lua');
 const FIXTURES_DIR = path.join(ROOT_DIR, 'fixtures/oracle');
 
@@ -118,12 +125,47 @@ async function getGitRev(repoDir: string): Promise<string> {
   }
 }
 
-async function runUpstreamOracle(bench: OracleBenchmarkCase): Promise<OracleNumericOutput> {
+export function parseOracleRunnerOutput(stdout: string, stderr: string, benchId: string): OracleNumericOutput {
+  const bootErrors = detectLuaHeadlessErrors(stdout, stderr);
+  if (bootErrors.length) {
+    throw new Error(`Oracle headless init failure for ${benchId}; ensure PoB2 upstream contains #2718 (${POE2_MIN_UPSTREAM_COMMIT_WITH_2718}).\n${bootErrors.join('\n')}`);
+  }
+  const startMarker = '__ORACLE_JSON_START__';
+  const endMarker = '__ORACLE_JSON_END__';
+  const sIdx = stdout.indexOf(startMarker);
+  const eIdx = stdout.indexOf(endMarker, sIdx + startMarker.length);
+  if (sIdx === -1 || eIdx === -1) {
+    throw new Error(`Oracle marker missing for ${benchId}.\nSTDOUT:\n${stdout}\nSTDERR:\n${stderr}`);
+  }
+  try {
+    const parsed: unknown = JSON.parse(stdout.slice(sIdx + startMarker.length, eIdx).trim());
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
+        !('CombinedDPS' in parsed) || typeof parsed.CombinedDPS !== 'number' || !Number.isFinite(parsed.CombinedDPS)) {
+      throw new Error('expected numeric CombinedDPS');
+    }
+    return parsed as OracleNumericOutput;
+  } catch (cause) {
+    throw new Error(`Invalid Oracle JSON for ${benchId}`, { cause });
+  }
+}
+
+/** The explicit override is only for reproducing historical upstream failures. */
+export async function verifyPoe2OracleBaseline(repoDir: string): Promise<void> {
+  try {
+    await assertUpstreamContainsCommit(repoDir, POE2_MIN_UPSTREAM_COMMIT_WITH_2718);
+  } catch (error) {
+    if (process.env.ORACLE_ALLOW_LEGACY_UPSTREAM !== '1') throw error;
+    console.warn('ORACLE_ALLOW_LEGACY_UPSTREAM=1: allowing PoB2 upstream without verified #2718 ancestry for regression testing.');
+  }
+}
+
+export async function runUpstreamOracle(bench: OracleBenchmarkCase): Promise<OracleNumericOutput> {
   const repoDir = path.join(
-    ORACLE_ROOT,
-    bench.game === 'poe2' ? '.cache/upstream-pob2' : '.cache/upstream-pob',
+    CACHE_DIR,
+    bench.game === 'poe2' ? 'upstream-pob2' : 'upstream-pob',
   );
   const srcDir = path.join(repoDir, 'src');
+  if (bench.game === 'poe2') await verifyPoe2OracleBaseline(repoDir);
 
   const tmpXml = path.join(
     os.tmpdir(),
@@ -131,8 +173,8 @@ async function runUpstreamOracle(bench: OracleBenchmarkCase): Promise<OracleNume
   );
   await fs.writeFile(tmpXml, bench.xml, 'utf-8');
 
-  const luajitBin = process.env.LUAJIT_BIN || path.join(ORACLE_ROOT, '.cache/luajit-src/src/luajit');
-  const clibsPath = path.join(ORACLE_ROOT, '.cache/clibs/?.so');
+  const luajitBin = process.env.LUAJIT_BIN || path.join(CACHE_DIR, 'luajit-src/src/luajit');
+  const clibsPath = path.join(CACHE_DIR, 'clibs/?.so');
 
   try {
     const env = {
@@ -140,21 +182,24 @@ async function runUpstreamOracle(bench: OracleBenchmarkCase): Promise<OracleNume
       LUA_PATH: `${path.join(repoDir, 'runtime/lua/?.lua')};${path.join(repoDir, 'runtime/lua/?/init.lua')};${srcDir}/?.lua;;`,
       LUA_CPATH: `${clibsPath};;`,
     };
-    const { stdout, stderr } = await execFileAsync(luajitBin, [LUA_RUNNER, tmpXml], {
-      cwd: srcDir,
-      env,
-      maxBuffer: 10 * 1024 * 1024,
-    });
-
-    const startMarker = '__ORACLE_JSON_START__';
-    const endMarker = '__ORACLE_JSON_END__';
-    const sIdx = stdout.indexOf(startMarker);
-    const eIdx = stdout.indexOf(endMarker);
-    if (sIdx === -1 || eIdx === -1) {
-      throw new Error(`Oracle marker missing for ${bench.id}.\nSTDOUT:\n${stdout}\nSTDERR:\n${stderr}`);
+    let stdout: string;
+    let stderr: string;
+    try {
+      ({ stdout, stderr } = await execFileAsync(luajitBin, [LUA_RUNNER, tmpXml], {
+        cwd: srcDir,
+        env,
+        maxBuffer: 10 * 1024 * 1024,
+        timeout: 30_000,
+      }));
+    } catch (error) {
+      const captured = error as { stdout?: string; stderr?: string };
+      // Non-zero exits still carry the headless diagnostics we need to explain.
+      if (detectLuaHeadlessErrors(captured.stdout ?? '', captured.stderr ?? '').length) {
+        return parseOracleRunnerOutput(captured.stdout ?? '', captured.stderr ?? '', bench.id);
+      }
+      throw new Error(`Oracle process failed for ${bench.id}`, { cause: error });
     }
-    const jsonStr = stdout.slice(sIdx + startMarker.length, eIdx).trim();
-    return JSON.parse(jsonStr) as OracleNumericOutput;
+    return parseOracleRunnerOutput(stdout, stderr, bench.id);
   } finally {
     await fs.unlink(tmpXml).catch(() => {});
   }
@@ -186,8 +231,8 @@ async function main() {
   console.log(
     `=== Generating Official PathOfBuilding Golden Snapshots (LuaJIT Oracle${forceAll ? ', --force' : ', incremental'}) ===\n`,
   );
-  const poe1Rev = await getGitRev(path.join(ORACLE_ROOT, '.cache/upstream-pob'));
-  const poe2Rev = await getGitRev(path.join(ORACLE_ROOT, '.cache/upstream-pob2'));
+  const poe1Rev = await getGitRev(path.join(CACHE_DIR, 'upstream-pob'));
+  const poe2Rev = await getGitRev(path.join(CACHE_DIR, 'upstream-pob2'));
   const outPath = path.join(FIXTURES_DIR, 'snapshots.json');
   const existingMap = forceAll ? new Map<string, OracleGoldenSnapshot>() : await loadExistingSnapshots(outPath);
 
@@ -244,7 +289,9 @@ async function main() {
   console.log(`\n✓ Wrote ${results.length} Golden Snapshots to ${outPath}`);
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}
