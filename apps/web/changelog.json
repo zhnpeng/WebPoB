@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.5",
+    "date": "2026-12-12",
+    "notes": {
+      "zh-CN": [
+        "【PoE 2 第三武器组（Weapon Set III）完整支持】面向 1.0 决斗者「武器大师」升华大点「百艺大师（Manifold Master）」及附加武器组词缀，全链路支持第 3 组武器槽位（主/副手 III）、专属天赋点（翡翠绿视觉编码）、天赋树点数条、方案对比、加点顺序共享主编号与移动端紧凑适配；普通双武器组构筑与 PoE 1 构筑默认隐藏，零界面干扰",
+        "【三组严格双向隔离与自动选组语义对齐】计算引擎完整支持第 3 组武器、盾牌/法器、符文、专属天赋、插槽珠宝、物品赋予技能、精魂保留、Full DPS 与节点强度计算，切换回武器组 I/II 时严防第 3 组效果泄漏；引擎自动切组、最高 DPS 技能选择、精魂保留与战吼自动寻杖统一遵循上游 PoB 2 `GetWeaponSetCount` 解锁门槛（附 2 条上游 PoB 2 v0.25.0 9a094f80 LuaJIT 黄金快照）",
+        "【PoB 2 v0.25.0 原生 XML 与分享码无损往返】全面兼容新版 `weaponSet=\"3\"`、`<WeaponSet3>`、技能 `set3` 绑定及 `#pob=` 分享码导入、切换、导出再导入三阶段无损往返，并平滑升级历史暂存第 3 组构筑状态"
+      ],
+      "zh-TW": [
+        "【PoE 2 第三武器組（Weapon Set III）完整支援】對應 1.0 決鬥者「武器大師」昇華大點「百藝大師（Manifold Master）」與額外武器組詞綴，全鏈路支援第 3 組武器欄位（主／副手 III）、專屬天賦點（翡翠綠視覺標示）、天賦樹點數列、方案比對、點法順序共用主編號與行動端緊湊適配；一般雙武器組構筑與 PoE 1 構筑預設隱藏，零介面干擾",
+        "【三組嚴格雙向隔離與自動選組語意對齊】計算引擎完整支援第 3 組武器、盾牌／法器、符文、專屬天賦、插槽珠寶、物品賦予技能、精魂保留、Full DPS 與節點強度計算，切回武器組 I/II 時嚴防第 3 組效果外洩；引擎自動切組、最高 DPS 技能選擇、精魂保留與戰吼自動尋杖統一遵循上游 PoB 2 `GetWeaponSetCount` 解鎖門檻（附 2 筆上游 PoB 2 v0.25.0 9a094f80 LuaJIT 黃金快照）",
+        "【PoB 2 v0.25.0 原生 XML 與分享碼無損往返】全面相容新版 `weaponSet=\"3\"`、`<WeaponSet3>`、技能 `set3` 綁定與 `#pob=` 分享碼匯入、切換、匯出再匯入三階段無損往返，並平滑升級歷史暫存第 3 組構筑狀態"
+      ],
+      "en": [
+        "Full PoE 2 Weapon Set III Support: added end-to-end Weapon Set III slots (Weapon 1/2 Set 3), emerald-coded exclusive passive allocation, used/total points bar, spec comparison, Allocation Order primary numbering, and compact mobile controls for Master at Arms (Manifold Master) and additional weapon set builds — hidden by default on ordinary 2-set PoE 2 and all PoE 1 builds",
+        "Strict 3-Set Isolation & Upstream Calculation Parity: enabled live Weapon Set III calculation across weapons, shields/foci, runes, exclusive passives, socketed jewels, item-granted skills, Spirit reservations, Full DPS, and node power with strict isolation across Sets I/II/III; aligned automatic set selection, best-DPS skill picking, Spirit, and Ferocious Roar with upstream PoB 2 `GetWeaponSetCount` unlock gating (locked by 2 new upstream PoB 2 v0.25.0 9a094f80 LuaJIT golden snapshots)",
+        "Lossless PoB 2 v0.25.0 XML & Share-Link Round-Trip: native import/export support for `weaponSet=\"3\"`, `<WeaponSet3>`, `set3` skill bindings, character/WeGame imports, and lossless `#pob=` share-code round-trips across active-set switches with automatic migration of legacy persisted Set III state"
+      ]
+    }
+  },
+  {
     "version": "0.9.4",
     "date": "2026-12-12",
     "notes": {
