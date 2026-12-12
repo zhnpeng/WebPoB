@@ -379,8 +379,8 @@ describe('PoE 2 1.0 Round 2 — Skills, Weapons & Offence Regressions (A-01..A-0
       bleedControl.items.w = synthDagger('w');
       bleedControl.config.customMods += '\nNever deal Critical Strikes\n100% chance to inflict Bleeding on Hit';
       const bleedOff = calculateBuild(bleedControl).offence;
-      // Base PoE 2 bleed is 15% of 217 = 32.55 (NOT 32.55 * 2.2 = 71.61)
-      expect(bleedOff.bleedDps).toBeCloseTo(32.55, 1);
+      // Base PoE 2 bleed is 30% of 217 = 65.10 (unaffected by the extra hit damage)
+      expect(bleedOff.bleedDps).toBeCloseTo(65.10, 1);
     });
   });
 
@@ -507,7 +507,7 @@ describe('Round 2 review regressions — authoritative levels and scoped modifie
       const q0 = calculateBuild(build).offence;
       build.skills[0]!.gems[0]!.quality = 20;
       const q20 = calculateBuild(build).offence;
-      expect(q0.bleedDps).toBeCloseTo(32.55, 2);
+      expect(q0.bleedDps).toBeCloseTo(65.10, 2);
       expect(q20.bleedDps).toBe(q0.bleedDps);
       expect(q20.poisonDps).toBeGreaterThan(q0.poisonDps * 1.15);
     } finally {

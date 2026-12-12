@@ -254,7 +254,7 @@ describe('PoE 2 1.0 Fully Broken Armour', () => {
 });
 
 describe('PoE 2 1.0 poison duration', () => {
-  it.each([['poe1', 2], ['poe2', 3]] as const)('uses the %s default of %ss', (game, duration) => {
+  it.each([['poe1', 2], ['poe2', 4]] as const)('uses the %s default of %ss', (game, duration) => {
     expect(dots(game).poison.effectiveDurationSec).toBe(duration);
     expect(dots(game, new ModDB(), { skillHasDurationTag: true }).poison.effectiveDurationSec).toBe(duration);
   });

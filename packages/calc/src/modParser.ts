@@ -2852,22 +2852,24 @@ export function parseModLines(
     flatLines.push(...rawParts.map(text => ({ text: text.trim(), indented: /^\s/.test(text) })));
   }
 
-  let activeHeader: 'wildsurge' | 'selfScoped' | 'unknown' | undefined;
+  let activeHeader: 'wildsurge' | 'selfScoped' | 'overgrownTotems' | 'unknown' | undefined;
   for (let i = 0; i < flatLines.length; i++) {
     const { text: raw, indented } = flatLines[i]!;
     let line = raw;
     if (opts?.game === 'poe2') {
       if (/[:：]$/.test(raw)) {
         activeHeader = WILDSURGE_HEADER.test(raw) ? 'wildsurge'
+          : /^n?Skills used by Overgrown Totems have:$/i.test(raw) ? 'overgrownTotems'
           : HOLLOW_PALM_HEADER.test(raw) || RUNEFORGING_HEADER.test(raw) ? 'selfScoped' : 'unknown';
         continue;
       }
       const clause = wildsurgeClause(raw);
       const isChild = STRUCTURED_BULLET.test(raw) || indented ||
+        (activeHeader === 'overgrownTotems' && /^(?:Fissures Branch\b|Strikes deal Splash Damage\b|Slams have\b)/i.test(clause)) ||
         (activeHeader === 'wildsurge' && /^(?:deal|cost|have)\b/i.test(clause));
       if (activeHeader && isChild) {
         // An unknown scope must not turn its child clauses into global modifiers.
-        if (activeHeader === 'unknown') continue;
+        if (activeHeader === 'unknown' || activeHeader === 'overgrownTotems') continue;
         if (activeHeader === 'wildsurge') line = `Storm and Plant Spells: ${clause}`;
         // Hollow Palm and Runeforging child rules already carry their own semantics.
       } else {

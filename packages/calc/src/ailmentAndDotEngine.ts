@@ -581,7 +581,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
       skillDb.override('PoisonDurationBase', ailmentUtilityFlags, poisonKw) ??
         skillData?.poisonDuration ??
         (skillData?.poisonDurationIsSkillDuration ? rawSkillDuration : undefined) ??
-        (game === 'poe2' ? 3.0 : 2.0),
+        (game === 'poe2' ? 4.0 : 2.0),
     );
     // PoB 2 only shares skill duration with poison when the skill explicitly
     // uses its duration for poison (e.g. Poison Burst). A Duration tag alone
@@ -942,12 +942,14 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
       bleedKw,
     );
 
+    // PoE 2 BaseBleedingDuration is 8s on enemies; BaseBleedingDurationPlayer
+    // (5s) describes enemy-inflicted bleed on the player, not this offence path.
     const bleedBaseDuration = Math.max(
       0.1,
       skillDb.override('BleedDurationBase', ailmentUtilityFlags, bleedKw) ??
         skillData?.bleedDuration ??
         (skillData?.bleedDurationIsSkillDuration ? rawSkillDuration : undefined) ??
-        5.0,
+        (game === 'poe2' ? 8.0 : 5.0),
     );
     // Legacy PoE 1 parser entries use the full "Bleeding" stat spelling.
     // Keep both spellings in this game's rate/duration evaluation.
@@ -1127,7 +1129,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
             nonCritPre * nonCritMagMult,
             nonCritPre * baseCritMult * critMagMult,
           );
-          const baseCoeff = isAggravatedOrMoving ? 0.3 : 0.15;
+          const baseCoeff = isAggravatedOrMoving ? 0.6 : 0.3;
           singleStackBleedDps =
             baseCoeff *
             effectivePreMagBleed *
@@ -1321,7 +1323,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
       0.1,
       skillDb.override('IgniteDurationBase', ailmentUtilityFlags, igniteKw) ??
         skillData?.igniteDuration ??
-        4.0,
+        (game === 'poe2' ? 5.0 : 4.0),
     );
     const igniteDurStats = [
       'IgniteDuration',

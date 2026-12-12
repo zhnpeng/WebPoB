@@ -9,8 +9,8 @@ import { getBaseItemStats, getGemById, getTreeForGame } from '@webpob/data';
 import { ModDB } from '../modDb.js';
 import { resolveGemBonuses, parseSocketedGemBonuses } from '../gemBonus.js';
 import { canSupportActiveSkill, injectCompiledGemMods } from '../skillActorRuntime.js';
-// Reservation-only projections of upstream PoB2 0.5 (601768b):
-// Data/Spectres.lua, Data/Skills level tables and alternate quality stats.
+// Monster reservations: upstream PoB2 1.0 (d6633d64), Data/Spectres.lua.
+// Skill level tables and alternate quality stats: PoB2 0.5 (601768b).
 import monsterReservations from './poe2MonsterReservations.json';
 import reservationLevels from './poe2ReservationLevels.json';
 import alternateQuality from './poe2ReservationQuality.json';
@@ -117,6 +117,10 @@ export function meetsPoe2SkillWeaponRequirement(
 }
 
 export function spiritSkillAvailability(build: Build, group: SkillGroup, gem: GemInstance, def: GemDefinition, db?: ModDB): SpiritReservationEntry['inactiveReason'] | undefined {
+  // Keep the raw selection for share-link fidelity while disabling removed monsters.
+  if (gem.skillMinion?.startsWith('Metadata/Monsters/') &&
+    (/spectre/i.test(def.id) || def.skillTypes?.includes('Companion')) &&
+    !Object.hasOwn(monsterReservations, gem.skillMinion)) return 'weapon_requirement';
   if (def.skillData?.reservesInAllWeaponSets) return undefined;
   if (!gem.fromItem && !group.source) {
     const granted = build.skills.find(g => g.source?.startsWith('Item:') &&

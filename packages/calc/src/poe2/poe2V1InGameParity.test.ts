@@ -163,14 +163,14 @@ const analyticalCases: InGameParityCase[] = [
 describe('PoE 2 1.0 Day-0 analytical controls for the in-game parity harness', () => {
   it.each(analyticalCases)('$id', testCase => { assertInGameParity(testCase); });
 
-  it('locks poison base duration to 3.0 seconds independently of DPS', () => {
+  it('locks poison base duration to 4.0 seconds independently of DPS', () => {
     const skillDb = new ModDB();
     skillDb.addMod({ name: 'PoisonChance', type: 'BASE', value: 100,
       flags: 0, keywordFlags: 0, source: 'Synthetic parity' });
     const out = computeAuthenticAilmentAndSkillDots({ game: 'poe2', skillDb, enemyDb: new ModDB(),
       flags: ModFlag.Spell | ModFlag.Hit, speed: 1,
       baseDamageByType: { Physical: 100 }, preMitigationHitByType: { Physical: 100 } });
-    assertWithinRelativeTolerance(out.poison.effectiveDurationSec, 3.0, 0);
+    assertWithinRelativeTolerance(out.poison.effectiveDurationSec, 4.0, 0);
   });
 });
 
