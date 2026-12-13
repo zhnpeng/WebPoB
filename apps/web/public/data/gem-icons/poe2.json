@@ -1377,7 +1377,8 @@
     "poe2_thrillofthekillsupport": "/data/gem-icons/art/6fe2cbf7c1ef57d7ce78a7bf.webp",
     "poe2_upheavalsupport": "/data/gem-icons/art/4ba78961bbca6639fd442444.webp",
     "poe2_upheavalsupporttwo": "/data/gem-icons/art/4ba78961bbca6639fd442444.webp",
-    "poe2_uniquebreachlightningbolt": "/data/gem-icons/art/115057d9c29286316bfdb02c.webp"
+    "poe2_uniquebreachlightningbolt": "/data/gem-icons/art/115057d9c29286316bfdb02c.webp",
+    "poe2_cloakofdarkness": "/data/gem-icons/art/b92ff0c60b4fa8a5125266f3.webp"
   },
   "assets": {
     "/data/gem-icons/art/18cf2536c31664ad09228986.webp": {
@@ -9936,12 +9937,19 @@
       "pages": [
         "https://poe2db.tw/us/Support_Gems"
       ]
+    },
+    "/data/gem-icons/art/b92ff0c60b4fa8a5125266f3.webp": {
+      "sha256": "b92ff0c60b4fa8a5125266f32acbb134232ed606ef1de1c12e080dec96f2f30f",
+      "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/ShadowCloakOfDarkness.webp",
+      "pages": [
+        "https://poe2db.tw/us/Cloak_of_Darkness"
+      ]
     }
   },
   "coverage": {
     "active": {
-      "mapped": 600,
-      "total": 609,
+      "mapped": 601,
+      "total": 610,
       "unmapped": [
         "poe2_batwingbrume",
         "poe2_beetleswarm",
