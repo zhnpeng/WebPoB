@@ -506,40 +506,85 @@ const WEGAME_INVENTORY_TO_SLOT: Record<string, EquipmentSlotId> = {
   Belt: 'Belt',
 };
 
-function buildGemLookup(catalog: GemDefinition[]): (rawName?: string) => GemDefinition | undefined {
-  const byZh = new Map<string, GemDefinition>();
-  const byEn = new Map<string, GemDefinition>();
+type GemCategoryPref = 'active' | 'support';
+
+function buildGemLookup(
+  catalog: GemDefinition[],
+): (rawName?: string, preferredCategory?: GemCategoryPref) => GemDefinition | undefined {
+  type Bucket = {
+    exactZh: Map<string, GemDefinition>;
+    aliasZh: Map<string, GemDefinition>;
+    exactEn: Map<string, GemDefinition>;
+    aliasEn: Map<string, GemDefinition>;
+  };
+  const makeBucket = (): Bucket => ({
+    exactZh: new Map(),
+    aliasZh: new Map(),
+    exactEn: new Map(),
+    aliasEn: new Map(),
+  });
+  const activeBucket = makeBucket();
+  const supportBucket = makeBucket();
+  const allBucket = makeBucket();
+
+  const indexInto = (bucket: Bucket, gem: GemDefinition) => {
+    const zhList = [gem.name.zh, gem.name.zhTw]
+      .map((s) => (s ?? '').trim().toLowerCase())
+      .filter(Boolean);
+    for (const zh of zhList) {
+      if (!bucket.exactZh.has(zh)) bucket.exactZh.set(zh, gem);
+      const noSup = zh.replace(/辅助$/, '').trim();
+      const noTier = zh.replace(/\s+[ivx]+$/i, '').trim();
+      if (noSup && !bucket.aliasZh.has(noSup)) bucket.aliasZh.set(noSup, gem);
+      if (noTier && !bucket.aliasZh.has(noTier)) bucket.aliasZh.set(noTier, gem);
+    }
+    const en = gem.name.en.trim().toLowerCase();
+    if (en) {
+      if (!bucket.exactEn.has(en)) bucket.exactEn.set(en, gem);
+      const noSup = en.replace(/\s+support$/i, '').trim();
+      const noTier = en.replace(/\s+[ivx]+$/i, '').trim();
+      if (noSup && !bucket.aliasEn.has(noSup)) bucket.aliasEn.set(noSup, gem);
+      if (noTier && !bucket.aliasEn.has(noTier)) bucket.aliasEn.set(noTier, gem);
+    }
+  };
 
   for (const gem of catalog) {
-    const zh = gem.name.zh.trim().toLowerCase();
-    const en = gem.name.en.trim().toLowerCase();
-    if (zh) {
-      byZh.set(zh, gem);
-      byZh.set(zh.replace(/辅助$/, ''), gem);
-      byZh.set(zh.replace(/\s+[ivx]+$/i, ''), gem);
-    }
-    if (en) {
-      byEn.set(en, gem);
-      byEn.set(en.replace(/\s+support$/i, ''), gem);
-      byEn.set(en.replace(/\s+[ivx]+$/i, ''), gem);
-    }
+    indexInto(allBucket, gem);
+    if (gem.category === 'support') indexInto(supportBucket, gem);
+    else indexInto(activeBucket, gem);
   }
 
-  return (rawName?: string) => {
-    const clean = cleanWeGameMarkup(rawName).toLowerCase();
-    if (!clean) return undefined;
+  const lookupIn = (bucket: Bucket, clean: string): GemDefinition | undefined => {
     const noTier = clean.replace(/\s+[ivx]+$/i, '').trim();
     const noSupZh = noTier.replace(/辅助$/, '').trim();
     const noSupEn = noTier.replace(/\s+support$/i, '').trim();
     return (
-      byZh.get(clean) ??
-      byZh.get(noTier) ??
-      byZh.get(noSupZh) ??
-      byZh.get(`${noTier}辅助`) ??
-      byEn.get(clean) ??
-      byEn.get(noTier) ??
-      byEn.get(noSupEn)
+      bucket.exactZh.get(clean) ??
+      bucket.exactZh.get(noTier) ??
+      bucket.exactZh.get(noSupZh) ??
+      bucket.exactZh.get(`${noTier}辅助`) ??
+      bucket.aliasZh.get(clean) ??
+      bucket.aliasZh.get(noTier) ??
+      bucket.aliasZh.get(noSupZh) ??
+      bucket.exactEn.get(clean) ??
+      bucket.exactEn.get(noTier) ??
+      bucket.exactEn.get(noSupEn) ??
+      bucket.aliasEn.get(clean) ??
+      bucket.aliasEn.get(noTier) ??
+      bucket.aliasEn.get(noSupEn)
     );
+  };
+
+  return (rawName?: string, preferredCategory?: GemCategoryPref) => {
+    const clean = cleanWeGameMarkup(rawName).toLowerCase();
+    if (!clean) return undefined;
+    if (preferredCategory === 'support') {
+      return lookupIn(supportBucket, clean) ?? lookupIn(allBucket, clean);
+    }
+    if (preferredCategory === 'active') {
+      return lookupIn(activeBucket, clean) ?? lookupIn(allBucket, clean);
+    }
+    return lookupIn(allBucket, clean);
   };
 }
 
@@ -929,7 +974,7 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
             .replace(/^(?:等级|等級|Level)\s*\d+\s*/i, '')
             .replace(/\s*(?:技能|Skill)$/i, '')
             .trim();
-          const matched = matchGem(cleaned);
+          const matched = matchGem(cleaned, 'active');
           if (matched) targetGrantedSet.add(matched.id);
         }
       }
@@ -1139,7 +1184,7 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
   let totalReservedSpirit = 0;
 
   for (const rawSk of bundle.skills?.skills ?? []) {
-    const activeDef = matchGem(rawSk.baseType || rawSk.typeLine);
+    const activeDef = matchGem(rawSk.baseType || rawSk.typeLine, rawSk.support === true ? 'support' : 'active');
     if (!activeDef) continue;
 
     const supportList = rawSk.socketedItems ?? [];
@@ -1175,7 +1220,7 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
     ];
 
     supportList.forEach((rawSup, si) => {
-      const supDef = matchGem(rawSup.baseType || rawSup.typeLine);
+      const supDef = matchGem(rawSup.baseType || rawSup.typeLine, rawSup.support === false ? 'active' : 'support');
       if (!supDef) return;
       const supMeta = extractGemLevelAndQuality(rawSup.properties);
       const supSpirit = supMeta.spiritReservation ?? supDef.spiritReservation ?? 0;

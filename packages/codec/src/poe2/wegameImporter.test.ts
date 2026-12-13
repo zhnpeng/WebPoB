@@ -1201,4 +1201,34 @@ describe('Weapon Set III character import', () => {
   it('defaults fallback skills to all three sets', () => {
     expect(parseWeGamePoe2Build({}).skills[0]?.weaponSets).toEqual([1, 2, 3]);
   });
+
+  it('disambiguates CN active vs support gem homonyms (e.g. 元素汇流 Elemental Conflux vs Elemental Confluence)', () => {
+    const build = parseWeGamePoe2Build({
+      skills: {
+        skills: [
+          {
+            inventoryId: 'SkillSlots',
+            baseType: '雄鹿践踏',
+            socketedItems: [
+              { baseType: '元素汇流', support: true },
+              { baseType: '元素汇流' },
+            ],
+          },
+          {
+            inventoryId: 'SkillSlots',
+            baseType: '元素汇流',
+            socketedItems: [],
+          },
+        ],
+      },
+    });
+    expect(build.skills[0]?.gems.map((g) => g.gemId)).toEqual([
+      'poe2_vividstampede',
+      'poe2_elementalconfluencesupport',
+      'poe2_elementalconfluencesupport',
+    ]);
+    expect(build.skills[1]?.gems.map((g) => g.gemId)).toEqual([
+      'poe2_elementalconflux',
+    ]);
+  });
 });
