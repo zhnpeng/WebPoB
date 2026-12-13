@@ -12,7 +12,6 @@ import {
   type CraftModTier,
 } from '@webpob/data';
 import { localizeStatLine, normalizeStatLineToEn, toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
-import { formatItemToPobText } from '@webpob/codec';
 
 export type CraftCategory = 'weapon' | 'armour' | 'accessory';
 export type AffixKind = 'prefix' | 'suffix';
@@ -1605,7 +1604,7 @@ export function buildCraftedRareItem(opts: {
   // Catalyst scaling is already baked into `explicits` so live WebPoB calculations reflect the
   // boosted values immediately. Omit `catalyst` / `catalystQuality` headers on the crafted Item so
   // Desktop PoB1/PoB2 and WebPoB round-trips never double-scale the already-baked affix values.
-  const item: Item = {
+  return {
     id: opts.id ?? `craft_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
     name: `Crafted ${opts.baseName}`,
     baseName: opts.baseName,
@@ -1621,6 +1620,4 @@ export function buildCraftedRareItem(opts: {
     ...(opts.runes !== undefined ? { runes: [...opts.runes] } : {}),
     localStatsPrecomputed: false,
   };
-  item.rawText = formatItemToPobText(item, 'poe2');
-  return item;
 }
