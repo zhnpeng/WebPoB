@@ -216,3 +216,41 @@ describe('Sacrosanctum temporary minion limits', () => {
       gemInst: { gemId: 'poe2_unearth', count: 5 } })).toBe(5);
   });
 });
+
+describe('Integrated U1+U2 real item text contracts (Cloak of Defiance & Reverie)', () => {
+  it('scales Soul Offering and Pain Offering from Cloak of Defiance real implicit text without leaking to Arcane Surge', () => {
+    const baseBuild = buildFor('poe2_spark', 'poe2_souloffering');
+    const baseSpellInc = runCalcSetup(baseBuild).db.sum('INC', 'Damage', ModFlag.Spell);
+    equip(baseBuild, 'Body Armour', 'Cloak of Defiance', 'Havoc Raiment',
+      ['Energy Shield: 100', '--------', 'Offering Skills have 25% increased Buff effect']);
+    const scaledSetup = runCalcSetup(baseBuild);
+    expect(scaledSetup.db.sum('INC', 'OfferingEffect')).toBe(25);
+    expect(scaledSetup.db.sum('INC', 'BuffEffect')).toBe(0);
+    expect(scaledSetup.db.sum('INC', 'Damage', ModFlag.Spell)).toBeGreaterThan(baseSpellInc);
+
+    const minionBuild = buildFor('poe2_unearth', 'poe2_painoffering');
+    const baseMinionDps = calculateBuild(minionBuild).offence.totalDps;
+    equip(minionBuild, 'Body Armour', 'Cloak of Defiance', 'Havoc Raiment',
+      ['Energy Shield: 100', '--------', 'Offering Skills have 25% increased Buff effect']);
+    expect(calculateBuild(minionBuild).offence.totalDps).toBeGreaterThan(baseMinionDps);
+  });
+
+  it('parses Reverie real explicit text to scale non-unique Life Flask Guard 920 -> 322 and block unique Life Flasks', () => {
+    const b = buildFor('poe2_spark');
+    b.items.flask = { id: 'flask', name: 'Synthetic Life Flask', baseName: 'Ultimate Life Flask',
+      rarity: 'NORMAL', slotType: 'Flask 1', quality: 0, implicits: [], explicits: [] };
+    b.equipped['Flask 1'] = 'flask';
+    b.activeFlaskSlots = { 'Flask 1': false };
+    equip(b, 'Body Armour', 'Reverie', 'Shaman Mantle', [
+      'Cannot use Life Flasks',
+      'Non-Unique Life Flasks apply their Effects constantly',
+      '65% less Life Flask Recovery',
+    ]);
+    const setup = runCalcSetup(b);
+    setup.db.addMod(mod('GuardFromLifeFlaskRecovery', 100));
+    expect(evaluatePoe2Guard(b, setup.db, 1000, 0).guardPool).toBe(322);
+
+    b.items.flask = { ...b.items.flask, rarity: 'UNIQUE', name: "Olroth's Resolve" };
+    expect(evaluatePoe2Guard(b, setup.db, 1000, 0).guardPool).toBe(0);
+  });
+});

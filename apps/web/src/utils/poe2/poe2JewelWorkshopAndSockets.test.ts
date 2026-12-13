@@ -92,7 +92,7 @@ describe('PoE 2 jewel catalog, workshop contracts and sockets', () => {
     expect(jewels.find((u: { en: string }) => u.en === 'Split Personality').variants).toHaveLength(6);
     expect(jewels.find((u: { en: string }) => u.en === 'Voices').variants).toHaveLength(3);
     expect(jewels.find((u: { en: string }) => u.en === 'Controlled Metamorphosis').variants).toHaveLength(8);
-    expect(jewels.find((u: { en: string }) => u.en === 'The Adorned').e).toEqual(['100% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels']);
+    expect(jewels.find((u: { en: string }) => u.en === 'The Adorned').e).toEqual(['70% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels']);
   });
 
   it.each(['Ruby', '红玉', '紅玉', '红宝石', 'Emerald', '翠绿', '翠綠', '翡翠', '绿宝石', 'Sapphire', '蓝玉', '藍玉', '蓝宝石', 'Diamond', '宝钻', '寶鑽', '钻石', 'Time-Lost Diamond', '失落的翡翠', '时迭红玉', '時迭翠綠', '永恒珠宝', '永恆珠寶'])('classifies localized base %s', base => {

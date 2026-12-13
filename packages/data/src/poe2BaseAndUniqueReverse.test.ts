@@ -137,7 +137,7 @@ describe('unique display/import round trips', () => {
     registerBaseItems(read<CompactBaseItemsPayload>(game + '-bases.json'));
     registerUniques(payload);
     registerLocaleOverlay(game, 'zh-TW', read<LocaleOverlayPack>(game + '-i18n-zh-TW.json'));
-    expect(payload.uniques.length).toBe(game === 'poe1' ? 1304 : 435);
+    expect(payload.uniques.length).toBe(game === 'poe1' ? 1304 : 441);
     for (const unique of payload.uniques) {
       for (const name of [unique.zh, unique.zhTw, unique.zh && toTraditionalZh(unique.zh)].filter((s): s is string => Boolean(s))) {
         expect(lookupUniqueNameEnFromZh(name, game, unique.b), unique.en + ':' + name).toBe(unique.en);
