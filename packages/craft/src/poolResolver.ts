@@ -93,16 +93,16 @@ export function resolveEssenceModIdForItem(
       tagSet.has('buckler') ||
       tagSet.has('dex_shield')
     ) {
-      if (essence.mods['Buckler']) return essence.mods['Buckler'];
+      return essence.mods['Buckler'] ?? essence.mods['Shield'];
     }
     if (subType === 'Armour/Evasion' || tagSet.has('str_dex_shield')) {
-      if (essence.mods['Targe']) return essence.mods['Targe'];
+      return essence.mods['Targe'] ?? essence.mods['Shield'];
     }
     if (subType === 'Armour/Energy Shield' || tagSet.has('str_int_shield')) {
-      if (essence.mods['CrestShield']) return essence.mods['CrestShield'];
+      return essence.mods['CrestShield'] ?? essence.mods['Shield'];
     }
     if (subType === 'Armour' || tagSet.has('str_shield')) {
-      if (essence.mods['TowerShield']) return essence.mods['TowerShield'];
+      return essence.mods['TowerShield'] ?? essence.mods['Shield'];
     }
     return (
       essence.mods['Shield'] ??

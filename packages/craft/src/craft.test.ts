@@ -614,5 +614,19 @@ Item Level: 84
     expect(inferSlotTypeFromItemClass('Flask', 'Ultimate Life Flask')).toBe('Flask 1');
     expect(inferSlotTypeFromItemClass('Transcendent Limb')).toBe('Any');
     expect(inferSlotTypeFromItemClass("Prospero's Coin")).toBe('Any');
+
+    // Verify specific shield sub-type does not cross-inherit another shield sub-type's essence mod
+    const towerOnlyEssence = {
+      id: 'SyntheticTowerOnly',
+      en: 'Synthetic',
+      zh: '合成',
+      zhTw: '合成',
+      type: 'Defences',
+      tier: 'greater' as const,
+      lv: 60,
+      mods: { TowerShield: 'IncreasedLife5' },
+    };
+    expect(resolveEssenceModIdForItem(towerOnlyEssence, 'Shield', 'Evasion', ['dex_shield'])).toBeUndefined();
+    expect(resolveEssenceModIdForItem(towerOnlyEssence, 'Shield', 'Armour', ['str_shield'])).toBe('IncreasedLife5');
   });
 });

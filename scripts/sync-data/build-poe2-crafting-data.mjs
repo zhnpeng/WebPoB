@@ -2,15 +2,15 @@
 /**
  * Builds and enriches WebPoB's static PoE 2 crafting data contracts for 1.0:
  *   1. `apps/web/public/data/poe2-bases.json`
- *      - Adds `st` (subType), `rq` ([lvl,str,dex,int]), `sk` (socket cap), and merges `g` tags
- *      - Preserves existing viewer stats/names and adds craftable trilingual Flask bases
+ *      - Adds `st` (subType), `rq` ([lvl,str,dex,int]), `sk` (socket cap), and `tg` (full PoB2 crafting tags)
+ *      - Preserves existing viewer stats, `g` tags, names, and exact 1,831 base contract untouched
  *   2. `apps/web/public/data/poe2-item-mods.json`
  *      - Preserves ordered `wk` (`[tag, weight][]` including 0-weight exclusions, first-match-wins)
  *      - Adds dynamic runtime `at` (`addsTags` from `ModItem.lua` `tags = { ... }`)
  *      - Includes `Alloy*` mods (`p: "alloy"`) and full trilingual `zh` / `zhTw` names for all 82 Essences
  *   3. `apps/web/public/data/poe2-craft-meta.json`
  *      - Empirical Prohibited Library / PoE2DB / Craft of Exile family weight curves with `confidence` tags
- *      - Complete trilingual PoE 2 Currency, Omen, Abyssal Bone, Catalyst, and Resistance Flux definitions
+ *      - Complete trilingual PoE 2 Currency, Omen, Abyssal Bone, Catalyst, Resistance Flux, and craftable `extraBases` (Flasks) definitions
  *
  * Usage:
  *   node scripts/sync-data/build-poe2-crafting-data.mjs \
@@ -1226,7 +1226,8 @@ function main() {
   }
 
   let enrichedBaseCount = 0;
-  let addedBaseCount = 0;
+  let extraBaseCount = 0;
+  const extraBases = {};
   for (const [baseName, tbl] of Object.entries(luaBases)) {
     const rawType = typeof tbl.map.type === 'string' ? tbl.map.type : '';
     if (!rawType || rawType === 'Fishing Rod') continue;
@@ -1249,25 +1250,34 @@ function main() {
       typeof reqTbl.dex === 'number' ? reqTbl.dex : 0,
       typeof reqTbl.int === 'number' ? reqTbl.int : 0,
     ];
+    const sk = typeof tbl.map.socketLimit === 'number'
+      ? tbl.map.socketLimit : resolveDefaultRuneSockets(itemClass, typeof tbl.map.implicit === 'string' ? stripLuaTags(tbl.map.implicit) : undefined);
 
-    let existing = basesPayload.bases[baseName];
-    if (!existing && tbl.map.hidden !== true && ['Flask', 'Life Flask', 'Mana Flask'].includes(itemClass)) {
-      const imp = typeof tbl.map.implicit === 'string' ? stripLuaTags(tbl.map.implicit) : undefined;
-      const fallback = MISSING_BASE_CN_FALLBACK[baseName];
-      const twFromOverlay = twOverlay?.bases?.[baseName];
-      existing = {
-        t: itemClass,
-        ...(imp ? { i: imp } : {}),
-        zh: fallback?.[0] ?? baseName,
-        ...(twFromOverlay || fallback?.[1] ? { zhTw: twFromOverlay ?? fallback?.[1] } : {}),
-      };
-      basesPayload.bases[baseName] = existing;
-      addedBaseCount += 1;
+    const existing = basesPayload.bases[baseName];
+    if (!existing) {
+      if (tbl.map.hidden !== true && ['Flask', 'Life Flask', 'Mana Flask'].includes(itemClass)) {
+        const imp = typeof tbl.map.implicit === 'string' ? stripLuaTags(tbl.map.implicit) : undefined;
+        const fallback = MISSING_BASE_CN_FALLBACK[baseName];
+        const twFromOverlay = twOverlay?.bases?.[baseName];
+        extraBases[baseName] = {
+          c: itemClass,
+          ...(subType ? { st: subType } : {}),
+          tg: tags,
+          ...(rq.some((n) => n > 0) ? { rq } : {}),
+          sk,
+          ...(imp ? { i: imp } : {}),
+          zh: fallback?.[0] ?? baseName,
+          ...(twFromOverlay || fallback?.[1] ? { zhTw: twFromOverlay ?? fallback?.[1] } : {}),
+        };
+        extraBaseCount += 1;
+      }
+      continue;
     }
-    if (!existing) continue;
 
     if (subType) existing.st = subType;
-    existing.g = [...new Set([...(existing.g ?? []), ...tags])].sort();
+    // Preserve existing viewer `g` tags untouched; store full PoB2 1.0 crafting tags in `tg`.
+    const mergedTags = [...new Set([...(existing.g ?? []), ...tags])].sort();
+    existing.tg = mergedTags;
     if (rq.some((n) => n > 0)) existing.rq = rq;
     existing.sk = typeof tbl.map.socketLimit === 'number'
       ? tbl.map.socketLimit : resolveDefaultRuneSockets(itemClass, existing.i);
@@ -1384,6 +1394,7 @@ function main() {
   /* -------- 3. Write poe2-craft-meta.json & register in manifest.json -------- */
   const craftMeta = buildCraftMetaPayload();
   if (previousCraftMeta?.modWeights) craftMeta.modWeights = previousCraftMeta.modWeights;
+  if (extraBaseCount > 0) craftMeta.extraBases = extraBases;
   fs.writeFileSync(craftMetaJsonPath, JSON.stringify(craftMeta));
 
   const manifest = loadJsonIfExists(manifestPath);
@@ -1394,7 +1405,7 @@ function main() {
   }
 
   console.log('=== PoE 2 Crafting Data Contract Summary ===');
-  console.log(`  Bases enriched : ${enrichedBaseCount} (+${addedBaseCount} craftable Flask bases) -> total ${basesPayload.count}`);
+  console.log(`  Bases enriched : ${enrichedBaseCount} (total ${basesPayload.count} preserved, +${extraBaseCount} craftable Flask extraBases)`);
   console.log(`  Mods enriched  : ${itemModsPayload.mods.length} total (${zeroExclusionCount} w/ 0-weight exclusions, ${addsTagsCount} w/ dynamic addsTags, ${alloyCount} Alloy mods)`);
   console.log(`  Essences i18n  : ${essenceZhCount}/${itemModsPayload.essences.length} localized (EN / zh-CN / zh-TW)`);
   console.log(`  Craft meta     : ${Object.keys(craftMeta.familyWeights).length} calibrated family curves, ${craftMeta.currencies.length} currencies, ${craftMeta.omens.length} omens, ${craftMeta.bones.length} bones, ${craftMeta.catalysts.length} catalysts, ${craftMeta.fluxes.length} fluxes`);

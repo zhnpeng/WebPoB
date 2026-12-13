@@ -57,21 +57,26 @@ describe('PoE 2 1.0 crafting data contracts', () => {
 
   it('exposes current base crafting metadata without losing viewer fields', () => {
     const bases = readData<CompactBaseItemsPayload>('poe2-bases.json');
-    expect(bases.count).toBe(1849);
+    const meta = readData<CraftMetaPayload>('poe2-craft-meta.json');
+    expect(bases.count).toBe(1831);
+    expect(Object.keys(meta.extraBases ?? {})).toHaveLength(18);
     registerBaseItems(bases);
     const trap = getBaseItemStats('Basket Trap', 0, 'poe2')!;
     expect(trap.itemType).toBe('Trap');
     expect(trap.itemClass).toBe('Trap');
     expect(trap.tags).toContain('trap');
-    expect(trap.craftTags).toEqual(trap.tags);
+    expect(trap.tags).toContain('ezomyte_basetype');
+    expect(trap.craftTags).toEqual(['ranged', 'trap', 'two_hand_weapon', 'twohand', 'weapon']);
     expect(getBaseItemStats('Crude Bow', 0, 'poe2')?.socketLimit).toBe(4);
     expect(getBaseItemStats('Aegis Buckler', 0, 'poe2')?.subType).toBe('Evasion');
-    expect(getBaseItemStats('Lesser Life Flask', 0, 'poe2')).toMatchObject({ itemClass: 'Life Flask', socketLimit: 0 });
-    expect(baseMatchesEquipmentSlot('Flask 1', getBaseItemStats('Lesser Life Flask', 0, 'poe2')!, 'poe2')).toBe(true);
-    expect(baseMatchesEquipmentSlot('Flask 2', getBaseItemStats('Lesser Mana Flask', 0, 'poe2')!, 'poe2')).toBe(true);
+    expect(meta.extraBases?.['Lesser Life Flask']).toMatchObject({ c: 'Life Flask', sk: 0 });
+    expect(meta.extraBases?.['Lesser Mana Flask']).toMatchObject({ c: 'Mana Flask', sk: 0 });
+    expect(baseMatchesEquipmentSlot('Flask 1', { itemType: 'Life Flask', itemClass: 'Life Flask' }, 'poe2')).toBe(true);
+    expect(baseMatchesEquipmentSlot('Flask 2', { itemType: 'Mana Flask', itemClass: 'Mana Flask' }, 'poe2')).toBe(true);
     expect(bases.bases['Anemic Flask']).toBeUndefined();
+    expect(meta.extraBases?.['Anemic Flask']).toBeUndefined();
     expect(bases.bases['Aegis Quarterstaff']?.t).toBe('Quarterstaff');
-    expect(bases.bases['Aegis Quarterstaff']?.g).toContain('warstaff');
+    expect(bases.bases['Aegis Quarterstaff']?.tg).toContain('warstaff');
   });
 
   it('accepts legacy aliases and distinct viewer and crafting metadata', () => {

@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import type { EquipmentSlotId, Locale } from '@webpob/core';
 import {
+  getCraftMetaForGame,
   loadOfficialBaseItems,
   loadOfficialCraftMeta,
   loadOfficialItemMods,
@@ -227,21 +228,26 @@ function categoryMatchesItemClass(cat: BaseCategoryFilter, itemClass: string, sl
 
 function formatBaseDisplayName(baseName: string, locale: Locale): string {
   if (locale === 'en') return baseName;
+  const extra = getCraftMetaForGame('poe2')?.extraBases?.[baseName];
   if (locale === 'zh-TW') {
-    return lookupBaseNameZhTw(baseName, 'poe2') ?? toTraditionalZh(lookupBaseNameZh(baseName, 'poe2') ?? baseName);
+    return (
+      lookupBaseNameZhTw(baseName, 'poe2') ??
+      extra?.zhTw ??
+      toTraditionalZh(lookupBaseNameZh(baseName, 'poe2') ?? extra?.zh ?? baseName)
+    );
   }
-  return lookupBaseNameZh(baseName, 'poe2') ?? baseName;
+  return lookupBaseNameZh(baseName, 'poe2') ?? extra?.zh ?? baseName;
 }
 
 function formatModTemplateLines(mod: CompactItemModEntry, locale: Locale): string[] {
   if (locale === 'en') return mod.s;
   if (locale === 'zh-CN') {
     if (mod.sz && mod.sz.length === mod.s.length) return mod.sz.map(stripPoe2Markup);
-    return mod.s.map((l) => stripPoe2Markup(localizeStatLine(l, 'zh-CN')));
+    return mod.s.map((l) => stripPoe2Markup(localizeStatLine(l, 'zh-CN', 'poe2')));
   }
   if (mod.stw && mod.stw.length === mod.s.length) return mod.stw.map(stripPoe2Markup);
   if (mod.sz && mod.sz.length === mod.s.length) return mod.sz.map((l) => toTraditionalZh(stripPoe2Markup(l)));
-  return mod.s.map((l) => stripPoe2Markup(localizeStatLine(l, 'zh-TW')));
+  return mod.s.map((l) => stripPoe2Markup(localizeStatLine(l, 'zh-TW', 'poe2')));
 }
 
 function formatAffixLines(aff: CraftedAffixInstance, locale: Locale): string[] {
@@ -533,8 +539,9 @@ export function CraftingSimulatorTab() {
         if (!cls) return false;
         if (!categoryMatchesItemClass(baseCategory, cls, targetSlot)) return false;
         if (!q) return true;
-        const zh = (lookupBaseNameZh(enName, 'poe2') ?? '').toLowerCase();
-        const tw = (lookupBaseNameZhTw(enName, 'poe2') ?? '').toLowerCase();
+        const extra = ctx.meta.extraBases?.[enName];
+        const zh = (lookupBaseNameZh(enName, 'poe2') ?? extra?.zh ?? '').toLowerCase();
+        const tw = (lookupBaseNameZhTw(enName, 'poe2') ?? extra?.zhTw ?? '').toLowerCase();
         return enName.toLowerCase().includes(q) || zh.includes(q) || tw.includes(q);
       })
       .sort((a, b) => (b[1].req?.level ?? 0) - (a[1].req?.level ?? 0) || a[0].localeCompare(b[0]));
@@ -781,16 +788,15 @@ export function CraftingSimulatorTab() {
       const isReplace = ess.tier === 'perfect' || ess.tier === 'corrupted';
       if (essenceTierFilter === 'upgrade' && isReplace) return false;
       if (essenceTierFilter === 'replace' && !isReplace) return false;
+      const resolvedModId = resolveEssenceModIdForItem(
+        ess,
+        craftState.itemClass,
+        craftState.subType,
+        baseTags,
+      );
       const supportsSlot =
         ess.id === 'CurrencyCorruptedEssenceAbyss' ||
-        Boolean(
-          resolveEssenceModIdForItem(
-            ess,
-            craftState.itemClass,
-            craftState.subType,
-            baseTags,
-          ),
-        );
+        Boolean(resolvedModId && ctx.modById.has(resolvedModId));
       if (!supportsSlot) return false;
       if (!q) return true;
       return (
@@ -2119,7 +2125,7 @@ export function CraftingSimulatorTab() {
               <div className="border-t border-white/10 pt-2 text-center text-xs text-sky-200/90 space-y-0.5">
                 {craftState.implicits.map((imp, idx) => (
                   <div key={idx} className="break-words">
-                    {stripPoe2Markup(localizeStatLine(imp, locale))}
+                    {stripPoe2Markup(localizeStatLine(imp, locale, 'poe2'))}
                   </div>
                 ))}
               </div>

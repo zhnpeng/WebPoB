@@ -98,6 +98,18 @@ export interface CraftFluxDef {
   descZhTw: string;
 }
 
+export interface CompactCraftExtraBase {
+  /** Official PoE 2 item class (e.g. "Life Flask", "Mana Flask", "Flask"). */
+  c: string;
+  st?: string;
+  tg: string[];
+  rq?: [number, number, number, number];
+  sk?: number;
+  i?: string;
+  zh?: string;
+  zhTw?: string;
+}
+
 export interface CraftMetaPayload {
   game: GameId;
   schemaVersion: number;
@@ -110,6 +122,8 @@ export interface CraftMetaPayload {
    * Value is either a uniform integer weight or `{ "*": defaultWeight, "<RECOMB_BASE_CAT>": slotWeight }`.
    */
   modWeights?: Record<string, number | Record<string, number>>;
+  /** Craftable non-equipment PoE 2 bases (such as Flasks) kept outside `poe2-bases.json` to preserve its 1,831-equipment contract. */
+  extraBases?: Record<string, CompactCraftExtraBase>;
   familyWeights: Record<string, FamilyWeightRule>;
   currencies: CraftCurrencyDef[];
   omens: CraftOmenDef[];
