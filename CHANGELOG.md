@@ -1,3 +1,7 @@
+## v0.9.8 - 2026-12-13
+
+- Align PoE 1 & PoE 2 Simplified Chinese skill and gem names with official Tencent CN client unpack
+
 ## v0.9.7 - 2026-12-12
 
 - Restore PoE 1 & PoE 2 Timeless Jewels (finder, LUT assets, R2 gateway, workshop & tooltips); add PoE 2 Pathfinder Acidic Concoction (1.0 & pre-1.0 isolation, Flammability ignite accumulation) and Toxic/Serrated/Penetrating Quiver updates
