@@ -77,13 +77,24 @@ export function evaluatePoe2Guard(build: Build, db: ModDB, life: number, energyS
       if (!resource) continue;
       const kind = resource.toLowerCase() === 'life' ? 'Life' : 'Mana';
       if (kind === 'Life' && db.flag(['CannotRecoverLifeOutsideLeech', 'CannotRecoverLifeOtherThanLeech', 'VaalPact'])) continue;
-      const percent = db.sum('BASE', `GuardFrom${kind}FlaskRecovery`);
-      if (percent <= 0) continue;
+      const statName = `GuardFrom${kind}FlaskRecovery`;
+      let maxPercent = 0;
+      for (const [, mods] of db.entriesByPrefix(statName)) {
+        for (const mod of mods) {
+          if (mod.name !== statName || mod.type !== 'BASE' || typeof mod.value !== 'number' || mod.flags || mod.keywordFlags) continue;
+          const evaluated = evaluateModTags(mod, db.getEvalContext());
+          if (evaluated.active) {
+            const grantPct = applyModTagEval(mod.value, evaluated);
+            if (grantPct > maxPercent) maxPercent = grantPct;
+          }
+        }
+      }
+      if (maxPercent <= 0) continue;
       // Recovery rate changes the speed, never the total recovery amount.
       const globalRecoveryMult = (1 + db.sum('INC', [`Flask${kind}Recovery`, 'FlaskRecovery']) / 100) *
         db.more(`Flask${kind}Recovery`) * db.more('FlaskRecovery') *
         Math.max(0.1, 1 + db.sum('INC', 'FlaskDuration') / 100);
-      const value = flaskRecovery(item, kind) * globalRecoveryMult * percent / 100;
+      const value = flaskRecovery(item, kind) * globalRecoveryMult * maxPercent / 100;
       if (value > 0) sources.push({ source: item.name || item.baseName, type: 'MAX', value });
     }
   }

@@ -261,4 +261,85 @@ describe('PoE 2 hit absorption order and repeated hits', () => {
     b.config.activeGuardSkill = 'None';
     expect(baseline.maxChaosHitTaken).toBeGreaterThan(defence(b, mods).defence.maxChaosHitTaken!);
   });
+
+  it('takes maximum Guard conversion across duplicate grants (two Glowswarms and Karui Artefacts + Glowswarm) without summing them', () => {
+    const mkManaBuild = (extraLines: string[], ringCount = 1) => {
+      const b = build('poe2');
+      b.level = 90;
+      b.items['flask_mana'] = {
+        id: 'flask_mana', name: 'Ultimate Mana Flask', baseName: 'Ultimate Mana Flask',
+        rarity: 'NORMAL', slotType: 'Flask 2', quality: 0, implicits: [], explicits: [],
+      };
+      b.equipped['Flask 2'] = 'flask_mana';
+      b.activeFlaskSlots = { 'Flask 2': true };
+      for (let i = 1; i <= ringCount; i++) {
+        b.items[`ring_${i}`] = {
+          id: `ring_${i}`, name: 'Glowswarm', baseName: 'Lazuli Ring',
+          rarity: 'UNIQUE', slotType: `Ring ${i}` as 'Ring 1' | 'Ring 2', quality: 0,
+          implicits: [], explicits: [manaGuard],
+        };
+        b.equipped[`Ring ${i}` as 'Ring 1' | 'Ring 2'] = `ring_${i}`;
+      }
+      b.config.customMods = extraLines.join('\n');
+      return b;
+    };
+
+    const oneRing = calculateBuild(mkManaBuild([], 1));
+    expect(oneRing.defence.guard).toBe(310);
+
+    const twoRings = calculateBuild(mkManaBuild([], 2));
+    expect(twoRings.defence.guard).toBe(310);
+
+    const karuiPlusRing = calculateBuild(mkManaBuild([manaGuard], 1));
+    expect(karuiPlusRing.defence.guard).toBe(310);
+  });
+
+  it('separates Flask Recovery rate text from Flask Recovery amount text across Life, Mana, and Life and Mana (INC and MORE) through calculateBuild', () => {
+    const runWithFlask = (kind: 'Life' | 'Mana', customMods: string) => {
+      const b = build('poe2');
+      b.level = 90;
+      const baseName = kind === 'Life' ? 'Ultimate Life Flask' : 'Ultimate Mana Flask';
+      const slot = kind === 'Life' ? 'Flask 1' : 'Flask 2';
+      b.items.fl = {
+        id: 'fl', name: baseName, baseName, rarity: 'NORMAL', slotType: slot,
+        quality: 0, implicits: [], explicits: [],
+      };
+      b.equipped[slot] = 'fl';
+      b.activeFlaskSlots = { [slot]: true };
+      b.config.customMods = [kind === 'Life' ? lifeGuard : manaGuard, customMods].filter(Boolean).join('\n');
+      return calculateBuild(b).defence.guard;
+    };
+
+    // Baseline: Ultimate Mana Flask (310 * 100% = 310), Ultimate Life Flask (920 * 8% = 73)
+    expect(runWithFlask('Mana', '')).toBe(310);
+    expect(runWithFlask('Life', '')).toBe(73);
+
+    // Rate modifiers (both "X% ... Recovery rate from Flasks" and "X% ... Flask ... Recovery rate") MUST NOT change Guard
+    for (const rateLine of [
+      '100% increased Mana Recovery rate from Flasks',
+      '100% more Mana Recovery rate from Flasks',
+      '100% increased Flask Mana Recovery rate',
+      '100% increased Life and Mana Recovery rate from Flasks',
+      '100% more Life and Mana Recovery rate from Flasks',
+    ]) {
+      expect(runWithFlask('Mana', rateLine), rateLine).toBe(310);
+    }
+    for (const rateLine of [
+      '100% increased Life Recovery rate from Flasks',
+      '100% more Life Recovery rate from Flasks',
+      '100% increased Flask Life Recovery rate',
+      '100% increased Life and Mana Recovery rate from Flasks',
+      '100% more Life and Mana Recovery rate from Flasks',
+    ]) {
+      expect(runWithFlask('Life', rateLine), rateLine).toBe(73);
+    }
+
+    // Recovery amount modifiers (INC and MORE) MUST scale Guard
+    expect(runWithFlask('Mana', '100% increased Mana Recovery from Flasks')).toBe(620);
+    expect(runWithFlask('Mana', '50% more Mana Recovery from Flasks')).toBe(465);
+    expect(runWithFlask('Mana', '100% increased Life and Mana Recovery from Flasks')).toBe(620);
+    expect(runWithFlask('Life', '100% increased Life Recovery from Flasks')).toBe(147);
+    expect(runWithFlask('Life', '50% more Life Recovery from Flasks')).toBe(110);
+    expect(runWithFlask('Life', '100% increased Life and Mana Recovery from Flasks')).toBe(147);
+  });
 });
