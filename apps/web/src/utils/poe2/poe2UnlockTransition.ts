@@ -57,8 +57,8 @@ export function reconcilePoe2Unlocks(previous: Build, candidate: Build, tree: Pa
   changed ||= (weaponSet3NodeIds?.length ?? 0) !== (candidate.tree.weaponSet3NodeIds?.length ?? 0) || allocatedNodeIds.length !== candidate.tree.allocatedNodeIds.length ||
     weaponSet1NodeIds.length !== candidate.tree.weaponSet1NodeIds.length || weaponSet2NodeIds.length !== candidate.tree.weaponSet2NodeIds.length;
   // A choice change can remove an alternate class root even if no directly gated node was allocated.
-  const choiceChanged = variantParents.some(n => previous.tree.masteryEffects[n.id] !== masteryEffects[n.id]);
-  const allocationsRemoved = [previous.tree.allocatedNodeIds, previous.tree.weaponSet1NodeIds, previous.tree.weaponSet2NodeIds, previous.tree.weaponSet3NodeIds ?? []]
+  const choiceChanged = sameActiveTreeSpec && variantParents.some(n => previous.tree.masteryEffects[n.id] !== masteryEffects[n.id]);
+  const allocationsRemoved = sameActiveTreeSpec && [previous.tree.allocatedNodeIds, previous.tree.weaponSet1NodeIds, previous.tree.weaponSet2NodeIds, previous.tree.weaponSet3NodeIds ?? []]
     .some((ids, index) => ids.some(id => ![allocatedNodeIds, weaponSet1NodeIds, weaponSet2NodeIds, weaponSet3NodeIds ?? []][index]!.includes(id)));
   if (!changed && !choiceChanged && !allocationsRemoved) return candidate;
   let next: Build = { ...candidate, tree: { ...candidate.tree, masteryEffects, allocatedNodeIds, weaponSet1NodeIds, weaponSet2NodeIds, weaponSet3NodeIds } };

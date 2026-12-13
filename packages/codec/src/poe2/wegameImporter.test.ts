@@ -1231,4 +1231,59 @@ describe('Weapon Set III character import', () => {
       'poe2_elementalconflux',
     ]);
   });
+
+  it('matches prefixed WeGame roleProfile slugs, deprioritizes Parry, and scales campaign enemy defaults by character level', () => {
+    const campaignBuild = parseWeGamePoe2Build({
+      roleInfo: { role: { name: 'CampaignDuelist', level: 18, class_name: 'Duelist' } },
+      roleProfile: {
+        skills: [
+          { name: 'player_melee_sword_shield', total_dps: '8038' },
+          { name: 'channelled_bloodied_blade', total_dps: '2405' },
+          { name: 'parry', total_dps: '1901' },
+        ],
+      },
+      skills: {
+        skills: [
+          { inventoryId: null, baseType: '招架', properties: [{ name: '等级', values: [['1', 0]] }] },
+          {
+            inventoryId: 'SkillSlots',
+            baseType: '浸血之刃',
+            properties: [{ name: '等级', values: [['4', 0]] }],
+            socketedItems: [{ baseType: '快速攻击 I', support: true }, { baseType: '狂怒 I', support: true }],
+          },
+          {
+            inventoryId: 'SkillSlots',
+            baseType: '充能挥砍',
+            properties: [{ name: '等级', values: [['5', 0]] }],
+            socketedItems: [{ baseType: '闪电协调', support: true }, { baseType: '元素军械 I', support: true }],
+          },
+        ],
+      },
+    });
+    // Parry must never outscore linked active damage skills even when present in roleProfile
+    expect(campaignBuild.mainSkillGroupId).toBe('wg_sg_2');
+    // Lv.18 campaign character uses level-matched normal monster stats instead of Lv.84 Guardian defaults
+    expect(campaignBuild.config).toMatchObject({
+      enemyIsBoss: 'None',
+      enemyLevel: 18,
+      enemyArmour: 73,
+      enemyEvasion: 144,
+      enemyFireResist: 0,
+      enemyColdResist: 0,
+      enemyLightningResist: 0,
+      enemyChaosResist: 0,
+    });
+
+    const endgameBuild = parseWeGamePoe2Build({
+      roleInfo: { role: { name: 'EndgameDuelist', level: 92, class_name: 'Duelist' } },
+    });
+    expect(endgameBuild.config).toMatchObject({
+      enemyIsBoss: 'Guardian',
+      enemyLevel: 85,
+      enemyFireResist: 30,
+      enemyColdResist: 30,
+      enemyLightningResist: 30,
+      enemyChaosResist: 0,
+    });
+  });
 });

@@ -14,10 +14,10 @@ export interface BestDpsSkillSelection {
 }
 
 const UTILITY_SKILL_TAG_RE =
-  /^(?:aura|curse|hex|mark|guard|warcry|meta|herald|banner|blasphemy|persistent|stance|offering|link)$/i;
+  /^(?:aura|curse|hex|mark|guard|warcry|meta|herald|banner|blasphemy|persistent|stance|offering|link|activeblock|activeblocking)$/i;
 
 const UTILITY_SKILL_NAME_RE =
-  /^(?:sigil of power|frost shield|arcane cloak|molten shell|steelskin|immortal call|bone armour|blink|dash|withering step|phase run|blood rage|berserk|convocation|desecrate|unearth|bastion of virtue|wind dancer|ghost dance|combat frenzy|charge infusion|grim feast|alchemist's boon|barrage|blasphemy|cast on .+|cast when .+|herald of .+|.+ mark|.+ banner|.+ warcry)$/i;
+  /^(?:sigil of power|frost shield|arcane cloak|molten shell|steelskin|immortal call|bone armour|blink|dash|withering step|phase run|blood rage|berserk|convocation|desecrate|unearth|bastion of virtue|wind dancer|ghost dance|combat frenzy|charge infusion|grim feast|alchemist's boon|barrage|blasphemy|parry|cast on .+|cast when .+|herald of .+|.+ mark|.+ banner|.+ warcry)$/i;
 
 const MOVEMENT_FALLBACK_NAME_RE =
   /^(?:flame dash|frostblink|leap slam|shield charge|whirling blades|lightning warp|smoke mine|bodyswap|blink arrow)$/i;

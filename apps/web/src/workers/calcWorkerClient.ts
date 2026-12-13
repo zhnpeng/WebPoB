@@ -67,16 +67,30 @@ let workerInstance: Worker | null = null;
 let seq = 0;
 
 type AnySuccessResponse = Exclude<CalcWorkerResponse, { type: 'ERROR' }>;
+type BackgroundLane = 'NODE_POWER' | 'HEATMAP';
 
-const pending = new Map<
-  number,
-  {
-    resolve: (res: AnySuccessResponse) => void;
-    reject: (err: Error) => void;
-    timeoutMs: number;
-    expiresAt: number;
-  }
->();
+function isBackgroundLane(type: CalcWorkerRequest['type']): type is BackgroundLane {
+  return type === 'NODE_POWER' || type === 'HEATMAP';
+}
+
+interface PendingEntry {
+  requestType: CalcWorkerRequest['type'];
+  resolve: (res: AnySuccessResponse) => void;
+  reject: (err: Error) => void;
+  timeoutMs: number;
+  expiresAt: number;
+}
+
+interface DeferredBackgroundEntry {
+  reqBody: DistributiveOmit<CalcWorkerRequest, 'requestId'>;
+  resolve: (res: AnySuccessResponse) => void;
+  reject: (err: Error) => void;
+}
+
+const pending = new Map<number, PendingEntry>();
+const deferredBackground = new Map<BackgroundLane, DeferredBackgroundEntry>();
+let activePrimaryCount = 0;
+const activeBackgroundTypes = new Set<BackgroundLane>();
 
 // A shared worker can queue ordinary requests behind expensive rankings/batches.
 // Bound time without a response, using the largest outstanding operation's budget;
@@ -97,10 +111,15 @@ function failWorker(worker: Worker, error: Error): void {
   worker.onmessage = worker.onerror = worker.onmessageerror = null;
   worker.terminate();
   const affected = [...pending.values()];
+  const deferred = [...deferredBackground.values()];
   pending.clear();
+  deferredBackground.clear();
+  activePrimaryCount = 0;
+  activeBackgroundTypes.clear();
   warmedWorkerKeys.clear();
   supportRankCache.clear();
   for (const entry of affected) entry.reject(error);
+  for (const entry of deferred) entry.reject(error);
 }
 
 function armWatchdog(worker: Worker): void {
@@ -112,6 +131,48 @@ function armWatchdog(worker: Worker): void {
     ...Array.from(pending.values(), entry => entry.expiresAt));
   watchdog = setTimeout(() => failWorker(worker, new Error('Calculation worker response timed out')),
     Math.max(0, deadline - Date.now()));
+}
+
+function dispatchToWorker(
+  worker: Worker,
+  reqBody: DistributiveOmit<CalcWorkerRequest, 'requestId'>,
+  resolve: (res: AnySuccessResponse) => void,
+  reject: (err: Error) => void,
+): void {
+  const requestId = ++seq;
+  if (!pending.size) lastResponseAt = Date.now();
+  if (isBackgroundLane(reqBody.type)) {
+    activeBackgroundTypes.add(reqBody.type);
+  } else {
+    activePrimaryCount += 1;
+  }
+  pending.set(requestId, {
+    requestType: reqBody.type,
+    resolve,
+    reject,
+    timeoutMs: ['CALC_BATCH', 'HEATMAP', 'RANK_SUPPORTS', 'RANK_UNIQUES', 'PICK_BEST_SKILL'].includes(reqBody.type)
+      ? EXPENSIVE_TIMEOUT_MS : ORDINARY_TIMEOUT_MS,
+    expiresAt: Date.now() + MAX_REQUEST_LIFETIME_MS,
+  });
+  armWatchdog(worker);
+  try {
+    worker.postMessage({ ...reqBody, requestId } as CalcWorkerRequest);
+  } catch (error) {
+    failWorker(worker, error instanceof Error ? error : new Error(String(error)));
+  }
+}
+
+function drainDeferredBackground(worker: Worker): void {
+  if (workerInstance !== worker || activePrimaryCount > 0) return;
+  // Prioritize lightweight hover NODE_POWER ahead of heavier batch HEATMAP.
+  for (const lane of ['NODE_POWER', 'HEATMAP'] as const) {
+    if (workerInstance !== worker || activePrimaryCount > 0) return;
+    if (activeBackgroundTypes.has(lane)) continue;
+    const queued = deferredBackground.get(lane);
+    if (!queued) continue;
+    deferredBackground.delete(lane);
+    dispatchToWorker(worker, queued.reqBody, queued.resolve, queued.reject);
+  }
 }
 
 function getWorker(): Worker | null {
@@ -138,6 +199,11 @@ function getWorker(): Worker | null {
       const entry = pending.get(msg.requestId);
       if (!entry) return;
       pending.delete(msg.requestId);
+      if (isBackgroundLane(entry.requestType)) {
+        activeBackgroundTypes.delete(entry.requestType);
+      } else {
+        activePrimaryCount = Math.max(0, activePrimaryCount - 1);
+      }
       lastResponseAt = Date.now();
       armWatchdog(worker);
       if (msg.type === 'ERROR') {
@@ -145,6 +211,7 @@ function getWorker(): Worker | null {
       } else {
         entry.resolve(msg);
       }
+      drainDeferredBackground(worker);
     };
     worker.onerror = err => failWorker(worker, new Error(err.message || 'Calc worker error'));
     worker.onmessageerror = () => failWorker(worker, new Error('Calculation worker response could not be decoded'));
@@ -161,22 +228,23 @@ async function sendRequest<TRes extends AnySuccessResponse>(
   if (!worker) {
     return Promise.reject(new Error('Web Worker is unavailable in this environment'));
   }
-  const requestId = ++seq;
   return new Promise<TRes>((resolve, reject) => {
-    if (!pending.size) lastResponseAt = Date.now();
-    pending.set(requestId, {
-      resolve: (res) => resolve(res as TRes),
-      reject,
-      timeoutMs: ['CALC_BATCH', 'HEATMAP', 'RANK_SUPPORTS', 'RANK_UNIQUES', 'PICK_BEST_SKILL'].includes(reqBody.type)
-        ? EXPENSIVE_TIMEOUT_MS : ORDINARY_TIMEOUT_MS,
-      expiresAt: Date.now() + MAX_REQUEST_LIFETIME_MS,
-    });
-    armWatchdog(worker);
-    try {
-      worker.postMessage({ ...reqBody, requestId } as CalcWorkerRequest);
-    } catch (error) {
-      failWorker(worker, error instanceof Error ? error : new Error(String(error)));
+    const typedResolve = (res: AnySuccessResponse) => resolve(res as TRes);
+    if (isBackgroundLane(reqBody.type)) {
+      if (activePrimaryCount > 0 || activeBackgroundTypes.has(reqBody.type)) {
+        const previous = deferredBackground.get(reqBody.type);
+        if (previous) {
+          previous.reject(new Error('Calculation request superseded by a newer update'));
+        }
+        deferredBackground.set(reqBody.type, {
+          reqBody,
+          resolve: typedResolve,
+          reject,
+        });
+        return;
+      }
     }
+    dispatchToWorker(worker, reqBody, typedResolve, reject);
   });
 }
 

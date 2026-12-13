@@ -84,6 +84,13 @@ describe('combat and GitHub copy in all supported locales', () => {
       }
       state.calcReady = true; state.dataLoading = false;
       expect(renderToStaticMarkup(createElement(SidebarStats))).toContain('987,654,321');
+      // On worker failure, sidebar still withholds stale stats inside role="status" and offers a trilingual retry action
+      state.calcReady = false; state.dataLoading = false; (state as { calcError?: string | null }).calcError = 'Worker crashed';
+      const failed = renderToStaticMarkup(createElement(SidebarStats));
+      expect(failed).toContain('role="status"');
+      expect(failed).toContain('data-testid="sidebar-retry-calc-btn"');
+      expect(failed).not.toContain('987');
+      expect(failed).toContain(locale === 'en' ? 'Retry Calculation' : locale === 'zh-CN' ? '重试计算' : '重試計算');
     } finally { Object.assign(state, previous); }
   });
 

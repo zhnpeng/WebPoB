@@ -14,6 +14,7 @@ import {
   getClassesForGame,
   getGemsForGame,
   getTreeForGame,
+  resolveCharacterDefaultEnemyConfig,
 } from '@webpob/data';
 import { toSimplifiedZh } from '@webpob/i18n';
 import { parseMasteryEffectsAttr } from './pobXmlHelpers.js';
@@ -700,7 +701,10 @@ export function parseCharacterJsonToBuild(params: {
     items,
     equipped,
     ...(Object.keys(activeFlaskSlots).length > 0 ? { activeFlaskSlots } : {}),
-    config: createDefaultConfig(),
+    config: {
+      ...createDefaultConfig(),
+      ...resolveCharacterDefaultEnemyConfig(game, level),
+    },
     notes: `Imported from GGG/Tencent Character Profile (${leagueLabel}).`,
   };
 }

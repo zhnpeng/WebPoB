@@ -52,6 +52,7 @@ import {
   removePassiveNodeWithWeaponSets,
   resolveCanonicalPassiveNodeId,
   resolvePassiveUnlockSet,
+  syncEnemyConfigForCharacterLevel,
 } from '@webpob/data';
 import { loadOfficialItemTemplates, type OfficialItemTemplateTuple } from '@webpob/i18n';
 import {
@@ -96,6 +97,7 @@ interface WebPobState {
   corsProxyUrl: string;
   dataLoading: boolean;
   calcReady: boolean;
+  calcError: string | null;
   treeRevision: number;
   treeVersionError: string | null;
   build: Build;
@@ -106,6 +108,7 @@ interface WebPobState {
   canRedo: boolean;
 
   // Actions
+  retryCalc: () => Promise<void>;
   transformBuild: (updater: (cur: Build) => Build) => void;
   undo: () => void;
   redo: () => void;
@@ -372,15 +375,23 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
   const initialExperiments = resolveInitialExperiments(experimentSearch, loadPersistedExperiments());
   if (parseExperimentQuery(experimentSearch).mode === 'clear') savePersistedExperiments(null);
   let calcSeq = 0;
+  let buildMutationSeq = 0;
   let treeVersionSeq = 0;
   let treeSpecSeq = 0;
   let officialLoadCount = 0;
+  let calcInFlightCount = 0;
+  let inFlightCalcTarget: { build: Build; locale: Locale; promise: Promise<void> } | null = null;
+  let queuedCoalescedCalc: {
+    build: Build;
+    locale: Locale;
+    ticket: number;
+    resolve: () => void;
+    promise: Promise<void>;
+  } | null = null;
 
-  const scheduleCalc = (targetBuild: Build): Promise<void> => {
-    const ticket = ++calcSeq;
-    const locale = get().locale;
-    set({ calcReady: false });
+  const dispatchCalcNow = (targetBuild: Build, locale: Locale, ticket: number): Promise<void> => {
     const version = targetBuild.tree.treeVersion;
+    calcInFlightCount += 1;
     const calculation = targetBuild.game === 'poe2' && !hasOfficialTreeLoaded(targetBuild.game, version)
       ? loadOfficialTree(targetBuild.game, '/data', version).then(() => {
           if (ticket !== calcSeq || get().build !== targetBuild || get().locale !== locale ||
@@ -388,21 +399,64 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           return calculateBuildInWorker(targetBuild, locale);
         })
       : calculateBuildInWorker(targetBuild, locale);
-    return calculation
+    const runPromise = calculation
       .then((output) => {
         if (output && ticket === calcSeq && get().build === targetBuild && get().locale === locale) {
-          set({ calc: output, calcReady: true });
+          set({ calc: output, calcReady: true, calcError: null });
         }
       })
       .catch((err) => {
         console.warn('[WebPoB] Background calculation error:', err);
+        if (ticket === calcSeq && get().build === targetBuild && get().locale === locale) {
+          set({ calcError: err instanceof Error ? err.message : String(err) });
+        }
+      })
+      .finally(() => {
+        calcInFlightCount = Math.max(0, calcInFlightCount - 1);
+        if (inFlightCalcTarget?.promise === runPromise) {
+          inFlightCalcTarget = null;
+        }
+        if (calcInFlightCount === 0 && queuedCoalescedCalc) {
+          const next = queuedCoalescedCalc;
+          queuedCoalescedCalc = null;
+          if (next.ticket === calcSeq && get().build === next.build && get().locale === next.locale) {
+            void dispatchCalcNow(next.build, next.locale, next.ticket).finally(next.resolve);
+          } else {
+            next.resolve();
+          }
+        }
       });
+    inFlightCalcTarget = { build: targetBuild, locale, promise: runPromise };
+    return runPromise;
+  };
+
+  const scheduleCalc = (targetBuild: Build, opts?: { coalesce?: boolean }): Promise<void> => {
+    const ticket = ++calcSeq;
+    const locale = get().locale;
+    set({ calcReady: false, calcError: null });
+    if (opts?.coalesce && calcInFlightCount > 0) {
+      if (queuedCoalescedCalc) {
+        queuedCoalescedCalc.resolve();
+      }
+      let resolveQueued!: () => void;
+      const promise = new Promise<void>((res) => { resolveQueued = res; });
+      queuedCoalescedCalc = { build: targetBuild, locale, ticket, resolve: resolveQueued, promise };
+      return promise;
+    }
+    if (queuedCoalescedCalc) {
+      queuedCoalescedCalc.resolve();
+      queuedCoalescedCalc = null;
+    }
+    return dispatchCalcNow(targetBuild, locale, ticket);
   };
 
   const commitBuild = (
     rawNext: Build,
-    opts?: { recordHistory?: boolean; clearHistory?: boolean },
+    opts?: { recordHistory?: boolean; clearHistory?: boolean; coalesceCalc?: boolean; preserveMutationSeq?: boolean },
   ): Promise<void> => {
+    if (!opts?.preserveMutationSeq && opts?.recordHistory !== false) {
+      ++buildMutationSeq;
+    }
     const prevBuild = get().build;
     const reconciled = rawNext.game === 'poe2' && hasOfficialTreeLoaded(rawNext.game, rawNext.tree.treeVersion)
       ? reconcilePoe2Unlocks(prevBuild, rawNext, getTreeForGame(rawNext.game, rawNext.tree.treeVersion)) : rawNext;
@@ -418,15 +472,15 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     if (nextPaintMode !== get().treePaintMode) set({ treePaintMode: nextPaintMode });
     if (get().treeVersionError) set({ treeVersionError: null });
     if (opts?.clearHistory) {
-      set({ build: nextBuild, calcReady: false, past: [], future: [], canUndo: false, canRedo: false,
+      set({ build: nextBuild, calcReady: false, calcError: null, past: [], future: [], canUndo: false, canRedo: false,
         ...(nextBuild.id !== prevBuild.id ? { calc: createEmptyCalcOutput(nextBuild), calcReady: false } : {}) });
     } else if (opts?.recordHistory !== false) {
       const nextPast = [...get().past, prevBuild].slice(-MAX_HISTORY);
-      set({ build: nextBuild, calcReady: false, past: nextPast, future: [], canUndo: nextPast.length > 0, canRedo: false });
+      set({ build: nextBuild, calcReady: false, calcError: null, past: nextPast, future: [], canUndo: nextPast.length > 0, canRedo: false });
     } else {
-      set({ build: nextBuild, calcReady: false });
+      set({ build: nextBuild, calcReady: false, calcError: null });
     }
-    return scheduleCalc(nextBuild);
+    return scheduleCalc(nextBuild, { coalesce: opts?.coalesceCalc });
   };
 
   const activateTreeSpec = (cur: Build, specs: NonNullable<Build['treeSpecs']>, index: number): void => {
@@ -505,8 +559,10 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     corsProxyUrl: DEFAULT_CORS_PROXY,
     dataLoading: !hasOfficialTreeLoaded(initial.build.game, initial.build.tree.treeVersion),
     calcReady: false,
+    calcError: null,
     treeRevision: 0,
     treeVersionError: null,
+    retryCalc: () => scheduleCalc(get().build),
     experiments: initialExperiments,
     setExperimentEnabled: (id, enabled) => {
       const experiments = { ...get().experiments, [id]: enabled };
@@ -529,6 +585,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     undo: () => {
       const { past, future, build, showAllocationOrder } = get();
       if (past.length === 0) return;
+      ++buildMutationSeq;
       const rawPrevious = past[past.length - 1]!;
       const previous = migrateLegacyWeaponSet3Build(
         showAllocationOrder && !hasSpecAllocationOrder(rawPrevious.tree)
@@ -559,6 +616,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     redo: () => {
       const { past, future, build, showAllocationOrder } = get();
       if (future.length === 0) return;
+      ++buildMutationSeq;
       const rawNext = future[0]!;
       const next = migrateLegacyWeaponSet3Build(
         showAllocationOrder && !hasSpecAllocationOrder(rawNext.tree)
@@ -677,7 +735,17 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         ]);
         if (get().build.game === game && normalizeTreeVersion(get().build.tree.treeVersion) === normalizeTreeVersion(treeVersionArg)) {
           if (!officialLoadCount) set({ dataLoading: false });
-          if (!get().calcReady) await scheduleCalc(get().build);
+          if (!get().calcReady) {
+            const curBuild = get().build;
+            const curLocale = get().locale;
+            if (inFlightCalcTarget && inFlightCalcTarget.build === curBuild && inFlightCalcTarget.locale === curLocale) {
+              await inFlightCalcTarget.promise;
+            } else if (queuedCoalescedCalc && queuedCoalescedCalc.build === curBuild && queuedCoalescedCalc.locale === curLocale) {
+              await queuedCoalescedCalc.promise;
+            } else {
+              await scheduleCalc(curBuild);
+            }
+          }
         }
         return;
       }
@@ -790,9 +858,10 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     },
 
     setLocale: (locale) => {
+      ++buildMutationSeq;
       syncDocumentLang(locale);
       persistState(get().build, locale);
-      set({ locale, calcReady: false });
+      set({ locale, calcReady: false, calcError: null });
       void scheduleCalc(get().build);
       if (locale === 'zh-TW') {
         void get().ensureLocaleOverlayLoaded(get().build.game, locale);
@@ -834,8 +903,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
 
     replaceBuild: async (nextBuild, options) => {
       set({ treePaintMode: 'shared', showAllocationOrder: hasSpecAllocationOrder(nextBuild.tree) });
-      const snapshotBuild = nextBuild;
-      const calcPromise = commitBuild(nextBuild, { clearHistory: true });
+      const replaceMutationSeq = ++buildMutationSeq;
+      const calcPromise = commitBuild(nextBuild, { clearHistory: true, preserveMutationSeq: true });
       // Imported builds may target a historical tree version (old share links). Load
       // that exact passive tree so allocated nodes keep rendering correctly.
       const targetVersion = nextBuild.tree?.treeVersion;
@@ -843,24 +912,25 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         await get().ensureOfficialDataLoaded(nextBuild.game, targetVersion);
       }
       await calcPromise;
+      const committedBuild = get().build;
       const hasWeaponSwap = Boolean(
-        nextBuild.equipped['Weapon 1 Swap'] ||
-          nextBuild.equipped['Weapon 2 Swap'] || nextBuild.equipped['Weapon 1 Set 3'] || nextBuild.equipped['Weapon 2 Set 3'] || (nextBuild.tree.weaponSet3NodeIds?.length ?? 0) > 0 ||
-          (nextBuild.game === 'poe2' && (nextBuild.tree.weaponSet2NodeIds?.length ?? 0) > 0),
+        committedBuild.equipped['Weapon 1 Swap'] ||
+          committedBuild.equipped['Weapon 2 Swap'] || committedBuild.equipped['Weapon 1 Set 3'] || committedBuild.equipped['Weapon 2 Set 3'] || (committedBuild.tree.weaponSet3NodeIds?.length ?? 0) > 0 ||
+          (committedBuild.game === 'poe2' && (committedBuild.tree.weaponSet2NodeIds?.length ?? 0) > 0),
       );
       if (
         options?.autoPickBestSkill &&
-        nextBuild.skills.length > 0 &&
-        (nextBuild.skills.length > 1 || hasWeaponSwap) &&
-        get().build === snapshotBuild
+        committedBuild.id === nextBuild.id &&
+        buildMutationSeq === replaceMutationSeq &&
+        committedBuild.skills.length > 0 &&
+        (committedBuild.skills.length > 1 || hasWeaponSwap)
       ) {
-        const startSeq = calcSeq;
         try {
-          const picked = await pickBestSkillInWorker(snapshotBuild, get().locale);
+          const picked = await pickBestSkillInWorker(committedBuild, get().locale);
           const cur = get().build;
           if (
-            cur === snapshotBuild &&
-            calcSeq === startSeq &&
+            cur === committedBuild &&
+            buildMutationSeq === replaceMutationSeq &&
             picked.changed &&
             picked.totalDps > 0
           ) {
@@ -882,7 +952,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             }
             ++calcSeq;
             persistState(upgraded, get().locale);
-            set({ build: upgraded, calc: picked.output, calcReady: true });
+            set({ build: upgraded, calc: picked.output, calcReady: true, calcError: null });
           }
         } catch (err) {
           console.warn('[WebPoB] Auto-pick highest DPS skill failed:', err);
@@ -988,6 +1058,12 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         patch.activeWeaponSet !== undefined
           ? syncActiveItemSetWeaponSet({ ...cur, ...patch }, patch.activeWeaponSet)
           : { ...cur, ...patch };
+      if (patch.level !== undefined && patch.level !== cur.level) {
+        const syncedConfig = syncEnemyConfigForCharacterLevel(cur.game, cur.level, patch.level, next.config);
+        if (syncedConfig !== next.config) {
+          next = { ...next, config: syncedConfig };
+        }
+      }
       if (patch.classId && patch.classId !== cur.classId) {
         const classDef = classes.find((c) => c.id === patch.classId) ?? classes[0]!;
         const startId = tree.classStartNodeIds[classDef.id] ?? Object.values(tree.classStartNodeIds)[0]!;
@@ -1084,7 +1160,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       if (cur.game === 'poe1' && (rawNodeId >= CLUSTER_NODE_SIGNAL_BIT || POE1_NESTED_PROXY_SOCKET_IDS.has(rawNodeId))) {
         if (!(cur.tree.clusterNodeIds ?? []).includes(rawNodeId) && !cur.tree.allocatedNodeIds.includes(rawNodeId)) return;
         const next = toggleClusterSubgraphNode(cur, tree, rawNodeId);
-        if (next !== cur) void commitBuild(next);
+        if (next !== cur) void commitBuild(next, { coalesceCalc: true });
         return;
       }
       const canonicalize = (ids: number[]) => [...new Set(ids.map(id => resolveCanonicalPassiveNodeId(tree, id)))];
@@ -1115,7 +1191,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       for (const id of Object.keys(attributeOverrides)) {
         if (!allocated.has(Number(id))) delete attributeOverrides[Number(id)];
       }
-      void commitBuild({ ...withJumpPruned, tree: { ...finalTree, attributeOverrides } });
+      void commitBuild({ ...withJumpPruned, tree: { ...finalTree, attributeOverrides } }, { coalesceCalc: true });
     },
 
     togglePassiveNode: (rawNodeId) => {
@@ -1132,7 +1208,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           force: get().showAllocationOrder,
           appendedPath: [...nextBuild.tree.allocatedNodeIds, ...(nextBuild.tree.clusterNodeIds ?? [])]
             .filter(id => !cur.tree.allocatedNodeIds.includes(id) && !cur.tree.clusterNodeIds?.includes(id)),
-        }));
+        }), { coalesceCalc: true });
         return;
       }
 
@@ -1229,7 +1305,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
               weaponSet2NodeIds: [...set2Set],
               weaponSet3NodeIds: [...set3Set],
             },
-          }, tree, { force: get().showAllocationOrder, appendedPath: path }));
+          }, tree, { force: get().showAllocationOrder, appendedPath: path }), { coalesceCalc: true });
           return;
         }
         return;
@@ -1265,7 +1341,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             weaponSet2NodeIds: canonicalWs2.filter((id) => !nextSet.has(id)),
             weaponSet3NodeIds: canonicalWs3.filter((id) => !nextSet.has(id)),
           },
-        }, tree, { force: get().showAllocationOrder, appendedPath: path }));
+        }, tree, { force: get().showAllocationOrder, appendedPath: path }), { coalesceCalc: true });
       }
     },
 
