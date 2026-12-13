@@ -6,17 +6,17 @@
       "zh-CN": [
         "PoE 2 传奇咒符「仪式通道」新增全部 9 种阿兹莫里万灵变体选择（支持装备目录与已装备详情页原地切换），并修正全部传奇咒符自动装备至咒符槽位。",
         "PoE 2 裂隙系列项链（哀悼项链、预兆项链、失神项链）支持在工坊与已装备详情页自由切换附带的精魂技能及等级，并修复链接后的精魂保留与激活判定。",
-        "修正 PoE 2 闪现打击按可消耗暴击球计算整段平均攻速、嵌宝美玉跨技能组统计并列最多的辅助颜色并对生命与持续消耗生效，以及游戏内剪贴板粘贴 PoE 2 装备时的独立技能区块、背景文案与高级复制后缀处理。"
+        "修正 PoE 2 闪现打击按可消耗暴击球计算整段平均攻速、嵌宝美玉跨技能组统计并列最多的辅助颜色并对生命与持续消耗生效、国服 WeGame 构筑导入时同名主动技能与辅助宝石（如「元素汇流」）的区分，以及游戏内剪贴板粘贴 PoE 2 装备时的独立技能区块、背景文案与高级复制后缀处理。"
       ],
       "zh-TW": [
         "PoE 2 傳奇咒符「儀式通道」新增全部 9 種阿茲莫里萬靈變體選擇（支援裝備目錄與已裝備詳情頁原地切換），並修正全部傳奇咒符自動裝備至咒符欄位。",
         "PoE 2 裂隙系列項鍊（哀悼項鍊、預兆項鍊、失神項鍊）支援於工坊與已裝備詳情頁自由切換附帶的精魂技能及等級，並修復連結後的精魂保留與啟用判定。",
-        "修正 PoE 2 閃現打擊依可消耗暴擊球計算整段平均攻速、嵌寶美玉跨技能組統計並列最多的輔助顏色並對生命與持續消耗生效，以及遊戲內剪貼簿貼上 PoE 2 裝備時的獨立技能區塊、背景文案與進階複製後綴處理。"
+        "修正 PoE 2 閃現打擊依可消耗暴擊球計算整段平均攻速、嵌寶美玉跨技能組統計並列最多的輔助顏色並對生命與持續消耗生效、WeGame 構筑匯入時同名主動技能與輔助寶石的區分，以及遊戲內剪貼簿貼上 PoE 2 裝備時的獨立技能區塊、背景文案與進階複製後綴處理。"
       ],
       "en": [
         "Added all 9 Azmeri Spirit variants to the PoE 2 unique charm Rite of Passage (selectable both from the unique catalog and in-place on equipped items), and fixed all PoE 2 unique charms to auto-equip into Charm slots.",
         "Added selectable Spirit Skill and skill level controls for PoE 2 Breach-series amulets (Lament, Portent, and Absent Amulets) in both the Rare Workbench and equipped item inspector, and fixed Spirit reservation and activation for linked item-granted Spirit skills.",
-        "Fixed PoE 2 Flicker Strike sequence-averaged attack speed scaling per consumable Power Charge, Gem Studded tied-most cross-group support colour counting and universal cost reduction (including Life and per-second costs), and PoE 2 in-game clipboard parsing for dedicated granted-skill sections, flavour text, and advanced-copy suffixes."
+        "Fixed PoE 2 Flicker Strike sequence-averaged attack speed scaling per consumable Power Charge, Gem Studded tied-most cross-group support colour counting and universal cost reduction (including Life and per-second costs), active-vs-support gem disambiguation for WeGame imports sharing localized names, and PoE 2 in-game clipboard parsing for dedicated granted-skill sections, flavour text, and advanced-copy suffixes."
       ]
     }
   },
