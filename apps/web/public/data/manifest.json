@@ -52,7 +52,9 @@
         "zh-TW": "poe2-i18n-zh-TW.json"
       },
       "craftMods": "poe2-craft-mods.json",
-      "constants": "poe2-constants.json"
+      "constants": "poe2-constants.json",
+      "itemMods": "poe2-item-mods.json",
+      "craftMeta": "poe2-craft-meta.json"
     }
   },
   "hashes": {
@@ -1807,12 +1809,14 @@
     "poe2-asc/warrior.jpg": "0729641f03",
     "poe2-asc/witch.jpg": "09135f2a51",
     "poe2-asc/witchhunter.jpg": "da3fc95940",
-    "poe2-bases.json": "f4e75ae5f6",
+    "poe2-bases.json": "ed895e9ee3",
     "poe2-classes.json": "c6cfc9102e",
     "poe2-constants.json": "74b2561585",
+    "poe2-craft-meta.json": "7476e68c03",
     "poe2-craft-mods.json": "a18cecf304",
     "poe2-gems.json": "6a89dbf7c0",
     "poe2-i18n-zh-TW.json": "59003d0ff6",
+    "poe2-item-mods.json": "cd3419dfb3",
     "poe2-metadata-index.json": "ae385645b3",
     "poe2-passive-mods.json": "9e87048f6b",
     "poe2-runes.json": "0af83feccb",
