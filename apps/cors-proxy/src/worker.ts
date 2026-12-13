@@ -16,6 +16,7 @@ const ALLOWED_HOSTS = new Set([
   'www.poe.ninja',
   'maxroll.gg',
   'www.maxroll.gg',
+  'planners.maxroll.gg',
   'www.pathofexile.com',
   'pathofexile.com',
   'poe.game.qq.com',
@@ -43,13 +44,19 @@ const BASE_HEADERS: Record<string, string> = {
 };
 
 function isAllowedTarget(url: URL): boolean {
-  return (
-    url.protocol === 'https:' &&
-    url.port === '' &&
-    url.username === '' &&
-    url.password === '' &&
-    ALLOWED_HOSTS.has(url.hostname)
-  );
+  if (
+    url.protocol !== 'https:' ||
+    url.port !== '' ||
+    url.username !== '' ||
+    url.password !== '' ||
+    !ALLOWED_HOSTS.has(url.hostname)
+  ) {
+    return false;
+  }
+  if (url.hostname === 'planners.maxroll.gg') {
+    return url.pathname.startsWith('/profiles/');
+  }
+  return true;
 }
 
 function resolveSafeContentType(raw: string | null): string {
@@ -160,8 +167,13 @@ export default {
       return jsonError(403, 'Target URL must use standard HTTPS without port or credentials');
     }
 
-    if (!ALLOWED_HOSTS.has(targetUrl.hostname)) {
-      return jsonError(403, `Host not allowed: ${targetUrl.hostname}`);
+    if (!isAllowedTarget(targetUrl)) {
+      return jsonError(
+        403,
+        ALLOWED_HOSTS.has(targetUrl.hostname)
+          ? `Path not allowed for host: ${targetUrl.hostname}${targetUrl.pathname}`
+          : `Host not allowed: ${targetUrl.hostname}`,
+      );
     }
 
     const edgeCache =

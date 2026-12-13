@@ -1,0 +1,572 @@
+import type {
+  Build, EquipmentSlotId, GemDefinition, GemInstance, Item, ItemRarity,
+  ItemSetSpec, PassiveTreeData, SkillGroup, SkillSetSpec, TreeSpec, WeaponBaseStats,
+} from '@webpob/core';
+import {
+  createDefaultConfig, formatPoe2StatMapToModLines, getAscendancyStartNodeId, getBaseItemStats,
+  getGemsForGame, getPoe2MetadataIndex, getTreeForGame, getUniquesForGame,
+  resolveCharacterDefaultEnemyConfig, resolvePoe2MetadataBaseName,
+} from '@webpob/data';
+
+export interface MaxrollPoe2PlannerResponse {
+  id?: string;
+  name?: string;
+  class?: string;
+  date?: string;
+  game?: string;
+  data: string | MaxrollPoe2PlannerData;
+}
+
+export interface MaxrollPoe2PlannerData {
+  profiles?: MaxrollPoe2Profile[];
+  items?: Record<string, MaxrollPoe2RawItem>;
+  activeProfile?: number;
+  globalNotes?: unknown;
+  author?: string;
+}
+
+export interface MaxrollPoe2Profile {
+  id?: string;
+  name?: string;
+  class?: string;
+  ascendancy?: string;
+  version?: number;
+  level?: number;
+  equipment?: {
+    variants?: Array<{ id?: string; name?: string; items?: Record<string, number | string> }>;
+    active?: number;
+  };
+  skills?: {
+    steps?: Array<{
+      name?: string;
+      skills?: Array<{
+        name?: string;
+        enabled?: boolean;
+        gems?: Array<{ id?: string; level?: number; quality?: number; corrupted?: boolean; enabled?: boolean }>;
+      }>;
+    }>;
+    active?: number;
+  };
+  passives?: {
+    variants?: MaxrollPoe2PassiveVariant[];
+    active?: number;
+  };
+}
+
+export interface MaxrollPoe2PassiveVariant {
+  name?: string;
+  history?: number[];
+  attributes?: Record<string, number>;
+  jewels?: Record<string, number | string>;
+  masteries?: Record<string, string | number>;
+  weaponSet1?: number[];
+  weaponSet2?: number[];
+  weaponSet3?: number[];
+  specialisations?: { set1?: number[]; set2?: number[]; set3?: number[] };
+  notes?: unknown[];
+}
+
+type StatSection = 'implicit' | 'explicit' | 'enchant' | 'crafted' | 'fractured' | 'rune';
+
+export interface MaxrollPoe2RawItem {
+  base?: string;
+  name?: string;
+  unique?: string;
+  rarity?: string;
+  ilvl?: number;
+  quality?: number;
+  flags?: number;
+  corrupted?: boolean;
+  sockets?: string[];
+  properties?: {
+    armour?: number; evasion?: number; energyShield?: number; block?: number;
+    physicalMin?: number; physicalMax?: number; critChance?: number; attacksPerSecond?: number;
+    fireMin?: number; fireMax?: number; coldMin?: number; coldMax?: number;
+    lightningMin?: number; lightningMax?: number; chaosMin?: number; chaosMax?: number;
+    spirit?: number;
+  };
+  stats?: Partial<Record<StatSection, Record<string, number>>>;
+  mods?: Partial<Record<StatSection, Record<string, Record<string, number>>>>;
+}
+
+export type MaxrollPlannerImportErrorCode =
+  | 'MAXROLL_PLANNER_INVALID_URL'
+  | 'MAXROLL_PLANNER_NOT_FOUND'
+  | 'MAXROLL_PLANNER_HTTP_ERROR'
+  | 'MAXROLL_PLANNER_NETWORK_ERROR'
+  | 'MAXROLL_PLANNER_INVALID_JSON'
+  | 'MAXROLL_PLANNER_INVALID_DATA'
+  | 'MAXROLL_PLANNER_UNSUPPORTED_GAME'
+  | 'MAXROLL_PLANNER_CATALOG_UNAVAILABLE';
+
+export class MaxrollPlannerImportError extends Error {
+  readonly code: MaxrollPlannerImportErrorCode;
+  readonly status?: number;
+
+  constructor(code: MaxrollPlannerImportErrorCode, message: string, status?: number) {
+    super(message);
+    this.name = 'MaxrollPlannerImportError';
+    this.code = code;
+    this.status = status;
+  }
+}
+
+export interface MaxrollPoe2PlannerResolvers {
+  resolveBaseName?: (metadataPath: string) => string | undefined;
+  formatStats?: (
+    stats: Record<string, number> | undefined,
+    mods?: Record<string, Record<string, number>>,
+  ) => string[];
+}
+
+export interface MaxrollPoe2PlannerParseOptions {
+  plannerId?: string;
+  profileIndex?: number;
+  resolvers?: MaxrollPoe2PlannerResolvers;
+}
+
+export interface MaxrollPoe2PlannerFetchOptions {
+  fetchImpl?: typeof fetch;
+  resolvers?: MaxrollPoe2PlannerResolvers;
+}
+
+const RESERVED_IDS = new Set(['community', 'community-builds', 'new', 'create', 'my-builds', 'guides', 'pob']);
+const validId = (id: string): boolean => /^[A-Za-z0-9_-]{4,64}$/.test(id) && !RESERVED_IDS.has(id.toLowerCase());
+
+export function extractMaxrollPoe2PlannerId(input: string): string | null {
+  try {
+    const url = new URL(input.trim());
+    if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+    const host = url.hostname.toLowerCase();
+    const path = host === 'maxroll.gg' || host === 'www.maxroll.gg'
+      ? /^\/poe2\/planner\/([A-Za-z0-9_-]+)\/?$/i
+      : host === 'planners.maxroll.gg' ? /^\/profiles\/poe2\/([A-Za-z0-9_-]+)\/?$/i : undefined;
+    const id = path?.exec(url.pathname)?.[1];
+    return id && validId(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isMaxrollPoe2PlannerUrl(input: string): boolean {
+  return extractMaxrollPoe2PlannerId(input) !== null;
+}
+
+const CLASSES: Record<string, string> = {
+  StrFourb: 'Warrior', IntFourb: 'Sorceress', DexFourb: 'Huntress',
+  StrDexFourb: 'Mercenary', DexIntFourb: 'Monk', StrIntFourb: 'Druid',
+  IntFour: 'Witch', DexFour: 'Ranger', StrDexFour: 'Duelist',
+  DexIntFour: 'Shadow', StrFour: 'Marauder', StrIntFour: 'Templar',
+};
+const ASCENDANCIES: Record<string, string> = {
+  Warrior1: 'Titan', Warrior2: 'Warbringer', Warrior3: 'Smith of Kitava',
+  Ranger1: 'Deadeye', Ranger3: 'Pathfinder',
+  Huntress1: 'Amazon', Huntress2: 'Spirit Walker', Huntress3: 'Ritualist',
+  Witch1: 'Infernalist', Witch2: 'Blood Mage', Witch3: 'Lich', Witch3b: 'Abyssal Lich',
+  Sorceress1: 'Stormweaver', Sorceress2: 'Chronomancer', Sorceress3: 'Disciple of Varashta',
+  Duelist1: 'Master at Arms', Duelist2: 'Knight',
+  Mercenary1: 'Tactician', Mercenary2: 'Witchhunter', Mercenary3: 'Gemling Legionnaire',
+  Druid1: 'Oracle', Druid2: 'Shaman', Shadow1: 'Assassin', Shadow2: 'Infiltrator',
+  Monk1: 'Martial Artist', Monk2: 'Invoker', Monk3: 'Acolyte of Chayula',
+};
+
+function canonicalName(raw: string | undefined, names: Record<string, string>): string | undefined {
+  const key = raw?.trim().toLowerCase();
+  return Object.entries(names).find(([id, name]) => id.toLowerCase() === key || name.toLowerCase() === key)?.[1];
+}
+
+function characterClass(profile: MaxrollPoe2Profile, fallback?: string): { classId: string; ascendancyId: string } {
+  const ascendancyId = canonicalName(profile.ascendancy, ASCENDANCIES) ?? '';
+  const internalAsc = Object.entries(ASCENDANCIES).find(([, name]) => name === ascendancyId)?.[0];
+  return {
+    classId: canonicalName(profile.class ?? fallback, CLASSES) ?? internalAsc?.replace(/\d+b?$/, '') ?? 'Warrior',
+    ascendancyId,
+  };
+}
+
+const SLOTS: Record<string, EquipmentSlotId> = {
+  Weapon: 'Weapon 1', Offhand: 'Weapon 2', Weapon2: 'Weapon 1 Swap', Offhand2: 'Weapon 2 Swap',
+  Weapon3: 'Weapon 1 Set 3', Offhand3: 'Weapon 2 Set 3', BodyArmour: 'Body Armour', Helm: 'Helmet',
+  Gloves: 'Gloves', Boots: 'Boots', Amulet: 'Amulet', Ring: 'Ring 1', Ring2: 'Ring 2', Belt: 'Belt',
+  Flask1: 'Flask 1', Flask2: 'Flask 2', Charm1: 'Charm 1', Charm2: 'Charm 2', Charm3: 'Charm 3',
+};
+
+function clampIndex(index: number | undefined, length: number): number {
+  return Math.max(0, Math.min(length - 1, Number.isFinite(index) ? Math.trunc(index!) : 0));
+}
+
+function metadataName(path: string): string {
+  const tail = path.split('/').pop() ?? path;
+  const rune = /^Rune(Cold|Fire|Lightning|Iron|Body|Mind|Rebirth|Vision|Inspiration|Stone|Storm|Glacial|Desert)$/.exec(tail);
+  if (rune) return `${({ Cold: 'Glacial', Fire: 'Desert', Lightning: 'Storm' } as Record<string, string>)[rune[1]!] ?? rune[1]} Rune`;
+  return tail.replace(/([a-z])([A-Z])/g, '$1 $2');
+}
+
+/** Small offline fallback; the caller can supply the full localized stat catalog. */
+function formatCommonStats(stats: Record<string, number> | undefined, mods?: Record<string, Record<string, number>>): string[] {
+  const flat = { ...stats };
+  for (const group of Object.values(mods ?? {})) {
+    for (const [stat, value] of Object.entries(group)) {
+      if (!stats || !(stat in stats)) flat[stat] = (flat[stat] ?? 0) + value;
+    }
+  }
+  const labels: Record<string, string> = {
+    base_maximum_life: 'maximum Life', base_maximum_mana: 'maximum Mana',
+    additional_strength: 'Strength', additional_dexterity: 'Dexterity', additional_intelligence: 'Intelligence',
+    base_spirit: 'Spirit', 'base_fire_damage_resistance_%': 'Fire Resistance',
+    'base_cold_damage_resistance_%': 'Cold Resistance', 'base_lightning_damage_resistance_%': 'Lightning Resistance',
+    'base_chaos_damage_resistance_%': 'Chaos Resistance',
+  };
+  return Object.entries(flat).flatMap(([stat, value]) => {
+    if (!Number.isFinite(value)) return [];
+    const label = labels[stat];
+    if (label) return [`${value >= 0 ? '+' : ''}${value}${stat.endsWith('%') ? '%' : ''} to ${label}`];
+    const increased: Record<string, string> = {
+      'local_physical_damage_+%': 'Physical Damage', 'physical_damage_+%': 'Physical Damage',
+      'local_attack_speed_+%': 'Attack Speed', 'attack_speed_+%': 'Attack Speed',
+      'maximum_life_+%': 'maximum Life', 'maximum_mana_+%': 'maximum Mana',
+    };
+    return increased[stat] ? [`${Math.abs(value)}% ${value < 0 ? 'reduced' : 'increased'} ${increased[stat]}`] : [];
+  });
+}
+
+// These sections are also encoded in the standard mod arrays, which drive calculations and PoB XML.
+type PlannerItem = Item & {
+  enchantMods: string[]; craftedMods: string[]; fracturedMods: string[]; runeMods: string[];
+};
+
+function convertItem(raw: MaxrollPoe2RawItem, id: string, slot: EquipmentSlotId | 'Any', resolvers?: MaxrollPoe2PlannerResolvers): Item {
+  const resolveName = (path: string): string =>
+    resolvers?.resolveBaseName?.(path) || resolvePoe2MetadataBaseName(path) || metadataName(path);
+  const format = resolvers?.formatStats
+    ?? (getPoe2MetadataIndex() ? formatPoe2StatMapToModLines : formatCommonStats);
+  const section = (key: StatSection): string[] => format(raw.stats?.[key], raw.mods?.[key]);
+  const unique = raw.unique || raw.rarity?.toLowerCase() === 'unique'
+    ? getUniquesForGame('poe2').find(entry => [raw.name, raw.unique].some(name =>
+      name && [entry.en, entry.zh, entry.zhTw].some(candidate => candidate?.toLowerCase() === name.toLowerCase())))
+    : undefined;
+  const baseName = unique?.b || resolveName(raw.base || raw.name || 'Unknown Item');
+  const quality = raw.quality ?? 0;
+  const props = raw.properties;
+  const localWeaponPrecomputed = Boolean(props && [
+    props.physicalMin, props.physicalMax, props.critChance, props.attacksPerSecond,
+    props.fireMin, props.fireMax, props.coldMin, props.coldMax,
+    props.lightningMin, props.lightningMax, props.chaosMin, props.chaosMax,
+  ].some(value => value !== undefined));
+  const localArmourPrecomputed = Boolean(props && [
+    props.armour, props.evasion, props.energyShield, props.block,
+  ].some(value => value !== undefined));
+  const localStatsPrecomputed = localWeaponPrecomputed || localArmourPrecomputed;
+  // The calculation engine applies quality and local mods to uncomputed base stats.
+  const base = getBaseItemStats(baseName, localStatsPrecomputed ? quality : 0, 'poe2');
+  const enchantMods = section('enchant');
+  const craftedMods = section('crafted');
+  const fracturedMods = section('fractured');
+  const runeMods = section('rune');
+  const implicits = section('implicit');
+  let explicits = section('explicit');
+  let weaponStats = base?.weapon ? { ...base.weapon } : undefined;
+  if (localWeaponPrecomputed) {
+    const path = raw.base ?? baseName;
+    const weaponType: WeaponBaseStats['weaponType'] = /Quarterstaff/i.test(path) ? 'Quarterstaff'
+      : /Crossbow/i.test(path) ? 'Crossbow' : /Bow/i.test(path) ? 'Bow' : /Wand/i.test(path) ? 'Wand'
+        : /Staff/i.test(path) ? 'Staff' : /Spear/i.test(path) ? 'Spear' : /Trap/i.test(path) ? 'Trap'
+          : /Dagger|Kris/i.test(path) ? 'Dagger' : /Claw/i.test(path) ? 'Claw' : /Axe/i.test(path) ? 'Axe'
+            : /Mace|Sceptre|Flail/i.test(path) ? 'Mace' : 'Sword';
+    const elementalDamage: NonNullable<WeaponBaseStats['elementalDamage']> = {};
+    const affixEle: Partial<Record<'Fire' | 'Cold' | 'Lightning' | 'Chaos', [number, number]>> = {};
+    for (const line of [...implicits, ...explicits, ...enchantMods, ...craftedMods, ...fracturedMods, ...runeMods]) {
+      const clean = line.replace(/\{[^}]*\}/g, '').trim();
+      const m = /^Adds (\d+) to (\d+) (Fire|Cold|Lightning|Chaos) Damage$/i.exec(clean);
+      if (!m) continue;
+      const dt = (m[3]![0]!.toUpperCase() + m[3]!.slice(1).toLowerCase()) as 'Fire' | 'Cold' | 'Lightning' | 'Chaos';
+      const prev = affixEle[dt];
+      affixEle[dt] = [(prev?.[0] ?? 0) + Number(m[1]), (prev?.[1] ?? 0) + Number(m[2])];
+    }
+    const propEle: Array<['Fire' | 'Cold' | 'Lightning' | 'Chaos', number | undefined, number | undefined]> = [
+      ['Fire', props?.fireMin, props?.fireMax],
+      ['Cold', props?.coldMin, props?.coldMax],
+      ['Lightning', props?.lightningMin, props?.lightningMax],
+      ['Chaos', props?.chaosMin, props?.chaosMax],
+    ];
+    for (const [dt, pMin, pMax] of propEle) {
+      const baseRange = weaponStats?.elementalDamage?.[dt];
+      const affixRange = affixEle[dt];
+      if (pMin !== undefined || pMax !== undefined) {
+        const targetMin = pMin ?? 0;
+        const targetMax = pMax ?? pMin ?? 0;
+        elementalDamage[dt] = [targetMin, targetMax];
+        // PoE 2 XML re-import recomputes known bases from base + affixes; preserve property-only elemental damage via an explicit delta line.
+        const coveredMin = (baseRange?.[0] ?? 0) + (affixRange?.[0] ?? 0);
+        const coveredMax = (baseRange?.[1] ?? 0) + (affixRange?.[1] ?? 0);
+        const deltaMin = targetMin - coveredMin;
+        const deltaMax = targetMax - coveredMax;
+        if (deltaMin > 0 || deltaMax > 0) {
+          explicits.push(`Adds ${Math.max(0, deltaMin)} to ${Math.max(0, deltaMax)} ${dt} Damage`);
+        }
+      } else if (baseRange || affixRange) {
+        elementalDamage[dt] = [
+          (baseRange?.[0] ?? 0) + (affixRange?.[0] ?? 0),
+          (baseRange?.[1] ?? 0) + (affixRange?.[1] ?? 0),
+        ];
+      }
+    }
+    weaponStats = {
+      physicalMin: props?.physicalMin ?? weaponStats?.physicalMin ?? 0,
+      physicalMax: props?.physicalMax ?? weaponStats?.physicalMax ?? 0,
+      critChance: props?.critChance ?? weaponStats?.critChance ?? 5,
+      attacksPerSecond: props?.attacksPerSecond ?? weaponStats?.attacksPerSecond ?? 1,
+      weaponType: weaponStats?.weaponType ?? weaponType,
+      twoHanded: weaponStats?.twoHanded ?? /TwoHand|Quarterstaff|Crossbow|Bow|Staff|Talisman/i.test(path),
+      ...(Object.keys(elementalDamage).length > 0 ? { elementalDamage } : {}),
+    };
+  }
+  const armourStats = { ...base?.armour };
+  if (props?.armour !== undefined) armourStats.armour = props.armour;
+  if (props?.evasion !== undefined) armourStats.evasion = props.evasion;
+  if (props?.energyShield !== undefined) armourStats.energyShield = props.energyShield;
+  if (props?.block !== undefined) armourStats.blockChance = props.block;
+  // A Spirit property is a final local value; place in implicits so Sceptre base Spirit
+  // is not double-counted in calc and exports cleanly as a `Spirit: <N>` XML header.
+  if (props?.spirit !== undefined) {
+    const isSpirit = (line: string): boolean => /(?:to Spirit|(?:increased|reduced) Spirit)$/i.test(line);
+    explicits = explicits.filter(line => !isSpirit(line));
+    for (const lines of [implicits, enchantMods, craftedMods, fracturedMods, runeMods]) {
+      for (let i = lines.length - 1; i >= 0; i--) if (isSpirit(lines[i]!)) lines.splice(i, 1);
+    }
+    implicits.push(`+${props.spirit} to Spirit`);
+  }
+  const runes = (raw.sockets ?? []).map(resolveName);
+  const rarity: ItemRarity = raw.unique || raw.rarity?.toLowerCase() === 'unique' ? 'UNIQUE'
+    : raw.rarity?.toLowerCase() === 'rare' ? 'RARE' : raw.rarity?.toLowerCase() === 'magic' ? 'MAGIC' : 'NORMAL';
+  const item: PlannerItem = {
+    id, name: unique?.en || raw.name || raw.unique || baseName, baseName, rarity, slotType: slot, quality,
+    ...(unique?.zh ? { nameZh: unique.zh } : {}),
+    ...(unique?.zhTw ? { nameZhTw: unique.zhTw } : {}),
+    ...(weaponStats ? { weaponStats } : {}),
+    ...(Object.keys(armourStats).length ? { armourStats } : {}),
+    localStatsPrecomputed,
+    corrupted: raw.corrupted ?? unique?.corrupted ?? false,
+    ...(runes.length ? { runes, socketCount: runes.length, filledSocketCount: runes.length } : {}),
+    implicits: [...implicits, ...enchantMods.map(line => `{enchant}${line}`), ...runeMods.map(line => `{rune}${line}`)],
+    explicits: [...explicits, ...craftedMods.map(line => `{crafted}${line}`), ...fracturedMods.map(line => `{fractured}${line}`)],
+    enchantMods, craftedMods, fracturedMods, runeMods,
+  };
+  return item;
+}
+
+function convertTree(variant: MaxrollPoe2PassiveVariant, title: string, tree: PassiveTreeData,
+  classId: string, ascendancyId: string, resolveItem: (id: number | string, slot: EquipmentSlotId | 'Any') => string | undefined): TreeSpec {
+  const validNodes = (ids: number[]): number[] => [...new Set(ids.filter(id => Number.isInteger(id) && id >= 0 && (!tree.isOfficialFull || tree.nodes[id])))];
+  const ws1 = validNodes([...(variant.weaponSet1 ?? []), ...(variant.specialisations?.set1 ?? [])]);
+  const ws2 = validNodes([...(variant.weaponSet2 ?? []), ...(variant.specialisations?.set2 ?? [])]);
+  const ws3 = validNodes([...(variant.weaponSet3 ?? []), ...(variant.specialisations?.set3 ?? [])]);
+  const history = validNodes(variant.history ?? []);
+  const all = new Set([...history, ...ws1, ...ws2, ...ws3]);
+  const start = tree.classStartNodeIds[classId];
+  const ascStart = getAscendancyStartNodeId(tree, ascendancyId);
+  if (start !== undefined && (!tree.isOfficialFull || tree.nodes[start])) all.add(start);
+  if ([...all].some(id => tree.nodes[id]?.ascendancyId)) {
+    if (ascStart !== undefined) all.add(ascStart);
+  }
+  const exclusive = new Set([...ws1, ...ws2, ...ws3]);
+  const attributeOverrides: NonNullable<TreeSpec['attributeOverrides']> = {};
+  for (const [key, value] of Object.entries(variant.attributes ?? {})) {
+    const id = Number(key);
+    const node = tree.nodes[id];
+    const attribute = (['str', 'dex', 'int'] as const)[value];
+    if (all.has(id) && node && attribute && (node.name.en === 'Attribute' || node.stats.some(stat => /any Attribute/i.test(stat)))) {
+      attributeOverrides[id] = attribute;
+    }
+  }
+  const socketedJewels: Record<number, string> = {};
+  for (const [key, ref] of Object.entries(variant.jewels ?? {})) {
+    const id = Number(key);
+    if (!all.has(id)) continue;
+    const item = resolveItem(ref, 'Any');
+    if (item) socketedJewels[id] = item;
+  }
+  const masteryEffects: Record<number, string> = {};
+  for (const [key, value] of Object.entries(variant.masteries ?? {})) {
+    if (all.has(Number(key))) masteryEffects[Number(key)] = String(value);
+  }
+  return {
+    title, treeVersion: tree.version,
+    allocatedNodeIds: [...all].filter(id => !exclusive.has(id)),
+    weaponSet1NodeIds: ws1, weaponSet2NodeIds: ws2, weaponSet3NodeIds: ws3,
+    allocationOrder: history.filter(id => tree.nodes[id]?.kind !== 'start' && id !== start && !tree.nodes[id]?.ascendancyId),
+    ascendancyAllocationOrder: history.filter(id => tree.nodes[id]?.ascendancyId && tree.nodes[id]?.kind !== 'start' && id !== ascStart),
+    masteryEffects, attributeOverrides, socketedJewels,
+  };
+}
+
+function gemLookup(): Map<string, GemDefinition> {
+  const lookup = new Map<string, GemDefinition>();
+  for (const gem of getGemsForGame('poe2')) {
+    for (const id of [gem.id, ...(gem.altIds ?? [])]) {
+      lookup.set(id.toLowerCase(), gem);
+      lookup.set(id.split('/').pop()!.toLowerCase(), gem);
+    }
+  }
+  const parry = lookup.get('poe2_parry');
+  if (parry) lookup.set('skillgemparrysword', parry);
+  const swordSlash = lookup.get('poe2_swordslash');
+  if (swordSlash) lookup.set('skillgemplayerdefault2hsword', swordSlash);
+  const axeSlash = lookup.get('poe2_axeslash');
+  if (axeSlash) lookup.set('skillgemplayerdefault2haxe', axeSlash);
+  return lookup;
+}
+
+function convertSkills(step: NonNullable<NonNullable<MaxrollPoe2Profile['skills']>['steps']>[number],
+  prefix: string, lookup: Map<string, GemDefinition>): { skills: SkillGroup[]; mainSkillGroupId: string } {
+  const skills: SkillGroup[] = [];
+  for (const [index, raw] of (step.skills ?? []).entries()) {
+    const gems: GemInstance[] = [];
+    for (const [gemIndex, gem] of (raw.gems ?? []).entries()) {
+      const key = gem.id?.toLowerCase();
+      if (!key) continue;
+      const def = lookup.get(key) ?? lookup.get(key.split('/').pop()!);
+      if (!def) continue;
+      gems.push({
+        instanceId: `${prefix}_${index}_${gemIndex}`, gemId: def.id,
+        level: gem.level ?? 1, quality: gem.quality ?? 0, enabled: gem.enabled !== false,
+        ...(gem.corrupted !== undefined ? { corrupted: gem.corrupted } : {}),
+      });
+    }
+    if (!gems.length) continue;
+    skills.push({
+      id: `${prefix}_${index}`, label: raw.name || lookup.get(gems[0]!.gemId.toLowerCase())?.name.en || 'Skill',
+      enabled: raw.enabled !== false, weaponSets: [1, 2, 3], gems,
+    });
+  }
+  const score = (group: SkillGroup): number => {
+    if (!group.enabled) return -1;
+    const active = group.gems.find(gem => gem.enabled && lookup.get(gem.gemId.toLowerCase())?.category === 'active');
+    if (!active) return 0;
+    const def = lookup.get(active.gemId.toLowerCase())!;
+    const utility = def.isAuraOrBuff || /Aura|Herald|Banner|Warcry|Parry/i.test([def.name.en, def.gemType, ...def.tags].join(' '));
+    return utility ? 1 : 10 + group.gems.filter(gem => gem.enabled && lookup.get(gem.gemId.toLowerCase())?.category === 'support').length;
+  };
+  const best = [...skills].sort((a, b) => score(b) - score(a))[0];
+  return { skills, mainSkillGroupId: best?.id ?? '' };
+}
+
+export function parseMaxrollPoe2Planner(
+  raw: MaxrollPoe2PlannerResponse | MaxrollPoe2PlannerData,
+  options?: MaxrollPoe2PlannerParseOptions,
+): Build {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new MaxrollPlannerImportError('MAXROLL_PLANNER_INVALID_DATA', 'Invalid Maxroll PoE 2 planner JSON.');
+  }
+  const response = 'data' in raw ? raw : undefined;
+  if (response?.game && response.game.toLowerCase() !== 'poe2') {
+    throw new MaxrollPlannerImportError('MAXROLL_PLANNER_UNSUPPORTED_GAME', 'Maxroll planner is not for PoE 2.');
+  }
+  let data: MaxrollPoe2PlannerData;
+  try {
+    data = response ? (typeof response.data === 'string' ? JSON.parse(response.data) : response.data) : raw as MaxrollPoe2PlannerData;
+  } catch {
+    throw new MaxrollPlannerImportError('MAXROLL_PLANNER_INVALID_JSON', 'Invalid JSON in Maxroll PoE 2 planner data.');
+  }
+  if (!data || !Array.isArray(data.profiles) || !data.profiles.length || data.profiles.some(profile => !profile || typeof profile !== 'object')) {
+    throw new MaxrollPlannerImportError('MAXROLL_PLANNER_INVALID_DATA', 'Maxroll PoE 2 planner contains no valid profiles.');
+  }
+  const activeProfile = clampIndex(options?.profileIndex ?? data.activeProfile, data.profiles.length);
+  const profile = data.profiles[activeProfile]!;
+  const { classId, ascendancyId } = characterClass(profile, response?.class);
+  const tree = getTreeForGame('poe2');
+  const lookup = gemLookup();
+  const items: Record<string, Item> = {};
+  const resolveItem = (ref: number | string, slot: EquipmentSlotId | 'Any'): string | undefined => {
+    const key = String(ref);
+    const rawItem = Object.hasOwn(data.items ?? {}, key) ? data.items?.[key] : undefined;
+    if (!rawItem) return undefined;
+    const id = `maxroll_item_${key}`;
+    items[id] ??= convertItem(rawItem, id, slot, options?.resolvers);
+    return id;
+  };
+  const treeSpecs: TreeSpec[] = [];
+  const itemSets: ItemSetSpec[] = [];
+  const skillSets: SkillSetSpec[] = [];
+  let activeTreeSpecIndex = 0;
+  let activeItemSetIndex = 0;
+  let activeSkillSetIndex = 0;
+  for (const [index, entry] of data.profiles.entries()) {
+    const title = entry.name || `Profile ${index + 1}`;
+    const character = characterClass(entry, response?.class);
+    const variants = entry.passives?.variants?.length ? entry.passives.variants : [{}];
+    const equipment = entry.equipment?.variants?.length ? entry.equipment.variants : [{}];
+    const steps = entry.skills?.steps?.length ? entry.skills.steps : [{}];
+    if (index === activeProfile) {
+      activeTreeSpecIndex = treeSpecs.length + clampIndex(entry.passives?.active, variants.length);
+      activeItemSetIndex = itemSets.length + clampIndex(entry.equipment?.active, equipment.length);
+      activeSkillSetIndex = skillSets.length + clampIndex(entry.skills?.active, steps.length);
+    }
+    for (const variant of variants) {
+      treeSpecs.push(convertTree(variant, variant.name ? `${title} — ${variant.name}` : title, tree,
+        character.classId, character.ascendancyId, resolveItem));
+    }
+    for (const variant of equipment) {
+      const equipped: Build['equipped'] = {};
+      for (const [rawSlot, ref] of Object.entries(variant.items ?? {})) {
+        const slot = SLOTS[rawSlot];
+        if (!slot) continue;
+        const id = resolveItem(ref, slot);
+        if (id) equipped[slot] = id;
+      }
+      itemSets.push({ id: String(itemSets.length + 1), title: variant.name ? `${title} — ${variant.name}` : title, weaponSet: 1, equipped });
+    }
+    for (const step of steps) {
+      skillSets.push({ id: String(skillSets.length + 1), title: step.name ? `${title} — ${step.name}` : title,
+        ...convertSkills(step, `maxroll_skills_${skillSets.length}`, lookup) });
+    }
+  }
+  const level = Math.max(1, Math.min(100, Math.round(Number(profile.level) || 1)));
+  const plannerId = options?.plannerId ?? response?.id;
+  const name = response?.name || profile.name || 'Maxroll PoE 2 Planner';
+  const activeSkills = skillSets[activeSkillSetIndex]!;
+  return {
+    id: `maxroll_${plannerId ?? 'planner'}`, name, game: 'poe2', level, classId, ascendancyId,
+    activeWeaponSet: 1, bandit: 'None',
+    tree: treeSpecs[activeTreeSpecIndex]!, treeSpecs, activeTreeSpecIndex,
+    items, equipped: itemSets[activeItemSetIndex]!.equipped, itemSets, activeItemSetIndex,
+    skills: activeSkills.skills, mainSkillGroupId: activeSkills.mainSkillGroupId, skillSets, activeSkillSetIndex,
+    config: { ...createDefaultConfig(), ...resolveCharacterDefaultEnemyConfig('poe2', level) },
+    notes: [`Imported from Maxroll PoE 2 Planner: ${name}`, ...(plannerId ? [`Planner ID: ${plannerId}`] : []),
+      'Profiles:', ...data.profiles.map((entry, index) => `- ${entry.name || `Profile ${index + 1}`}${index === activeProfile ? ' (active)' : ''}`)].join('\n'),
+  };
+}
+
+export async function fetchMaxrollPoe2PlannerBuild(
+  urlOrId: string,
+  corsProxyBase?: string,
+  options?: MaxrollPoe2PlannerFetchOptions,
+): Promise<Build> {
+  const id = extractMaxrollPoe2PlannerId(urlOrId) ?? (validId(urlOrId.trim()) ? urlOrId.trim() : null);
+  if (!id) {
+    throw new MaxrollPlannerImportError('MAXROLL_PLANNER_INVALID_URL', 'Invalid Maxroll PoE 2 planner URL or ID.');
+  }
+  const endpoint = `https://planners.maxroll.gg/profiles/poe2/${id}`;
+  const proxy = corsProxyBase?.trim().replace(/\/+$/, '');
+  const url = proxy ? `${proxy}?url=${encodeURIComponent(endpoint)}` : endpoint;
+  let response: Response;
+  try {
+    response = await (options?.fetchImpl ?? fetch)(url);
+  } catch {
+    throw new MaxrollPlannerImportError('MAXROLL_PLANNER_NETWORK_ERROR', 'Unable to fetch Maxroll PoE 2 planner.');
+  }
+  if (!response.ok) {
+    throw new MaxrollPlannerImportError(
+      response.status === 404 ? 'MAXROLL_PLANNER_NOT_FOUND' : 'MAXROLL_PLANNER_HTTP_ERROR',
+      `Maxroll PoE 2 planner request failed (HTTP ${response.status}).`,
+      response.status,
+    );
+  }
+  let raw: MaxrollPoe2PlannerResponse;
+  try {
+    raw = await response.json() as MaxrollPoe2PlannerResponse;
+  } catch {
+    throw new MaxrollPlannerImportError('MAXROLL_PLANNER_INVALID_JSON', 'Maxroll PoE 2 planner returned invalid JSON.');
+  }
+  return parseMaxrollPoe2Planner(raw, { plannerId: id, resolvers: options?.resolvers });
+}

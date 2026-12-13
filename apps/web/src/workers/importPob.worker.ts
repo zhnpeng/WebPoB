@@ -2,8 +2,10 @@
 import type { Build, GameId } from '@webpob/core';
 import {
   decodePobCodeToXml,
+  fetchMaxrollPoe2PlannerBuild,
   importBuildFromCode,
   fetchWeGamePoe2Build,
+  isMaxrollPoe2PlannerUrl,
   isWeGamePoe2ShareUrl,
   MAX_POB_XML_CHARS,
   MAX_XML_CONFIG_INPUTS,
@@ -24,7 +26,9 @@ import {
   loadOfficialBaseItems,
   loadOfficialClasses,
   loadOfficialClusterNotables,
+  loadOfficialCraftMods,
   loadOfficialGems,
+  loadOfficialPoe2MetadataIndex,
   loadOfficialPoe2Runes,
   loadOfficialTree,
   loadOfficialUniques,
@@ -37,7 +41,7 @@ if (import.meta.env.VITE_DATA_CDN_BASE) {
 interface ImportBuildRequest {
   id: number;
   input: string;
-  kind?: 'wegame';
+  kind?: 'wegame' | 'maxroll-planner';
   proxy?: string;
 }
 
@@ -128,6 +132,27 @@ if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {
           throw new Error('Required WeGame import catalogs unavailable');
         }
         const build = await fetchWeGamePoe2Build(input, proxy);
+        self.postMessage({ id, ok: true, build, game: 'poe2' } satisfies ImportBuildSuccess);
+        return;
+      }
+      if (kind === 'maxroll-planner') {
+        if (!isMaxrollPoe2PlannerUrl(input)) throw new Error('Invalid Maxroll PoE 2 planner URL');
+        await hydrateWorkerCodecData('poe2', '', '/data');
+        const [bases, metadataIndex, uniques, craftMods] = await Promise.all([
+          loadOfficialBaseItems('poe2', '/data'),
+          loadOfficialPoe2MetadataIndex('/data'),
+          loadOfficialUniques('poe2', '/data'),
+          loadOfficialCraftMods('poe2', '/data'),
+        ]);
+        if (!metadataIndex) throw new Error('Required PoE 2 metadata index unavailable');
+        if (!(uniques > 0) || !(craftMods > 0)) {
+          throw new Error('Required Maxroll PoE 2 planner catalogs unavailable');
+        }
+        if (!hasOfficialTreeLoaded('poe2') || !hasRegisteredClasses('poe2') ||
+          getGemsForGame('poe2') === POE2_GEMS || !getGemsForGame('poe2').length || !bases) {
+          throw new Error('Required Maxroll PoE 2 planner catalogs unavailable');
+        }
+        const build = await fetchMaxrollPoe2PlannerBuild(input, proxy);
         self.postMessage({ id, ok: true, build, game: 'poe2' } satisfies ImportBuildSuccess);
         return;
       }

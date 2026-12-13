@@ -12,6 +12,7 @@ const ALLOWED_GET_HOSTS = new Set([
   'www.poe.ninja',
   'maxroll.gg',
   'www.maxroll.gg',
+  'planners.maxroll.gg',
   'www.pathofexile.com',
   'pathofexile.com',
   'poe.game.qq.com',
@@ -77,7 +78,13 @@ function isAllowedWeGamePost(url: URL): boolean {
 }
 
 function isAllowedGetTarget(url: URL): boolean {
-  return hasSafeHttpsAuthority(url) && ALLOWED_GET_HOSTS.has(url.hostname);
+  if (!hasSafeHttpsAuthority(url) || !ALLOWED_GET_HOSTS.has(url.hostname)) {
+    return false;
+  }
+  if (url.hostname === 'planners.maxroll.gg') {
+    return url.pathname.startsWith('/profiles/');
+  }
+  return true;
 }
 
 function isCharacterWindow(url: URL): boolean {
@@ -483,8 +490,13 @@ export const onRequest = async (context: {
     return jsonError(403, 'Target URL must use standard HTTPS without port or credentials');
   }
 
-  if (!ALLOWED_GET_HOSTS.has(targetUrl.hostname)) {
-    return jsonError(403, `Host not allowed: ${targetUrl.hostname}`);
+  if (!isAllowedGetTarget(targetUrl)) {
+    return jsonError(
+      403,
+      ALLOWED_GET_HOSTS.has(targetUrl.hostname)
+        ? `Path not allowed for host: ${targetUrl.hostname}${targetUrl.pathname}`
+        : `Host not allowed: ${targetUrl.hostname}`,
+    );
   }
 
   // Check Cloudflare Edge Cache first so popular share links return in <50ms without hitting upstream

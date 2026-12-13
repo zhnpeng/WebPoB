@@ -1403,6 +1403,14 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
     }
     if (item.weaponStats) {
       lines.push(`Physical Damage: ${item.weaponStats.physicalMin}-${item.weaponStats.physicalMax}`);
+      if (item.weaponStats.elementalDamage) {
+        for (const dt of ['Fire', 'Cold', 'Lightning', 'Chaos'] as const) {
+          const range = item.weaponStats.elementalDamage[dt];
+          if (range && (range[0] > 0 || range[1] > 0)) {
+            lines.push(`${dt} Damage: ${range[0]}-${range[1]}`);
+          }
+        }
+      }
       lines.push(`Critical Strike Chance: ${item.weaponStats.critChance}%`);
       lines.push(`Attacks per Second: ${item.weaponStats.attacksPerSecond}`);
     }

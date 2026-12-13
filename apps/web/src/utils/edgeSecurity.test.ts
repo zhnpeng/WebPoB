@@ -352,4 +352,51 @@ describe('Edge Function security boundaries', () => {
     expect((await proxyOnRequest({ request: blockedReq })).status).toBe(403);
     expect((await corsWorker.fetch(blockedReq)).status).toBe(403);
   });
+
+  it('allows planners.maxroll.gg /profiles/* JSON GET and blocks non-profile paths', async () => {
+    vi.stubGlobal('caches', {});
+    const allowedTarget = 'https://planners.maxroll.gg/profiles/poe2/fjeurk08';
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: 'fjeurk08', name: 'Sample', data: '{}' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: 'fjeurk08', name: 'Sample', data: '{}' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const allowedReq = new Request(
+      `https://example.test/api/proxy?url=${encodeURIComponent(allowedTarget)}`,
+    );
+    const pagesRes = await proxyOnRequest({ request: allowedReq });
+    expect(pagesRes.status).toBe(200);
+    expect(pagesRes.headers.get('Content-Type')).toBe('application/json; charset=utf-8');
+    expect(pagesRes.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(await pagesRes.text()).toContain('fjeurk08');
+
+    const workerRes = await corsWorker.fetch(allowedReq);
+    expect(workerRes.status).toBe(200);
+    expect(workerRes.headers.get('Content-Type')).toBe('application/json; charset=utf-8');
+    expect(await workerRes.text()).toContain('fjeurk08');
+
+    const blockedTargets = [
+      'https://planners.maxroll.gg/admin',
+      'https://planners.maxroll.gg/',
+      'https://planners.maxroll.gg/api/internal',
+      'https://planners.maxroll.gg/profiles/../admin',
+    ];
+    for (const target of blockedTargets) {
+      const req = new Request(`https://example.test/api/proxy?url=${encodeURIComponent(target)}`);
+      expect((await proxyOnRequest({ request: req })).status, `pages:${target}`).toBe(403);
+      expect((await corsWorker.fetch(req)).status, `worker:${target}`).toBe(403);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });

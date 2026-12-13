@@ -23,6 +23,7 @@ import {
   fetchRemoteBuildCode,
   fetchWeGamePoe2Build,
   importBuildFromCode,
+  isMaxrollPoe2PlannerUrl,
   isWeGamePoe2ShareUrl,
   parseCharacterJsonToBuild,
   parsePoeNinjaCharacterUrl,
@@ -32,6 +33,7 @@ import { t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { importBuildInWorker } from '../workers/importPobWorkerClient';
 import { formatRemoteImportError } from '../utils/importErrors';
+import { loadAndFetchMaxrollPoe2Planner } from '../utils/poe2/importMaxrollPlanner';
 import { formatCharacterImportError, getPoe2InternationalImportGuidance } from '../utils/characterImportErrorText';
 
 // ---------------------------------------------------------------------------
@@ -1187,6 +1189,26 @@ export function ImportExportTab() {
           ok: true,
           text:
             uiText(locale, `已导入 WeGame 国服角色：${imported.name}（${imported.tree.allocatedNodeIds.length} 天赋点 / ${Object.keys(imported.equipped).length} 件装备 / ${imported.skills.length} 组技能）`, `Imported WeGame PoE 2 build: ${imported.name} (${imported.tree.allocatedNodeIds.length} passives / ${Object.keys(imported.equipped).length} items / ${imported.skills.length} skill groups)`, `已匯入 WeGame 國服角色：${imported.name}（${imported.tree.allocatedNodeIds.length} 點天賦 / ${Object.keys(imported.equipped).length} 件裝備 / ${imported.skills.length} 組技能）`),
+        });
+        setImportInput('');
+        return;
+      }
+
+      if (isMaxrollPoe2PlannerUrl(raw)) {
+        const imported = await loadAndFetchMaxrollPoe2Planner(raw, effectiveProxy, {
+          ensureOfficialDataLoaded,
+          ensureBuildCodecDataLoaded,
+          ensureSecondaryDataLoaded,
+        });
+        await replaceBuild(imported, { autoPickBestSkill: true });
+        setMessage({
+          ok: true,
+          text: uiText(
+            locale,
+            `已导入 Maxroll PoE 2 Planner：${imported.name}（${imported.tree.allocatedNodeIds.length} 天赋点 / ${Object.keys(imported.equipped).length} 件装备 / ${imported.skills.length} 组技能）`,
+            `Imported Maxroll PoE 2 Planner: ${imported.name} (${imported.tree.allocatedNodeIds.length} passives / ${Object.keys(imported.equipped).length} items / ${imported.skills.length} skill groups)`,
+            `已匯入 Maxroll PoE 2 Planner：${imported.name}（${imported.tree.allocatedNodeIds.length} 點天賦 / ${Object.keys(imported.equipped).length} 件裝備 / ${imported.skills.length} 組技能）`,
+          ),
         });
         setImportInput('');
         return;

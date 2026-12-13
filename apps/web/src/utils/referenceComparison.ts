@@ -1,6 +1,7 @@
 import type { Build, CalcOutput, Locale } from "@webpob/core";
 import {
   importBuildInWorker,
+  importMaxrollPoe2PlannerInWorker,
   importWeGameBuildInWorker,
 } from "../workers/importPobWorkerClient";
 import { calculateBatchInWorker } from "../workers/calcWorkerClient";
@@ -34,6 +35,8 @@ export const defaultReferenceServices: ReferenceServices = {
     if (!valid()) throw new Error("REFERENCE_CANCELLED");
     if (codec.isWeGamePoe2ShareUrl(input))
       return (await importWeGameBuildInWorker(input, proxy, signal)).build;
+    if (codec.isMaxrollPoe2PlannerUrl(input))
+      return (await importMaxrollPoe2PlannerInWorker(input, proxy, signal)).build;
     return codec.fetchRemoteBuildCode(input, proxy);
   },
 };

@@ -1,0 +1,525 @@
+import fs from 'node:fs';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import type { GemDefinition, Item, PassiveNode, PassiveTreeData } from '@webpob/core';
+import {
+  registerBaseItems, registerCraftMods, registerPoe2MetadataIndex, registerTreeData,
+  registerUniques, resolveCharacterDefaultEnemyConfig, setLatestTreeVersion, setRegisteredGems,
+} from '@webpob/data';
+import { buildToPobXml, xmlToBuild } from '../pobCode.js';
+import {
+  MaxrollPlannerImportError, extractMaxrollPoe2PlannerId, fetchMaxrollPoe2PlannerBuild,
+  isMaxrollPoe2PlannerUrl, parseMaxrollPoe2Planner,
+  type MaxrollPoe2PlannerData, type MaxrollPoe2PlannerResponse,
+} from './maxrollPlannerImporter.js';
+
+const node = (id: number, name: string, extra: Partial<PassiveNode> = {}): PassiveNode => ({
+  id, name: { en: name, zh: name }, kind: 'small', x: id, y: 0, adjacent: [], stats: [], ...extra,
+});
+const tree: PassiveTreeData = {
+  game: 'poe2', version: '1_0', isOfficialFull: true, classStartNodeIds: { Duelist: 100, Warrior: 101 },
+  nodes: {
+    100: node(100, 'Duelist', { kind: 'start', classStartId: 'Duelist' }),
+    101: node(101, 'Warrior', { kind: 'start', classStartId: 'Warrior' }),
+    110: node(110, 'Attribute', { stats: ['+5 to any Attribute'] }),
+    111: node(111, 'Attack Damage', { stats: ['10% increased Attack Damage'] }),
+    112: node(112, 'Attribute'),
+    113: node(113, 'Travel', { stats: ['+5 to any Attribute'] }),
+    114: node(114, 'Unallocated Attribute', { stats: ['+5 to any Attribute'] }),
+    120: node(120, 'Jewel Socket', { kind: 'jewel' }),
+    200: node(200, 'Knight', { kind: 'start', ascendancyId: 'Knight' }),
+    201: node(201, 'Knight Power', { ascendancyId: 'Knight', stats: ['10% increased Attack Damage'] }),
+    202: node(202, 'Knight Defence', { ascendancyId: 'Knight', stats: ['10% increased Armour'] }),
+  },
+};
+
+function gem(id: string, name: string, altIds: string[], extra: Partial<GemDefinition> = {}): GemDefinition {
+  return {
+    id, name: { en: name, zh: name }, altIds, game: 'poe2', category: 'active', color: 'red',
+    tags: ['Attack'], modFlags: 0, keywordFlags: 0, stats: [], qualityStats: [], ...extra,
+  };
+}
+
+beforeAll(() => {
+  registerTreeData(tree);
+  setLatestTreeVersion('poe2', '1_0');
+  setRegisteredGems('poe2', [
+    gem('poe2_bloodiedblade', 'Bloodied Blade', ['Metadata/Items/Gems/SkillGemBloodiedBlade']),
+    gem('poe2_cyclone', 'Cyclone', ['SkillGemCyclone']),
+    gem('poe2_parry', 'Parry', []),
+    gem('poe2_swordslash', 'Sword Slash', ['SkillGemPlayerDefault1HSword']),
+    gem('poe2_support', 'Martial Tempo', ['Metadata/Items/Gem/SupportGemMartialTempo'], { category: 'support' }),
+    gem('poe2_herald', 'Herald of Ash', ['SkillGemHeraldOfAsh'], { isAuraOrBuff: true }),
+  ]);
+  registerBaseItems({ game: 'poe2', count: 3, bases: {
+    Claymore: { w: [10, 20, 1.2, 5, 'Sword', 1] },
+    'Iron Cuirass': { a: [50, 0, 0, 0] },
+    Ruby: {},
+  } });
+  registerUniques({ game: 'poe2', count: 1, uniques: [
+    { en: 'Example Blade', zh: '示例之刃', b: 'Claymore', s: 'Weapon 1', e: ['20% increased Physical Damage'] },
+  ] });
+});
+
+const resolvers = {
+  resolveBaseName: (path: string): string | undefined => ({
+    'Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSword3': 'Claymore',
+    'Metadata/Items/Armours/BodyArmours/ExampleBody': 'Iron Cuirass',
+    'Metadata/Items/Jewels/ExampleRuby': 'Ruby',
+    'Metadata/Items/SoulCores/RuneCold': 'Glacial Rune',
+    'Metadata/Items/SoulCores/RuneLightning': 'Storm Rune',
+  } as Record<string, string>)[path],
+};
+
+/** Synthetic Act 1/2 fixture retaining the public planner's profile/variant structure. */
+function planner(): MaxrollPoe2PlannerResponse {
+  const data: MaxrollPoe2PlannerData = {
+    activeProfile: 1,
+    profiles: [{
+      id: 'act1', name: 'Act 1', class: 'StrDexFour', ascendancy: 'Duelist2', level: 15,
+      equipment: { variants: [{ name: 'Starter', items: { Weapon: 1, Weapon2: 2, BodyArmour: 3 } }] },
+      skills: { steps: [{ name: 'First skills', skills: [{ gems: [
+        { id: 'Metadata/Items/Gems/SkillGemBloodiedBlade', level: 3 },
+      ] }] }] },
+      passives: { variants: [{ history: [110, 111], attributes: { 110: 0, 111: 2, 114: 1 } }] },
+    }, {
+      id: 'act2', name: 'Act 2', class: 'StrDexFour', ascendancy: 'Duelist2', level: 30,
+      equipment: { active: 1, variants: [
+        { name: 'Old gear', items: { Weapon: 1 } },
+        { name: 'Current gear', items: { Weapon: 1, Weapon2: 2, Weapon3: 1, BodyArmour: 3 } },
+      ] },
+      skills: { active: 1, steps: [
+        { name: 'Early skills', skills: [{ gems: [{ id: 'Metadata/Items/Gem/SkillGemCyclone' }] }] },
+        { name: 'Linked skills', skills: [
+          { name: 'Herald', gems: [{ id: 'Metadata/Items/Gems/SkillGemHeraldOfAsh' }] },
+          { name: 'Parry', gems: [{ id: 'Metadata/Items/Gem/SkillGemParrySword' }] },
+          { name: 'Blade', gems: [
+            { id: 'Metadata/Items/Gems/SkillGemPlayerDefaultSword' },
+            { id: 'metadata/items/gems/skillgembloodiedblade', level: 8, quality: 5, corrupted: true },
+            { id: 'Metadata/Items/Gems/SupportGemMartialTempo', level: 2, enabled: true },
+          ] },
+          { name: 'Disabled', enabled: false, gems: [{ id: 'Metadata/Items/Gem/SkillGemCyclone', enabled: false }] },
+        ] },
+      ] },
+      passives: { active: 1, variants: [
+        { name: 'Early tree', history: [110, 111] },
+        { name: 'Current tree', history: [100, 111, 110, 201, 112, 200, 113, 120, 202, 99999],
+          attributes: { 110: 0, 111: 2, 112: 1, 113: 2, 114: 1, 99999: 0 },
+          weaponSet1: [112], specialisations: { set2: [113], set3: [111] }, jewels: { 120: 4 },
+          masteries: { 201: 'knight-effect', 114: 'stale' } },
+      ] },
+    }],
+    items: {
+      1: { base: 'Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSword3',
+        name: 'Synthetic Sword', rarity: 'rare', quality: 10,
+        sockets: ['Metadata/Items/SoulCores/RuneCold', 'Metadata/Items/SoulCores/RuneLightning'],
+        properties: { physicalMin: 25, physicalMax: 50, critChance: 6, attacksPerSecond: 1.5 },
+        stats: {
+          implicit: { additional_strength: 4 }, explicit: { base_maximum_life: 20 },
+          rune: { 'base_cold_damage_resistance_%': 12 }, enchant: { additional_dexterity: 3 },
+          crafted: { base_maximum_mana: 5 }, fractured: { additional_intelligence: 2 },
+        } },
+      2: { name: '示例之刃', unique: 'Example Blade', rarity: 'unique', corrupted: true,
+        base: 'Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSword3' },
+      3: { base: 'Metadata/Items/Armours/BodyArmours/ExampleBody', quality: 20,
+        properties: { armour: 100, evasion: 5, energyShield: 3, block: 10 } },
+      4: { base: 'Metadata/Items/Jewels/ExampleRuby', rarity: 'magic', stats: { explicit: { additional_strength: 5 } } },
+    },
+  };
+  return { id: 'fjeurk08', name: 'Synthetic Knight Planner', game: 'poe2', data: JSON.stringify(data) };
+}
+
+describe('Maxroll PoE 2 planner URLs', () => {
+  it.each([
+    'https://maxroll.gg/poe2/planner/fjeurk08',
+    'https://www.maxroll.gg/poe2/planner/fjeurk08/?foo=bar#profile',
+    'HTTPS://MAXROLL.GG/POE2/PLANNER/fjeurk08',
+    'https://planners.maxroll.gg/profiles/poe2/fjeurk08/?foo=bar#profile',
+  ])('extracts the ID from %s', url => {
+    expect(extractMaxrollPoe2PlannerId(url)).toBe('fjeurk08');
+    expect(isMaxrollPoe2PlannerUrl(url)).toBe(true);
+  });
+  it.each([
+    'https://maxroll.gg/poe2/pob/fjeurk08', 'http://maxroll.gg/poe2/planner/fjeurk08',
+    'https://maxroll.gg/poe2/planner/community-builds', 'https://maxroll.gg/poe2/planner/community',
+    'https://maxroll.gg/poe2/planner/new', 'https://maxroll.gg/poe2/planner/create',
+    'https://maxroll.gg/poe2/planner/my-builds', 'https://maxroll.gg/poe2/planner/guides',
+    'https://maxroll.gg/poe2/planner/pob', 'https://maxroll.gg/poe2/planner/abc',
+    `https://maxroll.gg/poe2/planner/${'a'.repeat(65)}`, 'https://maxroll.gg/poe2/planner/abc%2Fdef',
+    'https://example.test/poe2/planner/fjeurk08', 'https://maxroll.gg.example.test/poe2/planner/fjeurk08',
+    'https://maxroll.gg/poe2/planner/fjeurk08/extra', 'not a URL', 'fjeurk08',
+    'https://user:password@maxroll.gg/poe2/planner/fjeurk08',
+  ])('rejects %s', url => {
+    expect(extractMaxrollPoe2PlannerId(url)).toBeNull();
+    expect(isMaxrollPoe2PlannerUrl(url)).toBe(false);
+  });
+});
+
+describe('Maxroll PoE 2 planner conversion', () => {
+  it('preserves profiles, variants, allocation order and valid attribute choices', () => {
+    const build = parseMaxrollPoe2Planner(planner(), { resolvers });
+    expect(build).toMatchObject({ game: 'poe2', classId: 'Duelist', ascendancyId: 'Knight', level: 30,
+      activeTreeSpecIndex: 2, activeItemSetIndex: 2, activeSkillSetIndex: 2 });
+    expect(build.treeSpecs).toHaveLength(3);
+    expect(build.itemSets).toHaveLength(3);
+    expect(build.skillSets).toHaveLength(3);
+    expect(build.tree).toEqual(build.treeSpecs![2]);
+    expect(build.tree.allocatedNodeIds).toEqual([100, 110, 201, 200, 120, 202]);
+    expect(build.tree.allocationOrder).toEqual([111, 110, 112, 113, 120]);
+    expect(build.tree.ascendancyAllocationOrder).toEqual([201, 202]);
+    expect(build.tree.attributeOverrides).toEqual({ 110: 'str', 112: 'dex', 113: 'int' });
+    expect(build.tree.weaponSet1NodeIds).toEqual([112]);
+    expect(build.tree.weaponSet2NodeIds).toEqual([113]);
+    expect(build.tree.weaponSet3NodeIds).toEqual([111]);
+    expect(build.tree.masteryEffects).toEqual({ 201: 'knight-effect' });
+    expect(build.items[build.tree.socketedJewels![120]!]?.baseName).toBe('Ruby');
+    expect(build.notes).toContain('Synthetic Knight Planner');
+    expect(build.notes).toContain('Planner ID: fjeurk08');
+    expect(build.notes).toContain('Act 1');
+    expect(build.notes).toContain('Act 2 (active)');
+  });
+
+  it('seeds missing class and ascendancy starts without adding them to allocation order', () => {
+    const build = parseMaxrollPoe2Planner({ profiles: [{ class: 'StrDexFour', ascendancy: 'Duelist2',
+      passives: { variants: [{ history: [110, 201] }] } }] });
+    expect(build.tree.allocatedNodeIds).toEqual([110, 201, 100, 200]);
+    expect(build.tree.allocationOrder).toEqual([110]);
+    expect(build.tree.ascendancyAllocationOrder).toEqual([201]);
+  });
+
+  it('maps equipment, unique names, base stats, final properties and modifier sections', () => {
+    const build = parseMaxrollPoe2Planner(planner(), { resolvers });
+    const weapon = build.items[build.equipped['Weapon 1']!]! as Item & { runeMods: string[]; enchantMods: string[]; craftedMods: string[]; fracturedMods: string[] };
+    expect(weapon.baseName).toBe('Claymore');
+    expect(weapon.weaponStats).toEqual({ physicalMin: 25, physicalMax: 50, critChance: 6,
+      attacksPerSecond: 1.5, weaponType: 'Sword', twoHanded: true });
+    expect(weapon.runes).toEqual(['Glacial Rune', 'Storm Rune']);
+    expect(weapon.runeMods).toEqual(['+12% to Cold Resistance']);
+    expect(weapon.socketCount).toBe(2);
+    expect(weapon.filledSocketCount).toBe(2);
+    expect(weapon.enchantMods).toEqual(['+3 to Dexterity']);
+    expect(weapon.craftedMods).toEqual(['+5 to maximum Mana']);
+    expect(weapon.fracturedMods).toEqual(['+2 to Intelligence']);
+    expect(weapon.implicits).toContain('{rune}+12% to Cold Resistance');
+    expect(weapon.explicits).toContain('{crafted}+5 to maximum Mana');
+    expect(build.items[build.equipped['Weapon 1 Swap']!]).toMatchObject({ name: 'Example Blade', rarity: 'UNIQUE', corrupted: true,
+      weaponStats: { physicalMin: 10, physicalMax: 20 } });
+    expect(build.equipped['Weapon 1 Set 3']).toBe(build.equipped['Weapon 1']);
+    expect(build.items[build.equipped['Body Armour']!]?.armourStats).toEqual({ armour: 100, evasion: 5, energyShield: 3, blockChance: 10, ward: undefined });
+  });
+
+  it('matches gem full paths, tails, case and parry aliases and selects the linked damage skill', () => {
+    const build = parseMaxrollPoe2Planner(planner());
+    expect(build.skills).toHaveLength(4);
+    const main = build.skills.find(group => group.id === build.mainSkillGroupId)!;
+    expect(main.label).toBe('Blade');
+    expect(main.gems).toMatchObject([
+      { gemId: 'poe2_bloodiedblade', level: 8, quality: 5, corrupted: true },
+      { gemId: 'poe2_support', level: 2, enabled: true },
+    ]);
+    expect(build.skills[1]!.gems[0]!.gemId).toBe('poe2_parry');
+    expect(build.skills[3]!.enabled).toBe(false);
+    expect(build.skills[3]!.gems[0]!.enabled).toBe(false);
+    expect(build.skillSets![1]!.skills[0]!.gems[0]!.gemId).toBe('poe2_cyclone');
+  });
+
+  it('leaves quality and local stat scaling to the engine when final properties are absent', () => {
+    const build = parseMaxrollPoe2Planner({ profiles: [{ equipment: { variants: [{ items: { Weapon: 1 } }] } }],
+      items: { 1: { base: 'Claymore', quality: 20, properties: {}, stats: { explicit: { 'local_physical_damage_+%': 45 } } } } });
+    expect(build.items[build.equipped['Weapon 1']!]).toMatchObject({ quality: 20, localStatsPrecomputed: false,
+      weaponStats: { physicalMin: 10, physicalMax: 20 }, explicits: ['45% increased Physical Damage'] });
+  });
+
+  it('maps every supported equipment slot and ignores missing item references', () => {
+    const slots = {
+      Weapon: 'Weapon 1', Offhand: 'Weapon 2', Weapon2: 'Weapon 1 Swap', Offhand2: 'Weapon 2 Swap',
+      Weapon3: 'Weapon 1 Set 3', Offhand3: 'Weapon 2 Set 3', BodyArmour: 'Body Armour', Helm: 'Helmet',
+      Gloves: 'Gloves', Boots: 'Boots', Amulet: 'Amulet', Ring: 'Ring 1', Ring2: 'Ring 2', Belt: 'Belt',
+      Flask1: 'Flask 1', Flask2: 'Flask 2', Charm1: 'Charm 1', Charm2: 'Charm 2', Charm3: 'Charm 3',
+    };
+    const build = parseMaxrollPoe2Planner({ items: { 1: { base: 'Example Base' } }, profiles: [{
+      equipment: { variants: [{ items: { ...Object.fromEntries(Object.keys(slots).map(slot => [slot, 1])), Unknown: 1 } }] },
+    }] });
+    expect(Object.keys(build.equipped).sort()).toEqual(Object.values(slots).sort());
+    const missing = parseMaxrollPoe2Planner({ profiles: [{ equipment: { variants: [{ items: { Helm: 'missing' } }] } }] });
+    expect(missing.equipped).toEqual({});
+  });
+
+  it('clamps active profiles and variants and uses campaign or endgame enemy defaults', () => {
+    for (const profileIndex of [-1, 0, 1, 99, Number.NaN]) {
+      const build = parseMaxrollPoe2Planner(planner(), { profileIndex });
+      expect(build.level).toBe(profileIndex === 1 || profileIndex === 99 ? 30 : 15);
+      expect(build.config).toMatchObject(resolveCharacterDefaultEnemyConfig('poe2', build.level));
+    }
+    const endgame = parseMaxrollPoe2Planner({ profiles: [{ class: 'Duelist', level: 90, passives: { active: 99, variants: [{}] } }] });
+    expect(endgame.activeTreeSpecIndex).toBe(0);
+    expect(endgame.config).toMatchObject(resolveCharacterDefaultEnemyConfig('poe2', 90));
+    expect(endgame.config.enemyIsBoss).toBe('Guardian');
+    expect(parseMaxrollPoe2Planner(planner()).config.enemyIsBoss).toBe('None');
+  });
+
+  it.each([
+    ['StrFourb', 'Warrior'], ['IntFourb', 'Sorceress'], ['DexFourb', 'Huntress'], ['StrDexFourb', 'Mercenary'],
+    ['DexIntFourb', 'Monk'], ['StrIntFourb', 'Druid'], ['IntFour', 'Witch'], ['DexFour', 'Ranger'],
+    ['StrDexFour', 'Duelist'], ['DexIntFour', 'Shadow'], ['StrFour', 'Marauder'], ['StrIntFour', 'Templar'],
+    ['sOrCeReSs', 'Sorceress'],
+  ])('maps class %s to %s', (rawClass, classId) => {
+    expect(parseMaxrollPoe2Planner({ profiles: [{ class: rawClass }] }).classId).toBe(classId);
+  });
+
+  it.each([
+    ['Warrior1', 'Warrior', 'Titan'], ['Warrior2', 'Warrior', 'Warbringer'], ['Warrior3', 'Warrior', 'Smith of Kitava'],
+    ['Ranger1', 'Ranger', 'Deadeye'], ['Ranger3', 'Ranger', 'Pathfinder'],
+    ['Huntress1', 'Huntress', 'Amazon'], ['Huntress2', 'Huntress', 'Spirit Walker'], ['Huntress3', 'Huntress', 'Ritualist'],
+    ['Witch1', 'Witch', 'Infernalist'], ['Witch2', 'Witch', 'Blood Mage'], ['Witch3', 'Witch', 'Lich'], ['Witch3b', 'Witch', 'Abyssal Lich'],
+    ['Sorceress1', 'Sorceress', 'Stormweaver'], ['Sorceress2', 'Sorceress', 'Chronomancer'], ['Sorceress3', 'Sorceress', 'Disciple of Varashta'],
+    ['Duelist1', 'Duelist', 'Master at Arms'], ['Duelist2', 'Duelist', 'Knight'],
+    ['Mercenary1', 'Mercenary', 'Tactician'], ['Mercenary2', 'Mercenary', 'Witchhunter'], ['Mercenary3', 'Mercenary', 'Gemling Legionnaire'],
+    ['Druid1', 'Druid', 'Oracle'], ['Druid2', 'Druid', 'Shaman'], ['Shadow1', 'Shadow', 'Assassin'], ['Shadow2', 'Shadow', 'Infiltrator'],
+    ['Monk1', 'Monk', 'Martial Artist'], ['Monk2', 'Monk', 'Invoker'], ['Monk3', 'Monk', 'Acolyte of Chayula'],
+    ['kNiGhT', 'Duelist', 'Knight'],
+  ])('maps ascendancy %s and infers its class', (ascendancy, classId, ascendancyId) => {
+    expect(parseMaxrollPoe2Planner({ profiles: [{ ascendancy }] })).toMatchObject({ classId, ascendancyId });
+  });
+
+  it('preserves semantic build data through PoB XML export and import', () => {
+    const build = parseMaxrollPoe2Planner(planner(), { resolvers });
+    const restored = xmlToBuild(buildToPobXml(build));
+    expect(restored).toMatchObject({ game: 'poe2', classId: 'Duelist', ascendancyId: 'Knight', level: 30,
+      activeTreeSpecIndex: 2, activeItemSetIndex: 2, activeSkillSetIndex: 2 });
+    expect(restored.treeSpecs).toHaveLength(3);
+    expect(restored.itemSets).toHaveLength(3);
+    expect(restored.skillSets).toHaveLength(3);
+    expect(restored.tree.allocationOrder).toEqual(build.tree.allocationOrder);
+    expect(restored.tree.ascendancyAllocationOrder).toEqual(build.tree.ascendancyAllocationOrder);
+    expect(restored.tree.attributeOverrides).toEqual(build.tree.attributeOverrides);
+    expect(restored.tree.weaponSet3NodeIds).toEqual([111]);
+    const weapon = restored.items[restored.equipped['Weapon 1']!]!;
+    expect(weapon.runes).toEqual(['Glacial Rune', 'Storm Rune']);
+    expect(weapon.implicits).toContain('+12% to Cold Resistance');
+    expect(weapon.explicits).toContain('+5 to maximum Mana');
+    expect(restored.items[restored.equipped['Weapon 1 Swap']!]?.name).toBe('Example Blade');
+    expect(restored.items[restored.tree.socketedJewels![120]!]!.baseName).toBe('Ruby');
+    expect(restored.skills.flatMap(group => group.gems).map(gem => [gem.gemId, gem.level, gem.quality, gem.enabled, gem.corrupted]))
+      .toEqual(build.skills.flatMap(group => group.gems).map(gem => [gem.gemId, gem.level, gem.quality, gem.enabled, gem.corrupted]));
+    expect(restored.notes).toBe(build.notes);
+  });
+
+  it('supports supplied stat formatting and nested mod maps without requiring the data worker', () => {
+    const formatStats = vi.fn(() => ['+9 to Strength']);
+    const build = parseMaxrollPoe2Planner({ items: { 1: { base: 'Metadata/Items/ExampleBase', mods: { explicit: { example: { additional_strength: 9 } } } } },
+      profiles: [{ equipment: { variants: [{ items: { Helm: 1 } }] } }] }, { resolvers: { formatStats } });
+    expect(build.items[build.equipped.Helmet!]?.baseName).toBe('Example Base');
+    expect(formatStats).toHaveBeenCalledWith(undefined, { example: { additional_strength: 9 } });
+    const fallback = parseMaxrollPoe2Planner({ items: { 1: { mods: { explicit: { example: { additional_strength: 9 } } } } },
+      profiles: [{ equipment: { variants: [{ items: { Helm: 1 } }] } }] });
+    expect(fallback.items[fallback.equipped.Helmet!]?.explicits).toEqual(['+9 to Strength']);
+  });
+
+  it.each([null, [], {}, { profiles: [] }, { profiles: [null] }, { data: '{' }, { data: 'null' }, { game: 'poe1', data: {} }])(
+    'rejects malformed planner bodies %j', raw => {
+      expect(() => parseMaxrollPoe2Planner(raw as MaxrollPoe2PlannerData)).toThrow(/Maxroll/);
+    },
+  );
+});
+
+describe('fetchMaxrollPoe2PlannerBuild', () => {
+  it('fetches directly by ID or planner URL and forwards resolvers', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify(planner())));
+    const build = await fetchMaxrollPoe2PlannerBuild('fjeurk08', undefined, { fetchImpl, resolvers });
+    expect(fetchImpl).toHaveBeenCalledWith('https://planners.maxroll.gg/profiles/poe2/fjeurk08');
+    expect(build.items[build.equipped['Weapon 1']!]?.baseName).toBe('Claymore');
+  });
+
+  it('builds the encoded proxy URL for a planner URL', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify(planner())));
+    await fetchMaxrollPoe2PlannerBuild('https://maxroll.gg/poe2/planner/fjeurk08?profile=1', 'https://example.test/api/proxy/', { fetchImpl });
+    expect(fetchImpl).toHaveBeenCalledWith('https://example.test/api/proxy?url=https%3A%2F%2Fplanners.maxroll.gg%2Fprofiles%2Fpoe2%2Ffjeurk08');
+  });
+
+  it('rejects invalid input before fetching', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    for (const input of ['community-builds', 'bad', 'https://maxroll.gg/poe2/pob/fjeurk08']) {
+      await expect(fetchMaxrollPoe2PlannerBuild(input, undefined, { fetchImpl })).rejects.toThrow(/Invalid Maxroll/);
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('reports HTTP, JSON, malformed body and network failures clearly', async () => {
+    const cases: Array<[() => Promise<Response>, RegExp]> = [
+      [async () => new Response('', { status: 404 }), /HTTP 404/],
+      [async () => new Response('{'), /invalid JSON/],
+      [async () => new Response('{}'), /no valid profiles/],
+      [async () => { throw new Error('offline'); }, /Unable to fetch/],
+    ];
+    for (const [fetchImpl, message] of cases) {
+      await expect(fetchMaxrollPoe2PlannerBuild('fjeurk08', undefined, { fetchImpl })).rejects.toThrow(message);
+    }
+  });
+
+  it('uses shipped PoE 2 metadata index and craft mods by default and maps 2H default sword attack', () => {
+    const metadataPath = new URL('../../../../apps/web/public/data/poe2-metadata-index.json', import.meta.url);
+    const craftModsPath = new URL('../../../../apps/web/public/data/poe2-craft-mods.json', import.meta.url);
+    registerPoe2MetadataIndex(JSON.parse(fs.readFileSync(metadataPath, 'utf8')));
+    registerCraftMods(JSON.parse(fs.readFileSync(craftModsPath, 'utf8')));
+
+    const build = parseMaxrollPoe2Planner({
+      id: 'default_meta_case',
+      name: 'Default Resolver Test',
+      data: JSON.stringify({
+        activeProfile: 0,
+        profiles: [{
+          name: 'Act 2',
+          class: 'StrDexFour',
+          ascendancy: 'Duelist2',
+          level: 30,
+          equipment: { active: 0, variants: [{ name: 'Set 1', items: { Weapon: 'w1', BodyArmour: 'b1' } }] },
+          skills: {
+            active: 0,
+            steps: [{
+              name: 'Default',
+              skills: [{
+                gems: [
+                  { id: 'Metadata/Items/Gem/SkillGemPlayerDefault2HSword', level: 19 },
+                  { id: 'Metadata/Items/Gem/SupportGemMartialTempo', level: 20 },
+                ],
+              }],
+            }],
+          },
+          passives: { active: 0, variants: [{ name: 'Step 1', history: [110] }] },
+        }],
+        items: {
+          w1: {
+            base: 'Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSword8',
+            rarity: 'rare',
+            stats: {
+              explicit: {
+                local_physical_damage_min: 12,
+                local_physical_damage_max: 23,
+                'local_physical_damage_+%': 50,
+              },
+            },
+            mods: {
+              explicit: {
+                LocalAddedPhysicalDamageTwoHand4: {
+                  local_minimum_added_physical_damage: 12,
+                  local_maximum_added_physical_damage: 23,
+                },
+                LocalIncreasedPhysicalDamagePercent2: { 'local_physical_damage_+%': 50 },
+              },
+            },
+          },
+          b1: {
+            base: 'Metadata/Items/Armours/BodyArmours/FourBodyStr7',
+            rarity: 'rare',
+            sockets: ['Metadata/Items/SoulCores/RuneCold', 'Metadata/Items/SoulCores/RuneLightning'],
+            stats: {
+              rune: {
+                'base_cold_damage_resistance_%': 14,
+                'base_lightning_damage_resistance_%': 14,
+              },
+            },
+          },
+        },
+      }),
+    });
+
+    const weapon = build.items[build.equipped['Weapon 1']!]!;
+    expect(weapon.baseName).toBe('Saw Blade');
+    expect(weapon.explicits).toContain('Adds 12 to 23 Physical Damage');
+    expect(weapon.explicits).toContain('50% increased Physical Damage');
+
+    const body = build.items[build.equipped['Body Armour']!]!;
+    expect(body.baseName).toBe('Full Plate');
+    expect(body.runes).toEqual(['Glacial Rune', 'Storm Rune']);
+    expect(body.implicits).toContain('{rune}+14% to Cold Resistance');
+    expect(body.implicits).toContain('{rune}+14% to Lightning Resistance');
+
+    expect(build.skills[0]?.gems.map(entry => entry.gemId)).toEqual(['poe2_swordslash', 'poe2_support']);
+  });
+
+  it('places final Sceptre Spirit in implicits for clean Spirit header XML export and folds local elemental damage on precomputed weapons', () => {
+    const build = parseMaxrollPoe2Planner({
+      id: 'spirit_and_ele_case',
+      name: 'Spirit & Ele Test',
+      data: JSON.stringify({
+        activeProfile: 0,
+        profiles: [{
+          name: 'Main',
+          class: 'StrDexFour',
+          level: 50,
+          equipment: { active: 0, variants: [{ name: 'Set 1', items: { Weapon: 'w1', Offhand: 's1' } }] },
+          skills: { active: 0, steps: [{ name: 'Default', skills: [] }] },
+          passives: { active: 0, variants: [{ name: 'Step 1', history: [110] }] },
+        }],
+        items: {
+          w1: {
+            base: 'Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSword3',
+            rarity: 'rare',
+            properties: { physicalMin: 100, physicalMax: 150, critChance: 6, attacksPerSecond: 1.4 },
+            stats: {
+              explicit: {
+                local_minimum_added_fire_damage: 30,
+                local_maximum_added_fire_damage: 50,
+              },
+            },
+          },
+          s1: {
+            base: 'Metadata/Items/Weapons/OneHandWeapons/Sceptres/FourSceptre2',
+            rarity: 'rare',
+            properties: { spirit: 150 },
+            stats: { explicit: { 'local_spirit_+%': 50 } },
+          },
+        },
+      }),
+    }, {
+      resolvers: {
+        resolveBaseName: (p) => p.includes('Sceptre') ? 'Rattling Sceptre' : 'Claymore',
+        formatStats: (stats) => {
+          const out: string[] = [];
+          if (stats?.local_minimum_added_fire_damage && stats?.local_maximum_added_fire_damage) {
+            out.push(`Adds ${stats.local_minimum_added_fire_damage} to ${stats.local_maximum_added_fire_damage} Fire Damage`);
+          }
+          if (stats?.['local_spirit_+%']) out.push(`${stats['local_spirit_+%']}% increased Spirit`);
+          return out;
+        },
+      },
+    });
+
+    const weapon = build.items[build.equipped['Weapon 1']!]!;
+    expect(weapon.localStatsPrecomputed).toBe(true);
+    expect(weapon.weaponStats?.elementalDamage).toEqual({ Fire: [30, 50] });
+
+    const sceptre = build.items[build.equipped['Weapon 2']!]!;
+    expect(sceptre.implicits).toContain('+150 to Spirit');
+    expect(sceptre.explicits).not.toContain('+150 to Spirit');
+
+    const xml = buildToPobXml(build);
+    expect(xml).toContain('Spirit: 150');
+    expect(xml).toContain('Fire Damage: 30-50');
+  });
+
+  it('throws typed MaxrollPlannerImportError codes for fetch and parse failures', async () => {
+    await expect(fetchMaxrollPoe2PlannerBuild('https://example.test/bad')).rejects.toMatchObject({
+      name: 'MaxrollPlannerImportError',
+      code: 'MAXROLL_PLANNER_INVALID_URL',
+    });
+    await expect(
+      fetchMaxrollPoe2PlannerBuild('fjeurk08', undefined, { fetchImpl: async () => new Response('', { status: 404 }) }),
+    ).rejects.toMatchObject({
+      code: 'MAXROLL_PLANNER_NOT_FOUND',
+      status: 404,
+    });
+    await expect(
+      fetchMaxrollPoe2PlannerBuild('fjeurk08', undefined, { fetchImpl: async () => new Response('', { status: 502 }) }),
+    ).rejects.toMatchObject({
+      code: 'MAXROLL_PLANNER_HTTP_ERROR',
+      status: 502,
+    });
+    await expect(
+      fetchMaxrollPoe2PlannerBuild('fjeurk08', undefined, { fetchImpl: async () => { throw new Error('offline'); } }),
+    ).rejects.toMatchObject({
+      code: 'MAXROLL_PLANNER_NETWORK_ERROR',
+    });
+    expect(() => parseMaxrollPoe2Planner({ game: 'poe1', data: '{}' })).toThrow(MaxrollPlannerImportError);
+  });
+});
