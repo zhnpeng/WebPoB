@@ -1,5 +1,29 @@
 [
   {
+    "version": "0.9.14",
+    "date": "2026-12-13",
+    "notes": {
+      "zh-CN": [
+        "角色导入与 WeGame 分享导入新增未识别宝石跳过提示：遇到当前版本尚未收录的主动或辅助宝石时，不再静默丢弃，而是清晰列出被跳过的主动技能（含连带跳过的辅助宝石数量）与辅助宝石明细，其余已识别技能与装备正常保留。",
+        "修复 PoE 2 1.0 传奇盾牌与陷阱底材授予技能：补齐全部 30 件传奇盾牌的基底「架盾」／「招架」授予技能（如「斯瓦林」同时保留「架盾」与 10 级「格挡时施放」，「悲泣之壁」保留原词缀并按「无法使用盾牌技能」自动屏蔽不可用盾牌技能）；将全部 22 种陷阱底材归位为双手远程武器，并修复稀有工坊打造「导管陷阱」「古瓮陷阱」等带等级区间授予技能时正确解析技能等级、腐化时保留基底自带技能。",
+        "PoE 2 新增「夜卫（Nightguard）」已预留与可用池计算：支持在配置页设置已预留夜卫（自动兼容旧构筑预留配置）、在侧边栏与防御明细中展示可用／总夜卫，并将可用夜卫接入最大承伤与 EHP 整次命中吸收计算。",
+        "优化 PoE 2 交易搜索物品分类识别：陷阱装备默认精准匹配「陷阱（weapon.trap）」类别，并细化单／双手剑斧锤、匕首、爪、魔符以及生命／魔力药剂等交易分类，同时保留手动切换通用武器类别的自由度。"
+      ],
+      "zh-TW": [
+        "角色匯入與 WeGame 分享匯入新增未識別寶石略過提示：遇到目前版本尚未收錄的主動或輔助寶石時，不再靜默略過，而是清楚列出被略過的主動技能（含連帶略過的輔助寶石數量）與輔助寶石明細，其餘已識別技能與裝備正常保留。",
+        "修復 PoE 2 1.0 傳奇盾牌與陷阱基底賦予技能：補齊全部 30 件傳奇盾牌的固有「展開護盾」／「招架」賦予技能（如「史瓦林」同時保留「展開護盾」與 10 級「格擋時施放」，「哀嚎之牆」保留原詞綴並依「無法使用盾牌技能」自動屏蔽不可用盾牌技能）；將全部 22 種陷阱基底歸位為雙手遠程武器，並修復稀有工坊打造「導管陷阱」「古甕陷阱」等帶等級區間賦予技能時正確解析技能等級、腐化時保留基底自帶技能。",
+        "PoE 2 新增「夜衛（Nightguard）」已預留與可用池計算：支援於設定頁設定已預留夜衛（自動相容舊流派預留設定）、於側邊欄與防禦明細顯示可用／總夜衛，並將可用夜衛接入最大承傷與 EHP 整次擊中吸收計算。",
+        "最佳化 PoE 2 交易搜尋物品分類識別：陷阱裝備預設精準對應「陷阱（weapon.trap）」類別，並細化單／雙手劍斧錘、匕首、爪、魔符以及生命／魔力藥劑等交易分類，同時保留手動切換通用武器類別的彈性。"
+      ],
+      "en": [
+        "Added skipped-gem diagnostics for Character Profile and WeGame imports: unrecognized active skills (with counts of skipped socketed supports) and unrecognized support gems are now clearly reported in a warning notice instead of being silently dropped, while all recognized skills and gear import normally.",
+        "Fixed PoE 2 1.0 unique shield and Trap base granted skills: restored innate Raise Shield and Parry implicits across all 30 unique shields (including Svalinn keeping both Raise Shield and Level 10 Cast on Block, and The Wailing Wall preserving its text while enforcing Cannot use Shield Skills); updated all 22 Trap bases to two-handed ranged weapons and fixed the Rare Workbench to resolve ranged skill levels (such as Conduit Trap and Urn Trap) and preserve innate granted skills when corrupted.",
+        "Added PoE 2 Nightguard reservation calculation and UI: supports configuring Reserved Nightguard (automatically migrating legacy reservedDarkness inputs), displays unreserved and total Nightguard in the Sidebar and Defense Breakdown, and uses unreserved Nightguard for whole-hit Max Hit and EHP calculations.",
+        "Refined PoE 2 trade search item categories: Traps now map directly to the Trap (weapon.trap) category alongside refined 1H/2H sword, axe, mace, dagger, claw, talisman, and Life/Mana Flask categories, while preserving manual category overrides."
+      ]
+    }
+  },
+  {
     "version": "0.9.13",
     "date": "2026-12-13",
     "notes": {
