@@ -673,8 +673,8 @@ export function analyzeConfigRelevance(
     labelZhCn: '护卫',
     labelZhTw: '防衛',
     keywords: ['guard', '护卫', '防衛'],
-    mechanicallyRelevant: /\bguard\b|护卫|防衛/.test(sig.corpus) || (calc?.defence.guard ?? 0) > 0,
-    isCustomized: (cfg.guardAmount ?? (typeof raw.guardAmount === 'number' ? raw.guardAmount : 0)) > 0,
+    mechanicallyRelevant: /\bguard\b|护卫|防衛/.test(sig.corpus) || (calc?.defence?.guard ?? 0) > 0,
+    isCustomized: (cfg.guardAmount ?? (Number(raw.guardAmount) || 0)) > 0,
   });
 
   pushControl({

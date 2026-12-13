@@ -387,7 +387,7 @@ export function injectAttributeScaling(db: ModDB, str: number, dex: number, int:
   }
 }
 
-export function weaponTypeToModFlags(weaponType: string | undefined, twoHanded?: boolean): number {
+export function weaponTypeToModFlags(weaponType: string | undefined, twoHanded?: boolean, game?: GameId): number {
   if (!weaponType) return 0;
   let wf = twoHanded ? ModFlag.Weapon2H : ModFlag.Weapon1H;
   switch (weaponType) {
@@ -401,10 +401,10 @@ export function weaponTypeToModFlags(weaponType: string | undefined, twoHanded?:
       wf |= ModFlag.Mace | ModFlag.WeaponMelee;
       break;
     case 'Staff':
-      wf |= ModFlag.Staff | ModFlag.WeaponMelee;
+      wf |= ModFlag.Staff | (game === 'poe2' ? ModFlag.Quarterstaff : 0) | ModFlag.WeaponMelee;
       break;
     case 'Quarterstaff':
-      wf |= ModFlag.Quarterstaff | ModFlag.WeaponMelee;
+      wf |= ModFlag.Quarterstaff | (game === 'poe2' ? ModFlag.Staff : 0) | ModFlag.WeaponMelee;
       break;
     case 'Talisman':
       wf |= ModFlag.Talisman | ModFlag.WeaponMelee;

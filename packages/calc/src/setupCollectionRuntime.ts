@@ -549,7 +549,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       );
     if (build.game === 'poe2' && resolved.weaponStats) {
       const wepScopeFlags =
-        ModFlag.Attack | weaponTypeToModFlags(resolved.weaponStats.weaponType, resolved.weaponStats.twoHanded);
+        ModFlag.Attack | weaponTypeToModFlags(resolved.weaponStats.weaponType, resolved.weaponStats.twoHanded, build.game);
       for (const m of [...parsedImpMods, ...parsedExpMods]) {
         if (m.name === 'CritDamageBonusFlat' && m.flags === 0) {
           m.flags = wepScopeFlags;

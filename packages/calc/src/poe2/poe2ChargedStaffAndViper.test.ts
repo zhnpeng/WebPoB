@@ -112,6 +112,29 @@ describe('PoE 2 Charged Staff Quarterstaff attack scope (#2603)', () => {
     expect(calculateBuild(build).offence.averageHit).toBe(baseline.averageHit);
   });
 
+  it('applies Charged Staff to unmodified poe2-bases.json Quarterstaves whose exported weaponType is Staff without leaking to Spells', () => {
+    for (const baseName of ['Long Quarterstaff', 'Aegis Quarterstaff'] as const) {
+      const rawWeaponStats = getBaseItemStats(baseName, 0, 'poe2')?.weapon;
+      expect(rawWeaponStats?.weaponType).toBe('Staff');
+      const rawItem: Item = {
+        id: 'raw-qstaff', name: baseName, baseName, rarity: 'NORMAL', slotType: 'Weapon 1',
+        quality: 0, implicits: [], explicits: [], weaponStats: rawWeaponStats,
+      };
+      const attackBuild = makeBuild('poe2_icestrike', null);
+      attackBuild.items = { 'raw-qstaff': rawItem };
+      attackBuild.equipped = { 'Weapon 1': 'raw-qstaff' };
+      const atkBase = withoutBuff(attackBuild);
+      const atkCharged = calculateBuild(attackBuild).offence;
+      expect(atkCharged.averageHit - atkBase.averageHit).toBeGreaterThan(30);
+      expect(atkCharged.damageByType.Lightning.average).toBeGreaterThan(30);
+
+      const spellBuild = makeBuild('poe2_fireball', null);
+      spellBuild.items = { 'raw-qstaff': rawItem };
+      spellBuild.equipped = { 'Weapon 1': 'raw-qstaff' };
+      expect(calculateBuild(spellBuild).offence.averageHit).toBe(withoutBuff(spellBuild).averageHit);
+    }
+  });
+
   it.each([
     ['poe2_fireball', 'Long Quarterstaff', 'Spell'],
     ['poe2_daggerstab', 'Winged Dagger', 'Attack'],
