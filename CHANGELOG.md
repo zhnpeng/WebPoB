@@ -1,3 +1,7 @@
+## v0.9.9 - 2026-12-13
+
+- Align PoE 2 Simplified Chinese passives, classes, bases, runes, and uniques with official translations; restore legacy PoE 2 Warband selections on import; fix PoE 2 1.0 passive calculations, Twister 1.0s hit interval, Withering Disintegration player stack attribution, Impending Doom Doom Blast level inheritance, Cat O' Nine Tails maximum-Life Thorns, and 15s Companion revival time with matching Config controls
+
 ## v0.9.8 - 2026-12-13
 
 - Align PoE 1 & PoE 2 Simplified Chinese skill and gem names with official Tencent CN client unpack
