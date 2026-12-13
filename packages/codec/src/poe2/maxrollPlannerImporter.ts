@@ -405,7 +405,10 @@ function convertItem(raw: MaxrollPoe2RawItem, id: string, slot: EquipmentSlotId 
     }
     implicits.push(`+${props.spirit} to Spirit`);
   }
-  const runes = (raw.sockets ?? []).map(resolveName);
+  const rawSockets = Array.isArray(raw.sockets) ? raw.sockets : [];
+  const runes = rawSockets
+    .filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+    .map(resolveName);
   const rarity: ItemRarity = raw.unique || raw.rarity?.toLowerCase() === 'unique' ? 'UNIQUE'
     : raw.rarity?.toLowerCase() === 'rare' ? 'RARE' : raw.rarity?.toLowerCase() === 'magic' ? 'MAGIC' : 'NORMAL';
   const item: PlannerItem = {
@@ -416,7 +419,7 @@ function convertItem(raw: MaxrollPoe2RawItem, id: string, slot: EquipmentSlotId 
     ...(Object.keys(armourStats).length ? { armourStats } : {}),
     localStatsPrecomputed,
     corrupted: raw.corrupted ?? unique?.corrupted ?? false,
-    ...(runes.length ? { runes, socketCount: runes.length, filledSocketCount: runes.length } : {}),
+    ...(rawSockets.length ? { runes, socketCount: rawSockets.length, filledSocketCount: runes.length } : {}),
     implicits: [...implicits, ...enchantMods.map(line => `{enchant}${line}`), ...runeMods.map(line => `{rune}${line}`)],
     explicits: [...explicits, ...craftedMods.map(line => `{crafted}${line}`), ...fracturedMods.map(line => `{fractured}${line}`)],
     enchantMods, craftedMods, fracturedMods, runeMods,

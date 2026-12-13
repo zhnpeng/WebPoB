@@ -244,7 +244,7 @@ describe('Passive tree deallocation anti-wipe 3-layer unit & real-fixture regres
   });
 
   it('Layer 2 Real-Fixture Sweep: unallocating an ascendancy or leaf node across all fixtures/ninja PoE 1 & PoE 2 builds never wipes the tree', () => {
-    const fixtureFiles = ['poe1-builds.json', 'poe2-builds.json'];
+    const fixtureFiles = ['poe1-builds.json', 'poe2-builds.json', 'poe2-1_0-builds.json'];
     let tested = 0;
 
     for (const file of fixtureFiles) {
@@ -297,6 +297,6 @@ describe('Passive tree deallocation anti-wipe 3-layer unit & real-fixture regres
       }
     }
 
-    expect(tested).toBe(12);
+    expect(tested).toBe(22);
   });
 });

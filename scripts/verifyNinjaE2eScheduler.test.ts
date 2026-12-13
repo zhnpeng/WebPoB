@@ -10,6 +10,7 @@ import {
 } from './verify-ninja-e2e.mjs';
 import poe1Fixtures from '../fixtures/ninja/poe1-builds.json';
 import poe2Fixtures from '../fixtures/ninja/poe2-builds.json';
+import poe2V1Fixtures from '../fixtures/ninja/poe2-1_0-builds.json';
 import cnFixtures from '../fixtures/ninja/cn-share-links.json';
 
 const parse = (args: string[], env: Record<string, string> = {}, cpus = 10) => parseE2eCliOptions(args, env, cpus);
@@ -112,14 +113,17 @@ describe('viewport LPT scheduling and deterministic report assembly', () => {
   const builds = [
     ...poe1Fixtures.builds.map(entry => ({ ...entry, game: 'poe1' })),
     ...poe2Fixtures.builds.map(entry => ({ ...entry, game: 'poe2' })),
+    ...poe2V1Fixtures.builds.map(entry => ({ ...entry, game: 'poe2' })),
     ...cnFixtures.builds,
   ];
 
-  it('retains rows 0..61 and appends Weapon Set III at index 62: 125 viewport tasks', () => {
+  it('retains all real build fixtures and appends Weapon Set III at the tail: 145 viewport tasks', () => {
     const rows = buildE2eRows(builds, parse([]));
-    expect(rows).toHaveLength(63);
-    expect(rows.slice(0, 18).map(entry => entry.id)).toEqual(builds.map(entry => entry.id));
-    expect(rows.slice(18, 45).map(entry => entry.id)).toEqual([
+    const buildCount = builds.length;
+    expect(buildCount).toBe(28);
+    expect(rows).toHaveLength(buildCount + 45);
+    expect(rows.slice(0, buildCount).map(entry => entry.id)).toEqual(builds.map(entry => entry.id));
+    expect(rows.slice(buildCount, buildCount + 27).map(entry => entry.id)).toEqual([
       'fn-poe1-nested-cluster-walkthrough',
       'fn-poe1-bloodline-ascendancy',
       'fn-config-filter-and-endgame-jewels',
@@ -148,36 +152,38 @@ describe('viewport LPT scheduling and deterministic report assembly', () => {
       'fn-issue13-poe2-char-import-guidance',
       'fn-issue15-equipment-paperdoll-icons',
     ]);
-    expect(rows.slice(45, 60).map(entry => entry.id)).toEqual(
+    expect(rows.slice(buildCount + 27, buildCount + 42).map(entry => entry.id)).toEqual(
       ['restore', 'classes', 'warband', 'skills', 'namespaces'].flatMap(scenario =>
         ['en', 'zh-cn', 'zh-tw'].map(locale => `fn-poe2-1_0-${scenario}-${locale}`)),
     );
-    expect(rows.slice(45, 60)).toHaveLength(15);
-    expect(rows.slice(45, 60).every(entry => entry.game === 'poe2' && entry.id.startsWith('fn-poe2-1_0-'))).toBe(true);
-    expect(rows[60].id).toBe('fn-issue21-tree-canvas-layout');
-    expect(rows[60].game).toBe('both');
-    expect(rows[61].id).toBe('fn-passive-allocation-order');
-    expect(rows[61].game).toBe('both');
-    expect(rows[62].id).toBe('fn-poe2-weapon-set-3');
-    expect(rows[62].game).toBe('poe2');
+    expect(rows.slice(buildCount + 27, buildCount + 42)).toHaveLength(15);
+    expect(rows.slice(buildCount + 27, buildCount + 42).every(entry => entry.game === 'poe2' && entry.id.startsWith('fn-poe2-1_0-'))).toBe(true);
+    expect(rows[buildCount + 42].id).toBe('fn-issue21-tree-canvas-layout');
+    expect(rows[buildCount + 42].game).toBe('both');
+    expect(rows[buildCount + 43].id).toBe('fn-passive-allocation-order');
+    expect(rows[buildCount + 43].game).toBe('both');
+    expect(rows[buildCount + 44].id).toBe('fn-poe2-weapon-set-3');
+    expect(rows[buildCount + 44].game).toBe('poe2');
     expect(rows.filter(entry => entry.id.startsWith('fn-'))).toHaveLength(45);
     const schedule = buildViewportSchedule(rows);
-    expect(schedule).toHaveLength(125);
-    expect(new Set(schedule.map(task => `${task.row.id}:${task.viewport.name}`)).size).toBe(125);
+    expect(schedule).toHaveLength(rows.length * 2 - 1);
+    expect(new Set(schedule.map(task => `${task.row.id}:${task.viewport.name}`)).size).toBe(rows.length * 2 - 1);
     expect(rows.filter(entry => entry.desktopOnly).map(entry => entry.id)).toEqual(['fn-edge-win-canvas-clipboard']);
-    expect(schedule.filter(task => task.viewport.mobile)).toHaveLength(62);
+    expect(schedule.filter(task => task.viewport.mobile)).toHaveLength(rows.length - 1);
   });
 
   it('filters both row kinds without changing report order or the fixture inputs', () => {
     expect(buildE2eRows(builds, parse(['--builds-only'])).map(entry => entry.id)).toEqual(builds.map(entry => entry.id));
     expect(buildE2eRows(builds, parse(['--fn-only']))).toHaveLength(45);
     expect(buildE2eRows(builds, parse([`--only=${fnId},${buildId}`])).map(entry => entry.id)).toEqual([buildId, fnId]);
+    expect(buildE2eRows(builds, parse(['--game=poe2', '--builds-only', '--only=poe2-1_0-master-at-arms'])).map(entry => entry.id))
+      .toEqual(['poe2-1_0-master-at-arms']);
     for (const game of ['poe1', 'poe2']) {
       const rows = buildE2eRows(builds, parse([`--game=${game}`]));
       expect(rows.every(entry => entry.game === game || entry.game === 'both')).toBe(true);
       expect(rows.some(entry => entry.id === 'fn-trilingual-ui-and-calc-parity')).toBe(true);
     }
-    expect(builds).toHaveLength(18);
+    expect(builds).toHaveLength(28);
     expect(builds.every(entry => !('verify' in entry))).toBe(true);
   });
 

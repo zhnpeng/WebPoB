@@ -9,14 +9,17 @@ import {
   getTreeForGame,
   hydrateCompactTree,
   registerBaseItems,
+  registerClassesData,
   registerClusterNotables,
   registerGemsData,
+  registerPoe2RunesData,
   registerTreeData,
   type CompactBaseItemsPayload,
   type CompactClusterNotablesPayload,
   type CompactGemsPayload,
   type CompactTreePayload,
 } from '@webpob/data';
+import type { CharacterClassDef, Poe2RunesDataset } from '@webpob/core';
 import { encodeBuildToPobCode, importBuildFromCode } from '@webpob/codec';
 import { localizeStatLine, localizeText, UI_MESSAGES } from '@webpob/i18n';
 import { analyzeBuildDiagnostics, calculateBuild } from './index.js';
@@ -186,7 +189,8 @@ function getLocalizedNodeStatsZh(node: PassiveNode): string[] {
 
 const poe1Fixture = loadNinjaFixture('poe1-builds.json', 'poe1');
 const poe2Fixture = loadNinjaFixture('poe2-builds.json', 'poe2');
-const allFixtures: LoadedFixture[] = [poe1Fixture, poe2Fixture];
+const poe2V1Fixture = loadNinjaFixture('poe2-1_0-builds.json', 'poe2');
+const allFixtures: LoadedFixture[] = [poe1Fixture, poe2Fixture, poe2V1Fixture];
 
 describe('poe.ninja Imported Build Regression Suite (PoE 1 & PoE 2 Functional + i18n Quality)', () => {
   beforeAll(() => {
@@ -197,6 +201,15 @@ describe('poe.ninja Imported Build Regression Suite (PoE 1 & PoE 2 Functional + 
     const poe2Tree = JSON.parse(
       fs.readFileSync(path.join(dataDir, 'poe2-tree-0_5.json'), 'utf-8'),
     ) as CompactTreePayload;
+    const poe2Tree10 = JSON.parse(
+      fs.readFileSync(path.join(dataDir, 'poe2-tree-1_0.json'), 'utf-8'),
+    ) as CompactTreePayload;
+    const poe2Classes = JSON.parse(
+      fs.readFileSync(path.join(dataDir, 'poe2-classes.json'), 'utf-8'),
+    ) as { classes: CharacterClassDef[] };
+    const poe2Runes = JSON.parse(
+      fs.readFileSync(path.join(dataDir, 'poe2-runes.json'), 'utf-8'),
+    ) as Poe2RunesDataset;
     const poe1Gems = JSON.parse(
       fs.readFileSync(path.join(dataDir, 'poe1-gems.json'), 'utf-8'),
     ) as CompactGemsPayload;
@@ -215,6 +228,9 @@ describe('poe.ninja Imported Build Regression Suite (PoE 1 & PoE 2 Functional + 
 
     registerTreeData(hydrateCompactTree(poe1Tree));
     registerTreeData(hydrateCompactTree(poe2Tree));
+    registerTreeData(hydrateCompactTree(poe2Tree10));
+    registerClassesData('poe2', poe2Classes.classes);
+    registerPoe2RunesData(poe2Runes);
     registerGemsData('poe1', poe1Gems);
     registerGemsData('poe2', poe2Gems);
     registerBaseItems(poe1Bases);
@@ -354,7 +370,7 @@ describe('poe.ninja Imported Build Regression Suite (PoE 1 & PoE 2 Functional + 
             ).toBeGreaterThanOrEqual(1);
 
             // Every allocated node ID (shared + weapon sets) must exist in the hydrated official tree
-            const tree = getTreeForGame(build.game);
+            const tree = getTreeForGame(build.game, build.tree.treeVersion);
             expect(tree.isOfficialFull, `${entry.id}: official ${build.game} tree must be hydrated`).toBe(true);
             const missingNodeIds = getAllAllocatedNodeIds(build).filter((nodeId) => !tree.nodes[nodeId]);
             expect(
@@ -636,7 +652,7 @@ describe('poe.ninja Imported Build Regression Suite (PoE 1 & PoE 2 Functional + 
             }
 
             // 2. Allocated passive tree nodes: 100% Chinese names, >= 95% Chinese stats, 0 markup / \n leaks
-            const tree = getTreeForGame(build.game);
+            const tree = getTreeForGame(build.game, build.tree.treeVersion);
             const allocatedIds = getAllAllocatedNodeIds(build);
             const missingZhNameNodes: string[] = [];
             const untranslatedStatNodes: string[] = [];

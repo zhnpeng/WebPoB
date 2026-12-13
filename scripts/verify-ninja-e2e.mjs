@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import poe1Fixtures from '../fixtures/ninja/poe1-builds.json' with { type: 'json' };
 import poe2Fixtures from '../fixtures/ninja/poe2-builds.json' with { type: 'json' };
+import poe2V1Fixtures from '../fixtures/ninja/poe2-1_0-builds.json' with { type: 'json' };
 import cnFixtures from '../fixtures/ninja/cn-share-links.json' with { type: 'json' };
 import { poe2V1Definitions } from './poe2/v1-e2e.mjs';
 import { weaponSet3FixtureXml } from './poe2/v1-fixtures.mjs';
@@ -330,6 +331,7 @@ function loadFixtures() {
   const files = [
     { game: 'poe1', filePath: path.join(FIXTURES_DIR, 'poe1-builds.json') },
     { game: 'poe2', filePath: path.join(FIXTURES_DIR, 'poe2-builds.json') },
+    { game: 'poe2', filePath: path.join(FIXTURES_DIR, 'poe2-1_0-builds.json') },
   ];
 
   const allBuilds = [];
@@ -8052,6 +8054,7 @@ export function parseE2eCliOptions(argv, env = process.env, cpuCount = os.availa
   const catalog = [
     ...poe1Fixtures.builds.map(entry => ({ id: entry.id, game: 'poe1' })),
     ...poe2Fixtures.builds.map(entry => ({ id: entry.id, game: 'poe2' })),
+    ...poe2V1Fixtures.builds.map(entry => ({ id: entry.id, game: 'poe2' })),
     ...(env.SKIP_LIVE_CN_E2E === '1' ? [] : cnFixtures.builds),
     ...getFunctionalDefinitions(),
   ];
