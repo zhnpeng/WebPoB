@@ -411,6 +411,21 @@ export function SidebarStats() {
             <StatRow testId="sidebar-guard-row" label={uiText(locale, '护卫', 'Guard', '防衛')} value={String(Math.round(defence.guard!))} valueClass="text-indigo-300" />
           </button>
         )}
+        {build.game === 'poe2' && (defence.nightguard ?? 0) > 0 && (
+          <div className="min-w-0">
+            <button type="button" className="block w-full min-w-0 text-left hover:bg-white/5 rounded" onClick={() => inspect('Nightguard')}>
+              <StatRow testId="sidebar-nightguard" label={uiText(locale, '夜卫', 'Nightguard', '夜衛')}
+                value={(defence.nightguardReserved ?? 0) > 0
+                  ? `${fmtNum(defence.nightguardUnreserved ?? 0)} / ${fmtNum(defence.nightguard!)}`
+                  : fmtNum(defence.nightguard!)} valueClass="text-indigo-300" />
+            </button>
+            {(defence.nightguardReserved ?? 0) > 0 && (
+              <div className="min-w-0 pb-1 text-right text-[9px] font-mono text-indigo-300 break-words">
+                {uiText(locale, '已预留', 'Reserved', '已預留')} {fmtNum(defence.nightguardReserved!)}
+              </div>
+            )}
+          </div>
+        )}
         <StatRow label={t(locale, 'sidebar.mana')} value={`${fmtNum(defence.manaUnreserved)} / ${fmtNum(defence.mana)}`} valueClass="text-blue-400" />
         <div className="space-y-0.5 pb-1">
           <div className={`h-1.5 w-full rounded-full overflow-hidden flex bg-[#0a0c12] ${manaOverReserved ? 'ring-1 ring-rose-500/70 animate-pulse' : ''}`}>

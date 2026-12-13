@@ -42,6 +42,9 @@ export interface CalcDefenceResult {
   manaEval: BreakdownCore;
   spirit: number;
   spiritEval: BreakdownCore;
+  nightguardPool: number;
+  nightguardReserved: number;
+  nightguardUnreserved: number;
   armour: number;
   armourEval: BreakdownCore;
   evasion: number;
@@ -1297,8 +1300,11 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         ),
       )
     : 0;
+  const nightguardReserved = hasNightguard
+    ? Math.min(Math.max(0, Math.floor(db.sum('BASE', 'ReservedNightguard'))), nightguardPool) : 0;
+  const nightguardUnreserved = hasNightguard ? Math.max(0, nightguardPool - nightguardReserved) : 0;
   const nightguardAbsorbsDamage =
-    hasNightguard && nightguardPool > 0 && db.flag('NightguardAbsorbsDamage');
+    hasNightguard && nightguardUnreserved > 0 && db.flag('NightguardAbsorbsDamage');
   const hasLegacyDarknessAbsorb = build.game === 'poe2' && db.flag('DarknessAbsorbsDamage');
   const legacyDarknessAbsorbPool = hasLegacyDarknessAbsorb
     ? Math.floor(
@@ -1318,6 +1324,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         : undefined;
   if (hasNightguard) {
     db.setStat('Nightguard', nightguardPool);
+    db.setStat('ReservedNightguard', nightguardReserved);
+    db.setStat('UnreservedNightguard', nightguardUnreserved);
   }
 
   const evasionAsExtraArmourPct = Math.max(0, db.sum('BASE', 'EvasionAsExtraArmour'));
@@ -1808,6 +1816,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     manaUnreserved,
     manaRegen,
     spirit,
+    ...(hasNightguard ? { nightguard: nightguardPool, nightguardReserved, nightguardUnreserved } : {}),
     ...(darknessDisplay !== undefined ? { darkness: darknessDisplay } : {}),
     spiritReserved: totalSpiritReserved,
     ...(spiritReservation ? { spiritReservations: spiritReservation.entries } : {}),
@@ -2301,7 +2310,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         appliedLifeLoss -= Math.min(wardPool, Math.max(0, appliedLifeLoss - Math.max(0, lifePool - 1)));
       }
       const qualifyingNightguardLoss = esLost + appliedLifeLoss;
-      if (qualifyingNightguardLoss <= nightguardPool + 1e-9) {
+      if (qualifyingNightguardLoss <= nightguardUnreserved + 1e-9) {
         return true;
       }
     }
@@ -2495,7 +2504,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     let remainingGuard = guardPool;
     let remainingRunicWard = isPoe1 ? 0 : wardPool;
     let remainingDarkness = legacyDarknessAbsorbPool;
-    let remainingNightguard = allowNightguard ? nightguardPool : 0;
+    let remainingNightguard = allowNightguard ? nightguardUnreserved : 0;
     let nightguardStates = new Map([[remainingNightguard, 1]]);
     let everReservedNightguard = false;
     let outcomeWork = 0;
@@ -2735,7 +2744,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     nightguardAbsorbsDamage ||
     (wardPool > 0 && wardAvoidBreakChance > 0 && wardAvoidBreakChance < 1);
   const mitigatedHits = damage.every(hit => hit === 0) ? Infinity
-    : nightguardAbsorbsDamage && nightguardPool > 0 ? nightguardHits()
+    : nightguardAbsorbsDamage && nightguardUnreserved > 0 ? nightguardHits()
     : useDiscreteHitLoop ? recoveryHits() : solve(hits => survives(damage, hits));
   defence.effectiveHitPool = enemyTotal === 0 ? 0
     : Math.round(Math.min(1e12, enemyTotal * mitigatedHits / Math.max(1e-12, hitChance)));
@@ -2759,6 +2768,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     manaEval,
     spirit,
     spiritEval,
+    nightguardPool,
+    nightguardReserved,
+    nightguardUnreserved,
     armour,
     armourEval,
     evasion,
