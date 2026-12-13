@@ -617,6 +617,10 @@ function computeGroupOffence(
               100,
           ) / 100
         : pm.speed;
+    const minionRevivalTime = computePoe2MinionRevivalTime(build.game, activeDef, skillDb, minionCostFlags, minionCostKw);
+    const minionAreaOfEffectMod = Math.round(Math.max(0,
+      (1 + skillDb.sum('INC', 'AreaOfEffect', minionCostFlags, minionCostKw) / 100) *
+      skillDb.more('AreaOfEffect', minionCostFlags, minionCostKw)) * 10000) / 10000;
     return {
       activeCount: minionRes.activeCount,
       fullDpsComponents: {
@@ -644,6 +648,8 @@ function computeGroupOffence(
         mainSkillBaseQuality: activeBaseQuality,
         ...(globalSkillQualityBonus > 0 ? { globalSkillQualityBonus } : {}),
         skillType: 'Spell',
+        ...(build.game === 'poe2' || minionAreaOfEffectMod !== 1 ? { areaOfEffectMod: minionAreaOfEffectMod } : {}),
+        ...(minionRevivalTime !== undefined ? { minionRevivalTime } : {}),
         damageByType: pm.damageByType,
         averageHit: pm.averageHit,
         speed: pm.speed,

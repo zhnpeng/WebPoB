@@ -579,6 +579,9 @@ function resolveMultiplierValue(varName: string, ctx?: ModEvalContext): number {
   if (direct !== undefined) return direct;
   // The 8-second hazard window must never borrow the 4-second Recently counter.
   if (varName === 'HazardsTriggeredPast8s') return 0;
+  if (varName === 'EnemyKilledRecently' || varName === 'KilledRecently') {
+    return ctx.multipliers.EnemyKilledRecently ?? ctx.multipliers.KilledRecently ?? 0;
+  }
   if (varName === 'enemyDistance') return ctx.stats.enemyDistance ?? resolveSkillDistance(ctx);
   if (varName === 'PowerCharge' || varName === 'PowerCharges') {
     return ctx.multipliers.PowerCharge ?? ctx.multipliers.PowerCharges ?? ctx.stats.PowerCharges ?? 0;
