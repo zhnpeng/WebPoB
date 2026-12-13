@@ -1524,6 +1524,29 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (_, src) => [mkMod('AdditionalRingSlot', 'FLAG', true, src)],
   },
   {
+    pattern: /^You can equip up to (\d+) Prospero's Coins?$/i,
+    build: (m, src) => [
+      mkMod('EnableProsperosCoins', 'FLAG', true, src),
+      mkMod('MaxProsperosCoins', 'BASE', Number(m[1]), src),
+    ],
+  },
+  {
+    pattern: /^Maximum amount of Guard is based on maximum Energy Shield instead$/i,
+    build: (_, src) => [mkMod('GuardMaximumBasedOnEnergyShield', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Life Flasks applied to you grant Guard for (\d+) seconds equal to (\d+)% of the Life Recovery they apply$/i,
+    build: (m, src) => [mkMod('GuardFromLifeFlaskRecovery', 'BASE', Number(m[2]), src)],
+  },
+  {
+    pattern: /^Using a Mana Flask grants Guard equal to (\d+)% of Flask's recovery amount for (\d+) seconds$/i,
+    build: (m, src) => [mkMod('GuardFromManaFlaskRecovery', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Flasks do not apply to you$/i,
+    build: (_, src) => [mkMod('FlasksDoNotApplyToPlayer', 'FLAG', true, src)],
+  },
+  {
     pattern: /^Life Recovery from Flasks also applies to Energy Shield$/i,
     build: (_, src) => [mkMod('LifeFlaskRecoveryAppliesToEs', 'FLAG', true, src)],
   },

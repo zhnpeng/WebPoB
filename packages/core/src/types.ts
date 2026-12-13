@@ -44,6 +44,8 @@ export type EquipmentSlotId =
   | 'Ring 1'
   | 'Ring 2'
   | 'Ring 3'
+  | "Prospero's Coin 1"
+  | "Prospero's Coin 2"
   | 'Belt'
   | 'Graft 1'
   | 'Graft 2'
@@ -631,6 +633,8 @@ export interface BuildConfig {
   glory?: number;
   /** PoE 2 1.0 Shadow / `Embrace the Darkness` Darkness resource pool. */
   darkness?: number;
+  /** PoE 2 Guard buff amount (manual input, capped at 200% of maximum Life or ES). */
+  guardAmount?: number;
   /** Active guard skill (PoE 1 guard gem). */
   activeGuardSkill?: 'None' | 'MoltenShell' | 'Steelskin' | 'ArcaneCloak';
   /** PoE 1 Pantheon major god. */
@@ -976,6 +980,10 @@ export interface CalcDefenceOutput {
   /** Life recharge recovery per second when Eternal Youth / EnergyShieldRechargeAppliesToLife is active. */
   lifeRecharge?: number;
   ward?: number;
+  /** PoE 2 Guard hit absorption pool (max across manual/flask sources, capped at 200% of Life or ES). */
+  guard?: number;
+  /** PoE 2 maximum Guard cap (200% of maximum Life, or 200% of maximum ES with Decree of Flight). */
+  maxGuard?: number;
   mana: number;
   manaUnreserved: number;
   manaRegen: number;
