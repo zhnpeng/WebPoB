@@ -4327,6 +4327,7 @@ export const POE2_JEWEL_SKILLS: ReadonlyArray<readonly [string, string, string]>
   ["Chargedflame","充能烈焰","蓄能雷火"],
   ["Chayula's Grasp","夏乌拉之握","夏烏拉之握"],
   ["Claw Stab","爪突刺","利爪刺擊"],
+  ["Cloak of Darkness","黑暗斗篷","黑暗斗篷"],
   ["Cluster Trap","集束陷阱","集束陷阱"],
   ["Cobra Lash","毒蛇鞭击","毒蛇鞭笞"],
   ["Concussive Trap","震荡陷阱","震盪陷阱"],
