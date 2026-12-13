@@ -29,6 +29,7 @@ const tree: PassiveTreeData = {
     200: node(200, 'Knight', { kind: 'start', ascendancyId: 'Knight' }),
     201: node(201, 'Knight Power', { ascendancyId: 'Knight', stats: ['10% increased Attack Damage'] }),
     202: node(202, 'Knight Defence', { ascendancyId: 'Knight', stats: ['10% increased Armour'] }),
+    203: node(203, 'Esteemed Mentor', { ascendancyId: 'Knight', stats: ['Grants Skill: Summon Squire'] }),
   },
 };
 
@@ -47,6 +48,7 @@ beforeAll(() => {
     gem('poe2_cyclone', 'Cyclone', ['SkillGemCyclone']),
     gem('poe2_parry', 'Parry', []),
     gem('poe2_swordslash', 'Sword Slash', ['SkillGemPlayerDefault1HSword']),
+    gem('poe2_summonsquire', 'Summon Squire', ['SkillGemAscendancySquireCompanion'], { tags: ['companion', 'minion', 'persistent'] }),
     gem('poe2_support', 'Martial Tempo', ['Metadata/Items/Gem/SupportGemMartialTempo'], { category: 'support' }),
     gem('poe2_herald', 'Herald of Ash', ['SkillGemHeraldOfAsh'], { isAuraOrBuff: true }),
   ]);
@@ -547,5 +549,77 @@ describe('fetchMaxrollPoe2PlannerBuild', () => {
     expect(build.activeSkillSetIndex).toBe(1);
     expect(build.skillSets?.[1]?.title).toContain('Current');
     expect(build.skills[0]?.label).toBe('Current Skill');
+  });
+
+  it('auto-links allocated ascendancy-granted skills without duplicating explicit gems or overriding main skill', () => {
+    const build = parseMaxrollPoe2Planner({
+      id: 'asc_grant_case',
+      name: 'Knight Squire Auto-Grant',
+      data: JSON.stringify({
+        activeProfile: 0,
+        profiles: [{
+          name: 'Act 2',
+          class: 'StrDexFour',
+          ascendancy: 'Duelist2',
+          level: 30,
+          passives: { active: 0, variants: [{ name: 'Step 1', history: [110, 203] }] },
+          skills: {
+            active: 0,
+            steps: [{
+              name: 'Default',
+              skills: [{
+                gems: [
+                  { id: 'Metadata/Items/Gems/SkillGemBloodiedBlade', level: 10 },
+                  { id: 'Metadata/Items/Gem/SupportGemMartialTempo', level: 10 },
+                ],
+              }],
+            }],
+          },
+          equipment: { active: 0, variants: [{ name: 'Set 1', items: {} }] },
+        }],
+        items: {},
+      }),
+    });
+
+    expect(build.mainSkillGroupId).toBe('maxroll_skills_0_0');
+    const squireGroup = build.skills.find(group => group.gems.some(g => g.gemId === 'poe2_summonsquire'));
+    expect(squireGroup).toMatchObject({
+      id: 'sg_grant_maxroll_skills_0_0',
+      label: 'Summon Squire',
+      enabled: true,
+      source: 'Ascendancy:Esteemed Mentor',
+      weaponSets: [1, 2, 3],
+      gems: [{ gemId: 'poe2_summonsquire', level: 20, quality: 0, enabled: true, fromItem: true }],
+    });
+
+    const xml = buildToPobXml(build);
+    expect(xml).toContain('source="Ascendancy:Esteemed Mentor"');
+    const restored = xmlToBuild(xml);
+    expect(restored.skills.some(group => group.gems.some(g => g.gemId === 'poe2_summonsquire'))).toBe(true);
+
+    const explicitBuild = parseMaxrollPoe2Planner({
+      id: 'asc_grant_dedup',
+      name: 'Knight Squire Explicit',
+      data: JSON.stringify({
+        activeProfile: 0,
+        profiles: [{
+          name: 'Act 2',
+          class: 'StrDexFour',
+          ascendancy: 'Duelist2',
+          level: 30,
+          passives: { active: 0, variants: [{ name: 'Step 1', history: [110, 203] }] },
+          skills: {
+            active: 0,
+            steps: [{
+              name: 'Default',
+              skills: [{ gems: [{ id: 'Metadata/Items/Gems/SkillGemAscendancySquireCompanion', level: 12 }] }],
+            }],
+          },
+          equipment: { active: 0, variants: [{ name: 'Set 1', items: {} }] },
+        }],
+        items: {},
+      }),
+    });
+    expect(explicitBuild.skills.filter(group => group.gems.some(g => g.gemId === 'poe2_summonsquire'))).toHaveLength(1);
   });
 });
