@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.9.15",
+    "date": "2026-12-13",
+    "notes": {
+      "zh-CN": [
+        "修复 PoE 2 1.0 Maxroll Planner 构筑导入在装备包含空符文孔时解析报错的问题：导入时自动跳过空孔并准确保留装备总孔数与已镶嵌符文／魂核数量，确保各类 Maxroll 1.0 构筑一键稳定导入。",
+        "优化 PoE 2 1.0 Maxroll Planner 构筑的升华授予技能导入：自动识别并关联已分配升华天赋授予的技能（如骑士升华「召唤侍从」等），并保留武器组生效范围且避免与已有技能组重复。"
+      ],
+      "zh-TW": [
+        "修復 PoE 2 1.0 Maxroll Planner 流派匯入於裝備包含空符文插槽時解析失敗的問題：匯入時自動略過空插槽並準確保留裝備總插槽數與已鑲嵌符文／靈魂核心數量，確保各類 Maxroll 1.0 流派一鍵穩定匯入。",
+        "最佳化 PoE 2 1.0 Maxroll Planner 流派的昇華賦予技能匯入：自動識別並關聯已配置昇華天賦賦予的技能（如騎士昇華「召喚侍從」等），並保留武器組生效範圍且避免與現有技能組重複。"
+      ],
+      "en": [
+        "Fixed PoE 2 1.0 Maxroll Planner imports failing when equipped items contain empty rune sockets: empty sockets are now skipped safely while preserving total socket count and filled rune/soul core counts across all Maxroll 1.0 builds.",
+        "Improved PoE 2 1.0 Maxroll Planner ascendancy-granted skill importing: automatically discovers and links skills granted by allocated ascendancy passives (such as Knight's Summon Squire), preserving weapon-set membership without duplicating existing skill groups."
+      ]
+    }
+  },
+  {
     "version": "0.9.14",
     "date": "2026-12-13",
     "notes": {
