@@ -547,6 +547,12 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
           (isTrapSkill ? skillDb.sum('INC', 'TrapThrowingSpeed', speedQueryFlags, kwFlags) : 0)) +
     specialSkillDmg.hitRateIncPct;
   const isPoe2Flicker = build.game === 'poe2' && activeNameLower === 'flicker strike';
+  const additionalFlickerStrikes = isPoe2Flicker
+    ? Math.max(0, skillDb.sum('BASE', 'AdditionalFlickersPerPowerCharge', flags, kwFlags))
+    : 0;
+  const flickerSeqSpeedMult = additionalFlickerStrikes > 0
+    ? (1 + additionalFlickerStrikes) / (1 + additionalFlickerStrikes / 3.85)
+    : 1;
   // Wilma redirects increases/reductions, not more/less cast-speed multipliers.
   const speedMoreQueryFlags = build.game === 'poe1' ? baseSpeedQueryFlags : speedQueryFlags;
   const skillTimeDiv = isAttack
@@ -560,9 +566,9 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
         : (skillDb.more('Speed', speedMoreQueryFlags, kwFlags) / skillTimeDiv) *
           (isMineSkill ? skillDb.more('MineLayingSpeed', speedQueryFlags, kwFlags) : 1) *
           (isTrapSkill ? skillDb.more('TrapThrowingSpeed', speedQueryFlags, kwFlags) : 1)) *
-    (isPoe2Flicker ? 1 : specialSkillDmg.hitRateMoreMult);
+    (isPoe2Flicker ? flickerSeqSpeedMult : specialSkillDmg.hitRateMoreMult);
   const combinedSpeedMult =
-    build.game === 'poe2'
+    build.game === 'poe2' && !isPoe2Flicker
       ? Math.round(Math.max(0.05, 1 + speedInc / 100) * speedMore * 100) / 100
       : Math.max(0.05, 1 + speedInc / 100) * speedMore;
   const extraTotalAttackTime = isAttack ? Math.max(0, skillDb.sum('BASE', 'TotalAttackTime', flags, kwFlags)) : 0;

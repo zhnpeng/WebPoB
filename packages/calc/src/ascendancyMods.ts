@@ -45,6 +45,8 @@ export interface AscendancyPreContext {
   masteryCount?: number;
   /** Connected support gem colors on main skill (for PoE 2 Gemling Legionnaire). */
   mainSkillSupportColors?: AscendancySupportColors;
+  /** Enabled support gem colors across all skill groups (for PoE 2 Gem Studded). */
+  allEnabledSupportColors?: AscendancySupportColors;
   /** Number of active summoned golems (for Elementalist Liege of the Primordial). */
   activeGolemCount?: number;
 }
@@ -304,6 +306,7 @@ export function applyPreStatAscendancyMechanics(input: AscendancyPreContext): vo
       input.mainSkillSupportColors,
       input.bodyArmourRarity,
       input.connectedNotableCount,
+      input.allEnabledSupportColors,
     );
   } else {
     applyPoe1PreStatAscendancies(

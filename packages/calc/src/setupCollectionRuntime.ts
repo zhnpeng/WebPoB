@@ -1064,6 +1064,18 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       else if (gd.color === 'blue') mainSupportColors.blue++;
     }
   }
+  const allEnabledSupportColors = { red: 0, green: 0, blue: 0 };
+  for (const group of build.skills) {
+    if (!group.enabled) continue;
+    for (const gm of group.gems) {
+      if (!gm.enabled) continue;
+      const gd = getGemById(build.game, gm.gemId);
+      if (!gd || gd.category !== 'support') continue;
+      if (gd.color === 'red') allEnabledSupportColors.red++;
+      else if (gd.color === 'green') allEnabledSupportColors.green++;
+      else if (gd.color === 'blue') allEnabledSupportColors.blue++;
+    }
+  }
   const smithMasterworkNode = allAllocatedNodeDefs.find(
     (n) => n.name.en.trim().toLowerCase() === "smith's masterwork",
   );
@@ -1093,6 +1105,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     bodyArmourRarity,
     connectedNotableCount,
     mainSkillSupportColors: mainSupportColors,
+    allEnabledSupportColors,
     activeAuraCount: 0,
     masteryCount: 0,
   });

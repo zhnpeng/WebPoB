@@ -159,6 +159,7 @@ export function applyPoe2PreStatAscendancies(
   supportColors?: AscendancySupportColors,
   bodyArmourRarity?: ItemRarity,
   connectedNotableCount?: number,
+  allEnabledSupportColors?: AscendancySupportColors,
 ): void {
   // --- PoE 2 Invoker ---
   const leadMe = nodes.get('lead me through grace...');
@@ -372,19 +373,31 @@ export function applyPoe2PreStatAscendancies(
   if (nodes.has('gem studded')) {
     const src = 'Ascendancy: Gem Studded';
     addMod(db, 'GemStudded', 'FLAG', true, src);
-    const red = Math.max(0, supportColors?.red ?? 0);
-    const green = Math.max(0, supportColors?.green ?? 0);
-    const blue = Math.max(0, supportColors?.blue ?? 0);
-    const maxCount = Math.max(red, green, blue);
-    if (maxCount > 0) {
-      if (red === maxCount) {
-        addMod(db, 'NoExtraDamageFromCrits', 'FLAG', true, src);
-      }
-      if (blue === maxCount) {
-        addMod(db, 'SkillCost', 'MORE', -30, src);
-      }
-      if (green === maxCount) {
-        addMod(db, 'MoveSpeedPenaltyWhileUsingSkills', 'MORE', -40, src);
+    const parsedGemStuddedMods = db.entriesByPrefix('').some(([, mods]) => mods.some((mod) =>
+      /gem studded|30996/i.test(mod.source) && mod.tags?.some((tag) =>
+        tag.type === 'Condition' && /^MostNumerous(?:Red|Green|Blue)SocketedSupports$/.test(tag.var)),
+    ));
+    if (!parsedGemStuddedMods) {
+      const colors = allEnabledSupportColors ?? supportColors;
+      const red = Math.max(0, colors?.red ?? 0);
+      const green = Math.max(0, colors?.green ?? 0);
+      const blue = Math.max(0, colors?.blue ?? 0);
+      const maxCount = Math.max(red, green, blue);
+      if (maxCount > 0) {
+        const condition = (color: string) => ({ type: 'Condition' as const, var: `MostNumerous${color}SocketedSupports` });
+        if (red === maxCount) {
+          db.setCondition('MostNumerousRedSocketedSupports', true);
+          db.addMod({ name: 'NoExtraDamageFromCrits', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: src, tags: [condition('Red')] });
+          db.addMod({ name: 'ReduceCritExtraDamage', type: 'BASE', value: 100, flags: 0, keywordFlags: 0, source: src, tags: [condition('Red')] });
+        }
+        if (blue === maxCount) {
+          db.setCondition('MostNumerousBlueSocketedSupports', true);
+          db.addMod({ name: 'Cost', type: 'MORE', value: -30, flags: 0, keywordFlags: 0, source: src, tags: [condition('Blue')] });
+        }
+        if (green === maxCount) {
+          db.setCondition('MostNumerousGreenSocketedSupports', true);
+          db.addMod({ name: 'MovementSpeedPenalty', type: 'MORE', value: -40, flags: 0, keywordFlags: 0, source: src, tags: [condition('Green')] });
+        }
       }
     }
   }
