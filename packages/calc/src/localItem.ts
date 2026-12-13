@@ -267,14 +267,14 @@ function tryConsumeLocalWeaponMod(
     return true;
   }
 
-  m = line.match(/^(\d+)% (increased|reduced) Physical Damage$/i);
+  m = line.match(/^(\d+(?:\.\d+)?)% (increased|reduced) Physical Damage$/i);
   if (m) {
     const s = m[2]!.toLowerCase() === 'reduced' ? -1 : 1;
     acc.incPhys += s * Number(m[1]);
     return true;
   }
 
-  m = line.match(/^(\d+)% (increased|reduced) Attack Speed$/i);
+  m = line.match(/^(\d+(?:\.\d+)?)% (increased|reduced) Attack Speed$/i);
   if (m) {
     const s = m[2]!.toLowerCase() === 'reduced' ? -1 : 1;
     acc.incAttackSpeed += s * Number(m[1]);
@@ -282,7 +282,7 @@ function tryConsumeLocalWeaponMod(
   }
 
   // Local Crit Chance: "X% increased Critical Strike Chance" (NOT "Global" / "for Spells")
-  m = line.match(/^(\d+)% (increased|reduced) Critical (?:Strike|Hit) Chance$/i);
+  m = line.match(/^(\d+(?:\.\d+)?)% (increased|reduced) Critical (?:Strike|Hit) Chance$/i);
   if (m) {
     const s = m[2]!.toLowerCase() === 'reduced' ? -1 : 1;
     acc.incCrit += s * Number(m[1]);
