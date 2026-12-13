@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.16",
+    "date": "2026-12-13",
+    "notes": {
+      "zh-CN": [
+        "修复一批 PoE 2 1.0 传奇装备的进攻、防御与词缀计算：「占星师」正确豁免护甲移速惩罚；「卫道之袍」奉献增益效果正确加成灵之奉献与痛苦奉献；「灵魂甲胄」战旗光环强度在 PoE 2 生效；「幻梦曲」65% 生命药剂回复总降与药剂限制正确作用于守护（Guard）；「黑焰」点燃转混沌与凋零火焰击中增伤生效；「救赎」手雷冷却回复率限定手雷技能不再泄漏至其他技能；同步支持「血棘」必流血、「灭世」物理附加全元素、「哨望」零物理伤害、「怨怒塔矛」物理击中幸运、「双生视界」雨系投射物、「冥使之琴」额外投射物几率与「奉圣庇护所」临时召唤物上限。",
+        "补齐并修正 PoE 2 1.0 传奇词库与珠宝工坊：新增全部 6 件魔符传奇（「帝王之怒」「决恨花簇」等），清理「欧罗什的决心」已退役旧版词缀，修正「渡鸦之群」授予技能「鸦群密谋（Spiralling Conspiracy）」拼写并兼容旧构筑，将「浮华」词缀范围与珠宝工坊滑块更新至 1.0 的 13–127%（默认 70%），并补齐「烈阳残片」「无生之辱」「夜临」「法师之血」的现行可选变体及部分传奇词缀中文显示。",
+        "优化左侧属性栏布局与平均伤害标签：移除主技能卡片中冗余的主技能下拉框及独立悬浮按钮，改为直接点击防御面板中的生命、能量护盾、魔力与有效血池行查看构成明细；蓄力／单次结算类技能（如「充能挥砍」）顶部主指标正确显示为「平均伤害」而非「总 DPS」。"
+      ],
+      "zh-TW": [
+        "修復一批 PoE 2 1.0 傳奇裝備的進攻、防禦與詞綴計算：「觀鳥者」正確豁免護甲移速懲罰；「衛道之袍」奉獻增益效果正確加成靈魂獻祭與痛苦奉獻；「災難臨頭」戰旗光環強度於 PoE 2 生效；「綺夢」65% 生命藥劑回復總降與藥劑限制正確作用於守護（Guard）；「黯炎」點燃轉混沌與凋零火焰擊中增傷生效；「救贖」手榴彈冷卻回復率限定手榴彈技能不再洩漏至其他技能；同步支援「血棘」必流血、「滅世」物理附加全元素、「哨兵」零物理傷害、「怒火之塔」物理擊中幸運、「雙重視界」雨系投射物、「冥使之琴」額外投射物機率與「神聖殿堂」臨時召喚物上限。",
+        "補齊並修正 PoE 2 1.0 傳奇詞庫與珠寶工坊：新增全部 6 件魔符傳奇（「帝王之怒」「決恨花簇」等），清理「奧爾羅斯的決心」已退役舊版詞綴，修正「渡鴉集束」賦予技能「邪鴉旋纏（Spiralling Conspiracy）」拼寫並相容舊流派，將「浮華」詞綴範圍與珠寶工坊滑桿更新至 1.0 的 13–127%（預設 70%），並補齊「烈日碎片」「不敗亡者」「夜惡降臨」「魔血」的現行可選變體及部分傳奇詞綴繁中顯示。",
+        "最佳化左側屬性欄版面與平均傷害標籤：移除主技能卡片中冗餘的主技能下拉選單與獨立懸浮按鈕，改為直接點擊防禦面板中的生命、能量護盾、魔力與有效血池列查看構成明細；蓄力／單次結算類技能（如「充能揮砍」）頂部主指標正確顯示為「平均傷害」而非「總 DPS」。"
+      ],
+      "en": [
+        "Fixed PoE 2 1.0 unique item mechanics and modifier scoping: The Auspex now ignores armour movement penalties; Cloak of Defiance scales Soul Offering and Pain Offering without leaking globally; The Coming Calamity scales PoE 2 Banner aura magnitudes; Reverie applies its 65% less Life Flask recovery and flask restrictions to Guard; Blackflame converts Ignite to Chaos and applies player Withered to Fire Hits; Redemption scopes Grenade cooldown recovery strictly to Grenade skills; added support for The Blood Thorn, Doomfletch, The Sentry, Spire of Ire, Double Vision, Death's Harp, and Sacrosanctum.",
+        "Updated PoE 2 1.0 unique catalog, variants, and Jewel Workshop: added all 6 Animal Talisman uniques (Fury of the King, Spiteful Floret, etc.), removed retired version mods from Olroth's Resolve, fixed The Raven's Flock granted skill spelling (Spiralling Conspiracy) with legacy alias support, updated The Adorned roll range and Jewel Workshop bounds to 13–127% (default 70%), restored selectable variants for Sunsplinter, Morior Invictus, Darkness Enthroned, and Mageblood, and fixed missing Chinese stat translations.",
+        "Streamlined the Sidebar layout and primary damage label: removed the redundant main-skill dropdown and floating inspect pills in favor of clicking Life, Energy Shield, Mana, and EHP directly in the Defence card, and switched the headline metric label to Average Damage for single-hit/average-damage skills such as Charged Slash."
+      ]
+    }
+  },
+  {
     "version": "0.9.15",
     "date": "2026-12-13",
     "notes": {

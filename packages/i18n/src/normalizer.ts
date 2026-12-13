@@ -4318,7 +4318,7 @@ export const POE2_JEWEL_SKILLS: ReadonlyArray<readonly [string, string, string]>
   ["Spell Totem", "法术图腾", "法術圖騰"],
   ["Spellslinger", "法术节魔", "拋法者"],
   ["Spiral Volley", "螺旋齐射", "螺旋之弦"],
-  ["Spiraling Conspiracy", "鸦群密谋", "邪鴉旋纏"],
+  ["Spiralling Conspiracy", "鸦群密谋", "邪鴉旋纏"],
   ["Spirit Vessel", "灵魂容器", "靈魂容器"],
   ["Staggering Palm", "惊风掌", "撼敵之掌"],
   ["Stampede", "奔踏", "踐踏"],
