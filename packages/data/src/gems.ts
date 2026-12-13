@@ -758,6 +758,8 @@ export const POE2_GEMS: GemDefinition[] = [
  * directly to canonical `poe2-gems.json` IDs (matching upstream PoB 2 `Data/Gems.lua` remaps).
  */
 const POE2_LEGACY_GEM_ALIASES: Readonly<Record<string, string>> = {
+  'spiralling conspiracy': 'poe2_spiralingconspiracy',
+  'spiraling conspiracy': 'poe2_spiralingconspiracy',
   // Martial Tempo / Faster Attack -> Rapid Attacks I-III
   'martial tempo': 'poe2_rapidattackssupport',
   'martial tempo i': 'poe2_rapidattackssupport',

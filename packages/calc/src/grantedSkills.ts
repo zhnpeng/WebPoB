@@ -8,7 +8,7 @@ import { hasPoe2ProsperosCoins } from './poe2/prosperosCoins.js';
 import { hasPoe2AdditionalWeaponSet } from './poe2/weaponSets.js';
 import { isVariantActiveForItem, isProsperoCoinSlot, getAllWeaponSetNodeIds, getWeaponSetNodeIds, isSlotActiveForWeaponSet, getWeaponSetForSlot, ALL_WEAPON_SETS } from '@webpob/core';
 import type { Build, EquipmentSlotId, GemDefinition, LocalizedText, SkillGroup, WeaponSetId } from '@webpob/core';
-import { areNodeUnlockConstraintsMet, getSelectedPassiveVariantEffect, resolvePassiveUnlockSet, getBaseItemStats, getGemsForGame, getTreeForGame, resolveGemFromPobRef, resolveCanonicalPassiveNodeId, resolvePassiveNodeForClass } from '@webpob/data';
+import { areNodeUnlockConstraintsMet, getSelectedPassiveVariantEffect, resolvePassiveUnlockSet, getBaseItemStats, getGemById, getGemsForGame, getTreeForGame, resolveGemFromPobRef, resolveCanonicalPassiveNodeId, resolvePassiveNodeForClass } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { isPoe2Pre1Tree } from '@webpob/data';
 import { resolveActiveTreeReachability } from './alternateClassStart.js';
@@ -105,7 +105,7 @@ function parseGrantedSkillLine(rawLine: string): { skillName: string; level: num
 }
 
 function resolveGrantedGem(game: Build['game'], skillName: string): GemDefinition | undefined {
-  const direct = resolveGemFromPobRef(game, { nameSpec: skillName });
+  const direct = resolveGemFromPobRef(game, { nameSpec: skillName }) ?? getGemById(game, skillName);
   if (direct && direct.category !== 'support') return direct;
   const lower = skillName.trim().toLowerCase();
   return getGemsForGame(game).find(

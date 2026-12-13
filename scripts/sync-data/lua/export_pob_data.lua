@@ -880,6 +880,7 @@ if outUniquesPath then
     spear = "Weapon 1",
     staff = "Weapon 1",
     sword = "Weapon 1",
+    talisman = "Weapon 1",
     wand = "Weapon 1",
   }
 
@@ -891,7 +892,9 @@ if outUniquesPath then
       local isFloat = a:find("%.") or b:find("%.")
       local mid = (na + nb) / 2
       if not isFloat then return tostring(math.floor(mid)) end
-      return tostring(math.floor(mid * 10 + 0.5) / 10)
+      local precision = math.max(#(a:match("%.(%d+)") or ""), #(b:match("%.(%d+)") or ""))
+      local scale = 10 ^ precision
+      return tostring(math.floor(mid * scale + 0.5) / scale)
     end)
     return s
   end
@@ -901,6 +904,15 @@ if outUniquesPath then
     if not varSpec then return true end
     for num in varSpec:gmatch("%d+") do
       if tonumber(num) == targetVar then return true end
+    end
+    return false
+  end
+
+  local function versionMatches(line, targetVer)
+    local verSpec = line:match("{version:([^}]+)}")
+    if not verSpec then return true end
+    for num in verSpec:gmatch("%d+") do
+      if tonumber(num) == targetVer then return true end
     end
     return false
   end
@@ -930,12 +942,28 @@ if outUniquesPath then
           if #t > 0 then table.insert(lines, t) end
         end
         if #lines >= 2 then
-          -- Count variants; pick last variant ("Current")
-          local variantCount = 0
+          -- Versions and functional variants are independent selection axes.
+          local variantCount, versionCount = 0, 0
+          local selectedVariants = {}
           for _, l in ipairs(lines) do
             if l:match("^Variant:") then variantCount = variantCount + 1 end
+            if l:match("^Version:") then versionCount = versionCount + 1 end
+            if isPoe2 and l:match("^Selected.*Variant.*:") then
+              for num in l:match(":%s*(.+)$"):gmatch("%d+") do
+                table.insert(selectedVariants, tonumber(num))
+              end
+            end
           end
           local pickVar = variantCount > 0 and variantCount or 1
+          local pickVer = versionCount > 0 and versionCount or 1
+          local function selectedLineMatches(line)
+            if not versionMatches(line, pickVer) then return false end
+            if #selectedVariants == 0 then return variantMatches(line, pickVar) end
+            for _, selected in ipairs(selectedVariants) do
+              if variantMatches(line, selected) then return true end
+            end
+            return false
+          end
           local name = stripTags(lines[1])
           local baseName = nil
           local sockets = nil
@@ -947,18 +975,19 @@ if outUniquesPath then
             local strippedLine = stripTags(l)
             local socketVal = strippedLine:match("^Sockets:%s*(.+)$")
             local isMeta = l:match("^Variant:") or l:match("^Version:") or l:match("^League:") or l:match("^Source:") or l:match("^Requires") or l:match("^Selected") or l:match("^Has Alt") or l:match("^Upgrade") or l:match("^LevelReq:") or socketVal ~= nil or l:match("^Limited") or l:match("^Radius:") or l:match("^Item Level:") or l:match("^Quality:") or l == "Corrupted" or l == "Elder Item" or l == "Shaper Item" or l == "Historic" or l == "Synthesised Item" or l == "Fractured Item" or l == "Mirrored" or l == "Searing Exarch Item" or l == "Eater of Worlds Item" or l == "Crusader Item" or l == "Hunter Item" or l == "Redeemer Item" or l == "Warlord Item" or l:match("^Implicit Modifier") or l:match("^Prefix Modifier") or l:match("^Suffix Modifier")
-            if socketVal and variantMatches(l, pickVar) then
+            if l:match("^Allow Duplicate Variants:") then isMeta = true end
+            if socketVal and selectedLineMatches(l) then
               sockets = socketVal:match("^%s*(.-)%s*$")
             elseif l:match("^Implicits:%s*(%d+)") then
               impCount = tonumber(l:match("^Implicits:%s*(%d+)")) or 0
               inMods = true
             elseif not baseName and not isMeta then
-              if variantMatches(l, pickVar) then
+              if selectedLineMatches(l) then
                 baseName = stripTags(l)
               end
             elseif baseName and not isMeta then
               inMods = true
-              if variantMatches(l, pickVar) then
+              if selectedLineMatches(l) then
                 local clean = resolveRollMidpoint(stripTags(l))
                 local isCleanedMeta = clean == "Corrupted" or clean == "Elder Item" or clean == "Shaper Item" or clean == "Historic" or clean == "Synthesised Item" or clean == "Fractured Item" or clean == "Mirrored" or clean == "Searing Exarch Item" or clean == "Eater of Worlds Item" or clean == "Crusader Item" or clean == "Hunter Item" or clean == "Redeemer Item" or clean == "Warlord Item" or clean:match("^Version:")
                 if #clean > 0 and not isCleanedMeta then table.insert(modLines, clean) end
