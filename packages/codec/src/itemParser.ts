@@ -17,6 +17,15 @@ export interface ParseItemOptions {
   variantAlts?: number[];
 }
 
+const UNSCALABLE_VALUE_SUFFIX = /\s*[—–]\s*(?:Unscalable Value|无法缩放的数值|無法縮放的數值)\s*$/i;
+const GRANTED_SKILL_LINE = /^(?:Grants\s+Skill|获得技能|獲得技能|赋予技能|賦予技能)\s*[:：]/i;
+
+// Clipboard flavour has no marker of its own. Only discard a later prose section
+// after modifiers have started; never use calculation support to filter affixes.
+function isClipboardFlavourSection(section: readonly string[]): boolean {
+  return section.every(line => !/[\d%+]|\b(?:You|Your|Grants?|Gain|Cannot|Can|Skills?|Hits?|Damage|Converts?|Socketed|Allocates|Has|Have|Counts|Always|Never|Immune|Unaffected)\b|技能|伤害|傷害|获得|獲得|无法|無法|不能|可以|抗性/i.test(line));
+}
+
 /** Recover a bounded multiset of augments from the totals on a game clipboard item. */
 function inferPastedPoe2Runes(baseName: string, socketCount: number, runeLines: string[], mods: string[]): string[] {
   const dataset = getPoe2RunesData() as import('@webpob/core').Poe2RunesDataset | null;
@@ -716,7 +725,7 @@ export function parseItemText(
       continue;
     }
 
-    // Ignore flavour text (lines without digits and without known flag keywords)
+    // Preserve section boundaries here; clipboard flavour is handled after grouping.
     const isImplicitTag = /\((?:implicit|enchant|rune)\)|（(?:基底|固有|附魔|符文)）/i.test(line);
 
     if (afterImplicitsMarker && implicitCountHint !== null) {
@@ -869,7 +878,8 @@ export function parseItemText(
     if (isRuneLine(rawLine)) {
       runeImplicitsCount++;
     }
-    rawLine = rawLine.replace(/\s*[—–]\s*Unscalable Value\s*$/i, '');
+    const isUnscalable = /\{unscalable\}|\bunscalable value\b/i.test(rawLine) || UNSCALABLE_VALUE_SUFFIX.test(rawLine);
+    rawLine = rawLine.replace(UNSCALABLE_VALUE_SUFFIX, '');
     const inlineRanges = parseModLineRangeTag(rawLine);
     const modRangeOverride =
       inlineRanges ?? (rawModIndex !== undefined ? modRanges.get(rawModIndex) : undefined);
@@ -880,7 +890,6 @@ export function parseItemText(
     // - When a Catalyst-tagged trade-exported line has NO `(min-max)` ranges, scale its numeric
     //   values while still skipping non-scalable divisors/limits/durations (`per N`, `every N`,
     //   `up to N`, `for N seconds`, etc.).
-    const isUnscalable = /\{unscalable\}|\bunscalable value\b/i.test(rawLine);
     const hasExplicitRange = /\(-?\d+(?:\.\d+)?--?\d+(?:\.\d+)?\)/.test(rawLine);
     const corruptedRangeMatch = rawLine.match(/\{corruptedRange:([+-]?\d+(?:\.\d+)?)\}/i);
     const corruptedRangeScalar = corruptedRangeMatch ? Number(corruptedRangeMatch[1]) : 1;
@@ -1044,7 +1053,12 @@ export function parseItemText(
     const nonEmptySections = rawCollectedSections
       .map((sec) => {
         const out: string[] = [];
-        for (const rawLine of mergeWrappedModLines(sec)) {
+        // Advanced copies put modifier metadata on standalone lines. Those lines
+        // must not affect section classification or wrapped-line joining.
+        const sectionLines = game === 'poe2' && hasSeparators
+          ? sec.filter(line => line.replace(/\{[^}]+\}/g, '').trim())
+          : sec;
+        for (const rawLine of mergeWrappedModLines(sectionLines)) {
           const normalized = resolveAndNormalizeModLine(rawLine, modIdx++);
           if (!normalized) continue;
           const count = getDuplicateVariantRepeatCount(rawLine);
@@ -1053,7 +1067,30 @@ export function parseItemText(
         return out;
       })
       .filter((s) => s.length > 0);
-    if (nonEmptySections.length >= 2 && implicits.length === 0) {
+    if (game === 'poe2' && hasSeparators) {
+      let explicitStarted = false;
+      for (let i = 0; i < nonEmptySections.length; i++) {
+        const section = nonEmptySections[i]!;
+        if (!explicitStarted && section.every(line => GRANTED_SKILL_LINE.test(line))) {
+          // Sceptre Spirit and rune implicits may already exist. A dedicated
+          // skill section is still implicit; a mixed section stays explicit.
+          implicits.push(...section);
+        } else if (explicitStarted && isClipboardFlavourSection(section)) {
+          continue;
+        } else if (
+          !explicitStarted && implicits.length === 0 && i === 0 && section.length <= 2 &&
+          nonEmptySections[i + 1] && !isClipboardFlavourSection(nonEmptySections[i + 1]!) &&
+          !section.some(line => GRANTED_SKILL_LINE.test(line))
+        ) {
+          // Retain the existing untagged implicit-section heuristic, but do not
+          // mistake a lone explicit followed by flavour for an implicit.
+          implicits.push(...section);
+        } else {
+          explicits.push(...section);
+          explicitStarted = true;
+        }
+      }
+    } else if (nonEmptySections.length >= 2 && implicits.length === 0) {
       // Heuristic: if first mod section has <= 2 lines, treat as implicits and last as explicits
       if (nonEmptySections[0]!.length <= 2) {
         implicits.push(...nonEmptySections[0]!);
@@ -1237,7 +1274,7 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
     // PoB rebuilds Bonded rune modifiers from Rune headers instead of parsing
     // the display prefix as an unconditional modifier.
     if (game === 'poe2' && safeRunes.length > 0 && /^(?:\{[^}]+\})*Bonded:/i.test(raw) && !/\{rune\}/i.test(tags)) tags += '{rune}';
-    const body = raw.replace(/\{[^}]+\}/g, '');
+    const body = raw.replace(/\{[^}]+\}/g, '').replace(UNSCALABLE_VALUE_SUFFIX, '');
     const normalized = game === 'poe2'
       ? normalizeStatLineToPoe2En(tags + body, { item: true })
       : normalizeStatLineToEn(raw).split(/\r?\n/).map(line => tags + line).join('\n');
@@ -1358,5 +1395,6 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
   for (const exp of canonicalExplicits) {
     lines.push(exp);
   }
+  if (game === 'poe2' && item.corrupted) lines.push('Corrupted');
   return lines.join('\n');
 }
