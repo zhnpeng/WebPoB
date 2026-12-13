@@ -70,13 +70,14 @@ describe('official PoE 2 1.0 Simplified Chinese names', () => {
 });
 
 describe('PoE 2 switchable class-option shadow deduplication (Issues #4/#5)', () => {
-  it('marks all same-coordinate class-option shadow nodes across PoE 2 0_1–0_5 with zero visible coordinate overlaps and keeps PoE 1 untouched', () => {
+  it('marks all same-coordinate class-option shadow nodes across PoE 2 0_1–1_0 with zero visible coordinate overlaps and keeps PoE 1 untouched', () => {
     const expectedPoe2Shadows: Array<[string, number]> = [
       ['poe2-tree-0_1.json', 20],
       ['poe2-tree-0_2.json', 38],
       ['poe2-tree-0_3.json', 61],
       ['poe2-tree-0_4.json', 72],
       ['poe2-tree-0_5.json', 72],
+      ['poe2-tree-1_0.json', 13],
     ];
 
     for (const [file, expectedCount] of expectedPoe2Shadows) {
@@ -187,7 +188,8 @@ describe('PoE 2 switchable class-option shadow deduplication (Issues #4/#5)', ()
     const abyssal2516 = resolvePassiveNodeForClass(n2516, 'poe2', 'Witch', 'Abyssal Lich');
     expect(abyssal2516.name.en).toBe('Steward of Kulemak');
     expect(abyssal2516.statsZh?.[0]).toContain('深渊幻象');
-    expect(abyssal2516.name.zhTw).toBeUndefined();
+    expect(abyssal2516.name.zhTw).toBe('庫勒馬克的管家');
+    // The legacy option has one stat; the 1.0 overlay has two and must not replace it.
     expect(abyssal2516.statsZhTw).toBeUndefined();
 
     // 5. Verify zero class-option statsZh lines retain raw PoE 2 [Key|Display] markup or "该装备" prefix
@@ -204,11 +206,11 @@ describe('PoE 2 switchable class-option shadow deduplication (Issues #4/#5)', ()
 });
 
 describe('explicit PoE 2 1.0 class-option locales', () => {
-  it('projects all 89 nodes with their complete native CN/TW names and stats', () => {
+  it('projects all 102 nodes with their complete native CN/TW names and stats', () => {
     const payload = loadJson<CompactTreePayload>('poe2-tree-1_0.json');
     const tree = hydrateCompactTree(payload);
     const options = payload.nodes.filter(node => node.co);
-    expect(options).toHaveLength(89);
+    expect(options).toHaveLength(102);
     for (const node of options) {
       for (const [cls, option] of Object.entries(node.co!)) {
         const projected = resolvePassiveNodeForClass(tree.nodes[node.id]!, 'poe2', cls, cls);
@@ -255,5 +257,120 @@ describe('explicit PoE 2 1.0 class-option locales', () => {
     const tree = hydrateCompactTree(payload);
     const projected = resolvePassiveNodeForClass(tree.nodes[5777]!, 'poe2', 'Druid');
     expect(projected.statsZh).toEqual(['护甲提高 16%', '闪避值提高 15%']);
+  });
+});
+
+describe('PoE 2 1.0 Abyssal Lich replacements', () => {
+  const replacements = [
+    [2516, 11705, 'Steward of Kulemak'],
+    [2877, 36863, 'Unwilling Offering'],
+    [2995, 12474, 'Energy Shield if Consumed Power Charge'],
+    [8611, 28740, 'Curse Area'],
+    [20772, 15028, 'Minion Duration'],
+    [23352, 390, 'Rupture the Flesh'],
+    [26085, 41162, 'Umbral Well'],
+    [33141, 30732, 'Life'],
+    [36696, 31398, 'Life'],
+    [39241, 59609, 'Energy Shield'],
+    [51142, 15373, 'Minion Reservation Efficiency'],
+    [58751, 35941, 'Energy Shield'],
+    [62797, 11965, 'Curse Area'],
+  ] as const;
+
+  it('links every replacement to its primary without adding graph edges or replacing the six shared nodes', () => {
+    const tree = hydrateCompactTree(loadJson<CompactTreePayload>('poe2-tree-1_0.json'));
+    const primaries = Object.values(tree.nodes).filter(node => node.classOptions?.['Abyssal Lich']);
+    expect(primaries.map(node => node.id).sort((a, b) => a - b)).toEqual(replacements.map(([id]) => id));
+    for (const [primaryId, shadowId, name] of replacements) {
+      const primary = tree.nodes[primaryId]!;
+      const shadow = tree.nodes[shadowId]!;
+      expect(primary.ascendancyId, String(primaryId)).toBe('Lich');
+      expect(primary.classOptions!['Abyssal Lich']!.shadowNodeId, String(primaryId)).toBe(shadowId);
+      expect(shadow, String(shadowId)).toMatchObject({
+        isClassOptionShadow: true,
+        shadowOfNodeId: primaryId,
+        ascendancyId: 'Abyssal Lich',
+        name: { en: name },
+        x: primary.x,
+        y: primary.y,
+        kind: primary.kind,
+        adjacent: [],
+      });
+      expect(resolveCanonicalPassiveNodeId(tree, shadowId)).toBe(primaryId);
+      expect(Object.values(tree.nodes).some(node => node.adjacent.includes(shadowId)), String(shadowId)).toBe(false);
+      const resolved = resolvePassiveNodeForClass(primary, 'poe2', 'Witch', 'Abyssal Lich');
+      expect(resolved.name.en, String(primaryId)).toBe(name);
+      expect(resolved.stats).toEqual(shadow.stats);
+      expect(resolved.statsZh).toEqual(shadow.statsZh);
+    }
+    for (const id of [59, 17788, 23710, 28431, 33570, 58932]) {
+      const node = tree.nodes[id]!;
+      expect(node.classOptions?.['Abyssal Lich'], String(id)).toBeUndefined();
+      expect(resolvePassiveNodeForClass(node, 'poe2', 'Witch', 'Abyssal Lich')).toBe(node);
+    }
+  });
+
+  it.each([
+    {
+      id: 2516,
+      lich: 'Price of Power',
+      name: { en: 'Steward of Kulemak', zh: '库勒马克的管家', zhTw: '庫勒馬克的管家' },
+      stats: [
+        'Damaging Spells consume a Power Charge if able to trigger Abyssal Apparition',
+        'Grants Skill: Abyssal Apparition',
+      ],
+      statsZh: ['伤害性法术可以消耗一个暴击球，使其触发深渊幻象', '赋予技能：深渊幻象'],
+      statsZhTw: ['傷害性法術可以消耗一顆暴擊球，以觸發深淵幻象', '賦予技能：深淵幻象'],
+    },
+    {
+      id: 26085,
+      lich: 'Necromantic Conduit',
+      name: { en: 'Umbral Well', zh: '幽影之井', zhTw: '幽影之井' },
+      stats: ['Skeletal Minions you would create instead grant you Umbral Souls for each Minion you would have created'],
+      statsZh: ['你本该创造的每个魔侍召唤生物改为每个召唤生物为你提供一层黑影灵魂'],
+      statsZhTw: ['你原本會創造的每個骷髏召喚物，改為賦予你一層黑影靈魂'],
+    },
+    {
+      id: 51142,
+      lich: 'Mana',
+      name: { en: 'Minion Reservation Efficiency', zh: '召唤生物保留效能', zhTw: '召喚物保留效用' },
+      stats: ['6% increased Reservation Efficiency of Minion Skills'],
+      statsZh: ['召唤生物技能的保留效能提高 6%'],
+      statsZhTw: ['增加6%召喚物技能的保留效用'],
+    },
+  ])('resolves $id in all three locales while preserving regular Lich', ({ id, lich, ...expected }) => {
+    const tree = hydrateCompactTree(loadJson<CompactTreePayload>('poe2-tree-1_0.json'));
+    const primary = tree.nodes[id]!;
+    expect(resolvePassiveNodeForClass(primary, 'poe2', 'Witch', 'Abyssal Lich')).toMatchObject(expected);
+    const regular = resolvePassiveNodeForClass(primary, 'poe2', 'Witch', 'Lich');
+    expect(regular).toBe(primary);
+    expect(regular.name.en).toBe(lich);
+  });
+
+  it('applies complete Traditional Chinese overlays to all 13 options and shadows', () => {
+    const tree = hydrateCompactTree(loadJson<CompactTreePayload>('poe2-tree-1_0.json'));
+    const overlay = loadJson<LocaleOverlayPack>('poe2-i18n-zh-TW.json');
+    registerLocaleOverlay('poe2', 'zh-TW', overlay);
+    // Clear the native option locales to prove the overlay itself supplies them.
+    for (const [primaryId] of replacements) {
+      const option = tree.nodes[primaryId]!.classOptions!['Abyssal Lich']!;
+      delete option.nameZhTw;
+      delete option.statsZhTw;
+    }
+    applyLocaleOverlayToTree(tree);
+    for (const [primaryId, shadowId] of replacements) {
+      const key = String(shadowId);
+      const resolved = resolvePassiveNodeForClass(tree.nodes[primaryId]!, 'poe2', 'Witch', 'Abyssal Lich');
+      expect(resolved.name.zhTw, key).toBe(overlay.nodes[key]);
+      expect(resolved.statsZhTw, key).toEqual(overlay.nodeStats[key]);
+      expect(tree.nodes[shadowId]!.name.zhTw, key).toBe(resolved.name.zhTw);
+      expect(tree.nodes[shadowId]!.statsZhTw, key).toEqual(resolved.statsZhTw);
+      expect(resolved.statsZhTw, key).toHaveLength(resolved.stats.length);
+      for (const localized of [resolved.name.zhTw!, ...resolved.statsZhTw!]) {
+        expect(localized, key).toMatch(/[\u3400-\u9fff]/);
+        expect(localized, key).not.toMatch(/[A-Za-z]|@\d|[\[\]{}|<>]/);
+        expect(localized, key).not.toMatch(/[赋术伤触发渊愿献护诅围唤续时敌击层灵]/);
+      }
+    }
   });
 });
