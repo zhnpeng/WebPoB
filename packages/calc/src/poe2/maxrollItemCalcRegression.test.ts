@@ -2,8 +2,10 @@ import fs from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { hydrateCompactTree, registerBaseItems, registerGemsData, registerTreeData } from '@webpob/data';
 import { buildToPobXml, parseMaxrollPoe2Planner, xmlToBuild } from '@webpob/codec';
+import { calculateBuild } from '../engine.js';
 import { discoverGrantedSkills, reconcileGrantedSkillGroups } from '../grantedSkills.js';
 import { resolveItemEffectiveStats } from '../localItem.js';
+import { countItemSockets } from './uniqueMechanicsPoe2.js';
 
 beforeAll(() => {
   const basesPath = new URL('../../../../apps/web/public/data/poe2-bases.json', import.meta.url);
@@ -283,5 +285,168 @@ describe('Maxroll PoE 2 Planner item calculation regressions', () => {
       },
     });
     expect(unallocated.skills.some(group => group.gems.some(g => g.gemId === 'poe2_summonsquire'))).toBe(false);
+  });
+
+  it('auto-links canonical Abyssal Lich node 2516 (Steward of Kulemak -> Abyssal Apparition) while keeping regular Lich clean', () => {
+    const abyssal = parseMaxrollPoe2Planner({
+      id: 'abyssal_lich_2516',
+      name: 'Abyssal Lich Canonical 2516',
+      data: JSON.stringify({
+        activeProfile: 0,
+        profiles: [{
+          name: 'Endgame',
+          ascendancy: 'Witch3b',
+          level: 90,
+          passives: { active: 0, variants: [{ name: 'Main', history: [2516] }] },
+          skills: { step: 0, steps: [{ name: 'Main', skills: [] }] },
+          equipment: { active: 0, variants: [{ name: 'Main', items: {} }] },
+        }],
+        items: {},
+      }),
+    });
+    expect(abyssal.classId).toBe('Witch');
+    expect(abyssal.ascendancyId).toBe('Abyssal Lich');
+    const apparition = abyssal.skills.find(group => group.gems.some(g => g.gemId === 'poe2_triggeredabyssalapparition'));
+    expect(apparition).toMatchObject({
+      source: 'Ascendancy:Steward of Kulemak',
+      weaponSets: [1, 2, 3],
+    });
+    const rtAbyssal = xmlToBuild(buildToPobXml(abyssal));
+    expect(rtAbyssal.skills.some(group => group.gems.some(g => g.gemId === 'poe2_triggeredabyssalapparition'))).toBe(true);
+
+    const regularLich = parseMaxrollPoe2Planner({
+      id: 'regular_lich_2516',
+      name: 'Regular Lich 2516',
+      data: JSON.stringify({
+        activeProfile: 0,
+        profiles: [{
+          name: 'Endgame',
+          ascendancy: 'Witch3',
+          level: 90,
+          passives: { active: 0, variants: [{ name: 'Main', history: [2516] }] },
+          skills: { step: 0, steps: [{ name: 'Main', skills: [] }] },
+          equipment: { active: 0, variants: [{ name: 'Main', items: {} }] },
+        }],
+        items: {},
+      }),
+    });
+    expect(regularLich.skills.some(group => group.gems.some(g => g.gemId === 'poe2_triggeredabyssalapparition'))).toBe(false);
+  });
+
+  it('derives ascendancy grants from the active tree even when tree and skill variant counts match with differing active indices', () => {
+    const activeTreeHasGrant = parseMaxrollPoe2Planner({
+      id: 'indep_active_1_step_0',
+      name: 'Independent Active Tree With Grant',
+      data: JSON.stringify({
+        activeProfile: 0,
+        profiles: [{
+          name: 'Main',
+          ascendancy: 'Knight',
+          level: 90,
+          passives: {
+            active: 1,
+            variants: [
+              { name: 'No squire', history: [] },
+              { name: 'Has squire', history: [15395, 52006] },
+            ],
+          },
+          skills: {
+            step: 0,
+            steps: [{ name: 'Current skills', skills: [] }, { name: 'Alternative skills', skills: [] }],
+          },
+          equipment: { active: 0, variants: [{ name: 'Main', items: {} }] },
+        }],
+        items: {},
+      }),
+    });
+    expect(activeTreeHasGrant.activeTreeSpecIndex).toBe(1);
+    expect(activeTreeHasGrant.activeSkillSetIndex).toBe(0);
+    expect(activeTreeHasGrant.skills.some(group => group.gems.some(g => g.gemId === 'poe2_summonsquire'))).toBe(true);
+    const rtWithGrant = xmlToBuild(buildToPobXml(activeTreeHasGrant));
+    expect(rtWithGrant.skills.some(group => group.gems.some(g => g.gemId === 'poe2_summonsquire'))).toBe(true);
+
+    const activeTreeNoGrant = parseMaxrollPoe2Planner({
+      id: 'indep_active_0_step_1',
+      name: 'Independent Active Tree Without Grant',
+      data: JSON.stringify({
+        activeProfile: 0,
+        profiles: [{
+          name: 'Main',
+          ascendancy: 'Knight',
+          level: 90,
+          passives: {
+            active: 0,
+            variants: [
+              { name: 'No squire', history: [] },
+              { name: 'Has squire', history: [15395, 52006] },
+            ],
+          },
+          skills: {
+            step: 1,
+            steps: [{ name: 'Old skills', skills: [] }, { name: 'Current skills', skills: [] }],
+          },
+          equipment: { active: 0, variants: [{ name: 'Main', items: {} }] },
+        }],
+        items: {},
+      }),
+    });
+    expect(activeTreeNoGrant.activeTreeSpecIndex).toBe(0);
+    expect(activeTreeNoGrant.activeSkillSetIndex).toBe(1);
+    expect(activeTreeNoGrant.skills.some(group => group.gems.some(g => g.gemId === 'poe2_summonsquire'))).toBe(false);
+  });
+
+  it('preserves empty socket counts for per-empty-socket calc and XML round-trip on Maxroll items', () => {
+    const buildWithEmpty = parseMaxrollPoe2Planner(
+      {
+        id: 'empty_socket_calc',
+        name: 'Empty Socket Calc',
+        data: JSON.stringify({
+          activeProfile: 0,
+          profiles: [{
+            name: 'Main',
+            class: 'Monk',
+            ascendancy: 'Monk1',
+            level: 90,
+            passives: { active: 0, variants: [{ name: 'Main', history: [] }] },
+            skills: { step: 0, steps: [{ name: 'Main', skills: [] }] },
+            equipment: { active: 0, variants: [{ name: 'Main', items: { BodyArmour: 'body1' } }] },
+          }],
+          items: {
+            body1: {
+              base: 'Metadata/Items/Armours/BodyArmours/BodyInt1',
+              rarity: 'rare',
+              name: 'Hollow Socket Garb',
+              sockets: ['Metadata/Items/SoulCores/SoulCoreCold', null, ''],
+              stats: { explicit: { synthetic_empty_life: 50 } },
+            },
+          },
+        }),
+      },
+      {
+        resolvers: {
+          resolveBaseName: (p) => (p.includes('SoulCoreCold') ? 'Iron Rune' : 'Tattered Robe'),
+          formatStats: (stats) => (stats?.synthetic_empty_life ? ['+50 to maximum Life per Empty Socket'] : []),
+        },
+      },
+    );
+
+    const directItem = buildWithEmpty.items[buildWithEmpty.equipped['Body Armour']!]!;
+    expect(countItemSockets(directItem)).toEqual({ totalSockets: 3, filledSockets: 1, emptySockets: 2 });
+
+    const baselineBuild = {
+      ...buildWithEmpty,
+      items: {
+        ...buildWithEmpty.items,
+        [directItem.id]: { ...directItem, sockets: 'S', socketCount: 1, filledSocketCount: 1 },
+      },
+    };
+    const directLifeDelta = calculateBuild(buildWithEmpty).defence.life - calculateBuild(baselineBuild).defence.life;
+    expect(directLifeDelta).toBe(105);
+
+    const roundTripped = xmlToBuild(buildToPobXml(buildWithEmpty));
+    const rtItem = roundTripped.items[roundTripped.equipped['Body Armour']!]!;
+    expect(countItemSockets(rtItem)).toEqual({ totalSockets: 3, filledSockets: 1, emptySockets: 2 });
+    const rtLifeDelta = calculateBuild(roundTripped).defence.life - calculateBuild(baselineBuild).defence.life;
+    expect(rtLifeDelta).toBe(105);
   });
 });

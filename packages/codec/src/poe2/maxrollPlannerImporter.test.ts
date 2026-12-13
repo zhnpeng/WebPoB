@@ -655,12 +655,26 @@ describe('fetchMaxrollPoe2PlannerBuild', () => {
       }),
     }, { resolvers });
     const weapon = build.items[build.equipped['Weapon 1']!]!;
+    expect(weapon.sockets).toBe('S S S');
     expect(weapon.socketCount).toBe(3);
     expect(weapon.filledSocketCount).toBe(1);
     expect(weapon.runes).toEqual(['Soul Core Cold']);
     const body = build.items[build.equipped['Body Armour']!]!;
+    expect(body.sockets).toBe('S S');
     expect(body.socketCount).toBe(2);
     expect(body.filledSocketCount).toBe(0);
     expect(body.runes).toEqual([]);
+
+    const restored = xmlToBuild(buildToPobXml(build));
+    const rtWeapon = restored.items[restored.equipped['Weapon 1']!]!;
+    expect(rtWeapon.sockets).toBe('S S S');
+    expect(rtWeapon.socketCount).toBe(3);
+    expect(rtWeapon.filledSocketCount).toBe(1);
+    expect(rtWeapon.runes).toEqual(['Soul Core Cold']);
+    const rtBody = restored.items[restored.equipped['Body Armour']!]!;
+    expect(rtBody.sockets).toBe('S S');
+    expect(rtBody.socketCount).toBe(2);
+    expect(rtBody.filledSocketCount).toBe(0);
+    expect(rtBody.runes ?? []).toEqual([]);
   });
 });

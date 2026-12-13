@@ -5,7 +5,8 @@ import type {
 import {
   createDefaultConfig, formatPoe2StatMapToModLines, getAscendancyStartNodeId, getBaseItemStats,
   getGemsForGame, getPoe2MetadataIndex, getSelectedPassiveVariantEffect, getTreeForGame,
-  getUniquesForGame, resolveCharacterDefaultEnemyConfig, resolveGemFromPobRef,
+  getUniquesForGame, normalizeAscendancyTreeKey, resolveCanonicalPassiveNodeId,
+  resolveCharacterDefaultEnemyConfig, resolveGemFromPobRef,
   resolvePassiveNodeForClass, resolvePoe2MetadataBaseName,
 } from '@webpob/data';
 
@@ -409,6 +410,7 @@ function convertItem(raw: MaxrollPoe2RawItem, id: string, slot: EquipmentSlotId 
   const runes = rawSockets
     .filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
     .map(resolveName);
+  const sockets = rawSockets.length ? Array(rawSockets.length).fill('S').join(' ') : undefined;
   const rarity: ItemRarity = raw.unique || raw.rarity?.toLowerCase() === 'unique' ? 'UNIQUE'
     : raw.rarity?.toLowerCase() === 'rare' ? 'RARE' : raw.rarity?.toLowerCase() === 'magic' ? 'MAGIC' : 'NORMAL';
   const item: PlannerItem = {
@@ -419,7 +421,7 @@ function convertItem(raw: MaxrollPoe2RawItem, id: string, slot: EquipmentSlotId 
     ...(Object.keys(armourStats).length ? { armourStats } : {}),
     localStatsPrecomputed,
     corrupted: raw.corrupted ?? unique?.corrupted ?? false,
-    ...(rawSockets.length ? { runes, socketCount: rawSockets.length, filledSocketCount: runes.length } : {}),
+    ...(rawSockets.length ? { sockets, runes, socketCount: rawSockets.length, filledSocketCount: runes.length } : {}),
     implicits: [...implicits, ...enchantMods.map(line => `{enchant}${line}`), ...runeMods.map(line => `{rune}${line}`)],
     explicits: [...explicits, ...craftedMods.map(line => `{crafted}${line}`), ...fracturedMods.map(line => `{fractured}${line}`)],
     enchantMods, craftedMods, fracturedMods, runeMods,
@@ -526,12 +528,13 @@ function collectAscendancyGrantedSkills(
   classId: string,
   ascendancyId: string,
 ): AscendancyGrantedSkill[] {
-  const allNodeIds = new Set<number>([
-    ...spec.allocatedNodeIds,
-    ...spec.weaponSet1NodeIds,
-    ...spec.weaponSet2NodeIds,
-    ...(spec.weaponSet3NodeIds ?? []),
-  ]);
+  const canon = (id: number) => resolveCanonicalPassiveNodeId(tree, id);
+  const sharedSet = new Set(spec.allocatedNodeIds.map(canon));
+  const ws1Set = new Set(spec.weaponSet1NodeIds.map(canon));
+  const ws2Set = new Set(spec.weaponSet2NodeIds.map(canon));
+  const ws3Set = new Set((spec.weaponSet3NodeIds ?? []).map(canon));
+  const allNodeIds = new Set<number>([...sharedSet, ...ws1Set, ...ws2Set, ...ws3Set]);
+  const expectedAscKey = ascendancyId ? normalizeAscendancyTreeKey(ascendancyId) : '';
   const out: AscendancyGrantedSkill[] = [];
   const seen = new Set<string>();
   const poe2Gems = getGemsForGame('poe2');
@@ -541,7 +544,7 @@ function collectAscendancyGrantedSkills(
     if (!baseNode) continue;
     const node = resolvePassiveNodeForClass(baseNode, 'poe2', classId, ascendancyId);
     if (!node.ascendancyId) continue;
-    if (ascendancyId && node.ascendancyId !== ascendancyId) continue;
+    if (expectedAscKey && normalizeAscendancyTreeKey(node.ascendancyId) !== expectedAscKey) continue;
     const selectedVariant = node.variantEffects?.length
       ? getSelectedPassiveVariantEffect(node, spec.masteryEffects?.[nodeId])
       : undefined;
@@ -549,12 +552,12 @@ function collectAscendancyGrantedSkills(
     const stats = selectedVariant?.stats ?? node.stats;
     if (!stats?.length) continue;
 
-    const weaponSets: WeaponSetId[] = spec.allocatedNodeIds.includes(nodeId)
+    const weaponSets: WeaponSetId[] = sharedSet.has(nodeId)
       ? [1, 2, 3]
       : ([
-          ...(spec.weaponSet1NodeIds.includes(nodeId) ? [1 as const] : []),
-          ...(spec.weaponSet2NodeIds.includes(nodeId) ? [2 as const] : []),
-          ...(spec.weaponSet3NodeIds?.includes(nodeId) ? [3 as const] : []),
+          ...(ws1Set.has(nodeId) ? [1 as const] : []),
+          ...(ws2Set.has(nodeId) ? [2 as const] : []),
+          ...(ws3Set.has(nodeId) ? [3 as const] : []),
         ]);
     if (!weaponSets.length) continue;
 
@@ -706,11 +709,10 @@ export function parseMaxrollPoe2Planner(
       }
       itemSets.push({ id: String(itemSets.length + 1), title: variant.name ? `${title} — ${variant.name}` : title, weaponSet: 1, equipped });
     }
-    for (const [stepIndex, step] of steps.entries()) {
-      const stepSpec = profileTreeSpecs.length === steps.length ? profileTreeSpecs[stepIndex]! : profileActiveSpec;
-      const ascendancyGrants = collectAscendancyGrantedSkills(
-        stepSpec, tree, character.classId, character.ascendancyId,
-      );
+    const ascendancyGrants = collectAscendancyGrantedSkills(
+      profileActiveSpec, tree, character.classId, character.ascendancyId,
+    );
+    for (const step of steps) {
       skillSets.push({ id: String(skillSets.length + 1), title: step.name ? `${title} — ${step.name}` : title,
         ...convertSkills(step, `maxroll_skills_${skillSets.length}`, lookup, ascendancyGrants) });
     }
