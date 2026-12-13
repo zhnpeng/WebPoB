@@ -20,9 +20,12 @@ export function reconcilePoe2Unlocks(previous: Build, candidate: Build, tree: Pa
       changed = true;
     }
   }
-  const sameBuildTree = previous.id === candidate.id && previous.tree.treeVersion === candidate.tree.treeVersion;
+  const sameActiveTreeSpec = previous.id === candidate.id &&
+    previous.tree.treeVersion === candidate.tree.treeVersion &&
+    (previous.activeTreeSpecIndex ?? 0) === (candidate.activeTreeSpecIndex ?? 0) &&
+    (previous.treeSpecs?.length ?? 0) === (candidate.treeSpecs?.length ?? 0);
   const explicitlyClearedParents = new Set<number>();
-  if (sameBuildTree) {
+  if (sameActiveTreeSpec) {
     for (const parent of variantParents) {
       if (previous.tree.masteryEffects[parent.id] !== undefined && candidate.tree.masteryEffects[parent.id] === undefined) {
         explicitlyClearedParents.add(parent.id);
@@ -59,7 +62,7 @@ export function reconcilePoe2Unlocks(previous: Build, candidate: Build, tree: Pa
     .some((ids, index) => ids.some(id => ![allocatedNodeIds, weaponSet1NodeIds, weaponSet2NodeIds, weaponSet3NodeIds ?? []][index]!.includes(id)));
   if (!changed && !choiceChanged && !allocationsRemoved) return candidate;
   let next: Build = { ...candidate, tree: { ...candidate.tree, masteryEffects, allocatedNodeIds, weaponSet1NodeIds, weaponSet2NodeIds, weaponSet3NodeIds } };
-  if (previous.id === next.id && previous.tree.treeVersion === next.tree.treeVersion) {
+  if (sameActiveTreeSpec) {
     const before = [0, 1, 2, 3].map(mode => resolveActiveTreeReachability(previous, tree, { mode: mode as 0 | 1 | 2 | 3 }).reachable);
     const after = [0, 1, 2, 3].map(mode => resolveActiveTreeReachability(next, tree, { mode: mode as 0 | 1 | 2 | 3 }).reachable);
     const connected = (id: number, mode: number) => !before[mode]!.has(id) || after[mode]!.has(id);

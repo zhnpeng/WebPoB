@@ -215,4 +215,22 @@ describe('PoE 2 legacy Warband unlock reconciliation', () => {
     expect(next.tree.weaponSet2NodeIds).toEqual([]);
     expect(next.tree.weaponSet3NodeIds).toEqual([]);
   });
+
+  it('infers a legacy Warband choice when switching from a selected spec to an unhydrated spec of the same build', () => {
+    const previous = legacy([635, 2349], { 635: '20051' });
+    const incomingSpec = {
+      ...previous.tree,
+      title: 'Legacy Spec 2',
+      allocatedNodeIds: [62386, 42459, 635, 40578],
+      weaponSet1NodeIds: [],
+      weaponSet2NodeIds: [],
+      weaponSet3NodeIds: [],
+      masteryEffects: {},
+    };
+    const previousWithSpecs = { ...previous, treeSpecs: [previous.tree, incomingSpec], activeTreeSpecIndex: 0 };
+    const candidate = { ...previousWithSpecs, tree: incomingSpec, activeTreeSpecIndex: 1 };
+    const next = reconcilePoe2Unlocks(previousWithSpecs, candidate, official);
+    expect(next.tree.masteryEffects).toEqual({ 635: '19993' });
+    expect(next.tree.allocatedNodeIds).toEqual([62386, 42459, 635, 40578]);
+  });
 });
