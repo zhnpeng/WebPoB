@@ -55,8 +55,10 @@ export async function loadOfficialPoe2MetadataIndex(basePath = '/data'): Promise
   return loadPromise;
 }
 
-export function resolvePoe2MetadataBaseName(metadataPath: string): string | undefined {
+export function resolvePoe2MetadataBaseName(metadataPath: string | null | undefined): string | undefined {
+  if (typeof metadataPath !== 'string') return undefined;
   const key = metadataPath.trim().replace(/^Metadata\/Items\//i, '');
+  if (!key) return undefined;
   return metadataIndex?.bases[key] ?? lowercaseBases.get(key.toLowerCase());
 }
 

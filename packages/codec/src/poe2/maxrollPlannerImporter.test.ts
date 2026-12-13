@@ -622,4 +622,45 @@ describe('fetchMaxrollPoe2PlannerBuild', () => {
     });
     expect(explicitBuild.skills.filter(group => group.gems.some(g => g.gemId === 'poe2_summonsquire'))).toHaveLength(1);
   });
+
+  it('ignores null or empty socket entries on items while preserving total socketCount', () => {
+    const build = parseMaxrollPoe2Planner({
+      id: 'null_socket_regression',
+      name: 'Null Socket Regression',
+      data: JSON.stringify({
+        activeProfile: 0,
+        profiles: [{
+          name: 'Endgame',
+          class: 'Monk',
+          ascendancy: 'Monk1',
+          level: 94,
+          passives: { active: 0, variants: [{ name: 'Step 1', history: [] }] },
+          skills: { step: 0, steps: [{ name: 'Default', skills: [] }] },
+          equipment: { active: 0, variants: [{ name: 'Set 1', items: { Weapon: 'w1', BodyArmour: 'b1' } }] },
+        }],
+        items: {
+          w1: {
+            base: 'Metadata/Items/Weapons/TwoHandWeapons/Staves/Warstaff1',
+            rarity: 'Rare',
+            name: 'Empty Socket Quarterstaff',
+            sockets: ['Metadata/Items/SoulCores/SoulCoreCold', null, ''],
+          },
+          b1: {
+            base: 'Metadata/Items/Armours/BodyArmours/BodyInt1',
+            rarity: 'Rare',
+            name: 'All Empty Sockets Armour',
+            sockets: [null, null],
+          },
+        },
+      }),
+    }, { resolvers });
+    const weapon = build.items[build.equipped['Weapon 1']!]!;
+    expect(weapon.socketCount).toBe(3);
+    expect(weapon.filledSocketCount).toBe(1);
+    expect(weapon.runes).toEqual(['Soul Core Cold']);
+    const body = build.items[build.equipped['Body Armour']!]!;
+    expect(body.socketCount).toBe(2);
+    expect(body.filledSocketCount).toBe(0);
+    expect(body.runes).toEqual([]);
+  });
 });
