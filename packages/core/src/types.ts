@@ -633,6 +633,8 @@ export interface BuildConfig {
   glory?: number;
   /** PoE 2 1.0 Shadow / `Embrace the Darkness` Darkness resource pool. */
   darkness?: number;
+  /** PoE 2 manually reserved Nightguard amount (XML key: reservedNightguard; migrates legacy reservedDarkness). */
+  reservedNightguard?: number;
   /** PoE 2 Guard buff amount (manual input, capped at 200% of maximum Life or ES). */
   guardAmount?: number;
   /** PoE 2 1.0 additional Decay inflicted per second from unmodeled sources. */
@@ -1019,6 +1021,12 @@ export interface CalcDefenceOutput {
   spiritReservations?: SpiritReservationEntry[];
   /** PoE 2 1.0 `Embrace the Night` Nightguard pool (or legacy Darkness absorption pool). */
   darkness?: number;
+  /** PoE 2 maximum Nightguard pool (when `PlayerHasNightguard` is active). */
+  nightguard?: number;
+  /** PoE 2 reserved Nightguard amount (clamped to `[0, nightguard]`). */
+  nightguardReserved?: number;
+  /** PoE 2 unreserved Nightguard available to absorb whole hits (`nightguard - nightguardReserved`). */
+  nightguardUnreserved?: number;
   /** PoE 2 defensive thresholds (Stun / Elemental Ailment / Freeze). */
   stunThreshold?: number;
   ailmentThreshold?: number;
@@ -1148,4 +1156,17 @@ export interface NodePowerDelta {
   lifeDelta: number;
   esDelta: number;
   ehpDelta: number;
+}
+
+export interface SkippedGemDiagnostic {
+  /** Cleaned gem display name from the imported payload. */
+  name: string;
+  /** Whether this was an unrecognized active/primary skill or a support gem under a recognized skill. */
+  kind: 'active' | 'support';
+  /** When `kind === 'active'`, count of socketed support gems skipped alongside the unrecognized skill. */
+  skippedSupportCount?: number;
+  /** When `kind === 'support'`, the parent active skill name. */
+  parentSkillName?: string;
+  /** Optional equipment slot the skill group belonged to. */
+  slot?: EquipmentSlotId;
 }
