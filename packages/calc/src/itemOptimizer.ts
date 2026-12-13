@@ -22,6 +22,7 @@ function slotMatchesUnique(
 ): boolean {
   const uniqueSlot = unique.s;
   if (slot === uniqueSlot) return true;
+  if (slot.startsWith("Prospero's Coin ") && uniqueSlot === "Prospero's Coin 1") return true;
   if ((slot === 'Ring 1' || slot === 'Ring 2' || slot === 'Ring 3') && uniqueSlot === 'Ring 1') return true;
   if (slot.startsWith('Flask ') && uniqueSlot === 'Flask 1') return true;
   if (slot.startsWith('Charm ') && uniqueSlot === 'Charm 1') return true;

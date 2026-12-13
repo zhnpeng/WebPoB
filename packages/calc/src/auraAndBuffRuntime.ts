@@ -1,6 +1,8 @@
+import { hasPoe2ProsperosCoins } from './poe2/prosperosCoins.js';
 import { refreshPoe2ItemRunesFromDataset } from './poe2/poe2RuneRuntime.js';
 /** Aura candidate discovery, equipped-item hooks and pre-pass buff activation. */
 import {
+  isProsperoCoinSlot,
   getWeaponSetNodeIds,
   isSlotActiveForWeaponSet,
   getWeaponSetForSlot,
@@ -245,6 +247,7 @@ export function getActiveEquippedItemsSimple(build: Build): Array<{ slot: Equipm
   for (const [slotKey, itemId] of Object.entries(build.equipped)) {
     if (!itemId) continue;
     const slot = slotKey as EquipmentSlotId;
+    if (build.game === 'poe2' && isProsperoCoinSlot(slot) && !hasPoe2ProsperosCoins(build)) continue;
     if (!isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game)) continue;
     const item = build.items[itemId];
     if (item) result.push({ slot, item });

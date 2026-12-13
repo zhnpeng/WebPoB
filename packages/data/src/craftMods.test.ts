@@ -459,10 +459,23 @@ describe('matching imported item lines', () => {
 });
 
 describe('equipment slot selection', () => {
+  it('isolates all upstream Coin prefixes and special suffixes to Prospero Coin slots', () => {
+    const families = contracts.poe2.mods.families.filter(f => f.weightKeys.includes('prosperos_coin'));
+    expect(families.reduce((count, f) => count + f.tiers.length, 0)).toBe(319);
+    expect(new Set(families.map(f => f.kind))).toEqual(new Set(['prefix', 'suffix']));
+    expect(families.some(f => f.tiers.some(t => t.affix === "- Smith's Masterwork"))).toBe(true);
+    for (const family of families) expect(family.weightKeys).toEqual(['prosperos_coin']);
+    expect(query('poe2', "Prospero's Coin 1", "Prospero's Coin", 'base')).toHaveLength(families.length);
+    for (const [slot, base] of [['Ring 1', 'Gold Ring'], ['Amulet', 'Gold Amulet'], ['Helmet', 'Ancestral Tiara'], ['Weapon 1', 'Crude Bow']] as const) {
+      expect(query('poe2', slot, base).some(f => f.weightKeys.includes('prosperos_coin'))).toBe(false);
+      expect(baseMatchesEquipmentSlot("Prospero's Coin 1", getBaseItemStats(base, 0, 'poe2')!, 'poe2')).toBe(false);
+    }
+    expect(getFallbackCraftTagsForSlot("Prospero's Coin 2", 'poe2')).toEqual(['prosperos_coin']);
+  });
   it.each(['poe1', 'poe2'] as const)('maps all shipped %s bases with supported equipment slots', game => {
     const slots: EquipmentSlotId[] = [
       ...mainHandSlots, ...offHandSlots, 'Helmet', 'Body Armour', 'Gloves', 'Boots',
-      'Amulet', 'Ring 1', 'Belt', 'Flask 1', 'Flask 2', 'Charm 1', 'Graft 1',
+      'Amulet', 'Ring 1', 'Belt', 'Flask 1', 'Flask 2', 'Charm 1', 'Graft 1', "Prospero's Coin 1",
     ];
     for (const [name, base] of Object.entries(contracts[game].bases.bases)) {
       // Transcendent Limbs and passive tree Jewels do not map to EquipmentSlotId.

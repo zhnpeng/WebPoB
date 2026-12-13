@@ -1,3 +1,4 @@
+import { hasPoe2ProsperosCoins } from './poe2/prosperosCoins.js';
 /**
  * Discovers active/triggered skills granted by equipped items, ascendancies,
  * and passive tree nodes (`Grants Skill: Level X <Skill>` / `Triggers Level X <Skill>`),
@@ -5,7 +6,7 @@
  */
 
 import { hasPoe2AdditionalWeaponSet } from './poe2/weaponSets.js';
-import { getAllWeaponSetNodeIds, getWeaponSetNodeIds, isSlotActiveForWeaponSet, getWeaponSetForSlot, ALL_WEAPON_SETS } from '@webpob/core';
+import { isProsperoCoinSlot, getAllWeaponSetNodeIds, getWeaponSetNodeIds, isSlotActiveForWeaponSet, getWeaponSetForSlot, ALL_WEAPON_SETS } from '@webpob/core';
 import type { Build, EquipmentSlotId, GemDefinition, LocalizedText, SkillGroup, WeaponSetId } from '@webpob/core';
 import { areNodeUnlockConstraintsMet, getSelectedPassiveVariantEffect, resolvePassiveUnlockSet, getGemsForGame, getTreeForGame, resolveGemFromPobRef } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
@@ -206,6 +207,7 @@ export function discoverGrantedSkills(
   for (const [rawSlot, itemId] of Object.entries(build.equipped)) {
     if (!itemId) continue;
     const slot = rawSlot as EquipmentSlotId;
+    if (build.game === 'poe2' && isProsperoCoinSlot(slot) && !hasPoe2ProsperosCoins(build)) continue;
     if (build.game === 'poe2' && getWeaponSetForSlot(slot) === 3 && !thirdSetUnlocked) continue;
     if (!includeInactive && !isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game)) continue;
     if (!includeInactive && (slot.startsWith('Flask ') || slot.startsWith('Charm ')) && !build.activeFlaskSlots?.[slot]) {

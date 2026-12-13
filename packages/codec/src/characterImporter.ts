@@ -111,6 +111,8 @@ const INVENTORY_TO_SLOT: Record<string, EquipmentSlotId> = {
   Ring: 'Ring 1',
   Ring2: 'Ring 2',
   Ring3: 'Ring 3',
+  AssassinCoin1: "Prospero's Coin 1",
+  AssassinCoin2: "Prospero's Coin 2",
   Belt: 'Belt',
   BrequelGrafts: 'Graft 1',
   BrequelGrafts2: 'Graft 2',

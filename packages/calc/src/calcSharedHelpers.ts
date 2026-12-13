@@ -1,9 +1,12 @@
+import { hasPoe2ProsperosCoins } from './poe2/prosperosCoins.js';
 /**
  * Shared pure helpers for the 5-stage WebPoB calculation pipeline:
  *   equipment/weapon-set resolution, charge & attribute scaling,
  *   gem level curve lookup, and ModDB merging.
  */
 import {
+  isProsperoCoinSlot,
+  POE2_PROSPERO_COIN_SLOTS,
   getWeaponSetNodeIds,
   isSlotActiveForWeaponSet,
   getWeaponSlotsForSet,
@@ -26,13 +29,20 @@ export function getActiveEquippedItems(build: Build): Array<{ slot: EquipmentSlo
   const result: Array<{ slot: EquipmentSlotId; item: Item }> = [];
   const ruleset = getRuleset(build.game);
 
+  const coinsEnabled = build.game === 'poe2' && hasPoe2ProsperosCoins(build);
   const slots = [...ruleset.equipmentSlots];
+  if (coinsEnabled) {
+    for (const slot of POE2_PROSPERO_COIN_SLOTS) {
+      if (!slots.includes(slot)) slots.push(slot);
+    }
+  }
   if (build.game === 'poe2' && build.activeWeaponSet === 3) {
     for (const slot of POE2_WEAPON_SET_3_SLOTS) {
       if (!slots.includes(slot)) slots.push(slot);
     }
   }
   for (const slot of slots) {
+    if (build.game === 'poe2' && isProsperoCoinSlot(slot) && !coinsEnabled) continue;
     // Empty active weapon sets remain unarmed; other sets never supply fallback gear.
     if (build.game === 'poe2' && !isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game)) continue;
 

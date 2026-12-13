@@ -1451,6 +1451,7 @@ export function getFallbackCraftTagsForSlot(slot: EquipmentSlotId, game: GameId)
   if (slot === 'Boots') return ['boots', 'armour'];
   if (slot === 'Amulet') return ['amulet'];
   if (slot === 'Ring 1' || slot === 'Ring 2' || slot === 'Ring 3') return ['ring'];
+  if (slot.startsWith("Prospero's Coin ")) return ['prosperos_coin'];
   if (slot === 'Belt') return ['belt'];
   const oneHand = ['wand', 'sceptre', 'dagger', 'rune_dagger', 'claw', 'sword', 'axe', 'mace', 'one_hand_sword', 'one_hand_axe', 'one_hand_mace', 'one_hand_weapon', 'weapon'];
   if (game === 'poe2') oneHand.push('flail', 'spear');
@@ -1468,6 +1469,7 @@ export function baseMatchesEquipmentSlot(
 ): boolean {
   const tags = entry.craftTags ?? [];
   const type = entry.itemType;
+  if (slot.startsWith("Prospero's Coin ")) return type === "Prospero's Coin";
   const offhand = ['Shield', 'Buckler', 'Focus', 'Quiver'].includes(type ?? '') || tags.some(t => ['shield', 'buckler', 'focus', 'quiver'].includes(t));
   const weaponType = /^(?:Wand|Staff|Quarterstaff|Warstaff|Bow|Crossbow|Spear|Sceptre|Talisman|Flail|Trap|(?:One|Two) Hand(?:ed)? (?:Mace|Axe|Sword)|Thrusting One Hand(?:ed)? Sword|Dagger|Rune Dagger|Claw)$/.test(type ?? '');
   const weapon = !offhand && (weaponType || Boolean(entry.weapon) || tags.some(t => ['weapon', 'wand', 'staff', 'sceptre', 'warstaff'].includes(t)));

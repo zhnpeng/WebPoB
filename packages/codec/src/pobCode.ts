@@ -773,6 +773,11 @@ export function buildToPobXml(build: Build): string {
     setNum('resistancePenalty', cfg.rawInputs.resistancePenalty);
   }
 
+  if (cfg.guardAmount !== undefined) {
+    CANONICAL_CONFIG_KEYS.add('guardAmount');
+    if (cfg.guardAmount > 0) setNum('guardAmount', cfg.guardAmount);
+  }
+
   // Generic pass-through for all non-canonical, non-internal PoB `<Input>` keys in `cfg.rawInputs`.
   if (cfg.rawInputs) {
     const hasNumericStationary =
@@ -1971,6 +1976,9 @@ export function xmlToBuild(xml: string): Build {
       if (attrs.string === 'None' || attrs.string === 'Alira' || attrs.string === 'Kraityn' || attrs.string === 'Oak') {
         banditFromConfig = attrs.string;
       }
+    }
+    if (key === 'guardAmount' && attrs.number !== undefined && Number.isFinite(Number(attrs.number))) {
+      config.guardAmount = Number(attrs.number);
     }
     if (key === 'enemyLevel' && attrs.number !== undefined) {
       config.enemyLevel = Number(attrs.number);
