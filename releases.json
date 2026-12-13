@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.10",
+      "tag": "v0.9.10",
+      "commit": "932bf19",
+      "deploymentId": "0698187e-8c82-4ff2-8631-28be006eaa1e",
+      "previewUrl": "https://0698187e.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Add all 9 Azmeri Spirit variants for Rite of Passage and fix unique charm slot auto-equip; add selectable Spirit skill and level controls for PoE 2 Breach amulets with fixed Spirit reservation; fix PoE 2 Flicker Strike charge-based sequence speed, Gem Studded cross-group support colour cost reduction, WeGame active/support gem homonym disambiguation, and PoE 2 in-game clipboard parsing.",
+      "status": "active",
+      "deployedAt": "2026-12-13T04:48:58.442Z"
+    },
+    {
       "version": "0.9.9",
       "tag": "v0.9.9",
       "commit": "a0f1568",
@@ -11,7 +22,7 @@
       "previewUrl": "https://9b33a3e8.webpob.pages.dev",
       "branch": "main",
       "notes": "Align PoE 2 Simplified Chinese passives, classes, bases, runes, and uniques with official translations; restore legacy PoE 2 Warband selections on import; fix PoE 2 1.0 passive calculations, Twister 1.0s hit interval, Withering Disintegration player stack attribution, Impending Doom Doom Blast level inheritance, Cat O' Nine Tails maximum-Life Thorns, and 15s Companion revival time with matching Config controls",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-13T03:07:01.791Z"
     },
     {
@@ -718,5 +729,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-13T03:07:01.791Z"
+  "updatedAt": "2026-12-13T04:48:58.442Z"
 }
