@@ -1,11 +1,12 @@
 import type {
   Build, EquipmentSlotId, GemDefinition, GemInstance, Item, ItemRarity,
-  ItemSetSpec, PassiveTreeData, SkillGroup, SkillSetSpec, TreeSpec, WeaponBaseStats,
+  ItemSetSpec, PassiveTreeData, SkillGroup, SkillSetSpec, TreeSpec, WeaponBaseStats, WeaponSetId,
 } from '@webpob/core';
 import {
   createDefaultConfig, formatPoe2StatMapToModLines, getAscendancyStartNodeId, getBaseItemStats,
-  getGemsForGame, getPoe2MetadataIndex, getTreeForGame, getUniquesForGame,
-  resolveCharacterDefaultEnemyConfig, resolvePoe2MetadataBaseName,
+  getGemsForGame, getPoe2MetadataIndex, getSelectedPassiveVariantEffect, getTreeForGame,
+  getUniquesForGame, resolveCharacterDefaultEnemyConfig, resolveGemFromPobRef,
+  resolvePassiveNodeForClass, resolvePoe2MetadataBaseName,
 } from '@webpob/data';
 
 export interface MaxrollPoe2PlannerResponse {
@@ -485,8 +486,103 @@ function gemLookup(): Map<string, GemDefinition> {
   return lookup;
 }
 
+interface AscendancyGrantedSkill {
+  gem: GemDefinition;
+  level: number;
+  source: string;
+  weaponSets: WeaponSetId[];
+}
+
+function parseAscendancyGrantLine(rawLine: string): { skillName: string; level: number } | null {
+  const line = rawLine
+    .replace(/^\{[^}]+\}\s*/g, '')
+    .replace(/\{[^}]+\}/g, '')
+    .replace(/<underline>\{([^}]+)\}/g, '$1')
+    .replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1')
+    .trim()
+    .replace(/^(Grants\s+Skill:\s*Level\s+)\(\d+-(\d+)\)/i, '$1$2');
+  if (!line) return null;
+  const withLevel = /^Grants\s+Skill:\s*Level\s+(\d+)\s+(.+)$/i.exec(line)
+    ?? /^Grants\s+Level\s+(\d+)\s+(.+?)\s+Skill$/i.exec(line);
+  if (withLevel) {
+    return { level: Math.min(40, Math.max(1, Number(withLevel[1]) || 20)), skillName: withLevel[2]!.trim() };
+  }
+  const noLevel = /^Grants\s+Skill:\s*(.+)$/i.exec(line);
+  if (!noLevel) return null;
+  const rest = noLevel[1]!.trim();
+  const lvPrefix = /^Level\s+(\d+)\s+(.+)$/i.exec(rest);
+  if (lvPrefix) {
+    return { level: Math.min(40, Math.max(1, Number(lvPrefix[1]) || 20)), skillName: lvPrefix[2]!.trim() };
+  }
+  return { level: 20, skillName: rest };
+}
+
+function collectAscendancyGrantedSkills(
+  spec: TreeSpec,
+  tree: PassiveTreeData,
+  classId: string,
+  ascendancyId: string,
+): AscendancyGrantedSkill[] {
+  const allNodeIds = new Set<number>([
+    ...spec.allocatedNodeIds,
+    ...spec.weaponSet1NodeIds,
+    ...spec.weaponSet2NodeIds,
+    ...(spec.weaponSet3NodeIds ?? []),
+  ]);
+  const out: AscendancyGrantedSkill[] = [];
+  const seen = new Set<string>();
+  const poe2Gems = getGemsForGame('poe2');
+
+  for (const nodeId of allNodeIds) {
+    const baseNode = tree.nodes[nodeId];
+    if (!baseNode) continue;
+    const node = resolvePassiveNodeForClass(baseNode, 'poe2', classId, ascendancyId);
+    if (!node.ascendancyId) continue;
+    if (ascendancyId && node.ascendancyId !== ascendancyId) continue;
+    const selectedVariant = node.variantEffects?.length
+      ? getSelectedPassiveVariantEffect(node, spec.masteryEffects?.[nodeId])
+      : undefined;
+    if (node.variantEffects?.length && !selectedVariant) continue;
+    const stats = selectedVariant?.stats ?? node.stats;
+    if (!stats?.length) continue;
+
+    const weaponSets: WeaponSetId[] = spec.allocatedNodeIds.includes(nodeId)
+      ? [1, 2, 3]
+      : ([
+          ...(spec.weaponSet1NodeIds.includes(nodeId) ? [1 as const] : []),
+          ...(spec.weaponSet2NodeIds.includes(nodeId) ? [2 as const] : []),
+          ...(spec.weaponSet3NodeIds?.includes(nodeId) ? [3 as const] : []),
+        ]);
+    if (!weaponSets.length) continue;
+
+    const source = `Ascendancy:${node.name.en}`;
+    for (const stat of stats) {
+      for (const rawLine of stat.split(/\r?\n/)) {
+        const parsed = parseAscendancyGrantLine(rawLine);
+        if (!parsed) continue;
+        const lower = parsed.skillName.toLowerCase();
+        const direct = resolveGemFromPobRef('poe2', { nameSpec: parsed.skillName });
+        const gem = (direct && direct.category !== 'support' ? direct : undefined)
+          ?? poe2Gems.find(
+            (g) => g.category !== 'support' && (
+              g.name.en.trim().toLowerCase() === lower
+              || g.id.toLowerCase() === `poe2_${lower.replace(/[^a-z0-9]+/g, '')}`
+            ),
+          );
+        if (!gem) continue;
+        const key = `${source.toLowerCase()}::${gem.id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ gem, level: parsed.level, source, weaponSets });
+      }
+    }
+  }
+  return out;
+}
+
 function convertSkills(step: NonNullable<NonNullable<MaxrollPoe2Profile['skills']>['steps']>[number],
-  prefix: string, lookup: Map<string, GemDefinition>): { skills: SkillGroup[]; mainSkillGroupId: string } {
+  prefix: string, lookup: Map<string, GemDefinition>,
+  ascendancyGrants: AscendancyGrantedSkill[] = []): { skills: SkillGroup[]; mainSkillGroupId: string } {
   const skills: SkillGroup[] = [];
   for (const [index, raw] of (step.skills ?? []).entries()) {
     const gems: GemInstance[] = [];
@@ -507,12 +603,33 @@ function convertSkills(step: NonNullable<NonNullable<MaxrollPoe2Profile['skills'
       enabled: raw.enabled !== false, weaponSets: [1, 2, 3], gems,
     });
   }
+  const existingGemIds = new Set(skills.flatMap(group => group.gems.map(gem => gem.gemId)));
+  for (const [grantIndex, grant] of ascendancyGrants.entries()) {
+    if (existingGemIds.has(grant.gem.id)) continue;
+    existingGemIds.add(grant.gem.id);
+    skills.push({
+      id: `sg_grant_${prefix}_${grantIndex}`,
+      label: grant.gem.name.en,
+      enabled: true,
+      source: grant.source,
+      weaponSets: grant.weaponSets,
+      gems: [{
+        instanceId: `g_grant_${prefix}_${grantIndex}`,
+        gemId: grant.gem.id,
+        level: grant.level,
+        quality: 0,
+        enabled: true,
+        fromItem: true,
+      }],
+    });
+  }
   const score = (group: SkillGroup): number => {
     if (!group.enabled) return -1;
     const active = group.gems.find(gem => gem.enabled && lookup.get(gem.gemId.toLowerCase())?.category === 'active');
     if (!active) return 0;
     const def = lookup.get(active.gemId.toLowerCase())!;
-    const utility = def.isAuraOrBuff || /Aura|Herald|Banner|Warcry|Parry/i.test([def.name.en, def.gemType, ...def.tags].join(' '));
+    const utility = def.isAuraOrBuff || group.id.startsWith('sg_grant_')
+      || /Aura|Herald|Banner|Warcry|Parry|Companion/i.test([def.name.en, def.gemType, ...def.tags].join(' '));
     return utility ? 1 : 10 + group.gems.filter(gem => gem.enabled && lookup.get(gem.gemId.toLowerCase())?.category === 'support').length;
   };
   const best = [...skills].sort((a, b) => score(b) - score(a))[0];
@@ -570,10 +687,12 @@ export function parseMaxrollPoe2Planner(
       activeItemSetIndex = itemSets.length + clampIndex(entry.equipment?.active, equipment.length);
       activeSkillSetIndex = skillSets.length + clampIndex(entry.skills?.step ?? entry.skills?.active, steps.length);
     }
-    for (const variant of variants) {
-      treeSpecs.push(convertTree(variant, variant.name ? `${title} — ${variant.name}` : title, tree,
-        character.classId, character.ascendancyId, resolveItem));
-    }
+    const profileTreeSpecs = variants.map(variant => convertTree(
+      variant, variant.name ? `${title} — ${variant.name}` : title, tree,
+      character.classId, character.ascendancyId, resolveItem,
+    ));
+    treeSpecs.push(...profileTreeSpecs);
+    const profileActiveSpec = profileTreeSpecs[clampIndex(entry.passives?.active, profileTreeSpecs.length)]!;
     for (const variant of equipment) {
       const equipped: Build['equipped'] = {};
       for (const [rawSlot, ref] of Object.entries(variant.items ?? {})) {
@@ -584,9 +703,13 @@ export function parseMaxrollPoe2Planner(
       }
       itemSets.push({ id: String(itemSets.length + 1), title: variant.name ? `${title} — ${variant.name}` : title, weaponSet: 1, equipped });
     }
-    for (const step of steps) {
+    for (const [stepIndex, step] of steps.entries()) {
+      const stepSpec = profileTreeSpecs.length === steps.length ? profileTreeSpecs[stepIndex]! : profileActiveSpec;
+      const ascendancyGrants = collectAscendancyGrantedSkills(
+        stepSpec, tree, character.classId, character.ascendancyId,
+      );
       skillSets.push({ id: String(skillSets.length + 1), title: step.name ? `${title} — ${step.name}` : title,
-        ...convertSkills(step, `maxroll_skills_${skillSets.length}`, lookup) });
+        ...convertSkills(step, `maxroll_skills_${skillSets.length}`, lookup, ascendancyGrants) });
     }
   }
   const level = Math.max(1, Math.min(100, Math.round(Number(profile.level) || 1)));

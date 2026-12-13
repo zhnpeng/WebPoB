@@ -1,12 +1,17 @@
 import fs from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { registerBaseItems } from '@webpob/data';
+import { hydrateCompactTree, registerBaseItems, registerGemsData, registerTreeData } from '@webpob/data';
 import { buildToPobXml, parseMaxrollPoe2Planner, xmlToBuild } from '@webpob/codec';
+import { discoverGrantedSkills, reconcileGrantedSkillGroups } from '../grantedSkills.js';
 import { resolveItemEffectiveStats } from '../localItem.js';
 
 beforeAll(() => {
   const basesPath = new URL('../../../../apps/web/public/data/poe2-bases.json', import.meta.url);
+  const treePath = new URL('../../../../apps/web/public/data/poe2-tree-1_0.json', import.meta.url);
+  const gemsPath = new URL('../../../../apps/web/public/data/poe2-gems.json', import.meta.url);
   registerBaseItems(JSON.parse(fs.readFileSync(basesPath, 'utf8')));
+  registerTreeData(hydrateCompactTree(JSON.parse(fs.readFileSync(treePath, 'utf8'))));
+  registerGemsData('poe2', JSON.parse(fs.readFileSync(gemsPath, 'utf8')));
 });
 
 describe('Maxroll PoE 2 Planner item calculation regressions', () => {
@@ -235,5 +240,48 @@ describe('Maxroll PoE 2 Planner item calculation regressions', () => {
     expect(rtResolved.weaponStats?.critChance).toBe(6);
     expect(rtResolved.weaponStats?.attacksPerSecond).toBe(1.4);
     expect(rtResolved.globalExplicits).toEqual([]);
+  });
+
+  it('auto-links Knight Esteemed Mentor Summon Squire and reconciles cleanly when unallocated', () => {
+    const build = parseMaxrollPoe2Planner({
+      id: 'knight_squire_reconcile',
+      name: 'Knight Squire Reconcile',
+      data: JSON.stringify({
+        activeProfile: 0,
+        profiles: [{
+          name: 'Act 2',
+          class: 'StrDexFour',
+          ascendancy: 'Duelist2',
+          level: 40,
+          passives: { active: 0, variants: [{ name: 'Step 1', history: [15395, 52006] }] },
+          skills: {
+            active: 0,
+            steps: [{
+              name: 'Default',
+              skills: [{ gems: [{ id: 'Metadata/Items/Gems/SkillGemBloodiedBlade', level: 12 }] }],
+            }],
+          },
+          equipment: { active: 0, variants: [{ name: 'Set 1', items: {} }] },
+        }],
+        items: {},
+      }),
+    });
+
+    const squireGroup = build.skills.find(group => group.gems.some(g => g.gemId === 'poe2_summonsquire'));
+    expect(squireGroup?.id).toBe('sg_grant_maxroll_skills_0_0');
+    expect(squireGroup?.source).toBe('Ascendancy:Esteemed Mentor');
+
+    const grants = discoverGrantedSkills(build);
+    const squireGrant = grants.find(g => g.gem?.id === 'poe2_summonsquire');
+    expect(squireGrant?.alreadyLinkedGroupId).toBe(squireGroup?.id);
+
+    const unallocated = reconcileGrantedSkillGroups({
+      ...build,
+      tree: {
+        ...build.tree,
+        allocatedNodeIds: build.tree.allocatedNodeIds.filter(id => id !== 52006),
+      },
+    });
+    expect(unallocated.skills.some(group => group.gems.some(g => g.gemId === 'poe2_summonsquire'))).toBe(false);
   });
 });
