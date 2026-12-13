@@ -2798,6 +2798,7 @@ export function parseModLine(rawLine: string, source: string, opts?: ParseModOpt
 const WILDSURGE_HEADER = /^(?:(?:Storm and Plant|Plant and Storm) Spells(?:\s+you cast yourself)?|风暴和植物法术|風暴[與和]植物法術)[:：]$/i;
 const HOLLOW_PALM_HEADER = /^(?:Unarmed Attacks that would use an Equipped Quarterstaff's damage have|会使用已装备节杖伤害的徒手攻击获得以下效果|會使用已裝備節杖傷害的徒手攻擊獲得以下效果)[:：]$/i;
 const RUNEFORGING_HEADER = /^(?:You infiltrated the forges of Kalguur, and returned with the secrets of Runeforging|你潜入卡古尔的锻炉，带回符文锻造的秘密|你潛入卡古爾的鍛爐，帶回符文鍛造的秘密)[:：]$/i;
+const CRYSTALLISED_IMMUNITIES_HEADER = /^Gain immunity to an Elemental Ailment if you have more socketed Support Gems of one colour than any other:$/i;
 const STRUCTURED_BULLET = /^(?:[•·●▪‣]\s*|-\s+)/;
 
 /** Translate only within a recognized Wildsurge scope, including unspaced Chinese bullets. */
@@ -2860,7 +2861,7 @@ export function parseModLines(
       if (/[:：]$/.test(raw)) {
         activeHeader = WILDSURGE_HEADER.test(raw) ? 'wildsurge'
           : /^n?Skills used by Overgrown Totems have:$/i.test(raw) ? 'overgrownTotems'
-          : HOLLOW_PALM_HEADER.test(raw) || RUNEFORGING_HEADER.test(raw) ? 'selfScoped' : 'unknown';
+          : HOLLOW_PALM_HEADER.test(raw) || RUNEFORGING_HEADER.test(raw) || CRYSTALLISED_IMMUNITIES_HEADER.test(raw) ? 'selfScoped' : 'unknown';
         continue;
       }
       const clause = wildsurgeClause(raw);
@@ -2871,7 +2872,7 @@ export function parseModLines(
         // An unknown scope must not turn its child clauses into global modifiers.
         if (activeHeader === 'unknown' || activeHeader === 'overgrownTotems') continue;
         if (activeHeader === 'wildsurge') line = `Storm and Plant Spells: ${clause}`;
-        // Hollow Palm and Runeforging child rules already carry their own semantics.
+        // Hollow Palm, Runeforging and Crystallised Immunities child rules carry their own semantics.
       } else {
         activeHeader = undefined;
       }

@@ -85,7 +85,7 @@ describe('PoE 2 1.0 semantic contracts', () => {
     ['Leech Mana 10% faster', 'ManaLeechRate', 'INC', 10],
     ['10% increased effect of Intimidate', 'IntimidateEffect', 'INC', 10],
     ['10% reduced Movement Speed Penalty while Readied', 'MovementSpeedPenalty', 'INC', -10],
-    ['10% reduced Movement Speed Penalty while Blocking', 'MovementSpeedPenaltyBlocking', 'INC', -10],
+    ['10% reduced Movement Speed Penalty while Blocking', 'MovementSpeedPenalty', 'INC', -10],
     ['Skills which require Glory generate 3 Glory every 2 seconds', 'GloryGeneration', 'BASE', 1.5],
     ['12% increased Mana Cost Efficiency of Skills used by Totems', 'ManaCostEfficiency', 'INC', 12],
     ['Martial Weapons have 30% reduced Attribute Requirements', 'MartialWeaponAttributeRequirements', 'INC', -30],

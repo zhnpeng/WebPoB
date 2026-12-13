@@ -229,6 +229,117 @@ function scopedPoe2Clause(line: string, source: string, tag: ModTag, keywordFlag
 }
 
 export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
+  // Sync #37: retain the 1.0 skill scopes, distance gates and total scaling caps.
+  {
+    pattern: /^(\d+)% increased Melee Damage with Hits on targets within (\d+) ?metres?$/i,
+    build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Melee | ModFlag.Hit),
+      tags: [{ type: 'MultiplierThreshold', var: 'enemyDistance', threshold: Number(m[2]) * 10, upper: true }] }],
+  },
+  {
+    pattern: /^(\d+)% increased Attack Speed per Enemy within (\d+) ?metres?$/i,
+    build: (m, src) => [{ ...mkMod('Speed', 'INC', Number(m[1]), src, ModFlag.Attack), tags: [
+      { type: 'MultiplierThreshold', var: 'enemyDistance', threshold: Number(m[2]) * 10, upper: true },
+      { type: 'Multiplier', var: 'NearbyEnemies' },
+    ] }],
+  },
+  {
+    pattern: /^(?:Arrows gain Critical Damage Bonus as they travel farther,\s+up to\s+)?(\d+)% increased Critical Damage Bonus after 7 metres$/i,
+    build: (m, src) => [{ ...mkMod('CritMultiplier', 'INC', Number(m[1]), src, ModFlag.Bow),
+      tags: [{ type: 'Condition', var: 'DistanceRamp:35:0,70:1' }] }],
+  },
+  {
+    pattern: /^\+(\d+) to maximum number of Summoned Totems which use Melee Attacks$/i,
+    build: (m, src) => [{ ...mkMod('ActiveTotemLimit', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'SkillType', skillType: 'Melee' }, { type: 'SkillType', skillType: 'Attack' }] }],
+  },
+  {
+    pattern: /^\+(\d+) to Ballista Totem Limit$/i,
+    build: (m, src) => [{ ...mkMod('ActiveBallistaLimit', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'SkillType', skillType: 'TotemsAreBallistae' }] }],
+  },
+  {
+    pattern: /^Gain immunity to an Elemental Ailment if you have more socketed Support Gems of one colour than any other:\s*(?:•\s*)?Red:\s*Ignite\s+(?:•\s*)?Green:\s*Shock\s+(?:•\s*)?Blue:\s*Chill$/i,
+    build: (_, src) => ['Red: Ignite', 'Green: Shock', 'Blue: Chill'].flatMap(line => parsePoe2Clause(line, src)),
+  },
+  {
+    pattern: /^(?:•\s*)?(Red:\s*Ignite|Green:\s*Shock|Blue:\s*Chill)$/i,
+    build: (m, src) => {
+      const [colour, ailment] = m[1]!.split(':').map(s => capFirst(s.trim()));
+      return [{ ...mkMod(`${ailment}Immune`, 'FLAG', true, src),
+        tags: [{ type: 'Condition', var: `Majority${colour}SocketedSupports` }] }];
+    },
+  },
+  {
+    pattern: /^Gain (\d+)% of Cold Damage as Extra Fire Damage against Frozen (?:Enemies|targets)$/i,
+    build: (m, src) => [{ ...mkMod('ColdDamageGainAsFire', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'Condition', var: 'EnemyFrozen' }] }],
+  },
+  {
+    pattern: /^(\d+)% (reduced|increased|less|more) Movement Speed Penalty while ((?:Actively )?Blocking|Readied)$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [{ ...mkMod('MovementSpeedPenalty', type, value, src), tags: [/Blocking$/i.test(m[3]!)
+        ? { type: 'SkillType', skillType: 'ActiveBlock' } : { type: 'Condition', var: 'Readied' }] }];
+    },
+  },
+  {
+    pattern: /^(\d+)% (reduced|increased|less|more) Movement Speed Penalty from using (?:([A-Za-z]+) )?Skills while moving$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [{ ...mkMod('MovementSpeedPenalty', type, value, src),
+        ...(m[3] ? { tags: [{ type: 'SkillType' as const, skillType: capFirst(m[3]) }] } : {}) }];
+    },
+  },
+  {
+    pattern: /^Sword Skills (?:have|deal) (\d+)% increased (Area of Effect|Damage|Attack Speed)(?: per Enemy killed Recently, up to (?:a maximum of )?(\d+)%)?$/i,
+    build: (m, src) => [{ ...mkMod(/^Area/i.test(m[2]!) ? 'AreaOfEffect' : /^Attack/i.test(m[2]!) ? 'Speed' : 'Damage',
+      'INC', Number(m[1]), src, ModFlag.Sword | (/^Attack/i.test(m[2]!) ? ModFlag.Attack : 0)),
+      ...(m[3] ? { tags: [{ type: 'Multiplier' as const, var: 'EnemyKilledRecently', limit: Number(m[3]), limitTotal: true }] } : {}) }],
+  },
+  {
+    pattern: /^(\d+)% increased Attack Speed per (\d+) Dexterity, up to (?:a maximum of )?(\d+)%$/i,
+    build: (m, src) => [{ ...mkMod('Speed', 'INC', Number(m[1]), src, ModFlag.Attack),
+      tags: [{ type: 'PerStat', stat: 'Dex', div: Number(m[2]), limit: Number(m[3]), limitTotal: true }] }],
+  },
+  {
+    pattern: /^(\d+)% increased Attack Speed with Swords per Enemy killed Recently, up to (?:a maximum of )?(\d+)%$/i,
+    build: (m, src) => [{ ...mkMod('Speed', 'INC', Number(m[1]), src, ModFlag.Attack | ModFlag.Sword),
+      tags: [{ type: 'Multiplier', var: 'EnemyKilledRecently', limit: Number(m[2]), limitTotal: true }] }],
+  },
+  {
+    pattern: /^(\d+)% increased (Damage|Life Regeneration rate|Mana Regeneration rate) (?:for each|per) Hazard triggered in the (?:last|past) 8 seconds, up to (\d+)%$/i,
+    build: (m, src) => [{ ...mkMod(/^Life/i.test(m[2]!) ? 'LifeRegen' : /^Mana/i.test(m[2]!) ? 'ManaRegen' : 'Damage',
+      'INC', Number(m[1]), src),
+      tags: [{ type: 'Multiplier', var: 'HazardsTriggeredPast8s', limit: Number(m[3]), limitTotal: true }] }],
+  },
+  {
+    pattern: /^(\d+)% (increased|reduced|more|less) Attack Area of Effect(?: while wielding a Quarterstaff)?$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [{ ...mkMod('AreaOfEffect', type, value, src, ModFlag.Attack),
+        ...(/Quarterstaff$/i.test(m[0]!) ? { tags: [{ type: 'Condition' as const, var: 'UsingQuarterstaff' }] } : {}) }];
+    },
+  },
+  {
+    pattern: /^(\d+)% (increased|reduced|more|less) Area of Effect of (non-)?Minion Skills$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [{ ...mkMod('AreaOfEffect', type, value, src),
+        tags: [{ type: 'SkillType', skillType: 'Minion', ...(m[3] ? { neg: true } : {}) }] }];
+    },
+  },
+  {
+    pattern: /^Gain (Physical|Fire|Cold|Lightning|Chaos) Thorns damage equal to (\d+)%(?:\s*-\s*(\d+)%)? of maximum Life(?: while (.+))?$/i,
+    build: (m, src) => {
+      const parsedConditions = m[4] ? parseConditionalSuffix(m[0]!).tags : [];
+      const conditions: ModTag[] = parsedConditions.length ? parsedConditions : m[4]
+        ? [{ type: 'Condition', var: m[4].replace(/\s+/g, '') }] : [];
+      return [Number(m[2]), Number(m[3] ?? m[2])].map((percent, index) => ({
+        ...mkMod(`Thorns${capFirst(m[1]!)}${index === 0 ? 'Min' : 'Max'}`, 'BASE', 1, src),
+        tags: [{ type: 'PercentStat', stat: 'Life', percent }, ...conditions],
+      }));
+    },
+  },
   { pattern: /^(?:Gain an additional Weapon Set|获得额外一个武器组|獲得額外一個武器組)(?:\r?\n[\s\S]*)?$/i,
     build: (_m, src) => [mkMod('AdditionalWeaponSet', 'FLAG', true, src)] },
   { pattern: /^Charms gain (\d+(?:\.\d+)?) charges per Second$/i,
@@ -439,10 +550,6 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('ManaLeechRate', 'INC', Number(m[1]), src)] },
   { pattern: /^(\d+)% increased effect of Intimidate$/i,
     build: (m, src) => [mkMod('IntimidateEffect', 'INC', Number(m[1]), src)] },
-  { pattern: /^(\d+)% reduced Movement Speed Penalty while (Readied|Blocking)$/i,
-    build: (m, src) => /^Readied$/i.test(m[2]!)
-      ? [{ ...mkMod('MovementSpeedPenalty', 'INC', -Number(m[1]), src), tags: [{ type: 'Condition', var: 'Readied' }] }]
-      : [mkMod('MovementSpeedPenaltyBlocking', 'INC', -Number(m[1]), src)] },
   { pattern: /^(\d+)% increased Armour while Bleeding$/i,
     build: (m, src) => [{ ...mkMod('Armour', 'INC', Number(m[1]), src), tags: [{ type: 'Condition', var: 'Bleeding' }] }] },
   { pattern: /^Skills which require Glory generate (\d+) Glory every (\d+) seconds$/i,
@@ -1353,7 +1460,8 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   },
   {
     pattern: /^Attack Skills have \+(\d+) to maximum number of Summoned Ballista Totems$/i,
-    build: (m, src) => [mkMod('ActiveBallistaTotemsLimit', 'BASE', Number(m[1]), src)],
+    build: (m, src) => [{ ...mkMod('ActiveBallistaLimit', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'SkillType', skillType: 'TotemsAreBallistae' }] }],
   },
   {
     pattern: /^You can apply an additional Curse$/i,
@@ -2547,10 +2655,6 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   {
     pattern: /^(\d+)% reduced Movement Speed$/i,
     build: (m, src) => [mkMod('MovementSpeed', 'INC', -Number(m[1]), src)],
-  },
-  {
-    pattern: /^(\d+)% reduced Movement Speed Penalty (?:from using Skills while moving|while Actively Blocking)$/i,
-    build: (m, src) => [mkMod('MoveSpeedPenaltyReduction', 'INC', Number(m[1]), src)],
   },
 
   // Spirit, Aura Magnitude, Curse Magnitude, Item Rarity
@@ -4308,7 +4412,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('WeaponAccuracyAsAddedPhysPct', 'BASE', Number(m[1]), src, ModFlag.Attack)],
   },
   {
-    pattern: /^(\d+)% (increased|reduced) Area of Effect for Attacks per Enemy you(?:'ve| have) Ignited in the last \d+ seconds,\s*up to (\d+)%$/i,
+    pattern: /^(\d+)% (increased|reduced) Area of Effect for Attacks per Enemy you(?:'ve| have) Ignited in the (?:last|past) \d+ seconds,\s*up to (\d+)%$/i,
     build: (m, src) => {
       const { type, value } = signedVal(m[1]!, m[2]!);
       return [
