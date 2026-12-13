@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Item } from '@webpob/core';
 import { registerBaseItems, type CompactBaseItemsPayload } from '@webpob/data';
+import { buildItemTradeSearchUrl } from './itemDisplayName';
 import {
   buildRareItemTradeQuery,
   computePresetMinValue,
@@ -26,6 +27,95 @@ beforeAll(() => {
 });
 
 describe('itemTradeAffixQuery (Rare/Magic item affix-based Trade search)', () => {
+  const categoryItem = (baseName: string, overrides: Partial<Item> = {}): Item => ({
+    id: 'synthetic', name: 'Synthetic', baseName, rarity: 'RARE', slotType: 'Any',
+    quality: 0, implicits: [], explicits: [], ...overrides,
+  });
+
+  it.each([
+    ['Basket Trap', 'weapon.trap'], ['篮式陷阱', 'weapon.trap'], ['籃式陷阱', 'weapon.trap'],
+    ['Kopis', 'weapon.onesword'], ['Claymore', 'weapon.twosword'],
+    ['Synthetic One Hand Axe', 'weapon.oneaxe'], ['Synthetic Two Handed Axe', 'weapon.twoaxe'],
+    ['Glass Shank', 'weapon.dagger'], ['Synthetic Claw', 'weapon.claw'],
+    ['Synthetic Talisman', 'weapon.talisman'], ['未知魔符', 'weapon.talisman'],
+  ])('refines %s to %s with or without a weapon slot', (baseName, expected) => {
+    for (const slotType of ['Any', 'Weapon 1', 'Weapon 2'] as const) {
+      expect(inferItemTradeCategory(categoryItem(baseName, { slotType }), 'poe2')).toBe(expected);
+    }
+  });
+
+  it.each([
+    ['Greater Life Flask', 'flask.life'], ['Greater Mana Flask', 'flask.mana'],
+    ['大型生命药剂', 'flask.life'], ['大型生命藥劑', 'flask.life'],
+    ['大型魔力药剂', 'flask.mana'], ['大型魔力藥劑', 'flask.mana'],
+    ['Quicksilver Flask', 'flask'], ['Hybrid Flask', 'flask'], ['Unknown', 'flask'],
+  ])('refines flask %s to %s for both games', (baseName, expected) => {
+    for (const game of ['poe1', 'poe2'] as const) {
+      expect(inferItemTradeCategory(categoryItem(baseName, { slotType: 'Flask 1' }), game)).toBe(expected);
+      if (baseName !== 'Unknown') expect(inferItemTradeCategory(categoryItem(baseName), game)).toBe(expected);
+    }
+  });
+
+  it.each([
+    ['Trapper Hood', 'armour.helmet'], ['Trapsetter Gloves', 'armour.gloves'], ['Strapped Boots', 'armour.boots'],
+  ])('does not mistake armour base %s for a Trap weapon', (baseName, expected) => {
+    const item = categoryItem(baseName, { explicits: ['25% increased Attack Speed'] });
+    expect(inferItemTradeCategory(item, 'poe2')).toBe(expected);
+    // Local weapon affix IDs must not leak into armour queries either.
+    expect(extractItemTradeAffixes(item, 'poe2')[0]?.statId).toBe('explicit.stat_681332047');
+  });
+
+  it.each([
+    ['en', 'Trap', 'Talisman'], ['zh-CN', '陷阱', '魔符'], ['zh-TW', '陷阱', '魔符'],
+  ] as const)('labels Trap and Talisman categories in %s', (locale, trap, talisman) => {
+    expect(formatTradeCategoryLabel('weapon.trap', locale)).toBe(trap);
+    expect(formatTradeCategoryLabel('weapon.talisman', locale)).toBe(talisman);
+  });
+
+  it('maps Trap suffixes with upstream trade hashes and preserves category overrides', () => {
+    const item = categoryItem('Basket Trap', { explicits: [
+      '+5 to Level of all Trap Skills', '35% increased Cooldown Recovery Rate for throwing Traps',
+      '+2 to Trap Limit', '50% increased Spell Damage', '25% increased Attack Speed',
+    ] });
+    const affixes = extractItemTradeAffixes(item, 'poe2', '100');
+    expect(affixes.map((affix) => [affix.statId, affix.minValue])).toEqual([
+      ['explicit.stat_239953100', 5], ['explicit.stat_3417757416', 35],
+      ['explicit.stat_1010044143', 2], ['explicit.stat_2974417149', 50],
+      ['explicit.stat_210067635', 25],
+    ]);
+    // Rare searches honor affixes actually present on the item, including Spell Damage;
+    // weighted recommendations separately exclude caster-only probes on martial weapons.
+    for (const categoryOverride of [undefined, 'weapon']) {
+      const query = buildRareItemTradeQuery({ item, game: 'poe2', realm: 'intl', affixes,
+        restrictBaseType: false, categoryOverride });
+      expect(query.payload.query.filters?.type_filters.filters.category.option).toBe(categoryOverride ?? 'weapon.trap');
+      expect(query.payload.query.stats?.[0]?.filters).toEqual(affixes.map((affix) => ({
+        id: affix.statId, value: { min: affix.minValue },
+      })));
+    }
+    expect(extractItemTradeAffixes(item, 'poe1').slice(0, 3).every((affix) => !affix.matched)).toBe(true);
+  });
+
+  it.each([
+    ['陷阱冷却回复速度提高 35%', '陷阱上限 +2'],
+    ['陷阱冷卻回復速度提高 35%', '陷阱上限 +2'],
+  ])('normalizes localized Trap suffixes: %s', (cooldown, limit) => {
+    const affixes = extractItemTradeAffixes(categoryItem('Basket Trap', { explicits: [cooldown, limit] }), 'poe2', '100');
+    expect(affixes.map((affix) => [affix.statId, affix.minValue])).toEqual([
+      ['explicit.stat_3417757416', 35], ['explicit.stat_1010044143', 2],
+    ]);
+  });
+
+  it.each([
+    ['Unknown Trap', 'Weapon 1', 'weapon.trap'], ['Unknown Talisman', 'Any', 'weapon.talisman'],
+    ['Unknown Life Flask', 'Flask 1', 'flask.life'], ['Unknown Mana Flask', 'Flask 2', 'flask.mana'],
+    ['Unknown Dagger', 'Weapon 2', 'weapon.dagger'],
+  ] as const)('aligns Tencent fallback links for %s with refined categories', (baseName, slotType, category) => {
+    const url = buildItemTradeSearchUrl(categoryItem(baseName, { slotType }), 'poe2', { realm: 'tencent' });
+    const payload = JSON.parse(new URL(url).searchParams.get('q')!);
+    expect(payload.query.filters.type_filters.filters.category.option).toBe(category);
+  });
+
   it('extracts and maps PoE 1 rare item implicits, explicits, and crafted affixes in EN, zh-CN, and zh-TW', () => {
     const poe1RingEn: Item = {
       id: 'r1',

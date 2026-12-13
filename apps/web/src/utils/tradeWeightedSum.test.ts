@@ -1,13 +1,111 @@
-import { describe, expect, it } from 'vitest';
-import { createEmptyBuild } from '@webpob/data';
-import type { Build } from '@webpob/core';
+import fs from 'node:fs';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { createEmptyBuild, registerBaseItems } from '@webpob/data';
+import type { Build, Item } from '@webpob/core';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
 import {
   buildWeightedSumTradeQuery,
   computeSlotStatWeights,
+  inferWeaponTradeCategory,
   slotTradeCategory,
   TRADE_SLOTS,
 } from './tradeWeightedSum';
+
+beforeAll(() => {
+  for (const game of ['poe1', 'poe2']) {
+    registerBaseItems(JSON.parse(fs.readFileSync(new URL(`../../public/data/${game}-bases.json`, import.meta.url), 'utf8')));
+  }
+});
+
+const weaponItem = (baseName: string): Item => ({
+  id: 'weapon', name: 'Synthetic', baseName, rarity: 'RARE', slotType: 'Weapon 1',
+  quality: 0, implicits: [], explicits: [],
+});
+
+describe('refined weapon trade categories', () => {
+  it.each([
+    ['Basket Trap', 'weapon.trap'], ['Kopis', 'weapon.onesword'],
+    ['Claymore', 'weapon.twosword'], ['Synthetic One Handed Axe', 'weapon.oneaxe'],
+    ['Synthetic Two Hand Axe', 'weapon.twoaxe'], ['Glass Shank', 'weapon.dagger'],
+    ['Synthetic Rune Dagger', 'weapon.dagger'], ['Synthetic Claw', 'weapon.claw'],
+    ['Synthetic One Hand Mace', 'weapon.onemace'], ['Synthetic Two Handed Mace', 'weapon.twomace'],
+    ['Synthetic Bow', 'weapon.bow'], ['Synthetic Crossbow', 'weapon.crossbow'],
+    ['Synthetic Wand', 'weapon.wand'], ['Synthetic Quarterstaff', 'weapon.warstaff'],
+    ['Synthetic Warstaff', 'weapon.warstaff'], ['Synthetic Staff', 'weapon.staff'],
+    ['Synthetic Sceptre', 'weapon.sceptre'], ['Synthetic Spear', 'weapon.spear'],
+    ['Synthetic Flail', 'weapon.flail'], ['Synthetic Talisman', 'weapon.talisman'],
+    ['篮式陷阱', 'weapon.trap'], ['籃式陷阱', 'weapon.trap'], ['未知魔符', 'weapon.talisman'],
+    ['Synthetic Sword', 'weapon'], ['Unknown', 'weapon'],
+  ])('%s resolves to %s in all weapon sets', (baseName, expected) => {
+    for (const slot of ['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap', 'Weapon 1 Set 3', 'Weapon 2 Set 3'] as const) {
+      expect(slotTradeCategory(slot, weaponItem(baseName), 'poe2')).toBe(expected);
+    }
+  });
+
+  it('uses Trap metadata and weapon headers independently of handedness', () => {
+    registerBaseItems({ game: 'poe2', count: 1, bases: { 'Synthetic Mechanism': { t: 'Trap' } } });
+    expect(inferWeaponTradeCategory(weaponItem('Synthetic Mechanism'), 'poe2')).toBe('weapon.trap');
+    for (const twoHanded of [false, true]) {
+      const item = weaponItem('Unknown');
+      item.weaponStats = { physicalMin: 6, physicalMax: 9, attacksPerSecond: 1.8, critChance: 10, weaponType: 'Trap', twoHanded };
+      expect(inferWeaponTradeCategory(item, 'poe2')).toBe('weapon.trap');
+      expect(inferWeaponTradeCategory({ ...weaponItem('Basket Trap'), weaponStats: { ...item.weaponStats, weaponType: 'Bow' } }, 'poe2')).toBe('weapon.trap');
+    }
+    expect(slotTradeCategory('Weapon 1')).toBe('weapon');
+    expect(slotTradeCategory('Weapon 2')).toBe('weapon');
+    expect(inferWeaponTradeCategory(weaponItem('Synthetic Warstaff'), 'poe1')).toBe('weapon.staff');
+    for (const baseName of ['Trapper Hood', 'Trapsetter Gloves', 'Strapped Boots']) {
+      expect(inferWeaponTradeCategory(weaponItem(baseName), 'poe2')).toBeUndefined();
+    }
+  });
+
+  it.each(['Synthetic Sceptre', '未知短杖'])('allows Spirit on %s for refined and generic weapon searches', async (baseName) => {
+    const build = createEmptyBuild('poe2');
+    build.items.weapon = weaponItem(baseName);
+    build.equipped['Weapon 1'] = 'weapon';
+    const baseline = createEmptyCalcOutput(build);
+    for (const category of [undefined, 'weapon']) {
+      const probed: string[] = [];
+      await computeSlotStatWeights(build, 'Weapon 1', baseline, 'dps', async (probe) => {
+        probed.push(probe.items.weapon!.explicits.at(-1)!);
+        return baseline;
+      }, category);
+      expect(probed).toContain('+1 to Spirit');
+      expect(probed).toContain('1% increased Spell Damage');
+    }
+  });
+
+  it.each(['Basket Trap', 'Kopis'])('evaluates martial weapon probes for %s and excludes caster-only/Spirit probes', async (baseName) => {
+    const build = createEmptyBuild('poe2');
+    build.items.weapon = weaponItem(baseName);
+    build.equipped['Weapon 1'] = 'weapon';
+    const baseline = createEmptyCalcOutput(build);
+    baseline.offence.fullDps = 100;
+    const probed: string[] = [];
+    const weights = await computeSlotStatWeights(build, 'Weapon 1', baseline, 'dps', async (probe) => {
+      const mod = probe.items.weapon!.explicits.at(-1)!;
+      probed.push(mod);
+      const next = structuredClone(baseline);
+      if (mod === '1% increased Physical Damage') next.offence.fullDps = 101;
+      return next;
+    });
+    expect(weights.map((weight) => weight.en)).toContain('Physical Damage');
+    expect(probed).toContain('Adds 1 to 1 Physical Damage');
+    expect(probed).toContain('1% increased Attack Speed');
+    expect(probed).not.toContain('1% increased Cast Speed');
+    expect(probed).not.toContain('1% increased Spell Damage');
+    expect(probed).not.toContain('+1 to Spirit');
+  });
+
+  it('defaults Trap queries to weapon.trap and preserves an explicit generic category', () => {
+    const options = { game: 'poe2' as const, realm: 'intl' as const, slot: 'Weapon 1' as const,
+      weights: [], minSum: 0, equippedItem: weaponItem('Basket Trap') };
+    const category = (itemCategory?: string) => JSON.parse(buildWeightedSumTradeQuery({ ...options, itemCategory }).queryJson)
+      .query.filters.type_filters.filters.category.option;
+    expect(category()).toBe('weapon.trap');
+    expect(category('weapon')).toBe('weapon');
+  });
+});
 
 describe('official weighted sum trade queries', () => {
   const weights = [
@@ -201,7 +299,7 @@ describe('marginal stat evaluation', () => {
     expect(slotTradeCategory('Weapon 2', { baseName: 'Crystal Focus', armourStats: { energyShield: 180 } }, 'poe2')).toBe('armour.focus');
     expect(slotTradeCategory('Weapon 2', { baseName: 'Ridged Buckler', armourStats: { evasion: 140, blockChance: 20 } }, 'poe2')).toBe('armour.buckler');
     expect(slotTradeCategory('Weapon 2', { baseName: 'Broadhead Quiver' }, 'poe1')).toBe('armour.quiver');
-    expect(slotTradeCategory('Weapon 2', { baseName: 'Vaal Rapier', weaponStats: { physicalMin: 20, physicalMax: 40, attacksPerSecond: 1.5, critChance: 6, weaponType: 'Sword', twoHanded: false } }, 'poe1')).toBe('weapon');
+    expect(slotTradeCategory('Weapon 2', { baseName: 'Vaal Rapier', weaponStats: { physicalMin: 20, physicalMax: 40, attacksPerSecond: 1.5, critChance: 6, weaponType: 'Sword', twoHanded: false } }, 'poe1')).toBe('weapon.onesword');
 
     const build = createEmptyBuild('poe2');
     build.items.focus = {

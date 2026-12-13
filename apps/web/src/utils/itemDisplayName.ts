@@ -8,6 +8,7 @@ import {
   resolveBaseItemName,
 } from '@webpob/data';
 import { toTraditionalZh } from '@webpob/i18n';
+import { inferWeaponTradeCategory } from './tradeWeightedSum';
 
 const HAS_CJK_RE = /[\u3400-\u9fff]/;
 
@@ -200,9 +201,13 @@ export function buildTradeSearchUrlWithPayload(
 
 function inferFallbackTradeCategory(item: LocalizableItemFields, game: GameId): string | undefined {
   const slot = item.slotType as EquipmentSlotId | 'Any' | 'Jewel' | undefined;
-  const hint = `${item.baseName ?? ''} ${item.baseNameZh ?? ''} ${item.name ?? ''}`;
+  const hint = `${item.baseName ?? ''} ${item.baseNameZh ?? ''} ${item.baseNameZhTw ?? ''} ${item.name ?? ''}`;
   if (slot === 'Jewel' || /\bjewel\b|珠宝|珠寶|宝钻|寶鑽/i.test(hint)) return 'jewel';
-  if (slot?.startsWith('Flask') || /\bflask\b|药剂|藥劑/i.test(hint)) return 'flask';
+  if (slot?.startsWith('Flask') || /\bflask\b|药剂|藥劑/i.test(hint)) {
+    if (/\blife\s+flask\b|生命药剂|生命藥劑/i.test(hint)) return 'flask.life';
+    if (/\bmana\s+flask\b|魔力药剂|魔力藥劑/i.test(hint)) return 'flask.mana';
+    return 'flask';
+  }
   if (slot?.startsWith('Charm') || /\bcharm\b|咒符|护符/i.test(hint)) return game === 'poe2' ? 'flask' : undefined;
   if (slot === 'Body Armour') return 'armour.chest';
   if (slot === 'Helmet') return 'armour.helmet';
@@ -218,10 +223,10 @@ function inferFallbackTradeCategory(item: LocalizableItemFields, game: GameId): 
     if (/\bshield\b|盾/i.test(hint) || (!item.weaponStats && Boolean(item.armourStats))) {
       return 'armour.shield';
     }
-    return 'weapon';
+    return inferWeaponTradeCategory(item, game) ?? 'weapon';
   }
-  if (isMainHandWeaponSlot(slot) || item.weaponStats) return 'weapon';
-  return undefined;
+  if (isMainHandWeaponSlot(slot) || item.weaponStats) return inferWeaponTradeCategory(item, game) ?? 'weapon';
+  return inferWeaponTradeCategory(item, game);
 }
 
 /**
