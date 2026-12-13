@@ -1,11 +1,16 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { Build } from '@webpob/core';
+import type { Build, PassiveTreeData } from '@webpob/core';
 import {
-  createEmptyBuild, findShortestPathToNode, hydrateCompactTree, registerGemsData,
-  registerTreeData, removePassiveNodeWithWeaponSets, resolveCanonicalPassiveNodeId,
-  type CompactTreeNode, type CompactTreePayload,
+  applyLocaleOverlayToTree, createEmptyBuild, findShortestPathToNode, hydrateCompactTree,
+  registerGemsData, registerLocaleOverlay, registerTreeData, removePassiveNodeWithWeaponSets,
+  resolveCanonicalPassiveNodeId, type CompactGemsPayload, type CompactTreeNode,
+  type CompactTreePayload, type LocaleOverlayPack,
 } from '@webpob/data';
 import { buildToPobXml, parseCharacterJsonToBuild, xmlToBuild } from '@webpob/codec';
+import { resolveActiveTreeReachability } from '../alternateClassStart.js';
 import { calculateBuild } from '../engine.js';
 import { discoverGrantedSkills, reconcileGrantedSkillGroups } from '../grantedSkills.js';
 import { collectSetupTree, resolveActiveTreeNodes } from '../setupTreeCollection.js';
@@ -217,5 +222,123 @@ Emerald</Item></Items></PathOfBuilding2>`);
     expect(imported.tree.weaponSet2NodeIds).toEqual([51142]);
     expect(imported.tree.weaponSet3NodeIds).toEqual([58751]);
     expect(imported.tree.allocatedNodeIds).toEqual([1, 23710, 17788]);
+  });
+
+  it('canonicalizes shadow bridge allocations directly inside resolveActiveTreeReachability', () => {
+    const build = buildFor([35941, 17788]);
+    const { reachable } = resolveActiveTreeReachability(build, tree);
+    expect(reachable.has(23710)).toBe(true);
+    expect(reachable.has(58751)).toBe(true);
+    expect(reachable.has(17788)).toBe(true);
+    expect(reachable.has(35941)).toBe(false);
+  });
+});
+
+describe('PoE 2 1.0 shipped catalog Abyssal Lich integration', () => {
+  const dataDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../apps/web/public/data');
+  let shippedTree: PassiveTreeData;
+
+  beforeAll(() => {
+    const overlay = JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-i18n-zh-TW.json'), 'utf8')) as LocaleOverlayPack;
+    registerLocaleOverlay('poe2', 'zh-TW', overlay);
+    shippedTree = hydrateCompactTree(JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-tree-1_0.json'), 'utf8')) as CompactTreePayload);
+    applyLocaleOverlayToTree(shippedTree);
+    registerTreeData(shippedTree);
+    const gems = JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-gems.json'), 'utf8')) as CompactGemsPayload;
+    registerGemsData('poe2', gems);
+  });
+
+  function shippedBuild(ids: number[], ascendancyId = 'Abyssal Lich'): Build {
+    const build = createEmptyBuild('poe2');
+    build.classId = 'Witch';
+    build.ascendancyId = ascendancyId;
+    build.items = {};
+    build.equipped = {};
+    build.skills = [];
+    build.mainSkillGroupId = '';
+    build.tree = {
+      ...build.tree,
+      treeVersion: shippedTree.version,
+      allocatedNodeIds: [shippedTree.classStartNodeIds.Witch!, 23710, ...ids],
+      weaponSet1NodeIds: [],
+      weaponSet2NodeIds: [],
+      weaponSet3NodeIds: [],
+      masteryEffects: {},
+    };
+    return build;
+  }
+
+  it('grants localized Abyssal Apparition on 1.0 Steward of Kulemak (2516 / 11705) for Abyssal Lich only', () => {
+    for (const ids of [[2995, 2516], [12474, 11705]]) {
+      const build = shippedBuild(ids);
+      const grants = discoverGrantedSkills(build);
+      expect(grants).toHaveLength(1);
+      expect(grants[0]).toMatchObject({
+        sourceNodeId: 2516,
+        sourceTag: 'Ascendancy:Steward of Kulemak',
+        gem: { id: 'poe2_triggeredabyssalapparition' },
+        skillNameLocalized: { en: 'Abyssal Apparition', zh: '深渊幻象', zhTw: '深淵幻象' },
+      });
+    }
+    expect(discoverGrantedSkills(shippedBuild([2995, 2516], 'Lich'))).toEqual([]);
+  });
+
+  it('applies 6% Minion Reservation Efficiency on 1.0 node 51142 / 15373 for Abyssal Lich only', () => {
+    for (const id of [51142, 15373]) {
+      const abyssal = shippedBuild([id]);
+      abyssal.config.customMods = '+100 to Spirit';
+      abyssal.skills = [{
+        id: 'sk_minion',
+        label: 'Skeletal Brute',
+        enabled: true,
+        gems: [{ instanceId: 'g_sb', gemId: 'poe2_skeletalbrute', level: 20, quality: 0, enabled: true }],
+      }];
+      abyssal.mainSkillGroupId = 'sk_minion';
+
+      const regular = { ...abyssal, ascendancyId: 'Lich' };
+      const abyssalSetup = collectSetupTree({ build: abyssal });
+      const regularSetup = collectSetupTree({ build: regular });
+      expect(abyssalSetup.db.sum('INC', 'MinionReservationEfficiency')).toBe(6);
+      expect(regularSetup.db.sum('INC', 'MinionReservationEfficiency')).toBe(0);
+      const abyssalReserved = calculateBuild(abyssal).defence.spiritReserved;
+      const regularReserved = calculateBuild(regular).defence.spiritReserved;
+      expect(regularReserved).toBeGreaterThan(0);
+      expect(abyssalReserved).toBeLessThan(regularReserved);
+    }
+  });
+
+  it('preserves Phylactery reachability and socketed jewel across shadow 35941 and XML round-trip on shipped 1.0 tree', () => {
+    const raw = shippedBuild([35941, 17788]);
+    const directReachable = resolveActiveTreeReachability(raw, shippedTree).reachable;
+    expect(directReachable.has(58751)).toBe(true);
+    expect(directReachable.has(17788)).toBe(true);
+    expect(directReachable.has(35941)).toBe(false);
+
+    const active = resolveActiveTreeNodes(raw, shippedTree);
+    expect(active.has(58751)).toBe(true);
+    expect(active.has(17788)).toBe(true);
+    expect(active.has(35941)).toBe(false);
+
+    const imported = xmlToBuild(`<PathOfBuilding2><Build className="Witch" ascendClassName="Abyssal Lich" level="90"/>
+      <Tree><Spec treeVersion="1_0" nodes="23710,35941,17788,12474,11705,15373">
+        <Sockets><Socket nodeId="17788" itemId="1"/></Sockets>
+      </Spec></Tree><Items><Item id="1">Rarity: RARE
+Shipped Jewel
+Ruby
+Implicits: 0
++10 to Intelligence</Item></Items></PathOfBuilding2>`);
+    expect(imported.tree.allocatedNodeIds).toContain(58751);
+    expect(imported.tree.allocatedNodeIds).toContain(17788);
+    expect(imported.tree.allocatedNodeIds).toContain(2516);
+    expect(imported.tree.allocatedNodeIds).toContain(51142);
+    expect(imported.tree.allocatedNodeIds).not.toContain(35941);
+    expect(imported.tree.allocatedNodeIds).not.toContain(11705);
+    expect(imported.tree.allocatedNodeIds).not.toContain(15373);
+    expect(imported.items[imported.tree.socketedJewels![17788]!]?.name).toBe('Shipped Jewel');
+
+    const roundTrip = xmlToBuild(buildToPobXml(imported));
+    expect(new Set(roundTrip.tree.allocatedNodeIds)).toEqual(new Set(imported.tree.allocatedNodeIds));
+    expect(roundTrip.items[roundTrip.tree.socketedJewels![17788]!]?.name).toBe('Shipped Jewel');
+    expect(resolveActiveTreeNodes(roundTrip, shippedTree).has(17788)).toBe(true);
   });
 });
