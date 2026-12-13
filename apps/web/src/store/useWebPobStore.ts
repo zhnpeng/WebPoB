@@ -1069,6 +1069,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const cur = get().build;
       const tree = getTreeForGame(cur.game, cur.tree.treeVersion);
       const cid = resolveCanonicalPassiveNodeId(tree, nodeId);
+      if (attr !== null && ![cur.tree.allocatedNodeIds, cur.tree.weaponSet1NodeIds, cur.tree.weaponSet2NodeIds, cur.tree.weaponSet3NodeIds ?? []]
+        .some(ids => ids.some(id => resolveCanonicalPassiveNodeId(tree, id) === cid))) return;
       if ((cur.tree.attributeOverrides?.[cid] ?? null) === attr) return;
       const next = { ...cur.tree.attributeOverrides };
       if (attr === null) delete next[cid];

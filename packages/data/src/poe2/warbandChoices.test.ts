@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { hydrateCompactTree, type CompactTreePayload } from '../treeLoader.js';
-import { areNodeUnlockConstraintsMet, findShortestPathToNode, getSelectedPassiveVariantEffect, resolvePassiveUnlockSet } from '../trees.js';
+import { areNodeUnlockConstraintsMet, findShortestPathToNode, getSelectedPassiveVariantEffect, inferPassiveVariantEffects, resolvePassiveUnlockSet } from '../trees.js';
 
 const read = (name: string) => JSON.parse(readFileSync(new URL(`../../../../apps/web/public/data/${name}`, import.meta.url), 'utf8'));
 const payload: CompactTreePayload = read('poe2-tree-1_0.json');
@@ -16,6 +16,31 @@ const branches = [
 const parentAllocation = new Set([62386, 42459, 635]);
 
 describe('official PoE 2 1.0 Warband choices', () => {
+  it.each(branches)('infers legacy effect %i from agreeing allocated branch notables', (effectId, ids) => {
+    expect(inferPassiveVariantEffects(tree, [...parentAllocation, ...ids], {}, 'Master at Arms')).toEqual({ 635: String(effectId) });
+  });
+
+  it('preserves explicit selections and unrelated metadata without mutating inputs', () => {
+    const explicit = { 635: '19007', 999: 'unrelated' };
+    expect(inferPassiveVariantEffects(tree, [...parentAllocation, 2349], explicit, 'Master at Arms')).toEqual(explicit);
+    expect(inferPassiveVariantEffects(tree, [...parentAllocation, 2349], { 635: 'invalid' }, 'Master at Arms')).toEqual({ 635: '20051' });
+    expect(explicit).toEqual({ 635: '19007', 999: 'unrelated' });
+  });
+
+  it.each([
+    [635, 2349, 40578], [635, 2349, 40578, 5252], [2349], [635, 65349, 2714, 56149, 36093],
+  ])('does not infer from conflicting, missing-parent or preview-only allocations %j', (...ids) => {
+    expect(inferPassiveVariantEffects(tree, ids, {}, 'Master at Arms')).toEqual({});
+  });
+
+  it('requires matching parent and dependant ascendancies when an active ascendancy is supplied', () => {
+    expect(inferPassiveVariantEffects(tree, [635, 2349], {}, 'Knight')).toEqual({});
+    expect(inferPassiveVariantEffects(tree, [635, 2349], {}, '  MASTER AT ARMS  ')).toEqual({ 635: '20051' });
+    expect(inferPassiveVariantEffects(tree, [635, 2349])).toEqual({ 635: '20051' });
+    const foreignBranch = { ...tree, nodes: { ...tree.nodes, 2349: { ...tree.nodes[2349]!, unlockConstraint: { nodes: [20051], ascendancy: 'Knight' } } } };
+    expect(inferPassiveVariantEffects(foreignBranch, [635, 2349], {}, 'Master at Arms')).toEqual({});
+  });
+
   it('publishes the three official variant effect IDs on Lessons in War, not as graph nodes', () => {
     expect(tree.nodes[635]!.variantEffects?.map(effect => effect.id)).toEqual([19007, 19993, 20051]);
     expect(tree.nodes[635]!.name.en).toBe('Lessons in War');

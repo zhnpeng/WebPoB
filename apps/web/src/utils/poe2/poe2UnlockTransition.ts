@@ -1,6 +1,7 @@
 import type { Build, PassiveTreeData } from '@webpob/core';
-import { areNodeUnlockConstraintsMet, getSelectedPassiveVariantEffect, normalizeAscendancyTreeKey, resolvePassiveUnlockSet } from '@webpob/data';
+import { areNodeUnlockConstraintsMet, getSelectedPassiveVariantEffect, inferPassiveVariantEffects, normalizeAscendancyTreeKey, resolvePassiveUnlockSet } from '@webpob/data';
 import { resolveActiveTreeReachability } from '@webpob/calc';
+import { isWarbandPreviewNode } from './warbandChoices';
 
 /** Keep effect choices and their dependent branches valid after every store transition. */
 export function reconcilePoe2Unlocks(previous: Build, candidate: Build, tree: PassiveTreeData): Build {
@@ -8,7 +9,7 @@ export function reconcilePoe2Unlocks(previous: Build, candidate: Build, tree: Pa
   const variantParents = Object.values(tree.nodes).filter(n => n.variantEffects?.length);
   if (!variantParents.length) return candidate;
   const shared = new Set(candidate.tree.allocatedNodeIds);
-  const masteryEffects = { ...candidate.tree.masteryEffects };
+  let masteryEffects = { ...candidate.tree.masteryEffects };
   let changed = false;
   for (const parent of variantParents) {
     const value = masteryEffects[parent.id];
@@ -19,9 +20,17 @@ export function reconcilePoe2Unlocks(previous: Build, candidate: Build, tree: Pa
       changed = true;
     }
   }
+  const inferred = inferPassiveVariantEffects(tree,
+    [...candidate.tree.allocatedNodeIds, ...candidate.tree.weaponSet1NodeIds, ...candidate.tree.weaponSet2NodeIds, ...(candidate.tree.weaponSet3NodeIds ?? [])],
+    masteryEffects, candidate.ascendancyId);
+  changed ||= Object.entries(inferred).some(([id, value]) => masteryEffects[Number(id)] !== value);
+  masteryEffects = inferred;
   const unlocks = resolvePassiveUnlockSet(tree, shared, masteryEffects, candidate.ascendancyId);
+  const warbandSelected = variantParents.some(parent => parent.variantEffects?.some(effect =>
+    [19007, 19993, 20051].includes(effect.id)) && Boolean(getSelectedPassiveVariantEffect(parent, masteryEffects[parent.id])));
   const effectIds = new Set(variantParents.flatMap(n => n.variantEffects!.map(effect => effect.id)));
   const keep = (id: number) => (!effectIds.has(id) || Boolean(tree.nodes[id])) &&
+    !(warbandSelected && isWarbandPreviewNode(tree.nodes[id]?.name.en ?? '')) &&
     areNodeUnlockConstraintsMet(tree.nodes[id], unlocks, candidate.ascendancyId);
   const allocatedNodeIds = candidate.tree.allocatedNodeIds.filter(keep);
   const weaponSet1NodeIds = candidate.tree.weaponSet1NodeIds.filter(keep);

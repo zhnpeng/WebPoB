@@ -30,6 +30,7 @@ import {
   getRuleset,
   getTreeForGame,
   getSelectedPassiveVariantEffect,
+  inferPassiveVariantEffects,
   resolveBloodlineAscendancyId,
   resolveDefaultEnemyDefences,
   resolveDefaultEnemyLevel,
@@ -662,6 +663,7 @@ export function buildToPobXml(build: Build): string {
     'conditionEnemyBlinded',
     'conditionEnemyTaunted',
     'multiplierWitheredStackCount',
+    'witheredStacksFromYou',
     'conditionEnemyFireExposure',
     'conditionEnemyColdExposure',
     'conditionEnemyLightningExposure',
@@ -741,6 +743,7 @@ export function buildToPobXml(build: Build): string {
     }
   }
   if (cfg.witheredStacks) setNum('multiplierWitheredStackCount', cfg.witheredStacks);
+  if (typeof cfg.witheredStacksFromYou === 'number') setNum('witheredStacksFromYou', cfg.witheredStacksFromYou);
   if (cfg.enemyFireExposure) setBool('conditionEnemyFireExposure', true);
   if (cfg.enemyColdExposure) setBool('conditionEnemyColdExposure', true);
   if (cfg.enemyLightningExposure) setBool('conditionEnemyLightningExposure', true);
@@ -1282,7 +1285,7 @@ export function xmlToBuild(xml: string): Build {
       for (const id of parseNodeList(attrs.dexNodes)) specAttributeOverrides[id] = 'dex';
       for (const id of parseNodeList(attrs.intNodes)) specAttributeOverrides[id] = 'int';
     }
-    const masteryEffects = parseMasteryEffectsAttr(specAttrs.masteryEffects, specTree);
+    let masteryEffects = parseMasteryEffectsAttr(specAttrs.masteryEffects, specTree);
     if (game === 'poe2') {
       for (const [id, value] of Object.entries(parseMasteryEffectsAttr(specAttrs.webpobVariantEffects))) {
         if (getSelectedPassiveVariantEffect(specTree.nodes[Number(id)], value)) masteryEffects[Number(id)] = value;
@@ -1299,6 +1302,10 @@ export function xmlToBuild(xml: string): Build {
         if (!isFullSpecTree || getSelectedPassiveVariantEffect(specTree.nodes[nodeId], value)) {
           masteryEffects[nodeId] = value;
         }
+      }
+      if (isFullSpecTree) {
+        masteryEffects = inferPassiveVariantEffects(specTree,
+          [...allocatedNodeIds, ...weaponSet1NodeIds, ...weaponSet2NodeIds, ...weaponSet3NodeIds], masteryEffects, ascendancyId);
       }
     }
     const specNodeOverrides = parseNodeOverrides(specInner);
@@ -2051,6 +2058,9 @@ export function xmlToBuild(xml: string): Build {
     if (key === 'multiplierGlory' && attrs.number) config.glory = Number(attrs.number);
     if (key === 'multiplierDarkness' && attrs.number) config.darkness = Number(attrs.number);
     if (key === 'multiplierWitheredStackCount' && attrs.number) config.witheredStacks = Number(attrs.number);
+    if (key === 'witheredStacksFromYou' && attrs.number?.trim() && Number.isFinite(Number(attrs.number))) {
+      config.witheredStacksFromYou = Math.max(0, Math.min(10, Math.trunc(Number(attrs.number))));
+    }
     if (key === 'conditionEnemyFireExposure' && attrs.boolean) config.enemyFireExposure = attrs.boolean === 'true';
     if (key === 'conditionEnemyColdExposure' && attrs.boolean) config.enemyColdExposure = attrs.boolean === 'true';
     if (key === 'conditionEnemyLightningExposure' && attrs.boolean) config.enemyLightningExposure = attrs.boolean === 'true';
