@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.15",
+      "tag": "v0.9.15",
+      "commit": "1eb1ca6",
+      "deploymentId": "15648980-ba7f-4a4b-b8ef-ac035899a2c0",
+      "previewUrl": "https://15648980.webpob.pages.dev",
+      "branch": "main",
+      "notes": "修复 PoE 2 1.0 Maxroll Planner 构筑含空符文孔时导入报错并完整保留总孔数与空孔计算及往返；优化 Maxroll Planner 升华授予技能（如「召唤侍从」「深渊幻象」）按当前激活天赋树与武器组自动关联且不重复。",
+      "status": "active",
+      "deployedAt": "2026-12-13T13:00:07.190Z"
+    },
+    {
       "version": "0.9.14",
       "tag": "v0.9.14",
       "commit": "afedec3",
@@ -11,7 +22,7 @@
       "previewUrl": "https://f2440c4d.webpob.pages.dev",
       "branch": "main",
       "notes": "新增角色与 WeGame 导入未识别宝石跳过提示；修复 PoE 2 1.0 全部 30 件传奇盾牌基底授予技能与「悲泣之壁」盾牌技能屏蔽、22 种陷阱双手远程底材与稀有工坊技能等级／腐化保留；新增夜卫（Nightguard）已预留与可用池计算、旧配置兼容及侧边栏／明细展示；细化 PoE 2 交易搜索陷阱、武器与药剂分类识别。",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-13T11:12:29.854Z"
     },
     {
@@ -773,5 +784,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-13T11:12:29.854Z"
+  "updatedAt": "2026-12-13T13:00:07.190Z"
 }
