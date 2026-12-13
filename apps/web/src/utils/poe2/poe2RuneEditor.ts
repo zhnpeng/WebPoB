@@ -152,7 +152,10 @@ const FALLBACK_POE2_RUNES: Readonly<Record<string, Record<string, DatasetRuneSub
   },
   "Soul Core of Ticaba": {
     "body armour": {"type": "SoulCore", "localMod": false, "isLocalBaked": false, "lines": ["Hits against you have 50% reduced Critical Damage Bonus"], "limit": 1, "levelReq": 0},
-    "shield": {"type": "SoulCore", "localMod": false, "isLocalBaked": false, "lines": ["Hits against you have 50% reduced Critical Damage Bonus"], "limit": 1, "levelReq": 0},
+    "buckler": {"type": "SoulCore", "localMod": false, "isLocalBaked": false, "lines": ["Hits against you have 50% reduced Critical Damage Bonus"], "limit": 1, "levelReq": 0},
+    "targe": {"type": "SoulCore", "localMod": false, "isLocalBaked": false, "lines": ["Hits against you have 50% reduced Critical Damage Bonus"], "limit": 1, "levelReq": 0},
+    "crest shield": {"type": "SoulCore", "localMod": false, "isLocalBaked": false, "lines": ["Hits against you have 50% reduced Critical Damage Bonus"], "limit": 1, "levelReq": 0},
+    "tower shield": {"type": "SoulCore", "localMod": false, "isLocalBaked": false, "lines": ["Hits against you have 50% reduced Critical Damage Bonus"], "limit": 1, "levelReq": 0},
     "weapon": {"type": "SoulCore", "localMod": true, "isLocalBaked": false, "lines": ["+5% to Critical Damage Bonus"], "limit": 1, "levelReq": 0},
   },
   "Soul Core of Puhuarte": {
@@ -675,11 +678,31 @@ function stripTags(line: string): string {
   return line.replace(/\{[^}]*\}/g, '').trim();
 }
 
+/** Shield tags take precedence over names and defences, including Ward-only bases. */
+function resolveShieldRuneKey(
+  baseName: string,
+  craftTags: readonly string[] | undefined,
+  armour: { armour?: number; evasion?: number; energyShield?: number } | undefined,
+): string {
+  if (craftTags?.includes('dex_shield') || craftTags?.includes('buckler')) return 'buckler';
+  if (craftTags?.includes('str_dex_shield')) return 'targe';
+  if (craftTags?.includes('str_int_shield')) return 'crest shield';
+  if (craftTags?.includes('str_shield')) return 'tower shield';
+  if (/\bbuckler\b/i.test(baseName)) return 'buckler';
+  if (/\btarge\b/i.test(baseName)) return 'targe';
+  if (/\bcrest\s+shield\b/i.test(baseName)) return 'crest shield';
+  if (/\btower\s+shield\b/i.test(baseName)) return 'tower shield';
+  if (armour?.evasion && !armour.armour && !armour.energyShield) return 'buckler';
+  if (armour?.armour && armour.evasion) return 'targe';
+  if (armour?.armour && armour.energyShield) return 'crest shield';
+  return 'tower shield';
+}
+
 function extractImpersonatedRuneSlotKey(item: Item): string | null {
   for (const raw of [...item.implicits, ...item.explicits]) {
     const line = stripTags(raw);
     const m = line.match(
-      /gains bonuses from Socketed Items as though it (?:was|were) (?:a |an )?(Body Armour|Helmet|Gloves|Boots|Shield|Buckler|Focus|Wand|Staff|Sceptre|Bow|Crossbow|Quarterstaff|Spear|Talisman|Flail|One Hand Mace|Two Hand Mace|One Hand Sword|Two Hand Sword|Sword|Dagger|Trap|Martial Weapon|Weapon)\b/i,
+      /gains bonuses from Socketed Items as though it (?:was|were) (?:a |an )?(Body Armour|Helmet|Gloves|Boots|Tower Shield|Crest Shield|Shield|Buckler|Targe|Focus|Wand|Staff|Sceptre|Bow|Crossbow|Quarterstaff|Spear|Talisman|Flail|One Hand Mace|Two Hand Mace|One Hand Sword|Two Hand Sword|Sword|Dagger|Trap|Martial Weapon|Weapon)\b/i,
     );
     if (m) return m[1]!.trim().toLowerCase();
   }
@@ -726,13 +749,13 @@ export function classifyPoe2ItemRuneCategory(
     if (itemType === 'sceptre') return 'sceptre';
     if (weapon?.weaponType === 'Wand' || weapon?.weaponType === 'Staff' || itemType === 'wand' || itemType === 'staff') return 'caster';
     if (weapon) return 'weapon';
-    if (armour || /shield|buckler|focus|quiver/.test(itemType ?? '')) return 'armour';
+    if (armour || /shield|buckler|targe|focus|quiver/.test(itemType ?? '')) return 'armour';
     if (/sword|dagger|trap|mace|spear|talisman|flail|bow|staff|axe|claw/.test(itemType ?? '')) return 'weapon';
     return 'armour';
   }
   const base = item.baseName.trim();
   if (isOffHandWeaponSlot(slot)) {
-    if (item.armourStats || /\b(?:shield|buckler|focus|quiver)\b/i.test(base)) {
+    if (item.armourStats || /\b(?:shield|buckler|targe|focus|quiver)\b/i.test(base)) {
       return 'armour';
     }
   }
@@ -772,11 +795,11 @@ export function resolvePoe2RuneCandidateKeys(
   const impersonated = extractImpersonatedRuneSlotKey(item);
   if (impersonated) {
     if (impersonated === 'martial weapon') {
-      keys.push('weapon', 'martial weapon wand or staff');
-    } else if (impersonated === 'buckler') {
-      keys.push('buckler or targe', 'buckler', 'shield');
+      keys.push('weapon');
+    } else if (['shield', 'buckler', 'targe', 'crest shield', 'tower shield'].includes(impersonated)) {
+      keys.push(resolveShieldRuneKey(impersonated, undefined, undefined), 'shield');
     } else if (impersonated === 'wand' || impersonated === 'staff') {
-      keys.push(impersonated, 'caster', 'martial weapon wand or staff');
+      keys.push(impersonated, 'caster');
     } else if (impersonated === 'sceptre') {
       keys.push('sceptre', 'caster');
     } else {
@@ -791,40 +814,41 @@ export function resolvePoe2RuneCandidateKeys(
   else if (slot === 'Boots') keys.push('boots');
   else if (isOffHandWeaponSlot(slot)) {
     if (/\bfocus\b/.test(baseLower)) keys.push('focus');
-    else if (catalogBase?.craftTags?.includes('buckler') || /\b(?:buckler|targe)\b/i.test(item.baseName)) keys.push('buckler or targe', 'buckler', 'shield');
-    else if (armour || /\bshield\b/.test(baseLower)) keys.push('non-parrying shields', 'shield');
+    else if (armour || /\b(?:shield|buckler|targe)\b/i.test(item.baseName) || /shield|buckler|targe/.test(baseLower)) {
+      keys.push(resolveShieldRuneKey(item.baseName, catalogBase?.craftTags, armour), 'shield');
+    }
   }
 
   if (/\bsceptre\b/.test(baseLower) || slotCategory === 'sceptre') {
     keys.push('sceptre', 'caster');
   } else if (wt === 'Wand' || /\b(?:wand|runic fork)\b/.test(baseLower)) {
-    keys.push('wand', 'caster', 'martial weapon wand or staff');
+    keys.push('wand', 'caster');
   } else if ((wt === 'Staff' || /\bstaff\b|\bstaves\b/.test(baseLower)) && !/quarterstaff/.test(baseLower)) {
-    keys.push('staff', 'caster', 'martial weapon wand or staff');
+    keys.push('staff', 'caster');
   } else if (wt === 'Quarterstaff' || /quarterstaff|warstaff/.test(baseLower)) {
-    keys.push('quarterstaff', 'weapon', 'martial weapon wand or staff');
+    keys.push('quarterstaff', 'weapon');
   } else if (wt === 'Bow' || /\bbow\b/.test(baseLower)) {
-    keys.push('bow', 'weapon', 'martial weapon wand or staff');
+    keys.push('bow', 'weapon');
   } else if (wt === 'Crossbow' || /crossbow/.test(baseLower)) {
-    keys.push('crossbow', 'weapon', 'martial weapon wand or staff');
+    keys.push('crossbow', 'weapon');
   } else if (/\bspear\b/.test(baseLower)) {
-    keys.push('spear', 'weapon', 'martial weapon wand or staff');
+    keys.push('spear', 'weapon');
   } else if (/\btalisman\b/.test(baseLower)) {
-    keys.push('talisman', 'weapon', 'martial weapon wand or staff');
+    keys.push('talisman', 'weapon');
   } else if (/\bflail\b/.test(baseLower)) {
-    keys.push('flail', 'weapon', 'martial weapon wand or staff');
+    keys.push('flail', 'weapon');
   } else if (wt === 'Sword' || /\bsword\b|\blongsword\b|\bshortsword\b|\bgreatsword\b|\bsabre\b|\bkopis\b|\bclaymore\b|\bmachete\b|\bmontante\b/.test(baseLower)) {
-    keys.push(twoHanded ? 'two hand sword' : 'one hand sword', 'sword', 'weapon', 'martial weapon wand or staff');
+    keys.push(twoHanded ? 'two hand sword' : 'one hand sword', 'sword', 'weapon');
   } else if (wt === 'Dagger' || /\bdagger\b/.test(baseLower)) {
-    keys.push('dagger', 'weapon', 'martial weapon wand or staff');
+    keys.push('dagger', 'weapon');
   } else if (wt === 'Trap' || /\btrap\b/.test(baseLower)) {
-    keys.push('trap', 'weapon', 'martial weapon wand or staff');
+    keys.push('trap', 'weapon');
   } else if (wt === 'Mace' || /\bmace\b|\bhammer\b|\bmaul\b|\bclub\b/.test(baseLower)) {
-    keys.push(twoHanded ? 'two hand mace' : 'one hand mace', 'weapon', 'martial weapon wand or staff');
+    keys.push(twoHanded ? 'two hand mace' : 'one hand mace', 'weapon');
   } else if (slotCategory === 'caster') {
-    keys.push('wand', 'caster', 'staff', 'martial weapon wand or staff', 'weapon');
+    keys.push('wand', 'caster', 'staff', 'weapon');
   } else if (slotCategory === 'weapon') {
-    keys.push('weapon', 'martial weapon wand or staff');
+    keys.push('weapon');
   }
 
   if (!keys.includes(slotCategory)) keys.push(slotCategory);

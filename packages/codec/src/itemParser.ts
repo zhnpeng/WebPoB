@@ -39,18 +39,38 @@ function isTrailingClipboardFlavourSection(
   });
 }
 
+/** Shield tags take precedence over names and defences, including Ward-only bases. */
+function resolveShieldRuneKey(
+  baseName: string,
+  craftTags: readonly string[] | undefined,
+  armour: { armour?: number; evasion?: number; energyShield?: number } | undefined,
+): string {
+  if (craftTags?.includes('dex_shield') || craftTags?.includes('buckler')) return 'buckler';
+  if (craftTags?.includes('str_dex_shield')) return 'targe';
+  if (craftTags?.includes('str_int_shield')) return 'crest shield';
+  if (craftTags?.includes('str_shield')) return 'tower shield';
+  if (/\bbuckler\b/i.test(baseName)) return 'buckler';
+  if (/\btarge\b/i.test(baseName)) return 'targe';
+  if (/\bcrest\s+shield\b/i.test(baseName)) return 'crest shield';
+  if (/\btower\s+shield\b/i.test(baseName)) return 'tower shield';
+  if (armour?.evasion && !armour.armour && !armour.energyShield) return 'buckler';
+  if (armour?.armour && armour.evasion) return 'targe';
+  if (armour?.armour && armour.energyShield) return 'crest shield';
+  return 'tower shield';
+}
+
 /** Recover a bounded multiset of augments from the totals on a game clipboard item. */
 function inferPastedPoe2Runes(baseName: string, socketCount: number, runeLines: string[], mods: string[]): string[] {
   const dataset = getPoe2RunesData() as import('@webpob/core').Poe2RunesDataset | null;
   if (!dataset?.runes || socketCount < 1 || socketCount > 10 || !runeLines.length) return [];
   const base = getBaseItemStats(baseName, 0, 'poe2');
   const type = (base?.itemType ?? baseName).toLowerCase();
-  const keys = /wand|runic fork/.test(type) ? ['wand', 'caster', 'martial weapon wand or staff']
+  const keys = /wand|runic fork/.test(type) ? ['wand', 'caster']
     : /sceptre/.test(type) ? ['sceptre', 'caster']
-    : type === 'staff' ? ['staff', 'caster', 'martial weapon wand or staff']
-    : base?.weapon ? [type, 'weapon', 'martial weapon wand or staff']
-    : /buckler|targe/.test(type) ? ['buckler or targe', 'buckler', 'shield', 'armour']
-    : /shield/.test(type) ? ['non-parrying shields', 'shield', 'armour'] : [type, 'armour'];
+    : type === 'staff' ? ['staff', 'caster']
+    : base?.weapon ? [type, 'weapon']
+    : /shield|buckler|targe/.test(type) || /\b(?:shield|buckler|targe)\b/i.test(baseName)
+      ? [resolveShieldRuneKey(baseName, base?.craftTags, base?.armour), 'shield', 'armour'] : [type, 'armour'];
   const signature = (line: string) => normalizeStatLineToEn(line).toLowerCase().replace(/[+-]?\d+(?:\.\d+)?/g, '#');
   const numbers = (line: string) => [...line.matchAll(/[+-]?\d+(?:\.\d+)?/g)].map(m => Number(m[0]));
   const targets = runeLines.map(line => ({ key: signature(line), nums: numbers(line) }));

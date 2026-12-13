@@ -341,21 +341,42 @@ export function countPoe2EquipmentAugments(items: readonly Item[]): { idols: num
   return counts;
 }
 
+/** Shield tags take precedence over names and defences, including Ward-only bases. */
+function resolveShieldRuneKey(
+  baseName: string,
+  craftTags: readonly string[] | undefined,
+  armour: { armour?: number; evasion?: number; energyShield?: number } | undefined,
+): string {
+  if (craftTags?.includes('dex_shield') || craftTags?.includes('buckler')) return 'buckler';
+  if (craftTags?.includes('str_dex_shield')) return 'targe';
+  if (craftTags?.includes('str_int_shield')) return 'crest shield';
+  if (craftTags?.includes('str_shield')) return 'tower shield';
+  if (/\bbuckler\b/i.test(baseName)) return 'buckler';
+  if (/\btarge\b/i.test(baseName)) return 'targe';
+  if (/\bcrest\s+shield\b/i.test(baseName)) return 'crest shield';
+  if (/\btower\s+shield\b/i.test(baseName)) return 'tower shield';
+  if (armour?.evasion && !armour.armour && !armour.energyShield) return 'buckler';
+  if (armour?.armour && armour.evasion) return 'targe';
+  if (armour?.armour && armour.energyShield) return 'crest shield';
+  return 'tower shield';
+}
+
 function getItemAugmentSlotTypes(item: Item): { broad: string; specific: string; extraSpecifics?: string[] } {
   const allLines = [...item.implicits, ...item.explicits];
   for (const raw of allLines) {
     const clean = normalizeStatLineToEn(raw.replace(/\{[^}]*\}/g, '').trim()).toLowerCase();
     const m = clean.match(/^this item gains bonuses from socketed items as though it was a? ?(.+)$/);
     if (m) {
-      return { broad: 'armour', specific: m[1]!.trim() };
+      return { broad: 'armour', specific: /^(?:shield|buckler|targe|crest shield|tower shield)$/.test(m[1]!.trim())
+        ? resolveShieldRuneKey(m[1]!.trim(), undefined, undefined) : m[1]!.trim() };
     }
   }
   const slot = (item.slotType ?? '').toLowerCase();
   const base = item.baseName.toLowerCase();
   const catalogBase = getBaseItemStats(item.baseName, 0, 'poe2');
   const casterType = catalogBase?.itemType?.toLowerCase();
-  if (casterType === 'wand' || /\b(?:wand|runic fork)\b/.test(base)) return { broad: 'caster', specific: 'wand', extraSpecifics: ['martial weapon wand or staff'] };
-  if (casterType === 'staff' || /\bstaff\b/.test(base)) return { broad: 'caster', specific: 'staff', extraSpecifics: ['martial weapon wand or staff'] };
+  if (casterType === 'wand' || /\b(?:wand|runic fork)\b/.test(base)) return { broad: 'caster', specific: 'wand' };
+  if (casterType === 'staff' || /\bstaff\b/.test(base)) return { broad: 'caster', specific: 'staff' };
   if (casterType === 'sceptre' || /\bsceptre\b/.test(base)) return { broad: 'caster', specific: 'sceptre' };
   const resolvedWeapon = item.weaponStats ?? catalogBase?.weapon;
   if (resolvedWeapon) {
@@ -388,8 +409,9 @@ function getItemAugmentSlotTypes(item: Item): { broad: string; specific: string;
     return { broad: 'armour', specific: 'boots' };
   }
   if (/\b(?:focus)\b/.test(base)) return { broad: 'armour', specific: 'focus' };
-  if (/\b(?:buckler|targe)\b/.test(base)) return { broad: 'armour', specific: 'buckler', extraSpecifics: ['buckler or targe', 'shield'] };
-  if (/\b(?:shield|targe)\b/.test(base)) return { broad: 'armour', specific: 'shield', extraSpecifics: ['non-parrying shields'] };
+  if (catalogBase?.itemType === 'Shield' || catalogBase?.itemType === 'Buckler' || /\b(?:shield|buckler|targe)\b/.test(base)) {
+    return { broad: 'armour', specific: resolveShieldRuneKey(item.baseName, catalogBase?.craftTags, item.armourStats ?? catalogBase?.armour), extraSpecifics: ['shield'] };
+  }
   if (/\bquiver\b/.test(base)) return { broad: 'quiver', specific: 'quiver' };
   return { broad: 'armour', specific: slot || 'armour' };
 }
@@ -684,12 +706,9 @@ function getIdolSlotSubEntries(
 
   const candidateKeys: string[] = [];
   if (specific) candidateKeys.push(specific);
-  if (specific === 'buckler') candidateKeys.push('shield');
+  if (['buckler', 'targe', 'crest shield', 'tower shield'].includes(specific)) candidateKeys.push('shield');
   if (specific === 'wand' || specific === 'staff' || specific === 'sceptre') {
     candidateKeys.push('caster');
-  }
-  if (broad === 'weapon' || specific === 'wand' || specific === 'staff') {
-    candidateKeys.push('martial weapon wand or staff');
   }
   if (broad && !candidateKeys.includes(broad)) candidateKeys.push(broad);
 

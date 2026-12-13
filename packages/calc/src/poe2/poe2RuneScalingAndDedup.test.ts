@@ -1,14 +1,16 @@
 import fs from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { ModFlag, type Item, type Poe2RunesDataset } from '@webpob/core';
-import { createSamplePoe2Build, registerBaseItems, registerPoe2RunesData, resolvePoe2RuneNameToEn } from '@webpob/data';
+import { createSamplePoe2Build, getBaseItemStats, registerBaseItems, registerPoe2RunesData, resolvePoe2RuneNameToEn } from '@webpob/data';
 import { parseItemText } from '@webpob/codec';
-import { classifyPoe2RuneSlotCategory, evaluatePoe2UnbakedSocketedRunes, refreshPoe2ItemRunesFromDataset } from './poe2RuneRuntime.js';
+import { classifyPoe2RuneSlotCategory, evaluatePoe2UnbakedSocketedRunes, refreshPoe2ItemRunesFromDataset, resolvePoe2ItemLocalRuneLines } from './poe2RuneRuntime.js';
 import { resolveItemEffectiveStats } from '../localItem.js';
 import { runCalcSetup } from '../calcSetup.js';
 
 const read = (name: string) => JSON.parse(fs.readFileSync(new URL(`../../../../apps/web/public/data/${name}.json`, import.meta.url), 'utf8'));
-const dataset: Poe2RunesDataset = read('poe2-runes');
+const dataset = read('poe2-runes') as Poe2RunesDataset & {
+  runes: Record<string, Record<string, { lines: string[]; bonded?: string[] }>>;
+};
 beforeAll(() => { registerBaseItems(read('poe2-bases')); registerPoe2RunesData(dataset); });
 const item = (baseName: string, runes: string[], effect = 0): Item => ({ id: 'rune-item', name: baseName, baseName, rarity: 'NORMAL', slotType: 'Weapon 1', quality: 0, implicits: [], explicits: effect ? [`${effect}% increased effect of Socketed Runes`] : [], runes });
 const effects = (weapon: Item, slot = 'Weapon 1', data: Poe2RunesDataset | null = dataset) => evaluatePoe2UnbakedSocketedRunes([{ item: weapon, slot }], 'poe2', { datasetRunes: data }).addedStatLines.flatMap(g => g.lines);
@@ -48,6 +50,82 @@ describe('upstream #2725 rune scaling and slot classifications', () => {
   it('accepts both Mjolner spellings with identical dataset effects', () => {
     expect(resolvePoe2RuneNameToEn('Legacy of Mjolner')).toBe(resolvePoe2RuneNameToEn('Legacy of Mjölner'));
     expect(dataset.runes!['Legacy of Mjolner']).toEqual(dataset.runes!['Legacy of Mjölner']);
+  });
+});
+
+describe('four shield rune subtypes', () => {
+  const shields = [
+    ['Plated Buckler', 'buckler'], ['Aureate Targe', 'targe'],
+    ['Emblem Crest Shield', 'crest shield'], ['Splintered Tower Shield', 'tower shield'],
+    ['Venerable Defender', 'targe'], ['Glacial Fortress', 'tower shield'],
+  ] as const;
+  const withBonded = (shield: Item) => evaluatePoe2UnbakedSocketedRunes(
+    [{ item: shield, slot: 'Weapon 2' }], 'poe2', { datasetRunes: dataset, allowBonded: true },
+  ).addedStatLines.flatMap(g => g.lines);
+
+  it('resolves Ward-only shields from tags and keeps catalog tags ahead of supplied defences', () => {
+    const bases = read('poe2-bases').bases as Record<string, { t?: string; a?: number[]; g?: string[] }>;
+    const wardOnly = Object.entries(bases).filter(([, base]) => base.t === 'Shield' && base.a?.[4] && base.a.slice(0, 3).every(n => n === 0));
+    expect(wardOnly).toHaveLength(13);
+    for (const [base, entry] of wardOnly) {
+      const parrying = entry.g?.includes('dex_shield') || entry.g?.includes('str_dex_shield');
+      expect(effects(item(base, ['Ancient Rune of Dueling']), 'Weapon 2'), base).toEqual(parrying ? ['30% increased Parried Debuff Magnitude'] : []);
+      expect(effects(item(base, ['Soul Core of Ticaba']), 'Weapon 2'), base).toEqual(['Hits against you have 50% reduced Critical Damage Bonus']);
+      expect(resolvePoe2ItemLocalRuneLines('Weapon 2', item(base, ['Ox Idol']), dataset), base).toEqual(['15% increased Block chance']);
+    }
+    expect(effects({ ...item('Glacial Fortress', ['Ancient Rune of Dueling']), armourStats: { evasion: 100 } }, 'Weapon 2')).toEqual([]);
+    expect(effects({ ...item('Venerable Defender', ['Ancient Rune of Dueling']), armourStats: { armour: 100 } }, 'Weapon 2')).toEqual(['30% increased Parried Debuff Magnitude']);
+  });
+  it.each([
+    ['Synthetic Buckler', { armour: 100 }, true], ['Synthetic Targe', { armour: 100 }, true],
+    ['Synthetic Crest Shield', { evasion: 100 }, false], ['Synthetic Tower Shield', { evasion: 100 }, false],
+    ['Shield', { evasion: 100 }, true], ['Shield', { armour: 100, evasion: 100 }, true],
+    ['Shield', { armour: 100, energyShield: 100 }, false], ['Shield', { armour: 100 }, false],
+    ['Shield', {}, false],
+  ])('uses name then defences then the generic fallback for %s', (base, armourStats, parrying) => {
+    expect(effects({ ...item(base, ['Ancient Rune of Dueling']), armourStats }, 'Weapon 2')).toEqual(parrying ? ['30% increased Parried Debuff Magnitude'] : []);
+  });
+
+  it.each(shields)('gives Idol of Silk the correct block and Bonded effects on %s', (base, subtype) => {
+    const shield = item(base, ['Idol of Silk']);
+    expect(classifyPoe2RuneSlotCategory('Weapon 2', shield)).toBe('armour');
+    expect(effects(shield, 'Weapon 2')).toEqual(['15% increased Block chance while your Companion is in your Presence']);
+    expect(withBonded(shield)).toEqual([
+      '15% increased Block chance while your Companion is in your Presence', '+3% to maximum Block chance',
+      ...(subtype === 'buckler' ? ['30% increased Parry Range'] : []),
+    ]);
+  });
+  it.each(shields)('selects Greust and Dueling by subtype on %s', (base, subtype) => {
+    const parrying = subtype === 'buckler' || subtype === 'targe';
+    expect(withBonded(item(base, ['Idol of Greust']))).toEqual([
+      parrying ? 'Gain Deflection Rating equal to 20% of Evasion Rating' : '+25% of Armour also applies to Elemental Damage',
+      '12% increased Damage for each type of Elemental Ailment on Enemy',
+    ]);
+    expect(effects(item(base, ['Ancient Rune of Dueling']), 'Weapon 2')).toEqual(
+      parrying ? ['30% increased Parried Debuff Magnitude'] : [],
+    );
+  });
+  it.each(shields)('applies Ticaba and local Ox Idol block on %s', (base) => {
+    expect(effects(item(base, ['Soul Core of Ticaba']), 'Weapon 2')).toEqual(['Hits against you have 50% reduced Critical Damage Bonus']);
+    const shield: Item = { ...item(base, ['Ox Idol']), slotType: 'Weapon 2', armourStats: getBaseItemStats(base, 0, 'poe2')!.armour, localStatsPrecomputed: false };
+    const lines = resolvePoe2ItemLocalRuneLines('Weapon 2', shield, dataset);
+    expect(lines).toEqual(['15% increased Block chance']);
+    const before = resolveItemEffectiveStats({ ...shield, runes: [] }, 'poe2').armourStats!.blockChance!;
+    const after = resolveItemEffectiveStats({ ...shield, implicits: lines }, 'poe2').armourStats!.blockChance!;
+    expect(after).toBe(Math.floor(before * 1.15));
+  });
+  it.each(['Idol of the Sycophant', 'Idol of the Martyr', 'Idol of the Pharisee'])('resolves %s on martial weapons, wands and staves', name => {
+    for (const base of ['Claymore', 'Attuned Wand', 'Druidic Staff']) {
+      expect(withBonded(item(base, [name]))).toEqual([
+        ...dataset.runes![name]!['weapon']!.lines!, ...dataset.runes![name]!['weapon']!.bonded!,
+      ]);
+    }
+  });
+  it('refreshes an imported Aureate Targe with Idol of Silk exactly once', () => {
+    const parsed = parseItemText('Rarity: Rare\nSilken Guard\nAureate Targe\nRune: Idol of Silk\nImplicits: 3\n{enchant}{rune}15% increased Block chance while your Companion is in your Presence\n{enchant}{rune}Bonded: +3% to maximum Block chance\n{enchant}{rune}Bonded: 30% increased Parry Range', 'silk', 'poe2')!;
+    const refreshed = refreshPoe2ItemRunesFromDataset(parsed, dataset);
+    expect(refreshed.implicits).toEqual([]);
+    expect(withBonded(refreshed)).toEqual(['15% increased Block chance while your Companion is in your Presence', '+3% to maximum Block chance']);
   });
 });
 
