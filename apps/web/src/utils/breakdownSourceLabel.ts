@@ -348,6 +348,10 @@ const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string]> = {
   'intimidate gloves': ['威吓手套', 'Intimidate Gloves', '威嚇手套'],
   'unnerve gloves': ['惊恐手套', 'Unnerve Gloves', '驚恐手套'],
   'eldritch gloves': ['古灵手套', 'Eldritch Gloves', '古靈手套'],
+  'profane decay': ['亵渎腐朽', 'Profane Decay', '褻瀆腐朽'],
+  'enemy always has decay': ['敌人始终处于腐朽状态', 'Enemy always has Decay', '敵人始終處於腐朽狀態'],
+  'decay inflicted': ['施加腐朽', 'Decay Inflicted', '施加腐朽'],
+  'no decay inflicted': ['未施加腐朽', 'No Decay Inflicted', '未施加腐朽'],
 };
 
 const PREFIX_PROVENANCE_LABELS: ReadonlyArray<[string, [string, string, string]]> = [
@@ -757,6 +761,12 @@ function peelTrailingProvenanceSuffixes(
     if (mQuality) {
       localizedSuffixes.unshift(uiText(locale, '（品质）', ' (Quality)', '（品質）'));
       core = core.slice(0, mQuality.index).trimEnd();
+      continue;
+    }
+    const mMaxPct = core.match(/\s*\(max (\d+)%\)$/i);
+    if (mMaxPct) {
+      localizedSuffixes.unshift(uiText(locale, `（最高 ${mMaxPct[1]}%）`, ` (max ${mMaxPct[1]}%)`, `（最高 ${mMaxPct[1]}%）`));
+      core = core.slice(0, mMaxPct.index).trimEnd();
       continue;
     }
     const mAttrParen = core.match(/\s*\((Strength|Dexterity|Intelligence)\s+(\d+)\)$/i);
