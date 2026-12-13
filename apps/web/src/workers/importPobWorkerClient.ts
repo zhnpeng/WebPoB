@@ -1,7 +1,7 @@
 import type { Build, GameId } from '@webpob/core';
 
 const DEFAULT_IMPORT_TIMEOUT_MS = 15_000;
-interface ImportWorkerOptions { kind?: 'wegame'; proxy?: string; signal?: AbortSignal }
+interface ImportWorkerOptions { kind?: 'wegame' | 'maxroll-planner'; proxy?: string; signal?: AbortSignal }
 
 /**
  * Decodes AND parses a PoB share code (or raw XML) into a `Build` inside a dedicated,
@@ -16,6 +16,7 @@ export async function importBuildInWorker(
 ): Promise<{ build: Build; game: GameId }> {
   if (typeof Worker === 'undefined') {
     if (options?.kind === 'wegame') throw new Error('Isolated WeGame import requires a Web Worker');
+    if (options?.kind === 'maxroll-planner') throw new Error('Isolated Maxroll planner import requires a Web Worker');
     const codec = await import('@webpob/codec');
     const trimmed = input.trim();
     const xml = trimmed.startsWith('<') ? trimmed : codec.decodePobCodeToXml(trimmed);
@@ -77,4 +78,8 @@ export async function importBuildInWorker(
 
 export function importWeGameBuildInWorker(input: string, proxy: string, signal?: AbortSignal) {
   return importBuildInWorker(input, DEFAULT_IMPORT_TIMEOUT_MS, { kind: 'wegame', proxy, signal });
+}
+
+export function importMaxrollPoe2PlannerInWorker(input: string, proxy: string, signal?: AbortSignal) {
+  return importBuildInWorker(input, DEFAULT_IMPORT_TIMEOUT_MS, { kind: 'maxroll-planner', proxy, signal });
 }

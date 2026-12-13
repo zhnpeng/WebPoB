@@ -82,11 +82,20 @@ const dynamicCraftMods: Record<GameId, CraftModFamily[]> = {
 };
 const loadedCraftModsFlag: Partial<Record<GameId, boolean>> = {};
 const craftModsLoadPromises: Partial<Record<GameId, Promise<number>>> = {};
+const craftModTemplates: Partial<Record<GameId, Map<string, string>>> = {};
 
 export function registerCraftMods(payload: CompactCraftModsPayload): number {
   dynamicCraftMods[payload.game] = Array.isArray(payload.families) ? payload.families : [];
+  delete craftModTemplates[payload.game];
   loadedCraftModsFlag[payload.game] = true;
   return dynamicCraftMods[payload.game].length;
+}
+
+/** Looks up an upstream mod ID in the currently registered game dataset. */
+export function getCraftModTemplateById(game: GameId, modId: string): string | undefined {
+  const templates = craftModTemplates[game] ??= new Map(dynamicCraftMods[game]
+    .flatMap(family => family.tiers.map(tier => [tier.id, tier.template] as const)));
+  return templates.get(modId);
 }
 
 export function hasOfficialCraftModsLoaded(game: GameId): boolean {

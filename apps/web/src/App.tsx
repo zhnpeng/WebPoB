@@ -282,6 +282,22 @@ export function App() {
             setTimeout(() => setHashToast(null), 4500);
             return;
           }
+          if (codec.isMaxrollPoe2PlannerUrl(importUrl)) {
+            const { loadAndFetchMaxrollPoe2Planner } = await import('./utils/poe2/importMaxrollPlanner');
+            const imported = await loadAndFetchMaxrollPoe2Planner(importUrl, proxy, {
+              ensureOfficialDataLoaded,
+              ensureBuildCodecDataLoaded,
+              ensureSecondaryDataLoaded,
+            });
+            if (cancelled) return;
+            await replaceBuild(imported, { autoPickBestSkill: true });
+            pendingUrlImportRef.current = false;
+            if (cancelled) return;
+            setImportErrorToast(null);
+            setHashToast(imported.name);
+            setTimeout(() => setHashToast(null), 4500);
+            return;
+          }
           const ninjaChar = codec.parsePoeNinjaCharacterUrl(importUrl);
           if (ninjaChar) {
             const activeLocale = useWebPobStore.getState().locale;

@@ -1,0 +1,182 @@
+import fs from 'node:fs';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { registerBaseItems } from '@webpob/data';
+import { buildToPobXml, parseMaxrollPoe2Planner, xmlToBuild } from '@webpob/codec';
+import { resolveItemEffectiveStats } from '../localItem.js';
+
+beforeAll(() => {
+  const basesPath = new URL('../../../../apps/web/public/data/poe2-bases.json', import.meta.url);
+  registerBaseItems(JSON.parse(fs.readFileSync(basesPath, 'utf8')));
+});
+
+describe('Maxroll PoE 2 Planner item calculation regressions', () => {
+  it('resolves Rattling Sceptre properties.spirit=150 to exactly +150 Spirit directly and after PoB XML round-trip', () => {
+    const build = parseMaxrollPoe2Planner(
+      {
+        id: 'sceptre_spirit',
+        name: 'Sceptre Spirit Test',
+        data: JSON.stringify({
+          activeProfile: 0,
+          profiles: [
+            {
+              name: 'Main',
+              class: 'IntFour',
+              level: 50,
+              equipment: { active: 0, variants: [{ name: 'Set 1', items: { Offhand: 's1' } }] },
+              skills: { active: 0, steps: [{ name: 'Default', skills: [] }] },
+              passives: { active: 0, variants: [{ name: 'Step 1', history: [] }] },
+            },
+          ],
+          items: {
+            s1: {
+              base: 'Metadata/Items/Weapons/OneHandWeapons/Sceptres/FourSceptre2',
+              rarity: 'rare',
+              properties: { spirit: 150 },
+              stats: { explicit: { 'local_spirit_+%': 50 } },
+            },
+          },
+        }),
+      },
+      {
+        resolvers: {
+          resolveBaseName: () => 'Rattling Sceptre',
+          formatStats: (stats) => (stats?.['local_spirit_+%'] ? [`${stats['local_spirit_+%']}% increased Spirit`] : []),
+        },
+      },
+    );
+
+    const directItem = build.items[build.equipped['Weapon 2']!]!;
+    const directResolved = resolveItemEffectiveStats(directItem, 'poe2');
+    const directSpiritLines = [...directResolved.globalImplicits, ...directResolved.globalExplicits].filter((line) =>
+      /to Spirit$/i.test(line),
+    );
+    expect(directSpiritLines).toEqual(['+150 to Spirit']);
+
+    const roundTripped = xmlToBuild(buildToPobXml(build));
+    const rtItem = roundTripped.items[roundTripped.equipped['Weapon 2']!]!;
+    const rtResolved = resolveItemEffectiveStats(rtItem, 'poe2');
+    const rtSpiritLines = [...rtResolved.globalImplicits, ...rtResolved.globalExplicits].filter((line) =>
+      /to Spirit$/i.test(line),
+    );
+    expect(rtSpiritLines).toEqual(['+150 to Spirit']);
+  });
+
+  it('preserves local added elemental weapon damage on precomputed weapons directly and after XML round-trip', () => {
+    const build = parseMaxrollPoe2Planner(
+      {
+        id: 'precomputed_ele',
+        name: 'Precomputed Ele Test',
+        data: JSON.stringify({
+          activeProfile: 0,
+          profiles: [
+            {
+              name: 'Main',
+              class: 'StrDexFour',
+              level: 50,
+              equipment: { active: 0, variants: [{ name: 'Set 1', items: { Weapon: 'w1' } }] },
+              skills: { active: 0, steps: [{ name: 'Default', skills: [] }] },
+              passives: { active: 0, variants: [{ name: 'Step 1', history: [] }] },
+            },
+          ],
+          items: {
+            w1: {
+              base: 'Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSword8',
+              rarity: 'rare',
+              properties: { physicalMin: 100, physicalMax: 150, critChance: 6, attacksPerSecond: 1.4 },
+              stats: {
+                explicit: {
+                  local_minimum_added_fire_damage: 30,
+                  local_maximum_added_fire_damage: 50,
+                },
+              },
+            },
+          },
+        }),
+      },
+      {
+        resolvers: {
+          resolveBaseName: () => 'Saw Blade',
+          formatStats: (stats) =>
+            stats?.local_minimum_added_fire_damage
+              ? [`Adds ${stats.local_minimum_added_fire_damage} to ${stats.local_maximum_added_fire_damage} Fire Damage`]
+              : [],
+        },
+      },
+    );
+
+    const directItem = build.items[build.equipped['Weapon 1']!]!;
+    const directResolved = resolveItemEffectiveStats(directItem, 'poe2');
+    expect(directResolved.weaponStats?.elementalDamage).toEqual({ Fire: [30, 50] });
+    expect(directResolved.globalExplicits).not.toContain('Adds 30 to 50 Fire Damage');
+
+    const roundTripped = xmlToBuild(buildToPobXml(build));
+    const rtItem = roundTripped.items[roundTripped.equipped['Weapon 1']!]!;
+    const rtResolved = resolveItemEffectiveStats(rtItem, 'poe2');
+    expect(rtResolved.weaponStats?.elementalDamage).toEqual({ Fire: [30, 50] });
+  });
+
+  it('preserves property-only Fire/Cold/Lightning/Chaos weapon damage through PoE 2 XML recomputation with shipped bases registered', () => {
+    const build = parseMaxrollPoe2Planner(
+      {
+        id: 'prop_only_ele',
+        name: 'Property-Only Ele Test',
+        data: JSON.stringify({
+          activeProfile: 0,
+          profiles: [
+            {
+              name: 'Main',
+              class: 'StrDexFour',
+              level: 50,
+              equipment: { active: 0, variants: [{ name: 'Set 1', items: { Weapon: 'w1' } }] },
+              skills: { active: 0, steps: [{ name: 'Default', skills: [] }] },
+              passives: { active: 0, variants: [{ name: 'Step 1', history: [] }] },
+            },
+          ],
+          items: {
+            w1: {
+              base: 'Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSword8',
+              rarity: 'rare',
+              properties: {
+                physicalMin: 100,
+                physicalMax: 150,
+                fireMin: 30,
+                fireMax: 50,
+                coldMin: 12,
+                coldMax: 24,
+                lightningMin: 5,
+                lightningMax: 65,
+                chaosMin: 8,
+                chaosMax: 16,
+              },
+            },
+          },
+        }),
+      },
+      {
+        resolvers: {
+          resolveBaseName: () => 'Saw Blade',
+          formatStats: () => [],
+        },
+      },
+    );
+
+    const expectedEle = {
+      Fire: [30, 50],
+      Cold: [12, 24],
+      Lightning: [5, 65],
+      Chaos: [8, 16],
+    };
+
+    const directItem = build.items[build.equipped['Weapon 1']!]!;
+    const directResolved = resolveItemEffectiveStats(directItem, 'poe2');
+    expect(directResolved.weaponStats?.elementalDamage).toEqual(expectedEle);
+    expect(directResolved.globalExplicits).toEqual([]);
+
+    const roundTripped = xmlToBuild(buildToPobXml(build));
+    const rtItem = roundTripped.items[roundTripped.equipped['Weapon 1']!]!;
+    expect(rtItem.localStatsPrecomputed).toBe(false);
+    const rtResolved = resolveItemEffectiveStats(rtItem, 'poe2');
+    expect(rtResolved.weaponStats?.elementalDamage).toEqual(expectedEle);
+    expect(rtResolved.globalExplicits).toEqual([]);
+  });
+});

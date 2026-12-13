@@ -9,6 +9,14 @@ function readRemoteErrorCode(err: unknown): string | undefined {
   return undefined;
 }
 
+function readRemoteErrorStatus(err: unknown): number | undefined {
+  if (typeof err === 'object' && err !== null && 'status' in err) {
+    const status = (err as { status?: unknown }).status;
+    return typeof status === 'number' && Number.isFinite(status) ? status : undefined;
+  }
+  return undefined;
+}
+
 /**
  * Formats remote build-import failures into concise, actionable localized copy
  * for `zh-CN`, `zh-TW`, and `en`, avoiding raw upstream English errors when
@@ -30,6 +38,64 @@ export function formatRemoteImportError(err: unknown, locale: Locale): string {
       '该链接返回的是网页 HTML 而非原始 PoB 分享码。请直接粘贴 PoB 分享码，或使用支持的分享链接（pobb.in / poe2db.tw / maxroll.gg / WeGame）。',
       'The URL returned an HTML webpage instead of a raw PoB share code. Please paste a raw PoB code or a supported share link (pobb.in / poe2db.tw / maxroll.gg / WeGame).',
       '該連結回傳的是網頁 HTML 而非原始 PoB 分享碼。請直接貼上 PoB 分享碼，或使用支援的分享連結（pobb.in / poe2db.tw / maxroll.gg / WeGame）。',
+    );
+  }
+  if (code === 'MAXROLL_PLANNER_INVALID_URL') {
+    return uiText(
+      locale,
+      '无效的 Maxroll PoE 2 Planner 链接或 ID，请确认链接格式为 maxroll.gg/poe2/planner/<id>。',
+      'Invalid Maxroll PoE 2 Planner URL or ID. Expected format: maxroll.gg/poe2/planner/<id>.',
+      '無效的 Maxroll PoE 2 Planner 連結或 ID，請確認連結格式為 maxroll.gg/poe2/planner/<id>。',
+    );
+  }
+  if (code === 'MAXROLL_PLANNER_NOT_FOUND') {
+    return uiText(
+      locale,
+      '未找到该 Maxroll PoE 2 Planner（HTTP 404），请确认链接未被删除或设为私密。',
+      'Maxroll PoE 2 Planner not found (HTTP 404). Please verify the build is public and still exists.',
+      '找不到該 Maxroll PoE 2 Planner（HTTP 404），請確認連結未被刪除或設為私密。',
+    );
+  }
+  if (code === 'MAXROLL_PLANNER_HTTP_ERROR') {
+    const status = readRemoteErrorStatus(err);
+    const suffix = status ? ` (HTTP ${status})` : '';
+    return uiText(
+      locale,
+      `拉取 Maxroll PoE 2 Planner 失败${suffix}，请稍后重试。`,
+      `Maxroll PoE 2 Planner request failed${suffix}. Please try again later.`,
+      `擷取 Maxroll PoE 2 Planner 失敗${suffix}，請稍後重試。`,
+    );
+  }
+  if (code === 'MAXROLL_PLANNER_NETWORK_ERROR') {
+    return uiText(
+      locale,
+      '无法连接到 Maxroll Planner 接口，请检查网络或代理设置后重试。',
+      'Unable to reach the Maxroll Planner API. Check your network or proxy settings and try again.',
+      '無法連線到 Maxroll Planner 介面，請檢查網路或代理設定後重試。',
+    );
+  }
+  if (code === 'MAXROLL_PLANNER_INVALID_JSON' || code === 'MAXROLL_PLANNER_INVALID_DATA') {
+    return uiText(
+      locale,
+      'Maxroll PoE 2 Planner 返回了无效或不含有效配置的数据，无法解析。',
+      'Maxroll PoE 2 Planner returned invalid or empty profile data and could not be parsed.',
+      'Maxroll PoE 2 Planner 回傳了無效或不含有效配置的資料，無法解析。',
+    );
+  }
+  if (code === 'MAXROLL_PLANNER_UNSUPPORTED_GAME') {
+    return uiText(
+      locale,
+      '该 Maxroll Planner 链接不是 PoE 2 构筑，暂不支持直接导入。',
+      'This Maxroll Planner link is not a PoE 2 build and is not supported for direct import.',
+      '該 Maxroll Planner 連結不是 PoE 2 構築，暫不支援直接匯入。',
+    );
+  }
+  if (code === 'MAXROLL_PLANNER_CATALOG_UNAVAILABLE') {
+    return uiText(
+      locale,
+      'PoE 2 基础数据或元数据索引加载失败，已中止导入以避免残缺构筑，请刷新后重试。',
+      'Required PoE 2 data or metadata index failed to load. Import was aborted to avoid an incomplete build; please refresh and try again.',
+      'PoE 2 基礎資料或中繼資料索引載入失敗，已中止匯入以避免殘缺構築，請重新整理後重試。',
     );
   }
   return err instanceof Error ? err.message : String(err);
