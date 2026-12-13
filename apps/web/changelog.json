@@ -1,5 +1,41 @@
 [
   {
+    "version": "0.9.9",
+    "date": "2026-12-13",
+    "notes": {
+      "zh-CN": [
+        "PoE 2 简体中文全面对齐国服译名，覆盖 1.0 天赋树节点与属性、职业与升华、装备基底、符文及传奇装备名称。",
+        "修复导入旧版 PoE 2 战团构筑时丢失战团选择的问题；修复近距近战增伤与攻速、狙击暴击伤害加成、近战与弩炮图腾上限、结晶免疫、气候变化、举盾与元素技能移动惩罚、剑类/长杖/非召唤物范围以及过去 8 秒危害触发等 1.0 天赋计算。",
+        "修正旋龙单次命中间隔（1.0 秒）、凋零崩解按玩家自身施加层数计算混沌击中增伤、末日将至衍生技能「末日爆裂」不继承主技能腐化等级、九尾灵猫按最大生命百分比计算荆棘伤害以及伴侣 15 秒基础复活时间，并在配置页新增对应选项。"
+      ],
+      "zh-TW": [
+        "PoE 2 簡體中文全面對齊官方譯名，涵蓋 1.0 天賦樹節點與屬性、職業與昇華、裝備基底、符文及傳奇裝備名稱。",
+        "修復匯入舊版 PoE 2 戰團構筑時遺失戰團選擇的問題；修復近距近戰增傷與攻速、狙擊暴擊傷害加成、近戰與砲塔圖騰上限、結晶免疫、氣候變化、舉盾與元素技能移動懲罰、劍類／長杖／非召喚物範圍以及過去 8 秒危害觸發等 1.0 天賦計算。",
+        "修正旋風單次擊中間隔（1.0 秒）、凋零崩解依玩家自身施加層數計算混沌擊中增傷、末日厄運衍生技能「末日爆裂」不繼承主技能腐化等級、九尾靈貓依最大生命百分比計算荊棘傷害以及夥伴 15 秒基礎復活時間，並在設定頁新增對應選項。"
+      ],
+      "en": [
+        "Aligned PoE 2 Simplified Chinese names across 1.0 passives, classes, ascendancies, item bases, runes, and uniques.",
+        "Restored legacy PoE 2 Warband selections automatically on import, and fixed 1.0 passive calculations for close-range melee hits and attack speed, Sniper critical damage bonus, melee and ballista totem limits, Crystallised Immunities, Climate Change, shield blocking and elemental skill movement speed penalties, Sword/Quarterstaff/non-minion AoE, and 8-second Hazard trigger passives.",
+        "Updated Twister hit interval to 1.0s, scoped Withering Disintegration Chaos hit bonus to player-inflicted Withered stacks, prevented Impending Doom's Doom Blast from inheriting supported gem corruption levels, added Cat O' Nine Tails maximum-Life Thorns scaling and 15s Companion revival time, and surfaced matching Config controls."
+      ]
+    }
+  },
+  {
+    "version": "0.9.8",
+    "date": "2026-12-13",
+    "notes": {
+      "zh-CN": [
+        "PoE 1 与 PoE 2 简体中文技能与宝石名称全面对齐官方译名。"
+      ],
+      "zh-TW": [
+        "PoE 1 與 PoE 2 簡體中文技能與寶石名稱全面對齊官方譯名。"
+      ],
+      "en": [
+        "Aligned PoE 1 and PoE 2 Simplified Chinese skill and gem names with official translations."
+      ]
+    }
+  },
+  {
     "version": "0.9.7",
     "date": "2026-12-12",
     "notes": {
