@@ -8,7 +8,7 @@ import { hasPoe2ProsperosCoins } from './poe2/prosperosCoins.js';
 import { hasPoe2AdditionalWeaponSet } from './poe2/weaponSets.js';
 import { isProsperoCoinSlot, getAllWeaponSetNodeIds, getWeaponSetNodeIds, isSlotActiveForWeaponSet, getWeaponSetForSlot, ALL_WEAPON_SETS } from '@webpob/core';
 import type { Build, EquipmentSlotId, GemDefinition, LocalizedText, SkillGroup, WeaponSetId } from '@webpob/core';
-import { areNodeUnlockConstraintsMet, getSelectedPassiveVariantEffect, resolvePassiveUnlockSet, getBaseItemStats, getGemsForGame, getTreeForGame, resolveGemFromPobRef } from '@webpob/data';
+import { areNodeUnlockConstraintsMet, getSelectedPassiveVariantEffect, resolvePassiveUnlockSet, getBaseItemStats, getGemsForGame, getTreeForGame, resolveGemFromPobRef, resolveCanonicalPassiveNodeId, resolvePassiveNodeForClass } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { isPoe2Pre1Tree } from '@webpob/data';
 import { resolveActiveTreeReachability } from './alternateClassStart.js';
@@ -137,6 +137,16 @@ export function discoverGrantedSkills(
   opts?: { includeInactive?: boolean },
 ): GrantedSkillCandidate[] {
   const includeInactive = Boolean(opts?.includeInactive);
+  const tree = getTreeForGame(build.game, build.tree.treeVersion);
+  if (build.game === 'poe2') {
+    const canonicalIds = (ids: number[]) => [...new Set(ids.map(id => resolveCanonicalPassiveNodeId(tree, id)))];
+    build = { ...build, tree: { ...build.tree,
+      allocatedNodeIds: canonicalIds(build.tree.allocatedNodeIds),
+      weaponSet1NodeIds: canonicalIds(build.tree.weaponSet1NodeIds),
+      weaponSet2NodeIds: canonicalIds(build.tree.weaponSet2NodeIds),
+      ...(build.tree.weaponSet3NodeIds ? { weaponSet3NodeIds: canonicalIds(build.tree.weaponSet3NodeIds) } : {}),
+    } };
+  }
   const candidates: GrantedSkillCandidate[] = [];
   const seenKeys = new Set<string>();
 
@@ -246,7 +256,6 @@ export function discoverGrantedSkills(
   }
 
   // 2. Allocated passive & ascendancy nodes
-  const tree = getTreeForGame(build.game, build.tree.treeVersion);
   const wsNodes = includeInactive
     ? getAllWeaponSetNodeIds(build.tree)
     : getWeaponSetNodeIds(build.tree, build.activeWeaponSet);
@@ -257,8 +266,9 @@ export function discoverGrantedSkills(
     ? resolveActiveTreeReachability(build, tree, { mode: includeInactive ? 'all' : build.activeWeaponSet }).reachable
     : undefined;
   for (const nodeId of activeNodeIds) {
-    const node = tree.nodes[nodeId];
-    if (!node) continue;
+    const baseNode = tree.nodes[nodeId];
+    if (!baseNode) continue;
+    const node = resolvePassiveNodeForClass(baseNode, build.game, build.classId, build.ascendancyId);
     const selectedVariant = build.game === 'poe2'
       ? getSelectedPassiveVariantEffect(node, build.tree.masteryEffects?.[nodeId]) : undefined;
     if (build.game === 'poe2' && node.variantEffects?.length &&
