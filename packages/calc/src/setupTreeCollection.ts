@@ -110,6 +110,16 @@ export interface SetupTreeCollectionResult {
 }
 /** Shared existing allocation view for engine setup and worker dependency observation. */
 export function resolveActiveTreeNodes(build: Build, tree: PassiveTreeData): Set<number> {
+  if (build.game === 'poe2') {
+    const canonicalIds = (ids: number[]) => [...new Set(ids.map(id => resolveCanonicalPassiveNodeId(tree, id)))];
+    // Reachability and orphan pruning must traverse the same primary IDs as calc.
+    build = { ...build, tree: { ...build.tree,
+      allocatedNodeIds: canonicalIds(build.tree.allocatedNodeIds),
+      weaponSet1NodeIds: canonicalIds(build.tree.weaponSet1NodeIds),
+      weaponSet2NodeIds: canonicalIds(build.tree.weaponSet2NodeIds),
+      ...(build.tree.weaponSet3NodeIds ? { weaponSet3NodeIds: canonicalIds(build.tree.weaponSet3NodeIds) } : {}),
+    } };
+  }
   const activeTreeNodes = new Set<number>(
     build.tree.allocatedNodeIds.map((id) => resolveCanonicalPassiveNodeId(tree, id)),
   );

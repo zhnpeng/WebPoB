@@ -14,6 +14,7 @@ import {
   getClassesForGame,
   getGemsForGame,
   getTreeForGame,
+  resolveCanonicalPassiveNodeId,
   resolveCharacterDefaultEnemyConfig,
 } from '@webpob/data';
 import { toSimplifiedZh } from '@webpob/i18n';
@@ -391,15 +392,18 @@ export function parseCharacterJsonToBuild(params: {
 
   const oauthCharacter = getOAuthCharacter(itemsPayload) ?? getOAuthCharacter(passivesPayload);
   const game = params.game ?? (oauthCharacter ? 'poe2' : 'poe1');
+  const tree = getTreeForGame(game);
+  const canonicalNodeIds = (ids: number[]) => [...new Set(ids.map(id =>
+    game === 'poe2' ? resolveCanonicalPassiveNodeId(tree, id) : id))];
   const passives = oauthCharacter?.passives ?? (passivesPayload as GggPassiveSkillsResponse | undefined);
   const legacyItems = itemsPayload as GggItemsResponse | undefined;
   const charMeta = oauthCharacter ?? (isRecord(legacyItems?.character) ? legacyItems.character : undefined);
 
-  const parsedHashes = parsePassiveHashes(passives?.hashes);
-  const parsedHashesEx = parsePassiveHashes(passives?.hashes_ex);
-  const weaponSet1NodeIds = [...new Set(parsePassiveHashes(oauthCharacter?.passives?.specialisations?.set1))];
-  const weaponSet2NodeIds = [...new Set(parsePassiveHashes(oauthCharacter?.passives?.specialisations?.set2))];
-  const weaponSet3NodeIds = [...new Set(parsePassiveHashes(oauthCharacter?.passives?.specialisations?.set3))];
+  const parsedHashes = canonicalNodeIds(parsePassiveHashes(passives?.hashes));
+  const parsedHashesEx = canonicalNodeIds(parsePassiveHashes(passives?.hashes_ex));
+  const weaponSet1NodeIds = canonicalNodeIds(parsePassiveHashes(oauthCharacter?.passives?.specialisations?.set1));
+  const weaponSet2NodeIds = canonicalNodeIds(parsePassiveHashes(oauthCharacter?.passives?.specialisations?.set2));
+  const weaponSet3NodeIds = canonicalNodeIds(parsePassiveHashes(oauthCharacter?.passives?.specialisations?.set3));
   const equipment = oauthCharacter?.equipment ?? legacyItems?.items;
 
   const rawJewels: GggRawItem[] = [];
@@ -438,7 +442,6 @@ export function parseCharacterJsonToBuild(params: {
     weaponSet2NodeIds.length > 0 ||
     weaponSet3NodeIds.length > 0;
 
-  const tree = getTreeForGame(game);
   const classes = getClassesForGame(game);
 
   // Match class or ascendancy name from GGG / Tencent CN character payload

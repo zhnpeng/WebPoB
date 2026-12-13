@@ -1,5 +1,10 @@
 import type { GameId, PassiveNode, PassiveNodeVariantEffect, PassiveTreeData } from '@webpob/core';
 import { getBloodlineById } from './bloodlineAscendancies.js';
+import { resolveCanonicalPassiveNodeId } from './treeLoader.js';
+
+function canonicalNodeIds(tree: PassiveTreeData, ids: Iterable<number>): number[] {
+  return [...new Set(Array.from(ids, id => resolveCanonicalPassiveNodeId(tree, id)))];
+}
 
 interface NodeSeed {
   id: number;
@@ -428,7 +433,7 @@ export function inferPassiveVariantEffects(
   masteryEffects: Record<number, string> = {},
   activeAscendancyId?: string,
 ): Record<number, string> {
-  const allocatedSet = new Set(allocatedNodeIds);
+  const allocatedSet = new Set(canonicalNodeIds(tree, allocatedNodeIds));
   const effects = new Map<number, { parentId: number; effectId: number }>();
   const matchesAscendancy = (ascendancyId?: string) => activeAscendancyId === undefined || !ascendancyId ||
     normalizeAscendancyTreeKey(ascendancyId) === normalizeAscendancyTreeKey(activeAscendancyId);
@@ -479,6 +484,7 @@ export function resolvePassiveUnlockSet(
   masteryEffects: Record<number, string> = {},
   activeAscendancyId?: string,
 ): ReadonlySet<number> {
+  allocatedSet = new Set(canonicalNodeIds(tree, allocatedSet));
   const effectIds = getTreeVariantEffectIds(tree);
   // Imported numeric allocation lists cannot select an effect. Preserve unrelated synthetic
   // cluster IDs, but remove variant IDs until an allocated parent's choice validates them.
@@ -521,6 +527,8 @@ export function findShortestPathToNode(
   allocatedSet: Set<number>,
   targetNodeId: number,
 ): number[] {
+  allocatedSet = new Set(canonicalNodeIds(tree, allocatedSet));
+  targetNodeId = resolveCanonicalPassiveNodeId(tree, targetNodeId);
   if (allocatedSet.has(targetNodeId) || !tree.nodes[targetNodeId] ||
       !areNodeUnlockConstraintsMet(tree.nodes[targetNodeId], allocatedSet)) {
     return [];
@@ -627,9 +635,11 @@ export function collectEffectiveTreeRoots(
   allocatedSet: ReadonlySet<number>,
   explicitRootNodeIds: number | number[],
 ): number[] {
+  allocatedSet = new Set(canonicalNodeIds(tree, allocatedSet));
   const seen = new Set<number>();
   const roots: number[] = [];
-  const pushRoot = (id: number) => {
+  const pushRoot = (rawId: number) => {
+    const id = resolveCanonicalPassiveNodeId(tree, rawId);
     if (!seen.has(id) && Boolean(tree.nodes[id])) {
       seen.add(id);
       roots.push(id);
@@ -745,9 +755,11 @@ export function removeNodeAndPruneDisconnected(
   targetNodeId: number,
   bridgeNodeIds?: Iterable<number>,
 ): number[] {
+  allocatedIds = canonicalNodeIds(tree, allocatedIds);
+  targetNodeId = resolveCanonicalPassiveNodeId(tree, targetNodeId);
   const fullBefore = new Set<number>(allocatedIds);
   if (bridgeNodeIds) {
-    for (const id of bridgeNodeIds) fullBefore.add(id);
+    for (const id of canonicalNodeIds(tree, bridgeNodeIds)) fullBefore.add(id);
   }
   const explicitRoots = (Array.isArray(rootNodeIds) ? rootNodeIds : [rootNodeIds]).filter(
     (id) => Boolean(tree.nodes[id]),
@@ -791,6 +803,13 @@ export function removePassiveNodeWithWeaponSets(
   targetNodeId: number,
   mode: 'shared' | 'set1' | 'set2' | 'set3' = 'shared',
 ): WeaponSetTreeRemovalResult {
+  state = {
+    allocatedNodeIds: canonicalNodeIds(tree, state.allocatedNodeIds),
+    weaponSet1NodeIds: canonicalNodeIds(tree, state.weaponSet1NodeIds),
+    weaponSet2NodeIds: canonicalNodeIds(tree, state.weaponSet2NodeIds),
+    weaponSet3NodeIds: canonicalNodeIds(tree, state.weaponSet3NodeIds ?? []),
+  };
+  targetNodeId = resolveCanonicalPassiveNodeId(tree, targetNodeId);
   const ws3Ids = state.weaponSet3NodeIds ?? [];
   const normalizedState: WeaponSetTreeRemovalResult = {
     allocatedNodeIds: state.allocatedNodeIds,

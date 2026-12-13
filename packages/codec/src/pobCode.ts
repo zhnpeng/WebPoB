@@ -29,6 +29,7 @@ import {
   getGemsForGame,
   getRuleset,
   getTreeForGame,
+  resolveCanonicalPassiveNodeId,
   getSelectedPassiveVariantEffect,
   inferPassiveVariantEffects,
   resolveBloodlineAscendancyId,
@@ -1230,6 +1231,17 @@ export function xmlToBuild(xml: string): Build {
     const specAttrs = parseAttributes(spMatch[1]!);
     const specInner = spMatch[2] ?? '';
     const specTree = getTreeForGame(game, specAttrs.treeVersion);
+    const canonicalNodeId = (id: number) => game === 'poe2' ? resolveCanonicalPassiveNodeId(specTree, id) : id;
+    const canonicalNodeIds = (ids: number[]) => game === 'poe2' ? [...new Set(ids.map(canonicalNodeId))] : ids;
+    const canonicalNodeRecord = <T>(record: Record<number, T>): Record<number, T> => {
+      const result: Record<number, T> = {};
+      for (const [key, value] of Object.entries(record)) {
+        const id = canonicalNodeId(Number(key));
+        // Explicit primary entries take precedence regardless of input/key order.
+        result[id] = record[id] ?? value;
+      }
+      return result;
+    };
     const specStartNodeId = specTree.classStartNodeIds[classDef.id] ?? defaultStartNodeId;
     let isFullSpecTree = fullSpecTreeCache.get(specTree);
     if (isFullSpecTree === undefined) {
@@ -1241,11 +1253,11 @@ export function xmlToBuild(xml: string): Build {
     const ws1ChildMatch = specInner.match(/<WeaponSet1\b[^>]*\bnodes="([^"]*)"/i);
     const ws2ChildMatch = specInner.match(/<WeaponSet2\b[^>]*\bnodes="([^"]*)"/i);
     const ws3ChildMatch = specInner.match(/<WeaponSet3\b[^>]*\bnodes="([^"]*)"/i);
-    const weaponSet1NodeIds = parseNodeList(ws1ChildMatch?.[1] ?? specAttrs.weaponSet1Nodes).filter(keepSpecNode);
-    const weaponSet2NodeIds = parseNodeList(ws2ChildMatch?.[1] ?? specAttrs.weaponSet2Nodes).filter(keepSpecNode);
-    const weaponSet3NodeIds = parseNodeList(ws3ChildMatch?.[1] ?? specAttrs.weaponSet3Nodes).filter(keepSpecNode);
+    const weaponSet1NodeIds = canonicalNodeIds(parseNodeList(ws1ChildMatch?.[1] ?? specAttrs.weaponSet1Nodes)).filter(keepSpecNode);
+    const weaponSet2NodeIds = canonicalNodeIds(parseNodeList(ws2ChildMatch?.[1] ?? specAttrs.weaponSet2Nodes)).filter(keepSpecNode);
+    const weaponSet3NodeIds = canonicalNodeIds(parseNodeList(ws3ChildMatch?.[1] ?? specAttrs.weaponSet3Nodes)).filter(keepSpecNode);
     const wsExclusiveSet = new Set<number>([...weaponSet1NodeIds, ...weaponSet2NodeIds, ...weaponSet3NodeIds]);
-    const rawSpecNodes = parseNodeList(specAttrs.nodes);
+    const rawSpecNodes = canonicalNodeIds(parseNodeList(specAttrs.nodes));
     let allocatedNodeIds = rawSpecNodes.filter(
       (id) => keepSpecNode(id) && !wsExclusiveSet.has(id),
     );
@@ -1273,13 +1285,13 @@ export function xmlToBuild(xml: string): Build {
       ...allocatedNodeIds, ...clusterNodeIds, ...weaponSet1NodeIds, ...weaponSet2NodeIds, ...weaponSet3NodeIds,
     ]);
     const allocationOrder = sanitizeOrderIdsForSpec(
-      parseAllocationOrderIds(specAttrs.webpobAllocationOrder), specAllocatedSet,
+      canonicalNodeIds(parseAllocationOrderIds(specAttrs.webpobAllocationOrder)), specAllocatedSet,
     );
     const ascendancyAllocationOrder = sanitizeOrderIdsForSpec(
-      parseAllocationOrderIds(specAttrs.webpobAscendancyOrder), specAllocatedSet,
+      canonicalNodeIds(parseAllocationOrderIds(specAttrs.webpobAscendancyOrder)), specAllocatedSet,
     );
     // Preserve ALL <Spec><Sockets> jewel nodeIds (including Voices / cluster jewel / legacy socket IDs absent from tree.nodes)
-    const specJewels: Record<number, string> = {};
+    let specJewels: Record<number, string> = {};
     const jewelSocketRegex = /<Socket\b([^>]*)\/?>/gi;
     let jsMatch: RegExpExecArray | null;
     while ((jsMatch = jewelSocketRegex.exec(specInner)) !== null) {
@@ -1290,7 +1302,8 @@ export function xmlToBuild(xml: string): Build {
         specJewels[nodeId] = itemId;
       }
     }
-    const specAttributeOverrides: Record<number, 'str' | 'dex' | 'int'> = {};
+    specJewels = canonicalNodeRecord(specJewels);
+    let specAttributeOverrides: Record<number, 'str' | 'dex' | 'int'> = {};
     const attrOverrideRegex = /<AttributeOverride\b([^>]*)\/?>/gi;
     let aoMatch: RegExpExecArray | null;
     while ((aoMatch = attrOverrideRegex.exec(specInner)) !== null) {
@@ -1299,16 +1312,17 @@ export function xmlToBuild(xml: string): Build {
       for (const id of parseNodeList(attrs.dexNodes)) specAttributeOverrides[id] = 'dex';
       for (const id of parseNodeList(attrs.intNodes)) specAttributeOverrides[id] = 'int';
     }
-    let masteryEffects = parseMasteryEffectsAttr(specAttrs.masteryEffects, specTree);
+    specAttributeOverrides = canonicalNodeRecord(specAttributeOverrides);
+    let masteryEffects = canonicalNodeRecord(parseMasteryEffectsAttr(specAttrs.masteryEffects, specTree));
     if (game === 'poe2') {
-      for (const [id, value] of Object.entries(parseMasteryEffectsAttr(specAttrs.webpobVariantEffects))) {
+      for (const [id, value] of Object.entries(canonicalNodeRecord(parseMasteryEffectsAttr(specAttrs.webpobVariantEffects)))) {
         if (getSelectedPassiveVariantEffect(specTree.nodes[Number(id)], value)) masteryEffects[Number(id)] = value;
       }
       const variantOverrideRegex = /<VariantOverride\b([^>]*)\/?>/gi;
       let variantMatch: RegExpExecArray | null;
       while ((variantMatch = variantOverrideRegex.exec(specInner)) !== null) {
         const attrs = parseAttributes(variantMatch[1]!);
-        const nodeId = Number(attrs.nodeId);
+        const nodeId = canonicalNodeId(Number(attrs.nodeId));
         const effectId = Number(attrs.effectId);
         if (!Number.isSafeInteger(nodeId) || nodeId <= 0 || !Number.isSafeInteger(effectId) || effectId <= 0) continue;
         const value = String(effectId);
