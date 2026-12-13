@@ -900,6 +900,8 @@ export interface CalcOffenceOutput {
   bleedDps: number;
   poisonDps: number;
   totalDps: number;
+  /** True when the primary metric (`totalDps`) displays Average Damage per hit/use instead of DPS (e.g., skills with `showAverage` or Warcry Max Hit mode). */
+  showAverage?: boolean;
   /** PoB-compatible multi-skill / multi-entity Full DPS sum across all `includeInFullDps` groups. */
   fullDps?: number;
   fullDpsBreakdown?: Array<{

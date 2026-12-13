@@ -3069,6 +3069,7 @@ function computeGroupOffence(
       bleedDps,
       poisonDps,
       totalDps,
+      ...(showAverage ? { showAverage: true } : {}),
       ...(triggerRate !== undefined ? { triggerRate } : {}),
       manaCost,
       manaPerSecond,

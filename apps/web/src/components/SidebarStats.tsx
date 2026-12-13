@@ -20,6 +20,9 @@ function StatRow({
   sub,
   title,
   testId,
+  onInspect,
+  inspectTitle,
+  inspectTestId,
 }: {
   label: string;
   value: string;
@@ -27,6 +30,9 @@ function StatRow({
   sub?: string;
   title?: string;
   testId?: string;
+  onInspect?: () => void;
+  inspectTitle?: string;
+  inspectTestId?: string;
 }) {
   return (
     <div
@@ -34,7 +40,17 @@ function StatRow({
       title={title}
       className="flex items-baseline justify-between gap-2 py-0.5 text-xs"
     >
-      <span className="text-zinc-400 truncate">{label}</span>
+      {onInspect ? (
+        <button
+          type="button"
+          data-testid={inspectTestId}
+          title={inspectTitle}
+          onClick={onInspect}
+          className="min-w-0 truncate text-zinc-400 hover:text-amber-200 cursor-pointer text-left transition-colors"
+        >
+          {label}
+        </button>
+      ) : <span className="text-zinc-400 truncate">{label}</span>}
       <span className={`font-mono font-semibold tabular-nums whitespace-nowrap ${valueClass}`}>
         {value}
         {sub && <span className="text-[10px] text-zinc-500 font-normal ml-1">{sub}</span>}
@@ -44,10 +60,11 @@ function StatRow({
 }
 
 export function SidebarStats() {
-  const { locale, build, calc, calcReady, calcError, dataLoading, treeRevision, retryCalc, setMainSkillGroup, setActiveTab, toggleFlaskActive } = useWebPobStore();
+  const { locale, build, calc, calcReady, calcError, dataLoading, treeRevision, retryCalc, setActiveTab, toggleFlaskActive } = useWebPobStore();
   const ready = calcReady && !dataLoading;
   const inspect = useBuildInspector();
   const { offence, defence } = calc;
+  const inspectTitle = uiText(locale, '点击查看构成明细', 'Click to inspect breakdown', '點擊查看構成明細');
   const [diagOpen, setDiagOpen] = useState(true);
   const [copiedStats, setCopiedStats] = useState(false);
   const diagnostics = useMemo(
@@ -76,7 +93,8 @@ export function SidebarStats() {
     const ascendancy = currentClass?.ascendancies.find((a) => a.id === build.ascendancyId);
     const buildTitle = ascendancy ? localizeText(ascendancy.name, locale) : currentClass ? localizeText(currentClass.name, locale) : build.classId;
     const resLine = [defence.fireResist, defence.coldResist, defence.lightningResist, defence.chaosResist].join('/');
-    const summary = `${buildTitle} ${localizeText(offence.mainSkillName, locale)} (Lv.${build.level}) | ${fmtNum(offence.totalDps)} DPS | ${fmtNum(defence.life)} Life / ${fmtNum(defence.energyShield)} ES | ${fmtNum(defence.effectiveHitPool)} EHP | ${resLine}% Res`;
+    const primaryLabel = offence.showAverage ? uiText(locale, '平均伤害', 'Avg', '平均傷害') : 'DPS';
+    const summary = `${buildTitle} ${localizeText(offence.mainSkillName, locale)} (Lv.${build.level}) | ${fmtNum(offence.totalDps)} ${primaryLabel} | ${fmtNum(defence.life)} Life / ${fmtNum(defence.energyShield)} ES | ${fmtNum(defence.effectiveHitPool)} EHP | ${resLine}% Res`;
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(summary);
@@ -130,7 +148,7 @@ export function SidebarStats() {
           {uiText(locale, '战绩已复制到剪贴板', 'Build stats copied to clipboard')}
         </div>
       )}
-      {/* Main Skill Picker */}
+      {/* Main Skill */}
       <div className="pob-panel rounded-md p-2.5">
         <div className="flex items-center justify-between gap-2 mb-1.5">
           <div className="text-[10px] uppercase tracking-wider text-amber-400/90 font-semibold">
@@ -152,19 +170,10 @@ export function SidebarStats() {
               : uiText(locale, '复制战绩', 'Copy Stats')}
           </button>
         </div>
-        <select
-          value={build.mainSkillGroupId}
-          onChange={(e) => setMainSkillGroup(e.target.value)}
-          className="pob-input w-full rounded px-2 py-1 text-xs font-medium mb-2"
-        >
-          {build.skills.map((g) => (
-            <option key={g.id} value={g.id}>
-              {g.label}
-            </option>
-          ))}
-        </select>
         <div className="flex items-baseline justify-between border-t border-[#232838] pt-2">
-          <button type="button" className="text-xs text-zinc-400 hover:text-amber-200" onClick={() => inspect('dps')}>{t(locale, 'sidebar.totalDps')}</button>
+          <button type="button" title={inspectTitle} className="min-w-0 text-xs text-zinc-400 hover:text-amber-200 cursor-pointer text-left transition-colors" onClick={() => inspect('dps')}>
+            {offence.showAverage ? uiText(locale, '平均伤害', 'Average Damage', '平均傷害') : t(locale, 'sidebar.totalDps')}
+          </button>
           <span className="text-lg font-mono font-bold text-amber-300 tabular-nums">
             {fmtNum(offence.totalDps)}
           </span>
@@ -227,9 +236,6 @@ export function SidebarStats() {
       </div>
 
       {/* Offence */}
-      <div className="flex flex-wrap gap-1">
-        {(['life', 'energyShield', 'mana', 'ehp'] as const).map(metric => <button type="button" key={metric} data-testid={`sidebar-inspect-${metric}`} className="experience-button" onClick={() => inspect(metric)}>{metric === 'life' ? t(locale, 'sidebar.life') : metric === 'energyShield' ? t(locale, 'sidebar.energyShield') : metric === 'mana' ? t(locale, 'sidebar.mana') : t(locale, 'sidebar.ehp')}</button>)}
-      </div>
       <div className="pob-panel rounded-md p-2.5">
         <div className="text-[10px] uppercase tracking-wider text-zinc-400 font-semibold border-b border-[#232838] pb-1 mb-1.5">
           {t(locale, 'sidebar.offence')}
@@ -374,7 +380,7 @@ export function SidebarStats() {
         <div className="text-[10px] uppercase tracking-wider text-zinc-400 font-semibold border-b border-[#232838] pb-1 mb-1.5">
           {t(locale, 'sidebar.defence')}
         </div>
-        <StatRow label={t(locale, 'sidebar.life')} value={fmtNum(defence.life)} valueClass="text-rose-400" sub={defence.lifeRegen > 0 ? `+${defence.lifeRegen}/s` : undefined} />
+        <StatRow label={t(locale, 'sidebar.life')} value={fmtNum(defence.life)} valueClass="text-rose-400" sub={defence.lifeRegen > 0 ? `+${defence.lifeRegen}/s` : undefined} onInspect={() => inspect('life')} inspectTestId="sidebar-inspect-life" inspectTitle={inspectTitle} />
         {(defence.lifeRecharge ?? 0) > 0 && (
           <StatRow testId="sidebar-life-recharge-row" label={uiText(locale, '生命充能速率', 'Life Recharge', '生命充能速率')} value={`+${fmtNum(defence.lifeRecharge!)} /s`} sub={defence.esRechargeDelay !== undefined ? `(${defence.esRechargeDelay}s)` : undefined} valueClass="text-rose-300" />
         )}
@@ -385,7 +391,7 @@ export function SidebarStats() {
             valueClass="text-rose-300"
           />
         )}
-        <StatRow label={t(locale, 'sidebar.energyShield')} value={fmtNum(defence.energyShield)} valueClass="text-sky-400" sub={defence.esRegen !== 0 ? `${defence.esRegen > 0 ? '+' : ''}${defence.esRegen}/s` : undefined} />
+        <StatRow label={t(locale, 'sidebar.energyShield')} value={fmtNum(defence.energyShield)} valueClass="text-sky-400" sub={defence.esRegen !== 0 ? `${defence.esRegen > 0 ? '+' : ''}${defence.esRegen}/s` : undefined} onInspect={() => inspect('energyShield')} inspectTestId="sidebar-inspect-energyShield" inspectTitle={inspectTitle} />
         {defence.esRegen !== 0 && (
           <StatRow testId="sidebar-es-regen-row" label={uiText(locale, '护盾每秒再生', 'ES Regen', '護盾每秒再生')} value={`${defence.esRegen > 0 ? '+' : ''}${fmtNum(defence.esRegen)} /s`} valueClass={defence.esRegen > 0 ? 'text-sky-300' : 'text-rose-400'} />
         )}
@@ -426,7 +432,7 @@ export function SidebarStats() {
             )}
           </div>
         )}
-        <StatRow label={t(locale, 'sidebar.mana')} value={`${fmtNum(defence.manaUnreserved)} / ${fmtNum(defence.mana)}`} valueClass="text-blue-400" />
+        <StatRow label={t(locale, 'sidebar.mana')} value={`${fmtNum(defence.manaUnreserved)} / ${fmtNum(defence.mana)}`} valueClass="text-blue-400" onInspect={() => inspect('mana')} inspectTestId="sidebar-inspect-mana" inspectTitle={inspectTitle} />
         <div className="space-y-0.5 pb-1">
           <div className={`h-1.5 w-full rounded-full overflow-hidden flex bg-[#0a0c12] ${manaOverReserved ? 'ring-1 ring-rose-500/70 animate-pulse' : ''}`}>
             <div className="h-full bg-blue-500" style={{ width: `${100 - manaReservedPct}%` }} />
@@ -486,7 +492,7 @@ export function SidebarStats() {
         )}
         <StatRow label={t(locale, 'sidebar.moveSpeed')} value={`${defence.movementSpeedPct - 100 >= 0 ? '+' : ''}${defence.movementSpeedPct - 100}%`} />
         <div className="border-t border-[#232838] mt-1.5 pt-1.5">
-          <StatRow label={t(locale, 'sidebar.ehp')} value={fmtNum(defence.effectiveHitPool)} valueClass="text-emerald-300" />
+          <StatRow label={t(locale, 'sidebar.ehp')} value={fmtNum(defence.effectiveHitPool)} valueClass="text-emerald-300" onInspect={() => inspect('ehp')} inspectTestId="sidebar-inspect-ehp" inspectTitle={inspectTitle} />
           <StatRow label={t(locale, 'sidebar.maxPhysHit')} value={fmtNum(defence.maxPhysHitTaken)} />
           <StatRow label={t(locale, 'sidebar.maxEleHit')} value={fmtNum(defence.maxEleHitTaken)} />
         </div>
