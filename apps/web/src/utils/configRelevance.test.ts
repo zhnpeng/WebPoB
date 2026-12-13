@@ -5,6 +5,7 @@ import type { Build, CalcOutput, Locale } from '@webpob/core';
 import {
   createEmptyBuild,
   createSamplePoe2Build,
+  getGemById,
   getSampleBuild,
   getTreeForGame,
   registerTreeData,
@@ -247,6 +248,127 @@ describe('PoE 2 1.0 debuff controls', () => {
     expect(html).not.toContain('Critical Weakness');
     expect(analyzeConfigRelevance(build, null).byId.witheredStacks?.labelEn).toBe('Withered Stacks (0–15, +6% Chaos Dmg Taken)');
     expect(analyzeConfigRelevance(build, null).byId.enemyCriticalWeakness).toBeUndefined();
+  });
+});
+
+describe('PoE 2 Withering Disintegration and Hazard inputs', () => {
+  const keys = ['witheredStacksFromYou', 'multiplierHazardsTriggeredPast8s'] as const;
+
+  it.each([
+    ['witheredStacksFromYou', 'WitheredAppliesToChaosHits'],
+    ['witheredStacksFromYou', 'Withering Disintegration'],
+    ['witheredStacksFromYou', 'Withered you inflict also increases Chaos Hit Damage Taken'],
+    ['multiplierHazardsTriggeredPast8s', 'HazardsTriggeredPast8s'],
+    ['multiplierHazardsTriggeredPast8s', 'Escalating Mayhem'],
+    ['multiplierHazardsTriggeredPast8s', 'Mechanical Genius'],
+  ] as const)('surfaces %s for active mechanic %s', (key, mechanic) => {
+    const build = createEmptyBuild('poe2');
+    expect(analyzeConfigRelevance(build, null).byId[key]).toMatchObject({ visible: false, isCustomized: false });
+    build.config.customMods = mechanic;
+    expect(analyzeConfigRelevance(build, null).byId[key]).toMatchObject({ visible: true, game: 'poe2', isCustomized: false });
+  });
+
+  it('detects allocated passive names and hides both controls when the passive is removed', () => {
+    const build = createEmptyBuild('poe2');
+    const node = Object.values(getTreeForGame('poe2').nodes)[0]!;
+    build.tree.allocatedNodeIds = [node.id];
+    build.tree.nodeOverrides = { [node.id]: { name: 'Withering Disintegration / Mechanical Genius', stats: [] } };
+    for (const key of keys) expect(analyzeConfigRelevance(build, null).byId[key]?.visible).toBe(true);
+    build.tree.allocatedNodeIds = [];
+    for (const key of keys) expect(analyzeConfigRelevance(build, null).byId[key]?.visible).toBe(false);
+  });
+
+  it('recognizes compiled semantic flags and multiplier tags without display text', () => {
+    const build = createEmptyBuild('poe2');
+    build.skills = [{ id: 'main', label: 'Main', enabled: true,
+      gems: [{ instanceId: 'spark', gemId: 'poe2_spark', level: 20, quality: 0, enabled: true }] }];
+    const def = getGemById('poe2', 'poe2_spark')!;
+    const previous = def.compiledMods;
+    try {
+      def.compiledMods = [
+        { name: 'WitheredAppliesToChaosHits', type: 'FLAG', value: true, flags: 0, keywordFlags: 0 },
+        { name: 'Damage', type: 'INC', value: 8, flags: 0, keywordFlags: 0,
+          tags: [{ type: 'Multiplier', var: 'HazardsTriggeredPast8s' }] },
+      ];
+      for (const key of keys) expect(analyzeConfigRelevance(build, null).byId[key]?.visible).toBe(true);
+      build.skills[0]!.gems[0]!.enabled = false;
+      for (const key of keys) expect(analyzeConfigRelevance(build, null).byId[key]?.visible).toBe(false);
+    } finally {
+      def.compiledMods = previous;
+    }
+  });
+
+  it('retains explicit zero overrides and never exposes the inputs for PoE 1', () => {
+    for (const game of ['poe1', 'poe2'] as const) {
+      const build = createEmptyBuild(game);
+      build.config.witheredStacksFromYou = 0;
+      build.config.rawInputs = { multiplierHazardsTriggeredPast8s: 0 };
+      const controls = analyzeConfigRelevance(build, null, { relevantOnly: false }).byId;
+      for (const key of keys) {
+        if (game === 'poe2') expect(controls[key]).toMatchObject({ visible: true, isCustomized: true });
+        else expect(controls[key]).toBeUndefined();
+      }
+      mockStore.build = build;
+      mockStore.calc = calculateBuild(build);
+      const html = renderToStaticMarkup(createElement(ConfigTab));
+      for (const key of keys) expect(html.includes(`config-${key}`)).toBe(game === 'poe2');
+    }
+  });
+
+  it.each([
+    ['en', 'Withered stacks from you', '# of Hazards triggered in past 8s', 'All'],
+    ['zh-CN', '由你施加的凋零层数', '过去 8 秒内触发的危害数', '全部'],
+    ['zh-TW', '由你施加的凋零層數', '過去 8 秒內觸發的危害數', '全部'],
+  ] as const)('renders localized labels, ranges and an unset all-stacks default in %s', (locale, withered, hazards, placeholder) => {
+    const build = createEmptyBuild('poe2');
+    build.config.customMods = 'Withering Disintegration\nEscalating Mayhem';
+    mockStore.build = build;
+    mockStore.locale = locale;
+    mockStore.calc = calculateBuild(build);
+    const html = renderToStaticMarkup(createElement(ConfigTab));
+    expect(html).toContain(withered);
+    expect(html).toContain(hazards);
+    expect(html).toContain(`min="0" max="10" step="1" data-testid="config-witheredStacksFromYou" placeholder="${placeholder}"`);
+    expect(html).toMatch(/data-testid="config-witheredStacksFromYou"[^>]*value=""/);
+    expect(html).toContain('min="0" max="100" step="1" data-testid="config-multiplierHazardsTriggeredPast8s"');
+    for (const [key, searchQuery] of [[keys[0], withered], [keys[1], hazards]]) {
+      const result = analyzeConfigRelevance(build, null, { searchQuery });
+      expect(result.byId[key!]).toMatchObject({ visible: true, matchesSearch: true });
+      expect(result.visibleCount).toBe(1);
+    }
+  });
+
+  it('clamps whole numbers, clears the optional stack override and preserves other raw inputs', () => {
+    const build = createEmptyBuild('poe2');
+    build.config.witheredStacksFromYou = 25;
+    build.config.rawInputs = Object.freeze({ multiplierHazardsTriggeredPast8s: 200, enemyDistance: 20 });
+    mockStore.build = build;
+    mockStore.locale = 'en';
+    mockStore.calc = calculateBuild(build);
+    mockStore.updateConfig.mockClear();
+    mockStore.transformBuild.mockClear();
+    let rendered: ReactNode;
+    function Probe() { rendered = ConfigTab(); return rendered; }
+    renderToStaticMarkup(createElement(Probe));
+    function findInput(node: ReactNode, key: string): Record<string, unknown> | undefined {
+      if (Array.isArray(node)) return node.map(child => findInput(child, key)).find(Boolean);
+      if (!isValidElement<Record<string, unknown>>(node)) return undefined;
+      return node.props['data-testid'] === `config-${key}` ? node.props : findInput(node.props.children as ReactNode, key);
+    }
+    const withered = findInput(rendered, keys[0])!;
+    const hazards = findInput(rendered, keys[1])!;
+    expect(withered.value).toBe(10);
+    expect(hazards.value).toBe(100);
+    for (const [value, expected] of [['11', 10], ['-2', 0], ['4.9', 4], ['', undefined]]) {
+      (withered.onChange as (e: { target: { value: string } }) => void)({ target: { value: value as string } });
+      expect(mockStore.updateConfig.mock.lastCall?.[0]).toEqual({ witheredStacksFromYou: expected });
+    }
+    for (const [value, expected] of [['101', 100], ['-2', 0], ['4.9', 4]]) {
+      (hazards.onChange as (e: { target: { value: string } }) => void)({ target: { value: value as string } });
+      const transform = mockStore.transformBuild.mock.lastCall![0] as (cur: Build) => Build;
+      expect(transform(build).config.rawInputs).toEqual({ multiplierHazardsTriggeredPast8s: expected, enemyDistance: 20 });
+      expect(build.config.rawInputs!.multiplierHazardsTriggeredPast8s).toBe(200);
+    }
   });
 });
 

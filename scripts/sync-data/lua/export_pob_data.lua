@@ -660,6 +660,16 @@ local function extractLevelSnapshot(ge, ss, level)
       local mapEntry = localStatMap[sk] or globalStatMap[sk]
       if type(mapEntry) == "table" then
         for _, m in ipairs(mapEntry) do
+          -- Stat-derived SkillData (for example Twister's hit interval) is
+          -- evaluated at each level just like damage, with the map's units.
+          if type(m) == "table" and m.name == "SkillData" and type(m.value) == "table" and type(m.value.key) == "string" then
+            local val = m.value.value
+            if val == nil then val = sv / (mapEntry.div or 1) end
+            if type(val) == "number" or type(val) == "boolean" then
+              out.sdata = out.sdata or {}
+              out.sdata[m.value.key] = val
+            end
+          end
           -- Collect flat added Min/Max pairs from statMap (e.g. Elemental Hit, Added Cold/Lightning/Chaos)
           local hasComplexExtra = false
           if type(m) == "table" then
@@ -759,7 +769,10 @@ for _, gemKey in ipairs(gemKeys) do
         if g.secondaryGrantedEffectId then table.insert(additional, g.secondaryGrantedEffectId) end
         table.sort(additional)
         if #additional > 0 then rec.additionalGrantedEffectIds = additional end
-        if ge.skillData then rec.sdata = ge.skillData end
+        if ge.skillData then
+          rec.sdata = {}
+          for k, v in pairs(ge.skillData) do rec.sdata[k] = v end
+        end
         if ge.statSets and #ge.statSets > 1 then rec.statSets = ge.statSets end
         if ge.castTime and ge.castTime > 0 then rec.ct = ge.castTime end
         local cd = (lvl20 and lvl20.cooldown) or (ssLvl20 and ssLvl20.cooldown)
@@ -791,7 +804,12 @@ for _, gemKey in ipairs(gemKeys) do
         if lv20.am then rec.am = lv20.am end
         if lv20.de then rec.de = lv20.de end
         if lv20.mc then rec.mc = lv20.mc end
-        if lv20.sdata then rec.sdata = lv20.sdata end
+        if lv20.sdata then
+          rec.sdata = rec.sdata or {}
+          for k, v in pairs(lv20.sdata) do
+            if rec.sdata[k] == nil then rec.sdata[k] = v end
+          end
+        end
         if lv20.st then rec.st = lv20.st end
 
         -- Quality stats

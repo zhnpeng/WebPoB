@@ -3,7 +3,8 @@ import { canSupportActiveSkill } from '../supportCompatibility.js';
 import { getPoe2SecondaryGrantedEffect, isPoe2MetaGemDefinition } from '../multiPartAndMetaRuntime.js';
 
 interface SupportEffectMetadata {
-  supportContext: 'attack' | 'spell';
+  supportContext?: 'attack' | 'spell';
+  customName?: { en: string; zh: string; zhTw?: string };
   skillTypes: string[];
   castTime: number;
   cooldown: number;
@@ -21,6 +22,30 @@ interface SupportEffectMetadata {
 /** Explicit secondary-effect contract from PoB2 d6633d64 Data/Skills/sup_*.lua.
  * IDs are opaque: FanTheFlamesPlayer is an attack despite lacking an Attack suffix. */
 const SUPPORT_EFFECTS: Record<string, SupportEffectMetadata> = {
+  // PoB2 1c90fe15 Data/Skills/sup_int.lua: Curse supports grant a
+  // single spell effect, without an attack/spell display context.
+  DoomBlastPlayer: {
+    customName: { en: 'Doom Blast', zh: '末日爆裂', zhTw: '末日爆裂' },
+    skillTypes: ['Spell', 'Area', 'Hit', 'Triggerable', 'Triggered', 'AreaSpell', 'Chaos', 'Cooldown', 'InbuiltTrigger', 'SkillGrantedBySupport'],
+    castTime: 1,
+    cooldown: 0.15,
+    baseCritChance: 7,
+    damageType: 'Chaos',
+    damageByLevel: [[10, 18], [13, 24], [18, 33], [23, 42], [29, 54], [36, 66], [43, 80], [52, 96], [62, 115], [73, 135], [85, 158], [99, 184], [115, 214], [133, 247], [153, 285], [177, 328], [203, 376], [232, 431], [266, 494], [304, 565], [348, 646], [397, 738], [454, 843], [518, 963], [592, 1100], [676, 1256], [773, 1435], [883, 1641], [1010, 1876], [1156, 2147], [1324, 2458], [1516, 2816], [1739, 3229], [1996, 3706], [2292, 4257], [2636, 4895], [3033, 5634], [3495, 6491], [4031, 7486], [4655, 8645]],
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
+  DoomBlastPlayerTwo: {
+    customName: { en: 'Doom Blast', zh: '末日爆裂', zhTw: '末日爆裂' },
+    skillTypes: ['Spell', 'Area', 'Hit', 'Triggerable', 'Triggered', 'AreaSpell', 'Chaos', 'InbuiltTrigger', 'SkillGrantedBySupport'],
+    castTime: 1,
+    cooldown: 0,
+    baseCritChance: 7,
+    damageType: 'Chaos',
+    damageByLevel: [[10, 18], [13, 24], [18, 33], [23, 43], [29, 54], [36, 67], [44, 82], [53, 98], [63, 117], [75, 138], [88, 163], [102, 190], [119, 222], [139, 257], [160, 298], [185, 344], [214, 397], [246, 457], [283, 526], [325, 604], [374, 694], [429, 798], [493, 916], [566, 1052], [651, 1208], [748, 1389], [859, 1596], [989, 1836], [1138, 2113], [1310, 2433], [1510, 2805], [1742, 3236], [2012, 3736], [2326, 4319], [2691, 4997], [3117, 5789], [3615, 6714], [4198, 7796], [4880, 9063], [5681, 10551]],
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
   TriggeredExplosiveGrowthPlayerTwo: {
     supportContext: "spell",
     skillTypes: ["Triggerable", "Triggered", "InbuiltTrigger", "Hit", "Area", "SkillGrantedBySupport", "AttackInPlace", "Spell", "Physical"],
@@ -308,7 +333,7 @@ export function resolvePoe2SupportGrantedEffects(support: GemDefinition,
       ...existing,
       id: `poe2_${id.toLowerCase()}`, altIds: [id], game: 'poe2' as const, category: 'active' as const,
       color: support.color,
-      name: { en: `${support.name.en} (${attack ? 'Attack' : 'Spell'})`,
+      name: metadata.customName ?? { en: `${support.name.en} (${attack ? 'Attack' : 'Spell'})`,
         zh: `${support.name.zh}（${attack ? '攻击' : '法术'}）`,
         ...(support.name.zhTw ? { zhTw: `${support.name.zhTw}（${attack ? '攻擊' : '法術'}）` } : {}) },
       supportContext: metadata.supportContext, skillTypes: metadata.skillTypes,
@@ -365,8 +390,13 @@ export function enumerateGroupActiveSkills(game: GameId, group: SkillGroup,
     for (const { def } of prunePoe2SupportContexts([...effects, ...(legacy ? [legacy] : [])].map(def => ({ def })), contexts)) {
       const parent = supported.find(({ def: active }) => !def.supportContext ||
         Boolean(active.modFlags & (def.supportContext === 'attack' ? ModFlag.Attack : ModFlag.Spell)));
+      // Imported levels already include corruption; granted effects inherit
+      // the parent's effective level bonuses but exclude its corruption delta.
+      const inheritedLevel = parent
+        ? Math.max(resolveLevel(parent.def, parent.inst) - (parent.inst.corruptLevel ?? 0), 1)
+        : Math.max(support.inst.level - (support.inst.corruptLevel ?? 0), 1);
       out.push({ def, supportInstanceId: support.inst.instanceId,
-        inst: { ...support.inst, level: parent ? resolveLevel(parent.def, parent.inst) : support.inst.level, fromItem: true } });
+        inst: { ...support.inst, level: inheritedLevel, corruptLevel: 0, fromItem: true } });
     }
   }
   return out;

@@ -1531,6 +1531,19 @@ export function ConfigTab() {
               </label>
             )}
 
+            {build.game === 'poe2' && isVisible('multiplierHazardsTriggeredPast8s') && (
+              <label className="flex min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 break-words">
+                  {uiText(locale, '过去 8 秒内触发的危害数', '# of Hazards triggered in past 8s', '過去 8 秒內觸發的危害數')}
+                </span>
+                <input type="number" min={0} max={100} step={1}
+                  data-testid="config-multiplierHazardsTriggeredPast8s"
+                  value={Math.min(100, nonNegativeInteger(raw.multiplierHazardsTriggeredPast8s ?? 0))}
+                  onChange={e => setRawNum('multiplierHazardsTriggeredPast8s', Math.min(100, nonNegativeInteger(e.target.value)))}
+                  className="pob-input rounded w-16 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
+              </label>
+            )}
+
             {isVisible('enemyUnnerved') && (
               <label className="flex min-w-0 items-center gap-2 cursor-pointer">
                 <input
@@ -1583,6 +1596,21 @@ export function ConfigTab() {
                   }
                   className="pob-input rounded w-16 shrink-0 px-2 py-1 text-center font-mono"
                 />
+              </label>
+            )}
+
+            {build.game === 'poe2' && isVisible('witheredStacksFromYou') && (
+              <label className="flex min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 break-words text-purple-200">
+                  {uiText(locale, '由你施加的凋零层数', 'Withered stacks from you', '由你施加的凋零層數')}
+                </span>
+                <input type="number" min={0} max={10} step={1}
+                  data-testid="config-witheredStacksFromYou"
+                  placeholder={uiText(locale, '全部', 'All', '全部')}
+                  value={cfg.witheredStacksFromYou === undefined ? '' : Math.min(10, nonNegativeInteger(cfg.witheredStacksFromYou))}
+                  onChange={e => updateConfig({ witheredStacksFromYou: e.target.value === ''
+                    ? undefined : Math.min(10, nonNegativeInteger(e.target.value)) })}
+                  className="pob-input rounded w-16 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
               </label>
             )}
 

@@ -286,6 +286,14 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
           ...Object.values(part.levels ?? {}).map((level) => level.compiledMods),
         ]),
       ];
+      for (const mods of modGroups) {
+        for (const mod of mods ?? []) {
+          if (mod.name === 'WitheredAppliesToChaosHits' && mod.value) corpusParts.push(mod.name);
+          for (const tag of mod.tags ?? []) {
+            if (tag.type === 'Multiplier' && tag.var === 'HazardsTriggeredPast8s') corpusParts.push(tag.var);
+          }
+        }
+      }
       hasFullManaCondition ||= modGroups.some((mods) => mods?.some((mod) => mod.tags?.some(
         (tag) => tag.type === 'Condition' && tag.var === 'FullMana' && !tag.neg,
       )));
@@ -896,6 +904,18 @@ export function analyzeConfigRelevance(
   });
 
   pushControl({
+    id: 'multiplierHazardsTriggeredPast8s',
+    section: 'buffsAndAilments',
+    game: 'poe2',
+    labelEn: '# of Hazards triggered in past 8s',
+    labelZhCn: '过去 8 秒内触发的危害数',
+    labelZhTw: '過去 8 秒內觸發的危害數',
+    keywords: ['hazards', 'HazardsTriggeredPast8s', 'Escalating Mayhem', 'Mechanical Genius', '危害'],
+    mechanicallyRelevant: /hazardstriggeredpast8s|escalating mayhem|mechanical genius|hazards? triggered.*(?:8|eight)|危害/.test(sig.corpus),
+    isCustomized: raw.multiplierHazardsTriggeredPast8s !== undefined,
+  });
+
+  pushControl({
     id: 'enemyIntimidated',
     section: 'buffsAndAilments',
     labelEn: 'Enemy Intimidated (+10% Attack Dmg Taken)',
@@ -929,6 +949,18 @@ export function analyzeConfigRelevance(
       (build.game === 'poe2' && (sig.hasIgnite || sig.hasBleed)) ||
       /\bwither|occultist|pathfinder|凋零|枯萎/.test(sig.corpus),
     isCustomized: (cfg.witheredStacks ?? 0) > 0,
+  });
+
+  pushControl({
+    id: 'witheredStacksFromYou',
+    section: 'buffsAndAilments',
+    game: 'poe2',
+    labelEn: 'Withered stacks from you',
+    labelZhCn: '由你施加的凋零层数',
+    labelZhTw: '由你施加的凋零層數',
+    keywords: ['withered', 'WitheredAppliesToChaosHits', 'Withering Disintegration', '凋零'],
+    mechanicallyRelevant: /witheredappliestochaoshits|withering disintegration|withered you inflict.*chaos hit|你施加的凋零.*混[沌浊濁].*击|你施加的凋零.*混沌.*擊/.test(sig.corpus),
+    isCustomized: cfg.witheredStacksFromYou !== undefined,
   });
 
   pushControl({
