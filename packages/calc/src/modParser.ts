@@ -193,6 +193,7 @@ const COMMON_PRE_RULES: ParserRule[] = [
         skillLower === 'traps' ||
         skillLower === 'mines' ||
         skillLower === 'minions' ||
+        skillLower === 'rain skills' ||
         skillLower === 'projectiles'
       ) {
         return [];

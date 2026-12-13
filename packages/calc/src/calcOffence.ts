@@ -1020,7 +1020,8 @@ function computeGroupOffence(
   const rawExtraProj = Math.max(
     0,
     skillDb.sum('BASE', 'ProjectileCount', flags, kwFlags) +
-      skillDb.sum('BASE', `ProjectileCount:${activeNameLower}`, flags, kwFlags),
+      skillDb.sum('BASE', `ProjectileCount:${activeNameLower}`, flags, kwFlags) +
+      (build.game === 'poe2' ? skillDb.sum('BASE', 'ExtraProjectileChance', flags, kwFlags) / 100 : 0),
   );
   const addProjAsChains = skillDb.flag('AdditionalProjectilesAddChainsInstead', flags, kwFlags);
   // PoE 1 3.28+ Pact Uptime (CalcOffence.lua:2923-2985: Pact of Beidat / Ghorr / K'Tash / Lycia)

@@ -1010,6 +1010,11 @@ export function resolveItemEffectiveStats(
   game: GameId,
   opts?: { allowBonded?: boolean; legacyAdditiveQuality?: boolean; playerLevel?: number },
 ): ResolvedItemStats {
+  const isNoPhysicalDamage = (line: string): boolean =>
+    /^No Physical Damage$/i.test(normalizeStatLineToEn(line.replace(/\{[^}]*\}/g, '').trim()));
+  const noPhysicalDamage = [...item.implicits, ...item.explicits].some(isNoPhysicalDamage);
+  const zeroLocalPhysical = (weapon: WeaponBaseStats | undefined): WeaponBaseStats | undefined =>
+    noPhysicalDamage && weapon ? { ...weapon, physicalMin: 0, physicalMax: 0 } : weapon;
   // Hand-crafted starter presets & non-armour/non-weapon items (e.g. Darkness Enthroned belt) without `localStatsPrecomputed`
   const lazyPoe2Base = game === 'poe2' && item.rawText && !item.weaponStats && !item.armourStats
     ? getBaseItemStats(item.baseName, 0, game) : undefined;
@@ -1017,9 +1022,11 @@ export function resolveItemEffectiveStats(
     const augNoPre = applyPoe2SocketedAugmentBonuses(item, game, item.implicits, item.explicits);
     return {
       armourStats: item.armourStats,
-      weaponStats: item.weaponStats,
-      globalImplicits: unlockSocketedIdolBondedLines(item, game, augNoPre.implicits, opts?.allowBonded),
-      globalExplicits: unlockSocketedIdolBondedLines(item, game, augNoPre.explicits, opts?.allowBonded),
+      weaponStats: zeroLocalPhysical(item.weaponStats),
+      globalImplicits: unlockSocketedIdolBondedLines(item, game, augNoPre.implicits, opts?.allowBonded)
+        .filter(line => !item.weaponStats || !isNoPhysicalDamage(line)),
+      globalExplicits: unlockSocketedIdolBondedLines(item, game, augNoPre.explicits, opts?.allowBonded)
+        .filter(line => !item.weaponStats || !isNoPhysicalDamage(line)),
     };
   }
 
@@ -1283,12 +1290,14 @@ export function resolveItemEffectiveStats(
     eleDamage: {},
   };
   for (const line of effectiveImplicits) {
+    if (isNoPhysicalDamage(line)) continue;
     if (!tryConsumeLocalWeaponMod(line, acc, opts?.allowBonded, item.quality)) {
       const expanded = expandQualityGrant(line);
       if (expanded) globalImplicits.push(expanded);
     }
   }
   for (const line of effectiveExplicits) {
+    if (isNoPhysicalDamage(line)) continue;
     const scaledLine = explicitMagScales
       ? scaleLocalExplicitLine(line, explicitMagScales, 'weapon')
       : line;
@@ -1310,7 +1319,7 @@ export function resolveItemEffectiveStats(
       : undefined;
     return {
       armourStats: undefined,
-      weaponStats: preWeapon,
+      weaponStats: zeroLocalPhysical(preWeapon),
       globalImplicits: [...extraSceptreImplicits, ...stripLocalSpirit(globalImplicits)],
       globalExplicits: stripLocalSpirit(globalExplicits),
     };
@@ -1344,7 +1353,7 @@ export function resolveItemEffectiveStats(
 
   return {
     armourStats: undefined,
-    weaponStats: computedWeapon,
+    weaponStats: zeroLocalPhysical(computedWeapon),
     globalImplicits: [...extraSceptreImplicits, ...stripLocalSpirit(globalImplicits)],
     globalExplicits: stripLocalSpirit(globalExplicits),
   };

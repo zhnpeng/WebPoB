@@ -714,6 +714,49 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
     let enemyFactor = 1;
     let typeDmgTakenInc = enemyGlobalDmgTakenInc;
     let typeDmgTakenMore = enemyGlobalDmgTakenMore;
+    if (build.game === 'poe2' && (
+      (dt === 'Chaos' && skillDb.flag('WitheredAppliesToChaosHits', flags, kwFlags)) ||
+      (dt === 'Fire' && skillDb.flag(['WitheredAppliesToFireHits', 'WitheredAppliesToFire'], flags, kwFlags))
+    )) {
+      // Withered's DoT debuff applies to every actor, while this modifier only
+      // grants the player-sourced stacks to the selected hit damage.  A minion's
+      // Wither must therefore never amplify its owner's hit.
+      // The historical Fire flag also retains the existing all-type DoT debuff;
+      // adding FireDamageTaken here would incorrectly apply that debuff twice.
+      const totalStacks = Math.min(10, Math.max(0, Math.floor(Math.max(
+        Number(build.config.witheredStacks ?? 0),
+        Number(groupEnemyDb.getEvalContext().multipliers.WitheredStack ?? 0),
+      ))));
+      const configuredPlayerStacks = build.config.witheredStacksFromYou;
+      const gemCanWither = (def: ReturnType<typeof getGemById>): boolean => Boolean(
+        def?.compiledMods?.some(mod => mod.name === 'CanWither' || mod.name === 'Condition:CanWither') ||
+        def?.stats?.some(line => /inflict withered|withered on hit/i.test(line)),
+      );
+      const hasPlayerWitherSource = skillDb.flag(['CanWither', 'Condition:CanWither'], flags, kwFlags);
+      const hasMinionWitherSource = build.skills.some(group => {
+        if (!group.enabled) return false;
+        if (group.weaponSets?.length && !group.weaponSets.includes(build.activeWeaponSet)) return false;
+        if (!isSlotActiveForWeaponSet(group.slot, build.activeWeaponSet, build.game)) return false;
+        const enabledEntries = group.gems
+          .filter(gem => gem.enabled)
+          .map(gem => ({ gem, def: getGemById('poe2', gem.gemId) }))
+          .filter((entry): entry is { gem: (typeof group.gems)[number]; def: NonNullable<ReturnType<typeof getGemById>> } => Boolean(entry.def));
+        const minionActives = enabledEntries.filter(({ def }) => def.category === 'active' &&
+          (def.skillTypes?.includes('Minion') || def.tags?.includes('minion') || Boolean(def.minionBase)));
+        if (minionActives.length === 0) return false;
+        if (minionActives.some(({ def }) => gemCanWither(def))) return true;
+        return enabledEntries.some(({ def: sup }) => sup.category === 'support' && gemCanWither(sup) &&
+          minionActives.some(({ gem: activeGem, def: activeDefEntry }) => canSupportActiveSkill(sup, activeDefEntry, {
+            activeIsFromItem: Boolean(activeGem.fromItem),
+            effectiveSkillTypes: activeDefEntry.skillTypes ?? activeDefEntry.tags,
+          })));
+      });
+      const playerStacks = typeof configuredPlayerStacks === 'number'
+        ? Math.min(totalStacks, Math.max(0, Math.min(10, Math.floor(configuredPlayerStacks))))
+        : (activeDef.minionBase || (hasMinionWitherSource && !hasPlayerWitherSource) ? 0 : totalStacks);
+      const perStack = Math.floor(5 * Math.max(0, 1 + skillDb.sum('INC', 'WitherEffect', flags, kwFlags) / 100) + 1e-9);
+      typeDmgTakenInc += playerStacks * perStack;
+    }
     if (dt === 'Physical') {
       typeDmgTakenInc += groupEnemyDb.sum('INC', 'PhysicalDamageTaken', flags, kwFlags);
       typeDmgTakenMore *= groupEnemyDb.more('PhysicalDamageTaken', flags, kwFlags);
@@ -920,44 +963,6 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
       resistModeByType[dt] = eleResMode;
     } else if (dt === 'Chaos') {
       typeDmgTakenInc += groupEnemyDb.sum('INC', 'ChaosDamageTaken', flags, kwFlags);
-      if (build.game === 'poe2' && skillDb.flag('WitheredAppliesToChaosHits', flags, kwFlags)) {
-        // Withered's DoT debuff applies to every actor, while this modifier only
-        // grants the player-sourced stacks to Chaos hit damage.  A minion's
-        // Wither must therefore never amplify its owner's hit.
-        const totalStacks = Math.min(10, Math.max(0, Math.floor(Math.max(
-          Number(build.config.witheredStacks ?? 0),
-          Number(groupEnemyDb.getEvalContext().multipliers.WitheredStack ?? 0),
-        ))));
-        const configuredPlayerStacks = build.config.witheredStacksFromYou;
-        const gemCanWither = (def: ReturnType<typeof getGemById>): boolean => Boolean(
-          def?.compiledMods?.some(mod => mod.name === 'CanWither' || mod.name === 'Condition:CanWither') ||
-          def?.stats?.some(line => /inflict withered|withered on hit/i.test(line)),
-        );
-        const hasPlayerWitherSource = skillDb.flag(['CanWither', 'Condition:CanWither'], flags, kwFlags);
-        const hasMinionWitherSource = build.skills.some(group => {
-          if (!group.enabled) return false;
-          if (group.weaponSets?.length && !group.weaponSets.includes(build.activeWeaponSet)) return false;
-          if (!isSlotActiveForWeaponSet(group.slot, build.activeWeaponSet, build.game)) return false;
-          const enabledEntries = group.gems
-            .filter(gem => gem.enabled)
-            .map(gem => ({ gem, def: getGemById('poe2', gem.gemId) }))
-            .filter((entry): entry is { gem: (typeof group.gems)[number]; def: NonNullable<ReturnType<typeof getGemById>> } => Boolean(entry.def));
-          const minionActives = enabledEntries.filter(({ def }) => def.category === 'active' &&
-            (def.skillTypes?.includes('Minion') || def.tags?.includes('minion') || Boolean(def.minionBase)));
-          if (minionActives.length === 0) return false;
-          if (minionActives.some(({ def }) => gemCanWither(def))) return true;
-          return enabledEntries.some(({ def: sup }) => sup.category === 'support' && gemCanWither(sup) &&
-            minionActives.some(({ gem: activeGem, def: activeDefEntry }) => canSupportActiveSkill(sup, activeDefEntry, {
-              activeIsFromItem: Boolean(activeGem.fromItem),
-              effectiveSkillTypes: activeDefEntry.skillTypes ?? activeDefEntry.tags,
-            })));
-        });
-        const playerStacks = typeof configuredPlayerStacks === 'number'
-          ? Math.min(totalStacks, Math.max(0, Math.min(10, Math.floor(configuredPlayerStacks))))
-          : (activeDef.minionBase || (hasMinionWitherSource && !hasPlayerWitherSource) ? 0 : totalStacks);
-        const perStack = Math.floor(5 * Math.max(0, 1 + skillDb.sum('INC', 'WitherEffect', flags, kwFlags) / 100) + 1e-9);
-        typeDmgTakenInc += playerStacks * perStack;
-      }
       typeDmgTakenMore *= groupEnemyDb.more('ChaosDamageTaken', flags, kwFlags);
       if (poe2ArmourBreakAllHits) {
         typeDmgTakenInc += poe2ArmourBrokenEffect;
