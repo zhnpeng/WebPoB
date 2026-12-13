@@ -15,6 +15,8 @@ export interface ParseItemOptions {
   variant?: number;
   /** Additional selected alt variant indices from `<Item variantAlt="N" ...>`. */
   variantAlts?: number[];
+  /** Preserve fractured, crafted, and desecrated metadata for crafting workflows. */
+  preserveCraftTags?: boolean;
 }
 
 const UNSCALABLE_VALUE_SUFFIX = /\s*[—–]\s*(?:Unscalable Value|无法缩放的数值|無法縮放的數值)\s*$/i;
@@ -388,6 +390,7 @@ export function parseItemText(
   let catalyst: string | undefined;
   let catalystQuality: number | undefined;
   let levelReq: number | undefined;
+  let itemLevel: number | undefined;
   let implicitCountHint: number | null = null;
   let variantListCount = 0;
   let usesVariantGroups = false;
@@ -571,6 +574,13 @@ export function parseItemText(
     const catalystQualMatch = line.match(/^CatalystQuality\s*[:：]\s*\+?(\d+)%?$/i);
     if (catalystQualMatch) {
       catalystQuality = Number(catalystQualMatch[1]);
+      continue;
+    }
+
+    const itemLvlMatch = line.match(/^(?:Item Level|ItemLevel|物品等级|物品等級)\s*[:：]\s*(\d+)/i);
+    if (itemLvlMatch) {
+      const parsedIlvl = Number(itemLvlMatch[1]);
+      if (Number.isFinite(parsedIlvl) && parsedIlvl > 0) itemLevel = parsedIlvl;
       continue;
     }
 
@@ -1021,8 +1031,16 @@ export function parseItemText(
     } else {
       interpolated = interpolateModRanges(rawLine, modRangeOverride);
     }
+    let prefixTags = '';
+    if (options?.preserveCraftTags) {
+      if (/\{fractured\}|[（(](?:fractured|分裂|已锁定|已鎖定|锁定|鎖定)[）)]/i.test(rawLine)) prefixTags += '{fractured}';
+      if (/\{crafted\}|[（(](?:crafted|工艺|工藝)[）)]/i.test(rawLine)) prefixTags += '{crafted}';
+      if (/\{desecrated\}|[（(](?:desecrated|亵渎|褻瀆|褻渎|深渊|深淵)[）)]/i.test(rawLine)) prefixTags += '{desecrated}';
+      interpolated = interpolated.replace(/\s*[（(](?:fractured|分裂|已锁定|已鎖定|锁定|鎖定|crafted|工艺|工藝|desecrated|亵渎|褻瀆|褻渎|深渊|深淵)[）)]/gi, '');
+    }
     const normalized = normalizeStatLineToEn(interpolated);
-    return normalized || null;
+    if (!normalized) return null;
+    return prefixTags ? normalized.split(/\r?\n/).filter(Boolean).map(line => prefixTags + line).join('\n') : normalized;
   };
 
   const mergeWrappedModLines = (rawLines: readonly string[]): string[] => {
@@ -1256,6 +1274,7 @@ export function parseItemText(
     ...(catalyst ? { catalyst } : {}),
     ...(catalystQuality !== undefined ? { catalystQuality } : {}),
     levelReq,
+    ...(itemLevel !== undefined ? { itemLevel } : {}),
     weaponStats,
     armourStats: hasArmourStats ? armourStats : undefined,
     implicits: implicits.flatMap(line => line.split(/\r?\n/).filter(Boolean)),
@@ -1358,6 +1377,9 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
   }
   if (item.levelReq) {
     lines.push(`LevelReq: ${item.levelReq}`);
+  }
+  if (item.itemLevel) {
+    lines.push(`ItemLevel: ${item.itemLevel}`);
   }
   // Emit PoB2 jewel Radius header so From Nothing, Controlled Metamorphosis, Against the Darkness,
   // Heroic Tragedy, and Time-Lost Jewels retain full radius & connectivity in Desktop PoB2 / LuaJIT.

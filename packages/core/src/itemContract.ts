@@ -10,6 +10,7 @@ import type { Item } from './types.js';
 const POB_TAG_BLOCK_RE = /\{[^}]*\}/g;
 const CRAFTED_TAG_RE = /\{crafted\}/i;
 const FRACTURED_TAG_RE = /\{fractured\}/i;
+const DESECRATED_TAG_RE = /\{desecrated\}/i;
 const VARIANT_TAG_RE = /\{variant:([\d,\s]+)\}/i;
 
 export interface DisplayItemModEntry {
@@ -19,6 +20,8 @@ export interface DisplayItemModEntry {
   isCrafted: boolean;
   /** True when `{fractured}` appears anywhere among the modifier's PoB metadata tags. */
   isFractured: boolean;
+  /** True when the modifier carries desecration metadata. */
+  isDesecrated?: boolean;
 }
 
 /**
@@ -39,6 +42,11 @@ export function isCraftedModLine(line: string): boolean {
 /** Returns true if `line` carries a `{fractured}` tag. */
 export function isFracturedModLine(line: string): boolean {
   return typeof line === 'string' && FRACTURED_TAG_RE.test(line);
+}
+
+/** Returns true if `line` carries a `{desecrated}` tag. */
+export function isDesecratedModLine(line: string): boolean {
+  return typeof line === 'string' && DESECRATED_TAG_RE.test(line);
 }
 
 /**
@@ -108,6 +116,7 @@ export function getDisplayItemModEntries(
         text,
         isCrafted: isCraftedModLine(rawLine),
         isFractured: isFracturedModLine(rawLine),
+        ...(isDesecratedModLine(rawLine) ? { isDesecrated: true } : {}),
       });
     }
   }
