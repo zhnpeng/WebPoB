@@ -75,5 +75,13 @@ describe.each(games)('PoE 2 unique localization with game=%s', game => {
       const seconds = duration.split(' ')[0];
       expectTranslation(`stay within 1.5 metres for ${duration}`, `在 1.5 米内停留 ${seconds} 秒`, `在 1.5 米內停留 ${seconds} 秒`);
     });
+
+    it.each(['Spiralling Conspiracy', 'Spiraling Conspiracy'])(
+      'translates both current and legacy Raven granted-skill spelling (%s) with and without level',
+      skillName => {
+        expectTranslation(`Grants Skill: ${skillName}`, '授予技能：鸦群密谋', '授予技能：邪鴉旋纏');
+        expectTranslation(`Grants Skill: Level 10 ${skillName}`, '授予技能：等级 10 鸦群密谋', '授予技能：等級 10 邪鴉旋纏');
+      },
+    );
   });
 });

@@ -255,8 +255,10 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (_, src) => [mkMod('BleedChance', 'BASE', 100, src, ModFlag.Attack)] },
   {
     pattern: /^Attacks with this Weapon Gain (\d+)% of Physical damage as extra damage of each Element$/i,
-    build: (m, src) => ['Fire', 'Cold', 'Lightning'].map(type =>
-      mkMod(`PhysicalDamageGainAs${type}`, 'BASE', Number(m[1]), src, ModFlag.Attack)),
+    build: (m, src) => ['Fire', 'Cold', 'Lightning'].map(type => ({
+      ...mkMod(`PhysicalDamageGainAs${type}`, 'BASE', Number(m[1]), src, ModFlag.Attack),
+      tags: [{ type: 'Condition', var: '{Hand}Attack' }],
+    })),
   },
   {
     pattern: /^(Physical|Fire|Cold|Lightning|Chaos|Elemental) Damage with Hits is Lucky$/i,

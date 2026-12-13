@@ -559,9 +559,17 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     if (build.game === 'poe2' && resolved.weaponStats) {
       const wepScopeFlags =
         ModFlag.Attack | weaponTypeToModFlags(resolved.weaponStats.weaponType, resolved.weaponStats.twoHanded, build.game);
+      const handAttackCond = isMainHandSlot ? 'MainHandAttack' : 'OffHandAttack';
       for (const m of [...parsedImpMods, ...parsedExpMods]) {
         if (m.name === 'CritDamageBonusFlat' && m.flags === 0) {
           m.flags = wepScopeFlags;
+        }
+        if (m.tags?.some((tag) => tag.type === 'Condition' && tag.var === '{Hand}Attack')) {
+          m.tags = m.tags.map((tag) =>
+            tag.type === 'Condition' && tag.var === '{Hand}Attack'
+              ? { ...tag, var: handAttackCond }
+              : tag,
+          );
         }
       }
     }
@@ -1163,6 +1171,8 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     tinctureAppliesToRangedWeapons: db.flag('TinctureAppliesToRangedWeapons'),
     disableUtilityFlasks:
       db.flag('DisableUtilityFlasks') || db.flag('UtilityFlasksDoNotApplyToPlayer'),
+    cannotUseLifeFlasks: db.flag('CannotUseLifeFlasks'),
+    nonUniqueLifeFlasksConstant: db.flag('NonUniqueLifeFlasksConstant'),
   });
   if (
     flaskEval.activeSlots.some((slot) => {

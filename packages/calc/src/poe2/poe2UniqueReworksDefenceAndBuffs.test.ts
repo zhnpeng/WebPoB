@@ -253,4 +253,53 @@ describe('Integrated U1+U2 real item text contracts (Cloak of Defiance & Reverie
     b.items.flask = { ...b.items.flask, rarity: 'UNIQUE', name: "Olroth's Resolve" };
     expect(evaluatePoe2Guard(b, setup.db, 1000, 0).guardPool).toBe(0);
   });
+
+  it('enforces Reverie Life Flask eligibility inside general runCalcSetup flask evaluation and UsingFlask', () => {
+    const reverieLines = [
+      'Cannot use Life Flasks',
+      'Non-Unique Life Flasks apply their Effects constantly',
+      '65% less Life Flask Recovery',
+    ];
+
+    // 1. Unique Life Flask (Blood of the Warrior) must be blocked even when toggled active.
+    const uniqueBuild = buildFor('poe2_spark');
+    equip(uniqueBuild, 'Body Armour', 'Reverie', 'Shaman Mantle', reverieLines);
+    uniqueBuild.items.flask1 = {
+      id: 'flask1',
+      name: 'Blood of the Warrior',
+      baseName: 'Gargantuan Life Flask',
+      rarity: 'UNIQUE',
+      slotType: 'Flask 1',
+      quality: 0,
+      implicits: [],
+      explicits: ['Gain 4 Rage on Melee Hit during Effect', 'No Inherent loss of Rage during Effect', '50% increased Armour'],
+    };
+    uniqueBuild.equipped['Flask 1'] = 'flask1';
+    uniqueBuild.activeFlaskSlots = { 'Flask 1': true };
+    const uniqueSetup = runCalcSetup(uniqueBuild);
+    expect(uniqueSetup.db.flag('CannotUseLifeFlasks')).toBe(true);
+    expect(uniqueSetup.db.sum('INC', 'Armour')).toBe(0);
+    expect(uniqueSetup.db.sum('BASE', 'RageOnHit')).toBe(0);
+    expect(uniqueSetup.db.flag('NoInherentRageLoss')).toBe(false);
+    expect(Boolean(uniqueSetup.db.getEvalContext().conditions.UsingFlask)).toBe(false);
+
+    // 2. Non-unique Magic Life Flask applies constantly even when toggle is false.
+    const magicBuild = buildFor('poe2_spark');
+    equip(magicBuild, 'Body Armour', 'Reverie', 'Shaman Mantle', reverieLines);
+    magicBuild.items.flask1 = {
+      id: 'flask1',
+      name: 'Synthetic Magic Life Flask',
+      baseName: 'Ultimate Life Flask',
+      rarity: 'MAGIC',
+      slotType: 'Flask 1',
+      quality: 0,
+      implicits: [],
+      explicits: ['50% increased Armour'],
+    };
+    magicBuild.equipped['Flask 1'] = 'flask1';
+    magicBuild.activeFlaskSlots = { 'Flask 1': false };
+    const magicSetup = runCalcSetup(magicBuild);
+    expect(magicSetup.db.sum('INC', 'Armour')).toBe(50);
+    expect(Boolean(magicSetup.db.getEvalContext().conditions.UsingFlask)).toBe(true);
+  });
 });

@@ -112,6 +112,15 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
   let { effectiveness } = input;
   const baseMin: Record<DamageType, number> = { Physical: 0, Lightning: 0, Cold: 0, Fire: 0, Chaos: 0 };
   const baseMax: Record<DamageType, number> = { Physical: 0, Lightning: 0, Cold: 0, Fire: 0, Chaos: 0 };
+  let dwHandWeaponBase:
+    | {
+        mainMin: Record<DamageType, number>;
+        mainMax: Record<DamageType, number>;
+        offMin: Record<DamageType, number>;
+        offMax: Record<DamageType, number>;
+        dwDiv: number;
+      }
+    | undefined;
 
   if (build.game === 'poe1' && isAttack && isDualWield && mainWeaponStats && offWeaponStats) {
     skillDb.setCondition('WieldingDifferentWeaponTypes', mainWeaponStats.weaponType !== offWeaponStats.weaponType);
@@ -323,8 +332,16 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
       const dwDiv = doubleHitsDualWield || forceMainHand ? 1 : 2;
       const mainPhysicalScale = handDamageScale('Physical', 'main');
       const offPhysicalScale = handDamageScale('Physical', 'off');
-      baseMin.Physical += ((mainWeaponStats.physicalMin * mainPhysicalScale + (forceMainHand ? 0 : offWeaponStats.physicalMin * offPhysicalScale)) / dwDiv) * atkMult;
-      baseMax.Physical += ((mainWeaponStats.physicalMax * mainPhysicalScale + (forceMainHand ? 0 : offWeaponStats.physicalMax * offPhysicalScale)) / dwDiv) * atkMult;
+      const mainPhysMin = mainWeaponStats.physicalMin * mainPhysicalScale * atkMult;
+      const mainPhysMax = mainWeaponStats.physicalMax * mainPhysicalScale * atkMult;
+      const offPhysMin = (forceMainHand ? 0 : offWeaponStats.physicalMin * offPhysicalScale) * atkMult;
+      const offPhysMax = (forceMainHand ? 0 : offWeaponStats.physicalMax * offPhysicalScale) * atkMult;
+      baseMin.Physical += (mainPhysMin + offPhysMin) / dwDiv;
+      baseMax.Physical += (mainPhysMax + offPhysMax) / dwDiv;
+      const handMainMin: Record<DamageType, number> = { Physical: mainPhysMin, Lightning: 0, Cold: 0, Fire: 0, Chaos: 0 };
+      const handMainMax: Record<DamageType, number> = { Physical: mainPhysMax, Lightning: 0, Cold: 0, Fire: 0, Chaos: 0 };
+      const handOffMin: Record<DamageType, number> = { Physical: offPhysMin, Lightning: 0, Cold: 0, Fire: 0, Chaos: 0 };
+      const handOffMax: Record<DamageType, number> = { Physical: offPhysMax, Lightning: 0, Cold: 0, Fire: 0, Chaos: 0 };
       for (const dt of ['Fire', 'Cold', 'Lightning', 'Chaos'] as const) {
         const mRange = mainWeaponStats.elementalDamage?.[dt];
         const oRange = forceMainHand ? undefined : offWeaponStats.elementalDamage?.[dt];
@@ -334,9 +351,22 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
           const localMultiplier = 1 + thrownPct / 100;
           const mainScale = handDamageScale(dt, 'main') * localMultiplier;
           const offScale = handDamageScale(dt, 'off') * localMultiplier;
-          baseMin[dt] += (((mRange?.[0] ?? 0) * mainScale + (oRange?.[0] ?? 0) * offScale) / dwDiv) * atkMult;
-          baseMax[dt] += (((mRange?.[1] ?? 0) * mainScale + (oRange?.[1] ?? 0) * offScale) / dwDiv) * atkMult;
+          handMainMin[dt] = (mRange?.[0] ?? 0) * mainScale * atkMult;
+          handMainMax[dt] = (mRange?.[1] ?? 0) * mainScale * atkMult;
+          handOffMin[dt] = (oRange?.[0] ?? 0) * offScale * atkMult;
+          handOffMax[dt] = (oRange?.[1] ?? 0) * offScale * atkMult;
+          baseMin[dt] += (handMainMin[dt] + handOffMin[dt]) / dwDiv;
+          baseMax[dt] += (handMainMax[dt] + handOffMax[dt]) / dwDiv;
         }
+      }
+      if (!forceMainHand) {
+        dwHandWeaponBase = {
+          mainMin: handMainMin,
+          mainMax: handMainMax,
+          offMin: handOffMin,
+          offMax: handOffMax,
+          dwDiv,
+        };
       }
     } else {
       const wMin = Number(activeSkillData?.setMainHandPhysicalMin ?? weaponStats?.physicalMin ?? (hollowPalmActive ? 2 : 15));
@@ -1190,12 +1220,80 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
         flags: 0, keywordFlags: 0, source: 'Keystone: Avatar of Fire' });
     }
   }
-  const { packets, poe2GainPackets } = convertDamage({
-    game: build.game, baseMin, baseMax,
-    sum: names => skillDb.sum('BASE', names, flags, kwFlags),
-    damageGainIsOnlyCold: skillDb.flag('DamageGainIsOnlyCold', flags, kwFlags),
-    castOnCrit: skillDb.flag('CastOnCrit'),
-  });
+  const runConversion = (
+    curBaseMin: Record<DamageType, number>,
+    curBaseMax: Record<DamageType, number>,
+  ) =>
+    convertDamage({
+      game: build.game,
+      baseMin: curBaseMin,
+      baseMax: curBaseMax,
+      sum: names => skillDb.sum('BASE', names, flags, kwFlags),
+      damageGainIsOnlyCold: skillDb.flag('DamageGainIsOnlyCold', flags, kwFlags),
+      castOnCrit: skillDb.flag('CastOnCrit'),
+    });
+
+  const { packets, poe2GainPackets } = (() => {
+    if (build.game !== 'poe2' || !isAttack || isNonWeaponAttack || isUnarmedConcoction) {
+      return runConversion(baseMin, baseMax);
+    }
+    const prevConds = skillDb.getEvalContext().conditions;
+    const prevMain = Boolean(prevConds.MainHandAttack);
+    const prevOff = Boolean(prevConds.OffHandAttack);
+    try {
+      if (dwHandWeaponBase) {
+        const mainBaseMin = { ...baseMin };
+        const mainBaseMax = { ...baseMax };
+        const offBaseMin = { ...baseMin };
+        const offBaseMax = { ...baseMax };
+        for (const dt of DAMAGE_TYPES) {
+          const avgWepMin = (dwHandWeaponBase.mainMin[dt] + dwHandWeaponBase.offMin[dt]) / dwHandWeaponBase.dwDiv;
+          const avgWepMax = (dwHandWeaponBase.mainMax[dt] + dwHandWeaponBase.offMax[dt]) / dwHandWeaponBase.dwDiv;
+          mainBaseMin[dt] = Math.max(0, baseMin[dt] - avgWepMin + dwHandWeaponBase.mainMin[dt]);
+          mainBaseMax[dt] = Math.max(0, baseMax[dt] - avgWepMax + dwHandWeaponBase.mainMax[dt]);
+          offBaseMin[dt] = Math.max(0, baseMin[dt] - avgWepMin + dwHandWeaponBase.offMin[dt]);
+          offBaseMax[dt] = Math.max(0, baseMax[dt] - avgWepMax + dwHandWeaponBase.offMax[dt]);
+        }
+        skillDb.setCondition('MainHandAttack', true);
+        skillDb.setCondition('OffHandAttack', false);
+        const mainConv = runConversion(mainBaseMin, mainBaseMax);
+        skillDb.setCondition('MainHandAttack', false);
+        skillDb.setCondition('OffHandAttack', true);
+        const offConv = runConversion(offBaseMin, offBaseMax);
+        const mergedPackets = {
+          Physical: new Map<number, [number, number]>(),
+          Lightning: new Map<number, [number, number]>(),
+          Cold: new Map<number, [number, number]>(),
+          Fire: new Map<number, [number, number]>(),
+          Chaos: new Map<number, [number, number]>(),
+        };
+        const mergedGains = {
+          Physical: new Map<number, [number, number]>(),
+          Lightning: new Map<number, [number, number]>(),
+          Cold: new Map<number, [number, number]>(),
+          Fire: new Map<number, [number, number]>(),
+          Chaos: new Map<number, [number, number]>(),
+        };
+        for (const srcConv of [mainConv, offConv]) {
+          for (const dt of DAMAGE_TYPES) {
+            for (const [mask, [min, max]] of srcConv.packets[dt].entries()) {
+              addDamagePacket(mergedPackets, dt, mask, min / dwHandWeaponBase.dwDiv, max / dwHandWeaponBase.dwDiv);
+            }
+            for (const [mask, [min, max]] of srcConv.poe2GainPackets[dt].entries()) {
+              addDamagePacket(mergedGains, dt, mask, min / dwHandWeaponBase.dwDiv, max / dwHandWeaponBase.dwDiv);
+            }
+          }
+        }
+        return { packets: mergedPackets, poe2GainPackets: mergedGains };
+      }
+      skillDb.setCondition('MainHandAttack', !isShieldOffHandAttack);
+      skillDb.setCondition('OffHandAttack', isShieldOffHandAttack);
+      return runConversion(baseMin, baseMax);
+    } finally {
+      skillDb.setCondition('MainHandAttack', prevMain);
+      skillDb.setCondition('OffHandAttack', prevOff);
+    }
+  })();
   const addPacket = (target: DamageType, mask: number, min: number, max: number) =>
     addDamagePacket(packets, target, mask, min, max);
   const addGainPacket = (target: DamageType, mask: number, min: number, max: number) =>
