@@ -229,6 +229,51 @@ function scopedPoe2Clause(line: string, source: string, tag: ModTag, keywordFlag
 }
 
 export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
+  // Unique reworks use semantic stats so their consumers retain the skill/resource scope.
+  {
+    pattern: /^Offering Skills have (\d+)% (increased|reduced) Buff effect$/i,
+    build: (m, src) => [mkMod('OfferingEffect', 'INC', signedVal(m[1]!, m[2]!).value, src)],
+  },
+  {
+    pattern: /^(\d+)% (increased|reduced|more|less) (Life|Mana) Flask Recovery$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [mkMod(`Flask${capFirst(m[3]!)}Recovery`, type, value, src)];
+    },
+  },
+  { pattern: /^Cannot use Life Flasks$/i,
+    build: (_, src) => [mkMod('CannotUseLifeFlasks', 'FLAG', true, src)] },
+  { pattern: /^Non-Unique Life Flasks apply their Effects constantly$/i,
+    build: (_, src) => [mkMod('NonUniqueLifeFlasksConstant', 'FLAG', true, src)] },
+  { pattern: /^Ignite you inflict deals Chaos Damage instead of Fire Damage$/i,
+    build: (_, src) => [mkMod('IgniteDealsChaosDamage', 'FLAG', true, src)] },
+  { pattern: /^Withered you inflict also increases Fire Hit Damage Taken$/i,
+    build: (_, src) => [mkMod('WitheredAppliesToFireHits', 'FLAG', true, src)] },
+  { pattern: /^Withered you inflict also increases Fire Damage taken$/i,
+    build: (_, src) => [mkMod('WitheredAppliesToFire', 'FLAG', true, src)] },
+  { pattern: /^(?:Inflicts|Causes) Bleeding on Hit$/i,
+    build: (_, src) => [mkMod('BleedChance', 'BASE', 100, src, ModFlag.Attack)] },
+  {
+    pattern: /^Attacks with this Weapon Gain (\d+)% of Physical damage as extra damage of each Element$/i,
+    build: (m, src) => ['Fire', 'Cold', 'Lightning'].map(type =>
+      mkMod(`PhysicalDamageGainAs${type}`, 'BASE', Number(m[1]), src, ModFlag.Attack)),
+  },
+  {
+    pattern: /^(Physical|Fire|Cold|Lightning|Chaos|Elemental) Damage with Hits is Lucky$/i,
+    build: (m, src) => (m[1]!.toLowerCase() === 'elemental'
+      ? ['Fire', 'Cold', 'Lightning'] : [capFirst(m[1]!)]).map(type =>
+      mkMod(`${type}LuckyHitsChance`, 'BASE', 100, src, ModFlag.Hit)),
+  },
+  {
+    pattern: /^Rain Skills fire (?:an|(\d+)) additional Projectiles?$/i,
+    build: (m, src) => [{ ...mkMod('ProjectileCount', 'BASE', Number(m[1] ?? 1), src),
+      tags: [{ type: 'SkillType', skillType: 'Rain' }] }],
+  },
+  {
+    pattern: /^Bow Attacks have \+?(\d+)% (?:Surpassing )?chance to fire an additional Projectile$/i,
+    build: (m, src) => [mkMod('ExtraProjectileChance', 'BASE', Number(m[1]), src,
+      ModFlag.Attack | ModFlag.Bow | ModFlag.Projectile)],
+  },
   {
     pattern: /^Cannot use Shield Skills$/i,
     build: (_m, source) => [mkMod('CannotUseShieldSkills', 'FLAG', true, source)],
@@ -1456,7 +1501,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     },
   },
   {
-    pattern: /^(\d+)% increased Warcry (Buff Effect|Duration|Cooldown Recovery Rate|Speed)$/i,
+    pattern: /^(\d+)% increased Warcry (Buff Effect|Duration|Speed)$/i,
     build: (m, src) => [mkMod(`Warcry${m[2]!.replace(/\s+/g, '')}`, 'INC', Number(m[1]), src)],
   },
   {
@@ -3657,8 +3702,14 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('ExtraRemnantChance', 'BASE', Number(m[1]), src)],
   },
   {
-    pattern: /^(\d+)% increased (Warcry Cooldown Recovery Rate|Cooldown Recovery Rate for Grenade Skills)$/i,
-    build: (m, src) => [mkMod('CooldownRecovery', 'INC', Number(m[1]), src)],
+    pattern: /^(\d+)% (increased|reduced) Cooldown Recovery Rate for Grenade Skills$/i,
+    build: (m, src) => [{ ...mkMod('CooldownRecovery', 'INC', signedVal(m[1]!, m[2]!).value, src),
+      tags: [{ type: 'SkillType', skillType: 'Grenade' }] }],
+  },
+  {
+    pattern: /^(\d+)% (increased|reduced) Warcry Cooldown Recovery Rate$/i,
+    build: (m, src) => [mkMod('CooldownRecovery', 'INC', signedVal(m[1]!, m[2]!).value, src,
+      0, KeywordFlag.Warcry)],
   },
   {
     pattern: /^(\d+)% increased total Power counted by Warcries$/i,
