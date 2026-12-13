@@ -1,0 +1,1074 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  ClipboardPaste,
+  Coins,
+  Compass,
+  Plus,
+  RotateCcw,
+  Search,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type { Locale } from '@webpob/core';
+import { parseItemText } from '@webpob/codec';
+import { lookupBaseNameZh, lookupBaseNameZhTw } from '@webpob/data';
+import {
+  DEFAULT_CRAFT_PRICES,
+  extractTargetsFromItemState,
+  getAffixCapacities,
+  importCoreItemToCrafting,
+  listAvailableGoalGroups,
+  solveCraftingRoutes,
+  type CraftDataContext,
+  type CraftingItemState,
+  type CraftPriceTable,
+  type CraftRouteGoal,
+  type CraftTargetAffix,
+  type SolvedCraftRoute,
+} from '@webpob/craft';
+import { toTraditionalZh, uiText } from '@webpob/i18n';
+
+const PRICE_STORAGE_KEY = 'webpob.craftPrices.v1';
+
+export function loadSavedCraftPrices(): CraftPriceTable {
+  if (typeof window === 'undefined') return DEFAULT_CRAFT_PRICES;
+  try {
+    const raw = window.localStorage.getItem(PRICE_STORAGE_KEY);
+    if (!raw) return DEFAULT_CRAFT_PRICES;
+    const parsed = JSON.parse(raw) as Partial<CraftPriceTable>;
+    return {
+      divineToExalt:
+        typeof parsed.divineToExalt === 'number' && parsed.divineToExalt > 0
+          ? parsed.divineToExalt
+          : DEFAULT_CRAFT_PRICES.divineToExalt,
+      whiteBaseCost:
+        typeof parsed.whiteBaseCost === 'number' && parsed.whiteBaseCost >= 0
+          ? parsed.whiteBaseCost
+          : DEFAULT_CRAFT_PRICES.whiteBaseCost,
+      fracturedBaseCost:
+        typeof parsed.fracturedBaseCost === 'number' && parsed.fracturedBaseCost >= 0
+          ? parsed.fracturedBaseCost
+          : DEFAULT_CRAFT_PRICES.fracturedBaseCost,
+      materials: {
+        ...DEFAULT_CRAFT_PRICES.materials,
+        ...(parsed.materials ?? {}),
+      },
+    };
+  } catch {
+    return DEFAULT_CRAFT_PRICES;
+  }
+}
+
+function saveCraftPrices(prices: CraftPriceTable): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(PRICE_STORAGE_KEY, JSON.stringify(prices));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function formatExAndDiv(costEx: number, divineToExalt: number): string {
+  const roundedEx = costEx >= 100 ? Math.round(costEx) : Number(costEx.toFixed(1));
+  if (divineToExalt > 0 && costEx >= divineToExalt * 0.5) {
+    const div = costEx / divineToExalt;
+    const divStr = div >= 100 ? Math.round(div).toLocaleString() : div.toFixed(1);
+    return `${roundedEx.toLocaleString()} Ex (≈ ${divStr} Div)`;
+  }
+  return `${roundedEx.toLocaleString()} Ex`;
+}
+
+function formatBaseName(baseName: string, locale: Locale): string {
+  if (locale === 'en') return baseName;
+  if (locale === 'zh-TW') {
+    return lookupBaseNameZhTw(baseName, 'poe2') ?? toTraditionalZh(lookupBaseNameZh(baseName, 'poe2') ?? baseName);
+  }
+  return lookupBaseNameZh(baseName, 'poe2') ?? baseName;
+}
+
+interface CraftingRoutePlannerModalProps {
+  open: boolean;
+  onClose: () => void;
+  locale: Locale;
+  ctx: CraftDataContext;
+  currentWorkbenchItem: CraftingItemState;
+  onStartGuidedRoute: (
+    goal: CraftRouteGoal,
+    route: SolvedCraftRoute,
+    prepareStartingBase: boolean,
+  ) => void;
+}
+
+const KEY_EDITABLE_MATERIALS: Array<{ id: string; zh: string; en: string; zhTw: string }> = [
+  { id: 'PerfectExaltedOrb', zh: '完美崇高石', en: 'Perfect Exalted Orb', zhTw: '完美崇高石' },
+  { id: 'GreaterExaltedOrb', zh: '高阶崇高石', en: 'Greater Exalted Orb', zhTw: '高階崇高石' },
+  { id: 'PerfectChaosOrb', zh: '完美混沌石', en: 'Perfect Chaos Orb', zhTw: '完美混沌石' },
+  { id: 'GreaterChaosOrb', zh: '高阶混沌石', en: 'Greater Chaos Orb', zhTw: '高階混沌石' },
+  { id: 'PerfectRegalOrb', zh: '完美富豪石', en: 'Perfect Regal Orb', zhTw: '完美富豪石' },
+  { id: 'OrbofAnnulment', zh: '剥离石', en: 'Orb of Annulment', zhTw: '剝離石' },
+  { id: 'OmenofWhittling', zh: '削切之兆', en: 'Omen of Whittling', zhTw: '削切之兆' },
+  { id: 'OmenofSinistralErasure', zh: '左旋消抹之兆', en: 'Omen of Sinistral Erasure', zhTw: '左旋消抹之兆' },
+  { id: 'OmenofDextralErasure', zh: '右旋消抹之兆', en: 'Omen of Dextral Erasure', zhTw: '右旋消抹之兆' },
+  { id: 'OmenofSinistralExaltation', zh: '左旋崇高之兆', en: 'Omen of Sinistral Exaltation', zhTw: '左旋崇高之兆' },
+  { id: 'OmenofDextralExaltation', zh: '右旋崇高之兆', en: 'Omen of Dextral Exaltation', zhTw: '右旋崇高之兆' },
+  { id: 'OmenofCatalysingExaltation', zh: '催化崇高之兆', en: 'Omen of Catalysing Exaltation', zhTw: '催化崇高之兆' },
+  { id: 'OmenofLight', zh: '光明之兆', en: 'Omen of Light', zhTw: '光明之兆' },
+  { id: 'OmenofSinistralCrystallisation', zh: '左旋结晶之兆', en: 'Sinistral Crystallisation', zhTw: '左旋結晶之兆' },
+  { id: 'OmenofDextralCrystallisation', zh: '右旋结晶之兆', en: 'Dextral Crystallisation', zhTw: '右旋結晶之兆' },
+  { id: 'essence:greater', zh: '高阶精髓（均价）', en: 'Greater Essence (avg)', zhTw: '高階精髓（均價）' },
+  { id: 'essence:perfect', zh: '完美精髓（均价）', en: 'Perfect Essence (avg)', zhTw: '完美精髓（均價）' },
+  { id: 'VoidFlux', zh: '虚空溶剂', en: 'Void Flux', zhTw: '虛空溶劑' },
+];
+
+export function CraftingRoutePlannerModal({
+  open,
+  onClose,
+  locale,
+  ctx,
+  currentWorkbenchItem,
+  onStartGuidedRoute,
+}: CraftingRoutePlannerModalProps) {
+  const [baseName, setBaseName] = useState<string>(currentWorkbenchItem.baseName);
+  const [itemLevel, setItemLevel] = useState<number>(currentWorkbenchItem.itemLevel);
+  const [targets, setTargets] = useState<CraftTargetAffix[]>(() =>
+    extractTargetsFromItemState(currentWorkbenchItem, ctx),
+  );
+
+  const [pickerSide, setPickerSide] = useState<'ALL' | 'P' | 'S'>('ALL');
+  const [pickerSearch, setPickerSearch] = useState('');
+  const [reversePasteOpen, setReversePasteOpen] = useState(false);
+  const [reversePasteText, setReversePasteText] = useState('');
+  const [reverseError, setReverseError] = useState<string | null>(null);
+
+  const [priceDrawerOpen, setPriceDrawerOpen] = useState(false);
+  const [prices, setPrices] = useState<CraftPriceTable>(() => loadSavedCraftPrices());
+  const [selectedStrategyId, setSelectedStrategyId] = useState<string | null>(null);
+  const [prepareCleanStart, setPrepareCleanStart] = useState<boolean>(true);
+
+  // Sync base when modal opens if current goal list is empty
+  useEffect(() => {
+    if (!open) return;
+    setBaseName(currentWorkbenchItem.baseName);
+    setItemLevel(currentWorkbenchItem.itemLevel);
+    const extracted = extractTargetsFromItemState(currentWorkbenchItem, ctx);
+    if (extracted.length > 0) {
+      setTargets(extracted);
+    }
+  }, [open, currentWorkbenchItem, ctx]);
+
+  const availableGroups = useMemo(
+    () => (open ? listAvailableGoalGroups(baseName, itemLevel, ctx) : []),
+    [open, baseName, itemLevel, ctx],
+  );
+
+  // Seed 3 sensible default targets when opened on a blank white item so users see an instant route demo
+  useEffect(() => {
+    if (!open || targets.length > 0 || availableGroups.length === 0) return;
+    const p1 = availableGroups.find((g) => g.side === 'P' && g.origin === 'normal');
+    const s1 = availableGroups.find((g) => g.side === 'S' && g.origin === 'normal');
+    const s2 = availableGroups.find(
+      (g) => g.side === 'S' && g.origin === 'normal' && g.group !== s1?.group,
+    );
+    const seeded: CraftTargetAffix[] = [];
+    if (p1) {
+      seeded.push({
+        side: 'P',
+        group: p1.group,
+        maxTierRank: Math.min(2, p1.totalTiers),
+        sampleEn: p1.sampleEn,
+        sampleZh: p1.sampleZh,
+        sampleZhTw: p1.sampleZhTw,
+      });
+    }
+    if (s1) {
+      seeded.push({
+        side: 'S',
+        group: s1.group,
+        maxTierRank: Math.min(2, s1.totalTiers),
+        sampleEn: s1.sampleEn,
+        sampleZh: s1.sampleZh,
+        sampleZhTw: s1.sampleZhTw,
+      });
+    }
+    if (s2) {
+      seeded.push({
+        side: 'S',
+        group: s2.group,
+        maxTierRank: Math.min(2, s2.totalTiers),
+        sampleEn: s2.sampleEn,
+        sampleZh: s2.sampleZh,
+        sampleZhTw: s2.sampleZhTw,
+      });
+    }
+    if (seeded.length > 0) setTargets(seeded);
+  }, [open, targets.length, availableGroups]);
+
+  const capacities = useMemo(() => {
+    const dummy = { ...currentWorkbenchItem, baseName, rarity: 'RARE' as const };
+    return getAffixCapacities(dummy);
+  }, [currentWorkbenchItem, baseName]);
+
+  const goal: CraftRouteGoal = useMemo(
+    () => ({ baseName, itemLevel, targets }),
+    [baseName, itemLevel, targets],
+  );
+
+  const report = useMemo(
+    () => (open ? solveCraftingRoutes(goal, ctx, prices) : null),
+    [open, goal, ctx, prices],
+  );
+
+  const activeRoute: SolvedCraftRoute | null = useMemo(() => {
+    if (!report || report.routes.length === 0) return null;
+    return (
+      report.routes.find((r) => r.strategyId === selectedStrategyId) ??
+      report.routes[0] ??
+      null
+    );
+  }, [report, selectedStrategyId]);
+
+  if (!open) return null;
+
+  const pCount = targets.filter((t) => t.side === 'P').length;
+  const sCount = targets.filter((t) => t.side === 'S').length;
+
+  const filteredPickerGroups = availableGroups.filter((g) => {
+    if (pickerSide !== 'ALL' && g.side !== pickerSide) return false;
+    if (targets.some((t) => t.side === g.side && t.group === g.group)) return false;
+    if (!pickerSearch.trim()) return true;
+    const q = pickerSearch.trim().toLowerCase();
+    return `${g.sampleZh} ${g.sampleEn} ${g.sampleZhTw} ${g.group}`.toLowerCase().includes(q);
+  });
+
+  const handleAddTarget = (grp: (typeof availableGroups)[number]) => {
+    if (grp.side === 'P' && pCount >= capacities.maxPrefixes) return;
+    if (grp.side === 'S' && sCount >= capacities.maxSuffixes) return;
+    setTargets((prev) => [
+      ...prev,
+      {
+        side: grp.side,
+        group: grp.group,
+        maxTierRank: grp.totalTiers > 1 ? 2 : 1,
+        sourcePool:
+          grp.origin === 'desecrated'
+            ? 'desecrated'
+            : grp.origin === 'essence'
+              ? 'essence'
+              : 'item',
+        sampleEn: grp.sampleEn,
+        sampleZh: grp.sampleZh,
+        sampleZhTw: grp.sampleZhTw,
+      },
+    ]);
+  };
+
+  const handleReversePasteExtract = () => {
+    if (!reversePasteText.trim()) return;
+    const parsed = parseItemText(reversePasteText, undefined, 'poe2', {
+      preserveCraftTags: true,
+    });
+    if (!parsed) {
+      setReverseError(
+        uiText(
+          locale,
+          '无法解析粘贴的装备文本，请在游戏或市集复制完整物品信息。',
+          'Could not parse pasted item text. Please paste full PoE 2 item text.',
+          '無法解析貼上的裝備文字，請在遊戲或市集複製完整物品資訊。',
+        ),
+      );
+      return;
+    }
+    const imported = importCoreItemToCrafting(parsed, ctx);
+    const extracted = extractTargetsFromItemState(imported, ctx);
+    if (extracted.length === 0) {
+      setReverseError(
+        uiText(
+          locale,
+          '该装备没有可反推的外延词缀。',
+          'No explicit modifiers found on pasted item.',
+          '該裝備沒有可反推的外延詞綴。',
+        ),
+      );
+      return;
+    }
+    setBaseName(imported.baseName);
+    setItemLevel(imported.itemLevel);
+    setTargets(extracted);
+    setReverseError(null);
+    setReversePasteOpen(false);
+    setReversePasteText('');
+  };
+
+  const materialNameById = (id: string): string => {
+    if (id === '__white_base__') {
+      return uiText(locale, '白装底材', 'White Base', '白裝基底');
+    }
+    if (id === '__fractured_base__') {
+      return uiText(locale, '市集单分裂底材', 'Pre-Fractured Base', '市集單分裂基底');
+    }
+    const c = ctx.meta.currencies.find((x) => x.id === id);
+    if (c) return locale === 'en' ? c.en : locale === 'zh-TW' ? c.zhTw : c.zh;
+    const o = ctx.meta.omens.find((x) => x.id === id);
+    if (o) return locale === 'en' ? o.en : locale === 'zh-TW' ? o.zhTw : o.zh;
+    const b = ctx.meta.bones.find((x) => x.id === id);
+    if (b) return locale === 'en' ? b.en : locale === 'zh-TW' ? b.zhTw : b.zh;
+    const cat = ctx.meta.catalysts.find((x) => x.id === id);
+    if (cat) return locale === 'en' ? cat.en : locale === 'zh-TW' ? cat.zhTw : cat.zh;
+    const fl = ctx.meta.fluxes.find((x) => x.id === id);
+    if (fl) return locale === 'en' ? fl.en : locale === 'zh-TW' ? fl.zhTw : fl.zh;
+    const ess = ctx.essenceById.get(id);
+    if (ess) return locale === 'en' ? ess.en : locale === 'zh-TW' ? ess.zhTw ?? ess.en : ess.zh ?? ess.en;
+    return id;
+  };
+
+  const updatePriceField = (updater: (prev: CraftPriceTable) => CraftPriceTable) => {
+    setPrices((prev) => {
+      const next = updater(prev);
+      saveCraftPrices(next);
+      return next;
+    });
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-2 sm:p-4"
+      data-testid="craft-route-planner-modal"
+      onClick={onClose}
+    >
+      <div
+        className="pob-panel rounded-xl max-w-5xl w-full max-h-[90vh] flex flex-col border border-emerald-500/45 shadow-2xl overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="px-4 py-3 border-b border-[#242c42] bg-[#101522] flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Compass className="w-4 h-4 text-emerald-400 shrink-0" />
+            <h3 className="text-sm font-bold text-emerald-200 truncate">
+              {uiText(
+                locale,
+                'PoE 2 1.0 智能做装路线求解器（选目标词条 / 粘贴成品 → 最优步骤与期望造价）',
+                'PoE 2 1.0 Optimal Crafting Route Solver (MDP Exact Math & Reverse-Crafting)',
+                'PoE 2 1.0 智慧做裝路線求解器（選目標詞條 / 貼上成品 → 最優步驟與期望造價）',
+              )}
+            </h3>
+            {report?.feasible && (
+              <span className="hidden md:inline-block px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/15 border border-emerald-500/35 text-emerald-300">
+                MDP {report.computeTimeMs}ms
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="craft-route-reverse-open-btn"
+              onClick={() => setReversePasteOpen((v) => !v)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-200 cursor-pointer"
+            >
+              <ClipboardPaste className="w-3.5 h-3.5" />
+              <span>{uiText(locale, '粘贴成品反推', 'Reverse-Craft Paste', '貼上成品反推')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const extracted = extractTargetsFromItemState(currentWorkbenchItem, ctx);
+                if (extracted.length > 0) {
+                  setBaseName(currentWorkbenchItem.baseName);
+                  setItemLevel(currentWorkbenchItem.itemLevel);
+                  setTargets(extracted);
+                }
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs bg-[#171d2e] hover:bg-[#1f273d] border border-[#2c3550] text-zinc-200 cursor-pointer"
+            >
+              <span>{uiText(locale, '提取当前装备', 'From Bench Item', '提取目前裝備')}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="craft-route-price-toggle-btn"
+              onClick={() => setPriceDrawerOpen((v) => !v)}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs border cursor-pointer ${
+                priceDrawerOpen
+                  ? 'bg-amber-500/25 border-amber-400/50 text-amber-100'
+                  : 'bg-[#171d2e] hover:bg-[#1f273d] border-[#2c3550] text-amber-200'
+              }`}
+            >
+              <Coins className="w-3.5 h-3.5" />
+              <span>{uiText(locale, '物价表', 'Prices', '物價表')}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="craft-route-close-btn"
+              onClick={onClose}
+              className="p-1 rounded text-zinc-400 hover:text-white hover:bg-white/10 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3 text-xs">
+          {/* Collapsible Reverse-Craft Paste Box */}
+          {reversePasteOpen && (
+            <div className="rounded-lg border border-sky-400/45 bg-[#0e1626] p-3 space-y-2">
+              <div className="text-xs font-bold text-sky-200">
+                {uiText(
+                  locale,
+                  '粘贴市集或游戏内成品装备文本（Ctrl+C），自动提取底材、物等与目标词缀组合：',
+                  'Paste any PoE 2 item text (Ctrl+C from game or trade) to extract its target affixes:',
+                  '貼上市集或遊戲內成品裝備文字（Ctrl+C），自動提取基底、物等與目標詞綴組合：',
+                )}
+              </div>
+              <textarea
+                rows={5}
+                value={reversePasteText}
+                onChange={(e) => setReversePasteText(e.target.value)}
+                placeholder={uiText(
+                  locale,
+                  '在此粘贴装备文本（支持简中 / 繁中 / 英文）...',
+                  'Paste PoE 2 item text here...',
+                  '在此貼上裝備文字（支援繁中 / 簡中 / 英文）...',
+                )}
+                className="pob-input w-full rounded p-2 text-xs font-mono"
+              />
+              {reverseError && <div className="text-rose-300 text-[11px]">{reverseError}</div>}
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReversePasteOpen(false)}
+                  className="px-2.5 py-1 rounded bg-[#161c2c] border border-[#2a324b] text-zinc-300 cursor-pointer"
+                >
+                  {uiText(locale, '收起', 'Cancel', '收起')}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleReversePasteExtract}
+                  className="px-3 py-1 rounded font-bold bg-sky-500/25 hover:bg-sky-500/35 border border-sky-400/50 text-sky-100 cursor-pointer"
+                >
+                  {uiText(locale, '提取目标并反推路线', 'Extract & Solve Route', '提取目標並反推路線')}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Collapsible Market Price Customization Drawer */}
+          {priceDrawerOpen && (
+            <div className="rounded-lg border border-amber-400/45 bg-[#161410] p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold text-amber-200">
+                  {uiText(
+                    locale,
+                    '自定义赛季通货与预兆单价（均以崇高石 Ex 计价，修改后实时重算最优路线）',
+                    'Customize Currency & Omen Market Prices (in Exalted Orbs, auto-saved locally)',
+                    '自訂賽季通貨與預兆單價（均以崇高石 Ex 計價，修改後即時重算最優路線）',
+                  )}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updatePriceField(() => ({
+                      ...DEFAULT_CRAFT_PRICES,
+                      materials: { ...DEFAULT_CRAFT_PRICES.materials },
+                    }))
+                  }
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-white/5 hover:bg-white/10 border border-white/15 text-zinc-300 cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>{uiText(locale, '恢复默认物价', 'Reset Defaults', '恢復預設物價')}</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
+                <label className="space-y-0.5">
+                  <span className="text-[10px] text-amber-300 block truncate">
+                    {uiText(locale, '1 神圣石 = ? Ex', '1 Divine = ? Ex', '1 神聖石 = ? Ex')}
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    value={prices.divineToExalt}
+                    onChange={(e) =>
+                      updatePriceField((p) => ({
+                        ...p,
+                        divineToExalt: Math.max(1, Number(e.target.value) || 120),
+                      }))
+                    }
+                    className="pob-input w-full rounded px-2 py-1 text-xs font-mono"
+                  />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="text-[10px] text-zinc-300 block truncate">
+                    {uiText(locale, '白装底材单价 (Ex)', 'White Base (Ex)', '白裝基底單價 (Ex)')}
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.5"
+                    value={prices.whiteBaseCost}
+                    onChange={(e) =>
+                      updatePriceField((p) => ({
+                        ...p,
+                        whiteBaseCost: Math.max(0, Number(e.target.value) || 0),
+                      }))
+                    }
+                    className="pob-input w-full rounded px-2 py-1 text-xs font-mono"
+                  />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="text-[10px] text-emerald-300 block truncate">
+                    {uiText(locale, '单分裂底材价 (Ex)', 'Fractured Base (Ex)', '單分裂基底價 (Ex)')}
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    value={prices.fracturedBaseCost}
+                    onChange={(e) =>
+                      updatePriceField((p) => ({
+                        ...p,
+                        fracturedBaseCost: Math.max(0, Number(e.target.value) || 0),
+                      }))
+                    }
+                    className="pob-input w-full rounded px-2 py-1 text-xs font-mono"
+                  />
+                </label>
+                {KEY_EDITABLE_MATERIALS.map((item) => (
+                  <label key={item.id} className="space-y-0.5">
+                    <span className="text-[10px] text-zinc-400 block truncate">
+                      {locale === 'en' ? item.en : locale === 'zh-TW' ? item.zhTw : item.zh}
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.5"
+                      value={prices.materials[item.id] ?? 0}
+                      onChange={(e) => {
+                        const val = Math.max(0, Number(e.target.value) || 0);
+                        updatePriceField((p) => ({
+                          ...p,
+                          materials: { ...p.materials, [item.id]: val },
+                        }));
+                      }}
+                      className="pob-input w-full rounded px-2 py-1 text-xs font-mono"
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Main 2-Column Layout: Left = Target Affix Builder | Right = Multi-Route Comparison & Steps */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+            {/* LEFT (5 cols): Base & Target Affix Picker */}
+            <div className="lg:col-span-5 space-y-2.5 min-w-0">
+              <div className="rounded-lg border border-[#262f46] bg-[#121724] p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-bold text-amber-200 truncate">
+                    {formatBaseName(baseName, locale)}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] text-zinc-400">iLvl</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={itemLevel}
+                      onChange={(e) =>
+                        setItemLevel(Math.min(100, Math.max(1, Number(e.target.value) || 82)))
+                      }
+                      className="pob-input w-14 rounded px-1.5 py-0.5 text-xs font-mono text-center"
+                    />
+                  </div>
+                </div>
+
+                {/* Selected Target Affixes */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                    <span>
+                      {uiText(
+                        locale,
+                        `已选目标词缀（前 ${pCount}/${capacities.maxPrefixes} · 后 ${sCount}/${capacities.maxSuffixes}）`,
+                        `Target Affixes (P ${pCount}/${capacities.maxPrefixes} · S ${sCount}/${capacities.maxSuffixes})`,
+                        `已選目標詞綴（前 ${pCount}/${capacities.maxPrefixes} · 後 ${sCount}/${capacities.maxSuffixes}）`,
+                      )}
+                    </span>
+                    {targets.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setTargets([])}
+                        className="text-[11px] text-zinc-400 hover:text-rose-300 cursor-pointer"
+                      >
+                        {uiText(locale, '清空目标', 'Clear All', '清空目標')}
+                      </button>
+                    )}
+                  </div>
+
+                  {targets.length === 0 ? (
+                    <div className="rounded border border-dashed border-[#2c3550] py-4 px-2 text-center text-[11px] text-zinc-500">
+                      {uiText(
+                        locale,
+                        '请从下方词缀列表点击「+」勾选目标词条，或点击右上角「粘贴成品反推」',
+                        'Click "+" below to add desired modifiers, or paste a trade item above',
+                        '請從下方詞綴列表點擊「+」勾選目標詞條，或點擊右上角「貼上成品反推」',
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5" data-testid="craft-route-target-list">
+                      {targets.map((t, idx) => {
+                        const grpMeta = availableGroups.find(
+                          (g) => g.side === t.side && g.group === t.group,
+                        );
+                        const maxTiers = grpMeta?.totalTiers ?? 6;
+                        const label =
+                          locale === 'en'
+                            ? t.sampleEn ?? grpMeta?.sampleEn ?? t.group
+                            : locale === 'zh-TW'
+                              ? t.sampleZhTw ?? grpMeta?.sampleZhTw ?? t.group
+                              : t.sampleZh ?? grpMeta?.sampleZh ?? t.group;
+                        return (
+                          <div
+                            key={`${t.side}:${t.group}`}
+                            className="rounded border border-[#2a334d] bg-[#0e121d] px-2.5 py-1.5 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span
+                                  className={`px-1 rounded text-[9px] font-mono font-bold ${
+                                    t.side === 'P'
+                                      ? 'bg-sky-500/20 text-sky-200'
+                                      : 'bg-amber-500/20 text-amber-200'
+                                  }`}
+                                >
+                                  {t.side === 'P'
+                                    ? uiText(locale, '前缀', 'P', '前綴')
+                                    : uiText(locale, '后缀', 'S', '後綴')}
+                                </span>
+                                {grpMeta?.origin === 'essence' && (
+                                  <span className="px-1 rounded text-[9px] bg-cyan-500/15 text-cyan-200">
+                                    {uiText(locale, '完美精髓', 'Essence', '完美精髓')}
+                                  </span>
+                                )}
+                                {grpMeta?.origin === 'desecrated' && (
+                                  <span className="px-1 rounded text-[9px] bg-emerald-500/15 text-emerald-200">
+                                    {uiText(locale, '深渊词缀', 'Abyss', '深淵詞綴')}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-zinc-100 break-words">{label}</div>
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              <select
+                                value={t.maxTierRank}
+                                onChange={(e) => {
+                                  const nextRank = Number(e.target.value);
+                                  setTargets((prev) =>
+                                    prev.map((item, i) =>
+                                      i === idx ? { ...item, maxTierRank: nextRank } : item,
+                                    ),
+                                  );
+                                }}
+                                title={uiText(
+                                  locale,
+                                  '最低可接受阶级（放宽至 ≤T2 / ≤T3 通常能大幅降低造价）',
+                                  'Minimum acceptable tier (relaxing to ≤T2/T3 often cuts cost dramatically)',
+                                  '最低可接受階級（放寬至 ≤T2 / ≤T3 通常能大幅降低造價）',
+                                )}
+                                className="pob-input rounded px-1.5 py-0.5 text-[11px] font-mono"
+                              >
+                                <option value={1}>T1</option>
+                                {maxTiers >= 2 && <option value={2}>≤T2</option>}
+                                {maxTiers >= 3 && <option value={3}>≤T3</option>}
+                                {maxTiers >= 4 && <option value={4}>≤T4</option>}
+                                {maxTiers > 1 && (
+                                  <option value={99}>{uiText(locale, '不限阶', 'Any T', '不限階')}</option>
+                                )}
+                              </select>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setTargets((prev) => prev.filter((_, i) => i !== idx))
+                                }
+                                className="p-1 rounded text-zinc-500 hover:text-rose-400 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Add More Target Modifiers Picker */}
+                <div className="border-t border-[#22293d] pt-2.5 space-y-2">
+                  <div className="flex items-center gap-1.5">
+                    <div className="inline-flex rounded border border-[#262d42] bg-[#0e121c] p-0.5 text-[11px] shrink-0">
+                      {([
+                        ['ALL', uiText(locale, '全部', 'All', '全部')],
+                        ['P', uiText(locale, '前缀', 'P', '前綴')],
+                        ['S', uiText(locale, '后缀', 'S', '後綴')],
+                      ] as const).map(([sid, lbl]) => (
+                        <button
+                          key={sid}
+                          type="button"
+                          onClick={() => setPickerSide(sid)}
+                          className={`px-2 py-0.5 rounded cursor-pointer ${
+                            pickerSide === sid ? 'bg-sky-500/25 text-sky-200 font-semibold' : 'text-zinc-400'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="relative flex-1 min-w-0">
+                      <Search className="w-3 h-3 text-zinc-500 absolute left-2 top-2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={pickerSearch}
+                        onChange={(e) => setPickerSearch(e.target.value)}
+                        placeholder={uiText(locale, '搜想做的目标词缀...', 'Search target affix...', '搜想做的目標詞綴...')}
+                        className="pob-input w-full rounded pl-6 pr-2 py-1 text-[11px]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="max-h-56 overflow-y-auto space-y-1 pr-0.5">
+                    {filteredPickerGroups.slice(0, 80).map((grp) => {
+                      const sideFull =
+                        (grp.side === 'P' && pCount >= capacities.maxPrefixes) ||
+                        (grp.side === 'S' && sCount >= capacities.maxSuffixes);
+                      const text =
+                        locale === 'en'
+                          ? grp.sampleEn
+                          : locale === 'zh-TW'
+                            ? grp.sampleZhTw
+                            : grp.sampleZh;
+                      return (
+                        <button
+                          key={`${grp.side}:${grp.group}`}
+                          type="button"
+                          disabled={sideFull}
+                          onClick={() => handleAddTarget(grp)}
+                          className={`w-full rounded px-2 py-1.5 text-left border flex items-center justify-between gap-2 transition ${
+                            sideFull
+                              ? 'bg-[#10131d]/50 border-[#1c2130] opacity-45 cursor-not-allowed'
+                              : 'bg-[#151a28] hover:bg-[#1d2438] border-[#262f46] cursor-pointer'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1">
+                              <span
+                                className={`text-[9px] font-mono px-1 rounded font-bold ${
+                                  grp.side === 'P'
+                                    ? 'bg-sky-500/20 text-sky-200'
+                                    : 'bg-amber-500/20 text-amber-200'
+                                }`}
+                              >
+                                {grp.side}
+                              </span>
+                              {grp.origin === 'essence' && (
+                                <span className="text-[9px] px-1 rounded bg-cyan-500/15 text-cyan-200">
+                                  {uiText(locale, '精髓', 'Essence', '精髓')}
+                                </span>
+                              )}
+                              {grp.origin === 'desecrated' && (
+                                <span className="text-[9px] px-1 rounded bg-emerald-500/15 text-emerald-200">
+                                  {uiText(locale, '深渊', 'Abyss', '深淵')}
+                                </span>
+                              )}
+                              {grp.bestWeight > 0 && (
+                                <span className="text-[9px] font-mono text-zinc-500">
+                                  T1 W:{grp.bestWeight}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-zinc-200 break-words mt-0.5">{text}</div>
+                          </div>
+                          <Plus className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* RIGHT (7 cols): Multi-Route Comparison & Step-by-Step Roadmap */}
+            <div className="lg:col-span-7 space-y-3 min-w-0">
+              {!report || !report.feasible || !activeRoute ? (
+                <div className="rounded-lg border border-amber-500/40 bg-amber-950/20 p-4 flex items-start gap-2.5 text-amber-200">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <div className="font-bold">
+                      {uiText(locale, '当前目标词缀组合暂无法生成路线', 'Cannot solve route for current goal', '目前目標詞綴組合暫無法生成路線')}
+                    </div>
+                    <div className="text-[11px] text-amber-100/90">
+                      {locale === 'en'
+                        ? report?.infeasibleReasonEn
+                        : locale === 'zh-TW'
+                          ? report?.infeasibleReasonZhTw
+                          : report?.infeasibleReasonZh}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {/* Route Strategy Cards Comparison */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2" data-testid="craft-route-cards">
+                    {report.routes.map((route) => {
+                      const selected = route.strategyId === activeRoute.strategyId;
+                      const title =
+                        locale === 'en'
+                          ? route.titleEn
+                          : locale === 'zh-TW'
+                            ? route.titleZhTw
+                            : route.titleZh;
+                      return (
+                        <button
+                          key={route.strategyId}
+                          type="button"
+                          onClick={() => setSelectedStrategyId(route.strategyId)}
+                          className={`rounded-lg p-2.5 text-left border transition flex flex-col justify-between gap-1.5 cursor-pointer ${
+                            selected
+                              ? 'bg-emerald-950/35 border-emerald-400 shadow-md'
+                              : 'bg-[#121724] hover:bg-[#181f31] border-[#262f46]'
+                          }`}
+                        >
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center justify-between gap-1">
+                              {route.recommended ? (
+                                <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-emerald-500/25 border border-emerald-400/50 text-emerald-200">
+                                  ★ {uiText(locale, '最低造价推荐', 'Best EV', '最低造價推薦')}
+                                </span>
+                              ) : (
+                                <span className="px-1.5 py-0.2 rounded text-[9px] bg-white/5 text-zinc-400">
+                                  {uiText(locale, '备选方案', 'Alternative', '備選方案')}
+                                </span>
+                              )}
+                              <span className="text-[10px] font-mono text-zinc-400">
+                                {route.steps.length} {uiText(locale, '步', 'steps', '步')}
+                              </span>
+                            </div>
+                            <div className="text-xs font-bold text-zinc-100 leading-snug break-words">
+                              {title}
+                            </div>
+                          </div>
+
+                          <div className="border-t border-white/10 pt-1.5 space-y-0.5 font-mono">
+                            <div className="text-[10px] text-zinc-400">
+                              {uiText(locale, '数学期望造价', 'Expected Cost', '數學期望造價')}
+                            </div>
+                            <div className="text-xs font-bold text-amber-300 break-words">
+                              {formatExAndDiv(route.expectedCostEx, prices.divineToExalt)}
+                            </div>
+                            <div className="text-[10px] text-zinc-400 break-words">
+                              P50: {Math.round(route.p50CostEx).toLocaleString()} · P90:{' '}
+                              {Math.round(route.p90CostEx).toLocaleString()} Ex
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Smart Solver Insights (Flux 12x Shortcut, Tier Relaxation, Fractured Break-Even) */}
+                  {activeRoute.insights.length > 0 && (
+                    <div className="rounded-lg border border-purple-400/40 bg-purple-950/25 p-2.5 space-y-1">
+                      {activeRoute.insights.map((ins, i) => (
+                        <div key={i} className="text-[11px] text-purple-100 flex items-start gap-1.5">
+                          <Sparkles className="w-3.5 h-3.5 text-purple-300 shrink-0 mt-0.5" />
+                          <span className="break-words">
+                            {locale === 'en' ? ins.en : locale === 'zh-TW' ? ins.zhTw : ins.zh}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Step-by-Step Roadmap */}
+                  <div className="rounded-lg border border-[#262f46] bg-[#121724] p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="font-bold text-emerald-200">
+                          {locale === 'en'
+                            ? activeRoute.titleEn
+                            : locale === 'zh-TW'
+                              ? activeRoute.titleZhTw
+                              : activeRoute.titleZh}
+                        </div>
+                        <div className="text-[11px] text-zinc-400">
+                          {locale === 'en'
+                            ? activeRoute.subtitleEn
+                            : locale === 'zh-TW'
+                              ? activeRoute.subtitleZhTw
+                              : activeRoute.subtitleZh}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2" data-testid="craft-route-steps">
+                      {activeRoute.steps.map((step) => {
+                        const phase =
+                          locale === 'en'
+                            ? step.phaseEn
+                            : locale === 'zh-TW'
+                              ? step.phaseZhTw
+                              : step.phaseZh;
+                        const title =
+                          locale === 'en'
+                            ? step.titleEn
+                            : locale === 'zh-TW'
+                              ? step.titleZhTw
+                              : step.titleZh;
+                        const rationale =
+                          locale === 'en'
+                            ? step.rationaleEn
+                            : locale === 'zh-TW'
+                              ? step.rationaleZhTw
+                              : step.rationaleZh;
+                        const recovery =
+                          locale === 'en'
+                            ? step.recoveryEn
+                            : locale === 'zh-TW'
+                              ? step.recoveryZhTw
+                              : step.recoveryZh;
+                        const pct = step.stepProgressProb * 100;
+                        const pctStr =
+                          pct >= 99.9
+                            ? '100%'
+                            : pct >= 10
+                              ? `${pct.toFixed(1)}%`
+                              : pct >= 1
+                                ? `${pct.toFixed(2)}%`
+                                : `${pct.toFixed(3)}%`;
+
+                        return (
+                          <div
+                            key={step.stepNumber}
+                            className="rounded-lg border border-[#28314a] bg-[#0d111b] p-2.5 space-y-1"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="w-5 h-5 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 font-mono text-[11px] font-bold inline-flex items-center justify-center shrink-0">
+                                  {step.stepNumber}
+                                </span>
+                                <span className="px-1.5 py-0.2 rounded text-[10px] bg-white/5 border border-white/10 text-zinc-300 shrink-0">
+                                  {phase}
+                                </span>
+                                <span className="font-bold text-amber-200 break-words">{title}</span>
+                              </div>
+                              <div className="flex items-center gap-2 font-mono text-[10px] shrink-0">
+                                <span className="text-emerald-300">
+                                  {uiText(locale, '单步成功率', 'Odds', '單步成功率')}: {pctStr}
+                                </span>
+                                <span className="text-zinc-400">
+                                  {step.attemptCostEx} Ex/{uiText(locale, '次', 'try', '次')}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="text-[11px] text-zinc-200 break-words pl-6">
+                              {rationale}
+                            </div>
+                            <div className="text-[11px] text-sky-200/90 break-words pl-6">
+                              ↳ {recovery}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Expected Currency Shopping List */}
+                    <div className="border-t border-[#22293d] pt-2 space-y-1.5">
+                      <div className="text-[11px] font-bold text-zinc-300">
+                        {uiText(
+                          locale,
+                          '预计全程平均材料采购清单（含歪词抢救与重置消耗）：',
+                          'Expected Total Material Shopping List (including recovery attempts):',
+                          '預計全程平均材料採購清單（含歪詞搶救與重置消耗）：',
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {activeRoute.shoppingList.slice(0, 10).map((entry) => (
+                          <span
+                            key={entry.materialId}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-[#161c2d] border border-[#2a334e] text-zinc-200"
+                          >
+                            <span>{materialNameById(entry.materialId)}</span>
+                            <span className="font-mono font-bold text-amber-300">
+                              ×{entry.expectedCount >= 10 ? Math.round(entry.expectedCount).toLocaleString() : entry.expectedCount.toFixed(1)}
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Footer CTA: Load onto Live Workbench for Guided Practice */}
+        <div className="px-4 py-2.5 border-t border-[#242c42] bg-[#101522] flex flex-wrap items-center justify-between gap-2">
+          <label className="flex items-center gap-1.5 text-xs text-zinc-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={prepareCleanStart}
+              onChange={(e) => setPrepareCleanStart(e.target.checked)}
+              className="rounded"
+            />
+            <span>
+              {activeRoute?.fracturedTargetIndex !== undefined
+                ? uiText(
+                    locale,
+                    '载入时自动准备带该「预分裂核心词缀」的起始底材',
+                    'Prepare starting base with the Pre-Fractured target affix locked',
+                    '載入時自動準備帶該「預分裂核心詞綴」的起始基底',
+                  )
+                : uiText(
+                    locale,
+                    '载入时自动重置为对应干净白装底材从第 1 步开始跟练（不勾选则保留当前半成品直接领航）',
+                    'Reset bench to clean starting base (uncheck to guide current in-progress item directly)',
+                    '載入時自動重置為對應乾淨白裝基底從第 1 步開始跟練（不勾選則保留目前半成品直接領航）',
+                  )}
+            </span>
+          </label>
+
+          <div className="flex items-center gap-2 ml-auto">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3 py-1.5 rounded text-xs bg-[#171d2d] border border-[#2a334d] text-zinc-300 cursor-pointer"
+            >
+              {uiText(locale, '关闭', 'Close', '關閉')}
+            </button>
+            <button
+              type="button"
+              data-testid="craft-route-start-guide-btn"
+              disabled={!report?.feasible || !activeRoute}
+              onClick={() => {
+                if (!activeRoute) return;
+                onStartGuidedRoute(goal, activeRoute, prepareCleanStart);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded text-xs font-bold bg-emerald-600/35 hover:bg-emerald-600/50 disabled:opacity-40 border border-emerald-400/70 text-emerald-100 cursor-pointer disabled:cursor-not-allowed"
+            >
+              <span>
+                {uiText(
+                  locale,
+                  '载入工作台开启实时跟练领航',
+                  'Load Route & Start Live Workbench Guide',
+                  '載入工作台開啟即時跟練領航',
+                )}
+              </span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

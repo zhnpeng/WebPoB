@@ -63,6 +63,23 @@ const NAV_TABS: Array<{ id: ActiveTab; en: string; zh: string; key: string; keyw
   { id: 'notes', en: 'Notes', zh: '笔记', key: '7', keywords: ['notes', 'notes tab', '笔记'] },
 ];
 
+const POE2_CRAFT_TAB = {
+  id: 'craft' as ActiveTab,
+  en: 'Crafting Simulator',
+  zh: '模拟做装',
+  key: '4',
+  keywords: ['craft', 'currency', 'omen', 'essence', '做装', '通货', '模拟', '模擬', '通貨'],
+};
+
+function getNavTabsForGame(game: 'poe1' | 'poe2') {
+  if (game !== 'poe2') return NAV_TABS;
+  return [
+    ...NAV_TABS.slice(0, 5),
+    POE2_CRAFT_TAB,
+    ...NAV_TABS.slice(5).map((tab, idx) => ({ ...tab, key: String(idx + 5) })),
+  ];
+}
+
 const SHORTCUTS: Array<{ groupEn: string; groupZh: string; rows: Array<{ keys: string; en: string; zh: string }> }> = [
   {
     groupEn: 'Global',
@@ -197,7 +214,7 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
       return `${window.location.origin}${window.location.pathname}#pob=${code}`;
     };
 
-    const list: PaletteCommand[] = NAV_TABS.map((tab) => ({
+    const list: PaletteCommand[] = getNavTabsForGame(build.game).map((tab) => ({
       id: `nav.${tab.id}`,
       group: 'Navigation',
       labelEn: `Jump to ${tab.en}`,
@@ -691,7 +708,7 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
                           {uiText(locale, row.zh, row.en)}
                         </span>
                         <kbd className="shrink-0 rounded border border-[#333c55] bg-[#121724] px-1.5 py-0.5 text-[9px] font-mono text-amber-200 whitespace-nowrap">
-                          {row.keys}
+                          {row.keys === '1 – 7' && build.game === 'poe2' ? '1 – 8' : row.keys}
                         </kbd>
                       </div>
                     ))}

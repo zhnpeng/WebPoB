@@ -118,7 +118,7 @@ export function RareWorkbenchPanel({
   onLoadEquippedHandled,
   compact = false,
 }: RareWorkbenchPanelProps) {
-  const { locale, build, calc, addItem, equipItem } = useWebPobStore();
+  const { locale, build, calc, addItem, equipItem, openCraftingBench } = useWebPobStore();
   const text = (zh: string, en: string, tw?: string) =>
     locale === 'zh-TW' && tw ? tw : uiText(locale, zh, en);
   const [craftOpen, setCraftOpen] = useState(defaultOpen);
@@ -968,6 +968,20 @@ export function RareWorkbenchPanel({
           </span>
         </h3>
         <div className="flex flex-wrap items-center gap-1.5">
+          {build.game === 'poe2' && (
+            <button
+              type="button"
+              data-testid="workbench-open-crafting-simulator-btn"
+              onClick={() => {
+                const eqId = build.equipped[selectedSlot];
+                const eqItem = equippedItem ?? (eqId ? build.items[eqId] : null);
+                openCraftingBench(selectedSlot, eqItem ?? null);
+              }}
+              className="rounded border border-emerald-500/45 bg-emerald-500/20 hover:bg-emerald-500/30 px-2 py-1 text-[11px] font-semibold text-emerald-200 cursor-pointer shrink-0"
+            >
+              {text('通货模拟做装台 →', 'Currency Simulator →', '通貨模擬做裝台 →')}
+            </button>
+          )}
           {equippedItem && (
             <button
               type="button"
