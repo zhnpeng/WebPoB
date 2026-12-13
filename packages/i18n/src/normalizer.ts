@@ -933,6 +933,7 @@ for (const [en, zh] of [['Fire', '火焰'], ['Cold', '冰霜'], ['Lightning', '�
     if (otherEn === en) continue;
     ITEM_TEMPLATES.push([`#% of ${otherEn} Damage Converted to ${en} Damage`, `#% ${otherZh}伤害转化为${zh}伤害`]);
     ITEM_TEMPLATES.push([`Gain #% of ${otherEn} Damage as Extra ${en} Damage`, `获得相当于${otherZh}伤害 #% 的额外${zh}伤害`]);
+    ITEM_TEMPLATES.push([`Attacks Gain #% of ${otherEn} Damage as Extra ${en} Damage`, `攻击获得相当于${otherZh}伤害 #% 的额外${zh}伤害`]);
   }
 }
 for (const [en, zh] of [['Elemental', '元素'], ['Physical', '物理']]) {
@@ -1384,6 +1385,7 @@ const ITEM_ENTITY_NAMES: ReadonlyArray<readonly [string, string, string?]> = [
   ["Storm Drinker", "风暴痛饮", "風暴狂飲"],
   ["Low Tolerance", "低容忍", "低容忍"],
   ["Raise Shield", "架盾", "展開護盾"],
+  ["Parry", "招架", "招架"],
   ["Spear Throw", "战矛飞掷", "長矛投擲"],
   ["Sigil of Power", "威能法印", "咒符之力"],
   ["Spellslinger", "法术节魔", "拋法者"],
@@ -4902,6 +4904,11 @@ const POE2_V1_RUNE_TEMPLATES: OfficialItemRule[] = [
   ["(15-20)% of Blood Loss on enemies Leeched as Life on Killing Blow","致命一击时，将敌人失血量的 (15-20)% 作为生命偷取","致命一擊時，將敵人失血量的 (15-20)% 作為生命偷取"],
   ["Heavy Stuns targets with Opening Blows","先手一击会重度晕眩目标","先手一擊會重度暈眩目標"],
   ["Ignites you inflict spread to other Enemies that stay within {0} metres for {1} seconds","你施加的点燃会扩散给在 {0} 米内停留 {1} 秒的其他敌人","你施加的點燃會擴散給在 {0} 米內停留 {1} 秒的其他敵人"],
+  ["Ignites you inflict spread to other Enemies that stay within {0} metres for {1} second","你施加的点燃会扩散给在 {0} 米内停留 {1} 秒的其他敌人","你施加的點燃會擴散給在 {0} 米內停留 {1} 秒的其他敵人"],
+  // Legacy PoB XML can store the wrapped halves as separate modifiers.
+  ["Ignites you inflict spread to other Enemies that","你施加的点燃会扩散给符合以下条件的其他敌人：","你施加的點燃會擴散給符合以下條件的其他敵人："],
+  ["stay within {0} metres for {1} seconds","在 {0} 米内停留 {1} 秒","在 {0} 米內停留 {1} 秒"],
+  ["stay within {0} metres for {1} second","在 {0} 米内停留 {1} 秒","在 {0} 米內停留 {1} 秒"],
   ["Ignore all Movement Penalties from Armour","无视穿着护甲所带来的移动速度降低效果","無視穿著護甲所帶來的減少移動速度效果"],
   ["Immune to Curses","免疫诅咒","免疫詛咒"],
   ["Inflict Corrupted Blood equal to {0}% of your maximum Life when you Block","格挡时施加等同于你最大生命 {0}% 的腐化之血","格擋時施加等同於你最大生命 {0}% 的汙染之血"],

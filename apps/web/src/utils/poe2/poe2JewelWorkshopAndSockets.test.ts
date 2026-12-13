@@ -228,11 +228,30 @@ describe('PoE 2 workshop interactions', () => {
     expect(POE2_DARKNESS_MODS.some(line => line.startsWith('Notable Passive'))).toBe(true);
     expect(POE2_DARKNESS_MODS).not.toContain('10% increased Damage');
   });
-  it('creates current Adorned and Voices rolls', () => {
-    let modal = choose('The Adorned');
-    byId(modal, 'poe2-workshop-adorned-effect').props.onChange({ target: { value: '150' } });
-    expect(preview(renderWorkshop())).toContain('150% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels');
-    modal = choose('Voices'); expect(preview(modal)).toContain('Allocates 4 Sinister Jewel sockets');
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('defaults Adorned to 70%% within 13–127%% in %s', locale => {
+    store.setState({ locale });
+    const modal = choose('The Adorned');
+    const slider = byId(modal, 'poe2-workshop-adorned-effect');
+    expect(slider.props.min).toBe(13); expect(slider.props.max).toBe(127);
+    expect(slider.props.value).toBe(70);
+    const label = find(modal, el => el.type === 'label' && Array.isArray(el.props.children) && el.props.children.includes(slider));
+    expect(label?.props.children).toContain('% (13–127%)');
+    expect(label?.props.children).toContain(locale === 'en' ? 'Jewel effect' : locale === 'zh-TW' ? '珠寶效果' : '珠宝效果');
+    expect(preview(modal)).toContain(locale === 'en'
+      ? '70% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels'
+      : locale === 'zh-TW' ? '鑲嵌已汙染魔法珠寶的珠寶插槽天賦效果增加 70%' : '含有腐化魔法珠宝的珠宝插槽天赋效果提高 70%');
+  });
+  it.each([
+    ['0', 13], ['150', 127], ['13', 13], ['127', 127], ['70', 70], ['80.9', 80], ['invalid', 70],
+  ] as const)('clamps Adorned input %s to %i%%', (input, expected) => {
+    const modal = choose('The Adorned');
+    byId(modal, 'poe2-workshop-adorned-effect').props.onChange({ target: { value: input } });
+    const updated = renderWorkshop();
+    expect(byId(updated, 'poe2-workshop-adorned-effect').props.value).toBe(expected);
+    expect(preview(updated)).toContain(`${expected}% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels`);
+  });
+  it('creates current Voices rolls', () => {
+    expect(preview(choose('Voices'))).toContain('Allocates 4 Sinister Jewel sockets');
   });
   it.each(['Small', 'Notable'])('allows two independent %s Darkness bonuses', category => {
     let modal = renderWorkshop();

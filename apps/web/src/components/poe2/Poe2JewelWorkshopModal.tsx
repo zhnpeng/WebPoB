@@ -19,6 +19,13 @@ import { poe2LimitedJewelKey, socketJewelInBuild } from '../../utils/itemBuildTr
 
 const minSeed = 100;
 const maxSeed = 8000;
+const minAdornedEffect = 13;
+const maxAdornedEffect = 127;
+const defaultAdornedEffect = 70;
+
+function clampAdornedEffect(raw: number) {
+  return Number.isFinite(raw) ? Math.max(minAdornedEffect, Math.min(maxAdornedEffect, Math.trunc(raw))) : defaultAdornedEffect;
+}
 
 function clampSeed(raw: number) {
   return Number.isFinite(raw) ? Math.max(minSeed, Math.min(maxSeed, Math.trunc(raw))) : minSeed;
@@ -350,7 +357,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
   const [bonus2, setBonus2] = useState(bonuses[2]!);
   const [resists, setResists] = useState([-12]);
   const [base, setBase] = useState('Ruby');
-  const [adornedEffect, setAdornedEffect] = useState(100);
+  const [adornedEffect, setAdornedEffect] = useState(defaultAdornedEffect);
   const [voicesCount, setVoicesCount] = useState(4);
   const [notableIds, setNotableIds] = useState<number[]>([]);
   const notables = Object.values(tree.nodes).filter(node => node.kind === 'notable' && !node.ascendancyId && !node.isClassOptionShadow);
@@ -418,7 +425,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
     } else if (kind === 'Prism of Belief' && gem) {
       explicits.push(`+${level} to Level of all ${gem.name.en} Skills`);
     } else if (kind === 'The Adorned') {
-      explicits.push(`${adornedEffect}% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels`);
+      explicits.push(`${clampAdornedEffect(adornedEffect)}% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels`);
     } else if (kind === 'Grand Spectrum') {
       explicits.push(base === 'Ruby' ? '2% increased Maximum Life per socketed Grand Spectrum' : base === 'Emerald' ? '2% increased Spirit per socketed Grand Spectrum' : '+6% to all Elemental Resistances per socketed Grand Spectrum');
     } else if (kind === 'Voices') {
@@ -494,7 +501,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
           {sockets.map(node => <option key={node.id} value={node.id}>{localizeText(node.name, locale)} #{node.id}</option>)}</select></label>
         {!timeless && kind !== 'Split Personality' && conflictingHistoricSockets.length >= (kind === 'Grand Spectrum' ? 3 : 1) && <p role="status" data-testid="poe2-workshop-limit-conflict" className="rounded border border-amber-500/40 p-2 text-xs text-amber-200">{text(`仅限 ${kind === 'Grand Spectrum' ? 3 : 1} 颗：镶嵌将替换冲突插槽中的珠宝。`, `Limited to: ${kind === 'Grand Spectrum' ? 3 : 1}: socketing will replace a conflicting jewel.`)}</p>}
         {(kind === 'Grand Spectrum' || kind === 'Time-Lost') && <label>{text('珠宝基底', 'Jewel base')}<select className={control} value={base} onChange={e => { const nextBase = e.target.value; setBase(nextBase); if (kind === 'Time-Lost') { setBonus1(timeLostModsForBase(nextBase)[0]!); setBonus2(timeLostModsForBase(nextBase)[1]!); } }}>{POE2_WORKSHOP_JEWEL_BASE_NAMES.slice(0, kind === 'Time-Lost' ? 4 : 3).map(([name, zh, zhTw]) => <option key={name} value={name}>{text(zh, name, zhTw)}</option>)}</select></label>}
-        {kind === 'The Adorned' && <label>{text('珠宝效果', 'Jewel effect')} {adornedEffect}%<input data-testid="poe2-workshop-adorned-effect" className={control} type="range" min={0} max={150} value={adornedEffect} onChange={e => setAdornedEffect(Number(e.target.value))} /></label>}
+        {kind === 'The Adorned' && <label>{text('珠宝效果', 'Jewel effect', '珠寶效果')} {adornedEffect}% (13–127%)<input data-testid="poe2-workshop-adorned-effect" className={control} type="range" min={minAdornedEffect} max={maxAdornedEffect} value={adornedEffect} onChange={e => setAdornedEffect(clampAdornedEffect(Number(e.target.value)))} /></label>}
         {kind === 'Voices' && <label>{text('恶劣珠宝插槽', 'Sinister Jewel sockets', '惡劣珠寶插槽')}<select className={control} value={voicesCount} onChange={e => setVoicesCount(Number(e.target.value))}>{[2, 3, 4].map(n => <option key={n}>{n}</option>)}</select></label>}
         {kind === 'Flesh Crucible' && <>
           <label>{text('代价', 'Vivisection price')}<select className={control} value={downside} onChange={e => setDownside(e.target.value)}>{['maximum Life', 'maximum Mana', 'Armour, Evasion and Energy Shield', 'Spirit', 'Movement Speed', 'Damage'].map(value => <option key={value} value={value}>{localizeStatLine(`15% less ${value}`, locale)}</option>)}</select></label>
