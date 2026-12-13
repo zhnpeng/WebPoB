@@ -3669,6 +3669,7 @@ export function interpolatePobRanges(rawLine: string): string {
  * so `@webpob/calc`'s ModParser produces identical results regardless of input language.
  */
 const POE2_CN_FIXED_STATS: Record<string, string> = {
+  '可以重置锐眼词缀': 'Can roll Deadeye Modifiers',
   '可以重置神射手词缀': 'Can roll Deadeye Modifiers',
   '可以重置塑时术师词缀': 'Can roll Chronomancer Modifiers',
   '可以选取毁灭词缀': 'Can roll Destruction Modifiers',
@@ -3824,10 +3825,10 @@ const POE2_JEWEL_KEYSTONES: ReadonlyArray<readonly [string, string, string]> = [
   ['Embrace the Night', '拥抱黑夜', '擁抱黑夜'],
   ['Indomitable Will', '不屈意志', '不屈意志'],
   ['Emergency Aid', '紧急救护', '緊急救護'],
-  ['Trarthan Ingenuity', '塔萨奇巧', '塔薩奇巧'],
-  ['Arcane Archery', '奥术箭术', '奧術箭術'],
-  ['Withering Disintegration', '凋零崩解', '凋零崩解'],
-  ["Zealot's Oath", "狂热者誓言", "狂熱者的誓言"],
+  ['Trarthan Ingenuity', '特拉特斯匠心', '塔薩奇巧'],
+  ['Arcane Archery', '奥法箭术', '奧術箭術'],
+  ['Withering Disintegration', '枯萎崩解', '凋零崩解'],
+  ["Zealot's Oath", "狂热誓言", "狂熱者的誓言"],
   ["Crimson Assault", "猩红强袭", "緋紅突擊"],
   ["Ritual Cadence", "仪式节律", "祭祀終章"],
   ["Dance with Death", "与亡共舞", "和死共舞"],
@@ -3838,7 +3839,7 @@ const POE2_JEWEL_KEYSTONES: ReadonlyArray<readonly [string, string, string]> = [
   ["Resonance", "共鸣", "共鳴"],
   ["Iron Reflexes", "霸体", "霸體"],
   ["Giant's Blood", "巨人之血", "巨人之血"],
-  ["Vaal Pact", "瓦尔契约", "瓦爾冥約"],
+  ["Vaal Pact", "瓦尔冥约", "瓦爾冥約"],
   ["Eternal Youth", "青春永驻", "青春永駐"],
   ["Conduit", "能量连接", "能量連結"],
   ["Heartstopper", "凝心者", "心靈永止"],
@@ -4477,16 +4478,16 @@ export const POE2_JEWEL_SKILLS: ReadonlyArray<readonly [string, string, string]>
 // Passive names have a separate namespace: skill translations can differ for the same English name.
 const POE2_PASSIVE_NOTABLES: ReadonlyArray<readonly [string, string, string]> = [
   ["Mirage Deadeye","蜃影神射","幻影銳眼"],
-  ["Crushing Fear","恐惧碾压","恐懼碾壓"],
+  ["Crushing Fear","碾碎恐惧","恐懼碾壓"],
   ["Elemental Surge","元素涌动","元素湧動"],
   ["Repulsion","反斥","排斥"],
   ["Navira's Fracturing","纳薇拉之裂","納維拉的分裂"],
   ["Ruzhan's Fury","鲁詹之怒火","魯兹安的狂怒"],
   ["Kelari's Deception","凯拉里之诡计","克拉里的欺瞞"],
   ["Fulmination","轰鸣烈焰","劇烈爆發"],
-  ["Kelari's Judgement","凯拉莉的审判","凱拉莉的審判"],
+  ["Kelari's Judgement","凯拉里之审判","凱拉莉的審判"],
   ["Ruzhan's Reckoning","鲁詹之清算","魯兹安的清算"],
-  ["Pyromantic Pact","火卜契约","火祭協議"],
+  ["Pyromantic Pact","纵火之契","火祭協議"],
   ["Archon of Chayula","夏乌拉执政官","夏烏拉統治者"],
   ["Kelari's Malediction","凯拉里之诅咒","克拉里的惡咒"],
   ["Convalescence","康复","恢復期"],
@@ -4502,9 +4503,21 @@ const POE2_PASSIVE_NOTABLES: ReadonlyArray<readonly [string, string, string]> = 
   ["Called Shots","言出箭随","預告射擊"],
   ["Wild Protector","野性守护","荒野守護"],
   ["Flamewalker","火焰行者","火焰行者"],
-  ["Ruzhan's Gambit","鲁赞的奇计","魯讚的奇計"],
+  ["Ruzhan's Gambit","鲁詹之布局","魯讚的奇計"],
 ];
 const POE2_PASSIVE_NAMES = [...POE2_PASSIVE_NOTABLES, ...POE2_JEWEL_KEYSTONES];
+// Reverse-only aliases retain clipboard compatibility with earlier CN catalogs.
+const POE2_LEGACY_PASSIVE_NAMES: ReadonlyArray<readonly [string, string]> = [
+  ['Trarthan Ingenuity', '塔萨奇巧'], ['Arcane Archery', '奥术箭术'],
+  ['Withering Disintegration', '凋零崩解'], ["Zealot's Oath", '狂热者誓言'],
+  ['Vaal Pact', '瓦尔契约'], ['Crushing Fear', '恐惧碾压'],
+  ["Kelari's Judgement", '凯拉莉的审判'], ['Pyromantic Pact', '火卜契约'],
+  ["Ruzhan's Gambit", '鲁赞的奇计'],
+];
+const POE2_PASSIVE_TO_EN = new Map<string, string>();
+for (const [en, ...names] of [...POE2_PASSIVE_NAMES, ...POE2_LEGACY_PASSIVE_NAMES]) {
+  for (const name of names) POE2_PASSIVE_TO_EN.set(toSimplifiedZh(name), en);
+}
 const POE2_JEWEL_ZH_SENTENCES = POE2_JEWEL_SENTENCES.map(([en, ...localized]) => ({
   en,
   templates: localized.map(value => toSimplifiedZh(value).replace(/汙/g, '污')),
@@ -4512,6 +4525,9 @@ const POE2_JEWEL_ZH_SENTENCES = POE2_JEWEL_SENTENCES.map(([en, ...localized]) =>
 const POE2_JEWEL_KEYSTONE_TO_EN = new Map<string, string>();
 for (const [en, ...names] of POE2_JEWEL_KEYSTONES) {
   for (const name of names) POE2_JEWEL_KEYSTONE_TO_EN.set(toSimplifiedZh(name), en);
+}
+for (const [en, alias] of POE2_LEGACY_PASSIVE_NAMES) {
+  if (POE2_JEWEL_KEYSTONES.some(([name]) => name === en)) POE2_JEWEL_KEYSTONE_TO_EN.set(alias, en);
 }
 POE2_JEWEL_KEYSTONE_TO_EN.set('混沌接种', 'Chaos Inoculation');
 POE2_JEWEL_KEYSTONE_TO_EN.set('混沌接種', 'Chaos Inoculation');
@@ -4528,6 +4544,60 @@ POE2_JEWEL_SKILL_TO_EN.set('躲闪时施放', 'Cast on Dodge');
 POE2_JEWEL_SKILL_TO_EN.set('束缚幽魂', 'Bind Spectre');
 POE2_JEWEL_SKILL_TO_EN.set('唤醒躯壳', 'Raise Husk');
 POE2_JEWEL_SKILL_TO_EN.set('召唤盟友', 'Summon Companion');
+
+// Official Tencent CN nouns are scoped to PoE 2; legacy spellings are import aliases only.
+const POE2_CN_ENTITIES: ReadonlyArray<readonly [string, string, readonly string[]]> = [
+  ["Sorceress", "魔巫", []],
+  ["Monk", "行者", ["武僧"]],
+  ["Ranger", "游侠", []],
+  ["Warrior", "战士", []],
+  ["Mercenary", "佣兵", []],
+  ["Witch", "女巫", []],
+  ["Huntress", "女猎手", []],
+  ["Druid", "德鲁伊", []],
+  ["Duelist", "决斗者", []],
+  ["Shadow", "暗影", ["暗影刺客"]],
+  ["Stormweaver", "风暴编织者", []],
+  ["Chronomancer", "塑时术师", ["时空法师"]],
+  ["Disciple of Varashta", "瓦拉煞的门徒", ["瓦拉什塔门徒"]],
+  ["Martial Artist", "武圣", ["武术家"]],
+  ["Invoker", "祈求者", []],
+  ["Acolyte of Chayula", "夏乌拉追随者", ["夏乌拉侍僧"]],
+  ["Deadeye", "锐眼", []],
+  ["Pathfinder", "追猎者", []],
+  ["Titan", "泰坦", []],
+  ["Warbringer", "战争使者", []],
+  ["Smith of Kitava", "奇塔弗匠师", ["奇塔弗铁匠"]],
+  ["Tactician", "战术家", []],
+  ["Witchhunter", "猎巫人", []],
+  ["Gemling Legionnaire", "古灵使徒斗士", ["宝石军团"]],
+  ["Infernalist", "驱炎使", ["炼狱师"]],
+  ["Blood Mage", "命源法师", ["血法师"]],
+  ["Lich", "巫妖", []],
+  ["Abyssal Lich", "深渊巫妖", []],
+  ["Amazon", "亚马逊", []],
+  ["Spirit Walker", "灵魂行者", []],
+  ["Ritualist", "仪祭师", ["仪式师"]],
+  ["Oracle", "神谕者", []],
+  ["Shaman", "萨满", []],
+  ["Master at Arms", "武器大师", []],
+  ["Knight", "骑士", []],
+  ["Assassin", "刺客", []],
+  ["Infiltrator", "潜行者", []],
+  ["From Nothing", "无根之源", []],
+  ["Megalomaniac", "妄想症", []],
+  ["Flesh Crucible", "血肉玄炉", ["血肉熔炉"]],
+  ["Heart of the Well", "泉井之心", ["深井之心"]],
+  ["Controlled Metamorphosis", "可控变形", []],
+  ["Prism of Belief", "信念的棱镜", []],
+  ["Sandstorm Visage", "禁域面容", []],
+  ["Forbidden Gaze", "荆棘凝视", []],
+  ["Guiding Palm", "指引之掌", []],
+];
+const POE2_CN_ENTITY_TO_EN = new Map<string, string>();
+for (const [en, cn, aliases] of POE2_CN_ENTITIES) {
+  for (const name of [cn, ...aliases]) POE2_CN_ENTITY_TO_EN.set(name, en);
+}
 
 const POE2_JEWEL_NAME_TO_EN = new Map<string, string>([
   ...POE2_JEWEL_SKILL_TO_EN,
@@ -4569,8 +4639,8 @@ function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | unde
     const name = POE2_JEWEL_KEYSTONE_TO_EN.get(fromNothing[1]!) ?? POE2_JEWEL_NAME_TO_EN.get(fromNothing[1]!);
     if (name) return `Passives in radius of ${name} can be Allocated without being connected to your tree`;
   }
-  const keystone = POE2_JEWEL_KEYSTONES.find(([, ...names]) => names.some(name => toSimplifiedZh(name) === zh));
-  if (keystone && game !== 'poe1' && (game === 'poe2' || zh !== '心灵升华')) return keystone[0];
+  const keystone = POE2_JEWEL_KEYSTONE_TO_EN.get(zh);
+  if (keystone && game !== 'poe1' && (game === 'poe2' || zh !== '心灵升华')) return keystone;
   if (zh === '混沌接种' || zh === '混沌接種') return 'Chaos Inoculation';
   const grantedSkill = zh.match(/^授予技能[：:]\s*等级\s*(\d+)\s+(.+)$/);
   if (grantedSkill) {
@@ -4585,8 +4655,8 @@ function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | unde
   const anoint = zh.match(/^(?:配置|分配|已配置|涂油[:：])\s*(.+)$/);
   if (anoint) {
     const entity = ITEM_ENTITY_NAMES.find(([, cn, tw]) => [cn, tw].some(name => name && toSimplifiedZh(name) === anoint[1]));
-    const notable = POE2_PASSIVE_NAMES.find(([, ...names]) => names.some(name => toSimplifiedZh(name) === anoint[1]));
-    return `Allocates ${notable?.[0] ?? entity?.[0] ?? anoint[1]}`;
+    const notable = POE2_PASSIVE_TO_EN.get(anoint[1]!);
+    return `Allocates ${notable ?? entity?.[0] ?? anoint[1]}`;
   }
   const tribute = zh.match(/^(.*?)当你(?:拥有|有)至少\s*(\d+)\s*点?(?:贡品|贡礼)时$/);
   if (tribute) return `${tribute[1] ? `${normalizeStatLineToEn(tribute[1]!.trim(), game)} ` : ''}while you have at least ${tribute[2]} Tribute`;
@@ -4597,7 +4667,7 @@ function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | unde
   return undefined;
 }
 
-function localizePoe2Jewel(line: string, locale: Locale): string | undefined {
+function localizePoe2Jewel(line: string, locale: Locale, game?: GameId): string | undefined {
   const tw = locale === 'zh-TW';
   for (const [en, cn, traditional] of POE2_JEWEL_SENTENCES) {
     const match = matchJewelSentence(line, en);
@@ -4632,7 +4702,9 @@ function localizePoe2Jewel(line: string, locale: Locale): string | undefined {
     // Use the converted CN name for Ice Fragments to keep modifier round trips unambiguous.
     const localized = tw
       ? entry[0] === 'Ice Fragments' ? '冰霜碎片' : anoint ? entry[2] : toTraditionalZh(entry[2] ?? entry[1])
-      : entry[1];
+      : game === 'poe1' && !skillLevel
+        ? POE2_LEGACY_PASSIVE_NAMES.find(([en]) => en === entry[0])?.[1] ?? entry[1]
+        : entry[1];
     if (fromNothing) return tw ? `${localized}範圍內的天賦無須連結天賦樹便進行配置` : `${localized}范围内的天赋无需连接天赋树即可配置`;
     if (skillLevel) return tw ? `所有【${localized}】技能等級 +${skillLevel[1]}` : `所有【${localized}】技能等级 +${skillLevel[1]}`;
     if (anoint) return `配置 ${localized}`;
@@ -4834,6 +4906,11 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
   // Normalize Traditional Chinese (International TW) modifiers to Simplified Chinese
   // so both CN and TW client lines reuse the full rule table seamlessly.
   const normalized = toSimplifiedZh(cleaned);
+  if (game === 'poe2') {
+    const requiredClass = normalized.match(/^限定(.+?)职业$/);
+    const name = POE2_CN_ENTITY_TO_EN.get(requiredClass?.[1] ?? normalized);
+    if (name) return wrapBonded(requiredClass ? `Requires Class ${name}` : name);
+  }
   if (game !== 'poe1') {
     for (const rule of POE2_V1_RUNE_TEMPLATES) {
       for (const compiled of [getRuleChinese(rule), getRuleTraditional(rule)]) {
@@ -4849,7 +4926,7 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
       战士: 'Warrior', 游侠: 'Ranger', 魔巫: 'Sorceress', 女术者: 'Sorceress',
       佣兵: 'Mercenary', 圣堂武僧: 'Templar', 圣堂僧侣: 'Templar',
       暗影: 'Shadow', 暗影刺客: 'Shadow', 女巫: 'Witch', 野蛮人: 'Marauder',
-      决斗者: 'Duelist', 女猎手: 'Huntress', 女猎人: 'Huntress', 武僧: 'Monk', 德鲁伊: 'Druid', 贵族: 'Scion',
+      决斗者: 'Duelist', 女猎手: 'Huntress', 女猎人: 'Huntress', 行者: 'Monk', 武僧: 'Monk', 德鲁伊: 'Druid', 贵族: 'Scion',
     };
     const className = classes[classStart[1]!];
     if (className) return wrapBonded(`Can Allocate Passive Skills from the ${className}'s starting point`);
@@ -5084,6 +5161,12 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
   const bondedMatch = trimmed.match(/^Bonded:\s*(.+)$/i);
   const body = bondedMatch ? bondedMatch[1]!.trim() : trimmed;
   const prefix = bondedMatch ? (locale === 'zh-TW' ? '羈絆：' : '羁绊：') : '';
+  if (locale === 'zh-CN' && game === 'poe2') {
+    const requiredClass = body.match(/^Requires Class (.+)$/i);
+    const name = requiredClass?.[1] ?? body;
+    const entity = POE2_CN_ENTITIES.find(([en]) => en.toLowerCase() === name.toLowerCase());
+    if (entity) return prefix + (requiredClass ? `限定${entity[1]}职业` : entity[1]);
+  }
   if (locale === 'zh-TW' && game) {
     for (const rule of GAME_SCOPED_TW_RULES[game]) {
       const match = body.match(rule.enPattern);
@@ -5096,7 +5179,7 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
     const match = runeBody.match(compiled.pattern);
     if (match) return prefix + formatClientTemplate(locale === 'zh-TW' ? rule.tw! : rule.cn, compiled, match);
   }
-  const jewel = localizePoe2Jewel(body, locale);
+  const jewel = localizePoe2Jewel(body, locale, game);
   if (jewel) return prefix + jewel;
   const classStart = body.match(/^Can Allocate (Passive Skills|Passives) from (?:the )?(.+?)(?:'s)? starting point$/i);
   if (classStart) {
@@ -5107,7 +5190,7 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
       sorceress: ['魔巫', '女術者'], mercenary: ['佣兵', '傭兵'],
       templar: ['圣堂武僧', '聖堂僧侶'], shadow: ['暗影', '暗影刺客'],
       witch: ['女巫', '女巫'], marauder: ['野蛮人', '野蠻人'], duelist: ['决斗者', '決鬥者'],
-      huntress: ['女猎手', '女獵手'], monk: ['武僧', '武僧'], druid: ['德鲁伊', '德魯伊'],
+      huntress: ['女猎手', '女獵手'], monk: ['行者', '武僧'], druid: ['德鲁伊', '德魯伊'],
       scion: ['贵族', '貴族'],
     };
     const names = classes[clsKey];
@@ -5116,7 +5199,7 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
         const suffix = isPassiveSkills && clsKey !== 'sorceress' ? '技能' : '';
         return `${prefix}可以從${names[1]}的起點配置天賦${suffix}`;
       }
-      const cnClass = !isPassiveSkills && clsKey === 'shadow' ? '暗影刺客' : names[0];
+      const cnClass = !isPassiveSkills && clsKey === 'shadow' && game !== 'poe2' ? '暗影刺客' : names[0];
       return `${prefix}可以从${cnClass}的起点配置天赋${isPassiveSkills ? '技能' : ''}`;
     }
   }

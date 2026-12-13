@@ -27,7 +27,7 @@
           "id": "Chronomancer",
           "name": {
             "en": "Chronomancer",
-            "zh": "时空法师"
+            "zh": "塑时术师"
           },
           "summary": {
             "en": "Time freeze, cooldown resets & temporal rift",
@@ -38,7 +38,7 @@
           "id": "Disciple of Varashta",
           "name": {
             "en": "Disciple of Varashta",
-            "zh": "瓦拉什塔门徒"
+            "zh": "瓦拉煞的门徒"
           },
           "summary": {
             "en": "Elemental invocations & arcane mastery",
@@ -51,7 +51,7 @@
       "id": "Monk",
       "name": {
         "en": "Monk",
-        "zh": "武僧"
+        "zh": "行者"
       },
       "baseStr": 7,
       "baseDex": 11,
@@ -61,7 +61,7 @@
           "id": "Martial Artist",
           "name": {
             "en": "Martial Artist",
-            "zh": "武术家"
+            "zh": "武圣"
           },
           "summary": {
             "en": "Combo strikes & unarmed precision",
@@ -83,7 +83,7 @@
           "id": "Acolyte of Chayula",
           "name": {
             "en": "Acolyte of Chayula",
-            "zh": "夏乌拉侍僧"
+            "zh": "夏乌拉追随者"
           },
           "summary": {
             "en": "Darkness, chaos damage & mana leech",
@@ -162,7 +162,7 @@
           "id": "Smith of Kitava",
           "name": {
             "en": "Smith of Kitava",
-            "zh": "奇塔弗铁匠"
+            "zh": "奇塔弗匠师"
           },
           "summary": {
             "en": "Forged armour, fire resists & tempering",
@@ -207,7 +207,7 @@
           "id": "Gemling Legionnaire",
           "name": {
             "en": "Gemling Legionnaire",
-            "zh": "宝石军团"
+            "zh": "古灵使徒斗士"
           },
           "summary": {
             "en": "Extra skill slots, gem quality & attribute stacking",
@@ -230,7 +230,7 @@
           "id": "Infernalist",
           "name": {
             "en": "Infernalist",
-            "zh": "炼狱师"
+            "zh": "驱炎使"
           },
           "summary": {
             "en": "Demon form, hellhound & spirit from life",
@@ -241,7 +241,7 @@
           "id": "Blood Mage",
           "name": {
             "en": "Blood Mage",
-            "zh": "血法师"
+            "zh": "命源法师"
           },
           "summary": {
             "en": "Life remnants, spell crit & life overflow",
@@ -308,7 +308,7 @@
           "id": "Ritualist",
           "name": {
             "en": "Ritualist",
-            "zh": "仪式师"
+            "zh": "仪祭师"
           },
           "summary": {
             "en": "Extra ring slot & blood boil",
@@ -389,7 +389,7 @@
       "id": "Shadow",
       "name": {
         "en": "Shadow",
-        "zh": "暗影刺客"
+        "zh": "暗影"
       },
       "baseStr": 7,
       "baseDex": 11,
@@ -410,7 +410,7 @@
           "id": "Infiltrator",
           "name": {
             "en": "Infiltrator",
-            "zh": "潜入者"
+            "zh": "潜行者"
           },
           "summary": {
             "en": "Chain-detonating traps & tactical positioning",

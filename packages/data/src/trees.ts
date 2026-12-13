@@ -199,7 +199,7 @@ export const POE1_TREE: PassiveTreeData = buildRadialTree(
 const POE2_SEEDS: NodeSeed[] = [
   // Class starts arranged on inner ring (r=220)
   { id: 5100, en: 'Sorceress / Witch', zh: '魔巫 / 女巫起点', kind: 'start', angleDeg: -90, radius: 220, stats: [], classStartId: 'Sorceress' },
-  { id: 5200, en: 'Monk', zh: '武僧起点', kind: 'start', angleDeg: -30, radius: 220, stats: [], classStartId: 'Monk' },
+  { id: 5200, en: 'Monk', zh: '行者起点', kind: 'start', angleDeg: -30, radius: 220, stats: [], classStartId: 'Monk' },
   { id: 5300, en: 'Ranger / Huntress', zh: '游侠 / 女猎手起点', kind: 'start', angleDeg: 30, radius: 220, stats: [], classStartId: 'Ranger' },
   { id: 5400, en: 'Mercenary', zh: '佣兵起点', kind: 'start', angleDeg: 90, radius: 220, stats: [], classStartId: 'Mercenary' },
   { id: 5500, en: 'Warrior', zh: '战士起点', kind: 'start', angleDeg: 150, radius: 220, stats: [], classStartId: 'Warrior' },
@@ -220,24 +220,24 @@ const POE2_SEEDS: NodeSeed[] = [
   { id: 6012, en: 'Spirit Flow', zh: '精魂涌流', kind: 'small', angleDeg: 228, radius: 320, stats: ['+10 to Spirit', '+5 to Intelligence'] },
 
   // Sorceress / Witch Sector (-90°): Lightning / Cold / ES / Mana / Spirit
-  { id: 7101, en: 'Raw Power', zh: '原始魔力', kind: 'notable', angleDeg: -90, radius: 405, stats: ['24% increased Spell Damage', '+15 to Intelligence'], iconTag: 'spell' },
+  { id: 7101, en: 'Raw Power', zh: '原始力量', kind: 'notable', angleDeg: -90, radius: 405, stats: ['24% increased Spell Damage', '+15 to Intelligence'], iconTag: 'spell' },
   { id: 7102, en: 'Lightning Mastery', zh: '闪电专精', kind: 'small', angleDeg: -102, radius: 490, stats: ['15% increased Lightning Damage'] },
   { id: 7103, en: 'Lightning Rod', zh: '引雷针', kind: 'notable', angleDeg: -96, radius: 580, stats: ['35% increased Lightning Damage', 'Damage Penetrates 10% Lightning Resistance', '8% increased Cast Speed'], iconTag: 'lightning' },
-  { id: 7104, en: 'Patient Barrier', zh: '坚韧屏障', kind: 'notable', angleDeg: -74, radius: 495, stats: ['40% increased maximum Energy Shield', '+30 to maximum Energy Shield'], iconTag: 'es' },
+  { id: 7104, en: 'Patient Barrier', zh: '坚忍屏障', kind: 'notable', angleDeg: -74, radius: 495, stats: ['40% increased maximum Energy Shield', '+30 to maximum Energy Shield'], iconTag: 'es' },
   { id: 7105, en: 'Pure Energy', zh: '纯粹能量', kind: 'notable', angleDeg: -66, radius: 590, stats: ['30% increased maximum Energy Shield', '+15 to Intelligence', '+15 to Spirit'], iconTag: 'es' },
   { id: 7106, en: 'Wildfire', zh: '野火蔓延', kind: 'notable', angleDeg: -118, radius: 510, stats: ['36% increased Fire Damage', '10% increased Area Damage'], iconTag: 'fire' },
-  { id: 7107, en: 'Chaos Inoculation', zh: '异灵之体 (CI)', kind: 'keystone', angleDeg: -56, radius: 680, stats: ['Maximum Life becomes 1, Immune to Chaos Damage', '20% more Energy Shield'], iconTag: 'keystone' },
+  { id: 7107, en: 'Chaos Inoculation', zh: '异灵之体', kind: 'keystone', angleDeg: -56, radius: 680, stats: ['Maximum Life becomes 1, Immune to Chaos Damage', '20% more Energy Shield'], iconTag: 'keystone' },
   { id: 7108, en: 'Eldritch Battery', zh: '异能魔力', kind: 'keystone', angleDeg: -115, radius: 660, stats: ['+180 to maximum Mana', '25% increased maximum Mana'], iconTag: 'keystone' },
 
   // Monk Sector (-30°): Quarterstaff / Crit / Cold / Lightning / Spirit
-  { id: 7201, en: 'Flow Like Water', zh: '行云流水', kind: 'notable', angleDeg: -30, radius: 405, stats: ['10% increased Attack and Cast Speed', '18% increased Elemental Damage'], iconTag: 'attack' },
+  { id: 7201, en: 'Flow Like Water', zh: '势如流水', kind: 'notable', angleDeg: -30, radius: 405, stats: ['10% increased Attack and Cast Speed', '18% increased Elemental Damage'], iconTag: 'attack' },
   { id: 7202, en: 'Crit Chance', zh: '暴击几率', kind: 'small', angleDeg: -40, radius: 495, stats: ['22% increased Critical Strike Chance'] },
   { id: 7203, en: 'Deadly Force', zh: '致命打击', kind: 'notable', angleDeg: -42, radius: 585, stats: ['45% increased Critical Strike Chance', '+30% to Global Critical Strike Multiplier'], iconTag: 'crit' },
-  { id: 7204, en: 'Spectral Ward', zh: '灵能守护', kind: 'notable', angleDeg: -18, radius: 495, stats: ['25% increased Evasion Rating', '25% increased maximum Energy Shield', '+20 to Spirit'], iconTag: 'es' },
-  { id: 7205, en: 'Essence of the Mountain', zh: '山岳精华', kind: 'notable', angleDeg: -22, radius: 590, stats: ['Gain 15% of Physical Damage as Extra Cold Damage', '24% increased Cold Damage'], iconTag: 'cold' },
+  { id: 7204, en: 'Spectral Ward', zh: '魂灵结界', kind: 'notable', angleDeg: -18, radius: 495, stats: ['25% increased Evasion Rating', '25% increased maximum Energy Shield', '+20 to Spirit'], iconTag: 'es' },
+  { id: 7205, en: 'Essence of the Mountain', zh: '群山精华', kind: 'notable', angleDeg: -22, radius: 590, stats: ['Gain 15% of Physical Damage as Extra Cold Damage', '24% increased Cold Damage'], iconTag: 'cold' },
 
   // Ranger / Huntress Sector (30°): Bow / Projectile / Movement Speed / Evasion
-  { id: 7301, en: 'Honed Instincts', zh: '敏锐直觉', kind: 'notable', angleDeg: 30, radius: 405, stats: ['10% increased Attack Speed', '8% increased Movement Speed', '+15 to Dexterity'], iconTag: 'attack' },
+  { id: 7301, en: 'Honed Instincts', zh: '娴熟本能', kind: 'notable', angleDeg: 30, radius: 405, stats: ['10% increased Attack Speed', '8% increased Movement Speed', '+15 to Dexterity'], iconTag: 'attack' },
   { id: 7302, en: 'Projectile Damage', zh: '投射物伤害', kind: 'small', angleDeg: 18, radius: 495, stats: ['15% increased Projectile Damage'] },
   { id: 7303, en: 'Master Fletching', zh: '制箭大师', kind: 'notable', angleDeg: 14, radius: 585, stats: ['32% increased Projectile Damage', '+180 to Accuracy Rating'], iconTag: 'proj' },
   { id: 7304, en: 'Enhanced Reflexes', zh: '强化反射', kind: 'notable', angleDeg: 44, radius: 495, stats: ['35% increased Evasion Rating', '+12% to all Elemental Resistances'], iconTag: 'evasion' },
@@ -246,19 +246,19 @@ const POE2_SEEDS: NodeSeed[] = [
   // Mercenary Sector (90°): Crossbow / Weapon Set / Reload / Two-Handed
   { id: 7401, en: 'Merciless Munitions', zh: '无情弹药', kind: 'notable', angleDeg: 90, radius: 405, stats: ['28% increased Attack Damage', '8% increased Attack Speed'], iconTag: 'attack' },
   { id: 7402, en: 'Weapon Mastery', zh: '武器专精', kind: 'small', angleDeg: 78, radius: 495, stats: ['14% increased Physical Damage'] },
-  { id: 7403, en: 'Full Salvo', zh: '全力齐射', kind: 'notable', angleDeg: 80, radius: 585, stats: ['30% increased Projectile Damage', '20% increased Elemental Damage'], iconTag: 'proj' },
-  { id: 7404, en: 'Adrenaline Rush', zh: '肾上腺素', kind: 'notable', angleDeg: 104, radius: 495, stats: ['+40 to maximum Life', '20% increased Armour', '20% increased Evasion Rating'], iconTag: 'life' },
+  { id: 7403, en: 'Full Salvo', zh: '全弹发射', kind: 'notable', angleDeg: 80, radius: 585, stats: ['30% increased Projectile Damage', '20% increased Elemental Damage'], iconTag: 'proj' },
+  { id: 7404, en: 'Adrenaline Rush', zh: '激情冲动', kind: 'notable', angleDeg: 104, radius: 495, stats: ['+40 to maximum Life', '20% increased Armour', '20% increased Evasion Rating'], iconTag: 'life' },
 
   // Warrior Sector (150°): Slam / Armour / Block / Life / Giant's Blood
-  { id: 7501, en: 'Brutal', zh: '残暴之力', kind: 'notable', angleDeg: 150, radius: 405, stats: ['30% increased Physical Damage', '+20 to Strength'], iconTag: 'melee' },
-  { id: 7502, en: 'Heavy Armour', zh: '重型护甲', kind: 'small', angleDeg: 138, radius: 495, stats: ['18% increased Armour'] },
+  { id: 7501, en: 'Brutal', zh: '凶残', kind: 'notable', angleDeg: 150, radius: 405, stats: ['30% increased Physical Damage', '+20 to Strength'], iconTag: 'melee' },
+  { id: 7502, en: 'Heavy Armour', zh: '全副武装', kind: 'small', angleDeg: 138, radius: 495, stats: ['18% increased Armour'] },
   { id: 7503, en: 'Titanic Might', zh: '泰坦神力', kind: 'notable', angleDeg: 136, radius: 585, stats: ['35% increased Melee Damage', '+45 to maximum Life', '30% increased Armour'], iconTag: 'melee' },
-  { id: 7504, en: 'Prism Guard', zh: '棱镜守卫', kind: 'notable', angleDeg: 164, radius: 495, stats: ['+14% to all Elemental Resistances', '+2% to maximum Fire Resistance', '+10% Chance to Block Attack Damage'], iconTag: 'res' },
-  { id: 7505, en: 'Resolute Technique', zh: '坚毅之心 (RT)', kind: 'keystone', angleDeg: 168, radius: 645, stats: ["Your Hits can't be Evaded", 'Never deal Critical Strikes'], iconTag: 'keystone' },
+  { id: 7504, en: 'Prism Guard', zh: '棱彩卫士', kind: 'notable', angleDeg: 164, radius: 495, stats: ['+14% to all Elemental Resistances', '+2% to maximum Fire Resistance', '+10% Chance to Block Attack Damage'], iconTag: 'res' },
+  { id: 7505, en: 'Resolute Technique', zh: '坚毅之心', kind: 'keystone', angleDeg: 168, radius: 645, stats: ["Your Hits can't be Evaded", 'Never deal Critical Strikes'], iconTag: 'keystone' },
 
   // Druid / Spirit Sector (210°): Spirit / Elemental / Mind over Matter
   { id: 7601, en: 'Harmonious Spirit', zh: '和谐精魂', kind: 'notable', angleDeg: 210, radius: 405, stats: ['+30 to Spirit', '20% increased Elemental Damage', '+10% to all Elemental Resistances'], iconTag: 'spirit' },
-  { id: 7602, en: 'Mind Over Matter', zh: '心灵升华 (MoM)', kind: 'keystone', angleDeg: 222, radius: 575, stats: ['30% of Damage is taken from Mana before Life', '+100 to maximum Mana', '25% increased maximum Mana'], iconTag: 'keystone' },
+  { id: 7602, en: 'Mind Over Matter', zh: '心灵升华', kind: 'keystone', angleDeg: 222, radius: 575, stats: ['30% of Damage is taken from Mana before Life', '+100 to maximum Mana', '25% increased maximum Mana'], iconTag: 'keystone' },
 ];
 
 const POE2_EDGES: Array<[number, number]> = [

@@ -162,11 +162,12 @@ describe('PoE 2 1.0.0.1 official content contract (gems, bases, runes, i18n)', (
 
   it('round-trips Cursed Blade and Hexed Blade without ambiguous Chinese aliases', () => {
     registerBaseItems(basesPayload);
-    for (const [en, zh] of [['Cursed Blade', '诅咒巨刃'], ['Hexed Blade', '诅咒之刃']]) {
+    for (const [en, zh] of [['Cursed Blade', '诅咒之刃'], ['Hexed Blade', '巫蛊之刃']]) {
       expect(basesPayload.bases[en!]!.zh).toBe(zh);
       expect(resolveBaseItemName(zh!, 'poe2')).toBe(en);
       expect(getBaseItemStats(resolveBaseItemName(zh!, 'poe2')!, 0, 'poe2')).toEqual(getBaseItemStats(en!, 0, 'poe2'));
     }
+    expect(resolveBaseItemName('诅咒巨刃', 'poe2')).toBe('Cursed Blade');
   });
 
   it('includes PoE 2 1.0 Swords, Daggers, and Trap Tools with 100% zh-CN coverage and slot equippability', () => {

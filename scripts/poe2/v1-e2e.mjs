@@ -202,6 +202,12 @@ export function poe2V1Definitions(adapter) {
       }
       const selectedTitles = await cdp.evaluate(`['class','ascendancy'].map(kind => document.querySelector('[data-testid="${prefix}-' + kind + '-select"]').innerText)`);
       if (locale !== 'en') for (const title of selectedTitles) assert.match(title, /[\u4e00-\u9fff]/, 'untranslated new class/ascendancy title');
+      if (locale === 'zh-CN') {
+        const officialNames = { Duelist: '决斗者', Shadow: '暗影', Knight: '骑士', Assassin: '刺客', Infiltrator: '潜行者' };
+        for (const [index, name] of [classId, ascendancy].entries()) {
+          assert.equal(selectedTitles[index].trim(), officialNames[name], `Wrong official CN title for ${name}`);
+        }
+      }
       await setMobileMenu(cdp, viewport, false);
       await wait(cdp, `${state}.build.classId === '${classId}' && ${state}.build.ascendancyId === '${ascendancy}' && ${ready}`, 'selected new class and ascendancy');
       assert.ok(await cdp.evaluate(`${persisted}.tree.allocatedNodeIds.includes(${classId === 'Duelist' ? 50986 : 44683})`), 'selected class did not seed its real start node');

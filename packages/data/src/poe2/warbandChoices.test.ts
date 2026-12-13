@@ -67,8 +67,8 @@ describe('official PoE 2 1.0 Warband choices', () => {
 
 describe('PoE 2 1.0 reviewed Chinese node displays', () => {
   it.each([
-    [64340, 'Shade Damage', '幻影伤害', '幻影傷害', '12% increased damage with Shades', '幻影造成的伤害提高 12%', '幻影造成的傷害增加 12%'],
-    [65349, 'Warband: Introduction', '战团：入门', '戰團：入門', 'Select a Warband to reveal new Passive Skills', '选择一个战团以揭示新的天赋技能', '選擇一個戰團以揭示新的天賦技能'],
+    [64340, 'Shade Damage', '幽影伤害', '幻影傷害', '12% increased damage with Shades', '幻影造成的伤害提高 12%', '幻影造成的傷害增加 12%'],
+    [65349, 'Warband: Introduction', '军团：入门', '戰團：入門', 'Select a Warband to reveal new Passive Skills', '选择一个战团以揭示新的天赋技能', '選擇一個戰團以揭示新的天賦技能'],
   ] as const)('renders exact EN/CN/TW names and stats for node %i', (id, en, cn, tw, statEn, statCn, statTw) => {
     const node = tree.nodes[id]!;
     expect(node.name.en).toBe(en);
@@ -98,7 +98,7 @@ describe('PoE 2 1.0 reviewed Chinese node displays', () => {
   });
 
   it('localizes all 12 Warband notables and the parent/option labels without code markup', () => {
-    expect(tree.nodes[635]!.name.zh).toBe('战争教诲');
+    expect(tree.nodes[635]!.name.zh).toBe('战争之课');
     expect(overlay.nodes[635]).toBe('戰爭教誨');
     expect(tree.nodes[635]!.variantEffects?.map(effect => effect.name.zh)).toEqual([
       '熔火之主的锻炉', '雪峰风暴', '风暴海洋的导体',

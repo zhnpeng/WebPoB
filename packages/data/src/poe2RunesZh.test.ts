@@ -1,14 +1,31 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { resolvePoe2RuneNameToEn } from './poe2RunesZh.js';
+import { POE2_RUNE_ZH_CN_NAMES, POE2_IDOL_ZH_TO_EN, resolvePoe2RuneNameToEn } from './poe2RunesZh.js';
+import { lookupBaseNameZh, resolveBaseItemName } from './baseItems.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const runesJsonPath = path.resolve(__dirname, '../../../apps/web/public/data/poe2-runes.json');
 // Load the UI reference only at test runtime, keeping it outside the data package build.
 const editorPath = path.resolve(__dirname, '../../../apps/web/src/utils/poe2/poe2RuneEditor.ts');
 const { getLocalizedPoe2RuneName } = await import(editorPath);
+
+describe('Tencent CN equipment labels before the base dataset loads', () => {
+  it.each([
+    ['Oracular Focus', '神谕法器'], ['Druidic Staff', '德鲁伊长杖'],
+    ['Garment', '华服装束'], ['Gilded Vestments', '鎏金长衣'],
+  ])('uses the official fallback for %s even when a legacy alias shares its label', (en, zh) => {
+    expect(lookupBaseNameZh(en!, 'poe2')).toBe(zh);
+  });
+  it.each([
+    ['玛格思法器', 'Oracular Focus'], ['鬼灵长杖', 'Druidic Staff'],
+    ['阿科扬战矛', 'Akoyan Spear'], ['阿寇亚战矛', 'Akoyan Spear'],
+  ])('keeps official and previous base alias %s available offline', (zh, en) => {
+    expect(resolveBaseItemName(zh!, 'poe2')).toBe(en);
+  });
+});
 
 describe('official 1.0 rune names', () => {
   const tw = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../apps/web/public/data/poe2-i18n-zh-TW.json'), 'utf8')).bases;
@@ -31,6 +48,34 @@ describe('official 1.0 rune names', () => {
 describe('full PoE 2 augment contract', () => {
   const names = Object.keys(JSON.parse(fs.readFileSync(runesJsonPath, 'utf8')).runes);
   it('covers all 319 canonical dataset entries', () => expect(names).toHaveLength(319));
+  it('preserves the existing Traditional Chinese display for all 319 augments', () => {
+    const traditional = Object.fromEntries([...names].sort().map(name => [name, getLocalizedPoe2RuneName(name, 'zh-TW')]));
+    expect(createHash('sha256').update(JSON.stringify(traditional)).digest('hex'))
+      .toBe('edd17088d5c2d165421f738e920aa69e3f6d86a8d88d38b169576b05d4c7558c');
+  });
+  it('pins all official Tencent CN labels and displays and reverse-parses every catalog entry', () => {
+    const official = Object.fromEntries(names.sort().map(name => [name, POE2_RUNE_ZH_CN_NAMES[name]]));
+    // Digest of the independently verified 1.0 Tencent CN catalog, sorted by English name.
+    expect(createHash('sha256').update(JSON.stringify(official)).digest('hex'))
+      .toBe('540281cfa3cc623042eed67d764c3307ca205feea405cb00653ca2079491a3d1');
+    for (const [name, zh] of Object.entries(official)) {
+      const canonical = name.replace('Mjolner', 'Mjölner').replace('Horns of Bynden', 'Horns of Brynden');
+      expect(getLocalizedPoe2RuneName(name, 'zh-CN'), name).toBe(zh);
+      expect(zh, name).not.toMatch(/\[[^\]]+\|[^\]]+\]/);
+      expect(resolvePoe2RuneNameToEn(zh!), name).toBe(canonical);
+      expect(POE2_IDOL_ZH_TO_EN[zh!], name).toBe(canonical);
+    }
+  });
+  it.each([
+    ['Adept Rune', '行家符文', '灵巧符文'],
+    ["Atziri's Soul Core of Alacrity", '阿兹里的敏捷灵核', '阿兹里的迅捷灵魂核心'],
+    ['Legacy of Ashrend', '拂烬之遗产', '传承·拂烬'],
+    ['Legacy of Mjölner', '沉默之雷之遗产', '传承·沉默之雷'],
+  ])('displays official %s and keeps its previous CN alias', (en, official, previous) => {
+    expect(getLocalizedPoe2RuneName(en!, 'zh-CN')).toBe(official);
+    expect(resolvePoe2RuneNameToEn(official!)).toBe(en);
+    expect(resolvePoe2RuneNameToEn(previous!)).toBe(en);
+  });
   it.each(names)('resolves CN, TW and English casing for %s', (name) => {
     const canonical = name.replace('Mjolner', 'Mjölner').replace('Horns of Bynden', 'Horns of Brynden');
     expect(resolvePoe2RuneNameToEn(getLocalizedPoe2RuneName(name, 'zh-CN'))).toBe(canonical);
@@ -138,7 +183,7 @@ describe('complete Legacy rune locale contract', () => {
       const canonical = en.replace('Mjolner', 'Mjölner').replace('Horns of Bynden', 'Horns of Brynden');
       for (const locale of ['zh-CN', 'zh-TW'] as const) {
         const label = lookupPoe2LegacyRuneName(en, locale)!;
-        expect(label, en).toMatch(locale === 'zh-CN' ? /^传承·/ : /^傳承．/);
+        expect(label, en).toMatch(locale === 'zh-CN' ? /之遗产$/ : /^傳承．/);
         expect(label, en).not.toMatch(/[A-Za-z]/);
         if (locale === 'zh-CN') expect(label, en).not.toMatch(/[薔鐘踐禍]/);
         if (locale === 'zh-TW') expect(label).toBe(official[en]);

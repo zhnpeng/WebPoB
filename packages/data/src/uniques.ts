@@ -69,6 +69,8 @@ const CURATED_UNIQUE_LOCALIZATIONS: Record<GameId, Readonly<Record<string, { zh:
     'from nothing': { zh: '无根之源', zhTw: '無中生有' },
     'prism of belief': { zh: '信念的棱镜', zhTw: '信仰稜鏡' },
     megalomaniac: { zh: '妄想症', zhTw: '妄想症' },
+    'flesh crucible': { zh: '血肉玄炉', zhTw: '血肉熔爐' },
+    'heart of the well': { zh: '泉井之心', zhTw: '深井之心' },
   },
 };
 
@@ -80,6 +82,15 @@ const LEGACY_UNIQUE_ZH_TO_EN: Record<GameId, Readonly<Record<string, string>>> =
     无中生有: 'From Nothing',
     从无到有: 'From Nothing',
     信念棱镜: 'Prism of Belief',
+    禁忌凝视: 'Forbidden Gaze',
+    禁忌凝視: 'Forbidden Gaze',
+    沙瀑面纱: 'Sandstorm Visage',
+    沙瀑面紗: 'Sandstorm Visage',
+    引导之掌: 'Guiding Palm',
+    引導之掌: 'Guiding Palm',
+    血肉熔炉: 'Flesh Crucible',
+    血肉熔爐: 'Flesh Crucible',
+    深井之心: 'Heart of the Well',
   },
 };
 

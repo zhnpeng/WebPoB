@@ -6,6 +6,9 @@ import {
   applyLocaleOverlayToTree,
   hydrateCompactTree,
   normalizeAscendancyTreeKey,
+  POE1_CLASSES,
+  POE2_CLASSES,
+  POE2_TREE,
   registerLocaleOverlay,
   resolveCanonicalPassiveNodeId,
   resolvePassiveNodeForClass,
@@ -21,6 +24,50 @@ const DATA_DIR = path.resolve(
 function loadJson<T>(filename: string): T {
   return JSON.parse(fs.readFileSync(path.join(DATA_DIR, filename), 'utf8')) as T;
 }
+
+describe('official PoE 2 1.0 Simplified Chinese names', () => {
+  it('uses the official names for revised keystones, passives, and class starts', () => {
+    const tree = hydrateCompactTree(loadJson<CompactTreePayload>('poe2-tree-1_0.json'));
+    for (const [id, zh] of [
+      [52, '狂热誓言'], [33369, '瓦尔冥约'], [33420, '特拉特斯匠心'],
+      [55208, '奥法箭术'], [59451, '枯萎崩解'], [143, '黑焰陈酿'],
+      [326, '节杖效果范围'], [44683, '行者 / 暗影'], [50986, '佣兵 / 决斗者'],
+    ] as const) {
+      expect(tree.nodes[id]?.name.zh, String(id)).toBe(zh);
+    }
+    for (const node of Object.values(tree.nodes)) {
+      expect(node.name.zh, String(node.id)).toMatch(/[\u3400-\u9fff]/);
+      expect(node.name.zh, String(node.id)).not.toMatch(/\[[^\]]*\|/);
+    }
+    expect(POE2_TREE.nodes[5200]?.name.zh).toBe('行者起点');
+    expect(POE2_TREE.nodes[7101]?.name.zh).toBe('原始力量');
+    expect(POE2_TREE.nodes[7505]?.name.zh).toBe('坚毅之心');
+  });
+
+  it('keeps the shipped and fallback class catalogs aligned with official CN names', () => {
+    const expected: Record<string, string> = {
+      Sorceress: '魔巫', Monk: '行者', Ranger: '游侠', Warrior: '战士',
+      Mercenary: '佣兵', Witch: '女巫', Huntress: '女猎手', Druid: '德鲁伊',
+      Duelist: '决斗者', Shadow: '暗影', Stormweaver: '风暴编织者',
+      Chronomancer: '塑时术师', 'Disciple of Varashta': '瓦拉煞的门徒',
+      'Martial Artist': '武圣', Invoker: '祈求者', 'Acolyte of Chayula': '夏乌拉追随者',
+      Deadeye: '锐眼', Pathfinder: '追猎者', Titan: '泰坦', Warbringer: '战争使者',
+      'Smith of Kitava': '奇塔弗匠师', Tactician: '战术家', Witchhunter: '猎巫人',
+      'Gemling Legionnaire': '古灵使徒斗士', Infernalist: '驱炎使', 'Blood Mage': '命源法师',
+      Lich: '巫妖', 'Abyssal Lich': '深渊巫妖', Amazon: '亚马逊',
+      'Spirit Walker': '灵魂行者', Ritualist: '仪祭师', Oracle: '神谕者', Shaman: '萨满',
+      'Master at Arms': '武器大师', Knight: '骑士', Assassin: '刺客', Infiltrator: '潜行者',
+    };
+    const shipped = loadJson<{ classes: typeof POE2_CLASSES }>('poe2-classes.json').classes;
+    for (const classes of [shipped, POE2_CLASSES]) {
+      const entries = classes.flatMap(cls => [cls, ...cls.ascendancies]);
+      expect(entries).toHaveLength(37);
+      expect(Object.fromEntries(entries.map(entry => [entry.id, entry.name.zh]))).toEqual(expected);
+    }
+    expect(POE1_CLASSES.find(cls => cls.id === 'Templar')?.name.zh).toBe('圣堂武僧');
+    expect(POE1_CLASSES.find(cls => cls.id === 'Shadow')?.name.zh).toBe('暗影刺客');
+  });
+});
 
 describe('PoE 2 switchable class-option shadow deduplication (Issues #4/#5)', () => {
   it('marks all same-coordinate class-option shadow nodes across PoE 2 0_1–0_5 with zero visible coordinate overlaps and keeps PoE 1 untouched', () => {

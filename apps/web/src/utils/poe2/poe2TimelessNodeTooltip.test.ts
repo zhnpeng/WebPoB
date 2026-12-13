@@ -106,7 +106,7 @@ describe('PoE 2 Timeless Jewel node tooltip annotations', () => {
     expect(ksAnn?.mode).toBe('replace');
     expect(ksAnn?.isKeystone).toBe(true);
     expect(ksAnn?.newNameEn).toBe('Sacrifice of Sight');
-    expect(ksAnn?.newNameZh).toBe('视野献祭');
+    expect(ksAnn?.newNameZh).toBe('视觉牺牲');
     expect(ksAnn?.statsZh?.length).toBeGreaterThan(0);
     for (const line of ksAnn!.statsZh!) {
       expect(line).toMatch(/[\u3400-\u9fff]/);
@@ -250,7 +250,7 @@ describe('PoE 2 Timeless Jewel node tooltip annotations', () => {
     // Active Weapon Set 2 -> active (keystone & unallocated target smalls annotated)
     build.activeWeaponSet = 2;
     const set2Anns = buildPoe2TimelessNodeAnnotations(build, poe2Tree);
-    expect(set2Anns.get(keystoneId)?.newNameZh).toBe('视野献祭');
+    expect(set2Anns.get(keystoneId)?.newNameZh).toBe('视觉牺牲');
     expect(set2Anns.get(smallId)?.statsZh).toContain('+5 贡品');
   });
 

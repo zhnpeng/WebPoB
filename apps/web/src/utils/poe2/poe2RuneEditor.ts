@@ -1,6 +1,6 @@
 import { isOffHandWeaponSlot, isMainHandWeaponSlot } from '@webpob/core';
 import type { EquipmentSlotId, Item, Locale, Poe2RunesDataset } from '@webpob/core';
-import { getBaseItemStats, getLocaleOverlay, getLocalizedBaseName, getLocalizedUniqueName, lookupPoe2LegacyRuneName, lookupUniqueNameZh, getPoe2RunesData, resolvePoe2RuneNameToEn } from '@webpob/data';
+import { getBaseItemStats, getLocaleOverlay, getLocalizedBaseName, getLocalizedUniqueName, lookupPoe2LegacyRuneName, POE2_RUNE_ZH_CN_NAMES, lookupUniqueNameZh, getPoe2RunesData, resolvePoe2RuneNameToEn } from '@webpob/data';
 import { localizeStatLine, normalizeStatLineToPoe2En, toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
 
 export type Poe2RuneCategory = 'weapon' | 'caster' | 'sceptre' | 'armour';
@@ -527,7 +527,7 @@ function legacyUniqueNames(name: string, locale: Locale): string[] {
       : getLocalizedUniqueName(alias, locale, game)));
 }
 
-function toZhCnRuneName(canonical: string): string {
+function toLegacyZhCnRuneName(canonical: string): string {
   canonical = normalizeLegacySpelling(canonical);
   const exact = SPECIAL_AUGMENT_ZH[canonical] ?? BASE_RUNE_ZH[canonical];
   if (exact) return exact;
@@ -629,6 +629,13 @@ function toZhCnRuneName(canonical: string): string {
   return canonical;
 }
 
+function toZhCnRuneName(canonical: string): string {
+  const name = normalizeLegacySpelling(canonical);
+  return Object.hasOwn(POE2_RUNE_ZH_CN_NAMES, name)
+    ? POE2_RUNE_ZH_CN_NAMES[name]!
+    : toLegacyZhCnRuneName(canonical);
+}
+
 export function getLocalizedPoe2RuneName(runeName: string, locale: Locale): string {
   const canonicalName = resolveCanonicalPoe2RuneName(runeName);
   if (locale === 'en') return canonicalName;
@@ -639,7 +646,7 @@ export function getLocalizedPoe2RuneName(runeName: string, locale: Locale): stri
       ?? lookupPoe2LegacyRuneName(canonicalName, 'zh-TW')
       ?? SPECIAL_AUGMENT_ZH_TW[normalizeLegacySpelling(canonicalName)]
       ?? (uniqueTw ? `傳承．${uniqueTw}` : undefined)
-      ?? toTraditionalZh(zhCn).replace(/远/g, '遠');
+      ?? toTraditionalZh(toLegacyZhCnRuneName(canonicalName)).replace(/远/g, '遠');
   }
   return zhCn;
 }
