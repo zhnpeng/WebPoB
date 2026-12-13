@@ -684,7 +684,7 @@ export function ConfigTab() {
         </section>
       )}
 
-      {(showPoe2V1Controls || isVisible('guardAmount')) && (
+      {(showPoe2V1Controls || isVisible('guardAmount') || isVisible('reservedNightguard')) && (
         <section className="pob-panel min-w-0 rounded-lg p-4 space-y-3 text-xs" data-testid="config-poe2-stances-resources">
           <h3 className="font-bold text-amber-300 border-b border-[#242a3c] pb-1.5 break-words">
             {uiText(locale, '姿态与战斗资源', 'Stance & Combat Resources', '姿態與戰鬥資源')}
@@ -704,6 +704,21 @@ export function ConfigTab() {
                     if (next > 0) rawInputs.guardAmount = next;
                     else delete rawInputs.guardAmount;
                     updateConfig({ guardAmount: next > 0 ? next : undefined, rawInputs });
+                  }}
+                  className="pob-input w-20 min-w-0 shrink-0 rounded px-2 py-1 text-center font-mono" />
+              </label>
+            )}
+            {isVisible('reservedNightguard') && (
+              <label className="flex min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 break-words">{uiText(locale, '已预留夜卫', 'Reserved Nightguard', '已預留夜衛')}</span>
+                <input type="number" min={0} step={1} data-testid="config-reserved-nightguard"
+                  value={cfg.reservedNightguard ?? (typeof raw.reservedNightguard === 'number' ? raw.reservedNightguard : typeof raw.reservedDarkness === 'number' ? raw.reservedDarkness : 0)}
+                  onChange={e => {
+                    const next = nonNegativeInteger(e.target.value);
+                    const rawInputs = { ...raw };
+                    delete rawInputs.reservedNightguard;
+                    delete rawInputs.reservedDarkness;
+                    updateConfig({ reservedNightguard: next, rawInputs });
                   }}
                   className="pob-input w-20 min-w-0 shrink-0 rounded px-2 py-1 text-center font-mono" />
               </label>

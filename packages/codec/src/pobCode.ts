@@ -788,6 +788,12 @@ export function buildToPobXml(build: Build): string {
     if (cfg.guardAmount > 0) setNum('guardAmount', cfg.guardAmount);
   }
 
+  if (cfg.reservedNightguard !== undefined) {
+    CANONICAL_CONFIG_KEYS.add('reservedNightguard');
+    CANONICAL_CONFIG_KEYS.add('reservedDarkness');
+    if (cfg.reservedNightguard > 0) setNum('reservedNightguard', cfg.reservedNightguard);
+  }
+
   // Generic pass-through for all non-canonical, non-internal PoB `<Input>` keys in `cfg.rawInputs`.
   if (cfg.rawInputs) {
     const hasNumericStationary =
@@ -2000,6 +2006,9 @@ export function xmlToBuild(xml: string): Build {
         banditFromConfig = attrs.string;
       }
     }
+    if (key === 'reservedNightguard' && attrs.number !== undefined && Number.isFinite(Number(attrs.number))) {
+      config.reservedNightguard = Math.max(0, Number(attrs.number));
+    }
     if (key === 'guardAmount' && attrs.number !== undefined && Number.isFinite(Number(attrs.number))) {
       config.guardAmount = Number(attrs.number);
     }
@@ -2133,6 +2142,13 @@ export function xmlToBuild(xml: string): Build {
         collectedCustomModInputs.push(decoded);
       }
     }
+  }
+  // Resolve the legacy alias after all inputs so the canonical key wins in either XML order.
+  if (game === 'poe2') {
+    if (config.reservedNightguard === undefined && typeof rawInputs.reservedDarkness === 'number') {
+      config.reservedNightguard = Math.max(0, rawInputs.reservedDarkness);
+    }
+    if (config.reservedNightguard !== undefined) delete rawInputs.reservedDarkness;
   }
   const customModifierBlocks = extractCustomModifierBlocks(activeConfigXml);
   const customModParts: string[] = [];

@@ -681,6 +681,18 @@ export function analyzeConfigRelevance(
   });
 
   pushControl({
+    id: 'reservedNightguard',
+    section: 'combat',
+    game: 'poe2',
+    labelEn: 'Reserved Nightguard',
+    labelZhCn: '已预留夜卫',
+    labelZhTw: '已預留夜衛',
+    keywords: ['nightguard', 'embrace the night', 'reservation', '夜卫', '夜衛'],
+    mechanicallyRelevant: /nightguard|embrace the night|夜卫|夜衛/.test(sig.corpus) || (calc?.defence?.nightguard ?? 0) > 0,
+    isCustomized: (cfg.reservedNightguard ?? (Number(raw.reservedNightguard ?? raw.reservedDarkness) || 0)) > 0,
+  });
+
+  pushControl({
     id: 'activeGuardSkill',
     section: 'combat',
     game: 'poe1',

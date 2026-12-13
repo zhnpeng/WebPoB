@@ -56,6 +56,9 @@ export function assembleCalcOutput(
     manaEval,
     spirit,
     spiritEval,
+    nightguardPool,
+    nightguardReserved,
+    nightguardUnreserved,
     armour,
     armourEval,
     evasion,
@@ -365,6 +368,18 @@ export function assembleCalcOutput(
       note: `Maximum of active sources; capped at 200% of maximum ${poe2Guard.capSource === 'life' ? 'Life' : 'Energy Shield'} (${poe2Guard.maxGuardCap}).`,
       noteZh: `取生效来源中的最大值；上限为最大${poe2Guard.capSource === 'life' ? '生命' : '能量护盾'}的 200%（${poe2Guard.maxGuardCap}）。`,
       noteZhTw: `取生效來源中的最大值；上限為最大${poe2Guard.capSource === 'life' ? '生命' : '能量護盾'}的 200%（${poe2Guard.maxGuardCap}）。`,
+    }] : []),
+    ...(nightguardPool > 0 ? [{
+      label: 'Nightguard', labelZh: '夜卫', labelZhTw: '夜衛', category: 'defence' as const,
+      base: nightguardPool, incPct: 0, moreMultiplier: 1, total: nightguardPool,
+      sources: [
+        { source: 'Base', type: 'BASE' as const, value: nightguardPool },
+        { source: `Config: ${nightguardReserved}`, type: 'FLAG' as const, value: nightguardReserved },
+        { source: `${nightguardPool} − ${nightguardReserved}`, type: 'FLAG' as const, value: nightguardUnreserved },
+      ],
+      note: `Total: ${nightguardPool}; reserved: ${nightguardReserved}; unreserved: ${nightguardUnreserved}. Only unreserved Nightguard can reserve whole hits.`,
+      noteZh: `总量：${nightguardPool}；已预留：${nightguardReserved}；未预留：${nightguardUnreserved}。仅未预留的夜卫可承受完整击中。`,
+      noteZhTw: `總量：${nightguardPool}；已預留：${nightguardReserved}；未預留：${nightguardUnreserved}。僅未預留的夜衛可承受完整擊中。`,
     }] : []),
     { label: 'Maximum Mana', labelZh: '最大魔力', labelZhTw: '最大魔力', category: 'defence', ...manaEval, total: mana },
     ...(ruleset.supportsSpirit

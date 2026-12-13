@@ -177,6 +177,12 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     tree, uniqueGearResult,
   } = input;
   if (build.game === 'poe2') {
+    const reservedNightguard = cfg.reservedNightguard ??
+      (typeof cfg.rawInputs?.reservedNightguard === 'number' ? cfg.rawInputs.reservedNightguard
+        : typeof cfg.rawInputs?.reservedDarkness === 'number' ? cfg.rawInputs.reservedDarkness : 0);
+    if (reservedNightguard > 0) {
+      db.addMod({ name: 'ReservedNightguard', type: 'BASE', value: Math.max(0, reservedNightguard), flags: 0, keywordFlags: 0, source: 'Config' });
+    }
     // PoB2 CalcTriggers defaults (Data.lua / CalcTriggers.lua).
     db.addMod({ name: 'DodgeRollDistance', type: 'BASE', value: 4.6, flags: 0, keywordFlags: 0, source: 'PoE2 default' });
     db.addMod({ name: 'DodgeRollTime', type: 'BASE', value: 1, flags: 0, keywordFlags: 0, source: 'PoE2 default' });
