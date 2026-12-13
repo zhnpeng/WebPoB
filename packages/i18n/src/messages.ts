@@ -870,6 +870,8 @@ export const SLOT_LABELS: Record<EquipmentSlotId, { en: string; zh: string; zhTw
   'Ring 1': { en: 'Ring 1', zh: '戒指 1', zhTw: '戒指 1' },
   'Ring 2': { en: 'Ring 2', zh: '戒指 2', zhTw: '戒指 2' },
   'Ring 3': { en: 'Ring 3', zh: '戒指 3', zhTw: '戒指 3' },
+  "Prospero's Coin 1": { en: "Prospero's Coin 1", zh: '普洛斯彼罗的硬币 1', zhTw: '普洛斯彼羅的硬幣 1' },
+  "Prospero's Coin 2": { en: "Prospero's Coin 2", zh: '普洛斯彼罗的硬币 2', zhTw: '普洛斯彼羅的硬幣 2' },
   Belt: { en: 'Belt', zh: '腰带', zhTw: '腰帶' },
   'Graft 1': { en: 'Graft 1', zh: '嫁接肢体 1', zhTw: '嫁接肢體 1' },
   'Graft 2': { en: 'Graft 2', zh: '嫁接肢体 2', zhTw: '嫁接肢體 2' },

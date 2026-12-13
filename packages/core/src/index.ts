@@ -2,4 +2,5 @@ export * from './types.js';
 export * from './itemContract.js';
 export * from './passiveAllocationOrder.js';
 export * from './weaponSets.js';
+export * from './prosperosCoins.js';
 
