@@ -225,6 +225,11 @@ describe('optional catalog and shared sheet lifecycle', () => {
 });
 
 describe('fallback silhouettes', () => {
+  it('uses an accessory silhouette for Coin slots and base names', () => {
+    expect(inferItemSilhouetteCategory(null, "Prospero's Coin 1")).toBe('ring');
+    expect(inferItemSilhouetteCategory(null, "Prospero's Coin 2")).toBe('ring');
+    expect(inferItemSilhouetteCategory({ baseName: "Prospero's Coin", slotType: 'Any' })).toBe('ring');
+  });
   it('honors the weapon slot for PoE 2 Talisman weapons', () => {
     expect(inferItemSilhouetteCategory({ baseName: 'Sacrificial Talisman', slotType: 'Weapon 1' })).toBe('weapon');
   });

@@ -50,6 +50,12 @@ describe('groupEquipmentSlots', () => {
     expect(groupEquipmentSlots(['Helmet'])).toEqual([{ id: 'armour', slots: ['Helmet'] }]);
   });
 
+  it('groups both optional Coins as accessories in stable order', () => {
+    expect(groupEquipmentSlots(["Prospero's Coin 2", 'Belt', "Prospero's Coin 1"])).toEqual([
+      { id: 'accessories', slots: ['Belt', "Prospero's Coin 1", "Prospero's Coin 2"] },
+    ]);
+  });
+
   it('preserves future slots in accessories and deduplicates repeated slot identifiers', () => {
     const futureSlot = 'Future Relic' as EquipmentSlotId;
     expect(groupEquipmentSlots([futureSlot, 'Flask 1', 'Belt', futureSlot, 'Belt'])).toEqual([
@@ -79,6 +85,7 @@ describe('isCraftableEquipmentSlot', () => {
   const craftable: EquipmentSlotId[] = [
     'Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap',
     'Helmet', 'Body Armour', 'Gloves', 'Boots', 'Amulet', 'Ring 1', 'Ring 2', 'Ring 3', 'Belt',
+    "Prospero's Coin 1", "Prospero's Coin 2",
   ];
   const other: EquipmentSlotId[] = [
     'Flask 1', 'Flask 2', 'Flask 3', 'Flask 4', 'Flask 5',

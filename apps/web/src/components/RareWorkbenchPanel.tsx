@@ -217,9 +217,11 @@ export function RareWorkbenchPanel({
             Boolean(draft.sourceCorrupted))
           ? draft.preservedImplicits
           : undefined,
+        selectedSlot,
       ),
     [
       effectiveBase?.entry,
+      selectedSlot,
       draft.sourceItemName,
       draft.preservedImplicits,
       draft.corruptedImplicit,

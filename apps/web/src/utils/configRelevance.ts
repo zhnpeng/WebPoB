@@ -666,6 +666,18 @@ export function analyzeConfigRelevance(
   });
 
   pushControl({
+    id: 'guardAmount',
+    section: 'combat',
+    game: 'poe2',
+    labelEn: 'Guard',
+    labelZhCn: '护卫',
+    labelZhTw: '防衛',
+    keywords: ['guard', '护卫', '防衛'],
+    mechanicallyRelevant: /\bguard\b|护卫|防衛/.test(sig.corpus) || (calc?.defence.guard ?? 0) > 0,
+    isCustomized: (cfg.guardAmount ?? (typeof raw.guardAmount === 'number' ? raw.guardAmount : 0)) > 0,
+  });
+
+  pushControl({
     id: 'activeGuardSkill',
     section: 'combat',
     game: 'poe1',

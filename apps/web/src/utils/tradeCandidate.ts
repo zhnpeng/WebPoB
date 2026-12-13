@@ -77,7 +77,7 @@ export function candidateFitsSlot(item: Item, base: BaseItemStatsEntry | undefin
   if (base) return false;
   // Clipboard contracts may predate loaded official bases. Use the actual item
   // classification, retaining ring/flask/charm and alternate weapon-set families.
-  const family = (value: string) => getBaseWeaponSlotName(value).replace(/^(Ring|Flask|Charm) \d$/, '$1');
+  const family = (value: string) => getBaseWeaponSlotName(value).replace(/^(Ring|Flask|Charm|Prospero's Coin) \d$/, '$1');
   if (slot.startsWith('Weapon')) {
     if (offhand) return slot.startsWith('Weapon 2');
     if (!item.weaponStats) return false;

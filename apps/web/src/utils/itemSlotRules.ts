@@ -1,6 +1,7 @@
 import { isOffHandWeaponSlot, getWeaponSetNodeIds, getWeaponSetForSlot, getWeaponSlotsForSet, isSlotActiveForWeaponSet, POE2_WEAPON_SET_3_SLOTS, getCleanItemModLines, type Build, type EquipmentSlotId, type Item, type Locale, type PassiveNode } from '@webpob/core';
 import { getRuleset, getTreeForGame } from '@webpob/data';
 import { normalizeStatLineToPoe2En, uiText } from '@webpob/i18n';
+import { hasProsperosBladeUnlock, POE2_PROSPERO_COIN_SLOTS } from '@webpob/core';
 
 const TWO_HANDED_IN_ONE_HAND_MOD_RE =
   /You can wield Two-Handed Axes, Maces and Swords in one hand|可以[单單]手[装裝][备備][双雙]手斧、[双雙]手[锤錘]和[双雙]手[剑劍]/i;
@@ -20,7 +21,7 @@ function getActiveEquippedItems(build: Build): Array<{ slot: EquipmentSlotId; it
   const result: Array<{ slot: EquipmentSlotId; item: Item }> = [];
   const ruleset = getRuleset(build.game);
 
-  for (const slot of new Set([...ruleset.equipmentSlots, ...(build.game === 'poe2' ? POE2_WEAPON_SET_3_SLOTS : [])])) {
+  for (const slot of new Set([...ruleset.equipmentSlots, ...(build.game === 'poe2' ? POE2_WEAPON_SET_3_SLOTS : []), ...(hasProsperosBladeUnlock(build) ? POE2_PROSPERO_COIN_SLOTS : [])])) {
     if (build.game === 'poe2' && !isSlotActiveForWeaponSet(slot, build.activeWeaponSet)) continue;
 
     const itemId = build.equipped[slot];

@@ -684,12 +684,30 @@ export function ConfigTab() {
         </section>
       )}
 
-      {showPoe2V1Controls && (
+      {(showPoe2V1Controls || isVisible('guardAmount')) && (
         <section className="pob-panel min-w-0 rounded-lg p-4 space-y-3 text-xs" data-testid="config-poe2-stances-resources">
           <h3 className="font-bold text-amber-300 border-b border-[#242a3c] pb-1.5 break-words">
             {uiText(locale, '姿态与战斗资源', 'Stance & Combat Resources', '姿態與戰鬥資源')}
           </h3>
           <div className="grid min-w-0 grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-5 gap-y-3">
+            {isVisible('guardAmount') && (
+              <label className="flex min-w-0 items-center justify-between gap-2" title={uiText(locale,
+                '护卫在能量护盾与生命之前吸收击中伤害；填入当前护卫数值（上限为最大生命或能量护盾的 200%）。',
+                'Guard absorbs damage from Hits before your Energy Shield and Life. Enter the amount of your current Guard buff.',
+                '防衛在能量護盾與生命之前吸收擊中傷害；填入當前防衛數值（上限為最大生命或能量護盾的 200%）。')}>
+                <span className="min-w-0 break-words">{uiText(locale, '护卫', 'Guard', '防衛')}</span>
+                <input type="number" min={0} step={1} data-testid="config-guardAmount"
+                  value={cfg.guardAmount ?? (typeof raw.guardAmount === 'number' ? raw.guardAmount : 0)}
+                  onChange={e => {
+                    const next = nonNegativeInteger(e.target.value);
+                    const rawInputs = { ...raw };
+                    if (next > 0) rawInputs.guardAmount = next;
+                    else delete rawInputs.guardAmount;
+                    updateConfig({ guardAmount: next > 0 ? next : undefined, rawInputs });
+                  }}
+                  className="pob-input w-20 min-w-0 shrink-0 rounded px-2 py-1 text-center font-mono" />
+              </label>
+            )}
             {visiblePoe2Controls.has('stance') && (
               <label className="flex min-w-0 items-center justify-between gap-2">
                 <span className="min-w-0 break-words">{uiText(locale, poe2StanceLabel[1], poe2StanceLabel[2], poe2StanceLabel[3])}</span>
