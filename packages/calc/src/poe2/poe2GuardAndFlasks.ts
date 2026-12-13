@@ -69,13 +69,15 @@ export function evaluatePoe2Guard(build: Build, db: ModDB, life: number, energyS
   if (!db.flag('FlasksDoNotApplyToPlayer')) {
     for (let i = 1; i <= 5; i++) {
       const slot = `Flask ${i}` as EquipmentSlotId;
-      if (build.activeFlaskSlots?.[slot] !== true) continue;
       const itemId = build.equipped[slot];
       const item = itemId ? build.items[itemId] : undefined;
       if (!item) continue;
       const resource = `${item.baseName} ${item.name}`.match(/\b(Life|Mana) Flask\b/i)?.[1];
       if (!resource) continue;
       const kind = resource.toLowerCase() === 'life' ? 'Life' : 'Mana';
+      const constantLifeFlask = kind === 'Life' && item.rarity !== 'UNIQUE' && db.flag('NonUniqueLifeFlasksConstant');
+      if (kind === 'Life' && db.flag('CannotUseLifeFlasks') && !constantLifeFlask) continue;
+      if (!constantLifeFlask && build.activeFlaskSlots?.[slot] !== true) continue;
       if (kind === 'Life' && db.flag(['CannotRecoverLifeOutsideLeech', 'CannotRecoverLifeOtherThanLeech', 'VaalPact'])) continue;
       const statName = `GuardFrom${kind}FlaskRecovery`;
       let maxPercent = 0;

@@ -119,6 +119,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     classDef,
   } = input;
   const equippedItems = getActiveEquippedItems(build);
+  const armourMovementPenalties: Mod[] = [];
   const earlyCustomModLines = build.game === 'poe2' && cfg.customMods
     ? cfg.customMods.split(/\r?\n/).map(line => normalizeStatLineToPoe2En(line).replace(/\{[^}]*\}/g, '').trim()).filter(Boolean)
     : [];
@@ -460,8 +461,8 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       const ignoresPenalty = allAllocatedNodeDefs.some(node =>
         node.name.en === 'Art of the Gladiator' ||
         (node.stats ?? []).some(line => /ignore all movement penalties from armour/i.test(line)));
-      if (!ignoresPenalty && !db.flag('NoMoveSpeedPenalty')) {
-        db.addMod({ name: 'MovementSpeed', type: build.game === 'poe2' ? 'BASE' : 'INC',
+      if (!ignoresPenalty) {
+        armourMovementPenalties.push({ name: 'MovementSpeed', type: build.game === 'poe2' ? 'BASE' : 'INC',
           value: heavy ? -5 : -3, flags: 0, keywordFlags: 0, source: `${src} (Movement Penalty)`,
           condition: { type: 'Condition', var: 'IgnoreMovementPenalties', neg: true } });
       }
@@ -1303,6 +1304,10 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
         db.addMod({ name: 'EnergyShield', type: 'INC', value: v, flags: 0, keywordFlags: 0, source: 'Custom Modifiers' });
       }
     }
+  }
+  // Immunity may come from the penalised item itself or a later equipment slot.
+  if (!db.flag('NoMoveSpeedPenalty') && !db.flag('NoArmourMovePenalty')) {
+    db.addMods(armourMovementPenalties);
   }
   return {
     nonFlaskEquippedForUniques, necromanticAegisMods, flaskEval, bodyArmourEquipped,
