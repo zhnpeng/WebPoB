@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { normalizeStatLineToEn, toSimplifiedZh } from '@webpob/i18n';
 import { formatItemToPobText, parseItemText } from '../itemParser.js';
 
@@ -184,7 +186,14 @@ describe('PoE 2 game clipboard modifier sections (PoB2 #2675)', () => {
     expect(again.explicits).toEqual(item.explicits);
   });
 
-  it.each(['Chaos Inoculation', 'Iron Reflexes', 'Soul Eater'])('preserves text-only mechanic section "%s" in normal and advanced PoE 2 clipboard copies', (mechanic) => {
+  it.each([
+    'Chaos Inoculation',
+    'Iron Reflexes',
+    'Soul Eater',
+    'Knockback direction is reversed',
+    'Flammability Magnitude is doubled',
+    'Presence Radius is doubled',
+  ])('preserves text-only modifier section "%s" in normal and advanced PoE 2 clipboard copies', (mechanic) => {
     const normalText = [
       'Item Class: Helmets\nRarity: Unique\nSynthetic Item\nIron Hat',
       'Grants Skill: Level 1 Discipline',
@@ -227,5 +236,33 @@ describe('PoE 2 game clipboard modifier sections (PoB2 #2675)', () => {
     ].join('\n--------\n'), 'zh-flavour', 'poe2')!;
     expect(zhItem.explicits.some(l => /Chaos Inoculation|异灵之体/i.test(l))).toBe(true);
     expect(zhItem.explicits.join('\n')).not.toContain('天穹崩落');
+  });
+
+  it('never misclassifies any non-numeric PoE 2 unique catalog modifier as trailing flavour', () => {
+    const uniques = JSON.parse(
+      readFileSync(fileURLToPath(new URL('../../../../apps/web/public/data/poe2-uniques.json', import.meta.url)), 'utf8'),
+    ) as { uniques: Array<{ i?: string[]; e?: string[]; variants?: Array<{ i?: string[]; e?: string[] }> }> };
+    const nonNumericMods = new Set<string>();
+    for (const entry of uniques.uniques) {
+      for (const line of [...(entry.i ?? []), ...(entry.e ?? [])]) {
+        if (line && !/[\d%+]/.test(line) && !/^(?:Grants Skill|Socketed|Radius):/i.test(line)) nonNumericMods.add(line);
+      }
+      for (const variant of entry.variants ?? []) {
+        for (const line of [...(variant.i ?? []), ...(variant.e ?? [])]) {
+          if (line && !/[\d%+]/.test(line) && !/^(?:Grants Skill|Socketed|Radius):/i.test(line)) nonNumericMods.add(line);
+        }
+      }
+    }
+    expect(nonNumericMods.size).toBeGreaterThan(200);
+    for (const mod of nonNumericMods) {
+      const text = [
+        'Item Class: Helmets\nRarity: Unique\nSynthetic Item\nIron Hat',
+        'Grants Skill: Level 1 Discipline',
+        '+30 to maximum Life',
+        mod,
+      ].join('\n--------\n');
+      const parsed = parseItemText(text, 'catalog-guard', 'poe2')!;
+      expect(parsed.explicits.length, `modifier lost as flavour: ${mod}`).toBeGreaterThanOrEqual(2);
+    }
   });
 });

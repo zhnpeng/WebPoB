@@ -21,33 +21,22 @@ const UNSCALABLE_VALUE_SUFFIX = /\s*[—–]\s*(?:Unscalable Value|无法缩放�
 const GRANTED_SKILL_LINE = /^(?:Grants\s+Skill|获得技能|獲得技能|赋予技能|賦予技能)\s*[:：]/i;
 const ADVANCED_MOD_HEADER_LINE = /^\{\s*(?:Prefix|Suffix|Unique|Implicit|Explicit|Crafted|Fractured|Desecrated|Corrupted|Enchant|Mutated|Vaal|Runic|Rune|Master)\b/i;
 const MODIFIER_LINE_SIGNAL = /[\d%+]|\b(?:You|Your|Grants?|Gain|Cannot|Can|Skills?|Hits?|Damage|Converts?|Socketed|Allocates|Has|Have|Counts|Always|Never|Immune|Unaffected|Enemies|Allies|Minions?|Companions?|Nearby|While|When|Adds?|Deals?|Inflict|Trigger|Spells?|Attacks?|Projectiles?|Critical|Armour|Evasion|Energy Shield|Life|Mana|Spirit|Resistances?|Ailments?|Curses?|Flasks?|Charms?|Charges?|Block|Dodge|Stun|Freeze|Chill|Shock|Ignite|Bleed|Poison|Wither|Lucky|Unlucky)\b|技能|伤害|傷害|获得|獲得|无法|無法|不能|可以|抗性|生命|魔力|精魂|护盾|護盾|护甲|護甲|闪避|閃避|暴击|暴擊/i;
-const SHORT_TITLE_CASE_MECHANIC = /^[A-Z][A-Za-z'-]*(?:\s+(?:of|the|over|and|in|to|on|at|for|by|[A-Z][A-Za-z'-]*)){0,3}$/;
-const SHORT_CJK_MECHANIC = /^[\u4e00-\u9fff]{2,6}$/;
-const FLAVOUR_PROSE_PUNCTUATION = /[.,;!?…—"'。，；！？「」『』《》]/;
+const FLAVOUR_SENTENCE_PUNCTUATION = /[.!?…—"”「」『』。！？]/;
+const EXPLICIT_FLAVOUR_PLACEHOLDER = /\bflavou?r\s+text\b/i;
 
 // Clipboard flavour has no marker of its own. Only discard a positively identified
 // trailing prose section after explicits have started, never sections carrying
-// advanced-copy modifier headers or short text-only keystone/mechanic names.
+// advanced-copy modifier headers or unpunctuated modifier/keystone text.
 function isTrailingClipboardFlavourSection(
   section: readonly string[],
   hasAdvancedModHeader: boolean,
 ): boolean {
   if (hasAdvancedModHeader || section.length === 0) return false;
   if (section.some(line => MODIFIER_LINE_SIGNAL.test(line))) return false;
-  if (section.every(line => SHORT_TITLE_CASE_MECHANIC.test(line.trim()) || SHORT_CJK_MECHANIC.test(line.trim()))) {
-    return false;
-  }
-  return (
-    section.length >= 2 ||
-    section.some((line) => {
-      const trimmed = line.trim();
-      if (FLAVOUR_PROSE_PUNCTUATION.test(trimmed)) return true;
-      const words = trimmed.split(/\s+/).filter(Boolean);
-      if (words.length >= 4 && words.some((w) => /^[a-z]{2,}$/.test(w))) return true;
-      const cjkCount = (trimmed.match(/[\u4e00-\u9fff]/g) ?? []).length;
-      return cjkCount >= 8;
-    })
-  );
+  return section.some((line) => {
+    const trimmed = line.trim();
+    return FLAVOUR_SENTENCE_PUNCTUATION.test(trimmed) || EXPLICIT_FLAVOUR_PLACEHOLDER.test(trimmed);
+  });
 }
 
 /** Recover a bounded multiset of augments from the totals on a game clipboard item. */
