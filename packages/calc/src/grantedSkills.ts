@@ -6,7 +6,7 @@ import { hasPoe2ProsperosCoins } from './poe2/prosperosCoins.js';
  */
 
 import { hasPoe2AdditionalWeaponSet } from './poe2/weaponSets.js';
-import { isProsperoCoinSlot, getAllWeaponSetNodeIds, getWeaponSetNodeIds, isSlotActiveForWeaponSet, getWeaponSetForSlot, ALL_WEAPON_SETS } from '@webpob/core';
+import { isVariantActiveForItem, isProsperoCoinSlot, getAllWeaponSetNodeIds, getWeaponSetNodeIds, isSlotActiveForWeaponSet, getWeaponSetForSlot, ALL_WEAPON_SETS } from '@webpob/core';
 import type { Build, EquipmentSlotId, GemDefinition, LocalizedText, SkillGroup, WeaponSetId } from '@webpob/core';
 import { areNodeUnlockConstraintsMet, getSelectedPassiveVariantEffect, resolvePassiveUnlockSet, getBaseItemStats, getGemsForGame, getTreeForGame, resolveGemFromPobRef, resolveCanonicalPassiveNodeId, resolvePassiveNodeForClass } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
@@ -149,6 +149,22 @@ export function discoverGrantedSkills(
   }
   const candidates: GrantedSkillCandidate[] = [];
   const seenKeys = new Set<string>();
+  const thirdSetUnlocked = build.activeWeaponSet === 3 || hasPoe2AdditionalWeaponSet(build);
+  const activeItemLines = (item: Build['items'][string]) => [...item.implicits, ...item.explicits]
+    .flatMap(line => line.replace(/\\n/g, '\n').split(/\r?\n/))
+    .filter(line => isVariantActiveForItem(line, item.selectedVariant ?? item.variant));
+  const shieldSkillsDisabledSets = new Set<WeaponSetId>();
+  if (build.game === 'poe2') {
+    for (const [slot, itemId] of Object.entries(build.equipped)) {
+      const item = itemId ? build.items[itemId] : undefined;
+      if (!item || (getWeaponSetForSlot(slot) === 3 && !thirdSetUnlocked)) continue;
+      if (isProsperoCoinSlot(slot) && !hasPoe2ProsperosCoins(build)) continue;
+      if ((slot.startsWith('Flask ') || slot.startsWith('Charm ')) && !build.activeFlaskSlots?.[slot as EquipmentSlotId]) continue;
+      if (!activeItemLines(item).some(line => /^Cannot use Shield Skills$/i.test(cleanLine(line)))) continue;
+      const slotSet = getWeaponSetForSlot(slot);
+      for (const set of slotSet === null ? ALL_WEAPON_SETS : [slotSet]) shieldSkillsDisabledSets.add(set);
+    }
+  }
 
   const findExistingGroupId = (
     sourceTag: string,
@@ -196,6 +212,14 @@ export function discoverGrantedSkills(
         if (build.tree.weaponSet2NodeIds?.includes(sourceNodeId)) weaponSets.push(2);
         if (build.tree.weaponSet3NodeIds?.includes(sourceNodeId)) weaponSets.push(3);
       }
+      // Parry requires a Buckler rather than RequiresShield in PoB2's skill types.
+      const isShieldSkill = /^(?:Raise Shield|Parry|Shield Charge|Resonating Shield|Magma Barrier|Shield Wall)$/i.test(skillNameRaw) ||
+        gem?.skillTypes?.some(type => /^(?:Shield|RequiresShield|RequiresBuckler)$/i.test(type)) ||
+        gem?.tags.some(tag => /^shield$/i.test(tag));
+      if (isShieldSkill) {
+        weaponSets = weaponSets.filter(set => !shieldSkillsDisabledSets.has(set));
+        if (!weaponSets.length || (!includeInactive && !weaponSets.includes(build.activeWeaponSet))) return;
+      }
     }
     candidates.push({
       key,
@@ -213,8 +237,6 @@ export function discoverGrantedSkills(
     });
   };
 
-  const thirdSetUnlocked = build.activeWeaponSet === 3 || hasPoe2AdditionalWeaponSet(build);
-
   // 1. Equipped items (respecting active Weapon Set & active Flask/Charm toggles unless includeInactive)
   for (const [rawSlot, itemId] of Object.entries(build.equipped)) {
     if (!itemId) continue;
@@ -229,7 +251,7 @@ export function discoverGrantedSkills(
     if (!item) continue;
 
     const itemName = item.name || item.baseName;
-    const lines = [...item.implicits, ...item.explicits].flatMap((l) => l.replace(/\\n/g, '\n').split(/\r?\n/));
+    const lines = activeItemLines(item);
     if (build.game === 'poe2') {
       // Innate base skills survive replaced/corrupted implicits and may be absent in legacy imports.
       // Process the item's own lines first so their explicit skill levels win deduplication.

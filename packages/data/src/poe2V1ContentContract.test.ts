@@ -180,7 +180,7 @@ describe('PoE 2 1.0.0.1 official content contract (gems, bases, runes, i18n)', (
       ['Claymore', 'Two Hand Sword', 'Weapon 1'],
       ['Twilight Longsword', 'Two Hand Sword', 'Weapon 1'],
       ['Basket Trap', 'Trap', 'Weapon 1'],
-      ['Bladed Trap', 'Trap', 'Weapon 2'],
+      ['Bladed Trap', 'Trap', 'Weapon 1'],
     ];
 
     for (const [baseName, expectedType, slot] of checks) {
@@ -195,6 +195,9 @@ describe('PoE 2 1.0.0.1 official content contract (gems, bases, runes, i18n)', (
     // Two-handed swords must not equip in offhand Weapon 2
     const claymore = getBaseItemStats('Claymore', 0, 'poe2')!;
     expect(baseMatchesEquipmentSlot('Weapon 2', claymore, 'poe2', 'Claymore')).toBe(false);
+    for (const name of ['Basket Trap', 'Bladed Trap']) {
+      expect(baseMatchesEquipmentSlot('Weapon 2', getBaseItemStats(name, 0, 'poe2')!, 'poe2', name)).toBe(false);
+    }
   });
 
   it('includes PoE 2 1.0 Runes and Legacy Soul Cores with rendered English lines and TW overlay', () => {

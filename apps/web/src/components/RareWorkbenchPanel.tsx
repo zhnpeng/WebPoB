@@ -201,6 +201,13 @@ export function RareWorkbenchPanel({
     () => extractBaseImplicitVariants(effectiveBase?.entry?.implicit).variants,
     [effectiveBase?.entry?.implicit],
   );
+  const implicitSkillRange = useMemo(() => {
+    const { staticLines, variants } = extractBaseImplicitVariants(effectiveBase?.entry?.implicit);
+    const selected = variants.find(option => option.variantIndex === draft.selectedImplicitVariant) ?? variants[0];
+    const range = [...staticLines, selected?.rawLine ?? ''].join('\n')
+      .match(/Grants Skill:\s*Level\s*\((\d+)\s*-\s*(\d+)\)/i);
+    return range ? { min: Number(range[1]), max: Number(range[2]) } : undefined;
+  }, [effectiveBase?.entry?.implicit, draft.selectedImplicitVariant]);
   const localizedImplicitSkill = (option: BaseImplicitVariantOption) => {
     const gem = option.skillName
       ? getGemsForGame('poe2').find((candidate) => candidate.name.en.toLowerCase() === option.skillName!.toLowerCase())
@@ -1289,8 +1296,9 @@ export function RareWorkbenchPanel({
               </div>
             )}
           </div>
-          {implicitVariantOptions.length > 1 && (
+          {(implicitVariantOptions.length > 1 || implicitSkillRange) && (
             <div className="flex flex-wrap items-center gap-2 rounded border border-sky-500/25 bg-[#0d1523] p-2 min-w-0 max-w-full">
+              {implicitVariantOptions.length > 1 && (<>
               <label className="text-sky-200 text-[11px] shrink-0" htmlFor="workbench-implicit-variant-select">
                 {text('灵体技能 / 基底变体', 'Spirit Skill / Base Variant', '靈體技能 / 基底變體')}
               </label>
@@ -1307,19 +1315,22 @@ export function RareWorkbenchPanel({
                   </option>
                 ))}
               </select>
+              </>)}
+              {implicitSkillRange && (
               <label className="flex items-center gap-1.5 text-zinc-400 shrink-0" htmlFor="workbench-implicit-skill-level">
-                {text('等级', 'Level', '等級')}
+                {text('技能等级', 'Skill Level', '技能等級')}
                 <input
                   id="workbench-implicit-skill-level"
                   data-testid="workbench-implicit-skill-level"
                   type="number"
-                  min={1}
-                  max={20}
+                  min={implicitSkillRange.min}
+                  max={implicitSkillRange.max}
                   value={draft.implicitSkillLevel ?? 20}
                   className={`${inputClass} w-14 !px-1`}
-                  onChange={(event) => setDraft((previous) => ({ ...previous, implicitSkillLevel: Math.max(1, Math.min(20, Number(event.target.value) || 1)) }))}
+                  onChange={(event) => setDraft((previous) => ({ ...previous, implicitSkillLevel: Math.max(implicitSkillRange.min, Math.min(implicitSkillRange.max, Number(event.target.value) || implicitSkillRange.min)) }))}
                 />
               </label>
+              )}
             </div>
           )}
           {showCatalyst && (

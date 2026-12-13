@@ -229,6 +229,10 @@ function scopedPoe2Clause(line: string, source: string, tag: ModTag, keywordFlag
 }
 
 export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
+  {
+    pattern: /^Cannot use Shield Skills$/i,
+    build: (_m, source) => [mkMod('CannotUseShieldSkills', 'FLAG', true, source)],
+  },
   // Sync #37: retain the 1.0 skill scopes, distance gates and total scaling caps.
   {
     pattern: /^(\d+)% increased Melee Damage with Hits on targets within (\d+) ?metres?$/i,

@@ -1,4 +1,4 @@
-import type { EquipmentSlotId, GameId, Item } from '@webpob/core';
+import { isVariantActiveForItem, stripItemModTags, type EquipmentSlotId, type GameId, type Item } from '@webpob/core';
 import { toTraditionalZh } from '@webpob/i18n';
 import { getBaseItemStats, resolveBaseItemName } from './baseItems.js';
 import { applyLocaleOverlayToUniques, getLocaleOverlay } from './localeOverlay.js';
@@ -282,6 +282,20 @@ export function instantiateUniqueItem(
   const implicits = (matchedVariant?.i ?? entry.i ?? []).filter(isUniqueModifier);
   const explicits = (matchedVariant?.e ?? entry.e ?? []).filter(isUniqueModifier);
   const base = getBaseItemStats(entry.b, 0, game);
+  if (game === 'poe2' && base && (base.weapon || /Shield|Buckler|Targe|Defender/i.test(base.itemType ?? ''))) {
+    // Uniques inherit innate weapon/shield skills even when their catalog or variant omits them.
+    const skillKey = (line: string) => stripItemModTags(line).replace(/^Grants Skill:\s*(?:Level\s+(?:\d+|\(\d+-\d+\))\s+)?/i, '').trim().toLowerCase();
+    const existing = new Set(implicits.flatMap(line => line.split(/\\n|\r?\n/))
+      .filter(line => /^Grants Skill:/i.test(stripItemModTags(line))).map(skillKey));
+    const activeVariant = matchedVariant ? entry.variants!.indexOf(matchedVariant) + 1 : undefined;
+    for (const line of base.implicit?.split(/\\n|\r?\n/) ?? []) {
+      if (!isVariantActiveForItem(line, activeVariant)) continue;
+      const clean = stripItemModTags(line);
+      if (!/^Grants Skill:/i.test(clean) || existing.has(skillKey(clean))) continue;
+      implicits.push(clean);
+      existing.add(skillKey(clean));
+    }
+  }
   const rawMetaLines: string[] = [];
   if (typeof entry.sk === 'string' && entry.sk.trim().length > 0) {
     rawMetaLines.push(`Sockets: ${entry.sk.trim()}`);
