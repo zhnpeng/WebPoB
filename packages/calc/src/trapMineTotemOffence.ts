@@ -1359,7 +1359,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     speedInc: hollowFormMeta ? hollowFormMeta.speedInc : speedInc,
     hitRateIncPct: hollowFormMeta ? 0 : specialSkillDmg.hitRateIncPct,
     speedMore: hollowFormMeta ? hollowFormMeta.speedMore : speedMore,
-    hitRateMoreMult: hollowFormMeta || isPoe2Flicker ? 1 : specialSkillDmg.hitRateMoreMult,
+    hitRateMoreMult: hollowFormMeta ? 1 : isPoe2Flicker ? flickerSeqSpeedMult : specialSkillDmg.hitRateMoreMult,
     ...(dualWieldPerHand ? { dualWieldPerHand } : {}),
     ...(mineThrowCount > 1 ? { mineThrowCount, mineThrowRateMult } : {}),
     extraTotalTimeSec: hollowFormChannel ? 0 : extraTotalAttackTime + extraTotalCastTime,

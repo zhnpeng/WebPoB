@@ -33,11 +33,11 @@ describe('PoE 2 1.0.0.1 official content contract (gems, bases, runes, i18n)', (
 
   it('includes playable PoE 2 1.0 active & support gems with clean trilingual names and zero DNT/WIP leaks', () => {
     const hydrated = registerGemsData('poe2', gemsPayload);
-    expect(hydrated.length).toBe(1365);
+    expect(hydrated.length).toBe(1366);
 
     expect(hydrated.some(gem => gem.id === 'poe2_removedskill')).toBe(false);
     const added = gemsPayload.gems.slice(986);
-    expect(added).toHaveLength(379);
+    expect(added).toHaveLength(380);
     expect(new Set(added.map(gem => gem.color))).toEqual(new Set(['red', 'green', 'blue', 'white']));
     for (const gem of added) {
       expect(Array.isArray(gem.cls), gem.id).toBe(true);
