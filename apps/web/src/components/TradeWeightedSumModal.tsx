@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import { isOffHandWeaponSlot } from '@webpob/core';
 import type { EquipmentSlotId } from '@webpob/core';
 import { getSlotLabel, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
+import { formatTradeCategoryLabel } from '../utils/itemTradeAffixQuery';
 import {
   buildWeightedSumTradeQuery,
   computeSlotStatWeights,
@@ -36,7 +38,11 @@ export function TradeWeightedSumModal({
   useEffect(() => {
     setOffhandCategory(detectedCategory);
   }, [detectedCategory, slot]);
-  const effectiveCategory = slot === 'Weapon 2' ? offhandCategory : detectedCategory;
+  const effectiveCategory = slot.startsWith('Weapon') ? offhandCategory : detectedCategory;
+  const categoryOptions = isOffHandWeaponSlot(slot)
+    ? OFFHAND_TRADE_CATEGORIES.filter((c) => !c.game || c.game === build.game).map((c) => c.value)
+    : ['weapon'];
+  if (!categoryOptions.includes(detectedCategory)) categoryOptions.push(detectedCategory);
   const [mode, setMode] = useState<WeightMode>('dps');
   const [realm, setRealm] = useState<TradeRealm>(locale === 'zh-CN' ? 'tencent' : 'intl');
   const [league, setLeague] = useState('');
@@ -152,18 +158,18 @@ export function TradeWeightedSumModal({
               ))}
             </select>
           </label>
-          {slot === 'Weapon 2' && (
+          {slot.startsWith('Weapon') && (
             <label>
-              {text('副手类型', 'Offhand category')}
+              {isOffHandWeaponSlot(slot) ? text('副手类型', 'Offhand category') : text('武器类型', 'Weapon category')}
               <select
                 data-testid="trade-weighted-offhand-category"
                 className={inputClass}
                 value={offhandCategory}
                 onChange={(e) => setOffhandCategory(e.target.value)}
               >
-                {OFFHAND_TRADE_CATEGORIES.filter((c) => !c.game || c.game === build.game).map((c) => (
-                  <option key={c.value} value={c.value}>
-                    {text(c.zh, c.en)}
+                {categoryOptions.map((category) => (
+                  <option key={category} value={category}>
+                    {formatTradeCategoryLabel(category, locale)}
                   </option>
                 ))}
               </select>

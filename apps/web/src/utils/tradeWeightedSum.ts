@@ -1,5 +1,6 @@
 import { isOffHandWeaponSlot } from '@webpob/core';
 import type { Build, CalcOutput, EquipmentSlotId, GameId, Item } from '@webpob/core';
+import { getBaseItemStats, resolveBaseItemName } from '@webpob/data';
 import { calculateBuildInWorker } from '../workers/calcWorkerClient';
 
 export type WeightMode = 'dps' | 'ehp' | 'balanced';
@@ -207,14 +208,83 @@ export const OFFHAND_TRADE_CATEGORIES: ReadonlyArray<{
   { value: 'armour.quiver', en: 'Quiver', zh: '箭袋' },
 ];
 
+type WeaponCategoryItem = Pick<Item, 'baseName'> &
+  Partial<Pick<Item, 'baseNameZh' | 'baseNameZhTw' | 'weaponStats'>>;
+
+/** Resolve weapon identity before handedness: PoE 2 Traps have used both hand flags. */
+export function inferWeaponTradeCategory(item: WeaponCategoryItem, game: GameId): string | undefined {
+  const baseStats = getBaseItemStats(item.baseName, 0, game) ??
+    getBaseItemStats(resolveBaseItemName(item.baseName, game) ?? item.baseName, 0, game);
+  const names = [item.baseName, item.baseNameZh, item.baseNameZhTw].filter(
+    (name): name is string => Boolean(name),
+  );
+  if (game === 'poe2' && (
+    baseStats?.itemType === 'Trap' || item.weaponStats?.weaponType === 'Trap' ||
+    names.some((name) => /\btrap$|陷阱$/i.test(name.trim()))
+  )) return 'weapon.trap';
+
+  const categoryForType = (type: string | undefined, twoHanded?: boolean): string | undefined => {
+    const normalized = type?.toLowerCase().replace(/handed/g, 'hand');
+    if (!normalized) return undefined;
+    if (/^(?:thrusting )?one hand sword$/.test(normalized)) return 'weapon.onesword';
+    if (/^two hand sword$/.test(normalized)) return 'weapon.twosword';
+    if (/^(?:one|two) hand (?:axe|mace)$/.test(normalized)) {
+      return `weapon.${normalized.startsWith('two') ? 'two' : 'one'}${normalized.split(' ').at(-1)}`;
+    }
+    if (/^(?:sword|axe|mace)$/.test(normalized) && twoHanded !== undefined) {
+      return `weapon.${twoHanded ? 'two' : 'one'}${normalized}`;
+    }
+    if (normalized === 'rune dagger') return 'weapon.dagger';
+    if (normalized === 'quarterstaff' || normalized === 'warstaff') {
+      return game === 'poe2' ? 'weapon.warstaff' : 'weapon.staff';
+    }
+    if (normalized === 'talisman') return game === 'poe2' ? 'weapon.talisman' : undefined;
+    if (/^(?:dagger|claw|bow|crossbow|wand|staff|sceptre|spear|flail)$/.test(normalized)) {
+      return `weapon.${normalized}`;
+    }
+    return undefined;
+  };
+  // Staff base types can carry a more precise Quarterstaff weapon header.
+  const weapon = item.weaponStats ?? baseStats?.weapon;
+  if (weapon?.weaponType === 'Quarterstaff') return categoryForType(weapon.weaponType);
+  const fromType = categoryForType(baseStats?.itemType, baseStats?.weapon?.twoHanded) ??
+    categoryForType(weapon?.weaponType, weapon?.twoHanded);
+  if (fromType) return fromType;
+
+  const patterns: [RegExp, string][] = [
+    [/\b(?:quarterstaff|warstaff)\b|细杖|細杖/i, game === 'poe2' ? 'warstaff' : 'staff'],
+    [/\bcrossbow\b|弩/i, 'crossbow'],
+    [/\bbow\b|弓/i, 'bow'],
+    [/\bwand\b|法杖/i, 'wand'],
+    [/\bstaff\b|长杖|長杖/i, 'staff'],
+    [/\bsceptre\b|短杖/i, 'sceptre'],
+    [/\b(?:dagger|kris|sai)\b|匕首/i, 'dagger'],
+    [/\bclaw\b|爪/i, 'claw'],
+    [/\bspear\b|长矛|長矛/i, 'spear'],
+    [/\bflail\b|连枷|連枷/i, 'flail'],
+    [/\b(?:two hand(?:ed)? sword|claymore)\b|双手剑|雙手劍/i, 'twosword'],
+    [/\b(?:one hand(?:ed)? sword|foil|rapier|kopis)\b|单手剑|單手劍/i, 'onesword'],
+    [/\btwo hand(?:ed)? axe\b|双手斧|雙手斧/i, 'twoaxe'],
+    [/\bone hand(?:ed)? axe\b|单手斧|單手斧/i, 'oneaxe'],
+    [/\btwo hand(?:ed)? mace\b|双手锤|雙手錘/i, 'twomace'],
+    [/\bone hand(?:ed)? mace\b|单手锤|單手錘/i, 'onemace'],
+  ];
+  if (game === 'poe2') patterns.push([/\btalisman$|魔符$/i, 'talisman']);
+  for (const [pattern, category] of patterns) {
+    if (names.some((name) => pattern.test(name.trim()))) return `weapon.${category}`;
+  }
+  return weapon || names.some((name) => /\b(?:sword|axe|mace|maul|club|hammer|chopper|cleaver|hatchet)\b|剑|劍|斧|锤|錘/i.test(name))
+    ? 'weapon' : undefined;
+}
+
 export function slotTradeCategory(
   slot: EquipmentSlotId,
-  equippedItem?: Pick<Item, 'baseName' | 'baseNameZh' | 'armourStats' | 'weaponStats'>,
+  equippedItem?: WeaponCategoryItem & Pick<Item, 'armourStats'>,
   game?: GameId,
 ): string {
   if (isOffHandWeaponSlot(slot)) {
     if (equippedItem) {
-      const hint = `${equippedItem.baseName ?? ''} ${equippedItem.baseNameZh ?? ''}`;
+      const hint = `${equippedItem.baseName ?? ''} ${equippedItem.baseNameZh ?? ''} ${equippedItem.baseNameZhTw ?? ''}`;
       if (/\bquiver\b|箭袋/i.test(hint)) return 'armour.quiver';
       if (/\bfocus\b|法器/i.test(hint)) return 'armour.focus';
       if (/\bbuckler\b|轻盾|輕盾/i.test(hint)) return game === 'poe2' ? 'armour.buckler' : 'armour.shield';
@@ -226,9 +296,11 @@ export function slotTradeCategory(
         return 'armour.shield';
       }
     }
-    return 'weapon';
+    return equippedItem ? (inferWeaponTradeCategory(equippedItem, game ?? 'poe1') ?? 'weapon') : 'weapon';
   }
-  if (slot.startsWith('Weapon')) return 'weapon';
+  if (slot.startsWith('Weapon')) {
+    return equippedItem ? (inferWeaponTradeCategory(equippedItem, game ?? 'poe1') ?? 'weapon') : 'weapon';
+  }
   if (slot.startsWith('Ring')) return 'accessory.ring';
   return (
     (
@@ -254,13 +326,20 @@ export async function computeSlotStatWeights(
 ): Promise<StatWeight[]> {
   const existing = build.items[build.equipped[slot] ?? ''];
   const category = itemCategory ?? slotTradeCategory(slot, existing, build.game);
+  const weaponCategory = category === 'weapon' && existing
+    ? inferWeaponTradeCategory(existing, build.game) ?? category : category;
+  const isWeapon = category === 'weapon' || category.startsWith('weapon.');
+  const isPoe2Martial = build.game === 'poe2' && isWeapon &&
+    !['weapon', 'weapon.wand', 'weapon.staff', 'weapon.sceptre'].includes(weaponCategory);
   const baseDps = calcOutput.offence.fullDps ?? calcOutput.offence.totalDps;
   const baseEhp = calcOutput.defence.effectiveHitPool;
   const result: StatWeight[] = [];
   for (const stat of candidates.filter(
-    (s) => (!s.game || s.game === build.game) && (!s.slots || s.slots.includes(category)),
+    (s) => (!s.game || s.game === build.game) &&
+      (!s.slots || s.slots.includes(category) || (isWeapon && s.slots.includes('weapon'))),
   )) {
-    if (stat.en === 'Spirit' && category === 'weapon' && !/sceptre/i.test(existing?.baseName ?? '')) continue;
+    if (stat.en === 'Spirit' && isWeapon && weaponCategory !== 'weapon.sceptre') continue;
+    if (isPoe2Martial && ['Cast Speed', 'Spell Damage', 'Level of all Spell Skills'].includes(stat.en)) continue;
     const item = {
       ...(existing ?? {
         id: '__trade_probe',
@@ -351,6 +430,7 @@ export function buildWeightedSumTradeQuery({
   weights,
   minSum,
   itemCategory,
+  equippedItem,
 }: {
   game: GameId;
   realm: TradeRealm;
@@ -360,6 +440,7 @@ export function buildWeightedSumTradeQuery({
   weights: (Pick<StatWeight, 'statId' | 'weight'> & { enabled?: boolean })[];
   minSum: number;
   itemCategory?: string;
+  equippedItem?: Item;
 }) {
   const effectiveStatus = status ?? (realm === 'tencent' ? 'securable' : 'any');
   const filters = weights
@@ -369,7 +450,7 @@ export function buildWeightedSumTradeQuery({
     query: {
       status: { option: effectiveStatus },
       filters: {
-        type_filters: { filters: { category: { option: itemCategory ?? slotTradeCategory(slot) } } },
+        type_filters: { filters: { category: { option: itemCategory ?? slotTradeCategory(slot, equippedItem, game) } } },
       },
       stats: [{ type: 'weight', value: { min: Number.isFinite(minSum) ? minSum : 0 }, filters }],
     },

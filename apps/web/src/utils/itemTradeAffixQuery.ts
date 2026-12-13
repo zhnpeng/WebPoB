@@ -8,7 +8,7 @@ import {
   type TradeRealm,
   type TradeStatusOption,
 } from './itemDisplayName';
-import { slotTradeCategory } from './tradeWeightedSum';
+import { inferWeaponTradeCategory, slotTradeCategory } from './tradeWeightedSum';
 
 export type AffixOrigin = 'implicit' | 'explicit' | 'crafted';
 export type AffixMinPreset = '100' | '80' | 'none';
@@ -61,6 +61,28 @@ const HAS_CJK_RE = /[\u3400-\u9fff]/;
  * implicit, explicit, fractured, and crafted mods all match real listings cleanly.
  */
 const AFFIX_RULES: readonly TradeAffixRule[] = [
+  // PoE 2 1.0 ModItem tradeHashes (Trap weapon suffixes).
+  {
+    pattern: /^\+(\d+) to Level of all Trap Skill(?:s| Gems)$/i,
+    statId: 'explicit.stat_239953100',
+    labelEn: 'Level of all Trap Skills',
+    labelZh: '所有陷阱技能等级',
+    game: 'poe2',
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Cooldown Recovery Rate for throwing Traps$/i,
+    statId: 'explicit.stat_3417757416',
+    labelEn: 'Cooldown Recovery Rate for throwing Traps',
+    labelZh: '投掷陷阱的冷却回复速度',
+    game: 'poe2',
+  },
+  {
+    pattern: /^\+(\d+) to Trap Limit$/i,
+    statId: 'explicit.stat_1010044143',
+    labelEn: 'Trap Limit',
+    labelZh: '陷阱上限',
+    game: 'poe2',
+  },
   // --- Life / Mana / Energy Shield / Spirit ---
   {
     pattern: /^\+(\d+(?:\.\d+)?) to maximum Life$/i,
@@ -698,7 +720,7 @@ const POE2_JEWEL_EXACT_BASE_RE =
 const SHIELD_OR_FOCUS_RE = /\b(?:shield|buckler|focus)\b|盾|法器/i;
 const QUIVER_RE = /\bquiver\b|箭袋/i;
 const WEAPON_BASE_RE =
-  /\b(?:wand|staff|quarterstaff|bow|crossbow|sword|foil|rapier|axe|chopper|cleaver|hatchet|mace|maul|club|hammer|sceptre|claw|dagger|kris|sai|spear|flail|talisman)\b|法杖|长杖|長杖|细杖|細杖|长矛|長矛|弓|弩|剑|劍|斧|锤|錘|爪|匕首|短杖|连枷|連枷/i;
+  /\b(?:wand|staff|quarterstaff|bow|crossbow|sword|foil|rapier|axe|chopper|cleaver|hatchet|mace|maul|club|hammer|sceptre|claw|dagger|kris|sai|spear|flail|talisman)\b|\btrap$|陷阱$|魔符$|法杖|长杖|長杖|细杖|細杖|长矛|長矛|弓|弩|剑|劍|斧|锤|錘|爪|匕首|短杖|连枷|連枷/i;
 const ARMOUR_BASE_RE =
   /\b(?:plate|armour|armor|garb|regalia|robe|vest|vestment|brigandine|hauberk|doublet|coat|tunic|jacket|raiment|mantle|silks|helmet|helm|circlet|crown|burgonet|sallet|bascinet|tricorne|hood|pelt|cage|mask|gloves|gauntlets|mitts|bracers|wraps|boots|greaves|sollerets|slippers|shoes|shield|buckler|focus)\b|胸甲|板甲|法袍|外套|外衣|头盔|頭盔|头环|頭環|头冠|頭冠|手套|护手|護手|鞋子|长靴|長靴|胫甲|脛甲|盾|法器/i;
 
@@ -736,7 +758,7 @@ function classifyItemScope(
       : item.slotType !== 'Any'
         ? item.slotType
         : undefined;
-  const baseText = `${item.baseName ?? ''} ${item.baseNameZh ?? ''}`;
+  const baseText = [item.baseName, item.baseNameZh, item.baseNameZhTw].filter(Boolean).join(' ');
   const isQuiver = QUIVER_RE.test(baseText);
   const isShieldOrFocus = SHIELD_OR_FOCUS_RE.test(baseText);
 
@@ -756,6 +778,7 @@ function classifyItemScope(
   const isWeapon =
     Boolean(item.weaponStats) ||
     Boolean(baseStats?.weapon) ||
+    Boolean(inferWeaponTradeCategory(item, game)) ||
     isWeaponSlot ||
     (!isShieldOrFocus && !baseStats?.armour && WEAPON_BASE_RE.test(baseText));
 
@@ -911,13 +934,18 @@ export function inferItemTradeCategory(
       : item.slotType !== 'Any'
         ? item.slotType
         : undefined;
-  const hint = `${item.baseName ?? ''} ${item.baseNameZh ?? ''} ${item.name ?? ''}`;
+  const hint = `${item.baseName ?? ''} ${item.baseNameZh ?? ''} ${item.baseNameZhTw ?? ''} ${item.name ?? ''}`;
+  const flaskCategory = () => {
+    if (/\blife\s+flask\b|生命药剂|生命藥劑/i.test(hint)) return 'flask.life';
+    if (/\bmana\s+flask\b|魔力药剂|魔力藥劑/i.test(hint)) return 'flask.mana';
+    return 'flask';
+  };
   if (slot) {
-    if (slot.startsWith('Flask')) return 'flask';
+    if (slot.startsWith('Flask')) return flaskCategory();
     if (slot.startsWith('Charm')) return game === 'poe2' ? 'flask' : undefined;
     return slotTradeCategory(slot, item, game);
   }
-  if (/\bflask\b|药剂|藥劑/i.test(hint)) return 'flask';
+  if (/\bflask\b|药剂|藥劑/i.test(hint)) return flaskCategory();
   if (QUIVER_RE.test(hint)) return 'armour.quiver';
   if (/\bfocus\b|法器/i.test(hint)) return game === 'poe2' ? 'armour.focus' : undefined;
   if (/\bbuckler\b|轻盾|輕盾/i.test(hint)) return game === 'poe2' ? 'armour.buckler' : 'armour.shield';
@@ -938,7 +966,7 @@ export function inferItemTradeCategory(
     return 'armour.chest';
   }
   const scope = classifyItemScope(item, game, slotOverride);
-  if (scope.isWeapon) return 'weapon';
+  if (scope.isWeapon) return inferWeaponTradeCategory(item, game) ?? 'weapon';
   if (scope.isArmour) return 'armour';
   return undefined;
 }
@@ -965,6 +993,8 @@ const TRADE_CATEGORY_LABELS: Readonly<
   'weapon.twomace': { en: 'Two-Handed Mace', zhCn: '双手锤', zhTw: '雙手錘' },
   'weapon.spear': { en: 'Spear', zhCn: '长矛', zhTw: '長矛' },
   'weapon.flail': { en: 'Flail', zhCn: '连枷', zhTw: '連枷' },
+  'weapon.trap': { en: 'Trap', zhCn: '陷阱', zhTw: '陷阱' },
+  'weapon.talisman': { en: 'Talisman', zhCn: '魔符', zhTw: '魔符' },
   armour: { en: 'Armour', zhCn: '护甲', zhTw: '護甲' },
   'armour.helmet': { en: 'Helmet', zhCn: '头部护甲', zhTw: '頭部護甲' },
   'armour.chest': { en: 'Body Armour', zhCn: '胸甲', zhTw: '胸甲' },
