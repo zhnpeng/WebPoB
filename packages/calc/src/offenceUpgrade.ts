@@ -895,9 +895,8 @@ export function computeSkillSpecialDamage(
       if (game === 'poe1') {
         res.bypassCooldown = opts.hasChargeBypass ?? true;
       } else {
-        const pc = Math.max(0, Math.floor(opts.powerCharges ?? 0));
         res.bypassCooldown = true;
-        res.hitRateMoreMult = pc > 0 ? 1 + 2 * pc : 1;
+        res.hitRateMoreMult = 1;
       }
     }
     return res;
@@ -927,10 +926,10 @@ export function computeSkillSpecialDamage(
     if (game === 'poe1') {
       res.bypassCooldown = opts.hasChargeBypass ?? true;
     } else {
-      // PoE 2 Flicker Strike consumes Power Charges for burst strikes (1 + 2 * PC base)
-      const pc = Math.max(0, Math.floor(opts.powerCharges ?? 0));
+      // PoE 2 Flicker Strike's charge sequence speed is evaluated from the
+      // skill database after RemovablePowerCharge and One with the Storm are populated.
       res.bypassCooldown = true;
-      res.hitRateMoreMult = pc > 0 ? 1 + 2 * pc : 1;
+      res.hitRateMoreMult = 1;
     }
     return res;
   }

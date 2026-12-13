@@ -270,6 +270,30 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     },
   },
   {
+    pattern: /^For each colour of Socketed Support Gem that is most numerous, gain:\s*(?:•\s*)?Red:\s*Hits against you have no Critical Damage Bonus\s*(?:•\s*)?Blue:\s*Skills have (\d+)% less cost\s*(?:•\s*)?Green:\s*(\d+)% less Movement Speed Penalty from using Skills while Moving$/i,
+    build: (m, src) => [
+      { ...mkMod('NoExtraDamageFromCrits', 'FLAG', true, src), tags: [{ type: 'Condition', var: 'MostNumerousRedSocketedSupports' }] },
+      { ...mkMod('ReduceCritExtraDamage', 'BASE', 100, src), tags: [{ type: 'Condition', var: 'MostNumerousRedSocketedSupports' }] },
+      { ...mkMod('Cost', 'MORE', -Number(m[1]), src), tags: [{ type: 'Condition', var: 'MostNumerousBlueSocketedSupports' }] },
+      { ...mkMod('MovementSpeedPenalty', 'MORE', -Number(m[2]), src), tags: [{ type: 'Condition', var: 'MostNumerousGreenSocketedSupports' }] },
+    ],
+  },
+  {
+    pattern: /^(?:•\s*)?Red:\s*Hits against you have no Critical Damage Bonus$/i,
+    build: (_, src) => [
+      { ...mkMod('NoExtraDamageFromCrits', 'FLAG', true, src), tags: [{ type: 'Condition', var: 'MostNumerousRedSocketedSupports' }] },
+      { ...mkMod('ReduceCritExtraDamage', 'BASE', 100, src), tags: [{ type: 'Condition', var: 'MostNumerousRedSocketedSupports' }] },
+    ],
+  },
+  {
+    pattern: /^(?:•\s*)?Blue:\s*Skills have (\d+)% less cost$/i,
+    build: (m, src) => [{ ...mkMod('Cost', 'MORE', -Number(m[1]), src), tags: [{ type: 'Condition', var: 'MostNumerousBlueSocketedSupports' }] }],
+  },
+  {
+    pattern: /^(?:•\s*)?Green:\s*(\d+)% less Movement Speed Penalty from using Skills while Moving$/i,
+    build: (m, src) => [{ ...mkMod('MovementSpeedPenalty', 'MORE', -Number(m[1]), src), tags: [{ type: 'Condition', var: 'MostNumerousGreenSocketedSupports' }] }],
+  },
+  {
     pattern: /^Gain (\d+)% of Cold Damage as Extra Fire Damage against Frozen (?:Enemies|targets)$/i,
     build: (m, src) => [{ ...mkMod('ColdDamageGainAsFire', 'BASE', Number(m[1]), src),
       tags: [{ type: 'Condition', var: 'EnemyFrozen' }] }],

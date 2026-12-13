@@ -347,9 +347,12 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       if (earlyRed > earlyGreen && earlyRed > earlyBlue) db.setCondition('MajorityRedSocketedSupports', true);
       else if (earlyGreen > earlyRed && earlyGreen > earlyBlue) db.setCondition('MajorityGreenSocketedSupports', true);
       else if (earlyBlue > earlyRed && earlyBlue > earlyGreen) db.setCondition('MajorityBlueSocketedSupports', true);
-      if (earlyRed >= earlyGreen && earlyRed >= earlyBlue) db.setCondition('MostNumerousRedSocketedSupports', true);
-      if (earlyGreen >= earlyRed && earlyGreen >= earlyBlue) db.setCondition('MostNumerousGreenSocketedSupports', true);
-      if (earlyBlue >= earlyRed && earlyBlue >= earlyGreen) db.setCondition('MostNumerousBlueSocketedSupports', true);
+      const mostNumerous = Math.max(earlyRed, earlyGreen, earlyBlue);
+      if (mostNumerous > 0) {
+        if (earlyRed === mostNumerous) db.setCondition('MostNumerousRedSocketedSupports', true);
+        if (earlyGreen === mostNumerous) db.setCondition('MostNumerousGreenSocketedSupports', true);
+        if (earlyBlue === mostNumerous) db.setCondition('MostNumerousBlueSocketedSupports', true);
+      }
     }
   }
   // Player Self-Chill / Reverse-Chill Action Speed (upstream PoB1 CalcPerform.lua:884-897 & PoB2 CalcPerform.lua:756-766)
@@ -1165,14 +1168,11 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     } else if (blueSupportGems > redSupportGems && blueSupportGems > greenSupportGems) {
       db.setCondition('MajorityBlueSocketedSupports', true);
     }
-    if (redSupportGems >= greenSupportGems && redSupportGems >= blueSupportGems) {
-      db.setCondition('MostNumerousRedSocketedSupports', true);
-    }
-    if (greenSupportGems >= redSupportGems && greenSupportGems >= blueSupportGems) {
-      db.setCondition('MostNumerousGreenSocketedSupports', true);
-    }
-    if (blueSupportGems >= redSupportGems && blueSupportGems >= greenSupportGems) {
-      db.setCondition('MostNumerousBlueSocketedSupports', true);
+    const mostNumerous = Math.max(redSupportGems, greenSupportGems, blueSupportGems);
+    if (mostNumerous > 0) {
+      if (redSupportGems === mostNumerous) db.setCondition('MostNumerousRedSocketedSupports', true);
+      if (greenSupportGems === mostNumerous) db.setCondition('MostNumerousGreenSocketedSupports', true);
+      if (blueSupportGems === mostNumerous) db.setCondition('MostNumerousBlueSocketedSupports', true);
     }
     // Gemling Legionnaire `Essence of Virtue` -> `Virtuous Barrier` (`other.lua:19687-19716`):
     // 2% inc Life per Str Mote; 5% inc Armour/Evasion/ES per Dex Mote; 5% inc Life/Mana Regen per Int Mote.
