@@ -817,7 +817,11 @@ function computeGroupOffence(
   }
   const weaponModFlags =
     isAttack && !isShieldOffHandEarly && !isUnarmedConcoctionEarly && !isNonWeaponAttack
-      ? weaponTypeToModFlags(hollowPalmActive ? 'Quarterstaff' : weaponStats?.weaponType, hollowPalmActive || weaponStats?.twoHanded) |
+      ? weaponTypeToModFlags(
+          hollowPalmActive ? 'Quarterstaff' : weaponStats?.weaponType,
+          hollowPalmActive || weaponStats?.twoHanded,
+          build.game,
+        ) |
         (build.game === 'poe1' && skillDb.flag('CountsAsAllOneHandedMeleeWeaponTypes')
           ? ModFlag.Weapon1H | ModFlag.Sword | ModFlag.Axe | ModFlag.Mace | ModFlag.Dagger | ModFlag.Claw
           : 0)

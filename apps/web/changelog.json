@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.11",
+    "date": "2026-12-13",
+    "notes": {
+      "zh-CN": [
+        "PoE 2 新增「护卫（Guard）」防御池与药剂来源计算：支持配置页手动填写护卫数值及生命/魔力药剂转化护卫（按不同来源取最大值，默认上限为最大生命 200%，装备「飞升敕令」时改为最大能量护盾 200%，承伤优先于能量护盾、生命与符文结界吸收 100% 击中伤害），并在侧边栏与防御明细中完整展示。",
+        "PoE 2 新增刺客升华「普洛斯彼罗之刃」双硬币装备槽（普洛斯彼罗的硬币 1/2）：支持角色导入、游戏内剪贴板粘贴、多装备组导入导出、独立硬币魔法词缀工坊（1 前缀 + 1 后缀）、装备对比以及随天赋分配/取消自动启用与停用（取消天赋时保留已装备硬币）。",
+        "修复 PoE 2 充能杖闪电附加伤害错误生效于法术与非节杖攻击的问题（仅对节杖攻击及空明拳生效）；优化天赋树连续加点重算流畅度、导入低等级角色默认匹配剧情怪物等级，并避免格挡/招架类技能被误选为主力输出技能。"
+      ],
+      "zh-TW": [
+        "PoE 2 新增「防衛（Guard）」防禦池與藥劑來源計算：支援設定頁手動填入防衛數值及生命／魔力藥劑轉化防衛（依不同來源取最大值，預設上限為最大生命 200%，裝備「飛升敕令」時改為最大能量護盾 200%，承傷優先於能量護盾、生命與符文結界吸收 100% 擊中傷害），並於側邊欄與防禦明細完整顯示。",
+        "PoE 2 新增刺客昇華「普洛斯彼羅之刃」雙硬幣裝備欄位（普洛斯彼羅的硬幣 1/2）：支援角色匯入、遊戲內剪貼簿貼上、多裝備組匯入匯出、獨立硬幣魔法詞綴工坊（1 前綴 + 1 後綴）、裝備對比，以及隨天賦配置／取消自動啟用與停用（取消天賦時保留已裝備硬幣）。",
+        "修復 PoE 2 充能長杖閃電附加傷害錯誤生效於法術與非節杖攻擊的問題（僅對節杖攻擊與空明拳生效）；最佳化天賦樹連續加點重算流暢度、匯入低等級角色預設對應劇情怪物等級，並避免主動格擋／招架技能被誤選為主力輸出技能。"
+      ],
+      "en": [
+        "Added PoE 2 Guard defense pool and flask Guard sources: supports manual Guard configuration and Life/Mana flask Guard conversion (taking the maximum across sources, capped at 200% of maximum Life or 200% of maximum Energy Shield with Decree of Flight, absorbing 100% of hit damage before Energy Shield, Life, and Runic Ward), with Sidebar display and Defense breakdown.",
+        "Added PoE 2 Prospero's Blade dual Coin equipment slots (Prospero's Coin 1 & 2): supports character import, in-game clipboard parsing, multi-item-set import/export, dedicated Magic Coin crafting pool (1 Prefix + 1 Suffix), item comparison, and automatic activation/deactivation when allocating or unallocating Prospero's Blade while preserving equipped Coins.",
+        "Fixed PoE 2 Charged Staff added Lightning damage leaking to spells and non-Quarterstaff attacks (now scoped strictly to Quarterstaff attacks and Hollow Palm); coalesced rapid passive tree recalculations, matched default enemy scaling for campaign-level imported characters, and excluded active-block/Parry skills from automatic main DPS skill selection."
+      ]
+    }
+  },
+  {
     "version": "0.9.10",
     "date": "2026-12-13",
     "notes": {
