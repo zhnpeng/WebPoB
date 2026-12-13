@@ -179,4 +179,61 @@ describe('Maxroll PoE 2 Planner item calculation regressions', () => {
     expect(rtResolved.weaponStats?.elementalDamage).toEqual(expectedEle);
     expect(rtResolved.globalExplicits).toEqual([]);
   });
+
+  it('preserves property-only physical, crit, and attack speed deltas across XML round-trip', () => {
+    const build = parseMaxrollPoe2Planner(
+      {
+        data: JSON.stringify({
+          activeProfile: 0,
+          profiles: [
+            {
+              name: 'Weapon',
+              class: 'Duelist',
+              ascendancy: 'Knight',
+              level: 90,
+              equipment: { active: 0, variants: [{ name: 'Set 1', items: { Weapon: 'w1' } }] },
+              skills: { step: 0, steps: [{ name: 'Default', skills: [] }] },
+              passives: { active: 0, variants: [{ name: 'Step 1', history: [] }] },
+            },
+          ],
+          items: {
+            w1: {
+              base: 'Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSword8',
+              rarity: 'rare',
+              properties: {
+                physicalMin: 100,
+                physicalMax: 150,
+                critChance: 6,
+                attacksPerSecond: 1.4,
+              },
+            },
+          },
+        }),
+      },
+      {
+        resolvers: {
+          resolveBaseName: () => 'Saw Blade',
+          formatStats: () => [],
+        },
+      },
+    );
+
+    const directItem = build.items[build.equipped['Weapon 1']!]!;
+    const directResolved = resolveItemEffectiveStats(directItem, 'poe2');
+    expect(directResolved.weaponStats?.physicalMin).toBe(100);
+    expect(directResolved.weaponStats?.physicalMax).toBe(150);
+    expect(directResolved.weaponStats?.critChance).toBe(6);
+    expect(directResolved.weaponStats?.attacksPerSecond).toBe(1.4);
+    expect(directResolved.globalExplicits).toEqual([]);
+
+    const roundTripped = xmlToBuild(buildToPobXml(build));
+    const rtItem = roundTripped.items[roundTripped.equipped['Weapon 1']!]!;
+    expect(rtItem.localStatsPrecomputed).toBe(false);
+    const rtResolved = resolveItemEffectiveStats(rtItem, 'poe2');
+    expect(rtResolved.weaponStats?.physicalMin).toBe(100);
+    expect(rtResolved.weaponStats?.physicalMax).toBe(150);
+    expect(rtResolved.weaponStats?.critChance).toBe(6);
+    expect(rtResolved.weaponStats?.attacksPerSecond).toBe(1.4);
+    expect(rtResolved.globalExplicits).toEqual([]);
+  });
 });

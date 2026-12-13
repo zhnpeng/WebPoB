@@ -45,6 +45,7 @@ export interface MaxrollPoe2Profile {
         gems?: Array<{ id?: string; level?: number; quality?: number; corrupted?: boolean; enabled?: boolean }>;
       }>;
     }>;
+    step?: number;
     active?: number;
   };
   passives?: {
@@ -275,13 +276,80 @@ function convertItem(raw: MaxrollPoe2RawItem, id: string, slot: EquipmentSlotId 
             : /Mace|Sceptre|Flail/i.test(path) ? 'Mace' : 'Sword';
     const elementalDamage: NonNullable<WeaponBaseStats['elementalDamage']> = {};
     const affixEle: Partial<Record<'Fire' | 'Cold' | 'Lightning' | 'Chaos', [number, number]>> = {};
+    let affixFlatPhysMin = 0;
+    let affixFlatPhysMax = 0;
+    let affixIncPhys = 0;
+    let affixIncAs = 0;
+    let affixFlatCrit = 0;
+    let affixIncCrit = 0;
+    let noQualityPhys = false;
     for (const line of [...implicits, ...explicits, ...enchantMods, ...craftedMods, ...fracturedMods, ...runeMods]) {
       const clean = line.replace(/\{[^}]*\}/g, '').trim();
+      if (/^Quality does not increase Physical Damage$/i.test(clean)) { noQualityPhys = true; continue; }
+      const mPhysFlat = /^Adds (\d+) to (\d+) Physical Damage$/i.exec(clean);
+      if (mPhysFlat) { affixFlatPhysMin += Number(mPhysFlat[1]); affixFlatPhysMax += Number(mPhysFlat[2]); continue; }
+      const mPhysInc = /^(\d+(?:\.\d+)?)% (increased|reduced) Physical Damage$/i.exec(clean);
+      if (mPhysInc) { affixIncPhys += (mPhysInc[2]!.toLowerCase() === 'reduced' ? -1 : 1) * Number(mPhysInc[1]); continue; }
+      const mAsInc = /^(\d+(?:\.\d+)?)% (increased|reduced) Attack Speed$/i.exec(clean);
+      if (mAsInc) { affixIncAs += (mAsInc[2]!.toLowerCase() === 'reduced' ? -1 : 1) * Number(mAsInc[1]); continue; }
+      const mCritFlat = /^\+(\d+(?:\.\d+)?)% to Critical (?:Strike|Hit) Chance$/i.exec(clean);
+      if (mCritFlat) { affixFlatCrit += Number(mCritFlat[1]); continue; }
+      const mCritInc = /^(\d+(?:\.\d+)?)% (increased|reduced) Critical (?:Strike|Hit) Chance$/i.exec(clean);
+      if (mCritInc) { affixIncCrit += (mCritInc[2]!.toLowerCase() === 'reduced' ? -1 : 1) * Number(mCritInc[1]); continue; }
       const m = /^Adds (\d+) to (\d+) (Fire|Cold|Lightning|Chaos) Damage$/i.exec(clean);
       if (!m) continue;
       const dt = (m[3]![0]!.toUpperCase() + m[3]!.slice(1).toLowerCase()) as 'Fire' | 'Cold' | 'Lightning' | 'Chaos';
       const prev = affixEle[dt];
       affixEle[dt] = [(prev?.[0] ?? 0) + Number(m[1]), (prev?.[1] ?? 0) + Number(m[2])];
+    }
+    const rawBaseWeapon = getBaseItemStats(baseName, 0, 'poe2')?.weapon;
+    if (rawBaseWeapon) {
+      const fmtPct = (v: number): string => String(Math.round(v * 100) / 100);
+      if (props?.physicalMin !== undefined || props?.physicalMax !== undefined) {
+        const qMult = noQualityPhys ? 1 : 1 + Math.max(0, quality) / 100;
+        const physFactor = Math.max(0.01, (1 + affixIncPhys / 100) * qMult);
+        const targetMin = props?.physicalMin ?? rawBaseWeapon.physicalMin;
+        const targetMax = props?.physicalMax ?? rawBaseWeapon.physicalMax;
+        const coveredMin = Math.round((rawBaseWeapon.physicalMin + affixFlatPhysMin) * physFactor);
+        const coveredMax = Math.round((rawBaseWeapon.physicalMax + affixFlatPhysMax) * physFactor);
+        if (targetMin !== coveredMin || targetMax !== coveredMax) {
+          const deltaMin = Math.max(0, Math.round(targetMin / physFactor - (rawBaseWeapon.physicalMin + affixFlatPhysMin)));
+          const deltaMax = Math.max(0, Math.round(targetMax / physFactor - (rawBaseWeapon.physicalMax + affixFlatPhysMax)));
+          if (deltaMin > 0 || deltaMax > 0) {
+            explicits.push(`Adds ${deltaMin} to ${deltaMax} Physical Damage`);
+          }
+        }
+      }
+      if (props?.critChance !== undefined) {
+        const critScale = Math.max(0.01, 1 + affixIncCrit / 100);
+        const coveredCrit = Math.round((rawBaseWeapon.critChance + affixFlatCrit) * critScale * 100) / 100;
+        if (Math.abs(props.critChance - coveredCrit) >= 0.01) {
+          const deltaFlat = Math.round(((props.critChance / critScale) - (rawBaseWeapon.critChance + affixFlatCrit)) * 100) / 100;
+          if (deltaFlat > 0) {
+            explicits.push(`+${fmtPct(deltaFlat)}% to Critical Hit Chance`);
+          } else if (deltaFlat < 0 && rawBaseWeapon.critChance + affixFlatCrit > 0) {
+            const targetInc = (props.critChance / (rawBaseWeapon.critChance + affixFlatCrit) - 1) * 100;
+            const deltaInc = Math.round((targetInc - affixIncCrit) * 100) / 100;
+            if (deltaInc < 0) explicits.push(`${fmtPct(Math.abs(deltaInc))}% reduced Critical Hit Chance`);
+          }
+        }
+      }
+      if (props?.attacksPerSecond !== undefined && rawBaseWeapon.attacksPerSecond > 0) {
+        const coveredAps = Math.round(rawBaseWeapon.attacksPerSecond * (1 + affixIncAs / 100) * 100) / 100;
+        if (Math.abs(props.attacksPerSecond - coveredAps) >= 0.01) {
+          const targetIncAs = (props.attacksPerSecond / rawBaseWeapon.attacksPerSecond - 1) * 100;
+          const exactDelta = targetIncAs - affixIncAs;
+          const intDelta = Math.round(exactDelta);
+          const intAps = Math.round(rawBaseWeapon.attacksPerSecond * (1 + (affixIncAs + intDelta) / 100) * 100) / 100;
+          const chosenDelta = Math.abs(intAps - props.attacksPerSecond) < 0.005
+            ? intDelta : Math.round(exactDelta * 100) / 100;
+          if (chosenDelta > 0) {
+            explicits.push(`${fmtPct(chosenDelta)}% increased Attack Speed`);
+          } else if (chosenDelta < 0) {
+            explicits.push(`${fmtPct(Math.abs(chosenDelta))}% reduced Attack Speed`);
+          }
+        }
+      }
     }
     const propEle: Array<['Fire' | 'Cold' | 'Lightning' | 'Chaos', number | undefined, number | undefined]> = [
       ['Fire', props?.fireMin, props?.fireMax],
@@ -500,7 +568,7 @@ export function parseMaxrollPoe2Planner(
     if (index === activeProfile) {
       activeTreeSpecIndex = treeSpecs.length + clampIndex(entry.passives?.active, variants.length);
       activeItemSetIndex = itemSets.length + clampIndex(entry.equipment?.active, equipment.length);
-      activeSkillSetIndex = skillSets.length + clampIndex(entry.skills?.active, steps.length);
+      activeSkillSetIndex = skillSets.length + clampIndex(entry.skills?.step ?? entry.skills?.active, steps.length);
     }
     for (const variant of variants) {
       treeSpecs.push(convertTree(variant, variant.name ? `${title} — ${variant.name}` : title, tree,

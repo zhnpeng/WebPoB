@@ -522,4 +522,30 @@ describe('fetchMaxrollPoe2PlannerBuild', () => {
     });
     expect(() => parseMaxrollPoe2Planner({ game: 'poe1', data: '{}' })).toThrow(MaxrollPlannerImportError);
   });
+
+  it('selects the active skill set from skills.step when present (matching live Maxroll API)', () => {
+    const build = parseMaxrollPoe2Planner({
+      data: JSON.stringify({
+        activeProfile: 0,
+        profiles: [
+          {
+            name: 'Main',
+            class: 'Duelist',
+            ascendancy: 'Knight',
+            level: 90,
+            skills: {
+              step: 1,
+              steps: [
+                { name: 'Old', skills: [{ name: 'Old Skill', gems: [{ id: 'Metadata/Items/Gems/SkillGemBloodiedBlade', level: 10 }] }] },
+                { name: 'Current', skills: [{ name: 'Current Skill', gems: [{ id: 'SkillGemCyclone', level: 20 }] }] },
+              ],
+            },
+          },
+        ],
+      }),
+    });
+    expect(build.activeSkillSetIndex).toBe(1);
+    expect(build.skillSets?.[1]?.title).toContain('Current');
+    expect(build.skills[0]?.label).toBe('Current Skill');
+  });
 });

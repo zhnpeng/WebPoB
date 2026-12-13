@@ -228,4 +228,22 @@ describe('versioned metadata loading', () => {
       'Minions deal {0}% increased Damage\n{1}% increased Spell Damage',
     );
   });
+
+  it('preserves identical stat lines from distinct affixes and unconsumed stat residuals', () => {
+    const lines = formatPoe2StatMapToModLines(
+      { base_maximum_life: 90, 'local_physical_damage_reduction_rating_+%': 40 },
+      {
+        IncreasedLife4: { base_maximum_life: 45 },
+        LocalIncreasedArmourAndLife6: { 'local_physical_damage_reduction_rating_+%': 40, base_maximum_life: 45 },
+      },
+    );
+    expect(lines.filter(line => line === '+45 to maximum Life')).toHaveLength(2);
+    expect(lines).toContain('40% increased Armour');
+
+    const withResidual = formatPoe2StatMapToModLines(
+      { base_maximum_life: 90 },
+      { IncreasedLife4: { base_maximum_life: 45 } },
+    );
+    expect(withResidual.filter(line => line === '+45 to maximum Life')).toHaveLength(2);
+  });
 });

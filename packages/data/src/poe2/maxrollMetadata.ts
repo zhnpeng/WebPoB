@@ -87,14 +87,25 @@ export function formatPoe2StatMapToModLines(
   stats: Record<string, number> | undefined,
   mods?: Record<string, Record<string, number>>,
 ): string[] {
-  const lines = new Set<string>();
-  const consumed = new Set<string>();
-  const remaining: Record<string, number> = {};
-  const emit = (text: string) => {
-    for (const line of text.split(/\r?\n|\\n/).map(part => part.trim()).filter(Boolean)) lines.add(line);
+  const lines: string[] = [];
+  const seenFallback = new Set<string>();
+  const modTotal: Record<string, number> = {};
+  const consumedSum: Record<string, number> = {};
+  const consumedKeys = new Set<string>();
+  const emitMod = (text: string) => {
+    for (const line of text.split(/\r?\n|\\n/).map(part => part.trim()).filter(Boolean)) lines.push(line);
+  };
+  const emitFallback = (text: string) => {
+    for (const line of text.split(/\r?\n|\\n/).map(part => part.trim()).filter(Boolean)) {
+      if (seenFallback.has(line)) continue;
+      seenFallback.add(line);
+      lines.push(line);
+    }
   };
   for (const [modId, modStats] of Object.entries(mods ?? {})) {
-    Object.assign(remaining, modStats);
+    for (const [key, value] of Object.entries(modStats)) {
+      if (Number.isFinite(value)) modTotal[key] = (modTotal[key] ?? 0) + value;
+    }
     const template = getCraftModTemplateById('poe2', modId);
     if (template === undefined) continue;
     const entries = Object.entries(modStats);
@@ -108,24 +119,37 @@ export function formatPoe2StatMapToModLines(
     }
     const count = (template.match(CRAFT_PLACEHOLDER) ?? []).length;
     if (!entries.length || count !== entries.length || !entries.every(([, value]) => Number.isFinite(value))) continue;
-    emit(substituteCraftModTemplate(template, ordered.map(([, value]) => value)));
-    for (const [key] of entries) consumed.add(key);
+    emitMod(substituteCraftModTemplate(template, ordered.map(([, value]) => value)));
+    for (const [key, value] of entries) {
+      consumedKeys.add(key);
+      consumedSum[key] = (consumedSum[key] ?? 0) + value;
+    }
   }
-  Object.assign(remaining, stats);
-  const available = (key: string) => !consumed.has(key) &&
+  const remaining: Record<string, number> = { ...modTotal, ...stats };
+  for (const key of consumedKeys) {
+    if (!Object.hasOwn(remaining, key) || !Number.isFinite(remaining[key])) continue;
+    const residual = remaining[key]! - (consumedSum[key] ?? 0);
+    if (Math.abs(residual) < 1e-9) {
+      delete remaining[key];
+    } else {
+      remaining[key] = Math.round(residual * 1e6) / 1e6;
+    }
+  }
+  const emittedPairs = new Set<string>();
+  const available = (key: string) => !emittedPairs.has(key) &&
     Object.hasOwn(remaining, key) && Number.isFinite(remaining[key]);
   for (const [pair, template] of Object.entries(metadataIndex?.rangeStats ?? {})) {
     const [min, max] = pair.split('|');
     if (!min || !max || !available(min) || !available(max)) continue;
-    emit(substituteIndexedTemplate(template, [remaining[min]!, remaining[max]!]));
-    consumed.add(min);
-    consumed.add(max);
+    emitFallback(substituteIndexedTemplate(template, [remaining[min]!, remaining[max]!]));
+    emittedPairs.add(min);
+    emittedPairs.add(max);
   }
   for (const [key, value] of Object.entries(remaining)) {
     if (!available(key)) continue;
     const template = metadataIndex?.singleStats[key];
     if (template === undefined || (value === 0 && !template.includes('{0}'))) continue;
-    emit(substituteIndexedTemplate(template, [value]));
+    emitFallback(substituteIndexedTemplate(template, [value]));
   }
-  return [...lines];
+  return lines;
 }
