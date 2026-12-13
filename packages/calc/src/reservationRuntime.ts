@@ -171,7 +171,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       gemInst,
       effLevel,
       effQuality,
-      isAura,
+      isAura: candidateIsAura,
       isCurseOrMark,
       isMark,
       isHerald,
@@ -179,6 +179,15 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       isEnemyOnlyAura,
     } = cand;
     const lowerAuraName = def.name.en.trim().toLowerCase();
+    const isBannerAura = lowerAuraName === 'war banner' || lowerAuraName === 'dread banner' ||
+      lowerAuraName === 'defiance banner' || Boolean(def.skillTypes?.includes('Banner'));
+    // PoE 2 War Banner is also collected as a global buff because its mods target the player.
+    const isAura = candidateIsAura || isBannerAura;
+    if (build.game === 'poe2' && isBannerAura) {
+      const planted = Boolean(playerDb.getEvalContext().conditions.BannerPlanted || build.config.rawInputs?.bannerPlanted);
+      playerDb.setCondition('BannerPlanted', planted);
+      minionDb.setCondition('BannerPlanted', planted);
+    }
     const isStormblastMine = build.game === 'poe1' && lowerAuraName === 'stormblast mine';
     const mineCount = isStormblastMine ? Math.max(0, gemInst.mineCount ?? 0) : 1;
 
@@ -325,7 +334,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
     let qualGolemBuffEffInc = 0;
     let qualArcaneCloakBuffEffInc = 0;
     let qualOfferingBuffEffInc = 0;
-    const isOfferingBuff = build.game === 'poe1' && Boolean(def.skillTypes?.some((type) => type.toLowerCase() === 'offering'));
+    const isOfferingBuff = Boolean(def.skillTypes?.some((type) => type.toLowerCase() === 'offering'));
     const isArcaneCloakCand = build.game === 'poe1' && lowerAuraName === 'arcane cloak';
     const scaledQualityMods =
       effQuality > 0 && def.qualityCompiledMods
@@ -604,19 +613,14 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
     if (affectedByPhrecia) blockedFromPlayerBy.push('The Hand of Phrecia');
     if (isEnemyOnlyAura) blockedFromPlayerBy.push('EnemyOnlyAura');
 
-    const appliesToPlayer = isOfferingBuff ? playerDb.flag('OfferingsAffectPlayer') : isAura
+    const appliesToPlayer = isOfferingBuff && build.game === 'poe1' ? playerDb.flag('OfferingsAffectPlayer') : isAura
       ? !affectedByGenerosity && !affectedByPhrecia && !isEnemyOnlyAura
       : true;
     const appliesToMinions =
-      isOfferingBuff || (isAura && !isEnemyOnlyAura && !supremeEgo &&
+      (isOfferingBuff && build.game === 'poe1') || (isAura && !isEnemyOnlyAura && !supremeEgo &&
         (!auraRestrict.onlyYouAndLinked || (build.game === 'poe1' && build.config.rawInputs?.linkedToMinion === true)));
     const offeringEffectMult = Math.max(0, 1 + (qualOfferingBuffEffInc + playerDb.sum('INC', 'OfferingEffect')) / 100);
 
-    const isBannerAura =
-      build.game === 'poe1' &&
-      (lowerAuraName === 'war banner' ||
-        lowerAuraName === 'dread banner' ||
-        lowerAuraName === 'defiance banner');
     const bannerAuraEffInc = isBannerAura ? playerDb.sum('INC', 'BannerAuraEffect') : 0;
 
     const baseAuraNameLower = lowerAuraName.replace(/^vaal\s+/, '');
@@ -993,7 +997,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
             )
           : 1;
         let bannerValourMult = 1;
-        if (isBannerAura) {
+        if (isBannerAura && build.game === 'poe1') {
           const isPlanted = Boolean(
             playerDb.getEvalContext().conditions.BannerPlanted ||
               build.config.rawInputs?.bannerPlanted,
@@ -1023,7 +1027,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
           }
         }
         const playerMult = isOfferingBuff
-          ? Math.max(0, offeringEffectMult + playerDb.sum('INC', 'OfferingEffectOnSelf') / 100)
+          ? Math.max(0, offeringEffectMult + (build.game === 'poe1' ? playerDb.sum('INC', 'OfferingEffectOnSelf') / 100 : 0))
           : build.game === 'poe1' && lowerAuraName === 'summon skitterbots'
           ? Math.max(0, 1 + playerDb.sum('INC', 'BuffEffectOnSelf') / 100)
           : isAura

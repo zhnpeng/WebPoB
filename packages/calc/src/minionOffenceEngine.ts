@@ -12,7 +12,7 @@ import {
   KeywordFlag,
   ModFlag,
 } from '@webpob/core';
-import { findSpectreCompanionEntry, getGameRuntimeConstants, getRuleset, POE1_MINION_PROFILES } from '@webpob/data';
+import { findSpectreCompanionEntry, getGameRuntimeConstants, getGemById, getRuleset, POE1_MINION_PROFILES } from '@webpob/data';
 import {
   type MinionBaseProfile,
   type SkillDataMap,
@@ -390,6 +390,7 @@ export function scaleMinionBaseDamageForLevel(
  * 1. Explicit `explicitCount` or `gemInst.count` when `> 1`.
  * 2. PoE 2 Spirit-reserved count (`Math.floor(spiritReserved / spiritPerMinion)`) when `spiritReserved > 0`.
  * 3. `baseLimit + playerDb.sum('BASE', limitStat)` when `baseLimit > 0` or `limitStat` yields `> 0`.
+ *    PoE 2 temporary summons also receive generic ActiveMinionLimit bonuses before MORE scaling.
  * 4. Minimum `1`.
  */
 export function resolveActiveMinionCount(input: Pick<
@@ -429,7 +430,19 @@ export function resolveActiveMinionCount(input: Pick<
       }
     }
   }
-  const combinedLimit = limitIncludesSkillBase ? extraLimit : baseLimit + extraLimit;
+  let combinedLimit = limitIncludesSkillBase ? extraLimit : baseLimit + extraLimit;
+  if (input.game === 'poe2') {
+    const def = input.gemInst?.gemId ? getGemById('poe2', input.gemInst.gemId) : undefined;
+    // Raging Spirits reserves Spirit for its trigger, but each summoned Spirit is temporary.
+    const temporary = def?.skillTypes?.includes('Duration') ||
+      (!def?.skillTypes?.includes('Persistent') && (input.minionBase.spiritPerMinion ?? 0) <= 0 &&
+        (input.spiritReserved ?? 0) <= 0);
+    if (temporary) {
+      combinedLimit += input.playerDb?.sum('BASE', 'ActiveMinionLimit', 0, KeywordFlag.Minion) ?? 0;
+      combinedLimit *= input.playerDb?.more('ActiveMinionLimit', 0, KeywordFlag.Minion) ?? 1;
+      combinedLimit = Math.floor(combinedLimit);
+    }
+  }
   if (combinedLimit > 0) {
     return Math.max(1, combinedLimit);
   }
@@ -536,10 +549,13 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
     for (const [name, mods] of minionDb.entriesByPrefix('')) {
       for (const modifier of mods) {
         if (typeof modifier.value !== 'number' || !modifier.source.endsWith('[Minion Offering]')) continue;
-        const offering = Object.keys(input.offeringSupportEffects ?? {}).find(name => modifier.source.startsWith(`Aura/Buff: ${name} (`));
-        const effect = offering ? input.offeringSupportEffects?.[offering] ?? 1 : 1;
+        const offering = Object.keys(input.offeringSupportEffects ?? {}).find(name =>
+          modifier.source === `Aura/Buff: ${name} [Minion Offering]` ||
+          modifier.source.startsWith(`Aura/Buff: ${name} (`));
+        const supportEffect = offering ? input.offeringSupportEffects?.[offering] ?? 1 : 1;
+        const effect = Math.max(0, supportEffect + (input.playerDb?.sum('INC', 'OfferingEffect') ?? 0) / 100);
         if (effect === 1) continue;
-        minionDb.addMod({ ...modifier, name, value: Math.floor(modifier.value * effect) - modifier.value, source: `${modifier.source} linked BuffEffect` });
+        minionDb.addMod({ ...modifier, name, value: Math.floor(modifier.value * effect) - modifier.value, source: `${modifier.source} Buff/Offering effect` });
       }
     }
     if (minionDb.flag('Gigantic')) {
