@@ -335,7 +335,6 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   if (playerIsChilled) {
     db.setCondition('Chilled', true);
     const chillImmune =
-      build.game === 'poe1' &&
       (db.flag('ChillImmune') ||
         db.flag('CannotBeChilled') ||
         db.flag('ElementalAilmentImmune') ||
@@ -359,7 +358,8 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
                     : 0),
               ),
             )
-        : 0;
+        : chillImmune ? 100 : Math.min(100, Math.max(0,
+            db.sum('BASE', ['AvoidChill', 'AvoidAilments', 'AvoidElementalAilments'])));
     if (avoidChill < 100) {
       const defaultChill = build.game === 'poe2' ? 30 : 10;
       const maxChillOverride = db.override('ChillMax') ?? db.calcStat('ChillMax').total;
@@ -416,7 +416,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   if (cfg.enemyUnnerved) {
     db.addMod({ name: 'EnemyDamageTaken', type: 'INC', value: 10, flags: ModFlag.Spell, keywordFlags: 0, source: 'Unnerved' });
   }
-  if (cfg.witheredStacks && cfg.witheredStacks > 0) {
+  if (typeof cfg.witheredStacks === 'number' && cfg.witheredStacks > 0) {
     const maxWither = build.game === 'poe2' ? 10 : 15;
     const stacks = Math.min(maxWither, Math.max(0, Math.round(cfg.witheredStacks)));
     const alreadyApplied =
@@ -1730,7 +1730,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       cfg.rawInputs?.totemsSummoned === undefined &&
       cfg.rawInputs?.multiplierSummonedTotem === undefined
     ) {
-      const totemLim = Math.max(1, 1 + Math.floor(db.sum('BASE', ['ActiveTotemLimit', 'ActiveBallistaTotemsLimit'])));
+      const totemLim = Math.max(1, 1 + Math.floor(db.sum('BASE', ['ActiveTotemLimit', 'ActiveBallistaLimit', 'ActiveBallistaTotemsLimit'])));
       db.setCondition('HaveTotem', true);
       db.setMultiplier('SummonedTotem', totemLim);
       db.setMultiplier('ActiveTotem', totemLim);

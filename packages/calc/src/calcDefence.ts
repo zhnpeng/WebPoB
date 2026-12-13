@@ -1754,6 +1754,15 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     ? 0
     : Math.min(40, Math.max(cfgFortifyStacks, minFortifyStacks));
   const fortifyTakenMult = 1 - fortifyStacks / 100;
+  const igniteImmune = db.flag('IgniteImmune');
+  const shockImmune = db.flag('ShockImmune');
+  const chillImmune = db.flag('ChillImmune');
+  const ailmentAvoid = (name: string, immune: boolean): number => immune
+    ? 100
+    : clamp(db.sum('BASE', [name, 'AvoidAilments', 'AvoidElementalAilments']), 0, 100);
+  const igniteAvoidChance = ailmentAvoid('AvoidIgnite', igniteImmune);
+  const shockAvoidChance = ailmentAvoid('AvoidShock', shockImmune);
+  const chillAvoidChance = ailmentAvoid('AvoidChill', chillImmune);
   const recharge = build.game === 'poe2'
     ? computeRecharge(build.game, db, life, energyShield, lifeRecoveryRateMod, esRecoveryRateMod)
     : undefined;
@@ -1821,6 +1830,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     chaosResist,
     chaosResistOvercap: chaosImmune ? 0 : Math.max(0, chaosRaw - chaosMaxResist),
     chaosMaxResist,
+    ...(build.game === 'poe2' || igniteAvoidChance > 0 || igniteImmune ? { igniteAvoidChance, igniteImmune } : {}),
+    ...(build.game === 'poe2' || shockAvoidChance > 0 || shockImmune ? { shockAvoidChance, shockImmune } : {}),
+    ...(build.game === 'poe2' || chillAvoidChance > 0 || chillImmune ? { chillAvoidChance, chillImmune } : {}),
     movementSpeedPct: Math.round(moveSpeedEval.total * calcActionSpeedMod(db, build.game)),
     effectiveHitPool: 0,
     maxPhysHitTaken: 0,

@@ -285,6 +285,29 @@ export interface MinionOffenceInput {
   skillData?: SkillDataMap;
 }
 
+/** PoE 2 CalcPerform's companion/minion resummon timer. */
+export function computePoe2MinionRevivalTime(
+  game: GameId,
+  activeDef: Pick<GemDefinition, 'id' | 'skillTypes' | 'tags'>,
+  skillDb: ModDB,
+  flags: number,
+  keywordFlags: number,
+): number | undefined {
+  if (game !== 'poe2') return undefined;
+  const types = activeDef.skillTypes ?? [];
+  const isCompanion = types.includes('CreatesCompanion') || types.includes('Companion') ||
+    activeDef.tags?.includes('companion') || activeDef.id === 'poe2_tamebeast';
+  const isRevivingMinion = isCompanion || skillDb.flag('RevivingMinion', flags, keywordFlags) ||
+    skillDb.override('BaseReviveTime', flags, keywordFlags) !== null ||
+    Boolean(types.includes('CreatesMinion') && types.includes('HasReservation'));
+  if (!isRevivingMinion) return undefined;
+  const base = skillDb.override('BaseReviveTime', flags, keywordFlags) ?? (isCompanion ? 15 : 7.5);
+  const inc = skillDb.sum('INC', ['MinionReviveSpeed', 'MinionRevivalSpeed', 'ReviveSpeed'], flags, keywordFlags);
+  const more = skillDb.more(['MinionReviveSpeed', 'MinionRevivalSpeed', 'ReviveSpeed'], flags, keywordFlags);
+  const speed = Math.max(0.01, (1 + inc / 100) * more);
+  return Math.round((base / speed) * 1000) / 1000;
+}
+
 export interface MinionPerEntityOffence {
   damageByType: Record<DamageType, DamageRange>;
   averageHit: number;
