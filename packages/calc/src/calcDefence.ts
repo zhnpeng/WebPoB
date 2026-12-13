@@ -1,5 +1,6 @@
 import { evaluateAttributesTwoPass } from './modDb.js';
 import { evaluateSpiritReservations } from './poe2/spiritReservation.js';
+import { evaluatePoe2Guard, type Poe2GuardResult } from './poe2/poe2GuardAndFlasks.js';
 /**
  * Stage 2 — CalcDefence:
  *   Computes final Str/Dex/Int and attribute-derived bonuses, resource pools & conversions
@@ -48,6 +49,7 @@ export interface CalcDefenceResult {
   moveSpeedEval: BreakdownCore;
   momPct: number;
   lifeRecoveryRateMod: number;
+  poe2Guard?: Poe2GuardResult;
 }
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
@@ -1375,13 +1377,14 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     ? 0 : spirit - rawSpiritReserved;
 
   // Guard skills (Molten Shell / Steelskin / Arcane Cloak) add a temporary hit-absorption pool.
-  let guardPool = 0;
-  if (cfg.activeGuardSkill === 'MoltenShell') {
+  const poe2Guard = build.game === 'poe2' ? evaluatePoe2Guard(build, db, life, energyShield) : undefined;
+  let guardPool = poe2Guard?.guardPool ?? 0;
+  if (build.game === 'poe1' && cfg.activeGuardSkill === 'MoltenShell') {
     const guardShield = Math.min(5000, Math.floor(armour * 0.1));
     guardPool = guardShield;
-  } else if (cfg.activeGuardSkill === 'Steelskin') {
+  } else if (build.game === 'poe1' && cfg.activeGuardSkill === 'Steelskin') {
     guardPool = 2209;
-  } else if (cfg.activeGuardSkill === 'ArcaneCloak') {
+  } else if (build.game === 'poe1' && cfg.activeGuardSkill === 'ArcaneCloak') {
     const spentMana = manaUnreserved * 0.64;
     guardPool = Math.round(spentMana);
     const alreadyHasArcaneCloakLightning = db
@@ -1800,6 +1803,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
           ...(lifeRecharge > 0 ? { lifeRecharge } : {}),
         }),
     ...(ward > 0 ? { ward } : {}),
+    ...(poe2Guard && poe2Guard.guardPool > 0 ? { guard: poe2Guard.guardPool, maxGuard: poe2Guard.maxGuardCap } : {}),
     mana,
     manaUnreserved,
     manaRegen,
@@ -2129,7 +2133,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     ? resolveGemLevelEntry(guardDefinition, guardGem.level)?.compiledMods ?? guardDefinition.compiledMods : undefined;
   const guardMod = (name: string) => guardMods?.find(mod => mod.name === name && typeof mod.value === 'number');
   const guardValue = (name: string) => Number(guardMod(name)?.value ?? 0);
-  let guardRate = cfg.activeGuardSkill === 'Steelskin' ? 0.7 : 0.75;
+  let guardRate = isPoe1 ? (cfg.activeGuardSkill === 'Steelskin' ? 0.7 : 0.75) : 1;
   if (guardMods) {
     guardRate = guardValue('GuardAbsorbRate') / 100;
     const guardLimit = guardValue('GuardAbsorbLimit');
@@ -2253,7 +2257,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const survives = (damage: readonly number[], hits: number, allowNightguard = true) => {
     const perHit = damage.reduce((sum, value) => sum + value, 0);
     let wardAbsorbed = 0;
-    if (hits > 0 && wardPool > 0 && perHit > 0) {
+    if (isPoe1 && hits > 0 && wardPool > 0 && perHit > 0) {
       const singleWard = Math.min(perHit * (1 - wardBypass), wardPool);
       if (wardAvoidBreakChance >= 1) {
         wardAbsorbed = singleWard * Math.max(1, hits);
@@ -2290,13 +2294,23 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       const lifeDamage = lifeAndManaDamage - manaAbsorbed;
       const aboveHalfLife = Math.max(0, lifePool - halfLife);
       const immediateLoss = lifeDamage * lifeLossMult;
-      const appliedLifeLoss =
+      let appliedLifeLoss =
         Math.min(aboveHalfLife, immediateLoss) +
         Math.max(0, immediateLoss - aboveHalfLife) * lowLifeLossMult;
+      if (!isPoe1 && wardBypass === 0) {
+        appliedLifeLoss -= Math.min(wardPool, Math.max(0, appliedLifeLoss - Math.max(0, lifePool - 1)));
+      }
       const qualifyingNightguardLoss = esLost + appliedLifeLoss;
       if (qualifyingNightguardLoss <= nightguardPool + 1e-9) {
         return true;
       }
+    }
+    if (!isPoe1 && wardPool > 0 && wardBypass === 0) {
+      const manaAbsorbed = Math.min(effectiveManaBuffer, lifeAndManaDamage * momPct / 100);
+      const immediateLoss = (lifeAndManaDamage - manaAbsorbed) * lifeLossMult;
+      const aboveHalf = Math.max(0, lifePool - halfLife);
+      const lifeLoss = Math.min(aboveHalf, immediateLoss) + Math.max(0, immediateLoss - aboveHalf) * lowLifeLossMult;
+      return lifeLoss <= lifePool + wardPool;
     }
     return lifeAndManaDamage <= lifeDamagePool + effectiveManaBuffer;
   };
@@ -2424,7 +2438,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const missingManaGain = recoverOnHit ? db.sum('BASE', 'MissingManaBeforeEnemyHit') / 100 : 0;
   const hasHitRecovery = Boolean(lifeGain || manaGain || shieldGain || missingLifeGain || missingManaGain);
   const averagedDamage = damage;
-  const noNightguardHits = (): number => hasHitRecovery || (wardPool > 0 && wardAvoidBreakChance > 0 && wardAvoidBreakChance < 1)
+  const noNightguardHits = (): number => hasHitRecovery || (!isPoe1 && wardPool > 0) || (wardPool > 0 && wardAvoidBreakChance > 0 && wardAvoidBreakChance < 1)
     ? recoveryHits(averagedDamage, 1, false)
     : solve(hits => survives(averagedDamage, hits, false));
   type HitOutcome = { probability: number; damage: number[]; poolDamage?: number[] };
@@ -2479,6 +2493,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     let remainingMana = maxMana;
     let remainingEs = maxEs;
     let remainingGuard = guardPool;
+    let remainingRunicWard = isPoe1 ? 0 : wardPool;
     let remainingDarkness = legacyDarknessAbsorbPool;
     let remainingNightguard = allowNightguard ? nightguardPool : 0;
     let nightguardStates = new Map([[remainingNightguard, 1]]);
@@ -2488,7 +2503,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     let hits = 0;
     const evalOutcomeOnPools = (hitVec: number[]) => {
       const total = hitVec.reduce((sum, hit) => sum + hit, 0);
-      const rawWard = Math.min(total * (1 - wardBypass), wardPool);
+      const rawWard = isPoe1 ? Math.min(total * (1 - wardBypass), wardPool) : 0;
       const afterWard = Math.max(0, total - rawWard * wardActiveChance);
       const guardLoss = Math.min(remainingGuard, afterWard * guardRate);
       const darknessLoss = Math.min(remainingDarkness, afterWard - guardLoss);
@@ -2507,17 +2522,22 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       }
       const aboveHalf = Math.max(0, remainingLife - halfLife);
       const immediateLoss = lifeDamage * lifeLossMult;
-      const lifeLoss = Math.min(aboveHalf, immediateLoss) + Math.max(0, immediateLoss - aboveHalf) * lowLifeLossMult;
+      const beforeWardLifeLoss = Math.min(aboveHalf, immediateLoss) + Math.max(0, immediateLoss - aboveHalf) * lowLifeLossMult;
+      const runicWardLoss = !isPoe1 && wardBypass === 0
+        ? Math.min(remainingRunicWard, Math.max(0, beforeWardLifeLoss - Math.max(0, remainingLife - 1))) : 0;
+      const lifeLoss = beforeWardLifeLoss - runicWardLoss;
       const esLoss = remainingEs - trialEs;
       const manaLoss = remainingMana - trialMana;
       const nextWardChance = wardActiveChance * (rawWard > 0 && !persistentWard ? wardAvoidBreakChance : 1);
-      return { total, esLoss, lifeLoss, lifeDamage, manaLoss, guardLoss, darknessLoss, nextWardChance };
+      const afterWardLifeDamage = Math.max(0, lifeDamage - runicWardLoss / Math.max(1e-12, lifeLossMult * lowLifeLossMult));
+      return { total, esLoss, lifeLoss, lifeDamage: afterWardLifeDamage, manaLoss, guardLoss, darknessLoss, nextWardChance, runicWardLoss };
     };
     while (damagePerHit * hits < 1e8 && hits < 10000) {
       const previousLife = remainingLife;
       const previousMana = remainingMana;
       const previousEs = remainingEs;
       const previousGuard = remainingGuard;
+      const previousRunicWard = remainingRunicWard;
       const previousDarkness = remainingDarkness;
       const previousNightguard = remainingNightguard;
       const previousWardActiveChance = wardActiveChance;
@@ -2533,6 +2553,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         let expectedEsLoss = 0;
         let expectedManaLoss = 0;
         let expectedGuardLoss = 0;
+        let expectedRunicWardLoss = 0;
         let expectedDarknessLoss = 0;
         let expectedWardChance = 0;
         for (const outcome of outcomes) {
@@ -2557,6 +2578,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
           expectedEsLoss += poolEval.esLoss * unreservedProbability;
           expectedManaLoss += poolEval.manaLoss * outcome.probability;
           expectedGuardLoss += poolEval.guardLoss * outcome.probability;
+          expectedRunicWardLoss += poolEval.runicWardLoss * outcome.probability;
           expectedDarknessLoss += poolEval.darknessLoss * outcome.probability;
           expectedWardChance += poolEval.nextWardChance * outcome.probability;
         }
@@ -2582,6 +2604,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         remainingMana = Math.min(maxMana, remainingMana - expectedManaLoss + manaGain * incomingHitsPerStep);
         remainingEs = Math.min(maxEs, remainingEs - expectedEsLoss + shieldGain * incomingHitsPerStep);
         remainingGuard -= expectedGuardLoss;
+        remainingRunicWard -= expectedRunicWardLoss;
         remainingDarkness -= expectedDarknessLoss;
         wardActiveChance = expectedWardChance;
         hits++;
@@ -2593,7 +2616,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         }
       } else {
         let wardAbsorbedOnHit = 0;
-        if (wardPool > 0 && damagePerHit > 0 && wardActiveChance > 0) {
+        if (isPoe1 && wardPool > 0 && damagePerHit > 0 && wardActiveChance > 0) {
           const rawWard = Math.min(damagePerHit * (1 - wardBypass), wardPool);
           wardAbsorbedOnHit = rawWard * wardActiveChance;
           if (rawWard > 0 && !persistentWard) {
@@ -2630,7 +2653,14 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         }
         const aboveHalfLife = Math.max(0, remainingLife - halfLife);
         const immediateLoss = lifeDamage * lifeLossMult;
-        const appliedLifeLoss = Math.min(aboveHalfLife, immediateLoss) + Math.max(0, immediateLoss - aboveHalfLife) * lowLifeLossMult;
+        let appliedLifeLoss = Math.min(aboveHalfLife, immediateLoss) + Math.max(0, immediateLoss - aboveHalfLife) * lowLifeLossMult;
+        if (!isPoe1 && wardBypass === 0) {
+          // Runic Ward is spent only after Life has fallen to 1, unlike PoE 1 Ward.
+          const runicWardLoss = Math.min(remainingRunicWard, Math.max(0, appliedLifeLoss - Math.max(0, remainingLife - 1)));
+          remainingRunicWard -= runicWardLoss;
+          appliedLifeLoss -= runicWardLoss;
+          lifeDamage = Math.max(0, lifeDamage - runicWardLoss / Math.max(1e-12, lifeLossMult * lowLifeLossMult));
+        }
         const qualifyingNightguardLoss = trialEsLost + appliedLifeLoss;
         if (
           allowNightguard &&
@@ -2663,8 +2693,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       // Convergence also requires those buffers to have stopped changing.
       if (remainingLife >= previousLife - 1e-9 && remainingMana >= previousMana - 1e-9 &&
           remainingEs >= previousEs - 1e-9 && remainingGuard === previousGuard &&
+          remainingRunicWard === previousRunicWard &&
           remainingDarkness === previousDarkness && remainingNightguard === previousNightguard &&
-          (persistentWard || previousWardActiveChance <= 1e-9 || wardPool === 0)) {
+          (!isPoe1 || persistentWard || previousWardActiveChance <= 1e-9 || wardPool === 0)) {
         return allowNightguard && !everReservedNightguard ? noNightguardHits() : Infinity;
       }
     }
@@ -2700,6 +2731,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   };
   const useDiscreteHitLoop =
     hasHitRecovery ||
+    (!isPoe1 && wardPool > 0) ||
     nightguardAbsorbsDamage ||
     (wardPool > 0 && wardAvoidBreakChance > 0 && wardAvoidBreakChance < 1);
   const mitigatedHits = damage.every(hit => hit === 0) ? Infinity
@@ -2734,5 +2766,6 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     moveSpeedEval,
     momPct,
     lifeRecoveryRateMod,
+    ...(poe2Guard ? { poe2Guard } : {}),
   };
 }
