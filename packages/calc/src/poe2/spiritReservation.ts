@@ -1,7 +1,7 @@
 import { hasPoe2AdditionalWeaponSet } from './weaponSets.js';
 import {
   ALL_WEAPON_SETS, getWeaponSetNodeIds, getWeaponSetForSlot, getWeaponSlotsForSet,
-  isOffHandWeaponSlot,
+  isOffHandWeaponSlot, isSlotActiveForWeaponSet,
   type Build, type GemDefinition, type GemInstance, type SkillGroup,
   type SpiritReservationEntry, type WeaponSetId,
 } from '@webpob/core';
@@ -95,7 +95,10 @@ export function meetsPoe2SkillWeaponRequirement(
   if (gem.fromItem || group.source?.startsWith('Item:')) {
     const sourceId = group.source?.match(/^Item:([^:]+)/)?.[1];
     const itemId = group.slot ? build.equipped[group.slot] : undefined;
-    if (!itemId || (sourceId && sourceId !== itemId && !itemId.endsWith(`_${sourceId}`))) return false;
+    // UI-created grants identify their equipped slot; imported PoB XML identifies
+    // the item itself (often by a numeric suffix). Both refer to an active item.
+    if (!itemId || !build.items[itemId] || !isSlotActiveForWeaponSet(group.slot, weaponSet, 'poe2')) return false;
+    if (sourceId && sourceId !== group.slot && sourceId !== itemId && !itemId.endsWith(`_${sourceId}`)) return false;
     if (isOffHandWeaponSlot(group.slot)) {
       const mainSlot = getWeaponSlotsForSet(getWeaponSetForSlot(group.slot) ?? weaponSet).main;
       const main = build.items[build.equipped[mainSlot] ?? ''];

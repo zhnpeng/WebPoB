@@ -22,6 +22,32 @@ const officialPassiveNames = [
   ["Ruzhan's Gambit", '鲁詹之布局', '鲁赞的奇计'],
 ] as const;
 
+describe('Rite of Passage Azmeri Spirit localization', () => {
+  it.each([
+    ['Owl', '猫头鹰', '貓頭鷹'], ['Serpent', '巨蛇', '巨蛇'], ['Primate', '狂猿', '狂猿'],
+    ['Bear', '巨熊', '巨熊'], ['Boar', '野猪', '野豬'], ['Ox', '蛮牛', '蠻牛'],
+    ['Wolf', '恶狼', '惡狼'], ['Stag', '雄鹿', '雄鹿'], ['Cat', '灵猫', '靈貓'],
+  ])('localizes and reverse-normalizes the %s in CN and TW item text', (animal, cn, tw) => {
+    for (const duration of [10, 15, 20]) {
+      const en = `Possessed by Spirit Of The ${animal} for ${duration} seconds on use`;
+      const zh = `使用时被${cn}之灵附身 ${duration} 秒`;
+      const zhTw = `使用時被${tw}之靈附身 ${duration} 秒`;
+      expect(localizeStatLine(en, 'en', 'poe2')).toBe(en);
+      expect(localizeStatLine(en, 'zh-CN', 'poe2')).toBe(zh);
+      expect(localizeStatLine(en, 'zh-TW', 'poe2')).toBe(zhTw);
+      expect(normalizeStatLineToEn(zh, 'poe2')).toBe(en);
+      expect(normalizeStatLineToEn(zhTw, 'poe2')).toBe(en);
+    }
+  });
+
+  it.each([['枭', 'Owl'], ['蛇', 'Serpent'], ['头狼', 'Wolf'], ['豹', 'Cat']])(
+    'preserves legacy %s paste aliases with the canonical PoB2 modifier', (alias, animal) => {
+      expect(normalizeStatLineToEn(`使用时被${alias}之灵附身 15 秒`, 'poe2'))
+        .toBe(`Possessed by Spirit Of The ${animal} for 15 seconds on use`);
+    },
+  );
+});
+
 describe('PoE 2 Tencent CN nouns and legacy clipboard aliases', () => {
   it.each(officialPassiveNames)('localizes %s officially and imports both CN spellings', (en, cn, legacy) => {
     expect(localizeStatLine(`Allocates ${en}`, 'zh-CN', 'poe2')).toBe(`配置 ${cn}`);

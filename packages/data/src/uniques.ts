@@ -317,7 +317,11 @@ export function instantiateUniqueItem(
     baseNameZhTw: entry.bzTw,
     rarity: 'UNIQUE',
     slotType,
-    quality: slotType === 'Amulet' || slotType === 'Ring 1' || slotType === 'Belt' || slotType === 'Flask 1' || entry.s === 'Jewel' ? 0 : quality,
+    quality: slotType === 'Amulet' || slotType === 'Ring 1' || slotType === 'Belt' || slotType === 'Flask 1' || slotType.startsWith('Charm ') || entry.s === 'Jewel' ? 0 : quality,
+    ...(matchedVariant ? {
+      variant: entry.variants!.indexOf(matchedVariant) + 1,
+      selectedVariant: entry.variants!.indexOf(matchedVariant) + 1,
+    } : {}),
     ...(socketTokens.length > 0 ? { sockets: entry.sk!.trim(), socketCount: socketTokens.length } : {}),
     armourStats: base?.armour ? { ...base.armour } : undefined,
     weaponStats: base?.weapon ? { ...base.weapon } : undefined,

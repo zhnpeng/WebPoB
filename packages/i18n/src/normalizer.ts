@@ -10,6 +10,16 @@ export type { OfficialItemTemplateTuple };
 // Specific jewel sentences run before the broad client templates in both directions.
 // A numeric placeholder keeps the canonical English and both localized word orders together.
 const POE2_JEWEL_SENTENCES: ReadonlyArray<readonly [string, string, string]> = [
+  // Rite of Passage variants take precedence over legacy client animal names.
+  ['Possessed by Spirit Of The Owl for # seconds on use', '使用时被猫头鹰之灵附身 # 秒', '使用時被貓頭鷹之靈附身 # 秒'],
+  ['Possessed by Spirit Of The Serpent for # seconds on use', '使用时被巨蛇之灵附身 # 秒', '使用時被巨蛇之靈附身 # 秒'],
+  ['Possessed by Spirit Of The Primate for # seconds on use', '使用时被狂猿之灵附身 # 秒', '使用時被狂猿之靈附身 # 秒'],
+  ['Possessed by Spirit Of The Bear for # seconds on use', '使用时被巨熊之灵附身 # 秒', '使用時被巨熊之靈附身 # 秒'],
+  ['Possessed by Spirit Of The Boar for # seconds on use', '使用时被野猪之灵附身 # 秒', '使用時被野豬之靈附身 # 秒'],
+  ['Possessed by Spirit Of The Ox for # seconds on use', '使用时被蛮牛之灵附身 # 秒', '使用時被蠻牛之靈附身 # 秒'],
+  ['Possessed by Spirit Of The Wolf for # seconds on use', '使用时被恶狼之灵附身 # 秒', '使用時被惡狼之靈附身 # 秒'],
+  ['Possessed by Spirit Of The Stag for # seconds on use', '使用时被雄鹿之灵附身 # 秒', '使用時被雄鹿之靈附身 # 秒'],
+  ['Possessed by Spirit Of The Cat for # seconds on use', '使用时被灵猫之灵附身 # 秒', '使用時被靈貓之靈附身 # 秒'],
   // PoE 2 1.0 class-option mechanics, with variable rolls in both directions.
   ["Gain # Life on dealing an Opening Blow","造成先手一击时获得 # 点生命","造成先手一擊時獲得 # 生命"],
   ["Attack Skills deal #% increased Damage while holding a Shield","持盾牌时，攻击技能的伤害提高 #%","持盾時攻擊技能增加 #% 傷害"],
@@ -1576,7 +1586,7 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
   { zhPattern: /^以[护護]甲的 (\d+)% 防[守御禦]$/, toEn: (_, n) => `Defend with ${n}% of Armour` },
   { zhPattern: /^[持][续續][伤傷]害[无無]法穿透你的能量[护護]盾$/, toEn: () => `Damage over Time cannot bypass your Energy Shield` },
   { zhPattern: /^每消耗总计 (\d+) 点怒火，获得 (\d+) 点德鲁伊之力$/, toEn: (_, rage, n) => `Gain ${n} Druidic Prowess per ${rage} Rage Spent` },
-  { zhPattern: /^使用时被(巨熊|头狼|野猪|蛮牛|枭|豹|狂猿|蛇)之灵附身 (\d+) 秒$/, toEn: (_, t, n) => `Possessed by the Spirit of the ${({ 巨熊: 'Bear', 头狼: 'Wolf', 野猪: 'Boar', 蛮牛: 'Ox', 枭: 'Owl', 豹: 'Cat', 狂猿: 'Primate', 蛇: 'Serpent' } as Record<string, string>)[t]} for ${n} seconds on use` },
+  { zhPattern: /^使用时被(猫头鹰|巨蛇|狂猿|巨熊|野猪|蛮牛|恶狼|雄鹿|灵猫|头狼|枭|豹|蛇)之灵附身 (\d+(?:\.\d+)?) 秒$/, toEn: (_, t, n) => `Possessed by Spirit Of The ${({ 猫头鹰: 'Owl', 巨蛇: 'Serpent', 狂猿: 'Primate', 巨熊: 'Bear', 野猪: 'Boar', 蛮牛: 'Ox', 恶狼: 'Wolf', 雄鹿: 'Stag', 灵猫: 'Cat', 头狼: 'Wolf', 枭: 'Owl', 豹: 'Cat', 蛇: 'Serpent' } as Record<string, string>)[t]} for ${n} seconds on use` },
   { zhPattern: /^使用时回复 (\d+) (生命|魔力)$/, toEn: (_, n, t) => `Recover ${n} ${t === '生命' ? 'Life' : 'Mana'} on use` },
   { zhPattern: /^使用时回复等于(生命|魔力)药剂回复量的 (\d+)% 的(生命|魔力)$/, toEn: (_, a, n, b) => `Recover ${n}% of ${a === '生命' ? 'Life' : 'Mana'} Flask Recovery as ${b === '生命' ? 'Life' : 'Mana'} on use` },
   { zhPattern: /^效果期间，每秒回复符文结界上限的 (\d+(?:\.\d+)?)%$/, toEn: (_, n) => `Regenerate ${n}% of maximum Runic Ward per second during Effect` },
