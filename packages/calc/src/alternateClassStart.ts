@@ -1,6 +1,13 @@
 import { isSlotActiveForWeaponSet } from '@webpob/core';
 import type { Build, GameId, Item, PassiveTreeData } from '@webpob/core';
-import { resolvePassiveUnlockSet, areNodeUnlockConstraintsMet, getAscendancyStartNodeId, getSelectedPassiveVariantEffect } from '@webpob/data';
+import {
+  resolvePassiveUnlockSet,
+  areNodeUnlockConstraintsMet,
+  getAscendancyStartNodeId,
+  getSelectedPassiveVariantEffect,
+  resolveCanonicalPassiveNodeId,
+  resolvePassiveNodeForClass,
+} from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { filterPoe2LimitedJewels, getPoe2JewelRadiusBounds, getPoe2JewelRadiusPx } from './poe2/jewelAndTreePoe2.js';
 import { getJewelRadiusPx, type JewelRadiusLabel } from './jewelAndTreeSetup.js';
@@ -208,11 +215,13 @@ export function resolveActiveTreeReachability(
   options?: AlternateClassStartResolveOptions,
 ): { reachable: Set<number>; grants: ActiveAlternateClassStartGrant[] } {
   const mode = options?.mode ?? 'all';
-  const ws1 = new Set(build.tree.weaponSet1NodeIds);
-  const ws2 = new Set(build.tree.weaponSet2NodeIds);
-  const ws3 = new Set(build.tree.weaponSet3NodeIds ?? []);
+  const canon = (id: number) => (build.game === 'poe2' ? resolveCanonicalPassiveNodeId(tree, id) : id);
+  const ws1 = new Set(build.tree.weaponSet1NodeIds.map(canon));
+  const ws2 = new Set(build.tree.weaponSet2NodeIds.map(canon));
+  const ws3 = new Set((build.tree.weaponSet3NodeIds ?? []).map(canon));
   const nodeMode = (id: number) => (ws3.has(id) ? 3 : ws2.has(id) ? 2 : ws1.has(id) ? 1 : 0);
-  const traversable = new Set(build.tree.allocatedNodeIds);
+  const canonicalAllocated = new Set(build.tree.allocatedNodeIds.map(canon));
+  const traversable = new Set(canonicalAllocated);
   if (build.game === 'poe2') {
     for (const id of [...ws1, ...ws2, ...ws3]) {
       if (mode === 'all' || nodeMode(id) === mode) traversable.add(id);
@@ -225,7 +234,16 @@ export function resolveActiveTreeReachability(
     }
   }
 
-  const shared = resolvePassiveUnlockSet(tree, new Set(build.tree.allocatedNodeIds), build.tree.masteryEffects, build.ascendancyId);
+  const canonicalMasteryEffects: Record<number, string> = {};
+  for (const [rawKey, effect] of Object.entries(build.tree.masteryEffects ?? {})) {
+    const rawId = Number(rawKey);
+    if (!Number.isFinite(rawId)) continue;
+    const canonicalId = canon(rawId);
+    if (rawId === canonicalId || canonicalMasteryEffects[canonicalId] === undefined) {
+      canonicalMasteryEffects[canonicalId] = effect;
+    }
+  }
+  const shared = resolvePassiveUnlockSet(tree, canonicalAllocated, canonicalMasteryEffects, build.ascendancyId);
   const isUnlocked = (id: number) => areNodeUnlockConstraintsMet(tree.nodes[id], shared, build.ascendancyId);
   if (build.game === 'poe2') {
     for (const id of traversable) if (!isUnlocked(id)) traversable.delete(id);
@@ -247,9 +265,17 @@ export function resolveActiveTreeReachability(
     return { reachable: new Set(), grants: [] };
   }
 
-  const sortedSockets = Object.entries(build.tree.socketedJewels ?? {})
-    .map(([socket, itemId]) => ({ socketNodeId: Number(socket), itemId }))
-    .filter((entry) => Number.isFinite(entry.socketNodeId))
+  const canonicalSockets = new Map<number, string>();
+  for (const [socket, itemId] of Object.entries(build.tree.socketedJewels ?? {})) {
+    const rawId = Number(socket);
+    if (!Number.isFinite(rawId)) continue;
+    const canonicalId = canon(rawId);
+    if (rawId === canonicalId || !canonicalSockets.has(canonicalId)) {
+      canonicalSockets.set(canonicalId, itemId);
+    }
+  }
+  const sortedSockets = [...canonicalSockets.entries()]
+    .map(([socketNodeId, itemId]) => ({ socketNodeId, itemId }))
     .sort((a, b) => a.socketNodeId - b.socketNodeId);
 
   const allocatedSocketItems = sortedSockets
@@ -277,10 +303,11 @@ export function resolveActiveTreeReachability(
   };
 
   const isAllocatableByName = (id: number, targetNameLower: string): boolean => {
-    const node = tree.nodes[id];
-    if (!node || node.kind === 'start' || node.kind === 'jewel' || node.kind === 'mastery') {
+    const baseNode = tree.nodes[id];
+    if (!baseNode || baseNode.kind === 'start' || baseNode.kind === 'jewel' || baseNode.kind === 'mastery') {
       return false;
     }
+    const node = resolvePassiveNodeForClass(baseNode, build.game, build.classId, build.ascendancyId);
     return node.name.en.toLowerCase() === targetNameLower;
   };
 
@@ -372,9 +399,12 @@ export function resolveActiveTreeReachability(
           if (traversable.has(adj)) add(adj);
         }
         if (!traversable.has(id)) continue;
-        const node = tree.nodes[id];
+        const baseNode = tree.nodes[id];
+        const node = baseNode
+          ? resolvePassiveNodeForClass(baseNode, build.game, build.classId, build.ascendancyId)
+          : undefined;
         const variantStats = build.game === 'poe2'
-          ? getSelectedPassiveVariantEffect(node, build.tree.masteryEffects?.[id])?.stats ?? []
+          ? getSelectedPassiveVariantEffect(node, canonicalMasteryEffects[id])?.stats ?? []
           : [];
         for (const raw of [...(node?.stats ?? []), ...variantStats]) {
           const line = normalizeStatLineToEn(raw);

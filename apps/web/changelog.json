@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.9.13",
+    "date": "2026-12-13",
+    "notes": {
+      "zh-CN": [
+        "修复 PoE 2 1.0 女巫「深渊巫妖（Abyssal Lich）」13 个专属升华天赋节点仍显示为普通巫妖节点的问题：完整还原「库勒马克的管家（授予技能：深渊幻象）」「非愿奉献」「血肉撕裂」「幽影之井」「召唤生物保留效能（6%）」等 13 个专属节点的简中／繁中／英文名称与词缀。",
+        "修复深渊巫妖升华节点授予技能与构筑导入兼容性：分配「库勒马克的管家」后自动识别并授予「深渊幻象」技能，分配「召唤生物保留效能」正常降低召唤生物精魂保留；导入包含替换节点编号的构筑或角色数据时自动归并至主节点并保留武器组分配、结晶护命匣可达性与已镶嵌珠宝。"
+      ],
+      "zh-TW": [
+        "修復 PoE 2 1.0 女巫「深淵巫妖（Abyssal Lich）」13 個專屬昇華天賦節點仍顯示為普通巫妖節點的問題：完整還原「庫勒馬克的管家（賦予技能：深淵幻象）」「不願奉獻」「血肉撕裂」「幽影之井」「召喚物保留效用（6%）」等 13 個專屬節點的繁中／簡中／英文名稱與詞綴。",
+        "修復深淵巫妖昇華節點賦予技能與流派匯入相容性：配置「庫勒馬克的管家」後自動識別並賦予「深淵幻象」技能，配置「召喚物保留效用」正常降低召喚物精魂保留；匯入包含替換節點編號的流派或角色資料時自動歸併至主節點，並保留武器組配置、晶化護符可達性與已鑲嵌珠寶。"
+      ],
+      "en": [
+        "Fixed PoE 2 1.0 Witch Abyssal Lich's 13 exclusive ascendancy nodes displaying as regular Lich nodes: restored full trilingual names and modifiers for Steward of Kulemak (Grants Skill: Abyssal Apparition), Unwilling Offering, Rupture the Flesh, Umbral Well, Minion Reservation Efficiency (6%), and all accompanying small passives.",
+        "Fixed Abyssal Lich ascendancy skill grants and import compatibility: allocating Steward of Kulemak now automatically discovers and grants Abyssal Apparition, Minion Reservation Efficiency properly lowers minion Spirit reservation, and builds or characters referencing replacement node IDs seamlessly canonicalize to primary nodes while preserving weapon-set allocations, Crystalline Phylactery reachability, and socketed jewels."
+      ]
+    }
+  },
+  {
     "version": "0.9.12",
     "date": "2026-12-13",
     "notes": {
