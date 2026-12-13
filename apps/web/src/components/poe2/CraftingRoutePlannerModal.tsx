@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import type { Locale } from '@webpob/core';
 import { parseItemText } from '@webpob/codec';
-import { lookupBaseNameZh, lookupBaseNameZhTw } from '@webpob/data';
+import { getCraftMetaForGame, lookupBaseNameZh, lookupBaseNameZhTw } from '@webpob/data';
 import {
   DEFAULT_CRAFT_PRICES,
   extractTargetsFromItemState,
@@ -83,10 +83,15 @@ export function formatExAndDiv(costEx: number, divineToExalt: number): string {
 
 function formatBaseName(baseName: string, locale: Locale): string {
   if (locale === 'en') return baseName;
+  const extra = getCraftMetaForGame('poe2')?.extraBases?.[baseName];
   if (locale === 'zh-TW') {
-    return lookupBaseNameZhTw(baseName, 'poe2') ?? toTraditionalZh(lookupBaseNameZh(baseName, 'poe2') ?? baseName);
+    return (
+      lookupBaseNameZhTw(baseName, 'poe2') ??
+      extra?.zhTw ??
+      toTraditionalZh(lookupBaseNameZh(baseName, 'poe2') ?? extra?.zh ?? baseName)
+    );
   }
-  return lookupBaseNameZh(baseName, 'poe2') ?? baseName;
+  return lookupBaseNameZh(baseName, 'poe2') ?? extra?.zh ?? baseName;
 }
 
 interface CraftingRoutePlannerModalProps {

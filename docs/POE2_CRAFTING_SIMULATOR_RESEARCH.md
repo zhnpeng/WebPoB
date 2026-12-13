@@ -208,7 +208,7 @@ flowchart TB
    - 顶栏与移动端导航 `nav.craft`、命令面板跳转命令、以及 `ItemsTab` / `RareWorkbenchPanel` 的做装台一键跳转入口均严格按 `build.game === 'poe2'` 条件渲染；切换回 `poe1` 时自动重置 `activeTab`（若停留在 `craft` 则回退至 `items`）并清空 `craftHandoff`，确保 PoE 1 体验与快捷键序（`1–7`）100% 保持原样。
 
 2. **PoE 2 `1.0` 上游 PoB2 数据管线与契约升级**：
-   - 适配上游 PoB2 `1.0` 的 `Bases/*.lua` 元数据键格式（以 `entry.name` 解析底材主名），总计覆盖 **1,849 个 PoE 2 底材**（完整保留全部 **1,831 个国服/台服官方译名** 并纳入 **18 个可做装药剂底材**，其中 **1,832 个底材** 完整富化 `st`/`rq`/`sk` 与 `1.0` 新标签）。
+   - 适配上游 PoB2 `1.0` 的 `Bases/*.lua` 元数据键格式（以 `entry.name` 解析底材主名），完整保留 `poe2-bases.json` 全部 **1,831 个装备底材** 的国服/台服官方译名与既有 `g` 标签契约（通过新增 `tg`/`st`/`rq`/`sk` 字段富化全部 `1.0` 做装标签），并将 **18 个可做装药剂底材** 独立存入 `poe2-craft-meta.json` 的 `extraBases`（合并计 1,849 个可模拟做装底材）。
    - 词缀静态库升级至 **3,752 条 PoE 2 `1.0` 词缀**（含 **2,621 条装备外延词缀** + **51 条远征合金 Alloy 词缀** + Corrupted / Veiled / Desecrated / Jewel / Flask / Charm / IncursionLimb 词缀池），配套 **82 个三语精髓**，并完整保留 **1,320 条 Prohibited Library 实测反演权重**。
 
 3. **PoE 2 `1.0` 物品分类与精髓键位归一化**：

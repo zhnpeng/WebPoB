@@ -36,6 +36,22 @@ export function buildCraftDataContext(): CraftDataContext | null {
   for (const { name, entry } of listBaseItemsForGame('poe2')) {
     basesMap[name] = entry;
   }
+  if (meta.extraBases) {
+    for (const [name, compact] of Object.entries(meta.extraBases)) {
+      if (basesMap[name]) continue;
+      const [level, str, dex, int] = compact.rq ?? [0, 0, 0, 0];
+      basesMap[name] = {
+        itemClass: compact.c,
+        itemType: compact.c,
+        ...(compact.st ? { subType: compact.st } : {}),
+        tags: compact.tg,
+        craftTags: compact.tg,
+        ...(compact.rq ? { req: { level, str, dex, int } } : {}),
+        ...(compact.sk !== undefined ? { socketLimit: compact.sk } : {}),
+        ...(compact.i ? { implicit: compact.i } : {}),
+      };
+    }
+  }
 
   return {
     bases: basesMap,
@@ -293,8 +309,9 @@ export function importCoreItemToCrafting(
  * compute exact local defences, weapon DPS, runes, quality, and character stat deltas.
  */
 export function exportCraftingItemToCore(state: CraftingItemState): Item {
-  const baseZh = lookupBaseNameZh(state.baseName, 'poe2');
-  const baseZhTw = lookupBaseNameZhTw(state.baseName, 'poe2');
+  const extraBase = getCraftMetaForGame('poe2')?.extraBases?.[state.baseName];
+  const baseZh = lookupBaseNameZh(state.baseName, 'poe2') ?? extraBase?.zh;
+  const baseZhTw = lookupBaseNameZhTw(state.baseName, 'poe2') ?? extraBase?.zhTw;
 
   const explicits: string[] = [];
   for (const aff of [...state.prefixes, ...state.suffixes]) {

@@ -36,6 +36,9 @@ importers:
       '@webpob/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@webpob/craft':
+        specifier: workspace:*
+        version: link:../../packages/craft
       '@webpob/data':
         specifier: workspace:*
         version: link:../../packages/data
@@ -110,6 +113,21 @@ importers:
         version: 2.0.4
 
   packages/core: {}
+
+  packages/craft:
+    dependencies:
+      '@webpob/codec':
+        specifier: workspace:*
+        version: link:../codec
+      '@webpob/core':
+        specifier: workspace:*
+        version: link:../core
+      '@webpob/data':
+        specifier: workspace:*
+        version: link:../data
+      '@webpob/i18n':
+        specifier: workspace:*
+        version: link:../i18n
 
   packages/data:
     dependencies:
