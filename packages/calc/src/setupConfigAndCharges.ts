@@ -323,6 +323,35 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       db.addMod({ name: 'Evasion', type: 'INC', value: 10 * twStacks, flags: 0, keywordFlags: 0, source: `Tailwind (${twStacks})` });
     }
   }
+  // Seed support-gem colour counts & strict majority conditions before self-ailment checks
+  // (e.g. PoE 2 Crystallised Immunities grants ChillImmune on MajorityBlueSocketedSupports).
+  {
+    let earlyRed = 0;
+    let earlyGreen = 0;
+    let earlyBlue = 0;
+    for (const grp of build.skills) {
+      if (!grp.enabled) continue;
+      for (const gm of grp.gems) {
+        if (!gm.enabled) continue;
+        const gd = getGemById(build.game, gm.gemId);
+        if (!gd || gd.category !== 'support') continue;
+        if (gd.color === 'red') earlyRed++;
+        else if (gd.color === 'green') earlyGreen++;
+        else if (gd.color === 'blue') earlyBlue++;
+      }
+    }
+    db.setMultiplier('RedSupportGems', earlyRed);
+    db.setMultiplier('GreenSupportGems', earlyGreen);
+    db.setMultiplier('BlueSupportGems', earlyBlue);
+    if (build.game === 'poe2') {
+      if (earlyRed > earlyGreen && earlyRed > earlyBlue) db.setCondition('MajorityRedSocketedSupports', true);
+      else if (earlyGreen > earlyRed && earlyGreen > earlyBlue) db.setCondition('MajorityGreenSocketedSupports', true);
+      else if (earlyBlue > earlyRed && earlyBlue > earlyGreen) db.setCondition('MajorityBlueSocketedSupports', true);
+      if (earlyRed >= earlyGreen && earlyRed >= earlyBlue) db.setCondition('MostNumerousRedSocketedSupports', true);
+      if (earlyGreen >= earlyRed && earlyGreen >= earlyBlue) db.setCondition('MostNumerousGreenSocketedSupports', true);
+      if (earlyBlue >= earlyRed && earlyBlue >= earlyGreen) db.setCondition('MostNumerousBlueSocketedSupports', true);
+    }
+  }
   // Player Self-Chill / Reverse-Chill Action Speed (upstream PoB1 CalcPerform.lua:884-897 & PoB2 CalcPerform.lua:756-766)
   // Winterweave (PoE 1) & Sierran Inheritance (PoE 2) emit `SelfChillEffectIsReversed`, flipping Chill into +ActionSpeed.
   const playerIsChilled =

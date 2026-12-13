@@ -20,11 +20,26 @@ export function reconcilePoe2Unlocks(previous: Build, candidate: Build, tree: Pa
       changed = true;
     }
   }
+  const sameBuildTree = previous.id === candidate.id && previous.tree.treeVersion === candidate.tree.treeVersion;
+  const explicitlyClearedParents = new Set<number>();
+  if (sameBuildTree) {
+    for (const parent of variantParents) {
+      if (previous.tree.masteryEffects[parent.id] !== undefined && candidate.tree.masteryEffects[parent.id] === undefined) {
+        explicitlyClearedParents.add(parent.id);
+      }
+    }
+  }
   const inferred = inferPassiveVariantEffects(tree,
     [...candidate.tree.allocatedNodeIds, ...candidate.tree.weaponSet1NodeIds, ...candidate.tree.weaponSet2NodeIds, ...(candidate.tree.weaponSet3NodeIds ?? [])],
     masteryEffects, candidate.ascendancyId);
-  changed ||= Object.entries(inferred).some(([id, value]) => masteryEffects[Number(id)] !== value);
-  masteryEffects = inferred;
+  for (const [id, value] of Object.entries(inferred)) {
+    const parentId = Number(id);
+    if (explicitlyClearedParents.has(parentId)) continue;
+    if (masteryEffects[parentId] !== value) {
+      masteryEffects[parentId] = value;
+      changed = true;
+    }
+  }
   const unlocks = resolvePassiveUnlockSet(tree, shared, masteryEffects, candidate.ascendancyId);
   const warbandSelected = variantParents.some(parent => parent.variantEffects?.some(effect =>
     [19007, 19993, 20051].includes(effect.id)) && Boolean(getSelectedPassiveVariantEffect(parent, masteryEffects[parent.id])));

@@ -76,12 +76,17 @@ function makeShield(id: string): Item {
   };
 }
 
-function makeSkillGroup(id: string, gemIds: string[], opts: { level?: number; count?: number } = {}): SkillGroup {
+function makeSkillGroup(
+  id: string,
+  gemIds: string[],
+  opts: { level?: number; count?: number; weaponSets?: Array<1 | 2 | 3> } = {},
+): SkillGroup {
   return {
     id,
     label: id,
     enabled: true,
     includeInFullDps: true,
+    ...(opts.weaponSets ? { weaponSets: opts.weaponSets } : {}),
     gems: gemIds.map((gemId, idx) => ({
       instanceId: `${id}_g${idx}`,
       gemId,
@@ -263,6 +268,13 @@ describe('PoE 2 Sync #37 end-to-end calculation integration', () => {
     expect(limit('poe2_darkeffigy', '')).toBe(1);
     expect(limit('poe2_darkeffigy', realNodeMods(26339))).toBe(1);
     expect(limit('poe2_darkeffigy', realNodeMods(58817))).toBe(1);
+
+    // Ancestral Bond (100% more ActiveTotemLimit) scales both base and Ancestral Artifice
+    const ancestralBond = Object.values(tree1_0.nodes).find(n => n.name.en === 'Ancestral Bond');
+    expect(ancestralBond).toBeDefined();
+    const bondMods = ancestralBond!.stats.join('\n');
+    expect(limit('poe2_shockwavetotem', bondMods, club)).toBe(2);
+    expect(limit('poe2_shockwavetotem', `${bondMods}\n${realNodeMods(26339)}`, club)).toBe(4);
   });
 
   it('grants Crystallised Immunities only for strict Red/Green/Blue support majority and none on ties', () => {
@@ -293,6 +305,27 @@ describe('PoE 2 Sync #37 end-to-end calculation integration', () => {
     expect(tied.igniteImmune).toBe(false);
     expect(tied.shockImmune).toBe(false);
     expect(tied.chillImmune).toBe(false);
+
+    // Blue majority must prevent self-Chill from slowing cast speed or movement speed
+    const blueUnchilled = calculateBuild(makeBuild({
+      skills: [makeSkillGroup('main', ['poe2_fireball', 'poe2_rapidcastingsupport', 'poe2_magnifiedareasupport', 'poe2_brutalitysupport'])],
+      customMods: realNodeMods(5332),
+      config: { rawInputs: { conditionChilled: false } },
+    }));
+    const blueChilled = calculateBuild(makeBuild({
+      skills: [makeSkillGroup('main', ['poe2_fireball', 'poe2_rapidcastingsupport', 'poe2_magnifiedareasupport', 'poe2_brutalitysupport'])],
+      customMods: realNodeMods(5332),
+      config: { rawInputs: { conditionChilled: true } },
+    }));
+    const tiedChilled = calculateBuild(makeBuild({
+      skills: [makeSkillGroup('main', ['poe2_fireball', 'poe2_brutalitysupport', 'poe2_blindsupport'])],
+      customMods: realNodeMods(5332),
+      config: { rawInputs: { conditionChilled: true } },
+    }));
+    expect(blueChilled.offence.speed).toBeCloseTo(blueUnchilled.offence.speed, 3);
+    expect(blueChilled.defence.movementSpeedPct).toBe(blueUnchilled.defence.movementSpeedPct);
+    expect(tiedChilled.offence.speed).toBeLessThan(blueUnchilled.offence.speed);
+    expect(tiedChilled.defence.movementSpeedPct).toBeLessThan(blueUnchilled.defence.movementSpeedPct);
   });
 
   it('applies Climate Change extra fire damage only when enemy is Frozen', () => {
@@ -401,6 +434,21 @@ describe('PoE 2 Sync #37 end-to-end calculation integration', () => {
       config: { witheredStacks: 10 },
     }));
     expect(minionOnlyPlayerHit.offence.averageHit / baseEd.offence.averageHit).toBeCloseTo(1.0, 2);
+
+    // Inactive weapon set 2 minion Wither group must NOT suppress active weapon set 1 Essence Drain
+    const inactiveSetMinionWither = calculateBuild({
+      ...makeBuild({
+        skills: [
+          makeSkillGroup('main', ['poe2_essencedrain'], { weaponSets: [1] }),
+          makeSkillGroup('minions', ['poe2_skeletalwarrior', 'poe2_witheringtouchsupport'], { weaponSets: [2] }),
+        ],
+        mainSkillGroupId: 'main',
+        customMods: realNodeMods(59451),
+        config: { witheredStacks: 10 },
+      }),
+      activeWeaponSet: 1,
+    });
+    expect(inactiveSetMinionWither.offence.averageHit / baseEd.offence.averageHit).toBeCloseTo(1.5, 2);
 
     const minionDotNoWither = calculateBuild(makeBuild({
       skills: [makeSkillGroup('minions', ['poe2_skeletalwarrior', 'poe2_witheringtouchsupport'])],

@@ -1785,10 +1785,20 @@ function computeGroupOffence(
     const isBallista = Boolean(
       activeDef.skillTypes?.includes('TotemsAreBallistae') || skillDb.flag('Condition:BallistaSkill', flags, kwFlags),
     );
-    const rawLimit = skillDb.sum('BASE', isBallista
+    const limitStats = isBallista
       ? ['ActiveTotemLimit', 'ActiveBallistaLimit', 'ActiveBallistaTotemsLimit']
-      : ['ActiveTotemLimit'], flags, kwFlags);
-    const activeTotemLimit = Math.max(1, Math.floor(rawLimit));
+      : ['ActiveTotemLimit'];
+    const limitOverride =
+      (isBallista ? skillDb.override('ActiveBallistaLimit', flags, kwFlags) : null) ??
+      skillDb.override('ActiveTotemLimit', flags, kwFlags);
+    const activeTotemLimit = limitOverride !== null
+      ? Math.max(0, Math.floor(limitOverride))
+      : Math.max(1, Math.floor(
+          skillDb.sum('BASE', limitStats, flags, kwFlags) *
+            Math.max(0, 1 + skillDb.sum('INC', limitStats, flags, kwFlags) / 100) *
+            skillDb.more(limitStats, flags, kwFlags) +
+            1e-9,
+        ));
     skillDb.setStat('ActiveTotemLimit', activeTotemLimit);
     const configured = build.config.rawInputs?.TotemsSummoned;
     if (typeof configured === 'number' && Number.isFinite(configured)) {
