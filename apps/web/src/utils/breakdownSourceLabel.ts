@@ -129,6 +129,8 @@ const KNOWN_SLOTS: readonly EquipmentSlotId[] = [
   'Ring 1',
   'Ring 2',
   'Ring 3',
+  "Prospero's Coin 1",
+  "Prospero's Coin 2",
   'Belt',
   'Flask 1',
   'Flask 2',

@@ -1,4 +1,5 @@
 import type { EquipmentSlotId, GameId, Item, Locale } from '@webpob/core';
+import { isProsperoCoinSlot } from '@webpob/core';
 import {
   baseMatchesEquipmentSlot,
   getAvailablePoolsForGame,
@@ -508,7 +509,11 @@ export function resolveImplicitVariantLine(option: BaseImplicitVariantOption, sk
 export function getBaseAffixSlotLimits(
   baseEntry?: BaseItemStatsEntry,
   implicits?: readonly string[],
+  slot?: EquipmentSlotId,
 ): BaseAffixSlotLimits {
+  if (isProsperoCoinSlot(slot) || baseEntry?.itemType === "Prospero's Coin") {
+    return { prefixes: 1, suffixes: 1 };
+  }
   let prefixes = MAX_PREFIXES;
   let suffixes = MAX_SUFFIXES;
   const lines =
@@ -609,7 +614,7 @@ export function getDefaultSlotsForBase(
   prefixes: WorkbenchSlotEntry[];
   suffixes: WorkbenchSlotEntry[];
 } {
-  const limits = getBaseAffixSlotLimits(baseEntry);
+  const limits = getBaseAffixSlotLimits(baseEntry, undefined, slot);
   if (hasOfficialCraftModsLoaded(game)) {
     const pick = (kind: AffixKind, priority: readonly string[], limit: number, slotCount: number) => {
       if (slotCount <= 0) return [];
@@ -1379,6 +1384,7 @@ export function loadEquippedItemIntoWorkbench(
   const limits = getBaseAffixSlotLimits(
     baseEntry,
     item.implicits.length > 0 || item.corrupted ? item.implicits : undefined,
+    slot,
   );
   const state: LoadedWorkbenchState = {
     baseName: item.baseName,
@@ -1559,8 +1565,10 @@ export function buildCraftedRareItem(opts: {
       ? Math.max(0, Math.min(20, Math.round(opts.catalystQuality)))
       : 0;
 
-  const prefixes = opts.affixes.filter((a) => a.kind === 'prefix').slice(0, MAX_WORKBENCH_AFFIX_SLOTS);
-  const suffixes = opts.affixes.filter((a) => a.kind === 'suffix').slice(0, MAX_WORKBENCH_AFFIX_SLOTS);
+  const isCoin = isProsperoCoinSlot(opts.slot) || opts.baseEntry?.itemType === "Prospero's Coin";
+  const affixCap = isCoin ? 1 : MAX_WORKBENCH_AFFIX_SLOTS;
+  const prefixes = opts.affixes.filter((a) => a.kind === 'prefix').slice(0, affixCap);
+  const suffixes = opts.affixes.filter((a) => a.kind === 'suffix').slice(0, affixCap);
   const ordered = [...prefixes, ...suffixes];
 
   const explicits = ordered.flatMap((a) =>
@@ -1608,7 +1616,7 @@ export function buildCraftedRareItem(opts: {
     id: opts.id ?? `craft_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
     name: `Crafted ${opts.baseName}`,
     baseName: opts.baseName,
-    rarity: 'RARE',
+    rarity: isCoin ? 'MAGIC' : 'RARE',
     slotType: opts.slot,
     quality: Math.max(0, Math.min(30, Math.round(opts.quality))),
     weaponStats: opts.baseEntry?.weapon,

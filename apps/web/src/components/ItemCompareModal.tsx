@@ -42,6 +42,8 @@ const FALLBACK_BASE: Partial<Record<EquipmentSlotId, string>> = {
   Amulet: 'Onyx Amulet',
   'Ring 1': 'Gold Ring',
   'Ring 2': 'Gold Ring',
+  "Prospero's Coin 1": "Prospero's Coin",
+  "Prospero's Coin 2": "Prospero's Coin",
   Belt: 'Leather Belt',
   'Flask 1': 'Quicksilver Flask',
   'Flask 2': 'Quicksilver Flask',

@@ -1,4 +1,5 @@
 import { getWeaponSlotsForSet, isMainHandWeaponSlot, isSlotActiveForWeaponSet, POE2_WEAPON_SET_3_SLOTS, hasThirdWeaponSetState, isOffHandWeaponSlot } from '@webpob/core';
+import { POE2_PROSPERO_COIN_SLOTS, hasProsperosCoinsUiState, hasProsperosBladeUnlock, isProsperoCoinSlot } from '@webpob/core';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { plannerText } from './PlannerDialog';
 import { ChevronDown, ChevronRight, ClipboardPaste, Copy, Diamond, ExternalLink, FlaskConical, Gem, GitCompareArrows, Layers, Power, PowerOff, Search, Shield, Sparkles, Sprout, Star, Swords, Trash2, TrendingUp, X } from 'lucide-react';
@@ -219,6 +220,7 @@ export function ItemsTab() {
     return [...new Set([
       ...ruleset.equipmentSlots.filter(slot => !POE2_WEAPON_SET_3_SLOTS.includes(slot) || hasThirdWeaponSetState(build)),
       ...(hasThirdWeaponSetState(build) ? POE2_WEAPON_SET_3_SLOTS : []),
+      ...(hasProsperosCoinsUiState(build) ? POE2_PROSPERO_COIN_SLOTS : []),
       ...(isPoe1WickermanActive(build) ? POE1_WICKERMAN_SLOTS : []),
       ...optionalSlots.filter((slot) => Boolean(build.equipped[slot])),
     ])];
@@ -302,6 +304,10 @@ export function ItemsTab() {
       return itemSlotType;
     }
     if (itemSlotType === 'Any') return preferredSlot;
+    if (itemSlotType === "Prospero's Coin 1") {
+      return isProsperoCoinSlot(preferredSlot) ? preferredSlot
+        : POE2_PROSPERO_COIN_SLOTS.find(slot => !build.equipped[slot]) ?? "Prospero's Coin 1";
+    }
     if (itemSlotType === 'Weapon 1') {
       if (
         (isOffHandWeaponSlot(preferredSlot)) &&
@@ -805,9 +811,12 @@ export function ItemsTab() {
           selectedSlot={selectedSlot}
           selectedJewelSocketId={selectedJewelSocketId}
           selectedSubSocketKey={selectedSubSocketKey}
-          disabledSlots={cantUseBodyArmour ? {
-            'Body Armour': uiText(locale, '祭礼之雨已禁用', 'Disabled by Bringer of Rain', '祭禮之雨已禁用'),
-          } : undefined}
+          disabledSlots={{
+            ...(cantUseBodyArmour ? { 'Body Armour': uiText(locale, '祭礼之雨已禁用', 'Disabled by Bringer of Rain', '祭禮之雨已禁用') } : {}),
+            ...Object.fromEntries(equipmentSlots.filter(slot => isProsperoCoinSlot(slot) && !hasProsperosBladeUnlock(build)).map(slot => [slot,
+              uiText(locale, '需分配「普洛斯彼罗之刃」天赋', "Requires Prospero's Blade passive", '需配置「普洛斯彼羅之刃」天賦'),
+            ])),
+          }}
           jewelEntries={jewelSocketEntries.map((entry) => ({
             nodeId: entry.nodeId,
             label: entry.label,

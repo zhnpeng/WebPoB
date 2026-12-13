@@ -11,7 +11,7 @@ export interface EquipmentSlotGroup {
 const SLOT_GROUPS: readonly EquipmentSlotGroup[] = [
   { id: 'weapons', slots: ['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap', 'Weapon 1 Set 3', 'Weapon 2 Set 3'] },
   { id: 'armour', slots: ['Helmet', 'Body Armour', 'Gloves', 'Boots'] },
-  { id: 'accessories', slots: ['Amulet', 'Ring 1', 'Ring 2', 'Ring 3', 'Belt'] },
+  { id: 'accessories', slots: ['Amulet', 'Ring 1', 'Ring 2', 'Ring 3', 'Belt', "Prospero's Coin 1", "Prospero's Coin 2"] },
   { id: 'flasks', slots: ['Flask 1', 'Flask 2', 'Flask 3', 'Flask 4', 'Flask 5'] },
   { id: 'charms', slots: ['Charm 1', 'Charm 2', 'Charm 3', 'Charm 4', 'Charm 5', 'Charm 6'] },
   { id: 'grafts', slots: ['Graft 1', 'Graft 2'] },

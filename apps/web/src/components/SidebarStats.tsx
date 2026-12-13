@@ -396,6 +396,11 @@ export function SidebarStats() {
             valueClass="text-indigo-300"
           />
         )}
+        {build.game === 'poe2' && (defence.guard ?? 0) > 0 && (
+          <button type="button" data-testid="sidebar-inspect-guard" className="block w-full min-w-0 text-left hover:bg-white/5 rounded" onClick={() => inspect('Guard')}>
+            <StatRow testId="sidebar-guard-row" label={uiText(locale, '护卫', 'Guard', '防衛')} value={String(Math.round(defence.guard!))} valueClass="text-indigo-300" />
+          </button>
+        )}
         <StatRow label={t(locale, 'sidebar.mana')} value={`${fmtNum(defence.manaUnreserved)} / ${fmtNum(defence.mana)}`} valueClass="text-blue-400" />
         <div className="space-y-0.5 pb-1">
           <div className={`h-1.5 w-full rounded-full overflow-hidden flex bg-[#0a0c12] ${manaOverReserved ? 'ring-1 ring-rose-500/70 animate-pulse' : ''}`}>

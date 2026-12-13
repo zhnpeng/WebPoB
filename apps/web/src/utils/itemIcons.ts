@@ -123,6 +123,7 @@ export function inferItemSilhouetteCategory(
   if (slot === 'Boots' || slot === 'Leg') return 'boots';
   if (slot === 'Amulet') return 'amulet';
   if (slot === 'Belt') return 'belt';
+  if (typeof slot === 'string' && slot.startsWith("Prospero's Coin")) return 'ring';
   if (typeof slot === 'string' && slot.startsWith('Ring')) return 'ring';
   if (typeof slot === 'string' && slot.startsWith('Flask')) return 'flask';
   if (typeof slot === 'string' && slot.startsWith('Charm')) return 'charm';
@@ -134,7 +135,7 @@ export function inferItemSilhouetteCategory(
     ['charm', /charm|咒符/], ['flask', /flask|tincture|藥劑|药剂/], ['offhand', /shield|quiver|buckler|focus|盾|箭袋/],
     ['helmet', /helmet|helm|hat|hood|crown|circlet|面具|頭盔|头盔/], ['gloves', /gloves|gauntlets|mitts|手套/],
     ['boots', /boots|greaves|slippers|shoes|靴/], ['body', /armour|vest|robe|regalia|tunic|plate|胸甲/],
-    ['amulet', /amulet|talisman|項鍊|项链/], ['ring', /ring|戒指/], ['belt', /belt|sash|腰帶|腰带/],
+    ['amulet', /amulet|talisman|項鍊|项链/], ['ring', /ring|戒指|prospero's coin/], ['belt', /belt|sash|腰帶|腰带/],
   ];
   for (const [category, pattern] of categories) if (pattern.test(base)) return category;
   return 'weapon';
