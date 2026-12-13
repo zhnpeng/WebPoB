@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Build, PassiveNode, PassiveTreeData } from '@webpob/core';
-import { createEmptyBuild, registerTreeData } from '@webpob/data';
+import { createEmptyBuild, hydrateCompactTree, registerTreeData } from '@webpob/data';
+import { xmlToBuild } from '@webpob/codec';
 import { useWebPobStore } from '../../store/useWebPobStore';
 import { reconcilePoe2Unlocks } from './poe2UnlockTransition';
 import { pruneInvalidJumpNodes } from '../passiveJumpAlloc';
@@ -77,17 +79,25 @@ describe('PoE 2 effect-choice store invariants', () => {
     expect(useWebPobStore.getState().build).toBe(state.build);
   });
 
-  it.each(['parent', 'ascendancy', 'invalid choice'] as const)('clears choices and branches after %s changes', mode => {
+  it.each(['parent', 'ascendancy'] as const)('clears choices and branches after %s changes', mode => {
     const previous = chosenBuild();
     const candidate: Build = { ...previous, ascendancyId: mode === 'ascendancy' ? '' : previous.ascendancyId,
       tree: { ...previous.tree, allocatedNodeIds: mode === 'parent' ? [1, 2, 4] : previous.tree.allocatedNodeIds,
-        masteryEffects: { 3: mode === 'invalid choice' ? '999' : '101' } } };
+        masteryEffects: { 3: '101' } } };
     const next = reconcilePoe2Unlocks(previous, candidate, tree);
     expect(next.tree.masteryEffects).toEqual({});
     expect(next.tree.allocatedNodeIds).not.toContain(4);
     expect(next.tree.weaponSet1NodeIds).toEqual([]);
     expect(next.tree.weaponSet2NodeIds).toEqual([]);
     expect(next.tree.weaponSet3NodeIds).toEqual([]);
+  });
+
+  it('recovers an invalid explicit choice from a single allocated branch before pruning', () => {
+    const previous = chosenBuild();
+    const candidate = { ...previous, tree: { ...previous.tree, masteryEffects: { 3: '999' } } };
+    const next = reconcilePoe2Unlocks(previous, candidate, tree);
+    expect(next.tree.masteryEffects).toEqual({ 3: '101' });
+    expect(next.tree.allocatedNodeIds).toContain(4);
   });
 
   it('accepts the selected effect in allocation gates and rejects a different effect branch', () => {
@@ -121,5 +131,72 @@ describe('PoE 2 effect-choice store invariants', () => {
     expect(next.tree.weaponSet1NodeIds).toEqual([]);
     expect(next.tree.weaponSet2NodeIds).toEqual([]);
     expect(next.tree.weaponSet3NodeIds).toEqual([]);
+  });
+});
+
+describe('PoE 2 legacy Warband unlock reconciliation', () => {
+  const official = hydrateCompactTree(JSON.parse(readFileSync(new URL('../../../public/data/poe2-tree-1_0.json', import.meta.url), 'utf8')));
+  const legacy = (ids: number[], masteryEffects: Record<number, string> = {}): Build => {
+    const base = createEmptyBuild('poe2');
+    return { ...base, classId: 'Duelist', ascendancyId: 'Master at Arms', tree: { ...base.tree,
+      treeVersion: official.version, allocatedNodeIds: [62386, 42459, ...ids],
+      weaponSet1NodeIds: [], weaponSet2NodeIds: [], weaponSet3NodeIds: [], masteryEffects,
+    } };
+  };
+
+  it.each([[19007, 15234], [19993, 40578], [20051, 2349]])('recovers effect %i before pruning and removes previews in all sets', (effectId, notable) => {
+    const build = legacy([635, notable, 65349]);
+    build.tree.weaponSet1NodeIds = [2714];
+    build.tree.weaponSet2NodeIds = [56149];
+    build.tree.weaponSet3NodeIds = [36093];
+    const next = reconcilePoe2Unlocks(build, build, official);
+    expect(next.tree.masteryEffects).toEqual({ 635: String(effectId) });
+    expect(next.tree.allocatedNodeIds).toContain(notable);
+    expect(next.tree.allocatedNodeIds).not.toContain(65349);
+    expect(next.tree.weaponSet1NodeIds).toEqual([]);
+    expect(next.tree.weaponSet2NodeIds).toEqual([]);
+    expect(next.tree.weaponSet3NodeIds).toEqual([]);
+    expect(reconcilePoe2Unlocks(next, next, official)).toBe(next);
+    expect(build.tree.masteryEffects).toEqual({});
+  });
+
+  it.each(['weaponSet1NodeIds', 'weaponSet2NodeIds', 'weaponSet3NodeIds'] as const)('infers from %s while preserving the branch assignment', key => {
+    const build = legacy([635]);
+    build.tree[key] = [2349];
+    const next = reconcilePoe2Unlocks(build, build, official);
+    expect(next.tree.masteryEffects).toEqual({ 635: '20051' });
+    expect(next.tree[key]).toEqual([2349]);
+  });
+
+  it('honors explicit choices and prunes conflicting allocated branches', () => {
+    const build = legacy([635, 2349, 65349], { 635: '19007' });
+    const next = reconcilePoe2Unlocks(build, build, official);
+    expect(next.tree.masteryEffects).toEqual({ 635: '19007' });
+    expect(next.tree.allocatedNodeIds).not.toContain(2349);
+    expect(next.tree.allocatedNodeIds).not.toContain(65349);
+  });
+
+  it.each([[635, 2349, 40578], [2349], [635, 65349]])('does not infer ambiguous or unsupported allocations %j', (...ids) => {
+    const build = legacy(ids);
+    const next = reconcilePoe2Unlocks(build, build, official);
+    expect(next.tree.masteryEffects).toEqual({});
+    expect(next.tree.allocatedNodeIds).not.toContain(2349);
+    if (ids.includes(65349)) expect(next.tree.allocatedNodeIds).toContain(65349);
+  });
+
+  it('recovers a cold XML import after the versioned official tree arrives without losing its notable', () => {
+    const version = '1_0_cold_warband_regression';
+    // An exact sparse entry models the tree metadata available before asynchronous hydration.
+    registerTreeData({ game: 'poe2', version, nodes: {}, classStartNodeIds: {} });
+    const cold = xmlToBuild(`<PathOfBuilding2><Build className="Duelist" ascendClassName="Master at Arms" />
+      <Tree><Spec treeVersion="${version}" nodes="635,2349,65349" /></Tree></PathOfBuilding2>`);
+    expect(cold.tree.masteryEffects).toEqual({});
+    expect(cold.tree.allocatedNodeIds).toContain(2349);
+    const hydrated = { ...official, version };
+    registerTreeData(hydrated);
+    const next = reconcilePoe2Unlocks(cold, cold, hydrated);
+    expect(next.tree.masteryEffects).toEqual({ 635: '20051' });
+    expect(next.tree.allocatedNodeIds).toContain(2349);
+    expect(next.tree.allocatedNodeIds).not.toContain(65349);
   });
 });

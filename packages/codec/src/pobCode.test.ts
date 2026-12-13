@@ -1,13 +1,45 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import type { Build, GameId, TreeSpec } from '@webpob/core';
 import {
   createSamplePoe1Build,
   createSamplePoe2Build,
   resolveDefaultEnemyDefences,
   getTreeForGame,
+  hydrateCompactTree,
+  registerTreeData,
 } from '@webpob/data';
 import { buildToPobXml, encodeBuildToPobCode, importBuildFromCode, xmlToBuild } from './index.js';
+
+describe('PoE 2 Withered and Hazard config round-trips', () => {
+  it.each([0, 4, 10])('round-trips %i Withered stacks from you and Hazard inputs without duplicate XML inputs', stacks => {
+    const build = createSamplePoe2Build();
+    build.config.witheredStacksFromYou = stacks;
+    build.config.rawInputs = { witheredStacksFromYou: 99, multiplierHazardsTriggeredPast8s: 7 };
+    const xml = buildToPobXml(build);
+    expect(xml.match(/name="witheredStacksFromYou"/g)).toHaveLength(1);
+    expect(xml).toContain(`<Input name="witheredStacksFromYou" number="${stacks}" />`);
+    expect(xml).toContain('<Input name="multiplierHazardsTriggeredPast8s" number="7" />');
+    for (const restored of [xmlToBuild(xml), importBuildFromCode(encodeBuildToPobCode(build)).build]) {
+      expect(restored.config.witheredStacksFromYou).toBe(stacks);
+      expect(restored.config.rawInputs?.multiplierHazardsTriggeredPast8s).toBe(7);
+    }
+  });
+
+  it.each([['-3', 0], ['3.9', 3], ['15', 10], ['NaN', undefined], ['Infinity', undefined], ['', undefined], [' ', undefined]])(
+    'normalizes Withered input %j to %j', (value, expected) => {
+      const restored = xmlToBuild(`<PathOfBuilding2><Build className="Witch" /><Config><Input name="witheredStacksFromYou" number="${value}" /></Config></PathOfBuilding2>`);
+      expect(restored.config.witheredStacksFromYou).toBe(expected);
+    },
+  );
+
+  it('omits the typed field and XML input when no value is present, preserving zero Hazard counts', () => {
+    const build = xmlToBuild('<PathOfBuilding2><Build className="Witch" /><Config><Input name="multiplierHazardsTriggeredPast8s" number="0" /></Config></PathOfBuilding2>');
+    expect(build.config.witheredStacksFromYou).toBeUndefined();
+    expect(buildToPobXml(build)).not.toContain('name="witheredStacksFromYou"');
+    expect(xmlToBuild(buildToPobXml(build)).config.rawInputs?.multiplierHazardsTriggeredPast8s).toBe(0);
+  });
+});
 
 describe('pobCode enemy defense config round-trip & upstream defaults', () => {
   it.each([true, false])('preserves PoE 2 Armour Broken=%s and custom break amounts in XML and codes', enabled => {
@@ -519,5 +551,40 @@ describe('native Weapon Set III codec regressions', () => {
     expect(xml).toContain('weaponSets="1,2,3"');
     expect(xml).toContain('set1="true" set2="true" set3="true"');
     expect(xmlToBuild(xml).skills.every(group => group.weaponSets?.join(',') === '1,2,3')).toBe(true);
+  });
+});
+
+describe('PoE 2 legacy Warband XML inference', () => {
+  const version = '1_0_legacy_warband';
+  beforeAll(() => registerTreeData({
+    ...hydrateCompactTree(JSON.parse(readFileSync(new URL('../../../apps/web/public/data/poe2-tree-1_0.json', import.meta.url), 'utf8'))),
+    version,
+  }));
+  const legacyXml = (nodes: number[], attributes = '', overrides = '') => `<PathOfBuilding2>
+    <Build className="Duelist" ascendClassName="Master at Arms" />
+    <Tree><Spec treeVersion="${version}" nodes="${nodes.join(',')}" ${attributes}>${overrides}</Spec></Tree>
+    </PathOfBuilding2>`;
+
+  it.each([[19007, 15234], [19993, 40578], [20051, 2349]])('restores effect %i from its allocated notable', (effectId, notable) => {
+    const build = xmlToBuild(legacyXml([635, notable]));
+    expect(build.tree.masteryEffects[635]).toBe(String(effectId));
+    expect(build.tree.allocatedNodeIds).toContain(notable);
+  });
+
+  it.each(['weaponSet1Nodes', 'weaponSet2Nodes', 'weaponSet3Nodes'])('includes %s allocations when inferring', attribute => {
+    const build = xmlToBuild(legacyXml([635], `${attribute}="2349"`));
+    expect(build.tree.masteryEffects[635]).toBe('20051');
+  });
+
+  it.each([
+    ['masteryEffects="{635,19007}"', ''],
+    ['webpobVariantEffects="{635,19007}"', ''],
+    ['', '<Overrides><VariantOverride nodeId="635" effectId="19007" /></Overrides>'],
+  ])('prefers explicit XML choices over conflicting branch allocations', (attributes, overrides) => {
+    expect(xmlToBuild(legacyXml([635, 2349], attributes, overrides)).tree.masteryEffects[635]).toBe('19007');
+  });
+
+  it.each([[635, 2349, 40578], [2349], [635, 65349]])('does not infer ambiguous or unsupported allocations %j', (...nodes) => {
+    expect(xmlToBuild(legacyXml(nodes)).tree.masteryEffects[635]).toBeUndefined();
   });
 });

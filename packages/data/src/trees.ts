@@ -421,6 +421,41 @@ export function getSelectedPassiveVariantEffect(
   return node?.variantEffects?.find(effect => String(effect.id) === value);
 }
 
+/** Restore legacy variant choices only when allocated dependants agree on one effect. */
+export function inferPassiveVariantEffects(
+  tree: PassiveTreeData,
+  allocatedNodeIds: Iterable<number>,
+  masteryEffects: Record<number, string> = {},
+  activeAscendancyId?: string,
+): Record<number, string> {
+  const allocatedSet = new Set(allocatedNodeIds);
+  const effects = new Map<number, { parentId: number; effectId: number }>();
+  const matchesAscendancy = (ascendancyId?: string) => activeAscendancyId === undefined || !ascendancyId ||
+    normalizeAscendancyTreeKey(ascendancyId) === normalizeAscendancyTreeKey(activeAscendancyId);
+  for (const id of allocatedSet) {
+    const parent = tree.nodes[id];
+    if (!parent?.variantEffects?.length || !matchesAscendancy(parent.ascendancyId) ||
+        getSelectedPassiveVariantEffect(parent, masteryEffects[parent.id])) continue;
+    for (const effect of parent.variantEffects) {
+      effects.set(effect.id, { parentId: parent.id, effectId: effect.id });
+    }
+  }
+  const candidates = new Map<number, number | null>();
+  for (const id of allocatedSet) {
+    const constraint = tree.nodes[id]?.unlockConstraint;
+    if (constraint?.nodes.length !== 1 || !matchesAscendancy(constraint.ascendancy)) continue;
+    const effect = effects.get(constraint.nodes[0]!);
+    if (!effect) continue;
+    const previous = candidates.get(effect.parentId);
+    candidates.set(effect.parentId, previous === undefined || previous === effect.effectId ? effect.effectId : null);
+  }
+  const inferred = { ...masteryEffects };
+  for (const [parentId, effectId] of candidates) {
+    if (effectId !== null) inferred[parentId] = String(effectId);
+  }
+  return inferred;
+}
+
 const variantEffectIdsCache = new WeakMap<PassiveTreeData, ReadonlySet<number>>();
 
 function getTreeVariantEffectIds(tree: PassiveTreeData): ReadonlySet<number> {
