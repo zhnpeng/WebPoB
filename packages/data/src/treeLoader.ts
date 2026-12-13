@@ -1899,7 +1899,7 @@ function synthesizeGemDefinition(
   const stypeSet = new Set((entry.stypes ?? []).map((t) => t.toLowerCase()));
   const secondaryHerald = game === 'poe1' && ['poe1_heraldofthunder', 'poe1_heraldofice'].includes(entry.id);
   const isSpell = tagSet.has('spell') && !secondaryHerald;
-  const isAttack = tagSet.has('attack');
+  const isAttack = tagSet.has('attack') || (entry.cat !== 'support' && stypeSet.has('attack'));
   const hasMinionProfile = Boolean(entry.mb);
   const hasReservation =
     (entry.mrp ?? 0) > 0 || (entry.mrf ?? 0) > 0 || (entry.sr ?? 0) > 0;

@@ -437,9 +437,16 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       }
       const consumedEffect = Math.max(0, 1 + (linkedEffect + playerDb.sum('INC', 'ConsumedPowerChargeEffect') +
         playerDb.sum('BASE', 'Multiplier:ConsumedPowerChargeEffect')) / 100);
-      compiledMods = compiledMods.map((mod) => typeof mod.value === 'number' &&
-        mod.tags?.some((tag) => tag.type === 'Multiplier' && tag.var === 'RemovablePowerCharge')
-        ? { ...mod, value: mod.value * consumedEffect } : mod);
+      compiledMods = compiledMods.map((mod) => {
+        // Older/custom exports may omit the Quarterstaff attack scope. Hollow Palm
+        // also uses Quarterstaff flags; caster Staves and spells must not gain this damage.
+        const scoped = mod.name === 'LightningMin' || mod.name === 'LightningMax'
+          ? { ...mod, flags: (mod.flags || 0) | ModFlag.Attack | ModFlag.Quarterstaff }
+          : mod;
+        return typeof scoped.value === 'number' &&
+          scoped.tags?.some((tag) => tag.type === 'Multiplier' && tag.var === 'RemovablePowerCharge')
+          ? { ...scoped, value: scoped.value * consumedEffect } : scoped;
+      });
     }
     const sourceLabel = `Aura/Buff: ${def.name.en}${effLevel !== gemInst.level ? ` (Lv.${effLevel})` : ''}`;
     if (build.game === 'poe1' && lowerAuraName === 'aspect of the avian') {
