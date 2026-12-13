@@ -504,6 +504,8 @@ const WEGAME_INVENTORY_TO_SLOT: Record<string, EquipmentSlotId> = {
   Amulet: 'Amulet',
   Ring: 'Ring 1',
   Ring2: 'Ring 2',
+  AssassinCoin1: "Prospero's Coin 1",
+  AssassinCoin2: "Prospero's Coin 2",
   Belt: 'Belt',
 };
 

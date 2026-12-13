@@ -288,6 +288,9 @@ function inferSlotAndWeapon(hintText: string, game: GameId = 'poe1'): {
   twoHanded?: boolean;
 } {
   const normalizedHint = toSimplifiedZh(hintText);
+  if (game === 'poe2' && /Prospero's Coin|普洛斯彼罗的硬币/i.test(normalizedHint)) {
+    return { slotType: "Prospero's Coin 1" };
+  }
   if (game === 'poe2' && /\btalisman\b|魔符/i.test(normalizedHint) && !/\bamulet\b|项链/i.test(normalizedHint)) {
     return {
       slotType: 'Weapon 1',
@@ -473,6 +476,9 @@ export function parseItemText(
         baseName = canonicalFlaskBase;
       }
     }
+  }
+  if (game === 'poe2' && /Prospero's Coin|普洛斯彼[罗羅]的硬[币幣]/i.test(`${itemClassHint} ${baseName}`)) {
+    baseName = "Prospero's Coin";
   }
   const unresolvedBaseName = baseName;
   baseName = resolveItemBaseName(baseName, game, itemClassHint);
