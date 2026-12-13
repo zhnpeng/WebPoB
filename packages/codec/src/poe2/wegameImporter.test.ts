@@ -111,7 +111,7 @@ describe('1.0 authoritative weapon base types', () => {
           const item = Object.values(build.items)[0]!;
           expect(item.baseName, baseType).toBe(base);
           expect(item.weaponStats?.weaponType, baseType).toBe(getBaseItemStats(base, 0, 'poe2')!.weapon!.weaponType);
-          expect(item.weaponStats?.twoHanded, baseType).toBe(base === 'Claymore');
+          expect(item.weaponStats?.twoHanded, baseType).toBe(base === 'Claymore' || base.endsWith(' Trap'));
           if (properties) expect(item.weaponStats?.physicalMin).toBe(25);
         }
       }
