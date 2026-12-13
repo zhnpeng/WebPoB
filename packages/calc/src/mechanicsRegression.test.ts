@@ -4258,7 +4258,10 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
     });
 
     it('PoE 2 Charged Staff scales consumed charge Lightning with enabled linked Heightened Charges', () => {
-      const build = spiritMechanismBuild();
+      const build = spiritMechanismBuild('poe2_icestrike');
+      const staff = makeWeapon({ id: 'staff', baseName: 'Long Quarterstaff', quality: 0,
+        weaponStats: { weaponType: 'Quarterstaff', twoHanded: true, physicalMin: 100, physicalMax: 100, attacksPerSecond: 1, critChance: 0 } });
+      build.items = { staff }; build.equipped = { 'Weapon 1': 'staff' };
       build.config.usePowerCharges = true; build.config.powerCharges = 3;
       build.skills.push({ id: 'buff', label: 'Buff', enabled: true, gems: [{ instanceId: 'buff', gemId: 'poe2_chargedstaff', level: 20, quality: 20, enabled: true }] });
       const baseline = calculateBuild(build);
@@ -4274,7 +4277,8 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
         db.setMultiplier('RemovablePowerCharge', 3);
       }
       for (const stat of ['LightningMin', 'LightningMax', 'ChargedStaffBuffDuration']) {
-        expect(heightenedDb.sum('BASE', stat) / baselineDb.sum('BASE', stat)).toBeCloseTo(1.2, 5);
+        const flags = stat === 'ChargedStaffBuffDuration' ? 0 : ModFlag.Attack | ModFlag.Quarterstaff;
+        expect(heightenedDb.sum('BASE', stat, flags) / baselineDb.sum('BASE', stat, flags)).toBeCloseTo(1.2, 5);
       }
       build.skills[1]!.enabled = false;
       const unbuffed = calculateBuild(build);
