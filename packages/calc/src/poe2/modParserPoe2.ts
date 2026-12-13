@@ -3293,22 +3293,33 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('LifeOnBlock', 'BASE', Number(m[1]), src)],
   },
   {
-    pattern: /^(\d+)% (increased|reduced|more|less) (?:Flask )?(Life|Mana|Life and Mana) Recovery(?: rate)? from Flasks(?: .+)?$/i,
+    pattern: /^(\d+)% (increased|reduced|more|less) (?:Flask )?(Life|Mana|Life and Mana) Recovery( rate)? from Flasks(?: .+)?$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      const t = m[3]!.toLowerCase();
+      const suffix = m[4] ? 'RecoveryRate' : 'Recovery';
+      if (t === 'life and mana') {
+        return [
+          mkMod(`FlaskLife${suffix}`, type, value, src),
+          mkMod(`FlaskMana${suffix}`, type, value, src),
+        ];
+      }
+      return [mkMod(`Flask${t === 'life' ? 'Life' : 'Mana'}${suffix}`, type, value, src)];
+    },
+  },
+  {
+    pattern: /^(\d+)% (increased|reduced|more|less) Flask (Life|Mana|Life and Mana) Recovery rate$/i,
     build: (m, src) => {
       const { type, value } = signedVal(m[1]!, m[2]!);
       const t = m[3]!.toLowerCase();
       if (t === 'life and mana') {
         return [
-          mkMod('FlaskLifeRecovery', type, value, src),
-          mkMod('FlaskManaRecovery', type, value, src),
+          mkMod('FlaskLifeRecoveryRate', type, value, src),
+          mkMod('FlaskManaRecoveryRate', type, value, src),
         ];
       }
-      return [mkMod(`Flask${t === 'life' ? 'Life' : 'Mana'}Recovery`, type, value, src)];
+      return [mkMod(`Flask${t === 'life' ? 'Life' : 'Mana'}RecoveryRate`, type, value, src)];
     },
-  },
-  {
-    pattern: /^(\d+)% increased Flask (Life|Mana) Recovery rate$/i,
-    build: (m, src) => [mkMod(`Flask${m[2]}RecoveryRate`, 'INC', Number(m[1]), src)],
   },
   {
     pattern: /^(\d+)% (increased|reduced) (?:Life |Mana )?(Flask|Charm|Flask and Charm) Charges (?:gained|used)(?: from Mana Flasks)?$/i,
