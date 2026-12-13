@@ -7,6 +7,8 @@ import {
   ModFlag,
   type Build,
   type CalcOffenceSummary,
+  type CalcOffenceOutput,
+  type Poe2DecaySummary,
   type DamageType,
   type ItemGrantedSupportSummary,
   type ModType,
@@ -15,6 +17,33 @@ import {
 import type { ModDB } from './modDb.js';
 import type { OffenceCriticalHitResult } from './offenceCritAndMitigation.js';
 import type { SpeedBreakdownMeta } from './trapMineTotemOffence.js';
+
+/** Attach the build-wide Decay accounting after main-skill selection. */
+export function appendDecayBreakdowns(offence: CalcOffenceOutput, summary: Poe2DecaySummary): void {
+  offence.decayInflictedTotal = summary.inflictedTotal;
+  offence.decayRemovedTotal = summary.removedTotal;
+  offence.decayUptimeRatio = summary.uptimeRatio;
+  const rows = offence.offenceBreakdowns ??= [];
+  const row = (label: string, labelZh: string, labelZhTw: string, total: number,
+    sources: StatBreakdownRow['sources'], unit: StatBreakdownRow['unit'] = '/s'): StatBreakdownRow => ({
+    label, labelZh, labelZhTw, category: 'offence', unit, base: total, incPct: 0,
+    moreMultiplier: 1, total, sources,
+  });
+  if ((offence.decayInflicted ?? 0) > 0) rows.push(row('Decay Inflicted', '施加腐朽', '施加腐朽',
+    offence.decayInflicted!, [{ source: offence.mainSkillName.en, type: 'BASE', value: offence.decayInflicted! }]));
+  rows.push(row('Total Decay Inflicted', '施加腐朽总量', '施加腐朽總量', summary.inflictedTotal, [
+    ...summary.inflictedBySkill.map(skill => ({ source: skill.name.en, type: 'BASE' as const, value: skill.value })),
+    ...(summary.extraInflicted > 0 ? [{ source: 'Config', type: 'BASE' as const, value: summary.extraInflicted }] : []),
+  ]));
+  rows.push(row('Total Decay Removed', '移除腐朽总量', '移除腐朽總量', summary.removedTotal,
+    summary.removedBySkill.map(skill => ({ source: skill.name.en, type: 'BASE' as const, value: skill.value }))));
+  rows.push(row('Decay Uptime', '腐朽覆盖率', '腐朽覆蓋率', summary.uptimeRatio, [{
+    source: summary.alwaysDecayed ? 'Enemy always has Decay / 敌人始终处于腐朽状态 / 敵人始終處於腐朽狀態'
+      : summary.removedTotal > 0 ? `${summary.inflictedTotal} / ${summary.removedTotal} × 100 (max 100%)`
+        : `${summary.inflictedTotal} > 0: ${summary.uptimeRatio}%`,
+    type: 'BASE', value: summary.uptimeRatio,
+  }], '%'));
+}
 
 export interface BuildOffenceBreakdownsInput {
   build: Build;

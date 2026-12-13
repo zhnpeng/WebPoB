@@ -63,7 +63,7 @@ describe('PoE 2 1.0 semantic contracts', () => {
     ['Shades have 15% increased maximum Life', 'ShadeLife', 'INC', 15],
     ['15% increased Shade duration', 'ShadeDuration', 'INC', 15],
     ['12% increased damage with Shades', 'ShadeDamage', 'INC', 12],
-    ['17% increased Decay inflicted', 'DecayMagnitude', 'INC', 17],
+    ['17% increased Decay inflicted', 'DecayInflicted', 'INC', 17],
     ['12% increased Impale Magnitude', 'ImpaleEffect', 'INC', 12],
     ['You can apply +2 Maximum Impales on targets', 'ImpaleStacksMax', 'BASE', 2],
     ['15% Surpassing chance to extract an additional Impale', 'ImpaleExtractionSurpassingChance', 'BASE', 15],

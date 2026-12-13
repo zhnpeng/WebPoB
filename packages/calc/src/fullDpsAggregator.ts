@@ -1,3 +1,5 @@
+import { computePoe2DecaySummary } from './poe2/poe2Decay.js';
+import { appendDecayBreakdowns } from './offenceBreakdown.js';
 import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
 /** FullDPS group evaluation and strongest non-stacking ailment aggregation. */
 import {
@@ -124,6 +126,9 @@ export function aggregateFullDps(
     (id) => getGemById(build.game, id),
   );
 
+  const decaySummary = build.game === 'poe2'
+    ? computePoe2DecaySummary(build, baseBuses, defence, squireBridge.bridgedSupports, uniqueGearResult) : undefined;
+
   // PoB always evaluates the selected mainSocketGroup for main skill offence even if its group enabled toggle is false
   let mainGroup =
     build.skills.find((g) => g.id === build.mainSkillGroupId) ??
@@ -142,6 +147,8 @@ export function aggregateFullDps(
     expandPoe2LocalRunes,
     undefined,
     true,
+    false,
+    decaySummary,
   );
 
   if (mainResult.offence.skillType === 'None') {
@@ -167,6 +174,8 @@ export function aggregateFullDps(
         expandPoe2LocalRunes,
         undefined,
         true,
+        false,
+        decaySummary,
       );
       if (candidateRes.offence.skillType !== 'None') {
         mainGroup = candidateGrp;
@@ -188,7 +197,7 @@ export function aggregateFullDps(
        isMartialArtistSkill(getGemById('poe2', gem.gemId), 'poe2_hollowresonance', 'HollowResonancePlayer')));
     const evaluateGroup = (group: Build['skills'][number], input?: HollowBellInput, withBreakdowns = false) => computeGroupOffence(
       build, baseBuses, defence, group, uniqueGearResult, activePowerCharges,
-      squireBridge.bridgedSupports, preUniqueRes, postUniqueRes, expandPoe2LocalRunes, input, withBreakdowns);
+      squireBridge.bridgedSupports, preUniqueRes, postUniqueRes, expandPoe2LocalRunes, input, withBreakdowns, false, decaySummary);
     let primary = !containsBell(mainGroup) ? mainResult : undefined;
     if (containsBell(mainGroup)) {
       for (const group of enabledGroups) {
@@ -243,7 +252,11 @@ export function aggregateFullDps(
         id => getGemById('poe2', id)) : [];
       const selectedIndex = (originalGroup.mainActiveSkillIndex ?? 1) - 1;
       const indices = build.game === 'poe2' ? entries.flatMap((entry, index) => {
-        if (entry.def.supportContext) return [index + 1];
+        if (entry.supportInstanceId) {
+          const first = entries.findIndex(candidate => candidate.supportInstanceId === entry.supportInstanceId &&
+            candidate.def.id === entry.def.id);
+          return index === first ? [index + 1] : [];
+        }
         // Legacy secondary effects are alternative calculations of one active gem.
         // Preserve its selected effect while counting separate socketed gems once each.
         const chosen = entries[selectedIndex]?.inst.instanceId === entry.inst.instanceId ? selectedIndex :
@@ -269,6 +282,8 @@ export function aggregateFullDps(
                 expandPoe2LocalRunes,
                 hollowBellInput,
                 false,
+                false,
+                decaySummary,
               );
         if (res.offence.skillType === 'None') continue;
         const count = Math.max(1, res.activeCount);
@@ -347,5 +362,6 @@ export function aggregateFullDps(
     uniqueGearResult,
   });
 
+  if (decaySummary?.hasInteraction) appendDecayBreakdowns(mainResult.offence, decaySummary);
   return mainResult.offence;
 }

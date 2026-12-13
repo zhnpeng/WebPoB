@@ -671,6 +671,16 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     db.setCondition('ReservedLifeAndMana', true);
   }
   const surroundedEnemiesReq = 5 - db.sum('BASE', 'SurroundedEnemyReduction');
+  if (build.game === 'poe2') {
+    const extraDecay = cfg.decayInflictedPerSecond ?? Number(cfg.rawInputs?.decayInflictedPerSecond ?? 0);
+    if (extraDecay > 0) db.addMod({ name: 'DecayInflictedPerSecond', type: 'BASE', value: extraDecay,
+      flags: 0, keywordFlags: 0, source: 'Config' });
+    const alwaysDecayed = cfg.conditionEnemyAlwaysDecayed ??
+      (cfg.rawInputs?.conditionEnemyAlwaysDecayed !== undefined
+        ? Boolean(cfg.rawInputs.conditionEnemyAlwaysDecayed) : Boolean(cfg.rawInputs?.conditionEnemyHasDecay));
+    if (alwaysDecayed) db.addMod({ name: 'EnemyAlwaysDecayed', type: 'FLAG', value: true, target: 'player',
+      flags: 0, keywordFlags: 0, source: 'Config' });
+  }
   const cfgEnemyCount = Number(cfg.rawInputs?.enemyCount ?? cfg.rawInputs?.multiplierNearbyEnemyCount ?? 1);
   if (
     surroundedEnemiesReq <= (Number.isFinite(cfgEnemyCount) && cfgEnemyCount > 0 ? cfgEnemyCount : 1) ||

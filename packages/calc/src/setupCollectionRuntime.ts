@@ -532,6 +532,14 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     };
     const parsedImpMods = parseModLines(filterAndStripHandSlot(effectiveImplicits), `${src} [Implicit]`, thisItemModOpts).filter(keepGlobalWeaponMod);
     const parsedExpMods = parseModLines(filterAndStripHandSlot(effectiveExplicits), src, thisItemModOpts).filter(keepGlobalWeaponMod);
+    if (build.game === 'poe2' && slot === 'Belt' &&
+        ![...parsedImpMods, ...parsedExpMods].some(mod => mod.name === 'CharmSlots' && mod.type === 'BASE')) {
+      const slots = 'charmSlots' in rawItem ? Number(rawItem.charmSlots)
+        : Number(rawItem.rawText?.match(/^\s*Charm Slots\s*:\s*(\d+)/im)?.[1] ?? 0);
+      if (slots > 0) parsedImpMods.push({ name: 'CharmSlots', type: 'BASE', value: slots,
+        flags: 0, keywordFlags: 0, source: src });
+    }
+
     if (build.game === 'poe1' && resolved.weaponStats) {
       for (const mod of [...parsedImpMods, ...parsedExpMods]) {
         if (mod.name === 'Accuracy' && mod.flags === 0 &&

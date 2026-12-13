@@ -630,6 +630,9 @@ export function buildToPobXml(build: Build): string {
 
   // Canonical BuildConfig keys (owned by typed fields above rawInputs so UI/config mutations always win).
   const CANONICAL_CONFIG_KEYS = new Set<string>([
+    'decayInflictedPerSecond',
+    'conditionEnemyAlwaysDecayed',
+    'conditionEnemyHasDecay',
     'enemyLevel',
     'enemyIsBoss',
     'enemyFireResist',
@@ -708,6 +711,12 @@ export function buildToPobXml(build: Build): string {
   setBool('useEnduranceCharges', cfg.useEnduranceCharges);
   setNum(poe2 ? 'overrideEnduranceCharges' : 'enduranceCharges', cfg.enduranceCharges);
   setBool('buffOnslaught', cfg.onslaught);
+  if (poe2) {
+    const decay = cfg.decayInflictedPerSecond ?? Number(cfg.rawInputs?.decayInflictedPerSecond ?? 0);
+    if (Number.isFinite(decay) && decay >= 0) setNum('decayInflictedPerSecond', decay);
+    setBool('conditionEnemyAlwaysDecayed', cfg.conditionEnemyAlwaysDecayed ??
+      Boolean(cfg.rawInputs?.conditionEnemyAlwaysDecayed ?? cfg.rawInputs?.conditionEnemyHasDecay));
+  }
   setBool('conditionEnemyShocked', cfg.enemyShocked);
   if (cfg.shockValue > 0 || poe2) {
     setNum('conditionShockEffect', cfg.shockValue);
@@ -2033,6 +2042,13 @@ export function xmlToBuild(xml: string): Build {
     if (key === 'useEnduranceCharges' && attrs.boolean) config.useEnduranceCharges = attrs.boolean === 'true';
     if ((key === 'enduranceCharges' || (game === 'poe2' && key === 'overrideEnduranceCharges')) && attrs.number !== undefined) config.enduranceCharges = Number(attrs.number);
     if ((key === 'onslaught' || key === 'buffOnslaught') && attrs.boolean) config.onslaught = attrs.boolean === 'true';
+    if (key === 'decayInflictedPerSecond' && attrs.number !== undefined) {
+      const decay = Number(attrs.number);
+      if (Number.isFinite(decay)) config.decayInflictedPerSecond = Math.max(0, decay);
+    }
+    if (key === 'conditionEnemyAlwaysDecayed' && attrs.boolean !== undefined) {
+      config.conditionEnemyAlwaysDecayed = attrs.boolean === 'true';
+    }
     if ((key === 'enemyShocked' || key === 'conditionEnemyShocked') && attrs.boolean) {
       config.enemyShocked = attrs.boolean === 'true';
     }
@@ -2412,6 +2428,9 @@ export function xmlToBuild(xml: string): Build {
     }
   }
 
+  if (config.conditionEnemyAlwaysDecayed === undefined && rawInputs.conditionEnemyHasDecay === true) {
+    config.conditionEnemyAlwaysDecayed = true;
+  }
   if (Object.keys(rawInputs).length > 0) {
     config.rawInputs = rawInputs;
   }

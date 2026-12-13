@@ -531,13 +531,18 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     },
   },
   {
+    pattern: /^([\d.]+)% (increased|reduced|more|less) (?:amount of )?Decay inflicted$/i,
+    build: (m, src) => [mkMod('DecayInflicted', /more|less/i.test(m[2]!) ? 'MORE' : 'INC',
+      Number(m[1]) * (/reduced|less/i.test(m[2]!) ? -1 : 1), src)],
+  },
+  {
     pattern: /^Shades have (\d+)% increased maximum Life$/i,
     build: (m, src) => [mkMod('ShadeLife', 'INC', Number(m[1]), src)],
   },
   {
-    pattern: /^(\d+)% increased (Shade duration|damage with Shades|Decay inflicted|Impale Magnitude|Jagged Ground Duration|Sand Disk Travel Distance|Magnitude of Jagged Ground you create)$/i,
+    pattern: /^(\d+)% increased (Shade duration|damage with Shades|Impale Magnitude|Jagged Ground Duration|Sand Disk Travel Distance|Magnitude of Jagged Ground you create)$/i,
     build: (m, src) => {
-      const names: Record<string, string> = { 'shade duration': 'ShadeDuration', 'damage with shades': 'ShadeDamage', 'decay inflicted': 'DecayMagnitude', 'impale magnitude': 'ImpaleEffect', 'jagged ground duration': 'JaggedGroundDuration', 'sand disk travel distance': 'SandDiskTravelDistance', 'magnitude of jagged ground you create': 'JaggedGroundEffect' };
+      const names: Record<string, string> = { 'shade duration': 'ShadeDuration', 'damage with shades': 'ShadeDamage', 'impale magnitude': 'ImpaleEffect', 'jagged ground duration': 'JaggedGroundDuration', 'sand disk travel distance': 'SandDiskTravelDistance', 'magnitude of jagged ground you create': 'JaggedGroundEffect' };
       return [mkMod(names[m[2]!.toLowerCase()]!, 'INC', Number(m[1]), src)];
     },
   },
