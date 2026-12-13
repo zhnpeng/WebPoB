@@ -1,6 +1,7 @@
 /** Critical strike rules and typed hit mitigation across PoE 1 and PoE 2. */
 import type { GameRuleset, WeaponBaseStats } from '@webpob/core';
 import { getGameRuntimeConstants } from '@webpob/data';
+import { getGemById } from '@webpob/data';
 import type { DamagePackets } from './damageConversion.js';
 import type { ResolvedSkillPartStats } from './multiPartAndMetaRuntime.js';
 import type { SkillSpecialDamageResult } from './offenceUpgrade.js';
@@ -919,10 +920,25 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
     } else if (dt === 'Chaos') {
       typeDmgTakenInc += groupEnemyDb.sum('INC', 'ChaosDamageTaken', flags, kwFlags);
       if (build.game === 'poe2' && skillDb.flag('WitheredAppliesToChaosHits', flags, kwFlags)) {
-        // Reuse the already scaled Withered debuff, including stacks inflicted by skills.
-        typeDmgTakenInc += groupEnemyDb.calcStat('DamageTakenOverTime', flags, kwFlags).sources
-          .filter(source => source.type === 'INC' && /^Wither/i.test(source.source))
-          .reduce((sum, source) => sum + (typeof source.value === 'number' ? source.value : 0), 0);
+        // Withered's DoT debuff applies to every actor, while this modifier only
+        // grants the player-sourced stacks to Chaos hit damage.  A minion's
+        // Wither must therefore never amplify its owner's hit.
+        const totalStacks = Math.min(10, Math.max(0, Math.floor(Number(
+          build.config.witheredStacks ?? groupEnemyDb.getEvalContext().multipliers.WitheredStack ?? 0,
+        ))));
+        const configuredPlayerStacks = build.config.witheredStacksFromYou;
+        const hasPlayerWitherSource = skillDb.flag(['CanWither', 'Condition:CanWither'], flags, kwFlags);
+        const hasMinionWitherSource = build.skills.some(group => group.enabled && group.gems.some(gem => {
+          if (!gem.enabled) return false;
+          const def = getGemById('poe2', gem.gemId);
+          return Boolean(def?.skillTypes?.includes('Minion') && def.compiledMods?.some(mod =>
+            mod.name === 'CanWither' || mod.name === 'Condition:CanWither'));
+        }));
+        const playerStacks = typeof configuredPlayerStacks === 'number'
+          ? Math.min(totalStacks, Math.max(0, Math.min(10, Math.floor(configuredPlayerStacks))))
+          : (activeDef.minionBase || (hasMinionWitherSource && !hasPlayerWitherSource) ? 0 : totalStacks);
+        const perStack = Math.floor(5 * Math.max(0, 1 + skillDb.sum('INC', 'WitherEffect', flags, kwFlags) / 100) + 1e-9);
+        typeDmgTakenInc += playerStacks * perStack;
       }
       typeDmgTakenMore *= groupEnemyDb.more('ChaosDamageTaken', flags, kwFlags);
       if (poe2ArmourBreakAllHits) {

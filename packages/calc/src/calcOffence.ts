@@ -68,6 +68,7 @@ import {
 import { getPoe2MonsterLife } from './offenceUpgrade.js';
 import { baseFlammabilityDuration } from './poe2/flammability.js';
 import { resolvePoe1SelectedMinion } from './poe1/poe1MinionRuntime.js';
+import { computePoe2MinionRevivalTime } from './minionOffenceEngine.js';
 import {
   computeAuthenticAilmentAndSkillDots,
   computeMinionGroupOffence,
@@ -91,6 +92,14 @@ const mainSkillLeechMetaByOffence = new WeakMap<CalcOffenceOutput, MainSkillLeec
 export interface EnemyChillOutput {
   enemyChillEffect: number;
   enemyActionSpeedMod: number;
+}
+
+/** Defensive trap/mine limit resolution; PoE 2 has no PoE 1 15-mine fallback. */
+export function resolveTrapMineLimit(
+  game: Build['game'], baseNumber: number | undefined, trapBaseLimit: number | undefined = 0,
+): number {
+  if (game === 'poe1') return Math.max(1, 15 + Math.round(trapBaseLimit ?? 0));
+  return Math.max(0, Math.round(baseNumber ?? trapBaseLimit ?? 0));
 }
 
 /** PoB 2 #2621: apply Chill once, then scale its slow independently of its magnitude. */
@@ -1767,12 +1776,35 @@ function computeGroupOffence(
   }
 
   if (build.game === 'poe2' && (kwFlags & KeywordFlag.Totem) !== 0) {
+    const isBallista = Boolean(
+      activeDef.skillTypes?.includes('TotemsAreBallistae') || skillDb.flag('Condition:BallistaSkill', flags, kwFlags),
+    );
+    const rawLimit = skillDb.sum('BASE', isBallista
+      ? ['ActiveTotemLimit', 'ActiveBallistaLimit', 'ActiveBallistaTotemsLimit']
+      : ['ActiveTotemLimit'], flags, kwFlags);
+    const activeTotemLimit = Math.max(1, Math.floor(rawLimit));
+    skillDb.setStat('ActiveTotemLimit', activeTotemLimit);
     const configured = build.config.rawInputs?.TotemsSummoned;
     if (typeof configured === 'number' && Number.isFinite(configured)) {
       const count = Math.max(0, Math.floor(configured));
       for (const name of ['SummonedTotem', 'TotemsSummoned', 'ActiveTotem']) skillDb.setMultiplier(name, count);
     }
   }
+
+  const skillMovementSpeedMore = skillDb.more('SkillMovementSpeed', flags, kwFlags);
+  const hasMovementSkillModifier = skillDb.calcStat('SkillMovementSpeed', flags, kwFlags).sources.length > 0 ||
+    skillDb.flag(['UsableWhileMoving', 'CanPerformSkillWhileMoving'], flags, kwFlags);
+  const penaltyMod = Math.max(0, (1 + (skillDb.sum('INC', 'MovementSpeedPenalty', flags, kwFlags) -
+    skillDb.sum('INC', 'MoveSpeedPenaltyReduction', flags, kwFlags)) / 100) *
+    skillDb.more('MovementSpeedPenalty', flags, kwFlags));
+  const movementSpeedWhileUsingSkillPercent = hasMovementSkillModifier
+    ? Math.round(Math.max(0, (1 - (1 - (skillDb.flag('NoMovementSpeedPenalty', flags, kwFlags) ? 1 : skillMovementSpeedMore)) * penaltyMod) * 100) * 1000) / 1000
+    : undefined;
+  const areaOfEffectMod = Math.round(Math.max(0,
+    (1 + skillDb.sum('INC', 'AreaOfEffect', flags, kwFlags) / 100) * skillDb.more('AreaOfEffect', flags, kwFlags)) * 10000) / 10000;
+  const thornsPhysicalMin = Math.round(skillDb.sum('BASE', 'ThornsPhysicalMin', flags, kwFlags));
+  const thornsPhysicalMax = Math.round(skillDb.sum('BASE', 'ThornsPhysicalMax', flags, kwFlags));
+  const minionRevivalTime = computePoe2MinionRevivalTime(build.game, activeDef, skillDb, flags, kwFlags);
 
   // Step A: Base Min/Max per DamageType before conversion
   const computeOffenceBaseDamageResult = computeOffenceBaseDamage({
@@ -1819,7 +1851,8 @@ function computeGroupOffence(
       build.config.rawInputs?.activeMineCount ??
       (isMineEarly ? build.config.rawInputs?.multiplierMineDetonatedRecently : undefined);
     const parsedCfgMines = rawCfgMines !== undefined ? Number(rawCfgMines) : 0;
-    const maxActiveMines = Math.max(1, 15 + Math.round(skillDb.sum('BASE', 'ActiveMineLimit', flags, kwFlags)));
+    const maxActiveMines = resolveTrapMineLimit(build.game, undefined,
+      skillDb.sum('BASE', 'ActiveMineLimit', flags, kwFlags));
     const effMines =
       Number.isFinite(parsedCfgMines) && parsedCfgMines > 0
         ? Math.min(maxActiveMines, Math.max(1, parsedCfgMines))
@@ -2962,6 +2995,12 @@ function computeGroupOffence(
       mainSkillBaseQuality: activeBaseQuality,
       ...(globalSkillQualityBonus > 0 ? { globalSkillQualityBonus } : {}),
       skillType: isAttack ? 'Attack' : 'Spell',
+      ...(build.game === 'poe2' || areaOfEffectMod !== 1 ? { areaOfEffectMod } : {}),
+      ...(movementSpeedWhileUsingSkillPercent !== undefined ? { movementSpeedWhileUsingSkillPercent } : {}),
+      ...(build.game === 'poe2' && (kwFlags & KeywordFlag.Totem) !== 0 && skillDb.getEvalContext().stats.ActiveTotemLimit !== undefined
+        ? { activeTotemLimit: skillDb.getEvalContext().stats.ActiveTotemLimit } : {}),
+      ...(minionRevivalTime !== undefined ? { minionRevivalTime } : {}),
+      ...(thornsPhysicalMin > 0 || thornsPhysicalMax > 0 ? { thornsPhysicalMin, thornsPhysicalMax } : {}),
       ...(poe2MetaResolution?.energy ? {
         maxEnergy: poe2MetaResolution.energy.maxEnergy,
         energyPerSecond: poe2MetaResolution.energy.energyPerSecond,
