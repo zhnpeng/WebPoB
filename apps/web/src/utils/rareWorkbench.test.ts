@@ -33,6 +33,8 @@ import {
   serializeWorkbenchAffix,
   setSlotAffix,
   switchAffixTier,
+  extractBaseImplicitVariants,
+  resolveImplicitVariantLine,
 } from './rareWorkbench';
 import { RareWorkbenchPanel } from '../components/RareWorkbenchPanel';
 import { useWebPobStore } from '../store/useWebPobStore';
@@ -88,6 +90,26 @@ const item: Item = {
   explicits: ['+105 to maximum Life', 'Special modifier with no craft family'],
 };
 afterEach(() => vi.restoreAllMocks());
+
+describe('base implicit variant extraction and resolution', () => {
+  it('separates static lines and resolves a clamped Spirit skill level', () => {
+    const extracted = extractBaseImplicitVariants('-1 Prefix Modifier allowed\\n{variant:1}Grants Skill: Level (1-20) Herald of Ice\\n{variant:2}Grants Skill: Level (1-20) Archmage');
+    expect(extracted.staticLines).toEqual(['-1 Prefix Modifier allowed']);
+    expect(extracted.variants.map((option) => option.variantIndex)).toEqual([1, 2]);
+    expect(extracted.variants[0]).toMatchObject({ skillName: 'Herald of Ice', minLevel: 1, maxLevel: 20 });
+    expect(resolveImplicitVariantLine(extracted.variants[1]!, 99)).toBe('Grants Skill: Level 20 Archmage');
+    expect(resolveImplicitVariantLine(extracted.variants[0]!, 0)).toBe('Grants Skill: Level 1 Herald of Ice');
+  });
+  it('builds a selected base variant into implicits and raw PoB text', () => {
+    const result = buildCraftedRareItem({
+      id: 'variant-rare', baseName: 'Lament Amulet', slot: 'Amulet', quality: 20, affixes: [],
+      baseEntry: { itemType: 'Amulet', implicit: '-1 Prefix Modifier allowed\\n{variant:1}Grants Skill: Level (1-20) Herald of Ice\\n{variant:2}Grants Skill: Level (1-20) Archmage' },
+      selectedImplicitVariant: 2, implicitSkillLevel: 8,
+    });
+    expect(result.implicits).toEqual(['-1 Prefix Modifier allowed', 'Grants Skill: Level 8 Archmage']);
+    expect(result.rawText).toContain('Implicits: 2');
+  });
+});
 
 describe('catalyst tooltip and badge localization', () => {
   const cases = [
