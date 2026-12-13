@@ -30,6 +30,7 @@ import {
   type Build,
   type CalcDefenceOutput,
   type CalcOffenceOutput,
+  type Poe2DecaySummary,
   type DamageRange,
   type DamageType,
   type GemDefinition,
@@ -195,7 +196,9 @@ function computeGroupOffence(
   hollowBellInput?: HollowBellInput,
   includeBreakdowns = false,
   evaluatingRelicTrigger = false,
+  decaySummary?: Poe2DecaySummary,
 ): { offence: CalcOffenceOutput; activeCount: number; groupStackingDps?: number; fullDpsComponents?: FullDpsGroupComponents; attackHitRate?: number; attackUseRate?: number; attackCritRate?: number; bellTriggerRate?: number; triggerSourceRates?: Poe2TriggerSourceRates } {
+  void decaySummary;
   const emptyRanges: Record<DamageType, DamageRange> = {
     Physical: { min: 0, max: 0, average: 0 },
     Lightning: { min: 0, max: 0, average: 0 },

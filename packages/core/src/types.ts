@@ -635,6 +635,10 @@ export interface BuildConfig {
   darkness?: number;
   /** PoE 2 Guard buff amount (manual input, capped at 200% of maximum Life or ES). */
   guardAmount?: number;
+  /** PoE 2 1.0 additional Decay inflicted per second from unmodeled sources. */
+  decayInflictedPerSecond?: number;
+  /** PoE 2 1.0 assume the enemy always has Decay (100% Decay uptime for consuming skills). */
+  conditionEnemyAlwaysDecayed?: boolean;
   /** Active guard skill (PoE 1 guard gem). */
   activeGuardSkill?: 'None' | 'MoltenShell' | 'Steelskin' | 'ArcaneCloak';
   /** PoE 1 Pantheon major god. */
@@ -935,6 +939,28 @@ export interface CalcOffenceOutput {
   /** Physical Thorns damage min/max (including % of maximum Life scaling such as Cat O' Nine Tails). */
   thornsPhysicalMin?: number;
   thornsPhysicalMax?: number;
+  /** PoE 2 1.0 Decay debuff inflicted per second by the main skill. */
+  decayInflicted?: number;
+  /** PoE 2 1.0 build-wide total Decay inflicted per second. */
+  decayInflictedTotal?: number;
+  /** PoE 2 1.0 build-wide total Decay removed per second. */
+  decayRemovedTotal?: number;
+  /** PoE 2 1.0 Decay uptime percentage (0-100). */
+  decayUptimeRatio?: number;
+  /** PoE 2 1.0 Decay bonus uptime fraction (0-1) applied to consuming DoT skills. */
+  decayBonusUptime?: number;
+}
+
+export interface Poe2DecaySummary {
+  hasInteraction: boolean;
+  inflictedTotal: number;
+  removedTotal: number;
+  uptimeRatio: number;
+  inflictedBySkill: Array<{ id: string; name: LocalizedText; value: number }>;
+  removedBySkill: Array<{ id: string; name: LocalizedText; value: number }>;
+  extraInflicted: number;
+  alwaysDecayed: boolean;
+  perSkillInflicted: Record<string, number>;
 }
 
 export interface SpiritReservationEntry {
