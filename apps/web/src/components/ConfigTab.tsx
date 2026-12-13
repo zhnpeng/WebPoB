@@ -1549,6 +1549,25 @@ export function ConfigTab() {
               </label>
             )}
 
+            {build.game === 'poe2' && isVisible('conditionEnemyAlwaysDecayed') && (
+              <label className="flex min-w-0 items-center gap-2 cursor-pointer">
+                <input type="checkbox" data-testid="config-conditionEnemyAlwaysDecayed"
+                  checked={Boolean(cfg.conditionEnemyAlwaysDecayed ?? raw.conditionEnemyAlwaysDecayed ?? raw.conditionEnemyHasDecay)}
+                  onChange={e => updateConfig({ conditionEnemyAlwaysDecayed: e.target.checked })}
+                  className="accent-purple-400 shrink-0" />
+                <span className="min-w-0 break-words">{uiText(locale, '敌人始终处于腐朽状态', 'Enemy always has Decay', '敵人始終處於腐朽狀態')}</span>
+              </label>
+            )}
+            {build.game === 'poe2' && isVisible('decayInflictedPerSecond') && (
+              <label className="flex min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 break-words">{uiText(locale, '额外每秒施加腐朽', 'Additional Decay inflicted /s', '額外每秒施加腐朽')}</span>
+                <input type="number" min={0} step="any" data-testid="config-decayInflictedPerSecond"
+                  value={cfg.decayInflictedPerSecond ?? Number(raw.decayInflictedPerSecond ?? 0)}
+                  onChange={e => updateConfig({ decayInflictedPerSecond: Math.max(0, Number(e.target.value) || 0) })}
+                  className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
+              </label>
+            )}
+
             {build.game === 'poe2' && isVisible('multiplierHazardsTriggeredPast8s') && (
               <label className="flex min-w-0 items-center justify-between gap-2">
                 <span className="min-w-0 break-words">

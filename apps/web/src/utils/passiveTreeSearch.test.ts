@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { PassiveNode } from '@webpob/core';
+import { analyzeConfigRelevance } from './configRelevance';
+import { createSamplePoe2Build } from '@webpob/data';
 import { hydrateCompactTree, type CompactTreePayload } from '@webpob/data';
 import {
   buildPassiveSearchIndex,
@@ -20,6 +22,10 @@ function loadTreeNodes(filename: string): PassiveNode[] {
 }
 
 describe('passiveTreeSearch', () => {
+  it('accepts a quoted literal bracket mixed with percentage and phrase tokens', () => {
+    expect(() => compilePassiveSearchQuery('Life "[" "10%" "Attack Speed"')).not.toThrow();
+  });
+
   const syntheticNodes: PassiveNode[] = [
     {
       id: 101,
@@ -338,5 +344,26 @@ describe('passiveTreeSearch', () => {
     const withoutOverrides = buildPassiveSearchIndex([strNode, attrNode], 'zh-CN', {});
     expect(filterPassiveSearchIndex(withoutOverrides, 'Rongokurai')).toEqual([]);
     expect(filterPassiveSearchIndex(withoutOverrides, '+10 to Strength').map((n) => n.id)).toEqual([301]);
+  });
+});
+
+describe('Decay config relevance', () => {
+  it('shows both trilingual controls for PoE 2 mechanics and existing config', () => {
+    const b = createSamplePoe2Build();
+    b.skills = []; b.items = {}; b.equipped = {};
+    b.tree = { ...b.tree, allocatedNodeIds: [] };
+    b.config = { ...b.config, customMods: '', rawInputs: {} };
+    expect(analyzeConfigRelevance(b).byId.decayInflictedPerSecond?.visible).toBe(false);
+    b.config.customMods = '17% increased Decay inflicted';
+    expect(analyzeConfigRelevance(b).byId.decayInflictedPerSecond?.visible).toBe(true);
+    b.config.customMods = ''; b.config.conditionEnemyAlwaysDecayed = true;
+    const controls = analyzeConfigRelevance(b).byId;
+    expect(controls.decayInflictedPerSecond?.visible).toBe(true);
+    expect(controls.conditionEnemyAlwaysDecayed?.labelEn).toBe('Enemy always has Decay');
+    expect(controls.conditionEnemyAlwaysDecayed?.labelZhCn).toBe('敌人始终处于腐朽状态');
+    expect(controls.conditionEnemyAlwaysDecayed?.labelZhTw).toBe('敵人始終處於腐朽狀態');
+    expect(controls.decayInflictedPerSecond?.labelZhTw).toBe('額外每秒施加腐朽');
+    b.game = 'poe1';
+    expect(analyzeConfigRelevance(b).byId.decayInflictedPerSecond).toBeUndefined();
   });
 });

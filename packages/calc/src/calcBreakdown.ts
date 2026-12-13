@@ -326,7 +326,11 @@ export function assembleCalcOutput(
       noteZhTw: `基礎延遲：${rechargeDelayBase.toFixed(1)} 秒；除以充能提前修正。` },
     ...((defence.esLeechRate ?? 0) > 0 ? [{ label: 'ES Leech Rate', labelZh: '能量护盾偷取速率', labelZhTw: '能量護盾偷取速率', category: 'defence' as const, unit: '/s' as const, ...db.calcStat('EsLeech'), total: defence.esLeechRate! }] : []),
   ] : [];
+  const charmSlots = db.calcStat('CharmSlots');
   const defenceRows: StatBreakdownRow[] = [
+    ...(build.game === 'poe2' && (charmSlots.base > 0 || charmSlots.total > 0)
+      ? [{ label: 'Charm Limit', labelZh: '咒符栏位上限', labelZhTw: '護符欄位上限',
+          category: 'defence' as const, ...charmSlots }] : []),
     ...esRecoveryRows,
     { label: 'Maximum Life', labelZh: '最大生命', labelZhTw: '最大生命', category: 'defence', ...withPoolAdjustment(lifeEval, life, 'Life After Conversion'), total: life },
     ...(defence.lifeRegen > 0

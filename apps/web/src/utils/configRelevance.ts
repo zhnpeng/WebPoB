@@ -277,6 +277,9 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
         hasSigilOfPower = true;
       }
       if (!def) continue;
+      if ([def.skillData, ...Object.values(def.levelScaling ?? {}).map(level => level.skillData),
+          ...def.parts?.flatMap(part => [part.skillData, ...Object.values(part.levels ?? {}).map(level => level.skillData)]) ?? []]
+        .some(data => data?.decayPerSecond || data?.decayRemovedPerSecond)) corpusParts.push('decay');
       corpusParts.push(def.name.en, def.name.zh, def.name.zhTw ?? '', ...def.stats);
       const modGroups = [
         def.compiledMods,
@@ -1080,6 +1083,22 @@ export function analyzeConfigRelevance(
       Boolean(raw.conditionOnChilledGround) ||
       Boolean(raw.conditionSelfChill) ||
       Number(raw.conditionChilledEffect ?? 0) > 0,
+  });
+
+  const hasDecay = calc?.offence.decayUptimeRatio !== undefined ||
+    /decay|essence\s*drain|contagion|profane|腐朽/.test(sig.corpus);
+  const decayConfigured = Boolean(cfg.conditionEnemyAlwaysDecayed ??
+    raw.conditionEnemyAlwaysDecayed ?? raw.conditionEnemyHasDecay) ||
+    Number(cfg.decayInflictedPerSecond ?? raw.decayInflictedPerSecond ?? 0) > 0;
+  pushControl({
+    id: 'conditionEnemyAlwaysDecayed', section: 'buffsAndAilments', game: 'poe2',
+    labelEn: 'Enemy always has Decay', labelZhCn: '敌人始终处于腐朽状态', labelZhTw: '敵人始終處於腐朽狀態',
+    keywords: ['decay', '腐朽'], mechanicallyRelevant: hasDecay, isCustomized: decayConfigured,
+  });
+  pushControl({
+    id: 'decayInflictedPerSecond', section: 'buffsAndAilments', game: 'poe2',
+    labelEn: 'Additional Decay inflicted /s', labelZhCn: '额外每秒施加腐朽', labelZhTw: '額外每秒施加腐朽',
+    keywords: ['decay', '腐朽'], mechanicallyRelevant: hasDecay, isCustomized: decayConfigured,
   });
 
   pushControl({

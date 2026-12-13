@@ -251,6 +251,16 @@ export function SidebarStats() {
         {offence.poisonDps > 0 && (
           <StatRow label={uiText(locale, '中毒 DPS', 'Poison DPS')} value={fmtNum(offence.poisonDps)} valueClass="text-lime-400" />
         )}
+        {build.game === 'poe2' && offence.decayUptimeRatio !== undefined && (
+          <>
+            <StatRow label={uiText(locale, '腐朽覆盖率', 'Decay Uptime', '腐朽覆蓋率')}
+              value={`${offence.decayUptimeRatio.toFixed(1)}%`} />
+            {(offence.decayInflicted ?? 0) > 0 && (
+              <StatRow label={uiText(locale, '施加腐朽', 'Decay Inflicted', '施加腐朽')}
+                value={`${fmtNum(offence.decayInflicted!)} /s`} />
+            )}
+          </>
+        )}
         <StatRow label={t(locale, 'sidebar.averageHit')} value={fmtNum(offence.averageHit)} />
         <StatRow
           label={
