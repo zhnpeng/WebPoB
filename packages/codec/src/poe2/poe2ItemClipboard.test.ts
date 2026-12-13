@@ -183,4 +183,49 @@ describe('PoE 2 game clipboard modifier sections (PoB2 #2675)', () => {
     expect(again.implicits).toEqual(item.implicits);
     expect(again.explicits).toEqual(item.explicits);
   });
+
+  it.each(['Chaos Inoculation', 'Iron Reflexes', 'Soul Eater'])('preserves text-only mechanic section "%s" in normal and advanced PoE 2 clipboard copies', (mechanic) => {
+    const normalText = [
+      'Item Class: Helmets\nRarity: Unique\nSynthetic Item\nIron Hat',
+      'Grants Skill: Level 1 Discipline',
+      '+30 to maximum Life',
+      mechanic,
+    ].join('\n--------\n');
+    const normal = roundTrip(normalText);
+    expect(normal.implicits).toEqual(['Grants Skill: Level 1 Discipline']);
+    expect(normal.explicits).toEqual(['+30 to maximum Life', mechanic]);
+
+    const advancedText = [
+      'Item Class: Helmets\nRarity: Unique\nSynthetic Item\nIron Hat',
+      'Grants Skill: Level 1 Discipline',
+      '{ Unique Modifier }\n+30 to maximum Life',
+      `{ Unique Modifier }\n${mechanic}`,
+      'The wilds remember what mortals forget.',
+    ].join('\n--------\n');
+    const advanced = roundTrip(advancedText, ['The wilds remember what mortals forget.']);
+    expect(advanced.implicits).toEqual(['Grants Skill: Level 1 Discipline']);
+    expect(advanced.explicits).toEqual(['+30 to maximum Life', mechanic]);
+  });
+
+  it('preserves non-trailing text sections while stripping only trailing prose flavour (EN and ZH-CN)', () => {
+    const withTrailingLore = roundTrip([
+      'Item Class: Helmets\nRarity: Unique\nSynthetic Item\nIron Hat',
+      'Grants Skill: Level 1 Discipline',
+      '+30 to maximum Life',
+      'Chaos Inoculation',
+      'The wilds remember what mortals forget.',
+    ].join('\n--------\n'), ['The wilds remember what mortals forget.']);
+    expect(withTrailingLore.implicits).toEqual(['Grants Skill: Level 1 Discipline']);
+    expect(withTrailingLore.explicits).toEqual(['+30 to maximum Life', 'Chaos Inoculation']);
+
+    const zhItem = parseItemText([
+      '物品类别: 头盔\n稀 有 度: 传奇\n测试头盔\n铁帽',
+      '获得技能: 等级 1 纪律',
+      '+30 最大生命',
+      '异灵之体',
+      '天穹崩落，星辰坠地，唯有愚者敢于仰望。',
+    ].join('\n--------\n'), 'zh-flavour', 'poe2')!;
+    expect(zhItem.explicits.some(l => /Chaos Inoculation|异灵之体/i.test(l))).toBe(true);
+    expect(zhItem.explicits.join('\n')).not.toContain('天穹崩落');
+  });
 });

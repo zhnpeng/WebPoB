@@ -12,16 +12,52 @@ import {
   type BaseImplicitVariantOption,
 } from '../rareWorkbench';
 
-const sameLine = (left: string, right: string) => {
-  const a = left.trim().toLowerCase();
-  const b = right.trim().toLowerCase();
-  return a === b || a.includes(b) || b.includes(a);
-};
+const normalizeLine = (line: string): string =>
+  line.replace(/\{[^}]+\}/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 
-const variantMatchesItem = (item: Item, variant: CompactUniqueVariant): boolean =>
-  [...(variant.e ?? []), ...(variant.i ?? [])].some((line) =>
-    [...item.explicits, ...item.implicits].some((current) => sameLine(current, line)),
+const normalizeLineTemplate = (line: string): string =>
+  normalizeLine(line).replace(/\(\s*[+-]?\d+(?:\.\d+)?\s*-\s*[+-]?\d+(?:\.\d+)?\s*\)|[+-]?\d+(?:\.\d+)?/g, '#');
+
+const variantLines = (variant: CompactUniqueVariant): string[] =>
+  [...(variant.i ?? []), ...(variant.e ?? [])].map(normalizeLine).filter(Boolean);
+
+function inferVariantFromItemLines(item: Item, variants: CompactUniqueVariant[]): CompactUniqueVariant | undefined {
+  const itemLines = new Set([...item.implicits, ...item.explicits].map(normalizeLine).filter(Boolean));
+  if (itemLines.size === 0) return undefined;
+
+  const perVariantLines = variants.map(variantLines);
+  const sharedAcrossAll = new Set(
+    (perVariantLines[0] ?? []).filter((line) => perVariantLines.every((lines) => lines.includes(line))),
   );
+  const distinguishingExact = perVariantLines.map((lines) => {
+    const distinct = lines.filter((line) => !sharedAcrossAll.has(line));
+    return distinct.length > 0 ? distinct : lines;
+  });
+
+  // Pass 1: exact normalized match on every distinguishing line of the variant.
+  const exactMatches = variants.filter((_, idx) => {
+    const req = distinguishingExact[idx]!;
+    return req.length > 0 && req.every((line) => itemLines.has(line));
+  });
+  if (exactMatches.length === 1) return exactMatches[0];
+  if (exactMatches.length > 1) {
+    const sorted = [...exactMatches].sort(
+      (a, b) => distinguishingExact[variants.indexOf(b)]!.length - distinguishingExact[variants.indexOf(a)]!.length,
+    );
+    const bestLen = distinguishingExact[variants.indexOf(sorted[0]!)]!.length;
+    const secondLen = distinguishingExact[variants.indexOf(sorted[1]!)]!.length;
+    if (bestLen > secondLen) return sorted[0];
+  }
+
+  // Pass 2: numeric-template match for rolled distinguishing lines (e.g. seed/duration/roll ranges),
+  // requiring an unambiguous single-variant match so numeric-only variants (like The Adorned / Voices) never collide.
+  const itemTemplates = new Set([...itemLines].map(normalizeLineTemplate));
+  const templateMatches = variants.filter((_, idx) => {
+    const req = distinguishingExact[idx]!.map(normalizeLineTemplate);
+    return req.length > 0 && req.every((tpl) => itemTemplates.has(tpl));
+  });
+  return templateMatches.length === 1 ? templateMatches[0] : undefined;
+}
 
 export function getUniqueVariantOptions(
   game: GameId,
@@ -31,10 +67,13 @@ export function getUniqueVariantOptions(
   const entry = getUniquesForGame(game).find((candidate) => candidate.en.toLowerCase() === item.name.toLowerCase());
   const variants = entry?.variants ?? [];
   if (!entry || variants.length <= 1) return null;
-  const matched = variants.find((variant) => variantMatchesItem(item, variant));
-  const fallbackIndex = item.selectedVariant ?? item.variant;
-  const currentVariantId = matched?.id ?? (fallbackIndex && fallbackIndex > 0 ? variants[fallbackIndex - 1]?.id : undefined);
-  return { entry, currentVariantId, variants };
+  const metaIndex = item.selectedVariant ?? item.variant;
+  const fromMeta =
+    metaIndex !== undefined && Number.isInteger(metaIndex) && metaIndex >= 1 && metaIndex <= variants.length
+      ? variants[metaIndex - 1]
+      : undefined;
+  const matched = fromMeta ?? inferVariantFromItemLines(item, variants);
+  return { entry, currentVariantId: matched?.id, variants };
 }
 
 export function applyUniqueVariantToItem(game: GameId, item: Item, variantId: string): Item {

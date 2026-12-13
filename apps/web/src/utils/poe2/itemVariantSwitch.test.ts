@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Item } from '@webpob/core';
-import { registerBaseItems, registerUniques, type CompactBaseItemsPayload, type CompactUniquesPayload } from '@webpob/data';
+import { getUniquesForGame, instantiateUniqueItem, registerBaseItems, registerUniques, type CompactBaseItemsPayload, type CompactUniquesPayload } from '@webpob/data';
 import {
   applyBaseImplicitVariantToItem,
   applyUniqueVariantToItem,
@@ -57,5 +57,52 @@ describe('PoE 2 in-place item variant switching', () => {
     const next = applyBaseImplicitVariantToItem('poe2', item, 2, 99);
     expect(next.implicits).toContain('Grants Skill: Level 20 Archmage');
     expect(next.implicits).toContain('+5 to maximum Life');
+  });
+
+  it('resolves authoritative variant metadata and distinguishing lines on real multi-line PoE 2 uniques', () => {
+    registerUniques(read<CompactUniquesPayload>('poe2-uniques.json'));
+    const findUnique = (name: string) => getUniquesForGame('poe2').find((u) => u.en === name)!;
+
+    for (const [name, expectedLastId] of [
+      ['Controlled Metamorphosis', '8'],
+      ['Heroic Tragedy', '3'],
+      ["Taryn's Shiver", '2'],
+      ['The Adorned', '2'],
+      ['Rite of Passage', 'cat'],
+    ] as const) {
+      const entry = findUnique(name);
+      const lastVariant = entry.variants![entry.variants!.length - 1]!;
+      expect(lastVariant.id).toBe(expectedLastId);
+
+      // With authoritative numeric variant metadata from instantiateUniqueItem
+      const instantiated = instantiateUniqueItem('poe2', entry, 20, lastVariant.id);
+      expect(getUniqueVariantOptions('poe2', instantiated)?.currentVariantId).toBe(expectedLastId);
+
+      // Without variant metadata (imported item) — must still match by distinguishing lines, not shared lines
+      const withoutMeta: Item = { ...instantiated, variant: undefined, selectedVariant: undefined };
+      expect(getUniqueVariantOptions('poe2', withoutMeta)?.currentVariantId).toBe(expectedLastId);
+
+      // Switching back to the first variant must work cleanly and report the first variant ID
+      const firstId = entry.variants![0]!.id;
+      const switchedToFirst = applyUniqueVariantToItem('poe2', instantiated, firstId);
+      expect(getUniqueVariantOptions('poe2', switchedToFirst)?.currentVariantId).toBe(firstId);
+    }
+
+    // Rolled distinguishing lines without metadata (custom seed / rolled Cold Damage / rolled duration)
+    const heroicRolled: Item = {
+      ...instantiateUniqueItem('poe2', findUnique('Heroic Tragedy'), 20, '3'),
+      variant: undefined,
+      selectedVariant: undefined,
+      explicits: ['Remembrancing 7777 songworthy deeds by the line of Olroth', 'Passives in radius are Conquered by the Kalguur'],
+    };
+    expect(getUniqueVariantOptions('poe2', heroicRolled)?.currentVariantId).toBe('3');
+
+    const tarynRolled: Item = {
+      ...instantiateUniqueItem('poe2', findUnique("Taryn's Shiver"), 20, '1'),
+      variant: undefined,
+      selectedVariant: undefined,
+      explicits: ['112% increased Cold Damage', '15% increased Cast Speed', '100% increased Freeze Buildup', 'Enemies Frozen by you take 50% increased Damage'],
+    };
+    expect(getUniqueVariantOptions('poe2', tarynRolled)?.currentVariantId).toBe('1');
   });
 });

@@ -19,11 +19,35 @@ export interface ParseItemOptions {
 
 const UNSCALABLE_VALUE_SUFFIX = /\s*[—–]\s*(?:Unscalable Value|无法缩放的数值|無法縮放的數值)\s*$/i;
 const GRANTED_SKILL_LINE = /^(?:Grants\s+Skill|获得技能|獲得技能|赋予技能|賦予技能)\s*[:：]/i;
+const ADVANCED_MOD_HEADER_LINE = /^\{\s*(?:Prefix|Suffix|Unique|Implicit|Explicit|Crafted|Fractured|Desecrated|Corrupted|Enchant|Mutated|Vaal|Runic|Rune|Master)\b/i;
+const MODIFIER_LINE_SIGNAL = /[\d%+]|\b(?:You|Your|Grants?|Gain|Cannot|Can|Skills?|Hits?|Damage|Converts?|Socketed|Allocates|Has|Have|Counts|Always|Never|Immune|Unaffected|Enemies|Allies|Minions?|Companions?|Nearby|While|When|Adds?|Deals?|Inflict|Trigger|Spells?|Attacks?|Projectiles?|Critical|Armour|Evasion|Energy Shield|Life|Mana|Spirit|Resistances?|Ailments?|Curses?|Flasks?|Charms?|Charges?|Block|Dodge|Stun|Freeze|Chill|Shock|Ignite|Bleed|Poison|Wither|Lucky|Unlucky)\b|技能|伤害|傷害|获得|獲得|无法|無法|不能|可以|抗性|生命|魔力|精魂|护盾|護盾|护甲|護甲|闪避|閃避|暴击|暴擊/i;
+const SHORT_TITLE_CASE_MECHANIC = /^[A-Z][A-Za-z'-]*(?:\s+(?:of|the|over|and|in|to|on|at|for|by|[A-Z][A-Za-z'-]*)){0,3}$/;
+const SHORT_CJK_MECHANIC = /^[\u4e00-\u9fff]{2,6}$/;
+const FLAVOUR_PROSE_PUNCTUATION = /[.,;!?…—"'。，；！？「」『』《》]/;
 
-// Clipboard flavour has no marker of its own. Only discard a later prose section
-// after modifiers have started; never use calculation support to filter affixes.
-function isClipboardFlavourSection(section: readonly string[]): boolean {
-  return section.every(line => !/[\d%+]|\b(?:You|Your|Grants?|Gain|Cannot|Can|Skills?|Hits?|Damage|Converts?|Socketed|Allocates|Has|Have|Counts|Always|Never|Immune|Unaffected)\b|技能|伤害|傷害|获得|獲得|无法|無法|不能|可以|抗性/i.test(line));
+// Clipboard flavour has no marker of its own. Only discard a positively identified
+// trailing prose section after explicits have started, never sections carrying
+// advanced-copy modifier headers or short text-only keystone/mechanic names.
+function isTrailingClipboardFlavourSection(
+  section: readonly string[],
+  hasAdvancedModHeader: boolean,
+): boolean {
+  if (hasAdvancedModHeader || section.length === 0) return false;
+  if (section.some(line => MODIFIER_LINE_SIGNAL.test(line))) return false;
+  if (section.every(line => SHORT_TITLE_CASE_MECHANIC.test(line.trim()) || SHORT_CJK_MECHANIC.test(line.trim()))) {
+    return false;
+  }
+  return (
+    section.length >= 2 ||
+    section.some((line) => {
+      const trimmed = line.trim();
+      if (FLAVOUR_PROSE_PUNCTUATION.test(trimmed)) return true;
+      const words = trimmed.split(/\s+/).filter(Boolean);
+      if (words.length >= 4 && words.some((w) => /^[a-z]{2,}$/.test(w))) return true;
+      const cjkCount = (trimmed.match(/[\u4e00-\u9fff]/g) ?? []).length;
+      return cjkCount >= 8;
+    })
+  );
 }
 
 /** Recover a bounded multiset of augments from the totals on a game clipboard item. */
@@ -1053,6 +1077,7 @@ export function parseItemText(
     const nonEmptySections = rawCollectedSections
       .map((sec) => {
         const out: string[] = [];
+        const hasAdvancedModHeader = sec.some(line => ADVANCED_MOD_HEADER_LINE.test(line.trim()));
         // Advanced copies put modifier metadata on standalone lines. Those lines
         // must not affect section classification or wrapped-line joining.
         const sectionLines = game === 'poe2' && hasSeparators
@@ -1064,26 +1089,33 @@ export function parseItemText(
           const count = getDuplicateVariantRepeatCount(rawLine);
           for (let r = 0; r < count; r++) out.push(normalized);
         }
-        return out;
+        return { lines: out, hasAdvancedModHeader };
       })
-      .filter((s) => s.length > 0);
+      .filter((s) => s.lines.length > 0);
     if (game === 'poe2' && hasSeparators) {
       let explicitStarted = false;
+      const lastIndex = nonEmptySections.length - 1;
       for (let i = 0; i < nonEmptySections.length; i++) {
-        const section = nonEmptySections[i]!;
+        const { lines: section, hasAdvancedModHeader } = nonEmptySections[i]!;
+        const isLast = i === lastIndex;
+        const nextSection = nonEmptySections[i + 1];
+        const nextIsTrailingFlavour =
+          i + 1 === lastIndex &&
+          Boolean(nextSection) &&
+          isTrailingClipboardFlavourSection(nextSection!.lines, nextSection!.hasAdvancedModHeader);
         if (!explicitStarted && section.every(line => GRANTED_SKILL_LINE.test(line))) {
           // Sceptre Spirit and rune implicits may already exist. A dedicated
           // skill section is still implicit; a mixed section stays explicit.
           implicits.push(...section);
-        } else if (explicitStarted && isClipboardFlavourSection(section)) {
+        } else if (explicitStarted && isLast && isTrailingClipboardFlavourSection(section, hasAdvancedModHeader)) {
           continue;
         } else if (
           !explicitStarted && implicits.length === 0 && i === 0 && section.length <= 2 &&
-          nonEmptySections[i + 1] && !isClipboardFlavourSection(nonEmptySections[i + 1]!) &&
+          nextSection && !nextIsTrailingFlavour &&
           !section.some(line => GRANTED_SKILL_LINE.test(line))
         ) {
           // Retain the existing untagged implicit-section heuristic, but do not
-          // mistake a lone explicit followed by flavour for an implicit.
+          // mistake a lone explicit followed by trailing flavour for an implicit.
           implicits.push(...section);
         } else {
           explicits.push(...section);
@@ -1092,19 +1124,19 @@ export function parseItemText(
       }
     } else if (nonEmptySections.length >= 2 && implicits.length === 0) {
       // Heuristic: if first mod section has <= 2 lines, treat as implicits and last as explicits
-      if (nonEmptySections[0]!.length <= 2) {
-        implicits.push(...nonEmptySections[0]!);
+      if (nonEmptySections[0]!.lines.length <= 2) {
+        implicits.push(...nonEmptySections[0]!.lines);
         for (let i = 1; i < nonEmptySections.length; i++) {
-          explicits.push(...nonEmptySections[i]!);
+          explicits.push(...nonEmptySections[i]!.lines);
         }
       } else {
         for (const sec of nonEmptySections) {
-          explicits.push(...sec);
+          explicits.push(...sec.lines);
         }
       }
     } else {
       for (const sec of nonEmptySections) {
-        explicits.push(...sec);
+        explicits.push(...sec.lines);
       }
     }
   }

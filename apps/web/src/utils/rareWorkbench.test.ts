@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { formatItemToPobText, parseItemText } from '@webpob/codec';
+import { resolveItemEffectiveStats } from '@webpob/calc';
 import * as data from '@webpob/data';
 import type { EquipmentSlotId, GameId, Item, Locale } from '@webpob/core';
 import { localizeStatLine, registerOfficialItemTemplates } from '@webpob/i18n';
@@ -100,14 +101,38 @@ describe('base implicit variant extraction and resolution', () => {
     expect(resolveImplicitVariantLine(extracted.variants[1]!, 99)).toBe('Grants Skill: Level 20 Archmage');
     expect(resolveImplicitVariantLine(extracted.variants[0]!, 0)).toBe('Grants Skill: Level 1 Herald of Ice');
   });
-  it('builds a selected base variant into implicits and raw PoB text', () => {
+  it('builds a selected base variant into implicits and round-trips through PoB export without polluting rawText', () => {
     const result = buildCraftedRareItem({
       id: 'variant-rare', baseName: 'Lament Amulet', slot: 'Amulet', quality: 20, affixes: [],
       baseEntry: { itemType: 'Amulet', implicit: '-1 Prefix Modifier allowed\\n{variant:1}Grants Skill: Level (1-20) Herald of Ice\\n{variant:2}Grants Skill: Level (1-20) Archmage' },
       selectedImplicitVariant: 2, implicitSkillLevel: 8,
     });
     expect(result.implicits).toEqual(['-1 Prefix Modifier allowed', 'Grants Skill: Level 8 Archmage']);
-    expect(result.rawText).toContain('Implicits: 2');
+    expect(result.rawText).toBeUndefined();
+    const exported = formatItemToPobText(result, 'poe2');
+    expect(exported).toContain('Implicits: 2');
+    expect(exported).toContain('Grants Skill: Level 8 Archmage');
+    const reparsed = parseItemText(exported, 'variant-rare', 'poe2')!;
+    expect(reparsed.implicits).toEqual(['-1 Prefix Modifier allowed', 'Grants Skill: Level 8 Archmage']);
+  });
+  it('preserves unbaked PoE 1 Tailoring/Tempering explicit-magnitude scaling on crafted items', () => {
+    const crafted = buildCraftedRareItem({
+      id: 'tailored-regalia',
+      baseName: 'Synthetic Regalia',
+      baseEntry: {
+        armour: { energyShield: 300 },
+        implicit: '12% increased Explicit Defence Modifier magnitudes',
+      },
+      slot: 'Body Armour',
+      quality: 20,
+      affixes: [],
+      preservedCustomExplicits: [
+        '+100 to maximum Energy Shield',
+        '150% increased Energy Shield',
+      ],
+    });
+    expect(crafted.rawText).toBeUndefined();
+    expect(resolveItemEffectiveStats(crafted, 'poe1').armourStats?.energyShield).toBe(1325);
   });
 });
 
