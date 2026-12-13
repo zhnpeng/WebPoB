@@ -877,6 +877,14 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     if (poe2MetaResolution?.metaSupportMods && poe2MetaResolution.metaSupportMods.length > 0) {
       skillDb.addMods(poe2MetaResolution.metaSupportMods);
     }
+    if (build.game === 'poe2' && poe2MetaResolution?.metaDef?.id === 'poe2_elementalinvocation' &&
+      poe2MetaResolution.metaGem && skillDb.flag('GemlingQuality') &&
+      poe2MetaResolution.payloadActives.some(payload => payload.inst.instanceId === chosen.inst.instanceId)) {
+      const bonus = resolveGemBonuses(poe2MetaResolution.metaDef, skillDb, socketedRules);
+      const quality = Math.max(0, poe2MetaResolution.metaGem.quality + bonus.qualityBonus);
+      if (quality > 0) skillDb.addMod({ name: 'Damage', type: 'INC', value: quality,
+        flags: 0, keywordFlags: 0, source: 'Elemental Invocation alternate quality' });
+    }
     if (build.game === 'poe2' && poe2MetaResolution?.isSpellTotemMeta) {
       const configured = build.config.rawInputs?.totemsSummoned ?? build.config.rawInputs?.multiplierSummonedTotem;
       const limit = Math.max(1, skillDb.override('ActiveTotemLimit') ?? 2);
@@ -1740,6 +1748,9 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       effectiveSkillTypeSet.has('totem') || effectiveSkillTypeSet.has('summonsattacktotem');
     resolvedPartStats = resolveActiveSkillPartAndStats(activeDef, chosen.inst, mainGroup, activeLevel, {
       enemyLevel: build.config.enemyLevel,
+      ...(Number.isFinite(Number(build.config.rawInputs?.detonateDeadCorpseLife ?? build.config.rawInputs?.corpseLife)) &&
+        Number(build.config.rawInputs?.detonateDeadCorpseLife ?? build.config.rawInputs?.corpseLife) > 0
+        ? { corpseLife: Number(build.config.rawInputs?.detonateDeadCorpseLife ?? build.config.rawInputs?.corpseLife) } : {}),
       game: build.game,
       playerMaxLife: _defence.life,
       isTotem: prePartIsTotem,

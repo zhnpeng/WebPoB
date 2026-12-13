@@ -198,7 +198,6 @@ function computeGroupOffence(
   evaluatingRelicTrigger = false,
   decaySummary?: Poe2DecaySummary,
 ): { offence: CalcOffenceOutput; activeCount: number; groupStackingDps?: number; fullDpsComponents?: FullDpsGroupComponents; attackHitRate?: number; attackUseRate?: number; attackCritRate?: number; bellTriggerRate?: number; triggerSourceRates?: Poe2TriggerSourceRates } {
-  void decaySummary;
   const emptyRanges: Record<DamageType, DamageRange> = {
     Physical: { min: 0, max: 0, average: 0 },
     Lightning: { min: 0, max: 0, average: 0 },
@@ -1831,6 +1830,7 @@ function computeGroupOffence(
 
   // Step A: Base Min/Max per DamageType before conversion
   const computeOffenceBaseDamageResult = computeOffenceBaseDamage({
+    isNonWeaponAttack,
     build, isAttack, isDualWield, mainWeaponStats,
     offWeaponStats, skillDb, flags, kwFlags,
     activeSkillData, activeDef, effectiveSkillTypeSet, usePartOverride,
@@ -2496,6 +2496,7 @@ function computeGroupOffence(
         }
       : {}),
   };
+  let decayBonusUptime: number | undefined;
   if (build.game === 'poe2') {
     const flammability = baseFlammabilityDuration(build.tree.treeVersion);
     if (flammability !== undefined) mergedSkillData.baseFlammabilityDuration = flammability;
@@ -2503,20 +2504,21 @@ function computeGroupOffence(
     if (effectiveSkillTypeSet.has('degenonlyspelldamage')) {
       mergedSkillData.spellDmgAppliesToDot = true;
     }
-    const enemyHasDecay = Boolean(
-      skillDb.getEvalContext().conditions.EnemyHasDecay ||
-        build.config.rawInputs?.conditionEnemyHasDecay === true,
-    );
+    const decayUptime = decaySummary?.hasInteraction ? decaySummary.uptimeRatio / 100 :
+      ((build.config.conditionEnemyAlwaysDecayed ?? Boolean(build.config.rawInputs?.conditionEnemyAlwaysDecayed ??
+        build.config.rawInputs?.conditionEnemyHasDecay)) ? 1 : 0);
     // Structured level data takes precedence over rounded display text, including
     // conditional bonuses. Remember the original keys before the text fallback runs.
     const structuredDotTypes = new Set(DAMAGE_TYPES.filter((dt) =>
-      mergedSkillData[`${dt}Dot`] !== undefined || mergedSkillData[`${dt}DotDecayBonus`] !== undefined));
-    if (enemyHasDecay) {
-      for (const dt of DAMAGE_TYPES) {
-        const bonus = mergedSkillData[`${dt}DotDecayBonus`];
-        if (typeof bonus === 'number' && bonus > 0) {
-          mergedSkillData[`${dt}Dot`] = Number(mergedSkillData[`${dt}Dot`] ?? 0) + bonus;
-        }
+      mergedSkillData[`${dt}Dot`] !== undefined || mergedSkillData[`${dt}DotIfDecay`] !== undefined ||
+        mergedSkillData[`${dt}DotDecayBonus`] !== undefined));
+    const structuredDecayBonusTypes = new Set(DAMAGE_TYPES.filter((dt) =>
+      mergedSkillData[`${dt}DotIfDecay`] !== undefined || mergedSkillData[`${dt}DotDecayBonus`] !== undefined));
+    for (const dt of DAMAGE_TYPES) {
+      const bonus = mergedSkillData[`${dt}DotIfDecay`] ?? mergedSkillData[`${dt}DotDecayBonus`];
+      if (typeof bonus === 'number' && bonus > 0) {
+        mergedSkillData[`${dt}Dot`] = Number(mergedSkillData[`${dt}Dot`] ?? 0) + bonus * decayUptime;
+        decayBonusUptime = decayUptime;
       }
     }
     for (const rawLine of statLines) {
@@ -2539,12 +2541,13 @@ function computeGroupOffence(
       const mDecayDot = line.match(
         /^Deals\s+\+([\d.]+)\s+(Physical|Fire|Cold|Lightning|Chaos)\s+damage\s+per\s+second\s+if\s+target\s+has\s+Decay$/i,
       );
-      if (mDecayDot && enemyHasDecay) {
+      if (mDecayDot) {
         const dt = `${mDecayDot[2]!.charAt(0).toUpperCase()}${mDecayDot[2]!.slice(1).toLowerCase()}`;
         const dotKey = `${dt}Dot`;
-        if (structuredDotTypes.has(dt as DamageType)) continue;
+        if (structuredDecayBonusTypes.has(dt as DamageType)) continue;
         const prev = typeof mergedSkillData[dotKey] === 'number' ? (mergedSkillData[dotKey] as number) : 0;
-        mergedSkillData[dotKey] = prev + Number(mDecayDot[1]);
+        mergedSkillData[dotKey] = prev + Number(mDecayDot[1]) * decayUptime;
+        decayBonusUptime = decayUptime;
         continue;
       }
       if (/^Hits\s+(?:always\s+)?inflict\s+Poison$/i.test(line)) {
@@ -3009,6 +3012,14 @@ function computeGroupOffence(
   );
 
   const offenceOutput: CalcOffenceOutput = {
+      ...(decaySummary?.hasInteraction ? {
+        ...(Number(decaySummary.perSkillInflicted[activeDef.id]) > 0
+          ? { decayInflicted: decaySummary.perSkillInflicted[activeDef.id] } : {}),
+        decayInflictedTotal: decaySummary.inflictedTotal,
+        decayRemovedTotal: decaySummary.removedTotal,
+        decayUptimeRatio: decaySummary.uptimeRatio,
+        ...(decayBonusUptime !== undefined ? { decayBonusUptime } : {}),
+      } : {}),
       ...enemyChill,
       mainSkillName: activeDef.name,
       ...(chosenActiveInst?.instanceId ? { mainSkillGemInstanceId: chosenActiveInst.instanceId } : {}),

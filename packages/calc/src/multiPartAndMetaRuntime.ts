@@ -682,6 +682,16 @@ export function resolveActiveSkillPartAndStats(
     }
   }
 
+  if (!corpseExplosionDamageType && game === 'poe2' && skillData.explodeCorpse &&
+    Number(skillData.corpseExplosionLifeMultiplier) > 0) {
+    corpseLife = options.corpseLife ?? getPoe2MonsterLife(options.enemyLevel ?? 82);
+    corpseExplosionPct = Number(skillData.corpseExplosionLifeMultiplier);
+    corpseExplosionDamageType = DAMAGE_TYPES.find(type => type === skillData.corpseExplosionDamageType) ?? 'Physical';
+    const damage = corpseLife * corpseExplosionPct;
+    const previous = baseDamage[corpseExplosionDamageType] ?? [0, 0];
+    baseDamage[corpseExplosionDamageType] = [previous[0] + damage, previous[1] + damage];
+  }
+
   return {
     partIndex,
     partName,

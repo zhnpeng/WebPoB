@@ -1004,12 +1004,20 @@ function buildGemLookupIndex(gems: GemDefinition[]): GemLookupIndex {
   const byExactNameLower = new Map<string, GemDefinition>();
   const byBaseNameLower = new Map<string, GemDefinition>();
 
+  const grantedSkill = (gem: GemDefinition): boolean => Boolean(
+    gem.skillData?.fromItem || gem.skillData?.fromTree ||
+    gem.altIds?.some(id => /^(?:SkillGemStaff|Unique)|fromItem|fromTree/i.test(id)),
+  );
+
   const indexName = (index: Map<string, GemDefinition>, name: string, gem: GemDefinition): void => {
     if (!name) return;
     const previous = index.get(name);
     // Name-only historical imports select the first public skill even if an
     // item-granted/internal skill with the same display name appears earlier.
-    if (!previous || (previous.internalOnly && !gem.internalOnly)) index.set(name, gem);
+    if (!previous || (previous.internalOnly && !gem.internalOnly) ||
+      (Boolean(previous.internalOnly) === Boolean(gem.internalOnly) && grantedSkill(previous) && !grantedSkill(gem))) {
+      index.set(name, gem);
+    }
   };
 
   for (const gem of gems) {

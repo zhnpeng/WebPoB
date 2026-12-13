@@ -17,11 +17,87 @@ interface SupportEffectMetadata {
   manaFlareCurrentManaPct?: number;
   triggerOnUse?: boolean;
   requiresFullMana?: boolean;
+  explodeCorpse?: boolean;
+  corpseExplosionLifeMultiplier?: number;
+  corpseExplosionDamageType?: DamageType;
+  hitTimeOverride?: number;
+  duration?: number;
+  decayPerSecondByLevel?: number[];
+  requiresEnemyCondition?: 'Ignited' | 'Frozen' | 'Pinned';
+  triggerChancePct?: number;
+  assumingEveryHitKills?: boolean;
 }
 
 /** Explicit secondary-effect contract from PoB2 d6633d64 Data/Skills/sup_*.lua.
  * IDs are opaque: FanTheFlamesPlayer is an attack despite lacking an Attack suffix. */
 const SUPPORT_EFFECTS: Record<string, SupportEffectMetadata> = {
+  TriggeredBoneShrapnelPlayer: {
+    customName: {"en": "Bone Shrapnel", "zh": "骨片飞溅", "zhTw": "骨片飛濺"},
+    skillTypes: ["Triggerable", "Triggered", "InbuiltTrigger", "Hit", "Area", "Physical", "SkillGrantedBySupport", "AttackInPlace", "Spell"],
+    castTime: 1,
+    cooldown: 0,
+    baseCritChance: 13,
+    explodeCorpse: true,
+    corpseExplosionLifeMultiplier: 0.25,
+    corpseExplosionDamageType: "Physical",
+    triggerOnCrit: false,
+    allowTriggered: true,
+    assumingEveryHitKills: true,
+    requiresEnemyCondition: "Pinned",
+  },
+  TriggeredSupportFrozenSpiteIceFragmentPlayer: {
+    customName: {"en": "Ice Fragments", "zh": "冰霜碎片", "zhTw": "冰霜碎片"},
+    skillTypes: ["InbuiltTrigger", "Triggered", "Triggerable", "Hit", "Projectile", "ProjectileNoCollision", "DetonatesAfterTime", "Area", "Cold", "AttackInPlace", "Fragment", "IceFragment", "SkillGrantedBySupport"],
+    castTime: 0,
+    cooldown: 0,
+    baseCritChance: 0,
+    explodeCorpse: true,
+    corpseExplosionLifeMultiplier: 0.1,
+    corpseExplosionDamageType: "Cold",
+    triggerOnCrit: false,
+    allowTriggered: true,
+    requiresEnemyCondition: "Frozen",
+  },
+  TriggeredFieryDeathPlayer: {
+    customName: {"en": "Fiery Death", "zh": "烈焰之死", "zhTw": "烈焰之死"},
+    skillTypes: ["Spell", "Hit", "SkillGrantedBySupport", "Triggerable", "Triggered", "InbuiltTrigger", "Fire", "TargetsDestructibleCorpses", "Area", "AttackInPlace"],
+    castTime: 1,
+    cooldown: 0,
+    baseCritChance: 8,
+    explodeCorpse: true,
+    corpseExplosionLifeMultiplier: 0.1,
+    corpseExplosionDamageType: "Fire",
+    triggerOnCrit: false,
+    allowTriggered: true,
+    requiresEnemyCondition: "Ignited",
+    triggerChancePct: 60,
+    assumingEveryHitKills: true,
+  },
+  TriggeredLundarasGalePlayer: {
+    customName: {"en": "Gale", "zh": "狂风", "zhTw": "狂風"},
+    skillTypes: ["Triggerable", "Triggered", "InbuiltTrigger", "Hit", "Area", "SkillGrantedBySupport", "Wind", "InteractsWithElementalGround", "AttackInPlace", "Spell", "Projectile", "ProjectilesNotFromUser", "Duration", "Physical"],
+    castTime: 0,
+    cooldown: 0,
+    baseCritChance: 7,
+    hitTimeOverride: 0.66,
+    duration: 2,
+    damageType: "Physical",
+    damageByLevel: [[7.0, 10.0], [9.0, 14.0], [12.0, 19.0], [16.0, 24.0], [20.0, 30.0], [25.0, 37.0], [30.0, 45.0], [35.0, 53.0], [42.0, 63.0], [49.0, 73.0], [56.0, 85.0], [65.0, 98.0], [75.0, 112.0], [85.0, 128.0], [97.0, 146.0], [111.0, 166.0], [125.0, 188.0], [142.0, 213.0], [160.0, 240.0], [180.0, 271.0], [203.0, 305.0], [229.0, 343.0], [257.0, 386.0], [289.0, 434.0], [325.0, 487.0], [365.0, 547.0], [410.0, 615.0], [460.0, 690.0], [517.0, 775.0], [580.0, 870.0], [652.0, 978.0], [732.0, 1098.0], [823.0, 1234.0], [925.0, 1388.0], [1041.0, 1561.0], [1171.0, 1757.0], [1319.0, 1979.0], [1486.0, 2230.0], [1676.0, 2514.0], [1891.0, 2836.0]],
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
+  TriggeredDecayingHexPlayer: {
+    customName: {"en": "Profane Decay", "zh": "亵渎腐朽", "zhTw": "褻瀆腐朽"},
+    skillTypes: ["Chaos", "Spell", "DamageOverTime", "AppliesDecay", "Duration", "Triggerable", "Triggered", "InbuiltTrigger", "SkillGrantedBySupport"],
+    castTime: 1,
+    cooldown: 0,
+    baseCritChance: 0,
+    duration: 8,
+    decayPerSecondByLevel: [4.1, 5.966666666666667, 8.633333333333333, 11.683333333333334, 15.166666666666666, 19.15, 23.716666666666665, 28.916666666666668, 34.85, 41.666666666666664, 49.43333333333333, 58.35, 68.56666666666666, 80.28333333333333, 93.71666666666667, 109.18333333333334, 126.95, 147.41666666666666, 171.01666666666668, 198.26666666666668, 229.73333333333332, 266.15, 308.3333333333333, 357.26666666666665, 414.1, 480.18333333333334, 557.1666666666666, 646.9333333333333, 751.7666666666667, 874.3666666666667, 1017.9666666666667, 1186.4166666666667, 1384.3166666666666, 1617.1666666666667, 1891.55, 2215.383333333333, 2598.2166666666667, 3051.516666666667, 3589.133333333333, 4227.783333333334],
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
+
   // PoB2 1c90fe15 Data/Skills/sup_int.lua: Curse supports grant a
   // single spell effect, without an attack/spell display context.
   DoomBlastPlayer: {
@@ -240,6 +316,7 @@ const SUPPORT_EFFECTS: Record<string, SupportEffectMetadata> = {
     allowTriggered: true,
   },
   TriggeredFanTheFlamesPlayer: {
+    requiresEnemyCondition: 'Ignited',
     supportContext: "attack",
     skillTypes: ["Triggerable", "Triggered", "InbuiltTrigger", "Hit", "Area", "Fire", "SkillGrantedBySupport", "AttackInPlace", "Attack", "UseGlobalStats", "Cooldown", "NonWeaponAttack"],
     castTime: 0.0,
@@ -252,6 +329,7 @@ const SUPPORT_EFFECTS: Record<string, SupportEffectMetadata> = {
     allowTriggered: true,
   },
   TriggeredFanTheFlamesPlayerTwo: {
+    requiresEnemyCondition: 'Ignited',
     supportContext: "attack",
     skillTypes: ["Triggerable", "Triggered", "InbuiltTrigger", "Hit", "Area", "Fire", "SkillGrantedBySupport", "AttackInPlace", "Attack", "UseGlobalStats", "Cooldown", "NonWeaponAttack"],
     castTime: 0.0,
@@ -264,24 +342,24 @@ const SUPPORT_EFFECTS: Record<string, SupportEffectMetadata> = {
     allowTriggered: true,
   },
   TriggeredFanTheFlamesSpellPlayer: {
+    requiresEnemyCondition: 'Ignited',
     supportContext: "spell",
     skillTypes: ["Triggerable", "Triggered", "InbuiltTrigger", "Hit", "Area", "Fire", "SkillGrantedBySupport", "AttackInPlace", "UseGlobalStats", "Cooldown", "Spell"],
     castTime: 0.0,
     cooldown: 0.1,
     baseCritChance: 7.0,
-    attackMultipliers: [45.0, 49.0, 54.0, 60.0, 64.0, 70.0, 75.0, 80.0, 84.0, 89.0, 94.0, 100.0, 106.0, 112.0, 119.0, 127.0, 135.0, 143.0, 153.0, 163.0, 174.0, 185.0, 198.0, 211.0, 225.0, 240.0, 256.0, 273.0, 291.0, 311.0, 331.0, 353.0, 377.0, 402.0, 429.0, 457.0, 488.0, 520.0, 555.0, 592.0],
     damageType: "Fire",
     damageByLevel: [[7.0, 11.0], [12.0, 18.0], [18.0, 28.0], [25.0, 38.0], [33.0, 49.0], [41.0, 61.0], [49.0, 73.0], [57.0, 86.0], [67.0, 100.0], [76.0, 114.0], [86.0, 129.0], [97.0, 145.0], [108.0, 161.0], [119.0, 178.0], [131.0, 196.0], [143.0, 214.0], [156.0, 233.0], [169.0, 253.0], [182.0, 273.0], [196.0, 294.0], [211.0, 316.0], [226.0, 338.0], [241.0, 361.0], [257.0, 385.0], [273.0, 409.0], [289.0, 434.0], [307.0, 460.0], [324.0, 486.0], [342.0, 513.0], [360.0, 541.0], [379.0, 569.0], [399.0, 598.0], [418.0, 628.0], [439.0, 658.0], [459.0, 689.0], [480.0, 720.0], [502.0, 753.0], [524.0, 785.0], [546.0, 819.0], [569.0, 853.0]],
     triggerOnCrit: false,
     allowTriggered: true,
   },
   TriggeredFanTheFlamesSpellPlayerTwo: {
+    requiresEnemyCondition: 'Ignited',
     supportContext: "spell",
     skillTypes: ["Triggerable", "Triggered", "InbuiltTrigger", "Hit", "Area", "Fire", "SkillGrantedBySupport", "AttackInPlace", "UseGlobalStats", "Cooldown", "Spell"],
     castTime: 0.0,
     cooldown: 0.1,
     baseCritChance: 7.0,
-    attackMultipliers: [45.0, 49.0, 54.0, 60.0, 64.0, 70.0, 75.0, 80.0, 84.0, 89.0, 94.0, 100.0, 106.0, 112.0, 119.0, 127.0, 135.0, 143.0, 153.0, 163.0, 174.0, 185.0, 198.0, 211.0, 225.0, 240.0, 256.0, 273.0, 291.0, 311.0, 331.0, 353.0, 377.0, 402.0, 429.0, 457.0, 488.0, 520.0, 555.0, 592.0],
     damageType: "Fire",
     damageByLevel: [[7.0, 11.0], [12.0, 18.0], [18.0, 28.0], [25.0, 38.0], [33.0, 49.0], [41.0, 61.0], [49.0, 73.0], [57.0, 86.0], [67.0, 100.0], [76.0, 114.0], [86.0, 129.0], [97.0, 145.0], [108.0, 161.0], [119.0, 178.0], [131.0, 196.0], [143.0, 214.0], [156.0, 233.0], [169.0, 253.0], [182.0, 273.0], [196.0, 294.0], [211.0, 316.0], [226.0, 338.0], [241.0, 361.0], [257.0, 385.0], [273.0, 409.0], [289.0, 434.0], [307.0, 460.0], [324.0, 486.0], [342.0, 513.0], [360.0, 541.0], [379.0, 569.0], [399.0, 598.0], [418.0, 628.0], [439.0, 658.0], [459.0, 689.0], [480.0, 720.0], [502.0, 753.0], [524.0, 785.0], [546.0, 819.0], [569.0, 853.0]],
     triggerOnCrit: false,
@@ -319,15 +397,18 @@ export function resolvePoe2SupportGrantedEffects(support: GemDefinition,
     const existing = lookup(id) ?? lookup(`poe2_${id.toLowerCase()}`);
     if (!metadata) return existing ? [existing] : [];
     const attack = metadata.supportContext === 'attack';
-    const flags = (attack ? ModFlag.Attack : ModFlag.Spell) | ModFlag.Hit |
+    const flags = (attack ? ModFlag.Attack : metadata.skillTypes.includes('Spell') ? ModFlag.Spell : 0) |
+      (metadata.skillTypes.includes('Hit') ? ModFlag.Hit : 0) |
       (metadata.skillTypes.includes('Area') ? ModFlag.Area : 0) |
       (metadata.skillTypes.includes('Projectile') ? ModFlag.Projectile : 0);
     const levelScaling = Object.fromEntries(Array.from({ length: Math.max(metadata.damageByLevel?.length ?? 0,
-      metadata.attackMultipliers?.length ?? 0) }, (_, i) => [i + 1, {
+      metadata.attackMultipliers?.length ?? 0, metadata.decayPerSecondByLevel?.length ?? 0) }, (_, i) => [i + 1, {
         ...(metadata.damageType && metadata.damageByLevel?.[i] ? {
           baseDamage: { [metadata.damageType]: metadata.damageByLevel[i] as [number, number] },
         } : {}),
         ...(metadata.attackMultipliers?.[i] !== undefined ? { attackDamageMultiplierPct: metadata.attackMultipliers[i] } : {}),
+        ...(metadata.decayPerSecondByLevel?.[i] !== undefined
+          ? { skillData: { decayPerSecond: metadata.decayPerSecondByLevel[i] } } : {}),
       }]));
     return [{
       ...existing,
@@ -342,6 +423,13 @@ export function resolvePoe2SupportGrantedEffects(support: GemDefinition,
       castTime: metadata.castTime, cooldown: metadata.cooldown, baseCritChance: metadata.baseCritChance,
       ...levelScaling[20], levelScaling,
       skillData: { fromSupport: 1, triggered: 1, triggerOnCrit: Number(metadata.triggerOnCrit),
+        ...levelScaling[20]?.skillData,
+        ...Object.fromEntries(['explodeCorpse', 'corpseExplosionLifeMultiplier', 'corpseExplosionDamageType',
+          'hitTimeOverride', 'duration', 'requiresEnemyCondition', 'triggerChancePct', 'assumingEveryHitKills']
+          .flatMap(key => {
+            const value = metadata[key as keyof SupportEffectMetadata];
+            return value === undefined ? [] : [[key, value as string | number | boolean]];
+          })),
         allowTriggered: Number(metadata.allowTriggered),
         triggerOnUse: Number(metadata.triggerOnUse ?? false), requiresFullMana: Number(metadata.requiresFullMana ?? false), ...(metadata.manaFlareCurrentManaPct !== undefined
           ? { manaFlareCurrentManaPct: metadata.manaFlareCurrentManaPct } : {}) },
@@ -376,7 +464,8 @@ export function enumerateGroupActiveSkills(game: GameId, group: SkillGroup,
         ? { ...active.inst, level: 1, quality: 0, fromItem: true } : active.inst, def: secondary });
     }
   }
-  for (const support of resolved.filter(({ def }) => def.category === 'support')) {
+  const supports = resolved.filter(({ def }) => def.category === 'support');
+  for (const support of supports) {
     const supported = actives.filter(active => canSupportActiveSkill(support.def, active.def,
       { activeIsFromItem: Boolean(active.inst.fromItem), effectiveSkillTypes: [
         ...(active.def.skillTypes ?? active.def.tags),
@@ -397,6 +486,41 @@ export function enumerateGroupActiveSkills(game: GameId, group: SkillGroup,
         : Math.max(support.inst.level - (support.inst.corruptLevel ?? 0), 1);
       out.push({ def, supportInstanceId: support.inst.instanceId,
         inst: { ...support.inst, level: inheritedLevel, corruptLevel: 0, fromItem: true } });
+    }
+  }
+  // Resolve against a fixed snapshot so secondary contexts and inherited levels
+  // are independent of support order, and newly added contexts cannot loop.
+  const sourceCandidates = [...out];
+  for (const support of supports) {
+    const supported = sourceCandidates.filter(active => active.supportInstanceId !== support.inst.instanceId &&
+      canSupportActiveSkill(support.def, active.def, {
+        activeIsFromItem: Boolean(active.inst.fromItem && !active.supportInstanceId),
+        effectiveSkillTypes: [...(active.def.skillTypes ?? active.def.tags),
+          ...(active.def.modFlags & ModFlag.Hit ? ['Hit'] : [])],
+      }));
+    for (const active of supported) {
+      const supportedBy = active.supportedBy ??= [];
+      if (!supportedBy.includes(support.inst.instanceId)) supportedBy.push(support.inst.instanceId);
+    }
+    if (!supported.some(active => active.supportInstanceId)) continue;
+    const granted = resolvePoe2SupportGrantedEffects(support.def, lookup);
+    if (granted.length === 0) continue;
+    const contexts = { attack: supported.some(({ def }) => Boolean(def.modFlags & ModFlag.Attack)),
+      spell: supported.some(({ def }) => Boolean(def.modFlags & ModFlag.Spell)) };
+    const effects = prunePoe2SupportContexts(granted.map(def => ({ def })), contexts);
+    const retainedIds = new Set(effects.map(({ def }) => def.id));
+    for (let i = out.length - 1; i >= 0; i--) {
+      if (out[i]!.supportInstanceId === support.inst.instanceId && out[i]!.def.supportContext &&
+        !retainedIds.has(out[i]!.def.id)) out.splice(i, 1);
+    }
+    for (const { def } of effects) {
+      const parent = supported.find(({ def: active }) => !def.supportContext ||
+        Boolean(active.modFlags & (def.supportContext === 'attack' ? ModFlag.Attack : ModFlag.Spell)))!;
+      const level = Math.max(resolveLevel(parent.def, parent.inst) - (parent.inst.corruptLevel ?? 0), 1);
+      const existing = out.find(active => active.supportInstanceId === support.inst.instanceId && active.def.id === def.id);
+      if (existing) existing.inst = { ...existing.inst, level };
+      else out.push({ def, supportInstanceId: support.inst.instanceId,
+        inst: { ...support.inst, level, corruptLevel: 0, fromItem: true } });
     }
   }
   return out;
