@@ -96,9 +96,7 @@ describe('PoE 2 Breach amulet Spirit skill variants', () => {
   });
 
   for (const skill of Object.values(breachSkills).flat()) {
-    // The lead adds the missing Cloak of Darkness gem in the parallel gem track.
-    // This check becomes active automatically once that catalog is integrated.
-    it.skipIf(skill === 'Cloak of Darkness' && !gems.some(gem => gem.en === skill))(`${skill} resolves to a real active gem`, () => {
+    it(`${skill} resolves to a real active gem`, () => {
       expect(gems.find(gem => gem.en === skill && gem.cat === 'active')).toBeDefined();
     });
   }
