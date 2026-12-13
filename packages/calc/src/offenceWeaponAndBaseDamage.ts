@@ -43,6 +43,7 @@ import type { PostPoolUniqueResult } from './uniqueMechanicsRuntime.js';
 export interface OffenceBaseDamageInput {
   build: Build;
   isAttack: boolean;
+  isNonWeaponAttack?: boolean;
   isDualWield: boolean;
   mainWeaponStats: WeaponBaseStats | undefined;
   offWeaponStats: WeaponBaseStats | undefined;
@@ -98,7 +99,7 @@ export interface OffenceBaseDamageResult {
 }
 export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): OffenceBaseDamageResult {
   const {
-    build, isAttack, isDualWield, mainWeaponStats,
+    build, isAttack, isNonWeaponAttack, isDualWield, mainWeaponStats,
     offWeaponStats, skillDb, flags, kwFlags,
     activeSkillData, activeDef, effectiveSkillTypeSet, usePartOverride,
     resolvedPartStats, activeLevelEntry, activeLevel, resolvedPartOrBaseDmg,
@@ -199,7 +200,7 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
     if (build.game === 'poe2') {
       effectiveness = atkMult;
     }
-    if (build.game === 'poe2' && !isShieldOffHandAttack && !isUnarmedConcoction && activeWeapons.main) {
+    if (build.game === 'poe2' && !isNonWeaponAttack && !isShieldOffHandAttack && !isUnarmedConcoction && activeWeapons.main) {
       const hands = isDualWield && activeWeapons.off ? [activeWeapons.main, activeWeapons.off] : [activeWeapons.main];
       for (const weapon of hands) {
         const mods = parseModLines([...weapon.implicits, ...weapon.explicits], weapon.name, { game: 'poe2' });
@@ -318,7 +319,7 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
       typeof activeSkillData.setMainHandPhysicalMax === 'number') {
       baseMin.Physical += activeSkillData.setMainHandPhysicalMin * atkMult;
       baseMax.Physical += activeSkillData.setMainHandPhysicalMax * atkMult;
-    } else if (isDualWield && mainWeaponStats && offWeaponStats) {
+    } else if (!isNonWeaponAttack && isDualWield && mainWeaponStats && offWeaponStats) {
       const dwDiv = doubleHitsDualWield || forceMainHand ? 1 : 2;
       const mainPhysicalScale = handDamageScale('Physical', 'main');
       const offPhysicalScale = handDamageScale('Physical', 'off');
@@ -340,14 +341,14 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
     } else {
       const wMin = Number(activeSkillData?.setMainHandPhysicalMin ?? weaponStats?.physicalMin ?? (hollowPalmActive ? 2 : 15));
       const wMax = Number(activeSkillData?.setMainHandPhysicalMax ?? weaponStats?.physicalMax ?? (hollowPalmActive ? 5 : 30));
-      if (!skillDb.flag('DealNoPhysical', flags, kwFlags)) {
+      if (!isNonWeaponAttack && !skillDb.flag('DealNoPhysical', flags, kwFlags)) {
         baseMin.Physical += wMin * atkMult;
         baseMax.Physical += wMax * atkMult;
       }
       // PoE 2 Amazon Penetrate: "Gain Added Physical Damage equal to 25% of the Accuracy Rating on the Weapon"
       // Guard against double-counting when ascendancyMods.ts already emitted AmazonPenetrateWeaponAccPct.
       if (
-        build.game === 'poe2' &&
+        build.game === 'poe2' && !isNonWeaponAttack &&
         activeWeapons.main &&
         skillDb.sum('BASE', 'AmazonPenetrateWeaponAccPct') === 0
       ) {
@@ -386,7 +387,7 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
           }
         }
       }
-      if (weaponStats?.elementalDamage) {
+      if (!isNonWeaponAttack && weaponStats?.elementalDamage) {
         for (const [el, range] of Object.entries(weaponStats.elementalDamage)) {
           if (!range) continue;
           const dt = el as DamageType;

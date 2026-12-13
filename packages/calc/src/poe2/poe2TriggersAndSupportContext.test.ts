@@ -1,7 +1,7 @@
 // Real compact catalog + imported XML exercise the public engine entry point.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createEmptyBuild, getGemById, registerGemsData, registerBaseItems, getBaseItemStats } from '@webpob/data';
+import { createEmptyBuild, findGemByName, getGemById, registerGemsData, registerBaseItems, getBaseItemStats } from '@webpob/data';
 import { buildToPobXml, xmlToBuild } from '@webpob/codec';
 import { calculateBuild } from '../engine.js';
 import { enumerateGroupActiveSkills, resolvePoe2SupportGrantedEffects } from './poe2SupportGrantedSkills.js';
@@ -10,6 +10,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { ModFlag, type Build, type SkillGroup, type GemDefinition } from '@webpob/core';
 import { calcSocketedSkillEnergy, poe2EnergyRefundOutcomes, resolvePoe2EnergyTrigger } from './poe2MetaTriggers.js';
 import { prunePoe2SupportContexts } from './poe2SupportGrantedSkills.js';
+import { roundPoe2Cooldown } from './poe2MetaTriggers.js';
+import { resolveActiveSkillPartAndStats } from '../multiPartAndMetaRuntime.js';
 
 const gem = (id: string, name: string, extra: Partial<GemDefinition> = {}): GemDefinition => ({
   id, name: { en: name, zh: name }, category: 'active', game: 'poe2', color: 'blue', tags: ['Spell'],
@@ -256,7 +258,8 @@ describe('catalog support context selection and Full DPS', () => {
     const full = calculateBuild(b);
     expect(full.offence.mainSkillName.en).toBe('Mana Flare (Spell)');
     expect(full.offence.triggerRate).toBeGreaterThan(0);
-    expect(full.offence.triggerRate).toBeCloseTo((1 / 0.7) * 0.09, 8);
+    const hitsPerCooldown = Math.max(Math.ceil(roundPoe2Cooldown(1) / 0.7 - 1e-9), 1);
+    expect(full.offence.triggerRate).toBeCloseTo(1 / ((hitsPerCooldown - 1 + 1 / 0.09) * 0.7), 8);
     expect(full.offence.damageByType.Fire.average).toBeGreaterThan(0);
     b.config.rawInputs = { ...b.config.rawInputs, currentManaPercentage: 50 };
     const half = calculateBuild(b);
@@ -302,6 +305,8 @@ describe('catalog support context selection and Full DPS', () => {
       expect(attack).toMatchObject({ supportContext: 'attack', cooldown: 0.1, attackDamageMultiplierPct: 163 });
       expect(attack!.levelScaling![12]!.attackDamageMultiplierPct).toBe(100);
       expect(spell!.modFlags & ModFlag.Spell).not.toBe(0);
+      expect(spell!.attackDamageMultiplierPct).toBeUndefined();
+      expect(spell!.levelScaling![20]!.attackDamageMultiplierPct).toBeUndefined();
       expect(attack!.modFlags & ModFlag.Attack).not.toBe(0);
     }
   });
@@ -320,5 +325,175 @@ describe('catalog support context selection and Full DPS', () => {
     for (const support of supports) {
       expect(resolvePoe2SupportGrantedEffects(support, lookup), support.name.en).toHaveLength(support.additionalGrantedEffectIds!.length);
     }
+  });
+});
+
+function selectEffect(b: Build, effectId: string) {
+  const entries = enumerateGroupActiveSkills('poe2', b.skills[0]!, lookup);
+  const index = entries.findIndex(entry => entry.def.altIds?.includes(effectId));
+  expect(index, effectId).toBeGreaterThanOrEqual(0);
+  b.skills[0]!.mainActiveSkillIndex = index + 1;
+  return calculateBuild(b).offence;
+}
+
+describe('PoE 2 corpse explosions and isolated support triggers', () => {
+  it.each([
+    ['Wind Blast', 'Fan The Flames I', 'TriggeredFanTheFlamesPlayer'],
+    ['Tornado', 'Fan The Flames II', 'TriggeredFanTheFlamesSpellPlayerTwo'],
+  ])('requires Ignite for %s + %s', (active, support, effectId) => {
+    const b = build([active, support]);
+    expect(selectEffect(b, effectId).triggerRate).toBe(0);
+    b.config.rawInputs = { conditionEnemyIgnited: true };
+    expect(selectEffect(b, effectId).triggerRate).toBeGreaterThan(0);
+  });
+
+  it('keeps Ignite, Pin and critical trigger conditions independent in one group', () => {
+    const b = build(['Wind Blast', 'Fan The Flames I', 'Mana Flare', 'Bone Shrapnel']);
+    const manaRate = selectEffect(b, 'TriggeredManaFlareAttackPlayer').triggerRate;
+    expect(manaRate).toBeGreaterThan(0);
+    expect(selectEffect(b, 'TriggeredFanTheFlamesPlayer').triggerRate).toBe(0);
+    expect(selectEffect(b, 'TriggeredBoneShrapnelPlayer').triggerRate).toBe(0);
+    b.config.rawInputs = { conditionEnemyIgnited: true };
+    expect(selectEffect(b, 'TriggeredFanTheFlamesPlayer').triggerRate).toBeGreaterThan(0);
+    expect(selectEffect(b, 'TriggeredManaFlareAttackPlayer').triggerRate).toBe(manaRate);
+    expect(selectEffect(b, 'TriggeredBoneShrapnelPlayer').triggerRate).toBe(0);
+    b.config.rawInputs.conditionEnemyPinned = true;
+    expect(selectEffect(b, 'TriggeredBoneShrapnelPlayer').triggerRate).toBeGreaterThan(0);
+  });
+
+  it('excludes equipped weapon damage and weapon Mana scaling from non-weapon attacks', () => {
+    const b = build(['Wind Blast', 'Fan The Flames I', 'Mana Flare']);
+    b.config.rawInputs = { conditionEnemyIgnited: true };
+    const fan = selectEffect(b, 'TriggeredFanTheFlamesPlayer');
+    const mana = selectEffect(b, 'TriggeredManaFlareAttackPlayer');
+    expect(fan.damageByType.Physical.max).toBe(0);
+    b.items.staff!.weaponStats = { ...b.items.staff!.weaponStats!, physicalMin: 10000, physicalMax: 20000,
+      elementalDamage: { Fire: [10000, 20000], Cold: [10000, 20000] } };
+    b.items.staff!.explicits.push('Attacks with this Weapon have Added Physical Damage equal to 10% to 20% of maximum Mana');
+    const changedFan = selectEffect(b, 'TriggeredFanTheFlamesPlayer');
+    const changedMana = selectEffect(b, 'TriggeredManaFlareAttackPlayer');
+    expect(changedFan.damageByType).toEqual(fan.damageByType);
+    expect(changedMana.damageByType).toEqual(mana.damageByType);
+  });
+
+  it.each([
+    ['Spark', 'TriggeredManaFlarePlayer'], ['Wind Blast', 'TriggeredManaFlareAttackPlayer'],
+  ])('uses current Mana alone for Mana Flare from %s', (active, effectId) => {
+    const b = build([active, 'Mana Flare']);
+    const full = selectEffect(b, effectId);
+    expect(full.damageByType.Physical.min).toBe(0);
+    expect(full.damageByType.Physical.max).toBe(0);
+    expect(full.damageByType.Fire.min).toBeGreaterThan(0);
+    b.config.rawInputs = { currentManaPercentage: 50 };
+    expect(Math.abs(selectEffect(b, effectId).damageByType.Fire.min - full.damageByType.Fire.min / 2)).toBeLessThanOrEqual(1);
+    b.skills[0]!.mainActiveSkillIndex = 1;
+    const source = calculateBuild(b).offence;
+    // Spark has a 0.7s exact cast interval; attacks expose a rounded display
+    // speed, so infer their exact interval from this unmodified weapon fixture.
+    const interval = active === 'Spark' ? 0.7 : 1 / (b.items.staff!.weaponStats!.attacksPerSecond *
+      (definition(active).attackSpeedMultiplier ?? 1) * source.hitChance / 100);
+    const hits = Math.max(Math.ceil(roundPoe2Cooldown(1) / interval - 1e-9), 1);
+    expect(full.triggerRate).toBeCloseTo(1 / ((hits - 1 + 100 / source.critChance) * interval), 6);
+  });
+
+  it.each([
+    ['Bone Shrapnel', 'TriggeredBoneShrapnelPlayer', 'Physical', 2500, 'conditionEnemyPinned'],
+    ['Frozen Spite', 'TriggeredSupportFrozenSpiteIceFragmentPlayer', 'Cold', 1000, 'conditionEnemyFrozen'],
+  ] as const)('uses corpse life for %s and includes its damage in Full DPS', (support, effectId, type, damage, condition) => {
+    const b = build(['Fireball', support]);
+    b.config.rawInputs = { detonateDeadCorpseLife: 10000, [condition]: true };
+    const entry = enumerateGroupActiveSkills('poe2', b.skills[0]!, lookup).find(e => e.def.altIds?.includes(effectId))!;
+    const resolved = resolveActiveSkillPartAndStats(entry.def, entry.inst, b.skills[0]!, 20,
+      { game: 'poe2', corpseLife: 10000 });
+    expect(resolved.baseDamage[type]).toEqual([damage, damage]);
+    const secondary = selectEffect(b, effectId);
+    expect(secondary.damageByType[type].min).toBeGreaterThan(0);
+    expect(secondary.hitDps).toBeGreaterThan(0);
+    b.skills[0]!.includeInFullDps = true;
+    const full = calculateBuild(b).offence;
+    expect(full.fullDpsBreakdown).toHaveLength(2);
+    expect(full.fullDpsBreakdown?.find(row => row.skillName.en === secondary.mainSkillName.en)?.dps).toBeGreaterThan(0);
+  });
+
+  it('supports Gale with Fan the Flames II and uses its repeating hit interval', () => {
+    const b = build(['Tornado', "Lundara's Gale", 'Fan The Flames II']);
+    const gale = selectEffect(b, 'TriggeredLundarasGalePlayer');
+    expect(gale.hitDps / gale.averageHit).toBeCloseTo(1 / 0.66, 3);
+    expect(selectEffect(b, 'TriggeredFanTheFlamesSpellPlayerTwo').triggerRate).toBe(0);
+    b.config.rawInputs = { conditionEnemyIgnited: true };
+    expect(selectEffect(b, 'TriggeredFanTheFlamesSpellPlayerTwo').triggerRate).toBeCloseTo(1 / 0.66, 6);
+  });
+
+  it('adds secondary support contexts and inherits their source levels in either gem order', () => {
+    for (const names of [
+      ['Wind Blast', "Lundara's Gale", 'Fan The Flames II'],
+      ['Fan The Flames II', "Lundara's Gale", 'Wind Blast'],
+    ]) {
+      const g = group(names);
+      g.gems.find(gem => gem.gemId === definition('Wind Blast').id)!.level = 15;
+      g.gems.find(gem => gem.gemId === definition('Fan The Flames II').id)!.level = 1;
+      const out = enumerateGroupActiveSkills('poe2', g, id => {
+        const def = lookup(id);
+        return def?.id === definition('Wind Blast').id
+          ? { ...def, skillTypes: [...def.skillTypes!, 'Storm'] } : def;
+      });
+      const fan = out.filter(entry => entry.def.altIds?.some(id => id.startsWith('TriggeredFanTheFlames')));
+      expect(new Set(fan.map(entry => entry.def.supportContext))).toEqual(new Set(['spell', 'attack']));
+      expect(fan.map(entry => entry.inst.level)).toEqual([15, 15]);
+      const gale = out.find(entry => entry.def.altIds?.includes('TriggeredLundarasGalePlayer'))!;
+      expect(gale.supportedBy).toContain(g.gems.find(gem => gem.gemId === definition('Fan The Flames II').id)!.instanceId);
+      expect(gale.supportedBy).not.toContain(gale.supportInstanceId);
+    }
+  });
+
+  it('scopes the Fiery Death Ignite requirement and 60% chance to its own effect', () => {
+    const b = build(['Fireball', 'Fiery Death', 'Mana Flare']);
+    const mana = selectEffect(b, 'TriggeredManaFlarePlayer').triggerRate;
+    expect(selectEffect(b, 'TriggeredFieryDeathPlayer').triggerRate).toBe(0);
+    b.config.rawInputs = { conditionEnemyIgnited: true };
+    expect(selectEffect(b, 'TriggeredFieryDeathPlayer').triggerRate).toBeCloseTo(0.6 / definition('Fireball').castTime!, 6);
+    expect(selectEffect(b, 'TriggeredManaFlarePlayer').triggerRate).toBe(mana);
+  });
+
+  it('applies Elemental Invocation alternate quality only with GemlingQuality', () => {
+    const b = build(['Elemental Invocation', 'Comet']);
+    b.skills[0]!.gems[0]!.quality = 20;
+    b.skills.push(group(['Spark'], 'source'));
+    const normal = calculateBuild(b).offence;
+    b.config.customMods = 'Gem Quality grants Socketed Skills an additional effect';
+    const alternate = calculateBuild(b).offence;
+    expect(alternate.averageHit / normal.averageHit).toBeCloseTo(1.2, 4);
+    b.skills[0]!.gems[0]!.quality = 0;
+    expect(calculateBuild(b).offence.averageHit).toBe(normal.averageHit);
+  });
+
+  it.each(['poe2_rapidreposition', 'poe2_bolsteredbulwark', 'poe2_ferventcry'])('safely calculates Squire command %s', id => {
+    expect(() => calculateBuild(build([id]))).not.toThrow();
+  });
+
+  it('prefers the socketable Unleash support over the staff-granted spell', () => {
+    const found = findGemByName('poe2', 'Unleash');
+    expect(found?.id).toBe('poe2_supportunleashplayer');
+    expect(found?.category).toBe('support');
+  });
+
+  it('exports all 40 Decay levels, applies/removes rates and Profane Decay metadata', () => {
+    for (const name of ['Essence Drain', 'Contagion', 'Profane Ritual']) {
+      const def = definition(name);
+      expect(def.skillTypes).toContain('AppliesDecay');
+      const levels = (name === 'Essence Drain' ? def.parts?.[1]?.levels : def.levelScaling)!;
+      expect(Object.keys(levels)).toHaveLength(40);
+      expect(levels[1]?.skillData?.decayPerSecond).toBeGreaterThan(0);
+      expect(levels[40]?.skillData?.decayPerSecond).toBeGreaterThan(Number(levels[1]!.skillData!.decayPerSecond));
+    }
+    const decay = resolvePoe2SupportGrantedEffects(definition('Decaying Hex'), lookup)[0]!;
+    expect(decay.name).toEqual({ en: 'Profane Decay', zh: '亵渎腐朽', zhTw: '褻瀆腐朽' });
+    expect(decay.skillData).toMatchObject({ duration: 8, decayPerSecond: 11896 / 60 });
+    expect(decay.levelScaling?.[40]?.skillData?.decayPerSecond).toBeGreaterThan(0);
+    expect(definition('Soulrend').parts?.[1]?.skillData?.duration).toBe(0.8);
+    expect(definition('Soul Extraction').levelScaling?.[40]?.skillData?.decayRemovedPerSecond).toBeGreaterThan(0);
+    expect(definition('Decay').compiledMods).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'DecayInflicted', type: 'MORE', value: 100 }),
+    ]));
   });
 });

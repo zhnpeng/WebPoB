@@ -37,6 +37,10 @@ import {
 } from './skillActorRuntime.js';
 import type { PostPoolUniqueResult, PreStatUniqueResult } from './uniqueMechanicsRuntime.js';
 
+// A group may contain cycles of support-granted skills. Track only the current
+// synchronous evaluation path; independent builds and later calculations reset.
+const supportTriggerPaths = new WeakMap<Build, Set<string>>();
+
 export interface SkillCadenceInput {
   effectiveSkillTypeSet: Set<string>;
   activeDef: GemDefinition;
@@ -750,26 +754,57 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     let rate = 0;
     const canTriggerAtCurrentMana = !activeDef.skillData.requiresFullMana ||
       Number(build.config.rawInputs?.currentManaPercentage ?? 100) >= 100;
-    for (const [index, candidate] of candidates.entries()) {
-      if (!canTriggerAtCurrentMana || !support || candidate.def.skillData?.fromSupport ||
-          (activeDef.supportContext === 'attack' && !(candidate.def.modFlags & ModFlag.Attack)) ||
-          (activeDef.supportContext === 'spell' && !(candidate.def.modFlags & ModFlag.Spell)) ||
-          (!activeDef.skillData.allowTriggered && (poe2MetaResolution?.isMetaGroup || candidate.def.skillTypes?.includes('Triggered'))) ||
-          !candidate.supportedBy?.includes(supportInstance!.instanceId)) continue;
-      const source = computeGroupOffence(build, baseBuses, _defence,
-        { ...mainGroup, mainActiveSkillIndex: index + 1 }, uniqueGearResult,
-        activePowerCharges, squireBridgedSupports, preUniqueRes, postUniqueRes, expandPoe2LocalRunes);
-      if (!activeDef.skillData.allowTriggered && source.offence.triggerRate !== undefined) continue;
-      const hitRate = activeDef.skillData.triggerOnUse
-        ? source.triggerSourceRates?.useRate ?? source.offence.speed
-        : source.triggerSourceRates?.hitRate ?? (source.offence.skillType === 'Attack'
-          ? source.attackHitRate ?? 0 : source.offence.speed * source.offence.hitChance / 100);
-      const sourceCritChance = source.triggerSourceRates?.critChance ?? source.offence.critChance;
-      rate = Math.max(rate, hitRate * (activeDef.skillData.triggerOnCrit ? sourceCritChance / 100 : 1));
-    }
+    const condition = activeSkillData?.requiresEnemyCondition;
+    const legacyConditions = build.config as Build['config'] & { enemyIgnited?: boolean; enemyFrozen?: boolean };
+    const conditionMet = !condition || Boolean(
+      groupEnemyDb.getEvalContext().conditions[String(condition)] ||
+      build.config.rawInputs?.[`conditionEnemy${condition}`] ||
+      (condition === 'Ignited' && legacyConditions.enemyIgnited) ||
+      (condition === 'Frozen' && legacyConditions.enemyFrozen));
     const recovery = Math.max(0.01, (1 + skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags) / 100) *
       skillDb.more('CooldownRecovery', flags, kwFlags));
+    const path = supportTriggerPaths.get(build) ?? new Set<string>();
+    supportTriggerPaths.set(build, path);
+    const selectedKey = `${mainGroup.id}:${selected?.supportInstanceId}:${activeDef.id}`;
+    const alreadyVisiting = path.has(selectedKey);
+    if (!alreadyVisiting) path.add(selectedKey);
+    try {
+      for (const [index, candidate] of candidates.entries()) {
+        const candidateKey = `${mainGroup.id}:${candidate.supportInstanceId}:${candidate.def.id}`;
+        if (alreadyVisiting || path.has(candidateKey) || !conditionMet || !canTriggerAtCurrentMana || !support ||
+            (candidate.def.skillData?.fromSupport && (!activeDef.skillData.allowTriggered ||
+              candidate.supportInstanceId === selected?.supportInstanceId)) ||
+            (activeDef.supportContext === 'attack' && !(candidate.def.modFlags & ModFlag.Attack)) ||
+            (activeDef.supportContext === 'spell' && !(candidate.def.modFlags & ModFlag.Spell)) ||
+            (!activeDef.skillData.allowTriggered && (poe2MetaResolution?.isMetaGroup || candidate.def.skillTypes?.includes('Triggered'))) ||
+            !candidate.supportedBy?.includes(supportInstance!.instanceId)) continue;
+        const source = computeGroupOffence(build, baseBuses, _defence,
+          { ...mainGroup, mainActiveSkillIndex: index + 1 }, uniqueGearResult,
+          activePowerCharges, squireBridgedSupports, preUniqueRes, postUniqueRes, expandPoe2LocalRunes);
+        if (!activeDef.skillData.allowTriggered && source.offence.triggerRate !== undefined) continue;
+        const hitRate = activeDef.skillData.triggerOnUse
+          ? source.triggerSourceRates?.useRate ?? source.offence.speed
+          : source.triggerSourceRates?.hitRate ?? (source.offence.skillType === 'Attack'
+            ? source.attackHitRate ?? 0 : source.offence.speed * source.offence.hitChance / 100);
+        const sourceCritChance = source.triggerSourceRates?.critChance ?? source.offence.critChance;
+        let sourceRate = hitRate * (activeDef.skillData.triggerOnCrit ? sourceCritChance / 100 : 1);
+        if (activeDef.skillData.triggerOnCrit && effCooldown && effCooldown > 0 && hitRate > 0) {
+          const effCd = roundPoe2Cooldown(effCooldown / recovery);
+          const interval = 1 / hitRate;
+          const hitsPerCooldown = Math.max(Math.ceil(effCd / interval - 1e-9), 1);
+          const critFrac = sourceCritChance / 100;
+          sourceRate = critFrac > 0 ? 1 / ((hitsPerCooldown - 1 + 1 / critFrac) * interval) : 0;
+        }
+        const chanceMult = activeDef.skillData.triggerChancePct === undefined
+          ? 1 : Number(activeDef.skillData.triggerChancePct) / 100;
+        rate = Math.max(rate, sourceRate * chanceMult);
+      }
+    } finally {
+      if (!alreadyVisiting) path.delete(selectedKey);
+      if (path.size === 0) supportTriggerPaths.delete(build);
+    }
     speedExact = Math.min(rate, effCooldown ? 1 / roundPoe2Cooldown(effCooldown / recovery) : Infinity);
+    if (!conditionMet) triggerRate = 0;
     if (rate > 0) {
       triggerRate = speedExact;
       triggerKind = 'poe2_meta';
