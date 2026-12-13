@@ -1,14 +1,89 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { getCleanItemModLines, getDisplayItemModEntries } from '@webpob/core';
 import {
   buildToPobXml,
   encodeBuildToPobCode,
   extractModStrings,
+  fetchCharacterProfileBuildWithDiagnostics,
   importBuildFromCode,
   parseCharacterJsonToBuild,
+  parseCharacterJsonToBuildWithDiagnostics,
 } from './index.js';
 
 describe('characterImporter (Tencent CN & GGG PoE 1/2 resilience)', () => {
+  it('returns skipped-gem diagnostics through the character fetch API', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => new Response(JSON.stringify(
+      input.includes('get-passive-skills') ? {} : { items: [
+        { inventoryId: 'BodyArmour', baseType: 'Plate Vest', socketedItems: [
+          { baseType: 'Unknown Skill' }, { baseType: 'Arc' },
+        ] },
+      ] },
+    ), { status: 200 })));
+    try {
+      const { build, skippedGems } = await fetchCharacterProfileBuildWithDiagnostics({
+        realm: 'pc', accountName: 'ExampleAccount', characterName: 'ExampleHero',
+      });
+      expect(build.skills[0]?.gems).toHaveLength(1);
+      expect(skippedGems).toEqual([{ name: 'Unknown Skill', kind: 'active', slot: 'Body Armour' }]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('reports unknown OAuth skills once with their orphaned supports and keeps recognized gems', () => {
+    const { build, skippedGems } = parseCharacterJsonToBuildWithDiagnostics({ itemsJson: { skills: [
+      { baseType: 'Uncut Skill Gem', typeLine: '<<set:MS>>Unknown Skill', socketedItems: [
+        { baseType: 'Unknown Orphan Support', support: true },
+        { baseType: 'Considered Casting', support: true },
+      ] },
+      { baseType: 'Uncut Skill Gem', typeLine: 'Spark', socketedItems: [
+        { baseType: 'Uncut Support Gem', typeLine: 'Unknown Support', support: true },
+        { baseType: 'Considered Casting', support: true },
+      ] },
+    ] } });
+    expect(build.skills).toHaveLength(1);
+    expect(build.skills[0]?.gems.map((gem) => gem.gemId)).toEqual(['poe2_spark', 'poe2_sup_considered_casting']);
+    expect(skippedGems).toEqual([
+      { name: 'Unknown Skill', kind: 'active', skippedSupportCount: 2 },
+      { name: 'Unknown Support', kind: 'support', parentSkillName: 'Spark' },
+    ]);
+    expect(build.notes).toContain('Skipped unrecognized gems (2): Unknown Skill (and 2 socketed supports); Unknown Support.');
+    expect(build.notes).not.toContain('Unknown Orphan Support');
+  });
+
+  it('imports recognized OAuth gems without diagnostics or a skipped-gem note', () => {
+    const { build, skippedGems } = parseCharacterJsonToBuildWithDiagnostics({ itemsJson: { skills: [
+      { baseType: 'Spark', socketedItems: [{ baseType: 'Considered Casting', support: true }] },
+    ] } });
+    expect(skippedGems).toEqual([]);
+    expect(build.skills[0]?.gems.map((gem) => gem.gemId)).toEqual(['poe2_spark', 'poe2_sup_considered_casting']);
+    expect(build.notes).toBe('Imported from GGG/Tencent Character Profile (Standard).');
+  });
+
+  it.each([0, 1])('reports an unknown OAuth active skill with %i socketed supports', (count) => {
+    const { build, skippedGems } = parseCharacterJsonToBuildWithDiagnostics({ itemsJson: { skills: [
+      { baseType: 'Uncut Spirit Gem', typeLine: 'Unknown Spirit Skill', socketedItems:
+        Array.from({ length: count }, () => ({ baseType: 'Unknown Orphan Support', support: true })) },
+      { baseType: 'Spark' },
+    ] } });
+    expect(skippedGems).toEqual([{ name: 'Unknown Spirit Skill', kind: 'active', skippedSupportCount: count }]);
+    expect(build.notes).toContain(count === 1 ? 'Unknown Spirit Skill (and 1 socketed support)' : 'Unknown Spirit Skill.');
+  });
+
+  it('reports every unmatched legacy socketed gem with its equipment slot and kind', () => {
+    const { build, skippedGems } = parseCharacterJsonToBuildWithDiagnostics({ game: 'poe1', itemsJson: { items: [
+      { baseType: 'Plate Vest', inventoryId: 'BodyArmour', socketedItems: [
+        { baseType: 'Unknown Skill' },
+        { baseType: 'Unknown Support', support: true },
+        { baseType: 'Arc' },
+      ] },
+    ] } });
+    expect(skippedGems).toEqual([
+      { name: 'Unknown Skill', kind: 'active', slot: 'Body Armour' },
+      { name: 'Unknown Support', kind: 'support', slot: 'Body Armour' },
+    ]);
+    expect(build.skills[0]?.gems).toHaveLength(1);
+  });
   it.each(['wrapped items JSON', 'bare passives JSON'] as const)(
     'imports and round-trips PoE 2 OAuth data from %s',
     (source) => {
@@ -192,6 +267,7 @@ describe('characterImporter (Tencent CN & GGG PoE 1/2 resilience)', () => {
     ['PoE 1 empty payloads with characterName', { game: 'poe1' as const, characterName: 'TypedName', passivesJson: '{}', itemsJson: '{}' }],
   ])('rejects invalid character JSON payload (%s) before replacing an existing build', (_label, input) => {
     expect(() => parseCharacterJsonToBuild(input)).toThrow();
+    expect(() => parseCharacterJsonToBuildWithDiagnostics(input)).toThrow();
   });
 
   it('extractModStrings cleanly unwraps strings, objects, nested arrays, and drops non-string garbage', () => {

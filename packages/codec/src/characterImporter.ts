@@ -6,6 +6,7 @@ import type {
   Item,
   ItemRarity,
   SkillGroup,
+  SkippedGemDiagnostic,
 } from '@webpob/core';
 import {
   createDefaultConfig,
@@ -364,16 +365,27 @@ function resolveOAuthSlot(
   return resolveSlot(raw);
 }
 
+export interface CharacterImportDiagnosticsResult {
+  build: Build;
+  skippedGems: SkippedGemDiagnostic[];
+}
+
 /**
  * Parses GGG and Tencent character-window JSON or a PoE 2 OAuth character response
  * into a complete WebPoB `Build` without requiring any server roundtrip.
  */
-export function parseCharacterJsonToBuild(params: {
+export function parseCharacterJsonToBuild(
+  params: Parameters<typeof parseCharacterJsonToBuildWithDiagnostics>[0],
+): Build {
+  return parseCharacterJsonToBuildWithDiagnostics(params).build;
+}
+
+export function parseCharacterJsonToBuildWithDiagnostics(params: {
   game?: GameId;
   characterName?: string;
   passivesJson?: string | GggPassiveSkillsResponse | GggOAuthResponse | GggOAuthCharacter;
   itemsJson?: string | GggItemsResponse | GggOAuthResponse | GggOAuthCharacter;
-}): Build {
+}): CharacterImportDiagnosticsResult {
   const passivesPayload = readJson(params.passivesJson);
   const itemsPayload = readJson(params.itemsJson);
   if (passivesPayload === undefined && itemsPayload === undefined) {
@@ -510,6 +522,7 @@ export function parseCharacterJsonToBuild(params: {
   const equipped: Partial<Record<EquipmentSlotId, string>> = {};
   const activeFlaskSlots: Partial<Record<EquipmentSlotId, boolean>> = {};
   const skills: SkillGroup[] = [];
+  const skippedGems: SkippedGemDiagnostic[] = [];
   const gemsCatalog = getGemsForGame(game);
 
   const matchGemId = (gemName: string): string | undefined => {
@@ -535,13 +548,28 @@ export function parseCharacterJsonToBuild(params: {
     slot?: EquipmentSlotId,
   ) => {
     const gems: GemInstance[] = [];
+    const displayName = (rawGem: NonNullable<GggRawItem['socketedItems']>[number]) =>
+      /^Uncut (?:Skill|Support|Spirit) Gem$/i.test(cleanGggName(rawGem.baseType))
+        ? cleanGggName(rawGem.typeLine) || cleanGggName(rawGem.baseType)
+        : cleanGggName(rawGem.typeLine || rawGem.baseType);
+    const activeSkillDisplayName = rawGems[0] ? displayName(rawGems[0]) : '';
     let label = cleanGggName(rawGems[0]?.baseType) || cleanGggName(rawGems[0]?.typeLine) || 'Skills';
-    rawGems.forEach((rawGem, gemIndex) => {
-      if (!rawGem || typeof rawGem !== 'object') return;
+    for (const [gemIndex, rawGem] of rawGems.entries()) {
+      if (!rawGem || typeof rawGem !== 'object') continue;
+      if (oauthCharacter && gemIndex > 0 && !gems.length) continue;
       const gemId = matchGemId(cleanGggName(rawGem.baseType)) ?? matchGemId(cleanGggName(rawGem.typeLine));
-      if (!gemId) return;
+      if (!gemId) {
+        const name = displayName(rawGem);
+        if (oauthCharacter && gemIndex === 0) {
+          skippedGems.push({ name, kind: 'active', skippedSupportCount: rawGems.length - 1, slot });
+          break;
+        }
+        skippedGems.push(oauthCharacter
+          ? { name, kind: 'support', parentSkillName: activeSkillDisplayName, slot }
+          : { name, kind: rawGem.support ? 'support' : 'active', slot });
+        continue;
+      }
       if (oauthCharacter) {
-        if (gemIndex > 0 && !gems.length) return;
         if (gemIndex === 0) label = gemsCatalog.find((gem) => gem.id === gemId)?.name.en ?? label;
       }
       gems.push({
@@ -551,7 +579,7 @@ export function parseCharacterJsonToBuild(params: {
         quality: extractNumericProp(rawGem.properties, ['Quality', '品质', '品質'], 0),
         enabled: true,
       });
-    });
+    }
     if (!gems.length) return;
     skills.push({
       id: `ggg_sg_${idx}`,
@@ -622,7 +650,7 @@ export function parseCharacterJsonToBuild(params: {
   for (const rawSkill of Array.isArray(oauthCharacter?.skills) ? oauthCharacter.skills : []) {
     if (!rawSkill || typeof rawSkill !== 'object') continue;
     const supports = Array.isArray(rawSkill.socketedItems) ? rawSkill.socketedItems : [];
-    addSkillGroup([rawSkill, ...supports], ++idx);
+    addSkillGroup([rawSkill, ...supports], ++idx, resolveSlot(rawSkill));
   }
 
   // Reject payloads that produced no matched class, passives, equipped gear, socketed jewels, or skills
@@ -682,7 +710,7 @@ export function parseCharacterJsonToBuild(params: {
       ? charMeta.league.trim()
       : 'Standard';
 
-  return {
+  const build: Build = {
     id: `char_${Date.now()}`,
     name: buildName,
     game,
@@ -710,8 +738,14 @@ export function parseCharacterJsonToBuild(params: {
       ...createDefaultConfig(),
       ...resolveCharacterDefaultEnemyConfig(game, level),
     },
-    notes: `Imported from GGG/Tencent Character Profile (${leagueLabel}).`,
+    notes: `Imported from GGG/Tencent Character Profile (${leagueLabel}).` + (skippedGems.length > 0
+      ? `\nSkipped unrecognized gems (${skippedGems.length}): ${skippedGems.map((gem) =>
+        gem.kind === 'active' && gem.skippedSupportCount
+          ? `${gem.name} (and ${gem.skippedSupportCount} socketed support${gem.skippedSupportCount === 1 ? '' : 's'})`
+          : gem.name).join('; ')}.`
+      : ''),
   };
+  return { build, skippedGems };
 }
 
 export type PoeRealm = 'pc' | 'tencent';
@@ -882,13 +916,19 @@ async function readCharacterEndpoint<T>(res: Response): Promise<CharacterEndpoin
  * Fetches `get-passive-skills` and `get-items` from GGG International or Tencent CN
  * via the configured CORS proxy (or built-in `/api/proxy`) and imports into a WebPoB `Build`.
  */
-export async function fetchCharacterProfileBuild(params: {
+export async function fetchCharacterProfileBuild(
+  params: Parameters<typeof fetchCharacterProfileBuildWithDiagnostics>[0],
+): Promise<Build> {
+  return (await fetchCharacterProfileBuildWithDiagnostics(params)).build;
+}
+
+export async function fetchCharacterProfileBuildWithDiagnostics(params: {
   realm: PoeRealm;
   accountName: string;
   characterName: string;
   game?: GameId;
   corsProxyBase?: string;
-}): Promise<Build> {
+}): Promise<CharacterImportDiagnosticsResult> {
   const { realm, game = 'poe1' } = params;
   if (game === 'poe2') {
     const tencent = realm === 'tencent';
@@ -919,7 +959,7 @@ export async function fetchCharacterProfileBuild(params: {
     throw classifyCharacterImportFailure(realm, game, passives, items);
   }
 
-  return parseCharacterJsonToBuild({
+  return parseCharacterJsonToBuildWithDiagnostics({
     game,
     characterName: params.characterName,
     passivesJson: passives.json,
