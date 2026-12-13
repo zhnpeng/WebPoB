@@ -923,17 +923,26 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
         // Withered's DoT debuff applies to every actor, while this modifier only
         // grants the player-sourced stacks to Chaos hit damage.  A minion's
         // Wither must therefore never amplify its owner's hit.
-        const totalStacks = Math.min(10, Math.max(0, Math.floor(Number(
-          build.config.witheredStacks ?? groupEnemyDb.getEvalContext().multipliers.WitheredStack ?? 0,
+        const totalStacks = Math.min(10, Math.max(0, Math.floor(Math.max(
+          Number(build.config.witheredStacks ?? 0),
+          Number(groupEnemyDb.getEvalContext().multipliers.WitheredStack ?? 0),
         ))));
         const configuredPlayerStacks = build.config.witheredStacksFromYou;
+        const gemCanWither = (def: ReturnType<typeof getGemById>): boolean => Boolean(
+          def?.compiledMods?.some(mod => mod.name === 'CanWither' || mod.name === 'Condition:CanWither') ||
+          def?.stats?.some(line => /inflict withered|withered on hit/i.test(line)),
+        );
         const hasPlayerWitherSource = skillDb.flag(['CanWither', 'Condition:CanWither'], flags, kwFlags);
-        const hasMinionWitherSource = build.skills.some(group => group.enabled && group.gems.some(gem => {
-          if (!gem.enabled) return false;
-          const def = getGemById('poe2', gem.gemId);
-          return Boolean(def?.skillTypes?.includes('Minion') && def.compiledMods?.some(mod =>
-            mod.name === 'CanWither' || mod.name === 'Condition:CanWither'));
-        }));
+        const hasMinionWitherSource = build.skills.some(group => {
+          if (!group.enabled) return false;
+          const enabledDefs = group.gems
+            .filter(gem => gem.enabled)
+            .map(gem => getGemById('poe2', gem.gemId))
+            .filter((def): def is NonNullable<typeof def> => Boolean(def));
+          const isMinionGroup = enabledDefs.some(def => def.category === 'active' &&
+            (def.skillTypes?.includes('Minion') || def.tags?.includes('minion') || Boolean(def.minionBase)));
+          return isMinionGroup && enabledDefs.some(gemCanWither);
+        });
         const playerStacks = typeof configuredPlayerStacks === 'number'
           ? Math.min(totalStacks, Math.max(0, Math.min(10, Math.floor(configuredPlayerStacks))))
           : (activeDef.minionBase || (hasMinionWitherSource && !hasPlayerWitherSource) ? 0 : totalStacks);
