@@ -1476,7 +1476,7 @@ export function baseMatchesEquipmentSlot(
   if (slot === 'Weapon 1' || slot === 'Weapon 1 Swap' || slot === 'Weapon 1 Set 3') return weapon;
   if (slot === 'Weapon 2' || slot === 'Weapon 2 Swap' || slot === 'Weapon 2 Set 3') {
     if (offhand) return true;
-    if (type) return /^(?:Wand|Sceptre|Dagger|Rune Dagger|Claw|Flail|Spear|Trap|One Hand(?:ed)? (?:Mace|Axe|Sword)|Thrusting One Hand(?:ed)? Sword)$/.test(type);
+    if (type) return /^(?:Wand|Sceptre|Dagger|Rune Dagger|Claw|Flail|Spear|One Hand(?:ed)? (?:Mace|Axe|Sword)|Thrusting One Hand(?:ed)? Sword)$/.test(type);
     return weapon && (entry.weapon ? !entry.weapon.twoHanded : tags.includes('one_hand_weapon') || tags.includes('wand') || tags.includes('sceptre'));
   }
   if (slot.startsWith('Flask ')) return type === 'Flask' || (game === 'poe1' && type === 'Tincture');

@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { formatItemToPobText, parseItemText } from '@webpob/codec';
-import { resolveItemEffectiveStats } from '@webpob/calc';
+import { buildToPobXml, formatItemToPobText, parseItemText, xmlToBuild } from '@webpob/codec';
+import { discoverGrantedSkills, resolveItemEffectiveStats } from '@webpob/calc';
 import * as data from '@webpob/data';
 import type { EquipmentSlotId, GameId, Item, Locale } from '@webpob/core';
 import { localizeStatLine, registerOfficialItemTemplates } from '@webpob/i18n';
@@ -1439,12 +1439,17 @@ describe('loading real craft registry items', () => {
 });
 
 describe('PoE 2 Trap workbench filters', () => {
-  it.each(['en', 'zh-CN', 'zh-TW'] as const)('lists all 22 Trap bases in either weapon slot in %s', locale => {
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('lists all 22 Trap bases only in the main hand in %s', locale => {
     loadOfficialWorkbenchFixtures('poe2');
     const all = data.listBaseItemsForGame('poe2');
     for (const slot of ['Weapon 1', 'Weapon 2'] as const) {
       const eligible = filterBasesForWorkbenchSlot(all, slot, 'poe2', '', locale, name => name);
       const options = listBaseSubtypeOptions(eligible, slot, locale);
+      if (slot === 'Weapon 2') {
+        expect(options.find(option => option.key === 'trap')).toBeUndefined();
+        expect(filterBasesForWorkbenchSlot(all, slot, 'poe2', '', locale, name => name, 'trap')).toEqual([]);
+        continue;
+      }
       expect(options.find(option => option.key === 'trap')).toEqual({
         key: 'trap', label: locale === 'en' ? 'Trap' : '陷阱', count: 22,
       });
@@ -1454,6 +1459,77 @@ describe('PoE 2 Trap workbench filters', () => {
       for (const query of ['trap', 'tool', '陷阱工具']) {
         expect(filterBasesForWorkbenchSlot(all, slot, 'poe2', query, locale, name => name, 'trap')).toHaveLength(22);
       }
+    }
+  });
+});
+
+describe('two-handed trap workbench innate skills', () => {
+  it.each([
+    ['Basket Trap', undefined, ['Grants Skill: Shrapnel Trap']],
+    ['Conduit Trap', undefined, ['Grants Skill: Shrapnel Trap', 'Grants Skill: Level 20 Conduit']],
+    ['Conduit Trap', 15, ['Grants Skill: Shrapnel Trap', 'Grants Skill: Level 15 Conduit']],
+    ['Urn Trap', undefined, ['Grants Skill: Shrapnel Trap', 'Grants Skill: Level 20 Release Toxins']],
+    ['Voltaic Trap', 99, ['Grants Skill: Shrapnel Trap', 'Grants Skill: Level 20 Conduit']],
+    ['Amphora Trap', 0, ['Grants Skill: Shrapnel Trap', 'Grants Skill: Level 1 Release Toxins']],
+  ] as const)('crafts %s at level %s, preserving innate grants through corruption and XML', (baseName, implicitSkillLevel, expected) => {
+    loadOfficialWorkbenchFixtures('poe2');
+    const baseEntry = data.getBaseItemStats(baseName, 0, 'poe2')!;
+    expect(baseEntry.weapon?.twoHanded).toBe(true);
+    expect(data.baseMatchesEquipmentSlot('Weapon 1', baseEntry, 'poe2', baseName)).toBe(true);
+    expect(data.baseMatchesEquipmentSlot('Weapon 2', baseEntry, 'poe2', baseName)).toBe(false);
+    for (const corrupt of [false, true]) {
+      const crafted = buildCraftedRareItem({
+        id: 'crafted-trap', baseName, slot: 'Weapon 1', quality: 20, affixes: [], baseEntry,
+        implicitSkillLevel,
+        ...(corrupt ? { corruptedImplicit: {
+          familyId: 'synthetic-corruption', tierId: 'synthetic', group: 'life',
+          template: '+10 to maximum Life', tags: ['life'], roll: 50,
+        } } : {}),
+      });
+      expect(crafted.implicits).toEqual([...expected, ...(corrupt ? ['+10 to maximum Life'] : [])]);
+      expect(crafted.implicits.join('\n')).not.toContain('(1-20)');
+      const build = data.createEmptyBuild('poe2');
+      build.skills = [];
+      build.items = { [crafted.id]: crafted };
+      build.equipped = { 'Weapon 1': crafted.id };
+      const roundTripped = xmlToBuild(buildToPobXml(build));
+      expect(roundTripped.items[roundTripped.equipped['Weapon 1']!]!.implicits).toEqual(crafted.implicits);
+      expect(discoverGrantedSkills(roundTripped).map(grant => grant.skillNameRaw))
+        .toEqual(expected.map(line => line.replace(/^Grants Skill: (?:Level \d+ )?/, '')));
+    }
+  });
+
+  it.each(['Brazier Trap', "Arsonist's Trap", 'Clamping Trap'])('corruption removes the complete regular implicit of %s', baseName => {
+    loadOfficialWorkbenchFixtures('poe2');
+    const crafted = buildCraftedRareItem({
+      baseName, baseEntry: data.getBaseItemStats(baseName, 0, 'poe2'), slot: 'Weapon 1', quality: 20, affixes: [],
+      corruptedImplicit: { familyId: 'synthetic', tierId: 'synthetic', group: 'life', template: '+10 to maximum Life', tags: ['life'], roll: 50 },
+    });
+    expect(crafted.implicits).toEqual(['Grants Skill: Shrapnel Trap', '+10 to maximum Life']);
+  });
+
+  it.each(['Bone Wand', 'Chiming Staff', 'Rattling Sceptre'])('resolves the non-variant skill level on %s', baseName => {
+    loadOfficialWorkbenchFixtures('poe2');
+    const baseEntry = data.getBaseItemStats(baseName, 0, 'poe2')!;
+    expect(baseEntry.implicit).toMatch(/Grants Skill: Level \(1-20\)/);
+    const crafted = buildCraftedRareItem({ baseName, baseEntry, slot: 'Weapon 1', quality: 0, affixes: [], implicitSkillLevel: 15 });
+    expect(crafted.implicits.join('\n')).toContain('Grants Skill: Level 15 ');
+    expect(crafted.implicits.join('\n')).not.toContain('(1-20)');
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('shows the non-variant skill level control in %s', locale => {
+    loadOfficialWorkbenchFixtures('poe2');
+    vi.spyOn(webStore, 'useWebPobStore').mockReturnValue({
+      ...useWebPobStore.getState(), build: data.createEmptyBuild('poe2'), locale,
+    });
+    for (const baseName of ['Conduit Trap', 'Urn Trap', 'Bone Wand', 'Chiming Staff', 'Rattling Sceptre']) {
+      const html = renderToStaticMarkup(createElement(RareWorkbenchPanel, {
+        selectedSlot: 'Weapon 1', allBases: [{ name: baseName, entry: data.getBaseItemStats(baseName, 0, 'poe2')! }],
+        onEquipped: () => {},
+      }));
+      expect(html, baseName).toContain('data-testid="workbench-implicit-skill-level"');
+      expect(html, baseName).not.toContain('data-testid="workbench-implicit-variant-select"');
+      expect(html).toContain(locale === 'en' ? 'Skill Level' : locale === 'zh-CN' ? '技能等级' : '技能等級');
     }
   });
 });

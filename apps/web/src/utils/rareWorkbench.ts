@@ -1577,7 +1577,8 @@ export function buildCraftedRareItem(opts: {
   explicits.push(...(opts.preservedCustomExplicits ?? []).flatMap((line) => line.split('\n')));
   const baseImplicitVariants = extractBaseImplicitVariants(opts.baseEntry?.implicit);
   const activeDefaultImplicits = extractBaseImplicitDisplayLines(opts.baseEntry?.implicit).lines;
-  const allBaseImplicitTemplates = splitBaseImplicitLines(opts.baseEntry?.implicit)
+  const allBaseImplicitTemplates = splitBaseImplicitLines(opts.baseEntry?.implicit
+    ? unwrapWrappedTemplate(opts.baseEntry.implicit.replace(/\\n/g, '\n')) : undefined)
     .map(stripBaseImplicitAnnotations)
     .filter(Boolean);
   let implicits = baseImplicitVariants.variants.length > 0
@@ -1590,9 +1591,15 @@ export function buildCraftedRareItem(opts: {
         ),
       ]
     : [...(opts.preservedImplicits ?? activeDefaultImplicits)];
+  implicits = implicits.map(line => line.replace(
+    /^(Grants Skill:\s*Level\s*)\((\d+)\s*-\s*(\d+)\)/i,
+    (_match, prefix: string, min: string, max: string) =>
+      `${prefix}${Math.max(Number(min), Math.min(Number(max), Math.round(opts.implicitSkillLevel ?? 20)))}`,
+  ));
   if (opts.corruptedImplicit) {
     implicits = implicits.filter(
       (line) =>
+        /^Grants Skill:/i.test(line) ||
         !allBaseImplicitTemplates.some(
           (template) =>
             template === line ||

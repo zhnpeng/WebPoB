@@ -114,7 +114,7 @@ describe('PoE 2 innate base skill contract', () => {
 
   it('covers all 22 trap tools without dropping any secondary implicit', () => {
     expect(Object.keys(trapImplicits)).toHaveLength(22);
-    expect(Object.keys(payload.bases).filter(name => payload.bases[name]!.g?.includes('trap_tool')).sort())
+    expect(Object.keys(payload.bases).filter(name => payload.bases[name]!.t === 'Trap').sort())
       .toEqual(Object.keys(trapImplicits).sort());
     for (const [name, implicit] of Object.entries(trapImplicits)) {
       expect(payload.bases[name]!.i, name).toBe(implicit);
