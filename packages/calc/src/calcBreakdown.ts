@@ -63,6 +63,7 @@ export function assembleCalcOutput(
     moveSpeedEval,
     momPct,
     lifeRecoveryRateMod,
+    poe2Guard,
   } = def;
 
   // Leech rates are capped by the standard PoE maximum recovery per second; instant leech bypasses non-instant suppression.
@@ -353,6 +354,14 @@ export function assembleCalcOutput(
       : []),
     { label: 'Maximum Energy Shield', labelZh: '最大能量护盾', labelZhTw: '最大能量護盾', category: 'defence', ...withPoolAdjustment(esEval, energyShield, 'Energy Shield After Equipment Modifiers and Conversion'), total: energyShield },
     ...(ward > 0 ? [{ label: 'Ward', labelZh: '结界', labelZhTw: '結界', category: 'defence' as const, ...wardEval, total: ward }] : []),
+    ...(build.game === 'poe2' && poe2Guard && poe2Guard.guardPool > 0 ? [{
+      label: 'Guard', labelZh: '护卫', labelZhTw: '防衛', category: 'defence' as const,
+      base: poe2Guard.guardPool, incPct: 0, moreMultiplier: 1, total: poe2Guard.guardPool,
+      sources: poe2Guard.sources.map(source => ({ ...source, type: 'FLAG' as const })),
+      note: `Maximum of active sources; capped at 200% of maximum ${poe2Guard.capSource === 'life' ? 'Life' : 'Energy Shield'} (${poe2Guard.maxGuardCap}).`,
+      noteZh: `取生效来源中的最大值；上限为最大${poe2Guard.capSource === 'life' ? '生命' : '能量护盾'}的 200%（${poe2Guard.maxGuardCap}）。`,
+      noteZhTw: `取生效來源中的最大值；上限為最大${poe2Guard.capSource === 'life' ? '生命' : '能量護盾'}的 200%（${poe2Guard.maxGuardCap}）。`,
+    }] : []),
     { label: 'Maximum Mana', labelZh: '最大魔力', labelZhTw: '最大魔力', category: 'defence', ...manaEval, total: mana },
     ...(ruleset.supportsSpirit
       ? [{ label: 'Spirit', labelZh: '精魂', labelZhTw: '精魂', category: 'defence' as const, ...spiritEval, total: spirit }]
