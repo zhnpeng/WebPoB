@@ -8,7 +8,7 @@ import { hasPoe2ProsperosCoins } from './poe2/prosperosCoins.js';
 import { hasPoe2AdditionalWeaponSet } from './poe2/weaponSets.js';
 import { isProsperoCoinSlot, getAllWeaponSetNodeIds, getWeaponSetNodeIds, isSlotActiveForWeaponSet, getWeaponSetForSlot, ALL_WEAPON_SETS } from '@webpob/core';
 import type { Build, EquipmentSlotId, GemDefinition, LocalizedText, SkillGroup, WeaponSetId } from '@webpob/core';
-import { areNodeUnlockConstraintsMet, getSelectedPassiveVariantEffect, resolvePassiveUnlockSet, getGemsForGame, getTreeForGame, resolveGemFromPobRef } from '@webpob/data';
+import { areNodeUnlockConstraintsMet, getSelectedPassiveVariantEffect, resolvePassiveUnlockSet, getBaseItemStats, getGemsForGame, getTreeForGame, resolveGemFromPobRef } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { isPoe2Pre1Tree } from '@webpob/data';
 import { resolveActiveTreeReachability } from './alternateClassStart.js';
@@ -71,7 +71,9 @@ function cleanLine(raw: string): string {
       .replace(/^\{[^}]+\}\s*/g, '')
       .replace(/\{[^}]+\}/g, '')
       .replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1')
-      .trim(),
+      .trim()
+      // The stat normalizer interpolates ranges to their midpoint; skill templates use the maximum.
+      .replace(/^(Grants\s+Skill:\s*Level\s+)\(\d+-(\d+)\)/i, '$1$2'),
   );
 }
 
@@ -217,7 +219,18 @@ export function discoverGrantedSkills(
     if (!item) continue;
 
     const itemName = item.name || item.baseName;
-    const lines = [...item.implicits, ...item.explicits].flatMap((l) => l.split(/\r?\n/));
+    const lines = [...item.implicits, ...item.explicits].flatMap((l) => l.replace(/\\n/g, '\n').split(/\r?\n/));
+    if (build.game === 'poe2') {
+      // Innate base skills survive replaced/corrupted implicits and may be absent in legacy imports.
+      // Process the item's own lines first so their explicit skill levels win deduplication.
+      const baseImplicit = getBaseItemStats(item.baseName, 0, 'poe2')?.implicit;
+      const selectedVariant = item.selectedVariant ?? item.variant;
+      for (const line of baseImplicit?.replace(/\\n/g, '\n').split(/\r?\n/) ?? []) {
+        const variants = line.match(/\{variant:([^}]+)\}/i)?.[1];
+        if (variants && !variants.split(',').some(value => Number(value.trim()) === selectedVariant)) continue;
+        if (/^Grants\s+Skill:/i.test(cleanLine(line))) lines.push(line);
+      }
+    }
     for (const rawLine of lines) {
       const parsed = parseGrantedSkillLine(rawLine);
       if (!parsed) continue;
