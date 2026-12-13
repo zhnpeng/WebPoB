@@ -5,6 +5,7 @@ import {
   type CalcOffenceOutput,
   type GemInstance,
   type Item,
+  type Poe2DecaySummary,
 } from '@webpob/core';
 import type { SpecialUniqueGearResult } from './equipmentAndFlasks.js';
 import { type HollowBellInput } from './poe2/martialArtistRuntime.js';
@@ -42,6 +43,8 @@ export type GroupOffenceCalculator = (
   expandPoe2LocalRunes?: (slot: string, item: Item) => Item,
   hollowBellInput?: HollowBellInput,
   includeBreakdowns?: boolean,
+  evaluatingRelicTrigger?: boolean,
+  decaySummary?: Poe2DecaySummary,
 ) => {
   offence: CalcOffenceOutput;
   activeCount: number;
