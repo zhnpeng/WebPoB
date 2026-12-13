@@ -605,6 +605,8 @@ export interface BuildConfig {
   enemyIntimidated?: boolean;
   enemyUnnerved?: boolean;
   witheredStacks?: number;
+  /** PoE 2 `Withering Disintegration`: Withered stacks inflicted by the player (caps Chaos hit scaling independently of total enemy Withered stacks). */
+  witheredStacksFromYou?: number;
   enemyFireExposure?: boolean;
   enemyColdExposure?: boolean;
   enemyLightningExposure?: boolean;
@@ -918,6 +920,17 @@ export interface CalcOffenceOutput {
   energyShieldPerSecond?: number;
   /** Upfront Life cost per use (e.g. Exsanguinate, Reap, Blood Rage, Lifetap, Blood Magic). */
   lifeCost?: number;
+  /** Effective Area of Effect multiplier for the active skill (e.g. 1.3 for +30% increased AoE). */
+  areaOfEffectMod?: number;
+  /** Effective movement speed percentage while using the active skill while moving (e.g. 50% base on Resonating Shield, 62.5% with 25% reduced blocking penalty). */
+  movementSpeedWhileUsingSkillPercent?: number;
+  /** Effective active totem limit for the active totem skill (including melee-attack and ballista scoped limits). */
+  activeTotemLimit?: number;
+  /** Effective revival time in seconds for reviving minions and companions (PoE 2). */
+  minionRevivalTime?: number;
+  /** Physical Thorns damage min/max (including % of maximum Life scaling such as Cat O' Nine Tails). */
+  thornsPhysicalMin?: number;
+  thornsPhysicalMax?: number;
 }
 
 export interface SpiritReservationEntry {
@@ -1011,6 +1024,13 @@ export interface CalcDefenceOutput {
   maxChaosHitTaken?: number;
   lifeLeechRate?: number;
   esLeechRate?: number;
+  /** Player elemental ailment avoidance chances (0–100) and strict immunity flags (e.g. PoE 2 Crystallised Immunities). */
+  igniteAvoidChance?: number;
+  shockAvoidChance?: number;
+  chillAvoidChance?: number;
+  igniteImmune?: boolean;
+  shockImmune?: boolean;
+  chillImmune?: boolean;
 }
 
 export type UnparsedModCategory = 'tree' | 'item' | 'jewel' | 'flask' | 'custom';
