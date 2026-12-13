@@ -51,8 +51,8 @@ const POE2_LIMITED_JEWEL_NAMES = [
   ['The Adorned', '浮华', '浮華'], ['Controlled Metamorphosis', '可控变形', '可控變形'],
   ['Split Personality', '人格分裂'], ['Voices', '天神之音'], ['Against the Darkness', '抗衡黑暗'],
   ['From Nothing', '无根之源', '無根之源'], ['Prism of Belief', '信念的棱镜', '信念的稜鏡'],
-  ['Megalomaniac', '妄想症'], ['Flesh Crucible', '血肉熔炉', '血肉熔爐'],
-  ['Heart of the Well', '深井之心'], ['Grand Spectrum', '聚光之石'],
+  ['Megalomaniac', '妄想症'], ['Flesh Crucible', '血肉玄炉', '血肉熔炉', '血肉熔爐'],
+  ['Heart of the Well', '泉井之心', '深井之心'], ['Grand Spectrum', '聚光之石'],
 ];
 export function poe2LimitedJewelKey(item: Item): string | undefined {
   if (item.rarity !== 'UNIQUE') return undefined;

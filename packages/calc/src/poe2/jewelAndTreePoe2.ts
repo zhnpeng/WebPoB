@@ -513,7 +513,7 @@ export function filterPoe2LimitedJewels<T extends { nodeId: number; jewel: Item 
     /^(?:The Adorned|浮华|浮華)$/i, /^(?:Controlled Metamorphosis|可控变形|可控變形)$/i,
     /^(?:Split Personality|人格分裂)$/i, /^(?:Voices|天神之音)$/i, /^(?:Against the Darkness|抗衡黑暗|抗击黑暗)$/i,
     /^(?:From Nothing|无根之源|無根之源|从无到有|无中生有)$/i, /^(?:Prism of Belief|信念的棱镜|信念的稜鏡)$/i,
-    /^(?:Megalomaniac|妄想症)$/i, /^(?:Flesh Crucible|血肉熔炉|血肉熔爐)$/i, /^(?:Heart of the Well|深井之心)$/i,
+    /^(?:Megalomaniac|妄想症)$/i, /^(?:Flesh Crucible|血肉玄炉|血肉熔炉|血肉熔爐)$/i, /^(?:Heart of the Well|泉井之心|深井之心)$/i,
     /^(?:Grand Spectrum|聚光之石)$/i,
   ];
   const counts = new Map<string, number>();

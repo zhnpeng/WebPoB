@@ -32,14 +32,18 @@ export function workshopSeedInput(value: string, update: (value: string) => void
   };
 }
 
-const names = [
+export const POE2_WORKSHOP_JEWEL_NAMES = [
   ['Against the Darkness', '抗衡黑暗', '抗衡黑暗'], ['Controlled Metamorphosis', '可控变形', '可控變形'],
   ['From Nothing', '无根之源', '無根之源'], ['Undying Hate', '不朽之恨', '不朽恨意'],
   ['Heroic Tragedy', '英雄的悲歌', '英雄悲劇'], ['Prism of Belief', '信念的棱镜', '信念的稜鏡'], ['Time-Lost', '时迭珠宝', '時迭珠寶'],
   ['Split Personality', '人格分裂', '人格分裂'],
   ['The Adorned', '浮华', '浮華'], ['Grand Spectrum', '聚光之石', '聚光之石'],
   ['Voices', '天神之音', '天神之音'], ['Megalomaniac', '妄想症', '妄想症'],
-  ['Flesh Crucible', '血肉熔炉', '血肉熔爐'], ['Heart of the Well', '深井之心', '深井之心'],
+  ['Flesh Crucible', '血肉玄炉', '血肉熔爐'], ['Heart of the Well', '泉井之心', '深井之心'],
+] as const;
+export const POE2_WORKSHOP_JEWEL_BASE_NAMES = [
+  ['Ruby', '红玉', '紅玉'], ['Emerald', '翡翠', '翠綠'],
+  ['Sapphire', '蓝玉', '藍玉'], ['Diamond', '宝钻', '寶鑽'],
 ] as const;
 const rings = ['Very Small', 'Small', 'Medium-Small', 'Medium', 'Medium-Large', 'Large', 'Very Large', 'Massive'];
 const ringZh = ['极小型', '小型', '中小型', '中型', '中大型', '大型', '极大型', '巨型'];
@@ -309,8 +313,16 @@ export const POE2_HEART_SUFFIXES = [
 const bonuses = POE2_DARKNESS_MODS;
 type Conqueror = { jewel: string; conqueror: string; name: string; stats: string[]; keystoneId: string };
 const conquerorZh: Record<string, string> = { Vorana: '沃拉娜', Medved: '梅德伟德', Olroth: '奥尔罗斯', Amanamu: '阿曼纳姆', Kulemak: '库勒马克', Kurgal: '库尔加尔', Tecrod: '特克罗德', Ulaman: '乌拉曼' };
-const keystoneZh: Record<string, string> = { kalguur_keystone_1: '黑镰训练', kalguur_keystone_2: '循环教诲', kalguur_keystone_3: '骑士信条',
-  abyss_keystone_1: '血肉献祭', abyss_keystone_2: '忠诚献祭', abyss_keystone_3: '心智献祭', abyss_keystone_4: '鲜血献祭', abyss_keystone_5: '视野献祭' };
+export const POE2_WORKSHOP_KEYSTONE_NAMES: Record<string, { zh: string; zhTw: string }> = {
+  kalguur_keystone_1: { zh: '黑镰的训练', zhTw: toTraditionalZh('黑镰训练') },
+  kalguur_keystone_2: { zh: '循证的训诫', zhTw: toTraditionalZh('循环教诲') },
+  kalguur_keystone_3: { zh: '骑士信条', zhTw: '騎士信條' },
+  abyss_keystone_1: { zh: '血肉牺牲', zhTw: '血肉獻祭' },
+  abyss_keystone_2: { zh: '忠诚牺牲', zhTw: '忠誠獻祭' },
+  abyss_keystone_3: { zh: '心智牺牲', zhTw: '心智獻祭' },
+  abyss_keystone_4: { zh: '鲜血牺牲', zhTw: '鮮血獻祭' },
+  abyss_keystone_5: { zh: '视觉牺牲', zhTw: '視野獻祭' },
+};
 
 export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: { socketNodeId?: number; onClose: () => void; onOpenPicker?: (nodeId: number) => void }) {
   const { build, locale, socketJewel } = useWebPobStore();
@@ -429,7 +441,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
       : kind === 'Time-Lost' ? `Time-Lost ${base}` : kind === 'Against the Darkness' ? 'Time-Lost Diamond' : kind === 'Voices' ? 'Sapphire' : kind === 'Grand Spectrum' ? base : 'Diamond';
     const header = kind === 'Controlled Metamorphosis' ? `${ring} Ring` : radiusLabel;
     const corrupted = ['Against the Darkness', 'From Nothing', 'Prism of Belief', 'Voices', 'Megalomaniac', 'Flesh Crucible'].includes(kind);
-    return { corrupted, id: 'poe2-workshop-preview', name: kind, nameZh: locale === 'zh-TW' ? names.find(entry => entry[0] === kind)?.[2] : names.find(entry => entry[0] === kind)?.[1], baseName,
+    return { corrupted, id: 'poe2-workshop-preview', name: kind, nameZh: locale === 'zh-TW' ? POE2_WORKSHOP_JEWEL_NAMES.find(entry => entry[0] === kind)?.[2] : POE2_WORKSHOP_JEWEL_NAMES.find(entry => entry[0] === kind)?.[1], baseName,
       rarity: kind === 'Time-Lost' ? 'RARE' : 'UNIQUE', slotType: 'Any', quality: 0, implicits: [], explicits,
       rawText: [`Rarity: ${kind === 'Time-Lost' ? 'Rare' : 'Unique'}`, kind, baseName, '--------',
         ...(['Controlled Metamorphosis', 'Against the Darkness', 'From Nothing', 'Time-Lost', 'Heroic Tragedy', 'Undying Hate'].includes(kind) ? [`Radius: ${header}`] : []), '--------', ...explicits, ...(corrupted ? ['Corrupted'] : [])].join('\n') };
@@ -476,12 +488,12 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
         <button ref={close} type="button" onClick={onClose} aria-label={text('关闭', 'Close')} className="px-2">×</button></div>
       <div className="grid min-w-0 gap-3">
         <label>{text('珠宝', 'Jewel')}<select data-testid="poe2-workshop-kind" className={control} value={kind} onChange={e => { const nextKind = e.target.value; setKind(nextKind); setFilter(''); if (nextKind === 'Grand Spectrum' && base === 'Diamond') setBase('Ruby'); if (nextKind === 'Time-Lost') { setBonus1(timeLostModsForBase(base)[0]!); setBonus2(timeLostModsForBase(base)[1]!); } else { setBonus1(bonuses[0]!); setBonus2(bonuses[2]!); } }}>
-          {names.map(([en, zhCn, zhTw]) => <option key={en} value={en}>{locale === 'zh-TW' ? zhTw : text(zhCn, en)}</option>)}</select></label>
+          {POE2_WORKSHOP_JEWEL_NAMES.map(([en, zhCn, zhTw]) => <option key={en} value={en}>{locale === 'zh-TW' ? zhTw : text(zhCn, en)}</option>)}</select></label>
         <label>{text('已分配的珠宝插槽', 'Allocated jewel socket')}<select data-testid="poe2-workshop-socket" className={control} value={socket} onChange={e => setSocket(Number(e.target.value))}>
           {!sockets.length && <option value={0}>{text('请先分配一个珠宝插槽', 'Allocate a jewel socket first')}</option>}
           {sockets.map(node => <option key={node.id} value={node.id}>{localizeText(node.name, locale)} #{node.id}</option>)}</select></label>
         {!timeless && kind !== 'Split Personality' && conflictingHistoricSockets.length >= (kind === 'Grand Spectrum' ? 3 : 1) && <p role="status" data-testid="poe2-workshop-limit-conflict" className="rounded border border-amber-500/40 p-2 text-xs text-amber-200">{text(`仅限 ${kind === 'Grand Spectrum' ? 3 : 1} 颗：镶嵌将替换冲突插槽中的珠宝。`, `Limited to: ${kind === 'Grand Spectrum' ? 3 : 1}: socketing will replace a conflicting jewel.`)}</p>}
-        {(kind === 'Grand Spectrum' || kind === 'Time-Lost') && <label>{text('珠宝基底', 'Jewel base')}<select className={control} value={base} onChange={e => { const nextBase = e.target.value; setBase(nextBase); if (kind === 'Time-Lost') { setBonus1(timeLostModsForBase(nextBase)[0]!); setBonus2(timeLostModsForBase(nextBase)[1]!); } }}>{(kind === 'Time-Lost' ? ['Ruby', 'Emerald', 'Sapphire', 'Diamond'] : ['Ruby', 'Emerald', 'Sapphire']).map((name, i) => <option key={name} value={name}>{text(['红玉', '翠绿', '蓝玉', '宝钻'][i]!, name, ['紅玉', '翠綠', '藍玉', '寶鑽'][i]!)}</option>)}</select></label>}
+        {(kind === 'Grand Spectrum' || kind === 'Time-Lost') && <label>{text('珠宝基底', 'Jewel base')}<select className={control} value={base} onChange={e => { const nextBase = e.target.value; setBase(nextBase); if (kind === 'Time-Lost') { setBonus1(timeLostModsForBase(nextBase)[0]!); setBonus2(timeLostModsForBase(nextBase)[1]!); } }}>{POE2_WORKSHOP_JEWEL_BASE_NAMES.slice(0, kind === 'Time-Lost' ? 4 : 3).map(([name, zh, zhTw]) => <option key={name} value={name}>{text(zh, name, zhTw)}</option>)}</select></label>}
         {kind === 'The Adorned' && <label>{text('珠宝效果', 'Jewel effect')} {adornedEffect}%<input data-testid="poe2-workshop-adorned-effect" className={control} type="range" min={0} max={150} value={adornedEffect} onChange={e => setAdornedEffect(Number(e.target.value))} /></label>}
         {kind === 'Voices' && <label>{text('恶劣珠宝插槽', 'Sinister Jewel sockets', '惡劣珠寶插槽')}<select className={control} value={voicesCount} onChange={e => setVoicesCount(Number(e.target.value))}>{[2, 3, 4].map(n => <option key={n}>{n}</option>)}</select></label>}
         {kind === 'Flesh Crucible' && <>
@@ -513,11 +525,11 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
         </>}
         {timeless && <>
           <label>{text('征服者 / 替换基石', 'Conqueror / replacement keystone')}<select className={control} value={selected?.conqueror ?? ''} onChange={e => setConqueror(e.target.value)}>
-            {choices.map(entry => <option key={entry.conqueror} value={entry.conqueror}>{text(`${conquerorZh[entry.conqueror]} — ${keystoneZh[entry.keystoneId]}`, `${entry.conqueror} — ${entry.name}`)}</option>)}</select></label>
+            {choices.map(entry => <option key={entry.conqueror} value={entry.conqueror}>{text(`${conquerorZh[entry.conqueror]} — ${POE2_WORKSHOP_KEYSTONE_NAMES[entry.keystoneId]?.zh}`, `${entry.conqueror} — ${entry.name}`, `${toTraditionalZh(conquerorZh[entry.conqueror]!)} — ${POE2_WORKSHOP_KEYSTONE_NAMES[entry.keystoneId]?.zhTw}`)}</option>)}</select></label>
           <label>{text('种子', 'Seed')}<input type="number" step={1} className={control} {...workshopSeedInput(seedText, setSeedText)} /></label>
           {selected && <div data-testid="poe2-workshop-keystone-preview" className="rounded bg-purple-950/30 p-2 text-sm">{selected.stats.map(line => <p key={line}>{localizeStatLine(line, locale)}</p>)}
             <p>{text('范围内已分配基石替换数量', 'Allocated keystones replaced in radius')}: {affected.filter(node => node.kind === 'keystone' && allocated.has(node.id)).length}</p>
-            {affected.filter(node => node.kind === 'keystone').map(node => <p key={node.id}>{localizeText(node.name, locale)} → {text(keystoneZh[selected.keystoneId]!, selected.name)}</p>)}
+            {affected.filter(node => node.kind === 'keystone').map(node => <p key={node.id}>{localizeText(node.name, locale)} → {text(POE2_WORKSHOP_KEYSTONE_NAMES[selected.keystoneId]!.zh, selected.name, POE2_WORKSHOP_KEYSTONE_NAMES[selected.keystoneId]!.zhTw)}</p>)}
             <p className="mt-2 text-slate-400">{text('预览包含基石替换和已加载数据支持的天赋效果；种子专属天赋词缀受现有数据覆盖限制。', 'Preview includes keystone replacements and passive effects supported by loaded data; seed-specific passive rolls depend on available data coverage.')}</p></div>}
           {conflictingHistoricSockets.length > 0 && <p role="status" data-testid="poe2-workshop-historic-conflict" className="rounded border border-amber-500/40 bg-amber-950/30 p-2 text-xs text-amber-200">
             {text(

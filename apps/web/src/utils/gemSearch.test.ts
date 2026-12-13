@@ -399,6 +399,31 @@ describe('PoE 2 1.0 class filters and localized skill details', () => {
   let gems: GemDefinition[];
   beforeAll(() => { gems = registerGemsData('poe2', payload); });
 
+  it('displays the official Monk name while preserving English and Traditional Chinese labels', () => {
+    for (const [locale, shortLabel] of [['zh-CN', '行者'], ['en', 'Monk'], ['zh-TW', '武僧']] as const) {
+      expect(getGemClassFilterOptions('poe2', locale).find(option => option.id === 'Monk')?.shortLabel).toBe(shortLabel);
+    }
+  });
+
+  it.each([
+    ['Sorceress', ['塑时术师', '瓦拉煞的门徒', '时空法师', '瓦拉什塔门徒']],
+    ['Monk', ['行者', '武圣', '夏乌拉追随者', '武僧', '武术家', '夏乌拉侍僧']],
+    ['Witch', ['驱炎使', '命源法师', '深渊巫妖', '炼狱师', '血法师']],
+    ['Warrior', ['奇塔弗匠师', '奇塔弗铁匠']],
+    ['Mercenary', ['古灵使徒斗士', '宝石军团']],
+    ['Huntress', ['仪祭师', '灵魂行者', '仪式师']],
+    ['Druid', ['神谕者']],
+    ['Shadow', ['潜行者', '暗影刺客', '潜入者']],
+  ] as const)('finds %s gems through official and legacy CN names', (classId, aliases) => {
+    const synthetic = [
+      { ...makeGem('match', 'Match', '匹配'), gemClasses: [classId] },
+      { ...makeGem('other', 'Other', '其他'), gemClasses: ['Ranger'] },
+    ];
+    for (const query of aliases) {
+      expect(searchGemsCatalog(synthetic, query, { game: 'poe2', locale: 'zh-CN' }).items.map(gem => gem.id), query).toEqual(['match']);
+    }
+  });
+
   it.each(['zh-CN', 'zh-TW'] as const)('localizes every shipped tag specifically in %s', locale => {
     expect(gems).toHaveLength(1365);
     const tags = [...new Set(gems.flatMap(gem => gem.tags))];

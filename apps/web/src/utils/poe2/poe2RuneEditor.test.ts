@@ -38,6 +38,18 @@ describe('PoE 2 Runes & Soul Cores Socket Editor', () => {
   const body: Item = { id: 'synthetic-body', name: 'Synthetic Body', baseName: 'Synthetic Armour', rarity: 'RARE', slotType: 'Body Armour', quality: 0, implicits: [], explicits: [] };
 
   it.each([
+    ['Adept Rune', '行家符文', '灵巧符文'],
+    ["Atziri's Soul Core of Alacrity", '阿兹里的敏捷灵核', '阿兹里的迅捷灵魂核心'],
+    ['Legacy of Ashrend', '拂烬之遗产', '传承·拂烬'],
+    ['Legacy of Mjölner', '沉默之雷之遗产', '传承·沉默之雷'],
+  ])('uses Tencent CN for %s in display and accepts old pasted names', (en, official, previous) => {
+    expect(getLocalizedPoe2RuneName(en!, 'zh-CN')).toBe(official);
+    expect(getLocalizedPoe2RuneName(previous!, 'zh-CN')).toBe(official);
+    expect(resolveCanonicalPoe2RuneName(official!, poe2RunesDataset)).toBe(en);
+    expect(resolveCanonicalPoe2RuneName(previous!, poe2RunesDataset)).toBe(en);
+  });
+
+  it.each([
     ['完美钢铁符文', 'Perfect Iron Rune'], ['完美鋼鐵符文', 'Perfect Iron Rune'],
     ['进阶钢铁符文', 'Greater Iron Rune'], ['高階鋼鐵符文', 'Greater Iron Rune'],
     ['次级钢铁符文', 'Lesser Iron Rune'], ['塔卡提的灵魂核心', 'Soul Core of Tacati'],
@@ -329,7 +341,17 @@ describe('PoE 2 Runes & Soul Cores Socket Editor', () => {
       expect(exportedReplaced).toContain('Implicits: 1\n+100 to maximum Life');
 
       // Full PoB code round-trip + calculateBuild preserves exact 1x Perfect Iron Rune + 1x Greater Desert Rune stats
-      const sample = getSampleBuild('poe2');
+      const rawSample = getSampleBuild('poe2');
+      const sampleBootsId = rawSample.equipped.Boots;
+      const sample: Build = sampleBootsId && rawSample.items[sampleBootsId]
+        ? {
+            ...rawSample,
+            items: {
+              ...rawSample.items,
+              [sampleBootsId]: { ...rawSample.items[sampleBootsId]!, baseName: 'Sandsworn Sandals' },
+            },
+          }
+        : rawSample;
       const liveStats = resolveItemEffectiveStats(replacedFirst, 'poe2');
       const buildBeforeEdit: Build = {
         ...sample,
@@ -507,9 +529,9 @@ describe('PoE 2 Runes & Soul Cores Socket Editor', () => {
     expect(ironWand?.lines).toContain('50% increased Spell Damage');
     expect(ironArmour?.lines).toContain('18% increased Armour, Evasion and Energy Shield');
 
-    expect(getLocalizedPoe2RuneName('Greater Desert Rune', 'zh-CN')).toBe('高阶沙漠符文');
+    expect(getLocalizedPoe2RuneName('Greater Desert Rune', 'zh-CN')).toBe('高级沙漠符文');
     expect(getLocalizedPoe2RuneName('Greater Desert Rune', 'zh-TW')).toBe('高階沙漠符文');
-    expect(getLocalizedPoe2RuneName('Soul Core of Citaqualotl', 'zh-CN')).toBe('希特克拉多的灵魂核心');
+    expect(getLocalizedPoe2RuneName('Soul Core of Citaqualotl', 'zh-CN')).toBe('奇塔夸雷特的灵核');
     expect(getLocalizedPoe2RuneName('Soul Core of Citaqualotl', 'zh-TW')).toBe('希特克拉多的靈魂核心');
 
     const zhSearch = filterPoe2RunesForItem('Body Armour', body, '沙漠', 'zh-CN', poe2RunesDataset);

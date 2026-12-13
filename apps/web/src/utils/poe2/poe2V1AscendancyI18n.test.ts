@@ -71,12 +71,12 @@ describe('PoE 2 1.0 Ascendancy zh-CN / zh-TW localization completeness (Issue #1
   it('localizes the exact Issue #19 Knight nodes (Lead the Crusade & Honourbound Valour/Glory stats) in zh-CN and zh-TW', () => {
     const crusade = tree.nodes[52121];
     expect(crusade?.name.en).toBe('Lead the Crusade');
-    expect(localizeText(crusade!.name, 'zh-CN')).toBe('引领圣战');
+    expect(localizeText(crusade!.name, 'zh-CN')).toBe('统御圣战');
     expect(localizeText(crusade!.name, 'zh-TW')).toBe('引領聖戰');
 
     const honourbound = tree.nodes[39210];
     expect(honourbound?.name.en).toBe('Honourbound');
-    expect(localizeText(honourbound!.name, 'zh-CN')).toBe('誓守荣耀');
+    expect(localizeText(honourbound!.name, 'zh-CN')).toBe('荣誉誓约');
     expect(localizeText(honourbound!.name, 'zh-TW')).toBe('誓守榮耀');
     expect(honourbound!.statsZh).toEqual([
       '周围有稀有或传奇怪物时，每 2 秒获得 4 点英勇',

@@ -5,7 +5,7 @@ import { toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
 import { POE2_CN_BASE_ALIASES, registerBaseItems, resolveBaseItemName, type CompactBaseItemsPayload } from './baseItems.js';
 import { POE2_RENAMED_BASES_1_0 } from './poe2RenamedBases.js';
 import { registerLocaleOverlay, type LocaleOverlayPack } from './localeOverlay.js';
-import { instantiateUniqueItem, lookupUniqueNameEnFromZh, registerUniques, getUniquesForGame, type CompactUniquesPayload } from './uniques.js';
+import { instantiateUniqueItem, lookupUniqueNameEnFromZh, lookupUniqueNameZh, lookupUniqueOfficialBaseZh, registerUniques, getUniquesForGame, type CompactUniquesPayload } from './uniques.js';
 
 const dataDir = path.resolve(import.meta.dirname, '../../../apps/web/public/data');
 const read = <T>(file: string): T => JSON.parse(fs.readFileSync(path.join(dataDir, file), 'utf8'));
@@ -93,6 +93,17 @@ describe('locale-aware base reverse indexing', () => {
     expect(resolveBaseItemName('合成弯刀', 'poe2', 'Two Hand Swords')).toBe('Synthetic Sword');
     expect(resolveBaseItemName('合成弯刀', 'poe2', 'Daggers')).toBe('Synthetic Dagger');
     expect(resolveBaseItemName('合成弯刀', 'poe2')).toBe('Synthetic Dagger');
+    registerBaseItems(bases);
+    expect(resolveBaseItemName('弧刃长剑', 'poe2')).toBe('Arced Longsword');
+    expect(resolveBaseItemName('弧刃长剑', 'poe2', 'Two Hand Swords')).toBe('Arced Longsword');
+    expect(resolveBaseItemName('弧刃长剑', 'poe2', '双手剑')).toBe('Arced Longsword');
+    expect(resolveBaseItemName('弧形弯刀', 'poe2')).toBe('Arced Blade');
+    expect(resolveBaseItemName('强盗之锤', 'poe2')).toBe('Brigand Mace');
+    expect(resolveBaseItemName('强盗之锤', 'poe2', 'One Hand Maces')).toBe('Brigand Mace');
+    expect(resolveBaseItemName('强盗之锤', 'poe2', '单手锤')).toBe('Brigand Mace');
+    expect(resolveBaseItemName('秽咒之锤', 'poe2')).toBe('Execratus Hammer');
+    expect(resolveBaseItemName('Expert Plumed Focus', 'poe2')).toBeUndefined();
+    expect(resolveBaseItemName('Advanced Plumed Focus', 'poe2')).toBeUndefined();
     expect(resolveBaseItemName('合成弯刀', 'poe1')).toBeUndefined();
   });
 
@@ -154,6 +165,36 @@ describe('unique display/import round trips', () => {
     expect(lookupUniqueNameEnFromZh('沙瀑面紗', 'poe2')).toBe('Sandstorm Visage');
     expect(lookupUniqueNameEnFromZh('引导之掌', 'poe2')).toBe('Guiding Palm');
     expect(lookupUniqueNameEnFromZh('引導之掌', 'poe2')).toBe('Guiding Palm');
+  });
+
+  it.each([
+    ['Forbidden Gaze', '荆棘凝视', '禁忌凝视'],
+    ['Sandstorm Visage', '禁域面容', '沙瀑面纱'],
+    ['Guiding Palm', '指引之掌', '引导之掌'],
+    ['Flesh Crucible', '血肉玄炉', '血肉熔炉'],
+    ['Heart of the Well', '泉井之心', '深井之心'],
+  ])('displays the Tencent 1.0 name for %s and imports official and legacy aliases', (en, official, legacy) => {
+    const unique = getUniquesForGame('poe2').find(u => u.en === en)!;
+    expect(unique.zh).toBe(official);
+    expect(lookupUniqueNameZh(en!, 'poe2')).toBe(official);
+    for (const name of [official!, legacy!, toTraditionalZh(legacy!)]) {
+      expect(lookupUniqueNameEnFromZh(name, 'poe2', unique.b), name).toBe(en);
+    }
+  });
+
+  it.each([
+    ["Hyrri's Ire", '华丽外套'], ['Vis Mortis', '学者法衣'],
+    ['Skin of the Loyal', '华服装束'], ['Tabula Rasa', '华服装束'],
+    ["Alpha's Howl", '羽饰便帽'], ['Nebuloch', '强盗之锤'],
+    ['The Wailing Wall', '塑像塔盾'], ['Prism Guardian', '宗室纹章盾'],
+  ])('pairs %s with the Tencent 1.0 unique base', (en, zhBase) => {
+    expect(getUniquesForGame('poe2').find(u => u.en === en)!.bz).toBe(zhBase);
+    expect(lookupUniqueOfficialBaseZh(en!, 'poe2')).toBe(zhBase);
+  });
+
+  it('keeps each Grand Spectrum variant on its official CN base', () => {
+    const variants = getUniquesForGame('poe2').filter(u => u.en === 'Grand Spectrum');
+    expect(variants.map(u => [u.b, u.bz])).toEqual([['Ruby', '红玉'], ['Emerald', '翡翠'], ['Sapphire', '蓝玉']]);
   });
 
   it('strips catalog directives during registration and direct instantiation, including variants', () => {

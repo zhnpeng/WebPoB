@@ -38,7 +38,7 @@ export const POE2_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe2ConquerorKeys
   },
   'heroic tragedy:medved': {
     nameEn: 'Circular Teachings',
-    nameZh: '循环教诲',
+    nameZh: '循证的训诫',
     stats: [
       'Gain no inherent bonus from Dexterity',
       '1% increased Armour per 2 Dexterity',
@@ -62,7 +62,7 @@ export const POE2_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe2ConquerorKeys
   },
   'undying hate:amanamu': {
     nameEn: 'Sacrifice of Flesh',
-    nameZh: '血肉献祭',
+    nameZh: '血肉牺牲',
     stats: [
       'When taking damage from Hits, 20% of Life Loss is prevented, then 150% of Life Loss prevented this way is Lost over 4 seconds',
     ],
@@ -72,7 +72,7 @@ export const POE2_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe2ConquerorKeys
   },
   'undying hate:kulemak': {
     nameEn: 'Sacrifice of Loyalty',
-    nameZh: '忠诚献祭',
+    nameZh: '忠诚牺牲',
     stats: [
       'You deal 1% more Damage per 2 total Power of your Undead Minions',
       'Undead Minions have 25% less maximum Life',
@@ -84,7 +84,7 @@ export const POE2_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe2ConquerorKeys
   },
   'undying hate:kurgal': {
     nameEn: 'Sacrifice of Mind',
-    nameZh: '心智献祭',
+    nameZh: '心智牺牲',
     stats: [
       'Mana Recovery from Regeneration Overflows maximum Mana',
       '50% less Mana Regeneration Rate',
@@ -96,7 +96,7 @@ export const POE2_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe2ConquerorKeys
   },
   'undying hate:tecrod': {
     nameEn: 'Sacrifice of Blood',
-    nameZh: '鲜血献祭',
+    nameZh: '鲜血牺牲',
     stats: [
       'Regenerate 1 Life per second per 16 Life spent in the past 4 seconds',
       '20% more Life Cost of Skills',
@@ -108,7 +108,7 @@ export const POE2_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe2ConquerorKeys
   },
   'undying hate:ulaman': {
     nameEn: 'Sacrifice of Sight',
-    nameZh: '视野献祭',
+    nameZh: '视觉牺牲',
     stats: [
       'Projectiles do one of the following at random: Fork an additional time, Chain an additional time, Chain from Terrain an additional time, Cannot collide with targets',
     ],
@@ -120,13 +120,13 @@ export const POE2_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe2ConquerorKeys
 
 const POE2_KEYSTONE_ID_ZH: Readonly<Record<string, string>> = {
   kalguur_keystone_1: '黑镰的训练',
-  kalguur_keystone_2: '循环教诲',
+  kalguur_keystone_2: '循证的训诫',
   kalguur_keystone_3: '骑士信条',
-  abyss_keystone_1: '血肉献祭',
-  abyss_keystone_2: '忠诚献祭',
-  abyss_keystone_3: '心智献祭',
-  abyss_keystone_4: '鲜血献祭',
-  abyss_keystone_5: '视野献祭',
+  abyss_keystone_1: '血肉牺牲',
+  abyss_keystone_2: '忠诚牺牲',
+  abyss_keystone_3: '心智牺牲',
+  abyss_keystone_4: '鲜血牺牲',
+  abyss_keystone_5: '视觉牺牲',
 };
 
 function isPoe2AttributeTravelSmall(node: PassiveNode): boolean {

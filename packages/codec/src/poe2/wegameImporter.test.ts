@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { getBaseItemStats, hydrateCompactTree, registerBaseItems, registerGemsData, registerTreeData, setLatestTreeVersion } from '@webpob/data';
+import { getBaseItemStats, getClassesForGame, hydrateCompactTree, registerBaseItems, registerClassesData, registerGemsData, registerTreeData, setLatestTreeVersion } from '@webpob/data';
 import { normalizeStatLineToEn, toTraditionalZh } from '@webpob/i18n';
 import {
   cleanWeGameMarkup,
@@ -77,7 +77,7 @@ describe('special jewel WeGame import parity', () => {
     ['无根之源', 'From Nothing'], ['抗衡黑暗', 'Against the Darkness'],
     ['抗击黑暗', 'Against the Darkness'], ['信念的棱镜', 'Prism of Belief'],
     ['妄想症', 'Megalomaniac'], ['血肉熔炉', 'Flesh Crucible'],
-    ['深井之心', 'Heart of the Well'],
+    ['血肉玄炉', 'Flesh Crucible'], ['深井之心', 'Heart of the Well'], ['泉井之心', 'Heart of the Well'],
   ];
 
   it.each(names)('imports %s as %s and preserves inherent corruption', (zh, en) => {
@@ -127,6 +127,76 @@ describe('special jewel WeGame import parity', () => {
     ]);
     // Describing Corrupted Magic Jewels does not make The Adorned itself corrupted.
     expect(Object.values(build.items)[0]!.corrupted).not.toBe(true);
+  });
+});
+
+describe('Tencent 1.0 official names and historical WeGame aliases', () => {
+  it.each([
+    ['Sandstorm Visage', '禁域面容', '沙瀑面纱', 'Helm', 'Chain Tiara'],
+    ['Forbidden Gaze', '荆棘凝视', '禁忌凝视', 'Helm', 'Chain Tiara'],
+    ['Guiding Palm', '指引之掌', '引导之掌', 'Weapon', 'Shrine Sceptre'],
+    ['Mask of the Sanguimancer', '血咒师面罩', '谜容', 'Helm', 'Face Mask'],
+    ["Eshtera's Path", '埃斯特拉的道路', '埃斯特拉的道路', 'Ring', 'Ring'],
+  ])('imports official and legacy %s without a loaded unique catalog', (en, official, legacy, inventoryId, base) => {
+    for (const name of [official!, legacy!, toTraditionalZh(legacy!)]) {
+      const build = parseWeGamePoe2Build({ equipments: { equipments: [{
+        name, baseType: '合成基底', frameType: 3, inventoryId,
+      }] } });
+      const item = Object.values(build.items)[0]!;
+      expect(item.name).toBe(en);
+      expect(item.nameZh).toBe(name);
+      expect(item.baseName).toBe(base);
+    }
+  });
+
+  const officialClasses: Record<string, string> = {
+    Sorceress: '魔巫', Monk: '行者', Ranger: '游侠', Warrior: '战士', Mercenary: '佣兵',
+    Witch: '女巫', Huntress: '女猎手', Druid: '德鲁伊', Duelist: '决斗者', Shadow: '暗影',
+  };
+  const officialAscendancies: Record<string, string> = {
+    Stormweaver: '风暴编织者', Chronomancer: '塑时术师', 'Disciple of Varashta': '瓦拉煞的门徒',
+    'Martial Artist': '武圣', Invoker: '祈求者', 'Acolyte of Chayula': '夏乌拉追随者',
+    Deadeye: '锐眼', Pathfinder: '追猎者', Titan: '泰坦', Warbringer: '战争使者',
+    'Smith of Kitava': '奇塔弗匠师', Tactician: '战术家', Witchhunter: '猎巫人',
+    'Gemling Legionnaire': '古灵使徒斗士', Infernalist: '驱炎使', 'Blood Mage': '命源法师',
+    Lich: '巫妖', 'Abyssal Lich': '深渊巫妖', Amazon: '亚马逊', 'Spirit Walker': '灵魂行者',
+    Ritualist: '仪祭师', Oracle: '神谕者', Shaman: '萨满', 'Master at Arms': '武器大师',
+    Knight: '骑士', Assassin: '刺客', Infiltrator: '潜行者',
+  };
+  const legacyNames: Record<string, string[]> = {
+    Monk: ['武僧'], Shadow: ['暗影刺客'], Chronomancer: ['时空法师'],
+    'Disciple of Varashta': ['瓦拉什塔门徒'], 'Martial Artist': ['武术家'],
+    'Acolyte of Chayula': ['夏乌拉侍僧'], 'Smith of Kitava': ['奇塔弗铁匠'],
+    'Gemling Legionnaire': ['宝石军团', '宝石军团长'], Infernalist: ['炼狱师'],
+    'Blood Mage': ['血法师'], Ritualist: ['仪式师'], Infiltrator: ['潜入者'],
+  };
+
+  it('imports every official class/ascendancy with both historical and updated class catalogs', () => {
+    const original = getClassesForGame('poe2');
+    const updated = original.map(c => ({ ...c, name: { ...c.name, zh: officialClasses[c.id]! },
+      ascendancies: c.ascendancies.map(a => ({ ...a, name: { ...a.name, zh: officialAscendancies[a.id]! } })),
+    }));
+    try {
+      for (const catalog of [original, updated]) {
+        registerClassesData('poe2', catalog);
+        for (const c of original) {
+          for (const name of [c.name.zh, officialClasses[c.id]!, ...(legacyNames[c.id] ?? [])]) {
+            const build = parseWeGamePoe2Build({ roleInfo: { role: { class_name: name } } });
+            expect(build.classId, name).toBe(c.id);
+            expect(build.ascendancyId, name).toBe('');
+          }
+          for (const a of c.ascendancies) {
+            for (const name of [a.name.zh, officialAscendancies[a.id]!, ...(legacyNames[a.id] ?? [])]) {
+              const build = parseWeGamePoe2Build({ roleInfo: { role: { class_name: name } } });
+              expect(build.classId, name).toBe(c.id);
+              expect(build.ascendancyId, name).toBe(a.id);
+            }
+          }
+        }
+      }
+    } finally {
+      registerClassesData('poe2', original);
+    }
   });
 });
 
@@ -574,12 +644,12 @@ describe('parseWeGamePoe2Build', () => {
     expect(body.runes).toContain('Fox Idol');
     expect(body.implicits).toContain('45% less maximum Life');
 
-    // 4. Kalandra's Touch + Estra's Path + equipment-socketed Jewel extraction
+    // 4. Kalandra's Touch + Eshtera's Path + equipment-socketed Jewel extraction
     const ring1 = build.items[build.equipped['Ring 1']!]!;
     expect(ring1.name).toBe("Kalandra's Touch");
     expect(ring1.explicits).toContain('Reflects your other Ring');
     const ring2 = build.items[build.equipped['Ring 2']!]!;
-    expect(ring2.name).toBe("Estra's Path");
+    expect(ring2.name).toBe("Eshtera's Path");
     expect(ring2.explicits).toContain(
       '+10% to Fire and Cold Resistances per Equipped Item with a Lightning Resistance Modifier',
     );

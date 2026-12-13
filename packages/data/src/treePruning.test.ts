@@ -50,7 +50,7 @@ function buildSyntheticTree(): PassiveTreeData {
     303: mkNode(303, [302]),
     351: mkNode(351, [201, 352]),
     352: mkNode(352, [351]),
-    400: mkNode(400, [401], { ascendancyId: 'gemling', name: { en: 'Gemling Legionnaire', zh: '宝石军团' } }),
+    400: mkNode(400, [401], { ascendancyId: 'gemling', name: { en: 'Gemling Legionnaire', zh: '古灵使徒斗士' } }),
     401: mkNode(401, [400, 402], { ascendancyId: 'gemling' }),
     402: mkNode(402, [401], { ascendancyId: 'gemling', kind: 'notable' }),
     901: mkNode(901, [999], { kind: 'notable', name: { en: 'Anointed Notable', zh: '涂油大点' } }),

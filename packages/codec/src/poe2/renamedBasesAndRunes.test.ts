@@ -1,6 +1,7 @@
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { createSamplePoe2Build, getBaseItemStats, getGemsForGame, instantiateUniqueItem, POE2_RENAMED_BASES_1_0, registerBaseItems, registerGemsData, registerLocaleOverlay, registerPoe2RunesData, resolveBaseItemName } from '@webpob/data';
+import { createSamplePoe2Build, getBaseItemStats, getGemsForGame, instantiateUniqueItem, lookupBaseNameZh, POE2_RENAMED_BASES_1_0, registerBaseItems, registerGemsData, registerLocaleOverlay, registerPoe2RunesData, resolveBaseItemName } from '@webpob/data';
 import { formatItemToPobText, parseItemText } from '../itemParser.js';
 import { buildToPobXml, xmlToBuild } from '../pobCode.js';
 
@@ -15,6 +16,51 @@ beforeAll(() => {
 });
 
 describe('PoB2 #2725 historical base imports', () => {
+  it('pins all 1,830 official Tencent CN equipment base labels', () => {
+    const labels = Object.fromEntries(Object.entries(bases.bases as Record<string, { zh: string }>).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([en, entry]) => [en, entry.zh]));
+    expect(Object.keys(labels)).toHaveLength(1830);
+    expect(createHash('sha256').update(JSON.stringify(labels)).digest('hex'))
+      .toBe('653c03eaa85d7f8fea051fa8f14d2273e4c9abfde1636eef2ccbd0c7b8db044a');
+    for (const zh of Object.values(labels)) expect(zh).not.toMatch(/\[[^\]]+\|[^\]]+\]/);
+  });
+
+  it.each([
+    ['Adorned Coat', '华丽外套', '铠装背心'],
+    ['Oracular Focus', '神谕法器', '玛格思法器'],
+    ['Druidic Staff', '德鲁伊长杖', '鬼灵长杖'],
+  ])('displays official %s and imports both official and legacy CN names', (en, official, previous) => {
+    expect(lookupBaseNameZh(en!, 'poe2')).toBe(official);
+    for (const zh of [official!, previous!]) {
+      expect(resolveBaseItemName(zh, 'poe2')).toBe(en);
+      expect(parseItemText(`Rarity: Normal\n${zh}`, 'cn-base', 'poe2')?.baseName).toBe(en);
+    }
+  });
+
+  it('disambiguates same-class Tencent CN homonym bases consistently with Item Class clipboard headers', () => {
+    const sword = parseItemText('Item Class: Two Hand Swords\nRarity: Normal\n弧刃长剑', 'homonym-sword', 'poe2');
+    expect(sword?.baseName).toBe('Arced Longsword');
+    expect(sword?.weaponStats).toMatchObject({ physicalMin: 31, physicalMax: 58, attacksPerSecond: 1.35 });
+
+    const mace = parseItemText('Item Class: One Hand Maces\nRarity: Normal\n强盗之锤', 'homonym-mace', 'poe2');
+    expect(mace?.baseName).toBe('Brigand Mace');
+    expect(mace?.weaponStats).toMatchObject(getBaseItemStats('Brigand Mace', 0, 'poe2')!.weapon!);
+  });
+
+  it.each([
+    ['行家符文', '灵巧符文', 'Adept Rune'],
+    ['阿兹里的敏捷灵核', '阿兹里的迅捷灵魂核心', "Atziri's Soul Core of Alacrity"],
+    ['拂烬之遗产', '传承·拂烬', 'Legacy of Ashrend'],
+    ['沉默之雷之遗产', '传承·沉默之雷', 'Legacy of Mjölner'],
+  ])('canonicalizes official socketable %s and its old CN alias in item and XML imports', (official, previous, en) => {
+    for (const label of [official, previous]) {
+      const item = parseItemText(`Rarity: Normal\nRunic Fork\nRune: ${label}`, 'cn-rune', 'poe2')!;
+      expect(item.runes).toEqual([en]);
+      const build = createSamplePoe2Build();
+      build.items = { 'cn-rune': item };
+      build.equipped = { 'Weapon 1': 'cn-rune' };
+      expect(Object.values(xmlToBuild(buildToPobXml(build)).items)[0]?.runes).toEqual([en]);
+    }
+  });
   it.each([
     ['Rare\nPhoenix Shell\nArmoured Vest', 'Adorned Coat'],
     ['Normal\nSuperior Mail Coat', 'Belted Coat'],

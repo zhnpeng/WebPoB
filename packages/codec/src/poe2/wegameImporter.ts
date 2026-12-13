@@ -29,6 +29,24 @@ import { parseCatalystQualityProperty } from '../itemParser.js';
 
 const normalizeStatLineToEn = (line: string): string => normalizeStatLineToPoe2En(line, { target: 'import' });
 
+/** Tencent 1.0 names and historical WeGame names must both survive catalog refreshes. */
+const POE2_CLASS_ZH_ALIASES: Readonly<Record<string, string>> = {
+  魔巫: 'Sorceress', 行者: 'Monk', 武僧: 'Monk', 游侠: 'Ranger',
+  战士: 'Warrior', 佣兵: 'Mercenary', 女巫: 'Witch', 女猎手: 'Huntress', 德鲁伊: 'Druid',
+  决斗者: 'Duelist', 暗影: 'Shadow', 暗影刺客: 'Shadow',
+  风暴编织者: 'Stormweaver', 塑时术师: 'Chronomancer', 时空法师: 'Chronomancer',
+  瓦拉煞的门徒: 'Disciple of Varashta', 瓦拉什塔门徒: 'Disciple of Varashta',
+  武圣: 'Martial Artist', 武术家: 'Martial Artist', 祈求者: 'Invoker',
+  夏乌拉追随者: 'Acolyte of Chayula', 夏乌拉侍僧: 'Acolyte of Chayula',
+  锐眼: 'Deadeye', 追猎者: 'Pathfinder', 泰坦: 'Titan', 战争使者: 'Warbringer',
+  奇塔弗匠师: 'Smith of Kitava', 奇塔弗铁匠: 'Smith of Kitava', 战术家: 'Tactician',
+  猎巫人: 'Witchhunter', 古灵使徒斗士: 'Gemling Legionnaire', 宝石军团: 'Gemling Legionnaire', 宝石军团长: 'Gemling Legionnaire',
+  驱炎使: 'Infernalist', 炼狱师: 'Infernalist', 命源法师: 'Blood Mage', 血法师: 'Blood Mage',
+  巫妖: 'Lich', 深渊巫妖: 'Abyssal Lich', 亚马逊: 'Amazon', 灵魂行者: 'Spirit Walker',
+  仪祭师: 'Ritualist', 仪式师: 'Ritualist', 神谕者: 'Oracle', 萨满: 'Shaman',
+  武器大师: 'Master at Arms', 骑士: 'Knight', 刺客: 'Assassin', 潜行者: 'Infiltrator', 潜入者: 'Infiltrator',
+};
+
 const WEGAME_POE2_API_BASE = 'https://www.wegame.com.cn/api/v1/wegame.pallas.poe2.Profile';
 const WEGAME_SHARE_REGEX =
   /(?:https?:\/\/)?(?:www\.)?wegame\.com\.cn\/helper\/poe2\/?#\/share\/([A-Za-z0-9_%~.=+-]+)/i;
@@ -566,7 +584,7 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
 
   const role = bundle.roleInfo?.role;
   const rawClassName = cleanWeGameMarkup(role?.class_name);
-  const normClass = rawClassName.toLowerCase().replace(/[\s_-]+/g, '');
+  const normClass = (POE2_CLASS_ZH_ALIASES[toSimplifiedZh(rawClassName)] ?? rawClassName).toLowerCase().replace(/[\s_-]+/g, '');
 
   let classId = classes[0]!.id;
   let ascendancyId = '';
@@ -725,9 +743,15 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
   };
   // Common CN PoE 2 unique aliases (slot-scoped to prevent cross-slot collisions like Belt "夜临" vs Shield "Nightfall")
   const extraUniqueAliases: Array<{ zh: string; bucket: string; nameEn: string; baseEn: string }> = [
+    { zh: '禁域面容', bucket: 'Helmet', nameEn: 'Sandstorm Visage', baseEn: 'Chain Tiara' },
+    { zh: '沙瀑面纱', bucket: 'Helmet', nameEn: 'Sandstorm Visage', baseEn: 'Chain Tiara' },
+    { zh: '荆棘凝视', bucket: 'Helmet', nameEn: 'Forbidden Gaze', baseEn: 'Chain Tiara' },
+    { zh: '禁忌凝视', bucket: 'Helmet', nameEn: 'Forbidden Gaze', baseEn: 'Chain Tiara' },
+    { zh: '指引之掌', bucket: 'Weapon', nameEn: 'Guiding Palm', baseEn: 'Shrine Sceptre' },
+    { zh: '引导之掌', bucket: 'Weapon', nameEn: 'Guiding Palm', baseEn: 'Shrine Sceptre' },
     { zh: '无生之辱', bucket: 'Body Armour', nameEn: 'Morior Invictus', baseEn: 'Grand Regalia' },
     { zh: '卡兰德之触', bucket: 'Ring', nameEn: "Kalandra's Touch", baseEn: 'Ring' },
-    { zh: '埃斯特拉的道路', bucket: 'Ring', nameEn: "Estra's Path", baseEn: 'Ring' },
+    { zh: '埃斯特拉的道路', bucket: 'Ring', nameEn: "Eshtera's Path", baseEn: 'Ring' },
     { zh: '元素之章', bucket: 'Ring', nameEn: 'The Taming', baseEn: 'Prismatic Ring' },
     { zh: '库勒马克之握', bucket: 'Ring', nameEn: 'Grip of Kulemak', baseEn: 'Abyssal Signet' },
     { zh: '法师之血', bucket: 'Belt', nameEn: 'Mageblood', baseEn: 'Utility Belt' },
@@ -738,7 +762,8 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
     { zh: '阿兹里的蔑视', bucket: 'Helmet', nameEn: "Atziri's Disdain", baseEn: 'Gold Circlet' },
     { zh: '收缩指令', bucket: 'Helmet', nameEn: 'Constricting Command', baseEn: 'Viper Cap' },
     { zh: '祭礼之雨', bucket: 'Helmet', nameEn: 'The Bringer of Rain', baseEn: 'Decorated Helm' },
-    { zh: '谜容', bucket: 'Helmet', nameEn: 'Mask of the Sanguimancer', baseEn: 'Tribal Mask' },
+    { zh: '谜容', bucket: 'Helmet', nameEn: 'Mask of the Sanguimancer', baseEn: 'Face Mask' },
+    { zh: '血咒师面罩', bucket: 'Helmet', nameEn: 'Mask of the Sanguimancer', baseEn: 'Face Mask' },
     { zh: '均衡之符', bucket: 'Amulet', nameEn: 'Astramentis', baseEn: 'Stellar Amulet' },
     { zh: '烈火繁花', bucket: 'Amulet', nameEn: 'Fireflower', baseEn: 'Solar Amulet' },
     { zh: '马雷格罗的玫红手套', bucket: 'Gloves', nameEn: "Maligaro's Virtuosity", baseEn: 'Fine Bracers' },
@@ -812,7 +837,8 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
     if (!slot) continue;
 
     const matchedUnique =
-      rarity === 'UNIQUE' ? uniqueZhBySlot.get(`${rawNameZh}::${slotToUniqueBucket(slot)}`) : undefined;
+      rarity === 'UNIQUE' ? uniqueZhBySlot.get(`${rawNameZh}::${slotToUniqueBucket(slot)}`)
+        ?? uniqueZhBySlot.get(`${toSimplifiedZh(rawNameZh)}::${slotToUniqueBucket(slot)}`) : undefined;
     const canonicalBase =
       matchedUnique?.baseEn ??
       resolveCanonicalBaseZh(rawBaseZh) ??
@@ -974,6 +1000,7 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
     不朽恨意: 'Undying Hate',
     抗击黑暗: 'Against the Darkness',
     血肉熔炉: 'Flesh Crucible',
+    血肉玄炉: 'Flesh Crucible',
     深井之心: 'Heart of the Well',
     抗衡黑暗: 'Against the Darkness',
     妄想症: 'Megalomaniac',

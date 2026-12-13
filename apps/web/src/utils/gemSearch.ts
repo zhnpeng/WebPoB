@@ -28,16 +28,16 @@ interface ClassDefinition {
 
 const CLASS_DEFINITIONS: Record<GameId, ClassDefinition[]> = {
   poe2: [
-    { id: 'Sorceress', name: ['魔巫', 'Sorceress', '魔巫'], archetype: ['元素', 'Elemental', '元素'], colors: ['blue'], aliases: '风暴编织者 風暴編織者 时空术士 時空術士 stormweaver chronomancer' },
-    { id: 'Witch', name: ['女巫', 'Witch', '女巫'], archetype: ['秘术', 'Occult', '秘術'], colors: ['blue'], aliases: '狱术师 獄術師 血法师 血法師 巫妖 infernalist bloodmage lich' },
-    { id: 'Druid', name: ['德鲁伊', 'Druid', '德魯伊'], archetype: ['原始', 'Primal', '原始'], colors: ['red', 'blue'], aliases: '萨满 薩滿 变形 變形 护符 護符 shaman shapeshift talisman' },
-    { id: 'Warrior', name: ['战士', 'Warrior', '戰士'], archetype: ['重锤', 'Mace', '重錘'], colors: ['red'], aliases: '泰坦 战争使者 戰爭使者 古铁匠 古鐵匠 单手锤 單手錘 双手锤 雙手錘 盾牌 titan warbringer smithofkitava shield' },
+    { id: 'Sorceress', name: ['魔巫', 'Sorceress', '魔巫'], archetype: ['元素', 'Elemental', '元素'], colors: ['blue'], aliases: '风暴编织者 風暴編織者 时空术士 時空術士 stormweaver chronomancer 塑时术师 瓦拉煞的门徒 时空法师 瓦拉什塔门徒' },
+    { id: 'Witch', name: ['女巫', 'Witch', '女巫'], archetype: ['秘术', 'Occult', '秘術'], colors: ['blue'], aliases: '狱术师 獄術師 血法师 血法師 巫妖 infernalist bloodmage lich 驱炎使 命源法师 深渊巫妖 炼狱师' },
+    { id: 'Druid', name: ['德鲁伊', 'Druid', '德魯伊'], archetype: ['原始', 'Primal', '原始'], colors: ['red', 'blue'], aliases: '萨满 薩滿 变形 變形 护符 護符 shaman shapeshift talisman 神谕者' },
+    { id: 'Warrior', name: ['战士', 'Warrior', '戰士'], archetype: ['重锤', 'Mace', '重錘'], colors: ['red'], aliases: '泰坦 战争使者 戰爭使者 古铁匠 古鐵匠 单手锤 單手錘 双手锤 雙手錘 盾牌 titan warbringer smithofkitava shield 奇塔弗匠师 奇塔弗铁匠' },
     { id: 'Duelist', name: ['决斗者', 'Duelist', '決鬥者'], archetype: ['剑术', 'Sword', '劍術'], colors: ['red', 'green'], aliases: '剑 劍 单手剑 單手劍 双手剑 雙手劍 骑士 騎士 角斗士 鬥士 武器大师 武器大師 盾牌 sword gladiator paladin masteratarms warband' },
-    { id: 'Monk', name: ['武僧', 'Monk', '武僧'], archetype: ['细杖', 'Quarterstaff', '細杖'], colors: ['green', 'blue'], aliases: '祈求者 夏乌拉 夏烏拉 节杖 節杖 掌法 空手 invoker chayula unarmed' },
-    { id: 'Shadow', name: ['暗影', 'Shadow', '暗影'], archetype: ['匕首/陷阱', 'Dagger & Trap', '匕首/陷阱'], colors: ['green', 'blue'], aliases: '刺客 匕首 陷阱 诡计 詭計 欺诈师 詐欺師 破坏者 破壞者 毒素 毒药 毒藥 assassin trickster saboteur dagger trap' },
+    { id: 'Monk', name: ['行者', 'Monk', '武僧'], archetype: ['细杖', 'Quarterstaff', '細杖'], colors: ['green', 'blue'], aliases: '祈求者 夏乌拉 夏烏拉 节杖 節杖 掌法 空手 invoker chayula unarmed 武圣 夏乌拉追随者 武僧 武术家 夏乌拉侍僧' },
+    { id: 'Shadow', name: ['暗影', 'Shadow', '暗影'], archetype: ['匕首/陷阱', 'Dagger & Trap', '匕首/陷阱'], colors: ['green', 'blue'], aliases: '刺客 匕首 陷阱 诡计 詭計 欺诈师 詐欺師 破坏者 破壞者 毒素 毒药 毒藥 assassin trickster saboteur dagger trap 潜行者 暗影刺客 潜入者' },
     { id: 'Ranger', name: ['游侠', 'Ranger', '遊俠'], archetype: ['弓箭', 'Bow', '弓箭'], colors: ['green'], aliases: '锐眼 銳眼 追猎者 追獵者 deadeye pathfinder' },
-    { id: 'Mercenary', name: ['佣兵', 'Mercenary', '傭兵'], archetype: ['十字弓', 'Crossbow', '十字弓'], colors: ['red', 'green'], aliases: '猎巫人 獵巫人 古灵使徒 古靈使徒 战术家 戰術家 弩 榴弹 榴彈 弹药 彈藥 战旗 戰旗 witchhunter gemling tactician grenade ammunition banner' },
-    { id: 'Huntress', name: ['女猎手', 'Huntress', '女獵手'], archetype: ['长矛', 'Spear', '長矛'], colors: ['green'], aliases: '亚马逊 亞馬遜 仪祭师 儀祭師 枪矛 槍矛 amazon ritualist' },
+    { id: 'Mercenary', name: ['佣兵', 'Mercenary', '傭兵'], archetype: ['十字弓', 'Crossbow', '十字弓'], colors: ['red', 'green'], aliases: '猎巫人 獵巫人 古灵使徒 古靈使徒 战术家 戰術家 弩 榴弹 榴彈 弹药 彈藥 战旗 戰旗 witchhunter gemling tactician grenade ammunition banner 古灵使徒斗士 宝石军团' },
+    { id: 'Huntress', name: ['女猎手', 'Huntress', '女獵手'], archetype: ['长矛', 'Spear', '長矛'], colors: ['green'], aliases: '亚马逊 亞馬遜 仪祭师 儀祭師 枪矛 槍矛 amazon ritualist 灵魂行者 仪式师' },
   ],
   poe1: [
     { id: 'Marauder', name: ['野蛮人', 'Marauder', '野蠻人'], archetype: ['力', 'Str', '力'], colors: ['red'], aliases: '暴徒 酋长 酋長 勇士 berserker chieftain juggernaut' },

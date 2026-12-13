@@ -45,6 +45,7 @@ import {
 } from './manifestResolver.js';
 import { registerLocaleOverlay, type LocaleOverlayPack } from './localeOverlay.js';
 import { POE1_GEMS, POE2_GEMS } from './gems.js';
+import { POE2_RUNE_ZH_CN_NAMES } from './poe2RunesZh.js';
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DATA_DIR = path.resolve(currentDir, '../../../apps/web/public/data');
@@ -1018,5 +1019,100 @@ describe('Official Tencent CN unpacked skill names regression', () => {
     expect(curatedById.get('poe2_rapidattackssupport')).toBe('快速攻击 I');
     expect(curatedById.get('poe2_elementalarmamentsupport')).toBe('元素军械 I');
     expect(curatedById.get('poe2_sup_supercritical')).toBe('特化暴击');
+  });
+
+  it('locks official Tencent CN unpacked PoE 2 passives, classes, bases, runes, and uniques', () => {
+    const classesPayload = readJson<{
+      classes: Array<{ id: string; name: { en: string; zh: string }; ascendancies: Array<{ id: string; name: { en: string; zh: string } }> }>;
+    }>(path.join(PUBLIC_DATA_DIR, 'poe2-classes.json'));
+    const classByEn = new Map(classesPayload.classes.map((c) => [c.name.en, c.name.zh]));
+    const ascByEn = new Map(classesPayload.classes.flatMap((c) => c.ascendancies.map((a) => [a.name.en, a.name.zh])));
+    expect(classByEn.get('Monk')).toBe('行者');
+    expect(classByEn.get('Shadow')).toBe('暗影');
+    for (const [en, zh] of [
+      ['Chronomancer', '塑时术师'],
+      ['Disciple of Varashta', '瓦拉煞的门徒'],
+      ['Martial Artist', '武圣'],
+      ['Acolyte of Chayula', '夏乌拉追随者'],
+      ['Smith of Kitava', '奇塔弗匠师'],
+      ['Gemling Legionnaire', '古灵使徒斗士'],
+      ['Infernalist', '驱炎使'],
+      ['Blood Mage', '命源法师'],
+      ['Ritualist', '仪祭师'],
+      ['Infiltrator', '潜行者'],
+    ] as const) {
+      expect(ascByEn.get(en), `poe2 asc ${en}`).toBe(zh);
+    }
+
+    const tree10 = readJson<CompactTreePayload>(path.join(PUBLIC_DATA_DIR, 'poe2-tree-1_0.json'));
+    const nodeById = new Map(tree10.nodes.map((n) => [n.id, n]));
+    for (const [id, en, zh] of [
+      [52, "Zealot's Oath", '狂热誓言'],
+      [33369, 'Vaal Pact', '瓦尔冥约'],
+      [33420, 'Trarthan Ingenuity', '特拉特斯匠心'],
+      [55208, 'Arcane Archery', '奥法箭术'],
+      [59451, 'Withering Disintegration', '枯萎崩解'],
+      [52121, 'Lead the Crusade', '统御圣战'],
+      [39210, 'Honourbound', '荣誉誓约'],
+      [635, 'Lessons in War', '战争之课'],
+      [37, 'Maraketh Artefacts', '马拉克斯神器'],
+    ] as const) {
+      expect(nodeById.get(id)?.en, `node ${id} en`).toBe(en);
+      expect(nodeById.get(id)?.zh, `node ${id} zh`).toBe(zh);
+    }
+    expect(tree10.nodes.filter((n) => n.zh && /\[[^\]]*\|[^\]]*\]/.test(n.zh))).toEqual([]);
+
+    const basesPayload = readJson<{ bases: Record<string, { zh?: string }> }>(path.join(PUBLIC_DATA_DIR, 'poe2-bases.json'));
+    for (const [en, zh] of [
+      ['Aegis Buckler', '神佑轻盾'],
+      ['Attuned Focus', '协调法器'],
+      ['Brigand Mace', '强盗之锤'],
+      ['Cursed Blade', '诅咒之刃'],
+      ['Hexed Blade', '巫蛊之刃'],
+      ['Adorned Coat', '华丽外套'],
+      ["Scholar's Raiment", '学者法衣'],
+      ['Plumed Cap', '羽饰便帽'],
+      ['Plumed Focus', '彩羽法器'],
+      ['Garment', '华服装束'],
+    ] as const) {
+      expect(basesPayload.bases[en]?.zh, `poe2 base ${en}`).toBe(zh);
+    }
+    expect(Object.values(basesPayload.bases).filter((b) => b.zh && /\[[^\]]*\|[^\]]*\]/.test(b.zh))).toEqual([]);
+
+    for (const [en, zh] of [
+      ['Adept Rune', '行家符文'],
+      ["Atziri's Soul Core of Alacrity", '阿兹里的敏捷灵核'],
+      ['Ancient Rune of Animosity', '憎恨之远古符文'],
+      ['Legacy of Ashrend', '拂烬之遗产'],
+      ['Legacy of Mjolner', '沉默之雷之遗产'],
+    ] as const) {
+      expect(POE2_RUNE_ZH_CN_NAMES[en], `poe2 rune ${en}`).toBe(zh);
+    }
+
+    const uniquesPayload = readJson<{ uniques: Array<{ en: string; zh?: string; b: string; bz?: string }> }>(
+      path.join(PUBLIC_DATA_DIR, 'poe2-uniques.json'),
+    );
+    const uniqueByEn = new Map(uniquesPayload.uniques.map((u) => [u.en, u]));
+    for (const [en, zh, bz] of [
+      ['Forbidden Gaze', '荆棘凝视', undefined],
+      ['Sandstorm Visage', '禁域面容', undefined],
+      ['Guiding Palm', '指引之掌', undefined],
+      ['Flesh Crucible', '血肉玄炉', undefined],
+      ['Heart of the Well', '泉井之心', undefined],
+      ['Skin of the Loyal', undefined, '华服装束'],
+      ['Nebuloch', undefined, '强盗之锤'],
+      ['The Wailing Wall', undefined, '塑像塔盾'],
+      ['Prism Guardian', undefined, '宗室纹章盾'],
+    ] as const) {
+      const entry = uniqueByEn.get(en);
+      expect(entry, `poe2 unique ${en}`).toBeDefined();
+      if (zh) expect(entry?.zh, `poe2 unique zh ${en}`).toBe(zh);
+      if (bz) expect(entry?.bz, `poe2 unique bz ${en}`).toBe(bz);
+    }
+    expect(
+      uniquesPayload.uniques.find((u) => u.en === 'Grand Spectrum' && u.b === 'Emerald')?.bz,
+      'poe2 unique bz Grand Spectrum (Emerald)',
+    ).toBe('翡翠');
+    expect(uniquesPayload.uniques.filter((u) => u.zh && /\[[^\]]*\|[^\]]*\]/.test(u.zh))).toEqual([]);
   });
 });

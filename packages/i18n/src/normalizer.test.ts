@@ -10,6 +10,70 @@ import {
 } from './normalizer.js';
 import { toSimplifiedZh, toTraditionalZh } from './traditional.js';
 
+const officialPassiveNames = [
+  ['Trarthan Ingenuity', '特拉特斯匠心', '塔萨奇巧'],
+  ['Arcane Archery', '奥法箭术', '奥术箭术'],
+  ['Withering Disintegration', '枯萎崩解', '凋零崩解'],
+  ["Zealot's Oath", '狂热誓言', '狂热者誓言'],
+  ['Vaal Pact', '瓦尔冥约', '瓦尔契约'],
+  ['Crushing Fear', '碾碎恐惧', '恐惧碾压'],
+  ["Kelari's Judgement", '凯拉里之审判', '凯拉莉的审判'],
+  ['Pyromantic Pact', '纵火之契', '火卜契约'],
+  ["Ruzhan's Gambit", '鲁詹之布局', '鲁赞的奇计'],
+] as const;
+
+describe('PoE 2 Tencent CN nouns and legacy clipboard aliases', () => {
+  it.each(officialPassiveNames)('localizes %s officially and imports both CN spellings', (en, cn, legacy) => {
+    expect(localizeStatLine(`Allocates ${en}`, 'zh-CN', 'poe2')).toBe(`配置 ${cn}`);
+    for (const alias of [cn, legacy]) {
+      for (const prefix of ['配置 ', '分配 ', '已配置 ', '涂油：']) {
+        expect(normalizeStatLineToEn(prefix + alias, 'poe2')).toBe(`Allocates ${en}`);
+      }
+    }
+    const fromNothing = `Passives in radius of ${en} can be Allocated without being connected to your tree`;
+    // Only keystones may be referenced by From Nothing or occur as bare modifiers.
+    if (officialPassiveNames.slice(0, 5).some(([name]) => name === en)) {
+      expect(localizeStatLine(en, 'zh-CN', 'poe2')).toBe(cn);
+      expect(localizeStatLine(fromNothing, 'zh-CN', 'poe2')).toBe(`${cn}范围内的天赋无需连接天赋树即可配置`);
+      for (const alias of [cn, legacy]) {
+        expect(normalizeStatLineToEn(alias, 'poe2')).toBe(en);
+        expect(normalizeStatLineToEn(`${alias}范围内的天赋无需连接天赋树即可配置`, 'poe2')).toBe(fromNothing);
+      }
+    }
+    expect(localizeStatLine(`Allocates ${en}`, 'zh-CN', 'poe1')).toBe(`配置 ${legacy}`);
+  });
+
+  it.each([
+    ['Monk', '行者', '武僧'], ['Shadow', '暗影', '暗影刺客'],
+    ['Chronomancer', '塑时术师', '时空法师'], ['Disciple of Varashta', '瓦拉煞的门徒', '瓦拉什塔门徒'],
+    ['Martial Artist', '武圣', '武术家'], ['Acolyte of Chayula', '夏乌拉追随者', '夏乌拉侍僧'],
+    ['Smith of Kitava', '奇塔弗匠师', '奇塔弗铁匠'], ['Gemling Legionnaire', '古灵使徒斗士', '宝石军团'],
+    ['Infernalist', '驱炎使', '炼狱师'], ['Blood Mage', '命源法师', '血法师'],
+    ['Ritualist', '仪祭师', '仪式师'], ['Infiltrator', '潜行者', '潜行者'],
+    ['Flesh Crucible', '血肉玄炉', '血肉熔炉'], ['Heart of the Well', '泉井之心', '深井之心'],
+    ['From Nothing', '无根之源', '无根之源'], ['Megalomaniac', '妄想症', '妄想症'],
+    ['Controlled Metamorphosis', '可控变形', '可控变形'], ['Prism of Belief', '信念的棱镜', '信念的棱镜'],
+    ['Sandstorm Visage', '禁域面容', '禁域面容'], ['Forbidden Gaze', '荆棘凝视', '荆棘凝视'],
+    ['Guiding Palm', '指引之掌', '指引之掌'],
+  ])('uses official %s only in the PoE 2 CN namespace', (en, cn, legacy) => {
+    expect(localizeStatLine(en!, 'zh-CN', 'poe2')).toBe(cn);
+    for (const alias of [cn, legacy]) expect(normalizeStatLineToEn(alias!, 'poe2')).toBe(en);
+    expect(localizeStatLine(en!, 'zh-CN', 'poe1')).toBe(en);
+    expect(localizeStatLine(en!, 'zh-TW', 'poe2')).toBe(en);
+  });
+
+  it('uses official class requirements and starting points while importing old class names', () => {
+    for (const [en, cn, legacy] of [['Monk', '行者', '武僧'], ['Shadow', '暗影', '暗影刺客']]) {
+      expect(localizeStatLine(`Requires Class ${en}`, 'zh-CN', 'poe2')).toBe(`限定${cn}职业`);
+      for (const alias of [cn, legacy]) expect(normalizeStatLineToEn(`限定${alias}职业`, 'poe2')).toBe(`Requires Class ${en}`);
+      for (const wording of ['Passives', 'Passive Skills']) {
+        expect(localizeStatLine(`Can Allocate ${wording} from the ${en}'s starting point`, 'zh-CN', 'poe2'))
+          .toBe(`可以从${cn}的起点配置天赋${wording === 'Passive Skills' ? '技能' : ''}`);
+      }
+    }
+  });
+});
+
 describe('PoE 2 1.0 rune and keystone localization', () => {
   const names = [
     'Ancient Rune of Extraction', 'Ancient Rune of Blades', 'Ancient Rune of Mechanism', 'Rune of Liberation',
@@ -46,8 +110,8 @@ describe('PoE 2 1.0 rune and keystone localization', () => {
 
   it.each([
     ['Embrace the Night', '拥抱黑夜', '擁抱黑夜'], ['Indomitable Will', '不屈意志', '不屈意志'],
-    ['Emergency Aid', '紧急救护', '緊急救護'], ['Trarthan Ingenuity', '塔萨奇巧', '塔薩奇巧'],
-    ['Arcane Archery', '奥术箭术', '奧術箭術'], ['Withering Disintegration', '凋零崩解', '凋零崩解'],
+    ['Emergency Aid', '紧急救护', '緊急救護'], ['Trarthan Ingenuity', '特拉特斯匠心', '塔薩奇巧'],
+    ['Arcane Archery', '奥法箭术', '奧術箭術'], ['Withering Disintegration', '枯萎崩解', '凋零崩解'],
   ])('round trips the 1.0 keystone %s', (en, cn, tw) => {
     for (const [locale, name] of [['zh-CN', cn], ['zh-TW', tw]] as const) {
       const localized = localizeStatLine(`Allocates ${en}`, locale);
@@ -235,7 +299,7 @@ describe('alternate class start trilingual parity', () => {
     ['Templar', '圣堂武僧', '聖堂僧侶'], ['Shadow', '暗影', '暗影刺客'],
     ['Witch', '女巫', '女巫'], ['Marauder', '野蛮人', '野蠻人'],
     ['Duelist', '决斗者', '決鬥者'], ['Huntress', '女猎手', '女獵手'],
-    ['Monk', '武僧', '武僧'], ['Druid', '德鲁伊', '德魯伊'], ['Scion', '贵族', '貴族'],
+    ['Monk', '行者', '武僧'], ['Druid', '德鲁伊', '德魯伊'], ['Scion', '贵族', '貴族'],
   ] as const;
 
   it.each(classes)('localizes both English wordings for %s without English leaks', (name, cn, tw) => {
@@ -263,7 +327,7 @@ describe('alternate class start trilingual parity', () => {
     ['Sorceress', '魔巫'], ['Sorceress', '女术者'], ['Sorceress', '女術者'],
     ['Templar', '圣堂武僧'], ['Templar', '圣堂僧侣'], ['Templar', '聖堂僧侶'],
     ['Shadow', '暗影'], ['Shadow', '暗影刺客'], ['Huntress', '女猎手'], ['Huntress', '女獵手'],
-    ['Monk', '武僧'], ['Druid', '德鲁伊'], ['Druid', '德魯伊'],
+    ['Monk', '行者'], ['Monk', '武僧'], ['Druid', '德鲁伊'], ['Druid', '德魯伊'],
     ['Witch', '女巫'], ['Marauder', '野蛮人'], ['Marauder', '野蠻人'],
     ['Duelist', '决斗者'], ['Duelist', '決鬥者'],
   ])('normalizes %s alias %s across client endings', (name, alias) => {
@@ -721,7 +785,7 @@ describe('PoE 2 1.0 skill, notable, and class-option localization', () => {
   });
 
   it.each([
-    ['Crushing Fear', '恐惧碾压', '恐懼碾壓'],
+    ['Crushing Fear', '碾碎恐惧', '恐懼碾壓'],
     ['Repulsion', '反斥', '排斥'],
     ['Bastion of Light', '光明堡垒', '光明堡壘'],
     ['Apocalypse', '天启', '天啟'],
@@ -741,7 +805,7 @@ describe('PoE 2 1.0 skill, notable, and class-option localization', () => {
     expect(overlaps).toHaveLength(27);
     for (const node of overlaps) {
       for (const locale of ['zh-CN', 'zh-TW'] as const) {
-        const name = locale === 'zh-CN' ? node.zh : overlay.treeOverlays['1_0'].nodes[node.id];
+        const name = locale === 'zh-CN' ? officialPassiveNames.find(([en]) => en === node.en)?.[1] ?? node.zh : overlay.treeOverlays['1_0'].nodes[node.id];
         const localized = localizeStatLine('Allocates ' + node.en, locale);
         expect(localized, node.en).toBe('配置 ' + name);
         expect(normalizeStatLineToEn(localized, 'poe2'), node.en).toBe('Allocates ' + node.en);

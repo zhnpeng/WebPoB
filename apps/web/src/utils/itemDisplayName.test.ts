@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Item } from '@webpob/core';
+import { filterPoe2LimitedJewels } from '../../../../packages/calc/src/poe2/jewelAndTreePoe2';
+import { poe2LimitedJewelKey } from './itemBuildTransition';
 import {
   registerBaseItems,
   registerLocaleOverlay,
@@ -142,6 +144,10 @@ describe('Unified trilingual item & base localization and official Trade URL bui
         { name: 'Against the Darkness', baseName: 'Time-Lost Diamond', cnName: '抗衡黑暗', cnBase: '失落的宝钻' },
         { name: 'From Nothing', baseName: 'Diamond', cnName: '无根之源', cnBase: '宝钻' },
         { name: 'Prism of Belief', baseName: 'Diamond', cnName: '信念的棱镜', cnBase: '宝钻' },
+        { name: 'Flesh Crucible', baseName: 'Diamond', cnName: '血肉玄炉', cnBase: '宝钻' },
+        { name: 'Heart of the Well', baseName: 'Diamond', cnName: '泉井之心', cnBase: '宝钻' },
+        { name: 'Forbidden Gaze', baseName: 'Chain Tiara', cnName: '荆棘凝视', cnBase: '锁链冠冕' },
+        { name: 'Sandstorm Visage', baseName: 'Chain Tiara', cnName: '禁域面容', cnBase: '锁链冠冕' },
       ];
 
       for (const sample of poe2Uniques) {
@@ -373,4 +379,16 @@ describe('Unified trilingual item & base localization and official Trade URL bui
       expect(svParsed.payload.query.type).toBe('Chain Tiara');
     });
   });
+});
+
+it.each([
+  ['Flesh Crucible', '血肉玄炉', '血肉熔炉', '血肉熔爐'],
+  ['Heart of the Well', '泉井之心', '深井之心'],
+])('enforces a single %s across official and legacy names in UI and calculation', (en, ...aliases) => {
+  const entries = [en!, ...aliases].map((name, index) => ({
+    nodeId: index + 1, jewel: makeItem({ name, baseName: 'Diamond', rarity: 'UNIQUE' }),
+  }));
+  for (const { jewel } of entries) expect(poe2LimitedJewelKey(jewel)).toBe(en);
+  expect(filterPoe2LimitedJewels(entries)).toEqual([entries[0]]);
+  expect(filterPoe2LimitedJewels(entries.slice(1))).toEqual([entries[1]]);
 });
