@@ -581,11 +581,31 @@ export function extractRawRuneNames(item: Item): string[] {
   return out;
 }
 
+/** Shield tags take precedence over names and defences, including Ward-only bases. */
+function resolveShieldRuneKey(
+  baseName: string,
+  craftTags: readonly string[] | undefined,
+  armour: { armour?: number; evasion?: number; energyShield?: number } | undefined,
+): string {
+  if (craftTags?.includes('dex_shield') || craftTags?.includes('buckler')) return 'buckler';
+  if (craftTags?.includes('str_dex_shield')) return 'targe';
+  if (craftTags?.includes('str_int_shield')) return 'crest shield';
+  if (craftTags?.includes('str_shield')) return 'tower shield';
+  if (/\bbuckler\b/i.test(baseName)) return 'buckler';
+  if (/\btarge\b/i.test(baseName)) return 'targe';
+  if (/\bcrest\s+shield\b/i.test(baseName)) return 'crest shield';
+  if (/\btower\s+shield\b/i.test(baseName)) return 'tower shield';
+  if (armour?.evasion && !armour.armour && !armour.energyShield) return 'buckler';
+  if (armour?.armour && armour.evasion) return 'targe';
+  if (armour?.armour && armour.energyShield) return 'crest shield';
+  return 'tower shield';
+}
+
 function extractImpersonatedRuneSlotKey(item: Item): string | null {
   for (const raw of [...item.implicits, ...item.explicits]) {
     const line = stripPobTags(raw);
     const m = line.match(
-      /gains bonuses from Socketed Items as though it (?:was|were) (?:a |an )?(Body Armour|Helmet|Gloves|Boots|Shield|Buckler|Focus|Wand|Staff|Sceptre|Bow|Crossbow|Quarterstaff|Spear|Talisman|Flail|One Hand Mace|Two Hand Mace|Martial Weapon|Weapon)\b/i,
+      /gains bonuses from Socketed Items as though it (?:was|were) (?:a |an )?(Body Armour|Helmet|Gloves|Boots|Tower Shield|Crest Shield|Shield|Buckler|Targe|Focus|Wand|Staff|Sceptre|Bow|Crossbow|Quarterstaff|Spear|Talisman|Flail|One Hand Mace|Two Hand Mace|Martial Weapon|Weapon)\b/i,
     );
     if (m) {
       return m[1]!.trim().toLowerCase();
@@ -633,7 +653,7 @@ export function classifyPoe2RuneSlotCategory(
 
   const base = item.baseName.trim();
   if (isOffHandWeaponSlot(slot)) {
-    if (item.armourStats || /\b(?:shield|buckler|focus|quiver)\b/i.test(base)) {
+    if (item.armourStats || /\b(?:shield|buckler|targe|focus|quiver)\b/i.test(base)) {
       return 'armour';
     }
   }
@@ -672,7 +692,7 @@ export function classifyPoe2RuneSlotCategory(
 
   if (
     item.armourStats ||
-    /\b(?:helmet|circlet|crown|tiara|helm|mask|hood|cap|robe|garb|plate|regalia|vestment|vest|coat|tunic|brigandine|doublet|jacket|cuirass|mantle|raiment|gloves|gauntlets|mitts|bracers|wraps|boots|greaves|sandals|shoes|slippers|sabatons|leggings|shield|buckler|focus)\b/i.test(
+    /\b(?:helmet|circlet|crown|tiara|helm|mask|hood|cap|robe|garb|plate|regalia|vestment|vest|coat|tunic|brigandine|doublet|jacket|cuirass|mantle|raiment|gloves|gauntlets|mitts|bracers|wraps|boots|greaves|sandals|shoes|slippers|sabatons|leggings|shield|buckler|targe|focus)\b/i.test(
       base,
     )
   ) {
@@ -777,18 +797,19 @@ function resolveDatasetRuneCandidateKeys(
 ): string[] {
   const keys: string[] = [];
   const baseLower = item.baseName.trim().toLowerCase();
-  const weapon = item.weaponStats ?? getBaseItemStats(item.baseName, 0, 'poe2')?.weapon;
+  const catalogBase = getBaseItemStats(item.baseName, 0, 'poe2');
+  const weapon = item.weaponStats ?? catalogBase?.weapon;
   const wt = weapon?.weaponType;
   const twoHanded = Boolean(weapon?.twoHanded);
 
   const impersonated = extractImpersonatedRuneSlotKey(item);
   if (impersonated) {
     if (impersonated === 'martial weapon') {
-      keys.push('weapon', 'martial weapon wand or staff');
-    } else if (impersonated === 'buckler') {
-      keys.push('buckler or targe', 'buckler', 'shield');
+      keys.push('weapon');
+    } else if (['shield', 'buckler', 'targe', 'crest shield', 'tower shield'].includes(impersonated)) {
+      keys.push(resolveShieldRuneKey(impersonated, undefined, undefined), 'shield');
     } else if (impersonated === 'wand' || impersonated === 'staff') {
-      keys.push(impersonated, 'caster', 'martial weapon wand or staff');
+      keys.push(impersonated, 'caster');
     } else if (impersonated === 'sceptre') {
       keys.push('sceptre', 'caster');
     } else {
@@ -804,43 +825,44 @@ function resolveDatasetRuneCandidateKeys(
   else if (slot === 'Boots') keys.push('boots');
   else if (isOffHandWeaponSlot(slot)) {
     if (/\bfocus\b/.test(baseLower)) keys.push('focus');
-    else if (/\b(?:buckler|targe)\b/.test(baseLower) || /\btarge\b/i.test(item.baseName)) keys.push('buckler or targe', 'buckler', 'shield');
-    else if (item.armourStats || /\bshield\b/.test(baseLower)) keys.push('non-parrying shields', 'shield');
+    else if (item.armourStats || catalogBase?.armour || /\b(?:shield|buckler|targe)\b/.test(baseLower)) {
+      keys.push(resolveShieldRuneKey(item.baseName, catalogBase?.craftTags, item.armourStats ?? catalogBase?.armour), 'shield');
+    }
   }
 
   if (/\bsceptre\b/.test(baseLower) || slotCategory === 'sceptre') {
     keys.push('sceptre', 'caster');
   } else if (wt === 'Wand' || /\b(?:wand|runic fork)\b/.test(baseLower)) {
-    keys.push('wand', 'caster', 'martial weapon wand or staff');
+    keys.push('wand', 'caster');
   } else if (
     (wt === 'Staff' || /\bstaff\b|\bstaves\b/.test(baseLower)) &&
     !/quarterstaff/.test(baseLower)
   ) {
-    keys.push('staff', 'caster', 'martial weapon wand or staff');
+    keys.push('staff', 'caster');
   } else if (wt === 'Quarterstaff' || /quarterstaff|warstaff/.test(baseLower)) {
-    keys.push('quarterstaff', 'weapon', 'martial weapon wand or staff');
+    keys.push('quarterstaff', 'weapon');
   } else if (wt === 'Bow' || /\bbow\b/.test(baseLower)) {
-    keys.push('bow', 'weapon', 'martial weapon wand or staff');
+    keys.push('bow', 'weapon');
   } else if (wt === 'Crossbow' || /crossbow/.test(baseLower)) {
-    keys.push('crossbow', 'weapon', 'martial weapon wand or staff');
+    keys.push('crossbow', 'weapon');
   } else if (wt === 'Sword' && !/\bspear\b/.test(baseLower)) {
-    keys.push(twoHanded ? 'two hand sword' : 'one hand sword', 'sword', 'weapon', 'martial weapon wand or staff');
+    keys.push(twoHanded ? 'two hand sword' : 'one hand sword', 'sword', 'weapon');
   } else if (wt === 'Dagger') {
-    keys.push('dagger', 'weapon', 'martial weapon wand or staff');
+    keys.push('dagger', 'weapon');
   } else if (wt === 'Trap') {
-    keys.push('trap', 'weapon', 'martial weapon wand or staff');
+    keys.push('trap', 'weapon');
   } else if (wt === 'Spear' || /\bspear\b/.test(baseLower)) {
-    keys.push('spear', 'weapon', 'martial weapon wand or staff');
+    keys.push('spear', 'weapon');
   } else if (/\btalisman\b/.test(baseLower)) {
-    keys.push('talisman', 'weapon', 'martial weapon wand or staff');
+    keys.push('talisman', 'weapon');
   } else if (/\bflail\b/.test(baseLower)) {
-    keys.push('flail', 'weapon', 'martial weapon wand or staff');
+    keys.push('flail', 'weapon');
   } else if (wt === 'Mace' || /\bmace\b|\bhammer\b|\bmaul\b|\bclub\b/.test(baseLower)) {
-    keys.push(twoHanded ? 'two hand mace' : 'one hand mace', 'weapon', 'martial weapon wand or staff');
+    keys.push(twoHanded ? 'two hand mace' : 'one hand mace', 'weapon');
   } else if (slotCategory === 'caster') {
-    keys.push('wand', 'caster', 'staff', 'martial weapon wand or staff', 'weapon');
+    keys.push('wand', 'caster', 'staff', 'weapon');
   } else if (slotCategory === 'weapon') {
-    keys.push('weapon', 'martial weapon wand or staff');
+    keys.push('weapon');
   }
 
   if (!keys.includes(slotCategory)) {
@@ -1044,13 +1066,8 @@ export function evaluatePoe2UnbakedSocketedRunes(
       const lowerName = rawRuneName.trim().toLowerCase();
       const dsEntry = !options?.runesLookup ? dsMap?.get(lowerName) : undefined;
       if (dsEntry) {
-        const skipCompositeSlotKey = Boolean(
-          !(item as Item & { __poe2RunesRefreshed?: boolean }).__poe2RunesRefreshed &&
-          item.rawText && /^\s*Unique ID\s*:/im.test(item.rawText) && !/\{rune\}/i.test(item.rawText),
-        );
         let sub: DatasetRuneSubEntry | undefined;
         for (const k of candidateKeys) {
-          if (skipCompositeSlotKey && k === 'martial weapon wand or staff') continue;
           if (dsEntry.slots[k]) {
             sub = dsEntry.slots[k];
             break;

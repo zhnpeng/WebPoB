@@ -4,7 +4,7 @@ import { importBuildFromCode } from '@webpob/codec';
 import { registerBaseItems, registerUniques, resolvePoe2RenamedBaseName, type CompactBaseItemsPayload, type CompactUniquesPayload } from '@webpob/data';
 import { toTraditionalZh } from '@webpob/i18n';
 import type { Item, Poe2RunesDataset } from '@webpob/core';
-import { resolvePoe2RuneEffectForItem } from './poe2/poe2RuneEditor';
+import { resolvePoe2RuneCandidateKeys, resolvePoe2RuneEffectForItem } from './poe2/poe2RuneEditor';
 import { foldItemIconKey, getCachedItemIconCatalog, getItemIconSheetStatus, inferItemSilhouetteCategory, loadItemIconCatalog, markItemIconSheetErrorForTests, preloadItemIconSheet, resetItemIconCatalogCacheForTests, resolveItemIcon, resolveRuneIcon, setItemIconCatalogForTests, subscribeItemIconSheet, type ItemIconCatalog } from './itemIcons';
 
 const readData = <T,>(file: string): T => JSON.parse(readFileSync(new URL(`../../public/data/${file}`, import.meta.url), 'utf8'));
@@ -19,10 +19,24 @@ beforeAll(() => {
 afterEach(() => { resetItemIconCatalogCacheForTests(); vi.unstubAllGlobals(); });
 
 describe('real item atlas coverage', () => {
+  it('preserves all Ward-only shield subtypes from their catalog tags', () => {
+    const bases = readData<CompactBaseItemsPayload>('poe2-bases.json').bases;
+    const wardOnly = Object.entries(bases).filter(([, base]) => base.t === 'Shield' && base.a?.[4] && base.a.slice(0, 3).every(n => n === 0));
+    expect(wardOnly).toHaveLength(13);
+    for (const [baseName, base] of wardOnly) {
+      const expected = base.g?.includes('dex_shield') ? 'buckler' : base.g?.includes('str_dex_shield') ? 'targe'
+        : base.g?.includes('str_int_shield') ? 'crest shield' : 'tower shield';
+      const item: Item = { id: 'ward-shield', name: baseName, baseName, rarity: 'NORMAL', slotType: 'Weapon 2', quality: 0, implicits: [], explicits: [] };
+      expect(resolvePoe2RuneCandidateKeys('Weapon 2', item)[0], baseName).toBe(expected);
+    }
+  });
   it.each([
-    ['Plated Buckler', 'Ancient Rune of Dueling', 'buckler or targe'],
-    ['Painted Targe', 'Idol of Greust', 'buckler or targe'],
-    ['Crest Shield', 'Idol of Greust', 'non-parrying shields'],
+    ['Plated Buckler', 'Ancient Rune of Dueling', 'buckler'],
+    ['Painted Targe', 'Idol of Greust', 'targe'],
+    ['Crest Shield', 'Idol of Greust', 'crest shield'],
+    ['Splintered Tower Shield', 'Idol of Greust', 'tower shield'],
+    ['Glacial Fortress', 'Idol of Greust', 'tower shield'],
+    ['Venerable Defender', 'Idol of Greust', 'targe'],
   ])('offers the 1.0 rune slot for %s', (baseName, rune, slotKey) => {
     const item: Item = { id: 'shield', name: baseName, baseName, rarity: 'NORMAL', slotType: 'Weapon 2', quality: 0, implicits: [], explicits: [] };
     expect(resolvePoe2RuneEffectForItem(rune, 'Weapon 2', item, readData<Poe2RunesDataset>('poe2-runes.json'))?.slotKey).toBe(slotKey);
