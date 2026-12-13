@@ -37390,10 +37390,10 @@
       "title": "PoE 2 1.0 — Essence Drain DoT + Zenith I + Full Mana + Spell Damage (Issue #20)",
       "game": "poe2",
       "xml": "<PathOfBuilding2>\n<Build level=\"90\" targetVersion=\"0_1\" className=\"Sorceress\" ascendClassName=\"None\" bandit=\"None\" mainSocketGroup=\"1\"/>\n<Tree activeSpec=\"1\"><Spec treeVersion=\"1_0\" classId=\"7\" classInternalId=\"7\" ascendClassId=\"0\" nodes=\"54447\"/></Tree>\n<Skills activeSkillSet=\"1\"><SkillSet id=\"1\"><Skill enabled=\"true\" mainActiveSkill=\"1\" set1=\"true\" set2=\"true\"><Gem gemId=\"Metadata/Items/Gems/SkillGemEssenceDrain\" skillId=\"EssenceDrainPlayer\" nameSpec=\"Essence Drain\" variantId=\"EssenceDrain\" level=\"20\" quality=\"0\" statSetIndex=\"2\" statSetIndexCalcs=\"2\" enabled=\"true\"><StatSetIndex grantedEffect=\"EssenceDrainPlayer\" index=\"2\"/><StatSetCalcsIndex grantedEffect=\"EssenceDrainPlayer\" index=\"2\"/></Gem><Gem gemId=\"Metadata/Items/Gem/SupportGemZenith\" skillId=\"SupportZenithPlayer\" nameSpec=\"Zenith I\" variantId=\"ZenithSupport\" level=\"1\" quality=\"0\" enabled=\"true\"/></Skill></SkillSet></Skills>\n<Items activeItemSet=\"1\"><ItemSet id=\"1\"/></Items>\n<Config activeConfigSet=\"1\"><ConfigSet id=\"1\"><Input name=\"conditionFullMana\" boolean=\"true\"/><Input name=\"customMods\" string=\"100% increased Spell Damage\"/></ConfigSet></Config></PathOfBuilding2>",
-      "pobCommit": "be5bcfb",
-      "generatedAt": "2026-12-11T06:37:01.007Z",
+      "pobCommit": "76a451c4",
+      "generatedAt": "2026-12-13T07:50:00.000Z",
       "oracle": {
-        "CombinedDPS": 1153.056667,
+        "CombinedDPS": 1182.48,
         "TotalDPS": 0,
         "FullDPS": 0,
         "AverageDamage": 0,
