@@ -19,16 +19,17 @@ import {
   buildToPobXml,
   CharacterImportError,
   encodeBuildToPobCode,
-  fetchCharacterProfileBuild,
+  fetchCharacterProfileBuildWithDiagnostics,
   fetchRemoteBuildCode,
-  fetchWeGamePoe2Build,
+  fetchWeGamePoe2BuildWithDiagnostics,
   importBuildFromCode,
   isMaxrollPoe2PlannerUrl,
   isWeGamePoe2ShareUrl,
-  parseCharacterJsonToBuild,
+  parseCharacterJsonToBuildWithDiagnostics,
   parsePoeNinjaCharacterUrl,
   type PoeRealm,
 } from '@webpob/codec';
+import type { Locale, SkippedGemDiagnostic } from '@webpob/core';
 import { t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { importBuildInWorker } from '../workers/importPobWorkerClient';
@@ -1034,6 +1035,32 @@ const CURATED_PRESETS: CuratedPresetMeta[] = [
   },
 ];
 
+function SkippedGemsNotice({ skippedGems, locale, testId }: {
+  skippedGems: SkippedGemDiagnostic[];
+  locale: Locale;
+  testId: string;
+}) {
+  if (skippedGems.length === 0) return null;
+  return (
+    <div role="status" data-testid={testId} className="min-w-0 max-w-full rounded border border-amber-400/40 bg-amber-500/10 p-3 text-xs text-amber-200 break-words [overflow-wrap:anywhere]">
+      <p>{uiText(locale,
+        `导入成功，但跳过了 ${skippedGems.length} 颗无法识别的宝石：`,
+        `Import succeeded, but ${skippedGems.length} unrecognized gem${skippedGems.length === 1 ? ' was' : 's were'} skipped:`,
+        `匯入成功，但略過了 ${skippedGems.length} 顆無法識別的寶石：`,
+      )}</p>
+      <ul className="mt-1 list-disc ps-4 space-y-1">
+        {skippedGems.map((gem, index) => {
+          const count = gem.skippedSupportCount ?? 0;
+          const suffix = gem.kind === 'active' && count > 0
+            ? uiText(locale, `（含 ${count} 颗已镶嵌辅助宝石）`, ` (and ${count} socketed support${count === 1 ? '' : 's'})`, `（含 ${count} 顆已鑲嵌輔助寶石）`)
+            : '';
+          return <li key={index}>{gem.name}{suffix}</li>;
+        })}
+      </ul>
+    </div>
+  );
+}
+
 export function ImportExportTab() {
   const {
     locale,
@@ -1052,6 +1079,7 @@ export function ImportExportTab() {
   const [copied, setCopied] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [importSkippedGems, setImportSkippedGems] = useState<SkippedGemDiagnostic[]>([]);
   const [loading, setLoading] = useState(false);
 
   // Curated Build Presets Gallery
@@ -1072,6 +1100,7 @@ export function ImportExportTab() {
   const [poe2JsonInput, setPoe2JsonInput] = useState('');
   const [jsonImportOpen, setJsonImportOpen] = useState(false);
   const [charMsg, setCharMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [charSkippedGems, setCharSkippedGems] = useState<SkippedGemDiagnostic[]>([]);
   const [charLoading, setCharLoading] = useState(false);
   const isPoe2 = build.game === 'poe2';
   const poe2Guidance = getPoe2InternationalImportGuidance(locale);
@@ -1173,6 +1202,7 @@ export function ImportExportTab() {
     if (!raw) return;
     setLoading(true);
     setMessage(null);
+    setImportSkippedGems([]);
     try {
       const effectiveProxy =
         corsProxyUrl.trim() ||
@@ -1183,8 +1213,9 @@ export function ImportExportTab() {
           ensureBuildCodecDataLoaded('poe2'),
           ensureSecondaryDataLoaded('poe2'),
         ]);
-        const imported = await fetchWeGamePoe2Build(raw, effectiveProxy);
+        const { build: imported, skippedGems } = await fetchWeGamePoe2BuildWithDiagnostics(raw, effectiveProxy);
         await replaceBuild(imported, { autoPickBestSkill: true });
+        setImportSkippedGems(skippedGems);
         setMessage({
           ok: true,
           text:
@@ -1251,8 +1282,9 @@ export function ImportExportTab() {
     }
   };
 
-  const installCharacterBuild = async (imported: ReturnType<typeof parseCharacterJsonToBuild>) => {
+  const installCharacterBuild = async ({ build: imported, skippedGems }: ReturnType<typeof parseCharacterJsonToBuildWithDiagnostics>) => {
     await replaceBuild(imported, { autoPickBestSkill: true });
+    setCharSkippedGems(skippedGems);
     const passives = imported.tree.allocatedNodeIds.length;
     const items = Object.keys(imported.equipped).length;
     setCharMsg({
@@ -1269,6 +1301,7 @@ export function ImportExportTab() {
   const handleCharacterFetch = async () => {
     setCharLoading(true);
     setCharMsg(null);
+    setCharSkippedGems([]);
     try {
       const effectiveProxy = corsProxyUrl.trim() || `${window.location.origin}/api/proxy`;
       await Promise.all([
@@ -1276,7 +1309,7 @@ export function ImportExportTab() {
         ensureBuildCodecDataLoaded(build.game),
         ensureSecondaryDataLoaded(build.game),
       ]);
-      const imported = await fetchCharacterProfileBuild({
+      const imported = await fetchCharacterProfileBuildWithDiagnostics({
         realm,
         accountName,
         characterName,
@@ -1302,6 +1335,7 @@ export function ImportExportTab() {
 
   const handleCharacterJsonImport = async () => {
     setCharMsg(null);
+    setCharSkippedGems([]);
     setCharLoading(true);
     try {
       await Promise.all([
@@ -1309,7 +1343,7 @@ export function ImportExportTab() {
         ensureBuildCodecDataLoaded(build.game),
         ensureSecondaryDataLoaded(build.game),
       ]);
-      const imported = parseCharacterJsonToBuild(isPoe2
+      const imported = parseCharacterJsonToBuildWithDiagnostics(isPoe2
         ? { game: 'poe2', itemsJson: poe2JsonInput.trim() }
         : {
             game: 'poe1',
@@ -1426,6 +1460,7 @@ export function ImportExportTab() {
             {message.text}
           </div>
         )}
+        {message?.ok && <SkippedGemsNotice skippedGems={importSkippedGems} locale={locale} testId="import-skipped-gems" />}
       </div>
 
       {/* Character Profile Importer (GGG International & Tencent CN + Zero-Proxy JSON) */}
@@ -1626,6 +1661,7 @@ export function ImportExportTab() {
             {charMsg.text}
           </div>
         )}
+        {charMsg?.ok && <SkippedGemsNotice skippedGems={charSkippedGems} locale={locale} testId="char-import-skipped-gems" />}
       </div>
 
       {/* Curated Build Presets Gallery */}

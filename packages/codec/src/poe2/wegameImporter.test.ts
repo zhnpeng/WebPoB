@@ -7,9 +7,11 @@ import {
   cleanWeGameMarkup,
   extractWeGamePoe2ShareCode,
   fetchWeGamePoe2Build,
+  fetchWeGamePoe2BuildWithDiagnostics,
   isRetryableWeGameRpcError,
   isWeGamePoe2ShareUrl,
   parseWeGamePoe2Build,
+  parseWeGamePoe2BuildWithDiagnostics,
   type WeGamePoe2Bundle,
 } from './wegameImporter.js';
 import { buildToPobXml, xmlToBuild } from '../pobCode.js';
@@ -26,6 +28,67 @@ beforeAll(() => {
   if (fs.existsSync(gemsPath)) {
     registerGemsData('poe2', JSON.parse(fs.readFileSync(gemsPath, 'utf8')));
   }
+});
+
+describe('WeGame skipped-gem diagnostics', () => {
+  it('returns skipped-gem diagnostics through the share fetch API', async () => {
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = decodeURIComponent(String(input));
+      return new Response(JSON.stringify({ result: { error_code: 0 },
+        ...(url.includes('/GetRoleInfo') ? { role: { role_id: '42' } } : {}),
+        ...(url.includes('/GetSkills') ? { skills: [
+          { baseType: 'Unknown Skill', socketedItems: [{ baseType: 'Unknown Orphan Support' }] },
+          { baseType: 'Spark' },
+        ] } : {}),
+      }), { status: 200 });
+    };
+    const { build, skippedGems } = await fetchWeGamePoe2BuildWithDiagnostics(
+      'SyntheticShareCode1234567890', undefined, { fetchImpl },
+    );
+    expect(build.skills[0]?.gems[0]?.gemId).toBe('poe2_spark');
+    expect(skippedGems).toEqual([{ name: 'Unknown Skill', kind: 'active', skippedSupportCount: 1 }]);
+  });
+
+  it('reports unknown skills and linked supports without reporting deduplicated bare skills', () => {
+    const { build, skippedGems } = parseWeGamePoe2BuildWithDiagnostics({ skills: { skills: [
+      { baseType: 'Unknown Skill', socketedItems: [
+        { baseType: 'Unknown Orphan Support', support: true },
+        { baseType: 'Considered Casting', support: true },
+      ] },
+      { baseType: 'Spark', socketedItems: [
+        { baseType: 'Unknown Support', support: true },
+        { baseType: 'Considered Casting', support: true },
+      ] },
+      { baseType: 'Spark' },
+      { baseType: 'Spark' },
+    ] } });
+    expect(skippedGems).toEqual([
+      { name: 'Unknown Skill', kind: 'active', skippedSupportCount: 2 },
+      { name: 'Unknown Support', kind: 'support', parentSkillName: 'Spark' },
+    ]);
+    expect(build.skills).toHaveLength(2);
+    expect(build.skills[0]?.gems.map((gem) => gem.gemId)).toEqual(['poe2_spark', 'poe2_sup_considered_casting']);
+    expect(build.skills[1]?.gems.map((gem) => gem.gemId)).toEqual(['poe2_spark']);
+    expect(build.notes).toContain('Skipped unrecognized gems (2): Unknown Skill (and 2 socketed supports); Unknown Support.');
+    expect(build.notes).not.toContain('Unknown Orphan Support');
+  });
+
+  it('keeps recognized imports clean and silently deduplicates bare granted skills', () => {
+    const { build, skippedGems } = parseWeGamePoe2BuildWithDiagnostics({ skills: { skills: [
+      { baseType: 'Spark' }, { baseType: 'Spark' },
+    ] } });
+    expect(skippedGems).toEqual([]);
+    expect(build.skills).toHaveLength(1);
+    expect(build.notes).not.toContain('Skipped');
+  });
+
+  it.each([0, 1])('reports an unknown active skill with %i socketed supports', (count) => {
+    const { skippedGems } = parseWeGamePoe2BuildWithDiagnostics({ skills: { skills: [
+      { baseType: 'Unknown Skill', socketedItems:
+        Array.from({ length: count }, () => ({ baseType: 'Unknown Support', support: true })) },
+    ] } });
+    expect(skippedGems).toEqual([{ name: 'Unknown Skill', kind: 'active', skippedSupportCount: count }]);
+  });
 });
 
 describe('1.0 authoritative weapon base types', () => {

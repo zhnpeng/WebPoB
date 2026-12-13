@@ -7,6 +7,7 @@ import type {
   Item,
   ItemRarity,
   SkillGroup,
+  SkippedGemDiagnostic,
   WeaponBaseStats,
   WeaponSetId,
 } from '@webpob/core';
@@ -624,6 +625,12 @@ function extractGemLevelAndQuality(props?: WeGameProperty[]): {
  * Pure parser converting WeGame PoE 2 Helper share API payloads into a complete WebPoB `Build`.
  */
 export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
+  return parseWeGamePoe2BuildWithDiagnostics(bundle).build;
+}
+
+export function parseWeGamePoe2BuildWithDiagnostics(
+  bundle: WeGamePoe2Bundle,
+): { build: Build; skippedGems: SkippedGemDiagnostic[] } {
   const game = 'poe2' as const;
   const tree = getTreeForGame(game);
   const classes = getClassesForGame(game);
@@ -1182,15 +1189,20 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
 
   // Skills & Support Gems
   const skills: SkillGroup[] = [];
+  const skippedGems: SkippedGemDiagnostic[] = [];
   const seenBareActiveIds = new Set<string>();
   let groupIdx = 0;
   let totalReservedSpirit = 0;
 
   for (const rawSk of bundle.skills?.skills ?? []) {
-    const activeDef = matchGem(rawSk.baseType || rawSk.typeLine, rawSk.support === true ? 'support' : 'active');
-    if (!activeDef) continue;
-
     const supportList = rawSk.socketedItems ?? [];
+    const parentSkillName = cleanWeGameMarkup(rawSk.baseType || rawSk.typeLine);
+    const activeDef = matchGem(rawSk.baseType || rawSk.typeLine, rawSk.support === true ? 'support' : 'active');
+    if (!activeDef) {
+      skippedGems.push({ name: parentSkillName, kind: 'active', skippedSupportCount: supportList.length });
+      continue;
+    }
+
     // Deduplicate bare weapon-granted skills (e.g. duplicate Spear Throw with 0 supports)
     if (supportList.length === 0 && seenBareActiveIds.has(activeDef.id)) {
       continue;
@@ -1224,7 +1236,10 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
 
     supportList.forEach((rawSup, si) => {
       const supDef = matchGem(rawSup.baseType || rawSup.typeLine, rawSup.support === false ? 'active' : 'support');
-      if (!supDef) return;
+      if (!supDef) {
+        skippedGems.push({ name: cleanWeGameMarkup(rawSup.baseType || rawSup.typeLine), kind: 'support', parentSkillName });
+        return;
+      }
       const supMeta = extractGemLevelAndQuality(rawSup.properties);
       const supSpirit = supMeta.spiritReservation ?? supDef.spiritReservation ?? 0;
       if (supSpirit > 0 && (activeDef.isAuraOrBuff || (spiritReservationOverride ?? activeDef.spiritReservation ?? 0) > 0 || activeDef.tags.some((t) => /^(?:persistent|aura|herald|companion)$/i.test(t)))) {
@@ -1350,6 +1365,12 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
   const noteLines: string[] = [
     `Imported from WeGame PoE 2 Helper (${rawClassName || classId}, Lv.${level}).`,
   ];
+  if (skippedGems.length > 0) {
+    noteLines.push(`Skipped unrecognized gems (${skippedGems.length}): ${skippedGems.map((gem) =>
+      gem.kind === 'active' && gem.skippedSupportCount
+        ? `${gem.name} (and ${gem.skippedSupportCount} socketed support${gem.skippedSupportCount === 1 ? '' : 's'})`
+        : gem.name).join('; ')}.`);
+  }
   const refSkills = (bundle.roleProfile?.skills ?? []).filter((s) => Number(s.total_dps) > 0);
   if (refSkills.length > 0) {
     noteLines.push(
@@ -1420,7 +1441,7 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
     if (ws3SpiritBonus > Math.max(ws1SpiritBonus, ws2SpiritBonus)) activeWeaponSet = 3;
   }
 
-  return {
+  const build: Build = {
     id: `wegame_${Date.now()}`,
     name: buildName,
     game,
@@ -1449,6 +1470,7 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
     config,
     notes: noteLines.join('\n'),
   };
+  return { build, skippedGems };
 }
 
 export interface WeGameFetchOptions {
@@ -1557,6 +1579,14 @@ export async function fetchWeGamePoe2Build(
   corsProxyBase?: string,
   options?: WeGameFetchOptions,
 ): Promise<Build> {
+  return (await fetchWeGamePoe2BuildWithDiagnostics(shareUrlOrCode, corsProxyBase, options)).build;
+}
+
+export async function fetchWeGamePoe2BuildWithDiagnostics(
+  shareUrlOrCode: string,
+  corsProxyBase?: string,
+  options?: WeGameFetchOptions,
+): Promise<{ build: Build; skippedGems: SkippedGemDiagnostic[] }> {
   const shareCode =
     extractWeGamePoe2ShareCode(shareUrlOrCode) ??
     (/^[A-Za-z0-9_=-]{16,256}$/.test(shareUrlOrCode.trim()) ? shareUrlOrCode.trim() : null);
@@ -1614,7 +1644,7 @@ export async function fetchWeGamePoe2Build(
     options,
   ).catch(() => undefined);
 
-  return parseWeGamePoe2Build({
+  return parseWeGamePoe2BuildWithDiagnostics({
     shareCode,
     roleInfo,
     roleProfile,
