@@ -19,6 +19,8 @@ beforeAll(() => {
   registerGemsData('poe2', { game: 'poe2', count: 8, gems: [
     { id: 'u1_bow', en: 'Lightning Arrow', cat: 'active', color: 'green',
       tags: ['attack', 'bow', 'projectile'], stypes: ['Attack', 'Projectile'], am: 100 },
+    { id: 'u1_melee', en: 'Synthetic Alternating Strike', cat: 'active', color: 'red',
+      tags: ['attack', 'melee'], stypes: ['Attack', 'Melee'], am: 100 },
     { id: 'u1_rain', en: 'Rain of Arrows', cat: 'active', color: 'green',
       tags: ['attack', 'bow', 'projectile'], stypes: ['Attack', 'Projectile', 'Rain'], am: 100 },
     { id: 'u1_spark', en: 'Spark', cat: 'active', color: 'blue',
@@ -288,5 +290,49 @@ describe('Blackflame Withered hit and ailment scope', () => {
     expect(baseline.igniteDps).toBeGreaterThan(0);
     expect(result.igniteDps / baseline.igniteDps).toBeCloseTo(4, 4);
     expect(result.averageHit).toBe(baseline.averageHit);
+  });
+
+  it('keeps weapon gain-as-each-element scoped strictly to its own hand when dual wielding', () => {
+    const line = 'Attacks with this Weapon Gain 100% of Physical damage as extra damage of each Element';
+    const makeMace = (id: string, slotType: 'Weapon 1' | 'Weapon 2', minMax: number, explicits: string[] = []): Item => ({
+      id,
+      name: `Synthetic Mace ${id}`,
+      baseName: 'Synthetic One Hand Mace',
+      rarity: 'UNIQUE',
+      slotType,
+      quality: 0,
+      implicits: [],
+      explicits,
+      weaponStats: {
+        weaponType: 'Mace',
+        twoHanded: false,
+        physicalMin: minMax,
+        physicalMax: minMax,
+        attacksPerSecond: 1,
+        critChance: 0,
+      },
+    });
+    const runDw = (mainPhys: number, offPhys: number, mainMod: boolean, offMod: boolean) => {
+      const build = buildFor('u1_melee', "Your hits can't be Evaded\nNever deal Critical Hits");
+      const main = makeMace('mh', 'Weapon 1', mainPhys, mainMod ? [line] : []);
+      const off = makeMace('oh', 'Weapon 2', offPhys, offMod ? [line] : []);
+      build.items = { mh: main, oh: off };
+      build.equipped = { 'Weapon 1': 'mh', 'Weapon 2': 'oh' };
+      return calculateBuild(build).offence;
+    };
+
+    const base = runDw(100, 100, false, false);
+    const mainOnly = runDw(100, 100, true, false);
+    const offOnly = runDw(100, 100, false, true);
+    const both = runDw(100, 100, true, true);
+    // Identical alternating hands: baseline = 1x, one hand with +300% gain = (4x + 1x)/2 = 2.5x, both = 4x.
+    expect(mainOnly.averageHit / base.averageHit).toBeCloseTo(2.5, 4);
+    expect(offOnly.averageHit / base.averageHit).toBeCloseTo(2.5, 4);
+    expect(both.averageHit / base.averageHit).toBeCloseTo(4, 4);
+
+    // Asymmetric hands: main=200 (with +300% -> 800), off=100 (no gain -> 100) => avg = 450 vs base avg 150 (3x, not 4x).
+    const asymBase = runDw(200, 100, false, false);
+    const asymMain = runDw(200, 100, true, false);
+    expect(asymMain.averageHit / asymBase.averageHit).toBeCloseTo(3, 4);
   });
 });

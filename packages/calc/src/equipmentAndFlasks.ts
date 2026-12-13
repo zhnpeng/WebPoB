@@ -383,6 +383,10 @@ export function evaluateActiveFlasks(
     tinctureAppliesToRangedWeapons?: boolean;
     /** Semantic flag from `DisableUtilityFlasks` / `UtilityFlasksDoNotApplyToPlayer` (e.g. PoE 1 Bloodline `Toad's Price`). */
     disableUtilityFlasks?: boolean;
+    /** Semantic flag from `CannotUseLifeFlasks` (e.g. PoE 2 `Reverie`). */
+    cannotUseLifeFlasks?: boolean;
+    /** Semantic flag from `NonUniqueLifeFlasksConstant` (e.g. PoE 2 `Reverie`). */
+    nonUniqueLifeFlasksConstant?: boolean;
   },
 ): ActiveFlaskEvaluation {
   // PoE 1 King in the Mists Bloodline `Toad's Price` (node 44903: "Utility Flasks are Disabled")
@@ -449,8 +453,13 @@ export function evaluateActiveFlasks(
     const item = build.items[itemId];
     if (!item) continue;
 
+    const isLifeFlask = /\bLife Flask\b/i.test(`${item.baseName} ${item.name}`);
     const autoActivatedByMageblood = magebloodActiveSet.has(slot);
-    const isActive = autoActivatedByMageblood || Boolean(build.activeFlaskSlots?.[slot]);
+    let isActive = autoActivatedByMageblood || Boolean(build.activeFlaskSlots?.[slot]);
+    if (build.game === 'poe2' && isLifeFlask && extraOptions?.cannotUseLifeFlasks) {
+      if (item.rarity === 'UNIQUE' || !extraOptions.nonUniqueLifeFlasksConstant) continue;
+      isActive = true;
+    }
     if (!isActive) continue;
 
     const isTincture = /\btincture\b/i.test(item.baseName) || /\btincture\b/i.test(item.name);

@@ -1386,6 +1386,8 @@ const ITEM_ENTITY_NAMES: ReadonlyArray<readonly [string, string, string?]> = [
   ["Low Tolerance", "低容忍", "低容忍"],
   ["Raise Shield", "架盾", "展開護盾"],
   ["Parry", "招架", "招架"],
+  ["Spiralling Conspiracy", "鸦群密谋", "邪鴉旋纏"],
+  ["Spiraling Conspiracy", "鸦群密谋", "邪鴉旋纏"],
   ["Spear Throw", "战矛飞掷", "長矛投擲"],
   ["Sigil of Power", "威能法印", "咒符之力"],
   ["Spellslinger", "法术节魔", "拋法者"],
@@ -4798,10 +4800,16 @@ function localizePoe2Jewel(line: string, locale: Locale, game?: GameId): string 
     const entry = POE2_JEWEL_RINGS.find(([en]) => en.toLowerCase() === ring[1]!.toLowerCase());
     if (entry) return tw ? `僅影響${entry[2]}內的天賦` : `仅影响${entry[1]}内的天赋`;
   }
+  const LEGACY_POE2_SKILL_EN_ALIASES: Readonly<Record<string, string>> = {
+    'spiraling conspiracy': 'Spiralling Conspiracy',
+  };
+  const resolveCanonicalPoe2SkillEn = (raw: string): string =>
+    LEGACY_POE2_SKILL_EN_ALIASES[raw.trim().toLowerCase()] ?? raw;
   const fromNothing = line.match(/^Passives in radius of (.+) can be Allocated without being connected to your tree$/i);
   const grantedSkill = line.match(/^Grants Skill: Level (\d+) (.+)$/i);
   if (grantedSkill) {
-    const skill = POE2_JEWEL_SKILLS.find(([en]) => en.toLowerCase() === grantedSkill[2]!.toLowerCase());
+    const canonicalSkillEn = resolveCanonicalPoe2SkillEn(grantedSkill[2]!);
+    const skill = POE2_JEWEL_SKILLS.find(([en]) => en.toLowerCase() === canonicalSkillEn.toLowerCase());
     if (skill) {
       // Keep Ice Fragments distinct from Ice Shards (both are 寒冰碎片 in TW) for round-trip fidelity.
       const twSkillName = skill[0] === 'Ice Fragments' ? '冰霜碎片' : skill[2];
@@ -4810,7 +4818,7 @@ function localizePoe2Jewel(line: string, locale: Locale, game?: GameId): string 
   }
   const skillLevel = line.match(/^\+(\d+) to Level of all (.+) Skills$/i);
   const anoint = line.match(/^Allocates (.+)$/i);
-  const name = fromNothing?.[1] ?? skillLevel?.[2] ?? anoint?.[1] ?? line;
+  const name = fromNothing?.[1] ?? (skillLevel ? resolveCanonicalPoe2SkillEn(skillLevel[2]!) : undefined) ?? anoint?.[1] ?? line;
   const searchPool = skillLevel
     ? POE2_JEWEL_SKILLS
     : fromNothing || !anoint

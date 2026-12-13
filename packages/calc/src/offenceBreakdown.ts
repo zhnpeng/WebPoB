@@ -1089,10 +1089,23 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       flags,
       kwFlags,
     );
+    const extraProjChanceEval = build.game === 'poe2'
+      ? skillDb.calcStat('ExtraProjectileChance', flags, kwFlags)
+      : undefined;
+    const extraProjSources = (extraProjChanceEval?.sources ?? [])
+      .filter((s): s is typeof s & { value: number } => s.type === 'BASE' && typeof s.value === 'number' && s.value !== 0)
+      .map((s) => ({
+        source: s.source,
+        type: 'BASE' as ModType,
+        value: round2(s.value / 100),
+      }));
     const projSources = dedupeSources([
       { source: 'Skill Base Projectile', type: 'BASE' as ModType, value: 1 },
       ...projEval.sources,
+      ...extraProjSources,
     ]);
+    const extraProjBase = extraProjChanceEval ? extraProjChanceEval.base / 100 : 0;
+    const rawBaseProj = 1 + Math.max(0, projEval.base + extraProjBase);
     rows.push({
       label: 'Projectile Count',
       labelZh: '投射物数量',
@@ -1106,7 +1119,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
             noteZhTw: `發射 ${projectileCount} 支主投射物，每支分裂 ${secondaryProjectileCount} 支次級投射物`,
           }
         : {}),
-      base: 1 + Math.round(projEval.base),
+      base: projEval.moreMultiplier === 1 ? Math.max(1, Math.floor(rawBaseProj)) : round2(rawBaseProj),
       incPct: 0,
       moreMultiplier: round2(projEval.moreMultiplier),
       total: projectileCount,
