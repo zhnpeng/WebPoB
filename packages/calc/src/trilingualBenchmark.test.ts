@@ -172,8 +172,9 @@ describe('Trilingual benchmark: official entities, endgame affixes and clipboard
     }
   });
 
-  it('Gate 3: every endgame build recalculates within 0.1% or one point after both Chinese round trips', () => {
+  it('Gate 3: every endgame build recalculates within 0.1% or one point after both Chinese round trips', async () => {
     for (const { id, build } of fixtures) {
+      await new Promise<void>(resolve => setImmediate(resolve));
       const baseline = metrics(calculateBuild(build));
       for (const locale of chineseLocales) {
         const variant = structuredClone(build);
