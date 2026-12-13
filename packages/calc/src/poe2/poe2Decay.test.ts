@@ -266,4 +266,74 @@ describe('real PoE 2 1.0 gem catalog Decay end-to-end', () => {
     expect(srPartial.decayUptimeRatio).toBeCloseTo(((13644 / 60) / (106725 / 60)) * 100, 1);
     expect(srPartial.totalDps).toBeGreaterThan(srZero.totalDps);
   });
+
+  it('merges effective-level Decay overrides instead of taking max against level-20 defaults', () => {
+    const edLv1 = calculateBuild(realBuild([group('ed', ['poe2_essencedrain'], 1)])).offence;
+    const edLv10 = calculateBuild(realBuild([group('ed', ['poe2_essencedrain'], 10)])).offence;
+    const edLv20 = calculateBuild(realBuild([group('ed', ['poe2_essencedrain'], 20)])).offence;
+    expect(edLv1.decayInflictedTotal).toBeCloseTo(233 / 60, 2);
+    expect(edLv10.decayInflictedTotal).toBeGreaterThan(edLv1.decayInflictedTotal!);
+    expect(edLv10.decayInflictedTotal).toBeLessThan(edLv20.decayInflictedTotal!);
+    expect(edLv20.decayInflictedTotal).toBeCloseTo(13644 / 60, 2);
+
+    const mixedLv1SeLv20Ed = calculateBuild(realBuild([
+      group('se', ['poe2_soulextraction'], 1),
+      group('ed', ['poe2_essencedrain'], 20),
+    ], 'se')).offence;
+    expect(mixedLv1SeLv20Ed.decayRemovedTotal).toBeCloseTo(1554 / 60, 2);
+    expect(mixedLv1SeLv20Ed.decayUptimeRatio).toBe(100);
+
+    const mixedLv20SeLv1Ed = calculateBuild(realBuild([
+      group('se', ['poe2_soulextraction'], 20),
+      group('ed', ['poe2_essencedrain'], 1),
+    ], 'se')).offence;
+    expect(mixedLv20SeLv1Ed.decayInflictedTotal).toBeCloseTo(233 / 60, 2);
+    expect(mixedLv20SeLv1Ed.decayRemovedTotal).toBeCloseTo(160087 / 60, 2);
+    expect(mixedLv20SeLv1Ed.decayUptimeRatio).toBeCloseTo(((233 / 60) / (160087 / 60)) * 100, 2);
+  });
+
+  it('requires a compatible enabled source skill before counting support-granted Decay (Decaying Hex)', () => {
+    const seBase = calculateBuild(realBuild([group('se', ['poe2_soulextraction'])])).offence;
+
+    const standaloneHex = calculateBuild(realBuild([
+      group('se', ['poe2_soulextraction']),
+      group('hex', ['poe2_decayinghexsupport']),
+    ], 'se')).offence;
+    expect(standaloneHex.decayInflictedTotal).toBe(0);
+    expect(standaloneHex.decayUptimeRatio).toBe(0);
+    expect(standaloneHex.totalDps).toBe(seBase.totalDps);
+
+    const fireballHex = calculateBuild(realBuild([
+      group('se', ['poe2_soulextraction']),
+      group('fb', ['poe2_fireball', 'poe2_decayinghexsupport']),
+    ], 'se')).offence;
+    expect(fireballHex.decayInflictedTotal).toBe(0);
+    expect(fireballHex.decayUptimeRatio).toBe(0);
+    expect(fireballHex.totalDps).toBe(seBase.totalDps);
+
+    const disabledDespair = group('curse', ['poe2_despair', 'poe2_decayinghexsupport']);
+    disabledDespair.gems[0]!.enabled = false;
+    const disabledSource = calculateBuild(realBuild([
+      group('se', ['poe2_soulextraction']),
+      disabledDespair,
+    ], 'se')).offence;
+    expect(disabledSource.decayInflictedTotal).toBe(0);
+    expect(disabledSource.decayUptimeRatio).toBe(0);
+
+    const validDespair = calculateBuild(realBuild([
+      group('se', ['poe2_soulextraction']),
+      group('curse', ['poe2_despair', 'poe2_decayinghexsupport']),
+    ], 'se')).offence;
+    expect(validDespair.decayInflictedTotal).toBeCloseTo(11896 / 60, 1);
+    expect(validDespair.decayUptimeRatio).toBeGreaterThan(0);
+    expect(validDespair.totalDps).toBeGreaterThan(seBase.totalDps);
+
+    const alwaysBuild = realBuild([group('curse', ['poe2_despair', 'poe2_decayinghexsupport'])]);
+    alwaysBuild.config.conditionEnemyAlwaysDecayed = true;
+    const breakdowns = calculateBuild(alwaysBuild).breakdowns;
+    expect(breakdowns.find(r => r.label === 'Total Decay Inflicted')?.sources)
+      .toContainEqual(expect.objectContaining({ source: 'Skill: Profane Decay' }));
+    expect(breakdowns.find(r => r.label === 'Decay Uptime')?.sources[0]?.source)
+      .toBe('Enemy always has Decay');
+  });
 });

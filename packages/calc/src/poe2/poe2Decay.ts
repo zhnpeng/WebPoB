@@ -1,10 +1,27 @@
-import { isSlotActiveForWeaponSet, type Build, type CalcDefenceOutput, type GemInstance, type Poe2DecaySummary } from '@webpob/core';
+import { isSlotActiveForWeaponSet, ModFlag, type Build, type CalcDefenceOutput, type GemInstance, type Poe2DecaySummary } from '@webpob/core';
 import { getGemById } from '@webpob/data';
 import { resolveActiveSkill } from '../activeSkillResolver.js';
 import { resolveGemLevelEntry } from '../calcSharedHelpers.js';
 import type { SpecialUniqueGearResult } from '../equipmentAndFlasks.js';
 import type { ActorModBuses } from '../skillActorRuntime.js';
 import { enumerateGroupActiveSkills } from './poe2SupportGrantedSkills.js';
+
+function resolvePartLevelSkillData(
+  part: NonNullable<import('@webpob/core').GemDefinition['parts']>[number],
+  level: number,
+): Record<string, number | boolean | string> {
+  const levels = part.levels;
+  if (!levels) return { ...(part.skillData ?? {}) };
+  let levelEntry = levels[level];
+  if (!levelEntry) {
+    const keys = Object.keys(levels).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+    if (keys.length > 0) {
+      const clamped = level <= keys[0]! ? keys[0]! : keys[keys.length - 1]!;
+      levelEntry = levels[clamped];
+    }
+  }
+  return { ...(part.skillData ?? {}), ...(levelEntry?.skillData ?? {}) };
+}
 
 /** Decay is a build-wide debuff; repeated uses of one skill do not stack. */
 export function computePoe2DecaySummary(
@@ -27,6 +44,14 @@ export function computePoe2DecaySummary(
     const candidates = enumerateGroupActiveSkills('poe2', group, id => getGemById('poe2', id));
     for (const [index, candidate] of candidates.entries()) {
       const activeDef = candidate.def;
+      if (candidate.supportInstanceId) {
+        const hasCompatibleSource = candidates.some(other =>
+          other.supportInstanceId !== candidate.supportInstanceId &&
+          other.supportedBy?.includes(candidate.supportInstanceId!) &&
+          (!activeDef.supportContext || Boolean(other.def.modFlags & (activeDef.supportContext === 'attack' ? ModFlag.Attack : ModFlag.Spell))),
+        );
+        if (!hasCompatibleSource) continue;
+      }
       // Support ranking evaluates many ordinary skills; only resolve the full
       // socket/support pipeline when some stat set can interact with Decay.
       const possibleData = [activeDef.skillData,
@@ -37,11 +62,15 @@ export function computePoe2DecaySummary(
       const resolved = resolveActiveSkill({ build, baseBuses, _defence: defence,
         mainGroup: { ...group, mainActiveSkillIndex: index + 1 }, squireBridgedSupports, uniqueGearResult });
       const level = resolved.activeLevel;
-      // A projectile may be selected while its other stat set inflicts Decay.
-      const data = [activeDef.skillData, resolveGemLevelEntry(activeDef, level)?.skillData,
-        ...activeDef.parts?.flatMap(part => [part.skillData, part.levels?.[level]?.skillData]) ?? []];
-      const inflictedBase = Math.max(0, ...data.map(entry => Number(entry?.decayPerSecond ?? 0)));
-      const removed = Math.max(0, ...data.map(entry => Number(entry?.decayRemovedPerSecond ?? 0)));
+      // Merge each stat set's default with its effective-level override before
+      // taking the max across stat sets (e.g. Essence Drain Projectile selected
+      // while its Damage over Time stat set inflicts Decay).
+      const mergedStatSets = [
+        { ...(activeDef.skillData ?? {}), ...(resolveGemLevelEntry(activeDef, level)?.skillData ?? {}) },
+        ...(activeDef.parts ?? []).map(part => resolvePartLevelSkillData(part, level)),
+      ];
+      const inflictedBase = Math.max(0, ...mergedStatSets.map(entry => Number(entry?.decayPerSecond ?? 0)));
+      const removed = Math.max(0, ...mergedStatSets.map(entry => Number(entry?.decayRemovedPerSecond ?? 0)));
       if (!inflictedBase && !removed) continue;
       const names = ['DecayInflicted', 'DecayMagnitude'];
       const inflicted = inflictedBase * Math.max(0, 1 + resolved.skillDb.sum('INC', names) / 100) * resolved.skillDb.more(names);

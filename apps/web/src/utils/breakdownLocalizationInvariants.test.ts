@@ -158,4 +158,18 @@ describe('Breakdown provenance localization', () => {
       expect(() => localizeBreakdownSource('Unknown (toString)', locale, 'poe1')).not.toThrow();
     }
   });
+
+  it('localizes PoE 2 Decay breakdown sources cleanly across en, zh-CN, and zh-TW', () => {
+    expect(localizeBreakdownSource('Skill: Profane Decay', 'en', 'poe2')).toBe('Skill: Profane Decay');
+    expect(localizeBreakdownSource('Skill: Profane Decay', 'zh-CN', 'poe2')).toBe('主动技能: 亵渎腐朽');
+    expect(localizeBreakdownSource('Skill: Profane Decay', 'zh-TW', 'poe2')).toBe('主動技能: 褻瀆腐朽');
+
+    expect(localizeBreakdownSource('Enemy always has Decay', 'en', 'poe2')).toBe('Enemy always has Decay');
+    expect(localizeBreakdownSource('Enemy always has Decay', 'zh-CN', 'poe2')).toBe('敌人始终处于腐朽状态');
+    expect(localizeBreakdownSource('Enemy always has Decay', 'zh-TW', 'poe2')).toBe('敵人始終處於腐朽狀態');
+
+    expect(localizeBreakdownSource('227.4 / 2668.1 × 100 (max 100%)', 'en', 'poe2')).toBe('227.4 / 2668.1 × 100 (max 100%)');
+    expect(localizeBreakdownSource('227.4 / 2668.1 × 100 (max 100%)', 'zh-CN', 'poe2')).toBe('227.4 / 2668.1 × 100（最高 100%）');
+    expect(localizeBreakdownSource('227.4 / 2668.1 × 100 (max 100%)', 'zh-TW', 'poe2')).toBe('227.4 / 2668.1 × 100（最高 100%）');
+  });
 });

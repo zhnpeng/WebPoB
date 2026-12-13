@@ -30,17 +30,18 @@ export function appendDecayBreakdowns(offence: CalcOffenceOutput, summary: Poe2D
     moreMultiplier: 1, total, sources,
   });
   if ((offence.decayInflicted ?? 0) > 0) rows.push(row('Decay Inflicted', '施加腐朽', '施加腐朽',
-    offence.decayInflicted!, [{ source: offence.mainSkillName.en, type: 'BASE', value: offence.decayInflicted! }]));
+    offence.decayInflicted!, [{ source: `Skill: ${offence.mainSkillName.en}`, type: 'BASE', value: offence.decayInflicted! }]));
   rows.push(row('Total Decay Inflicted', '施加腐朽总量', '施加腐朽總量', summary.inflictedTotal, [
-    ...summary.inflictedBySkill.map(skill => ({ source: skill.name.en, type: 'BASE' as const, value: skill.value })),
+    ...summary.inflictedBySkill.map(skill => ({ source: `Skill: ${skill.name.en}`, type: 'BASE' as const, value: skill.value })),
     ...(summary.extraInflicted > 0 ? [{ source: 'Config', type: 'BASE' as const, value: summary.extraInflicted }] : []),
   ]));
   rows.push(row('Total Decay Removed', '移除腐朽总量', '移除腐朽總量', summary.removedTotal,
-    summary.removedBySkill.map(skill => ({ source: skill.name.en, type: 'BASE' as const, value: skill.value }))));
+    summary.removedBySkill.map(skill => ({ source: `Skill: ${skill.name.en}`, type: 'BASE' as const, value: skill.value }))));
+  const fmtRate = (n: number): string => String(Math.round(n * 10) / 10);
   rows.push(row('Decay Uptime', '腐朽覆盖率', '腐朽覆蓋率', summary.uptimeRatio, [{
-    source: summary.alwaysDecayed ? 'Enemy always has Decay / 敌人始终处于腐朽状态 / 敵人始終處於腐朽狀態'
-      : summary.removedTotal > 0 ? `${summary.inflictedTotal} / ${summary.removedTotal} × 100 (max 100%)`
-        : `${summary.inflictedTotal} > 0: ${summary.uptimeRatio}%`,
+    source: summary.alwaysDecayed ? 'Enemy always has Decay'
+      : summary.removedTotal > 0 ? `${fmtRate(summary.inflictedTotal)} / ${fmtRate(summary.removedTotal)} × 100 (max 100%)`
+        : summary.inflictedTotal > 0 ? 'Decay Inflicted' : 'No Decay Inflicted',
     type: 'BASE', value: summary.uptimeRatio,
   }], '%'));
 }
