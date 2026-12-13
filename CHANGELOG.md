@@ -1,3 +1,7 @@
+## v0.9.12 - 2026-12-13
+
+- Add direct PoE 2 Maxroll Planner URL import and export (maxroll.gg/poe2/planner/...); add PoE 2 1.0 Decay debuff auto-uptime and Chaos DoT scaling with config controls, Sidebar display, and Offence breakdowns; add support-triggered skills for Bone Shrapnel, Frozen Spite, Fiery Death, and Lundara's Gale, isolate Fan the Flames Ignite conditions, remove weapon physical damage from Mana Flare's attack variant with cooldown-adjusted crit cadence, and apply Elemental Invocation alternate quality; sync PoE 2 base item granted skills across Trap Tools, Swords, Parrying Dagger, and Targes with legacy fallback, split Rune/Soul Core/Idol matching across all four shield subtypes and weapon/wand/staff keys, and add Charm Limit breakdown attribution with active-vs-item gem lookup disambiguation.
+
 ## v0.9.11 - 2026-12-13
 
 - Add PoE 2 Guard defense pool and Life/Mana flask Guard sources with 200% Life/ES cap, hit absorption order, Sidebar display, and Defense breakdown; add PoE 2 Prospero's Blade dual Coin slots (Prospero's Coin 1 & 2) with import/export, localized Magic Coin crafting, comparison, and passive-gated activation; scope PoE 2 Charged Staff Lightning damage to Quarterstaff attacks and Hollow Palm; coalesce rapid passive tree recalculations, match campaign enemy presets for low-level imports, and exclude active-block skills from auto-picked DPS skills.
