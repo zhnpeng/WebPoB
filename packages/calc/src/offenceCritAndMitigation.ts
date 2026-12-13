@@ -1,12 +1,13 @@
 /** Critical strike rules and typed hit mitigation across PoE 1 and PoE 2. */
 import type { GameRuleset, WeaponBaseStats } from '@webpob/core';
-import { getGameRuntimeConstants } from '@webpob/data';
-import { getGemById } from '@webpob/data';
+import { getGameRuntimeConstants, getGemById } from '@webpob/data';
+import { canSupportActiveSkill } from './supportCompatibility.js';
 import type { DamagePackets } from './damageConversion.js';
 import type { ResolvedSkillPartStats } from './multiPartAndMetaRuntime.js';
 import type { SkillSpecialDamageResult } from './offenceUpgrade.js';
 import {
   DAMAGE_TYPES,
+  isSlotActiveForWeaponSet,
   KeywordFlag,
   ModFlag,
   type Build,
@@ -935,13 +936,21 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
         const hasPlayerWitherSource = skillDb.flag(['CanWither', 'Condition:CanWither'], flags, kwFlags);
         const hasMinionWitherSource = build.skills.some(group => {
           if (!group.enabled) return false;
-          const enabledDefs = group.gems
+          if (group.weaponSets?.length && !group.weaponSets.includes(build.activeWeaponSet)) return false;
+          if (!isSlotActiveForWeaponSet(group.slot, build.activeWeaponSet, build.game)) return false;
+          const enabledEntries = group.gems
             .filter(gem => gem.enabled)
-            .map(gem => getGemById('poe2', gem.gemId))
-            .filter((def): def is NonNullable<typeof def> => Boolean(def));
-          const isMinionGroup = enabledDefs.some(def => def.category === 'active' &&
+            .map(gem => ({ gem, def: getGemById('poe2', gem.gemId) }))
+            .filter((entry): entry is { gem: (typeof group.gems)[number]; def: NonNullable<ReturnType<typeof getGemById>> } => Boolean(entry.def));
+          const minionActives = enabledEntries.filter(({ def }) => def.category === 'active' &&
             (def.skillTypes?.includes('Minion') || def.tags?.includes('minion') || Boolean(def.minionBase)));
-          return isMinionGroup && enabledDefs.some(gemCanWither);
+          if (minionActives.length === 0) return false;
+          if (minionActives.some(({ def }) => gemCanWither(def))) return true;
+          return enabledEntries.some(({ def: sup }) => sup.category === 'support' && gemCanWither(sup) &&
+            minionActives.some(({ gem: activeGem, def: activeDefEntry }) => canSupportActiveSkill(sup, activeDefEntry, {
+              activeIsFromItem: Boolean(activeGem.fromItem),
+              effectiveSkillTypes: activeDefEntry.skillTypes ?? activeDefEntry.tags,
+            })));
         });
         const playerStacks = typeof configuredPlayerStacks === 'number'
           ? Math.min(totalStacks, Math.max(0, Math.min(10, Math.floor(configuredPlayerStacks))))

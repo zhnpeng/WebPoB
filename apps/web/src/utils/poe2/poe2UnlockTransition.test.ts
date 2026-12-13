@@ -5,6 +5,7 @@ import { createEmptyBuild, hydrateCompactTree, registerTreeData } from '@webpob/
 import { xmlToBuild } from '@webpob/codec';
 import { useWebPobStore } from '../../store/useWebPobStore';
 import { reconcilePoe2Unlocks } from './poe2UnlockTransition';
+import { selectWarbandChoice } from './warbandChoices';
 import { pruneInvalidJumpNodes } from '../passiveJumpAlloc';
 
 vi.mock('../../workers/calcWorkerClient', () => ({
@@ -198,5 +199,20 @@ describe('PoE 2 legacy Warband unlock reconciliation', () => {
     expect(next.tree.masteryEffects).toEqual({ 635: '20051' });
     expect(next.tree.allocatedNodeIds).toContain(2349);
     expect(next.tree.allocatedNodeIds).not.toContain(65349);
+  });
+
+  it('respects intentional clearing of a Warband choice and prunes branch notables across all sets', () => {
+    const previous = legacy([635, 2349], { 635: '20051' });
+    previous.tree.weaponSet1NodeIds = [5252];
+    previous.tree.weaponSet2NodeIds = [9029];
+    previous.tree.weaponSet3NodeIds = [62321];
+    const cleared = selectWarbandChoice(previous, official, 635, '');
+    const next = reconcilePoe2Unlocks(previous, cleared, official);
+    expect(next.tree.masteryEffects[635]).toBeUndefined();
+    expect(next.tree.allocatedNodeIds).toContain(635);
+    expect(next.tree.allocatedNodeIds).not.toContain(2349);
+    expect(next.tree.weaponSet1NodeIds).toEqual([]);
+    expect(next.tree.weaponSet2NodeIds).toEqual([]);
+    expect(next.tree.weaponSet3NodeIds).toEqual([]);
   });
 });
