@@ -17,6 +17,7 @@ import {
   getBaseItemStats,
   POE2_CN_BASE_ALIASES,
   resolveBaseItemName,
+  resolveCharacterDefaultEnemyConfig,
   getClassesForGame,
   getGemsForGame,
   getLocaleOverlay,
@@ -1259,16 +1260,24 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
     });
   }
 
-  // Build normalized lookup of WeGame roleProfile top DPS skills (sorted descending)
+  // Build normalized lookup of WeGame roleProfile top DPS skills (sorted descending).
+  // WeGame returns internal skill IDs such as `channelled_bloodied_blade` or `parry`;
+  // index both the full slug and prefix-stripped variants so real active skills match reliably.
+  const WEGAME_PROFILE_PREFIX_RE = /^(?:channelled|channeled|player|triggered|skill|active)_+/i;
   const profileRankByNorm = new Map<string, number>();
+  const registerProfileNorm = (rawSlug: string, rank: number) => {
+    const norm = rawSlug.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (norm && !profileRankByNorm.has(norm)) profileRankByNorm.set(norm, rank);
+  };
   const sortedProfileSkills = [...(bundle.roleProfile?.skills ?? [])]
     .filter((s) => s.name && Number(s.total_dps) > 0)
     .sort((a, b) => Number(b.total_dps) - Number(a.total_dps));
   sortedProfileSkills.forEach((s, idx) => {
-    const norm = s.name!.toLowerCase().replace(/[^a-z0-9]/g, '');
-    if (norm && !profileRankByNorm.has(norm)) {
-      profileRankByNorm.set(norm, Math.max(10, 60 - idx * 15));
-    }
+    const rank = Math.max(10, 60 - idx * 15);
+    const raw = s.name!.trim();
+    registerProfileNorm(raw, rank);
+    const stripped = raw.replace(WEGAME_PROFILE_PREFIX_RE, '');
+    if (stripped && stripped !== raw) registerProfileNorm(stripped, rank);
   });
 
   // Pick best non-aura active skill group (prefer WeGame top-DPS match & most linked supports)
@@ -1281,8 +1290,16 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
     for (const gemInst of sg.gems) {
       const def = gemsCatalog.find((g) => g.id === gemInst.gemId);
       if (!def) continue;
-      const normEn = def.name.en.toLowerCase().replace(/[^a-z0-9]/g, '');
-      const rank = profileRankByNorm.get(normEn);
+      const candidateNorms = [
+        def.name.en,
+        def.id.replace(/^poe2_/i, ''),
+        ...(def.altIds ?? []).map((alt) => alt.replace(/Player$/i, '')),
+      ].map((s) => s.toLowerCase().replace(/[^a-z0-9]/g, ''));
+      let rank = 0;
+      for (const norm of candidateNorms) {
+        const found = profileRankByNorm.get(norm);
+        if (found && found > rank) rank = found;
+      }
       if (rank) {
         const weighted = gemInst === sg.gems[0] ? rank : Math.round(rank * 0.7);
         if (weighted > profileBonus) profileBonus = weighted;
@@ -1292,8 +1309,8 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
     const isUtilitySkill =
       Boolean(
         primaryDef &&
-          (primaryDef.tags.some((t) => /^(?:mark|curse|guard|warcry|travel|movement|meta)$/i.test(t)) ||
-            /\b(?:mark|curse|barrage|blink)\b/i.test(primaryDef.name.en)),
+          (primaryDef.tags.some((t) => /^(?:mark|curse|guard|warcry|travel|movement|meta|activeblock|activeblocking)$/i.test(t)) ||
+            /\b(?:mark|curse|barrage|blink|parry)\b/i.test(primaryDef.name.en)),
       );
     const primaryLevel = sg.gems[0]?.level ?? 20;
     const lowLevelUtilityPenalty = primaryLevel <= 5 ? -45 : 0;
@@ -1389,6 +1406,7 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
   const allCustomMods = [...applicableQuestStats, ...extraJewelMods];
   const config = {
     ...createDefaultConfig(),
+    ...resolveCharacterDefaultEnemyConfig(game, level),
     ...(allCustomMods.length > 0 ? { customMods: allCustomMods.join('\n') } : {}),
   };
 

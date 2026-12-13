@@ -249,6 +249,7 @@ export function PassiveTreeCanvas() {
     experiments,
     build,
     calc,
+    calcReady,
     dataLoading,
     treeRevision,
     treePaintMode,
@@ -1330,52 +1331,59 @@ export function PassiveTreeCanvas() {
     focusSecondaryAscendancy,
   ]);
 
-  // Background Web Worker batch Node Power Heatmap when enabled
+  // Background Web Worker batch Node Power Heatmap when enabled (debounced & gated on settled build calc)
   useEffect(() => {
     if (!heatmapEnabled) {
       setHeatmapMap(new Map());
       setHeatmapLoading(false);
       return;
     }
+    if (!calcReady || dataLoading) {
+      return;
+    }
     let cancelled = false;
     setHeatmapLoading(true);
 
-    // Pick unallocated Notable & Keystone nodes closest to currently allocated nodes (cap 300)
-    const allocCoords: Array<{ x: number; y: number }> = [];
-    for (const id of build.tree.allocatedNodeIds) {
-      const n = tree.nodes[id];
-      if (n) allocCoords.push({ x: n.x, y: n.y });
-    }
-    const candidates = visibleNodes
-      .filter((n) => (n.kind === 'notable' || n.kind === 'keystone') && !sharedSet.has(n.id))
-      .map((n) => {
-        let minDist = Infinity;
-        for (const c of allocCoords) {
-          const d = Math.hypot(n.x - c.x, n.y - c.y);
-          if (d < minDist) minDist = d;
-        }
-        return { id: n.id, dist: minDist };
-      })
-      .sort((a, b) => a.dist - b.dist)
-      .slice(0, 300)
-      .map((c) => c.id);
+    const timerId = window.setTimeout(() => {
+      if (cancelled) return;
+      // Pick unallocated Notable & Keystone nodes closest to currently allocated nodes (cap 300)
+      const allocCoords: Array<{ x: number; y: number }> = [];
+      for (const id of build.tree.allocatedNodeIds) {
+        const n = tree.nodes[id];
+        if (n) allocCoords.push({ x: n.x, y: n.y });
+      }
+      const candidates = visibleNodes
+        .filter((n) => (n.kind === 'notable' || n.kind === 'keystone') && !sharedSet.has(n.id))
+        .map((n) => {
+          let minDist = Infinity;
+          for (const c of allocCoords) {
+            const d = Math.hypot(n.x - c.x, n.y - c.y);
+            if (d < minDist) minDist = d;
+          }
+          return { id: n.id, dist: minDist };
+        })
+        .sort((a, b) => a.dist - b.dist)
+        .slice(0, 300)
+        .map((c) => c.id);
 
-    computeHeatmapInWorker(build, candidates)
-      .then(({ items }) => {
-        if (cancelled) return;
-        const next = new Map<number, NodePowerHeatItem>();
-        for (const it of items) next.set(it.nodeId, it);
-        setHeatmapMap(next);
-        setHeatmapLoading(false);
-      })
-      .catch(() => {
-        if (!cancelled) setHeatmapLoading(false);
-      });
+      computeHeatmapInWorker(build, candidates)
+        .then(({ items }) => {
+          if (cancelled) return;
+          const next = new Map<number, NodePowerHeatItem>();
+          for (const it of items) next.set(it.nodeId, it);
+          setHeatmapMap(next);
+          setHeatmapLoading(false);
+        })
+        .catch(() => {
+          if (!cancelled) setHeatmapLoading(false);
+        });
+    }, 300);
 
     return () => {
       cancelled = true;
+      window.clearTimeout(timerId);
     };
-  }, [heatmapEnabled, build, tree, visibleNodes, sharedSet]);
+  }, [heatmapEnabled, calcReady, dataLoading, build, tree, visibleNodes, sharedSet]);
 
   const searchIndex = useMemo(() => {
     void treeRevision;
@@ -1716,6 +1724,9 @@ export function PassiveTreeCanvas() {
       setHoveredPower(null);
       return;
     }
+    if (!calcReady || dataLoading) {
+      return;
+    }
     const node = tree.nodes[hoveredNodeId];
     if (!node || node.kind === 'start' || node.kind === 'mastery') {
       setHoveredPower(null);
@@ -1736,7 +1747,7 @@ export function PassiveTreeCanvas() {
       cancelled = true;
       window.clearTimeout(timerId);
     };
-  }, [hoveredNodeId, tree, build, locale]);
+  }, [hoveredNodeId, calcReady, dataLoading, tree, build, locale]);
 
   const hoverPathNodeCount = previewPathSet.size;
   const hoverEhpDeltaPct =

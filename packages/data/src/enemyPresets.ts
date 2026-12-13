@@ -139,3 +139,112 @@ export function resolveDefaultEnemyDefences(
     enemyEvasion: Math.round(evasionTable[lvIdx]! * evaMult),
   };
 }
+
+/**
+ * Character level threshold below which campaign characters default to level-matched
+ * normal monsters instead of endgame Guardian bosses.
+ */
+export const CAMPAIGN_ENEMY_LEVEL_THRESHOLD = 68;
+
+export type CharacterDefaultEnemyConfig = Pick<
+  BuildConfig,
+  | 'enemyIsBoss'
+  | 'enemyLevel'
+  | 'enemyFireResist'
+  | 'enemyColdResist'
+  | 'enemyLightningResist'
+  | 'enemyChaosResist'
+  | 'enemyArmour'
+  | 'enemyEvasion'
+>;
+
+/**
+ * Resolves default enemy boss tier, level, resistances, armour, and evasion for a character level.
+ * Campaign characters (< 68) default to level-matched normal monsters so imported/leveling builds
+ * are not evaluated against endgame Guardian armour/evasion, while endgame characters (>= 68)
+ * default to standard Guardian boss presets aligned with upstream Path of Building.
+ */
+export function resolveCharacterDefaultEnemyConfig(
+  game: GameId,
+  characterLevel: number,
+): CharacterDefaultEnemyConfig {
+  const clamped = Math.max(1, Math.min(100, Math.round(characterLevel || 84)));
+  const enemyIsBoss: BuildConfig['enemyIsBoss'] =
+    clamped < CAMPAIGN_ENEMY_LEVEL_THRESHOLD ? 'None' : 'Guardian';
+  const enemyLevel = resolveDefaultEnemyLevel(game, enemyIsBoss, clamped);
+  return {
+    enemyIsBoss,
+    enemyLevel,
+    ...resolveDefaultEnemyDefences(game, enemyIsBoss, enemyLevel),
+  };
+}
+
+/**
+ * Synchronizes enemy level and defences when character level changes, ONLY if the user
+ * has not manually customized the enemy tier/level/defence values away from defaults.
+ */
+export function syncEnemyConfigForCharacterLevel(
+  game: GameId,
+  previousLevel: number,
+  nextLevel: number,
+  config: BuildConfig,
+): BuildConfig {
+  if (previousLevel === nextLevel) return config;
+  const prevDefault = resolveCharacterDefaultEnemyConfig(game, previousLevel);
+  const matchesPrevCharacterDefault =
+    config.enemyIsBoss === prevDefault.enemyIsBoss &&
+    config.enemyLevel === prevDefault.enemyLevel &&
+    config.enemyFireResist === prevDefault.enemyFireResist &&
+    config.enemyColdResist === prevDefault.enemyColdResist &&
+    config.enemyLightningResist === prevDefault.enemyLightningResist &&
+    config.enemyChaosResist === prevDefault.enemyChaosResist &&
+    config.enemyArmour === prevDefault.enemyArmour &&
+    config.enemyEvasion === prevDefault.enemyEvasion;
+
+  if (matchesPrevCharacterDefault) {
+    return {
+      ...config,
+      ...resolveCharacterDefaultEnemyConfig(game, nextLevel),
+    };
+  }
+
+  // Also support builds still holding the generic hardcoded createDefaultConfig() enemy fields
+  // (e.g. legacy persisted/sample builds) when crossing into campaign levels.
+  const isGenericDefault =
+    config.enemyIsBoss === 'Guardian' &&
+    config.enemyLevel === 84 &&
+    config.enemyFireResist === 30 &&
+    config.enemyColdResist === 30 &&
+    config.enemyLightningResist === 30 &&
+    config.enemyChaosResist === 15 &&
+    config.enemyArmour === 15000 &&
+    config.enemyEvasion === 1800;
+  if (isGenericDefault && nextLevel < CAMPAIGN_ENEMY_LEVEL_THRESHOLD) {
+    return {
+      ...config,
+      ...resolveCharacterDefaultEnemyConfig(game, nextLevel),
+    };
+  }
+
+  // If the user only kept enemyLevel synced to character level under the current boss tier
+  // (e.g. switched enemyIsBoss manually to 'None'), keep armour/evasion synced with the new level.
+  const isUber = Boolean(config.rawInputs?.__enemyIsUber);
+  const prevBossLevel = resolveDefaultEnemyLevel(game, config.enemyIsBoss, previousLevel, { isUber });
+  const prevBossDef = resolveDefaultEnemyDefences(game, config.enemyIsBoss, prevBossLevel, { isUber });
+  if (
+    config.enemyLevel === prevBossLevel &&
+    config.enemyArmour === prevBossDef.enemyArmour &&
+    config.enemyEvasion === prevBossDef.enemyEvasion
+  ) {
+    const nextBossLevel = resolveDefaultEnemyLevel(game, config.enemyIsBoss, nextLevel, { isUber });
+    const nextBossDef = resolveDefaultEnemyDefences(game, config.enemyIsBoss, nextBossLevel, { isUber });
+    return {
+      ...config,
+      enemyLevel: nextBossLevel,
+      enemyArmour: nextBossDef.enemyArmour,
+      enemyEvasion: nextBossDef.enemyEvasion,
+    };
+  }
+
+  return config;
+}

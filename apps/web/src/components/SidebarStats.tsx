@@ -44,7 +44,7 @@ function StatRow({
 }
 
 export function SidebarStats() {
-  const { locale, build, calc, calcReady, dataLoading, treeRevision, setMainSkillGroup, setActiveTab, toggleFlaskActive } = useWebPobStore();
+  const { locale, build, calc, calcReady, calcError, dataLoading, treeRevision, retryCalc, setMainSkillGroup, setActiveTab, toggleFlaskActive } = useWebPobStore();
   const ready = calcReady && !dataLoading;
   const inspect = useBuildInspector();
   const { offence, defence } = calc;
@@ -100,7 +100,27 @@ export function SidebarStats() {
   const resColor = (val: number, max: number) =>
     val >= max ? 'text-emerald-400' : val >= 50 ? 'text-amber-300' : 'text-rose-400';
 
-  if (!ready) return <aside className="h-full w-64 lg:w-72 shrink-0 border-r border-[#232838] bg-[#10131b] p-4 text-xs text-zinc-400" role="status">{uiText(locale, '等待当前数据与计算完成…', 'Waiting for current data and calculation…', '等待目前資料與計算完成…')}</aside>;
+  if (!ready) {
+    return (
+      <aside className="h-full w-64 lg:w-72 shrink-0 border-r border-[#232838] bg-[#10131b] p-4 text-xs text-zinc-400 space-y-2.5" role="status">
+        <div>
+          {calcError && !dataLoading
+            ? uiText(locale, '计算暂时中断，请重试。', 'Calculation interrupted. Please retry.', '計算暫時中斷，請重試。')
+            : uiText(locale, '等待当前数据与计算完成…', 'Waiting for current data and calculation…', '等待目前資料與計算完成…')}
+        </div>
+        {calcError && !dataLoading && (
+          <button
+            type="button"
+            data-testid="sidebar-retry-calc-btn"
+            onClick={() => void retryCalc()}
+            className="inline-flex items-center rounded border border-amber-500/50 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25 cursor-pointer transition"
+          >
+            {uiText(locale, '重试计算', 'Retry Calculation', '重試計算')}
+          </button>
+        )}
+      </aside>
+    );
+  }
 
   return (
     <aside className="h-full w-64 lg:w-72 shrink-0 border-r border-[#232838] bg-[#10131b] flex flex-col overflow-y-auto p-3 gap-3 select-none">

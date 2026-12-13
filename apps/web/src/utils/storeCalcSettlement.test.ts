@@ -452,4 +452,163 @@ describe('URL imports and worker calculation settlement', () => {
     store.getState().setLocale('en');
     expect(JSON.parse(values.get('webpob_state_v1')!)).toEqual({ build: store.getState().build, locale: 'en' });
   });
+
+  it('coalesces rapid passive node toggles while a calculation is in-flight so only initial + latest run', async () => {
+    const { registerTreeData } = await import('@webpob/data');
+    registerTreeData({
+      game: 'poe2',
+      version: 'coalesce_test',
+      isOfficialFull: true,
+      classStartNodeIds: { Duelist: 1 },
+      nodes: {
+        1: { id: 1, name: { en: 'Start', zh: '起点' }, kind: 'start', classStartId: 'Duelist', x: 0, y: 0, stats: [], adjacent: [2] },
+        2: { id: 2, name: { en: 'N2', zh: 'N2' }, kind: 'small', x: 10, y: 0, stats: [], adjacent: [1, 3] },
+        3: { id: 3, name: { en: 'N3', zh: 'N3' }, kind: 'small', x: 20, y: 0, stats: [], adjacent: [2, 4] },
+        4: { id: 4, name: { en: 'N4', zh: 'N4' }, kind: 'small', x: 30, y: 0, stats: [], adjacent: [3, 5] },
+        5: { id: 5, name: { en: 'N5', zh: 'N5' }, kind: 'small', x: 40, y: 0, stats: [], adjacent: [4] },
+      },
+    });
+    const { useWebPobStore: store } = await import('../store/useWebPobStore');
+    const base = createEmptyBuild('poe2');
+    const startBuild = {
+      ...base,
+      id: 'rapid-passives',
+      classId: 'Duelist',
+      tree: { ...base.tree, treeVersion: 'coalesce_test', allocatedNodeIds: [1] },
+    };
+    store.setState({ build: startBuild, calcReady: true, dataLoading: false });
+
+    const first = deferred<CalcOutput>();
+    const final = deferred<CalcOutput>();
+    mocks.calculate.mockReturnValueOnce(first.promise).mockReturnValueOnce(final.promise);
+
+    store.getState().togglePassiveNode(2);
+    store.getState().togglePassiveNode(3);
+    store.getState().togglePassiveNode(4);
+    store.getState().togglePassiveNode(5);
+
+    // Only the first click dispatched immediately; clicks 2..4 coalesced into a single pending slot.
+    expect(mocks.calculate).toHaveBeenCalledTimes(1);
+    expect(store.getState().build.tree.allocatedNodeIds).toEqual([1, 2, 3, 4, 5]);
+    expect(store.getState().calcReady).toBe(false);
+
+    first.resolve(createEmptyCalcOutput(startBuild));
+    await vi.waitFor(() => expect(mocks.calculate).toHaveBeenCalledTimes(2));
+    expect(mocks.calculate.mock.calls[1]![0].tree.allocatedNodeIds).toEqual([1, 2, 3, 4, 5]);
+
+    const finalOut = createEmptyCalcOutput(store.getState().build);
+    finalOut.offence.totalDps = 321;
+    final.resolve(finalOut);
+    await vi.waitFor(() => expect(store.getState().calcReady).toBe(true));
+    expect(store.getState().calc).toBe(finalOut);
+  });
+
+  it('deduplicates ensureOfficialDataLoaded calculation when the same build is already in flight', async () => {
+    const { useWebPobStore: store } = await import('../store/useWebPobStore');
+    const base = { ...createEmptyBuild('poe2'), id: 'dedup-build' };
+    const inFlight = deferred<CalcOutput>();
+    mocks.calculate.mockReturnValueOnce(inFlight.promise);
+
+    const replacing = store.getState().replaceBuild(base);
+    expect(mocks.calculate).toHaveBeenCalledTimes(1);
+
+    const ensurePromise = store.getState().ensureOfficialDataLoaded('poe2', base.tree.treeVersion);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(mocks.calculate).toHaveBeenCalledTimes(1);
+
+    const out = createEmptyCalcOutput(base);
+    inFlight.resolve(out);
+    await Promise.all([replacing, ensurePromise]);
+    expect(store.getState().calcReady).toBe(true);
+    expect(store.getState().calc).toBe(out);
+  });
+
+  it('runs pickBestSkillInWorker during replaceBuild even when commitBuild normalizes/clones the imported build', async () => {
+    const { useWebPobStore: store } = await import('../store/useWebPobStore');
+    const base = createEmptyBuild('poe2');
+    const imported = {
+      ...base,
+      id: 'wegame-normalized-import',
+      mainSkillGroupId: 'sg1',
+      activeWeaponSet: 1 as const,
+      // Presence of skillSets causes normalizeActiveBuildSets inside commitBuild to return a new object reference!
+      skillSets: [{ id: 'set1', title: 'Main', skills: [], mainSkillGroupId: '' }],
+      skills: [
+        { id: 'sg1', label: 'Parry', enabled: true, gems: [] },
+        { id: 'sg2', label: 'Charged Slash', enabled: true, gems: [] },
+      ],
+    };
+    const initialOut = createEmptyCalcOutput(imported);
+    const bestOut = createEmptyCalcOutput(imported);
+    bestOut.offence.totalDps = 2500;
+    mocks.calculate.mockResolvedValueOnce(initialOut);
+    mocks.pickBest.mockResolvedValueOnce({
+      mainSkillGroupId: 'sg2',
+      activeWeaponSet: 2,
+      totalDps: 2500,
+      skillName: { en: 'Charged Slash', zh: '充能挥砍' },
+      changed: true,
+      output: bestOut,
+    });
+
+    await store.getState().replaceBuild(imported, { autoPickBestSkill: true });
+    expect(mocks.pickBest).toHaveBeenCalledTimes(1);
+    expect(store.getState().build.mainSkillGroupId).toBe('sg2');
+    expect(store.getState().build.activeWeaponSet).toBe(2);
+    expect(store.getState().calc).toBe(bestOut);
+    expect(store.getState().calcReady).toBe(true);
+  });
+
+  it('records calcError on worker failure and recovers cleanly via retryCalc', async () => {
+    const { useWebPobStore: store } = await import('../store/useWebPobStore');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      mocks.calculate.mockRejectedValueOnce(new Error('Worker crashed'));
+      await store.getState().replaceBuild({ ...createEmptyBuild('poe2'), id: 'retry-target' });
+      expect(store.getState().calcReady).toBe(false);
+      expect(store.getState().calcError).toContain('Worker crashed');
+
+      const recovered = createEmptyCalcOutput(store.getState().build);
+      recovered.defence.life = 999;
+      mocks.calculate.mockResolvedValueOnce(recovered);
+      await store.getState().retryCalc();
+      expect(store.getState()).toMatchObject({ calcReady: true, calcError: null, calc: recovered });
+    } finally { warn.mockRestore(); }
+  });
+
+  it('syncs default enemy level and defences when character level changes unless enemy config was customized', async () => {
+    const { useWebPobStore: store } = await import('../store/useWebPobStore');
+    const base = createEmptyBuild('poe2');
+    mocks.calculate.mockResolvedValue(createEmptyCalcOutput(base));
+    store.setState({ build: { ...base, level: 90 }, calcReady: true });
+
+    // Dropping from Lv.90 generic default to Lv.18 campaign switches to Lv.18 normal monster defaults
+    store.getState().setBuildMeta({ level: 18 });
+    expect(store.getState().build.config).toMatchObject({
+      enemyIsBoss: 'None',
+      enemyLevel: 18,
+      enemyArmour: 73,
+      enemyEvasion: 144,
+      enemyFireResist: 0,
+      enemyColdResist: 0,
+      enemyLightningResist: 0,
+    });
+
+    // Raising to Lv.80 endgame switches back to Guardian defaults
+    store.getState().setBuildMeta({ level: 80 });
+    expect(store.getState().build.config).toMatchObject({
+      enemyIsBoss: 'Guardian',
+      enemyLevel: 80,
+      enemyFireResist: 30,
+    });
+
+    // Customizing enemyLevel / enemyArmour manually prevents automatic overwrite on subsequent level edits
+    store.getState().updateConfig({ enemyLevel: 65, enemyArmour: 9999 });
+    store.getState().setBuildMeta({ level: 25 });
+    expect(store.getState().build.config).toMatchObject({
+      enemyLevel: 65,
+      enemyArmour: 9999,
+    });
+  });
 });

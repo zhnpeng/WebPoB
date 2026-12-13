@@ -175,4 +175,46 @@ describe('shared calculation worker lifecycle', () => {
     await expect(client.calculateBuildInWorker(createEmptyBuild('poe1'))).resolves.toHaveProperty('defence');
     expect(FakeWorker.instances).toHaveLength(0);
   });
+
+  it('defers NODE_POWER and HEATMAP behind primary CALC_BUILD and supersedes stale background requests', async () => {
+    const client = await import('./calcWorkerClient');
+    const build = createEmptyBuild('poe2');
+    const primary = client.calculateBuildInWorker(build);
+    expect(current().requests.map(r => r.type)).toEqual(['CALC_BUILD']);
+
+    const staleHover = client.computeNodePowerInWorker(build, 101);
+    const staleHoverRejected = expect(staleHover).rejects.toThrow(/superseded/i);
+    const latestHover = client.computeNodePowerInWorker(build, 202);
+    const staleHeat = client.computeHeatmapInWorker(build, [10, 20]);
+    const staleHeatRejected = expect(staleHeat).rejects.toThrow(/superseded/i);
+    const latestHeat = client.computeHeatmapInWorker(build, [30, 40]);
+
+    // While CALC_BUILD is in flight, neither NODE_POWER nor HEATMAP is posted to the worker.
+    expect(current().requests.map(r => r.type)).toEqual(['CALC_BUILD']);
+    await staleHoverRejected;
+    await staleHeatRejected;
+
+    // Completing CALC_BUILD dispatches the latest NODE_POWER and HEATMAP (NODE_POWER prioritized first).
+    current().reply(0);
+    await primary;
+    expect(current().requests.map(r => r.type)).toEqual(['CALC_BUILD', 'NODE_POWER', 'HEATMAP']);
+    const hoverReq = current().requests[1]!;
+    const heatReq = current().requests[2]!;
+    expect(hoverReq.type === 'NODE_POWER' ? hoverReq.nodeId : null).toBe(202);
+    expect(heatReq.type === 'HEATMAP' ? heatReq.candidateNodeIds : null).toEqual([30, 40]);
+
+    current().onmessage?.({
+      data: {
+        type: 'NODE_POWER_RESULT',
+        requestId: hoverReq.requestId,
+        delta: { nodeId: 202, isAllocated: false, dpsDelta: 10, dpsDeltaPct: 1, ehpDelta: 0, lifeDelta: 0, esDelta: 0 },
+      },
+    });
+    current().onmessage?.({
+      data: { type: 'HEATMAP_RESULT', requestId: heatReq.requestId, items: [], durationMs: 5 },
+    });
+    await expect(latestHover).resolves.toMatchObject({ nodeId: 202 });
+    await expect(latestHeat).resolves.toMatchObject({ items: [], durationMs: 5 });
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });

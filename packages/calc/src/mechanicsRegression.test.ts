@@ -6424,6 +6424,74 @@ Implicits: 2
       expect(picked.totalDps).toBeGreaterThan(0);
     });
 
+    it('pickBestDpsSkillAndWeaponSet treats PoE 2 Parry as utility and selects the highest-DPS active skill across weapon sets', () => {
+      registerGemsData(
+        'poe2',
+        JSON.parse(
+          fs.readFileSync(new URL('../../../apps/web/public/data/poe2-gems.json', import.meta.url), 'utf8'),
+        ) as CompactGemsPayload,
+      );
+      const base = createSamplePoe2Build();
+      const ws1Sword: Item = {
+        id: 'ws1_sword',
+        name: 'Broadsword',
+        baseName: 'Broadsword',
+        rarity: 'MAGIC',
+        slotType: 'Weapon 1',
+        quality: 0,
+        weaponStats: { physicalMin: 11, physicalMax: 17, critChance: 5, attacksPerSecond: 1.59, weaponType: 'Sword', twoHanded: false },
+        implicits: [],
+        explicits: [],
+        localStatsPrecomputed: true,
+      };
+      const ws1Buckler: Item = {
+        id: 'ws1_buckler',
+        name: 'Leather Buckler',
+        baseName: 'Leather Buckler',
+        rarity: 'RARE',
+        slotType: 'Weapon 2',
+        quality: 0,
+        armourStats: { evasion: 100, blockChance: 20 },
+        implicits: [],
+        explicits: [],
+        localStatsPrecomputed: true,
+      };
+      const ws2Sword: Item = {
+        id: 'ws2_sword',
+        name: 'Rippled Longsword',
+        baseName: 'Rippled Longsword',
+        rarity: 'MAGIC',
+        slotType: 'Weapon 1 Swap',
+        quality: 0,
+        weaponStats: { physicalMin: 29, physicalMax: 61, critChance: 8, attacksPerSecond: 1.25, weaponType: 'Sword', twoHanded: true },
+        implicits: [],
+        explicits: [],
+        localStatsPrecomputed: true,
+      };
+      const build: Build = {
+        ...base,
+        level: 18,
+        activeWeaponSet: 1,
+        mainSkillGroupId: 'sg_parry',
+        items: { ws1_sword: ws1Sword, ws1_buckler: ws1Buckler, ws2_sword: ws2Sword },
+        equipped: { 'Weapon 1': 'ws1_sword', 'Weapon 2': 'ws1_buckler', 'Weapon 1 Swap': 'ws2_sword' },
+        config: { ...base.config, enemyIsBoss: 'None', enemyLevel: 18, enemyArmour: 73, enemyEvasion: 144, enemyFireResist: 0, enemyColdResist: 0, enemyLightningResist: 0, enemyChaosResist: 0 },
+        skills: [
+          { id: 'sg_parry', label: '招架', enabled: true, gems: [{ instanceId: 'g_parry', gemId: 'poe2_parry', level: 1, quality: 0, enabled: true }] },
+          { id: 'sg_bb', label: '浸血之刃', enabled: true, gems: [{ instanceId: 'g_bb', gemId: 'poe2_bloodiedblade', level: 4, quality: 0, enabled: true }] },
+          { id: 'sg_cs', label: '充能挥砍', enabled: true, gems: [{ instanceId: 'g_cs', gemId: 'poe2_chargedslash', level: 5, quality: 0, enabled: true }] },
+        ],
+      };
+
+      const parryBaseline = calculateBuild(build).offence.totalDps;
+      const picked = pickBestDpsSkillAndWeaponSet(build);
+      expect(picked.mainSkillGroupId).toBe('sg_cs');
+      expect(picked.activeWeaponSet).toBe(2);
+      expect(picked.changed).toBe(true);
+      expect(picked.totalDps).toBeGreaterThan(parryBaseline);
+      expect(picked.totalDps).toBeGreaterThan(50);
+    });
+
     it('PoE 2 global skill quality stacks Gemling + Fox Idol CN/TW Bonded + Amulet + Paragon and exposes base/bonus quality', () => {
       const base = createSamplePoe2Build();
       const makeBuildWithFoxRune = (foxRuneName: string): Build => {

@@ -418,4 +418,30 @@ describe('GGG catalyst quality properties', () => {
       }
     }
   });
+
+  it.each(['poe1', 'poe2'] as const)('scales imported character enemy defaults for campaign (<68) vs endgame (>=68) in %s', (game) => {
+    const campaign = parseCharacterJsonToBuild({
+      game,
+      itemsJson: JSON.stringify({
+        character: { name: 'CampaignHero', class: game === 'poe2' ? 'Monk' : 'Witch', level: 18 },
+        items: [],
+      }),
+    });
+    expect(campaign.config.enemyIsBoss).toBe('None');
+    expect(campaign.config.enemyLevel).toBe(18);
+    expect(campaign.config.enemyFireResist).toBe(0);
+    expect(campaign.config.enemyArmour).toBe(game === 'poe2' ? 73 : 147);
+    expect(campaign.config.enemyEvasion).toBe(game === 'poe2' ? 144 : 493);
+
+    const endgame = parseCharacterJsonToBuild({
+      game,
+      itemsJson: JSON.stringify({
+        character: { name: 'EndgameHero', class: game === 'poe2' ? 'Monk' : 'Witch', level: 92 },
+        items: [],
+      }),
+    });
+    expect(endgame.config.enemyIsBoss).toBe('Guardian');
+    expect(endgame.config.enemyLevel).toBe(game === 'poe2' ? 85 : 84);
+    expect(endgame.config.enemyFireResist).toBe(game === 'poe2' ? 30 : 40);
+  });
 });
