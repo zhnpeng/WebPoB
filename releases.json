@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.8",
+      "tag": "v0.9.8",
+      "commit": "1c70e00",
+      "deploymentId": "ad3fb93c-beae-4deb-be12-ae188a254850",
+      "previewUrl": "https://ad3fb93c.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Align PoE 1 & PoE 2 Simplified Chinese skill and gem names with official Tencent CN client unpack",
+      "status": "active",
+      "deployedAt": "2026-12-13T00:03:16.263Z"
+    },
+    {
       "version": "0.9.7",
       "tag": "v0.9.7",
       "commit": "fddf9c9",
@@ -11,7 +22,7 @@
       "previewUrl": "https://246314fe.webpob.pages.dev",
       "branch": "main",
       "notes": "Restore PoE 1 & PoE 2 Timeless Jewels (finder, LUT assets, R2 gateway, workshop & tooltips); add PoE 2 Pathfinder Acidic Concoction (1.0 & pre-1.0 isolation, Flammability ignite accumulation) and Toxic/Serrated/Penetrating Quiver updates",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-12T14:23:47.093Z"
     },
     {
@@ -696,5 +707,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-12T14:23:47.093Z"
+  "updatedAt": "2026-12-13T00:03:16.263Z"
 }
