@@ -5,6 +5,7 @@ import { ChevronDown, ChevronRight, ClipboardPaste, Copy, Diamond, ExternalLink,
 import { getDisplayItemModEntries, type EquipmentSlotId, type Item } from '@webpob/core';
 import {
   getBaseItemStats,
+  getGemsForGame,
   getRuleset,
   getTreeForGame,
   getUniquesForGame,
@@ -48,6 +49,12 @@ import {
 } from '../utils/poe1/clusterSubgraphLayout';
 import { canSocketPoe2JewelInNode, isJewelItem, listBuildJewelSocketEntries, type BuildJewelSocketEntry } from '../utils/jewelSockets';
 import { formatCatalystBadgeText, formatItemCatalystQualityLine } from '../utils/rareWorkbench';
+import {
+  applyBaseImplicitVariantToItem,
+  applyUniqueVariantToItem,
+  getBaseImplicitVariantState,
+  getUniqueVariantOptions,
+} from '../utils/poe2/itemVariantSwitch';
 import {
   calculateBuildInWorker,
   checkItemPasteInWorker,
@@ -146,6 +153,7 @@ export function ItemsTab() {
     calc,
     treeRevision,
     addItem,
+    updateItem,
     equipItem,
     unequipSlot,
     socketJewel,
@@ -502,12 +510,16 @@ export function ItemsTab() {
       }
       return;
     }
+    const charmItem = entry.s === 'Charm 1' || item.slotType.startsWith('Charm ');
     const targetSlot =
-      explicitSlot ?? resolveTargetEquipSlot(item.slotType, item.weaponStats, selectedSlot);
+      explicitSlot ?? (charmItem
+        ? ((['Charm 1', 'Charm 2', 'Charm 3', 'Charm 4', 'Charm 5', 'Charm 6'] as EquipmentSlotId[])
+            .find((slot) => !build.equipped[slot]) ?? 'Charm 1')
+        : resolveTargetEquipSlot(item.slotType, item.weaponStats, selectedSlot));
     if (rejectInvalidOffHand(item, targetSlot)) return;
     addItem(item, targetSlot);
     equipItem(targetSlot, item.id);
-    if (targetSlot.startsWith('Flask ') && !build.activeFlaskSlots?.[targetSlot]) {
+    if ((targetSlot.startsWith('Flask ') || targetSlot.startsWith('Charm ')) && !build.activeFlaskSlots?.[targetSlot]) {
       toggleFlaskActive(targetSlot);
     }
     setSelectedSlot(targetSlot);
@@ -535,6 +547,19 @@ export function ItemsTab() {
     () => (equippedItem ? resolveItemEffectiveStats(equippedItem, build.game) : undefined),
     [equippedItem, build.game],
   );
+  const equippedUniqueVariantState = useMemo(
+    () => equippedItem ? getUniqueVariantOptions(build.game, equippedItem) : null,
+    [equippedItem, build.game],
+  );
+  const equippedImplicitVariantState = useMemo(
+    () => equippedItem ? getBaseImplicitVariantState(build.game, equippedItem) : null,
+    [equippedItem, build.game],
+  );
+  const localizeSpiritSkill = (name: string | undefined) => {
+    if (!name) return '';
+    const gem = getGemsForGame('poe2').find((entry) => entry.name.en.toLowerCase() === name.toLowerCase());
+    return locale === 'en' ? name : locale === 'zh-TW' ? (gem?.name.zhTw ?? gem?.name.zh ?? name) : (gem?.name.zh ?? name);
+  };
 
   const allBases = useMemo(() => {
     void treeRevision;
@@ -1626,6 +1651,59 @@ export function ItemsTab() {
                   ))}
                 </div>
               )}
+              {equippedUniqueVariantState && (
+                <div className="border-t border-[#232838] pt-2 flex flex-wrap items-center gap-2 min-w-0 max-w-full">
+                  <label className="text-[11px] text-orange-200 shrink-0" htmlFor="equipped-unique-variant-select">
+                    {uiText(locale, '传奇变体', 'Unique Variant', '傳奇變體')}
+                  </label>
+                  <select
+                    id="equipped-unique-variant-select"
+                    data-testid="equipped-unique-variant-select"
+                    value={equippedUniqueVariantState.currentVariantId ?? equippedUniqueVariantState.variants[0]!.id}
+                    className="pob-input rounded px-2 py-1 text-xs flex-1 min-w-0 max-w-full"
+                    onChange={(event) => updateItem(applyUniqueVariantToItem(build.game, equippedItem, event.target.value))}
+                  >
+                    {equippedUniqueVariantState.variants.map((variant) => (
+                      <option key={variant.id} value={variant.id}>
+                        {locale === 'en' ? variant.en : locale === 'zh-TW' ? (variant.zhTw ?? variant.zh ?? variant.en) : (variant.zh ?? variant.en)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {equippedImplicitVariantState && (
+                <div className="border-t border-[#232838] pt-2 flex flex-wrap items-center gap-2 min-w-0 max-w-full">
+                  <label className="text-[11px] text-sky-200 shrink-0" htmlFor="equipped-implicit-variant-select">
+                    {uiText(locale, '灵体技能', 'Spirit Skill', '靈體技能')}
+                  </label>
+                  <select
+                    id="equipped-implicit-variant-select"
+                    data-testid="equipped-implicit-variant-select"
+                    value={equippedImplicitVariantState.currentVariantIndex}
+                    className="pob-input rounded px-2 py-1 text-xs flex-1 min-w-0 max-w-full"
+                    onChange={(event) => updateItem(applyBaseImplicitVariantToItem(build.game, equippedItem, Number(event.target.value), equippedImplicitVariantState.currentSkillLevel))}
+                  >
+                    {equippedImplicitVariantState.options.map((option) => (
+                      <option key={option.variantIndex} value={option.variantIndex}>
+                        {localizeSpiritSkill(option.skillName)}
+                      </option>
+                    ))}
+                  </select>
+                  <label className="flex items-center gap-1 text-[11px] text-zinc-400 shrink-0" htmlFor="equipped-implicit-skill-level">
+                    {uiText(locale, '等级', 'Level', '等級')}
+                    <input
+                      id="equipped-implicit-skill-level"
+                      data-testid="equipped-implicit-skill-level"
+                      type="number"
+                      min={1}
+                      max={20}
+                      value={equippedImplicitVariantState.currentSkillLevel}
+                      className="pob-input rounded px-1 py-1 text-xs w-14 min-w-0"
+                      onChange={(event) => updateItem(applyBaseImplicitVariantToItem(build.game, equippedItem, equippedImplicitVariantState.currentVariantIndex, Math.max(1, Math.min(20, Number(event.target.value) || 1))))}
+                    />
+                  </label>
+                </div>
+              )}
               <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-indigo-200">
                 {getDisplayItemModEntries(equippedItem.explicits, equippedItem.variant).map((entry, i) => (
                   <div
@@ -1931,7 +2009,7 @@ export function ItemsTab() {
                   {(u.variants ?? POE2_SPLIT_PERSONALITY_VARIANTS.map(v => ({ ...v, e: [v.explicit] }))).map(v => <button key={v.id} type="button"
                     data-testid={`items-unique-variant-${v.id.toLowerCase()}`}
                     className="rounded border border-amber-500/40 px-2 py-1 text-xs text-amber-200"
-                    disabled={sinisterSelected}
+                    disabled={u.s === 'Jewel' && sinisterSelected}
                     onClick={() => handleEquipUnique(u, undefined, v.id)}>
                     {uiText(locale, v.zh ?? v.en, v.en, v.zhTw ?? toTraditionalZh(v.zh ?? v.en))}
                   </button>)}

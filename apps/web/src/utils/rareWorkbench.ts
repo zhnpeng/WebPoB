@@ -12,6 +12,7 @@ import {
   type CraftModTier,
 } from '@webpob/data';
 import { localizeStatLine, normalizeStatLineToEn, toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
+import { formatItemToPobText } from '@webpob/codec';
 
 export type CraftCategory = 'weapon' | 'armour' | 'accessory';
 export type AffixKind = 'prefix' | 'suffix';
@@ -454,6 +455,50 @@ function splitBaseImplicitLines(implicit?: string): string[] {
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
+}
+
+export interface BaseImplicitVariantOption {
+  variantIndex: number;
+  rawLine: string;
+  skillName?: string;
+  minLevel?: number;
+  maxLevel?: number;
+}
+
+/** Extracts static base implicits and `{variant:N}` alternatives from a base contract. */
+export function extractBaseImplicitVariants(implicit?: string): {
+  staticLines: string[];
+  variants: BaseImplicitVariantOption[];
+} {
+  const staticLines: string[] = [];
+  const variants: BaseImplicitVariantOption[] = [];
+  for (const raw of splitBaseImplicitLines(implicit ? unwrapWrappedTemplate(implicit.replace(/\\n/g, '\n')) : undefined)) {
+    const marker = raw.match(/\{variant:(\d+(?:,\d+)*)\}/i);
+    if (!marker) {
+      const cleaned = stripBaseImplicitAnnotations(raw);
+      if (cleaned) staticLines.push(cleaned);
+      continue;
+    }
+    const line = stripBaseImplicitAnnotations(raw);
+    if (!line) continue;
+    const skill = line.match(/^Grants Skill:\s*Level\s*\((\d+)\s*-\s*(\d+)\)\s+(.+)$/i);
+    const indexes = marker[1]!.split(',').map(Number).filter((index) => Number.isInteger(index) && index > 0);
+    for (const variantIndex of indexes) {
+      variants.push({
+        variantIndex,
+        rawLine: line,
+        ...(skill ? { minLevel: Number(skill[1]), maxLevel: Number(skill[2]), skillName: skill[3]!.trim() } : {}),
+      });
+    }
+  }
+  variants.sort((a, b) => a.variantIndex - b.variantIndex);
+  return { staticLines, variants };
+}
+
+export function resolveImplicitVariantLine(option: BaseImplicitVariantOption, skillLevel?: number): string {
+  if (option.minLevel === undefined || option.maxLevel === undefined) return option.rawLine;
+  const level = Math.max(option.minLevel, Math.min(option.maxLevel, Math.round(skillLevel ?? option.maxLevel ?? 20)));
+  return option.rawLine.replace(/Level\s*\(\d+\s*-\s*\d+\)/i, `Level ${level}`);
 }
 
 /**
@@ -1075,6 +1120,8 @@ export interface LoadedWorkbenchState {
   preservedRunes?: string[];
   sourceItemName?: string;
   sourceCorrupted?: boolean;
+  selectedImplicitVariant?: number;
+  implicitSkillLevel?: number;
 }
 
 export interface LoadEquippedRequest {
@@ -1503,6 +1550,8 @@ export function buildCraftedRareItem(opts: {
   sockets?: string;
   runes?: readonly string[];
   corrupted?: boolean;
+  selectedImplicitVariant?: number;
+  implicitSkillLevel?: number;
 }): Item {
   const canUseCatalyst = isCatalystSlot(opts.slot);
   const activeCatalyst = canUseCatalyst && opts.catalyst ? opts.catalyst : '';
@@ -1519,11 +1568,21 @@ export function buildCraftedRareItem(opts: {
     serializeWorkbenchAffix(a, activeCatalyst, activeCatQual).split('\n'),
   );
   explicits.push(...(opts.preservedCustomExplicits ?? []).flatMap((line) => line.split('\n')));
+  const baseImplicitVariants = extractBaseImplicitVariants(opts.baseEntry?.implicit);
   const activeDefaultImplicits = extractBaseImplicitDisplayLines(opts.baseEntry?.implicit).lines;
   const allBaseImplicitTemplates = splitBaseImplicitLines(opts.baseEntry?.implicit)
     .map(stripBaseImplicitAnnotations)
     .filter(Boolean);
-  let implicits = [...(opts.preservedImplicits ?? activeDefaultImplicits)];
+  let implicits = baseImplicitVariants.variants.length > 0
+    ? [
+        ...baseImplicitVariants.staticLines,
+        resolveImplicitVariantLine(
+          baseImplicitVariants.variants.find((option) => option.variantIndex === opts.selectedImplicitVariant) ??
+            baseImplicitVariants.variants[0]!,
+          opts.implicitSkillLevel,
+        ),
+      ]
+    : [...(opts.preservedImplicits ?? activeDefaultImplicits)];
   if (opts.corruptedImplicit) {
     implicits = implicits.filter(
       (line) =>
@@ -1546,7 +1605,7 @@ export function buildCraftedRareItem(opts: {
   // Catalyst scaling is already baked into `explicits` so live WebPoB calculations reflect the
   // boosted values immediately. Omit `catalyst` / `catalystQuality` headers on the crafted Item so
   // Desktop PoB1/PoB2 and WebPoB round-trips never double-scale the already-baked affix values.
-  return {
+  const item: Item = {
     id: opts.id ?? `craft_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
     name: `Crafted ${opts.baseName}`,
     baseName: opts.baseName,
@@ -1562,4 +1621,6 @@ export function buildCraftedRareItem(opts: {
     ...(opts.runes !== undefined ? { runes: [...opts.runes] } : {}),
     localStatsPrecomputed: false,
   };
+  item.rawText = formatItemToPobText(item, 'poe2');
+  return item;
 }

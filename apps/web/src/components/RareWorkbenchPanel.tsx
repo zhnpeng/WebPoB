@@ -5,6 +5,7 @@ import {
   hasOfficialCraftModsLoaded,
   loadOfficialCraftMods,
   queryCraftModFamilies,
+  getGemsForGame,
   type BaseItemStatsEntry,
   type CraftModFamily,
   type CraftModKind,
@@ -54,6 +55,8 @@ import {
   type LoadedWorkbenchState,
   type LoadEquippedRequest,
   type WorkbenchSlotEntry,
+  extractBaseImplicitVariants,
+  type BaseImplicitVariantOption,
 } from '../utils/rareWorkbench';
 
 export type { LoadEquippedRequest } from '../utils/rareWorkbench';
@@ -100,6 +103,8 @@ function cleanState(
     corruptedImplicit: null,
     preservedImplicits: [],
     preservedCustomExplicits: [],
+    selectedImplicitVariant: 1,
+    implicitSkillLevel: 20,
   };
 }
 
@@ -192,6 +197,16 @@ export function RareWorkbenchPanel({
         : { stats: '', implicit: '' },
     [effectiveBase, locale],
   );
+  const implicitVariantOptions = useMemo(
+    () => extractBaseImplicitVariants(effectiveBase?.entry?.implicit).variants,
+    [effectiveBase?.entry?.implicit],
+  );
+  const localizedImplicitSkill = (option: BaseImplicitVariantOption) => {
+    const gem = option.skillName
+      ? getGemsForGame('poe2').find((candidate) => candidate.name.en.toLowerCase() === option.skillName!.toLowerCase())
+      : undefined;
+    return locale === 'en' ? option.skillName : locale === 'zh-TW' ? (gem?.name.zhTw ?? gem?.name.zh ?? option.skillName) : (gem?.name.zh ?? option.skillName);
+  };
   const baseAffixLimits = useMemo(
     () =>
       getBaseAffixSlotLimits(
@@ -269,7 +284,17 @@ export function RareWorkbenchPanel({
   const loadEquipped = () => {
     if (!equippedItem) return;
     const baseEntry = allBases.find((base) => base.name === equippedItem.baseName)?.entry;
-    setDraft(loadEquippedItemIntoWorkbench(equippedItem, build.game, selectedSlot, baseEntry));
+    const loaded = loadEquippedItemIntoWorkbench(equippedItem, build.game, selectedSlot, baseEntry);
+    const variantOptions = extractBaseImplicitVariants(baseEntry?.implicit).variants;
+    const currentSkill = equippedItem.implicits
+      .map((line) => line.match(/^Grants Skill:\s*Level\s*(\d+)\s+(.+)$/i))
+      .find(Boolean);
+    const currentVariant = variantOptions.find((option) => option.skillName?.toLowerCase() === currentSkill?.[2]?.trim().toLowerCase());
+    setDraft({
+      ...loaded,
+      selectedImplicitVariant: currentVariant?.variantIndex ?? 1,
+      implicitSkillLevel: currentSkill ? Math.max(1, Math.min(20, Number(currentSkill[1]) || 20)) : 20,
+    });
     setIsPristineDefault(false);
     setBasePickerOpen(false);
     setBaseSearch('');
@@ -401,6 +426,8 @@ export function RareWorkbenchPanel({
       preservedCustomExplicits: draft.preservedCustomExplicits,
       sockets: draft.preservedSockets,
       runes: draft.preservedRunes,
+      selectedImplicitVariant: draft.selectedImplicitVariant,
+      implicitSkillLevel: draft.implicitSkillLevel,
     });
   }, [craftOpen, effectiveBase, selectedSlot, draft, showCatalyst]);
   const [delta, setDelta] = useState<Record<'DPS' | 'Life' | 'ES' | 'Ward' | 'EHP', number> | null>(
@@ -1260,6 +1287,39 @@ export function RareWorkbenchPanel({
               </div>
             )}
           </div>
+          {implicitVariantOptions.length > 1 && (
+            <div className="flex flex-wrap items-center gap-2 rounded border border-sky-500/25 bg-[#0d1523] p-2 min-w-0 max-w-full">
+              <label className="text-sky-200 text-[11px] shrink-0" htmlFor="workbench-implicit-variant-select">
+                {text('灵体技能 / 基底变体', 'Spirit Skill / Base Variant', '靈體技能 / 基底變體')}
+              </label>
+              <select
+                id="workbench-implicit-variant-select"
+                data-testid="workbench-implicit-variant-select"
+                value={draft.selectedImplicitVariant ?? implicitVariantOptions[0]!.variantIndex}
+                className={`${inputClass} flex-1 min-w-0 max-w-full`}
+                onChange={(event) => setDraft((previous) => ({ ...previous, selectedImplicitVariant: Number(event.target.value) }))}
+              >
+                {implicitVariantOptions.map((option) => (
+                  <option key={option.variantIndex} value={option.variantIndex}>
+                    {localizedImplicitSkill(option)}
+                  </option>
+                ))}
+              </select>
+              <label className="flex items-center gap-1.5 text-zinc-400 shrink-0" htmlFor="workbench-implicit-skill-level">
+                {text('等级', 'Level', '等級')}
+                <input
+                  id="workbench-implicit-skill-level"
+                  data-testid="workbench-implicit-skill-level"
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={draft.implicitSkillLevel ?? 20}
+                  className={`${inputClass} w-14 !px-1`}
+                  onChange={(event) => setDraft((previous) => ({ ...previous, implicitSkillLevel: Math.max(1, Math.min(20, Number(event.target.value) || 1)) }))}
+                />
+              </label>
+            </div>
+          )}
           {showCatalyst && (
             <div className="flex flex-wrap items-center gap-2 rounded border border-fuchsia-500/25 bg-[#10101b] p-2">
               <span className="text-fuchsia-300 text-[11px]">
