@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.12",
+    "date": "2026-12-13",
+    "notes": {
+      "zh-CN": [
+        "PoE 2 新增 1.0 腐朽（Decay）减益自动覆盖率与混沌持续伤害计算：自动汇总全构筑主动及衍生技能（如灵魂吸取、瘟疫、亵渎仪式、腐朽诅咒）的每秒腐朽施加量与消耗技能（裂魂术、灵魂提取）的每秒移除量，支持腐朽辅助的 100% 总增腐朽与 25% 总降伤害，并在配置页、侧边栏与攻击明细中展示覆盖率及额外施加量配置。",
+        "PoE 2 修复并补全辅助触发技能与总计 DPS（Full DPS）计算：补齐骨片飞溅（25% 尸体生命物理基础伤害）、霜寒之怨（10% 尸体生命冰霜基础伤害）、烈焰之死与伦达拉之风衍生技能；修复煽风点火按敌人点燃状态独立判定条件且不串扰同源触发辅助、魔力闪耀攻击版不再混入武器物理伤害并按冷却后首个暴击计算触发频率，以及元素祈唤品质对触发技能生效。",
+        "PoE 2 补齐全部陷阱工具（破片陷阱）、剑类/招架匕首及全部圆盾（招架）的基底授予技能（旧构筑缺少隐式行时自动补全），并拆分轻盾、圆盾、纹章盾与塔盾四类盾牌的符文/魂核/神像槽位（修复丝绸神像在圆盾上的羁绊效果、决斗符文与提卡巴魂核适配及牛之神像本地格挡加成），同时补充普通腰带咒符栏位上限明细来源与同名宝石查找去歧义。"
+      ],
+      "zh-TW": [
+        "PoE 2 新增 1.0 腐朽（Decay）減益自動覆蓋率與混沌持續傷害計算：自動彙總全構筑主動及衍生技能（如靈魂吸取、瘟疫、褻瀆儀式、腐朽詛咒）的每秒腐朽施加量與消耗技能（裂魂術、靈魂提取）的每秒移除量，支援腐朽輔助的 100% 更多腐朽與 25% 更少傷害，並於設定頁、側邊欄與攻擊明細展示覆蓋率及額外施加量設定。",
+        "PoE 2 修復並補齊輔助觸發技能與總計 DPS（Full DPS）計算：補齊骨片飛濺（25% 屍體生命物理基礎傷害）、霜寒之怨（10% 屍體生命冰冷基礎傷害）、烈焰之死與倫達拉之風衍生技能；修復煽風點火依敵人點燃狀態獨立判定條件且不干擾同源觸發輔助、魔力閃耀攻擊版不再混入武器物理傷害並依冷卻後首個暴擊計算觸發頻率，以及元素祈願品質對觸發技能生效。",
+        "PoE 2 補齊全部陷阱工具（破片陷阱）、劍類／招架匕首及全部圓盾（招架）的基底授予技能（舊構筑缺少固有詞綴時自動補全），並拆分輕盾、圓盾、紋章盾與塔盾四類盾牌的符文／魂核／神像欄位（修復絲綢神像於圓盾上的羈絆效果、決鬥符文與提卡巴魂核適配及牛之神像本地格擋加成），同時補充普通腰帶護符欄位上限明細來源與同名寶石查詢去歧義。"
+      ],
+      "en": [
+        "Added PoE 2 1.0 Decay debuff auto-uptime and Chaos DoT scaling: automatically aggregates Decay inflicted per second across distinct active and support-granted skills (Essence Drain, Contagion, Profane Ritual, Decaying Hex) against consuming skills (Soulrend, Soul Extraction), applies Decay Support (+100% more Decay inflicted, 25% less Damage), and adds Decay config controls, Sidebar stats, and Offence breakdowns.",
+        "Fixed and expanded PoE 2 support-triggered skills and Full DPS: added secondary granted skills for Bone Shrapnel (25% corpse life as base Physical damage), Frozen Spite (10% corpse life as base Cold damage), Fiery Death, and Lundara's Gale; isolated Fan the Flames enemy-Ignited trigger conditions per support, removed weapon Physical damage from Mana Flare's attack variant with cooldown-adjusted crit trigger cadence, and applied Elemental Invocation alternate quality to triggered payloads.",
+        "Synced PoE 2 base item granted skills across Trap Tools (Shrapnel Trap), Swords, Parrying Dagger, and Targes (Parry) with legacy import fallback; split Rune, Soul Core, and Idol matching across all four shield subtypes (Buckler, Targe, Crest Shield, Tower Shield) and weapon/wand/staff keys (fixing Idol of Silk on Targes, Dueling, Ticaba, and local Ox Idol block); added Charm Limit breakdown attribution and active-vs-item gem lookup disambiguation."
+      ]
+    }
+  },
+  {
     "version": "0.9.11",
     "date": "2026-12-13",
     "notes": {

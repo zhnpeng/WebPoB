@@ -1,6 +1,8 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Build, CalcDefenceOutput, SkillGroup } from '@webpob/core';
-import { createSamplePoe2Build, registerGemsData } from '@webpob/data';
+import { createSamplePoe2Build, registerGemsData, type CompactGemsPayload } from '@webpob/data';
 import { buildToPobXml, parseItemText, xmlToBuild } from '@webpob/codec';
 import { computePoe2DecaySummary } from './poe2Decay.js';
 import { calculateBuild } from '../engine.js';
@@ -20,10 +22,10 @@ beforeEach(() => {
           ls: { '10': { sdata: { decayPerSecond: 2 } }, '20': { sdata: { decayPerSecond: 4 } } } }] },
     { id: 'decay_contagion', en: 'Contagion', cat: 'active', color: 'blue', tags: ['spell', 'chaos'],
       ct: 1, sdata: { decayPerSecond: 3 } },
-    { id: 'poe2_triggereddecayinghexplayer', altIds: ['TriggeredDecayingHexPlayer'], en: 'Profane Decay',
+    { id: 'poe2_syntheticprofanedecay', altIds: ['SyntheticProfaneDecayPlayer'], en: 'Profane Decay',
       cat: 'active', color: 'blue', tags: ['spell', 'chaos', 'triggered'], ct: 1, sdata: { decayPerSecond: 5 } },
     { id: 'decay_support', en: 'Profane Ground', cat: 'support', color: 'blue', tags: [],
-      additionalGrantedEffectIds: ['TriggeredDecayingHexPlayer'] },
+      additionalGrantedEffectIds: ['SyntheticProfaneDecayPlayer'] },
     { id: 'decay_consumer', en: 'Decay Consumer', cat: 'active', color: 'blue', tags: ['spell', 'chaos'],
       ct: 1, sdata: { decayRemovedPerSecond: 20 } },
     { id: 'decay_scaling_support', en: 'Decay Support', cat: 'support', color: 'blue', tags: [],
@@ -190,5 +192,78 @@ describe('PoE 2 Charm Limit source attribution', () => {
     expect(row).toEqual(expect.objectContaining({ total: 1, category: 'defence', labelZhTw: '護符欄位上限' }));
     expect(row?.sources).toContainEqual(expect.objectContaining({ source: expect.stringContaining('Item (Belt): Rawhide Belt'), value: 1 }));
     expect(row?.sources.filter(source => source.type === 'BASE')).toHaveLength(1);
+  });
+});
+
+describe('real PoE 2 1.0 gem catalog Decay end-to-end', () => {
+  const realGems = JSON.parse(
+    fs.readFileSync(path.resolve(process.cwd(), 'apps/web/public/data/poe2-gems.json'), 'utf8'),
+  ) as CompactGemsPayload;
+
+  beforeEach(() => {
+    registerGemsData('poe2', realGems);
+  });
+
+  function realBuild(groups: SkillGroup[], mainId = groups[0]?.id ?? ''): Build {
+    const b = build(groups);
+    b.mainSkillGroupId = mainId;
+    return b;
+  }
+
+  it('counts Essence Drain Decay even on Projectile part, dedupes duplicates, and stacks Contagion + Decaying Hex', () => {
+    const edProj = realBuild([{ ...group('ed', ['poe2_essencedrain']), skillPart: 1 }]);
+    const edOut = calculateBuild(edProj).offence;
+    expect(edOut.decayInflictedTotal).toBeCloseTo(13644 / 60, 2);
+    expect(edOut.decayUptimeRatio).toBe(100);
+
+    const dupEd = realBuild([group('ed1', ['poe2_essencedrain']), group('ed2', ['poe2_essencedrain'])], 'ed1');
+    expect(calculateBuild(dupEd).offence.decayInflictedTotal).toBeCloseTo(13644 / 60, 2);
+
+    const stacked = realBuild([
+      group('ed', ['poe2_essencedrain']),
+      group('contagion', ['poe2_contagion']),
+      group('curse', ['poe2_despair', 'poe2_decayinghexsupport']),
+    ], 'ed');
+    expect(calculateBuild(stacked).offence.decayInflictedTotal).toBeCloseTo((13644 + 2817 + 11896) / 60, 1);
+  });
+
+  it('applies Decay support (2x Decay inflicted, 0.75x Chaos DoT) and ignores generic Damage mods for Decay rate', () => {
+    const baseEd = realBuild([{ ...group('ed', ['poe2_essencedrain']), skillPart: 2 }]);
+    const baseOut = calculateBuild(baseEd).offence;
+
+    const withDmg = realBuild([{ ...group('ed', ['poe2_essencedrain']), skillPart: 2 }]);
+    withDmg.config.customMods = '100% increased Damage\n50% more Damage';
+    const dmgOut = calculateBuild(withDmg).offence;
+    expect(dmgOut.decayInflictedTotal).toBeCloseTo(baseOut.decayInflictedTotal!, 2);
+
+    const withDecaySup = realBuild([{ ...group('ed', ['poe2_essencedrain', 'poe2_decaysupport']), skillPart: 2 }]);
+    const supOut = calculateBuild(withDecaySup).offence;
+    expect(supOut.decayInflictedTotal).toBeCloseTo(baseOut.decayInflictedTotal! * 2, 1);
+    expect(supOut.totalDps).toBeCloseTo(baseOut.totalDps * 0.75, 1);
+  });
+
+  it('scales Soul Extraction and Soulrend DoT bonus smoothly across 0%, partial, config-boosted, and 100% Decay uptime', () => {
+    const seOnly = realBuild([group('se', ['poe2_soulextraction'])]);
+    const seZero = calculateBuild(seOnly).offence;
+    expect(seZero.decayUptimeRatio).toBe(0);
+
+    const seWithEd = realBuild([group('se', ['poe2_soulextraction']), group('ed', ['poe2_essencedrain'])], 'se');
+    const sePartial = calculateBuild(seWithEd).offence;
+    const expectedSeUptime = (13644 / 60) / (160087 / 60);
+    expect(sePartial.decayUptimeRatio).toBeCloseTo(expectedSeUptime * 100, 1);
+    expect(sePartial.totalDps).toBeGreaterThan(seZero.totalDps);
+
+    const seAlways = realBuild([group('se', ['poe2_soulextraction'])]);
+    seAlways.config.conditionEnemyAlwaysDecayed = true;
+    const seFull = calculateBuild(seAlways).offence;
+    expect(seFull.decayUptimeRatio).toBe(100);
+    expect(seFull.totalDps).toBeGreaterThan(sePartial.totalDps);
+
+    const srOnly = realBuild([{ ...group('sr', ['poe2_soulrend']), skillPart: 2 }]);
+    const srZero = calculateBuild(srOnly).offence;
+    const srWithEd = realBuild([{ ...group('sr', ['poe2_soulrend']), skillPart: 2 }, group('ed', ['poe2_essencedrain'])], 'sr');
+    const srPartial = calculateBuild(srWithEd).offence;
+    expect(srPartial.decayUptimeRatio).toBeCloseTo(((13644 / 60) / (106725 / 60)) * 100, 1);
+    expect(srPartial.totalDps).toBeGreaterThan(srZero.totalDps);
   });
 });
