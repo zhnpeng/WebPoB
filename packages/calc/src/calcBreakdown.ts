@@ -18,6 +18,8 @@ import {
   findShortestPathToNode,
   getAscendancyStartNodeId,
   getTreeForGame,
+  isUnallocatablePlaceholderNode,
+  isWeaponSetDisallowedNode,
   removeNodeAndPruneDisconnected,
   removePassiveNodeWithWeaponSets,
   resolveCanonicalPassiveNodeId,
@@ -512,7 +514,11 @@ function createNodePowerContext(build: Build) {
   const canonicalSets = [canonicalWs1, canonicalWs2, canonicalWs3];
   const startNodeId = tree.classStartNodeIds[build.classId] ?? canonicalShared[0] ?? 0;
   const ascStartNodeId = getAscendancyStartNodeId(tree, build.ascendancyId);
-  const rootIds = ascStartNodeId ? [startNodeId, ascStartNodeId] : [startNodeId];
+  const secondaryAscStartNodeId =
+    build.game === 'poe1' ? getAscendancyStartNodeId(tree, build.secondaryAscendancyId) : undefined;
+  const rootIds = [startNodeId, ascStartNodeId, secondaryAscStartNodeId].filter(
+    (id): id is number => id !== undefined,
+  );
 
   const allAllocated = new Set<number>([
     ...canonicalShared,
@@ -573,6 +579,9 @@ export function computeNodePowerWithRunner(
       },
     };
   } else {
+    if (isUnallocatablePlaceholderNode(tree.nodes[targetNodeId])) {
+      return { nodeId: rawNodeId, isAllocated: false, dpsDelta: 0, dpsDeltaPct: 0, lifeDelta: 0, esDelta: 0, ehpDelta: 0 };
+    }
     const activeAlternateStarts = resolveActiveAlternateClassStartIds(build, tree);
     const path = findShortestPathToNode(tree, new Set([...allAllocated, ...activeAlternateStarts]), targetNodeId);
     if (path.length === 0) {
@@ -588,7 +597,10 @@ export function computeNodePowerWithRunner(
       (tree.nodes[id]?.adjacent ?? []).some((neighbor) => sharedSet.has(neighbor) || activeAlternateStarts.has(neighbor)),
     );
     const allocateIntoActiveWeaponSet =
-      build.game === 'poe2' && activeWsNodes.length > 0 && !attachesToShared;
+      build.game === 'poe2' &&
+      activeWsNodes.length > 0 &&
+      !attachesToShared &&
+      !path.some((id) => isWeaponSetDisallowedNode(tree.nodes[id]));
 
     const nextSets = canonicalSets.map((ids, index) =>
       allocateIntoActiveWeaponSet && index + 1 === build.activeWeaponSet

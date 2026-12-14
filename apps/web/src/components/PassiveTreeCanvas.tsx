@@ -78,6 +78,8 @@ import {
   loadOfficialUniques,
   loadTimelessLutBuffer,
   isBloodlineAscendancyId,
+  isUnallocatablePlaceholderNode,
+  isWeaponSetDisallowedNode,
   normalizeAscendancyTreeKey,
   resolveCanonicalPassiveNodeId,
   resolvePassiveNodeForClass,
@@ -837,7 +839,32 @@ export function PassiveTreeCanvas() {
   };
 
   const freeNodeCostPill = (node: PassiveNode) => {
-    if (build.game !== 'poe2') return null;
+    const isWeaponSetPaint =
+      build.game === 'poe2' &&
+      (treePaintMode === 'set1' || treePaintMode === 'set2' || treePaintMode === 'set3');
+    const isBlockedGlobalInWeaponSet =
+      isWeaponSetPaint &&
+      !sharedSet.has(node.id) &&
+      !set1Set.has(node.id) &&
+      !set2Set.has(node.id) &&
+      !set3Set.has(node.id) &&
+      !node.ascendancyId &&
+      (node.kind === 'keystone' || node.kind === 'jewel');
+    if (isBlockedGlobalInWeaponSet) {
+      return (
+        <div
+          data-testid="poe2-weapon-set-global-hint"
+          className="mb-1.5 inline-flex items-center gap-1 rounded border border-amber-400/45 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 max-w-full truncate"
+        >
+          {uiText(
+            locale,
+            '基石与珠宝插槽仅限通用天赋点分配',
+            'Keystones & Jewel Sockets require Shared points',
+            '基石與珠寶插槽僅限共用天賦點配置',
+          )}
+        </div>
+      );
+    }
     if (node.isFreeAllocate) {
       return (
         <div
@@ -1745,7 +1772,16 @@ export function PassiveTreeCanvas() {
   const previewPathSet = useMemo(() => {
     if (hoveredNodeId === null) return new Set<number>();
     const hovered = tree.nodes[hoveredNodeId];
-    if (!hovered || hovered.kind === 'mastery' || hovered.kind === 'start') return new Set<number>();
+    if (!hovered || hovered.kind === 'mastery' || hovered.kind === 'start' || isUnallocatablePlaceholderNode(hovered)) {
+      return new Set<number>();
+    }
+    const isWeaponSetPaint =
+      build.game === 'poe2' &&
+      (treePaintMode === 'set1' || treePaintMode === 'set2' || treePaintMode === 'set3') &&
+      !hovered.ascendancyId;
+    if (isWeaponSetPaint && !sharedSet.has(hoveredNodeId) && isWeaponSetDisallowedNode(hovered)) {
+      return new Set<number>();
+    }
     const baseAllocated =
       build.game === 'poe2' && treePaintMode === 'set1'
         ? new Set([...sharedSet, ...set1Set])
@@ -1773,7 +1809,12 @@ export function PassiveTreeCanvas() {
     if (canAllocateDisconnectedNode(build, tree, hoveredNodeId, effectiveAll)) {
       return new Set([hoveredNodeId]);
     }
-    const path = findShortestPathToNode(tree, new Set(resolvePassiveUnlockSet(tree, baseAllocated, build.tree.masteryEffects, build.ascendancyId)), hoveredNodeId);
+    const path = findShortestPathToNode(
+      tree,
+      new Set(resolvePassiveUnlockSet(tree, baseAllocated, build.tree.masteryEffects, build.ascendancyId)),
+      hoveredNodeId,
+      isWeaponSetPaint ? { forbidUnallocatedGlobalNodes: true } : undefined,
+    );
     if (path.length === 0 && canAllocateDisconnectedNode(build, tree, hoveredNodeId, effectiveAll, { graphUnreachable: true })) {
       return new Set([hoveredNodeId]);
     }
