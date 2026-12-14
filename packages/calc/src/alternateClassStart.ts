@@ -381,6 +381,7 @@ export function resolveActiveTreeReachability(
           !node ||
           id === centerId ||
           node.ascendancyId ||
+          node.isClassOptionShadow ||
           (node.kind !== 'small' && node.kind !== 'notable' && node.kind !== 'keystone')
         ) {
           continue;
@@ -437,7 +438,7 @@ export function resolveActiveTreeReachability(
         const lines = linesFor(item);
         const bounds =
           build.game === 'poe2'
-            ? getPoe2JewelRadiusBounds(item)
+            ? getPoe2JewelRadiusBounds(item, tree.version)
             : {
                 inner: 0,
                 outer: getJewelRadiusPx(
@@ -478,7 +479,7 @@ export function resolveActiveTreeReachability(
       if (entwined) {
         for (const id of [...reachable]) {
           if (traversable.has(id) && tree.nodes[id]?.kind === 'keystone') {
-            radius(id, 0, getPoe2JewelRadiusPx('Medium'), false);
+            radius(id, 0, getPoe2JewelRadiusPx('Medium', tree.version), false);
           }
         }
       }
