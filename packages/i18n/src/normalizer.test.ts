@@ -255,6 +255,28 @@ describe('PoE 2 special jewels trilingual modifier regressions', () => {
     roundTrip('Non-Unique Time-Lost Jewels have 40% increased radius');
   });
 
+  it.each([
+    ['范围内小型天赋还会使匕首伤害提高 10%', 'Small Passive Skills in Radius also grant 10% increased Damage with Daggers'],
+    ['範圍內小型天賦還會使匕首傷害提高 10%', 'Small Passive Skills in Radius also grant 10% increased Damage with Daggers'],
+    ['范围内小型天赋还会使匕首伤害提高 10%（亵渎）', 'Small Passive Skills in Radius also grant 10% increased Damage with Daggers'],
+    ['范围内核心天赋还会使技能效果持续时间延长 12%', 'Notable Passive Skills in Radius also grant 12% increased Skill Effect Duration'],
+    ['範圍內核心天賦還會使技能效果持續時間延長 12%', 'Notable Passive Skills in Radius also grant 12% increased Skill Effect Duration'],
+    ['范围内核心天赋还会使技能效果持续时间延长 12%（工艺）', 'Notable Passive Skills in Radius also grant 12% increased Skill Effect Duration'],
+    ['范围内小型天赋还会使战矛伤害提高 11%', 'Small Passive Skills in Radius also grant 11% increased Damage with Spears'],
+    ['範圍內核心天賦還會使戰弩傷害提高 14%', 'Notable Passive Skills in Radius also grant 14% increased Damage with Crossbows'],
+    ['范围内小型天赋还会使技能效果持续时间延长 6%', 'Small Passive Skills in Radius also grant 6% increased Skill Effect Duration'],
+    ['範圍內核心天賦還會使物理傷害提高 15%', 'Notable Passive Skills in Radius also grant 15% increased Physical Damage'],
+    ['范围内小型天赋还会使伤害提高 8%', 'Small Passive Skills in Radius also grant 8% increased Damage'],
+  ])('normalizes Time-Lost trade radius modifier %s', (line, expected) => {
+    expect(normalizeStatLineToEn(line, 'poe2')).toBe(expected);
+  });
+
+  it.each(['（亵渎）', '（褻瀆）', '(desecrated)', '(crafted)', '（工艺）', '（附魔）'])
+    ('strips modifier source suffix %s before translating', suffix => {
+      expect(normalizeStatLineToEn(`匕首伤害提高 10%${suffix}`, 'poe2')).toBe('10% increased Damage with Daggers');
+      expect(normalizeStatLineToEn(`10% increased Damage with Daggers${suffix}`, 'poe2')).toBe('10% increased Damage with Daggers');
+    });
+
   it('covers every From Nothing and Flesh Crucible keystone using the 0_5 tree', () => {
     const tree = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'apps/web/public/data/poe2-tree-0_5.json'), 'utf8'));
     const tw = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'apps/web/public/data/poe2-i18n-zh-TW.json'), 'utf8'));

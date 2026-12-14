@@ -179,6 +179,10 @@ const ITEM_STAT_SUBJECTS: ReadonlyArray<readonly [string, string]> = [
   ['Explicit Physical Modifier magnitudes', '物理显式词缀幅度'], ['Mana Burn rate', '魔力燃烧速率'],
   ['Damage with Bow Skills', '弓技能伤害'], ['Damage with Quarterstaves', '节杖伤害'],
   ['Damage with Spears', '战矛伤害'], ['Damage with Maces', '锤类伤害'],
+  ['Damage with Daggers', '匕首伤害'], ['Damage with Claws', '爪类伤害'],
+  ['Damage with Crossbows', '战弩伤害'], ['Damage with Wands', '魔杖伤害'],
+  ['Damage with Swords', '剑类伤害'], ['Damage with Axes', '斧类伤害'],
+  ['Damage with Staves', '长杖伤害'],
   // Equipment crafting pools, including Abyss, Breach and Essence modifiers.
   ['Critical Hit Chance with Traps', '陷阱暴击率'],
   ['Strength and Dexterity', '力量和敏捷'], ['Strength and Intelligence', '力量和智慧'],
@@ -2940,7 +2944,7 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     toEn: (_, v) => `${v}% increased Arrow Speed`,
   },
   {
-    zhPattern: /^技能效果持续时间(?:提高|增加)\s*(\d+)%$/,
+    zhPattern: /^技能效果持续时间(?:提高|增加|延长)\s*(\d+)%$/,
     toEn: (_, v) => `${v}% increased Skill Effect Duration`,
   },
   {
@@ -5025,7 +5029,7 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
     .replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1')
     .replace(/^\{[^}]+\}\s*/g, '')
     .replace(/\{[^}]+\}/g, '')
-    .replace(/（(?:已增强|未满足|基底|工艺|附魔)）/g, '')
+    .replace(/（(?:已增强|未满足|基底|工艺|附魔|亵渎|褻瀆)）/g, '')
     .replace(
       /\((?:implicit|crafted|enchant|fractured|rune|desecrated|scourge|mutated|augmented|unmet|crucible|veiled|synthetic)\)/gi,
       '',
