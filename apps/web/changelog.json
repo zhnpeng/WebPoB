@@ -1,5 +1,29 @@
 [
   {
+    "version": "0.9.19",
+    "date": "2026-12-14",
+    "notes": {
+      "zh-CN": [
+        "修复 PoE 2 角色导入时的同名装备赋予技能与多选升华节点识别：跨武器组装备多个「招架」（匕首／单手剑／双手剑／盾牌）及「架盾」「战矛飞掷」「破片陷阱」时可按武器类型与槽位准确归属并保留各自辅助连接、启用状态与主技能；角色导入与 WeGame 导入同时自动还原「战争之课」（如「熔火之主的锻炉」）与「清明梦」（「力量的选择」／「魔力的选择」／「生命的选择」）等升华选项。",
+        "校准 PoE 2 1.0 33 个攻击技能的额外基础攻击时间计算顺序（「猎血寻腥」「浸血之刃」「沙暴斩」「大地震击」「轰动猛击」等）：先将额外攻击时间计入武器基础攻击时间再应用攻速提高与总增倍率，同步单手与双持面板、攻速明细拆解与双持「锤打击」交替出招及 +30% 基础攻速。",
+        "同步 PoE 2 1.0「野性残暴 I／II」（改为获得 25%／30% 额外物理伤害与 50% 更少元素伤害，不再清零元素与混沌输出）、「狂怒猛击」品质物理额外增伤、「毒性领域」单分段兼容旧构筑回退、「赤血之捷」非武器攻击范围修饰以及临时召唤物上限区分。",
+        "补齐 PoE 2 护符固定护卫词缀（如「同时赋予 N 点护卫」随护符启停生效并遵循 2×生命／能量护盾上限）、默认「招架」减益对敌攻击承伤加成（基础 1.50× 并支持招架减益幅度增幅，不影响法术）以及「阿兹里的威权」等装备的盾牌魂核额外加成。"
+      ],
+      "zh-TW": [
+        "修復 PoE 2 角色匯入時的同名裝備賦予技能與多選昇華節點辨識：跨武器組裝備多個「招架」（匕首／單手劍／雙手劍／盾牌）及「展開護盾」「長矛投擲」「破片陷阱」時可依武器類型與槽位準確歸屬並保留各自輔助連結、啟用狀態與主技能；角色匯入與 WeGame 匯入同時自動還原「戰爭教誨」（如「熔火之主的鍛爐」）與「清晰夢境」（「力量之選」／「魔力之選」／「生命之選」）等昇華選項。",
+        "校準 PoE 2 1.0 33 個攻擊技能的額外基礎攻擊時間計算順序（「鮮血狩獵」「浴血之刃」「沙塵斬」「大地震擊」「翻騰重擊」等）：先將額外攻擊時間計入武器基礎攻擊時間再套用攻速增加與總增倍率，同步單持與雙持面板、攻速明細拆解與雙持「錘之打擊」交替出招及 +30% 基礎攻速。",
+        "同步 PoE 2 1.0「野性殘暴 I／II」（改為獲得 25%／30% 額外物理傷害與 50% 更少元素傷害，不再清零元素與混沌輸出）、「狂暴重擊」品質物理額外增傷、「毒素領域」單分段相容舊流派回退、「鮮血之捷」非武器攻擊範圍詞綴以及暫時性召喚物上限區分。",
+        "補齊 PoE 2 護符固定護衛詞綴（如「同時賦予 N 點護衛」隨護符啟停生效並遵循 2×生命／能量護盾上限）、預設「招架」減益對敵攻擊承受傷害加成（基礎 1.50× 並支援招架減益幅度增幅，不影響法術）以及「阿茲里的威權」等裝備的盾牌靈魂核心額外加成。"
+      ],
+      "en": [
+        "Fixed PoE 2 character import for same-name item-granted skills and multiple-choice ascendancy nodes: disambiguates Parry across Dagger, One Hand Sword, Two Hand Sword, and Shield weapon sets (alongside Raise Shield, Spear Throw, and Shrapnel Trap) while preserving linked supports, enabled states, and main skill selection, and restores ascendancy choices such as Lessons in War (Forge of the Molten One) and Lucid Dreaming (Choice of Power / Mana / Life) on both GGG and WeGame imports.",
+        "Updated PoE 2 1.0 additional base attack time ordering across 33 attack skills (including Blood Hunt, Bloodied Blade, Sand Scour, Sunder, and Rolling Slam): adds skill attack time into weapon base attack time before applying increased/more attack speed scaling across single-wield, dual-wield, and breakdown views, and aligns dual-wield Mace Strike to alternating attacks with +30% base attack speed.",
+        "Synced PoE 2 1.0 Brutality I/II (25%/30% Gain as Extra Physical Damage and 50% less Elemental Damage while keeping Elemental and Chaos output), Furious Slam quality Physical gain, single-part Toxic Domain fallback for older builds, Herald of Blood non-weapon Area scaling, and temporary versus permanent minion limit gating.",
+        "Added PoE 2 Charm flat Guard modifier support (toggled by active Charms and capped at 2× Life or Energy Shield), default Parry debuff enemy Attack Damage Taken scaling (1.50× base, scaled by Parried Debuff Magnitude, without affecting Spells), and Shield Soul Core bonus matching for items like Atziri's Splendour."
+      ]
+    }
+  },
+  {
     "version": "0.9.18",
     "date": "2026-12-14",
     "notes": {

@@ -77,7 +77,7 @@ describe('PoE 2 additional base attack time (#2812)', () => {
   });
 
   it.each([
-    ['poe2_sunder', 0.7, 0.4], ['poe2_rollingslam', 1, 1],
+    ['poe2_sunder', 0.7, 1], ['poe2_rollingslam', 1, 1],
   ] as const)('matches per-hand timing and DPS for %s with unequal weapons', (id, additional, asm) => {
     for (const increased of [0, 50]) {
       const main = expectCadence(attack(id, 1.2, undefined, increased), upstreamRate([1.2], additional, asm, increased));
@@ -132,7 +132,7 @@ describe('PoE 2 additional base attack time (#2812)', () => {
     } finally { registerGemsData('poe2', shipped); }
   });
 
-  it.each([['poe2_sunder', 0.7, 0.4], ['poe2_rollingslam', 1, 1]] as const)(
+  it.each([['poe2_sunder', 0.7, 1], ['poe2_rollingslam', 1, 1]] as const)(
     'uses the same cadence for Infernal Cry uptime on %s', (id, additional, asm) => {
       const build = attack(id, 1.2, 1.6, 50);
       build.config.enemyIsBoss = 'Guardian';

@@ -264,9 +264,11 @@ describe('sync43 shipped alternating and simultaneous Mace attacks (#2816)', () 
     expect(getGemById('poe2', 'MeleeMaceMacePlayer')?.id).toBe('poe2_playerdefault1hmace');
     expect(getGemById('poe2', 'poe2_playerdefault1hmace')?.skillData?.doubleHitsWhenDualWielding).not.toBe(true);
     const result = calculateBuild(b).offence;
-    expect(result.speed).toBe(1.44);
-    expect(result.totalDps).toBeCloseTo(result.averageHit * result.speed, 1);
-    expect(result.hitDps).toBeCloseTo(result.averageHit * result.speed, 1);
+    // Dual-wield Mace Strike (MeleeMaceMacePlayer) has +30% base attackSpeedMultiplier
+    // and alternates hands: harmonicMean(1.2, 1.8) * 1.3 = 1.44 * 1.3 = 1.872 -> 1.87.
+    expect(result.speed).toBe(1.87);
+    expect(result.totalDps / (result.averageHit * result.speed)).toBeCloseTo(1, 2);
+    expect(result.hitDps / (result.averageHit * result.speed)).toBeCloseTo(1, 2);
   });
 
   it('Rolling Slam preserves simultaneous hits from both weapons and their DPS multiplier', () => {
@@ -275,8 +277,9 @@ describe('sync43 shipped alternating and simultaneous Mace attacks (#2816)', () 
     expect(getGemById('poe2', 'poe2_rollingslam')?.skillData?.doubleHitsWhenDualWielding).toBe(true);
     const result = calculateBuild(b).offence;
     expect(result.averageHit).toBeGreaterThan(0);
-    // Rolling Slam displays average damage; hitDps retains actual hit cadence.
-    expect(result.hitDps).toBeCloseTo(result.averageHit * result.speed * 2, 1);
+    // Rolling Slam displays average damage; hitDps retains actual simultaneous 2x hit cadence
+    // (using exact unrounded speed, while result.speed is rounded to 2 decimal places).
+    expect(result.hitDps / (result.averageHit * result.speed)).toBeCloseTo(2, 2);
     expect(result.showAverage).toBe(true);
   });
 });
