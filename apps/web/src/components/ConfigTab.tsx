@@ -1575,7 +1575,7 @@ export function ConfigTab() {
             )}
             {build.game === 'poe2' && isVisible('adhesiveGrenadesStationary') && (
               <label className="flex min-w-0 items-center justify-between gap-2">
-                <span className="min-w-0 break-words">{uiText(locale, '手雷停留秒数', '# of seconds stationary', '手榴彈停留秒數')}</span>
+                <span className="min-w-0 break-words">{uiText(locale, '榴弹停留秒数', '# of seconds stationary', '擲彈停留秒數')}</span>
                 <input type="number" min={0} step={0.5} data-testid="config-adhesiveGrenadesStationary"
                   value={cfg.adhesiveGrenadesStationary ?? Number(raw.adhesiveGrenadesStationary ?? 0)}
                   onChange={e => updateConfig({ adhesiveGrenadesStationary: Math.max(0, Number(e.target.value) || 0) })}
