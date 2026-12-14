@@ -3402,6 +3402,15 @@ export function PassiveTreeCanvas() {
   const attrModalNode = resolveDisplayNodeById(attrModalNodeId);
   const choiceModalNode = resolveDisplayNodeById(choiceModalNodeId);
   const isNodeAllocated = (node: PassiveNode) => sharedSet.has(node.id) || set1Set.has(node.id) || set2Set.has(node.id) || set3Set.has(node.id) || (build.tree.clusterNodeIds ?? []).includes(node.id) || Boolean(clusterNodeById.get(node.id)?.allocated) || (node.kind === 'mastery' && Boolean(build.tree.masteryEffects[node.id]));
+  const activeChoiceModalNode =
+    build.game === 'poe2' && choiceModalNode && choiceModalNode.variantEffects?.length && isNodeAllocated(choiceModalNode)
+      ? choiceModalNode
+      : null;
+  useEffect(() => {
+    if (choiceModalNodeId !== null && !activeChoiceModalNode) {
+      setChoiceModalNodeId(null);
+    }
+  }, [choiceModalNodeId, activeChoiceModalNode]);
   const effectiveAttributeChoice = (node: PassiveNode) => isPoe2SelectableAttributeNode(node, build.game) && timelessAnnotations.get(node.id)?.mode !== 'replace' && !build.tree.nodeOverrides?.[node.id]
     ? build.tree.attributeOverrides?.[node.id] : undefined;
 
@@ -4560,27 +4569,63 @@ export function PassiveTreeCanvas() {
                     const isHighlighted = highlightedNodeId === node.id;
                     const masteryLine =
                       node.kind === 'mastery' ? build.tree.masteryEffects[node.id] : undefined;
+                    const hasVariantChoices = build.game === 'poe2' && Boolean(node.variantEffects?.length);
+                    const selectedVariant = hasVariantChoices
+                      ? getSelectedPassiveVariantEffect(node, build.tree.masteryEffects[node.id])
+                      : undefined;
                     return (
-                      <button
+                      <div
                         key={node.id}
-                        type="button"
-                        onClick={() => panToNode(node.id)}
-                        className={`w-full text-left px-1.5 py-1 rounded transition cursor-pointer ${
+                        className={`flex items-start justify-between gap-1.5 rounded px-1.5 py-1 transition ${
                           isHighlighted ? 'bg-emerald-500/15' : 'hover:bg-[#161c2c]'
                         }`}
                       >
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-                          <span className="text-xs font-semibold text-zinc-100 truncate">
-                            {localizeText(node.name, locale)}
-                          </span>
-                        </div>
-                        {masteryLine && (
-                          <div className="pl-3 mt-0.5 text-[10px] text-violet-200/80 truncate font-mono">
-                            {localizeStatLine(masteryLine, locale)}
+                        <button
+                          type="button"
+                          onClick={() => panToNode(node.id)}
+                          className="min-w-0 flex-1 text-left cursor-pointer"
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                            <span className="text-xs font-semibold text-zinc-100 truncate">
+                              {localizeText(node.name, locale)}
+                            </span>
                           </div>
+                          {masteryLine && (
+                            <div className="pl-3 mt-0.5 text-[10px] text-violet-200/80 truncate font-mono">
+                              {localizeStatLine(masteryLine, locale)}
+                            </div>
+                          )}
+                          {hasVariantChoices && (
+                            <div className="pl-3 mt-0.5 text-[10px] text-amber-200/85 truncate">
+                              {selectedVariant
+                                ? localizeText(selectedVariant.name, locale)
+                                : uiText(locale, '未选择效果', 'No option selected', '未選擇效果')}
+                            </div>
+                          )}
+                        </button>
+                        {hasVariantChoices && (
+                          <button
+                            type="button"
+                            data-testid={`allocated-ascendancy-choice-btn-${node.id}`}
+                            onClick={() => {
+                              panToNode(node.id);
+                              const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 768;
+                              if (isMobileViewport) setMobileInspectedNodeId(node.id);
+                              else {
+                                setChoiceModalNodeId(node.id);
+                                setAttrModalNodeId(null);
+                                setMasteryModalNodeId(null);
+                              }
+                            }}
+                            className="shrink-0 rounded border border-amber-500/45 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+                          >
+                            {selectedVariant
+                              ? uiText(locale, '切换效果', 'Switch', '切換效果')
+                              : uiText(locale, '选择效果', 'Choose', '選擇效果')}
+                          </button>
                         )}
-                      </button>
+                      </div>
                     );
                   })
                 )}
@@ -5272,7 +5317,7 @@ export function PassiveTreeCanvas() {
       )}
 
       {/* Hover Tooltip for PoE 1 Cluster Jewel Sub-Graph Nodes (including nested child Jewel Sockets!) */}
-      {hoveredClusterNode && !hoveredNode && !masteryModalNode && !choiceModalNode && jewelModalNodeId === null && (
+      {hoveredClusterNode && !hoveredNode && !masteryModalNode && !activeChoiceModalNode && jewelModalNodeId === null && (
         <div
           className="pointer-events-none absolute z-30 w-80 rounded-md border border-amber-400/55 bg-[#0e111a]/95 shadow-2xl p-3 text-xs backdrop-blur-sm"
           style={{
@@ -5347,7 +5392,7 @@ export function PassiveTreeCanvas() {
       )}
 
       {/* Rich Bilingual Hover Tooltip with Live Node Power Delta & Timeless Jewel Annotations */}
-      {hoveredNode && !masteryModalNode && !choiceModalNode && (() => {
+      {hoveredNode && !masteryModalNode && !activeChoiceModalNode && (() => {
         const {
           timelessAnn,
           isTimelessReplace,
@@ -5649,12 +5694,12 @@ export function PassiveTreeCanvas() {
           </div>
         </div>
       )}
-      {build.game === 'poe2' && choiceModalNode && choiceModalNode.variantEffects?.length && isNodeAllocated(choiceModalNode) && (() => {
+      {activeChoiceModalNode && (() => {
         const containerW = containerRef.current?.clientWidth ?? 1024;
         const containerH = containerRef.current?.clientHeight ?? 768;
-        const anchorX = containerW / 2 + choiceModalNode.x * camera.zoom + camera.x;
-        const anchorY = containerH / 2 + choiceModalNode.y * camera.zoom + camera.y;
-        const estHeight = Math.min(440, 125 + choiceModalNode.variantEffects.length * 76);
+        const anchorX = containerW / 2 + activeChoiceModalNode.x * camera.zoom + camera.x;
+        const anchorY = containerH / 2 + activeChoiceModalNode.y * camera.zoom + camera.y;
+        const estHeight = Math.min(460, 140 + (activeChoiceModalNode.variantEffects?.length ?? 0) * 104);
         const pos = computeAnchoredPopoverPosition({
           anchorX,
           anchorY,
@@ -5663,21 +5708,22 @@ export function PassiveTreeCanvas() {
           popoverWidth: 312,
           popoverHeight: estHeight,
         });
-        const selectedId = getSelectedPassiveVariantEffect(choiceModalNode, build.tree.masteryEffects[choiceModalNode.id])?.id.toString();
+        const selectedId = getSelectedPassiveVariantEffect(activeChoiceModalNode, build.tree.masteryEffects[activeChoiceModalNode.id])?.id.toString();
         return (
           <AscendancyChoicePopover
-            parent={choiceModalNode}
+            parent={activeChoiceModalNode}
             selectedId={selectedId}
-            allocated={isNodeAllocated(choiceModalNode)}
+            allocated={isNodeAllocated(activeChoiceModalNode)}
             locale={locale}
             left={pos.left}
             top={pos.top}
+            maxHeight={pos.maxHeight}
             onSelect={value => {
-              transformBuild(current => selectWarbandChoice(current, tree, choiceModalNode.id, value));
+              transformBuild(current => selectWarbandChoice(current, tree, activeChoiceModalNode.id, value));
               if (value) setChoiceModalNodeId(null);
             }}
             onUnallocate={() => {
-              unallocatePassiveNode(choiceModalNode.id);
+              unallocatePassiveNode(activeChoiceModalNode.id);
               setChoiceModalNodeId(null);
             }}
             onClose={() => setChoiceModalNodeId(null)}
