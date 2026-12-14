@@ -1,3 +1,5 @@
+import { applyModTagEval, evaluateModTags } from './modTagEval.js';
+import { resolvePoe2PersistentUndeadMinionTypes } from './minionOffenceEngine.js';
 import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
 import { isPoe2MetaGemDefinition } from './multiPartAndMetaRuntime.js';
 import { estimatePoe2EnergySource, type Poe2EnergySource, type Poe2TriggerSourceRates } from './poe2/poe2MetaTriggers.js';
@@ -159,6 +161,27 @@ export function getMainSkillLeechMeta(offence: CalcOffenceOutput): MainSkillLeec
   return mainSkillLeechMetaByOffence.get(offence);
 }
 
+/** Count enemy chaos debuffs once after resolving the selected skill's local effects. */
+export function primePoe2ChaosDebuffs(
+  skillDb: ModDB, enemyDb: ModDB, sharedEnemyDb: ModDB, activeEffectId: string,
+): number {
+  const source = `Skill Debuff: ${activeEffectId}`;
+  const sharedSources = sharedEnemyDb.calcStat('Multiplier:ChaosDebuff').sources;
+  if (sharedSources.some(mod => mod.source === source)) {
+    const inheritedSources = new Set(sharedSources.map(mod => mod.source));
+    for (const [, mods] of enemyDb.entriesByPrefix('Multiplier:ChaosDebuff')) {
+      for (let i = mods.length - 1; i >= 0; i--) {
+        if (!inheritedSources.has(mods[i]!.source)) mods.splice(i, 1);
+      }
+    }
+  }
+  // The injector eagerly exposes enemy Multiplier mods to the skill actor.
+  // Resolve conditional effects (including Poison) on the enemy before syncing.
+  const count = enemyDb.sum('BASE', 'Multiplier:ChaosDebuff');
+  skillDb.setMultiplier('ChaosDebuff', count);
+  return count;
+}
+
 /** PoE 2 1.0 stores up to 20 Impales; PoE 1 retains its five-hit baseline. */
 export function resolveImpaleMaxStacks(
   game: Build['game'], extraStacks: number, additionalDurationMultiplier = 1, configuredStacks = 0,
@@ -304,6 +327,9 @@ function computeGroupOffence(
       flags: 0, keywordFlags: 0, source: 'Mana Flare current Mana' });
   }
   const activeBaseQuality = chosenActiveInst?.quality ?? 0;
+  if (build.game === 'poe2') {
+    primePoe2ChaosDebuffs(skillDb, groupEnemyDb, baseBuses.enemyDb, activeDef.id);
+  }
   const globalSkillQualityBonus = Math.max(0, Math.round(baseBuses.playerDb.sum('BASE', 'GemQuality:all')));
 
   const activeLevelEntry = resolveGemLevelEntry(activeDef, activeLevel);
@@ -566,6 +592,8 @@ function computeGroupOffence(
           group.gems.some(gem => gem.enabled && getGemById(build.game, gem.gemId)?.tags.includes('mark'))),
       persistentMinionTypes: build.game === 'poe2'
         ? resolvePoe2PersistentMinionTypes(build.skills, build.activeWeaponSet, id => getGemById('poe2', id)) : undefined,
+      persistentUndeadMinionTypes: build.game === 'poe2'
+        ? resolvePoe2PersistentUndeadMinionTypes(build.skills, build.activeWeaponSet, id => getGemById('poe2', id)) : undefined,
       equipmentAugments: build.game === 'poe2' ? countPoe2EquipmentAugments(
         Object.entries(build.equipped)
           .filter(([slot]) => isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game))
@@ -596,7 +624,8 @@ function computeGroupOffence(
     const pm = minionRes.perMinion;
     const minionCostFlags = activeDef.modFlags | ModFlag.Spell;
     const minionCostKw = activeDef.keywordFlags | KeywordFlag.Minion;
-    const { manaCost, manaPerSecond: minionManaPerSecond, lifeCost } = computeSkillResourceCosts({
+    const { manaCost, manaPerSecond: minionManaPerSecond, lifeCost, energyShieldCost, energyShieldPercentCost,
+      energyShieldPerSecond, energyShieldPercentPerSecond } = computeSkillResourceCosts({
       activeLevelEntry,
       activeDef,
       activeLevel,
@@ -666,6 +695,7 @@ function computeGroupOffence(
         poisonDps: pm.poisonDps,
         totalDps: pm.totalDps,
         manaCost,
+        energyShieldCost, energyShieldPercentCost, energyShieldPerSecond, energyShieldPercentPerSecond,
         manaPerSecond: minionManaPerSecond ?? Math.round(manaCost * castSpeed * 10) / 10,
         ...(lifeCost > 0 ? { lifeCost } : {}),
       },
@@ -1003,6 +1033,11 @@ function computeGroupOffence(
       ? Math.max(0, effEnduranceCharges - skillDb.sum('BASE', 'MinEnduranceCharges'))
       : effEnduranceCharges);
   }
+  if (build.game === 'poe2') {
+    // TotalCharges is the evaluator fallback for upstream varList charge thresholds.
+    skillDb.setMultiplier('TotalCharges', ['FrenzyCharge', 'PowerCharge', 'EnduranceCharge']
+      .reduce((total, name) => total + (skillDb.getEvalContext().multipliers[name] ?? 0), 0));
+  }
   const enemyChill = applyEnemyChill(build, skillDb, groupEnemyDb, flags, kwFlags);
   if (
     build.game === 'poe1' &&
@@ -1114,9 +1149,11 @@ function computeGroupOffence(
     ),
   );
   const chainRemaining = Math.max(0, chainMax - skillChainsUsed);
-  if (build.game === 'poe1') {
-    skillDb.setStat('Chain', skillChainsUsed);
-    skillDb.setMultiplier('Chain', skillChainsUsed);
+  skillDb.setStat('Chain', skillChainsUsed);
+  skillDb.setMultiplier('Chain', skillChainsUsed);
+  if (build.game === 'poe2') {
+    const stationary = Number(build.config.adhesiveGrenadesStationary ?? build.config.rawInputs?.adhesiveGrenadesStationary ?? 0);
+    skillDb.setMultiplier('GrenadeStationarySeconds', Number.isFinite(stationary) ? Math.max(0, stationary) : 0);
   }
   skillDb.setStat('ChainMax', chainMax);
   skillDb.setMultiplier('ChainMax', chainMax);
@@ -1739,6 +1776,9 @@ function computeGroupOffence(
     manaPerSecond: resolvedManaPerSecond,
     lifePerSecond: resolvedLifePerSecond,
     energyShieldPerSecond: resolvedEnergyShieldPerSecond,
+    energyShieldCost: resolvedEnergyShieldCost,
+    energyShieldPercentCost: resolvedEnergyShieldPercentCost,
+    energyShieldPercentPerSecond: resolvedEnergyShieldPercentPerSecond,
     lifeCost: resolvedLifeCost,
   } = computeOffenceCostAndExertion({
     activeLevelEntry, activeDef, activeLevel, build,
@@ -2297,6 +2337,20 @@ function computeGroupOffence(
             : eaDuration;
       }
     }
+  }
+
+  if (build.game === 'poe2') {
+    linkedSupportNames = new Set(linkedSupportNames);
+    linkedSupportNames.delete("rakiata's flow");
+    linkedSupportNames.delete('rakiatas flow');
+    const invertChance = skillDb.entriesByPrefix('HitsInvertEleResChance').flatMap(([, mods]) => mods)
+      .filter(mod => String(mod.type) === 'CHANCE')
+      .reduce((total, mod) => {
+        const evaluated = evaluateModTags(mod, skillDb.getEvalContext());
+        return total + (evaluated.active && typeof mod.value === 'number' ? applyModTagEval(mod.value, evaluated) : 0);
+      }, 0);
+    if (invertChance > 0) skillDb.addMod({ name: 'HitsInvertEleResChance', type: 'BASE', value: invertChance * 100,
+      flags: 0, keywordFlags: 0, source: 'Empowered resistance inversion' });
   }
 
   // Step E: Crit Chance & Crit Multiplier (PoE 1 additive CritMulti vs PoE 2 scaled CritDamageBonus + Lucky/Bifurcated)
@@ -3074,6 +3128,9 @@ function computeGroupOffence(
       ...(triggerRate !== undefined ? { triggerRate } : {}),
       manaCost,
       manaPerSecond,
+      energyShieldCost: resolvedEnergyShieldCost,
+      energyShieldPercentCost: resolvedEnergyShieldPercentCost,
+      energyShieldPercentPerSecond: resolvedEnergyShieldPercentPerSecond,
       ...(resolvedManaPerSecond !== undefined ? {
         lifePerSecond: resolvedLifePerSecond,
         energyShieldPerSecond: resolvedEnergyShieldPerSecond,

@@ -267,6 +267,7 @@ export interface MinionOffenceInput {
   gemInst?: Partial<Pick<GemInstance, 'gemId' | 'count' | 'level' | 'quality' | 'spiritReservationOverride' | 'skillMinion' | 'skillMinionSkill' | 'nameSpec'>>;
   mainWeaponStats?: WeaponBaseStats;
   persistentMinionTypes?: number;
+  persistentUndeadMinionTypes?: number;
   equipmentAugments?: { idols: number; nonIdols: number };
   minionUnholyMight?: boolean;
   enemyMarked?: boolean;
@@ -353,6 +354,17 @@ export function resolvePoe2PersistentMinionTypes(
       if (gem.skillMinion?.startsWith('Metadata/Monsters/') && !resolvePoe2MinionProfile(gem, def.minionBase)) return false;
       return def.skillTypes?.includes('Minion') && (def.skillTypes.includes('Persistent') || gem.gemId === 'poe2_tamebeast');
     }).map(gem => gem.gemId))).size;
+}
+
+/** Muster counts distinct persistent undead effects, excluding companions and temporary undead. */
+export function resolvePoe2PersistentUndeadMinionTypes(
+  groups: SkillGroup[], activeWeaponSet: WeaponSetId, lookup: (id: string) => GemDefinition | undefined,
+): number {
+  const undeadGroups = groups.map(group => ({ ...group, gems: group.gems.filter(gem => {
+    const types = lookup(gem.gemId)?.skillTypes ?? [];
+    return types.includes('Minion') && types.includes('Persistent') && types.includes('CreatesUndeadMinion');
+  }) }));
+  return resolvePoe2PersistentMinionTypes(undeadGroups, activeWeaponSet, lookup);
 }
 
 export interface MinionGroupOffenceResult {
@@ -583,6 +595,10 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
       minionDb.setMultiplier('PersistentMinionTypes', input.persistentMinionTypes);
       playerDb?.setMultiplier('PersistentMinionTypes', input.persistentMinionTypes);
     }
+    if (input.persistentUndeadMinionTypes !== undefined) {
+      minionDb.setMultiplier('PersistentUndeadMinionTypes', input.persistentUndeadMinionTypes);
+      playerDb?.setMultiplier('PersistentUndeadMinionTypes', input.persistentUndeadMinionTypes);
+    }
     if (input.equipmentAugments) {
       playerDb?.setMultiplier('IdolsInEquipment', input.equipmentAugments.idols);
       playerDb?.setMultiplier('NonIdolAugmentsInEquipment', input.equipmentAugments.nonIdols);
@@ -619,6 +635,7 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
       // actor-local multiplier in upstream ModCache, which is zero on the minion.
       const commandDb = minionDb.clone();
       commandDb.setMultiplier('PersistentMinionTypes', 0);
+      commandDb.setMultiplier('PersistentUndeadMinionTypes', 0);
       minionDb.addMod({ name: 'Damage', type: 'INC', value: playerDb.sum('INC', 'MinionCommandDamage') + commandDb.sum('INC', 'CommandDamage', flags, kwFlags), flags: 0, keywordFlags: 0, source: 'Parent: Command skill damage' });
       minionDb.addMod({ name: 'CooldownRecovery', type: 'INC', value: minionDb.sum('INC', 'CooldownRecoveryRateforCommandSkills', flags, kwFlags), flags: 0, keywordFlags: 0, source: 'Minion: Command skill cooldown recovery' });
     }

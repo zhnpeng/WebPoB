@@ -1,8 +1,9 @@
-import { ModFlag, type GameId, type GemDefinition, type GemInstance, type SkillGroup, type DamageType } from '@webpob/core';
+import { ModFlag, type CompiledGemMod, type GameId, type GemDefinition, type GemInstance, type SkillGroup, type DamageType } from '@webpob/core';
 import { canSupportActiveSkill } from '../supportCompatibility.js';
 import { getPoe2SecondaryGrantedEffect, isPoe2MetaGemDefinition } from '../multiPartAndMetaRuntime.js';
 
 interface SupportEffectMetadata {
+  compiledMods?: CompiledGemMod[];
   supportContext?: 'attack' | 'spell';
   customName?: { en: string; zh: string; zhTw?: string };
   skillTypes: string[];
@@ -12,6 +13,7 @@ interface SupportEffectMetadata {
   attackMultipliers?: number[];
   damageType?: DamageType;
   damageByLevel?: number[][];
+  elementalDamageByLevel?: number[][];
   triggerOnCrit: boolean;
   allowTriggered: boolean;
   manaFlareCurrentManaPct?: number;
@@ -86,7 +88,23 @@ const SUPPORT_EFFECTS: Record<string, SupportEffectMetadata> = {
     triggerOnCrit: false,
     allowTriggered: true,
   },
+  TriggeredElementalDischargePlayer: {
+    customName: { en: 'Elemental Discharge', zh: '元素解放', zhTw: '元素解放' },
+    skillTypes: ['Spell', 'Hit', 'SkillGrantedBySupport', 'Triggerable', 'Cooldown', 'Triggered', 'InbuiltTrigger',
+      'Area', 'AttackInPlace', 'Cold', 'Fire', 'Lightning'],
+    castTime: 1, cooldown: 1, baseCritChance: 10, triggerOnCrit: false, allowTriggered: true,
+    compiledMods: [
+      { name: 'DealNoPhysical', type: 'FLAG', value: true, flags: 0, keywordFlags: 0 },
+      { name: 'DealNoChaos', type: 'FLAG', value: true, flags: 0, keywordFlags: 0 },
+      ...(['Fire', 'Cold', 'Lightning'] as const).map((type, index): CompiledGemMod => ({
+        name: `DealNo${type}`, type: 'FLAG', value: true, flags: 0, keywordFlags: 0,
+        tags: [{ type: 'Condition', var: ['IgniteConsumed', 'FreezeConsumed', 'ShockConsumed'][index]!, neg: true }],
+      })),
+    ],
+    elementalDamageByLevel: [[6,9,1,15,16,23],[9,14,1,21,23,34],[13,20,2,31,33,49],[18,27,2,42,44,66],[23,34,3,55,57,86],[29,44,4,69,73,109],[36,54,4,85,90,135],[44,66,5,104,110,164],[53,79,7,125,132,198],[63,95,8,150,158,237],[75,112,9,178,187,281],[88,133,11,210,221,332],[104,156,13,247,260,390],[122,183,15,289,304,456],[142,213,18,337,355,533],[165,248,21,393,414,621],[192,289,24,457,481,722],[223,335,28,531,559,838],[259,389,32,616,648,972],[301,451,38,714,751,1127],[348,522,44,827,871,1306],[403,605,50,958,1009,1513],[467,701,58,1110,1168,1753],[542,812,68,1286,1354,2031],[628,942,78,1491,1569,2354],[728,1092,91,1729,1820,2729],[845,1267,106,2006,2111,3167],[981,1471,123,2329,2452,3677],[1140,1709,142,2706,2849,4273],[1325,1988,166,3148,3313,4970],[1543,2315,193,3665,3858,5786],[1798,2698,225,4271,4496,6744],[2098,3148,262,4984,5246,7869],[2451,3677,306,5822,6128,9192],[2867,4301,358,6810,7168,10752],[3358,5037,420,7975,8395,12593],[3938,5908,492,9354,9846,14769],[4625,6938,578,10985,11564,17346],[5440,8161,680,12921,13601,20401],[6408,9613,801,15220,16021,24032]],
+  },
   TriggeredDecayingHexPlayer: {
+    compiledMods: [{ name: 'Multiplier:ChaosDebuff', type: 'BASE', value: 1, flags: 0, keywordFlags: 0, target: 'enemy' }],
     customName: {"en": "Profane Decay", "zh": "亵渎腐朽", "zhTw": "褻瀆腐朽"},
     skillTypes: ["Chaos", "Spell", "DamageOverTime", "AppliesDecay", "Duration", "Triggerable", "Triggered", "InbuiltTrigger", "SkillGrantedBySupport"],
     castTime: 1,
@@ -392,7 +410,9 @@ const SUPPORT_EFFECTS: Record<string, SupportEffectMetadata> = {
 export function resolvePoe2SupportGrantedEffects(support: GemDefinition,
   lookup: (id: string) => GemDefinition | undefined): GemDefinition[] {
   if (support.game !== 'poe2' || support.category !== 'support') return [];
-  return (support.additionalGrantedEffectIds ?? []).flatMap(id => {
+  const effectIds = support.additionalGrantedEffectIds ??
+    (support.altIds?.includes('SupportElementalDischargePlayer') ? ['TriggeredElementalDischargePlayer'] : []);
+  return effectIds.flatMap(id => {
     const metadata = SUPPORT_EFFECTS[id];
     const existing = lookup(id) ?? lookup(`poe2_${id.toLowerCase()}`);
     if (!metadata) return existing ? [existing] : [];
@@ -401,11 +421,16 @@ export function resolvePoe2SupportGrantedEffects(support: GemDefinition,
       (metadata.skillTypes.includes('Hit') ? ModFlag.Hit : 0) |
       (metadata.skillTypes.includes('Area') ? ModFlag.Area : 0) |
       (metadata.skillTypes.includes('Projectile') ? ModFlag.Projectile : 0);
-    const levelScaling = Object.fromEntries(Array.from({ length: Math.max(metadata.damageByLevel?.length ?? 0,
+    const levelScaling = Object.fromEntries(Array.from({ length: Math.max(metadata.damageByLevel?.length ?? 0, metadata.elementalDamageByLevel?.length ?? 0,
       metadata.attackMultipliers?.length ?? 0, metadata.decayPerSecondByLevel?.length ?? 0) }, (_, i) => [i + 1, {
         ...(metadata.damageType && metadata.damageByLevel?.[i] ? {
           baseDamage: { [metadata.damageType]: metadata.damageByLevel[i] as [number, number] },
         } : {}),
+        ...(metadata.elementalDamageByLevel?.[i] ? { baseDamage: {
+          Fire: metadata.elementalDamageByLevel[i]!.slice(0, 2) as [number, number],
+          Lightning: metadata.elementalDamageByLevel[i]!.slice(2, 4) as [number, number],
+          Cold: metadata.elementalDamageByLevel[i]!.slice(4, 6) as [number, number],
+        } } : {}),
         ...(metadata.attackMultipliers?.[i] !== undefined ? { attackDamageMultiplierPct: metadata.attackMultipliers[i] } : {}),
         ...(metadata.decayPerSecondByLevel?.[i] !== undefined
           ? { skillData: { decayPerSecond: metadata.decayPerSecondByLevel[i] } } : {}),
@@ -419,7 +444,7 @@ export function resolvePoe2SupportGrantedEffects(support: GemDefinition,
         ...(support.name.zhTw ? { zhTw: `${support.name.zhTw}（${attack ? '攻擊' : '法術'}）` } : {}) },
       supportContext: metadata.supportContext, skillTypes: metadata.skillTypes,
       tags: metadata.skillTypes.map(type => type.toLowerCase()),
-      modFlags: flags, keywordFlags: 0, stats: [], compiledMods: [], manaCost: 0,
+      modFlags: flags, keywordFlags: 0, stats: [], compiledMods: metadata.compiledMods ?? [], manaCost: 0,
       castTime: metadata.castTime, cooldown: metadata.cooldown, baseCritChance: metadata.baseCritChance,
       ...levelScaling[20], levelScaling,
       skillData: { fromSupport: 1, triggered: 1, triggerOnCrit: Number(metadata.triggerOnCrit),
@@ -476,6 +501,7 @@ export function enumerateGroupActiveSkills(game: GameId, group: SkillGroup,
       spell: supported.some(({ def }) => Boolean(def.modFlags & ModFlag.Spell)) };
     const effects = resolvePoe2SupportGrantedEffects(support.def, lookup);
     const legacy = effects.length === 0 ? getPoe2SecondaryGrantedEffect(support.def, lookup) : undefined;
+    if (supported.length === 0 && effects.some(def => def.altIds?.includes('TriggeredDecayingHexPlayer'))) continue;
     for (const { def } of prunePoe2SupportContexts([...effects, ...(legacy ? [legacy] : [])].map(def => ({ def })), contexts)) {
       const parent = supported.find(({ def: active }) => !def.supportContext ||
         Boolean(active.modFlags & (def.supportContext === 'attack' ? ModFlag.Attack : ModFlag.Spell)));

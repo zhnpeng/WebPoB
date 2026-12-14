@@ -632,6 +632,7 @@ export function buildToPobXml(build: Build): string {
   // Canonical BuildConfig keys (owned by typed fields above rawInputs so UI/config mutations always win).
   const CANONICAL_CONFIG_KEYS = new Set<string>([
     'decayInflictedPerSecond',
+    'adhesiveGrenadesStationary',
     'conditionEnemyAlwaysDecayed',
     'conditionEnemyHasDecay',
     'enemyLevel',
@@ -713,6 +714,8 @@ export function buildToPobXml(build: Build): string {
   setNum(poe2 ? 'overrideEnduranceCharges' : 'enduranceCharges', cfg.enduranceCharges);
   setBool('buffOnslaught', cfg.onslaught);
   if (poe2) {
+    const stationary = cfg.adhesiveGrenadesStationary ?? Number(cfg.rawInputs?.adhesiveGrenadesStationary ?? 0);
+    if (Number.isFinite(stationary)) setNum('adhesiveGrenadesStationary', Math.max(0, stationary));
     const decay = cfg.decayInflictedPerSecond ?? Number(cfg.rawInputs?.decayInflictedPerSecond ?? 0);
     if (Number.isFinite(decay) && decay >= 0) setNum('decayInflictedPerSecond', decay);
     setBool('conditionEnemyAlwaysDecayed', cfg.conditionEnemyAlwaysDecayed ??
@@ -2065,6 +2068,10 @@ export function xmlToBuild(xml: string): Build {
     if (key === 'useEnduranceCharges' && attrs.boolean) config.useEnduranceCharges = attrs.boolean === 'true';
     if ((key === 'enduranceCharges' || (game === 'poe2' && key === 'overrideEnduranceCharges')) && attrs.number !== undefined) config.enduranceCharges = Number(attrs.number);
     if ((key === 'onslaught' || key === 'buffOnslaught') && attrs.boolean) config.onslaught = attrs.boolean === 'true';
+    if (key === 'adhesiveGrenadesStationary' && attrs.number !== undefined) {
+      const stationary = Number(attrs.number);
+      if (Number.isFinite(stationary)) config.adhesiveGrenadesStationary = Math.max(0, stationary);
+    }
     if (key === 'decayInflictedPerSecond' && attrs.number !== undefined) {
       const decay = Number(attrs.number);
       if (Number.isFinite(decay)) config.decayInflictedPerSecond = Math.max(0, decay);
