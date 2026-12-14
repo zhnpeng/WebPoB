@@ -842,6 +842,63 @@ describe('PoE 2 v0.26.0 verified trade catalog and retained origins', () => {
     expect(extractItemTradeAffixes(disabled, 'poe2', '80')).toEqual([
       expect.objectContaining({ origin: 'desecrated', statId: 'desecrated.stat_1441232665', matched: true, minValue: 8 }),
     ]);
+
+    const dupVariant = parseItemText(
+      `Rarity: UNIQUE\nDuplicate Diamond\nTime-Lost Diamond\nAllow Duplicate Variants: true\nVariant: A\nVariant: B\nSelected Variant: 2\nSelected Alt Variant: 2\nImplicits: 0\n{variant:2}{desecrated}${daggers}\n{fractured}${daggers}`,
+      'tl_dup_var',
+      'poe2',
+    )!;
+    const dupBuild = createSamplePoe2Build();
+    dupBuild.items = { [dupVariant.id]: dupVariant };
+    dupBuild.equipped = {};
+    const dupXml = buildToPobXml(dupBuild);
+    const dupRoundTripped = Object.values(xmlToBuild(dupXml).items)[0]!;
+    for (const candidate of [dupVariant, dupRoundTripped]) {
+      expect(extractItemTradeAffixes(candidate, 'poe2', '80').map(row => row.origin)).toEqual([
+        'desecrated',
+        'desecrated',
+        'fractured',
+      ]);
+      for (const realm of ['intl', 'tencent'] as const) {
+        expect(filters(candidate, realm, 'poe2')).toEqual([
+          { id: 'desecrated.stat_1441232665', value: { min: 16 } },
+          { id: 'fractured.stat_1441232665', value: { min: 8 } },
+        ]);
+      }
+    }
+  });
+
+  it('does not treat modifiers starting with property keywords like Critical as item metadata', () => {
+    const spear = parseItemText(
+      'Rarity: RARE\nTest Spear\nIron Spear\nImplicits: 0\nCritical Strikes have Culling Strike (fractured)',
+      'poe2_crit_frac',
+      'poe2',
+    )!;
+    const headerless: Item = {
+      ...item(['Critical Strikes have Culling Strike']),
+      baseName: 'Iron Spear',
+      rawText: 'Critical Strikes have Culling Strike (fractured)',
+    };
+    const build = createSamplePoe2Build();
+    build.items = { [spear.id]: spear };
+    build.equipped = {};
+    const exportedXml = buildToPobXml(build);
+    expect(exportedXml).toContain('{fractured}Critical Strikes have Culling Strike');
+    const roundTripped = Object.values(xmlToBuild(exportedXml).items)[0]!;
+    for (const candidate of [spear, headerless, roundTripped]) {
+      expect(extractItemTradeAffixes(candidate, 'poe2', '80')).toEqual([
+        expect.objectContaining({
+          origin: 'fractured',
+          statId: 'fractured.stat_2996445420',
+          matched: true,
+          rawValue: undefined,
+          minValue: undefined,
+        }),
+      ]);
+      for (const realm of ['intl', 'tencent'] as const) {
+        expect(filters(candidate, realm, 'poe2')).toEqual([{ id: 'fractured.stat_2996445420' }]);
+      }
+    }
   });
 
   it('preserves PoE 1 fractured affix trade searches for both brace-tagged and clipboard items', () => {

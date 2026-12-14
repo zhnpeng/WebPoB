@@ -58,7 +58,7 @@ const HAS_SOURCE_TAG_RE = /(?:(?:\{(enchant|desecrated|crafted|fractured)\})|[�
 const SOURCE_TAG_RE = /(?:(?:\{(enchant|desecrated|crafted|fractured)\})|[（(](enchant|desecrated|crafted|fractured|附魔|[亵褻][渎瀆]|工艺|工藝|分裂)[）)])/gi;
 const RUNE_SOURCE_TAG_RE = /(?:\{(?:rune|scourge)\}|[（(](?:rune|scourge|符文)[）)])/i;
 const ITEM_HEADER_OR_META_LINE_RE =
-  /^(?:Item Class|Rarity|Quality|Implicits|Sockets|Item Level|LevelReq|Requires|Radius|Limited to|Catalyst|CatalystQuality|Variant|Selected Variant|Has Alt Variant|Prefix|Suffix|Crafted|Unique ID|Armour|Evasion|Energy Shield|Ward|Block|Physical Damage|Elemental Damage|Chaos Damage|Critical|Attacks per Second|Weapon Range|Corrupted|Mirrored|Unidentified|Split|Fractured Item|Synthesised Item|ModRange|--------|\s*$)/i;
+  /^(?:(?:Item Class|Rarity|Quality|Implicits|Sockets|Item Level|LevelReq|Requires|Radius|Limited to|Catalyst|CatalystQuality|Variant|Selected Variant|Selected Alt Variant|Has Alt Variant|Allow Duplicate Variants|Prefix|Suffix|Crafted|Unique ID|Armour|Evasion|Energy Shield|Ward|Block|Chance to Block|Physical Damage|Elemental Damage|Chaos Damage|Critical Strike Chance|Critical Hit Chance|Attacks per Second|Weapon Range|ModRange|物品类别|物品種類|稀缺度|稀有度|物品等级|物品等級|需求|品质|品質|护甲|護甲|闪避值|閃避值|能量护盾|能量護盾|格挡几率|格擋機率|攻击速度|攻擊速度|暴击率|暴擊率|物理伤害|物理傷害|元素伤害|元素傷害|混沌伤害|混沌傷害)\s*[:：]|(?:Corrupted|Mirrored|Unidentified|Split|Fractured Item|Synthesised Item|已腐化|已复制|已複製|未鉴定|未鑑定|已分裂|-{4,}|\s*)$|<ModRange\b)/i;
 const STRUCTURED_ITEM_HEADER_RE =
   /^(?:Rarity|Item Class|稀缺度|稀有度|物品类别|物品種類)\s*[:：]|^Implicits\s*:|^-{4,}$/i;
 
@@ -149,11 +149,12 @@ export function recoverItemModSourceTagQueues(item: Item, game: GameId): Map<str
         }
       }
       if (missing.length === 0) continue; // inactive variant, disabled line, or non-mod text
-      const missingSet = new Set(missing);
-      if (!missingSet.has(key)) {
-        if (missingSet.size !== 1) continue;
-        key = missing[0]!;
+      for (const resolvedKey of missing) {
+        const occurrences = sources.get(resolvedKey) ?? [];
+        occurrences.push(tags);
+        sources.set(resolvedKey, occurrences);
       }
+      continue;
     }
     const occurrences = sources.get(key) ?? [];
     occurrences.push(tags);
