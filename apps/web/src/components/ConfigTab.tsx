@@ -1573,6 +1573,15 @@ export function ConfigTab() {
                 <span className="min-w-0 break-words">{uiText(locale, '敌人始终处于腐朽状态', 'Enemy always has Decay', '敵人始終處於腐朽狀態')}</span>
               </label>
             )}
+            {build.game === 'poe2' && isVisible('adhesiveGrenadesStationary') && (
+              <label className="flex min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 break-words">{uiText(locale, '手雷停留秒数', '# of seconds stationary', '手榴彈停留秒數')}</span>
+                <input type="number" min={0} step={0.5} data-testid="config-adhesiveGrenadesStationary"
+                  value={cfg.adhesiveGrenadesStationary ?? Number(raw.adhesiveGrenadesStationary ?? 0)}
+                  onChange={e => updateConfig({ adhesiveGrenadesStationary: Math.max(0, Number(e.target.value) || 0) })}
+                  className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
+              </label>
+            )}
             {build.game === 'poe2' && isVisible('decayInflictedPerSecond') && (
               <label className="flex min-w-0 items-center justify-between gap-2">
                 <span className="min-w-0 break-words">{uiText(locale, '额外每秒施加腐朽', 'Additional Decay inflicted /s', '額外每秒施加腐朽')}</span>

@@ -40,6 +40,8 @@ import {
   normalizeName,
   stripPobTags,
 } from './reservationHelpers.js';
+import { resolvePoe2PersistentUndeadMinionTypes } from './minionOffenceEngine.js';
+import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
 import { canSupportActiveSkill } from './supportCompatibility.js';
 import { meetsPoe2SkillWeaponRequirement, spiritSkillAvailability } from './poe2/spiritReservation.js';
 
@@ -2131,7 +2133,8 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     for (const best of poe2PersistentSupFamilyBest.values()) {
       const cmods = resolveAuraLevelCompiledMods(best.def, best.effLevel);
       if (cmods && cmods.length > 0) {
-        const pMods = cmods.filter((m) => m.target === 'player');
+        const pMods = cmods.filter((m) => m.target === 'player').map(m =>
+          m.type === 'FLAG' && m.value === 1 ? { ...m, value: true } : m);
         if (pMods.length > 0) {
           injectCompiledGemMods(playerDb, enemyDb, minionDb, pMods, `Support Buff: ${best.def.name.en}`, {
             game: 'poe2',
@@ -2139,6 +2142,32 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         }
       }
     }
+  }
+
+  if (build.game === 'poe2') {
+    if (playerDb.flag('Mysticism')) {
+      const effect = Math.floor(15 * (1 + playerDb.sum('INC', ['BuffEffectOnSelf', 'MysticismEffect']) / 100));
+      playerDb.addMod(mkMod('Damage', 'MORE', effect, 'Mysticism', ModFlag.Spell));
+      playerDb.addMod(mkMod('SpellCostESInsteadOfMana', 'FLAG', true, 'Mysticism'));
+    }
+    // Global debuffs belong to valid active effects, once per effect across groups.
+    // Decaying Hex's support alone creates no debuff; a compatible Curse must trigger it.
+    const chaosDebuffs = new Set<string>();
+    for (const group of build.skills) {
+      if (!group.enabled || (group.weaponSets?.length && !group.weaponSets.includes(build.activeWeaponSet)) ||
+        (group.slot && !isSlotActiveForWeaponSet(group.slot, build.activeWeaponSet))) continue;
+      for (const { def } of enumerateGroupActiveSkills('poe2', group, id => lookupGem('poe2', id))) {
+        if (def.compiledMods?.some(mod => mod.name === 'Multiplier:ChaosDebuff' && mod.target === 'enemy' && !mod.tags?.length)) {
+          chaosDebuffs.add(def.id);
+        }
+      }
+    }
+    for (const id of chaosDebuffs) {
+      enemyDb.addMod(mkMod('Multiplier:ChaosDebuff', 'BASE', 1, `Skill Debuff: ${id}`));
+    }
+    const undeadTypes = resolvePoe2PersistentUndeadMinionTypes(build.skills, build.activeWeaponSet, id => lookupGem('poe2', id));
+    playerDb.setMultiplier('PersistentUndeadMinionTypes', undeadTypes);
+    minionDb.setMultiplier('PersistentUndeadMinionTypes', undeadTypes);
   }
 
   // Summon Spectral Tiger stack count & tree/item trigger synthesis (Huntleader node 35011 / Farrul's Chase)

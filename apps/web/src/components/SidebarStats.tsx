@@ -373,6 +373,16 @@ export function SidebarStats() {
           />
         )}
         <StatRow label={t(locale, 'sidebar.manaCost')} value={`${offence.manaCost}`} sub={`(${offence.manaPerSecond}/s)`} />
+        {((offence.energyShieldCost ?? 0) > 0 || (offence.energyShieldPercentCost ?? 0) > 0) && (
+          <StatRow testId="sidebar-es-cost" label={uiText(locale, '能量护盾消耗', 'Energy Shield Cost', '能量護盾消耗')}
+            value={[(offence.energyShieldCost ?? 0) > 0 ? `${offence.energyShieldCost}` : '',
+              (offence.energyShieldPercentCost ?? 0) > 0 ? `${offence.energyShieldPercentCost}%` : ''].filter(Boolean).join(' + ')} />
+        )}
+        {((offence.energyShieldPerSecond ?? 0) > 0 || (offence.energyShieldPercentPerSecond ?? 0) > 0) && (
+          <StatRow testId="sidebar-es-cost-per-second" label={uiText(locale, '每秒能量护盾消耗', 'Energy Shield /s', '每秒能量護盾消耗')}
+            value={[(offence.energyShieldPerSecond ?? 0) > 0 ? `${offence.energyShieldPerSecond}/s` : '',
+              (offence.energyShieldPercentPerSecond ?? 0) > 0 ? `${offence.energyShieldPercentPerSecond}%/s` : ''].filter(Boolean).join(' + ')} />
+        )}
       </div>
 
       {/* Defence */}
