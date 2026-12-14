@@ -20,17 +20,36 @@ function normalizeRadiusLabelPoe2(raw: string): JewelRadiusLabel {
   return 'Medium';
 }
 
-export function getPoe2JewelRadiusPx(label: JewelRadiusLabel): number {
+/**
+ * PoE 2 `PassiveTreeJewelDistanceMultiplier` by tree version:
+ * - Pre-1.0 (`0_1` .. `0_5`): `1.2` (Small 1200, Medium 1380, Large 1560, Very Large 1800)
+ * - `1_0+` (and default when omitted): `0.84` (Small 840, Medium 966, Large 1092, Very Large 1260)
+ */
+export function getPoe2JewelDistanceMultiplier(treeVersion?: string): number {
+  if (treeVersion) {
+    const m = treeVersion.match(/^(\d+)_(\d+)/);
+    if (m && Number(m[1]) < 1) {
+      return 1.2;
+    }
+  }
+  return 0.84;
+}
+
+function scalePoe2Radius(baseRadius: number, treeVersion?: string): number {
+  return Math.round(baseRadius * getPoe2JewelDistanceMultiplier(treeVersion) * 100) / 100;
+}
+
+export function getPoe2JewelRadiusPx(label: JewelRadiusLabel, treeVersion?: string): number {
   switch (label) {
     case 'Small':
-      return 1200; // 1000 * 1.2
+      return scalePoe2Radius(1000, treeVersion);
     case 'Medium':
-      return 1380; // 1150 * 1.2
+      return scalePoe2Radius(1150, treeVersion);
     case 'Large':
-      return 1560; // 1300 * 1.2
+      return scalePoe2Radius(1300, treeVersion);
     case 'Very Large':
     case 'Massive':
-      return 1800; // 1500 * 1.2
+      return scalePoe2Radius(1500, treeVersion);
   }
 }
 
@@ -136,7 +155,7 @@ function getAllocatedNodesInRadiusLocal(
 }
 
 /** PoB 2 ring radii are annuli, rather than the ordinary jewel discs. */
-export function getPoe2JewelRadiusBounds(jewel: Item): { inner: number; outer: number } {
+export function getPoe2JewelRadiusBounds(jewel: Item, treeVersion?: string): { inner: number; outer: number } {
   const ringText = [...jewel.implicits, ...jewel.explicits, ...(jewel.rawText?.split(/\r?\n/) ?? [])].map(stripPobTags).join('\n');
   const localized = ringText.match(/(?:范围|範圍|影响范围|影響範圍)\s*[:：]\s*(极小型|極小型|极小|中小型|中小|中大型|中大|极大型|極大型|非常大型|特大圈|小型|小圈|中型|中圈|大型|大圈|巨型|巨大)/);
   const ringNames: Record<string, string> = { 极小型: "Very Small", 極小型: "Very Small", 极小: "Very Small", 小型: "Small", 小圈: "Small", 中小型: "Medium-Small", 中小: "Medium-Small", 中型: "Medium", 中圈: "Medium", 中大型: "Medium-Large", 中大: "Medium-Large", 大型: "Large", 大圈: "Large", 极大型: "Very Large", 極大型: "Very Large", 非常大型: "Very Large", 特大圈: "Very Large", 巨型: "Massive", 巨大: "Massive" };
@@ -147,9 +166,9 @@ export function getPoe2JewelRadiusBounds(jewel: Item): { inner: number; outer: n
       'medium-small': [950, 1250], 'medium-large': [1250, 1550], large: [1400, 1700], 'very large': [1650, 1950], massive: [1800, 2100],
     };
     const [inner, outer] = bounds[ring[1]!.toLowerCase()]!;
-    return { inner: inner * 1.2, outer: outer * 1.2 };
+    return { inner: scalePoe2Radius(inner, treeVersion), outer: scalePoe2Radius(outer, treeVersion) };
   }
-  return { inner: 0, outer: getPoe2JewelRadiusPx(resolvePoe2JewelRadiusLabel(jewel)) };
+  return { inner: 0, outer: getPoe2JewelRadiusPx(resolvePoe2JewelRadiusLabel(jewel), treeVersion) };
 }
 
 /**
