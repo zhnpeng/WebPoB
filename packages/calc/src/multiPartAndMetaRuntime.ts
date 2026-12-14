@@ -297,19 +297,27 @@ export function resolveActiveSkillPartAndStats(
   const explicitPartIdx =
     gemInst.skillPart ?? gemInst.statSetIndex ?? group.skillPart ?? group.statSetIndex;
   const parts = gemDef.parts ?? [];
+  // Saved PoE 2 stat sets can disappear between data versions. Resolve stale
+  // selections exactly like part 1, including skills without exported parts.
+  const requestedIdx = explicitPartIdx !== undefined && Number.isInteger(explicitPartIdx) &&
+    explicitPartIdx >= 1 && explicitPartIdx <= parts.length ? explicitPartIdx : 1;
+  // Legacy conditional parts may be declared only by native modifier tags.
+  // Those skillPart selections are independent of PoE 2 saved stat sets.
+  const legacyConditionalPart = gemDef.parts === undefined &&
+    explicitPartIdx !== undefined && Number.isInteger(explicitPartIdx) && explicitPartIdx >= 1 &&
+    (gemInst.skillPart !== undefined || (gemInst.statSetIndex === undefined && group.skillPart !== undefined)) &&
+    gemDef.compiledMods?.some(mod => mod.tags?.some(tag => tag.type === 'SkillPart' &&
+      (tag.skillPart === explicitPartIdx || tag.skillPartList?.includes(explicitPartIdx))));
 
   let selectedPart: SkillPartDefinition | undefined;
   let autoAdvancedPart = false;
 
   if (parts.length > 0) {
-    const requestedPart =
-      explicitPartIdx !== undefined
-        ? (parts.find((p) => p.index === explicitPartIdx) ?? parts[explicitPartIdx - 1] ?? parts[0])
-        : parts[0];
+    const requestedPart = parts.find((p) => p.index === requestedIdx) ?? parts[requestedIdx - 1] ?? parts[0];
     selectedPart = requestedPart;
 
     // Auto-advance past PoE 2 0-damage statSet[1] wrapper (e.g. Twister) when unset or requesting part 1
-    const isDefaultOrFirst = explicitPartIdx === undefined || explicitPartIdx === 1;
+    const isDefaultOrFirst = requestedIdx === 1;
     if (isDefaultOrFirst && gemDef.id !== 'poe2_winddancer' && gemDef.id !== 'poe2_corpsecloud' &&
       selectedPart && parts.length > 1 && selectedPart === parts[0]) {
       const firstLevel = resolveLevelFromMap(selectedPart.levels, clampedLevel);
@@ -339,7 +347,8 @@ export function resolveActiveSkillPartAndStats(
       ? resolveLevelFromMap(selectedPart.levels, clampedLevel)
       : undefined;
 
-  const partIndex = selectedPart?.index ?? explicitPartIdx ?? 1;
+  const partIndex = selectedPart?.index ??
+    (legacyConditionalPart || game === 'poe1' ? explicitPartIdx ?? 1 : 1);
   const partName = selectedPart?.name ?? gemDef.name.en;
 
   const selectedPartDotData = selectedPart?.skillData ?? partLevelEntry?.skillData;

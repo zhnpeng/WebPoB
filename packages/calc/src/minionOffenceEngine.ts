@@ -446,12 +446,20 @@ export function resolveActiveMinionCount(input: Pick<
   if (input.game === 'poe2') {
     const def = input.gemInst?.gemId ? getGemById('poe2', input.gemInst.gemId) : undefined;
     // Raging Spirits reserves Spirit for its trigger, but each summoned Spirit is temporary.
-    const temporary = def?.skillTypes?.includes('Duration') ||
-      (!def?.skillTypes?.includes('Persistent') && (input.minionBase.spiritPerMinion ?? 0) <= 0 &&
-        (input.spiritReserved ?? 0) <= 0);
+    // Upstream BaseFlag:duration applies to the summoning skill, not its
+    // minion's attacks (permanent skeletons can have duration command skills).
+    // Preserve the profile fallback only when no summoning definition exists.
+    const temporary = def
+      ? def.skillTypes?.includes('Duration') === true
+      : (input.minionBase.spiritPerMinion ?? 0) <= 0 && (input.spiritReserved ?? 0) <= 0;
     if (temporary) {
-      combinedLimit += input.playerDb?.sum('BASE', 'ActiveMinionLimit', 0, KeywordFlag.Minion) ?? 0;
-      combinedLimit *= input.playerDb?.more('ActiveMinionLimit', 0, KeywordFlag.Minion) ?? 1;
+      const limitDb = input.playerDb?.clone();
+      if (limitDb) {
+        const context = limitDb.getEvalContext();
+        limitDb.setEvalContext({ ...context, baseFlags: { ...context.baseFlags, duration: true } });
+      }
+      combinedLimit += limitDb?.sum('BASE', 'ActiveMinionLimit', 0, KeywordFlag.Minion) ?? 0;
+      combinedLimit *= limitDb?.more('ActiveMinionLimit', 0, KeywordFlag.Minion) ?? 1;
       combinedLimit = Math.floor(combinedLimit);
     }
   }
