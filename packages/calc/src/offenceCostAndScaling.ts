@@ -768,24 +768,43 @@ export function computeSkillResourceCosts(input: {
     return Math.max(0, sustained ? Math.round((value / efficiency + flat) * 10) / 10 :
       Math.round(Math.round(value / efficiency) + flat));
   };
-  const finishCosts = (costs: { manaCost: number; lifeCost: number; manaPerSecond?: number;
-    lifePerSecond?: number; energyShieldPerSecond?: number }, convertedManaEsCost = 0,
-    convertedManaEsRate = 0) => {
+  const finishCosts = (
+    costs: {
+      manaCost: number;
+      lifeCost: number;
+      manaPerSecond?: number;
+      lifePerSecond?: number;
+      energyShieldPerSecond?: number;
+    },
+    manaEsBase = 0,
+    manaEsFlat = 0,
+    manaEsRateBase = 0,
+  ) => {
     const manaPercentBase = Math.max(0, skillDb.sum('BASE', 'ManaPercentCost', flags, kwFlags));
     const manaPercentRateBase = Math.max(0, skillDb.sum('BASE', 'ManaPercentPerMinuteCost', flags, kwFlags) / 60);
     const manaPercentCost = finalCost(manaPercentBase, 'Mana');
     const manaPercentPerSecond = finalCost(manaPercentRateBase, 'Mana', 0, true);
     const convert = spellCostEsInstead || costEsInstead;
     const gain = additionalESCostPct / 100;
-    const energyShieldCost = Math.max(0, Math.round(skillDb.calcStat('ESCost', flags, kwFlags).total +
-      skillDb.sum('BASE', 'ESCostNoMult', flags, kwFlags) + (convert ? convertedManaEsCost : costs.manaCost * gain)));
-    const energyShieldPerSecond = (costs.energyShieldPerSecond ?? 0) +
-      (convert ? convertedManaEsRate : (costs.manaPerSecond ?? 0) * gain);
-    const energyShieldPercentCost = Math.max(0, skillDb.calcStat('ESPercentCost', flags, kwFlags).total) +
-      (convert ? finalCost(manaPercentBase, 'ES') : manaPercentCost * gain);
-    const energyShieldPercentPerSecond = Math.max(0,
-      skillDb.calcStat('ESPercentPerMinuteCost', flags, kwFlags).total / 60) +
-      (convert ? finalCost(manaPercentRateBase, 'ES', 0, true) : manaPercentPerSecond * gain);
+    const esCostNoMult = skillDb.sum('BASE', 'ESCostNoMult', flags, kwFlags);
+    const esFlat = skillDb.sum('BASE', 'ESCost', flags, kwFlags);
+    const esFromManaBase = convert ? manaEsBase : Math.round(manaEsBase * gain);
+    const esFromManaFlat = convert ? manaEsFlat : 0;
+    const energyShieldCost = Math.max(
+      0,
+      finalCost(esCostNoMult + esFromManaBase, 'ES', esFlat + esFromManaFlat),
+    );
+    const esFromManaRateBase = convert ? manaEsRateBase : manaEsRateBase * gain;
+    const energyShieldPerSecond = Math.max(
+      0,
+      Math.round(((costs.energyShieldPerSecond ?? 0) + (esFromManaRateBase > 0 ? finalCost(esFromManaRateBase, 'ES', 0, true) : 0)) * 10) / 10,
+    );
+    const esPercentBaseDirect = Math.max(0, skillDb.sum('BASE', 'ESPercentCost', flags, kwFlags));
+    const esPercentFromManaBase = convert ? manaPercentBase : Math.round(manaPercentBase * gain);
+    const energyShieldPercentCost = finalCost(esPercentBaseDirect + esPercentFromManaBase, 'ES');
+    const esPercentRateBaseDirect = Math.max(0, skillDb.sum('BASE', 'ESPercentPerMinuteCost', flags, kwFlags) / 60);
+    const esPercentRateFromManaBase = convert ? manaPercentRateBase : manaPercentRateBase * gain;
+    const energyShieldPercentPerSecond = finalCost(esPercentRateBaseDirect + esPercentRateFromManaBase, 'ES', 0, true);
     skillDb.setStat('ESCost', energyShieldCost);
     return { ...costs, manaCost: convert ? 0 : costs.manaCost,
       ...(costs.manaPerSecond !== undefined ? { manaPerSecond: convert ? 0 : costs.manaPerSecond,
@@ -825,7 +844,7 @@ export function computeSkillResourceCosts(input: {
       manaPerSecond: costLifeInstead || costEsInstead ? 0 : rateFor('Mana', baseRate * (1 - lifeFraction)),
       lifePerSecond: costEsInstead ? 0 : rateFor('Life', baseRate * (lifeFraction + additionalLifeCostPct / 100)),
       energyShieldPerSecond: costEsInstead ? rateFor('ES', baseRate) : 0,
-    }, 0, spellCostEsInstead && !costEsInstead ? rateFor('ES', baseRate * (1 - lifeFraction)) : 0);
+    }, 0, 0, costEsInstead ? 0 : baseRate * (1 - lifeFraction));
   }
 
   // Unified upstream PoB 1 & PoB 2 resource cost pipeline (`CalcOffence.lua:2215-2342`)
@@ -924,11 +943,14 @@ export function computeSkillResourceCosts(input: {
     lc = Math.max(0, Math.round(lc / lifeCostEff));
     estLifeCost = Math.max(0, Math.round(lc + lifeFlatTotal));
   }
+  const manaEsBase = costLifeInstead && !costEsInstead ? 0 : rawFinalBaseMana * (1 - hybridLifeCostPct / 100);
+  const manaEsFlat = costLifeInstead && !costEsInstead
+    ? 0
+    : Math.max(0, skillDb.sum('BASE', 'ManaCost', flags, kwFlags)) * (1 - hybridLifeCostPct / 100);
   return finishCosts({
     manaCost: estManaCost,
     lifeCost: estLifeCost,
-  }, costLifeInstead && !costEsInstead ? 0 : finalCost(rawFinalBaseMana * (1 - hybridLifeCostPct / 100), 'ES',
-    Math.max(0, skillDb.sum('BASE', 'ManaCost', flags, kwFlags)) * (1 - hybridLifeCostPct / 100)));
+  }, manaEsBase, manaEsFlat, 0);
 }
 
 export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput): OffenceCostAndExertionResult {
