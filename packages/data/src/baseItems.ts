@@ -12,6 +12,13 @@ export interface BaseItemStatsEntry {
   itemType?: string;
   /** Official upstream crafting weight tags (e.g. ["boots", "armour", "str_armour"]). */
   craftTags?: readonly string[];
+  /** Optional base level and attribute requirements ([level, str, dex, int]). */
+  requirements?: {
+    level?: number;
+    str?: number;
+    dex?: number;
+    int?: number;
+  };
 }
 
 export interface CompactBaseItemsPayload {
@@ -32,6 +39,8 @@ export interface CompactBaseItemsPayload {
       t?: string;
       /** Official upstream crafting weight tags */
       g?: string[];
+      /** Optional base requirements: [level, str, dex, int] */
+      r?: [number, number, number, number];
       /** Optional localized base names supplied by enriched data contracts. */
       zh?: string;
       zhTw?: string;
@@ -1345,6 +1354,17 @@ export function registerBaseItems(payload: CompactBaseItemsPayload): number {
     if (Array.isArray(compact.g) && compact.g.length > 0) {
       entry.craftTags = compact.g;
     }
+    if (Array.isArray(compact.r)) {
+      const [level = 0, str = 0, dex = 0, int = 0] = compact.r;
+      if (level > 0 || str > 0 || dex > 0 || int > 0) {
+        entry.requirements = {
+          ...(level > 0 ? { level } : {}),
+          ...(str > 0 ? { str } : {}),
+          ...(dex > 0 ? { dex } : {}),
+          ...(int > 0 ? { int } : {}),
+        };
+      }
+    }
     target[name] = entry;
     if (compact.zh) {
       baseNameEnToZh[payload.game].set(name.toLowerCase(), compact.zh);
@@ -1440,6 +1460,7 @@ export function getBaseItemStats(
     implicit: entry.implicit,
     ...(entry.itemType ? { itemType: entry.itemType } : {}),
     ...(entry.craftTags ? { craftTags: entry.craftTags } : {}),
+    ...(entry.requirements ? { requirements: entry.requirements } : {}),
   };
 }
 

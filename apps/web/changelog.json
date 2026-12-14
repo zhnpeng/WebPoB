@@ -1,5 +1,29 @@
 [
   {
+    "version": "0.9.18",
+    "date": "2026-12-14",
+    "notes": {
+      "zh-CN": [
+        "同步 PoE 2 1.0「石拳」与「符文石拳」手套按每 2 级计算闪避、能量护盾与符文结界的机制，先向下取整再叠加本地增幅与品质，支持「没有能量护盾」覆盖与中英文词缀，并在装备卡片、纸娃娃与对比弹窗中按角色等级准确显示面板防御。",
+        "补齐 PoE 2 1.0 骑士升华「统御圣战」双选项（「正义圣战」／「信仰圣战」）与武器大师升华效果：支持「存在范围内仅有单个稀有或传奇敌人」精准条件、战技武器属性需求降低与底材属性需求计算，以及「卡鲁器物」按攻击生命消耗 15%（含装备 18%）附加物理伤害。",
+        "同步一批 PoE 2 1.0 辅助宝石机制与消耗计算：「神秘主义 I/II」满护盾触发 15%/20% 法术伤害总增并将法术魔力消耗转为能量护盾消耗；「错乱」改为 30% 持续伤害总增并附加等额护盾消耗；「连锁 I–III」仅在连锁后生效；新增「粘性手雷 II」停留秒数配置与上限增伤；「极速苦痛 I/II」同步加成中毒／流血／点燃异常幅值；「集结」按不同常驻亡灵召唤物种类计数；修正「腐朽咒术」混沌减益重复计数等辅助调整。",
+        "优化 PoE 2 多选升华天赋的未选预览与搜索：未选择选项时，在天赋树搜索中即可按中英文选项名及独有词缀直接命中父节点，悬停提示与移动端详情页同步展示全部候选效果，并为「统御圣战」等所有多选升华提供通用的选项切换器。"
+      ],
+      "zh-TW": [
+        "同步 PoE 2 1.0「磐石之拳」與「符鍛磐石之拳」手套依每 2 級計算閃避、能量護盾與符文結界的機制，先向下取整再套用本地增幅與品質，支援「沒有能量護盾」覆蓋與繁簡英詞綴，並於裝備卡片、紙娃娃與比對視窗中依角色等級準確顯示防禦數值。",
+        "補齊 PoE 2 1.0 騎士昇華「引領聖戰」雙選項（「正義聖戰」／「信仰聖戰」）與武器大師昇華效果：支援「存在範圍內僅有單個稀有或傳奇敵人」精準條件、戰技武器屬性需求降低與底材屬性需求計算，以及「卡魯器物」依攻擊生命消耗 15%（含裝備 18%）附加物理傷害。",
+        "同步一批 PoE 2 1.0 輔助寶石機制與消耗計算：「神秘主義 I/II」滿護盾觸發 15%/20% 法術傷害總增並將法術魔力消耗轉為能量護盾消耗；「錯亂」改為 30% 持續傷害總增並附加等額護盾消耗；「連鎖 I–III」僅於連鎖後生效；新增「黏性手榴彈 II」停留秒數設定與上限增傷；「極速苦痛 I/II」同步加成中毒／流血／點燃異常幅值；「集結」依不同常駐亡靈召喚物種類計數；修正「腐朽咒術」混沌減益重複計數等輔助調整。",
+        "最佳化 PoE 2 多選昇華天賦的未選預覽與搜尋：尚未選擇選項時，在天賦樹搜尋中即可依繁簡英選項名與獨有詞綴直接命中父節點，懸停提示與行動端詳情頁同步顯示全部候選效果，並為「引領聖戰」等所有多選昇華提供通用的選項切換器。"
+      ],
+      "en": [
+        "Updated PoE 2 1.0 Fists of Stone and Runeforged Fists of Stone gloves to scale Evasion, Energy Shield, and Runic Ward per 2 player levels (floored before local increases and quality), added local 'Has no Energy Shield' override support with EN/ZH-CN/ZH-TW localization, and passed character level into equipment card, paperdoll, and comparison previews.",
+        "Completed PoE 2 1.0 Knight and Master at Arms ascendancy mechanics: added both Lead the Crusade options (Crusade of Justice / Crusade of Faith) with exact single Rare/Unique enemy Presence conditions, applied Martial Weapon attribute requirement scaling against weapon base requirements, and added Attack Life Cost to flat Physical damage scaling (15% Karui Artefacts and 18% item modifiers).",
+        "Synced PoE 2 1.0 support gems and skill costs: reworked Mysticism I/II (15%/20% more Spell Damage on Full ES plus Spell Mana-to-ES cost conversion), updated Derange (30% more DoT plus additional ES cost), gated Chain I–III hit damage on chaining, added Adhesive Grenades II stationary-seconds config and capped hit scaling, added Swift Affliction I/II damaging ailment magnitude, switched Muster to distinct persistent undead minion types, and fixed Decaying Hex chaos debuff counting alongside other 1.0 support updates.",
+        "Improved PoE 2 multiple-choice ascendancy discovery and hover previews: unselected multi-choice nodes now show all candidate option names and unique descriptions in desktop tooltips and mobile inspectors, can be searched by any option name or stat in EN/ZH-CN/ZH-TW before selecting, and share a unified interactive choice selector including Lead the Crusade."
+      ]
+    }
+  },
+  {
     "version": "0.9.17",
     "date": "2026-12-14",
     "notes": {
