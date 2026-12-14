@@ -60,7 +60,9 @@ function expandStatsMultilingual(
     statsZhTw && statsZhTw.length > 0
       ? statsZhTw
       : stats.map((stat) => cachedLocalizeStat(stat, 'zh-TW'));
-  return [...stats, ...cn, ...tw];
+  const lines = [...stats, ...cn, ...tw];
+  // Search the visible description too when source data contains PoE inline links.
+  return [...new Set([...lines, ...lines.map(line => localizeStatLine(line, 'en'))])];
 }
 
 function buildEffectiveNodeParts(
@@ -114,8 +116,22 @@ function buildEffectiveNodeParts(
     ...expandStatsMultilingual(node.stats, node.statsZh, node.statsZhTw),
   );
 
-  // 4. Selected Warband variant effect or regular mastery effect text.
+  // 4. Unselected multiple-choice nodes preview every candidate; a selection narrows the index.
   const chosenMastery = options?.masteryEffects?.[node.id];
+  if (!chosenMastery?.trim() && node.variantEffects?.length) {
+    const baseStats = new Set(expandStatsMultilingual(node.stats, node.statsZh, node.statsZhTw));
+    for (const variant of node.variantEffects) {
+      parts.push(
+        variant.name.en,
+        variant.name.zh,
+        variant.name.zhTw ?? '',
+        ...expandStatsMultilingual(variant.stats, variant.statsZh, variant.statsZhTw)
+          .filter((line) => !baseStats.has(line)),
+      );
+    }
+  }
+
+  // 5. Selected variant effect or regular mastery effect text.
   if (chosenMastery) {
     const trimmedChoice = chosenMastery.trim();
     const matchedVariant = node.variantEffects?.find(
