@@ -207,10 +207,30 @@ export function formatPassiveNodeDisplayStats(
   };
   const baseLines = formatLocalizedStatLines(node.stats, node.statsZh, node.statsZhTw);
   if (game !== 'poe2' || !node.variantEffects?.length) return baseLines;
+  const stripBullet = (line: string) => line.replace(/^[•·\-]\s*/, '').trim();
+  const normalizedBase = new Set(baseLines.map(stripBullet));
+  const normalizedBaseEn = new Set(
+    node.stats.flatMap(line => localizeStatLine(line, 'en', game).split('\n').map(stripBullet).filter(Boolean)),
+  );
   const selectedVariant = getSelectedPassiveVariantEffect(node, selectedChoice);
-  const uniqueLines = (effect: NonNullable<PassiveNode['variantEffects']>[number]) =>
-    [...new Set(formatLocalizedStatLines(effect.stats, effect.statsZh, effect.statsZhTw))]
-      .filter(line => !baseLines.includes(line));
+  const uniqueLines = (effect: NonNullable<PassiveNode['variantEffects']>[number]) => {
+    const localized = locale === 'zh-TW' && effect.statsZhTw?.length ? effect.statsZhTw
+      : isChineseLocale(locale) && effect.statsZh?.length ? effect.statsZh : effect.stats;
+    const out: string[] = [];
+    for (let index = 0; index < localized.length; index++) {
+      const enRaw = effect.stats[index];
+      if (enRaw) {
+        const enParts = localizeStatLine(enRaw, 'en', game).split('\n').map(stripBullet).filter(Boolean);
+        if (enParts.length > 0 && enParts.every(part => normalizedBaseEn.has(part))) continue;
+      }
+      const line = localized[index]!;
+      const text = isChineseLocale(locale) && !/[\u4e00-\u9fff]/.test(line) ? enRaw ?? line : line;
+      for (const part of localizeStatLine(text, locale, game).split('\n').map(p => p.trim()).filter(Boolean)) {
+        if (!normalizedBase.has(stripBullet(part)) && !out.includes(part)) out.push(part);
+      }
+    }
+    return out;
+  };
   // The selected option name already appears in the tooltip/inspector title.
   if (selectedVariant) return [...baseLines, ...uniqueLines(selectedVariant)];
   return [

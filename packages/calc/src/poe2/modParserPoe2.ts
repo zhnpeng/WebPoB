@@ -640,6 +640,10 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('GlobalWeaponAttributeRequirements', 'INC', /^reduced$/i.test(m[2]!) ? -Number(m[1]) : Number(m[1]), src)] },
   { pattern: /^Triple attribute requirements of martial weapons$/i,
     build: (_, src) => [mkMod('GlobalWeaponAttributeRequirements', 'MORE', 200, src)] },
+  { pattern: /^(\d+)% (less|more) effects? of Rage$/i,
+    build: (m, src) => [mkMod('RageEffect', 'MORE', /^less$/i.test(m[2]!) ? -Number(m[1]) : Number(m[1]), src)] },
+  { pattern: /^Chaos Damage from Hits also Contributes to (Freeze Buildup|Shock Chance)$/i,
+    build: (m, src) => [mkMod(/^Freeze/i.test(m[1]!) ? 'ChaosContributesToFreeze' : 'ChaosContributesToShock', 'FLAG', true, src)] },
   { pattern: /^(\d+)% (more Damage|less Damage taken) while (a single Rare or Unique enemy is in your Presence|Surrounded)$/i,
     build: (m, src) => [{
       ...mkMod(/^more/i.test(m[2]!) ? 'Damage' : 'DamageTaken', 'MORE', /^more/i.test(m[2]!) ? Number(m[1]) : -Number(m[1]), src),

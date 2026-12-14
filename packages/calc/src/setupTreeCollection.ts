@@ -138,15 +138,20 @@ export function resolveActiveTreeNodes(build: Build, tree: PassiveTreeData): Set
     prunePoe2OrphanAllocations(build, tree, activeTreeNodes);
   }
   if (build.game === 'poe2') {
-    // Partial legacy fixtures preserve unrooted ascendancy nodes, but a real
-    // variant must have an allocation path before its effect can unlock nodes.
+    // Partial legacy fixtures preserve unrooted ascendancy nodes without a
+    // selected choice, while any variant selection or unlock requires a real path.
+    let unlockCandidates = activeTreeNodes;
     if ([...activeTreeNodes].some(id => tree.nodes[id]?.variantEffects?.length)) {
       const reachable = resolveActiveTreeReachability(build, tree).reachable;
+      unlockCandidates = new Set(activeTreeNodes);
       for (const id of activeTreeNodes) {
-        if (tree.nodes[id]?.variantEffects?.length && !reachable.has(id)) activeTreeNodes.delete(id);
+        if (tree.nodes[id]?.variantEffects?.length && !reachable.has(id)) {
+          unlockCandidates.delete(id);
+          if (build.tree.masteryEffects?.[id]) activeTreeNodes.delete(id);
+        }
       }
     }
-    const shared = resolvePassiveUnlockSet(tree, activeTreeNodes, build.tree.masteryEffects, build.ascendancyId);
+    const shared = resolvePassiveUnlockSet(tree, unlockCandidates, build.tree.masteryEffects, build.ascendancyId);
     for (const id of activeTreeNodes) {
       if (!areNodeUnlockConstraintsMet(tree.nodes[id], shared, build.ascendancyId)) activeTreeNodes.delete(id);
     }
