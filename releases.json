@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.18",
+      "tag": "v0.9.18",
+      "commit": "4bce00c",
+      "deploymentId": "eedd42dd-4b36-4da9-aa66-056b799186e8",
+      "previewUrl": "https://eedd42dd.webpob.pages.dev",
+      "branch": "main",
+      "notes": "同步 PoE 2 1.0 石拳／符文石拳每 2 级防御计算与界面展示；补齐骑士「统御圣战」双选项、单稀有/传奇敌人存在范围条件、战技武器属性需求与「卡鲁神器」生命消耗附加物理；同步「灵秘 I/II」「错乱」「连锁 I–III」「胶粘榴弹 II」「极速腐化 I/II」「海纳百川」「朽坏魔蛊」等 1.0 辅助宝石与护盾消耗；优化多选升华天赋未选时的三语搜索、预览与通用选择器。",
+      "status": "active",
+      "deployedAt": "2026-12-14T06:57:33.903Z"
+    },
+    {
       "version": "0.9.17",
       "tag": "v0.9.17",
       "commit": "0992fbf",
@@ -11,7 +22,7 @@
       "previewUrl": "https://461ccbae.webpob.pages.dev",
       "branch": "main",
       "notes": "修复 PoE 2 1.0「无根之源（从无到有）」与所有珠宝范围圈半径偏大问题：按 1.0 天赋树距离系数（0.84）同步校准画布范围圈显示、跨连线节点判定与词缀覆盖计算，并完整保留 0.5 历史构筑与 PoE 1 半径不变。",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-14T01:51:00.888Z"
     },
     {
@@ -806,5 +817,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-14T01:51:00.888Z"
+  "updatedAt": "2026-12-14T06:57:33.903Z"
 }
