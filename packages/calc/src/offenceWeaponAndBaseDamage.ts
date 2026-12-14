@@ -1028,20 +1028,38 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
       (isShieldOffHandAttack && typeof activeSkillData?.attackTime === 'number' ? activeSkillData.attackTime : undefined);
     const estWepAps = fixedAttackTime && fixedAttackTime > 0
       ? 1000 / fixedAttackTime
-      : build.game === 'poe2' && isDualWield && mainWeaponStats && offWeaponStats && activeSkillData?.doubleHitsWhenDualWielding
-      ? (mainWeaponStats.attacksPerSecond + offWeaponStats.attacksPerSecond) / 2
+      : isDualWield && mainWeaponStats && offWeaponStats && !forceMainHand
+      ? activeSkillData?.doubleHitsWhenDualWielding && !(Number(activeSkillData?.additionalAttackTime ?? activeDef.skillData?.additionalAttackTime ?? 0) > 0)
+        ? (mainWeaponStats.attacksPerSecond + offWeaponStats.attacksPerSecond) / 2
+        : 2 / (1 / Math.max(0.1, mainWeaponStats.attacksPerSecond) + 1 / Math.max(0.1, offWeaponStats.attacksPerSecond))
       : weaponStats?.attacksPerSecond ?? 1.2;
-    const estAtkSpdMult =
+    const isDualWieldMaceStrike = activeDef.id === 'poe2_playerdefault1hmace' && isDualWield;
+    const estExplicitAtkSpdMult =
       (usePartOverride ? resolvedPartStats?.attackSpeedMultiplier : undefined) ??
+      (isDualWieldMaceStrike && activeDef.attackSpeedMultiplier === 1 && typeof activeSkillData?.attackSpeedMultiplier === 'number'
+        ? Math.max(0.05, 1 + activeSkillData.attackSpeedMultiplier / 100) : undefined) ??
       activeDef.attackSpeedMultiplier ??
       (typeof activeSkillData?.attackSpeedMultiplier === 'number'
         ? Math.max(0.05, 1 + activeSkillData.attackSpeedMultiplier / 100)
         : 1);
-    const estAtkSpd =
-      estWepAps *
-      estAtkSpdMult *
-      Math.max(0.05, 1 + skillDb.sum('INC', 'Speed', flags, kwFlags) / 100) *
-      skillDb.more('Speed', flags, kwFlags);
+    const estAtkSpdMult = isDualWieldMaceStrike &&
+      estExplicitAtkSpdMult === 1 && activeSkillData?.attackSpeedMultiplier === undefined ? 1.3 : estExplicitAtkSpdMult;
+    const estAdditionalTime = Number(activeSkillData?.additionalAttackTime ?? activeDef.skillData?.additionalAttackTime ?? 0);
+    const estLocalSpeedInc = [...(activeWeapons.main?.implicits ?? []), ...(activeWeapons.main?.explicits ?? [])]
+      .reduce((total, line) => {
+        const match = line.replace(/^\{[^}]*\}/g, '').trim().match(/^(\d+)% (increased|reduced) Attack Speed$/i);
+        return total + (match ? Number(match[1]) * (match[2]!.toLowerCase() === 'reduced' ? -1 : 1) : 0);
+      }, 0);
+    const estBaseTime = activeSkillData?.castTimeOverridesAttackTime
+      ? Math.max(0.001, activeDef.castTime ?? 1) / Math.max(0.1, 1 + estLocalSpeedInc / 100)
+      : 1 / Math.max(0.05, estWepAps * estAtkSpdMult) +
+        (estAdditionalTime > 0 ? estAdditionalTime / Math.max(0.05, estAtkSpdMult) : 0) +
+        skillDb.sum('BASE', 'Speed', flags, kwFlags);
+    const estSpeedMult = Math.round(Math.max(0.05, 1 + skillDb.sum('INC', 'Speed', flags, kwFlags) / 100) *
+      skillDb.more('Speed', flags, kwFlags) / Math.max(0.1, skillDb.more('SkillAttackTime', flags, kwFlags)) * 100) / 100;
+    const estAtkSpd = estSpeedMult > 0 && estBaseTime > 0
+      ? 1 / (estBaseTime / estSpeedMult + Math.max(0, skillDb.sum('BASE', 'TotalAttackTime', flags, kwFlags)))
+      : 0;
     const skillCooldown = Number(activeSkillData?.cooldown ?? activeDef.cooldown ?? 0);
     const cooldownRecovery = Math.max(0.1, (1 + skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags) / 100) *
       skillDb.more('CooldownRecovery', flags, kwFlags));
