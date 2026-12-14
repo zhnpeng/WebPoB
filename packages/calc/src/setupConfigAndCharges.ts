@@ -437,6 +437,35 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     auraEnemyDb.setCondition('Intimidated', true);
     db.addMod({ name: 'EnemyDamageTaken', type: 'INC', value: 10, flags: ModFlag.Attack, keywordFlags: 0, source: 'Intimidated' });
   }
+  if (build.game === 'poe2') {
+    const parryConfig = cfg as BuildConfig & { parryActive?: boolean; enemyParried?: boolean };
+    const parryActive = Boolean(parryConfig.parryActive || parryConfig.enemyParried ||
+      cfg.rawInputs?.parryActive || cfg.rawInputs?.enemyParried ||
+      db.getEvalContext().conditions.ParryActive || db.getEvalContext().conditions.EnemyParried);
+    db.setCondition('ParryActive', parryActive);
+    auraEnemyDb.setCondition('ParryActive', parryActive);
+    // All Parry skills apply the same named debuff. Replace their compiled
+    // instances with one maximum magnitude, also available from configuration.
+    let baseMagnitude = 50;
+    let hasSkillDebuff = false;
+    for (const [, mods] of auraEnemyDb.entriesByPrefix('DamageTaken')) {
+      for (let i = mods.length - 1; i >= 0; i--) {
+        const mod = mods[i]!;
+        if (mod.name === 'DamageTaken' && mod.type === 'MORE' && mod.flags === ModFlag.Attack &&
+          mod.tags?.some(tag => tag.type === 'Condition' && tag.var === 'ParryActive')) {
+          hasSkillDebuff = true;
+          if (typeof mod.value === 'number') baseMagnitude = Math.max(baseMagnitude, mod.value);
+          mods.splice(i, 1);
+        }
+      }
+    }
+    const magnitudeInc = db.sum('INC', ['ParriedDebuffEffect', 'ParryDebuffMagnitude']);
+    if (parryActive || hasSkillDebuff) {
+      auraEnemyDb.addMod({ name: 'DamageTaken', type: 'MORE',
+        value: parryActive ? baseMagnitude * Math.max(0, 1 + magnitudeInc / 100) : 0,
+        flags: ModFlag.Attack, keywordFlags: 0, source: 'Parry Debuff' });
+    }
+  }
   if (
     build.game === 'poe1' &&
     db.flag('EnemyCoveredInAshAuto') &&

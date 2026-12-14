@@ -1606,6 +1606,10 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (_, src) => [mkMod('GuardMaximumBasedOnEnergyShield', 'FLAG', true, src)],
   },
   {
+    pattern: /^Also grants (\d+) Guard$/i,
+    build: (m, src) => [mkMod('GuardAbsorbRate', 'BASE', 100, src), mkMod('GuardAbsorbLimit', 'MAX', Number(m[1]), src)],
+  },
+  {
     pattern: /^Life Flasks applied to you grant Guard for (\d+) seconds equal to (\d+)% of the Life Recovery they apply$/i,
     build: (m, src) => [mkMod('GuardFromLifeFlaskRecovery', 'BASE', Number(m[2]), src)],
   },
@@ -3302,7 +3306,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   },
   {
     pattern: /^(\d+)% increased (Exposure|Blind|Arcane Surge|Archon Buffs|Puppet Master|Parried Debuff)(?: Effect| effect| Magnitude)?(?: on you)?$/i,
-    build: (m, src) => [mkMod(`${m[2]!.replace(/\s+/g, '')}Effect`, 'INC', Number(m[1]), src)],
+    build: (m, src) => [mkMod(/^parried debuff$/i.test(m[2]!) ? 'ParriedDebuffEffect' : `${m[2]!.replace(/\s+/g, '')}Effect`, 'INC', Number(m[1]), src)],
   },
   {
     pattern: /^(\d+)% increased (?:Effect of (?:your )?Marks|Mark Effect)$/i,

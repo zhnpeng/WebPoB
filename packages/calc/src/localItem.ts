@@ -491,7 +491,8 @@ function applyPoe2SocketedAugmentBonuses(
       /^This item gains bonuses from Socketed Soul Cores as though it was also a? ?(.+)$/i,
     );
     if (mSc) {
-      extraSoulCoreTypes.add(mSc[1]!.trim().toLowerCase());
+      const scType = mSc[1]!.trim().toLowerCase();
+      extraSoulCoreTypes.add(scType === 'shield' ? 'targe' : scType);
       continue;
     }
     if (/Socketed Items.*as though it was|Socketed Items act as/i.test(clean)) {
@@ -577,29 +578,62 @@ function applyPoe2SocketedAugmentBonuses(
 
   const outImplicits = [...implicits];
   const outExplicits = [...explicits];
+  const { broad, specific, extraSpecifics } = getItemAugmentSlotTypes(item);
+  for (const scType of extraSoulCoreTypes) {
+    if (scType === broad || scType === specific ||
+      (scType === 'targe' && (broad === 'shield' ||
+        ['targe', 'buckler', 'crest shield', 'tower shield'].includes(specific)))) {
+      extraSoulCoreTypes.delete(scType);
+    }
+  }
+  const rebuiltSoulCoreTemplates = new Set<string>();
 
   // 1. Inject extra Soul Core slot bonuses (e.g. Atziri's Splendour "as though it was also a Helmet")
   if (extraSoulCoreTypes.size > 0) {
-    const existingTemplates = new Set(outImplicits.map((l) => normalizeBondedTemplate(l)));
+    const existingTemplates = new Set(implicits.map(normalizeBondedTemplate));
+    const gathered = new Map<string, { line: string; nums: number[] }>();
     const scMult = 1 + (augmentEffectPct + soulCoreEffectPct) / 100;
     for (const rn of runeNames) {
       const entry = byLower.get(rn.toLowerCase());
       if (!entry) continue;
-      for (const scType of extraSoulCoreTypes) {
+      for (const scType of new Set([broad, specific, ...(extraSpecifics ?? []), ...extraSoulCoreTypes])) {
         const sub = entry[scType];
         if (!sub || sub.type !== 'SoulCore' || !Array.isArray(sub.lines)) continue;
         for (const scLine of sub.lines) {
           const tpl = normalizeBondedTemplate(scLine);
-          if (existingTemplates.has(tpl)) continue;
-          outImplicits.push(scMult !== 1 ? scaleRuneLineByEffect(scLine, scMult) : scLine);
+          // Native effects without exported implicits are supplied by the
+          // unbaked rune runtime. Additional slot effects belong here.
+          if (!existingTemplates.has(tpl)) {
+            if (extraSoulCoreTypes.has(scType)) {
+              outImplicits.push(scaleRuneLineByEffect(scLine, scMult));
+              rebuiltSoulCoreTemplates.add(tpl);
+            }
+            continue;
+          }
+          const nums = extractNumericSignature(scLine);
+          const previous = gathered.get(tpl);
+          if (previous && previous.nums.length === nums.length) {
+            // Zeroing scalable values leaves fixed divisors ("per 3") intact.
+            const fixedNums = extractNumericSignature(scaleRuneLineByEffect(scLine, 0));
+            nums.forEach((value, i) => { previous.nums[i]! += value - fixedNums[i]!; });
+          } else if (!previous) gathered.set(tpl, { line: scLine, nums });
         }
       }
+    }
+    // Combine by provenance/type before combining identical text: Ticaba's
+    // Body Armour and Shield effects both count. Rebuilding also handles
+    // already-combined exports and switching the extra slot variant.
+    for (const [tpl, { line, nums }] of gathered) {
+      for (let i = outImplicits.length - 1; i >= 0; i--) {
+        if (normalizeBondedTemplate(outImplicits[i]!) === tpl) outImplicits.splice(i, 1);
+      }
+      outImplicits.push(scaleRuneLineByEffect(replaceNumericValues(line, nums), scMult));
+      rebuiltSoulCoreTemplates.add(tpl);
     }
   }
 
   // 2. Scale unscaled {rune} lines when item has Socketed Augment/Rune/SoulCore effect
   if (augmentEffectPct > 0 || runeEffectPct > 0 || soulCoreEffectPct > 0) {
-    const { broad, specific, extraSpecifics } = getItemAugmentSlotTypes(item);
     // Aggregate raw unscaled numeric sums per (template, isBonded) across all socketed runes
     const rawSums = new Map<string, { nums: number[]; augType: string }>();
     for (const rn of runeNames) {
@@ -658,6 +692,7 @@ function applyPoe2SocketedAugmentBonuses(
 
     const scaleIfUnscaled = (rawLine: string): string => {
       const clean = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
+      if (rebuiltSoulCoreTemplates.has(normalizeBondedTemplate(clean))) return rawLine;
       const isBonded = /^Bonded\s*:/i.test(clean);
       const key = `${isBonded ? '1' : '0'}:${normalizeBondedTemplate(clean)}`;
       const expected = rawSums.get(key);
