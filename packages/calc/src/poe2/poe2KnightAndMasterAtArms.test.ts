@@ -7,6 +7,7 @@ import {
   type CompactBaseItemsPayload, type CompactGemsPayload, type CompactTreePayload,
 } from '@webpob/data';
 import { buildToPobXml, xmlToBuild } from '@webpob/codec';
+import { calculateBuild } from '../engine.js';
 import { runCalcSetup } from '../calcSetup.js';
 import { discoverGrantedSkills } from '../grantedSkills.js';
 import { ModDB } from '../modDb.js';
@@ -301,9 +302,78 @@ describe('Master at Arms Formative Years (30726) & Defensive Styles (57008) choi
     restraint.tree.masteryEffects = { 57008: '60964' };
     expect(runCalcSetup(restraint).db.more('RageEffect')).toBeCloseTo(0.7, 6);
 
+    // Sync effective Rage down into PerStat:Rage when RageEffect MORE reduces effective Rage (30 * 0.7 = 21 -> floor(21/10) * 12 = 24% vs 36%).
+    const bestialBase = structuredClone(base);
+    bestialBase.items.amulet = {
+      id: 'amulet',
+      name: 'Rage Anoint',
+      baseName: 'Gold Amulet',
+      rarity: 'RARE',
+      slotType: 'Amulet',
+      quality: 0,
+      implicits: ['Allocates Bestial Rage'],
+      explicits: [],
+    };
+    bestialBase.equipped = { Amulet: 'amulet' };
+    bestialBase.config.rawInputs = { multiplierRage: 30 };
+    const bestialRestraint = structuredClone(bestialBase);
+    bestialRestraint.tree.masteryEffects = { 57008: '60964' };
+
+    const baseDb = runCalcSetup(bestialBase).db;
+    const restraintDb = runCalcSetup(bestialRestraint).db;
+    expect(baseDb.getEvalContext().multipliers.RageEffect).toBe(30);
+    expect(baseDb.getEvalContext().stats.Rage).toBe(30);
+    expect(restraintDb.getEvalContext().multipliers.RageEffect).toBe(21);
+    expect(restraintDb.getEvalContext().stats.Rage).toBe(21);
+    expect(baseDb.sum('INC', 'PhysicalDamage', ModFlag.Attack)).toBe(36);
+    expect(restraintDb.sum('INC', 'PhysicalDamage', ModFlag.Attack)).toBe(24);
+
     const abundance = structuredClone(base);
     abundance.tree.masteryEffects = { 57008: '14514' };
     abundance.config.conditionFullLife = true;
     expect(runCalcSetup(abundance).db.more('LifeLeechAmount')).toBeCloseTo(0.2, 6);
+  });
+
+  it('applies Acolyte of Chayula Threads of Chaos (3781) Chaos contribution to Freeze and Shock in Elemental Invocation energy estimation', () => {
+    const makeBuild = (choice?: string): Build => {
+      const b = empty();
+      b.classId = 'Monk';
+      b.ascendancyId = 'Acolyte of Chayula';
+      b.level = 80;
+      b.tree.allocatedNodeIds = [74, 1347, 50098, 47344, 3781];
+      b.tree.masteryEffects = choice ? { 3781: choice } : {};
+      b.skills = [
+        {
+          id: 'meta',
+          label: 'Elemental Invocation',
+          enabled: true,
+          gems: [
+            { instanceId: 'g1', gemId: 'poe2_elementalinvocation', level: 20, quality: 0, enabled: true },
+            { instanceId: 'g2', gemId: 'poe2_spark', level: 20, quality: 0, enabled: true },
+          ],
+        },
+        {
+          id: 'source',
+          label: 'Essence Drain',
+          enabled: true,
+          gems: [
+            { instanceId: 'g3', gemId: 'poe2_essencedrain', level: 20, quality: 0, enabled: true },
+          ],
+        },
+      ];
+      b.mainSkillGroupId = 'meta';
+      return b;
+    };
+
+    const noneOut = calculateBuild(makeBuild()).offence;
+    expect(noneOut.energyPerSecond ?? 0).toBe(0);
+
+    const shockOut = calculateBuild(makeBuild('53592')).offence; // Weaving Lightning
+    expect(shockOut.energyPerSecond ?? 0).toBeGreaterThan(0);
+    expect(shockOut.triggerRate ?? 0).toBeGreaterThan(0);
+
+    const freezeOut = calculateBuild(makeBuild('48096')).offence; // Weaving Cold
+    expect(freezeOut.energyPerSecond ?? 0).toBeGreaterThan(0);
+    expect(freezeOut.triggerRate ?? 0).toBeGreaterThan(0);
   });
 });

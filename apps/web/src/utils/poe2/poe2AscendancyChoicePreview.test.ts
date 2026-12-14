@@ -285,5 +285,28 @@ describe('choice previews remain isolated from calculation', () => {
       const wardBaseLines = previewLines.filter(line => /5 Armour and Evasion|5 点护甲与闪避|5 點護甲與閃避/.test(line));
       expect(wardBaseLines, `deduplicated shared ward line in ${locale}`).toHaveLength(1);
     }
+
+    // Deduplication strips bulleted prefixes (including "- ") without stripping numeric minus signs.
+    const signedNode: PassiveNode = {
+      ...forge,
+      id: 999998,
+      stats: ['10% increased Damage', '- 5% increased Armour'],
+      statsZh: ['伤害提高 10%', '- 护甲提高 5%'],
+      statsZhTw: ['傷害提高 10%', '- 護甲提高 5%'],
+      variantEffects: [
+        {
+          id: 1,
+          name: { en: 'Signed Choice', zh: '负值选项', zhTw: '負值選項' },
+          stats: ['-10% increased Damage', '5% increased Armour'],
+          statsZh: ['-10% 伤害提高', '护甲提高 5%'],
+          statsZhTw: ['-10% 傷害提高', '護甲提高 5%'],
+        },
+      ],
+    };
+    for (const locale of locales) {
+      const lines = formatPassiveNodeDisplayStats(signedNode, locale, 'poe2', '1');
+      expect(lines.some(l => l.startsWith('-10%')), `preserve numeric penalty in ${locale}: ${JSON.stringify(lines)}`).toBe(true);
+      expect(lines.filter(l => /Armour|护甲|護甲/.test(l)), `dedup spaced hyphen bullet in ${locale}`).toHaveLength(1);
+    }
   });
 });

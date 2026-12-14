@@ -229,7 +229,9 @@ export function primeOffenceScaling(input: OffenceScalingInput): OffenceScalingR
         const curRage = skillDb.getEvalContext().multipliers.Rage ?? 0;
         const prevRageMore = skillDb.getEvalContext().multipliers.RageEffect ?? curRage;
         const totalRageEffInc = skillDb.sum('INC', 'RageEffect') + missingBerserkEff;
-        const newRageMore = Math.floor(curRage * Math.max(0, 1 + totalRageEffInc / 100) + 1e-9);
+        const newRageMore = Math.floor(
+          curRage * Math.max(0, 1 + totalRageEffInc / 100) * skillDb.more('RageEffect') + 1e-9,
+        );
         const deltaRageMore = newRageMore - prevRageMore;
         if (deltaRageMore > 0) {
           skillDb.setMultiplier('RageEffect', newRageMore);

@@ -1789,7 +1789,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       ? Math.floor(rageEffOverride + 1e-9)
       : Math.floor(chargesAndRage.rage * rageEffScale + 1e-9);
   db.setMultiplier('RageEffect', effRageEffect);
-  if (build.game === 'poe2' && effRageEffect > chargesAndRage.rage) {
+  if (build.game === 'poe2' && effRageEffect !== chargesAndRage.rage) {
     db.setStat('Rage', effRageEffect);
   }
   // PoE 2 Pre-Defence Combat & Totem Conditions (`CalcSetup.lua:717-735`):
@@ -2034,7 +2034,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     const maxRage = Math.max(0, 30 + Math.round(db.sum('BASE', 'MaximumRage')));
     const rageStacks = Math.min(maxRage, Math.max(0, Math.round(cfg.rage)));
     const rageAsPerStack = db.sum('BASE', 'RageGrantsAttackSpeed');
-    const rageEffMult = Math.max(0, 1 + db.sum('INC', 'RageEffect') / 100);
+    const rageEffMult = Math.max(0, 1 + db.sum('INC', 'RageEffect') / 100) * db.more('RageEffect');
     const effRageAs = Math.floor(rageStacks * rageAsPerStack * rageEffMult + 1e-9);
     if (effRageAs > 0) {
       db.addMod({
