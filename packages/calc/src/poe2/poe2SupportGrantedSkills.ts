@@ -24,6 +24,7 @@ interface SupportEffectMetadata {
   corpseExplosionDamageType?: DamageType;
   hitTimeOverride?: number;
   duration?: number;
+  radius?: number;
   decayPerSecondByLevel?: number[];
   requiresEnemyCondition?: 'Ignited' | 'Frozen' | 'Pinned';
   triggerChancePct?: number;
@@ -39,6 +40,7 @@ const SUPPORT_EFFECTS: Record<string, SupportEffectMetadata> = {
     castTime: 1,
     cooldown: 0,
     baseCritChance: 13,
+    radius: 20,
     explodeCorpse: true,
     corpseExplosionLifeMultiplier: 0.25,
     corpseExplosionDamageType: "Physical",
@@ -448,6 +450,7 @@ export function resolvePoe2SupportGrantedEffects(support: GemDefinition,
       castTime: metadata.castTime, cooldown: metadata.cooldown, baseCritChance: metadata.baseCritChance,
       ...levelScaling[20], levelScaling,
       skillData: { fromSupport: 1, triggered: 1, triggerOnCrit: Number(metadata.triggerOnCrit),
+        ...(metadata.radius !== undefined ? { radius: metadata.radius } : {}),
         ...levelScaling[20]?.skillData,
         ...Object.fromEntries(['explodeCorpse', 'corpseExplosionLifeMultiplier', 'corpseExplosionDamageType',
           'hitTimeOverride', 'duration', 'requiresEnemyCondition', 'triggerChancePct', 'assumingEveryHitKills']

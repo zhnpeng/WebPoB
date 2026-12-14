@@ -91,6 +91,81 @@ function effects(names: string[]) {
 }
 function imported(b: Build): Build { return xmlToBuild(buildToPobXml(b)); }
 
+describe('XML item source annotations', () => {
+  const taggedImplicits = ['{enchant}10% increased Damage', '{desecrated}12% increased Spell Damage'];
+  const taggedExplicits = ['{crafted}+30 to maximum Life', '{fractured}+20% to Fire Resistance'];
+  const clean = (line: string) => line.replace(/\{[^}]+\}/g, '');
+  it.each(['poe1', 'poe2'] as const)('preserves all four sources from arrays and rawText in %s', game => {
+    for (const source of ['arrays', 'rawText']) {
+      let b = createEmptyBuild(game);
+      b.items.ring = { id: 'ring', name: 'Source Test', baseName: 'Gold Ring', rarity: 'RARE',
+        slotType: 'Ring 1', quality: 0, sockets: '',
+        implicits: source === 'arrays' ? [...taggedImplicits] : taggedImplicits.map(clean),
+        explicits: source === 'arrays' ? [...taggedExplicits] : taggedExplicits.map(clean),
+        ...(source === 'rawText' ? { rawText: ['Rarity: RARE', 'Source Test', 'Gold Ring', 'Implicits: 2',
+          ...taggedImplicits, ...taggedExplicits].join('\n') } : {}),
+      };
+      b.equipped['Ring 1'] = 'ring';
+      const original = structuredClone(b.items.ring);
+      for (let cycle = 0; cycle < 3; cycle++) {
+        const xml = buildToPobXml(b);
+        for (const line of [...taggedImplicits, ...taggedExplicits]) expect(xml).toContain(line);
+        if (cycle === 0) expect(b.items.ring).toEqual(original);
+        b = xmlToBuild(xml);
+        const item = b.items[b.equipped['Ring 1']!]!;
+        expect(item.implicits).toEqual(taggedImplicits.map(clean));
+        expect(item.explicits).toEqual(taggedExplicits.map(clean));
+        for (const line of [...taggedImplicits, ...taggedExplicits]) expect(item.rawText).toContain(line);
+      }
+    }
+  });
+
+  it('keeps duplicate sources separate and exports only current modifiers', () => {
+    const b = createEmptyBuild('poe2');
+    b.items.ring = { id: 'ring', name: 'Source Test', baseName: 'Gold Ring', rarity: 'RARE',
+      slotType: 'Ring 1', quality: 0, sockets: '', implicits: [],
+      explicits: ['10% increased Damage', '10% increased Damage', '+40 to maximum Life'],
+      rawText: ['Rarity: RARE', 'Source Test', 'Gold Ring', 'Implicits: 0', '10% increased Damage',
+        '{desecrated}10% increased Damage', '{crafted}+30 to maximum Life', '{fractured}+20% to Fire Resistance'].join('\n'),
+    };
+    b.equipped['Ring 1'] = 'ring';
+    const xml = buildToPobXml(b);
+    expect(xml).toContain('Implicits: 0\n10% increased Damage\n{desecrated}10% increased Damage\n+40 to maximum Life');
+    expect(xml).not.toContain('{crafted}');
+    expect(xml).not.toContain('{fractured}');
+    expect(buildToPobXml(xmlToBuild(xml))).toContain('{desecrated}10% increased Damage');
+  });
+
+  it.each([
+    ['{crafted}{range:1}{corruptedRange:2}+(10-20) to maximum Life', '', '{crafted}+40 to maximum Life'],
+    ['{fractured}{tags:life}+(10-20) to maximum Life', 'Catalyst: Flesh\nCatalystQuality: 20\n', '{fractured}+18 to maximum Life'],
+    ['{desecrated}+(10-20) to maximum Life', '<ModRange range="1" id="1"/>\n', '{desecrated}+20 to maximum Life'],
+  ])('preserves the source of parser-resolved %s', (rawLine, metadata, expected) => {
+    const b = createEmptyBuild('poe2');
+    b.items.ring = { id: 'ring', name: 'Source Test', baseName: 'Gold Ring', rarity: 'RARE',
+      slotType: 'Ring 1', quality: 0, sockets: '', implicits: [], explicits: ['+1 to maximum Life'] };
+    b.equipped['Ring 1'] = 'ring';
+    const xml = buildToPobXml(b).replace('Implicits: 0\n+1 to maximum Life',
+      `${metadata}Implicits: 0\n${rawLine}`);
+    const restored = xmlToBuild(xml);
+    expect(buildToPobXml(restored)).toContain(expected);
+    expect(buildToPobXml(imported(restored))).toContain(expected);
+  });
+
+  it('ignores source tags on inactive item variants', () => {
+    const b = createEmptyBuild('poe2');
+    b.items.ring = { id: 'ring', name: 'Source Test', baseName: 'Gold Ring', rarity: 'RARE',
+      slotType: 'Ring 1', quality: 0, sockets: '', implicits: [], explicits: ['10% increased Damage'],
+      variant: 2, rawText: ['Rarity: RARE', 'Source Test', 'Gold Ring', 'Variant: First', 'Variant: Second',
+        'Implicits: 0', '{variant:1}10% increased Damage', '{variant:1}{crafted}10% increased Damage',
+        '{variant:2}{desecrated}10% increased Damage'].join('\n') };
+    b.equipped['Ring 1'] = 'ring';
+    const xml = buildToPobXml(b);
+    expect(xml).toContain('{desecrated}10% increased Damage');
+    expect(xml).not.toContain('{crafted}');
+  });
+});
+
 describe('PoB2 d6633d64 end-to-end triggers', () => {
   it('calculates catalog Comet at 1/2.4 casts per second without extra TotalCastTime', () => {
     const b = build(['Comet']);
@@ -337,6 +412,54 @@ function selectEffect(b: Build, effectId: string) {
 }
 
 describe('PoE 2 corpse explosions and isolated support triggers', () => {
+  it('uses the v0.26.0 Bone Shrapnel radius and scales area without duplicating Full DPS', () => {
+    const b = build(['Fireball', 'Bone Shrapnel']);
+    b.config.rawInputs = { detonateDeadCorpseLife: 10000, conditionEnemyPinned: true };
+    b.skills[0]!.includeInFullDps = true;
+    const entry = enumerateGroupActiveSkills('poe2', b.skills[0]!, lookup)
+      .find(e => e.def.altIds?.includes('TriggeredBoneShrapnelPlayer'))!;
+    // PoB2 3d6df1a6 sup_int.lua: active_skill_base_area_of_effect_radius = 20.
+    expect(entry.def.skillData?.radius).toBe(20);
+    const resolved = resolveActiveSkillPartAndStats(entry.def, entry.inst, b.skills[0]!, 20,
+      { game: 'poe2', corpseLife: 10000 });
+    expect(resolved.skillData.radius).toBe(20);
+    const base = selectEffect(b, 'TriggeredBoneShrapnelPlayer');
+    expect(base.averageHit).toBe(3390);
+    expect(base.areaOfEffectMod).toBe(1);
+    expect(Number(resolved.skillData.radius) / 10 * Math.sqrt(base.areaOfEffectMod!)).toBe(2);
+    const contribution = (out: typeof base) => {
+      const rows = out.fullDpsBreakdown!.filter(row => row.skillName.en === base.mainSkillName.en);
+      expect(rows).toHaveLength(1);
+      return rows[0]!.dps;
+    };
+    expect(contribution(base)).toBe(2825);
+
+    b.config.customMods = '100% increased Area of Effect';
+    const expanded = calculateBuild(b).offence;
+    expect(expanded.areaOfEffectMod).toBe(2);
+    expect(Number(resolved.skillData.radius) / 10 * Math.sqrt(expanded.areaOfEffectMod!)).toBeCloseTo(2 * Math.sqrt(2));
+    expect(expanded.averageHit).toBe(base.averageHit);
+    expect(contribution(expanded)).toBe(2825);
+
+    b.config.customMods += '\n100% increased Area Damage';
+    const damaged = calculateBuild(b).offence;
+    expect(damaged.averageHit).toBe(6780);
+    expect(damaged.areaOfEffectMod).toBe(2);
+    expect(contribution(damaged)).toBe(5650);
+  });
+
+  it('preserves the selected Bone Shrapnel effect and average hit through XML', () => {
+    const b = build(['Fireball', 'Bone Shrapnel']);
+    b.config.rawInputs = { detonateDeadCorpseLife: 10000, conditionEnemyPinned: true };
+    const original = selectEffect(b, 'TriggeredBoneShrapnelPlayer');
+    const restored = imported(b);
+    expect(restored.skills[0]!.mainActiveSkillIndex).toBe(b.skills[0]!.mainActiveSkillIndex);
+    const out = calculateBuild(restored).offence;
+    expect(out.mainSkillName.en).toBe('Bone Shrapnel');
+    expect(out.averageHit).toBe(3390);
+    expect(out.averageHit).toBe(original.averageHit);
+  });
+
   it.each([
     ['Wind Blast', 'Fan The Flames I', 'TriggeredFanTheFlamesPlayer'],
     ['Tornado', 'Fan The Flames II', 'TriggeredFanTheFlamesSpellPlayerTwo'],

@@ -1,6 +1,6 @@
 import { isPoe2V1Tree, POE2_V1_CLASSES, POE2_V1_NEW_ASCENDANCIES } from './poe2/exportMetadata.js';
 import { deflate, Inflate } from 'pako';
-import { normalizeStatLineToPoe2En } from '@webpob/i18n';
+import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
 import {
   KeywordFlag,
   ModFlag,
@@ -44,6 +44,7 @@ import {
   escapeXml,
   extractActiveConfigSetXml,
   extractCustomModifierBlocks,
+  interpolateModRanges,
   parseAttributes,
   parseMasteryEffectsAttr,
   parseNodeOverrides,
@@ -52,6 +53,55 @@ import {
   serializeNodeOverrides,
   unescapeXml,
 } from './pobXmlHelpers.js';
+
+/** Item parsing keeps source annotations in rawText and calculation mods tag-free. */
+function formatItemWithSourceTags(item: Item, game: GameId): string {
+  const itemText = formatItemToPobText(item, game);
+  if (!item.rawText || !/\{(?:enchant|desecrated|crafted|fractured)\}/i.test(item.rawText)) return itemText;
+  const keyFor = (line: string) => {
+    const normalized = normalizeStatLineToEn(interpolateModRanges(line), game);
+    return game === 'poe2' ? normalizeStatLineToPoe2En(normalized, { item: true }) : normalized;
+  };
+  const rawLines = item.rawText.split(/\r?\n/);
+  const options = { variant: item.variant ?? item.selectedVariant };
+  const parsed = parseItemText(item.rawText, item.id, game, options);
+  const parsedKeys = parsed ? [...parsed.implicits, ...parsed.explicits].map(keyFor) : [];
+  const sources = new Map<string, string[]>();
+  for (const [index, line] of rawLines.entries()) {
+    let key = keyFor(line);
+    const tags = line.match(/\{(?:enchant|desecrated|crafted|fractured)\}/gi)?.join('') ?? '';
+    if (/\{[^}]+\}/.test(line) && parsed) {
+      // Disable in place to preserve ModRange indexes and implicit boundaries.
+      // Reusing the parser also honors variants, catalysts and corruption scalars.
+      const probe = parseItemText(rawLines.map((raw, i) => i === index ? `{disabled}${raw}` : raw).join('\n'),
+        item.id, game, options);
+      if (!probe) continue;
+      const remaining = new Map<string, number>();
+      for (const mod of [...probe.implicits, ...probe.explicits]) {
+        const probeKey = keyFor(mod);
+        remaining.set(probeKey, (remaining.get(probeKey) ?? 0) + 1);
+      }
+      const missing = new Set(parsedKeys.filter(parsedKey => {
+        const count = remaining.get(parsedKey) ?? 0;
+        if (count === 0) return true;
+        remaining.set(parsedKey, count - 1);
+        return false;
+      }));
+      if (!missing.has(key)) {
+        if (missing.size !== 1) continue;
+        key = [...missing][0]!;
+      }
+    }
+    const occurrences = sources.get(key) ?? [];
+    occurrences.push(tags);
+    sources.set(key, occurrences);
+  }
+  return itemText.split(/\r?\n/).map(line => {
+    // Consume even untagged occurrences so equal rolls keep their own sources.
+    const tags = sources.get(keyFor(line))?.shift() ?? '';
+    return /\{(?:enchant|desecrated|crafted|fractured)\}/i.test(line) ? line : tags + line;
+  }).join('\n');
+}
 
 function bytesToBase64Url(bytes: Uint8Array): string {
   let binary = '';
@@ -571,7 +621,7 @@ export function buildToPobXml(build: Build): string {
     const numId = index + 1;
     const itemVariant = item.variant ?? item.selectedVariant;
     const variantAttr = itemVariant !== undefined ? ` variant="${itemVariant}"` : '';
-    const itemText = formatItemToPobText(item, build.game);
+    const itemText = formatItemWithSourceTags(item, build.game);
     const body = escapeXml(itemText);
     lines.push(`    <Item id="${numId}"${variantAttr}>\n${body}\n    </Item>`);
   });
