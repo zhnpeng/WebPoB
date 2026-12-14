@@ -13,7 +13,7 @@ import {
   registerTreeData,
   type CompactTreePayload,
 } from '@webpob/data';
-import { calculateBuild, computeNodePower } from '@webpob/calc';
+import { calculateBuild, computeNodePower, computeNodePowerBatch } from '@webpob/calc';
 import { computePoe2PassivePoints } from './poe2PassivePoints';
 import { createEmptyCalcOutput } from '../emptyCalcOutput';
 
@@ -298,5 +298,51 @@ describe('PoE 2 weapon-set global-node & blank Warband placeholder guards', () =
     store.setState({ build: legacyBuild, locale: 'zh-CN', treePaintMode: 'shared', calc: createEmptyCalcOutput(legacyBuild), past: [], future: [] });
     store.getState().unallocatePassiveNode(65349);
     expect(store.getState().build.tree.allocatedNodeIds).not.toContain(65349);
+  });
+
+  it('keeps single and batch computeNodePower in parity with store weapon-set detour around an unallocated Jewel Socket', () => {
+    const ws1Chain = [59915, 7741, 42500, 59881, 28556, 16489, 48568, 26786, 18882, 29941, 28268, 61104];
+    const build: Build = {
+      ...store.getState().build,
+      id: 'ws-detour-power-parity',
+      game: 'poe2',
+      level: 90,
+      classId: 'Duelist',
+      ascendancyId: '',
+      activeWeaponSet: 1,
+      items: {},
+      equipped: {},
+      skills: [],
+      tree: {
+        title: 'Default',
+        treeVersion: '1_0',
+        allocatedNodeIds: [50986],
+        weaponSet1NodeIds: ws1Chain,
+        weaponSet2NodeIds: [],
+        weaponSet3NodeIds: [],
+        masteryEffects: {},
+      },
+    };
+    store.setState({ build, locale: 'en', treePaintMode: 'set1', calc: createEmptyCalcOutput(build), past: [], future: [] });
+
+    // Target 33838 has a 2-step unrestricted path through unallocated Jewel Socket 60735,
+    // and an 8-step legal weapon-set detour avoiding 60735.
+    const before = calculateBuild(build);
+    const singlePred = computeNodePower(build, 33838, before);
+    const batchPred = computeNodePowerBatch(build, [33838], before).get(33838)!;
+
+    store.getState().togglePassiveNode(33838);
+    const afterBuild = store.getState().build;
+    expect(afterBuild.tree.allocatedNodeIds).toEqual([50986]);
+    expect(afterBuild.tree.weaponSet1NodeIds).not.toContain(60735);
+    expect(afterBuild.tree.weaponSet1NodeIds).toContain(33838);
+
+    const after = calculateBuild(afterBuild);
+    expect(singlePred.dpsDelta).toBe(after.offence.totalDps - before.offence.totalDps);
+    expect(batchPred.dpsDelta).toBe(after.offence.totalDps - before.offence.totalDps);
+    expect(singlePred.lifeDelta).toBe(after.defence.life - before.defence.life);
+    expect(batchPred.lifeDelta).toBe(after.defence.life - before.defence.life);
+    expect(singlePred.ehpDelta).toBe(after.defence.effectiveHitPool - before.defence.effectiveHitPool);
+    expect(batchPred.ehpDelta).toBe(after.defence.effectiveHitPool - before.defence.effectiveHitPool);
   });
 });

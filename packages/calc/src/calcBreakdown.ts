@@ -583,24 +583,44 @@ export function computeNodePowerWithRunner(
       return { nodeId: rawNodeId, isAllocated: false, dpsDelta: 0, dpsDeltaPct: 0, lifeDelta: 0, esDelta: 0, ehpDelta: 0 };
     }
     const activeAlternateStarts = resolveActiveAlternateClassStartIds(build, tree);
-    const path = findShortestPathToNode(tree, new Set([...allAllocated, ...activeAlternateStarts]), targetNodeId);
-    if (path.length === 0) {
-      return { nodeId: rawNodeId, isAllocated: false, dpsDelta: 0, dpsDeltaPct: 0, lifeDelta: 0, esDelta: 0, ehpDelta: 0 };
-    }
-    const pathSet = new Set(path);
     const sharedSet = new Set(canonicalShared);
     const activeWsNodes =
       build.game === 'poe2'
         ? canonicalSets[build.activeWeaponSet - 1]!
         : [];
-    const attachesToShared = path.some((id) =>
-      (tree.nodes[id]?.adjacent ?? []).some((neighbor) => sharedSet.has(neighbor) || activeAlternateStarts.has(neighbor)),
-    );
-    const allocateIntoActiveWeaponSet =
-      build.game === 'poe2' &&
-      activeWsNodes.length > 0 &&
-      !attachesToShared &&
-      !path.some((id) => isWeaponSetDisallowedNode(tree.nodes[id]));
+    const targetNode = tree.nodes[targetNodeId];
+    let path = findShortestPathToNode(tree, new Set([...allAllocated, ...activeAlternateStarts]), targetNodeId);
+    if (path.length === 0) {
+      return { nodeId: rawNodeId, isAllocated: false, dpsDelta: 0, dpsDeltaPct: 0, lifeDelta: 0, esDelta: 0, ehpDelta: 0 };
+    }
+    const pathAttachesToShared = (candidatePath: readonly number[], altStarts: ReadonlySet<number>) =>
+      candidatePath.some((id) =>
+        (tree.nodes[id]?.adjacent ?? []).some((neighbor) => sharedSet.has(neighbor) || altStarts.has(neighbor)),
+      );
+    const attachesToShared = pathAttachesToShared(path, activeAlternateStarts);
+    let allocateIntoActiveWeaponSet = false;
+    if (build.game === 'poe2' && activeWsNodes.length > 0 && !attachesToShared) {
+      const guardedWsPath = !isWeaponSetDisallowedNode(targetNode)
+        ? findShortestPathToNode(
+            tree,
+            new Set([...allAllocated, ...activeAlternateStarts]),
+            targetNodeId,
+            { forbidUnallocatedGlobalNodes: true },
+          )
+        : [];
+      if (guardedWsPath.length > 0) {
+        path = guardedWsPath;
+        allocateIntoActiveWeaponSet = !pathAttachesToShared(path, activeAlternateStarts);
+      } else {
+        // Target or its only route requires a global node (Keystone/Jewel Socket): recompute a valid Shared path.
+        const sharedAltStarts = resolveActiveAlternateClassStartIds(build, tree, { mode: 0 });
+        path = findShortestPathToNode(tree, new Set([...sharedSet, ...sharedAltStarts]), targetNodeId);
+        if (path.length === 0) {
+          return { nodeId: rawNodeId, isAllocated: false, dpsDelta: 0, dpsDeltaPct: 0, lifeDelta: 0, esDelta: 0, ehpDelta: 0 };
+        }
+      }
+    }
+    const pathSet = new Set(path);
 
     const nextSets = canonicalSets.map((ids, index) =>
       allocateIntoActiveWeaponSet && index + 1 === build.activeWeaponSet
