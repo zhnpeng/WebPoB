@@ -488,8 +488,8 @@ export function runCalcSetup(build: Build): CalcSetupResult {
           risingTempestCount += 1;
         } else if (rawKey === 'momentumDamage' && rawVal) {
           db.setCondition('Moved2m', true);
-        } else if (rawKey === 'parryActive' && rawVal) {
-          db.setCondition('ParryActive', true);
+        } else if (build.game === 'poe2' && (rawKey === 'parryActive' || rawKey === 'enemyParried')) {
+          db.setCondition('ParryActive', rawVal);
         } else if (rawKey === 'onLeyline' && rawVal) {
           db.setCondition('OnLeyline', true);
         } else if (rawKey.startsWith('buff') && rawKey.length > 'buff'.length) {
