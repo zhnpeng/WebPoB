@@ -1,3 +1,4 @@
+import { getJewelRadiusPx } from '@webpob/calc';
 import { getWeaponSetNodeIds } from '@webpob/core';
 import type { Build, Item, Locale, PassiveTreeData } from '@webpob/core';
 import { localizeText, toTraditionalZh, uiText } from '@webpob/i18n';
@@ -8,10 +9,6 @@ export interface JewelTransparencyHint {
   shortBadge: string;
   detailText: string;
 }
-
-// PoE 2 Heroic Tragedy / Undying Hate: Very Large = 1500 * PassiveTreeJewelDistanceMultiplier (1.2) = 1800px
-// (matches upstream PoB 2 Data/Uniques/jewel.lua + Modules/Data.lua and WeGame talent_tree.jewel_data.radius)
-const POE2_TIMELESS_VERY_LARGE_RADIUS = 1800;
 
 function detectPoe2HeroicLeader(item: Item): 'vorana' | 'medved' | 'olroth' | null {
   const joined = [...item.implicits, ...item.explicits].join(' ');
@@ -62,6 +59,7 @@ export function getJewelTransparencyHint(
       ...(getWeaponSetNodeIds(build.tree, build.activeWeaponSet)),
     ]);
 
+    const radiusPx = getJewelRadiusPx('Very Large', 'poe2', tree.version);
     const replacedKeystones: string[] = [];
     if (sockNode) {
       for (const nid of activeNodeIds) {
@@ -69,7 +67,7 @@ export function getJewelTransparencyHint(
         if (!n || n.kind !== 'keystone') continue;
         const dx = n.x - sockNode.x;
         const dy = n.y - sockNode.y;
-        if (Math.hypot(dx, dy) <= POE2_TIMELESS_VERY_LARGE_RADIUS) {
+        if (Math.hypot(dx, dy) <= radiusPx) {
           replacedKeystones.push(localizeText(n.name, locale));
         }
       }
