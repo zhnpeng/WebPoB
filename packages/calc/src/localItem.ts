@@ -22,6 +22,7 @@ interface LocalArmourAccum {
   incEs: number;
   incWard: number;
   noQualityDefences: boolean;
+  noEnergyShield: boolean;
 }
 
 interface LocalWeaponAccum {
@@ -50,16 +51,24 @@ function tryConsumeLocalArmourMod(
     line = line.replace(/^Bonded\s*:\s*/i, '').trim();
   }
   if (playerLevel !== undefined) {
-    const perLevel = line.match(/^(?:Has )?\+(\d+(?:\.\d+)?) to (?:maximum )?(Armour|Evasion Rating|Energy Shield|Runic Ward) per (?:player )?level$/i);
+    const perLevel = line.match(/^(?:Has )?\+(\d+(?:\.\d+)?) to (?:maximum )?(Armour|Evasion Rating|Energy Shield|Runic Ward) per (?:(\d+) player levels|(?:player )?level)$/i);
     if (perLevel) {
       const stat = perLevel[2]!.toLowerCase();
-      const amount = Number(perLevel[1]) * Math.max(0, playerLevel);
+      const step = Number(perLevel[3] ?? 1);
+      if (step <= 0) return false;
+      // PoB2 floors the level-scaled flat defence before local increases and quality.
+      const amount = Math.floor(Number(perLevel[1]) * Math.max(0, playerLevel) / step);
       if (stat === 'armour') acc.flatArmour += amount;
       else if (stat === 'evasion rating') acc.flatEvasion += amount;
       else if (stat === 'energy shield') acc.flatEs += amount;
       else acc.flatWard += amount;
       return true;
     }
+  }
+
+  if (/^Has no Energy Shield$/i.test(line)) {
+    acc.noEnergyShield = true;
+    return true;
   }
 
   // PoE 1 Harvest Alternate Quality armour enchant (`ModParser.lua` & `Item.lua`):
@@ -1018,7 +1027,16 @@ export function resolveItemEffectiveStats(
   // Hand-crafted starter presets & non-armour/non-weapon items (e.g. Darkness Enthroned belt) without `localStatsPrecomputed`
   const lazyPoe2Base = game === 'poe2' && item.rawText && !item.weaponStats && !item.armourStats
     ? getBaseItemStats(item.baseName, 0, game) : undefined;
-  if (item.localStatsPrecomputed === undefined && !lazyPoe2Base?.weapon && !lazyPoe2Base?.armour) {
+  // Hand Wraps have no base defence array; their implicit supplies all local defences.
+  const needsPoe2LocalArmour = game === 'poe2' && (
+    (!item.armourStats && ['Body Armour', 'Helmet', 'Gloves', 'Boots'].includes(item.slotType ?? '')) ||
+    [...item.implicits, ...item.explicits].some(raw => {
+      const line = normalizeStatLineToEn(raw.replace(/\{[^}]*\}/g, '').trim());
+      return /^Has no Energy Shield$/i.test(line) ||
+        /^(?:Has )?\+[\d.]+ to (?:maximum )?(?:Armour|Evasion Rating|Energy Shield|Runic Ward) per (?:(?:\d+) player levels|(?:player )?level)$/i.test(line);
+    })
+  );
+  if (item.localStatsPrecomputed === undefined && !lazyPoe2Base?.weapon && !lazyPoe2Base?.armour && !needsPoe2LocalArmour) {
     const augNoPre = applyPoe2SocketedAugmentBonuses(item, game, item.implicits, item.explicits);
     return {
       armourStats: item.armourStats,
@@ -1087,7 +1105,7 @@ export function resolveItemEffectiveStats(
   const isWeapon = Boolean(item.weaponStats || lazyPoe2Base?.weapon);
   const isArmour =
     !isWeapon &&
-    (Boolean(item.armourStats || lazyPoe2Base?.armour) ||
+    (Boolean(item.armourStats || lazyPoe2Base?.armour) || needsPoe2LocalArmour ||
       item.slotType === 'Body Armour' ||
       item.slotType === 'Helmet' ||
       item.slotType === 'Gloves' ||
@@ -1165,6 +1183,7 @@ export function resolveItemEffectiveStats(
       incEs: 0,
       incWard: 0,
       noQualityDefences: false,
+      noEnergyShield: false,
     };
     for (const line of effectiveImplicits) {
       if (!tryConsumeLocalArmourMod(line, acc, opts?.allowBonded, isShield, game === 'poe2' ? opts?.playerLevel ?? 0 : undefined, game === 'poe1')) {
@@ -1184,6 +1203,13 @@ export function resolveItemEffectiveStats(
 
     if (item.localStatsPrecomputed) {
       let preArmour = item.armourStats;
+      if (game === 'poe2' && preArmour?.ward === undefined && acc.flatWard > 0) {
+        const baseWard = getBaseItemStats(item.baseName, 0, game)?.armour?.ward ?? 0;
+        const qMult = acc.noQualityDefences ? 1 : 1 + Math.max(0, item.quality) / 100;
+        preArmour = { ...preArmour,
+          ward: Math.round((baseWard + acc.flatWard) * Math.max(0, 1 + acc.incWard / 100) * qMult) };
+      }
+      if (acc.noEnergyShield) preArmour = { ...preArmour, energyShield: 0 };
       if (game === 'poe1' && preArmour && item.quality > 0 && !acc.noQualityDefences) {
         const base = getBaseItemStats(item.baseName, 0, game)?.armour;
         const rebase = (
@@ -1251,14 +1277,14 @@ export function resolveItemEffectiveStats(
     const qMult = acc.noQualityDefences ? 1 : 1 + Math.max(0, item.quality) / 100;
     const baseArm = (rawBase.armour ?? 0) + acc.flatArmour;
     const baseEva = (rawBase.evasion ?? 0) + acc.flatEvasion;
-    const baseEs = (rawBase.energyShield ?? 0) + acc.flatEs;
+    const baseEs = acc.noEnergyShield ? 0 : (rawBase.energyShield ?? 0) + acc.flatEs;
     const baseWard = (rawBase.ward ?? 0) + acc.flatWard;
     const rawBlock = (rawBase.blockChance ?? 0) + acc.flatBlock;
 
     const computedArmour: ArmourBaseStats = {
       ...(baseArm > 0 ? { armour: Math.round(baseArm * Math.max(0, 1 + acc.incArmour / 100) * qMult) } : {}),
       ...(baseEva > 0 ? { evasion: Math.round(baseEva * Math.max(0, 1 + acc.incEvasion / 100) * qMult) } : {}),
-      ...(baseEs > 0 ? { energyShield: Math.round(baseEs * Math.max(0, 1 + acc.incEs / 100) * qMult) } : {}),
+      ...(acc.noEnergyShield ? { energyShield: 0 } : baseEs > 0 ? { energyShield: Math.round(baseEs * Math.max(0, 1 + acc.incEs / 100) * qMult) } : {}),
       ...(baseWard > 0 ? { ward: Math.round(baseWard * Math.max(0, 1 + acc.incWard / 100) * qMult) } : {}),
       ...(rawBlock > 0
         ? {

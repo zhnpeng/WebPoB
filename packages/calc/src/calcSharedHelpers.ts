@@ -22,6 +22,7 @@ import {
   type PassiveNode,
 } from '@webpob/core';
 import { getRuleset, getTreeForGame } from '@webpob/data';
+import { normalizeStatLineToEn } from '@webpob/i18n';
 import { ModDB } from './modDb.js';
 import { parseModLine } from './modParser.js';
 
@@ -627,13 +628,14 @@ export function expandPerSocketFilledMods(lines: readonly string[], filledSocket
 export function expandPerPlayerLevelMods(lines: readonly string[], level: number): string[] {
   if (level <= 0) return [...lines];
   return lines.map((rawLine) => {
-    const m = rawLine
-      .trim()
+    const m = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim())
       .match(
-        /^Has \+(\d+) to (Armour|Evasion Rating|maximum Energy Shield|maximum Life|maximum Mana|maximum Runic Ward|Runic Ward) per player level$/i,
+        /^(?:Has )?\+(\d+(?:\.\d+)?) to (Armour|Evasion Rating|maximum Energy Shield|maximum Life|maximum Mana|maximum Runic Ward|Runic Ward) per (?:(\d+) player levels|(?:player )?level)$/i,
       );
     if (!m) return rawLine;
-    return `+${Number(m[1]) * level} to ${m[2]}`;
+    const step = Number(m[3] ?? 1);
+    if (step <= 0) return rawLine;
+    return `+${Math.floor(Number(m[1]) * level / step)} to ${m[2]}`;
   });
 }
 

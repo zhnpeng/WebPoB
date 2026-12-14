@@ -402,7 +402,7 @@ export function ItemsTab() {
     }
 
     // Count how many item modifiers + base stats actively participate in calculation
-    const resolved = resolveItemEffectiveStats(parsed, build.game);
+    const resolved = resolveItemEffectiveStats(parsed, build.game, { playerLevel: build.level });
     const totalModLines = parsed.implicits.length + parsed.explicits.length;
     const globalLines = [...resolved.globalImplicits, ...resolved.globalExplicits];
     const consumedLocalCount = totalModLines - globalLines.length;
@@ -550,8 +550,8 @@ export function ItemsTab() {
     : undefined;
 
   const resolvedEquipped = useMemo(
-    () => (equippedItem ? resolveItemEffectiveStats(equippedItem, build.game) : undefined),
-    [equippedItem, build.game],
+    () => (equippedItem ? resolveItemEffectiveStats(equippedItem, build.game, { playerLevel: build.level }) : undefined),
+    [equippedItem, build.game, build.level],
   );
   const equippedUniqueVariantState = useMemo(
     () => equippedItem ? getUniqueVariantOptions(build.game, equippedItem) : null,
