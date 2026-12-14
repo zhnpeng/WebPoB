@@ -7,7 +7,11 @@ import { calculateBuild, runCalcSetup } from '@webpob/calc';
 import { createEmptyBuild, hydrateCompactTree, registerTreeData, type CompactTreePayload } from '@webpob/data';
 import { localizeStatLine, localizeText } from '@webpob/i18n';
 import { formatPassiveNodeDisplayStats } from '../../components/PassiveTreeCanvas';
-import { AscendancyChoiceSelector, getPoe2AscendancyChoiceParents } from '../../components/poe2/WarbandChoiceSelector';
+import {
+  AscendancyChoiceSelector,
+  formatAscendancyOptionLabel,
+  getPoe2AscendancyChoiceParents,
+} from '../../components/poe2/WarbandChoiceSelector';
 import { buildPassiveSearchIndex, filterPassiveSearchIndex } from '../passiveTreeSearch';
 import { selectWarbandChoice } from './warbandChoices';
 
@@ -133,8 +137,8 @@ describe('data-driven ascendancy choice selector', () => {
   it('discovers every variant parent for its ascendancy, including future node IDs', () => {
     const future = { ...crusade, id: 999999 };
     const futureTree = { ...tree, nodes: { ...tree.nodes, [future.id]: future } };
-    expect(getPoe2AscendancyChoiceParents(futureTree, 'Knight').map(node => node.id)).toEqual([52121, 999999]);
-    expect(getPoe2AscendancyChoiceParents(tree, 'Master at Arms').map(node => node.id)).toContain(635);
+    expect(getPoe2AscendancyChoiceParents(futureTree, 'Knight').map(node => node.id)).toEqual([36189, 52121, 999999]);
+    expect(getPoe2AscendancyChoiceParents(tree, 'Master at Arms').map(node => node.id)).toEqual([635, 30726, 57008]);
     expect(getPoe2AscendancyChoiceParents(tree, 'Pathfinder').map(node => node.id)).toEqual([16433, 57141]);
     expect(getPoe2AscendancyChoiceParents(tree, undefined)).toEqual([]);
     expect(getPoe2AscendancyChoiceParents(tree, 'Warrior')).toEqual([]);
@@ -225,6 +229,61 @@ describe('choice previews remain isolated from calculation', () => {
       expect(filterPassiveSearchIndex(idx, query).map(m => m.id)).toEqual([52121]);
       const lines = formatPassiveNodeDisplayStats(shipped52121!, locale, 'poe2');
       expect(lines.join('\n')).toContain(query);
+    }
+  });
+
+  it('ships complete trilingual variantEffects for all 15 PoE 2 1.0 multi-choice ascendancy nodes including Master at Arms Pit Fighter', () => {
+    const expectedByAscendancy: Record<string, number[]> = {
+      'Master at Arms': [635, 30726, 57008],
+      Knight: [36189, 52121],
+      Infiltrator: [15622, 42151],
+      'Acolyte of Chayula': [3781, 52395],
+      Pathfinder: [16433, 57141],
+      Assassin: [11312],
+      Infernalist: [18158],
+      Deadeye: [42416],
+      'Gemling Legionnaire': [60287],
+    };
+    for (const [asc, expectedIds] of Object.entries(expectedByAscendancy)) {
+      const parents = getPoe2AscendancyChoiceParents(shippedTree, asc);
+      expect(parents.map(n => n.id), asc).toEqual(expectedIds);
+      for (const parent of parents) {
+        expect(parent.variantEffects?.length ?? 0, `node ${parent.id}`).toBeGreaterThanOrEqual(2);
+        for (const effect of parent.variantEffects!) {
+          expect(effect.name.en.trim().length, `effect ${effect.id} en`).toBeGreaterThan(0);
+          expect(effect.name.zh, `effect ${effect.id} zh`).toMatch(/[\u4e00-\u9fff]/);
+          expect(effect.name.zhTw ?? effect.name.zh, `effect ${effect.id} tw`).toMatch(/[\u4e00-\u9fff]/);
+          for (const line of [...(effect.statsZh ?? []), ...(effect.statsZhTw ?? [])]) {
+            expect(line, `effect ${effect.id} markup`).not.toMatch(/\[[^\]]*\|[^\]]*\]/);
+          }
+        }
+      }
+    }
+
+    // Master at Arms 30726 Formative Years -> Pit Fighter (49529) trilingual search & preview
+    const formative = shippedTree.nodes[30726]!;
+    expect(formative.variantEffects?.map(v => v.id)).toEqual([19496, 49529, 52303]);
+    for (const [locale, query] of [
+      ['en', 'Pit Fighter'],
+      ['en', 'Blood of the Arena'],
+      ['zh-CN', '巨坑斗士'],
+      ['zh-CN', '斗场之血'],
+      ['zh-TW', '巨坑鬥士'],
+      ['zh-TW', '競技場之血'],
+    ] as const) {
+      const idx = buildPassiveSearchIndex([formative], locale);
+      expect(filterPassiveSearchIndex(idx, query).map(m => m.id), `${locale}:${query}`).toEqual([30726]);
+      expect(formatPassiveNodeDisplayStats(formative, locale, 'poe2').join('\n'), `${locale}:${query}`).toContain(query);
+    }
+
+    // Infiltrator 15622 Target: Cadigan's Forge disambiguates duplicate option names & deduplicates bulleted base lines
+    const forge = shippedTree.nodes[15622]!;
+    for (const locale of locales) {
+      const labels = forge.variantEffects!.map(effect => formatAscendancyOptionLabel(forge, effect, locale));
+      expect(new Set(labels).size, `distinct forge labels in ${locale}`).toBe(4);
+      const previewLines = formatPassiveNodeDisplayStats(forge, locale, 'poe2');
+      const wardBaseLines = previewLines.filter(line => /5 Armour and Evasion|5 点护甲与闪避|5 點護甲與閃避/.test(line));
+      expect(wardBaseLines, `deduplicated shared ward line in ${locale}`).toHaveLength(1);
     }
   });
 });

@@ -3,11 +3,12 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import * as gameData from '@webpob/data';
 import { ModFlag, type Build, type Item, type WeaponBaseStats } from '@webpob/core';
 import {
-  createEmptyBuild, hydrateCompactTree, registerBaseItems, registerTreeData,
-  type CompactBaseItemsPayload, type CompactTreePayload,
+  createEmptyBuild, hydrateCompactTree, registerBaseItems, registerGemsData, registerTreeData,
+  type CompactBaseItemsPayload, type CompactGemsPayload, type CompactTreePayload,
 } from '@webpob/data';
 import { buildToPobXml, xmlToBuild } from '@webpob/codec';
 import { runCalcSetup } from '../calcSetup.js';
+import { discoverGrantedSkills } from '../grantedSkills.js';
 import { ModDB } from '../modDb.js';
 import { parseModLine } from '../modParser.js';
 
@@ -19,6 +20,7 @@ const parse = (line: string) => parseModLine(line, 'Regression: Knight and Maste
 beforeAll(() => {
   registerTreeData(tree);
   registerBaseItems(data<CompactBaseItemsPayload>('poe2-bases'));
+  registerGemsData('poe2', data<CompactGemsPayload>('poe2-gems'));
 });
 
 function empty(): Build {
@@ -262,5 +264,46 @@ describe('PoB2 #2806 Karui Artefacts Life Cost scaling', () => {
         expect(db.sum('BASE', name, ModFlag.Spell)).toBe(0);
       }
     }
+  });
+});
+
+describe('Master at Arms Formative Years (30726) & Defensive Styles (57008) choices', () => {
+  it.each([
+    [19496, 'Blades of the Blackguard'],
+    [49529, 'Blood of the Arena'],
+    [52303, 'Sand of the Dunes'],
+  ])('grants %s when Formative Years selects effect %d and grants nothing when unselected', (effectId, skillEn) => {
+    const base = empty();
+    base.ascendancyId = 'Master at Arms';
+    // Path: Duelist start (50986) -> Master at Arms start (62386) -> Armour and Evasion (45394) -> Formative Years (30726)
+    base.tree.allocatedNodeIds = [50986, 62386, 45394, 30726];
+    base.tree.masteryEffects = {};
+    expect(discoverGrantedSkills(base).map(c => c.skillNameRaw)).not.toContain(skillEn);
+
+    const selected = structuredClone(base);
+    selected.tree.masteryEffects = { 30726: String(effectId) };
+    const granted = discoverGrantedSkills(selected);
+    expect(granted.map(c => c.skillNameRaw)).toContain(skillEn);
+
+    const roundTripped = xmlToBuild(buildToPobXml(selected));
+    expect(roundTripped.tree.masteryEffects[30726]).toBe(String(effectId));
+  });
+
+  it('applies Defensive Styles (57008) Restraint RageEffect reduction and Abundance leech modifier only when selected', () => {
+    const base = empty();
+    base.ascendancyId = 'Master at Arms';
+    base.tree.allocatedNodeIds = [50986, 62386, 45394, 30726, 1276, 57008];
+    base.tree.masteryEffects = {};
+    expect(runCalcSetup(base).db.more('RageEffect')).toBe(1);
+    expect(runCalcSetup(base).db.more('LifeLeechAmount')).toBe(1);
+
+    const restraint = structuredClone(base);
+    restraint.tree.masteryEffects = { 57008: '60964' };
+    expect(runCalcSetup(restraint).db.more('RageEffect')).toBeCloseTo(0.7, 6);
+
+    const abundance = structuredClone(base);
+    abundance.tree.masteryEffects = { 57008: '14514' };
+    abundance.config.conditionFullLife = true;
+    expect(runCalcSetup(abundance).db.more('LifeLeechAmount')).toBeCloseTo(0.2, 6);
   });
 });
