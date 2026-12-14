@@ -8289,6 +8289,202 @@ Attacks gain added Physical damage equal to 15% of their Life Cost"/>
   <Notes/>
 </PathOfBuilding2>`,
   },
+  {
+    id: 'poe2_v1_additional_attack_time_blood_hunt_ias',
+    title: 'PoE 2 1.0 — Blood Hunt Dash Additional Base Attack Time (+0.15s scaled by 50% IAS)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Huntress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Blood Hunt Additional Attack Time"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="8" classInternalId="8" ascendClassId="0" nodes="50459"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Blood Hunt">
+        <Gem gemId="Metadata/Items/Gems/SkillGemBloodHunt" skillId="BloodHuntPlayer" nameSpec="Blood Hunt" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Spear
+Hardwood Spear
+Implicits: 0
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="Your Hits can't be Evaded
+50% increased Attack Speed"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_brutality_one_gain_phys_and_less_ele',
+    title: 'PoE 2 1.0 — Brutality I (+25% Gain as Extra Physical, 50% less Elemental, keeps Elemental hit)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Brutality I"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="2" classInternalId="2" ascendClassId="0" nodes="50459"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Vine Arrow">
+        <Gem gemId="Metadata/Items/Gems/SkillGemVineArrow" skillId="VineArrowPlayer" nameSpec="Vine Arrow" level="20" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemBrutality" skillId="SupportBrutalityPlayer" nameSpec="Brutality I" level="1" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Bow
+Recurve Bow
+Implicits: 0
+Adds 20 to 40 Fire Damage
+Adds 20 to 40 Cold Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="Your Hits can't be Evaded"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_charm_flat_guard_stone_charm',
+    title: 'PoE 2 1.0 — Active Stone Charm Flat Guard (Also grants 174 Guard)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Warrior" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Charm Flat Guard"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="6" classInternalId="6" ascendClassId="0" nodes="47175"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Spark">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: MAGIC
+Guarding Stone Charm
+Stone Charm
+Implicits: 0
+Also grants 174 Guard
+    </Item>
+    <Item id="2">
+Rarity: NORMAL
+Rawhide Belt
+Implicits: 1
+Has 1 Charm Slot
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Charm 1" itemId="1" active="true"/>
+      <Slot name="Belt" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_parry_debuff_and_magnitude',
+    title: 'PoE 2 1.0 — Parry Debuff Active + 50% increased Parried Debuff Magnitude (1.75x Attack Damage Taken)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Warrior" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Parry Debuff"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="6" classInternalId="6" ascendClassId="0" nodes="47175"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Mace Strike">
+        <Gem skillId="Melee1HMacePlayer" nameSpec="Mace Strike" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" set1="true" set2="true" label="Parry">
+        <Gem skillId="ParryPlayer" nameSpec="Parry" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: NORMAL
+Wooden Club
+Implicits: 0
+    </Item>
+    <Item id="2">
+Rarity: NORMAL
+Desert Buckler
+Implicits: 1
+Grants Skill: Parry
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Weapon 2" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="parryActive" boolean="true"/>
+      <Input name="customMods" string="Your Hits can't be Evaded
+50% increased Parried Debuff Magnitude"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_dual_wield_mace_strike_alternating',
+    title: 'PoE 2 1.0 — Dual-Wield Mace Strike Alternating Hands (+30% attack speed, single hit per attack)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Warrior" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Dual-Wield Mace Strike"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="6" classInternalId="6" ascendClassId="0" nodes="47175"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Mace Strike">
+        <Gem skillId="MeleeMaceMacePlayer" nameSpec="Mace Strike" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Main Mace
+Wooden Club
+Implicits: 0
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Test Off Mace
+Smithing Hammer
+Implicits: 0
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Weapon 2" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="Your Hits can't be Evaded"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
   ...acidicConcoctionBenchmarks,
   ...toxicQuiverBenchmarks,
 );
