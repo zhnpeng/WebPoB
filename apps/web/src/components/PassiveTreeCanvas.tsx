@@ -52,7 +52,7 @@ import { buildSameNameNodeIndex, getSameNameSiblingIds, resolveClickTreePaintMod
 import { computePoe2PassivePoints } from '../utils/poe2/poe2PassivePoints';
 import { isWarbandPreviewNode, selectWarbandChoice } from '../utils/poe2/warbandChoices';
 import { Poe2PassivePointsBar } from './poe2/Poe2PassivePointsBar';
-import { PathfinderChoiceSelector, WarbandChoiceSelector } from './poe2/WarbandChoiceSelector';
+import { AscendancyChoiceSelector, getPoe2AscendancyChoiceParents } from './poe2/WarbandChoiceSelector';
 import { canAllocateDisconnectedNode, resolveEntwinedRealitiesRings } from '../utils/passiveJumpAlloc';
 import {
   buildPassiveSearchIndex,
@@ -190,6 +190,36 @@ export function formatPoe2ChosenAttributeDisplay(
     stats,
   };
 }
+/** Display-only lines shared by the desktop tooltip and mobile inspector. */
+export function formatPassiveNodeDisplayStats(
+  node: PassiveNode,
+  locale: Locale,
+  game: GameId,
+  selectedChoice?: string,
+): string[] {
+  const formatLocalizedStatLines = (stats: string[], statsZh?: string[], statsZhTw?: string[]): string[] => {
+    const localized = locale === 'zh-TW' && statsZhTw?.length ? statsZhTw
+      : isChineseLocale(locale) && statsZh?.length ? statsZh : stats;
+    return localized.flatMap((line, index) => {
+      const text = isChineseLocale(locale) && !/[\u4e00-\u9fff]/.test(line) ? stats[index] ?? line : line;
+      return localizeStatLine(text, locale).split('\n').map(part => part.trim()).filter(Boolean);
+    });
+  };
+  const baseLines = formatLocalizedStatLines(node.stats, node.statsZh, node.statsZhTw);
+  if (game !== 'poe2' || !node.variantEffects?.length) return baseLines;
+  const selectedVariant = getSelectedPassiveVariantEffect(node, selectedChoice);
+  const uniqueLines = (effect: NonNullable<PassiveNode['variantEffects']>[number]) =>
+    [...new Set(formatLocalizedStatLines(effect.stats, effect.statsZh, effect.statsZhTw))]
+      .filter(line => !baseLines.includes(line));
+  // The selected option name already appears in the tooltip/inspector title.
+  if (selectedVariant) return [...baseLines, ...uniqueLines(selectedVariant)];
+  return [
+    ...baseLines,
+    uiText(locale, '可选效果：', 'Available options:', '可選效果：'),
+    ...node.variantEffects.flatMap(effect => [localizeText(effect.name, locale), ...uniqueLines(effect)]),
+  ];
+}
+
 const TimelessFinder = lazyWithRetry(() => import('./poe1/TimelessJewelFinderModal').then(module => ({ default: module.TimelessJewelFinderModal })));
 const Poe2Workshop = lazyWithRetry(() => import('./poe2/Poe2JewelWorkshopModal').then(module => ({ default: module.Poe2JewelWorkshopModal })));
 const EndgameJewelBuilder = lazyWithRetry(() => import('./EndgameJewelBuilderModal').then(module => ({ default: module.EndgameJewelBuilderModal })));
@@ -551,19 +581,15 @@ export function PassiveTreeCanvas() {
     () => (build.game === 'poe1' ? normalizeAscendancyTreeKey(build.secondaryAscendancyId) : ''),
     [build.game, build.secondaryAscendancyId],
   );
-  const warbandParent = build.game === 'poe2' && ascTreeKey === 'master at arms' ? tree.nodes[635] : undefined;
-  const pathfinderParents = build.game === 'poe2' && ascTreeKey === 'pathfinder'
-    ? [tree.nodes[16433], tree.nodes[57141]].filter((node): node is PassiveNode => Boolean(node?.variantEffects?.length))
-    : [];
-  const warbandControls = warbandParent?.variantEffects ? <WarbandChoiceSelector
-    parent={warbandParent} locale={locale} allocated={build.tree.allocatedNodeIds.includes(warbandParent.id)}
-    value={build.tree.masteryEffects[warbandParent.id]}
-    onAllocate={() => togglePassiveNode(warbandParent.id)}
-    onChange={value => transformBuild(current => selectWarbandChoice(current, tree, warbandParent.id, value))}
-  /> : pathfinderParents.length ? <div className="flex max-w-full flex-wrap gap-1">
-    {pathfinderParents.map(parent => <PathfinderChoiceSelector key={parent.id}
+  const choiceParents = useMemo(
+    () => build.game === 'poe2' ? getPoe2AscendancyChoiceParents(tree, build.ascendancyId) : [],
+    [build.game, build.ascendancyId, tree],
+  );
+  const warbandParent = choiceParents.find(node => node.id === 635);
+  const warbandControls = choiceParents.length ? <div className="flex min-w-0 max-w-full flex-wrap gap-1">
+    {choiceParents.map(parent => <AscendancyChoiceSelector key={parent.id}
       parent={parent} locale={locale} allocated={build.tree.allocatedNodeIds.includes(parent.id)}
-      value={build.tree.masteryEffects[parent.id]}
+      value={getSelectedPassiveVariantEffect(parent, build.tree.masteryEffects[parent.id])?.id.toString()}
       onAllocate={() => togglePassiveNode(parent.id)}
       onChange={value => transformBuild(current => selectWarbandChoice(current, tree, parent.id, value))}
     />)}
@@ -3360,45 +3386,10 @@ export function PassiveTreeCanvas() {
     return ann.stats.map((s) => localizeStatLine(s, locale));
   };
 
-  const formatLocalizedStatLines = (stats: string[], statsZh?: string[], statsZhTw?: string[]): string[] => {
-    if (locale === 'zh-TW') {
-      if (statsZhTw && statsZhTw.length > 0) {
-        return statsZhTw.map((s, i) =>
-          /[\u4e00-\u9fff]/.test(s) ? s : localizeStatLine(stats[i] ?? s, locale),
-        );
-      }
-      if (statsZh && statsZh.length > 0) {
-        return statsZh.map((s) =>
-          /[\u4e00-\u9fff]/.test(s) ? toTraditionalZh(s) : localizeStatLine(s, locale),
-        );
-      }
-    }
-    if (locale === 'zh-CN' && statsZh && statsZh.length > 0) {
-      return statsZh.map((s) => (/[\u4e00-\u9fff]/.test(s) ? s : localizeStatLine(s, locale)));
-    }
-    return stats.map((s) => localizeStatLine(s, locale));
-  };
-
   const getDisplayStats = (node: PassiveNode): string[] => {
     const choice = effectiveAttributeChoice(node);
     if (choice) return formatPoe2ChosenAttributeDisplay(node, choice, locale).stats;
-    const baseLines = formatLocalizedStatLines(node.stats, node.statsZh, node.statsZhTw);
-    if (build.game === 'poe2' && node.variantEffects?.length) {
-      const selectedVariant = getSelectedPassiveVariantEffect(node, build.tree.masteryEffects?.[node.id]);
-      if (selectedVariant) {
-        const variantLines = formatLocalizedStatLines(
-          selectedVariant.stats,
-          selectedVariant.statsZh,
-          selectedVariant.statsZhTw,
-        );
-        return [...baseLines, ...variantLines.filter((line) => !baseLines.includes(line))];
-      }
-      if (baseLines.length === 0) {
-        const optionNames = node.variantEffects.map((effect) => localizeText(effect.name, locale)).join(' / ');
-        return [uiText(locale, `可选项：${optionNames}`, `Options: ${optionNames}`, `可選項：${optionNames}`)];
-      }
-    }
-    return baseLines;
+    return formatPassiveNodeDisplayStats(node, locale, build.game, build.tree.masteryEffects?.[node.id]);
   };
 
   const resolveEffectiveNodeDisplay = (node: PassiveNode) => {
@@ -5346,7 +5337,7 @@ export function PassiveTreeCanvas() {
               e.stopPropagation();
             }
           }}
-          className={`${tooltipOverflowing ? 'pointer-events-auto' : 'pointer-events-none'} hidden md:block absolute z-30 w-80 overflow-y-auto rounded-md border bg-[#0e111a]/95 shadow-2xl p-3 text-xs backdrop-blur-sm ${
+          className={`${tooltipOverflowing ? 'pointer-events-auto' : 'pointer-events-none'} hidden md:block absolute z-30 w-80 max-w-[calc(100%-1.5rem)] overflow-y-auto break-words [overflow-wrap:anywhere] whitespace-pre-line rounded-md border bg-[#0e111a]/95 shadow-2xl p-3 text-xs backdrop-blur-sm ${
             isTimelessReplace
               ? 'border-purple-400/60'
               : timelessAnn
@@ -5663,7 +5654,7 @@ export function PassiveTreeCanvas() {
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
-            <div className={`max-h-40 overflow-y-auto space-y-1 ${chosenAttr ? ATTRIBUTE_TEXT_CLASS[chosenAttr] : 'text-sky-200/95'}`}>
+            <div className={`max-h-40 overflow-y-auto break-words [overflow-wrap:anywhere] whitespace-pre-line space-y-1 ${chosenAttr ? ATTRIBUTE_TEXT_CLASS[chosenAttr] : 'text-sky-200/95'}`}>
               {timelessAnn && isTimelessReplace ? (
                 <div data-testid="mobile-timeless-tooltip-section" className="space-y-1.5">
                   <div className="space-y-0.5 text-purple-200 font-medium">

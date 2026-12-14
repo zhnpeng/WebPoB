@@ -1,0 +1,217 @@
+import { readFileSync } from 'node:fs';
+import type { ReactElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import type { Locale, PassiveNode, PassiveTreeData } from '@webpob/core';
+import { calculateBuild, runCalcSetup } from '@webpob/calc';
+import { createEmptyBuild, hydrateCompactTree, registerTreeData, type CompactTreePayload } from '@webpob/data';
+import { localizeStatLine, localizeText } from '@webpob/i18n';
+import { formatPassiveNodeDisplayStats } from '../../components/PassiveTreeCanvas';
+import { AscendancyChoiceSelector, getPoe2AscendancyChoiceParents } from '../../components/poe2/WarbandChoiceSelector';
+import { buildPassiveSearchIndex, filterPassiveSearchIndex } from '../passiveTreeSearch';
+import { selectWarbandChoice } from './warbandChoices';
+
+vi.mock('react', async original => ({ ...await original<typeof import('react')>(), useId: () => 'choice-test' }));
+
+const literalQuery = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const locales: Locale[] = ['en', 'zh-CN', 'zh-TW'];
+const shippedTree = hydrateCompactTree(JSON.parse(readFileSync(
+  new URL('../../../public/data/poe2-tree-1_0.json', import.meta.url), 'utf8',
+)) as CompactTreePayload);
+
+// Synthetic choices keep this UI regression independent of the production data rollout.
+const crusade: PassiveNode = {
+  ...shippedTree.nodes[52121]!,
+  name: { en: 'Lead the Crusade', zh: '统御圣战', zhTw: '引領聖戰' },
+  stats: ['Skills which require Glory generate 3 Glory every 2 seconds'],
+  statsZh: ['需要荣耀的技能每 2 秒再生 3 点荣耀'],
+  statsZhTw: ['需要榮耀的技能每 2 秒再生 3 點榮耀'],
+  variantEffects: [
+    {
+      id: 48839,
+      name: { en: 'Crusade of Justice', zh: '正义圣战', zhTw: '正義聖戰' },
+      stats: ['Skills which require Glory generate 3 Glory every 2 seconds', 'Grants Skill: [CrusadeOfJustice|Crusade of Justice]'],
+      statsZh: ['需要荣耀的技能每 2 秒再生 3 点荣耀', '获得技能：[CrusadeOfJustice|正义圣战]'],
+      statsZhTw: ['需要榮耀的技能每 2 秒再生 3 點榮耀', '獲得技能：[CrusadeOfJustice|正義聖戰]'],
+    },
+    {
+      id: 996,
+      name: { en: 'Crusade of Faith', zh: '信仰圣战', zhTw: '信仰聖戰' },
+      stats: ['Skills which require Glory generate 3 Glory every 2 seconds', 'Grants Skill: [CrusadeOfFaith|Crusade of Faith]'],
+      statsZh: ['需要荣耀的技能每 2 秒再生 3 点荣耀', '获得技能：[CrusadeOfFaith|信仰圣战]'],
+      statsZhTw: ['需要榮耀的技能每 2 秒再生 3 點榮耀', '獲得技能：[CrusadeOfFaith|信仰聖戰]'],
+    },
+  ],
+};
+const choiceNodes = [shippedTree.nodes[635]!, shippedTree.nodes[16433]!, shippedTree.nodes[57141]!, crusade];
+const header = { en: 'Available options:', 'zh-CN': '可选效果：', 'zh-TW': '可選效果：' };
+const lines = (node: Pick<PassiveNode, 'stats' | 'statsZh' | 'statsZhTw'>, locale: Locale) => {
+  const stats = locale === 'en' ? node.stats
+    : locale === 'zh-TW' ? node.statsZhTw ?? node.statsZh ?? node.stats : node.statsZh ?? node.stats;
+  return stats.flatMap(line => localizeStatLine(line, locale).split('\n'));
+};
+
+describe('PoE 2 ascendancy choice descriptions (#2793)', () => {
+  it.each(locales)('previews all options after base stats, including nonempty-base nodes, in %s', locale => {
+    for (const node of choiceNodes) {
+      const before = JSON.stringify(node);
+      const display = formatPassiveNodeDisplayStats(node, locale, 'poe2');
+      const base = lines(node, locale);
+      const expected = [...base, header[locale]];
+      for (const effect of node.variantEffects!) {
+        expected.push(localizeText(effect.name, locale), ...[...new Set(lines(effect, locale))].filter(line => !base.includes(line)));
+      }
+      expect(display, node.name.en).toEqual(expected);
+      for (const line of base) expect(display.filter(stat => stat === line)).toHaveLength(1);
+      expect(display.join('\n')).not.toMatch(/\[[^\]]*\|[^\]]*\]/);
+      if (locale !== 'en') expect(display.join('\n')).not.toMatch(/[A-Za-z]{3,}/);
+      expect(JSON.stringify(node)).toBe(before);
+    }
+  });
+
+  it.each(locales)('shows selected stats and hides all sibling previews in %s', locale => {
+    for (const node of choiceNodes) {
+      for (const selected of node.variantEffects!) {
+        const display = formatPassiveNodeDisplayStats(node, locale, 'poe2', String(selected.id));
+        const base = lines(node, locale);
+        expect(display).toEqual([...base, ...[...new Set(lines(selected, locale))].filter(line => !base.includes(line))]);
+        expect(display).not.toContain(header[locale]);
+        for (const sibling of node.variantEffects!.filter(effect => effect !== selected)) {
+          expect(display).not.toContain(localizeText(sibling.name, locale));
+          for (const line of lines(sibling, locale)) {
+            if (!base.includes(line) && !lines(selected, locale).includes(line)) expect(display).not.toContain(line);
+          }
+        }
+        expect(display.join('\n')).not.toMatch(/\[[^\]]*\|[^\]]*\]/);
+      }
+    }
+  });
+
+  it('keeps PoE 1 display limited to base stats and treats empty choices as unselected', () => {
+    expect(formatPassiveNodeDisplayStats(crusade, 'en', 'poe1')).toEqual(crusade.stats);
+    expect(formatPassiveNodeDisplayStats(crusade, 'en', 'poe2', '')).toContain(header.en);
+    expect(formatPassiveNodeDisplayStats(crusade, 'en', 'poe2', 'invalid')).toContain(header.en);
+  });
+
+  it.each(locales)('indexes synthetic Lead the Crusade choices in %s and narrows after selection', locale => {
+    const index = buildPassiveSearchIndex([crusade], locale);
+    for (const selected of crusade.variantEffects!) {
+      for (const term of [selected.name.en, selected.name.zh, selected.name.zhTw!,
+        ...selected.stats, ...selected.statsZh!, ...selected.statsZhTw!]) {
+        for (const query of [term, localizeStatLine(term, 'en')]) {
+          expect(filterPassiveSearchIndex(index, literalQuery(query)).map(node => node.id), query).toEqual([52121]);
+        }
+      }
+      const narrowed = buildPassiveSearchIndex([crusade], locale, { masteryEffects: { 52121: String(selected.id) } });
+      expect(filterPassiveSearchIndex(narrowed, literalQuery(selected.name.en))).toEqual([crusade]);
+      for (const sibling of crusade.variantEffects!.filter(effect => effect !== selected)) {
+        for (const name of [sibling.name.en, sibling.name.zh, sibling.name.zhTw!]) {
+          expect(filterPassiveSearchIndex(narrowed, literalQuery(name))).toEqual([]);
+        }
+        for (const stat of [sibling.stats[1]!, sibling.statsZh![1]!, sibling.statsZhTw![1]!]) {
+          for (const query of [stat, localizeStatLine(stat, 'en')]) {
+            expect(filterPassiveSearchIndex(narrowed, literalQuery(query))).toEqual([]);
+          }
+        }
+      }
+    }
+  });
+});
+
+type Element = ReactElement<Record<string, any>>;
+function findElement(value: unknown, tag: string): Element | undefined {
+  if (Array.isArray(value)) return value.map(child => findElement(child, tag)).find(Boolean);
+  if (!value || typeof value !== 'object' || !('props' in value)) return;
+  const element = value as Element;
+  return element.type === tag ? element : findElement(element.props.children, tag);
+}
+
+describe('data-driven ascendancy choice selector', () => {
+  const tree = { ...shippedTree, nodes: { ...shippedTree.nodes, 52121: crusade } };
+
+  it('discovers every variant parent for its ascendancy, including future node IDs', () => {
+    const future = { ...crusade, id: 999999 };
+    const futureTree = { ...tree, nodes: { ...tree.nodes, [future.id]: future } };
+    expect(getPoe2AscendancyChoiceParents(futureTree, 'Knight').map(node => node.id)).toEqual([52121, 999999]);
+    expect(getPoe2AscendancyChoiceParents(tree, 'Master at Arms').map(node => node.id)).toContain(635);
+    expect(getPoe2AscendancyChoiceParents(tree, 'Pathfinder').map(node => node.id)).toEqual([16433, 57141]);
+    expect(getPoe2AscendancyChoiceParents(tree, undefined)).toEqual([]);
+    expect(getPoe2AscendancyChoiceParents(tree, 'Warrior')).toEqual([]);
+  });
+
+  it.each(locales)('allocates, selects, switches and clears Knight choices in %s', locale => {
+    let build = createEmptyBuild('poe2');
+    build.classId = 'Duelist';
+    build.ascendancyId = 'Knight';
+    build.tree = { ...build.tree, treeVersion: tree.version, allocatedNodeIds: [], masteryEffects: {} };
+    const render = () => AscendancyChoiceSelector({
+      parent: crusade, locale, allocated: build.tree.allocatedNodeIds.includes(crusade.id),
+      value: build.tree.masteryEffects[crusade.id],
+      onAllocate: () => { build = { ...build, tree: { ...build.tree, allocatedNodeIds: [crusade.id] } }; },
+      onChange: value => { build = selectWarbandChoice(build, tree, crusade.id, value); },
+    });
+    expect(findElement(render(), 'select')!.props.disabled).toBe(true);
+    findElement(render(), 'button')!.props.onClick();
+    expect(findElement(render(), 'select')!.props.disabled).toBe(false);
+    const html = renderToStaticMarkup(render());
+    expect(html).toContain(localizeText(crusade.name, locale));
+    for (const effect of crusade.variantEffects!) expect(html).toContain(localizeText(effect.name, locale));
+    if (locale !== 'en') expect(html.replace(/<[^>]+>/g, '')).not.toMatch(/[A-Za-z]{3,}|\[[^\]]*\|/);
+    for (const effect of crusade.variantEffects!) {
+      findElement(render(), 'select')!.props.onChange({ target: { value: String(effect.id) } });
+      expect(build.tree.masteryEffects[crusade.id]).toBe(String(effect.id));
+      expect(findElement(render(), 'select')!.props.value).toBe(String(effect.id));
+      expect(build.tree.allocatedNodeIds).toEqual([crusade.id]);
+    }
+    findElement(render(), 'select')!.props.onChange({ target: { value: '' } });
+    expect(build.tree.masteryEffects).toEqual({});
+    expect(findElement(render(), 'select')!.props.value).toBe('');
+  });
+});
+
+describe('choice previews remain isolated from calculation', () => {
+  it('collects only explicitly selected variant stats in runCalcSetup and calculateBuild', () => {
+    const parent: PassiveNode = {
+      ...crusade, adjacent: [2], stats: ['+10 to maximum Life'], statsZh: undefined, statsZhTw: undefined,
+      variantEffects: crusade.variantEffects!.map((effect, index) => ({
+        ...effect, stats: ['+10 to maximum Life', `+${(index + 1) * 100} to maximum Life`],
+        statsZh: undefined, statsZhTw: undefined,
+      })),
+    };
+    const root: PassiveNode = { id: 1, name: { en: 'Duelist', zh: '决斗者' }, kind: 'start', x: 0, y: 0, stats: [], adjacent: [2] };
+    const ascRoot: PassiveNode = { ...root, id: 2, ascendancyId: 'Knight', adjacent: [1, parent.id] };
+    const tree: PassiveTreeData = {
+      game: 'poe2', version: 'choice_preview_regression', classStartNodeIds: { Duelist: 1 },
+      nodes: { 1: root, 2: ascRoot, [parent.id]: parent },
+    };
+    registerTreeData(tree);
+    const build = createEmptyBuild('poe2');
+    build.classId = 'Duelist'; build.ascendancyId = 'Knight';
+    build.items = {}; build.equipped = {}; build.skills = [];
+    build.tree = { ...build.tree, treeVersion: tree.version, allocatedNodeIds: [1, 2, parent.id], masteryEffects: {} };
+    const before = JSON.stringify(parent);
+    const baseline = calculateBuild(build).defence.life;
+    const baselineDb = runCalcSetup(build).db.sum('BASE', 'Life');
+    for (const locale of locales) {
+      formatPassiveNodeDisplayStats(parent, locale, 'poe2');
+      buildPassiveSearchIndex([parent], locale);
+    }
+    expect(JSON.stringify(parent)).toBe(before);
+    expect(calculateBuild(build).defence.life).toBe(baseline);
+    expect(runCalcSetup(build).db.sum('BASE', 'Life')).toBe(baselineDb);
+    // Prove the baseline is identical to a tree with no candidate effects at all.
+    registerTreeData({ ...tree, nodes: { ...tree.nodes, [parent.id]: { ...parent, variantEffects: undefined } } });
+    expect(calculateBuild(build).defence.life).toBe(baseline);
+    expect(runCalcSetup(build).db.sum('BASE', 'Life')).toBe(baselineDb);
+    registerTreeData(tree);
+    for (const [index, effect] of parent.variantEffects!.entries()) {
+      const selected = { ...build, tree: { ...build.tree, masteryEffects: { [parent.id]: String(effect.id) } } };
+      expect(runCalcSetup(selected).db.sum('BASE', 'Life') - baselineDb).toBe((index + 1) * 100);
+      expect(calculateBuild(selected).defence.life).toBeGreaterThan(baseline);
+      const control = { ...build, config: { ...build.config, customMods: `+${(index + 1) * 100} to maximum Life` } };
+      expect(calculateBuild(selected).defence.life).toBe(calculateBuild(control).defence.life);
+    }
+    expect(calculateBuild(build).defence.life).toBe(baseline);
+  });
+});
