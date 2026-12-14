@@ -5087,8 +5087,8 @@ async function verifyIssue21TreeCanvasLayout(port, viewport) {
       };
       evidence.narrow768OpenDrawer = await verifyOpenKeystonesAt768('ordinary');
 
-      // Switch to PoE 2 1.0 Duelist / Master at Arms so the Warband strip is rendered inside the compact overlay,
-      // then verify a full-height Keystones drawer clears BOTH the taller Warband overlay AND the bottom spec bar at 768x860.
+      // Switch to PoE 2 1.0 Duelist / Master at Arms: multi-choice ascendancy options are now picked in-place on
+      // the node itself (no top-left toolbar strip), and the Keystones drawer must clear overlay/camera/spec bar at 768x860.
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: false });
       await waitForBrowser(cdp, `innerWidth === ${viewport.width}`, 'Desktop before selecting Master at Arms');
       await click('topbar-class-select', 'Open class selector for Master at Arms');
@@ -5098,10 +5098,10 @@ async function verifyIssue21TreeCanvasLayout(port, viewport) {
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 768, height: 860, deviceScaleFactor: 1, mobile: false });
       await waitForBrowser(
         cdp,
-        `innerWidth === 768 && Boolean(document.querySelector('[data-testid="mobile-tree-top-overlay"] [data-testid="poe2-warband-choice"]'))`,
-        'Master at Arms Warband controls rendered in compact overlay at 768x860',
+        `innerWidth === 768 && !document.querySelector('[data-testid="poe2-warband-choice"]')`,
+        'Master at Arms uses in-place node picker without toolbar strip at 768x860',
       );
-      evidence.narrow768WarbandOpenDrawer = await verifyOpenKeystonesAt768('warband');
+      evidence.narrow768WarbandOpenDrawer = await verifyOpenKeystonesAt768('master-at-arms');
 
       // Breakpoint-crossing Focus Mode touch exit: enter Focus at desktop, resize below md (390x844),
       // exit via visible touch button, and confirm header/nav restore cleanly.

@@ -173,17 +173,19 @@ describe('passive tree toolbar structure and interactions', () => {
     expect(byId(view, 'mobile-tree-search-regex-fallback')).toBeDefined();
   });
 
-  it('keeps contextual Warband controls visible outside the desktop row and bloodline in mobile tools', () => {
+  it('renders multi-choice ascendancy pickers in-place without cluttering desktop or mobile top bars', () => {
     const source = fs.readFileSync(new URL('../components/PassiveTreeCanvas.tsx', import.meta.url), 'utf8');
     const desktop = source.slice(source.indexOf('{/* Desktop Top Overlay Controls'), source.indexOf('data-testid="tree-camera-controls"'));
     expect(desktop).toContain('hidden xl:flex absolute top-2.5');
-    expect(desktop).toContain('hidden xl:block absolute top-14 left-2.5');
-    expect(desktop.indexOf('{warbandControls &&')).toBeGreaterThan(desktop.indexOf('data-testid="tree-exit-focus-btn"'));
+    expect(desktop).not.toContain('hidden xl:block absolute top-14 left-2.5');
+    expect(desktop).not.toContain('{warbandControls &&');
     const mobile = source.slice(source.indexOf('{/* Mobile & Compact Tablet Top Overlay'), source.indexOf('{/* Desktop Top Overlay Controls'));
     expect(mobile).toContain('flex xl:hidden flex-col');
-    expect(mobile.indexOf('{warbandControls &&')).toBeLessThan(mobile.indexOf('{mobileToolsOpen &&'));
+    expect(mobile).not.toContain('{warbandControls &&');
     expect(mobile.indexOf('data-testid="mobile-focus-bloodline-btn"')).toBeGreaterThan(mobile.indexOf('{mobileToolsOpen &&'));
     expect(mobile).toContain('{craftTools()}');
+    expect(source).toContain('<AscendancyChoicePopover');
+    expect(source).toContain('<MobileAscendancyChoiceList');
   });
 
   it.each<Locale>(['en', 'zh-CN', 'zh-TW'])('renders localized focus and camera controls in %s (including compact touch exit)', locale => {

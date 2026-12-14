@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.9.21",
+    "date": "2026-12-14",
+    "notes": {
+      "zh-CN": [
+        "优化 PoE 2 多选升华天赋交互体验：支持像游戏内一样直接在天赋节点处原地选择升华效果（覆盖「成长岁月」「防御流派」「战争之课」「寻路者」等全部 15 个多选升华节点）——桌面端点击节点即可在节点旁弹出选项浮层，移动端点击节点即可在底部详情卡片中直接点选，支持一键清除已选效果、面板内取消分配与 Ctrl/⌘ + 点击快速取消分配，同时移除左上角冗余的下拉选择栏，让天赋树画布更清爽。"
+      ],
+      "zh-TW": [
+        "最佳化 PoE 2 多選昇華天賦互動體驗：支援如同遊戲內直接在天賦節點處原地選擇昇華效果（涵蓋「年少歷練」「防禦招式」「戰爭教誨」「道路探求者」等全部 15 個多選昇華節點）——桌面端點擊節點即可於節點旁彈出選項浮層，行動端點擊節點即可於底部詳情卡片中直接點選，支援一鍵清除已選效果、面板內取消配置與 Ctrl/⌘ + 點擊快速取消配置，同時移除左上角多餘的下拉選單列，讓天賦樹畫布更清爽。"
+      ],
+      "en": [
+        "Improved PoE 2 multi-choice ascendancy node interaction to match in-game selection: click any of the 15 multi-choice ascendancy nodes (including Formative Years, Defensive Styles, Lessons in War, and Path Seeker) directly on the passive tree to open an anchored in-place option picker beside the node on desktop or inline inside the bottom detail card on mobile, with one-click option clearing, unallocation, and Ctrl/⌘ + Click quick unallocate, while removing the top-left toolbar dropdown strip for a cleaner canvas."
+      ]
+    }
+  },
+  {
     "version": "0.9.20",
     "date": "2026-12-14",
     "notes": {
