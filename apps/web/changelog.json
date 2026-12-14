@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.9.17",
+    "date": "2026-12-14",
+    "notes": {
+      "zh-CN": [
+        "修复 PoE 2 1.0 天赋树中「无根之源（从无到有）」与所有珠宝范围圈半径偏大的问题：按 PoE 2 1.0 天赋树间距系数（0.84）同步校准画布范围圈渲染、跨连线节点判定与词缀覆盖计算（涵盖常规/失落珠宝小/中/大/极大范围、「抗衡黑暗」、「可控变形」8 档圆环、「英雄的悲歌 / 不朽之恨」以及神谕者「交织现实」），同时完整保留 0.5 历史构筑范围与 PoE 1 珠宝半径不受影响。"
+      ],
+      "zh-TW": [
+        "修復 PoE 2 1.0 天賦樹中「無根之源（無中生有）」與所有珠寶範圍圈半徑偏大的問題：依 PoE 2 1.0 天賦樹間距係數（0.84）同步校準畫布範圍圈顯示、跨連線節點判定與詞綴覆蓋計算（涵蓋常規／時迭珠寶小／中／大／極大範圍、「力抗黑暗」、「可控變形」8 檔圓環、「英雄悲劇／不朽恨意」以及神諭者「交織現實」），同時完整保留 0.5 歷史流派範圍與 PoE 1 珠寶半徑不受影響。"
+      ],
+      "en": [
+        "Fixed PoE 2 1.0 passive tree jewel radius scaling for From Nothing and all radius jewels: aligned canvas ring rendering, disconnected node jump allocation, and modifier radius calculations with the PoE 2 1.0 tree distance multiplier (0.84) across Small/Medium/Large/Very Large discs, Time-Lost jewels (including Baryanic Leylines), Against the Darkness, all 8 Controlled Metamorphosis rings, Heroic Tragedy / Undying Hate, and Oracle's Entwined Realities, while preserving historical 0.5 builds and PoE 1 radii."
+      ]
+    }
+  },
+  {
     "version": "0.9.16",
     "date": "2026-12-13",
     "notes": {
