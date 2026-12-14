@@ -5,15 +5,18 @@
     "notes": {
       "zh-CN": [
         "大幅扩充 PoE 2 1.0 稀有物品查市集词缀库与多来源精确识别：补齐全部 960 条项链涂油附魔选项（如「帝金项链」上的「配置 巨剑」自动以选项后缀精准匹配，不再附加无效数值下限）、213 组「失落的宝钻」等失落珠宝范围词缀及 265 条新增 1.0 词缀；支持完整保留并区分附魔、亵渎、工艺与分裂词缀来源，并在国际服与腾讯服市集查询及剪贴板／PoB 代码导入导出中保持一致。",
-        "完善 PoE 2 1.0 辅助宝石「钙质碎片」的爆炸范围基础半径（2.0 米）与范围增幅计算，同步简繁体失落珠宝范围词缀及「亵渎」后缀的中文化识别，并优化稀有物品市集弹窗中的附魔／亵渎／分裂标签与选项精准匹配展示。"
+        "完善 PoE 2 1.0 辅助宝石「钙质碎片」的爆炸范围基础半径（2.0 米）与范围增幅计算，同步简繁体失落珠宝范围词缀及「亵渎」后缀的中文化识别，并优化稀有物品市集弹窗中的附魔／亵渎／分裂标签与选项精准匹配展示。",
+        "补齐 PoE 2 1.0 全部 10 个缺失的多选升华节点共 32 个简繁英三语选项（含武器大师「成长岁月」下的「乌旗守卫训练」「巨坑斗士」「贫民窟狡诈」与「防御流派」等），优化同名升华选项（如「目标：卡迪甘的锻炉」）的技能名区分与共享词缀去重展示，并补全「克制」盛怒效果总降 30% 及夏乌拉追随者混沌冰冻／感电贡献计算。"
       ],
       "zh-TW": [
         "大幅擴充 PoE 2 1.0 稀有物品查市集詞綴庫與多來源精確辨識：補齊全部 960 條護身符塗油附魔選項（如「帝金護身符」上的「配置 巨劍」自動以選項後綴精準匹配，不再附加無效數值下限）、213 組「失落的寶鑽」等失落珠寶範圍詞綴及 265 條新增 1.0 詞綴；支援完整保留並區分附魔、褻瀆、工藝與分裂詞綴來源，並於國際服與騰訊服市集查詢及剪貼簿／PoB 程式碼匯入匯出中保持一致。",
-        "完善 PoE 2 1.0 輔助寶石「骨片」的爆炸範圍基礎半徑（2.0 公尺）與範圍增幅計算，同步繁簡失落珠寶範圍詞綴及「褻瀆」後綴的在地化辨識，並最佳化稀有物品市集視窗中的附魔／褻瀆／分裂標籤與選項精準匹配顯示。"
+        "完善 PoE 2 1.0 輔助寶石「骨片」的爆炸範圍基礎半徑（2.0 公尺）與範圍增幅計算，同步繁簡失落珠寶範圍詞綴及「褻瀆」後綴的在地化辨識，並最佳化稀有物品市集視窗中的附魔／褻瀆／分裂標籤與選項精準匹配顯示。",
+        "補齊 PoE 2 1.0 全部 10 個缺失的多選昇華節點共 32 個繁簡英三語選項（含武器大師「年少歷練」下的「烏旗守衛訓練」「巨坑鬥士」「貧民窟狡詐」與「防禦招式」等），最佳化同名昇華選項（如「目標：卡迪甘的鍛爐」）的技能名區分與共享詞綴去重顯示，並補全「克制」盛怒效果減少 30% 及夏烏拉侍僧混沌冰凍／感電貢獻計算。"
       ],
       "en": [
         "Expanded PoE 2 1.0 rare-item trade affix search with full multi-origin support: added all 960 Amulet anoint options (e.g. 'Allocates Greatsword' on a Gold Amulet now emits an exact option-suffix filter without a numeric minimum), all 213 Time-Lost jewel radius stat templates (such as Time-Lost Diamond Dagger Damage and Skill Effect Duration), and 265 newly added 1.0 trade stat templates across Enchant, Desecrated, Crafted, Fractured, and Explicit origins on both International and Tencent CN trade realms, preserving provenance through clipboard paste and PoB XML round-trips.",
-        "Added PoE 2 1.0 Bone Shrapnel base explosion radius (2.0 m) for Area of Effect scaling, improved CN/TW Time-Lost radius and Desecrated tag normalization, and updated the Rare Item Trade modal with trilingual Enchant/Desecrated/Fractured badges and clean Exact option badges."
+        "Added PoE 2 1.0 Bone Shrapnel base explosion radius (2.0 m) for Area of Effect scaling, improved CN/TW Time-Lost radius and Desecrated tag normalization, and updated the Rare Item Trade modal with trilingual Enchant/Desecrated/Fractured badges and clean Exact option badges.",
+        "Populated all 32 missing trilingual options across 10 PoE 2 1.0 multi-choice ascendancy nodes (including Master at Arms 'Formative Years' — Blackguard Training, Pit Fighter, Slumborn Cunning — and 'Defensive Styles'), disambiguated same-name choices such as 'Target: Cadigan's Forge' by granted skill while deduplicating shared tooltip lines, and added calculation support for Restraint's 30% less effects of Rage and Acolyte of Chayula Chaos contribution to Freeze and Shock."
       ]
     }
   },
