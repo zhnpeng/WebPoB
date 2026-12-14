@@ -1832,8 +1832,15 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
   { zhPattern: /^在场范围降低 (\d+)%$/, toEn: (_, n) => `${n}% reduced Presence Area of Effect` },
   { zhPattern: /^\+(\d+) (智慧|力量|敏捷)需求$/, toEn: (_, n, t) => `+${n} ${ZH_ATTR_TO_EN[t]} Requirement` },
   { zhPattern: /^获得相当于能量护盾上限 (\d+)% 的晕眩阈值$/, toEn: (_, n) => `Gain Stun Threshold equal to ${n}% of maximum Energy Shield` },
-  { zhPattern: /^每有一级玩家等级，\+(\d+) 闪避值$/, toEn: (_, n) => `+${n} to Evasion Rating per Level` },
-  { zhPattern: /^每有一级玩家等级，\+(\d+) 能量护盾上限$/, toEn: (_, n) => `+${n} to maximum Energy Shield per Level` },
+  {
+    zhPattern: /^每有\s*(\d+|一)\s*级(?:玩家)?等级[，,]?\s*\+(\d+)\s*(闪避值|能量护盾上限|符文结界上限)$/,
+    toEn: (_, step, n, stat) => {
+      const defence = stat === '闪避值' ? 'Evasion Rating'
+        : stat === '能量护盾上限' ? 'maximum Energy Shield' : 'maximum Runic Ward';
+      return `+${n} to ${defence} per ${step === '一' || Number(step) === 1 ? 'Level' : `${step} player levels`}`;
+    },
+  },
+  { zhPattern: /^(?:[没沒]有|无)能量护盾$/, toEn: () => 'Has no Energy Shield' },
   { zhPattern: /^攻击击中承受 (-\d+) 物理伤害$/, toEn: (_, n) => `${n} Physical Damage taken from Attack Hits` },
   { zhPattern: /^每个镶嵌的插槽使晕眩阈值 \+(\d+)$/, toEn: (_, n) => `+${n} to Stun Threshold per Socketed Item` },
   { zhPattern: /^被包围需要的敌人减少 (\d+) 名$/, toEn: (_, n) => `Require ${n} fewer enemies to be Surrounded` },
@@ -3244,6 +3251,14 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
 ];
 
 const EN_TO_ZH_RULES: EnToZhRule[] = [
+  {
+    enPattern: /^(?:Has )?\+(\d+) to (Evasion Rating|maximum Energy Shield|maximum Runic Ward) per (?:(\d+) )?player levels?$/i,
+    toZh: (_, n, stat, step) => {
+      const defence = stat.toLowerCase() === 'evasion rating' ? '闪避值'
+        : stat.toLowerCase() === 'maximum energy shield' ? '能量护盾上限' : '符文结界上限';
+      return `每有${!step || Number(step) === 1 ? '一级' : ` ${step} 级`}玩家等级，+${n} ${defence}`;
+    },
+  },
   { enPattern: /^\+(\d+) to maximum Life$/i, toZh: (_, v) => `最大生命 +${v}` },
   { enPattern: /^\+(\d+) to maximum Mana$/i, toZh: (_, v) => `最大魔力 +${v}` },
   { enPattern: /^\+(\d+) to maximum Energy Shield$/i, toZh: (_, v) => `最大能量护盾 +${v}` },
@@ -3909,10 +3924,11 @@ export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 
     if (allElements) {
       return ['Fire', 'Cold', 'Lightning'].map(type => `${tags}Gain ${allElements[1]}% of Damage as Extra ${type} Damage`).join('\n');
     }
-    const localDefence = options?.item && critical.match(/^(?:Has )?\+([\d.]+) to (Evasion Rating|(?:maximum )?Energy Shield|Armour|Runic Ward) per (?:player )?Level$/i);
+    const localDefence = options?.item && critical.match(/^(?:Has )?\+([\d.]+) to (Evasion Rating|(?:maximum )?Energy Shield|Armour|(?:maximum )?Runic Ward) per (?:(\d+) player levels|(?:player )?level)$/i);
     if (localDefence) {
       const defence = /energy shield/i.test(localDefence[2]!) ? 'maximum Energy Shield' : localDefence[2];
-      return `${/\{unscalable\}/i.test(tags) ? tags : '{unscalable}' + tags}Has +${localDefence[1]} to ${defence} per player level`;
+      const interval = localDefence[3] ? `${localDefence[3]} player levels` : 'player level';
+      return `${/\{unscalable\}/i.test(tags) ? tags : '{unscalable}' + tags}Has +${localDefence[1]} to ${defence} per ${interval}`;
     }
     return tags + critical
     .replace(/^Reflects your other Ring$/i, 'Reflects opposite Ring')
@@ -5294,6 +5310,9 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
   const bondedMatch = trimmed.match(/^Bonded:\s*(.+)$/i);
   const body = bondedMatch ? bondedMatch[1]!.trim() : trimmed;
   const prefix = bondedMatch ? (locale === 'zh-TW' ? '羈絆：' : '羁绊：') : '';
+  if (/^Has no Energy Shield$/i.test(body)) {
+    return prefix + (locale === 'zh-TW' ? '沒有能量護盾' : '没有能量护盾');
+  }
   if (locale === 'zh-CN' && game === 'poe2') {
     const requiredClass = body.match(/^Requires Class (.+)$/i);
     const name = requiredClass?.[1] ?? body;
