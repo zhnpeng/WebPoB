@@ -185,6 +185,11 @@ function evalSingleConditionVar(varExpr: string, ctx?: ModEvalContext): boolean 
   if (varExpr === 'EnemyLightningExposure' && ctx.conditions.CanApplyLightningExposure === false) {
     return false;
   }
+  // An explicit rare/unique count is authoritative, even if a generic nearby
+  // enemy condition was set earlier. In particular, preserve an explicit zero.
+  if (varExpr === 'AtMostOneNearbyRareOrUniqueEnemy' && ctx.multipliers.NearbyRareOrUniqueEnemies !== undefined) {
+    return ctx.multipliers.NearbyRareOrUniqueEnemies <= 1;
+  }
   if (ctx.conditions[varExpr]) return true;
   if (varExpr.startsWith('MultiplierThreshold:')) {
     const parts = varExpr.split(':');
