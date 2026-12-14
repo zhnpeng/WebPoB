@@ -143,6 +143,9 @@ export interface SpeedBreakdownMeta {
   castOverrideLocalWeaponSpeedInc?: number;
   /** Flat base attack/cast time modifier (`BASE` `Speed`, seconds). */
   flatBaseSpeedTime: number;
+  /** Skill base attack time, before and after the skill's base attack speed multiplier (seconds). */
+  rawAdditionalAttackTimeSec?: number;
+  additionalAttackTimeSec?: number;
   /** Effective base rate (`1 / baseTimeSec`) AFTER `skillAttackSpeedMultiplier` & flat base time, BEFORE INC/MORE/ActionSpeed. */
   effectiveBaseSpeed: number;
   /** Stat names queried for INC/MORE speed. */
@@ -252,6 +255,10 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     effectiveSkillTypeSet.has('mine') ||
     effectiveSkillTypeSet.has('remotemined') ||
     activeDef.tags.some((t) => t.toLowerCase() === 'mine');
+  const rawAdditionalAttackTime = isAttack
+    ? Number(activeSkillData?.additionalAttackTime ?? activeDef.skillData?.additionalAttackTime ?? 0)
+    : 0;
+  const hasAdditionalAttackTime = rawAdditionalAttackTime > 0 && !activeSkillData?.castTimeOverridesAttackTime;
   // PoE 2 Unarmed / Concoction base attack rate is 1.65 (Data/Misc.lua; Concoctions apply -15% -> 1.4025)
   const weaponBaseAps =
     isNonWeaponAttack ? 1 / Math.max(0.001, activeDef.castTime ?? 1)
@@ -262,8 +269,9 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
       : build.game === 'poe1' && isDualWield && offWeaponStats && skillDb.flag('UseOffhandAttackSpeed', flags, kwFlags)
         ? offWeaponStats.attacksPerSecond
       : isDualWield && mainWeaponStats && offWeaponStats
-        // PoE 2 1.0 averages weapon APS for simultaneous hits; alternating uses attack times.
-        ? build.game === 'poe2' && activeSkillData?.doubleHitsWhenDualWielding
+        // Added base time is applied per hand before upstream's harmonic speed combination,
+        // for both alternating and double hits. Preserve legacy cadence without added time.
+        ? build.game === 'poe2' && activeSkillData?.doubleHitsWhenDualWielding && !hasAdditionalAttackTime
           ? (mainWeaponStats.attacksPerSecond + offWeaponStats.attacksPerSecond) / 2
           : 2 / (1 / Math.max(0.1, mainWeaponStats.attacksPerSecond) + 1 / Math.max(0.1, offWeaponStats.attacksPerSecond))
         : (weaponStats?.attacksPerSecond ?? (build.game === 'poe2' ? 1.65 : 1.2));
@@ -273,15 +281,25 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     ((build.game !== 'poe2' || isShieldOffHandAttack) && typeof rawFixedAttackTime === 'number' && rawFixedAttackTime > 0
       ? rawFixedAttackTime
       : undefined);
+  const isDualWieldMaceStrike = build.game === 'poe2' && activeDef.id === 'poe2_playerdefault1hmace' && isDualWield;
   const sdataAtkSpeedMult =
-    activeDef.attackSpeedMultiplier === undefined && typeof activeSkillData?.attackSpeedMultiplier === 'number'
+    (activeDef.attackSpeedMultiplier === undefined || (isDualWieldMaceStrike && activeDef.attackSpeedMultiplier === 1)) &&
+    typeof activeSkillData?.attackSpeedMultiplier === 'number'
       ? Math.max(0.05, 1 + activeSkillData.attackSpeedMultiplier / 100)
       : undefined;
-  const resolvedAtkSpeedMult =
+  const explicitAtkSpeedMult =
     (usePartOverride ? resolvedPartStats?.attackSpeedMultiplier : undefined) ??
+    (isDualWieldMaceStrike && activeDef.attackSpeedMultiplier === 1 ? sdataAtkSpeedMult : undefined) ??
     activeDef.attackSpeedMultiplier ??
-    sdataAtkSpeedMult ??
-    1;
+    sdataAtkSpeedMult;
+  // The compact loader supplies a neutral 1.0 even when the gem has no explicit ASM.
+  const resolvedAtkSpeedMult = isDualWieldMaceStrike &&
+    (explicitAtkSpeedMult === undefined || explicitAtkSpeedMult === 1) && activeSkillData?.attackSpeedMultiplier === undefined
+    ? 1.3
+    : explicitAtkSpeedMult ?? 1;
+  const additionalAttackTimeScaled = hasAdditionalAttackTime
+    ? rawAdditionalAttackTime / Math.max(0.05, resolvedAtkSpeedMult)
+    : 0;
   // PoE 2 Barrage Repeats buff (`CalcOffence.lua:1114-1127`)
   if (
     build.game === 'poe2' &&
@@ -470,12 +488,14 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
       rawBaseSpeed = 1 / rawCastTimeSec;
       castOverrideLocalWeaponSpeedInc = localWepSpdInc;
     } else if (skillFixedAttackTimeMs !== undefined) {
-      baseTimeSec = skillFixedAttackTimeMs / 1000 / Math.max(0.05, resolvedAtkSpeedMult) + flatBaseSpeedTime;
+      baseTimeSec = skillFixedAttackTimeMs / 1000 / Math.max(0.05, resolvedAtkSpeedMult) + additionalAttackTimeScaled + flatBaseSpeedTime;
       baseSpeedKind = 'fixed_attack';
       rawBaseSpeed = 1000 / skillFixedAttackTimeMs;
       appliedAtkSpeedMult = resolvedAtkSpeedMult;
     } else {
-      baseTimeSec = 1 / Math.max(0.05, weaponBaseAps * resolvedAtkSpeedMult) + flatBaseSpeedTime;
+      // (weapon attack time + additional attack time) / skill speed multiplier,
+      // then BASE Speed. INC/MORE Speed scales this entire base time below.
+      baseTimeSec = 1 / Math.max(0.05, weaponBaseAps * resolvedAtkSpeedMult) + additionalAttackTimeScaled + flatBaseSpeedTime;
       baseSpeedKind = isNonWeaponAttack
         ? 'non_weapon_attack'
         : (build.game === 'poe2' && isUnarmedConcoction) || (!weaponStats && !mainWeaponStats)
@@ -614,8 +634,8 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     if (mhDeltaInc !== 0 || ohDeltaInc !== 0) {
       const mhMult = Math.max(0.05, 1 + (speedInc + mhDeltaInc) / 100) * speedMore;
       const ohMult = Math.max(0.05, 1 + (speedInc + ohDeltaInc) / 100) * speedMore;
-      const mhBaseTime = 1 / Math.max(0.05, mainWeaponStats.attacksPerSecond * resolvedAtkSpeedMult) + flatBaseSpeedTime;
-      const ohBaseTime = 1 / Math.max(0.05, offWeaponStats.attacksPerSecond * resolvedAtkSpeedMult) + flatBaseSpeedTime;
+      const mhBaseTime = 1 / Math.max(0.05, mainWeaponStats.attacksPerSecond * resolvedAtkSpeedMult) + additionalAttackTimeScaled + flatBaseSpeedTime;
+      const ohBaseTime = 1 / Math.max(0.05, offWeaponStats.attacksPerSecond * resolvedAtkSpeedMult) + additionalAttackTimeScaled + flatBaseSpeedTime;
       totalUseTimeSec = (mhBaseTime / mhMult + ohBaseTime / ohMult) / 2 + extraTotalAttackTime;
       const diffIncSources = (
         handSources: Array<{ source: string; type: string; value: number | string }>,
@@ -1387,6 +1407,9 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     skillAttackSpeedMultiplier: hollowFormChannel ? 1 : appliedAtkSpeedMult,
     ...(castOverrideLocalWeaponSpeedInc !== 0 ? { castOverrideLocalWeaponSpeedInc } : {}),
     flatBaseSpeedTime: hollowFormChannel ? 0 : flatBaseSpeedTime,
+    ...(!hollowFormChannel && additionalAttackTimeScaled > 0 && baseSpeedKind !== 'mine' && baseSpeedKind !== 'trap'
+      ? { rawAdditionalAttackTimeSec: rawAdditionalAttackTime, additionalAttackTimeSec: additionalAttackTimeScaled }
+      : {}),
     effectiveBaseSpeed: hollowFormChannel ? 0.7 : effectiveBaseSpeed,
     speedStatNames,
     speedQueryFlags,

@@ -656,6 +656,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
         Math.abs(speedMeta.castOverrideLocalWeaponSpeedInc) >= 0.05,
     );
     const hasFlatBaseTime = Boolean(speedMeta && Math.abs(speedMeta.flatBaseSpeedTime) >= 0.001);
+    const hasAdditionalAttackTime = (speedMeta?.additionalAttackTimeSec ?? 0) > 0;
     const flatBaseSpeedSources = hasFlatBaseTime
       ? skillDb
           .calcStat('Speed', flags, kwFlags)
@@ -678,7 +679,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
         speedBaseSources.push({
           source: `Skill Base Attack Speed: ${speedMeta.activeSkillName}`,
           type: 'BASE',
-          value: `×${asmPct}% (→${round2(hasFlatBaseTime ? postAsmAps : effectiveBaseAps).toFixed(2)} /s)`,
+          value: `×${asmPct}% (→${round2(hasFlatBaseTime || hasAdditionalAttackTime ? postAsmAps : effectiveBaseAps).toFixed(2)} /s)`,
         });
       } else if (hasCastOverrideLocalSpd && speedMeta && baseKindInfo) {
         const locInc = speedMeta.castOverrideLocalWeaponSpeedInc!;
@@ -692,7 +693,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
           type: 'BASE',
           value: `${locInc >= 0 ? '+' : ''}${round1(locInc)}% (→${round2(effectiveBaseAps).toFixed(2)} /s)`,
         });
-      } else if (hasFlatBaseTime && speedMeta && baseKindInfo && speedMeta.rawBaseSpeed > 0) {
+      } else if ((hasFlatBaseTime || hasAdditionalAttackTime) && speedMeta && baseKindInfo && speedMeta.rawBaseSpeed > 0) {
         speedBaseSources.push({
           source: baseKindInfo.source,
           type: 'BASE',
@@ -703,6 +704,13 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
           source: baseKindInfo?.source ?? (isAttack ? 'Weapon / Skill Base APS' : 'Skill Base Cast Rate'),
           type: 'BASE',
           value: round2(effectiveBaseAps),
+        });
+      }
+      if (hasAdditionalAttackTime && speedMeta) {
+        speedBaseSources.push({
+          source: 'Added Base Time',
+          type: 'BASE',
+          value: `+${round2(speedMeta.additionalAttackTimeSec!)}s`,
         });
       }
       for (const fs of flatBaseSpeedSources) {
@@ -792,7 +800,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     if (speedMeta?.dualWieldPerHand && useRate > 0) {
       const hand = speedMeta.dualWieldPerHand;
       const attackTime = (aps: number, inc: number) =>
-        (1 / Math.max(0.05, aps * speedMeta.skillAttackSpeedMultiplier) + speedMeta.flatBaseSpeedTime) /
+        (1 / Math.max(0.05, aps * speedMeta.skillAttackSpeedMultiplier) + (speedMeta.additionalAttackTimeSec ?? 0) + speedMeta.flatBaseSpeedTime) /
         (Math.max(0.05, 1 + inc / 100) * reportedSpeedMore);
       const alternatingRate = 2 / (attackTime(hand.mhAps, hand.mhInc) + attackTime(hand.ohAps, hand.ohInc));
       timingSources.push({ source: 'Alternating Weapon Speed', type: 'MORE', value: round2((alternatingRate / useRate - 1) * 100) });
@@ -853,7 +861,16 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     const speedNoteEn: string[] = [];
     const speedNoteZh: string[] = [];
     const speedNoteZhTw: string[] = [];
-    if (hasSkillAsmFactor && speedMeta && baseKindInfo) {
+    if (hasAdditionalAttackTime && speedMeta && baseKindInfo) {
+      const rawTime = round2(speedMeta.rawAdditionalAttackTimeSec!);
+      const asm = round2(speedMeta.skillAttackSpeedMultiplier);
+      const rawAps = round2(speedMeta.rawBaseSpeed);
+      const flat = hasFlatBaseTime ? ` + ${round2(speedMeta.flatBaseSpeedTime)}` : '';
+      const formula = `1 / ((1 / ${rawAps} + ${rawTime}) / ${asm}${flat}) = ${round2(effectiveBaseAps)} /s`;
+      speedNoteEn.push(`Additional Base Attack Time +${rawTime}s; ${formula}; increased/more Attack Speed scales the entire base time`);
+      speedNoteZh.push(`额外基础攻击时间 +${rawTime}s；${formula}；攻击速度提高与总增作用于整个基础时间`);
+      speedNoteZhTw.push(`額外基礎攻擊時間 +${rawTime}s；${formula}；攻擊速度增加與更多作用於整個基礎時間`);
+    } else if (hasSkillAsmFactor && speedMeta && baseKindInfo) {
       const asmPct = Math.round(speedMeta.skillAttackSpeedMultiplier * 100);
       const rawStr = round2(speedMeta.rawBaseSpeed).toFixed(2);
       const effStr = round2(effectiveBaseAps).toFixed(2);
@@ -923,9 +940,9 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     }
     if (speedMeta && speedMeta.extraTotalTimeSec >= 0.005) {
       const extraStr = round2(speedMeta.extraTotalTimeSec);
-      speedNoteEn.push(`+${extraStr}s Added Base Time`);
-      speedNoteZh.push(`+${extraStr}s 额外基础时间`);
-      speedNoteZhTw.push(`+${extraStr}s 額外基礎時間`);
+      speedNoteEn.push(`+${extraStr}s Total ${isAttack ? 'Attack' : 'Cast'} Time (after speed scaling)`);
+      speedNoteZh.push(`+${extraStr}s 总${isAttack ? '攻击' : '施法'}时间（速度缩放后附加）`);
+      speedNoteZhTw.push(`+${extraStr}s 總${isAttack ? '攻擊' : '施放'}時間（速度縮放後附加）`);
     }
     if (speedMeta?.isCooldownCapped && speedMeta.effectiveCooldownSec !== undefined && speedMeta.cooldownCapRate !== undefined) {
       const cdStr = formatCooldownSec(speedMeta.effectiveCooldownSec);
