@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.17",
+      "tag": "v0.9.17",
+      "commit": "0992fbf",
+      "deploymentId": "461ccbae-5bdf-49f5-877d-3a5233f26ed9",
+      "previewUrl": "https://461ccbae.webpob.pages.dev",
+      "branch": "main",
+      "notes": "修复 PoE 2 1.0「无根之源（从无到有）」与所有珠宝范围圈半径偏大问题：按 1.0 天赋树距离系数（0.84）同步校准画布范围圈显示、跨连线节点判定与词缀覆盖计算，并完整保留 0.5 历史构筑与 PoE 1 半径不变。",
+      "status": "active",
+      "deployedAt": "2026-12-14T01:51:00.888Z"
+    },
+    {
       "version": "0.9.16",
       "tag": "v0.9.16",
       "commit": "002ceb8",
@@ -11,7 +22,7 @@
       "previewUrl": "https://46e9b126.webpob.pages.dev",
       "branch": "main",
       "notes": "PoE 2 1.0 传奇装备计算与词库修复（占星师、卫道之袍、灵魂甲胄、幻梦曲、黑焰、救赎、血棘、灭世、哨望、6 件魔符传奇、欧罗什的决心、渡鸦之群、浮华 13–127%、烈阳残片/无生之辱/夜临/法师之血可选变体），并精简左侧属性栏布局与修复蓄力技能平均伤害标签",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-13T15:00:17.004Z"
     },
     {
@@ -795,5 +806,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-13T15:00:17.005Z"
+  "updatedAt": "2026-12-14T01:51:00.888Z"
 }
