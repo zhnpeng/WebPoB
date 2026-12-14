@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { reconcileCharacterImportSkills } from '@webpob/codec';
 import { getWeaponSetForSlot, hasThirdWeaponSetState, hasSpecAllocationOrder, reconcileSpecAllocationOrder, type PassiveTreeData } from '@webpob/core';
 import {
   getPoe2ClassesForTree,
@@ -125,7 +126,7 @@ interface WebPobState {
   switchGame: (game: GameId) => void;
   loadSampleBuild: (game?: GameId) => void;
   createNewBuild: (game?: GameId) => void;
-  replaceBuild: (nextBuild: Build, options?: { autoPickBestSkill?: boolean }) => Promise<void>;
+  replaceBuild: (nextBuild: Build, options?: { autoPickBestSkill?: boolean; reconcileCharacterSkills?: boolean }) => Promise<void>;
   autoPickBestDpsSkill: () => Promise<BestDpsSkillSelection | null>;
 
   // Character & Tree
@@ -902,14 +903,30 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     },
 
     replaceBuild: async (nextBuild, options) => {
-      set({ treePaintMode: 'shared', showAllocationOrder: hasSpecAllocationOrder(nextBuild.tree) });
+      const existingBuild = get().build;
+      let effectiveBuild = nextBuild;
+      let preservedMainSkill = false;
+      if (
+        options?.reconcileCharacterSkills &&
+        existingBuild.game === nextBuild.game &&
+        existingBuild.skills.length > 0 &&
+        existingBuild.name.trim().length > 0 &&
+        existingBuild.name.trim().toLowerCase() === nextBuild.name.trim().toLowerCase()
+      ) {
+        effectiveBuild = reconcileCharacterImportSkills(nextBuild, existingBuild);
+        preservedMainSkill = Boolean(
+          existingBuild.mainSkillGroupId &&
+            effectiveBuild.skills.some((group) => group.id === existingBuild.mainSkillGroupId),
+        );
+      }
+      set({ treePaintMode: 'shared', showAllocationOrder: hasSpecAllocationOrder(effectiveBuild.tree) });
       const replaceMutationSeq = ++buildMutationSeq;
-      const calcPromise = commitBuild(nextBuild, { clearHistory: true, preserveMutationSeq: true });
+      const calcPromise = commitBuild(effectiveBuild, { clearHistory: true, preserveMutationSeq: true });
       // Imported builds may target a historical tree version (old share links). Load
       // that exact passive tree so allocated nodes keep rendering correctly.
-      const targetVersion = nextBuild.tree?.treeVersion;
-      if (targetVersion && !hasOfficialTreeLoaded(nextBuild.game, targetVersion)) {
-        await get().ensureOfficialDataLoaded(nextBuild.game, targetVersion);
+      const targetVersion = effectiveBuild.tree?.treeVersion;
+      if (targetVersion && !hasOfficialTreeLoaded(effectiveBuild.game, targetVersion)) {
+        await get().ensureOfficialDataLoaded(effectiveBuild.game, targetVersion);
       }
       await calcPromise;
       const committedBuild = get().build;
@@ -920,7 +937,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       );
       if (
         options?.autoPickBestSkill &&
-        committedBuild.id === nextBuild.id &&
+        !preservedMainSkill &&
+        committedBuild.id === effectiveBuild.id &&
         buildMutationSeq === replaceMutationSeq &&
         committedBuild.skills.length > 0 &&
         (committedBuild.skills.length > 1 || hasWeaponSwap)
