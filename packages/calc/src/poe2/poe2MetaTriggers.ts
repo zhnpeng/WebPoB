@@ -45,13 +45,23 @@ export function estimatePoe2EnergySource(input: {
       db.more([`${ailment}Chance`, `Enemy${ailment}Chance`], flags, keywords)));
   const hitRate = input.rates?.hitRate ?? (offence.skillType === 'Attack'
     ? input.attackHitRate ?? 0 : offence.speed * offence.hitChance / 100);
+  const chaosAvg = offence.damageByType.Chaos.average;
+  const shockDamage =
+    (db.flag('LightningCannotShock', flags, keywords) ? 0 : offence.damageByType.Lightning.average) +
+    (db.flag('ChaosContributesToShock', flags, keywords) ? chaosAvg : 0);
+  const igniteDamage =
+    offence.damageByType.Fire.average +
+    (db.flag('ChaosContributesToIgnite', flags, keywords) ? chaosAvg : 0);
+  const freezeDamage =
+    offence.damageByType.Cold.average +
+    (db.flag('ChaosContributesToFreeze', flags, keywords) ? chaosAvg : 0);
   return {
     name: def.name.en, hitRate, critChance: input.rates?.critChance ?? offence.critChance,
-    shockChance: chance('Shock', offence.damageByType.Lightning.average),
-    igniteChance: chance('Ignite', offence.damageByType.Fire.average),
+    shockChance: chance('Shock', shockDamage),
+    igniteChance: chance('Ignite', igniteDamage),
     igniteDamage: offence.igniteDps, ailmentThreshold: threshold,
     freezeRate: db.flag('CannotFreeze', flags, keywords) ? 0 :
-      Math.min(hitRate, hitRate * offence.damageByType.Cold.average / threshold),
+      Math.min(hitRate, hitRate * freezeDamage / threshold),
     melee: def.skillTypes?.includes('Melee') || def.tags.includes('melee'),
   };
 }

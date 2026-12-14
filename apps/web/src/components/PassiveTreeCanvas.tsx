@@ -207,7 +207,7 @@ export function formatPassiveNodeDisplayStats(
   };
   const baseLines = formatLocalizedStatLines(node.stats, node.statsZh, node.statsZhTw);
   if (game !== 'poe2' || !node.variantEffects?.length) return baseLines;
-  const stripBullet = (line: string) => line.replace(/^[•·\-]\s*/, '').trim();
+  const stripBullet = (line: string) => line.replace(/^(?:[•·]\s*|-\s+)/, '').trim();
   const normalizedBase = new Set(baseLines.map(stripBullet));
   const normalizedBaseEn = new Set(
     node.stats.flatMap(line => localizeStatLine(line, 'en', game).split('\n').map(stripBullet).filter(Boolean)),
