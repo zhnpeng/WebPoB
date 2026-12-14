@@ -8,8 +8,12 @@ import { createEmptyBuild, hydrateCompactTree, registerTreeData, type CompactTre
 import { localizeStatLine, localizeText } from '@webpob/i18n';
 import { formatPassiveNodeDisplayStats } from '../../components/PassiveTreeCanvas';
 import {
+  AscendancyChoicePopover,
   AscendancyChoiceSelector,
+  MobileAscendancyChoiceList,
+  computeAnchoredPopoverPosition,
   formatAscendancyOptionLabel,
+  formatAscendancyOptionStats,
   getPoe2AscendancyChoiceParents,
 } from '../../components/poe2/WarbandChoiceSelector';
 import { buildPassiveSearchIndex, filterPassiveSearchIndex } from '../passiveTreeSearch';
@@ -307,6 +311,74 @@ describe('choice previews remain isolated from calculation', () => {
       const lines = formatPassiveNodeDisplayStats(signedNode, locale, 'poe2', '1');
       expect(lines.some(l => l.startsWith('-10%')), `preserve numeric penalty in ${locale}: ${JSON.stringify(lines)}`).toBe(true);
       expect(lines.filter(l => /Armour|护甲|護甲/.test(l)), `dedup spaced hyphen bullet in ${locale}`).toHaveLength(1);
+    }
+  });
+});
+
+describe('in-place ascendancy choice popover and mobile list', () => {
+  it('anchors beside the node, flips left near the right edge, and clamps inside container bounds', () => {
+    const rightPos = computeAnchoredPopoverPosition({
+      anchorX: 300, anchorY: 320, containerWidth: 1200, containerHeight: 800, popoverWidth: 312, popoverHeight: 340,
+    });
+    expect(rightPos.placement).toBe('right');
+    expect(rightPos.left).toBe(328);
+    expect(rightPos.top).toBeGreaterThanOrEqual(12);
+    expect(rightPos.top + 340).toBeLessThanOrEqual(800 - 12);
+
+    const leftFlip = computeAnchoredPopoverPosition({
+      anchorX: 1050, anchorY: 320, containerWidth: 1200, containerHeight: 800, popoverWidth: 312, popoverHeight: 340,
+    });
+    expect(leftFlip.placement).toBe('left');
+    expect(leftFlip.left).toBe(1050 - 312 - 28);
+    expect(leftFlip.left).toBeGreaterThanOrEqual(12);
+
+    const clampedEdge = computeAnchoredPopoverPosition({
+      anchorX: 10, anchorY: 790, containerWidth: 400, containerHeight: 500, popoverWidth: 312, popoverHeight: 360,
+    });
+    expect(clampedEdge.left).toBeGreaterThanOrEqual(12);
+    expect(clampedEdge.left + 312).toBeLessThanOrEqual(400 - 12);
+    expect(clampedEdge.top).toBeGreaterThanOrEqual(12);
+    expect(clampedEdge.top + 360).toBeLessThanOrEqual(500 - 12);
+  });
+
+  it.each(locales)('renders desktop popover and mobile list cleanly in %s for Formative Years (30726) and Target: Cadigan\'s Forge (15622)', locale => {
+    const formative = shippedTree.nodes[30726]!;
+    const forge = shippedTree.nodes[15622]!;
+    const popoverHtml = renderToStaticMarkup(AscendancyChoicePopover({
+      parent: formative,
+      selectedId: '49529',
+      allocated: true,
+      locale,
+      left: 120,
+      top: 140,
+      onSelect: () => {},
+      onUnallocate: () => {},
+      onClose: () => {},
+    }));
+    expect(popoverHtml).toContain('data-testid="poe2-ascendancy-choice-popover"');
+    expect(popoverHtml).toContain('data-node-id="30726"');
+    expect(popoverHtml).toContain('data-testid="poe2-ascendancy-option-19496"');
+    expect(popoverHtml).toContain('data-testid="poe2-ascendancy-option-49529"');
+    expect(popoverHtml).toContain('data-testid="poe2-ascendancy-option-52303"');
+    expect(popoverHtml).toContain('data-testid="poe2-ascendancy-clear-choice-btn"');
+    expect(popoverHtml).toContain('data-testid="poe2-ascendancy-unallocate-btn"');
+    const pitLabel = locale === 'en' ? 'Pit Fighter' : locale === 'zh-CN' ? '巨坑斗士' : '巨坑鬥士';
+    const bloodSkill = locale === 'en' ? 'Blood of the Arena' : locale === 'zh-CN' ? '斗场之血' : '競技場之血';
+    expect(popoverHtml).toContain(pitLabel);
+    expect(popoverHtml).toContain(bloodSkill);
+
+    const mobileHtml = renderToStaticMarkup(MobileAscendancyChoiceList({
+      parent: forge,
+      selectedId: String(forge.variantEffects![0]!.id),
+      locale,
+      onSelect: () => {},
+    }));
+    expect(mobileHtml).toContain('data-testid="mobile-ascendancy-choice-list"');
+    expect(mobileHtml).toContain('data-testid="mobile-ascendancy-clear-choice-btn"');
+    for (const effect of forge.variantEffects!) {
+      expect(mobileHtml).toContain(`data-testid="mobile-ascendancy-option-${effect.id}"`);
+      const stats = formatAscendancyOptionStats(forge, effect, locale);
+      expect(stats.some(line => /5 Armour and Evasion|5 点护甲与闪避|5 點護甲與閃避/.test(line))).toBe(false);
     }
   });
 });

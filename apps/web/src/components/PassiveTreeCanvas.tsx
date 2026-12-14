@@ -52,7 +52,12 @@ import { buildSameNameNodeIndex, getSameNameSiblingIds, resolveClickTreePaintMod
 import { computePoe2PassivePoints } from '../utils/poe2/poe2PassivePoints';
 import { isWarbandPreviewNode, selectWarbandChoice } from '../utils/poe2/warbandChoices';
 import { Poe2PassivePointsBar } from './poe2/Poe2PassivePointsBar';
-import { AscendancyChoiceSelector, getPoe2AscendancyChoiceParents } from './poe2/WarbandChoiceSelector';
+import {
+  AscendancyChoicePopover,
+  MobileAscendancyChoiceList,
+  computeAnchoredPopoverPosition,
+  getPoe2AscendancyChoiceParents,
+} from './poe2/WarbandChoiceSelector';
 import { canAllocateDisconnectedNode, resolveEntwinedRealitiesRings } from '../utils/passiveJumpAlloc';
 import {
   buildPassiveSearchIndex,
@@ -350,6 +355,16 @@ export function PassiveTreeCanvas() {
     window.addEventListener('keydown', closeOnEscape);
     return () => window.removeEventListener('keydown', closeOnEscape);
   }, [attrModalNodeId]);
+  const [choiceModalNodeId, setChoiceModalNodeId] = useState<number | null>(null);
+  useEffect(() => {
+    if (choiceModalNodeId === null) return;
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setChoiceModalNodeId(null); };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [choiceModalNodeId]);
+  useEffect(() => {
+    setChoiceModalNodeId(null);
+  }, [build.game, build.ascendancyId, build.tree.treeVersion]);
   const [jewelModalNodeId, setJewelModalNodeId] = useState<number | null>(null);
   const [jewelModalTab, setJewelModalTab] = useState<'standard' | 'cluster' | 'timeless'>('standard');
   const [finderSocket, setFinderSocket] = useState<number | null>(null);
@@ -606,14 +621,6 @@ export function PassiveTreeCanvas() {
     [build.game, build.ascendancyId, tree],
   );
   const warbandParent = choiceParents.find(node => node.id === 635);
-  const warbandControls = choiceParents.length ? <div className="flex min-w-0 max-w-full flex-wrap gap-1">
-    {choiceParents.map(parent => <AscendancyChoiceSelector key={parent.id}
-      parent={parent} locale={locale} allocated={build.tree.allocatedNodeIds.includes(parent.id)}
-      value={getSelectedPassiveVariantEffect(parent, build.tree.masteryEffects[parent.id])?.id.toString()}
-      onAllocate={() => togglePassiveNode(parent.id)}
-      onChange={value => transformBuild(current => selectWarbandChoice(current, tree, parent.id, value))}
-    />)}
-  </div> : null;
 
   // In PoE 2, project the active Ascendancy sub-tree directly into the center (0, 0) medallion (matching in-game PoE 2!).
   // Derive the exact translation from live tree geometry: the ascendancy start hub anchors on the inner medallion rim
@@ -3147,10 +3154,20 @@ export function PassiveTreeCanvas() {
         const clickedNode = tree.nodes[clickedId];
         if (warbandParent && isWarbandPreviewNode(clickedNode?.name.en ?? '')) {
           if (!build.tree.allocatedNodeIds.includes(warbandParent.id)) togglePassiveNode(warbandParent.id);
+          const afterTree = useWebPobStore.getState().build.tree;
+          if (afterTree.allocatedNodeIds.includes(warbandParent.id)) {
+            if (isMobileViewport) setMobileInspectedNodeId(warbandParent.id);
+            else {
+              setChoiceModalNodeId(warbandParent.id);
+              setAttrModalNodeId(null);
+              setMasteryModalNodeId(null);
+            }
+          }
           return;
         }
         const isAllocated = sharedSet.has(clickedId) || set1Set.has(clickedId) || set2Set.has(clickedId) || set3Set.has(clickedId);
         const isSelectableAttr = isPoe2SelectableAttributeNode(clickedNode, build.game) && timelessAnnotations.get(clickedId)?.mode !== 'replace' && !build.tree.nodeOverrides?.[clickedId];
+        const isPoe2VariantChoice = build.game === 'poe2' && Boolean(clickedNode?.variantEffects?.length);
         if (isWeaponSetShortcut) {
           const previousMode = useWebPobStore.getState().treePaintMode;
           const clickMode = resolveClickTreePaintMode({
@@ -3177,16 +3194,26 @@ export function PassiveTreeCanvas() {
           return;
         }
         if (isCtrlUnalloc) {
+          if (choiceModalNodeId === clickedId) setChoiceModalNodeId(null);
           if (clickedNode?.kind === 'mastery') {
             if (build.tree.masteryEffects[clickedId]) setMasteryEffect(clickedId, null);
           } else if (isAllocated) unallocatePassiveNode(clickedId);
           return;
         }
+        if (choiceModalNodeId !== null && choiceModalNodeId !== clickedId) setChoiceModalNodeId(null);
         if (isMobileViewport) setMobileInspectedNodeId(clickedId);
         if (clickedNode?.kind === 'mastery' && clickedNode.masteryEffects?.length) {
           setMasteryModalNodeId(clickedId);
         } else if (clickedNode?.kind === 'jewel' && isAllocated) {
           openJewelSocketModal(clickedId);
+        } else if (isPoe2VariantChoice) {
+          if (!isAllocated) togglePassiveNode(clickedId);
+          const afterTree = useWebPobStore.getState().build.tree;
+          if (!isMobileViewport && afterTree.allocatedNodeIds.includes(clickedId)) {
+            setChoiceModalNodeId(clickedId);
+            setAttrModalNodeId(null);
+            setMasteryModalNodeId(null);
+          }
         } else if (isSelectableAttr) {
           if (!isAllocated) togglePassiveNode(clickedId);
           const afterTree = useWebPobStore.getState().build.tree;
@@ -3196,6 +3223,8 @@ export function PassiveTreeCanvas() {
         } else if (!isMobileViewport) {
           unallocatePassiveNode(clickedId);
         }
+      } else if (choiceModalNodeId !== null) {
+        setChoiceModalNodeId(null);
       }
     }
   };
@@ -3300,6 +3329,7 @@ export function PassiveTreeCanvas() {
           const tappedNode = tree.nodes[tappedId];
           if (warbandParent && isWarbandPreviewNode(tappedNode?.name.en ?? '')) {
             if (!build.tree.allocatedNodeIds.includes(warbandParent.id)) togglePassiveNode(warbandParent.id);
+            setMobileInspectedNodeId(warbandParent.id);
             touchRef.current.mode = 'none';
             return;
           }
@@ -3370,6 +3400,7 @@ export function PassiveTreeCanvas() {
   const mobileInspectedNode = resolveDisplayNodeById(mobileInspectedNodeId);
   const masteryModalNode = resolveDisplayNodeById(masteryModalNodeId);
   const attrModalNode = resolveDisplayNodeById(attrModalNodeId);
+  const choiceModalNode = resolveDisplayNodeById(choiceModalNodeId);
   const isNodeAllocated = (node: PassiveNode) => sharedSet.has(node.id) || set1Set.has(node.id) || set2Set.has(node.id) || set3Set.has(node.id) || (build.tree.clusterNodeIds ?? []).includes(node.id) || Boolean(clusterNodeById.get(node.id)?.allocated) || (node.kind === 'mastery' && Boolean(build.tree.masteryEffects[node.id]));
   const effectiveAttributeChoice = (node: PassiveNode) => isPoe2SelectableAttributeNode(node, build.game) && timelessAnnotations.get(node.id)?.mode !== 'replace' && !build.tree.nodeOverrides?.[node.id]
     ? build.tree.attributeOverrides?.[node.id] : undefined;
@@ -3643,7 +3674,6 @@ export function PassiveTreeCanvas() {
           />
         )}
 
-        {warbandControls && <div className="pointer-events-auto max-w-full">{warbandControls}</div>}
         {mobileToolsOpen && (
           <div className="pointer-events-auto rounded-lg bg-[#0e121c]/95 border border-[#2a3147] p-2.5 shadow-2xl space-y-2 text-xs max-h-[calc(100dvh-12rem)] overflow-y-auto">
             {craftTools()}
@@ -4124,7 +4154,6 @@ export function PassiveTreeCanvas() {
           )}
         </div>
       </div>
-      {warbandControls && <div className="hidden xl:block absolute top-14 left-2.5 z-20 pointer-events-auto max-w-[calc(100%-1.25rem)]">{warbandControls}</div>}
 
       <div data-testid="tree-camera-controls" className={`hidden md:flex flex-col gap-1 absolute bottom-14 z-10 pointer-events-auto transition-[right] duration-150 rounded-lg bg-[#0e121c]/90 border border-[#2a3147] p-1 shadow-xl ${getTreeCameraControlsRightClass(activeRightDrawer)}`}>
         <button type="button" onClick={() => { cancelCameraAnimation(); setCamera(c => ({ ...c, zoom: Math.min(isOfficialFull ? 0.75 : 2.2, c.zoom * 1.25) })); }} title={t(locale, 'tree.zoomIn')} aria-label={t(locale, 'tree.zoomIn')} className={cameraButtonClass}><ZoomIn className="w-4 h-4" /></button>
@@ -4155,7 +4184,7 @@ export function PassiveTreeCanvas() {
         </>}
       </div>
       {specManagerOpen && <ErrorBoundary scope="workspace" locale={locale} resetKeys={[specManagerOpen]}><Suspense fallback={null}><TreeSpecManagerModal onClose={closeSpecManager} onCompare={selectCompare} beforeStructureChange={() => selectCompare(null)} /></Suspense></ErrorBoundary>}
-      {effectiveCompareSpec && <ErrorBoundary scope="workspace" locale={locale} resetKeys={[effectiveCompareIdx]}><Suspense fallback={null}><TreeSpecCompareDrawer build={build} baseline={effectiveCompareSpec} calc={calc} locale={locale} treeRevision={treeRevision} diff={specDiff} open={compareDrawerOpen && !jumpDrawerOpen && !allocatedDrawerOpen && !heatmapEnabled} hasCompactWarband={Boolean(warbandControls)} onCollapse={() => setCompareDrawerOpen(false)} onClose={() => selectCompare(null)} onSwitch={() => { switchTreeSpec(effectiveCompareIdx!); selectCompare(activeTreeSpecIdx); }} /></Suspense></ErrorBoundary>}
+      {effectiveCompareSpec && <ErrorBoundary scope="workspace" locale={locale} resetKeys={[effectiveCompareIdx]}><Suspense fallback={null}><TreeSpecCompareDrawer build={build} baseline={effectiveCompareSpec} calc={calc} locale={locale} treeRevision={treeRevision} diff={specDiff} open={compareDrawerOpen && !jumpDrawerOpen && !allocatedDrawerOpen && !heatmapEnabled} hasCompactWarband={false} onCollapse={() => setCompareDrawerOpen(false)} onClose={() => selectCompare(null)} onSwitch={() => { switchTreeSpec(effectiveCompareIdx!); selectCompare(activeTreeSpecIdx); }} /></Suspense></ErrorBoundary>}
 
       </> : <>
       {/* Bottom-Right Multi-Spec Tree Switcher & Visual Diff Bar */}
@@ -4235,7 +4264,7 @@ export function PassiveTreeCanvas() {
 
       {/* Floating Top Power Nodes Efficiency Drawer (when Heatmap is active) */}
       {heatmapEnabled && !jumpDrawerOpen && !allocatedDrawerOpen && (
-        <div data-testid="tree-power-drawer" className={`absolute ${getDesktopTreeTopDrawerClass({ hasCompactWarband: Boolean(warbandControls) })} z-20 w-[calc(100%-1rem)] sm:w-72 flex flex-col rounded-lg bg-[#0e121c]/95 border border-orange-500/40 shadow-2xl overflow-hidden pointer-events-auto`}>
+        <div data-testid="tree-power-drawer" className={`absolute ${getDesktopTreeTopDrawerClass({ hasCompactWarband: false })} z-20 w-[calc(100%-1rem)] sm:w-72 flex flex-col rounded-lg bg-[#0e121c]/95 border border-orange-500/40 shadow-2xl overflow-hidden pointer-events-auto`}>
           <div className="flex items-center justify-between px-3 py-2 border-b border-[#252b3d] bg-[#131826]/90">
             <div className="flex items-center gap-1.5 text-xs font-bold text-orange-300">
               <Flame className="w-3.5 h-3.5" />
@@ -4354,7 +4383,7 @@ export function PassiveTreeCanvas() {
 
       {/* Floating Keystone / Jewel Socket / Allocated Notable Quick-Jump Drawer */}
       {jumpDrawerOpen && (
-        <div data-testid="tree-jump-drawer" className={`absolute ${getDesktopTreeTopDrawerClass({ hasCompactWarband: Boolean(warbandControls) })} z-20 w-[calc(100%-1rem)] sm:w-80 flex flex-col rounded-lg bg-[#0e121c]/95 border border-cyan-500/40 shadow-2xl overflow-hidden pointer-events-auto`}>
+        <div data-testid="tree-jump-drawer" className={`absolute ${getDesktopTreeTopDrawerClass({ hasCompactWarband: false })} z-20 w-[calc(100%-1rem)] sm:w-80 flex flex-col rounded-lg bg-[#0e121c]/95 border border-cyan-500/40 shadow-2xl overflow-hidden pointer-events-auto`}>
           <div className="flex items-center justify-between px-3 py-2 border-b border-[#252b3d] bg-[#131826]/90">
             <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-300">
               <Gem className="w-3.5 h-3.5" />
@@ -4471,7 +4500,7 @@ export function PassiveTreeCanvas() {
 
       {/* Floating Allocated Passives Summary Drawer */}
       {allocatedDrawerOpen && (
-        <div data-testid="tree-allocated-drawer" className={`absolute ${getDesktopTreeTopDrawerClass({ hasCompactWarband: Boolean(warbandControls) })} z-20 w-[calc(100%-1rem)] sm:w-80 flex flex-col rounded-lg bg-[#0e121c]/95 border border-emerald-500/40 shadow-2xl overflow-hidden pointer-events-auto`}>
+        <div data-testid="tree-allocated-drawer" className={`absolute ${getDesktopTreeTopDrawerClass({ hasCompactWarband: false })} z-20 w-[calc(100%-1rem)] sm:w-80 flex flex-col rounded-lg bg-[#0e121c]/95 border border-emerald-500/40 shadow-2xl overflow-hidden pointer-events-auto`}>
           <div className="flex items-center justify-between px-3 py-2 border-b border-[#252b3d] bg-[#131826]/90">
             <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
               <ListTree className="w-3.5 h-3.5" />
@@ -5243,7 +5272,7 @@ export function PassiveTreeCanvas() {
       )}
 
       {/* Hover Tooltip for PoE 1 Cluster Jewel Sub-Graph Nodes (including nested child Jewel Sockets!) */}
-      {hoveredClusterNode && !hoveredNode && !masteryModalNode && jewelModalNodeId === null && (
+      {hoveredClusterNode && !hoveredNode && !masteryModalNode && !choiceModalNode && jewelModalNodeId === null && (
         <div
           className="pointer-events-none absolute z-30 w-80 rounded-md border border-amber-400/55 bg-[#0e111a]/95 shadow-2xl p-3 text-xs backdrop-blur-sm"
           style={{
@@ -5318,7 +5347,7 @@ export function PassiveTreeCanvas() {
       )}
 
       {/* Rich Bilingual Hover Tooltip with Live Node Power Delta & Timeless Jewel Annotations */}
-      {hoveredNode && !masteryModalNode && (() => {
+      {hoveredNode && !masteryModalNode && !choiceModalNode && (() => {
         const {
           timelessAnn,
           isTimelessReplace,
@@ -5582,15 +5611,21 @@ export function PassiveTreeCanvas() {
               )}
             </div>
           )}
-          {isNodeAllocated(hoveredNode) && hoveredNode.kind !== 'start' && (
+          {isNodeAllocated(hoveredNode) && hoveredNode.kind !== 'start' ? (
             <div className="text-[10px] text-zinc-400 pt-1.5 border-t border-[#262d40]/80">
-              {isPoe2SelectableAttributeNode(hoveredNode, build.game) && !isTimelessReplace && !override
-                ? uiText(locale, '点击切换力量/敏捷/智慧 · Ctrl/⌘ + 点击取消分配', 'Click to switch Str/Dex/Int · Ctrl/⌘ + Click to unallocate', '點擊切換力量/敏捷/智慧 · Ctrl/⌘ + 點擊取消配置')
-                : hoveredNode.kind === 'mastery' || hoveredNode.kind === 'jewel'
-                  ? uiText(locale, '点击打开配置 · Ctrl/⌘ + 点击取消分配', 'Click to configure · Ctrl/⌘ + Click to unallocate', '點擊開啟配置 · Ctrl/⌘ + 點擊取消配置')
-                  : uiText(locale, '点击取消分配此天赋', 'Click to unallocate passive', '點擊取消配置此天賦')}
+              {build.game === 'poe2' && hoveredNode.variantEffects?.length
+                ? uiText(locale, '点击选择升华效果 · Ctrl/⌘ + 点击取消分配', 'Click to choose ascendancy option · Ctrl/⌘ + Click to unallocate', '點擊選擇昇華效果 · Ctrl/⌘ + 點擊取消配置')
+                : isPoe2SelectableAttributeNode(hoveredNode, build.game) && !isTimelessReplace && !override
+                  ? uiText(locale, '点击切换力量/敏捷/智慧 · Ctrl/⌘ + 点击取消分配', 'Click to switch Str/Dex/Int · Ctrl/⌘ + Click to unallocate', '點擊切換力量/敏捷/智慧 · Ctrl/⌘ + 點擊取消配置')
+                  : hoveredNode.kind === 'mastery' || hoveredNode.kind === 'jewel'
+                    ? uiText(locale, '点击打开配置 · Ctrl/⌘ + 点击取消分配', 'Click to configure · Ctrl/⌘ + Click to unallocate', '點擊開啟配置 · Ctrl/⌘ + 點擊取消配置')
+                    : uiText(locale, '点击取消分配此天赋', 'Click to unallocate passive', '點擊取消配置此天賦')}
             </div>
-          )}
+          ) : build.game === 'poe2' && hoveredNode.variantEffects?.length ? (
+            <div className="text-[10px] text-amber-300/85 pt-1.5 border-t border-[#262d40]/80">
+              {uiText(locale, '点击分配并在节点旁选择升华效果', 'Click to allocate and choose option', '點擊配置並於節點旁選擇昇華效果')}
+            </div>
+          ) : null}
         </div>
         );
       })()}
@@ -5614,6 +5649,41 @@ export function PassiveTreeCanvas() {
           </div>
         </div>
       )}
+      {build.game === 'poe2' && choiceModalNode && choiceModalNode.variantEffects?.length && isNodeAllocated(choiceModalNode) && (() => {
+        const containerW = containerRef.current?.clientWidth ?? 1024;
+        const containerH = containerRef.current?.clientHeight ?? 768;
+        const anchorX = containerW / 2 + choiceModalNode.x * camera.zoom + camera.x;
+        const anchorY = containerH / 2 + choiceModalNode.y * camera.zoom + camera.y;
+        const estHeight = Math.min(440, 125 + choiceModalNode.variantEffects.length * 76);
+        const pos = computeAnchoredPopoverPosition({
+          anchorX,
+          anchorY,
+          containerWidth: containerW,
+          containerHeight: containerH,
+          popoverWidth: 312,
+          popoverHeight: estHeight,
+        });
+        const selectedId = getSelectedPassiveVariantEffect(choiceModalNode, build.tree.masteryEffects[choiceModalNode.id])?.id.toString();
+        return (
+          <AscendancyChoicePopover
+            parent={choiceModalNode}
+            selectedId={selectedId}
+            allocated={isNodeAllocated(choiceModalNode)}
+            locale={locale}
+            left={pos.left}
+            top={pos.top}
+            onSelect={value => {
+              transformBuild(current => selectWarbandChoice(current, tree, choiceModalNode.id, value));
+              if (value) setChoiceModalNodeId(null);
+            }}
+            onUnallocate={() => {
+              unallocatePassiveNode(choiceModalNode.id);
+              setChoiceModalNodeId(null);
+            }}
+            onClose={() => setChoiceModalNodeId(null)}
+          />
+        );
+      })()}
       {mobileInspectedNode && !masteryModalNode && jewelModalNodeId === null && (() => {
         const {
           timelessAnn,
@@ -5674,7 +5744,7 @@ export function PassiveTreeCanvas() {
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
-            <div className={`max-h-40 overflow-y-auto break-words [overflow-wrap:anywhere] whitespace-pre-line space-y-1 ${chosenAttr ? ATTRIBUTE_TEXT_CLASS[chosenAttr] : 'text-sky-200/95'}`}>
+            <div className={`${build.game === 'poe2' && mobileInspectedNode.variantEffects?.length ? 'max-h-[45dvh]' : 'max-h-40'} overflow-y-auto break-words [overflow-wrap:anywhere] whitespace-pre-line space-y-1 ${chosenAttr ? ATTRIBUTE_TEXT_CLASS[chosenAttr] : 'text-sky-200/95'}`}>
               {timelessAnn && isTimelessReplace ? (
                 <div data-testid="mobile-timeless-tooltip-section" className="space-y-1.5">
                   <div className="space-y-0.5 text-purple-200 font-medium">
@@ -5701,7 +5771,10 @@ export function PassiveTreeCanvas() {
                       ))}
                     </div>
                   ) : (
-                    getDisplayStats(mobileInspectedNode).map((stat, idx) => (
+                    (build.game === 'poe2' && isNodeAllocated(mobileInspectedNode) && mobileInspectedNode.variantEffects?.length && !getSelectedPassiveVariantEffect(mobileInspectedNode, build.tree.masteryEffects[mobileInspectedNode.id])
+                      ? formatPassiveNodeDisplayStats({ ...mobileInspectedNode, variantEffects: undefined }, locale, build.game)
+                      : getDisplayStats(mobileInspectedNode)
+                    ).map((stat, idx) => (
                       <div key={idx} className="break-words">• {stat}</div>
                     ))
                   )}
@@ -5726,6 +5799,14 @@ export function PassiveTreeCanvas() {
                     </div>
                   )}
                 </>
+              )}
+              {build.game === 'poe2' && isNodeAllocated(mobileInspectedNode) && mobileInspectedNode.variantEffects?.length && (
+                <MobileAscendancyChoiceList
+                  parent={mobileInspectedNode}
+                  selectedId={getSelectedPassiveVariantEffect(mobileInspectedNode, build.tree.masteryEffects[mobileInspectedNode.id])?.id.toString()}
+                  locale={locale}
+                  onSelect={value => transformBuild(current => selectWarbandChoice(current, tree, mobileInspectedNode.id, value))}
+                />
               )}
               {isNodeAllocated(mobileInspectedNode) && !isTimelessReplace && !override && isPoe2SelectableAttributeNode(mobileInspectedNode, build.game) && (
                 <div className="flex flex-wrap gap-1.5 pt-2">

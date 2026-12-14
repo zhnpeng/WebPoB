@@ -1,5 +1,6 @@
 import type { Locale, PassiveNode, PassiveNodeVariantEffect, PassiveTreeData } from '@webpob/core';
 import { useId } from 'react';
+import { Check, Sparkles, X } from 'lucide-react';
 import { normalizeAscendancyTreeKey } from '@webpob/data';
 import { isChineseLocale, localizeStatLine, localizeText, uiText } from '@webpob/i18n';
 
@@ -9,6 +10,304 @@ export function getPoe2AscendancyChoiceParents(tree: PassiveTreeData, ascendancy
   return key ? Object.values(tree.nodes).filter(node =>
     node.variantEffects?.length && normalizeAscendancyTreeKey(node.ascendancyId) === key,
   ) : [];
+}
+
+const stripBulletPrefix = (line: string) => line.replace(/^(?:[•·]\s*|-\s+)/, '').trim();
+
+/**
+ * Formats an option's localized stat lines while deduplicating lines already
+ * stated verbatim on the parent node (preserving numeric minus signs).
+ */
+export function formatAscendancyOptionStats(
+  parent: PassiveNode,
+  effect: PassiveNodeVariantEffect,
+  locale: Locale,
+): string[] {
+  const localizedBase = locale === 'zh-TW' && parent.statsZhTw?.length ? parent.statsZhTw
+    : isChineseLocale(locale) && parent.statsZh?.length ? parent.statsZh : parent.stats;
+  const normalizedBase = new Set(
+    localizedBase.flatMap((line, index) => {
+      const text = isChineseLocale(locale) && !/[\u4e00-\u9fff]/.test(line) ? parent.stats[index] ?? line : line;
+      return localizeStatLine(text, locale, 'poe2').split('\n').map(stripBulletPrefix).filter(Boolean);
+    }),
+  );
+  const normalizedBaseEn = new Set(
+    parent.stats.flatMap(line => localizeStatLine(line, 'en', 'poe2').split('\n').map(stripBulletPrefix).filter(Boolean)),
+  );
+  const localized = locale === 'zh-TW' && effect.statsZhTw?.length ? effect.statsZhTw
+    : isChineseLocale(locale) && effect.statsZh?.length ? effect.statsZh : effect.stats;
+  const out: string[] = [];
+  for (let index = 0; index < localized.length; index++) {
+    const enRaw = effect.stats[index];
+    if (enRaw) {
+      const enParts = localizeStatLine(enRaw, 'en', 'poe2').split('\n').map(stripBulletPrefix).filter(Boolean);
+      if (enParts.length > 0 && enParts.every(part => normalizedBaseEn.has(part))) continue;
+    }
+    const line = localized[index]!;
+    const text = isChineseLocale(locale) && !/[\u4e00-\u9fff]/.test(line) ? enRaw ?? line : line;
+    for (const part of localizeStatLine(text, locale, 'poe2').split('\n').map(p => p.trim()).filter(Boolean)) {
+      if (!normalizedBase.has(stripBulletPrefix(part)) && !out.includes(part)) out.push(part);
+    }
+  }
+  return out;
+}
+
+/**
+ * Computes clamped left/top coordinates for an anchored popover hugging a tree node,
+ * flipping left when near the right viewport edge and clamping safely inside bounds.
+ */
+export function computeAnchoredPopoverPosition(params: {
+  anchorX: number;
+  anchorY: number;
+  containerWidth: number;
+  containerHeight: number;
+  popoverWidth?: number;
+  popoverHeight?: number;
+  gap?: number;
+  margin?: number;
+}): { left: number; top: number; placement: 'right' | 'left' } {
+  const {
+    anchorX,
+    anchorY,
+    containerWidth,
+    containerHeight,
+    popoverWidth = 312,
+    popoverHeight = 360,
+    gap = 28,
+    margin = 12,
+  } = params;
+  const safeWidth = Math.max(containerWidth, popoverWidth + margin * 2);
+  const safeHeight = Math.max(containerHeight, popoverHeight + margin * 2);
+  const rightCandidate = anchorX + gap;
+  const fitsRight = rightCandidate + popoverWidth <= safeWidth - margin;
+  const leftCandidate = anchorX - popoverWidth - gap;
+  const placement: 'right' | 'left' = fitsRight || leftCandidate < margin ? 'right' : 'left';
+  const rawLeft = placement === 'right' ? rightCandidate : leftCandidate;
+  const left = Math.round(Math.max(margin, Math.min(rawLeft, safeWidth - popoverWidth - margin)));
+  const rawTop = anchorY - Math.round(popoverHeight * 0.35);
+  const top = Math.round(Math.max(margin, Math.min(rawTop, safeHeight - popoverHeight - margin)));
+  return { left, top, placement };
+}
+
+function getChoicePrompt(parentId: number, locale: Locale): string {
+  if (parentId === 635) return uiText(locale, '选择战团', 'Choose a Warband', '選擇戰團');
+  if (parentId === 16433) return uiText(locale, '选择道途', 'Choose a Path', '選擇道途');
+  if (parentId === 57141) return uiText(locale, '选择灵药', 'Choose a Concoction', '選擇靈藥');
+  return uiText(locale, '选择升华效果', 'Choose an Ascendancy Option', '選擇昇華效果');
+}
+
+/**
+ * Desktop in-place popover anchored beside a clicked PoE 2 multi-choice ascendancy node.
+ */
+export function AscendancyChoicePopover({
+  parent,
+  selectedId,
+  allocated,
+  locale,
+  left,
+  top,
+  onSelect,
+  onUnallocate,
+  onClose,
+}: {
+  parent: PassiveNode;
+  selectedId?: string;
+  allocated: boolean;
+  locale: Locale;
+  left: number;
+  top: number;
+  onSelect: (value: string) => void;
+  onUnallocate: () => void;
+  onClose: () => void;
+}) {
+  const titleId = useId();
+  const title = localizeText(parent.name, locale);
+  const showEnglishSub = isChineseLocale(locale) && parent.name.en && parent.name.en !== title;
+  const prompt = getChoicePrompt(parent.id, locale);
+  const effects = parent.variantEffects ?? [];
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="false"
+      aria-labelledby={titleId}
+      data-testid="poe2-ascendancy-choice-popover"
+      data-node-id={parent.id}
+      style={{ left, top }}
+      onClick={event => event.stopPropagation()}
+      onMouseDown={event => event.stopPropagation()}
+      onMouseUp={event => event.stopPropagation()}
+      onWheel={event => event.stopPropagation()}
+      className="hidden md:flex flex-col absolute z-40 w-[312px] max-w-[calc(100%-1.5rem)] rounded-lg border border-amber-400/60 bg-[#0e121d]/96 shadow-[0_14px_40px_rgba(0,0,0,0.75)] backdrop-blur-md text-xs text-zinc-100 pointer-events-auto"
+    >
+      <div className="flex items-start justify-between gap-2 border-b border-[#252c40] px-3 py-2.5 bg-[#141928]/90 rounded-t-lg">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5">
+            <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <h2 id={titleId} className="font-bold text-sm text-amber-200 truncate">{title}</h2>
+          </div>
+          {showEnglishSub && (
+            <div className="text-[10px] text-zinc-400 truncate mt-0.5">{parent.name.en}</div>
+          )}
+          <div className="text-[11px] text-amber-300/85 mt-0.5">{prompt}</div>
+        </div>
+        <button
+          type="button"
+          data-testid="poe2-ascendancy-popover-close"
+          aria-label={uiText(locale, '关闭', 'Close', '關閉')}
+          onClick={onClose}
+          className="rounded p-1 text-zinc-400 hover:bg-white/10 hover:text-zinc-100 shrink-0 cursor-pointer"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
+
+      <div className="p-2.5 space-y-1.5 max-h-[min(22rem,55vh)] overflow-y-auto">
+        {effects.map(effect => {
+          const effectIdStr = String(effect.id);
+          const isSelected = selectedId === effectIdStr;
+          const optionLabel = formatAscendancyOptionLabel(parent, effect, locale);
+          const stats = formatAscendancyOptionStats(parent, effect, locale);
+          return (
+            <button
+              key={effect.id}
+              type="button"
+              data-testid={`poe2-ascendancy-option-${effect.id}`}
+              aria-pressed={isSelected}
+              onClick={() => onSelect(isSelected ? '' : effectIdStr)}
+              className={`w-full text-left rounded-md border px-2.5 py-2 transition cursor-pointer ${
+                isSelected
+                  ? 'bg-amber-500/20 border-amber-400/85 text-amber-100 shadow-[inset_0_0_0_1px_rgba(251,191,36,0.25)]'
+                  : 'bg-[#0a0d15]/95 border-[#242b3e] text-zinc-200 hover:border-amber-400/55 hover:bg-amber-500/10'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className={`font-semibold break-words ${isSelected ? 'text-amber-200' : 'text-amber-100/95'}`}>
+                  {optionLabel}
+                </span>
+                {isSelected && (
+                  <span className="inline-flex items-center gap-0.5 rounded bg-amber-400/20 border border-amber-400/50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 shrink-0">
+                    <Check className="w-2.5 h-2.5" />
+                    {uiText(locale, '已选', 'Active', '已選')}
+                  </span>
+                )}
+              </div>
+              {stats.length > 0 && (
+                <div className="mt-1 space-y-0.5 text-[11px] leading-snug text-sky-200/90 break-words [overflow-wrap:anywhere]">
+                  {stats.map((line, i) => (
+                    <div key={i}>• {line}</div>
+                  ))}
+                </div>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="border-t border-[#252c40] px-3 py-2 flex flex-wrap items-center justify-between gap-2 bg-[#111624]/90 rounded-b-lg">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {selectedId && (
+            <button
+              type="button"
+              data-testid="poe2-ascendancy-clear-choice-btn"
+              onClick={() => onSelect('')}
+              className="rounded border border-zinc-600/70 bg-zinc-900/70 px-2 py-1 text-[11px] text-zinc-200 hover:border-amber-400/60 hover:text-amber-200 cursor-pointer"
+            >
+              {uiText(locale, '清除已选效果', 'Clear Choice', '清除已選效果')}
+            </button>
+          )}
+          {allocated && (
+            <button
+              type="button"
+              data-testid="poe2-ascendancy-unallocate-btn"
+              onClick={onUnallocate}
+              className="rounded border border-rose-500/45 bg-rose-950/30 px-2 py-1 text-[11px] text-rose-300 hover:bg-rose-950/60 cursor-pointer"
+            >
+              {uiText(locale, '取消分配此节点', 'Unallocate Node', '取消配置此節點')}
+            </button>
+          )}
+        </div>
+        <span className="text-[10px] text-zinc-400">
+          {uiText(locale, 'Esc 关闭', 'Esc to close', 'Esc 關閉')}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Mobile inline option picker rendered directly inside the bottom node detail card.
+ */
+export function MobileAscendancyChoiceList({
+  parent,
+  selectedId,
+  locale,
+  onSelect,
+}: {
+  parent: PassiveNode;
+  selectedId?: string;
+  locale: Locale;
+  onSelect: (value: string) => void;
+}) {
+  const effects = parent.variantEffects ?? [];
+  if (!effects.length) return null;
+  const prompt = getChoicePrompt(parent.id, locale);
+  return (
+    <div data-testid="mobile-ascendancy-choice-list" data-node-id={parent.id} className="pt-2 border-t border-[#262d40]/80 space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-semibold text-amber-300/95">{prompt}</span>
+        {selectedId && (
+          <button
+            type="button"
+            data-testid="mobile-ascendancy-clear-choice-btn"
+            onClick={() => onSelect('')}
+            className="rounded border border-zinc-600/70 px-1.5 py-0.5 text-[10px] text-zinc-300 hover:border-amber-400/60"
+          >
+            {uiText(locale, '清除已选', 'Clear', '清除已選')}
+          </button>
+        )}
+      </div>
+      <div className="space-y-1.5">
+        {effects.map(effect => {
+          const effectIdStr = String(effect.id);
+          const isSelected = selectedId === effectIdStr;
+          const optionLabel = formatAscendancyOptionLabel(parent, effect, locale);
+          const stats = formatAscendancyOptionStats(parent, effect, locale);
+          return (
+            <button
+              key={effect.id}
+              type="button"
+              data-testid={`mobile-ascendancy-option-${effect.id}`}
+              aria-pressed={isSelected}
+              onClick={() => onSelect(isSelected ? '' : effectIdStr)}
+              className={`w-full min-w-0 text-left rounded border px-2 py-1.5 transition ${
+                isSelected
+                  ? 'bg-amber-500/20 border-amber-400/85 text-amber-100'
+                  : 'bg-[#0a0d15]/95 border-[#242b3e] text-zinc-200 hover:border-amber-400/55'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-amber-200 break-words [overflow-wrap:anywhere]">{optionLabel}</span>
+                {isSelected && (
+                  <span className="inline-flex items-center gap-0.5 rounded bg-amber-400/20 border border-amber-400/50 px-1 py-0.5 text-[10px] text-amber-200 shrink-0">
+                    <Check className="w-2.5 h-2.5" />
+                    {uiText(locale, '已选', 'Active', '已選')}
+                  </span>
+                )}
+              </div>
+              {stats.length > 0 && (
+                <div className="mt-0.5 space-y-0.5 text-[11px] text-sky-200/90 break-words [overflow-wrap:anywhere]">
+                  {stats.map((line, i) => (
+                    <div key={i}>• {line}</div>
+                  ))}
+                </div>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 /**
