@@ -57,9 +57,29 @@ export function getPoe2JewelRadiusPx(label: JewelRadiusLabel, treeVersion?: stri
   }
 }
 
+const POE2_CONTROLLED_METAMORPHOSIS_RE = /Controlled Metamorphosis|可控变形|可控變形|受控蜕变|受控蛻變/i;
+
+const POE2_ZH_DISC_RADIUS_MAP: Record<string, JewelRadiusLabel> = {
+  小: 'Small',
+  小型: 'Small',
+  中: 'Medium',
+  中型: 'Medium',
+  大: 'Large',
+  大型: 'Large',
+  极大: 'Very Large',
+  極大: 'Very Large',
+  非常大: 'Very Large',
+  极大型: 'Very Large',
+  極大型: 'Very Large',
+  非常大型: 'Very Large',
+  巨型: 'Massive',
+  巨大: 'Massive',
+};
+
 export function resolvePoe2JewelRadiusLabel(jewel: Item): JewelRadiusLabel {
   const allLines = [...jewel.implicits, ...jewel.explicits, ...(jewel.rawText?.split(/\r?\n/) ?? [])].map(stripPobTags);
 
+  // Explicit radius upgrades always override the base Radius header regardless of line order.
   for (const line of allLines) {
     const m = line.match(
       /^Upgrades Radius to (Small|Medium|Large|Very Large|Massive)$/i,
@@ -67,18 +87,16 @@ export function resolvePoe2JewelRadiusLabel(jewel: Item): JewelRadiusLabel {
     if (m) {
       return normalizeRadiusLabelPoe2(m[1]!);
     }
-    const header = line.match(/^(?:Radius|影响范围|影響範圍|范围|範圍)\s*[:：]\s*(Small|Medium|Large|Very Large|Massive|极大|極大|小|中|大)$/i);
-    if (header) return ({ 小: "Small", 中: "Medium", 大: "Large", 极大: "Very Large", 極大: "Very Large" } as Record<string, JewelRadiusLabel>)[header[1]!] ?? normalizeRadiusLabelPoe2(header[1]!);
-    const mZh = line.match(/^将范围升级为(小型|中型|大型|极大型|巨型)$/);
+    const mZh = line.match(/^(?:将|將)(?:范围|範圍)(?:升级为|升級為)(小型|小|中型|中|大型|大|极大型|極大型|非常大型|非常大|极大|極大|巨型|巨大)$/);
     if (mZh) {
-      const zhMap: Record<string, JewelRadiusLabel> = {
-        小型: 'Small',
-        中型: 'Medium',
-        大型: 'Large',
-        极大型: 'Very Large',
-        巨型: 'Massive',
-      };
-      return zhMap[mZh[1]!] ?? 'Medium';
+      return POE2_ZH_DISC_RADIUS_MAP[mZh[1]!] ?? 'Medium';
+    }
+  }
+
+  for (const line of allLines) {
+    const header = line.match(/^(?:Radius|影响范围|影響範圍|范围|範圍)\s*[:：]\s*(Small|Medium|Large|Very Large|Massive|极大型|極大型|非常大型|非常大|极大|極大|巨型|巨大|小型|小|中型|中|大型|大)$/i);
+    if (header) {
+      return POE2_ZH_DISC_RADIUS_MAP[header[1]!] ?? normalizeRadiusLabelPoe2(header[1]!);
     }
   }
 
@@ -165,9 +183,15 @@ function getAllocatedNodesInRadiusLocal(
 /** PoB 2 ring radii are annuli, rather than the ordinary jewel discs. */
 export function getPoe2JewelRadiusBounds(jewel: Item, treeVersion?: string): { inner: number; outer: number } {
   const ringText = [...jewel.implicits, ...jewel.explicits, ...(jewel.rawText?.split(/\r?\n/) ?? [])].map(stripPobTags).join('\n');
-  const localized = ringText.match(/(?:范围|範圍|影响范围|影響範圍)\s*[:：]\s*(极小型|極小型|极小|中小型|中小|中大型|中大|极大型|極大型|非常大型|特大圈|小型|小圈|中型|中圈|大型|大圈|巨型|巨大)/);
+  const identity = [jewel.name, jewel.nameZh, jewel.baseName].filter(Boolean).join(' ');
+  const isRingJewel = POE2_CONTROLLED_METAMORPHOSIS_RE.test(identity);
+  const localizedExplicitRing = ringText.match(/(?:范围|範圍|影响范围|影響範圍)\s*[:：]\s*(?:(极小型|極小型|极小|中小型|中小|中大型|中大|极大型|極大型|非常大型|小型|中型|大型|巨型|巨大)\s*(?:圆环|圓環|环|環|圈)|(特大圈|小圈|中圈|大圈))/);
+  const localizedControlledRing = isRingJewel
+    ? ringText.match(/(?:范围|範圍|影响范围|影響範圍)\s*[:：]\s*(极小型|極小型|极小|中小型|中小|中大型|中大|极大型|極大型|非常大型|特大圈|小型|小圈|中型|中圈|大型|大圈|巨型|巨大)/)
+    : null;
+  const localizedSize = localizedExplicitRing?.[1] ?? localizedExplicitRing?.[2] ?? localizedControlledRing?.[1];
   const ringNames: Record<string, string> = { 极小型: "Very Small", 極小型: "Very Small", 极小: "Very Small", 小型: "Small", 小圈: "Small", 中小型: "Medium-Small", 中小: "Medium-Small", 中型: "Medium", 中圈: "Medium", 中大型: "Medium-Large", 中大: "Medium-Large", 大型: "Large", 大圈: "Large", 极大型: "Very Large", 極大型: "Very Large", 非常大型: "Very Large", 特大圈: "Very Large", 巨型: "Massive", 巨大: "Massive" };
-  const ring = localized ? [localized[0], ringNames[localized[1]!]!] : ringText.match(/(?:Radius\s*:\s*|(?:Only )?affects Passives in )(Very Small|Small|Medium-Small|Medium|Medium-Large|Large|Very Large|Massive) Ring\b/i);
+  const ring = localizedSize ? [localizedSize, ringNames[localizedSize]!] : ringText.match(/(?:Radius\s*:\s*|(?:Only )?affects Passives in )(Very Small|Small|Medium-Small|Medium|Medium-Large|Large|Very Large|Massive) Ring\b/i);
   if (ring) {
     const bounds: Record<string, [number, number]> = {
       'very small': [650, 950], small: [800, 1100], medium: [1100, 1400],

@@ -8087,6 +8087,81 @@ Targets can be affected by +2 of your Poisons at the same time"/></ConfigSet></C
 <Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="200% increased Cast Speed"/></ConfigSet></Config>
 </PathOfBuilding2>`,
   },
+  {
+    id: 'poe2_v1_from_nothing_ci_radius_1_0',
+    title: 'PoE 2 1.0 — From Nothing (Chaos Inoculation 0.84 Small Radius keeps 810px node and prunes 1199px deadband node)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 From Nothing CI"/>
+  <Tree activeSpec="1">
+    <Spec title="FromNothing10" treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447,44871,56216,9485,60685,1826,39037,11672,40783,15358,10320,14548,3443,55180,28544,19003,22152">
+      <Sockets>
+        <Socket nodeId="28544" itemId="1"/>
+      </Sockets>
+    </Spec>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Comet">
+        <Gem gemId="Metadata/Items/Gems/SkillGemComet" skillId="CometPlayer" nameSpec="Comet" variantId="Comet" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+From Nothing
+Diamond
+Radius: Small
+Implicits: 0
+Passives in Radius of Chaos Inoculation can be Allocated
+without being connected to your tree
+Corrupted
+    </Item>
+    <ItemSet id="1"/>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_time_lost_sapphire_radius_1_0',
+    title: 'PoE 2 1.0 — Time-Lost Sapphire (0.84 Large Radius 1092px excludes 1092..1560px deadband passive)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Time-Lost Sapphire"/>
+  <Tree activeSpec="1">
+    <Spec title="TimeLost10" treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447,44871,56216,9485,60685,1826,39037,11672,40783,15358,10320,14548,3443,55180,28544">
+      <Sockets>
+        <Socket nodeId="28544" itemId="1"/>
+      </Sockets>
+    </Spec>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Spark">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Chrono Star
+Time-Lost Sapphire
+Radius: Large
+Implicits: 0
+Small Passive Skills in Radius also grant +15 to maximum Mana
+Small Passive Skills in Radius also grant 8% increased Spell Damage
+    </Item>
+    <ItemSet id="1"/>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
   ...acidicConcoctionBenchmarks,
   ...toxicQuiverBenchmarks,
 );

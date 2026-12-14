@@ -88,7 +88,7 @@ export function resolveJewelRadiusSpec(item: Item, game: GameId, tree: PassiveTr
     .map(line => normalizeStatLineToEn(line)).join('\n');
   const identity = [item.name, item.nameZh, item.baseName].filter(Boolean).join(' ');
   const fallbackSmall = game === 'poe2' && /From Nothing|无根之源|無根之源|从无到有|從無到有|无中生有|無中生有|Against the Darkness|抗衡黑暗|Time-Lost|失落的|时迭|時迭/i.test(identity);
-  const cjkRadius = lines.match(/(?:影响范围|影響範圍|范围|範圍)\s*[:：]\s*(极大|極大|非常大|小|中|大)/);
+  const cjkRadius = lines.match(/(?:影响范围|影響範圍|范围|範圍)\s*[:：]\s*(极大型|極大型|非常大型|极大|極大|非常大|巨型|巨大|小型|小|中型|中|大型|大)(?![\u4e00-\u9fff]*[圈环環])/);
   const poe2Bounds = game === 'poe2' ? getPoe2JewelRadiusBounds(item, tree.version) : null;
   const timeless = /^(英雄悲剧|英雄悲劇|英雄的悲歌|不朽恨意|不朽之恨|Lethal Pride|Brutal Restraint|Militant Faith|Elegant Hubris|Glorious Vanity|Heroic Tragedy|Undying Hate)$/i.test(item.name);
   if (!poe2Bounds?.inner && !fallbackSmall && !cjkRadius && !timeless && !/radius|\bRing\b/i.test(lines) && !/Time-Lost|Against the Darkness|Intuitive Leap|Lioneye's Fall|Energy From Within|Unnatural Instinct/i.test(`${item.name} ${item.baseName}`)) return null;
@@ -96,9 +96,22 @@ export function resolveJewelRadiusSpec(item: Item, game: GameId, tree: PassiveTr
   const center = remote ? Object.values(tree.nodes).find(node => node.kind === 'keystone' &&
     [node.name.en, node.name.zh, node.name.zhTw].some(name => name?.toLowerCase() === remote[1]!.trim().toLowerCase())) : socket;
   if (!center) return null;
-  let label = cjkRadius ? ({'小': 'Small', '中': 'Medium', '大': 'Large', '极大': 'Very Large', '極大': 'Very Large', '非常大': 'Very Large'} as Record<string, ReturnType<typeof resolveJewelRadiusLabel>>)[cjkRadius[1]!]! : fallbackSmall && !/Radius\s*:|Upgrades Radius to/i.test(lines) ? 'Small' : resolveJewelRadiusLabel(item, game);
+  const hasRadiusUpgrade = /Upgrades Radius to|将范围升级为|將範圍升級為/i.test(lines);
+  const cjkLabelMap: Record<string, ReturnType<typeof resolveJewelRadiusLabel>> = {
+    小: 'Small', 小型: 'Small',
+    中: 'Medium', 中型: 'Medium',
+    大: 'Large', 大型: 'Large',
+    极大: 'Very Large', 極大: 'Very Large', 非常大: 'Very Large',
+    极大型: 'Very Large', 極大型: 'Very Large', 非常大型: 'Very Large',
+    巨型: 'Massive', 巨大: 'Massive',
+  };
+  let label = !hasRadiusUpgrade && cjkRadius
+    ? cjkLabelMap[cjkRadius[1]!]!
+    : fallbackSmall && !hasRadiusUpgrade && !/Radius\s*:/i.test(lines)
+      ? 'Small'
+      : resolveJewelRadiusLabel(item, game);
   const explicitLabel = lines.match(/(?:^|\n)Radius\s*:\s*(Small|Medium|Large|Very Large|Massive)(?:\n|$)/i);
-  if (explicitLabel && !/Upgrades Radius to/i.test(lines)) label = ['Small', 'Medium', 'Large', 'Very Large', 'Massive'].find(value => value.toLowerCase() === explicitLabel[1]!.toLowerCase()) as ReturnType<typeof resolveJewelRadiusLabel>;
+  if (explicitLabel && !hasRadiusUpgrade) label = ['Small', 'Medium', 'Large', 'Very Large', 'Massive'].find(value => value.toLowerCase() === explicitLabel[1]!.toLowerCase()) as ReturnType<typeof resolveJewelRadiusLabel>;
   // Upstream PoB 2 Data/Uniques/jewel.lua:96-108 fixes PoE 2 Heroic Tragedy & Undying Hate to Very Large (0_5: 1800px / 1_0: 1260px),
   // healing historical Workshop items that stamped `Radius: Large`; PoE 1 Heroic Tragedy uses Large (1800px).
   if (game === 'poe2' && (/^(?:Heroic Tragedy|Undying Hate|英雄悲剧|英雄悲劇|英雄的悲歌|不朽恨意|不朽之恨)$/i.test(item.name.trim()) ||

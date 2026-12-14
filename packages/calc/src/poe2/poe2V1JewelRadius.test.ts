@@ -236,6 +236,38 @@ describe('regular and special jewels on the shipped 1_0 tree', () => {
     build.tree.allocatedNodeIds = build.tree.allocatedNodeIds.filter(id => id !== 32905);
     expect(resolveActiveTreeReachability(build, tree).reachable.has(inside.id)).toBe(false);
   });
+
+  it('keeps localized ordinary radius headers as discs while preserving Controlled Metamorphosis annuli', () => {
+    const discCases = [
+      ['影响范围: 小型', 840, 1200],
+      ['范围: 中型', 966, 1380],
+      ['影響範圍: 大型', 1092, 1560],
+      ['范围: 极大型', 1260, 1800],
+      ['影響範圍: 非常大型', 1260, 1800],
+    ] as const;
+    for (const [header, r10, r05] of discCases) {
+      const timeLost = jewel('失落的蓝宝石', [], { baseName: 'Time-Lost Sapphire', rarity: 'RARE', rawText: header });
+      expect(getPoe2JewelRadiusBounds(timeLost, '1_0')).toEqual({ inner: 0, outer: r10 });
+      expect(getPoe2JewelRadiusBounds(timeLost, '0_5')).toEqual({ inner: 0, outer: r05 });
+    }
+    const fnLocalized = jewel('从无到有', ['Passives in Radius of Chaos Inoculation can be Allocated without being connected to your tree'], {
+      rawText: '影响范围: 小型',
+    });
+    expect(getPoe2JewelRadiusBounds(fnLocalized, '1_0')).toEqual({ inner: 0, outer: 840 });
+    expect(getPoe2JewelRadiusBounds(fnLocalized, '0_5')).toEqual({ inner: 0, outer: 1200 });
+
+    const upgraded = jewel('失落的蓝宝石', ['将范围升级为极大型'], {
+      baseName: 'Time-Lost Sapphire',
+      rarity: 'RARE',
+      rawText: '影响范围: 小型',
+    });
+    expect(getPoe2JewelRadiusBounds(upgraded, '1_0')).toEqual({ inner: 0, outer: 1260 });
+    expect(getPoe2JewelRadiusBounds(upgraded, '0_5')).toEqual({ inner: 0, outer: 1800 });
+
+    const controlled = jewel('可控变形', [], { rawText: '影响范围: 小型' });
+    expect(getPoe2JewelRadiusBounds(controlled, '1_0')).toEqual({ inner: 672, outer: 924 });
+    expect(getPoe2JewelRadiusBounds(controlled, '0_5')).toEqual({ inner: 960, outer: 1320 });
+  });
 });
 
 describe('PoE 1 radius non-regression through the shared API', () => {

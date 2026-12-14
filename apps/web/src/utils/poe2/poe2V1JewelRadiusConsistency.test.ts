@@ -170,6 +170,39 @@ for (const tree of trees) {
       }
     }
 
+    it('keeps localized ordinary Time-Lost and From Nothing headers as discs matching calc (never annuli)', () => {
+      const targetSocket = tree.nodes[7960] ?? socketNode;
+      const smallTimeLost = jewel('失落的蓝宝石', { baseName: 'Time-Lost Sapphire', rarity: 'RARE', rawText: '影响范围: 小型' });
+      const spec = resolveJewelRadiusSpec(smallTimeLost, 'poe2', tree, targetSocket)!;
+      expect(spec.innerRadius).toBeUndefined();
+      expect(spec.outerRadius).toBe(current ? 840 : 1200);
+      expectGeometry(spec, tree);
+      if (current && tree.nodes[7960]) {
+        expect(spec.affectedNodeIds).toContain(5728);
+        expect(spec.affectedNodeIds).not.toContain(47931);
+      }
+
+      const upgradedTimeLost = jewel('失落的蓝宝石', {
+        baseName: 'Time-Lost Sapphire',
+        rarity: 'RARE',
+        rawText: '影响范围: 小型',
+        explicits: ['将范围升级为极大型'],
+      });
+      const upgradedSpec = resolveJewelRadiusSpec(upgradedTimeLost, 'poe2', tree, targetSocket)!;
+      expect(upgradedSpec.innerRadius).toBeUndefined();
+      expect(upgradedSpec.outerRadius).toBe(current ? 1260 : 1800);
+      expectGeometry(upgradedSpec, tree);
+
+      const fnLocalized = jewel('从无到有', {
+        rawText: '影响范围: 小型',
+        explicits: ['Passives in Radius of Chaos Inoculation can be Allocated without being connected to your tree'],
+      });
+      const fnSpec = resolveJewelRadiusSpec(fnLocalized, 'poe2', tree, targetSocket)!;
+      expect(fnSpec.innerRadius).toBeUndefined();
+      expect(fnSpec.outerRadius).toBe(current ? 840 : 1200);
+      expectGeometry(fnSpec, tree, 56349);
+    });
+
     it('matches Entwined Realities canvas rings and jump allocation', () => {
       const build = createEmptyBuild('poe2');
       expect(tree.nodes[32905]!.name.en).toBe('Entwined Realities');
