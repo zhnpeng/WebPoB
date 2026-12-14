@@ -363,6 +363,20 @@ describe('in-place ascendancy choice popover and mobile list', () => {
     expect(shortHtml).toContain('flex-1 min-h-0');
     expect(shortHtml).toContain('shrink-0 border-t');
     expect(shortHtml).toContain('data-testid="poe2-ascendancy-unallocate-btn"');
+
+    // Ultra-short canvases (<184px) must never exceed actual available height.
+    for (const h of [150, 80, 32]) {
+      const tiny = computeAnchoredPopoverPosition({
+        anchorX: 500, anchorY: h - 10, containerWidth: 1000, containerHeight: h, popoverWidth: 312, popoverHeight: 460, margin: 12,
+      });
+      expect(tiny.top).toBeGreaterThanOrEqual(0);
+      expect(tiny.maxHeight).toBeGreaterThanOrEqual(0);
+      expect(tiny.top + tiny.maxHeight).toBeLessThanOrEqual(h);
+      if (h === 150) {
+        expect(tiny.top).toBe(12);
+        expect(tiny.maxHeight).toBe(126);
+      }
+    }
   });
 
   it.each(locales)('renders desktop popover and mobile list cleanly in %s for Formative Years (30726) and Target: Cadigan\'s Forge (15622)', locale => {

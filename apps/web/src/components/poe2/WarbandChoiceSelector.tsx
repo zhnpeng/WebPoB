@@ -86,12 +86,13 @@ export function computeAnchoredPopoverPosition(params: {
   const maxLeft = Math.max(margin, containerWidth - effectiveWidth - margin);
   const left = Math.round(Math.max(margin, Math.min(rawLeft, maxLeft)));
 
-  const maxAllowedHeight = Math.max(160, containerHeight - margin * 2);
+  const safeMargin = Math.min(margin, Math.max(0, Math.floor(containerHeight / 4)));
+  const maxAllowedHeight = Math.max(0, containerHeight - safeMargin * 2);
   const effectiveHeight = Math.min(popoverHeight, maxAllowedHeight);
   const rawTop = anchorY - Math.round(effectiveHeight * 0.35);
-  const maxTop = Math.max(margin, containerHeight - effectiveHeight - margin);
-  const top = Math.round(Math.max(margin, Math.min(rawTop, maxTop)));
-  const maxHeight = Math.max(160, Math.min(maxAllowedHeight, containerHeight - margin - top));
+  const maxTop = Math.max(safeMargin, containerHeight - effectiveHeight - safeMargin);
+  const top = Math.round(Math.max(safeMargin, Math.min(rawTop, maxTop)));
+  const maxHeight = Math.max(0, Math.min(maxAllowedHeight, containerHeight - safeMargin - top));
   return { left, top, maxHeight, placement };
 }
 
