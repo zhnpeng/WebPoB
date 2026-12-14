@@ -202,7 +202,7 @@ export function formatPassiveNodeDisplayStats(
       : isChineseLocale(locale) && statsZh?.length ? statsZh : stats;
     return localized.flatMap((line, index) => {
       const text = isChineseLocale(locale) && !/[\u4e00-\u9fff]/.test(line) ? stats[index] ?? line : line;
-      return localizeStatLine(text, locale).split('\n').map(part => part.trim()).filter(Boolean);
+      return localizeStatLine(text, locale, game).split('\n').map(part => part.trim()).filter(Boolean);
     });
   };
   const baseLines = formatLocalizedStatLines(node.stats, node.statsZh, node.statsZhTw);

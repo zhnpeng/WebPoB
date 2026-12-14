@@ -230,15 +230,15 @@ describe('PoE 2 1.0 #2778 conditional support damage', () => {
     expect(analyzeConfigRelevance(b).byId.adhesiveGrenadesStationary?.visible).toBe(false);
     b.skills.push(group('grenade', ['poe2_explosivegrenade', 'poe2_adhesivegrenadessupporttwo']));
     expect(analyzeConfigRelevance(b).byId.adhesiveGrenadesStationary).toMatchObject({ visible: true,
-      labelEn: '# of seconds stationary', labelZhCn: '手雷停留秒数', labelZhTw: '手榴彈停留秒數' });
+      labelEn: '# of seconds stationary', labelZhCn: '榴弹停留秒数', labelZhTw: '擲彈停留秒數' });
     b.skills[1]!.enabled = false;
     expect(analyzeConfigRelevance(b).byId.adhesiveGrenadesStationary?.visible).toBe(false);
   });
 
   it.each([
     ['en', '# of seconds stationary', 'Energy Shield Cost', 'Energy Shield /s'],
-    ['zh-CN', '手雷停留秒数', '能量护盾消耗', '每秒能量护盾消耗'],
-    ['zh-TW', '手榴彈停留秒數', '能量護盾消耗', '每秒能量護盾消耗'],
+    ['zh-CN', '榴弹停留秒数', '能量护盾消耗', '每秒能量护盾消耗'],
+    ['zh-TW', '擲彈停留秒數', '能量護盾消耗', '每秒能量護盾消耗'],
   ] as const)('renders stationary and ES cost controls in %s', (locale, stationary, upfront, sustained) => {
     store.build = build([group('main', ['poe2_explosivegrenade', 'poe2_adhesivegrenadessupporttwo'])]);
     store.calc = calculateBuild(store.build); store.locale = locale;

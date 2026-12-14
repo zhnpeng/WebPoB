@@ -1099,8 +1099,8 @@ export function analyzeConfigRelevance(
 
   pushControl({
     id: 'adhesiveGrenadesStationary', section: 'buffsAndAilments', game: 'poe2',
-    labelEn: '# of seconds stationary', labelZhCn: '手雷停留秒数', labelZhTw: '手榴彈停留秒數',
-    keywords: ['adhesive', 'grenades', 'stationary', '手雷', '手榴彈'],
+    labelEn: '# of seconds stationary', labelZhCn: '榴弹停留秒数', labelZhTw: '擲彈停留秒數',
+    keywords: ['adhesive', 'grenades', 'stationary', '榴弹', '擲彈', '胶粘榴弹', '黏性擲彈', '手雷', '手榴彈'],
     mechanicallyRelevant: build.skills.some(group => group.enabled &&
       (!group.weaponSets?.length || group.weaponSets.includes(build.activeWeaponSet)) &&
       group.gems.some(gem => gem.enabled && gem.gemId === 'poe2_adhesivegrenadessupporttwo')),

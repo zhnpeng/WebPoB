@@ -1028,7 +1028,9 @@ export function resolveItemEffectiveStats(
   const lazyPoe2Base = game === 'poe2' && item.rawText && !item.weaponStats && !item.armourStats
     ? getBaseItemStats(item.baseName, 0, game) : undefined;
   // Hand Wraps have no base defence array; their implicit supplies all local defences.
-  const needsPoe2LocalArmour = game === 'poe2' && (
+  const isNonArmourSlot = Boolean(item.weaponStats) ||
+    ['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap', 'Amulet', 'Ring 1', 'Ring 2', 'Ring 3', 'Belt'].includes(item.slotType ?? '');
+  const needsPoe2LocalArmour = game === 'poe2' && !isNonArmourSlot && (
     (!item.armourStats && ['Body Armour', 'Helmet', 'Gloves', 'Boots'].includes(item.slotType ?? '')) ||
     [...item.implicits, ...item.explicits].some(raw => {
       const line = normalizeStatLineToEn(raw.replace(/\{[^}]*\}/g, '').trim());
