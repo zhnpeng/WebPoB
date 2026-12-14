@@ -1,5 +1,5 @@
 import type { Locale, PassiveNode, PassiveNodeVariantEffect, PassiveTreeData } from '@webpob/core';
-import { useId } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { Check, Sparkles, X } from 'lucide-react';
 import { normalizeAscendancyTreeKey } from '@webpob/data';
 import { isChineseLocale, localizeStatLine, localizeText, uiText } from '@webpob/i18n';
@@ -65,28 +65,34 @@ export function computeAnchoredPopoverPosition(params: {
   popoverHeight?: number;
   gap?: number;
   margin?: number;
-}): { left: number; top: number; placement: 'right' | 'left' } {
+}): { left: number; top: number; maxHeight: number; placement: 'right' | 'left' } {
   const {
     anchorX,
     anchorY,
     containerWidth,
     containerHeight,
     popoverWidth = 312,
-    popoverHeight = 360,
+    popoverHeight = 440,
     gap = 28,
     margin = 12,
   } = params;
-  const safeWidth = Math.max(containerWidth, popoverWidth + margin * 2);
-  const safeHeight = Math.max(containerHeight, popoverHeight + margin * 2);
+  const maxWidth = Math.max(0, containerWidth - margin * 2);
+  const effectiveWidth = maxWidth > 0 ? Math.min(popoverWidth, maxWidth) : popoverWidth;
   const rightCandidate = anchorX + gap;
-  const fitsRight = rightCandidate + popoverWidth <= safeWidth - margin;
-  const leftCandidate = anchorX - popoverWidth - gap;
+  const fitsRight = rightCandidate + effectiveWidth <= containerWidth - margin;
+  const leftCandidate = anchorX - effectiveWidth - gap;
   const placement: 'right' | 'left' = fitsRight || leftCandidate < margin ? 'right' : 'left';
   const rawLeft = placement === 'right' ? rightCandidate : leftCandidate;
-  const left = Math.round(Math.max(margin, Math.min(rawLeft, safeWidth - popoverWidth - margin)));
-  const rawTop = anchorY - Math.round(popoverHeight * 0.35);
-  const top = Math.round(Math.max(margin, Math.min(rawTop, safeHeight - popoverHeight - margin)));
-  return { left, top, placement };
+  const maxLeft = Math.max(margin, containerWidth - effectiveWidth - margin);
+  const left = Math.round(Math.max(margin, Math.min(rawLeft, maxLeft)));
+
+  const maxAllowedHeight = Math.max(160, containerHeight - margin * 2);
+  const effectiveHeight = Math.min(popoverHeight, maxAllowedHeight);
+  const rawTop = anchorY - Math.round(effectiveHeight * 0.35);
+  const maxTop = Math.max(margin, containerHeight - effectiveHeight - margin);
+  const top = Math.round(Math.max(margin, Math.min(rawTop, maxTop)));
+  const maxHeight = Math.max(160, Math.min(maxAllowedHeight, containerHeight - margin - top));
+  return { left, top, maxHeight, placement };
 }
 
 function getChoicePrompt(parentId: number, locale: Locale): string {
@@ -106,6 +112,7 @@ export function AscendancyChoicePopover({
   locale,
   left,
   top,
+  maxHeight,
   onSelect,
   onUnallocate,
   onClose,
@@ -116,31 +123,45 @@ export function AscendancyChoicePopover({
   locale: Locale;
   left: number;
   top: number;
+  maxHeight?: number;
   onSelect: (value: string) => void;
   onUnallocate: () => void;
   onClose: () => void;
 }) {
   const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const title = localizeText(parent.name, locale);
   const showEnglishSub = isChineseLocale(locale) && parent.name.en && parent.name.en !== title;
   const prompt = getChoicePrompt(parent.id, locale);
   const effects = parent.variantEffects ?? [];
 
+  useEffect(() => {
+    const root = dialogRef.current;
+    if (!root) return;
+    const preferred =
+      root.querySelector<HTMLButtonElement>('button[aria-pressed="true"]') ??
+      root.querySelector<HTMLButtonElement>('button[data-testid^="poe2-ascendancy-option-"]') ??
+      root;
+    preferred.focus();
+  }, [parent.id]);
+
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="false"
       aria-labelledby={titleId}
       data-testid="poe2-ascendancy-choice-popover"
       data-node-id={parent.id}
-      style={{ left, top }}
+      style={{ left, top, ...(maxHeight !== undefined ? { maxHeight } : {}) }}
       onClick={event => event.stopPropagation()}
       onMouseDown={event => event.stopPropagation()}
       onMouseUp={event => event.stopPropagation()}
       onWheel={event => event.stopPropagation()}
-      className="hidden md:flex flex-col absolute z-40 w-[312px] max-w-[calc(100%-1.5rem)] rounded-lg border border-amber-400/60 bg-[#0e121d]/96 shadow-[0_14px_40px_rgba(0,0,0,0.75)] backdrop-blur-md text-xs text-zinc-100 pointer-events-auto"
+      className="hidden md:flex flex-col absolute z-40 w-[312px] max-w-[calc(100%-1.5rem)] overflow-hidden rounded-lg border border-amber-400/60 bg-[#0e121d]/96 shadow-[0_14px_40px_rgba(0,0,0,0.75)] backdrop-blur-md text-xs text-zinc-100 pointer-events-auto focus:outline-none"
     >
-      <div className="flex items-start justify-between gap-2 border-b border-[#252c40] px-3 py-2.5 bg-[#141928]/90 rounded-t-lg">
+      <div className="shrink-0 flex items-start justify-between gap-2 border-b border-[#252c40] px-3 py-2.5 bg-[#141928]/90 rounded-t-lg">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
             <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
@@ -162,7 +183,7 @@ export function AscendancyChoicePopover({
         </button>
       </div>
 
-      <div className="p-2.5 space-y-1.5 max-h-[min(22rem,55vh)] overflow-y-auto">
+      <div className="flex-1 min-h-0 p-2.5 space-y-1.5 overflow-y-auto">
         {effects.map(effect => {
           const effectIdStr = String(effect.id);
           const isSelected = selectedId === effectIdStr;
@@ -204,7 +225,7 @@ export function AscendancyChoicePopover({
         })}
       </div>
 
-      <div className="border-t border-[#252c40] px-3 py-2 flex flex-wrap items-center justify-between gap-2 bg-[#111624]/90 rounded-b-lg">
+      <div className="shrink-0 border-t border-[#252c40] px-3 py-2 flex flex-wrap items-center justify-between gap-2 bg-[#111624]/90 rounded-b-lg">
         <div className="flex items-center gap-1.5 flex-wrap">
           {selectedId && (
             <button

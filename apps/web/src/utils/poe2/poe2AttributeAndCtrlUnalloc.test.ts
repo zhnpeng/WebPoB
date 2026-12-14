@@ -459,11 +459,42 @@ describe('canvas allocation gestures and picker controls', () => {
     expect(store.getState().build.tree.allocatedNodeIds).not.toContain(31);
     expect(elements(rendered).find(node => node.type === AscendancyChoicePopover)).toBeUndefined();
 
-    // Re-click to allocate, then verify explicit unallocate button inside popover works.
+    // Undo after opening the picker must immediately clear picker suppression so hover tooltips work.
     mouse(31);
-    const forUnalloc = elements(rendered).find(node => node.type === AscendancyChoicePopover);
-    expect(forUnalloc).toBeDefined();
-    forUnalloc.props.onUnallocate();
+    expect(elements(rendered).find(node => node.type === AscendancyChoicePopover)).toBeDefined();
+    store.getState().undo();
+    render();
+    expect(store.getState().build.tree.allocatedNodeIds).not.toContain(31);
+    expect(elements(rendered).find(node => node.type === AscendancyChoicePopover)).toBeUndefined();
+    canvas().props.onMouseMove({ currentTarget: surface, clientX: 500, clientY: 300 });
+    render();
+    expect(byId('tree-node-tooltip')).toBeDefined();
+
+    // Keyboard-accessible launcher inside Allocated Passives drawer opens the picker for an already-allocated choice node.
+    vi.stubGlobal('requestAnimationFrame', () => 1);
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    mouse(31);
+    elements(rendered).find(node => node.type === AscendancyChoicePopover).props.onClose();
+    render();
+    expect(elements(rendered).find(node => node.type === AscendancyChoicePopover)).toBeUndefined();
+    const allocatedBtn = elements(rendered).find(
+      node => node.type === 'button' && node.props?.['aria-label'] === '已点总览',
+    );
+    expect(allocatedBtn).toBeDefined();
+    allocatedBtn.props.onClick();
+    render();
+    const launcher = byId('allocated-ascendancy-choice-btn-31');
+    expect(launcher).toBeDefined();
+    launcher.props.onClick();
+    render();
+    const keyboardOpened = elements(rendered).find(node => node.type === AscendancyChoicePopover);
+    expect(keyboardOpened).toBeDefined();
+    expect(keyboardOpened.props.parent.id).toBe(31);
+    expect(keyboardOpened.props.maxHeight).toBeGreaterThanOrEqual(160);
+    expect(keyboardOpened.props.top + keyboardOpened.props.maxHeight).toBeLessThanOrEqual(600 - 12);
+
+    // Re-click to allocate, then verify explicit unallocate button inside popover works.
+    keyboardOpened.props.onUnallocate();
     render();
     expect(store.getState().build.tree.allocatedNodeIds).not.toContain(31);
     expect(elements(rendered).find(node => node.type === AscendancyChoicePopover)).toBeUndefined();

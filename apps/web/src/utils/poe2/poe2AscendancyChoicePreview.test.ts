@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import type { ReactElement } from 'react';
+import { createElement, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { Locale, PassiveNode, PassiveTreeData } from '@webpob/core';
@@ -338,13 +338,37 @@ describe('in-place ascendancy choice popover and mobile list', () => {
     expect(clampedEdge.left).toBeGreaterThanOrEqual(12);
     expect(clampedEdge.left + 312).toBeLessThanOrEqual(400 - 12);
     expect(clampedEdge.top).toBeGreaterThanOrEqual(12);
-    expect(clampedEdge.top + 360).toBeLessThanOrEqual(500 - 12);
+    expect(clampedEdge.top + clampedEdge.maxHeight).toBeLessThanOrEqual(500 - 12);
+
+    // Long options (e.g. Defensive Styles 57008) near bottom of a short canvas must never clip the footer.
+    const defensive = shippedTree.nodes[57008]!;
+    const shortBottom = computeAnchoredPopoverPosition({
+      anchorX: 500, anchorY: 350, containerWidth: 1000, containerHeight: 360, popoverWidth: 312, popoverHeight: 460,
+    });
+    expect(shortBottom.top).toBe(12);
+    expect(shortBottom.top + shortBottom.maxHeight).toBeLessThanOrEqual(360 - 12);
+    const shortHtml = renderToStaticMarkup(createElement(AscendancyChoicePopover, {
+      parent: defensive,
+      selectedId: '60964',
+      allocated: true,
+      locale: 'en',
+      left: shortBottom.left,
+      top: shortBottom.top,
+      maxHeight: shortBottom.maxHeight,
+      onSelect: () => {},
+      onUnallocate: () => {},
+      onClose: () => {},
+    }));
+    expect(shortHtml).toContain(`max-height:${shortBottom.maxHeight}px`);
+    expect(shortHtml).toContain('flex-1 min-h-0');
+    expect(shortHtml).toContain('shrink-0 border-t');
+    expect(shortHtml).toContain('data-testid="poe2-ascendancy-unallocate-btn"');
   });
 
   it.each(locales)('renders desktop popover and mobile list cleanly in %s for Formative Years (30726) and Target: Cadigan\'s Forge (15622)', locale => {
     const formative = shippedTree.nodes[30726]!;
     const forge = shippedTree.nodes[15622]!;
-    const popoverHtml = renderToStaticMarkup(AscendancyChoicePopover({
+    const popoverHtml = renderToStaticMarkup(createElement(AscendancyChoicePopover, {
       parent: formative,
       selectedId: '49529',
       allocated: true,
