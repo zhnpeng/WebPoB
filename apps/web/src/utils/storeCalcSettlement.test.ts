@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CalcOutput } from '@webpob/core';
+import type { Build, CalcOutput } from '@webpob/core';
 import { createEmptyBuild } from '@webpob/data';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
 
@@ -610,5 +610,108 @@ describe('URL imports and worker calculation settlement', () => {
       enemyLevel: 65,
       enemyArmour: 9999,
     });
+  });
+
+  it('reconciles same-character re-imports through replaceBuild and preserves disabled groups, supports, and main skill selection', async () => {
+    const { useWebPobStore: store } = await import('../store/useWebPobStore');
+    const firstImport: Build = {
+      ...createEmptyBuild('poe2'),
+      id: 'char-import-1',
+      name: 'ParryTester',
+      mainSkillGroupId: 'sg_sword_parry',
+      skills: [
+        {
+          id: 'sg_dagger_parry',
+          label: 'Weapon 2 (Parry)',
+          enabled: false,
+          slot: 'Weapon 2',
+          weaponSets: [1],
+          source: 'Item:Weapon 2:Parrying Dagger',
+          gems: [
+            { instanceId: 'g1', gemId: 'poe2_parry', skillIdAttr: 'ParryDaggerPlayer', level: 20, quality: 0, enabled: true, fromItem: true },
+            { instanceId: 's1', gemId: 'poe2_minionpactsupport', level: 1, quality: 0, enabled: false },
+          ],
+        },
+        {
+          id: 'sg_sword_parry',
+          label: 'Weapon 1 Swap (Parry)',
+          enabled: true,
+          slot: 'Weapon 1 Swap',
+          weaponSets: [2],
+          source: 'Item:Weapon 1 Swap:Balanced Longsword',
+          gems: [
+            { instanceId: 'g2', gemId: 'poe2_parry', skillIdAttr: 'ParrySwordTwoHandPlayer', level: 20, quality: 0, enabled: true, fromItem: true },
+          ],
+        },
+      ],
+    };
+    mocks.calculate.mockResolvedValue(createEmptyCalcOutput(firstImport));
+    await store.getState().replaceBuild(firstImport);
+    mocks.pickBest.mockClear();
+
+    // Re-import the same character with reversed skill order and omitted locally-kept support
+    const reimport: Build = {
+      ...createEmptyBuild('poe2'),
+      id: 'char-import-2',
+      name: 'ParryTester',
+      mainSkillGroupId: 'ggg_sg_2',
+      skills: [
+        {
+          id: 'ggg_sg_1',
+          label: 'Weapon 1 Swap (Parry)',
+          enabled: true,
+          slot: 'Weapon 1 Swap',
+          weaponSets: [2],
+          source: 'Item:Weapon 1 Swap:Balanced Longsword',
+          gems: [
+            { instanceId: 'ng1', gemId: 'poe2_parry', skillIdAttr: 'ParrySwordTwoHandPlayer', level: 20, quality: 0, enabled: true, fromItem: true },
+          ],
+        },
+        {
+          id: 'ggg_sg_2',
+          label: 'Weapon 2 (Parry)',
+          enabled: true,
+          slot: 'Weapon 2',
+          weaponSets: [1],
+          source: 'Item:Weapon 2:Parrying Dagger',
+          gems: [
+            { instanceId: 'ng2', gemId: 'poe2_parry', skillIdAttr: 'ParryDaggerPlayer', level: 20, quality: 0, enabled: true, fromItem: true },
+          ],
+        },
+      ],
+    };
+    await store.getState().replaceBuild(reimport, { autoPickBestSkill: true, reconcileCharacterSkills: true });
+
+    const state = store.getState().build;
+    expect(mocks.pickBest).not.toHaveBeenCalled();
+    expect(state.mainSkillGroupId).toBe('sg_sword_parry');
+    const daggerGroup = state.skills.find((g) => g.gems[0]?.skillIdAttr === 'ParryDaggerPlayer');
+    expect(daggerGroup).toBeDefined();
+    expect(daggerGroup?.id).toBe('sg_dagger_parry');
+    expect(daggerGroup?.enabled).toBe(false);
+    expect(daggerGroup?.gems.find((g) => g.gemId === 'poe2_minionpactsupport')).toMatchObject({
+      gemId: 'poe2_minionpactsupport',
+      enabled: false,
+    });
+
+    // Importing a different character name must NOT carry over prior skills or suppress autoPickBestSkill
+    const otherChar: Build = {
+      ...reimport,
+      id: 'char-import-other',
+      name: 'DifferentHero',
+    };
+    mocks.pickBest.mockResolvedValueOnce({
+      mainSkillGroupId: 'ggg_sg_1',
+      activeWeaponSet: 2,
+      totalDps: 500,
+      skillName: { en: 'Parry', zh: '招架' },
+      changed: true,
+      output: createEmptyCalcOutput(otherChar),
+    });
+    await store.getState().replaceBuild(otherChar, { autoPickBestSkill: true, reconcileCharacterSkills: true });
+    expect(mocks.pickBest).toHaveBeenCalledTimes(1);
+    const otherDagger = store.getState().build.skills.find((g) => g.gems[0]?.skillIdAttr === 'ParryDaggerPlayer');
+    expect(otherDagger?.enabled).toBe(true);
+    expect(otherDagger?.gems.some((g) => g.gemId === 'poe2_minionpactsupport')).toBe(false);
   });
 });

@@ -1214,7 +1214,7 @@ export function ImportExportTab() {
           ensureSecondaryDataLoaded('poe2'),
         ]);
         const { build: imported, skippedGems } = await fetchWeGamePoe2BuildWithDiagnostics(raw, effectiveProxy);
-        await replaceBuild(imported, { autoPickBestSkill: true });
+        await replaceBuild(imported, { autoPickBestSkill: true, reconcileCharacterSkills: true });
         setImportSkippedGems(skippedGems);
         setMessage({
           ok: true,
@@ -1283,7 +1283,7 @@ export function ImportExportTab() {
   };
 
   const installCharacterBuild = async ({ build: imported, skippedGems }: ReturnType<typeof parseCharacterJsonToBuildWithDiagnostics>) => {
-    await replaceBuild(imported, { autoPickBestSkill: true });
+    await replaceBuild(imported, { autoPickBestSkill: true, reconcileCharacterSkills: true });
     setCharSkippedGems(skippedGems);
     const passives = imported.tree.allocatedNodeIds.length;
     const items = Object.keys(imported.equipped).length;

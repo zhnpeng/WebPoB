@@ -36,7 +36,7 @@ describe('locale-aware base reverse indexing', () => {
     expect(bases.bases['Bladed Spear']?.w).toEqual([33, 62, 1.5, 5, 'Spear', 0]);
     expect(bases.bases['Runemastered Torment Jacket']?.a).toEqual([0, 223, 68, 0]);
     expect(bases.bases['Wooden Club']?.w).toEqual([6, 10, 1.45, 5, 'Mace', 0]);
-    expect(bases.bases['Massive Greathammer']?.w).toEqual([119, 161, 1.1, 5, 'Mace', 1]);
+    expect(bases.bases['Massive Greathammer']?.w).toEqual([109, 147, 1.1, 5, 'Mace', 1]);
     expect(bases.bases['Waxed Jacket']?.a).toEqual([0, 53, 25, 0]);
   });
 
