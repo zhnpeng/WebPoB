@@ -5029,7 +5029,7 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
     .replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1')
     .replace(/^\{[^}]+\}\s*/g, '')
     .replace(/\{[^}]+\}/g, '')
-    .replace(/（(?:已增强|未满足|基底|工艺|附魔|亵渎|褻瀆)）/g, '')
+    .replace(/（(?:已增强|未满足|基底|工艺|工藝|附魔|分裂|[亵褻][渎瀆])）/g, '')
     .replace(
       /\((?:implicit|crafted|enchant|fractured|rune|desecrated|scourge|mutated|augmented|unmet|crucible|veiled|synthetic)\)/gi,
       '',

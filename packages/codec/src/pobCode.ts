@@ -54,49 +54,125 @@ import {
   unescapeXml,
 } from './pobXmlHelpers.js';
 
-/** Item parsing keeps source annotations in rawText and calculation mods tag-free. */
-function formatItemWithSourceTags(item: Item, game: GameId): string {
-  const itemText = formatItemToPobText(item, game);
-  if (!item.rawText || !/\{(?:enchant|desecrated|crafted|fractured)\}/i.test(item.rawText)) return itemText;
+const HAS_SOURCE_TAG_RE = /(?:(?:\{(enchant|desecrated|crafted|fractured)\})|[（(](enchant|desecrated|crafted|fractured|附魔|[亵褻][渎瀆]|工艺|工藝|分裂)[）)])/i;
+const SOURCE_TAG_RE = /(?:(?:\{(enchant|desecrated|crafted|fractured)\})|[（(](enchant|desecrated|crafted|fractured|附魔|[亵褻][渎瀆]|工艺|工藝|分裂)[）)])/gi;
+const RUNE_SOURCE_TAG_RE = /(?:\{(?:rune|scourge)\}|[（(](?:rune|scourge|符文)[）)])/i;
+const ITEM_HEADER_OR_META_LINE_RE =
+  /^(?:Item Class|Rarity|Quality|Implicits|Sockets|Item Level|LevelReq|Requires|Radius|Limited to|Catalyst|CatalystQuality|Variant|Selected Variant|Has Alt Variant|Prefix|Suffix|Crafted|Unique ID|Armour|Evasion|Energy Shield|Ward|Block|Physical Damage|Elemental Damage|Chaos Damage|Critical|Attacks per Second|Weapon Range|Corrupted|Mirrored|Unidentified|Split|Fractured Item|Synthesised Item|ModRange|--------|\s*$)/i;
+const STRUCTURED_ITEM_HEADER_RE =
+  /^(?:Rarity|Item Class|稀缺度|稀有度|物品类别|物品種類)\s*[:：]|^Implicits\s*:|^-{4,}$/i;
+
+function extractCanonicalModSourceTags(line: string): string {
+  if (RUNE_SOURCE_TAG_RE.test(line)) return '';
+  const seen = new Set<string>();
+  const tags: string[] = [];
+  SOURCE_TAG_RE.lastIndex = 0;
+  for (const match of line.matchAll(SOURCE_TAG_RE)) {
+    const token = (match[1] ?? match[2] ?? '').toLowerCase();
+    const canonical =
+      token === 'enchant' || token === '附魔'
+        ? '{enchant}'
+        : token === 'desecrated' || /^[亵褻][渎瀆]$/.test(token)
+          ? '{desecrated}'
+          : token === 'crafted' || token === '工艺' || token === '工藝'
+            ? '{crafted}'
+            : token === 'fractured' || token === '分裂'
+              ? '{fractured}'
+              : '';
+    if (canonical && !seen.has(canonical)) {
+      seen.add(canonical);
+      tags.push(canonical);
+    }
+  }
+  return tags.join('');
+}
+
+/**
+ * Recovers per-resolved-modifier source tag queues (`{enchant}`, `{desecrated}`,
+ * `{crafted}`, `{fractured}`) from `item.rawText` by reusing `parseItemText` so
+ * rolled ranges, catalyst scaling, corruption scalars, `ModRange`, `{disabled}`,
+ * and active unique variants stay aligned with `item.implicits` / `item.explicits`.
+ */
+export function recoverItemModSourceTagQueues(item: Item, game: GameId): Map<string, string[]> {
+  const sources = new Map<string, string[]>();
+  if (!item.rawText || !HAS_SOURCE_TAG_RE.test(item.rawText)) return sources;
   const keyFor = (line: string) => {
     const normalized = normalizeStatLineToEn(interpolateModRanges(line), game);
-    return game === 'poe2' ? normalizeStatLineToPoe2En(normalized, { item: true }) : normalized;
+    const poe2 = game === 'poe2' ? normalizeStatLineToPoe2En(normalized, { item: true }) : normalized;
+    return poe2.toLowerCase().replace(/\s+/g, ' ').trim();
   };
   const rawLines = item.rawText.split(/\r?\n/);
   const options = { variant: item.variant ?? item.selectedVariant };
-  const parsed = parseItemText(item.rawText, item.id, game, options);
+  const hasStructuredHeader = rawLines.some((l) => STRUCTURED_ITEM_HEADER_RE.test(l.trim()));
+  const parsed = hasStructuredHeader ? parseItemText(item.rawText, item.id, game, options) : null;
   const parsedKeys = parsed ? [...parsed.implicits, ...parsed.explicits].map(keyFor) : [];
-  const sources = new Map<string, string[]>();
+  const useParserProbe = Boolean(parsed && parsedKeys.length > 0);
+  const nameHeaderEnd = (() => {
+    const impIdx = rawLines.findIndex((l) => /^Implicits:/i.test(l.trim()));
+    if (impIdx >= 0) return impIdx;
+    const sepIdx = rawLines.findIndex((l) => /^-{4,}$/.test(l.trim()));
+    if (sepIdx >= 0) return sepIdx;
+    return -1;
+  })();
+
   for (const [index, line] of rawLines.entries()) {
+    const trimmed = line.trim();
+    if (!trimmed || index <= nameHeaderEnd || ITEM_HEADER_OR_META_LINE_RE.test(trimmed)) continue;
+    if (/^\{\s*(?:Prefix|Suffix|Unique|Implicit|Explicit|Crafted|Fractured|Desecrated|Corrupted|Enchant|Mutated|Vaal|Runic|Rune|Master)\s+Modifier/i.test(trimmed)) {
+      continue;
+    }
+    if (RUNE_SOURCE_TAG_RE.test(trimmed)) continue;
+    const tags = extractCanonicalModSourceTags(line);
     let key = keyFor(line);
-    const tags = line.match(/\{(?:enchant|desecrated|crafted|fractured)\}/gi)?.join('') ?? '';
-    if (/\{[^}]+\}/.test(line) && parsed) {
+    if (useParserProbe) {
       // Disable in place to preserve ModRange indexes and implicit boundaries.
-      // Reusing the parser also honors variants, catalysts and corruption scalars.
-      const probe = parseItemText(rawLines.map((raw, i) => i === index ? `{disabled}${raw}` : raw).join('\n'),
-        item.id, game, options);
+      // Reusing the parser also honors variants, disabled lines, catalysts, ranges, and corruption scalars.
+      const probe = parseItemText(
+        rawLines.map((raw, i) => (i === index ? `{disabled}${raw}` : raw)).join('\n'),
+        item.id,
+        game,
+        options,
+      );
       if (!probe) continue;
       const remaining = new Map<string, number>();
       for (const mod of [...probe.implicits, ...probe.explicits]) {
         const probeKey = keyFor(mod);
         remaining.set(probeKey, (remaining.get(probeKey) ?? 0) + 1);
       }
-      const missing = new Set(parsedKeys.filter(parsedKey => {
+      const missing: string[] = [];
+      for (const parsedKey of parsedKeys) {
         const count = remaining.get(parsedKey) ?? 0;
-        if (count === 0) return true;
-        remaining.set(parsedKey, count - 1);
-        return false;
-      }));
-      if (!missing.has(key)) {
-        if (missing.size !== 1) continue;
-        key = [...missing][0]!;
+        if (count === 0) {
+          missing.push(parsedKey);
+        } else {
+          remaining.set(parsedKey, count - 1);
+        }
+      }
+      if (missing.length === 0) continue; // inactive variant, disabled line, or non-mod text
+      const missingSet = new Set(missing);
+      if (!missingSet.has(key)) {
+        if (missingSet.size !== 1) continue;
+        key = missing[0]!;
       }
     }
     const occurrences = sources.get(key) ?? [];
     occurrences.push(tags);
     sources.set(key, occurrences);
   }
-  return itemText.split(/\r?\n/).map(line => {
+  return sources;
+}
+
+/** Item parsing keeps source annotations in rawText and calculation mods tag-free. */
+function formatItemWithSourceTags(item: Item, game: GameId): string {
+  const itemText = formatItemToPobText(item, game);
+  const sources = recoverItemModSourceTagQueues(item, game);
+  if (sources.size === 0) return itemText;
+  const keyFor = (line: string) => {
+    const normalized = normalizeStatLineToEn(interpolateModRanges(line), game);
+    const poe2 = game === 'poe2' ? normalizeStatLineToPoe2En(normalized, { item: true }) : normalized;
+    return poe2.toLowerCase().replace(/\s+/g, ' ').trim();
+  };
+  return itemText.split(/\r?\n/).map((line) => {
     // Consume even untagged occurrences so equal rolls keep their own sources.
     const tags = sources.get(keyFor(line))?.shift() ?? '';
     return /\{(?:enchant|desecrated|crafted|fractured)\}/i.test(line) ? line : tags + line;

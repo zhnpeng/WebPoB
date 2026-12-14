@@ -1,7 +1,8 @@
 import { isOffHandWeaponSlot, isMainHandWeaponSlot } from '@webpob/core';
 import type { EquipmentSlotId, GameId, Item, Locale } from '@webpob/core';
 import { getBaseItemStats, resolveBaseItemName } from '@webpob/data';
-import { normalizeStatLineToEn } from '@webpob/i18n';
+import { recoverItemModSourceTagQueues } from '@webpob/codec';
+import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
 import {
   getDefaultTradeStatus,
   resolveLocalizedItemDisplay,
@@ -716,11 +717,11 @@ function stripAffixMetadataTags(raw: string): {
   const hasTag = (names: string) => new RegExp(`(?:\\{(?:${names})\\}|[（(](?:${names})[）)])`, 'i').test(raw);
   const isCrafted = hasTag('crafted|工艺|工藝');
   const isEnchant = hasTag('enchant|附魔');
-  const isDesecrated = hasTag('desecrated|亵渎|褻瀆');
+  const isDesecrated = hasTag('desecrated|[亵褻][渎瀆]');
   const isFractured = hasTag('fractured|分裂');
-  const isRune = hasTag('rune|scourge');
+  const isRune = hasTag('rune|scourge|符文');
   const cleaned = raw.replace(/\{[^}]*\}/g, '')
-    .replace(/[（(](?:crafted|工艺|工藝|enchant|附魔|desecrated|亵渎|褻瀆|fractured|分裂)[）)]/gi, '')
+    .replace(/[（(](?:crafted|工艺|工藝|enchant|附魔|desecrated|[亵褻][渎瀆]|fractured|分裂)[）)]/gi, '')
     .replace(/\s+/g, ' ').trim();
   return { cleaned, isCrafted, isEnchant, isDesecrated, isFractured, isRune };
 }
@@ -831,18 +832,18 @@ export function extractItemTradeAffixes(
   const results: ExtractedTradeAffix[] = [];
   const scope = classifyItemScope(item, game, slotOverride);
   let seq = 0;
-  const lineKey = (line: string) => normalizeStatLineToEn(line).toLowerCase().replace(/\s+/g, ' ').trim();
+  const lineKey = (line: string) => {
+    const normalized = normalizeStatLineToEn(line, game);
+    const poe2 = game === 'poe2' ? normalizeStatLineToPoe2En(normalized, { item: true }) : normalized;
+    return poe2.toLowerCase().replace(/\s+/g, ' ').trim();
+  };
+  const recoveredQueues = recoverItemModSourceTagQueues(item, game);
   const originQueues = new Map<string, (AffixOrigin | undefined)[]>();
-  const rawLines = (item.rawText?.split(/\r?\n/) ?? []).map(stripAffixMetadataTags);
-  const annotatedKeys = new Set(rawLines.filter(tags => metadataOrigin(tags) && !tags.isRune)
-    .map(tags => lineKey(tags.cleaned)));
-  for (const tags of rawLines) {
-    if (tags.isRune) continue;
-    const key = lineKey(tags.cleaned);
-    if (!annotatedKeys.has(key)) continue;
-    const queue = originQueues.get(key) ?? [];
-    queue.push(metadataOrigin(tags));
-    originQueues.set(key, queue);
+  for (const [key, tagStrings] of recoveredQueues.entries()) {
+    originQueues.set(
+      key,
+      tagStrings.map((tagStr) => (tagStr ? metadataOrigin(stripAffixMetadataTags(tagStr)) : undefined)),
+    );
   }
 
   const processLines = (lines: readonly string[], defaultOrigin: AffixOrigin) => {
@@ -883,9 +884,11 @@ export function extractItemTradeAffixes(
             (!matchedRule.weaponStatGame || matchedRule.weaponStatGame === game);
           const useArmourLocal = scope.isArmour && Boolean(matchedRule.armourStatId);
 
+          // PoE 1 fractured mods share explicit Trade API stat IDs in AFFIX_RULES (no separate PoE 1 fractured catalog).
+          const isExplicitLike = origin === 'explicit' || (game === 'poe1' && origin === 'fractured');
           if (useArmourLocal) {
-            statId = origin === 'explicit' ? matchedRule.armourStatId : undefined;
-          } else if (origin === 'explicit' && useWeaponLocal) {
+            statId = isExplicitLike ? matchedRule.armourStatId : undefined;
+          } else if (isExplicitLike && useWeaponLocal) {
             statId = matchedRule.weaponStatId;
           } else if (matchedRule.isPseudo) {
             statId = matchedRule.statId;
@@ -898,7 +901,7 @@ export function extractItemTradeAffixes(
             ) {
               statId = matchedRule.implicitStatId;
             }
-          } else if (origin !== 'explicit') {
+          } else if (!isExplicitLike) {
             // Special origins require a verified entry in the game-specific catalog.
             statId = undefined;
           } else {
