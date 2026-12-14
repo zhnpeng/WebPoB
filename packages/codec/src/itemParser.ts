@@ -1365,7 +1365,7 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
   const explicitRadius = allItemLines.find(line => /^Radius\s*:/i.test(line)) ?? item.rawText?.split(/\r?\n/).find(line => /^Radius\s*:/i.test(line));
   if (explicitRadius) {
     lines.push(explicitRadius);
-  } else if (/^(?:From Nothing|无根之源|無根之源)$/i.test(safeName)) {
+  } else if (/^(?:From Nothing|无根之源|無根之源|从无到有|從無到有|无中生有|無中生有)$/i.test(safeName)) {
     lines.push('Radius: Small');
   } else if (/^Controlled Metamorphosis$/i.test(safeName) || allItemLines.some((l) => /Only affects Passives in .* Ring/i.test(l))) {
     lines.push('Radius: Variable');
