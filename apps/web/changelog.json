@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.9.22",
+    "date": "2026-12-15",
+    "notes": {
+      "zh-CN": [
+        "修复 PoE 2 免费升华天赋与多选一升华节点的点数统计及互斥规则：武器大师「多面大师」后的全部 7 个「武器专精」节点、血法师「滴血为咒」、奇塔弗铁匠「匠人的杰作」、灵魂行者「神圣统合」以及武器大师「战斗传统」后的 3 个神器节点（「马拉克斯神器」「瓦尔神器」「卡鲁神器」）均不再计入已用升华天赋点数；点击切换「战斗传统」下的神器节点时自动互斥取消原选项（历史版本多选一升华同步生效），并在桌面端悬浮提示与移动端详情卡片中清晰标注免费配置／多选一免费提示及准确的路径点数消耗。"
+      ],
+      "zh-TW": [
+        "修復 PoE 2 免費昇華天賦與多選一昇華節點的點數統計及互斥規則：武器大師「百藝大師」後的全部 7 個「武器精通」節點、血法師「占血術」、奇塔弗工匠「鐵匠傑作」、魂靈行者「聖潔一統」以及武器大師「戰鬥傳統」後的 3 個遺物節點（「馬拉克斯遺物」「瓦爾遺物」「卡魯遺物」）均不再計入已用昇華天賦點數；點擊切換「戰鬥傳統」下的遺物節點時自動互斥取消原選項（歷史版本多選一昇華同步生效），並於桌面端懸浮提示與行動端詳情卡片中清楚標註免費配置／多選一免費提示及準確的路徑點數消耗。"
+      ],
+      "en": [
+        "Fixed PoE 2 free ascendancy and multiple-choice option point accounting and mutual exclusion: Master at Arms' 7 Weapon Mastery nodes behind Manifold Master, Blood Mage's Sanguimancy, Smith of Kitava's Smith's Masterwork, Spirit Walker's Sacred Unity, and the 3 Artefacts behind Master at Arms' Traditions of Combat (Maraketh, Vaal, and Karui Artefacts) no longer consume ascendancy points; clicking another Traditions of Combat Artefact (or historical multi-choice ascendancy option) automatically deselects the previous choice, and desktop tooltips / mobile node detail cards now display free-allocation badges and accurate paid path point counts."
+      ]
+    }
+  },
+  {
     "version": "0.9.21",
     "date": "2026-12-14",
     "notes": {

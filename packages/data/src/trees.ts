@@ -880,3 +880,42 @@ export function removePassiveNodeWithWeaponSets(
     weaponSet3NodeIds: pruneWeaponSet(ws3Ids),
   };
 }
+
+/**
+ * Mirrors upstream PoB2 `PassiveSpec:AllocNode` mutual-exclusion for `isMultipleChoiceOption` nodes:
+ * when allocating a child option connected to an allocated `isMultipleChoice` parent (e.g. Master at Arms
+ * `Traditions of Combat` -> `Maraketh / Vaal / Karui Artefacts`, or historical `0_1`–`0_5` multi-choice
+ * ascendancies), returns all other currently allocated sibling `isMultipleChoiceOption` IDs that must be
+ * deallocated so only one choice under that parent remains active.
+ */
+export function findMutuallyExclusiveMultipleChoiceOptionIds(
+  tree: PassiveTreeData,
+  allocatedNodeIds: Iterable<number>,
+  newlyAllocatedNodeIds: Iterable<number>,
+): number[] {
+  const allocSet = new Set<number>(canonicalNodeIds(tree, allocatedNodeIds));
+  const newlyAdded = canonicalNodeIds(tree, newlyAllocatedNodeIds);
+  const removed = new Set<number>();
+
+  for (const addedId of newlyAdded) {
+    const addedNode = tree.nodes[addedId];
+    if (!addedNode?.isMultipleChoiceOption) continue;
+
+    for (const rawParentId of addedNode.adjacent) {
+      const parentId = resolveCanonicalPassiveNodeId(tree, rawParentId);
+      if (parentId === addedId || !allocSet.has(parentId)) continue;
+      const parentNode = tree.nodes[parentId];
+      if (!parentNode?.isMultipleChoice) continue;
+
+      for (const rawSiblingId of parentNode.adjacent) {
+        const siblingId = resolveCanonicalPassiveNodeId(tree, rawSiblingId);
+        if (siblingId === addedId || !allocSet.has(siblingId)) continue;
+        if (tree.nodes[siblingId]?.isMultipleChoiceOption) {
+          removed.add(siblingId);
+        }
+      }
+    }
+  }
+
+  return [...removed];
+}

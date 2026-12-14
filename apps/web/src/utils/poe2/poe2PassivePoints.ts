@@ -116,10 +116,14 @@ export function computePoe2PassivePoints(build: Build, tree: PassiveTreeData): P
     }
     if (node.ascendancyId) {
       if (id === ascStartNodeId) continue;
-      ascendancySet.add(id);
+      if (!node.isFreeAllocate && !node.isMultipleChoiceOption) {
+        ascendancySet.add(id);
+      }
       allActiveNodeIds.add(id);
     } else {
-      sharedNormalSet.add(id);
+      if (!node.isFreeAllocate) {
+        sharedNormalSet.add(id);
+      }
       allActiveNodeIds.add(id);
     }
   }

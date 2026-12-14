@@ -253,6 +253,12 @@ export interface PassiveNode {
   isClassOptionShadow?: boolean;
   /** Canonical primary node ID that owns this PoE 2 class-option shadow node. */
   shadowOfNodeId?: number;
+  /** True when allocating this node consumes 0 passive/ascendancy points (PoE 2 `isFreeAllocate`). */
+  isFreeAllocate?: boolean;
+  /** True for multiple-choice parent nodes whose child option nodes are mutually exclusive and free (`isMultipleChoice`). */
+  isMultipleChoice?: boolean;
+  /** True for mutually exclusive free child option nodes under an `isMultipleChoice` parent (`isMultipleChoiceOption`). */
+  isMultipleChoiceOption?: boolean;
   /** Optional icon tag for canvas badge rendering. */
   iconTag?: string;
 }

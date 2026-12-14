@@ -836,6 +836,41 @@ export function PassiveTreeCanvas() {
     </span>;
   };
 
+  const freeNodeCostPill = (node: PassiveNode) => {
+    if (build.game !== 'poe2') return null;
+    if (node.isFreeAllocate) {
+      return (
+        <div
+          data-testid="poe2-free-node-badge"
+          className="mb-1.5 inline-flex items-center gap-1 rounded border border-emerald-400/45 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200 max-w-full truncate"
+        >
+          {uiText(
+            locale,
+            '免费配置 · 不消耗天赋点',
+            'Free Allocation · 0 pts',
+            '免費配置 · 不消耗天賦點',
+          )}
+        </div>
+      );
+    }
+    if (node.isMultipleChoiceOption) {
+      return (
+        <div
+          data-testid="poe2-free-choice-badge"
+          className="mb-1.5 inline-flex items-center gap-1 rounded border border-emerald-400/45 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200 max-w-full truncate"
+        >
+          {uiText(
+            locale,
+            '多选一免费 · 不消耗升华点',
+            'Free Choice · 0 Asc pts',
+            '多選一免費 · 不消耗昇華點',
+          )}
+        </div>
+      );
+    }
+    return null;
+  };
+
   // Expose live projected ascendancy, camera focus & coordinate-dedup geometry metrics for browser E2E drift detection
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1802,7 +1837,15 @@ export function PassiveTreeCanvas() {
     };
   }, [hoveredNodeId, calcReady, dataLoading, tree, build, locale]);
 
-  const hoverPathNodeCount = previewPathSet.size;
+  const hoverPathNodeCount = useMemo(() => {
+    let cost = 0;
+    for (const id of previewPathSet) {
+      const n = tree.nodes[id];
+      if (!n || n.kind === 'start' || n.isFreeAllocate || (n.ascendancyId && n.isMultipleChoiceOption)) continue;
+      cost++;
+    }
+    return cost;
+  }, [previewPathSet, tree]);
   const hoverEhpDeltaPct =
     hoveredPower && calc.defence.effectiveHitPool > 0
       ? (hoveredPower.ehpDelta / calc.defence.effectiveHitPool) * 100
@@ -5445,6 +5488,7 @@ export function PassiveTreeCanvas() {
           }}
         >
           {orderBadgePill(hoveredNode.id)}
+          {freeNodeCostPill(hoveredNode)}
           {timelessAnn && isTimelessReplace && (
             <div
               data-testid="timeless-tooltip-badge"
@@ -5753,6 +5797,7 @@ export function PassiveTreeCanvas() {
             }`}
           >
             {orderBadgePill(mobileInspectedNode.id)}
+            {freeNodeCostPill(mobileInspectedNode)}
             {timelessAnn && isTimelessReplace && (
               <div className="inline-flex items-center gap-1 rounded border border-purple-400/50 bg-purple-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-purple-200 max-w-full truncate">
                 {uiText(
