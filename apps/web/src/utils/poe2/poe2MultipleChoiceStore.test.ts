@@ -10,7 +10,7 @@ import {
   registerTreeData,
   type CompactTreePayload,
 } from '@webpob/data';
-import { resolveActiveAlternateClassStartIds } from '@webpob/calc';
+import { calculateBuild, computeNodePower, computeNodePowerBatch, resolveActiveAlternateClassStartIds } from '@webpob/calc';
 import { computePoe2PassivePoints } from './poe2PassivePoints';
 import { createEmptyCalcOutput } from '../emptyCalcOutput';
 
@@ -242,6 +242,72 @@ describe('PoE 2 free ascendancy & multiple-choice option store + tooltip behavio
     // Travel node (+1 passive) + Path Seeker (16433) = 2 asc pts; Path of the Sorceress (12795) is free (+4 passives -> total +5)
     expect(pfSummary.ascendancyUsed).toBe(2);
     expect(pfSummary.extraPassivePoints).toBe(5);
+  });
+
+  it('matches computeNodePower and computeNodePowerBatch predictions with actual mutually exclusive switches and calc.ascendancyPoints', () => {
+    seedMasterAtArms('en');
+    store.getState().togglePassiveNode(49874); // Karui Artefacts (+200 max Life)
+
+    const base = store.getState().build;
+    const before = calculateBuild(base);
+    expect(before.ascendancyPoints).toBe(4);
+
+    const singlePrediction = computeNodePower(base, 1718, before); // Hover Vaal Artefacts
+    const batchPrediction = computeNodePowerBatch(base, [1718], before).get(1718)!;
+
+    store.getState().togglePassiveNode(1718);
+    const after = calculateBuild(store.getState().build);
+    expect(after.ascendancyPoints).toBe(4);
+
+    const actualLifeDelta = after.defence.life - before.defence.life;
+    expect(actualLifeDelta).toBeLessThan(0);
+    expect(singlePrediction.lifeDelta).toBe(actualLifeDelta);
+    expect(batchPrediction.lifeDelta).toBe(actualLifeDelta);
+    expect(singlePrediction.ehpDelta).toBe(after.defence.effectiveHitPool - before.defence.effectiveHitPool);
+    expect(batchPrediction.ehpDelta).toBe(after.defence.effectiveHitPool - before.defence.effectiveHitPool);
+
+    // Free Weapon Masteries behind Manifold Master also report 0 extra calc.ascendancyPoints
+    store.getState().togglePassiveNode(8478);
+    store.getState().togglePassiveNode(13437);
+    expect(calculateBuild(store.getState().build).ascendancyPoints).toBe(6);
+
+    // Historical 0_5 switch prediction also accounts for pruning orphaned Warrior-start branch
+    const rangerStart = tree05.classStartNodeIds.Ranger!;
+    const pfStart = getAscendancyStartNodeId(tree05, 'Pathfinder')!;
+    const warriorStart = tree05.classStartNodeIds.Warrior!;
+    const warriorNeighbor = tree05.nodes[warriorStart]!.adjacent.find(
+      (id) => !tree05.nodes[id]?.ascendancyId && tree05.nodes[id]?.kind !== 'start',
+    )!;
+    const pfBuild: Build = {
+      ...store.getState().build,
+      id: 'pf-05-power-test',
+      game: 'poe2',
+      level: 90,
+      classId: 'Ranger',
+      ascendancyId: 'Pathfinder',
+      items: {},
+      equipped: {},
+      skills: [],
+      tree: {
+        title: 'Default',
+        treeVersion: '0_5',
+        allocatedNodeIds: [rangerStart, pfStart],
+        weaponSet1NodeIds: [],
+        weaponSet2NodeIds: [],
+        masteryEffects: {},
+      },
+    };
+    store.setState({ build: pfBuild, locale: 'en', treePaintMode: 'shared', calc: createEmptyCalcOutput(pfBuild), past: [], future: [] });
+    store.getState().togglePassiveNode(57253);
+    store.getState().togglePassiveNode(warriorNeighbor);
+    const pfBeforeBuild = store.getState().build;
+    const pfBefore = calculateBuild(pfBeforeBuild);
+    const pfPrediction = computeNodePower(pfBeforeBuild, 12795, pfBefore);
+    store.getState().togglePassiveNode(12795);
+    const pfAfter = calculateBuild(store.getState().build);
+    expect(pfPrediction.lifeDelta).toBe(pfAfter.defence.life - pfBefore.defence.life);
+    expect(pfPrediction.esDelta).toBe(pfAfter.defence.energyShield - pfBefore.defence.energyShield);
+    expect(pfAfter.ascendancyPoints).toBe(2);
   });
 
   it.each<[Locale, string, string]>([

@@ -14,10 +14,12 @@ import {
   type StatBreakdownRow,
 } from '@webpob/core';
 import {
+  findMutuallyExclusiveMultipleChoiceOptionIds,
   findShortestPathToNode,
   getAscendancyStartNodeId,
   getTreeForGame,
   removeNodeAndPruneDisconnected,
+  removePassiveNodeWithWeaponSets,
   resolveCanonicalPassiveNodeId,
 } from '@webpob/data';
 import type { CalcSetupResult } from './calcSetup.js';
@@ -435,13 +437,14 @@ export function assembleCalcOutput(
   const allocatedPoints = canonicalAllocated.filter((id) => {
     if (id === startNodeId) return false;
     const node = tree.nodes[id];
-    if (!node) return false;
+    if (!node || node.isFreeAllocate) return false;
     return !node.ascendancyId;
   }).length;
   const ascendancyPoints = canonicalAllocated.filter((id) => {
     if (id === ascStartNodeId || id === secondaryAscStartNodeId) return false;
     const node = tree.nodes[id];
-    return Boolean(node?.ascendancyId);
+    if (!node?.ascendancyId) return false;
+    return !node.isFreeAllocate && !node.isMultipleChoiceOption;
   }).length;
   let weaponSet1Points = build.tree.weaponSet1NodeIds.length;
   let weaponSet2Points = build.tree.weaponSet2NodeIds.length;
@@ -592,18 +595,44 @@ export function computeNodePowerWithRunner(
         ? [...new Set([...ids, ...path])]
         : ids.filter(id => !pathSet.has(id)),
     );
+    let nextTreeSpec: Build['tree'] = {
+      ...build.tree,
+      allocatedNodeIds: allocateIntoActiveWeaponSet
+        ? canonicalShared : [...new Set([...canonicalShared, ...path])],
+      ...(build.game === 'poe2' ? {
+        weaponSet1NodeIds: nextSets[0]!,
+        weaponSet2NodeIds: nextSets[1]!,
+        weaponSet3NodeIds: nextSets[2]!,
+      } : {}),
+    };
+    const excludedOptions = allocateIntoActiveWeaponSet
+      ? []
+      : findMutuallyExclusiveMultipleChoiceOptionIds(tree, nextTreeSpec.allocatedNodeIds, path);
+    if (excludedOptions.length > 0) {
+      const removalRoots = [...new Set([...rootIds, ...activeAlternateStarts])];
+      for (const excludedId of excludedOptions) {
+        nextTreeSpec = {
+          ...nextTreeSpec,
+          ...removePassiveNodeWithWeaponSets(tree, nextTreeSpec, removalRoots, excludedId, 'shared'),
+        };
+      }
+      if (nextTreeSpec.attributeOverrides) {
+        const remaining = new Set([
+          ...nextTreeSpec.allocatedNodeIds,
+          ...nextTreeSpec.weaponSet1NodeIds,
+          ...nextTreeSpec.weaponSet2NodeIds,
+          ...(nextTreeSpec.weaponSet3NodeIds ?? []),
+        ]);
+        const attributeOverrides = { ...nextTreeSpec.attributeOverrides };
+        for (const id of Object.keys(attributeOverrides)) {
+          if (!remaining.has(Number(id))) delete attributeOverrides[Number(id)];
+        }
+        nextTreeSpec = { ...nextTreeSpec, attributeOverrides };
+      }
+    }
     simulatedBuild = {
       ...build,
-      tree: {
-        ...build.tree,
-        allocatedNodeIds: allocateIntoActiveWeaponSet
-          ? canonicalShared : [...new Set([...canonicalShared, ...path])],
-        ...(build.game === 'poe2' ? {
-          weaponSet1NodeIds: nextSets[0]!,
-          weaponSet2NodeIds: nextSets[1]!,
-          weaponSet3NodeIds: nextSets[2]!,
-        } : {}),
-      },
+      tree: nextTreeSpec,
     };
   }
 
