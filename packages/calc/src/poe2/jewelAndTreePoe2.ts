@@ -11,6 +11,10 @@ function stripPobTags(line: string): string {
   ).trim();
 }
 
+function isPoe2TimeLostBase(jewel: Item): boolean {
+  return /time-lost|失落的|时迭|時迭/i.test(jewel.baseName);
+}
+
 function normalizeRadiusLabelPoe2(raw: string): JewelRadiusLabel {
   const lower = raw.trim().toLowerCase();
   if (lower === 'small') return 'Small';
@@ -88,8 +92,7 @@ export function resolvePoe2JewelRadiusLabel(jewel: Item): JewelRadiusLabel {
   }
 
   const lowerName = jewel.name.toLowerCase();
-  const lowerBase = jewel.baseName.toLowerCase();
-  if (lowerName === 'unnatural instinct' || lowerName === 'from nothing' || lowerName === '从无到有' || lowerName === '无中生有' || lowerName === '无根之源') {
+  if (lowerName === 'unnatural instinct' || /^(?:From Nothing|无根之源|無根之源|从无到有|從無到有|无中生有|無中生有)$/i.test(lowerName)) {
     return 'Small';
   }
   if (
@@ -106,7 +109,7 @@ export function resolvePoe2JewelRadiusLabel(jewel: Item): JewelRadiusLabel {
   if (lowerName === 'against the darkness' || lowerName === '抗击黑暗' || lowerName === '抗衡黑暗') {
     return 'Small';
   }
-  if (/time-lost|失落的|时迭|時迭/i.test(lowerBase)) {
+  if (isPoe2TimeLostBase(jewel)) {
     return 'Small';
   }
   return 'Medium';
@@ -132,6 +135,11 @@ function scaleStatLineDeltaLocal(line: string, totalMult: number, baseMult = 1):
   return anyNonZero ? out : null;
 }
 
+function isPoe2RadiusPassive(node: PassiveNode): boolean {
+  return node.kind !== 'mastery' && node.kind !== 'start' && node.kind !== 'jewel'
+    && !node.ascendancyId && !node.isClassOptionShadow;
+}
+
 function getAllocatedNodesInRadiusLocal(
   socketNode: PassiveNode,
   tree: PassiveTreeData,
@@ -144,7 +152,7 @@ function getAllocatedNodesInRadiusLocal(
     if (id === socketNode.id) continue;
     const node = tree.nodes[id];
     if (!node) continue;
-    if (node.kind === 'mastery' || node.kind === 'start' || node.ascendancyId) continue;
+    if (!isPoe2RadiusPassive(node)) continue;
     const dx = node.x - socketNode.x;
     const dy = node.y - socketNode.y;
     if (dx * dx + dy * dy <= rSq) {
@@ -416,10 +424,10 @@ export function evaluatePoe2TimeLostJewel(params: Poe2TimeLostEvalParams): void 
     jewel,
     radiusLabel,
     radiusPx,
-    inRadius,
-    notables,
-    smalls,
-    attrSmalls,
+    inRadius: collectedInRadius,
+    notables: collectedNotables,
+    smalls: collectedSmalls,
+    attrSmalls: collectedAttrSmalls,
     notableAlsoGrants,
     smallAlsoGrants,
     attrAlsoGrants,
@@ -432,6 +440,13 @@ export function evaluatePoe2TimeLostJewel(params: Poe2TimeLostEvalParams): void 
     details,
   } = params;
 
+  // Shared setup also dispatches PoE 1 radius grants here. Time-Lost bases
+  // (including Against the Darkness) are PoE 2 only; retain PoE 1 diagnostics.
+  const eligible = (node: PassiveNode) => !isPoe2TimeLostBase(jewel) || isPoe2RadiusPassive(node);
+  const inRadius = collectedInRadius.filter(eligible);
+  const notables = collectedNotables.filter(eligible);
+  const smalls = collectedSmalls.filter(eligible);
+  const attrSmalls = collectedAttrSmalls.filter(eligible);
   const lines: string[] = [];
 
   for (const grantLine of notableAlsoGrants) {
@@ -531,7 +546,7 @@ export function filterPoe2LimitedJewels<T extends { nodeId: number; jewel: Item 
   const groups = [
     /^(?:The Adorned|浮华|浮華)$/i, /^(?:Controlled Metamorphosis|可控变形|可控變形)$/i,
     /^(?:Split Personality|人格分裂)$/i, /^(?:Voices|天神之音)$/i, /^(?:Against the Darkness|抗衡黑暗|抗击黑暗)$/i,
-    /^(?:From Nothing|无根之源|無根之源|从无到有|无中生有)$/i, /^(?:Prism of Belief|信念的棱镜|信念的稜鏡)$/i,
+    /^(?:From Nothing|无根之源|無根之源|从无到有|從無到有|无中生有|無中生有)$/i, /^(?:Prism of Belief|信念的棱镜|信念的稜鏡)$/i,
     /^(?:Megalomaniac|妄想症)$/i, /^(?:Flesh Crucible|血肉玄炉|血肉熔炉|血肉熔爐)$/i, /^(?:Heart of the Well|泉井之心|深井之心)$/i,
     /^(?:Grand Spectrum|聚光之石)$/i,
   ];
@@ -549,6 +564,6 @@ export function filterPoe2LimitedJewels<T extends { nodeId: number; jewel: Item 
 }
 
 export function getPoe2TimeLostRadiusScale(jewel: Item, nodes: readonly PassiveNode[]): number {
-  if (jewel.rarity === "UNIQUE" || String(jewel.rarity) === "RELIC" || !/time-lost|失落的|时迭|時迭/i.test(jewel.baseName)) return 1;
+  if (jewel.rarity === "UNIQUE" || String(jewel.rarity) === "RELIC" || !isPoe2TimeLostBase(jewel)) return 1;
   return 1 + nodes.flatMap(node => node.stats).reduce((sum, line) => sum + Number(stripPobTags(line).match(/^Non-Unique Time-Lost Jewels have (\d+)% increased radius$/i)?.[1] ?? 0), 0) / 100;
 }

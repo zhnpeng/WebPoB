@@ -396,12 +396,13 @@ describe('PoE 2 player offence parity mechanisms', () => {
     const jewel: Item = { id: 'ring', name: 'Synthetic', baseName: 'Diamond', rarity: 'UNIQUE',
       slotType: 'Any', quality: 0, implicits: [], explicits: [
         'Only affects Passives in Medium Ring', 'Passives in Radius can be Allocated without being connected to your tree'] };
-    expect(getPoe2JewelRadiusBounds(jewel)).toEqual({ inner: 1320, outer: 1680 });
+    expect(getPoe2JewelRadiusBounds(jewel, '0_5')).toEqual({ inner: 1320, outer: 1680 });
+    expect(getPoe2JewelRadiusBounds(jewel, '1_0')).toEqual({ inner: 924, outer: 1176 });
     build.items.ring = jewel;
     build.tree.socketedJewels = { 2: 'ring' };
     const node = (id: number, x: number, adjacent: number[], kind: 'start' | 'small' | 'jewel' = 'small') => ({
       id, x, y: 0, adjacent, kind, stats: [], name: { en: 'Synthetic', zh: '合成' } });
-    const tree: PassiveTreeData = { game: 'poe2', version: 'synthetic', classStartNodeIds: { [build.classId]: 1 }, nodes: {
+    const tree: PassiveTreeData = { game: 'poe2', version: '0_5', classStartNodeIds: { [build.classId]: 1 }, nodes: {
       1: node(1, -100, [2], 'start'), 2: node(2, 0, [1], 'jewel'),
       3: node(3, 1000, []), 4: node(4, 1500, []), 5: node(5, 1800, []),
     } };
