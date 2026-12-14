@@ -8485,6 +8485,34 @@ Implicits: 0
   <Notes/>
 </PathOfBuilding2>`,
   },
+  {
+    id: 'poe2_v1_bone_shrapnel_area_and_full_dps',
+    title: 'PoE 2 1.0 — Bone Shrapnel Area Damage, Corpse Life Explosion & Full DPS (PoB2 v0.26.0)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Bone Shrapnel"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="2" mainActiveSkillCalcs="2" includeInFullDPS="true" set1="true" set2="true" label="Spark + Bone Shrapnel">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemBoneShrapnel" skillId="SupportBoneShrapnelPlayer" nameSpec="Bone Shrapnel" level="1" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="conditionEnemyPinned" boolean="true"/>
+      <Input name="detonateDeadCorpseLife" number="10000"/>
+      <Input name="customMods" string="100% increased Area Damage
+100% increased Area of Effect"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
   ...acidicConcoctionBenchmarks,
   ...toxicQuiverBenchmarks,
 );
