@@ -271,10 +271,11 @@ describe('PoE 2 special jewels trilingual modifier regressions', () => {
     expect(normalizeStatLineToEn(line, 'poe2')).toBe(expected);
   });
 
-  it.each(['（亵渎）', '（褻瀆）', '(desecrated)', '(crafted)', '（工艺）', '（附魔）'])
+  it.each(['（亵渎）', '（褻瀆）', '（褻渎）', '(desecrated)', '(crafted)', '（工艺）', '（工藝）', '（附魔）', '（分裂）'])
     ('strips modifier source suffix %s before translating', suffix => {
       expect(normalizeStatLineToEn(`匕首伤害提高 10%${suffix}`, 'poe2')).toBe('10% increased Damage with Daggers');
       expect(normalizeStatLineToEn(`10% increased Damage with Daggers${suffix}`, 'poe2')).toBe('10% increased Damage with Daggers');
+      expect(normalizeStatLineToEn(`範圍內小型天賦還會使匕首傷害提高 10%${suffix}`, 'poe2')).toBe('Small Passive Skills in Radius also grant 10% increased Damage with Daggers');
     });
 
   it('covers every From Nothing and Flesh Crucible keystone using the 0_5 tree', () => {

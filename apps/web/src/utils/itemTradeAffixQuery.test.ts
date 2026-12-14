@@ -771,4 +771,105 @@ describe('PoE 2 v0.26.0 verified trade catalog and retained origins', () => {
     expect(optionRow).toContain(exact);
     expect(optionRow).not.toContain('type="number"');
   });
+
+  it('preserves clipboard EN, zh-CN, and zh-TW desecrated/crafted origins across XML round-trip on both realms', () => {
+    const cases: Array<[string, string]> = [
+      ['en', `Rarity: RARE\nTest Diamond\nTime-Lost Diamond\n--------\n+15 to Spirit\n${daggers} (desecrated)\n${duration} (crafted)`],
+      ['zh-CN', '稀缺度: 稀有\n测试宝钻\n失落的宝钻\n--------\n+15 精魂\n范围内小型天赋还会使匕首伤害提高 10%（亵渎）\n范围内核心天赋还会使技能效果持续时间延长 12%（工艺）'],
+      ['zh-TW', '稀有度: 稀有\n測試寶鑽\n失落的寶鑽\n--------\n+15 精魂\n範圍內小型天賦還會使匕首傷害提高 10%（褻瀆）\n範圍內核心天賦還會使技能效果持續時間延長 12%（工藝）'],
+    ];
+    for (const [label, raw] of cases) {
+      const parsed = parseItemText(raw, `tl_${label}`, 'poe2')!;
+      const build = createSamplePoe2Build();
+      build.items = { [parsed.id]: parsed };
+      build.equipped = {};
+      const exportedXml = buildToPobXml(build);
+      expect(exportedXml, `${label} XML desecrated`).toContain(`{desecrated}${daggers}`);
+      expect(exportedXml, `${label} XML crafted`).toContain(`{crafted}${duration}`);
+      const roundTripped = Object.values(xmlToBuild(exportedXml).items)[0]!;
+      const expected = [
+        { id: 'explicit.stat_3981240776', value: { min: 12 } },
+        { id: 'desecrated.stat_1441232665', value: { min: 8 } },
+        { id: 'crafted.stat_3113764475', value: { min: 9 } },
+      ];
+      for (const candidate of [parsed, roundTripped]) {
+        for (const realm of ['intl', 'tencent'] as const) {
+          expect(filters(candidate, realm, 'poe2'), `${label}/${realm}`).toEqual(expected);
+        }
+      }
+    }
+  });
+
+  it('aligns recovered trade origins with rolled ranges, catalysts, active variants, and disabled lines', () => {
+    const ranged = parseItemText(
+      `Rarity: RARE\nRange Jewel\nTime-Lost Diamond\nImplicits: 0\n{desecrated}{range:1}Small Passive Skills in Radius also grant (8-12)% increased Damage with Daggers`,
+      'tl_range',
+      'poe2',
+    )!;
+    expect(extractItemTradeAffixes(ranged, 'poe2', '100')[0]).toMatchObject({
+      origin: 'desecrated',
+      statId: 'desecrated.stat_1441232665',
+      rawValue: 12,
+      minValue: 12,
+    });
+
+    const catalyst = parseItemText(
+      `Rarity: RARE\nCatalyst Jewel\nTime-Lost Diamond\nCatalyst: Attack\nCatalystQuality: 20\nImplicits: 0\n{tags:attack}{desecrated}Small Passive Skills in Radius also grant 10% increased Damage with Daggers`,
+      'tl_cat',
+      'poe2',
+    )!;
+    expect(extractItemTradeAffixes(catalyst, 'poe2', '100')[0]).toMatchObject({
+      origin: 'desecrated',
+      statId: 'desecrated.stat_1441232665',
+      rawValue: 12,
+      minValue: 12,
+    });
+
+    const variant = parseItemText(
+      `Rarity: UNIQUE\nVariant Diamond\nTime-Lost Diamond\nVariant: Pre 1.0\nVariant: Current 1.0\nSelected Variant: 2\nImplicits: 0\n{variant:1}{crafted}${daggers}\n{variant:2}{desecrated}${daggers}`,
+      'tl_var',
+      'poe2',
+    )!;
+    expect(extractItemTradeAffixes(variant, 'poe2', '80')).toEqual([
+      expect.objectContaining({ origin: 'desecrated', statId: 'desecrated.stat_1441232665', matched: true, minValue: 8 }),
+    ]);
+
+    const disabled = parseItemText(
+      `Rarity: RARE\nDisabled Diamond\nTime-Lost Diamond\nImplicits: 0\n{disabled}{crafted}${daggers}\n{desecrated}${daggers}`,
+      'tl_dis',
+      'poe2',
+    )!;
+    expect(extractItemTradeAffixes(disabled, 'poe2', '80')).toEqual([
+      expect.objectContaining({ origin: 'desecrated', statId: 'desecrated.stat_1441232665', matched: true, minValue: 8 }),
+    ]);
+  });
+
+  it('preserves PoE 1 fractured affix trade searches for both brace-tagged and clipboard items', () => {
+    const braceRing: Item = {
+      ...item(['{fractured}7% increased Attack Speed']),
+      id: 'poe1_frac_brace',
+      name: 'Fractured Loop',
+      baseName: 'Iron Ring',
+      slotType: 'Ring 1',
+      rawText: 'Rarity: RARE\nFractured Loop\nIron Ring\nImplicits: 0\n{fractured}7% increased Attack Speed',
+    };
+    const clipRing = parseItemText(
+      'Rarity: RARE\nFractured Loop\nIron Ring\n--------\n7% increased Attack Speed (fractured)',
+      'poe1_frac',
+      'poe1',
+    )!;
+    for (const ring of [braceRing, clipRing]) {
+      const affixes = extractItemTradeAffixes(ring, 'poe1', '80', 'Ring 1');
+      expect(affixes[0]).toMatchObject({
+        matched: true,
+        enabled: true,
+        origin: 'fractured',
+        statId: 'explicit.stat_681332047',
+        minValue: 5,
+      });
+      for (const realm of ['intl', 'tencent'] as const) {
+        expect(filters(ring, realm, 'poe1')).toEqual([{ id: 'explicit.stat_681332047', value: { min: 5 } }]);
+      }
+    }
+  });
 });
