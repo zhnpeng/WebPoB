@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.21",
+      "tag": "v0.9.21",
+      "commit": "ba16336",
+      "deploymentId": "114882ed-e141-4802-8372-3df922f0d6bb",
+      "previewUrl": "https://114882ed.webpob.pages.dev",
+      "branch": "main",
+      "notes": "优化 PoE 2 多选升华交互：支持像游戏内一样在「成长岁月」「防御流派」「战争之课」「寻路者」等全部 15 个多选升华节点原地弹出选项面板（桌面端节点旁浮层、移动端底部详情卡点选，支持一键清除与 Ctrl/⌘ + 点击取消分配），并移除左上角冗余下拉栏。",
+      "status": "active",
+      "deployedAt": "2026-12-14T15:59:37.231Z"
+    },
+    {
       "version": "0.9.20",
       "tag": "v0.9.20",
       "commit": "58c7697",
@@ -11,7 +22,7 @@
       "previewUrl": "https://2b6bdd6d.webpob.pages.dev",
       "branch": "main",
       "notes": "扩充 PoE 2 1.0 稀有物品查市集 960 条涂油附魔、213 组失落珠宝范围词缀及 265 条新词缀与多来源保留；补齐钙质碎片 2.0 米基础爆炸半径与简繁中本地化；补齐 PoE 2 1.0 全部 10 个缺失多选升华节点的 32 个三语选项，并完善克制盛怒扣减与夏乌拉追随者混沌冰冻感电能量计算。",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-14T14:20:27.615Z"
     },
     {
@@ -839,5 +850,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-14T14:20:27.615Z"
+  "updatedAt": "2026-12-14T15:59:37.231Z"
 }
