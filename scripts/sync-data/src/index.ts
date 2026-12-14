@@ -307,6 +307,9 @@ async function syncPoe1Tree(dnDict: NameDict, statTranslator: StatTranslator): P
       ...(cs ? { cs } : {}),
       ...(asc ? { asc } : {}),
       ...(me && me.length > 0 ? { me } : {}),
+      ...(node.isFreeAllocate ? { fa: true as const } : {}),
+      ...(node.isMultipleChoice ? { mc: true as const } : {}),
+      ...(node.isMultipleChoiceOption ? { mco: true as const } : {}),
     });
   }
 

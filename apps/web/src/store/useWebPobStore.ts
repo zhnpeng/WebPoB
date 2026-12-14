@@ -37,6 +37,8 @@ import {
   getTreeForGame,
   hasOfficialTreeLoaded,
   isBloodlineAscendancyId,
+  isUnallocatablePlaceholderNode,
+  isWeaponSetDisallowedNode,
   loadDataManifest,
   loadLocaleOverlay,
   loadOfficialBaseItems,
@@ -1284,8 +1286,13 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
 
       const sharedSet = new Set(baseAlloc);
       const unlockSet = resolvePassiveUnlockSet(tree, sharedSet, cur.tree.masteryEffects, cur.ascendancyId);
-      if (!areNodeUnlockConstraintsMet(clickedNode, unlockSet, cur.ascendancyId) &&
-          !canonicalShared.includes(nodeId) && !canonicalWs1.includes(nodeId) && !canonicalWs2.includes(nodeId) && !canonicalWs3.includes(nodeId)) return;
+      const isAllocatedInAnyLane =
+        canonicalShared.includes(nodeId) ||
+        canonicalWs1.includes(nodeId) ||
+        canonicalWs2.includes(nodeId) ||
+        canonicalWs3.includes(nodeId);
+      if (!isAllocatedInAnyLane && isUnallocatablePlaceholderNode(clickedNode)) return;
+      if (!areNodeUnlockConstraintsMet(clickedNode, unlockSet, cur.ascendancyId) && !isAllocatedInAnyLane) return;
       const set1Set = new Set(canonicalWs1);
       const set2Set = new Set(canonicalWs2);
       const set3Set = new Set(canonicalWs3);
@@ -1298,6 +1305,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           get().unallocatePassiveNode(nodeId);
           return;
         } else if (!sharedSet.has(nodeId)) {
+          // PoE 2 Keystones and Jewel Sockets are always global/shared and cannot be allocated into Weapon Sets.
+          if (isWeaponSetDisallowedNode(clickedNode)) return;
           const combined = new Set([...sharedSet, ...targetSet]);
           const fullAlloc = new Set([...sharedSet, ...set1Set, ...set2Set, ...set3Set]);
           let path: number[];
@@ -1305,12 +1314,26 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             path = [nodeId];
           } else {
             const altStarts = resolveActiveAlternateClassStartIds(canonicalCur, tree, { mode: effectiveMode === 'set1' ? 1 : effectiveMode === 'set2' ? 2 : 3 });
-            path = findShortestPathToNode(tree, new Set(resolvePassiveUnlockSet(tree, new Set([...combined, ...altStarts]), cur.tree.masteryEffects, cur.ascendancyId)), nodeId);
+            path = findShortestPathToNode(
+              tree,
+              new Set(resolvePassiveUnlockSet(tree, new Set([...combined, ...altStarts]), cur.tree.masteryEffects, cur.ascendancyId)),
+              nodeId,
+              { forbidUnallocatedGlobalNodes: true },
+            );
             if (path.length === 0 && canAllocateDisconnectedNode(canonicalCur, tree, nodeId, fullAlloc, { graphUnreachable: true })) {
               path = [nodeId];
             }
           }
-          if (path.length === 0 || path.some(id => !areNodeUnlockConstraintsMet(tree.nodes[id], unlockSet, cur.ascendancyId))) return;
+          if (
+            path.length === 0 ||
+            path.some(
+              (id) =>
+                isWeaponSetDisallowedNode(tree.nodes[id]) ||
+                !areNodeUnlockConstraintsMet(tree.nodes[id], unlockSet, cur.ascendancyId),
+            )
+          ) {
+            return;
+          }
           for (const id of path) {
             for (const otherSet of otherSets) otherSet.delete(id);
             targetSet.add(id);
