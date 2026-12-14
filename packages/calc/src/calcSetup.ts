@@ -575,7 +575,11 @@ export function runCalcSetup(build: Build): CalcSetupResult {
             auraEnemyDb.setMultiplier('IncisionStack', clampedIncision);
           } else if (multVar === 'NearbyEnemies' && rawVal === 1) {
             db.setCondition('OnlyOneNearbyEnemy', true);
-            db.setCondition('AtMostOneNearbyRareOrUniqueEnemy', true);
+            if (cfg.rawInputs?.multiplierNearbyRareOrUniqueEnemies === undefined) {
+              db.setCondition('AtMostOneNearbyRareOrUniqueEnemy', true);
+            }
+          } else if (multVar === 'NearbyRareOrUniqueEnemies') {
+            db.setCondition('AtMostOneNearbyRareOrUniqueEnemy', rawVal <= 1);
           } else if (multVar === 'StationarySeconds' && rawVal > 0) {
             db.setCondition('Stationary', true);
           } else if (multVar === 'BeenHitRecently' && rawVal > 0) {

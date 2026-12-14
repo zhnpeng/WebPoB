@@ -2698,6 +2698,7 @@ const PARSER_STAT_NAME_ALIASES: Readonly<Record<string, string>> = {
   BlockSpell: 'SpellBlockChance', ChaosResistance: 'ChaosResist',
   DeflectionFromEvasion: 'DeflectionPerEvasionPct', EnduranceChargesMax: 'MaxEnduranceCharges',
   PowerChargesMax: 'MaxPowerCharges', FrenzyChargesMax: 'MaxFrenzyCharges',
+  MartialWeaponAttributeRequirements: 'GlobalWeaponAttributeRequirements',
 };
 function canonicalModNames(mods: Mod[]): Mod[] {
   let result = mods;

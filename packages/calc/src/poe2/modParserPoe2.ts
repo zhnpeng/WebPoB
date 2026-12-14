@@ -636,8 +636,23 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('GloryGeneration', 'BASE', Number(m[1]) / Number(m[2]), src)] },
   { pattern: /^(\d+)% increased Mana Cost Efficiency of Skills used by Totems$/i,
     build: (m, src) => [mkMod('ManaCostEfficiency', 'INC', Number(m[1]), src, 0, KeywordFlag.Totem)] },
-  { pattern: /^Martial Weapons have (\d+)% reduced Attribute Requirements$/i,
-    build: (m, src) => [mkMod('MartialWeaponAttributeRequirements', 'INC', -Number(m[1]), src)] },
+  { pattern: /^Martial Weapons have (\d+)% (reduced|increased) Attribute Requirements$/i,
+    build: (m, src) => [mkMod('GlobalWeaponAttributeRequirements', 'INC', /^reduced$/i.test(m[2]!) ? -Number(m[1]) : Number(m[1]), src)] },
+  { pattern: /^Triple attribute requirements of martial weapons$/i,
+    build: (_, src) => [mkMod('GlobalWeaponAttributeRequirements', 'MORE', 200, src)] },
+  { pattern: /^(\d+)% (more Damage|less Damage taken) while (a single Rare or Unique enemy is in your Presence|Surrounded)$/i,
+    build: (m, src) => [{
+      ...mkMod(/^more/i.test(m[2]!) ? 'Damage' : 'DamageTaken', 'MORE', /^more/i.test(m[2]!) ? Number(m[1]) : -Number(m[1]), src),
+      tags: /^Surrounded$/i.test(m[3]!)
+        ? [{ type: 'Condition', var: 'Surrounded' }]
+        : [{ type: 'MultiplierThreshold', var: 'NearbyRareOrUniqueEnemies', threshold: 1 },
+          { type: 'Condition', var: 'AtMostOneNearbyRareOrUniqueEnemy' }],
+    }] },
+  { pattern: /^Attacks gain added Physical damage equal to (\d+)% of their Life Cost$/i,
+    build: (m, src) => ['PhysicalMin', 'PhysicalMax'].map(name => ({
+      ...mkMod(name, 'BASE', 1, src, ModFlag.Attack),
+      tags: [{ type: 'PercentStat', stat: 'LifeCost', percent: Number(m[1]), floor: true }],
+    })) },
   { pattern: /^(\d+)% reduced additional Life Loss from Corrupted Blood$/i,
     build: (m, src) => [mkMod('CorruptedBloodLifeLoss', 'INC', -Number(m[1]), src)] },
   { pattern: /^Poisons you inflict deal Damage (\d+)% faster$/i,

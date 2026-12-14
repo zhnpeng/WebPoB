@@ -6,6 +6,7 @@ import {
   isSlotActiveForWeaponSet,
   isOffHandWeaponSlot,
   isMainHandWeaponSlot,
+  isWeaponSlot,
   KeywordFlag,
   ModFlag,
   type Build,
@@ -1073,6 +1074,33 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   db.setStat('EnergyShieldOnWeapon 2', shieldLocalEs + focusLocalEs);
   applyMountainsTeachings(build, db);
   const attrReqMult = Math.max(0, 1 + db.sum('INC', 'AttributeRequirements') / 100);
+  const globalWeaponAttrReqMult = Math.max(0,
+    (1 + (db.sum('INC', 'GlobalWeaponAttributeRequirements') +
+      db.sum('INC', 'MartialWeaponAttributeRequirements') + db.sum('INC', 'AttributeRequirements')) / 100) *
+      db.more('GlobalWeaponAttributeRequirements'));
+  db.setStat('GlobalItemAttributeRequirements', attrReqMult);
+  db.setStat('GlobalWeaponAttributeRequirements', globalWeaponAttrReqMult);
+  if (build.game === 'poe2') {
+    for (const { slot, item } of nonFlaskEquippedForUniques) {
+      if (!isWeaponSlot(slot)) continue;
+      const base = getBaseItemStats(item.baseName, 0, build.game);
+      // Official types distinguish Quarterstaves (sometimes normalized to Staff)
+      // from caster Staves, Wands and Sceptres.
+      const martialType = /^(?:Bow|Claw|Crossbow|Dagger|Flail|(?:One|Two) Hand (?:Axe|Mace|Sword)|Quarterstaff|Spear|Talisman|Trap)$/i;
+      const weaponType = item.weaponStats?.weaponType ?? base?.weapon?.weaponType ?? '';
+      const martial = base?.itemType ? martialType.test(base.itemType)
+        : /^(?:Sword|Axe|Mace|Bow|Claw|Crossbow|Dagger|Quarterstaff|Spear|Talisman|Trap)$/i.test(weaponType);
+      const mult = martial ? globalWeaponAttrReqMult : attrReqMult;
+      const rq = slotAttrReqs[slot];
+      if (!rq) continue;
+      for (const [stat, value] of [['Str', rq.str], ['Dex', rq.dex], ['Int', rq.int]] as const) {
+        const requirement = Math.floor(value * mult);
+        db.setStat(`${stat}RequirementsOn${slot}`, requirement);
+        // Active swap weapons also supply the actor's canonical weapon slots.
+        if (slot.endsWith(' Swap')) db.setStat(`${stat}RequirementsOn${slot.replace(' Swap', '')}`, requirement);
+      }
+    }
+  }
   for (const sName of ['Helmet', 'Body Armour', 'Gloves', 'Boots'] as const) {
     const rq = slotAttrReqs[sName];
     if (rq) {

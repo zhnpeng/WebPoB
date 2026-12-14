@@ -88,7 +88,7 @@ describe('PoE 2 1.0 semantic contracts', () => {
     ['10% reduced Movement Speed Penalty while Blocking', 'MovementSpeedPenalty', 'INC', -10],
     ['Skills which require Glory generate 3 Glory every 2 seconds', 'GloryGeneration', 'BASE', 1.5],
     ['12% increased Mana Cost Efficiency of Skills used by Totems', 'ManaCostEfficiency', 'INC', 12],
-    ['Martial Weapons have 30% reduced Attribute Requirements', 'MartialWeaponAttributeRequirements', 'INC', -30],
+    ['Martial Weapons have 30% reduced Attribute Requirements', 'GlobalWeaponAttributeRequirements', 'INC', -30],
     ['20% reduced additional Life Loss from Corrupted Blood', 'CorruptedBloodLifeLoss', 'INC', -20],
     ['Poisons you inflict deal Damage 30% faster', 'PoisonFaster', 'INC', 30],
     ['30% increased Cooldown Recovery Rate', 'CooldownRecovery', 'INC', 30],
