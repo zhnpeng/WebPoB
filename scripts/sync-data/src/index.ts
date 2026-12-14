@@ -463,6 +463,9 @@ async function syncPoe2Tree(dnDict: NameDict, statTranslator: StatTranslator): P
       adj: [],
       ...(cs ? { cs } : {}),
       ...(asc ? { asc } : {}),
+      ...(node.isFreeAllocate ? { fa: true as const } : {}),
+      ...(node.isMultipleChoice ? { mc: true as const } : {}),
+      ...(node.isMultipleChoiceOption ? { mco: true as const } : {}),
     });
   }
 

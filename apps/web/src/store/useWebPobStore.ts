@@ -28,6 +28,7 @@ import {
   configureDataCdnBase,
   createEmptyBuild,
   fetchVersionedDataJson,
+  findMutuallyExclusiveMultipleChoiceOptionIds,
   findShortestPathToNode,
   getAscendancyStartNodeId,
   getClassesForGame,
@@ -1348,17 +1349,41 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           }
         }
         if (path.length === 0 || path.some(id => !areNodeUnlockConstraintsMet(tree.nodes[id], unlockSet, cur.ascendancyId))) return;
-        const nextAllocated = [...new Set([...baseAlloc, ...path])];
-        const nextSet = new Set(nextAllocated);
+        const mergedAllocated = [...new Set([...baseAlloc, ...path])];
+        const mergedSet = new Set(mergedAllocated);
+        const excludedOptions = findMutuallyExclusiveMultipleChoiceOptionIds(tree, mergedAllocated, path);
+        let nextTreeSpec: Build['tree'] = {
+          ...canonicalCur.tree,
+          allocatedNodeIds: mergedAllocated,
+          weaponSet1NodeIds: canonicalWs1.filter((id) => !mergedSet.has(id)),
+          weaponSet2NodeIds: canonicalWs2.filter((id) => !mergedSet.has(id)),
+          weaponSet3NodeIds: canonicalWs3.filter((id) => !mergedSet.has(id)),
+        };
+        if (excludedOptions.length > 0) {
+          const removalRoots = [...new Set([...rootIds, ...resolveActiveAlternateClassStartIds(canonicalCur, tree)])];
+          for (const excludedId of excludedOptions) {
+            nextTreeSpec = {
+              ...nextTreeSpec,
+              ...removePassiveNodeWithWeaponSets(tree, nextTreeSpec, removalRoots, excludedId, 'shared'),
+            };
+          }
+          const candidateBuild: Build = { ...canonicalCur, tree: nextTreeSpec };
+          const pruned = pruneInvalidJumpNodes(canonicalCur, candidateBuild, tree, rootIds);
+          const remaining = new Set([
+            ...pruned.allocatedNodeIds,
+            ...pruned.weaponSet1NodeIds,
+            ...pruned.weaponSet2NodeIds,
+            ...(pruned.weaponSet3NodeIds ?? []),
+          ]);
+          const attributeOverrides = { ...nextTreeSpec.attributeOverrides };
+          for (const id of Object.keys(attributeOverrides)) {
+            if (!remaining.has(Number(id))) delete attributeOverrides[Number(id)];
+          }
+          nextTreeSpec = { ...nextTreeSpec, ...pruned, attributeOverrides };
+        }
         commitBuild(reconcileBuildAllocationOrder({
           ...canonicalCur,
-          tree: {
-            ...canonicalCur.tree,
-            allocatedNodeIds: nextAllocated,
-            weaponSet1NodeIds: canonicalWs1.filter((id) => !nextSet.has(id)),
-            weaponSet2NodeIds: canonicalWs2.filter((id) => !nextSet.has(id)),
-            weaponSet3NodeIds: canonicalWs3.filter((id) => !nextSet.has(id)),
-          },
+          tree: nextTreeSpec,
         }, tree, { force: get().showAllocationOrder, appendedPath: path }), { coalesceCalc: true });
       }
     },

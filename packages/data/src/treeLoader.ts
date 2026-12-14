@@ -53,6 +53,12 @@ export interface CompactTreeNode {
   me?: Array<{ id: number; st: string[]; sz?: string[] }>;
   /** PoE 2 class/ascendancy-switched starting/ascendancy node variants (`tree.lua` `options`). */
   co?: Record<string, { en: string; zh?: string; zhTw?: string; st: string[]; sz?: string[]; szTw?: string[] }>;
+  /** Compact PoE 2 free-allocation flag (`isFreeAllocate=true`). */
+  fa?: true;
+  /** Compact PoE 2 multiple-choice parent flag (`isMultipleChoice=true`). */
+  mc?: true;
+  /** Compact PoE 2 multiple-choice free child option flag (`isMultipleChoiceOption=true`). */
+  mco?: true;
 }
 
 export interface CompactTreePayload {
@@ -865,6 +871,9 @@ export function hydrateCompactTree(payload: CompactTreePayload): PassiveTreeData
         statsZhTw: v.stz,
       })) } : {}),
       ...(cn.uc ? { unlockConstraint: { ...(cn.uc.asc ? { ascendancy: cn.uc.asc } : {}), nodes: [...cn.uc.n] } } : {}),
+      ...(cn.fa ? { isFreeAllocate: true } : {}),
+      ...(cn.mc ? { isMultipleChoice: true } : {}),
+      ...(cn.mco ? { isMultipleChoiceOption: true } : {}),
       masteryEffects: cn.me?.map((m) => ({
         id: m.id,
         stats: m.st,

@@ -1,0 +1,279 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { ReactElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { Build, Locale, PassiveTreeData } from '@webpob/core';
+import {
+  getAscendancyStartNodeId,
+  hydrateCompactTree,
+  registerTreeData,
+  type CompactTreePayload,
+} from '@webpob/data';
+import { resolveActiveAlternateClassStartIds } from '@webpob/calc';
+import { computePoe2PassivePoints } from './poe2PassivePoints';
+import { createEmptyCalcOutput } from '../emptyCalcOutput';
+
+const hooks = vi.hoisted(() => ({ slots: [] as unknown[], idx: 0, refs: [] as Array<{ current: unknown }>, refIdx: 0 }));
+
+vi.mock('react', async () => {
+  const actual = await vi.importActual<typeof import('react')>('react');
+  return {
+    ...actual,
+    useState: <T,>(init: T | (() => T)) => {
+      const i = hooks.idx++;
+      if (!(i in hooks.slots)) hooks.slots[i] = typeof init === 'function' ? (init as () => T)() : init;
+      return [hooks.slots[i] as T, (next: T | ((prev: T) => T)) => {
+        hooks.slots[i] = typeof next === 'function' ? (next as (prev: T) => T)(hooks.slots[i] as T) : next;
+      }] as const;
+    },
+    useRef: <T,>(init: T) => {
+      const i = hooks.refIdx++;
+      if (!(i in hooks.refs)) hooks.refs[i] = { current: init };
+      return hooks.refs[i] as { current: T };
+    },
+    useMemo: <T,>(fn: () => T) => fn(),
+    useCallback: <T extends (...args: never[]) => unknown>(fn: T) => fn,
+    useEffect: () => {},
+    useLayoutEffect: () => {},
+    useId: () => 'poe2-mco-test-id',
+  };
+});
+
+vi.mock('../../store/useWebPobStore', async (original) => {
+  const actual = await original<typeof import('../../store/useWebPobStore')>();
+  return { ...actual, useWebPobStore: Object.assign(() => actual.useWebPobStore.getState(), actual.useWebPobStore) };
+});
+
+vi.mock('../../workers/calcClient', () => ({
+  getCalcClient: () => ({
+    initData: vi.fn(async () => {}),
+    calculate: vi.fn(async (build: Build) => createEmptyCalcOutput(build)),
+    batchNodePower: vi.fn(async () => ({})),
+    nodePower: vi.fn(async () => null),
+  }),
+}));
+
+vi.mock('../../utils/treePersistence', () => ({
+  loadPersistedBuild: vi.fn(() => null),
+  loadPersistedBuildAsync: vi.fn(async () => null),
+  persistBuild: vi.fn(),
+  savePersistedBuild: vi.fn(),
+}));
+
+const DATA_DIR = path.resolve(__dirname, '../../../public/data');
+
+function loadShippedTree(filename: string): PassiveTreeData {
+  const raw = JSON.parse(fs.readFileSync(path.join(DATA_DIR, filename), 'utf8')) as CompactTreePayload;
+  return hydrateCompactTree(raw);
+}
+
+function findNode(el: unknown, predicate: (node: ReactElement<Record<string, unknown>>) => boolean): ReactElement<Record<string, unknown>> | undefined {
+  if (!el || typeof el !== 'object') return undefined;
+  if (Array.isArray(el)) {
+    for (const child of el) {
+      const hit = findNode(child, predicate);
+      if (hit) return hit;
+    }
+    return undefined;
+  }
+  const candidate = el as ReactElement<Record<string, unknown>>;
+  if (candidate.props && predicate(candidate)) return candidate;
+  return findNode(candidate.props?.children, predicate);
+}
+
+describe('PoE 2 free ascendancy & multiple-choice option store + tooltip behavior', () => {
+  let tree10: PassiveTreeData;
+  let tree05: PassiveTreeData;
+  let store: typeof import('../../store/useWebPobStore').useWebPobStore;
+  let PassiveTreeCanvas: typeof import('../../components/PassiveTreeCanvas').PassiveTreeCanvas;
+
+  beforeAll(async () => {
+    vi.stubGlobal('window', {
+      innerWidth: 1440,
+      innerHeight: 900,
+      location: { origin: 'http://localhost', search: '', pathname: '/', hash: '', href: 'http://localhost/' },
+      history: { replaceState: vi.fn() },
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+    tree10 = loadShippedTree('poe2-tree-1_0.json');
+    tree05 = loadShippedTree('poe2-tree-0_5.json');
+    registerTreeData(tree05);
+    registerTreeData(tree10);
+    ({ useWebPobStore: store } = await import('../../store/useWebPobStore'));
+    ({ PassiveTreeCanvas } = await import('../../components/PassiveTreeCanvas'));
+  });
+
+  afterAll(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function seedMasterAtArms(locale: Locale = 'zh-CN'): Build {
+    const duelistStart = tree10.classStartNodeIds.Duelist!;
+    const maaStart = getAscendancyStartNodeId(tree10, 'Master at Arms')!;
+    const build: Build = {
+      ...store.getState().build,
+      id: 'maa-mco-test',
+      game: 'poe2',
+      level: 90,
+      classId: 'Duelist',
+      ascendancyId: 'Master at Arms',
+      items: {},
+      equipped: {},
+      skills: [],
+      tree: {
+        title: 'Default',
+        treeVersion: '1_0',
+        allocatedNodeIds: [duelistStart, maaStart],
+        weaponSet1NodeIds: [],
+        weaponSet2NodeIds: [],
+        weaponSet3NodeIds: [],
+        masteryEffects: {},
+      },
+    };
+    hooks.slots.length = 0;
+    hooks.refs.length = 0;
+    store.setState({ build, locale, treePaintMode: 'shared', calc: createEmptyCalcOutput(build), past: [], future: [] });
+    return build;
+  }
+
+  it('enforces mutual exclusion on Traditions of Combat Artefacts (37/1718/49874) with 0 extra ascendancy cost', () => {
+    seedMasterAtArms('zh-CN');
+
+    // Clicking Maraketh Artefacts (37) allocates the path through Traditions of Combat (34566) + 37
+    store.getState().togglePassiveNode(37);
+    let allocated = store.getState().build.tree.allocatedNodeIds;
+    expect(allocated).toContain(34566);
+    expect(allocated).toContain(37);
+    expect(computePoe2PassivePoints(store.getState().build, tree10).ascendancyUsed).toBe(4);
+
+    // Clicking Karui Artefacts (49874) switches away from 37 automatically and keeps ascendancyUsed at 4
+    store.getState().togglePassiveNode(49874);
+    allocated = store.getState().build.tree.allocatedNodeIds;
+    expect(allocated).toContain(34566);
+    expect(allocated).toContain(49874);
+    expect(allocated).not.toContain(37);
+    expect(computePoe2PassivePoints(store.getState().build, tree10).ascendancyUsed).toBe(4);
+
+    // Switching again to Vaal Artefacts (1718) replaces 49874
+    store.getState().togglePassiveNode(1718);
+    allocated = store.getState().build.tree.allocatedNodeIds;
+    expect(allocated).toContain(34566);
+    expect(allocated).toContain(1718);
+    expect(allocated).not.toContain(49874);
+    expect(computePoe2PassivePoints(store.getState().build, tree10).ascendancyUsed).toBe(4);
+
+    // Unallocating Traditions of Combat (34566) cascades and prunes Vaal Artefacts (1718)
+    store.getState().unallocatePassiveNode(34566);
+    allocated = store.getState().build.tree.allocatedNodeIds;
+    expect(allocated).not.toContain(34566);
+    expect(allocated).not.toContain(1718);
+    expect(computePoe2PassivePoints(store.getState().build, tree10).ascendancyUsed).toBe(3);
+  });
+
+  it('allows multiple free Weapon Masteries behind Manifold Master (50042) at 0 extra ascendancy cost', () => {
+    seedMasterAtArms('zh-CN');
+
+    store.getState().togglePassiveNode(8478);
+    store.getState().togglePassiveNode(13437);
+    store.getState().togglePassiveNode(18262);
+
+    const allocated = store.getState().build.tree.allocatedNodeIds;
+    expect(allocated).toContain(34463);
+    expect(allocated).toContain(50042);
+    expect(allocated).toContain(8478);
+    expect(allocated).toContain(13437);
+    expect(allocated).toContain(18262);
+    // Only Passive Points (34463) + Manifold Master (50042) cost ascendancy points
+    expect(computePoe2PassivePoints(store.getState().build, tree10).ascendancyUsed).toBe(2);
+  });
+
+  it('prunes historical 0_5 Warrior-start normal branch when switching Path of the Warrior (57253) to Path of the Sorceress (12795)', () => {
+    const rangerStart = tree05.classStartNodeIds.Ranger!;
+    const pfStart = getAscendancyStartNodeId(tree05, 'Pathfinder')!;
+    const warriorStart = tree05.classStartNodeIds.Warrior!;
+    const warriorNeighbor = tree05.nodes[warriorStart]!.adjacent.find(
+      (id) => !tree05.nodes[id]?.ascendancyId && tree05.nodes[id]?.kind !== 'start',
+    )!;
+
+    const pfBuild: Build = {
+      ...store.getState().build,
+      id: 'pf-05-mco-test',
+      game: 'poe2',
+      level: 90,
+      classId: 'Ranger',
+      ascendancyId: 'Pathfinder',
+      items: {},
+      equipped: {},
+      skills: [],
+      tree: {
+        title: 'Default',
+        treeVersion: '0_5',
+        allocatedNodeIds: [rangerStart, pfStart],
+        weaponSet1NodeIds: [],
+        weaponSet2NodeIds: [],
+        masteryEffects: {},
+      },
+    };
+    store.setState({
+      build: pfBuild,
+      locale: 'en',
+      treePaintMode: 'shared',
+      calc: createEmptyCalcOutput(pfBuild),
+      past: [],
+      future: [],
+    });
+
+    // Allocate Path of the Warrior (57253) and a passive node branching from Warrior start
+    store.getState().togglePassiveNode(57253);
+    expect(resolveActiveAlternateClassStartIds(store.getState().build, tree05)).toContain(warriorStart);
+    store.getState().togglePassiveNode(warriorNeighbor);
+    expect(store.getState().build.tree.allocatedNodeIds).toContain(warriorNeighbor);
+
+    // Switch directly to Path of the Sorceress (12795): must deselect 57253 AND prune warriorNeighbor
+    store.getState().togglePassiveNode(12795);
+    const nextBuild = store.getState().build;
+    expect(nextBuild.tree.allocatedNodeIds).toContain(16433);
+    expect(nextBuild.tree.allocatedNodeIds).toContain(12795);
+    expect(nextBuild.tree.allocatedNodeIds).not.toContain(57253);
+    expect(nextBuild.tree.allocatedNodeIds).not.toContain(warriorNeighbor);
+    const pfSummary = computePoe2PassivePoints(nextBuild, tree05);
+    // Travel node (+1 passive) + Path Seeker (16433) = 2 asc pts; Path of the Sorceress (12795) is free (+4 passives -> total +5)
+    expect(pfSummary.ascendancyUsed).toBe(2);
+    expect(pfSummary.extraPassivePoints).toBe(5);
+  });
+
+  it.each<[Locale, string, string]>([
+    ['zh-CN', '免费配置 · 不消耗天赋点', '多选一免费 · 不消耗升华点'],
+    ['en', 'Free Allocation · 0 pts', 'Free Choice · 0 Asc pts'],
+    ['zh-TW', '免費配置 · 不消耗天賦點', '多選一免費 · 不消耗昇華點'],
+  ])('renders localized free-node and free-choice badges in desktop tooltip for %s', (locale, freeLabel, choiceLabel) => {
+    seedMasterAtArms(locale);
+    const render = () => {
+      hooks.idx = 0;
+      hooks.refIdx = 0;
+      return PassiveTreeCanvas() as ReactElement<Record<string, unknown>>;
+    };
+    render();
+    const nullSlots = hooks.slots.reduce<number[]>((acc, val, idx) => (val === null ? [...acc, idx] : acc), []);
+
+    const inspectTooltipHtml = (targetNodeId: number, testId: string): string => {
+      for (const slotIdx of nullSlots) {
+        const saved = hooks.slots[slotIdx];
+        hooks.slots[slotIdx] = targetNodeId;
+        const view = render();
+        const tooltip = findNode(view, (el) => el.props['data-testid'] === 'tree-node-tooltip');
+        hooks.slots[slotIdx] = saved;
+        if (tooltip) {
+          const html = renderToStaticMarkup(tooltip);
+          if (html.includes(testId)) return html;
+        }
+      }
+      return '';
+    };
+
+    expect(inspectTooltipHtml(8478, 'poe2-free-node-badge')).toContain(freeLabel);
+    expect(inspectTooltipHtml(49874, 'poe2-free-choice-badge')).toContain(choiceLabel);
+  });
+});
