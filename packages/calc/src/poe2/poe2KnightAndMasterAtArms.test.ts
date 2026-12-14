@@ -218,6 +218,21 @@ describe('PoB2 #2806 martial weapon requirements', () => {
     expect(stats['IntRequirementsOnWeapon 1']).toBe(15);
   });
 
+  it('resolves Plated Mace Str requirements from shipped poe2-bases.json without raw Str headers', () => {
+    const base = equipment('Plated Mace', 'Weapon 1');
+    expect(runCalcSetup(base).db.getEvalContext().stats['StrRequirementsOnWeapon 1']).toBe(48);
+
+    const manifold = withNotable(equipment('Plated Mace', 'Weapon 1'), 'Manifold Master');
+    const manifoldStats = runCalcSetup(manifold).db.getEvalContext().stats;
+    expect(manifoldStats['GlobalWeaponAttributeRequirements']).toBeCloseTo(0.8, 6);
+    expect(manifoldStats['StrRequirementsOnWeapon 1']).toBe(38);
+
+    const vaal = withNotable(equipment('Plated Mace', 'Weapon 1'), 'Vaal Artefacts');
+    const vaalStats = runCalcSetup(vaal).db.getEvalContext().stats;
+    expect(vaalStats['GlobalWeaponAttributeRequirements']).toBeCloseTo(0.7, 6);
+    expect(vaalStats['StrRequirementsOnWeapon 1']).toBe(33);
+  });
+
   it('keeps PoE 1 armour requirement rounding unchanged', () => {
     const build = equipment('Synthetic Helmet', 'Helmet', 'Str: 48');
     build.game = 'poe1';

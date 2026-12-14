@@ -214,4 +214,17 @@ describe('choice previews remain isolated from calculation', () => {
     }
     expect(calculateBuild(build).defence.life).toBe(baseline);
   });
+
+  it('discovers, searches, and previews shipped Lead the Crusade (52121) directly from poe2-tree-1_0.json', () => {
+    const shipped52121 = shippedTree.nodes[52121];
+    expect(shipped52121?.name.en).toBe('Lead the Crusade');
+    expect(shipped52121?.variantEffects?.map(v => v.id)).toEqual([48839, 996]);
+    expect(getPoe2AscendancyChoiceParents(shippedTree, 'Knight').map(n => n.id)).toContain(52121);
+    for (const [locale, query] of [['en', 'Crusade of Justice'], ['zh-CN', '正义圣战'], ['zh-TW', '信仰聖戰']] as const) {
+      const idx = buildPassiveSearchIndex([shipped52121!], locale);
+      expect(filterPassiveSearchIndex(idx, query).map(m => m.id)).toEqual([52121]);
+      const lines = formatPassiveNodeDisplayStats(shipped52121!, locale, 'poe2');
+      expect(lines.join('\n')).toContain(query);
+    }
+  });
 });
