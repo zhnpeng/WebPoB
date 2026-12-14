@@ -8133,7 +8133,7 @@ Corrupted
 <PathOfBuilding2>
   <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Time-Lost Sapphire"/>
   <Tree activeSpec="1">
-    <Spec title="TimeLost10" treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447,44871,56216,9485,60685,1826,39037,11672,40783,15358,10320,14548,3443,55180,28544">
+    <Spec title="TimeLost10" treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447,44871,56216,9485,60685,1826,39037,11672,40783,15358,10320,14548,3443,55180,28544,24035,63009">
       <Sockets>
         <Socket nodeId="28544" itemId="1"/>
       </Sockets>
