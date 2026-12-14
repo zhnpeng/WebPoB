@@ -163,6 +163,19 @@ describe('PoE 2 1.0 #2778 Mysticism and resource costs', () => {
     const manaEffEdOut = calculateBuild(manaEffEd).offence;
     expect(manaEffEdOut.manaCost).toBeLessThan(57);
     expect(manaEffEdOut.energyShieldCost).toBe(57);
+
+    // Direct ESPercentCost / ESPercentPerMinuteCost stay in the post-modifier flat bucket and preserve fractions.
+    const fracPctDb = new ModDB();
+    fracPctDb.addMod(mod('ESPercentCost', 0.5));
+    fracPctDb.addMod(mod('ESPercentPerMinuteCost', 30));
+    expect(costs(fracPctDb)).toMatchObject({ energyShieldPercentCost: 0.5, energyShieldPercentPerSecond: 0.5 });
+
+    const flatPctDb = new ModDB();
+    flatPctDb.addMod(mod('ESPercentCost', 3));
+    flatPctDb.addMod(mod('ESCost', 100, 'INC'));
+    expect(costs(flatPctDb)).toMatchObject({ energyShieldPercentCost: 3 });
+    flatPctDb.addMod(mod('SpellCostESInsteadOfMana', true, 'FLAG'));
+    expect(costs(flatPctDb)).toMatchObject({ energyShieldPercentCost: 3 });
   });
 });
 

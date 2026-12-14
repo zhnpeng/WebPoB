@@ -799,12 +799,21 @@ export function computeSkillResourceCosts(input: {
       0,
       Math.round(((costs.energyShieldPerSecond ?? 0) + (esFromManaRateBase > 0 ? finalCost(esFromManaRateBase, 'ES', 0, true) : 0)) * 10) / 10,
     );
-    const esPercentBaseDirect = Math.max(0, skillDb.sum('BASE', 'ESPercentCost', flags, kwFlags));
+    // Upstream CalcOffence.lua:2385,2499-2503 keeps direct ESPercentCost / ESPercentPerMinuteCost
+    // in the post-modifier flat bucket without whole-number rounding, while Mana-derived % bases
+    // pass through ES/generic cost modifiers independently of Mana-specific modifiers.
+    const esPercentDirect = Math.max(0, skillDb.sum('BASE', 'ESPercentCost', flags, kwFlags));
     const esPercentFromManaBase = convert ? manaPercentBase : Math.round(manaPercentBase * gain);
-    const energyShieldPercentCost = finalCost(esPercentBaseDirect + esPercentFromManaBase, 'ES');
-    const esPercentRateBaseDirect = Math.max(0, skillDb.sum('BASE', 'ESPercentPerMinuteCost', flags, kwFlags) / 60);
+    const energyShieldPercentCost = Math.max(
+      0,
+      (esPercentFromManaBase > 0 ? finalCost(esPercentFromManaBase, 'ES') : 0) + esPercentDirect,
+    );
+    const esPercentRateDirect = Math.max(0, skillDb.sum('BASE', 'ESPercentPerMinuteCost', flags, kwFlags) / 60);
     const esPercentRateFromManaBase = convert ? manaPercentRateBase : manaPercentRateBase * gain;
-    const energyShieldPercentPerSecond = finalCost(esPercentRateBaseDirect + esPercentRateFromManaBase, 'ES', 0, true);
+    const energyShieldPercentPerSecond = Math.max(
+      0,
+      (esPercentRateFromManaBase > 0 ? finalCost(esPercentRateFromManaBase, 'ES', 0, true) : 0) + esPercentRateDirect,
+    );
     skillDb.setStat('ESCost', energyShieldCost);
     return { ...costs, manaCost: convert ? 0 : costs.manaCost,
       ...(costs.manaPerSecond !== undefined ? { manaPerSecond: convert ? 0 : costs.manaPerSecond,
