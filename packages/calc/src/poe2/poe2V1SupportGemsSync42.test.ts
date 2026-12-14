@@ -124,6 +124,45 @@ describe('PoE 2 1.0 #2778 Mysticism and resource costs', () => {
     expect(db.more('Damage', ModFlag.Hit)).toBe(1);
     expect(costs(db)).toMatchObject({ manaCost: 20, energyShieldCost: 20 });
     expect(costs(db, { continuous: true })).toMatchObject({ manaPerSecond: 20, energyShieldPerSecond: 20 });
+
+    // Upstream ordering: ManaCostAsEnergyShieldCost derives ES base cost BEFORE Mana-specific
+    // cost modifiers and applies ES-specific / generic Cost modifiers independently.
+    const manaIncDb = supportDb('poe2_derangesupport').db;
+    manaIncDb.addMod(mod('ManaCost', 100, 'INC'));
+    expect(costs(manaIncDb)).toMatchObject({ manaCost: 40, energyShieldCost: 20 });
+    expect(costs(manaIncDb, { continuous: true })).toMatchObject({ manaPerSecond: 40, energyShieldPerSecond: 20 });
+
+    const manaEffDb = supportDb('poe2_derangesupport').db;
+    manaEffDb.addMod(mod('ManaCostEfficiency', 100, 'INC'));
+    expect(costs(manaEffDb)).toMatchObject({ manaCost: 10, energyShieldCost: 20 });
+
+    const esModDb = supportDb('poe2_derangesupport').db;
+    esModDb.addMod(mod('ESCost', 50, 'INC'));
+    expect(costs(esModDb)).toMatchObject({ manaCost: 20, energyShieldCost: 30 });
+    esModDb.addMod(mod('ESCostEfficiency', 50, 'INC'));
+    expect(costs(esModDb)).toMatchObject({ manaCost: 20, energyShieldCost: 20 });
+
+    const genericCostDb = supportDb('poe2_derangesupport').db;
+    genericCostDb.addMod(mod('Cost', 100, 'INC'));
+    expect(costs(genericCostDb)).toMatchObject({ manaCost: 40, energyShieldCost: 40 });
+
+    // Full build with shipped Essence Drain + Derange reproduces 57/57 -> 114/57 under +100% Mana Cost.
+    const baseEd = build([group('ed', ['poe2_essencedrain', 'poe2_derangesupport'])]);
+    const baseEdOut = calculateBuild(baseEd).offence;
+    expect(baseEdOut.manaCost).toBe(57);
+    expect(baseEdOut.energyShieldCost).toBe(57);
+
+    const manaIncEd = build([group('ed', ['poe2_essencedrain', 'poe2_derangesupport'])]);
+    manaIncEd.config.customMods = '100% increased Mana Cost of Skills';
+    const manaIncEdOut = calculateBuild(manaIncEd).offence;
+    expect(manaIncEdOut.manaCost).toBe(114);
+    expect(manaIncEdOut.energyShieldCost).toBe(57);
+
+    const manaEffEd = build([group('ed', ['poe2_essencedrain', 'poe2_derangesupport'])]);
+    manaEffEd.config.customMods = '100% increased Mana Cost Efficiency';
+    const manaEffEdOut = calculateBuild(manaEffEd).offence;
+    expect(manaEffEdOut.manaCost).toBeLessThan(57);
+    expect(manaEffEdOut.energyShieldCost).toBe(57);
   });
 });
 
