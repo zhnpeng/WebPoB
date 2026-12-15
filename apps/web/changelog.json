@@ -19,19 +19,19 @@
     "date": "2026-12-15",
     "notes": {
       "zh-CN": [
-        "同步 PoE 2 1.0 技能与装备底材数值至上游 PoB2 v0.26.0：更新全量 1,366 条技能数据、381 件武器／护甲／符文锻造底材基础数值及战弩基础装填时间，完整保留三语译名、图标与历史构筑兼容。",
+        "同步 PoE 2 1.0 最新技能与装备底材数值：更新全量 1,366 条技能数据、381 件武器／护甲／符文锻造底材基础数值及战弩基础装填时间，完整保留三语译名、图标与历史构筑兼容。",
         "大幅提升 PoE 2 1.0 计算引擎精度：修复「烧毁」「瓦斯之箭」非击中直伤、神谕者必然暴击重掷爆伤衰减、「拉其塔之流」强化状态、「时空之肌」固定减冷却与 0.1s 下限、「暴风之语」触发频率、「迫击大炮」冷却回复、「朽坏」20 级缩放、无盾「招架」、双持锤击节奏、「异灵之体」下「强化圣盾」生命转护盾误算、「轰动猛击」默认段位倍率以及「集束陷阱」投掷速度受冷却覆盖等问题。",
-        "优化 PoE 2 Maxroll 构筑导入与 PoB 导出兼容性：Maxroll 导入改用中性默认配置（不再默认勾选敌人感电与暴击球）并清理标题内部锚点标记；PoB 导出自动补齐符文插槽标记 `Sockets: S` 并为「狼爪撕裂」等原生变形技能写入规范上游 `skillId`，确保在桌面端 PoB2 中无损还原。"
+        "优化 PoE 2 Maxroll 构筑导入与分享码导出兼容性：Maxroll 导入改用中性默认配置（不再默认勾选敌人感电与暴击球）并清理标题内部锚点标记；导出自动补齐符文插槽标记与「狼爪撕裂」等原生变形技能标识，确保跨工具无损还原。"
       ],
       "zh-TW": [
-        "同步 PoE 2 1.0 技能與裝備基底數值至上游 PoB2 v0.26.0：更新全量 1,366 筆技能資料、381 件武器／護甲／符文鍛造基底基礎數值及十字弓基礎裝填時間，完整保留三語譯名、圖示與歷史流派相容性。",
+        "同步 PoE 2 1.0 最新技能與裝備基底數值：更新全量 1,366 筆技能資料、381 件武器／護甲／符文鍛造基底基礎數值及十字弓基礎裝填時間，完整保留三語譯名、圖示與歷史流派相容性。",
         "大幅提升 PoE 2 1.0 計算引擎精準度：修復「燒毀」「毒氣箭矢」非擊中直傷、天啟先知必然暴擊重擲爆傷衰減、「萊基亞塔的流動」強化狀態、「時空之物」固定減冷卻與 0.1s 下限、「暴風之語」觸發頻率、「迫擊砲」冷卻回復、「腐化輔助」20 級縮放、無盾「招架」、雙持錘擊節奏、「異靈之體」下「強化屏障」生命轉護盾誤算、「翻騰重擊」預設段位倍率以及「集束陷阱」投擲速度遭冷卻覆蓋等問題。",
-        "最佳化 PoE 2 Maxroll 流派匯入與 PoB 匯出相容性：Maxroll 匯入改用中性預設組態（不再預設勾選敵人感電與暴擊球）並清理標題內部錨點標記；PoB 匯出自動補齊符文插槽標記 `Sockets: S` 並為「裂碎」等原生變形技能寫入規範上游 `skillId`，確保於桌面端 PoB2 中無損還原。"
+        "最佳化 PoE 2 Maxroll 流派匯入與分享碼匯出相容性：Maxroll 匯入改用中性預設組態（不再預設勾選敵人感電與暴擊球）並清理標題內部錨點標記；匯出自動補齊符文插槽標記與「裂碎」等原生變形技能識別，確保跨工具無損還原。"
       ],
       "en": [
-        "Synced PoE 2 1.0 skill and base item data to upstream PoB2 v0.26.0: updated all 1,366 skill definitions, 381 weapon/armour/Runeforged base item stats, and crossbow base reload times while preserving full trilingual names, icons, and backward compatibility.",
+        "Updated PoE 2 1.0 skill and base item data: refreshed all 1,366 skill definitions, 381 weapon/armour/Runeforged base item stats, and crossbow base reload times while preserving full trilingual names, icons, and backward compatibility.",
         "Closed major PoE 2 1.0 calculation parity gaps: fixed non-hit damage on Incinerate and Gas Arrow, Oracle Inevitable Critical Hits (-50% crit damage per reroll), Rakiata's Flow Empowered state, item-granted skill base level caps, Temporalis flat cooldown reduction with 0.1s floor, Choir of the Storm trigger cadence, Mortar Cannon cooldown recovery, Decay Lv.20 scaling, shieldless Parry, dual-wield mace strike cadence, Chaos Inoculation + Enhanced Barrier Life-to-ES conversion guard, Rolling Slam default part multiplier, and Cluster Trap throwing speed.",
-        "Improved PoE 2 Maxroll Planner import and PoB export fidelity: Maxroll imports now start with neutral config defaults (no forced shock or power charges) and strip internal anchor tags from titles; PoB exports automatically emit `Sockets: S` for runed items and canonical upstream `skillId` for innate shapeshift skills like Shred for clean Desktop PoB2 round-trips."
+        "Improved PoE 2 Maxroll Planner import and build-code export fidelity: Maxroll imports now start with neutral config defaults (no forced shock or power charges) and strip internal anchor tags from titles; exports automatically include rune socket markers and canonical skill identifiers for innate shapeshift skills like Shred for clean round-trips."
       ]
     }
   },
@@ -407,18 +407,18 @@
     "notes": {
       "zh-CN": [
         "【PoE 2 第三武器组（Weapon Set III）完整支持】面向 1.0 决斗者「武器大师」升华大点「百艺大师（Manifold Master）」及附加武器组词缀，全链路支持第 3 组武器槽位（主/副手 III）、专属天赋点（翡翠绿视觉编码）、天赋树点数条、方案对比、加点顺序共享主编号与移动端紧凑适配；普通双武器组构筑与 PoE 1 构筑默认隐藏，零界面干扰",
-        "【三组严格双向隔离与自动选组语义对齐】计算引擎完整支持第 3 组武器、盾牌/法器、符文、专属天赋、插槽珠宝、物品赋予技能、精魂保留、Full DPS 与节点强度计算，切换回武器组 I/II 时严防第 3 组效果泄漏；引擎自动切组、最高 DPS 技能选择、精魂保留与战吼自动寻杖统一遵循上游 PoB 2 `GetWeaponSetCount` 解锁门槛（附 2 条上游 PoB 2 v0.25.0 9a094f80 LuaJIT 黄金快照）",
-        "【PoB 2 v0.25.0 原生 XML 与分享码无损往返】全面兼容新版 `weaponSet=\"3\"`、`<WeaponSet3>`、技能 `set3` 绑定及 `#pob=` 分享码导入、切换、导出再导入三阶段无损往返，并平滑升级历史暂存第 3 组构筑状态"
+        "【三组严格双向隔离与自动选组语义对齐】计算引擎完整支持第 3 组武器、盾牌/法器、符文、专属天赋、插槽珠宝、物品赋予技能、精魂保留、Full DPS 与节点强度计算，切换回武器组 I/II 时严防第 3 组效果泄漏；引擎自动切组、最高 DPS 技能选择、精魂保留与战吼自动寻杖统一遵循第 3 武器组解锁门槛",
+        "【第三武器组原生 XML 与分享码无损往返】全面兼容新版 `weaponSet=\"3\"`、`<WeaponSet3>`、技能 `set3` 绑定及 `#pob=` 分享码导入、切换、导出再导入三阶段无损往返，并平滑升级历史暂存第 3 组构筑状态"
       ],
       "zh-TW": [
         "【PoE 2 第三武器組（Weapon Set III）完整支援】對應 1.0 決鬥者「武器大師」昇華大點「百藝大師（Manifold Master）」與額外武器組詞綴，全鏈路支援第 3 組武器欄位（主／副手 III）、專屬天賦點（翡翠綠視覺標示）、天賦樹點數列、方案比對、點法順序共用主編號與行動端緊湊適配；一般雙武器組構筑與 PoE 1 構筑預設隱藏，零介面干擾",
-        "【三組嚴格雙向隔離與自動選組語意對齊】計算引擎完整支援第 3 組武器、盾牌／法器、符文、專屬天賦、插槽珠寶、物品賦予技能、精魂保留、Full DPS 與節點強度計算，切回武器組 I/II 時嚴防第 3 組效果外洩；引擎自動切組、最高 DPS 技能選擇、精魂保留與戰吼自動尋杖統一遵循上游 PoB 2 `GetWeaponSetCount` 解鎖門檻（附 2 筆上游 PoB 2 v0.25.0 9a094f80 LuaJIT 黃金快照）",
-        "【PoB 2 v0.25.0 原生 XML 與分享碼無損往返】全面相容新版 `weaponSet=\"3\"`、`<WeaponSet3>`、技能 `set3` 綁定與 `#pob=` 分享碼匯入、切換、匯出再匯入三階段無損往返，並平滑升級歷史暫存第 3 組構筑狀態"
+        "【三組嚴格雙向隔離與自動選組語意對齊】計算引擎完整支援第 3 組武器、盾牌／法器、符文、專屬天賦、插槽珠寶、物品賦予技能、精魂保留、Full DPS 與節點強度計算，切回武器組 I/II 時嚴防第 3 組效果外洩；引擎自動切組、最高 DPS 技能選擇、精魂保留與戰吼自動尋杖統一遵循第 3 武器組解鎖門檻",
+        "【第三武器組原生 XML 與分享碼無損往返】全面相容新版 `weaponSet=\"3\"`、`<WeaponSet3>`、技能 `set3` 綁定與 `#pob=` 分享碼匯入、切換、匯出再匯入三階段無損往返，並平滑升級歷史暫存第 3 組構筑狀態"
       ],
       "en": [
         "Full PoE 2 Weapon Set III Support: added end-to-end Weapon Set III slots (Weapon 1/2 Set 3), emerald-coded exclusive passive allocation, used/total points bar, spec comparison, Allocation Order primary numbering, and compact mobile controls for Master at Arms (Manifold Master) and additional weapon set builds — hidden by default on ordinary 2-set PoE 2 and all PoE 1 builds",
-        "Strict 3-Set Isolation & Upstream Calculation Parity: enabled live Weapon Set III calculation across weapons, shields/foci, runes, exclusive passives, socketed jewels, item-granted skills, Spirit reservations, Full DPS, and node power with strict isolation across Sets I/II/III; aligned automatic set selection, best-DPS skill picking, Spirit, and Ferocious Roar with upstream PoB 2 `GetWeaponSetCount` unlock gating (locked by 2 new upstream PoB 2 v0.25.0 9a094f80 LuaJIT golden snapshots)",
-        "Lossless PoB 2 v0.25.0 XML & Share-Link Round-Trip: native import/export support for `weaponSet=\"3\"`, `<WeaponSet3>`, `set3` skill bindings, character/WeGame imports, and lossless `#pob=` share-code round-trips across active-set switches with automatic migration of legacy persisted Set III state"
+        "Strict 3-Set Isolation & Calculation Accuracy: enabled live Weapon Set III calculation across weapons, shields/foci, runes, exclusive passives, socketed jewels, item-granted skills, Spirit reservations, Full DPS, and node power with strict isolation across Sets I/II/III; aligned automatic set selection, best-DPS skill picking, Spirit, and Ferocious Roar with Weapon Set III unlock gating",
+        "Lossless Weapon Set III XML & Share-Link Round-Trip: native import/export support for `weaponSet=\"3\"`, `<WeaponSet3>`, `set3` skill bindings, character/WeGame imports, and lossless `#pob=` share-code round-trips across active-set switches with automatic migration of legacy persisted Set III state"
       ]
     }
   },
@@ -427,22 +427,22 @@
     "date": "2026-12-12",
     "notes": {
       "zh-CN": [
-        "【天赋树「加点顺序」开荒引导模式】新增三语「加点顺序」开关（无回放滑块），在已点天赋旁展示自适应缩放编号徽章与悬浮步骤提示：主天赋与 PoE 2 武器组 I/II 共享连续主编号（按共享金／武器组 I 青／武器组 II 紫区分，严防跨武器组非法解锁），升华独立编号（A1..A4 / PoE 1 血脉 B1..B4）；删点或级联裁剪自动拓扑重排且无断号，并兼容桌面 PoB 随 `#pob=` 分享码无损传播（打开携带顺序的分享链接自动开启显示）",
+        "【天赋树「加点顺序」开荒引导模式】新增三语「加点顺序」开关（无回放滑块），在已点天赋旁展示自适应缩放编号徽章与悬浮步骤提示：主天赋与 PoE 2 武器组 I/II 共享连续主编号（按共享金／武器组 I 青／武器组 II 紫区分，严防跨武器组非法解锁），升华独立编号（A1..A4 / PoE 1 血脉 B1..B4）；删点或级联裁剪自动拓扑重排且无断号，并支持随 `#pob=` 分享码无损传播（打开携带顺序的分享链接自动开启显示）",
         "【天赋树画布空间大幅扩大（Issue #21）】精简桌面顶部两栏至 84px，新增可持久化折叠的左侧属性面板（折叠后在导航栏保留实时 DPS 胶囊，释放 +256–288px 横向画布宽度），新增一键专注画布模式（快捷键 `F` / `Esc` 及移动端触控退出）；桌面工具栏收口为严格单行并收纳二级工具至「工具 ▾」菜单、右下角重构地图式垂直相机控制条并全面消除窄屏/战团长抽屉遮挡",
-        "【PoB 2 v0.25.0 同步：大法师魔耗、寻路者变体与数字武器组】修复大法师（Archmage）额外魔耗由 `ManaCostNoMult` 迁至 `ManaCostBase`（辅助消耗倍率生效、引导技能排除，附上游 9a094f8 LuaJIT 黄金快照）；补齐追猎者「寻路者（16433）」魔巫道途/战士道途三语变体、异职业起点、+4 天赋点预算、画布选择器及原生 `<VariantOverride>` XML 双向互通；修复新版 `weaponSet=\"N\"` 武器组导入静默回退与多装备方案切换同步（无损透传第 3 组槽位）",
-        "【PoE 2 1.0 计算引擎 Round 2 深度修复】修复 1.0 新武器/盾牌/陷阱/连续魔耗与双持暴击公式、补齐 1.0.0.1 权威等级 DoT 与盾牌投掷/炙热凝视数值曲线、修复 1.0 战团/痛苦调谐/招架/护符/暗影天赋词缀作用域与夜卫按真实击中结果的 EHP 预留模型（新增 4 条上游 LuaJIT 黄金快照与 15 项 PoE 2 1.0 三语实机回归）"
+        "【PoE 2 大法师魔耗、寻路者变体与数字武器组修复】修复大法师（Archmage）额外魔耗按辅助消耗倍率正确缩放并排除引导技能；补齐追猎者「寻路者（16433）」魔巫道途/战士道途三语变体、异职业起点、+4 天赋点预算、画布选择器及原生变体导入导出互通；修复新版数字武器组导入静默回退与多装备方案切换同步",
+        "【PoE 2 1.0 计算引擎深度修复】修复 1.0 新武器/盾牌/陷阱/连续魔耗与双持暴击公式、补齐 1.0.0.1 权威等级 DoT 与盾牌投掷/炙热凝视数值曲线、修复 1.0 战团/痛苦调谐/招架/护符/暗影天赋词缀作用域与夜卫按真实击中结果的 EHP 预留模型"
       ],
       "zh-TW": [
-        "【天賦樹「點法順序」開荒引導模式】新增三語「點法順序」開關（無回放滑桿），在已點天賦旁顯示自適應縮放編號徽章與懸浮步驟提示：主天賦與 PoE 2 武器組 I/II 共用連續主編號（依共用金／武器組 I 青／武器組 II 紫區分，嚴防跨武器組非法解鎖），昇華獨立編號（A1..A4 / PoE 1 血脈 B1..B4）；刪點或級聯裁剪自動拓撲重排且無斷號，並相容桌面 PoB 隨 `#pob=` 分享碼無損傳播（開啟攜帶順序的分享連結自動啟用顯示）",
+        "【天賦樹「點法順序」開荒引導模式】新增三語「點法順序」開關（無回放滑桿），在已點天賦旁顯示自適應縮放編號徽章與懸浮步驟提示：主天賦與 PoE 2 武器組 I/II 共用連續主編號（依共用金／武器組 I 青／武器組 II 紫區分，嚴防跨武器組非法解鎖），昇華獨立編號（A1..A4 / PoE 1 血脈 B1..B4）；刪點或級聯裁剪自動拓撲重排且無斷號，並支援隨 `#pob=` 分享碼無損傳播（開啟攜帶順序的分享連結自動啟用顯示）",
         "【天賦樹畫布空間大幅擴大（Issue #21）】精簡桌面頂部兩列至 84px，新增可持久化折疊的左側屬性面板（折疊後於導覽列保留即時 DPS 膠囊，釋放 +256–288px 橫向畫布寬度），新增一鍵專注畫布模式（快捷鍵 `F` / `Esc` 與行動端觸控退出）；桌面工具列收口為嚴格單行並收納二級工具至「工具 ▾」選單、右下角重構地圖式垂直相機控制列並全面消除窄螢幕／戰團長抽屜遮擋",
-        "【PoB 2 v0.25.0 同步：大法師魔耗、道路探求者變體與數字武器組】修復大法師（Archmage）額外魔耗由 `ManaCostNoMult` 遷至 `ManaCostBase`（輔助消耗倍率生效、引導技能排除，附上游 9a094f8 LuaJIT 黃金快照）；補齊追獵者「道路探求者（16433）」女術者之道／戰士之道三語變體、異職業起點、+4 天賦點預算、畫布選擇器與原生 `<VariantOverride>` XML 雙向互通；修復新版 `weaponSet=\"N\"` 武器組匯入靜默回退與多裝備方案切換同步（無損透傳第 3 組槽位）",
-        "【PoE 2 1.0 計算引擎 Round 2 深度修復】修復 1.0 新武器／盾牌／陷阱／連續魔耗與雙持暴擊公式、補齊 1.0.0.1 權威等級 DoT 與盾牌投擲／炙熱凝視數值曲線、修復 1.0 戰團／痛苦調諧／招架／護符／暗影天賦詞綴作用域與夜衛依真實擊中結果的 EHP 保留模型（新增 4 筆上游 LuaJIT 黃金快照與 15 項 PoE 2 1.0 三語實機回歸）"
+        "【PoE 2 大法師魔耗、道路探求者變體與數字武器組修復】修復大法師（Archmage）額外魔耗依輔助消耗倍率正確縮放並排除引導技能；補齊追獵者「道路探求者（16433）」女術者之道／戰士之道三語變體、異職業起點、+4 天賦點預算、畫布選擇器與原生變體匯入匯出互通；修復新版數字武器組匯入靜默回退與多裝備方案切換同步",
+        "【PoE 2 1.0 計算引擎深度修復】修復 1.0 新武器／盾牌／陷阱／連續魔耗與雙持暴擊公式、補齊 1.0.0.1 權威等級 DoT 與盾牌投擲／炙熱凝視數值曲線、修復 1.0 戰團／痛苦調諧／招架／護符／暗影天賦詞綴作用域與夜衛依真實擊中結果的 EHP 保留模型"
       ],
       "en": [
-        "Passive Tree Allocation Order Mode: added trilingual Allocation Order toggle (no playback slider) with zoom-adaptive canvas step badges and tooltip/card step pills; main tree passives and PoE 2 Weapon Set I/II share continuous primary numbering (`1..N`, color-coded Shared/WS1/WS2 with strict cross-set prerequisite isolation) while Ascendancy uses independent `A1..A4` (`B1..B4` for PoE 1 Bloodlines); node removal and cascade pruning trigger minimal-perturbation topological renumbering, and desktop-PoB-compatible `<Spec>` attributes round-trip losslessly via `#pob=` share links (auto-enabling on import)",
+        "Passive Tree Allocation Order Mode: added trilingual Allocation Order toggle (no playback slider) with zoom-adaptive canvas step badges and tooltip/card step pills; main tree passives and PoE 2 Weapon Set I/II share continuous primary numbering (`1..N`, color-coded Shared/WS1/WS2 with strict cross-set prerequisite isolation) while Ascendancy uses independent `A1..A4` (`B1..B4` for PoE 1 Bloodlines); node removal and cascade pruning trigger minimal-perturbation topological renumbering, and compatible `<Spec>` attributes round-trip losslessly via `#pob=` share links (auto-enabling on import)",
         "Expanded Passive Tree Canvas Workspace (Issue #21): slimmed desktop top chrome to 84px, added a persisted collapsible stats sidebar (+256–288px canvas width with a live DPS pill when collapsed) and one-click Focus Canvas Mode (`F` / `Esc` + mobile touch exit), condensed the desktop toolbar to a strict single row with a game-gated Tools popover, moved camera controls to a drawer-aware bottom-right vertical cluster, and ensured all floating drawers clear compact and Warband overlays across every breakpoint",
-        "PoB 2 v0.25.0 Parity (Archmage Mana Cost, Path Seeker & Numeric Weapon Sets): migrated Archmage added mana cost and Gemling quality to `ManaCostBase` (scaled by support cost multipliers, channelling excluded, locked with an upstream 9a094f8 LuaJIT golden); added Pathfinder Path Seeker (`16433`) Path of the Warrior/Sorceress trilingual variants, alternate class starts, +4 passive point budget, canvas selector/tooltip projection, and native `<VariantOverride>` XML interop; fixed numeric `weaponSet=\"N\"` import/export and per-ItemSet weapon-set sync with lossless Set III passthrough",
-        "PoE 2 1.0 Calculation Engine Round 2 Fixes: resolved 17 P1 and 6 P2 issues across 1.0 weapon matching, shield skills, trap supports, continuous life/ES/mana costs, dual-wield crit, GGG 1.0.0.1 Lv.1–40 DoT & Shield Throw/Blazing Glare curves, scoped Warband/Pain Attunement/Parry/Charm/Wildsurge modifiers, and Nightguard per-outcome EHP reservation (backed by 4 new upstream 1_0 LuaJIT goldens and 15 trilingual 1.0 browser E2E regressions)"
+        "PoE 2 Archmage Mana Cost, Path Seeker & Numeric Weapon Sets: fixed Archmage added mana cost and Gemling quality scaling with support cost multipliers (channelling excluded); added Pathfinder Path Seeker (`16433`) Path of the Warrior/Sorceress trilingual variants, alternate class starts, +4 passive point budget, canvas selector/tooltip projection, and native variant import/export; fixed numeric weapon set import/export and per-ItemSet weapon-set sync",
+        "PoE 2 1.0 Calculation Engine Fixes: resolved issues across 1.0 weapon matching, shield skills, trap supports, continuous life/ES/mana costs, dual-wield crit, Lv.1–40 DoT & Shield Throw/Blazing Glare curves, scoped Warband/Pain Attunement/Parry/Charm/Wildsurge modifiers, and Nightguard per-outcome EHP reservation"
       ]
     }
   },
@@ -451,19 +451,19 @@
     "date": "2026-12-11",
     "notes": {
       "zh-CN": [
-        "【PoE 2 战斗环境补齐「护甲完全破损」与破甲计算】战斗环境配置新增「敌人护甲完全破损（护甲归零，物理击中承伤 +25%）」开关与可选部分破甲值，三语搜索与 PoB XML 双向导入导出完全兼容；严格对齐上游 PoB 2 1.0 破甲/部分破甲区分、破甲至 0 以下（负护甲公式与配置护甲下限）、敌人护甲加成先减后乘顺序、攻击伤害明细归因及 4 条上游 LuaJIT 1.0 黄金快照",
+        "【PoE 2 战斗环境补齐「护甲完全破损」与破甲计算】战斗环境配置新增「敌人护甲完全破损（护甲归零，物理击中承伤 +25%）」开关与可选部分破甲值，三语搜索与构筑代码双向导入导出完全兼容；精确区分完整破甲与部分破甲、支持破甲至 0 以下（负护甲公式与配置护甲下限）、敌人护甲加成先减后乘顺序及攻击伤害明细归因",
         "【PoE 2 天赋树显示已用/总天赋点与武器组点数】桌面端原位升级加点栏、移动端顶部紧凑单行条与侧栏，实时展示通用、武器组 I/II 与升华已用/总点数（含等级、剧情任务与升华转武器组点规则、所需等级及超点红标告警），PoE 1 零影响",
         "【天赋树搜索 164× 提速与安全正则检索】预计算并缓存全语言天赋树搜索索引（覆盖纹身/属性/战团/专精动态覆盖与繁中回退词库），彻底解决打字卡顿；新增安全正则检索（支持 `|`、`.*`、`^`/`$`、`/pattern/i`、简繁互通、ReDoS 防护、非法语法平滑回退与 `.*`/`Aa` 内联提示）",
         "【1.0 陷阱制作词缀与繁中官方术语门禁】补齐全部 22 种 PoE 2 1.0 陷阱底材的基础/深渊/精华/瓦尔制作词缀与权重，并新增按游戏区分的台服官中词缀映射（`eval:i18n` 全量 392 构筑通过）"
       ],
       "zh-TW": [
-        "【PoE 2 戰鬥環境補齊「護甲完全破損」與破甲計算】戰鬥環境設定新增「敵人護甲完全破損（護甲歸零，物理擊中承受傷害 +25%）」開關與可選部分破甲數值，三語搜尋與 PoB XML 雙向匯入匯出完全相容；嚴格對齊上游 PoB 2 1.0 完整／部分破甲區分、破甲至 0 以下（負護甲公式與設定護甲下限）、敵人護甲加成先減後乘順序、傷害明細歸因及 4 筆上游 LuaJIT 1.0 黃金快照",
+        "【PoE 2 戰鬥環境補齊「護甲完全破損」與破甲計算】戰鬥環境設定新增「敵人護甲完全破損（護甲歸零，物理擊中承受傷害 +25%）」開關與可選部分破甲數值，三語搜尋與構筑代碼雙向匯入匯出完全相容；精確區分完整破甲與部分破甲、支援破甲至 0 以下（負護甲公式與設定護甲下限）、敵人護甲加成先減後乘順序及傷害明細歸因",
         "【PoE 2 天賦樹顯示已用／總天賦點與武器組點數】桌面端原位升級加點列、行動端頂部單行緊湊列與側欄，即時顯示共用、武器組 I/II 與昇華已用／總點數（含等級、劇情任務與昇華轉換武器組點數規則、需求等級與超點紅標警示），PoE 1 零影響",
         "【天賦樹搜尋 164× 提速與安全正規表示式檢索】預先計算並快取全語言天賦樹搜尋索引（涵蓋紋身／屬性／戰團／專精動態覆寫與繁中回退詞庫），徹底消除打字卡頓；新增安全正規表示式檢索（支援 `|`、`.*`、`^`/`$`、`/pattern/i`、簡繁互通、ReDoS 防護、非法語法平滑回退與 `.*`/`Aa` 內嵌提示）",
         "【1.0 陷阱製作詞綴與繁中官方術語門禁】補齊全部 22 種 PoE 2 1.0 陷阱基底的基礎／深淵／精髓／瓦爾製作詞綴與權重，並新增按遊戲區分的台服官方詞綴映射（`eval:i18n` 全量 392 構筑通過）"
       ],
       "en": [
-        "PoE 2 Fully Broken Armour Config & Calculation Parity: added the trilingual Enemy Armour is Fully Broken toggle and optional partial Armour Break amount in Configuration with full PoB XML round-trip, exact upstream PoB 2 1.0 full vs partial break semantics, Break Armour below 0 (negative armour PDR & Config base floor), enemy armour modifier ordering, offence breakdown attribution, and 4 upstream be5bcfb 1.0 LuaJIT golden snapshots",
+        "PoE 2 Fully Broken Armour Config & Calculation: added the trilingual Enemy Armour is Fully Broken toggle and optional partial Armour Break amount in Configuration with full build-code round-trip, accurate full vs partial break semantics, Break Armour below 0 (negative armour PDR & Config base floor), enemy armour modifier ordering, and offence breakdown attribution",
         "PoE 2 Used/Total Passive & Weapon Set Points Display: upgraded the desktop paint bar, compact mobile points bar, and sidebar stats to display used/total Shared, Weapon Set I/II, and Ascendancy points with level/quest/ascendancy rules, required level, and over-allocation alerts without touching PoE 1",
         "Passive Tree Search 164× Speedup & Safe Regex Search: precomputed and cached multilingual search indexes (including Tattoo/Attribute/Warband/Mastery overrides and cross-locale TW fallback terms) to eliminate typing lag, and added ReDoS-safe regex search (`|`, `.*`, `^`/`$`, `/pattern/i`, CN/TW equivalence, graceful fallback, and inline `.*`/`Aa` indicator)",
         "PoE 2 1.0 Trap Crafting Affixes & Official zh-TW Terminology: populated Base, Abyss, Essence, and Corrupted crafting affixes/weights for all 22 Trap bases and added game-scoped official zh-TW stat terminology rules (full 392-build i18n gate passing)"
@@ -540,17 +540,17 @@
       "zh-CN": [
         "修复技能标签排序截断导致 PoE 2 精华吸取、瘟疫等 89 个法术技能卡片缺失「法术」标签的问题（Issue #20）：按主类别（法术 / 攻击 / 召唤等）→ 伤害与形态 → 次要元数据优先排序并最多展示 5 个核心标签",
         "配置面板新增双端三语「处于满魔力状态 (>90% 魔力 · 触发天顶等)」条件开关（并在挂载天顶 I/II 等满魔力辅助时自动高亮相关配置），同步对齐计算层满魔力条件初始化逻辑",
-        "技能卡片辅助行新增可一键开启的「需满魔力 (>90%) · 点击开启」状态提示，并在官方 PoE 2 1.0 LuaJIT 黄金测试中补齐精华吸取 DoT 与瘟疫 + 天顶 I + 满魔力 + 法术伤害对拍回归"
+        "技能卡片辅助行新增可一键开启的「需满魔力 (>90%) · 点击开启」状态提示，并修复精华吸取 DoT 与瘟疫搭配天顶 I 的满魔力法术伤害计算"
       ],
       "zh-TW": [
         "修復技能標籤排序截斷導致 PoE 2 精華吸取、瘟疫等 89 個法術技能卡片缺少「法術」標籤的問題（Issue #20）：依主類別（法術／攻擊／召喚等）→ 傷害與形態 → 次要中繼資料優先排序並最多顯示 5 個核心標籤",
-        "設定面板新增雙端三語「處於滿魔力狀態 (>90% 魔力・觸發極盛等)」條件開關（並在掛載極盛 I/II 等滿魔力輔助時自動標記相關設定），同步對齊計算層滿魔力條件初始化邏輯",
-        "技能卡片輔助列新增可一鍵開啟的「需滿魔力 (>90%)・點擊開啟」狀態提示，並在官方 PoE 2 1.0 LuaJIT 黃金測試中補齊精華吸取 DoT 與瘟疫 + 極盛 I + 滿魔力 + 法術傷害對拍回歸"
+        "設定面板新增雙端三語「處於滿魔力狀態 (>90% 魔力・觸發極盛等)」條件開關（並在掛載極盛 I/II 等滿魔力輔助時自動標記相關設定），同步修正計算層滿魔力條件初始化邏輯",
+        "技能卡片輔助列新增可一鍵開啟的「需滿魔力 (>90%)・點擊開啟」狀態提示，並修復精華吸取 DoT 與瘟疫搭配極盛 I 的滿魔力法術傷害計算"
       ],
       "en": [
         "Fixed skill tag ordering/truncation hiding the Spell tag on 89 PoE 2 active spells including Essence Drain and Contagion (Issue #20): prioritize primary skill-class tags (Spell, Attack, Minion, etc.) before damage/delivery and low-signal metadata tags and show up to 5 tags",
-        "Added trilingual 'Are you on Full Mana? (>90% Mana, e.g. Zenith)' Config toggle for both PoE 1 & PoE 2 with automatic build-relevance detection (Zenith I/II and FullMana mods) and aligned pre-defence FullMana initialization with upstream PoB",
-        "Added a 1-click 'Requires Full Mana (>90%) · Enable' hint pill on socketed FullMana-gated supports (such as Zenith I/II) in SkillsTab, plus 2 new upstream PoB2 1.0 LuaJIT golden snapshots verifying Essence Drain DoT & Contagion Spell/Zenith parity"
+        "Added trilingual 'Are you on Full Mana? (>90% Mana, e.g. Zenith)' Config toggle for both PoE 1 & PoE 2 with automatic build-relevance detection (Zenith I/II and FullMana mods) and fixed pre-defence FullMana initialization",
+        "Added a 1-click 'Requires Full Mana (>90%) · Enable' hint pill on socketed FullMana-gated supports (such as Zenith I/II) in SkillsTab, and fixed Essence Drain DoT & Contagion Spell/Zenith calculation"
       ]
     }
   },
@@ -561,17 +561,17 @@
       "zh-CN": [
         "全面补全 PoE 2 1.0 全职业升华中文与繁中翻译（Issue #19）：全部 260 个 1.0 升华节点名、词缀（含决斗者·骑士「引领圣战 / Lead the Crusade」、「誓守荣耀 / Honourbound」的英勇与荣耀词缀）及 24 个升华赋予技能卡片（如荣耀之刃、解放者战车、替罪羊、遁入暗影等）均实现简/繁中完整显示，并新增 1.0 精确繁中作用域防止复用旧节点 ID 串味",
         "PoE 2 1.0 树与构筑核心体验升级：新增兵圣（Master at Arms）战团三选一交互与分支解锁、决斗者/暗影刺客官方 1.0 PoB 导出元数据、冷启动精确版本树加载与跨版本不兼容降级保护，并隔离 0.5 旧版结构化节点数据避免污染 1.0 复用节点",
-        "同步上游 PoB2 1.0 机制与配置项（#2699 / #2704–#2706）：支持最大能量护盾按比例计入晕眩/异常/冰冻阈值、充能消耗/药剂使用/武术武器条件与 7 项 PoE 2 1.0 战斗状态配置控件（先手一击、已备战、近期解除潜行、备战姿态技能、埋藏之刃数量、生命/魔力药剂），并落地首批 4 份上游 1.0 LuaJIT 黄金对拍快照"
+        "新增 PoE 2 1.0 战斗机制与配置项：支持最大能量护盾按比例计入晕眩/异常/冰冻阈值、充能消耗/药剂使用/武术武器条件与 7 项 PoE 2 1.0 战斗状态配置控件（先手一击、已备战、近期解除潜行、备战姿态技能、埋藏之刃数量、生命/魔力药剂）"
       ],
       "zh-TW": [
         "全面補齊 PoE 2 1.0 全職業昇華簡中與繁中翻譯（Issue #19）：全部 260 個 1.0 昇華節點名、詞綴（含決鬥者·騎士「引領聖戰／Lead the Crusade」、「誓守榮耀／Honourbound」的英勇與榮耀詞綴）及 24 個昇華賦予技能卡片（如榮耀之刃、解放者戰車、替罪羊、遁入暗影等）均完整中文化，並新增 1.0 精確繁中作用域防止復用舊節點 ID 汙染",
-        "PoE 2 1.0 天賦樹與構築核心升級：新增兵聖（Master at Arms）戰團三選一互動與分支解鎖、決鬥者／暗影刺客官方 1.0 PoB 匯出中繼資料、冷啟動精確版本樹載入與跨版本不相容降級防護，並隔離 0.5 舊版結構化節點資料避免汙染 1.0 復用節點",
-        "同步上游 PoB2 1.0 機制與設定項（#2699／#2704–#2706）：支援最大能量護盾按比例計入暈眩／異常／冰凍門檻、充能消耗／藥劑使用／武術武器條件與 7 項 PoE 2 1.0 戰鬥狀態設定控制項（先手一擊、已處於備戰狀態、近期解除潛行、備戰姿態技能、埋藏之刃數量、生命／魔力藥劑），並落地首批 4 份上游 1.0 LuaJIT 黃金對拍快照"
+        "PoE 2 1.0 天賦樹與構築核心升級：新增兵聖（Master at Arms）戰團三選一互動與分支解鎖、決鬥者／暗影刺客官方 1.0 構筑匯出中繼資料、冷啟動精確版本樹載入與跨版本不相容降級防護，並隔離 0.5 舊版結構化節點資料避免汙染 1.0 復用節點",
+        "新增 PoE 2 1.0 戰鬥機制與設定項：支援最大能量護盾按比例計入暈眩／異常／冰凍門檻、充能消耗／藥劑使用／武術武器條件與 7 項 PoE 2 1.0 戰鬥狀態設定控制項（先手一擊、已處於備戰狀態、近期解除潛行、備戰姿態技能、埋藏之刃數量、生命／魔力藥劑）"
       ],
       "en": [
         "Complete PoE 2 1.0 Ascendancy Localization (Issue #19): localized all 260 PoE 2 1.0 ascendancy node names, stat lines (including Knight's Lead the Crusade and Honourbound Valour/Glory lines), and 24 uncataloged ascendancy granted-skill cards in zh-CN and zh-TW, plus version-scoped 1.0 Traditional Chinese overlays to prevent reused-ID pollution",
-        "PoE 2 1.0 Tree & Build Integrity Upgrades: added Master at Arms Warband variant selection & branch unlocking, official 1.0 Duelist/Shadow PoB export metadata, exact-version cold-start tree restoration, incompatible historical tree downgrade guards, and 0.5-vs-1.0 structured passive mod isolation",
-        "Upstream PoB2 1.0 Parity (#2699 / #2704–#2706): implemented Energy Shield to Stun/Ailment/Freeze Threshold scaling, charge-consumed / flask-used / martial weapon conditions, 7 trilingual PoE 2 combat-state Config controls, and the first 4 strict upstream PoB2 1.0 LuaJIT golden snapshots"
+        "PoE 2 1.0 Tree & Build Integrity Upgrades: added Master at Arms Warband variant selection & branch unlocking, official 1.0 Duelist/Shadow export metadata, exact-version cold-start tree restoration, incompatible historical tree downgrade guards, and 0.5-vs-1.0 structured passive mod isolation",
+        "PoE 2 1.0 Combat Mechanics & Config Controls: implemented Energy Shield to Stun/Ailment/Freeze Threshold scaling, charge-consumed / flask-used / martial weapon conditions, and 7 trilingual PoE 2 combat-state Config controls"
       ]
     }
   },
@@ -766,17 +766,17 @@
     "date": "2026-12-07",
     "notes": {
       "zh-CN": [
-        "PoE 1 辅助灵体光环计算与独立开关：完整补齐完美海军军官（精准光环命中/暴击 + 自动激活精准三相珠宝 + 降低承受冰伤 5%）、完美督军（随灵体等级成长的活力秒回光环 + 活力三相珠宝）及全套荒林/裂隙辅助灵体（三元素净化、清晰、舞动之剑、符文骷髅、斩击恐魔、托沃之徒、索伏之选等），精确对齐桌面版 PoB 1 怪物等级成长公式；单颗「召唤灵体」即可同时独立开关多个灵体",
-        "PoE 1 幻化守卫（AG）装备与光环加成计算：支持一键勾选幻化守卫核心光环/减益装备（王者之刃暴伤/终结/10 层护体、暴君王冠四色插槽点伤与 -10% 全抗、幽魂之息增伤与 +18% 诅咒效果、共鸣之面、无常法袍免暴/免减速、愤恨遗产烧灼、势力 -9% 抗性头、威吓/惊恐/古灵曝露手套、安赛娜丝与恶风足迹），同时兼容桌面版 PoB 独立装备组（ItemSet）绑定并在「技能」「配置」「计算」全链路实时生效",
+        "PoE 1 辅助灵体光环计算与独立开关：完整补齐完美海军军官（精准光环命中/暴击 + 自动激活精准三相珠宝 + 降低承受冰伤 5%）、完美督军（随灵体等级成长的活力秒回光环 + 活力三相珠宝）及全套荒林/裂隙辅助灵体（三元素净化、清晰、舞动之剑、符文骷髅、斩击恐魔、托沃之徒、索伏之选等），精确计算怪物等级成长公式；单颗「召唤灵体」即可同时独立开关多个灵体",
+        "PoE 1 幻化守卫（AG）装备与光环加成计算：支持一键勾选幻化守卫核心光环/减益装备（王者之刃暴伤/终结/10 层护体、暴君王冠四色插槽点伤与 -10% 全抗、幽魂之息增伤与 +18% 诅咒效果、共鸣之面、无常法袍免暴/免减速、愤恨遗产烧灼、势力 -9% 抗性头、威吓/惊恐/古灵曝露手套、安赛娜丝与恶风足迹），同时兼容独立装备组（ItemSet）绑定并在「技能」「配置」「计算」全链路实时生效",
         "伤害来源词缀全中文化逐条列出：在「基础与附加点伤」补齐武器/技能原生基础伤害并标注实际双持/技能效用；新增「伤害转换与额外附加」与「每秒生命回复（含生命回复速率倍率）」明细行；来源追踪全面汉化天赋节点名、星团核心/小点、传奇装备、深渊插槽、灵体光环与幻化守卫来源，支持按类型与来源分组筛选及按贡献度排序"
       ],
       "zh-TW": [
-        "PoE 1 輔助幽魂光環計算與獨立開關：完整補齊完美海軍軍官（精準光環命中／暴擊 + 自動啟動精準三相珠寶 + 降低承受冰冷傷害 5%）、完美督軍（隨幽魂等級成長的活力秒回光環 + 活力三相珠寶）及全套荒林／裂痕輔助幽魂（三元素淨化、清晰、舞動之劍、符文骷髏、斬擊恐魔、托沃之徒、索伏之選等），精確對齊桌面版 PoB 1 怪物等級成長公式；單顆「召喚幽魂」即可同時獨立開關多個幽魂",
-        "PoE 1 幻化守衛（AG）裝備與光環加成計算：支援一鍵勾選幻化守衛核心光環／減益裝備（王者之刃暴傷／撲殺／10 層護體、暴君王冠四色插槽點傷與 -10% 全抗、幽魂之息增傷與 +18% 詛咒效果、共鳴之面、無常法袍免暴／免減速、憤恨遺產燒灼、勢力 -9% 抗性頭、威嚇／驚恐／古靈曝曬手套、安賽娜絲與惡風足跡），同時相容桌面版 PoB 獨立裝備組（ItemSet）綁定並於「技能」「設定」「計算」全鏈路即時生效",
+        "PoE 1 輔助幽魂光環計算與獨立開關：完整補齊完美海軍軍官（精準光環命中／暴擊 + 自動啟動精準三相珠寶 + 降低承受冰冷傷害 5%）、完美督軍（隨幽魂等級成長的活力秒回光環 + 活力三相珠寶）及全套荒林／裂痕輔助幽魂（三元素淨化、清晰、舞動之劍、符文骷髏、斬擊恐魔、托沃之徒、索伏之選等），精確計算怪物等級成長公式；單顆「召喚幽魂」即可同時獨立開關多個幽魂",
+        "PoE 1 幻化守衛（AG）裝備與光環加成計算：支援一鍵勾選幻化守衛核心光環／減益裝備（王者之刃暴傷／撲殺／10 層護體、暴君王冠四色插槽點傷與 -10% 全抗、幽魂之息增傷與 +18% 詛咒效果、共鳴之面、無常法袍免暴／免減速、憤恨遺產燒灼、勢力 -9% 抗性頭、威嚇／驚恐／古靈曝曬手套、安賽娜絲與惡風足跡），同時相容獨立裝備組（ItemSet）綁定並於「技能」「設定」「計算」全鏈路即時生效",
         "傷害來源詞綴全中文化逐條列出：於「基礎與附加點傷」補齊武器／技能原生基礎傷害並標註實際雙持／技能效用；新增「傷害轉換與額外附加」與「每秒生命回復（含生命回復速率倍率）」明細列；來源追蹤全面中文化天賦節點名、星團核心／小點、傳奇裝備、深淵插槽、幽魂光環與幻化守衛來源，支援依類型與來源分組篩選及依貢獻排序"
       ],
       "en": [
-        "PoE 1 Support Spectre Buffs & Independent Per-Spectre Toggles: added full PoB 1 monster-level scaling for Perfect Naval Officer (Precision Accuracy/Crit + Precision Watcher's Eye + 5% reduced Cold Damage taken), Perfect Warlord (Vitality Life Regen + Vitality Watcher's Eye), and all Azmeri / Breach support Spectres, with multi-Spectre per-Spectre toggle controls in Skills and Config",
+        "PoE 1 Support Spectre Buffs & Independent Per-Spectre Toggles: added full monster-level scaling for Perfect Naval Officer (Precision Accuracy/Crit + Precision Watcher's Eye + 5% reduced Cold Damage taken), Perfect Warlord (Vitality Life Regen + Vitality Watcher's Eye), and all Azmeri / Breach support Spectres, with multi-Spectre per-Spectre toggle controls in Skills and Config",
         "PoE 1 Animate Guardian Gear & Buff Calculation: added both one-click slot-grouped Animate Guardian gear presets (Kingmaker Crit Multi/Culling/+10 Fortification, Crown of the Tyrant R/G/B/W flat damage & -10% all res, Dying Breath Damage & +18% Curse Effect, Leer Cast, Garb of the Ephemeral, Legacy of Fury Scorch, Influence -9% Res helmets, Intimidate/Unnerve/Eldritch Exposure gloves, Asenath's, Windscream) and native PoB ItemSet binding across Skills, Config, and Calcs",
         "Complete Localized Damage Source Modifier Listing: Base & Added Damage now shows Weapon/Skill base damage with exact per-hand/skill effectiveness; added Conversion & Gain as Extra and Life Regeneration (including Life Recovery Rate) breakdown rows; localized passive nodes, cluster notables, uniques, abyssal sockets, Spectre auras, and Animate Guardian provenance with type/category filters and impact sorting"
       ]
@@ -850,15 +850,15 @@
     "date": "2026-12-06",
     "notes": {
       "zh-CN": [
-        "PoE 1 血脉升华盘渲染升级：全部 16 个血脉升华盘按上游轨道精确展开零重叠，导入或切换天赋方案时自动聚焦主天赋树",
+        "PoE 1 血脉升华盘渲染升级：全部 16 个血脉升华盘按原版轨道精确展开零重叠，导入或切换天赋方案时自动聚焦主天赋树",
         "全知构筑体验优化：左侧「基础属性」面板显式展示全知总值与实际全元素抗性/穿透加成，并优化 1280px 桌面顶栏与搜索框防裁切排版"
       ],
       "zh-TW": [
-        "PoE 1 血脈昇華盤渲染升級：全部 16 個血脈昇華盤依上游軌道精確展開零重疊，匯入或切換天賦方案時自動聚焦主天賦樹",
+        "PoE 1 血脈昇華盤渲染升級：全部 16 個血脈昇華盤依原版軌道精確展開零重疊，匯入或切換天賦方案時自動聚焦主天賦樹",
         "全知構築體驗最佳化：左側「基礎屬性」面板顯式展示全知總值與實際全元素抗性/穿透加成，並最佳化 1280px 桌面頂欄與搜尋框防裁切排版"
       ],
       "en": [
-        "PoE 1 Bloodline ascendancy layout: unfolded all 16 Bloodline panels along upstream orbits with zero overlap, and prioritized main passive tree framing on initial load and spec switches",
+        "PoE 1 Bloodline ascendancy layout: unfolded all 16 Bloodline panels along native orbits with zero overlap, and prioritized main passive tree framing on initial load and spec switches",
         "Omniscience & desktop polish: display Crystallised Omniscience total and elemental resist/penetration bonus in the stats sidebar, and prevent TopBar/search placeholder clipping at 1280px widths"
       ]
     }
@@ -870,17 +870,17 @@
       "zh-CN": [
         "反馈弹窗新增「修复进展」脱敏公开看板：支持追踪已受理与已修复工单，自动置顶本机提交单号",
         "PoE 2 天赋树修复 72 对职业/升华切换节点同坐标重叠显示错误（含右下角女猎手与左上角德鲁伊区），并新增技能品质来源明细与自冰缓支持",
-        "PoE 1 与上游 PoB 深度对齐：修复全知全元素抗性/多连手套内置辅助/光环保留与范围抗性/纹身词缀、Full DPS 持续伤害与统一上限、技能蓝耗/血耗及生命魔力护盾回复、众神殿与桌面 PoB XML 无损互导"
+        "PoE 1 核心计算深度优化：修复全知全元素抗性/多连手套内置辅助/光环保留与范围抗性/纹身词缀、Full DPS 持续伤害与统一上限、技能蓝耗/血耗及生命魔力护盾回复、众神殿与分享码 XML 无损互导"
       ],
       "zh-TW": [
         "回饋彈窗新增「修復進展」脫敏公開看板：支援追蹤已受理與已修復工單，自動置頂本機提交單號",
         "PoE 2 天賦樹修正 72 對職業/昇華切換節點同座標重疊顯示錯誤（含右下角女獵手與左上角德魯伊區），並新增技能品質來源明細與自冰緩支援",
-        "PoE 1 與上游 PoB 深度對齊：修正全知全元素抗性/多連手套內建輔助/光環保留與範圍抗性/紋身詞綴、Full DPS 持續傷害與統一上限、技能魔耗/血耗及生命魔力護盾回復、眾神殿與桌面 PoB XML 無損互導"
+        "PoE 1 核心計算深度最佳化：修正全知全元素抗性/多連手套內建輔助/光環保留與範圍抗性/紋身詞綴、Full DPS 持續傷害與統一上限、技能魔耗/血耗及生命魔力護盾回復、眾神殿與分享碼 XML 無損互導"
       ],
       "en": [
         "Added sanitized public Fix Progress board tab in the Feedback modal with automatic highlighting for tickets submitted from this browser",
         "PoE 2: fixed 72 overlapping class/ascendancy switch nodes on the passive tree (Huntress, Druid, Witch, Abyssal Lich), plus skill quality breakdown and Self-Chill support",
-        "PoE 1 upstream PoB parity: fixed Crystallised Omniscience resistances, multi-link gloves built-in supports, aura reservation & Tattoos, Full DPS DoT & unified cap, skill mana/life costs, Life/Mana/ES regen, Pantheon & lossless PoB 1 XML round-trip"
+        "PoE 1 core calculation improvements: fixed Crystallised Omniscience resistances, multi-link gloves built-in supports, aura reservation & Tattoos, Full DPS DoT & unified cap, skill mana/life costs, Life/Mana/ES regen, Pantheon & lossless build XML round-trip"
       ]
     }
   },
