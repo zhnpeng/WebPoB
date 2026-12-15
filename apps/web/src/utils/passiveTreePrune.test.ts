@@ -270,9 +270,21 @@ describe('Passive tree deallocation anti-wipe 3-layer unit & real-fixture regres
         const fullWithRoots = new Set([...fullSet, ...roots]);
 
         const mainBefore = build.tree.allocatedNodeIds.filter((id) => !tree.nodes[id]?.ascendancyId);
+        // Exclude ascendancy unlock-gate notables (e.g. Oracle "The Unseen Path" or Spirit Walker
+        // nodes referenced by another allocated node's unlockConstraint) whose removal intentionally
+        // cascades to the nodes they unlock.
+        const unlockGateIds = new Set<number>();
+        for (const id of build.tree.allocatedNodeIds) {
+          const constraintNodes = tree.nodes[id]?.unlockConstraint?.nodes;
+          if (constraintNodes) {
+            for (const reqId of constraintNodes) unlockGateIds.add(reqId);
+          }
+        }
         const ascLeaves = build.tree.allocatedNodeIds.filter((id) => {
           const n = tree.nodes[id];
           if (!n?.ascendancyId || id === ascStartId) return false;
+          if (unlockGateIds.has(id)) return false;
+          if (/the unseen path/i.test(n.name.en)) return false;
           return n.adjacent.filter((a) => fullWithRoots.has(a)).length === 1;
         });
         if (ascLeaves.length > 0) {
@@ -297,6 +309,6 @@ describe('Passive tree deallocation anti-wipe 3-layer unit & real-fixture regres
       }
     }
 
-    expect(tested).toBe(22);
+    expect(tested).toBe(37);
   });
 });
