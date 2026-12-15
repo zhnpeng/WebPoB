@@ -36,6 +36,8 @@ import {
   switchAffixTier,
   extractBaseImplicitVariants,
   resolveImplicitVariantLine,
+  resolveWorkbenchBaseEntry,
+  shouldHydrateWorkbenchDefaults,
 } from './rareWorkbench';
 import { RareWorkbenchPanel } from '../components/RareWorkbenchPanel';
 import { useWebPobStore } from '../store/useWebPobStore';
@@ -1556,5 +1558,153 @@ describe('PoE 2 ranged weapon suffix pools', () => {
     const loaded = loadEquippedItemIntoWorkbench(crafted, 'poe2', 'Weapon 1', baseEntry);
     expect(loaded.suffixes[0]).toMatchObject({ familyId: projectile.id, tierId: projectile.tiers[0]!.id });
     expect(loaded.preservedCustomExplicits).toEqual([]);
+  });
+});
+
+describe('unresolved imported workbench bases', () => {
+  const weaponStats: NonNullable<Item['weaponStats']> = {
+    physicalMin: 40, physicalMax: 80, attacksPerSecond: 1.5,
+    critChance: 7, weaponType: 'Bow', twoHanded: true,
+  };
+
+  it.each(['Advanced Dualstring Bow', 'Expert Dualstring Bow', 'Custom Unknown Bow', '未知进口基底'])
+  ('keeps %s in the narrow ranged pool', baseName => {
+    loadOfficialWorkbenchFixtures('poe2');
+    const bases = data.listBaseItemsForGame('poe2');
+    const entry = resolveWorkbenchBaseEntry({ baseName, weaponStats }, bases, 'Weapon 1', 'poe2');
+    expect(entry.craftTags).toEqual(expect.arrayContaining(['bow', 'ranged', 'two_hand_weapon', 'twohand', 'weapon']));
+    expect(entry.craftTags).not.toContain('wand');
+    expect(entry.craftTags).not.toContain('staff');
+    const templates = (['prefix', 'suffix'] as const).flatMap(kind =>
+      data.queryCraftModFamilies({ game: 'poe2', slot: 'Weapon 1', baseEntry: entry, kind, pool: 'base' })
+        .flatMap(family => family.tiers.map(tier => tier.template)));
+    expect(templates.length).toBeGreaterThan(0);
+    expect(templates.join('\n')).not.toMatch(/Melee Skills|Spell Skills/);
+    expect(templates.join('\n')).toContain('Projectile Skills');
+  });
+
+  it('resolves retired Wand metadata without borrowing Sceptre or melee tags', () => {
+    loadOfficialWorkbenchFixtures('poe2');
+    for (const bases of [data.listBaseItemsForGame('poe2'), []]) {
+      const entry = resolveWorkbenchBaseEntry({ baseName: 'Advanced Siphoning Wand' }, bases, 'Weapon 1', 'poe2');
+      expect(entry.itemType).toBe('Wand');
+      expect(entry.craftTags).toContain('wand');
+      for (const tag of ['sceptre', 'staff', 'two_hand_weapon']) expect(entry.craftTags).not.toContain(tag);
+      const templates = (['prefix', 'suffix'] as const).flatMap(kind =>
+        data.queryCraftModFamilies({ game: 'poe2', slot: 'Weapon 1', baseEntry: entry, kind, pool: 'base' })
+          .flatMap(family => family.tiers.map(tier => tier.template)));
+      expect(templates.length).toBeGreaterThan(0);
+      expect(templates.join('\n')).not.toMatch(/Melee Skills|Minion Skills/);
+    }
+  });
+
+  it.each([
+    ['Custom Crossbow', 'Crossbow', 'crossbow', 'ranged'],
+    ['Custom Quarterstaff', 'Quarterstaff', 'warstaff', 'twohand'],
+    ['Custom Spear', 'Spear', 'spear', 'onehand'],
+    ['Custom Talisman', 'Talisman', 'talisman', 'twohand'],
+    ['Custom Trap', 'Trap', 'trap', 'ranged'],
+    ['Custom Sceptre', 'Sceptre', 'sceptre', 'onehand'],
+    ['Custom Quiver', 'Quiver', 'quiver', 'quiver'],
+    ['Custom Focus', 'Focus', 'focus', 'int_armour'],
+    ['Custom Buckler', 'Shield', 'shield', 'buckler'],
+    ['Custom Dagger', 'Dagger', 'dagger', 'onehand'],
+    ['Custom Claw', 'Claw', 'claw', 'onehand'],
+    ['Custom Flail', 'Flail', 'flail', 'onehand'],
+    ['Custom Sword', 'One Hand Sword', 'sword', 'onehand'],
+    ['Custom Axe', 'One Hand Axe', 'axe', 'onehand'],
+    ['Custom Mace', 'One Hand Mace', 'mace', 'onehand'],
+  ])('infers a specific class for %s without loaded bases', (baseName, itemType, tag, handedness) => {
+    const entry = resolveWorkbenchBaseEntry({ baseName }, [], 'Weapon 1', 'poe2');
+    expect(entry.itemType).toBe(itemType);
+    expect(entry.craftTags).toEqual(expect.arrayContaining([tag, handedness]));
+  });
+
+  it('resolves a stripped canonical base but leaves its imported display name and stats intact', () => {
+    const baseName = 'Expert Dualstring Bow';
+    const canonical: BaseItemStatsEntry = { itemType: 'Bow', craftTags: ['bow', 'ranged'], weapon: { ...weaponStats, physicalMin: 1 } };
+    const entry = resolveWorkbenchBaseEntry({ baseName, weaponStats }, [{ name: 'Dualstring Bow', entry: canonical }], 'Weapon 1', 'poe2');
+    expect(entry.craftTags).toEqual(canonical.craftTags);
+    expect(entry.weapon).toBeUndefined();
+    expect(canonical.weapon?.physicalMin).toBe(1);
+    const imported: Item = { id: 'retired-bow', name: 'Imported Bow', baseName, slotType: 'Weapon 1', rarity: 'RARE', quality: 20, implicits: [], explicits: [], weaponStats, localStatsPrecomputed: true };
+    const loaded = loadEquippedItemIntoWorkbench(imported, 'poe2', 'Weapon 1', entry);
+    const crafted = buildCraftedRareItem({ ...loaded, baseEntry: entry, slot: 'Weapon 1', affixes: [] });
+    expect(crafted.baseName).toBe(baseName);
+    expect(crafted.weaponStats).toEqual(weaponStats);
+    expect(crafted.localStatsPrecomputed).toBe(true);
+  });
+
+  it.each(['Advanced Siphoning Wand', 'Expert Dualstring Bow', 'Expert Steel Plate'])
+  ('preserves unresolved %s stats and local-mod semantics through editing', baseName => {
+    loadOfficialWorkbenchFixtures('poe2');
+    const armour = baseName.includes('Plate');
+    const slot = armour ? 'Body Armour' : 'Weapon 1';
+    for (const precomputed of [true, false, undefined]) {
+      const imported: Item = {
+        id: 'unresolved-regression', name: 'Imported Rare', baseName, slotType: slot, rarity: 'RARE', quality: 20,
+        implicits: [], explicits: [armour ? '100% increased Armour' : '100% increased Physical Damage', '+20 to Intelligence'],
+        ...(armour ? { armourStats: { armour: 900 } } : { weaponStats: { ...weaponStats, weaponType: baseName.includes('Wand') ? 'Wand' as const : 'Bow' as const } }),
+        localStatsPrecomputed: precomputed,
+      };
+      const entry = resolveWorkbenchBaseEntry(imported, [], slot, 'poe2');
+      const loaded = loadEquippedItemIntoWorkbench(imported, 'poe2', slot, entry);
+      const affixes = [...loaded.prefixes, ...loaded.suffixes].filter(affix => affix !== null);
+      const crafted = buildCraftedRareItem({ ...loaded, baseEntry: entry, slot, affixes,
+        preservedCustomExplicits: [...loaded.preservedCustomExplicits, '+25% to Fire Resistance'] });
+      expect(crafted.weaponStats).toEqual(imported.weaponStats);
+      expect(crafted.armourStats).toEqual(imported.armourStats);
+      expect(crafted.localStatsPrecomputed).toBe(precomputed);
+      const before = resolveItemEffectiveStats(imported, 'poe2');
+      const after = resolveItemEffectiveStats(crafted, 'poe2');
+      expect(after.weaponStats).toEqual(before.weaponStats);
+      expect(after.armourStats).toEqual(before.armourStats);
+      expect(crafted.explicits).toContain(imported.explicits[0]);
+      expect(crafted.explicits).toContain('+25% to Fire Resistance');
+    }
+  });
+});
+
+describe('base-aware offline workbench pools and defaults', () => {
+  it.each([
+    ['Dualstring Bow', 'Weapon 1'], ['Blunt Quiver', 'Weapon 2'],
+    ['Attuned Focus', 'Weapon 2'], ['Aegis Buckler', 'Weapon 2'],
+  ] as const)('keeps incompatible synthetic mods out of %s', (baseName, slot) => {
+    loadOfficialWorkbenchFixtures('poe2');
+    vi.spyOn(data, 'hasOfficialCraftModsLoaded').mockReturnValue(false);
+    const entry = data.getBaseItemStats(baseName, 0, 'poe2')!;
+    for (const baseEntry of [entry, undefined]) {
+      const families = (['prefix', 'suffix'] as const).flatMap(kind =>
+        getFallbackFamiliesForSlot(slot, kind, baseEntry, baseName, 'poe2'));
+      expect(families.length).toBeGreaterThan(0);
+      const templates = families.flatMap(family => family.tiers.map(tier => tier.template)).join('\n');
+      if (/Bow|Quiver/.test(baseName)) expect(templates).not.toMatch(/Spell Damage|to Spells|Spell Skill|Cast Speed|Melee/);
+      else expect(templates).not.toMatch(/increased Physical Damage|Adds .*Physical Damage|Attack Speed/);
+    }
+    const defaults = getDefaultSlotsForBase('poe2', slot, entry);
+    const templates = [...defaults.prefixes, ...defaults.suffixes].filter(affix => affix !== null).map(affix => affix.template).join('\n');
+    if (/Bow|Quiver/.test(baseName)) expect(templates).not.toMatch(/Spell Damage|Spell Skill|Cast Speed/);
+    else expect(templates).not.toMatch(/increased Physical Damage|Attack Speed/);
+  });
+
+  it('hydrates touched synthetic defaults, preserves loaded imports, and resets pools for a new base', () => {
+    loadOfficialWorkbenchFixtures('poe2');
+    const loadedFlag = vi.spyOn(data, 'hasOfficialCraftModsLoaded').mockReturnValue(false);
+    const bow = data.getBaseItemStats('Dualstring Bow', 0, 'poe2')!;
+    const fallback = getDefaultSlotsForBase('poe2', 'Weapon 1', bow);
+    const state = { baseName: 'Dualstring Bow', quality: 20, catalyst: '', catalystQuality: 0,
+      ...fallback, corruptedImplicit: null, preservedImplicits: [], preservedCustomExplicits: [] };
+    state.prefixes[0] = { ...state.prefixes[0]!, roll: 90, crafted: true };
+    expect(shouldHydrateWorkbenchDefaults(state, false)).toBe(true);
+    expect(shouldHydrateWorkbenchDefaults({ ...state, sourceItemName: 'Imported Rare' }, false)).toBe(false);
+    expect(shouldHydrateWorkbenchDefaults({ ...state, preservedCustomExplicits: ['Custom modifier'] }, false)).toBe(false);
+    loadedFlag.mockReturnValue(true);
+    const official = getDefaultSlotsForBase('poe2', 'Weapon 1', bow);
+    expect([...official.prefixes, ...official.suffixes].filter(affix => affix !== null).every(affix => affix.tierId && affix.defId.startsWith('base:'))).toBe(true);
+    expect(shouldHydrateWorkbenchDefaults({ ...state, ...official }, false)).toBe(false);
+    loadedFlag.mockReturnValue(false);
+    const focus = getDefaultSlotsForBase('poe2', 'Weapon 2', data.getBaseItemStats('Attuned Focus', 0, 'poe2'));
+    expect([...focus.prefixes, ...focus.suffixes].filter(affix => affix !== null).map(affix => affix.template).join('\n')).not.toMatch(/increased Physical Damage|Attack Speed/);
+    expect(getFallbackFamiliesForSlot('Weapon 1', 'prefix')).toHaveLength(8);
   });
 });
