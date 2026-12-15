@@ -385,4 +385,73 @@ describe('PoE 2 canonical bases for Desktop PoB exports', () => {
       setRegisteredGems('poe2', original);
     }
   });
+
+  it('exports canonical upstream skillId and omits internal poe2_* gemId for shapeshift/non-gem skills so PoB2 does not fall back to Punch', () => {
+    const original = getGemsForGame('poe2');
+    setRegisteredGems('poe2', [
+      {
+        id: 'poe2_wolfshred',
+        game: 'poe2',
+        altIds: ['SkillGemWolfShred', 'WolfShred', 'WolfShredPlayer'],
+        name: { en: 'Shred', zh: '撕裂' },
+        category: 'active',
+        color: 'white',
+        tags: ['attack', 'melee', 'shapeshift'],
+        modFlags: 0,
+        keywordFlags: 0,
+        stats: [],
+      },
+      {
+        id: 'poe2_clustertrap',
+        game: 'poe2',
+        altIds: ['ClusterTrap', 'ClusterTrapPlayer', 'SkillGemClusterTrap'],
+        name: { en: 'Cluster Trap', zh: '散射陷阱' },
+        category: 'active',
+        color: 'green',
+        tags: ['attack', 'trap'],
+        modFlags: 0,
+        keywordFlags: 0,
+        stats: [],
+      },
+    ]);
+    try {
+      const build = createSamplePoe2Build();
+      build.skills = [{
+        id: 'g1',
+        label: 'Shred',
+        enabled: true,
+        gems: [{
+          instanceId: 'g1_1',
+          gemId: 'poe2_wolfshred',
+          level: 19,
+          quality: 20,
+          enabled: true,
+        }],
+      }, {
+        id: 'g2',
+        label: 'Cluster Trap',
+        enabled: true,
+        gems: [{
+          instanceId: 'g2_1',
+          gemId: 'poe2_clustertrap',
+          level: 20,
+          quality: 0,
+          enabled: true,
+        }],
+      }];
+      build.mainSkillGroupId = 'g1';
+      const xml = buildToPobXml(build);
+      expect(xml).toContain('skillId="WolfShredPlayer"');
+      expect(xml).not.toContain('gemId="poe2_wolfshred"');
+      // Regular multi-effect gems keep gemId/nameSpec and do not emit secondary skillId
+      expect(xml).toContain('gemId="poe2_clustertrap"');
+      expect(xml).not.toContain('skillId="ClusterTrapPlayer"');
+      const roundTripped = xmlToBuild(xml);
+      expect(roundTripped.skills[0]?.gems[0]?.gemId).toBe('poe2_wolfshred');
+      expect(roundTripped.skills[0]?.gems[0]?.level).toBe(19);
+      expect(roundTripped.skills[1]?.gems[0]?.gemId).toBe('poe2_clustertrap');
+    } finally {
+      setRegisteredGems('poe2', original);
+    }
+  });
 });

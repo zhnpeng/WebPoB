@@ -5298,9 +5298,9 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
         tree: { ...s2.tree, treeVersion: '0_5', allocatedNodeIds: [8143], weaponSet1NodeIds: [], weaponSet2NodeIds: [], socketedJewels: {} },
         skills: [],
       });
-      // Sleek Jacket base (285 EV / 87 ES) + local (+141 EV / +55 ES) * (1 + 2.02) * 1.23 = 1582 EV / 527 ES
-      // Lead me through Grace...: 100 base + floor(1582/20)=79 + floor(527/8)=65 = 244 Spirit
-      expect(out.defence.spirit).toBe(244);
+      // Sleek Jacket base (248 EV / 76 ES in PoE 2 1.0) + local (+141 EV / +55 ES) * (1 + 2.02) * 1.23 = 1445 EV / 487 ES
+      // Lead me through Grace...: 100 base + floor(1445/20)=72 + floor(487/8)=60 = 232 Spirit
+      expect(out.defence.spirit).toBe(232);
     });
 
     it('exposes all 16 PoE 1 3.30 Bloodline Secondary Ascendancies, applies Bloodline node stats, and excludes start node from ascendancyPoints', () => {

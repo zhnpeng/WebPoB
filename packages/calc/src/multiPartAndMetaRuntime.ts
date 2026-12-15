@@ -318,7 +318,7 @@ export function resolveActiveSkillPartAndStats(
 
     // Auto-advance past PoE 2 0-damage statSet[1] wrapper (e.g. Twister) when unset or requesting part 1
     const isDefaultOrFirst = requestedIdx === 1;
-    if (isDefaultOrFirst && gemDef.id !== 'poe2_winddancer' && gemDef.id !== 'poe2_corpsecloud' &&
+    if (isDefaultOrFirst && gemDef.id !== 'poe2_winddancer' && gemDef.id !== 'poe2_corpsecloud' && gemDef.id !== 'poe2_rollingslam' &&
       selectedPart && parts.length > 1 && selectedPart === parts[0]) {
       const firstLevel = resolveLevelFromMap(selectedPart.levels, clampedLevel);
       if (!partHasDamagingStats(selectedPart, firstLevel)) {
@@ -441,6 +441,20 @@ export function resolveActiveSkillPartAndStats(
     ...(selectedPart?.skillData ?? {}),
     ...(partLevelEntry?.skillData ?? {}),
   };
+  if (
+    game === 'poe2' &&
+    gemDef.id === 'poe2_rollingslam' &&
+    selectedPart &&
+    selectedPart === parts[0] &&
+    selectedPart.attackDamageMultiplierPct === undefined &&
+    partLevelEntry?.attackDamageMultiplierPct === undefined
+  ) {
+    // Rolling Slam statSet[1] ("Rolling Slam") has no baseMultiplier in PoB2 (defaults to 100%),
+    // whereas top-level gemDef.attackDamageMultiplierPct / BaseMultiplier comes from statSet[2] ("First Slam").
+    attackDamageMultiplierPct = 100;
+    skillData.BaseMultiplier = 1;
+    delete skillData.baseMultiplier;
+  }
   if (game === 'poe2' && selectedPart && selectedPart !== parts[0]) {
     // PoE 2 stat sets have independent base damage. The gem's exported
     // skillData describes its first set and must not add that set's damage

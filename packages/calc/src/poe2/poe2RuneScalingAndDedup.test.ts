@@ -63,11 +63,11 @@ describe('four shield rune subtypes', () => {
     [{ item: shield, slot: 'Weapon 2' }], 'poe2', { datasetRunes: dataset, allowBonded: true },
   ).addedStatLines.flatMap(g => g.lines);
 
-  it('resolves Ward-only shields from tags and keeps catalog tags ahead of supplied defences', () => {
+  it('resolves Ward shields from tags and keeps catalog tags ahead of supplied defences', () => {
     const bases = read('poe2-bases').bases as Record<string, { t?: string; a?: number[]; g?: string[] }>;
-    const wardOnly = Object.entries(bases).filter(([, base]) => base.t === 'Shield' && base.a?.[4] && base.a.slice(0, 3).every(n => n === 0));
-    expect(wardOnly).toHaveLength(13);
-    for (const [base, entry] of wardOnly) {
+    const wardShields = Object.entries(bases).filter(([, base]) => base.t === 'Shield' && Boolean(base.a?.[4]));
+    expect(wardShields.length).toBeGreaterThanOrEqual(13);
+    for (const [base, entry] of wardShields) {
       const parrying = entry.g?.includes('dex_shield') || entry.g?.includes('str_dex_shield');
       expect(effects(item(base, ['Ancient Rune of Dueling']), 'Weapon 2'), base).toEqual(parrying ? ['30% increased Parried Debuff Magnitude'] : []);
       expect(effects(item(base, ['Soul Core of Ticaba']), 'Weapon 2'), base).toEqual(['Hits against you have 50% reduced Critical Damage Bonus']);

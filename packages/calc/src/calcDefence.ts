@@ -418,7 +418,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   if (
     build.game !== 'poe1' &&
     lifeConvToEsPct > 0 &&
-    (build.game === 'poe2' ? rawLifeEval.base > 0 : rawLifeEval.total > 1)
+    (build.game === 'poe2' ? !db.flag('ChaosInoculation') && rawLifeEval.base > 0 : rawLifeEval.total > 1)
   ) {
     unscaledLifeConvEsBase = Math.round(rawLifeEval.base * (lifeConvToEsPct / 100));
     db.addMod({ name: 'EnergyShield', type: 'BASE', value: unscaledLifeConvEsBase, flags: 0, keywordFlags: 0, source: 'Life Converted to Energy Shield' });

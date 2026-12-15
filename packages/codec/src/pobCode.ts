@@ -639,15 +639,30 @@ export function buildToPobXml(build: Build): string {
             : '';
         const gemSkillMinionItemSetAttr = gem.skillMinionItemSet
           ? ` skillMinionItemSet="${escapeXml(gem.skillMinionItemSet)}"` : '';
-        const exportedSkillId = gem.skillIdAttr || (build.game === 'poe2' &&
-          (gem.gemId.startsWith('poe2_playerdefault') || gem.fromItem || (def?.category !== 'support' && group.source?.startsWith('Item:')))
-          ? POE2_DEFAULT_SKILL_IDS[gem.gemId] ?? def?.altIds?.find(id => /Player$/.test(id) && !/^(SkillGem|PlayerDefault)/.test(id))
+        const resolveCanonicalPoe2SkillId = (gemId: string, altIds?: readonly string[]): string | undefined => {
+          if (POE2_DEFAULT_SKILL_IDS[gemId]) return POE2_DEFAULT_SKILL_IDS[gemId];
+          if (!altIds?.length) return undefined;
+          const candidates = altIds.filter((id) => /Player$/.test(id) && !/^(SkillGem|PlayerDefault)/.test(id));
+          if (candidates.length === 0) return undefined;
+          const stem = gemId.replace(/^poe2_/, '').replace(/_/g, '').toLowerCase();
+          return (
+            candidates.find((id) => id.replace(/Player$/i, '').toLowerCase() === stem) ??
+            [...candidates].sort((a, b) => a.length - b.length)[0]
+          );
+        };
+        const isPoe2InnateOrItemSkill =
+          build.game === 'poe2' &&
+          (gem.gemId.startsWith('poe2_playerdefault') ||
+            gem.fromItem ||
+            (def?.category !== 'support' && group.source?.startsWith('Item:')) ||
+            Boolean(def?.category !== 'support' && def?.color === 'white' && def.tags?.includes('shapeshift')));
+        const exportedSkillId = gem.skillIdAttr || (isPoe2InnateOrItemSkill
+          ? resolveCanonicalPoe2SkillId(gem.gemId, def?.altIds)
           : undefined);
         const omitInternalGemId = Boolean(
           exportedSkillId &&
-          build.game === 'poe2' &&
-          !/^(?:companion|spectre|伴侣|幽魂)\s*[：:]/i.test(nameSpec) &&
-          (gem.gemId.startsWith('poe2_playerdefault') || gem.fromItem || (def?.category !== 'support' && group.source?.startsWith('Item:'))),
+          isPoe2InnateOrItemSkill &&
+          !/^(?:companion|spectre|伴侣|幽魂)\s*[：:]/i.test(nameSpec),
         );
         const gemIdAttr = omitInternalGemId ? '' : ` gemId="${escapeXml(gem.gemId)}"`;
         const gemSkillIdAttr = exportedSkillId ? ` skillId="${escapeXml(exportedSkillId)}"` : '';
