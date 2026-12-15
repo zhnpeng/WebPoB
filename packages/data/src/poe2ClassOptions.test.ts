@@ -111,8 +111,13 @@ describe('official PoE 2 1.0 Simplified Chinese names', () => {
     // PoE 2 0.5 & PoE 1 3.30 official CN alignments
     const tree05 = hydrateCompactTree(loadJson<CompactTreePayload>('poe2-tree-0_5.json'));
     expect(tree05.nodes[13289]?.name.zh).toBe('凯拉里硬币');
+    expect(tree05.nodes[48583]?.name.zh).toBe('生命偷取，偷取时护甲和闪避');
+    expect(tree05.nodes[58783]?.name.zh).toBe('生命偷取，偷取时护甲和闪避');
     const treeP1 = hydrateCompactTree(loadJson<CompactTreePayload>('poe1-tree-3_30.json'));
     expect(treeP1.nodes[12128]?.name.zh).toBe('苦寒之霜');
+    expect(treeP1.nodes[24229]?.name.zh).toBe('长杖暴击率');
+    expect(treeP1.nodes[54279]?.name.zh).toBe('元素伤害和抗性');
+    expect(treeP1.nodes[5018]?.name.zh).toBe('法术中毒几率');
     expect(Object.values(treeP1.nodes).filter((n) => n.name.en === 'Impale Chance').every((n) => n.name.zh === '穿刺几率')).toBe(true);
   });
 
