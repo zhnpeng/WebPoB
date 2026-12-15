@@ -1759,8 +1759,13 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       }
       // Upstream PoB2 `CalcSetup.lua:675` (`getGrantedSkillLevel`): item-granted skill base level
       // is capped at the highest gem level whose levelRequirement <= characterLevel before `+Skill Level` mods.
+      // Skills with zero level requirement (reqLevels [0, 0], e.g. Black Powder Blitz, Pinnacle of Power)
+      // or fixed single-level requirements are never lowered by the standard 1..20 gem progression table.
       const POE2_GEM_LEVEL_REQS = [0, 3, 6, 10, 14, 18, 22, 26, 31, 36, 41, 46, 52, 58, 64, 66, 72, 78, 84, 90];
-      if (build.level > 0 && build.level < 90 && activeBaseLevel <= POE2_GEM_LEVEL_REQS.length) {
+      const reqMinLv = activeDef.reqLevels?.[0] ?? 0;
+      const reqMaxLv = activeDef.reqLevels?.[1] ?? 0;
+      const hasScalingLevelReq = reqMaxLv > 0 && reqMinLv !== reqMaxLv;
+      if (hasScalingLevelReq && build.level > 0 && build.level < reqMaxLv && activeBaseLevel <= POE2_GEM_LEVEL_REQS.length) {
         let maxUsableLv = activeBaseLevel;
         while (maxUsableLv > 1 && (POE2_GEM_LEVEL_REQS[maxUsableLv - 1] ?? 0) > build.level) {
           maxUsableLv--;

@@ -921,8 +921,8 @@ Adds 20 to 40 Fire Damage
   </Tree>
   <Skills activeSkillSet="1" defaultGemQuality="0">
     <SkillSet id="1">
-      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Shockburst Rounds">
-        <Gem gemId="Metadata/Items/Gems/SkillGemShockburstRounds" skillId="ShockburstRoundsPlayer" nameSpec="Shockburst Rounds" variantId="ShockburstRounds" level="20" quality="0" enabled="true"/>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Galvanic Rounds">
+        <Gem gemId="Metadata/Items/Gems/SkillGemGalvanicRounds" skillId="GalvanicRoundsAmmoPlayer" nameSpec="Galvanic Rounds" variantId="GalvanicRounds" level="20" quality="0" enabled="true"/>
         <Gem gemId="Metadata/Items/Gems/SupportGemPrimalArmament" skillId="SupportElementalArmamentPlayer" nameSpec="Elemental Armament I" variantId="ElementalArmamentSupport" level="1" quality="0" enabled="true"/>
       </Skill>
     </SkillSet>

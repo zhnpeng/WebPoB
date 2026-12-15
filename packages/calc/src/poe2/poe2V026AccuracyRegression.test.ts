@@ -303,4 +303,25 @@ describe('PoE 2 v0.26.0 accuracy & skill-compiler regressions', () => {
     // 8s cooldown would cap to 0.125/s; PoB2 keeps Trap Throwing Speed (~2.50/s)
     expect(out.speed).toBeGreaterThan(2.0);
   });
+
+  it('retains rolled level 20 on zero-level-requirement item-granted skills (Shankgonne Black Powder Blitz at Lv.60)', () => {
+    const b = makePoe2Build(['poe2_blackpowderblitzreservation'], { level: 60 });
+    b.skills[0]!.source = 'Item:boots:Shankgonne';
+    b.skills[0]!.gems[0]!.fromItem = true;
+    b.items = {
+      boots: {
+        id: 'boots',
+        name: 'Shankgonne',
+        baseName: 'Covered Sabatons',
+        rarity: 'UNIQUE',
+        slotType: 'Boots',
+        quality: 0,
+        implicits: ['Grants Skill: Level 20 Black Powder Blitz'],
+        explicits: [],
+      },
+    };
+    b.equipped = { Boots: 'boots' };
+    const out = calculateBuild(b).offence;
+    expect(out.mainSkillLevel).toBe(20);
+  });
 });
