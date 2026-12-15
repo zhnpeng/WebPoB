@@ -414,7 +414,7 @@ describe('canvas allocation gestures and picker controls', () => {
     tree.nodes[31]!.statsZh = ['选择一个年少时习得的巧技'];
     tree.nodes[31]!.variantEffects = [
       { id: 19496, name: { en: 'Blackguard Training', zh: '乌旗守卫训练', zhTw: '烏旗守衛訓練' }, stats: ['Grants Skill: Blades of the Blackguard'] },
-      { id: 49529, name: { en: 'Pit Fighter', zh: '巨坑斗士', zhTw: '巨坑鬥士' }, stats: ['Grants Skill: Blood of the Arena'] },
+      { id: 49529, name: { en: 'Pit Fighter', zh: '角斗士', zhTw: '巨坑鬥士' }, stats: ['Grants Skill: Blood of the Arena'] },
     ];
     store.setState({ build: structuredClone(build), locale: 'zh-CN' });
     render();
