@@ -1,3 +1,7 @@
+## v0.9.24 - 2026-12-15
+
+- Sync PoE 2 v0.26.0 skills and base items, close PoE 2 1.0 calculation parity gaps, and improve Maxroll import and PoB2 export fidelity
+
 ## v0.9.23 - 2026-12-15
 
 - PoE 1 multiple-choice ascendancy rules, PoE 2 weapon-set and placeholder guards, PoE 2 support compatibility filtering and conflict badges, and 42 backfilled PoE 2 1.0 skill/support icons
