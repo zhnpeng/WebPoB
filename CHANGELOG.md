@@ -1,3 +1,7 @@
+## v0.9.25 - 2026-12-15
+
+- Refined PoE 2 1.0 calculation parity, build-code export details, and changelog hygiene.
+
 ## v0.9.24 - 2026-12-15
 
 - Sync PoE 2 v0.26.0 skills and base items, close PoE 2 1.0 calculation parity gaps, and improve Maxroll import and PoB2 export fidelity
