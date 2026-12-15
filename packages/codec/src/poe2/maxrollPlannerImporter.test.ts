@@ -701,5 +701,8 @@ describe('fetchMaxrollPoe2PlannerBuild', () => {
     expect(build.itemSets?.[0]?.title).toBe('Variant 1 — End of Campaign & Early Mapping');
     expect(build.skillSets?.[0]?.title).toBe('Variant 1 — Act 1');
     expect(build.notes).not.toMatch(/\{\d+\}/);
+    // Maxroll planner imports must not inherit demo sample build shock/power-charge toggles
+    expect(build.config.enemyShocked).toBe(false);
+    expect(build.config.usePowerCharges).toBe(false);
   });
 });

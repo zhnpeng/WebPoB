@@ -737,7 +737,14 @@ export function parseMaxrollPoe2Planner(
     tree: treeSpecs[activeTreeSpecIndex]!, treeSpecs, activeTreeSpecIndex,
     items, equipped: itemSets[activeItemSetIndex]!.equipped, itemSets, activeItemSetIndex,
     skills: activeSkills.skills, mainSkillGroupId: activeSkills.mainSkillGroupId, skillSets, activeSkillSetIndex,
-    config: { ...createDefaultConfig(), ...resolveCharacterDefaultEnemyConfig('poe2', level) },
+    config: {
+      ...createDefaultConfig(),
+      usePowerCharges: false,
+      powerCharges: 0,
+      enemyShocked: false,
+      shockValue: 0,
+      ...resolveCharacterDefaultEnemyConfig('poe2', level),
+    },
     notes: [`Imported from Maxroll PoE 2 Planner: ${name}`, ...(plannerId ? [`Planner ID: ${plannerId}`] : []),
       'Profiles:', ...data.profiles.map((entry, index) => `- ${cleanMaxrollLabel(entry.name) || `Profile ${index + 1}`}${index === activeProfile ? ' (active)' : ''}`)].join('\n'),
   };

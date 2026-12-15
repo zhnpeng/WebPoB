@@ -756,7 +756,11 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
   let effectiveCooldownSec: number | undefined;
   let cooldownRepeats: number | undefined;
   let cooldownCapRate: number | undefined;
-  if (effCooldown && effCooldown > 0 && !specialSkillDmg.bypassCooldown) {
+  // PoE 2 traps with `showAverage` (e.g. Cluster Trap) report Trap Throwing Speed rather than
+  // capping Speed to `1 / effectiveCooldown` (matching PoB2 CalcOffence.lua:1892-1905).
+  const skipPoe2AverageTrapCooldownCap =
+    build.game === 'poe2' && isTrapSkill && Boolean(activeSkillData?.showAverage);
+  if (effCooldown && effCooldown > 0 && !specialSkillDmg.bypassCooldown && !skipPoe2AverageTrapCooldownCap) {
     const cdr = Math.max(0, skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags));
     const cdRepeats = Math.max(1, 1 + skillDb.sum('BASE', 'RepeatCount', flags, kwFlags));
     let rawCooldownTime = rawEffCooldown / ((1 + cdr / 100) *
@@ -1222,39 +1226,43 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
           : skillDb.sum('BASE', 'CrossbowBoltCount', flags, kwFlags))
       : 0;
   const crossbowBaseReloadTable: Record<string, number> = {
-    'makeshift crossbow': 0.8,
-    'tense crossbow': 0.85,
-    'sturdy crossbow': 0.75,
-    'varnished crossbow': 0.8,
-    'dyad crossbow': 1.1,
     'alloy crossbow': 0.7,
-    'bombard crossbow': 0.75,
-    'construct crossbow': 0.8,
     'blackfire crossbow': 0.85,
-    'piercing crossbow': 0.85,
+    'bleak crossbow': 1,
+    'bombard crossbow': 0.75,
+    'cannonade crossbow': 0.75,
+    'conscripted instrument': 0.7,
+    'construct crossbow': 1,
     'cumbrous crossbow': 0.9,
     'dedalian crossbow': 0.85,
-    'esoteric crossbow': 0.8,
-    'taut crossbow': 0.85,
-    'robust crossbow': 0.75,
-    'painted crossbow': 0.8,
-    'twin crossbow': 1.1,
-    'cannonade crossbow': 0.75,
-    'bleak crossbow': 0.8,
-    'runeforged makeshift crossbow': 0.8,
-    'runeforged tense crossbow': 0.85,
-    'runemastered tense crossbow': 0.6,
-    'runeforged sturdy crossbow': 0.85,
-    'runeforged dyad crossbow': 1.1,
-    'runemastered dyad crossbow': 0.75,
-    'runeforged bombard crossbow': 0.75,
-    'stout crossbow': 0.75,
-    'engraved crossbow': 0.8,
-    'flexed crossbow': 0.85,
-    'gemini crossbow': 1.1,
-    'siege crossbow': 0.75,
-    'desolate crossbow': 0.8,
+    'desolate crossbow': 1,
+    'dyad crossbow': 0.8,
     'elegant crossbow': 0.85,
+    'engraved crossbow': 0.6,
+    'esoteric crossbow': 0.95,
+    'extravagant crossbow': 0.95,
+    'flexed crossbow': 0.85,
+    'gemini crossbow': 0.8,
+    'infernal crossbow': 0.85,
+    'intricate crossbow': 0.7,
+    'makeshift crossbow': 0.8,
+    'painted crossbow': 0.6,
+    'piercing crossbow': 0.85,
+    'robust crossbow': 0.75,
+    'runeforged bombard crossbow': 0.75,
+    'runeforged dyad crossbow': 0.8,
+    'runeforged makeshift crossbow': 0.8,
+    'runeforged sturdy crossbow': 0.75,
+    'runeforged tense crossbow': 0.85,
+    'runemastered dyad crossbow': 0.5,
+    'runemastered tense crossbow': 0.6,
+    'siege crossbow': 0.75,
+    'stout crossbow': 0.75,
+    'sturdy crossbow': 0.75,
+    'taut crossbow': 0.85,
+    'tense crossbow': 0.85,
+    'twin crossbow': 0.8,
+    'varnished crossbow': 0.6,
   };
   const rawWeaponCrossbowReload =
     activeWeapons.main?.baseName

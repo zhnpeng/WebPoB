@@ -5,7 +5,9 @@ import { formatItemToPobText } from '@webpob/codec';
 import {
   createEmptyBuild,
   getGemById,
+  registerBaseItems,
   registerGemsData,
+  type CompactBaseItemsPayload,
   type CompactGemsPayload,
 } from '@webpob/data';
 import { calculateBuild } from '../engine.js';
@@ -15,9 +17,13 @@ import { resolveActiveSkillPartAndStats } from '../multiPartAndMetaRuntime.js';
 const poe2GemsPayload = JSON.parse(
   readFileSync(new URL('../../../../apps/web/public/data/poe2-gems.json', import.meta.url), 'utf8'),
 ) as CompactGemsPayload;
+const poe2BasesPayload = JSON.parse(
+  readFileSync(new URL('../../../../apps/web/public/data/poe2-bases.json', import.meta.url), 'utf8'),
+) as CompactBaseItemsPayload;
 
 beforeAll(() => {
   registerGemsData('poe2', poe2GemsPayload);
+  registerBaseItems(poe2BasesPayload);
 });
 
 function makePoe2Build(gemIds: string[], opts: { level?: number; customMods?: string } = {}): Build {
@@ -239,5 +245,62 @@ describe('PoE 2 v0.26.0 accuracy & skill-compiler regressions', () => {
     const text = formatItemToPobText(item, 'poe2');
     expect(text).toContain('Sockets: S S');
     expect(text).toContain('Rune: Greater Iron Rune');
+  });
+
+  it('does not convert pre-CI maximum Life to Energy Shield under PoE 2 Chaos Inoculation', () => {
+    const base = makePoe2Build(['poe2_spark'], {
+      customMods: '+500 to maximum Energy Shield\n100% increased Energy Shield\nChaos Inoculation',
+    });
+    const withConv = makePoe2Build(['poe2_spark'], {
+      customMods:
+        '+500 to maximum Energy Shield\n100% increased Energy Shield\nChaos Inoculation\n5% of Maximum Life Converted to Energy Shield',
+    });
+    const baseDef = calculateBuild(base).defence;
+    const convDef = calculateBuild(withConv).defence;
+    expect(convDef.life).toBe(1);
+    expect(convDef.energyShield).toBe(baseDef.energyShield);
+  });
+
+  it('keeps Rolling Slam default statSet[1] at 100% base multiplier while preserving First Slam on statSet[2]', () => {
+    const slam = getGemById('poe2', 'poe2_rollingslam')!;
+    const part1 = resolveActiveSkillPartAndStats(
+      slam,
+      { instanceId: 'rs1', gemId: slam.id, level: 10, quality: 0, enabled: true },
+      { id: 'g', label: '', enabled: true, gems: [] },
+      10,
+    );
+    const part2 = resolveActiveSkillPartAndStats(
+      slam,
+      { instanceId: 'rs2', gemId: slam.id, level: 10, quality: 0, enabled: true, statSetIndex: 2 },
+      { id: 'g', label: '', enabled: true, gems: [] },
+      10,
+    );
+    expect(part1.partIndex).toBe(1);
+    expect(part1.attackDamageMultiplierPct).toBe(100);
+    expect(part2.partIndex).toBe(2);
+    expect(part2.attackDamageMultiplierPct).toBe(148);
+  });
+
+  it('preserves Trap Throwing Speed instead of capping by cooldown on PoE 2 showAverage traps (Cluster Trap)', () => {
+    const b = makePoe2Build(['poe2_clustertrap'], {
+      customMods: '50% increased Trap Throwing Speed',
+    });
+    b.items = {
+      w1: {
+        id: 'w1',
+        name: 'Test Trap',
+        baseName: 'Amphora Trap',
+        rarity: 'NORMAL',
+        slotType: 'Weapon 1',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+      },
+    };
+    b.equipped = { 'Weapon 1': 'w1' };
+    const out = calculateBuild(b).offence;
+    expect(out.showAverage).toBe(true);
+    // 8s cooldown would cap to 0.125/s; PoB2 keeps Trap Throwing Speed (~2.50/s)
+    expect(out.speed).toBeGreaterThan(2.0);
   });
 });

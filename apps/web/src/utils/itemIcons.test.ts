@@ -19,11 +19,11 @@ beforeAll(() => {
 afterEach(() => { resetItemIconCatalogCacheForTests(); vi.unstubAllGlobals(); });
 
 describe('real item atlas coverage', () => {
-  it('preserves all Ward-only shield subtypes from their catalog tags', () => {
+  it('preserves all Ward shield subtypes from their catalog tags', () => {
     const bases = readData<CompactBaseItemsPayload>('poe2-bases.json').bases;
-    const wardOnly = Object.entries(bases).filter(([, base]) => base.t === 'Shield' && base.a?.[4] && base.a.slice(0, 3).every(n => n === 0));
-    expect(wardOnly).toHaveLength(13);
-    for (const [baseName, base] of wardOnly) {
+    const wardShields = Object.entries(bases).filter(([, base]) => base.t === 'Shield' && Boolean(base.a?.[4]));
+    expect(wardShields.length).toBeGreaterThanOrEqual(13);
+    for (const [baseName, base] of wardShields) {
       const expected = base.g?.includes('dex_shield') ? 'buckler' : base.g?.includes('str_dex_shield') ? 'targe'
         : base.g?.includes('str_int_shield') ? 'crest shield' : 'tower shield';
       const item: Item = { id: 'ward-shield', name: baseName, baseName, rarity: 'NORMAL', slotType: 'Weapon 2', quality: 0, implicits: [], explicits: [] };

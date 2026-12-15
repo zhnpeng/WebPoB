@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.24",
+    "date": "2026-12-15",
+    "notes": {
+      "zh-CN": [
+        "同步 PoE 2 1.0 技能与装备底材数值至上游 PoB2 v0.26.0：更新全量 1,366 条技能数据、381 件武器／护甲／符文锻造底材基础数值及战弩基础装填时间，完整保留三语译名、图标与历史构筑兼容。",
+        "大幅提升 PoE 2 1.0 计算引擎精度：修复「烧毁」「瓦斯之箭」非击中直伤、先知必然暴击重掷爆伤衰减、「拉其塔之流」强化状态、「时空之肌」固定减冷却与 0.1s 下限、「暴风之语」触发频率、「迫击大炮」冷却回复、「朽坏」20 级缩放、无盾「招架」、双持锤击节奏、「异灵之体」下「强化圣盾」生命转护盾误算、「轰动猛击」默认段位倍率以及「集束陷阱」投掷速度受冷却覆盖等问题。",
+        "优化 PoE 2 Maxroll 构筑导入与 PoB 导出兼容性：Maxroll 导入改用中性默认配置（不再默认勾选敌人感电与暴击球）并清理标题内部锚点标记；PoB 导出自动补齐符文插槽标记 `Sockets: S` 并为「狼爪撕裂」等原生变形技能写入规范上游 `skillId`，确保在桌面端 PoB2 中无损还原。"
+      ],
+      "zh-TW": [
+        "同步 PoE 2 1.0 技能與裝備基底數值至上游 PoB2 v0.26.0：更新全量 1,366 筆技能資料、381 件武器／護甲／符文鍛造基底基礎數值及十字弓基礎裝填時間，完整保留三語譯名、圖示與歷史流派相容性。",
+        "大幅提升 PoE 2 1.0 計算引擎精準度：修復「燒毀」「毒氣箭矢」非擊中直傷、天啟先知必然暴擊重擲爆傷衰減、「萊基亞塔的流動」強化狀態、「時空之物」固定減冷卻與 0.1s 下限、「暴風之語」觸發頻率、「迫擊砲」冷卻回復、「腐化輔助」20 級縮放、無盾「招架」、雙持錘擊節奏、「異靈之體」下「強化屏障」生命轉護盾誤算、「翻騰重擊」預設段位倍率以及「集束陷阱」投擲速度遭冷卻覆蓋等問題。",
+        "最佳化 PoE 2 Maxroll 流派匯入與 PoB 匯出相容性：Maxroll 匯入改用中性預設組態（不再預設勾選敵人感電與暴擊球）並清理標題內部錨點標記；PoB 匯出自動補齊符文插槽標記 `Sockets: S` 並為「裂碎」等原生變形技能寫入規範上游 `skillId`，確保於桌面端 PoB2 中無損還原。"
+      ],
+      "en": [
+        "Synced PoE 2 1.0 skill and base item data to upstream PoB2 v0.26.0: updated all 1,366 skill definitions, 381 weapon/armour/Runeforged base item stats, and crossbow base reload times while preserving full trilingual names, icons, and backward compatibility.",
+        "Closed major PoE 2 1.0 calculation parity gaps: fixed non-hit damage on Incinerate and Gas Arrow, Oracle Inevitable Critical Hits (-50% crit damage per reroll), Rakiata's Flow Empowered state, item-granted skill base level caps, Temporalis flat cooldown reduction with 0.1s floor, Choir of the Storm trigger cadence, Mortar Cannon cooldown recovery, Decay Lv.20 scaling, shieldless Parry, dual-wield mace strike cadence, Chaos Inoculation + Enhanced Barrier Life-to-ES conversion guard, Rolling Slam default part multiplier, and Cluster Trap throwing speed.",
+        "Improved PoE 2 Maxroll Planner import and PoB export fidelity: Maxroll imports now start with neutral config defaults (no forced shock or power charges) and strip internal anchor tags from titles; PoB exports automatically emit `Sockets: S` for runed items and canonical upstream `skillId` for innate shapeshift skills like Shred for clean Desktop PoB2 round-trips."
+      ]
+    }
+  },
+  {
     "version": "0.9.23",
     "date": "2026-12-15",
     "notes": {
