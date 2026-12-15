@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.25",
+      "tag": "v0.9.25",
+      "commit": "4ba34ac",
+      "deploymentId": "4c465787-235d-4d20-b162-47915eaca55b",
+      "previewUrl": "https://4c465787.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Refined PoE 2 1.0 calculation parity, build-code export details, and changelog hygiene.",
+      "status": "active",
+      "deployedAt": "2026-12-15T12:59:09.475Z"
+    },
+    {
       "version": "0.9.24",
       "tag": "v0.9.24",
       "commit": "76ee4e4",
@@ -11,7 +22,7 @@
       "previewUrl": "https://562e71e6.webpob.pages.dev",
       "branch": "main",
       "notes": "Sync PoE 2 v0.26.0 skills and base items, close PoE 2 1.0 calculation parity gaps, and improve Maxroll import and PoB2 export fidelity",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-15T07:30:40.541Z"
     },
     {
@@ -883,5 +894,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-15T07:30:40.541Z"
+  "updatedAt": "2026-12-15T12:59:09.475Z"
 }
