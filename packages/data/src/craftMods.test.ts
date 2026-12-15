@@ -49,14 +49,26 @@ describe('upstream base name export', () => {
   type = "Bow",
   tags = { bow = true, ranged = true, },
 }
+itemBases["Metadata/Items/TestTrap"] = {
+  name = "Test Trap",
+  type = "TrapTool",
+  tags = { trap = true, ranged = true, },
+}
+itemBases["Metadata/Items/TestQuarterstaff"] = {
+  name = "Test Quarterstaff",
+  type = "Staff",
+  tags = { warstaff = true, },
+}
 itemBases["Legacy Sword"] = {
   type = "One Handed Sword",
   tags = { sword = true, },
 }
 `);
       const bases = await readBases(dir, game);
-      expect([...bases.keys()]).toEqual(['Test Bow', 'Legacy Sword']);
+      expect([...bases.keys()]).toEqual(['Test Bow', 'Test Trap', 'Test Quarterstaff', 'Legacy Sword']);
       expect(bases.get('Test Bow')).toMatchObject({ type: 'Bow', tags: { ranged: true } });
+      expect(bases.get('Test Trap')?.type).toBe(game === 'poe2' ? 'Trap' : 'TrapTool');
+      expect(bases.get('Test Quarterstaff')?.type).toBe(game === 'poe2' ? 'Quarterstaff' : 'Staff');
       expect(bases.get('Legacy Sword')).toMatchObject({ type: 'One Handed Sword' });
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -70,7 +82,7 @@ describe('upstream craft contracts', () => {
     expect(registerCraftMods(payload)).toBeGreaterThan(500);
     expect(hasOfficialCraftModsLoaded(game)).toBe(true);
     expect(new Set(payload.families.map(f => f.id)).size).toBe(payload.families.length);
-    expect(payload.version).toBe(game === 'poe1' ? '3_30' : '0_5');
+    expect(payload.version).toBe(game === 'poe1' ? '3_30' : '1_0');
     for (const pool of getAvailablePoolsForGame(game)) {
       expect(payload.families.filter(f => f.pool === pool).length, pool).toBeGreaterThan(0);
     }
@@ -104,7 +116,7 @@ describe('upstream craft contracts', () => {
   it('keeps caster Staff and martial Quarterstaff crafting pools separate', () => {
     const caster = query('poe2', 'Weapon 1', 'Ashen Staff', 'base', 'prefix');
     const martial = query('poe2', 'Weapon 1', 'Wrapped Quarterstaff', 'base', 'prefix');
-    expect(caster.some(f => f.tiers.some(t => /increased Spell Damage/.test(t.template)))).toBe(true);
+    expect(caster.some(f => f.tiers.some(t => /more Spell Damage/.test(t.template)))).toBe(true);
     expect(caster.some(f => /^LocalIncreasedPhysicalDamage/.test(f.group))).toBe(false);
     expect(martial.some(f => /^LocalIncreasedPhysicalDamage/.test(f.group))).toBe(true);
   });
@@ -156,7 +168,7 @@ describe('upstream craft contracts', () => {
   it('preserves generic PoE2 weapon fallback and all PoE1 bow and weapon queries', () => {
     const generic = queryCraftModFamilies({ game: 'poe2', slot: 'Weapon 1', kind: 'suffix' });
     expect(generic.map(f => f.group)).toEqual(expect.arrayContaining([
-      'GlobalIncreaseMeleeSkillGemLevel', 'GlobalIncreaseMeleeSkillGemLevelWeapon', 'LocalStunDamageIncrease', 'LocalStunDuration',
+      'GlobalIncreaseMeleeSkillGemLevel', 'GlobalIncreaseMeleeSkillGemLevelWeapon', 'LocalStunDamageIncrease',
     ]));
     const probes = ['ranged', 'two_hand_weapon', 'twohand', 'weapon', 'one_hand_weapon', 'onehand'];
     registerCraftMods({ game: 'poe1', version: 'test', families: probes.map(tag => ({
@@ -184,7 +196,80 @@ describe('upstream craft contracts', () => {
     expect(query('poe2', slot, name, 'base', 'prefix').map(f => f.group)).toEqual(expect.arrayContaining([...expectedGroups]));
     expect(contracts.poe2.bases.count).toBe(1831);
     expect(Object.keys(contracts.poe2.bases.bases)).toHaveLength(1831);
-    expect(contracts.poe2.bases.bases['Grasping Mail']?.g).not.toContain('ring');
+  });
+
+  it('uses PoE2 1.0 Focus, Gloves and Quiver eligibility for every shipped base', () => {
+    for (const [name, base] of Object.entries(contracts.poe2.bases.bases)) {
+      if (base.t === 'Focus') {
+        const prefixes = query('poe2', 'Weapon 2', name, 'base', 'prefix').flatMap(f => f.tiers);
+        const suffixes = query('poe2', 'Weapon 2', name, 'base', 'suffix').flatMap(f => f.tiers);
+        expect(prefixes.map(t => t.template), name).toContain('+1 to Level of all Spell Skills');
+        expect(suffixes.some(t => /^GlobalSpellGemsLevel[12]$/.test(t.id)), name).toBe(false);
+      } else if (base.t === 'Gloves') {
+        const ids = query('poe2', 'Gloves', name, 'base', 'suffix').flatMap(f => f.tiers.map(t => t.id));
+        expect(ids.some(id => /^CriticalMultiplier[1-5]$/.test(id)), name).toBe(false);
+        expect(ids, name).toEqual(expect.arrayContaining(Array.from({ length: 5 }, (_, i) => `CriticalStrikeChance${i + 1}`)));
+      } else if (base.t === 'Quiver') {
+        const ids = query('poe2', 'Weapon 2', name, 'base', 'prefix').flatMap(f => f.tiers.map(t => t.id));
+        for (const element of ['Fire', 'Cold', 'Lightning']) expect(ids, name).not.toContain(`Added${element}Damage9`);
+      }
+    }
+    // Essence of Hysteria still legitimately grants the otherwise ineligible Gloves tier.
+    expect(query('poe2', 'Gloves', 'Linen Wraps', 'essence', 'suffix').flatMap(f => f.tiers.map(t => t.id)))
+      .toContain('CriticalMultiplier4');
+  });
+
+  it.each([
+    ['Dueling Wand', 'Spell', '+3 to Level of all Spell Skills'],
+    ['Ashen Staff', 'Spell', '+4 to Level of all Spell Skills'],
+    ['Rattling Sceptre', 'Minion', '+4 to Level of all Minion Skills'],
+  ])('puts PoE2 1.0 skill levels in prefixes on %s', (name, category, topLevel) => {
+    const prefixes = query('poe2', 'Weapon 1', name, 'base', 'prefix').flatMap(f => f.tiers);
+    const suffixes = query('poe2', 'Weapon 1', name, 'base', 'suffix').flatMap(f => f.tiers);
+    expect(prefixes.map(t => t.template)).toContain(topLevel);
+    expect(prefixes.some(t => t.id.includes('Prefix') && t.template.includes(` ${category} Skills`))).toBe(true);
+    expect(suffixes.some(t => /to Level of all (?:\w+ )?(?:Spell|Minion) Skills/.test(t.template))).toBe(false);
+  });
+
+  it.each([
+    ['Dueling Wand', 'EssenceSpellSkillLevel1HPrefix1', '+2 to Level of all Spell Skills'],
+    ['Ashen Staff', 'EssenceSpellSkillLevel2HPrefix1', '+3 to Level of all Spell Skills'],
+  ])('uses the 1.0 Perfect Sorcery prefix on %s', (name, id, template) => {
+    expect(query('poe2', 'Weapon 1', name, 'essence', 'prefix').flatMap(f => f.tiers))
+      .toEqual(expect.arrayContaining([expect.objectContaining({ id, template })]));
+    expect(query('poe2', 'Weapon 1', name, 'essence', 'suffix').flatMap(f => f.tiers)
+      .some(t => /to Level of all Spell Skills/.test(t.template))).toBe(false);
+  });
+
+  it('removes disabled 0.5 caster, critical chance and stun-duration base tiers', () => {
+    const base = contracts.poe2.mods.families.filter(f => f.pool === 'base');
+    const ids = base.flatMap(f => f.tiers.map(t => t.id));
+    expect(ids.some(id => /^(?:SpellDamageOn(?:TwoHand)?Weapon|LocalCriticalStrikeChance)/.test(id))).toBe(false);
+    expect(ids.some(id => /^Global(?:\w+)?SpellGemsLevel(?:TwoHand)?Weapon\d/.test(id))).toBe(false);
+    expect(base.some(f => f.group === 'LocalStunDuration')).toBe(false);
+    for (const name of ['Dueling Wand', 'Ashen Staff']) {
+      expect(query('poe2', 'Weapon 1', name, 'base', 'prefix').flatMap(f => f.tiers)
+        .some(t => /more Spell Damage/.test(t.template))).toBe(true);
+    }
+  });
+
+  it.each(['Grasping Mail', 'Runeforged Grasping Mail', 'Runemastered Grasping Mail', "Runefather's Grasping Mail"])
+    ('preserves intentional ring-mod tags on %s', name => {
+      expect(getBaseItemStats(name, 0, 'poe2')?.craftTags)
+        .toEqual(expect.arrayContaining(['ring', 'genesis_tree_caster', 'genesis_tree_minion']));
+    });
+
+  it('includes both 1.0 Grenade cooldown-use tiers on every Crossbow', () => {
+    for (const [name, base] of Object.entries(contracts.poe2.bases.bases)) {
+      if (base.t !== 'Crossbow') continue;
+      expect(query('poe2', 'Weapon 1', name, 'base', 'suffix').flatMap(f => f.tiers.map(t => t.id)), name)
+        .toEqual(expect.arrayContaining(['GrenadeSkillAdditionalCooldownUse1', 'GrenadeSkillAdditionalCooldownUse2']));
+    }
+  });
+
+  it('exports the 1.0 Anaemia life-loss effect', () => {
+    const tier = contracts.poe2.mods.families.flatMap(f => f.tiers).find(t => t.id === 'GenesisTreeAmuletAnaemiaOnHit');
+    expect(tier?.template).toBe('Inflict Anaemia on Hit, increasing additional Life Loss from Corrupted Blood by (2-3)%');
   });
 
   it('gives PoE2 boots Movement Speed, Abyss and corrupted equipment mods', () => {
@@ -450,7 +535,7 @@ describe('upstream craft contracts', () => {
       tier: { id: 'TrapGlobalLimit2' },
     });
     expect(matchItemModLineToCraftFamily('{desecrated}Traps have 20% Surpassing Chance to Rearm', opts)).toMatchObject({
-      family: { pool: 'abyss', group: 'TrapSurpassingRearmChance' },
+      family: { pool: 'abyss', group: 'TrapRearmChance' },
       tier: { id: 'AbyssModTrapUlamanPrefixTrapSurpassingRearmChance' },
       roll: 50,
     });
@@ -493,7 +578,7 @@ describe('matching imported item lines', () => {
     expect(match.roll).toBeCloseTo(55.5556, 3);
     expect(match.crafted).toBe(false);
     expect(matchItemModLineToCraftFamily('+(80-89) to maximum Mana', opts)?.roll).toBe(50);
-    expect(matchItemModLineToCraftFamily('+92 to maximum Life', opts)?.tier.id).toBe('IncreasedLife7');
+    expect(matchItemModLineToCraftFamily('+92 to maximum Life', opts)?.tier.id).toBe('IncreasedLife6');
     expect(matchItemModLineToCraftFamily('30% increased Movement Speed', opts)?.tier.id).toBe('MovementVelocity5');
     expect(matchItemModLineToCraftFamily('30% increased Movement Speed', opts)?.roll).toBe(50);
   });
