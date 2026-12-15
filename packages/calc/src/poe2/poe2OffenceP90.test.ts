@@ -35,9 +35,9 @@ beforeAll(() => {
     { id: 'test_p90_palm', en: 'Synthetic Quarterstaff Attack', cat: 'active', color: 'green',
       tags: ['attack', 'melee'], altIds: ['MeleeQuarterstaffPlayer'], am: 100, asm: 1 },
     { id: 'test_p90_slam', en: 'Synthetic Slam', cat: 'active', color: 'red',
-      tags: ['attack', 'melee', 'slam'], stypes: ['Attack', 'Melee', 'Slam'], am: 100, asm: 1 },
+      tags: ['attack', 'melee', 'slam'], stypes: ['Attack', 'Hit', 'Melee', 'Slam'], am: 100, asm: 1 },
     { id: 'test_p90_projectile_slam', en: 'Synthetic Slam Projectile', cat: 'active', color: 'red',
-      tags: ['attack', 'projectile', 'slam'], stypes: ['Attack', 'Projectile', 'Slam'], am: 100, asm: 1 },
+      tags: ['attack', 'projectile', 'slam'], stypes: ['Attack', 'Hit', 'Projectile', 'Slam'], am: 100, asm: 1 },
   );
   registerGemsData('poe2', payload);
 });
@@ -631,13 +631,13 @@ describe('PoE 2 player offence parity mechanisms', () => {
     expect(calculateBuild(build).offence.totalDps).toBe(0);
   });
 
-  it('item-granted skills retain their fixed level despite global gem levels', () => {
+  it('item-granted skills with gemData scale with global skill levels while internalOnly item triggers stay fixed', () => {
     const build = buildFor('poe2_spark');
     build.skills[0]!.gems[0]!.fromItem = true;
     build.config.customMods = '+5 to Level of all Spell Skills';
-    expect(calculateBuild(build).offence.mainSkillLevel).toBe(20);
-    build.skills[0]!.gems[0]!.fromItem = false;
     expect(calculateBuild(build).offence.mainSkillLevel).toBe(25);
+    build.skills[0]!.gems[0]!.gemId = 'poe2_uniquebreachlightningbolt';
+    expect(calculateBuild(build).offence.mainSkillLevel).toBe(20);
   });
 
   it('excludes quiver gem levels while preserving other gem level sources', () => {
@@ -729,11 +729,11 @@ describe('PoE 2 player offence parity mechanisms', () => {
     expect(out.averageHit).toBeGreaterThan(180);
   });
 
-  it('Arc consumes a configured Lightning Infusion for its upstream 200% more damage', () => {
+  it('Arc consumes a configured Lightning Infusion for its upstream v0.26.0 100% more damage', () => {
     const build = buildFor('poe2_arc');
     const before = calculateBuild(build).offence.hitDps;
     build.config.rawInputs = { ...build.config.rawInputs, arcLightningInfused: true };
-    expect(calculateBuild(build).offence.hitDps / before).toBeCloseTo(3);
+    expect(calculateBuild(build).offence.hitDps / before).toBeCloseTo(2);
   });
 
   it('Critical Hits ignore elemental resistance only on the critical damage portion', () => {
@@ -779,7 +779,7 @@ describe('PoE 2 player offence parity mechanisms', () => {
     expect(calculateBuild(build).offence.averageHit).toBe(before);
   });
 
-  it('Oil Grenade exposure reduces resistance for both hit and damage over time skills', () => {
+  it('Oil Grenade exposure reduces resistance by 30% for both hit and damage over time skills (v0.26.0)', () => {
     for (const id of ['poe2_spark', 'test_p90_small_dot']) {
       const build = buildFor(id);
       build.config.enemyFireResist = 50;
@@ -787,7 +787,7 @@ describe('PoE 2 player offence parity mechanisms', () => {
       const before = calculateBuild(build).offence.totalDps;
       build.skills.push({ id: 'oil', label: 'Exposure', enabled: true, gems: [gem('poe2_oilgrenade')] });
       const after = calculateBuild(build).offence.totalDps;
-      expect(after / before).toBeCloseTo(1.4, 2);
+      expect(after / before).toBeCloseTo(1.6, 2);
     }
   });
 

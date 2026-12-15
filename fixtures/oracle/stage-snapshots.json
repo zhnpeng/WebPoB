@@ -191,11 +191,11 @@
       "stageBreakdown": {
         "speed": {
           "actionSpeed": 1.0,
-          "base": 0.99,
+          "base": 1.1,
           "inc": 4.0,
           "more": 1.0,
-          "skillAsm": 0.9,
-          "total": 1.0296
+          "skillAsm": 1.0,
+          "total": 1.144
         },
         "crit": {
           "base": 5.0,
@@ -216,11 +216,11 @@
       "stageBreakdown": {
         "speed": {
           "actionSpeed": 1.0,
-          "base": 0.99,
+          "base": 1.1,
           "inc": 0.0,
           "more": 1.0,
-          "skillAsm": 0.9,
-          "total": 0.99
+          "skillAsm": 1.0,
+          "total": 1.1
         },
         "crit": {
           "base": 5.0,

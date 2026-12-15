@@ -173,11 +173,15 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
     typeof rawOffHandAtkTime === 'number' && rawOffHandAtkTime > 0
       ? rawOffHandAtkTime
       : undefined;
+  const isParryWithoutShield =
+    build.game === 'poe2' &&
+    activeDef.id === 'poe2_parry' &&
+    !skillDb.getEvalContext().conditions.UsingShield;
   const isShieldOffHandAttack =
     offHandSetMin !== undefined ||
     offHandFireMin !== undefined ||
     offHandAttackTimeMs !== undefined ||
-    (build.game === 'poe2' && isAttack && effectiveSkillTypeSet.has('shieldskill'));
+    (build.game === 'poe2' && isAttack && effectiveSkillTypeSet.has('shieldskill') && !isParryWithoutShield);
   if (isShieldOffHandAttack) {
     skillDb.setCondition('OffHandAttack', true);
   }

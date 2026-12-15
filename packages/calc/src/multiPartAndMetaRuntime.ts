@@ -980,7 +980,7 @@ export function resolvePoe2MetaGemGroup(
       {
         name: 'CooldownRecovery',
         type: 'INC',
-        value: 100,
+        value: 200,
         flags: 0,
         keywordFlags: 0,
         source: 'Mortar Cannon',
@@ -2504,6 +2504,15 @@ export function getPoe2SecondaryGrantedEffect(def: GemDefinition, lookup: GemDef
       )
     : undefined;
   if (def.id === 'poe2_artilleryballista') {
+    const compiled = lookup('poe2_artilleryballistaprojectileplayer');
+    if (compiled) {
+      return {
+        ...compiled,
+        manaCost: 0,
+        skillTypes: (compiled.skillTypes ?? def.skillTypes ?? []).filter((type) =>
+          !['SummonsAttackTotem', 'SummonsTotem', 'Limit', 'Mineable', 'Trappable'].includes(type)),
+      };
+    }
     return { ...def, id: 'poe2_artilleryballistaprojectileplayer',
       altIds: ['ArtilleryBallistaProjectilePlayer'], name: { en: 'Ballista Bolt', zh: '弩炮箭矢' },
       manaCost: 0, ...(zeroCostScaling ? { levelScaling: zeroCostScaling } : {}),
@@ -2511,6 +2520,15 @@ export function getPoe2SecondaryGrantedEffect(def: GemDefinition, lookup: GemDef
         !['SummonsAttackTotem', 'SummonsTotem', 'Limit', 'Mineable', 'Trappable'].includes(type)) };
   }
   if (def.id === 'poe2_siegeballista') {
+    const compiled = lookup('poe2_siegeballistaprojectileplayer');
+    if (compiled) {
+      return {
+        ...compiled,
+        manaCost: 0,
+        skillTypes: (compiled.skillTypes ?? def.skillTypes ?? []).filter((type) =>
+          !['SummonsAttackTotem', 'SummonsTotem', 'Limit', 'Mineable', 'Trappable'].includes(type)),
+      };
+    }
     return { ...def, id: 'poe2_siegeballistaprojectileplayer',
       altIds: ['SiegeBallistaProjectilePlayer'], name: { en: 'Artillery', zh: '炮击' },
       manaCost: 0, ...(zeroCostScaling ? { levelScaling: zeroCostScaling } : {}),

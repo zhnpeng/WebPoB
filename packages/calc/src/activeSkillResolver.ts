@@ -1730,7 +1730,48 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     });
     const prismBonus =
       uniqueGearResult?.skillSpecificGemLevels[chosen.def.name.en.trim().toLowerCase()] ?? 0;
-    const isFixedLevelItemSkill = Boolean(chosen.inst.fromItem) || isSupportGrantedActive;
+    // PoE 1: global `+N to Level of all Skill Gems` excludes item-granted skills (`fromItem`).
+    // PoE 2: global `+N to Level of all ... Skills` applies to item-granted skills (e.g. Raise Shield,
+    // Mace Strike, Sigil of Power) per upstream PoB2 `CalcActiveSkill.lua`; also resolve base level
+    // from the granting item's `Grants Skill: Level N <SkillName>` line when the XML stores `level="1"`.
+    const isPoe2ItemGranted =
+      build.game === 'poe2' &&
+      !isSupportGrantedActive &&
+      (Boolean(chosen.inst.fromItem) || Boolean(mainGroup.source?.startsWith('Item:')));
+    if (isPoe2ItemGranted) {
+      const sourceItemId = mainGroup.source?.match(/^Item:([^:]+)/)?.[1];
+      const grantingItem =
+        (sourceItemId ? (build.items[sourceItemId] ?? build.items[`imp_item_${sourceItemId}`]) : undefined) ??
+        slotItem;
+      if (grantingItem) {
+        const targetSkillLower = activeDef.name.en.trim().toLowerCase();
+        for (const rawLine of [...grantingItem.implicits, ...grantingItem.explicits]) {
+          const clean = rawLine.replace(/\{[^}]*\}/g, '').trim();
+          const mGrant = clean.match(/^Grants Skill:\s*Level\s+(\d+)\s+(.+)$/i);
+          if (mGrant && mGrant[2]!.trim().toLowerCase() === targetSkillLower) {
+            const grantedLv = Number(mGrant[1]);
+            if (Number.isFinite(grantedLv) && grantedLv >= 1) {
+              activeBaseLevel = grantedLv;
+            }
+            break;
+          }
+        }
+      }
+      // Upstream PoB2 `CalcSetup.lua:675` (`getGrantedSkillLevel`): item-granted skill base level
+      // is capped at the highest gem level whose levelRequirement <= characterLevel before `+Skill Level` mods.
+      const POE2_GEM_LEVEL_REQS = [0, 3, 6, 10, 14, 18, 22, 26, 31, 36, 41, 46, 52, 58, 64, 66, 72, 78, 84, 90];
+      if (build.level > 0 && build.level < 90 && activeBaseLevel <= POE2_GEM_LEVEL_REQS.length) {
+        let maxUsableLv = activeBaseLevel;
+        while (maxUsableLv > 1 && (POE2_GEM_LEVEL_REQS[maxUsableLv - 1] ?? 0) > build.level) {
+          maxUsableLv--;
+        }
+        activeBaseLevel = maxUsableLv;
+      }
+    }
+    const isFixedLevelItemSkill =
+      isSupportGrantedActive ||
+      (build.game === 'poe1' && Boolean(chosen.inst.fromItem)) ||
+      (build.game === 'poe2' && Boolean(chosen.inst.fromItem) && Boolean(activeDef.internalOnly));
     const effGemLevelBonus = isFixedLevelItemSkill
       ? 0
       : activeBonus.levelBonus + activeSock.diallaLevelBonus;
@@ -1739,7 +1780,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       : empowerLevelBonus + awakenedSupActiveLevelBonus + prismBonus;
     activeLevel = Math.min(
       40,
-      Math.max(1, chosen.inst.level + effGemLevelBonus + effExtraActiveLevels),
+      Math.max(1, activeBaseLevel + effGemLevelBonus + effExtraActiveLevels),
     );
     const effActiveQualityBonus = isFixedLevelItemSkill ? 0 : activeBonus.qualityBonus;
     const prePartQuality =

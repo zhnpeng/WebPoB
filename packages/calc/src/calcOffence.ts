@@ -341,10 +341,14 @@ function computeGroupOffence(
     ...(activeLevelEntry?.skillData ?? {}),
     ...(usePartOverride && resolvedPartStats ? resolvedPartStats.skillData : {}),
   };
+  const isParryWithoutShield =
+    build.game === 'poe2' &&
+    activeDef.id === 'poe2_parry' &&
+    !skillDb.getEvalContext().conditions.UsingShield;
   if (
     build.game === 'poe2' &&
     ((effectiveSkillTypeSet.has('activeblock') && effectiveSkillTypeSet.has('requiresshield')) ||
-      (effectiveSkillTypeSet.has('shieldskill') && (activeDef.modFlags & ModFlag.Attack) !== 0))
+      (effectiveSkillTypeSet.has('shieldskill') && (activeDef.modFlags & ModFlag.Attack) !== 0 && !isParryWithoutShield))
   ) {
     mergedActiveSkillData.setOffHandAttackTime = Number(
       mergedActiveSkillData.attackTime ?? (effectiveSkillTypeSet.has('shieldskill') ? 1000 : 550),
@@ -706,7 +710,7 @@ function computeGroupOffence(
   if (
     build.game === 'poe2' &&
     (effectiveSkillTypeSet.has('requiresshield') ||
-      (effectiveSkillTypeSet.has('shieldskill') && (activeDef.modFlags & ModFlag.Attack) !== 0)) &&
+      (effectiveSkillTypeSet.has('shieldskill') && (activeDef.modFlags & ModFlag.Attack) !== 0 && !isParryWithoutShield)) &&
     !skillDb.getEvalContext().conditions.UsingShield
   ) {
     const disabled = computeGroupOffence(build, baseBuses, _defence, undefined);
@@ -780,12 +784,16 @@ function computeGroupOffence(
     if (skillDb.flag('DiamondShrineWhenNoFlasks')) skillDb.addMod({ name: 'DiamondShrineCrit', type: 'FLAG', value: true,
       flags: 0, keywordFlags: 0, source: 'Diamond Shrine' });
   }
+  const isParryWithoutShieldEarly =
+    build.game === 'poe2' &&
+    activeDef.id === 'poe2_parry' &&
+    !skillDb.getEvalContext().conditions.UsingShield;
   const isShieldOffHandEarly =
     typeof (activeSkillData?.setOffHandPhysicalMin ?? activeDef.skillData?.setOffHandPhysicalMin) === 'number' ||
     typeof (activeSkillData?.setOffHandFireMin ?? activeDef.skillData?.setOffHandFireMin) === 'number' ||
     (typeof (activeSkillData?.setOffHandAttackTime ?? activeDef.skillData?.setOffHandAttackTime) === 'number' &&
       Number(activeSkillData?.setOffHandAttackTime ?? activeDef.skillData?.setOffHandAttackTime) > 0) ||
-    (build.game === 'poe2' && isAttack && effectiveSkillTypeSet.has('shieldskill'));
+    (build.game === 'poe2' && isAttack && effectiveSkillTypeSet.has('shieldskill') && !isParryWithoutShieldEarly);
   const isUnarmedConcoctionEarly =
     effectiveSkillTypeSet.has('requiresoffhandnotweapon') ||
     (build.game === 'poe2' && /\bconcoction\b/i.test(activeDef.name.en));
@@ -799,10 +807,9 @@ function computeGroupOffence(
           canUseGrenadesWithAnyMartialWeapon: skillDb.flag('CanUseGrenadesWithAnyMartialWeapon'),
         });
     const isDualWieldOnly =
-      effectiveSkillTypeSet.has('dualwieldonly') &&
-      (activeDef.id !== 'poe2_playerdefault1hmace' ||
-        chosenActiveInst?.skillIdAttr === 'MeleeMaceMacePlayer' ||
-        chosenActiveInst?.skillIdAttr === 'PlayerDefaultMaceMace');
+      chosenActiveInst?.skillIdAttr === 'MeleeMaceMacePlayer' ||
+      chosenActiveInst?.skillIdAttr === 'PlayerDefaultMaceMace' ||
+      (effectiveSkillTypeSet.has('dualwieldonly') && activeDef.id !== 'poe2_playerdefault1hmace');
     const isRequiresBothHands = effectiveSkillTypeSet.has('requiresbothhands');
     if (
       (isDualWieldOnly && !isDualWield) ||
@@ -1224,6 +1231,10 @@ function computeGroupOffence(
     if (skillDb.flag(cKey, flags, kwFlags)) {
       skillDb.setCondition(condName, true);
     }
+  }
+  // Upstream PoB2 CalcSetup.lua:1032: Ancestrally Boosted skills count as Empowered.
+  if (build.game === 'poe2' && skillDb.getEvalContext().conditions.AncestrallyBoosted) {
+    skillDb.setCondition('Empowered', true);
   }
 
   const linkedSnipe = build.game === 'poe1' && activeDef.id !== 'poe1_snipe'
@@ -2867,13 +2878,15 @@ function computeGroupOffence(
   const selfCastCooldownDisablesAvg =
     Boolean(baseSkillCooldown > 0) &&
     !isTrapSkill &&
-    !isMineSkill;
+    !isMineSkill &&
+    !(build.game === 'poe2' && Boolean(activeSkillData?.channelRelease));
   const warcryMaxHitShowAvg =
     (build.game === 'poe2' || isExertableMelee) &&
     Boolean(
       skillDb.getEvalContext().conditions.WarcryMaxHit ||
         String(build.config.rawInputs?.warcryMode ?? '').toUpperCase() === 'MAX',
     );
+  const isFakeHitPoe2 = build.game === 'poe2' && Boolean(activeSkillData?.fakeHit);
   const pureNonHitDotPoe2 =
     build.game === 'poe2' &&
     !effectiveCanHit &&
@@ -2886,13 +2899,16 @@ function computeGroupOffence(
     !isPoe2CrossbowNonGrenade &&
     (!hasHitTimeOverride || (build.game === 'poe1' && Boolean(activeSkillData?.requiresManaReservation))) &&
     (!selfCastCooldownDisablesAvg || (build.game === 'poe1' && Boolean(activeSkillData?.requiresManaReservation)));
-  const avgDamagePerHit = Math.round(avgHitWithCrit * (hitChance / 100) * 100) / 100;
+  // Upstream PoB 2 CalcOffence.lua:4819: fakeHit damage feeds ailments only; AverageHit and HitDPS are 0.
+  const effectiveAvgHit = isFakeHitPoe2 ? 0 : avgHitWithCrit;
+  const effectiveHitDps = isFakeHitPoe2 ? 0 : hitDps;
+  const avgDamagePerHit = Math.round(effectiveAvgHit * (hitChance / 100) * 100) / 100;
   const showAvgImpalePerHit =
     showAverage && impaleDps > 0 && speedExact > 0 ? impaleDps / (speedExact * whirlingStrikes) : 0;
   const totalDps = showAverage
     ? Math.round((avgDamagePerHit + showAvgImpalePerHit) * cullMult * reservationDpsMult * whirlingStrikes * 100) / 100
     : Math.round(
-        (hitDps +
+        (effectiveHitDps +
           impaleDps +
           mirageAndWispsHitDps +
           Math.min(
@@ -3099,7 +3115,7 @@ function computeGroupOffence(
         ...(poe2MetaResolution.energy.triggerInfoMessage ? { triggerInfoMessage: poe2MetaResolution.energy.triggerInfoMessage } : {}),
       } : {}),
       damageByType,
-      averageHit: Math.round(avgHitWithCrit * 100) / 100,
+      averageHit: Math.round(effectiveAvgHit * 100) / 100,
       speed: displaySpeed,
       critChance,
       preEffectiveCritChance: critHitResult.preEffectiveCritChance,
@@ -3118,7 +3134,7 @@ function computeGroupOffence(
           }
         : {}),
       effectiveCritMultiplier: Math.round(effectiveCritMultiplier * 100) / 100,
-      hitDps,
+      hitDps: effectiveHitDps,
       ...(impaleDps > 0 ? { impaleDps } : {}),
       igniteDps,
       bleedDps,

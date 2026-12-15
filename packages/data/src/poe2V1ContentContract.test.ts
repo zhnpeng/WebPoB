@@ -398,10 +398,20 @@ describe('Round 2 authoritative GGG 1.0.0.1 damage contracts', () => {
         ]),
       }));
     }
-    // The only other 1.0 ShieldSkill without base damage is non-damaging Arcane Parry.
-    for (const entry of payload.gems.filter(g => g.stypes?.includes('ShieldSkill'))) {
-      expect(typeof entry.sdata?.setOffHandPhysicalMin === 'number' ||
-        entry.cmods?.some(m => m.n === 'DealNoDamage' && m.v === true), entry.id).toBe(true);
+    // All ShieldSkill entries that deal direct off-hand shield hits carry native setOffHandPhysicalMin;
+    // buffs/warcries/parry/raise-shield skills (v0.26.0 expanded ShieldSkill tag) do not fabricate one.
+    const directShieldHitIds = [
+      'poe2_nightfallembracethefallplayer',
+      'poe2_resonatingshield',
+      'poe2_shieldcharge',
+      'poe2_shieldthrow',
+      'poe2_shieldwall',
+      'poe2_nightfallshieldthrow',
+    ];
+    for (const id of directShieldHitIds) {
+      const entry = byId.get(id)!;
+      expect(entry.stypes, id).toContain('ShieldSkill');
+      expect(typeof entry.sdata?.setOffHandPhysicalMin, id).toBe('number');
     }
   });
 });

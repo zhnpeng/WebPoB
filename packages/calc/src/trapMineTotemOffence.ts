@@ -730,15 +730,28 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     }
   }
   const baseSkillCooldown =
-    activeDef.cooldown ??
-    (typeof activeSkillData?.cooldown === 'number' && activeSkillData.cooldown > 0
-      ? activeSkillData.cooldown
+    (activeDef.cooldown ??
+      (typeof activeSkillData?.cooldown === 'number' && activeSkillData.cooldown > 0
+        ? activeSkillData.cooldown
+        : 0)) +
+    (build.game === 'poe2' && !activeSkillData?.showAverage
+      ? Math.max(0, skillDb.sum('BASE', 'CooldownRecovery', flags, kwFlags))
       : 0);
+  const temporalisCooldown =
+    build.game === 'poe2' && baseSkillCooldown > 0
+      ? skillDb.sum('BASE', 'CooldownRecoveryFromTemporalis', flags, kwFlags)
+      : 0;
   const rawEffCooldown =
     baseSkillCooldown +
     supportAddedCooldown +
+    temporalisCooldown +
     Math.max(0, skillDb.sum('BASE', 'CooldownTime', flags, kwFlags));
-  const effCooldown = rawEffCooldown > 0 ? rawEffCooldown : undefined;
+  const effCooldown =
+    temporalisCooldown !== 0 && baseSkillCooldown > 0
+      ? Math.max(0.1, rawEffCooldown)
+      : rawEffCooldown > 0
+        ? rawEffCooldown
+        : undefined;
   let isCooldownCapped = false;
   let effectiveCooldownSec: number | undefined;
   let cooldownRepeats: number | undefined;
@@ -746,18 +759,32 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
   if (effCooldown && effCooldown > 0 && !specialSkillDmg.bypassCooldown) {
     const cdr = Math.max(0, skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags));
     const cdRepeats = Math.max(1, 1 + skillDb.sum('BASE', 'RepeatCount', flags, kwFlags));
-    const rawCooldownTime = effCooldown / ((1 + cdr / 100) *
+    let rawCooldownTime = rawEffCooldown / ((1 + cdr / 100) *
       (build.game === 'poe1' ? skillDb.more('CooldownRecovery', flags, kwFlags) : 1));
+    if (build.game === 'poe2' && baseSkillCooldown > 0 && temporalisCooldown !== 0) {
+      rawCooldownTime = Math.max(0.1, rawCooldownTime);
+    }
     const cooldownTime = build.game === 'poe1' && Number(activeSkillData?.storedUses ?? 1) <= 1
       ? Math.ceil(rawCooldownTime / 0.033 - 1e-9) * 0.033 : rawCooldownTime;
     const cdRate = cdRepeats / cooldownTime;
-    if (cdRate < speedExact) {
+    const isPoe2InbuiltCritTrigger =
+      build.game === 'poe2' &&
+      activeDef.id === 'poe2_uniquebreachlightningbolt' &&
+      Boolean(activeSkillData?.triggerOnCrit) &&
+      temporalisCooldown !== 0;
+    if (isPoe2InbuiltCritTrigger) {
       isCooldownCapped = true;
       effectiveCooldownSec = cooldownTime;
       cooldownRepeats = cdRepeats;
       cooldownCapRate = cdRate;
+      speedExact = cdRate;
+    } else if (cdRate < speedExact) {
+      isCooldownCapped = true;
+      effectiveCooldownSec = cooldownTime;
+      cooldownRepeats = cdRepeats;
+      cooldownCapRate = cdRate;
+      speedExact = cdRate;
     }
-    speedExact = Math.min(speedExact, cdRate);
   }
   let triggerRate: number | undefined;
   let triggerKind: SpeedBreakdownMeta['triggerKind'];

@@ -426,11 +426,13 @@ export function canSupportActiveSkill(
     : extractActiveSkillTypes(active);
   // Legacy PoE 2 exports call the hitting component Damage; newer exports use Hit.
   // DoT alone is insufficient, but mixed hit/DoT skills still support hit modifiers.
-  if (active.game === 'poe2' && activeTypes.has('damage')) activeTypes.add('hit');
+  if (active.game === 'poe2' && (activeTypes.has('damage') || activeTypes.has('crossbowammoskill'))) activeTypes.add('hit');
   if (active.game === 'poe2' && activeTypes.has('hit')) activeTypes.add('damage');
   const minionTypes = opts.effectiveMinionSkillTypes
     ? toNormalizedSkillTypeSet(opts.effectiveMinionSkillTypes)
     : extractMinionSkillTypes(active);
+  if (active.game === 'poe2' && minionTypes.has('damage')) minionTypes.add('hit');
+  if (active.game === 'poe2' && minionTypes.has('hit')) minionTypes.add('damage');
 
   const hasRpnMetadata =
     support.requireSkillTypes !== undefined || support.excludeSkillTypes !== undefined;
