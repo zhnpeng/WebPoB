@@ -7,6 +7,7 @@ import {
   hasOfficialCraftModsLoaded,
   matchItemModLineToCraftFamily,
   queryCraftModFamilies,
+  resolveBaseItemName,
   type BaseItemStatsEntry,
   type CraftModFamily,
   type CraftModPoolId,
@@ -131,6 +132,73 @@ export function getCraftCategoryForSlot(slot: EquipmentSlotId): CraftCategory {
     return 'armour';
   }
   return 'accessory';
+}
+
+/** Resolve crafting metadata without replacing an imported item's display name or baked stats. */
+export function resolveWorkbenchBaseEntry(
+  item: Pick<Item, 'baseName' | 'weaponStats' | 'armourStats'>,
+  bases: readonly { name: string; entry: BaseItemStatsEntry }[],
+  slot: EquipmentSlotId,
+  game: GameId,
+): BaseItemStatsEntry {
+  const exact = bases.find(base => base.name === item.baseName)?.entry;
+  if (exact) return exact;
+  const stripped = game === 'poe2' ? item.baseName.replace(/^(Advanced|Expert)\s+/i, '') : item.baseName;
+  const canonical = resolveBaseItemName(stripped, game);
+  const resolved = bases.find(base => base.name === stripped || base.name === canonical)?.entry;
+  if (resolved) {
+    // A retired enhanced base can have different stats from its current namesake.
+    return {
+      ...resolved,
+      weapon: item.weaponStats ? undefined : resolved.weapon,
+      armour: item.armourStats ? undefined : resolved.armour,
+    };
+  }
+  return inferWorkbenchBaseEntry(item, slot, game);
+}
+
+function inferWorkbenchBaseEntry(
+  item: Pick<Item, 'baseName' | 'weaponStats' | 'armourStats'>,
+  slot: EquipmentSlotId,
+  game: GameId,
+): BaseItemStatsEntry {
+  // Specific names precede weaponType: older imports encode Quarterstaff as Staff,
+  // Spear as Sword, and Flail/Sceptre as Mace.
+  const namedClass = item.baseName.match(/\b(Crossbow|Quarterstaff|Warstaff|Bow|Wand|Staff|Sceptre|Spear|Talisman|Trap|Quiver|Focus|Buckler|Shield|Dagger|Claw|Flail|Sword|Axe|Mace)\b/i)?.[1]?.toLowerCase();
+  const kind = namedClass ?? item.weaponStats?.weaponType.toLowerCase();
+  if (kind === 'quiver') return { itemType: 'Quiver', craftTags: ['quiver'] };
+  if (kind === 'focus') return { itemType: 'Focus', craftTags: ['focus', 'armour', 'int_armour'] };
+  const armour = item.armourStats;
+  const defence = [armour?.armour ? 'str' : '', armour?.evasion ? 'dex' : '', armour?.energyShield ? 'int' : ''].filter(Boolean).join('_');
+  if (kind === 'shield' || kind === 'buckler' || armour) {
+    const itemType = kind === 'shield' || kind === 'buckler' || slot.startsWith('Weapon') ? 'Shield' : slot;
+    return {
+      itemType,
+      craftTags: ['armour', itemType.toLowerCase().replace(/ /g, '_'),
+        ...(kind === 'buckler' ? ['buckler', 'dex_shield'] : []),
+        ...(defence ? [`${defence}_armour`] : [])],
+    };
+  }
+  if (kind) {
+    const itemType = kind[0]!.toUpperCase() + kind.slice(1);
+    if (['wand', 'sceptre', 'staff'].includes(kind)) {
+      const tags = game === 'poe2'
+        ? [kind, kind === 'staff' ? 'twohand' : 'onehand']
+        : [kind, 'weapon', kind === 'staff' ? 'two_hand_weapon' : 'one_hand_weapon'];
+      return { itemType, craftTags: tags };
+    }
+    const ranged = ['bow', 'crossbow', 'trap'].includes(kind);
+    const twoHanded = ranged || ['quarterstaff', 'warstaff', 'talisman'].includes(kind) ||
+      item.weaponStats?.twoHanded || /\b(two[ -]hand|great)\b/i.test(item.baseName);
+    const handed = twoHanded ? 'two_hand' : 'one_hand';
+    const tags = [kind === 'quarterstaff' ? 'warstaff' : kind, `${handed}_weapon`, twoHanded ? 'twohand' : 'onehand', 'weapon'];
+    if (ranged) tags.push('ranged');
+    if (['sword', 'axe', 'mace'].includes(kind)) tags.push(`${handed}_${kind}`);
+    return { itemType: ['sword', 'axe', 'mace'].includes(kind) ? `${twoHanded ? 'Two' : 'One'} Hand ${itemType}` : itemType, craftTags: tags };
+  }
+  // Unknown classes must never activate the union of all weapon-class weights.
+  const tag = slot.startsWith('Weapon') ? 'weapon' : slot.replace(/ [123]$/, '').toLowerCase().replace(/ /g, '_');
+  return { itemType: slot, craftTags: [tag] };
 }
 
 export function isCatalystSlot(slot: EquipmentSlotId | string): boolean {
@@ -643,7 +711,16 @@ export function getDefaultSlotsForBase(
       suffixes: pick('suffix', DEFAULT_SUFFIX_GROUPS, isWeapon ? 1 : 2, limits.suffixes),
     };
   }
-  const defaults = getDefaultAffixesForCategory(getCraftCategoryForSlot(slot));
+  const allowed = new Set(['prefix', 'suffix'].flatMap(kind =>
+    getFallbackFamiliesForSlot(slot, kind as AffixKind, baseEntry, undefined, game).map(family => family.id)));
+  const defaults = getDefaultAffixesForCategory(getCraftCategoryForSlot(slot))
+    .filter(affix => allowed.has(affix.defId));
+  for (const kind of ['prefix', 'suffix'] as const) {
+    if (!defaults.some(affix => affix.kind === kind)) {
+      const family = getFallbackFamiliesForSlot(slot, kind, baseEntry, undefined, game)[0];
+      if (family) defaults.push(createActiveAffixFromFamily(family, 0, 50));
+    }
+  }
   return {
     prefixes: setSlotAffix(
       defaults.filter((affix) => affix.kind === 'prefix').slice(0, limits.prefixes),
@@ -664,9 +741,32 @@ export function getDefaultSlotsForBase(
 export function getFallbackFamiliesForSlot(
   slot: EquipmentSlotId,
   kind: AffixKind,
+  baseEntry?: BaseItemStatsEntry,
+  baseName?: string,
+  game: GameId = 'poe2',
 ): CraftModFamily[] {
+  const entry = baseEntry?.craftTags?.length || baseEntry?.itemType
+    ? baseEntry
+    : baseName || baseEntry ? inferWorkbenchBaseEntry({
+        baseName: baseName ?? '', weaponStats: baseEntry?.weapon, armourStats: baseEntry?.armour,
+      }, slot, game) : undefined;
+  const subtype = entry ? getBaseSubtypeKey(entry, slot) : undefined;
+  const offhand = subtype === 'focus' || subtype === 'shield' || subtype === 'buckler';
+  const quiver = subtype === 'quiver';
+  const caster = subtype === 'wand' || subtype === 'staff' || subtype === 'sceptre' || subtype === 'focus';
+  const martial = !!subtype && ['bow', 'crossbow', 'trap', 'spear', 'talisman', 'flail', 'quarterstaff', 'warstaff',
+    'one_hand_sword', 'two_hand_sword', 'one_hand_axe', 'two_hand_axe', 'one_hand_mace', 'two_hand_mace', 'dagger', 'claw', 'quiver'].includes(subtype);
+  const category = offhand ? 'armour' : quiver ? 'accessory' : getCraftCategoryForSlot(slot);
+  const unknownWeapon = entry && slot.startsWith('Weapon') && subtype === 'other';
   return WORKBENCH_AFFIX_POOL.filter(
-    (def) => def.category === getCraftCategoryForSlot(slot) && def.kind === kind,
+    (def) => def.kind === kind &&
+      (def.category === category || (subtype === 'focus' && def.category === 'weapon' && def.tags.includes('caster'))) &&
+      !(martial && def.tags.includes('caster')) &&
+      !(caster && def.tags.includes('attack')) &&
+      !(unknownWeapon && (def.tags.includes('caster') || def.tags.includes('attack'))) &&
+      !(['bow', 'crossbow', 'trap', 'quiver'].includes(subtype ?? '') && /Melee/i.test(def.template)) &&
+      // Movement speed belongs on boots; don't offer it on defensive offhands.
+      !(offhand && def.id === 'ap_ms'),
   ).map((def) => ({
     id: def.id,
     kind: def.kind,
@@ -1126,6 +1226,18 @@ export interface LoadedWorkbenchState {
   sourceCorrupted?: boolean;
   selectedImplicitVariant?: number;
   implicitSkillLevel?: number;
+  importedWeaponStats?: Item['weaponStats'];
+  importedArmourStats?: Item['armourStats'];
+  importedLocalStatsPrecomputed?: boolean;
+}
+
+/** User-adjusted synthetic defaults can still be replaced when official data arrives. */
+export function shouldHydrateWorkbenchDefaults(state: LoadedWorkbenchState, pristine: boolean): boolean {
+  if (pristine) return true;
+  if (state.sourceItemName || state.preservedCustomExplicits.length || state.corruptedImplicit) return false;
+  const affixes = [...state.prefixes, ...state.suffixes].filter(affix => affix !== null);
+  return affixes.length > 0 && affixes.every(affix =>
+    WORKBENCH_AFFIX_POOL.some(def => def.id === affix.defId));
 }
 
 export interface LoadEquippedRequest {
@@ -1243,10 +1355,10 @@ function recoverExplicitLinesWithProvenance(item: Item): string[] {
   });
 }
 
-function matchFallbackLine(line: string, slot: EquipmentSlotId) {
+function matchFallbackLine(line: string, slot: EquipmentSlotId, game: GameId, baseEntry?: BaseItemStatsEntry, baseName?: string) {
   const body = stripModAnnotations(line);
   for (const kind of ['prefix', 'suffix'] as const) {
-    for (const family of getFallbackFamiliesForSlot(slot, kind)) {
+    for (const family of getFallbackFamiliesForSlot(slot, kind, baseEntry, baseName, game)) {
       const tier = family.tiers[0]!;
       // Enumerate the integer roll positions rather than accepting text-only matches with out-of-range values.
       for (let roll = 0; roll <= 100; roll++) {
@@ -1400,6 +1512,10 @@ export function loadEquippedItemIntoWorkbench(
     preservedRunes: item.runes ? [...item.runes] : undefined,
     sourceItemName: item.name,
     sourceCorrupted: item.corrupted,
+    ...(item.weaponStats && !baseEntry?.weapon ? { importedWeaponStats: { ...item.weaponStats } } : {}),
+    ...(item.armourStats && !baseEntry?.armour ? { importedArmourStats: { ...item.armourStats } } : {}),
+    ...((item.weaponStats && !baseEntry?.weapon) || (item.armourStats && !baseEntry?.armour)
+      ? { importedLocalStatsPrecomputed: item.localStatsPrecomputed } : {}),
   };
   const consumedImplicits = new Set<number>();
   for (const [lineIndex, line] of item.implicits.entries()) {
@@ -1481,7 +1597,7 @@ export function loadEquippedItemIntoWorkbench(
   for (const kind of ['prefix', 'suffix'] as const) {
     const families = official
       ? queryCraftModFamilies({ game, slot, baseEntry, kind })
-      : getFallbackFamiliesForSlot(slot, kind);
+      : getFallbackFamiliesForSlot(slot, kind, baseEntry, item.baseName, game);
     for (const family of families) {
       const scale = catalystScale(family);
       for (const tier of family.tiers) {
@@ -1527,7 +1643,7 @@ export function loadEquippedItemIntoWorkbench(
       continue;
     }
     const match = matchItemModLineToCraftFamily(line, { game, slot, baseEntry }) ??
-      (!official ? matchFallbackLine(line, slot) : null);
+      (!official ? matchFallbackLine(line, slot, game, baseEntry, item.baseName) : null);
     const normalizedMatchedTemplate = match ? unwrapWrappedTemplate(match.tier.template) : '';
     if (match && canPlace(match.family) && catalystScale(match.family) === 1 &&
       !normalizedMatchedTemplate.includes('\n') &&
@@ -1557,6 +1673,9 @@ export function buildCraftedRareItem(opts: {
   corrupted?: boolean;
   selectedImplicitVariant?: number;
   implicitSkillLevel?: number;
+  importedWeaponStats?: Item['weaponStats'];
+  importedArmourStats?: Item['armourStats'];
+  importedLocalStatsPrecomputed?: boolean;
 }): Item {
   const canUseCatalyst = isCatalystSlot(opts.slot);
   const activeCatalyst = canUseCatalyst && opts.catalyst ? opts.catalyst : '';
@@ -1626,13 +1745,17 @@ export function buildCraftedRareItem(opts: {
     rarity: isCoin ? 'MAGIC' : 'RARE',
     slotType: opts.slot,
     quality: Math.max(0, Math.min(30, Math.round(opts.quality))),
-    weaponStats: opts.baseEntry?.weapon,
-    armourStats: opts.baseEntry?.armour,
+    weaponStats: opts.baseEntry?.weapon ?? opts.importedWeaponStats,
+    armourStats: opts.baseEntry?.armour ?? opts.importedArmourStats,
     implicits,
     explicits,
     ...(opts.corruptedImplicit || opts.corrupted ? { corrupted: true } : {}),
     ...(opts.sockets !== undefined ? { sockets: opts.sockets } : {}),
     ...(opts.runes !== undefined ? { runes: [...opts.runes] } : {}),
-    localStatsPrecomputed: false,
+    // Imported headers may already include quality and local affixes. Preserve even
+    // the legacy undefined flag; forcing false would apply those bonuses again.
+    localStatsPrecomputed: (!opts.baseEntry?.weapon && opts.importedWeaponStats) ||
+      (!opts.baseEntry?.armour && opts.importedArmourStats)
+      ? opts.importedLocalStatsPrecomputed : false,
   };
 }
