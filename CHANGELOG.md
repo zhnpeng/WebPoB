@@ -1,3 +1,7 @@
+## v0.9.26 - 2026-12-15
+
+- Fix PoE 2 1.0 Bow/Crossbow melee skill suffix leak (#34), sync 1.0 crafting affix catalog, and harden Rare Workbench class-specific affix pools
+
 ## v0.9.25 - 2026-12-15
 
 - Refined PoE 2 1.0 calculation parity, build-code export details, and changelog hygiene.
