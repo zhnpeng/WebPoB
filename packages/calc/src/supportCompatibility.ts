@@ -9,6 +9,60 @@ export type SkillTypeSetInput =
   | readonly string[]
   | Record<string, boolean | undefined>;
 
+export interface SupportFamilyInfo {
+  familyKey: string;
+  tier: number;
+  isAwakened: boolean;
+}
+
+const POE2_ROMAN_TIER: Record<string, number> = {
+  i: 1,
+  ii: 2,
+  iii: 3,
+  iv: 4,
+  v: 5,
+};
+
+/**
+ * Parses a support gem's canonical mutual-exclusion family key and tier/Awakened precedence.
+ * - PoE 2: strips trailing Roman tier (`I`–`V`) so tiered variants (e.g. `Rapid Attacks I` vs `II`,
+ *   or untiered `Open Wound` vs `Open Wound II`) share one family key with higher Roman tier winning.
+ * - PoE 1: strips `Awakened ` prefix and ` Support` suffix so Awakened supersedes its base support.
+ */
+export function parseSupportFamily(
+  gem: Pick<SkillGemDef, 'game' | 'name'>,
+): SupportFamilyInfo {
+  const base = gem.name.en.trim().toLowerCase().replace(/\s+support$/i, '');
+  if (gem.game === 'poe2') {
+    const match = base.match(/^(.*)\s+(i|ii|iii|iv|v)$/i);
+    if (match) {
+      return {
+        familyKey: match[1]!.trim(),
+        tier: POE2_ROMAN_TIER[match[2]!.toLowerCase()] ?? 1,
+        isAwakened: false,
+      };
+    }
+    return { familyKey: base, tier: 1, isAwakened: false };
+  }
+  const isAwakened = base.startsWith('awakened ');
+  return {
+    familyKey: isAwakened ? base.slice(9).trim() : base,
+    tier: 1,
+    isAwakened,
+  };
+}
+
+/** Returns true for PoE 2 Lineage Support gems, which are limited to 1 copy per character. */
+export function isPoe2LineageSupport(
+  gem: Pick<SkillGemDef, 'game' | 'category' | 'tags'>,
+): boolean {
+  return (
+    gem.game === 'poe2' &&
+    gem.category === 'support' &&
+    gem.tags.some((t) => t.toLowerCase() === 'lineage')
+  );
+}
+
 /** Canonical case/separator-insensitive key for PoB `SkillType` & gem tag tokens. */
 export function normalizeSkillTypeToken(token: string): string {
   return token.trim().toLowerCase().replace(/[\s_-]+/g, '');

@@ -12,6 +12,8 @@ import {
   createActorModBuses,
   doesTypeExpressionMatch,
   injectCompiledGemMods,
+  isPoe2LineageSupport,
+  parseSupportFamily,
   resolveActiveMinionCount,
   resolveCompatibleSupports,
   routeModToActorBuses,
@@ -20,6 +22,7 @@ import {
   type MinionBaseProfile,
   type SkillGemDef,
 } from './skillActorRuntime.js';
+import { selectBestSupportChoices } from './itemPseudoLinks.js';
 
 function mkGem(partial: Partial<SkillGemDef> & Pick<SkillGemDef, 'id' | 'category'>): SkillGemDef {
   return {
@@ -238,6 +241,59 @@ describe('skillActorRuntime — 1. RPN SkillType Matcher & Two-Pass Support Reso
     ]);
     expect(resDisabled.compatible.map((e) => e.gem.id)).toEqual(['sup_spell_echo']);
     expect(resDisabled.rejected.map((r) => r.entry.gem.id)).toEqual(['sup_multiple_totems']);
+  });
+
+  it('deduplicates PoE 2 same-family tiered supports (higher tier wins) and detects Lineage supports', () => {
+    const rapid1 = mkGem({
+      id: 'poe2_rapid_1',
+      game: 'poe2',
+      category: 'support',
+      name: { en: 'Rapid Attacks I', zh: '快速攻击 I' },
+      tags: ['support', 'attack'],
+    }) as any;
+    const rapid2 = mkGem({
+      id: 'poe2_rapid_2',
+      game: 'poe2',
+      category: 'support',
+      name: { en: 'Rapid Attacks II', zh: '快速攻击 II' },
+      tags: ['support', 'attack'],
+    }) as any;
+    const openWoundBase = mkGem({
+      id: 'poe2_openwound',
+      game: 'poe2',
+      category: 'support',
+      name: { en: 'Open Wound', zh: '撕裂伤口' },
+      tags: ['support'],
+    }) as any;
+    const openWound2 = mkGem({
+      id: 'poe2_openwound_2',
+      game: 'poe2',
+      category: 'support',
+      name: { en: 'Open Wound II', zh: '撕裂伤口 II' },
+      tags: ['support'],
+    }) as any;
+    const lineageSup = mkGem({
+      id: 'poe2_atalui',
+      game: 'poe2',
+      category: 'support',
+      name: { en: "Atalui's Bloodletting", zh: '阿图鲁伊的放血术' },
+      tags: ['lineage', 'physical', 'support'],
+    });
+
+    expect(parseSupportFamily(rapid1)).toEqual({ familyKey: 'rapid attacks', tier: 1, isAwakened: false });
+    expect(parseSupportFamily(rapid2)).toEqual({ familyKey: 'rapid attacks', tier: 2, isAwakened: false });
+    expect(parseSupportFamily(openWoundBase)).toEqual({ familyKey: 'open wound', tier: 1, isAwakened: false });
+    expect(parseSupportFamily(openWound2)).toEqual({ familyKey: 'open wound', tier: 2, isAwakened: false });
+    expect(isPoe2LineageSupport(lineageSup)).toBe(true);
+    expect(isPoe2LineageSupport(rapid1)).toBe(false);
+
+    const winners = selectBestSupportChoices([
+      { def: rapid1, lower: 'rapid attacks i', effSupLevel: 1, effSupQuality: 20 },
+      { def: rapid2, lower: 'rapid attacks ii', effSupLevel: 1, effSupQuality: 0 },
+      { def: openWound2, lower: 'open wound ii', effSupLevel: 1, effSupQuality: 0 },
+      { def: openWoundBase, lower: 'open wound', effSupLevel: 1, effSupQuality: 20 },
+    ]);
+    expect(winners.map((w) => w.def.id)).toEqual(['poe2_rapid_2', 'poe2_openwound_2']);
   });
 });
 

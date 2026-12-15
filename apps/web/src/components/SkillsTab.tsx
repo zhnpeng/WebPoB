@@ -60,6 +60,12 @@ import {
   searchSpectreCompanionCatalog,
   type SpectreSelectorKind,
 } from '../utils/skillsDpsAndSpectre';
+import {
+  analyzeSkillGroupSupportStatus,
+  formatSupportStatusBadge,
+  formatSupportStatusTooltip,
+  type SkillGroupSupportAnalysis,
+} from '../utils/skillSupportCompatibility';
 import { Poe1SpectreBuffsPanel } from './Poe1SpectreBuffsPanel';
 import { GemIcon } from './GemIcon';
 import { GemEngravingPanel } from './GemEngravingPanel';
@@ -439,6 +445,7 @@ interface GemSearchPickerProps {
   globalQuery: string;
   hasActiveGem: boolean;
   socketedSupports: Array<{ instance: GemInstance; def: GemDefinition }>;
+  supportAnalysis?: SkillGroupSupportAnalysis;
   onAddOrReplaceGem: (gem: GemDefinition, replaceInstanceId?: string) => void;
 }
 
@@ -450,6 +457,7 @@ export function GemSearchPicker({
   globalQuery,
   hasActiveGem,
   socketedSupports,
+  supportAnalysis,
   onAddOrReplaceGem,
 }: GemSearchPickerProps) {
   const [open, setOpen] = useState(false);
@@ -464,6 +472,7 @@ export function GemSearchPicker({
     }
   }, [hasActiveGem]);
   const [classFilter, setClassFilter] = useState<GemClassFilterId>('all');
+  const [onlyCompatible, setOnlyCompatible] = useState(true);
   const [sortByDps, setSortByDps] = useState(false);
   const [replaceInstanceId, setReplaceInstanceId] = useState('');
   const [rankedForPicker, setRankedForPicker] = useState<RankedSupportRecommendation[]>([]);
@@ -486,6 +495,14 @@ export function GemSearchPicker({
   const validReplaceId = socketedSupports.some((s) => s.instance.instanceId === replaceInstanceId)
     ? replaceInstanceId
     : '';
+
+  const fallbackAnalysis = useMemo(() => {
+    if (supportAnalysis) return supportAnalysis;
+    const targetGroup = build.skills.find((g) => g.id === groupId);
+    return analyzeSkillGroupSupportStatus(build, targetGroup, gemsCatalog, locale);
+  }, [supportAnalysis, build, groupId, gemsCatalog, locale]);
+  const canFilterCompatible = fallbackAnalysis.hasActiveSkills && category !== 'active';
+  const effectiveOnlyCompatible = canFilterCompatible && onlyCompatible;
 
   useEffect(() => {
     if (!open || !sortByDps || !hasActiveGem) {
@@ -522,20 +539,55 @@ export function GemSearchPicker({
         classFilter: effectiveClassFilter,
         game: build.game,
         locale,
-        limit: sortByDps ? 1000 : 80,
+        limit: sortByDps || (hasActiveGem && category !== 'active') ? 1000 : 80,
         preferActive: !hasActiveGem && !sortByDps,
       }),
     [gemsCatalog, treeRevision, effectiveQuery, category, effectiveClassFilter, build.game, locale, hasActiveGem, sortByDps],
   );
 
+  const compatView = useMemo(() => {
+    const merged = mergeAndSortGemsByDps(result.items, rankedForPicker, sortByDps)
+      .filter((item) => isPublicGem(item.gem))
+      .map((item) => ({
+        ...item,
+        compatStatus:
+          item.gem.category === 'support' && fallbackAnalysis.hasActiveSkills
+            ? fallbackAnalysis.evaluateCandidate(item.gem, validReplaceId || undefined)
+            : null,
+      }));
+    let hidden = 0;
+    const filtered = effectiveOnlyCompatible
+      ? merged.filter((item) => {
+          if (item.compatStatus && !item.compatStatus.typeCompatible) {
+            hidden++;
+            return false;
+          }
+          return true;
+        })
+      : merged;
+    if (!sortByDps && fallbackAnalysis.hasActiveSkills) {
+      const rankOf = (status: (typeof filtered)[number]['compatStatus']): number => {
+        if (!status || status.ok) return 0;
+        return status.typeCompatible ? 1 : 2;
+      };
+      filtered.sort((a, b) => rankOf(a.compatStatus) - rankOf(b.compatStatus));
+    }
+    return {
+      items: filtered,
+      totalVisibleMatched: effectiveOnlyCompatible ? filtered.length : result.totalMatched,
+      hiddenIncompatibleCount: hidden,
+    };
+  }, [result.items, result.totalMatched, rankedForPicker, sortByDps, treeRevision, locale, fallbackAnalysis, validReplaceId, effectiveOnlyCompatible]);
+
   const displayItems = useMemo(
-    () => mergeAndSortGemsByDps(result.items, rankedForPicker, sortByDps).filter(item => isPublicGem(item.gem)).slice(0, 80),
-    [result.items, rankedForPicker, sortByDps, treeRevision, locale],
+    () => compatView.items.slice(0, 80),
+    [compatView, treeRevision, locale],
   );
+  const { totalVisibleMatched, hiddenIncompatibleCount } = compatView;
 
   useEffect(() => {
     setHighlightIdx(0);
-  }, [effectiveQuery, category, effectiveClassFilter, open, sortByDps, validReplaceId]);
+  }, [effectiveQuery, category, effectiveClassFilter, open, sortByDps, validReplaceId, effectiveOnlyCompatible]);
 
   useEffect(() => {
     if (!open) return;
@@ -714,50 +766,75 @@ export function GemSearchPicker({
                 ))}
               </div>
 
-              <button
-                type="button"
-                data-testid="gem-picker-sort-dps-toggle"
-                aria-pressed={sortByDps}
-                disabled={!hasActiveGem}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  const next = !sortByDps;
-                  setSortByDps(next);
-                  if (next && category === 'active') {
-                    setCategory('support');
-                  }
-                }}
-                title={
-                  hasActiveGem
-                    ? uiText(
-                        locale,
-                        '在后台线程按实时模拟 DPS 增益排序兼容辅助宝石',
-                        'Sort compatible support gems by live simulated DPS delta in Web Worker',
-                        '在背景執行緒按即時模擬 DPS 增益排序相容輔助寶石',
-                      )
-                    : uiText(
-                        locale,
-                        '请先为此技能组添加主动技能',
-                        'Add an active skill gem to this group first',
-                        '請先為此技能組新增主動技能',
-                      )
-                }
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold border transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                  sortByDps
-                    ? 'bg-emerald-500/25 border-emerald-400/60 text-emerald-200'
-                    : 'bg-[#161c2b] hover:bg-[#1e263a] border-emerald-500/30 text-emerald-300'
-                }`}
-              >
-                {rankingLoading ? (
-                  <Loader2
-                    data-testid="gem-picker-dps-loading"
-                    className="w-3 h-3 animate-spin text-emerald-300"
-                  />
-                ) : (
-                  <ArrowUpDown className="w-3 h-3" />
+              <div className="flex flex-wrap items-center gap-1">
+                {canFilterCompatible && (
+                  <button
+                    type="button"
+                    data-testid="gem-picker-compat-toggle"
+                    aria-pressed={onlyCompatible}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setOnlyCompatible((v) => !v)}
+                    title={uiText(
+                      locale,
+                      '仅显示可辅助当前技能组主动技能的辅助宝石',
+                      'Show only support gems compatible with active skill(s) in this group',
+                      '僅顯示可輔助目前技能組主動技能的輔助寶石',
+                    )}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium border transition cursor-pointer ${
+                      onlyCompatible
+                        ? 'bg-sky-500/20 border-sky-400/55 text-sky-200'
+                        : 'bg-[#161c2b] hover:bg-[#1e263a] border-[#28324e] text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    <span>{uiText(locale, '仅兼容', 'Compatible', '僅相容')}</span>
+                  </button>
                 )}
-                <span>{uiText(locale, '按 DPS 排序', 'Sort by DPS', '按 DPS 排序')}</span>
-              </button>
+
+                <button
+                  type="button"
+                  data-testid="gem-picker-sort-dps-toggle"
+                  aria-pressed={sortByDps}
+                  disabled={!hasActiveGem}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    const next = !sortByDps;
+                    setSortByDps(next);
+                    if (next && category === 'active') {
+                      setCategory('support');
+                    }
+                  }}
+                  title={
+                    hasActiveGem
+                      ? uiText(
+                          locale,
+                          '在后台线程按实时模拟 DPS 增益排序兼容辅助宝石',
+                          'Sort compatible support gems by live simulated DPS delta in Web Worker',
+                          '在背景執行緒按即時模擬 DPS 增益排序相容輔助寶石',
+                        )
+                      : uiText(
+                          locale,
+                          '请先为此技能组添加主动技能',
+                          'Add an active skill gem to this group first',
+                          '請先為此技能組新增主動技能',
+                        )
+                  }
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold border transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                    sortByDps
+                      ? 'bg-emerald-500/25 border-emerald-400/60 text-emerald-200'
+                      : 'bg-[#161c2b] hover:bg-[#1e263a] border-emerald-500/30 text-emerald-300'
+                  }`}
+                >
+                  {rankingLoading ? (
+                    <Loader2
+                      data-testid="gem-picker-dps-loading"
+                      className="w-3 h-3 animate-spin text-emerald-300"
+                    />
+                  ) : (
+                    <ArrowUpDown className="w-3 h-3" />
+                  )}
+                  <span>{uiText(locale, '按 DPS 排序', 'Sort by DPS', '按 DPS 排序')}</span>
+                </button>
+              </div>
             </div>
 
             {sortByDps && hasActiveGem && socketedSupports.length > 0 && (
@@ -809,6 +886,22 @@ export function GemSearchPicker({
                     '未找到匹配的技能寶石，可嘗試技能名稱、職業流派或標籤關鍵字',
                   )}
                 </div>
+                {hiddenIncompatibleCount > 0 && (
+                  <button
+                    type="button"
+                    data-testid="gem-picker-show-incompatible-btn"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setOnlyCompatible(false)}
+                    className="block max-w-full mx-auto text-rose-300 hover:underline text-[11px] cursor-pointer"
+                  >
+                    {uiText(
+                      locale,
+                      `显示全部（含 ${hiddenIncompatibleCount} 颗不兼容辅助）`,
+                      `Show all (including ${hiddenIncompatibleCount} incompatible)`,
+                      `顯示全部（含 ${hiddenIncompatibleCount} 顆不相容輔助）`,
+                    )}
+                  </button>
+                )}
                 {effectiveClassFilter !== 'all' && result.totalAcrossClasses > 0 && (
                   <button
                     type="button"
@@ -842,7 +935,7 @@ export function GemSearchPicker({
                 )}
               </div>
             ) : (
-              displayItems.map(({ gem, recommendation }, idx) => {
+              displayItems.map(({ gem, recommendation, compatStatus }, idx) => {
                 const isHighlighted = idx === highlightIdx;
                 const primaryName = localizeText(gem.name, locale);
                 const archetypeBadge = resolveGemArchetypeBadge(gem, locale);
@@ -850,17 +943,26 @@ export function GemSearchPicker({
                 const isReplacing = Boolean(
                   gem.category === 'support' && sortByDps && validReplaceId,
                 );
+                const compatBadge = compatStatus
+                  ? formatSupportStatusBadge(compatStatus, locale, 'picker')
+                  : null;
+                const compatTip = compatStatus
+                  ? formatSupportStatusTooltip(compatStatus, locale)
+                  : null;
+                const isIncompatibleOption = Boolean(compatStatus && !compatStatus.typeCompatible);
                 return (
                   <button
                     key={gem.id}
                     type="button"
                     data-testid="gem-picker-option"
+                    data-support-status={compatStatus?.kind}
+                    title={compatTip ?? undefined}
                     onMouseDown={(e) => e.preventDefault()}
                     onMouseEnter={() => setHighlightIdx(idx)}
                     onClick={() => handlePick(gem)}
                     className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs transition cursor-pointer min-w-0 ${
                       isHighlighted ? 'bg-[#1a2238] text-amber-100' : 'hover:bg-[#141a2b] text-zinc-200'
-                    }`}
+                    } ${isIncompatibleOption ? 'opacity-65' : ''}`}
                   >
                     <div className="flex items-center gap-2 min-w-0 flex-1">
                       <GemIcon game={gem.game} gemId={gem.id} color={gem.color} name={primaryName} decorative size={24} />
@@ -872,7 +974,22 @@ export function GemSearchPicker({
                         {gemRoleBadgeText(gem, locale)}
                       </span>
                       <div className="min-w-0 flex-1">
-                        <div className="font-medium truncate">{primaryName}</div>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-medium truncate">{primaryName}</span>
+                          {compatBadge && (
+                            <span
+                              data-testid="gem-picker-compat-badge"
+                              data-support-status={compatStatus?.kind}
+                              className={`px-1.5 py-0 rounded border text-[9px] font-semibold shrink-0 ${
+                                isIncompatibleOption
+                                  ? 'border-rose-500/45 bg-rose-500/15 text-rose-300'
+                                  : 'border-amber-500/45 bg-amber-500/15 text-amber-200'
+                              }`}
+                            >
+                              {compatBadge}
+                            </span>
+                          )}
+                        </div>
                         <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full text-[10px] text-zinc-500">
                           {archetypeBadge && (
                             <span data-testid="gem-picker-archetype-badge" className="px-1.5 py-0.5 rounded bg-[#151b2c] border border-[#28324e] text-[9px] font-mono text-sky-200/90 shrink-0 max-w-full truncate">
@@ -924,13 +1041,13 @@ export function GemSearchPicker({
             )}
           </div>
 
-          {result.totalMatched > displayItems.length && (
+          {totalVisibleMatched > displayItems.length && (
             <div className="px-2.5 py-1 border-t border-[#1f2638] bg-[#0e121f] text-[10px] text-zinc-400 text-center">
               {uiText(
                 locale,
-                `已显示前 ${displayItems.length} / ${result.totalMatched} 颗，继续输入关键词快速定位`,
-                `Showing top ${displayItems.length} of ${result.totalMatched} gems — type to narrow down`,
-                `已顯示前 ${displayItems.length} / ${result.totalMatched} 顆，繼續輸入關鍵字快速定位`,
+                `已显示前 ${displayItems.length} / ${totalVisibleMatched} 颗，继续输入关键词快速定位`,
+                `Showing top ${displayItems.length} of ${totalVisibleMatched} gems — type to narrow down`,
+                `已顯示前 ${displayItems.length} / ${totalVisibleMatched} 顆，繼續輸入關鍵字快速定位`,
               )}
             </div>
           )}
@@ -1481,6 +1598,7 @@ export function SkillsTab() {
             const def = gemsCatalog.find((g) => g.id === gi.gemId);
             return def?.category === 'active';
           });
+          const supportAnalysis = analyzeSkillGroupSupportStatus(build, group, gemsCatalog, locale);
           const isOptimizerOpen = optimizerGroupId === group.id;
           const pseudoLinks = resolveSkillGroupPseudoLinks(
             build,
@@ -1788,15 +1906,36 @@ export function SkillsTab() {
                   const spectreKind = getSpectreSelectorKind(def);
                   const isBeingReplaced =
                     isOptimizerOpen && activeOptimizerReplaceId === gemInst.instanceId;
+                  const supportStatus =
+                    def.category === 'support'
+                      ? supportAnalysis.socketedStatusByInstanceId.get(gemInst.instanceId)
+                      : undefined;
+                  const supportStatusBadge = supportStatus
+                    ? formatSupportStatusBadge(supportStatus, locale, 'socketed')
+                    : null;
+                  const supportStatusTooltip = supportStatus
+                    ? formatSupportStatusTooltip(supportStatus, locale)
+                    : null;
+                  const isSupportIncompatible = Boolean(
+                    supportStatus && !supportStatus.typeCompatible,
+                  );
+                  const isSupportConflict = Boolean(
+                    supportStatus && supportStatus.typeCompatible && !supportStatus.ok,
+                  );
 
                   return (
                     <div
                       key={gemInst.instanceId}
                       data-testid="socketed-gem-row"
+                      data-support-status={supportStatus?.kind}
                       className={`rounded bg-[#0c0e15] border px-2.5 py-2 text-xs min-w-0 ${
                         isBeingReplaced
                           ? 'border-cyan-400/60 ring-1 ring-cyan-400/30'
-                          : 'border-[#212738]'
+                          : isSupportIncompatible
+                            ? 'border-rose-500/40 opacity-75'
+                            : isSupportConflict
+                              ? 'border-amber-500/40 opacity-85'
+                              : 'border-[#212738]'
                       }`}
                     >
                       <div className="flex flex-wrap min-w-0 items-center justify-between gap-2">
@@ -1818,8 +1957,8 @@ export function SkillsTab() {
                             {gemRoleBadgeText(def, locale)}
                           </span>
                           <div className="min-w-0 max-w-full flex-1">
-                            <div className="font-semibold text-zinc-100 truncate">
-                              {localizeText(def.name, locale)}
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0 font-semibold text-zinc-100">
+                              <span className="truncate min-w-0">{localizeText(def.name, locale)}</span>
                               {(() => {
                                 const spiritRow = spiritRows.find(
                                   (row) =>
@@ -1830,7 +1969,7 @@ export function SkillsTab() {
                                 if (spiritRow) {
                                   return (
                                     <span
-                                      className="ml-2 text-[10px] text-amber-300 font-mono"
+                                      className="text-[10px] text-amber-300 font-mono shrink-0"
                                       title={spiritSkillStatus(spiritRow, locale)}
                                     >
                                       {spiritSkillStatus(spiritRow, locale)}
@@ -1840,15 +1979,29 @@ export function SkillsTab() {
                                 const shownSpirit =
                                   gemInst.spiritReservationOverride ?? def.spiritReservation;
                                 return shownSpirit && shownSpirit > 0 ? (
-                                  <span className="ml-2 text-[10px] text-amber-300 font-mono">
+                                  <span className="text-[10px] text-amber-300 font-mono shrink-0">
                                     {def.category === 'support' ? `+${shownSpirit}` : shownSpirit}{' '}
                                     {uiText(locale, '精魂', 'Spirit', '精魂')}
                                   </span>
                                 ) : null;
                               })()}
                               {def.manaReservationPct && (
-                                <span className="ml-2 text-[10px] text-blue-300 font-mono">
+                                <span className="text-[10px] text-blue-300 font-mono shrink-0">
                                   {def.manaReservationPct}% {uiText(locale, '魔力', 'Mana', '魔力')}
+                                </span>
+                              )}
+                              {supportStatusBadge && (
+                                <span
+                                  data-testid="socketed-support-status-badge"
+                                  data-support-status={supportStatus?.kind}
+                                  title={supportStatusTooltip ?? undefined}
+                                  className={`inline-flex items-center rounded border px-1.5 py-0 text-[10px] font-semibold shrink-0 max-w-full ${
+                                    isSupportIncompatible
+                                      ? 'border-rose-500/45 bg-rose-500/15 text-rose-300'
+                                      : 'border-amber-500/45 bg-amber-500/15 text-amber-200'
+                                  }`}
+                                >
+                                  {supportStatusBadge}
                                 </span>
                               )}
                             </div>
@@ -2278,6 +2431,7 @@ export function SkillsTab() {
                     globalQuery={gemSearch}
                     hasActiveGem={hasActiveGemInGroup}
                     socketedSupports={socketedSupports}
+                    supportAnalysis={supportAnalysis}
                     onAddOrReplaceGem={(gem, replaceId) =>
                       transformBuild((cur) =>
                         applySupportGemAddOrReplace(cur, group.id, gem, replaceId),
