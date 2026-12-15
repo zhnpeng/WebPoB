@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.26",
+    "date": "2026-12-15",
+    "notes": {
+      "zh-CN": [
+        "修复 PoE 2 1.0 弓与战弩（含「酋长之弓」「战弓」及 4 件新战弩底材）基础后缀词缀池中错误出现「所有近战技能等级」与近战晕眩词缀的问题，同步补全「贪婪锁甲」等部分 1.0 底材缺失的词缀标签。",
+        "同步更新 PoE 2 1.0 装备词缀编辑池：法杖、长杖、短杖与法器的技能等级词缀对齐至 1.0 前缀位置，移除已停用的旧版本词缀及法器／手套／箭袋跨部位错配词缀，并补全对应 1.0 新词缀的简繁中译名。",
+        "优化稀有装备工作台在编辑未收录旧底材或导入装备时的词缀筛选与属性保留：按武器与副手类别精准限定可选词缀池，不再混入跨类别词缀，并完整保留导入装备原有的攻防面板数值。"
+      ],
+      "zh-TW": [
+        "修復 PoE 2 1.0 弓與十字弓（含「酋長之弓」「戰弓」及 4 件新十字弓基底）基礎後綴詞綴池中錯誤出現「所有近戰技能等級」與近戰暈眩詞綴的問題，同步補齊「貪婪鎖甲」等部分 1.0 基底缺失的詞綴標籤。",
+        "同步更新 PoE 2 1.0 裝備詞綴編輯池：法杖、長杖、權杖與法器的技能等級詞綴對齊至 1.0 前綴位置，移除已停用的舊版本詞綴及法器／手套／箭袋跨部位錯配詞綴，並補齊對應 1.0 新詞綴的簡繁中譯名。",
+        "最佳化稀有裝備工作台在編輯未收錄舊基底或匯入裝備時的詞綴篩選與屬性保留：依武器與副手類別精準限定可選詞綴池，不再混入跨類別詞綴，並完整保留匯入裝備原有的攻防面板數值。"
+      ],
+      "en": [
+        "Fixed PoE 2 1.0 Bow and Crossbow base suffix pools (including Chieftain Bow, Warbow, and 4 new Crossbow bases) incorrectly offering \"+ to Level of all Melee Skills\" and melee stun modifiers, and restored missing crafting tags on affected 1.0 armour/focus bases (including Grasping Mail).",
+        "Updated the PoE 2 1.0 equipment crafting affix catalog: aligned Wand, Staff, Sceptre, and Focus skill-level modifiers to their 1.0 Prefix positions, removed retired legacy affixes and Focus/Gloves/Quiver pool mismatches, and added full Chinese localization for newly introduced 1.0 modifiers.",
+        "Hardened the Rare Workbench when editing unresolved or imported gear: inferred narrow class-specific affix pools (preventing cross-class melee/spell leaks on unresolved weapons and offline fallbacks) and preserved imported weapon/armour stats without double-counting local modifiers."
+      ]
+    }
+  },
+  {
     "version": "0.9.25",
     "date": "2026-12-15",
     "notes": {
