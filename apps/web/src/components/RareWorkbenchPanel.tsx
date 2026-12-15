@@ -448,6 +448,7 @@ export function RareWorkbenchPanel({
       importedWeaponStats: draft.importedWeaponStats,
       importedArmourStats: draft.importedArmourStats,
       importedLocalStatsPrecomputed: draft.importedLocalStatsPrecomputed,
+      importedLocalState: draft.importedLocalState,
     });
   }, [craftOpen, effectiveBase, selectedSlot, draft, showCatalyst]);
   const [delta, setDelta] = useState<Record<'DPS' | 'Life' | 'ES' | 'Ward' | 'EHP', number> | null>(

@@ -753,7 +753,8 @@ export function getFallbackFamiliesForSlot(
   const subtype = entry ? getBaseSubtypeKey(entry, slot) : undefined;
   const offhand = subtype === 'focus' || subtype === 'shield' || subtype === 'buckler';
   const quiver = subtype === 'quiver';
-  const caster = subtype === 'wand' || subtype === 'staff' || subtype === 'sceptre' || subtype === 'focus';
+  const casterOnly = subtype === 'focus' ||
+    (game === 'poe2' && (subtype === 'wand' || subtype === 'staff' || subtype === 'sceptre'));
   const martial = !!subtype && ['bow', 'crossbow', 'trap', 'spear', 'talisman', 'flail', 'quarterstaff', 'warstaff',
     'one_hand_sword', 'two_hand_sword', 'one_hand_axe', 'two_hand_axe', 'one_hand_mace', 'two_hand_mace', 'dagger', 'claw', 'quiver'].includes(subtype);
   const category = offhand ? 'armour' : quiver ? 'accessory' : getCraftCategoryForSlot(slot);
@@ -762,7 +763,7 @@ export function getFallbackFamiliesForSlot(
     (def) => def.kind === kind &&
       (def.category === category || (subtype === 'focus' && def.category === 'weapon' && def.tags.includes('caster'))) &&
       !(martial && def.tags.includes('caster')) &&
-      !(caster && def.tags.includes('attack')) &&
+      !(casterOnly && def.tags.includes('attack')) &&
       !(unknownWeapon && (def.tags.includes('caster') || def.tags.includes('attack'))) &&
       !(['bow', 'crossbow', 'trap', 'quiver'].includes(subtype ?? '') && /Melee/i.test(def.template)) &&
       // Movement speed belongs on boots; don't offer it on defensive offhands.
@@ -1210,6 +1211,150 @@ export function filterBasesForWorkbenchSlot(
   });
 }
 
+export interface ImportedLocalStatSnapshot {
+  quality: number;
+  signature: string;
+  unscaledWeaponStats?: Item['weaponStats'];
+  unscaledArmourStats?: Item['armourStats'];
+}
+
+function collectLocalStatLines(
+  implicits: readonly string[],
+  explicits: readonly string[],
+  kind: 'weapon' | 'armour',
+): string[] {
+  const lines = [...implicits, ...explicits]
+    .map((line) => stripModAnnotations(line).trim())
+    .filter(Boolean);
+  const pattern = kind === 'weapon'
+    ? /^(?:Adds\s+\d+\s+to\s+\d+\s+(?:Physical|Fire|Cold|Lightning|Chaos)\s+Damage|(?:\d+(?:\.\d+)?%\s+increased|reduced)\s+(?:Physical Damage|Attack Speed|Critical (?:Strike|Hit) Chance)|\+?\d+(?:\.\d+)?%\s+to\s+Critical (?:Strike|Hit) Chance|Deals no Physical Damage)/i
+    : /^(?:\+?\d+\s+to\s+(?:Armour|Evasion Rating|maximum Energy Shield|Ward)|(?:\d+(?:\.\d+)?%\s+increased|reduced)\s+(?:Armour|Evasion|Energy Shield|Ward|Armour and Evasion|Armour and Energy Shield|Evasion and Energy Shield|Armour, Evasion and Energy Shield|Block chance)|\+?\d+%\s+Chance to Block|Has no Energy Shield)/i;
+  return lines.filter((line) => pattern.test(line)).sort();
+}
+
+function recoverUnscaledImportedWeaponStats(
+  precomputed: NonNullable<Item['weaponStats']>,
+  quality: number,
+  implicits: readonly string[],
+  explicits: readonly string[],
+): NonNullable<Item['weaponStats']> {
+  let flatPhysMin = 0;
+  let flatPhysMax = 0;
+  let incPhys = 0;
+  let incAttackSpeed = 0;
+  let flatCrit = 0;
+  let incCrit = 0;
+  const addEle: Partial<Record<'Fire' | 'Cold' | 'Lightning' | 'Chaos', [number, number]>> = {};
+  for (const raw of [...implicits, ...explicits]) {
+    const line = stripModAnnotations(raw).trim();
+    const flatPhys = line.match(/^Adds\s+(\d+)\s+to\s+(\d+)\s+Physical Damage$/i);
+    if (flatPhys) {
+      flatPhysMin += Number(flatPhys[1]);
+      flatPhysMax += Number(flatPhys[2]);
+      continue;
+    }
+    const flatEle = line.match(/^Adds\s+(\d+)\s+to\s+(\d+)\s+(Fire|Cold|Lightning|Chaos)\s+Damage$/i);
+    if (flatEle) {
+      const dt = (flatEle[3]![0]!.toUpperCase() + flatEle[3]!.slice(1).toLowerCase()) as 'Fire' | 'Cold' | 'Lightning' | 'Chaos';
+      const prev = addEle[dt] ?? [0, 0];
+      addEle[dt] = [prev[0] + Number(flatEle[1]), prev[1] + Number(flatEle[2])];
+      continue;
+    }
+    const physInc = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Physical Damage$/i);
+    if (physInc) {
+      incPhys += Number(physInc[1]) * (physInc[2]!.toLowerCase() === 'reduced' ? -1 : 1);
+      continue;
+    }
+    const asInc = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Attack Speed$/i);
+    if (asInc) {
+      incAttackSpeed += Number(asInc[1]) * (asInc[2]!.toLowerCase() === 'reduced' ? -1 : 1);
+      continue;
+    }
+    const critFlat = line.match(/^\+?(\d+(?:\.\d+)?)%\s+to\s+Critical (?:Strike|Hit) Chance$/i);
+    if (critFlat) {
+      flatCrit += Number(critFlat[1]);
+      continue;
+    }
+    const critInc = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Critical (?:Strike|Hit) Chance$/i);
+    if (critInc) {
+      incCrit += Number(critInc[1]) * (critInc[2]!.toLowerCase() === 'reduced' ? -1 : 1);
+    }
+  }
+  const qMult = 1 + Math.max(0, quality) / 100;
+  const physScale = Math.max(0.01, (1 + incPhys / 100) * qMult);
+  const asScale = Math.max(0.01, 1 + incAttackSpeed / 100);
+  const critScale = Math.max(0.01, 1 + incCrit / 100);
+  let baseEle: NonNullable<Item['weaponStats']>['elementalDamage'];
+  if (precomputed.elementalDamage) {
+    const nextEle: Partial<Record<'Fire' | 'Cold' | 'Lightning' | 'Chaos', [number, number]>> = {};
+    for (const dt of ['Fire', 'Cold', 'Lightning', 'Chaos'] as const) {
+      const preR = precomputed.elementalDamage[dt];
+      if (!preR) continue;
+      const sub = addEle[dt] ?? [0, 0];
+      const lo = Math.max(0, Math.round(preR[0] - sub[0]));
+      const hi = Math.max(0, Math.round(preR[1] - sub[1]));
+      if (lo > 0 || hi > 0) nextEle[dt] = [lo, hi];
+    }
+    if (Object.keys(nextEle).length > 0) baseEle = nextEle;
+  }
+  return {
+    ...precomputed,
+    physicalMin: Math.max(0, Math.round(precomputed.physicalMin / physScale - flatPhysMin)),
+    physicalMax: Math.max(0, Math.round(precomputed.physicalMax / physScale - flatPhysMax)),
+    attacksPerSecond: Math.max(0.1, Math.round((precomputed.attacksPerSecond / asScale) * 100) / 100),
+    critChance: Math.max(0, Math.round((precomputed.critChance / critScale - flatCrit) * 100) / 100),
+    elementalDamage: baseEle,
+  };
+}
+
+function recoverUnscaledImportedArmourStats(
+  precomputed: NonNullable<Item['armourStats']>,
+  quality: number,
+  implicits: readonly string[],
+  explicits: readonly string[],
+): NonNullable<Item['armourStats']> {
+  let flatArm = 0; let flatEva = 0; let flatEs = 0; let flatWard = 0; let flatBlock = 0;
+  let incArm = 0; let incEva = 0; let incEs = 0; let incWard = 0; let incBlock = 0;
+  for (const raw of [...implicits, ...explicits]) {
+    const line = stripModAnnotations(raw).trim();
+    let m = line.match(/^\+?(\d+)\s+to\s+Armour$/i); if (m) { flatArm += Number(m[1]); continue; }
+    m = line.match(/^\+?(\d+)\s+to\s+Evasion Rating$/i); if (m) { flatEva += Number(m[1]); continue; }
+    m = line.match(/^\+?(\d+)\s+to\s+maximum Energy Shield$/i); if (m) { flatEs += Number(m[1]); continue; }
+    m = line.match(/^\+?(\d+)\s+to\s+Ward$/i); if (m) { flatWard += Number(m[1]); continue; }
+    m = line.match(/^\+?(\d+)%\s+Chance to Block$/i); if (m) { flatBlock += Number(m[1]); continue; }
+    m = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Armour$/i);
+    if (m) { incArm += Number(m[1]) * (m[2]!.toLowerCase() === 'reduced' ? -1 : 1); continue; }
+    m = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Evasion(?: Rating)?$/i);
+    if (m) { incEva += Number(m[1]) * (m[2]!.toLowerCase() === 'reduced' ? -1 : 1); continue; }
+    m = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Energy Shield$/i);
+    if (m) { incEs += Number(m[1]) * (m[2]!.toLowerCase() === 'reduced' ? -1 : 1); continue; }
+    m = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Ward$/i);
+    if (m) { incWard += Number(m[1]) * (m[2]!.toLowerCase() === 'reduced' ? -1 : 1); continue; }
+    m = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Block chance$/i);
+    if (m) { incBlock += Number(m[1]) * (m[2]!.toLowerCase() === 'reduced' ? -1 : 1); continue; }
+    m = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Armour and Evasion$/i);
+    if (m) { const v = Number(m[1]) * (m[2]!.toLowerCase() === 'reduced' ? -1 : 1); incArm += v; incEva += v; continue; }
+    m = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Armour and Energy Shield$/i);
+    if (m) { const v = Number(m[1]) * (m[2]!.toLowerCase() === 'reduced' ? -1 : 1); incArm += v; incEs += v; continue; }
+    m = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Evasion and Energy Shield$/i);
+    if (m) { const v = Number(m[1]) * (m[2]!.toLowerCase() === 'reduced' ? -1 : 1); incEva += v; incEs += v; continue; }
+    m = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Armour, Evasion and Energy Shield$/i);
+    if (m) { const v = Number(m[1]) * (m[2]!.toLowerCase() === 'reduced' ? -1 : 1); incArm += v; incEva += v; incEs += v; }
+  }
+  const qMult = 1 + Math.max(0, quality) / 100;
+  const inv = (val: number | undefined, inc: number, flat: number) =>
+    val && val > 0 ? Math.max(0, Math.round(val / Math.max(0.01, (1 + inc / 100) * qMult) - flat)) : val;
+  return {
+    ...(precomputed.armour !== undefined ? { armour: inv(precomputed.armour, incArm, flatArm) } : {}),
+    ...(precomputed.evasion !== undefined ? { evasion: inv(precomputed.evasion, incEva, flatEva) } : {}),
+    ...(precomputed.energyShield !== undefined ? { energyShield: inv(precomputed.energyShield, incEs, flatEs) } : {}),
+    ...(precomputed.ward !== undefined ? { ward: inv(precomputed.ward, incWard, flatWard) } : {}),
+    ...(precomputed.blockChance !== undefined
+      ? { blockChance: Math.max(0, Math.round(precomputed.blockChance / Math.max(0.01, 1 + incBlock / 100) - flatBlock)) }
+      : {}),
+  };
+}
+
 export interface LoadedWorkbenchState {
   baseName: string;
   quality: number;
@@ -1229,6 +1374,7 @@ export interface LoadedWorkbenchState {
   importedWeaponStats?: Item['weaponStats'];
   importedArmourStats?: Item['armourStats'];
   importedLocalStatsPrecomputed?: boolean;
+  importedLocalState?: ImportedLocalStatSnapshot;
 }
 
 /** User-adjusted synthetic defaults can still be replaced when official data arrives. */
@@ -1515,7 +1661,44 @@ export function loadEquippedItemIntoWorkbench(
     ...(item.weaponStats && !baseEntry?.weapon ? { importedWeaponStats: { ...item.weaponStats } } : {}),
     ...(item.armourStats && !baseEntry?.armour ? { importedArmourStats: { ...item.armourStats } } : {}),
     ...((item.weaponStats && !baseEntry?.weapon) || (item.armourStats && !baseEntry?.armour)
-      ? { importedLocalStatsPrecomputed: item.localStatsPrecomputed } : {}),
+      ? {
+          importedLocalStatsPrecomputed: item.localStatsPrecomputed,
+          ...(item.localStatsPrecomputed
+            ? {
+                importedLocalState: {
+                  quality: item.quality,
+                  signature: JSON.stringify(
+                    collectLocalStatLines(
+                      item.implicits,
+                      item.explicits,
+                      item.weaponStats && !baseEntry?.weapon ? 'weapon' : 'armour',
+                    ),
+                  ),
+                  ...(item.weaponStats && !baseEntry?.weapon
+                    ? {
+                        unscaledWeaponStats: recoverUnscaledImportedWeaponStats(
+                          item.weaponStats,
+                          item.quality,
+                          item.implicits,
+                          item.explicits,
+                        ),
+                      }
+                    : {}),
+                  ...(item.armourStats && !baseEntry?.armour
+                    ? {
+                        unscaledArmourStats: recoverUnscaledImportedArmourStats(
+                          item.armourStats,
+                          item.quality,
+                          item.implicits,
+                          item.explicits,
+                        ),
+                      }
+                    : {}),
+                },
+              }
+            : {}),
+        }
+      : {}),
   };
   const consumedImplicits = new Set<number>();
   for (const [lineIndex, line] of item.implicits.entries()) {
@@ -1676,6 +1859,7 @@ export function buildCraftedRareItem(opts: {
   importedWeaponStats?: Item['weaponStats'];
   importedArmourStats?: Item['armourStats'];
   importedLocalStatsPrecomputed?: boolean;
+  importedLocalState?: ImportedLocalStatSnapshot;
 }): Item {
   const canUseCatalyst = isCatalystSlot(opts.slot);
   const activeCatalyst = canUseCatalyst && opts.catalyst ? opts.catalyst : '';
@@ -1735,6 +1919,20 @@ export function buildCraftedRareItem(opts: {
     );
   }
 
+  const clampedQuality = Math.max(0, Math.min(30, Math.round(opts.quality)));
+  const usesImportedWeapon = Boolean(!opts.baseEntry?.weapon && opts.importedWeaponStats);
+  const usesImportedArmour = Boolean(!opts.baseEntry?.armour && opts.importedArmourStats);
+  const usesImportedStats = usesImportedWeapon || usesImportedArmour;
+  const importedLocalEdited = Boolean(
+    usesImportedStats &&
+    opts.importedLocalStatsPrecomputed &&
+    opts.importedLocalState &&
+    (clampedQuality !== opts.importedLocalState.quality ||
+      JSON.stringify(
+        collectLocalStatLines(implicits, explicits, usesImportedWeapon ? 'weapon' : 'armour'),
+      ) !== opts.importedLocalState.signature),
+  );
+
   // Catalyst scaling is already baked into `explicits` so live WebPoB calculations reflect the
   // boosted values immediately. Omit `catalyst` / `catalystQuality` headers on the crafted Item so
   // Desktop PoB1/PoB2 and WebPoB round-trips never double-scale the already-baked affix values.
@@ -1744,18 +1942,22 @@ export function buildCraftedRareItem(opts: {
     baseName: opts.baseName,
     rarity: isCoin ? 'MAGIC' : 'RARE',
     slotType: opts.slot,
-    quality: Math.max(0, Math.min(30, Math.round(opts.quality))),
-    weaponStats: opts.baseEntry?.weapon ?? opts.importedWeaponStats,
-    armourStats: opts.baseEntry?.armour ?? opts.importedArmourStats,
+    quality: clampedQuality,
+    weaponStats: opts.baseEntry?.weapon ??
+      (importedLocalEdited ? opts.importedLocalState?.unscaledWeaponStats : undefined) ??
+      opts.importedWeaponStats,
+    armourStats: opts.baseEntry?.armour ??
+      (importedLocalEdited ? opts.importedLocalState?.unscaledArmourStats : undefined) ??
+      opts.importedArmourStats,
     implicits,
     explicits,
     ...(opts.corruptedImplicit || opts.corrupted ? { corrupted: true } : {}),
     ...(opts.sockets !== undefined ? { sockets: opts.sockets } : {}),
     ...(opts.runes !== undefined ? { runes: [...opts.runes] } : {}),
-    // Imported headers may already include quality and local affixes. Preserve even
-    // the legacy undefined flag; forcing false would apply those bonuses again.
-    localStatsPrecomputed: (!opts.baseEntry?.weapon && opts.importedWeaponStats) ||
-      (!opts.baseEntry?.armour && opts.importedArmourStats)
-      ? opts.importedLocalStatsPrecomputed : false,
+    // Imported headers may already include quality and local affixes. Keep them bit-exact while
+    // local mods/quality are unchanged, and switch to recovered unscaled base stats when edited.
+    localStatsPrecomputed: usesImportedStats
+      ? (importedLocalEdited ? false : opts.importedLocalStatsPrecomputed)
+      : false,
   };
 }
