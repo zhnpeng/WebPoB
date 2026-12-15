@@ -44,6 +44,78 @@ describe('official PoE 2 1.0 Simplified Chinese names', () => {
     expect(POE2_TREE.nodes[7505]?.name.zh).toBe('坚毅之心');
   });
 
+  it('aligns PoE 2 1.0 class-switchable starting nodes (co), multi-choice ascendancy options (ve), small nodes, and PoE 1 / 0.5 trees with official CN names', () => {
+    const tree10 = hydrateCompactTree(loadJson<CompactTreePayload>('poe2-tree-1_0.json'));
+    const coChecks: Array<[number, string, string, string]> = [
+      [56910, 'Duelist', 'Untouchable', '不可触及'],
+      [41210, 'Duelist', 'Armed to the Teeth', '全副武装'],
+      [44605, 'Duelist', 'Guts and Glory', '虎胆龙威'],
+      [44836, 'Duelist', 'Effortless Grace', '天生优雅'],
+      [11037, 'Duelist', 'Combatant', '好斗分子'],
+      [14572, 'Duelist', 'Block and Parry Debuff Magnitude', '格挡和招架减益状态强度'],
+      [48198, 'Shadow', 'Shadewalk', '暗影阔步'],
+      [34233, 'Shadow', 'Careful Planning', '精巧设计'],
+      [36479, 'Shadow', 'Weak Points', '薄弱之处'],
+      [32683, 'Shadow', 'Paralysed in Fear', '恐惧麻痹'],
+      [49220, 'Shadow', 'Nimble Hands', '灵巧之手'],
+      [19104, 'Huntress', 'Reflex Action', '条件反射'],
+      [28992, 'Huntress', 'Primal Instinct', '原始本能'],
+      [42781, 'Huntress', 'Stalk and Leap', '匿踪突袭'],
+      [44527, 'Huntress', 'Attuned with Nature', '自然协同'],
+      [6898, 'Druid', 'Guardian of the Wilds', '荒野守卫者'],
+      [64299, 'Druid', 'Harbinger of Disaster', '灾厄预兆'],
+      [36602, 'Druid', 'Skill Speed while Shapeshifted', '变形时技能速度'],
+      [3823, 'Witch', 'Power of the Dead', '亡者之力'],
+      [51184, 'Witch', 'Raw Destruction', '纯粹破坏'],
+      [2877, 'Abyssal Lich', 'Unwilling Offering', '不甘奉献'],
+      [23352, 'Abyssal Lich', 'Rupture the Flesh', '撕裂血肉'],
+    ];
+    for (const [id, cls, expectedEn, expectedZh] of coChecks) {
+      const opt = tree10.nodes[id]?.classOptions?.[cls];
+      expect(opt?.name, `co ${id}:${cls}`).toBe(expectedEn);
+      expect(opt?.nameZh, `co ${id}:${cls}`).toBe(expectedZh);
+    }
+
+    const veChecks: Array<[number, string, string]> = [
+      [635, 'Forge of the Molten One', '熔岩者的锻炉'],
+      [635, 'Conduit of the Stormy Seas', '怒海导体'],
+      [3781, 'Weaving Fire', '火焰编织'],
+      [3781, 'Weaving Cold', '冰霜编织'],
+      [3781, 'Weaving Lightning', '闪电编织'],
+      [11312, 'Veil of Night', '夜幕'],
+      [11312, 'Elusive Shade', '无踪幽影'],
+      [18158, 'Surrender to Beidat', '臣服贝达特'],
+      [18158, 'Surrender to Ghorr', '臣服咕尔'],
+      [18158, "Surrender to K'Tash", '臣服科塔席'],
+      [30726, 'Pit Fighter', '角斗士'],
+      [30726, 'Slumborn Cunning', '陋巷机谋'],
+      [57008, 'Bait and Switch', '诱敌反击'],
+    ];
+    for (const [id, en, expectedZh] of veChecks) {
+      const eff = tree10.nodes[id]?.variantEffects?.find((v) => v.name.en === en);
+      expect(eff?.name.zh, `ve ${id}:${en}`).toBe(expectedZh);
+    }
+
+    // Verified 1.0 top-level ascendancy/notable/small updates + stat description skill-name parity
+    expect(tree10.nodes[36863]?.name.zh).toBe('不甘奉献');
+    expect(tree10.nodes[390]?.name.zh).toBe('撕裂血肉');
+    expect(tree10.nodes[51850]?.name.zh).toBe('叛者之道');
+    expect(tree10.nodes[4948]?.name.zh).toBe('护甲粉碎');
+    expect(tree10.nodes[2508]?.name.zh).toBe('生命吸纳');
+    expect(tree10.nodes[8107]?.name.zh).toBe('荣耀生成');
+    expect(tree10.nodes[1226]?.statsZh).toContain('赋予技能：替罪羔羊');
+    expect(tree10.nodes[2349]?.statsZh?.join('\n')).toContain('怒海导体');
+    expect(tree10.nodes[5252]?.statsZh?.join('\n')).toContain('怒海导体');
+    expect(tree10.nodes[635]?.variantEffects?.find((v) => v.name.en === 'Forge of the Molten One')?.statsZh?.[0]).toBe('赋予技能：熔岩者的锻炉');
+
+    // PoE 2 0.5 & PoE 1 3.30 official CN alignments
+    const tree05 = hydrateCompactTree(loadJson<CompactTreePayload>('poe2-tree-0_5.json'));
+    expect(tree05.nodes[13289]?.name.zh).toBe('凯拉里硬币');
+    const treeP1 = hydrateCompactTree(loadJson<CompactTreePayload>('poe1-tree-3_30.json'));
+    expect(treeP1.nodes[12128]?.name.zh).toBe('苦寒之霜');
+    expect(Object.values(treeP1.nodes).filter((n) => n.name.en === 'Impale Chance').every((n) => n.name.zh === '穿刺几率')).toBe(true);
+  });
+
   it('keeps the shipped and fallback class catalogs aligned with official CN names', () => {
     const expected: Record<string, string> = {
       Sorceress: '魔巫', Monk: '行者', Ranger: '游侠', Warrior: '战士',

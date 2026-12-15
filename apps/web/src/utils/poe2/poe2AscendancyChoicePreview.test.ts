@@ -270,7 +270,7 @@ describe('choice previews remain isolated from calculation', () => {
     for (const [locale, query] of [
       ['en', 'Pit Fighter'],
       ['en', 'Blood of the Arena'],
-      ['zh-CN', '巨坑斗士'],
+      ['zh-CN', '角斗士'],
       ['zh-CN', '斗场之血'],
       ['zh-TW', '巨坑鬥士'],
       ['zh-TW', '競技場之血'],
@@ -400,7 +400,7 @@ describe('in-place ascendancy choice popover and mobile list', () => {
     expect(popoverHtml).toContain('data-testid="poe2-ascendancy-option-52303"');
     expect(popoverHtml).toContain('data-testid="poe2-ascendancy-clear-choice-btn"');
     expect(popoverHtml).toContain('data-testid="poe2-ascendancy-unallocate-btn"');
-    const pitLabel = locale === 'en' ? 'Pit Fighter' : locale === 'zh-CN' ? '巨坑斗士' : '巨坑鬥士';
+    const pitLabel = locale === 'en' ? 'Pit Fighter' : locale === 'zh-CN' ? '角斗士' : '巨坑鬥士';
     const bloodSkill = locale === 'en' ? 'Blood of the Arena' : locale === 'zh-CN' ? '斗场之血' : '競技場之血';
     expect(popoverHtml).toContain(pitLabel);
     expect(popoverHtml).toContain(bloodSkill);
