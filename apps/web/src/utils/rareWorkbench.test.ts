@@ -1766,6 +1766,20 @@ describe('unresolved imported workbench bases', () => {
     const hybFlatAffixes = [...loadedHybFlat.prefixes, ...loadedHybFlat.suffixes].filter(affix => affix !== null);
     const hybFlatQual = buildCraftedRareItem({ ...loadedHybFlat, quality: 20, baseEntry: hybEntry, slot: 'Body Armour', affixes: hybFlatAffixes });
     expect(resolveItemEffectiveStats(hybFlatQual, 'poe2').armourStats).toMatchObject({ armour: 300, evasion: 180 });
+
+    // 8. PoE 1 treats "% increased maximum Energy Shield" as global, not local
+    loadOfficialWorkbenchFixtures('poe1');
+    const poe1Robe: Item = {
+      id: 'poe1-robe', name: 'Global ES Robe', baseName: 'Unknown PoE1 Robe', slotType: 'Body Armour', rarity: 'RARE', quality: 0,
+      implicits: [], explicits: ['10% increased maximum Energy Shield'], armourStats: { energyShield: 200 }, localStatsPrecomputed: true,
+    };
+    const poe1RobeEntry = resolveWorkbenchBaseEntry(poe1Robe, [], 'Body Armour', 'poe1');
+    const loadedPoe1Robe = loadEquippedItemIntoWorkbench(poe1Robe, 'poe1', 'Body Armour', poe1RobeEntry);
+    const poe1RobeAffixes = [...loadedPoe1Robe.prefixes, ...loadedPoe1Robe.suffixes].filter(affix => affix !== null);
+    const strippedPoe1Robe = buildCraftedRareItem({ ...loadedPoe1Robe, baseEntry: poe1RobeEntry, slot: 'Body Armour', affixes: [], preservedCustomExplicits: [] });
+    expect(resolveItemEffectiveStats(strippedPoe1Robe, 'poe1').armourStats).toMatchObject({ energyShield: 200 });
+    const qualPoe1Robe = buildCraftedRareItem({ ...loadedPoe1Robe, quality: 20, baseEntry: poe1RobeEntry, slot: 'Body Armour', affixes: poe1RobeAffixes });
+    expect(resolveItemEffectiveStats(qualPoe1Robe, 'poe1').armourStats).toMatchObject({ energyShield: 240 });
   });
 });
 
