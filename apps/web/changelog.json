@@ -5,15 +5,21 @@
     "notes": {
       "zh-CN": [
         "修复 PoE 1 全量多选一升华节点（覆盖「升华使徒」「圣物师」「刺客」与 6 个血脉副升华，共 17 组 62 个免费子选项）的点数统计与互斥规则：多选一子选项不再多算升华天赋点，切换同组另一选项时自动互斥取消原选项并同步修正悬停节点收益预测（含血脉副升华连通性）与三语免费徽章展示。",
-        "修复 PoE 2 武器组与占位节点分配保护：武器组 I / II / III 画笔模式禁止分配或穿过未点亮的基石天赋与珠宝插槽（并在悬停提示中标明需使用通用天赋点），同时在底层禁止通过搜索面板误点亮「战争之课」4 个空白军团占位节点。"
+        "修复 PoE 2 武器组与占位节点分配保护：武器组 I / II / III 画笔模式禁止分配或穿过未点亮的基石天赋与珠宝插槽（并在悬停提示中标明需使用通用天赋点），同时在底层禁止通过搜索面板误点亮「战争之课」4 个空白军团占位节点。",
+        "完善 PoE 2 技能组辅助宝石兼容性过滤、同系列去重与冲突提示：技能页与宝石铭刻面板自动筛选兼容当前主动技能的辅助宝石，识别仅辅助宝石、同系列重复辅助与血脉辅助跨技能组冲突并展示清晰的三语状态徽章。",
+        "补齐 PoE 2 1.0 缺失的 42 个玩家可见技能与辅助宝石图标（覆盖全部 35 颗 1.0 辅助宝石及「硬壳虫群」「努葛玛呼之灵」「蝠翼迷雾」「黑暗吞噬」等 7 个主动技能），同步修复构筑总览与装备赋予辅助的规范化图标匹配及图标目录版本化缓存。"
       ],
       "zh-TW": [
         "修復 PoE 1 全量多選一昇華節點（涵蓋「昇華使徒」「遺守使徒」「刺客」與 6 個血脈副昇華，共 17 組 62 個免費子選項）的點數統計與互斥規則：多選一子選項不再多算昇華天賦點，切換同組另一選項時自動互斥取消原選項並同步修正懸停節點收益預測（含血脈副昇華連通性）與三語免費徽章顯示。",
-        "修復 PoE 2 武器組與佔位節點配置保護：武器組 I / II / III 畫筆模式禁止配置或穿過未點亮的基石天賦與珠寶插槽（並於懸停提示中標明需使用共用天賦點），同時於底層禁止透過搜尋面板誤點亮「戰爭教誨」4 個空白戰團佔位節點。"
+        "修復 PoE 2 武器組與佔位節點配置保護：武器組 I / II / III 畫筆模式禁止配置或穿過未點亮的基石天賦與珠寶插槽（並於懸停提示中標明需使用共用天賦點），同時於底層禁止透過搜尋面板誤點亮「戰爭教誨」4 個空白戰團佔位節點。",
+        "完善 PoE 2 技能組輔助寶石相容性篩選、同系列去重與衝突提示：技能頁與寶石銘刻面板自動篩選相容目前主動技能的輔助寶石，辨識僅輔助寶石、同系列重複輔助與血脈輔助跨技能組衝突並顯示清楚的三語狀態徽章。",
+        "補齊 PoE 2 1.0 缺失的 42 個玩家可見技能與輔助寶石圖示（涵蓋全部 35 顆 1.0 輔助寶石及「甲蟲潮群」「拿馬乎之魂」「蝠翼薄霧」「沒於影中」等 7 個主動技能），同步修復流派總覽與裝備賦予輔助的規範化圖示匹配及圖示目錄版本化快取。"
       ],
       "en": [
         "Fixed PoE 1 multiple-choice ascendancy point accounting and mutual exclusion across all 17 groups (62 free options covering Ascendant, Reliquarian, Assassin, and 6 Bloodline secondary ascendancies): free choice options no longer overcount ascendancy points, switching choices automatically deselects siblings, hover node-power predictions stay accurate (including Bloodline subtrees), and tooltips display the free-choice badge.",
-        "Added PoE 2 Weapon Set and placeholder allocation guards: Weapon Set I / II / III paint modes now prevent allocating or pathing through unallocated Keystones and Jewel Sockets (with a trilingual tooltip hint that Shared points are required), and unrevealed blank Lessons in War Warband placeholders can no longer be directly allocated via search or store actions."
+        "Added PoE 2 Weapon Set and placeholder allocation guards: Weapon Set I / II / III paint modes now prevent allocating or pathing through unallocated Keystones and Jewel Sockets (with a trilingual tooltip hint that Shared points are required), and unrevealed blank Lessons in War Warband placeholders can no longer be directly allocated via search or store actions.",
+        "Added PoE 2 support gem compatibility filtering, family deduplication, and conflict badges across Skills and Gem Engraving: filters compatible supports for the active skill group, flags support-gems-only restrictions, duplicate support families, and cross-group Lineage support conflicts with clear trilingual status badges.",
+        "Backfilled 42 missing PoE 2 1.0 player-visible skill and support gem icons (all 35 missing 1.0 support gems plus 7 active skills including Beetle Swarm, Spirit of Ngamahu, Batwing Brume, and Engulf in Darkness), canonicalized gem icon lookup in Build Overview and item-granted/Squire supports, and versioned gem icon catalog requests through manifest.json."
       ]
     }
   },
