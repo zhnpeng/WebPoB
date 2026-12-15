@@ -1663,9 +1663,84 @@ describe('unresolved imported workbench bases', () => {
       expect(crafted.explicits).toContain('+25% to Fire Resistance');
     }
   });
+
+  it('recomputes unresolved precomputed Bow and Armour stats when local modifiers or quality change', () => {
+    loadOfficialWorkbenchFixtures('poe2');
+    const precomputedBow: Item = {
+      id: 'pre-bow',
+      name: 'Precomputed Bow',
+      baseName: 'Unknown Custom Bow',
+      slotType: 'Weapon 1',
+      rarity: 'RARE',
+      quality: 0,
+      implicits: [],
+      explicits: ['100% increased Physical Damage'],
+      weaponStats: { physicalMin: 40, physicalMax: 80, attacksPerSecond: 1.5, critChance: 5, weaponType: 'Bow', twoHanded: true },
+      localStatsPrecomputed: true,
+    };
+    const bowEntry = resolveWorkbenchBaseEntry(precomputedBow, [], 'Weapon 1', 'poe2');
+    const loadedBow = loadEquippedItemIntoWorkbench(precomputedBow, 'poe2', 'Weapon 1', bowEntry);
+    const loadedBowAffixes = [...loadedBow.prefixes, ...loadedBow.suffixes].filter(affix => affix !== null);
+
+    // 1. Unchanged -> stays 40-80
+    const unchangedBow = buildCraftedRareItem({ ...loadedBow, baseEntry: bowEntry, slot: 'Weapon 1', affixes: loadedBowAffixes });
+    expect(resolveItemEffectiveStats(unchangedBow, 'poe2').weaponStats).toMatchObject({ physicalMin: 40, physicalMax: 80 });
+
+    // 2. Remove local physical modifier -> drops to unscaled 20-40
+    const strippedBow = buildCraftedRareItem({ ...loadedBow, baseEntry: bowEntry, slot: 'Weapon 1', affixes: [], preservedCustomExplicits: [] });
+    expect(strippedBow.localStatsPrecomputed).toBe(false);
+    expect(resolveItemEffectiveStats(strippedBow, 'poe2').weaponStats).toMatchObject({ physicalMin: 20, physicalMax: 40 });
+
+    // 3. Replace with 200% increased Physical Damage -> scales to 60-120
+    const upgradedBow = buildCraftedRareItem({
+      ...loadedBow, baseEntry: bowEntry, slot: 'Weapon 1', affixes: [], preservedCustomExplicits: ['200% increased Physical Damage'],
+    });
+    expect(resolveItemEffectiveStats(upgradedBow, 'poe2').weaponStats).toMatchObject({ physicalMin: 60, physicalMax: 120 });
+
+    // 4. Raise quality to 20% while keeping 100% increased Physical Damage -> scales to 48-96
+    const qualityBow = buildCraftedRareItem({ ...loadedBow, quality: 20, baseEntry: bowEntry, slot: 'Weapon 1', affixes: loadedBowAffixes });
+    expect(resolveItemEffectiveStats(qualityBow, 'poe2').weaponStats).toMatchObject({ physicalMin: 48, physicalMax: 96 });
+
+    // 5. Unresolved precomputed Armour edit -> unscales base 200 and recalculates cleanly
+    const precomputedPlate: Item = {
+      id: 'pre-plate',
+      name: 'Precomputed Plate',
+      baseName: 'Unknown Custom Plate',
+      slotType: 'Body Armour',
+      rarity: 'RARE',
+      quality: 20,
+      implicits: [],
+      explicits: ['100% increased Armour'],
+      armourStats: { armour: 480 },
+      localStatsPrecomputed: true,
+    };
+    const plateEntry = resolveWorkbenchBaseEntry(precomputedPlate, [], 'Body Armour', 'poe2');
+    const loadedPlate = loadEquippedItemIntoWorkbench(precomputedPlate, 'poe2', 'Body Armour', plateEntry);
+    const loadedPlateAffixes = [...loadedPlate.prefixes, ...loadedPlate.suffixes].filter(affix => affix !== null);
+    const unchangedPlate = buildCraftedRareItem({ ...loadedPlate, baseEntry: plateEntry, slot: 'Body Armour', affixes: loadedPlateAffixes });
+    expect(resolveItemEffectiveStats(unchangedPlate, 'poe2').armourStats).toMatchObject({ armour: 480 });
+    const strippedPlate = buildCraftedRareItem({ ...loadedPlate, baseEntry: plateEntry, slot: 'Body Armour', affixes: [], preservedCustomExplicits: [] });
+    expect(resolveItemEffectiveStats(strippedPlate, 'poe2').armourStats).toMatchObject({ armour: 240 });
+    const zeroQualityPlate = buildCraftedRareItem({ ...loadedPlate, quality: 0, baseEntry: plateEntry, slot: 'Body Armour', affixes: loadedPlateAffixes });
+    expect(resolveItemEffectiveStats(zeroQualityPlate, 'poe2').armourStats).toMatchObject({ armour: 400 });
+  });
 });
 
 describe('base-aware offline workbench pools and defaults', () => {
+  it.each(['Driftwood Wand', 'Driftwood Sceptre', 'Gnarled Branch'] as const)(
+    'preserves PoE 1 attack fallback modifiers on %s',
+    baseName => {
+      loadOfficialWorkbenchFixtures('poe1');
+      vi.spyOn(data, 'hasOfficialCraftModsLoaded').mockReturnValue(false);
+      const entry = data.getBaseItemStats(baseName, 0, 'poe1')!;
+      const templates = (['prefix', 'suffix'] as const)
+        .flatMap(kind => getFallbackFamiliesForSlot('Weapon 1', kind, entry, baseName, 'poe1'))
+        .flatMap(family => family.tiers.map(tier => tier.template))
+        .join('\n');
+      expect(templates).toMatch(/increased Physical Damage/);
+      expect(templates).toMatch(/increased Attack Speed/);
+    },
+  );
   it.each([
     ['Dualstring Bow', 'Weapon 1'], ['Blunt Quiver', 'Weapon 2'],
     ['Attuned Focus', 'Weapon 2'], ['Aegis Buckler', 'Weapon 2'],
