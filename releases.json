@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.27",
+      "tag": "v0.9.27",
+      "commit": "f020476",
+      "deploymentId": "27f4e39a-6ccc-431d-bc5f-dc0076e05a7b",
+      "previewUrl": "https://27f4e39a.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Align official Simplified Chinese passive tree names across PoE 2 1.0 (starting options, multi-choice ascendancy options, passives), PoE 2 0.5, and PoE 1 3.30",
+      "status": "active",
+      "deployedAt": "2026-12-15T23:43:44.927Z"
+    },
+    {
       "version": "0.9.26",
       "tag": "v0.9.26",
       "commit": "f8fbe0d",
@@ -11,7 +22,7 @@
       "previewUrl": "https://d7b61559.webpob.pages.dev",
       "branch": "main",
       "notes": "Fix PoE 2 1.0 Bow/Crossbow melee skill suffix leak (#34), sync 1.0 crafting affix catalog, and harden Rare Workbench class-specific affix pools",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-15T16:12:58.002Z"
     },
     {
@@ -905,5 +916,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-15T16:12:58.002Z"
+  "updatedAt": "2026-12-15T23:43:44.927Z"
 }
