@@ -463,7 +463,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     baseTimeSec = 0.3;
     baseSpeedKind = 'mine';
     rawBaseSpeed = 1 / 0.3;
-  } else if (isTrapSkill) {
+  } else if (isTrapSkill && !(build.game === 'poe2' && isAttack)) {
     baseTimeSec = 0.6;
     baseSpeedKind = 'trap';
     rawBaseSpeed = 1 / 0.6;

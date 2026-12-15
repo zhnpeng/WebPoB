@@ -1708,6 +1708,10 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         }
       } else {
         if (gemInst.enableGlobal1 === false) continue;
+        // Upstream PoB 2 Data/Gems.lua: SavageFuryPlayer (enableGlobal1) only reserves 30 Spirit;
+        // the frenzy buff (SavageFuryActivePlayer: MORE Damage + Onslaught + LifeDegen) lives on
+        // additionalGrantedEffectId1 (enableGlobal2, default OFF unless explicitly enabled).
+        if (build.game === 'poe2' && rawDef.id === 'poe2_savagefury' && gemInst.enableGlobal2 !== true) continue;
         subGems.push({ def: rawDef, fromVaalGem: false });
       }
 

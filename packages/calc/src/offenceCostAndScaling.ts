@@ -859,7 +859,13 @@ export function computeSkillResourceCosts(input: {
   }
 
   // Unified upstream PoB 1 & PoB 2 resource cost pipeline (`CalcOffence.lua:2215-2342`)
-  const baseManaTotal = levelScaledMana + skillDb.sum('BASE', 'ManaCostBase', flags, kwFlags);
+  const isPoe2TriggeredTrapDetonation =
+    build.game === 'poe2' &&
+    effectiveSkillTypeSet.has('triggered') &&
+    effectiveSkillTypeSet.has('trapped');
+  const baseManaTotal = isPoe2TriggeredTrapDetonation
+    ? 0
+    : levelScaledMana + skillDb.sum('BASE', 'ManaCostBase', flags, kwFlags);
   const manaCostNoMult = skillDb.sum('BASE', 'ManaCostNoMult', flags, kwFlags);
   const rawFinalBaseMana = Math.floor(baseManaTotal * supCostMult + 1e-9) + manaCostNoMult;
   const manaInc = skillDb.sum('INC', ['ManaCost', 'Cost', 'SkillCost'], flags, kwFlags);

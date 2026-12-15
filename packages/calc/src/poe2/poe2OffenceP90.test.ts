@@ -372,12 +372,16 @@ describe('PoE 2 player offence parity mechanisms', () => {
     expect(legacy.totalDps).toBe(canonical.totalDps);
   });
 
-  it('uses the strongest Into the Breach buff, floors per flame, and defaults to ten purple flames', () => {
+  it('uses the strongest Into the Breach buff, floors per flame, and defaults to zero purple flames when unconfigured', () => {
     const group = { id: 'breach', label: 'Breach', enabled: true,
       gems: [gem('poe2_intothebreach', { quality: 20 })] };
     const evaluate = (db: ModDB) => evaluatePersistentBuffAndStanceSkills([group, { ...group, id: 'duplicate' }],
       1, 'poe2', db, new ModDB(), (id) => getGemById('poe2', id));
+    const unconfigured = new ModDB();
+    evaluate(unconfigured);
+    expect(unconfigured.sum('BASE', 'DamageGainAsChaos')).toBe(0);
     const db = new ModDB();
+    db.setMultiplier('PurpleFlamesCount', 10);
     evaluate(db);
     expect(db.sum('BASE', 'DamageGainAsChaos')).toBe(110); // floor(7 * 1.65) * 10
     const doubled = new ModDB();
@@ -387,6 +391,7 @@ describe('PoE 2 player offence parity mechanisms', () => {
     expect(doubled.sum('BASE', 'DamageGainAsChaos')).toBe(69);
     const red = new ModDB();
     red.addMods(parseModLine('All Flames of Chayula are Red', 'Synthetic', { game: 'poe2' }));
+    red.setMultiplier('PurpleFlamesCount', 10);
     evaluate(red);
     expect(red.sum('BASE', 'DamageGainAsChaos')).toBe(0);
   });

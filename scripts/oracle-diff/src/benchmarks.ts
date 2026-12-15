@@ -11,6 +11,7 @@ import { V032_ORACLE_BENCHMARKS } from './v032OracleBenchmarks.js';
 import { POE1_TAIL_BENCHMARKS } from './poe1TailBenchmarks.js';
 import { acidicConcoctionBenchmarks } from './poe2/acidicConcoctionBenchmarks.js';
 import { toxicQuiverBenchmarks } from './poe2/toxicQuiverBenchmarks.js';
+import { v1ParityBenchmarks } from './poe2/v1ParityBenchmarks.js';
 
 export interface OracleBenchmarkCase {
   id: string;
@@ -8515,4 +8516,5 @@ Implicits: 0
   },
   ...acidicConcoctionBenchmarks,
   ...toxicQuiverBenchmarks,
+  ...v1ParityBenchmarks,
 );
