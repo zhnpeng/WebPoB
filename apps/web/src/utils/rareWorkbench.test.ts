@@ -1533,3 +1533,28 @@ describe('two-handed trap workbench innate skills', () => {
     }
   });
 });
+
+describe('PoE 2 ranged weapon suffix pools', () => {
+  it.each([
+    ['Chieftain Bow', '+4 to Level of all Projectile Skills'],
+    ['Intricate Crossbow', '+5 to Level of all Projectile Skills'],
+  ])('offers Projectile Skills and excludes Melee Skills in the %s suffix pool', (baseName, projectileLine) => {
+    loadOfficialWorkbenchFixtures('poe2');
+    const baseEntry = data.getBaseItemStats(baseName, 0, 'poe2')!;
+    const suffixes = data.queryCraftModFamilies({
+      game: 'poe2', slot: 'Weapon 1', baseEntry, kind: 'suffix', pool: 'base',
+    });
+    const templates = suffixes.flatMap(family => family.tiers.map(tier => tier.template));
+    expect(templates.some(template => template.includes('Melee Skills'))).toBe(false);
+    expect(templates).toContain(projectileLine);
+    const projectile = suffixes.find(family => family.tiers[0]?.template === projectileLine)!;
+    const affix = createActiveAffixFromFamily(projectile, 0, 50);
+    const crafted = buildCraftedRareItem({
+      id: 'ranged-regression', baseName, baseEntry, slot: 'Weapon 1', quality: 20, affixes: [affix],
+    });
+    expect(crafted.explicits).toEqual([projectileLine]);
+    const loaded = loadEquippedItemIntoWorkbench(crafted, 'poe2', 'Weapon 1', baseEntry);
+    expect(loaded.suffixes[0]).toMatchObject({ familyId: projectile.id, tierId: projectile.tiers[0]!.id });
+    expect(loaded.preservedCustomExplicits).toEqual([]);
+  });
+});
