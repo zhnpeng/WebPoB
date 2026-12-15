@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.26",
+      "tag": "v0.9.26",
+      "commit": "f8fbe0d",
+      "deploymentId": "d7b61559-ce82-4002-b9e5-b1bb07e1e7f2",
+      "previewUrl": "https://d7b61559.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Fix PoE 2 1.0 Bow/Crossbow melee skill suffix leak (#34), sync 1.0 crafting affix catalog, and harden Rare Workbench class-specific affix pools",
+      "status": "active",
+      "deployedAt": "2026-12-15T16:12:58.002Z"
+    },
+    {
       "version": "0.9.25",
       "tag": "v0.9.25",
       "commit": "4ba34ac",
@@ -11,7 +22,7 @@
       "previewUrl": "https://4c465787.webpob.pages.dev",
       "branch": "main",
       "notes": "Refined PoE 2 1.0 calculation parity, build-code export details, and changelog hygiene.",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-15T12:59:09.475Z"
     },
     {
@@ -894,5 +905,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-15T12:59:09.475Z"
+  "updatedAt": "2026-12-15T16:12:58.002Z"
 }
