@@ -677,4 +677,29 @@ describe('fetchMaxrollPoe2PlannerBuild', () => {
     expect(rtBody.filledSocketCount).toBe(0);
     expect(rtBody.runes ?? []).toEqual([]);
   });
+
+  it('strips Maxroll internal embed anchor markers like {1} and {6} from profile, tree, equipment, and skill step titles', () => {
+    const build = parseMaxrollPoe2Planner({
+      id: 'anchor_tag_case',
+      name: 'Thorns Ritualist{0}',
+      data: JSON.stringify({
+        activeProfile: 0,
+        profiles: [{
+          name: 'Variant 1{1}',
+          class: 'DexFour',
+          ascendancy: 'Huntress3',
+          level: 100,
+          passives: { active: 0, variants: [{ name: 'Endgame{2}', history: [110] }] },
+          equipment: { active: 0, variants: [{ name: 'End of Campaign & Early Mapping{6}', items: {} }] },
+          skills: { step: 0, steps: [{ name: 'Act 1{1}', skills: [] }] },
+        }],
+        items: {},
+      }),
+    }, { resolvers });
+    expect(build.name).toBe('Thorns Ritualist');
+    expect(build.treeSpecs?.[0]?.title).toBe('Variant 1 — Endgame');
+    expect(build.itemSets?.[0]?.title).toBe('Variant 1 — End of Campaign & Early Mapping');
+    expect(build.skillSets?.[0]?.title).toBe('Variant 1 — Act 1');
+    expect(build.notes).not.toMatch(/\{\d+\}/);
+  });
 });

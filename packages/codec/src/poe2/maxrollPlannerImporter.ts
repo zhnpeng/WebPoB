@@ -642,6 +642,11 @@ function convertSkills(step: NonNullable<NonNullable<MaxrollPoe2Profile['skills'
   return { skills, mainSkillGroupId: best?.id ?? '' };
 }
 
+/** Strip Maxroll's internal embed anchor markers (e.g. "Endgame{6}" -> "Endgame"). */
+function cleanMaxrollLabel(label: string | undefined): string {
+  return (label ?? '').replace(/\s*\{\d+\}/g, '').trim();
+}
+
 export function parseMaxrollPoe2Planner(
   raw: MaxrollPoe2PlannerResponse | MaxrollPoe2PlannerData,
   options?: MaxrollPoe2PlannerParseOptions,
@@ -683,7 +688,7 @@ export function parseMaxrollPoe2Planner(
   let activeItemSetIndex = 0;
   let activeSkillSetIndex = 0;
   for (const [index, entry] of data.profiles.entries()) {
-    const title = entry.name || `Profile ${index + 1}`;
+    const title = cleanMaxrollLabel(entry.name) || `Profile ${index + 1}`;
     const character = characterClass(entry, response?.class);
     const variants = entry.passives?.variants?.length ? entry.passives.variants : [{}];
     const equipment = entry.equipment?.variants?.length ? entry.equipment.variants : [{}];
@@ -693,10 +698,13 @@ export function parseMaxrollPoe2Planner(
       activeItemSetIndex = itemSets.length + clampIndex(entry.equipment?.active, equipment.length);
       activeSkillSetIndex = skillSets.length + clampIndex(entry.skills?.step ?? entry.skills?.active, steps.length);
     }
-    const profileTreeSpecs = variants.map(variant => convertTree(
-      variant, variant.name ? `${title} — ${variant.name}` : title, tree,
-      character.classId, character.ascendancyId, resolveItem,
-    ));
+    const profileTreeSpecs = variants.map((variant) => {
+      const variantLabel = cleanMaxrollLabel(variant.name);
+      return convertTree(
+        variant, variantLabel ? `${title} — ${variantLabel}` : title, tree,
+        character.classId, character.ascendancyId, resolveItem,
+      );
+    });
     treeSpecs.push(...profileTreeSpecs);
     const profileActiveSpec = profileTreeSpecs[clampIndex(entry.passives?.active, profileTreeSpecs.length)]!;
     for (const variant of equipment) {
@@ -707,19 +715,21 @@ export function parseMaxrollPoe2Planner(
         const id = resolveItem(ref, slot);
         if (id) equipped[slot] = id;
       }
-      itemSets.push({ id: String(itemSets.length + 1), title: variant.name ? `${title} — ${variant.name}` : title, weaponSet: 1, equipped });
+      const variantLabel = cleanMaxrollLabel(variant.name);
+      itemSets.push({ id: String(itemSets.length + 1), title: variantLabel ? `${title} — ${variantLabel}` : title, weaponSet: 1, equipped });
     }
     const ascendancyGrants = collectAscendancyGrantedSkills(
       profileActiveSpec, tree, character.classId, character.ascendancyId,
     );
     for (const step of steps) {
-      skillSets.push({ id: String(skillSets.length + 1), title: step.name ? `${title} — ${step.name}` : title,
+      const stepLabel = cleanMaxrollLabel(step.name);
+      skillSets.push({ id: String(skillSets.length + 1), title: stepLabel ? `${title} — ${stepLabel}` : title,
         ...convertSkills(step, `maxroll_skills_${skillSets.length}`, lookup, ascendancyGrants) });
     }
   }
   const level = Math.max(1, Math.min(100, Math.round(Number(profile.level) || 1)));
   const plannerId = options?.plannerId ?? response?.id;
-  const name = response?.name || profile.name || 'Maxroll PoE 2 Planner';
+  const name = cleanMaxrollLabel(response?.name) || cleanMaxrollLabel(profile.name) || 'Maxroll PoE 2 Planner';
   const activeSkills = skillSets[activeSkillSetIndex]!;
   return {
     id: `maxroll_${plannerId ?? 'planner'}`, name, game: 'poe2', level, classId, ascendancyId,
@@ -729,7 +739,7 @@ export function parseMaxrollPoe2Planner(
     skills: activeSkills.skills, mainSkillGroupId: activeSkills.mainSkillGroupId, skillSets, activeSkillSetIndex,
     config: { ...createDefaultConfig(), ...resolveCharacterDefaultEnemyConfig('poe2', level) },
     notes: [`Imported from Maxroll PoE 2 Planner: ${name}`, ...(plannerId ? [`Planner ID: ${plannerId}`] : []),
-      'Profiles:', ...data.profiles.map((entry, index) => `- ${entry.name || `Profile ${index + 1}`}${index === activeProfile ? ' (active)' : ''}`)].join('\n'),
+      'Profiles:', ...data.profiles.map((entry, index) => `- ${cleanMaxrollLabel(entry.name) || `Profile ${index + 1}`}${index === activeProfile ? ' (active)' : ''}`)].join('\n'),
   };
 }
 
