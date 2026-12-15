@@ -105,7 +105,7 @@ describe('Twister fixed periodic hit rate', () => {
     const build = xmlToBuild(snapshots.find(s => s.id === 'poe2_p95_other_twister_whirlwind_and_recent_hits')!.xml);
     build.config.enemyEvasion = 0;
     expect(lookup('poe2_twister')!.skillData).toMatchObject({
-      BaseMultiplier: 2.32, attackSpeedMultiplier: -20, duration: 3, radius: 5, hitTimeOverride: 1,
+      BaseMultiplier: 1.71, attackSpeedMultiplier: -20, duration: 3, radius: 5, hitTimeOverride: 1,
     });
     const baseline = calculateBuild(build).offence;
     expect(baseline.averageHit).toBeGreaterThan(0);

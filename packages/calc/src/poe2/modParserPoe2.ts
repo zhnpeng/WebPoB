@@ -5476,6 +5476,11 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     pattern: /^Maximum Volatility is (\d+)$/i,
     build: (m, src) => [mkMod('VolatilityMax', 'OVERRIDE', Number(m[1]), src)],
   },
+  // Temporalis: "Skills have -2.03 seconds to Cooldown" (PoB2 CalcOffence.lua:417-426)
+  {
+    pattern: /^Skills have ([+-]?\d+(?:\.\d+)?) seconds? to Cooldown$/i,
+    build: (m, src) => [mkMod('CooldownRecoveryFromTemporalis', 'BASE', Number(m[1]), src)],
+  },
   // Wave 7G: Top PoE 2 corpus combat/defence rules (Blade Catcher, Reactive Growth, Grasping Wounds, Sanguimancy, Barrier of Venarius, Polished Iron, Projectile Bulwark, Immunities)
   {
     pattern: /^Defend with (\d+)% of Armour against (Critical Hits|Projectile Attacks)$/i,

@@ -1350,6 +1350,8 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
   }
   if (item.sockets) {
     lines.push(`Sockets: ${item.sockets}`);
+  } else if (game === 'poe2' && safeRunes.length > 0) {
+    lines.push(`Sockets: ${Array(safeRunes.length).fill('S').join(' ')}`);
   }
   if (safeRunes.length > 0) {
     for (const rune of safeRunes) {

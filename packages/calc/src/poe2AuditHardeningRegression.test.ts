@@ -73,6 +73,10 @@ describe('PoE 2 calculation audit regressions', () => {
 
   it('weights Brutality III armour bypass in crit and non-crit hits', () => {
     const build = auditBuild('brutality');
+    // PoE 2 v0.26.0 replaced SupportBrutalityPlayerThree with Pure Brutality (no armour bypass);
+    // bind legacy Brutality III explicitly to verify the armour-bypass weighting mechanic.
+    const brutalityGem = build.skills[0]?.gems.find((g) => /brutality/i.test(g.gemId));
+    if (brutalityGem) brutalityGem.gemId = 'poe2_brutalitysupportthree';
     const averageHit = () => calculateBuild(build).offence.averageHit;
     const withMode = (mode: string) => {
       build.config.rawInputs = { ...build.config.rawInputs, ChanceToIgnoreEnemyPhysicalDamageReductionMode: mode };
