@@ -123,14 +123,18 @@ Modeled on upstream PathOfBuilding's `spec/System/` architecture plus WebPoB's r
 ## 4. Production Release & Rollback SOP
 
 ### 4.1 Production Release (Strict Staging-First Gate)
-1. **Mandatory Staging Gate First (Hard Blocker)**: Before proposing or running `pnpm release:deploy` for **any** code, UI, or data release, you MUST first deploy to Staging via the maintainer runbook, verify the QA gate reports `READY TO RELEASE` (`overallReady: true`), record the staging deploy, and let the user verify Staging. **Never skip Staging and jump straight to production deployment.**
-2. **Pre-Flight**: Confirm clean working tree (`git status`), verified public Git identity (§2.1), staged-diff privacy scan (§2.3), and 100% passing checks (§3).
-3. **Deploy Exclusively via Release CLI with Auto-Rollback**:
+1. **Mandatory Staging Gate First (Hard Blocker)**: Before proposing or running `pnpm release:deploy` for **any** code, UI, or data release, you MUST first finalize the upcoming version entry in `apps/web/changelog.json`, deploy to Staging via the maintainer runbook, verify the QA gate reports `READY TO RELEASE` (`overallReady: true`), record the staging deploy, and let the user verify Staging. **Never skip Staging and jump straight to production deployment.**
+2. **Player-Facing Changelog Review at Staging (Mandatory)**:
+   - Write `apps/web/changelog.json` before Staging deploy so the upcoming notes are live on Staging and checked by `apps/web/src/utils/changelogHygiene.test.ts`.
+   - Keep entries player-facing: detail user-reported bug fixes and new features, summarize internal calculation accuracy fixes concisely, align skill/passive/item names with official in-game localization, and never mention internal tooling, upstream repository names/PRs, or raw internal identifiers.
+   - **Always display the upcoming version's full `apps/web/changelog.json` content (full `zh-CN` copy, plus `zh-TW` / `en` confirmation) directly in the Staging verification report to the user**, so the user can review the changelog wording together with Staging before approving Production release.
+3. **Pre-Flight**: Confirm clean working tree (`git status`), verified public Git identity (§2.1), staged-diff privacy scan (§2.3), and 100% passing checks (§3).
+4. **Deploy Exclusively via Release CLI with Auto-Rollback**:
    ```bash
    # Use --bump patch | minor | major
    pnpm release:deploy -- --bump patch --notes "<concise public release notes>" --auto-rollback
    ```
-4. **Verify & Push**: Confirm post-deploy smoke checks pass (`4/4 PASS`), review generated `releases.json`, `docs/DEPLOY_LOG.md`, and `docs/deploys/<record>.md`, commit if needed, and push:
+5. **Verify & Push**: Confirm post-deploy smoke checks pass (`4/4 PASS`), review generated `releases.json`, `docs/DEPLOY_LOG.md`, and `docs/deploys/<record>.md`, commit if needed, and push:
    ```bash
    git push origin main --follow-tags
    ```
