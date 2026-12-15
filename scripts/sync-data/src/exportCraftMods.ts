@@ -387,7 +387,7 @@ async function readTable(dir: string, file: string): Promise<Lua> {
   return parseLuaTable(await fs.readFile(path.join(dir, file), 'utf8')) as Lua;
 }
 
-async function readBases(dir: string, game: GameId): Promise<Map<string, Lua>> {
+export async function readBases(dir: string, game: GameId): Promise<Map<string, Lua>> {
   const result = new Map<string, Lua>();
   for (const file of (await fs.readdir(path.join(dir, 'Bases'))).filter(f => f.endsWith('.lua')).sort()) {
     const source = await fs.readFile(path.join(dir, 'Bases', file), 'utf8');
@@ -395,7 +395,8 @@ async function readBases(dir: string, game: GameId): Promise<Map<string, Lua>> {
       const base = parseLuaTable(match[2]!) as Lua;
       if (game === 'poe2' && base.type === 'Staff' && (base.tags?.warstaff || base.subType === 'Warstaff')) base.type = 'Quarterstaff';
       if (game === 'poe2' && base.type === 'TrapTool') base.type = 'Trap';
-      result.set(match[1]!.replace(/\\"/g, '"'), base);
+      const name = typeof base.name === 'string' ? base.name : match[1]!.replace(/\\"/g, '"');
+      result.set(name, base);
     }
   }
   return result;
