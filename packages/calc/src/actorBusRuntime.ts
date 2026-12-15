@@ -817,9 +817,14 @@ export function injectCompiledGemMods(
           : Math.trunc(val * mult * 100 + Math.sign(val) * 1e-7) / 100;
     }
 
-    if (cm.name.startsWith('Condition:') && cm.type === 'FLAG' && val === true) {
+    const isUnconditionalPlayerMod =
+      (!cm.tags || cm.tags.length === 0) &&
+      !cm.condition &&
+      cm.target !== 'enemy' &&
+      cm.target !== 'minion';
+    if (isUnconditionalPlayerMod && cm.name.startsWith('Condition:') && cm.type === 'FLAG' && val === true) {
       skillDb.setCondition(cm.name.slice('Condition:'.length), true);
-    } else if (cm.name.startsWith('Multiplier:') && cm.type === 'BASE' && typeof val === 'number') {
+    } else if (isUnconditionalPlayerMod && cm.name.startsWith('Multiplier:') && cm.type === 'BASE' && typeof val === 'number') {
       const multKey = cm.name.slice('Multiplier:'.length);
       skillDb.setMultiplier(multKey, val);
       if (multKey === 'WindDancerStacksLimit') {

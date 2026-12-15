@@ -12,8 +12,10 @@ import {
   type CompactGemsPayload,
 } from '@webpob/data';
 import { calculateBuild } from '../engine.js';
+import { ModDB } from '../modDb.js';
 import { parseModLine } from '../modParser.js';
 import { resolveActiveSkillPartAndStats } from '../multiPartAndMetaRuntime.js';
+import { calcPoe2FreezeRate, estimatePoe2EnergySource } from './poe2MetaTriggers.js';
 
 const poe2GemsPayload = JSON.parse(
   readFileSync(new URL('../../../../apps/web/public/data/poe2-gems.json', import.meta.url), 'utf8'),
@@ -450,5 +452,150 @@ describe('PoE 2 v0.26.0 accuracy & skill-compiler regressions', () => {
     const baseDps = calculateBuild(base).offence.totalDps;
     const bpDps = calculateBuild(withBloodPrice).offence.totalDps;
     expect(bpDps / baseDps).toBeCloseTo(100 / 90, 3);
+  });
+
+  it('does not leak tagged Condition:AncestrallyBoosted from Ancestral Crescendo onto Ice Strike Normal Strikes (only Final Strike empowers Rakiata Flow)', () => {
+    const staff = getBaseItemStats('Lunar Quarterstaff', 0, 'poe2')?.weapon;
+    expect(staff).toBeDefined();
+
+    const makeIceStrike = (skillPart: number, withRakiata: boolean) => {
+      const gems = withRakiata
+        ? ['poe2_icestrike', 'poe2_ancestralcrescendosupport', 'poe2_rakiatasflowsupport']
+        : ['poe2_icestrike', 'poe2_ancestralcrescendosupport'];
+      const b = makePoe2Build(gems, {
+        customMods: "Your Hits can't be Evaded\nNever deal Critical Hits",
+      });
+      b.config.enemyColdResist = 50;
+      b.skills[0]!.gems[0]!.skillPart = skillPart;
+      b.items.w1 = {
+        id: 'w1', name: 'Test Staff', baseName: 'Lunar Quarterstaff', rarity: 'NORMAL',
+        slotType: 'Weapon 1', quality: 0, implicits: [], explicits: [], weaponStats: staff,
+      };
+      b.equipped['Weapon 1'] = 'w1';
+      return calculateBuild(b);
+    };
+
+    // Part 1 (Normal Strikes): FinalStrike is false -> Rakiata's Flow must NOT invert 50% Cold Resist.
+    const normalBase = makeIceStrike(1, false).offence.damageByType.Cold.average;
+    const normalRakiata = makeIceStrike(1, true).offence.damageByType.Cold.average;
+    expect(normalRakiata / normalBase).toBeCloseTo(1.0, 3);
+
+    // Part 2 (Third Strike / FinalStrike): FinalStrike -> AncestrallyBoosted -> Empowered -> 50% -> -50% (3.0x Cold).
+    const finalBase = makeIceStrike(2, false).offence.damageByType.Cold.average;
+    const finalRakiata = makeIceStrike(2, true).offence.damageByType.Cold.average;
+    expect(finalRakiata / finalBase).toBeCloseTo(3.0, 2);
+  });
+
+  it('scales Cast on Elemental Ailment trigger rate using PoE 2 EnemyAilmentThreshold and Boss PoiseThreshold (None > Boss > Pinnacle)', () => {
+    const makeCoEABuild = (enemyIsBoss: 'None' | 'Guardian' | 'Pinnacle', rawBoss?: string) => {
+      const b = makePoe2Build(['poe2_castonelementalailment', 'poe2_comet'], {
+        customMods: 'Never deal Critical Hits\n100% increased Spell Damage',
+      });
+      b.config.enemyLevel = 85;
+      b.config.enemyIsBoss = enemyIsBoss;
+      b.config.rawInputs = rawBoss ? { enemyIsBoss: rawBoss } : {};
+      b.skills.push({
+        id: 'source', label: 'Ice Nova', enabled: true,
+        gems: [{ instanceId: 'src-1', gemId: 'poe2_icenova', level: 20, quality: 0, enabled: true }],
+      });
+      return calculateBuild(b).offence;
+    };
+
+    const vsNone = makeCoEABuild('None', 'None');
+    const vsBoss = makeCoEABuild('Guardian', 'Boss');
+    const vsPinnacle = makeCoEABuild('Pinnacle', 'Pinnacle');
+    expect(vsNone.triggerRate).toBeGreaterThan(0);
+    expect(vsBoss.triggerRate).toBeGreaterThan(0);
+    expect(vsPinnacle.triggerRate).toBeGreaterThan(0);
+    // Boss (18.78x PoiseThreshold) freezes far less often than Normal (1x), and Pinnacle (56.28x) even less.
+    expect(vsNone.triggerRate!).toBeGreaterThan(vsBoss.triggerRate! * 5);
+    expect(vsBoss.triggerRate!).toBeGreaterThan(vsPinnacle.triggerRate! * 2);
+  });
+
+  it('caps non-crit and crit Shock chances separately before averaging and honors Elemental Ailment duration on Freeze rate', () => {
+    const sparkDef = getGemById('poe2', 'poe2_spark')!;
+    const baseOffence = {
+      mainSkillName: { en: 'Spark', zh: '电球' },
+      skillType: 'Spell' as const,
+      speed: 1,
+      hitChance: 100,
+      critChance: 50,
+      critMultiplier: 200,
+      effectiveCritMultiplier: 1.5,
+      averageHit: 450,
+      hitDps: 450,
+      totalDps: 450,
+      igniteDps: 0,
+      bleedDps: 0,
+      poisonDps: 0,
+      manaCost: 10,
+      manaPerSecond: 10,
+      damageByType: {
+        Physical: { min: 0, max: 0, average: 0 },
+        Fire: { min: 0, max: 0, average: 0 },
+        Cold: { min: 0, max: 0, average: 0 },
+        Lightning: { min: 300, max: 300, average: 300 },
+        Chaos: { min: 0, max: 0, average: 0 },
+      },
+    };
+    // 300 / 100 * 25 = 75% non-crit, 600 / 100 * 25 = 150% -> capped at 100% crit; 0.5*75 + 0.5*100 = 87.5%.
+    const shockSrc = estimatePoe2EnergySource({
+      def: sparkDef,
+      offence: baseOffence,
+      db: new ModDB(),
+      enemyLevel: 85,
+      ailmentThreshold: 100,
+    });
+    expect(shockSrc.shockChance).toBeCloseTo(87.5, 4);
+
+    // 100% increased Duration of Elemental Ailments doubles frozen time from 4s -> 8s, halving sustained freeze rate.
+    const freezeOffence = {
+      ...baseOffence,
+      speed: 10,
+      critChance: 0,
+      effectiveCritMultiplier: 1,
+      damageByType: {
+        ...baseOffence.damageByType,
+        Lightning: { min: 0, max: 0, average: 0 },
+        Cold: { min: 1_000_000, max: 1_000_000, average: 1_000_000 },
+      },
+    };
+    const dbWithElemDur = new ModDB();
+    dbWithElemDur.addMod({
+      name: 'EnemyElementalAilmentDuration',
+      type: 'INC',
+      value: 100,
+      flags: 0,
+      keywordFlags: 0,
+      source: 'Test',
+    });
+    const freezeSrc = estimatePoe2EnergySource({
+      def: sparkDef,
+      offence: freezeOffence,
+      db: dbWithElemDur,
+      enemyLevel: 85,
+      rates: { hitRate: 10, useRate: 10, critChance: 0 },
+    });
+    expect(freezeSrc.freezeRate).toBeCloseTo(calcPoe2FreezeRate(10, (1_000_000 * 2.1 / 271810) * 100, 8), 6);
+
+    // Simultaneous player (+100% EnemyElementalAilmentDuration) and enemy (+100% SelfFreezeDuration) combine additively: 4 * (1 + 1 + 1) = 12s (not 16s).
+    const enemyDbWithFreezeDur = new ModDB();
+    enemyDbWithFreezeDur.addMod({
+      name: 'SelfFreezeDuration',
+      type: 'INC',
+      value: 100,
+      flags: 0,
+      keywordFlags: 0,
+      source: 'Test',
+    });
+    const combinedFreezeSrc = estimatePoe2EnergySource({
+      def: sparkDef,
+      offence: freezeOffence,
+      db: dbWithElemDur,
+      enemyDb: enemyDbWithFreezeDur,
+      enemyLevel: 85,
+      rates: { hitRate: 10, useRate: 10, critChance: 0 },
+    });
+    expect(combinedFreezeSrc.freezeRate).toBeCloseTo(calcPoe2FreezeRate(10, (1_000_000 * 2.1 / 271810) * 100, 12), 6);
   });
 });

@@ -655,7 +655,8 @@ export function buildToPobXml(build: Build): string {
           (gem.gemId.startsWith('poe2_playerdefault') ||
             gem.fromItem ||
             (def?.category !== 'support' && group.source?.startsWith('Item:')) ||
-            Boolean(def?.category !== 'support' && def?.color === 'white' && def.tags?.includes('shapeshift')));
+            Boolean(def?.category !== 'support' && def?.color === 'white' && def.tags?.includes('shapeshift')) ||
+            Boolean(def && def.category !== 'support' && def.uncutTier === undefined && def.gemType !== undefined));
         const exportedSkillId = gem.skillIdAttr || (isPoe2InnateOrItemSkill
           ? resolveCanonicalPoe2SkillId(gem.gemId, def?.altIds)
           : undefined);

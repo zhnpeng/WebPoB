@@ -278,6 +278,7 @@ function computeGroupOffence(
           squireBridgedSupports, uniqueGearResult, _defence }).skillDb;
         energySources.push(estimatePoe2EnergySource({
           def: candidate.def, offence: source.offence, db: sourceDb,
+          enemyDb: baseBuses.enemyDb,
           enemyLevel: build.config.enemyLevel,
           ailmentThreshold: typeof build.config.rawInputs?.enemyAilmentThreshold === 'number'
             ? build.config.rawInputs.enemyAilmentThreshold : undefined,
