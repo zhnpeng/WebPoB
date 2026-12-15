@@ -1212,6 +1212,7 @@ export function filterBasesForWorkbenchSlot(
 }
 
 export interface ImportedLocalStatSnapshot {
+  game: GameId;
   quality: number;
   signature: string;
   unscaledWeaponStats?: Item['weaponStats'];
@@ -1222,6 +1223,7 @@ function collectLocalStatLines(
   implicits: readonly string[],
   explicits: readonly string[],
   kind: 'weapon' | 'armour',
+  game: GameId = 'poe2',
 ): string[] {
   const lines = [...implicits, ...explicits]
     .map((line) => stripModAnnotations(line).trim())
@@ -1229,7 +1231,16 @@ function collectLocalStatLines(
   const pattern = kind === 'weapon'
     ? /^(?:Adds\s+\d+\s+to\s+\d+\s+(?:Physical|Fire|Cold|Lightning|Chaos)\s+Damage|\d+(?:\.\d+)?%\s+(?:increased|reduced)\s+(?:Physical Damage|Attack Speed|Critical (?:Strike|Hit) Chance)|\+?\d+(?:\.\d+)?%\s+to\s+Critical (?:Strike|Hit) Chance|Deals no Physical Damage)/i
     : /^(?:\+?\d+\s+to\s+(?:Armour and Evasion(?: Rating)?|Armour and Energy Shield|Evasion(?: Rating)? and Energy Shield|Armour, Evasion(?: Rating)? and Energy Shield|Armour|Evasion Rating|maximum Energy Shield|Ward)|\d+(?:\.\d+)?%\s+(?:increased|reduced)\s+(?:Armour and Evasion(?: Rating)?|Armour and Energy Shield|Evasion(?: Rating)? and Energy Shield|Armour, Evasion(?: Rating)? and Energy Shield|Armour|Evasion(?: Rating)?|(?:maximum )?Energy Shield|Ward|Defences|Block chance)|\+?\d+%\s+Chance to Block|Has no Energy Shield)/i;
-  return lines.filter((line) => pattern.test(line)).sort();
+  return lines
+    .filter((line) => {
+      if (!pattern.test(line)) return false;
+      // In PoE 1, "% increased/reduced maximum Energy Shield" is global, not local (localItem.ts:139).
+      if (kind === 'armour' && game === 'poe1' && /^\d+(?:\.\d+)?%\s+(?:increased|reduced)\s+maximum\s+Energy Shield$/i.test(line)) {
+        return false;
+      }
+      return true;
+    })
+    .sort();
 }
 
 function recoverUnscaledImportedWeaponStats(
@@ -1312,6 +1323,7 @@ function recoverUnscaledImportedArmourStats(
   quality: number,
   implicits: readonly string[],
   explicits: readonly string[],
+  game: GameId = 'poe2',
 ): NonNullable<Item['armourStats']> {
   let flatArm = 0; let flatEva = 0; let flatEs = 0; let flatWard = 0; let flatBlock = 0;
   let incArm = 0; let incEva = 0; let incEs = 0; let incWard = 0; let incBlock = 0;
@@ -1335,7 +1347,11 @@ function recoverUnscaledImportedArmourStats(
     m = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Evasion(?: Rating)?$/i);
     if (m) { incEva += Number(m[1]) * (m[2]!.toLowerCase() === 'reduced' ? -1 : 1); continue; }
     m = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+(?:maximum\s+)?Energy Shield$/i);
-    if (m) { incEs += Number(m[1]) * (m[2]!.toLowerCase() === 'reduced' ? -1 : 1); continue; }
+    if (m) {
+      if (game === 'poe1' && /maximum\s+Energy Shield$/i.test(line)) continue;
+      incEs += Number(m[1]) * (m[2]!.toLowerCase() === 'reduced' ? -1 : 1);
+      continue;
+    }
     m = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Ward$/i);
     if (m) { incWard += Number(m[1]) * (m[2]!.toLowerCase() === 'reduced' ? -1 : 1); continue; }
     m = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Block chance$/i);
@@ -1676,12 +1692,14 @@ export function loadEquippedItemIntoWorkbench(
           ...(item.localStatsPrecomputed
             ? {
                 importedLocalState: {
+                  game,
                   quality: item.quality,
                   signature: JSON.stringify(
                     collectLocalStatLines(
                       item.implicits,
                       item.explicits,
                       item.weaponStats && !baseEntry?.weapon ? 'weapon' : 'armour',
+                      game,
                     ),
                   ),
                   ...(item.weaponStats && !baseEntry?.weapon
@@ -1701,6 +1719,7 @@ export function loadEquippedItemIntoWorkbench(
                           item.quality,
                           item.implicits,
                           item.explicits,
+                          game,
                         ),
                       }
                     : {}),
@@ -1939,7 +1958,12 @@ export function buildCraftedRareItem(opts: {
     opts.importedLocalState &&
     (clampedQuality !== opts.importedLocalState.quality ||
       JSON.stringify(
-        collectLocalStatLines(implicits, explicits, usesImportedWeapon ? 'weapon' : 'armour'),
+        collectLocalStatLines(
+          implicits,
+          explicits,
+          usesImportedWeapon ? 'weapon' : 'armour',
+          opts.importedLocalState.game,
+        ),
       ) !== opts.importedLocalState.signature),
   );
 
