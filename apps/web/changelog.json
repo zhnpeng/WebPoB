@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.9.25",
+    "date": "2026-12-15",
+    "notes": {
+      "zh-CN": [
+        "进一步修复多项 PoE 2 1.0 计算精度与 PoB 导出细节问题（涵盖精魂保留、元素异常触发速率、部分技能／装备条件计算及无切割阶技能导出）。"
+      ],
+      "zh-TW": [
+        "進一步修復多項 PoE 2 1.0 計算精準度與 PoB 匯出細節問題（涵蓋精魂保留、元素異常觸發速率、部分技能／裝備條件計算及無切割階技能匯出）。"
+      ],
+      "en": [
+        "Refined PoE 2 1.0 calculation parity and PoB export details (Spirit reservation, elemental ailment trigger cadence, conditional skill/gear modifiers, and tierless skill exports)."
+      ]
+    }
+  },
+  {
     "version": "0.9.24",
     "date": "2026-12-15",
     "notes": {
