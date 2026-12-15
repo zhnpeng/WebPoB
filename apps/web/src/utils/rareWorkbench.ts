@@ -1227,8 +1227,8 @@ function collectLocalStatLines(
     .map((line) => stripModAnnotations(line).trim())
     .filter(Boolean);
   const pattern = kind === 'weapon'
-    ? /^(?:Adds\s+\d+\s+to\s+\d+\s+(?:Physical|Fire|Cold|Lightning|Chaos)\s+Damage|(?:\d+(?:\.\d+)?%\s+increased|reduced)\s+(?:Physical Damage|Attack Speed|Critical (?:Strike|Hit) Chance)|\+?\d+(?:\.\d+)?%\s+to\s+Critical (?:Strike|Hit) Chance|Deals no Physical Damage)/i
-    : /^(?:\+?\d+\s+to\s+(?:Armour|Evasion Rating|maximum Energy Shield|Ward)|(?:\d+(?:\.\d+)?%\s+increased|reduced)\s+(?:Armour|Evasion|Energy Shield|Ward|Armour and Evasion|Armour and Energy Shield|Evasion and Energy Shield|Armour, Evasion and Energy Shield|Block chance)|\+?\d+%\s+Chance to Block|Has no Energy Shield)/i;
+    ? /^(?:Adds\s+\d+\s+to\s+\d+\s+(?:Physical|Fire|Cold|Lightning|Chaos)\s+Damage|\d+(?:\.\d+)?%\s+(?:increased|reduced)\s+(?:Physical Damage|Attack Speed|Critical (?:Strike|Hit) Chance)|\+?\d+(?:\.\d+)?%\s+to\s+Critical (?:Strike|Hit) Chance|Deals no Physical Damage)/i
+    : /^(?:\+?\d+\s+to\s+(?:Armour and Evasion(?: Rating)?|Armour and Energy Shield|Evasion(?: Rating)? and Energy Shield|Armour, Evasion(?: Rating)? and Energy Shield|Armour|Evasion Rating|maximum Energy Shield|Ward)|\d+(?:\.\d+)?%\s+(?:increased|reduced)\s+(?:Armour and Evasion(?: Rating)?|Armour and Energy Shield|Evasion(?: Rating)? and Energy Shield|Armour, Evasion(?: Rating)? and Energy Shield|Armour|Evasion(?: Rating)?|(?:maximum )?Energy Shield|Ward|Defences|Block chance)|\+?\d+%\s+Chance to Block|Has no Energy Shield)/i;
   return lines.filter((line) => pattern.test(line)).sort();
 }
 
@@ -1320,26 +1320,36 @@ function recoverUnscaledImportedArmourStats(
     let m = line.match(/^\+?(\d+)\s+to\s+Armour$/i); if (m) { flatArm += Number(m[1]); continue; }
     m = line.match(/^\+?(\d+)\s+to\s+Evasion Rating$/i); if (m) { flatEva += Number(m[1]); continue; }
     m = line.match(/^\+?(\d+)\s+to\s+maximum Energy Shield$/i); if (m) { flatEs += Number(m[1]); continue; }
+    m = line.match(/^\+?(\d+)\s+to\s+Armour and Evasion(?: Rating)?$/i);
+    if (m) { const v = Number(m[1]); flatArm += v; flatEva += v; continue; }
+    m = line.match(/^\+?(\d+)\s+to\s+Armour and Energy Shield$/i);
+    if (m) { const v = Number(m[1]); flatArm += v; flatEs += v; continue; }
+    m = line.match(/^\+?(\d+)\s+to\s+Evasion(?: Rating)? and Energy Shield$/i);
+    if (m) { const v = Number(m[1]); flatEva += v; flatEs += v; continue; }
+    m = line.match(/^\+?(\d+)\s+to\s+Armour, Evasion(?: Rating)? and Energy Shield$/i);
+    if (m) { const v = Number(m[1]); flatArm += v; flatEva += v; flatEs += v; continue; }
     m = line.match(/^\+?(\d+)\s+to\s+Ward$/i); if (m) { flatWard += Number(m[1]); continue; }
     m = line.match(/^\+?(\d+)%\s+Chance to Block$/i); if (m) { flatBlock += Number(m[1]); continue; }
     m = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Armour$/i);
     if (m) { incArm += Number(m[1]) * (m[2]!.toLowerCase() === 'reduced' ? -1 : 1); continue; }
     m = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Evasion(?: Rating)?$/i);
     if (m) { incEva += Number(m[1]) * (m[2]!.toLowerCase() === 'reduced' ? -1 : 1); continue; }
-    m = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Energy Shield$/i);
+    m = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+(?:maximum\s+)?Energy Shield$/i);
     if (m) { incEs += Number(m[1]) * (m[2]!.toLowerCase() === 'reduced' ? -1 : 1); continue; }
     m = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Ward$/i);
     if (m) { incWard += Number(m[1]) * (m[2]!.toLowerCase() === 'reduced' ? -1 : 1); continue; }
     m = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Block chance$/i);
     if (m) { incBlock += Number(m[1]) * (m[2]!.toLowerCase() === 'reduced' ? -1 : 1); continue; }
-    m = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Armour and Evasion$/i);
+    m = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Armour and Evasion(?: Rating)?$/i);
     if (m) { const v = Number(m[1]) * (m[2]!.toLowerCase() === 'reduced' ? -1 : 1); incArm += v; incEva += v; continue; }
     m = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Armour and Energy Shield$/i);
     if (m) { const v = Number(m[1]) * (m[2]!.toLowerCase() === 'reduced' ? -1 : 1); incArm += v; incEs += v; continue; }
-    m = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Evasion and Energy Shield$/i);
+    m = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Evasion(?: Rating)? and Energy Shield$/i);
     if (m) { const v = Number(m[1]) * (m[2]!.toLowerCase() === 'reduced' ? -1 : 1); incEva += v; incEs += v; continue; }
-    m = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Armour, Evasion and Energy Shield$/i);
-    if (m) { const v = Number(m[1]) * (m[2]!.toLowerCase() === 'reduced' ? -1 : 1); incArm += v; incEva += v; incEs += v; }
+    m = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Armour, Evasion(?: Rating)? and Energy Shield$/i);
+    if (m) { const v = Number(m[1]) * (m[2]!.toLowerCase() === 'reduced' ? -1 : 1); incArm += v; incEva += v; incEs += v; continue; }
+    m = line.match(/^(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Defences$/i);
+    if (m) { const v = Number(m[1]) * (m[2]!.toLowerCase() === 'reduced' ? -1 : 1); incArm += v; incEva += v; incEs += v; incWard += v; }
   }
   const qMult = 1 + Math.max(0, quality) / 100;
   const inv = (val: number | undefined, inc: number, flat: number) =>

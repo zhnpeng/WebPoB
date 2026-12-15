@@ -1723,6 +1723,49 @@ describe('unresolved imported workbench bases', () => {
     expect(resolveItemEffectiveStats(strippedPlate, 'poe2').armourStats).toMatchObject({ armour: 240 });
     const zeroQualityPlate = buildCraftedRareItem({ ...loadedPlate, quality: 0, baseEntry: plateEntry, slot: 'Body Armour', affixes: loadedPlateAffixes });
     expect(resolveItemEffectiveStats(zeroQualityPlate, 'poe2').armourStats).toMatchObject({ armour: 400 });
+
+    // 6. Removing reduced local weapon/armour modifiers triggers recovery cleanly
+    const reducedBow: Item = {
+      id: 'red-bow', name: 'Reduced Bow', baseName: 'Unknown Reduced Bow', slotType: 'Weapon 1', rarity: 'RARE', quality: 0,
+      implicits: [], explicits: ['50% reduced Physical Damage'],
+      weaponStats: { physicalMin: 10, physicalMax: 20, attacksPerSecond: 1.5, critChance: 5, weaponType: 'Bow', twoHanded: true },
+      localStatsPrecomputed: true,
+    };
+    const redBowEntry = resolveWorkbenchBaseEntry(reducedBow, [], 'Weapon 1', 'poe2');
+    const loadedRedBow = loadEquippedItemIntoWorkbench(reducedBow, 'poe2', 'Weapon 1', redBowEntry);
+    const restoredRedBow = buildCraftedRareItem({ ...loadedRedBow, baseEntry: redBowEntry, slot: 'Weapon 1', affixes: [], preservedCustomExplicits: [] });
+    expect(restoredRedBow.localStatsPrecomputed).toBe(false);
+    expect(resolveItemEffectiveStats(restoredRedBow, 'poe2').weaponStats).toMatchObject({ physicalMin: 20, physicalMax: 40 });
+
+    const reducedArmour: Item = {
+      id: 'red-arm', name: 'Reduced Armour', baseName: 'Unknown Reduced Plate', slotType: 'Body Armour', rarity: 'RARE', quality: 0,
+      implicits: [], explicits: ['50% reduced Armour'], armourStats: { armour: 100 }, localStatsPrecomputed: true,
+    };
+    const redArmEntry = resolveWorkbenchBaseEntry(reducedArmour, [], 'Body Armour', 'poe2');
+    const loadedRedArm = loadEquippedItemIntoWorkbench(reducedArmour, 'poe2', 'Body Armour', redArmEntry);
+    const restoredRedArm = buildCraftedRareItem({ ...loadedRedArm, baseEntry: redArmEntry, slot: 'Body Armour', affixes: [], preservedCustomExplicits: [] });
+    expect(restoredRedArm.localStatsPrecomputed).toBe(false);
+    expect(resolveItemEffectiveStats(restoredRedArm, 'poe2').armourStats).toMatchObject({ armour: 200 });
+
+    // 7. Hybrid Armour/Evasion Rating percent and flat mods avoid double-counting on quality edits
+    const hybridIncArmour: Item = {
+      id: 'hyb-inc', name: 'Hybrid Inc', baseName: 'Unknown Hybrid Mail', slotType: 'Body Armour', rarity: 'RARE', quality: 0,
+      implicits: [], explicits: ['100% increased Armour and Evasion Rating'], armourStats: { armour: 400, evasion: 200 }, localStatsPrecomputed: true,
+    };
+    const hybEntry = resolveWorkbenchBaseEntry(hybridIncArmour, [], 'Body Armour', 'poe2');
+    const loadedHybInc = loadEquippedItemIntoWorkbench(hybridIncArmour, 'poe2', 'Body Armour', hybEntry);
+    const hybIncAffixes = [...loadedHybInc.prefixes, ...loadedHybInc.suffixes].filter(affix => affix !== null);
+    const hybIncQual = buildCraftedRareItem({ ...loadedHybInc, quality: 20, baseEntry: hybEntry, slot: 'Body Armour', affixes: hybIncAffixes });
+    expect(resolveItemEffectiveStats(hybIncQual, 'poe2').armourStats).toMatchObject({ armour: 480, evasion: 240 });
+
+    const hybridFlatArmour: Item = {
+      id: 'hyb-flat', name: 'Hybrid Flat', baseName: 'Unknown Hybrid Mail', slotType: 'Body Armour', rarity: 'RARE', quality: 0,
+      implicits: [], explicits: ['+50 to Armour and Evasion Rating'], armourStats: { armour: 250, evasion: 150 }, localStatsPrecomputed: true,
+    };
+    const loadedHybFlat = loadEquippedItemIntoWorkbench(hybridFlatArmour, 'poe2', 'Body Armour', hybEntry);
+    const hybFlatAffixes = [...loadedHybFlat.prefixes, ...loadedHybFlat.suffixes].filter(affix => affix !== null);
+    const hybFlatQual = buildCraftedRareItem({ ...loadedHybFlat, quality: 20, baseEntry: hybEntry, slot: 'Body Armour', affixes: hybFlatAffixes });
+    expect(resolveItemEffectiveStats(hybFlatQual, 'poe2').armourStats).toMatchObject({ armour: 300, evasion: 180 });
   });
 });
 
