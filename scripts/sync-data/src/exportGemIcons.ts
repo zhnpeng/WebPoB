@@ -40,6 +40,17 @@ function attribute(tag: string, name: string): string | undefined {
   return value === undefined ? undefined : decode(value).trim();
 }
 
+const normalizeMatchName = (value: string, category: Category): string =>
+  value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(category === 'support' ? / Support$/ : /$^/, '')
+    .trim();
+
+const ALLOWED_ART_PATH_RE = /^\/image\/Art\/(?:2DItems\/Gems|2DArt\/SkillIcons|2DArt\/BuffIcons)\/.+\.webp$/i;
+const ALLOWED_DDS_PATH_RE = /^Art\/(?:2DItems\/Gems|2DArt\/SkillIcons|2DArt\/BuffIcons)\//i;
+const POE2_ATLAS_URL_RE = /^https:\/\/github\.com\/PathOfBuildingCommunity\/PathOfBuilding-PoE2\/blob\/[a-f0-9]{40}\/src\/Data\/Skills\/gem-icons_64_64_BC1\.dds\.zst$/;
+
 /** Generated tables omit </tr>; a new row or table end still closes the row. */
 function* gemTableRows(html: string): Generator<string> {
   const source = html.replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
@@ -62,7 +73,32 @@ function* gemTableRows(html: string): Generator<string> {
   }
 }
 
-/** Only take explicit gem table links, never construct image URLs from names. */
+/** PoE2DB renders newer 1.0 support/skill entries in self-contained Bootstrap flex cards. */
+function* gemFlexCards(html: string): Generator<string> {
+  const source = html.replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
+  let cardStart: number | undefined;
+  let cardDepth = 0;
+  for (const match of source.matchAll(/<(\/?)div\b([^>]*)>/gi)) {
+    const closing = match[1] === '/';
+    if (cardStart === undefined) {
+      if (closing) continue;
+      const cls = attribute(match[2]!, 'class') ?? '';
+      const tokens = new Set(cls.split(/\s+/));
+      if (tokens.has('d-flex') && tokens.has('border-top')) {
+        cardStart = match.index! + match[0].length;
+        cardDepth = 1;
+      }
+    } else {
+      cardDepth += closing ? -1 : 1;
+      if (cardDepth === 0) {
+        yield source.slice(cardStart, match.index);
+        cardStart = undefined;
+      }
+    }
+  }
+}
+
+/** Only take explicit gem table/card links, never construct image URLs from names. */
 export function parseGemIconPage(html: string, page: string, category: Category): SourceIcon[] {
   const pageUrl = new URL(page);
   const allowedHost = pageUrl.hostname === 'poedb.tw' ? 'cdn.poedb.tw'
@@ -78,10 +114,12 @@ export function parseGemIconPage(html: string, page: string, category: Category)
     } catch { return undefined; }
   };
   const result: SourceIcon[] = [];
-  for (const row of gemTableRows(html)) {
+  const seen = new Set<string>();
+  const tableNames = new Set<string>();
+  const extractFromContainer = (container: string, fromCard: boolean): void => {
     const images: Array<{ target: string; url: string }> = [];
     const names: Array<{ target: string; name: string }> = [];
-    for (const anchor of row.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi)) {
+    for (const anchor of container.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi)) {
       if (!attribute(anchor[1]!, 'class')?.split(/\s+/).some((name) => /^(?:gem_(?:red|green|blue|white)|gemitem)$/i.test(name))) continue;
       const href = target(attribute(anchor[1]!, 'href'));
       if (!href) continue;
@@ -93,15 +131,27 @@ export function parseGemIconPage(html: string, page: string, category: Category)
         try {
           const url = new URL(src, pageUrl);
           if (url.protocol !== 'https:' || url.hostname !== allowedHost || url.username || url.password || url.port
-            || !/^\/image\/Art\/(?:2DItems\/Gems|2DArt\/SkillIcons)\/.+\.webp$/i.test(url.pathname)) continue;
+            || !ALLOWED_ART_PATH_RE.test(url.pathname)) continue;
           images.push({ target: href, url: url.href });
         } catch { /* Malformed links never become export candidates. */ }
       }
     }
     for (const image of images) for (const name of names) {
-      if (image.target === name.target) result.push({ name: name.name, category, url: image.url, page });
+      if (image.target === name.target) {
+        const normalized = normalizeMatchName(name.name, category);
+        // Primary gem tables hold item icons; Bootstrap flex cards are used as a fallback
+        // for newer PoE 2 entries that are not listed in the main table yet.
+        if (fromCard && tableNames.has(normalized)) continue;
+        if (!fromCard) tableNames.add(normalized);
+        const dedupKey = `${name.name}\0${image.url}`;
+        if (seen.has(dedupKey)) continue;
+        seen.add(dedupKey);
+        result.push({ name: name.name, category, url: image.url, page });
+      }
     }
-  }
+  };
+  for (const row of gemTableRows(html)) extractFromContainer(row, false);
+  for (const card of gemFlexCards(html)) extractFromContainer(card, true);
   return result;
 }
 
@@ -109,8 +159,8 @@ export function parseGemIconPage(html: string, page: string, category: Category)
 export function matchGemIcons(gems: Gem[], sources: SourceIcon[]): Map<string, SourceIcon> {
   const matches = new Map<string, SourceIcon>();
   for (const gem of gems) {
-    const name = (value: string) => gem.cat === 'support' ? value.replace(/ Support$/, '') : value;
-    const candidates = sources.filter((s) => s.category === gem.cat && name(s.name) === name(gem.en));
+    const gemName = normalizeMatchName(gem.en, gem.cat);
+    const candidates = sources.filter((s) => s.category === gem.cat && normalizeMatchName(s.name, gem.cat) === gemName);
     if (new Set(candidates.map((s) => s.url)).size === 1) matches.set(gem.id, candidates[0]!);
   }
   return matches;
@@ -134,7 +184,7 @@ async function download(url: string): Promise<Buffer> {
   throw new Error(lastError instanceof Error && /^HTTP \d+$/.test(lastError.message) ? lastError.message : 'Download failed');
 }
 
-export async function exportGemIcons(options: { sourceDir: string; dataDir: string; output: string; upstreamPoe2?: string; datDir?: string; games?: readonly Game[] }): Promise<void> {
+export async function exportGemIcons(options: { sourceDir: string; dataDir: string; output: string; upstreamPoe2?: string; upstreamPoe2Rev?: string; datDir?: string; refreshHtml?: boolean; games?: readonly Game[] }): Promise<void> {
   await fs.mkdir(path.join(options.output, 'art'), { recursive: true });
   await fs.mkdir(options.sourceDir, { recursive: true });
   for (const game of (options.games ?? (['poe1', 'poe2'] as const))) {
@@ -157,8 +207,13 @@ export async function exportGemIcons(options: { sourceDir: string; dataDir: stri
       const url = `https://${host}/us/${pageName}`;
       const cache = path.join(options.sourceDir, `${game}-${pageName}.html`);
       let html: string;
-      try { html = await fs.readFile(cache, 'utf8'); }
-      catch { html = (await download(url)).toString('utf8'); await fs.writeFile(cache, html); }
+      if (options.refreshHtml) {
+        html = (await download(url)).toString('utf8');
+        await fs.writeFile(cache, html);
+      } else {
+        try { html = await fs.readFile(cache, 'utf8'); }
+        catch { html = (await download(url)).toString('utf8'); await fs.writeFile(cache, html); }
+      }
       catalog.sources.push({ url, sha256: sha256(html) });
       sources.push(...parseGemIconPage(html, url, category));
     }
@@ -173,21 +228,17 @@ export async function exportGemIcons(options: { sourceDir: string; dataDir: stri
     const coverageFor = (gem: Gem) => (primaryIds.has(gem.id) ? catalog.coverage : catalog.bundledCompatibility)[gem.cat];
     const mappings = matchGemIcons(gems, sources);
     // Keep already-published atlas artwork instead of downloading equivalent
-    // mirror images. It is regenerated and verified below from the same PoB
+    // mirror images. It is regenerated and verified below from the upstream PoB
     // revision, not copied from the previous output or resolved by runtime name.
     if (game === 'poe2' && options.upstreamPoe2) {
-      const available = await fs.stat(path.join(options.upstreamPoe2, 'src/Data/Skills')).then(() => true).catch(() => false);
-      if (available) {
-        const revision = execFileSync('git', ['-C', options.upstreamPoe2, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-        const atlasUrl = `https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/${revision}/src/Data/Skills/gem-icons_64_64_BC1.dds.zst`;
-        if (previous?.schemaVersion === 1 && previous.game === game) {
-          const atlasIds = new Set(gems.filter((gem) => {
-            const asset = previous.assets[previous.icons[gem.id]!];
-            return asset?.url === atlasUrl && asset.artPath && Number.isInteger(asset.slice);
-          }).map((gem) => gem.id));
-          for (const [id, canonical] of Object.entries(previous.compatibilityIds)) if (atlasIds.has(canonical)) atlasIds.add(id);
-          for (const id of atlasIds) mappings.delete(id);
-        }
+      const available = await fs.stat(path.join(options.upstreamPoe2, '.git')).then(() => true).catch(() => false);
+      if (available && previous?.schemaVersion === 1 && previous.game === game) {
+        const atlasIds = new Set(gems.filter((gem) => {
+          const asset = previous.assets[previous.icons[gem.id]!];
+          return Boolean(asset?.url && POE2_ATLAS_URL_RE.test(asset.url) && asset.artPath && Number.isInteger(asset.slice));
+        }).map((gem) => gem.id));
+        for (const [id, canonical] of Object.entries(previous.compatibilityIds)) if (atlasIds.has(canonical)) atlasIds.add(id);
+        for (const id of atlasIds) mappings.delete(id);
       }
     }
     const urls = [...new Set([...mappings.values()].map((s) => s.url))].sort();
@@ -226,29 +277,45 @@ export async function exportGemIcons(options: { sourceDir: string; dataDir: stri
     }
     if (game === 'poe2' && options.upstreamPoe2) {
       const skillsDir = path.join(options.upstreamPoe2, 'src/Data/Skills');
+      const useGitRev = Boolean(options.upstreamPoe2Rev);
       // A missing optional checkout is valid; a malformed existing export fails.
-      const available = await fs.stat(skillsDir).then(() => true).catch(() => false);
+      const available = await fs.stat(useGitRev ? path.join(options.upstreamPoe2, '.git') : skillsDir).then(() => true).catch(() => false);
       if (available) {
-        const revision = execFileSync('git', ['-C', options.upstreamPoe2, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+        const revision = execFileSync('git', ['-C', options.upstreamPoe2, 'rev-parse', options.upstreamPoe2Rev ?? 'HEAD'], { encoding: 'utf8' }).trim();
         if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error('Invalid upstream revision');
+        const readSkillText = async (file: string): Promise<string> => useGitRev
+          ? execFileSync('git', ['-C', options.upstreamPoe2!, 'show', `${revision}:src/Data/Skills/${file}`], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+          : await fs.readFile(path.join(skillsDir, file), 'utf8');
+        const readSkillBytes = async (file: string): Promise<Buffer> => useGitRev
+          ? execFileSync('git', ['-C', options.upstreamPoe2!, 'show', `${revision}:src/Data/Skills/${file}`], { maxBuffer: 64 * 1024 * 1024 })
+          : await fs.readFile(path.join(skillsDir, file));
+        const listSkillFiles = async (): Promise<string[]> => useGitRev
+          ? execFileSync('git', ['-C', options.upstreamPoe2!, 'ls-tree', '--name-only', `${revision}:src/Data/Skills`], { encoding: 'utf8' }).trim().split('\n')
+          : await fs.readdir(skillsDir);
         const base = `https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/${revision}/src/Data/Skills/`;
         const assetFile = 'SkillAssets.lua';
-        const assetText = await fs.readFile(path.join(skillsDir, assetFile), 'utf8');
+        const assetText = await readSkillText(assetFile);
         const atlasName = 'gem-icons_64_64_BC1.dds.zst';
         const coords = (parseLuaTable(assetText) as { ddsCoords: Record<string, Record<string, number>> }).ddsCoords[atlasName]!;
-        const compressed = await fs.readFile(path.join(skillsDir, atlasName));
+        const compressed = await readSkillBytes(atlasName);
         const dds = Buffer.from(zstdDecompressSync(compressed));
         catalog.sources.push({ url: base + assetFile, sha256: sha256(assetText) }, { url: base + atlasName, sha256: sha256(compressed) });
-        const skillIcons = new Map<string, { artPath: string; file: string }>();
-        for (const file of (await fs.readdir(skillsDir)).filter((name) => name.endsWith('.lua') && name !== assetFile).sort()) {
-          const text = await fs.readFile(path.join(skillsDir, file), 'utf8');
+        const skillIcons = new Map<string, { artPath: string; file: string; slice?: number }>();
+        for (const file of (await listSkillFiles()).filter((name) => name.endsWith('.lua') && name !== assetFile).sort()) {
+          const text = await readSkillText(file);
           catalog.sources.push({ url: base + file, sha256: sha256(text) });
           const blocks = text.split(/skills\["([^"]+)"\]\s*=\s*\{/);
           for (let i = 1; i < blocks.length; i += 2) {
             const icon = blocks[i + 1]?.match(/\bicon\s*=\s*"([^"]+)"/);
-            if (icon && coords[icon[1]!]) skillIcons.set(blocks[i]!, { artPath: icon[1]!, file });
+            if (!icon) continue;
+            const artPath = icon[1]!;
+            const slice = coords[artPath];
+            if (slice !== undefined || ALLOWED_DDS_PATH_RE.test(artPath)) {
+              skillIcons.set(blocks[i]!, { artPath, file, slice });
+            }
           }
         }
+        const mirrorFallbackTargets: Array<{ gem: Gem; candidate: { id: string; artPath: string; file: string }; url: string }> = [];
         for (const gem of gems) {
           if (catalog.icons[gem.id]) continue;
           const candidates = (gem.altIds ?? []).flatMap((id) => {
@@ -257,13 +324,49 @@ export async function exportGemIcons(options: { sourceDir: string; dataDir: stri
           });
           if (new Set(candidates.map((entry) => entry.artPath)).size !== 1) continue;
           const candidate = candidates[0]!;
-          const slice = coords[candidate.artPath]!;
-          const png = extractBc1Icon(dds, slice);
-          const hash = sha256(png), name = `${hash.slice(0, 24)}.png`;
-          const src = `/data/gem-icons/art/${name}`;
-          await fs.writeFile(path.join(options.output, 'art', name), png);
-          catalog.icons[gem.id] = src;
-          catalog.assets[src] = { sha256: hash, url: base + atlasName, pages: [base + assetFile, base + candidate.file], artPath: candidate.artPath, slice, skillId: candidate.id };
+          if (candidate.slice !== undefined) {
+            const slice = candidate.slice;
+            const png = extractBc1Icon(dds, slice);
+            const hash = sha256(png), name = `${hash.slice(0, 24)}.png`;
+            const src = `/data/gem-icons/art/${name}`;
+            await fs.writeFile(path.join(options.output, 'art', name), png);
+            catalog.icons[gem.id] = src;
+            catalog.assets[src] = { sha256: hash, url: base + atlasName, pages: [base + assetFile, base + candidate.file], artPath: candidate.artPath, slice, skillId: candidate.id };
+            const coverage = coverageFor(gem);
+            coverage.mapped++;
+            coverage.unmapped = coverage.unmapped.filter((id) => id !== gem.id);
+          } else {
+            const clean = candidate.artPath.replace(/^\/+/, '').replace(/\.dds$/i, '');
+            mirrorFallbackTargets.push({ gem, candidate, url: `https://cdn.poe2db.tw/image/${clean}.webp` });
+          }
+        }
+        const mirrorUrls = [...new Set(mirrorFallbackTargets.map((t) => t.url))].sort();
+        const mirrorDownloaded = new Map<string, { src: string; hash: string }>();
+        let mirrorNext = 0;
+        await Promise.all(Array.from({ length: 6 }, async () => {
+          while (mirrorNext < mirrorUrls.length) {
+            const url = mirrorUrls[mirrorNext++]!;
+            try {
+              const cache = path.join(options.sourceDir, `${sha256(url)}.webp`);
+              let bytes: Buffer;
+              try { bytes = await fs.readFile(cache); } catch { bytes = await download(url); }
+              if (!isWebP(bytes) || bytes.length > 250_000) continue;
+              await fs.writeFile(cache, bytes);
+              const hash = sha256(bytes);
+              const name = `${hash.slice(0, 24)}.webp`;
+              await fs.writeFile(path.join(options.output, 'art', name), bytes);
+              mirrorDownloaded.set(url, { src: `/data/gem-icons/art/${name}`, hash });
+            } catch { /* Missing mirror texture stays unmapped without failing catalog invariants. */ }
+          }
+        }));
+        for (const { gem, candidate, url } of mirrorFallbackTargets) {
+          const asset = mirrorDownloaded.get(url);
+          if (!asset) continue;
+          catalog.icons[gem.id] = asset.src;
+          const entry = catalog.assets[asset.src] ?? { sha256: asset.hash, url, pages: [], artPath: candidate.artPath, skillId: candidate.id };
+          const pageRef = base + candidate.file;
+          if (!entry.pages.includes(pageRef)) entry.pages.push(pageRef);
+          catalog.assets[asset.src] = entry;
           const coverage = coverageFor(gem);
           coverage.mapped++;
           coverage.unmapped = coverage.unmapped.filter((id) => id !== gem.id);
@@ -284,7 +387,7 @@ export async function exportGemIcons(options: { sourceDir: string; dataDir: stri
       const iconById = new Map<string, string>();
       const iconByName = new Map<string, string>();
       const acceptDds = (dds: string | undefined): string | null => {
-        if (!dds || /BlankGem\.dds$/i.test(dds) || !/^Art\/(?:2DItems\/Gems|2DArt\/SkillIcons)\//i.test(dds)) return null;
+        if (!dds || /BlankGem\.dds$/i.test(dds) || !ALLOWED_DDS_PATH_RE.test(dds)) return null;
         return dds.trim();
       };
       for (const a of activeSkills) {
@@ -294,7 +397,7 @@ export async function exportGemIcons(options: { sourceDir: string; dataDir: stri
         if (a.DisplayedName) iconByName.set(a.DisplayedName.toLowerCase(), dds);
       }
       for (const b of baseItems) {
-        if (!b.Id || !/\/Gems\//i.test(b.Id) || b.ItemVisualIdentity == null) continue;
+        if (!b.Id || !/\/Gems?\//i.test(b.Id) || b.ItemVisualIdentity == null) continue;
         const dds = acceptDds(ddsByIvi[b.ItemVisualIdentity]);
         if (!dds) continue;
         iconById.set(b.Id.toLowerCase(), dds);
@@ -393,12 +496,17 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const games: readonly Game[] = gameVal === 'poe1' || gameVal === 'poe2' ? [gameVal] : ['poe1', 'poe2'];
   const datIdx = process.argv.indexOf('--dat-dir');
   const datDir = datIdx >= 0 ? path.resolve(process.argv[datIdx + 1]!) : undefined;
+  const revIdx = process.argv.indexOf('--upstream-poe2-rev');
+  const upstreamPoe2Rev = revIdx >= 0 ? process.argv[revIdx + 1] : undefined;
+  const refreshHtml = process.argv.includes('--refresh-html');
   void exportGemIcons({
     sourceDir: arg('source-dir', process.env.WEBPOB_GEM_ICON_SOURCES || path.join(root, '.cache/gem-icon-sources')),
     dataDir: arg('data-dir', path.join(root, 'apps/web/public/data')),
     output: arg('output', path.join(root, 'apps/web/public/data/gem-icons')),
     upstreamPoe2: arg('upstream-poe2', process.env.WEBPOB_UPSTREAM_POE2 || path.join(root, '.cache/upstream-pob2')),
+    upstreamPoe2Rev,
     datDir,
+    refreshHtml,
     games,
   }).catch((error) => { console.error(error); process.exitCode = 1; });
 }

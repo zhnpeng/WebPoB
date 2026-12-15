@@ -27,7 +27,7 @@ import type {
   SkillGroup,
   WeaponSetId,
 } from '@webpob/core';
-import { getGemsForGame, getRuleset, getTreeForGame, type SpectreCompanionRole } from '@webpob/data';
+import { getGemById, getGemsForGame, getRuleset, getTreeForGame, type SpectreCompanionRole } from '@webpob/data';
 import { discoverGrantedSkills, enumerateGroupActiveSkills, resolveSkillGroupPseudoLinks, type RankedSupportRecommendation } from '@webpob/calc';
 import { getSlotLabel, localizeStatLine, localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
@@ -2316,9 +2316,13 @@ export function SkillsTab() {
 
                     {(pseudoLinks.supports.length > 0 || pseudoLinks.squireBridgedSupports.length > 0) && (
                       <div className="space-y-1">
-                        {pseudoLinks.supports.map((sup, idx) => (
+                        {pseudoLinks.supports.map((sup, idx) => {
+                          const supDef = getGemById(build.game, sup.gemId);
+                          const canonicalSupId = supDef?.id ?? sup.gemId;
+                          const supColor = supDef?.color ?? gemsCatalog.find((gem) => gem.id === canonicalSupId)?.color;
+                          return (
                           <div
-                            key={`${sup.gemId}-${sup.level}-${idx}`}
+                            key={`${canonicalSupId}-${sup.level}-${idx}`}
                             data-testid="item-granted-support-row"
                             data-applied={sup.applied ? 'true' : 'false'}
                             className={`flex flex-wrap items-center justify-between gap-2 rounded border px-2 py-1 text-xs min-w-0 ${
@@ -2328,7 +2332,7 @@ export function SkillsTab() {
                             }`}
                           >
                             <div className="flex items-center gap-1.5 min-w-0">
-                              <GemIcon game={build.game} gemId={sup.gemId} color={gemsCatalog.find((gem) => gem.id === sup.gemId)?.color} name={localizeText(sup.name, locale)} decorative size={24} />
+                              <GemIcon game={build.game} gemId={canonicalSupId} color={supColor} name={localizeText(sup.name, locale)} decorative size={24} />
                               <span className="px-1.5 py-0.5 rounded border border-indigo-400/40 bg-indigo-500/20 text-[10px] font-semibold text-indigo-200 shrink-0">
                                 {uiText(locale, '装备自带', 'ITEM', '裝備自帶')}
                               </span>
@@ -2357,11 +2361,16 @@ export function SkillsTab() {
                                       : uiText(locale, '技能类型不匹配', 'Scope mismatch', '技能類型不符')}
                             </span>
                           </div>
-                        ))}
+                          );
+                        })}
 
-                        {pseudoLinks.squireBridgedSupports.map((sup, idx) => (
+                        {pseudoLinks.squireBridgedSupports.map((sup, idx) => {
+                          const supDef = getGemById(build.game, sup.gemId);
+                          const canonicalSupId = supDef?.id ?? sup.gemId;
+                          const supColor = supDef?.color ?? gemsCatalog.find((gem) => gem.id === canonicalSupId)?.color;
+                          return (
                           <div
-                            key={`squire-${sup.gemId}-${idx}`}
+                            key={`squire-${canonicalSupId}-${idx}`}
                             data-testid="item-granted-support-row"
                             data-applied={sup.applied ? 'true' : 'false'}
                             className={`flex flex-wrap items-center justify-between gap-2 rounded border px-2 py-1 text-xs min-w-0 ${
@@ -2371,7 +2380,7 @@ export function SkillsTab() {
                             }`}
                           >
                             <div className="flex items-center gap-1.5 min-w-0">
-                              <GemIcon game={build.game} gemId={sup.gemId} color={gemsCatalog.find((gem) => gem.id === sup.gemId)?.color} name={localizeText(sup.name, locale)} decorative size={24} />
+                              <GemIcon game={build.game} gemId={canonicalSupId} color={supColor} name={localizeText(sup.name, locale)} decorative size={24} />
                               <span className="px-1.5 py-0.5 rounded border border-amber-400/40 bg-amber-500/20 text-[10px] font-semibold text-amber-200 shrink-0">
                                 {uiText(locale, '侍从副手', 'SQUIRE', '侍從副手')}
                               </span>
@@ -2399,7 +2408,8 @@ export function SkillsTab() {
                                     : uiText(locale, '不兼容当前技能', 'Incompatible', '不相容當前技能')}
                             </span>
                           </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
 
