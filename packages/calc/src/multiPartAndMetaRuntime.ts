@@ -1490,7 +1490,7 @@ export function evaluatePersistentBuffAndStanceSkills(
             const perFlame = Math.floor(local.sum('BASE', 'BreachFlameChaosGain') *
               Math.max(0, 1 + local.sum('INC', 'RemnantEffect') / 100) * local.more('RemnantEffect') *
               (local.flag('BreachFlameEffectDoubled') ? 2 : 1));
-            const count = Math.min(10, Math.max(0, playerDb.getEvalContext().multipliers.PurpleFlamesCount ?? 10));
+            const count = Math.min(10, Math.max(0, playerDb.getEvalContext().multipliers.PurpleFlamesCount ?? 0));
             breachChaosGain = Math.max(breachChaosGain, perFlame * count);
           }
           continue;

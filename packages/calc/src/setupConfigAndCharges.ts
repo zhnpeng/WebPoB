@@ -1140,11 +1140,11 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   }
   const heavyArmourPct = db.sum('BASE', 'ArmourPerStrReqBootsGlovesHelmetPct');
   if (heavyArmourPct > 0) {
-    const strReqTotal =
-      Math.round((slotAttrReqs.Helmet?.str ?? 0) * attrReqMult) +
-      Math.round((slotAttrReqs.Gloves?.str ?? 0) * attrReqMult) +
-      Math.round((slotAttrReqs.Boots?.str ?? 0) * attrReqMult);
-    const bonusArmour = Math.floor((strReqTotal * heavyArmourPct) / 100);
+    // Upstream PoB 2 CalcSetup.lua evaluates each slot (Helmet / Gloves / Boots) separately and rounds.
+    const bonusArmour = (['Helmet', 'Gloves', 'Boots'] as const).reduce((sum, sName) => {
+      const strReq = Math.round((slotAttrReqs[sName]?.str ?? 0) * attrReqMult);
+      return sum + Math.round((strReq * heavyArmourPct) / 100);
+    }, 0);
     if (bonusArmour > 0) {
       db.addMod({
         name: 'Armour',
@@ -1848,13 +1848,6 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     );
     if (isDirectPlayerHit && cfg.rawInputs?.conditionHitRecently !== false) {
       db.setCondition('HitRecently', true);
-      if (
-        mainActiveForDef &&
-        (mainActiveForDef.modFlags & (ModFlag.Attack | ModFlag.Melee)) === (ModFlag.Attack | ModFlag.Melee) &&
-        cfg.rawInputs?.conditionHitWithMeleeAttackRecently !== false
-      ) {
-        db.setCondition('HitWithMeleeAttackRecently', true);
-      }
     }
   }
   db.setMultiplier('RageMax', chargesAndRage.maxRage);

@@ -10,7 +10,7 @@ import { ModDB } from '../modDb.js';
 import { resolveGemBonuses, parseSocketedGemBonuses } from '../gemBonus.js';
 import { canSupportActiveSkill, injectCompiledGemMods } from '../skillActorRuntime.js';
 // Monster reservations: upstream PoB2 1.0 (d6633d64), Data/Spectres.lua.
-// Skill level tables and alternate quality stats: PoB2 0.5 (601768b).
+// Skill level tables and alternate quality stats: PoB2 v0.26.0 (3d6df1a6).
 import monsterReservations from './poe2MonsterReservations.json';
 import reservationLevels from './poe2ReservationLevels.json';
 import alternateQuality from './poe2ReservationQuality.json';

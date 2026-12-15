@@ -4,6 +4,7 @@ import type { Build, Item } from '@webpob/core';
 import { formatItemToPobText } from '@webpob/codec';
 import {
   createEmptyBuild,
+  getBaseItemStats,
   getGemById,
   registerBaseItems,
   registerGemsData,
@@ -323,5 +324,131 @@ describe('PoE 2 v0.26.0 accuracy & skill-compiler regressions', () => {
     b.equipped = { Boots: 'boots' };
     const out = calculateBuild(b).offence;
     expect(out.mainSkillLevel).toBe(20);
+  });
+
+  it('populates Heavy Armour strength requirements from poe2-bases.json when armour items omit explicit Str headers', () => {
+    const b = makePoe2Build(['poe2_spark'], {
+      customMods: 'Gain Armour equal to 150% of total Strength Requirements of Equipped Boots, Gloves and Helmet',
+    });
+    const noArmour = calculateBuild(b).defence.armour;
+    b.items = {
+      helm: {
+        id: 'helm', name: 'Imperial Greathelm', baseName: 'Imperial Greathelm', rarity: 'RARE',
+        slotType: 'Helmet', quality: 0, implicits: [], explicits: [],
+      },
+      gloves: {
+        id: 'gloves', name: 'Grand Manchettes', baseName: 'Grand Manchettes', rarity: 'RARE',
+        slotType: 'Gloves', quality: 0, implicits: [], explicits: [],
+      },
+      boots: {
+        id: 'boots', name: 'Tasalian Greaves', baseName: 'Tasalian Greaves', rarity: 'RARE',
+        slotType: 'Boots', quality: 0, implicits: [], explicits: [],
+      },
+    };
+    b.equipped = { Helmet: 'helm', Gloves: 'gloves', Boots: 'boots' };
+    const withoutHeavy = makePoe2Build(['poe2_spark']);
+    withoutHeavy.items = b.items;
+    withoutHeavy.equipped = b.equipped;
+    const baseGearArmour = calculateBuild(withoutHeavy).defence.armour;
+    const withHeavyArmour = calculateBuild(b).defence.armour;
+    // Imperial Greathelm (115 Str -> 173) + Grand Manchettes (32 Str -> 48) + Tasalian Greaves (108 Str -> 162) = +383 Armour
+    expect(noArmour).toBe(0);
+    expect(withHeavyArmour - baseGearArmour).toBe(383);
+  });
+
+  it('does not auto-enable HitWithMeleeAttackRecently in PoE 2 unless explicitly configured', () => {
+    const b = makePoe2Build(['poe2_rollingslam'], {
+      customMods: '+1000 to Armour\n25% increased Armour if you have Hit an Enemy with a Melee Attack Recently',
+    });
+    b.items.mace = {
+      id: 'mace', name: 'Test Mace', baseName: 'Spiked Club', rarity: 'NORMAL',
+      slotType: 'Weapon 1', quality: 0, implicits: [], explicits: [],
+    };
+    b.equipped['Weapon 1'] = 'mace';
+    const defaultOff = calculateBuild(b).defence.armour;
+    expect(defaultOff).toBe(1000);
+
+    b.config.rawInputs = { conditionHitMeleeRecently: true };
+    const explicitOn = calculateBuild(b).defence.armour;
+    expect(explicitOn).toBe(1250);
+  });
+
+  it('gates PoE 2 Savage Fury frenzy buff (MORE Damage + Onslaught) behind enableGlobal2 while keeping 30 Spirit reservation', () => {
+    const base = makePoe2Build(['poe2_wolfshred'], {
+      customMods: "Your Hits can't be Evaded\nNever deal Critical Hits",
+    });
+    base.items.talisman = {
+      id: 'talisman', name: 'Test Talisman', baseName: 'Changeling Talisman', rarity: 'NORMAL',
+      slotType: 'Weapon 1', quality: 0, implicits: [], explicits: [],
+    };
+    base.equipped['Weapon 1'] = 'talisman';
+    const baseline = calculateBuild(base);
+
+    const withPassiveFury = structuredClone(base);
+    withPassiveFury.skills.push({
+      id: 'sf', label: 'Savage Fury', enabled: true,
+      gems: [{ instanceId: 'sf1', gemId: 'poe2_savagefury', level: 20, quality: 0, enabled: true }],
+    });
+    const passiveOut = calculateBuild(withPassiveFury);
+    expect(passiveOut.defence.spiritReserved).toBe(30);
+    expect(passiveOut.offence.averageHit).toBeCloseTo(baseline.offence.averageHit, 1);
+    expect(passiveOut.offence.speed).toBeCloseTo(baseline.offence.speed, 2);
+
+    const withActiveFury = structuredClone(withPassiveFury);
+    withActiveFury.skills[1]!.gems[0]!.enableGlobal2 = true;
+    const activeOut = calculateBuild(withActiveFury);
+    expect(activeOut.defence.spiritReserved).toBe(30);
+    expect(activeOut.offence.averageHit / baseline.offence.averageHit).toBeCloseTo(1.29, 2);
+    expect(activeOut.offence.speed).toBeGreaterThan(baseline.offence.speed * 1.15);
+  });
+
+  it('uses equipped Trap weapon attack speed on PoE 2 Attack Traps and reserves 30 Spirit for Scrap Collector', () => {
+    const amphoraWeapon = getBaseItemStats('Amphora Trap', 0, 'poe2')?.weapon;
+    expect(amphoraWeapon?.attacksPerSecond).toBeCloseTo(1.75, 2);
+
+    const b = makePoe2Build(['poe2_clustertrap'], {
+      customMods: '52% increased Attack Speed',
+    });
+    b.items.w1 = {
+      id: 'w1', name: 'Test Trap', baseName: 'Amphora Trap', rarity: 'NORMAL',
+      slotType: 'Weapon 1', quality: 0, implicits: [], explicits: [],
+      weaponStats: amphoraWeapon,
+    };
+    b.equipped['Weapon 1'] = 'w1';
+    b.skills.push({
+      id: 'sc', label: 'Scrap Collector', enabled: true,
+      gems: [{ instanceId: 'sc1', gemId: 'poe2_scrapcollector', level: 20, quality: 0, enabled: true }],
+    });
+    const out = calculateBuild(b);
+    // Amphora Trap 1.75 base APS * 1.52 = 2.66 (not PoE 1 0.6s hardcoded 2.53).
+    expect(out.offence.speed).toBeCloseTo(2.66, 2);
+    expect(out.defence.spiritReserved).toBe(30);
+
+    // Varying weapon APS scales Attack Trap cadence proportionally (2.0 * 1.52 = 3.04).
+    b.items.w1.weaponStats = {
+      weaponType: 'Trap',
+      twoHanded: true,
+      physicalMin: 100,
+      physicalMax: 200,
+      attacksPerSecond: 2.0,
+      critChance: 10,
+    };
+    expect(calculateBuild(b).offence.speed).toBeCloseTo(3.04, 2);
+  });
+
+  it('parses Blood Price presence enemy life reservation and scales PoE 2 CombinedDPS by 100/(100-N)', () => {
+    const mods = parseModLine('Enemies in your Presence have at least 10% of Life Reserved', 'Item: Blood Price', { game: 'poe2' });
+    expect(mods).toContainEqual(expect.objectContaining({
+      name: 'EnemyLifeReservationPercent',
+      type: 'BASE',
+      value: 10,
+    }));
+    const base = makePoe2Build(['poe2_spark'], { customMods: 'Never deal Critical Hits' });
+    const withBloodPrice = makePoe2Build(['poe2_spark'], {
+      customMods: 'Never deal Critical Hits\nEnemies in your Presence have at least 10% of Life Reserved',
+    });
+    const baseDps = calculateBuild(base).offence.totalDps;
+    const bpDps = calculateBuild(withBloodPrice).offence.totalDps;
+    expect(bpDps / baseDps).toBeCloseTo(100 / 90, 3);
   });
 });

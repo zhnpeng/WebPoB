@@ -2961,6 +2961,11 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
       tags: [{ type: 'Condition', var: 'Cursed' }] }],
   },
   {
+    pattern: /^Enemies in your Presence have at least (\d+)% of Life Reserved$/i,
+    build: (m, src) => [{ ...mkMod('EnemyLifeReservationPercent', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'Condition', var: 'EnemyInPresence' }] }],
+  },
+  {
     pattern: /^Bleeding you inflict on Cursed targets is Aggravated$/i,
     build: (_, src) => [{ ...mkMod('AggravatedBleed', 'FLAG', true, src),
       tags: [{ type: 'Condition', var: 'EnemyCursed' }] }],

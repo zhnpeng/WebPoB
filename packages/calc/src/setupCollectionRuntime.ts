@@ -349,7 +349,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       }
       socketColorBySlot[slot] = slotCols;
     }
-    if (item.rawText || (build.game === 'poe2' && isWeaponSlot(slot))) {
+    if (item.rawText || build.game === 'poe2') {
       const rt = item.rawText ?? '';
       if (/^\s*Shaper Item\s*$/im.test(rt)) influenceCounts.ShaperItem!++;
       if (/^\s*Elder Item\s*$/im.test(rt)) influenceCounts.ElderItem!++;
@@ -380,7 +380,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       if (mIntHdr) reqInt = Math.max(reqInt, Number(mIntHdr[1]));
       const hasExplicitAttrReqs = mStrHdr || mDexHdr || mIntHdr ||
         /\b(?:Str(?:ength)?|Dex(?:terity)?|Int(?:elligence)?)\b/i.test(mReqLine?.[1] ?? '');
-      if (build.game === 'poe2' && isWeaponSlot(slot) && !hasExplicitAttrReqs) {
+      if (build.game === 'poe2' && !hasExplicitAttrReqs) {
         // Requirement metadata is optional for historical base contracts. Keep
         // explicit clipboard requirements authoritative when they are present.
         const base = getBaseItemStats(item.baseName, 0, build.game) as
