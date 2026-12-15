@@ -454,4 +454,62 @@ describe('PoE 2 canonical bases for Desktop PoB exports', () => {
       setRegisteredGems('poe2', original);
     }
   });
+
+  it('exports canonical skillId without internal gemId for tierless PoE 2 item/ascendancy skills such as Sigil of Power', () => {
+    const original = getGemsForGame('poe2');
+    setRegisteredGems('poe2', [
+      {
+        id: 'poe2_sigilofpower',
+        game: 'poe2',
+        altIds: ['SigilOfPower', 'SigilOfPowerPlayer', 'SkillGemSigilOfPower'],
+        name: { en: 'Sigil of Power', zh: '威能法印' },
+        category: 'active',
+        color: 'blue',
+        gemType: 'Spell',
+        tags: ['spell', 'area', 'duration'],
+        modFlags: 0,
+        keywordFlags: 0,
+        stats: [],
+      },
+      {
+        id: 'poe2_icenova',
+        game: 'poe2',
+        altIds: ['IceNova', 'IceNovaPlayer', 'SkillGemIceNova'],
+        name: { en: 'Ice Nova', zh: '冰霜新星' },
+        category: 'active',
+        color: 'blue',
+        gemType: 'Spell',
+        uncutTier: 1,
+        tags: ['spell', 'cold', 'area'],
+        modFlags: 0,
+        keywordFlags: 0,
+        stats: [],
+      },
+    ]);
+    try {
+      const build = createSamplePoe2Build();
+      build.skills = [{
+        id: 'g1',
+        label: 'Sigil of Power',
+        enabled: true,
+        gems: [{ instanceId: 'g1_1', gemId: 'poe2_sigilofpower', level: 19, quality: 0, enabled: true }],
+      }, {
+        id: 'g2',
+        label: 'Ice Nova',
+        enabled: true,
+        gems: [{ instanceId: 'g2_1', gemId: 'poe2_icenova', level: 15, quality: 0, enabled: true }],
+      }];
+      build.mainSkillGroupId = 'g2';
+      const xml = buildToPobXml(build);
+      expect(xml).toContain('skillId="SigilOfPowerPlayer"');
+      expect(xml).not.toContain('gemId="poe2_sigilofpower"');
+      expect(xml).toContain('gemId="poe2_icenova"');
+      expect(xml).not.toContain('skillId="IceNovaPlayer"');
+      const roundTripped = xmlToBuild(xml);
+      expect(roundTripped.skills[0]?.gems[0]?.gemId).toBe('poe2_sigilofpower');
+      expect(roundTripped.skills[1]?.gems[0]?.gemId).toBe('poe2_icenova');
+    } finally {
+      setRegisteredGems('poe2', original);
+    }
+  });
 });

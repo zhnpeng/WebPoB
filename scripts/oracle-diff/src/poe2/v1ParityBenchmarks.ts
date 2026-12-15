@@ -259,4 +259,114 @@ Implicits: 0
   <Notes/>
 </PathOfBuilding2>`,
   },
+  {
+    id: 'poe2_v1_ancestral_crescendo_normal_strike_no_rakiata',
+    title: "PoE 2 1.0 — Ancestral Crescendo does not empower Rakiata's Flow on Ice Strike Normal Strikes",
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Monk" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Ancestral Crescendo Normal Strike"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="10" classInternalId="10" ascendClassId="0" nodes="44683"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Ice Strike">
+        <Gem gemId="Metadata/Items/Gems/SkillGemIceStrike" skillId="IceStrikePlayer" nameSpec="Ice Strike" level="20" quality="0" enabled="true" skillPart="1"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemCrescendoThree" skillId="SupportCrescendoPlayerThree" nameSpec="Ancestral Crescendo" level="1" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemRakiatasFlow" skillId="SupportRakiatasFlowPlayer" nameSpec="Rakiata&apos;s Flow" level="1" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: NORMAL
+Lunar Quarterstaff
+Implicits: 0
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="enemyColdResist" number="50"/>
+      <Input name="customMods" string="Your Hits can't be Evaded
+Never deal Critical Hits"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_ancestral_crescendo_final_strike_rakiata',
+    title: "PoE 2 1.0 — Ancestral Crescendo empowers Rakiata's Flow on Ice Strike Final Strike (Part 2)",
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Monk" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Ancestral Crescendo Final Strike"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="10" classInternalId="10" ascendClassId="0" nodes="44683"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Ice Strike">
+        <Gem gemId="Metadata/Items/Gems/SkillGemIceStrike" skillId="IceStrikePlayer" nameSpec="Ice Strike" level="20" quality="0" enabled="true" skillPart="2">
+          <StatSetIndex grantedEffect="IceStrikePlayer" index="2"/>
+          <StatSetCalcsIndex grantedEffect="IceStrikePlayer" index="2"/>
+        </Gem>
+        <Gem gemId="Metadata/Items/Gems/SupportGemCrescendoThree" skillId="SupportCrescendoPlayerThree" nameSpec="Ancestral Crescendo" level="1" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemRakiatasFlow" skillId="SupportRakiatasFlowPlayer" nameSpec="Rakiata&apos;s Flow" level="1" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: NORMAL
+Lunar Quarterstaff
+Implicits: 0
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="enemyColdResist" number="50"/>
+      <Input name="customMods" string="Your Hits can't be Evaded
+Never deal Critical Hits"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_cast_on_elemental_ailment_boss_poise',
+    title: 'PoE 2 1.0 — Cast on Elemental Ailment uses EnemyAilmentThreshold and Boss PoiseThreshold freeze rate',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Cast on Elemental Ailment Boss Poise"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Cast on Elemental Ailment">
+        <Gem gemId="Metadata/Items/Gems/SkillGemComet" skillId="CometPlayer" nameSpec="Comet" level="20" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SkillGemCastOnElementalAilment" skillId="MetaCastOnElementalAilmentPlayer" nameSpec="Cast on Elemental Ailment" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" set1="true" set2="true" label="Ice Nova">
+        <Gem gemId="Metadata/Items/Gems/SkillGemIceNova" skillId="IceNovaPlayer" nameSpec="Ice Nova" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <ItemSet id="1"/>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="enemyLevel" number="85"/>
+      <Input name="enemyIsBoss" string="Boss"/>
+      <Input name="customMods" string="Never deal Critical Hits
+100% increased Spell Damage"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
 ];

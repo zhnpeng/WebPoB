@@ -185,6 +185,11 @@ export function runCalcSetup(build: Build): CalcSetupResult {
       db.setCondition('EnemyPinnacleBoss', true);
     }
     if (build.game === 'poe2') {
+      const isPinnacleOrUber =
+        cfg.enemyIsBoss === 'Pinnacle' ||
+        Boolean(cfg.rawInputs?.__enemyIsUber) ||
+        cfg.rawInputs?.enemyIsBoss === 'Pinnacle' ||
+        cfg.rawInputs?.enemyIsBoss === 'Uber';
       auraEnemyDb.setCondition('Unique', true);
       auraEnemyDb.addMod({
         name: 'CurseEffectOnSelf',
@@ -201,6 +206,23 @@ export function runCalcSetup(build: Build): CalcSetupResult {
         flags: 0,
         keywordFlags: 0,
         source: 'Unique Boss',
+      });
+      // Upstream PoB2 ConfigOptions.lua:2070-2154: Boss Poise/Freeze threshold multipliers.
+      auraEnemyDb.addMod({
+        name: 'PoiseThreshold',
+        type: 'MORE',
+        value: 500,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'Unique Boss',
+      });
+      auraEnemyDb.addMod({
+        name: 'PoiseThreshold',
+        type: 'MORE',
+        value: isPinnacleOrUber ? 838 : 213,
+        flags: 0,
+        keywordFlags: 0,
+        source: isPinnacleOrUber ? 'Pinnacle Boss' : 'Map Boss',
       });
     }
     if (cfg.rawInputs?.__enemyIsUber) {
