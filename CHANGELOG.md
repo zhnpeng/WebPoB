@@ -1,3 +1,7 @@
+## v0.9.23 - 2026-12-15
+
+- PoE 1 multiple-choice ascendancy rules, PoE 2 weapon-set and placeholder guards, PoE 2 support compatibility filtering and conflict badges, and 42 backfilled PoE 2 1.0 skill/support icons
+
 ## v0.9.22 - 2026-12-14
 
 - 修复 PoE 2 免费升华天赋与多选一升华节点的点数统计、互斥切换与收益预测：武器大师「多面大师」后的 7 个「武器专精」、命源法师「滴血为咒」、奇塔弗匠师「匠人的杰作」、魂灵行者「神圣统合」及「战斗传统」后的 3 个神器节点不再消耗升华点数，切换「战斗传统」神器（及历史多选一升华）自动互斥并同步修正悬浮节点收益预测与三语免费标识。
