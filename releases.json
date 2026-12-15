@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.24",
+      "tag": "v0.9.24",
+      "commit": "76ee4e4",
+      "deploymentId": "562e71e6-bc7a-4044-835a-50decab69f53",
+      "previewUrl": "https://562e71e6.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Sync PoE 2 v0.26.0 skills and base items, close PoE 2 1.0 calculation parity gaps, and improve Maxroll import and PoB2 export fidelity",
+      "status": "active",
+      "deployedAt": "2026-12-15T07:30:40.541Z"
+    },
+    {
       "version": "0.9.23",
       "tag": "v0.9.23",
       "commit": "760487d",
@@ -11,7 +22,7 @@
       "previewUrl": "https://5edf7fd7.webpob.pages.dev",
       "branch": "main",
       "notes": "PoE 1 multiple-choice ascendancy rules, PoE 2 weapon-set and placeholder guards, PoE 2 support compatibility filtering and conflict badges, and 42 backfilled PoE 2 1.0 skill/support icons",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-15T02:06:19.809Z"
     },
     {
@@ -872,5 +883,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-15T02:06:19.809Z"
+  "updatedAt": "2026-12-15T07:30:40.541Z"
 }
