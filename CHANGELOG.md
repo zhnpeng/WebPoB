@@ -1,3 +1,7 @@
+## v0.9.27 - 2026-12-15
+
+- Align official Simplified Chinese passive tree names across PoE 2 1.0 (starting options, multi-choice ascendancy options, passives), PoE 2 0.5, and PoE 1 3.30
+
 ## v0.9.26 - 2026-12-15
 
 - Fix PoE 2 1.0 Bow/Crossbow melee skill suffix leak (#34), sync 1.0 crafting affix catalog, and harden Rare Workbench class-specific affix pools
