@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.9.27",
+    "date": "2026-12-16",
+    "notes": {
+      "zh-CN": [
+        "全面对齐 PoE 2 1.0 国服简体天赋译名：校正 24 处职业出门切换点（如决斗者「不可触及」「全副武装」「虎胆龙威」及暗影、女猎手、德鲁伊、女巫、深渊巫妖出门天赋）、13 处多选升华选项（如「角斗士」「陋巷机谋」「熔岩者的锻炉」「怒海导体」「火焰／冰霜／闪电编织」「夜幕」「无踪幽影」「诱敌反击」等）、110 处升华大点与小点译名及对应天赋描述中的技能名称。",
+        "同步校正 PoE 2 0.5 历史天赋树（133 处，补齐残留英文与出门点译名）与 PoE 1 3.30 天赋树（127 处，修复「穿刺几率」误译及「苦寒之霜」「庇护圣所」等节点译名）的国服简体中文名称。"
+      ],
+      "zh-TW": [
+        "全面對齊 PoE 2 1.0 簡體中文天賦譯名：校正 24 處職業起點切換節點、13 處多選昇華選項、110 處昇華大點與小點名稱及對應天賦說明中的技能譯名（繁體中文譯名保持原貌不受影響）。",
+        "同步校正 PoE 2 0.5 歷史天賦樹（133 處）與 PoE 1 3.30 天賦樹（127 處，含修復「穿刺機率」於簡體中文下的誤譯）的簡體中文節點譯名。"
+      ],
+      "en": [
+        "Aligned PoE 2 1.0 Simplified Chinese passive tree names with official in-game localization across 24 class-switchable starting nodes, 13 multi-choice ascendancy options (such as Pit Fighter, Forge of the Molten One, and Conduit of the Stormy Seas), 110 ascendancy/notable/small passives, and granted-skill descriptions.",
+        "Aligned Simplified Chinese passive names on the PoE 2 0.5 archive tree (133 nodes, resolving remaining English labels and starting nodes) and PoE 1 3.30 tree (127 nodes, including fixing the Impale Chance mistranslation)."
+      ]
+    }
+  },
+  {
     "version": "0.9.26",
     "date": "2026-12-15",
     "notes": {
