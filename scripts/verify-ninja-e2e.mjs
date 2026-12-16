@@ -7945,14 +7945,16 @@ async function verifyPoe2CraftingSimulator(port, viewport) {
 
     // Verify hover popover opens right next to hovered Omen/Orb & Inspect Only mode safely inspects without consuming
     if (!viewport.mobile) {
-      const omenPt = await cdp.evaluate(`(() => {
+      const omenPt = await cdp.evaluate(`(async () => {
         const el = document.querySelector('[data-testid="craft-omen-grid"] button');
         if (!el) return null;
         el.scrollIntoView({ block: 'center' });
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         const r = el.getBoundingClientRect();
         return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
       })()`);
       assert(Boolean(omenPt), 'Omen icon grid should render Omen buttons');
+      await sleep(120);
       await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: omenPt.x, y: omenPt.y });
       await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-hover-popover"]'))`, 'Hovering Omen icon pops up floating explanation popover');
       const popoverInView = await cdp.evaluate(`(() => {
