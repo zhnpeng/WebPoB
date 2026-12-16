@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.9.31",
+    "date": "2026-12-17",
+    "notes": {
+      "zh-CN": [
+        "放大并收紧 PoE 2 1.0「模拟做装」工作台的通货、精髓、渎灵骸骨、催化剂、抗性溶剂、预兆与主装备卡片图标尺寸，减少网格留白，展示更饱满清晰。"
+      ],
+      "zh-TW": [
+        "放大並收緊 PoE 2 1.0「模擬做裝」工作台的通貨、精髓、褻瀆骸骨、催化劑、抗性溶劑、預兆與主裝備卡片圖示尺寸，減少網格留白，展示更飽滿清晰。"
+      ],
+      "en": [
+        "Enlarged and tightened PoE 2 1.0 Crafting Simulator icon grids (Currencies, Essences, Bones, Catalysts, Resistance Fluxes, Omens) and the workbench equipment showcase icon for a fuller, crisper layout with less empty padding."
+      ]
+    }
+  },
+  {
     "version": "0.9.30",
     "date": "2026-12-16",
     "notes": {

@@ -1718,7 +1718,7 @@ export function CraftingSimulatorTab() {
                 data-testid="craft-effect-inspector"
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <CraftMaterialIcon materialId={inspectedMaterial.id} size={24} />
+                  <CraftMaterialIcon materialId={inspectedMaterial.id} size={32} />
                   <div className="min-w-0 flex-1">
                     <div className="text-xs font-bold text-amber-200 truncate">
                       {formatCraftText(inspectorDetail.name, locale)}
@@ -1781,7 +1781,7 @@ export function CraftingSimulatorTab() {
 
             {/* Tab 1: Standard & Tiered Currencies */}
             {materialTab === 'currency' && (
-              <div className="grid grid-cols-6 gap-1.5" data-testid="craft-currency-grid">
+              <div className="grid grid-cols-6 gap-0.5 sm:gap-1" data-testid="craft-currency-grid">
                 {ctx.meta.currencies.map((cur) => {
                   const check = validateCraftAction(
                     craftState,
@@ -1817,7 +1817,7 @@ export function CraftingSimulatorTab() {
                         if (inspectOnlyMode || !check.valid) return;
                         handleActionClick({ kind: 'currency', id: cur.id }, cur.minLevel);
                       }}
-                      className={`group relative h-10 rounded-md border transition flex items-center justify-center min-w-0 ${
+                      className={`group relative h-[52px] sm:h-[56px] rounded-md border transition flex items-center justify-center min-w-0 ${
                         check.valid
                           ? 'bg-transparent border-transparent hover:bg-white/8 hover:border-white/15 cursor-pointer'
                           : 'bg-transparent border-transparent cursor-not-allowed opacity-35 grayscale-[45%] hover:opacity-70'
@@ -1825,7 +1825,7 @@ export function CraftingSimulatorTab() {
                     >
                       <CraftMaterialIcon
                         materialId={cur.id}
-                        size={30}
+                        size={50}
                         className={check.valid ? 'transition-transform group-hover:scale-110' : ''}
                       />
                     </button>
@@ -1874,7 +1874,7 @@ export function CraftingSimulatorTab() {
                   </div>
                 ) : (
                   <div
-                    className="grid grid-cols-6 gap-1.5 max-h-60 overflow-y-auto py-1 pr-0.5"
+                    className="grid grid-cols-6 gap-0.5 sm:gap-1 max-h-72 overflow-y-auto py-1 pr-0.5"
                     data-testid="craft-essence-grid"
                     onScroll={hideMaterialHover}
                   >
@@ -1912,7 +1912,7 @@ export function CraftingSimulatorTab() {
                             if (inspectOnlyMode || !check.valid) return;
                             handleActionClick({ kind: 'essence', id: ess.id });
                           }}
-                          className={`group relative h-10 rounded-md border transition flex items-center justify-center min-w-0 ${
+                          className={`group relative h-[52px] sm:h-[56px] rounded-md border transition flex items-center justify-center min-w-0 ${
                             check.valid
                               ? 'bg-transparent border-transparent hover:bg-white/8 hover:border-white/15 cursor-pointer'
                               : 'bg-transparent border-transparent cursor-not-allowed opacity-35 grayscale-[45%] hover:opacity-70'
@@ -1920,7 +1920,7 @@ export function CraftingSimulatorTab() {
                         >
                           <CraftMaterialIcon
                             materialId={ess.id}
-                            size={30}
+                            size={50}
                             className={check.valid ? 'transition-transform group-hover:scale-110' : ''}
                           />
                         </button>
@@ -1933,7 +1933,7 @@ export function CraftingSimulatorTab() {
 
             {/* Tab 3: Abyssal Desecration Bones */}
             {materialTab === 'desecrate' && (
-              <div className="grid grid-cols-6 gap-1.5" data-testid="craft-bone-grid">
+              <div className="grid grid-cols-6 gap-0.5 sm:gap-1" data-testid="craft-bone-grid">
                 {ctx.meta.bones.map((bone) => {
                   const check = validateCraftAction(
                     craftState,
@@ -1967,7 +1967,7 @@ export function CraftingSimulatorTab() {
                         if (inspectOnlyMode || !check.valid) return;
                         handleActionClick({ kind: 'bone', id: bone.id }, bone.minLevel);
                       }}
-                      className={`group relative h-10 rounded-md border transition flex items-center justify-center min-w-0 ${
+                      className={`group relative h-[52px] sm:h-[56px] rounded-md border transition flex items-center justify-center min-w-0 ${
                         check.valid
                           ? 'bg-transparent border-transparent hover:bg-white/8 hover:border-white/15 cursor-pointer'
                           : 'bg-transparent border-transparent cursor-not-allowed opacity-35 grayscale-[45%] hover:opacity-70'
@@ -1975,7 +1975,7 @@ export function CraftingSimulatorTab() {
                     >
                       <CraftMaterialIcon
                         materialId={bone.id}
-                        size={30}
+                        size={50}
                         className={check.valid ? 'transition-transform group-hover:scale-110' : ''}
                       />
                     </button>
@@ -1991,7 +1991,7 @@ export function CraftingSimulatorTab() {
                   <div className="text-[11px] font-semibold text-amber-200 mb-1.5">
                     {uiText(locale, '抗性转换溶剂（保留词缀阶级）', 'Resistance Fluxes (Preserves Tier)', '抗性轉換溶劑（保留詞綴階級）')}
                   </div>
-                  <div className="grid grid-cols-6 gap-1.5" data-testid="craft-flux-grid">
+                  <div className="grid grid-cols-6 gap-0.5 sm:gap-1" data-testid="craft-flux-grid">
                     {ctx.meta.fluxes.map((fl) => {
                       const check = validateCraftAction(
                         craftState,
@@ -2021,7 +2021,7 @@ export function CraftingSimulatorTab() {
                             if (inspectOnlyMode || !check.valid) return;
                             handleActionClick({ kind: 'flux', id: fl.id });
                           }}
-                          className={`group relative h-10 rounded-md border transition flex items-center justify-center min-w-0 ${
+                          className={`group relative h-[52px] sm:h-[56px] rounded-md border transition flex items-center justify-center min-w-0 ${
                             check.valid
                               ? 'bg-transparent border-transparent hover:bg-white/8 hover:border-white/15 cursor-pointer'
                               : 'bg-transparent border-transparent cursor-not-allowed opacity-35 grayscale-[45%] hover:opacity-70'
@@ -2029,7 +2029,7 @@ export function CraftingSimulatorTab() {
                         >
                           <CraftMaterialIcon
                             materialId={fl.id}
-                            size={30}
+                            size={50}
                             className={check.valid ? 'transition-transform group-hover:scale-110' : ''}
                           />
                         </button>
@@ -2042,7 +2042,7 @@ export function CraftingSimulatorTab() {
                   <div className="text-[11px] font-semibold text-cyan-200 mb-1.5">
                     {craftState.itemClass === 'Jewel' ? t(locale, 'craft.refinedCatalysts') : uiText(locale, '饰品催化剂（配合催化崇高预兆提高权重）', 'Jewellery Catalysts (+20% Quality)', '飾品催化劑（配合催化崇高預兆提高權重）')}
                   </div>
-                  <div className="grid grid-cols-6 gap-1.5" data-testid="craft-catalyst-grid">
+                  <div className="grid grid-cols-6 gap-0.5 sm:gap-1" data-testid="craft-catalyst-grid">
                     {getApplicableCatalysts(craftState.itemClass, ctx.meta.catalysts).map((cat) => {
                       const check = validateCraftAction(
                         craftState,
@@ -2072,7 +2072,7 @@ export function CraftingSimulatorTab() {
                             if (inspectOnlyMode || !check.valid) return;
                             handleActionClick({ kind: 'catalyst', id: cat.id, amount: 20 });
                           }}
-                          className={`group relative h-10 rounded-md border transition flex items-center justify-center min-w-0 ${
+                          className={`group relative h-[52px] sm:h-[56px] rounded-md border transition flex items-center justify-center min-w-0 ${
                             check.valid
                               ? 'bg-transparent border-transparent hover:bg-white/8 hover:border-white/15 cursor-pointer'
                               : 'bg-transparent border-transparent cursor-not-allowed opacity-35 grayscale-[45%] hover:opacity-70'
@@ -2080,7 +2080,7 @@ export function CraftingSimulatorTab() {
                         >
                           <CraftMaterialIcon
                             materialId={cat.id}
-                            size={30}
+                            size={50}
                             className={check.valid ? 'transition-transform group-hover:scale-110' : ''}
                           />
                         </button>
@@ -2107,7 +2107,7 @@ export function CraftingSimulatorTab() {
               {marks.length === 0 && <p className="text-[11px] text-zinc-400">{uiText(locale, '当前数据尚未提供可用印记。', 'No marks are available in the current data.', '目前資料尚未提供可用印記。')}</p>}
               {selectedMark && <>
                 <div className="flex items-start gap-2 min-w-0">
-                  <CraftMaterialIcon materialId={selectedMark.id} size={22} />
+                  <CraftMaterialIcon materialId={selectedMark.id} size={30} />
                   <p className="text-[11px] text-zinc-300 break-words min-w-0">{formatCraftText(locale === 'en' ? selectedMark.descEn : locale === 'zh-TW' ? selectedMark.descZhTw : selectedMark.descZh, locale)}</p>
                 </div>
                 <label className="block text-[11px] space-y-1 text-zinc-200">
@@ -2238,7 +2238,7 @@ export function CraftingSimulatorTab() {
                 </div>
               )}
 
-              <div className="grid grid-cols-6 gap-1.5" data-testid="craft-omen-grid">
+              <div className="grid grid-cols-6 gap-0.5 sm:gap-1" data-testid="craft-omen-grid">
                 {ctx.meta.omens
                   .filter((o) => showLegacyOmens || !o.legacy)
                   .map((omen) => {
@@ -2265,7 +2265,7 @@ export function CraftingSimulatorTab() {
                           if (inspectOnlyMode) return;
                           setActiveOmenIds((prev) => toggleActiveOmen(prev, omen.id, ctx));
                         }}
-                        className={`group relative h-10 rounded-md border transition flex items-center justify-center min-w-0 cursor-pointer ${
+                        className={`group relative h-[52px] sm:h-[56px] rounded-md border transition flex items-center justify-center min-w-0 cursor-pointer ${
                           active
                             ? 'bg-purple-500/25 border-purple-400 ring-1 ring-purple-400/70 shadow-[0_0_8px_rgba(168,85,247,0.35)]'
                             : 'bg-transparent border-transparent hover:bg-white/8 hover:border-purple-400/35'
@@ -2273,7 +2273,7 @@ export function CraftingSimulatorTab() {
                       >
                         <CraftMaterialIcon
                           materialId={omen.id}
-                          size={30}
+                          size={50}
                           className="transition-transform group-hover:scale-110"
                         />
                         {active && (
@@ -3022,7 +3022,7 @@ export function CraftingSimulatorTab() {
             className="pointer-events-none rounded-lg border border-amber-400/55 bg-[#0c101b]/98 backdrop-blur-md p-3 space-y-1.5 shadow-2xl"
           >
             <div className="flex items-center gap-2 min-w-0">
-              <CraftMaterialIcon materialId={hoveredPopover.ref.id} size={26} />
+              <CraftMaterialIcon materialId={hoveredPopover.ref.id} size={36} />
               <div className="min-w-0 flex-1">
                 <div className="text-xs font-bold text-amber-200 truncate">
                   {formatCraftText(popDetail.name, locale)}

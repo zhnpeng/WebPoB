@@ -85,8 +85,12 @@ export function CraftMaterialIcon({
       />
       {tierVisual && size >= 20 && (
         <span
-          className={`pointer-events-none absolute -bottom-0.5 -right-0.5 px-0.5 rounded leading-none font-bold font-mono ${
-            size <= 20 ? 'text-[7px]' : 'text-[8px]'
+          className={`pointer-events-none absolute rounded leading-none font-bold font-mono ${
+            size >= 40
+              ? 'bottom-0 right-0 px-1 py-[1px] text-[9px]'
+              : size <= 20
+                ? '-bottom-0.5 -right-0.5 px-0.5 text-[7px]'
+                : '-bottom-0.5 -right-0.5 px-0.5 text-[8px]'
           } ${
             tierVisual.tier === 'perfect'
               ? 'bg-amber-950/95 text-amber-200 border border-amber-400/70'
