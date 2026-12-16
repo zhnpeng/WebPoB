@@ -1511,7 +1511,7 @@ export function CraftingSimulatorTab() {
             {/* Live Sticky Effect & Omen Synergy Inspector Card — always visible above the fold for beginners */}
             {inspectorDetail && (
               <div
-                className="sticky top-0 z-20 rounded-lg border border-amber-500/45 bg-[#101421]/95 backdrop-blur-sm p-2.5 space-y-1.5 shadow-lg"
+                className="lg:sticky lg:top-0 lg:z-20 rounded-lg border border-amber-500/45 bg-[#101421]/95 backdrop-blur-sm p-2.5 space-y-1.5 shadow-lg"
                 data-testid="craft-effect-inspector"
               >
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
