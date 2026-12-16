@@ -4,6 +4,10 @@ import type { Locale } from '@webpob/core';
 import type { CraftDataContext } from '@webpob/craft';
 import { uiText } from '@webpob/i18n';
 import {
+  CRAFTING_SYSTEM_GUIDE_IDS,
+  getCraftingSystemGuide,
+  formatMarkKindLabel,
+  formatCraftText,
   formatBoneTargetLabel,
   formatCatalystQualityLabel,
   formatResistTypeLabel,
@@ -81,6 +85,15 @@ export function CraftingReferenceModal({
       return hay.includes(q);
     });
   }, [ctx.meta.catalysts, section, q, locale]);
+
+  const guides = (section === 'all' || section === 'advanced' || section === 'omen' || section === 'currency')
+    ? CRAFTING_SYSTEM_GUIDE_IDS.map((id) => getCraftingSystemGuide(id, locale)).filter((guide) =>
+      (!q || `${guide.title} ${guide.description} ${guide.hint}`.toLowerCase().includes(q)) &&
+      (section !== 'currency' || ['vaal', 'minimum_modifier_level'].includes(guide.id)) &&
+      (section !== 'omen' || ['alchemy_omens', 'coronation_omens', 'greater_annulment', 'blessed', 'sanctification', 'putrefaction', 'corruption'].includes(guide.id)))
+    : [];
+  const marks = (section === 'all' || section === 'advanced') ? (ctx.meta.marks ?? []).filter((mark) =>
+    !q || `${mark.en} ${mark.zh} ${mark.zhTw} ${mark.descEn} ${mark.descZh} ${mark.descZhTw}`.toLowerCase().includes(q)) : [];
 
   if (!open) return null;
 
@@ -204,9 +217,9 @@ export function CraftingReferenceModal({
                   <div className="font-semibold text-sky-200">
                     {uiText(
                       locale,
-                      '② 精准修装：削切之兆 + 左/右旋消抹 + 高阶/完美混沌石',
+                      '② 精准修装：削切预兆 + 左/右旋消抹 + 高阶/完美混沌石',
                       '② Precision Repair: Whittling + Sinistral/Dextral Erasure + Chaos',
-                      '② 精準修裝：削切之兆 + 左/右旋消抹 + 高階/完美混沌石',
+                      '② 精準修裝：削切預兆 + 左/右旋消抹 + 高階/完美混沌石',
                     )}
                   </div>
                   <div className="text-zinc-400">
@@ -222,17 +235,17 @@ export function CraftingReferenceModal({
                   <div className="font-semibold text-emerald-200">
                     {uiText(
                       locale,
-                      '③ 深渊无损重做：光明之兆 + 剥离石',
+                      '③ 深渊无损重做：光明预兆 + 剥离石',
                       '③ Safe Abyss Reset: Omen of Light + Orb of Annulment',
-                      '③ 深淵無損重做：光明之兆 + 剝離石',
+                      '③ 深淵無損重做：光明預兆 + 剝離石',
                     )}
                   </div>
                   <div className="text-zinc-400">
                     {uiText(
                       locale,
-                      '灵魂之井三选一没出核心词缀？激活【光明之兆】点剥离石，只会精确擦除那条深渊亵渎词缀，随后可再次打入骸骨重抽。',
+                      '灵魂之井三选一没出核心词缀？激活【光明预兆】点剥离石，只会精确擦除那条深渊渎灵词缀，随后可再次打入骸骨重抽。',
                       'Bad Well of Souls reveal? Omen of Light + Annulment removes ONLY the Desecrated mod with zero risk to your regular affixes.',
-                      '靈魂之井三選一沒出核心詞綴？激活【光明之兆】點剝離石，只會精確擦除那條深淵褻瀆詞綴，隨後可再次打入骸骨重抽。',
+                      '靈魂之井三選一沒出核心詞綴？激活【光明預兆】點剝離石，只會精確擦除那條深淵褻瀆詞綴，隨後可再次打入骸骨重抽。',
                     )}
                   </div>
                 </div>
@@ -255,6 +268,29 @@ export function CraftingReferenceModal({
                   </div>
                 </div>
               </div>
+            </div>
+          )}
+
+          {guides.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 min-w-0" data-testid="craft-guide-1-0-systems">
+              {guides.map((guide) => (
+                <article key={guide.id} data-testid={`craft-guide-system-${guide.id}`} className="min-w-0 rounded-lg border border-amber-500/25 bg-[#131826] p-2.5 space-y-1 break-words">
+                  <h4 className="font-bold text-amber-200">{guide.title}</h4>
+                  <p className="text-zinc-200">{guide.description}</p>
+                  <p className="text-sky-200/90">{guide.hint}</p>
+                </article>
+              ))}
+            </div>
+          )}
+          {marks.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 min-w-0">
+              {marks.map((mark) => (
+                <article key={mark.id} className="min-w-0 rounded-lg border border-rose-400/30 bg-[#131826] p-2.5 space-y-1 break-words">
+                  <h4 className="font-bold text-rose-200">{formatCraftText(locale === 'en' ? mark.en : locale === 'zh-TW' ? mark.zhTw : mark.zh, locale)}</h4>
+                  <p className="text-amber-200">{formatMarkKindLabel(mark.kind, locale)}</p>
+                  <p>{formatCraftText(locale === 'en' ? mark.descEn : locale === 'zh-TW' ? mark.descZhTw : mark.descZh, locale)}</p>
+                </article>
+              ))}
             </div>
           )}
 
@@ -290,7 +326,7 @@ export function CraftingReferenceModal({
                       <div className="space-y-1">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
-                            <div className="font-bold text-purple-100 break-words">{name}</div>
+                            <div className="font-bold text-purple-100 break-words">{formatCraftText(name, locale)}</div>
                             <div className="flex flex-wrap items-center gap-1 mt-0.5">
                               <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-500/15 border border-amber-400/35 text-amber-200">
                                 {uiText(locale, '触发：', 'Trigger: ', '觸發：')}
@@ -318,7 +354,7 @@ export function CraftingReferenceModal({
                             </span>
                           </button>
                         </div>
-                        <div className="text-zinc-200 leading-relaxed">{desc}</div>
+                        <div className="text-zinc-200 leading-relaxed">{formatCraftText(desc, locale)}</div>
                       </div>
                       {info.proTip && (
                         <div className="text-[11px] text-purple-200/85 bg-black/25 rounded px-2 py-1 border border-white/5">
@@ -353,7 +389,7 @@ export function CraftingReferenceModal({
                       key={cur.id}
                       className="rounded-lg border border-[#252d42] bg-[#131826] p-2.5 space-y-1"
                     >
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
                         <span
                           className={`font-bold ${
                             cur.tier === 'perfect'
@@ -363,9 +399,9 @@ export function CraftingReferenceModal({
                                 : 'text-zinc-100'
                           }`}
                         >
-                          {name}
+                          {formatCraftText(name, locale)}
                         </span>
-                        <div className="flex items-center gap-1 shrink-0">
+                        <div className="flex flex-wrap items-center gap-1 min-w-0">
                           <span className="px-1.5 py-0.2 rounded text-[10px] bg-white/5 border border-white/10 text-zinc-300">
                             {brief}
                           </span>
@@ -376,7 +412,7 @@ export function CraftingReferenceModal({
                           )}
                         </div>
                       </div>
-                      <div className="text-zinc-300 leading-relaxed">{desc}</div>
+                      <div className="text-zinc-300 leading-relaxed">{formatCraftText(desc, locale)}</div>
                     </div>
                   );
                 })}
@@ -418,17 +454,17 @@ export function CraftingReferenceModal({
                   <div className="font-bold text-amber-200">
                     {uiText(
                       locale,
-                      '完美 / 腐化精髓 → 只能点【稀有黄装】（可配结晶之兆）',
+                      '完美 / 腐化精髓 → 只能点【稀有黄装】（可配结晶预兆）',
                       'Perfect / Corrupted Essences → Rare Items Only (+ Crystallisation)',
-                      '完美 / 腐化精髓 → 只能點【稀有黃裝】（可配結晶之兆）',
+                      '完美 / 腐化精髓 → 只能點【稀有黃裝】（可配結晶預兆）',
                     )}
                   </div>
                   <div className="text-zinc-300 leading-relaxed">
                     {uiText(
                       locale,
-                      '相当于「定向混沌置换」：随机移除黄装上 1 条非分裂词缀并植入 T0/专属精髓词缀。激活【左旋结晶之兆】或【右旋结晶之兆】可限定只移除前缀或只移除后缀！',
+                      '相当于「定向混沌置换」：随机移除黄装上 1 条非破溃词缀并植入 T0/专属精髓词缀。激活【左旋结晶预兆】或【右旋结晶预兆】可限定只移除前缀或只移除后缀！',
                       'Removes 1 random non-fractured mod on a Rare item and implants the Perfect/Corrupted Essence mod. Pair with Sinistral/Dextral Crystallisation to restrict removal to Prefix or Suffix!',
-                      '相當於「定向混沌置換」：隨機移除黃裝上 1 條非分裂詞綴並植入 T0/專屬精髓詞綴。激活【左旋結晶之兆】或【右旋結晶之兆】可限定只移除前綴或只移除後綴！',
+                      '相當於「定向混沌置換」：隨機移除黃裝上 1 條非分裂詞綴並植入 T0/專屬精髓詞綴。激活【左旋結晶預兆】或【右旋結晶預兆】可限定只移除前綴或只移除後綴！',
                     )}
                   </div>
                 </div>
@@ -442,7 +478,7 @@ export function CraftingReferenceModal({
               <div className="text-xs font-bold text-emerald-300">
                 {uiText(
                   locale,
-                  `深渊亵渎骸骨与灵魂之井（${filteredBones.length}）`,
+                  `深渊渎灵骸骨与灵魂之井（${filteredBones.length}）`,
                   `Abyssal Desecration Bones (${filteredBones.length})`,
                   `深淵褻瀆骸骨與靈魂之井（${filteredBones.length}）`,
                 )}
@@ -456,14 +492,14 @@ export function CraftingReferenceModal({
                       key={bone.id}
                       className="rounded-lg border border-emerald-500/30 bg-[#101e19] p-2.5 space-y-1"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-emerald-200">{name}</span>
+                      <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                        <span className="font-bold text-emerald-200">{formatCraftText(name, locale)}</span>
                         <span className="px-1.5 py-0.2 rounded text-[10px] bg-emerald-500/15 border border-emerald-400/35 text-emerald-200">
                           {formatBoneTargetLabel(bone.targetGroup, locale)}
                           {bone.minLevel > 0 ? ` · Lv≥${bone.minLevel}` : bone.maxItemLevel ? ` · iLvl≤${bone.maxItemLevel}` : ''}
                         </span>
                       </div>
-                      <div className="text-zinc-300">{desc}</div>
+                      <div className="text-zinc-300">{formatCraftText(desc, locale)}</div>
                     </div>
                   );
                 })}
@@ -477,9 +513,9 @@ export function CraftingReferenceModal({
               <div className="text-xs font-bold text-cyan-200">
                 {uiText(
                   locale,
-                  '抗性转换溶剂与饰品催化剂',
-                  'Resistance Fluxes & Jewellery Catalysts',
-                  '抗性轉換溶劑與飾品催化劑',
+                  '抗性转换溶剂与饰品 / 精炼催化剂',
+                  'Resistance Fluxes & Jewellery / Refined Catalysts',
+                  '抗性轉換溶劑與飾品 / 精煉催化劑',
                 )}
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
@@ -491,13 +527,13 @@ export function CraftingReferenceModal({
                       key={fl.id}
                       className="rounded-lg border border-indigo-400/35 bg-indigo-950/25 p-2.5 space-y-1"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-indigo-200">{name}</span>
+                      <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                        <span className="font-bold text-indigo-200">{formatCraftText(name, locale)}</span>
                         <span className="px-1.5 py-0.2 rounded text-[10px] bg-indigo-500/20 border border-indigo-400/35 text-indigo-200">
                           {formatResistTypeLabel(fl.targetResist, locale)}
                         </span>
                       </div>
-                      <div className="text-zinc-300">{desc}</div>
+                      <div className="text-zinc-300">{formatCraftText(desc, locale)}</div>
                     </div>
                   );
                 })}
@@ -508,8 +544,8 @@ export function CraftingReferenceModal({
                       key={cat.id}
                       className="rounded-lg border border-cyan-500/25 bg-[#121a26] p-2.5 space-y-1"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-cyan-200">{name}</span>
+                      <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                        <span className="font-bold text-cyan-200">{formatCraftText(name, locale)}</span>
                         <span className="px-1.5 py-0.2 rounded text-[10px] bg-cyan-500/15 border border-cyan-400/35 text-cyan-200">
                           {formatCatalystQualityLabel(cat.qualityTag, locale)}
                         </span>

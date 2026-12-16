@@ -20,7 +20,6 @@ import {
   extractTargetsFromItemState,
   getAffixCapacities,
   importCoreItemToCrafting,
-  listAvailableGoalGroups,
   solveCraftingRoutes,
   type CraftDataContext,
   type CraftingItemState,
@@ -29,7 +28,14 @@ import {
   type CraftTargetAffix,
   type SolvedCraftRoute,
 } from '@webpob/craft';
-import { toTraditionalZh, uiText } from '@webpob/i18n';
+import { t as translate, toTraditionalZh, uiText } from '@webpob/i18n';
+
+import {
+  formatCraftText,
+  getApplicableCatalysts,
+  getCraftMaterialLabel,
+  listCraftGuideGoalGroups,
+} from '../../utils/poe2/craftingGuide';
 
 const PRICE_STORAGE_KEY = 'webpob.craftPrices.v1';
 
@@ -114,15 +120,15 @@ const KEY_EDITABLE_MATERIALS: Array<{ id: string; zh: string; en: string; zhTw: 
   { id: 'GreaterChaosOrb', zh: '高阶混沌石', en: 'Greater Chaos Orb', zhTw: '高階混沌石' },
   { id: 'PerfectRegalOrb', zh: '完美富豪石', en: 'Perfect Regal Orb', zhTw: '完美富豪石' },
   { id: 'OrbofAnnulment', zh: '剥离石', en: 'Orb of Annulment', zhTw: '剝離石' },
-  { id: 'OmenofWhittling', zh: '削切之兆', en: 'Omen of Whittling', zhTw: '削切之兆' },
-  { id: 'OmenofSinistralErasure', zh: '左旋消抹之兆', en: 'Omen of Sinistral Erasure', zhTw: '左旋消抹之兆' },
-  { id: 'OmenofDextralErasure', zh: '右旋消抹之兆', en: 'Omen of Dextral Erasure', zhTw: '右旋消抹之兆' },
-  { id: 'OmenofSinistralExaltation', zh: '左旋崇高之兆', en: 'Omen of Sinistral Exaltation', zhTw: '左旋崇高之兆' },
-  { id: 'OmenofDextralExaltation', zh: '右旋崇高之兆', en: 'Omen of Dextral Exaltation', zhTw: '右旋崇高之兆' },
-  { id: 'OmenofCatalysingExaltation', zh: '催化崇高之兆', en: 'Omen of Catalysing Exaltation', zhTw: '催化崇高之兆' },
-  { id: 'OmenofLight', zh: '光明之兆', en: 'Omen of Light', zhTw: '光明之兆' },
-  { id: 'OmenofSinistralCrystallisation', zh: '左旋结晶之兆', en: 'Sinistral Crystallisation', zhTw: '左旋結晶之兆' },
-  { id: 'OmenofDextralCrystallisation', zh: '右旋结晶之兆', en: 'Dextral Crystallisation', zhTw: '右旋結晶之兆' },
+  { id: 'OmenofWhittling', zh: '削切预兆', en: 'Omen of Whittling', zhTw: '削切預兆' },
+  { id: 'OmenofSinistralErasure', zh: '左旋消抹预兆', en: 'Omen of Sinistral Erasure', zhTw: '左旋消抹預兆' },
+  { id: 'OmenofDextralErasure', zh: '右旋消抹预兆', en: 'Omen of Dextral Erasure', zhTw: '右旋消抹預兆' },
+  { id: 'OmenofSinistralExaltation', zh: '左旋崇高预兆', en: 'Omen of Sinistral Exaltation', zhTw: '左旋崇高預兆' },
+  { id: 'OmenofDextralExaltation', zh: '右旋崇高预兆', en: 'Omen of Dextral Exaltation', zhTw: '右旋崇高預兆' },
+  { id: 'OmenofCatalysingExaltation', zh: '催化崇高预兆', en: 'Omen of Catalysing Exaltation', zhTw: '催化崇高預兆' },
+  { id: 'OmenofLight', zh: '光明预兆', en: 'Omen of Light', zhTw: '光明預兆' },
+  { id: 'OmenofSinistralCrystallisation', zh: '左旋结晶预兆', en: 'Sinistral Crystallisation', zhTw: '左旋結晶預兆' },
+  { id: 'OmenofDextralCrystallisation', zh: '右旋结晶预兆', en: 'Dextral Crystallisation', zhTw: '右旋結晶預兆' },
   { id: 'essence:greater', zh: '高阶精髓（均价）', en: 'Greater Essence (avg)', zhTw: '高階精髓（均價）' },
   { id: 'essence:perfect', zh: '完美精髓（均价）', en: 'Perfect Essence (avg)', zhTw: '完美精髓（均價）' },
   { id: 'VoidFlux', zh: '虚空溶剂', en: 'Void Flux', zhTw: '虛空溶劑' },
@@ -165,7 +171,7 @@ export function CraftingRoutePlannerModal({
   }, [open, currentWorkbenchItem, ctx]);
 
   const availableGroups = useMemo(
-    () => (open ? listAvailableGoalGroups(baseName, itemLevel, ctx) : []),
+    () => (open ? listCraftGuideGoalGroups(baseName, itemLevel, ctx) : []),
     [open, baseName, itemLevel, ctx],
   );
 
@@ -235,6 +241,14 @@ export function CraftingRoutePlannerModal({
     );
   }, [report, selectedStrategyId]);
 
+  const selectedBaseClass = ctx.bases[baseName]?.itemClass ?? ctx.bases[baseName]?.itemType ?? '';
+  const extraPriceMaterials = [
+    ...(ctx.meta.marks ?? []),
+    ...ctx.meta.omens.filter((omen) => ['OmenofSinistralAlchemy', 'OmenofDextralAlchemy', 'OmenofSinistralCoronation', 'OmenofDextralCoronation', 'OmenofGreaterAnnulment', 'OmenofBlessed', 'OmenofSanctification', 'OmenofPutrefaction', 'OmenofCorruption'].includes(omen.id)),
+    ...getApplicableCatalysts(selectedBaseClass, ctx.meta.catalysts),
+  ];
+  const editableMaterials = [...KEY_EDITABLE_MATERIALS, ...extraPriceMaterials.filter((m) => !KEY_EDITABLE_MATERIALS.some((old) => old.id === m.id))];
+
   if (!open) return null;
 
   const pCount = targets.filter((t) => t.side === 'P').length;
@@ -256,13 +270,8 @@ export function CraftingRoutePlannerModal({
       {
         side: grp.side,
         group: grp.group,
-        maxTierRank: grp.totalTiers > 1 ? 2 : 1,
-        sourcePool:
-          grp.origin === 'desecrated'
-            ? 'desecrated'
-            : grp.origin === 'essence'
-              ? 'essence'
-              : 'item',
+        maxTierRank: Math.max(grp.bestTierRank ?? 1, grp.totalTiers > 1 ? 2 : 1),
+        sourcePool: grp.origin === 'normal' ? ctx.modById.get(grp.bestModId)?.p ?? 'item' : grp.origin,
         sampleEn: grp.sampleEn,
         sampleZh: grp.sampleZh,
         sampleZhTw: grp.sampleZhTw,
@@ -312,21 +321,9 @@ export function CraftingRoutePlannerModal({
       return uiText(locale, '白装底材', 'White Base', '白裝基底');
     }
     if (id === '__fractured_base__') {
-      return uiText(locale, '市集单分裂底材', 'Pre-Fractured Base', '市集單分裂基底');
+      return uiText(locale, '市集单破溃底材', 'Pre-Fractured Base', '市集單分裂基底');
     }
-    const c = ctx.meta.currencies.find((x) => x.id === id);
-    if (c) return locale === 'en' ? c.en : locale === 'zh-TW' ? c.zhTw : c.zh;
-    const o = ctx.meta.omens.find((x) => x.id === id);
-    if (o) return locale === 'en' ? o.en : locale === 'zh-TW' ? o.zhTw : o.zh;
-    const b = ctx.meta.bones.find((x) => x.id === id);
-    if (b) return locale === 'en' ? b.en : locale === 'zh-TW' ? b.zhTw : b.zh;
-    const cat = ctx.meta.catalysts.find((x) => x.id === id);
-    if (cat) return locale === 'en' ? cat.en : locale === 'zh-TW' ? cat.zhTw : cat.zh;
-    const fl = ctx.meta.fluxes.find((x) => x.id === id);
-    if (fl) return locale === 'en' ? fl.en : locale === 'zh-TW' ? fl.zhTw : fl.zh;
-    const ess = ctx.essenceById.get(id);
-    if (ess) return locale === 'en' ? ess.en : locale === 'zh-TW' ? ess.zhTw ?? ess.en : ess.zh ?? ess.en;
-    return id;
+    return getCraftMaterialLabel(id, ctx, locale);
   };
 
   const updatePriceField = (updater: (prev: CraftPriceTable) => CraftPriceTable) => {
@@ -371,7 +368,7 @@ export function CraftingRoutePlannerModal({
               type="button"
               data-testid="craft-route-reverse-open-btn"
               onClick={() => setReversePasteOpen((v) => !v)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-200 cursor-pointer"
+              className="inline-flex max-w-full flex-wrap items-center gap-1 break-words px-2.5 py-1 rounded text-xs font-semibold bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-200 cursor-pointer"
             >
               <ClipboardPaste className="w-3.5 h-3.5" />
               <span>{uiText(locale, '粘贴成品反推', 'Reverse-Craft Paste', '貼上成品反推')}</span>
@@ -386,7 +383,7 @@ export function CraftingRoutePlannerModal({
                   setTargets(extracted);
                 }
               }}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs bg-[#171d2e] hover:bg-[#1f273d] border border-[#2c3550] text-zinc-200 cursor-pointer"
+              className="inline-flex max-w-full flex-wrap items-center gap-1 break-words px-2.5 py-1 rounded text-xs bg-[#171d2e] hover:bg-[#1f273d] border border-[#2c3550] text-zinc-200 cursor-pointer"
             >
               <span>{uiText(locale, '提取当前装备', 'From Bench Item', '提取目前裝備')}</span>
             </button>
@@ -479,7 +476,7 @@ export function CraftingRoutePlannerModal({
                       materials: { ...DEFAULT_CRAFT_PRICES.materials },
                     }))
                   }
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-white/5 hover:bg-white/10 border border-white/15 text-zinc-300 cursor-pointer"
+                  className="inline-flex max-w-full flex-wrap items-center gap-1 break-words px-2 py-0.5 rounded text-[11px] bg-white/5 hover:bg-white/10 border border-white/15 text-zinc-300 cursor-pointer"
                 >
                   <RotateCcw className="w-3 h-3" />
                   <span>{uiText(locale, '恢复默认物价', 'Reset Defaults', '恢復預設物價')}</span>
@@ -524,7 +521,7 @@ export function CraftingRoutePlannerModal({
                 </label>
                 <label className="space-y-0.5">
                   <span className="text-[10px] text-emerald-300 block truncate">
-                    {uiText(locale, '单分裂底材价 (Ex)', 'Fractured Base (Ex)', '單分裂基底價 (Ex)')}
+                    {uiText(locale, '单破溃底材价 (Ex)', 'Fractured Base (Ex)', '單分裂基底價 (Ex)')}
                   </span>
                   <input
                     type="number"
@@ -539,7 +536,7 @@ export function CraftingRoutePlannerModal({
                     className="pob-input w-full rounded px-2 py-1 text-xs font-mono"
                   />
                 </label>
-                {KEY_EDITABLE_MATERIALS.map((item) => (
+                {editableMaterials.map((item) => (
                   <label key={item.id} className="space-y-0.5">
                     <span className="text-[10px] text-zinc-400 block truncate">
                       {locale === 'en' ? item.en : locale === 'zh-TW' ? item.zhTw : item.zh}
@@ -623,15 +620,15 @@ export function CraftingRoutePlannerModal({
                     <div className="space-y-1.5" data-testid="craft-route-target-list">
                       {targets.map((t, idx) => {
                         const grpMeta = availableGroups.find(
-                          (g) => g.side === t.side && g.group === t.group,
+                          (g) => g.side === t.side && g.group === t.group && (!t.sourcePool || (g.origin === 'normal' ? ctx.modById.get(g.bestModId)?.p ?? 'item' : g.origin) === t.sourcePool),
                         );
                         const maxTiers = grpMeta?.totalTiers ?? 6;
                         const label =
                           locale === 'en'
                             ? t.sampleEn ?? grpMeta?.sampleEn ?? t.group
                             : locale === 'zh-TW'
-                              ? t.sampleZhTw ?? grpMeta?.sampleZhTw ?? t.group
-                              : t.sampleZh ?? grpMeta?.sampleZh ?? t.group;
+                              ? t.sampleZhTw ?? grpMeta?.sampleZhTw ?? '目標詞綴'
+                              : t.sampleZh ?? grpMeta?.sampleZh ?? '目标词缀';
                         return (
                           <div
                             key={`${t.side}:${t.group}`}
@@ -655,13 +652,16 @@ export function CraftingRoutePlannerModal({
                                     {uiText(locale, '完美精髓', 'Essence', '完美精髓')}
                                   </span>
                                 )}
+                                {(grpMeta?.origin === 'bloodforged' || grpMeta?.origin === 'alloy') && <span className="text-[9px] px-1 rounded bg-rose-500/15 text-rose-200">
+                                  {grpMeta?.origin === 'bloodforged' ? translate(locale, 'craft.bloodforged') : uiText(locale, '合金', 'Alloy', '合金')}
+                                </span>}
                                 {grpMeta?.origin === 'desecrated' && (
                                   <span className="px-1 rounded text-[9px] bg-emerald-500/15 text-emerald-200">
                                     {uiText(locale, '深渊词缀', 'Abyss', '深淵詞綴')}
                                   </span>
                                 )}
                               </div>
-                              <div className="text-[11px] text-zinc-100 break-words">{label}</div>
+                              <div className="text-[11px] text-zinc-100 break-words">{formatCraftText(label, locale)}</div>
                             </div>
 
                             <div className="flex items-center gap-1 shrink-0">
@@ -683,10 +683,7 @@ export function CraftingRoutePlannerModal({
                                 )}
                                 className="pob-input rounded px-1.5 py-0.5 text-[11px] font-mono"
                               >
-                                <option value={1}>T1</option>
-                                {maxTiers >= 2 && <option value={2}>≤T2</option>}
-                                {maxTiers >= 3 && <option value={3}>≤T3</option>}
-                                {maxTiers >= 4 && <option value={4}>≤T4</option>}
+                                {Array.from({ length: maxTiers }, (_, i) => i + 1).map((rank) => <option key={rank} value={rank} disabled={rank < (grpMeta?.bestTierRank ?? 1)}>{rank === 1 ? 'T1' : `≤T${rank}`}</option>)}
                                 {maxTiers > 1 && (
                                   <option value={99}>{uiText(locale, '不限阶', 'Any T', '不限階')}</option>
                                 )}
@@ -765,7 +762,7 @@ export function CraftingRoutePlannerModal({
                           }`}
                         >
                           <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1">
+                            <div className="flex flex-wrap items-center gap-1">
                               <span
                                 className={`text-[9px] font-mono px-1 rounded font-bold ${
                                   grp.side === 'P'
@@ -780,18 +777,22 @@ export function CraftingRoutePlannerModal({
                                   {uiText(locale, '精髓', 'Essence', '精髓')}
                                 </span>
                               )}
+                              {(grp.origin === 'bloodforged' || grp.origin === 'alloy') && <span className="text-[9px] px-1 rounded bg-rose-500/15 text-rose-200">
+                                {grp.origin === 'bloodforged' ? translate(locale, 'craft.bloodforged') : uiText(locale, '合金', 'Alloy', '合金')}
+                              </span>}
                               {grp.origin === 'desecrated' && (
                                 <span className="text-[9px] px-1 rounded bg-emerald-500/15 text-emerald-200">
                                   {uiText(locale, '深渊', 'Abyss', '深淵')}
                                 </span>
                               )}
+                              {!!grp.bestTierRank && <span className="text-[9px] text-zinc-400">{uiText(locale, '最高可用', 'Best available', '最高可用')} T{grp.bestTierRank}</span>}
                               {grp.bestWeight > 0 && (
                                 <span className="text-[9px] font-mono text-zinc-500">
                                   T1 W:{grp.bestWeight}
                                 </span>
                               )}
                             </div>
-                            <div className="text-[11px] text-zinc-200 break-words mt-0.5">{text}</div>
+                            <div className="text-[11px] text-zinc-200 break-words mt-0.5">{formatCraftText(text, locale)}</div>
                           </div>
                           <Plus className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
                         </button>
@@ -859,7 +860,7 @@ export function CraftingRoutePlannerModal({
                               </span>
                             </div>
                             <div className="text-xs font-bold text-zinc-100 leading-snug break-words">
-                              {title}
+                              {formatCraftText(title, locale)}
                             </div>
                           </div>
 
@@ -957,14 +958,14 @@ export function CraftingRoutePlannerModal({
                             className="rounded-lg border border-[#28314a] bg-[#0d111b] p-2.5 space-y-1"
                           >
                             <div className="flex flex-wrap items-center justify-between gap-1.5">
-                              <div className="flex items-center gap-1.5 min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                                 <span className="w-5 h-5 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 font-mono text-[11px] font-bold inline-flex items-center justify-center shrink-0">
                                   {step.stepNumber}
                                 </span>
                                 <span className="px-1.5 py-0.2 rounded text-[10px] bg-white/5 border border-white/10 text-zinc-300 shrink-0">
-                                  {phase}
+                                  {formatCraftText(phase, locale)}
                                 </span>
-                                <span className="font-bold text-amber-200 break-words">{title}</span>
+                                <span className="font-bold text-amber-200 break-words">{formatCraftText(title, locale)}</span>
                               </div>
                               <div className="flex items-center gap-2 font-mono text-[10px] shrink-0">
                                 <span className="text-emerald-300">
@@ -975,11 +976,17 @@ export function CraftingRoutePlannerModal({
                                 </span>
                               </div>
                             </div>
+                            <div className="flex flex-wrap gap-1 pl-6" data-testid="craft-route-step-materials">
+                              {Object.entries(step.actionSpec.materialsPerAttempt).map(([id, count]) => <span key={id} className="max-w-full rounded bg-white/5 border border-white/10 px-1.5 text-[10px] text-rose-200 break-words">
+                                {materialNameById(id)} ×{count}
+                              </span>)}
+                              {step.actionSpec.action?.kind === 'reforge_marks' && <span className="text-[10px] text-amber-200">{translate(locale, 'craft.reforgeMarks')}</span>}
+                            </div>
                             <div className="text-[11px] text-zinc-200 break-words pl-6">
-                              {rationale}
+                              {formatCraftText(rationale, locale)}
                             </div>
                             <div className="text-[11px] text-sky-200/90 break-words pl-6">
-                              ↳ {recovery}
+                              ↳ {formatCraftText(recovery, locale)}
                             </div>
                           </div>
                         );
@@ -997,10 +1004,10 @@ export function CraftingRoutePlannerModal({
                         )}
                       </div>
                       <div className="flex flex-wrap gap-1.5">
-                        {activeRoute.shoppingList.slice(0, 10).map((entry) => (
+                        {activeRoute.shoppingList.map((entry) => (
                           <span
                             key={entry.materialId}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-[#161c2d] border border-[#2a334e] text-zinc-200"
+                            className="inline-flex max-w-full flex-wrap items-center gap-1 break-words px-2 py-0.5 rounded text-[11px] bg-[#161c2d] border border-[#2a334e] text-zinc-200"
                           >
                             <span>{materialNameById(entry.materialId)}</span>
                             <span className="font-mono font-bold text-amber-300">
@@ -1030,7 +1037,7 @@ export function CraftingRoutePlannerModal({
               {activeRoute?.fracturedTargetIndex !== undefined
                 ? uiText(
                     locale,
-                    '载入时自动准备带该「预分裂核心词缀」的起始底材',
+                    '载入时自动准备带该「预破溃核心词缀」的起始底材',
                     'Prepare starting base with the Pre-Fractured target affix locked',
                     '載入時自動準備帶該「預分裂核心詞綴」的起始基底',
                   )
