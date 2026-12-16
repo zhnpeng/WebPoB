@@ -67,7 +67,7 @@ describe('@webpob/craft/solver — Compressed-State MDP Crafting Route Solver (P
     );
 
     expect(report.feasible).toBe(true);
-    expect(report.computeTimeMs).toBeLessThan(1500);
+    expect(report.computeTimeMs).toBeLessThan(150);
     expect(report.routes.length).toBeGreaterThanOrEqual(2);
     expect(report.routes[0]?.recommended).toBe(true);
 
@@ -213,4 +213,239 @@ describe('@webpob/craft/solver — Compressed-State MDP Crafting Route Solver (P
     expect(report.feasible).toBe(false);
     expect(report.infeasibleReasonZh).toContain('1 条深渊亵渎');
   });
+});
+
+function tinySolverContext(mods: CraftDataContext['mods']): CraftDataContext {
+  return {
+    ...ctx, mods, modById: new Map(mods.map((m) => [m.id, m])), essences: [], essenceById: new Map(),
+    meta: { ...ctx.meta, familyWeights: {}, modWeights: {}, bones: [], catalysts: [], fluxes: [], marks: [] },
+  };
+}
+
+function solverMod(id: string, side: 'P' | 'S', level = 1, pool: 'item' | 'bloodforged' | 'desecrated' | 'jewel' = 'item', group = id): CraftDataContext['mods'][number] {
+  return { id, p: pool, t: side, lv: level, g: group, s: ['+(1-10) to maximum Life'], w: { default: 1 }, tags: ['life'] };
+}
+
+function cheapPrices(overrides: Record<string, number> = {}) {
+  return {
+    ...DEFAULT_CRAFT_PRICES, whiteBaseCost: 0.01, fracturedBaseCost: 1e8,
+    materials: { ...DEFAULT_CRAFT_PRICES.materials, ...overrides },
+  };
+}
+
+describe('PoE 2 1.0 bounded MDP regressions', () => {
+  it('evaluates directed Coronation and uses the cheaper side-specific Regal policy', () => {
+    const testCtx = tinySolverContext([
+      solverMod('PrefixGoal', 'P'), solverMod('PrefixJunk', 'P'),
+      solverMod('SuffixGoal', 'S'), solverMod('SuffixJunk', 'S'),
+    ]);
+    const omen = { ...ctx.meta.omens[0]!, id: 'OmenofSinistralCoronation', operation: 'regal' as const, addSide: 'P' as const };
+    testCtx.meta = { ...testCtx.meta, omens: [...testCtx.meta.omens, omen] };
+    const prices = cheapPrices({ OmenofSinistralCoronation: 0.001, OrbofAugmentation: 1000, GreaterOrbofAugmentation: 1000, PerfectOrbofAugmentation: 1000, ExaltedOrb: 1000, GreaterExaltedOrb: 1000, PerfectExaltedOrb: 1000, OrbofAlchemy: 1000 });
+    const report = solveCraftingRoutes({ baseName: 'Crimson Amulet', itemLevel: 82, targets: [
+      { side: 'P', group: 'PrefixGoal', maxTierRank: 1 }, { side: 'S', group: 'SuffixGoal', maxTierRank: 1 },
+    ] }, testCtx, prices);
+    const policy = report.routes.find((r) => r.strategyId === 'optimal_mdp')!.policy;
+    expect(policy.stateActionByKey.get('M:2:0:0:0')?.omenIds).toContain('OmenofSinistralCoronation');
+    expect(policy.stateActionByKey.get('M:2:0:0:0')?.action).toEqual({ kind: 'currency', id: 'RegalOrb' });
+  });
+
+  it('uses sequential Greater Annulment for two junk modifiers when cheaper than two annuls', () => {
+    const testCtx = tinySolverContext([solverMod('Goal', 'P'), solverMod('Goal2', 'P'), solverMod('Junk', 'P'), solverMod('Suffix', 'S')]);
+    testCtx.meta.modWeights = { Suffix: 1 };
+    testCtx.meta.omens = [...testCtx.meta.omens, { ...ctx.meta.omens[0]!, id: 'OmenofGreaterAnnulment', operation: 'annul', removeCount: 2 }];
+    const report = solveCraftingRoutes({ baseName: 'Crimson Amulet', itemLevel: 82, targets: [
+      { side: 'P', group: 'Goal', maxTierRank: 1 }, { side: 'P', group: 'Goal2', maxTierRank: 1 }, { side: 'S', group: 'Suffix', maxTierRank: 1 },
+    ] }, testCtx, cheapPrices({ OmenofGreaterAnnulment: 0.001, OrbofAnnulment: 0.01, ChaosOrb: 10000, GreaterChaosOrb: 10000, PerfectChaosOrb: 10000 }));
+    const policy = report.routes.find((r) => r.strategyId === 'pre_fractured')!.policy;
+    expect([...policy.stateActionByKey.values()].some((a) => a.omenIds.includes('OmenofGreaterAnnulment'))).toBe(true);
+  });
+
+  it('preserves a low-level family under Perfect currency minimum-level fallback', () => {
+    const testCtx = tinySolverContext([solverMod('OnlyLowTier', 'P', 10), solverMod('Other', 'S', 80)]);
+    const prices = cheapPrices({ OrbofTransmutation: 1000, GreaterOrbofTransmutation: 1000, PerfectOrbofTransmutation: 0.001, OrbofAlchemy: 1000 });
+    const report = solveCraftingRoutes({ baseName: 'Crimson Amulet', itemLevel: 82,
+      targets: [{ side: 'P', group: 'OnlyLowTier', maxTierRank: 1 }] }, testCtx, prices);
+    expect(report.feasible).toBe(true);
+    expect(report.routes[0]!.steps[0]!.actionSpec.action).toEqual({ kind: 'currency', id: 'PerfectOrbofTransmutation' });
+    expect(report.computeTimeMs).toBeLessThan(150);
+  });
+
+  it('keeps shared Flask/Charm families available to the solver', () => {
+    const shared = { ...solverMod('Shared', 'P'), p: 'flask' as const, pools: ['flask' as const, 'charm' as const] };
+    const testCtx = tinySolverContext([shared]);
+    testCtx.bases = { ...testCtx.bases, 'Synthetic Charm': { ...ctx.bases['Crimson Amulet']!, itemClass: 'Charm', tags: ['charm'] } };
+    expect(listAvailableGoalGroups('Synthetic Charm', 82, testCtx).some((g) => g.group === 'Shared')).toBe(true);
+  });
+
+  it('discovers a Forgemark multi-fracture restart macro and prices it against standard routes', () => {
+    const testCtx = tinySolverContext([
+      solverMod('GoalAHigh', 'P', 70, 'item', 'GoalA'), solverMod('GoalALow', 'P', 1, 'item', 'GoalA'),
+      solverMod('GoalBHigh', 'P', 70, 'item', 'GoalB'), solverMod('GoalBLow', 'P', 1, 'item', 'GoalB'),
+      solverMod('JunkP', 'P'), solverMod('JunkS', 'S'),
+    ]);
+    testCtx.meta.marks = [{ id: 'TestForgemark', kind: 'forgemark', minLevel: 50, targetGroup: 'jewellery',
+      en: 'Test Forgemark', zh: '测试锻印', zhTw: '測試鍛印', descEn: '', descZh: '', descZhTw: '' }];
+    const goal = { baseName: 'Crimson Amulet', itemLevel: 82, targets: [
+      { side: 'P' as const, group: 'GoalA', maxTierRank: 1 }, { side: 'P' as const, group: 'GoalB', maxTierRank: 1 },
+    ] };
+    const prices = cheapPrices({ TestForgemark: 0.0001, OrbofAlchemy: 0.001, ExaltedOrb: 1000, GreaterExaltedOrb: 1000, PerfectExaltedOrb: 1000 });
+    const withMarks = solveCraftingRoutes(goal, testCtx, prices);
+    const withoutMarks = solveCraftingRoutes(goal, { ...testCtx, meta: { ...testCtx.meta, marks: [] } }, prices);
+    const optimal = withMarks.routes.find((r) => r.strategyId === 'optimal_mdp')!;
+    expect([...optimal.policy.stateActionByKey.values()].some((a) => a.markPlan?.length === 2)).toBe(true);
+    expect(optimal.expectedCostEx).toBeLessThan(withoutMarks.routes.find((r) => r.strategyId === 'optimal_mdp')!.expectedCostEx);
+    expect(withMarks.computeTimeMs).toBeLessThan(150);
+    const carrier = createBlankCraftingItem('Crimson Amulet', testCtx, { itemLevel: 82, rarity: 'RARE' });
+    carrier.prefixes = [0, 1].map((i) => ({ ...instantiateRolledMod(testCtx.modById.get('JunkP')!, 'P', () => 0.5), uid: `carrier-${i}` }));
+    const advice = adviseLiveNextStep(carrier, optimal, goal, testCtx);
+    expect(advice.recommendedSpec?.action).toEqual({ kind: 'mark', id: 'TestForgemark', targetUid: 'carrier-0' });
+  });
+
+  it('discovers a Bloodmark route for a Bloodforged suffix and rejects it without Bloodmarks', () => {
+    const testCtx = tinySolverContext([solverMod('NormalPrefix', 'P'), solverMod('Carrier', 'S'), solverMod('BloodGoal', 'S', 1, 'bloodforged')]);
+    testCtx.meta.marks = [{ id: 'TestBloodmark', kind: 'bloodmark', minLevel: 0, targetGroup: 'jewellery', sideRestriction: 'S',
+      en: 'Test Bloodmark', zh: '测试血印', zhTw: '測試血印', descEn: '', descZh: '', descZhTw: '' }];
+    const goal = { baseName: 'Crimson Amulet', itemLevel: 82, targets: [{ side: 'S' as const, group: 'BloodGoal', maxTierRank: 1, sourcePool: 'bloodforged' as const }] };
+    const prices = cheapPrices({ TestBloodmark: 0.01 });
+    const report = solveCraftingRoutes(goal, testCtx, prices);
+    expect(report.feasible).toBe(true);
+    expect(report.routes[0]!.steps.some((s) => s.actionSpec.markPlan?.[0]?.markId === 'TestBloodmark')).toBe(true);
+    const expensive = solveCraftingRoutes(goal, testCtx, cheapPrices({ TestBloodmark: 100 }));
+    expect(report.routes[0]!.expectedCostEx).toBeLessThan(expensive.routes[0]!.expectedCostEx);
+    expect(solveCraftingRoutes(goal, { ...testCtx, meta: { ...testCtx.meta, marks: [] } }, prices).feasible).toBe(false);
+  });
+});
+
+it('models a directed Bone on a full target side by removing an ordinary modifier first', () => {
+  const testCtx = tinySolverContext([
+    solverMod('NormalGoal', 'S'), solverMod('JunkP', 'P'), solverMod('JunkS', 'S'),
+    solverMod('DesecratedGoal', 'P', 1, 'desecrated'),
+  ]);
+  testCtx.meta.bones = [{ ...ctx.meta.bones[0]!, id: 'TestBone', targetGroup: 'accessory', minLevel: 0, maxItemLevel: undefined }];
+  const goal = { baseName: 'Crimson Amulet', itemLevel: 82, targets: [
+    { side: 'S' as const, group: 'NormalGoal', maxTierRank: 1 },
+    { side: 'P' as const, group: 'DesecratedGoal', maxTierRank: 1 },
+  ] };
+  const report = solveCraftingRoutes(goal, testCtx, cheapPrices({ TestBone: 0.001, OmenofSinistralNecromancy: 0.001 }));
+  const route = report.routes.find((r) => r.strategyId === 'optimal_mdp')!;
+  const spec = route.policy.stateActionByKey.get('R:1:3:2:0');
+  expect(spec?.action).toEqual({ kind: 'bone', id: 'TestBone' });
+  const base = createBlankCraftingItem('Crimson Amulet', testCtx, { itemLevel: 82, rarity: 'RARE' });
+  base.destroyed = true;
+  expect(adviseLiveNextStep(base, route, goal, testCtx).recommendedSpec).toBeNull();
+});
+
+it('selects Refined Jewel catalysts and excludes jewellery catalysts on Jewels', () => {
+  const testCtx = tinySolverContext([solverMod('JewelGoal', 'P', 1, 'jewel'), solverMod('JewelOther', 'S', 1, 'jewel')]);
+  testCtx.bases = { ...testCtx.bases, 'Synthetic Jewel': { ...ctx.bases['Crimson Amulet']!, itemClass: 'Jewel', tags: ['jewel'] } };
+  const catalyst = { ...ctx.meta.catalysts[0]!, matchTags: ['life'], qualityTag: 'life' };
+  testCtx.meta.catalysts = [{ ...catalyst, id: 'Ordinary', targetCategory: 'jewellery' }, { ...catalyst, id: 'Refined', targetCategory: 'jewel' }];
+  const report = solveCraftingRoutes({ baseName: 'Synthetic Jewel', itemLevel: 82,
+    targets: [{ side: 'P', group: 'JewelGoal', maxTierRank: 1 }] }, testCtx);
+  expect(report.routes[0]!.policy.targetMeta[0]!.bestCatalystId).toBe('Refined');
+});
+
+it('continues a multi-fracture phase through a mixed ordinary and Desecrated goal', () => {
+  const testCtx = tinySolverContext([
+    solverMod('FirstHigh', 'P', 70, 'item', 'First'), solverMod('FirstLow', 'P', 1, 'item', 'First'),
+    solverMod('SecondHigh', 'P', 70, 'item', 'Second'), solverMod('SecondLow', 'P', 1, 'item', 'Second'),
+    solverMod('JunkP', 'P'), solverMod('JunkS', 'S'), solverMod('AbyssGoal', 'S', 1, 'desecrated'),
+  ]);
+  testCtx.meta.marks = [{ id: 'MixedMark', kind: 'forgemark', minLevel: 50, targetGroup: 'jewellery',
+    en: 'Mixed Mark', zh: '测试锻印', zhTw: '測試鍛印', descEn: '', descZh: '', descZhTw: '' }];
+  testCtx.meta.bones = [{ ...ctx.meta.bones[0]!, id: 'MixedBone', targetGroup: 'accessory', minLevel: 0, maxItemLevel: undefined }];
+  const goal = { baseName: 'Crimson Amulet', itemLevel: 82, targets: [
+    { side: 'P' as const, group: 'First', maxTierRank: 1 },
+    { side: 'S' as const, group: 'AbyssGoal', maxTierRank: 1, sourcePool: 'desecrated' as const },
+    { side: 'P' as const, group: 'Second', maxTierRank: 1 },
+  ] };
+  const prices = cheapPrices({ MixedMark: 0.00001, MixedBone: 0.001, OrbofAlchemy: 0.001 });
+  const withMarks = solveCraftingRoutes(goal, testCtx, prices);
+  const withoutMarks = solveCraftingRoutes(goal, { ...testCtx, meta: { ...testCtx.meta, marks: [] } }, prices);
+  const route = withMarks.routes.find((r) => r.strategyId === 'optimal_mdp')!;
+  expect(route.expectedCostEx).toBeLessThan(withoutMarks.routes.find((r) => r.strategyId === 'optimal_mdp')!.expectedCostEx);
+  const macro = [...route.policy.stateActionByKey.values()].find((spec) => spec.markPlan);
+  expect(macro?.markPlan?.map((entry) => entry.targetIndex)).toEqual([0, 2]);
+  expect(route.policy.stateActionByKey.get('R:5:0:0:0:f5')?.action).toEqual({ kind: 'bone', id: 'MixedBone' });
+  const afterBench = createBlankCraftingItem('Crimson Amulet', testCtx, { itemLevel: 82, rarity: 'RARE' });
+  afterBench.prefixes = ['FirstHigh', 'SecondHigh'].map((id) => instantiateRolledMod(testCtx.modById.get(id)!, 'P', () => 0.5, { tierRank: 1, isFractured: true }));
+  expect(adviseLiveNextStep(afterBench, route, goal, testCtx).recommendedSpec?.action).toEqual({ kind: 'bone', id: 'MixedBone' });
+  expect(withMarks.computeTimeMs).toBeLessThan(150);
+});
+
+it('honors Bloodforged sourcePool when an ordinary family has the same name', () => {
+  const testCtx = tinySolverContext([solverMod('Ordinary', 'S', 1, 'item', 'SharedName'), solverMod('Blood', 'S', 1, 'bloodforged', 'SharedName'), solverMod('JunkP', 'P')]);
+  const goal = { baseName: 'Crimson Amulet', itemLevel: 82,
+    targets: [{ side: 'S' as const, group: 'SharedName', maxTierRank: 1, sourcePool: 'bloodforged' as const }] };
+  expect(solveCraftingRoutes(goal, testCtx).feasible).toBe(false);
+  testCtx.meta.marks = [{ id: 'SourceBloodmark', kind: 'bloodmark', minLevel: 0, targetGroup: 'jewellery', sideRestriction: 'S',
+    en: 'Bloodmark', zh: '血印', zhTw: '血印', descEn: '', descZh: '', descZhTw: '' }];
+  const report = solveCraftingRoutes(goal, testCtx);
+  expect(report.feasible).toBe(true);
+  const item = createBlankCraftingItem('Crimson Amulet', testCtx, { itemLevel: 82, rarity: 'RARE' });
+  item.suffixes = [instantiateRolledMod(testCtx.modById.get('Ordinary')!, 'S', () => 0.5)];
+  const advice = adviseLiveNextStep(item, report.routes[0]!, goal, testCtx);
+  expect(advice.goalCompleted).toBe(false);
+  expect(advice.recommendedSpec?.action?.kind).toBe('mark');
+});
+
+it('recomputes live Chaos replacement probability without the removed modifier dynamic tags (P2-1)', () => {
+  const blocker = { ...solverMod('Blocker', 'P'), at: ['no_cold_mods'] };
+  const cold = { ...solverMod('ColdGoal', 'P'), wk: [['no_cold_mods', 0], ['default', 1]] as Array<[string, number]> };
+  const testCtx = tinySolverContext([blocker, cold]);
+  const goal = { baseName: 'Crimson Amulet', itemLevel: 82, targets: [{ side: 'P' as const, group: 'ColdGoal', maxTierRank: 1 }] };
+  const report = solveCraftingRoutes(goal, testCtx);
+  const route = report.routes[0]!;
+  const state = createBlankCraftingItem('Crimson Amulet', testCtx, { itemLevel: 82, rarity: 'RARE' });
+  state.prefixes = [instantiateRolledMod(blocker, 'P', () => 0.5)];
+  const chaosSpec = { kind: 'craft_action' as const, action: { kind: 'currency' as const, id: 'ChaosOrb' }, omenIds: [],
+    attemptCostEx: 2, materialsPerAttempt: { ChaosOrb: 1 }, labelEn: 'Chaos', labelZh: '混沌', labelZhTw: '混沌' };
+  const liveRoute = { ...route, policy: { ...route.policy,
+    stateActionByKey: new Map([['R:0:1:0:0', chaosSpec]]),
+    stateProgressProbByKey: new Map([['R:0:1:0:0', 0]]),
+  } };
+  const advice = adviseLiveNextStep(state, liveRoute, goal, testCtx);
+  expect(advice.recommendedSpec?.action).toEqual({ kind: 'currency', id: 'ChaosOrb' });
+  expect(advice.stepProgressProb).toBeCloseTo(0.5);
+  expect(state.prefixes[0]!.addsTags).toEqual(['no_cold_mods']);
+});
+
+it('keeps both ordinary fractures while finishing a mixed Perfect Essence goal', () => {
+  const essenceMod = { ...solverMod('ExclusiveSuffix', 'S'), p: 'essence' as const, t: 'E' as const, s: ['+1 to Level of all Spell Skills'] };
+  const testCtx = tinySolverContext([
+    solverMod('FirstHigh', 'P', 70, 'item', 'First'), solverMod('FirstLow', 'P', 1, 'item', 'First'),
+    solverMod('SecondHigh', 'P', 70, 'item', 'Second'), solverMod('SecondLow', 'P', 1, 'item', 'Second'),
+    solverMod('JunkP', 'P'), solverMod('JunkS', 'S'), essenceMod,
+  ]);
+  const essence = { id: 'MixedEssence', en: 'Mixed Essence', type: 'Test', tier: 'perfect' as const, lv: 1, mods: { Amulet: 'ExclusiveSuffix' } };
+  testCtx.essences = [essence]; testCtx.essenceById = new Map([[essence.id, essence]]);
+  testCtx.meta.marks = [{ id: 'EssenceRouteMark', kind: 'forgemark', minLevel: 50, targetGroup: 'jewellery',
+    en: 'Mark', zh: '锻印', zhTw: '鍛印', descEn: '', descZh: '', descZhTw: '' }];
+  const goal = { baseName: 'Crimson Amulet', itemLevel: 82, targets: [
+    { side: 'S' as const, group: 'ExclusiveSuffix', maxTierRank: 1, sourcePool: 'essence' as const },
+    { side: 'P' as const, group: 'First', maxTierRank: 1 },
+    { side: 'P' as const, group: 'Second', maxTierRank: 1 },
+  ] };
+  const report = solveCraftingRoutes(goal, testCtx, cheapPrices({ EssenceRouteMark: 0.00001, MixedEssence: 0.001, OrbofAlchemy: 0.001 }));
+  const route = report.routes.find((entry) => entry.strategyId === 'optimal_mdp')!;
+  expect([...route.policy.stateActionByKey.values()].some((spec) => spec.markPlan?.length === 2)).toBe(true);
+  expect(route.policy.stateActionByKey.get('R:6:0:1:0:f6')?.action).toEqual({ kind: 'essence', id: essence.id });
+  expect(report.computeTimeMs).toBeLessThan(150);
+});
+
+it('uses preserved target addsTags in cached DP pools and removes those tags with the target', () => {
+  const blocker = { ...solverMod('BlockingTarget', 'P'), at: ['no_cold_mods'] };
+  const cold = { ...solverMod('ColdTarget', 'P'), wk: [['no_cold_mods', 0], ['default', 1]] as Array<[string, number]> };
+  const testCtx = tinySolverContext([blocker, cold]);
+  const goal = { baseName: 'Crimson Amulet', itemLevel: 82, targets: [
+    { side: 'P' as const, group: 'BlockingTarget', maxTierRank: 1 },
+    { side: 'P' as const, group: 'ColdTarget', maxTierRank: 1 },
+  ] };
+  const report = solveCraftingRoutes(goal, testCtx);
+  const policy = report.routes.find((route) => route.strategyId === 'optimal_mdp')!.policy;
+  // Cold cannot be added after the blocker. Starting over permits the legal reverse order.
+  expect(policy.stateActionByKey.get('R:1:0:0:0')?.kind).toBe('reset_base');
+  expect(policy.stateActionByKey.get('R:2:0:0:0')?.action?.kind).toBe('currency');
+  expect(report.feasible).toBe(true);
 });

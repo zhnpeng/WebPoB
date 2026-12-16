@@ -1,5 +1,6 @@
 import {
   evaluateModSpawnTag,
+  modBelongsToPool,
   type CompactEssenceEntry,
   type CompactItemModEntry,
   type ItemModPoolId,
@@ -237,7 +238,7 @@ export function getAffixCapacities(state: CraftingItemState): {
 }
 
 /** Collects all currently active spawn tags on the item (base tags + dynamic `addsTags` + implicit special tags). */
-export function getActiveItemTags(state: CraftingItemState, ctx: CraftDataContext): Set<string> {
+export function getActiveItemTags(state: CraftingItemState, ctx: CraftDataContext, excludeUid?: string): Set<string> {
   const baseEntry = ctx.bases[state.baseName];
   const tags = new Set<string>(baseEntry?.tags ?? baseEntry?.craftTags ?? []);
   tags.add('default');
@@ -253,6 +254,7 @@ export function getActiveItemTags(state: CraftingItemState, ctx: CraftDataContex
   }
 
   for (const aff of [...state.prefixes, ...state.suffixes]) {
+    if (aff.uid === excludeUid || (aff.forgemark && aff.forgemark.kind !== 'upgrading_forgemark')) continue;
     if (aff.addsTags) {
       for (const dt of aff.addsTags) tags.add(dt);
     }
@@ -267,7 +269,7 @@ export function getExistingModGroups(
 ): Set<string> {
   const groups = new Set<string>();
   for (const aff of [...state.prefixes, ...state.suffixes]) {
-    if (aff.uid === excludeUid) continue;
+    if (aff.uid === excludeUid || aff.forgemark && aff.forgemark.kind !== 'upgrading_forgemark') continue;
     if (aff.group) groups.add(aff.group);
   }
   return groups;
@@ -280,7 +282,7 @@ export function getExistingModCategoryTags(
 ): Set<string> {
   const out = new Set<string>();
   for (const aff of [...state.prefixes, ...state.suffixes]) {
-    if (aff.uid === excludeUid) continue;
+    if (aff.uid === excludeUid || aff.forgemark && aff.forgemark.kind !== 'upgrading_forgemark') continue;
     for (const t of aff.modTags ?? []) out.add(t);
   }
   return out;
@@ -299,6 +301,7 @@ export interface PoolQueryOptions {
   homogenisingTags?: ReadonlySet<string>;
   /** Require specific desecration boss tag (`amanamu_mod` | `ulaman_mod` | `kurgal_mod`). */
   requiredDesecrationTag?: string;
+  bloodforgedFaction?: 'karui' | 'ezomyte' | 'maraketh' | 'vampire';
   /** Ignore current prefix/suffix slot fullness (useful for browsing full Modifier Encyclopedia). */
   ignoreSlotCapacity?: boolean;
 }
@@ -315,7 +318,7 @@ export function buildBaseTierRankMap(
 ): Map<string, number> {
   const byFamily = new Map<string, CompactItemModEntry[]>();
   for (const m of ctx.mods) {
-    if (m.p !== pool) continue;
+    if (!modBelongsToPool(m, pool)) continue;
     if (m.t !== 'P' && m.t !== 'S') continue;
     if (!evaluateModSpawnTag(m, baseOnlyTags).canSpawn) continue;
     const key = `${m.t}::${m.g}`;
@@ -350,7 +353,8 @@ export function resolveRecombBaseCategory(
     'Armour/Energy Shield': 'STR/INT',
     'Evasion/Energy Shield': 'DEX/INT',
   };
-  const attr = attrMap[st] ?? '';
+  const tagAttr = tg.has('str_int_shield') ? 'STR/INT' : tg.has('str_dex_shield') ? 'STR/DEX' : tg.has('str_shield') ? 'STR' : '';
+  const attr = attrMap[st] ?? tagAttr;
   if (c === 'Boots' && attr) return `BOOTS (${attr})`;
   if (c === 'Helmet' && attr) return `HELMET (${attr})`;
   if (c === 'Body Armour' && attr) return `BODY ARMOUR (${attr})`;
@@ -417,6 +421,9 @@ export function resolveCalibratedWeight(
   if (mod.p === 'desecrated') {
     return { weight: 1000, confidence: 'desecrated_uniform' };
   }
+  if (mod.p === 'bloodforged') {
+    return { weight: 1000, confidence: 'bloodforged_uniform' };
+  }
   if (mod.p === 'corrupted') {
     return { weight: 1000, confidence: 'corrupted_uniform' };
   }
@@ -456,13 +463,14 @@ export function computePoolProbabilities(
   const baseTagList = baseEntry?.tags ?? baseEntry?.craftTags ?? [];
   const pool = opts.pool ?? resolvePrimaryModPool(state.itemClass, baseTagList);
   const minLv = opts.minLevel ?? 0;
-  const maxLv = opts.maxLevel ?? state.itemLevel;
+  const maxLv = Math.min(opts.maxLevel ?? state.itemLevel, state.itemLevel);
   const capacities = getAffixCapacities(state);
 
   const curPrefixes = state.prefixes.filter((p) => p.uid !== opts.excludeUid).length;
   const curSuffixes = state.suffixes.filter((s) => s.uid !== opts.excludeUid).length;
-  const pendingP = state.pendingDesecration?.side === 'P' ? 1 : 0;
-  const pendingS = state.pendingDesecration?.side === 'S' ? 1 : 0;
+  const pending = [state.pendingDesecration, ...(state.pendingDesecrations ?? [])];
+  const pendingP = pending.filter((p) => p?.side === 'P').length;
+  const pendingS = pending.filter((p) => p?.side === 'S').length;
 
   const canAddPrefix = opts.ignoreSlotCapacity ? true : curPrefixes + pendingP < capacities.maxPrefixes;
   const canAddSuffix = opts.ignoreSlotCapacity ? true : curSuffixes + pendingS < capacities.maxSuffixes;
@@ -471,7 +479,7 @@ export function computePoolProbabilities(
   if (!canAddPrefix) allowedSides.delete('P');
   if (!canAddSuffix) allowedSides.delete('S');
 
-  const activeTags = getActiveItemTags(state, ctx);
+  const activeTags = getActiveItemTags(state, ctx, opts.excludeUid);
   // For desecrated boss mods (amanamu_mod / ulaman_mod / kurgal_mod), allow boss tag on weapon/accessory
   if (pool === 'desecrated') {
     const desGroup = resolveDesecrationTargetGroup(state.itemClass);
@@ -491,9 +499,16 @@ export function computePoolProbabilities(
     }
   }
 
+  if (pool === 'bloodforged' && opts.bloodforgedFaction) {
+    activeTags.add(opts.bloodforgedFaction);
+    activeTags.add(`${opts.bloodforgedFaction}_mod`);
+    activeTags.add(`${opts.bloodforgedFaction}_bloodforged`);
+    activeTags.add(`bloodforged_${opts.bloodforgedFaction}`);
+  }
+
   const baseOnlyTags = new Set<string>(baseTagList);
   baseOnlyTags.add('default');
-  if (pool === 'desecrated') {
+  if (pool === 'desecrated' || pool === 'bloodforged') {
     for (const t of activeTags) baseOnlyTags.add(t);
   }
   const tierRankMap = buildBaseTierRankMap(pool, baseOnlyTags, ctx);
@@ -516,35 +531,35 @@ export function computePoolProbabilities(
 
   const candidates: RawCandidate[] = [];
 
-  for (const mod of ctx.mods) {
-    if (mod.p !== pool) continue;
+  // BetterCurrencyMinimumLevel keeps the best eligible tier of families that
+  // would otherwise disappear entirely. Establish eligibility before applying it.
+  const factions = ['karui', 'ezomyte', 'maraketh', 'vampire'];
+  const eligible = ctx.mods.filter((mod) => {
+    if (!modBelongsToPool(mod, pool) || (mod.t !== 'P' && mod.t !== 'S') || mod.lv > maxLv
+      || !evaluateModSpawnTag(mod, activeTags).canSpawn) return false;
+    if (pool === 'bloodforged' && opts.bloodforgedFaction) {
+      const factionTags = [...(mod.tags ?? []), ...Object.keys(mod.w), ...(mod.wk ?? []).map(([tag]) => tag)];
+      const declared = factions.filter((f) => factionTags.some((t) => t.split('_').includes(f)));
+      if (declared.length && !declared.includes(opts.bloodforgedFaction)) return false;
+    }
+    if (opts.requiredDesecrationTag && !(mod.tags?.includes(opts.requiredDesecrationTag)
+      || mod.wk?.some(([k, v]) => k === opts.requiredDesecrationTag && v > 0))) return false;
+    if (opts.homogenisingTags && !(mod.tags ?? []).some((t) => opts.homogenisingTags!.has(t))) return false;
+    return true;
+  });
+  const highestByFamily = new Map<string, number>();
+  for (const mod of eligible) highestByFamily.set(mod.g, Math.max(highestByFamily.get(mod.g) ?? -Infinity, mod.lv));
+  for (const mod of eligible) {
     if (mod.t !== 'P' && mod.t !== 'S') continue;
     if (!allowedSides.has(mod.t)) continue;
-    if (mod.lv < minLv || mod.lv > maxLv) continue;
+    if (state.itemLevel < minLv) continue;
+    if (minLv > 0 && mod.lv < minLv && mod.lv !== highestByFamily.get(mod.g)) continue;
     if (mod.g && existingGroups.has(mod.g)) continue;
 
-    if (opts.requiredDesecrationTag) {
-      const hasBossTag =
-        mod.tags?.includes(opts.requiredDesecrationTag) ||
-        mod.wk?.some(([k, v]) => k === opts.requiredDesecrationTag && v > 0);
-      if (!hasBossTag) continue;
-    }
-
-    if (!evaluateModSpawnTag(mod, activeTags).canSpawn) continue;
-
-    if (opts.homogenisingTags) {
-      if (opts.homogenisingTags.size === 0) continue;
-      const sharesTag = (mod.tags ?? []).some((t) => opts.homogenisingTags!.has(t));
-      if (!sharesTag) continue;
-    }
-
     const tierRank = tierRankMap.get(mod.id) ?? 1;
-    const { weight: baseWeight, confidence } = resolveCalibratedWeight(
-      mod,
-      tierRank,
-      ctx,
-      recombBaseCategory,
-    );
+    const { weight: baseWeight, confidence } = pool === 'bloodforged'
+      ? { weight: 1000, confidence: 'bloodforged_uniform' as const }
+      : resolveCalibratedWeight(mod, tierRank, ctx, recombBaseCategory);
     let effectiveWeight = baseWeight;
     if (catTags && catMult > 1 && (mod.tags ?? []).some((t) => catTags.has(t))) {
       effectiveWeight = Math.round(baseWeight * catMult);
