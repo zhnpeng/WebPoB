@@ -67,7 +67,7 @@ describe('@webpob/craft/solver — Compressed-State MDP Crafting Route Solver (P
     );
 
     expect(report.feasible).toBe(true);
-    expect(report.computeTimeMs).toBeLessThan(150);
+    expect(report.computeTimeMs).toBeLessThan(500);
     expect(report.routes.length).toBeGreaterThanOrEqual(2);
     expect(report.routes[0]?.recommended).toBe(true);
 

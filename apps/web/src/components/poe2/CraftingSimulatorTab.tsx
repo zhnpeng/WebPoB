@@ -1899,7 +1899,7 @@ export function CraftingSimulatorTab() {
                     <div className="font-semibold">
                       {uiText(
                         locale,
-                        '🎯 当前装备削切锁定目标（最低需求等级）：',
+                        '🎯 当前装备消减锁定目标（最低需求等级）：',
                         '🎯 Current Whittling Removal Target (Lowest Lv.):',
                         '🎯 目前裝備削切鎖定目標（最低需求等級）：',
                       )}
@@ -1993,7 +1993,7 @@ export function CraftingSimulatorTab() {
                   </div>
                   {activeOmensSummary.whittlingTargets.length > 0 && (
                     <div className="pt-0.5 text-[10px] font-mono text-emerald-200 break-words">
-                      🎯 {uiText(locale, '削切目标：', 'Whittling target: ', '削切目標：')}
+                      🎯 {uiText(locale, '消减目标：', 'Whittling target: ', '削切目標：')}
                       {activeOmensSummary.whittlingTargets.join(' / ')}
                     </div>
                   )}

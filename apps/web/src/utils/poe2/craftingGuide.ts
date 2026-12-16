@@ -318,7 +318,7 @@ export function getOmenTriggerAndBrief(
         briefEffect: uiText(locale, '仅拆【前缀】', 'Remove Prefix', '僅拆【前綴】'),
         proTip: uiText(
           locale,
-          '锁死完美后缀不动，用高阶/完美混沌石洗前缀；可与【削切预兆】同时激活。',
+          '锁死完美后缀不动，用高阶/完美混沌石洗前缀；可与【消减预兆】同时激活。',
           'Protects finished Suffixes while Chaos rolling; stacks with Omen of Whittling.',
           '鎖死完美後綴不動，用高階/完美混沌石洗前綴；可與【削切預兆】同時激活。',
         ),
@@ -329,7 +329,7 @@ export function getOmenTriggerAndBrief(
         briefEffect: uiText(locale, '仅拆【后缀】', 'Remove Suffix', '僅拆【後綴】'),
         proTip: uiText(
           locale,
-          '锁死完美前缀不动，用高阶/完美混沌石洗后缀；可与【削切预兆】同时激活。',
+          '锁死完美前缀不动，用高阶/完美混沌石洗后缀；可与【消减预兆】同时激活。',
           'Protects finished Prefixes while Chaos rolling; stacks with Omen of Whittling.',
           '鎖死完美前綴不動，用高階/完美混沌石洗後綴；可與【削切預兆】同時激活。',
         ),
@@ -543,7 +543,7 @@ function getCurrencyProTip(cur: CraftCurrencyDef, locale: Locale): string | unde
   if (cur.operation === 'chaos') {
     return uiText(
       locale,
-      '可联动预兆：【削切预兆】（必拆最低级）+【左旋/右旋消抹预兆】（仅拆前/后缀）。',
+      '可联动预兆：【消减预兆】（必拆最低级）+【左旋/右旋消抹预兆】（仅拆前/后缀）。',
       'Pairs with Omens: Omen of Whittling (lowest Lv) + Sinistral/Dextral Erasure (Prefix/Suffix only).',
       '可連動預兆：【削切預兆】（必拆最低級）+【左旋/右旋消抹預兆】（僅拆前/後綴）。',
     );
