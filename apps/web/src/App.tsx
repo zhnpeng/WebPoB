@@ -504,6 +504,14 @@ export function App() {
                 >
                   <Icon className="w-3.5 h-3.5 shrink-0" />
                   {t(locale, labelKey)}
+                  {id === 'craft' && (
+                    <span
+                      data-testid="nav-craft-experimental-badge"
+                      className="px-1 py-0.2 rounded text-[9px] font-bold leading-tight bg-amber-500/20 border border-amber-400/45 text-amber-200"
+                    >
+                      {t(locale, 'craft.experimentalTag')}
+                    </span>
+                  )}
                 </button>
               );
             })}

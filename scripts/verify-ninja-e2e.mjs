@@ -7907,10 +7907,14 @@ async function verifyPoe2CraftingSimulator(port, viewport) {
     );
     await waitForBrowser(
       cdp,
-      `Boolean(document.querySelector('[data-testid="poe2-crafting-simulator"]') && document.querySelector('[data-testid="craft-marks-panel"]'))`,
-      'PoE 2 Crafting Simulator & Marks panel loaded',
+      `Boolean(document.querySelector('[data-testid="poe2-crafting-simulator"]') && document.querySelector('[data-testid="craft-marks-panel"]') && document.querySelector('[data-testid="craft-experimental-disclaimer"]'))`,
+      'PoE 2 Crafting Simulator, Marks panel, and Experimental disclaimer loaded',
       25_000,
     );
+    const navBadgeText = await cdp.evaluate(`document.querySelector('[data-testid="nav-craft-experimental-badge"]')?.innerText || ''`);
+    const disclaimerText = await cdp.evaluate(`document.querySelector('[data-testid="craft-experimental-disclaimer"]')?.innerText || ''`);
+    assert(navBadgeText.includes('实验'), `Expected nav experimental badge in zh-CN, got "${navBadgeText}"`);
+    assert(disclaimerText.includes('实验性功能') && disclaimerText.includes('免责声明'), `Expected experimental disclaimer text, got "${disclaimerText}"`);
     await sleep(300);
     await checkOverflow('initial workbench');
 
@@ -7977,9 +7981,9 @@ async function verifyPoe2CraftingSimulator(port, viewport) {
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-guide-close-btn"]')`, 'Close Crafting Guide modal');
     await sleep(150);
 
-    // Open MDP Route Planner modal & check zero overflow
+    // Open MDP Route Planner modal & check disclaimer + zero overflow
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-route-open-btn"]')`, 'Open MDP Route Planner modal');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-route-planner-modal"]'))`, 'MDP Route Planner modal rendered');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-route-planner-modal"]') && document.querySelector('[data-testid="craft-route-disclaimer"]'))`, 'MDP Route Planner modal & disclaimer rendered');
     await checkOverflow('route planner modal');
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-route-close-btn"]')`, 'Close MDP Route Planner modal');
     await sleep(150);
