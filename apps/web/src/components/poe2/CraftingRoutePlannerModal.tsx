@@ -120,7 +120,7 @@ const KEY_EDITABLE_MATERIALS: Array<{ id: string; zh: string; en: string; zhTw: 
   { id: 'GreaterChaosOrb', zh: '高阶混沌石', en: 'Greater Chaos Orb', zhTw: '高階混沌石' },
   { id: 'PerfectRegalOrb', zh: '完美富豪石', en: 'Perfect Regal Orb', zhTw: '完美富豪石' },
   { id: 'OrbofAnnulment', zh: '剥离石', en: 'Orb of Annulment', zhTw: '剝離石' },
-  { id: 'OmenofWhittling', zh: '削切预兆', en: 'Omen of Whittling', zhTw: '削切預兆' },
+  { id: 'OmenofWhittling', zh: '消减预兆', en: 'Omen of Whittling', zhTw: '削切之兆' },
   { id: 'OmenofSinistralErasure', zh: '左旋消抹预兆', en: 'Omen of Sinistral Erasure', zhTw: '左旋消抹預兆' },
   { id: 'OmenofDextralErasure', zh: '右旋消抹预兆', en: 'Omen of Dextral Erasure', zhTw: '右旋消抹預兆' },
   { id: 'OmenofSinistralExaltation', zh: '左旋崇高预兆', en: 'Omen of Sinistral Exaltation', zhTw: '左旋崇高預兆' },

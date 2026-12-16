@@ -2843,7 +2843,7 @@ export function solveCraftingRoutes(
       titleZh: '全局数学最优路线（全预兆动态抢救）',
       titleZhTw: '全域數學最優路線（全預兆動態搶救）',
       subtitleEn: 'Bellman optimal policy balancing Essences, Tiered Orbs, Whittling, Light & Abyssal Reveals',
-      subtitleZh: '贝尔曼方程精确求解：自动权衡高阶通货、精髓、削切/光明抢救与重置底材临界点',
+      subtitleZh: '贝尔曼方程精确求解：自动权衡高阶通货、精髓、消减/光明抢救与重置底材临界点',
       subtitleZhTw: '貝爾曼方程精確求解：自動權衡高階通貨、精髓、削切/光明搶救與重置基底臨界點',
     },
   );
@@ -2862,7 +2862,7 @@ export function solveCraftingRoutes(
     '__white_base__',
     {
       titleEn: 'Budget Progressive Route (Low Single-Step Cost)',
-      titleZh: '平民渐进路线（免昂贵削切/结晶预兆）',
+      titleZh: '平民渐进路线（免昂贵消减/结晶预兆）',
       titleZhTw: '平民漸進路線（免昂貴削切/結晶預兆）',
       subtitleEn: 'Uses Tiered Magic/Regal, Upgrade Essences, basic Desecration & Base Resets',
       subtitleZh: '仅用蜕变/增幅/蓝升黄精髓/基础亵渎与崇高石，适合前中期过渡或白底便宜时搏上限',

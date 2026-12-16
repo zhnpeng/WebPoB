@@ -174,7 +174,7 @@ describe('PoE 2 1.0 Crafting Guide & Live Effect Inspector', () => {
       'zh-CN',
     );
     expect(chaosInspector?.isValidAction).toBe(true);
-    expect(chaosInspector?.synergyText).toContain('削切预兆');
+    expect(chaosInspector?.synergyText).toContain('消减预兆');
     expect(chaosInspector?.synergyText).toContain('左旋消抹预兆');
     expect(chaosInspector?.whittlingTargets?.[0]).toContain(`Lv.${lowPrefixMod.lv}`);
 

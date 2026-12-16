@@ -168,7 +168,7 @@ export function CraftingReferenceModal({
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={uiText(
                   locale,
-                  '搜名称 / 效果（如：削切、前缀、阿曼娜姆）...',
+                  '搜名称 / 效果（如：消减、前缀、阿曼娜姆）...',
                   'Search orb, omen, or effect...',
                   '搜名稱 / 效果（如：削切、前綴、阿曼娜姆）...',
                 )}
@@ -217,7 +217,7 @@ export function CraftingReferenceModal({
                   <div className="font-semibold text-sky-200">
                     {uiText(
                       locale,
-                      '② 精准修装：削切预兆 + 左/右旋消抹 + 高阶/完美混沌石',
+                      '② 精准修装：消减预兆 + 左/右旋消抹 + 高阶/完美混沌石',
                       '② Precision Repair: Whittling + Sinistral/Dextral Erasure + Chaos',
                       '② 精準修裝：削切預兆 + 左/右旋消抹 + 高階/完美混沌石',
                     )}
