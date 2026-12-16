@@ -1,3 +1,7 @@
+## v0.9.28 - 2026-12-16
+
+- Align remaining PoE 2 1.0 passive node, support gem, base item, and unique Simplified Chinese names with live CN 1.0 client
+
 ## v0.9.27 - 2026-12-15
 
 - Align official Simplified Chinese passive tree names across PoE 2 1.0 (starting options, multi-choice ascendancy options, passives), PoE 2 0.5, and PoE 1 3.30
