@@ -735,18 +735,6 @@ function buildCraftMetaPayload() {
       descZh: '为武器或护甲增加 1 个镶嵌孔（不超过底材孔数上限）。',
       descZhTw: '為武器或護甲增加 1 個鑲嵌孔（不超過基底孔數上限）。',
     },
-    {
-      id: 'QualityCurrency',
-      tier: 'utility',
-      operation: 'quality',
-      minLevel: 0,
-      en: 'Quality Currency (+20%)',
-      zh: '品质打满 (+20%)',
-      zhTw: '品質打滿 (+20%)',
-      descEn: "Sets weapon/armour/flask quality to 20% (Blacksmith's Whetstone / Armourer's Scrap / Arcanist's Etcher).",
-      descZh: '将武器、护甲或药剂的基础品质提升至 20%（磨刀石 / 护甲片 / 奥术蚀刻师）。',
-      descZhTw: '將武器、護甲或藥劑的基礎品質提升至 20%（磨刀石 / 護甲片 / 奧術蝕刻師）。',
-    },
   ];
 
   const omens = [
@@ -1373,13 +1361,12 @@ function enrichLiveCraftMeta(meta, client, pobDataDir) {
   };
   meta.currencies.push({ id: 'CurrencyCorrupt', tier: 'special', operation: 'vaal', minLevel: 0,
     ...names('CurrencyCorrupt'), descEn: 'Corrupts an item, modifying it unpredictably.', descZh: '腐化一件物品，使其发生不可预测的变化。', descZhTw: '腐化一件物品，使其發生不可預測的變化。' });
-  meta.currencies.find(currency => currency.id === 'QualityCurrency').qualityTarget = 'any';
   for (const [id, qualityTarget] of [['CurrencyWeaponQuality', 'weapon'], ['CurrencyArmourQuality', 'armour'], ['CurrencyMagicQuality', 'caster'], ['CurrencyFlaskQuality', 'flask']]) {
     const { en, zh, zhTw } = names(id);
     meta.currencies.push({ id, tier: 'utility', operation: 'quality', minLevel: 0, qualityTarget, en, zh, zhTw,
-      descEn: `Improves the quality of ${qualityTarget === 'caster' ? 'a wand, staff or sceptre' : qualityTarget === 'flask' ? 'a flask' : qualityTarget === 'weapon' ? 'a martial weapon' : 'armour'}.`,
-      descZh: `提高${{ weapon: '武器', armour: '护甲', caster: '法杖、长杖或权杖', flask: '药剂' }[qualityTarget]}的品质。`,
-      descZhTw: `提高${{ weapon: '武器', armour: '護甲', caster: '法杖、長杖或權杖', flask: '藥劑' }[qualityTarget]}的品質。` });
+      descEn: `Improves the quality of ${qualityTarget === 'caster' ? 'a wand, staff or sceptre' : qualityTarget === 'flask' ? 'a flask' : qualityTarget === 'weapon' ? 'a martial weapon' : 'armour'} (fills to 20% and deducts the exact count needed).`,
+      descZh: `提高${{ weapon: '战技武器', armour: '护甲', caster: '法杖、长杖或权杖', flask: '药剂' }[qualityTarget]}的品质（一键打满至 20%，按实际提升点数扣除对应数量）。`,
+      descZhTw: `提高${{ weapon: '戰技武器', armour: '護甲', caster: '法杖、長杖或權杖', flask: '藥劑' }[qualityTarget]}的品質（一鍵打滿至 20%，依實際提升點數扣除對應數量）。` });
   }
   const newOmens = [
     ['OmenofSinistralAlchemy', 'alchemy', { alchemyMaxSide: 'P' }, 'Your next Orb of Alchemy adds the maximum number of Prefix modifiers.', '下一个点金石添加最大数量的前缀词缀。'],

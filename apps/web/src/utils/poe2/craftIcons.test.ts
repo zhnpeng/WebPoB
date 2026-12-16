@@ -35,7 +35,7 @@ describe('PoE 2 1.0 crafting material icons catalog', () => {
       ...mods.essences.map((x) => x.id),
     ];
 
-    expect(allIds.length).toBeGreaterThanOrEqual(195);
+    expect(allIds.length).toBeGreaterThanOrEqual(194);
     for (const id of allIds) {
       const sprite = resolveCraftIconSprite(catalog, id);
       expect(sprite, `missing sprite for ${id}`).not.toBeNull();
