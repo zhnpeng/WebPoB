@@ -459,6 +459,10 @@ export function validateCraftAction(
     return { valid: true, consumedOmenIds: omens.map((o) => o.id) };
   }
 
+  if (action.kind !== 'currency') {
+    return failValidation('unsupported_action', 'Unsupported crafting action.', '暂不支持该工艺操作。', '暫不支援該工藝操作。');
+  }
+
   // Standard & Tiered Currencies
   const cur = ctx.meta.currencies.find((c) => c.id === action.id);
   if (!cur) return failValidation('unknown_currency', 'Unknown Currency.', '未知的通货。', '未知的通貨。');
@@ -613,6 +617,8 @@ export function validateCraftAction(
       }
       return { valid: true, consumedOmenIds: [] };
     }
+    default:
+      return failValidation('unsupported_currency', 'Unsupported currency operation.', '暂不支持该通货操作。', '暫不支援該通貨操作。');
   }
 }
 
@@ -932,6 +938,21 @@ export function applyCraftAction(
       logEn: `${essence.en}: removed ${victim.enLines[0]} -> added ${inst.enLines[0]}`,
       logZh: `${essence.zh ?? essence.en}：移除「${victim.zhLines[0]}」，添加「${inst.zhLines[0]}」`,
       logZhTw: `${essence.zhTw ?? essence.en}：移除「${victim.zhTwLines[0]}」，添加「${inst.zhTwLines[0]}」`,
+      addedAffixes,
+      removedAffixes,
+      consumedMaterials,
+    };
+  }
+
+  if (action.kind !== 'currency') {
+    return {
+      ok: false,
+      nextState: state,
+      validation: failValidation('unsupported_action', 'Unsupported crafting action.', '暂不支持该工艺操作。', '暫不支援該工藝操作。'),
+      remainingOmenIds: [...activeOmenIds],
+      logEn: 'Unsupported crafting action.',
+      logZh: '暂不支持该工艺操作。',
+      logZhTw: '暫不支援該工藝操作。',
       addedAffixes,
       removedAffixes,
       consumedMaterials,

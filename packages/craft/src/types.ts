@@ -49,6 +49,17 @@ export interface CraftedAffixInstance {
   isFractured?: boolean;
   isDesecrated?: boolean;
   isCrafted?: boolean;
+  isBloodforged?: boolean;
+  isMarkOfAbyssalLord?: boolean;
+  /** Applied Forgemark / Upgrading Forgemark / Bloodmark waiting for Reforging Bench reveal. */
+  forgemark?: {
+    markId: string;
+    kind: 'forgemark' | 'upgrading_forgemark' | 'bloodmark';
+    minLevel: number;
+    bloodforgedFaction?: 'karui' | 'ezomyte' | 'maraketh' | 'vampire';
+  };
+  /** Per-modifier Sanctification multiplier in `[0.78, 1.22]` when item is Sanctified. */
+  sanctifiedMultiplier?: number;
   addsTags?: string[];
   modTags?: string[];
 }
@@ -58,6 +69,8 @@ export interface PendingDesecrationState {
   side: 'P' | 'S';
   minLevel: number;
   desecrationTag?: string;
+  /** True when replacing Mark of the Abyssal Lord (guarantees higher-tier reveal). */
+  upgradedFromMark?: boolean;
   /** Populated once the user triggers Well of Souls Reveal (up to 3 distinct-family options). */
   revealedChoices?: CraftedAffixInstance[];
   rerollsRemaining: number;
@@ -86,7 +99,15 @@ export interface CraftingItemState {
   suffixLimitBonus: number;
   craftedLimitBonus: number;
   pendingDesecration?: PendingDesecrationState;
+  /** Additional unrevealed desecrated modifiers (e.g. from Omen of Putrefaction). */
+  pendingDesecrations?: PendingDesecrationState[];
   corrupted?: boolean;
+  corruptedImplicits?: string[];
+  sanctified?: boolean;
+  /** Number of times a Jewel has undergone Unstable Desecration (escalating destruction risk). */
+  unstableDesecrationCount?: number;
+  /** True if the item was destroyed (e.g. Unstable Desecration failure). */
+  destroyed?: boolean;
 }
 
 export interface CandidateTierProbability {
@@ -133,7 +154,11 @@ export type CraftActionPayload =
   | { kind: 'reroll_reveal' }
   | { kind: 'pick_reveal'; choiceIndex: number }
   | { kind: 'catalyst'; id: string; amount?: number }
-  | { kind: 'flux'; id: string };
+  | { kind: 'flux'; id: string }
+  | { kind: 'mark'; id: string; targetUid: string }
+  | { kind: 'reforge_marks' }
+  | { kind: 'alloy'; modId: string }
+  | { kind: 'verisium'; targetBaseName: string };
 
 export interface CraftValidationResult {
   valid: boolean;

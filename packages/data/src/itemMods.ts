@@ -5,6 +5,7 @@ export type ItemModPoolId =
   | 'item'
   | 'corrupted'
   | 'desecrated'
+  | 'bloodforged'
   | 'jewel'
   | 'flask'
   | 'charm'
@@ -17,6 +18,8 @@ export type EssenceTierId = 'lesser' | 'normal' | 'greater' | 'perfect' | 'corru
 export interface CompactItemModEntry {
   id: string;
   p: ItemModPoolId;
+  /** Optional multi-pool memberships when a modifier ID is shared across pools (e.g. `['flask', 'charm']`). */
+  pools?: ItemModPoolId[];
   /** P = Prefix, S = Suffix, C = Corrupted Implicit, E = Exclusive / Essence */
   t: 'P' | 'S' | 'C' | 'E';
   /** Affix name (e.g. "of the Titan") */
@@ -153,6 +156,17 @@ export function evaluateModSpawnTag(
   return { canSpawn: false, rawWeight: 0 };
 }
 
+export function modBelongsToPool(
+  mod: Pick<CompactItemModEntry, 'p' | 'pools'>,
+  pool: ItemModPoolId | ReadonlySet<ItemModPoolId>,
+): boolean {
+  if (typeof pool === 'string') {
+    return mod.p === pool || (Array.isArray(mod.pools) && mod.pools.includes(pool));
+  }
+  if (pool.has(mod.p)) return true;
+  return Array.isArray(mod.pools) && mod.pools.some((member) => pool.has(member));
+}
+
 /**
  * Filters registered PoE 2 item mods by pool, affix kind (Prefix/Suffix/Corrupted),
  * spawn weight tags (evaluated first-match-wins via `wk` so 0-weight exclusions apply!), and item level.
@@ -163,7 +177,7 @@ export function filterItemMods(opts: ItemModFilterOptions = {}): CompactItemModE
   const maxLv = typeof opts.maxLevel === 'number' ? opts.maxLevel : Infinity;
 
   return registeredItemMods.filter((m) => {
-    if (pools && !pools.has(m.p)) return false;
+    if (pools && !modBelongsToPool(m, pools)) return false;
     if (opts.type && m.t !== opts.type) return false;
     if (m.lv > maxLv) return false;
     if (tagSet && !evaluateModSpawnTag(m, tagSet).canSpawn) return false;
