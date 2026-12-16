@@ -28,6 +28,8 @@ import {
 } from 'lucide-react';
 import type { EquipmentSlotId, Locale } from '@webpob/core';
 import {
+  evaluateModSpawnTag,
+  modBelongsToPool,
   getCraftMetaForGame,
   loadOfficialBaseItems,
   loadOfficialCraftMeta,
@@ -64,10 +66,19 @@ import {
   type CraftRouteGoal,
   type SolvedCraftRoute,
 } from '@webpob/craft';
-import { getSlotLabel, localizeStatLine, toTraditionalZh, uiText } from '@webpob/i18n';
+import { getSlotLabel, localizeStatLine, toTraditionalZh, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../../store/useWebPobStore';
 import { calculateBatchInWorker, calculateBuildInWorker } from '../../workers/calcWorkerClient';
 import {
+  formatCraftText,
+  formatWeightConfidenceLabel,
+  formatMarkKindLabel,
+  getAffixStateBadges,
+  getItemStateBadges,
+  getEligibleMarkTargets,
+  getApplicableCatalysts,
+  getCraftMaterialLabel,
+  getCraftingSystemGuide,
   buildActiveOmensSummary,
   buildMaterialInspectorDetail,
   formatBoneTargetLabel,
@@ -240,10 +251,10 @@ function formatBaseDisplayName(baseName: string, locale: Locale): string {
 }
 
 function formatModTemplateLines(mod: CompactItemModEntry, locale: Locale): string[] {
-  if (locale === 'en') return mod.s;
+  if (locale === 'en') return mod.s.map(stripPoe2Markup);
   if (locale === 'zh-CN') {
-    if (mod.sz && mod.sz.length === mod.s.length) return mod.sz.map(stripPoe2Markup);
-    return mod.s.map((l) => stripPoe2Markup(localizeStatLine(l, 'zh-CN', 'poe2')));
+    if (mod.sz && mod.sz.length === mod.s.length) return mod.sz.map((line) => formatCraftText(line, locale));
+    return mod.s.map((l) => formatCraftText(localizeStatLine(l, 'zh-CN', 'poe2'), locale));
   }
   if (mod.stw && mod.stw.length === mod.s.length) return mod.stw.map(stripPoe2Markup);
   if (mod.sz && mod.sz.length === mod.s.length) return mod.sz.map((l) => toTraditionalZh(stripPoe2Markup(l)));
@@ -251,9 +262,8 @@ function formatModTemplateLines(mod: CompactItemModEntry, locale: Locale): strin
 }
 
 function formatAffixLines(aff: CraftedAffixInstance, locale: Locale): string[] {
-  if (locale === 'en') return aff.enLines;
-  if (locale === 'zh-TW') return aff.zhTwLines;
-  return aff.zhLines;
+  const lines = locale === 'en' ? aff.enLines : locale === 'zh-TW' ? aff.zhTwLines : aff.zhLines;
+  return (lines.length ? lines : [uiText(locale, '词缀译文待补充', 'Modifier description unavailable', '詞綴譯文待補充')]).map((line) => formatCraftText(line, locale));
 }
 
 function formatPct(prob: number): string {
@@ -271,46 +281,13 @@ function formatSignedNum(val: number, decimals = 0): string {
 }
 
 function renderConfidenceBadge(confidence: ModWeightConfidence, locale: Locale) {
-  if (confidence === 'recomb_verified') {
-    return (
-      <span
-        className="px-1 py-0.2 rounded text-[9px] font-medium bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 shrink-0"
-        title={uiText(
-          locale,
-          '权重已通过合成器官方成功率面板反演与编年史核验',
-          'Weight verified via Recombinator UI & PoE2DB',
-          '權重已透過合成器官方成功率面板反演與編年史核驗',
-        )}
-      >
-        {uiText(locale, '已校准', 'Verified', '已校準')}
-      </span>
-    );
-  }
-  if (confidence === 'trade_estimated') {
-    return (
-      <span className="px-1 py-0.2 rounded text-[9px] font-medium bg-sky-500/15 border border-sky-500/35 text-sky-300 shrink-0">
-        {uiText(locale, '市集估算', 'Est.', '市集估算')}
-      </span>
-    );
-  }
-  if (confidence === 'desecrated_uniform' || confidence === 'corrupted_uniform') {
-    return (
-      <span className="px-1 py-0.2 rounded text-[9px] font-medium bg-purple-500/15 border border-purple-500/35 text-purple-300 shrink-0">
-        {uiText(locale, '等权池', 'Uniform', '等權池')}
-      </span>
-    );
-  }
+  const color = confidence === 'recomb_verified' ? 'text-emerald-300 border-emerald-500/35'
+    : confidence === 'trade_estimated' ? 'text-sky-300 border-sky-500/35'
+      : confidence === 'unverified_1_0' ? 'text-amber-300 border-amber-500/35' : 'text-purple-300 border-purple-500/35';
   return (
-    <span
-      className="px-1 py-0.2 rounded text-[9px] font-medium bg-amber-500/15 border border-amber-500/35 text-amber-300 shrink-0"
-      title={uiText(
-        locale,
-        '当前使用默认 1000 基准权重（PoE 2 1.0 新词缀待实测反演校准）',
-        'Default 1000 baseline weight (pending PoE 2 1.0 Recombinator calibration)',
-        '目前使用預設 1000 基準權重（PoE 2 1.0 新詞綴待實測反演校準）',
-      )}
-    >
-      {uiText(locale, '待校准', 'Baseline', '待校準')}
+    <span data-testid="craft-weight-confidence" data-confidence={confidence}
+      className={`px-1 rounded text-[9px] font-medium border bg-black/20 ${color}`}>
+      {formatWeightConfidenceLabel(confidence, locale)}
     </span>
   );
 }
@@ -342,12 +319,15 @@ export function CraftingSimulatorTab() {
   const [consumption, setConsumption] = useState<Record<string, number>>({});
   const [craftLogs, setCraftLogs] = useState<CraftLogEntry[]>([]);
 
+  const [selectedMarkId, setSelectedMarkId] = useState('');
+  const [selectedMarkTargetUid, setSelectedMarkTargetUid] = useState('');
+
   const [materialTab, setMaterialTab] = useState<MaterialTabId>('currency');
   const [essenceTierFilter, setEssenceTierFilter] = useState<'upgrade' | 'replace'>('upgrade');
   const [essenceSearch, setEssenceSearch] = useState('');
   const [mobilePane, setMobilePane] = useState<MobilePaneId>('item');
 
-  const [poolViewMode, setPoolViewMode] = useState<'normal' | 'desecrated'>('normal');
+  const [poolViewMode, setPoolViewMode] = useState<'normal' | 'desecrated' | 'bloodforged' | 'alloy'>('normal');
   const [poolSideFilter, setPoolSideFilter] = useState<'ALL' | 'P' | 'S'>('ALL');
   const [poolMinLevel, setPoolMinLevel] = useState<number>(0);
   const [poolSearch, setPoolSearch] = useState('');
@@ -702,9 +682,7 @@ export function CraftingSimulatorTab() {
   const poolReport = useMemo(() => {
     if (!ctx || !craftState) return null;
     const activePool =
-      poolViewMode === 'desecrated'
-        ? 'desecrated'
-        : resolvePrimaryModPool(craftState.itemClass);
+      poolViewMode === 'normal' ? resolvePrimaryModPool(craftState.itemClass) : poolViewMode;
     const catOmenActive = activeOmenIds.includes('OmenofCatalysingExaltation');
     const catDef = craftState.catalystId
       ? ctx.meta.catalysts.find((c) => c.id === craftState.catalystId)
@@ -1114,21 +1092,23 @@ export function CraftingSimulatorTab() {
     return formatModTemplateLines(mod, locale).join(' / ');
   };
 
-  const materialNameById = (id: string): string => {
-    const c = ctx.meta.currencies.find((x) => x.id === id);
-    if (c) return locale === 'en' ? c.en : locale === 'zh-TW' ? c.zhTw : c.zh;
-    const o = ctx.meta.omens.find((x) => x.id === id);
-    if (o) return locale === 'en' ? o.en : locale === 'zh-TW' ? o.zhTw : o.zh;
-    const b = ctx.meta.bones.find((x) => x.id === id);
-    if (b) return locale === 'en' ? b.en : locale === 'zh-TW' ? b.zhTw : b.zh;
-    const cat = ctx.meta.catalysts.find((x) => x.id === id);
-    if (cat) return locale === 'en' ? cat.en : locale === 'zh-TW' ? cat.zhTw : cat.zh;
-    const fl = ctx.meta.fluxes.find((x) => x.id === id);
-    if (fl) return locale === 'en' ? fl.en : locale === 'zh-TW' ? fl.zhTw : fl.zh;
-    const ess = ctx.essenceById.get(id);
-    if (ess) return locale === 'en' ? ess.en : locale === 'zh-TW' ? ess.zhTw ?? ess.en : ess.zh ?? ess.en;
-    return id;
-  };
+  const materialNameById = (id: string): string => getCraftMaterialLabel(id, ctx, locale);
+  const allAffixes = [...craftState.prefixes, ...craftState.suffixes];
+  const marks = ctx.meta.marks ?? [];
+  const selectedMark = marks.find((mark) => mark.id === selectedMarkId);
+  const markTargets = selectedMark ? getEligibleMarkTargets(craftState, selectedMark) : [];
+  const markTarget = markTargets.find((aff) => aff.uid === selectedMarkTargetUid) ?? markTargets[0];
+  const markAction: CraftActionPayload | null = selectedMark && markTarget
+    ? { kind: 'mark', id: selectedMark.id, targetUid: markTarget.uid } : null;
+  const markCheck = markAction ? validateCraftAction(craftState, markAction, activeOmenIds, ctx) : null;
+  const reforgeCheck = validateCraftAction(craftState, { kind: 'reforge_marks' }, activeOmenIds, ctx);
+  const validationReason = (check: ReturnType<typeof validateCraftAction> | null) => formatCraftText(
+    (locale === 'en' ? check?.reasonEn : locale === 'zh-TW' ? check?.reasonZhTw : check?.reasonZh) ?? '', locale);
+  const baseEntry = ctx.bases[craftState.baseName];
+  const alloyTags = new Set([...(baseEntry?.tags ?? baseEntry?.craftTags ?? []), 'default', ...allAffixes.flatMap((aff) => aff.addsTags ?? [])]);
+  const alloys = ctx.mods.filter((mod) => modBelongsToPool(mod, 'alloy') && mod.lv <= craftState.itemLevel && evaluateModSpawnTag(mod, alloyTags).canSpawn);
+  const transforms = (ctx.meta.verisiumTransforms ?? {})[craftState.baseName] ?? [];
+  const stateBadges = getItemStateBadges(craftState, locale);
 
   return (
     <div
@@ -1324,7 +1304,7 @@ export function CraftingSimulatorTab() {
                 : 'bg-rose-950/70 border border-rose-500/40 text-rose-200'
             }`}
           >
-            <span className="min-w-0 break-words">{statusBanner.text}</span>
+            <span className="min-w-0 break-words">{formatCraftText(statusBanner.text, locale)}</span>
             <button
               type="button"
               onClick={() => setStatusBanner(null)}
@@ -1418,8 +1398,8 @@ export function CraftingSimulatorTab() {
                 locale === 'en'
                   ? t.sampleEn ?? t.group
                   : locale === 'zh-TW'
-                    ? t.sampleZhTw ?? t.group
-                    : t.sampleZh ?? t.group;
+                    ? t.sampleZhTw ?? '目標詞綴'
+                    : t.sampleZh ?? '目标词缀';
               return (
                 <span
                   key={`${t.side}:${t.group}`}
@@ -1431,7 +1411,7 @@ export function CraftingSimulatorTab() {
                 >
                   <span>{hit ? '✓' : '○'}</span>
                   <span className="truncate max-w-[220px]">
-                    [{t.side}≤T{t.maxTierRank > 10 ? '*' : t.maxTierRank}] {label}
+                    [{t.side}≤T{t.maxTierRank > 10 ? '*' : t.maxTierRank}] {formatCraftText(label, locale)}
                   </span>
                 </span>
               );
@@ -1458,7 +1438,7 @@ export function CraftingSimulatorTab() {
                 : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            {label}
+            {formatCraftText(label, locale)}
           </button>
         ))}
       </div>
@@ -1491,7 +1471,7 @@ export function CraftingSimulatorTab() {
                       : 'text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
-                  {label}
+                  {formatCraftText(label, locale)}
                 </button>
               ))}
             </div>
@@ -1548,7 +1528,7 @@ export function CraftingSimulatorTab() {
                           if (!check.valid) return;
                           handleActionClick({ kind: 'currency', id: cur.id }, cur.minLevel);
                         }}
-                        title={check.valid ? desc : `${desc}\n⚠ ${reason ?? ''}`}
+                        title={formatCraftText(check.valid ? desc : `${desc}\n⚠ ${reason ?? ''}`, locale)}
                         className={`rounded p-2 text-left border transition min-w-0 flex flex-col justify-between ${
                           check.valid
                             ? cur.tier === 'perfect'
@@ -1559,7 +1539,7 @@ export function CraftingSimulatorTab() {
                             : 'bg-[#11141e]/60 border-[#1e2333] text-zinc-500 cursor-not-allowed opacity-60'
                         } ${isInspected ? 'ring-1 ring-amber-400/60' : ''}`}
                       >
-                        <span className="text-[11px] font-semibold leading-tight break-words">{name}</span>
+                        <span className="text-[11px] font-semibold leading-tight break-words">{formatCraftText(name, locale)}</span>
                         <div className="mt-1 flex flex-wrap items-center justify-between gap-1">
                           <span className="text-[9px] text-zinc-400 leading-tight">{briefTag}</span>
                           {tierBadge && (
@@ -1648,7 +1628,7 @@ export function CraftingSimulatorTab() {
                           } ${isInspected ? 'ring-1 ring-amber-400/60' : ''}`}
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-semibold text-amber-200 truncate">{label}</span>
+                            <span className="text-xs font-semibold text-amber-200 truncate">{formatCraftText(label, locale)}</span>
                             <span className="text-[10px] text-zinc-400 shrink-0">
                               {formatEssenceTierLabel(ess.tier, locale)}
                             </span>
@@ -1702,14 +1682,14 @@ export function CraftingSimulatorTab() {
                           if (!check.valid) return;
                           handleActionClick({ kind: 'bone', id: bone.id }, bone.minLevel);
                         }}
-                        title={desc}
+                        title={formatCraftText(desc, locale)}
                         className={`rounded p-2 text-left border transition ${
                           check.valid
                             ? 'bg-emerald-950/35 hover:bg-emerald-900/40 border-emerald-500/45 text-emerald-100 cursor-pointer'
                             : 'bg-[#11141e]/60 border-[#1e2333] text-zinc-500 opacity-55 cursor-not-allowed'
                         } ${isInspected ? 'ring-1 ring-emerald-400/60' : ''}`}
                       >
-                        <div className="text-xs font-semibold">{label}</div>
+                        <div className="text-xs font-semibold">{formatCraftText(label, locale)}</div>
                         <div className="text-[10px] text-emerald-300/85 mt-0.5 flex flex-wrap items-center justify-between gap-1">
                           <span>{formatBoneTargetLabel(bone.targetGroup, locale)}</span>
                           <span className="font-mono">
@@ -1755,14 +1735,14 @@ export function CraftingSimulatorTab() {
                             if (!check.valid) return;
                             handleActionClick({ kind: 'flux', id: fl.id });
                           }}
-                          title={desc}
+                          title={formatCraftText(desc, locale)}
                           className={`rounded p-2 text-left border transition ${
                             check.valid
                               ? 'bg-indigo-950/40 hover:bg-indigo-900/45 border-indigo-400/45 text-indigo-100 cursor-pointer'
                               : 'bg-[#11141e]/60 border-[#1e2333] text-zinc-500 opacity-55 cursor-not-allowed'
                           } ${isInspected ? 'ring-1 ring-indigo-400/60' : ''}`}
                         >
-                          <div className="text-xs font-semibold">{label}</div>
+                          <div className="text-xs font-semibold">{formatCraftText(label, locale)}</div>
                           <div className="text-[10px] text-indigo-300/85 mt-0.5 truncate">
                             {formatResistTypeLabel(fl.targetResist, locale)}
                           </div>
@@ -1774,10 +1754,10 @@ export function CraftingSimulatorTab() {
 
                 <div className="border-t border-[#22283a] pt-2">
                   <div className="text-[11px] font-semibold text-cyan-200 mb-1.5">
-                    {uiText(locale, '饰品催化剂（配合催化崇高之兆提高权重）', 'Jewellery Catalysts (+20% Quality)', '飾品催化劑（配合催化崇高之兆提高權重）')}
+                    {craftState.itemClass === 'Jewel' ? t(locale, 'craft.refinedCatalysts') : uiText(locale, '饰品催化剂（配合催化崇高预兆提高权重）', 'Jewellery Catalysts (+20% Quality)', '飾品催化劑（配合催化崇高預兆提高權重）')}
                   </div>
                   <div className="grid grid-cols-2 gap-1 max-h-44 overflow-y-auto pr-0.5">
-                    {ctx.meta.catalysts.map((cat) => {
+                    {getApplicableCatalysts(craftState.itemClass, ctx.meta.catalysts).map((cat) => {
                       const check = validateCraftAction(
                         craftState,
                         { kind: 'catalyst', id: cat.id, amount: 20 },
@@ -1805,7 +1785,7 @@ export function CraftingSimulatorTab() {
                               : 'bg-[#11141e]/60 border-[#1e2333] text-zinc-500 opacity-55 cursor-not-allowed'
                           } ${isInspected ? 'ring-1 ring-cyan-400/60' : ''}`}
                         >
-                          <div className="font-semibold truncate">{label}</div>
+                          <div className="font-semibold truncate">{formatCraftText(label, locale)}</div>
                           <div className="text-[10px] text-zinc-400 truncate">
                             {formatCatalystQualityLabel(cat.qualityTag, locale)}
                           </div>
@@ -1817,6 +1797,70 @@ export function CraftingSimulatorTab() {
               </div>
             )}
 
+            <details open className="min-w-0 rounded-lg border border-rose-400/35 bg-[#1b1420] p-2.5 space-y-2" data-testid="craft-marks-panel">
+              <summary className="cursor-pointer font-semibold text-xs text-rose-200">{t(locale, 'craft.marks')}</summary>
+              <p className="text-[11px] text-zinc-300">{uiText(locale, '选印记后可点选物品上的目标词缀，或在下方选择；最后在重铸台揭示。', 'Choose a mark, then click a target modifier on the item or select it below. Reveal at the Reforging Bench.', '選印記後可點選物品上的目標詞綴，或在下方選擇；最後在重鑄台揭示。')}</p>
+              <label className="block text-[11px] text-rose-100 space-y-1">
+                <span>{uiText(locale, '征服者印记', 'Conqueror mark', '征服者印記')}</span>
+                <select data-testid="craft-mark-select" className="block w-full min-w-0 max-w-full rounded bg-[#131826] border border-rose-400/30 p-1.5 text-xs" value={selectedMark?.id ?? ''}
+                  onChange={(e) => { setSelectedMarkId(e.target.value); setSelectedMarkTargetUid(''); setInspectedMaterial({ kind: 'mark', id: e.target.value }); }}>
+                  <option value="">{uiText(locale, '选择印记', 'Choose a mark', '選擇印記')}</option>
+                  {marks.map((mark) => <option key={mark.id} value={mark.id} disabled={getEligibleMarkTargets(craftState, mark).length === 0}>
+                    {formatCraftText(locale === 'en' ? mark.en : locale === 'zh-TW' ? mark.zhTw : mark.zh, locale)} · {formatMarkKindLabel(mark.kind, locale)}
+                  </option>)}
+                </select>
+              </label>
+              {marks.length === 0 && <p className="text-[11px] text-zinc-400">{uiText(locale, '当前数据尚未提供可用印记。', 'No marks are available in the current data.', '目前資料尚未提供可用印記。')}</p>}
+              {selectedMark && <>
+                <p className="text-[11px] text-zinc-300 break-words">{formatCraftText(locale === 'en' ? selectedMark.descEn : locale === 'zh-TW' ? selectedMark.descZhTw : selectedMark.descZh, locale)}</p>
+                <label className="block text-[11px] space-y-1 text-zinc-200">
+                  <span>{uiText(locale, '目标词缀', 'Target modifier', '目標詞綴')}</span>
+                  <select data-testid="craft-mark-target-select" className="block w-full min-w-0 max-w-full rounded bg-[#131826] p-1.5 text-xs" value={markTarget?.uid ?? ''} onChange={(e) => setSelectedMarkTargetUid(e.target.value)}>
+                    {!markTarget && <option value="">{uiText(locale, '没有符合条件的词缀', 'No eligible modifiers', '沒有符合條件的詞綴')}</option>}
+                    {markTargets.map((aff) => <option key={aff.uid} value={aff.uid}>{formatAffixLines(aff, locale).join(' / ')}</option>)}
+                  </select>
+                </label>
+                <button type="button" data-testid="craft-apply-mark" disabled={!markCheck?.valid} onClick={() => { if (markAction) handleActionClick(markAction); }}
+                  className="w-full rounded border border-rose-400/50 bg-rose-900/40 p-2 text-xs text-rose-100 disabled:opacity-50 disabled:cursor-not-allowed">
+                  {uiText(locale, '应用印记', 'Apply mark', '套用印記')}
+                </button>
+                {!markCheck?.valid && <p className="text-[11px] text-amber-200 break-words">{validationReason(markCheck) || getCraftingSystemGuide(selectedMark.kind, locale).hint}</p>}
+              </>}
+              {allAffixes.some((aff) => aff.forgemark) && <>
+                <button type="button" data-testid="craft-reforge-marks" disabled={!reforgeCheck.valid} title={validationReason(reforgeCheck)}
+                  onClick={() => handleActionClick({ kind: 'reforge_marks' })}
+                  className="w-full rounded border-2 border-amber-300/70 bg-amber-700/35 p-2 font-bold text-xs text-amber-100 disabled:opacity-50">{t(locale, 'craft.reforgeMarks')}</button>
+                {!reforgeCheck.valid && <p className="text-[11px] text-amber-200 break-words">{validationReason(reforgeCheck)}</p>}
+              </>}
+            </details>
+
+            {(alloys.length > 0 || transforms.length > 0) && <details className="min-w-0 rounded-lg border border-cyan-400/30 p-2.5 space-y-2" data-testid="craft-runeforging-panel">
+              <summary className="cursor-pointer text-xs font-semibold text-cyan-200">{t(locale, 'craft.runeforging')}</summary>
+              <p className="text-[11px] text-zinc-300">{getCraftingSystemGuide('runeforging', locale).hint}</p>
+              {alloys.map((mod) => {
+                const action: CraftActionPayload = { kind: 'alloy', modId: mod.id };
+                const check = validateCraftAction(craftState, action, activeOmenIds, ctx);
+                return <div key={mod.id} className="min-w-0">
+                  <button type="button" data-testid={`craft-alloy-${mod.id}`} disabled={!check.valid} onClick={() => handleActionClick(action)}
+                    className="w-full rounded border border-cyan-400/30 bg-cyan-950/25 p-2 text-left text-[11px] text-cyan-100 break-words disabled:opacity-50">
+                    {formatModTemplateLines(mod, locale).join(' / ')}
+                  </button>
+                  {!check.valid && <p className="text-[10px] text-zinc-400 break-words">{validationReason(check)}</p>}
+                </div>;
+              })}
+              {transforms.map((targetBaseName) => {
+                const action: CraftActionPayload = { kind: 'verisium', targetBaseName };
+                const check = validateCraftAction(craftState, action, activeOmenIds, ctx);
+                return <div key={targetBaseName} className="min-w-0">
+                  <button type="button" data-testid="craft-verisium-transform" disabled={!check.valid} onClick={() => handleActionClick(action)}
+                    className="w-full rounded border border-cyan-400/30 bg-cyan-950/25 p-2 text-left text-[11px] text-cyan-100 break-words disabled:opacity-50">
+                    → {formatBaseDisplayName(targetBaseName, locale)}
+                  </button>
+                  {!check.valid && <p className="text-[10px] text-zinc-400 break-words">{validationReason(check)}</p>}
+                </div>;
+              })}
+            </details>}
+
             {/* Live Zero-Delay Effect & Omen Synergy Inspector Card */}
             {inspectorDetail && (
               <div
@@ -1827,7 +1871,7 @@ export function CraftingSimulatorTab() {
                   <div className="flex items-center gap-1.5 min-w-0">
                     <Info className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                     <span className="text-xs font-bold text-amber-200 truncate">
-                      {inspectorDetail.name}
+                      {formatCraftText(inspectorDetail.name, locale)}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-1">
@@ -1841,12 +1885,12 @@ export function CraftingSimulatorTab() {
                 </div>
 
                 <div className="text-[11px] text-zinc-200 leading-relaxed break-words">
-                  {inspectorDetail.description}
+                  {formatCraftText(inspectorDetail.description, locale)}
                 </div>
 
                 {inspectorDetail.synergyText && (
                   <div className="text-[11px] text-purple-200 bg-purple-500/15 border border-purple-400/35 rounded px-2 py-1 break-words">
-                    ✦ {inspectorDetail.synergyText}
+                    ✦ {formatCraftText(inspectorDetail.synergyText, locale)}
                   </div>
                 )}
 
@@ -1871,13 +1915,13 @@ export function CraftingSimulatorTab() {
                 {inspectorDetail.disabledReason && (
                   <div className="text-[11px] text-amber-200 bg-amber-500/12 border border-amber-400/35 rounded px-2 py-1 break-words">
                     ⚠ {uiText(locale, '当前不可用：', 'Unavailable: ', '目前不可用：')}
-                    {inspectorDetail.disabledReason}
+                    {formatCraftText(inspectorDetail.disabledReason, locale)}
                   </div>
                 )}
 
                 {inspectorDetail.proTip && (
                   <div className="text-[10px] text-zinc-400 leading-relaxed break-words">
-                    💡 {inspectorDetail.proTip}
+                    💡 {formatCraftText(inspectorDetail.proTip, locale)}
                   </div>
                 )}
               </div>
@@ -1978,7 +2022,7 @@ export function CraftingSimulatorTab() {
                           setInspectedMaterial({ kind: 'omen', id: omen.id });
                           setActiveOmenIds((prev) => toggleActiveOmen(prev, omen.id, ctx));
                         }}
-                        title={desc}
+                        title={formatCraftText(desc, locale)}
                         className={`rounded px-2 py-1.5 text-left border transition flex flex-col justify-between gap-0.5 min-w-0 cursor-pointer ${
                           active
                             ? 'bg-purple-500/22 border-purple-400 text-purple-100 shadow-sm'
@@ -1986,7 +2030,7 @@ export function CraftingSimulatorTab() {
                         } ${isInspected ? 'ring-1 ring-purple-400/60' : ''}`}
                       >
                         <div className="flex items-center justify-between gap-1 w-full min-w-0">
-                          <span className="text-[11px] font-semibold truncate">{name}</span>
+                          <span className="text-[11px] font-semibold truncate">{formatCraftText(name, locale)}</span>
                           {active && <Check className="w-3 h-3 text-purple-300 shrink-0" />}
                         </div>
                         <div className="text-[10px] text-zinc-400 truncate w-full">
@@ -2044,7 +2088,7 @@ export function CraftingSimulatorTab() {
           {/* Authentic PoE 2 Item Card */}
           <div className={`rounded-lg border-2 p-4 space-y-3 shadow-lg ${rarityBorder}`}>
             <div className="text-center space-y-0.5">
-              <div className="flex items-center justify-between text-[10px] text-zinc-400">
+              <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-zinc-400">
                 <span>
                   {uiText(locale, '稀有度：', 'Rarity: ', '稀有度：')}
                   <strong className={rarityTextColor}>{formatRarityLabel(craftState.rarity, locale)}</strong>
@@ -2073,6 +2117,10 @@ export function CraftingSimulatorTab() {
                 )}
               </div>
             </div>
+
+            {stateBadges.length > 0 && <div className="flex flex-wrap justify-center gap-1" data-testid="craft-item-state-badges">
+              {stateBadges.map((badge) => <span key={badge} className="max-w-full rounded border border-rose-400/35 bg-rose-950/30 px-1.5 py-0.5 text-[10px] text-rose-200 break-words">{badge}</span>)}
+            </div>}
 
             {/* Resolved Local Weapon / Defence Header */}
             {buildDelta?.resolved && (buildDelta.resolved.weaponStats || buildDelta.resolved.armourStats) && (
@@ -2131,6 +2179,14 @@ export function CraftingSimulatorTab() {
               </div>
             )}
 
+            {!!craftState.corruptedImplicits?.length && <div className="border-t border-rose-400/25 pt-2 text-center text-xs text-rose-200 space-y-1" data-testid="craft-corrupted-implicits">
+              <span className="text-[10px] font-semibold">{t(locale, 'craft.corruptedImplicits')}</span>
+              {craftState.corruptedImplicits.map((line, i) => <div key={i} className="break-words">{formatCraftText(localizeStatLine(line, locale, 'poe2'), locale)}</div>)}
+            </div>}
+            {!!craftState.pendingDesecrations?.length && <p className="text-center text-[11px] text-emerald-200">
+              {uiText(locale, '待揭示渎灵队列', 'Queued Desecration reveals', '待揭示褻瀆佇列')} ×{craftState.pendingDesecrations.length}
+            </p>}
+
             {/* Explicits (Prefixes + Suffixes) */}
             <div className="border-t border-white/15 pt-2.5 space-y-1.5" data-testid="craft-item-explicits">
               {craftState.prefixes.length === 0 &&
@@ -2177,14 +2233,20 @@ export function CraftingSimulatorTab() {
                             <span className="font-mono text-[9px] text-zinc-400">Lv.{aff.level}</span>
                             {aff.isFractured && (
                               <span className="text-[9px] px-1 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200">
-                                {uiText(locale, '分裂锁定', 'Fractured', '分裂鎖定')}
+                                {uiText(locale, '破溃锁定', 'Fractured', '分裂鎖定')}
                               </span>
                             )}
                             {aff.isDesecrated && (
                               <span className="text-[9px] px-1 rounded bg-emerald-500/20 border border-emerald-400/50 text-emerald-200">
-                                {uiText(locale, '亵渎', 'Desecrated', '褻瀆')}
+                                {uiText(locale, '渎灵', 'Desecrated', '褻瀆')}
                               </span>
                             )}
+                            {getAffixStateBadges(aff, locale).map((badge) => <span key={badge} className="text-[9px] px-1 rounded bg-rose-500/15 border border-rose-400/40 text-rose-200">{badge}</span>)}
+                            {selectedMark && markTargets.some((target) => target.uid === aff.uid) && <button type="button" data-testid="craft-mark-affix-target"
+                              aria-pressed={markTarget?.uid === aff.uid} onClick={() => setSelectedMarkTargetUid(aff.uid)}
+                              className="text-[10px] px-1.5 rounded border border-rose-400/50 text-rose-100 bg-rose-800/35">
+                              {markTarget?.uid === aff.uid ? uiText(locale, '已选目标', 'Selected target', '已選目標') : uiText(locale, '选为印记目标', 'Target with mark', '選為印記目標')}
+                            </button>}
                             {aff.isCrafted && (
                               <span className="text-[9px] px-1 rounded bg-cyan-500/20 border border-cyan-400/50 text-cyan-200">
                                 {uiText(locale, '精髓/工艺', 'Essence', '精髓/工藝')}
@@ -2201,7 +2263,7 @@ export function CraftingSimulatorTab() {
                           <button
                             type="button"
                             onClick={() => handleToggleFractureAffix(aff.uid)}
-                            title={uiText(locale, '切换初始分裂锁定（沙盒免消耗）', 'Toggle Fractured lock (sandbox)', '切換初始分裂鎖定（沙盒免消耗）')}
+                            title={uiText(locale, '切换初始破溃锁定（沙盒免消耗）', 'Toggle Fractured lock (sandbox)', '切換初始分裂鎖定（沙盒免消耗）')}
                             className={`p-1 rounded cursor-pointer transition ${
                               aff.isFractured
                                 ? 'text-amber-300 bg-amber-500/20'
@@ -2402,7 +2464,7 @@ export function CraftingSimulatorTab() {
               <span className="text-xs font-bold text-amber-200">
                 {uiText(locale, '实时候选词缀池与出货概率', 'Live Candidate Pool & Odds', '即時候選詞綴池與出貨機率')}
               </span>
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1">
                 <button
                   type="button"
                   onClick={() => setPoolViewMode('normal')}
@@ -2425,6 +2487,10 @@ export function CraftingSimulatorTab() {
                 >
                   {uiText(locale, '深渊池', 'Abyss', '深淵池')}
                 </button>
+                {(['bloodforged', 'alloy'] as const).map((pool) => <button key={pool} type="button" data-testid={`craft-pool-${pool}`} onClick={() => setPoolViewMode(pool)}
+                  className={`px-2 py-0.5 rounded text-[10px] border ${poolViewMode === pool ? 'border-rose-400/50 text-rose-200 bg-rose-950/30' : 'border-[#262d42] text-zinc-400'}`}>
+                  {pool === 'bloodforged' ? uiText(locale, '鲜血池', 'Bloodforged', '鮮血池') : uiText(locale, '合金池', 'Alloy', '合金池')}
+                </button>)}
               </div>
             </div>
 
@@ -2444,7 +2510,7 @@ export function CraftingSimulatorTab() {
                       poolSideFilter === sideId ? 'bg-sky-500/25 text-sky-200 font-semibold' : 'text-zinc-400'
                     }`}
                   >
-                    {label}
+                    {formatCraftText(label, locale)}
                   </button>
                 ))}
               </div>
@@ -2550,7 +2616,7 @@ export function CraftingSimulatorTab() {
                               className="flex items-center justify-between gap-2 text-[11px] py-1 border-b border-[#191f2e] last:border-b-0"
                             >
                               <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
                                   <span className="font-mono text-[10px] text-amber-200 font-bold">
                                     T{tier.tierRank}
                                   </span>
@@ -2560,6 +2626,7 @@ export function CraftingSimulatorTab() {
                                   <span className="font-mono text-[10px] text-zinc-500">
                                     W:{tier.effectiveWeight}
                                   </span>
+                                  {renderConfidenceBadge(tier.confidence, locale)}
                                 </div>
                                 <div className="text-zinc-200 break-words">
                                   {formatModTemplateLines(tier.mod, locale).join(' / ')}
@@ -2619,7 +2686,7 @@ export function CraftingSimulatorTab() {
               onChange={(e) => setPasteText(e.target.value)}
               placeholder={uiText(
                 locale,
-                '在游戏内指向半成品装备按 Ctrl+C，粘贴到此处即可自动识别底材、物等、分裂锁与词缀...',
+                '在游戏内指向半成品装备按 Ctrl+C，粘贴到此处即可自动识别底材、物等、破溃锁与词缀...',
                 'Hover an item in Path of Exile 2, press Ctrl+C, and paste here...',
                 '在遊戲內指向半成品裝備按 Ctrl+C，貼上到此處即可自動識別基底、物等、分裂鎖與詞綴...',
               )}
