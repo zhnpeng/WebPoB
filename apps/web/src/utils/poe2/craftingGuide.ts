@@ -900,14 +900,17 @@ export function getApplicableCatalysts(itemClass: string, catalysts: readonly Cr
 export function getEligibleMarkTargets(state: CraftingItemState, mark: CraftMarkDef): CraftedAffixInstance[] {
   if (state.destroyed || state.corrupted || state.sanctified || state.rarity !== 'RARE' || state.pendingDesecration || state.pendingDesecrations?.length) return [];
   if (mark.maxItemLevel !== undefined && state.itemLevel > mark.maxItemLevel) return [];
+  const allAffixes = [...state.prefixes, ...state.suffixes];
+  if (allAffixes.some((aff) => aff.isFractured)) return [];
+  if (mark.kind === 'bloodmark' && allAffixes.some((aff) => aff.forgemark?.kind === 'bloodmark')) return [];
   const cls = state.itemClass;
   const matches = mark.targetGroup === 'jewel' ? cls === 'Jewel'
-    : mark.targetGroup === 'jewellery' ? ['Ring', 'Amulet', 'Belt'].includes(cls)
-      : mark.targetGroup === 'amulet_belt' ? ['Amulet', 'Belt'].includes(cls)
-        : mark.targetGroup === 'armour' ? ['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Shield', 'Buckler', 'Focus'].includes(cls)
+    : mark.targetGroup === 'jewellery' ? (cls === 'Ring' || cls === 'Amulet')
+      : mark.targetGroup === 'amulet_belt' ? (cls === 'Amulet' || cls === 'Belt')
+        : mark.targetGroup === 'armour' ? (['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Shield', 'Buckler', 'Focus'].includes(cls) || (mark.kind !== 'bloodmark' && cls === 'Belt'))
           : ['Wand', 'Sceptre', 'Staff', 'Warstaff', 'Quarterstaff', 'Trap', 'Bow', 'Crossbow', 'Spear', 'One Hand Mace', 'Two Hand Mace', 'One Hand Sword', 'Two Hand Sword', 'One Hand Axe', 'Two Hand Axe', 'Dagger', 'Claw', 'Flail', 'Talisman', 'Quiver'].includes(cls);
   if (!matches) return [];
-  return [...state.prefixes, ...state.suffixes].filter((aff) =>
+  return allAffixes.filter((aff) =>
     !aff.isFractured && !aff.isDesecrated && !aff.forgemark && !aff.isBloodforged && aff.pool !== 'bloodforged' &&
     (!mark.sideRestriction || aff.side === mark.sideRestriction) && (mark.kind !== 'bloodmark' || aff.side === 'S'));
 }

@@ -638,7 +638,7 @@ export function CraftingSimulatorTab() {
   // Batch DPS/EHP evaluation for all 3 Well of Souls Desecration Reveal choices!
   useEffect(() => {
     const choices = craftState?.pendingDesecration?.revealedChoices;
-    if (!choices || choices.length === 0 || !craftState || craftState.itemClass === 'Jewel') {
+    if (!choices || choices.length === 0 || !craftState || craftState.destroyed || craftState.itemClass === 'Jewel' || !isSlotCompatible) {
       setRevealDeltas({});
       return;
     }
@@ -684,7 +684,7 @@ export function CraftingSimulatorTab() {
     return () => {
       cancelled = true;
     };
-  }, [craftState, build, targetSlot, calc, locale]);
+  }, [craftState, isSlotCompatible, build, targetSlot, calc, locale]);
 
   // Live Candidate Pool & Probability Report
   const poolReport = useMemo(() => {

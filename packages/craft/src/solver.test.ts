@@ -486,4 +486,41 @@ it('does not inflate unrelated target probabilities with a mismatched catalyst a
   const catalysingSpecs = [...policy.stateActionByKey.values()].filter((s) => s.catalystId === 'FleshCatalyst');
   expect(catalysingSpecs.length).toBeGreaterThan(0);
   expect(catalysingSpecs.every((s) => s.materialsPerAttempt['FleshCatalyst'] === 4)).toBe(true);
+
+  // Live advice must credit already-paid +20% catalyst preparation in remaining cost and next-action materials!
+  const route = report.routes.find((r) => r.strategyId === 'optimal_mdp')!;
+  const stateBeforePrep = createBlankCraftingItem('Crimson Amulet', testCtx, { itemLevel: 82, rarity: 'RARE' });
+  stateBeforePrep.suffixes.push(instantiateRolledMod(fireMod, 'S', () => 0.5));
+  const adviceBefore = adviseLiveNextStep(stateBeforePrep, route, goal, testCtx);
+  expect(adviceBefore.recommendedSpec?.action).toEqual({ kind: 'catalyst', id: 'FleshCatalyst', amount: 20 });
+  expect(adviceBefore.recommendedSpec?.materialsPerAttempt['FleshCatalyst']).toBe(4);
+  const stateAfterPrep = { ...stateBeforePrep, catalystId: 'FleshCatalyst', catalystTag: 'Life', catalystQuality: 20 };
+  const adviceAfter = adviseLiveNextStep(stateAfterPrep, route, goal, testCtx);
+  expect(adviceAfter.recommendedSpec?.action?.kind).toBe('currency');
+  expect(adviceAfter.recommendedSpec?.materialsPerAttempt['FleshCatalyst']).toBeUndefined();
+  expect(adviceAfter.expectedRemainingCostEx).toBeCloseTo(adviceBefore.expectedRemainingCostEx - 4 * 0.001, 6);
+  expect(adviceAfter.recommendedSpec!.attemptCostEx).toBeCloseTo(
+    route.policy.stateActionByKey.get('R:2:0:0:0')!.attemptCostEx - 4 * 0.001,
+    6,
+  );
+});
+
+it('never recommends live Resistance Flux on a forgemarked elemental resistance', () => {
+  const realCtx = buildCraftDataContext()!;
+  const goal = {
+    baseName: 'Crimson Amulet',
+    itemLevel: 82,
+    targets: [
+      { side: 'P' as const, group: 'IncreasedLife', maxTierRank: 2 },
+      { side: 'S' as const, group: 'ChaosResistance', maxTierRank: 1 },
+    ],
+  };
+  const report = solveCraftingRoutes(goal, realCtx, DEFAULT_CRAFT_PRICES);
+  const route = report.routes.find((r) => r.strategyId === 'optimal_mdp')!;
+  const amulet = createBlankCraftingItem('Crimson Amulet', realCtx, { itemLevel: 82, rarity: 'RARE' });
+  const fireRes = realCtx.mods.find((m) => m.p === 'item' && m.g === 'FireResistance' && m.t === 'S')!;
+  const aff = instantiateRolledMod(fireRes, 'S', () => 0.5, { tierRank: 1 });
+  amulet.suffixes.push({ ...aff, forgemark: { markId: 'ConquerorsReforgeJewelleryLow', kind: 'forgemark', minLevel: 0 } });
+  const advice = adviseLiveNextStep(amulet, route, goal, realCtx);
+  expect(advice.recommendedSpec?.action?.kind).not.toBe('flux');
 });

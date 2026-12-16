@@ -1137,6 +1137,7 @@ describe('PoE 2 1.0 crafting mechanism regressions (F01–F09, P1-1, P2-1)', () 
     belt.suffixes.push(beltS);
     expect(validateCraftAction(belt, { kind: 'mark', id: 'ConquerorsReforgeArmourLow', targetUid: beltP.uid }, [], ctx).valid).toBe(true);
     expect(validateCraftAction(belt, { kind: 'mark', id: 'ConquerorsReforgeJewelleryLow', targetUid: beltP.uid }, [], ctx).valid).toBe(false);
+    expect(validateCraftAction(belt, { kind: 'mark', id: 'ConquerorsReforgeEzomyte', targetUid: beltS.uid }, [], ctx).valid).toBe(false);
     expect(validateCraftAction(belt, { kind: 'mark', id: 'ConquerorsReforgeVampireJewellery', targetUid: beltS.uid }, [], ctx).valid).toBe(true);
 
     // P2 #7: Refined Jewel Catalyst round-trips cleanly without collapsing into Jewellery Catalyst
