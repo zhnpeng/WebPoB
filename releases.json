@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.29",
+      "tag": "v0.9.29",
+      "commit": "eff3e98",
+      "deploymentId": "5f8115c0-1201-434e-97a0-889d73eb75da",
+      "previewUrl": "https://5f8115c0.webpob.pages.dev",
+      "branch": "main",
+      "notes": "PoE 2 1.0 Crafting Simulator (Experimental), MDP Dynamic Programming Route Planner, official game crafting icons, unified 6-column frameless icon grids, global searchable base combobox & floating hover tooltips",
+      "status": "active",
+      "deployedAt": "2026-12-16T14:00:57.595Z"
+    },
+    {
       "version": "0.9.28",
       "tag": "v0.9.28",
       "commit": "a7a4835",
@@ -11,7 +22,7 @@
       "previewUrl": "https://fca16525.webpob.pages.dev",
       "branch": "main",
       "notes": "Align remaining PoE 2 1.0 passive node, support gem, base item, and unique Simplified Chinese names with live CN 1.0 client",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-16T01:29:57.243Z"
     },
     {
@@ -927,5 +938,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-16T01:29:57.243Z"
+  "updatedAt": "2026-12-16T14:00:57.595Z"
 }
