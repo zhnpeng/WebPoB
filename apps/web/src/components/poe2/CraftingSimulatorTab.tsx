@@ -1874,28 +1874,43 @@ export function CraftingSimulatorTab() {
                   placeholder={uiText(locale, '搜索当前部位可用精髓...', 'Filter compatible Essences...', '搜尋目前部位可用精髓...')}
                   className="pob-input w-full rounded px-2.5 py-1 text-xs"
                 />
-                <div className="max-h-56 overflow-y-auto space-y-1 pr-0.5">
-                  {filteredEssences.length === 0 ? (
-                    <div className="text-xs text-zinc-500 py-4 text-center">
-                      {uiText(locale, '当前底材分类下没有匹配的精髓', 'No compatible Essences for this item class', '目前基底分類下沒有匹配的精髓')}
-                    </div>
-                  ) : (
-                    filteredEssences.map((ess) => {
+                {filteredEssences.length === 0 ? (
+                  <div className="text-xs text-zinc-500 py-4 text-center">
+                    {uiText(locale, '当前底材分类下没有匹配的精髓', 'No compatible Essences for this item class', '目前基底分類下沒有匹配的精髓')}
+                  </div>
+                ) : (
+                  <div
+                    className="grid grid-cols-6 gap-1.5 max-h-60 overflow-y-auto py-1 pr-0.5"
+                    data-testid="craft-essence-grid"
+                  >
+                    {filteredEssences.map((ess, idx) => {
                       const check = validateCraftAction(
                         craftState,
                         { kind: 'essence', id: ess.id },
                         activeOmenIds,
                         ctx,
                       );
-                      const label =
-                        locale === 'en' ? ess.en : locale === 'zh-TW' ? ess.zhTw ?? ess.en : ess.zh ?? ess.en;
+                      const name = formatCraftText(
+                        locale === 'en' ? ess.en : locale === 'zh-TW' ? ess.zhTw ?? ess.en : ess.zh ?? ess.en,
+                        locale,
+                      );
                       const preview = getEssencePreviewText(ess);
                       const isInspected =
                         inspectedMaterial.kind === 'essence' && inspectedMaterial.id === ess.id;
+                      const colIdx = idx % 6;
+                      const tooltipAlignClass =
+                        colIdx === 0
+                          ? 'left-0'
+                          : colIdx === 5
+                            ? 'right-0'
+                            : 'left-1/2 -translate-x-1/2';
+                      const tooltipVerticalClass = idx < 6 ? 'top-full mt-1.5' : 'bottom-full mb-1.5';
                       return (
                         <button
                           key={ess.id}
                           type="button"
+                          data-testid={`craft-essence-${ess.id}`}
+                          aria-label={name}
                           aria-disabled={!check.valid}
                           onMouseEnter={() =>
                             setInspectedMaterial({ kind: 'essence', id: ess.id, previewText: preview })
@@ -1908,27 +1923,28 @@ export function CraftingSimulatorTab() {
                             if (inspectOnlyMode || !check.valid) return;
                             handleActionClick({ kind: 'essence', id: ess.id });
                           }}
-                          className={`w-full rounded px-2.5 py-1.5 text-left border transition ${
+                          title={`${name} · ${formatEssenceTierLabel(ess.tier, locale)}\n${preview}`}
+                          className={`group relative h-10 rounded-md border transition flex items-center justify-center min-w-0 ${
                             check.valid
-                              ? 'bg-[#161b29] hover:bg-[#1f263a] border-[#2c344d] cursor-pointer'
-                              : 'bg-[#11141e]/60 border-[#1e2333] opacity-60 cursor-not-allowed'
-                          } ${isInspected ? 'ring-1 ring-amber-400/60' : ''}`}
+                              ? 'bg-transparent border-transparent hover:bg-white/8 hover:border-white/15 cursor-pointer'
+                              : 'bg-transparent border-transparent cursor-not-allowed opacity-35 grayscale-[45%] hover:opacity-70'
+                          } ${isInspected ? 'bg-white/8 border-amber-400/45' : ''}`}
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <CraftMaterialIcon materialId={ess.id} size={18} />
-                              <span className="text-xs font-semibold text-amber-200 truncate">{formatCraftText(label, locale)}</span>
-                            </div>
-                            <span className="text-[10px] text-zinc-400 shrink-0">
-                              {formatEssenceTierLabel(ess.tier, locale)}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-sky-200/90 break-words mt-0.5">{preview}</div>
+                          <CraftMaterialIcon
+                            materialId={ess.id}
+                            size={30}
+                            className={check.valid ? 'transition-transform group-hover:scale-110' : ''}
+                          />
+                          <span
+                            className={`pointer-events-none absolute ${tooltipVerticalClass} ${tooltipAlignClass} z-40 whitespace-nowrap rounded bg-[#0a0d16]/95 border border-amber-400/45 px-2 py-0.5 text-[10px] font-semibold text-amber-100 shadow-lg opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity`}
+                          >
+                            {name}
+                          </span>
                         </button>
                       );
-                    })
-                  )}
-                </div>
+                    })}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1938,28 +1954,42 @@ export function CraftingSimulatorTab() {
                 <div className="text-[11px] text-zinc-400">
                   {uiText(
                     locale,
-                    '稀有装备使用对应部位骸骨打入待揭露词缀，随后在灵魂之井三选一。',
-                    'Apply a matching Bone on a Rare item, then Reveal 1 of 3 choices at the Well of Souls.',
-                    '稀有裝備使用對應部位骸骨打入待揭露詞綴，隨後在靈魂之井三選一。',
+                    '悬浮骸骨可在上方查看适用部位与词缀等级，点选后在灵魂之井三选一。',
+                    'Hover any Bone to inspect its target slot & level above, then Reveal at the Well of Souls.',
+                    '懸浮骸骨可在上方查看適用部位與詞綴等級，點選後在靈魂之井三選一。',
                   )}
                 </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {ctx.meta.bones.map((bone) => {
+                <div className="grid grid-cols-6 gap-1.5" data-testid="craft-bone-grid">
+                  {ctx.meta.bones.map((bone, idx) => {
                     const check = validateCraftAction(
                       craftState,
                       { kind: 'bone', id: bone.id },
                       activeOmenIds,
                       ctx,
                     );
-                    const label = locale === 'en' ? bone.en : locale === 'zh-TW' ? bone.zhTw : bone.zh;
-                    const desc = locale === 'en' ? bone.descEn : locale === 'zh-TW' ? bone.descZhTw : bone.descZh;
+                    const name = formatCraftText(
+                      locale === 'en' ? bone.en : locale === 'zh-TW' ? bone.zhTw : bone.zh,
+                      locale,
+                    );
+                    const desc = formatCraftText(
+                      locale === 'en' ? bone.descEn : locale === 'zh-TW' ? bone.descZhTw : bone.descZh,
+                      locale,
+                    );
                     const isInspected =
                       inspectedMaterial.kind === 'bone' && inspectedMaterial.id === bone.id;
+                    const colIdx = idx % 6;
+                    const tooltipAlignClass =
+                      colIdx === 0
+                        ? 'left-0'
+                        : colIdx === 5
+                          ? 'right-0'
+                          : 'left-1/2 -translate-x-1/2';
                     return (
                       <button
                         key={bone.id}
                         type="button"
                         data-testid={`craft-bone-${bone.id}`}
+                        aria-label={name}
                         aria-disabled={!check.valid}
                         onMouseEnter={() => {
                           setInspectedMaterial({ kind: 'bone', id: bone.id });
@@ -1972,23 +2002,23 @@ export function CraftingSimulatorTab() {
                           if (inspectOnlyMode || !check.valid) return;
                           handleActionClick({ kind: 'bone', id: bone.id }, bone.minLevel);
                         }}
-                        title={formatCraftText(desc, locale)}
-                        className={`rounded p-2 text-left border transition ${
+                        title={`${name} · ${formatBoneTargetLabel(bone.targetGroup, locale)}\n${desc}`}
+                        className={`group relative h-10 rounded-md border transition flex items-center justify-center min-w-0 ${
                           check.valid
-                            ? 'bg-emerald-950/35 hover:bg-emerald-900/40 border-emerald-500/45 text-emerald-100 cursor-pointer'
-                            : 'bg-[#11141e]/60 border-[#1e2333] text-zinc-500 opacity-55 cursor-not-allowed'
-                        } ${isInspected ? 'ring-1 ring-emerald-400/60' : ''}`}
+                            ? 'bg-transparent border-transparent hover:bg-white/8 hover:border-white/15 cursor-pointer'
+                            : 'bg-transparent border-transparent cursor-not-allowed opacity-35 grayscale-[45%] hover:opacity-70'
+                        } ${isInspected ? 'bg-white/8 border-emerald-400/50' : ''}`}
                       >
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <CraftMaterialIcon materialId={bone.id} size={20} />
-                          <div className="text-xs font-semibold truncate">{formatCraftText(label, locale)}</div>
-                        </div>
-                        <div className="text-[10px] text-emerald-300/85 mt-1 flex flex-wrap items-center justify-between gap-1">
-                          <span>{formatBoneTargetLabel(bone.targetGroup, locale)}</span>
-                          <span className="font-mono">
-                            {bone.minLevel > 0 ? `Lv≥${bone.minLevel}` : bone.maxItemLevel ? `iLvl≤${bone.maxItemLevel}` : ''}
-                          </span>
-                        </div>
+                        <CraftMaterialIcon
+                          materialId={bone.id}
+                          size={30}
+                          className={check.valid ? 'transition-transform group-hover:scale-110' : ''}
+                        />
+                        <span
+                          className={`pointer-events-none absolute bottom-full ${tooltipAlignClass} mb-1.5 z-40 whitespace-nowrap rounded bg-[#0a0d16]/95 border border-emerald-400/45 px-2 py-0.5 text-[10px] font-semibold text-emerald-100 shadow-lg opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity`}
+                        >
+                          {name}
+                        </span>
                       </button>
                     );
                   })}
@@ -2003,23 +2033,37 @@ export function CraftingSimulatorTab() {
                   <div className="text-[11px] font-semibold text-amber-200 mb-1.5">
                     {uiText(locale, '抗性转换溶剂（保留词缀阶级）', 'Resistance Fluxes (Preserves Tier)', '抗性轉換溶劑（保留詞綴階級）')}
                   </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {ctx.meta.fluxes.map((fl) => {
+                  <div className="grid grid-cols-6 gap-1.5" data-testid="craft-flux-grid">
+                    {ctx.meta.fluxes.map((fl, idx) => {
                       const check = validateCraftAction(
                         craftState,
                         { kind: 'flux', id: fl.id },
                         activeOmenIds,
                         ctx,
                       );
-                      const label = locale === 'en' ? fl.en : locale === 'zh-TW' ? fl.zhTw : fl.zh;
-                      const desc = locale === 'en' ? fl.descEn : locale === 'zh-TW' ? fl.descZhTw : fl.descZh;
+                      const name = formatCraftText(
+                        locale === 'en' ? fl.en : locale === 'zh-TW' ? fl.zhTw : fl.zh,
+                        locale,
+                      );
+                      const desc = formatCraftText(
+                        locale === 'en' ? fl.descEn : locale === 'zh-TW' ? fl.descZhTw : fl.descZh,
+                        locale,
+                      );
                       const isInspected =
                         inspectedMaterial.kind === 'flux' && inspectedMaterial.id === fl.id;
+                      const colIdx = idx % 6;
+                      const tooltipAlignClass =
+                        colIdx === 0
+                          ? 'left-0'
+                          : colIdx === 5
+                            ? 'right-0'
+                            : 'left-1/2 -translate-x-1/2';
                       return (
                         <button
                           key={fl.id}
                           type="button"
                           data-testid={`craft-flux-${fl.id}`}
+                          aria-label={name}
                           aria-disabled={!check.valid}
                           onMouseEnter={() => setInspectedMaterial({ kind: 'flux', id: fl.id })}
                           onFocus={() => setInspectedMaterial({ kind: 'flux', id: fl.id })}
@@ -2028,22 +2072,23 @@ export function CraftingSimulatorTab() {
                             if (inspectOnlyMode || !check.valid) return;
                             handleActionClick({ kind: 'flux', id: fl.id });
                           }}
-                          title={formatCraftText(desc, locale)}
-                          className={`rounded p-2 text-left border transition ${
+                          title={`${name} · ${formatResistTypeLabel(fl.targetResist, locale)}\n${desc}`}
+                          className={`group relative h-10 rounded-md border transition flex items-center justify-center min-w-0 ${
                             check.valid
-                              ? 'bg-indigo-950/40 hover:bg-indigo-900/45 border-indigo-400/45 text-indigo-100 cursor-pointer'
-                              : 'bg-[#11141e]/60 border-[#1e2333] text-zinc-500 opacity-55 cursor-not-allowed'
-                          } ${isInspected ? 'ring-1 ring-indigo-400/60' : ''}`}
+                              ? 'bg-transparent border-transparent hover:bg-white/8 hover:border-white/15 cursor-pointer'
+                              : 'bg-transparent border-transparent cursor-not-allowed opacity-35 grayscale-[45%] hover:opacity-70'
+                          } ${isInspected ? 'bg-white/8 border-indigo-400/50' : ''}`}
                         >
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <CraftMaterialIcon materialId={fl.id} size={20} />
-                            <div className="min-w-0">
-                              <div className="text-xs font-semibold truncate">{formatCraftText(label, locale)}</div>
-                              <div className="text-[10px] text-indigo-300/85 mt-0.5 truncate">
-                                {formatResistTypeLabel(fl.targetResist, locale)}
-                              </div>
-                            </div>
-                          </div>
+                          <CraftMaterialIcon
+                            materialId={fl.id}
+                            size={30}
+                            className={check.valid ? 'transition-transform group-hover:scale-110' : ''}
+                          />
+                          <span
+                            className={`pointer-events-none absolute bottom-full ${tooltipAlignClass} mb-1.5 z-40 whitespace-nowrap rounded bg-[#0a0d16]/95 border border-indigo-400/45 px-2 py-0.5 text-[10px] font-semibold text-indigo-100 shadow-lg opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity`}
+                          >
+                            {name}
+                          </span>
                         </button>
                       );
                     })}
@@ -2054,21 +2099,33 @@ export function CraftingSimulatorTab() {
                   <div className="text-[11px] font-semibold text-cyan-200 mb-1.5">
                     {craftState.itemClass === 'Jewel' ? t(locale, 'craft.refinedCatalysts') : uiText(locale, '饰品催化剂（配合催化崇高预兆提高权重）', 'Jewellery Catalysts (+20% Quality)', '飾品催化劑（配合催化崇高預兆提高權重）')}
                   </div>
-                  <div className="grid grid-cols-2 gap-1 max-h-44 overflow-y-auto pr-0.5">
-                    {getApplicableCatalysts(craftState.itemClass, ctx.meta.catalysts).map((cat) => {
+                  <div className="grid grid-cols-6 gap-1.5" data-testid="craft-catalyst-grid">
+                    {getApplicableCatalysts(craftState.itemClass, ctx.meta.catalysts).map((cat, idx) => {
                       const check = validateCraftAction(
                         craftState,
                         { kind: 'catalyst', id: cat.id, amount: 20 },
                         activeOmenIds,
                         ctx,
                       );
-                      const label = locale === 'en' ? cat.en : locale === 'zh-TW' ? cat.zhTw : cat.zh;
+                      const name = formatCraftText(
+                        locale === 'en' ? cat.en : locale === 'zh-TW' ? cat.zhTw : cat.zh,
+                        locale,
+                      );
                       const isInspected =
                         inspectedMaterial.kind === 'catalyst' && inspectedMaterial.id === cat.id;
+                      const colIdx = idx % 6;
+                      const tooltipAlignClass =
+                        colIdx === 0
+                          ? 'left-0'
+                          : colIdx === 5
+                            ? 'right-0'
+                            : 'left-1/2 -translate-x-1/2';
                       return (
                         <button
                           key={cat.id}
                           type="button"
+                          data-testid={`craft-catalyst-${cat.id}`}
+                          aria-label={name}
                           aria-disabled={!check.valid}
                           onMouseEnter={() => setInspectedMaterial({ kind: 'catalyst', id: cat.id })}
                           onFocus={() => setInspectedMaterial({ kind: 'catalyst', id: cat.id })}
@@ -2077,21 +2134,23 @@ export function CraftingSimulatorTab() {
                             if (inspectOnlyMode || !check.valid) return;
                             handleActionClick({ kind: 'catalyst', id: cat.id, amount: 20 });
                           }}
-                          className={`rounded px-2 py-1.5 text-left text-[11px] border transition ${
+                          title={`${name} · ${formatCatalystQualityLabel(cat.qualityTag, locale)}`}
+                          className={`group relative h-10 rounded-md border transition flex items-center justify-center min-w-0 ${
                             check.valid
-                              ? 'bg-[#161b29] hover:bg-[#1e263a] border-[#2a324a] text-cyan-100 cursor-pointer'
-                              : 'bg-[#11141e]/60 border-[#1e2333] text-zinc-500 opacity-55 cursor-not-allowed'
-                          } ${isInspected ? 'ring-1 ring-cyan-400/60' : ''}`}
+                              ? 'bg-transparent border-transparent hover:bg-white/8 hover:border-white/15 cursor-pointer'
+                              : 'bg-transparent border-transparent cursor-not-allowed opacity-35 grayscale-[45%] hover:opacity-70'
+                          } ${isInspected ? 'bg-white/8 border-cyan-400/50' : ''}`}
                         >
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <CraftMaterialIcon materialId={cat.id} size={18} />
-                            <div className="min-w-0">
-                              <div className="font-semibold truncate">{formatCraftText(label, locale)}</div>
-                              <div className="text-[10px] text-zinc-400 truncate">
-                                {formatCatalystQualityLabel(cat.qualityTag, locale)}
-                              </div>
-                            </div>
-                          </div>
+                          <CraftMaterialIcon
+                            materialId={cat.id}
+                            size={30}
+                            className={check.valid ? 'transition-transform group-hover:scale-110' : ''}
+                          />
+                          <span
+                            className={`pointer-events-none absolute bottom-full ${tooltipAlignClass} mb-1.5 z-40 whitespace-nowrap rounded bg-[#0a0d16]/95 border border-cyan-400/45 px-2 py-0.5 text-[10px] font-semibold text-cyan-100 shadow-lg opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity`}
+                          >
+                            {name}
+                          </span>
                         </button>
                       );
                     })}
