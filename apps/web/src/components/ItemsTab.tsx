@@ -1463,7 +1463,7 @@ export function ItemsTab() {
                             )}
                             {entry.isDesecrated && (
                               <span className="px-1 py-0.2 rounded text-[9px] font-semibold bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 shrink-0">
-                                {uiText(locale, '亵渎', 'Desecrated', '褻瀆')}
+                                {uiText(locale, '渎灵', 'Desecrated', '褻瀆')}
                               </span>
                             )}
                             <span>{localizeStatLine(entry.text, locale)}</span>

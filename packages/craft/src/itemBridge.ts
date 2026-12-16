@@ -30,6 +30,7 @@ import type { CraftDataContext, CraftedAffixInstance, CraftingItemState } from '
  * Core consumers continue using the ordinary Item lines and corruption flag. */
 export type CraftedCoreItem = Item & {
   sanctified?: boolean;
+  catalystId?: string;
   corruptedImplicits?: string[];
   craftState?: Pick<CraftingItemState, 'implicits' | 'prefixes' | 'suffixes' | 'pendingDesecration' | 'pendingDesecrations'
     | 'unstableDesecrationCount' | 'destroyed'>;
@@ -244,18 +245,27 @@ export function importCoreItemToCrafting(
   if (item.runes && item.runes.length > 0) {
     blank.runes = [...item.runes];
   }
+  const extended = item as CraftedCoreItem;
   if (item.catalyst && item.catalystQuality) {
     const lower = item.catalyst.toLowerCase();
-    const matchedCat = ctx.meta.catalysts.find(
-      (c) => c.qualityTag.toLowerCase() === lower || c.en.toLowerCase().includes(lower),
-    );
+    const isJewel = blank.itemClass === 'Jewel';
+    const matchedCat =
+      (extended.catalystId
+        ? ctx.meta.catalysts.find((c) => c.id === extended.catalystId && (c.targetCategory === 'jewel') === isJewel)
+        : undefined) ??
+      ctx.meta.catalysts.find(
+        (c) => (c.targetCategory === 'jewel') === isJewel &&
+          (c.qualityTag.toLowerCase() === lower || c.en.toLowerCase().includes(lower)),
+      ) ??
+      ctx.meta.catalysts.find(
+        (c) => c.qualityTag.toLowerCase() === lower || c.en.toLowerCase().includes(lower),
+      );
     if (matchedCat) {
       blank.catalystId = matchedCat.id;
       blank.catalystTag = matchedCat.qualityTag;
       blank.catalystQuality = item.catalystQuality;
     }
   }
-  const extended = item as CraftedCoreItem;
   if (extended.sanctified) blank.sanctified = true;
   if (extended.corruptedImplicits) {
     blank.corruptedImplicits = [...extended.corruptedImplicits];
@@ -365,27 +375,32 @@ export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreI
   const baseZhTw = lookupBaseNameZhTw(state.baseName, 'poe2') ?? extraBase?.zhTw;
 
   const explicits: string[] = [];
-  for (const aff of [...state.prefixes, ...state.suffixes]) {
-    let prefixTag = '';
-    if (aff.isFractured) prefixTag += '{fractured}';
-    if (aff.isCrafted) prefixTag += '{crafted}';
-    if (aff.isDesecrated) prefixTag += '{desecrated}';
-    if (aff.isBloodforged) prefixTag += '{bloodforged}';
-    if (aff.forgemark) prefixTag += `{forgemark:${aff.forgemark.markId}}{forgemarkside:${aff.side}}`;
-    // Replacement marks suppress the former stat until the bench reveals a new one.
-    const lines = aff.forgemark && aff.forgemark.kind !== 'upgrading_forgemark'
-      ? [aff.forgemark.kind === 'bloodmark' ? 'Has an unrevealed Bloodmark' : 'Has an unrevealed Forgemark'] : aff.enLines;
-    for (const line of lines) {
-      explicits.push(`${prefixTag}${line}`);
+  if (!state.destroyed) {
+    for (const aff of [...state.prefixes, ...state.suffixes]) {
+      let prefixTag = '';
+      if (aff.isFractured) prefixTag += '{fractured}';
+      if (aff.isCrafted) prefixTag += '{crafted}';
+      if (aff.isDesecrated) prefixTag += '{desecrated}';
+      if (aff.isBloodforged) prefixTag += '{bloodforged}';
+      if (aff.forgemark) prefixTag += `{forgemark:${aff.forgemark.markId}}{forgemarkside:${aff.side}}`;
+      // Replacement marks suppress the former stat until the bench reveals a new one.
+      const lines = aff.forgemark && aff.forgemark.kind !== 'upgrading_forgemark'
+        ? [aff.forgemark.kind === 'bloodmark' ? 'Has an unrevealed Bloodmark' : 'Has an unrevealed Forgemark'] : aff.enLines;
+      for (const line of lines) {
+        explicits.push(`${prefixTag}${line}`);
+      }
     }
   }
 
+  const effectiveSocketCount = state.destroyed ? 0 : state.socketCount;
   const socketsStr =
-    state.socketCount > 0 ? Array.from({ length: state.socketCount }, () => 'S').join(' ') : undefined;
-  const maxLevelReq = Math.max(
-    1,
-    ...([...state.prefixes, ...state.suffixes].map((a) => Math.floor(a.level * 0.8))),
-  );
+    effectiveSocketCount > 0 ? Array.from({ length: effectiveSocketCount }, () => 'S').join(' ') : undefined;
+  const maxLevelReq = state.destroyed
+    ? 1
+    : Math.max(
+        1,
+        ...([...state.prefixes, ...state.suffixes].map((a) => Math.floor(a.level * 0.8))),
+      );
 
   return {
     id: state.id,
@@ -397,28 +412,33 @@ export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreI
     ...(baseZhTw ? { baseNameZhTw: baseZhTw } : {}),
     rarity: state.rarity,
     slotType: state.slotType,
-    quality: state.quality,
+    quality: state.destroyed ? 0 : state.quality,
     itemLevel: state.itemLevel,
     levelReq: maxLevelReq,
-    ...(socketsStr ? { sockets: socketsStr, socketCount: state.socketCount } : {}),
-    ...(state.runes.length > 0
+    socketCount: effectiveSocketCount,
+    ...(socketsStr ? { sockets: socketsStr } : {}),
+    ...(!state.destroyed && state.runes.length > 0
       ? {
           runes: [...state.runes],
-          filledSocketCount: Math.min(state.socketCount, state.runes.length),
+          filledSocketCount: Math.min(effectiveSocketCount, state.runes.length),
         }
       : {}),
-    ...(state.catalystTag && state.catalystQuality > 0
-      ? { catalyst: state.catalystTag, catalystQuality: state.catalystQuality }
+    ...(!state.destroyed && state.catalystTag && state.catalystQuality > 0
+      ? {
+          catalyst: state.catalystTag,
+          ...(state.catalystId ? { catalystId: state.catalystId } : {}),
+          catalystQuality: state.catalystQuality,
+        }
       : {}),
-    implicits: [...state.implicits, ...(state.corruptedImplicits ?? [])],
-    ...(state.corruptedImplicits ? { corruptedImplicits: [...state.corruptedImplicits] } : {}),
+    implicits: state.destroyed ? [] : [...state.implicits, ...(state.corruptedImplicits ?? [])],
+    ...(!state.destroyed && state.corruptedImplicits ? { corruptedImplicits: [...state.corruptedImplicits] } : {}),
     ...(state.sanctified ? { sanctified: true } : {}),
     craftState: { implicits: [...state.implicits], prefixes: state.prefixes.map(copyAffix), suffixes: state.suffixes.map(copyAffix),
       pendingDesecration: state.pendingDesecration ? { ...state.pendingDesecration, revealedChoices: state.pendingDesecration.revealedChoices?.map(copyAffix) } : undefined,
       pendingDesecrations: state.pendingDesecrations?.map((p) => ({ ...p, revealedChoices: p.revealedChoices?.map(copyAffix) })),
       unstableDesecrationCount: state.unstableDesecrationCount, destroyed: state.destroyed },
     explicits,
-    ...(state.corrupted ? { corrupted: true } : {}),
+    ...(state.corrupted || state.destroyed ? { corrupted: true } : {}),
     localStatsPrecomputed: false,
   };
 }

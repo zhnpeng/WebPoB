@@ -1033,10 +1033,10 @@ export function parseItemText(
     }
     let prefixTags = '';
     if (options?.preserveCraftTags) {
-      if (/\{fractured\}|[（(](?:fractured|分裂|已锁定|已鎖定|锁定|鎖定)[）)]/i.test(rawLine)) prefixTags += '{fractured}';
+      if (/\{fractured\}|[（(](?:fractured|分裂|破溃|破潰|已锁定|已鎖定|锁定|鎖定)[）)]/i.test(rawLine)) prefixTags += '{fractured}';
       if (/\{crafted\}|[（(](?:crafted|工艺|工藝)[）)]/i.test(rawLine)) prefixTags += '{crafted}';
-      if (/\{desecrated\}|[（(](?:desecrated|亵渎|褻瀆|褻渎|深渊|深淵)[）)]/i.test(rawLine)) prefixTags += '{desecrated}';
-      interpolated = interpolated.replace(/\s*[（(](?:fractured|分裂|已锁定|已鎖定|锁定|鎖定|crafted|工艺|工藝|desecrated|亵渎|褻瀆|褻渎|深渊|深淵)[）)]/gi, '');
+      if (/\{desecrated\}|[（(](?:desecrated|渎灵|瀆靈|亵渎|褻瀆|褻渎|深渊|深淵)[）)]/i.test(rawLine)) prefixTags += '{desecrated}';
+      interpolated = interpolated.replace(/\s*[（(](?:fractured|分裂|破溃|破潰|已锁定|已鎖定|锁定|鎖定|crafted|工艺|工藝|desecrated|渎灵|瀆靈|亵渎|褻瀆|褻渎|深渊|深淵)[）)]/gi, '');
     }
     const normalized = normalizeStatLineToEn(interpolated);
     if (!normalized) return null;

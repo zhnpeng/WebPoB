@@ -576,15 +576,23 @@ export function CraftingSimulatorTab() {
     });
   }, [ctx, build.equipped, build.items, targetSlot, locale, pickDefaultBaseForSlot, handleStartNewBase, commitNextState]);
 
+  const isSlotCompatible = useMemo(() => {
+    if (!craftState) return false;
+    return craftState.itemClass === 'Jewel' || slotMatchesItemClass(targetSlot, craftState.itemClass);
+  }, [craftState, targetSlot]);
+
   // Core Item representation for live `@webpob/calc` Worker evaluation & PoB export
   const exportedCoreItem = useMemo(() => {
-    if (!craftState) return null;
-    return exportCraftingItemToCore({ ...craftState, slotType: targetSlot });
-  }, [craftState, targetSlot]);
+    if (!craftState || craftState.destroyed) return null;
+    return exportCraftingItemToCore({
+      ...craftState,
+      slotType: isSlotCompatible ? targetSlot : craftState.slotType,
+    });
+  }, [craftState, targetSlot, isSlotCompatible]);
 
   // Live Character Build Delta via `@webpob/calc` Web Worker
   useEffect(() => {
-    if (!exportedCoreItem || !craftState || craftState.itemClass === 'Jewel') {
+    if (!exportedCoreItem || !craftState || craftState.destroyed || craftState.itemClass === 'Jewel' || !isSlotCompatible) {
       setBuildDelta(null);
       return;
     }
@@ -870,7 +878,19 @@ export function CraftingSimulatorTab() {
   );
 
   const handleEquipToBuild = useCallback(() => {
-    if (!exportedCoreItem || !craftState) return;
+    if (!exportedCoreItem || !craftState || craftState.destroyed) return;
+    if (craftState.itemClass !== 'Jewel' && !isSlotCompatible) {
+      setStatusBanner({
+        ok: false,
+        text: uiText(
+          locale,
+          `当前装备类型（${craftState.itemClass}）与目标槽位「${getSlotLabel(locale, targetSlot)}」不兼容，请切换对应底材或槽位。`,
+          `Current item class (${craftState.itemClass}) is incompatible with ${getSlotLabel(locale, targetSlot)}. Switch slot or base first.`,
+          `目前裝備類型（${craftState.itemClass}）與目標欄位「${getSlotLabel(locale, targetSlot)}」不相容，請切換對應基底或欄位。`,
+        ),
+      });
+      return;
+    }
     const freshItem = {
       ...exportedCoreItem,
       id: `crafted_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -888,7 +908,7 @@ export function CraftingSimulatorTab() {
               `已穿戴至欄位「${getSlotLabel(locale, targetSlot)}」，角色面板已同步更新！`,
             ),
     });
-  }, [exportedCoreItem, craftState, addItem, targetSlot, locale]);
+  }, [exportedCoreItem, craftState, isSlotCompatible, addItem, targetSlot, locale]);
 
   const handleCopyItemText = useCallback(() => {
     if (!exportedCoreItem) return;
@@ -1201,9 +1221,23 @@ export function CraftingSimulatorTab() {
               onChange={(e) => {
                 const nextSlot = e.target.value as EquipmentSlotId;
                 setTargetSlot(nextSlot);
+                const defBase = pickDefaultBaseForSlot(nextSlot, ctx);
                 if (baseCategory === 'slot') {
-                  const defBase = pickDefaultBaseForSlot(nextSlot, ctx);
                   setSelectedBaseName(defBase);
+                }
+                if (craftState && craftState.itemClass !== 'Jewel' && !slotMatchesItemClass(nextSlot, craftState.itemClass)) {
+                  const fresh = createBlankCraftingItem(defBase, ctx, {
+                    itemLevel: itemLevelInput,
+                    rarity: 'NORMAL',
+                    slotType: nextSlot,
+                  });
+                  setSelectedBaseName(defBase);
+                  setActiveOmenIds([]);
+                  commitNextState(fresh, {
+                    en: `Switched slot to ${nextSlot} (${defBase}).`,
+                    zh: `切换槽位至「${getSlotLabel('zh-CN', nextSlot)}」，已匹配底材：${formatBaseDisplayName(defBase, 'zh-CN')}。`,
+                    zhTw: `切換欄位至「${getSlotLabel('zh-TW', nextSlot)}」，已匹配基底：${formatBaseDisplayName(defBase, 'zh-TW')}。`,
+                  });
                 }
               }}
               className="pob-input flex-1 min-w-0 rounded px-2 py-1 text-xs"
@@ -2410,6 +2444,14 @@ export function CraftingSimulatorTab() {
                   </div>
                 </div>
               </div>
+            ) : craftState.destroyed ? (
+              <div className="text-[11px] text-red-300">
+                {uiText(locale, '物品因不稳定渎灵已损毁，无法预览收益、穿戴或导出。', 'Item was destroyed by Unstable Desecration and cannot be previewed, equipped, or exported.', '物品因不穩定褻瀆已損毀，無法預覽收益、穿戴或匯出。')}
+              </div>
+            ) : !isSlotCompatible ? (
+              <div className="text-[11px] text-amber-300">
+                {uiText(locale, `当前底材与槽位「${getSlotLabel(locale, targetSlot)}」不匹配，请先切换兼容槽位或底材。`, `Current base is incompatible with ${getSlotLabel(locale, targetSlot)}; switch to a matching slot or base.`, `目前基底與欄位「${getSlotLabel(locale, targetSlot)}」不相容，請先切換相容欄位或基底。`)}
+              </div>
             ) : (
               <div className="text-[11px] text-zinc-500">
                 {uiText(locale, '珠宝请存入装备库后在天赋树插槽查看收益', 'Save Jewel to Stash to socket in Passive Tree', '珠寶請存入裝備庫後在天賦樹插槽查看收益')}
@@ -2419,8 +2461,9 @@ export function CraftingSimulatorTab() {
             <button
               type="button"
               data-testid="craft-equip-to-build-btn"
+              disabled={Boolean(craftState.destroyed || (craftState.itemClass !== 'Jewel' && !isSlotCompatible))}
               onClick={handleEquipToBuild}
-              className="w-full py-2 px-3 rounded-md text-xs font-bold bg-emerald-600/30 hover:bg-emerald-600/45 border border-emerald-400/60 text-emerald-100 flex items-center justify-center gap-1.5 cursor-pointer transition"
+              className="w-full py-2 px-3 rounded-md text-xs font-bold bg-emerald-600/30 hover:bg-emerald-600/45 border border-emerald-400/60 text-emerald-100 flex items-center justify-center gap-1.5 cursor-pointer transition disabled:opacity-45 disabled:cursor-not-allowed"
             >
               <ShieldCheck className="w-4 h-4" />
               <span>
@@ -2445,7 +2488,7 @@ export function CraftingSimulatorTab() {
               <div className="max-h-36 overflow-y-auto space-y-1 text-[11px] text-zinc-300 pr-1">
                 {craftLogs.map((entry) => (
                   <div key={entry.id} className="border-b border-[#1d2232] pb-1 break-words">
-                    {locale === 'en' ? entry.en : locale === 'zh-TW' ? entry.zhTw : entry.zh}
+                    {formatCraftText(locale === 'en' ? entry.en : locale === 'zh-TW' ? entry.zhTw : entry.zh, locale)}
                   </div>
                 ))}
               </div>

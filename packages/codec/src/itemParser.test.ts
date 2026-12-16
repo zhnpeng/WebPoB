@@ -388,4 +388,18 @@ describe('PoE 2 exact Traditional base clipboard imports', () => {
       expect(item.explicits).toContain('+10 to maximum Life');
     }
   });
+
+  it('recognizes official Tencent CN fractured (破溃) and desecrated (渎灵) clipboard markers', () => {
+    const text = [
+      'Rarity: Rare',
+      'Test Ring',
+      'Ruby Ring',
+      'Implicits: 0',
+      '+30 to maximum Life（破溃）',
+      '+20 to Strength（渎灵）',
+    ].join('\n');
+    const parsed = parseItemText(text, 'cn-markers', 'poe2', { preserveCraftTags: true })!;
+    expect(parsed.explicits).toContain('{fractured}+30 to maximum Life');
+    expect(parsed.explicits).toContain('{desecrated}+20 to Strength');
+  });
 });

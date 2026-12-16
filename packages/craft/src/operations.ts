@@ -277,10 +277,10 @@ function markMatchesItem(def: CraftMarkDef, state: CraftingItemState): boolean {
   const group = resolveDesecrationTargetGroup(state.itemClass);
   switch (def.targetGroup) {
     case 'weapon': return group === 'weapon';
-    case 'armour': return group === 'armour';
+    case 'armour': return group === 'armour' || state.itemClass === 'Belt';
     case 'jewel': return state.itemClass === 'Jewel';
     case 'amulet_belt': return state.itemClass === 'Amulet' || state.itemClass === 'Belt';
-    case 'jewellery': return ['Ring', 'Amulet', 'Belt'].includes(state.itemClass);
+    case 'jewellery': return state.itemClass === 'Ring' || state.itemClass === 'Amulet';
   }
 }
 
@@ -458,7 +458,7 @@ export function validateCraftAction(
     sourceGroups.delete(targetGroup);
 
     const convertible = [...state.prefixes, ...state.suffixes].filter(
-      (a) => !a.isFractured && sourceGroups.has(a.group),
+      (a) => !a.isFractured && !a.forgemark && sourceGroups.has(a.group),
     );
     if (convertible.length === 0) {
       return failValidation('no_flux_target', 'No convertible elemental resistance modifiers found.', '当前装备没有可转换的非分裂元素抗性词缀。', '當前裝備沒有可轉換的非分裂元素抗性詞綴。');
@@ -960,7 +960,7 @@ export function applyCraftAction(
     const sourceGroups = new Set(['FireResistance', 'ColdResistance', 'LightningResistance']);
     sourceGroups.delete(targetGroup);
 
-    const convertible = [...next.prefixes, ...next.suffixes].filter((a) => !a.isFractured && sourceGroups.has(a.group));
+    const convertible = [...next.prefixes, ...next.suffixes].filter((a) => !a.isFractured && !a.forgemark && sourceGroups.has(a.group));
     const oldAffix = convertible[Math.floor(rng() * convertible.length)]!;
     removeAffixFromState(next, oldAffix.uid);
     removedAffixes.push(oldAffix);
