@@ -40,7 +40,6 @@ import {
   lookupBaseNameZhTw,
   type CompactEssenceEntry,
   type CompactItemModEntry,
-  type ModWeightConfidence,
 } from '@webpob/data';
 import { formatItemToPobText, parseItemText } from '@webpob/codec';
 import { resolveItemEffectiveStats, type ResolvedItemStats } from '@webpob/calc/localItem';
@@ -72,7 +71,6 @@ import { useWebPobStore } from '../../store/useWebPobStore';
 import { calculateBatchInWorker, calculateBuildInWorker } from '../../workers/calcWorkerClient';
 import {
   formatCraftText,
-  formatWeightConfidenceLabel,
   formatMarkKindLabel,
   getAffixStateBadges,
   getItemStateBadges,
@@ -267,30 +265,10 @@ function formatAffixLines(aff: CraftedAffixInstance, locale: Locale): string[] {
   return (lines.length ? lines : [uiText(locale, '词缀译文待补充', 'Modifier description unavailable', '詞綴譯文待補充')]).map((line) => formatCraftText(line, locale));
 }
 
-function formatPct(prob: number): string {
-  if (prob <= 0) return '0%';
-  const pct = prob * 100;
-  if (pct >= 10) return `${pct.toFixed(1)}%`;
-  if (pct >= 1) return `${pct.toFixed(2)}%`;
-  return `${pct.toFixed(3)}%`;
-}
-
 function formatSignedNum(val: number, decimals = 0): string {
   const rounded = decimals > 0 ? Number(val.toFixed(decimals)) : Math.round(val);
   if (rounded > 0) return `+${rounded.toLocaleString()}`;
   return rounded.toLocaleString();
-}
-
-function renderConfidenceBadge(confidence: ModWeightConfidence, locale: Locale) {
-  const color = confidence === 'recomb_verified' ? 'text-emerald-300 border-emerald-500/35'
-    : confidence === 'trade_estimated' ? 'text-sky-300 border-sky-500/35'
-      : confidence === 'unverified_1_0' ? 'text-amber-300 border-amber-500/35' : 'text-purple-300 border-purple-500/35';
-  return (
-    <span data-testid="craft-weight-confidence" data-confidence={confidence}
-      className={`px-1 rounded text-[9px] font-medium border bg-black/20 ${color}`}>
-      {formatWeightConfidenceLabel(confidence, locale)}
-    </span>
-  );
 }
 
 export function CraftingSimulatorTab() {
@@ -1480,7 +1458,7 @@ export function CraftingSimulatorTab() {
         {([
           ['item', uiText(locale, '装备与收益', 'Item & DPS', '裝備與收益')],
           ['materials', uiText(locale, '通货与预兆', 'Orbs & Omens', '通貨與預兆')],
-          ['pool', uiText(locale, '词缀概率池', 'Mod Odds', '詞綴機率池')],
+          ['pool', uiText(locale, '可用词缀池', 'Mod Pool', '可用詞綴池')],
         ] as const).map(([paneId, label]) => (
           <button
             key={paneId}
@@ -2174,42 +2152,6 @@ export function CraftingSimulatorTab() {
               </div>
             </div>
           </div>
-
-          {/* Session Currency Consumption Summary */}
-          <div className="pob-panel rounded-lg p-3 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-zinc-300">
-                {uiText(locale, '本次做装消耗统计', 'Materials Consumed', '本次做裝消耗統計')}
-              </span>
-              {Object.keys(consumption).length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setConsumption({})}
-                  className="text-[11px] text-zinc-400 hover:text-rose-300 cursor-pointer"
-                >
-                  {uiText(locale, '清零', 'Clear', '歸零')}
-                </button>
-              )}
-            </div>
-            {Object.keys(consumption).length === 0 ? (
-              <div className="text-[11px] text-zinc-500">
-                {uiText(locale, '尚未消耗通货', 'No currency used yet', '尚未消耗通貨')}
-              </div>
-            ) : (
-              <div className="flex flex-wrap gap-1.5">
-                {Object.entries(consumption).map(([matId, count]) => (
-                  <span
-                    key={matId}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-[#161b29] border border-[#2a324a] text-zinc-200"
-                  >
-                    <CraftMaterialIcon materialId={matId} size={16} />
-                    <span>{materialNameById(matId)}</span>
-                    <span className="font-mono font-bold text-amber-300">×{count}</span>
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
         </div>
 
         {/* CENTER COLUMN: PoE 2 Item Card, Well of Souls 3-Choice Reveal & Live Build Impact */}
@@ -2504,6 +2446,42 @@ export function CraftingSimulatorTab() {
             )}
           </div>
 
+          {/* Session Currency Consumption Summary — directly below the Item Card */}
+          <div className="pob-panel rounded-lg p-3 space-y-2" data-testid="craft-consumption-panel">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-zinc-300">
+                {uiText(locale, '本次做装消耗统计', 'Materials Consumed', '本次做裝消耗統計')}
+              </span>
+              {Object.keys(consumption).length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setConsumption({})}
+                  className="text-[11px] text-zinc-400 hover:text-rose-300 cursor-pointer"
+                >
+                  {uiText(locale, '清零', 'Clear', '歸零')}
+                </button>
+              )}
+            </div>
+            {Object.keys(consumption).length === 0 ? (
+              <div className="text-[11px] text-zinc-500">
+                {uiText(locale, '尚未消耗通货', 'No currency used yet', '尚未消耗通貨')}
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {Object.entries(consumption).map(([matId, count]) => (
+                  <span
+                    key={matId}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-[#161b29] border border-[#2a324a] text-zinc-200"
+                  >
+                    <CraftMaterialIcon materialId={matId} size={16} />
+                    <span>{materialNameById(matId)}</span>
+                    <span className="font-mono font-bold text-amber-300">×{count}</span>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* Live @webpob/calc Character Build Delta & 1-Click Equip Card */}
           <div className="pob-panel rounded-lg p-3 space-y-2.5 border-emerald-500/35">
             <div className="flex items-center justify-between gap-2">
@@ -2595,7 +2573,7 @@ export function CraftingSimulatorTab() {
           )}
         </div>
 
-        {/* RIGHT COLUMN: Live Candidate Affix Pool & Probability Encyclopedia */}
+        {/* RIGHT COLUMN: Live Candidate Affix Pool & Sandbox Adder */}
         <div
           className={`lg:col-span-4 space-y-3 min-w-0 ${
             mobilePane !== 'pool' ? 'hidden lg:block' : ''
@@ -2604,7 +2582,7 @@ export function CraftingSimulatorTab() {
           <div className="pob-panel rounded-lg p-3 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold text-amber-200">
-                {uiText(locale, '实时候选词缀池与出货概率', 'Live Candidate Pool & Odds', '即時候選詞綴池與出貨機率')}
+                {uiText(locale, '当前可用词缀池', 'Available Mod Pool', '目前可用詞綴池')}
               </span>
               <div className="flex flex-wrap items-center gap-1">
                 <button
@@ -2683,17 +2661,22 @@ export function CraftingSimulatorTab() {
               </div>
             </div>
 
-            {/* Prefix / Suffix Total Weight Split */}
+            {/* Prefix / Suffix Group Count Summary */}
             {poolReport && (
               <div className="rounded bg-[#111520] border border-[#22283a] px-2.5 py-1.5 flex items-center justify-between text-[11px]">
                 <span className="text-sky-300 font-mono">
-                  {uiText(locale, '前缀', 'Prefix', '前綴')}: {formatPct(poolReport.prefixProbability)}
+                  {uiText(locale, '前缀', 'Prefix', '前綴')}: {poolReport.prefixGroups.length}
                 </span>
                 <span className="text-zinc-400 font-mono">
-                  ∑W = {poolReport.totalWeight.toLocaleString()}
+                  {uiText(
+                    locale,
+                    `共 ${visiblePoolGroups.length} 组可用词缀`,
+                    `${visiblePoolGroups.length} mod groups`,
+                    `共 ${visiblePoolGroups.length} 組可用詞綴`,
+                  )}
                 </span>
                 <span className="text-amber-300 font-mono">
-                  {uiText(locale, '后缀', 'Suffix', '後綴')}: {formatPct(poolReport.suffixProbability)}
+                  {uiText(locale, '后缀', 'Suffix', '後綴')}: {poolReport.suffixGroups.length}
                 </span>
               </div>
             )}
@@ -2720,7 +2703,7 @@ export function CraftingSimulatorTab() {
                         className="w-full px-2.5 py-1.5 text-left flex items-start justify-between gap-2 hover:bg-[#191f31] cursor-pointer"
                       >
                         <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex flex-wrap items-center gap-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             {expanded ? (
                               <ChevronDown className="w-3 h-3 text-zinc-400 shrink-0" />
                             ) : (
@@ -2735,18 +2718,11 @@ export function CraftingSimulatorTab() {
                             >
                               {grp.side}
                             </span>
-                            {renderConfidenceBadge(grp.confidence, locale)}
                             <span className="text-[10px] text-zinc-400 font-mono">
                               {grp.tiers.length} {uiText(locale, '阶', 'tiers', '階')}
                             </span>
                           </div>
                           <div className="text-xs text-zinc-100 break-words">{repText}</div>
-                        </div>
-                        <div className="text-right shrink-0 font-mono">
-                          <div className="text-xs font-bold text-amber-300">
-                            {formatPct(grp.motherProbability)}
-                          </div>
-                          <div className="text-[10px] text-zinc-500">W:{grp.totalWeight}</div>
                         </div>
                       </button>
 
@@ -2765,33 +2741,19 @@ export function CraftingSimulatorTab() {
                                   <span className="font-mono text-[10px] text-zinc-400">
                                     Lv.{tier.mod.lv}
                                   </span>
-                                  <span className="font-mono text-[10px] text-zinc-500">
-                                    W:{tier.effectiveWeight}
-                                  </span>
-                                  {renderConfidenceBadge(tier.confidence, locale)}
                                 </div>
                                 <div className="text-zinc-200 break-words">
                                   {formatModTemplateLines(tier.mod, locale).join(' / ')}
                                 </div>
                               </div>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <div className="text-right font-mono">
-                                  <div className="text-amber-300 font-semibold">
-                                    {formatPct(tier.probability)}
-                                  </div>
-                                  <div className="text-[9px] text-zinc-500">
-                                    {uiText(locale, '组内', 'sub', '組內')} {formatPct(tier.subProbability)}
-                                  </div>
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDirectSandboxAddMod(tier.mod, tier.tierRank)}
-                                  title={uiText(locale, '沙盒直接添加此阶级词缀', 'Add this tier directly (sandbox)', '沙盒直接添加此階級詞綴')}
-                                  className="p-1 rounded bg-sky-500/15 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 cursor-pointer"
-                                >
-                                  <Plus className="w-3 h-3" />
-                                </button>
-                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleDirectSandboxAddMod(tier.mod, tier.tierRank)}
+                                title={uiText(locale, '沙盒直接添加此阶级词缀', 'Add this tier directly (sandbox)', '沙盒直接添加此階級詞綴')}
+                                className="p-1 rounded bg-sky-500/15 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 cursor-pointer shrink-0"
+                              >
+                                <Plus className="w-3 h-3" />
+                              </button>
                             </div>
                           ))}
                         </div>

@@ -955,16 +955,6 @@ export function CraftingRoutePlannerModal({
                             : locale === 'zh-TW'
                               ? step.recoveryZhTw
                               : step.recoveryZh;
-                        const pct = step.stepProgressProb * 100;
-                        const pctStr =
-                          pct >= 99.9
-                            ? '100%'
-                            : pct >= 10
-                              ? `${pct.toFixed(1)}%`
-                              : pct >= 1
-                                ? `${pct.toFixed(2)}%`
-                                : `${pct.toFixed(3)}%`;
-
                         return (
                           <div
                             key={step.stepNumber}
@@ -981,9 +971,6 @@ export function CraftingRoutePlannerModal({
                                 <span className="font-bold text-amber-200 break-words">{formatCraftText(title, locale)}</span>
                               </div>
                               <div className="flex items-center gap-2 font-mono text-[10px] shrink-0">
-                                <span className="text-emerald-300">
-                                  {uiText(locale, '单步成功率', 'Odds', '單步成功率')}: {pctStr}
-                                </span>
                                 <span className="text-zinc-400">
                                   {step.attemptCostEx} Ex/{uiText(locale, '次', 'try', '次')}
                                 </span>

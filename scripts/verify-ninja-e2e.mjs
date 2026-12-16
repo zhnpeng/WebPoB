@@ -7918,16 +7918,27 @@ async function verifyPoe2CraftingSimulator(port, viewport) {
     await sleep(300);
     await checkOverflow('initial workbench');
 
-    // Verify weight confidence badges render in Pool explorer (switch panes on mobile)
+    // Verify streamlined modifier pool renders cleanly without raw weight numbers (switch panes on mobile)
     if (viewport.mobile) {
       await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-mobile-pane-pool"]')`, 'Switch mobile crafting pane to Pool');
-      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-weight-confidence"]'))`, 'Mobile pool weight confidence pill visible');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-pool-list"] button'))`, 'Mobile modifier pool groups visible');
+      const mobilePoolText = await cdp.evaluate(`document.querySelector('[data-testid="craft-pool-list"]')?.innerText || ''`);
+      assert(!/\bW:\d+/.test(mobilePoolText), 'Streamlined modifier pool should not expose raw weight numbers');
       await checkOverflow('mobile pool pane');
       await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-mobile-pane-materials"]')`, 'Switch mobile crafting pane to Materials');
       await sleep(200);
       await checkOverflow('mobile materials pane');
     } else {
-      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-weight-confidence"]'))`, 'Desktop pool weight confidence pill visible');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-pool-list"] button'))`, 'Desktop modifier pool groups visible');
+      const desktopPoolText = await cdp.evaluate(`document.querySelector('[data-testid="craft-pool-list"]')?.innerText || ''`);
+      assert(!/\bW:\d+/.test(desktopPoolText), 'Streamlined modifier pool should not expose raw weight numbers');
+      const consumptionBelowItem = await cdp.evaluate(`(() => {
+        const item = document.querySelector('[data-testid="craft-item-explicits"]');
+        const cons = document.querySelector('[data-testid="craft-consumption-panel"]');
+        if (!item || !cons) return false;
+        return cons.getBoundingClientRect().top > item.getBoundingClientRect().top;
+      })()`);
+      assert(consumptionBelowItem, 'Materials consumed panel should sit directly below the item card');
     }
 
     // Verify beginner live effect inspector sits ABOVE the currency grid & Inspect Only mode safely inspects without consuming
