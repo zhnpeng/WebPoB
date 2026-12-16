@@ -1507,10 +1507,10 @@ export function CraftingSimulatorTab() {
           }`}
         >
           <div className="pob-panel rounded-lg p-3 space-y-3">
-            {/* Live Sticky Effect & Omen Synergy Inspector Card — always visible above the fold for beginners */}
+            {/* Live Sticky Effect & Omen Synergy Inspector Card — fixed height prevents any vertical layout shift on hover/click */}
             {inspectorDetail && (
               <div
-                className="lg:sticky lg:top-0 lg:z-20 rounded-lg border border-amber-500/45 bg-[#101421]/95 backdrop-blur-sm p-2.5 space-y-1.5 shadow-lg"
+                className="lg:sticky lg:top-0 lg:z-20 h-[144px] sm:h-[136px] overflow-y-auto shrink-0 rounded-lg border border-amber-500/45 bg-[#101421]/95 backdrop-blur-sm p-2.5 space-y-1.5 shadow-lg"
                 data-testid="craft-effect-inspector"
               >
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -1654,7 +1654,7 @@ export function CraftingSimulatorTab() {
                   </span>
                 </div>
                 <div className="grid grid-cols-6 gap-1.5" data-testid="craft-currency-grid">
-                  {ctx.meta.currencies.map((cur) => {
+                  {ctx.meta.currencies.map((cur, idx) => {
                     const check = validateCraftAction(
                       craftState,
                       { kind: 'currency', id: cur.id },
@@ -1677,6 +1677,13 @@ export function CraftingSimulatorTab() {
                           : check.reasonZh;
                     const isInspected =
                       inspectedMaterial.kind === 'currency' && inspectedMaterial.id === cur.id;
+                    const colIdx = idx % 6;
+                    const tooltipAlignClass =
+                      colIdx === 0
+                        ? 'left-0'
+                        : colIdx === 5
+                          ? 'right-0'
+                          : 'left-1/2 -translate-x-1/2';
                     return (
                       <button
                         key={cur.id}
@@ -1710,7 +1717,7 @@ export function CraftingSimulatorTab() {
                       >
                         <CraftMaterialIcon materialId={cur.id} size={26} />
                         <span
-                          className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-30 whitespace-nowrap rounded bg-[#0a0d16]/95 border border-amber-400/45 px-2 py-0.5 text-[10px] font-semibold text-amber-100 shadow-lg opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity"
+                          className={`pointer-events-none absolute bottom-full ${tooltipAlignClass} mb-1.5 z-40 whitespace-nowrap rounded bg-[#0a0d16]/95 border border-amber-400/45 px-2 py-0.5 text-[10px] font-semibold text-amber-100 shadow-lg opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity`}
                         >
                           {name}
                         </span>
