@@ -1179,20 +1179,20 @@ export function getCraftItemIconSpec(
   fallbackSlot: EquipmentSlotId = 'Weapon 1',
 ): CraftItemIconSpec {
   const cls = (itemClass ?? '').trim();
-  if (cls === 'Jewel') return { slotHint: 'Jewel', cardWidth: 58, cardHeight: 58 };
-  if (cls === 'Ring') return { slotHint: 'Ring 1', cardWidth: 58, cardHeight: 58 };
-  if (cls === 'Amulet') return { slotHint: 'Amulet', cardWidth: 58, cardHeight: 58 };
-  if (cls === 'Charm') return { slotHint: 'Charm 1', cardWidth: 58, cardHeight: 58 };
-  if (cls === 'Belt') return { slotHint: 'Belt', cardWidth: 96, cardHeight: 52 };
+  if (cls === 'Jewel') return { slotHint: 'Jewel', cardWidth: 68, cardHeight: 68 };
+  if (cls === 'Ring') return { slotHint: 'Ring 1', cardWidth: 68, cardHeight: 68 };
+  if (cls === 'Amulet') return { slotHint: 'Amulet', cardWidth: 68, cardHeight: 68 };
+  if (cls === 'Charm') return { slotHint: 'Charm 1', cardWidth: 68, cardHeight: 68 };
+  if (cls === 'Belt') return { slotHint: 'Belt', cardWidth: 108, cardHeight: 58 };
   if (cls === 'Life Flask' || cls === 'Mana Flask' || cls === 'Flask') {
-    return { slotHint: 'Flask 1', cardWidth: 60, cardHeight: 92 };
+    return { slotHint: 'Flask 1', cardWidth: 68, cardHeight: 104 };
   }
-  if (cls === 'Helmet') return { slotHint: 'Helmet', cardWidth: 72, cardHeight: 72 };
-  if (cls === 'Gloves') return { slotHint: 'Gloves', cardWidth: 72, cardHeight: 72 };
-  if (cls === 'Boots') return { slotHint: 'Boots', cardWidth: 72, cardHeight: 72 };
-  if (cls === 'Focus' || cls === 'Buckler') return { slotHint: 'Weapon 2', cardWidth: 72, cardHeight: 72 };
-  if (cls === 'Shield' || cls === 'Quiver') return { slotHint: 'Weapon 2', cardWidth: 74, cardHeight: 98 };
-  if (cls === 'Body Armour') return { slotHint: 'Body Armour', cardWidth: 76, cardHeight: 102 };
+  if (cls === 'Helmet') return { slotHint: 'Helmet', cardWidth: 84, cardHeight: 84 };
+  if (cls === 'Gloves') return { slotHint: 'Gloves', cardWidth: 84, cardHeight: 84 };
+  if (cls === 'Boots') return { slotHint: 'Boots', cardWidth: 84, cardHeight: 84 };
+  if (cls === 'Focus' || cls === 'Buckler') return { slotHint: 'Weapon 2', cardWidth: 84, cardHeight: 84 };
+  if (cls === 'Shield' || cls === 'Quiver') return { slotHint: 'Weapon 2', cardWidth: 84, cardHeight: 112 };
+  if (cls === 'Body Armour') return { slotHint: 'Body Armour', cardWidth: 88, cardHeight: 116 };
   if (
     cls === 'Wand' ||
     cls === 'Sceptre' ||
@@ -1204,7 +1204,7 @@ export function getCraftItemIconSpec(
     cls === 'One Hand Axe' ||
     cls === 'Spear'
   ) {
-    return { slotHint: 'Weapon 1', cardWidth: 64, cardHeight: 94 };
+    return { slotHint: 'Weapon 1', cardWidth: 74, cardHeight: 106 };
   }
   if (
     cls === 'Bow' ||
@@ -1218,8 +1218,8 @@ export function getCraftItemIconSpec(
     cls === 'Trap' ||
     cls === 'Talisman'
   ) {
-    return { slotHint: 'Weapon 1', cardWidth: 76, cardHeight: 104 };
+    return { slotHint: 'Weapon 1', cardWidth: 88, cardHeight: 116 };
   }
-  if (cls === 'Limb') return { slotHint: 'Gloves', cardWidth: 72, cardHeight: 72 };
-  return { slotHint: fallbackSlot, cardWidth: 72, cardHeight: 92 };
+  if (cls === 'Limb') return { slotHint: 'Gloves', cardWidth: 84, cardHeight: 84 };
+  return { slotHint: fallbackSlot, cardWidth: 82, cardHeight: 106 };
 }
