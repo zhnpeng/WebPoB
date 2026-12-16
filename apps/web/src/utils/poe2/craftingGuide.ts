@@ -10,7 +10,7 @@ import type {
   CompactItemModEntry,
   CraftOmenDef,
 } from '@webpob/data';
-import { evaluateModSpawnTag, modBelongsToPool } from '@webpob/data';
+import { evaluateModSpawnTag, lookupBaseNameZh, lookupBaseNameZhTw, modBelongsToPool } from '@webpob/data';
 import {
   listAvailableGoalGroups,
   type AvailableGoalGroupOption,
@@ -1081,4 +1081,85 @@ export function listCraftGuideGoalGroups(baseName: string, itemLevel: number, ct
     });
   }
   return existing;
+}
+
+export interface CraftBaseSearchResult {
+  enName: string;
+  entry: CraftDataContext['bases'][string];
+  displayName: string;
+  itemClass: string;
+  itemClassLabel: string;
+  inCurrentScope: boolean;
+}
+
+/**
+ * Search PoE 2 crafting bases with clean display names (never gluing `(Lv.xx)` onto base names).
+ * - Empty query: stays scoped to the currently chosen category/slot filter.
+ * - Non-empty query: searches globally across all bases by EN / ZH-CN / ZH-TW names AND localized item class,
+ *   ranking exact/prefix and current-scope matches first.
+ */
+export function searchCraftBases(
+  ctx: CraftDataContext,
+  locale: Locale,
+  query: string,
+  matchesCurrentScope: (itemClass: string) => boolean,
+  limit = 120,
+): CraftBaseSearchResult[] {
+  const tokens = query
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  const scored: Array<{ result: CraftBaseSearchResult; rank: number; reqLevel: number }> = [];
+
+  for (const [enName, entry] of Object.entries(ctx.bases)) {
+    const itemClass = entry.itemClass ?? entry.itemType ?? '';
+    if (!itemClass) continue;
+    const inCurrentScope = matchesCurrentScope(itemClass);
+    if (tokens.length === 0 && !inCurrentScope) continue;
+
+    const extra = ctx.meta.extraBases?.[enName];
+    const zhName = lookupBaseNameZh(enName, 'poe2') ?? extra?.zh ?? enName;
+    const twName = lookupBaseNameZhTw(enName, 'poe2') ?? extra?.zhTw ?? toTraditionalZh(zhName);
+    const displayName = locale === 'en' ? enName : locale === 'zh-TW' ? twName : zhName;
+    const itemClassLabel = formatItemClassLabel(itemClass, locale);
+
+    let rank = inCurrentScope ? 0 : 10;
+    if (tokens.length > 0) {
+      const enLower = enName.toLowerCase();
+      const zhLower = zhName.toLowerCase();
+      const twLower = twName.toLowerCase();
+      const clsEnLower = itemClass.toLowerCase();
+      const clsZhLower = formatItemClassLabel(itemClass, 'zh-CN').toLowerCase();
+      const clsTwLower = formatItemClassLabel(itemClass, 'zh-TW').toLowerCase();
+      const haystack = `${enLower} ${zhLower} ${twLower} ${clsEnLower} ${clsZhLower} ${clsTwLower}`;
+      if (!tokens.every((tok) => haystack.includes(tok))) continue;
+
+      const joined = tokens.join(' ');
+      const primary = displayName.toLowerCase();
+      if (primary === joined || enLower === joined || zhLower === joined || twLower === joined) {
+        rank = inCurrentScope ? 0 : 1;
+      } else if (primary.startsWith(joined) || enLower.startsWith(joined) || zhLower.startsWith(joined) || twLower.startsWith(joined)) {
+        rank = inCurrentScope ? 2 : 3;
+      } else if (primary.includes(joined) || enLower.includes(joined) || zhLower.includes(joined) || twLower.includes(joined)) {
+        rank = inCurrentScope ? 4 : 5;
+      } else {
+        rank = inCurrentScope ? 6 : 7;
+      }
+    }
+
+    scored.push({
+      result: { enName, entry, displayName, itemClass, itemClassLabel, inCurrentScope },
+      rank,
+      reqLevel: entry.req?.level ?? 0,
+    });
+  }
+
+  scored.sort(
+    (a, b) =>
+      a.rank - b.rank ||
+      b.reqLevel - a.reqLevel ||
+      a.result.displayName.localeCompare(b.result.displayName),
+  );
+  return scored.slice(0, limit).map((s) => s.result);
 }

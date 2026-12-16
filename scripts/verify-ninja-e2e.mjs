@@ -7915,6 +7915,8 @@ async function verifyPoe2CraftingSimulator(port, viewport) {
     const disclaimerText = await cdp.evaluate(`document.querySelector('[data-testid="craft-experimental-disclaimer"]')?.innerText || ''`);
     assert(navBadgeText.includes('实验'), `Expected nav experimental badge in zh-CN, got "${navBadgeText}"`);
     assert(disclaimerText.includes('实验性功能') && disclaimerText.includes('免责声明'), `Expected experimental disclaimer text, got "${disclaimerText}"`);
+    const baseTriggerText = await cdp.evaluate(`document.querySelector('[data-testid="craft-base-select"]')?.innerText || ''`);
+    assert(!/\(Lv\.\d+\)/.test(baseTriggerText), `Base selector should not glue level onto equipment name, got "${baseTriggerText}"`);
     await sleep(300);
     await checkOverflow('initial workbench');
 

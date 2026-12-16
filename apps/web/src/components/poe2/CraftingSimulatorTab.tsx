@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -87,6 +87,7 @@ import {
   formatRarityLabel,
   formatResistTypeLabel,
   getOmenTriggerAndBrief,
+  searchCraftBases,
   type InspectableMaterialRef,
 } from '../../utils/poe2/craftingGuide';
 import { CraftingReferenceModal } from './CraftingReferenceModal';
@@ -287,6 +288,10 @@ export function CraftingSimulatorTab() {
   const [targetSlot, setTargetSlot] = useState<EquipmentSlotId>('Weapon 1');
   const [baseCategory, setBaseCategory] = useState<BaseCategoryFilter>('slot');
   const [baseSearch, setBaseSearch] = useState('');
+  const [baseDropdownOpen, setBaseDropdownOpen] = useState(false);
+  const [baseHighlightIdx, setBaseHighlightIdx] = useState(0);
+  const baseComboboxRef = useRef<HTMLDivElement | null>(null);
+  const baseSearchInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedBaseName, setSelectedBaseName] = useState<string>('Attuned Wand');
   const [itemLevelInput, setItemLevelInput] = useState<number>(82);
 
@@ -489,23 +494,65 @@ export function CraftingSimulatorTab() {
     [ctx, craftState, activeOmenIds, locale, commitNextState],
   );
 
-  // Filtered base options
+  // Filtered base options (empty query scopes to category/slot; non-empty query searches globally by name or class)
   const filteredBases = useMemo(() => {
     if (!ctx) return [];
-    const q = baseSearch.trim().toLowerCase();
-    return Object.entries(ctx.bases)
-      .filter(([enName, entry]) => {
-        const cls = entry.itemClass ?? entry.itemType ?? '';
-        if (!cls) return false;
-        if (!categoryMatchesItemClass(baseCategory, cls, targetSlot)) return false;
-        if (!q) return true;
-        const extra = ctx.meta.extraBases?.[enName];
-        const zh = (lookupBaseNameZh(enName, 'poe2') ?? extra?.zh ?? '').toLowerCase();
-        const tw = (lookupBaseNameZhTw(enName, 'poe2') ?? extra?.zhTw ?? '').toLowerCase();
-        return enName.toLowerCase().includes(q) || zh.includes(q) || tw.includes(q);
-      })
-      .sort((a, b) => (b[1].req?.level ?? 0) - (a[1].req?.level ?? 0) || a[0].localeCompare(b[0]));
-  }, [ctx, baseCategory, targetSlot, baseSearch]);
+    return searchCraftBases(
+      ctx,
+      locale,
+      baseSearch,
+      (cls) => categoryMatchesItemClass(baseCategory, cls, targetSlot),
+      120,
+    );
+  }, [ctx, locale, baseCategory, targetSlot, baseSearch]);
+
+  useEffect(() => {
+    setBaseHighlightIdx(0);
+  }, [baseSearch, baseDropdownOpen]);
+
+  useEffect(() => {
+    if (!baseDropdownOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (baseComboboxRef.current && !baseComboboxRef.current.contains(e.target as Node)) {
+        setBaseDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    requestAnimationFrame(() => baseSearchInputRef.current?.focus());
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [baseDropdownOpen]);
+
+  const handleSelectBaseFromCombobox = useCallback(
+    (enName: string) => {
+      if (!ctx) return;
+      const entry = ctx.bases[enName];
+      if (!entry) return;
+      const itemClass = entry.itemClass ?? entry.itemType ?? '';
+      let nextSlot = targetSlot;
+      if (itemClass && itemClass !== 'Jewel' && !slotMatchesItemClass(targetSlot, itemClass)) {
+        const inferred = CRAFTABLE_SLOTS.find((s) => slotMatchesItemClass(s, itemClass));
+        if (inferred) {
+          nextSlot = inferred;
+          setTargetSlot(inferred);
+        }
+      }
+      const fresh = createBlankCraftingItem(enName, ctx, {
+        itemLevel: itemLevelInput,
+        rarity: 'NORMAL',
+        slotType: nextSlot,
+      });
+      setSelectedBaseName(enName);
+      setActiveOmenIds([]);
+      setBaseDropdownOpen(false);
+      setBaseSearch('');
+      commitNextState(fresh, {
+        en: `Created new ilvl ${fresh.itemLevel} ${enName} (NORMAL).`,
+        zh: `新建物等 ${fresh.itemLevel} 底材：${formatBaseDisplayName(enName, 'zh-CN')}（普通）。`,
+        zhTw: `新建物等 ${fresh.itemLevel} 基底：${formatBaseDisplayName(enName, 'zh-TW')}（普通）。`,
+      });
+    },
+    [ctx, targetSlot, itemLevelInput, commitNextState],
+  );
 
   const handleStartNewBase = useCallback(
     (baseOverride?: string, rarity: 'NORMAL' | 'MAGIC' | 'RARE' = 'NORMAL') => {
@@ -1273,31 +1320,118 @@ export function CraftingSimulatorTab() {
             </select>
           </div>
 
-          <div className="lg:col-span-4 flex items-center gap-1.5 min-w-0">
-            <input
-              type="text"
-              value={baseSearch}
-              onChange={(e) => setBaseSearch(e.target.value)}
-              placeholder={uiText(locale, '搜底材...', 'Filter base...', '搜基底...')}
-              className="pob-input w-24 sm:w-28 rounded px-2 py-1 text-xs shrink-0"
-            />
-            <select
+          <div className="lg:col-span-4 relative min-w-0" ref={baseComboboxRef} data-testid="craft-base-combobox">
+            <button
+              type="button"
               data-testid="craft-base-select"
-              value={selectedBaseName}
-              onChange={(e) => {
-                const bName = e.target.value;
-                setSelectedBaseName(bName);
-                handleStartNewBase(bName, 'NORMAL');
-              }}
-              className="pob-input flex-1 min-w-0 rounded px-2 py-1 text-xs"
+              aria-expanded={baseDropdownOpen}
+              onClick={() => setBaseDropdownOpen((open) => !open)}
+              className="pob-input w-full rounded px-2.5 py-1 text-xs flex items-center justify-between gap-2 cursor-pointer text-left"
             >
-              {filteredBases.slice(0, 150).map(([enName, entry]) => (
-                <option key={enName} value={enName}>
-                  {formatBaseDisplayName(enName, locale)}
-                  {entry.req?.level ? ` (Lv.${entry.req.level})` : ''}
-                </option>
-              ))}
-            </select>
+              <span className="truncate text-zinc-100 font-medium">
+                {formatBaseDisplayName(selectedBaseName, locale)}
+              </span>
+              <span className="flex items-center gap-1.5 shrink-0">
+                <span className="text-[10px] px-1.5 py-0.2 rounded bg-white/5 border border-white/10 text-zinc-400">
+                  {formatItemClassLabel(
+                    ctx.bases[selectedBaseName]?.itemClass ?? ctx.bases[selectedBaseName]?.itemType ?? craftState.itemClass,
+                    locale,
+                  )}
+                </span>
+                <ChevronDown className={`w-3.5 h-3.5 text-zinc-400 transition-transform ${baseDropdownOpen ? 'rotate-180' : ''}`} />
+              </span>
+            </button>
+
+            {baseDropdownOpen && (
+              <div
+                data-testid="craft-base-dropdown"
+                className="absolute left-0 right-0 top-full mt-1 z-40 rounded-lg border border-amber-500/45 bg-[#0e1320] shadow-2xl overflow-hidden"
+              >
+                <div className="p-2 border-b border-[#22293e] flex items-center gap-1.5">
+                  <Search className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                  <input
+                    ref={baseSearchInputRef}
+                    type="text"
+                    data-testid="craft-base-search-input"
+                    value={baseSearch}
+                    onChange={(e) => setBaseSearch(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        setBaseDropdownOpen(false);
+                      } else if (e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        setBaseHighlightIdx((idx) => Math.min(Math.max(0, filteredBases.length - 1), idx + 1));
+                      } else if (e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        setBaseHighlightIdx((idx) => Math.max(0, idx - 1));
+                      } else if (e.key === 'Enter' && filteredBases[baseHighlightIdx]) {
+                        e.preventDefault();
+                        handleSelectBaseFromCombobox(filteredBases[baseHighlightIdx]!.enName);
+                      }
+                    }}
+                    placeholder={uiText(
+                      locale,
+                      '搜底材名或装备类型（如 弓 / 法杖 / 戒指 / 胸甲）...',
+                      'Search base name or class (e.g. Bow, Wand, Ring)...',
+                      '搜基底名或裝備類型（如 弓 / 法杖 / 戒指 / 胸甲）...',
+                    )}
+                    className="w-full bg-transparent text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none min-w-0"
+                  />
+                  {baseSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setBaseSearch('')}
+                      className="text-zinc-400 hover:text-zinc-100 cursor-pointer shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                <div className="px-2.5 py-1 text-[10px] text-zinc-400 bg-[#121827] border-b border-[#1d2336] flex items-center justify-between">
+                  <span>
+                    {baseSearch.trim()
+                      ? uiText(locale, `全底材搜索命中 ${filteredBases.length} 项`, `${filteredBases.length} matches across all bases`, `全基底搜尋命中 ${filteredBases.length} 項`)
+                      : uiText(locale, `当前分类 ${filteredBases.length} 件底材（输入关键词可跨分类搜全部）`, `${filteredBases.length} bases in category (type to search all)`, `目前分類 ${filteredBases.length} 件基底（輸入關鍵字可跨分類搜全部）`)}
+                  </span>
+                </div>
+                <div className="max-h-64 overflow-y-auto py-1">
+                  {filteredBases.length === 0 ? (
+                    <div className="px-3 py-5 text-center text-xs text-zinc-500">
+                      {uiText(locale, '未找到匹配的底材', 'No matching base items', '未找到符合的基底')}
+                    </div>
+                  ) : (
+                    filteredBases.map((item, idx) => {
+                      const active = item.enName === selectedBaseName;
+                      const highlighted = idx === baseHighlightIdx;
+                      return (
+                        <button
+                          key={item.enName}
+                          type="button"
+                          data-testid={`craft-base-option-${item.enName}`}
+                          onMouseEnter={() => setBaseHighlightIdx(idx)}
+                          onClick={() => handleSelectBaseFromCombobox(item.enName)}
+                          className={`w-full px-2.5 py-1.5 text-left text-xs flex items-center justify-between gap-2 cursor-pointer transition ${
+                            highlighted
+                              ? 'bg-amber-500/20 text-amber-100'
+                              : active
+                                ? 'bg-white/5 text-amber-200'
+                                : 'text-zinc-200 hover:bg-white/5'
+                          }`}
+                        >
+                          <span className="truncate font-medium">{item.displayName}</span>
+                          <span className="flex items-center gap-1.5 shrink-0">
+                            <span className="text-[10px] px-1.5 py-0.2 rounded bg-white/5 border border-white/10 text-zinc-400">
+                              {item.itemClassLabel}
+                            </span>
+                            {active && <Check className="w-3 h-3 text-amber-300" />}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="lg:col-span-3 flex items-center justify-end gap-1.5 min-w-0">
