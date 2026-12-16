@@ -1,4 +1,4 @@
-import type { Locale } from '@webpob/core';
+import type { EquipmentSlotId, Locale } from '@webpob/core';
 import type {
   CompactEssenceEntry,
   CraftBoneDef,
@@ -1162,4 +1162,64 @@ export function searchCraftBases(
       a.result.displayName.localeCompare(b.result.displayName),
   );
   return scored.slice(0, limit).map((s) => s.result);
+}
+
+export interface CraftItemIconSpec {
+  slotHint: EquipmentSlotId | 'Jewel';
+  cardWidth: number;
+  cardHeight: number;
+}
+
+/**
+ * Resolve the `<ItemIcon>` slot hint and authentic inventory-proportioned card frame
+ * dimensions for any PoE 2 craftable item class.
+ */
+export function getCraftItemIconSpec(
+  itemClass?: string,
+  fallbackSlot: EquipmentSlotId = 'Weapon 1',
+): CraftItemIconSpec {
+  const cls = (itemClass ?? '').trim();
+  if (cls === 'Jewel') return { slotHint: 'Jewel', cardWidth: 58, cardHeight: 58 };
+  if (cls === 'Ring') return { slotHint: 'Ring 1', cardWidth: 58, cardHeight: 58 };
+  if (cls === 'Amulet') return { slotHint: 'Amulet', cardWidth: 58, cardHeight: 58 };
+  if (cls === 'Charm') return { slotHint: 'Charm 1', cardWidth: 58, cardHeight: 58 };
+  if (cls === 'Belt') return { slotHint: 'Belt', cardWidth: 96, cardHeight: 52 };
+  if (cls === 'Life Flask' || cls === 'Mana Flask' || cls === 'Flask') {
+    return { slotHint: 'Flask 1', cardWidth: 60, cardHeight: 92 };
+  }
+  if (cls === 'Helmet') return { slotHint: 'Helmet', cardWidth: 72, cardHeight: 72 };
+  if (cls === 'Gloves') return { slotHint: 'Gloves', cardWidth: 72, cardHeight: 72 };
+  if (cls === 'Boots') return { slotHint: 'Boots', cardWidth: 72, cardHeight: 72 };
+  if (cls === 'Focus' || cls === 'Buckler') return { slotHint: 'Weapon 2', cardWidth: 72, cardHeight: 72 };
+  if (cls === 'Shield' || cls === 'Quiver') return { slotHint: 'Weapon 2', cardWidth: 74, cardHeight: 98 };
+  if (cls === 'Body Armour') return { slotHint: 'Body Armour', cardWidth: 76, cardHeight: 102 };
+  if (
+    cls === 'Wand' ||
+    cls === 'Sceptre' ||
+    cls === 'Dagger' ||
+    cls === 'Claw' ||
+    cls === 'Flail' ||
+    cls === 'One Hand Mace' ||
+    cls === 'One Hand Sword' ||
+    cls === 'One Hand Axe' ||
+    cls === 'Spear'
+  ) {
+    return { slotHint: 'Weapon 1', cardWidth: 64, cardHeight: 94 };
+  }
+  if (
+    cls === 'Bow' ||
+    cls === 'Crossbow' ||
+    cls === 'Staff' ||
+    cls === 'Warstaff' ||
+    cls === 'Quarterstaff' ||
+    cls === 'Two Hand Mace' ||
+    cls === 'Two Hand Sword' ||
+    cls === 'Two Hand Axe' ||
+    cls === 'Trap' ||
+    cls === 'Talisman'
+  ) {
+    return { slotHint: 'Weapon 1', cardWidth: 76, cardHeight: 104 };
+  }
+  if (cls === 'Limb') return { slotHint: 'Gloves', cardWidth: 72, cardHeight: 72 };
+  return { slotHint: fallbackSlot, cardWidth: 72, cardHeight: 92 };
 }

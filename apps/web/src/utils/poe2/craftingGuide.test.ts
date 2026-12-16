@@ -31,6 +31,7 @@ import {
   getItemStateBadges,
   getApplicableCatalysts,
   getEligibleMarkTargets,
+  getCraftItemIconSpec,
   getCraftMaterialLabel,
   getCraftModLines,
   getCatalystDescription,
@@ -407,6 +408,17 @@ describe('PoE 2 1.0 Crafting Guide & Live Effect Inspector', () => {
     const bowHits = searchCraftBases(ctx, 'zh-CN', 'Warmonger Bow', (cls) => cls === 'Wand');
     expect(bowHits[0]?.enName).toBe('Warmonger Bow');
     expect(bowHits[0]?.displayName).not.toMatch(/Lv\./);
+  });
+
+  it('resolves authentic inventory icon proportions and slot hints for every PoE 2 craftable class', () => {
+    expect(getCraftItemIconSpec('Belt')).toEqual({ slotHint: 'Belt', cardWidth: 96, cardHeight: 52 });
+    expect(getCraftItemIconSpec('Ring')).toEqual({ slotHint: 'Ring 1', cardWidth: 58, cardHeight: 58 });
+    expect(getCraftItemIconSpec('Jewel')).toEqual({ slotHint: 'Jewel', cardWidth: 58, cardHeight: 58 });
+    expect(getCraftItemIconSpec('Helmet')).toEqual({ slotHint: 'Helmet', cardWidth: 72, cardHeight: 72 });
+    expect(getCraftItemIconSpec('Wand')).toEqual({ slotHint: 'Weapon 1', cardWidth: 64, cardHeight: 94 });
+    expect(getCraftItemIconSpec('Bow')).toEqual({ slotHint: 'Weapon 1', cardWidth: 76, cardHeight: 104 });
+    expect(getCraftItemIconSpec('Body Armour')).toEqual({ slotHint: 'Body Armour', cardWidth: 76, cardHeight: 102 });
+    expect(getCraftItemIconSpec('Quiver')).toEqual({ slotHint: 'Weapon 2', cardWidth: 74, cardHeight: 98 });
   });
 
 });

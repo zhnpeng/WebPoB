@@ -4,12 +4,15 @@
     "date": "2026-12-16",
     "notes": {
       "zh-CN": [
+        "为 PoE 2 1.0「模拟做装」工作台全面补齐官方游戏内装备图标：主装备卡片、底材搜索下拉列表、维里西姆符文锻造转换项与做装路线规划器均按装备原始比例展示对应底材图标与稀有度边框。",
         "进一步校准多项 PoE 2 1.0 技能数值与计算规则：修复「狐狸雕像」局部羁绊词缀误解锁自身技能品质、诅咒「衰弱」对普通与巅峰首领敌人的伤害降低及有效生命值／最大承伤计算，以及「毒蛇之咬」「雷霆震慑」「废料回收」「龙炎吐息」「腐化战吼」与「噬魂者」层数的等级／速度缩放细节。"
       ],
       "zh-TW": [
+        "為 PoE 2 1.0「模擬做裝」工作台全面補齊官方遊戲內裝備圖示：主裝備卡片、基底搜尋下拉清單、維里西姆符文鍛造轉換項與做裝路線規劃器均依裝備原始比例顯示對應基底圖示與稀有度邊框。",
         "進一步校準多項 PoE 2 1.0 技能數值與計算規則：修復「狐狸神像」局部羈絆詞綴誤解鎖自身技能品質、詛咒「衰弱」對一般與巔峰首領敵人的傷害降低及有效生命值／最大承傷計算，以及「毒蛇噬咬」「雷霆震懾」「碎屑回收」「火焰吐息」「汙染戰吼」與「噬魂者」層數的等級／速度縮放細節。"
       ],
       "en": [
+        "Added official in-game equipment artwork across the PoE 2 1.0 Crafting Simulator: the workbench item card, base item combobox & search dropdown, Verisium Runeforging transforms, and Route Planner now display true-proportion base icons with rarity borders.",
         "Refined PoE 2 1.0 skill data and calculation accuracy: fixed Fox Idol local Bonded unlock no longer self-unlocking its own skill quality, Enfeeble enemy damage reduction and EHP/max-hit scaling against Normal and Pinnacle Boss enemies, and level/speed scaling details for Viper's Bite, Shock and Awe, Scrap Collector, Flame Breath, Corrupting Cry, and Soul Eater stacks."
       ]
     }
