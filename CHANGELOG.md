@@ -1,3 +1,7 @@
+## v0.9.30 - 2026-12-16
+
+- Add official in-game equipment artwork across PoE 2 1.0 Crafting Simulator and align Fox Idol local unlock, Enfeeble scaling, Soul Eater, and 1.0 skill data.
+
 ## v0.9.29 - 2026-12-16
 
 - PoE 2 1.0 Crafting Simulator (Experimental), MDP Dynamic Programming Route Planner, official game crafting icons, unified 6-column frameless icon grids, global searchable base combobox & floating hover tooltips
