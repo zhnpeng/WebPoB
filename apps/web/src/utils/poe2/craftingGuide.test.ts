@@ -36,6 +36,7 @@ import {
   getCatalystDescription,
   getCraftingSystemGuide,
   listCraftGuideGoalGroups,
+  searchCraftBases,
   buildActiveOmensSummary,
   buildMaterialInspectorDetail,
   findWhittlingTargetAffixes,
@@ -388,6 +389,24 @@ describe('PoE 2 1.0 Crafting Guide & Live Effect Inspector', () => {
     expect(t('zh-CN', 'craft.disclaimerTitle')).toContain('免责声明');
     expect(t('zh-TW', 'craft.disclaimerTitle')).toContain('免責聲明');
     expect(t('en', 'craft.disclaimerTitle')).toContain('Disclaimer');
+  });
+
+  it('searches bases globally by name or item class without gluing level numbers onto base names', () => {
+    const scopedOnlyWands = searchCraftBases(ctx, 'zh-CN', '', (cls) => cls === 'Wand');
+    expect(scopedOnlyWands.length).toBeGreaterThan(0);
+    expect(scopedOnlyWands.every((r) => r.itemClass === 'Wand')).toBe(true);
+    expect(scopedOnlyWands.every((r) => !/\(Lv\.\d+\)/.test(r.displayName))).toBe(true);
+
+    // Cross-slot search finds Ring bases even when current scope is Wand
+    const ringHits = searchCraftBases(ctx, 'zh-CN', '戒指', (cls) => cls === 'Wand');
+    expect(ringHits.length).toBeGreaterThan(0);
+    expect(ringHits.some((r) => r.itemClass === 'Ring')).toBe(true);
+    expect(ringHits.every((r) => !/\(Lv\.\d+\)/.test(r.displayName))).toBe(true);
+
+    // English & item-class search work cleanly
+    const bowHits = searchCraftBases(ctx, 'zh-CN', 'Warmonger Bow', (cls) => cls === 'Wand');
+    expect(bowHits[0]?.enName).toBe('Warmonger Bow');
+    expect(bowHits[0]?.displayName).not.toMatch(/Lv\./);
   });
 
 });
