@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.29",
+    "date": "2026-12-16",
+    "notes": {
+      "zh-CN": [
+        "全新上线 PoE 2 1.0「模拟做装」工作台：支持全底材交互式做装模拟、实时词缀池与权重来源标注、从当前配装一键克隆装备或粘贴游戏内物品文本继续打造，以及做装过程中实时预览 DPS / EHP 面板变化并一键穿戴回当前构筑。",
+        "完整实装 PoE 2 1.0 全套制作机制：涵盖 18 种征服者「熔炉印记」「升阶熔炉印记」「鲜血印记」与重铸台揭示（含 70 条鲜血后缀）、29 种装备与腐化预兆（含左/右旋炼金、左/右旋加冕、强效剥离、祝福、神圣圣化、腐烂与腐化预兆）、26 种催化剂（含珠宝专属 13 种精炼催化剂）、瓦尔宝珠、深渊满词缀渎灵与深渊领主印记升级、不稳定渎灵损毁风险、合金与维里西姆符文锻造、全 82 种精髓及高阶/完美通货最低词缀等级保底规则。",
+        "内置动态规划智能做装路线规划器：选定目标词缀与通货价格后，自动计算多套低成本期望路线（自动权衡熔炉/鲜血印记多词缀破溃、定向加冕、强效剥离、催化崇高、深渊渎灵、精髓替换、抗性溶剂转换与重置底材临界点），并提供工作台实时逐步领航与材料采购清单。"
+      ],
+      "zh-TW": [
+        "全新上線 PoE 2 1.0「模擬做裝」工作台：支援全基底互動式製作模擬、即時詞綴池與權重來源標註、從目前配裝一鍵複製裝備或貼上遊戲內物品文字繼續打造，並於製作過程中即時預覽 DPS / EHP 變化且一鍵穿戴回目前配裝。",
+        "完整實裝 PoE 2 1.0 全套製作機制：涵蓋 18 種征服者「熔爐印記」「升階熔爐印記」「鮮血印記」與重鑄台揭示（含 70 條鮮血後綴）、29 種裝備與腐化預兆（含左/右旋煉金、左/右旋加冕、強效剝離、祝福、神聖聖化、腐爛與腐化預兆）、26 種催化劑（含珠寶專屬 13 種精煉催化劑）、瓦爾寶珠、深淵滿詞綴褻瀆與深淵領主印記升級、不穩定褻瀆損毀風險、合金與維里西姆符文鍛造、全 82 種精髓及高階/完美通貨最低詞綴等級保底規則。",
+        "內建動態規劃智慧做裝路線規劃器：選定目標詞綴與通貨價格後，自動計算多套低成本期望路線（自動權衡熔爐/鮮血印記多詞綴分裂、定向加冕、強效剝離、催化崇高、深淵褻瀆、精髓替換、抗性溶劑轉換與重置基底臨界點），並提供工作台即時逐步領航與材料採購清單。"
+      ],
+      "en": [
+        "Launched the PoE 2 1.0 Crafting Simulator workbench: interactively craft any PoE 2 1.0 base with live modifier pool probabilities and weight-provenance badges, clone equipped gear or paste in-game item text to continue crafting, preview live DPS/EHP build deltas (including Well of Souls reveal choices), and equip finished items directly into your build.",
+        "Added full PoE 2 1.0 crafting mechanics: all 18 Conqueror Forgemarks, Upgrading Forgemarks, and Bloodmarks with Reforging Bench reveal (including all 70 Bloodforged suffixes), 29 equipment and corruption Omens (Sinistral/Dextral Alchemy & Coronation, Greater Annulment, Blessed, Sanctification, Putrefaction, Corruption), 26 Catalysts (including all 13 Refined Jewel Catalysts), Vaal Orb, full-item Desecration with Mark of the Abyssal Lord upgrade and Jewel Unstable Desecration risk, Alloys and Verisium Runeforging, all 82 Essences, and Greater/Perfect minimum modifier level fallback rules.",
+        "Added the Dynamic Programming Crafting Route Planner: choose target affixes and currency prices to solve low-cost crafting routes (weighing Forgemark/Bloodmark multi-fractures, directed Coronation, Greater Annulment, Catalysing Exaltation, Desecration, Essence swaps, Resistance Fluxes, and base resets) with live step-by-step workbench guidance and material shopping lists."
+      ]
+    }
+  },
+  {
     "version": "0.9.28",
     "date": "2026-12-16",
     "notes": {
