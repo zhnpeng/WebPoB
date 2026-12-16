@@ -7943,14 +7943,26 @@ async function verifyPoe2CraftingSimulator(port, viewport) {
       assert(consumptionBelowItem, 'Materials consumed panel should sit directly below the item card');
     }
 
-    // Verify beginner live effect inspector sits ABOVE the currency grid & Inspect Only mode safely inspects without consuming
-    const inspectorAbove = await cdp.evaluate(`(() => {
-      const insp = document.querySelector('[data-testid="craft-effect-inspector"]');
-      const orb = document.querySelector('[data-testid="craft-orb-OrbofAlchemy"]');
-      if (!insp || !orb) return false;
-      return insp.getBoundingClientRect().top < orb.getBoundingClientRect().top;
-    })()`);
-    assert(inspectorAbove, 'Effect inspector should sit above the currency grid for immediate beginner visibility');
+    // Verify hover popover opens right next to hovered Omen/Orb & Inspect Only mode safely inspects without consuming
+    if (!viewport.mobile) {
+      const omenPt = await cdp.evaluate(`(() => {
+        const el = document.querySelector('[data-testid="craft-omen-grid"] button');
+        if (!el) return null;
+        el.scrollIntoView({ block: 'center' });
+        const r = el.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      })()`);
+      assert(Boolean(omenPt), 'Omen icon grid should render Omen buttons');
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: omenPt.x, y: omenPt.y });
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-hover-popover"]'))`, 'Hovering Omen icon pops up floating explanation popover');
+      const popoverInView = await cdp.evaluate(`(() => {
+        const p = document.querySelector('[data-testid="craft-hover-popover"]');
+        if (!p) return false;
+        const r = p.getBoundingClientRect();
+        return r.top >= 0 && r.left >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight && p.innerText.includes('预兆');
+      })()`);
+      assert(popoverInView, 'Floating Omen hover popover must stay inside viewport with localized explanation');
+    }
 
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-reset-normal-btn"]')`, 'Reset item to Normal');
     await sleep(150);

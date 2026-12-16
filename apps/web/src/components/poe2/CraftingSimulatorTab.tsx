@@ -80,13 +80,9 @@ import {
   getCraftingSystemGuide,
   buildActiveOmensSummary,
   buildMaterialInspectorDetail,
-  formatBoneTargetLabel,
   formatCatalystQualityLabel,
-  formatEssenceTierLabel,
   formatItemClassLabel,
   formatRarityLabel,
-  formatResistTypeLabel,
-  getOmenTriggerAndBrief,
   searchCraftBases,
   type InspectableMaterialRef,
 } from '../../utils/poe2/craftingGuide';
@@ -329,7 +325,24 @@ export function CraftingSimulatorTab() {
     kind: 'currency',
     id: 'OrbofTransmutation',
   });
+  const [hoveredPopover, setHoveredPopover] = useState<{
+    ref: InspectableMaterialRef;
+    rect: { left: number; right: number; top: number; bottom: number; width: number; height: number };
+  } | null>(null);
   const [inspectOnlyMode, setInspectOnlyMode] = useState<boolean>(false);
+
+  const showMaterialHover = useCallback((ref: InspectableMaterialRef, el: HTMLElement) => {
+    setInspectedMaterial(ref);
+    const r = el.getBoundingClientRect();
+    setHoveredPopover({
+      ref,
+      rect: { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height },
+    });
+  }, []);
+
+  const hideMaterialHover = useCallback(() => {
+    setHoveredPopover(null);
+  }, []);
   const [statusBanner, setStatusBanner] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [buildDelta, setBuildDelta] = useState<BuildDeltaPreview | null>(null);
@@ -1161,6 +1174,7 @@ export function CraftingSimulatorTab() {
     <div
       className="h-full overflow-y-auto overflow-x-hidden p-3 md:p-4 space-y-3"
       data-testid="poe2-crafting-simulator"
+      onScroll={hideMaterialHover}
     >
       {/* Top Header & Base / Slot Selector Bar */}
       <div className="pob-panel rounded-lg p-3 space-y-2.5">
@@ -1618,101 +1632,96 @@ export function CraftingSimulatorTab() {
             mobilePane !== 'materials' ? 'hidden lg:block' : ''
           }`}
         >
-          <div className="pob-panel rounded-lg p-3 space-y-3">
-            {/* Live Sticky Effect & Omen Synergy Inspector Card — fixed height prevents any vertical layout shift on hover/click */}
-            {inspectorDetail && (
+          <div className="pob-panel rounded-lg p-3 space-y-2.5">
+            {/* Compact Utility Bar: hover popover hint + safe Inspect Only mode + Guide shortcut */}
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <span className="text-[11px] text-zinc-400 truncate min-w-0">
+                {inspectOnlyMode
+                  ? uiText(
+                      locale,
+                      '👀 仅看效果：点选图标只看说明，不消耗',
+                      '👀 Inspect Only: tap any icon safely',
+                      '👀 僅看效果：點選圖示只看說明，不消耗',
+                    )
+                  : uiText(
+                      locale,
+                      '悬浮图标弹出完整说明与联动提示',
+                      'Hover any icon for full details & synergies',
+                      '懸浮圖示彈出完整說明與連動提示',
+                    )}
+              </span>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  data-testid="craft-inspect-mode-toggle"
+                  aria-pressed={inspectOnlyMode}
+                  onClick={() => setInspectOnlyMode((v) => !v)}
+                  title={uiText(
+                    locale,
+                    '开启后点击任意通货、精髓、骸骨或预兆仅查看详细说明，不会实际消耗或改造装备（适合新手和手机端）',
+                    'When enabled, clicking any currency, essence, bone, or omen only shows its detailed effect without consuming it',
+                    '開啟後點擊任意通貨、精髓、骸骨或預兆僅查看詳細說明，不會實際消耗或改造裝備（適合新手與手機端）',
+                  )}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold border transition cursor-pointer ${
+                    inspectOnlyMode
+                      ? 'bg-cyan-500/25 border-cyan-400/70 text-cyan-100 shadow-sm'
+                      : 'bg-[#171d2e] hover:bg-[#202940] border-[#2c3550] text-zinc-300'
+                  }`}
+                >
+                  <Eye className="w-3 h-3 shrink-0" />
+                  <span>
+                    {inspectOnlyMode
+                      ? uiText(locale, '仅看效果中', 'Inspecting', '僅看效果中')
+                      : uiText(locale, '仅看效果', 'Inspect Only', '僅看效果')}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGuideModalOpen(true)}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/40 text-purple-200 cursor-pointer"
+                >
+                  <BookOpen className="w-3 h-3 shrink-0" />
+                  <span>{uiText(locale, '百科', 'Guide', '百科')}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Inline Inspector Card shown when Inspect Only mode is active (for touch / beginner safe browsing) */}
+            {inspectOnlyMode && inspectorDetail && (
               <div
-                className="lg:sticky lg:top-0 lg:z-20 h-[144px] sm:h-[136px] overflow-y-auto shrink-0 rounded-lg border border-amber-500/45 bg-[#101421]/95 backdrop-blur-sm p-2.5 space-y-1.5 shadow-lg"
+                className="h-[144px] sm:h-[136px] overflow-y-auto shrink-0 rounded-lg border border-cyan-400/50 bg-[#101421]/95 p-2.5 space-y-1.5 shadow-lg"
                 data-testid="craft-effect-inspector"
               >
-                <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <CraftMaterialIcon materialId={inspectedMaterial.id} size={24} />
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-amber-200 truncate">
-                        {formatCraftText(inspectorDetail.name, locale)}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1 mt-0.5">
-                        <span className="px-1.5 py-0.2 rounded text-[9px] bg-white/5 border border-white/10 text-zinc-300">
-                          {inspectorDetail.categoryLabel}
-                        </span>
-                        <span className="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-sky-500/15 border border-sky-400/35 text-sky-200">
-                          {inspectorDetail.triggerOrTierBadge}
-                        </span>
-                      </div>
+                <div className="flex items-center gap-2 min-w-0">
+                  <CraftMaterialIcon materialId={inspectedMaterial.id} size={24} />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-bold text-amber-200 truncate">
+                      {formatCraftText(inspectorDetail.name, locale)}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                      <span className="px-1.5 py-0.2 rounded text-[9px] bg-white/5 border border-white/10 text-zinc-300">
+                        {inspectorDetail.categoryLabel}
+                      </span>
+                      <span className="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-sky-500/15 border border-sky-400/35 text-sky-200">
+                        {inspectorDetail.triggerOrTierBadge}
+                      </span>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      data-testid="craft-inspect-mode-toggle"
-                      aria-pressed={inspectOnlyMode}
-                      onClick={() => setInspectOnlyMode((v) => !v)}
-                      title={uiText(
-                        locale,
-                        '开启后点击任意通货、精髓、骸骨或预兆仅查看详细说明，不会实际消耗或改造装备（适合新手和手机端）',
-                        'When enabled, clicking any currency, essence, bone, or omen only shows its detailed effect without consuming it',
-                        '開啟後點擊任意通貨、精髓、骸骨或預兆僅查看詳細說明，不會實際消耗或改造裝備（適合新手與手機端）',
-                      )}
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold border transition cursor-pointer ${
-                        inspectOnlyMode
-                          ? 'bg-cyan-500/25 border-cyan-400/70 text-cyan-100 shadow-sm'
-                          : 'bg-[#171d2e] hover:bg-[#202940] border-[#2c3550] text-zinc-300'
-                      }`}
-                    >
-                      <Eye className="w-3 h-3 shrink-0" />
-                      <span>
-                        {inspectOnlyMode
-                          ? uiText(locale, '仅看效果中', 'Inspecting', '僅看效果中')
-                          : uiText(locale, '仅看效果', 'Inspect Only', '僅看效果')}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setGuideModalOpen(true)}
-                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/40 text-purple-200 cursor-pointer"
-                    >
-                      <BookOpen className="w-3 h-3 shrink-0" />
-                      <span>{uiText(locale, '百科', 'Guide', '百科')}</span>
-                    </button>
-                  </div>
                 </div>
-
                 <div className="text-[11px] text-zinc-100 leading-relaxed break-words">
                   {formatCraftText(inspectorDetail.description, locale)}
                 </div>
-
                 {inspectorDetail.synergyText && (
                   <div className="text-[11px] text-purple-200 bg-purple-500/15 border border-purple-400/35 rounded px-2 py-1 break-words">
                     ✦ {formatCraftText(inspectorDetail.synergyText, locale)}
                   </div>
                 )}
-
-                {inspectorDetail.whittlingTargets && inspectorDetail.whittlingTargets.length > 0 && (
-                  <div className="text-[11px] text-emerald-200 bg-emerald-500/12 border border-emerald-400/35 rounded px-2 py-1 space-y-0.5 break-words">
-                    <div className="font-semibold">
-                      {uiText(
-                        locale,
-                        '🎯 当前装备消减锁定目标（最低需求等级）：',
-                        '🎯 Current Whittling Removal Target (Lowest Lv.):',
-                        '🎯 目前裝備削切鎖定目標（最低需求等級）：',
-                      )}
-                    </div>
-                    {inspectorDetail.whittlingTargets.map((t, i) => (
-                      <div key={i} className="font-mono text-[10px] text-emerald-100">
-                        {t}
-                      </div>
-                    ))}
-                  </div>
-                )}
-
                 {inspectorDetail.disabledReason && (
                   <div className="text-[11px] text-amber-200 bg-amber-500/12 border border-amber-400/35 rounded px-2 py-1 break-words">
                     ⚠ {uiText(locale, '当前不可用：', 'Unavailable: ', '目前不可用：')}
                     {formatCraftText(inspectorDetail.disabledReason, locale)}
                   </div>
                 )}
-
                 {inspectorDetail.proTip && (
                   <div className="text-[10px] text-zinc-400 leading-relaxed break-words">
                     💡 {formatCraftText(inspectorDetail.proTip, locale)}
@@ -1747,96 +1756,56 @@ export function CraftingSimulatorTab() {
 
             {/* Tab 1: Standard & Tiered Currencies */}
             {materialTab === 'currency' && (
-              <div className="space-y-2">
-                <div className="text-[11px] text-zinc-400 flex items-center justify-between gap-2">
-                  <span>
-                    {inspectOnlyMode
-                      ? uiText(
-                          locale,
-                          '👀 已开启「仅看效果」：点选任意通货只看详细说明，不会消耗',
-                          '👀 Inspect Only active: click any orb to read its effect safely without using it',
-                          '👀 已開啟「僅看效果」：點選任意通貨只看詳細說明，不會消耗',
-                        )
-                      : uiText(
-                          locale,
-                          '悬浮通货即可在上方实时查看效果，新手可点「仅看效果」安全了解',
-                          'Hover any orb to inspect its effect above, or toggle Inspect Only to click safely',
-                          '懸浮通貨即可在上方即時查看效果，新手可點「僅看效果」安全了解',
-                        )}
-                  </span>
-                </div>
-                <div className="grid grid-cols-6 gap-1.5" data-testid="craft-currency-grid">
-                  {ctx.meta.currencies.map((cur, idx) => {
-                    const check = validateCraftAction(
-                      craftState,
-                      { kind: 'currency', id: cur.id },
-                      activeOmenIds,
-                      ctx,
-                    );
-                    const name = formatCraftText(
-                      locale === 'en' ? cur.en : locale === 'zh-TW' ? cur.zhTw : cur.zh,
-                      locale,
-                    );
-                    const desc = formatCraftText(
-                      locale === 'en' ? cur.descEn : locale === 'zh-TW' ? cur.descZhTw : cur.descZh,
-                      locale,
-                    );
-                    const reason =
-                      locale === 'en'
-                        ? check.reasonEn
-                        : locale === 'zh-TW'
-                          ? check.reasonZhTw
-                          : check.reasonZh;
-                    const isInspected =
-                      inspectedMaterial.kind === 'currency' && inspectedMaterial.id === cur.id;
-                    const colIdx = idx % 6;
-                    const tooltipAlignClass =
-                      colIdx === 0
-                        ? 'left-0'
-                        : colIdx === 5
-                          ? 'right-0'
-                          : 'left-1/2 -translate-x-1/2';
-                    return (
-                      <button
-                        key={cur.id}
-                        type="button"
-                        data-testid={`craft-orb-${cur.id}`}
-                        aria-label={name}
-                        aria-disabled={!check.valid}
-                        onMouseEnter={() => {
-                          setInspectedMaterial({ kind: 'currency', id: cur.id });
-                          if (cur.minLevel >= 0 && ['transmute', 'augment', 'regal', 'exalt', 'chaos'].includes(cur.operation)) {
-                            setPoolViewMode('normal');
-                            setPoolMinLevel(cur.minLevel);
-                          }
-                        }}
-                        onFocus={() => setInspectedMaterial({ kind: 'currency', id: cur.id })}
-                        onClick={() => {
-                          setInspectedMaterial({ kind: 'currency', id: cur.id });
-                          if (inspectOnlyMode || !check.valid) return;
-                          handleActionClick({ kind: 'currency', id: cur.id }, cur.minLevel);
-                        }}
-                        title={check.valid ? `${name}\n${desc}` : `${name}\n${desc}\n⚠ ${formatCraftText(reason ?? '', locale)}`}
-                        className={`group relative h-10 rounded-md border transition flex items-center justify-center min-w-0 ${
-                          check.valid
-                            ? 'bg-transparent border-transparent hover:bg-white/8 hover:border-white/15 cursor-pointer'
-                            : 'bg-transparent border-transparent cursor-not-allowed opacity-35 grayscale-[45%] hover:opacity-70'
-                        } ${isInspected ? 'bg-white/8 border-amber-400/45' : ''}`}
-                      >
-                        <CraftMaterialIcon
-                          materialId={cur.id}
-                          size={30}
-                          className={check.valid ? 'transition-transform group-hover:scale-110' : ''}
-                        />
-                        <span
-                          className={`pointer-events-none absolute bottom-full ${tooltipAlignClass} mb-1.5 z-40 whitespace-nowrap rounded bg-[#0a0d16]/95 border border-amber-400/45 px-2 py-0.5 text-[10px] font-semibold text-amber-100 shadow-lg opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity`}
-                        >
-                          {name}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+              <div className="grid grid-cols-6 gap-1.5" data-testid="craft-currency-grid">
+                {ctx.meta.currencies.map((cur) => {
+                  const check = validateCraftAction(
+                    craftState,
+                    { kind: 'currency', id: cur.id },
+                    activeOmenIds,
+                    ctx,
+                  );
+                  const name = formatCraftText(
+                    locale === 'en' ? cur.en : locale === 'zh-TW' ? cur.zhTw : cur.zh,
+                    locale,
+                  );
+                  const isInspected =
+                    inspectOnlyMode && inspectedMaterial.kind === 'currency' && inspectedMaterial.id === cur.id;
+                  return (
+                    <button
+                      key={cur.id}
+                      type="button"
+                      data-testid={`craft-orb-${cur.id}`}
+                      aria-label={name}
+                      aria-disabled={!check.valid}
+                      onMouseEnter={(e) => {
+                        showMaterialHover({ kind: 'currency', id: cur.id }, e.currentTarget);
+                        if (cur.minLevel >= 0 && ['transmute', 'augment', 'regal', 'exalt', 'chaos'].includes(cur.operation)) {
+                          setPoolViewMode('normal');
+                          setPoolMinLevel(cur.minLevel);
+                        }
+                      }}
+                      onMouseLeave={hideMaterialHover}
+                      onFocus={(e) => showMaterialHover({ kind: 'currency', id: cur.id }, e.currentTarget)}
+                      onBlur={hideMaterialHover}
+                      onClick={() => {
+                        setInspectedMaterial({ kind: 'currency', id: cur.id });
+                        if (inspectOnlyMode || !check.valid) return;
+                        handleActionClick({ kind: 'currency', id: cur.id }, cur.minLevel);
+                      }}
+                      className={`group relative h-10 rounded-md border transition flex items-center justify-center min-w-0 ${
+                        check.valid
+                          ? 'bg-transparent border-transparent hover:bg-white/8 hover:border-white/15 cursor-pointer'
+                          : 'bg-transparent border-transparent cursor-not-allowed opacity-35 grayscale-[45%] hover:opacity-70'
+                      } ${isInspected ? 'bg-white/8 border-amber-400/50' : ''}`}
+                    >
+                      <CraftMaterialIcon
+                        materialId={cur.id}
+                        size={30}
+                        className={check.valid ? 'transition-transform group-hover:scale-110' : ''}
+                      />
+                    </button>
+                  );
+                })}
               </div>
             )}
 
@@ -1882,8 +1851,9 @@ export function CraftingSimulatorTab() {
                   <div
                     className="grid grid-cols-6 gap-1.5 max-h-60 overflow-y-auto py-1 pr-0.5"
                     data-testid="craft-essence-grid"
+                    onScroll={hideMaterialHover}
                   >
-                    {filteredEssences.map((ess, idx) => {
+                    {filteredEssences.map((ess) => {
                       const check = validateCraftAction(
                         craftState,
                         { kind: 'essence', id: ess.id },
@@ -1896,15 +1866,7 @@ export function CraftingSimulatorTab() {
                       );
                       const preview = getEssencePreviewText(ess);
                       const isInspected =
-                        inspectedMaterial.kind === 'essence' && inspectedMaterial.id === ess.id;
-                      const colIdx = idx % 6;
-                      const tooltipAlignClass =
-                        colIdx === 0
-                          ? 'left-0'
-                          : colIdx === 5
-                            ? 'right-0'
-                            : 'left-1/2 -translate-x-1/2';
-                      const tooltipVerticalClass = idx < 6 ? 'top-full mt-1.5' : 'bottom-full mb-1.5';
+                        inspectOnlyMode && inspectedMaterial.kind === 'essence' && inspectedMaterial.id === ess.id;
                       return (
                         <button
                           key={ess.id}
@@ -1912,34 +1874,30 @@ export function CraftingSimulatorTab() {
                           data-testid={`craft-essence-${ess.id}`}
                           aria-label={name}
                           aria-disabled={!check.valid}
-                          onMouseEnter={() =>
-                            setInspectedMaterial({ kind: 'essence', id: ess.id, previewText: preview })
+                          onMouseEnter={(e) =>
+                            showMaterialHover({ kind: 'essence', id: ess.id, previewText: preview }, e.currentTarget)
                           }
-                          onFocus={() =>
-                            setInspectedMaterial({ kind: 'essence', id: ess.id, previewText: preview })
+                          onMouseLeave={hideMaterialHover}
+                          onFocus={(e) =>
+                            showMaterialHover({ kind: 'essence', id: ess.id, previewText: preview }, e.currentTarget)
                           }
+                          onBlur={hideMaterialHover}
                           onClick={() => {
                             setInspectedMaterial({ kind: 'essence', id: ess.id, previewText: preview });
                             if (inspectOnlyMode || !check.valid) return;
                             handleActionClick({ kind: 'essence', id: ess.id });
                           }}
-                          title={`${name} · ${formatEssenceTierLabel(ess.tier, locale)}\n${preview}`}
                           className={`group relative h-10 rounded-md border transition flex items-center justify-center min-w-0 ${
                             check.valid
                               ? 'bg-transparent border-transparent hover:bg-white/8 hover:border-white/15 cursor-pointer'
                               : 'bg-transparent border-transparent cursor-not-allowed opacity-35 grayscale-[45%] hover:opacity-70'
-                          } ${isInspected ? 'bg-white/8 border-amber-400/45' : ''}`}
+                          } ${isInspected ? 'bg-white/8 border-amber-400/50' : ''}`}
                         >
                           <CraftMaterialIcon
                             materialId={ess.id}
                             size={30}
                             className={check.valid ? 'transition-transform group-hover:scale-110' : ''}
                           />
-                          <span
-                            className={`pointer-events-none absolute ${tooltipVerticalClass} ${tooltipAlignClass} z-40 whitespace-nowrap rounded bg-[#0a0d16]/95 border border-amber-400/45 px-2 py-0.5 text-[10px] font-semibold text-amber-100 shadow-lg opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity`}
-                          >
-                            {name}
-                          </span>
                         </button>
                       );
                     })}
@@ -1950,79 +1908,54 @@ export function CraftingSimulatorTab() {
 
             {/* Tab 3: Abyssal Desecration Bones */}
             {materialTab === 'desecrate' && (
-              <div className="space-y-2">
-                <div className="text-[11px] text-zinc-400">
-                  {uiText(
+              <div className="grid grid-cols-6 gap-1.5" data-testid="craft-bone-grid">
+                {ctx.meta.bones.map((bone) => {
+                  const check = validateCraftAction(
+                    craftState,
+                    { kind: 'bone', id: bone.id },
+                    activeOmenIds,
+                    ctx,
+                  );
+                  const name = formatCraftText(
+                    locale === 'en' ? bone.en : locale === 'zh-TW' ? bone.zhTw : bone.zh,
                     locale,
-                    '悬浮骸骨可在上方查看适用部位与词缀等级，点选后在灵魂之井三选一。',
-                    'Hover any Bone to inspect its target slot & level above, then Reveal at the Well of Souls.',
-                    '懸浮骸骨可在上方查看適用部位與詞綴等級，點選後在靈魂之井三選一。',
-                  )}
-                </div>
-                <div className="grid grid-cols-6 gap-1.5" data-testid="craft-bone-grid">
-                  {ctx.meta.bones.map((bone, idx) => {
-                    const check = validateCraftAction(
-                      craftState,
-                      { kind: 'bone', id: bone.id },
-                      activeOmenIds,
-                      ctx,
-                    );
-                    const name = formatCraftText(
-                      locale === 'en' ? bone.en : locale === 'zh-TW' ? bone.zhTw : bone.zh,
-                      locale,
-                    );
-                    const desc = formatCraftText(
-                      locale === 'en' ? bone.descEn : locale === 'zh-TW' ? bone.descZhTw : bone.descZh,
-                      locale,
-                    );
-                    const isInspected =
-                      inspectedMaterial.kind === 'bone' && inspectedMaterial.id === bone.id;
-                    const colIdx = idx % 6;
-                    const tooltipAlignClass =
-                      colIdx === 0
-                        ? 'left-0'
-                        : colIdx === 5
-                          ? 'right-0'
-                          : 'left-1/2 -translate-x-1/2';
-                    return (
-                      <button
-                        key={bone.id}
-                        type="button"
-                        data-testid={`craft-bone-${bone.id}`}
-                        aria-label={name}
-                        aria-disabled={!check.valid}
-                        onMouseEnter={() => {
-                          setInspectedMaterial({ kind: 'bone', id: bone.id });
-                          setPoolViewMode('desecrated');
-                          setPoolMinLevel(bone.minLevel);
-                        }}
-                        onFocus={() => setInspectedMaterial({ kind: 'bone', id: bone.id })}
-                        onClick={() => {
-                          setInspectedMaterial({ kind: 'bone', id: bone.id });
-                          if (inspectOnlyMode || !check.valid) return;
-                          handleActionClick({ kind: 'bone', id: bone.id }, bone.minLevel);
-                        }}
-                        title={`${name} · ${formatBoneTargetLabel(bone.targetGroup, locale)}\n${desc}`}
-                        className={`group relative h-10 rounded-md border transition flex items-center justify-center min-w-0 ${
-                          check.valid
-                            ? 'bg-transparent border-transparent hover:bg-white/8 hover:border-white/15 cursor-pointer'
-                            : 'bg-transparent border-transparent cursor-not-allowed opacity-35 grayscale-[45%] hover:opacity-70'
-                        } ${isInspected ? 'bg-white/8 border-emerald-400/50' : ''}`}
-                      >
-                        <CraftMaterialIcon
-                          materialId={bone.id}
-                          size={30}
-                          className={check.valid ? 'transition-transform group-hover:scale-110' : ''}
-                        />
-                        <span
-                          className={`pointer-events-none absolute bottom-full ${tooltipAlignClass} mb-1.5 z-40 whitespace-nowrap rounded bg-[#0a0d16]/95 border border-emerald-400/45 px-2 py-0.5 text-[10px] font-semibold text-emerald-100 shadow-lg opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity`}
-                        >
-                          {name}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+                  );
+                  const isInspected =
+                    inspectOnlyMode && inspectedMaterial.kind === 'bone' && inspectedMaterial.id === bone.id;
+                  return (
+                    <button
+                      key={bone.id}
+                      type="button"
+                      data-testid={`craft-bone-${bone.id}`}
+                      aria-label={name}
+                      aria-disabled={!check.valid}
+                      onMouseEnter={(e) => {
+                        showMaterialHover({ kind: 'bone', id: bone.id }, e.currentTarget);
+                        setPoolViewMode('desecrated');
+                        setPoolMinLevel(bone.minLevel);
+                      }}
+                      onMouseLeave={hideMaterialHover}
+                      onFocus={(e) => showMaterialHover({ kind: 'bone', id: bone.id }, e.currentTarget)}
+                      onBlur={hideMaterialHover}
+                      onClick={() => {
+                        setInspectedMaterial({ kind: 'bone', id: bone.id });
+                        if (inspectOnlyMode || !check.valid) return;
+                        handleActionClick({ kind: 'bone', id: bone.id }, bone.minLevel);
+                      }}
+                      className={`group relative h-10 rounded-md border transition flex items-center justify-center min-w-0 ${
+                        check.valid
+                          ? 'bg-transparent border-transparent hover:bg-white/8 hover:border-white/15 cursor-pointer'
+                          : 'bg-transparent border-transparent cursor-not-allowed opacity-35 grayscale-[45%] hover:opacity-70'
+                      } ${isInspected ? 'bg-white/8 border-emerald-400/50' : ''}`}
+                    >
+                      <CraftMaterialIcon
+                        materialId={bone.id}
+                        size={30}
+                        className={check.valid ? 'transition-transform group-hover:scale-110' : ''}
+                      />
+                    </button>
+                  );
+                })}
               </div>
             )}
 
@@ -2034,7 +1967,7 @@ export function CraftingSimulatorTab() {
                     {uiText(locale, '抗性转换溶剂（保留词缀阶级）', 'Resistance Fluxes (Preserves Tier)', '抗性轉換溶劑（保留詞綴階級）')}
                   </div>
                   <div className="grid grid-cols-6 gap-1.5" data-testid="craft-flux-grid">
-                    {ctx.meta.fluxes.map((fl, idx) => {
+                    {ctx.meta.fluxes.map((fl) => {
                       const check = validateCraftAction(
                         craftState,
                         { kind: 'flux', id: fl.id },
@@ -2045,19 +1978,8 @@ export function CraftingSimulatorTab() {
                         locale === 'en' ? fl.en : locale === 'zh-TW' ? fl.zhTw : fl.zh,
                         locale,
                       );
-                      const desc = formatCraftText(
-                        locale === 'en' ? fl.descEn : locale === 'zh-TW' ? fl.descZhTw : fl.descZh,
-                        locale,
-                      );
                       const isInspected =
-                        inspectedMaterial.kind === 'flux' && inspectedMaterial.id === fl.id;
-                      const colIdx = idx % 6;
-                      const tooltipAlignClass =
-                        colIdx === 0
-                          ? 'left-0'
-                          : colIdx === 5
-                            ? 'right-0'
-                            : 'left-1/2 -translate-x-1/2';
+                        inspectOnlyMode && inspectedMaterial.kind === 'flux' && inspectedMaterial.id === fl.id;
                       return (
                         <button
                           key={fl.id}
@@ -2065,14 +1987,15 @@ export function CraftingSimulatorTab() {
                           data-testid={`craft-flux-${fl.id}`}
                           aria-label={name}
                           aria-disabled={!check.valid}
-                          onMouseEnter={() => setInspectedMaterial({ kind: 'flux', id: fl.id })}
-                          onFocus={() => setInspectedMaterial({ kind: 'flux', id: fl.id })}
+                          onMouseEnter={(e) => showMaterialHover({ kind: 'flux', id: fl.id }, e.currentTarget)}
+                          onMouseLeave={hideMaterialHover}
+                          onFocus={(e) => showMaterialHover({ kind: 'flux', id: fl.id }, e.currentTarget)}
+                          onBlur={hideMaterialHover}
                           onClick={() => {
                             setInspectedMaterial({ kind: 'flux', id: fl.id });
                             if (inspectOnlyMode || !check.valid) return;
                             handleActionClick({ kind: 'flux', id: fl.id });
                           }}
-                          title={`${name} · ${formatResistTypeLabel(fl.targetResist, locale)}\n${desc}`}
                           className={`group relative h-10 rounded-md border transition flex items-center justify-center min-w-0 ${
                             check.valid
                               ? 'bg-transparent border-transparent hover:bg-white/8 hover:border-white/15 cursor-pointer'
@@ -2084,11 +2007,6 @@ export function CraftingSimulatorTab() {
                             size={30}
                             className={check.valid ? 'transition-transform group-hover:scale-110' : ''}
                           />
-                          <span
-                            className={`pointer-events-none absolute bottom-full ${tooltipAlignClass} mb-1.5 z-40 whitespace-nowrap rounded bg-[#0a0d16]/95 border border-indigo-400/45 px-2 py-0.5 text-[10px] font-semibold text-indigo-100 shadow-lg opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity`}
-                          >
-                            {name}
-                          </span>
                         </button>
                       );
                     })}
@@ -2100,7 +2018,7 @@ export function CraftingSimulatorTab() {
                     {craftState.itemClass === 'Jewel' ? t(locale, 'craft.refinedCatalysts') : uiText(locale, '饰品催化剂（配合催化崇高预兆提高权重）', 'Jewellery Catalysts (+20% Quality)', '飾品催化劑（配合催化崇高預兆提高權重）')}
                   </div>
                   <div className="grid grid-cols-6 gap-1.5" data-testid="craft-catalyst-grid">
-                    {getApplicableCatalysts(craftState.itemClass, ctx.meta.catalysts).map((cat, idx) => {
+                    {getApplicableCatalysts(craftState.itemClass, ctx.meta.catalysts).map((cat) => {
                       const check = validateCraftAction(
                         craftState,
                         { kind: 'catalyst', id: cat.id, amount: 20 },
@@ -2112,14 +2030,7 @@ export function CraftingSimulatorTab() {
                         locale,
                       );
                       const isInspected =
-                        inspectedMaterial.kind === 'catalyst' && inspectedMaterial.id === cat.id;
-                      const colIdx = idx % 6;
-                      const tooltipAlignClass =
-                        colIdx === 0
-                          ? 'left-0'
-                          : colIdx === 5
-                            ? 'right-0'
-                            : 'left-1/2 -translate-x-1/2';
+                        inspectOnlyMode && inspectedMaterial.kind === 'catalyst' && inspectedMaterial.id === cat.id;
                       return (
                         <button
                           key={cat.id}
@@ -2127,14 +2038,15 @@ export function CraftingSimulatorTab() {
                           data-testid={`craft-catalyst-${cat.id}`}
                           aria-label={name}
                           aria-disabled={!check.valid}
-                          onMouseEnter={() => setInspectedMaterial({ kind: 'catalyst', id: cat.id })}
-                          onFocus={() => setInspectedMaterial({ kind: 'catalyst', id: cat.id })}
+                          onMouseEnter={(e) => showMaterialHover({ kind: 'catalyst', id: cat.id }, e.currentTarget)}
+                          onMouseLeave={hideMaterialHover}
+                          onFocus={(e) => showMaterialHover({ kind: 'catalyst', id: cat.id }, e.currentTarget)}
+                          onBlur={hideMaterialHover}
                           onClick={() => {
                             setInspectedMaterial({ kind: 'catalyst', id: cat.id });
                             if (inspectOnlyMode || !check.valid) return;
                             handleActionClick({ kind: 'catalyst', id: cat.id, amount: 20 });
                           }}
-                          title={`${name} · ${formatCatalystQualityLabel(cat.qualityTag, locale)}`}
                           className={`group relative h-10 rounded-md border transition flex items-center justify-center min-w-0 ${
                             check.valid
                               ? 'bg-transparent border-transparent hover:bg-white/8 hover:border-white/15 cursor-pointer'
@@ -2146,11 +2058,6 @@ export function CraftingSimulatorTab() {
                             size={30}
                             className={check.valid ? 'transition-transform group-hover:scale-110' : ''}
                           />
-                          <span
-                            className={`pointer-events-none absolute bottom-full ${tooltipAlignClass} mb-1.5 z-40 whitespace-nowrap rounded bg-[#0a0d16]/95 border border-cyan-400/45 px-2 py-0.5 text-[10px] font-semibold text-cyan-100 shadow-lg opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity`}
-                          >
-                            {name}
-                          </span>
                         </button>
                       );
                     })}
@@ -2299,46 +2206,49 @@ export function CraftingSimulatorTab() {
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-1.5 max-h-64 overflow-y-auto pr-0.5">
+              <div className="grid grid-cols-6 gap-1.5" data-testid="craft-omen-grid">
                 {ctx.meta.omens
                   .filter((o) => showLegacyOmens || !o.legacy)
                   .map((omen) => {
                     const active = activeOmenIds.includes(omen.id);
-                    const name = locale === 'en' ? omen.en : locale === 'zh-TW' ? omen.zhTw : omen.zh;
-                    const desc = locale === 'en' ? omen.descEn : locale === 'zh-TW' ? omen.descZhTw : omen.descZh;
-                    const { triggerLabel, briefEffect } = getOmenTriggerAndBrief(omen, locale);
+                    const name = formatCraftText(
+                      locale === 'en' ? omen.en : locale === 'zh-TW' ? omen.zhTw : omen.zh,
+                      locale,
+                    );
                     const isInspected =
-                      inspectedMaterial.kind === 'omen' && inspectedMaterial.id === omen.id;
+                      inspectOnlyMode && inspectedMaterial.kind === 'omen' && inspectedMaterial.id === omen.id;
                     return (
                       <button
                         key={omen.id}
                         type="button"
                         data-testid={`craft-omen-${omen.id}`}
+                        aria-label={name}
                         aria-pressed={active}
-                        onMouseEnter={() => setInspectedMaterial({ kind: 'omen', id: omen.id })}
-                        onFocus={() => setInspectedMaterial({ kind: 'omen', id: omen.id })}
+                        onMouseEnter={(e) => showMaterialHover({ kind: 'omen', id: omen.id }, e.currentTarget)}
+                        onMouseLeave={hideMaterialHover}
+                        onFocus={(e) => showMaterialHover({ kind: 'omen', id: omen.id }, e.currentTarget)}
+                        onBlur={hideMaterialHover}
                         onClick={() => {
                           setInspectedMaterial({ kind: 'omen', id: omen.id });
                           if (inspectOnlyMode) return;
                           setActiveOmenIds((prev) => toggleActiveOmen(prev, omen.id, ctx));
                         }}
-                        title={formatCraftText(desc, locale)}
-                        className={`rounded px-2 py-1.5 text-left border transition flex flex-col justify-between gap-0.5 min-w-0 cursor-pointer ${
+                        className={`group relative h-10 rounded-md border transition flex items-center justify-center min-w-0 cursor-pointer ${
                           active
-                            ? 'bg-purple-500/22 border-purple-400 text-purple-100 shadow-sm'
-                            : 'bg-[#141824] hover:bg-[#1b2030] border-[#262d42] text-zinc-200'
-                        } ${isInspected ? 'ring-1 ring-purple-400/60' : ''}`}
+                            ? 'bg-purple-500/25 border-purple-400 ring-1 ring-purple-400/70 shadow-[0_0_8px_rgba(168,85,247,0.35)]'
+                            : 'bg-transparent border-transparent hover:bg-white/8 hover:border-purple-400/35'
+                        } ${isInspected && !active ? 'bg-white/8 border-purple-400/55' : ''}`}
                       >
-                        <div className="flex items-center justify-between gap-1 w-full min-w-0">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <CraftMaterialIcon materialId={omen.id} size={18} />
-                            <span className="text-[11px] font-semibold truncate">{formatCraftText(name, locale)}</span>
-                          </div>
-                          {active && <Check className="w-3 h-3 text-purple-300 shrink-0" />}
-                        </div>
-                        <div className="text-[10px] text-zinc-400 truncate w-full">
-                          <span className="text-amber-300/90">[{triggerLabel}]</span> {briefEffect}
-                        </div>
+                        <CraftMaterialIcon
+                          materialId={omen.id}
+                          size={30}
+                          className="transition-transform group-hover:scale-110"
+                        />
+                        {active && (
+                          <span className="pointer-events-none absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-purple-500 border border-purple-200 flex items-center justify-center shadow">
+                            <Check className="w-2.5 h-2.5 text-white stroke-[3]" />
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -3029,6 +2939,104 @@ export function CraftingSimulatorTab() {
         currentWorkbenchItem={craftState}
         onStartGuidedRoute={handleStartGuidedRoute}
       />
+
+      {/* Game-Style Floating Hover Popover for Currencies, Essences, Bones, Catalysts, Fluxes & Omens */}
+      {hoveredPopover && (() => {
+        const popDetail = buildMaterialInspectorDetail(
+          hoveredPopover.ref,
+          craftState,
+          activeOmenIds,
+          ctx,
+          locale,
+        );
+        if (!popDetail) return null;
+        const vw = typeof window !== 'undefined' ? window.innerWidth : 1440;
+        const vh = typeof window !== 'undefined' ? window.innerHeight : 860;
+        const popW = Math.min(304, vw - 24);
+        const r = hoveredPopover.rect;
+        const fitsRight = r.right + 12 + popW <= vw - 12;
+        const left = fitsRight
+          ? r.right + 12
+          : Math.max(12, Math.min(vw - popW - 12, r.left + r.width / 2 - popW / 2));
+        const estH = 210;
+        const top = fitsRight
+          ? Math.max(12, Math.min(vh - estH - 12, r.top - 10))
+          : r.top >= estH + 16
+            ? r.top - estH - 8
+            : Math.min(vh - estH - 12, r.bottom + 8);
+        const isActiveOmen =
+          hoveredPopover.ref.kind === 'omen' && activeOmenIds.includes(hoveredPopover.ref.id);
+        return (
+          <div
+            data-testid="craft-hover-popover"
+            style={{ position: 'fixed', left, top, width: popW, zIndex: 60 }}
+            className="pointer-events-none rounded-lg border border-amber-400/55 bg-[#0c101b]/98 backdrop-blur-md p-3 space-y-1.5 shadow-2xl"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <CraftMaterialIcon materialId={hoveredPopover.ref.id} size={26} />
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-bold text-amber-200 truncate">
+                  {formatCraftText(popDetail.name, locale)}
+                </div>
+                <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                  <span className="px-1.5 py-0.2 rounded text-[9px] bg-white/5 border border-white/10 text-zinc-300">
+                    {popDetail.categoryLabel}
+                  </span>
+                  <span className="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-sky-500/15 border border-sky-400/35 text-sky-200">
+                    {popDetail.triggerOrTierBadge}
+                  </span>
+                  {isActiveOmen && (
+                    <span className="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-purple-500/25 border border-purple-400/55 text-purple-100">
+                      {uiText(locale, '已激活', 'Active', '已激活')}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="text-[11px] text-zinc-100 leading-relaxed break-words">
+              {formatCraftText(popDetail.description, locale)}
+            </div>
+
+            {popDetail.synergyText && (
+              <div className="text-[11px] text-purple-200 bg-purple-500/15 border border-purple-400/35 rounded px-2 py-1 break-words">
+                ✦ {formatCraftText(popDetail.synergyText, locale)}
+              </div>
+            )}
+
+            {popDetail.whittlingTargets && popDetail.whittlingTargets.length > 0 && (
+              <div className="text-[11px] text-emerald-200 bg-emerald-500/12 border border-emerald-400/35 rounded px-2 py-1 space-y-0.5 break-words">
+                <div className="font-semibold">
+                  {uiText(
+                    locale,
+                    '🎯 当前消减目标：',
+                    '🎯 Whittling Target:',
+                    '🎯 目前削切目標：',
+                  )}
+                </div>
+                {popDetail.whittlingTargets.map((wt, i) => (
+                  <div key={i} className="font-mono text-[10px] text-emerald-100">
+                    {wt}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {popDetail.disabledReason && (
+              <div className="text-[11px] text-amber-200 bg-amber-500/12 border border-amber-400/35 rounded px-2 py-1 break-words">
+                ⚠ {uiText(locale, '当前不可用：', 'Unavailable: ', '目前不可用：')}
+                {formatCraftText(popDetail.disabledReason, locale)}
+              </div>
+            )}
+
+            {popDetail.proTip && (
+              <div className="text-[10px] text-zinc-400 leading-relaxed break-words">
+                💡 {formatCraftText(popDetail.proTip, locale)}
+              </div>
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 }
