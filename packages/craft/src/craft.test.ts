@@ -1103,4 +1103,63 @@ describe('PoE 2 1.0 crafting mechanism regressions (F01–F09, P1-1, P2-1)', () 
     imported.prefixes[0]!.forgemark!.minLevel = 35;
     expect(item.prefixes[0]?.forgemark?.minLevel).toBe(0);
   });
+
+  it('review regressions: destroyed export clears stats, Flux ignores forgemarks, Belt mark routing, refined catalyst & 0-socket round-trip, and Delirium essence', () => {
+    const ctx = buildCraftDataContext()!;
+    // P1 #2: Destroyed Jewel must export zero combat stats/sockets
+    const jewel = createBlankCraftingItem('Ruby', ctx, { itemLevel: 82, rarity: 'RARE' });
+    const jewelPool = computePoolProbabilities(jewel, ctx, { allowedSides: ['P'] });
+    const jewelMod = jewelPool.prefixGroups[0]!.tiers[0]!.mod;
+    jewel.prefixes.push(instantiateRolledMod(jewelMod, 'P', () => 0.5));
+    jewel.destroyed = true;
+    const destroyedCore = exportCraftingItemToCore(jewel);
+    expect(destroyedCore.explicits).toEqual([]);
+    expect(destroyedCore.implicits).toEqual([]);
+    expect(destroyedCore.socketCount).toBe(0);
+    expect(destroyedCore.corrupted).toBe(true);
+
+    // P1 #4: Resistance Flux must exclude forgemarked resistance modifiers
+    const amulet = createBlankCraftingItem('Crimson Amulet', ctx, { itemLevel: 82, rarity: 'RARE' });
+    const fireRes = ctx.mods.find((m) => m.p === 'item' && m.g === 'FireResistance' && m.t === 'S')!;
+    const fireAff = instantiateRolledMod(fireRes, 'S', () => 0.5);
+    amulet.suffixes.push(fireAff);
+    const marked = applyCraftAction(amulet, { kind: 'mark', id: 'ConquerorsReforgeJewelleryLow', targetUid: fireAff.uid }, [], ctx, () => 0);
+    expect(marked.ok).toBe(true);
+    expect(validateCraftAction(marked.nextState, { kind: 'flux', id: 'VoidFlux' }, [], ctx).valid).toBe(false);
+
+    // P2 #6: Belt accepts Armour/Belt marks (and Amulet/Belt Vampire bloodmark) and rejects Jewellery-only marks
+    const belt = createBlankCraftingItem('Rawhide Belt', ctx, { itemLevel: 82, rarity: 'RARE' });
+    const beltLife = ctx.mods.find((m) => m.p === 'item' && m.g === 'IncreasedLife' && m.t === 'P')!;
+    const beltRes = ctx.mods.find((m) => m.p === 'item' && m.g === 'FireResistance' && m.t === 'S')!;
+    const beltP = instantiateRolledMod(beltLife, 'P', () => 0.5);
+    const beltS = instantiateRolledMod(beltRes, 'S', () => 0.5);
+    belt.prefixes.push(beltP);
+    belt.suffixes.push(beltS);
+    expect(validateCraftAction(belt, { kind: 'mark', id: 'ConquerorsReforgeArmourLow', targetUid: beltP.uid }, [], ctx).valid).toBe(true);
+    expect(validateCraftAction(belt, { kind: 'mark', id: 'ConquerorsReforgeJewelleryLow', targetUid: beltP.uid }, [], ctx).valid).toBe(false);
+    expect(validateCraftAction(belt, { kind: 'mark', id: 'ConquerorsReforgeVampireJewellery', targetUid: beltS.uid }, [], ctx).valid).toBe(true);
+
+    // P2 #7: Refined Jewel Catalyst round-trips cleanly without collapsing into Jewellery Catalyst
+    const catJewel = createBlankCraftingItem('Ruby', ctx, { itemLevel: 82, rarity: 'RARE' });
+    const catApplied = applyCraftAction(catJewel, { kind: 'catalyst', id: 'CurrencyJewelQualityLife', amount: 20 }, [], ctx, () => 0);
+    expect(catApplied.ok).toBe(true);
+    const catReimported = importCoreItemToCrafting(exportCraftingItemToCore(catApplied.nextState), ctx);
+    expect(catReimported.catalystId).toBe('CurrencyJewelQualityLife');
+    expect(catReimported.catalystQuality).toBe(20);
+
+    // P2 #8: Explicit 0 sockets survives bridge round-trip without reverting to socketLimit
+    const sledge = createBlankCraftingItem('Aberrant Sledge', ctx, { itemLevel: 82, rarity: 'NORMAL' });
+    sledge.socketCount = 0;
+    const sledgeReimported = importCoreItemToCrafting(exportCraftingItemToCore(sledge), ctx);
+    expect(sledgeReimported.socketCount).toBe(0);
+
+    // P2 #10: Essence of Delirium resolves EssenceGrantedPassive cleanly on Rare Body Armour
+    const chest = createBlankCraftingItem('Rusted Cuirass', ctx, { itemLevel: 82, rarity: 'RARE' });
+    chest.prefixes.push(instantiateRolledMod(beltLife, 'P', () => 0.5));
+    const delCheck = validateCraftAction(chest, { kind: 'essence', id: 'CurrencyCorruptedEssenceDelirium' }, [], ctx);
+    expect(delCheck.valid).toBe(true);
+    const delRes = applyCraftAction(chest, { kind: 'essence', id: 'CurrencyCorruptedEssenceDelirium' }, [], ctx, () => 0);
+    expect(delRes.ok).toBe(true);
+    expect(delRes.addedAffixes[0]?.modId).toBe('EssenceGrantedPassive');
+  });
 });

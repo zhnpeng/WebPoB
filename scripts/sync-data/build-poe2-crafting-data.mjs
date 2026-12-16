@@ -1420,9 +1420,9 @@ function enrichLiveCraftMeta(meta, client, pobDataDir) {
     const tier = suffix.endsWith('_high') ? 'perfect' : suffix.endsWith('_low') || suffix === 'jewel' || kind !== 'forgemark' ? 'normal' : 'greater';
     const minLevel = kind === 'forgemark' ? { normal: 0, greater: 35, perfect: 50 }[tier] : 0;
     const targetZh = { weapon: faction ? '武器' : '武器或箭袋', armour: faction ? '护甲' : '护甲或腰带', jewellery: '项链或戒指', amulet_belt: '项链或腰带', jewel: '珠宝' }[targetGroup];
-    const descZh = kind === 'bloodmark' ? `在${targetZh}上以血印替换一条自选后缀词缀。`
+    const descZh = kind === 'bloodmark' ? `在${targetZh}上以鲜血印记替换一条自选后缀词缀。`
       : kind === 'upgrading_forgemark' ? `在${targetZh}上标记一条自选词缀，可在重铸台升级其阶级（物品等级最高 35）。`
-      : `在${targetZh}上以锻造印记替换一条自选词缀（最低词缀等级 ${minLevel}）。`;
+      : `在${targetZh}上以熔炉印记替换一条自选词缀（最低词缀等级 ${minLevel}）。`;
     meta.marks.push({ id, kind, tier, minLevel, targetGroup,
       ...(kind === 'upgrading_forgemark' ? { maxItemLevel: 35 } : {}),
       ...(faction ? { sideRestriction: 'S', bloodforgedFaction: faction[1] } : {}),
@@ -1682,6 +1682,27 @@ function main() {
       tags: row.Tags.map(tag => client.tags[tag].Id),
     };
     itemModsPayload.mods.push(mod);
+  }
+
+  // Essence of Delirium on Body Armour references EssenceGrantedPassive (dynamic passive allocation)
+  const deliriumPassiveRow = client.mods.find(row => row.Id === 'EssenceGrantedPassive');
+  if (deliriumPassiveRow && !modsById.has('EssenceGrantedPassive')) {
+    const deliriumMod = {
+      id: 'EssenceGrantedPassive',
+      p: 'essence',
+      t: 'P',
+      lv: deliriumPassiveRow.Level ?? 1,
+      g: 'EssenceGrantedPassive',
+      a: deliriumPassiveRow.Name || "Essence's",
+      s: ['Allocates a random Notable Passive Skill'],
+      sz: ['分配随机核心天赋'],
+      stw: ['分配隨機核心天賦'],
+      w: { body_armour: 1 },
+      wk: [['body_armour', 1], ['default', 0]],
+      tags: [],
+    };
+    modsById.set(deliriumMod.id, deliriumMod);
+    itemModsPayload.mods.push(deliriumMod);
   }
 
   let essenceZhCount = 0;

@@ -104,8 +104,8 @@ export const DEFAULT_CRAFT_PRICES: CraftPriceTable = {
     CracklingFlux: 15,
     VoidFlux: 22,
 
-    // Catalyst stack (+20% quality) fallback
-    'catalyst:default': 8,
+    // Per-unit Catalyst price fallback (4 units = +20% quality = 8 Ex)
+    'catalyst:default': 2,
 
     // Essence tier fallbacks
     'essence:lesser': 0.5,
@@ -131,7 +131,7 @@ export function getMaterialPriceEx(
       return Math.max(0, prices.materials[`essence:${ess.tier}`] ?? 5);
     }
     if (ctx.meta.catalysts.some((c) => c.id === materialId)) {
-      return Math.max(0, prices.materials['catalyst:default'] ?? 8);
+      return Math.max(0, prices.materials['catalyst:default'] ?? 2);
     }
   }
   return 1;
@@ -460,7 +460,9 @@ interface AnalyzedTargetMeta {
   addsTags: string[];
   /** Minimum `mod.lv` among acceptable natural tiers (used for Whittling safety). */
   minAcceptedLevel: number;
-  /** Matching Catalyst ID (Rings/Amulets) if any tag boosts this target's natural weight. */
+  /** Semantic modifier tags on this target's acceptable natural tiers (for Catalyst matching). */
+  modTags: string[];
+  /** Matching Catalyst ID (Rings/Amulets/Jewels) if any tag boosts this target's natural weight. */
   bestCatalystId?: string;
   upgradeEssences: AnalyzedEssenceOption[];
   swapEssences: AnalyzedEssenceOption[];
@@ -853,6 +855,7 @@ function analyzeGoalPool(
       naturalTiers,
       addsTags: naturalTiers[0].find((tier) => tier.rank <= t.maxTierRank)?.mod.at ?? [],
       minAcceptedLevel,
+      modTags: Array.from(modTagCounts.keys()),
       bestCatalystId,
       upgradeEssences,
       swapEssences,
@@ -1228,7 +1231,7 @@ function computeSingleRollOutcomesUncached(
       if (tm.target.side !== side) continue;
       if ((mask & (1 << tm.index)) !== 0) continue; // Already on item -> blocked by mod group!
       const boost =
-        catSet && tm.bestCatalystId && catMult > 1 ? catMult : 1;
+        catSet && catMult > 1 && tm.modTags.some((tag) => catSet.has(tag)) ? catMult : 1;
       const eligible = activeTags ? tm.naturalTiers[cutoff].filter((tier) => evaluateModSpawnTag(tier.mod, activeTags).canSpawn) : undefined;
       const hitW = (eligible ? eligible.filter((tier) => tier.rank <= tm.target.maxTierRank).reduce((sum, tier) => sum + tier.weight, 0) : tm.naturalAcceptWeight[cutoff]) * boost;
       const famW = (eligible ? eligible.reduce((sum, tier) => sum + tier.weight, 0) : tm.naturalFamilyWeight[cutoff]) * boost;
@@ -1468,9 +1471,13 @@ function solveMdpForStrategy(
   if (mayMark) {
     const probe = { ...bundle.refState, prefixes: [], suffixes: [] } as CraftingItemState;
     const targetGroup = resolveDesecrationTargetGroup(probe.itemClass);
-    const matchesClass = (group: string) => group === targetGroup ||
-      (group === 'jewellery' && ['Ring', 'Amulet', 'Belt'].includes(probe.itemClass)) ||
-      (group === 'amulet_belt' && ['Amulet', 'Belt'].includes(probe.itemClass));
+    const matchesClass = (group: string) =>
+      group === 'weapon' ? targetGroup === 'weapon'
+        : group === 'armour' ? (targetGroup === 'armour' || probe.itemClass === 'Belt')
+        : group === 'jewellery' ? (probe.itemClass === 'Ring' || probe.itemClass === 'Amulet')
+        : group === 'amulet_belt' ? (probe.itemClass === 'Amulet' || probe.itemClass === 'Belt')
+        : group === 'jewel' ? probe.itemClass === 'Jewel'
+        : false;
     const plan: NonNullable<CraftSolverActionSpec['markPlan']> = [];
     const materials: Record<string, number> = {};
     let hitProbability = 1;
@@ -1799,12 +1806,13 @@ function solveMdpForStrategy(
               cost += getMaterialPriceEx(sm.omenId, prices, ctx);
             }
             if (catDef) {
+              const catUnits = 4; // +20% quality at +5% per Catalyst
               omenIds.push('OmenofCatalysingExaltation');
               mats['OmenofCatalysingExaltation'] = 1;
-              mats[catDef.id] = 1;
+              mats[catDef.id] = catUnits;
               cost +=
                 getMaterialPriceEx('OmenofCatalysingExaltation', prices, ctx) +
-                getMaterialPriceEx(catDef.id, prices, ctx);
+                getMaterialPriceEx(catDef.id, prices, ctx) * catUnits;
             }
 
             const omenLabelsEn = omenIds.map((id) => omenName(id).en);
@@ -3318,6 +3326,9 @@ export function adviseLiveNextStep(
   ) {
     const catDef = _ctx.meta.catalysts.find((c) => c.id === spec!.catalystId);
     if (catDef) {
+      const existingQ = state.catalystId === catDef.id ? state.catalystQuality : 0;
+      const missingQ = Math.max(5, 20 - existingQ);
+      const neededUnits = Math.max(1, Math.ceil(missingQ / 5));
       return {
         goalCompleted: false,
         matchedTargetIndices,
@@ -3326,17 +3337,17 @@ export function adviseLiveNextStep(
         stepProgressProb: 1,
         recommendedSpec: {
           kind: 'craft_action',
-          action: { kind: 'catalyst', id: catDef.id, amount: 20 },
+          action: { kind: 'catalyst', id: catDef.id, amount: missingQ },
           omenIds: [],
           attemptCostEx: 0,
-          materialsPerAttempt: { [catDef.id]: 1 },
-          labelEn: `Apply ${catDef.en} (+20% Quality) first`,
-          labelZh: `先打满 +20%【${catDef.zh}】（为催化崇高 3 倍权重蓄力）`,
-          labelZhTw: `先打滿 +20%【${catDef.zhTw}】（為催化崇高 3 倍權重蓄力）`,
+          materialsPerAttempt: { [catDef.id]: neededUnits },
+          labelEn: `Apply ${catDef.en} (×${neededUnits} → +20% Quality) first`,
+          labelZh: `先打满 +20%【${catDef.zh}】（×${neededUnits}，为催化崇高 3 倍权重蓄力）`,
+          labelZhTw: `先打滿 +20%【${catDef.zhTw}】（×${neededUnits}，為催化崇高 3 倍權重蓄力）`,
         },
-        headlineEn: `Prep Step: Apply ${catDef.en} (+20% Quality) before Exalting`,
-        headlineZh: `前置准备：先打满 +20%【${catDef.zh}】，再触发催化崇高之兆`,
-        headlineZhTw: `前置準備：先打滿 +20%【${catDef.zhTw}】，再觸發催化崇高之兆`,
+        headlineEn: `Prep Step: Apply ${catDef.en} (×${neededUnits} → +20% Quality) before Exalting`,
+        headlineZh: `前置准备：先打满 +20%【${catDef.zh}】（×${neededUnits}），再触发催化崇高预兆`,
+        headlineZhTw: `前置準備：先打滿 +20%【${catDef.zhTw}】（×${neededUnits}），再觸發催化崇高預兆`,
         detailEn: 'Catalysing Exaltation consumes +20% Catalyst Quality for 3.0x matching tag weight.',
         detailZh: '满 20% 催化剂品质可令下一步完美崇高石的目标词缀权重提升至 3.0 倍。',
         detailZhTw: '滿 20% 催化劑品質可令下一步完美崇高石的目標詞綴權重提升至 3.0 倍。',

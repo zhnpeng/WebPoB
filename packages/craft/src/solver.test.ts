@@ -449,3 +449,41 @@ it('uses preserved target addsTags in cached DP pools and removes those tags wit
   expect(policy.stateActionByKey.get('R:2:0:0:0')?.action?.kind).toBe('currency');
   expect(report.feasible).toBe(true);
 });
+
+it('does not inflate unrelated target probabilities with a mismatched catalyst and records 4 catalyst units per +20% prep', () => {
+  const lifeMod = { ...solverMod('LifeTarget', 'P', 50), tags: ['life'], w: { default: 100 } };
+  const junkP = { ...solverMod('JunkP', 'P', 50), tags: ['mana'], w: { default: 900 } };
+  const fireMod = { ...solverMod('FireTarget', 'S', 50), tags: ['fire'], w: { default: 100 } };
+  const junkS = { ...solverMod('JunkS', 'S', 50), tags: ['cold'], w: { default: 900 } };
+  const testCtx = tinySolverContext([lifeMod, junkP, fireMod, junkS]);
+  testCtx.meta.catalysts = [
+    { id: 'FleshCatalyst', qualityTag: 'Life', matchTags: ['life'], targetCategory: 'jewellery', en: 'Flesh Catalyst', zh: '血肉催化剂', zhTw: '血肉催化劑' },
+    { id: 'XophsCatalyst', qualityTag: 'Fire', matchTags: ['fire'], targetCategory: 'jewellery', en: "Xoph's Catalyst", zh: '索伏催化剂', zhTw: '索伏催化劑' },
+  ];
+  const goal = { baseName: 'Crimson Amulet', itemLevel: 82, targets: [
+    { side: 'P' as const, group: 'LifeTarget', maxTierRank: 1 },
+    { side: 'S' as const, group: 'FireTarget', maxTierRank: 1 },
+  ] };
+  const prices = {
+    ...cheapPrices({
+      OmenofCatalysingExaltation: 0.01,
+      FleshCatalyst: 0.001,
+      XophsCatalyst: 500, // prohibitively expensive so only FleshCatalyst could be tempted
+      OmenofSinistralExaltation: 0.01,
+      OmenofDextralExaltation: 0.01,
+      PerfectExaltedOrb: 5,
+      GreaterExaltedOrb: 50,
+      ExaltedOrb: 50,
+    }),
+    whiteBaseCost: 200,
+  };
+  const report = solveCraftingRoutes(goal, testCtx, prices);
+  const policy = report.routes.find((r) => r.strategyId === 'optimal_mdp')!.policy;
+  // Once LifeTarget (bit 0) is already hit (mask=1), rolling FireTarget (suffix) must NOT use FleshCatalyst!
+  const afterLifeSpec = policy.stateActionByKey.get('R:1:0:0:0');
+  expect(afterLifeSpec?.catalystId).not.toBe('FleshCatalyst');
+  // When FleshCatalyst IS used for LifeTarget (mask=2, missing Life), materialsPerAttempt must record 4 units (+20% quality)!
+  const catalysingSpecs = [...policy.stateActionByKey.values()].filter((s) => s.catalystId === 'FleshCatalyst');
+  expect(catalysingSpecs.length).toBeGreaterThan(0);
+  expect(catalysingSpecs.every((s) => s.materialsPerAttempt['FleshCatalyst'] === 4)).toBe(true);
+});

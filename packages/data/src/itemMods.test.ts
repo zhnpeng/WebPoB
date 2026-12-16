@@ -76,8 +76,15 @@ describe('PoE 2 1.0 crafting data contracts', () => {
     expect(Object.values(bases).filter(base => base.rq && typeof base.sk === 'number' && base.tg)).toHaveLength(1814);
   });
 
-  it('keeps every numeric roll and strips client markup in all 3,822 trilingual mods', () => {
-    const { mods } = readData<CompactItemModsPayload>('poe2-item-mods.json');
+  it('keeps every numeric roll and strips client markup in all 3,823 trilingual mods', () => {
+    const { mods, essences } = readData<CompactItemModsPayload>('poe2-item-mods.json');
+    expect(mods).toHaveLength(3823);
+    const modIds = new Set(mods.map(m => m.id));
+    for (const ess of essences) {
+      for (const [cls, modId] of Object.entries(ess.mods)) {
+        expect(modIds.has(modId), `${ess.id}[${cls}] -> ${modId}`).toBe(true);
+      }
+    }
     const rolls = (lines: string[]) => (lines.join('\n').match(/\([+-]?\d+(?:\.\d+)?-[+-]?\d+(?:\.\d+)?\)/g) ?? []).sort();
     for (const mod of mods) {
       for (const key of ['s', 'sz', 'stw'] as const) {
@@ -144,6 +151,7 @@ describe('PoE 2 1.0 crafting data contracts', () => {
     expect(marks.filter(mark => mark.kind === 'bloodmark')).toHaveLength(5);
     for (const mark of marks) {
       expect(mark.en && mark.zh && mark.zhTw && mark.descEn && mark.descZh && mark.descZhTw).toBeTruthy();
+      expect(mark.descZh).not.toMatch(/(?<!鲜)血印|锻造印记/);
       if (mark.kind === 'upgrading_forgemark') expect(mark).toMatchObject({ minLevel: 0, maxItemLevel: 35 });
       if (mark.kind === 'forgemark') expect(mark.minLevel).toBe({ normal: 0, greater: 35, perfect: 50 }[mark.tier!]);
       if (mark.kind === 'bloodmark') expect(mark).toMatchObject({ sideRestriction: 'S', minLevel: 0 });
@@ -250,7 +258,7 @@ describe('PoE 2 1.0 crafting data contracts', () => {
     ) as CompactItemModsPayload;
 
     expect(payload.game).toBe('poe2');
-    expect(payload.mods).toHaveLength(3822);
+    expect(payload.mods).toHaveLength(3823);
     expect(payload.counts.item).toBe(2621);
     expect(payload.counts.alloy).toBe(51);
     expect(payload.essences).toHaveLength(82);
