@@ -1,9 +1,11 @@
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   filterItemMods,
+  modBelongsToPool,
   getEssencesForGame,
   getItemModById,
   getItemModsForGame,
@@ -22,6 +24,137 @@ const PUBLIC_DATA_DIR = path.resolve(currentDir, '../../../apps/web/public/data'
 
 describe('PoE 2 1.0 crafting data contracts', () => {
   const readData = <T>(file: string): T => JSON.parse(fs.readFileSync(path.join(PUBLIC_DATA_DIR, file), 'utf8')) as T;
+
+  it('retains all 51 upstream Charm IDs, sharing Flask rows without duplicates', () => {
+    const payload = readData<CompactItemModsPayload>('poe2-item-mods.json');
+    const expected = [
+      'FlaskChargesAddedIncreasePercent1', 'FlaskChargesAddedIncreasePercent2_',
+      'FlaskChargesAddedIncreasePercent3_', 'FlaskChargesAddedIncreasePercent4_',
+      'FlaskChargesAddedIncreasePercent5__', 'FlaskChargesAddedIncreasePercent6',
+      'FlaskExtraCharges1', 'FlaskExtraCharges2__', 'FlaskExtraCharges3_',
+      'FlaskExtraCharges4__', 'FlaskExtraCharges5', 'FlaskExtraCharges6',
+      'FlaskChargesUsed1', 'FlaskChargesUsed2', 'FlaskChargesUsed3__',
+      'FlaskChargesUsed4__', 'FlaskChargesUsed5', 'FlaskChargesUsed6',
+      ...Array.from({ length: 3 }, (_, i) => `FlaskChanceRechargeOnKill${i + 1}`),
+      ...Array.from({ length: 3 }, (_, i) => `FlaskFillChargesPerMinute${i + 1}`),
+      ...Array.from({ length: 5 }, (_, i) => `CharmIncreasedDuration${i + 1}`),
+      ...Array.from({ length: 8 }, (_, i) => `CharmGainLifeOnUse${i + 1}`),
+      ...Array.from({ length: 8 }, (_, i) => `CharmGainManaOnUse${i + 1}`),
+      ...Array.from({ length: 6 }, (_, i) => `CharmGuardWhileActive${i + 1}`),
+    ];
+    const charms = payload.mods.filter(mod => modBelongsToPool(mod, 'charm'));
+    expect(charms.map(mod => mod.id).sort()).toEqual(expected.sort());
+    expect(new Set(payload.mods.map(mod => mod.id)).size).toBe(payload.mods.length);
+    expect(payload.counts.charm).toBe(51);
+    const shared = charms.filter(mod => mod.p === 'flask');
+    expect(shared).toHaveLength(24);
+    for (const mod of shared) expect(mod.pools).toEqual(['flask', 'charm']);
+    registerItemMods(payload);
+    expect(filterItemMods({ pool: 'charm' })).toEqual(charms);
+    expect(filterItemMods({ pool: ['flask', 'charm'] })).toHaveLength(105);
+  });
+
+  it('preserves the complete base viewer snapshot and official Tencent labels', () => {
+    const { bases, count } = readData<CompactBaseItemsPayload>('poe2-bases.json');
+    const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+    expect(count).toBe(1831);
+    expect(Object.keys(bases)).toHaveLength(1831);
+    expect(Object.values(bases).every(base => Boolean(base.zh))).toBe(true);
+    expect(digest(Object.fromEntries(Object.entries(bases).map(([name, base]) => [name, base.zh]))))
+      .toBe('2a41724335bc077602179b79e0f9c41f28674a16be45cdea3f7a80b5fe3a065b');
+    // v0.9.28 main stats, implicits, requirements, and viewer tags, with the two
+    // specifically removed obsolete tags excluded from this regression snapshot.
+    const fields = ['w', 'we', 'a', 'i', 'r', 'g'] as const;
+    expect(digest(Object.fromEntries(Object.entries(bases).map(([name, base]) =>
+      [name, Object.fromEntries(fields.filter(key => key in base).map(key => [key, base[key]]))]))))
+      .toBe('0729f1b12f411b8a73f80cf1f3c8208bf403fa25b276e3f1ef8832f11a64f81a');
+    expect(bases['Fists of Stone']!.i).toContain('per 2 player levels');
+    for (const [name, tag] of [['Runeforged Studded Boots', 'maraketh_basetype'], ['Shrine Sceptre', 'lightning_implicit_skill']] as const) {
+      expect(bases[name]!.g).not.toContain(tag);
+      expect(bases[name]!.tg).not.toContain(tag);
+    }
+    expect(Object.values(bases).filter(base => base.rq && typeof base.sk === 'number' && base.tg)).toHaveLength(1814);
+  });
+
+  it('keeps every numeric roll and strips client markup in all 3,822 trilingual mods', () => {
+    const { mods } = readData<CompactItemModsPayload>('poe2-item-mods.json');
+    const rolls = (lines: string[]) => (lines.join('\n').match(/\([+-]?\d+(?:\.\d+)?-[+-]?\d+(?:\.\d+)?\)/g) ?? []).sort();
+    for (const mod of mods) {
+      for (const key of ['s', 'sz', 'stw'] as const) {
+        expect(mod[key]?.length, `${mod.id}.${key}`).toBeGreaterThan(0);
+        expect(rolls(mod[key]!), `${mod.id}.${key} roll values`).toEqual(rolls(mod.s));
+        expect(mod[key]!.join('\n'), `${mod.id}.${key} markup`).not.toMatch(/\{\d+(?::[^}]*)?\}|\[[^\]]+\]/);
+      }
+    }
+    for (const id of ['BerserkInfluenceRageLossDelay2', 'AbyssModGlovesUlamanSuffixIncisionChance', 'AbyssModGlovesAmanamuSuffixDazeChance', 'JewelDazeBuildup', 'JewelIncisionChance', 'MoreSpellDamageOnWeapon1', 'TrapCooldownRecoveryWeapon1']) {
+      const mod = mods.find(mod => mod.id === id)!;
+      expect(rolls(mod.s), id).toHaveLength(1);
+      for (const key of ['sz', 'stw'] as const) {
+        expect(mod[key]!.join(' '), id).toMatch(/[\u3400-\u9fff]/);
+        expect(mod[key], id).not.toEqual(mod.s);
+      }
+    }
+    const shield = mods.find(mod => mod.id === 'AbyssModShieldUlamanSuffixLightningTakenAsPhysAndGlancingWhileActiveBlocking')!;
+    for (const key of ['s', 'sz', 'stw'] as const) expect(shield[key]?.[1]).toContain('(8-15)%');
+  });
+
+  it('retains all 70 live Bloodforged suffixes including disabled and zero-valued rows', () => {
+    const payload = readData<CompactItemModsPayload>('poe2-item-mods.json');
+    const blood = payload.mods.filter(mod => modBelongsToPool(mod, 'bloodforged'));
+    expect(blood).toHaveLength(70);
+    expect(payload.counts.bloodforged).toBe(70);
+    expect(blood.every(mod => mod.id.startsWith('Conquerors') && mod.t === 'S' && mod.lv === 65 && mod.g && mod.wk?.length)).toBe(true);
+    expect(blood.filter(mod => Object.keys(mod.w).length === 0)).toHaveLength(3);
+    for (const mod of blood) expect(mod.w).toEqual(Object.fromEntries(mod.wk!.filter(([, weight]) => weight > 0)));
+    // Snapshot the Dec 15 live table's complete ID/level/ordered-weight projection.
+    // This catches row replacement or lost exclusions even when counts agree.
+    expect(createHash('sha256').update(JSON.stringify(blood.map(mod => ({ id: mod.id, lv: mod.lv, wk: mod.wk })))).digest('hex'))
+      .toBe('ac5099c7af985401c105bf7a87fc6b5ff49294b35f054dc42e4840e1a66a4981');
+    const get = (id: string) => blood.find(mod => mod.id === id)!;
+    expect(get('ConquerorsMarakethRingReservationEfficiency1').s).toEqual(['(5-10)% increased Reservation Efficiency of Skills']);
+    expect(get('ConquerorsMeleeStrikesSplash1').s).toEqual(['Strikes deal Splash Damage']);
+    expect(get('ConquerorsGlovesBlindEffect1').s).toEqual(['(40-50)% increased Blind Effect']);
+    expect(get('ConquerorsSceptreAlliesGainRage1').s.join(' ')).toContain('0 Rage per second');
+    expect(get('ConquerorsAmuletOpeningStrikeLeech1').s.join(' ')).toContain('1%');
+    expect(get('ConquerorsGlovesApplyHauntedOnBlind1').s.join(' ')).toContain('6 seconds');
+    expect(get('ConquerorsBowPoisonOnHit1').s.join(' ')).toContain('Always Poison');
+  });
+
+  it('ships 18 Conqueror marks, 26 catalysts, 29 official Omens, Vaal and quality currencies', () => {
+    const meta = readData<CraftMetaPayload>('poe2-craft-meta.json');
+    expect(meta.currencies).toHaveLength(26);
+    expect(meta.currencies.find(c => c.id === 'CurrencyCorrupt')).toMatchObject({ operation: 'vaal', zh: '瓦尔宝珠' });
+    expect(meta.currencies.find(c => c.id === 'QualityCurrency')?.qualityTarget).toBe('any');
+    for (const target of ['weapon', 'armour', 'caster', 'flask']) expect(meta.currencies.some(c => c.qualityTarget === target)).toBe(true);
+    expect(meta.catalysts).toHaveLength(26);
+    expect(meta.catalysts.filter(c => c.targetCategory === 'jewellery')).toHaveLength(13);
+    const refined = meta.catalysts.filter(c => c.targetCategory === 'jewel');
+    expect(refined).toHaveLength(13);
+    expect(refined.every(c => c.id.startsWith('CurrencyJewelQuality') && c.zh.startsWith('精炼'))).toBe(true);
+    expect(meta.omens).toHaveLength(29);
+    expect(meta.omens.every(omen => omen.zh.endsWith('预兆'))).toBe(true);
+    expect(meta.omens.find(o => o.id === 'OmenofSanctification')).toMatchObject({ operation: 'divine', sanctify: true, zh: '神圣预兆' });
+    expect(meta.omens.find(o => o.id === 'OmenofPutrefaction')).toMatchObject({ operation: 'desecrate', putrefyCorrupt: true, zh: '腐烂预兆' });
+    for (const pair of [['OmenofSinistralAlchemy', 'OmenofDextralAlchemy'], ['OmenofSinistralCoronation', 'OmenofDextralCoronation']]) {
+      expect(meta.omens.find(o => o.id === pair[0])?.exclusiveGroup).toBe(meta.omens.find(o => o.id === pair[1])?.exclusiveGroup);
+    }
+    expect(meta.marks).toHaveLength(18);
+    const marks = meta.marks!;
+    expect(marks.filter(mark => mark.kind === 'upgrading_forgemark')).toHaveLength(3);
+    expect(marks.filter(mark => mark.kind === 'bloodmark')).toHaveLength(5);
+    for (const mark of marks) {
+      expect(mark.en && mark.zh && mark.zhTw && mark.descEn && mark.descZh && mark.descZhTw).toBeTruthy();
+      if (mark.kind === 'upgrading_forgemark') expect(mark).toMatchObject({ minLevel: 0, maxItemLevel: 35 });
+      if (mark.kind === 'forgemark') expect(mark.minLevel).toBe({ normal: 0, greater: 35, perfect: 50 }[mark.tier!]);
+      if (mark.kind === 'bloodmark') expect(mark).toMatchObject({ sideRestriction: 'S', minLevel: 0 });
+    }
+    for (const [suffix, targetGroup, bloodforgedFaction] of [['Karui', 'weapon', 'karui'], ['Ezomyte', 'armour', 'ezomyte'], ['Maraketh', 'jewellery', 'maraketh'], ['VampireJewellery', 'amulet_belt', 'vampire'], ['VampireJewel', 'jewel', 'vampire']]) {
+      expect(marks.find(mark => mark.id === `ConquerorsReforge${suffix}`)).toMatchObject({ targetGroup, bloodforgedFaction });
+    }
+    expect(Object.keys(meta.verisiumTransforms ?? {})).toHaveLength(554);
+    for (const targets of Object.values(meta.verisiumTransforms ?? {})) expect(targets).toEqual([...new Set(targets)].sort());
+    expect(meta.verisiumTransforms?.['Aberrant Sledge']).toEqual(['Runemastered Aberrant Sledge']);
+  });
 
   it('retains every essence class map and trilingual name from 1.0', () => {
     const payload = readData<CompactItemModsPayload>('poe2-item-mods.json');
@@ -117,7 +250,7 @@ describe('PoE 2 1.0 crafting data contracts', () => {
     ) as CompactItemModsPayload;
 
     expect(payload.game).toBe('poe2');
-    expect(payload.mods).toHaveLength(3752);
+    expect(payload.mods).toHaveLength(3822);
     expect(payload.counts.item).toBe(2621);
     expect(payload.counts.alloy).toBe(51);
     expect(payload.essences).toHaveLength(82);
@@ -132,9 +265,9 @@ describe('PoE 2 1.0 crafting data contracts', () => {
       expect(payload.counts[pool] ?? 0, `pool ${pool}`).toBeGreaterThan(20);
     }
 
-    // Trade2 omits some new 1.0 and disabled stats; retain available translations.
+    // Client descriptions and maintained templates fill gaps in the Trade2 cache.
     const zhHits = payload.mods.filter((m) => m.sz && m.sz.some((line, idx) => line !== m.s[idx])).length;
-    expect(zhHits / payload.mods.length).toBeGreaterThanOrEqual(0.79);
+    expect(zhHits / payload.mods.length).toBe(1);
 
     // Spot-check lookups & tag filtering
     const str8 = getItemModById('Strength8');
