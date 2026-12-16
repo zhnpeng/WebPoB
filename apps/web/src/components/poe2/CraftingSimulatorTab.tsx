@@ -88,7 +88,6 @@ import {
   formatItemClassLabel,
   formatRarityLabel,
   formatResistTypeLabel,
-  getCurrencyBriefTag,
   getOmenTriggerAndBrief,
   type InspectableMaterialRef,
 } from '../../utils/poe2/craftingGuide';
@@ -1654,7 +1653,7 @@ export function CraftingSimulatorTab() {
                         )}
                   </span>
                 </div>
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-6 gap-1.5" data-testid="craft-currency-grid">
                   {ctx.meta.currencies.map((cur) => {
                     const check = validateCraftAction(
                       craftState,
@@ -1662,16 +1661,20 @@ export function CraftingSimulatorTab() {
                       activeOmenIds,
                       ctx,
                     );
-                    const name = locale === 'en' ? cur.en : locale === 'zh-TW' ? cur.zhTw : cur.zh;
-                    const desc = locale === 'en' ? cur.descEn : locale === 'zh-TW' ? cur.descZhTw : cur.descZh;
+                    const name = formatCraftText(
+                      locale === 'en' ? cur.en : locale === 'zh-TW' ? cur.zhTw : cur.zh,
+                      locale,
+                    );
+                    const desc = formatCraftText(
+                      locale === 'en' ? cur.descEn : locale === 'zh-TW' ? cur.descZhTw : cur.descZh,
+                      locale,
+                    );
                     const reason =
                       locale === 'en'
                         ? check.reasonEn
                         : locale === 'zh-TW'
                           ? check.reasonZhTw
                           : check.reasonZh;
-                    const briefTag = getCurrencyBriefTag(cur, locale);
-                    const tierBadge = cur.minLevel > 0 ? `Lv≥${cur.minLevel}` : '';
                     const isInspected =
                       inspectedMaterial.kind === 'currency' && inspectedMaterial.id === cur.id;
                     return (
@@ -1679,6 +1682,7 @@ export function CraftingSimulatorTab() {
                         key={cur.id}
                         type="button"
                         data-testid={`craft-orb-${cur.id}`}
+                        aria-label={name}
                         aria-disabled={!check.valid}
                         onMouseEnter={() => {
                           setInspectedMaterial({ kind: 'currency', id: cur.id });
@@ -1693,27 +1697,23 @@ export function CraftingSimulatorTab() {
                           if (inspectOnlyMode || !check.valid) return;
                           handleActionClick({ kind: 'currency', id: cur.id }, cur.minLevel);
                         }}
-                        title={formatCraftText(check.valid ? desc : `${desc}\n⚠ ${reason ?? ''}`, locale)}
-                        className={`rounded p-2 text-left border transition min-w-0 flex flex-col justify-between ${
+                        title={check.valid ? `${name}\n${desc}` : `${name}\n${desc}\n⚠ ${formatCraftText(reason ?? '', locale)}`}
+                        className={`group relative h-11 rounded-md border transition flex items-center justify-center min-w-0 ${
                           check.valid
                             ? cur.tier === 'perfect'
-                              ? 'bg-amber-500/12 hover:bg-amber-500/22 border-amber-400/50 text-amber-100 cursor-pointer'
+                              ? 'bg-amber-500/12 hover:bg-amber-500/24 border-amber-400/55 cursor-pointer'
                               : cur.tier === 'greater'
-                                ? 'bg-sky-500/10 hover:bg-sky-500/20 border-sky-400/40 text-sky-100 cursor-pointer'
-                                : 'bg-[#161b29] hover:bg-[#1e2538] border-[#2c344d] text-zinc-100 cursor-pointer'
-                            : 'bg-[#11141e]/60 border-[#1e2333] text-zinc-500 cursor-not-allowed opacity-60'
-                        } ${isInspected ? 'ring-1 ring-amber-400/60' : ''}`}
+                                ? 'bg-sky-500/10 hover:bg-sky-500/22 border-sky-400/45 cursor-pointer'
+                                : 'bg-[#161b29] hover:bg-[#1e2538] border-[#2c344d] cursor-pointer'
+                            : 'bg-[#11141e]/60 border-[#1e2333] cursor-not-allowed opacity-45 hover:opacity-75'
+                        } ${isInspected ? 'ring-1 ring-amber-400/80 border-amber-400/70' : ''}`}
                       >
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <CraftMaterialIcon materialId={cur.id} size={20} />
-                          <span className="text-[11px] font-semibold leading-tight break-words min-w-0">{formatCraftText(name, locale)}</span>
-                        </div>
-                        <div className="mt-1 flex flex-wrap items-center justify-between gap-1">
-                          <span className="text-[9px] text-zinc-400 leading-tight">{briefTag}</span>
-                          {tierBadge && (
-                            <span className="text-[9px] font-mono text-amber-300/95">{tierBadge}</span>
-                          )}
-                        </div>
+                        <CraftMaterialIcon materialId={cur.id} size={26} />
+                        <span
+                          className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-30 whitespace-nowrap rounded bg-[#0a0d16]/95 border border-amber-400/45 px-2 py-0.5 text-[10px] font-semibold text-amber-100 shadow-lg opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity"
+                        >
+                          {name}
+                        </span>
                       </button>
                     );
                   })}
