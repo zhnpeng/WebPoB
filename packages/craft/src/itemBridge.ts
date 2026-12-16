@@ -8,6 +8,7 @@ import {
 } from '@webpob/core';
 import {
   evaluateModSpawnTag,
+  modBelongsToPool,
   getEssencesForGame,
   getItemModsForGame,
   getCraftMetaForGame,
@@ -24,6 +25,21 @@ import {
 } from './poolResolver.js';
 import { instantiateRolledMod, makeAffixUid, stripPoe2Markup } from './rolls.js';
 import type { CraftDataContext, CraftedAffixInstance, CraftingItemState } from './types.js';
+
+/** Optional bridge metadata keeps compound rolls and pending crafting state lossless.
+ * Core consumers continue using the ordinary Item lines and corruption flag. */
+export type CraftedCoreItem = Item & {
+  sanctified?: boolean;
+  corruptedImplicits?: string[];
+  craftState?: Pick<CraftingItemState, 'implicits' | 'prefixes' | 'suffixes' | 'pendingDesecration' | 'pendingDesecrations'
+    | 'unstableDesecrationCount' | 'destroyed'>;
+};
+
+function copyAffix(affix: CraftedAffixInstance): CraftedAffixInstance {
+  return { ...affix, rolls: [...affix.rolls], enLines: [...affix.enLines], zhLines: [...affix.zhLines], zhTwLines: [...affix.zhTwLines],
+    addsTags: affix.addsTags ? [...affix.addsTags] : undefined, modTags: affix.modTags ? [...affix.modTags] : undefined,
+    forgemark: affix.forgemark ? { ...affix.forgemark } : undefined };
+}
 
 /** Builds a `CraftDataContext` from `@webpob/data` registries. */
 export function buildCraftDataContext(): CraftDataContext | null {
@@ -135,13 +151,16 @@ export function createBlankCraftingItem(
   const reqLevel = base?.req?.level ?? 1;
   const defaultIlvl = Math.max(opts?.itemLevel ?? 82, reqLevel);
   const socketLimit = base?.socketLimit ?? 0;
+  const tags = new Set(base?.tags ?? base?.craftTags ?? []);
+  const subType = base?.subType ?? (tags.has('str_int_shield') ? 'Armour/Energy Shield'
+    : tags.has('str_dex_shield') ? 'Armour/Evasion' : tags.has('dex_shield') ? 'Evasion' : tags.has('str_shield') ? 'Armour' : undefined);
 
   return {
     id: `craft_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     name: `Crafted ${baseName}`,
     baseName,
     itemClass,
-    ...(base?.subType ? { subType: base.subType } : {}),
+    ...(subType ? { subType } : {}),
     slotType: opts?.slotType ?? inferSlotTypeFromItemClass(itemClass, baseName),
     itemLevel: Math.min(100, Math.max(1, defaultIlvl)),
     rarity: opts?.rarity ?? 'NORMAL',
@@ -236,6 +255,16 @@ export function importCoreItemToCrafting(
       blank.catalystQuality = item.catalystQuality;
     }
   }
+  const extended = item as CraftedCoreItem;
+  if (extended.sanctified) blank.sanctified = true;
+  if (extended.corruptedImplicits) {
+    blank.corruptedImplicits = [...extended.corruptedImplicits];
+    // Item.implicits includes all combat stats; keep the crafting categories separate.
+    for (const line of extended.corruptedImplicits) {
+      const index = blank.implicits.lastIndexOf(line);
+      if (index >= 0) blank.implicits.splice(index, 1);
+    }
+  }
   if (item.corrupted) {
     blank.corrupted = true;
   }
@@ -248,14 +277,18 @@ export function importCoreItemToCrafting(
   const tierRankMap = buildBaseTierRankMap(pool, baseTags, ctx);
   const eligibleBaseMods = ctx.mods.filter(
     (m) =>
-      (m.p === pool || m.p === 'desecrated' || m.p === 'essence' || m.p === 'alloy') &&
-      (m.p !== pool || evaluateModSpawnTag(m, baseTags).canSpawn),
+      (modBelongsToPool(m, pool) || ['desecrated', 'essence', 'alloy', 'bloodforged'].includes(m.p)) &&
+      (!modBelongsToPool(m, pool) || evaluateModSpawnTag(m, baseTags).canSpawn),
   );
 
   for (const rawExp of item.explicits) {
     const isFractured = isFracturedModLine(rawExp);
     const isCrafted = isCraftedModLine(rawExp);
     const isDesecrated = isDesecratedModLine(rawExp);
+    const isBloodforged = /\{bloodforged\}/i.test(rawExp);
+    const markId = rawExp.match(/\{forgemark:([^}]+)\}/i)?.[1];
+    const mark = ctx.meta.marks?.find((m) => m.id === markId);
+    const markedSide = rawExp.match(/\{forgemarkside:([PS])\}/)?.[1] as 'P' | 'S' | undefined;
     const cleanEn = normalizeStatLineToEn(stripItemModTags(rawExp), 'poe2');
     if (!cleanEn) continue;
 
@@ -269,11 +302,14 @@ export function importCoreItemToCrafting(
         isDesecrated: isDesecrated || matched.mod.p === 'desecrated',
         explicitRolls: matched.rolls,
       });
+      if (modBelongsToPool(matched.mod, pool)) inst.pool = pool;
+      if (isBloodforged) inst.isBloodforged = true;
+      if (mark) inst.forgemark = { markId: mark.id, kind: mark.kind, minLevel: mark.minLevel, bloodforgedFaction: mark.bloodforgedFaction };
       if (side === 'P') blank.prefixes.push(inst);
       else blank.suffixes.push(inst);
     } else {
       // Preserve custom/compound explicit lines faithfully even if unmatched to a single-line mod ID
-      const side: 'P' | 'S' = blank.prefixes.length <= blank.suffixes.length ? 'P' : 'S';
+      const side: 'P' | 'S' = markedSide ?? mark?.sideRestriction ?? (blank.prefixes.length <= blank.suffixes.length ? 'P' : 'S');
       const zh = stripPoe2Markup(localizeStatLine(cleanEn, 'zh-CN', 'poe2'));
       const tw = stripPoe2Markup(localizeStatLine(cleanEn, 'zh-TW', 'poe2'));
       const customInst: CraftedAffixInstance = {
@@ -290,10 +326,25 @@ export function importCoreItemToCrafting(
         ...(isFractured ? { isFractured: true } : {}),
         ...(isCrafted ? { isCrafted: true } : {}),
         ...(isDesecrated ? { isDesecrated: true } : {}),
+        ...(isBloodforged ? { isBloodforged: true } : {}),
+        ...(cleanEn === 'Has the Mark of the Abyssal Lord' ? { isMarkOfAbyssalLord: true } : {}),
+        ...(mark ? { forgemark: { markId: mark.id, kind: mark.kind, minLevel: mark.minLevel, bloodforgedFaction: mark.bloodforgedFaction } } : {}),
       };
       if (side === 'P') blank.prefixes.push(customInst);
       else blank.suffixes.push(customInst);
     }
+  }
+
+  if (extended.craftState) {
+    const saved = extended.craftState;
+    blank.implicits = [...saved.implicits];
+    blank.prefixes = saved.prefixes.map(copyAffix); blank.suffixes = saved.suffixes.map(copyAffix);
+    const copyPending = (p: NonNullable<CraftingItemState['pendingDesecration']>) => ({ ...p, revealedChoices: p.revealedChoices?.map(copyAffix) });
+    blank.pendingDesecration = saved.pendingDesecration ? copyPending(saved.pendingDesecration) : undefined;
+    blank.pendingDesecrations = saved.pendingDesecrations?.map(copyPending);
+    blank.unstableDesecrationCount = saved.unstableDesecrationCount; blank.destroyed = saved.destroyed;
+    const bonuses = parseImplicitAffixBonuses(blank.implicits);
+    blank.prefixLimitBonus = bonuses.prefixBonus; blank.suffixLimitBonus = bonuses.suffixBonus;
   }
 
   if (blank.prefixes.length + blank.suffixes.length > 0 && blank.rarity === 'NORMAL') {
@@ -308,7 +359,7 @@ export function importCoreItemToCrafting(
  * so `@webpob/calc` (`resolveItemEffectiveStats` & `calculateBuildInWorker`) and PoB2 XML export
  * compute exact local defences, weapon DPS, runes, quality, and character stat deltas.
  */
-export function exportCraftingItemToCore(state: CraftingItemState): Item {
+export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreItem {
   const extraBase = getCraftMetaForGame('poe2')?.extraBases?.[state.baseName];
   const baseZh = lookupBaseNameZh(state.baseName, 'poe2') ?? extraBase?.zh;
   const baseZhTw = lookupBaseNameZhTw(state.baseName, 'poe2') ?? extraBase?.zhTw;
@@ -319,7 +370,12 @@ export function exportCraftingItemToCore(state: CraftingItemState): Item {
     if (aff.isFractured) prefixTag += '{fractured}';
     if (aff.isCrafted) prefixTag += '{crafted}';
     if (aff.isDesecrated) prefixTag += '{desecrated}';
-    for (const line of aff.enLines) {
+    if (aff.isBloodforged) prefixTag += '{bloodforged}';
+    if (aff.forgemark) prefixTag += `{forgemark:${aff.forgemark.markId}}{forgemarkside:${aff.side}}`;
+    // Replacement marks suppress the former stat until the bench reveals a new one.
+    const lines = aff.forgemark && aff.forgemark.kind !== 'upgrading_forgemark'
+      ? [aff.forgemark.kind === 'bloodmark' ? 'Has an unrevealed Bloodmark' : 'Has an unrevealed Forgemark'] : aff.enLines;
+    for (const line of lines) {
       explicits.push(`${prefixTag}${line}`);
     }
   }
@@ -354,7 +410,13 @@ export function exportCraftingItemToCore(state: CraftingItemState): Item {
     ...(state.catalystTag && state.catalystQuality > 0
       ? { catalyst: state.catalystTag, catalystQuality: state.catalystQuality }
       : {}),
-    implicits: [...state.implicits],
+    implicits: [...state.implicits, ...(state.corruptedImplicits ?? [])],
+    ...(state.corruptedImplicits ? { corruptedImplicits: [...state.corruptedImplicits] } : {}),
+    ...(state.sanctified ? { sanctified: true } : {}),
+    craftState: { implicits: [...state.implicits], prefixes: state.prefixes.map(copyAffix), suffixes: state.suffixes.map(copyAffix),
+      pendingDesecration: state.pendingDesecration ? { ...state.pendingDesecration, revealedChoices: state.pendingDesecration.revealedChoices?.map(copyAffix) } : undefined,
+      pendingDesecrations: state.pendingDesecrations?.map((p) => ({ ...p, revealedChoices: p.revealedChoices?.map(copyAffix) })),
+      unstableDesecrationCount: state.unstableDesecrationCount, destroyed: state.destroyed },
     explicits,
     ...(state.corrupted ? { corrupted: true } : {}),
     localStatsPrecomputed: false,
