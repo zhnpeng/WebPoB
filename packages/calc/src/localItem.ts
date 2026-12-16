@@ -762,13 +762,23 @@ function getIdolSlotSubEntries(
   return [];
 }
 
+const LOCAL_IDOL_BONDED_UNLOCK_RE =
+  /(?:Other\s+)?Idols\s+socketed\s+in\s+this\s+item\s+gain\s+the\s+benefits\s+of\s+their\s+Bonded\s+modifiers/i;
+
+function isLocalIdolBondedUnlockLine(rawLine: string): boolean {
+  const clean = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
+  return LOCAL_IDOL_BONDED_UNLOCK_RE.test(clean);
+}
+
 /**
- * Upstream PoB 2 `Classes/Item.lua:2232-2240, 2824`:
- * When an item carries `"Idols socketed in this item gain the benefits of their Bonded modifiers"`
+ * Upstream PoB 2 `Classes/Item.lua` (`GetActiveModListForSlotNum` / `fromIdolUnlockSource`):
+ * When an item carries `"(Other )Idols socketed in this item gain the benefits of their Bonded modifiers"`
  * (e.g. `Fox Idol` or `The Brass Dome` / `Darkness Enthroned`), bonded modifiers originating from
- * socketed `Idol`-type augments are unlocked even on non-Shaman characters, while bonded modifiers
- * from non-Idol Runes (e.g. `Rune of the Blossom`, `Emergent Possibility`) remain locked unless
- * `allowBonded` is true.
+ * OTHER socketed `Idol`-type augments are unlocked even on non-Shaman characters, while:
+ * - Bonded modifiers from the Idol that grants the local unlock itself (e.g. `Fox Idol`'s own
+ *   `+5% to Quality of all Skills`) stay locked unless `allowBonded` is true;
+ * - Bonded modifiers from non-Idol Runes (e.g. `Rune of the Blossom`, `Emergent Possibility`)
+ *   remain locked unless `allowBonded` is true.
  *
  * Uses slot-scoped, value-budgeted provenance matching so non-Idol runes that share the same stat
  * template as a socketed Idol (e.g. `Panther Idol` +8% Chaos Res alongside `Emergent Possibility`
@@ -785,7 +795,7 @@ function unlockSocketedIdolBondedLines(
     normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim()),
   );
   const hasIdolBondedEnabler = allClean.some((clean) =>
-    /Idols socketed in this item gain the benefits of their Bonded modifiers/i.test(clean),
+    LOCAL_IDOL_BONDED_UNLOCK_RE.test(clean),
   );
   if (!hasIdolBondedEnabler) return [...lines];
 
@@ -869,7 +879,11 @@ function unlockSocketedIdolBondedLines(
       if (!entry) continue;
       for (const sub of getIdolSlotSubEntries(item, entry, actsAsOtherSlot)) {
         if (!Array.isArray(sub.bonded)) continue;
-        if (sub.type === 'Idol') {
+        // Upstream PoB2 #2827 (`fromIdolUnlockSource`): exclude the Idol granting the local unlock
+        // itself so its own Bonded modifiers are not unlocked without global `allowBonded`.
+        const isIdolUnlockSource =
+          Array.isArray(sub.lines) && sub.lines.some(isLocalIdolBondedUnlockLine);
+        if (sub.type === 'Idol' && !isIdolUnlockSource) {
           for (const bl of sub.bonded) registerIdolLine(bl);
         } else {
           for (const bl of sub.bonded) registerNonIdolLine(bl);
@@ -877,11 +891,24 @@ function unlockSocketedIdolBondedLines(
       }
     }
   } else {
-    // Minimal built-in fallback when poe2-runes.json dataset is not loaded (e.g. isolated unit tests)
+    // Minimal built-in fallback when poe2-runes.json dataset is not loaded (e.g. isolated unit tests).
+    // Fox Idol's Body Armour slot grants the local unlock itself and must not unlock its own Bonded
+    // quality; other Idols (e.g. Hawk Idol) and Fox Idol's Sceptre slot remain eligible.
+    const { specific } = getItemAugmentSlotTypes(item);
     for (const rn of runeNames) {
-      if (rn.trim().toLowerCase() === 'fox idol') {
-        registerIdolLine('+5% to Quality of all Skills');
-        registerIdolLine('Minions have 30% increased Area of Effect');
+      const lower = rn.trim().toLowerCase();
+      if (lower === 'fox idol') {
+        if (specific === 'sceptre' && !actsAsOtherSlot) {
+          registerIdolLine('Minions have 30% increased Area of Effect');
+        } else {
+          registerNonIdolLine('+5% to Quality of all Skills');
+        }
+      } else if (lower === 'hawk idol') {
+        if (specific === 'sceptre' && !actsAsOtherSlot) {
+          registerIdolLine('8% increased Attack Speed while your Companion is in your Presence');
+        } else {
+          registerIdolLine('+12% to Cold Resistance');
+        }
       }
     }
   }

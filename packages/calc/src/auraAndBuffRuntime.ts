@@ -2102,18 +2102,26 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     }
   }
 
-  // Soul Eater (Coiling Whisper / Headhunter / config multiplierSoulEater: +5% Attack & Cast Speed per stack, max 45)
+  // Soul Eater (Coiling Whisper / Headhunter / config multiplierSoulEater:
+  // PoE 1: +5% Attack & Cast Speed per stack, max 45;
+  // PoE 2: +1% Attack, Cast & Warcry Speed per stack, max 45 per PoB2 #2851)
   if (
-    build.game === 'poe1' &&
     typeof build.config.rawInputs?.multiplierSoulEater === 'number' &&
     build.config.rawInputs.multiplierSoulEater > 0 &&
     !hasStatSource(playerDb, 'Speed', 'INC', 'Soul Eater')
   ) {
-    const seStacks = Math.min(45, Math.max(0, Math.floor(build.config.rawInputs.multiplierSoulEater)));
+    const maxStacks =
+      playerDb.override('SoulEaterMax') ??
+      Math.max(0, 45 + playerDb.sum('BASE', 'SoulEaterMax'));
+    const seStacks = Math.min(maxStacks, Math.max(0, Math.floor(build.config.rawInputs.multiplierSoulEater)));
     if (seStacks > 0) {
       const seSrc = `Soul Eater (${seStacks} stacks)`;
-      playerDb.addMod(mkMod('Speed', 'INC', seStacks * 5, seSrc, ModFlag.Attack));
-      playerDb.addMod(mkMod('Speed', 'INC', seStacks * 5, seSrc, ModFlag.Spell));
+      const perStack = build.game === 'poe2' ? 1 : 5;
+      playerDb.addMod(mkMod('Speed', 'INC', seStacks * perStack, seSrc, ModFlag.Attack));
+      playerDb.addMod(mkMod('Speed', 'INC', seStacks * perStack, seSrc, ModFlag.Spell));
+      if (build.game === 'poe2') {
+        playerDb.addMod(mkMod('WarcrySpeed', 'INC', seStacks * perStack, seSrc, 0, KeywordFlag.Warcry));
+      }
     }
   }
 

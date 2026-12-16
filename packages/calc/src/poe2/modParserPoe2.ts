@@ -5024,7 +5024,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod(`MagesLegacy:${m[1]!.charAt(0).toUpperCase()}${m[1]!.slice(1).toLowerCase()}`, 'FLAG', true, src)],
   },
   {
-    pattern: /^Idols socketed in this item gain the benefits of their Bonded modifiers$/i,
+    pattern: /^(?:Other )?Idols socketed in this item gain the benefits of their Bonded modifiers$/i,
     build: (_, src) => [mkMod('IdolsGainBondedModifiers', 'FLAG', true, src)],
   },
   {

@@ -760,7 +760,14 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
   // capping Speed to `1 / effectiveCooldown` (matching PoB2 CalcOffence.lua:1892-1905).
   const skipPoe2AverageTrapCooldownCap =
     build.game === 'poe2' && isTrapSkill && Boolean(activeSkillData?.showAverage);
-  if (effCooldown && effCooldown > 0 && !specialSkillDmg.bypassCooldown && !skipPoe2AverageTrapCooldownCap) {
+  const cooldownDoesNotLimitSkillSpeed = skillDb.flag('CooldownDoesNotLimitSkillSpeed', flags, kwFlags);
+  if (
+    effCooldown &&
+    effCooldown > 0 &&
+    !specialSkillDmg.bypassCooldown &&
+    !skipPoe2AverageTrapCooldownCap &&
+    !cooldownDoesNotLimitSkillSpeed
+  ) {
     const cdr = Math.max(0, skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags));
     const cdRepeats = Math.max(1, 1 + skillDb.sum('BASE', 'RepeatCount', flags, kwFlags));
     let rawCooldownTime = rawEffCooldown / ((1 + cdr / 100) *
