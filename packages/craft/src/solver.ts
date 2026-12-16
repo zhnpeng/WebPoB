@@ -176,6 +176,8 @@ export interface CraftSolverActionSpec {
   omenIds: string[];
   /** Optional prerequisite catalyst ID (+20% quality) before firing Catalysing Exaltation. */
   catalystId?: string;
+  /** Catalyst preparation cost included in `attemptCostEx` for the +20% stack (4 units). */
+  catalystPrepCostEx?: number;
   /** Bounded bench macro: mark these sides in order, then reforge; restart on a miss. */
   markPlan?: Array<{ markId: string; side: 'P' | 'S'; targetIndex: number }>;
   /** Cost per single execution in Exalted Orbs. */
@@ -1471,12 +1473,12 @@ function solveMdpForStrategy(
   if (mayMark) {
     const probe = { ...bundle.refState, prefixes: [], suffixes: [] } as CraftingItemState;
     const targetGroup = resolveDesecrationTargetGroup(probe.itemClass);
-    const matchesClass = (group: string) =>
-      group === 'weapon' ? targetGroup === 'weapon'
-        : group === 'armour' ? (targetGroup === 'armour' || probe.itemClass === 'Belt')
-        : group === 'jewellery' ? (probe.itemClass === 'Ring' || probe.itemClass === 'Amulet')
-        : group === 'amulet_belt' ? (probe.itemClass === 'Amulet' || probe.itemClass === 'Belt')
-        : group === 'jewel' ? probe.itemClass === 'Jewel'
+    const matchesClass = (mark: NonNullable<CraftDataContext['meta']['marks']>[number]) =>
+      mark.targetGroup === 'weapon' ? targetGroup === 'weapon'
+        : mark.targetGroup === 'armour' ? (targetGroup === 'armour' || (mark.kind !== 'bloodmark' && probe.itemClass === 'Belt'))
+        : mark.targetGroup === 'jewellery' ? (probe.itemClass === 'Ring' || probe.itemClass === 'Amulet')
+        : mark.targetGroup === 'amulet_belt' ? (probe.itemClass === 'Amulet' || probe.itemClass === 'Belt')
+        : mark.targetGroup === 'jewel' ? probe.itemClass === 'Jewel'
         : false;
     const plan: NonNullable<CraftSolverActionSpec['markPlan']> = [];
     const materials: Record<string, number> = {};
@@ -1484,7 +1486,7 @@ function solveMdpForStrategy(
     let cost = Math.max(0, prices.materials.ReforgingBench ?? 0);
     for (const tm of markTargets) {
       const blood = tm.canRollBloodforged && !tm.canRollNaturally;
-      const candidates = (ctx.meta.marks ?? []).filter((m) => matchesClass(m.targetGroup) &&
+      const candidates = (ctx.meta.marks ?? []).filter((m) => matchesClass(m) &&
         m.kind === (blood ? 'bloodmark' : 'forgemark') && m.minLevel <= goal.itemLevel &&
         (!m.sideRestriction || m.sideRestriction === tm.target.side));
       let best: { id: string; probability: number; cost: number; tier: CompactItemModEntry; rank: number } | undefined;
@@ -1805,14 +1807,16 @@ function solveMdpForStrategy(
               mats[sm.omenId] = 1;
               cost += getMaterialPriceEx(sm.omenId, prices, ctx);
             }
+            let catalystPrepCostEx: number | undefined;
             if (catDef) {
               const catUnits = 4; // +20% quality at +5% per Catalyst
+              catalystPrepCostEx = getMaterialPriceEx(catDef.id, prices, ctx) * catUnits;
               omenIds.push('OmenofCatalysingExaltation');
               mats['OmenofCatalysingExaltation'] = 1;
               mats[catDef.id] = catUnits;
               cost +=
                 getMaterialPriceEx('OmenofCatalysingExaltation', prices, ctx) +
-                getMaterialPriceEx(catDef.id, prices, ctx) * catUnits;
+                catalystPrepCostEx;
             }
 
             const omenLabelsEn = omenIds.map((id) => omenName(id).en);
@@ -1824,7 +1828,7 @@ function solveMdpForStrategy(
                 kind: 'craft_action',
                 action: { kind: 'currency', id: orbId },
                 omenIds,
-                ...(catDef ? { catalystId: catDef.id } : {}),
+                ...(catDef ? { catalystId: catDef.id, catalystPrepCostEx } : {}),
                 attemptCostEx: cost,
                 materialsPerAttempt: mats,
                 labelEn:
@@ -3162,12 +3166,13 @@ export function adviseLiveNextStep(
     const convertible = allAffixes.filter(
       (a) =>
         !a.isFractured &&
+        !a.forgemark &&
         elemGroups.has(a.group) &&
         a.group !== tm.target.group &&
         (a.tierRank ?? 1) <= tm.target.maxTierRank &&
         !goal.targets.some((gt) => gt.group === a.group),
     );
-    const allConvertible = allAffixes.filter((a) => !a.isFractured && elemGroups.has(a.group));
+    const allConvertible = allAffixes.filter((a) => !a.isFractured && !a.forgemark && elemGroups.has(a.group));
     if (convertible.length >= 1 && convertible.length === allConvertible.length &&
         !allAffixes.some((a) => a.group === tm.target.group)) {
       const fl = tm.fluxShortcut;
@@ -3220,7 +3225,7 @@ export function adviseLiveNextStep(
   const key = encodeStateKey(rarityChar, mask, jp, js, desFlag) +
     (route.policy.fracturedTargetIdx < 0 && liveLockedMask ? `:f${liveLockedMask}` : '');
   let spec = route.policy.stateActionByKey.get(key) ?? null;
-  const remCost = route.policy.stateValueByKey.get(key) ?? route.expectedCostEx;
+  let remCost = route.policy.stateValueByKey.get(key) ?? route.expectedCostEx;
   let progProb = route.policy.stateProgressProbByKey.get(key) ?? 0.25;
 
   // Safety guard on live `aff.level`: if `spec` recommends `OmenofWhittling`, verify that the actual lowest-level
@@ -3319,16 +3324,22 @@ export function adviseLiveNextStep(
     if (spec && nextMark) spec = { ...spec, action: nextMark };
   }
 
-  // If prerequisite Catalyst isn't applied yet on Ring/Amulet, prompt applying the Catalyst first!
-  if (
-    spec?.catalystId &&
-    (state.catalystId !== spec.catalystId || state.catalystQuality < 20)
-  ) {
+  // If prerequisite Catalyst isn't applied yet on Ring/Amulet/Jewel, prompt applying the Catalyst first;
+  // if already partially/fully applied, credit the already-paid catalyst preparation so remaining cost
+  // and next-action materials match execution cleanly.
+  if (spec?.catalystId) {
     const catDef = _ctx.meta.catalysts.find((c) => c.id === spec!.catalystId);
-    if (catDef) {
-      const existingQ = state.catalystId === catDef.id ? state.catalystQuality : 0;
-      const missingQ = Math.max(5, 20 - existingQ);
-      const neededUnits = Math.max(1, Math.ceil(missingQ / 5));
+    const existingQ = state.catalystId === spec.catalystId ? state.catalystQuality : 0;
+    const missingQ = Math.max(0, 20 - existingQ);
+    const neededUnits = missingQ > 0 ? Math.max(1, Math.ceil(missingQ / 5)) : 0;
+    const prepStackCost = spec.catalystPrepCostEx ?? 0;
+    const unitCatCost = prepStackCost / 4;
+    const paidUnits = Math.max(0, 4 - neededUnits);
+    const paidCost = paidUnits * unitCatCost;
+    if (paidCost > 0) {
+      remCost = Math.max(0, remCost - paidCost);
+    }
+    if (catDef && missingQ > 0) {
       return {
         goalCompleted: false,
         matchedTargetIndices,
@@ -3339,7 +3350,7 @@ export function adviseLiveNextStep(
           kind: 'craft_action',
           action: { kind: 'catalyst', id: catDef.id, amount: missingQ },
           omenIds: [],
-          attemptCostEx: 0,
+          attemptCostEx: neededUnits * unitCatCost,
           materialsPerAttempt: { [catDef.id]: neededUnits },
           labelEn: `Apply ${catDef.en} (×${neededUnits} → +20% Quality) first`,
           labelZh: `先打满 +20%【${catDef.zh}】（×${neededUnits}，为催化崇高 3 倍权重蓄力）`,
@@ -3351,6 +3362,15 @@ export function adviseLiveNextStep(
         detailEn: 'Catalysing Exaltation consumes +20% Catalyst Quality for 3.0x matching tag weight.',
         detailZh: '满 20% 催化剂品质可令下一步完美崇高石的目标词缀权重提升至 3.0 倍。',
         detailZhTw: '滿 20% 催化劑品質可令下一步完美崇高石的目標詞綴權重提升至 3.0 倍。',
+      };
+    }
+    if (missingQ === 0 && spec.materialsPerAttempt[spec.catalystId]) {
+      const nextMaterials = { ...spec.materialsPerAttempt };
+      delete nextMaterials[spec.catalystId];
+      spec = {
+        ...spec,
+        attemptCostEx: Math.max(0, spec.attemptCostEx - prepStackCost),
+        materialsPerAttempt: nextMaterials,
       };
     }
   }

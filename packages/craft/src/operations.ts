@@ -277,7 +277,7 @@ function markMatchesItem(def: CraftMarkDef, state: CraftingItemState): boolean {
   const group = resolveDesecrationTargetGroup(state.itemClass);
   switch (def.targetGroup) {
     case 'weapon': return group === 'weapon';
-    case 'armour': return group === 'armour' || state.itemClass === 'Belt';
+    case 'armour': return group === 'armour' || (def.kind !== 'bloodmark' && state.itemClass === 'Belt');
     case 'jewel': return state.itemClass === 'Jewel';
     case 'amulet_belt': return state.itemClass === 'Amulet' || state.itemClass === 'Belt';
     case 'jewellery': return state.itemClass === 'Ring' || state.itemClass === 'Amulet';
