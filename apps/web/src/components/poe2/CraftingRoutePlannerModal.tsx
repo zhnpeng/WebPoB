@@ -29,6 +29,7 @@ import {
   type SolvedCraftRoute,
 } from '@webpob/craft';
 import { t as translate, toTraditionalZh, uiText } from '@webpob/i18n';
+import { CraftMaterialIcon } from './CraftMaterialIcon';
 
 import {
   formatCraftText,
@@ -549,8 +550,9 @@ export function CraftingRoutePlannerModal({
                 </label>
                 {editableMaterials.map((item) => (
                   <label key={item.id} className="space-y-0.5">
-                    <span className="text-[10px] text-zinc-400 block truncate">
-                      {locale === 'en' ? item.en : locale === 'zh-TW' ? item.zhTw : item.zh}
+                    <span className="text-[10px] text-zinc-400 flex items-center gap-1 min-w-0">
+                      <CraftMaterialIcon materialId={item.id} size={16} />
+                      <span className="truncate">{locale === 'en' ? item.en : locale === 'zh-TW' ? item.zhTw : item.zh}</span>
                     </span>
                     <input
                       type="number"
@@ -988,8 +990,9 @@ export function CraftingRoutePlannerModal({
                               </div>
                             </div>
                             <div className="flex flex-wrap gap-1 pl-6" data-testid="craft-route-step-materials">
-                              {Object.entries(step.actionSpec.materialsPerAttempt).map(([id, count]) => <span key={id} className="max-w-full rounded bg-white/5 border border-white/10 px-1.5 text-[10px] text-rose-200 break-words">
-                                {materialNameById(id)} ×{count}
+                              {Object.entries(step.actionSpec.materialsPerAttempt).map(([id, count]) => <span key={id} className="inline-flex items-center gap-1 max-w-full rounded bg-white/5 border border-white/10 px-1.5 py-0.5 text-[10px] text-rose-200 break-words">
+                                {!id.startsWith('__') && <CraftMaterialIcon materialId={id} size={15} />}
+                                <span>{materialNameById(id)} ×{count}</span>
                               </span>)}
                               {step.actionSpec.action?.kind === 'reforge_marks' && <span className="text-[10px] text-amber-200">{translate(locale, 'craft.reforgeMarks')}</span>}
                             </div>
@@ -1020,6 +1023,7 @@ export function CraftingRoutePlannerModal({
                             key={entry.materialId}
                             className="inline-flex max-w-full flex-wrap items-center gap-1 break-words px-2 py-0.5 rounded text-[11px] bg-[#161c2d] border border-[#2a334e] text-zinc-200"
                           >
+                            {!entry.materialId.startsWith('__') && <CraftMaterialIcon materialId={entry.materialId} size={16} />}
                             <span>{materialNameById(entry.materialId)}</span>
                             <span className="font-mono font-bold text-amber-300">
                               ×{entry.expectedCount >= 10 ? Math.round(entry.expectedCount).toLocaleString() : entry.expectedCount.toFixed(1)}

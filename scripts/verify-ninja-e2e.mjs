@@ -7907,8 +7907,8 @@ async function verifyPoe2CraftingSimulator(port, viewport) {
     );
     await waitForBrowser(
       cdp,
-      `Boolean(document.querySelector('[data-testid="poe2-crafting-simulator"]') && document.querySelector('[data-testid="craft-marks-panel"]') && document.querySelector('[data-testid="craft-experimental-disclaimer"]'))`,
-      'PoE 2 Crafting Simulator, Marks panel, and Experimental disclaimer loaded',
+      `Boolean(document.querySelector('[data-testid="poe2-crafting-simulator"]') && document.querySelector('[data-testid="craft-marks-panel"]') && document.querySelector('[data-testid="craft-experimental-disclaimer"]') && document.querySelector('[data-testid="craft-material-icon"][data-icon-state="artwork"]'))`,
+      'PoE 2 Crafting Simulator, Marks panel, Experimental disclaimer, and real game currency icons loaded',
       25_000,
     );
     const navBadgeText = await cdp.evaluate(`document.querySelector('[data-testid="nav-craft-experimental-badge"]')?.innerText || ''`);

@@ -3,6 +3,7 @@ import { BookOpen, Check, Flame, Search, Sparkles, X } from 'lucide-react';
 import type { Locale } from '@webpob/core';
 import type { CraftDataContext } from '@webpob/craft';
 import { uiText } from '@webpob/i18n';
+import { CraftMaterialIcon } from './CraftMaterialIcon';
 import {
   CRAFTING_SYSTEM_GUIDE_IDS,
   getCraftingSystemGuide,
@@ -325,8 +326,10 @@ export function CraftingReferenceModal({
                     >
                       <div className="space-y-1">
                         <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="font-bold text-purple-100 break-words">{formatCraftText(name, locale)}</div>
+                          <div className="flex items-start gap-2 min-w-0">
+                            <CraftMaterialIcon materialId={omen.id} size={26} />
+                            <div className="min-w-0">
+                              <div className="font-bold text-purple-100 break-words">{formatCraftText(name, locale)}</div>
                             <div className="flex flex-wrap items-center gap-1 mt-0.5">
                               <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-500/15 border border-amber-400/35 text-amber-200">
                                 {uiText(locale, '触发：', 'Trigger: ', '觸發：')}
@@ -335,6 +338,7 @@ export function CraftingReferenceModal({
                               <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-sky-500/15 border border-sky-400/35 text-sky-200">
                                 {info.briefEffect}
                               </span>
+                            </div>
                             </div>
                           </div>
                           <button
@@ -390,17 +394,20 @@ export function CraftingReferenceModal({
                       className="rounded-lg border border-[#252d42] bg-[#131826] p-2.5 space-y-1"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-                        <span
-                          className={`font-bold ${
-                            cur.tier === 'perfect'
-                              ? 'text-amber-300'
-                              : cur.tier === 'greater'
-                                ? 'text-sky-300'
-                                : 'text-zinc-100'
-                          }`}
-                        >
-                          {formatCraftText(name, locale)}
-                        </span>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <CraftMaterialIcon materialId={cur.id} size={26} />
+                          <span
+                            className={`font-bold ${
+                              cur.tier === 'perfect'
+                                ? 'text-amber-300'
+                                : cur.tier === 'greater'
+                                  ? 'text-sky-300'
+                                  : 'text-zinc-100'
+                            }`}
+                          >
+                            {formatCraftText(name, locale)}
+                          </span>
+                        </div>
                         <div className="flex flex-wrap items-center gap-1 min-w-0">
                           <span className="px-1.5 py-0.2 rounded text-[10px] bg-white/5 border border-white/10 text-zinc-300">
                             {brief}
@@ -493,7 +500,10 @@ export function CraftingReferenceModal({
                       className="rounded-lg border border-emerald-500/30 bg-[#101e19] p-2.5 space-y-1"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-                        <span className="font-bold text-emerald-200">{formatCraftText(name, locale)}</span>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <CraftMaterialIcon materialId={bone.id} size={24} />
+                          <span className="font-bold text-emerald-200">{formatCraftText(name, locale)}</span>
+                        </div>
                         <span className="px-1.5 py-0.2 rounded text-[10px] bg-emerald-500/15 border border-emerald-400/35 text-emerald-200">
                           {formatBoneTargetLabel(bone.targetGroup, locale)}
                           {bone.minLevel > 0 ? ` · Lv≥${bone.minLevel}` : bone.maxItemLevel ? ` · iLvl≤${bone.maxItemLevel}` : ''}
@@ -528,7 +538,10 @@ export function CraftingReferenceModal({
                       className="rounded-lg border border-indigo-400/35 bg-indigo-950/25 p-2.5 space-y-1"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-                        <span className="font-bold text-indigo-200">{formatCraftText(name, locale)}</span>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <CraftMaterialIcon materialId={fl.id} size={24} />
+                          <span className="font-bold text-indigo-200">{formatCraftText(name, locale)}</span>
+                        </div>
                         <span className="px-1.5 py-0.2 rounded text-[10px] bg-indigo-500/20 border border-indigo-400/35 text-indigo-200">
                           {formatResistTypeLabel(fl.targetResist, locale)}
                         </span>
@@ -545,7 +558,10 @@ export function CraftingReferenceModal({
                       className="rounded-lg border border-cyan-500/25 bg-[#121a26] p-2.5 space-y-1"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-                        <span className="font-bold text-cyan-200">{formatCraftText(name, locale)}</span>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <CraftMaterialIcon materialId={cat.id} size={24} />
+                          <span className="font-bold text-cyan-200">{formatCraftText(name, locale)}</span>
+                        </div>
                         <span className="px-1.5 py-0.2 rounded text-[10px] bg-cyan-500/15 border border-cyan-400/35 text-cyan-200">
                           {formatCatalystQualityLabel(cat.qualityTag, locale)}
                         </span>
