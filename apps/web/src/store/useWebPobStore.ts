@@ -84,8 +84,14 @@ if (import.meta.env.VITE_DATA_CDN_BASE && import.meta.env.MODE !== 'test') {
   configureDataCdnBase(import.meta.env.VITE_DATA_CDN_BASE);
 }
 
-export type ActiveTab = 'overview' | 'compare' | 'tree' | 'skills' | 'items' | 'calcs' | 'config' | 'import' | 'notes';
+export type ActiveTab = 'overview' | 'compare' | 'tree' | 'skills' | 'items' | 'craft' | 'calcs' | 'config' | 'import' | 'notes';
 export type { TreePaintMode };
+
+export interface CraftBenchHandoff {
+  slot: EquipmentSlotId;
+  item: Item | null;
+  nonce: number;
+}
 
 interface WebPobState {
   experiments: Experiments;
@@ -93,6 +99,7 @@ interface WebPobState {
   resetExperiments: () => void;
   locale: Locale;
   activeTab: ActiveTab;
+  craftHandoff: CraftBenchHandoff | null;
   treePaintMode: TreePaintMode;
   treeFocusMode: boolean;
   showAllocationOrder: boolean;
@@ -122,6 +129,8 @@ interface WebPobState {
   ensureLocaleOverlayLoaded: (game?: GameId, locale?: Locale) => Promise<void>;
   setLocale: (locale: Locale) => void;
   setActiveTab: (tab: ActiveTab) => void;
+  openCraftingBench: (slot: EquipmentSlotId, item?: Item | null) => void;
+  clearCraftHandoff: () => void;
   setTreePaintMode: (mode: TreePaintMode) => void;
   setTreeFocusMode: (enabled: boolean) => void;
   toggleTreeFocusMode: () => void;
@@ -548,6 +557,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
   return {
     locale: initial.locale,
     activeTab: 'tree',
+    craftHandoff: null,
     treePaintMode: 'shared',
     treeFocusMode: false,
     showAllocationOrder: hasSpecAllocationOrder(initial.build.tree),
@@ -877,6 +887,15 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         activeTab,
         ...(activeTab !== 'tree' && state.treeFocusMode ? { treeFocusMode: false } : {}),
       })),
+    openCraftingBench: (slot, item = null) => {
+      if (get().build.game !== 'poe2') return;
+      set((state) => ({
+        craftHandoff: { slot, item, nonce: Date.now() + Math.random() },
+        activeTab: 'craft',
+        ...(state.treeFocusMode ? { treeFocusMode: false } : {}),
+      }));
+    },
+    clearCraftHandoff: () => set({ craftHandoff: null }),
     setTreePaintMode: (treePaintMode) =>
       set((state) => ({ treePaintMode: reconcileTreePaintMode(treePaintMode, state.build) })),
     setTreeFocusMode: (treeFocusMode) =>
@@ -888,7 +907,12 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     switchGame: (game) => {
       if (get().build.game === game) return;
       const sample = withPoe2DefaultTree(getSampleBuild(game));
-      set({ treePaintMode: 'shared', showAllocationOrder: false });
+      set((state) => ({
+        treePaintMode: 'shared',
+        showAllocationOrder: false,
+        craftHandoff: null,
+        ...(game === 'poe1' && state.activeTab === 'craft' ? { activeTab: 'items' as ActiveTab } : {}),
+      }));
       void commitBuild(sample, { clearHistory: true });
       void get().ensureOfficialDataLoaded(game);
     },
@@ -922,7 +946,13 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             effectiveBuild.skills.some((group) => group.id === existingBuild.mainSkillGroupId),
         );
       }
-      set({ treePaintMode: 'shared', showAllocationOrder: hasSpecAllocationOrder(effectiveBuild.tree) });
+      set((state) => ({
+        treePaintMode: 'shared',
+        showAllocationOrder: hasSpecAllocationOrder(effectiveBuild.tree),
+        ...(effectiveBuild.game === 'poe1' && state.activeTab === 'craft'
+          ? { activeTab: 'items' as ActiveTab, craftHandoff: null }
+          : {}),
+      }));
       const replaceMutationSeq = ++buildMutationSeq;
       const calcPromise = commitBuild(effectiveBuild, { clearHistory: true, preserveMutationSeq: true });
       // Imported builds may target a historical tree version (old share links). Load

@@ -565,6 +565,8 @@ export interface Item {
   /** Jewellery Catalyst quality (`CatalystQuality:` header, e.g. `20`). */
   catalystQuality?: number;
   levelReq?: number;
+  /** Crafting item level, independent of the level requirement. */
+  itemLevel?: number;
   weaponStats?: WeaponBaseStats;
   armourStats?: ArmourBaseStats;
   /** Canonical English implicit mod lines. */

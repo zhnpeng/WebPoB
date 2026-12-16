@@ -2,7 +2,7 @@ import { getWeaponSlotsForSet, isMainHandWeaponSlot, isSlotActiveForWeaponSet, P
 import { POE2_PROSPERO_COIN_SLOTS, hasProsperosCoinsUiState, hasProsperosBladeUnlock, isProsperoCoinSlot } from '@webpob/core';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { plannerText } from './PlannerDialog';
-import { ChevronDown, ChevronRight, ClipboardPaste, Copy, Diamond, ExternalLink, FlaskConical, Gem, GitCompareArrows, Layers, Power, PowerOff, Search, Shield, Sparkles, Sprout, Star, Swords, Trash2, TrendingUp, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, ClipboardPaste, Copy, Diamond, ExternalLink, FlaskConical, Gem, GitCompareArrows, Hammer, Layers, Power, PowerOff, Search, Shield, Sparkles, Sprout, Star, Swords, Trash2, TrendingUp, X } from 'lucide-react';
 import { getDisplayItemModEntries, type EquipmentSlotId, type Item } from '@webpob/core';
 import {
   getBaseItemStats,
@@ -163,6 +163,7 @@ export function ItemsTab() {
     switchItemSet,
     addItemSet,
     deleteItemSet,
+    openCraftingBench,
   } = useWebPobStore();
   const [pasteText, setPasteText] = useState('');
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -1265,6 +1266,17 @@ export function ItemsTab() {
               {locale === 'zh-TW' ? '智慧淘裝 (加權)' : uiText(locale, '智能淘装 (加权)', 'Trade (Weighted)')}
             </button>
             {build.game === 'poe2' && <button type="button" data-testid="open-poe2-jewel-workshop-btn" onClick={() => setPoe2WorkshopOpen(true)} className="rounded border border-purple-500/50 px-3 py-2 text-xs text-purple-200">{uiText(locale, '特殊珠宝工坊', 'Jewel Workshop', '特殊珠寶工坊')}</button>}
+            {build.game === 'poe2' && (
+              <button
+                type="button"
+                data-testid="send-to-crafting-bench-btn"
+                className="inline-flex items-center gap-1.5 rounded border border-emerald-500/50 bg-emerald-500/10 hover:bg-emerald-500/20 px-3 py-2 text-xs font-semibold text-emerald-200 cursor-pointer transition"
+                onClick={() => openCraftingBench(selectedSlot, equippedItem ?? null)}
+              >
+                <Hammer className="w-3.5 h-3.5 shrink-0" />
+                <span>{uiText(locale, '送入模拟做装台', 'Craft in Simulator', '送入模擬做裝台')}</span>
+              </button>
+            )}
             {build.game === 'poe1' && (
               <button
                 type="button"
@@ -1435,12 +1447,23 @@ export function ItemsTab() {
                           <div
                             key={i}
                             className={`flex items-center gap-1.5 flex-wrap ${
-                              entry.isCrafted ? 'text-cyan-300' : entry.isFractured ? 'text-amber-300' : ''
+                              entry.isCrafted
+                                ? 'text-cyan-300'
+                                : entry.isFractured
+                                  ? 'text-amber-300'
+                                  : entry.isDesecrated
+                                    ? 'text-emerald-300'
+                                    : ''
                             }`}
                           >
                             {entry.isCrafted && (
                               <span className="px-1 py-0.2 rounded text-[9px] font-semibold bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 shrink-0">
                                 {uiText(locale, '工艺', 'Crafted', '工藝')}
+                              </span>
+                            )}
+                            {entry.isDesecrated && (
+                              <span className="px-1 py-0.2 rounded text-[9px] font-semibold bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 shrink-0">
+                                {uiText(locale, '渎灵', 'Desecrated', '褻瀆')}
                               </span>
                             )}
                             <span>{localizeStatLine(entry.text, locale)}</span>
@@ -1718,12 +1741,23 @@ export function ItemsTab() {
                   <div
                     key={i}
                     className={`flex items-center gap-1.5 flex-wrap ${
-                      entry.isCrafted ? 'text-cyan-300' : entry.isFractured ? 'text-amber-300' : ''
+                      entry.isCrafted
+                        ? 'text-cyan-300'
+                        : entry.isFractured
+                          ? 'text-amber-300'
+                          : entry.isDesecrated
+                            ? 'text-emerald-300'
+                            : ''
                     }`}
                   >
                     {entry.isCrafted && (
                       <span className="px-1 py-0.2 rounded text-[9px] font-semibold bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 shrink-0">
                         {uiText(locale, '工艺', 'Crafted', '工藝')}
+                      </span>
+                    )}
+                    {entry.isDesecrated && (
+                      <span className="px-1 py-0.2 rounded text-[9px] font-semibold bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 shrink-0">
+                        {uiText(locale, '亵渎', 'Desecrated', '褻瀆')}
                       </span>
                     )}
                     <span>{localizeStatLine(entry.text, locale)}</span>

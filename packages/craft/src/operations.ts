@@ -1,0 +1,1442 @@
+import { evaluateModSpawnTag, modBelongsToPool, type CompactEssenceEntry, type CompactItemModEntry, type CraftMarkDef, type CraftOmenDef } from '@webpob/data';
+import {
+  buildBaseTierRankMap,
+  computePoolProbabilities,
+  getAffixCapacities,
+  getActiveItemTags,
+  parseImplicitAffixBonuses,
+  getExistingModCategoryTags,
+  getExistingModGroups,
+  resolveDesecrationTargetGroup,
+  resolveEssenceModIdForItem,
+  resolvePrimaryModPool,
+  sampleDistinctRevealChoices,
+  sampleFromPoolReport,
+} from './poolResolver.js';
+import { instantiateRolledMod, rerollAffixValues, sanctifyAffix, rerollImplicitValues } from './rolls.js';
+import type {
+  CraftActionPayload,
+  CraftDataContext,
+  CraftedAffixInstance,
+  CraftExecutionResult,
+  CraftingItemState,
+  CraftRng,
+  CraftValidationResult,
+} from './types.js';
+
+function cloneAffix(affix: CraftedAffixInstance): CraftedAffixInstance {
+  return { ...affix, rolls: [...affix.rolls], enLines: [...affix.enLines], zhLines: [...affix.zhLines], zhTwLines: [...affix.zhTwLines],
+    forgemark: affix.forgemark ? { ...affix.forgemark } : undefined,
+    addsTags: affix.addsTags ? [...affix.addsTags] : undefined, modTags: affix.modTags ? [...affix.modTags] : undefined };
+}
+
+function cloneItemState(state: CraftingItemState): CraftingItemState {
+  const copyPending = (pending: NonNullable<CraftingItemState['pendingDesecration']>) => ({
+    ...pending, revealedChoices: pending.revealedChoices?.map(cloneAffix),
+  });
+  return {
+    ...state, runes: [...state.runes], implicits: [...state.implicits],
+    corruptedImplicits: state.corruptedImplicits ? [...state.corruptedImplicits] : undefined,
+    prefixes: state.prefixes.map(cloneAffix), suffixes: state.suffixes.map(cloneAffix),
+    pendingDesecration: state.pendingDesecration ? copyPending(state.pendingDesecration) : undefined,
+    pendingDesecrations: state.pendingDesecrations?.map(copyPending),
+  };
+}
+
+function failValidation(
+  code: string,
+  en: string,
+  zh: string,
+  zhTw: string,
+): CraftValidationResult {
+  return { valid: false, reasonCode: code, reasonEn: en, reasonZh: zh, reasonZhTw: zhTw, consumedOmenIds: [] };
+}
+
+/**
+ * Toggles an Omen in `activeOmenIds`, automatically replacing any active Omen in the same `exclusiveGroup`
+ * while keeping orthogonal Omens (e.g. Sinistral + Greater + Catalysing Exaltation) active together.
+ */
+export function toggleActiveOmen(
+  activeOmenIds: readonly string[],
+  omenId: string,
+  ctx: CraftDataContext,
+): string[] {
+  if (activeOmenIds.includes(omenId)) {
+    return activeOmenIds.filter((id) => id !== omenId);
+  }
+  const target = ctx.meta.omens.find((o) => o.id === omenId);
+  if (!target) return [...activeOmenIds];
+  const filtered = activeOmenIds.filter((id) => {
+    const other = ctx.meta.omens.find((o) => o.id === id);
+    return other && other.exclusiveGroup !== target.exclusiveGroup;
+  });
+  return [...filtered, omenId];
+}
+
+function getMatchingOmens(
+  operation: CraftOmenDef['operation'],
+  activeOmenIds: readonly string[],
+  ctx: CraftDataContext,
+): CraftOmenDef[] {
+  return activeOmenIds
+    .map((id) => ctx.meta.omens.find((o) => o.id === id))
+    .filter((o): o is CraftOmenDef => Boolean(o && o.operation === operation));
+}
+
+function inferExclusiveModSide(mod: CompactItemModEntry): 'P' | 'S' {
+  if (mod.t === 'P' || mod.t === 'S') return mod.t;
+  if (mod.a?.toLowerCase().startsWith('of ')) return 'S';
+  const line = (mod.s[0] ?? '').toLowerCase();
+  if (
+    line.includes('level of all') ||
+    line.includes('onslaught') ||
+    line.includes('recouped as') ||
+    line.includes('strength') ||
+    line.includes('dexterity') ||
+    line.includes('intelligence') ||
+    line.includes('critical') ||
+    line.includes('mana cost efficiency') ||
+    line.includes('mana regeneration') ||
+    line.includes('gold dropped') ||
+    line.includes('stun threshold')
+  ) {
+    return 'S';
+  }
+  return 'P';
+}
+
+export function resolveEssenceConcreteMod(
+  essence: CompactEssenceEntry,
+  state: CraftingItemState,
+  ctx: CraftDataContext,
+  rng?: CraftRng,
+  excludeUid?: string,
+): { mod: CompactItemModEntry; side: 'P' | 'S' } | null {
+  if (essence.id === 'CurrencyCorruptedEssenceAbyss') {
+    const synthetic: CompactItemModEntry = {
+      id: 'EssenceMarkOfTheAbyssalLord',
+      p: 'essence',
+      t: 'S',
+      lv: 65,
+      g: 'MarkOfTheAbyssalLord',
+      s: ['Has the Mark of the Abyssal Lord'],
+      sz: ['拥有深渊领主的印记'],
+      stw: ['擁有深淵領主的印記'],
+      w: {},
+    };
+    return { mod: synthetic, side: 'S' };
+  }
+
+  const baseEntry = ctx.bases[state.baseName];
+  const baseTags = baseEntry?.tags ?? baseEntry?.craftTags;
+  const modId = resolveEssenceModIdForItem(
+    essence,
+    state.itemClass,
+    state.subType ?? baseEntry?.subType,
+    baseTags,
+  );
+  if (!modId) return null;
+
+  const rawMod = ctx.modById.get(modId);
+  if (!rawMod) return null;
+
+  // Handle EssenceDisplayDefences1..4 -> adapt to base armour/evasion/ES subType
+  if (rawMod.id.startsWith('EssenceDisplayDefences') && !rawMod.id.endsWith('Amulet')) {
+    const rangeMatch = rawMod.s[0]?.match(/\((\d+-\d+)\)/);
+    const rangeToken = rangeMatch ? `(${rangeMatch[1]})` : '(50-60)';
+    const st = state.subType ?? baseEntry?.subType ?? 'Armour';
+    const defMap: Record<string, { group: string; en: string; zh: string; tw: string }> = {
+      Armour: {
+        group: 'LocalPhysicalDamageReductionRatingPercent',
+        en: `${rangeToken}% increased Armour`,
+        zh: `该装备的护甲提高 ${rangeToken}%`,
+        tw: `該裝備的護甲增加 ${rangeToken}%`,
+      },
+      Evasion: {
+        group: 'LocalIncreasedEvasionRatingPercent',
+        en: `${rangeToken}% increased Evasion Rating`,
+        zh: `该装备的闪避值提高 ${rangeToken}%`,
+        tw: `該裝備的閃避值增加 ${rangeToken}%`,
+      },
+      'Energy Shield': {
+        group: 'LocalIncreasedEnergyShieldPercent',
+        en: `${rangeToken}% increased Energy Shield`,
+        zh: `该装备的能量护盾提高 ${rangeToken}%`,
+        tw: `該裝備的能量護盾增加 ${rangeToken}%`,
+      },
+      'Armour/Evasion': {
+        group: 'LocalIncreasedArmourAndEvasion',
+        en: `${rangeToken}% increased Armour and Evasion`,
+        zh: `该装备的护甲与闪避提高 ${rangeToken}%`,
+        tw: `該裝備的護甲與閃避增加 ${rangeToken}%`,
+      },
+      'Armour/Energy Shield': {
+        group: 'LocalIncreasedArmourAndEnergyShield',
+        en: `${rangeToken}% increased Armour and Energy Shield`,
+        zh: `该装备的护甲与能量护盾提高 ${rangeToken}%`,
+        tw: `該裝備的護甲與能量護盾增加 ${rangeToken}%`,
+      },
+      'Evasion/Energy Shield': {
+        group: 'LocalIncreasedEvasionAndEnergyShield',
+        en: `${rangeToken}% increased Evasion and Energy Shield`,
+        zh: `该装备的闪避与能量护盾提高 ${rangeToken}%`,
+        tw: `該裝備的閃避與能量護盾增加 ${rangeToken}%`,
+      },
+    };
+    const resolved = defMap[st] ?? {
+      group: 'EssenceDisplayDefences',
+      en: `${rangeToken}% increased Armour, Evasion and Energy Shield`,
+      zh: `该装备的护甲、闪避与能量护盾提高 ${rangeToken}%`,
+      tw: `該裝備的護甲、閃避與能量護盾增加 ${rangeToken}%`,
+    };
+    return {
+      mod: {
+        ...rawMod,
+        t: 'P',
+        g: resolved.group,
+        s: [resolved.en],
+        sz: [resolved.zh],
+        stw: [resolved.tw],
+      },
+      side: 'P',
+    };
+  }
+
+  // Handle EssenceDisplayAttributes1..4 -> random non-conflicting flat Attribute
+  if (rawMod.g === 'EssenceDisplayAttributes') {
+    const rangeMatch = rawMod.s[0]?.match(/\((\d+-\d+)\)/);
+    const rangeToken = rangeMatch ? `(${rangeMatch[1]})` : '(20-25)';
+    const existing = getExistingModGroups(state, excludeUid);
+    const choices = [
+      { group: 'Strength', en: `+${rangeToken} to Strength`, zh: `+${rangeToken} 力量`, tw: `+${rangeToken} 力量`, tag: 'attribute' },
+      { group: 'Dexterity', en: `+${rangeToken} to Dexterity`, zh: `+${rangeToken} 敏捷`, tw: `+${rangeToken} 敏捷`, tag: 'attribute' },
+      { group: 'Intelligence', en: `+${rangeToken} to Intelligence`, zh: `+${rangeToken} 智慧`, tw: `+${rangeToken} 智慧`, tag: 'attribute' },
+    ].filter((c) => !existing.has(c.group));
+    if (choices.length === 0) return null;
+    const pickIdx = rng ? Math.floor(rng() * choices.length) : 0;
+    const chosen = choices[pickIdx] ?? choices[0]!;
+    return {
+      mod: {
+        ...rawMod,
+        t: 'S',
+        g: chosen.group,
+        s: [chosen.en],
+        sz: [chosen.zh],
+        stw: [chosen.tw],
+        tags: ['attribute'],
+      },
+      side: 'S',
+    };
+  }
+
+  // Handle EssenceDisplayAttributes5 -> % increased Strength / Dexterity / Intelligence
+  if (rawMod.g === 'EssenceDisplayAttributesIncrease') {
+    const rangeMatch = rawMod.s[0]?.match(/\((\d+-\d+)\)/);
+    const rangeToken = rangeMatch ? `(${rangeMatch[1]})` : '(7-10)';
+    const existing = getExistingModGroups(state, excludeUid);
+    const choices = [
+      { group: 'PercentageStrength', en: `${rangeToken}% increased Strength`, zh: `力量提高 ${rangeToken}%`, tw: `力量增加 ${rangeToken}%` },
+      { group: 'PercentageDexterity', en: `${rangeToken}% increased Dexterity`, zh: `敏捷提高 ${rangeToken}%`, tw: `敏捷增加 ${rangeToken}%` },
+      { group: 'PercentageIntelligence', en: `${rangeToken}% increased Intelligence`, zh: `智慧提高 ${rangeToken}%`, tw: `智慧增加 ${rangeToken}%` },
+    ].filter((c) => !existing.has(c.group));
+    if (choices.length === 0) return null;
+    const pickIdx = rng ? Math.floor(rng() * choices.length) : 0;
+    const chosen = choices[pickIdx] ?? choices[0]!;
+    return {
+      mod: {
+        ...rawMod,
+        t: 'S',
+        g: chosen.group,
+        s: [chosen.en],
+        sz: [chosen.zh],
+        stw: [chosen.tw],
+        tags: ['attribute'],
+      },
+      side: 'S',
+    };
+  }
+
+  return { mod: rawMod, side: inferExclusiveModSide(rawMod) };
+}
+
+function getRemovableAffixes(
+  state: CraftingItemState,
+  opts?: { side?: 'P' | 'S'; desecratedOnly?: boolean; lowestLevelOnly?: boolean },
+): CraftedAffixInstance[] {
+  let list = [...state.prefixes, ...state.suffixes].filter((a) => !a.isFractured && !a.forgemark);
+  if (opts?.side) list = list.filter((a) => a.side === opts.side);
+  if (opts?.desecratedOnly) list = list.filter((a) => Boolean(a.isDesecrated));
+  if (opts?.lowestLevelOnly && list.length > 0) {
+    const minLv = Math.min(...list.map((a) => a.level));
+    list = list.filter((a) => a.level === minLv);
+  }
+  return list;
+}
+
+function markMatchesItem(def: CraftMarkDef, state: CraftingItemState): boolean {
+  const group = resolveDesecrationTargetGroup(state.itemClass);
+  switch (def.targetGroup) {
+    case 'weapon': return group === 'weapon';
+    case 'armour': return group === 'armour' || (def.kind !== 'bloodmark' && state.itemClass === 'Belt');
+    case 'jewel': return state.itemClass === 'Jewel';
+    case 'amulet_belt': return state.itemClass === 'Amulet' || state.itemClass === 'Belt';
+    case 'jewellery': return state.itemClass === 'Ring' || state.itemClass === 'Amulet';
+  }
+}
+
+function upgradeTier(affix: CraftedAffixInstance, state: CraftingItemState, ctx: CraftDataContext): CompactItemModEntry | undefined {
+  return ctx.mods.filter((m) => m.g === affix.group && m.t === affix.side
+    && modBelongsToPool(m, affix.pool) && m.lv > affix.level && m.lv <= state.itemLevel
+    && evaluateModSpawnTag(m, getActiveItemTags(state, ctx, affix.uid)).canSpawn)
+    .sort((a, b) => a.lv - b.lv || a.id.localeCompare(b.id))[0];
+}
+
+function markedPool(state: CraftingItemState, affix: CraftedAffixInstance, ctx: CraftDataContext) {
+  const mark = affix.forgemark!;
+  return computePoolProbabilities(state, ctx, { pool: mark.kind === 'bloodmark' ? 'bloodforged' : undefined,
+    allowedSides: [affix.side], excludeUid: affix.uid, minLevel: mark.minLevel,
+    bloodforgedFaction: mark.bloodforgedFaction });
+}
+
+function reforgeCandidates(state: CraftingItemState, affix: CraftedAffixInstance, ctx: CraftDataContext) {
+  if (affix.forgemark!.kind === 'upgrading_forgemark') {
+    const mod = upgradeTier(affix, state, ctx);
+    return mod ? [{ mod, tierRank: undefined as number | undefined, effectiveWeight: 1 }] : [];
+  }
+  const report = markedPool(state, affix, ctx);
+  return [...report.prefixGroups, ...report.suffixGroups].flatMap((g) => g.tiers);
+}
+
+function previewReforge(state: CraftingItemState, affix: CraftedAffixInstance, mod: CompactItemModEntry): CraftingItemState {
+  const replacement = { ...affix, modId: mod.id, pool: mod.p, group: mod.g, level: mod.lv,
+    addsTags: mod.at, modTags: mod.tags, forgemark: undefined, isFractured: true };
+  return { ...state, prefixes: state.prefixes.map((a) => a.uid === affix.uid ? replacement : a),
+    suffixes: state.suffixes.map((a) => a.uid === affix.uid ? replacement : a) };
+}
+
+/** At most the item's affix count deep. Memoise equivalent family/tag branches,
+ * so a random early result never strands another pending mark with an empty pool. */
+function canCompleteReforge(state: CraftingItemState, ctx: CraftDataContext, memo = new Map<string, boolean>()): boolean {
+  const marked = [...state.prefixes, ...state.suffixes].filter((a) => a.forgemark);
+  if (!marked.length) return true;
+  const key = [...state.prefixes, ...state.suffixes].map((a) => `${a.uid}:${a.modId}:${a.forgemark?.markId ?? ''}`).join('|');
+  const cached = memo.get(key);
+  if (cached !== undefined) return cached;
+  const old = marked[0]!;
+  const seen = new Set<string>();
+  for (const candidate of reforgeCandidates(state, old, ctx)) {
+    const signature = `${candidate.mod.g}:${candidate.mod.at?.join(',') ?? ''}`;
+    if (seen.has(signature)) continue;
+    seen.add(signature);
+    if (canCompleteReforge(previewReforge(state, old, candidate.mod), ctx, memo)) { memo.set(key, true); return true; }
+  }
+  memo.set(key, false); return false;
+}
+
+// Validation and execution use the same replacement plans, including dynamic-tag removal.
+function desecrationPlans(state: CraftingItemState, ctx: CraftDataContext, minLevel: number,
+  forcedSide?: 'P' | 'S', bossTag?: string) {
+  const all = [...state.prefixes, ...state.suffixes];
+  const mark = all.find((a) => a.isMarkOfAbyssalLord && !a.isFractured);
+  const reportFor = (victim?: CraftedAffixInstance) => computePoolProbabilities(state, ctx, {
+    pool: 'desecrated', minLevel, requiredDesecrationTag: bossTag,
+    allowedSides: victim ? [victim.side] : forcedSide ? [forcedSide] : ['P', 'S'], excludeUid: victim?.uid });
+  if (mark) return [{ victim: mark, report: reportFor(mark) }].filter((p) => p.report.totalWeight > 0);
+  const open = reportFor();
+  if (open.totalWeight > 0) return [{ victim: undefined, report: open }];
+  return all.filter((a) => !a.isFractured && (!a.isDesecrated || state.itemClass === 'Jewel') && !a.forgemark && (!forcedSide || a.side === forcedSide))
+    .map((victim) => ({ victim, report: reportFor(victim) })).filter((p) => p.report.totalWeight > 0);
+}
+
+function vaalOutcomes(state: CraftingItemState, ctx: CraftDataContext, omitNothing: boolean): string[] {
+  const implicit = ctx.mods.some((m) => modBelongsToPool(m, 'corrupted') && m.lv <= state.itemLevel
+    && evaluateModSpawnTag(m, getActiveItemTags(state, ctx)).canSpawn);
+  const reroll = state.rarity === 'RARE' && getRemovableAffixes(state).some((a) => computePoolProbabilities(state, ctx, { excludeUid: a.uid }).totalWeight > 0);
+  return [...(omitNothing ? [] : ['nothing']), ...(implicit ? ['implicit'] : []), ...(reroll ? ['reroll'] : []),
+    ...(state.socketLimit > 0 && state.socketCount < state.socketLimit + 1 ? ['socket'] : [])];
+}
+
+function revealReport(state: CraftingItemState, ctx: CraftDataContext) {
+  const pending = state.pendingDesecration!;
+  const report = computePoolProbabilities({ ...state, pendingDesecration: undefined }, ctx, {
+    pool: 'desecrated', allowedSides: [pending.side], minLevel: pending.minLevel,
+    requiredDesecrationTag: pending.desecrationTag });
+  if (pending.upgradedFromMark) {
+    for (const group of [...report.prefixGroups, ...report.suffixGroups]) {
+      const levels = [...new Set(group.tiers.map((t) => t.mod.lv))].sort((a, b) => b - a);
+      const cutoff = levels[Math.ceil(levels.length / 2) - 1] ?? 0;
+      group.tiers = group.tiers.filter((t) => t.mod.lv >= cutoff);
+    }
+  }
+  return report;
+}
+
+/**
+ * Validates whether a `CraftActionPayload` can be legally executed on `state` given `activeOmenIds`.
+ */
+export function validateCraftAction(
+  state: CraftingItemState,
+  action: CraftActionPayload,
+  activeOmenIds: readonly string[],
+  ctx: CraftDataContext,
+): CraftValidationResult {
+  const isReveal = action.kind === 'reveal' || action.kind === 'reroll_reveal' || action.kind === 'pick_reveal';
+  if (state.destroyed) return failValidation('destroyed', 'Destroyed items cannot be modified.', '已摧毁的物品无法修改。', '已摧毀的物品無法修改。');
+  if (state.sanctified) return failValidation('sanctified', 'Sanctified items cannot be modified.', '已圣化的物品无法修改。', '已聖化的物品無法修改。');
+  if (state.corrupted && !(isReveal && state.pendingDesecration)) {
+    return failValidation('corrupted', 'Corrupted items cannot be modified.', '已腐化的装备无法继续修改。', '已腐化的裝備無法繼續修改。');
+  }
+
+  // Block other actions while an unrevealed Desecrated modifier is waiting to be revealed
+  if (
+    state.pendingDesecration &&
+    action.kind !== 'reveal' &&
+    action.kind !== 'reroll_reveal' &&
+    action.kind !== 'pick_reveal'
+  ) {
+    return failValidation(
+      'pending_reveal',
+      'Reveal the pending Desecrated modifier at the Well of Souls first.',
+      '请先在灵魂之井揭露当前待揭露的亵渎词缀。',
+      '請先在靈魂之井揭露當前待揭露的褻瀆詞綴。',
+    );
+  }
+
+  const caps = getAffixCapacities(state);
+
+  if (action.kind === 'reveal') {
+    if (!state.pendingDesecration || state.pendingDesecration.revealedChoices) {
+      return failValidation('no_pending_reveal', 'No unrevealed Desecrated modifier.', '当前没有待揭露的亵渎词缀。', '當前沒有待揭露的褻瀆詞綴。');
+    }
+    if (revealReport(state, ctx).totalWeight <= 0) return failValidation('no_reveal_pool', 'No eligible reveal choices.', '没有可用的揭露选项。', '沒有可用的揭露選項。');
+    const omens = getMatchingOmens('reveal', activeOmenIds, ctx);
+    return { valid: true, consumedOmenIds: omens.map((o) => o.id) };
+  }
+
+  if (action.kind === 'reroll_reveal') {
+    if (!state.pendingDesecration?.revealedChoices || state.pendingDesecration.rerollsRemaining <= 0) {
+      return failValidation('no_reroll', 'No Abyssal Echoes reroll available.', '当前没有可用的深渊回响重抽次数。', '當前沒有可用的深淵迴響重抽次數。');
+    }
+    return { valid: true, consumedOmenIds: [] };
+  }
+
+  if (action.kind === 'pick_reveal') {
+    const choices = state.pendingDesecration?.revealedChoices;
+    if (!choices || !choices[action.choiceIndex]) {
+      return failValidation('invalid_choice', 'Invalid reveal choice.', '无效的揭露选项。', '無效的揭露選項。');
+    }
+    return { valid: true, consumedOmenIds: [] };
+  }
+
+  if (action.kind === 'catalyst') {
+    const cat = ctx.meta.catalysts.find((c) => c.id === action.id);
+    if (!cat) return failValidation('unknown_catalyst', 'Unknown Catalyst.', '未知的催化剂。', '未知的催化劑。');
+    if (cat.targetCategory === 'jewel' ? state.itemClass !== 'Jewel' : !['Ring', 'Amulet'].includes(state.itemClass)) {
+      return failValidation('catalyst_target', 'This Catalyst does not support this item class.', '该催化剂不适用于此物品分类。', '該催化劑不適用於此物品分類。');
+    }
+    const maxCap = state.implicits.some((l) => /Maximum Quality/i.test(l)) ? 40 : 20;
+    if (state.catalystId === cat.id && state.catalystQuality >= maxCap) {
+      return failValidation('quality_cap', 'Catalyst Quality is already at maximum.', '该类型催化剂品质已达上限。', '該類型催化劑品質已達上限。');
+    }
+    return { valid: true, consumedOmenIds: [] };
+  }
+
+  if (action.kind === 'flux') {
+    const flux = ctx.meta.fluxes.find((f) => f.id === action.id);
+    if (!flux) return failValidation('unknown_flux', 'Unknown Flux.', '未知的溶剂。', '未知的溶劑。');
+    if (state.rarity === 'NORMAL') {
+      return failValidation('magic_or_rare', 'Can only be used on Magic or Rare items.', '只能用于魔法或稀有物品。', '只能用於魔法或稀有物品。');
+    }
+    const targetGroupMap = {
+      fire: 'FireResistance',
+      cold: 'ColdResistance',
+      lightning: 'LightningResistance',
+      chaos: 'ChaosResistance',
+    } as const;
+    const targetGroup = targetGroupMap[flux.targetResist];
+    const sourceGroups = new Set(['FireResistance', 'ColdResistance', 'LightningResistance']);
+    sourceGroups.delete(targetGroup);
+
+    const convertible = [...state.prefixes, ...state.suffixes].filter(
+      (a) => !a.isFractured && !a.forgemark && sourceGroups.has(a.group),
+    );
+    if (convertible.length === 0) {
+      return failValidation('no_flux_target', 'No convertible elemental resistance modifiers found.', '当前装备没有可转换的非分裂元素抗性词缀。', '當前裝備沒有可轉換的非分裂元素抗性詞綴。');
+    }
+    if (getExistingModGroups(state).has(targetGroup)) {
+      return failValidation('flux_family_conflict', 'Target resistance modifier already exists on this item.', '装备上已存在目标抗性词缀，无法重复转换。', '裝備上已存在目標抗性詞綴，無法重複轉換。');
+    }
+    if (!ctx.mods.some((m) => modBelongsToPool(m, resolvePrimaryModPool(state.itemClass)) && m.t === 'S'
+      && m.g === targetGroup && m.lv <= state.itemLevel && evaluateModSpawnTag(m, getActiveItemTags(state, ctx)).canSpawn))
+      return failValidation('no_flux_pool', 'No eligible target resistance tier.', '没有可用的目标抗性阶级。', '沒有可用的目標抗性階級。');
+    return { valid: true, consumedOmenIds: [] };
+  }
+
+  if (action.kind === 'bone') {
+    const bone = ctx.meta.bones.find((b) => b.id === action.id);
+    if (!bone) return failValidation('unknown_bone', 'Unknown Abyssal Bone.', '未知的深渊骸骨。', '未知的深淵骸骨。');
+    if (state.rarity !== 'RARE') {
+      return failValidation('rare_only', 'Desecration requires a Rare item.', '深渊亵渎只能用于稀有物品。', '深淵褻瀆只能用於稀有物品。');
+    }
+    const desGroup = resolveDesecrationTargetGroup(state.itemClass);
+    if (desGroup !== bone.targetGroup) {
+      return failValidation('wrong_bone_target', 'This bone cannot be used on this item class.', '该骸骨不能用于当前装备分类。', '該骸骨不能用於當前裝備分類。');
+    }
+    if (state.itemLevel < bone.minLevel) return failValidation('ilvl_too_low', 'Item level is below the bone minimum.', '物品等级低于骸骨要求。', '物品等級低於骸骨要求。');
+    if (bone.maxItemLevel && state.itemLevel > bone.maxItemLevel) {
+      return failValidation(
+        'ilvl_too_high',
+        `Gnawed bones only work up to Item Level ${bone.maxItemLevel}.`,
+        `啃噬骸骨最高仅可用于物品等级 ${bone.maxItemLevel} 的装备。`,
+        `啃噬骸骨最高僅可用於物品等級 ${bone.maxItemLevel} 的裝備。`,
+      );
+    }
+    if (state.itemClass !== 'Jewel' && !getMatchingOmens('desecrate', activeOmenIds, ctx).some((o) => o.putrefyCorrupt) && [...state.prefixes, ...state.suffixes].some((a) => a.isDesecrated)) {
+      return failValidation('already_desecrated', 'Item already has a Desecrated modifier.', '当前装备已拥有一条亵渎词缀（上限 1 条）。', '當前裝備已擁有一條褻瀆詞綴（上限 1 條）。');
+    }
+    const omens = getMatchingOmens('desecrate', activeOmenIds, ctx);
+    for (const omen of omens) {
+      if (omen.targetGroups && (!desGroup || !omen.targetGroups.includes(desGroup))) {
+        return failValidation('omen_target_mismatch', `${omen.en} can only be used on weapons or jewellery.`, `${omen.zh}只能用于武器或饰品。`, `${omen.zhTw}只能用於武器或飾品。`);
+      }
+    }
+    const forcedSide = omens.find((o) => o.addSide)?.addSide;
+    const bossTag = omens.find((o) => o.desecrationTag)?.desecrationTag;
+    const plans = desecrationPlans(state, ctx, bone.minLevel, forcedSide, bossTag);
+    const putrefy = omens.some((o) => o.putrefyCorrupt);
+    const stripped = { ...state, prefixes: state.prefixes.filter((a) => a.isFractured), suffixes: state.suffixes.filter((a) => a.isFractured) };
+    const available = putrefy ? computePoolProbabilities(stripped, ctx, { pool: 'desecrated', minLevel: bone.minLevel, requiredDesecrationTag: bossTag }).totalWeight : plans.length;
+    if (available <= 0) {
+      return failValidation('no_desecration_pool', 'No open slot or eligible Desecrated modifiers at this Item Level.', '当前空位或物品等级下没有可用的亵渎词缀。', '當前空位或物品等級下沒有可用的褻瀆詞綴。');
+    }
+    return { valid: true, consumedOmenIds: omens.map((o) => o.id) };
+  }
+
+  if (action.kind === 'essence') {
+    const essence = ctx.essenceById.get(action.id);
+    if (!essence) return failValidation('unknown_essence', 'Unknown Essence.', '未知的精髓。', '未知的精髓。');
+    const isHighReplace = essence.tier === 'perfect' || essence.tier === 'corrupted';
+
+    if (!isHighReplace) {
+      if (state.rarity !== 'MAGIC') {
+        return failValidation('magic_only', 'Lesser, Normal, and Greater Essences can only be used on Magic items.', '次级、普通与高阶精髓只能用于魔法物品（升级为稀有）。', '次級、普通與高階精髓只能用於魔法物品（升級為稀有）。');
+      }
+      const resolved = resolveEssenceConcreteMod(essence, state, ctx);
+      if (!resolved) {
+        return failValidation('wrong_essence_slot', 'This Essence does not apply to the current item class or conflicts with existing attributes.', '该精髓不适用于当前装备分类，或词缀已存在冲突。', '該精髓不適用於當前裝備分類，或詞綴已存在衝突。');
+      }
+      if (getExistingModGroups(state).has(resolved.mod.g)) {
+        return failValidation('essence_group_conflict', 'Item already has a modifier from the same family.', '当前装备已存在同族互斥词缀。', '當前裝備已存在同族互斥詞綴。');
+      }
+      const nextRareCaps = getAffixCapacities({ ...state, rarity: 'RARE' });
+      const curCount = resolved.side === 'P' ? state.prefixes.length : state.suffixes.length;
+      const maxCount = resolved.side === 'P' ? nextRareCaps.maxPrefixes : nextRareCaps.maxSuffixes;
+      if (curCount >= maxCount) {
+        return failValidation('no_side_space', 'No open slot on the required affix side.', '目标前/后缀位置已满。', '目標前/後綴位置已滿。');
+      }
+      return { valid: true, consumedOmenIds: [] };
+    }
+
+    // Perfect / Corrupted Essence on Rare item
+    if (state.rarity !== 'RARE') {
+      return failValidation('rare_only', 'Perfect and Corrupted Essences can only be used on Rare items.', '完美与腐化精髓只能用于稀有物品。', '完美與腐化精髓只能用於稀有物品。');
+    }
+    const craftedCount = [...state.prefixes, ...state.suffixes].filter((a) => a.isCrafted).length;
+    if (craftedCount >= caps.maxCrafted) {
+      return failValidation('crafted_cap', 'Item has reached its Perfect/Essence modifier limit.', '当前装备的高阶精髓/工艺词缀数量已达上限。', '當前裝備的高階精髓/工藝詞綴數量已達上限。');
+    }
+    const omens = getMatchingOmens('perfect_essence', activeOmenIds, ctx);
+    const removeSide = omens.find((o) => o.removeSide)?.removeSide;
+    const removable = getRemovableAffixes(state, { side: removeSide }).filter((cand) => {
+      const resolved = resolveEssenceConcreteMod(essence, state, ctx, undefined, cand.uid);
+      if (!resolved) return false;
+      if (getExistingModGroups(state, cand.uid).has(resolved.mod.g)) return false;
+      const pAfter = state.prefixes.filter((p) => p.uid !== cand.uid).length;
+      const sAfter = state.suffixes.filter((s) => s.uid !== cand.uid).length;
+      return resolved.side === 'P' ? pAfter < caps.maxPrefixes : sAfter < caps.maxSuffixes;
+    });
+    if (removable.length === 0) {
+      return failValidation('no_valid_essence_swap', 'No removable modifier allows adding this Essence modifier without conflict.', '当前装备分类不支持该精髓，或在预兆与词缀位限制下无法置换。', '當前裝備分類不支援該精髓，或在預兆與詞綴位限制下無法置換。');
+    }
+    return { valid: true, consumedOmenIds: omens.map((o) => o.id) };
+  }
+
+  if (action.kind === 'mark') {
+    const def = ctx.meta.marks?.find((m) => m.id === action.id);
+    const all = [...state.prefixes, ...state.suffixes];
+    const target = all.find((a) => a.uid === action.targetUid);
+    if (!def || !markMatchesItem(def, state)) return failValidation('mark_target', 'Mark does not support this item class.', '印记不适用于此物品分类。', '印記不適用於此物品分類。');
+    if (state.rarity !== 'RARE') return failValidation('rare_only', 'Marks require a Rare item.', '印记需要稀有物品。', '印記需要稀有物品。');
+    if (all.some((a) => a.isFractured)) return failValidation('already_fractured', 'Cannot mark a fractured item.', '无法标记已分裂的物品。', '無法標記已分裂的物品。');
+    if (!target || target.isFractured || target.isDesecrated || target.forgemark || def.sideRestriction && def.sideRestriction !== target.side)
+      return failValidation('invalid_mark_affix', 'Affix cannot receive this mark.', '该词缀无法接受此印记。', '該詞綴無法接受此印記。');
+    if (state.itemLevel < def.minLevel) return failValidation('ilvl_too_low', 'Item level is below the mark minimum.', '物品等级低于印记要求。', '物品等級低於印記要求。');
+    if (def.kind === 'upgrading_forgemark' && (state.itemLevel > (def.maxItemLevel ?? 35) || !upgradeTier(target, state, ctx)))
+      return failValidation('no_upgrade', 'No eligible higher tier or item level exceeds the mark limit.', '没有可用的更高阶词缀，或物品等级超过上限。', '沒有可用的更高階詞綴，或物品等級超過上限。');
+    if (def.kind === 'bloodmark' && all.some((a) => a.forgemark?.kind === 'bloodmark'))
+      return failValidation('bloodmark_limit', 'Only one Bloodmark is allowed.', '最多只能有一个血印。', '最多只能有一個血印。');
+    const preview = { ...target, forgemark: { markId: def.id, kind: def.kind, minLevel: def.minLevel, bloodforgedFaction: def.bloodforgedFaction } };
+    if (def.kind !== 'upgrading_forgemark' && markedPool(state, preview, ctx).totalWeight <= 0)
+      return failValidation('no_mark_pool', 'No eligible replacement modifiers.', '没有可用的替换词缀。', '沒有可用的替換詞綴。');
+    return { valid: true, consumedOmenIds: [] };
+  }
+  if (action.kind === 'reforge_marks') {
+    const marked = [...state.prefixes, ...state.suffixes].filter((a) => a.forgemark);
+    if (!marked.length) return failValidation('no_marks', 'No pending marks to reforge.', '没有待重铸的印记。', '沒有待重鑄的印記。');
+    if (!canCompleteReforge(state, ctx))
+      return failValidation('no_mark_pool', 'No eligible replacement modifiers.', '没有可用的替换词缀。', '沒有可用的替換詞綴。');
+    return { valid: true, consumedOmenIds: [] };
+  }
+  if (action.kind === 'alloy') {
+    const mod = ctx.modById.get(action.modId);
+    const omens = getMatchingOmens('perfect_essence', activeOmenIds, ctx).filter((o) => o.removeSide);
+    const removable = getRemovableAffixes(state, { side: omens[0]?.removeSide });
+    if (state.rarity !== 'RARE' || !mod || mod.lv > state.itemLevel || !modBelongsToPool(mod, 'alloy')
+      || getExistingModGroups(state).has(mod.g) || !removable.some((a) => {
+        const side = inferExclusiveModSide(mod);
+        return evaluateModSpawnTag(mod, getActiveItemTags(state, ctx, a.uid)).canSpawn
+          && (side === a.side || (side === 'P' ? state.prefixes.length < caps.maxPrefixes : state.suffixes.length < caps.maxSuffixes));
+      })) return failValidation('alloy_target', 'No legal Alloy replacement on this Rare item.', '该稀有物品无法合法替换合金词缀。', '該稀有物品無法合法替換合金詞綴。');
+    return { valid: true, consumedOmenIds: omens.map((o) => o.id) };
+  }
+  if (action.kind === 'verisium') {
+    if (!ctx.meta.verisiumTransforms?.[state.baseName]?.includes(action.targetBaseName) || !ctx.bases[action.targetBaseName])
+      return failValidation('invalid_transform', 'Invalid Verisium base transformation.', '无效的维里西姆底材转换。', '無效的維里西姆基底轉換。');
+    return { valid: true, consumedOmenIds: [] };
+  }
+
+  if (action.kind !== 'currency') {
+    return failValidation('unsupported_action', 'Unsupported crafting action.', '暂不支持该工艺操作。', '暫不支援該工藝操作。');
+  }
+
+  // Standard & Tiered Currencies
+  const cur = ctx.meta.currencies.find((c) => c.id === action.id);
+  if (!cur) return failValidation('unknown_currency', 'Unknown Currency.', '未知的通货。', '未知的通貨。');
+
+  if (state.itemLevel < cur.minLevel) return failValidation('ilvl_too_low', 'Item level is below the currency minimum.', '物品等级低于通货要求。', '物品等級低於通貨要求。');
+
+  switch (cur.operation) {
+    case 'transmute': {
+      if (state.rarity !== 'NORMAL') {
+        return failValidation('normal_only', 'Can only be used on Normal items.', '只能用于普通（白装）物品。', '只能用於普通（白裝）物品。');
+      }
+      const magicPreview = { ...state, rarity: 'MAGIC' as const };
+      const report = computePoolProbabilities(magicPreview, ctx, { minLevel: cur.minLevel });
+      if (report.totalWeight <= 0) {
+        return failValidation('no_eligible_mod', `No eligible modifiers at Item Level ${state.itemLevel} (min level ${cur.minLevel}).`, `当前物等 ${state.itemLevel} 下没有满足最低等级 ${cur.minLevel} 的可用词缀。`, `當前物等 ${state.itemLevel} 下沒有滿足最低等級 ${cur.minLevel} 的可用詞綴。`);
+      }
+      return { valid: true, consumedOmenIds: [] };
+    }
+    case 'augment': {
+      if (state.rarity !== 'MAGIC') {
+        return failValidation('magic_only', 'Can only be used on Magic items.', '只能用于魔法（蓝装）物品。', '只能用於魔法（藍裝）物品。');
+      }
+      const report = computePoolProbabilities(state, ctx, { minLevel: cur.minLevel });
+      if (report.totalWeight <= 0) {
+        return failValidation('no_space_or_mod', 'Magic item has no open affix slot or no eligible modifiers at this level.', '魔法物品词缀已满，或当前物等无满足条件的词缀。', '魔法物品詞綴已滿，或當前物等無滿足條件的詞綴。');
+      }
+      return { valid: true, consumedOmenIds: [] };
+    }
+    case 'regal': {
+      if (state.rarity !== 'MAGIC') {
+        return failValidation('magic_only', 'Can only be used on Magic items.', '只能用于魔法（蓝装）物品。', '只能用於魔法（藍裝）物品。');
+      }
+      const omens = getMatchingOmens('regal', activeOmenIds, ctx);
+      const homog = omens.some((o) => o.homogenising);
+      const rarePreview = { ...state, rarity: 'RARE' as const };
+      const report = computePoolProbabilities(rarePreview, ctx, {
+        minLevel: cur.minLevel,
+        allowedSides: omens.find((o) => o.addSide)?.addSide ? [omens.find((o) => o.addSide)!.addSide!] : undefined,
+        ...(homog ? { homogenisingTags: getExistingModCategoryTags(state) } : {}),
+      });
+      if (report.totalWeight <= 0) {
+        return failValidation('no_eligible_mod', 'No eligible modifiers can be added.', '当前条件下没有可添加的词缀。', '當前條件下沒有可添加的詞綴。');
+      }
+      return { valid: true, consumedOmenIds: omens.map((o) => o.id) };
+    }
+    case 'exalt': {
+      if (state.rarity !== 'RARE') {
+        return failValidation('rare_only', 'Can only be used on Rare items.', '只能用于稀有（黄装）物品。', '只能用於稀有（黃裝）物品。');
+      }
+      const omens = getMatchingOmens('exalt', activeOmenIds, ctx);
+      const sideOmen = omens.find((o) => o.addSide);
+      const countOmen = omens.find((o) => (o.addCount ?? 1) > 1);
+      const catOmen = omens.find((o) => o.catalystWeightPerPct);
+      const homog = omens.some((o) => o.homogenising);
+
+      if (catOmen && state.catalystQuality <= 0) {
+        return failValidation('omen_needs_catalyst', 'Omen of Catalysing Exaltation requires Catalyst Quality on the item.', '催化崇高之兆要求戒指或项链上拥有催化剂品质。', '催化崇高之兆要求戒指或項鍊上擁有催化劑品質。');
+      }
+      const neededSlots = countOmen?.addCount ?? 1;
+      const openP = Math.max(0, caps.maxPrefixes - state.prefixes.length);
+      const openS = Math.max(0, caps.maxSuffixes - state.suffixes.length);
+      const availSlots = sideOmen ? (sideOmen.addSide === 'P' ? openP : openS) : openP + openS;
+      if (availSlots < neededSlots) {
+        return failValidation('no_open_slot', neededSlots > 1 ? 'Greater Exaltation requires at least 2 open affix slots.' : 'No open affix slot available.', neededSlots > 1 ? '强效崇高之兆需要至少 2 个可用词缀空位。' : '当前物品没有空余的词缀位置。', neededSlots > 1 ? '強效崇高之兆需要至少 2 個可用詞綴空位。' : '當前物品沒有空餘的詞綴位置。');
+      }
+      const catDef = state.catalystId ? ctx.meta.catalysts.find((c) => c.id === state.catalystId) : undefined;
+      const report = computePoolProbabilities(state, ctx, {
+        allowedSides: sideOmen ? [sideOmen.addSide!] : ['P', 'S'],
+        minLevel: cur.minLevel,
+        ...(catOmen && catDef ? { catalystMatchTags: catDef.matchTags, catalystMultiplier: 1 + state.catalystQuality * (catOmen.catalystWeightPerPct ?? 0.1) } : {}),
+        ...(homog ? { homogenisingTags: getExistingModCategoryTags(state) } : {}),
+      });
+      if (report.totalWeight <= 0) {
+        return failValidation('no_eligible_mod', 'No eligible modifiers match the active Omen / Item Level constraints.', '当前物等或激活预兆限制下没有可生成的词缀。', '當前物等或激活預兆限制下沒有可生成的詞綴。');
+      }
+      return { valid: true, consumedOmenIds: omens.map((o) => o.id) };
+    }
+    case 'chaos': {
+      if (state.rarity !== 'RARE') {
+        return failValidation('rare_only', 'Can only be used on Rare items.', '只能用于稀有（黄装）物品。', '只能用於稀有（黃裝）物品。');
+      }
+      const omens = getMatchingOmens('chaos', activeOmenIds, ctx);
+      const sideOmen = omens.find((o) => o.removeSide);
+      const whittling = omens.some((o) => o.removeLowestLevel);
+      const removable = getRemovableAffixes(state, {
+        side: sideOmen?.removeSide,
+        lowestLevelOnly: whittling,
+      }).filter((cand) => {
+        const rep = computePoolProbabilities(state, ctx, { minLevel: cur.minLevel, excludeUid: cand.uid });
+        return rep.totalWeight > 0;
+      });
+      if (removable.length === 0) {
+        return failValidation('no_removable', 'No removable modifier under current Omen / Item Level rules.', '当前预兆或物等限制下没有可移除并重掷的非分裂词缀。', '當前預兆或物等限制下沒有可移除並重擲的非分裂詞綴。');
+      }
+      return { valid: true, consumedOmenIds: omens.map((o) => o.id) };
+    }
+    case 'alchemy': {
+      if (state.rarity !== 'NORMAL' && state.rarity !== 'MAGIC') {
+        return failValidation('normal_or_magic', 'Orb of Alchemy requires a Normal or Magic item.', '点金石需要普通或魔法物品。', '點金石需要普通或魔法物品。');
+      }
+      const rareCaps = getAffixCapacities({ ...state, rarity: 'RARE' });
+      if (rareCaps.maxPrefixes + rareCaps.maxSuffixes < 4) {
+        return failValidation('alchemy_cap', 'Base item cannot hold 4 modifiers.', '当前底材词缀容量不足 4 条。', '當前基底詞綴容量不足 4 條。');
+      }
+      const omens = getMatchingOmens('alchemy', activeOmenIds, ctx);
+      const side = omens.find((o) => o.alchemyMaxSide)?.alchemyMaxSide;
+      if (side && (side === 'P' ? rareCaps.maxPrefixes : rareCaps.maxSuffixes) < 3) return failValidation('alchemy_cap', 'Directed Alchemy requires three slots on the selected side.', '定向点金需要目标侧三个空位。', '定向點金需要目標側三個空位。');
+      return { valid: true, consumedOmenIds: omens.map((o) => o.id) };
+    }
+    case 'annul': {
+      if (state.rarity === 'NORMAL') {
+        return failValidation('magic_or_rare', 'Can only be used on Magic or Rare items.', '只能用于魔法或稀有物品。', '只能用於魔法或稀有物品。');
+      }
+      const omens = getMatchingOmens('annul', activeOmenIds, ctx);
+      const sideOmen = omens.find((o) => o.removeSide);
+      const lightOmen = omens.some((o) => o.desecratedOnly);
+      const removable = getRemovableAffixes(state, {
+        side: sideOmen?.removeSide,
+        desecratedOnly: lightOmen,
+      });
+      const needed = Math.max(1, ...omens.map((o) => o.removeCount ?? 1));
+      if (removable.length < needed) {
+        return failValidation('no_removable', 'No removable modifier matches the active Omen.', '没有可被剥离的非分裂词缀（请检查激活的预兆）。', '沒有可被剝離的非分裂詞綴（請檢查激活的預兆）。');
+      }
+      return { valid: true, consumedOmenIds: omens.map((o) => o.id) };
+    }
+    case 'divine': {
+      const omens = getMatchingOmens('divine', activeOmenIds, ctx);
+      if (omens.some((o) => o.sanctify) && state.rarity !== 'RARE') return failValidation('rare_only', 'Sanctification requires a Rare item.', '圣化需要稀有物品。', '聖化需要稀有物品。');
+      const blessed = omens.some((o) => o.rerollImplicitsOnly);
+      if (blessed ? !state.implicits.length && !state.corruptedImplicits?.length : ![...state.prefixes, ...state.suffixes].some((a) => !a.isFractured || omens.some((o) => o.sanctify)))
+        return failValidation('no_affix', 'No modifiers to reroll.', '没有可重掷的词缀。', '沒有可重擲的詞綴。');
+      return { valid: true, consumedOmenIds: omens.map((o) => o.id) };
+    }
+    case 'vaal': {
+      const omens = getMatchingOmens('vaal', activeOmenIds, ctx);
+      if (!vaalOutcomes(state, ctx, omens.some((o) => o.removeDoNothing)).length) return failValidation('no_vaal_outcome', 'No eligible corruption outcome.', '没有可用的腐化结果。', '沒有可用的腐化結果。');
+      return { valid: true, consumedOmenIds: omens.map((o) => o.id) };
+    }
+    case 'fracture': {
+      if (state.rarity !== 'RARE') {
+        return failValidation('rare_only', 'Fracturing Orb requires a Rare item.', '破裂石只能用于稀有物品。', '破裂石只能用於稀有物品。');
+      }
+      const all = [...state.prefixes, ...state.suffixes];
+      if (all.some((a) => a.isFractured || a.forgemark)) {
+        return failValidation('already_fractured', 'Item already has a Fractured modifier.', '当前物品已经有一条分裂锁定词缀。', '當前物品已經有一條分裂鎖定詞綴。');
+      }
+      if (all.filter((a) => !a.isFractured && !a.isDesecrated && !a.forgemark).length < 4) {
+        return failValidation('fracture_count', 'Fracturing Orb requires at least 4 explicit modifiers.', '破裂石要求稀有物品至少拥有 4 条外延词缀。', '破裂石要求稀有物品至少擁有 4 條外延詞綴。');
+      }
+      return { valid: true, consumedOmenIds: [] };
+    }
+    case 'socket': {
+      if (state.socketLimit <= 0 || state.socketCount >= state.socketLimit) {
+        return failValidation('socket_cap', 'Item is already at its socket limit.', '当前物品镶嵌孔数已达上限。', '當前物品鑲嵌孔數已達上限。');
+      }
+      return { valid: true, consumedOmenIds: [] };
+    }
+    case 'quality': {
+      const group = resolveDesecrationTargetGroup(state.itemClass);
+      const caster = ['Wand', 'Staff', 'Sceptre', 'Focus'].includes(state.itemClass);
+      const matches = !cur.qualityTarget || cur.qualityTarget === 'any'
+        || cur.qualityTarget === 'weapon' && group === 'weapon'
+        || cur.qualityTarget === 'armour' && group === 'armour'
+        || cur.qualityTarget === 'caster' && caster
+        || cur.qualityTarget === 'flask' && resolvePrimaryModPool(state.itemClass) === 'flask';
+      if (!matches) return failValidation('quality_target', 'This quality currency does not support the item class.', '该品质通货不适用于此物品分类。', '該品質通貨不適用於此物品分類。');
+      if (state.itemClass === 'Ring' || state.itemClass === 'Amulet' || state.itemClass === 'Belt' || state.itemClass === 'Jewel') {
+        return failValidation('no_base_quality', 'Use Catalysts for Rings and Amulets.', '饰品请使用催化剂提升品质。', '飾品請使用催化劑提升品質。');
+      }
+      if (state.quality >= 20) {
+        return failValidation('quality_cap', 'Quality is already at 20%.', '基础品质已达 20%。', '基礎品質已達 20%。');
+      }
+      return { valid: true, consumedOmenIds: [] };
+    }
+    default:
+      return failValidation('unsupported_currency', 'Unsupported currency operation.', '暂不支持该通货操作。', '暫不支援該通貨操作。');
+  }
+}
+
+function appendAffixToState(next: CraftingItemState, inst: CraftedAffixInstance): void {
+  // Shared ordinary modifiers retain the actual item pool, rather than their canonical membership.
+  if (['item', 'jewel', 'flask', 'charm', 'limb'].includes(inst.pool)) inst.pool = resolvePrimaryModPool(next.itemClass);
+  if (inst.side === 'P') next.prefixes.push(inst);
+  else next.suffixes.push(inst);
+}
+
+function removeAffixFromState(next: CraftingItemState, uid: string): CraftedAffixInstance | undefined {
+  const pIdx = next.prefixes.findIndex((p) => p.uid === uid);
+  if (pIdx >= 0) return next.prefixes.splice(pIdx, 1)[0];
+  const sIdx = next.suffixes.findIndex((s) => s.uid === uid);
+  if (sIdx >= 0) return next.suffixes.splice(sIdx, 1)[0];
+  return undefined;
+}
+
+/**
+ * Executes a validated crafting action deterministically using `rng`.
+ */
+export function applyCraftAction(
+  state: CraftingItemState,
+  action: CraftActionPayload,
+  activeOmenIds: readonly string[],
+  ctx: CraftDataContext,
+  rng: CraftRng = Math.random,
+): CraftExecutionResult {
+  const validation = validateCraftAction(state, action, activeOmenIds, ctx);
+  if (!validation.valid) {
+    return {
+      ok: false,
+      nextState: state,
+      validation,
+      remainingOmenIds: [...activeOmenIds],
+      logEn: validation.reasonEn ?? 'Invalid action',
+      logZh: validation.reasonZh ?? '操作无效',
+      logZhTw: validation.reasonZhTw ?? '操作無效',
+      addedAffixes: [],
+      removedAffixes: [],
+      consumedMaterials: {},
+    };
+  }
+
+  const next = cloneItemState(state);
+  const consumedSet = new Set(validation.consumedOmenIds);
+  const remainingOmenIds = activeOmenIds.filter((id) => !consumedSet.has(id));
+  const consumedMaterials: Record<string, number> = {};
+  for (const oid of validation.consumedOmenIds) {
+    consumedMaterials[oid] = (consumedMaterials[oid] ?? 0) + 1;
+  }
+
+  const addedAffixes: CraftedAffixInstance[] = [];
+  const removedAffixes: CraftedAffixInstance[] = [];
+
+  if (action.kind === 'reveal') {
+    const pending = next.pendingDesecration!;
+    const report = revealReport(next, ctx);
+    const drawn = sampleDistinctRevealChoices(report, rng, 3).map((cand) =>
+      instantiateRolledMod(cand.mod, cand.side, rng, { tierRank: cand.tierRank, isDesecrated: true }),
+    );
+    const echoActive = validation.consumedOmenIds.includes('OmenofAbyssalEchoes');
+    next.pendingDesecration = {
+      ...pending,
+      revealedChoices: drawn,
+      rerollsRemaining: echoActive ? 1 : 0,
+    };
+    return {
+      ok: true,
+      nextState: next,
+      validation,
+      remainingOmenIds,
+      logEn: `Well of Souls revealed ${drawn.length} Desecrated choices.`,
+      logZh: `灵魂之井揭露了 ${drawn.length} 条候选亵渎词缀。`,
+      logZhTw: `靈魂之井揭露了 ${drawn.length} 條候選褻瀆詞綴。`,
+      addedAffixes,
+      removedAffixes,
+      consumedMaterials,
+    };
+  }
+
+  if (action.kind === 'reroll_reveal') {
+    const pending = next.pendingDesecration!;
+    const report = revealReport(next, ctx);
+    const drawn = sampleDistinctRevealChoices(report, rng, 3).map((cand) =>
+      instantiateRolledMod(cand.mod, cand.side, rng, { tierRank: cand.tierRank, isDesecrated: true }),
+    );
+    next.pendingDesecration = {
+      ...pending,
+      revealedChoices: drawn,
+      rerollsRemaining: Math.max(0, pending.rerollsRemaining - 1),
+    };
+    return {
+      ok: true,
+      nextState: next,
+      validation,
+      remainingOmenIds,
+      logEn: 'Rerolled Desecrated choices via Omen of Abyssal Echoes.',
+      logZh: '触发深渊回响之兆，重新抽取了三条亵渎候选词缀。',
+      logZhTw: '觸發深淵迴響之兆，重新抽取了三條褻瀆候選詞綴。',
+      addedAffixes,
+      removedAffixes,
+      consumedMaterials,
+    };
+  }
+
+  if (action.kind === 'pick_reveal') {
+    const chosen = next.pendingDesecration!.revealedChoices![action.choiceIndex]!;
+    appendAffixToState(next, chosen);
+    addedAffixes.push(chosen);
+    delete next.pendingDesecration;
+    // Putrefaction promises up to capacity. A chosen family or added tag may
+    // invalidate later entries; skip those rather than presenting an empty reveal.
+    while (next.pendingDesecrations?.length) {
+      const pending = next.pendingDesecrations.shift()!;
+      const report = computePoolProbabilities({ ...next, pendingDesecrations: undefined }, ctx, {
+        pool: 'desecrated', allowedSides: [pending.side], minLevel: pending.minLevel, requiredDesecrationTag: pending.desecrationTag });
+      if (report.totalWeight > 0) { next.pendingDesecration = pending; break; }
+    }
+    if (!next.pendingDesecrations?.length) delete next.pendingDesecrations;
+    return {
+      ok: true,
+      nextState: next,
+      validation,
+      remainingOmenIds,
+      logEn: `Selected Desecrated modifier: ${chosen.enLines.join(' / ')}`,
+      logZh: `选定亵渎词缀：${chosen.zhLines.join(' / ')}`,
+      logZhTw: `選定褻瀆詞綴：${chosen.zhTwLines.join(' / ')}`,
+      addedAffixes,
+      removedAffixes,
+      consumedMaterials,
+    };
+  }
+
+  if (action.kind === 'catalyst') {
+    const cat = ctx.meta.catalysts.find((c) => c.id === action.id)!;
+    const maxCap = next.implicits.some((l) => /Maximum Quality/i.test(l)) ? 40 : 20;
+    const step = action.amount ?? 20;
+    if (next.catalystId !== cat.id) {
+      next.catalystId = cat.id;
+      next.catalystTag = cat.qualityTag;
+      next.catalystQuality = Math.min(maxCap, step);
+    } else {
+      next.catalystQuality = Math.min(maxCap, next.catalystQuality + step);
+    }
+    const unitsUsed = Math.max(1, Math.ceil(step / 5));
+    consumedMaterials[cat.id] = unitsUsed;
+    return {
+      ok: true,
+      nextState: next,
+      validation,
+      remainingOmenIds,
+      logEn: `Applied ${cat.en} -> ${next.catalystQuality}% (${cat.qualityTag}).`,
+      logZh: `使用${cat.zh}，催化品质提升至 ${next.catalystQuality}%。`,
+      logZhTw: `使用${cat.zhTw}，催化品質提升至 ${next.catalystQuality}%。`,
+      addedAffixes,
+      removedAffixes,
+      consumedMaterials,
+    };
+  }
+
+  if (action.kind === 'flux') {
+    const flux = ctx.meta.fluxes.find((f) => f.id === action.id)!;
+    consumedMaterials[flux.id] = 1;
+    const targetGroupMap = {
+      fire: 'FireResistance',
+      cold: 'ColdResistance',
+      lightning: 'LightningResistance',
+      chaos: 'ChaosResistance',
+    } as const;
+    const targetGroup = targetGroupMap[flux.targetResist];
+    const sourceGroups = new Set(['FireResistance', 'ColdResistance', 'LightningResistance']);
+    sourceGroups.delete(targetGroup);
+
+    const convertible = [...next.prefixes, ...next.suffixes].filter((a) => !a.isFractured && !a.forgemark && sourceGroups.has(a.group));
+    const oldAffix = convertible[Math.floor(rng() * convertible.length)]!;
+    removeAffixFromState(next, oldAffix.uid);
+    removedAffixes.push(oldAffix);
+
+    const baseEntry = ctx.bases[next.baseName];
+    const baseTagList = baseEntry?.tags ?? baseEntry?.craftTags ?? [];
+    const pool = resolvePrimaryModPool(next.itemClass, baseTagList);
+    const baseTags = new Set<string>(baseTagList);
+    baseTags.add('default');
+    const tierMap = buildBaseTierRankMap(pool, baseTags, ctx);
+    const targetTiers = ctx.mods
+      .filter((m) => modBelongsToPool(m, pool) && m.g === targetGroup && m.lv <= next.itemLevel && evaluateModSpawnTag(m, getActiveItemTags(next, ctx)).canSpawn)
+      .sort((a, b) => (tierMap.get(a.id) ?? 99) - (tierMap.get(b.id) ?? 99));
+    const desiredRank = oldAffix.tierRank ?? 1;
+    const chosenMod =
+      targetTiers.find((m) => (tierMap.get(m.id) ?? 1) >= desiredRank) ??
+      targetTiers[targetTiers.length - 1] !;
+    const newInst = instantiateRolledMod(chosenMod, 'S', rng, {
+      tierRank: tierMap.get(chosenMod.id) ?? 1,
+    });
+    appendAffixToState(next, newInst);
+    addedAffixes.push(newInst);
+
+    return {
+      ok: true,
+      nextState: next,
+      validation,
+      remainingOmenIds,
+      logEn: `${flux.en}: converted ${oldAffix.enLines[0]} -> ${newInst.enLines[0]}`,
+      logZh: `${flux.zh}：将「${oldAffix.zhLines[0]}」转换为「${newInst.zhLines[0]}」`,
+      logZhTw: `${flux.zhTw}：將「${oldAffix.zhTwLines[0]}」轉換為「${newInst.zhTwLines[0]}」`,
+      addedAffixes,
+      removedAffixes,
+      consumedMaterials,
+    };
+  }
+
+  if (action.kind === 'bone') {
+    const bone = ctx.meta.bones.find((b) => b.id === action.id)!;
+    consumedMaterials[bone.id] = 1;
+    const omens = getMatchingOmens('desecrate', activeOmenIds, ctx);
+    const forcedSide = omens.find((o) => o.addSide)?.addSide;
+    const bossTag = omens.find((o) => o.desecrationTag)?.desecrationTag;
+    if (state.itemClass === 'Jewel') {
+      const count = (state.unstableDesecrationCount ?? 0) + 1;
+      next.unstableDesecrationCount = count;
+      const risk = Math.min(0.75, 0.25 * (count - 1));
+      if (risk > 0 && rng() < risk) {
+        next.destroyed = true;
+        return { ok: true, nextState: next, validation, remainingOmenIds, addedAffixes, removedAffixes, consumedMaterials,
+          logEn: 'Unstable Desecration destroyed the Jewel.', logZh: '不稳定亵渎摧毁了珠宝。', logZhTw: '不穩定褻瀆摧毀了珠寶。' };
+      }
+    }
+    if (omens.some((o) => o.putrefyCorrupt)) {
+      const mark = [...next.prefixes, ...next.suffixes].some((a) => a.isMarkOfAbyssalLord);
+      for (const aff of [...next.prefixes, ...next.suffixes].filter((a) => !a.isFractured)) {
+        removeAffixFromState(next, aff.uid);
+        removedAffixes.push(aff);
+      }
+      const caps = getAffixCapacities(next);
+      const pending = [];
+      for (const side of ['P', 'S'] as const) {
+        const count = (side === 'P' ? caps.maxPrefixes - next.prefixes.length : caps.maxSuffixes - next.suffixes.length);
+        const report = computePoolProbabilities(next, ctx, { pool: 'desecrated', allowedSides: [side], minLevel: bone.minLevel, requiredDesecrationTag: bossTag });
+        // Each pick consumes a distinct family; do not reserve more than can be revealed.
+        const families = side === 'P' ? report.prefixGroups.length : report.suffixGroups.length;
+        for (let i = 0; i < Math.min(count, families); i += 1) pending.push({ boneId: bone.id, side, minLevel: bone.minLevel,
+          desecrationTag: bossTag, upgradedFromMark: mark, rerollsRemaining: 0 });
+      }
+      next.pendingDesecration = pending.shift();
+      next.pendingDesecrations = pending.length ? pending : undefined;
+      next.corrupted = true;
+    } else {
+      const plans = desecrationPlans(next, ctx, bone.minLevel, forcedSide, bossTag);
+      const plan = plans.length === 1 ? plans[0]! : plans[Math.floor(rng() * plans.length)]!;
+      if (plan.victim) {
+        removeAffixFromState(next, plan.victim.uid);
+        removedAffixes.push(plan.victim);
+      }
+      const side = plan.victim?.side ?? (plan.report.prefixWeight <= 0 ? 'S' : plan.report.suffixWeight <= 0 ? 'P'
+        : rng() < plan.report.prefixProbability ? 'P' : 'S');
+      next.pendingDesecration = { boneId: bone.id, side, minLevel: bone.minLevel, desecrationTag: bossTag,
+        upgradedFromMark: plan.victim?.isMarkOfAbyssalLord || undefined, rerollsRemaining: 0 };
+    }
+    return { ok: true, nextState: next, validation, remainingOmenIds, addedAffixes, removedAffixes, consumedMaterials,
+      logEn: `${bone.en}: prepared unrevealed Desecrated modifiers. Reveal at the Well of Souls.`,
+      logZh: `${bone.zh}：已准备待揭露的亵渎词缀，请在灵魂之井揭露。`,
+      logZhTw: `${bone.zhTw}：已準備待揭露的褻瀆詞綴，請在靈魂之井揭露。` };
+  }
+
+  if (action.kind === 'essence') {
+    const essence = ctx.essenceById.get(action.id)!;
+    consumedMaterials[essence.id] = 1;
+    const isHighReplace = essence.tier === 'perfect' || essence.tier === 'corrupted';
+    if (!isHighReplace) {
+      next.rarity = 'RARE';
+      const resolved = resolveEssenceConcreteMod(essence, next, ctx, rng)!;
+      const inst = instantiateRolledMod(resolved.mod, resolved.side, rng, { tierRank: 1 });
+      appendAffixToState(next, inst);
+      addedAffixes.push(inst);
+      return {
+        ok: true,
+        nextState: next,
+        validation,
+        remainingOmenIds,
+        logEn: `${essence.en}: upgraded to Rare & added ${inst.enLines.join(' / ')}`,
+        logZh: `${essence.zh ?? essence.en}：升级为稀有并添加「${inst.zhLines.join(' / ')}」`,
+        logZhTw: `${essence.zhTw ?? essence.en}：升級為稀有並添加「${inst.zhTwLines.join(' / ')}」`,
+        addedAffixes,
+        removedAffixes,
+        consumedMaterials,
+      };
+    }
+
+    const omens = getMatchingOmens('perfect_essence', activeOmenIds, ctx);
+    const removeSide = omens.find((o) => o.removeSide)?.removeSide;
+    const caps = getAffixCapacities(next);
+    const candidates = getRemovableAffixes(next, { side: removeSide }).filter((cand) => {
+      const resolved = resolveEssenceConcreteMod(essence, next, ctx, undefined, cand.uid);
+      if (!resolved) return false;
+      if (getExistingModGroups(next, cand.uid).has(resolved.mod.g)) return false;
+      const pAfter = next.prefixes.filter((p) => p.uid !== cand.uid).length;
+      const sAfter = next.suffixes.filter((s) => s.uid !== cand.uid).length;
+      return resolved.side === 'P' ? pAfter < caps.maxPrefixes : sAfter < caps.maxSuffixes;
+    });
+    const victim = candidates[Math.floor(rng() * candidates.length)]!;
+    removeAffixFromState(next, victim.uid);
+    removedAffixes.push(victim);
+
+    const resolved = resolveEssenceConcreteMod(essence, next, ctx, rng)!;
+    const inst = instantiateRolledMod(resolved.mod, resolved.side, rng, {
+      tierRank: 1,
+      isCrafted: true,
+    });
+    appendAffixToState(next, inst);
+    addedAffixes.push(inst);
+
+    return {
+      ok: true,
+      nextState: next,
+      validation,
+      remainingOmenIds,
+      logEn: `${essence.en}: removed ${victim.enLines[0]} -> added ${inst.enLines[0]}`,
+      logZh: `${essence.zh ?? essence.en}：移除「${victim.zhLines[0]}」，添加「${inst.zhLines[0]}」`,
+      logZhTw: `${essence.zhTw ?? essence.en}：移除「${victim.zhTwLines[0]}」，添加「${inst.zhTwLines[0]}」`,
+      addedAffixes,
+      removedAffixes,
+      consumedMaterials,
+    };
+  }
+
+  if (action.kind === 'mark' || action.kind === 'reforge_marks' || action.kind === 'alloy' || action.kind === 'verisium') {
+    let logEn = '', logZh = '', logZhTw = '';
+    if (action.kind === 'mark') {
+      const def = ctx.meta.marks!.find((m) => m.id === action.id)!;
+      const target = [...next.prefixes, ...next.suffixes].find((a) => a.uid === action.targetUid)!;
+      target.forgemark = { markId: def.id, kind: def.kind, minLevel: def.minLevel, bloodforgedFaction: def.bloodforgedFaction };
+      consumedMaterials[def.id] = 1;
+      logEn = `Applied ${def.en}; use the Reforging Bench to reveal.`;
+      logZh = `已使用${def.zh}，请在重铸台揭露。`; logZhTw = `已使用${def.zhTw}，請在重鑄台揭露。`;
+    } else if (action.kind === 'reforge_marks') {
+      for (const old of [...next.prefixes, ...next.suffixes].filter((a) => a.forgemark)) {
+        const mark = old.forgemark!;
+        const memo = new Map<string, boolean>();
+        const candidates = reforgeCandidates(next, old, ctx).filter((c) => canCompleteReforge(previewReforge(next, old, c.mod), ctx, memo));
+        let weight = rng() * candidates.reduce((sum, c) => sum + c.effectiveWeight, 0);
+        const picked = candidates.find((c) => { weight -= c.effectiveWeight; return weight <= 0; }) ?? candidates[candidates.length - 1]!;
+        const mod = picked.mod;
+        const tierMap = buildBaseTierRankMap(mod.p, getActiveItemTags(next, ctx, old.uid), ctx);
+        removeAffixFromState(next, old.uid);
+        const inst = instantiateRolledMod(mod, old.side, rng, { tierRank: picked.tierRank ?? tierMap.get(mod.id), isFractured: true });
+        if (mark.kind === 'bloodmark') { inst.pool = 'bloodforged'; inst.isBloodforged = true; }
+        appendAffixToState(next, inst); removedAffixes.push(old); addedAffixes.push(inst);
+      }
+      logEn = 'Reforging Bench revealed Fractured modifiers.';
+      logZh = '重铸台揭露了分裂词缀。'; logZhTw = '重鑄台揭露了分裂詞綴。';
+    } else if (action.kind === 'alloy') {
+      const mod = ctx.modById.get(action.modId)!;
+      const side = inferExclusiveModSide(mod);
+      const omens = getMatchingOmens('perfect_essence', activeOmenIds, ctx);
+      const caps = getAffixCapacities(next);
+      const victims = getRemovableAffixes(next, { side: omens.find((o) => o.removeSide)?.removeSide }).filter((a) => evaluateModSpawnTag(mod, getActiveItemTags(next, ctx, a.uid)).canSpawn
+        && (a.side === side || (side === 'P' ? next.prefixes.length < caps.maxPrefixes : next.suffixes.length < caps.maxSuffixes)));
+      const victim = victims[Math.floor(rng() * victims.length)]!;
+      removeAffixFromState(next, victim.uid); removedAffixes.push(victim);
+      const inst = instantiateRolledMod(mod, side, rng); appendAffixToState(next, inst); addedAffixes.push(inst);
+      consumedMaterials[action.modId] = 1;
+      logEn = 'Alloy replaced a modifier.'; logZh = '合金替换了一个词缀。'; logZhTw = '合金替換了一個詞綴。';
+    } else {
+      const base = ctx.bases[action.targetBaseName]!;
+      next.baseName = action.targetBaseName;
+      next.itemClass = base.itemClass ?? base.itemType ?? state.itemClass;
+      next.subType = base.subType; next.socketLimit = base.socketLimit ?? 0;
+      next.implicits = base.implicit?.split(/\r?\n/).map((l) => l.trim()).filter(Boolean) ?? [];
+      const bonuses = parseImplicitAffixBonuses(next.implicits);
+      next.prefixLimitBonus = bonuses.prefixBonus; next.suffixLimitBonus = bonuses.suffixBonus;
+      consumedMaterials.Verisium = 1;
+      logEn = `Verisium transformed the base to ${next.baseName}.`;
+      logZh = '维里西姆转换了物品底材。'; logZhTw = '維里西姆轉換了物品基底。';
+    }
+    return { ok: true, nextState: next, validation, remainingOmenIds, logEn, logZh, logZhTw, addedAffixes, removedAffixes, consumedMaterials };
+  }
+
+  if (action.kind !== 'currency') {
+    return {
+      ok: false,
+      nextState: state,
+      validation: failValidation('unsupported_action', 'Unsupported crafting action.', '暂不支持该工艺操作。', '暫不支援該工藝操作。'),
+      remainingOmenIds: [...activeOmenIds],
+      logEn: 'Unsupported crafting action.',
+      logZh: '暂不支持该工艺操作。',
+      logZhTw: '暫不支援該工藝操作。',
+      addedAffixes,
+      removedAffixes,
+      consumedMaterials,
+    };
+  }
+
+  // Standard & Tiered Currencies
+  const cur = ctx.meta.currencies.find((c) => c.id === action.id)!;
+  consumedMaterials[cur.id] = 1;
+
+  switch (cur.operation) {
+    case 'transmute': {
+      next.rarity = 'MAGIC';
+      const report = computePoolProbabilities(next, ctx, { minLevel: cur.minLevel });
+      const picked = sampleFromPoolReport(report, rng)!;
+      const inst = instantiateRolledMod(picked.mod, picked.side, rng, { tierRank: picked.tierRank });
+      appendAffixToState(next, inst);
+      addedAffixes.push(inst);
+      break;
+    }
+    case 'augment': {
+      const report = computePoolProbabilities(next, ctx, { minLevel: cur.minLevel });
+      const picked = sampleFromPoolReport(report, rng)!;
+      const inst = instantiateRolledMod(picked.mod, picked.side, rng, { tierRank: picked.tierRank });
+      appendAffixToState(next, inst);
+      addedAffixes.push(inst);
+      break;
+    }
+    case 'regal': {
+      const omens = getMatchingOmens('regal', activeOmenIds, ctx);
+      const homog = omens.some((o) => o.homogenising);
+      const existingTags = homog ? getExistingModCategoryTags(next) : undefined;
+      next.rarity = 'RARE';
+      const report = computePoolProbabilities(next, ctx, {
+        minLevel: cur.minLevel,
+        allowedSides: omens.find((o) => o.addSide)?.addSide ? [omens.find((o) => o.addSide)!.addSide!] : undefined,
+        ...(existingTags ? { homogenisingTags: existingTags } : {}),
+      });
+      const picked = sampleFromPoolReport(report, rng)!;
+      const inst = instantiateRolledMod(picked.mod, picked.side, rng, { tierRank: picked.tierRank });
+      appendAffixToState(next, inst);
+      addedAffixes.push(inst);
+      break;
+    }
+    case 'exalt': {
+      const omens = getMatchingOmens('exalt', activeOmenIds, ctx);
+      const sideOmen = omens.find((o) => o.addSide);
+      const countOmen = omens.find((o) => (o.addCount ?? 1) > 1);
+      const catOmen = omens.find((o) => o.catalystWeightPerPct);
+      const homog = omens.some((o) => o.homogenising);
+      const catDef = next.catalystId ? ctx.meta.catalysts.find((c) => c.id === next.catalystId) : undefined;
+      const catMult =
+        catOmen && catDef && next.catalystQuality > 0
+          ? 1 + next.catalystQuality * (catOmen.catalystWeightPerPct ?? 0.1)
+          : 1;
+
+      const slams = countOmen?.addCount ?? 1;
+      for (let i = 0; i < slams; i += 1) {
+        const homogTags = homog ? getExistingModCategoryTags(next) : undefined;
+        const report = computePoolProbabilities(next, ctx, {
+          allowedSides: sideOmen ? [sideOmen.addSide!] : ['P', 'S'],
+          minLevel: cur.minLevel,
+          ...(catMult > 1 && catDef ? { catalystMatchTags: catDef.matchTags, catalystMultiplier: catMult } : {}),
+          ...(homogTags ? { homogenisingTags: homogTags } : {}),
+        });
+        const picked = sampleFromPoolReport(report, rng);
+        if (!picked) break;
+        const inst = instantiateRolledMod(picked.mod, picked.side, rng, { tierRank: picked.tierRank });
+        appendAffixToState(next, inst);
+        addedAffixes.push(inst);
+      }
+      if (catOmen) {
+        next.catalystQuality = 0;
+        delete next.catalystId;
+        delete next.catalystTag;
+      }
+      break;
+    }
+    case 'chaos': {
+      const omens = getMatchingOmens('chaos', activeOmenIds, ctx);
+      const sideOmen = omens.find((o) => o.removeSide);
+      const whittling = omens.some((o) => o.removeLowestLevel);
+      const removable = getRemovableAffixes(next, {
+        side: sideOmen?.removeSide,
+        lowestLevelOnly: whittling,
+      }).filter((cand) => {
+        const rep = computePoolProbabilities(next, ctx, { minLevel: cur.minLevel, excludeUid: cand.uid });
+        return rep.totalWeight > 0;
+      });
+      const victim = removable[Math.floor(rng() * removable.length)]!;
+      removeAffixFromState(next, victim.uid);
+      removedAffixes.push(victim);
+
+      const report = computePoolProbabilities(next, ctx, { minLevel: cur.minLevel });
+      const picked = sampleFromPoolReport(report, rng)!;
+      const inst = instantiateRolledMod(picked.mod, picked.side, rng, { tierRank: picked.tierRank });
+      appendAffixToState(next, inst);
+      addedAffixes.push(inst);
+      break;
+    }
+    case 'alchemy': {
+      removedAffixes.push(...next.prefixes, ...next.suffixes);
+      next.prefixes = []; next.suffixes = []; next.rarity = 'RARE';
+      const omens = getMatchingOmens('alchemy', activeOmenIds, ctx);
+      const maxSide = omens.find((o) => o.alchemyMaxSide)?.alchemyMaxSide;
+      for (let i = 0; i < 4; i += 1) {
+        const allowedSides = maxSide ? [i < 3 ? maxSide : maxSide === 'P' ? 'S' : 'P'] as Array<'P' | 'S'> : undefined;
+        const report = computePoolProbabilities(next, ctx, { minLevel: cur.minLevel, allowedSides });
+        const picked = sampleFromPoolReport(report, rng);
+        if (!picked) break;
+        const inst = instantiateRolledMod(picked.mod, picked.side, rng, { tierRank: picked.tierRank });
+        appendAffixToState(next, inst); addedAffixes.push(inst);
+      }
+      break;
+    }
+    case 'annul': {
+      const omens = getMatchingOmens('annul', activeOmenIds, ctx);
+      const count = Math.max(1, ...omens.map((o) => o.removeCount ?? 1));
+      for (let i = 0; i < count; i += 1) {
+        const removable = getRemovableAffixes(next, { side: omens.find((o) => o.removeSide)?.removeSide,
+          desecratedOnly: omens.some((o) => o.desecratedOnly), lowestLevelOnly: omens.some((o) => o.removeLowestLevel) });
+        if (!removable.length) break;
+        const victim = removable[Math.floor(rng() * removable.length)]!;
+        removeAffixFromState(next, victim.uid); removedAffixes.push(victim);
+      }
+      break;
+    }
+    case 'divine': {
+      const omens = getMatchingOmens('divine', activeOmenIds, ctx);
+      const blessed = omens.some((o) => o.rerollImplicitsOnly);
+      const sanctify = omens.some((o) => o.sanctify);
+      if (blessed) {
+        const baseTemplates = ctx.bases[next.baseName]?.implicit?.split(/\r?\n/).map((l) => l.trim()).filter(Boolean) ?? [];
+        next.implicits = rerollImplicitValues(next.implicits, baseTemplates, rng);
+        if (next.corruptedImplicits) {
+          const corruptedTemplates = ctx.mods.filter((m) => modBelongsToPool(m, 'corrupted') && m.lv <= next.itemLevel).flatMap((m) => m.s);
+          next.corruptedImplicits = rerollImplicitValues(next.corruptedImplicits, corruptedTemplates, rng);
+        }
+      } else if (sanctify) {
+        next.prefixes = next.prefixes.map((a) => sanctifyAffix(a, rng));
+        next.suffixes = next.suffixes.map((a) => sanctifyAffix(a, rng));
+        next.sanctified = true;
+      } else {
+        next.prefixes = next.prefixes.map((p) => rerollAffixValues(p, ctx.modById.get(p.modId), rng));
+        next.suffixes = next.suffixes.map((s) => rerollAffixValues(s, ctx.modById.get(s.modId), rng));
+      }
+      return { ok: true, nextState: next, validation, remainingOmenIds, addedAffixes, removedAffixes, consumedMaterials,
+        logEn: sanctify ? 'Sanctified all explicit modifiers.' : blessed ? 'Rerolled implicit values.' : 'Rerolled explicit values.',
+        logZh: sanctify ? '已圣化所有外延词缀。' : blessed ? '已重掷基底词缀数值。' : '已重掷外延词缀数值。',
+        logZhTw: sanctify ? '已聖化所有外延詞綴。' : blessed ? '已重擲基底詞綴數值。' : '已重擲外延詞綴數值。' };
+    }
+    case 'vaal': {
+      const omens = getMatchingOmens('vaal', activeOmenIds, ctx);
+      const corrupted = ctx.mods.filter((m) => modBelongsToPool(m, 'corrupted') && m.lv <= next.itemLevel
+        && evaluateModSpawnTag(m, getActiveItemTags(next, ctx)).canSpawn);
+      const outcomes = vaalOutcomes(next, ctx, omens.some((o) => o.removeDoNothing));
+      const outcome = outcomes[Math.floor(rng() * outcomes.length)];
+      if (outcome === 'implicit') {
+        const mod = corrupted[Math.floor(rng() * corrupted.length)]!;
+        next.corruptedImplicits = instantiateRolledMod(mod, 'P', rng).enLines;
+      } else if (outcome === 'socket') next.socketCount += 1;
+      else if (outcome === 'reroll') {
+        const count = 1 + Math.floor(rng() * 2);
+        const victims = getRemovableAffixes(next);
+        for (let i = 0; i < count && victims.length; i += 1) {
+          const eligible = victims.filter((a) => computePoolProbabilities(next, ctx, { excludeUid: a.uid }).totalWeight > 0);
+          if (!eligible.length) break;
+          const victim = eligible[Math.floor(rng() * eligible.length)]!;
+          victims.splice(victims.indexOf(victim), 1);
+          removeAffixFromState(next, victim.uid); removedAffixes.push(victim);
+          const picked = sampleFromPoolReport(computePoolProbabilities(next, ctx), rng)!;
+          const inst = instantiateRolledMod(picked.mod, picked.side, rng, { tierRank: picked.tierRank });
+          appendAffixToState(next, inst); addedAffixes.push(inst);
+        }
+      }
+      next.corrupted = true;
+      return { ok: true, nextState: next, validation, remainingOmenIds, addedAffixes, removedAffixes, consumedMaterials,
+        logEn: `Vaal Orb corrupted the item (${outcome ?? 'nothing'}).`, logZh: '瓦尔宝珠已腐化物品。', logZhTw: '瓦爾寶珠已腐化物品。' };
+    }
+    case 'fracture': {
+      const all = [...next.prefixes, ...next.suffixes].filter((a) => !a.isFractured && !a.isDesecrated && !a.forgemark);
+      const pick = all[Math.floor(rng() * all.length)]!;
+      pick.isFractured = true;
+      return {
+        ok: true,
+        nextState: next,
+        validation,
+        remainingOmenIds,
+        logEn: `${cur.en}: fractured "${pick.enLines[0]}"!`,
+        logZh: `${cur.zh}：成功分裂锁定「${pick.zhLines[0]}」！`,
+        logZhTw: `${cur.zhTw}：成功分裂鎖定「${pick.zhTwLines[0]}」！`,
+        addedAffixes,
+        removedAffixes,
+        consumedMaterials,
+      };
+    }
+    case 'socket': {
+      next.socketCount = Math.min(next.socketLimit, next.socketCount + 1);
+      return {
+        ok: true,
+        nextState: next,
+        validation,
+        remainingOmenIds,
+        logEn: `${cur.en}: sockets increased to ${next.socketCount}/${next.socketLimit}.`,
+        logZh: `${cur.zh}：镶嵌孔提升至 ${next.socketCount}/${next.socketLimit}。`,
+        logZhTw: `${cur.zhTw}：鑲嵌孔提升至 ${next.socketCount}/${next.socketLimit}。`,
+        addedAffixes,
+        removedAffixes,
+        consumedMaterials,
+      };
+    }
+    case 'quality': {
+      next.quality = 20;
+      return {
+        ok: true,
+        nextState: next,
+        validation,
+        remainingOmenIds,
+        logEn: `${cur.en}: base Quality set to 20%.`,
+        logZh: `${cur.zh}：基础品质已提升至 20%。`,
+        logZhTw: `${cur.zhTw}：基礎品質已提升至 20%。`,
+        addedAffixes,
+        removedAffixes,
+        consumedMaterials,
+      };
+    }
+  }
+
+  const addTextEn = addedAffixes.map((a) => a.enLines[0]).join('; ');
+  const addTextZh = addedAffixes.map((a) => a.zhLines[0]).join('；');
+  const addTextTw = addedAffixes.map((a) => a.zhTwLines[0]).join('；');
+  const remTextEn = removedAffixes.map((a) => a.enLines[0]).join('; ');
+  const remTextZh = removedAffixes.map((a) => a.zhLines[0]).join('；');
+  const remTextTw = removedAffixes.map((a) => a.zhTwLines[0]).join('；');
+
+  const logEn =
+    removedAffixes.length > 0 && addedAffixes.length > 0
+      ? `${cur.en}: removed "${remTextEn}" -> added "${addTextEn}"`
+      : addedAffixes.length > 0
+        ? `${cur.en}: added "${addTextEn}"`
+        : `${cur.en}: removed "${remTextEn}"`;
+  const logZh =
+    removedAffixes.length > 0 && addedAffixes.length > 0
+      ? `${cur.zh}：移除「${remTextZh}」→ 添加「${addTextZh}」`
+      : addedAffixes.length > 0
+        ? `${cur.zh}：添加「${addTextZh}」`
+        : `${cur.zh}：移除「${remTextZh}」`;
+  const logZhTw =
+    removedAffixes.length > 0 && addedAffixes.length > 0
+      ? `${cur.zhTw}：移除「${remTextTw}」→ 添加「${addTextTw}」`
+      : addedAffixes.length > 0
+        ? `${cur.zhTw}：添加「${addTextTw}」`
+        : `${cur.zhTw}：移除「${remTextTw}」`;
+
+  return {
+    ok: true,
+    nextState: next,
+    validation,
+    remainingOmenIds,
+    logEn,
+    logZh,
+    logZhTw,
+    addedAffixes,
+    removedAffixes,
+    consumedMaterials,
+  };
+}
