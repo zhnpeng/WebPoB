@@ -16,12 +16,22 @@
  *   node scripts/sync-data/build-poe2-crafting-data.mjs \
  *     --pob2-dir <upstream-pob2-checkout> \
  *     --trade-dir <trade2-localization-cache> \
+ *     --live-dir <Tencent-poe2-cache> \
+ *     --cdn-dir <GGG-1.0.0.1-decoded-tables> \
  *     [--data-dir apps/web/public/data]
- * Input directories can also be supplied via WEBPOB_POB2_DIR and WEBPOB_TRADE2_DIR.
+ * Input directories can also be supplied via WEBPOB_POB2_DIR, WEBPOB_TRADE2_DIR,
+ * WEBPOB_POE2_LIVE_DIR and WEBPOB_POE2_CDN_DIR. The manifest is managed separately.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
+import { register } from 'tsx/esm/api';
+
+// Reuse the application's maintained client templates, including numeric ranges.
+register();
+const { localizeStatLine } = await import('../../packages/i18n/src/normalizer.ts');
+const { toTraditionalZh } = await import('../../packages/i18n/src/traditional.ts');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../..');
@@ -30,17 +40,21 @@ function parseArgs(argv) {
   const opts = {
     pob2Dir: process.env.WEBPOB_POB2_DIR,
     tradeDir: process.env.WEBPOB_TRADE2_DIR,
+    liveDir: process.env.WEBPOB_POE2_LIVE_DIR,
+    cdnDir: process.env.WEBPOB_POE2_CDN_DIR,
     dataDir: path.resolve(REPO_ROOT, 'apps/web/public/data'),
   };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--pob2-dir' && argv[i + 1]) opts.pob2Dir = path.resolve(REPO_ROOT, argv[++i]);
     else if (a === '--trade-dir' && argv[i + 1]) opts.tradeDir = path.resolve(REPO_ROOT, argv[++i]);
+    else if (a === '--live-dir' && argv[i + 1]) opts.liveDir = path.resolve(REPO_ROOT, argv[++i]);
+    else if (a === '--cdn-dir' && argv[i + 1]) opts.cdnDir = path.resolve(REPO_ROOT, argv[++i]);
     else if (a === '--data-dir' && argv[i + 1]) opts.dataDir = path.resolve(REPO_ROOT, argv[++i]);
     else throw new Error(`Unknown or incomplete argument: ${a}`);
   }
-  if (!opts.pob2Dir || !opts.tradeDir) {
-    throw new Error('Usage: build-poe2-crafting-data.mjs --pob2-dir <checkout> --trade-dir <cache> [--data-dir <output>]; alternatively set WEBPOB_POB2_DIR and WEBPOB_TRADE2_DIR.');
+  if (!opts.pob2Dir || !opts.tradeDir || !opts.liveDir || !opts.cdnDir) {
+    throw new Error('Required: --pob2-dir <checkout> --trade-dir <cache> --live-dir <Tencent poe2 cache containing decoded/ and csd/> --cdn-dir <GGG decoded tables>; alternatively set WEBPOB_POB2_DIR, WEBPOB_TRADE2_DIR, WEBPOB_POE2_LIVE_DIR, WEBPOB_POE2_CDN_DIR.');
   }
   return opts;
 }
@@ -1194,10 +1208,238 @@ function buildCraftMetaPayload() {
   };
 }
 
+/* ========================= Live 1.0 Client Descriptions ========================= */
+
+const RANGE_TOKEN = /\([+-]?\d+(?:\.\d+)?-[+-]?\d+(?:\.\d+)?\)/g;
+const rangeCount = text => (text.match(RANGE_TOKEN) ?? []).length;
+const hasMarkup = text => /\{\d+(?::[^}]*)?\}|\[[^\]]+\]/.test(text);
+const cleanClient = text => text.replace(/\\n/g, ' ').replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1').replace(/\s+/g, ' ').trim();
+const validTranslation = (text, source) => Boolean(text && !hasMarkup(text) && rangeCount(text) === rangeCount(source));
+const sha256 = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+function readRequiredJson(file) {
+  const data = loadJsonIfExists(file);
+  if (!data) throw new Error(`Missing required source: ${path.basename(file)}`);
+  return data;
+}
+
+function loadClientData(opts) {
+  const read = name => readRequiredJson(path.join(opts.liveDir, 'decoded', `${name}.json`));
+  const client = {
+    mods: read('Mods'), cnMods: read('Mods.Simplified Chinese'), stats: read('Stats'), tags: read('Tags'),
+    bases: read('BaseItemTypes'), cnBases: read('BaseItemTypes.Simplified Chinese'), currencies: read('CurrencyItems'),
+    cdnMods: readRequiredJson(path.join(opts.cdnDir, 'Mods.json')),
+    twBases: readRequiredJson(path.join(opts.cdnDir, 'BaseItemTypes.Traditional Chinese.json')),
+    descriptions: [],
+  };
+  client.modById = new Map(client.mods.map(row => [row.Id, row]));
+  client.cnModById = new Map(client.cnMods.map(row => [row.Id, row]));
+  client.cdnModById = new Map(client.cdnMods.map(row => [row.Id, row]));
+  client.baseById = new Map(client.bases.map(row => [row.Id.split('/').at(-1), row]));
+  client.cnBaseById = new Map(client.cnBases.map(row => [row.Id, row]));
+  client.twBaseById = new Map(client.twBases.map(row => [row.Id, row]));
+  const csdDir = path.join(opts.liveDir, 'csd');
+  for (const file of fs.readdirSync(csdDir).filter(file => file.endsWith('.csd')).sort()) {
+    const text = fs.readFileSync(path.join(csdDir, file), 'utf8').replace(/\r/g, '');
+    for (const block of text.split(/^description\s*\n/m).slice(1)) {
+      const header = block.match(/^\s*(\d+)\s+([^\n]+)\n/);
+      if (!header) continue;
+      const ids = header[2].trim().split(/\s+/);
+      if (ids.length !== Number(header[1])) continue;
+      const languages = { English: [] };
+      let language = 'English';
+      for (const line of block.slice(header[0].length).split('\n')) {
+        const lang = line.match(/^\s*lang "([^"]+)"/);
+        if (lang) { language = lang[1]; languages[language] = []; continue; }
+        const entry = line.match(/^\s*([^"\n]+?)\s+"((?:\\.|[^"\\])*)"(.*)$/);
+        if (!entry) continue;
+        languages[language].push({ selectors: entry[1].trim().split(/\s+/), text: cleanClient(entry[2].replace(/\\"/g, '"')), flags: entry[3] });
+      }
+      client.descriptions.push({ ids, languages, file });
+    }
+  }
+  return client;
+}
+
+function selectorMatches(selector, value) {
+  if (selector === '#') return true;
+  if (selector.includes('|')) {
+    const [lo, hi] = selector.split('|');
+    return (lo === '#' || value >= Number(lo)) && (hi === '#' || value <= Number(hi));
+  }
+  return value === Number(selector);
+}
+
+function renderDescription(entry, ranges) {
+  return entry.text.replace(/\{(\d+)(?::([^}]+))?\}/g, (_, index, format) => {
+    let values = [...ranges[Number(index)]];
+    for (const flag of entry.flags.matchAll(/(negate|divide_by_one_hundred|per_minute_to_per_second|milliseconds_to_seconds_2dp_if_required)\s+(\d+)/g)) {
+      if (Number(flag[2]) !== Number(index) + 1) continue;
+      const scale = { negate: -1, divide_by_one_hundred: 0.01, per_minute_to_per_second: 1 / 60, milliseconds_to_seconds_2dp_if_required: 0.001 }[flag[1]];
+      values = values.map(value => Number((value * scale).toFixed(6)));
+    }
+    values.sort((a, b) => a - b);
+    const token = values[0] === values[1] ? String(values[0]) : `(${values[0]}-${values[1]})`;
+    return format?.startsWith('+') && values[0] >= 0 ? `+${token}` : token;
+  });
+}
+
+function describeClientMod(row, client, language) {
+  const values = new Map();
+  for (let i = 1; i <= 8; i++) {
+    if (row[`Stat${i}`] !== null) values.set(client.stats[row[`Stat${i}`]].Id, row[`Stat${i}Value`]);
+  }
+  const used = new Set();
+  const lines = [];
+  // Hybrid descriptions must consume their complete stat tuple before single-stat descriptions.
+  for (const desc of client.descriptions.filter(desc => desc.file === 'stat_descriptions.csd').sort((a, b) => b.ids.length - a.ids.length)) {
+    if (!desc.ids.every(id => values.has(id) && !used.has(id))) continue;
+    const ranges = desc.ids.map(id => values.get(id));
+    const entries = desc.languages[language] ?? desc.languages['Simplified Chinese'];
+    const choose = candidates => candidates?.find(entry => entry.selectors.every((selector, i) => selectorMatches(selector, ranges[i]?.[1])))
+      // Disabled zero-valued rows still need a faithful description in the catalog.
+      ?? candidates?.find(entry => entry.selectors.every(selector => selector === '#' || selector === '1|#'));
+    const entry = choose(entries);
+    if (!entry) continue;
+    if (/mages_legacy_index/.test(entry.flags)) {
+      // This is an enum of named Mage legacies, not a numeric stat multiplier.
+      lines.push(language === 'English' ? "Grants a Mage's Legacy" : language === 'Traditional Chinese' ? '賦予一位法師的傳承' : '赋予一位法师的传承');
+    } else {
+      let line = renderDescription(entry, ranges);
+      if (language === 'Traditional Chinese' && !desc.languages[language]) line = toTraditionalZh(line);
+      lines.push(line.replace(/觸發觸發/g, '觸發'));
+    }
+    desc.ids.forEach(id => used.add(id));
+  }
+  const missing = [...values.keys()].filter(id => !used.has(id));
+  if (missing.length) {
+    if (missing.every(id => id === 'dummy_stat_display_nothing')) {
+      lines.push(language === 'English' ? 'No displayed effect (disabled modifier)' : language === 'Traditional Chinese' ? '無顯示效果（停用詞綴）' : '无显示效果（停用词缀）');
+    } else throw new Error(`Missing ${language} client description: ${row.Id}: ${missing.join(', ')}`);
+  }
+  return lines;
+}
+
+function buildClientTemplateTranslator(client) {
+  const templates = [];
+  const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*');
+  const token = '([+-]?(?:\\([+-]?\\d+(?:\\.\\d+)?-[+-]?\\d+(?:\\.\\d+)?\\)|\\d+(?:\\.\\d+)?))';
+  for (const desc of client.descriptions) {
+    for (const [i, en] of desc.languages.English.entries()) {
+      const indices = [];
+      let offset = 0;
+      let pattern = '';
+      for (const match of en.text.matchAll(/\{(\d+)(?::[^}]+)?\}/g)) {
+        pattern += escape(en.text.slice(offset, match.index)) + token;
+        indices.push(Number(match[1])); offset = match.index + match[0].length;
+      }
+      pattern += escape(en.text.slice(offset));
+      templates.push({ pattern: new RegExp(`^${pattern}$`, 'i'), indices, en, cn: desc.languages['Simplified Chinese']?.[i], tw: desc.languages['Traditional Chinese']?.[i] });
+    }
+  }
+  return (source, language) => {
+    for (const template of templates) {
+      const match = source.match(template.pattern);
+      if (!match) continue;
+      const localized = language === 'Traditional Chinese' ? template.tw ?? template.cn : template.cn;
+      if (!localized) continue;
+      // English and localized rows must express the same selector branch and scaling.
+      if (localized.selectors.join(' ') !== template.en.selectors.join(' ')) continue;
+      const tokens = new Map(template.indices.map((index, i) => [index, match[i + 1]]));
+      let result = localized.text.replace(/\{(\d+)(?::[^}]+)?\}/g, (_, index) => tokens.get(Number(index)) ?? `{${index}}`);
+      if (language === 'Traditional Chinese' && !template.tw) result = toTraditionalZh(result);
+      if (validTranslation(result, source)) return result;
+    }
+    return undefined;
+  };
+}
+
+
+function enrichLiveCraftMeta(meta, client, pobDataDir) {
+  const omenIds = {
+    OmenofSinistralAlchemy: 'OmenOnAlchemyMaximumPrefixes', OmenofDextralAlchemy: 'OmenOnAlchemyMaximumSuffixes',
+    OmenofSinistralCoronation: 'OmenOnRegalPrefix', OmenofDextralCoronation: 'OmenOnRegalSuffix',
+    OmenofGreaterAnnulment: 'OmenOnAnnulRemoveTwoMods', OmenoftheBlessed: 'OmenOnDivineRerollImplicits',
+    OmenofSanctification: 'OmenOnDivineSanctify', OmenofPutrefaction: 'OmenOnAbyssVeilAllAndCorrupt',
+    OmenofCorruption: 'OmenOnVaalRemoveDoNothingOutcome',
+  };
+  const names = id => {
+    const catalogName = meta.omens.find(omen => omen.id === id)?.en.replace(' (Legacy)', '');
+    const base = client.baseById.get(omenIds[id] ?? id) ?? client.bases.find(base => base.Name === catalogName);
+    if (!base) throw new Error(`Missing live currency base: ${id}`);
+    const zh = client.cnBaseById.get(base.Id)?.Name;
+    if (!zh) throw new Error(`Missing Tencent currency name: ${id}`);
+    return { en: base.Name, zh, zhTw: client.twBaseById.get(base.Id)?.Name ?? toTraditionalZh(zh) };
+  };
+  meta.currencies.push({ id: 'CurrencyCorrupt', tier: 'special', operation: 'vaal', minLevel: 0,
+    ...names('CurrencyCorrupt'), descEn: 'Corrupts an item, modifying it unpredictably.', descZh: '腐化一件物品，使其发生不可预测的变化。', descZhTw: '腐化一件物品，使其發生不可預測的變化。' });
+  meta.currencies.find(currency => currency.id === 'QualityCurrency').qualityTarget = 'any';
+  for (const [id, qualityTarget] of [['CurrencyWeaponQuality', 'weapon'], ['CurrencyArmourQuality', 'armour'], ['CurrencyMagicQuality', 'caster'], ['CurrencyFlaskQuality', 'flask']]) {
+    const { en, zh, zhTw } = names(id);
+    meta.currencies.push({ id, tier: 'utility', operation: 'quality', minLevel: 0, qualityTarget, en, zh, zhTw,
+      descEn: `Improves the quality of ${qualityTarget === 'caster' ? 'a wand, staff or sceptre' : qualityTarget === 'flask' ? 'a flask' : qualityTarget === 'weapon' ? 'a martial weapon' : 'armour'}.`,
+      descZh: `提高${{ weapon: '武器', armour: '护甲', caster: '法杖、长杖或权杖', flask: '药剂' }[qualityTarget]}的品质。`,
+      descZhTw: `提高${{ weapon: '武器', armour: '護甲', caster: '法杖、長杖或權杖', flask: '藥劑' }[qualityTarget]}的品質。` });
+  }
+  const newOmens = [
+    ['OmenofSinistralAlchemy', 'alchemy', { alchemyMaxSide: 'P' }, 'Your next Orb of Alchemy adds the maximum number of Prefix modifiers.', '下一个点金石添加最大数量的前缀词缀。'],
+    ['OmenofDextralAlchemy', 'alchemy', { alchemyMaxSide: 'S' }, 'Your next Orb of Alchemy adds the maximum number of Suffix modifiers.', '下一个点金石添加最大数量的后缀词缀。'],
+    ['OmenofSinistralCoronation', 'regal', { addSide: 'P' }, 'Your next Regal Orb adds only a Prefix modifier.', '下一个富豪石只添加前缀词缀。'],
+    ['OmenofDextralCoronation', 'regal', { addSide: 'S' }, 'Your next Regal Orb adds only a Suffix modifier.', '下一个富豪石只添加后缀词缀。'],
+    ['OmenofGreaterAnnulment', 'annul', { removeCount: 2 }, 'Your next Orb of Annulment removes two modifiers.', '下一个剥离石移除两条词缀。'],
+    ['OmenoftheBlessed', 'divine', { rerollImplicitsOnly: true }, 'Your next Divine Orb rerolls only implicit modifiers.', '下一个神圣石只重置基底词缀。'],
+    ['OmenofSanctification', 'divine', { sanctify: true }, 'Your next Divine Orb used on a Rare item Sanctifies it.', '下一个对稀有物品使用的神圣石会使其神圣化。'],
+    ['OmenofPutrefaction', 'desecrate', { putrefyCorrupt: true }, 'Your next Desecration replaces all modifiers with up to 6 unrevealed modifiers and Corrupts the item.', '下一次亵渎会替换所有词缀，添加至多 6 条未揭露词缀，并腐化物品。'],
+    ['OmenofCorruption', 'vaal', { removeDoNothing: true }, 'Your next Vaal Orb cannot have a no-change outcome.', '下一个瓦尔宝珠不会产生无变化的结果。'],
+  ];
+  for (const [id, operation, flags, descEn, descZh] of newOmens) {
+    meta.omens.push({ id, group: operation === 'desecrate' ? 'abyss' : 'equipment', operation,
+      exclusiveGroup: flags.alchemyMaxSide ? 'alchemy-side' : flags.addSide ? 'regal-side' : `${operation}-${id}`, ...flags,
+      ...names(id), descEn, descZh, descZhTw: toTraditionalZh(descZh) });
+  }
+  for (const omen of meta.omens) Object.assign(omen, names(omen.id));
+  for (const catalyst of [...meta.catalysts]) {
+    catalyst.targetCategory = 'jewellery';
+    const id = `CurrencyJewelQuality${catalyst.qualityTag[0].toUpperCase()}${catalyst.qualityTag.slice(1)}`;
+    meta.catalysts.push({ ...catalyst, id, targetCategory: 'jewel', ...names(id) });
+  }
+  meta.marks = [];
+  const bloodmarks = {
+    karui: ['weapon', 'karui'], ezomyte: ['armour', 'ezomyte'], maraketh: ['jewellery', 'maraketh'],
+    vampire_jewellery: ['amulet_belt', 'vampire'], vampire_jewel: ['jewel', 'vampire'],
+  };
+  for (const currency of client.currencies) {
+    if (!currency.Action.startsWith('conquerors_reforge')) continue;
+    const base = client.bases[currency.BaseItemType];
+    const id = base.Id.split('/').at(-1);
+    if (id.endsWith('Quest')) continue;
+    const suffix = currency.Action.replace('conquerors_reforge_', '');
+    const faction = bloodmarks[suffix];
+    const kind = faction ? 'bloodmark' : suffix.endsWith('_mod_tier') ? 'upgrading_forgemark' : 'forgemark';
+    const targetGroup = faction?.[0] ?? suffix.split('_')[0];
+    const tier = suffix.endsWith('_high') ? 'perfect' : suffix.endsWith('_low') || suffix === 'jewel' || kind !== 'forgemark' ? 'normal' : 'greater';
+    const minLevel = kind === 'forgemark' ? { normal: 0, greater: 35, perfect: 50 }[tier] : 0;
+    const targetZh = { weapon: faction ? '武器' : '武器或箭袋', armour: faction ? '护甲' : '护甲或腰带', jewellery: '项链或戒指', amulet_belt: '项链或腰带', jewel: '珠宝' }[targetGroup];
+    const descZh = kind === 'bloodmark' ? `在${targetZh}上以血印替换一条自选后缀词缀。`
+      : kind === 'upgrading_forgemark' ? `在${targetZh}上标记一条自选词缀，可在重铸台升级其阶级（物品等级最高 35）。`
+      : `在${targetZh}上以锻造印记替换一条自选词缀（最低词缀等级 ${minLevel}）。`;
+    meta.marks.push({ id, kind, tier, minLevel, targetGroup,
+      ...(kind === 'upgrading_forgemark' ? { maxItemLevel: 35 } : {}),
+      ...(faction ? { sideRestriction: 'S', bloodforgedFaction: faction[1] } : {}),
+      ...names(id), descEn: cleanClient(currency.Description) || 'Applies a Bloodmark in place of a chosen suffix modifier on a Jewel.', descZh, descZhTw: toTraditionalZh(descZh) });
+  }
+  if (meta.marks.length !== 18) throw new Error(`Expected 18 Conqueror marks, found ${meta.marks.length}`);
+  const transforms = new LuaParser(fs.readFileSync(path.join(pobDataDir, 'VerisiumCrafts.lua'), 'utf8')).parseReturnTable();
+  meta.verisiumTransforms = Object.fromEntries(Object.entries(transforms.map).map(([name, table]) =>
+    [name, [...new Set(table.arr.map(target => target.map.name))].sort()]));
+}
+
 /* ========================= Main Execution ========================= */
 
 function main() {
   const opts = parseArgs(process.argv.slice(2));
+  const client = loadClientData(opts);
+  const translateClientTemplate = buildClientTemplateTranslator(client);
   const pobDataDir = path.join(opts.pob2Dir, 'src/Data');
   if (!fs.existsSync(pobDataDir)) {
     throw new Error(`PoB2 Data dir not found at ${pobDataDir}`);
@@ -1206,15 +1448,19 @@ function main() {
   const basesJsonPath = path.join(opts.dataDir, 'poe2-bases.json');
   const itemModsJsonPath = path.join(opts.dataDir, 'poe2-item-mods.json');
   const craftMetaJsonPath = path.join(opts.dataDir, 'poe2-craft-meta.json');
-  const manifestPath = path.join(opts.dataDir, 'manifest.json');
   const twOverlayPath = path.join(opts.dataDir, 'poe2-i18n-zh-TW.json');
 
   const basesPayload = loadJsonIfExists(basesJsonPath);
-  const itemModsPayload = { game: 'poe2', schemaVersion: 2, source: 'upstream-pob2-1.0+trade2', generatedAt: '', counts: {}, mods: [], essences: [] };
+  const originalViewerFields = Object.fromEntries(Object.entries(basesPayload.bases).map(([name, base]) =>
+    [name, Object.fromEntries(['w', 'we', 'a', 'i', 'r', 'zh'].filter(key => key in base).map(key => [key, base[key]]))]));
+  const baseLabels = () => Object.fromEntries(Object.entries(basesPayload.bases).map(([name, base]) => [name, base.zh]));
+  const expectedLabelsHash = '2a41724335bc077602179b79e0f9c41f28674a16be45cdea3f7a80b5fe3a065b';
+  if (Object.keys(basesPayload.bases).length !== 1831 || sha256(baseLabels()) !== expectedLabelsHash) throw new Error('Input base contract or official Chinese labels changed');
+  const itemModsPayload = { game: 'poe2', schemaVersion: 2, source: 'upstream-pob2-1.0+trade2+tencent-cn-1.0+ggg-cdn-1.0.0.1', generatedAt: '', counts: {}, mods: [], essences: [] };
   const previousCraftMeta = loadJsonIfExists(craftMetaJsonPath);
   const twOverlay = loadJsonIfExists(twOverlayPath);
-  const cnStats = buildTradeHashMap(loadJsonIfExists(path.join(opts.tradeDir, 'cn-stats.json')));
-  const twStats = buildTradeHashMap(loadJsonIfExists(path.join(opts.tradeDir, 'tw-stats.json')));
+  const cnStats = buildTradeHashMap(readRequiredJson(path.join(opts.tradeDir, 'cn-stats.json')));
+  const twStats = buildTradeHashMap(readRequiredJson(path.join(opts.tradeDir, 'tw-stats.json')));
 
   /* -------- 1. Enrich poe2-bases.json -------- */
   const basesLuaDir = path.join(pobDataDir, 'Bases');
@@ -1275,16 +1521,26 @@ function main() {
     }
 
     if (subType) existing.st = subType;
+    else delete existing.st;
     // Preserve existing viewer `g` tags untouched; store full PoB2 1.0 crafting tags in `tg`.
-    const mergedTags = [...new Set([...(existing.g ?? []), ...tags])].sort();
-    existing.tg = mergedTags;
-    if (rq.some((n) => n > 0)) existing.rq = rq;
+    existing.tg = tags;
+    existing.rq = rq;
     existing.sk = typeof tbl.map.socketLimit === 'number'
       ? tbl.map.socketLimit : resolveDefaultRuneSockets(itemClass, existing.i);
     enrichedBaseCount += 1;
   }
+  // These two legacy viewer tags were removed from their current upstream bases.
+  for (const [name, staleTag] of [['Runeforged Studded Boots', 'maraketh_basetype'], ['Shrine Sceptre', 'lightning_implicit_skill']]) {
+    const base = basesPayload.bases[name];
+    if (base?.g) base.g = base.g.filter(tag => tag !== staleTag);
+  }
   basesPayload.count = Object.keys(basesPayload.bases).length;
-  fs.writeFileSync(basesJsonPath, JSON.stringify(basesPayload));
+  for (const [name, fields] of Object.entries(originalViewerFields)) {
+    for (const [key, value] of Object.entries(fields)) {
+      if (JSON.stringify(basesPayload.bases[name][key]) !== JSON.stringify(value)) throw new Error(`Viewer field changed: ${name}.${key}`);
+    }
+  }
+  if (sha256(baseLabels()) !== expectedLabelsHash) throw new Error('Official Chinese base labels changed');
 
   /* -------- 2. Enrich poe2-item-mods.json -------- */
   const modSourceFiles = [
@@ -1301,19 +1557,29 @@ function main() {
   let zeroExclusionCount = 0;
   let addsTagsCount = 0;
   let alloyCount = 0;
-  const seenIds = new Set();
+  const modsById = new Map();
+  const groupsByModType = new Map();
   const essenceTable = new LuaParser(fs.readFileSync(path.join(pobDataDir, 'Essence.lua'), 'utf8')).parseReturnTable();
   const essenceModIds = new Set(Object.values(essenceTable.map).flatMap(val => Object.values(val.map.mods.map)));
   for (const src of modSourceFiles) {
     const parsed = new LuaParser(fs.readFileSync(path.join(pobDataDir, src.file), 'utf8')).parseReturnTable();
     for (const [id, val] of Object.entries(parsed.map)) {
-      if (!isLuaTable(val) || seenIds.has(id)) continue;
+      if (!isLuaTable(val)) continue;
+      const shared = modsById.get(id);
+      if (shared) {
+        shared.pools = [...new Set([...(shared.pools ?? [shared.p]), src.pool])];
+        continue;
+      }
       // Exclusive tables also contain unique-item and implicit mods. Only
       // essence references belong in the craftable exclusive pool.
       if (src.pool === 'essence' && !essenceModIds.has(id)) continue;
       const lines = val.arr.filter(v => typeof v === 'string').map(stripLuaTags).filter(Boolean);
+      if (id === 'AbyssModShieldUlamanSuffixLightningTakenAsPhysAndGlancingWhileActiveBlocking') {
+        const values = client.cdnModById.get(id)?.Stat2Value;
+        if (JSON.stringify(values) !== '[8,15]') throw new Error('Shield second stat changed in CDN source');
+        lines[1] = `You take (${values[0]}-${values[1]})% of damage from Blocked Hits while Blocking`;
+      }
       if (!lines.length) continue;
-      seenIds.add(id);
       const keys = val.map.weightKey?.arr ?? [];
       const vals = val.map.weightVal?.arr ?? [];
       const wk = keys.flatMap((key, i) =>
@@ -1330,6 +1596,8 @@ function main() {
         ...(wk.length ? { wk } : {}),
       };
       if (pool === 'corrupted') mod.t = 'C';
+      const liveRow = client.modById.get(id);
+      if (liveRow) groupsByModType.set(liveRow.ModType, mod.g);
       if (val.map.affix?.trim()) mod.a = val.map.affix.trim();
       const tags = val.map.modTags?.arr?.filter(v => typeof v === 'string') ?? [];
       if (tags.length) mod.tags = tags;
@@ -1357,13 +1625,63 @@ function main() {
         const result = lines.map(line => translated.get(line) ?? line);
         return result.some((line, i) => line !== lines[i]) ? result : undefined;
       };
-      const sz = localize(cnStats);
-      const stw = localize(twStats);
-      if (sz) mod.sz = sz;
-      if (stw) mod.stw = stw;
+      for (const [key, language, locale, cache] of [['sz', 'Simplified Chinese', 'zh-CN', cnStats], ['stw', 'Traditional Chinese', 'zh-TW', twStats]]) {
+        const tradeLines = localize(cache);
+        mod[key] = lines.map((line, i) => {
+          const normalized = localizeStatLine(line, locale, 'poe2');
+          const candidates = [translateClientTemplate(line, language), normalized !== line ? normalized : undefined, tradeLines?.[i]];
+          if (id === 'AbyssModShieldUlamanSuffixLightningTakenAsPhysAndGlancingWhileActiveBlocking' && i === 1) {
+            candidates.unshift(locale === 'zh-CN' ? '格挡时，你承受被格挡击中伤害的 (8-15)%' : '格擋時，你承受已格擋擊中傷害的 (8-15)%');
+          }
+          return candidates.find(text => validTranslation(text, line)) ?? line;
+        });
+        if (mod[key].some((line, i) => line === lines[i])) {
+          const source = lines.join(' ');
+          const normalized = localizeStatLine(source, locale, 'poe2');
+          const full = [translateClientTemplate(source, language), normalized !== source ? normalized : undefined]
+            .find(text => validTranslation(text, source) && /[\u3400-\u9fff]/.test(text));
+          if (full) mod[key] = [full];
+        }
+        if (mod[key].length === lines.length) {
+          const joined = [];
+          for (let i = 0; i < lines.length; i++) {
+            if (mod[key][i] !== lines[i]) { joined.push(mod[key][i]); continue; }
+            let end = i + 1;
+            while (end < lines.length && mod[key][end] === lines[end]) end++;
+            const source = lines.slice(i, end).join(' ');
+            const text = translateClientTemplate(source, language);
+            if (validTranslation(text, source)) { joined.push(text); i = end - 1; }
+            else joined.push(mod[key][i]);
+          }
+          mod[key] = joined;
+        }
+        if (key === 'stw' && mod[key].some(line => lines.includes(line))) {
+          mod[key] = mod.sz.map(line => toTraditionalZh(line));
+        }
+      }
+      modsById.set(id, mod);
       itemModsPayload.mods.push(mod);
-      itemModsPayload.counts[pool] = (itemModsPayload.counts[pool] ?? 0) + 1;
     }
+  }
+
+  const bloodforgedRows = client.mods.filter(row => row.Domain === 30 && row.Id.startsWith('Conquerors'));
+  if (bloodforgedRows.length !== 70) throw new Error('Expected all 70 live Bloodforged suffixes');
+  for (const row of bloodforgedRows) {
+    if (row.GenerationType !== 2 || !client.cnModById.has(row.Id)) throw new Error(`Invalid Bloodforged row: ${row.Id}`);
+    const wk = row.SpawnWeight_Tags.map((tag, i) => [client.tags[tag].Id, row.SpawnWeight_Values[i]]);
+    const mod = {
+      id: row.Id, p: 'bloodforged', t: 'S', lv: row.Level,
+      // Numeric ModType identity retains exact exclusion groups even where PoB
+      // has no exported label for this newly introduced client group.
+      g: groupsByModType.get(row.ModType) ?? `ModType:${row.ModType}`,
+      a: row.Name,
+      s: describeClientMod(row, client, 'English'),
+      sz: describeClientMod(client.cnModById.get(row.Id), client, 'Simplified Chinese'),
+      stw: describeClientMod(row, client, 'Traditional Chinese'),
+      w: Object.fromEntries(wk.filter(([, weight]) => weight > 0)), wk,
+      tags: row.Tags.map(tag => client.tags[tag].Id),
+    };
+    itemModsPayload.mods.push(mod);
   }
 
   let essenceZhCount = 0;
@@ -1388,21 +1706,22 @@ function main() {
   itemModsPayload.generatedAt = new Date().toISOString();
   itemModsPayload.counts.total = itemModsPayload.mods.length;
   itemModsPayload.counts.essences = itemModsPayload.essences.length;
-  itemModsPayload.counts.alloy = alloyCount;
-  fs.writeFileSync(itemModsJsonPath, JSON.stringify(itemModsPayload));
+  for (const mod of itemModsPayload.mods) {
+    for (const pool of mod.pools ?? [mod.p]) itemModsPayload.counts[pool] = (itemModsPayload.counts[pool] ?? 0) + 1;
+    for (const key of ['s', 'sz', 'stw']) {
+      if (hasMarkup(mod[key].join('\n')) || rangeCount(mod[key].join('\n')) !== rangeCount(mod.s.join('\n'))) throw new Error(`Invalid roll template: ${mod.id}.${key}`);
+    }
+  }
 
-  /* -------- 3. Write poe2-craft-meta.json & register in manifest.json -------- */
+  /* -------- 3. Write crafting catalogs (manifest managed separately) -------- */
   const craftMeta = buildCraftMetaPayload();
   if (previousCraftMeta?.modWeights) craftMeta.modWeights = previousCraftMeta.modWeights;
   if (extraBaseCount > 0) craftMeta.extraBases = extraBases;
+  enrichLiveCraftMeta(craftMeta, client, pobDataDir);
+  // Validate all contracts before replacing any outputs.
+  fs.writeFileSync(basesJsonPath, JSON.stringify(basesPayload));
+  fs.writeFileSync(itemModsJsonPath, JSON.stringify(itemModsPayload));
   fs.writeFileSync(craftMetaJsonPath, JSON.stringify(craftMeta));
-
-  const manifest = loadJsonIfExists(manifestPath);
-  if (manifest?.games?.poe2) {
-    manifest.games.poe2.itemMods = 'poe2-item-mods.json';
-    manifest.games.poe2.craftMeta = 'poe2-craft-meta.json';
-    fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-  }
 
   console.log('=== PoE 2 Crafting Data Contract Summary ===');
   console.log(`  Bases enriched : ${enrichedBaseCount} (total ${basesPayload.count} preserved, +${extraBaseCount} craftable Flask extraBases)`);
