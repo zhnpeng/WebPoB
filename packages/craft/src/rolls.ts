@@ -130,6 +130,8 @@ export function instantiateRolledMod(
     ...(opts?.isFractured ? { isFractured: true } : {}),
     ...(opts?.isDesecrated ? { isDesecrated: true } : {}),
     ...(opts?.isCrafted ? { isCrafted: true } : {}),
+    ...(mod.p === 'bloodforged' ? { isBloodforged: true } : {}),
+    ...(mod.g === 'MarkOfTheAbyssalLord' ? { isMarkOfAbyssalLord: true } : {}),
     ...(mod.at && mod.at.length > 0 ? { addsTags: [...mod.at] } : {}),
     ...(mod.tags && mod.tags.length > 0 ? { modTags: [...mod.tags] } : {}),
   };
@@ -148,5 +150,27 @@ export function rerollAffixValues(
     isDesecrated: affix.isDesecrated,
     isCrafted: affix.isCrafted,
   });
-  return { ...fresh, uid: affix.uid };
+  return { ...affix, rolls: fresh.rolls, enLines: fresh.enLines, zhLines: fresh.zhLines, zhTwLines: fresh.zhTwLines };
+}
+
+/** Sanctification scales each explicit with one independent multiplier, including fixed stats. */
+export function sanctifyAffix(affix: CraftedAffixInstance, rng: CraftRng): CraftedAffixInstance {
+  const multiplier = 0.78 + rng() * 0.44;
+  const scaleToken = (token: string) => Number.isInteger(Number(token))
+    ? Math.round(Number(token) * multiplier) : Math.round(Number(token) * multiplier * 100) / 100;
+  const lines = (input: string[]) => input.map((line) => line.replace(/-?\d+(?:\.\d+)?/g,
+    (token) => String(scaleToken(token))));
+  return { ...affix, sanctifiedMultiplier: multiplier, rolls: affix.rolls.map((v) => scaleToken(String(v))),
+    enLines: lines(affix.enLines), zhLines: lines(affix.zhLines), zhTwLines: lines(affix.zhTwLines) };
+}
+
+/** Match a rolled implicit to its own stat shape; never replace an unrelated line. */
+export function rerollImplicitValues(lines: readonly string[], templates: readonly string[], rng: CraftRng): string[] {
+  const shape = (line: string) => stripPoe2Markup(line).replace(RANGE_TOKEN_RE, '#').replace(/[+-]?\d+(?:\.\d+)?/g, '#');
+  return lines.map((line) => {
+    const template = templates.find((candidate) => shape(candidate) === shape(line)) ?? line;
+    const rolls = [...template.matchAll(new RegExp(RANGE_TOKEN_RE.source, 'g'))]
+      .map((match) => rollSingleRange(match[2]!, match[3]!, rng));
+    return applyRollsToTemplateLines([template], rolls)[0] ?? line;
+  });
 }
