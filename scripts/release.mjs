@@ -472,8 +472,15 @@ async function fetchWithTimeout(url, { method = 'GET', headers = {}, body, timeo
   }
 }
 
+function resolveWranglerInvocation(args) {
+  const custom = process.env.WEBPOB_WRANGLER_BIN?.trim();
+  if (custom) return { cmd: custom, args };
+  return { cmd: 'npx', args: ['--no-install', 'wrangler', ...args] };
+}
+
 function listDeployments() {
-  const r = runCapture('npx', ['--no-install', 'wrangler', 'pages', 'deployment', 'list', '--project-name', CF_PROJECT, '--json'], { cwd: APP_DIR });
+  const inv = resolveWranglerInvocation(['pages', 'deployment', 'list', '--project-name', CF_PROJECT, '--json']);
+  const r = runCapture(inv.cmd, inv.args, { cwd: APP_DIR });
   return parseWranglerDeploymentOutput(r.stdout || r.stderr);
 }
 
@@ -482,7 +489,8 @@ function resolveAccountId(deployments) {
     return process.env.CLOUDFLARE_ACCOUNT_ID.trim();
   }
   for (const d of deployments) if (d.accountId) return d.accountId;
-  const who = runCapture('npx', ['--no-install', 'wrangler', 'whoami'], { cwd: APP_DIR });
+  const inv = resolveWranglerInvocation(['whoami']);
+  const who = runCapture(inv.cmd, inv.args, { cwd: APP_DIR });
   const m = who.stdout.match(/\b([0-9a-f]{32})\b/i);
   if (m) return m[1];
   throw new Error('could not resolve Cloudflare account id (set CLOUDFLARE_ACCOUNT_ID)');
@@ -513,7 +521,8 @@ function resolveAuthToken() {
   };
   let token = readToken();
   if (!token) {
-    runCapture('npx', ['--no-install', 'wrangler', 'whoami'], { cwd: APP_DIR });
+    const inv = resolveWranglerInvocation(['whoami']);
+    runCapture(inv.cmd, inv.args, { cwd: APP_DIR });
     token = readToken();
   }
   if (!token) throw new Error('no Cloudflare API token available (set CLOUDFLARE_API_TOKEN or run `wrangler login`)');
@@ -816,7 +825,8 @@ function worktreeRebuild({ release, dryRun = false } = {}) {
     runInherit('git', ['worktree', 'add', '--detach', tmpDir, gitRef]);
     runInherit('pnpm', ['install', '--frozen-lockfile', '--prefer-offline'], { cwd: tmpDir, env: buildEnv });
     runInherit('pnpm', ['-r', 'build'], { cwd: tmpDir, env: buildEnv });
-    runInherit('npx', ['--no-install', 'wrangler', 'pages', 'deploy', 'dist', '--project-name', CF_PROJECT, '--branch', 'main'], { cwd: path.join(tmpDir, 'apps/web') });
+    const inv = resolveWranglerInvocation(['pages', 'deploy', 'dist', '--project-name', CF_PROJECT, '--branch', 'main']);
+    runInherit(inv.cmd, inv.args, { cwd: path.join(tmpDir, 'apps/web') });
     return { success: true, gitRef, tmpDir };
   } finally {
     runCapture('git', ['worktree', 'remove', '--force', tmpDir]);
@@ -1028,7 +1038,8 @@ async function cmdDeploy(flags) {
   if (!fs.existsSync(DIST_DIR)) throw new Error(`missing build output at ${DIST_DIR} (run pnpm build)`);
 
   // CRITICAL: run wrangler from apps/web so apps/web/functions/api/proxy.ts is bundled.
-  const deploy = runCapture('npx', ['--no-install', 'wrangler', 'pages', 'deploy', 'dist', '--project-name', CF_PROJECT, '--branch', branch], { cwd: APP_DIR, timeout: 600000 });
+  const deployInv = resolveWranglerInvocation(['pages', 'deploy', 'dist', '--project-name', CF_PROJECT, '--branch', branch]);
+  const deploy = runCapture(deployInv.cmd, deployInv.args, { cwd: APP_DIR, timeout: 600000 });
   const combined = `${deploy.stdout}\n${deploy.stderr}`;
   process.stdout.write(combined);
   if (deploy.status !== 0) throw new Error('wrangler pages deploy failed');
