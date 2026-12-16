@@ -1683,17 +1683,17 @@ export function CraftingSimulatorTab() {
                           handleActionClick({ kind: 'currency', id: cur.id }, cur.minLevel);
                         }}
                         title={check.valid ? `${name}\n${desc}` : `${name}\n${desc}\n⚠ ${formatCraftText(reason ?? '', locale)}`}
-                        className={`group relative h-11 rounded-md border transition flex items-center justify-center min-w-0 ${
+                        className={`group relative h-10 rounded-md border transition flex items-center justify-center min-w-0 ${
                           check.valid
-                            ? cur.tier === 'perfect'
-                              ? 'bg-amber-500/12 hover:bg-amber-500/24 border-amber-400/55 cursor-pointer'
-                              : cur.tier === 'greater'
-                                ? 'bg-sky-500/10 hover:bg-sky-500/22 border-sky-400/45 cursor-pointer'
-                                : 'bg-[#161b29] hover:bg-[#1e2538] border-[#2c344d] cursor-pointer'
-                            : 'bg-[#11141e]/60 border-[#1e2333] cursor-not-allowed opacity-45 hover:opacity-75'
-                        } ${isInspected ? 'ring-1 ring-amber-400/80 border-amber-400/70' : ''}`}
+                            ? 'bg-transparent border-transparent hover:bg-white/8 hover:border-white/15 cursor-pointer'
+                            : 'bg-transparent border-transparent cursor-not-allowed opacity-35 grayscale-[45%] hover:opacity-70'
+                        } ${isInspected ? 'bg-white/8 border-amber-400/45' : ''}`}
                       >
-                        <CraftMaterialIcon materialId={cur.id} size={26} />
+                        <CraftMaterialIcon
+                          materialId={cur.id}
+                          size={30}
+                          className={check.valid ? 'transition-transform group-hover:scale-110' : ''}
+                        />
                         <span
                           className={`pointer-events-none absolute bottom-full ${tooltipAlignClass} mb-1.5 z-40 whitespace-nowrap rounded bg-[#0a0d16]/95 border border-amber-400/45 px-2 py-0.5 text-[10px] font-semibold text-amber-100 shadow-lg opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity`}
                         >

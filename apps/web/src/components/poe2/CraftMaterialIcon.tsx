@@ -41,9 +41,9 @@ export function CraftMaterialIcon({
 
   const haloClass =
     tierVisual?.tier === 'perfect'
-      ? 'ring-1 ring-amber-400/75 shadow-[0_0_8px_rgba(251,191,36,0.45)] bg-amber-500/15'
+      ? 'drop-shadow-[0_0_5px_rgba(251,191,36,0.55)]'
       : tierVisual?.tier === 'greater'
-        ? 'ring-1 ring-sky-400/65 shadow-[0_0_6px_rgba(56,189,248,0.35)] bg-sky-500/12'
+        ? 'drop-shadow-[0_0_4px_rgba(56,189,248,0.45)]'
         : '';
 
   if (!showArtwork || !resolved) {
