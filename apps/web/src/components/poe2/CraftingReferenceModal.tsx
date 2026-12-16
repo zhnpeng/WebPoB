@@ -15,7 +15,28 @@ import {
   getCatalystDescription,
   getCurrencyBriefTag,
   getOmenTriggerAndBrief,
+  type CraftingSystemGuideId,
 } from '../../utils/poe2/craftingGuide';
+
+const SYSTEM_GUIDE_ICONS: Record<CraftingSystemGuideId, readonly string[]> = {
+  forgemark: ['ConquerorsReforgeWeaponHigh'],
+  upgrading_forgemark: ['ConquerorsReforgeWeaponModTier'],
+  bloodmark: ['ConquerorsReforgeKarui'],
+  refined_catalysts: ['CurrencyJewelQualityLife'],
+  alchemy_omens: ['OmenofSinistralAlchemy', 'OrbofAlchemy'],
+  coronation_omens: ['OmenofSinistralCoronation', 'RegalOrb'],
+  greater_annulment: ['OmenofGreaterAnnulment', 'OrbofAnnulment'],
+  blessed: ['OmenoftheBlessed', 'DivineOrb'],
+  sanctification: ['OmenofSanctification', 'DivineOrb'],
+  putrefaction: ['OmenofPutrefaction'],
+  corruption: ['OmenofCorruption', 'CurrencyCorrupt'],
+  vaal: ['CurrencyCorrupt'],
+  runeforging: ['ArtificersOrb'],
+  desecration: ['AncientJawbone'],
+  abyssal_lord: ['CurrencyCorruptedEssenceAbyss'],
+  unstable_desecration: ['PreservedCranium'],
+  minimum_modifier_level: ['PerfectExaltedOrb'],
+};
 
 type GuideSectionId = 'all' | 'currency' | 'omen' | 'advanced';
 
@@ -196,14 +217,20 @@ export function CraftingReferenceModal({
                 </span>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] text-zinc-200">
-                <div className="rounded bg-black/25 border border-purple-400/20 p-2 space-y-0.5">
-                  <div className="font-semibold text-amber-200">
-                    {uiText(
-                      locale,
-                      '① 方向口诀：左旋 = 前缀，右旋 = 后缀',
-                      '① Direction: Sinistral = Prefix, Dextral = Suffix',
-                      '① 方向口訣：左旋 = 前綴，右旋 = 後綴',
-                    )}
+                <div className="rounded bg-black/25 border border-purple-400/20 p-2 space-y-1">
+                  <div className="font-semibold text-amber-200 flex items-center gap-1.5">
+                    <span className="inline-flex items-center gap-0.5 shrink-0">
+                      <CraftMaterialIcon materialId="OmenofSinistralExaltation" size={18} />
+                      <CraftMaterialIcon materialId="OmenofDextralExaltation" size={18} />
+                    </span>
+                    <span>
+                      {uiText(
+                        locale,
+                        '① 方向口诀：左旋 = 前缀，右旋 = 后缀',
+                        '① Direction: Sinistral = Prefix, Dextral = Suffix',
+                        '① 方向口訣：左旋 = 前綴，右旋 = 後綴',
+                      )}
+                    </span>
                   </div>
                   <div className="text-zinc-400">
                     {uiText(
@@ -214,14 +241,20 @@ export function CraftingReferenceModal({
                     )}
                   </div>
                 </div>
-                <div className="rounded bg-black/25 border border-purple-400/20 p-2 space-y-0.5">
-                  <div className="font-semibold text-sky-200">
-                    {uiText(
-                      locale,
-                      '② 精准修装：消减预兆 + 左/右旋消抹 + 高阶/完美混沌石',
-                      '② Precision Repair: Whittling + Sinistral/Dextral Erasure + Chaos',
-                      '② 精準修裝：削切預兆 + 左/右旋消抹 + 高階/完美混沌石',
-                    )}
+                <div className="rounded bg-black/25 border border-purple-400/20 p-2 space-y-1">
+                  <div className="font-semibold text-sky-200 flex items-center gap-1.5">
+                    <span className="inline-flex items-center gap-0.5 shrink-0">
+                      <CraftMaterialIcon materialId="OmenofWhittling" size={18} />
+                      <CraftMaterialIcon materialId="PerfectChaosOrb" size={18} />
+                    </span>
+                    <span>
+                      {uiText(
+                        locale,
+                        '② 精准修装：消减预兆 + 左/右旋消抹 + 高阶/完美混沌石',
+                        '② Precision Repair: Whittling + Sinistral/Dextral Erasure + Chaos',
+                        '② 精準修裝：削切預兆 + 左/右旋消抹 + 高階/完美混沌石',
+                      )}
+                    </span>
                   </div>
                   <div className="text-zinc-400">
                     {uiText(
@@ -232,14 +265,20 @@ export function CraftingReferenceModal({
                     )}
                   </div>
                 </div>
-                <div className="rounded bg-black/25 border border-purple-400/20 p-2 space-y-0.5">
-                  <div className="font-semibold text-emerald-200">
-                    {uiText(
-                      locale,
-                      '③ 深渊无损重做：光明预兆 + 剥离石',
-                      '③ Safe Abyss Reset: Omen of Light + Orb of Annulment',
-                      '③ 深淵無損重做：光明預兆 + 剝離石',
-                    )}
+                <div className="rounded bg-black/25 border border-purple-400/20 p-2 space-y-1">
+                  <div className="font-semibold text-emerald-200 flex items-center gap-1.5">
+                    <span className="inline-flex items-center gap-0.5 shrink-0">
+                      <CraftMaterialIcon materialId="OmenofLight" size={18} />
+                      <CraftMaterialIcon materialId="OrbofAnnulment" size={18} />
+                    </span>
+                    <span>
+                      {uiText(
+                        locale,
+                        '③ 深渊无损重做：光明预兆 + 剥离石',
+                        '③ Safe Abyss Reset: Omen of Light + Orb of Annulment',
+                        '③ 深淵無損重做：光明預兆 + 剝離石',
+                      )}
+                    </span>
                   </div>
                   <div className="text-zinc-400">
                     {uiText(
@@ -250,14 +289,21 @@ export function CraftingReferenceModal({
                     )}
                   </div>
                 </div>
-                <div className="rounded bg-black/25 border border-purple-400/20 p-2 space-y-0.5">
-                  <div className="font-semibold text-cyan-200">
-                    {uiText(
-                      locale,
-                      '④ 饰品三联爆发：+20% 催化剂 + 催化崇高 + 左/右旋 + 强效崇高',
-                      '④ Jewellery Triple Stack: +20% Catalyst + Catalysing + Sinistral/Dextral + Greater Exalt',
-                      '④ 飾品三聯爆發：+20% 催化劑 + 催化崇高 + 左/右旋 + 強效崇高',
-                    )}
+                <div className="rounded bg-black/25 border border-purple-400/20 p-2 space-y-1">
+                  <div className="font-semibold text-cyan-200 flex items-center gap-1.5">
+                    <span className="inline-flex items-center gap-0.5 shrink-0">
+                      <CraftMaterialIcon materialId="FleshCatalyst" size={18} />
+                      <CraftMaterialIcon materialId="OmenofCatalysingExaltation" size={18} />
+                      <CraftMaterialIcon materialId="PerfectExaltedOrb" size={18} />
+                    </span>
+                    <span>
+                      {uiText(
+                        locale,
+                        '④ 饰品三联爆发：+20% 催化剂 + 催化崇高 + 左/右旋 + 强效崇高',
+                        '④ Jewellery Triple Stack: +20% Catalyst + Catalysing + Sinistral/Dextral + Greater Exalt',
+                        '④ 飾品三聯爆發：+20% 催化劑 + 催化崇高 + 左/右旋 + 強效崇高',
+                      )}
+                    </span>
                   </div>
                   <div className="text-zinc-400">
                     {uiText(
@@ -276,7 +322,14 @@ export function CraftingReferenceModal({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2 min-w-0" data-testid="craft-guide-1-0-systems">
               {guides.map((guide) => (
                 <article key={guide.id} data-testid={`craft-guide-system-${guide.id}`} className="min-w-0 rounded-lg border border-amber-500/25 bg-[#131826] p-2.5 space-y-1 break-words">
-                  <h4 className="font-bold text-amber-200">{guide.title}</h4>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="inline-flex items-center gap-1 shrink-0">
+                      {SYSTEM_GUIDE_ICONS[guide.id].map((iconId) => (
+                        <CraftMaterialIcon key={iconId} materialId={iconId} size={20} />
+                      ))}
+                    </span>
+                    <h4 className="font-bold text-amber-200 truncate">{guide.title}</h4>
+                  </div>
                   <p className="text-zinc-200">{guide.description}</p>
                   <p className="text-sky-200/90">{guide.hint}</p>
                 </article>
@@ -287,9 +340,14 @@ export function CraftingReferenceModal({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2 min-w-0">
               {marks.map((mark) => (
                 <article key={mark.id} className="min-w-0 rounded-lg border border-rose-400/30 bg-[#131826] p-2.5 space-y-1 break-words">
-                  <h4 className="font-bold text-rose-200">{formatCraftText(locale === 'en' ? mark.en : locale === 'zh-TW' ? mark.zhTw : mark.zh, locale)}</h4>
-                  <p className="text-amber-200">{formatMarkKindLabel(mark.kind, locale)}</p>
-                  <p>{formatCraftText(locale === 'en' ? mark.descEn : locale === 'zh-TW' ? mark.descZhTw : mark.descZh, locale)}</p>
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <CraftMaterialIcon materialId={mark.id} size={22} />
+                      <h4 className="font-bold text-rose-200 truncate">{formatCraftText(locale === 'en' ? mark.en : locale === 'zh-TW' ? mark.zhTw : mark.zh, locale)}</h4>
+                    </div>
+                    <span className="text-[10px] text-amber-200 shrink-0">{formatMarkKindLabel(mark.kind, locale)}</span>
+                  </div>
+                  <p className="text-zinc-300">{formatCraftText(locale === 'en' ? mark.descEn : locale === 'zh-TW' ? mark.descZhTw : mark.descZh, locale)}</p>
                 </article>
               ))}
             </div>
@@ -440,13 +498,16 @@ export function CraftingReferenceModal({
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                 <div className="rounded-lg border border-sky-500/35 bg-sky-950/20 p-2.5 space-y-1">
-                  <div className="font-bold text-sky-200">
-                    {uiText(
-                      locale,
-                      '次级 / 普通 / 高阶精髓 → 只能点【魔法蓝装】',
-                      'Lesser / Normal / Greater Essences → Magic Items Only',
-                      '次級 / 普通 / 高階精髓 → 只能點【魔法藍裝】',
-                    )}
+                  <div className="font-bold text-sky-200 flex items-center gap-2">
+                    <CraftMaterialIcon materialId="CurrencyGreaterEssenceLife" size={20} />
+                    <span>
+                      {uiText(
+                        locale,
+                        '次级 / 普通 / 高阶精髓 → 只能点【魔法蓝装】',
+                        'Lesser / Normal / Greater Essences → Magic Items Only',
+                        '次級 / 普通 / 高階精髓 → 只能點【魔法藍裝】',
+                      )}
+                    </span>
                   </div>
                   <div className="text-zinc-300 leading-relaxed">
                     {uiText(
@@ -458,13 +519,19 @@ export function CraftingReferenceModal({
                   </div>
                 </div>
                 <div className="rounded-lg border border-amber-500/35 bg-amber-950/20 p-2.5 space-y-1">
-                  <div className="font-bold text-amber-200">
-                    {uiText(
-                      locale,
-                      '完美 / 腐化精髓 → 只能点【稀有黄装】（可配结晶预兆）',
-                      'Perfect / Corrupted Essences → Rare Items Only (+ Crystallisation)',
-                      '完美 / 腐化精髓 → 只能點【稀有黃裝】（可配結晶預兆）',
-                    )}
+                  <div className="font-bold text-amber-200 flex items-center gap-2">
+                    <span className="inline-flex items-center gap-0.5 shrink-0">
+                      <CraftMaterialIcon materialId="CurrencyPerfectEssenceLife" size={20} />
+                      <CraftMaterialIcon materialId="CurrencyCorruptedEssenceHorror" size={20} />
+                    </span>
+                    <span>
+                      {uiText(
+                        locale,
+                        '完美 / 腐化精髓 → 只能点【稀有黄装】（可配结晶预兆）',
+                        'Perfect / Corrupted Essences → Rare Items Only (+ Crystallisation)',
+                        '完美 / 腐化精髓 → 只能點【稀有黃裝】（可配結晶預兆）',
+                      )}
+                    </span>
                   </div>
                   <div className="text-zinc-300 leading-relaxed">
                     {uiText(
