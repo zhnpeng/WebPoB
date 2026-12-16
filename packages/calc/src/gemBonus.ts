@@ -218,7 +218,7 @@ export function gemMatchesFilterKey(
     if (/^(?:tamed companion|tame beast)$/.test(exactTarget) && /^(?:tame beast|tamed companion|companion:)/i.test(def.name.en)) return true;
     if (/^(?:summon spectre|bind spectre)$/.test(exactTarget) && /^(?:bind spectre|summon spectre|spectre:)/i.test(def.name.en)) return true;
     const namedSkills = new Set(['blink', 'elemental storm', 'quarterstaff strike', 'lightning spear', 'spell totem', 'tamed companion', 'summon spectre']);
-    if (namedSkills.has(exactTarget) || getGemsForGame('poe2').some(gem => gem.category === 'active' && [gem.name.en, gem.name.zh, gem.name.zhTw].some(name => name && normalizeName(name) === exactTarget))) return false;
+    if (namedSkills.has(exactTarget) || (!KNOWN_GEM_FILTER_TOKENS.has(exactTarget) && getGemsForGame('poe2').some(gem => gem.category === 'active' && [gem.name.en, gem.name.zh, gem.name.zhTw].some(name => name && normalizeName(name) === exactTarget)))) return false;
   }
   const tokens = filterKey.split('+');
   if (tokens.every((tok) => KNOWN_GEM_FILTER_TOKENS.has(tok))) {

@@ -174,7 +174,8 @@ describe('Defence pool mechanism regressions', () => {
     build.config.customMods = '+100 to maximum Energy Shield\nSkeletal Minions you would create instead grant you Umbral Souls for each Minion you would have created';
     build.skills = [group('poe2_skeletalfrostmage')];
     build.skills[0]!.gems[0]!.count = 2;
-    expect(calculateBuild(build).defence.energyShield).toBe(170);
+    // Upstream PoB2 v0.26.0 Skeletal Frost Mage Umbral Well buff value is 10 per minion (100 + 2 * 10 = 120)
+    expect(calculateBuild(build).defence.energyShield).toBe(120);
     build.skills[0]!.gems[0]!.count = 0;
     expect(calculateBuild(build).defence.energyShield).toBe(100);
   });

@@ -198,12 +198,12 @@ export function BuildOverview() {
                   className={`flex items-start gap-2 text-xs ${gem.enabled ? "" : "opacity-50"}`}
                 >
                   <span
-                    data-gem-slot={gem.gemId}
+                    data-gem-slot={definition?.id ?? gem.gemId}
                     data-gem-game={build.game}
                     aria-hidden="true"
                     className="shrink-0 inline-flex"
                   >
-                    <GemIcon game={build.game} gemId={gem.gemId} color={definition?.color} name={name} decorative size={32} />
+                    <GemIcon game={build.game} gemId={definition?.id ?? gem.gemId} color={definition?.color} name={name} decorative size={32} />
                   </span>
                   <span className="min-w-0 break-words">
                     {name} · Lv.{gem.level} · Q{gem.quality}%

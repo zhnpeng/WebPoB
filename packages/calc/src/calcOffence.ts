@@ -1,3 +1,5 @@
+import { applyModTagEval, evaluateModTags } from './modTagEval.js';
+import { resolvePoe2PersistentUndeadMinionTypes } from './minionOffenceEngine.js';
 import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
 import { isPoe2MetaGemDefinition } from './multiPartAndMetaRuntime.js';
 import { estimatePoe2EnergySource, type Poe2EnergySource, type Poe2TriggerSourceRates } from './poe2/poe2MetaTriggers.js';
@@ -159,6 +161,27 @@ export function getMainSkillLeechMeta(offence: CalcOffenceOutput): MainSkillLeec
   return mainSkillLeechMetaByOffence.get(offence);
 }
 
+/** Count enemy chaos debuffs once after resolving the selected skill's local effects. */
+export function primePoe2ChaosDebuffs(
+  skillDb: ModDB, enemyDb: ModDB, sharedEnemyDb: ModDB, activeEffectId: string,
+): number {
+  const source = `Skill Debuff: ${activeEffectId}`;
+  const sharedSources = sharedEnemyDb.calcStat('Multiplier:ChaosDebuff').sources;
+  if (sharedSources.some(mod => mod.source === source)) {
+    const inheritedSources = new Set(sharedSources.map(mod => mod.source));
+    for (const [, mods] of enemyDb.entriesByPrefix('Multiplier:ChaosDebuff')) {
+      for (let i = mods.length - 1; i >= 0; i--) {
+        if (!inheritedSources.has(mods[i]!.source)) mods.splice(i, 1);
+      }
+    }
+  }
+  // The injector eagerly exposes enemy Multiplier mods to the skill actor.
+  // Resolve conditional effects (including Poison) on the enemy before syncing.
+  const count = enemyDb.sum('BASE', 'Multiplier:ChaosDebuff');
+  skillDb.setMultiplier('ChaosDebuff', count);
+  return count;
+}
+
 /** PoE 2 1.0 stores up to 20 Impales; PoE 1 retains its five-hit baseline. */
 export function resolveImpaleMaxStacks(
   game: Build['game'], extraStacks: number, additionalDurationMultiplier = 1, configuredStacks = 0,
@@ -255,6 +278,7 @@ function computeGroupOffence(
           squireBridgedSupports, uniqueGearResult, _defence }).skillDb;
         energySources.push(estimatePoe2EnergySource({
           def: candidate.def, offence: source.offence, db: sourceDb,
+          enemyDb: baseBuses.enemyDb,
           enemyLevel: build.config.enemyLevel,
           ailmentThreshold: typeof build.config.rawInputs?.enemyAilmentThreshold === 'number'
             ? build.config.rawInputs.enemyAilmentThreshold : undefined,
@@ -304,6 +328,9 @@ function computeGroupOffence(
       flags: 0, keywordFlags: 0, source: 'Mana Flare current Mana' });
   }
   const activeBaseQuality = chosenActiveInst?.quality ?? 0;
+  if (build.game === 'poe2') {
+    primePoe2ChaosDebuffs(skillDb, groupEnemyDb, baseBuses.enemyDb, activeDef.id);
+  }
   const globalSkillQualityBonus = Math.max(0, Math.round(baseBuses.playerDb.sum('BASE', 'GemQuality:all')));
 
   const activeLevelEntry = resolveGemLevelEntry(activeDef, activeLevel);
@@ -315,10 +342,14 @@ function computeGroupOffence(
     ...(activeLevelEntry?.skillData ?? {}),
     ...(usePartOverride && resolvedPartStats ? resolvedPartStats.skillData : {}),
   };
+  const isParryWithoutShield =
+    build.game === 'poe2' &&
+    activeDef.id === 'poe2_parry' &&
+    !skillDb.getEvalContext().conditions.UsingShield;
   if (
     build.game === 'poe2' &&
     ((effectiveSkillTypeSet.has('activeblock') && effectiveSkillTypeSet.has('requiresshield')) ||
-      (effectiveSkillTypeSet.has('shieldskill') && (activeDef.modFlags & ModFlag.Attack) !== 0))
+      (effectiveSkillTypeSet.has('shieldskill') && (activeDef.modFlags & ModFlag.Attack) !== 0 && !isParryWithoutShield))
   ) {
     mergedActiveSkillData.setOffHandAttackTime = Number(
       mergedActiveSkillData.attackTime ?? (effectiveSkillTypeSet.has('shieldskill') ? 1000 : 550),
@@ -566,6 +597,8 @@ function computeGroupOffence(
           group.gems.some(gem => gem.enabled && getGemById(build.game, gem.gemId)?.tags.includes('mark'))),
       persistentMinionTypes: build.game === 'poe2'
         ? resolvePoe2PersistentMinionTypes(build.skills, build.activeWeaponSet, id => getGemById('poe2', id)) : undefined,
+      persistentUndeadMinionTypes: build.game === 'poe2'
+        ? resolvePoe2PersistentUndeadMinionTypes(build.skills, build.activeWeaponSet, id => getGemById('poe2', id)) : undefined,
       equipmentAugments: build.game === 'poe2' ? countPoe2EquipmentAugments(
         Object.entries(build.equipped)
           .filter(([slot]) => isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game))
@@ -596,7 +629,8 @@ function computeGroupOffence(
     const pm = minionRes.perMinion;
     const minionCostFlags = activeDef.modFlags | ModFlag.Spell;
     const minionCostKw = activeDef.keywordFlags | KeywordFlag.Minion;
-    const { manaCost, manaPerSecond: minionManaPerSecond, lifeCost } = computeSkillResourceCosts({
+    const { manaCost, manaPerSecond: minionManaPerSecond, lifeCost, energyShieldCost, energyShieldPercentCost,
+      energyShieldPerSecond, energyShieldPercentPerSecond } = computeSkillResourceCosts({
       activeLevelEntry,
       activeDef,
       activeLevel,
@@ -666,6 +700,7 @@ function computeGroupOffence(
         poisonDps: pm.poisonDps,
         totalDps: pm.totalDps,
         manaCost,
+        energyShieldCost, energyShieldPercentCost, energyShieldPerSecond, energyShieldPercentPerSecond,
         manaPerSecond: minionManaPerSecond ?? Math.round(manaCost * castSpeed * 10) / 10,
         ...(lifeCost > 0 ? { lifeCost } : {}),
       },
@@ -676,7 +711,7 @@ function computeGroupOffence(
   if (
     build.game === 'poe2' &&
     (effectiveSkillTypeSet.has('requiresshield') ||
-      (effectiveSkillTypeSet.has('shieldskill') && (activeDef.modFlags & ModFlag.Attack) !== 0)) &&
+      (effectiveSkillTypeSet.has('shieldskill') && (activeDef.modFlags & ModFlag.Attack) !== 0 && !isParryWithoutShield)) &&
     !skillDb.getEvalContext().conditions.UsingShield
   ) {
     const disabled = computeGroupOffence(build, baseBuses, _defence, undefined);
@@ -750,12 +785,16 @@ function computeGroupOffence(
     if (skillDb.flag('DiamondShrineWhenNoFlasks')) skillDb.addMod({ name: 'DiamondShrineCrit', type: 'FLAG', value: true,
       flags: 0, keywordFlags: 0, source: 'Diamond Shrine' });
   }
+  const isParryWithoutShieldEarly =
+    build.game === 'poe2' &&
+    activeDef.id === 'poe2_parry' &&
+    !skillDb.getEvalContext().conditions.UsingShield;
   const isShieldOffHandEarly =
     typeof (activeSkillData?.setOffHandPhysicalMin ?? activeDef.skillData?.setOffHandPhysicalMin) === 'number' ||
     typeof (activeSkillData?.setOffHandFireMin ?? activeDef.skillData?.setOffHandFireMin) === 'number' ||
     (typeof (activeSkillData?.setOffHandAttackTime ?? activeDef.skillData?.setOffHandAttackTime) === 'number' &&
       Number(activeSkillData?.setOffHandAttackTime ?? activeDef.skillData?.setOffHandAttackTime) > 0) ||
-    (build.game === 'poe2' && isAttack && effectiveSkillTypeSet.has('shieldskill'));
+    (build.game === 'poe2' && isAttack && effectiveSkillTypeSet.has('shieldskill') && !isParryWithoutShieldEarly);
   const isUnarmedConcoctionEarly =
     effectiveSkillTypeSet.has('requiresoffhandnotweapon') ||
     (build.game === 'poe2' && /\bconcoction\b/i.test(activeDef.name.en));
@@ -769,10 +808,9 @@ function computeGroupOffence(
           canUseGrenadesWithAnyMartialWeapon: skillDb.flag('CanUseGrenadesWithAnyMartialWeapon'),
         });
     const isDualWieldOnly =
-      effectiveSkillTypeSet.has('dualwieldonly') &&
-      (activeDef.id !== 'poe2_playerdefault1hmace' ||
-        chosenActiveInst?.skillIdAttr === 'MeleeMaceMacePlayer' ||
-        chosenActiveInst?.skillIdAttr === 'PlayerDefaultMaceMace');
+      chosenActiveInst?.skillIdAttr === 'MeleeMaceMacePlayer' ||
+      chosenActiveInst?.skillIdAttr === 'PlayerDefaultMaceMace' ||
+      (effectiveSkillTypeSet.has('dualwieldonly') && activeDef.id !== 'poe2_playerdefault1hmace');
     const isRequiresBothHands = effectiveSkillTypeSet.has('requiresbothhands');
     if (
       (isDualWieldOnly && !isDualWield) ||
@@ -1003,6 +1041,11 @@ function computeGroupOffence(
       ? Math.max(0, effEnduranceCharges - skillDb.sum('BASE', 'MinEnduranceCharges'))
       : effEnduranceCharges);
   }
+  if (build.game === 'poe2') {
+    // TotalCharges is the evaluator fallback for upstream varList charge thresholds.
+    skillDb.setMultiplier('TotalCharges', ['FrenzyCharge', 'PowerCharge', 'EnduranceCharge']
+      .reduce((total, name) => total + (skillDb.getEvalContext().multipliers[name] ?? 0), 0));
+  }
   const enemyChill = applyEnemyChill(build, skillDb, groupEnemyDb, flags, kwFlags);
   if (
     build.game === 'poe1' &&
@@ -1114,9 +1157,11 @@ function computeGroupOffence(
     ),
   );
   const chainRemaining = Math.max(0, chainMax - skillChainsUsed);
-  if (build.game === 'poe1') {
-    skillDb.setStat('Chain', skillChainsUsed);
-    skillDb.setMultiplier('Chain', skillChainsUsed);
+  skillDb.setStat('Chain', skillChainsUsed);
+  skillDb.setMultiplier('Chain', skillChainsUsed);
+  if (build.game === 'poe2') {
+    const stationary = Number(build.config.adhesiveGrenadesStationary ?? build.config.rawInputs?.adhesiveGrenadesStationary ?? 0);
+    skillDb.setMultiplier('GrenadeStationarySeconds', Number.isFinite(stationary) ? Math.max(0, stationary) : 0);
   }
   skillDb.setStat('ChainMax', chainMax);
   skillDb.setMultiplier('ChainMax', chainMax);
@@ -1187,6 +1232,10 @@ function computeGroupOffence(
     if (skillDb.flag(cKey, flags, kwFlags)) {
       skillDb.setCondition(condName, true);
     }
+  }
+  // Upstream PoB2 CalcSetup.lua:1032: Ancestrally Boosted skills count as Empowered.
+  if (build.game === 'poe2' && skillDb.getEvalContext().conditions.AncestrallyBoosted) {
+    skillDb.setCondition('Empowered', true);
   }
 
   const linkedSnipe = build.game === 'poe1' && activeDef.id !== 'poe1_snipe'
@@ -1739,6 +1788,9 @@ function computeGroupOffence(
     manaPerSecond: resolvedManaPerSecond,
     lifePerSecond: resolvedLifePerSecond,
     energyShieldPerSecond: resolvedEnergyShieldPerSecond,
+    energyShieldCost: resolvedEnergyShieldCost,
+    energyShieldPercentCost: resolvedEnergyShieldPercentCost,
+    energyShieldPercentPerSecond: resolvedEnergyShieldPercentPerSecond,
     lifeCost: resolvedLifeCost,
   } = computeOffenceCostAndExertion({
     activeLevelEntry, activeDef, activeLevel, build,
@@ -2299,6 +2351,20 @@ function computeGroupOffence(
     }
   }
 
+  if (build.game === 'poe2') {
+    linkedSupportNames = new Set(linkedSupportNames);
+    linkedSupportNames.delete("rakiata's flow");
+    linkedSupportNames.delete('rakiatas flow');
+    const invertChance = skillDb.entriesByPrefix('HitsInvertEleResChance').flatMap(([, mods]) => mods)
+      .filter(mod => String(mod.type) === 'CHANCE')
+      .reduce((total, mod) => {
+        const evaluated = evaluateModTags(mod, skillDb.getEvalContext());
+        return total + (evaluated.active && typeof mod.value === 'number' ? applyModTagEval(mod.value, evaluated) : 0);
+      }, 0);
+    if (invertChance > 0) skillDb.addMod({ name: 'HitsInvertEleResChance', type: 'BASE', value: invertChance * 100,
+      flags: 0, keywordFlags: 0, source: 'Empowered resistance inversion' });
+  }
+
   // Step E: Crit Chance & Crit Multiplier (PoE 1 additive CritMulti vs PoE 2 scaled CritDamageBonus + Lucky/Bifurcated)
   const critHitResult = computeOffenceCriticalHit({
     skillDb, flags, kwFlags, build,
@@ -2813,13 +2879,15 @@ function computeGroupOffence(
   const selfCastCooldownDisablesAvg =
     Boolean(baseSkillCooldown > 0) &&
     !isTrapSkill &&
-    !isMineSkill;
+    !isMineSkill &&
+    !(build.game === 'poe2' && Boolean(activeSkillData?.channelRelease));
   const warcryMaxHitShowAvg =
     (build.game === 'poe2' || isExertableMelee) &&
     Boolean(
       skillDb.getEvalContext().conditions.WarcryMaxHit ||
         String(build.config.rawInputs?.warcryMode ?? '').toUpperCase() === 'MAX',
     );
+  const isFakeHitPoe2 = build.game === 'poe2' && Boolean(activeSkillData?.fakeHit);
   const pureNonHitDotPoe2 =
     build.game === 'poe2' &&
     !effectiveCanHit &&
@@ -2832,13 +2900,16 @@ function computeGroupOffence(
     !isPoe2CrossbowNonGrenade &&
     (!hasHitTimeOverride || (build.game === 'poe1' && Boolean(activeSkillData?.requiresManaReservation))) &&
     (!selfCastCooldownDisablesAvg || (build.game === 'poe1' && Boolean(activeSkillData?.requiresManaReservation)));
-  const avgDamagePerHit = Math.round(avgHitWithCrit * (hitChance / 100) * 100) / 100;
+  // Upstream PoB 2 CalcOffence.lua:4819: fakeHit damage feeds ailments only; AverageHit and HitDPS are 0.
+  const effectiveAvgHit = isFakeHitPoe2 ? 0 : avgHitWithCrit;
+  const effectiveHitDps = isFakeHitPoe2 ? 0 : hitDps;
+  const avgDamagePerHit = Math.round(effectiveAvgHit * (hitChance / 100) * 100) / 100;
   const showAvgImpalePerHit =
     showAverage && impaleDps > 0 && speedExact > 0 ? impaleDps / (speedExact * whirlingStrikes) : 0;
   const totalDps = showAverage
     ? Math.round((avgDamagePerHit + showAvgImpalePerHit) * cullMult * reservationDpsMult * whirlingStrikes * 100) / 100
     : Math.round(
-        (hitDps +
+        (effectiveHitDps +
           impaleDps +
           mirageAndWispsHitDps +
           Math.min(
@@ -3045,7 +3116,7 @@ function computeGroupOffence(
         ...(poe2MetaResolution.energy.triggerInfoMessage ? { triggerInfoMessage: poe2MetaResolution.energy.triggerInfoMessage } : {}),
       } : {}),
       damageByType,
-      averageHit: Math.round(avgHitWithCrit * 100) / 100,
+      averageHit: Math.round(effectiveAvgHit * 100) / 100,
       speed: displaySpeed,
       critChance,
       preEffectiveCritChance: critHitResult.preEffectiveCritChance,
@@ -3064,7 +3135,7 @@ function computeGroupOffence(
           }
         : {}),
       effectiveCritMultiplier: Math.round(effectiveCritMultiplier * 100) / 100,
-      hitDps,
+      hitDps: effectiveHitDps,
       ...(impaleDps > 0 ? { impaleDps } : {}),
       igniteDps,
       bleedDps,
@@ -3074,6 +3145,9 @@ function computeGroupOffence(
       ...(triggerRate !== undefined ? { triggerRate } : {}),
       manaCost,
       manaPerSecond,
+      energyShieldCost: resolvedEnergyShieldCost,
+      energyShieldPercentCost: resolvedEnergyShieldPercentCost,
+      energyShieldPercentPerSecond: resolvedEnergyShieldPercentPerSecond,
       ...(resolvedManaPerSecond !== undefined ? {
         lifePerSecond: resolvedLifePerSecond,
         energyShieldPerSecond: resolvedEnergyShieldPerSecond,

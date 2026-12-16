@@ -7,6 +7,7 @@ import type {
   ItemRarity,
   SkillGroup,
   SkippedGemDiagnostic,
+  WeaponSetId,
 } from '@webpob/core';
 import {
   createDefaultConfig,
@@ -18,7 +19,7 @@ import {
   resolveCanonicalPassiveNodeId,
   resolveCharacterDefaultEnemyConfig,
 } from '@webpob/data';
-import { toSimplifiedZh } from '@webpob/i18n';
+import { normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
 import { parseMasteryEffectsAttr } from './pobXmlHelpers.js';
 import { parseCatalystQualityProperty } from './itemParser.js';
 
@@ -61,6 +62,7 @@ export interface GggRawItem {
   scourgeMods?: unknown;
   crucibleMods?: unknown;
   mutatedMods?: unknown;
+  weaponRequirements?: Array<{ name?: string; values?: Array<[string | number, number?]> }>;
   properties?: Array<{ name?: string; values?: Array<[string | number, number?]> }>;
   socketedItems?: Array<{
     baseType?: string;
@@ -74,6 +76,10 @@ export interface GggPassiveSkillsResponse {
   hashes?: Array<number | string>;
   hashes_ex?: Array<number | string>;
   mastery_effects?: Record<string, number>;
+  skill_overrides?: Record<string, {
+    id?: string; name?: string; grantedStrength?: number; grantedDexterity?: number;
+    grantedIntelligence?: number; stats?: string[];
+  }>;
   items?: GggRawItem[];
   jewel_data?: Record<string, unknown>;
 }
@@ -171,7 +177,7 @@ function extractNumericProp(
 }
 
 function cleanGggName(str: unknown): string {
-  if (typeof str === 'string') return str.replace(/<<[^>]+>>/g, '').trim();
+  if (typeof str === 'string') return str.replace(/<<[^>]+>>/g, '').replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1').trim();
   if (typeof str === 'number' && Number.isFinite(str)) return String(str);
   return '';
 }
@@ -279,6 +285,104 @@ function convertRawItem(
     explicits,
     localStatsPrecomputed: false,
   };
+}
+
+/** Equipment variants use the granting hand, not the character skill response order. */
+export function resolvePoe2EquipmentSkillId(skillName: string, item: Item): string | undefined {
+  const type = getBaseItemStats(item.baseName, 0, 'poe2')?.itemType;
+  if (/^Parry$/i.test(skillName)) {
+    if (type === 'Dagger') return 'ParryDaggerPlayer';
+    if (type === 'One Hand Sword') return 'ParrySwordPlayer';
+    if (type === 'Two Hand Sword') return 'ParrySwordTwoHandPlayer';
+    if (type === 'Shield') return 'ParryPlayer';
+    return undefined;
+  }
+  return ({ 'Raise Shield': 'ShieldBlockPlayer', 'Spear Throw': 'SpearThrowPlayer',
+    'Shrapnel Trap': 'ShrapnelTrapPlayer' } as Record<string, string>)[skillName];
+}
+
+interface EquipmentSkillVariant {
+  name: string;
+  skillId: string;
+  slot: EquipmentSlotId;
+  item: Item;
+  weaponSet: WeaponSetId;
+}
+
+function equipmentSkillVariants(items: Build['items'], equipped: Build['equipped']): EquipmentSkillVariant[] {
+  const result: EquipmentSkillVariant[] = [];
+  const add = (name: string, skillId: string, slot: EquipmentSlotId, item: Item, weaponSet: WeaponSetId) => {
+    if (!result.some(v => v.name === name && v.slot === slot)) result.push({ name, skillId, slot, item, weaponSet });
+  };
+  for (const weaponSet of [1, 2, 3] as const) {
+    const suffix = weaponSet === 1 ? '' : weaponSet === 2 ? ' Swap' : ' Set 3';
+    const mainSlot = `Weapon 1${suffix}` as EquipmentSlotId;
+    const offSlot = `Weapon 2${suffix}` as EquipmentSlotId;
+    const main = items[equipped[mainSlot] ?? ''];
+    const off = items[equipped[offSlot] ?? ''];
+    const mainType = main && getBaseItemStats(main.baseName, 0, 'poe2')?.itemType;
+    const offType = off && getBaseItemStats(off.baseName, 0, 'poe2')?.itemType;
+    if (main) {
+      let attack: [string, string] | undefined;
+      if (mainType?.includes('Mace')) attack = ['Mace Strike', offType?.includes('Mace') ? 'MeleeMaceMacePlayer' : mainType === 'Two Hand Mace' ? 'Melee2HMacePlayer' : 'Melee1HMacePlayer'];
+      if (mainType?.includes('Sword')) attack = ['Sword Slash', offType?.includes('Sword') ? 'MeleeSwordSwordPlayer' : mainType === 'Two Hand Sword' ? 'Melee2HSwordPlayer' : off ? 'MeleeSwordShieldPlayer' : 'Melee1HSwordPlayer'];
+      if (mainType === 'Spear') attack = ['Spear Stab', off ? 'MeleeSpearOffHandPlayer' : 'MeleeSpearPlayer'];
+      if (mainType === 'Dagger') attack = ['Dagger Stab', offType === 'Dagger' ? 'MeleeDaggerDaggerPlayer' : 'MeleeDaggerPlayer'];
+      if (attack) add(...attack, mainSlot, main, weaponSet);
+    }
+    for (const [slot, item] of [[mainSlot, main], [offSlot, off]] as const) {
+      if (!item) continue;
+      const base = getBaseItemStats(item.baseName, 0, 'poe2');
+      const ownLines = [...item.implicits, ...item.explicits];
+      const skillName = (line: string) => cleanGggName(line).match(/^Grants Skill:\s*(?:Level \d+\s+)?(.+)$/i)?.[1]?.trim();
+      const equipmentSkills = base?.itemType === 'Shield' ? ['Parry', 'Raise Shield']
+        : base?.itemType === 'Trap' ? ['Shrapnel Trap'] : base?.itemType === 'Spear' ? ['Spear Throw'] : ['Parry'];
+      const hasReplacement = ownLines.some(line => equipmentSkills.includes(skillName(line) ?? ''));
+      const baseLines = (base?.implicit ?? '').replace(/\\n/g, '\n').split(/\r?\n/)
+        .filter(line => !hasReplacement || !equipmentSkills.includes(skillName(line) ?? ''));
+      const lines = [...ownLines, ...baseLines];
+      for (const line of lines.flatMap(line => line.replace(/\\n/g, '\n').split(/\r?\n/))) {
+        const name = skillName(line);
+        if (!name) continue;
+        if (name === 'Parry' && ['Dagger', 'One Hand Sword'].includes(base?.itemType ?? '') && slot !== offSlot) continue;
+        const skillId = resolvePoe2EquipmentSkillId(name, item);
+        if (skillId) add(name, skillId, slot, item, weaponSet);
+      }
+    }
+  }
+  return result;
+}
+
+/** Merge imported settings by resolved variant, granting slot and weapon set. */
+export function reconcileCharacterImportSkills(incoming: Build, existing: Build): Build {
+  const key = (group: SkillGroup) => [group.gems[0]?.skillIdAttr ?? group.gems[0]?.gemId,
+    group.slot ?? '', group.weaponSets?.join(',') ?? ''].join('|');
+  const unused = [...existing.skills];
+  let mainSkillGroupId = incoming.mainSkillGroupId;
+  const reservedIds = new Set(existing.skills.map(group => group.id));
+  const usedIds = new Set(reservedIds);
+  const skills = incoming.skills.map(group => {
+    const index = unused.findIndex(old => key(old) === key(group));
+    if (index < 0) {
+      let id = group.id;
+      while (usedIds.has(id)) id += '_imported';
+      usedIds.add(id);
+      if (group.id === incoming.mainSkillGroupId) mainSkillGroupId = id;
+      return { ...group, id };
+    }
+    const old = unused.splice(index, 1)[0]!;
+    if (group.id === incoming.mainSkillGroupId) mainSkillGroupId = old.id;
+    const gems = group.gems.map(gem => {
+      const saved = old.gems.find(g => g.gemId === gem.gemId);
+      return saved ? { ...gem, enabled: saved.enabled } : gem;
+    });
+    // Keep locally linked supports even if the profile omitted them on reimport.
+    for (const gem of old.gems.slice(1)) if (!gems.some(g => g.gemId === gem.gemId)) gems.push(gem);
+    return { ...group, id: old.id, label: old.label, enabled: old.enabled,
+      includeInFullDps: old.includeInFullDps, gems };
+  });
+  if (skills.some(group => group.id === existing.mainSkillGroupId)) mainSkillGroupId = existing.mainSkillGroupId;
+  return { ...incoming, skills, mainSkillGroupId };
 }
 
 function readJson<T>(input: string | T | undefined): T | undefined {
@@ -510,12 +614,35 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
       hashSet.delete(wsId);
     }
   }
-  const rawMasteries = oauthCharacter?.passives?.mastery_effects;
+  const rawMasteries = passives?.mastery_effects;
   const masteryEffects = rawMasteries && typeof rawMasteries === 'object'
     ? parseMasteryEffectsAttr(Object.entries(rawMasteries)
       .filter(([node, effect]) => /^\d+$/.test(node) && Number.isSafeInteger(effect))
       .map(([node, effect]) => `{${node},${effect}}`).join(','), tree)
     : {};
+
+  const attributeOverrides: Record<number, 'str' | 'dex' | 'int'> = {};
+  for (const [rawNodeId, override] of Object.entries(passives?.skill_overrides ?? {})) {
+    if (!/^\d+$/.test(rawNodeId) || !override) continue;
+    const nodeId = resolveCanonicalPassiveNodeId(tree, Number(rawNodeId));
+    const node = tree.nodes[nodeId];
+    const name = cleanGggName(override.name).toLowerCase();
+    const matched = node?.variantEffects?.find(effect => name &&
+      [effect.name.en, effect.name.zh, effect.name.zhTw].some(n => n?.trim().toLowerCase() === name)) ??
+      node?.variantEffects?.find(effect => String(effect.id) === override.id);
+    if (matched) masteryEffects[nodeId] = String(matched.id);
+    const stats = (override.stats ?? []).map(line => normalizeStatLineToPoe2En(line, { target: 'import' }));
+    for (const [attribute, field, stat] of [
+      ['str', 'grantedStrength', 'Strength'], ['dex', 'grantedDexterity', 'Dexterity'],
+      ['int', 'grantedIntelligence', 'Intelligence'],
+    ] as const) {
+      if ((override[field] ?? 0) > 0 || override.id?.toLowerCase().includes(`generic_attribute_${stat.toLowerCase()}`) ||
+          stats.some(line => new RegExp(`^\\+\\d+ to ${stat}$`, 'i').test(line))) {
+        attributeOverrides[nodeId] = attribute;
+        break;
+      }
+    }
+  }
 
   // Convert equipped items & extract socketed gems into SkillGroups
   const items: Record<string, Item> = {};
@@ -546,6 +673,7 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
     rawGems: NonNullable<GggRawItem['socketedItems']>,
     idx: number,
     slot?: EquipmentSlotId,
+    variant?: EquipmentSkillVariant,
   ) => {
     const gems: GemInstance[] = [];
     const displayName = (rawGem: NonNullable<GggRawItem['socketedItems']>[number]) =>
@@ -575,6 +703,7 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
       gems.push({
         instanceId: `ggg_gem_${idx}_${gemIndex}`,
         gemId,
+        ...(gemIndex === 0 && variant ? { skillIdAttr: variant.skillId, fromItem: true } : {}),
         level: extractNumericProp(rawGem.properties, ['Level', '等级', '等級'], 20),
         quality: extractNumericProp(rawGem.properties, ['Quality', '品质', '品質'], 0),
         enabled: true,
@@ -586,6 +715,7 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
       label: slot ? `${slot} (${label})` : label,
       enabled: true,
       slot,
+      ...(variant ? { weaponSets: [variant.weaponSet], source: `Item:${slot}:${variant.item.name || variant.item.baseName}` } : {}),
       gems,
     });
   };
@@ -647,10 +777,28 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
     }
   }
 
-  for (const rawSkill of Array.isArray(oauthCharacter?.skills) ? oauthCharacter.skills : []) {
+  const rawSkills = Array.isArray(oauthCharacter?.skills) ? oauthCharacter.skills : [];
+  const variants = game === 'poe2' ? equipmentSkillVariants(items, equipped) : [];
+  const matches = new Map<GggRawItem, EquipmentSkillVariant>();
+  const takeVariant = (rawSkill: GggRawItem, required?: string) => {
+    const name = cleanGggName(rawSkill.typeLine || rawSkill.baseType);
+    const index = variants.findIndex(v => v.name.toLowerCase() === name.toLowerCase() && (!required || (() => {
+      const base = getBaseItemStats(v.item.baseName, 0, 'poe2');
+      return base?.itemType?.toLowerCase() === required || base?.craftTags?.includes(required) ||
+        (['buckler', 'targe', 'tower shield', 'crest shield'].includes(required) && v.item.baseName.toLowerCase().includes(required));
+    })()));
+    if (index >= 0) matches.set(rawSkill, variants.splice(index, 1)[0]!);
+  };
+  for (const rawSkill of rawSkills) {
+    const requirement = cleanGggName(rawSkill?.weaponRequirements?.[0]?.values?.[0]?.[0]).toLowerCase();
+    if (requirement) takeVariant(rawSkill, requirement);
+  }
+  for (const rawSkill of rawSkills) if (rawSkill && !matches.has(rawSkill)) takeVariant(rawSkill);
+  for (const rawSkill of rawSkills) {
     if (!rawSkill || typeof rawSkill !== 'object') continue;
     const supports = Array.isArray(rawSkill.socketedItems) ? rawSkill.socketedItems : [];
-    addSkillGroup([rawSkill, ...supports], ++idx, resolveSlot(rawSkill));
+    const variant = matches.get(rawSkill);
+    addSkillGroup([rawSkill, ...supports], ++idx, variant?.slot ?? resolveSlot(rawSkill), variant);
   }
 
   // Reject payloads that produced no matched class, passives, equipped gear, socketed jewels, or skills
@@ -673,8 +821,11 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
       const def = gemsCatalog.find((g) => g.id === gi.gemId);
       return def?.category === 'active' && !def.isAuraOrBuff;
     });
-    const score = (hasActiveNonAura ? 100 : 0) + sg.gems.length;
-    if (score > bestScore) {
+    const utility = /^(?:Parry|Raise Shield)$/i.test(gemsCatalog.find(g => g.id === sg.gems[0]?.gemId)?.name.en ?? '');
+    const score = (hasActiveNonAura && !utility ? 100 : 0) + sg.gems.length;
+    const stableKey = (group: SkillGroup) => `${group.gems[0]?.skillIdAttr ?? group.gems[0]?.gemId}|${group.slot ?? ''}|${group.weaponSets?.join(',') ?? ''}`;
+    const currentMain = skills.find(group => group.id === mainSkillGroupId);
+    if (score > bestScore || (score === bestScore && currentMain && stableKey(sg) < stableKey(currentMain))) {
       bestScore = score;
       mainSkillGroupId = sg.id;
     }
@@ -727,6 +878,7 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
       weaponSet2NodeIds,
       weaponSet3NodeIds,
       masteryEffects,
+      ...(Object.keys(attributeOverrides).length ? { attributeOverrides } : {}),
       ...(Object.keys(socketedJewels).length > 0 ? { socketedJewels } : {}),
     },
     skills,

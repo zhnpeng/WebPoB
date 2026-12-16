@@ -526,4 +526,128 @@ describe('poe2PassivePoints', () => {
     expect(afterRefund.normalUsed).toBe(3);
     expect(afterRefund.requiredLevel).toBe(4);
   });
+
+  it('excludes isFreeAllocate and isMultipleChoiceOption nodes from ascendancyUsed while charging Warband notables and preserving bonus points', () => {
+    const duelistStart = tree.classStartNodeIds.Duelist!;
+    const maaStart = getAscendancyStartNodeId(tree, 'Master at Arms')!;
+
+    // 1. Master at Arms Weapon Masteries behind Manifold Master (50042) cost 0 ascendancy and 0 normal points
+    const maaMasteries = computePoe2PassivePoints(
+      makePoe2Build({
+        level: 90,
+        classId: 'Duelist',
+        ascendancyId: 'Master at Arms',
+        allocatedNodeIds: [duelistStart, maaStart, 34463, 50042, 8478, 13437, 18262],
+      }),
+      tree,
+    );
+    expect(maaMasteries.ascendancyUsed).toBe(2);
+    expect(maaMasteries.normalUsed).toBe(0);
+    expect(maaMasteries.isAscendancyOverCap).toBe(false);
+
+    // 2. Master at Arms Lessons in War (635): selecting a Warband effect costs 0 extra, but revealed Warband notables cost 1 each
+    const maaWarbandBase = makePoe2Build({
+      level: 90,
+      classId: 'Duelist',
+      ascendancyId: 'Master at Arms',
+      allocatedNodeIds: [duelistStart, maaStart, 42459, 635, 2349, 5252],
+    });
+    const maaWarband = computePoe2PassivePoints(
+      { ...maaWarbandBase, tree: { ...maaWarbandBase.tree, masteryEffects: { 635: '20051' } } },
+      tree,
+    );
+    expect(maaWarband.ascendancyUsed).toBe(4);
+
+    // 3. Master at Arms Traditions of Combat (34566) + Karui Artefacts (49874, isMultipleChoiceOption): Artefact costs 0 extra
+    const maaTraditions = computePoe2PassivePoints(
+      makePoe2Build({
+        level: 90,
+        classId: 'Duelist',
+        ascendancyId: 'Master at Arms',
+        allocatedNodeIds: [duelistStart, maaStart, 45394, 30726, 27144, 34566, 49874],
+      }),
+      tree,
+    );
+    expect(maaTraditions.ascendancyUsed).toBe(4);
+    expect(maaTraditions.isAscendancyOverCap).toBe(false);
+
+    // 4. Blood Mage Sanguimancy (8415) + 8 paid ascendancy nodes = exactly 8/8 (not 9/8 over-cap)
+    const witchStart = tree.classStartNodeIds.Witch!;
+    const bloodMageStart = getAscendancyStartNodeId(tree, 'Blood Mage')!;
+    const bloodMagePaid8 = Object.values(tree.nodes)
+      .filter((n) => n.ascendancyId === 'Blood Mage' && n.id !== bloodMageStart && n.kind !== 'start' && !n.isFreeAllocate)
+      .slice(0, 8)
+      .map((n) => n.id);
+    const bloodMage = computePoe2PassivePoints(
+      makePoe2Build({
+        level: 90,
+        classId: 'Witch',
+        ascendancyId: 'Blood Mage',
+        allocatedNodeIds: [witchStart, bloodMageStart, 8415, ...bloodMagePaid8],
+      }),
+      tree,
+    );
+    expect(bloodMage.ascendancyUsed).toBe(8);
+    expect(bloodMage.isAscendancyOverCap).toBe(false);
+
+    // 5. Smith of Kitava Smith's Masterwork (9988) + 8 paid ascendancy nodes = exactly 8/8
+    const warriorStart = tree.classStartNodeIds.Warrior!;
+    const smithStart = getAscendancyStartNodeId(tree, 'Smith of Kitava')!;
+    const smithPaid8 = Object.values(tree.nodes)
+      .filter((n) => n.ascendancyId === 'Smith of Kitava' && n.id !== smithStart && n.kind !== 'start' && !n.isFreeAllocate)
+      .slice(0, 8)
+      .map((n) => n.id);
+    const smith = computePoe2PassivePoints(
+      makePoe2Build({
+        level: 90,
+        classId: 'Warrior',
+        ascendancyId: 'Smith of Kitava',
+        allocatedNodeIds: [warriorStart, smithStart, 9988, ...smithPaid8],
+      }),
+      tree,
+    );
+    expect(smith.ascendancyUsed).toBe(8);
+    expect(smith.isAscendancyOverCap).toBe(false);
+
+    // 6. Spirit Walker Sacred Unity (28254, isFreeAllocate) costs 0 ascendancy points
+    const spiritStart = getAscendancyStartNodeId(tree, 'Spirit Walker')!;
+    const spirit = computePoe2PassivePoints(
+      makePoe2Build({
+        level: 90,
+        classId: 'Druid',
+        ascendancyId: 'Spirit Walker',
+        allocatedNodeIds: [tree.classStartNodeIds.Druid!, spiritStart, 41401, 62743, 46070, 28254],
+      }),
+      tree,
+    );
+    expect(spirit.ascendancyUsed).toBe(3);
+
+    // 7. Historical 0_5 Pathfinder Path of the Warrior (57253, isMultipleChoiceOption) costs 0 ascendancy pts while still granting +4 normal passives
+    const tree05 = hydrateCompactTree(
+      JSON.parse(readFileSync(new URL('../../../public/data/poe2-tree-0_5.json', import.meta.url), 'utf8')) as CompactTreePayload,
+    );
+    const pf05Start = getAscendancyStartNodeId(tree05, 'Pathfinder')!;
+    const pf05 = computePoe2PassivePoints(
+      {
+        ...makePoe2Build({
+          level: 90,
+          classId: 'Ranger',
+          ascendancyId: 'Pathfinder',
+          allocatedNodeIds: [tree05.classStartNodeIds.Ranger!, pf05Start, 16433, 57253],
+        }),
+        tree: {
+          title: 'Default',
+          treeVersion: '0_5',
+          allocatedNodeIds: [tree05.classStartNodeIds.Ranger!, pf05Start, 16433, 57253],
+          weaponSet1NodeIds: [],
+          weaponSet2NodeIds: [],
+          masteryEffects: {},
+        },
+      },
+      tree05,
+    );
+    expect(pf05.ascendancyUsed).toBe(1);
+    expect(pf05.extraPassivePoints).toBe(4);
+    expect(pf05.totalBudget).toBe(117);
+  });
 });

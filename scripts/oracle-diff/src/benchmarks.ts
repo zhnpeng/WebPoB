@@ -11,6 +11,7 @@ import { V032_ORACLE_BENCHMARKS } from './v032OracleBenchmarks.js';
 import { POE1_TAIL_BENCHMARKS } from './poe1TailBenchmarks.js';
 import { acidicConcoctionBenchmarks } from './poe2/acidicConcoctionBenchmarks.js';
 import { toxicQuiverBenchmarks } from './poe2/toxicQuiverBenchmarks.js';
+import { v1ParityBenchmarks } from './poe2/v1ParityBenchmarks.js';
 
 export interface OracleBenchmarkCase {
   id: string;
@@ -8087,6 +8088,433 @@ Targets can be affected by +2 of your Poisons at the same time"/></ConfigSet></C
 <Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="200% increased Cast Speed"/></ConfigSet></Config>
 </PathOfBuilding2>`,
   },
+  {
+    id: 'poe2_v1_from_nothing_ci_radius_1_0',
+    title: 'PoE 2 1.0 — From Nothing (Chaos Inoculation 0.84 Small Radius keeps 810px node and prunes 1199px deadband node)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 From Nothing CI"/>
+  <Tree activeSpec="1">
+    <Spec title="FromNothing10" treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447,44871,56216,9485,60685,1826,39037,11672,40783,15358,10320,14548,3443,55180,28544,19003,22152">
+      <Sockets>
+        <Socket nodeId="28544" itemId="1"/>
+      </Sockets>
+    </Spec>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Comet">
+        <Gem gemId="Metadata/Items/Gems/SkillGemComet" skillId="CometPlayer" nameSpec="Comet" variantId="Comet" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+From Nothing
+Diamond
+Radius: Small
+Implicits: 0
+Passives in Radius of Chaos Inoculation can be Allocated
+without being connected to your tree
+Corrupted
+    </Item>
+    <ItemSet id="1"/>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_time_lost_sapphire_radius_1_0',
+    title: 'PoE 2 1.0 — Time-Lost Sapphire (0.84 Large Radius 1092px excludes 1092..1560px deadband passive)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Time-Lost Sapphire"/>
+  <Tree activeSpec="1">
+    <Spec title="TimeLost10" treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447,44871,56216,9485,60685,1826,39037,11672,40783,15358,10320,14548,3443,55180,28544,24035,63009">
+      <Sockets>
+        <Socket nodeId="28544" itemId="1"/>
+      </Sockets>
+    </Spec>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Spark">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Chrono Star
+Time-Lost Sapphire
+Radius: Large
+Implicits: 0
+Small Passive Skills in Radius also grant +15 to maximum Mana
+Small Passive Skills in Radius also grant 8% increased Spell Damage
+    </Item>
+    <ItemSet id="1"/>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_fists_of_stone_per_2_levels',
+    title: 'PoE 2 1.0 — Fists of Stone 20% Quality @ Lv17 (per 2 player levels floored before quality)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="17" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Fists of Stone"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Spark">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="5" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: NORMAL
+Fists of Stone
+Quality: 20
+Implicits: 2
+Has +3 to Evasion Rating per 2 player levels
+Has +1 to maximum Energy Shield per 2 player levels
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Gloves" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_knight_lead_the_crusade_justice',
+    title: 'PoE 2 1.0 — Knight Lead the Crusade (Crusade of Justice single Rare/Unique enemy 15% more Damage)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Duelist" ascendClassName="Knight" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Lead the Crusade"/>
+  <Tree activeSpec="1">
+    <Spec treeVersion="1_0" classId="3" classInternalId="3" ascendClassId="2" nodes="50986">
+      <Overrides>
+        <VariantOverride nodeId="52121" effectId="48839"/>
+      </Overrides>
+    </Spec>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Spark">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="multiplierNearbyRareOrUniqueEnemies" number="1"/>
+      <Input name="customMods" string="15% more Damage while a single Rare or Unique enemy is in your Presence"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_karui_artefacts_life_cost_phys',
+    title: 'PoE 2 1.0 — Karui Artefacts (Attacks gain added Physical damage equal to 15% of Life Cost)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Karui Artefacts Life Cost"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="2" classInternalId="2" ascendClassId="0" nodes="50459"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Vine Arrow">
+        <Gem gemId="Metadata/Items/Gems/SkillGemVineArrow" skillId="VineArrowPlayer" nameSpec="Vine Arrow" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Bow
+Recurve Bow
+Implicits: 0
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="Your Hits can't be Evaded
+Skill Mana Costs Converted to Life Costs
+Attacks gain added Physical damage equal to 15% of their Life Cost"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_mysticism_two_full_es_spell',
+    title: 'PoE 2 1.0 — Mysticism II on Full Energy Shield (20% more Spell Damage + Spell Mana Cost converted to ES)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Mysticism II"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Spark">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" set1="true" set2="true" label="MysticismBuff">
+        <Gem gemId="Metadata/Items/Gems/SkillGemArcticArmour" skillId="ArcticArmourPlayer" nameSpec="Arctic Armour" variantId="ArcticArmour" level="20" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemMysticismTwo" skillId="SupportMysticismPlayerTwo" nameSpec="Mysticism II" variantId="MysticismSupportTwo" level="1" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="conditionFullEnergyShield" boolean="true"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_additional_attack_time_blood_hunt_ias',
+    title: 'PoE 2 1.0 — Blood Hunt Dash Additional Base Attack Time (+0.15s scaled by 50% IAS)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Huntress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Blood Hunt Additional Attack Time"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="8" classInternalId="8" ascendClassId="0" nodes="50459"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Blood Hunt">
+        <Gem gemId="Metadata/Items/Gems/SkillGemBloodHunt" skillId="BloodHuntPlayer" nameSpec="Blood Hunt" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Spear
+Hardwood Spear
+Implicits: 0
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="Your Hits can't be Evaded
+50% increased Attack Speed"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_brutality_one_gain_phys_and_less_ele',
+    title: 'PoE 2 1.0 — Brutality I (+25% Gain as Extra Physical, 50% less Elemental, keeps Elemental hit)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Brutality I"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="2" classInternalId="2" ascendClassId="0" nodes="50459"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Vine Arrow">
+        <Gem gemId="Metadata/Items/Gems/SkillGemVineArrow" skillId="VineArrowPlayer" nameSpec="Vine Arrow" level="20" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemBrutality" skillId="SupportBrutalityPlayer" nameSpec="Brutality I" level="1" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Bow
+Recurve Bow
+Implicits: 0
+Adds 20 to 40 Fire Damage
+Adds 20 to 40 Cold Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="Your Hits can't be Evaded"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_charm_flat_guard_stone_charm',
+    title: 'PoE 2 1.0 — Active Stone Charm Flat Guard (Also grants 174 Guard)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Warrior" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Charm Flat Guard"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="6" classInternalId="6" ascendClassId="0" nodes="47175"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Spark">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: MAGIC
+Guarding Stone Charm
+Stone Charm
+Implicits: 0
+Also grants 174 Guard
+    </Item>
+    <Item id="2">
+Rarity: NORMAL
+Rawhide Belt
+Implicits: 1
+Has 1 Charm Slot
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Charm 1" itemId="1" active="true"/>
+      <Slot name="Belt" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_parry_debuff_and_magnitude',
+    title: 'PoE 2 1.0 — Parry Debuff Active + 50% increased Parried Debuff Magnitude (1.75x Attack Damage Taken)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Warrior" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Parry Debuff"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="6" classInternalId="6" ascendClassId="0" nodes="47175"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Mace Strike">
+        <Gem skillId="Melee1HMacePlayer" nameSpec="Mace Strike" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" set1="true" set2="true" label="Parry">
+        <Gem skillId="ParryPlayer" nameSpec="Parry" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: NORMAL
+Wooden Club
+Implicits: 0
+    </Item>
+    <Item id="2">
+Rarity: NORMAL
+Desert Buckler
+Implicits: 1
+Grants Skill: Parry
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Weapon 2" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="parryActive" boolean="true"/>
+      <Input name="customMods" string="Your Hits can't be Evaded
+50% increased Parried Debuff Magnitude"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_dual_wield_mace_strike_alternating',
+    title: 'PoE 2 1.0 — Dual-Wield Mace Strike Alternating Hands (+30% attack speed, single hit per attack)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Warrior" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Dual-Wield Mace Strike"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="6" classInternalId="6" ascendClassId="0" nodes="47175"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Mace Strike">
+        <Gem skillId="MeleeMaceMacePlayer" nameSpec="Mace Strike" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Main Mace
+Wooden Club
+Implicits: 0
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Test Off Mace
+Smithing Hammer
+Implicits: 0
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Weapon 2" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="Your Hits can't be Evaded"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_bone_shrapnel_area_and_full_dps',
+    title: 'PoE 2 1.0 — Bone Shrapnel Area Damage, Corpse Life Explosion & Full DPS (PoB2 v0.26.0)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Bone Shrapnel"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="2" mainActiveSkillCalcs="2" includeInFullDPS="true" set1="true" set2="true" label="Spark + Bone Shrapnel">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemBoneShrapnel" skillId="SupportBoneShrapnelPlayer" nameSpec="Bone Shrapnel" level="1" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="conditionEnemyPinned" boolean="true"/>
+      <Input name="detonateDeadCorpseLife" number="10000"/>
+      <Input name="customMods" string="100% increased Area Damage
+100% increased Area of Effect"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
   ...acidicConcoctionBenchmarks,
   ...toxicQuiverBenchmarks,
+  ...v1ParityBenchmarks,
 );

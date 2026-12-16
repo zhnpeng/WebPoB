@@ -636,8 +636,27 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('GloryGeneration', 'BASE', Number(m[1]) / Number(m[2]), src)] },
   { pattern: /^(\d+)% increased Mana Cost Efficiency of Skills used by Totems$/i,
     build: (m, src) => [mkMod('ManaCostEfficiency', 'INC', Number(m[1]), src, 0, KeywordFlag.Totem)] },
-  { pattern: /^Martial Weapons have (\d+)% reduced Attribute Requirements$/i,
-    build: (m, src) => [mkMod('MartialWeaponAttributeRequirements', 'INC', -Number(m[1]), src)] },
+  { pattern: /^Martial Weapons have (\d+)% (reduced|increased) Attribute Requirements$/i,
+    build: (m, src) => [mkMod('GlobalWeaponAttributeRequirements', 'INC', /^reduced$/i.test(m[2]!) ? -Number(m[1]) : Number(m[1]), src)] },
+  { pattern: /^Triple attribute requirements of martial weapons$/i,
+    build: (_, src) => [mkMod('GlobalWeaponAttributeRequirements', 'MORE', 200, src)] },
+  { pattern: /^(\d+)% (less|more) effects? of Rage$/i,
+    build: (m, src) => [mkMod('RageEffect', 'MORE', /^less$/i.test(m[2]!) ? -Number(m[1]) : Number(m[1]), src)] },
+  { pattern: /^Chaos Damage from Hits also Contributes to (Freeze Buildup|Shock Chance)$/i,
+    build: (m, src) => [mkMod(/^Freeze/i.test(m[1]!) ? 'ChaosContributesToFreeze' : 'ChaosContributesToShock', 'FLAG', true, src)] },
+  { pattern: /^(\d+)% (more Damage|less Damage taken) while (a single Rare or Unique enemy is in your Presence|Surrounded)$/i,
+    build: (m, src) => [{
+      ...mkMod(/^more/i.test(m[2]!) ? 'Damage' : 'DamageTaken', 'MORE', /^more/i.test(m[2]!) ? Number(m[1]) : -Number(m[1]), src),
+      tags: /^Surrounded$/i.test(m[3]!)
+        ? [{ type: 'Condition', var: 'Surrounded' }]
+        : [{ type: 'MultiplierThreshold', var: 'NearbyRareOrUniqueEnemies', threshold: 1 },
+          { type: 'Condition', var: 'AtMostOneNearbyRareOrUniqueEnemy' }],
+    }] },
+  { pattern: /^Attacks gain added Physical damage equal to (\d+)% of their Life Cost$/i,
+    build: (m, src) => ['PhysicalMin', 'PhysicalMax'].map(name => ({
+      ...mkMod(name, 'BASE', 1, src, ModFlag.Attack),
+      tags: [{ type: 'PercentStat', stat: 'LifeCost', percent: Number(m[1]), floor: true }],
+    })) },
   { pattern: /^(\d+)% reduced additional Life Loss from Corrupted Blood$/i,
     build: (m, src) => [mkMod('CorruptedBloodLifeLoss', 'INC', -Number(m[1]), src)] },
   { pattern: /^Poisons you inflict deal Damage (\d+)% faster$/i,
@@ -1589,6 +1608,10 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   {
     pattern: /^Maximum amount of Guard is based on maximum Energy Shield instead$/i,
     build: (_, src) => [mkMod('GuardMaximumBasedOnEnergyShield', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Also grants (\d+) Guard$/i,
+    build: (m, src) => [mkMod('GuardAbsorbRate', 'BASE', 100, src), mkMod('GuardAbsorbLimit', 'MAX', Number(m[1]), src)],
   },
   {
     pattern: /^Life Flasks applied to you grant Guard for (\d+) seconds equal to (\d+)% of the Life Recovery they apply$/i,
@@ -2938,6 +2961,11 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
       tags: [{ type: 'Condition', var: 'Cursed' }] }],
   },
   {
+    pattern: /^Enemies in your Presence have at least (\d+)% of Life Reserved$/i,
+    build: (m, src) => [{ ...mkMod('EnemyLifeReservationPercent', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'Condition', var: 'EnemyInPresence' }] }],
+  },
+  {
     pattern: /^Bleeding you inflict on Cursed targets is Aggravated$/i,
     build: (_, src) => [{ ...mkMod('AggravatedBleed', 'FLAG', true, src),
       tags: [{ type: 'Condition', var: 'EnemyCursed' }] }],
@@ -3287,7 +3315,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   },
   {
     pattern: /^(\d+)% increased (Exposure|Blind|Arcane Surge|Archon Buffs|Puppet Master|Parried Debuff)(?: Effect| effect| Magnitude)?(?: on you)?$/i,
-    build: (m, src) => [mkMod(`${m[2]!.replace(/\s+/g, '')}Effect`, 'INC', Number(m[1]), src)],
+    build: (m, src) => [mkMod(/^parried debuff$/i.test(m[2]!) ? 'ParriedDebuffEffect' : `${m[2]!.replace(/\s+/g, '')}Effect`, 'INC', Number(m[1]), src)],
   },
   {
     pattern: /^(\d+)% increased (?:Effect of (?:your )?Marks|Mark Effect)$/i,
@@ -5452,6 +5480,11 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   {
     pattern: /^Maximum Volatility is (\d+)$/i,
     build: (m, src) => [mkMod('VolatilityMax', 'OVERRIDE', Number(m[1]), src)],
+  },
+  // Temporalis: "Skills have -2.03 seconds to Cooldown" (PoB2 CalcOffence.lua:417-426)
+  {
+    pattern: /^Skills have ([+-]?\d+(?:\.\d+)?) seconds? to Cooldown$/i,
+    build: (m, src) => [mkMod('CooldownRecoveryFromTemporalis', 'BASE', Number(m[1]), src)],
   },
   // Wave 7G: Top PoE 2 corpus combat/defence rules (Blade Catcher, Reactive Growth, Grasping Wounds, Sanguimancy, Barrier of Venarius, Polished Iron, Projectile Bulwark, Immunities)
   {

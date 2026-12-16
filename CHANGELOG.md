@@ -1,3 +1,51 @@
+## v0.9.28 - 2026-12-16
+
+- Align remaining PoE 2 1.0 passive node, support gem, base item, and unique Simplified Chinese names with live CN 1.0 client
+
+## v0.9.27 - 2026-12-15
+
+- Align official Simplified Chinese passive tree names across PoE 2 1.0 (starting options, multi-choice ascendancy options, passives), PoE 2 0.5, and PoE 1 3.30
+
+## v0.9.26 - 2026-12-15
+
+- Fix PoE 2 1.0 Bow/Crossbow melee skill suffix leak (#34), sync 1.0 crafting affix catalog, and harden Rare Workbench class-specific affix pools
+
+## v0.9.25 - 2026-12-15
+
+- Refined PoE 2 1.0 calculation parity, build-code export details, and changelog hygiene.
+
+## v0.9.24 - 2026-12-15
+
+- Sync PoE 2 v0.26.0 skills and base items, close PoE 2 1.0 calculation parity gaps, and improve Maxroll import and PoB2 export fidelity
+
+## v0.9.23 - 2026-12-15
+
+- PoE 1 multiple-choice ascendancy rules, PoE 2 weapon-set and placeholder guards, PoE 2 support compatibility filtering and conflict badges, and 42 backfilled PoE 2 1.0 skill/support icons
+
+## v0.9.22 - 2026-12-14
+
+- 修复 PoE 2 免费升华天赋与多选一升华节点的点数统计、互斥切换与收益预测：武器大师「多面大师」后的 7 个「武器专精」、命源法师「滴血为咒」、奇塔弗匠师「匠人的杰作」、魂灵行者「神圣统合」及「战斗传统」后的 3 个神器节点不再消耗升华点数，切换「战斗传统」神器（及历史多选一升华）自动互斥并同步修正悬浮节点收益预测与三语免费标识。
+
+## v0.9.21 - 2026-12-14
+
+- 优化 PoE 2 多选升华交互：支持像游戏内一样在「成长岁月」「防御流派」「战争之课」「寻路者」等全部 15 个多选升华节点原地弹出选项面板（桌面端节点旁浮层、移动端底部详情卡点选，支持一键清除与 Ctrl/⌘ + 点击取消分配），并移除左上角冗余下拉栏。
+
+## v0.9.20 - 2026-12-14
+
+- 扩充 PoE 2 1.0 稀有物品查市集 960 条涂油附魔、213 组失落珠宝范围词缀及 265 条新词缀与多来源保留；补齐钙质碎片 2.0 米基础爆炸半径与简繁中本地化；补齐 PoE 2 1.0 全部 10 个缺失多选升华节点的 32 个三语选项，并完善克制盛怒扣减与夏乌拉追随者混沌冰冻感电能量计算。
+
+## v0.9.19 - 2026-12-14
+
+- PoE 2 1.0：修复角色导入同名「招架」等装备技能武器组归属与「战争之课」「清明梦」多选升华还原；校准 33 个攻击技能额外基础攻击时间与双持「锤打击」交替攻速；同步「野性残暴 I／II」「狂怒猛击」品质与「毒性领域」单分段；补齐护符固定护卫、默认「招架」易伤倍率与「阿兹里的威权」盾牌魂核加成
+
+## v0.9.18 - 2026-12-14
+
+- 同步 PoE 2 1.0 石拳／符文石拳每 2 级防御计算与界面展示；补齐骑士「统御圣战」双选项、单稀有/传奇敌人存在范围条件、战技武器属性需求与「卡鲁神器」生命消耗附加物理；同步「灵秘 I/II」「错乱」「连锁 I–III」「胶粘榴弹 II」「极速腐化 I/II」「海纳百川」「朽坏魔蛊」等 1.0 辅助宝石与护盾消耗；优化多选升华天赋未选时的三语搜索、预览与通用选择器。
+
+## v0.9.17 - 2026-12-14
+
+- 修复 PoE 2 1.0「无根之源（从无到有）」与所有珠宝范围圈半径偏大问题：按 1.0 天赋树距离系数（0.84）同步校准画布范围圈显示、跨连线节点判定与词缀覆盖计算，并完整保留 0.5 历史构筑与 PoE 1 半径不变。
+
 ## v0.9.16 - 2026-12-13
 
 - PoE 2 1.0 传奇装备计算与词库修复（占星师、卫道之袍、灵魂甲胄、幻梦曲、黑焰、救赎、血棘、灭世、哨望、6 件魔符传奇、欧罗什的决心、渡鸦之群、浮华 13–127%、烈阳残片/无生之辱/夜临/法师之血可选变体），并精简左侧属性栏布局与修复蓄力技能平均伤害标签

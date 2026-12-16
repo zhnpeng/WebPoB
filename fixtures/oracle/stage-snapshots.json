@@ -1,7 +1,7 @@
 {
   "revisions": {
     "poe1": "55021d35f0c4c60a34a5abc3408966fe219a4174",
-    "poe2": "97b8e1d340ec2a498ac15818885033a1c6370236"
+    "poe2": "3d6df1a6600976d50131baa5698e606f31e51db5"
   },
   "snapshots": [
     {
@@ -142,7 +142,7 @@
           "inc": 15.0,
           "more": 1.0,
           "skillAsm": 5.5,
-          "total": 10.60746369
+          "total": 10.53643791
         },
         "crit": {
           "base": 5.0,
@@ -168,7 +168,7 @@
           "inc": 0.0,
           "more": 1.0,
           "skillAsm": 4.0,
-          "total": 4.37410072
+          "total": 4.67460317
         },
         "crit": {
           "base": 5.0,
@@ -191,11 +191,11 @@
       "stageBreakdown": {
         "speed": {
           "actionSpeed": 1.0,
-          "base": 0.99,
+          "base": 1.1,
           "inc": 4.0,
           "more": 1.0,
-          "skillAsm": 0.9,
-          "total": 1.0296
+          "skillAsm": 1.0,
+          "total": 1.144
         },
         "crit": {
           "base": 5.0,
@@ -216,11 +216,11 @@
       "stageBreakdown": {
         "speed": {
           "actionSpeed": 1.0,
-          "base": 0.99,
+          "base": 1.1,
           "inc": 0.0,
           "more": 1.0,
-          "skillAsm": 0.9,
-          "total": 0.99
+          "skillAsm": 1.0,
+          "total": 1.1
         },
         "crit": {
           "base": 5.0,

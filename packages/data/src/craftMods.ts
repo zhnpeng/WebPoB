@@ -132,12 +132,16 @@ function resolveActiveCraftTags(opts: {
 }): Set<string> {
   const isPoe2TrapType = opts.game === 'poe2' &&
     (opts.baseEntry?.itemType === 'Trap' || opts.baseEntry?.itemType === 'TrapTool');
+  const isPoe2BowOrCrossbowType = opts.game === 'poe2' &&
+    (opts.baseEntry?.itemType === 'Bow' || opts.baseEntry?.itemType === 'Crossbow');
   const active = new Set(
     opts.baseEntry?.craftTags?.length
       ? opts.baseEntry.craftTags
       : isPoe2TrapType
         ? ['trap', 'trap_tool', 'weapon', 'two_hand_weapon', 'twohand', 'ranged']
-        : getFallbackCraftTagsForSlot(opts.slot, opts.game),
+        : isPoe2BowOrCrossbowType
+          ? [opts.baseEntry!.itemType!.toLowerCase()]
+          : getFallbackCraftTagsForSlot(opts.slot, opts.game),
   );
   // Official PoE 2 1.0.0.1 Traps (ItemClass=TrapTool, AbstractTrapTool) are
   // two-handed ranged martial weapons. Normalize legacy one_hand_weapon tags
@@ -147,6 +151,19 @@ function resolveActiveCraftTags(opts: {
     active.delete('one_hand_weapon');
     active.delete('onehand');
     active.add('trap');
+    active.add('weapon');
+    active.add('two_hand_weapon');
+    active.add('twohand');
+    active.add('ranged');
+  }
+  // Bows and Crossbows share the ranged two-handed weights even when an
+  // incomplete base contract omits them or carries stale one-handed tags.
+  // Broad slot fallback tags include both classes; only infer a ranged class
+  // from tags supplied by an actual base, preserving generic weapon queries.
+  if (opts.game === 'poe2' && (isPoe2BowOrCrossbowType ||
+      (opts.baseEntry?.craftTags?.length && (active.has('bow') || active.has('crossbow'))))) {
+    active.delete('one_hand_weapon');
+    active.delete('onehand');
     active.add('weapon');
     active.add('two_hand_weapon');
     active.add('twohand');

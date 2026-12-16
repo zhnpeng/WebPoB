@@ -151,11 +151,11 @@ describe('PoE 2 1.0 Round 2 — Skills, Weapons & Offence Regressions (A-01..A-0
       expect(calculateBuild(makeBuild('Blade Plunge', 'Claymore')).offence.hitDps).toBeGreaterThan(50);
       expect(calculateBuild(makeBuild('Shrapnel Trap', 'Basket Trap')).offence.hitDps).toBeGreaterThan(1);
 
-      // DualWieldOnly (`Gladiator's Prowess`): works with dual 1H swords, rejected with sword + dagger
+      // DualWieldOnly (`Gladiator's Prowess`): works with dual 1H swords (with 0.45s additional base attack time), rejected with sword + dagger
       const dualSword = makeBuild("Gladiator's Prowess", 'Kopis');
       dualSword.items.o = makeBaseItem('Sabre', 'o');
       dualSword.equipped['Weapon 2'] = 'o';
-      expect(calculateBuild(dualSword).offence.hitDps).toBeGreaterThan(100);
+      expect(calculateBuild(dualSword).offence.hitDps).toBeGreaterThan(50);
 
       const mixedDual = makeBuild("Gladiator's Prowess", 'Kopis');
       mixedDual.items.o = makeBaseItem('Winged Dagger', 'o');

@@ -262,12 +262,54 @@ export function poe2V1Definitions(adapter) {
     evidence.push({ classId: 'Ranger', ascendancy: 'Pathfinder', specs: mixedSpecs });
     return evidence;
   }
+  async function chooseAscendancyOption(cdp, viewport, nodeId, effectId) {
+    assert.equal(await cdp.evaluate(`Boolean(document.querySelector('[data-testid="poe2-warband-choice"], [data-testid="poe2-warband-select"]'))`), false, 'top-left toolbar warband dropdown should be removed');
+    const pickerSelector = viewport.mobile
+      ? `[data-testid="mobile-ascendancy-choice-list"][data-node-id="${nodeId}"]`
+      : `[data-testid="poe2-ascendancy-choice-popover"][data-node-id="${nodeId}"]`;
+    if (!await cdp.evaluate(`Boolean(${visible(pickerSelector)})`)) {
+      await nodePoint(cdp, nodeId);
+      await cdpClick(cdp, viewport, `document.querySelector('canvas')`, `Open in-place ascendancy picker for node ${nodeId}`);
+      await wait(cdp, `Boolean(${visible(pickerSelector)})`, `in-place ascendancy picker for node ${nodeId}`);
+    }
+    if (!viewport.mobile) {
+      const bounds = await cdp.evaluate(`(() => {
+        const pop = document.querySelector('${pickerSelector}')?.getBoundingClientRect();
+        const canvas = document.querySelector('canvas')?.getBoundingClientRect();
+        return pop && canvas ? {
+          withinLeft: pop.left >= canvas.left - 1,
+          withinRight: pop.right <= canvas.right + 1,
+          withinTop: pop.top >= canvas.top - 1,
+          withinBottom: pop.bottom <= canvas.bottom + 1,
+        } : null;
+      })()`);
+      assert.ok(bounds && bounds.withinLeft && bounds.withinRight && bounds.withinTop && bounds.withinBottom, `Popover out of canvas bounds: ${JSON.stringify(bounds)}`);
+    }
+    const targetSelector = effectId
+      ? (viewport.mobile ? `[data-testid="mobile-ascendancy-option-${effectId}"]` : `[data-testid="poe2-ascendancy-option-${effectId}"]`)
+      : (viewport.mobile ? '[data-testid="mobile-ascendancy-clear-choice-btn"]' : '[data-testid="poe2-ascendancy-clear-choice-btn"]');
+    await cdpClick(cdp, viewport, visible(targetSelector), `Select ascendancy option ${effectId || 'clear'} on node ${nodeId}`);
+    if (viewport.mobile) {
+      const closeBtn = visible('[data-testid="mobile-node-detail-card"] button[aria-label]');
+      if (await cdp.evaluate(`Boolean(${closeBtn})`)) {
+        await cdpClick(cdp, viewport, closeBtn, 'Close mobile node details after ascendancy pick');
+      }
+    } else if (!effectId) {
+      const closeBtn = visible('[data-testid="poe2-ascendancy-popover-close"]');
+      if (await cdp.evaluate(`Boolean(${closeBtn})`)) {
+        await cdpClick(cdp, viewport, closeBtn, 'Close desktop ascendancy popover after clear');
+      }
+      await wait(cdp, `!(${visible(pickerSelector)})`, 'desktop ascendancy popover closed after clear');
+    } else {
+      await wait(cdp, `!(${visible(pickerSelector)})`, 'desktop ascendancy popover closed after selection');
+    }
+  }
   async function warband(cdp, viewport, locale, issues) {
     await importXml(cdp, locale, fixtureXml({ ascendancy: 'Master at Arms', nodes: WARBAND_PATH }));
     const evidence = [];
     let previousNotable = null;
     for (const [effect, ids] of Object.entries(WARBANDS)) {
-      await select(cdp, viewport, '[data-testid="poe2-warband-select"]', effect);
+      await chooseAscendancyOption(cdp, viewport, 635, effect);
       await wait(cdp, `${persisted}.tree.masteryEffects[635] === '${effect}' && ${metrics}.getVisibleNodeInfo(${ids[0]}) && ${ready}`, 'chosen branch and Worker');
       const shown = await cdp.evaluate(`${JSON.stringify(Object.values(WARBANDS).flat())}.filter(id => ${metrics}.getVisibleNodeInfo(id))`);
       assert.deepEqual(shown.sort((a,b) => a-b), [...ids].sort((a,b) => a-b));
@@ -293,10 +335,10 @@ export function poe2V1Definitions(adapter) {
       // intentionally manual, so test this lifecycle before the XML round trip.
       if (gem) {
         await tab(cdp, viewport, locale, 'tree');
-        await select(cdp, viewport, '[data-testid="poe2-warband-select"]', '');
+        await chooseAscendancyOption(cdp, viewport, 635, '');
         await wait(cdp, `!${persisted}.tree.masteryEffects[635] && !${persisted}.skills.some(g => g.gems.some(gem => gem.gemId === '${gem.id}')) && ${ready}`, 'clear removes the live linked grant');
         assert.ok(!await cdp.evaluate(`${persisted}.tree.allocatedNodeIds.includes(${ids[0]})`), 'clear retained the selected notable');
-        await select(cdp, viewport, '[data-testid="poe2-warband-select"]', effect);
+        await chooseAscendancyOption(cdp, viewport, 635, effect);
         await wait(cdp, `${metrics}.getVisibleNodeInfo(${ids[0]}) && ${ready}`, 'reselected branch');
         await allocate(cdp, viewport, ids[0]);
       }
@@ -310,10 +352,13 @@ export function poe2V1Definitions(adapter) {
       await wait(cdp, `${metrics}.getVisibleNodeInfo(${ids[0]})`, 'restored chosen branch');
       evidence.push({ effect, visible: shown, allocatedNotable: ids[0], catalogGem: gem?.id ?? null, liveGrantClearVerified: Boolean(gem) });
     }
-    await select(cdp, viewport, '[data-testid="poe2-warband-select"]', '');
+    await chooseAscendancyOption(cdp, viewport, 635, '');
     await wait(cdp, `!${persisted}.tree.masteryEffects[635] && ${ready}`, 'cleared Warband');
     assert.ok(!await cdp.evaluate(`${persisted}.tree.allocatedNodeIds.includes(${previousNotable})`), 'clear left obsolete notable allocated');
     assert.deepEqual(await cdp.evaluate(`${JSON.stringify(Object.values(WARBANDS).flat())}.filter(id => ${metrics}.getVisibleNodeInfo(id))`), []);
+    // Also exercise direct click-to-allocate + in-place pick on Formative Years (30726 -> 49529 Pit Fighter).
+    await chooseAscendancyOption(cdp, viewport, 30726, '49529');
+    await wait(cdp, `${persisted}.tree.allocatedNodeIds.includes(30726) && ${persisted}.tree.masteryEffects[30726] === '49529' && ${ready}`, 'Formative Years allocated and Pit Fighter selected in-place');
     return evidence;
   }
   async function skills(cdp, viewport, locale, issues) {

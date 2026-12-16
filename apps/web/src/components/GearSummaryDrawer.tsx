@@ -99,8 +99,8 @@ const EMPTY_TOTALS: GearTotals = {
   activeSlots: 0,
 };
 
-function isArmourPiece(item: Item): boolean {
-  return Boolean(item.armourStats) && !item.weaponStats;
+function isArmourPiece(item: Item, slot: EquipmentSlotId): boolean {
+  return !item.weaponStats && (Boolean(item.armourStats) || slotCategory(slot) === 'armour');
 }
 
 const ZH_ELEMENT: Record<string, string> = {
@@ -252,9 +252,9 @@ function computeGearTotals(build: Build): GearTotals {
     (slot) => build.game !== 'poe2' || isSlotActiveForWeaponSet(slot, build.activeWeaponSet),
   ).length;
 
-  for (const { item } of entries) {
-    if (isArmourPiece(item)) {
-      const resolved = resolveItemEffectiveStats(item, build.game);
+  for (const { slot, item } of entries) {
+    if (isArmourPiece(item, slot)) {
+      const resolved = resolveItemEffectiveStats(item, build.game, { playerLevel: build.level });
       totals.armour += resolved.armourStats?.armour ?? 0;
       totals.evasion += resolved.armourStats?.evasion ?? 0;
       totals.energyShield += resolved.armourStats?.energyShield ?? 0;

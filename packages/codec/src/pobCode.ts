@@ -1,12 +1,13 @@
 import { isPoe2V1Tree, POE2_V1_CLASSES, POE2_V1_NEW_ASCENDANCIES } from './poe2/exportMetadata.js';
 import { deflate, Inflate } from 'pako';
-import { normalizeStatLineToPoe2En } from '@webpob/i18n';
+import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
 import {
   KeywordFlag,
   ModFlag,
   POE1_NESTED_EXPANSION_SOCKET_IDS,
   sanitizeOrderIdsForSpec,
   getWeaponSetNodeIds,
+  getWeaponSetForSlot,
   type Build,
   type EquipmentSlotId,
   type GameId,
@@ -37,11 +38,13 @@ import {
   resolveDefaultEnemyLevel,
   resolveGemFromPobRef,
 } from '@webpob/data';
+import { resolvePoe2EquipmentSkillId } from './characterImporter.js';
 import { formatItemToPobText, parseItemText, type ParseItemOptions } from './itemParser.js';
 import {
   escapeXml,
   extractActiveConfigSetXml,
   extractCustomModifierBlocks,
+  interpolateModRanges,
   parseAttributes,
   parseMasteryEffectsAttr,
   parseNodeOverrides,
@@ -50,6 +53,132 @@ import {
   serializeNodeOverrides,
   unescapeXml,
 } from './pobXmlHelpers.js';
+
+const HAS_SOURCE_TAG_RE = /(?:(?:\{(enchant|desecrated|crafted|fractured)\})|[（(](enchant|desecrated|crafted|fractured|附魔|[亵褻][渎瀆]|工艺|工藝|分裂)[）)])/i;
+const SOURCE_TAG_RE = /(?:(?:\{(enchant|desecrated|crafted|fractured)\})|[（(](enchant|desecrated|crafted|fractured|附魔|[亵褻][渎瀆]|工艺|工藝|分裂)[）)])/gi;
+const RUNE_SOURCE_TAG_RE = /(?:\{(?:rune|scourge)\}|[（(](?:rune|scourge|符文)[）)])/i;
+const ITEM_HEADER_OR_META_LINE_RE =
+  /^(?:(?:Item Class|Rarity|Quality|Implicits|Sockets|Item Level|LevelReq|Requires|Radius|Limited to|Catalyst|CatalystQuality|Variant|Selected Variant|Selected Alt Variant|Has Alt Variant|Allow Duplicate Variants|Prefix|Suffix|Crafted|Unique ID|Armour|Evasion|Energy Shield|Ward|Block|Chance to Block|Physical Damage|Elemental Damage|Chaos Damage|Critical Strike Chance|Critical Hit Chance|Attacks per Second|Weapon Range|ModRange|物品类别|物品種類|稀缺度|稀有度|物品等级|物品等級|需求|品质|品質|护甲|護甲|闪避值|閃避值|能量护盾|能量護盾|格挡几率|格擋機率|攻击速度|攻擊速度|暴击率|暴擊率|物理伤害|物理傷害|元素伤害|元素傷害|混沌伤害|混沌傷害)\s*[:：]|(?:Corrupted|Mirrored|Unidentified|Split|Fractured Item|Synthesised Item|已腐化|已复制|已複製|未鉴定|未鑑定|已分裂|-{4,}|\s*)$|<ModRange\b)/i;
+const STRUCTURED_ITEM_HEADER_RE =
+  /^(?:Rarity|Item Class|稀缺度|稀有度|物品类别|物品種類)\s*[:：]|^Implicits\s*:|^-{4,}$/i;
+
+function extractCanonicalModSourceTags(line: string): string {
+  if (RUNE_SOURCE_TAG_RE.test(line)) return '';
+  const seen = new Set<string>();
+  const tags: string[] = [];
+  SOURCE_TAG_RE.lastIndex = 0;
+  for (const match of line.matchAll(SOURCE_TAG_RE)) {
+    const token = (match[1] ?? match[2] ?? '').toLowerCase();
+    const canonical =
+      token === 'enchant' || token === '附魔'
+        ? '{enchant}'
+        : token === 'desecrated' || /^[亵褻][渎瀆]$/.test(token)
+          ? '{desecrated}'
+          : token === 'crafted' || token === '工艺' || token === '工藝'
+            ? '{crafted}'
+            : token === 'fractured' || token === '分裂'
+              ? '{fractured}'
+              : '';
+    if (canonical && !seen.has(canonical)) {
+      seen.add(canonical);
+      tags.push(canonical);
+    }
+  }
+  return tags.join('');
+}
+
+/**
+ * Recovers per-resolved-modifier source tag queues (`{enchant}`, `{desecrated}`,
+ * `{crafted}`, `{fractured}`) from `item.rawText` by reusing `parseItemText` so
+ * rolled ranges, catalyst scaling, corruption scalars, `ModRange`, `{disabled}`,
+ * and active unique variants stay aligned with `item.implicits` / `item.explicits`.
+ */
+export function recoverItemModSourceTagQueues(item: Item, game: GameId): Map<string, string[]> {
+  const sources = new Map<string, string[]>();
+  if (!item.rawText || !HAS_SOURCE_TAG_RE.test(item.rawText)) return sources;
+  const keyFor = (line: string) => {
+    const normalized = normalizeStatLineToEn(interpolateModRanges(line), game);
+    const poe2 = game === 'poe2' ? normalizeStatLineToPoe2En(normalized, { item: true }) : normalized;
+    return poe2.toLowerCase().replace(/\s+/g, ' ').trim();
+  };
+  const rawLines = item.rawText.split(/\r?\n/);
+  const options = { variant: item.variant ?? item.selectedVariant };
+  const hasStructuredHeader = rawLines.some((l) => STRUCTURED_ITEM_HEADER_RE.test(l.trim()));
+  const parsed = hasStructuredHeader ? parseItemText(item.rawText, item.id, game, options) : null;
+  const parsedKeys = parsed ? [...parsed.implicits, ...parsed.explicits].map(keyFor) : [];
+  const useParserProbe = Boolean(parsed && parsedKeys.length > 0);
+  const nameHeaderEnd = (() => {
+    const impIdx = rawLines.findIndex((l) => /^Implicits:/i.test(l.trim()));
+    if (impIdx >= 0) return impIdx;
+    const sepIdx = rawLines.findIndex((l) => /^-{4,}$/.test(l.trim()));
+    if (sepIdx >= 0) return sepIdx;
+    return -1;
+  })();
+
+  for (const [index, line] of rawLines.entries()) {
+    const trimmed = line.trim();
+    if (!trimmed || index <= nameHeaderEnd || ITEM_HEADER_OR_META_LINE_RE.test(trimmed)) continue;
+    if (/^\{\s*(?:Prefix|Suffix|Unique|Implicit|Explicit|Crafted|Fractured|Desecrated|Corrupted|Enchant|Mutated|Vaal|Runic|Rune|Master)\s+Modifier/i.test(trimmed)) {
+      continue;
+    }
+    if (RUNE_SOURCE_TAG_RE.test(trimmed)) continue;
+    const tags = extractCanonicalModSourceTags(line);
+    let key = keyFor(line);
+    if (useParserProbe) {
+      // Disable in place to preserve ModRange indexes and implicit boundaries.
+      // Reusing the parser also honors variants, disabled lines, catalysts, ranges, and corruption scalars.
+      const probe = parseItemText(
+        rawLines.map((raw, i) => (i === index ? `{disabled}${raw}` : raw)).join('\n'),
+        item.id,
+        game,
+        options,
+      );
+      if (!probe) continue;
+      const remaining = new Map<string, number>();
+      for (const mod of [...probe.implicits, ...probe.explicits]) {
+        const probeKey = keyFor(mod);
+        remaining.set(probeKey, (remaining.get(probeKey) ?? 0) + 1);
+      }
+      const missing: string[] = [];
+      for (const parsedKey of parsedKeys) {
+        const count = remaining.get(parsedKey) ?? 0;
+        if (count === 0) {
+          missing.push(parsedKey);
+        } else {
+          remaining.set(parsedKey, count - 1);
+        }
+      }
+      if (missing.length === 0) continue; // inactive variant, disabled line, or non-mod text
+      for (const resolvedKey of missing) {
+        const occurrences = sources.get(resolvedKey) ?? [];
+        occurrences.push(tags);
+        sources.set(resolvedKey, occurrences);
+      }
+      continue;
+    }
+    const occurrences = sources.get(key) ?? [];
+    occurrences.push(tags);
+    sources.set(key, occurrences);
+  }
+  return sources;
+}
+
+/** Item parsing keeps source annotations in rawText and calculation mods tag-free. */
+function formatItemWithSourceTags(item: Item, game: GameId): string {
+  const itemText = formatItemToPobText(item, game);
+  const sources = recoverItemModSourceTagQueues(item, game);
+  if (sources.size === 0) return itemText;
+  const keyFor = (line: string) => {
+    const normalized = normalizeStatLineToEn(interpolateModRanges(line), game);
+    const poe2 = game === 'poe2' ? normalizeStatLineToPoe2En(normalized, { item: true }) : normalized;
+    return poe2.toLowerCase().replace(/\s+/g, ' ').trim();
+  };
+  return itemText.split(/\r?\n/).map((line) => {
+    // Consume even untagged occurrences so equal rolls keep their own sources.
+    const tags = sources.get(keyFor(line))?.shift() ?? '';
+    return /\{(?:enchant|desecrated|crafted|fractured)\}/i.test(line) ? line : tags + line;
+  }).join('\n');
+}
 
 function bytesToBase64Url(bytes: Uint8Array): string {
   let binary = '';
@@ -510,15 +639,31 @@ export function buildToPobXml(build: Build): string {
             : '';
         const gemSkillMinionItemSetAttr = gem.skillMinionItemSet
           ? ` skillMinionItemSet="${escapeXml(gem.skillMinionItemSet)}"` : '';
-        const exportedSkillId = gem.skillIdAttr || (build.game === 'poe2' &&
-          (gem.gemId.startsWith('poe2_playerdefault') || gem.fromItem || group.source?.startsWith('Item:'))
-          ? POE2_DEFAULT_SKILL_IDS[gem.gemId] ?? def?.altIds?.find(id => /Player$/.test(id) && !/^(SkillGem|PlayerDefault)/.test(id))
+        const resolveCanonicalPoe2SkillId = (gemId: string, altIds?: readonly string[]): string | undefined => {
+          if (POE2_DEFAULT_SKILL_IDS[gemId]) return POE2_DEFAULT_SKILL_IDS[gemId];
+          if (!altIds?.length) return undefined;
+          const candidates = altIds.filter((id) => /Player$/.test(id) && !/^(SkillGem|PlayerDefault)/.test(id));
+          if (candidates.length === 0) return undefined;
+          const stem = gemId.replace(/^poe2_/, '').replace(/_/g, '').toLowerCase();
+          return (
+            candidates.find((id) => id.replace(/Player$/i, '').toLowerCase() === stem) ??
+            [...candidates].sort((a, b) => a.length - b.length)[0]
+          );
+        };
+        const isPoe2InnateOrItemSkill =
+          build.game === 'poe2' &&
+          (gem.gemId.startsWith('poe2_playerdefault') ||
+            gem.fromItem ||
+            (def?.category !== 'support' && group.source?.startsWith('Item:')) ||
+            Boolean(def?.category !== 'support' && def?.color === 'white' && def.tags?.includes('shapeshift')) ||
+            Boolean(def && def.category !== 'support' && def.uncutTier === undefined && def.gemType !== undefined));
+        const exportedSkillId = gem.skillIdAttr || (isPoe2InnateOrItemSkill
+          ? resolveCanonicalPoe2SkillId(gem.gemId, def?.altIds)
           : undefined);
         const omitInternalGemId = Boolean(
           exportedSkillId &&
-          build.game === 'poe2' &&
-          !/^(?:companion|spectre|伴侣|幽魂)\s*[：:]/i.test(nameSpec) &&
-          (gem.gemId.startsWith('poe2_playerdefault') || gem.fromItem || group.source?.startsWith('Item:')),
+          isPoe2InnateOrItemSkill &&
+          !/^(?:companion|spectre|伴侣|幽魂)\s*[：:]/i.test(nameSpec),
         );
         const gemIdAttr = omitInternalGemId ? '' : ` gemId="${escapeXml(gem.gemId)}"`;
         const gemSkillIdAttr = exportedSkillId ? ` skillId="${escapeXml(exportedSkillId)}"` : '';
@@ -535,7 +680,7 @@ export function buildToPobXml(build: Build): string {
             ? ` corruptLevel="${gem.corruptLevel}"`
             : '';
         lines.push(
-          `        <Gem${gemIdAttr}${gemSkillIdAttr} nameSpec="${escapeXml(nameSpec)}" level="${xmlBaseLevel}"${corruptLevelAttr} quality="${gem.quality}" enabled="${gem.enabled}"${gemCorruptedAttr}${countAttr}${gem.mineCount !== undefined ? ` skillMineCount="${gem.mineCount}"` : ''}${gemPartAttr}${gemStatSetAttr}${gemStageCountAttr}${gemSkillMinionAttr}${gemSkillMinionSkillAttr}${gemSkillMinionItemSetAttr}${global1Attr}${global2Attr} />`,
+          `        <Gem${gemIdAttr}${gemSkillIdAttr}${gem.fromItem ? ' fromItem="true"' : ''} nameSpec="${escapeXml(nameSpec)}" level="${xmlBaseLevel}"${corruptLevelAttr} quality="${gem.quality}" enabled="${gem.enabled}"${gemCorruptedAttr}${countAttr}${gem.mineCount !== undefined ? ` skillMineCount="${gem.mineCount}"` : ''}${gemPartAttr}${gemStatSetAttr}${gemStageCountAttr}${gemSkillMinionAttr}${gemSkillMinionSkillAttr}${gemSkillMinionItemSetAttr}${global1Attr}${global2Attr} />`,
         );
       }
       lines.push(`      </Skill>`);
@@ -569,7 +714,7 @@ export function buildToPobXml(build: Build): string {
     const numId = index + 1;
     const itemVariant = item.variant ?? item.selectedVariant;
     const variantAttr = itemVariant !== undefined ? ` variant="${itemVariant}"` : '';
-    const itemText = formatItemToPobText(item, build.game);
+    const itemText = formatItemWithSourceTags(item, build.game);
     const body = escapeXml(itemText);
     lines.push(`    <Item id="${numId}"${variantAttr}>\n${body}\n    </Item>`);
   });
@@ -632,6 +777,7 @@ export function buildToPobXml(build: Build): string {
   // Canonical BuildConfig keys (owned by typed fields above rawInputs so UI/config mutations always win).
   const CANONICAL_CONFIG_KEYS = new Set<string>([
     'decayInflictedPerSecond',
+    'adhesiveGrenadesStationary',
     'conditionEnemyAlwaysDecayed',
     'conditionEnemyHasDecay',
     'enemyLevel',
@@ -713,6 +859,8 @@ export function buildToPobXml(build: Build): string {
   setNum(poe2 ? 'overrideEnduranceCharges' : 'enduranceCharges', cfg.enduranceCharges);
   setBool('buffOnslaught', cfg.onslaught);
   if (poe2) {
+    const stationary = cfg.adhesiveGrenadesStationary ?? Number(cfg.rawInputs?.adhesiveGrenadesStationary ?? 0);
+    if (Number.isFinite(stationary)) setNum('adhesiveGrenadesStationary', Math.max(0, stationary));
     const decay = cfg.decayInflictedPerSecond ?? Number(cfg.rawInputs?.decayInflictedPerSecond ?? 0);
     if (Number.isFinite(decay) && decay >= 0) setNum('decayInflictedPerSecond', decay);
     setBool('conditionEnemyAlwaysDecayed', cfg.conditionEnemyAlwaysDecayed ??
@@ -1513,7 +1661,7 @@ export function xmlToBuild(xml: string): Build {
             ...(gemStatSetIndex !== undefined ? { statSetIndex: gemStatSetIndex } : {}),
             ...(gemStageCount !== undefined ? { stageCount: gemStageCount } : {}),
             ...(gemMineCount !== undefined ? { mineCount: gemMineCount } : {}),
-            ...(gAttrs.fromItem === 'true' || Boolean(attrs.source && /^Item:/i.test(attrs.source))
+            ...(gAttrs.fromItem === 'true' || ((game === 'poe1' || gems.length === 0) && Boolean(attrs.source && /^(?:Item:|Default Attack$)/i.test(attrs.source)))
               ? { fromItem: true }
               : {}),
             ...(enableGlobal1 !== undefined ? { enableGlobal1 } : {}),
@@ -1640,7 +1788,22 @@ export function xmlToBuild(xml: string): Build {
         if (parsedGroupCount !== undefined && parsedGroupCount > 1 && gems.length === 1 && !gems[0]!.count) {
           gems[0]!.count = parsedGroupCount;
         }
-        const weaponSets = parseSkillWeaponSets(attrs, game);
+        let weaponSets = parseSkillWeaponSets(attrs, game);
+        const slotSet = getWeaponSetForSlot(attrs.slot);
+        const primary = gems[0]!;
+        const sourceItem = attrs.slot ? items[equipped[attrs.slot as EquipmentSlotId] ?? ''] : undefined;
+        let inferredItemSource: string | undefined;
+        if (game === 'poe2' && sourceItem && (primary.fromItem || attrs.source === 'Default Attack' || primary.skillIdAttr)) {
+          const name = getGemById(game, primary.gemId)?.name.en ?? primary.nameSpec ?? '';
+          const equipmentSkillId = resolvePoe2EquipmentSkillId(name, sourceItem);
+          if (equipmentSkillId) {
+            primary.skillIdAttr = equipmentSkillId;
+            primary.fromItem = true;
+            inferredItemSource = `Item:${attrs.slot}:${sourceItem.name || sourceItem.baseName}`;
+          }
+          if (primary.fromItem && slotSet !== null && attrs.set1 === undefined && attrs.set2 === undefined &&
+              attrs.set3 === undefined && !attrs.weaponSets) weaponSets = [slotSet];
+        }
         const mainActiveRaw = Number(attrs.mainActiveSkill ?? attrs.mainActiveSkillCalcs ?? 1);
         const groupSkillPart =
           parsePositiveIntAttr(attrs.skillPart) ?? parsePositiveIntAttr(attrs.skillPartCalcs);
@@ -1651,7 +1814,7 @@ export function xmlToBuild(xml: string): Build {
           parsePositiveIntAttr(attrs.skillStageCount) ??
           (game === 'poe2' ? parsePositiveIntAttr(attrs.skillStageCountCalcs) : undefined);
         const groupSource =
-          attrs.source?.trim() || (attrs.mercenary === 'true' ? 'Mercenary' : undefined);
+          attrs.source?.trim() || inferredItemSource || (attrs.mercenary === 'true' ? 'Mercenary' : undefined);
         const groupEnabled =
           attrs.enabled !== undefined ? attrs.enabled !== 'false' : attrs.active !== 'false';
         const groupId = `${prefix}_sg_${groupCounter}`;
@@ -2065,6 +2228,10 @@ export function xmlToBuild(xml: string): Build {
     if (key === 'useEnduranceCharges' && attrs.boolean) config.useEnduranceCharges = attrs.boolean === 'true';
     if ((key === 'enduranceCharges' || (game === 'poe2' && key === 'overrideEnduranceCharges')) && attrs.number !== undefined) config.enduranceCharges = Number(attrs.number);
     if ((key === 'onslaught' || key === 'buffOnslaught') && attrs.boolean) config.onslaught = attrs.boolean === 'true';
+    if (key === 'adhesiveGrenadesStationary' && attrs.number !== undefined) {
+      const stationary = Number(attrs.number);
+      if (Number.isFinite(stationary)) config.adhesiveGrenadesStationary = Math.max(0, stationary);
+    }
     if (key === 'decayInflictedPerSecond' && attrs.number !== undefined) {
       const decay = Number(attrs.number);
       if (Number.isFinite(decay)) config.decayInflictedPerSecond = Math.max(0, decay);

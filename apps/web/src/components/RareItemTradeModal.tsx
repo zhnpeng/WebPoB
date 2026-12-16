@@ -101,7 +101,7 @@ export function RareItemTradeModal({
         row.matched
           ? {
               ...row,
-              minValue: computePresetMinValue(row.rawValue, nextPreset),
+              minValue: row.isOptionOnly ? undefined : computePresetMinValue(row.rawValue, nextPreset),
             }
           : row,
       ),
@@ -117,6 +117,15 @@ export function RareItemTradeModal({
   const unmatchedRows = affixes.filter((row) => !row.matched);
 
   const originBadge = (origin: ExtractedTradeAffix['origin']) => {
+    if (origin === 'enchant') {
+      return { label: text('附魔', 'Enchant', '附魔'), cls: 'bg-amber-500/15 text-amber-300 border-amber-500/35' };
+    }
+    if (origin === 'desecrated') {
+      return { label: text('亵渎', 'Desecrated', '褻瀆'), cls: 'bg-violet-500/15 text-violet-300 border-violet-500/35' };
+    }
+    if (origin === 'fractured') {
+      return { label: text('分裂', 'Fractured', '分裂'), cls: 'bg-yellow-500/15 text-yellow-300 border-yellow-500/35' };
+    }
     if (origin === 'implicit') {
       return {
         label: text('隐式', 'Implicit', '隱式'),
@@ -298,7 +307,7 @@ export function RareItemTradeModal({
             <div className="space-y-1.5">
               {matchedRows.map((row) => {
                 const badge = originBadge(row.origin);
-                const localizedLine = localizeStatLine(row.canonicalEn, locale);
+                const localizedLine = localizeStatLine(row.canonicalEn, locale, build.game);
                 return (
                   <div
                     key={row.id}
@@ -327,7 +336,7 @@ export function RareItemTradeModal({
                         >
                           {badge.label}
                         </span>
-                        <span className="text-zinc-100 break-words">{localizedLine}</span>
+                        <span className="min-w-0 text-zinc-100 break-words [overflow-wrap:anywhere]">{localizedLine}</span>
                       </div>
                       <div className="text-[10px] text-zinc-400 mt-0.5 truncate">
                         {locale === 'en' ? row.labelEn : text(row.labelZh ?? '', row.labelEn ?? '')}
@@ -336,7 +345,11 @@ export function RareItemTradeModal({
                           : ''}
                       </div>
                     </div>
-                    <input
+                    {row.isOptionOnly || row.rawValue === undefined ? (
+                      <span className="min-w-0 rounded border border-sky-500/30 px-2 py-1 text-center text-[11px] text-sky-200">
+                        {text('精准匹配', 'Exact', '精準匹配')}
+                      </span>
+                    ) : <input
                       type="number"
                       min={0}
                       step="any"
@@ -356,7 +369,7 @@ export function RareItemTradeModal({
                         );
                       }}
                       className="min-w-0 w-full rounded border border-zinc-600 bg-zinc-950 px-2 py-1 text-xs font-mono text-right text-sky-200 disabled:opacity-40"
-                    />
+                    />}
                   </div>
                 );
               })}

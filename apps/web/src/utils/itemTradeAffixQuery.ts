@@ -1,7 +1,8 @@
 import { isOffHandWeaponSlot, isMainHandWeaponSlot } from '@webpob/core';
 import type { EquipmentSlotId, GameId, Item, Locale } from '@webpob/core';
 import { getBaseItemStats, resolveBaseItemName } from '@webpob/data';
-import { normalizeStatLineToEn } from '@webpob/i18n';
+import { recoverItemModSourceTagQueues } from '@webpob/codec';
+import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
 import {
   getDefaultTradeStatus,
   resolveLocalizedItemDisplay,
@@ -9,8 +10,9 @@ import {
   type TradeStatusOption,
 } from './itemDisplayName';
 import { inferWeaponTradeCategory, slotTradeCategory } from './tradeWeightedSum';
+import { matchPoe2AllocatesNotable, matchPoe2TradeSiteStat } from './poe2/poe2TradeSiteStats';
 
-export type AffixOrigin = 'implicit' | 'explicit' | 'crafted';
+export type AffixOrigin = 'implicit' | 'explicit' | 'crafted' | 'enchant' | 'desecrated' | 'fractured';
 export type AffixMinPreset = '100' | '80' | 'none';
 export type TradeSlotOverride = EquipmentSlotId | 'Jewel';
 
@@ -27,6 +29,7 @@ export interface ExtractedTradeAffix {
   minValue?: number;
   enabled: boolean;
   isRange?: boolean;
+  isOptionOnly?: boolean;
 }
 
 interface TradeAffixRule {
@@ -706,12 +709,26 @@ export function computePresetMinValue(
 function stripAffixMetadataTags(raw: string): {
   cleaned: string;
   isCrafted: boolean;
-  isRuneOrEnchant: boolean;
+  isEnchant: boolean;
+  isDesecrated: boolean;
+  isFractured: boolean;
+  isRune: boolean;
 } {
-  const isCrafted = /\{crafted\}/i.test(raw);
-  const isRuneOrEnchant = /\{(?:rune|enchant|scourge)\}/i.test(raw);
-  const cleaned = raw.replace(/\{[^}]*\}/g, '').replace(/\s+/g, ' ').trim();
-  return { cleaned, isCrafted, isRuneOrEnchant };
+  const hasTag = (names: string) => new RegExp(`(?:\\{(?:${names})\\}|[（(](?:${names})[）)])`, 'i').test(raw);
+  const isCrafted = hasTag('crafted|工艺|工藝');
+  const isEnchant = hasTag('enchant|附魔');
+  const isDesecrated = hasTag('desecrated|[亵褻][渎瀆]');
+  const isFractured = hasTag('fractured|分裂');
+  const isRune = hasTag('rune|scourge|符文');
+  const cleaned = raw.replace(/\{[^}]*\}/g, '')
+    .replace(/[（(](?:crafted|工艺|工藝|enchant|附魔|desecrated|[亵褻][渎瀆]|fractured|分裂)[）)]/gi, '')
+    .replace(/\s+/g, ' ').trim();
+  return { cleaned, isCrafted, isEnchant, isDesecrated, isFractured, isRune };
+}
+
+function metadataOrigin(tags: ReturnType<typeof stripAffixMetadataTags>): AffixOrigin | undefined {
+  return tags.isEnchant ? 'enchant' : tags.isDesecrated ? 'desecrated' :
+    tags.isFractured ? 'fractured' : tags.isCrafted ? 'crafted' : undefined;
 }
 
 const POE2_JEWEL_EXACT_BASE_RE =
@@ -815,17 +832,36 @@ export function extractItemTradeAffixes(
   const results: ExtractedTradeAffix[] = [];
   const scope = classifyItemScope(item, game, slotOverride);
   let seq = 0;
+  const lineKey = (line: string) => {
+    const normalized = normalizeStatLineToEn(line, game);
+    const poe2 = game === 'poe2' ? normalizeStatLineToPoe2En(normalized, { item: true }) : normalized;
+    return poe2.toLowerCase().replace(/\s+/g, ' ').trim();
+  };
+  const recoveredQueues = recoverItemModSourceTagQueues(item, game);
+  const originQueues = new Map<string, (AffixOrigin | undefined)[]>();
+  for (const [key, tagStrings] of recoveredQueues.entries()) {
+    originQueues.set(
+      key,
+      tagStrings.map((tagStr) => (tagStr ? metadataOrigin(stripAffixMetadataTags(tagStr)) : undefined)),
+    );
+  }
 
   const processLines = (lines: readonly string[], defaultOrigin: AffixOrigin) => {
     for (const raw of lines) {
       for (const part of raw.split(/\r?\n/)) {
-        const { cleaned, isCrafted, isRuneOrEnchant } = stripAffixMetadataTags(part);
-        if (!cleaned || isRuneOrEnchant) continue;
+        const tags = stripAffixMetadataTags(part);
+        const { cleaned } = tags;
+        if (!cleaned || tags.isRune) continue;
         if (/^(?:Corrupted|Mirrored|Unidentified|Split|Synthesised Item|已污染|已复制|未鉴定)$/i.test(cleaned)) {
           continue;
         }
-        const origin: AffixOrigin = isCrafted ? 'crafted' : defaultOrigin;
         const canonicalEn = normalizeStatLineToEn(cleaned).trim();
+        const queue = originQueues.get(lineKey(cleaned));
+        const taggedOrigin = metadataOrigin(tags);
+        // Consume tagged occurrences too, so duplicate lines keep their source order.
+        const recoveredOrigin = queue?.shift();
+        const anoint = game === 'poe2' ? matchPoe2AllocatesNotable(canonicalEn) : null;
+        const origin: AffixOrigin = anoint ? 'enchant' : taggedOrigin ?? recoveredOrigin ?? defaultOrigin;
 
         let matchedRule: TradeAffixRule | undefined;
         let matchResult: RegExpMatchArray | null = null;
@@ -848,9 +884,11 @@ export function extractItemTradeAffixes(
             (!matchedRule.weaponStatGame || matchedRule.weaponStatGame === game);
           const useArmourLocal = scope.isArmour && Boolean(matchedRule.armourStatId);
 
+          // PoE 1 fractured mods share explicit Trade API stat IDs in AFFIX_RULES (no separate PoE 1 fractured catalog).
+          const isExplicitLike = origin === 'explicit' || (game === 'poe1' && origin === 'fractured');
           if (useArmourLocal) {
-            statId = origin === 'explicit' ? matchedRule.armourStatId : undefined;
-          } else if (origin === 'explicit' && useWeaponLocal) {
+            statId = isExplicitLike ? matchedRule.armourStatId : undefined;
+          } else if (isExplicitLike && useWeaponLocal) {
             statId = matchedRule.weaponStatId;
           } else if (matchedRule.isPseudo) {
             statId = matchedRule.statId;
@@ -863,8 +901,8 @@ export function extractItemTradeAffixes(
             ) {
               statId = matchedRule.implicitStatId;
             }
-          } else if (origin === 'crafted') {
-            // Non-pseudo crafted mods: skip rather than risking an unverified crafted.* ID
+          } else if (!isExplicitLike) {
+            // Special origins require a verified entry in the game-specific catalog.
             statId = undefined;
           } else {
             statId = matchedRule.statId;
@@ -902,6 +940,18 @@ export function extractItemTradeAffixes(
             });
             continue;
           }
+        }
+
+        const catalogMatch = game === 'poe2' ? matchPoe2TradeSiteStat(canonicalEn, origin) : null;
+        if (catalogMatch) {
+          const rawValue = catalogMatch.isOptionOnly ? undefined : catalogMatch.rawValue;
+          results.push({
+            ...catalogMatch,
+            id: `affix_${seq++}`, origin, rawLine: cleaned, canonicalEn,
+            matched: true, enabled: true, rawValue,
+            minValue: catalogMatch.isOptionOnly ? undefined : computePresetMinValue(rawValue, preset),
+          });
+          continue;
         }
 
         results.push({
@@ -1118,7 +1168,7 @@ export function buildRareItemTradeQuery(options: RareItemTradeQueryOptions): Rar
   for (const affix of affixes) {
     if (!affix.matched || !affix.enabled || !affix.statId) continue;
     const min =
-      affix.minValue !== undefined && Number.isFinite(affix.minValue) && affix.minValue > 0
+      !affix.isOptionOnly && affix.minValue !== undefined && Number.isFinite(affix.minValue) && affix.minValue > 0
         ? roundUpToTwoDecimals(affix.minValue)
         : undefined;
     const prev = merged.get(affix.statId);

@@ -44,7 +44,7 @@ vi.mock('../../workers/calcWorkerClient', () => ({
 
 import { useWebPobStore as store } from '../../store/useWebPobStore';
 import { PassiveTreeCanvas } from '../../components/PassiveTreeCanvas';
-import { PathfinderChoiceSelector } from '../../components/poe2/WarbandChoiceSelector';
+import { AscendancyChoicePopover } from '../../components/poe2/WarbandChoiceSelector';
 
 const tree: PassiveTreeData = hydrateCompactTree(
   JSON.parse(fs.readFileSync(new URL('../../../public/data/poe2-tree-1_0.json', import.meta.url), 'utf8')),
@@ -60,8 +60,8 @@ function find(value: unknown, predicate: (el: Element) => boolean): Element | un
   } else if (value && typeof value === 'object' && 'props' in value) {
     const el = value as Element;
     if (predicate(el)) return el;
-    if (el.type === PathfinderChoiceSelector) {
-      return find(PathfinderChoiceSelector(el.props as Parameters<typeof PathfinderChoiceSelector>[0]), predicate);
+    if (el.type === AscendancyChoicePopover) {
+      return find(AscendancyChoicePopover(el.props as Parameters<typeof AscendancyChoicePopover>[0]), predicate);
     }
     return find(el.props.children, predicate);
   }
@@ -72,9 +72,39 @@ function byId(value: unknown, id: string): Element {
   expect(match, id).toBeDefined();
   return match!;
 }
+const surface = {
+  getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000, height: 600 }),
+  clientWidth: 1000,
+  clientHeight: 600,
+};
 function render(): Element {
   hooks.cursor = 0;
-  return PassiveTreeCanvas();
+  const view = PassiveTreeCanvas();
+  view.props.ref.current = surface;
+  const canvasEl = find(view, el => el.type === 'canvas');
+  if (canvasEl) canvasEl.props.ref.current = surface;
+  return view;
+}
+function clickAscendancyNode(view: Element, nodeId: number): Element {
+  const canvasEl = find(view, el => el.type === 'canvas')!;
+  const ascStart = tree.nodes[getAscendancyStartNodeId(tree, 'Pathfinder')!]!;
+  const clsStart = tree.nodes[tree.classStartNodeIds['Ranger']!]!;
+  const cr = Math.hypot(clsStart.x, clsStart.y);
+  const dx = (clsStart.x / cr) * 1332 - ascStart.x;
+  const dy = (clsStart.y / cr) * 1332 - ascStart.y;
+  const node = tree.nodes[nodeId]!;
+  const event = {
+    currentTarget: surface,
+    clientX: 500 + (node.x + dx) * 0.08,
+    clientY: 300 + (node.y + dy) * 0.08,
+    button: 0,
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: false,
+  };
+  canvasEl.props.onMouseDown(event);
+  canvasEl.props.onMouseUp(event);
+  return render();
 }
 
 function seedPathfinder(locale: Locale = 'en'): void {
@@ -121,16 +151,26 @@ describe('Pathfinder Path Seeker (16433) UI selector & variant display', () => {
     ['en', 'Acidic Concoction'], ['zh-CN', '酸性灵药'], ['zh-TW', '酸性靈藥'],
   ] as const)('selects and clears a concoction independently of Path Seeker in %s', (locale, label) => {
     seedPathfinder(locale);
-    byId(render(), 'poe2-path-seeker-allocate-parent').props.onClick();
-    byId(render(), 'poe2-path-seeker-select').props.onChange({ target: { value: '57253' } });
-    byId(render(), 'poe2-concoction-allocate-parent').props.onClick();
-    const select = byId(render(), 'poe2-concoction-select');
-    expect(select.props.disabled).toBe(false);
-    expect(renderToStaticMarkup(select)).toContain(label);
-    select.props.onChange({ target: { value: '58379' } });
+    let view = render();
+    expect(find(view, el => el.props['data-testid'] === 'poe2-path-seeker-choice')).toBeUndefined();
+
+    // Click Path Seeker (16433) on the tree -> allocates and opens in-place popover.
+    view = clickAscendancyNode(view, 16433);
+    byId(view, 'poe2-ascendancy-option-57253').props.onClick();
+    view = render();
+
+    // Click Concoction (57141) on the tree -> allocates and opens in-place popover.
+    view = clickAscendancyNode(view, 57141);
+    const popover = byId(view, 'poe2-ascendancy-choice-popover');
+    expect(renderToStaticMarkup(popover)).toContain(label);
+    byId(popover, 'poe2-ascendancy-option-58379').props.onClick();
+    view = render();
     expect(store.getState().build.tree.masteryEffects).toMatchObject({ 16433: '57253', 57141: '58379' });
     expect(store.getState().build.tree.allocatedNodeIds).not.toContain(58379);
-    byId(render(), 'poe2-concoction-select').props.onChange({ target: { value: '' } });
+
+    // Re-click Concoction (57141) and clear its choice without disturbing Path Seeker.
+    view = clickAscendancyNode(view, 57141);
+    byId(view, 'poe2-ascendancy-clear-choice-btn').props.onClick();
     expect(store.getState().build.tree.masteryEffects).toEqual({ 16433: '57253' });
   });
 
@@ -147,25 +187,22 @@ describe('Pathfinder Path Seeker (16433) UI selector & variant display', () => {
     seedPathfinder(locale);
     const baselinePoints = computePoe2PassivePoints(store.getState().build, tree).totalBudget;
 
-    // 1. Selector renders disabled until Path Seeker (16433) is allocated; allocate button allocates it.
+    // 1. Clicking unallocated Path Seeker (16433) allocates it and opens the in-place popover.
     let view = render();
-    const selector = byId(view, 'poe2-path-seeker-choice');
-    const select = byId(selector, 'poe2-path-seeker-select');
-    expect(select.props.disabled).toBe(true);
-    const selectorHtml = renderToStaticMarkup(selector);
-    expect(selectorHtml).toContain(warriorLabel);
-    expect(selectorHtml).toContain(sorceressLabel);
-
-    byId(selector, 'poe2-path-seeker-allocate-parent').props.onClick();
+    expect(find(view, el => el.props['data-testid'] === 'poe2-path-seeker-choice')).toBeUndefined();
+    view = clickAscendancyNode(view, 16433);
     expect(store.getState().build.tree.allocatedNodeIds).toContain(16433);
     expect([...resolveActiveAlternateClassStartIds(store.getState().build, tree)]).toEqual([]);
     const beforeChoice = computePoe2PassivePoints(store.getState().build, tree);
+    expect(beforeChoice.totalBudget).toBeGreaterThanOrEqual(baselinePoints);
+
+    const popover = byId(view, 'poe2-ascendancy-choice-popover');
+    const popoverHtml = renderToStaticMarkup(popover);
+    expect(popoverHtml).toContain(warriorLabel);
+    expect(popoverHtml).toContain(sorceressLabel);
 
     // 2. Select Path of the Warrior (57253): unlocks Warrior start & grants +4 passive points.
-    view = render();
-    const enabledSelect = byId(view, 'poe2-path-seeker-select');
-    expect(enabledSelect.props.disabled).toBe(false);
-    enabledSelect.props.onChange({ target: { value: '57253' } });
+    byId(popover, 'poe2-ascendancy-option-57253').props.onClick();
 
     const warriorBuild = store.getState().build;
     expect(warriorBuild.tree.masteryEffects[16433]).toBe('57253');
@@ -180,9 +217,6 @@ describe('Pathfinder Path Seeker (16433) UI selector & variant display', () => {
     expect(store.getState().build.tree.allocatedNodeIds).toContain(warriorNeighbor);
 
     // Tooltip / detail card projects selected variant name and localized stats onto node 16433.
-    const hoveredIdx = hooks.slots.findIndex((v, idx) => v === null && idx > 0);
-    expect(hoveredIdx).toBeGreaterThanOrEqual(0);
-    // Inspect via mobile detail card state or hovered tooltip slot by finding the node tooltip/detail render.
     const setHoveredIndex = hooks.slots.reduce<number[]>((acc, val, idx) => (val === null ? [...acc, idx] : acc), []);
     let displayedHtml = '';
     for (const slotIdx of setHoveredIndex) {
@@ -199,9 +233,9 @@ describe('Pathfinder Path Seeker (16433) UI selector & variant display', () => {
     expect(displayedHtml).toContain(warriorLabel);
     expect(displayedHtml).toContain(expectedPointsLine);
 
-    // 3. Switch to Path of the Sorceress (12795): prunes Warrior-start branch and unlocks Sorceress start.
-    view = render();
-    byId(view, 'poe2-path-seeker-select').props.onChange({ target: { value: '12795' } });
+    // 3. Re-click node 16433 and switch to Path of the Sorceress (12795): prunes Warrior-start branch and unlocks Sorceress start.
+    view = clickAscendancyNode(render(), 16433);
+    byId(view, 'poe2-ascendancy-option-12795').props.onClick();
     const sorcBuild = store.getState().build;
     expect(sorcBuild.tree.masteryEffects[16433]).toBe('12795');
     expect(sorcBuild.tree.allocatedNodeIds).not.toContain(warriorNeighbor);

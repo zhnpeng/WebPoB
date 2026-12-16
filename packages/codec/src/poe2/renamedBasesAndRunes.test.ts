@@ -20,7 +20,7 @@ describe('PoB2 #2725 historical base imports', () => {
     const labels = Object.fromEntries(Object.entries(bases.bases as Record<string, { zh: string }>).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([en, entry]) => [en, entry.zh]));
     expect(Object.keys(labels)).toHaveLength(1831);
     expect(createHash('sha256').update(JSON.stringify(labels)).digest('hex'))
-      .toBe('16e8d620d3c28b20357e97a05ceaa12d5f901b309fd57af1e8ab522ebf3f1517');
+      .toBe('2a41724335bc077602179b79e0f9c41f28674a16be45cdea3f7a80b5fe3a065b');
     for (const zh of Object.values(labels)) expect(zh).not.toMatch(/\[[^\]]+\|[^\]]+\]/);
   });
 
@@ -28,12 +28,20 @@ describe('PoB2 #2725 historical base imports', () => {
     ['Adorned Coat', '华丽外套', '铠装背心'],
     ['Oracular Focus', '神谕法器', '玛格思法器'],
     ['Druidic Staff', '德鲁伊长杖', '鬼灵长杖'],
+    ['Phantom Kris', '幻影匕首', '幻影短剑'],
   ])('displays official %s and imports both official and legacy CN names', (en, official, previous) => {
     expect(lookupBaseNameZh(en!, 'poe2')).toBe(official);
     for (const zh of [official!, previous!]) {
       expect(resolveBaseItemName(zh, 'poe2')).toBe(en);
       expect(parseItemText(`Rarity: Normal\n${zh}`, 'cn-base', 'poe2')?.baseName).toBe(en);
     }
+  });
+
+  it('distinguishes Robust Crossbow (强固战弩) from Sturdy Crossbow (坚固战弩)', () => {
+    expect(lookupBaseNameZh('Robust Crossbow', 'poe2')).toBe('强固战弩');
+    expect(lookupBaseNameZh('Sturdy Crossbow', 'poe2')).toBe('坚固战弩');
+    expect(resolveBaseItemName('强固战弩', 'poe2')).toBe('Robust Crossbow');
+    expect(resolveBaseItemName('坚固战弩', 'poe2')).toBe('Sturdy Crossbow');
   });
 
   it('disambiguates same-class Tencent CN homonym bases consistently with Item Class clipboard headers', () => {

@@ -41,6 +41,7 @@ vi.mock('../../workers/calcWorkerClient', () => ({
 }));
 import { useWebPobStore as store } from '../../store/useWebPobStore';
 import { PassiveTreeCanvas, formatPoe2ChosenAttributeDisplay, isPoe2SelectableAttributeNode } from '../../components/PassiveTreeCanvas';
+import { AscendancyChoicePopover, MobileAscendancyChoiceList } from '../../components/poe2/WarbandChoiceSelector';
 
 const attributeNode: PassiveNode = {
   id: 2, kind: 'small', name: { en: 'Attribute', zh: '属性', zhTw: '屬性' },
@@ -395,5 +396,126 @@ describe('canvas allocation gestures and picker controls', () => {
     mouse(2);
     expect(Boolean(byId('mobile-attr-choice-str'))).toBe(mode === 'add');
     expect(content(byId('mobile-node-detail-card'))).toContain('+3 贡品');
+  });
+
+  it('picks PoE 2 multi-choice ascendancy options in-place on the node without top-left toolbar dropdowns', () => {
+    const tree = getTreeForGame('poe2', store.getState().build.tree.treeVersion);
+    const build = store.getState().build;
+    build.ascendancyId = 'Stormweaver';
+    build.tree.allocatedNodeIds = [1, 30];
+    build.tree.masteryEffects = {};
+    tree.nodes[30]!.x = 0;
+    tree.nodes[30]!.y = 0;
+    tree.nodes[31]!.x = 600;
+    tree.nodes[31]!.y = 0;
+    tree.nodes[31]!.kind = 'notable';
+    tree.nodes[31]!.name = { en: 'Formative Years', zh: '成长岁月', zhTw: '年少歷練' };
+    tree.nodes[31]!.stats = ['Select a clever trick learned in your youth'];
+    tree.nodes[31]!.statsZh = ['选择一个年少时习得的巧技'];
+    tree.nodes[31]!.variantEffects = [
+      { id: 19496, name: { en: 'Blackguard Training', zh: '乌旗守卫训练', zhTw: '烏旗守衛訓練' }, stats: ['Grants Skill: Blades of the Blackguard'] },
+      { id: 49529, name: { en: 'Pit Fighter', zh: '角斗士', zhTw: '巨坑鬥士' }, stats: ['Grants Skill: Blood of the Arena'] },
+    ];
+    store.setState({ build: structuredClone(build), locale: 'zh-CN' });
+    render();
+
+    // No top-left toolbar dropdown selector should be rendered anywhere on the canvas.
+    expect(byId('poe2-warband-choice')).toBeUndefined();
+    expect(byId('poe2-ascendancy-31-choice')).toBeUndefined();
+
+    // Clicking unallocated reachable multi-choice ascendancy node allocates it and opens the anchored popover.
+    mouse(31);
+    expect(store.getState().build.tree.allocatedNodeIds).toContain(31);
+    const popover = elements(rendered).find(node => node.type === AscendancyChoicePopover);
+    expect(popover).toBeDefined();
+    expect(popover.props.parent.id).toBe(31);
+    expect(popover.props.allocated).toBe(true);
+    expect(popover.props.selectedId).toBeUndefined();
+    expect(popover.props.left).toBeGreaterThanOrEqual(12);
+    expect(popover.props.top).toBeGreaterThanOrEqual(12);
+
+    // Selecting Pit Fighter commits masteryEffects[31] = '49529' and closes the popover.
+    popover.props.onSelect('49529');
+    render();
+    expect(store.getState().build.tree.masteryEffects[31]).toBe('49529');
+    expect(elements(rendered).find(node => node.type === AscendancyChoicePopover)).toBeUndefined();
+
+    // Clicking the already-allocated node reopens the popover without unallocating it.
+    mouse(31);
+    expect(store.getState().build.tree.allocatedNodeIds).toContain(31);
+    const reopened = elements(rendered).find(node => node.type === AscendancyChoicePopover);
+    expect(reopened).toBeDefined();
+    expect(reopened.props.selectedId).toBe('49529');
+
+    // Clearing the option clears masteryEffects[31] while keeping the node allocated and popover open.
+    reopened.props.onSelect('');
+    render();
+    expect(store.getState().build.tree.masteryEffects[31]).toBeUndefined();
+    expect(store.getState().build.tree.allocatedNodeIds).toContain(31);
+    expect(elements(rendered).find(node => node.type === AscendancyChoicePopover)).toBeDefined();
+
+    // Ctrl+Click unallocates the node and closes the popover.
+    mouse(31, { ctrlKey: true });
+    expect(store.getState().build.tree.allocatedNodeIds).not.toContain(31);
+    expect(elements(rendered).find(node => node.type === AscendancyChoicePopover)).toBeUndefined();
+
+    // Undo after opening the picker must immediately clear picker suppression so hover tooltips work.
+    mouse(31);
+    expect(elements(rendered).find(node => node.type === AscendancyChoicePopover)).toBeDefined();
+    store.getState().undo();
+    render();
+    expect(store.getState().build.tree.allocatedNodeIds).not.toContain(31);
+    expect(elements(rendered).find(node => node.type === AscendancyChoicePopover)).toBeUndefined();
+    canvas().props.onMouseMove({ currentTarget: surface, clientX: 500, clientY: 300 });
+    render();
+    expect(byId('tree-node-tooltip')).toBeDefined();
+
+    // Keyboard-accessible launcher inside Allocated Passives drawer opens the picker for an already-allocated choice node.
+    vi.stubGlobal('requestAnimationFrame', () => 1);
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    mouse(31);
+    elements(rendered).find(node => node.type === AscendancyChoicePopover).props.onClose();
+    render();
+    expect(elements(rendered).find(node => node.type === AscendancyChoicePopover)).toBeUndefined();
+    const allocatedBtn = elements(rendered).find(
+      node => node.type === 'button' && node.props?.['aria-label'] === '已点总览',
+    );
+    expect(allocatedBtn).toBeDefined();
+    allocatedBtn.props.onClick();
+    render();
+    const launcher = byId('allocated-ascendancy-choice-btn-31');
+    expect(launcher).toBeDefined();
+    launcher.props.onClick();
+    render();
+    const keyboardOpened = elements(rendered).find(node => node.type === AscendancyChoicePopover);
+    expect(keyboardOpened).toBeDefined();
+    expect(keyboardOpened.props.parent.id).toBe(31);
+    expect(keyboardOpened.props.maxHeight).toBeGreaterThanOrEqual(160);
+    expect(keyboardOpened.props.top + keyboardOpened.props.maxHeight).toBeLessThanOrEqual(600 - 12);
+
+    // Re-click to allocate, then verify explicit unallocate button inside popover works.
+    keyboardOpened.props.onUnallocate();
+    render();
+    expect(store.getState().build.tree.allocatedNodeIds).not.toContain(31);
+    expect(elements(rendered).find(node => node.type === AscendancyChoicePopover)).toBeUndefined();
+
+    // Mobile tap allocates and renders inline MobileAscendancyChoiceList inside the bottom detail card.
+    vi.stubGlobal('window', { innerWidth: 390 });
+    const node31 = getTreeForGame('poe2', store.getState().build.tree.treeVersion).nodes[31]!;
+    const tap = {
+      currentTarget: surface,
+      touches: [{ clientX: 500 + node31.x * 0.08, clientY: 300 + node31.y * 0.08 }],
+      changedTouches: [{ clientX: 500 + node31.x * 0.08, clientY: 300 + node31.y * 0.08 }],
+    };
+    canvas().props.onTouchStart(tap);
+    canvas().props.onTouchEnd({ ...tap, touches: [] });
+    render();
+    expect(store.getState().build.tree.allocatedNodeIds).toContain(31);
+    expect(elements(rendered).find(node => node.type === AscendancyChoicePopover)).toBeUndefined();
+    const mobileList = elements(rendered).find(node => node.type === MobileAscendancyChoiceList);
+    expect(mobileList).toBeDefined();
+    mobileList.props.onSelect('49529');
+    render();
+    expect(store.getState().build.tree.masteryEffects[31]).toBe('49529');
   });
 });

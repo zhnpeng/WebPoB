@@ -109,19 +109,71 @@ describe('verified gem artwork export', () => {
       expect(catalog.bundledCompatibility[category].mapped).toBe(ids.filter((id) => catalog.icons[id]).length);
     }
   });
-  it('covers 100% of cuttable (tier > 0) PoE 2 1.0 gems and flagship 1.0 skills in the exported catalog', () => {
+  it('parses PoE2DB Bootstrap flex cards, BuffIcons, and diacritic names while preferring table rows over card duplicates', () => {
+    const poe2SupportPage = 'https://poe2db.tw/us/Support_Gems';
+    const poe2SkillPage = 'https://poe2db.tw/us/Skill_Gems';
+    const tableArt = 'https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/NewSupport/AftershockSupportGem.webp';
+    const card4kArt = 'https://cdn.poe2db.tw/image/art/2dart/skillicons/support/4k/aftershocksupport.webp';
+    const leverageArt = 'https://cdn.poe2db.tw/image/art/2dart/skillicons/support/4k/leveragesupport.webp';
+    const morriganArt = 'https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/NewSupport/Lineage/MorrigansRefuge.webp';
+    const buffArt = 'https://cdn.poe2db.tw/image/Art/2DArt/BuffIcons/Beetlebite.webp';
+    const supportHtml =
+      `<table><tr><td><a class="gem_red" href="/us/Aftershock_I"><img src="${tableArt}"></a><td><a class="gem_red" href="/us/Aftershock_I">Aftershock I</a>`
+      + `<tr><td><a class="gemitem" href="/us/M%C3%B3rrigans_Insight"><img src="${morriganArt}"></a><td><a class="gemitem" href="/us/M%C3%B3rrigans_Insight">Mórrigan's Insight</a></table>`
+      + `<div class="col"><div class="d-flex border-top rounded"><div class="flex-shrink-0"><a class="gem_red" href="/us/Aftershock_I"><img src="${card4kArt}"></a></div><div class="flex-grow-1 ms-2"><div><a class="gem_red" href="/us/Aftershock_I">Aftershock I</a></div></div></div></div>`
+      + `<div class="col"><div class="d-flex border-top rounded"><div class="flex-shrink-0"><a class="gem_green" href="/us/Leverage"><img src="${leverageArt}"></a></div><div class="flex-grow-1 ms-2"><div><a class="gem_green" href="/us/Leverage">Leverage</a></div></div></div></div>`
+      + `<div class="col"><div class="d-flex border-top rounded"><div class="flex-shrink-0"><a class="gem_green" href="/us/Leak"><img src="${leverageArt}"></a></div></div></div>`
+      + `<div class="col"><div class="d-flex border-top rounded"><div class="flex-grow-1 ms-2"><div><a class="gem_green" href="/us/Leak">Leak</a></div></div></div></div>`;
+    const parsedSupports = parseGemIconPage(supportHtml, poe2SupportPage, 'support');
+    expect(parsedSupports).toEqual([
+      { name: 'Aftershock I', category: 'support', url: tableArt, page: poe2SupportPage },
+      { name: "Mórrigan's Insight", category: 'support', url: morriganArt, page: poe2SupportPage },
+      { name: 'Leverage', category: 'support', url: leverageArt, page: poe2SupportPage },
+    ]);
+    const matched = matchGemIcons([
+      { id: 'poe2_aftershockisupport', en: 'Aftershock I', cat: 'support' },
+      { id: 'poe2_morrigansinsightsupport', en: "Morrigan's Insight", cat: 'support' },
+      { id: 'poe2_leveragesupport', en: 'Leverage', cat: 'support' },
+    ], parsedSupports);
+    expect(matched.get('poe2_aftershockisupport')?.url).toBe(tableArt);
+    expect(matched.get('poe2_morrigansinsightsupport')?.url).toBe(morriganArt);
+    expect(matched.get('poe2_leveragesupport')?.url).toBe(leverageArt);
+
+    const buffHtml = `<table><tr><td><a class="gem_green" href="/us/Beetle_Swarm"><img src="${buffArt}"></a><td><a class="gem_green" href="/us/Beetle_Swarm">Beetle Swarm</a></table>`;
+    expect(parseGemIconPage(buffHtml, poe2SkillPage, 'active')).toEqual([
+      { name: 'Beetle Swarm', category: 'active', url: buffArt, page: poe2SkillPage },
+    ]);
+  });
+  it('covers 100% of cuttable (tier > 0) PoE 2 1.0 gems, newly synced 1.0 skills/supports, and has zero orphaned art files', () => {
     const publicDir = path.resolve('apps/web/public');
+    const poe1Catalog = JSON.parse(fs.readFileSync(path.join(publicDir, 'data/gem-icons/poe1.json'), 'utf8')) as IconCatalog;
     const catalog = JSON.parse(fs.readFileSync(path.join(publicDir, 'data/gem-icons/poe2.json'), 'utf8')) as IconCatalog;
-    const { gems } = JSON.parse(fs.readFileSync(path.join(publicDir, 'data/poe2-gems.json'), 'utf8')) as { gems: Array<{ id: string; tier?: number }> };
+    const { gems } = JSON.parse(fs.readFileSync(path.join(publicDir, 'data/poe2-gems.json'), 'utf8')) as { gems: Array<{ id: string; cat: 'active' | 'support'; tier?: number; en: string; zh?: string }> };
     const missingCuttable = gems.filter((g) => (g.tier ?? 0) > 0 && !catalog.icons[g.id]).map((g) => g.id);
     expect(missingCuttable).toEqual([]);
+    // All player-visible (localized) PoE 2 support gems must have verified icons.
+    const missingVisibleSupports = gems
+      .filter((g) => g.cat === 'support' && Boolean(g.zh) && !catalog.icons[g.id])
+      .map((g) => g.id);
+    expect(missingVisibleSupports).toEqual([]);
     for (const id of [
       'poe2_earthrend', 'poe2_bladeplunge', 'poe2_cyclone', 'poe2_viperstrike',
       'poe2_concussivetrap', 'poe2_shieldthrow', 'poe2_purebrutalitysupport',
       'poe2_elementalpenetrationsupport', 'poe2_inexorablecriticalsupport',
+      'poe2_beetleswarm', 'poe2_spiritofngamahu', 'poe2_batwingbrume',
+      'poe2_engulfindarkness', 'poe2_rapidreposition', 'poe2_bolsteredbulwark',
+      'poe2_ferventcry', 'poe2_ancestralaidsupport', 'poe2_morrigansinsightsupport',
+      'poe2_oisinsoathsupport', 'poe2_adhesivegrenadesiiisupport', 'poe2_leveragesupport',
+      'poe2_hindersupport', 'poe2_ahuanasaidsupport',
     ]) {
       expect(catalog.icons[id]).toBeDefined();
     }
+    const usedFiles = new Set([
+      ...Object.keys(poe1Catalog.assets),
+      ...Object.keys(catalog.assets),
+    ].map((src) => path.basename(src)));
+    const diskFiles = fs.readdirSync(path.join(publicDir, 'data/gem-icons/art'));
+    expect(diskFiles.filter((file) => !usedFiles.has(file))).toEqual([]);
   });
   it('decodes the requested one-based DDS array slice including mip stride and rejects invalid slices', () => {
     const stride = 2048 + 512;

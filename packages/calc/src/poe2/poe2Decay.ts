@@ -9,11 +9,16 @@ import { enumerateGroupActiveSkills } from './poe2SupportGrantedSkills.js';
 function resolvePartLevelSkillData(
   part: NonNullable<import('@webpob/core').GemDefinition['parts']>[number],
   level: number,
+  baseLevel = 20,
 ): Record<string, number | boolean | string> {
   const levels = part.levels;
   if (!levels) return { ...(part.skillData ?? {}) };
   let levelEntry = levels[level];
   if (!levelEntry) {
+    // Delta-compressed level tables omit `baseLevel` because top-level `part.skillData` IS `baseLevel`.
+    if (level === baseLevel) {
+      return { ...(part.skillData ?? {}) };
+    }
     const keys = Object.keys(levels).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
     if (keys.length > 0) {
       const clamped = level <= keys[0]! ? keys[0]! : keys[keys.length - 1]!;

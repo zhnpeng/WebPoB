@@ -37,6 +37,8 @@ export interface GrantedSkillCandidate {
   level: number;
   /** Resolved gem definition from the game's gem catalog, if already present. */
   gem?: GemDefinition;
+  /** Exact upstream granted effect, including same-name weapon variants. */
+  skillIdAttr?: string;
   /** Existing SkillGroup ID if this granted skill is already mounted in `build.skills`. */
   alreadyLinkedGroupId?: string;
 }
@@ -180,7 +182,7 @@ export function discoverGrantedSkills(
       // One source can grant multiple skills; linking one must not hide the others.
       if (grp.gems.some((gi) => {
         const sameSkill = gem ? gi.gemId === gem.id : gi.nameSpec?.toLowerCase() === skillName.toLowerCase();
-        return sameSkill && (sameSource || (sameSlot && gi.fromItem && (!grp.source || /^Item:/i.test(grp.source))));
+        return sameSkill && (sameSource || (sameSlot && (gi.fromItem || grp.source === 'Default Attack') && (!grp.source || /^(?:Item:|Default Attack$)/i.test(grp.source))));
       })) return grp.id;
     }
     return undefined;
@@ -200,6 +202,13 @@ export function discoverGrantedSkills(
     if (seenKeys.has(key)) return;
     seenKeys.add(key);
     const gem = resolveGrantedGem(build.game, skillNameRaw);
+    const sourceItem = slot ? build.items[build.equipped[slot] ?? ''] : undefined;
+    const itemType = sourceItem && getBaseItemStats(sourceItem.baseName, 0, build.game)?.itemType;
+    const skillIdAttr = build.game === 'poe2' ? (skillNameRaw === 'Parry'
+      ? itemType === 'Dagger' ? 'ParryDaggerPlayer' : itemType === 'One Hand Sword' ? 'ParrySwordPlayer'
+        : itemType === 'Two Hand Sword' ? 'ParrySwordTwoHandPlayer' : 'ParryPlayer'
+      : ({ 'Raise Shield': 'ShieldBlockPlayer', 'Spear Throw': 'SpearThrowPlayer',
+        'Shrapnel Trap': 'ShrapnelTrapPlayer' } as Record<string, string>)[skillNameRaw]) : undefined;
     const alreadyLinkedGroupId = findExistingGroupId(sourceTag, skillNameRaw, gem, slot, sourceNodeId);
     let weaponSets: WeaponSetId[] | undefined;
     if (build.game === 'poe2') {
@@ -212,8 +221,10 @@ export function discoverGrantedSkills(
         if (build.tree.weaponSet2NodeIds?.includes(sourceNodeId)) weaponSets.push(2);
         if (build.tree.weaponSet3NodeIds?.includes(sourceNodeId)) weaponSets.push(3);
       }
-      // Parry requires a Buckler rather than RequiresShield in PoB2's skill types.
-      const isShieldSkill = /^(?:Raise Shield|Parry|Shield Charge|Resonating Shield|Magma Barrier|Shield Wall)$/i.test(skillNameRaw) ||
+      // The shared Parry definition also represents dagger/sword skills; its shield tags
+      // describe only the shield variant. Classify Parry by its granting equipment.
+      const isShieldSkill = /^Parry$/i.test(skillNameRaw) ? itemType === 'Shield' :
+        /^(?:Raise Shield|Shield Charge|Resonating Shield|Magma Barrier|Shield Wall)$/i.test(skillNameRaw) ||
         gem?.skillTypes?.some(type => /^(?:Shield|RequiresShield|RequiresBuckler)$/i.test(type)) ||
         gem?.tags.some(tag => /^shield$/i.test(tag));
       if (isShieldSkill) {
@@ -233,6 +244,7 @@ export function discoverGrantedSkills(
       ...(skillNameLocalized ? { skillNameLocalized } : {}),
       level,
       ...(gem ? { gem } : {}),
+      ...(skillIdAttr ? { skillIdAttr } : {}),
       ...(alreadyLinkedGroupId ? { alreadyLinkedGroupId } : {}),
     });
   };
@@ -255,17 +267,35 @@ export function discoverGrantedSkills(
     if (build.game === 'poe2') {
       // Innate base skills survive replaced/corrupted implicits and may be absent in legacy imports.
       // Process the item's own lines first so their explicit skill levels win deduplication.
-      const baseImplicit = getBaseItemStats(item.baseName, 0, 'poe2')?.implicit;
+      const base = getBaseItemStats(item.baseName, 0, 'poe2');
+      const baseImplicit = base?.implicit;
+      const equipmentSkills = base?.itemType === 'Shield' ? ['Parry', 'Raise Shield']
+        : base?.itemType === 'Trap' ? ['Shrapnel Trap']
+        : base?.itemType === 'Spear' ? ['Spear Throw']
+        : ['Dagger', 'One Hand Sword', 'Two Hand Sword'].includes(base?.itemType ?? '') ? ['Parry'] : [];
+      const hasEquipmentReplacement = lines.some(line => equipmentSkills.includes(parseGrantedSkillLine(line)?.skillName ?? ''));
       const selectedVariant = item.selectedVariant ?? item.variant;
       for (const line of baseImplicit?.replace(/\\n/g, '\n').split(/\r?\n/) ?? []) {
         const variants = line.match(/\{variant:([^}]+)\}/i)?.[1];
         if (variants && !variants.split(',').some(value => Number(value.trim()) === selectedVariant)) continue;
+        if (hasEquipmentReplacement && equipmentSkills.includes(parseGrantedSkillLine(line)?.skillName ?? '')) continue;
         if (/^Grants\s+Skill:/i.test(cleanLine(line))) lines.push(line);
       }
     }
     for (const rawLine of lines) {
       const parsed = parseGrantedSkillLine(rawLine);
       if (!parsed) continue;
+      if (build.game === 'poe2' && parsed.skillName === 'Parry' && slot.startsWith('Weapon 1')) {
+        const baseType = getBaseItemStats(item.baseName, 0, 'poe2')?.itemType;
+        const offSlot = slot.replace('Weapon 1', 'Weapon 2') as EquipmentSlotId;
+        const offItem = build.items[build.equipped[offSlot] ?? ''];
+        // Legacy single-weapon grants remain discoverable. A pair's offhand-only
+        // Parry is offered once, on the hand that actually grants the skill.
+        if (offItem && (baseType === 'One Hand Sword' || baseType === 'Dagger')) {
+          const offLines = [...activeItemLines(offItem), getBaseItemStats(offItem.baseName, 0, 'poe2')?.implicit ?? ''];
+          if (offLines.some(line => parseGrantedSkillLine(line)?.skillName === 'Parry')) continue;
+        }
+      }
       pushCandidate(
         'item',
         `${slot}: ${itemName}`,
@@ -391,13 +421,13 @@ export function reconcileGrantedSkillGroups(build: Build): Build {
       return [];
     }
     const clampedLevel = Math.min(40, Math.max(1, Number.isFinite(active.level) ? active.level : 20));
-    if (primary.level === clampedLevel) return [group];
+    if (primary.level === clampedLevel && primary.skillIdAttr === active.skillIdAttr) return [group];
     changed = true;
     return [
       {
         ...group,
         gems: group.gems.map((gem) =>
-          gem.instanceId === primary.instanceId ? { ...gem, level: clampedLevel } : gem,
+          gem.instanceId === primary.instanceId ? { ...gem, level: clampedLevel, ...(active.skillIdAttr ? { skillIdAttr: active.skillIdAttr } : {}) } : gem,
         ),
       },
     ];

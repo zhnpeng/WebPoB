@@ -13,11 +13,14 @@ export {
   doesTypeExpressionMatch,
   extractActiveSkillTypes,
   extractMinionSkillTypes,
+  parseSupportFamily,
+  isPoe2LineageSupport,
   canSupportActiveSkill,
   resolveCompatibleSupports,
 } from './supportCompatibility.js';
 export type {
   SkillTypeSetInput,
+  SupportFamilyInfo,
   CanSupportOptions,
   SupportGroupEntry,
   SupportCandidateInput,

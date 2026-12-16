@@ -22,7 +22,7 @@ import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
 import { collectSquireSupportsForMainHand } from './multiPartAndMetaRuntime.js';
-import { resolveCompatibleSupports } from './skillActorRuntime.js';
+import { parseSupportFamily, resolveCompatibleSupports } from './skillActorRuntime.js';
 
 export const LEGACY_ITEM_SUPPORT_ALIASES: Record<string, string> = {
   poison: 'Chance to Poison',
@@ -88,8 +88,11 @@ export function activeMatchesItemSupportScope(
 }
 
 /**
- * Shared upstream-PoB `addBestSupport` deduplication & winner selector (highest effective level,
- * tie-breaking by effective quality, with Awakened variants superseding normal variants).
+ * Shared upstream-PoB `addBestSupport` deduplication & winner selector:
+ * - Same gem id: highest effective level, tie-breaking by effective quality.
+ * - PoE 1: Awakened variants supersede normal variants of the same support family.
+ * - PoE 2: Tiered variants of the same support family (`I`–`V` or untiered vs `II`) cannot stack
+ *   in the same skill group; higher tier wins, tie-breaking by effective level then quality.
  */
 export function selectBestSupportChoices<
   T extends { def: GemDefinition; lower: string; effSupLevel: number; effSupQuality: number },
@@ -97,10 +100,10 @@ export function selectBestSupportChoices<
   const bestSupports: T[] = [];
   for (const candidate of candidates) {
     let replacedOrSuperseded = false;
-    const candBaseLower = candidate.lower.startsWith('awakened ') ? candidate.lower.slice(9) : null;
+    const candFamily = parseSupportFamily(candidate.def);
     for (let idx = 0; idx < bestSupports.length; idx++) {
       const other = bestSupports[idx]!;
-      const otherBaseLower = other.lower.startsWith('awakened ') ? other.lower.slice(9) : null;
+      const otherFamily = parseSupportFamily(other.def);
       if (candidate.def.id === other.def.id) {
         replacedOrSuperseded = true;
         if (
@@ -111,12 +114,29 @@ export function selectBestSupportChoices<
         }
         break;
       }
-      if (candBaseLower && candBaseLower === other.lower) {
+      if (
+        candidate.def.game === 'poe2' &&
+        other.def.game === 'poe2' &&
+        candFamily.familyKey === otherFamily.familyKey
+      ) {
+        replacedOrSuperseded = true;
+        if (
+          candFamily.tier > otherFamily.tier ||
+          (candFamily.tier === otherFamily.tier &&
+            (candidate.effSupLevel > other.effSupLevel ||
+              (candidate.effSupLevel === other.effSupLevel &&
+                candidate.effSupQuality > other.effSupQuality)))
+        ) {
+          bestSupports[idx] = candidate;
+        }
+        break;
+      }
+      if (candFamily.isAwakened && !otherFamily.isAwakened && candFamily.familyKey === otherFamily.familyKey) {
         replacedOrSuperseded = true;
         bestSupports[idx] = candidate;
         break;
       }
-      if (otherBaseLower && otherBaseLower === candidate.lower) {
+      if (otherFamily.isAwakened && !candFamily.isAwakened && otherFamily.familyKey === candFamily.familyKey) {
         replacedOrSuperseded = true;
         break;
       }

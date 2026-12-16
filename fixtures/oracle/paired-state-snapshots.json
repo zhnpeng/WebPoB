@@ -46,8 +46,8 @@
       "find": "useSecondWeaponSet=\"true\"",
       "replace": "useSecondWeaponSet=\"false\"",
       "modifiedState": "before",
-      "before": 124.833333,
-      "after": 149.8
+      "before": 148.239583,
+      "after": 177.8875
     },
     {
       "id": "frenzyCharges",

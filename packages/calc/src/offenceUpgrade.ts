@@ -68,7 +68,7 @@ export interface Poe2CritOptions {
   accuracyHitChancePct?: number;
   /** Garukhan's Resolve / Tangletongue Bifurcated Crit: rolls crit twice, doubling bonus when both succeed. */
   bifurcatedCrit?: boolean;
-  /** Oracle "Forced Outcome": Inevitable Critical Hits (rerolls non-crits with 30% roll-down penalty). */
+  /** Oracle "Forced Outcome": Inevitable Critical Hits (rerolls non-crits with 50% roll-down penalty). */
   inevitableCrits?: boolean;
   /** Skill cannot deal critical strikes (Resolute Technique, Elemental Overload, etc.). */
   neverCrit?: boolean;
@@ -188,12 +188,12 @@ export function computePoe2CritMultiplier(opts: Poe2CritOptions): Poe2CritResult
   let effectiveCritChance = preInevitableCritChance;
   let critBifurcates = 1;
 
-  // 4b. Oracle "Forced Outcome" Inevitable Critical Hits (PoB2 CalcOffence.lua L3909-3934)
+  // 4b. Oracle "Forced Outcome" Inevitable Critical Hits (PoB2 v0.26.0 CalcOffence.lua:4080-4101,
+  // Data/Misc.lua:521 `inevitableCritDamageBonusPerReroll = -50`: 1.0 at 0 rerolls, 0.5 at 1 reroll, 0 at >=2 rerolls)
   if (opts.inevitableCrits && preInevitableCritChance > 0) {
     const p = preInevitableCritChance / 100;
     const q = 1 - p;
-    let critBonusMultiplier =
-      1 * p + 0.7 * q * p + 0.4 * Math.pow(q, 2) * p + 0.1 * Math.pow(q, 3) * p;
+    let critBonusMultiplier = 1 * p + 0.5 * q * p;
     if (opts.bifurcatedCrit) {
       critBonusMultiplier = (critBonusMultiplier * 2 * preBifurcateCritChance) / preInevitableCritChance;
       critBifurcates = 1 + (preBifurcateCritChance * preBifurcateCritChance) / (100 * preInevitableCritChance);

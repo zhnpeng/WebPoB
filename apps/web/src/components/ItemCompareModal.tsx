@@ -289,8 +289,8 @@ export function ItemCompareModal({
   }, [build.equipped, build.tree.socketedJewels, build.items, effectiveSlot, isJewelMode, jewelSocketNodeId]);
 
   const equippedResolved = useMemo(
-    () => (equippedItem ? resolveItemEffectiveStats(equippedItem, build.game) : undefined),
-    [equippedItem, build.game],
+    () => (equippedItem ? resolveItemEffectiveStats(equippedItem, build.game, { playerLevel: build.level }) : undefined),
+    [equippedItem, build.game, build.level],
   );
 
   const canonicalBase = useMemo(
@@ -308,7 +308,7 @@ export function ItemCompareModal({
   const compatible = candidateFitsSlot(candidate, baseEntry, effectiveSlot, build.game, isJewelMode, build);
   const editedUnknownBase = Boolean(draft.source?.localStatsPrecomputed && !candidate.localStatsPrecomputed && !baseEntry && (draft.source.weaponStats || draft.source.armourStats));
   const candidateValid = compatible && !editedUnknownBase && Number.isFinite(draft.quality) && Boolean(draft.baseName.trim());
-  const candidateResolved = useMemo(() => resolveItemEffectiveStats(candidate, build.game), [candidate, build.game]);
+  const candidateResolved = useMemo(() => resolveItemEffectiveStats(candidate, build.game, { playerLevel: build.level }), [candidate, build.game, build.level]);
   const editable = initializedContext === draftContext;
   const ready = calcReady && !dataLoading && editable;
   const { epoch, current: currentEpoch } = useCalculationEpoch();

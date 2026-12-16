@@ -126,7 +126,7 @@ describe('PoE 2 1.0 reviewed Chinese node displays', () => {
     expect(tree.nodes[635]!.name.zh).toBe('战争之课');
     expect(overlay.nodes[635]).toBe('戰爭教誨');
     expect(tree.nodes[635]!.variantEffects?.map(effect => effect.name.zh)).toEqual([
-      '熔火之主的锻炉', '雪峰风暴', '风暴海洋的导体',
+      '熔岩者的锻炉', '雪峰风暴', '怒海导体',
     ]);
     expect(tree.nodes[635]!.variantEffects?.map(effect => effect.name.zhTw)).toEqual([
       '熔火之主的鍛爐', '雪峰風暴', '風暴海洋的導體',

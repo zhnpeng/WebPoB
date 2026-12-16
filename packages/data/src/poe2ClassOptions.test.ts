@@ -44,6 +44,126 @@ describe('official PoE 2 1.0 Simplified Chinese names', () => {
     expect(POE2_TREE.nodes[7505]?.name.zh).toBe('坚毅之心');
   });
 
+  it('aligns PoE 2 1.0 class-switchable starting nodes (co), multi-choice ascendancy options (ve), small nodes, and PoE 1 / 0.5 trees with official CN names', () => {
+    const tree10 = hydrateCompactTree(loadJson<CompactTreePayload>('poe2-tree-1_0.json'));
+    const coChecks: Array<[number, string, string, string]> = [
+      [56910, 'Duelist', 'Untouchable', '不可触及'],
+      [41210, 'Duelist', 'Armed to the Teeth', '全副武装'],
+      [44605, 'Duelist', 'Guts and Glory', '虎胆龙威'],
+      [44836, 'Duelist', 'Effortless Grace', '天生优雅'],
+      [11037, 'Duelist', 'Combatant', '好斗分子'],
+      [14572, 'Duelist', 'Block and Parry Debuff Magnitude', '格挡和招架减益状态强度'],
+      [48198, 'Shadow', 'Shadewalk', '暗影阔步'],
+      [34233, 'Shadow', 'Careful Planning', '精巧设计'],
+      [36479, 'Shadow', 'Weak Points', '薄弱之处'],
+      [32683, 'Shadow', 'Paralysed in Fear', '恐惧麻痹'],
+      [49220, 'Shadow', 'Nimble Hands', '灵巧之手'],
+      [19104, 'Huntress', 'Reflex Action', '条件反射'],
+      [28992, 'Huntress', 'Primal Instinct', '原始本能'],
+      [42781, 'Huntress', 'Stalk and Leap', '匿踪突袭'],
+      [44527, 'Huntress', 'Attuned with Nature', '自然协同'],
+      [6898, 'Druid', 'Guardian of the Wilds', '荒野守卫者'],
+      [64299, 'Druid', 'Harbinger of Disaster', '灾厄预兆'],
+      [36602, 'Druid', 'Skill Speed while Shapeshifted', '变形时技能速度'],
+      [3823, 'Witch', 'Power of the Dead', '亡者之力'],
+      [51184, 'Witch', 'Raw Destruction', '纯粹破坏'],
+      [2877, 'Abyssal Lich', 'Unwilling Offering', '不甘奉献'],
+      [23352, 'Abyssal Lich', 'Rupture the Flesh', '撕裂血肉'],
+    ];
+    for (const [id, cls, expectedEn, expectedZh] of coChecks) {
+      const opt = tree10.nodes[id]?.classOptions?.[cls];
+      expect(opt?.name, `co ${id}:${cls}`).toBe(expectedEn);
+      expect(opt?.nameZh, `co ${id}:${cls}`).toBe(expectedZh);
+    }
+
+    const veChecks: Array<[number, string, string]> = [
+      [635, 'Forge of the Molten One', '熔岩者的锻炉'],
+      [635, 'Conduit of the Stormy Seas', '怒海导体'],
+      [3781, 'Weaving Fire', '火焰编织'],
+      [3781, 'Weaving Cold', '冰霜编织'],
+      [3781, 'Weaving Lightning', '闪电编织'],
+      [11312, 'Veil of Night', '夜幕'],
+      [11312, 'Elusive Shade', '无踪幽影'],
+      [18158, 'Surrender to Beidat', '臣服贝达特'],
+      [18158, 'Surrender to Ghorr', '臣服咕尔'],
+      [18158, "Surrender to K'Tash", '臣服科塔席'],
+      [30726, 'Pit Fighter', '角斗士'],
+      [30726, 'Slumborn Cunning', '陋巷机谋'],
+      [57008, 'Bait and Switch', '诱敌反击'],
+    ];
+    for (const [id, en, expectedZh] of veChecks) {
+      const eff = tree10.nodes[id]?.variantEffects?.find((v) => v.name.en === en);
+      expect(eff?.name.zh, `ve ${id}:${en}`).toBe(expectedZh);
+    }
+
+    // Verified 1.0 top-level ascendancy/notable/small updates + stat description skill-name parity
+    expect(tree10.nodes[36863]?.name.zh).toBe('不甘奉献');
+    expect(tree10.nodes[390]?.name.zh).toBe('撕裂血肉');
+    expect(tree10.nodes[51850]?.name.zh).toBe('叛者之道');
+    expect(tree10.nodes[4948]?.name.zh).toBe('护甲粉碎');
+    expect(tree10.nodes[2508]?.name.zh).toBe('生命吸纳');
+    expect(tree10.nodes[8107]?.name.zh).toBe('荣耀生成');
+    expect(tree10.nodes[1226]?.statsZh).toContain('赋予技能：替罪羔羊');
+    expect(tree10.nodes[2349]?.statsZh?.join('\n')).toContain('怒海导体');
+    expect(tree10.nodes[5252]?.statsZh?.join('\n')).toContain('怒海导体');
+    expect(tree10.nodes[635]?.variantEffects?.find((v) => v.name.en === 'Forge of the Molten One')?.statsZh?.[0]).toBe('赋予技能：熔岩者的锻炉');
+    // Verified PoE 2 1.0 passive tree, support gem, base item, and unique CN alignments
+    expect(tree10.nodes[32979]?.name.zh).toBe('刀剑宗师');
+    expect(tree10.nodes[8509]?.name.zh).toBe('你受到的暴击伤害加成');
+    expect(tree10.nodes[59061]?.name.zh).toBe('你受到的暴击伤害加成');
+    expect(tree10.nodes[11871]?.name.zh).toBe('对致盲目标的伤害');
+    expect(tree10.nodes[37519]?.name.zh).toBe('移动速度和你受到的减速效果');
+    expect(tree10.nodes[40377]?.name.zh).toBe('护甲对元素伤害生效和能量护盾');
+
+    const poe2Gems = loadJson<{ gems: Array<{ id: string; en: string; zh: string }> }>('poe2-gems.json').gems;
+    const gemById = new Map(poe2Gems.map((g) => [g.id, g]));
+    for (const [id, expectedZh] of [
+      ['poe2_armourbreaksupport', '护甲粉碎'],
+      ['poe2_bountysupport', '丰饶'],
+      ['poe2_freshclipsupport', '新装箭匣'],
+      ['poe2_jaggedgroundsupport', '崎岖之地'],
+      ['poe2_novaprojectilessupport', '新星投射物'],
+      ['poe2_pinsupport', '定身'],
+      ['poe2_practicalmagicsupport', '实用魔法'],
+      ['poe2_profanitysupport', '亵渎'],
+      ['poe2_projectileaccelerationsupport', '投射物加速'],
+      ['poe2_remnantpotencysupport', '残片效能'],
+      ['poe2_upheavalsupport', '剧变'],
+      ['poe2_imminentdoomsupport', '末日迫近'],
+    ] as const) {
+      expect(gemById.get(id)?.zh, `gem ${id}`).toBe(expectedZh);
+    }
+
+    const poe2Bases = loadJson<{ bases: Record<string, { zh: string }> }>('poe2-bases.json').bases;
+    expect(poe2Bases['Phantom Kris']?.zh).toBe('幻影匕首');
+    expect(poe2Bases['Robust Crossbow']?.zh).toBe('强固战弩');
+
+    const poe2Uniques = loadJson<{ uniques: Array<{ en: string; zh: string }> }>('poe2-uniques.json').uniques;
+    const uniqueByEn = new Map(poe2Uniques.map((u) => [u.en, u]));
+    for (const [en, expectedZh] of [
+      ["Death's Harp", '冥使之弦'],
+      ['Amor Mandragora', '爱神曼陀罗'],
+      ['Fury of the King', '君王之怒'],
+      ["Hysseg's Claw", '西赛格之爪'],
+      ['Spiteful Floret', '怨毒之花'],
+      ['Surge of the Tide', '奔涌潮汐'],
+    ] as const) {
+      expect(uniqueByEn.get(en)?.zh, `unique ${en}`).toBe(expectedZh);
+    }
+
+    // PoE 2 0.5 & PoE 1 3.30 official CN alignments
+    const tree05 = hydrateCompactTree(loadJson<CompactTreePayload>('poe2-tree-0_5.json'));
+    expect(tree05.nodes[13289]?.name.zh).toBe('凯拉里硬币');
+    expect(tree05.nodes[48583]?.name.zh).toBe('生命偷取，偷取时护甲和闪避');
+    expect(tree05.nodes[58783]?.name.zh).toBe('生命偷取，偷取时护甲和闪避');
+    const treeP1 = hydrateCompactTree(loadJson<CompactTreePayload>('poe1-tree-3_30.json'));
+    expect(treeP1.nodes[12128]?.name.zh).toBe('苦寒之霜');
+    expect(treeP1.nodes[24229]?.name.zh).toBe('长杖暴击率');
+    expect(treeP1.nodes[54279]?.name.zh).toBe('元素伤害和抗性');
+    expect(treeP1.nodes[5018]?.name.zh).toBe('法术中毒几率');
+    expect(Object.values(treeP1.nodes).filter((n) => n.name.en === 'Impale Chance').every((n) => n.name.zh === '穿刺几率')).toBe(true);
+  });
+
   it('keeps the shipped and fallback class catalogs aligned with official CN names', () => {
     const expected: Record<string, string> = {
       Sorceress: '魔巫', Monk: '行者', Ranger: '游侠', Warrior: '战士',

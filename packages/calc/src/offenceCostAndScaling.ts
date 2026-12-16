@@ -229,7 +229,9 @@ export function primeOffenceScaling(input: OffenceScalingInput): OffenceScalingR
         const curRage = skillDb.getEvalContext().multipliers.Rage ?? 0;
         const prevRageMore = skillDb.getEvalContext().multipliers.RageEffect ?? curRage;
         const totalRageEffInc = skillDb.sum('INC', 'RageEffect') + missingBerserkEff;
-        const newRageMore = Math.floor(curRage * Math.max(0, 1 + totalRageEffInc / 100) + 1e-9);
+        const newRageMore = Math.floor(
+          curRage * Math.max(0, 1 + totalRageEffInc / 100) * skillDb.more('RageEffect') + 1e-9,
+        );
         const deltaRageMore = newRageMore - prevRageMore;
         if (deltaRageMore > 0) {
           skillDb.setMultiplier('RageEffect', newRageMore);
@@ -663,6 +665,11 @@ export interface OffenceCostAndExertionResult {
   lifePerSecond?: number;
   energyShieldPerSecond?: number;
   lifeCost: number;
+  energyShieldCost?: number;
+  manaPercentCost?: number;
+  energyShieldPercentCost?: number;
+  manaPercentPerSecond?: number;
+  energyShieldPercentPerSecond?: number;
 }
 
 /**
@@ -701,7 +708,9 @@ export function computeSkillResourceCosts(input: {
   isAttack: boolean;
   effectiveSkillTypeSet: Set<string>;
   _defence: CalcDefenceOutput;
-}): { manaCost: number; manaPerSecond?: number; lifeCost: number; lifePerSecond?: number; energyShieldPerSecond?: number } {
+}): Pick<OffenceCostAndExertionResult, 'manaCost' | 'lifeCost' | 'manaPerSecond' | 'lifePerSecond' |
+  'energyShieldPerSecond' | 'energyShieldCost' | 'manaPercentCost' | 'energyShieldPercentCost' |
+  'manaPercentPerSecond' | 'energyShieldPercentPerSecond'> {
   const {
     activeLevelEntry, activeDef, activeLevel, build,
     compatibleSupportNames, poe1SupportCostMultiplier, skillDb, flags,
@@ -742,6 +751,78 @@ export function computeSkillResourceCosts(input: {
     skillDb.flag('CostLifeInsteadOfMana', flags, kwFlags) ||
     (build.game === 'poe1' && compatibleSupportNames.has('lifetap'));
   const costEsInstead = skillDb.flag('CostESInsteadOfManaOrLife', flags, kwFlags);
+  const spellCostEsInstead = skillDb.flag('SpellCostESInsteadOfMana', flags, kwFlags) &&
+    (Boolean(flags & ModFlag.Spell) || effectiveSkillTypeSet.has('spell') || activeDef.skillTypes?.includes('Spell'));
+  const additionalESCostPct = Math.max(0, skillDb.sum('BASE', 'ManaCostAsEnergyShieldCost', flags, kwFlags));
+  // Mysticism moves the base bucket before resource-specific cost modifiers.
+  const finalCost = (base: number, resource: 'Mana' | 'ES', flat = 0, sustained = false): number => {
+    let value = base;
+    const apply = (mult: number) => {
+      value = Math.max(0, sustained ? value * mult :
+        mult < 1 ? Math.ceil(value * mult - 1e-9) : Math.floor(value * mult + 1e-9));
+    };
+    apply(1 + skillDb.sum('INC', [`${resource}Cost`, 'Cost', 'SkillCost'], flags, kwFlags) / 100);
+    apply(skillDb.more(`${resource}Cost`, flags, kwFlags));
+    apply(skillDb.more('Cost', flags, kwFlags));
+    const efficiency = Math.max(0.01,
+      (1 + skillDb.sum('INC', [`${resource}CostEfficiency`, 'CostEfficiency'], flags, kwFlags) / 100) *
+      skillDb.more([`${resource}CostEfficiency`, 'CostEfficiency'], flags, kwFlags));
+    return Math.max(0, sustained ? Math.round((value / efficiency + flat) * 10) / 10 :
+      Math.round(Math.round(value / efficiency) + flat));
+  };
+  const finishCosts = (
+    costs: {
+      manaCost: number;
+      lifeCost: number;
+      manaPerSecond?: number;
+      lifePerSecond?: number;
+      energyShieldPerSecond?: number;
+    },
+    manaEsBase = 0,
+    manaEsFlat = 0,
+    manaEsRateBase = 0,
+  ) => {
+    const manaPercentBase = Math.max(0, skillDb.sum('BASE', 'ManaPercentCost', flags, kwFlags));
+    const manaPercentRateBase = Math.max(0, skillDb.sum('BASE', 'ManaPercentPerMinuteCost', flags, kwFlags) / 60);
+    const manaPercentCost = finalCost(manaPercentBase, 'Mana');
+    const manaPercentPerSecond = finalCost(manaPercentRateBase, 'Mana', 0, true);
+    const convert = spellCostEsInstead || costEsInstead;
+    const gain = additionalESCostPct / 100;
+    const esCostNoMult = skillDb.sum('BASE', 'ESCostNoMult', flags, kwFlags);
+    const esFlat = skillDb.sum('BASE', 'ESCost', flags, kwFlags);
+    const esFromManaBase = convert ? manaEsBase : Math.round(manaEsBase * gain);
+    const esFromManaFlat = convert ? manaEsFlat : 0;
+    const energyShieldCost = Math.max(
+      0,
+      finalCost(esCostNoMult + esFromManaBase, 'ES', esFlat + esFromManaFlat),
+    );
+    const esFromManaRateBase = convert ? manaEsRateBase : manaEsRateBase * gain;
+    const energyShieldPerSecond = Math.max(
+      0,
+      Math.round(((costs.energyShieldPerSecond ?? 0) + (esFromManaRateBase > 0 ? finalCost(esFromManaRateBase, 'ES', 0, true) : 0)) * 10) / 10,
+    );
+    // Upstream CalcOffence.lua:2385,2499-2503 keeps direct ESPercentCost / ESPercentPerMinuteCost
+    // in the post-modifier flat bucket without whole-number rounding, while Mana-derived % bases
+    // pass through ES/generic cost modifiers independently of Mana-specific modifiers.
+    const esPercentDirect = Math.max(0, skillDb.sum('BASE', 'ESPercentCost', flags, kwFlags));
+    const esPercentFromManaBase = convert ? manaPercentBase : Math.round(manaPercentBase * gain);
+    const energyShieldPercentCost = Math.max(
+      0,
+      (esPercentFromManaBase > 0 ? finalCost(esPercentFromManaBase, 'ES') : 0) + esPercentDirect,
+    );
+    const esPercentRateDirect = Math.max(0, skillDb.sum('BASE', 'ESPercentPerMinuteCost', flags, kwFlags) / 60);
+    const esPercentRateFromManaBase = convert ? manaPercentRateBase : manaPercentRateBase * gain;
+    const energyShieldPercentPerSecond = Math.max(
+      0,
+      (esPercentRateFromManaBase > 0 ? finalCost(esPercentRateFromManaBase, 'ES', 0, true) : 0) + esPercentRateDirect,
+    );
+    skillDb.setStat('ESCost', energyShieldCost);
+    return { ...costs, manaCost: convert ? 0 : costs.manaCost,
+      ...(costs.manaPerSecond !== undefined ? { manaPerSecond: convert ? 0 : costs.manaPerSecond,
+        energyShieldPerSecond } : {}),
+      energyShieldCost, manaPercentCost: convert ? 0 : manaPercentCost, energyShieldPercentCost,
+      manaPercentPerSecond: convert ? 0 : manaPercentPerSecond, energyShieldPercentPerSecond };
+  };
   const hybridLifeCostPct = Math.min(
     100,
     Math.max(
@@ -768,17 +849,23 @@ export function computeSkillResourceCosts(input: {
       return Math.round(Math.max(0, base * (1 + inc / 100) * more / efficiency) * 10) / 10;
     };
     const lifeFraction = costLifeInstead ? 1 : hybridLifeCostPct / 100;
-    return {
+    return finishCosts({
       manaCost: 0,
       lifeCost: 0,
       manaPerSecond: costLifeInstead || costEsInstead ? 0 : rateFor('Mana', baseRate * (1 - lifeFraction)),
       lifePerSecond: costEsInstead ? 0 : rateFor('Life', baseRate * (lifeFraction + additionalLifeCostPct / 100)),
       energyShieldPerSecond: costEsInstead ? rateFor('ES', baseRate) : 0,
-    };
+    }, 0, 0, costEsInstead ? 0 : baseRate * (1 - lifeFraction));
   }
 
   // Unified upstream PoB 1 & PoB 2 resource cost pipeline (`CalcOffence.lua:2215-2342`)
-  const baseManaTotal = levelScaledMana + skillDb.sum('BASE', 'ManaCostBase', flags, kwFlags);
+  const isPoe2TriggeredTrapDetonation =
+    build.game === 'poe2' &&
+    effectiveSkillTypeSet.has('triggered') &&
+    effectiveSkillTypeSet.has('trapped');
+  const baseManaTotal = isPoe2TriggeredTrapDetonation
+    ? 0
+    : levelScaledMana + skillDb.sum('BASE', 'ManaCostBase', flags, kwFlags);
   const manaCostNoMult = skillDb.sum('BASE', 'ManaCostNoMult', flags, kwFlags);
   const rawFinalBaseMana = Math.floor(baseManaTotal * supCostMult + 1e-9) + manaCostNoMult;
   const manaInc = skillDb.sum('INC', ['ManaCost', 'Cost', 'SkillCost'], flags, kwFlags);
@@ -873,10 +960,14 @@ export function computeSkillResourceCosts(input: {
     lc = Math.max(0, Math.round(lc / lifeCostEff));
     estLifeCost = Math.max(0, Math.round(lc + lifeFlatTotal));
   }
-  return {
+  const manaEsBase = costLifeInstead && !costEsInstead ? 0 : rawFinalBaseMana * (1 - hybridLifeCostPct / 100);
+  const manaEsFlat = costLifeInstead && !costEsInstead
+    ? 0
+    : Math.max(0, skillDb.sum('BASE', 'ManaCost', flags, kwFlags)) * (1 - hybridLifeCostPct / 100);
+  return finishCosts({
     manaCost: estManaCost,
     lifeCost: estLifeCost,
-  };
+  }, manaEsBase, manaEsFlat, 0);
 }
 
 export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput): OffenceCostAndExertionResult {
@@ -911,6 +1002,7 @@ export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput
     manaPerSecond: estManaPerSecond,
     lifePerSecond: estLifePerSecond,
     energyShieldPerSecond: estEnergyShieldPerSecond,
+    energyShieldCost, energyShieldPercentCost, energyShieldPercentPerSecond,
     lifeCost: estLifeCost,
   } = computeSkillResourceCosts({
     activeLevelEntry, activeDef, activeLevel, build,
@@ -1496,6 +1588,7 @@ export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput
     linkedGeneralsCryGem,
     isExertableMelee,
     manaCost: estManaCost,
+    energyShieldCost, energyShieldPercentCost, energyShieldPercentPerSecond,
     ...(estManaPerSecond !== undefined ? {
       manaPerSecond: estManaPerSecond,
       lifePerSecond: estLifePerSecond,
