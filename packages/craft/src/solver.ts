@@ -62,7 +62,10 @@ export const DEFAULT_CRAFT_PRICES: CraftPriceTable = {
     DivineOrb: 120,
     FracturingOrb: 180,
     ArtificersOrb: 0.5,
-    QualityCurrency: 0.5,
+    CurrencyWeaponQuality: 0.25,
+    CurrencyArmourQuality: 0.25,
+    CurrencyMagicQuality: 0.25,
+    CurrencyFlaskQuality: 0.25,
 
     // Omens
     OmenofSinistralExaltation: 18,

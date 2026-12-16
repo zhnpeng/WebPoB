@@ -1162,5 +1162,25 @@ describe('PoE 2 1.0 crafting mechanism regressions (F01–F09, P1-1, P2-1)', () 
     const delRes = applyCraftAction(chest, { kind: 'essence', id: 'CurrencyCorruptedEssenceDelirium' }, [], ctx, () => 0);
     expect(delRes.ok).toBe(true);
     expect(delRes.addedAffixes[0]?.modId).toBe('EssenceGrantedPassive');
+
+    // Honest quality currency consumption: fills to 20% and deducts exact missing quality points
+    const bow0 = createBlankCraftingItem('Warmonger Bow', ctx, { itemLevel: 82, rarity: 'NORMAL' });
+    const qFull = applyCraftAction(bow0, { kind: 'currency', id: 'CurrencyWeaponQuality' }, [], ctx, () => 0);
+    expect(qFull.ok).toBe(true);
+    expect(qFull.nextState.quality).toBe(20);
+    expect(qFull.consumedMaterials.CurrencyWeaponQuality).toBe(20);
+    expect(validateCraftAction(bow0, { kind: 'currency', id: 'CurrencyArmourQuality' }, [], ctx).valid).toBe(false);
+
+    const bow12 = { ...bow0, quality: 12 };
+    const qPartial = applyCraftAction(bow12, { kind: 'currency', id: 'CurrencyWeaponQuality' }, [], ctx, () => 0);
+    expect(qPartial.ok).toBe(true);
+    expect(qPartial.nextState.quality).toBe(20);
+    expect(qPartial.consumedMaterials.CurrencyWeaponQuality).toBe(8);
+
+    const armour0 = createBlankCraftingItem('Rusted Cuirass', ctx, { itemLevel: 82, rarity: 'NORMAL' });
+    const qArmour = applyCraftAction(armour0, { kind: 'currency', id: 'CurrencyArmourQuality' }, [], ctx, () => 0);
+    expect(qArmour.ok).toBe(true);
+    expect(qArmour.nextState.quality).toBe(20);
+    expect(qArmour.consumedMaterials.CurrencyArmourQuality).toBe(20);
   });
 });

@@ -129,9 +129,9 @@ describe('PoE 2 1.0 crafting data contracts', () => {
 
   it('ships 18 Conqueror marks, 26 catalysts, 29 official Omens, Vaal and quality currencies', () => {
     const meta = readData<CraftMetaPayload>('poe2-craft-meta.json');
-    expect(meta.currencies).toHaveLength(26);
+    expect(meta.currencies).toHaveLength(25);
     expect(meta.currencies.find(c => c.id === 'CurrencyCorrupt')).toMatchObject({ operation: 'vaal', zh: '瓦尔宝珠' });
-    expect(meta.currencies.find(c => c.id === 'QualityCurrency')?.qualityTarget).toBe('any');
+    expect(meta.currencies.find(c => c.id === 'QualityCurrency')).toBeUndefined();
     for (const target of ['weapon', 'armour', 'caster', 'flask']) expect(meta.currencies.some(c => c.qualityTarget === target)).toBe(true);
     expect(meta.catalysts).toHaveLength(26);
     expect(meta.catalysts.filter(c => c.targetCategory === 'jewellery')).toHaveLength(13);

@@ -924,6 +924,7 @@ export function applyCraftAction(
     const cat = ctx.meta.catalysts.find((c) => c.id === action.id)!;
     const maxCap = next.implicits.some((l) => /Maximum Quality/i.test(l)) ? 40 : 20;
     const step = action.amount ?? 20;
+    const prevQuality = next.catalystId === cat.id ? next.catalystQuality : 0;
     if (next.catalystId !== cat.id) {
       next.catalystId = cat.id;
       next.catalystTag = cat.qualityTag;
@@ -931,16 +932,17 @@ export function applyCraftAction(
     } else {
       next.catalystQuality = Math.min(maxCap, next.catalystQuality + step);
     }
-    const unitsUsed = Math.max(1, Math.ceil(step / 5));
+    const addedQuality = Math.max(0, next.catalystQuality - prevQuality);
+    const unitsUsed = Math.max(1, Math.ceil(addedQuality / 5));
     consumedMaterials[cat.id] = unitsUsed;
     return {
       ok: true,
       nextState: next,
       validation,
       remainingOmenIds,
-      logEn: `Applied ${cat.en} -> ${next.catalystQuality}% (${cat.qualityTag}).`,
-      logZh: `使用${cat.zh}，催化品质提升至 ${next.catalystQuality}%。`,
-      logZhTw: `使用${cat.zhTw}，催化品質提升至 ${next.catalystQuality}%。`,
+      logEn: `Applied ${cat.en} ×${unitsUsed} -> ${next.catalystQuality}% (${cat.qualityTag}).`,
+      logZh: `使用${cat.zh} ×${unitsUsed}，催化品质提升至 ${next.catalystQuality}%。`,
+      logZhTw: `使用${cat.zhTw} ×${unitsUsed}，催化品質提升至 ${next.catalystQuality}%。`,
       addedAffixes,
       removedAffixes,
       consumedMaterials,
@@ -1385,15 +1387,19 @@ export function applyCraftAction(
       };
     }
     case 'quality': {
+      const prevQuality = next.quality;
+      const addedQuality = Math.max(0, 20 - prevQuality);
       next.quality = 20;
+      const unitsUsed = Math.max(1, addedQuality);
+      consumedMaterials[cur.id] = unitsUsed;
       return {
         ok: true,
         nextState: next,
         validation,
         remainingOmenIds,
-        logEn: `${cur.en}: base Quality set to 20%.`,
-        logZh: `${cur.zh}：基础品质已提升至 20%。`,
-        logZhTw: `${cur.zhTw}：基礎品質已提升至 20%。`,
+        logEn: `${cur.en} ×${unitsUsed}: base Quality raised from ${prevQuality}% to 20%.`,
+        logZh: `${cur.zh} ×${unitsUsed}：基础品质从 ${prevQuality}% 提升至 20%。`,
+        logZhTw: `${cur.zhTw} ×${unitsUsed}：基礎品質從 ${prevQuality}% 提升至 20%。`,
         addedAffixes,
         removedAffixes,
         consumedMaterials,
