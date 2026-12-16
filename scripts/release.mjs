@@ -1056,9 +1056,9 @@ async function cmdDeploy(flags) {
   const smokeBase = preview ? previewUrl : PROD_URL;
   const sha = gitOut(['rev-parse', '--short', 'HEAD']);
   let smoke = await runSmoke({ baseUrl: smokeBase, expectVersion: preview ? undefined : nextVersion, expectSha: undefined });
-  if (!smoke.ok) {
-    // Allow 2.5s for Cloudflare Pages edge route propagation before retrying once.
-    await new Promise((r) => setTimeout(r, 2500));
+  for (let attempt = 0; attempt < 4 && !smoke.ok; attempt += 1) {
+    // Allow up to 12s for Cloudflare Pages edge route propagation before tripping auto-rollback.
+    await new Promise((r) => setTimeout(r, 3000));
     smoke = await runSmoke({ baseUrl: smokeBase, expectVersion: preview ? undefined : nextVersion, expectSha: undefined });
   }
   printSmoke(smoke);
