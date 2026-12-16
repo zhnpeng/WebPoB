@@ -346,7 +346,7 @@ export function CraftingRoutePlannerModal({
       >
         {/* Header */}
         <div className="px-4 py-3 border-b border-[#242c42] bg-[#101522] flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <Compass className="w-4 h-4 text-emerald-400 shrink-0" />
             <h3 className="text-sm font-bold text-emerald-200 truncate">
               {uiText(
@@ -356,6 +356,9 @@ export function CraftingRoutePlannerModal({
                 'PoE 2 1.0 智慧做裝路線求解器（選目標詞條 / 貼上成品 → 最優步驟與期望造價）',
               )}
             </h3>
+            <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/20 border border-amber-400/50 text-amber-200 shrink-0">
+              {translate(locale, 'craft.experimentalBadge')}
+            </span>
             {report?.feasible && (
               <span className="hidden md:inline-block px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/15 border border-emerald-500/35 text-emerald-300">
                 MDP {report.computeTimeMs}ms
@@ -413,6 +416,14 @@ export function CraftingRoutePlannerModal({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3 text-xs">
+          <div
+            data-testid="craft-route-disclaimer"
+            role="note"
+            className="flex items-start gap-2 rounded-md border border-amber-500/35 bg-amber-950/25 px-2.5 py-1.5 text-[11px] leading-relaxed text-amber-100/90 min-w-0"
+          >
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+            <p className="min-w-0 break-words">{translate(locale, 'craft.routeDisclaimer')}</p>
+          </div>
           {/* Collapsible Reverse-Craft Paste Box */}
           {reversePasteOpen && (
             <div className="rounded-lg border border-sky-400/45 bg-[#0e1626] p-3 space-y-2">

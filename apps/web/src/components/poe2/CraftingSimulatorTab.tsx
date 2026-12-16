@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   Check,
   ChevronDown,
@@ -1138,11 +1139,17 @@ export function CraftingSimulatorTab() {
       {/* Top Header & Base / Slot Selector Bar */}
       <div className="pob-panel rounded-lg p-3 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <Hammer className="w-4 h-4 text-amber-400 shrink-0" />
             <h2 className="text-sm font-bold text-amber-200 truncate">
               {uiText(locale, '流放之路 2 模拟做装台', 'PoE 2 Crafting Simulator', '流亡黯道 2 模擬做裝台')}
             </h2>
+            <span
+              data-testid="craft-experimental-badge"
+              className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/20 border border-amber-400/50 text-amber-200 shrink-0"
+            >
+              {t(locale, 'craft.experimentalBadge')}
+            </span>
             <span className="hidden sm:inline-block px-1.5 py-0.5 rounded text-[10px] bg-amber-500/15 border border-amber-500/35 text-amber-300">
               {uiText(locale, 'PoE 2 1.0 · 实时 BD 收益联动', 'PoE 2 1.0 · Live Build DPS Sync', 'PoE 2 1.0 · 即時 BD 收益連動')}
             </span>
@@ -1207,6 +1214,19 @@ export function CraftingSimulatorTab() {
               <span>{uiText(locale, '复制文本', 'Copy Text', '複製文字')}</span>
             </button>
           </div>
+        </div>
+
+        {/* Experimental Feature & Disclaimer Notice */}
+        <div
+          data-testid="craft-experimental-disclaimer"
+          role="note"
+          className="flex items-start gap-2 rounded-md border border-amber-500/35 bg-amber-950/25 px-2.5 py-1.5 text-[11px] leading-relaxed text-amber-100/90 min-w-0"
+        >
+          <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+          <p className="min-w-0 break-words">
+            <span className="font-semibold text-amber-200 mr-1.5">{t(locale, 'craft.disclaimerTitle')}：</span>
+            <span>{t(locale, 'craft.disclaimerBody')}</span>
+          </p>
         </div>
 
         {/* Slot + Base + ItemLevel Controls */}

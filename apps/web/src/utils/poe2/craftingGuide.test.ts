@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { t } from '@webpob/i18n';
 import {
   registerBaseItems,
   registerCraftMeta,
@@ -374,6 +375,19 @@ describe('PoE 2 1.0 Crafting Guide & Live Effect Inspector', () => {
     const info = buildMaterialInspectorDetail({ kind: 'currency', id: vaal.id }, item, [], synthetic, locale)!;
     expect(info.proTip).toContain(locale === 'en' ? 'Corruption' : '腐化');
     expect(info.proTip).not.toMatch(/\[[^\]]+\|[^\]]+\]/);
+  });
+
+  it('defines experimental and disclaimer localization keys across all three locales', () => {
+    for (const loc of locales) {
+      for (const key of ['craft.experimentalTag', 'craft.experimentalBadge', 'craft.disclaimerTitle', 'craft.disclaimerBody', 'craft.routeDisclaimer'] as const) {
+        const value = t(loc, key);
+        expect(value, `${loc}:${key}`).toBeTruthy();
+        expect(value, `${loc}:${key}`).not.toBe(key);
+      }
+    }
+    expect(t('zh-CN', 'craft.disclaimerTitle')).toContain('免责声明');
+    expect(t('zh-TW', 'craft.disclaimerTitle')).toContain('免責聲明');
+    expect(t('en', 'craft.disclaimerTitle')).toContain('Disclaimer');
   });
 
 });
