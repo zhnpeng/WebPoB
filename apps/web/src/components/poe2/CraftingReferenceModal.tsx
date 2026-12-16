@@ -327,7 +327,7 @@ export function CraftingReferenceModal({
                       <div className="space-y-1">
                         <div className="flex items-start justify-between gap-2">
                           <div className="flex items-start gap-2 min-w-0">
-                            <CraftMaterialIcon materialId={omen.id} size={26} />
+                            <CraftMaterialIcon materialId={omen.id} size={22} />
                             <div className="min-w-0">
                               <div className="font-bold text-purple-100 break-words">{formatCraftText(name, locale)}</div>
                             <div className="flex flex-wrap items-center gap-1 mt-0.5">
@@ -395,7 +395,7 @@ export function CraftingReferenceModal({
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
                         <div className="flex items-center gap-2 min-w-0">
-                          <CraftMaterialIcon materialId={cur.id} size={26} />
+                          <CraftMaterialIcon materialId={cur.id} size={22} />
                           <span
                             className={`font-bold ${
                               cur.tier === 'perfect'
@@ -501,7 +501,7 @@ export function CraftingReferenceModal({
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
                         <div className="flex items-center gap-2 min-w-0">
-                          <CraftMaterialIcon materialId={bone.id} size={24} />
+                          <CraftMaterialIcon materialId={bone.id} size={20} />
                           <span className="font-bold text-emerald-200">{formatCraftText(name, locale)}</span>
                         </div>
                         <span className="px-1.5 py-0.2 rounded text-[10px] bg-emerald-500/15 border border-emerald-400/35 text-emerald-200">
@@ -539,7 +539,7 @@ export function CraftingReferenceModal({
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
                         <div className="flex items-center gap-2 min-w-0">
-                          <CraftMaterialIcon materialId={fl.id} size={24} />
+                          <CraftMaterialIcon materialId={fl.id} size={20} />
                           <span className="font-bold text-indigo-200">{formatCraftText(name, locale)}</span>
                         </div>
                         <span className="px-1.5 py-0.2 rounded text-[10px] bg-indigo-500/20 border border-indigo-400/35 text-indigo-200">
@@ -559,7 +559,7 @@ export function CraftingReferenceModal({
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
                         <div className="flex items-center gap-2 min-w-0">
-                          <CraftMaterialIcon materialId={cat.id} size={24} />
+                          <CraftMaterialIcon materialId={cat.id} size={20} />
                           <span className="font-bold text-cyan-200">{formatCraftText(name, locale)}</span>
                         </div>
                         <span className="px-1.5 py-0.2 rounded text-[10px] bg-cyan-500/15 border border-cyan-400/35 text-cyan-200">
