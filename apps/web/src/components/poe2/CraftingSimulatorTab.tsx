@@ -347,6 +347,7 @@ export function CraftingSimulatorTab() {
     kind: 'currency',
     id: 'OrbofTransmutation',
   });
+  const [inspectOnlyMode, setInspectOnlyMode] = useState<boolean>(false);
   const [statusBanner, setStatusBanner] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [buildDelta, setBuildDelta] = useState<BuildDeltaPreview | null>(null);
@@ -1507,6 +1508,108 @@ export function CraftingSimulatorTab() {
           }`}
         >
           <div className="pob-panel rounded-lg p-3 space-y-3">
+            {/* Live Sticky Effect & Omen Synergy Inspector Card — always visible above the fold for beginners */}
+            {inspectorDetail && (
+              <div
+                className="sticky top-0 z-20 rounded-lg border border-amber-500/45 bg-[#101421]/95 backdrop-blur-sm p-2.5 space-y-1.5 shadow-lg"
+                data-testid="craft-effect-inspector"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <CraftMaterialIcon materialId={inspectedMaterial.id} size={28} />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-amber-200 truncate">
+                        {formatCraftText(inspectorDetail.name, locale)}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                        <span className="px-1.5 py-0.2 rounded text-[9px] bg-white/5 border border-white/10 text-zinc-300">
+                          {inspectorDetail.categoryLabel}
+                        </span>
+                        <span className="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-sky-500/15 border border-sky-400/35 text-sky-200">
+                          {inspectorDetail.triggerOrTierBadge}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      data-testid="craft-inspect-mode-toggle"
+                      aria-pressed={inspectOnlyMode}
+                      onClick={() => setInspectOnlyMode((v) => !v)}
+                      title={uiText(
+                        locale,
+                        '开启后点击任意通货、精髓、骸骨或预兆仅查看详细说明，不会实际消耗或改造装备（适合新手和手机端）',
+                        'When enabled, clicking any currency, essence, bone, or omen only shows its detailed effect without consuming it',
+                        '開啟後點擊任意通貨、精髓、骸骨或預兆僅查看詳細說明，不會實際消耗或改造裝備（適合新手與手機端）',
+                      )}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold border transition cursor-pointer ${
+                        inspectOnlyMode
+                          ? 'bg-cyan-500/25 border-cyan-400/70 text-cyan-100 shadow-sm'
+                          : 'bg-[#171d2e] hover:bg-[#202940] border-[#2c3550] text-zinc-300'
+                      }`}
+                    >
+                      <Eye className="w-3 h-3 shrink-0" />
+                      <span>
+                        {inspectOnlyMode
+                          ? uiText(locale, '仅看效果中', 'Inspecting', '僅看效果中')
+                          : uiText(locale, '仅看效果', 'Inspect Only', '僅看效果')}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setGuideModalOpen(true)}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/40 text-purple-200 cursor-pointer"
+                    >
+                      <BookOpen className="w-3 h-3 shrink-0" />
+                      <span>{uiText(locale, '百科', 'Guide', '百科')}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="text-[11px] text-zinc-100 leading-relaxed break-words">
+                  {formatCraftText(inspectorDetail.description, locale)}
+                </div>
+
+                {inspectorDetail.synergyText && (
+                  <div className="text-[11px] text-purple-200 bg-purple-500/15 border border-purple-400/35 rounded px-2 py-1 break-words">
+                    ✦ {formatCraftText(inspectorDetail.synergyText, locale)}
+                  </div>
+                )}
+
+                {inspectorDetail.whittlingTargets && inspectorDetail.whittlingTargets.length > 0 && (
+                  <div className="text-[11px] text-emerald-200 bg-emerald-500/12 border border-emerald-400/35 rounded px-2 py-1 space-y-0.5 break-words">
+                    <div className="font-semibold">
+                      {uiText(
+                        locale,
+                        '🎯 当前装备消减锁定目标（最低需求等级）：',
+                        '🎯 Current Whittling Removal Target (Lowest Lv.):',
+                        '🎯 目前裝備削切鎖定目標（最低需求等級）：',
+                      )}
+                    </div>
+                    {inspectorDetail.whittlingTargets.map((t, i) => (
+                      <div key={i} className="font-mono text-[10px] text-emerald-100">
+                        {t}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {inspectorDetail.disabledReason && (
+                  <div className="text-[11px] text-amber-200 bg-amber-500/12 border border-amber-400/35 rounded px-2 py-1 break-words">
+                    ⚠ {uiText(locale, '当前不可用：', 'Unavailable: ', '目前不可用：')}
+                    {formatCraftText(inspectorDetail.disabledReason, locale)}
+                  </div>
+                )}
+
+                {inspectorDetail.proTip && (
+                  <div className="text-[10px] text-zinc-400 leading-relaxed break-words">
+                    💡 {formatCraftText(inspectorDetail.proTip, locale)}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Material Sub-Tabs */}
             <div className="grid grid-cols-4 gap-1 bg-[#0e121c] p-1 rounded border border-[#22283a]">
               {([
@@ -1536,12 +1639,19 @@ export function CraftingSimulatorTab() {
               <div className="space-y-2">
                 <div className="text-[11px] text-zinc-400 flex items-center justify-between gap-2">
                   <span>
-                    {uiText(
-                      locale,
-                      '悬浮或点按任意通货即可在下方查看完整效果与联动预兆',
-                      'Hover or tap any orb to inspect its effect & Omen synergies below',
-                      '懸浮或點按任意通貨即可在下方查看完整效果與連動預兆',
-                    )}
+                    {inspectOnlyMode
+                      ? uiText(
+                          locale,
+                          '👀 已开启「仅看效果」：点选任意通货只看详细说明，不会消耗',
+                          '👀 Inspect Only active: click any orb to read its effect safely without using it',
+                          '👀 已開啟「僅看效果」：點選任意通貨只看詳細說明，不會消耗',
+                        )
+                      : uiText(
+                          locale,
+                          '悬浮通货即可在上方实时查看效果，新手可点「仅看效果」安全了解',
+                          'Hover any orb to inspect its effect above, or toggle Inspect Only to click safely',
+                          '懸浮通貨即可在上方即時查看效果，新手可點「僅看效果」安全了解',
+                        )}
                   </span>
                 </div>
                 <div className="grid grid-cols-3 gap-1.5">
@@ -1580,7 +1690,7 @@ export function CraftingSimulatorTab() {
                         onFocus={() => setInspectedMaterial({ kind: 'currency', id: cur.id })}
                         onClick={() => {
                           setInspectedMaterial({ kind: 'currency', id: cur.id });
-                          if (!check.valid) return;
+                          if (inspectOnlyMode || !check.valid) return;
                           handleActionClick({ kind: 'currency', id: cur.id }, cur.minLevel);
                         }}
                         title={formatCraftText(check.valid ? desc : `${desc}\n⚠ ${reason ?? ''}`, locale)}
@@ -1676,7 +1786,7 @@ export function CraftingSimulatorTab() {
                           }
                           onClick={() => {
                             setInspectedMaterial({ kind: 'essence', id: ess.id, previewText: preview });
-                            if (!check.valid) return;
+                            if (inspectOnlyMode || !check.valid) return;
                             handleActionClick({ kind: 'essence', id: ess.id });
                           }}
                           className={`w-full rounded px-2.5 py-1.5 text-left border transition ${
@@ -1740,7 +1850,7 @@ export function CraftingSimulatorTab() {
                         onFocus={() => setInspectedMaterial({ kind: 'bone', id: bone.id })}
                         onClick={() => {
                           setInspectedMaterial({ kind: 'bone', id: bone.id });
-                          if (!check.valid) return;
+                          if (inspectOnlyMode || !check.valid) return;
                           handleActionClick({ kind: 'bone', id: bone.id }, bone.minLevel);
                         }}
                         title={formatCraftText(desc, locale)}
@@ -1796,7 +1906,7 @@ export function CraftingSimulatorTab() {
                           onFocus={() => setInspectedMaterial({ kind: 'flux', id: fl.id })}
                           onClick={() => {
                             setInspectedMaterial({ kind: 'flux', id: fl.id });
-                            if (!check.valid) return;
+                            if (inspectOnlyMode || !check.valid) return;
                             handleActionClick({ kind: 'flux', id: fl.id });
                           }}
                           title={formatCraftText(desc, locale)}
@@ -1845,7 +1955,7 @@ export function CraftingSimulatorTab() {
                           onFocus={() => setInspectedMaterial({ kind: 'catalyst', id: cat.id })}
                           onClick={() => {
                             setInspectedMaterial({ kind: 'catalyst', id: cat.id });
-                            if (!check.valid) return;
+                            if (inspectOnlyMode || !check.valid) return;
                             handleActionClick({ kind: 'catalyst', id: cat.id, amount: 20 });
                           }}
                           className={`rounded px-2 py-1.5 text-left text-[11px] border transition ${
@@ -1937,72 +2047,6 @@ export function CraftingSimulatorTab() {
                 </div>;
               })}
             </details>}
-
-            {/* Live Zero-Delay Effect & Omen Synergy Inspector Card */}
-            {inspectorDetail && (
-              <div
-                className="rounded-lg border border-amber-500/35 bg-[#101421] p-2.5 space-y-1.5"
-                data-testid="craft-effect-inspector"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <CraftMaterialIcon materialId={inspectedMaterial.id} size={26} />
-                    <span className="text-xs font-bold text-amber-200 truncate">
-                      {formatCraftText(inspectorDetail.name, locale)}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1">
-                    <span className="px-1.5 py-0.2 rounded text-[10px] bg-white/5 border border-white/10 text-zinc-300">
-                      {inspectorDetail.categoryLabel}
-                    </span>
-                    <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-sky-500/15 border border-sky-400/35 text-sky-200">
-                      {inspectorDetail.triggerOrTierBadge}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="text-[11px] text-zinc-200 leading-relaxed break-words">
-                  {formatCraftText(inspectorDetail.description, locale)}
-                </div>
-
-                {inspectorDetail.synergyText && (
-                  <div className="text-[11px] text-purple-200 bg-purple-500/15 border border-purple-400/35 rounded px-2 py-1 break-words">
-                    ✦ {formatCraftText(inspectorDetail.synergyText, locale)}
-                  </div>
-                )}
-
-                {inspectorDetail.whittlingTargets && inspectorDetail.whittlingTargets.length > 0 && (
-                  <div className="text-[11px] text-emerald-200 bg-emerald-500/12 border border-emerald-400/35 rounded px-2 py-1 space-y-0.5 break-words">
-                    <div className="font-semibold">
-                      {uiText(
-                        locale,
-                        '🎯 当前装备消减锁定目标（最低需求等级）：',
-                        '🎯 Current Whittling Removal Target (Lowest Lv.):',
-                        '🎯 目前裝備削切鎖定目標（最低需求等級）：',
-                      )}
-                    </div>
-                    {inspectorDetail.whittlingTargets.map((t, i) => (
-                      <div key={i} className="font-mono text-[10px] text-emerald-100">
-                        {t}
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {inspectorDetail.disabledReason && (
-                  <div className="text-[11px] text-amber-200 bg-amber-500/12 border border-amber-400/35 rounded px-2 py-1 break-words">
-                    ⚠ {uiText(locale, '当前不可用：', 'Unavailable: ', '目前不可用：')}
-                    {formatCraftText(inspectorDetail.disabledReason, locale)}
-                  </div>
-                )}
-
-                {inspectorDetail.proTip && (
-                  <div className="text-[10px] text-zinc-400 leading-relaxed break-words">
-                    💡 {formatCraftText(inspectorDetail.proTip, locale)}
-                  </div>
-                )}
-              </div>
-            )}
 
             {/* Steering Omens Shelf */}
             <div className="border-t border-[#23293c] pt-2.5 space-y-2">
@@ -2097,6 +2141,7 @@ export function CraftingSimulatorTab() {
                         onFocus={() => setInspectedMaterial({ kind: 'omen', id: omen.id })}
                         onClick={() => {
                           setInspectedMaterial({ kind: 'omen', id: omen.id });
+                          if (inspectOnlyMode) return;
                           setActiveOmenIds((prev) => toggleActiveOmen(prev, omen.id, ctx));
                         }}
                         title={formatCraftText(desc, locale)}

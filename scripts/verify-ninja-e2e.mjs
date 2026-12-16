@@ -7930,9 +7930,29 @@ async function verifyPoe2CraftingSimulator(port, viewport) {
       await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-weight-confidence"]'))`, 'Desktop pool weight confidence pill visible');
     }
 
-    // Craft Normal -> Rare via Alchemy, select an eligible Conqueror Forgemark, apply it, then Reforge Marks -> Fractured
+    // Verify beginner live effect inspector sits ABOVE the currency grid & Inspect Only mode safely inspects without consuming
+    const inspectorAbove = await cdp.evaluate(`(() => {
+      const insp = document.querySelector('[data-testid="craft-effect-inspector"]');
+      const orb = document.querySelector('[data-testid="craft-orb-OrbofAlchemy"]');
+      if (!insp || !orb) return false;
+      return insp.getBoundingClientRect().top < orb.getBoundingClientRect().top;
+    })()`);
+    assert(inspectorAbove, 'Effect inspector should sit above the currency grid for immediate beginner visibility');
+
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-reset-normal-btn"]')`, 'Reset item to Normal');
     await sleep(150);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-inspect-mode-toggle"]')`, 'Enable Inspect Only mode');
+    await sleep(100);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-orb-OrbofAlchemy"]')`, 'Safely inspect Orb of Alchemy without consuming');
+    await sleep(150);
+    const inspectedAlchemy = await cdp.evaluate(`document.querySelector('[data-testid="craft-effect-inspector"]')?.innerText || ''`);
+    assert(inspectedAlchemy.includes('点金石'), `Inspect Only click should show Orb of Alchemy explanation, got "${inspectedAlchemy.slice(0, 80)}"`);
+    const stillNormalAfterInspect = await cdp.evaluate(`!Array.from(document.querySelectorAll('[data-testid="craft-mark-select"] option')).some(o => o.value && !o.disabled)`);
+    assert(stillNormalAfterInspect, 'Inspect Only mode must not consume or transform the Normal item');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-inspect-mode-toggle"]')`, 'Disable Inspect Only mode');
+    await sleep(100);
+
+    // Craft Normal -> Rare via Alchemy, select an eligible Conqueror Forgemark, apply it, then Reforge Marks -> Fractured
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-orb-OrbofAlchemy"]')`, 'Apply Orb of Alchemy');
     await waitForBrowser(
       cdp,
