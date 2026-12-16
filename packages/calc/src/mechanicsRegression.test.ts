@@ -6496,9 +6496,13 @@ Implicits: 2
       expect(picked.totalDps).toBeGreaterThan(50);
     });
 
-    it('PoE 2 global skill quality stacks Gemling + Fox Idol CN/TW Bonded + Amulet + Paragon and exposes base/bonus quality', () => {
+    it('PoE 2 global skill quality stacks Gemling + Amulet + Paragon, excludes lone Fox Idol locally, and adds Fox Idol CN/TW Bonded under global unlock', () => {
       const base = createSamplePoe2Build();
-      const makeBuildWithFoxRune = (foxRuneName: string): Build => {
+      const tree = getTreeForGame('poe2');
+      const wisdomNodeId = Object.values(tree.nodes).find(
+        (n) => n.name.en.trim().toLowerCase() === 'wisdom of the maji',
+      )?.id;
+      const makeBuildWithFoxRune = (foxRuneName: string, globalBondedUnlock = false): Build => {
         const body: Item = {
           id: 'body_fox',
           name: 'Decree of Loyalty',
@@ -6525,6 +6529,13 @@ Implicits: 2
         };
         return {
           ...base,
+          tree: {
+            ...base.tree,
+            allocatedNodeIds:
+              globalBondedUnlock && wisdomNodeId !== undefined
+                ? [...base.tree.allocatedNodeIds, wisdomNodeId]
+                : base.tree.allocatedNodeIds,
+          },
           mainSkillGroupId: 'sg_fb',
           skills: [
             {
@@ -6556,14 +6567,29 @@ Implicits: 2
       const twOut = calculateBuild(makeBuildWithFoxRune('狐狸神像'));
       const enOut = calculateBuild(makeBuildWithFoxRune('Fox Idol'));
 
-      // 23 base + 6 Gemling + 5 Paragon + 5 Amulet + 5 Fox Idol = 44% effective quality (+21% global)
+      // Upstream PoB2 #2827: lone Fox Idol does NOT unlock its own Bonded +5% locally.
+      // 23 base + 6 Gemling + 5 Paragon + 5 Amulet = 39% effective quality (+16% global)
       expect(enOut.offence.mainSkillBaseQuality).toBe(23);
-      expect(enOut.offence.globalSkillQualityBonus).toBe(21);
-      expect(enOut.offence.mainSkillQuality).toBe(44);
-      expect(cnOut.offence.mainSkillQuality).toBe(44);
-      expect(twOut.offence.mainSkillQuality).toBe(44);
+      expect(enOut.offence.globalSkillQualityBonus).toBe(16);
+      expect(enOut.offence.mainSkillQuality).toBe(39);
+      expect(cnOut.offence.mainSkillQuality).toBe(39);
+      expect(twOut.offence.mainSkillQuality).toBe(39);
       expect(cnOut.offence.igniteDps).toBe(enOut.offence.igniteDps);
       expect(twOut.offence.igniteDps).toBe(enOut.offence.igniteDps);
+
+      // With global Bonded unlock (Wisdom of the Maji), Fox Idol's own +5% DOES apply:
+      // 23 base + 6 Gemling + 5 Paragon + 5 Amulet + 5 Fox Idol = 44% effective quality (+21% global)
+      expect(wisdomNodeId).toBeDefined();
+      const cnGlobalOut = calculateBuild(makeBuildWithFoxRune('狐狸雕像', true));
+      const twGlobalOut = calculateBuild(makeBuildWithFoxRune('狐狸神像', true));
+      const enGlobalOut = calculateBuild(makeBuildWithFoxRune('Fox Idol', true));
+      expect(enGlobalOut.offence.mainSkillBaseQuality).toBe(23);
+      expect(enGlobalOut.offence.globalSkillQualityBonus).toBe(21);
+      expect(enGlobalOut.offence.mainSkillQuality).toBe(44);
+      expect(cnGlobalOut.offence.mainSkillQuality).toBe(44);
+      expect(twGlobalOut.offence.mainSkillQuality).toBe(44);
+      expect(cnGlobalOut.offence.igniteDps).toBe(enGlobalOut.offence.igniteDps);
+      expect(twGlobalOut.offence.igniteDps).toBe(enGlobalOut.offence.igniteDps);
     });
 
     it('PoE 1 Crystallised Omniscience includes Widowhail quiver, customMods, and avoids triple-penalizing reduced Attributes', () => {

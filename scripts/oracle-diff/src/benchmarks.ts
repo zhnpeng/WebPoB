@@ -8514,6 +8514,116 @@ Implicits: 0
   <Notes/>
 </PathOfBuilding2>`,
   },
+  {
+    id: 'poe2_sync46_fox_hawk_idol_local_unlock',
+    title: 'PoE 2 1.0 — Fox Idol Local Unlock Excludes Self While Unlocking Hawk Idol (PoB2 #2827)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Fox+Hawk Idol Local Unlock"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Spark">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Idol Chest
+Silk Robe
+Sockets: S S
+Rune: Fox Idol
+Rune: Hawk Idol
+Implicits: 4
+{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers
+{rune}Bonded: +5% to Quality of all Skills
+{rune}+12% to Cold Resistance
+{rune}Bonded: +12% to Cold Resistance
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Body Armour" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_sync46_enfeeble_pinnacle_ehp',
+    title: 'PoE 2 1.0 — Enfeeble Lv.20 Applies Enemy Damage Reduction on Pinnacle Boss (PoB2 #2853)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Enfeeble Pinnacle"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Spark">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Enfeeble">
+        <Gem gemId="Metadata/Items/Gems/SkillGemEnfeeble" skillId="EnfeeblePlayer" nameSpec="Enfeeble" variantId="Enfeeble" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="enemyIsBoss" string="Pinnacle"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_sync46_soul_eater_speed',
+    title: 'PoE 2 1.0 — Soul Eater 10 Stacks (+1% Cast Speed per Stack, PoB2 #2851)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Soul Eater"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Spark">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="Soul Eater"/>
+      <Input name="multiplierSoulEater" number="10"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_sync46_corrupting_cry_seismic',
+    title: 'PoE 2 1.0 — Seismic Cry Lv.20 + Corrupting Cry I CorruptedBloodAmount 1458 (PoB2 #2849)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Warrior" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Corrupting Cry"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="6" classInternalId="6" ascendClassId="0" nodes="47175"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="2" mainActiveSkillCalcs="2" set1="true" set2="true" label="Seismic Cry + Corrupting Cry">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSeismicCry" skillId="SeismicCryPlayer" nameSpec="Seismic Cry" variantId="SeismicCry" level="20" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemCorruptingCry" skillId="SupportCorruptingCryPlayer" nameSpec="Corrupting Cry I" variantId="CorruptingCry" level="1" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
   ...acidicConcoctionBenchmarks,
   ...toxicQuiverBenchmarks,
   ...v1ParityBenchmarks,

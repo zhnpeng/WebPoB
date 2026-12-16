@@ -26,10 +26,35 @@ interface SupportEffectMetadata {
   duration?: number;
   radius?: number;
   decayPerSecondByLevel?: number[];
+  corruptedBloodAmountByLevel?: number[];
+  debuff?: boolean;
+  noDirectHit?: boolean;
+  dotIsArea?: boolean;
   requiresEnemyCondition?: 'Ignited' | 'Frozen' | 'Pinned';
   triggerChancePct?: number;
   assumingEveryHitKills?: boolean;
 }
+
+const CORRUPTED_CRY_AMOUNT_BY_LEVEL = [
+  13, 24, 41, 60, 82, 108, 138, 173, 213, 259,
+  314, 377, 450, 536, 636, 752, 889, 1049, 1237, 1458,
+  1717, 2023, 2385, 2811, 3317, 3916, 4628, 5475, 6485, 7691,
+  9134, 10863, 12940, 15438, 18448, 22084, 26483, 31816, 38296, 46183,
+];
+
+const TWISTED_PACT_AMOUNT_BY_LEVEL = [
+  25, 48, 79, 116, 158, 206, 260, 323, 395, 476,
+  570, 678, 801, 943, 1105, 1292, 1507, 1755, 2041, 2372,
+  2754, 3196, 3708, 4303, 4994, 5798, 6735, 7828, 9105, 10599,
+  12349, 14403, 16817, 19658, 23007, 26960, 31636, 37173, 43741, 51546,
+];
+
+const FALLBACK_SUPPORT_GRANTED_EFFECTS: Record<string, readonly string[]> = {
+  SupportElementalDischargePlayer: ['TriggeredElementalDischargePlayer'],
+  SupportCorruptingCryPlayer: ['TriggeredCorruptingCryPlayer'],
+  SupportCorruptingCryPlayerTwo: ['TriggeredCorruptingCryTwoPlayer'],
+  SupportCorruptingCryPlayerThree: ['TriggeredCorruptingCryThreePlayer'],
+};
 
 /** Explicit secondary-effect contract from PoB2 d6633d64 Data/Skills/sup_*.lua.
  * IDs are opaque: FanTheFlamesPlayer is an attack despite lacking an Attack suffix. */
@@ -114,6 +139,47 @@ const SUPPORT_EFFECTS: Record<string, SupportEffectMetadata> = {
     baseCritChance: 0,
     duration: 8,
     decayPerSecondByLevel: [4.1, 5.966666666666667, 8.633333333333333, 11.683333333333334, 15.166666666666666, 19.15, 23.716666666666665, 28.916666666666668, 34.85, 41.666666666666664, 49.43333333333333, 58.35, 68.56666666666666, 80.28333333333333, 93.71666666666667, 109.18333333333334, 126.95, 147.41666666666666, 171.01666666666668, 198.26666666666668, 229.73333333333332, 266.15, 308.3333333333333, 357.26666666666665, 414.1, 480.18333333333334, 557.1666666666666, 646.9333333333333, 751.7666666666667, 874.3666666666667, 1017.9666666666667, 1186.4166666666667, 1384.3166666666666, 1617.1666666666667, 1891.55, 2215.383333333333, 2598.2166666666667, 3051.516666666667, 3589.133333333333, 4227.783333333334],
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
+  // PoB2 #2849 (306c7fce) Data/Skills/sup_str.lua: Corrupting Cry I/II and Paquate's Pact
+  // grant Corrupted Cry / Twisted Pact with level-scaled CorruptedBloodAmount (Lv.20 = 1458 / 2372).
+  TriggeredCorruptingCryPlayer: {
+    customName: { en: 'Corrupted Cry', zh: '腐化战吼', zhTw: '汙染戰吼' },
+    skillTypes: ['Duration', 'Triggerable', 'Triggered', 'InbuiltTrigger', 'AttackInPlace', 'SkillGrantedBySupport'],
+    castTime: 1,
+    cooldown: 0,
+    baseCritChance: 0,
+    debuff: true,
+    noDirectHit: true,
+    dotIsArea: false,
+    corruptedBloodAmountByLevel: CORRUPTED_CRY_AMOUNT_BY_LEVEL,
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
+  TriggeredCorruptingCryTwoPlayer: {
+    customName: { en: 'Corrupted Cry', zh: '腐化战吼', zhTw: '汙染戰吼' },
+    skillTypes: ['Duration', 'Triggerable', 'Triggered', 'InbuiltTrigger', 'AttackInPlace', 'SkillGrantedBySupport'],
+    castTime: 1,
+    cooldown: 0,
+    baseCritChance: 0,
+    debuff: true,
+    noDirectHit: true,
+    dotIsArea: false,
+    corruptedBloodAmountByLevel: CORRUPTED_CRY_AMOUNT_BY_LEVEL,
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
+  TriggeredCorruptingCryThreePlayer: {
+    customName: { en: 'Twisted Pact', zh: '扭曲契约', zhTw: '扭曲契約' },
+    skillTypes: ['Duration', 'Triggerable', 'Triggered', 'InbuiltTrigger', 'AttackInPlace', 'SkillGrantedBySupport'],
+    castTime: 1,
+    cooldown: 0,
+    baseCritChance: 0,
+    debuff: true,
+    noDirectHit: true,
+    dotIsArea: false,
+    corruptedBloodAmountByLevel: TWISTED_PACT_AMOUNT_BY_LEVEL,
     triggerOnCrit: false,
     allowTriggered: true,
   },
@@ -413,7 +479,7 @@ export function resolvePoe2SupportGrantedEffects(support: GemDefinition,
   lookup: (id: string) => GemDefinition | undefined): GemDefinition[] {
   if (support.game !== 'poe2' || support.category !== 'support') return [];
   const effectIds = support.additionalGrantedEffectIds ??
-    (support.altIds?.includes('SupportElementalDischargePlayer') ? ['TriggeredElementalDischargePlayer'] : []);
+    (support.altIds?.flatMap(altId => FALLBACK_SUPPORT_GRANTED_EFFECTS[altId] ?? []) ?? []);
   return effectIds.flatMap(id => {
     const metadata = SUPPORT_EFFECTS[id];
     const existing = lookup(id) ?? lookup(`poe2_${id.toLowerCase()}`);
@@ -424,7 +490,8 @@ export function resolvePoe2SupportGrantedEffects(support: GemDefinition,
       (metadata.skillTypes.includes('Area') ? ModFlag.Area : 0) |
       (metadata.skillTypes.includes('Projectile') ? ModFlag.Projectile : 0);
     const levelScaling = Object.fromEntries(Array.from({ length: Math.max(metadata.damageByLevel?.length ?? 0, metadata.elementalDamageByLevel?.length ?? 0,
-      metadata.attackMultipliers?.length ?? 0, metadata.decayPerSecondByLevel?.length ?? 0) }, (_, i) => [i + 1, {
+      metadata.attackMultipliers?.length ?? 0, metadata.decayPerSecondByLevel?.length ?? 0,
+      metadata.corruptedBloodAmountByLevel?.length ?? 0) }, (_, i) => [i + 1, {
         ...(metadata.damageType && metadata.damageByLevel?.[i] ? {
           baseDamage: { [metadata.damageType]: metadata.damageByLevel[i] as [number, number] },
         } : {}),
@@ -434,8 +501,20 @@ export function resolvePoe2SupportGrantedEffects(support: GemDefinition,
           Cold: metadata.elementalDamageByLevel[i]!.slice(4, 6) as [number, number],
         } } : {}),
         ...(metadata.attackMultipliers?.[i] !== undefined ? { attackDamageMultiplierPct: metadata.attackMultipliers[i] } : {}),
-        ...(metadata.decayPerSecondByLevel?.[i] !== undefined
-          ? { skillData: { decayPerSecond: metadata.decayPerSecondByLevel[i] } } : {}),
+        ...(metadata.decayPerSecondByLevel?.[i] !== undefined || metadata.corruptedBloodAmountByLevel?.[i] !== undefined
+          ? {
+              skillData: {
+                ...(metadata.decayPerSecondByLevel?.[i] !== undefined
+                  ? { decayPerSecond: metadata.decayPerSecondByLevel[i] }
+                  : {}),
+                ...(metadata.corruptedBloodAmountByLevel?.[i] !== undefined
+                  ? {
+                      CorruptedBloodAmount: metadata.corruptedBloodAmountByLevel[i]!,
+                    }
+                  : {}),
+              },
+            }
+          : {}),
       }]));
     return [{
       ...existing,
@@ -453,7 +532,8 @@ export function resolvePoe2SupportGrantedEffects(support: GemDefinition,
         ...(metadata.radius !== undefined ? { radius: metadata.radius } : {}),
         ...levelScaling[20]?.skillData,
         ...Object.fromEntries(['explodeCorpse', 'corpseExplosionLifeMultiplier', 'corpseExplosionDamageType',
-          'hitTimeOverride', 'duration', 'requiresEnemyCondition', 'triggerChancePct', 'assumingEveryHitKills']
+          'hitTimeOverride', 'duration', 'requiresEnemyCondition', 'triggerChancePct', 'assumingEveryHitKills',
+          'debuff', 'noDirectHit', 'dotIsArea']
           .flatMap(key => {
             const value = metadata[key as keyof SupportEffectMetadata];
             return value === undefined ? [] : [[key, value as string | number | boolean]];

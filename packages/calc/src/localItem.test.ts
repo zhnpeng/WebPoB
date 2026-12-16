@@ -234,7 +234,33 @@ describe('localItem — resolveItemEffectiveStats', () => {
     expect(rBody.globalImplicits).not.toContain('+892 to maximum Runic Ward');
   });
 
-  it('unlocks baked Idol Bonded lines (e.g. Fox Idol) when item grants socketed Idols their Bonded modifiers while keeping non-Idol Rune Bonded lines locked', () => {
+  it('unlocks other baked Idol Bonded lines (e.g. Hawk Idol) locally while keeping Fox Idol self-unlock and non-Idol Rune Bonded lines locked unless globally unlocked', () => {
+    registerPoe2RunesData({
+      version: '1_0',
+      runes: {
+        'Fox Idol': {
+          belt: {
+            type: 'Idol',
+            lines: ['Other Idols socketed in this item gain the benefits of their Bonded modifiers'],
+            bonded: ['+5% to Quality of all Skills'],
+          },
+        },
+        'Hawk Idol': {
+          belt: {
+            type: 'Idol',
+            lines: ['+12% to Cold Resistance'],
+            bonded: ['+12% to Cold Resistance'],
+          },
+        },
+        'Rune of the Blossom': {
+          belt: {
+            type: 'Rune',
+            lines: ['+50 to Spirit'],
+            bonded: ['5% increased Spirit Reservation Efficiency'],
+          },
+        },
+      },
+    });
     const darkness: Item = {
       id: 'belt-darkness',
       name: 'Darkness Enthroned',
@@ -243,19 +269,29 @@ describe('localItem — resolveItemEffectiveStats', () => {
       slotType: 'Belt',
       quality: 0,
       localStatsPrecomputed: false,
-      runes: ['Fox Idol', 'Rune of the Blossom'],
+      runes: ['Fox Idol', 'Hawk Idol', 'Rune of the Blossom'],
       implicits: [
         '{enchant}{rune}+99 to Spirit',
         '{enchant}{rune}Bonded: +9% to Quality of all Skills',
+        '{enchant}{rune}Bonded: +23% to Cold Resistance',
         '{enchant}{rune}Bonded: 9% increased Spirit Reservation Efficiency',
-        '{enchant}{rune}Idols socketed in this item gain the benefits of their Bonded modifiers',
+        '{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers',
       ],
       explicits: ['99% increased effect of Socketed Augment Items'],
     };
 
-    const res = resolveItemEffectiveStats(darkness, 'poe2', { allowBonded: false });
-    expect(res.globalImplicits).toContain('+9% to Quality of all Skills');
-    expect(res.globalImplicits).toContain('{enchant}{rune}Bonded: 9% increased Spirit Reservation Efficiency');
+    const localRes = resolveItemEffectiveStats(darkness, 'poe2', { allowBonded: false });
+    expect(localRes.globalImplicits).toContain('+23% to Cold Resistance');
+    expect(localRes.globalImplicits).toContain('{enchant}{rune}Bonded: +9% to Quality of all Skills');
+    expect(localRes.globalImplicits).not.toContain('+9% to Quality of all Skills');
+    expect(localRes.globalImplicits).toContain('{enchant}{rune}Bonded: 9% increased Spirit Reservation Efficiency');
+
+    // When global Bonded unlock is active (`allowBonded: true`), localItem leaves all Bonded lines intact
+    // for downstream `setupItemCollection` global Bonded unwrapping.
+    const globalRes = resolveItemEffectiveStats(darkness, 'poe2', { allowBonded: true });
+    expect(globalRes.globalImplicits).toContain('{enchant}{rune}Bonded: +9% to Quality of all Skills');
+    expect(globalRes.globalImplicits).toContain('{enchant}{rune}Bonded: +23% to Cold Resistance');
+    expect(globalRes.globalImplicits).toContain('{enchant}{rune}Bonded: 9% increased Spirit Reservation Efficiency');
   });
 
   it('injects PoE 2 Soul Core slot overrides (Atziri\'s Splendour) and scales unscaled Socketed Augment/Rune lines without double-scaling', () => {

@@ -7,9 +7,11 @@ import { evaluatePoe2Guard, type Poe2GuardResult } from './poe2/poe2GuardAndFlas
  *   (Life / Mana / ES / Ward / Spirit / Rage), Armour / Evasion / Block / Suppression / Deflection,
  *   Resistances & Caps, Max Hit, EHP, and post-pool build-enabling unique effects.
  */
-import { ModFlag, type Build, type CalcDefenceOutput, type StatBreakdownRow } from '@webpob/core';
+import { KeywordFlag, ModFlag, type Build, type CalcDefenceOutput, type StatBreakdownRow } from '@webpob/core';
 import { getGameRuntimeConstants, getGemById } from '@webpob/data';
 import type { ModDB } from './modDb.js';
+import { resolveGemBonuses } from './gemBonus.js';
+import { computePoe2BlasphemyCurseMultiplier } from './offenceUpgrade.js';
 import { applyPostLifeAscendancyMechanics } from './ascendancyMods.js';
 import {
   applyPoolConversionsAndKeystones,
@@ -2338,9 +2340,111 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   };
   const nonCritTaken = db.more('NonCriticalStrikeDamageTaken');
   const critTaken = db.more('CriticalStrikeDamageTaken');
-  const maxHits = types.map((_, i) => Math.round(solve(hit =>
-    survives(taken(types.map((_, j) => i === j ? hit : 0), guaranteedSuppress)
-      .map(damage => damage * nonCritTaken), 1))));
+  const monsterDamage = isPoe1 ? POE1_MONSTER_DAMAGE : POE2_MONSTER_DAMAGE;
+  const level = clamp(Math.round(cfg.enemyLevel), 1, monsterDamage.length);
+  const normal = boss === 'None';
+  // PoE 2 Hex MORE modifiers (notably Enfeeble's `Damage MORE -29`, PoB2 #2853) are injected
+  // unscaled into `auraEnemyDb` by `reservationRuntime.ts` (`scaleMore: !isCurseOrMark`).
+  // Apply PoE 2 curse-effect scaling (CurseEffect INC/MORE, quality, linked supports / Blasphemy,
+  // Boss 0.5x hex penalty, and enemy CurseEffectOnSelf) before computing maxHits, enemy damage & EHP.
+  let poe2EnfeebleDamageCorrection = 1;
+  if (!isPoe1) {
+    const enfeebleDamageSources = auraEnemyDb
+      .calcStat('Damage')
+      .sources.filter(
+        (s) =>
+          s.type === 'MORE' &&
+          typeof s.value === 'number' &&
+          s.value < 0 &&
+          /^Aura\/Buff:\s*Enfeeble(?:\s*\(Lv\.\d+\))?$/i.test(s.source),
+      );
+    if (enfeebleDamageSources.length > 0) {
+      let effectiveCurseMult: number | undefined;
+      const bossHexMult = normal ? 1 : 0.5;
+      const baseCurseInc =
+        db.sum('INC', 'CurseEffect', ModFlag.Spell, KeywordFlag.Curse) +
+        db.sum('INC', 'CurseEffect:enfeeble', ModFlag.Spell, KeywordFlag.Curse) +
+        db.sum('INC', 'CurseEffect:Enfeeble', ModFlag.Spell, KeywordFlag.Curse) +
+        auraEnemyDb.sum('INC', 'CurseEffectOnSelf');
+      const baseCurseMore =
+        db.more('CurseEffect', ModFlag.Spell, KeywordFlag.Curse) *
+        db.more('CurseEffect:enfeeble', ModFlag.Spell, KeywordFlag.Curse) *
+        db.more('CurseEffect:Enfeeble', ModFlag.Spell, KeywordFlag.Curse);
+
+      for (const grp of build.skills) {
+        if (!grp.enabled) continue;
+        if (grp.weaponSets && grp.weaponSets.length > 0 && !grp.weaponSets.includes(build.activeWeaponSet)) continue;
+        const enabledDefs = grp.gems
+          .filter((g) => g.enabled)
+          .map((g) => ({ inst: g, def: getGemById('poe2', g.gemId) }))
+          .filter((x): x is { inst: typeof grp.gems[number]; def: NonNullable<ReturnType<typeof getGemById>> } => Boolean(x.def));
+        const enfeebleEntry = enabledDefs.find((x) => x.def.name.en.trim().toLowerCase() === 'enfeeble');
+        if (!enfeebleEntry) continue;
+        const curseBonus = resolveGemBonuses(enfeebleEntry.def, db, []);
+        const effQuality = Math.max(0, enfeebleEntry.inst.quality + curseBonus.qualityBonus);
+        const qualityInc = Math.trunc(effQuality * 0.5 + 1e-9);
+        let groupExtraCurseInc = 0;
+        for (const { def } of enabledDefs) {
+          if (def.category !== 'support') continue;
+          for (const cm of def.compiledMods ?? []) {
+            if (cm.name === 'CurseEffect' && cm.type === 'INC' && typeof cm.value === 'number') {
+              groupExtraCurseInc += cm.value;
+            }
+          }
+        }
+        let blasphemyMult: number | undefined;
+        const blasphemyGem = enabledDefs.find((x) => x.def.id === 'poe2_blasphemy');
+        if (blasphemyGem) {
+          const bBonus = resolveGemBonuses(blasphemyGem.def, db, []);
+          const bLv = Math.max(1, Math.min(40, Math.round(blasphemyGem.inst.level + bBonus.levelBonus)));
+          blasphemyMult = computePoe2BlasphemyCurseMultiplier(build.game, {
+            level: bLv,
+            quality: blasphemyGem.inst.quality + bBonus.qualityBonus,
+            curseEffectIncPct: baseCurseInc + qualityInc + groupExtraCurseInc,
+            auraMagnitudeIncPct: db.sum('INC', 'AuraMagnitude'),
+            bossMultiplier: bossHexMult,
+          });
+        }
+        const candidateMult =
+          (blasphemyMult !== undefined
+            ? blasphemyMult
+            : Math.max(0, 1 + (baseCurseInc + qualityInc + groupExtraCurseInc) / 100) * bossHexMult) *
+          baseCurseMore;
+        if (effectiveCurseMult === undefined || candidateMult > effectiveCurseMult) {
+          effectiveCurseMult = candidateMult;
+        }
+      }
+
+      const resolvedCurseMult =
+        effectiveCurseMult !== undefined
+          ? effectiveCurseMult
+          : Math.max(0, 1 + baseCurseInc / 100) * bossHexMult * baseCurseMore;
+
+      for (const s of enfeebleDamageSources) {
+        const rawVal = s.value as number;
+        const rawFactor = Math.max(0, 1 + rawVal / 100);
+        const targetVal =
+          resolvedCurseMult <= 0
+            ? 0
+            : Math.floor(rawVal * resolvedCurseMult + 1e-9);
+        const targetFactor = Math.max(0, 1 + targetVal / 100);
+        if (rawFactor > 0 && targetVal !== rawVal) {
+          poe2EnfeebleDamageCorrection *= targetFactor / rawFactor;
+        }
+      }
+    }
+  }
+  const enemyDamageMults = types.map((type, i) => {
+    const names = ['Damage', type + 'Damage', ...(i > 0 && i < 4 ? ['ElementalDamage'] : [])];
+    return Math.max(0, 1 + auraEnemyDb.sum('INC', names) / 100) * auraEnemyDb.more(names) * poe2EnfeebleDamageCorrection;
+  });
+  const maxHits = types.map((_, i) => {
+    const rawMax = solve(hit =>
+      survives(taken(types.map((_, j) => i === j ? hit : 0), guaranteedSuppress)
+        .map(damage => damage * nonCritTaken), 1));
+    const dmgMult = enemyDamageMults[i] ?? 1;
+    return Math.round(dmgMult > 0 ? rawMax / dmgMult : rawMax);
+  });
   defence.maxPhysHitTaken = maxHits[0]!;
   defence.maxLightningHitTaken = maxHits[1]!;
   defence.maxColdHitTaken = maxHits[2]!;
@@ -2348,9 +2452,6 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   defence.maxChaosHitTaken = maxHits[4]!;
   defence.maxEleHitTaken = Math.min(...maxHits.slice(1, 4));
 
-  const monsterDamage = isPoe1 ? POE1_MONSTER_DAMAGE : POE2_MONSTER_DAMAGE;
-  const level = clamp(Math.round(cfg.enemyLevel), 1, monsterDamage.length);
-  const normal = boss === 'None';
   const bossMultiplier = normal ? (isPoe1 ? 1 : 1 / 4.4) : uber ? 10 / 4.25 : pinnacle ? 8 / 4.4 : 4 / 4.4;
   const defaultDamage = Math.round(monsterDamage[level - 1]! * 1.5 * bossMultiplier);
   const incoming = types.map((type, i) => Math.max(0, inputNumber('enemy' + type + 'Damage',
@@ -2416,10 +2517,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const effectiveCritChance = !isPoe1 && db.flag('EnemyUnluckyCrit') ? enemyCritChance ** 2 : enemyCritChance;
   const enemyCriticalMultiplier = 1 + enemyCritDamage *
     (db.flag(['NoCritExtraDamage', 'CritImmune']) ? 0 : critExtraTakenIncMult * db.more('CritExtraDamageTaken'));
-  const unmitigatedDamage = incoming.map((hit, i) => {
-    const names = ['Damage', types[i]! + 'Damage', ...(i > 0 && i < 4 ? ['ElementalDamage'] : [])];
-    return hit * Math.max(0, 1 + auraEnemyDb.sum('INC', names) / 100) * auraEnemyDb.more(names);
-  });
+  const unmitigatedDamage = incoming.map((hit, i) => hit * (enemyDamageMults[i] ?? 1));
   const enemyCritEffect = 1 + effectiveCritChance * (enemyCriticalMultiplier - 1);
   let unblockedDamage: number[];
   if (nonCritTaken === 1 && critTaken === 1) {

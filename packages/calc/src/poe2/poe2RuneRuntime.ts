@@ -790,6 +790,14 @@ interface DatasetRuneSubEntry {
   bonded?: string[];
 }
 
+const LOCAL_IDOL_BONDED_UNLOCK_RE =
+  /(?:Other\s+)?Idols\s+socketed\s+in\s+this\s+item\s+gain\s+the\s+benefits\s+of\s+their\s+Bonded\s+modifiers/i;
+
+function isLocalIdolBondedUnlockLine(rawLine: string): boolean {
+  const clean = normalizeStatLineToEn(stripPobTags(rawLine));
+  return LOCAL_IDOL_BONDED_UNLOCK_RE.test(clean);
+}
+
 function resolveDatasetRuneCandidateKeys(
   slot: EquipmentSlotId | string,
   item: Item,
@@ -1051,28 +1059,36 @@ export function evaluatePoe2UnbakedSocketedRunes(
     );
     const { runeMult, soulCoreMult } = getSocketedEffectMultipliers(item);
     const candidateKeys = resolveDatasetRuneCandidateKeys(slot, item, slotCategory);
-    const hasFoxIdolOnItem = runesFound.some((r) => r.trim().toLowerCase() === 'fox idol');
-    const hasIdolsUseBondedLine = [...item.implicits, ...item.explicits].some((l) =>
-      /Idols socketed in this item gain the benefits of their Bonded modifiers/i.test(stripPobTags(l)),
-    );
-    const allowIdolBonded = Boolean(hasFoxIdolOnItem || hasIdolsUseBondedLine);
-
-    const itemStatLines: string[] = [];
-    const appliedRunes: string[] = [];
-    const skippedRunes: Array<{ name: string; reason: string }> = [];
-    const src = `PoE 2 Rune (${slot}): ${item.name}`;
-
-    for (const rawRuneName of runesFound) {
+    const resolvedRunes = runesFound.map((rawRuneName) => {
       const lowerName = rawRuneName.trim().toLowerCase();
       const dsEntry = !options?.runesLookup ? dsMap?.get(lowerName) : undefined;
+      let sub: DatasetRuneSubEntry | undefined;
       if (dsEntry) {
-        let sub: DatasetRuneSubEntry | undefined;
         for (const k of candidateKeys) {
           if (dsEntry.slots[k]) {
             sub = dsEntry.slots[k];
             break;
           }
         }
+      }
+      const isIdolUnlockSource = Boolean(
+        sub && Array.isArray(sub.lines) && sub.lines.some(isLocalIdolBondedUnlockLine),
+      );
+      return { rawRuneName, lowerName, dsEntry, sub, isIdolUnlockSource };
+    });
+    const hasItemIdolsUseBondedLine = [...item.implicits, ...item.explicits].some(
+      isLocalIdolBondedUnlockLine,
+    );
+    const hasRuneIdolsUseBonded = resolvedRunes.some((r) => r.isIdolUnlockSource);
+    const allowIdolBonded = Boolean(hasItemIdolsUseBondedLine || hasRuneIdolsUseBonded);
+
+    const itemStatLines: string[] = [];
+    const appliedRunes: string[] = [];
+    const skippedRunes: Array<{ name: string; reason: string }> = [];
+    const src = `PoE 2 Rune (${slot}): ${item.name}`;
+
+    for (const { rawRuneName, lowerName, dsEntry, sub, isIdolUnlockSource } of resolvedRunes) {
+      if (dsEntry) {
         if (!sub) {
           skippedRunes.push({
             name: rawRuneName,
@@ -1082,8 +1098,11 @@ export function evaluatePoe2UnbakedSocketedRunes(
         }
 
         const isIdol = sub.type === 'Idol';
+        // Upstream PoB2 #2827 (`fromIdolUnlockSource`): a local Idol unlock only unlocks OTHER
+        // Idols socketed in the same item, never the Idol that grants the unlock itself.
+        // Global Bonded unlock (`options.allowBonded`) still unlocks all Bonded modifiers.
         const includeBonded = Boolean(
-          options?.allowBonded || (allowIdolBonded && isIdol),
+          options?.allowBonded || (allowIdolBonded && isIdol && !isIdolUnlockSource),
         );
         const bondedLines = includeBonded && Array.isArray(sub.bonded) ? sub.bonded : [];
 
