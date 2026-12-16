@@ -94,6 +94,7 @@ import {
 } from '../../utils/poe2/craftingGuide';
 import { CraftingReferenceModal } from './CraftingReferenceModal';
 import { CraftingRoutePlannerModal } from './CraftingRoutePlannerModal';
+import { CraftMaterialIcon } from './CraftMaterialIcon';
 
 const CRAFTABLE_SLOTS: EquipmentSlotId[] = [
   'Weapon 1',
@@ -1593,7 +1594,10 @@ export function CraftingSimulatorTab() {
                             : 'bg-[#11141e]/60 border-[#1e2333] text-zinc-500 cursor-not-allowed opacity-60'
                         } ${isInspected ? 'ring-1 ring-amber-400/60' : ''}`}
                       >
-                        <span className="text-[11px] font-semibold leading-tight break-words">{formatCraftText(name, locale)}</span>
+                        <div className="flex items-start gap-1.5 min-w-0">
+                          <CraftMaterialIcon materialId={cur.id} size={26} />
+                          <span className="text-[11px] font-semibold leading-tight break-words min-w-0">{formatCraftText(name, locale)}</span>
+                        </div>
                         <div className="mt-1 flex flex-wrap items-center justify-between gap-1">
                           <span className="text-[9px] text-zinc-400 leading-tight">{briefTag}</span>
                           {tierBadge && (
@@ -1682,7 +1686,10 @@ export function CraftingSimulatorTab() {
                           } ${isInspected ? 'ring-1 ring-amber-400/60' : ''}`}
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-semibold text-amber-200 truncate">{formatCraftText(label, locale)}</span>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <CraftMaterialIcon materialId={ess.id} size={22} />
+                              <span className="text-xs font-semibold text-amber-200 truncate">{formatCraftText(label, locale)}</span>
+                            </div>
                             <span className="text-[10px] text-zinc-400 shrink-0">
                               {formatEssenceTierLabel(ess.tier, locale)}
                             </span>
@@ -1743,8 +1750,11 @@ export function CraftingSimulatorTab() {
                             : 'bg-[#11141e]/60 border-[#1e2333] text-zinc-500 opacity-55 cursor-not-allowed'
                         } ${isInspected ? 'ring-1 ring-emerald-400/60' : ''}`}
                       >
-                        <div className="text-xs font-semibold">{formatCraftText(label, locale)}</div>
-                        <div className="text-[10px] text-emerald-300/85 mt-0.5 flex flex-wrap items-center justify-between gap-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <CraftMaterialIcon materialId={bone.id} size={24} />
+                          <div className="text-xs font-semibold truncate">{formatCraftText(label, locale)}</div>
+                        </div>
+                        <div className="text-[10px] text-emerald-300/85 mt-1 flex flex-wrap items-center justify-between gap-1">
                           <span>{formatBoneTargetLabel(bone.targetGroup, locale)}</span>
                           <span className="font-mono">
                             {bone.minLevel > 0 ? `Lv≥${bone.minLevel}` : bone.maxItemLevel ? `iLvl≤${bone.maxItemLevel}` : ''}
@@ -1796,9 +1806,14 @@ export function CraftingSimulatorTab() {
                               : 'bg-[#11141e]/60 border-[#1e2333] text-zinc-500 opacity-55 cursor-not-allowed'
                           } ${isInspected ? 'ring-1 ring-indigo-400/60' : ''}`}
                         >
-                          <div className="text-xs font-semibold">{formatCraftText(label, locale)}</div>
-                          <div className="text-[10px] text-indigo-300/85 mt-0.5 truncate">
-                            {formatResistTypeLabel(fl.targetResist, locale)}
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <CraftMaterialIcon materialId={fl.id} size={24} />
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold truncate">{formatCraftText(label, locale)}</div>
+                              <div className="text-[10px] text-indigo-300/85 mt-0.5 truncate">
+                                {formatResistTypeLabel(fl.targetResist, locale)}
+                              </div>
+                            </div>
                           </div>
                         </button>
                       );
@@ -1839,9 +1854,14 @@ export function CraftingSimulatorTab() {
                               : 'bg-[#11141e]/60 border-[#1e2333] text-zinc-500 opacity-55 cursor-not-allowed'
                           } ${isInspected ? 'ring-1 ring-cyan-400/60' : ''}`}
                         >
-                          <div className="font-semibold truncate">{formatCraftText(label, locale)}</div>
-                          <div className="text-[10px] text-zinc-400 truncate">
-                            {formatCatalystQualityLabel(cat.qualityTag, locale)}
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <CraftMaterialIcon materialId={cat.id} size={22} />
+                            <div className="min-w-0">
+                              <div className="font-semibold truncate">{formatCraftText(label, locale)}</div>
+                              <div className="text-[10px] text-zinc-400 truncate">
+                                {formatCatalystQualityLabel(cat.qualityTag, locale)}
+                              </div>
+                            </div>
                           </div>
                         </button>
                       );
@@ -1866,7 +1886,10 @@ export function CraftingSimulatorTab() {
               </label>
               {marks.length === 0 && <p className="text-[11px] text-zinc-400">{uiText(locale, '当前数据尚未提供可用印记。', 'No marks are available in the current data.', '目前資料尚未提供可用印記。')}</p>}
               {selectedMark && <>
-                <p className="text-[11px] text-zinc-300 break-words">{formatCraftText(locale === 'en' ? selectedMark.descEn : locale === 'zh-TW' ? selectedMark.descZhTw : selectedMark.descZh, locale)}</p>
+                <div className="flex items-start gap-2 min-w-0">
+                  <CraftMaterialIcon materialId={selectedMark.id} size={28} />
+                  <p className="text-[11px] text-zinc-300 break-words min-w-0">{formatCraftText(locale === 'en' ? selectedMark.descEn : locale === 'zh-TW' ? selectedMark.descZhTw : selectedMark.descZh, locale)}</p>
+                </div>
                 <label className="block text-[11px] space-y-1 text-zinc-200">
                   <span>{uiText(locale, '目标词缀', 'Target modifier', '目標詞綴')}</span>
                   <select data-testid="craft-mark-target-select" className="block w-full min-w-0 max-w-full rounded bg-[#131826] p-1.5 text-xs" value={markTarget?.uid ?? ''} onChange={(e) => setSelectedMarkTargetUid(e.target.value)}>
@@ -1922,8 +1945,8 @@ export function CraftingSimulatorTab() {
                 data-testid="craft-effect-inspector"
               >
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <Info className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <div className="flex items-center gap-2 min-w-0">
+                    <CraftMaterialIcon materialId={inspectedMaterial.id} size={26} />
                     <span className="text-xs font-bold text-amber-200 truncate">
                       {formatCraftText(inspectorDetail.name, locale)}
                     </span>
@@ -2084,7 +2107,10 @@ export function CraftingSimulatorTab() {
                         } ${isInspected ? 'ring-1 ring-purple-400/60' : ''}`}
                       >
                         <div className="flex items-center justify-between gap-1 w-full min-w-0">
-                          <span className="text-[11px] font-semibold truncate">{formatCraftText(name, locale)}</span>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <CraftMaterialIcon materialId={omen.id} size={20} />
+                            <span className="text-[11px] font-semibold truncate">{formatCraftText(name, locale)}</span>
+                          </div>
                           {active && <Check className="w-3 h-3 text-purple-300 shrink-0" />}
                         </div>
                         <div className="text-[10px] text-zinc-400 truncate w-full">
@@ -2124,6 +2150,7 @@ export function CraftingSimulatorTab() {
                     key={matId}
                     className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-[#161b29] border border-[#2a324a] text-zinc-200"
                   >
+                    <CraftMaterialIcon materialId={matId} size={16} />
                     <span>{materialNameById(matId)}</span>
                     <span className="font-mono font-bold text-amber-300">×{count}</span>
                   </span>
