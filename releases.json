@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.30",
+      "tag": "v0.9.30",
+      "commit": "f86fabe",
+      "deploymentId": "44372a7c-e719-4410-9d6b-ad0882439f0e",
+      "previewUrl": "https://44372a7c.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Add official in-game equipment artwork across PoE 2 1.0 Crafting Simulator and align Fox Idol local unlock, Enfeeble scaling, Soul Eater, and 1.0 skill data.",
+      "status": "active",
+      "deployedAt": "2026-12-16T16:30:21.497Z"
+    },
+    {
       "version": "0.9.29",
       "tag": "v0.9.29",
       "commit": "eff3e98",
@@ -11,7 +22,7 @@
       "previewUrl": "https://5f8115c0.webpob.pages.dev",
       "branch": "main",
       "notes": "PoE 2 1.0 Crafting Simulator (Experimental), MDP Dynamic Programming Route Planner, official game crafting icons, unified 6-column frameless icon grids, global searchable base combobox & floating hover tooltips",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-16T14:00:57.595Z"
     },
     {
@@ -938,5 +949,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-16T14:00:57.595Z"
+  "updatedAt": "2026-12-16T16:30:21.497Z"
 }
