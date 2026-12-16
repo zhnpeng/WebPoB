@@ -1,3 +1,7 @@
+## v0.9.29 - 2026-12-16
+
+- PoE 2 1.0 Crafting Simulator (Experimental), MDP Dynamic Programming Route Planner, official game crafting icons, unified 6-column frameless icon grids, global searchable base combobox & floating hover tooltips
+
 ## v0.9.28 - 2026-12-16
 
 - Align remaining PoE 2 1.0 passive node, support gem, base item, and unique Simplified Chinese names with live CN 1.0 client
