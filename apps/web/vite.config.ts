@@ -247,6 +247,10 @@ export default defineConfig(({ mode }) => {
         find: '@webpob/calc',
         replacement: path.resolve(__dirname, '../../packages/calc/src/index.ts'),
       },
+      {
+        find: '@webpob/craft',
+        replacement: path.resolve(__dirname, '../../packages/craft/src/index.ts'),
+      },
     ],
   },
   build: {

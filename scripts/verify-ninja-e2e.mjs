@@ -7873,6 +7873,121 @@ async function verifyPoe2WeaponSet3(port, viewport) {
   });
 }
 
+async function verifyPoe2CraftingSimulator(port, viewport) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    const assert = (cond, msg) => { if (!cond) throw new Error(msg); };
+    const state = 'window.__WEBPOB_STATE__?.()';
+    const ready = `Boolean(${state} && ${state}.build?.game === 'poe2' && !${state}.dataLoading && ${state}.calcReady)`;
+    const checkOverflow = async (label) => {
+      const ov = await cdp.evaluate(`({
+        doc: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        sw: document.documentElement.scrollWidth,
+        cw: document.documentElement.clientWidth,
+      })`);
+      if (ov.doc) issues.push(`Crafting Simulator horizontal overflow on ${viewport.name} (${label}): scrollWidth=${ov.sw} > clientWidth=${ov.cw}`);
+    };
+
+    const poe2CraftXml = [
+      '<PathOfBuilding2>',
+      '  <Build level="85" className="Sorceress" ascendClassName="Stormweaver" ascendancyName="Stormweaver" buildName="PoE 2 1.0 Crafting E2E"/>',
+      '  <Tree activeSpec="1"><Spec title="1.0" treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="1" nodes="54447"/></Tree>',
+      '  <Items activeItemSet="1"><ItemSet id="1"/></Items><Skills/><Config/><Notes/>',
+      '</PathOfBuilding2>',
+    ].join('\n');
+    const poe2CraftCode = deflateSync(poe2CraftXml).toString('base64url');
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${poe2CraftCode}` });
+    await waitForBrowser(cdp, ready, 'PoE 2 1.0 build ready for Crafting Simulator');
+
+    await cdpClick(
+      cdp,
+      viewport,
+      `document.querySelector('[data-testid="nav-craft"]')`,
+      'Open PoE 2 Crafting Simulator tab',
+    );
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="poe2-crafting-simulator"]') && document.querySelector('[data-testid="craft-marks-panel"]'))`,
+      'PoE 2 Crafting Simulator & Marks panel loaded',
+      25_000,
+    );
+    await sleep(300);
+    await checkOverflow('initial workbench');
+
+    // Verify weight confidence badges render in Pool explorer (switch panes on mobile)
+    if (viewport.mobile) {
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-mobile-pane-pool"]')`, 'Switch mobile crafting pane to Pool');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-weight-confidence"]'))`, 'Mobile pool weight confidence pill visible');
+      await checkOverflow('mobile pool pane');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-mobile-pane-materials"]')`, 'Switch mobile crafting pane to Materials');
+      await sleep(200);
+      await checkOverflow('mobile materials pane');
+    } else {
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-weight-confidence"]'))`, 'Desktop pool weight confidence pill visible');
+    }
+
+    // Craft Normal -> Rare via Alchemy, select an eligible Conqueror Forgemark, apply it, then Reforge Marks -> Fractured
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-reset-normal-btn"]')`, 'Reset item to Normal');
+    await sleep(150);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-orb-OrbofAlchemy"]')`, 'Apply Orb of Alchemy');
+    await waitForBrowser(
+      cdp,
+      `Boolean(Array.from(document.querySelectorAll('[data-testid="craft-mark-select"] option')).find(o => o.value && !o.disabled))`,
+      'Rare item forged and eligible Conqueror Mark available',
+    );
+    await cdp.evaluate(`(() => {
+      const sel = document.querySelector('[data-testid="craft-mark-select"]');
+      const opt = Array.from(sel.options).find(o => o.value && !o.disabled);
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+      setter.call(sel, opt.value);
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="craft-apply-mark"]') && !document.querySelector('[data-testid="craft-apply-mark"]').disabled)`,
+      'Apply Conqueror Mark button enabled',
+    );
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-apply-mark"]')`, 'Apply Conqueror Forgemark');
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="craft-reforge-marks"]') && !document.querySelector('[data-testid="craft-reforge-marks"]').disabled)`,
+      'Reforge Marks button enabled after marking modifier',
+    );
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-reforge-marks"]')`, 'Reforge Marks to reveal Fractured modifier');
+    await waitForBrowser(
+      cdp,
+      `!document.querySelector('[data-testid="craft-reforge-marks"]')`,
+      'Pending marks cleared after Reforge',
+    );
+    if (viewport.mobile) {
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-mobile-pane-item"]')`, 'Switch mobile crafting pane to Item');
+      await sleep(200);
+      await checkOverflow('mobile item pane after reforge');
+    }
+    const postReforgeText = await cdp.evaluate(`document.querySelector('[data-testid="poe2-crafting-simulator"]')?.innerText || ''`);
+    assert(!/\[[^\]|]+\|[^\]]+\]/.test(postReforgeText), 'Raw PoE 2 [Key|Display] markup leaked in Crafting Simulator');
+    await checkOverflow('after forgemark reforge');
+
+    // Open 1.0 Crafting Reference Guide modal & check Tencent CN terminology + zero overflow
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-guide-open-btn"]')`, 'Open Crafting Guide modal');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-guide-1-0-systems"]'))`, 'Crafting 1.0 Systems Guide rendered');
+    const guideText = await cdp.evaluate(`document.querySelector('[data-testid="craft-guide-modal"]')?.innerText || ''`);
+    assert(guideText.includes('熔炉印记') && guideText.includes('鲜血印记') && guideText.includes('预兆'), 'Crafting Guide missing official Tencent CN 1.0 terms');
+    await checkOverflow('crafting guide modal');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-guide-close-btn"]')`, 'Close Crafting Guide modal');
+    await sleep(150);
+
+    // Open MDP Route Planner modal & check zero overflow
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-route-open-btn"]')`, 'Open MDP Route Planner modal');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-route-planner-modal"]'))`, 'MDP Route Planner modal rendered');
+    await checkOverflow('route planner modal');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-route-close-btn"]')`, 'Close MDP Route Planner modal');
+    await sleep(150);
+
+    return { marksReforged: true, guideVerified: true, routeModalVerified: true };
+  });
+}
+
 function getFunctionalDefinitions(builds = [], gameFilter = 'all') {
   const parityBuilds = () => ['poe1-hierophant-spark-nova', 'poe2-stormweaver-spark'].map(id => {
     const entry = builds.find(entry => entry.id === id);
@@ -7934,6 +8049,7 @@ function getFunctionalDefinitions(builds = [], gameFilter = 'all') {
     ['both', 'fn-issue21-tree-canvas-layout', 'Issue #21 Option A Passive Tree Canvas Space, Single-Row Bar, Tools Popover, Camera Controls, Sidebar Collapse & Focus Mode (Desktop 1440x860 / 1280x720 & Mobile 390x844)', verifyIssue21TreeCanvasLayout],
     ['both', 'fn-passive-allocation-order', 'Passive Tree Allocation Order mode, deletion topological repair, Weapon Set primary numbering & #pob= share round-trip (Desktop 1440x860 / 1280x720 & Mobile 390x844)', verifyPassiveAllocationOrder],
     ['poe2', 'fn-poe2-weapon-set-3', 'PoE 2 Manifold Master Set III cold import, weapon/passive/skill isolation and lossless share round-trip', verifyPoe2WeaponSet3],
+    ['poe2', 'fn-poe2-crafting-simulator', 'PoE 2 1.0 Crafting Simulator: Forgemarks, Reforge, Confidence Badges, 1.0 Guide & MDP Route Planner (Desktop/Mobile 0 overflow)', verifyPoe2CraftingSimulator],
   ];
   return definitions.map(([game, id, title, verify, desktopOnly]) => ({
     game, id, title, verify, desktopOnly,

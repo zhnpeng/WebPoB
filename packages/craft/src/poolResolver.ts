@@ -1,0 +1,685 @@
+import {
+  evaluateModSpawnTag,
+  modBelongsToPool,
+  type CompactEssenceEntry,
+  type CompactItemModEntry,
+  type ItemModPoolId,
+  type ModWeightConfidence,
+} from '@webpob/data';
+import type {
+  CandidateTierProbability,
+  CraftDataContext,
+  CraftingItemState,
+  CraftRng,
+  MotherAffixGroup,
+  PoolProbabilityReport,
+} from './types.js';
+
+/** Core baseline 1000-weight common mod groups verified across PoE2DB & Recombinator sheets. */
+const VERIFIED_BASELINE_1000_GROUPS = new Set([
+  'Strength',
+  'Dexterity',
+  'Intelligence',
+  'IncreasedLife',
+  'IncreasedMana',
+  'FireResistance',
+  'ColdResistance',
+  'LightningResistance',
+  'LifeRegeneration',
+  'ManaRegeneration',
+  'IncreasedStunThreshold',
+  'StunThreshold',
+  'FreezeThreshold',
+  'AilmentThreshold',
+  'LocalPhysicalDamageReductionRating',
+  'LocalPhysicalDamageReductionRatingPercent',
+  'LocalEvasionRating',
+  'LocalIncreasedEvasionRatingPercent',
+  'LocalEnergyShield',
+  'LocalIncreasedEnergyShieldPercent',
+  'LocalIncreasedArmourAndEvasion',
+  'LocalIncreasedArmourAndEnergyShield',
+  'LocalIncreasedEvasionAndEnergyShield',
+  'LocalAddedFireDamage',
+  'LocalAddedFireDamageTwoHand',
+  'LocalAddedColdDamage',
+  'LocalAddedColdDamageTwoHand',
+  'LocalAddedLightningDamage',
+  'LocalAddedLightningDamageTwoHand',
+  'AddedFireDamage',
+  'AddedColdDamage',
+  'AddedLightningDamage',
+  'SpellDamage',
+  'SpellDamageTwoHand',
+  'WeaponSpellDamageAndMana',
+  'FireDamageWeaponPrefix',
+  'ColdDamageWeaponPrefix',
+  'LightningDamageWeaponPrefix',
+  'ChaosDamageWeaponPrefix',
+  'ThornsPhysicalDamage',
+  'LocalAttributeRequirements',
+  'LightRadiusAndAccuracy',
+  'LightRadiusAndManaRegeneration',
+]);
+
+/**
+ * Resolves the PoE 2 `1.0` `Essence.lua` modifier ID for an item class, subType, and base tags.
+ * Handles `Trap` -> `TrapTool`, `Quarterstaff` <-> `Warstaff`, and split Shield sub-classes
+ * (`TowerShield`, `CrestShield`, `Targe`, `Buckler`).
+ */
+export function resolveEssenceModIdForItem(
+  essence: CompactEssenceEntry,
+  itemClass: string,
+  subType?: string,
+  tags?: Iterable<string>,
+): string | undefined {
+  const direct = essence.mods[itemClass];
+  if (direct) return direct;
+
+  if (itemClass === 'Trap') {
+    return essence.mods['TrapTool'];
+  }
+  if (itemClass === 'Quarterstaff') {
+    return essence.mods['Warstaff'];
+  }
+  if (itemClass === 'Warstaff') {
+    return essence.mods['Quarterstaff'];
+  }
+
+  if (itemClass === 'Shield' || itemClass === 'Buckler') {
+    const tagSet = new Set<string>(tags ?? []);
+    if (
+      itemClass === 'Buckler' ||
+      subType === 'Evasion' ||
+      tagSet.has('buckler') ||
+      tagSet.has('dex_shield')
+    ) {
+      return essence.mods['Buckler'] ?? essence.mods['Shield'];
+    }
+    if (subType === 'Armour/Evasion' || tagSet.has('str_dex_shield')) {
+      return essence.mods['Targe'] ?? essence.mods['Shield'];
+    }
+    if (subType === 'Armour/Energy Shield' || tagSet.has('str_int_shield')) {
+      return essence.mods['CrestShield'] ?? essence.mods['Shield'];
+    }
+    if (subType === 'Armour' || tagSet.has('str_shield')) {
+      return essence.mods['TowerShield'] ?? essence.mods['Shield'];
+    }
+    return (
+      essence.mods['Shield'] ??
+      essence.mods['TowerShield'] ??
+      essence.mods['CrestShield'] ??
+      essence.mods['Targe'] ??
+      essence.mods['Buckler']
+    );
+  }
+
+  return undefined;
+}
+
+export function resolvePrimaryModPool(
+  itemClass: string,
+  tags?: Iterable<string>,
+): ItemModPoolId {
+  if (itemClass === 'Jewel') return 'jewel';
+  if (itemClass === 'Flask' || itemClass === 'Life Flask' || itemClass === 'Mana Flask') {
+    return 'flask';
+  }
+  if (itemClass === 'Charm') return 'charm';
+  if (itemClass === 'Transcendent Limb') return 'limb';
+  if (tags) {
+    for (const tag of tags) {
+      if (tag === 'charm') return 'charm';
+      if (tag === 'jewel') return 'jewel';
+      if (tag === 'flask') return 'flask';
+    }
+  }
+  return 'item';
+}
+
+export function resolveDesecrationTargetGroup(
+  itemClass: string,
+): 'weapon' | 'armour' | 'accessory' | 'jewel' | null {
+  if (itemClass === 'Jewel') return 'jewel';
+  if (['Ring', 'Amulet', 'Belt'].includes(itemClass)) return 'accessory';
+  if (
+    [
+      'Helmet',
+      'Body Armour',
+      'Gloves',
+      'Boots',
+      'Shield',
+      'Buckler',
+      'Focus',
+    ].includes(itemClass)
+  ) {
+    return 'armour';
+  }
+  if (
+    [
+      'One Hand Mace',
+      'Two Hand Mace',
+      'One Hand Sword',
+      'Two Hand Sword',
+      'One Hand Axe',
+      'Two Hand Axe',
+      'Sceptre',
+      'Wand',
+      'Staff',
+      'Quarterstaff',
+      'Warstaff',
+      'Bow',
+      'Crossbow',
+      'Spear',
+      'Dagger',
+      'Claw',
+      'Flail',
+      'Talisman',
+      'Trap',
+      'Quiver',
+    ].includes(itemClass)
+  ) {
+    return 'weapon';
+  }
+  return null;
+}
+
+/** Parses implicit prefix/suffix slot limit modifiers (e.g. Dusk Ring, Gloam Amulet, Penumbra Ring). */
+export function parseImplicitAffixBonuses(implicits: readonly string[]): {
+  prefixBonus: number;
+  suffixBonus: number;
+} {
+  let prefixBonus = 0;
+  let suffixBonus = 0;
+  for (const line of implicits) {
+    const pPlus =
+      line.match(/^\+(\d+) Prefix Modifiers? allowed$/i) ??
+      line.match(/^Can have (\d+) additional Prefix Modifiers?$/i);
+    if (pPlus) prefixBonus += Number(pPlus[1]);
+    const pMinus =
+      line.match(/^-(\d+) Prefix Modifiers? allowed$/i) ??
+      line.match(/^(\d+) fewer Prefix Modifiers? allowed$/i);
+    if (pMinus) prefixBonus -= Number(pMinus[1]);
+    const sPlus =
+      line.match(/^\+(\d+) Suffix Modifiers? allowed$/i) ??
+      line.match(/^Can have (\d+) additional Suffix Modifiers?$/i);
+    if (sPlus) suffixBonus += Number(sPlus[1]);
+    const sMinus =
+      line.match(/^-(\d+) Suffix Modifiers? allowed$/i) ??
+      line.match(/^(\d+) fewer Suffix Modifiers? allowed$/i);
+    if (sMinus) suffixBonus -= Number(sMinus[1]);
+  }
+  return { prefixBonus, suffixBonus };
+}
+
+/** Computes effective prefix, suffix, and crafted modifier capacities for the item's current rarity & sockets. */
+export function getAffixCapacities(state: CraftingItemState): {
+  maxPrefixes: number;
+  maxSuffixes: number;
+  maxCrafted: number;
+} {
+  if (state.rarity === 'NORMAL') {
+    return { maxPrefixes: 0, maxSuffixes: 0, maxCrafted: 0 };
+  }
+  const serlesBonus = state.runes.filter((r) => /Serle's Triumph/i.test(r)).length;
+  const astridsBonus = state.runes.filter((r) => /Astrid's Creativity/i.test(r)).length;
+  const baseCap = state.rarity === 'MAGIC' ? 1 : 3;
+  // Special +/- prefix/suffix implicits apply to Rare items (Magic items keep max 1P/1S unless 0)
+  const pDelta = state.rarity === 'RARE' ? state.prefixLimitBonus : Math.min(0, state.prefixLimitBonus);
+  const sDelta =
+    state.rarity === 'RARE'
+      ? state.suffixLimitBonus + serlesBonus
+      : Math.min(0, state.suffixLimitBonus);
+  return {
+    maxPrefixes: Math.max(0, baseCap + pDelta),
+    maxSuffixes: Math.max(0, baseCap + sDelta),
+    maxCrafted: Math.max(1, 1 + state.craftedLimitBonus + astridsBonus),
+  };
+}
+
+/** Collects all currently active spawn tags on the item (base tags + dynamic `addsTags` + implicit special tags). */
+export function getActiveItemTags(state: CraftingItemState, ctx: CraftDataContext, excludeUid?: string): Set<string> {
+  const baseEntry = ctx.bases[state.baseName];
+  const tags = new Set<string>(baseEntry?.tags ?? baseEntry?.craftTags ?? []);
+  tags.add('default');
+
+  // Fallback class tag when synthetic/unregistered base name is used
+  const clsLower = state.itemClass.toLowerCase().replace(/\s+/g, '_');
+  if (tags.size === 1 && clsLower) {
+    tags.add(clsLower);
+  }
+
+  for (const imp of state.implicits) {
+    if (/Can roll Ring Modifiers/i.test(imp)) tags.add('ring');
+  }
+
+  for (const aff of [...state.prefixes, ...state.suffixes]) {
+    if (aff.uid === excludeUid || (aff.forgemark && aff.forgemark.kind !== 'upgrading_forgemark')) continue;
+    if (aff.addsTags) {
+      for (const dt of aff.addsTags) tags.add(dt);
+    }
+  }
+  return tags;
+}
+
+/** Returns existing `group` families present on the item (optionally excluding one UID being replaced). */
+export function getExistingModGroups(
+  state: CraftingItemState,
+  excludeUid?: string,
+): Set<string> {
+  const groups = new Set<string>();
+  for (const aff of [...state.prefixes, ...state.suffixes]) {
+    if (aff.uid === excludeUid || aff.forgemark && aff.forgemark.kind !== 'upgrading_forgemark') continue;
+    if (aff.group) groups.add(aff.group);
+  }
+  return groups;
+}
+
+/** Collects all `modTags` across existing explicit modifiers (for Homogenising Omen matching). */
+export function getExistingModCategoryTags(
+  state: CraftingItemState,
+  excludeUid?: string,
+): Set<string> {
+  const out = new Set<string>();
+  for (const aff of [...state.prefixes, ...state.suffixes]) {
+    if (aff.uid === excludeUid || aff.forgemark && aff.forgemark.kind !== 'upgrading_forgemark') continue;
+    for (const t of aff.modTags ?? []) out.add(t);
+  }
+  return out;
+}
+
+export interface PoolQueryOptions {
+  pool?: ItemModPoolId;
+  allowedSides?: Array<'P' | 'S'>;
+  minLevel?: number;
+  maxLevel?: number;
+  excludeUid?: string;
+  /** Catalyst tag weighting multiplier (`1 + quality * 0.10` on matching modTags). */
+  catalystMatchTags?: readonly string[];
+  catalystMultiplier?: number;
+  /** Require sharing at least one modTag with existing modifiers (Legacy Homogenising Omen). */
+  homogenisingTags?: ReadonlySet<string>;
+  /** Require specific desecration boss tag (`amanamu_mod` | `ulaman_mod` | `kurgal_mod`). */
+  requiredDesecrationTag?: string;
+  bloodforgedFaction?: 'karui' | 'ezomyte' | 'maraketh' | 'vampire';
+  /** Ignore current prefix/suffix slot fullness (useful for browsing full Modifier Encyclopedia). */
+  ignoreSlotCapacity?: boolean;
+}
+
+/**
+ * Computes full tier rankings (`T1` = highest level on this base) for `(pool, side, group)`
+ * across all mods spawnable on this base regardless of current itemLevel, so T-ranks match PoE 2's
+ * absolute base tiering (e.g. an ilvl 60 item rolling max-available Lv.54 Life shows its true base tier).
+ */
+export function buildBaseTierRankMap(
+  pool: ItemModPoolId,
+  baseOnlyTags: ReadonlySet<string>,
+  ctx: CraftDataContext,
+): Map<string, number> {
+  const byFamily = new Map<string, CompactItemModEntry[]>();
+  for (const m of ctx.mods) {
+    if (!modBelongsToPool(m, pool)) continue;
+    if (m.t !== 'P' && m.t !== 'S') continue;
+    if (!evaluateModSpawnTag(m, baseOnlyTags).canSpawn) continue;
+    const key = `${m.t}::${m.g}`;
+    const arr = byFamily.get(key) ?? [];
+    arr.push(m);
+    byFamily.set(key, arr);
+  }
+
+  const rankByModId = new Map<string, number>();
+  for (const list of byFamily.values()) {
+    list.sort((a, b) => b.lv - a.lv || b.id.localeCompare(a.id));
+    list.forEach((m, idx) => {
+      rankByModId.set(m.id, idx + 1);
+    });
+  }
+  return rankByModId;
+}
+
+export function resolveRecombBaseCategory(
+  state: CraftingItemState,
+  ctx: CraftDataContext,
+): string | null {
+  const baseEntry = ctx.bases[state.baseName];
+  const c = state.itemClass;
+  const st = state.subType ?? baseEntry?.subType ?? '';
+  const tg = new Set<string>(baseEntry?.tags ?? baseEntry?.craftTags ?? []);
+  const attrMap: Record<string, string> = {
+    Armour: 'STR',
+    Evasion: 'DEX',
+    'Energy Shield': 'INT',
+    'Armour/Evasion': 'STR/DEX',
+    'Armour/Energy Shield': 'STR/INT',
+    'Evasion/Energy Shield': 'DEX/INT',
+  };
+  const tagAttr = tg.has('str_int_shield') ? 'STR/INT' : tg.has('str_dex_shield') ? 'STR/DEX' : tg.has('str_shield') ? 'STR' : '';
+  const attr = attrMap[st] ?? tagAttr;
+  if (c === 'Boots' && attr) return `BOOTS (${attr})`;
+  if (c === 'Helmet' && attr) return `HELMET (${attr})`;
+  if (c === 'Body Armour' && attr) return `BODY ARMOUR (${attr})`;
+  if (c === 'Gloves' && attr) return `GLOVES (${attr})`;
+  if (c === 'Quarterstaff') return 'WARSTAFF';
+  if (c === 'Buckler' || (c === 'Shield' && (st === 'Evasion' || tg.has('buckler') || tg.has('dex_shield')))) {
+    return 'BUCKLER';
+  }
+  if (c === 'Shield' && (attr === 'STR' || attr === 'STR/INT' || attr === 'STR/DEX')) {
+    return `SHIELD (${attr})`;
+  }
+  if (
+    [
+      'Belt',
+      'Ring',
+      'Amulet',
+      'Spear',
+      'Crossbow',
+      'Bow',
+      'Warstaff',
+      'Two Hand Mace',
+      'One Hand Mace',
+      'One Hand Sword',
+      'Two Hand Sword',
+      'One Hand Axe',
+      'Two Hand Axe',
+      'Dagger',
+      'Claw',
+      'Flail',
+      'Trap',
+      'Focus',
+      'Sceptre',
+      'Quiver',
+      'Talisman',
+    ].includes(c)
+  ) {
+    return c.toUpperCase();
+  }
+  if (c === 'Wand') {
+    if (tg.has('fire_implicit_skill')) return 'FIRE WAND';
+    if (tg.has('cold_implicit_skill')) return 'ICE WAND';
+    if (tg.has('lightning_implicit_skill')) return 'LIGHTNING WAND';
+    if (tg.has('physical_implicit_skill')) return 'PHYSICAL WAND';
+    if (tg.has('chaos_implicit_skill')) return 'CHAOS WAND';
+    return 'WAND';
+  }
+  if (c === 'Staff') {
+    if (tg.has('fire_implicit_skill')) return 'FIRE STAFF';
+    if (tg.has('cold_implicit_skill')) return 'ICE STAFF';
+    if (tg.has('lightning_implicit_skill')) return 'LIGHTNING STAFF';
+    if (tg.has('physical_implicit_skill')) return 'PHYSICAL STAFF';
+    if (tg.has('chaos_implicit_skill')) return 'CHAOS STAFF';
+    return 'STAFF';
+  }
+  return null;
+}
+
+export function resolveCalibratedWeight(
+  mod: CompactItemModEntry,
+  tierRank: number,
+  ctx: CraftDataContext,
+  recombBaseCategory?: string | null,
+): { weight: number; confidence: ModWeightConfidence } {
+  if (mod.p === 'desecrated') {
+    return { weight: 1000, confidence: 'desecrated_uniform' };
+  }
+  if (mod.p === 'bloodforged') {
+    return { weight: 1000, confidence: 'bloodforged_uniform' };
+  }
+  if (mod.p === 'corrupted') {
+    return { weight: 1000, confidence: 'corrupted_uniform' };
+  }
+  const exactEntry = ctx.meta.modWeights?.[mod.id];
+  if (typeof exactEntry === 'number') {
+    return { weight: exactEntry, confidence: 'recomb_verified' };
+  }
+  if (exactEntry && typeof exactEntry === 'object') {
+    const slotOverride = recombBaseCategory ? exactEntry[recombBaseCategory] : undefined;
+    const resolved = slotOverride ?? exactEntry['*'] ?? ctx.meta.defaultNormalWeight;
+    return { weight: resolved, confidence: 'recomb_verified' };
+  }
+  const rule = ctx.meta.familyWeights[mod.g];
+  if (rule && rule.w.length > 0) {
+    const idx = Math.min(Math.max(0, tierRank - 1), rule.w.length - 1);
+    return { weight: rule.w[idx] ?? ctx.meta.defaultNormalWeight, confidence: rule.c };
+  }
+  if (mod.p === 'jewel' || mod.p === 'flask' || mod.p === 'charm') {
+    return { weight: ctx.meta.defaultNormalWeight, confidence: 'trade_estimated' };
+  }
+  if (VERIFIED_BASELINE_1000_GROUPS.has(mod.g)) {
+    return { weight: ctx.meta.defaultNormalWeight, confidence: 'recomb_verified' };
+  }
+  return { weight: ctx.meta.defaultNormalWeight, confidence: 'unverified_1_0' };
+}
+
+/**
+ * Evaluates the exact eligible modifier pool, calibrated weights, mother-group probabilities,
+ * and per-tier conditional probabilities for a `CraftingItemState`.
+ */
+export function computePoolProbabilities(
+  state: CraftingItemState,
+  ctx: CraftDataContext,
+  opts: PoolQueryOptions = {},
+): PoolProbabilityReport {
+  const baseEntry = ctx.bases[state.baseName];
+  const baseTagList = baseEntry?.tags ?? baseEntry?.craftTags ?? [];
+  const pool = opts.pool ?? resolvePrimaryModPool(state.itemClass, baseTagList);
+  const minLv = opts.minLevel ?? 0;
+  const maxLv = Math.min(opts.maxLevel ?? state.itemLevel, state.itemLevel);
+  const capacities = getAffixCapacities(state);
+
+  const curPrefixes = state.prefixes.filter((p) => p.uid !== opts.excludeUid).length;
+  const curSuffixes = state.suffixes.filter((s) => s.uid !== opts.excludeUid).length;
+  const pending = [state.pendingDesecration, ...(state.pendingDesecrations ?? [])];
+  const pendingP = pending.filter((p) => p?.side === 'P').length;
+  const pendingS = pending.filter((p) => p?.side === 'S').length;
+
+  const canAddPrefix = opts.ignoreSlotCapacity ? true : curPrefixes + pendingP < capacities.maxPrefixes;
+  const canAddSuffix = opts.ignoreSlotCapacity ? true : curSuffixes + pendingS < capacities.maxSuffixes;
+
+  const allowedSides = new Set<'P' | 'S'>(opts.allowedSides ?? ['P', 'S']);
+  if (!canAddPrefix) allowedSides.delete('P');
+  if (!canAddSuffix) allowedSides.delete('S');
+
+  const activeTags = getActiveItemTags(state, ctx, opts.excludeUid);
+  // For desecrated boss mods (amanamu_mod / ulaman_mod / kurgal_mod), allow boss tag on weapon/accessory
+  if (pool === 'desecrated') {
+    const desGroup = resolveDesecrationTargetGroup(state.itemClass);
+    if (desGroup === 'weapon' || desGroup === 'accessory') {
+      if (opts.requiredDesecrationTag) {
+        activeTags.add(opts.requiredDesecrationTag);
+      } else {
+        activeTags.add('amanamu_mod');
+        activeTags.add('ulaman_mod');
+        activeTags.add('kurgal_mod');
+      }
+    }
+    if (state.itemClass === 'Jewel') {
+      activeTags.add('int_radius_jewel');
+      activeTags.add('str_radius_jewel');
+      activeTags.add('dex_radius_jewel');
+    }
+  }
+
+  if (pool === 'bloodforged' && opts.bloodforgedFaction) {
+    activeTags.add(opts.bloodforgedFaction);
+    activeTags.add(`${opts.bloodforgedFaction}_mod`);
+    activeTags.add(`${opts.bloodforgedFaction}_bloodforged`);
+    activeTags.add(`bloodforged_${opts.bloodforgedFaction}`);
+  }
+
+  const baseOnlyTags = new Set<string>(baseTagList);
+  baseOnlyTags.add('default');
+  if (pool === 'desecrated' || pool === 'bloodforged') {
+    for (const t of activeTags) baseOnlyTags.add(t);
+  }
+  const tierRankMap = buildBaseTierRankMap(pool, baseOnlyTags, ctx);
+  const recombBaseCategory = pool === 'item' ? resolveRecombBaseCategory(state, ctx) : null;
+  const existingGroups = opts.ignoreSlotCapacity
+    ? new Set<string>()
+    : getExistingModGroups(state, opts.excludeUid);
+
+  const catTags = opts.catalystMatchTags && opts.catalystMatchTags.length > 0 ? new Set(opts.catalystMatchTags) : null;
+  const catMult = opts.catalystMultiplier && opts.catalystMultiplier > 1 ? opts.catalystMultiplier : 1;
+
+  interface RawCandidate {
+    mod: CompactItemModEntry;
+    side: 'P' | 'S';
+    tierRank: number;
+    baseWeight: number;
+    effectiveWeight: number;
+    confidence: ModWeightConfidence;
+  }
+
+  const candidates: RawCandidate[] = [];
+
+  // BetterCurrencyMinimumLevel keeps the best eligible tier of families that
+  // would otherwise disappear entirely. Establish eligibility before applying it.
+  const factions = ['karui', 'ezomyte', 'maraketh', 'vampire'];
+  const eligible = ctx.mods.filter((mod) => {
+    if (!modBelongsToPool(mod, pool) || (mod.t !== 'P' && mod.t !== 'S') || mod.lv > maxLv
+      || !evaluateModSpawnTag(mod, activeTags).canSpawn) return false;
+    if (pool === 'bloodforged' && opts.bloodforgedFaction) {
+      const factionTags = [...(mod.tags ?? []), ...Object.keys(mod.w), ...(mod.wk ?? []).map(([tag]) => tag)];
+      const declared = factions.filter((f) => factionTags.some((t) => t.split('_').includes(f)));
+      if (declared.length && !declared.includes(opts.bloodforgedFaction)) return false;
+    }
+    if (opts.requiredDesecrationTag && !(mod.tags?.includes(opts.requiredDesecrationTag)
+      || mod.wk?.some(([k, v]) => k === opts.requiredDesecrationTag && v > 0))) return false;
+    if (opts.homogenisingTags && !(mod.tags ?? []).some((t) => opts.homogenisingTags!.has(t))) return false;
+    return true;
+  });
+  const highestByFamily = new Map<string, number>();
+  for (const mod of eligible) highestByFamily.set(mod.g, Math.max(highestByFamily.get(mod.g) ?? -Infinity, mod.lv));
+  for (const mod of eligible) {
+    if (mod.t !== 'P' && mod.t !== 'S') continue;
+    if (!allowedSides.has(mod.t)) continue;
+    if (state.itemLevel < minLv) continue;
+    if (minLv > 0 && mod.lv < minLv && mod.lv !== highestByFamily.get(mod.g)) continue;
+    if (mod.g && existingGroups.has(mod.g)) continue;
+
+    const tierRank = tierRankMap.get(mod.id) ?? 1;
+    const { weight: baseWeight, confidence } = pool === 'bloodforged'
+      ? { weight: 1000, confidence: 'bloodforged_uniform' as const }
+      : resolveCalibratedWeight(mod, tierRank, ctx, recombBaseCategory);
+    let effectiveWeight = baseWeight;
+    if (catTags && catMult > 1 && (mod.tags ?? []).some((t) => catTags.has(t))) {
+      effectiveWeight = Math.round(baseWeight * catMult);
+    }
+    if (effectiveWeight <= 0) continue;
+
+    candidates.push({
+      mod,
+      side: mod.t,
+      tierRank,
+      baseWeight,
+      effectiveWeight,
+      confidence,
+    });
+  }
+
+  const totalWeight = candidates.reduce((acc, c) => acc + c.effectiveWeight, 0);
+  const prefixWeight = candidates.filter((c) => c.side === 'P').reduce((acc, c) => acc + c.effectiveWeight, 0);
+  const suffixWeight = candidates.filter((c) => c.side === 'S').reduce((acc, c) => acc + c.effectiveWeight, 0);
+
+  const buildSideGroups = (side: 'P' | 'S'): MotherAffixGroup[] => {
+    const byGroup = new Map<string, RawCandidate[]>();
+    for (const c of candidates) {
+      if (c.side !== side) continue;
+      const list = byGroup.get(c.mod.g) ?? [];
+      list.push(c);
+      byGroup.set(c.mod.g, list);
+    }
+
+    const groups: MotherAffixGroup[] = [];
+    for (const [groupName, list] of byGroup.entries()) {
+      list.sort((a, b) => a.tierRank - b.tierRank || b.mod.lv - a.mod.lv);
+      const famWeight = list.reduce((acc, c) => acc + c.effectiveWeight, 0);
+      const famProb = totalWeight > 0 ? famWeight / totalWeight : 0;
+      const tiers: CandidateTierProbability[] = list.map((c) => ({
+        mod: c.mod,
+        side,
+        tierRank: c.tierRank,
+        baseWeight: c.baseWeight,
+        effectiveWeight: c.effectiveWeight,
+        probability: totalWeight > 0 ? c.effectiveWeight / totalWeight : 0,
+        subProbability: famWeight > 0 ? c.effectiveWeight / famWeight : 0,
+        confidence: c.confidence,
+      }));
+      groups.push({
+        group: groupName,
+        side,
+        totalWeight: famWeight,
+        motherProbability: famProb,
+        confidence: list[0]?.confidence ?? 'unverified_1_0',
+        tiers,
+      });
+    }
+    groups.sort((a, b) => b.totalWeight - a.totalWeight || a.group.localeCompare(b.group));
+    return groups;
+  };
+
+  return {
+    pool,
+    totalWeight,
+    prefixWeight,
+    suffixWeight,
+    prefixProbability: totalWeight > 0 ? prefixWeight / totalWeight : 0,
+    suffixProbability: totalWeight > 0 ? suffixWeight / totalWeight : 0,
+    prefixGroups: buildSideGroups('P'),
+    suffixGroups: buildSideGroups('S'),
+  };
+}
+
+/** Picks a single weighted candidate tier from a `PoolProbabilityReport`. */
+export function sampleFromPoolReport(
+  report: PoolProbabilityReport,
+  rng: CraftRng,
+): CandidateTierProbability | null {
+  if (report.totalWeight <= 0) return null;
+  const allTiers: CandidateTierProbability[] = [];
+  for (const g of report.prefixGroups) allTiers.push(...g.tiers);
+  for (const g of report.suffixGroups) allTiers.push(...g.tiers);
+  if (allTiers.length === 0) return null;
+
+  let target = rng() * report.totalWeight;
+  for (const cand of allTiers) {
+    target -= cand.effectiveWeight;
+    if (target <= 0) return cand;
+  }
+  return allTiers[allTiers.length - 1] ?? null;
+}
+
+/**
+ * Samples up to `count` (default 3) distinct-family options without family replacement
+ * for Well of Souls Abyssal Desecration Reveal.
+ */
+export function sampleDistinctRevealChoices(
+  report: PoolProbabilityReport,
+  rng: CraftRng,
+  count = 3,
+): CandidateTierProbability[] {
+  const poolTiers: CandidateTierProbability[] = [];
+  for (const g of report.prefixGroups) poolTiers.push(...g.tiers);
+  for (const g of report.suffixGroups) poolTiers.push(...g.tiers);
+
+  const chosen: CandidateTierProbability[] = [];
+  const usedGroups = new Set<string>();
+
+  for (let i = 0; i < count; i += 1) {
+    const remaining = poolTiers.filter((t) => !usedGroups.has(t.mod.g));
+    const remWeight = remaining.reduce((acc, t) => acc + t.effectiveWeight, 0);
+    if (remWeight <= 0 || remaining.length === 0) break;
+
+    let r = rng() * remWeight;
+    let picked = remaining[remaining.length - 1]!;
+    for (const t of remaining) {
+      r -= t.effectiveWeight;
+      if (r <= 0) {
+        picked = t;
+        break;
+      }
+    }
+    chosen.push(picked);
+    usedGroups.add(picked.mod.g);
+  }
+  return chosen;
+}

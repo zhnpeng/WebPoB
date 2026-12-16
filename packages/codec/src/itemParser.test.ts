@@ -1,10 +1,56 @@
 import { describe, expect, it } from 'vitest';
 import type { Item } from '@webpob/core';
-import { getCleanItemModLines, getDisplayItemModEntries, stripItemModTags } from '@webpob/core';
+import { getCleanItemModLines, getDisplayItemModEntries, stripItemModTags, isDesecratedModLine } from '@webpob/core';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toTraditionalZh } from '@webpob/i18n';
 import { formatItemToPobText, parseCatalystQualityProperty, parseItemText } from './itemParser.js';
 import { decodePobCodeToXml, encodeBuildToPobCode, importBuildFromCode } from './pobCode.js';
 import { getSampleBuild } from '@webpob/data';
+
+describe('crafting item metadata', () => {
+  it.each(['Item Level', 'ItemLevel', '物品等级', '物品等級'])('parses %s independently of the level requirement', (header) => {
+    for (const game of ['poe1', 'poe2'] as const) {
+      const item = parseItemText(`Rarity: Rare\nSynthetic Ring\nGold Ring\n${header}: 82\nLevelReq: 60\nImplicits: 0\n+30 to maximum Life`, 'craft', game)!;
+      expect(item.itemLevel).toBe(82);
+      expect(item.levelReq).toBe(60);
+      expect(item.explicits).toEqual(['+30 to maximum Life']);
+      expect(parseItemText(formatItemToPobText(item, game), 'roundtrip', game)?.itemLevel).toBe(82);
+    }
+  });
+
+  it.each(['Item Level: 0', 'ItemLevel: invalid'])('ignores invalid item levels: %s', header => {
+    expect(parseItemText(`Rarity: Rare\nSynthetic Ring\nGold Ring\n${header}\nImplicits: 0\n+30 to maximum Life`, 'craft', 'poe2')?.itemLevel).toBeUndefined();
+  });
+
+  it.each([
+    ['{fractured}', '{crafted}', '{desecrated}'],
+    [' (fractured)', ' (crafted)', ' (desecrated)'],
+    ['（分裂）', '（工艺）', '（亵渎）'],
+    ['（已锁定）', '（工艺）', '（深渊）'],
+    ['（已鎖定）', '（工藝）', '（褻瀆）'],
+    ['（鎖定）', '（工藝）', '（深淵）'],
+    ['(分裂)', '(工艺)', '(亵渎)'],
+  ])('preserves all craft statuses: %s %s %s', (fractured, crafted, desecrated) => {
+    const source = `Rarity: Rare\nSynthetic Ring\nGold Ring\nImplicits: 0\n+30 to maximum Life${fractured}\n+20 to maximum Mana${crafted}\n+10 to Strength${desecrated}`;
+    const item = parseItemText(source, 'craft', 'poe2', { preserveCraftTags: true })!;
+    expect(item.explicits).toEqual(['{fractured}+30 to maximum Life', '{crafted}+20 to maximum Mana', '{desecrated}+10 to Strength']);
+    expect(getDisplayItemModEntries(item.explicits)).toEqual([
+      { text: '+30 to maximum Life', isFractured: true, isCrafted: false },
+      { text: '+20 to maximum Mana', isFractured: false, isCrafted: true },
+      { text: '+10 to Strength', isFractured: false, isCrafted: false, isDesecrated: true },
+    ]);
+    expect(isDesecratedModLine(item.explicits[2]!)).toBe(true);
+    expect(isDesecratedModLine(item.explicits[0]!)).toBe(false);
+    expect(parseItemText(source, 'default', 'poe2')?.explicits).toEqual(parseItemText(source, 'false', 'poe2', { preserveCraftTags: false })?.explicits);
+    expect(parseItemText(source, 'default', 'poe2')?.explicits.join('\n')).not.toMatch(/\{(?:crafted|fractured|desecrated)\}/);
+  });
+
+  it('preserves craft tags through range interpolation, variant filtering, and export', () => {
+    const source = 'Rarity: Rare\nSynthetic Ring\nGold Ring\nSelected Variant: 1\nImplicits: 0\n{variant:1}{range:0}{fractured}+(20-30) to maximum Life\n{variant:2}{crafted}+50 to maximum Mana\n{tags:attribute}{desecrated}+10 to Strength';
+    const item = parseItemText(source, 'craft', 'poe2', { preserveCraftTags: true })!;
+    expect(item.explicits).toEqual(['{fractured}+20 to maximum Life', '{desecrated}+10 to Strength']);
+    expect(parseItemText(formatItemToPobText(item, 'poe2'), 'roundtrip', 'poe2', { preserveCraftTags: true })?.explicits).toEqual(item.explicits);
+  });
+});
 
 describe('PoE 1 Wickerman Viscera clipboard', () => {
   const locales = [
@@ -341,5 +387,19 @@ describe('PoE 2 exact Traditional base clipboard imports', () => {
       expect(item.baseName).toBe(expected);
       expect(item.explicits).toContain('+10 to maximum Life');
     }
+  });
+
+  it('recognizes official Tencent CN fractured (破溃) and desecrated (渎灵) clipboard markers', () => {
+    const text = [
+      'Rarity: Rare',
+      'Test Ring',
+      'Ruby Ring',
+      'Implicits: 0',
+      '+30 to maximum Life（破溃）',
+      '+20 to Strength（渎灵）',
+    ].join('\n');
+    const parsed = parseItemText(text, 'cn-markers', 'poe2', { preserveCraftTags: true })!;
+    expect(parsed.explicits).toContain('{fractured}+30 to maximum Life');
+    expect(parsed.explicits).toContain('{desecrated}+20 to Strength');
   });
 });

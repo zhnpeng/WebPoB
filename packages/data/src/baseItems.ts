@@ -12,6 +12,11 @@ export interface BaseItemStatsEntry {
   itemType?: string;
   /** Official upstream crafting weight tags (e.g. ["boots", "armour", "str_armour"]). */
   craftTags?: readonly string[];
+  itemClass?: string;
+  subType?: string;
+  tags?: readonly string[];
+  req?: { level?: number; str?: number; dex?: number; int?: number };
+  socketLimit?: number;
   /** Optional base level and attribute requirements ([level, str, dex, int]). */
   requirements?: {
     level?: number;
@@ -39,6 +44,11 @@ export interface CompactBaseItemsPayload {
       t?: string;
       /** Official upstream crafting weight tags */
       g?: string[];
+      c?: string;
+      st?: string;
+      tg?: string[];
+      rq?: [number, number, number, number];
+      sk?: number;
       /** Optional base requirements: [level, str, dex, int] */
       r?: [number, number, number, number];
       /** Optional localized base names supplied by enriched data contracts. */
@@ -1350,11 +1360,15 @@ export function registerBaseItems(payload: CompactBaseItemsPayload): number {
     if (compact.i) {
       entry.implicit = compact.i;
     }
-    if (compact.t) {
-      entry.itemType = compact.t;
-    }
-    if (Array.isArray(compact.g) && compact.g.length > 0) {
-      entry.craftTags = compact.g;
+    entry.itemType = compact.t ?? compact.c;
+    entry.craftTags = compact.g ?? compact.tg;
+    entry.itemClass = compact.c ?? compact.t;
+    entry.tags = compact.tg ?? compact.g;
+    entry.subType = compact.st;
+    entry.socketLimit = compact.sk;
+    if (compact.rq) {
+      const [level, str, dex, int] = compact.rq;
+      entry.req = { level, str, dex, int };
     }
     if (Array.isArray(compact.r)) {
       const [level = 0, str = 0, dex = 0, int = 0] = compact.r;
@@ -1462,6 +1476,11 @@ export function getBaseItemStats(
     implicit: entry.implicit,
     ...(entry.itemType ? { itemType: entry.itemType } : {}),
     ...(entry.craftTags ? { craftTags: entry.craftTags } : {}),
+    ...(entry.itemClass ? { itemClass: entry.itemClass } : {}),
+    ...(entry.tags ? { tags: entry.tags } : {}),
+    ...(entry.subType ? { subType: entry.subType } : {}),
+    ...(entry.req ? { req: entry.req } : {}),
+    ...(entry.socketLimit !== undefined ? { socketLimit: entry.socketLimit } : {}),
     ...(entry.requirements ? { requirements: entry.requirements } : {}),
   };
 }
@@ -1502,7 +1521,7 @@ export function baseMatchesEquipmentSlot(
     if (type) return /^(?:Wand|Sceptre|Dagger|Rune Dagger|Claw|Flail|Spear|One Hand(?:ed)? (?:Mace|Axe|Sword)|Thrusting One Hand(?:ed)? Sword)$/.test(type);
     return weapon && (entry.weapon ? !entry.weapon.twoHanded : tags.includes('one_hand_weapon') || tags.includes('wand') || tags.includes('sceptre'));
   }
-  if (slot.startsWith('Flask ')) return type === 'Flask' || (game === 'poe1' && type === 'Tincture');
+  if (slot.startsWith('Flask ')) return ['Flask', 'Life Flask', 'Mana Flask'].includes(type ?? '') || (game === 'poe1' && type === 'Tincture');
   if (slot.startsWith('Graft ')) return type === 'Graft';
   if (slot.startsWith('Charm ')) return type === 'Charm';
   const slotType = slot.startsWith('Ring ') ? 'Ring' : slot;

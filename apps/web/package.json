@@ -13,6 +13,7 @@
     "@webpob/calc": "workspace:*",
     "@webpob/codec": "workspace:*",
     "@webpob/core": "workspace:*",
+    "@webpob/craft": "workspace:*",
     "@webpob/data": "workspace:*",
     "@webpob/i18n": "workspace:*",
     "lucide-react": "^0.475.0",

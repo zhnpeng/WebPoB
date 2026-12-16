@@ -1,0 +1,1166 @@
+import fs from 'node:fs';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { parseItemText } from '@webpob/codec';
+import {
+  registerBaseItems,
+  registerCraftMeta,
+  registerItemMods,
+  type CompactBaseItemsPayload,
+  type CompactEssenceEntry,
+  type CompactItemModsPayload,
+  type CraftMetaPayload,
+} from '@webpob/data';
+import {
+  applyCraftAction,
+  buildCraftDataContext,
+  computePoolProbabilities,
+  createBlankCraftingItem,
+  createSeededRng,
+  exportCraftingItemToCore,
+  getAffixCapacities,
+  importCoreItemToCrafting,
+  inferSlotTypeFromItemClass,
+  instantiateRolledMod,
+  resolveDesecrationTargetGroup,
+  resolveEssenceModIdForItem,
+  resolvePrimaryModPool,
+  resolveRecombBaseCategory,
+  toggleActiveOmen,
+  validateCraftAction,
+  type CraftDataContext,
+} from './index.js';
+
+let ctx: CraftDataContext;
+
+beforeAll(() => {
+  const dataDir = new URL('../../../apps/web/public/data/', import.meta.url);
+  const bases = JSON.parse(
+    fs.readFileSync(new URL('poe2-bases.json', dataDir), 'utf8'),
+  ) as CompactBaseItemsPayload;
+  const itemMods = JSON.parse(
+    fs.readFileSync(new URL('poe2-item-mods.json', dataDir), 'utf8'),
+  ) as CompactItemModsPayload;
+  const craftMeta = JSON.parse(
+    fs.readFileSync(new URL('poe2-craft-meta.json', dataDir), 'utf8'),
+  ) as CraftMetaPayload;
+
+  registerBaseItems(bases);
+  registerItemMods(itemMods);
+  registerCraftMeta(craftMeta);
+
+  const built = buildCraftDataContext();
+  if (!built) throw new Error('Failed to build CraftDataContext');
+  ctx = built;
+});
+
+describe('@webpob/craft — PoE 2 1.0 Crafting Engine & Official Data Contract', () => {
+  it('enforces first-match-wins 0-weight exclusions so pure STR armour never rolls Energy Shield %', () => {
+    const strBody = createBlankCraftingItem('Rusted Cuirass', ctx, {
+      itemLevel: 82,
+      rarity: 'RARE',
+    });
+    const report = computePoolProbabilities(strBody, ctx);
+    const prefixFamilies = new Set(report.prefixGroups.map((g) => g.group));
+    expect(prefixFamilies.has('LocalPhysicalDamageReductionRatingPercent')).toBe(true);
+    expect(prefixFamilies.has('LocalIncreasedEnergyShieldPercent')).toBe(false);
+    expect(prefixFamilies.has('LocalIncreasedEvasionRatingPercent')).toBe(false);
+  });
+
+  it('dynamically applies addsTags when rolling elemental spell gem prefixes on a PoE 2 1.0 Wand, blocking other elements', () => {
+    const wand = createBlankCraftingItem('Attuned Wand', ctx, {
+      itemLevel: 82,
+      rarity: 'RARE',
+    });
+    const beforeReport = computePoolProbabilities(wand, ctx);
+    expect(
+      beforeReport.prefixGroups.some(
+        (g) => g.group === 'GlobalIncreaseColdSpellSkillGemLevelWeapon',
+      ),
+    ).toBe(true);
+    expect(
+      beforeReport.prefixGroups.some(
+        (g) => g.group === 'GlobalIncreaseLightningSpellSkillGemLevelWeapon',
+      ),
+    ).toBe(true);
+
+    const fireSpellMod = ctx.modById.get('GlobalFireSpellGemsLevelWeaponPrefix1')!;
+    expect(fireSpellMod).toBeDefined();
+    expect(fireSpellMod.at).toContain('no_cold_spell_mods');
+    expect(fireSpellMod.at).toContain('no_lightning_spell_mods');
+
+    const rng = createSeededRng(42);
+    wand.prefixes.push(instantiateRolledMod(fireSpellMod, 'P', rng, { tierRank: 4 }));
+
+    const afterReport = computePoolProbabilities(wand, ctx);
+    expect(
+      afterReport.prefixGroups.some(
+        (g) => g.group === 'GlobalIncreaseColdSpellSkillGemLevelWeapon',
+      ),
+    ).toBe(false);
+    expect(
+      afterReport.prefixGroups.some(
+        (g) => g.group === 'GlobalIncreaseLightningSpellSkillGemLevelWeapon',
+      ),
+    ).toBe(false);
+  });
+
+  it('applies calibrated Prohibited Library / PoE2DB weights and confidence badges', () => {
+    const amulet = createBlankCraftingItem('Crimson Amulet', ctx, {
+      itemLevel: 82,
+      rarity: 'RARE',
+    });
+    const report = computePoolProbabilities(amulet, ctx);
+    const strGroup = report.suffixGroups.find((g) => g.group === 'Strength');
+    const chaosResGroup = report.suffixGroups.find((g) => g.group === 'ChaosResistance');
+    const spellLvlGroup = report.suffixGroups.find((g) => g.group === 'GlobalIncreaseSpellSkillGemLevel');
+
+    expect(strGroup).toBeDefined();
+    expect(strGroup!.tiers[0]!.effectiveWeight).toBe(1000);
+    expect(strGroup!.confidence).toBe('recomb_verified');
+
+    expect(chaosResGroup).toBeDefined();
+    expect(chaosResGroup!.tiers[0]!.effectiveWeight).toBe(250);
+    expect(chaosResGroup!.confidence).toBe('recomb_verified');
+
+    if (spellLvlGroup) {
+      expect(spellLvlGroup.tiers[0]!.effectiveWeight).toBeLessThanOrEqual(250);
+      expect(spellLvlGroup.confidence).toBe('recomb_verified');
+    }
+
+    // Verify per-slot overrides from Prohibited Library Krakenbul W+I sheet:
+    // 1. Talisman has 600 Strength weight and 400 Intelligence weight (vs 1000 on Amulet/Armour)
+    const talismanBase = Object.entries(ctx.bases).find(([, b]) => b.itemClass === 'Talisman')?.[0];
+    if (talismanBase) {
+      const talisman = createBlankCraftingItem(talismanBase, ctx, { itemLevel: 82, rarity: 'RARE' });
+      const talReport = computePoolProbabilities(talisman, ctx);
+      const talStr = talReport.suffixGroups.find((g) => g.group === 'Strength');
+      const talInt = talReport.suffixGroups.find((g) => g.group === 'Intelligence');
+      expect(talStr?.tiers[0]?.effectiveWeight).toBe(600);
+      expect(talInt?.tiers[0]?.effectiveWeight).toBe(400);
+    }
+
+    // 2. PoE 2 1.0 Wand +Lightning Spell Skill Level T1 is 50 weight & Spell Crit Chance T1 is 125 weight
+    const wand = createBlankCraftingItem('Attuned Wand', ctx, { itemLevel: 82, rarity: 'RARE' });
+    const wandReport = computePoolProbabilities(wand, ctx);
+    const wandLightningGem = wandReport.prefixGroups.find(
+      (g) => g.group === 'GlobalIncreaseLightningSpellSkillGemLevelWeapon',
+    );
+    expect(wandLightningGem?.tiers[0]?.effectiveWeight).toBe(50);
+    expect(wandLightningGem?.confidence).toBe('recomb_verified');
+
+    const wandSpellCrit = wandReport.suffixGroups.find(
+      (g) => g.group === 'SpellCriticalStrikeChance',
+    );
+    expect(wandSpellCrit?.tiers[0]?.effectiveWeight).toBe(125);
+    expect(wandSpellCrit?.confidence).toBe('recomb_verified');
+  });
+
+  it('enforces Minimum Modifier Level cutoffs on Greater (44/35) and Perfect (70/50) currencies', () => {
+    const rng = createSeededRng(1001);
+    const normalRing = createBlankCraftingItem('Ruby Ring', ctx, { itemLevel: 82 });
+
+    const resPerfectTrans = applyCraftAction(
+      normalRing,
+      { kind: 'currency', id: 'PerfectOrbofTransmutation' },
+      [],
+      ctx,
+      rng,
+    );
+    expect(resPerfectTrans.ok).toBe(true);
+    expect(resPerfectTrans.nextState.rarity).toBe('MAGIC');
+    expect(resPerfectTrans.addedAffixes).toHaveLength(1);
+    expect(resPerfectTrans.addedAffixes[0]!.level).toBeGreaterThanOrEqual(70);
+
+    const resGreaterAug = applyCraftAction(
+      resPerfectTrans.nextState,
+      { kind: 'currency', id: 'GreaterOrbofAugmentation' },
+      [],
+      ctx,
+      rng,
+    );
+    expect(resGreaterAug.ok).toBe(true);
+    expect(resGreaterAug.addedAffixes[0]!.level).toBeGreaterThanOrEqual(44);
+
+    const resPerfectRegal = applyCraftAction(
+      resGreaterAug.nextState,
+      { kind: 'currency', id: 'PerfectRegalOrb' },
+      [],
+      ctx,
+      rng,
+    );
+    expect(resPerfectRegal.ok).toBe(true);
+    expect(resPerfectRegal.nextState.rarity).toBe('RARE');
+    expect(resPerfectRegal.addedAffixes[0]!.level).toBeGreaterThanOrEqual(50);
+  });
+
+  it('supports orthogonal Omen stacking (Sinistral + Greater + Catalysing Exaltation) and Catalyst consumption', () => {
+    const rng = createSeededRng(2026);
+    let activeOmens: string[] = [];
+    activeOmens = toggleActiveOmen(activeOmens, 'OmenofSinistralExaltation', ctx);
+    activeOmens = toggleActiveOmen(activeOmens, 'OmenofGreaterExaltation', ctx);
+    activeOmens = toggleActiveOmen(activeOmens, 'OmenofCatalysingExaltation', ctx);
+    expect(activeOmens).toHaveLength(3);
+
+    // Toggling Dextral replaces Sinistral in `exalt-side` while preserving Greater & Catalysing
+    const swapped = toggleActiveOmen(activeOmens, 'OmenofDextralExaltation', ctx);
+    expect(swapped).toContain('OmenofDextralExaltation');
+    expect(swapped).not.toContain('OmenofSinistralExaltation');
+    expect(swapped).toHaveLength(3);
+
+    let ring = createBlankCraftingItem('Ruby Ring', ctx, { itemLevel: 82, rarity: 'RARE' });
+    const catRes = applyCraftAction(ring, { kind: 'catalyst', id: 'FleshCatalyst', amount: 20 }, [], ctx, rng);
+    expect(catRes.ok).toBe(true);
+    ring = catRes.nextState;
+    expect(ring.catalystQuality).toBe(20);
+
+    // Verify 20% Flesh Catalyst boosts `life` mod weights by 3.0x (1 + 20 * 0.1)
+    const boostedPool = computePoolProbabilities(ring, ctx, {
+      allowedSides: ['P'],
+      catalystMatchTags: ['life'],
+      catalystMultiplier: 3,
+    });
+    const lifeGroup = boostedPool.prefixGroups.find((g) => g.group === 'IncreasedLife')!;
+    expect(lifeGroup.tiers[0]!.effectiveWeight).toBe(3000);
+
+    // Execute triple-omen Exalted Orb -> adds 2 Prefixes & consumes Catalyst quality + all 3 Omens
+    const exaltRes = applyCraftAction(
+      ring,
+      { kind: 'currency', id: 'ExaltedOrb' },
+      activeOmens,
+      ctx,
+      rng,
+    );
+    expect(exaltRes.ok).toBe(true);
+    expect(exaltRes.addedAffixes).toHaveLength(2);
+    expect(exaltRes.nextState.prefixes).toHaveLength(2);
+    expect(exaltRes.nextState.suffixes).toHaveLength(0);
+    expect(exaltRes.nextState.catalystQuality).toBe(0);
+    expect(exaltRes.remainingOmenIds).toHaveLength(0);
+  });
+
+  it('executes Omen of Whittling + Chaos Orb to surgically remove lowest-level non-fractured mod', () => {
+    const rng = createSeededRng(77);
+    const helm = createBlankCraftingItem('IronGreathelm' in ctx.bases ? 'IronGreathelm' : 'Rusted Greathelm', ctx, {
+      itemLevel: 82,
+      rarity: 'RARE',
+    });
+    const highLife = instantiateRolledMod(ctx.modById.get('IncreasedLife9')!, 'P', rng, { tierRank: 2 });
+    const lowFrac = instantiateRolledMod(ctx.modById.get('Strength1')!, 'S', rng, {
+      tierRank: 8,
+      isFractured: true,
+    });
+    const lowFireRes = instantiateRolledMod(ctx.modById.get('FireResist1') ?? ctx.mods.find((m) => m.g === 'FireResistance' && m.lv <= 15)!, 'S', rng, {
+      tierRank: 8,
+    });
+    helm.prefixes.push(highLife);
+    helm.suffixes.push(lowFrac, lowFireRes);
+
+    const res = applyCraftAction(
+      helm,
+      { kind: 'currency', id: 'PerfectChaosOrb' },
+      ['OmenofWhittling'],
+      ctx,
+      rng,
+    );
+    expect(res.ok).toBe(true);
+    // Fractured Lv.1 Strength1 MUST remain untouched; lowFireRes (lowest non-fractured) MUST be removed!
+    expect(res.removedAffixes[0]!.uid).toBe(lowFireRes.uid);
+    expect(res.nextState.suffixes.some((s) => s.uid === lowFrac.uid && s.isFractured)).toBe(true);
+    expect(res.addedAffixes[0]!.level).toBeGreaterThanOrEqual(50);
+  });
+
+  it('handles Greater & Perfect Essences, Abyssal Desecration 3-choice Reveal, and Void Flux tier retention', () => {
+    const rng = createSeededRng(999);
+    // 1. Magic -> Rare via Greater Essence of the Body
+    let belt = createBlankCraftingItem('Rawhide Belt', ctx, { itemLevel: 82, rarity: 'MAGIC' });
+    const essRes = applyCraftAction(
+      belt,
+      { kind: 'essence', id: 'CurrencyGreaterEssenceLife' },
+      [],
+      ctx,
+      rng,
+    );
+    expect(essRes.ok).toBe(true);
+    belt = essRes.nextState;
+    expect(belt.rarity).toBe('RARE');
+    expect(belt.prefixes[0]!.group).toBe('IncreasedLife');
+
+    // 2. Add T1 Fire Resistance and convert to T1 Chaos Resistance via Void Flux
+    const topFireMod = ctx.mods
+      .filter((m) => m.p === 'item' && m.g === 'FireResistance' && m.lv <= 82)
+      .sort((a, b) => b.lv - a.lv)[0]!;
+    belt.suffixes.push(instantiateRolledMod(topFireMod, 'S', rng, { tierRank: 1 }));
+    const fluxRes = applyCraftAction(belt, { kind: 'flux', id: 'VoidFlux' }, [], ctx, rng);
+    expect(fluxRes.ok).toBe(true);
+    belt = fluxRes.nextState;
+    expect(belt.suffixes[0]!.group).toBe('ChaosResistance');
+    expect(belt.suffixes[0]!.tierRank).toBe(1);
+
+    // 3. Desecrate Belt with Ancient Collarbone + Reveal 3 distinct options with Abyssal Echoes reroll
+    const boneRes = applyCraftAction(
+      belt,
+      { kind: 'bone', id: 'AncientCollarbone' },
+      ['OmenofDextralNecromancy'],
+      ctx,
+      rng,
+    );
+    expect(boneRes.ok).toBe(true);
+    belt = boneRes.nextState;
+    expect(belt.pendingDesecration?.side).toBe('S');
+
+    // Other currencies blocked while pending reveal
+    expect(validateCraftAction(belt, { kind: 'currency', id: 'ExaltedOrb' }, [], ctx).valid).toBe(false);
+
+    const revealRes = applyCraftAction(
+      belt,
+      { kind: 'reveal' },
+      ['OmenofAbyssalEchoes'],
+      ctx,
+      rng,
+    );
+    expect(revealRes.ok).toBe(true);
+    belt = revealRes.nextState;
+    const choices = belt.pendingDesecration!.revealedChoices!;
+    expect(choices.length).toBe(3);
+    expect(new Set(choices.map((c) => c.group)).size).toBe(3);
+    expect(belt.pendingDesecration!.rerollsRemaining).toBe(1);
+
+    const rerollRes = applyCraftAction(belt, { kind: 'reroll_reveal' }, [], ctx, rng);
+    expect(rerollRes.ok).toBe(true);
+    belt = rerollRes.nextState;
+    expect(belt.pendingDesecration!.rerollsRemaining).toBe(0);
+
+    const pickRes = applyCraftAction(belt, { kind: 'pick_reveal', choiceIndex: 0 }, [], ctx, rng);
+    expect(pickRes.ok).toBe(true);
+    belt = pickRes.nextState;
+    expect(belt.pendingDesecration).toBeUndefined();
+    expect(belt.suffixes.some((s) => s.isDesecrated)).toBe(true);
+
+    // Omen of Light removes ONLY the Desecrated modifier!
+    const lightAnnul = applyCraftAction(
+      belt,
+      { kind: 'currency', id: 'OrbofAnnulment' },
+      ['OmenofLight'],
+      ctx,
+      rng,
+    );
+    expect(lightAnnul.ok).toBe(true);
+    expect(lightAnnul.removedAffixes[0]!.isDesecrated).toBe(true);
+    expect(lightAnnul.nextState.suffixes.some((s) => s.isDesecrated)).toBe(false);
+  });
+
+  it('honors Dusk Ring implicit (-1 Prefix, +1 Suffix) and lossless Ctrl+C fractured paste round-trip', () => {
+    if (ctx.bases['Dusk Ring']) {
+      const dusk = createBlankCraftingItem('Dusk Ring', ctx, { itemLevel: 82, rarity: 'RARE' });
+      const caps = getAffixCapacities(dusk);
+      expect(caps.maxPrefixes).toBeLessThanOrEqual(3);
+      expect(caps.maxSuffixes).toBeGreaterThanOrEqual(3);
+    }
+
+    const rawInGamePaste = `Rarity: Rare
+Doom Loop
+Ruby Ring
+--------
+Item Level: 84
+--------
++22% to Fire Resistance (implicit)
+--------
++115 to maximum Life (fractured)
++32 to Strength
++25% to Chaos Resistance (desecrated)`;
+
+    const parsed = parseItemText(rawInGamePaste, 'paste-test', 'poe2', { preserveCraftTags: true });
+    expect(parsed).not.toBeNull();
+    expect(parsed!.itemLevel).toBe(84);
+    expect(parsed!.explicits.some((l) => l.startsWith('{fractured}'))).toBe(true);
+    expect(parsed!.explicits.some((l) => l.startsWith('{desecrated}'))).toBe(true);
+
+    const imported = importCoreItemToCrafting(parsed!, ctx);
+    expect(imported.itemLevel).toBe(84);
+    expect(imported.prefixes.some((p) => p.isFractured)).toBe(true);
+    expect(imported.suffixes.some((s) => s.isDesecrated)).toBe(true);
+
+    const exported = exportCraftingItemToCore(imported);
+    expect(exported.localStatsPrecomputed).toBe(false);
+    expect(exported.itemLevel).toBe(84);
+    expect(exported.explicits.some((l) => l.includes('{fractured}'))).toBe(true);
+    expect(exported.explicits.some((l) => l.includes('{desecrated}'))).toBe(true);
+  });
+
+  /* ========================= PoE 2 1.0 Dedicated Regression Tests ========================= */
+
+  it('supports PoE 2 1.0 Trap bases (Basket Trap / Bladed Trap) mod pools, TrapTool Essence lookup, and Jawbone desecration', () => {
+    const rng = createSeededRng(10101);
+    const trap = createBlankCraftingItem('Basket Trap', ctx, { itemLevel: 82, rarity: 'MAGIC' });
+    expect(trap.itemClass).toBe('Trap');
+    expect(trap.slotType).toBe('Weapon 1');
+    expect(resolvePrimaryModPool(trap.itemClass)).toBe('item');
+    expect(resolveRecombBaseCategory(trap, ctx)).toBe('TRAP');
+    expect(resolveDesecrationTargetGroup(trap.itemClass)).toBe('weapon');
+
+    const pool = computePoolProbabilities(trap, ctx, { ignoreSlotCapacity: true });
+    expect(pool.totalWeight).toBeGreaterThan(0);
+    // Must spawn trap-specific modifiers
+    const allTrapMods = [...pool.prefixGroups, ...pool.suffixGroups].flatMap((g) => g.tiers.map((t) => t.mod));
+    expect(
+      allTrapMods.some((m) => (m.w && m.w['trap']! > 0) || m.wk?.some(([k, v]) => k === 'trap' && v > 0)),
+    ).toBe(true);
+
+    // Essence of Abrasion maps `Trap` -> `TrapTool`
+    const abrasion = ctx.essenceById.get('CurrencyGreaterEssencePhysical')!;
+    expect(resolveEssenceModIdForItem(abrasion, 'Trap')).toBe('LocalAddedPhysicalDamageTwoHand7');
+    const essRes = applyCraftAction(
+      trap,
+      { kind: 'essence', id: 'CurrencyGreaterEssencePhysical' },
+      [],
+      ctx,
+      rng,
+    );
+    expect(essRes.ok).toBe(true);
+    expect(essRes.nextState.rarity).toBe('RARE');
+    expect(essRes.addedAffixes[0]?.modId).toBe('LocalAddedPhysicalDamageTwoHand7');
+
+    // Bladed Trap craftability & Jawbone desecration check
+    const bladedTrap = createBlankCraftingItem('Bladed Trap', ctx, { itemLevel: 82, rarity: 'RARE' });
+    const boneCheck = validateCraftAction(bladedTrap, { kind: 'bone', id: 'PreservedJawbone' }, [], ctx);
+    expect(boneCheck.valid).toBe(true);
+  });
+
+  it('supports PoE 2 1.0 Two Hand Sword (Claymore / Twilight Longsword) and One Hand Sword (Kopis) pools & Essences', () => {
+    const rng = createSeededRng(10202);
+    const claymore = createBlankCraftingItem('Claymore', ctx, { itemLevel: 82, rarity: 'MAGIC' });
+    expect(claymore.itemClass).toBe('Two Hand Sword');
+    expect(claymore.slotType).toBe('Weapon 1');
+    expect(resolveRecombBaseCategory(claymore, ctx)).toBe('TWO HAND SWORD');
+    expect(resolveDesecrationTargetGroup(claymore.itemClass)).toBe('weapon');
+
+    const clayPool = computePoolProbabilities(claymore, ctx, { ignoreSlotCapacity: true });
+    expect(clayPool.prefixGroups.length).toBeGreaterThan(5);
+    expect(clayPool.suffixGroups.length).toBeGreaterThan(5);
+
+    const clayEss = applyCraftAction(
+      claymore,
+      { kind: 'essence', id: 'CurrencyGreaterEssencePhysical' },
+      [],
+      ctx,
+      rng,
+    );
+    expect(clayEss.ok).toBe(true);
+    expect(clayEss.addedAffixes[0]?.modId).toBe('LocalAddedPhysicalDamageTwoHand7');
+
+    const twilight = createBlankCraftingItem('Twilight Longsword', ctx, { itemLevel: 82, rarity: 'NORMAL' });
+    const twilightTrans = applyCraftAction(
+      twilight,
+      { kind: 'currency', id: 'OrbofTransmutation' },
+      [],
+      ctx,
+      rng,
+    );
+    expect(twilightTrans.ok).toBe(true);
+
+    const kopis = createBlankCraftingItem('Kopis', ctx, { itemLevel: 82, rarity: 'MAGIC' });
+    expect(kopis.itemClass).toBe('One Hand Sword');
+    expect(kopis.slotType).toBe('Weapon 1');
+    expect(resolveRecombBaseCategory(kopis, ctx)).toBe('ONE HAND SWORD');
+
+    const kopisEss = applyCraftAction(
+      kopis,
+      { kind: 'essence', id: 'CurrencyGreaterEssencePhysical' },
+      [],
+      ctx,
+      rng,
+    );
+    expect(kopisEss.ok).toBe(true);
+    expect(kopisEss.addedAffixes[0]?.modId).toBe('LocalAddedPhysicalDamage7');
+  });
+
+  it('resolves Quarterstaff <-> Warstaff Essences, mod pools, WARSTAFF recomb category, and Jawbone desecration', () => {
+    const rng = createSeededRng(10303);
+    const qs = createBlankCraftingItem('Graceful Quarterstaff', ctx, { itemLevel: 82, rarity: 'MAGIC' });
+    expect(qs.itemClass).toBe('Quarterstaff');
+    expect(qs.slotType).toBe('Weapon 1');
+    expect(resolveRecombBaseCategory(qs, ctx)).toBe('WARSTAFF');
+    expect(resolveDesecrationTargetGroup(qs.itemClass)).toBe('weapon');
+
+    const qsPool = computePoolProbabilities(qs, ctx, { ignoreSlotCapacity: true });
+    expect(qsPool.totalWeight).toBeGreaterThan(0);
+
+    const abrasion = ctx.essenceById.get('CurrencyGreaterEssencePhysical')!;
+    expect(resolveEssenceModIdForItem(abrasion, 'Quarterstaff')).toBe('LocalAddedPhysicalDamageTwoHand7');
+
+    const essRes = applyCraftAction(
+      qs,
+      { kind: 'essence', id: 'CurrencyGreaterEssencePhysical' },
+      [],
+      ctx,
+      rng,
+    );
+    expect(essRes.ok).toBe(true);
+    expect(essRes.nextState.rarity).toBe('RARE');
+    expect(essRes.addedAffixes[0]?.modId).toBe('LocalAddedPhysicalDamageTwoHand7');
+
+    // Bidirectional Warstaff -> Quarterstaff synthetic fallback check
+    const syntheticQsEss: CompactEssenceEntry = {
+      id: 'SyntheticQsEssence',
+      en: 'Synthetic Quarterstaff Essence',
+      type: 'Synthetic',
+      lv: 1,
+      mods: { Quarterstaff: 'LocalAddedPhysicalDamageTwoHand7' },
+    };
+    expect(resolveEssenceModIdForItem(syntheticQsEss, 'Warstaff')).toBe('LocalAddedPhysicalDamageTwoHand7');
+  });
+
+  it('resolves split PoE 2 1.0 Shield subTypes (TowerShield, CrestShield, Targe, Buckler) accurately for Essences & Recomb slots', () => {
+    const rng = createSeededRng(10404);
+    const syntheticSplitEssence: CompactEssenceEntry = {
+      id: 'SyntheticShieldSplit',
+      en: 'Synthetic Shield Split',
+      type: 'Synthetic',
+      lv: 1,
+      mods: {
+        TowerShield: 'ModTower',
+        CrestShield: 'ModCrest',
+        Targe: 'ModTarge',
+        Buckler: 'ModBuckler',
+      },
+    };
+
+    const cases: Array<{
+      baseName: string;
+      expectedEssKey: string;
+      expectedRecomb: string;
+      expectedDefGroup: string;
+    }> = [
+      {
+        baseName: 'Blacksteel Tower Shield',
+        expectedEssKey: 'ModTower',
+        expectedRecomb: 'SHIELD (STR)',
+        expectedDefGroup: 'LocalPhysicalDamageReductionRatingPercent',
+      },
+      {
+        baseName: 'Blacksteel Crest Shield',
+        expectedEssKey: 'ModCrest',
+        expectedRecomb: 'SHIELD (STR/INT)',
+        expectedDefGroup: 'LocalIncreasedArmourAndEnergyShield',
+      },
+      {
+        baseName: 'Aureate Targe',
+        expectedEssKey: 'ModTarge',
+        expectedRecomb: 'SHIELD (STR/DEX)',
+        expectedDefGroup: 'LocalIncreasedArmourAndEvasion',
+      },
+      {
+        baseName: 'Aegis Buckler',
+        expectedEssKey: 'ModBuckler',
+        expectedRecomb: 'BUCKLER',
+        expectedDefGroup: 'LocalIncreasedEvasionRatingPercent',
+      },
+    ];
+
+    for (const c of cases) {
+      const shield = createBlankCraftingItem(c.baseName, ctx, { itemLevel: 82, rarity: 'MAGIC' });
+      const baseEntry = ctx.bases[c.baseName]!;
+      expect(shield.slotType).toBe('Weapon 2');
+      expect(resolveRecombBaseCategory(shield, ctx)).toBe(c.expectedRecomb);
+      expect(
+        resolveEssenceModIdForItem(
+          syntheticSplitEssence,
+          shield.itemClass,
+          shield.subType,
+          baseEntry.tags ?? baseEntry.craftTags,
+        ),
+      ).toBe(c.expectedEssKey);
+
+      // Apply real PoE 2 1.0 Greater Essence of Enhancement -> verifies subType-adapted defence mod
+      const defRes = applyCraftAction(
+        shield,
+        { kind: 'essence', id: 'CurrencyGreaterEssenceDefences' },
+        [],
+        ctx,
+        rng,
+      );
+      expect(defRes.ok).toBe(true);
+      expect(defRes.addedAffixes[0]?.group).toBe(c.expectedDefGroup);
+    }
+  });
+
+  it('supports PoE 2 1.0 Talisman, Dagger, Flail, and Flask craftability & slot inference', () => {
+    const rng = createSeededRng(10505);
+    const basesToTest: Array<{ baseName: string; expectedSlot: string; expectedPool: string }> = [
+      { baseName: 'Ashbark Talisman', expectedSlot: 'Weapon 1', expectedPool: 'item' },
+      { baseName: 'Skinning Knife', expectedSlot: 'Weapon 1', expectedPool: 'item' },
+      { baseName: 'Abyssal Flail', expectedSlot: 'Weapon 1', expectedPool: 'item' },
+      { baseName: 'Lesser Life Flask', expectedSlot: 'Flask 1', expectedPool: 'flask' },
+      { baseName: 'Lesser Mana Flask', expectedSlot: 'Flask 2', expectedPool: 'flask' },
+    ];
+
+    for (const itemSpec of basesToTest) {
+      const item = createBlankCraftingItem(itemSpec.baseName, ctx, { itemLevel: 82, rarity: 'NORMAL' });
+      expect(item.slotType).toBe(itemSpec.expectedSlot);
+      expect(resolvePrimaryModPool(item.itemClass)).toBe(itemSpec.expectedPool);
+
+      const trans = applyCraftAction(item, { kind: 'currency', id: 'OrbofTransmutation' }, [], ctx, rng);
+      expect(trans.ok).toBe(true);
+      expect(trans.nextState.rarity).toBe('MAGIC');
+      expect(trans.addedAffixes).toHaveLength(1);
+
+      const aug = applyCraftAction(trans.nextState, { kind: 'currency', id: 'OrbofAugmentation' }, [], ctx, rng);
+      expect(aug.ok).toBe(true);
+      expect(aug.addedAffixes).toHaveLength(1);
+    }
+
+    // Verify generic Flask, Transcendent Limb, and Prospero's Coin slot inference
+    expect(inferSlotTypeFromItemClass('Flask', 'Ultimate Mana Flask')).toBe('Flask 2');
+    expect(inferSlotTypeFromItemClass('Flask', 'Ultimate Life Flask')).toBe('Flask 1');
+    expect(inferSlotTypeFromItemClass('Transcendent Limb')).toBe('Any');
+    expect(inferSlotTypeFromItemClass("Prospero's Coin")).toBe('Any');
+
+    // Verify specific shield sub-type does not cross-inherit another shield sub-type's essence mod
+    const towerOnlyEssence = {
+      id: 'SyntheticTowerOnly',
+      en: 'Synthetic',
+      zh: '合成',
+      zhTw: '合成',
+      type: 'Defences',
+      tier: 'greater' as const,
+      lv: 60,
+      mods: { TowerShield: 'IncreasedLife5' },
+    };
+    expect(resolveEssenceModIdForItem(towerOnlyEssence, 'Shield', 'Evasion', ['dex_shield'])).toBeUndefined();
+    expect(resolveEssenceModIdForItem(towerOnlyEssence, 'Shield', 'Armour', ['str_shield'])).toBe('IncreasedLife5');
+  });
+});
+
+// Small independent pools keep mechanics regressions deterministic and expose
+// eligibility failures without relying on the changing official data corpus.
+describe('PoE 2 1.0 crafting mechanism regressions (F01–F09, P1-1, P2-1)', () => {
+  function mod(id: string, side: 'P' | 'S' = 'P', group = id, level = 1,
+    pool: import('@webpob/data').ItemModPoolId = 'item'): import('@webpob/data').CompactItemModEntry {
+    return { id, p: pool, t: side, g: group, lv: level, s: ['+(10-20) to maximum Life'],
+      sz: ['+(10-20) 最大生命'], stw: ['+(10-20) 最大生命'], w: { default: 1000 } };
+  }
+  function fixture(extra: import('@webpob/data').CompactItemModEntry[] = []) {
+    const mods = [
+      ...['P', 'S'].flatMap((side) => Array.from({ length: 5 }, (_, i) => mod(`${side}${i}`, side as 'P' | 'S'))),
+      ...['P', 'S'].flatMap((side) => Array.from({ length: 4 }, (_, i) => mod(`d${side}${i}`, side as 'P' | 'S', `d${side}${i}`, 1, 'desecrated'))),
+      mod('blood', 'S', 'Blood', 1, 'bloodforged'), mod('alloy', 'P', 'Alloy', 1, 'alloy'),
+      { ...mod('implicit', 'P', 'Corruption', 1, 'corrupted'), t: 'C' as const },
+      ...['Fire', 'Cold', 'Lightning', 'Chaos'].map((res) => mod(res, 'S', `${res}Resistance`)),
+      ...extra,
+    ];
+    const omen = (id: string, operation: import('@webpob/data').CraftOmenDef['operation'],
+      fields: Partial<import('@webpob/data').CraftOmenDef> = {}): import('@webpob/data').CraftOmenDef => ({
+      id, operation, group: 'equipment', exclusiveGroup: id, en: id, zh: '预兆', zhTw: '預兆',
+      descEn: '', descZh: '', descZhTw: '', ...fields,
+    });
+    const mark = (id: string, kind: import('@webpob/data').CraftMarkDef['kind'],
+      fields: Partial<import('@webpob/data').CraftMarkDef> = {}): import('@webpob/data').CraftMarkDef => ({
+      id, kind, minLevel: 0, targetGroup: 'jewellery', en: id, zh: '印记', zhTw: '印記',
+      descEn: '', descZh: '', descZhTw: '', ...fields,
+    });
+    const testCtx: CraftDataContext = { ...ctx, mods, modById: new Map(mods.map((m) => [m.id, m])),
+      bases: {
+        Test: { itemClass: 'Ring', tags: ['ring'], socketLimit: 1, implicit: '+(1-10) to maximum Life' },
+        Jewel: { itemClass: 'Jewel', tags: ['jewel'] },
+        Transformed: { itemClass: 'Ring', tags: ['ring'], subType: 'New', socketLimit: 2, implicit: '+(5-10) to Strength' },
+      },
+      meta: { ...ctx.meta, defaultNormalWeight: 1000, familyWeights: {}, modWeights: {},
+        verisiumTransforms: { Test: ['Transformed', 'Missing'] },
+        marks: [mark('forge', 'forgemark'), mark('forge35', 'forgemark', { minLevel: 35 }), mark('forge50', 'forgemark', { minLevel: 50 }),
+          mark('upgrade', 'upgrading_forgemark', { maxItemLevel: 35 }),
+          mark('bloodmark', 'bloodmark', { sideRestriction: 'S', bloodforgedFaction: 'karui' }),
+          mark('weaponmark', 'forgemark', { targetGroup: 'weapon' }),
+          mark('jewelmark', 'forgemark', { targetGroup: 'jewel' }),
+          mark('beltmark', 'forgemark', { targetGroup: 'amulet_belt' })],
+        catalysts: [
+          { id: 'ordinaryCat', qualityTag: 'life', matchTags: ['life'], en: 'Catalyst', zh: '催化剂', zhTw: '催化劑' },
+          { id: 'refinedCat', qualityTag: 'life', matchTags: ['life'], targetCategory: 'jewel', en: 'Refined Catalyst', zh: '精炼催化剂', zhTw: '精煉催化劑' },
+        ],
+        bones: [
+          { id: 'bone', targetGroup: 'accessory', minLevel: 0, en: 'Bone', zh: '骸骨', zhTw: '骸骨', descEn: '', descZh: '', descZhTw: '' },
+          { id: 'PreservedCranium', targetGroup: 'jewel', minLevel: 0, en: 'Cranium', zh: '颅骨', zhTw: '顱骨', descEn: '', descZh: '', descZhTw: '' },
+        ],
+        omens: [
+          ...ctx.meta.omens,
+          omen('OmenofSinistralAlchemy', 'alchemy', { alchemyMaxSide: 'P' }),
+          omen('OmenofDextralAlchemy', 'alchemy', { alchemyMaxSide: 'S' }),
+          omen('OmenofSinistralCoronation', 'regal', { addSide: 'P' }),
+          omen('OmenofDextralCoronation', 'regal', { addSide: 'S' }),
+          omen('OmenofGreaterAnnulment', 'annul', { removeCount: 2 }),
+          omen('OmenoftheBlessed', 'divine', { rerollImplicitsOnly: true }),
+          omen('OmenofSanctification', 'divine', { sanctify: true }),
+          omen('OmenofPutrefaction', 'desecrate', { putrefyCorrupt: true }),
+          omen('OmenofCorruption', 'vaal', { removeDoNothing: true }),
+        ].filter((o, i, all) => !all.slice(i + 1).some((a) => a.id === o.id)),
+        currencies: [...ctx.meta.currencies, { id: 'testVaal', tier: 'normal', operation: 'vaal', minLevel: 0,
+          en: 'Vaal Orb', zh: '瓦尔宝珠', zhTw: '瓦爾寶珠', descEn: '', descZh: '', descZhTw: '' }],
+      },
+    };
+    const item = createBlankCraftingItem('Test', testCtx, { rarity: 'RARE', itemLevel: 82 });
+    function add(id: string, flags: Partial<import('./types.js').CraftedAffixInstance> = {}) {
+      const def = testCtx.modById.get(id)!;
+      const affix = { ...instantiateRolledMod(def, def.t === 'S' ? 'S' : 'P', () => 0.5), ...flags };
+      (affix.side === 'P' ? item.prefixes : item.suffixes).push(affix);
+      return affix;
+    }
+    return { testCtx, item, add };
+  }
+  const currency = (id: string) => ({ kind: 'currency', id } as const);
+
+  it('P1-1 resolves shared Flask/Charm modifiers and ranks them in both pools', () => {
+    const shared = { ...mod('shared', 'S', 'Shared', 1, 'flask'), pools: ['flask', 'charm'] as const };
+    const { testCtx, item } = fixture([{ ...shared, pools: [...shared.pools] }]);
+    for (const pool of ['flask', 'charm'] as const) {
+      item.itemClass = pool === 'charm' ? 'Charm' : 'Flask';
+      const tiers = computePoolProbabilities(item, testCtx, { pool }).suffixGroups.flatMap((g) => g.tiers);
+      expect(tiers.map((t) => t.mod.id)).toContain('shared');
+      expect(tiers[0]?.tierRank).toBe(1);
+      const blank = { ...item, rarity: 'NORMAL' as const };
+      const crafted = applyCraftAction(blank, currency('OrbofTransmutation'), [], testCtx, () => 0);
+      expect(crafted.ok).toBe(true); expect(crafted.addedAffixes[0]?.pool).toBe(pool);
+    }
+  });
+
+  it('P2-1 removes dynamic addsTags together with the excluded affix', () => {
+    const blocker = { ...mod('blocker'), at: ['no_cold'] };
+    const cold = { ...mod('cold'), wk: [['no_cold', 0], ['default', 1000]] as Array<[string, number]> };
+    const { testCtx, item, add } = fixture([blocker, cold]);
+    const old = add('blocker');
+    expect(computePoolProbabilities(item, testCtx).prefixGroups.some((g) => g.group === 'cold')).toBe(false);
+    const report = computePoolProbabilities(item, testCtx, { excludeUid: old.uid });
+    expect(report.prefixGroups.some((g) => g.group === 'cold')).toBe(true);
+    expect(report.prefixGroups.some((g) => g.group === 'blocker')).toBe(true);
+    expect(item.prefixes[0]?.addsTags).toEqual(['no_cold']);
+  });
+
+  it('F03 retains highest eligible low-only families, tied tiers and ordinary zero-minimum behavior', () => {
+    const { testCtx, item } = fixture([mod('low', 'P', 'Low', 1), mod('bestLow', 'P', 'Low', 20),
+      mod('tiedLow', 'P', 'Low', 20), mod('future', 'P', 'Low', 90),
+      mod('mid', 'S', 'Tiered', 10), mod('high', 'S', 'Tiered', 60)]);
+    const ids = (minLevel: number) => [...computePoolProbabilities(item, testCtx, { minLevel }).prefixGroups,
+      ...computePoolProbabilities(item, testCtx, { minLevel }).suffixGroups].flatMap((g) => g.tiers.map((t) => t.mod.id));
+    expect(ids(35)).toEqual(expect.arrayContaining(['bestLow', 'tiedLow', 'high']));
+    expect(ids(35)).not.toEqual(expect.arrayContaining(['low']));
+    expect(ids(35)).not.toContain('mid'); expect(ids(35)).not.toContain('future');
+    expect(ids(0)).toEqual(expect.arrayContaining(['low', 'bestLow', 'tiedLow', 'mid', 'high']));
+    item.itemLevel = 34;
+    expect(computePoolProbabilities(item, testCtx, { minLevel: 35 }).totalWeight).toBe(0);
+    expect(validateCraftAction(item, currency('GreaterExaltedOrb'), [], testCtx).valid).toBe(false);
+  });
+
+  it('F03 applies faction eligibility before the minimum-level family exception', () => {
+    const { testCtx, item } = fixture([
+      { ...mod('karui', 'S', 'Faction', 20, 'bloodforged'), tags: ['karui_mod'] },
+      { ...mod('vampire', 'S', 'Faction', 30, 'bloodforged'), tags: ['vampire_mod'] },
+    ]);
+    const report = computePoolProbabilities(item, testCtx, { pool: 'bloodforged', minLevel: 35, bloodforgedFaction: 'karui' });
+    expect(report.suffixGroups.flatMap((g) => g.tiers.map((t) => t.mod.id))).toEqual(expect.arrayContaining(['karui', 'blood']));
+    expect(report.suffixGroups.flatMap((g) => g.tiers.map((t) => t.mod.id))).not.toContain('vampire');
+    expect(report.suffixGroups.every((g) => g.confidence === 'bloodforged_uniform')).toBe(true);
+  });
+
+  it.each(['destroyed', 'corrupted', 'sanctified'] as const)('blocks every modifying action on %s items without consuming anything', (flag) => {
+    const { testCtx, item, add } = fixture(); add('P0'); item[flag] = true;
+    const actions: import('./types.js').CraftActionPayload[] = [currency('ExaltedOrb'), { kind: 'bone', id: 'bone' },
+      { kind: 'mark', id: 'forge', targetUid: item.prefixes[0]!.uid }, { kind: 'reforge_marks' }, { kind: 'alloy', modId: 'alloy' },
+      { kind: 'verisium', targetBaseName: 'Transformed' }, { kind: 'catalyst', id: 'ordinaryCat' }, { kind: 'flux', id: 'VoidFlux' },
+      { kind: 'essence', id: 'CurrencyCorruptedEssenceAbyss' }, { kind: 'reveal' }, { kind: 'reroll_reveal' }, { kind: 'pick_reveal', choiceIndex: 0 }];
+    for (const action of actions) {
+      const result = applyCraftAction(item, action, ['OmenofGreaterAnnulment'], testCtx, () => 0);
+      expect(result.ok).toBe(false); expect(result.nextState).toBe(item); expect(result.consumedMaterials).toEqual({});
+      expect(result.validation.reasonCode).toBe(flag);
+    }
+  });
+
+  it('F02 counts and selects only fracturable mods and forbids existing fractures or forgemarks', () => {
+    const { testCtx, item, add } = fixture();
+    add('P0'); add('P1'); add('S0'); const des = add('S1', { isDesecrated: true });
+    const action = currency('FracturingOrb');
+    expect(validateCraftAction(item, action, [], testCtx).valid).toBe(false);
+    add('P2');
+    const result = applyCraftAction(item, action, [], testCtx, () => 0.999);
+    expect(result.ok).toBe(true); expect(result.nextState.suffixes.find((a) => a.uid === des.uid)?.isFractured).not.toBe(true);
+    expect([...result.nextState.prefixes, ...result.nextState.suffixes].filter((a) => a.isFractured)).toHaveLength(1);
+    item.prefixes[0]!.forgemark = { markId: 'forge', kind: 'forgemark', minLevel: 0 };
+    expect(validateCraftAction(item, action, [], testCtx).valid).toBe(false);
+    delete item.prefixes[0]!.forgemark; item.prefixes[0]!.isFractured = true;
+    expect(validateCraftAction(item, action, [], testCtx).valid).toBe(false);
+  });
+
+  it.each([undefined, 'OmenofSinistralNecromancy', 'OmenofDextralNecromancy'])('F04 desecrates full items respecting eligible replacement sides (%s)', (omen) => {
+    const { testCtx, item, add } = fixture();
+    for (let i = 0; i < 3; i += 1) { add(`P${i}`, { isFractured: i === 0 }); add(`S${i}`); }
+    const result = applyCraftAction(item, { kind: 'bone', id: 'bone' }, omen ? [omen] : [], testCtx, () => 0);
+    expect(result.ok).toBe(true); expect(result.removedAffixes).toHaveLength(1);
+    expect(result.removedAffixes[0]?.isFractured).not.toBe(true);
+    expect(result.nextState.pendingDesecration?.side).toBe(result.removedAffixes[0]?.side);
+    if (omen) expect(result.nextState.pendingDesecration?.side).toBe(omen.includes('Sinistral') ? 'P' : 'S');
+    expect(item.prefixes).toHaveLength(3); expect(item.suffixes).toHaveLength(3);
+  });
+
+  it('F04 refuses a full side with no removable modifier', () => {
+    const { testCtx, item, add } = fixture();
+    for (let i = 0; i < 3; i++) add(`P${i}`, { isFractured: true });
+    expect(validateCraftAction(item, { kind: 'bone', id: 'bone' }, ['OmenofSinistralNecromancy'], testCtx).valid).toBe(false);
+  });
+
+  it('F05 Essence creates an identified Abyssal Mark and Bone deterministically consumes it for top-half reveal', () => {
+    const { testCtx, item, add } = fixture([
+      mod('desLow', 'S', 'DesTiered', 1, 'desecrated'), mod('desMid', 'S', 'DesTiered', 20, 'desecrated'),
+      mod('desHigh', 'S', 'DesTiered', 40, 'desecrated'), mod('desBest', 'S', 'DesTiered', 60, 'desecrated'),
+    ]);
+    add('P0'); add('S0');
+    const essence = applyCraftAction(item, { kind: 'essence', id: 'CurrencyCorruptedEssenceAbyss' }, [], testCtx, () => 0);
+    expect(essence.ok).toBe(true); expect(essence.addedAffixes[0]?.isMarkOfAbyssalLord).toBe(true);
+    const marked = essence.addedAffixes[0]!;
+    const bone = applyCraftAction(essence.nextState, { kind: 'bone', id: 'bone' }, ['OmenofSinistralNecromancy'], testCtx, () => 0.999);
+    expect(bone.removedAffixes.map((a) => a.uid)).toEqual([marked.uid]);
+    expect(bone.nextState.pendingDesecration).toMatchObject({ side: 'S', upgradedFromMark: true });
+    // Restrict this reveal to the tiered family, then choose the bottom of its allowed half.
+    const tierOnly = { ...testCtx, mods: testCtx.mods.filter((m) => m.g === 'DesTiered') };
+    const reveal = applyCraftAction(bone.nextState, { kind: 'reveal' }, [], tierOnly, () => 0.999);
+    expect(reveal.nextState.pendingDesecration?.revealedChoices?.[0]?.level).toBeGreaterThanOrEqual(40);
+  });
+
+  it('F05 escalates Jewel Unstable Desecration risk and logs destruction in three languages', () => {
+    const { testCtx } = fixture();
+    const item = createBlankCraftingItem('Jewel', testCtx, { rarity: 'RARE', itemLevel: 82 });
+    const first = applyCraftAction(item, { kind: 'bone', id: 'PreservedCranium' }, [], testCtx, () => 0);
+    expect(first.nextState.unstableDesecrationCount).toBe(1); expect(first.nextState.destroyed).not.toBe(true);
+    const repeat = { ...item, unstableDesecrationCount: 1 };
+    const fail = applyCraftAction(repeat, { kind: 'bone', id: 'PreservedCranium' }, [], testCtx, () => 0.24);
+    expect(fail.nextState.unstableDesecrationCount).toBe(2); expect(fail.nextState.destroyed).toBe(true);
+    expect(fail.logEn).toContain('destroyed'); expect(fail.logZh).toContain('摧毁'); expect(fail.logZhTw).toContain('摧毀');
+    const survive = applyCraftAction(repeat, { kind: 'bone', id: 'PreservedCranium' }, [], testCtx, () => 0.25);
+    expect(survive.nextState.destroyed).not.toBe(true);
+    expect(applyCraftAction({ ...item, unstableDesecrationCount: 9 }, { kind: 'bone', id: 'PreservedCranium' }, [], testCtx, () => 0.74).nextState.destroyed).toBe(true);
+    expect(applyCraftAction({ ...item, unstableDesecrationCount: 9 }, { kind: 'bone', id: 'PreservedCranium' }, [], testCtx, () => 0.75).nextState.destroyed).not.toBe(true);
+  });
+
+  it('F05 allows repeat Jewel desecration after picking the first modifier', () => {
+    const { testCtx } = fixture();
+    const item = createBlankCraftingItem('Jewel', testCtx, { rarity: 'RARE' });
+    const bone = applyCraftAction(item, { kind: 'bone', id: 'PreservedCranium' }, [], testCtx, () => 0);
+    const reveal = applyCraftAction(bone.nextState, { kind: 'reveal' }, [], testCtx, () => 0);
+    const pick = applyCraftAction(reveal.nextState, { kind: 'pick_reveal', choiceIndex: 0 }, [], testCtx, () => 0);
+    expect(pick.nextState.prefixes.some((a) => a.isDesecrated)).toBe(true);
+    const repeat = applyCraftAction(pick.nextState, { kind: 'bone', id: 'PreservedCranium' }, [], testCtx, () => 0.999);
+    expect(repeat.ok).toBe(true); expect(repeat.nextState.unstableDesecrationCount).toBe(2);
+    expect(repeat.nextState.pendingDesecration).toBeDefined();
+  });
+
+  it.each(['OmenofSinistralAlchemy', 'OmenofDextralAlchemy'])('Alchemy discards Magic affixes and rolls four fresh directed mods (%s)', (omen) => {
+    const { testCtx, item, add } = fixture(); item.rarity = 'MAGIC'; const old = add('P4'); add('S4');
+    const result = applyCraftAction(item, currency('OrbofAlchemy'), [omen], testCtx, () => 0);
+    expect(result.ok).toBe(true); expect(result.nextState.rarity).toBe('RARE');
+    expect(result.removedAffixes).toHaveLength(2); expect(result.addedAffixes).toHaveLength(4);
+    expect(result.nextState.prefixes).toHaveLength(omen.includes('Sinistral') ? 3 : 1);
+    expect(result.nextState.suffixes).toHaveLength(omen.includes('Sinistral') ? 1 : 3);
+    expect(result.addedAffixes.every((a) => a.uid !== old.uid)).toBe(true);
+    expect(result.remainingOmenIds).toEqual([]);
+  });
+
+  it.each(['OmenofSinistralCoronation', 'OmenofDextralCoronation'])('F08 directs the Regal affix (%s)', (omen) => {
+    const { testCtx, item, add } = fixture(); item.rarity = 'MAGIC'; add('P4'); add('S4');
+    const result = applyCraftAction(item, currency('RegalOrb'), [omen], testCtx, () => 0);
+    expect(result.ok).toBe(true); expect(result.addedAffixes[0]?.side).toBe(omen.includes('Sinistral') ? 'P' : 'S');
+    expect(result.validation.consumedOmenIds).toEqual([omen]);
+  });
+
+  it('Flux selects randomly among multiple non-fractured resistance sources', () => {
+    const { testCtx, item, add } = fixture(); const fire = add('Fire'); const cold = add('Cold'); add('Lightning', { isFractured: true });
+    for (const [roll, uid] of [[0, fire.uid], [0.999, cold.uid]] as const) {
+      const result = applyCraftAction(item, { kind: 'flux', id: 'VoidFlux' }, [], testCtx, () => roll);
+      expect(result.ok).toBe(true); expect(result.removedAffixes[0]?.uid).toBe(uid);
+      expect(result.addedAffixes[0]?.group).toBe('ChaosResistance');
+      expect(result.nextState.suffixes.some((a) => a.isFractured)).toBe(true);
+    }
+    expect(validateCraftAction(item, { kind: 'flux', id: 'VoidFlux' }, [], { ...testCtx, mods: testCtx.mods.filter((m) => m.g !== 'ChaosResistance') }).valid).toBe(false);
+  });
+
+  it('F07 separates refined Jewel catalysts from Ring/Amulet catalysts', () => {
+    const { testCtx, item } = fixture(); const jewel = createBlankCraftingItem('Jewel', testCtx, { rarity: 'RARE' });
+    expect(applyCraftAction(jewel, { kind: 'catalyst', id: 'refinedCat' }, [], testCtx, () => 0).nextState.catalystQuality).toBe(20);
+    expect(validateCraftAction(jewel, { kind: 'catalyst', id: 'ordinaryCat' }, [], testCtx).valid).toBe(false);
+    expect(validateCraftAction(item, { kind: 'catalyst', id: 'refinedCat' }, [], testCtx).valid).toBe(false);
+    expect(validateCraftAction(item, { kind: 'catalyst', id: 'ordinaryCat' }, [], testCtx).valid).toBe(true);
+    expect(validateCraftAction({ ...item, itemClass: 'Belt' }, { kind: 'catalyst', id: 'ordinaryCat' }, [], testCtx).valid).toBe(false);
+  });
+
+  it('F08 Greater Annulment removes sequential eligible mods under side and Light constraints', () => {
+    const { testCtx, item, add } = fixture(); add('P0', { isFractured: true }); add('P1'); add('P2'); add('S0');
+    const result = applyCraftAction(item, currency('OrbofAnnulment'), ['OmenofGreaterAnnulment', 'OmenofSinistralAnnulment'], testCtx, () => 0);
+    expect(result.ok).toBe(true); expect(result.removedAffixes).toHaveLength(2);
+    expect(result.removedAffixes.every((a) => a.side === 'P' && !a.isFractured)).toBe(true);
+    const desItem = fixture(); desItem.add('dP0', { isDesecrated: true }); desItem.add('P0'); desItem.add('dS0', { isDesecrated: true });
+    const light = applyCraftAction(desItem.item, currency('OrbofAnnulment'), ['OmenofGreaterAnnulment', 'OmenofLight'], desItem.testCtx, () => 0);
+    expect(light.removedAffixes).toHaveLength(2); expect(light.removedAffixes.every((a) => a.isDesecrated)).toBe(true);
+  });
+
+  it('F08 Greater Annulment requires two eligible removals under active restrictions', () => {
+    const { testCtx, item, add } = fixture(); add('P0'); add('S0');
+    const result = applyCraftAction(item, currency('OrbofAnnulment'), ['OmenofGreaterAnnulment', 'OmenofSinistralAnnulment'], testCtx, () => 0);
+    expect(result.ok).toBe(false); expect(result.nextState).toBe(item); expect(result.consumedMaterials).toEqual({});
+  });
+
+  it('F08 Blessed rerolls only implicit numeric ranges while Sanctification scales every explicit and locks the item', () => {
+    const { testCtx, item, add } = fixture(); const ordinary = add('P0'); add('S0', { isFractured: true });
+    item.implicits = ['+1 to maximum Life'];
+    const blessed = applyCraftAction(item, currency('DivineOrb'), ['OmenoftheBlessed'], testCtx, () => 0.999);
+    expect(blessed.ok).toBe(true); expect(blessed.nextState.implicits).toEqual(['+10 to maximum Life']);
+    expect(blessed.nextState.prefixes).toEqual(item.prefixes); expect(blessed.nextState.suffixes).toEqual(item.suffixes);
+    const sanctified = applyCraftAction(item, currency('DivineOrb'), ['OmenofSanctification'], testCtx, () => 0);
+    expect(sanctified.ok).toBe(true); expect(sanctified.nextState.sanctified).toBe(true);
+    for (const affix of [...sanctified.nextState.prefixes, ...sanctified.nextState.suffixes]) {
+      expect(affix.sanctifiedMultiplier).toBe(0.78); expect(affix.rolls).toEqual([12]);
+      expect(affix.enLines[0]).toContain('+12'); expect(affix.zhLines[0]).toContain('+12');
+    }
+    expect(ordinary.rolls).toEqual([15]);
+    expect(validateCraftAction(sanctified.nextState, currency('DivineOrb'), [], testCtx).reasonCode).toBe('sanctified');
+    expect(validateCraftAction({ ...item, rarity: 'MAGIC' }, currency('DivineOrb'), ['OmenofSanctification'], testCtx).valid).toBe(false);
+  });
+
+  it('F08 Blessed rerolls corrupted implicit ranges and preserves unrelated implicit lines', () => {
+    const { testCtx, item, add } = fixture(); add('P0');
+    item.implicits = ['+2 to Strength', '+1 to maximum Life'];
+    item.corruptedImplicits = ['+10 to maximum Life'];
+    const result = applyCraftAction(item, currency('DivineOrb'), ['OmenoftheBlessed'], testCtx, () => 0.999);
+    expect(result.ok).toBe(true); expect(result.nextState.implicits).toEqual(['+2 to Strength', '+10 to maximum Life']);
+    expect(result.nextState.corruptedImplicits).toEqual(['+20 to maximum Life']);
+    expect(result.nextState.prefixes).toEqual(item.prefixes);
+  });
+
+  it('F08 Putrefaction replaces all non-fractured affixes and allows the full corrupted reveal queue', () => {
+    const { testCtx, item, add } = fixture(); const fractured = add('P0', { isFractured: true });
+    add('dP0', { isDesecrated: true }); add('S0', { forgemark: { markId: 'forge', kind: 'forgemark', minLevel: 0 } });
+    const result = applyCraftAction(item, { kind: 'bone', id: 'bone' }, ['OmenofPutrefaction'], testCtx, () => 0);
+    expect(result.ok).toBe(true); expect(result.nextState.corrupted).toBe(true); expect(result.removedAffixes).toHaveLength(2);
+    expect(result.nextState.prefixes[0]?.uid).toBe(fractured.uid);
+    expect(1 + (result.nextState.pendingDesecrations?.length ?? 0)).toBe(5);
+    let next = result.nextState; let picks = 0;
+    while (next.pendingDesecration && picks < 8) {
+      const reveal = applyCraftAction(next, { kind: 'reveal' }, [], testCtx, () => 0);
+      expect(reveal.ok).toBe(true); expect(reveal.nextState.pendingDesecration?.revealedChoices?.length).toBeGreaterThan(0);
+      const pick = applyCraftAction(reveal.nextState, { kind: 'pick_reveal', choiceIndex: 0 }, [], testCtx, () => 0);
+      expect(pick.ok).toBe(true); next = pick.nextState; picks++;
+    }
+    expect(picks).toBe(5); expect(next.pendingDesecration).toBeUndefined();
+    expect(next.prefixes.length + next.suffixes.length).toBe(6);
+    expect(validateCraftAction(next, currency('DivineOrb'), [], testCtx).reasonCode).toBe('corrupted');
+  });
+
+  it('F08 prunes Putrefaction queue entries invalidated by a previously chosen shared family', () => {
+    const { testCtx, item } = fixture();
+    testCtx.mods = [mod('sharedP', 'P', 'Shared', 1, 'desecrated'), mod('sharedS', 'S', 'Shared', 1, 'desecrated')];
+    const putrefy = applyCraftAction(item, { kind: 'bone', id: 'bone' }, ['OmenofPutrefaction'], testCtx, () => 0);
+    const reveal = applyCraftAction(putrefy.nextState, { kind: 'reveal' }, [], testCtx, () => 0);
+    const pick = applyCraftAction(reveal.nextState, { kind: 'pick_reveal', choiceIndex: 0 }, [], testCtx, () => 0);
+    expect(pick.ok).toBe(true); expect(pick.nextState.pendingDesecration).toBeUndefined();
+    expect(pick.nextState.pendingDesecrations).toBeUndefined();
+  });
+
+  it('F01 applies multiple Forgemarks before reforging distinct ordinary Fractured affixes using tier fallback', () => {
+    const { testCtx, item, add } = fixture(); const first = add('P0'); const second = add('S0');
+    const one = applyCraftAction(item, { kind: 'mark', id: 'forge35', targetUid: first.uid }, [], testCtx, () => 0);
+    const two = applyCraftAction(one.nextState, { kind: 'mark', id: 'forge50', targetUid: second.uid }, [], testCtx, () => 0);
+    expect(two.ok).toBe(true); expect(two.nextState.prefixes[0]?.forgemark?.minLevel).toBe(35);
+    expect(item.prefixes[0]?.forgemark).toBeUndefined();
+    const reforge = applyCraftAction(two.nextState, { kind: 'reforge_marks' }, [], testCtx, () => 0);
+    expect(reforge.ok).toBe(true); expect(reforge.addedAffixes).toHaveLength(2);
+    expect(reforge.addedAffixes.every((a) => a.isFractured && !a.forgemark && a.pool === 'item')).toBe(true);
+    expect(new Set(reforge.addedAffixes.map((a) => a.group)).size).toBe(2);
+    expect(validateCraftAction(reforge.nextState, { kind: 'mark', id: 'forge', targetUid: reforge.addedAffixes[0]!.uid }, [], testCtx).valid).toBe(false);
+  });
+
+  it('F01 checks rare/class/side/level limits and fractured/desecrated/already-marked targets', () => {
+    const { testCtx, item, add } = fixture(); const aff = add('P0'); const action = { kind: 'mark', id: 'forge', targetUid: aff.uid } as const;
+    expect(validateCraftAction({ ...item, rarity: 'MAGIC' }, action, [], testCtx).valid).toBe(false);
+    for (const id of ['missing', 'weaponmark', 'jewelmark', 'beltmark', 'bloodmark']) expect(validateCraftAction(item, { ...action, id }, [], testCtx).valid).toBe(false);
+    expect(validateCraftAction(item, { ...action, targetUid: 'missing' }, [], testCtx).valid).toBe(false);
+    for (const flags of [{ isFractured: true }, { isDesecrated: true }, { forgemark: { markId: 'forge', kind: 'forgemark' as const, minLevel: 0 } }]) {
+      expect(validateCraftAction({ ...item, prefixes: [{ ...aff, ...flags }] }, action, [], testCtx).valid).toBe(false);
+    }
+    expect(validateCraftAction({ ...item, itemLevel: 34 }, { ...action, id: 'forge35' }, [], testCtx).valid).toBe(false);
+    expect(validateCraftAction(item, { kind: 'reforge_marks' }, [], testCtx).valid).toBe(false);
+  });
+
+  it('F01 upgrading Forgemark picks the next higher eligible tier and rolls fresh values', () => {
+    const { testCtx, item, add } = fixture([mod('tierLow', 'P', 'Upgrade', 1), mod('tierNext', 'P', 'Upgrade', 20), mod('tierBest', 'P', 'Upgrade', 30)]);
+    item.itemLevel = 35; const old = add('tierLow');
+    const marked = applyCraftAction(item, { kind: 'mark', id: 'upgrade', targetUid: old.uid }, [], testCtx, () => 0);
+    expect(marked.ok).toBe(true);
+    const reforge = applyCraftAction(marked.nextState, { kind: 'reforge_marks' }, [], testCtx, () => 0);
+    expect(reforge.addedAffixes[0]).toMatchObject({ modId: 'tierNext', tierRank: 2, isFractured: true, rolls: [10] });
+    expect(validateCraftAction({ ...item, itemLevel: 36 }, { kind: 'mark', id: 'upgrade', targetUid: old.uid }, [], testCtx).valid).toBe(false);
+    expect(validateCraftAction({ ...item, prefixes: [{ ...old, modId: 'tierBest', level: 30 }] }, { kind: 'mark', id: 'upgrade', targetUid: old.uid }, [], testCtx).valid).toBe(false);
+  });
+
+  it('F01 Bloodmark replaces one suffix with a Fractured Bloodforged modifier and enforces one mark', () => {
+    const { testCtx, item, add } = fixture(); const first = add('S0'); const second = add('S1');
+    const marked = applyCraftAction(item, { kind: 'mark', id: 'bloodmark', targetUid: first.uid }, [], testCtx, () => 0);
+    expect(marked.ok).toBe(true);
+    expect(validateCraftAction(marked.nextState, { kind: 'mark', id: 'bloodmark', targetUid: second.uid }, [], testCtx).valid).toBe(false);
+    const result = applyCraftAction(marked.nextState, { kind: 'reforge_marks' }, [], testCtx, () => 0);
+    expect(result.addedAffixes[0]).toMatchObject({ side: 'S', pool: 'bloodforged', isBloodforged: true, isFractured: true });
+  });
+
+  it('F01 rejects jointly impossible reforge pools atomically and avoids dead-end random choices', () => {
+    const { testCtx, item, add } = fixture();
+    for (const id of ['P0', 'P1']) add(id, { forgemark: { markId: 'forge', kind: 'forgemark', minLevel: 0 } });
+    const impossible = { ...testCtx, mods: [mod('only')] };
+    const rejected = applyCraftAction(item, { kind: 'reforge_marks' }, [], impossible, () => 0);
+    expect(rejected.ok).toBe(false); expect(rejected.nextState).toBe(item);
+    const result = applyCraftAction(item, { kind: 'reforge_marks' }, [], { ...testCtx, mods: [mod('only'), mod('other')] }, () => 0);
+    expect(result.ok).toBe(true); expect(new Set(result.addedAffixes.map((a) => a.group)).size).toBe(2);
+  });
+
+  it.each(['OmenofSinistralCrystallisation', 'OmenofDextralCrystallisation'])('F06 Alloy respects crystallisation removal sides (%s)', (omen) => {
+    const { testCtx, item, add } = fixture(); add('P0', { isFractured: true }); add('P1'); add('S0');
+    const result = applyCraftAction(item, { kind: 'alloy', modId: 'alloy' }, [omen], testCtx, () => 0);
+    expect(result.ok).toBe(true); expect(result.removedAffixes[0]?.side).toBe(omen.includes('Sinistral') ? 'P' : 'S');
+    expect(result.addedAffixes[0]?.pool).toBe('alloy'); expect(result.remainingOmenIds).toEqual([]);
+    expect(validateCraftAction(result.nextState, { kind: 'alloy', modId: 'alloy' }, [], testCtx).valid).toBe(false);
+  });
+
+  it('F06 Alloy removes blocker tags before checking eligibility and rejects wrong pools and Magic items', () => {
+    const alloy = { ...mod('blockedAlloy', 'P', 'Alloy', 1, 'alloy'), wk: [['block', 0], ['default', 1000]] as Array<[string, number]> };
+    const { testCtx, item, add } = fixture([{ ...mod('blocker'), at: ['block'] }, alloy]); add('blocker');
+    expect(applyCraftAction(item, { kind: 'alloy', modId: 'blockedAlloy' }, [], testCtx, () => 0).ok).toBe(true);
+    expect(validateCraftAction(item, { kind: 'alloy', modId: 'P0' }, [], testCtx).valid).toBe(false);
+    expect(validateCraftAction({ ...item, rarity: 'MAGIC' }, { kind: 'alloy', modId: 'alloy' }, [], testCtx).valid).toBe(false);
+  });
+
+  it('F06 Verisium uses only registered transformations and preserves affixes and item level', () => {
+    const { testCtx, item, add } = fixture(); add('P0'); add('S0', { isFractured: true });
+    const result = applyCraftAction(item, { kind: 'verisium', targetBaseName: 'Transformed' }, [], testCtx, () => 0);
+    expect(result.ok).toBe(true); expect(result.nextState).toMatchObject({ baseName: 'Transformed', subType: 'New', socketLimit: 2, itemLevel: 82 });
+    expect(result.nextState.implicits).toEqual(['+(5-10) to Strength']);
+    expect(result.nextState.prefixes).toEqual(item.prefixes); expect(result.nextState.suffixes).toEqual(item.suffixes);
+    expect(validateCraftAction(item, { kind: 'verisium', targetBaseName: 'Missing' }, [], testCtx).valid).toBe(false);
+    expect(validateCraftAction(item, { kind: 'verisium', targetBaseName: 'Jewel' }, [], testCtx).valid).toBe(false);
+  });
+
+  it('F09 Vaal covers nothing, implicit, reroll, extra socket and omen removal of nothing', () => {
+    const { testCtx, item, add } = fixture(); add('P0'); add('S0');
+    const outcomes = [0, 0.25, 0.5, 0.999].map((roll) => applyCraftAction(item, currency('testVaal'), [], testCtx, () => roll));
+    expect(outcomes.every((r) => r.ok && r.nextState.corrupted)).toBe(true);
+    expect(outcomes[0]?.nextState.prefixes).toEqual(item.prefixes);
+    expect(outcomes[1]?.nextState.corruptedImplicits).toHaveLength(1);
+    expect(outcomes[2]?.removedAffixes.length).toBeGreaterThanOrEqual(1);
+    expect(outcomes[2]?.removedAffixes.length).toBeLessThanOrEqual(2);
+    expect(outcomes[3]?.nextState.socketCount).toBe(2);
+    const guaranteed = applyCraftAction(item, currency('testVaal'), ['OmenofCorruption'], testCtx, () => 0);
+    expect(guaranteed.nextState.corruptedImplicits).toHaveLength(1);
+    const noOutcomes = { ...testCtx, mods: [] };
+    expect(validateCraftAction({ ...item, rarity: 'NORMAL', prefixes: [], suffixes: [], socketLimit: 0, socketCount: 0 }, currency('testVaal'), ['OmenofCorruption'], noOutcomes).valid).toBe(false);
+  });
+
+  it('F09 Vaal rerolls choose only victims with viable replacement pools', () => {
+    const { testCtx, item, add } = fixture(); add('P0'); add('P1');
+    testCtx.mods = [testCtx.modById.get('P0')!];
+    item.socketLimit = 0; item.socketCount = 0;
+    let draws = 0;
+    const result = applyCraftAction(item, currency('testVaal'), ['OmenofCorruption'], testCtx, () => draws++ === 1 ? 0 : 0.999);
+    expect(result.ok).toBe(true); expect(result.removedAffixes.map((a) => a.modId)).toEqual(['P0']);
+    expect(result.addedAffixes).toHaveLength(1);
+  });
+
+  it('F09 enforces weapon/armour/caster/flask qualityTarget restrictions', () => {
+    const { testCtx, item } = fixture();
+    const quality = testCtx.meta.currencies.find((c) => c.operation === 'quality')!;
+    for (const [target, goodClass, badClass] of [
+      ['weapon', 'Bow', 'Helmet'], ['armour', 'Helmet', 'Bow'], ['caster', 'Wand', 'Boots'], ['flask', 'Life Flask', 'Bow'],
+    ] as const) {
+      const custom = { ...testCtx, meta: { ...testCtx.meta, currencies: [{ ...quality, id: 'q', qualityTarget: target }] } };
+      expect(validateCraftAction({ ...item, itemClass: goodClass }, currency('q'), [], custom).valid).toBe(true);
+      expect(validateCraftAction({ ...item, itemClass: badClass }, currency('q'), [], custom).valid).toBe(false);
+    }
+  });
+
+  it('bridge suppresses replaced mark stats and preserves markers without structured metadata', () => {
+    const { testCtx, item, add } = fixture(); add('S0', { forgemark: { markId: 'bloodmark', kind: 'bloodmark', minLevel: 0 } });
+    item.corruptedImplicits = ['+5 to Strength'];
+    const exported = exportCraftingItemToCore(item);
+    expect(exported.explicits).toEqual(['{forgemark:bloodmark}{forgemarkside:S}Has an unrevealed Bloodmark']);
+    delete exported.craftState;
+    const imported = importCoreItemToCrafting(exported, testCtx);
+    expect(imported.suffixes[0]?.forgemark?.kind).toBe('bloodmark');
+    const again = exportCraftingItemToCore(imported);
+    expect(again.implicits.filter((l) => l === '+5 to Strength')).toHaveLength(1);
+  });
+
+  it('bridge preserves Bloodforged flags, sanctification, corrupted implicits, pending marks and compound affixes', () => {
+    const { testCtx, item, add } = fixture();
+    add('blood', { isBloodforged: true, isFractured: true, sanctifiedMultiplier: 1.1 });
+    add('P0', { forgemark: { markId: 'forge', kind: 'forgemark', minLevel: 0 } });
+    item.sanctified = true; item.corrupted = true; item.corruptedImplicits = ['+5 to Strength'];
+    const core = exportCraftingItemToCore(item);
+    expect(core.implicits).toContain('+5 to Strength'); expect(core.sanctified).toBe(true);
+    expect(core.explicits.some((l) => l.includes('{bloodforged}'))).toBe(true);
+    const imported = importCoreItemToCrafting(core, testCtx);
+    expect(imported.sanctified).toBe(true); expect(imported.corruptedImplicits).toEqual(['+5 to Strength']);
+    expect(imported.implicits).toEqual(item.implicits); expect(imported.prefixes).toEqual(item.prefixes); expect(imported.suffixes).toEqual(item.suffixes);
+    imported.prefixes[0]!.forgemark!.minLevel = 35;
+    expect(item.prefixes[0]?.forgemark?.minLevel).toBe(0);
+  });
+
+  it('review regressions: destroyed export clears stats, Flux ignores forgemarks, Belt mark routing, refined catalyst & 0-socket round-trip, and Delirium essence', () => {
+    const ctx = buildCraftDataContext()!;
+    // P1 #2: Destroyed Jewel must export zero combat stats/sockets
+    const jewel = createBlankCraftingItem('Ruby', ctx, { itemLevel: 82, rarity: 'RARE' });
+    const jewelPool = computePoolProbabilities(jewel, ctx, { allowedSides: ['P'] });
+    const jewelMod = jewelPool.prefixGroups[0]!.tiers[0]!.mod;
+    jewel.prefixes.push(instantiateRolledMod(jewelMod, 'P', () => 0.5));
+    jewel.destroyed = true;
+    const destroyedCore = exportCraftingItemToCore(jewel);
+    expect(destroyedCore.explicits).toEqual([]);
+    expect(destroyedCore.implicits).toEqual([]);
+    expect(destroyedCore.socketCount).toBe(0);
+    expect(destroyedCore.corrupted).toBe(true);
+
+    // P1 #4: Resistance Flux must exclude forgemarked resistance modifiers
+    const amulet = createBlankCraftingItem('Crimson Amulet', ctx, { itemLevel: 82, rarity: 'RARE' });
+    const fireRes = ctx.mods.find((m) => m.p === 'item' && m.g === 'FireResistance' && m.t === 'S')!;
+    const fireAff = instantiateRolledMod(fireRes, 'S', () => 0.5);
+    amulet.suffixes.push(fireAff);
+    const marked = applyCraftAction(amulet, { kind: 'mark', id: 'ConquerorsReforgeJewelleryLow', targetUid: fireAff.uid }, [], ctx, () => 0);
+    expect(marked.ok).toBe(true);
+    expect(validateCraftAction(marked.nextState, { kind: 'flux', id: 'VoidFlux' }, [], ctx).valid).toBe(false);
+
+    // P2 #6: Belt accepts Armour/Belt marks (and Amulet/Belt Vampire bloodmark) and rejects Jewellery-only marks
+    const belt = createBlankCraftingItem('Rawhide Belt', ctx, { itemLevel: 82, rarity: 'RARE' });
+    const beltLife = ctx.mods.find((m) => m.p === 'item' && m.g === 'IncreasedLife' && m.t === 'P')!;
+    const beltRes = ctx.mods.find((m) => m.p === 'item' && m.g === 'FireResistance' && m.t === 'S')!;
+    const beltP = instantiateRolledMod(beltLife, 'P', () => 0.5);
+    const beltS = instantiateRolledMod(beltRes, 'S', () => 0.5);
+    belt.prefixes.push(beltP);
+    belt.suffixes.push(beltS);
+    expect(validateCraftAction(belt, { kind: 'mark', id: 'ConquerorsReforgeArmourLow', targetUid: beltP.uid }, [], ctx).valid).toBe(true);
+    expect(validateCraftAction(belt, { kind: 'mark', id: 'ConquerorsReforgeJewelleryLow', targetUid: beltP.uid }, [], ctx).valid).toBe(false);
+    expect(validateCraftAction(belt, { kind: 'mark', id: 'ConquerorsReforgeEzomyte', targetUid: beltS.uid }, [], ctx).valid).toBe(false);
+    expect(validateCraftAction(belt, { kind: 'mark', id: 'ConquerorsReforgeVampireJewellery', targetUid: beltS.uid }, [], ctx).valid).toBe(true);
+
+    // P2 #7: Refined Jewel Catalyst round-trips cleanly without collapsing into Jewellery Catalyst
+    const catJewel = createBlankCraftingItem('Ruby', ctx, { itemLevel: 82, rarity: 'RARE' });
+    const catApplied = applyCraftAction(catJewel, { kind: 'catalyst', id: 'CurrencyJewelQualityLife', amount: 20 }, [], ctx, () => 0);
+    expect(catApplied.ok).toBe(true);
+    const catReimported = importCoreItemToCrafting(exportCraftingItemToCore(catApplied.nextState), ctx);
+    expect(catReimported.catalystId).toBe('CurrencyJewelQualityLife');
+    expect(catReimported.catalystQuality).toBe(20);
+
+    // P2 #8: Explicit 0 sockets survives bridge round-trip without reverting to socketLimit
+    const sledge = createBlankCraftingItem('Aberrant Sledge', ctx, { itemLevel: 82, rarity: 'NORMAL' });
+    sledge.socketCount = 0;
+    const sledgeReimported = importCoreItemToCrafting(exportCraftingItemToCore(sledge), ctx);
+    expect(sledgeReimported.socketCount).toBe(0);
+
+    // P2 #10: Essence of Delirium resolves EssenceGrantedPassive cleanly on Rare Body Armour
+    const chest = createBlankCraftingItem('Rusted Cuirass', ctx, { itemLevel: 82, rarity: 'RARE' });
+    chest.prefixes.push(instantiateRolledMod(beltLife, 'P', () => 0.5));
+    const delCheck = validateCraftAction(chest, { kind: 'essence', id: 'CurrencyCorruptedEssenceDelirium' }, [], ctx);
+    expect(delCheck.valid).toBe(true);
+    const delRes = applyCraftAction(chest, { kind: 'essence', id: 'CurrencyCorruptedEssenceDelirium' }, [], ctx, () => 0);
+    expect(delRes.ok).toBe(true);
+    expect(delRes.addedAffixes[0]?.modId).toBe('EssenceGrantedPassive');
+  });
+});
