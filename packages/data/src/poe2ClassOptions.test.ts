@@ -107,6 +107,49 @@ describe('official PoE 2 1.0 Simplified Chinese names', () => {
     expect(tree10.nodes[2349]?.statsZh?.join('\n')).toContain('怒海导体');
     expect(tree10.nodes[5252]?.statsZh?.join('\n')).toContain('怒海导体');
     expect(tree10.nodes[635]?.variantEffects?.find((v) => v.name.en === 'Forge of the Molten One')?.statsZh?.[0]).toBe('赋予技能：熔岩者的锻炉');
+    // Verified PoE 2 1.0 passive tree, support gem, base item, and unique CN alignments
+    expect(tree10.nodes[32979]?.name.zh).toBe('刀剑宗师');
+    expect(tree10.nodes[8509]?.name.zh).toBe('你受到的暴击伤害加成');
+    expect(tree10.nodes[59061]?.name.zh).toBe('你受到的暴击伤害加成');
+    expect(tree10.nodes[11871]?.name.zh).toBe('对致盲目标的伤害');
+    expect(tree10.nodes[37519]?.name.zh).toBe('移动速度和你受到的减速效果');
+    expect(tree10.nodes[40377]?.name.zh).toBe('护甲对元素伤害生效和能量护盾');
+
+    const poe2Gems = loadJson<{ gems: Array<{ id: string; en: string; zh: string }> }>('poe2-gems.json').gems;
+    const gemById = new Map(poe2Gems.map((g) => [g.id, g]));
+    for (const [id, expectedZh] of [
+      ['poe2_armourbreaksupport', '护甲粉碎'],
+      ['poe2_bountysupport', '丰饶'],
+      ['poe2_freshclipsupport', '新装箭匣'],
+      ['poe2_jaggedgroundsupport', '崎岖之地'],
+      ['poe2_novaprojectilessupport', '新星投射物'],
+      ['poe2_pinsupport', '定身'],
+      ['poe2_practicalmagicsupport', '实用魔法'],
+      ['poe2_profanitysupport', '亵渎'],
+      ['poe2_projectileaccelerationsupport', '投射物加速'],
+      ['poe2_remnantpotencysupport', '残片效能'],
+      ['poe2_upheavalsupport', '剧变'],
+      ['poe2_imminentdoomsupport', '末日迫近'],
+    ] as const) {
+      expect(gemById.get(id)?.zh, `gem ${id}`).toBe(expectedZh);
+    }
+
+    const poe2Bases = loadJson<{ bases: Record<string, { zh: string }> }>('poe2-bases.json').bases;
+    expect(poe2Bases['Phantom Kris']?.zh).toBe('幻影匕首');
+    expect(poe2Bases['Robust Crossbow']?.zh).toBe('强固战弩');
+
+    const poe2Uniques = loadJson<{ uniques: Array<{ en: string; zh: string }> }>('poe2-uniques.json').uniques;
+    const uniqueByEn = new Map(poe2Uniques.map((u) => [u.en, u]));
+    for (const [en, expectedZh] of [
+      ["Death's Harp", '冥使之弦'],
+      ['Amor Mandragora', '爱神曼陀罗'],
+      ['Fury of the King', '君王之怒'],
+      ["Hysseg's Claw", '西赛格之爪'],
+      ['Spiteful Floret', '怨毒之花'],
+      ['Surge of the Tide', '奔涌潮汐'],
+    ] as const) {
+      expect(uniqueByEn.get(en)?.zh, `unique ${en}`).toBe(expectedZh);
+    }
 
     // PoE 2 0.5 & PoE 1 3.30 official CN alignments
     const tree05 = hydrateCompactTree(loadJson<CompactTreePayload>('poe2-tree-0_5.json'));

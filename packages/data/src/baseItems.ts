@@ -438,7 +438,8 @@ const POE2_OFFICIAL_CN_BASE_NAMES: Readonly<Record<string, string>> = {
   "Cursed Blade": "诅咒之刃",
   "Primordial Blade": "始源之刃",
   "Bladed Spear": "剑刃长矛",
-  "Phantom Kris": "幻影短剑",
+  "Phantom Kris": "幻影匕首",
+  "Robust Crossbow": "强固战弩",
   "Hexed Blade": "巫蛊之刃",
   "Honed Dagger": "磨砺匕首",
   "Ornate Knife": "华丽小刀",
@@ -1020,6 +1021,7 @@ export const POE2_CN_BASE_ALIASES: Readonly<Record<string, string>> = {
   万用腰带: 'Utility Belt',
   精致腰带: 'Fine Belt',
   重革腰带: 'Heavy Belt',
+  幻影短剑: 'Phantom Kris',
 };
 
 /** Well-known PoE 1 CN base names not covered by unique item base catalogs. */

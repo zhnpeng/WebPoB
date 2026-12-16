@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.9.28",
+    "date": "2026-12-16",
+    "notes": {
+      "zh-CN": [
+        "按国服 1.0 客户端实装译名进一步校准 PoE 2 1.0 简体中文词条：对齐「刀剑宗师」等 6 处天赋节点名、「护甲粉碎」「亵渎」「末日迫近」等 12 颗辅助宝石名（并去除无阶辅助多余的「I」后缀）、「幻影匕首」「强固战弩」2 件底材名，以及「冥使之弦」「爱神曼陀罗」「君王之怒」「西赛格之爪」「怨毒之花」「奔涌潮汐」6 件传奇装备译名。"
+      ],
+      "zh-TW": [
+        "依簡體中文 1.0 客戶端實裝譯名進一步校準 PoE 2 1.0 簡體中文名稱：對齊 6 處天賦節點名、12 顆輔助寶石名（移除無階輔助多餘的「I」後綴）、2 件武器基底名及 6 件傳奇裝備名稱（繁體中文名稱維持不變）。"
+      ],
+      "en": [
+        "Further aligned PoE 2 1.0 Simplified Chinese localization with live CN 1.0 client names across 6 passive nodes (including Blademaster), 12 support gems (including Armour Break, Profanity, Imminent Doom, and removing stray tier-I suffixes on tierless supports), 2 weapon bases (Phantom Kris and Robust Crossbow), and 6 uniques (Death's Harp, Amor Mandragora, Fury of the King, Hysseg's Claw, Spiteful Floret, and Surge of the Tide)."
+      ]
+    }
+  },
+  {
     "version": "0.9.27",
     "date": "2026-12-16",
     "notes": {
