@@ -592,7 +592,7 @@ describe('PoE 2 Sync #37 end-to-end calculation integration', () => {
     expect(shapeOn.offence.thornsPhysicalMax).toBe(120);
   });
 
-  it('computes Companion (15s -> 10s at +50% speed) and Skeletal Warrior (12s override) revival timers end-to-end', () => {
+  it('computes Companion (15s -> 10s at +50% speed) and Skeletal Warrior (7.5s -> 5s in v0.26.0) revival timers end-to-end', () => {
     const companionBase = calculateBuild(makeBuild({
       skills: [makeSkillGroup('main', ['poe2_tamebeast'])],
     }));
@@ -609,7 +609,7 @@ describe('PoE 2 Sync #37 end-to-end calculation integration', () => {
     }));
     expect(companionBase.offence.minionRevivalTime).toBe(15);
     expect(companionFast.offence.minionRevivalTime).toBe(10);
-    expect(skelBase.offence.minionRevivalTime).toBe(12);
-    expect(skelFast.offence.minionRevivalTime).toBe(8);
+    expect(skelBase.offence.minionRevivalTime).toBe(7.5);
+    expect(skelFast.offence.minionRevivalTime).toBe(5);
   });
 });

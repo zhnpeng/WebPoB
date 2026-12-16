@@ -23,6 +23,8 @@ import {
   POE2_OFF_TREE_NOTABLES,
   evaluatePoe2FromNothingJewel,
   evaluatePoe2TimeLostJewel,
+  getPoe2JewelDistanceMultiplier,
+  getPoe2JewelRadiusPx,
   getPoe2SocketJewelEffect,
   isPoe2AttributeTravelSmall,
   isPoe2SinisterSocketJewel,
@@ -30,7 +32,9 @@ import {
   setPoe2SocketJewelEffect,
 } from './poe2/jewelAndTreePoe2.js';
 export {
+  getPoe2JewelDistanceMultiplier,
   getPoe2JewelRadiusBounds,
+  getPoe2JewelRadiusPx,
   prunePoe2OrphanAllocations,
 } from './poe2/jewelAndTreePoe2.js';
 
@@ -157,8 +161,9 @@ function getActiveEquippedItemsForAnoints(build: Build): Item[] {
  * Official PoB pixel radii for jewel radius evaluation.
  * - PoE 1 (3.16+ including 3.30): Small 960, Medium 1440, Large 1800, Very Large 2400, Massive 2880.
  *   (Pre-3.16 trees <= 3.15: Small 800, Medium 1200, Large 1500, Very Large 1800).
- * - PoE 2 (0.1 / 0.5): Base (1000 / 1150 / 1300 / 1500) × PassiveTreeJewelDistanceMultiplier (1.2)
- *   = Small 1200, Medium 1380, Large 1560, Very Large 1800.
+ * - PoE 2 (1.0+): Base (1000 / 1150 / 1300 / 1500) × PassiveTreeJewelDistanceMultiplier (0.84)
+ *   = Small 840, Medium 966, Large 1092, Very Large 1260.
+ *   (Pre-1.0 trees 0.1–0.5 use multiplier 1.2: Small 1200, Medium 1380, Large 1560, Very Large 1800).
  */
 export function getJewelRadiusPx(
   label: JewelRadiusLabel,
@@ -166,17 +171,7 @@ export function getJewelRadiusPx(
   treeVersion?: string,
 ): number {
   if (game === 'poe2') {
-    switch (label) {
-      case 'Small':
-        return 1200; // 1000 * 1.2
-      case 'Medium':
-        return 1380; // 1150 * 1.2
-      case 'Large':
-        return 1560; // 1300 * 1.2
-      case 'Very Large':
-      case 'Massive':
-        return 1800; // 1500 * 1.2
-    }
+    return getPoe2JewelRadiusPx(label, treeVersion);
   }
 
   // PoE 1: check if legacy <= 3.15 tree

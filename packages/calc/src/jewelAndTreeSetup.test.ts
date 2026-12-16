@@ -383,6 +383,22 @@ describe('computeJewelEffectScale & scaleStatLineNumeric', () => {
   });
 });
 
+describe('versioned jewel radius contracts', () => {
+  it.each([
+    ['Small', 840, 1200, 960, 800],
+    ['Medium', 966, 1380, 1440, 1200],
+    ['Large', 1092, 1560, 1800, 1500],
+    ['Very Large', 1260, 1800, 2400, 1800],
+    ['Massive', 1260, 1800, 2880, 1800],
+  ] as const)('preserves both games and historical versions for %s', (label, current, historical, poe1, legacyPoe1) => {
+    expect(getJewelRadiusPx(label, 'poe2', '1_0')).toBe(current);
+    expect(getJewelRadiusPx(label, 'poe2')).toBe(current);
+    expect(getJewelRadiusPx(label, 'poe2', '0_5')).toBe(historical);
+    expect(getJewelRadiusPx(label, 'poe1', '3_30')).toBe(poe1);
+    expect(getJewelRadiusPx(label, 'poe1', '3_15')).toBe(legacyPoe1);
+  });
+});
+
 describe('evaluateRadiusAndDistanceJewels', () => {
   it('evaluates PoE 2 Time-Lost Notable radius grants, Notable Effect (+22%), and Against the Darkness', () => {
     const tree: PassiveTreeData = {
@@ -420,8 +436,8 @@ describe('evaluateRadiusAndDistanceJewels', () => {
       ],
     });
 
-    expect(getJewelRadiusPx('Very Large', 'poe2')).toBe(1800);
-    expect(getJewelRadiusPx('Large', 'poe2')).toBe(1560);
+    expect(getJewelRadiusPx('Very Large', 'poe2', tree.version)).toBe(1800);
+    expect(getJewelRadiusPx('Large', 'poe2', tree.version)).toBe(1560);
 
     const active = new Set([1, 100, 101, 102, 103, 104]);
     const res = evaluateRadiusAndDistanceJewels(
@@ -449,6 +465,19 @@ describe('evaluateRadiusAndDistanceJewels', () => {
     expect(atdLines).toEqual([
       'Gain 4% of Damage as Extra Cold Damage',
     ]);
+  });
+
+  it('preserves PoE 1 radius-grant diagnostics when another jewel socket is nearby', () => {
+    const tree: PassiveTreeData = { game: 'poe1', version: '3_30', classStartNodeIds: {}, nodes: {
+      1: mkNode(1, 'Socket', 'jewel', 0, 0),
+      2: mkNode(2, 'Nearby socket', 'jewel', 100, 0),
+      3: mkNode(3, 'Notable', 'notable', 100, 0),
+    } };
+    const item = mkItem({ id: 'poe1-radius', name: 'Synthetic', baseName: 'Cobalt Jewel',
+      explicits: ['Notable Passive Skills in Radius also grant +7 to maximum Life'] });
+    const result = evaluateRadiusAndDistanceJewels([{ nodeId: 1, jewel: item }], tree, new Set([1, 2, 3]), 0);
+    expect(result.details[0]).toMatchObject({ nodesInRadius: 2, notablesInRadius: 1 });
+    expect(result.addedStatLines.flatMap(entry => entry.lines)).toEqual(['+7 to maximum Life']);
   });
 
   it('evaluates PoE 1 The Light of Meaning, Might of the Meek, and Fluid Motion attribute conversion', () => {

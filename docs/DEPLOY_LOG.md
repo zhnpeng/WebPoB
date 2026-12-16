@@ -4,6 +4,18 @@
 
 | 时间 (UTC) | 操作 | 环境 | 版本 | Commit | Deployment | 结果 | 独立记录 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 2026-12-16T01:29:57.244Z | `PROD_DEPLOY` | Production | `v0.9.28` | `a7a4835` | `fca16525` | Smoke 4/4 PASS | [2026-12-16-0129-prod-v0.9.28.md](./deploys/2026-12-16-0129-prod-v0.9.28.md) |
+| 2026-12-15T23:43:44.927Z | `PROD_DEPLOY` | Production | `v0.9.27` | `f020476` | `27f4e39a` | Smoke 4/4 PASS | [2026-12-15-2343-prod-v0.9.27.md](./deploys/2026-12-15-2343-prod-v0.9.27.md) |
+| 2026-12-15T16:12:58.002Z | `PROD_DEPLOY` | Production | `v0.9.26` | `f8fbe0d` | `d7b61559` | Smoke 4/4 PASS | [2026-12-15-1612-prod-v0.9.26.md](./deploys/2026-12-15-1612-prod-v0.9.26.md) |
+| 2026-12-15T12:59:09.477Z | `PROD_DEPLOY` | Production | `v0.9.25` | `4ba34ac` | `4c465787` | Smoke 4/4 PASS | [2026-12-15-1259-prod-v0.9.25.md](./deploys/2026-12-15-1259-prod-v0.9.25.md) |
+| 2026-12-15T07:30:40.542Z | `PROD_DEPLOY` | Production | `v0.9.24` | `76ee4e4` | `562e71e6` | Smoke 4/4 PASS | [2026-12-15-0730-prod-v0.9.24.md](./deploys/2026-12-15-0730-prod-v0.9.24.md) |
+| 2026-12-15T02:06:19.810Z | `PROD_DEPLOY` | Production | `v0.9.23` | `760487d` | `5edf7fd7` | Smoke 4/4 PASS | [2026-12-15-0206-prod-v0.9.23.md](./deploys/2026-12-15-0206-prod-v0.9.23.md) |
+| 2026-12-14T17:15:13.530Z | `PROD_DEPLOY` | Production | `v0.9.22` | `9a0d189` | `9066fc93` | Smoke 4/4 PASS | [2026-12-14-1715-prod-v0.9.22.md](./deploys/2026-12-14-1715-prod-v0.9.22.md) |
+| 2026-12-14T15:59:37.232Z | `PROD_DEPLOY` | Production | `v0.9.21` | `ba16336` | `114882ed` | Smoke 4/4 PASS | [2026-12-14-1559-prod-v0.9.21.md](./deploys/2026-12-14-1559-prod-v0.9.21.md) |
+| 2026-12-14T14:20:27.616Z | `PROD_DEPLOY` | Production | `v0.9.20` | `58c7697` | `2b6bdd6d` | Smoke 4/4 PASS | [2026-12-14-1420-prod-v0.9.20.md](./deploys/2026-12-14-1420-prod-v0.9.20.md) |
+| 2026-12-14T12:01:13.470Z | `PROD_DEPLOY` | Production | `v0.9.19` | `e3fd6f1` | `2ffab834` | Smoke 4/4 PASS | [2026-12-14-1201-prod-v0.9.19.md](./deploys/2026-12-14-1201-prod-v0.9.19.md) |
+| 2026-12-14T06:57:33.903Z | `PROD_DEPLOY` | Production | `v0.9.18` | `4bce00c` | `eedd42dd` | Smoke 4/4 PASS | [2026-12-14-0657-prod-v0.9.18.md](./deploys/2026-12-14-0657-prod-v0.9.18.md) |
+| 2026-12-14T01:51:00.888Z | `PROD_DEPLOY` | Production | `v0.9.17` | `0992fbf` | `461ccbae` | Smoke 4/4 PASS | [2026-12-14-0151-prod-v0.9.17.md](./deploys/2026-12-14-0151-prod-v0.9.17.md) |
 | 2026-12-13T15:00:17.005Z | `PROD_DEPLOY` | Production | `v0.9.16` | `002ceb8` | `46e9b126` | Smoke 4/4 PASS | [2026-12-13-1500-prod-v0.9.16.md](./deploys/2026-12-13-1500-prod-v0.9.16.md) |
 | 2026-12-13T13:00:07.190Z | `PROD_DEPLOY` | Production | `v0.9.15` | `1eb1ca6` | `15648980` | Smoke 4/4 PASS | [2026-12-13-1300-prod-v0.9.15.md](./deploys/2026-12-13-1300-prod-v0.9.15.md) |
 | 2026-12-13T11:12:29.855Z | `PROD_DEPLOY` | Production | `v0.9.14` | `afedec3` | `f2440c4d` | Smoke 4/4 PASS | [2026-12-13-1112-prod-v0.9.14.md](./deploys/2026-12-13-1112-prod-v0.9.14.md) |

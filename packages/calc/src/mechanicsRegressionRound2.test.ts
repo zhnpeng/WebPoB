@@ -2392,13 +2392,13 @@ Implicits: 1
       const byId1 = new Map<string, any>(poe1Raw.gems.map((g: any) => [g.id, g]));
       const byId2 = new Map<string, any>(poe2Raw.gems.map((g: any) => [g.id, g]));
 
-      // PoE 2 non-L20 primary spells match upstream PoB2 calcLib.buildSkillInstanceStats to the integer
-      expect(byId2.get('poe2_grimpillars')?.ls?.['27']?.bd?.Cold).toEqual([252, 379]);
-      expect(byId2.get('poe2_grimpillars')?.ls?.['32']?.bd?.Cold).toEqual([495, 743]);
+      // PoE 2 non-L20 primary spells match upstream PoB2 v0.26.0 calcLib.buildSkillInstanceStats to the integer
+      expect(byId2.get('poe2_grimpillars')?.ls?.['27']?.bd?.Cold).toEqual([182, 272]);
+      expect(byId2.get('poe2_grimpillars')?.ls?.['32']?.bd?.Cold).toEqual([345, 517]);
       expect(byId2.get('poe2_essencedrain')?.ls?.['24']?.bd?.Chaos).toEqual([230, 428]);
       expect(byId2.get('poe2_comet')?.ls?.['34']?.bd?.Cold).toEqual([5627, 8440]);
       expect(byId2.get('poe2_comet')?.ls?.['39']?.bd?.Cold).toEqual([11808, 17713]);
-      expect(byId2.get('poe2_volcano')?.ls?.['32']?.bd?.Fire).toEqual([560, 840]);
+      expect(byId2.get('poe2_volcano')?.ls?.['32']?.bd?.Fire).toEqual([644, 966]);
       expect(byId2.get('poe2_frostbolt')?.ls?.['18']?.bd?.Cold).toEqual([112, 168]);
 
       // PoE 2 restored multi-part L1..L40 scaling (8 statSets) & Void Illusion / Shield Block AM
@@ -2406,8 +2406,8 @@ Implicits: 1
       expect(skyfallPart2?.ls?.['24']?.bd?.Physical).toEqual([962, 1443]);
       expect(skyfallPart2?.ls?.['32']?.bd?.Cold).toEqual([2958, 4438]);
       const fireballPart2 = byId2.get('poe2_fireball')?.parts?.find((p: any) => p.idx === 2);
-      expect(fireballPart2?.ls?.['24']?.bd?.Fire).toEqual([364, 546]);
-      expect(fireballPart2?.ls?.['32']?.bd?.Fire).toEqual([956, 1434]);
+      expect(fireballPart2?.ls?.['24']?.bd?.Fire).toEqual([443, 665]);
+      expect(fireballPart2?.ls?.['32']?.bd?.Fire).toEqual([1232, 1849]);
       const emberPart2 = byId2.get('poe2_emberfusillade')?.parts?.find((p: any) => p.idx === 2);
       expect(emberPart2?.ls?.['24']?.bd?.Fire).toEqual([325, 488]);
       expect(emberPart2?.ls?.['32']?.bd?.Fire).toEqual([905, 1357]);

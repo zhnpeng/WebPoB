@@ -216,6 +216,8 @@ export function showGemStageCount(def: GemDefinition, gem: GemInstance, group?: 
     (def.altIds ?? []).some(id => /FlickerStrike/i.test(id)) ||
     ((def.id === 'poe2_fallingthunder' || def.name.en === 'Falling Thunder') && resolveEffectiveSkillPart(gem, group) === 2) ||
     (def.altIds ?? []).some(id => /WhirlingAssault/i.test(id)) ||
+    // Legacy timing-based controls remain supported. additionalAttackTime only changes
+    // base weapon timing; actual staged skills retain Channel/Stage metadata or explicit IDs.
     (def.compiledMods ?? []).some(mod => mod.name === 'TotalAttackTime' && Number(mod.value) > 0) ||
     (def.skillTypes ?? []).some(type => /Channel|Stage/i.test(type)) ||
     /blade flurry|scourge arrow|incinerate|divine ire|flameblast|storm burst|winter orb|bv|blade vortex|reap|exsanguinate/i.test(def.name.en)

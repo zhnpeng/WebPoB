@@ -143,6 +143,9 @@ export interface SpeedBreakdownMeta {
   castOverrideLocalWeaponSpeedInc?: number;
   /** Flat base attack/cast time modifier (`BASE` `Speed`, seconds). */
   flatBaseSpeedTime: number;
+  /** Skill base attack time, before and after the skill's base attack speed multiplier (seconds). */
+  rawAdditionalAttackTimeSec?: number;
+  additionalAttackTimeSec?: number;
   /** Effective base rate (`1 / baseTimeSec`) AFTER `skillAttackSpeedMultiplier` & flat base time, BEFORE INC/MORE/ActionSpeed. */
   effectiveBaseSpeed: number;
   /** Stat names queried for INC/MORE speed. */
@@ -252,6 +255,10 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     effectiveSkillTypeSet.has('mine') ||
     effectiveSkillTypeSet.has('remotemined') ||
     activeDef.tags.some((t) => t.toLowerCase() === 'mine');
+  const rawAdditionalAttackTime = isAttack
+    ? Number(activeSkillData?.additionalAttackTime ?? activeDef.skillData?.additionalAttackTime ?? 0)
+    : 0;
+  const hasAdditionalAttackTime = rawAdditionalAttackTime > 0 && !activeSkillData?.castTimeOverridesAttackTime;
   // PoE 2 Unarmed / Concoction base attack rate is 1.65 (Data/Misc.lua; Concoctions apply -15% -> 1.4025)
   const weaponBaseAps =
     isNonWeaponAttack ? 1 / Math.max(0.001, activeDef.castTime ?? 1)
@@ -262,8 +269,9 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
       : build.game === 'poe1' && isDualWield && offWeaponStats && skillDb.flag('UseOffhandAttackSpeed', flags, kwFlags)
         ? offWeaponStats.attacksPerSecond
       : isDualWield && mainWeaponStats && offWeaponStats
-        // PoE 2 1.0 averages weapon APS for simultaneous hits; alternating uses attack times.
-        ? build.game === 'poe2' && activeSkillData?.doubleHitsWhenDualWielding
+        // Added base time is applied per hand before upstream's harmonic speed combination,
+        // for both alternating and double hits. Preserve legacy cadence without added time.
+        ? build.game === 'poe2' && activeSkillData?.doubleHitsWhenDualWielding && !hasAdditionalAttackTime
           ? (mainWeaponStats.attacksPerSecond + offWeaponStats.attacksPerSecond) / 2
           : 2 / (1 / Math.max(0.1, mainWeaponStats.attacksPerSecond) + 1 / Math.max(0.1, offWeaponStats.attacksPerSecond))
         : (weaponStats?.attacksPerSecond ?? (build.game === 'poe2' ? 1.65 : 1.2));
@@ -273,15 +281,25 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     ((build.game !== 'poe2' || isShieldOffHandAttack) && typeof rawFixedAttackTime === 'number' && rawFixedAttackTime > 0
       ? rawFixedAttackTime
       : undefined);
+  const isDualWieldMaceStrike = build.game === 'poe2' && activeDef.id === 'poe2_playerdefault1hmace' && isDualWield;
   const sdataAtkSpeedMult =
-    activeDef.attackSpeedMultiplier === undefined && typeof activeSkillData?.attackSpeedMultiplier === 'number'
+    (activeDef.attackSpeedMultiplier === undefined || (isDualWieldMaceStrike && activeDef.attackSpeedMultiplier === 1)) &&
+    typeof activeSkillData?.attackSpeedMultiplier === 'number'
       ? Math.max(0.05, 1 + activeSkillData.attackSpeedMultiplier / 100)
       : undefined;
-  const resolvedAtkSpeedMult =
+  const explicitAtkSpeedMult =
     (usePartOverride ? resolvedPartStats?.attackSpeedMultiplier : undefined) ??
+    (isDualWieldMaceStrike && activeDef.attackSpeedMultiplier === 1 ? sdataAtkSpeedMult : undefined) ??
     activeDef.attackSpeedMultiplier ??
-    sdataAtkSpeedMult ??
-    1;
+    sdataAtkSpeedMult;
+  // The compact loader supplies a neutral 1.0 even when the gem has no explicit ASM.
+  const resolvedAtkSpeedMult = isDualWieldMaceStrike &&
+    (explicitAtkSpeedMult === undefined || explicitAtkSpeedMult === 1) && activeSkillData?.attackSpeedMultiplier === undefined
+    ? 1.3
+    : explicitAtkSpeedMult ?? 1;
+  const additionalAttackTimeScaled = hasAdditionalAttackTime
+    ? rawAdditionalAttackTime / Math.max(0.05, resolvedAtkSpeedMult)
+    : 0;
   // PoE 2 Barrage Repeats buff (`CalcOffence.lua:1114-1127`)
   if (
     build.game === 'poe2' &&
@@ -445,7 +463,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     baseTimeSec = 0.3;
     baseSpeedKind = 'mine';
     rawBaseSpeed = 1 / 0.3;
-  } else if (isTrapSkill) {
+  } else if (isTrapSkill && !(build.game === 'poe2' && isAttack)) {
     baseTimeSec = 0.6;
     baseSpeedKind = 'trap';
     rawBaseSpeed = 1 / 0.6;
@@ -470,12 +488,14 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
       rawBaseSpeed = 1 / rawCastTimeSec;
       castOverrideLocalWeaponSpeedInc = localWepSpdInc;
     } else if (skillFixedAttackTimeMs !== undefined) {
-      baseTimeSec = skillFixedAttackTimeMs / 1000 / Math.max(0.05, resolvedAtkSpeedMult) + flatBaseSpeedTime;
+      baseTimeSec = skillFixedAttackTimeMs / 1000 / Math.max(0.05, resolvedAtkSpeedMult) + additionalAttackTimeScaled + flatBaseSpeedTime;
       baseSpeedKind = 'fixed_attack';
       rawBaseSpeed = 1000 / skillFixedAttackTimeMs;
       appliedAtkSpeedMult = resolvedAtkSpeedMult;
     } else {
-      baseTimeSec = 1 / Math.max(0.05, weaponBaseAps * resolvedAtkSpeedMult) + flatBaseSpeedTime;
+      // (weapon attack time + additional attack time) / skill speed multiplier,
+      // then BASE Speed. INC/MORE Speed scales this entire base time below.
+      baseTimeSec = 1 / Math.max(0.05, weaponBaseAps * resolvedAtkSpeedMult) + additionalAttackTimeScaled + flatBaseSpeedTime;
       baseSpeedKind = isNonWeaponAttack
         ? 'non_weapon_attack'
         : (build.game === 'poe2' && isUnarmedConcoction) || (!weaponStats && !mainWeaponStats)
@@ -614,8 +634,8 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     if (mhDeltaInc !== 0 || ohDeltaInc !== 0) {
       const mhMult = Math.max(0.05, 1 + (speedInc + mhDeltaInc) / 100) * speedMore;
       const ohMult = Math.max(0.05, 1 + (speedInc + ohDeltaInc) / 100) * speedMore;
-      const mhBaseTime = 1 / Math.max(0.05, mainWeaponStats.attacksPerSecond * resolvedAtkSpeedMult) + flatBaseSpeedTime;
-      const ohBaseTime = 1 / Math.max(0.05, offWeaponStats.attacksPerSecond * resolvedAtkSpeedMult) + flatBaseSpeedTime;
+      const mhBaseTime = 1 / Math.max(0.05, mainWeaponStats.attacksPerSecond * resolvedAtkSpeedMult) + additionalAttackTimeScaled + flatBaseSpeedTime;
+      const ohBaseTime = 1 / Math.max(0.05, offWeaponStats.attacksPerSecond * resolvedAtkSpeedMult) + additionalAttackTimeScaled + flatBaseSpeedTime;
       totalUseTimeSec = (mhBaseTime / mhMult + ohBaseTime / ohMult) / 2 + extraTotalAttackTime;
       const diffIncSources = (
         handSources: Array<{ source: string; type: string; value: number | string }>,
@@ -710,34 +730,65 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     }
   }
   const baseSkillCooldown =
-    activeDef.cooldown ??
-    (typeof activeSkillData?.cooldown === 'number' && activeSkillData.cooldown > 0
-      ? activeSkillData.cooldown
+    (activeDef.cooldown ??
+      (typeof activeSkillData?.cooldown === 'number' && activeSkillData.cooldown > 0
+        ? activeSkillData.cooldown
+        : 0)) +
+    (build.game === 'poe2' && !activeSkillData?.showAverage
+      ? Math.max(0, skillDb.sum('BASE', 'CooldownRecovery', flags, kwFlags))
       : 0);
+  const temporalisCooldown =
+    build.game === 'poe2' && baseSkillCooldown > 0
+      ? skillDb.sum('BASE', 'CooldownRecoveryFromTemporalis', flags, kwFlags)
+      : 0;
   const rawEffCooldown =
     baseSkillCooldown +
     supportAddedCooldown +
+    temporalisCooldown +
     Math.max(0, skillDb.sum('BASE', 'CooldownTime', flags, kwFlags));
-  const effCooldown = rawEffCooldown > 0 ? rawEffCooldown : undefined;
+  const effCooldown =
+    temporalisCooldown !== 0 && baseSkillCooldown > 0
+      ? Math.max(0.1, rawEffCooldown)
+      : rawEffCooldown > 0
+        ? rawEffCooldown
+        : undefined;
   let isCooldownCapped = false;
   let effectiveCooldownSec: number | undefined;
   let cooldownRepeats: number | undefined;
   let cooldownCapRate: number | undefined;
-  if (effCooldown && effCooldown > 0 && !specialSkillDmg.bypassCooldown) {
+  // PoE 2 traps with `showAverage` (e.g. Cluster Trap) report Trap Throwing Speed rather than
+  // capping Speed to `1 / effectiveCooldown` (matching PoB2 CalcOffence.lua:1892-1905).
+  const skipPoe2AverageTrapCooldownCap =
+    build.game === 'poe2' && isTrapSkill && Boolean(activeSkillData?.showAverage);
+  if (effCooldown && effCooldown > 0 && !specialSkillDmg.bypassCooldown && !skipPoe2AverageTrapCooldownCap) {
     const cdr = Math.max(0, skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags));
     const cdRepeats = Math.max(1, 1 + skillDb.sum('BASE', 'RepeatCount', flags, kwFlags));
-    const rawCooldownTime = effCooldown / ((1 + cdr / 100) *
+    let rawCooldownTime = rawEffCooldown / ((1 + cdr / 100) *
       (build.game === 'poe1' ? skillDb.more('CooldownRecovery', flags, kwFlags) : 1));
+    if (build.game === 'poe2' && baseSkillCooldown > 0 && temporalisCooldown !== 0) {
+      rawCooldownTime = Math.max(0.1, rawCooldownTime);
+    }
     const cooldownTime = build.game === 'poe1' && Number(activeSkillData?.storedUses ?? 1) <= 1
       ? Math.ceil(rawCooldownTime / 0.033 - 1e-9) * 0.033 : rawCooldownTime;
     const cdRate = cdRepeats / cooldownTime;
-    if (cdRate < speedExact) {
+    const isPoe2InbuiltCritTrigger =
+      build.game === 'poe2' &&
+      activeDef.id === 'poe2_uniquebreachlightningbolt' &&
+      Boolean(activeSkillData?.triggerOnCrit) &&
+      temporalisCooldown !== 0;
+    if (isPoe2InbuiltCritTrigger) {
       isCooldownCapped = true;
       effectiveCooldownSec = cooldownTime;
       cooldownRepeats = cdRepeats;
       cooldownCapRate = cdRate;
+      speedExact = cdRate;
+    } else if (cdRate < speedExact) {
+      isCooldownCapped = true;
+      effectiveCooldownSec = cooldownTime;
+      cooldownRepeats = cdRepeats;
+      cooldownCapRate = cdRate;
+      speedExact = cdRate;
     }
-    speedExact = Math.min(speedExact, cdRate);
   }
   let triggerRate: number | undefined;
   let triggerKind: SpeedBreakdownMeta['triggerKind'];
@@ -1175,39 +1226,43 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
           : skillDb.sum('BASE', 'CrossbowBoltCount', flags, kwFlags))
       : 0;
   const crossbowBaseReloadTable: Record<string, number> = {
-    'makeshift crossbow': 0.8,
-    'tense crossbow': 0.85,
-    'sturdy crossbow': 0.75,
-    'varnished crossbow': 0.8,
-    'dyad crossbow': 1.1,
     'alloy crossbow': 0.7,
-    'bombard crossbow': 0.75,
-    'construct crossbow': 0.8,
     'blackfire crossbow': 0.85,
-    'piercing crossbow': 0.85,
+    'bleak crossbow': 1,
+    'bombard crossbow': 0.75,
+    'cannonade crossbow': 0.75,
+    'conscripted instrument': 0.7,
+    'construct crossbow': 1,
     'cumbrous crossbow': 0.9,
     'dedalian crossbow': 0.85,
-    'esoteric crossbow': 0.8,
-    'taut crossbow': 0.85,
-    'robust crossbow': 0.75,
-    'painted crossbow': 0.8,
-    'twin crossbow': 1.1,
-    'cannonade crossbow': 0.75,
-    'bleak crossbow': 0.8,
-    'runeforged makeshift crossbow': 0.8,
-    'runeforged tense crossbow': 0.85,
-    'runemastered tense crossbow': 0.6,
-    'runeforged sturdy crossbow': 0.85,
-    'runeforged dyad crossbow': 1.1,
-    'runemastered dyad crossbow': 0.75,
-    'runeforged bombard crossbow': 0.75,
-    'stout crossbow': 0.75,
-    'engraved crossbow': 0.8,
-    'flexed crossbow': 0.85,
-    'gemini crossbow': 1.1,
-    'siege crossbow': 0.75,
-    'desolate crossbow': 0.8,
+    'desolate crossbow': 1,
+    'dyad crossbow': 0.8,
     'elegant crossbow': 0.85,
+    'engraved crossbow': 0.6,
+    'esoteric crossbow': 0.95,
+    'extravagant crossbow': 0.95,
+    'flexed crossbow': 0.85,
+    'gemini crossbow': 0.8,
+    'infernal crossbow': 0.85,
+    'intricate crossbow': 0.7,
+    'makeshift crossbow': 0.8,
+    'painted crossbow': 0.6,
+    'piercing crossbow': 0.85,
+    'robust crossbow': 0.75,
+    'runeforged bombard crossbow': 0.75,
+    'runeforged dyad crossbow': 0.8,
+    'runeforged makeshift crossbow': 0.8,
+    'runeforged sturdy crossbow': 0.75,
+    'runeforged tense crossbow': 0.85,
+    'runemastered dyad crossbow': 0.5,
+    'runemastered tense crossbow': 0.6,
+    'siege crossbow': 0.75,
+    'stout crossbow': 0.75,
+    'sturdy crossbow': 0.75,
+    'taut crossbow': 0.85,
+    'tense crossbow': 0.85,
+    'twin crossbow': 0.8,
+    'varnished crossbow': 0.6,
   };
   const rawWeaponCrossbowReload =
     activeWeapons.main?.baseName
@@ -1387,6 +1442,9 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     skillAttackSpeedMultiplier: hollowFormChannel ? 1 : appliedAtkSpeedMult,
     ...(castOverrideLocalWeaponSpeedInc !== 0 ? { castOverrideLocalWeaponSpeedInc } : {}),
     flatBaseSpeedTime: hollowFormChannel ? 0 : flatBaseSpeedTime,
+    ...(!hollowFormChannel && additionalAttackTimeScaled > 0 && baseSpeedKind !== 'mine' && baseSpeedKind !== 'trap'
+      ? { rawAdditionalAttackTimeSec: rawAdditionalAttackTime, additionalAttackTimeSec: additionalAttackTimeScaled }
+      : {}),
     effectiveBaseSpeed: hollowFormChannel ? 0.7 : effectiveBaseSpeed,
     speedStatNames,
     speedQueryFlags,

@@ -124,7 +124,7 @@ const POE2_POE2DB_NODE_OVERRIDES: Record<string, string> = {
   'Brain Storm': '头脑风暴',
   Flamekeeper: '火焰守护者',
   'Lightning Storm': '闪电风暴',
-  'Life Leech, Armour and Evasion while Leeching': '生命偷取，偷取时护甲与闪避',
+  'Life Leech, Armour and Evasion while Leeching': '生命偷取，偷取时护甲和闪避',
 };
 
 const POE2_SKILL_OVERRIDES: Record<string, string> = {
@@ -307,6 +307,9 @@ async function syncPoe1Tree(dnDict: NameDict, statTranslator: StatTranslator): P
       ...(cs ? { cs } : {}),
       ...(asc ? { asc } : {}),
       ...(me && me.length > 0 ? { me } : {}),
+      ...(node.isFreeAllocate ? { fa: true as const } : {}),
+      ...(node.isMultipleChoice ? { mc: true as const } : {}),
+      ...(node.isMultipleChoiceOption ? { mco: true as const } : {}),
     });
   }
 
@@ -463,6 +466,9 @@ async function syncPoe2Tree(dnDict: NameDict, statTranslator: StatTranslator): P
       adj: [],
       ...(cs ? { cs } : {}),
       ...(asc ? { asc } : {}),
+      ...(node.isFreeAllocate ? { fa: true as const } : {}),
+      ...(node.isMultipleChoice ? { mc: true as const } : {}),
+      ...(node.isMultipleChoiceOption ? { mco: true as const } : {}),
     });
   }
 

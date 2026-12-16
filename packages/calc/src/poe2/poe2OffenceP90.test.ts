@@ -35,9 +35,9 @@ beforeAll(() => {
     { id: 'test_p90_palm', en: 'Synthetic Quarterstaff Attack', cat: 'active', color: 'green',
       tags: ['attack', 'melee'], altIds: ['MeleeQuarterstaffPlayer'], am: 100, asm: 1 },
     { id: 'test_p90_slam', en: 'Synthetic Slam', cat: 'active', color: 'red',
-      tags: ['attack', 'melee', 'slam'], stypes: ['Attack', 'Melee', 'Slam'], am: 100, asm: 1 },
+      tags: ['attack', 'melee', 'slam'], stypes: ['Attack', 'Hit', 'Melee', 'Slam'], am: 100, asm: 1 },
     { id: 'test_p90_projectile_slam', en: 'Synthetic Slam Projectile', cat: 'active', color: 'red',
-      tags: ['attack', 'projectile', 'slam'], stypes: ['Attack', 'Projectile', 'Slam'], am: 100, asm: 1 },
+      tags: ['attack', 'projectile', 'slam'], stypes: ['Attack', 'Hit', 'Projectile', 'Slam'], am: 100, asm: 1 },
   );
   registerGemsData('poe2', payload);
 });
@@ -372,12 +372,16 @@ describe('PoE 2 player offence parity mechanisms', () => {
     expect(legacy.totalDps).toBe(canonical.totalDps);
   });
 
-  it('uses the strongest Into the Breach buff, floors per flame, and defaults to ten purple flames', () => {
+  it('uses the strongest Into the Breach buff, floors per flame, and defaults to zero purple flames when unconfigured', () => {
     const group = { id: 'breach', label: 'Breach', enabled: true,
       gems: [gem('poe2_intothebreach', { quality: 20 })] };
     const evaluate = (db: ModDB) => evaluatePersistentBuffAndStanceSkills([group, { ...group, id: 'duplicate' }],
       1, 'poe2', db, new ModDB(), (id) => getGemById('poe2', id));
+    const unconfigured = new ModDB();
+    evaluate(unconfigured);
+    expect(unconfigured.sum('BASE', 'DamageGainAsChaos')).toBe(0);
     const db = new ModDB();
+    db.setMultiplier('PurpleFlamesCount', 10);
     evaluate(db);
     expect(db.sum('BASE', 'DamageGainAsChaos')).toBe(110); // floor(7 * 1.65) * 10
     const doubled = new ModDB();
@@ -387,6 +391,7 @@ describe('PoE 2 player offence parity mechanisms', () => {
     expect(doubled.sum('BASE', 'DamageGainAsChaos')).toBe(69);
     const red = new ModDB();
     red.addMods(parseModLine('All Flames of Chayula are Red', 'Synthetic', { game: 'poe2' }));
+    red.setMultiplier('PurpleFlamesCount', 10);
     evaluate(red);
     expect(red.sum('BASE', 'DamageGainAsChaos')).toBe(0);
   });
@@ -396,12 +401,13 @@ describe('PoE 2 player offence parity mechanisms', () => {
     const jewel: Item = { id: 'ring', name: 'Synthetic', baseName: 'Diamond', rarity: 'UNIQUE',
       slotType: 'Any', quality: 0, implicits: [], explicits: [
         'Only affects Passives in Medium Ring', 'Passives in Radius can be Allocated without being connected to your tree'] };
-    expect(getPoe2JewelRadiusBounds(jewel)).toEqual({ inner: 1320, outer: 1680 });
+    expect(getPoe2JewelRadiusBounds(jewel, '0_5')).toEqual({ inner: 1320, outer: 1680 });
+    expect(getPoe2JewelRadiusBounds(jewel, '1_0')).toEqual({ inner: 924, outer: 1176 });
     build.items.ring = jewel;
     build.tree.socketedJewels = { 2: 'ring' };
     const node = (id: number, x: number, adjacent: number[], kind: 'start' | 'small' | 'jewel' = 'small') => ({
       id, x, y: 0, adjacent, kind, stats: [], name: { en: 'Synthetic', zh: '合成' } });
-    const tree: PassiveTreeData = { game: 'poe2', version: 'synthetic', classStartNodeIds: { [build.classId]: 1 }, nodes: {
+    const tree: PassiveTreeData = { game: 'poe2', version: '0_5', classStartNodeIds: { [build.classId]: 1 }, nodes: {
       1: node(1, -100, [2], 'start'), 2: node(2, 0, [1], 'jewel'),
       3: node(3, 1000, []), 4: node(4, 1500, []), 5: node(5, 1800, []),
     } };
@@ -630,13 +636,13 @@ describe('PoE 2 player offence parity mechanisms', () => {
     expect(calculateBuild(build).offence.totalDps).toBe(0);
   });
 
-  it('item-granted skills retain their fixed level despite global gem levels', () => {
+  it('item-granted skills with gemData scale with global skill levels while internalOnly item triggers stay fixed', () => {
     const build = buildFor('poe2_spark');
     build.skills[0]!.gems[0]!.fromItem = true;
     build.config.customMods = '+5 to Level of all Spell Skills';
-    expect(calculateBuild(build).offence.mainSkillLevel).toBe(20);
-    build.skills[0]!.gems[0]!.fromItem = false;
     expect(calculateBuild(build).offence.mainSkillLevel).toBe(25);
+    build.skills[0]!.gems[0]!.gemId = 'poe2_uniquebreachlightningbolt';
+    expect(calculateBuild(build).offence.mainSkillLevel).toBe(20);
   });
 
   it('excludes quiver gem levels while preserving other gem level sources', () => {
@@ -728,11 +734,11 @@ describe('PoE 2 player offence parity mechanisms', () => {
     expect(out.averageHit).toBeGreaterThan(180);
   });
 
-  it('Arc consumes a configured Lightning Infusion for its upstream 200% more damage', () => {
+  it('Arc consumes a configured Lightning Infusion for its upstream v0.26.0 100% more damage', () => {
     const build = buildFor('poe2_arc');
     const before = calculateBuild(build).offence.hitDps;
     build.config.rawInputs = { ...build.config.rawInputs, arcLightningInfused: true };
-    expect(calculateBuild(build).offence.hitDps / before).toBeCloseTo(3);
+    expect(calculateBuild(build).offence.hitDps / before).toBeCloseTo(2);
   });
 
   it('Critical Hits ignore elemental resistance only on the critical damage portion', () => {
@@ -778,7 +784,7 @@ describe('PoE 2 player offence parity mechanisms', () => {
     expect(calculateBuild(build).offence.averageHit).toBe(before);
   });
 
-  it('Oil Grenade exposure reduces resistance for both hit and damage over time skills', () => {
+  it('Oil Grenade exposure reduces resistance by 30% for both hit and damage over time skills (v0.26.0)', () => {
     for (const id of ['poe2_spark', 'test_p90_small_dot']) {
       const build = buildFor(id);
       build.config.enemyFireResist = 50;
@@ -786,7 +792,7 @@ describe('PoE 2 player offence parity mechanisms', () => {
       const before = calculateBuild(build).offence.totalDps;
       build.skills.push({ id: 'oil', label: 'Exposure', enabled: true, gems: [gem('poe2_oilgrenade')] });
       const after = calculateBuild(build).offence.totalDps;
-      expect(after / before).toBeCloseTo(1.4, 2);
+      expect(after / before).toBeCloseTo(1.6, 2);
     }
   });
 

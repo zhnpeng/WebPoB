@@ -57,6 +57,8 @@ export interface SkillDataMap {
   dotBaseDuration?: number;
   /** Overlapping hits/pods per skill use for stacking non-ailment DoTs. */
   dotHitsPerUse?: number;
+  /** Upstream PoB2 `baseFlags.fakeHit`: hit damage feeds ailments only; AverageHit and HitDPS are 0. */
+  fakeHit?: boolean;
   /** Base Poison duration in seconds (default 2.0; e.g. Viper Strike = 4.0). */
   poisonDuration?: number;
   /** Base Bleeding duration in seconds (default 5.0). */

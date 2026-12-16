@@ -43,7 +43,9 @@ import {
   MAX_SUFFIXES,
   MAX_WORKBENCH_AFFIX_SLOTS,
   removeWorkbenchSlot,
+  resolveWorkbenchBaseEntry,
   setSlotAffix,
+  shouldHydrateWorkbenchDefaults,
   switchAffixTier,
   templateHasRollRange,
   WORKBENCH_CATALYSTS,
@@ -179,14 +181,20 @@ export function RareWorkbenchPanel({
     [slotBases, selectedSlot, build.game, baseSearch, locale, baseSubtype],
   );
   // Search and subtype filters narrow the base menu without altering the selected base.
-  const effectiveBase =
+  const effectiveBase = useMemo(() =>
     slotBases.find((base) => base.name === draft.baseName) ??
     (draft.sourceItemName && draft.baseName
       ? (allBases.find((base) => base.name === draft.baseName) ?? {
           name: draft.baseName,
-          entry: {},
+          entry: resolveWorkbenchBaseEntry({
+            baseName: draft.baseName,
+            weaponStats: draft.importedWeaponStats,
+            armourStats: draft.importedArmourStats,
+          }, allBases, selectedSlot, build.game),
         })
-      : slotBases[0]);
+      : slotBases[0]),
+    [slotBases, allBases, draft.baseName, draft.sourceItemName, draft.importedWeaponStats,
+      draft.importedArmourStats, selectedSlot, build.game]);
   const effectiveBaseSubtype = effectiveBase
     ? getBaseSubtypeKey(effectiveBase.entry, selectedSlot)
     : null;
@@ -278,7 +286,7 @@ export function RareWorkbenchPanel({
   // Once official craft mods or slot bases finish loading asynchronously, upgrade untouched
   // starter defaults so right-side T1/T2/T3 tier dropdowns are immediately active for the base.
   useEffect(() => {
-    if (!isPristineDefault || !hasOfficialCraftModsLoaded(build.game)) return;
+    if (!shouldHydrateWorkbenchDefaults(draft, isPristineDefault) || !hasOfficialCraftModsLoaded(build.game)) return;
     const key = `${build.game}:${selectedSlot}:${effectiveBase?.name ?? ''}:${revision}`;
     if (hydratedDefaultKey.current === key) return;
     hydratedDefaultKey.current = key;
@@ -288,11 +296,11 @@ export function RareWorkbenchPanel({
       effectiveBase?.entry,
     );
     setDraft((previous) => ({ ...previous, prefixes, suffixes }));
-  }, [build.game, selectedSlot, effectiveBase?.name, effectiveBase?.entry, revision, isPristineDefault]);
+  }, [build.game, selectedSlot, effectiveBase?.name, effectiveBase?.entry, revision, isPristineDefault, draft]);
 
   const loadEquipped = () => {
     if (!equippedItem) return;
-    const baseEntry = allBases.find((base) => base.name === equippedItem.baseName)?.entry;
+    const baseEntry = resolveWorkbenchBaseEntry(equippedItem, allBases, selectedSlot, build.game);
     const loaded = loadEquippedItemIntoWorkbench(equippedItem, build.game, selectedSlot, baseEntry);
     const variantOptions = extractBaseImplicitVariants(baseEntry?.implicit).variants;
     const currentSkill = equippedItem.implicits
@@ -408,13 +416,13 @@ export function RareWorkbenchPanel({
           })
         : kind === 'corrupted'
           ? []
-          : getFallbackFamiliesForSlot(selectedSlot, kind);
+          : getFallbackFamiliesForSlot(selectedSlot, kind, effectiveBase?.entry, effectiveBase?.name, build.game);
     return {
       prefix: query('prefix'),
       suffix: query('suffix'),
       corrupted: query('corrupted'),
     };
-  }, [build.game, selectedSlot, effectiveBase?.entry, revision]);
+  }, [build.game, selectedSlot, effectiveBase?.entry, effectiveBase?.name, revision]);
 
   const craftedDraftItem = useMemo(() => {
     if (!craftOpen || !effectiveBase) return null;
@@ -437,6 +445,10 @@ export function RareWorkbenchPanel({
       runes: draft.preservedRunes,
       selectedImplicitVariant: draft.selectedImplicitVariant,
       implicitSkillLevel: draft.implicitSkillLevel,
+      importedWeaponStats: draft.importedWeaponStats,
+      importedArmourStats: draft.importedArmourStats,
+      importedLocalStatsPrecomputed: draft.importedLocalStatsPrecomputed,
+      importedLocalState: draft.importedLocalState,
     });
   }, [craftOpen, effectiveBase, selectedSlot, draft, showCatalyst]);
   const [delta, setDelta] = useState<Record<'DPS' | 'Life' | 'ES' | 'Ward' | 'EHP', number> | null>(

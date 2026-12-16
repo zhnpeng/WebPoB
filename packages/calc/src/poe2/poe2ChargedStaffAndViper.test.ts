@@ -174,12 +174,12 @@ describe('PoE 2 Charged Staff Quarterstaff attack scope (#2603)', () => {
     const heightened = calculateBuild(build).offence;
     const heightenedDb = chargedSetupDb(build);
     expect((heightened.averageHit - baseline.averageHit) /
-      (charged.averageHit - baseline.averageHit)).toBeCloseTo(1.2, 3);
+      (charged.averageHit - baseline.averageHit)).toBeCloseTo(1.25, 3);
     for (const stat of ['LightningMin', 'LightningMax', 'ChargedStaffBuffDuration']) {
       const flags = stat === 'ChargedStaffBuffDuration' ? 0 : chargedFlags;
       const base = chargedDb.sum('BASE', stat, flags);
       expect(base, stat).toBeGreaterThan(0);
-      expect(heightenedDb.sum('BASE', stat, flags) / base, stat).toBeCloseTo(1.2, 5);
+      expect(heightenedDb.sum('BASE', stat, flags) / base, stat).toBeCloseTo(1.25, 5);
     }
     expect(chargedDb.sum('BASE', 'ChargedStaffBuffDuration')).toBe(18000);
     expect(chargedDb.sum('BASE', 'LightningMin')).toBe(0);

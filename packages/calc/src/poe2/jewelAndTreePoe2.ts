@@ -11,6 +11,10 @@ function stripPobTags(line: string): string {
   ).trim();
 }
 
+function isPoe2TimeLostBase(jewel: Item): boolean {
+  return /time-lost|失落的|时迭|時迭/i.test(jewel.baseName);
+}
+
 function normalizeRadiusLabelPoe2(raw: string): JewelRadiusLabel {
   const lower = raw.trim().toLowerCase();
   if (lower === 'small') return 'Small';
@@ -20,23 +24,62 @@ function normalizeRadiusLabelPoe2(raw: string): JewelRadiusLabel {
   return 'Medium';
 }
 
-export function getPoe2JewelRadiusPx(label: JewelRadiusLabel): number {
+/**
+ * PoE 2 `PassiveTreeJewelDistanceMultiplier` by tree version:
+ * - Pre-1.0 (`0_1` .. `0_5`): `1.2` (Small 1200, Medium 1380, Large 1560, Very Large 1800)
+ * - `1_0+` (and default when omitted): `0.84` (Small 840, Medium 966, Large 1092, Very Large 1260)
+ */
+export function getPoe2JewelDistanceMultiplier(treeVersion?: string): number {
+  if (treeVersion) {
+    const m = treeVersion.match(/^(\d+)_(\d+)/);
+    if (m && Number(m[1]) < 1) {
+      return 1.2;
+    }
+  }
+  return 0.84;
+}
+
+function scalePoe2Radius(baseRadius: number, treeVersion?: string): number {
+  return Math.round(baseRadius * getPoe2JewelDistanceMultiplier(treeVersion) * 100) / 100;
+}
+
+export function getPoe2JewelRadiusPx(label: JewelRadiusLabel, treeVersion?: string): number {
   switch (label) {
     case 'Small':
-      return 1200; // 1000 * 1.2
+      return scalePoe2Radius(1000, treeVersion);
     case 'Medium':
-      return 1380; // 1150 * 1.2
+      return scalePoe2Radius(1150, treeVersion);
     case 'Large':
-      return 1560; // 1300 * 1.2
+      return scalePoe2Radius(1300, treeVersion);
     case 'Very Large':
     case 'Massive':
-      return 1800; // 1500 * 1.2
+      return scalePoe2Radius(1500, treeVersion);
   }
 }
+
+const POE2_CONTROLLED_METAMORPHOSIS_RE = /Controlled Metamorphosis|可控变形|可控變形|受控蜕变|受控蛻變/i;
+
+const POE2_ZH_DISC_RADIUS_MAP: Record<string, JewelRadiusLabel> = {
+  小: 'Small',
+  小型: 'Small',
+  中: 'Medium',
+  中型: 'Medium',
+  大: 'Large',
+  大型: 'Large',
+  极大: 'Very Large',
+  極大: 'Very Large',
+  非常大: 'Very Large',
+  极大型: 'Very Large',
+  極大型: 'Very Large',
+  非常大型: 'Very Large',
+  巨型: 'Massive',
+  巨大: 'Massive',
+};
 
 export function resolvePoe2JewelRadiusLabel(jewel: Item): JewelRadiusLabel {
   const allLines = [...jewel.implicits, ...jewel.explicits, ...(jewel.rawText?.split(/\r?\n/) ?? [])].map(stripPobTags);
 
+  // Explicit radius upgrades always override the base Radius header regardless of line order.
   for (const line of allLines) {
     const m = line.match(
       /^Upgrades Radius to (Small|Medium|Large|Very Large|Massive)$/i,
@@ -44,18 +87,16 @@ export function resolvePoe2JewelRadiusLabel(jewel: Item): JewelRadiusLabel {
     if (m) {
       return normalizeRadiusLabelPoe2(m[1]!);
     }
-    const header = line.match(/^(?:Radius|影响范围|影響範圍|范围|範圍)\s*[:：]\s*(Small|Medium|Large|Very Large|Massive|极大|極大|小|中|大)$/i);
-    if (header) return ({ 小: "Small", 中: "Medium", 大: "Large", 极大: "Very Large", 極大: "Very Large" } as Record<string, JewelRadiusLabel>)[header[1]!] ?? normalizeRadiusLabelPoe2(header[1]!);
-    const mZh = line.match(/^将范围升级为(小型|中型|大型|极大型|巨型)$/);
+    const mZh = line.match(/^(?:将|將)(?:范围|範圍)(?:升级为|升級為)(小型|小|中型|中|大型|大|极大型|極大型|非常大型|非常大|极大|極大|巨型|巨大)$/);
     if (mZh) {
-      const zhMap: Record<string, JewelRadiusLabel> = {
-        小型: 'Small',
-        中型: 'Medium',
-        大型: 'Large',
-        极大型: 'Very Large',
-        巨型: 'Massive',
-      };
-      return zhMap[mZh[1]!] ?? 'Medium';
+      return POE2_ZH_DISC_RADIUS_MAP[mZh[1]!] ?? 'Medium';
+    }
+  }
+
+  for (const line of allLines) {
+    const header = line.match(/^(?:Radius|影响范围|影響範圍|范围|範圍)\s*[:：]\s*(Small|Medium|Large|Very Large|Massive|极大型|極大型|非常大型|非常大|极大|極大|巨型|巨大|小型|小|中型|中|大型|大)$/i);
+    if (header) {
+      return POE2_ZH_DISC_RADIUS_MAP[header[1]!] ?? normalizeRadiusLabelPoe2(header[1]!);
     }
   }
 
@@ -69,8 +110,7 @@ export function resolvePoe2JewelRadiusLabel(jewel: Item): JewelRadiusLabel {
   }
 
   const lowerName = jewel.name.toLowerCase();
-  const lowerBase = jewel.baseName.toLowerCase();
-  if (lowerName === 'unnatural instinct' || lowerName === 'from nothing' || lowerName === '从无到有' || lowerName === '无中生有' || lowerName === '无根之源') {
+  if (lowerName === 'unnatural instinct' || /^(?:From Nothing|无根之源|無根之源|从无到有|從無到有|无中生有|無中生有)$/i.test(lowerName)) {
     return 'Small';
   }
   if (
@@ -87,7 +127,7 @@ export function resolvePoe2JewelRadiusLabel(jewel: Item): JewelRadiusLabel {
   if (lowerName === 'against the darkness' || lowerName === '抗击黑暗' || lowerName === '抗衡黑暗') {
     return 'Small';
   }
-  if (/time-lost|失落的|时迭|時迭/i.test(lowerBase)) {
+  if (isPoe2TimeLostBase(jewel)) {
     return 'Small';
   }
   return 'Medium';
@@ -113,6 +153,11 @@ function scaleStatLineDeltaLocal(line: string, totalMult: number, baseMult = 1):
   return anyNonZero ? out : null;
 }
 
+function isPoe2RadiusPassive(node: PassiveNode): boolean {
+  return node.kind !== 'mastery' && node.kind !== 'start' && node.kind !== 'jewel'
+    && !node.ascendancyId && !node.isClassOptionShadow;
+}
+
 function getAllocatedNodesInRadiusLocal(
   socketNode: PassiveNode,
   tree: PassiveTreeData,
@@ -125,7 +170,7 @@ function getAllocatedNodesInRadiusLocal(
     if (id === socketNode.id) continue;
     const node = tree.nodes[id];
     if (!node) continue;
-    if (node.kind === 'mastery' || node.kind === 'start' || node.ascendancyId) continue;
+    if (!isPoe2RadiusPassive(node)) continue;
     const dx = node.x - socketNode.x;
     const dy = node.y - socketNode.y;
     if (dx * dx + dy * dy <= rSq) {
@@ -136,20 +181,26 @@ function getAllocatedNodesInRadiusLocal(
 }
 
 /** PoB 2 ring radii are annuli, rather than the ordinary jewel discs. */
-export function getPoe2JewelRadiusBounds(jewel: Item): { inner: number; outer: number } {
+export function getPoe2JewelRadiusBounds(jewel: Item, treeVersion?: string): { inner: number; outer: number } {
   const ringText = [...jewel.implicits, ...jewel.explicits, ...(jewel.rawText?.split(/\r?\n/) ?? [])].map(stripPobTags).join('\n');
-  const localized = ringText.match(/(?:范围|範圍|影响范围|影響範圍)\s*[:：]\s*(极小型|極小型|极小|中小型|中小|中大型|中大|极大型|極大型|非常大型|特大圈|小型|小圈|中型|中圈|大型|大圈|巨型|巨大)/);
+  const identity = [jewel.name, jewel.nameZh, jewel.baseName].filter(Boolean).join(' ');
+  const isRingJewel = POE2_CONTROLLED_METAMORPHOSIS_RE.test(identity);
+  const localizedExplicitRing = ringText.match(/(?:范围|範圍|影响范围|影響範圍)\s*[:：]\s*(?:(极小型|極小型|极小|中小型|中小|中大型|中大|极大型|極大型|非常大型|小型|中型|大型|巨型|巨大)\s*(?:圆环|圓環|环|環|圈)|(特大圈|小圈|中圈|大圈))/);
+  const localizedControlledRing = isRingJewel
+    ? ringText.match(/(?:范围|範圍|影响范围|影響範圍)\s*[:：]\s*(极小型|極小型|极小|中小型|中小|中大型|中大|极大型|極大型|非常大型|特大圈|小型|小圈|中型|中圈|大型|大圈|巨型|巨大)/)
+    : null;
+  const localizedSize = localizedExplicitRing?.[1] ?? localizedExplicitRing?.[2] ?? localizedControlledRing?.[1];
   const ringNames: Record<string, string> = { 极小型: "Very Small", 極小型: "Very Small", 极小: "Very Small", 小型: "Small", 小圈: "Small", 中小型: "Medium-Small", 中小: "Medium-Small", 中型: "Medium", 中圈: "Medium", 中大型: "Medium-Large", 中大: "Medium-Large", 大型: "Large", 大圈: "Large", 极大型: "Very Large", 極大型: "Very Large", 非常大型: "Very Large", 特大圈: "Very Large", 巨型: "Massive", 巨大: "Massive" };
-  const ring = localized ? [localized[0], ringNames[localized[1]!]!] : ringText.match(/(?:Radius\s*:\s*|(?:Only )?affects Passives in )(Very Small|Small|Medium-Small|Medium|Medium-Large|Large|Very Large|Massive) Ring\b/i);
+  const ring = localizedSize ? [localizedSize, ringNames[localizedSize]!] : ringText.match(/(?:Radius\s*:\s*|(?:Only )?affects Passives in )(Very Small|Small|Medium-Small|Medium|Medium-Large|Large|Very Large|Massive) Ring\b/i);
   if (ring) {
     const bounds: Record<string, [number, number]> = {
       'very small': [650, 950], small: [800, 1100], medium: [1100, 1400],
       'medium-small': [950, 1250], 'medium-large': [1250, 1550], large: [1400, 1700], 'very large': [1650, 1950], massive: [1800, 2100],
     };
     const [inner, outer] = bounds[ring[1]!.toLowerCase()]!;
-    return { inner: inner * 1.2, outer: outer * 1.2 };
+    return { inner: scalePoe2Radius(inner, treeVersion), outer: scalePoe2Radius(outer, treeVersion) };
   }
-  return { inner: 0, outer: getPoe2JewelRadiusPx(resolvePoe2JewelRadiusLabel(jewel)) };
+  return { inner: 0, outer: getPoe2JewelRadiusPx(resolvePoe2JewelRadiusLabel(jewel), treeVersion) };
 }
 
 /**
@@ -397,10 +448,10 @@ export function evaluatePoe2TimeLostJewel(params: Poe2TimeLostEvalParams): void 
     jewel,
     radiusLabel,
     radiusPx,
-    inRadius,
-    notables,
-    smalls,
-    attrSmalls,
+    inRadius: collectedInRadius,
+    notables: collectedNotables,
+    smalls: collectedSmalls,
+    attrSmalls: collectedAttrSmalls,
     notableAlsoGrants,
     smallAlsoGrants,
     attrAlsoGrants,
@@ -413,6 +464,13 @@ export function evaluatePoe2TimeLostJewel(params: Poe2TimeLostEvalParams): void 
     details,
   } = params;
 
+  // Shared setup also dispatches PoE 1 radius grants here. Time-Lost bases
+  // (including Against the Darkness) are PoE 2 only; retain PoE 1 diagnostics.
+  const eligible = (node: PassiveNode) => !isPoe2TimeLostBase(jewel) || isPoe2RadiusPassive(node);
+  const inRadius = collectedInRadius.filter(eligible);
+  const notables = collectedNotables.filter(eligible);
+  const smalls = collectedSmalls.filter(eligible);
+  const attrSmalls = collectedAttrSmalls.filter(eligible);
   const lines: string[] = [];
 
   for (const grantLine of notableAlsoGrants) {
@@ -512,7 +570,7 @@ export function filterPoe2LimitedJewels<T extends { nodeId: number; jewel: Item 
   const groups = [
     /^(?:The Adorned|浮华|浮華)$/i, /^(?:Controlled Metamorphosis|可控变形|可控變形)$/i,
     /^(?:Split Personality|人格分裂)$/i, /^(?:Voices|天神之音)$/i, /^(?:Against the Darkness|抗衡黑暗|抗击黑暗)$/i,
-    /^(?:From Nothing|无根之源|無根之源|从无到有|无中生有)$/i, /^(?:Prism of Belief|信念的棱镜|信念的稜鏡)$/i,
+    /^(?:From Nothing|无根之源|無根之源|从无到有|從無到有|无中生有|無中生有)$/i, /^(?:Prism of Belief|信念的棱镜|信念的稜鏡)$/i,
     /^(?:Megalomaniac|妄想症)$/i, /^(?:Flesh Crucible|血肉玄炉|血肉熔炉|血肉熔爐)$/i, /^(?:Heart of the Well|泉井之心|深井之心)$/i,
     /^(?:Grand Spectrum|聚光之石)$/i,
   ];
@@ -530,6 +588,6 @@ export function filterPoe2LimitedJewels<T extends { nodeId: number; jewel: Item 
 }
 
 export function getPoe2TimeLostRadiusScale(jewel: Item, nodes: readonly PassiveNode[]): number {
-  if (jewel.rarity === "UNIQUE" || String(jewel.rarity) === "RELIC" || !/time-lost|失落的|时迭|時迭/i.test(jewel.baseName)) return 1;
+  if (jewel.rarity === "UNIQUE" || String(jewel.rarity) === "RELIC" || !isPoe2TimeLostBase(jewel)) return 1;
   return 1 + nodes.flatMap(node => node.stats).reduce((sum, line) => sum + Number(stripPobTags(line).match(/^Non-Unique Time-Lost Jewels have (\d+)% increased radius$/i)?.[1] ?? 0), 0) / 100;
 }

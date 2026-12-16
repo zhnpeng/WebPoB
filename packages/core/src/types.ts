@@ -253,6 +253,12 @@ export interface PassiveNode {
   isClassOptionShadow?: boolean;
   /** Canonical primary node ID that owns this PoE 2 class-option shadow node. */
   shadowOfNodeId?: number;
+  /** True when allocating this node consumes 0 passive/ascendancy points (PoE 2 `isFreeAllocate`). */
+  isFreeAllocate?: boolean;
+  /** True for multiple-choice parent nodes whose child option nodes are mutually exclusive and free (`isMultipleChoice`). */
+  isMultipleChoice?: boolean;
+  /** True for mutually exclusive free child option nodes under an `isMultipleChoice` parent (`isMultipleChoiceOption`). */
+  isMultipleChoiceOption?: boolean;
   /** Optional icon tag for canvas badge rendering. */
   iconTag?: string;
 }
@@ -643,6 +649,8 @@ export interface BuildConfig {
   decayInflictedPerSecond?: number;
   /** PoE 2 1.0 assume the enemy always has Decay (100% Decay uptime for consuming skills). */
   conditionEnemyAlwaysDecayed?: boolean;
+  /** PoE 2 1.0 Adhesive Grenades II stationary duration in seconds. */
+  adhesiveGrenadesStationary?: number;
   /** Active guard skill (PoE 1 guard gem). */
   activeGuardSkill?: 'None' | 'MoltenShell' | 'Steelskin' | 'ArcaneCloak';
   /** PoE 1 Pantheon major god. */
@@ -932,6 +940,12 @@ export interface CalcOffenceOutput {
   lifePerSecond?: number;
   /** Continuous Energy Shield cost per second for channeling/per-minute skills converted to ES. */
   energyShieldPerSecond?: number;
+  /** Upfront Energy Shield cost per use (e.g. Mysticism SpellCostESInsteadOfMana, Derange). */
+  energyShieldCost?: number;
+  /** Upfront Energy Shield % cost per use (e.g. Mysticism converting ManaPercent cost). */
+  energyShieldPercentCost?: number;
+  /** Sustained Energy Shield % cost per second. */
+  energyShieldPercentPerSecond?: number;
   /** Upfront Life cost per use (e.g. Exsanguinate, Reap, Blood Rage, Lifetap, Blood Magic). */
   lifeCost?: number;
   /** Effective Area of Effect multiplier for the active skill (e.g. 1.3 for +30% increased AoE). */

@@ -25,6 +25,7 @@ import {
   getTreeForGame,
   getUniquesForGame,
   resolvePoe2RuneNameToEn,
+  resolveCanonicalPassiveNodeId,
 } from '@webpob/data';
 import { normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
 import { parseCatalystQualityProperty } from '../itemParser.js';
@@ -692,11 +693,18 @@ export function parseWeGamePoe2BuildWithDiagnostics(
   );
 
   // Parse PoE 2 self-selected attribute travel nodes & custom overrides from `talent_tree.skill_overrides`
+  const masteryEffects: Record<number, string> = {};
   const attributeOverrides: Record<number, 'str' | 'dex' | 'int'> = {};
   const nodeOverrides: Record<number, { name?: string; stats: string[] }> = {};
   for (const [rawNodeId, ov] of Object.entries(rawTree?.skill_overrides ?? {})) {
-    const nodeId = Number(rawNodeId);
-    if (!Number.isFinite(nodeId) || !ov) continue;
+    if (!/^\d+$/.test(rawNodeId) || !ov) continue;
+    const nodeId = resolveCanonicalPassiveNodeId(tree, Number(rawNodeId));
+    const name = cleanWeGameMarkup(ov.name ?? '').trim().toLowerCase();
+    const options = tree.nodes[nodeId]?.variantEffects;
+    const matched = options?.find(effect => name &&
+      [effect.name.en, effect.name.zh, effect.name.zhTw].some(n => n?.trim().toLowerCase() === name)) ??
+      options?.find(effect => String(effect.id) === ov.id);
+    if (matched) masteryEffects[nodeId] = String(matched.id);
     const ovId = (ov.id ?? '').toLowerCase();
     const ovStats = (ov.stats ?? []).map((s) => normalizeStatLineToEn(s)).filter(Boolean);
     if (
@@ -717,7 +725,7 @@ export function parseWeGamePoe2BuildWithDiagnostics(
       (ovStats.length === 1 && /^\+\d+\s+to Intelligence$/i.test(ovStats[0]!))
     ) {
       attributeOverrides[nodeId] = 'int';
-    } else if (ovStats.length > 0) {
+    } else if (!matched && ovStats.length > 0) {
       nodeOverrides[nodeId] = {
         ...(ov.name ? { name: cleanWeGameMarkup(ov.name) } : {}),
         stats: ovStats,
@@ -1457,7 +1465,7 @@ export function parseWeGamePoe2BuildWithDiagnostics(
       weaponSet1NodeIds,
       weaponSet2NodeIds,
       weaponSet3NodeIds,
-      masteryEffects: {},
+      masteryEffects,
       ...(Object.keys(attributeOverrides).length > 0 ? { attributeOverrides } : {}),
       ...(Object.keys(nodeOverrides).length > 0 ? { nodeOverrides } : {}),
       ...(Object.keys(socketedJewels).length > 0 ? { socketedJewels } : {}),

@@ -114,10 +114,10 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
     const reqDualWieldOnly = Boolean(
       isAttackMain &&
         mainActiveDef &&
-        (mainActiveDef.skillTypes ?? []).some((t) => t.toLowerCase() === 'dualwieldonly') &&
-        (mainActiveDef.id !== 'poe2_playerdefault1hmace' ||
-          chosenActiveInst?.skillIdAttr === 'MeleeMaceMacePlayer' ||
-          chosenActiveInst?.skillIdAttr === 'PlayerDefaultMaceMace'),
+        (chosenActiveInst?.skillIdAttr === 'MeleeMaceMacePlayer' ||
+          chosenActiveInst?.skillIdAttr === 'PlayerDefaultMaceMace' ||
+          ((mainActiveDef.skillTypes ?? []).some((t) => t.toLowerCase() === 'dualwieldonly') &&
+            mainActiveDef.id !== 'poe2_playerdefault1hmace')),
     );
     const reqBothHands = Boolean(
       isAttackMain &&

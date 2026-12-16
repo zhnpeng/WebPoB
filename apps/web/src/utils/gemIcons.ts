@@ -1,4 +1,5 @@
 import type { GameId } from '@webpob/core';
+import { fetchVersionedDataJson, getDataManifest, loadDataManifest } from '@webpob/data';
 
 export interface GemIconCatalog {
   schemaVersion: 1;
@@ -11,8 +12,9 @@ const requests = new Map<GameId, Promise<GemIconCatalog | null>>();
 export function loadGemIconCatalog(game: GameId): Promise<GemIconCatalog | null> {
   let request = requests.get(game);
   if (!request) {
-    request = fetch(`/data/gem-icons/${game}.json`)
-      .then(async (response) => response.ok ? await response.json() as GemIconCatalog : null)
+    request = Promise.resolve(getDataManifest())
+      .then((cached) => cached ?? loadDataManifest('/data').catch(() => null))
+      .then((manifest) => fetchVersionedDataJson<GemIconCatalog>('/data', `gem-icons/${game}.json`, manifest))
       .then((catalog) => catalog?.schemaVersion === 1 && catalog.game === game && catalog.icons ? catalog : null)
       .catch(() => null)
       .then((catalog) => {

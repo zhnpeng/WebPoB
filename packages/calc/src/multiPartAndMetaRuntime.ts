@@ -297,20 +297,28 @@ export function resolveActiveSkillPartAndStats(
   const explicitPartIdx =
     gemInst.skillPart ?? gemInst.statSetIndex ?? group.skillPart ?? group.statSetIndex;
   const parts = gemDef.parts ?? [];
+  // Saved PoE 2 stat sets can disappear between data versions. Resolve stale
+  // selections exactly like part 1, including skills without exported parts.
+  const requestedIdx = explicitPartIdx !== undefined && Number.isInteger(explicitPartIdx) &&
+    explicitPartIdx >= 1 && explicitPartIdx <= parts.length ? explicitPartIdx : 1;
+  // Legacy conditional parts may be declared only by native modifier tags.
+  // Those skillPart selections are independent of PoE 2 saved stat sets.
+  const legacyConditionalPart = gemDef.parts === undefined &&
+    explicitPartIdx !== undefined && Number.isInteger(explicitPartIdx) && explicitPartIdx >= 1 &&
+    (gemInst.skillPart !== undefined || (gemInst.statSetIndex === undefined && group.skillPart !== undefined)) &&
+    gemDef.compiledMods?.some(mod => mod.tags?.some(tag => tag.type === 'SkillPart' &&
+      (tag.skillPart === explicitPartIdx || tag.skillPartList?.includes(explicitPartIdx))));
 
   let selectedPart: SkillPartDefinition | undefined;
   let autoAdvancedPart = false;
 
   if (parts.length > 0) {
-    const requestedPart =
-      explicitPartIdx !== undefined
-        ? (parts.find((p) => p.index === explicitPartIdx) ?? parts[explicitPartIdx - 1] ?? parts[0])
-        : parts[0];
+    const requestedPart = parts.find((p) => p.index === requestedIdx) ?? parts[requestedIdx - 1] ?? parts[0];
     selectedPart = requestedPart;
 
     // Auto-advance past PoE 2 0-damage statSet[1] wrapper (e.g. Twister) when unset or requesting part 1
-    const isDefaultOrFirst = explicitPartIdx === undefined || explicitPartIdx === 1;
-    if (isDefaultOrFirst && gemDef.id !== 'poe2_winddancer' && gemDef.id !== 'poe2_corpsecloud' &&
+    const isDefaultOrFirst = requestedIdx === 1;
+    if (isDefaultOrFirst && gemDef.id !== 'poe2_winddancer' && gemDef.id !== 'poe2_corpsecloud' && gemDef.id !== 'poe2_rollingslam' &&
       selectedPart && parts.length > 1 && selectedPart === parts[0]) {
       const firstLevel = resolveLevelFromMap(selectedPart.levels, clampedLevel);
       if (!partHasDamagingStats(selectedPart, firstLevel)) {
@@ -339,7 +347,8 @@ export function resolveActiveSkillPartAndStats(
       ? resolveLevelFromMap(selectedPart.levels, clampedLevel)
       : undefined;
 
-  const partIndex = selectedPart?.index ?? explicitPartIdx ?? 1;
+  const partIndex = selectedPart?.index ??
+    (legacyConditionalPart || game === 'poe1' ? explicitPartIdx ?? 1 : 1);
   const partName = selectedPart?.name ?? gemDef.name.en;
 
   const selectedPartDotData = selectedPart?.skillData ?? partLevelEntry?.skillData;
@@ -432,6 +441,20 @@ export function resolveActiveSkillPartAndStats(
     ...(selectedPart?.skillData ?? {}),
     ...(partLevelEntry?.skillData ?? {}),
   };
+  if (
+    game === 'poe2' &&
+    gemDef.id === 'poe2_rollingslam' &&
+    selectedPart &&
+    selectedPart === parts[0] &&
+    selectedPart.attackDamageMultiplierPct === undefined &&
+    partLevelEntry?.attackDamageMultiplierPct === undefined
+  ) {
+    // Rolling Slam statSet[1] ("Rolling Slam") has no baseMultiplier in PoB2 (defaults to 100%),
+    // whereas top-level gemDef.attackDamageMultiplierPct / BaseMultiplier comes from statSet[2] ("First Slam").
+    attackDamageMultiplierPct = 100;
+    skillData.BaseMultiplier = 1;
+    delete skillData.baseMultiplier;
+  }
   if (game === 'poe2' && selectedPart && selectedPart !== parts[0]) {
     // PoE 2 stat sets have independent base damage. The gem's exported
     // skillData describes its first set and must not add that set's damage
@@ -971,7 +994,7 @@ export function resolvePoe2MetaGemGroup(
       {
         name: 'CooldownRecovery',
         type: 'INC',
-        value: 100,
+        value: 200,
         flags: 0,
         keywordFlags: 0,
         source: 'Mortar Cannon',
@@ -1467,7 +1490,7 @@ export function evaluatePersistentBuffAndStanceSkills(
             const perFlame = Math.floor(local.sum('BASE', 'BreachFlameChaosGain') *
               Math.max(0, 1 + local.sum('INC', 'RemnantEffect') / 100) * local.more('RemnantEffect') *
               (local.flag('BreachFlameEffectDoubled') ? 2 : 1));
-            const count = Math.min(10, Math.max(0, playerDb.getEvalContext().multipliers.PurpleFlamesCount ?? 10));
+            const count = Math.min(10, Math.max(0, playerDb.getEvalContext().multipliers.PurpleFlamesCount ?? 0));
             breachChaosGain = Math.max(breachChaosGain, perFlame * count);
           }
           continue;
@@ -2495,6 +2518,15 @@ export function getPoe2SecondaryGrantedEffect(def: GemDefinition, lookup: GemDef
       )
     : undefined;
   if (def.id === 'poe2_artilleryballista') {
+    const compiled = lookup('poe2_artilleryballistaprojectileplayer');
+    if (compiled) {
+      return {
+        ...compiled,
+        manaCost: 0,
+        skillTypes: (compiled.skillTypes ?? def.skillTypes ?? []).filter((type) =>
+          !['SummonsAttackTotem', 'SummonsTotem', 'Limit', 'Mineable', 'Trappable'].includes(type)),
+      };
+    }
     return { ...def, id: 'poe2_artilleryballistaprojectileplayer',
       altIds: ['ArtilleryBallistaProjectilePlayer'], name: { en: 'Ballista Bolt', zh: '弩炮箭矢' },
       manaCost: 0, ...(zeroCostScaling ? { levelScaling: zeroCostScaling } : {}),
@@ -2502,6 +2534,15 @@ export function getPoe2SecondaryGrantedEffect(def: GemDefinition, lookup: GemDef
         !['SummonsAttackTotem', 'SummonsTotem', 'Limit', 'Mineable', 'Trappable'].includes(type)) };
   }
   if (def.id === 'poe2_siegeballista') {
+    const compiled = lookup('poe2_siegeballistaprojectileplayer');
+    if (compiled) {
+      return {
+        ...compiled,
+        manaCost: 0,
+        skillTypes: (compiled.skillTypes ?? def.skillTypes ?? []).filter((type) =>
+          !['SummonsAttackTotem', 'SummonsTotem', 'Limit', 'Mineable', 'Trappable'].includes(type)),
+      };
+    }
     return { ...def, id: 'poe2_siegeballistaprojectileplayer',
       altIds: ['SiegeBallistaProjectilePlayer'], name: { en: 'Artillery', zh: '炮击' },
       manaCost: 0, ...(zeroCostScaling ? { levelScaling: zeroCostScaling } : {}),

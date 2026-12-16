@@ -231,7 +231,9 @@ describe('Martial Artist opt-in mechanics (0.5.5.10)', () => {
     build.config.hollowBellsTriggerDps = true;
     const result = calculateBuild(build).offence;
     expect(result.critChance).toBe(0);
-    expect(result.speed).toBe(0.46);
+    // Whirling Assault carries 1.5s additional base attack time with 100% base speed multiplier in PoE 2 1.0 (#2812),
+    // giving 1 / (1 / 1.0 + 1.5) = 0.40 attacks/s into the bell trigger loop.
+    expect(result.speed).toBe(0.4);
     build.skills[1]!.enabled = false;
     expect(calculateBuild(build).offence.speed).toBe(2);
   });

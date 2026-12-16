@@ -21,7 +21,7 @@ import {
   type PassiveNode,
   type PassiveTreeData,
 } from '@webpob/core';
-import { getGemById } from '@webpob/data';
+import { getBaseItemStats, getGemById } from '@webpob/data';
 import { normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { applyPreStatAscendancyMechanics } from './ascendancyMods.js';
 import {
@@ -349,8 +349,8 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       }
       socketColorBySlot[slot] = slotCols;
     }
-    if (item.rawText) {
-      const rt = item.rawText;
+    if (item.rawText || build.game === 'poe2') {
+      const rt = item.rawText ?? '';
       if (/^\s*Shaper Item\s*$/im.test(rt)) influenceCounts.ShaperItem!++;
       if (/^\s*Elder Item\s*$/im.test(rt)) influenceCounts.ElderItem!++;
       if (/^\s*Crusader Item\s*$/im.test(rt)) influenceCounts.CrusaderItem!++;
@@ -378,6 +378,17 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       if (mStrHdr) reqStr = Math.max(reqStr, Number(mStrHdr[1]));
       if (mDexHdr) reqDex = Math.max(reqDex, Number(mDexHdr[1]));
       if (mIntHdr) reqInt = Math.max(reqInt, Number(mIntHdr[1]));
+      const hasExplicitAttrReqs = mStrHdr || mDexHdr || mIntHdr ||
+        /\b(?:Str(?:ength)?|Dex(?:terity)?|Int(?:elligence)?)\b/i.test(mReqLine?.[1] ?? '');
+      if (build.game === 'poe2' && !hasExplicitAttrReqs) {
+        // Requirement metadata is optional for historical base contracts. Keep
+        // explicit clipboard requirements authoritative when they are present.
+        const base = getBaseItemStats(item.baseName, 0, build.game) as
+          ReturnType<typeof getBaseItemStats> & { requirements?: { str?: number; dex?: number; int?: number } };
+        reqStr = base?.requirements?.str ?? 0;
+        reqDex = base?.requirements?.dex ?? 0;
+        reqInt = base?.requirements?.int ?? 0;
+      }
       if (
         build.game === 'poe2' &&
         reqStr === 0 &&

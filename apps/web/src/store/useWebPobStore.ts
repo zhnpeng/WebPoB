@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { reconcileCharacterImportSkills } from '@webpob/codec';
 import { getWeaponSetForSlot, hasThirdWeaponSetState, hasSpecAllocationOrder, reconcileSpecAllocationOrder, type PassiveTreeData } from '@webpob/core';
 import {
   getPoe2ClassesForTree,
@@ -27,6 +28,7 @@ import {
   configureDataCdnBase,
   createEmptyBuild,
   fetchVersionedDataJson,
+  findMutuallyExclusiveMultipleChoiceOptionIds,
   findShortestPathToNode,
   getAscendancyStartNodeId,
   getClassesForGame,
@@ -35,6 +37,8 @@ import {
   getTreeForGame,
   hasOfficialTreeLoaded,
   isBloodlineAscendancyId,
+  isUnallocatablePlaceholderNode,
+  isWeaponSetDisallowedNode,
   loadDataManifest,
   loadLocaleOverlay,
   loadOfficialBaseItems,
@@ -134,7 +138,7 @@ interface WebPobState {
   switchGame: (game: GameId) => void;
   loadSampleBuild: (game?: GameId) => void;
   createNewBuild: (game?: GameId) => void;
-  replaceBuild: (nextBuild: Build, options?: { autoPickBestSkill?: boolean }) => Promise<void>;
+  replaceBuild: (nextBuild: Build, options?: { autoPickBestSkill?: boolean; reconcileCharacterSkills?: boolean }) => Promise<void>;
   autoPickBestDpsSkill: () => Promise<BestDpsSkillSelection | null>;
 
   // Character & Tree
@@ -926,20 +930,36 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     },
 
     replaceBuild: async (nextBuild, options) => {
+      const existingBuild = get().build;
+      let effectiveBuild = nextBuild;
+      let preservedMainSkill = false;
+      if (
+        options?.reconcileCharacterSkills &&
+        existingBuild.game === nextBuild.game &&
+        existingBuild.skills.length > 0 &&
+        existingBuild.name.trim().length > 0 &&
+        existingBuild.name.trim().toLowerCase() === nextBuild.name.trim().toLowerCase()
+      ) {
+        effectiveBuild = reconcileCharacterImportSkills(nextBuild, existingBuild);
+        preservedMainSkill = Boolean(
+          existingBuild.mainSkillGroupId &&
+            effectiveBuild.skills.some((group) => group.id === existingBuild.mainSkillGroupId),
+        );
+      }
       set((state) => ({
         treePaintMode: 'shared',
-        showAllocationOrder: hasSpecAllocationOrder(nextBuild.tree),
-        ...(nextBuild.game === 'poe1' && state.activeTab === 'craft'
+        showAllocationOrder: hasSpecAllocationOrder(effectiveBuild.tree),
+        ...(effectiveBuild.game === 'poe1' && state.activeTab === 'craft'
           ? { activeTab: 'items' as ActiveTab, craftHandoff: null }
           : {}),
       }));
       const replaceMutationSeq = ++buildMutationSeq;
-      const calcPromise = commitBuild(nextBuild, { clearHistory: true, preserveMutationSeq: true });
+      const calcPromise = commitBuild(effectiveBuild, { clearHistory: true, preserveMutationSeq: true });
       // Imported builds may target a historical tree version (old share links). Load
       // that exact passive tree so allocated nodes keep rendering correctly.
-      const targetVersion = nextBuild.tree?.treeVersion;
-      if (targetVersion && !hasOfficialTreeLoaded(nextBuild.game, targetVersion)) {
-        await get().ensureOfficialDataLoaded(nextBuild.game, targetVersion);
+      const targetVersion = effectiveBuild.tree?.treeVersion;
+      if (targetVersion && !hasOfficialTreeLoaded(effectiveBuild.game, targetVersion)) {
+        await get().ensureOfficialDataLoaded(effectiveBuild.game, targetVersion);
       }
       await calcPromise;
       const committedBuild = get().build;
@@ -950,7 +970,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       );
       if (
         options?.autoPickBestSkill &&
-        committedBuild.id === nextBuild.id &&
+        !preservedMainSkill &&
+        committedBuild.id === effectiveBuild.id &&
         buildMutationSeq === replaceMutationSeq &&
         committedBuild.skills.length > 0 &&
         (committedBuild.skills.length > 1 || hasWeaponSwap)
@@ -1295,8 +1316,13 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
 
       const sharedSet = new Set(baseAlloc);
       const unlockSet = resolvePassiveUnlockSet(tree, sharedSet, cur.tree.masteryEffects, cur.ascendancyId);
-      if (!areNodeUnlockConstraintsMet(clickedNode, unlockSet, cur.ascendancyId) &&
-          !canonicalShared.includes(nodeId) && !canonicalWs1.includes(nodeId) && !canonicalWs2.includes(nodeId) && !canonicalWs3.includes(nodeId)) return;
+      const isAllocatedInAnyLane =
+        canonicalShared.includes(nodeId) ||
+        canonicalWs1.includes(nodeId) ||
+        canonicalWs2.includes(nodeId) ||
+        canonicalWs3.includes(nodeId);
+      if (!isAllocatedInAnyLane && isUnallocatablePlaceholderNode(clickedNode)) return;
+      if (!areNodeUnlockConstraintsMet(clickedNode, unlockSet, cur.ascendancyId) && !isAllocatedInAnyLane) return;
       const set1Set = new Set(canonicalWs1);
       const set2Set = new Set(canonicalWs2);
       const set3Set = new Set(canonicalWs3);
@@ -1309,6 +1335,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           get().unallocatePassiveNode(nodeId);
           return;
         } else if (!sharedSet.has(nodeId)) {
+          // PoE 2 Keystones and Jewel Sockets are always global/shared and cannot be allocated into Weapon Sets.
+          if (isWeaponSetDisallowedNode(clickedNode)) return;
           const combined = new Set([...sharedSet, ...targetSet]);
           const fullAlloc = new Set([...sharedSet, ...set1Set, ...set2Set, ...set3Set]);
           let path: number[];
@@ -1316,12 +1344,26 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             path = [nodeId];
           } else {
             const altStarts = resolveActiveAlternateClassStartIds(canonicalCur, tree, { mode: effectiveMode === 'set1' ? 1 : effectiveMode === 'set2' ? 2 : 3 });
-            path = findShortestPathToNode(tree, new Set(resolvePassiveUnlockSet(tree, new Set([...combined, ...altStarts]), cur.tree.masteryEffects, cur.ascendancyId)), nodeId);
+            path = findShortestPathToNode(
+              tree,
+              new Set(resolvePassiveUnlockSet(tree, new Set([...combined, ...altStarts]), cur.tree.masteryEffects, cur.ascendancyId)),
+              nodeId,
+              { forbidUnallocatedGlobalNodes: true },
+            );
             if (path.length === 0 && canAllocateDisconnectedNode(canonicalCur, tree, nodeId, fullAlloc, { graphUnreachable: true })) {
               path = [nodeId];
             }
           }
-          if (path.length === 0 || path.some(id => !areNodeUnlockConstraintsMet(tree.nodes[id], unlockSet, cur.ascendancyId))) return;
+          if (
+            path.length === 0 ||
+            path.some(
+              (id) =>
+                isWeaponSetDisallowedNode(tree.nodes[id]) ||
+                !areNodeUnlockConstraintsMet(tree.nodes[id], unlockSet, cur.ascendancyId),
+            )
+          ) {
+            return;
+          }
           for (const id of path) {
             for (const otherSet of otherSets) otherSet.delete(id);
             targetSet.add(id);
@@ -1360,17 +1402,41 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           }
         }
         if (path.length === 0 || path.some(id => !areNodeUnlockConstraintsMet(tree.nodes[id], unlockSet, cur.ascendancyId))) return;
-        const nextAllocated = [...new Set([...baseAlloc, ...path])];
-        const nextSet = new Set(nextAllocated);
+        const mergedAllocated = [...new Set([...baseAlloc, ...path])];
+        const mergedSet = new Set(mergedAllocated);
+        const excludedOptions = findMutuallyExclusiveMultipleChoiceOptionIds(tree, mergedAllocated, path);
+        let nextTreeSpec: Build['tree'] = {
+          ...canonicalCur.tree,
+          allocatedNodeIds: mergedAllocated,
+          weaponSet1NodeIds: canonicalWs1.filter((id) => !mergedSet.has(id)),
+          weaponSet2NodeIds: canonicalWs2.filter((id) => !mergedSet.has(id)),
+          weaponSet3NodeIds: canonicalWs3.filter((id) => !mergedSet.has(id)),
+        };
+        if (excludedOptions.length > 0) {
+          const removalRoots = [...new Set([...rootIds, ...resolveActiveAlternateClassStartIds(canonicalCur, tree)])];
+          for (const excludedId of excludedOptions) {
+            nextTreeSpec = {
+              ...nextTreeSpec,
+              ...removePassiveNodeWithWeaponSets(tree, nextTreeSpec, removalRoots, excludedId, 'shared'),
+            };
+          }
+          const candidateBuild: Build = { ...canonicalCur, tree: nextTreeSpec };
+          const pruned = pruneInvalidJumpNodes(canonicalCur, candidateBuild, tree, rootIds);
+          const remaining = new Set([
+            ...pruned.allocatedNodeIds,
+            ...pruned.weaponSet1NodeIds,
+            ...pruned.weaponSet2NodeIds,
+            ...(pruned.weaponSet3NodeIds ?? []),
+          ]);
+          const attributeOverrides = { ...nextTreeSpec.attributeOverrides };
+          for (const id of Object.keys(attributeOverrides)) {
+            if (!remaining.has(Number(id))) delete attributeOverrides[Number(id)];
+          }
+          nextTreeSpec = { ...nextTreeSpec, ...pruned, attributeOverrides };
+        }
         commitBuild(reconcileBuildAllocationOrder({
           ...canonicalCur,
-          tree: {
-            ...canonicalCur.tree,
-            allocatedNodeIds: nextAllocated,
-            weaponSet1NodeIds: canonicalWs1.filter((id) => !nextSet.has(id)),
-            weaponSet2NodeIds: canonicalWs2.filter((id) => !nextSet.has(id)),
-            weaponSet3NodeIds: canonicalWs3.filter((id) => !nextSet.has(id)),
-          },
+          tree: nextTreeSpec,
         }, tree, { force: get().showAllocationOrder, appendedPath: path }), { coalesceCalc: true });
       }
     },

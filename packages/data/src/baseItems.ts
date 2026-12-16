@@ -17,6 +17,13 @@ export interface BaseItemStatsEntry {
   tags?: readonly string[];
   req?: { level?: number; str?: number; dex?: number; int?: number };
   socketLimit?: number;
+  /** Optional base level and attribute requirements ([level, str, dex, int]). */
+  requirements?: {
+    level?: number;
+    str?: number;
+    dex?: number;
+    int?: number;
+  };
 }
 
 export interface CompactBaseItemsPayload {
@@ -42,6 +49,8 @@ export interface CompactBaseItemsPayload {
       tg?: string[];
       rq?: [number, number, number, number];
       sk?: number;
+      /** Optional base requirements: [level, str, dex, int] */
+      r?: [number, number, number, number];
       /** Optional localized base names supplied by enriched data contracts. */
       zh?: string;
       zhTw?: string;
@@ -439,7 +448,8 @@ const POE2_OFFICIAL_CN_BASE_NAMES: Readonly<Record<string, string>> = {
   "Cursed Blade": "诅咒之刃",
   "Primordial Blade": "始源之刃",
   "Bladed Spear": "剑刃长矛",
-  "Phantom Kris": "幻影短剑",
+  "Phantom Kris": "幻影匕首",
+  "Robust Crossbow": "强固战弩",
   "Hexed Blade": "巫蛊之刃",
   "Honed Dagger": "磨砺匕首",
   "Ornate Knife": "华丽小刀",
@@ -1021,6 +1031,7 @@ export const POE2_CN_BASE_ALIASES: Readonly<Record<string, string>> = {
   万用腰带: 'Utility Belt',
   精致腰带: 'Fine Belt',
   重革腰带: 'Heavy Belt',
+  幻影短剑: 'Phantom Kris',
 };
 
 /** Well-known PoE 1 CN base names not covered by unique item base catalogs. */
@@ -1359,6 +1370,17 @@ export function registerBaseItems(payload: CompactBaseItemsPayload): number {
       const [level, str, dex, int] = compact.rq;
       entry.req = { level, str, dex, int };
     }
+    if (Array.isArray(compact.r)) {
+      const [level = 0, str = 0, dex = 0, int = 0] = compact.r;
+      if (level > 0 || str > 0 || dex > 0 || int > 0) {
+        entry.requirements = {
+          ...(level > 0 ? { level } : {}),
+          ...(str > 0 ? { str } : {}),
+          ...(dex > 0 ? { dex } : {}),
+          ...(int > 0 ? { int } : {}),
+        };
+      }
+    }
     target[name] = entry;
     if (compact.zh) {
       baseNameEnToZh[payload.game].set(name.toLowerCase(), compact.zh);
@@ -1459,6 +1481,7 @@ export function getBaseItemStats(
     ...(entry.subType ? { subType: entry.subType } : {}),
     ...(entry.req ? { req: entry.req } : {}),
     ...(entry.socketLimit !== undefined ? { socketLimit: entry.socketLimit } : {}),
+    ...(entry.requirements ? { requirements: entry.requirements } : {}),
   };
 }
 

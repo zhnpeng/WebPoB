@@ -6,6 +6,7 @@ import {
   isSlotActiveForWeaponSet,
   isOffHandWeaponSlot,
   isMainHandWeaponSlot,
+  isWeaponSlot,
   KeywordFlag,
   ModFlag,
   type Build,
@@ -435,6 +436,35 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     db.setCondition('EnemyIntimidated', true);
     auraEnemyDb.setCondition('Intimidated', true);
     db.addMod({ name: 'EnemyDamageTaken', type: 'INC', value: 10, flags: ModFlag.Attack, keywordFlags: 0, source: 'Intimidated' });
+  }
+  if (build.game === 'poe2') {
+    const parryConfig = cfg as BuildConfig & { parryActive?: boolean; enemyParried?: boolean };
+    const parryActive = Boolean(parryConfig.parryActive || parryConfig.enemyParried ||
+      cfg.rawInputs?.parryActive || cfg.rawInputs?.enemyParried ||
+      db.getEvalContext().conditions.ParryActive || db.getEvalContext().conditions.EnemyParried);
+    db.setCondition('ParryActive', parryActive);
+    auraEnemyDb.setCondition('ParryActive', parryActive);
+    // All Parry skills apply the same named debuff. Replace their compiled
+    // instances with one maximum magnitude, also available from configuration.
+    let baseMagnitude = 50;
+    let hasSkillDebuff = false;
+    for (const [, mods] of auraEnemyDb.entriesByPrefix('DamageTaken')) {
+      for (let i = mods.length - 1; i >= 0; i--) {
+        const mod = mods[i]!;
+        if (mod.name === 'DamageTaken' && mod.type === 'MORE' && mod.flags === ModFlag.Attack &&
+          mod.tags?.some(tag => tag.type === 'Condition' && tag.var === 'ParryActive')) {
+          hasSkillDebuff = true;
+          if (typeof mod.value === 'number') baseMagnitude = Math.max(baseMagnitude, mod.value);
+          mods.splice(i, 1);
+        }
+      }
+    }
+    const magnitudeInc = db.sum('INC', ['ParriedDebuffEffect', 'ParryDebuffMagnitude']);
+    if (parryActive || hasSkillDebuff) {
+      auraEnemyDb.addMod({ name: 'DamageTaken', type: 'MORE',
+        value: parryActive ? baseMagnitude * Math.max(0, 1 + magnitudeInc / 100) : 0,
+        flags: ModFlag.Attack, keywordFlags: 0, source: 'Parry Debuff' });
+    }
   }
   if (
     build.game === 'poe1' &&
@@ -1073,6 +1103,33 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   db.setStat('EnergyShieldOnWeapon 2', shieldLocalEs + focusLocalEs);
   applyMountainsTeachings(build, db);
   const attrReqMult = Math.max(0, 1 + db.sum('INC', 'AttributeRequirements') / 100);
+  const globalWeaponAttrReqMult = Math.max(0,
+    (1 + (db.sum('INC', 'GlobalWeaponAttributeRequirements') +
+      db.sum('INC', 'MartialWeaponAttributeRequirements') + db.sum('INC', 'AttributeRequirements')) / 100) *
+      db.more('GlobalWeaponAttributeRequirements'));
+  db.setStat('GlobalItemAttributeRequirements', attrReqMult);
+  db.setStat('GlobalWeaponAttributeRequirements', globalWeaponAttrReqMult);
+  if (build.game === 'poe2') {
+    for (const { slot, item } of nonFlaskEquippedForUniques) {
+      if (!isWeaponSlot(slot)) continue;
+      const base = getBaseItemStats(item.baseName, 0, build.game);
+      // Official types distinguish Quarterstaves (sometimes normalized to Staff)
+      // from caster Staves, Wands and Sceptres.
+      const martialType = /^(?:Bow|Claw|Crossbow|Dagger|Flail|(?:One|Two) Hand (?:Axe|Mace|Sword)|Quarterstaff|Spear|Talisman|Trap)$/i;
+      const weaponType = item.weaponStats?.weaponType ?? base?.weapon?.weaponType ?? '';
+      const martial = base?.itemType ? martialType.test(base.itemType)
+        : /^(?:Sword|Axe|Mace|Bow|Claw|Crossbow|Dagger|Quarterstaff|Spear|Talisman|Trap)$/i.test(weaponType);
+      const mult = martial ? globalWeaponAttrReqMult : attrReqMult;
+      const rq = slotAttrReqs[slot];
+      if (!rq) continue;
+      for (const [stat, value] of [['Str', rq.str], ['Dex', rq.dex], ['Int', rq.int]] as const) {
+        const requirement = Math.floor(value * mult);
+        db.setStat(`${stat}RequirementsOn${slot}`, requirement);
+        // Active swap weapons also supply the actor's canonical weapon slots.
+        if (slot.endsWith(' Swap')) db.setStat(`${stat}RequirementsOn${slot.replace(' Swap', '')}`, requirement);
+      }
+    }
+  }
   for (const sName of ['Helmet', 'Body Armour', 'Gloves', 'Boots'] as const) {
     const rq = slotAttrReqs[sName];
     if (rq) {
@@ -1083,11 +1140,11 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   }
   const heavyArmourPct = db.sum('BASE', 'ArmourPerStrReqBootsGlovesHelmetPct');
   if (heavyArmourPct > 0) {
-    const strReqTotal =
-      Math.round((slotAttrReqs.Helmet?.str ?? 0) * attrReqMult) +
-      Math.round((slotAttrReqs.Gloves?.str ?? 0) * attrReqMult) +
-      Math.round((slotAttrReqs.Boots?.str ?? 0) * attrReqMult);
-    const bonusArmour = Math.floor((strReqTotal * heavyArmourPct) / 100);
+    // Upstream PoB 2 CalcSetup.lua evaluates each slot (Helmet / Gloves / Boots) separately and rounds.
+    const bonusArmour = (['Helmet', 'Gloves', 'Boots'] as const).reduce((sum, sName) => {
+      const strReq = Math.round((slotAttrReqs[sName]?.str ?? 0) * attrReqMult);
+      return sum + Math.round((strReq * heavyArmourPct) / 100);
+    }, 0);
     if (bonusArmour > 0) {
       db.addMod({
         name: 'Armour',
@@ -1732,7 +1789,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       ? Math.floor(rageEffOverride + 1e-9)
       : Math.floor(chargesAndRage.rage * rageEffScale + 1e-9);
   db.setMultiplier('RageEffect', effRageEffect);
-  if (build.game === 'poe2' && effRageEffect > chargesAndRage.rage) {
+  if (build.game === 'poe2' && effRageEffect !== chargesAndRage.rage) {
     db.setStat('Rage', effRageEffect);
   }
   // PoE 2 Pre-Defence Combat & Totem Conditions (`CalcSetup.lua:717-735`):
@@ -1791,13 +1848,6 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     );
     if (isDirectPlayerHit && cfg.rawInputs?.conditionHitRecently !== false) {
       db.setCondition('HitRecently', true);
-      if (
-        mainActiveForDef &&
-        (mainActiveForDef.modFlags & (ModFlag.Attack | ModFlag.Melee)) === (ModFlag.Attack | ModFlag.Melee) &&
-        cfg.rawInputs?.conditionHitWithMeleeAttackRecently !== false
-      ) {
-        db.setCondition('HitWithMeleeAttackRecently', true);
-      }
     }
   }
   db.setMultiplier('RageMax', chargesAndRage.maxRage);
@@ -1977,7 +2027,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     const maxRage = Math.max(0, 30 + Math.round(db.sum('BASE', 'MaximumRage')));
     const rageStacks = Math.min(maxRage, Math.max(0, Math.round(cfg.rage)));
     const rageAsPerStack = db.sum('BASE', 'RageGrantsAttackSpeed');
-    const rageEffMult = Math.max(0, 1 + db.sum('INC', 'RageEffect') / 100);
+    const rageEffMult = Math.max(0, 1 + db.sum('INC', 'RageEffect') / 100) * db.more('RageEffect');
     const effRageAs = Math.floor(rageStacks * rageAsPerStack * rageEffMult + 1e-9);
     if (effRageAs > 0) {
       db.addMod({

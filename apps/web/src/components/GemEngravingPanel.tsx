@@ -4,6 +4,11 @@ import { uiText } from '@webpob/i18n';
 import type { GemEngravingPanelProps, GemEngravingSubCategory } from '../utils/gemEngravingContract';
 import { GEM_ENGRAVING_NEW_GROUP_ID, GEM_ENGRAVING_TEST_IDS as ids } from '../utils/gemEngravingContract';
 import { buildGemDetailViewModel, cleanGemText, gemDisplayName, resolveEngravingCatalogView } from '../utils/gemEngravingModel';
+import {
+  analyzeSkillGroupSupportStatus,
+  formatSupportStatusBadge,
+  formatSupportStatusTooltip,
+} from '../utils/skillSupportCompatibility';
 import { resolveGemArchetypeBadge } from '../utils/gemSearch';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { GemIcon } from './GemIcon';
@@ -46,6 +51,16 @@ export function GemEngravingPanel({ build, gemsCatalog, locale, query, onQueryCh
   const selection = selectedGem ? state.selection?.id === selectedGem.id ? state.selection : { id: selectedGem.id, level: 20, quality: 0, targetGroupId: defaultTarget(selectedGem) } : null;
   const targetGroupId = selection && validTarget(selection.targetGroupId) ? selection.targetGroupId : selectedGem ? defaultTarget(selectedGem) : GEM_ENGRAVING_NEW_GROUP_ID;
   const detail = selectedGem && selection ? buildGemDetailViewModel(selectedGem, selection.level, selection.quality, locale) : null;
+  const groupSupportStatusById = useMemo(() => {
+    if (!selectedGem || selectedGem.category !== 'support') return null;
+    const map = new Map<string, ReturnType<ReturnType<typeof analyzeSkillGroupSupportStatus>['evaluateCandidate']>>();
+    for (const group of build.skills) {
+      map.set(group.id, analyzeSkillGroupSupportStatus(build, group, gemsCatalog, locale).evaluateCandidate(selectedGem));
+    }
+    return map;
+  }, [selectedGem, build, gemsCatalog, locale]);
+  const targetSupportStatus = targetGroupId !== GEM_ENGRAVING_NEW_GROUP_ID ? groupSupportStatusById?.get(targetGroupId) ?? null : null;
+  const targetSupportWarning = targetSupportStatus && !targetSupportStatus.ok ? formatSupportStatusTooltip(targetSupportStatus, locale) : null;
   const selectedTile = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     if (selectedGem?.id === inspectTarget?.gemId) selectedTile.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -155,9 +170,27 @@ export function GemEngravingPanel({ build, gemsCatalog, locale, query, onQueryCh
               <label className="block text-[11px] text-zinc-400">{uiText(locale, '目标技能组', 'Target Skill Group', '目標技能組')}
                 <select data-testid={ids.targetGroupSelect} value={targetGroupId} className="block mt-1 w-full min-w-0 max-w-full rounded border border-zinc-600 bg-[#111725] px-2 py-2 text-xs text-zinc-200" onChange={event => updateSelection({ targetGroupId: event.target.value })}>
                   <option value={GEM_ENGRAVING_NEW_GROUP_ID}>{uiText(locale, '+ 新建独立技能组', '+ New independent skill group', '+ 新建獨立技能組')}</option>
-                  {build.skills.map((group, i) => <option key={group.id} value={group.id}>{group.label || uiText(locale, `技能组 ${i + 1}`, `Skill Group ${i + 1}`, `技能組 ${i + 1}`)}</option>)}
+                  {build.skills.map((group, i) => {
+                    const baseLabel = group.label || uiText(locale, `技能组 ${i + 1}`, `Skill Group ${i + 1}`, `技能組 ${i + 1}`);
+                    const status = groupSupportStatusById?.get(group.id);
+                    const badge = status ? formatSupportStatusBadge(status, locale, 'picker') : null;
+                    return <option key={group.id} value={group.id}>{badge ? `${baseLabel} (${badge})` : baseLabel}</option>;
+                  })}
                 </select>
               </label>
+              {targetSupportWarning && targetSupportStatus && (
+                <p
+                  data-testid="gem-engraving-compat-warning"
+                  data-support-status={targetSupportStatus.kind}
+                  className={`rounded border px-2.5 py-1.5 text-[11px] leading-snug break-words ${
+                    !targetSupportStatus.typeCompatible
+                      ? 'border-rose-500/45 bg-rose-500/10 text-rose-200'
+                      : 'border-amber-500/45 bg-amber-500/10 text-amber-200'
+                  }`}
+                >
+                  {targetSupportWarning}
+                </p>
+              )}
               <button type="button" data-testid={ids.equipBtn} className="w-full rounded border border-amber-400/65 bg-gradient-to-b from-amber-700/60 to-amber-950/70 py-2.5 px-3 text-sm font-semibold text-amber-100 shadow hover:brightness-125 focus-visible:outline-2 focus-visible:outline-amber-200" onClick={() => onEquipGem({ gem: selectedGem, level: selection.level, quality: selection.quality, targetGroupId })}>
                 {selectedGem.category === 'support' ? uiText(locale, '添加辅助宝石', 'Add Support Gem', '新增輔助寶石') : uiText(locale, '装备技能', 'Equip Skill', '裝備技能')}
               </button>

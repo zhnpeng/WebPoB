@@ -22,6 +22,7 @@ interface LocalArmourAccum {
   incEs: number;
   incWard: number;
   noQualityDefences: boolean;
+  noEnergyShield: boolean;
 }
 
 interface LocalWeaponAccum {
@@ -50,16 +51,24 @@ function tryConsumeLocalArmourMod(
     line = line.replace(/^Bonded\s*:\s*/i, '').trim();
   }
   if (playerLevel !== undefined) {
-    const perLevel = line.match(/^(?:Has )?\+(\d+(?:\.\d+)?) to (?:maximum )?(Armour|Evasion Rating|Energy Shield|Runic Ward) per (?:player )?level$/i);
+    const perLevel = line.match(/^(?:Has )?\+(\d+(?:\.\d+)?) to (?:maximum )?(Armour|Evasion Rating|Energy Shield|Runic Ward) per (?:(\d+) player levels|(?:player )?level)$/i);
     if (perLevel) {
       const stat = perLevel[2]!.toLowerCase();
-      const amount = Number(perLevel[1]) * Math.max(0, playerLevel);
+      const step = Number(perLevel[3] ?? 1);
+      if (step <= 0) return false;
+      // PoB2 floors the level-scaled flat defence before local increases and quality.
+      const amount = Math.floor(Number(perLevel[1]) * Math.max(0, playerLevel) / step);
       if (stat === 'armour') acc.flatArmour += amount;
       else if (stat === 'evasion rating') acc.flatEvasion += amount;
       else if (stat === 'energy shield') acc.flatEs += amount;
       else acc.flatWard += amount;
       return true;
     }
+  }
+
+  if (/^Has no Energy Shield$/i.test(line)) {
+    acc.noEnergyShield = true;
+    return true;
   }
 
   // PoE 1 Harvest Alternate Quality armour enchant (`ModParser.lua` & `Item.lua`):
@@ -482,7 +491,8 @@ function applyPoe2SocketedAugmentBonuses(
       /^This item gains bonuses from Socketed Soul Cores as though it was also a? ?(.+)$/i,
     );
     if (mSc) {
-      extraSoulCoreTypes.add(mSc[1]!.trim().toLowerCase());
+      const scType = mSc[1]!.trim().toLowerCase();
+      extraSoulCoreTypes.add(scType === 'shield' ? 'targe' : scType);
       continue;
     }
     if (/Socketed Items.*as though it was|Socketed Items act as/i.test(clean)) {
@@ -568,29 +578,62 @@ function applyPoe2SocketedAugmentBonuses(
 
   const outImplicits = [...implicits];
   const outExplicits = [...explicits];
+  const { broad, specific, extraSpecifics } = getItemAugmentSlotTypes(item);
+  for (const scType of extraSoulCoreTypes) {
+    if (scType === broad || scType === specific ||
+      (scType === 'targe' && (broad === 'shield' ||
+        ['targe', 'buckler', 'crest shield', 'tower shield'].includes(specific)))) {
+      extraSoulCoreTypes.delete(scType);
+    }
+  }
+  const rebuiltSoulCoreTemplates = new Set<string>();
 
   // 1. Inject extra Soul Core slot bonuses (e.g. Atziri's Splendour "as though it was also a Helmet")
   if (extraSoulCoreTypes.size > 0) {
-    const existingTemplates = new Set(outImplicits.map((l) => normalizeBondedTemplate(l)));
+    const existingTemplates = new Set(implicits.map(normalizeBondedTemplate));
+    const gathered = new Map<string, { line: string; nums: number[] }>();
     const scMult = 1 + (augmentEffectPct + soulCoreEffectPct) / 100;
     for (const rn of runeNames) {
       const entry = byLower.get(rn.toLowerCase());
       if (!entry) continue;
-      for (const scType of extraSoulCoreTypes) {
+      for (const scType of new Set([broad, specific, ...(extraSpecifics ?? []), ...extraSoulCoreTypes])) {
         const sub = entry[scType];
         if (!sub || sub.type !== 'SoulCore' || !Array.isArray(sub.lines)) continue;
         for (const scLine of sub.lines) {
           const tpl = normalizeBondedTemplate(scLine);
-          if (existingTemplates.has(tpl)) continue;
-          outImplicits.push(scMult !== 1 ? scaleRuneLineByEffect(scLine, scMult) : scLine);
+          // Native effects without exported implicits are supplied by the
+          // unbaked rune runtime. Additional slot effects belong here.
+          if (!existingTemplates.has(tpl)) {
+            if (extraSoulCoreTypes.has(scType)) {
+              outImplicits.push(scaleRuneLineByEffect(scLine, scMult));
+              rebuiltSoulCoreTemplates.add(tpl);
+            }
+            continue;
+          }
+          const nums = extractNumericSignature(scLine);
+          const previous = gathered.get(tpl);
+          if (previous && previous.nums.length === nums.length) {
+            // Zeroing scalable values leaves fixed divisors ("per 3") intact.
+            const fixedNums = extractNumericSignature(scaleRuneLineByEffect(scLine, 0));
+            nums.forEach((value, i) => { previous.nums[i]! += value - fixedNums[i]!; });
+          } else if (!previous) gathered.set(tpl, { line: scLine, nums });
         }
       }
+    }
+    // Combine by provenance/type before combining identical text: Ticaba's
+    // Body Armour and Shield effects both count. Rebuilding also handles
+    // already-combined exports and switching the extra slot variant.
+    for (const [tpl, { line, nums }] of gathered) {
+      for (let i = outImplicits.length - 1; i >= 0; i--) {
+        if (normalizeBondedTemplate(outImplicits[i]!) === tpl) outImplicits.splice(i, 1);
+      }
+      outImplicits.push(scaleRuneLineByEffect(replaceNumericValues(line, nums), scMult));
+      rebuiltSoulCoreTemplates.add(tpl);
     }
   }
 
   // 2. Scale unscaled {rune} lines when item has Socketed Augment/Rune/SoulCore effect
   if (augmentEffectPct > 0 || runeEffectPct > 0 || soulCoreEffectPct > 0) {
-    const { broad, specific, extraSpecifics } = getItemAugmentSlotTypes(item);
     // Aggregate raw unscaled numeric sums per (template, isBonded) across all socketed runes
     const rawSums = new Map<string, { nums: number[]; augType: string }>();
     for (const rn of runeNames) {
@@ -649,6 +692,7 @@ function applyPoe2SocketedAugmentBonuses(
 
     const scaleIfUnscaled = (rawLine: string): string => {
       const clean = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
+      if (rebuiltSoulCoreTemplates.has(normalizeBondedTemplate(clean))) return rawLine;
       const isBonded = /^Bonded\s*:/i.test(clean);
       const key = `${isBonded ? '1' : '0'}:${normalizeBondedTemplate(clean)}`;
       const expected = rawSums.get(key);
@@ -1018,7 +1062,18 @@ export function resolveItemEffectiveStats(
   // Hand-crafted starter presets & non-armour/non-weapon items (e.g. Darkness Enthroned belt) without `localStatsPrecomputed`
   const lazyPoe2Base = game === 'poe2' && item.rawText && !item.weaponStats && !item.armourStats
     ? getBaseItemStats(item.baseName, 0, game) : undefined;
-  if (item.localStatsPrecomputed === undefined && !lazyPoe2Base?.weapon && !lazyPoe2Base?.armour) {
+  // Hand Wraps have no base defence array; their implicit supplies all local defences.
+  const isNonArmourSlot = Boolean(item.weaponStats) ||
+    ['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap', 'Amulet', 'Ring 1', 'Ring 2', 'Ring 3', 'Belt'].includes(item.slotType ?? '');
+  const needsPoe2LocalArmour = game === 'poe2' && !isNonArmourSlot && (
+    (!item.armourStats && ['Body Armour', 'Helmet', 'Gloves', 'Boots'].includes(item.slotType ?? '')) ||
+    [...item.implicits, ...item.explicits].some(raw => {
+      const line = normalizeStatLineToEn(raw.replace(/\{[^}]*\}/g, '').trim());
+      return /^Has no Energy Shield$/i.test(line) ||
+        /^(?:Has )?\+[\d.]+ to (?:maximum )?(?:Armour|Evasion Rating|Energy Shield|Runic Ward) per (?:(?:\d+) player levels|(?:player )?level)$/i.test(line);
+    })
+  );
+  if (item.localStatsPrecomputed === undefined && !lazyPoe2Base?.weapon && !lazyPoe2Base?.armour && !needsPoe2LocalArmour) {
     const augNoPre = applyPoe2SocketedAugmentBonuses(item, game, item.implicits, item.explicits);
     return {
       armourStats: item.armourStats,
@@ -1087,7 +1142,7 @@ export function resolveItemEffectiveStats(
   const isWeapon = Boolean(item.weaponStats || lazyPoe2Base?.weapon);
   const isArmour =
     !isWeapon &&
-    (Boolean(item.armourStats || lazyPoe2Base?.armour) ||
+    (Boolean(item.armourStats || lazyPoe2Base?.armour) || needsPoe2LocalArmour ||
       item.slotType === 'Body Armour' ||
       item.slotType === 'Helmet' ||
       item.slotType === 'Gloves' ||
@@ -1165,6 +1220,7 @@ export function resolveItemEffectiveStats(
       incEs: 0,
       incWard: 0,
       noQualityDefences: false,
+      noEnergyShield: false,
     };
     for (const line of effectiveImplicits) {
       if (!tryConsumeLocalArmourMod(line, acc, opts?.allowBonded, isShield, game === 'poe2' ? opts?.playerLevel ?? 0 : undefined, game === 'poe1')) {
@@ -1184,6 +1240,13 @@ export function resolveItemEffectiveStats(
 
     if (item.localStatsPrecomputed) {
       let preArmour = item.armourStats;
+      if (game === 'poe2' && preArmour?.ward === undefined && acc.flatWard > 0) {
+        const baseWard = getBaseItemStats(item.baseName, 0, game)?.armour?.ward ?? 0;
+        const qMult = acc.noQualityDefences ? 1 : 1 + Math.max(0, item.quality) / 100;
+        preArmour = { ...preArmour,
+          ward: Math.round((baseWard + acc.flatWard) * Math.max(0, 1 + acc.incWard / 100) * qMult) };
+      }
+      if (acc.noEnergyShield) preArmour = { ...preArmour, energyShield: 0 };
       if (game === 'poe1' && preArmour && item.quality > 0 && !acc.noQualityDefences) {
         const base = getBaseItemStats(item.baseName, 0, game)?.armour;
         const rebase = (
@@ -1251,14 +1314,14 @@ export function resolveItemEffectiveStats(
     const qMult = acc.noQualityDefences ? 1 : 1 + Math.max(0, item.quality) / 100;
     const baseArm = (rawBase.armour ?? 0) + acc.flatArmour;
     const baseEva = (rawBase.evasion ?? 0) + acc.flatEvasion;
-    const baseEs = (rawBase.energyShield ?? 0) + acc.flatEs;
+    const baseEs = acc.noEnergyShield ? 0 : (rawBase.energyShield ?? 0) + acc.flatEs;
     const baseWard = (rawBase.ward ?? 0) + acc.flatWard;
     const rawBlock = (rawBase.blockChance ?? 0) + acc.flatBlock;
 
     const computedArmour: ArmourBaseStats = {
       ...(baseArm > 0 ? { armour: Math.round(baseArm * Math.max(0, 1 + acc.incArmour / 100) * qMult) } : {}),
       ...(baseEva > 0 ? { evasion: Math.round(baseEva * Math.max(0, 1 + acc.incEvasion / 100) * qMult) } : {}),
-      ...(baseEs > 0 ? { energyShield: Math.round(baseEs * Math.max(0, 1 + acc.incEs / 100) * qMult) } : {}),
+      ...(acc.noEnergyShield ? { energyShield: 0 } : baseEs > 0 ? { energyShield: Math.round(baseEs * Math.max(0, 1 + acc.incEs / 100) * qMult) } : {}),
       ...(baseWard > 0 ? { ward: Math.round(baseWard * Math.max(0, 1 + acc.incWard / 100) * qMult) } : {}),
       ...(rawBlock > 0
         ? {

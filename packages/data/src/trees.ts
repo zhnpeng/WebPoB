@@ -519,6 +519,47 @@ export function areNodeUnlockConstraintsMet(
 }
 
 /**
+ * Mirrors upstream PoB2 `PassiveSpec.lua` (`isUnallocGlobalNode` / `allocMode = 0`):
+ * Keystones, Jewel Sockets (including `Crystalline Phylactery`), Ascendancy nodes, and Start nodes
+ * are always global/shared and can never be allocated into or traversed unallocated by a Weapon Set.
+ */
+export function isWeaponSetDisallowedNode(
+  node: Pick<PassiveNode, 'kind' | 'ascendancyId'> | undefined | null,
+): boolean {
+  return Boolean(
+    node &&
+    (node.ascendancyId || node.kind === 'start' || node.kind === 'keystone' || node.kind === 'jewel'),
+  );
+}
+
+const UNALLOCATABLE_WARBAND_PREVIEW_RE = /^Warband: (Introduction|Training|Fighting|Mastery)$/;
+const UNALLOCATABLE_WARBAND_STAT = 'Select a Warband to reveal new Passive Skills';
+
+/**
+ * Blank preview placeholder nodes (e.g. PoE 2 `Lessons in War` unrevealed Warband slots
+ * `2714 / 36093 / 56149 / 65349`) represent unrevealed positions before a variant is chosen
+ * and must never be directly allocated (upstream `PassiveSpec.lua:1004`).
+ */
+export function isUnallocatablePlaceholderNode(
+  node: Pick<PassiveNode, 'name' | 'stats'> | undefined | null,
+): boolean {
+  if (!node) return false;
+  return (
+    UNALLOCATABLE_WARBAND_PREVIEW_RE.test(node.name.en) ||
+    node.stats.includes(UNALLOCATABLE_WARBAND_STAT)
+  );
+}
+
+export interface FindShortestPathOptions {
+  /**
+   * When true (PoE 2 Weapon Set I/II/III pathing), unallocated Keystones, Jewel Sockets,
+   * Ascendancy nodes, and Start nodes cannot be targeted or traversed; already-allocated
+   * shared Keystones/Jewel Sockets remain valid path roots.
+   */
+  forbidUnallocatedGlobalNodes?: boolean;
+}
+
+/**
  * Finds the shortest path from any currently allocated node to `targetNodeId` using BFS.
  * Returns the ordered array of newly-allocated node IDs (excluding already-allocated start).
  */
@@ -526,11 +567,18 @@ export function findShortestPathToNode(
   tree: PassiveTreeData,
   allocatedSet: Set<number>,
   targetNodeId: number,
+  opts?: FindShortestPathOptions,
 ): number[] {
   allocatedSet = new Set(canonicalNodeIds(tree, allocatedSet));
   targetNodeId = resolveCanonicalPassiveNodeId(tree, targetNodeId);
-  if (allocatedSet.has(targetNodeId) || !tree.nodes[targetNodeId] ||
-      !areNodeUnlockConstraintsMet(tree.nodes[targetNodeId], allocatedSet)) {
+  const targetNode = tree.nodes[targetNodeId];
+  if (
+    allocatedSet.has(targetNodeId) ||
+    !targetNode ||
+    isUnallocatablePlaceholderNode(targetNode) ||
+    (opts?.forbidUnallocatedGlobalNodes && isWeaponSetDisallowedNode(targetNode)) ||
+    !areNodeUnlockConstraintsMet(targetNode, allocatedSet)
+  ) {
     return [];
   }
 
@@ -550,9 +598,13 @@ export function findShortestPathToNode(
     if (!node || !areNodeUnlockConstraintsMet(node, allocatedSet)) continue;
 
     for (const neighbor of node.adjacent) {
-      if (!areNodeUnlockConstraintsMet(tree.nodes[neighbor], allocatedSet)) continue;
+      const neighborNode = tree.nodes[neighbor];
+      if (!areNodeUnlockConstraintsMet(neighborNode, allocatedSet)) continue;
       if (parent.has(neighbor)) continue;
-      if (!allocatedSet.has(neighbor) && tree.nodes[neighbor]?.kind === 'start') continue;
+      if (!allocatedSet.has(neighbor)) {
+        if (neighborNode?.kind === 'start' || isUnallocatablePlaceholderNode(neighborNode)) continue;
+        if (opts?.forbidUnallocatedGlobalNodes && isWeaponSetDisallowedNode(neighborNode)) continue;
+      }
       parent.set(neighbor, current);
       if (neighbor === targetNodeId) {
         const path: number[] = [];
@@ -879,4 +931,43 @@ export function removePassiveNodeWithWeaponSets(
     weaponSet2NodeIds: pruneWeaponSet(state.weaponSet2NodeIds),
     weaponSet3NodeIds: pruneWeaponSet(ws3Ids),
   };
+}
+
+/**
+ * Mirrors upstream PoB2 `PassiveSpec:AllocNode` mutual-exclusion for `isMultipleChoiceOption` nodes:
+ * when allocating a child option connected to an allocated `isMultipleChoice` parent (e.g. Master at Arms
+ * `Traditions of Combat` -> `Maraketh / Vaal / Karui Artefacts`, or historical `0_1`–`0_5` multi-choice
+ * ascendancies), returns all other currently allocated sibling `isMultipleChoiceOption` IDs that must be
+ * deallocated so only one choice under that parent remains active.
+ */
+export function findMutuallyExclusiveMultipleChoiceOptionIds(
+  tree: PassiveTreeData,
+  allocatedNodeIds: Iterable<number>,
+  newlyAllocatedNodeIds: Iterable<number>,
+): number[] {
+  const allocSet = new Set<number>(canonicalNodeIds(tree, allocatedNodeIds));
+  const newlyAdded = canonicalNodeIds(tree, newlyAllocatedNodeIds);
+  const removed = new Set<number>();
+
+  for (const addedId of newlyAdded) {
+    const addedNode = tree.nodes[addedId];
+    if (!addedNode?.isMultipleChoiceOption) continue;
+
+    for (const rawParentId of addedNode.adjacent) {
+      const parentId = resolveCanonicalPassiveNodeId(tree, rawParentId);
+      if (parentId === addedId || !allocSet.has(parentId)) continue;
+      const parentNode = tree.nodes[parentId];
+      if (!parentNode?.isMultipleChoice) continue;
+
+      for (const rawSiblingId of parentNode.adjacent) {
+        const siblingId = resolveCanonicalPassiveNodeId(tree, rawSiblingId);
+        if (siblingId === addedId || !allocSet.has(siblingId)) continue;
+        if (tree.nodes[siblingId]?.isMultipleChoiceOption) {
+          removed.add(siblingId);
+        }
+      }
+    }
+  }
+
+  return [...removed];
 }

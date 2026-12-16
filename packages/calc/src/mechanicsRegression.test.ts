@@ -4250,7 +4250,7 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
             expect(charged.offence.averageHit / baseline.offence.averageHit).toBeCloseTo(part === 1 ? 1 : 2 * (1 + (50 + quality) * charges / 100), 3);
             build.skills[0]!.gems.push({ instanceId: 'heightened', gemId: 'poe2_heightenedchargessupport', level: 1, quality: 0, enabled: true });
             const heightened = calculateBuild(build);
-            expect(heightened.offence.averageHit / baseline.offence.averageHit).toBeCloseTo(part === 1 ? 1 : 2 * (1 + (50 + quality) * charges * 1.2 / 100), 3);
+            expect(heightened.offence.averageHit / baseline.offence.averageHit).toBeCloseTo(part === 1 ? 1 : 2 * (1 + (50 + quality) * charges * 1.25 / 100), 3);
             build.skills[0]!.gems.pop();
           }
         }
@@ -4278,12 +4278,12 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       }
       for (const stat of ['LightningMin', 'LightningMax', 'ChargedStaffBuffDuration']) {
         const flags = stat === 'ChargedStaffBuffDuration' ? 0 : ModFlag.Attack | ModFlag.Quarterstaff;
-        expect(heightenedDb.sum('BASE', stat, flags) / baselineDb.sum('BASE', stat, flags)).toBeCloseTo(1.2, 5);
+        expect(heightenedDb.sum('BASE', stat, flags) / baselineDb.sum('BASE', stat, flags)).toBeCloseTo(1.25, 5);
       }
       build.skills[1]!.enabled = false;
       const unbuffed = calculateBuild(build);
       expect((heightened.offence.averageHit - unbuffed.offence.averageHit) /
-        (baseline.offence.averageHit - unbuffed.offence.averageHit)).toBeCloseTo(1.2, 3);
+        (baseline.offence.averageHit - unbuffed.offence.averageHit)).toBeCloseTo(1.25, 3);
     });
 
     it('PoE 2 Gemling Legionnaire: Essence of Virtue (Virtuous Barrier) active-gem motes vs support-only Thaumaturgical Infusion', () => {
@@ -4547,9 +4547,9 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
           },
         ],
       });
-      // Default 1 stage (1.75x) vs 10 stages (8.5x) -> ratio ~4.857x, and cooldown rate stays 0.1/s (not divided by stages)
+      // Default 1 stage (1.75x) vs 10 stages (8.5x) -> ratio ~4.857x; v0.26.0 removed Flameblast 10s cooldown (channelRelease showAverage => 1.0x)
       expect(fbMaxStages.offence.averageHit / fbDefault.offence.averageHit).toBeCloseTo(8.5 / 1.75, 1);
-      expect(fbDefault.offence.totalDps / fbDefault.offence.averageHit).toBeCloseTo(0.1, 2);
+      expect(fbDefault.offence.totalDps / fbDefault.offence.averageHit).toBeCloseTo(1.0, 2);
     });
 
     it('PoE 1 Revelry enemy-only Aura Effect isolation, Commander of Darkness single Speed count, Storm Brand default TargetingBrandedEnemy, and Opportunistic gating', () => {
@@ -5298,9 +5298,9 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
         tree: { ...s2.tree, treeVersion: '0_5', allocatedNodeIds: [8143], weaponSet1NodeIds: [], weaponSet2NodeIds: [], socketedJewels: {} },
         skills: [],
       });
-      // Sleek Jacket base (285 EV / 87 ES) + local (+141 EV / +55 ES) * (1 + 2.02) * 1.23 = 1582 EV / 527 ES
-      // Lead me through Grace...: 100 base + floor(1582/20)=79 + floor(527/8)=65 = 244 Spirit
-      expect(out.defence.spirit).toBe(244);
+      // Sleek Jacket base (248 EV / 76 ES in PoE 2 1.0) + local (+141 EV / +55 ES) * (1 + 2.02) * 1.23 = 1445 EV / 487 ES
+      // Lead me through Grace...: 100 base + floor(1445/20)=72 + floor(487/8)=60 = 232 Spirit
+      expect(out.defence.spirit).toBe(232);
     });
 
     it('exposes all 16 PoE 1 3.30 Bloodline Secondary Ascendancies, applies Bloodline node stats, and excludes start node from ascendancyPoints', () => {

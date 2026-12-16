@@ -66,6 +66,24 @@ describe('shipping crafting catalogs', () => {
     }
   });
 
+  it.each(chineseLocales)('localizes 1.0 more-damage, Anaemia and corrected block rolls in %s', locale => {
+    const examples = [
+      ['AbyssModWandKurgalPrefixInvocatedMoreSpellDamage', '(45-55)%'],
+      ['GenesisTreeAmuletAnaemiaOnHit', '(2-3)%'],
+      ['AbyssModShieldUlamanSuffixLightningTakenAsPhysAndGlancingWhileActiveBlocking', '(8-15)%'],
+    ];
+    for (const [id, range] of examples) {
+      const tier = poe2.flatMap(f => f.tiers).find(t => t.id === id)!;
+      expect(tier, id).toBeDefined();
+      expect(tier.template, id).not.toMatch(/\{[^}]*\}/);
+      const localized = localizeStatLine(tier.template, locale);
+      assertLocalized(localized, id!);
+      expect(localized).toContain(range);
+      if (id === 'AbyssModWandKurgalPrefixInvocatedMoreSpellDamage') expect(localized).toContain(locale === 'zh-CN' ? '总增' : '總增');
+      if (id === 'GenesisTreeAmuletAnaemiaOnHit') expect(localized).toContain(locale === 'zh-CN' ? '额外生命流失' : '額外生命流失');
+    }
+  });
+
   it.each([
     { game: 'PoE 1', pool: 'base', catalog: poe1 },
     { game: 'PoE 1', pool: 'crafted', catalog: poe1 },

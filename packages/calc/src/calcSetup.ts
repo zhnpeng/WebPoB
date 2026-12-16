@@ -185,6 +185,11 @@ export function runCalcSetup(build: Build): CalcSetupResult {
       db.setCondition('EnemyPinnacleBoss', true);
     }
     if (build.game === 'poe2') {
+      const isPinnacleOrUber =
+        cfg.enemyIsBoss === 'Pinnacle' ||
+        Boolean(cfg.rawInputs?.__enemyIsUber) ||
+        cfg.rawInputs?.enemyIsBoss === 'Pinnacle' ||
+        cfg.rawInputs?.enemyIsBoss === 'Uber';
       auraEnemyDb.setCondition('Unique', true);
       auraEnemyDb.addMod({
         name: 'CurseEffectOnSelf',
@@ -201,6 +206,23 @@ export function runCalcSetup(build: Build): CalcSetupResult {
         flags: 0,
         keywordFlags: 0,
         source: 'Unique Boss',
+      });
+      // Upstream PoB2 ConfigOptions.lua:2070-2154: Boss Poise/Freeze threshold multipliers.
+      auraEnemyDb.addMod({
+        name: 'PoiseThreshold',
+        type: 'MORE',
+        value: 500,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'Unique Boss',
+      });
+      auraEnemyDb.addMod({
+        name: 'PoiseThreshold',
+        type: 'MORE',
+        value: isPinnacleOrUber ? 838 : 213,
+        flags: 0,
+        keywordFlags: 0,
+        source: isPinnacleOrUber ? 'Pinnacle Boss' : 'Map Boss',
       });
     }
     if (cfg.rawInputs?.__enemyIsUber) {
@@ -488,8 +510,8 @@ export function runCalcSetup(build: Build): CalcSetupResult {
           risingTempestCount += 1;
         } else if (rawKey === 'momentumDamage' && rawVal) {
           db.setCondition('Moved2m', true);
-        } else if (rawKey === 'parryActive' && rawVal) {
-          db.setCondition('ParryActive', true);
+        } else if (build.game === 'poe2' && (rawKey === 'parryActive' || rawKey === 'enemyParried')) {
+          db.setCondition('ParryActive', rawVal);
         } else if (rawKey === 'onLeyline' && rawVal) {
           db.setCondition('OnLeyline', true);
         } else if (rawKey.startsWith('buff') && rawKey.length > 'buff'.length) {
@@ -575,7 +597,11 @@ export function runCalcSetup(build: Build): CalcSetupResult {
             auraEnemyDb.setMultiplier('IncisionStack', clampedIncision);
           } else if (multVar === 'NearbyEnemies' && rawVal === 1) {
             db.setCondition('OnlyOneNearbyEnemy', true);
-            db.setCondition('AtMostOneNearbyRareOrUniqueEnemy', true);
+            if (cfg.rawInputs?.multiplierNearbyRareOrUniqueEnemies === undefined) {
+              db.setCondition('AtMostOneNearbyRareOrUniqueEnemy', true);
+            }
+          } else if (multVar === 'NearbyRareOrUniqueEnemies') {
+            db.setCondition('AtMostOneNearbyRareOrUniqueEnemy', rawVal <= 1);
           } else if (multVar === 'StationarySeconds' && rawVal > 0) {
             db.setCondition('Stationary', true);
           } else if (multVar === 'BeenHitRecently' && rawVal > 0) {

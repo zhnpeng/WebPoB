@@ -46,11 +46,12 @@ export function buildPaperdollHoverPreviewModel(
   item: Item,
   game: GameId,
   locale: Locale,
+  playerLevel?: number,
 ): PaperdollHoverPreviewModel {
   const display = resolveLocalizedItemDisplay(item, locale, game);
   const title = localizedText(display.listTitle, locale, uiText(locale, '装备', 'Equipment', '裝備'));
   const base = localizedText(display.displayBase, locale);
-  const effective = resolveItemEffectiveStats(item, game);
+  const effective = resolveItemEffectiveStats(item, game, { playerLevel });
   const armour = effective.armourStats;
   const weapon = effective.weaponStats;
   const elePairs = weapon?.elementalDamage
@@ -110,7 +111,7 @@ export function buildPaperdollHoverPreviewModel(
 
 type HoverItem = { item: Item; left: number; top: number };
 
-function HoverPreview({ hover, game, locale }: { hover: HoverItem; game: EquipmentPaperdollProps['build']['game']; locale: Locale }) {
+function HoverPreview({ hover, game, locale, playerLevel }: { playerLevel: number; hover: HoverItem; game: EquipmentPaperdollProps['build']['game']; locale: Locale }) {
   const ref = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ left: 8, top: 8, width: 260, maxHeight: 400 });
   useLayoutEffect(() => {
@@ -130,7 +131,7 @@ function HoverPreview({ hover, game, locale }: { hover: HoverItem; game: Equipme
     return () => { observer?.disconnect(); window.removeEventListener('resize', place); };
   }, [hover]);
   const { item } = hover;
-  const model = buildPaperdollHoverPreviewModel(item, game, locale);
+  const model = buildPaperdollHoverPreviewModel(item, game, locale, playerLevel);
   return createPortal(<div ref={ref} data-testid="paperdoll-hover-preview" role="tooltip"
     className="pointer-events-none fixed z-50 max-w-[260px] overflow-hidden break-words rounded-md border border-[#3b4154] bg-[#0b0e18] p-3 text-xs shadow-2xl"
     style={position}>
@@ -155,7 +156,7 @@ export function EquipmentPaperdoll({ build, locale, equipmentSlots, selectedSlot
   const mainWeapon = itemAt(mainWeaponSlot);
   const mainWeaponTwoHanded = Boolean(
     mainWeapon?.weaponStats?.twoHanded ??
-      (mainWeapon ? resolveItemEffectiveStats(mainWeapon, build.game).weaponStats?.twoHanded : false),
+      (mainWeapon ? resolveItemEffectiveStats(mainWeapon, build.game, { playerLevel: build.level }).weaponStats?.twoHanded : false),
   );
   const supplies = equipmentSlots.filter(slot => /^(Flask|Charm) /.test(slot));
   const wickermanActive = isPoe1WickermanActive(build);
@@ -242,6 +243,6 @@ export function EquipmentPaperdoll({ build, locale, equipmentSlots, selectedSlot
         })}
       </div>}
     </div>}
-    {hover && expanded && typeof document !== 'undefined' && <HoverPreview hover={hover} game={build.game} locale={locale} />}
+    {hover && expanded && typeof document !== 'undefined' && <HoverPreview hover={hover} game={build.game} locale={locale} playerLevel={build.level} />}
   </section>;
 }

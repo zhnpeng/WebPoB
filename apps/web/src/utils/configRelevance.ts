@@ -1097,6 +1097,16 @@ export function analyzeConfigRelevance(
       Number(raw.conditionChilledEffect ?? 0) > 0,
   });
 
+  pushControl({
+    id: 'adhesiveGrenadesStationary', section: 'buffsAndAilments', game: 'poe2',
+    labelEn: '# of seconds stationary', labelZhCn: '榴弹停留秒数', labelZhTw: '擲彈停留秒數',
+    keywords: ['adhesive', 'grenades', 'stationary', '榴弹', '擲彈', '胶粘榴弹', '黏性擲彈', '手雷', '手榴彈'],
+    mechanicallyRelevant: build.skills.some(group => group.enabled &&
+      (!group.weaponSets?.length || group.weaponSets.includes(build.activeWeaponSet)) &&
+      group.gems.some(gem => gem.enabled && gem.gemId === 'poe2_adhesivegrenadessupporttwo')),
+    isCustomized: Number(cfg.adhesiveGrenadesStationary ?? raw.adhesiveGrenadesStationary ?? 0) > 0,
+  });
+
   const hasDecay = calc?.offence.decayUptimeRatio !== undefined ||
     /decay|essence\s*drain|contagion|profane|腐朽/.test(sig.corpus);
   const decayConfigured = Boolean(cfg.conditionEnemyAlwaysDecayed ??

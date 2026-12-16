@@ -267,6 +267,7 @@ export interface MinionOffenceInput {
   gemInst?: Partial<Pick<GemInstance, 'gemId' | 'count' | 'level' | 'quality' | 'spiritReservationOverride' | 'skillMinion' | 'skillMinionSkill' | 'nameSpec'>>;
   mainWeaponStats?: WeaponBaseStats;
   persistentMinionTypes?: number;
+  persistentUndeadMinionTypes?: number;
   equipmentAugments?: { idols: number; nonIdols: number };
   minionUnholyMight?: boolean;
   enemyMarked?: boolean;
@@ -355,6 +356,17 @@ export function resolvePoe2PersistentMinionTypes(
     }).map(gem => gem.gemId))).size;
 }
 
+/** Muster counts distinct persistent undead effects, excluding companions and temporary undead. */
+export function resolvePoe2PersistentUndeadMinionTypes(
+  groups: SkillGroup[], activeWeaponSet: WeaponSetId, lookup: (id: string) => GemDefinition | undefined,
+): number {
+  const undeadGroups = groups.map(group => ({ ...group, gems: group.gems.filter(gem => {
+    const types = lookup(gem.gemId)?.skillTypes ?? [];
+    return types.includes('Minion') && types.includes('Persistent') && types.includes('CreatesUndeadMinion');
+  }) }));
+  return resolvePoe2PersistentMinionTypes(undeadGroups, activeWeaponSet, lookup);
+}
+
 export interface MinionGroupOffenceResult {
   game: GameId;
   effLevel: number;
@@ -434,12 +446,20 @@ export function resolveActiveMinionCount(input: Pick<
   if (input.game === 'poe2') {
     const def = input.gemInst?.gemId ? getGemById('poe2', input.gemInst.gemId) : undefined;
     // Raging Spirits reserves Spirit for its trigger, but each summoned Spirit is temporary.
-    const temporary = def?.skillTypes?.includes('Duration') ||
-      (!def?.skillTypes?.includes('Persistent') && (input.minionBase.spiritPerMinion ?? 0) <= 0 &&
-        (input.spiritReserved ?? 0) <= 0);
+    // Upstream BaseFlag:duration applies to the summoning skill, not its
+    // minion's attacks (permanent skeletons can have duration command skills).
+    // Preserve the profile fallback only when no summoning definition exists.
+    const temporary = def
+      ? def.skillTypes?.includes('Duration') === true
+      : (input.minionBase.spiritPerMinion ?? 0) <= 0 && (input.spiritReserved ?? 0) <= 0;
     if (temporary) {
-      combinedLimit += input.playerDb?.sum('BASE', 'ActiveMinionLimit', 0, KeywordFlag.Minion) ?? 0;
-      combinedLimit *= input.playerDb?.more('ActiveMinionLimit', 0, KeywordFlag.Minion) ?? 1;
+      const limitDb = input.playerDb?.clone();
+      if (limitDb) {
+        const context = limitDb.getEvalContext();
+        limitDb.setEvalContext({ ...context, baseFlags: { ...context.baseFlags, duration: true } });
+      }
+      combinedLimit += limitDb?.sum('BASE', 'ActiveMinionLimit', 0, KeywordFlag.Minion) ?? 0;
+      combinedLimit *= limitDb?.more('ActiveMinionLimit', 0, KeywordFlag.Minion) ?? 1;
       combinedLimit = Math.floor(combinedLimit);
     }
   }
@@ -583,6 +603,10 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
       minionDb.setMultiplier('PersistentMinionTypes', input.persistentMinionTypes);
       playerDb?.setMultiplier('PersistentMinionTypes', input.persistentMinionTypes);
     }
+    if (input.persistentUndeadMinionTypes !== undefined) {
+      minionDb.setMultiplier('PersistentUndeadMinionTypes', input.persistentUndeadMinionTypes);
+      playerDb?.setMultiplier('PersistentUndeadMinionTypes', input.persistentUndeadMinionTypes);
+    }
     if (input.equipmentAugments) {
       playerDb?.setMultiplier('IdolsInEquipment', input.equipmentAugments.idols);
       playerDb?.setMultiplier('NonIdolAugmentsInEquipment', input.equipmentAugments.nonIdols);
@@ -619,6 +643,7 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
       // actor-local multiplier in upstream ModCache, which is zero on the minion.
       const commandDb = minionDb.clone();
       commandDb.setMultiplier('PersistentMinionTypes', 0);
+      commandDb.setMultiplier('PersistentUndeadMinionTypes', 0);
       minionDb.addMod({ name: 'Damage', type: 'INC', value: playerDb.sum('INC', 'MinionCommandDamage') + commandDb.sum('INC', 'CommandDamage', flags, kwFlags), flags: 0, keywordFlags: 0, source: 'Parent: Command skill damage' });
       minionDb.addMod({ name: 'CooldownRecovery', type: 'INC', value: minionDb.sum('INC', 'CooldownRecoveryRateforCommandSkills', flags, kwFlags), flags: 0, keywordFlags: 0, source: 'Minion: Command skill cooldown recovery' });
     }

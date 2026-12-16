@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import type { PassiveNode } from '@webpob/core';
+import type { Locale, PassiveNode } from '@webpob/core';
 import { analyzeConfigRelevance } from './configRelevance';
 import { createSamplePoe2Build } from '@webpob/data';
 import { hydrateCompactTree, type CompactTreePayload } from '@webpob/data';
@@ -20,6 +20,8 @@ function loadTreeNodes(filename: string): PassiveNode[] {
   const tree = hydrateCompactTree(raw);
   return Object.values(tree.nodes);
 }
+
+const literalQuery = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 describe('passiveTreeSearch', () => {
   it('accepts a quoted literal bracket mixed with percentage and phrase tokens', () => {
@@ -188,6 +190,45 @@ describe('passiveTreeSearch', () => {
   describe('real PoE 2 1.0 passive tree (4,982 nodes)', () => {
     const poe2Nodes = loadTreeNodes('poe2-tree-1_0.json');
     const poe2Index = buildPassiveSearchIndex(poe2Nodes, 'zh-CN');
+
+    it.each<Locale>(['en', 'zh-CN', 'zh-TW'])('indexes every unselected ascendancy option name and stat in %s', locale => {
+      for (const id of [635, 16433, 57141]) {
+        const node = poe2Nodes.find(node => node.id === id)!;
+        expect(node.variantEffects?.length).toBeGreaterThan(1);
+        const index = buildPassiveSearchIndex([node], locale);
+        for (const effect of node.variantEffects!) {
+          const terms = [effect.name.en, effect.name.zh, effect.name.zhTw!,
+            ...effect.stats, ...effect.statsZh!, ...effect.statsZhTw!];
+          for (const term of terms) {
+            expect(filterPassiveSearchIndex(index, literalQuery(term)).map(hit => hit.id), term).toEqual([id]);
+          }
+        }
+      }
+    });
+
+    it.each<Locale>(['en', 'zh-CN', 'zh-TW'])('narrows each selected ascendancy option without sibling leakage in %s', locale => {
+      for (const id of [635, 16433, 57141]) {
+        const node = poe2Nodes.find(node => node.id === id)!;
+        for (const selected of node.variantEffects!) {
+          for (const value of [String(selected.id), selected.name.en]) {
+            const index = buildPassiveSearchIndex([node], locale, { masteryEffects: { [id]: value } });
+            for (const name of [selected.name.en, selected.name.zh, selected.name.zhTw!]) {
+              expect(filterPassiveSearchIndex(index, literalQuery(name)).map(hit => hit.id)).toEqual([id]);
+            }
+            const selectedLines = new Set([...node.stats, ...node.statsZh ?? [], ...node.statsZhTw ?? [],
+              ...selected.stats, ...selected.statsZh!, ...selected.statsZhTw!]);
+            for (const sibling of node.variantEffects!.filter(effect => effect !== selected)) {
+              for (const name of [sibling.name.en, sibling.name.zh, sibling.name.zhTw!]) {
+                expect(filterPassiveSearchIndex(index, literalQuery(name)), name).toEqual([]);
+              }
+              for (const stat of [...sibling.stats, ...sibling.statsZh!, ...sibling.statsZhTw!]) {
+                if (!selectedLines.has(stat)) expect(index[0]!.raw.split('\n'), stat).not.toContain(stat.toLowerCase());
+              }
+            }
+          }
+        }
+      }
+    });
 
     it('supports alternation, line-scoped wildcards, anchors, groups, cross-script, and slash regexes', () => {
       expect(poe2Nodes.length).toBeGreaterThan(4500);

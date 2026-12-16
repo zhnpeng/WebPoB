@@ -1,9 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Item } from '@webpob/core';
-import { registerBaseItems, type CompactBaseItemsPayload } from '@webpob/data';
+import { createSamplePoe2Build, getTreeForGame, registerTreeData, registerBaseItems, type CompactBaseItemsPayload } from '@webpob/data';
+import { buildToPobXml, xmlToBuild, parseItemText } from '@webpob/codec';
+import { matchPoe2AllocatesNotable, matchPoe2TradeSiteStat, POE2_ALLOCATES_OPTIONS, POE2_TRADE_STAT_TEMPLATES } from './poe2/poe2TradeSiteStats';
+import { RareItemTradeModal } from '../components/RareItemTradeModal';
+import { useWebPobStore } from '../store/useWebPobStore';
 import { buildItemTradeSearchUrl } from './itemDisplayName';
 import {
   buildRareItemTradeQuery,
@@ -16,6 +22,8 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(__dirname, '../../public/data');
+
+vi.mock('../store/useWebPobStore', () => ({ useWebPobStore: vi.fn() }));
 
 beforeAll(() => {
   for (const game of ['poe1', 'poe2'] as const) {
@@ -597,5 +605,328 @@ describe('itemTradeAffixQuery (Rare/Magic item affix-based Trade search)', () =>
     expect(formatTradeCategoryLabel('future.exotic_slot', 'zh-CN')).toBe('同部位装备');
     expect(formatTradeCategoryLabel('future.exotic_slot', 'zh-TW')).toBe('同部位裝備');
     expect(formatTradeCategoryLabel('future.exotic_slot', 'en')).toBe('Same Slot');
+  });
+});
+
+describe('PoE 2 v0.26.0 verified trade catalog and retained origins', () => {
+  const duration = 'Notable Passive Skills in Radius also grant 12% increased Skill Effect Duration';
+  const daggers = 'Small Passive Skills in Radius also grant 10% increased Damage with Daggers';
+  const item = (explicits: string[], implicits: string[] = []): Item => ({
+    id: 'trade-regression', name: 'Synthetic Jewel', baseName: 'Time-Lost Diamond',
+    rarity: 'RARE', slotType: 'Any', quality: 0, implicits, explicits,
+  });
+  const filters = (source: Item, realm: 'intl' | 'tencent', game: 'poe1' | 'poe2' = 'poe2') =>
+    buildRareItemTradeQuery({ item: source, game, realm,
+      affixes: extractItemTradeAffixes(source, game), restrictBaseType: false,
+    }).payload.query.stats?.[0]?.filters;
+
+  it('retains all upstream anoint options and 213 Time-Lost templates', () => {
+    expect(POE2_ALLOCATES_OPTIONS).toHaveLength(960);
+    expect(new Set(POE2_ALLOCATES_OPTIONS.map(([name]) => name)).size).toBe(958);
+    const radius = POE2_TRADE_STAT_TEMPLATES.filter(([text]) => /^(Small|Notable) Passive Skills in Radius also grant /.test(text));
+    expect(radius).toHaveLength(213);
+    for (const [template, origins] of POE2_TRADE_STAT_TEMPLATES) {
+      const line = template.replace(/#/g, '10');
+      for (const [origin, suffix] of Object.entries(origins)) {
+        expect(matchPoe2TradeSiteStat(line, origin as Parameters<typeof matchPoe2TradeSiteStat>[1])?.statId, `${origin}: ${template}`)
+          .toBe(`${origin}.${suffix}`);
+      }
+    }
+  });
+
+  it.each(['tagged', 'clipboard', 'plain implicit', 'plain explicit'])(
+    'emits Greatsword as an option without a numeric value: %s', variant => {
+      const source = variant === 'clipboard'
+        ? parseItemText('Item Class: Amulets\nRarity: Rare\nSynthetic Pendant\nGold Amulet\n--------\nItem Level: 80\n--------\nAllocates Greatsword (enchant)\n--------\n+15 to Spirit', 'trade-regression', 'poe2')!
+        : { ...item(variant === 'plain explicit' ? ['Allocates Greatsword'] : [],
+          variant === 'tagged' ? ['{enchant}Allocates Greatsword'] : variant === 'plain implicit' ? ['Allocates Greatsword'] : []), baseName: 'Gold Amulet' };
+      const row = extractItemTradeAffixes(source, 'poe2').find(row => row.canonicalEn === 'Allocates Greatsword')!;
+      expect(row).toMatchObject({ matched: true, origin: 'enchant', statId: 'enchant.stat_2954116742|10048', isOptionOnly: true });
+      expect(row.rawValue).toBeUndefined();
+      expect(row.minValue).toBeUndefined();
+      for (const realm of ['intl', 'tencent'] as const) {
+        expect(filters(source, realm)).toContainEqual({ id: 'enchant.stat_2954116742|10048' });
+        // Even a stale/manual minimum must never reach an option-only trade filter.
+        expect(buildRareItemTradeQuery({ item: source, game: 'poe2', realm,
+          affixes: [{ ...row, minValue: 10048 }], restrictBaseType: false,
+        }).payload.query.stats![0]!.filters).toEqual([{ id: 'enchant.stat_2954116742|10048' }]);
+      }
+    });
+
+  it('matches Spirit and the verified desecrated/crafted Time-Lost origins in both realms', () => {
+    const source = item(['+15 to Spirit', `{desecrated}${daggers}`, `{crafted}${duration}`]);
+    for (const row of extractItemTradeAffixes(source, 'poe2')) {
+      expect(row.labelZh).toMatch(/[\u3400-\u9fff]/);
+      expect(row.labelZh).not.toMatch(/[a-z]/i);
+    }
+    for (const realm of ['intl', 'tencent'] as const) {
+      expect(filters(source, realm)).toEqual([
+        { id: 'explicit.stat_3981240776', value: { min: 12 } },
+        { id: 'desecrated.stat_1441232665', value: { min: 8 } },
+        { id: 'crafted.stat_3113764475', value: { min: 9 } },
+      ]);
+    }
+  });
+
+  it('disambiguates identical text by origin and rejects an unverified crafted prefix', () => {
+    const source = item([duration, `{desecrated}${duration}`, `{crafted}${duration}`, `{fractured}${duration}`, `{crafted}${daggers}`]);
+    const rows = extractItemTradeAffixes(source, 'poe2');
+    expect(rows.map(row => row.statId)).toEqual([
+      'explicit.stat_3113764475', 'desecrated.stat_3113764475',
+      'crafted.stat_3113764475', 'fractured.stat_3113764475', undefined,
+    ]);
+    expect(rows[4]).toMatchObject({ origin: 'crafted', matched: false, enabled: false });
+    for (const realm of ['intl', 'tencent'] as const) {
+      expect(filters(source, realm)).toEqual(['explicit', 'desecrated', 'crafted', 'fractured']
+        .map(origin => ({ id: `${origin}.stat_3113764475`, value: { min: 9 } })));
+    }
+  });
+
+  it.each([
+    ['enchant', '附魔', '附魔', 'Allocates Greatsword', 'enchant.stat_2954116742|10048'],
+    ['desecrated', '亵渎', '褻瀆', daggers, 'desecrated.stat_1441232665'],
+    ['crafted', '工艺', '工藝', duration, 'crafted.stat_3113764475'],
+    ['fractured', '分裂', '分裂', duration, 'fractured.stat_3113764475'],
+  ])('retains %s brace, clipboard, CN/TW and XML origins', (origin, cn, tw, line, statId) => {
+    for (const tagged of [`{${origin}}${line}`, `${line} (${origin})`, `${line}（${cn}）`, `${line}（${tw}）`]) {
+      expect(extractItemTradeAffixes(item([tagged]), 'poe2')[0]).toMatchObject({ origin, statId });
+      // Simulates an importer stripping annotations from the mod arrays.
+      expect(extractItemTradeAffixes({ ...item([line]), rawText: tagged }, 'poe2')[0]).toMatchObject({ origin, statId });
+    }
+    const clipboard = `Item Class: Jewels\nRarity: Rare\nSynthetic Jewel\nTime-Lost Diamond\n--------\nItem Level: 80\n--------\n${line} (${origin})`;
+    const parsed = parseItemText(clipboard, 'trade-regression', 'poe2')!;
+    expect(parsed).toBeTruthy();
+    expect(extractItemTradeAffixes(parsed, 'poe2')[0]).toMatchObject({ origin, statId });
+    // Export preserves tags present in mod arrays; imported tags survive in rawText.
+    // Re-exporting an imported item does not currently reattach stripped metadata.
+    const pobItem = item([`{${origin}}${line}`]);
+    const build = createSamplePoe2Build();
+    build.items = { [pobItem.id]: pobItem };
+    build.equipped = {};
+    const restored = xmlToBuild(buildToPobXml(build));
+    const restoredItem = Object.values(restored.items)[0]!;
+    expect(extractItemTradeAffixes(restoredItem, 'poe2')[0]).toMatchObject({ origin, statId });
+  });
+
+  it('consumes repeated raw-text origins in order, including already tagged mod arrays', () => {
+    const source = { ...item([duration, `{crafted}${duration}`, duration]),
+      rawText: [`${duration} (desecrated)`, `${duration} (crafted)`, `${duration} (fractured)`].join('\n') };
+    expect(extractItemTradeAffixes(source, 'poe2').map(row => row.origin)).toEqual(['desecrated', 'crafted', 'fractured']);
+    expect(extractItemTradeAffixes({ ...item([duration, duration]), rawText: `${duration}\n${duration} (fractured)` }, 'poe2')
+      .map(row => row.origin)).toEqual(['explicit', 'fractured']);
+  });
+
+  it('skips rune/scourge annotations even when they carry an enchant tag', () => {
+    expect(extractItemTradeAffixes(item(['{enchant}{rune}Allocates Greatsword', '{scourge}Allocates Greatsword']), 'poe2')).toEqual([]);
+  });
+
+  it('matches localized notable names from a tree loaded after catalog initialization', () => {
+    const previous = getTreeForGame('poe2');
+    const node = Object.values(previous.nodes).find(node => node.kind === 'notable')!;
+    const customTree = { ...previous, isOfficialFull: true, nodes: { ...previous.nodes,
+      10048: { ...node, id: 10048, name: { en: 'Greatsword', zh: '合成巨剑', zhTw: '合成巨劍' } },
+    } };
+    try {
+      registerTreeData(customTree);
+      for (const line of ['Allocates 合成巨剑', '配置 合成巨剑', '配置 合成巨劍']) {
+        expect(matchPoe2AllocatesNotable(line)?.statId).toBe('enchant.stat_2954116742|10048');
+        expect(extractItemTradeAffixes(item([], [line]), 'poe2')[0]?.statId).toBe('enchant.stat_2954116742|10048');
+      }
+    } finally {
+      registerTreeData(previous);
+    }
+  });
+
+  it('uses only placeholder rolls, preserves literal numbers, and treats suffixes as options', () => {
+    expect(matchPoe2TradeSiteStat('20% increased Damage over Time per 100 maximum Life', 'explicit'))
+      .toMatchObject({ statId: 'explicit.stat_1855381243', rawValue: 20 });
+    expect(matchPoe2TradeSiteStat('Grants Greater Aegis Affinity', 'explicit'))
+      .toMatchObject({ statId: 'explicit.stat_2541588780|11', isOptionOnly: true });
+    expect(matchPoe2TradeSiteStat('Grants Greater Aegis Affinity', 'explicit')?.rawValue).toBeUndefined();
+    for (const roll of ['10-20', '10–20', '10 to 20', '(10-20)']) {
+      expect(matchPoe2TradeSiteStat(daggers.replace('10%', `${roll}%`), 'explicit'))
+        .toMatchObject({ rawValue: 15, isRange: true });
+    }
+  });
+
+  it('keeps PoE 1 isolated from the PoE 2 catalog', () => {
+    const source = item([duration, `{desecrated}${daggers}`, '20% increased Damage over Time per 100 maximum Life'], ['Allocates Greatsword']);
+    expect(extractItemTradeAffixes(source, 'poe1').every(row => !row.matched)).toBe(true);
+    for (const realm of ['intl', 'tencent'] as const) expect(filters(source, realm, 'poe1')).toBeUndefined();
+  });
+
+  it.each([
+    ['en', 'Enchant', 'Desecrated', 'Fractured', 'Exact'],
+    ['zh-CN', '附魔', '亵渎', '分裂', '精准匹配'],
+    ['zh-TW', '附魔', '褻瀆', '分裂', '精準匹配'],
+  ] as const)('renders origin badges and option pills without numeric option inputs in %s', (locale, enchant, desecrated, fractured, exact) => {
+    const source = item([`{desecrated}${daggers}`, `{crafted}${duration}`, `{fractured}${duration}`], ['{enchant}Allocates Greatsword']);
+    vi.mocked(useWebPobStore).mockReturnValue({ build: createSamplePoe2Build(), locale });
+    const html = renderToStaticMarkup(createElement(RareItemTradeModal, {
+      item: source, initialRealm: 'intl', onClose: () => {},
+    }));
+    for (const label of [enchant, desecrated, fractured, exact]) expect(html).toContain(label);
+    expect(html.match(/type="number"/g)).toHaveLength(3);
+    const optionRow = html.split('data-testid="rare-trade-matched-row"')[1]!.split('data-testid="rare-trade-matched-row"')[0]!;
+    expect(optionRow).toContain(exact);
+    expect(optionRow).not.toContain('type="number"');
+  });
+
+  it('preserves clipboard EN, zh-CN, and zh-TW desecrated/crafted origins across XML round-trip on both realms', () => {
+    const cases: Array<[string, string]> = [
+      ['en', `Rarity: RARE\nTest Diamond\nTime-Lost Diamond\n--------\n+15 to Spirit\n${daggers} (desecrated)\n${duration} (crafted)`],
+      ['zh-CN', '稀缺度: 稀有\n测试宝钻\n失落的宝钻\n--------\n+15 精魂\n范围内小型天赋还会使匕首伤害提高 10%（亵渎）\n范围内核心天赋还会使技能效果持续时间延长 12%（工艺）'],
+      ['zh-TW', '稀有度: 稀有\n測試寶鑽\n失落的寶鑽\n--------\n+15 精魂\n範圍內小型天賦還會使匕首傷害提高 10%（褻瀆）\n範圍內核心天賦還會使技能效果持續時間延長 12%（工藝）'],
+    ];
+    for (const [label, raw] of cases) {
+      const parsed = parseItemText(raw, `tl_${label}`, 'poe2')!;
+      const build = createSamplePoe2Build();
+      build.items = { [parsed.id]: parsed };
+      build.equipped = {};
+      const exportedXml = buildToPobXml(build);
+      expect(exportedXml, `${label} XML desecrated`).toContain(`{desecrated}${daggers}`);
+      expect(exportedXml, `${label} XML crafted`).toContain(`{crafted}${duration}`);
+      const roundTripped = Object.values(xmlToBuild(exportedXml).items)[0]!;
+      const expected = [
+        { id: 'explicit.stat_3981240776', value: { min: 12 } },
+        { id: 'desecrated.stat_1441232665', value: { min: 8 } },
+        { id: 'crafted.stat_3113764475', value: { min: 9 } },
+      ];
+      for (const candidate of [parsed, roundTripped]) {
+        for (const realm of ['intl', 'tencent'] as const) {
+          expect(filters(candidate, realm, 'poe2'), `${label}/${realm}`).toEqual(expected);
+        }
+      }
+    }
+  });
+
+  it('aligns recovered trade origins with rolled ranges, catalysts, active variants, and disabled lines', () => {
+    const ranged = parseItemText(
+      `Rarity: RARE\nRange Jewel\nTime-Lost Diamond\nImplicits: 0\n{desecrated}{range:1}Small Passive Skills in Radius also grant (8-12)% increased Damage with Daggers`,
+      'tl_range',
+      'poe2',
+    )!;
+    expect(extractItemTradeAffixes(ranged, 'poe2', '100')[0]).toMatchObject({
+      origin: 'desecrated',
+      statId: 'desecrated.stat_1441232665',
+      rawValue: 12,
+      minValue: 12,
+    });
+
+    const catalyst = parseItemText(
+      `Rarity: RARE\nCatalyst Jewel\nTime-Lost Diamond\nCatalyst: Attack\nCatalystQuality: 20\nImplicits: 0\n{tags:attack}{desecrated}Small Passive Skills in Radius also grant 10% increased Damage with Daggers`,
+      'tl_cat',
+      'poe2',
+    )!;
+    expect(extractItemTradeAffixes(catalyst, 'poe2', '100')[0]).toMatchObject({
+      origin: 'desecrated',
+      statId: 'desecrated.stat_1441232665',
+      rawValue: 12,
+      minValue: 12,
+    });
+
+    const variant = parseItemText(
+      `Rarity: UNIQUE\nVariant Diamond\nTime-Lost Diamond\nVariant: Pre 1.0\nVariant: Current 1.0\nSelected Variant: 2\nImplicits: 0\n{variant:1}{crafted}${daggers}\n{variant:2}{desecrated}${daggers}`,
+      'tl_var',
+      'poe2',
+    )!;
+    expect(extractItemTradeAffixes(variant, 'poe2', '80')).toEqual([
+      expect.objectContaining({ origin: 'desecrated', statId: 'desecrated.stat_1441232665', matched: true, minValue: 8 }),
+    ]);
+
+    const disabled = parseItemText(
+      `Rarity: RARE\nDisabled Diamond\nTime-Lost Diamond\nImplicits: 0\n{disabled}{crafted}${daggers}\n{desecrated}${daggers}`,
+      'tl_dis',
+      'poe2',
+    )!;
+    expect(extractItemTradeAffixes(disabled, 'poe2', '80')).toEqual([
+      expect.objectContaining({ origin: 'desecrated', statId: 'desecrated.stat_1441232665', matched: true, minValue: 8 }),
+    ]);
+
+    const dupVariant = parseItemText(
+      `Rarity: UNIQUE\nDuplicate Diamond\nTime-Lost Diamond\nAllow Duplicate Variants: true\nVariant: A\nVariant: B\nSelected Variant: 2\nSelected Alt Variant: 2\nImplicits: 0\n{variant:2}{desecrated}${daggers}\n{fractured}${daggers}`,
+      'tl_dup_var',
+      'poe2',
+    )!;
+    const dupBuild = createSamplePoe2Build();
+    dupBuild.items = { [dupVariant.id]: dupVariant };
+    dupBuild.equipped = {};
+    const dupXml = buildToPobXml(dupBuild);
+    const dupRoundTripped = Object.values(xmlToBuild(dupXml).items)[0]!;
+    for (const candidate of [dupVariant, dupRoundTripped]) {
+      expect(extractItemTradeAffixes(candidate, 'poe2', '80').map(row => row.origin)).toEqual([
+        'desecrated',
+        'desecrated',
+        'fractured',
+      ]);
+      for (const realm of ['intl', 'tencent'] as const) {
+        expect(filters(candidate, realm, 'poe2')).toEqual([
+          { id: 'desecrated.stat_1441232665', value: { min: 16 } },
+          { id: 'fractured.stat_1441232665', value: { min: 8 } },
+        ]);
+      }
+    }
+  });
+
+  it('does not treat modifiers starting with property keywords like Critical as item metadata', () => {
+    const spear = parseItemText(
+      'Rarity: RARE\nTest Spear\nIron Spear\nImplicits: 0\nCritical Strikes have Culling Strike (fractured)',
+      'poe2_crit_frac',
+      'poe2',
+    )!;
+    const headerless: Item = {
+      ...item(['Critical Strikes have Culling Strike']),
+      baseName: 'Iron Spear',
+      rawText: 'Critical Strikes have Culling Strike (fractured)',
+    };
+    const build = createSamplePoe2Build();
+    build.items = { [spear.id]: spear };
+    build.equipped = {};
+    const exportedXml = buildToPobXml(build);
+    expect(exportedXml).toContain('{fractured}Critical Strikes have Culling Strike');
+    const roundTripped = Object.values(xmlToBuild(exportedXml).items)[0]!;
+    for (const candidate of [spear, headerless, roundTripped]) {
+      expect(extractItemTradeAffixes(candidate, 'poe2', '80')).toEqual([
+        expect.objectContaining({
+          origin: 'fractured',
+          statId: 'fractured.stat_2996445420',
+          matched: true,
+          rawValue: undefined,
+          minValue: undefined,
+        }),
+      ]);
+      for (const realm of ['intl', 'tencent'] as const) {
+        expect(filters(candidate, realm, 'poe2')).toEqual([{ id: 'fractured.stat_2996445420' }]);
+      }
+    }
+  });
+
+  it('preserves PoE 1 fractured affix trade searches for both brace-tagged and clipboard items', () => {
+    const braceRing: Item = {
+      ...item(['{fractured}7% increased Attack Speed']),
+      id: 'poe1_frac_brace',
+      name: 'Fractured Loop',
+      baseName: 'Iron Ring',
+      slotType: 'Ring 1',
+      rawText: 'Rarity: RARE\nFractured Loop\nIron Ring\nImplicits: 0\n{fractured}7% increased Attack Speed',
+    };
+    const clipRing = parseItemText(
+      'Rarity: RARE\nFractured Loop\nIron Ring\n--------\n7% increased Attack Speed (fractured)',
+      'poe1_frac',
+      'poe1',
+    )!;
+    for (const ring of [braceRing, clipRing]) {
+      const affixes = extractItemTradeAffixes(ring, 'poe1', '80', 'Ring 1');
+      expect(affixes[0]).toMatchObject({
+        matched: true,
+        enabled: true,
+        origin: 'fractured',
+        statId: 'explicit.stat_681332047',
+        minValue: 5,
+      });
+      for (const realm of ['intl', 'tencent'] as const) {
+        expect(filters(ring, realm, 'poe1')).toEqual([{ id: 'explicit.stat_681332047', value: { min: 5 } }]);
+      }
+    }
   });
 });

@@ -954,7 +954,7 @@ describe('multiPartAndMetaRuntime', () => {
       expect.arrayContaining([
         expect.objectContaining({ name: 'Speed', type: 'MORE', value: -50, flags: ModFlag.Attack }),
         expect.objectContaining({ name: 'Damage', type: 'MORE', value: -50 }),
-        expect.objectContaining({ name: 'CooldownRecovery', type: 'INC', value: 100 }),
+        expect.objectContaining({ name: 'CooldownRecovery', type: 'INC', value: 200 }),
         expect.objectContaining({ name: 'ActiveTotemLimit', type: 'BASE', value: 1 }),
       ]),
     );

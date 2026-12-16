@@ -16,8 +16,8 @@ const node = (id: number, x = 0, extra: Partial<PassiveNode> = {}): PassiveNode 
 const jewel = (name: string, explicits: string[] = [], extra: Partial<Item> = {}): Item => ({
   id: name, name, baseName: 'Ruby', rarity: 'UNIQUE', implicits: [], explicits, ...extra,
 } as Item);
-function fixture(jewels: Item[], nodes: PassiveNode[] = []) {
-  const tree: PassiveTreeData = { game: 'poe2', version: 'special-jewels-regression', classStartNodeIds: {}, nodes: {} };
+function fixture(jewels: Item[], nodes: PassiveNode[] = [], treeVersion = '0_5') {
+  const tree: PassiveTreeData = { game: 'poe2', version: treeVersion, classStartNodeIds: {}, nodes: {} };
   const sample = createSamplePoe2Build();
   const build: Build = { ...sample, ascendancyId: '', items: {}, equipped: {}, skills: [], tree: {
     ...sample.tree, treeVersion: tree.version, allocatedNodeIds: [], weaponSet1NodeIds: [], weaponSet2NodeIds: [], socketedJewels: {},
@@ -40,7 +40,7 @@ function fixture(jewels: Item[], nodes: PassiveNode[] = []) {
 const lines = (result: ReturnType<typeof evaluateRadiusAndDistanceJewels>) => result.addedStatLines.flatMap(entry => entry.lines);
 
 describe('PoE 2 special jewel limits and radius contracts', () => {
-  it.each(['The Adorned', 'Controlled Metamorphosis', 'Split Personality', 'Voices', 'Against the Darkness', 'From Nothing', 'Prism of Belief', 'Megalomaniac', 'Flesh Crucible', 'Heart of the Well', '浮华', '可控变形'])('limits %s to the lowest socket', name => {
+  it.each(['The Adorned', 'Controlled Metamorphosis', 'Split Personality', 'Voices', 'Against the Darkness', 'From Nothing', 'Prism of Belief', 'Megalomaniac', 'Flesh Crucible', 'Heart of the Well', '浮华', '可控变形', '无根之源', '無根之源', '从无到有', '從無到有', '无中生有', '無中生有'])('limits %s to the lowest socket', name => {
     const f = fixture([jewel(name), jewel(name)]);
     expect(f.sockets().map(entry => entry.nodeId)).toEqual([100]);
   });
@@ -54,14 +54,18 @@ describe('PoE 2 special jewel limits and radius contracts', () => {
     expect(f.setup().db.sum('BASE', 'Str')).toBe(fixture([]).setup().db.sum('BASE', 'Str') + 3);
     expect(f.setup().db.sum('INC', 'Life')).toBe(fixture([]).setup().db.sum('INC', 'Life') + 18);
   });
-  it.each(['Against the Darkness', '抗衡黑暗', '抗击黑暗', 'Time-Lost'])('%s defaults to Small and respects legacy headers', name => {
+  it.each(['Against the Darkness', '抗衡黑暗', '抗击黑暗', 'Time-Lost', 'From Nothing', '无根之源', '無根之源', '从无到有', '從無到有', '无中生有', '無中生有'])('%s defaults to Small and respects legacy headers', name => {
     const item = jewel(name, [], name === 'Time-Lost' ? { baseName: 'Time-Lost Ruby', rarity: 'RARE' } : {});
-    expect(getPoe2JewelRadiusBounds(item)).toEqual({ inner: 0, outer: 1200 });
+    expect(getPoe2JewelRadiusBounds(item)).toEqual({ inner: 0, outer: 840 });
+    expect(getPoe2JewelRadiusBounds(item, '1_0')).toEqual({ inner: 0, outer: 840 });
+    expect(getPoe2JewelRadiusBounds(item, '0_5')).toEqual({ inner: 0, outer: 1200 });
     expect(resolveJewelRadiusLabel({ ...item, rawText: 'Radius: Large' }, 'poe2')).toBe('Large');
-    expect(getPoe2JewelRadiusBounds({ ...item, explicits: ['Radius: Large'] }).outer).toBe(1560);
+    expect(getPoe2JewelRadiusBounds({ ...item, explicits: ['Radius: Large'] }, '1_0').outer).toBe(1092);
+    expect(getPoe2JewelRadiusBounds({ ...item, explicits: ['Radius: Large'] }, '0_5').outer).toBe(1560);
   });
   it.each(['影响范围: 小', '范围: 小', '範圍: 小'])('recognizes %s radius headers', header => {
-    expect(getPoe2JewelRadiusBounds(jewel('Synthetic', [], { rawText: header })).outer).toBe(1200);
+    expect(getPoe2JewelRadiusBounds(jewel('Synthetic', [], { rawText: header }), '1_0').outer).toBe(840);
+    expect(getPoe2JewelRadiusBounds(jewel('Synthetic', [], { rawText: header }), '0_5').outer).toBe(1200);
   });
   it('grants small-passive bonuses to +8/+12 clusters but excludes +5 travel nodes', () => {
     const nodes = [8, 12, 5].map((value, index) => node(index + 1, 100, { name: { en: 'Strength', zh: '力量' }, stats: [`+${value} to Strength`] }));
@@ -69,11 +73,24 @@ describe('PoE 2 special jewel limits and radius contracts', () => {
     const f = fixture([jewel('Against the Darkness', ['Small Passive Skills in Radius also grant +3 to maximum Life'])], nodes);
     expect(lines(f.radius())).toEqual(['+3 to maximum Life', '+3 to maximum Life']);
   });
-  it('scales only non-unique Time-Lost radius with Baryanic Leylines', () => {
-    const nodes = [node(36891, 10000, { kind: 'notable', stats: ['Non-Unique Time-Lost Jewels have 40% increased radius'] }), node(1, 1600, { stats: ['+3 to maximum Life'] })];
+  it.each([['1_0', 840, 1176], ['0_5', 1200, 1680]] as const)('scales only non-unique Time-Lost radius with Baryanic Leylines on %s', (version, radius, expanded) => {
+    const nodes = [node(36891, 10000, { kind: 'notable', stats: ['Non-Unique Time-Lost Jewels have 40% increased radius'] }), node(1, expanded - 1, { stats: ['+3 to maximum Life'] })];
     const item = jewel('Synthetic', ['Small Passive Skills in Radius also grant +2 to maximum Life'], { baseName: 'Time-Lost Ruby', rarity: 'RARE' });
-    expect(fixture([item], nodes).radius().details[0]?.radiusPx).toBe(1680);
-    expect(fixture([{ ...item, rarity: 'UNIQUE' }], nodes).radius().details[0]?.radiusPx).toBe(1200);
+    expect(fixture([item], nodes, version).radius().details[0]?.radiusPx).toBe(expanded);
+    expect(fixture([{ ...item, rarity: 'UNIQUE' }], nodes, version).radius().details[0]?.radiusPx).toBe(radius);
+  });
+  it.each(['Against the Darkness', 'Time-Lost'])('%s excludes sockets and class-option shadows from counts and stat grants', name => {
+    const item = jewel(name, ['Small Passive Skills in Radius also grant +7 to maximum Life', 'Notable Passive Skills in Radius also grant +9 to maximum Mana'],
+      name === 'Time-Lost' ? { baseName: 'Time-Lost Ruby', rarity: 'RARE' } : { baseName: 'Time-Lost Diamond' });
+    const f = fixture([item], [
+      node(1, 100), node(2, 100, { kind: 'jewel' }),
+      node(3, 100, { isClassOptionShadow: true }),
+      node(4, 100, { kind: 'notable', isClassOptionShadow: true }),
+      node(5, 100, { kind: 'mastery' }), node(6, 100, { kind: 'start' }),
+      node(7, 100, { ascendancyId: 'Oracle' }),
+    ], '1_0');
+    expect(f.radius().details[0]).toMatchObject({ radiusPx: 840, nodesInRadius: 1, smallsInRadius: 1, notablesInRadius: 0 });
+    expect(lines(f.radius())).toEqual(['+7 to maximum Life']);
   });
   it.each(['25% increased Effect of Small Passive Skills in Radius', '范围内小型天赋效果提高 25%', 'Upgraded Small Passive Skills in Radius: 25% increased Effect'])('combines Hulking Form once with %s', effect => {
     const f = fixture([jewel('Time-Lost', [effect], { baseName: 'Time-Lost Ruby', rarity: 'RARE' })], [
@@ -154,16 +171,35 @@ describe('The Adorned and socket effect scaling', () => {
 });
 
 describe('Controlled Metamorphosis and From Nothing allocation', () => {
-  it.each([['极小型', 780, 1140], ['中小型', 1140, 1500], ['中大型', 1500, 1860], ['極大型', 1980, 2340], ['巨型', 2160, 2520]] as const)('recognizes %s rings', (ring, inner, outer) => {
-    expect(getPoe2JewelRadiusBounds(jewel('可控变形', [], { rawText: `范围: ${ring}` }))).toEqual({ inner, outer });
+  it.each([['极小型', 780, 1140], ['小型', 960, 1320], ['中小型', 1140, 1500], ['中型', 1320, 1680], ['中大型', 1500, 1860], ['大型', 1680, 2040], ['極大型', 1980, 2340], ['巨型', 2160, 2520]] as const)('recognizes %s rings', (ring, inner, outer) => {
+    const item = jewel('可控变形', [], { rawText: `范围: ${ring}` });
+    expect(getPoe2JewelRadiusBounds(item, '0_5')).toEqual({ inner, outer });
+    expect(getPoe2JewelRadiusBounds(item, '1_0')).toEqual({ inner: Math.round(inner * 0.7), outer: Math.round(outer * 0.7) });
   });
   it('strips PoB display tags before resolving an English ring', () => {
-    expect(getPoe2JewelRadiusBounds(jewel('Controlled Metamorphosis', ['Only affects Passives in [Small|Small] Ring']))).toEqual({ inner: 960, outer: 1320 });
+    const item = jewel('Controlled Metamorphosis', ['Only affects Passives in [Small|Small] Ring']);
+    expect(getPoe2JewelRadiusBounds(item, '0_5')).toEqual({ inner: 960, outer: 1320 });
+    expect(getPoe2JewelRadiusBounds(item, '1_0')).toEqual({ inner: 672, outer: 924 });
   });
   it.each(['可控变形', '可控變形'])('allows %s to jump to a keystone in its ring', name => {
     const f = fixture([jewel(name, ['Passives in Radius can be Allocated without being connected to your tree', 'Radius: Small Ring'])], [node(1, -10000, { kind: 'start', adjacent: [100] }), node(2, 1000, { kind: 'keystone' })]);
     f.tree.nodes[100]!.adjacent = [1]; f.tree.classStartNodeIds[f.build.classId] = 1;
     expect(resolveActiveTreeReachability(f.build, f.tree).reachable.has(2)).toBe(true);
+  });
+  it.each([['1_0', 840], ['0_5', 1200]] as const)('uses the %s From Nothing boundary and excludes non-passives', (version, radiusPx) => {
+    const f = fixture([jewel('From Nothing', ['Passives in Radius of Chaos Inoculation can be Allocated without being connected to your tree'])], [
+      node(1, -10000, { kind: 'start', adjacent: [100] }),
+      node(2, 5000, { kind: 'keystone', name: { en: 'Chaos Inoculation', zh: '异灵之体' } }),
+      node(3, 5000 + radiusPx), node(4, 5001 + radiusPx),
+      node(5, 5100, { kind: 'jewel' }), node(6, 5100, { isClassOptionShadow: true }),
+      node(7, 5100, { kind: 'mastery' }), node(8, 5100, { kind: 'start' }),
+      node(9, 5100, { ascendancyId: 'oracle' }),
+    ], version);
+    f.tree.nodes[100]!.adjacent = [1]; f.tree.classStartNodeIds[f.build.classId] = 1;
+    const reachable = resolveActiveTreeReachability(f.build, f.tree).reachable;
+    expect(reachable.has(3)).toBe(true);
+    for (const id of [2, 4, 5, 6, 7, 8, 9]) expect(reachable.has(id)).toBe(false);
+    expect(f.radius().details[0]).toMatchObject({ kind: 'from-nothing', radiusPx, nodesInRadius: 1 });
   });
   it.each(['无上之军', '無上之軍'])('matches From Nothing target %s and grants adjacent keystones, excluding its center', name => {
     const f = fixture([jewel('From Nothing', [`Passives in Radius of ${name} can be Allocated without being connected to your tree`])], [

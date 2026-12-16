@@ -179,6 +179,10 @@ const ITEM_STAT_SUBJECTS: ReadonlyArray<readonly [string, string]> = [
   ['Explicit Physical Modifier magnitudes', '物理显式词缀幅度'], ['Mana Burn rate', '魔力燃烧速率'],
   ['Damage with Bow Skills', '弓技能伤害'], ['Damage with Quarterstaves', '节杖伤害'],
   ['Damage with Spears', '战矛伤害'], ['Damage with Maces', '锤类伤害'],
+  ['Damage with Daggers', '匕首伤害'], ['Damage with Claws', '爪类伤害'],
+  ['Damage with Crossbows', '战弩伤害'], ['Damage with Wands', '魔杖伤害'],
+  ['Damage with Swords', '剑类伤害'], ['Damage with Axes', '斧类伤害'],
+  ['Damage with Staves', '长杖伤害'],
   // Equipment crafting pools, including Abyss, Breach and Essence modifiers.
   ['Critical Hit Chance with Traps', '陷阱暴击率'],
   ['Strength and Dexterity', '力量和敏捷'], ['Strength and Intelligence', '力量和智慧'],
@@ -1832,8 +1836,15 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
   { zhPattern: /^在场范围降低 (\d+)%$/, toEn: (_, n) => `${n}% reduced Presence Area of Effect` },
   { zhPattern: /^\+(\d+) (智慧|力量|敏捷)需求$/, toEn: (_, n, t) => `+${n} ${ZH_ATTR_TO_EN[t]} Requirement` },
   { zhPattern: /^获得相当于能量护盾上限 (\d+)% 的晕眩阈值$/, toEn: (_, n) => `Gain Stun Threshold equal to ${n}% of maximum Energy Shield` },
-  { zhPattern: /^每有一级玩家等级，\+(\d+) 闪避值$/, toEn: (_, n) => `+${n} to Evasion Rating per Level` },
-  { zhPattern: /^每有一级玩家等级，\+(\d+) 能量护盾上限$/, toEn: (_, n) => `+${n} to maximum Energy Shield per Level` },
+  {
+    zhPattern: /^每有\s*(\d+|一)\s*级(?:玩家)?等级[，,]?\s*\+(\d+)\s*(闪避值|能量护盾上限|符文结界上限)$/,
+    toEn: (_, step, n, stat) => {
+      const defence = stat === '闪避值' ? 'Evasion Rating'
+        : stat === '能量护盾上限' ? 'maximum Energy Shield' : 'maximum Runic Ward';
+      return `+${n} to ${defence} per ${step === '一' || Number(step) === 1 ? 'Level' : `${step} player levels`}`;
+    },
+  },
+  { zhPattern: /^(?:[没沒]有|无)能量护盾$/, toEn: () => 'Has no Energy Shield' },
   { zhPattern: /^攻击击中承受 (-\d+) 物理伤害$/, toEn: (_, n) => `${n} Physical Damage taken from Attack Hits` },
   { zhPattern: /^每个镶嵌的插槽使晕眩阈值 \+(\d+)$/, toEn: (_, n) => `+${n} to Stun Threshold per Socketed Item` },
   { zhPattern: /^被包围需要的敌人减少 (\d+) 名$/, toEn: (_, n) => `Require ${n} fewer enemies to be Surrounded` },
@@ -2933,7 +2944,7 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     toEn: (_, v) => `${v}% increased Arrow Speed`,
   },
   {
-    zhPattern: /^技能效果持续时间(?:提高|增加)\s*(\d+)%$/,
+    zhPattern: /^技能效果持续时间(?:提高|增加|延长)\s*(\d+)%$/,
     toEn: (_, v) => `${v}% increased Skill Effect Duration`,
   },
   {
@@ -3244,6 +3255,14 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
 ];
 
 const EN_TO_ZH_RULES: EnToZhRule[] = [
+  {
+    enPattern: /^(?:Has )?\+(\d+) to (Evasion Rating|maximum Energy Shield|maximum Runic Ward) per (?:(\d+) )?player levels?$/i,
+    toZh: (_, n, stat, step) => {
+      const defence = stat.toLowerCase() === 'evasion rating' ? '闪避值'
+        : stat.toLowerCase() === 'maximum energy shield' ? '能量护盾上限' : '符文结界上限';
+      return `每有${!step || Number(step) === 1 ? '一级' : ` ${step} 级`}玩家等级，+${n} ${defence}`;
+    },
+  },
   { enPattern: /^\+(\d+) to maximum Life$/i, toZh: (_, v) => `最大生命 +${v}` },
   { enPattern: /^\+(\d+) to maximum Mana$/i, toZh: (_, v) => `最大魔力 +${v}` },
   { enPattern: /^\+(\d+) to maximum Energy Shield$/i, toZh: (_, v) => `最大能量护盾 +${v}` },
@@ -3909,10 +3928,11 @@ export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 
     if (allElements) {
       return ['Fire', 'Cold', 'Lightning'].map(type => `${tags}Gain ${allElements[1]}% of Damage as Extra ${type} Damage`).join('\n');
     }
-    const localDefence = options?.item && critical.match(/^(?:Has )?\+([\d.]+) to (Evasion Rating|(?:maximum )?Energy Shield|Armour|Runic Ward) per (?:player )?Level$/i);
+    const localDefence = options?.item && critical.match(/^(?:Has )?\+([\d.]+) to (Evasion Rating|(?:maximum )?Energy Shield|Armour|(?:maximum )?Runic Ward) per (?:(\d+) player levels|(?:player )?level)$/i);
     if (localDefence) {
       const defence = /energy shield/i.test(localDefence[2]!) ? 'maximum Energy Shield' : localDefence[2];
-      return `${/\{unscalable\}/i.test(tags) ? tags : '{unscalable}' + tags}Has +${localDefence[1]} to ${defence} per player level`;
+      const interval = localDefence[3] ? `${localDefence[3]} player levels` : 'player level';
+      return `${/\{unscalable\}/i.test(tags) ? tags : '{unscalable}' + tags}Has +${localDefence[1]} to ${defence} per ${interval}`;
     }
     return tags + critical
     .replace(/^Reflects your other Ring$/i, 'Reflects opposite Ring')
@@ -4971,6 +4991,39 @@ const POE2_V1_RUNE_TEMPLATES: OfficialItemRule[] = [
   ['{0}% increased Hazard Immobilisation buildup', '危害的不可移动积蓄提高 {0}%', '增加 {0}% 危險的禁錮累積'],
   ['{0}% increased Immobilisation Buildup with Ambushing Skills', '伏击技能的不可移动积蓄提高 {0}%', '伏擊技能的定身積蓄提高 {0}%'],
   ['You can apply +{0} Maximum Impales on targets', '你对目标施加的穿刺上限 +{0}', '你對目標施加的穿刺上限 +{0}'],
+  // PoE 2 1.0 equipment crafting descriptions.
+  ["Invocated Spells deal {0}% more Damage", "祈唤法术造成的伤害总增 {0}%", "祈願法術造成的傷害總增 {0}%"],
+  ["{0}% more Spell Damage while wielding a Melee Weapon", "持用近战武器时，法术伤害总增 {0}%", "持用近戰武器時，法術傷害總增 {0}%"],
+  ["{0}% more Spell Damage with Spells that cost Life", "消耗生命的法术造成的法术伤害总增 {0}%", "消耗生命的法術造成的法術傷害總增 {0}%"],
+  ["+{0} to Ballista Totem Limit", "弩炮图腾数量上限 +{0}", "砲塔圖騰數量上限 +{0}"],
+  ["+{0} to maximum number of Summoned Totems which use Melee Attacks", "召唤的使用近战攻击的图腾数量上限 +{0}", "召喚的使用近戰攻擊的圖騰數量上限 +{0}"],
+  ["+{0} to maximum number of Summoned Totems which cast Spells", "召唤的施放法术的图腾数量上限 +{0}", "召喚的施放法術的圖騰數量上限 +{0}"],
+  ["{0}% increased Attack Damage while Surrounded", "被包围时，攻击伤害提高 {0}%", "被包圍時，攻擊傷害增加 {0}%"],
+  ["Channelling Skills deal {0}% increased Damage", "吟唱技能伤害提高 {0}%", "引導技能增加 {0}% 傷害"],
+  ["Dagger Skills have {0}% chance to double number of Projectiles fired", "匕首技能有 {0}% 的几率使发射的投射物数量翻倍", "匕首技能有 {0}% 機率使發射的投射物數量加倍"],
+  ["{0}% increased Damage if you have used a skill from Ready Stance Recently", "若你近期在就绪姿态下使用过技能，则伤害提高 {0}%", "若你近期從準備姿態使用過技能，傷害增加 {0}%"],
+  ["{0}% increased Damage while at least {1} Buried Blades are in your Presence", "存在范围内至少有 {1} 把埋藏之刃时，伤害提高 {0}%", "存在範圍內至少有 {1} 把埋藏之刃時，傷害增加 {0}%"],
+  ["{0}% increased Grenade Damage", "榴弹伤害提高 {0}%", "增加 {0}% 擲彈傷害"],
+  ["{0}% increased Skill Effect Duration for Grenade Skills", "榴弹技能的技能效果持续时间延长 {0}%", "擲彈技能的技能效果持續時間增加 {0}%"],
+  ["Hits with this Weapon Penetrate {0}% Cold Resistance", "此武器的击中穿透 {0}% 冰霜抗性", "此武器的擊中穿透 {0}% 冰冷抗性"],
+  ["Hits with this Weapon Penetrate {0}% Fire Resistance", "此武器的击中穿透 {0}% 火焰抗性", "此武器的擊中穿透 {0}% 火焰抗性"],
+  ["Hits with this Weapon Penetrate {0}% Lightning Resistance", "此武器的击中穿透 {0}% 闪电抗性", "此武器的擊中穿透 {0}% 閃電抗性"],
+  ["Skills used while Readied have {0}% increased Area of Effect", "在就绪姿态下使用的技能效果范围提高 {0}%", "準備姿態下使用的技能範圍效果增加 {0}%"],
+  ["+{0} to Buried Blade Limit", "埋藏之刃数量上限 +{0}", "埋藏之刃數量上限 +{0}"],
+  ["{0}% chance to create an additional Remnant", "有 {0}% 的几率产生一个额外残片", "有 {0}% 機率額外創造一道痕跡"],
+  ["{0}% increased Mana Cost Efficiency of Channelling Skills", "吟唱技能的魔力消耗效能提高 {0}%", "引導技能的魔力消耗效率增加 {0}%"],
+  ["+{0} metres to Melee Strike Range with Daggers", "匕首近战打击范围 +{0} 米", "匕首近戰打擊範圍 +{0} 米"],
+  ["{0}% Surpassing chance for Mace Slam Skills you use yourself to cause an Aftershock", "你亲自使用的锤类猛击技能有 {0}% 溢出几率引发余震", "你自己使用的錘類重擊技能有 {0}% 滿溢機率造成餘震"],
+  ["{0}% of Physical damage taken as Lightning damage while Blocking", "格挡时，受到的物理伤害的 {0}% 视为闪电伤害", "格擋時，受到的物理傷害的 {0}% 視為閃電傷害"],
+  ["You take {0}% of damage from Blocked Hits while Blocking", "格挡时，你承受被格挡击中伤害的 {0}%", "格擋時，你承受被格擋擊中傷害的 {0}%"],
+  ["{0}% increased Surrounded Area of Effect", "被包围效果范围提高 {0}%", "增加 {0}% 被包圍的範圍效果"],
+  ["{0}% increased Cast Speed during any Mana Flask Effect", "任意魔力药剂生效期间，施法速度提高 {0}%", "任意魔力藥劑效果持續期間，施放速度增加 {0}%"],
+  ["{0}% increased bonuses gained from Shapeshifting forms", "变形形态提供的加成提高 {0}%", "變形形態提供的加成增加 {0}%"],
+  ["Inflict Anaemia on Hit, increasing additional Life Loss from Corrupted Blood by {0}%", "击中时施加贫血，使腐化之血造成的额外生命流失提高 {0}%", "擊中時施加貧血，使汙染之血造成的額外生命流失增加 {0}%"],
+  ["{0}% increased Cold Damage if you've collected a Cold Infusion in the past {1} seconds", "若你在过去 {1} 秒内收集过冰霜灌注，则冰霜伤害提高 {0}%", "若你在過去 {1} 秒內收集過冰冷灌注，冰冷傷害增加 {0}%"],
+  ["{0}% increased Fire Damage if you've collected a Fire Infusion in the past {1} seconds", "若你在过去 {1} 秒内收集过火焰灌注，则火焰伤害提高 {0}%", "若你在過去 {1} 秒內收集過火焰灌注，火焰傷害增加 {0}%"],
+  ["{0}% increased Lightning Damage if you've collected a Lightning Infusion in the past {1} seconds", "若你在过去 {1} 秒内收集过闪电灌注，则闪电伤害提高 {0}%", "若你在過去 {1} 秒內收集過閃電灌注，閃電傷害增加 {0}%"],
+  ["{0}% chance to gain Archon of Undeath when you create an Offering", "创造奉献时有 {0}% 的几率获得不死执政官", "創造奉獻時有 {0}% 機率獲得不死執政官"],
 ].map(([en, cn, tw]) => ({ en: en!, cn: cn!, tw: tw! }));
 
 function canonicalPoe2RuneLine(line: string): string {
@@ -5009,7 +5062,7 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
     .replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1')
     .replace(/^\{[^}]+\}\s*/g, '')
     .replace(/\{[^}]+\}/g, '')
-    .replace(/（(?:已增强|未满足|基底|工艺|附魔)）/g, '')
+    .replace(/（(?:已增强|未满足|基底|工艺|工藝|附魔|分裂|[亵褻][渎瀆])）/g, '')
     .replace(
       /\((?:implicit|crafted|enchant|fractured|rune|desecrated|scourge|mutated|augmented|unmet|crucible|veiled|synthetic)\)/gi,
       '',
@@ -5294,6 +5347,9 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
   const bondedMatch = trimmed.match(/^Bonded:\s*(.+)$/i);
   const body = bondedMatch ? bondedMatch[1]!.trim() : trimmed;
   const prefix = bondedMatch ? (locale === 'zh-TW' ? '羈絆：' : '羁绊：') : '';
+  if (/^Has no Energy Shield$/i.test(body)) {
+    return prefix + (locale === 'zh-TW' ? '沒有能量護盾' : '没有能量护盾');
+  }
   if (locale === 'zh-CN' && game === 'poe2') {
     const requiredClass = body.match(/^Requires Class (.+)$/i);
     const name = requiredClass?.[1] ?? body;
