@@ -83,9 +83,11 @@ import {
   formatCatalystQualityLabel,
   formatItemClassLabel,
   formatRarityLabel,
+  getCraftItemIconSpec,
   searchCraftBases,
   type InspectableMaterialRef,
 } from '../../utils/poe2/craftingGuide';
+import { ItemIcon } from '../ItemIcon';
 import { CraftingReferenceModal } from './CraftingReferenceModal';
 import { CraftingRoutePlannerModal } from './CraftingRoutePlannerModal';
 import { CraftMaterialIcon } from './CraftMaterialIcon';
@@ -1340,10 +1342,24 @@ export function CraftingSimulatorTab() {
               data-testid="craft-base-select"
               aria-expanded={baseDropdownOpen}
               onClick={() => setBaseDropdownOpen((open) => !open)}
-              className="pob-input w-full rounded px-2.5 py-1 text-xs flex items-center justify-between gap-2 cursor-pointer text-left"
+              className="pob-input w-full rounded px-2 py-1 text-xs flex items-center justify-between gap-2 cursor-pointer text-left"
             >
-              <span className="truncate text-zinc-100 font-medium">
-                {formatBaseDisplayName(selectedBaseName, locale)}
+              <span className="flex items-center gap-1.5 min-w-0">
+                <ItemIcon
+                  game="poe2"
+                  item={{ baseName: selectedBaseName, rarity: 'NORMAL' }}
+                  slotHint={
+                    getCraftItemIconSpec(
+                      ctx.bases[selectedBaseName]?.itemClass ?? ctx.bases[selectedBaseName]?.itemType ?? craftState.itemClass,
+                      targetSlot,
+                    ).slotHint
+                  }
+                  size="xs"
+                  decorative
+                />
+                <span className="truncate text-zinc-100 font-medium">
+                  {formatBaseDisplayName(selectedBaseName, locale)}
+                </span>
               </span>
               <span className="flex items-center gap-1.5 shrink-0">
                 <span className="text-[10px] px-1.5 py-0.2 rounded bg-white/5 border border-white/10 text-zinc-400">
@@ -1432,7 +1448,16 @@ export function CraftingSimulatorTab() {
                                 : 'text-zinc-200 hover:bg-white/5'
                           }`}
                         >
-                          <span className="truncate font-medium">{item.displayName}</span>
+                          <span className="flex items-center gap-2 min-w-0">
+                            <ItemIcon
+                              game="poe2"
+                              item={{ baseName: item.enName, rarity: 'NORMAL' }}
+                              slotHint={getCraftItemIconSpec(item.itemClass, targetSlot).slotHint}
+                              size="xs"
+                              decorative
+                            />
+                            <span className="truncate font-medium">{item.displayName}</span>
+                          </span>
                           <span className="flex items-center gap-1.5 shrink-0">
                             <span className="text-[10px] px-1.5 py-0.2 rounded bg-white/5 border border-white/10 text-zinc-400">
                               {item.itemClassLabel}
@@ -2125,8 +2150,15 @@ export function CraftingSimulatorTab() {
                 const check = validateCraftAction(craftState, action, activeOmenIds, ctx);
                 return <div key={targetBaseName} className="min-w-0">
                   <button type="button" data-testid="craft-verisium-transform" disabled={!check.valid} onClick={() => handleActionClick(action)}
-                    className="w-full rounded border border-cyan-400/30 bg-cyan-950/25 p-2 text-left text-[11px] text-cyan-100 break-words disabled:opacity-50">
-                    → {formatBaseDisplayName(targetBaseName, locale)}
+                    className="w-full rounded border border-cyan-400/30 bg-cyan-950/25 p-1.5 text-left text-[11px] text-cyan-100 break-words disabled:opacity-50 flex items-center gap-2">
+                    <ItemIcon
+                      game="poe2"
+                      item={{ baseName: targetBaseName, rarity: craftState.rarity }}
+                      slotHint={getCraftItemIconSpec(ctx.bases[targetBaseName]?.itemClass ?? craftState.itemClass, targetSlot).slotHint}
+                      size="xs"
+                      decorative
+                    />
+                    <span className="min-w-0 break-words">→ {formatBaseDisplayName(targetBaseName, locale)}</span>
                   </button>
                   {!check.valid && <p className="text-[10px] text-zinc-400 break-words">{validationReason(check)}</p>}
                 </div>;
@@ -2274,6 +2306,23 @@ export function CraftingSimulatorTab() {
                 <span className="font-mono">
                   iLvl {craftState.itemLevel} · P {craftState.prefixes.length}/{capacities.maxPrefixes} · S {craftState.suffixes.length}/{capacities.maxSuffixes}
                 </span>
+              </div>
+              <div className="flex justify-center pt-1.5 pb-1" data-testid="craft-item-card-icon">
+                {(() => {
+                  const iconSpec = getCraftItemIconSpec(craftState.itemClass, targetSlot);
+                  return (
+                    <ItemIcon
+                      game="poe2"
+                      item={{ baseName: craftState.baseName, rarity: craftState.rarity }}
+                      slotHint={iconSpec.slotHint}
+                      variant="slot"
+                      width={iconSpec.cardWidth}
+                      height={iconSpec.cardHeight}
+                      label={formatBaseDisplayName(craftState.baseName, locale)}
+                      className="shadow-[0_0_20px_rgba(0,0,0,0.55)]"
+                    />
+                  );
+                })()}
               </div>
               <div className={`text-base font-bold ${rarityTextColor}`}>
                 {formatBaseDisplayName(craftState.baseName, locale)}

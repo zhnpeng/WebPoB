@@ -29,11 +29,13 @@ import {
   type SolvedCraftRoute,
 } from '@webpob/craft';
 import { t as translate, toTraditionalZh, uiText } from '@webpob/i18n';
+import { ItemIcon } from '../ItemIcon';
 import { CraftMaterialIcon } from './CraftMaterialIcon';
 
 import {
   formatCraftText,
   getApplicableCatalysts,
+  getCraftItemIconSpec,
   getCraftMaterialLabel,
   listCraftGuideGoalGroups,
 } from '../../utils/poe2/craftingGuide';
@@ -580,8 +582,17 @@ export function CraftingRoutePlannerModal({
             <div className="lg:col-span-5 space-y-2.5 min-w-0">
               <div className="rounded-lg border border-[#262f46] bg-[#121724] p-3 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="font-bold text-amber-200 truncate">
-                    {formatBaseName(baseName, locale)}
+                  <div className="flex items-center gap-2 min-w-0">
+                    <ItemIcon
+                      game="poe2"
+                      item={{ baseName, rarity: 'RARE' }}
+                      slotHint={getCraftItemIconSpec(selectedBaseClass).slotHint}
+                      size="sm"
+                      decorative
+                    />
+                    <div className="font-bold text-amber-200 truncate">
+                      {formatBaseName(baseName, locale)}
+                    </div>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <span className="text-[11px] text-zinc-400">iLvl</span>
