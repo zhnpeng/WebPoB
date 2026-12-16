@@ -6,6 +6,7 @@ export type ModWeightConfidence =
   | 'trade_estimated'
   | 'desecrated_uniform'
   | 'corrupted_uniform'
+  | 'bloodforged_uniform'
   | 'unverified_1_0';
 
 export interface FamilyWeightRule {
@@ -25,6 +26,7 @@ export type CraftCurrencyOperation =
   | 'annul'
   | 'divine'
   | 'fracture'
+  | 'vaal'
   | 'socket'
   | 'quality';
 
@@ -33,6 +35,7 @@ export interface CraftCurrencyDef {
   tier: 'normal' | 'greater' | 'perfect' | 'special' | 'utility';
   operation: CraftCurrencyOperation;
   minLevel: number;
+  qualityTarget?: 'weapon' | 'armour' | 'caster' | 'flask' | 'any';
   en: string;
   zh: string;
   zhTw: string;
@@ -44,11 +47,23 @@ export interface CraftCurrencyDef {
 export interface CraftOmenDef {
   id: string;
   group: 'equipment' | 'abyss';
-  operation: 'exalt' | 'regal' | 'chaos' | 'annul' | 'perfect_essence' | 'desecrate' | 'reveal';
+  operation:
+    | 'exalt'
+    | 'regal'
+    | 'chaos'
+    | 'annul'
+    | 'alchemy'
+    | 'divine'
+    | 'vaal'
+    | 'perfect_essence'
+    | 'desecrate'
+    | 'reveal';
   exclusiveGroup: string;
   addSide?: 'P' | 'S';
   removeSide?: 'P' | 'S';
   addCount?: number;
+  removeCount?: number;
+  alchemyMaxSide?: 'P' | 'S';
   catalystWeightPerPct?: number;
   removeLowestLevel?: boolean;
   desecratedOnly?: boolean;
@@ -56,6 +71,10 @@ export interface CraftOmenDef {
   desecrationTag?: string;
   targetGroups?: Array<'weapon' | 'armour' | 'accessory' | 'jewel'>;
   homogenising?: boolean;
+  rerollImplicitsOnly?: boolean;
+  sanctify?: boolean;
+  putrefyCorrupt?: boolean;
+  removeDoNothing?: boolean;
   legacy?: boolean;
   en: string;
   zh: string;
@@ -82,9 +101,28 @@ export interface CraftCatalystDef {
   id: string;
   qualityTag: string;
   matchTags: string[];
+  /** 'jewellery' (Ring/Amulet, default) or 'jewel' (Refined Catalysts). */
+  targetCategory?: 'jewellery' | 'jewel';
   en: string;
   zh: string;
   zhTw: string;
+}
+
+export interface CraftMarkDef {
+  id: string;
+  kind: 'forgemark' | 'upgrading_forgemark' | 'bloodmark';
+  tier?: 'normal' | 'greater' | 'perfect';
+  minLevel: number;
+  maxItemLevel?: number;
+  targetGroup: 'weapon' | 'armour' | 'jewellery' | 'amulet_belt' | 'jewel';
+  sideRestriction?: 'P' | 'S';
+  bloodforgedFaction?: 'karui' | 'ezomyte' | 'maraketh' | 'vampire';
+  en: string;
+  zh: string;
+  zhTw: string;
+  descEn: string;
+  descZh: string;
+  descZhTw: string;
 }
 
 export interface CraftFluxDef {
@@ -130,6 +168,10 @@ export interface CraftMetaPayload {
   bones: CraftBoneDef[];
   catalysts: CraftCatalystDef[];
   fluxes: CraftFluxDef[];
+  /** PoE 2 1.0 Forgemark, Upgrading Forgemark, and Bloodmark Conqueror currencies. */
+  marks?: CraftMarkDef[];
+  /** PoE 2 Verisium Runeforging base transformations (`sourceBaseName -> targetBaseNames[]`). */
+  verisiumTransforms?: Record<string, string[]>;
 }
 
 export const OFFICIAL_CRAFT_META_FILES: Partial<Record<GameId, string>> = {

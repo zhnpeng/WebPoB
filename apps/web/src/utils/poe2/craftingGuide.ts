@@ -188,6 +188,8 @@ export function getCurrencyBriefTag(cur: CraftCurrencyDef, locale: Locale): stri
       return uiText(locale, '重骰数值', 'Reroll values', '重骰數值');
     case 'fracture':
       return uiText(locale, '4+词 锁1词', '4+ mods Lock', '4+詞 鎖1詞');
+    case 'vaal':
+      return uiText(locale, '腐化改造', 'Corrupt', '腐化改造');
     case 'socket':
       return uiText(locale, '+1 镶嵌孔', '+1 Socket', '+1 鑲嵌孔');
     case 'quality':
@@ -205,8 +207,14 @@ export function formatOmenOperationTrigger(operation: CraftOmenDef['operation'],
       return uiText(locale, '混沌石', 'Chaos', '混沌石');
     case 'annul':
       return uiText(locale, '剥离石', 'Annul', '剝離石');
+    case 'alchemy':
+      return uiText(locale, '点金石', 'Alchemy', '點金石');
+    case 'divine':
+      return uiText(locale, '神圣石', 'Divine', '神聖石');
+    case 'vaal':
+      return uiText(locale, '瓦尔宝珠', 'Vaal Orb', '瓦爾寶珠');
     case 'perfect_essence':
-      return uiText(locale, '完美精髓', 'Perf. Essence', '完美精髓');
+      return uiText(locale, '完美精髓/合金', 'Perf. Essence / Alloy', '完美精髓/合金');
     case 'desecrate':
       return uiText(locale, '深渊骸骨', 'Desecrate', '深淵骸骨');
     case 'reveal':
