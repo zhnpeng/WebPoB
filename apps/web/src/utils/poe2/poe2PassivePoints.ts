@@ -8,11 +8,14 @@ import {
 import {
   getAscendancyStartNodeId,
   getSelectedPassiveVariantEffect,
+  isPoe2Pre1Tree,
   resolveCanonicalPassiveNodeId,
   resolvePassiveNodeForClass,
 } from '@webpob/data';
 
 export const POE2_MAX_QUEST_POINTS = 24;
+export const POE2_MARTYR_PASSIVE_POINT = 1;
+export const POE2_MARTYR_MIN_LEVEL = 65;
 export const POE2_MAX_ASCENDANCY_POINTS = 8;
 
 export interface Poe2QuestMilestone {
@@ -38,6 +41,7 @@ export interface Poe2PassivePointSummary {
   level: number;
   levelPoints: number;
   questPoints: number;
+  martyrPoints: number;
   extraPassivePoints: number;
   extraWeaponSetPoints: number;
   sharedUsed: number;
@@ -82,13 +86,31 @@ export function getPoe2QuestPointsForLevel(level: number): number {
   return questPoints;
 }
 
-export function estimatePoe2RequiredLevel(normalUsed: number, extraPassivePoints = 0): number {
+export function getPoe2MartyrPassivePoints(build: Build, treeVersion?: string): number {
+  if (isPoe2Pre1Tree(treeVersion ?? build.tree.treeVersion)) {
+    return 0;
+  }
+  if (build.config?.poe2MartyrPassivePoint === false) {
+    return 0;
+  }
+  if (build.config?.poe2MartyrPassivePoint === true) {
+    return POE2_MARTYR_PASSIVE_POINT;
+  }
+  return clampPoe2Level(build.level) >= POE2_MARTYR_MIN_LEVEL ? POE2_MARTYR_PASSIVE_POINT : 0;
+}
+
+export function estimatePoe2RequiredLevel(
+  normalUsed: number,
+  extraPassivePoints = 0,
+  includeMartyr = false,
+): number {
   if (!Number.isFinite(normalUsed) || normalUsed <= 0) {
     return 1;
   }
   const extra = Number.isFinite(extraPassivePoints) ? Math.max(0, Math.floor(extraPassivePoints)) : 0;
   for (let level = 1; level <= 100; level++) {
-    const budget = level - 1 + getPoe2QuestPointsForLevel(level) + extra;
+    const martyr = includeMartyr && level >= POE2_MARTYR_MIN_LEVEL ? POE2_MARTYR_PASSIVE_POINT : 0;
+    const budget = level - 1 + getPoe2QuestPointsForLevel(level) + martyr + extra;
     if (budget >= normalUsed) {
       return level;
     }
@@ -223,11 +245,24 @@ export function computePoe2PassivePoints(build: Build, tree: PassiveTreeData): P
   const normalUsed = sharedUsed + Math.max(weaponSet1Used, weaponSet2Used, weaponSet3Used);
   const ascendancyUsed = ascendancySet.size;
 
-  const totalBudget = levelPoints + questPoints + extraPassivePoints;
-  const maxEndgameTotal = 99 + POE2_MAX_QUEST_POINTS + extraPassivePoints;
+  const treeVersion = tree.version || build.tree.treeVersion;
+  const isPre1 = isPoe2Pre1Tree(treeVersion);
+  const martyrPoints = getPoe2MartyrPassivePoints(build, treeVersion);
+  const martyrAtEndgame =
+    isPre1 || build.config?.poe2MartyrPassivePoint === false ? 0 : POE2_MARTYR_PASSIVE_POINT;
+
+  const totalBudget = levelPoints + questPoints + martyrPoints + extraPassivePoints;
+  const maxEndgameTotal = 99 + POE2_MAX_QUEST_POINTS + martyrAtEndgame + extraPassivePoints;
   const weaponSetBudget = questPoints + extraWeaponSetPoints;
   const ascendancyBudget = POE2_MAX_ASCENDANCY_POINTS;
-  const requiredLevel = estimatePoe2RequiredLevel(normalUsed, extraPassivePoints);
+  const requiredLevel =
+    !isPre1 && build.config?.poe2MartyrPassivePoint === true
+      ? estimatePoe2RequiredLevel(normalUsed, extraPassivePoints + POE2_MARTYR_PASSIVE_POINT, false)
+      : estimatePoe2RequiredLevel(
+          normalUsed,
+          extraPassivePoints,
+          !isPre1 && build.config?.poe2MartyrPassivePoint === undefined,
+        );
 
   const isNormalOverCap = normalUsed > totalBudget;
   const isWeaponSet1OverCap = weaponSet1Used > weaponSetBudget;
@@ -268,6 +303,7 @@ export function computePoe2PassivePoints(build: Build, tree: PassiveTreeData): P
     level,
     levelPoints,
     questPoints,
+    martyrPoints,
     extraPassivePoints,
     extraWeaponSetPoints,
     sharedUsed,

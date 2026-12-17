@@ -30,10 +30,12 @@ export function formatPoe2PassivePointsTooltip(summary: Poe2PassivePointSummary,
     lines.push(
       `通用天赋：${summary.normalUsed}/${summary.totalBudget}（共享 ${summary.sharedUsed} + 武器组较大值 ${maxWeaponSetUsed}）`,
     );
+    const martyrPart =
+      summary.martyrPoints > 0 ? ` + 殉道者 ${summary.martyrPoints}` : '';
     const extraPassivePart =
       summary.extraPassivePoints > 0 ? ` + 升华额外 ${summary.extraPassivePoints}` : '';
     lines.push(
-      `可用构成（Lv.${summary.level}）：等级 ${summary.levelPoints} + 剧情任务 ${summary.questPoints}${extraPassivePart}｜满级上限 ${summary.maxEndgameTotal}｜所需等级 Lv.${summary.requiredLevel}`,
+      `可用构成（Lv.${summary.level}）：等级 ${summary.levelPoints} + 剧情任务 ${summary.questPoints}${martyrPart}${extraPassivePart}｜满级上限 ${summary.maxEndgameTotal}｜所需等级 Lv.${summary.requiredLevel}`,
     );
     const extraWsPart =
       summary.extraWeaponSetPoints > 0 ? `（含升华额外 +${summary.extraWeaponSetPoints}）` : '';
@@ -76,10 +78,12 @@ export function formatPoe2PassivePointsTooltip(summary: Poe2PassivePointSummary,
     lines.push(
       `共用天賦：${summary.normalUsed}/${summary.totalBudget}（共享 ${summary.sharedUsed} + 武器組較大值 ${maxWeaponSetUsed}）`,
     );
+    const martyrPart =
+      summary.martyrPoints > 0 ? ` + 殉道者 ${summary.martyrPoints}` : '';
     const extraPassivePart =
       summary.extraPassivePoints > 0 ? ` + 昇華額外 ${summary.extraPassivePoints}` : '';
     lines.push(
-      `可用構成（Lv.${summary.level}）：等級 ${summary.levelPoints} + 劇情任務 ${summary.questPoints}${extraPassivePart}｜滿級上限 ${summary.maxEndgameTotal}｜需求等級 Lv.${summary.requiredLevel}`,
+      `可用構成（Lv.${summary.level}）：等級 ${summary.levelPoints} + 劇情任務 ${summary.questPoints}${martyrPart}${extraPassivePart}｜滿級上限 ${summary.maxEndgameTotal}｜需求等級 Lv.${summary.requiredLevel}`,
     );
     const extraWsPart =
       summary.extraWeaponSetPoints > 0 ? `（含昇華額外 +${summary.extraWeaponSetPoints}）` : '';
@@ -122,10 +126,12 @@ export function formatPoe2PassivePointsTooltip(summary: Poe2PassivePointSummary,
     lines.push(
       `Normal Passives: ${summary.normalUsed}/${summary.totalBudget} (Shared ${summary.sharedUsed} + max(Set I, Set II${showSet3 ? ', Set III' : ''}) ${maxWeaponSetUsed})`,
     );
+    const martyrPart =
+      summary.martyrPoints > 0 ? ` + Martyr ${summary.martyrPoints}` : '';
     const extraPassivePart =
       summary.extraPassivePoints > 0 ? ` + Ascendancy ${summary.extraPassivePoints}` : '';
     lines.push(
-      `Budget (Lv.${summary.level}): Level ${summary.levelPoints} + Quest ${summary.questPoints}${extraPassivePart} | Lv.100 Cap ${summary.maxEndgameTotal} | Required Lv.${summary.requiredLevel}`,
+      `Budget (Lv.${summary.level}): Level ${summary.levelPoints} + Quest ${summary.questPoints}${martyrPart}${extraPassivePart} | Lv.100 Cap ${summary.maxEndgameTotal} | Required Lv.${summary.requiredLevel}`,
     );
     const extraWsPart =
       summary.extraWeaponSetPoints > 0 ? ` (+${summary.extraWeaponSetPoints} Ascendancy)` : '';

@@ -62,6 +62,31 @@ describe('PoE 2 canonical bases for Desktop PoB exports', () => {
     }
   });
 
+  it('omits unset poe2MartyrPassivePoint and round-trips explicit true/false overrides in PoE 2 XML and share codes', () => {
+    const build = createSamplePoe2Build();
+    delete build.config.poe2MartyrPassivePoint;
+    expect(buildToPobXml(build)).not.toContain('poe2MartyrPassivePoint');
+
+    for (const value of [false, true] as const) {
+      build.config.poe2MartyrPassivePoint = value;
+      const xml = buildToPobXml(build);
+      expect(xml).toContain(`<Input name="poe2MartyrPassivePoint" boolean="${value}" />`);
+      expect(xmlToBuild(xml).config.poe2MartyrPassivePoint).toBe(value);
+      expect(importBuildFromCode(encodeBuildToPobCode(build)).build.config.poe2MartyrPassivePoint).toBe(value);
+    }
+
+    const poe1Build = {
+      ...build,
+      game: 'poe1' as const,
+      config: {
+        ...build.config,
+        poe2MartyrPassivePoint: true,
+        rawInputs: { ...(build.config.rawInputs ?? {}), poe2MartyrPassivePoint: true },
+      },
+    };
+    expect(buildToPobXml(poe1Build)).not.toContain('poe2MartyrPassivePoint');
+  });
+
   it('exports canonical boss, shock and charge config names and accepts legacy names', () => {
     const build = createSamplePoe2Build();
     Object.assign(build.config, { enemyIsBoss: 'Guardian', enemyShocked: true, shockValue: 37,

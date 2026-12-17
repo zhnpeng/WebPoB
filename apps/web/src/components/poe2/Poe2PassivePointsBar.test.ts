@@ -14,6 +14,7 @@ const BASE_SUMMARY: Poe2PassivePointSummary = {
   level: 90,
   levelPoints: 89,
   questPoints: 24,
+  martyrPoints: 0,
   extraPassivePoints: 0,
   extraWeaponSetPoints: 0,
   sharedUsed: 100,
@@ -296,4 +297,36 @@ describe('Weapon Set III passive points', () => {
     expect(over).toContain(locale === 'en' ? 'max(Set I, Set II, Set III) 27' : locale === 'zh-CN' ? '武器组较大值 27' : '武器組較大值 27');
     expect(over).toContain(locale === 'en' ? 'Warning: Over Weapon Set III cap by 3' : label + ' III 超出上限 3');
   });
+
+  it.each<Locale>(['en', 'zh-CN', 'zh-TW'])(
+    'shows Martyr of the First Edict +1 passive point in tooltip breakdown when active (%s)',
+    (locale) => {
+      const withMartyr: Poe2PassivePointSummary = {
+        ...BASE_SUMMARY,
+        level: 95,
+        levelPoints: 94,
+        martyrPoints: 1,
+        sharedUsed: 95,
+        normalUsed: 119,
+        totalBudget: 119,
+        maxEndgameTotal: 124,
+        weaponSet1Used: 24,
+        weaponSet2Used: 0,
+        requiredLevel: 95,
+      };
+      const tooltip = formatPoe2PassivePointsTooltip(withMartyr, locale);
+      expect(tooltip).toContain('119/119');
+      expect(tooltip).toContain('124');
+      if (locale === 'en') {
+        expect(tooltip).toContain('Quest 24 + Martyr 1');
+      } else if (locale === 'zh-CN') {
+        expect(tooltip).toContain('剧情任务 24 + 殉道者 1');
+        expect(tooltip).not.toMatch(/\b(Shared|Normal|Weapon|Warning|Required|Martyr|max)\b/);
+      } else {
+        expect(tooltip).toContain('劇情任務 24 + 殉道者 1');
+      }
+      expect(formatPoe2PassivePointsTooltip(BASE_SUMMARY, locale)).not.toContain('Martyr');
+      expect(formatPoe2PassivePointsTooltip(BASE_SUMMARY, locale)).not.toContain('殉道者');
+    },
+  );
 });
