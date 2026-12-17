@@ -26,6 +26,9 @@ const FeedbackModal = lazyWithRetry(() =>
 const UpdateNotesModal = lazyWithRetry(() =>
   import('./UpdateNotesModal').then((m) => ({ default: m.UpdateNotesModal })),
 );
+const BuildCardModal = lazyWithRetry(() =>
+  import('./BuildCardModal').then((m) => ({ default: m.BuildCardModal })),
+);
 
 const LOCALE_OPTIONS: ReadonlyArray<{ id: Locale; shortLabel: string; label: string; sub: string }> = [
   { id: 'zh-CN', shortLabel: '简中', label: '简体中文', sub: '国服' },
@@ -73,6 +76,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [cardModalOpen, setCardModalOpen] = useState(false);
   const [cardMenuOpen, setCardMenuOpen] = useState(false);
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -202,7 +206,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
     const { downloadBuildSummaryPng } = await import('../utils/exportBuildCard');
     const current = useWebPobStore.getState();
     if (current.build !== build || current.calc !== calc || !current.calcReady || current.dataLoading) return;
-    downloadBuildSummaryPng(build, calc, locale);
+    await downloadBuildSummaryPng(build, calc, locale);
   };
 
   const betaBadge = Object.values(experiments).some(Boolean) ? (
@@ -555,13 +559,13 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                 type="button"
                 disabled={!calcReady || dataLoading}
                 onClick={() => {
-                  void handleDownloadPng();
+                  setCardModalOpen(true);
                   setMobileMenuOpen(false);
                 }}
                 className="flex items-center gap-2 rounded px-2.5 py-2 bg-[#161b29] hover:bg-[#1f263a] border border-[#2a3147] text-amber-200 cursor-pointer"
               >
-                <Download className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">{uiText(locale, '导出 PNG 卡片', 'Export PNG Card')}</span>
+                <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{uiText(locale, '构筑战报卡片', 'Build Card', '流派戰報卡片')}</span>
               </button>
               <button
                 type="button"
@@ -872,6 +876,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
         <div className="relative">
           <button
             type="button"
+            data-testid="topbar-card-btn"
             onClick={() => setCardMenuOpen((v) => !v)}
             title={uiText(locale, '导出 PNG 构筑卡片 / Markdown 摘要', 'Export Build Card (PNG / Markdown)')}
             className="flex items-center gap-1 rounded px-2 py-1 text-xs text-amber-200 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 transition cursor-pointer"
@@ -884,7 +889,20 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
             </span>
           </button>
           {cardMenuOpen && (
-            <div className="absolute right-0 top-9 z-50 w-52 rounded-md bg-[#121623] border border-[#2d3650] shadow-2xl p-1.5 space-y-1 text-xs">
+            <div className="absolute right-0 top-9 z-50 w-56 rounded-md bg-[#121623] border border-[#2d3650] shadow-2xl p-1.5 space-y-1 text-xs">
+              <button
+                type="button"
+                data-testid="topbar-open-card-modal"
+                disabled={!calcReady || dataLoading}
+                onClick={() => {
+                  setCardModalOpen(true);
+                  setCardMenuOpen(false);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded hover:bg-[#1d2438] text-amber-200 font-medium cursor-pointer text-left"
+              >
+                <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+                {uiText(locale, '预览并导出战报卡片', 'Preview & Export Card', '預覽並匯出戰報卡片')}
+              </button>
               <button
                 type="button"
                 disabled={!calcReady || dataLoading}
@@ -892,10 +910,10 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                   void handleDownloadPng();
                   setCardMenuOpen(false);
                 }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded hover:bg-[#1d2438] text-amber-200 cursor-pointer text-left"
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded hover:bg-[#1d2438] text-zinc-200 cursor-pointer text-left"
               >
                 <Download className="w-3.5 h-3.5 shrink-0" />
-                {uiText(locale, '下载 PNG 构筑卡片', 'Download PNG Card')}
+                {uiText(locale, '直接下载 PNG 卡片', 'Quick Download PNG', '直接下載 PNG 卡片')}
               </button>
               <button
                 type="button"
@@ -904,7 +922,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                 className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded hover:bg-[#1d2438] text-sky-200 cursor-pointer text-left"
               >
                 <FileText className="w-3.5 h-3.5 shrink-0" />
-                {uiText(locale, '复制 Markdown 摘要', 'Copy Markdown Summary')}
+                {uiText(locale, '复制 Markdown 摘要', 'Copy Markdown Summary', '複製 Markdown 摘要')}
               </button>
             </div>
           )}
@@ -1083,6 +1101,17 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
               setUpdateModalOpen(false);
               clearCheckFeedback();
             }}
+          />
+        </Suspense>
+      )}
+      {cardModalOpen && (
+        <Suspense fallback={null}>
+          <BuildCardModal
+            open={cardModalOpen}
+            onClose={() => setCardModalOpen(false)}
+            build={build}
+            calc={calc}
+            locale={locale}
           />
         </Suspense>
       )}
