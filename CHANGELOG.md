@@ -1,3 +1,7 @@
+## v0.9.31 - 2026-12-17
+
+- Enlarge PoE 2 1.0 Crafting Simulator material, omen, and equipment icons for a fuller layout.
+
 ## v0.9.30 - 2026-12-16
 
 - Add official in-game equipment artwork across PoE 2 1.0 Crafting Simulator and align Fox Idol local unlock, Enfeeble scaling, Soul Eater, and 1.0 skill data.
