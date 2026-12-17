@@ -111,6 +111,75 @@
         "expectPositiveDps": true,
         "expectPositiveEhp": true
       }
+    },
+    {
+      "id": "cn-poe2-1_0-wegame-infiltrator",
+      "game": "poe2",
+      "title": "CN PoE 2 1.0 Shadow Infiltrator (WeGame)",
+      "importUrl": "https://www.wegame.com.cn/helper/poe2/#/share/wL9BSzBqqxnnOuekUFDBcmdn16WXZd9aUYx0LLeae9FayCfK72oGmnCHLypDzBh3",
+      "unencodedImport": true,
+      "className": "Shadow",
+      "ascendancyName": "Infiltrator",
+      "level": 91,
+      "expected": {
+        "minAllocatedNodes": 120,
+        "minItems": 12,
+        "minSkills": 8,
+        "expectPositiveDps": true,
+        "expectPositiveEhp": true,
+        "requireTreeVersion": "1_0",
+        "requireNodeIds": [15622, 42151, 15438, 22613, 32671, 42747],
+        "requireMasteryEffects": {
+          "15622": "51605",
+          "42151": "54955"
+        },
+        "requireSocketedJewelNodes": [15438, 22613, 32671, 42747]
+      }
+    },
+    {
+      "id": "cn-poe2-1_0-wegame-knight",
+      "game": "poe2",
+      "title": "CN PoE 2 1.0 Duelist Knight (WeGame)",
+      "importUrl": "https://www.wegame.com.cn/helper/poe2/#/share/fpC2zpc95axu5bfGHKxQGSkKl9rkBwuxKqQ46h2lFRg8FZKlUiFlpYPRmUsBhRgm",
+      "unencodedImport": true,
+      "className": "Duelist",
+      "ascendancyName": "Knight",
+      "level": 87,
+      "expected": {
+        "minAllocatedNodes": 100,
+        "minItems": 12,
+        "minSkills": 8,
+        "expectPositiveDps": true,
+        "expectPositiveEhp": true,
+        "requireTreeVersion": "1_0",
+        "requireNodeIds": [36189],
+        "requireMasteryEffects": {
+          "36189": "44073"
+        }
+      }
+    },
+    {
+      "id": "cn-poe2-1_0-wegame-chayula",
+      "game": "poe2",
+      "title": "CN PoE 2 1.0 Monk Acolyte of Chayula (WeGame)",
+      "importUrl": "https://www.wegame.com.cn/helper/poe2/#/share/Mdz6QhXLi_0F6u0jVu0ZzmJQD59drnGr-0CAgV4GgDw28pSUXLtDR7nTCNlO8kcb",
+      "unencodedImport": true,
+      "className": "Monk",
+      "ascendancyName": "Acolyte of Chayula",
+      "level": 95,
+      "expected": {
+        "minAllocatedNodes": 130,
+        "minItems": 14,
+        "minSkills": 8,
+        "expectPositiveDps": true,
+        "expectPositiveEhp": true,
+        "requireTreeVersion": "1_0",
+        "requireNodeIds": [52395, 22613, 42747, 47055],
+        "requireMasteryEffects": {
+          "52395": "664"
+        },
+        "requireSocketedJewelNodes": [22613, 42747, 47055]
+      }
     }
   ]
 }

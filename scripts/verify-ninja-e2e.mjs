@@ -964,6 +964,18 @@ async function verifyBuildInViewport(port, entry, viewport) {
             const state = typeof window.__WEBPOB_STATE__ === 'function' ? window.__WEBPOB_STATE__() : null;
             const treeMetrics = window.__WEBPOB_TREE_METRICS__ || null;
             const clusterMetrics = window.__WEBPOB_CLUSTER_METRICS__ || null;
+            let persistedTree = null;
+            try {
+              const rawPersisted = JSON.parse(localStorage.getItem('webpob_state_v1') || '{}');
+              const t = rawPersisted?.build?.tree;
+              if (t && typeof t === 'object') {
+                persistedTree = {
+                  treeVersion: t.treeVersion ?? null,
+                  masteryEffects: t.masteryEffects ?? {},
+                  nodeOverrides: t.nodeOverrides ?? {},
+                };
+              }
+            } catch {}
             return {
               lang: document.documentElement?.lang || '',
               bodyText,
@@ -971,6 +983,7 @@ async function verifyBuildInViewport(port, entry, viewport) {
               mobileHeaderText,
               desktopStarHref,
               state,
+              persistedTree,
               treeMetrics,
               clusterMetrics,
               scrollWidth: document.documentElement?.scrollWidth ?? 0,
@@ -1057,11 +1070,40 @@ async function verifyBuildInViewport(port, entry, viewport) {
           `Skill group count too low: got ${appState.build.skillGroupCount}, expected >= ${minSkills}`,
         );
       }
+      if (typeof exp.requireTreeVersion === 'string') {
+        const actualTreeVersion = loadedSnapshot.persistedTree?.treeVersion ?? appState.build.treeVersion ?? null;
+        if (actualTreeVersion !== exp.requireTreeVersion) {
+          issues.push(`Expected treeVersion "${exp.requireTreeVersion}", got "${actualTreeVersion ?? ''}"`);
+        }
+      }
       if (Array.isArray(exp.requireNodeIds)) {
         const nodeSet = new Set(appState.build.allocatedNodeIds || []);
         for (const reqId of exp.requireNodeIds) {
           if (!nodeSet.has(reqId)) {
             issues.push(`Expected required passive/ascendancy node #${reqId} to be allocated`);
+          }
+        }
+      }
+      if (exp.requireMasteryEffects && typeof exp.requireMasteryEffects === 'object') {
+        const masteryEffects = loadedSnapshot.persistedTree?.masteryEffects ?? {};
+        const nodeOverrides = loadedSnapshot.persistedTree?.nodeOverrides ?? {};
+        for (const [nodeId, expectedEffectId] of Object.entries(exp.requireMasteryEffects)) {
+          const actualEffectId = masteryEffects[nodeId];
+          if (String(actualEffectId ?? '') !== String(expectedEffectId)) {
+            issues.push(
+              `Expected masteryEffects[${nodeId}] === "${expectedEffectId}", got "${actualEffectId ?? ''}"`,
+            );
+          }
+          if (nodeOverrides[nodeId] !== undefined) {
+            issues.push(`Expected no redundant nodeOverrides[${nodeId}] when masteryEffects[${nodeId}] is resolved`);
+          }
+        }
+      }
+      if (Array.isArray(exp.requireSocketedJewelNodes)) {
+        const socketedJewels = appState.build.socketedJewels || {};
+        for (const socketNodeId of exp.requireSocketedJewelNodes) {
+          if (!socketedJewels[socketNodeId]) {
+            issues.push(`Expected jewel socket node #${socketNodeId} to have a socketed jewel`);
           }
         }
       }

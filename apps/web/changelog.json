@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.9.34",
+    "date": "2026-12-17",
+    "notes": {
+      "zh-CN": [
+        "修复 PoE 2 1.0 国服 WeGame 分享链接导入时的三项实测问题：珠宝接口偶发限流失败时自动顺序重试（不再静默丢失全部已镶嵌珠宝）、潜行者多选升华「目标：卡迪甘的锻炉」四项子技能完整识别还原，以及「苍白王谕」传奇珠宝与「泉井之心」／武器上「获得等同于 X% 伤害的额外伤害」等 1.0 国服词缀标准化解析。"
+      ],
+      "zh-TW": [
+        "修復 PoE 2 1.0 國服 WeGame 分享連結匯入時的三項實測問題：珠寶介面偶發限流失敗時自動順序重試（不再靜默遺失全部已鑲嵌珠寶）、潛入者多選昇華「目標：卡迪根的熔爐」四項子技能完整辨識還原，以及「蒼白王諭」傳奇珠寶與「泉井之心」／武器上「獲得等同於 X% 傷害的額外傷害」等 1.0 國服詞綴標準化解析。"
+      ],
+      "en": [
+        "Fixed three real-world PoE 2 1.0 WeGame share-link import issues: added automatic sequential retry when the jewel endpoint transiently fails (preventing silent loss of all socketed jewels), restored full option matching across all four variants of Infiltrator's Target: Cadigan's Forge, and added Pale Sovereign's Demand unique jewel mapping plus PoE 2 1.0 CN extra-damage and Energy Shield threshold mod normalization."
+      ]
+    }
+  },
+  {
     "version": "0.9.33",
     "date": "2026-12-17",
     "notes": {

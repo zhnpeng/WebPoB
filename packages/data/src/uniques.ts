@@ -71,6 +71,7 @@ const CURATED_UNIQUE_LOCALIZATIONS: Record<GameId, Readonly<Record<string, { zh:
     megalomaniac: { zh: '妄想症', zhTw: '妄想症' },
     'flesh crucible': { zh: '血肉玄炉', zhTw: '血肉熔爐' },
     'heart of the well': { zh: '泉井之心', zhTw: '深井之心' },
+    "pale sovereign's demand": { zh: '苍白王谕', zhTw: '蒼白王諭' },
   },
 };
 

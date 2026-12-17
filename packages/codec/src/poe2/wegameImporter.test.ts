@@ -141,6 +141,7 @@ describe('special jewel WeGame import parity', () => {
     ['抗击黑暗', 'Against the Darkness'], ['信念的棱镜', 'Prism of Belief'],
     ['妄想症', 'Megalomaniac'], ['血肉熔炉', 'Flesh Crucible'],
     ['血肉玄炉', 'Flesh Crucible'], ['深井之心', 'Heart of the Well'], ['泉井之心', 'Heart of the Well'],
+    ['苍白王谕', "Pale Sovereign's Demand"],
   ];
 
   it.each(names)('imports %s as %s and preserves inherent corruption', (zh, en) => {
@@ -276,6 +277,7 @@ describe('wegameImporter URL & markup helpers', () => {
   it('strips PoE 2 inline keyword markup cleanly', () => {
     expect(cleanWeGameMarkup('[Resistances|闪电抗性] +37%')).toBe('闪电抗性 +37%');
     expect(cleanWeGameMarkup('[ShamanOnlyMods|羁绊]： +40 生命上限')).toBe('羁绊： +40 生命上限');
+    expect(cleanWeGameMarkup('• 获得技能：<underline>{卡古兰残片}')).toBe('• 获得技能：卡古兰残片');
   });
 
   it('normalizes PoE 2 WeGame Chinese stat lines into canonical English mods', () => {
@@ -1077,9 +1079,108 @@ describe('parseWeGamePoe2Build', () => {
 describe('fetchWeGamePoe2Build retry & bounded concurrency (WG_COMM_ERR_SEND)', () => {
   it('classifies transient WeGame RPC & HTTP errors accurately', () => {
     expect(isRetryableWeGameRpcError('WG_COMM_ERR_SEND')).toBe(true);
+    expect(isRetryableWeGameRpcError('RequestFail')).toBe(true);
+    expect(isRetryableWeGameRpcError('REQUEST_FAIL')).toBe(true);
     expect(isRetryableWeGameRpcError('HTTP 429', 429)).toBe(true);
     expect(isRetryableWeGameRpcError('HTTP 503', 503)).toBe(true);
     expect(isRetryableWeGameRpcError('INVALID_SHARE_CODE', 200)).toBe(false);
+  });
+
+  it('retries transient GetJewels RequestFail errors sequentially after GetSkills and recovers socketed jewels', async () => {
+    const shareCode = 'SyntheticJewelRetry1234567890_AB';
+    let jewelAttempts = 0;
+    let skillsInFlight = false;
+    let jewelsOverlapSkills = false;
+    const callOrder: string[] = [];
+    const sleeps: number[] = [];
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = decodeURIComponent(String(input));
+      if (url.includes('/GetRoleInfo')) {
+        callOrder.push('GetRoleInfo');
+        return new Response(
+          JSON.stringify({
+            result: { error_code: 0 },
+            role: { role_id: '77', name: 'JewelRetryHero', level: 94, class_name: 'Infiltrator' },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/GetTalentTree')) {
+        callOrder.push('GetTalentTree');
+        return new Response(
+          JSON.stringify({
+            result: { error_code: 0 },
+            talent_tree: { hashes: [26196] },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/GetEquipments')) {
+        callOrder.push('GetEquipments');
+        return new Response(JSON.stringify({ result: { error_code: 0 }, equipments: [] }), { status: 200 });
+      }
+      if (url.includes('/GetSkills')) {
+        callOrder.push('GetSkills');
+        skillsInFlight = true;
+        await Promise.resolve();
+        skillsInFlight = false;
+        return new Response(JSON.stringify({ result: { error_code: 0 }, skills: [] }), { status: 200 });
+      }
+      if (url.includes('/GetJewels')) {
+        if (skillsInFlight) jewelsOverlapSkills = true;
+        jewelAttempts++;
+        callOrder.push(`GetJewels#${jewelAttempts}`);
+        if (jewelAttempts <= 2) {
+          return new Response(
+            JSON.stringify({ result: { error_code: -1, error_message: 'RequestFail' } }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            result: { error_code: 0 },
+            jewel_data: JSON.stringify([
+              {
+                socket_id: 'PassiveJewel_18',
+                socket_name: '珠宝插槽18',
+                jewel: {
+                  id: 'jewel_conq_001',
+                  display_name: '苍白王谕',
+                  name: '宝钻',
+                  rarity: 3,
+                  mod_descriptions: [{ type: 0, values: ['获得等同于13%伤害的额外混沌伤害'] }],
+                },
+              },
+            ]),
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/GetRoleProfile')) {
+        callOrder.push('GetRoleProfile');
+        return new Response(JSON.stringify({ result: { error_code: 0 }, skills: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ result: { error_code: 0 } }), { status: 200 });
+    };
+
+    const build = await fetchWeGamePoe2Build(shareCode, undefined, {
+      fetchImpl: mockFetch,
+      retryDelaysMs: [5, 10, 15],
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+    });
+
+    expect(jewelAttempts).toBe(3);
+    expect(sleeps).toEqual([5, 10]);
+    expect(jewelsOverlapSkills).toBe(false);
+    expect(callOrder.indexOf('GetSkills')).toBeLessThan(callOrder.indexOf('GetJewels#1'));
+    expect(callOrder.indexOf('GetJewels#3')).toBeLessThan(callOrder.indexOf('GetRoleProfile'));
+    const socketedId = build.tree.socketedJewels?.[26196];
+    expect(socketedId).toBeDefined();
+    expect(build.items[socketedId!]?.name).toBe("Pale Sovereign's Demand");
+    expect(build.items[socketedId!]?.explicits).toContain('Gain 13% of Damage as Extra Chaos Damage');
   });
 
   it('automatically retries transient WG_COMM_ERR_SEND on GetTalentTree and keeps max concurrency <= 2', async () => {
@@ -1348,5 +1449,59 @@ describe('Weapon Set III character import', () => {
       enemyLightningResist: 30,
       enemyChaosResist: 0,
     });
+  });
+
+  it('disambiguates PoE 2 1.0 node 15622 (Target: Cadigan\'s Forge) with and without grantedSkill', () => {
+    const v1TreePath = path.resolve(process.cwd(), 'apps/web/public/data/poe2-tree-1_0.json');
+    const v1Raw = JSON.parse(fs.readFileSync(v1TreePath, 'utf8'));
+    registerTreeData(hydrateCompactTree(v1Raw));
+    setLatestTreeVersion('poe2', '1_0');
+    try {
+      const tencentStats = [
+        '• 已装备胸甲每有 5 点护甲与闪避值，符文结界上限 +1',
+        '• 已装备胸甲每有 5 点能量护盾，符文结界上限 +2',
+        '• 所选技能的符文结界消耗效益提高 100%，且不产生保留',
+        '• 获得技能：<underline>{卡古兰残片}',
+      ];
+
+      // 1. With grantedSkill metadata path
+      const withGrantedSkill = parseWeGamePoe2Build({
+        roleInfo: { role: { name: 'InfiltratorWithGrant', level: 95, class_name: '潜行者' } },
+        talentTree: {
+          talent_tree: {
+            hashes: [15622],
+            skill_overrides: {
+              '15622': {
+                name: '目标：卡迪甘的锻炉',
+                grantedSkill: 'Metadata/Items/Gem/SkillGemAscendancyRemnantsOfKalguur',
+                stats: tencentStats,
+              },
+            },
+          },
+        },
+      });
+      expect(withGrantedSkill.tree.masteryEffects[15622]).toBe('51605');
+      expect(withGrantedSkill.tree.nodeOverrides?.[15622]).toBeUndefined();
+
+      // 2. Without grantedSkill (pure CN distinguishing stat-line fallback)
+      const withoutGrantedSkill = parseWeGamePoe2Build({
+        roleInfo: { role: { name: 'InfiltratorCnOnly', level: 95, class_name: '潜行者' } },
+        talentTree: {
+          talent_tree: {
+            hashes: [15622],
+            skill_overrides: {
+              '15622': {
+                name: '目标：卡迪甘的锻炉',
+                stats: tencentStats,
+              },
+            },
+          },
+        },
+      });
+      expect(withoutGrantedSkill.tree.masteryEffects[15622]).toBe('51605');
+      expect(withoutGrantedSkill.tree.nodeOverrides?.[15622]).toBeUndefined();
+    } finally {
+      setLatestTreeVersion('poe2', '0_5');
+    }
   });
 });

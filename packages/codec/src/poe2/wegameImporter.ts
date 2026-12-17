@@ -122,6 +122,7 @@ export interface WeGameRawEquipment {
 export interface WeGameSkillOverride {
   id?: string;
   name?: string;
+  grantedSkill?: string;
   grantedStrength?: number;
   grantedDexterity?: number;
   grantedIntelligence?: number;
@@ -214,6 +215,7 @@ export function isWeGamePoe2ShareUrl(input: string): boolean {
 export function cleanWeGameMarkup(raw?: string | null): string {
   if (!raw) return '';
   return raw
+    .replace(/<[a-z_]+>\{([^}]+)\}/gi, '$1')
     .replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1')
     .replace(/<<[^>]+>>/g, '')
     .replace(/\r?\n/g, ' ')
@@ -738,12 +740,13 @@ export function parseWeGamePoe2BuildWithDiagnostics(
   const nodeOverrides: Record<number, { name?: string; stats: string[] }> = {};
   const matchWeGameVariantEffect = (
     options: readonly PassiveNodeVariantEffect[] | undefined,
-    ov: { id?: string; name?: string; stats?: string[] },
+    ov: WeGameSkillOverride,
     ovNormalizedStats: readonly string[],
   ): PassiveNodeVariantEffect | undefined =>
     matchPassiveVariantEffect(options, {
       id: ov.id,
       name: cleanWeGameMarkup(ov.name ?? ''),
+      grantedSkill: ov.grantedSkill,
       statLists: [ov.stats ?? [], ovNormalizedStats],
     });
 
@@ -1111,6 +1114,7 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     信念的棱镜: 'Prism of Belief',
     英雄的悲歌: 'Heroic Tragedy',
     天神之音: 'Voices',
+    苍白王谕: "Pale Sovereign's Demand",
   };
   const INHERENTLY_CORRUPTED_JEWELS = new Set([
     'Split Personality', 'Voices', 'From Nothing', 'Prism of Belief',
@@ -1530,7 +1534,7 @@ export interface WeGameFetchOptions {
 const DEFAULT_WEGAME_RETRY_DELAYS_MS: readonly number[] = [400, 900, 1800];
 const RETRYABLE_WEGAME_HTTP_STATUSES = new Set([408, 425, 429, 500, 502, 503, 504]);
 const RETRYABLE_WEGAME_RPC_ERROR_RE =
-  /WG_COMM_ERR|TIMEOUT|BUSY|OVERLOAD|RATE_?LIMIT|TRY_?AGAIN|SYSTEM_?ERR|NETWORK/i;
+  /WG_COMM_ERR|REQUEST_?FAIL|TIMEOUT|BUSY|OVERLOAD|RATE_?LIMIT|TRY_?AGAIN|SYSTEM_?ERR|NETWORK/i;
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -1668,20 +1672,18 @@ export async function fetchWeGamePoe2BuildWithDiagnostics(
       options,
     ),
   ]);
-  const [skills, jewels] = await Promise.all([
-    postWeGameEndpoint<NonNullable<WeGamePoe2Bundle['skills']>>(
-      'GetSkills',
-      detailReq,
-      corsProxyBase,
-      options,
-    ),
-    postWeGameEndpoint<NonNullable<WeGamePoe2Bundle['jewels']>>(
-      'GetJewels',
-      detailReq,
-      corsProxyBase,
-      options,
-    ).catch(() => undefined),
-  ]);
+  const skills = await postWeGameEndpoint<NonNullable<WeGamePoe2Bundle['skills']>>(
+    'GetSkills',
+    detailReq,
+    corsProxyBase,
+    options,
+  );
+  const jewels = await postWeGameEndpoint<NonNullable<WeGamePoe2Bundle['jewels']>>(
+    'GetJewels',
+    detailReq,
+    corsProxyBase,
+    options,
+  ).catch(() => undefined);
   const roleProfile = await postWeGameEndpoint<NonNullable<WeGamePoe2Bundle['roleProfile']>>(
     'GetRoleProfile',
     detailReq,

@@ -117,10 +117,10 @@ describe('viewport LPT scheduling and deterministic report assembly', () => {
     ...cnFixtures.builds,
   ];
 
-  it('retains all real build fixtures and appends Dirty Import Tree Parity at the tail: 179 viewport tasks', () => {
+  it('retains all real build fixtures and appends Dirty Import Tree Parity at the tail: 185 viewport tasks', () => {
     const rows = buildE2eRows(builds, parse([]));
     const buildCount = builds.length;
-    expect(buildCount).toBe(43);
+    expect(buildCount).toBe(46);
     expect(rows).toHaveLength(buildCount + 47);
     expect(rows.slice(0, buildCount).map(entry => entry.id)).toEqual(builds.map(entry => entry.id));
     expect(rows.slice(buildCount, buildCount + 27).map(entry => entry.id)).toEqual([
@@ -187,7 +187,7 @@ describe('viewport LPT scheduling and deterministic report assembly', () => {
       expect(rows.every(entry => entry.game === game || entry.game === 'both')).toBe(true);
       expect(rows.some(entry => entry.id === 'fn-trilingual-ui-and-calc-parity')).toBe(true);
     }
-    expect(builds).toHaveLength(43);
+    expect(builds).toHaveLength(46);
     expect(builds.every(entry => !('verify' in entry))).toBe(true);
   });
 
