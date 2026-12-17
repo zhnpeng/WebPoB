@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.32",
+      "tag": "v0.9.32",
+      "commit": "8fe2e33",
+      "deploymentId": "53e79266-03c3-4046-938d-5c71b05993a8",
+      "previewUrl": "https://53e79266.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Fix PoE 2 1.0 class/ascendancy recovery and 68-slot jewel socket binding/display (Issue #35), and refine PoE 2 1.0 multi-part skill flags, fakeHit handling, Crossbow ammo/firing separation, Haemocrystals granted skill, and temporary minion recently-used conditions",
+      "status": "active",
+      "deployedAt": "2026-12-17T11:00:08.114Z"
+    },
+    {
       "version": "0.9.31",
       "tag": "v0.9.31",
       "commit": "7702b67",
@@ -11,7 +22,7 @@
       "previewUrl": "https://8e7f0b60.webpob.pages.dev",
       "branch": "main",
       "notes": "Enlarge PoE 2 1.0 Crafting Simulator material, omen, and equipment icons for a fuller layout.",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-17T00:39:49.367Z"
     },
     {
@@ -960,5 +971,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-17T00:39:49.367Z"
+  "updatedAt": "2026-12-17T11:00:08.114Z"
 }
