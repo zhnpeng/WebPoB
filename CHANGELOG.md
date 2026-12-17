@@ -1,3 +1,7 @@
+## v0.9.32 - 2026-12-17
+
+- Fix PoE 2 1.0 class/ascendancy recovery and 68-slot jewel socket binding/display (Issue #35), and refine PoE 2 1.0 multi-part skill flags, fakeHit handling, Crossbow ammo/firing separation, Haemocrystals granted skill, and temporary minion recently-used conditions
+
 ## v0.9.31 - 2026-12-17
 
 - Enlarge PoE 2 1.0 Crafting Simulator material, omen, and equipment icons for a fuller layout.
