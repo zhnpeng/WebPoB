@@ -214,7 +214,7 @@ function inferFallbackTradeCategory(item: LocalizableItemFields, game: GameId): 
   if (slot === 'Gloves') return 'armour.gloves';
   if (slot === 'Boots') return 'armour.boots';
   if (slot === 'Amulet') return 'accessory.amulet';
-  if (slot === 'Ring 1' || slot === 'Ring 2') return 'accessory.ring';
+  if (slot === 'Ring 1' || slot === 'Ring 2' || slot === 'Ring 3') return 'accessory.ring';
   if (slot === 'Belt') return 'accessory.belt';
   if (isOffHandWeaponSlot(slot)) {
     if (/\bquiver\b|箭袋/i.test(hint)) return 'armour.quiver';

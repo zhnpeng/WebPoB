@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.9.35",
+    "date": "2026-12-17",
+    "notes": {
+      "zh-CN": [
+        "修复浏览器本地仍残留旧版 PoE 2（0.5 及更早版本）构筑缓存时，打开或粘贴 PoE 2 1.0 的 WeGame 分享链接、Maxroll 构筑或在线角色导入会被错误套用到旧版 0.5 天赋树，从而导致天赋连线断节、1.0 珠宝槽位与多选升华丢失的问题；上述实时导入现强制加载最新 1.0 天赋树。",
+        "响应玩家反馈，完整支持 PoE 2 1.0 女猎手·仪祭师升华大点「伸展的手指」（指环王）解锁第 3 个戒指槽位（戒指 3）：点选该升华后在装备图示、列表与总览中动态展示「戒指 3」并支持完整穿戴、粘贴、暗金筛选、对比与 WeGame／Maxroll／PoB 分享码读写，取消该升华时已装备的第 3 枚戒指自动标灰提示并停止参与数值计算，同时确保「神秘协调」+25% 戒指加成正确作用于第 3 枚戒指且不受「奇思妙想」左右戒词缀干扰。"
+      ],
+      "zh-TW": [
+        "修復瀏覽器本機仍殘留舊版 PoE 2（0.5 及更早版本）配裝快取時，開啟或貼上 PoE 2 1.0 的 WeGame 分享連結、Maxroll 配裝或線上角色匯入會被錯誤套用至舊版 0.5 天賦樹，導致天賦連線斷節、1.0 珠寶插槽與多選昇華遺失的問題；上述即時匯入現強制載入最新 1.0 天賦樹。",
+        "回應玩家回饋，完整支援 PoE 2 1.0 女獵人·儀式行者昇華大點「展露之指」解鎖第 3 個戒指插槽（戒指 3）：配置該昇華後於裝備圖示、清單與總覽中動態顯示「戒指 3」並支援完整穿戴、貼上、傳奇篩選、比較與 WeGame／Maxroll／PoB 分享碼讀寫，取消該昇華時已裝備的第 3 枚戒指自動標灰提示並停止參與數值計算，同時確保「神秘同調」+25% 戒指加成正確作用於第 3 枚戒指且不受「獨創」左右戒詞綴干擾。"
+      ],
+      "en": [
+        "Fixed an issue where browsers with a previously cached historical PoE 2 (0.5 or earlier) build in local storage imported PoE 2 1.0 WeGame share links, Maxroll planners, or live characters onto the outdated 0.5 passive tree, causing disconnected passive lines and missing 1.0 jewel sockets or multi-choice ascendancies; live imports now always load the latest 1.0 passive tree.",
+        "Added full support for PoE 2 1.0 Huntress Ritualist's Unfurled Finger ascendancy node unlocking the third ring slot (Ring 3): allocating the node dynamically unlocks Ring 3 across the Equipment paperdoll, list view, and summary drawer with full equip, paste, unique filtering, comparison, and WeGame/Maxroll/PoB import-export support; unallocating the node marks any equipped third ring as inactive and excludes it from calculations, while ensuring Mystic Attunement (+25% bonuses from Equipped Rings) scales Ring 3 cleanly without Ingenuity left/right ring bleed."
+      ]
+    }
+  },
+  {
     "version": "0.9.34",
     "date": "2026-12-17",
     "notes": {

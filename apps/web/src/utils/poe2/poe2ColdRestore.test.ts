@@ -300,3 +300,41 @@ it('auto-switches pre-1.0 cached 0.5 PoE 2 sessions and stale 0.5 starter sample
   expect(resUrl.upgraded).toBe(false);
   expect(resUrl.build.tree.treeVersion).toBe('0_5');
 });
+
+it('loads latest 1_0 tree for live imports even when localStorage holds a 0_5 PoE 2 build', async () => {
+  vi.resetModules();
+  const data = await import('@webpob/data');
+  const build = data.createEmptyBuild('poe2');
+  build.tree = { ...build.tree, treeVersion: '0_5', allocatedNodeIds: [54447, 151] };
+  const storage = new Map<string, string>([
+    ['webpob_state_v1', JSON.stringify({ build, locale: 'zh-CN' })],
+    [POE2_TREE_EPOCH_KEY, POE2_CURRENT_TREE_EPOCH],
+  ]);
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, val: string) => { storage.set(key, val); },
+  });
+  const requests: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const file = new URL(String(input), 'https://example.test').pathname.replace(/^\/data\//, '');
+    requests.push(file);
+    try { return new Response(fs.readFileSync(new URL(`../../../public/data/${file}`, import.meta.url), 'utf8')); }
+    catch { return new Response('', { status: 404 }); }
+  }));
+
+  const { useWebPobStore: store } = await import('../../store/useWebPobStore');
+  expect(store.getState().build.tree.treeVersion).toBe('0_5');
+
+  // Step 1: Historical 0_5 tree loads for the persisted 0_5 session.
+  await store.getState().ensureOfficialDataLoaded('poe2');
+  expect(data.hasOfficialTreeLoaded('poe2', '0_5')).toBe(true);
+  expect(data.hasOfficialTreeLoaded('poe2', '1_0')).toBe(false);
+
+  // Step 2: A live WeGame/Maxroll/Character import asks for `'latest'` — must fetch `1_0`
+  // instead of silently reusing `0_5` from the active build.
+  await store.getState().ensureOfficialDataLoaded('poe2', 'latest');
+  expect(requests).toContain('poe2-tree-1_0.json');
+  expect(data.hasOfficialTreeLoaded('poe2', '1_0')).toBe(true);
+  expect(data.hasOfficialTreeLoaded('poe2', 'latest')).toBe(true);
+  expect(data.getTreeForGame('poe2').version).toBe('1_0');
+});

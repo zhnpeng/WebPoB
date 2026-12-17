@@ -1,9 +1,22 @@
-import { getWeaponSlotsForSet, isMainHandWeaponSlot, isSlotActiveForWeaponSet, POE2_WEAPON_SET_3_SLOTS, hasThirdWeaponSetState, isOffHandWeaponSlot } from '@webpob/core';
-import { POE2_PROSPERO_COIN_SLOTS, hasProsperosCoinsUiState, hasProsperosBladeUnlock, isProsperoCoinSlot } from '@webpob/core';
+import {
+  getWeaponSlotsForSet,
+  isMainHandWeaponSlot,
+  isSlotActiveForWeaponSet,
+  POE2_WEAPON_SET_3_SLOTS,
+  hasThirdWeaponSetState,
+  isOffHandWeaponSlot,
+  POE2_PROSPERO_COIN_SLOTS,
+  hasProsperosCoinsUiState,
+  hasProsperosBladeUnlock,
+  isProsperoCoinSlot,
+  POE2_EXTRA_RING_SLOT,
+  hasExtraRingSlotUiState,
+  hasPoe2ExtraRingSlotUnlock,
+} from '@webpob/core';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { plannerText } from './PlannerDialog';
 import { ChevronDown, ChevronRight, ClipboardPaste, Copy, Diamond, ExternalLink, FlaskConical, Gem, GitCompareArrows, Hammer, Layers, Power, PowerOff, Search, Shield, Sparkles, Sprout, Star, Swords, Trash2, TrendingUp, X } from 'lucide-react';
-import { getDisplayItemModEntries, type EquipmentSlotId, type Item } from '@webpob/core';
+import { getDisplayItemModEntries, type Build, type EquipmentSlotId, type Item } from '@webpob/core';
 import {
   getBaseItemStats,
   getGemsForGame,
@@ -145,6 +158,37 @@ const SLOT_GROUP_ICONS = {
   grafts: Sprout,
 } satisfies Record<EquipmentSlotGroupId, typeof Swords>;
 
+export function isRingEquipmentSlot(slot: string): slot is 'Ring 1' | 'Ring 2' | 'Ring 3' {
+  return slot === 'Ring 1' || slot === 'Ring 2' || slot === 'Ring 3';
+}
+
+export function resolveRingTargetEquipSlot(
+  build: Pick<Build, 'game' | 'activeWeaponSet' | 'equipped' | 'tree' | 'config'>,
+  preferredSlot: EquipmentSlotId,
+): EquipmentSlotId {
+  if (isRingEquipmentSlot(preferredSlot)) {
+    return preferredSlot;
+  }
+  const unlockedRingSlots: EquipmentSlotId[] = [
+    'Ring 1',
+    'Ring 2',
+    ...(hasPoe2ExtraRingSlotUnlock(build) ? [POE2_EXTRA_RING_SLOT] : []),
+  ];
+  return unlockedRingSlots.find((slot) => !build.equipped[slot]) ?? 'Ring 1';
+}
+
+export function matchesUniqueSlotFilter(
+  entrySlot: string,
+  slotFilter: string,
+  allowWeaponInOffhand = false,
+): boolean {
+  if (slotFilter === 'ALL') return true;
+  if (entrySlot === slotFilter) return true;
+  if (isRingEquipmentSlot(slotFilter) && isRingEquipmentSlot(entrySlot)) return true;
+  if (slotFilter === 'Weapon 2' && entrySlot === 'Weapon 1' && allowWeaponInOffhand) return true;
+  return false;
+}
+
 export function ItemsTab() {
   const [anointOpen, setAnointOpen] = useState(false);
   const closeAnoint = useCallback(() => setAnointOpen(false), []);
@@ -221,6 +265,7 @@ export function ItemsTab() {
     return [...new Set([
       ...ruleset.equipmentSlots.filter(slot => !POE2_WEAPON_SET_3_SLOTS.includes(slot) || hasThirdWeaponSetState(build)),
       ...(hasThirdWeaponSetState(build) ? POE2_WEAPON_SET_3_SLOTS : []),
+      ...(hasExtraRingSlotUiState(build) ? [POE2_EXTRA_RING_SLOT] : []),
       ...(hasProsperosCoinsUiState(build) ? POE2_PROSPERO_COIN_SLOTS : []),
       ...(isPoe1WickermanActive(build) ? POE1_WICKERMAN_SLOTS : []),
       ...optionalSlots.filter((slot) => Boolean(build.equipped[slot])),
@@ -245,6 +290,28 @@ export function ItemsTab() {
   }, [build, treeRevision]);
 
   const cantUseBodyArmour = useMemo(() => hasCantUseBodyArmour(build), [build]);
+
+  const disabledSlots = useMemo<Partial<Record<EquipmentSlotId, string>>>(() => ({
+    ...(cantUseBodyArmour ? { 'Body Armour': uiText(locale, '祭礼之雨已禁用', 'Disabled by Bringer of Rain', '祭禮之雨已禁用') } : {}),
+    ...(build.game === 'poe2' && equipmentSlots.includes(POE2_EXTRA_RING_SLOT) && !hasPoe2ExtraRingSlotUnlock(build)
+      ? {
+          [POE2_EXTRA_RING_SLOT]: uiText(
+            locale,
+            '需分配「伸展的手指」天赋',
+            'Requires Unfurled Finger passive',
+            '需配置「展露之指」天賦',
+          ),
+        }
+      : {}),
+    ...Object.fromEntries(
+      equipmentSlots
+        .filter((slot) => isProsperoCoinSlot(slot) && !hasProsperosBladeUnlock(build))
+        .map((slot) => [
+          slot,
+          uiText(locale, '需分配「普洛斯彼罗之刃」天赋', "Requires Prospero's Blade passive", '需配置「普洛斯彼羅之刃」天賦'),
+        ]),
+    ),
+  }), [cantUseBodyArmour, build, equipmentSlots, locale]);
 
   const tree = useMemo(() => {
     void treeRevision;
@@ -325,8 +392,8 @@ export function ItemsTab() {
       if (build.game === 'poe2') return getWeaponSlotsForSet(build.activeWeaponSet).off;
       return 'Weapon 2';
     }
-    if (itemSlotType === 'Ring 1' && (preferredSlot === 'Ring 1' || preferredSlot === 'Ring 2' || preferredSlot === 'Ring 3')) {
-      return preferredSlot;
+    if (itemSlotType === 'Ring 1') {
+      return resolveRingTargetEquipSlot(build, preferredSlot);
     }
     if (itemSlotType === 'Flask 1' && preferredSlot.startsWith('Flask ')) {
       return preferredSlot;
@@ -350,11 +417,15 @@ export function ItemsTab() {
     const list: CompactUniqueEntry[] = [];
     for (const u of officialUniques) {
       if (uniqueSlotFilter !== 'ALL' && u.s !== uniqueSlotFilter) {
+        const filterStr = String(uniqueSlotFilter);
+        const allowRingSlot =
+          (filterStr === 'Ring 1' || filterStr === 'Ring 2' || filterStr === 'Ring 3') &&
+          u.s === 'Ring 1';
         const allowWeaponInOffhand =
           uniqueSlotFilter === 'Weapon 2' &&
           u.s === 'Weapon 1' &&
           canWieldWeaponInOneHand(getBaseItemStats(u.b, 0, build.game)?.weapon, canWield2HIn1H);
-        if (!allowWeaponInOffhand) continue;
+        if (!allowRingSlot && !allowWeaponInOffhand) continue;
       }
       if (q) {
         const variants = u.variants ?? (build.game === 'poe2' && u.en === 'Split Personality' ? POE2_SPLIT_PERSONALITY_VARIANTS.map(v => ({ ...v, e: [v.explicit] })) : []);
@@ -812,12 +883,7 @@ export function ItemsTab() {
           selectedSlot={selectedSlot}
           selectedJewelSocketId={selectedJewelSocketId}
           selectedSubSocketKey={selectedSubSocketKey}
-          disabledSlots={{
-            ...(cantUseBodyArmour ? { 'Body Armour': uiText(locale, '祭礼之雨已禁用', 'Disabled by Bringer of Rain', '祭禮之雨已禁用') } : {}),
-            ...Object.fromEntries(equipmentSlots.filter(slot => isProsperoCoinSlot(slot) && !hasProsperosBladeUnlock(build)).map(slot => [slot,
-              uiText(locale, '需分配「普洛斯彼罗之刃」天赋', "Requires Prospero's Blade passive", '需配置「普洛斯彼羅之刃」天賦'),
-            ])),
-          }}
+          disabledSlots={disabledSlots}
           jewelEntries={jewelSocketEntries.map((entry) => ({
             nodeId: entry.nodeId,
             label: entry.label,
@@ -868,6 +934,7 @@ export function ItemsTab() {
             const item = itemId ? build.items[itemId] : undefined;
             const isSelected = selectedSlot === slot && !selectedSubSocketKey && selectedJewelSocketId === null;
             const subSockets = subSocketsByParent.get(slot) ?? [];
+            const disabledReason = disabledSlots[slot];
             return (
               <div key={slot} className="space-y-1">
                 <div
@@ -891,9 +958,12 @@ export function ItemsTab() {
                           {uiText(locale, '支持双持双手锤/斧/剑', '2H Martial OK')}
                         </span>
                       )}
-                      {cantUseBodyArmour && slot === 'Body Armour' && (
-                        <span className="px-1.5 py-0.2 rounded text-[10px] bg-rose-500/15 border border-rose-500/40 text-rose-300">
-                          {uiText(locale, '祭礼之雨已禁用', 'Disabled')}
+                      {disabledReason && (
+                        <span
+                          data-testid={`equipment-slot-disabled-${slot}`}
+                          className="px-1.5 py-0.2 rounded text-[10px] bg-rose-500/15 border border-rose-500/40 text-rose-300"
+                        >
+                          {disabledReason}
                         </span>
                       )}
                       {build.game === 'poe2' && item?.runes && item.runes.length > 0 && (
@@ -907,7 +977,7 @@ export function ItemsTab() {
                       return (
                         <div
                           className={`text-xs font-semibold truncate ${RARITY_COLOR[item.rarity].split(' ')[0]} ${
-                            cantUseBodyArmour && slot === 'Body Armour' ? 'opacity-50 line-through' : ''
+                            disabledReason ? 'opacity-50 line-through' : ''
                           }`}
                         >
                           {info.listTitle}
@@ -1530,6 +1600,14 @@ export function ItemsTab() {
                 <Shield className="w-4 h-4 shrink-0" />
                 {getSlotLabel(locale, selectedSlot)}
               </span>
+              {disabledSlots[selectedSlot] && (
+                <span
+                  data-testid="selected-slot-disabled-badge"
+                  className="px-1.5 py-0.5 rounded text-[10px] bg-rose-500/15 border border-rose-500/40 text-rose-300"
+                >
+                  {disabledSlots[selectedSlot]}
+                </span>
+              )}
               <button
                 type="button"
                 data-testid="equipment-compare-active"

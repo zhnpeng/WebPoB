@@ -1,7 +1,23 @@
-import { isOffHandWeaponSlot, getWeaponSetNodeIds, getWeaponSetForSlot, getWeaponSlotsForSet, isSlotActiveForWeaponSet, POE2_WEAPON_SET_3_SLOTS, getCleanItemModLines, type Build, type EquipmentSlotId, type Item, type Locale, type PassiveNode } from '@webpob/core';
+import {
+  isOffHandWeaponSlot,
+  getWeaponSetNodeIds,
+  getWeaponSetForSlot,
+  getWeaponSlotsForSet,
+  isSlotActiveForWeaponSet,
+  POE2_WEAPON_SET_3_SLOTS,
+  getCleanItemModLines,
+  hasProsperosBladeUnlock,
+  POE2_PROSPERO_COIN_SLOTS,
+  hasPoe2ExtraRingSlotUnlock,
+  POE2_EXTRA_RING_SLOT,
+  type Build,
+  type EquipmentSlotId,
+  type Item,
+  type Locale,
+  type PassiveNode,
+} from '@webpob/core';
 import { getRuleset, getTreeForGame } from '@webpob/data';
 import { normalizeStatLineToPoe2En, uiText } from '@webpob/i18n';
-import { hasProsperosBladeUnlock, POE2_PROSPERO_COIN_SLOTS } from '@webpob/core';
 
 const TWO_HANDED_IN_ONE_HAND_MOD_RE =
   /You can wield Two-Handed Axes, Maces and Swords in one hand|可以[单單]手[装裝][备備][双雙]手斧、[双雙]手[锤錘]和[双雙]手[剑劍]/i;
@@ -17,11 +33,13 @@ function isBringerOfRainItem(item: Item): boolean {
   );
 }
 
-function getActiveEquippedItems(build: Build): Array<{ slot: EquipmentSlotId; item: Item }> {
+export function getEffectiveEquippedItems(build: Build): Array<{ slot: EquipmentSlotId; item: Item }> {
   const result: Array<{ slot: EquipmentSlotId; item: Item }> = [];
   const ruleset = getRuleset(build.game);
+  const extraRingEnabled = build.game === 'poe2' ? hasPoe2ExtraRingSlotUnlock(build) : true;
 
   for (const slot of new Set([...ruleset.equipmentSlots, ...(build.game === 'poe2' ? POE2_WEAPON_SET_3_SLOTS : []), ...(hasProsperosBladeUnlock(build) ? POE2_PROSPERO_COIN_SLOTS : [])])) {
+    if (build.game === 'poe2' && slot === POE2_EXTRA_RING_SLOT && !extraRingEnabled) continue;
     if (build.game === 'poe2' && !isSlotActiveForWeaponSet(slot, build.activeWeaponSet)) continue;
 
     const itemId = build.equipped[slot];
@@ -31,10 +49,10 @@ function getActiveEquippedItems(build: Build): Array<{ slot: EquipmentSlotId; it
       result.push({ slot, item });
     }
   }
-  if (!ruleset.equipmentSlots.includes('Ring 3') && build.equipped['Ring 3']) {
-    const r3 = build.items[build.equipped['Ring 3']];
+  if (!ruleset.equipmentSlots.includes(POE2_EXTRA_RING_SLOT) && extraRingEnabled && build.equipped[POE2_EXTRA_RING_SLOT]) {
+    const r3 = build.items[build.equipped[POE2_EXTRA_RING_SLOT]];
     if (r3) {
-      result.push({ slot: 'Ring 3', item: r3 });
+      result.push({ slot: POE2_EXTRA_RING_SLOT, item: r3 });
     }
   }
   return result;
@@ -76,7 +94,7 @@ export function canWieldTwoHandedMartialInOneHand(
     return true;
   }
 
-  for (const { slot, item } of getActiveEquippedItems(build)) {
+  for (const { slot, item } of getEffectiveEquippedItems(build)) {
     if (slot.startsWith('Flask ') || slot.startsWith('Charm ')) continue;
     if (isBringerOfRainItem(item)) return true;
     if (getCleanItemModLines(item).some((line) => TWO_HANDED_IN_ONE_HAND_MOD_RE.test(line))) {
@@ -101,7 +119,7 @@ export function canWieldWeaponInOneHand(
 }
 
 export function hasCantUseBodyArmour(build: Build): boolean {
-  for (const { slot, item } of getActiveEquippedItems(build)) {
+  for (const { slot, item } of getEffectiveEquippedItems(build)) {
     if (slot === 'Body Armour' || slot.startsWith('Flask ') || slot.startsWith('Charm ')) continue;
     if (isBringerOfRainItem(item)) return true;
     if (getCleanItemModLines(item).some((line) => CANT_USE_BODY_ARMOUR_MOD_RE.test(line))) {

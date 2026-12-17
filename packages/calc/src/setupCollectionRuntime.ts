@@ -993,10 +993,11 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       ]
     : nonFlaskEquippedForUniques;
   const ingenuityRes = evaluateIngenuityAndRingBonuses(ringBonusEvalInput, db, itemModOpts);
-  // Also apply Ingenuity/Mystic Attunement ring bonus to Ring 3 and Mystic Attunement +25% to Amulet
+  // Also apply all-ring bonus (e.g. Mystic Attunement +25%) to Ring 3 without leaking Left Ring (`Ring1Effect`) bonuses
   const ring3Entry = nonFlaskEquippedForUniques.find((e) => e.slot === 'Ring 3');
   if (ring3Entry && ingenuityRes.allRingsBonusPct !== 0) {
-    evaluateIngenuityAndRingBonuses(
+    const ring3Db = new ModDB();
+    const ring3Res = evaluateIngenuityAndRingBonuses(
       [
         { slot: 'Ring 1', item: ring3Entry.item },
         {
@@ -1015,9 +1016,17 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
           },
         },
       ],
-      db,
+      ring3Db,
       itemModOpts,
     );
+    if (ring3Res.mods.length > 0) {
+      db.addMods(
+        ring3Res.mods.map((m) => ({
+          ...m,
+          source: m.source.replace(' Ring 1:', ' Ring 3:'),
+        })),
+      );
+    }
   }
   // PoE 1 4-Slot Armour / Evasion Mastery conditions (Helmet, Body Armour, Gloves, and Boots)
   if (build.game === 'poe1') {

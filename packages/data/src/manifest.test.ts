@@ -394,6 +394,21 @@ describe('multi-version tree registry', () => {
     expect(getTreeForGame(game, '9_9').version).toBe('1_0');
   });
 
+  it('does not treat a loaded historical tree as latest when manifest latest is unloaded', () => {
+    const game = freshGame();
+    registerTreeData(makeTree(game, '0_5'));
+    setLatestTreeVersion(game, '1_0');
+    expect(hasOfficialTreeLoaded(game, '0_5')).toBe(true);
+    expect(hasOfficialTreeLoaded(game, '1_0')).toBe(false);
+    expect(hasOfficialTreeLoaded(game, 'latest')).toBe(false);
+    expect(hasOfficialTreeLoaded(game)).toBe(false);
+
+    registerTreeData(makeTree(game, '1_0'));
+    expect(hasOfficialTreeLoaded(game, 'latest')).toBe(true);
+    expect(hasOfficialTreeLoaded(game)).toBe(true);
+    expect(getTreeForGame(game).version).toBe('1_0');
+  });
+
   it('returns the sample tree when no official tree is loaded', () => {
     const game = freshGame();
     for (const version of getLoadedTreeVersions(game)) {

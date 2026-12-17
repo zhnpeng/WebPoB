@@ -281,7 +281,7 @@ export function App() {
             useWebPobStore.getState().corsProxyUrl || `${window.location.origin}/api/proxy`;
           if (codec.isWeGamePoe2ShareUrl(importUrl)) {
             await Promise.all([
-              ensureOfficialDataLoaded('poe2'),
+              ensureOfficialDataLoaded('poe2', 'latest'),
               ensureBuildCodecDataLoaded('poe2'),
               ensureSecondaryDataLoaded('poe2'),
             ]);
@@ -332,7 +332,7 @@ export function App() {
           const { build: imported, game } = await importBuildInWorker(code);
           if (cancelled) return;
           await Promise.all([
-            ensureOfficialDataLoaded(game),
+            ensureOfficialDataLoaded(game, imported.tree.treeVersion || 'latest'),
             ensureBuildCodecDataLoaded(game),
             ensureSecondaryDataLoaded(game),
           ]);
@@ -373,7 +373,7 @@ export function App() {
         const { build: imported, game } = await importBuildInWorker(code);
         if (cancelled) return;
         await Promise.all([
-          ensureOfficialDataLoaded(game),
+          ensureOfficialDataLoaded(game, imported.tree.treeVersion || 'latest'),
           ensureBuildCodecDataLoaded(game),
           ensureSecondaryDataLoaded(game),
         ]);

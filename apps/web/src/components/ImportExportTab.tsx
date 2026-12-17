@@ -1209,7 +1209,7 @@ export function ImportExportTab() {
         (typeof window !== 'undefined' ? `${window.location.origin}/api/proxy` : '');
       if (isWeGamePoe2ShareUrl(raw)) {
         await Promise.all([
-          ensureOfficialDataLoaded('poe2'),
+          ensureOfficialDataLoaded('poe2', 'latest'),
           ensureBuildCodecDataLoaded('poe2'),
           ensureSecondaryDataLoaded('poe2'),
         ]);
@@ -1265,7 +1265,7 @@ export function ImportExportTab() {
       }
       const { build: imported, game: targetGame } = await importBuildInWorker(code);
       await Promise.all([
-        ensureOfficialDataLoaded(targetGame),
+        ensureOfficialDataLoaded(targetGame, imported.tree.treeVersion || 'latest'),
         ensureBuildCodecDataLoaded(targetGame),
         ensureSecondaryDataLoaded(targetGame),
       ]);
@@ -1305,7 +1305,7 @@ export function ImportExportTab() {
     try {
       const effectiveProxy = corsProxyUrl.trim() || `${window.location.origin}/api/proxy`;
       await Promise.all([
-        ensureOfficialDataLoaded(build.game),
+        ensureOfficialDataLoaded(build.game, 'latest'),
         ensureBuildCodecDataLoaded(build.game),
         ensureSecondaryDataLoaded(build.game),
       ]);
@@ -1339,7 +1339,7 @@ export function ImportExportTab() {
     setCharLoading(true);
     try {
       await Promise.all([
-        ensureOfficialDataLoaded(build.game),
+        ensureOfficialDataLoaded(build.game, 'latest'),
         ensureBuildCodecDataLoaded(build.game),
         ensureSecondaryDataLoaded(build.game),
       ]);

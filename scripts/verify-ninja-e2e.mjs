@@ -8306,12 +8306,63 @@ async function verifyPoe2DirtyImportTreeParity(port, viewport) {
     );
     await inspectFunctionalTab(cdp, `PoE 2 1.0 dirty import items (${viewport.name})`, issues);
 
+    // 5. Dirty 0_5 localStorage -> live 1.0 WeGame ?import= URL must NEVER stay pinned on 0_5!
+    let wegameAfterDirty = null;
+    if (process.env.SKIP_LIVE_CN_E2E !== '1') {
+      const wegameV1Entry = cnFixtures.builds.find(b => b.id === 'cn-poe2-1_0-wegame-infiltrator');
+      assert(Boolean(wegameV1Entry?.importUrl), 'Missing cn-poe2-1_0-wegame-infiltrator in cn-share-links.json');
+      await cdp.evaluate(`(() => {
+        const raw = JSON.parse(localStorage.getItem('webpob_state_v1') || '{}');
+        if (raw?.build?.tree) {
+          raw.build.tree.treeVersion = '0_5';
+          if (Array.isArray(raw.build.treeSpecs)) {
+            raw.build.treeSpecs = raw.build.treeSpecs.map(s => ({ ...s, treeVersion: '0_5' }));
+          }
+          localStorage.setItem('webpob_state_v1', JSON.stringify(raw));
+        }
+        localStorage.setItem('webpob_poe2_tree_epoch', '1_0');
+      })()`);
+      const wegameNavUrl = `${BASE_URL}/?lang=zh-CN&import=${encodeURIComponent(wegameV1Entry.importUrl)}`;
+      await cdp.send('Page.navigate', { url: wegameNavUrl });
+      await waitForBrowser(
+        cdp,
+        `${ready} && ${state}.build?.game === 'poe2' && ${state}.build?.classId === 'Shadow' && ${state}.build?.ascendancyId === 'Infiltrator' && Object.keys(${state}.build?.socketedJewels || {}).length >= 4`,
+        'Dirty 0_5 localStorage -> 1.0 WeGame ?import= upgraded to 1_0 with all 4 jewels',
+        45_000,
+      );
+      wegameAfterDirty = await cdp.evaluate(`(() => {
+        const s = window.__WEBPOB_STATE__();
+        const persisted = JSON.parse(localStorage.getItem('webpob_state_v1') || '{}')?.build;
+        return {
+          treeVersion: persisted?.tree?.treeVersion || '',
+          socketedJewels: s.build.socketedJewels || {},
+          mastery15622: String(persisted?.tree?.masteryEffects?.['15622'] ?? persisted?.tree?.masteryEffects?.[15622] ?? ''),
+          mastery42151: String(persisted?.tree?.masteryEffects?.['42151'] ?? persisted?.tree?.masteryEffects?.[42151] ?? ''),
+        };
+      })()`);
+      assert(
+        wegameAfterDirty.treeVersion === '1_0',
+        `Stale 0_5 localStorage hijacked 1.0 WeGame import onto "${wegameAfterDirty.treeVersion}"`,
+      );
+      assert(
+        wegameAfterDirty.mastery15622 === '51605' && wegameAfterDirty.mastery42151 === '54955',
+        `Expected 1.0 Infiltrator masteryEffects 15622=51605 & 42151=54955 after dirty 0_5 reload, got ${JSON.stringify(wegameAfterDirty)}`,
+      );
+      for (const sockId of ['15438', '22613', '32671', '42747']) {
+        assert(
+          Boolean(wegameAfterDirty.socketedJewels[sockId]),
+          `Expected 1.0 jewel socket ${sockId} bound after dirty 0_5 reload, got ${JSON.stringify(wegameAfterDirty.socketedJewels)}`,
+        );
+      }
+    }
+
     return {
       classId: importedState.classId,
       ascendancyId: importedState.ascendancyId,
       allocatedNodeCount: importedState.allocatedNodeIds.length,
       masteryEffect11312: importedState.masteryEffect11312,
       override11312: importedState.override11312,
+      wegameAfterDirty,
       treeCheck,
       jewelSockets: ['32671', '53779'],
     };

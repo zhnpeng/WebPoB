@@ -190,7 +190,7 @@ function characterClass(profile: MaxrollPoe2Profile, fallback?: string): { class
 const SLOTS: Record<string, EquipmentSlotId> = {
   Weapon: 'Weapon 1', Offhand: 'Weapon 2', Weapon2: 'Weapon 1 Swap', Offhand2: 'Weapon 2 Swap',
   Weapon3: 'Weapon 1 Set 3', Offhand3: 'Weapon 2 Set 3', BodyArmour: 'Body Armour', Helm: 'Helmet',
-  Gloves: 'Gloves', Boots: 'Boots', Amulet: 'Amulet', Ring: 'Ring 1', Ring2: 'Ring 2', Belt: 'Belt',
+  Gloves: 'Gloves', Boots: 'Boots', Amulet: 'Amulet', Ring: 'Ring 1', Ring2: 'Ring 2', Ring3: 'Ring 3', Belt: 'Belt',
   Flask1: 'Flask 1', Flask2: 'Flask 2', Charm1: 'Charm 1', Charm2: 'Charm 2', Charm3: 'Charm 3',
 };
 

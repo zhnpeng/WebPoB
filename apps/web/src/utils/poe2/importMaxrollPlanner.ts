@@ -16,7 +16,7 @@ import {
 } from '@webpob/data';
 
 export interface MaxrollPlannerLoaders {
-  ensureOfficialDataLoaded: (game: 'poe2') => Promise<void>;
+  ensureOfficialDataLoaded: (game: 'poe2', treeVersion?: string) => Promise<void>;
   ensureBuildCodecDataLoaded: (game: 'poe2') => Promise<void>;
   ensureSecondaryDataLoaded: (game: 'poe2') => Promise<void>;
 }
@@ -33,7 +33,7 @@ export async function loadAndFetchMaxrollPoe2Planner(
   basePath = '/data',
 ): Promise<Build> {
   const [, , , metadataIndex, bases, uniques, craftMods] = await Promise.all([
-    loaders.ensureOfficialDataLoaded('poe2'),
+    loaders.ensureOfficialDataLoaded('poe2', 'latest'),
     loaders.ensureBuildCodecDataLoaded('poe2'),
     loaders.ensureSecondaryDataLoaded('poe2'),
     loadOfficialPoe2MetadataIndex(basePath),

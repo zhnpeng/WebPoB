@@ -5,7 +5,9 @@ import { hasPoe2ProsperosCoins } from './poe2/prosperosCoins.js';
  *   gem level curve lookup, and ModDB merging.
  */
 import {
+  hasPoe2ExtraRingSlotUnlock,
   isProsperoCoinSlot,
+  POE2_EXTRA_RING_SLOT,
   POE2_PROSPERO_COIN_SLOTS,
   getWeaponSetNodeIds,
   isSlotActiveForWeaponSet,
@@ -31,6 +33,7 @@ export function getActiveEquippedItems(build: Build): Array<{ slot: EquipmentSlo
   const ruleset = getRuleset(build.game);
 
   const coinsEnabled = build.game === 'poe2' && hasPoe2ProsperosCoins(build);
+  const ring3Enabled = build.game === 'poe2' ? hasPoe2ExtraRingSlotUnlock(build) : true;
   const slots = [...ruleset.equipmentSlots];
   if (coinsEnabled) {
     for (const slot of POE2_PROSPERO_COIN_SLOTS) {
@@ -44,6 +47,7 @@ export function getActiveEquippedItems(build: Build): Array<{ slot: EquipmentSlo
   }
   for (const slot of slots) {
     if (build.game === 'poe2' && isProsperoCoinSlot(slot) && !coinsEnabled) continue;
+    if (build.game === 'poe2' && slot === POE2_EXTRA_RING_SLOT && !ring3Enabled) continue;
     // Empty active weapon sets remain unarmed; other sets never supply fallback gear.
     if (build.game === 'poe2' && !isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game)) continue;
 
@@ -60,10 +64,17 @@ export function getActiveEquippedItems(build: Build): Array<{ slot: EquipmentSlo
     }
   }
   // Support Ring 3 (PoE 2 Ritualist Unfurled Finger / PoE 1 Phrecia) when equipped
-  if (!ruleset.equipmentSlots.includes('Ring 3') && build.equipped['Ring 3']) {
-    const r3 = build.items[build.equipped['Ring 3']];
+  if (
+    ring3Enabled &&
+    !ruleset.equipmentSlots.includes(POE2_EXTRA_RING_SLOT) &&
+    build.equipped[POE2_EXTRA_RING_SLOT]
+  ) {
+    const r3 = build.items[build.equipped[POE2_EXTRA_RING_SLOT]];
     if (r3) {
-      result.push({ slot: 'Ring 3', item: r3 });
+      const originalBase = r3.rawText?.trim().split(/\r?\n/)[2]?.trim();
+      if (!(build.game === 'poe2' && originalBase && /^(?:Expert|Advanced)\s/.test(originalBase))) {
+        result.push({ slot: POE2_EXTRA_RING_SLOT, item: r3 });
+      }
     }
   }
   // Support PoE 1 3_30 Wickerman Viscera slots (`Head`, `Body`, `Arm`, `Leg`, CalcSetup.lua:821)

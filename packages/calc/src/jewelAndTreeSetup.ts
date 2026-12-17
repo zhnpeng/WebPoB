@@ -3,6 +3,8 @@ import { filterPoe2LimitedJewels, getPoe2TimeLostRadiusScale, resolvePoe2JewelRa
 import { computeSmallPassiveEffectMultiplier } from './ascendancyMods.js';
 import {
   isProsperoCoinSlot,
+  POE2_EXTRA_RING_SLOT,
+  hasPoe2ExtraRingSlotUnlock,
   getInactiveWeaponSetNodeIds,
   isSlotActiveForWeaponSet,
   ModFlag,
@@ -150,6 +152,7 @@ function getActiveEquippedItemsForAnoints(build: Build): Item[] {
   for (const [slot, itemId] of Object.entries(build.equipped)) {
     if (!itemId) continue;
     if (build.game === 'poe2' && isProsperoCoinSlot(slot) && !hasPoe2ProsperosCoins(build)) continue;
+    if (build.game === 'poe2' && slot === POE2_EXTRA_RING_SLOT && !hasPoe2ExtraRingSlotUnlock(build)) continue;
     if (build.game === 'poe2' && !isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game)) continue;
     const item = build.items[itemId];
     if (item) items.push(item);
