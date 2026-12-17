@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.35",
+      "tag": "v0.9.35",
+      "commit": "5e631d4",
+      "deploymentId": "54974fdc-7c03-45cb-8221-fac14c37806a",
+      "previewUrl": "https://54974fdc.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Force latest passive tree on live PoE 2 1.0 imports (preventing stale 0.5 localStorage hijacking) and add PoE 2 1.0 Huntress Ritualist Unfurled Finger Ring 3 slot support (Issue #36)",
+      "status": "active",
+      "deployedAt": "2026-12-17T14:56:45.406Z"
+    },
+    {
       "version": "0.9.34",
       "tag": "v0.9.34",
       "commit": "82a6e5e",
@@ -11,7 +22,7 @@
       "previewUrl": "https://1adb9771.webpob.pages.dev",
       "branch": "main",
       "notes": "Add real PoE 2 1.0 WeGame JSON regression fixtures and live E2E links; fix WeGame GetJewels RequestFail retry, Infiltrator Target: Cadigan's Forge multi-choice override resolution, Pale Sovereign's Demand jewel mapping, and PoE 2 1.0 CN extra-damage/ES-threshold normalization",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-17T13:55:16.959Z"
     },
     {
@@ -993,5 +1004,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-17T13:55:16.959Z"
+  "updatedAt": "2026-12-17T14:56:45.406Z"
 }
