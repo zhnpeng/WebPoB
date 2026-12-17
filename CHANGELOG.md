@@ -1,3 +1,7 @@
+## v0.9.36 - 2026-12-17
+
+- Redesign 2x Retina build showcase cards & preview modal, upgrade curated PoE 2 presets to 1.0 with 2 new flagship builds, and add PoE 2 1.0 Martyr of the First Edict (+1 normal passive point) budget support
+
 ## v0.9.35 - 2026-12-17
 
 - Force latest passive tree on live PoE 2 1.0 imports (preventing stale 0.5 localStorage hijacking) and add PoE 2 1.0 Huntress Ritualist Unfurled Finger Ring 3 slot support (Issue #36)
