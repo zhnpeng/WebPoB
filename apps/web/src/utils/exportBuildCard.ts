@@ -120,7 +120,6 @@ interface LoadedCardAssets {
   heroBgCrop?: Poe1SpriteRect;
   portraitImage: HTMLImageElement | null;
   portraitCrop?: Poe1SpriteRect;
-  portraitRingImage: HTMLImageElement | null;
   gemImages: Map<string, HTMLImageElement>;
   itemSheetImages: Map<string, HTMLImageElement>;
 }
@@ -689,7 +688,10 @@ export function buildSummaryToMarkdown(
   if (shareUrl) {
     const safeShareUrl = shareUrl.replace(/[\r\n<>]/g, '').trim();
     if (/^https?:\/\//i.test(safeShareUrl)) {
-      lines.push('', `> WebPoB Share Link: <${safeShareUrl}>`);
+      lines.push(
+        '',
+        `> ${uiText(locale, 'WebPoB 分享链接', 'WebPoB Share Link', 'WebPoB 分享連結')}: <${safeShareUrl}>`,
+      );
     }
   }
   return lines.join('\n');
@@ -742,7 +744,6 @@ async function loadCardAssets(
 
   let heroBgPromise: Promise<HTMLImageElement | null> = Promise.resolve(null);
   let portraitPromise: Promise<HTMLImageElement | null> = Promise.resolve(null);
-  let ringPromise: Promise<HTMLImageElement | null> = Promise.resolve(null);
   let heroBgCrop: Poe1SpriteRect | undefined;
   let portraitCrop: Poe1SpriteRect | undefined;
 
@@ -756,9 +757,6 @@ async function loadCardAssets(
         portraitPromise =
           portraitFile === bgFile ? heroBgPromise : loadImageWithTimeout(`/data/${portraitFile}`);
       }
-      if (artManifest.poe2.ring) {
-        ringPromise = loadImageWithTimeout(`/data/${artManifest.poe2.ring}`);
-      }
     } else {
       const sprite = resolvePoe1SpriteRect(artManifest, build.ascendancyId);
       if (sprite && artManifest.poe1.sheet) {
@@ -770,11 +768,10 @@ async function loadCardAssets(
     }
   }
 
-  const [heroBgImage, portraitImage, portraitRingImage, gemEntries, sheetEntries] =
+  const [heroBgImage, portraitImage, gemEntries, sheetEntries] =
     await Promise.all([
       heroBgPromise,
       portraitPromise,
-      ringPromise,
       Promise.all(
         gemUrls.map(async (url) => [url, await loadImageWithTimeout(url, 1800)] as const),
       ),
@@ -797,7 +794,6 @@ async function loadCardAssets(
     heroBgCrop,
     portraitImage,
     portraitCrop,
-    portraitRingImage,
     gemImages,
     itemSheetImages,
   };
@@ -1201,7 +1197,9 @@ function drawMiniPassiveTree(
             ? '#38bdf8'
             : node.set === 'ws2'
               ? '#fb923c'
-              : '#fde68a';
+              : node.set === 'ws3'
+                ? '#a78bfa'
+                : '#fde68a';
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.fill();
@@ -1213,7 +1211,9 @@ function drawMiniPassiveTree(
             ? '#7dd3fc'
             : node.set === 'ws2'
               ? '#fdba74'
-              : '#f59e0b';
+              : node.set === 'ws3'
+                ? '#c4b5fd'
+                : '#f59e0b';
       ctx.beginPath();
       ctx.arc(cx, cy, 1.85, 0, Math.PI * 2);
       ctx.fill();
@@ -1252,7 +1252,7 @@ function drawMiniPassiveTree(
           ),
         ]
       : []),
-    ...(game === 'poe2' && preview.edges.some((e) => e.kind === 'ws1' || e.kind === 'ws2')
+    ...(game === 'poe2' && preview.edges.some((e) => e.kind === 'ws1' || e.kind === 'ws2' || e.kind === 'ws3')
       ? [uiText(locale, '含武器组', 'Weapon Sets', '含武器組')]
       : []),
   ];
@@ -1522,7 +1522,7 @@ function drawItemChip(
   const ix = x + 7;
   const iy = y + (h - iconBox) / 2;
   const sheetImg = item.icon ? assets.itemSheetImages.get(item.icon.sheetUrl) : undefined;
-  if (sheetImg && item.icon) {
+  if (sheetImg && item.icon && item.icon.width > 0 && item.icon.height > 0) {
     const scale = Math.min(iconBox / item.icon.width, iconBox / item.icon.height);
     const dw = item.icon.width * scale;
     const dh = item.icon.height * scale;
@@ -1792,6 +1792,12 @@ function renderLandscapeCard(
   const col3X = col2X + colW + gap;
 
   // Col 1: OFFENCE
+  const skillTypeBadge =
+    o.skillType === 'Attack'
+      ? uiText(locale, '攻击', 'ATTACK', '攻擊')
+      : o.skillType === 'Spell'
+        ? uiText(locale, '法术', 'SPELL', '法術')
+        : undefined;
   drawPanel(
     ctx,
     col1X,
@@ -1800,7 +1806,7 @@ function renderLandscapeCard(
     midH,
     uiText(locale, '进攻核心', 'OFFENCE', '進攻核心'),
     '#f59e0b',
-    o.skillType !== 'None' ? o.skillType.toUpperCase() : undefined,
+    skillTypeBadge,
   );
   const tileW = (colW - 28 - 10) / 2;
   const tileH = 58;
@@ -1960,7 +1966,12 @@ function renderLandscapeCard(
     midH,
     uiText(locale, '天赋星图', 'PASSIVE TREE', '天賦星圖'),
     '#38bdf8',
-    `${vm.passivePreview.allocatedCount} pts`,
+    uiText(
+      locale,
+      `${vm.passivePreview.allocatedCount} 点`,
+      `${vm.passivePreview.allocatedCount} pts`,
+      `${vm.passivePreview.allocatedCount} 點`,
+    ),
   );
   drawMiniPassiveTree(ctx, col3X, midY, colW, midH, vm.passivePreview, locale, build.game);
 
@@ -2255,6 +2266,12 @@ function renderPortraitCard(
   // ---- Offence Panel (y: 256..460, h: 204) ----
   const offY = 256;
   const offH = 204;
+  const portraitSkillTypeBadge =
+    o.skillType === 'Attack'
+      ? uiText(locale, '攻击', 'ATTACK', '攻擊')
+      : o.skillType === 'Spell'
+        ? uiText(locale, '法术', 'SPELL', '法術')
+        : undefined;
   drawPanel(
     ctx,
     padX,
@@ -2263,7 +2280,7 @@ function renderPortraitCard(
     offH,
     uiText(locale, '进攻与伤害构成', 'OFFENCE & DAMAGE MIX', '進攻與傷害構成'),
     '#f59e0b',
-    o.skillType !== 'None' ? o.skillType.toUpperCase() : undefined,
+    portraitSkillTypeBadge,
   );
   const offTileW = (contentW - 28 - 16) / 3;
   const offMetrics: Array<[string, string, string, string?]> = [
@@ -2292,7 +2309,13 @@ function renderPortraitCard(
           uiText(locale, '攻击 / 施法速度', 'Speed', '攻擊 / 施法速度'),
           `${o.speed.toFixed(2)} /s`,
           '#f8fafc',
-          `${uiText(locale, '消耗', 'Cost', '消耗')} ${Math.round(o.manaCost)} MP`,
+          `${uiText(locale, '消耗', 'Cost', '消耗')} ${
+            o.lifeCost && o.lifeCost > 0
+              ? `${Math.round(o.lifeCost)} HP`
+              : o.energyShieldCost && o.energyShieldCost > 0
+                ? `${Math.round(o.energyShieldCost)} ES`
+                : `${Math.round(o.manaCost)} MP`
+          }`,
         ],
   ];
   for (let i = 0; i < offMetrics.length; i++) {
@@ -2317,10 +2340,10 @@ function renderPortraitCard(
   const defTileW = (contentW - 28 - 24) / 4;
   const thirdLabel =
     build.game === 'poe2' && d.spirit > 0
-      ? [uiText(locale, '精魂 Spirit', 'Spirit', '精魂 Spirit'), `${d.spiritUnreserved}/${d.spirit}`, '#fbbf24']
+      ? [uiText(locale, '精魂', 'Spirit', '精魂'), `${d.spiritUnreserved}/${d.spirit}`, '#fbbf24']
       : (d.ward ?? 0) > 0
-        ? [uiText(locale, '结界 Ward', 'Ward', '結界 Ward'), fmtCompactMetric(d.ward!), '#a5b4fc']
-        : [uiText(locale, '魔力 Mana', 'Mana', '魔力 Mana'), fmtCompactMetric(d.mana), '#60a5fa'];
+        ? [uiText(locale, '结界', 'Ward', '結界'), fmtCompactMetric(d.ward!), '#a5b4fc']
+        : [uiText(locale, '魔力', 'Mana', '魔力'), fmtCompactMetric(d.mana), '#60a5fa'];
 
   drawMetricTile(
     ctx,
@@ -2406,6 +2429,14 @@ function renderPortraitCard(
         false,
       );
     }
+  } else {
+    ctx.fillStyle = '#64748b';
+    ctx.font = `500 12px ${FONT_SANS}`;
+    ctx.fillText(
+      uiText(locale, '暂无启用的主技能连接', 'No active main skill links', '尚無啟用的主技能連線'),
+      padX + 14,
+      skY + 72,
+    );
   }
 
   // ---- Bottom Split: Passive Tree (left) + Uniques & Keystones (right) (y: 888..1148, h: 260) ----
@@ -2423,7 +2454,12 @@ function renderPortraitCard(
     botH,
     uiText(locale, '天赋星图', 'PASSIVE TREE', '天賦星圖'),
     '#38bdf8',
-    `${vm.passivePreview.allocatedCount} pts`,
+    uiText(
+      locale,
+      `${vm.passivePreview.allocatedCount} 点`,
+      `${vm.passivePreview.allocatedCount} pts`,
+      `${vm.passivePreview.allocatedCount} 點`,
+    ),
   );
   drawMiniPassiveTree(ctx, padX, botY, leftW, botH, vm.passivePreview, locale, build.game);
 
@@ -2439,15 +2475,25 @@ function renderPortraitCard(
     '#ea9445',
   );
   const itemRowH = 30;
-  for (let i = 0; i < Math.min(4, vm.highlightedItems.length); i++) {
-    drawItemChip(
-      ctx,
+  if (vm.highlightedItems.length > 0) {
+    for (let i = 0; i < Math.min(4, vm.highlightedItems.length); i++) {
+      drawItemChip(
+        ctx,
+        rightX + 14,
+        botY + 44 + i * (itemRowH + 6),
+        rightW - 28,
+        itemRowH,
+        vm.highlightedItems[i]!,
+        assets,
+      );
+    }
+  } else {
+    ctx.fillStyle = '#64748b';
+    ctx.font = `500 11.5px ${FONT_SANS}`;
+    ctx.fillText(
+      uiText(locale, '尚未穿戴高亮装备', 'No highlighted gear equipped', '尚未穿戴亮點裝備'),
       rightX + 14,
-      botY + 44 + i * (itemRowH + 6),
-      rightW - 28,
-      itemRowH,
-      vm.highlightedItems[i]!,
-      assets,
+      botY + 66,
     );
   }
   const passiveTags =
@@ -2534,7 +2580,12 @@ export async function renderBuildCardDataUrl(
   options?: { layout?: BuildCardLayout },
 ): Promise<string | null> {
   const canvas = await renderBuildCardCanvas(build, calc, locale, options);
-  return canvas ? canvas.toDataURL('image/png') : null;
+  if (!canvas) return null;
+  try {
+    return canvas.toDataURL('image/png');
+  } catch {
+    return null;
+  }
 }
 
 export async function copyBuildCardToClipboard(
@@ -2547,11 +2598,15 @@ export async function copyBuildCardToClipboard(
   if (!canvas || typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
     return false;
   }
-  const blob = await new Promise<Blob | null>((resolve) =>
-    canvas.toBlob((b) => resolve(b), 'image/png'),
-  );
-  if (!blob) return false;
   try {
+    const blob = await new Promise<Blob | null>((resolve, reject) => {
+      try {
+        canvas.toBlob((b) => resolve(b), 'image/png');
+      } catch (err) {
+        reject(err);
+      }
+    });
+    if (!blob) return false;
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
     return true;
   } catch {
@@ -2570,7 +2625,7 @@ export async function downloadBuildSummaryPng(
   if (!dataUrl) return;
   const link = document.createElement('a');
   const safeName =
-    build.name.replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]+/g, '_').slice(0, 40) || 'WebPoB_Build';
+    (build.name || '').replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]+/g, '_').slice(0, 40) || 'WebPoB_Build';
   link.download = `WebPoB_${safeName}${layout === 'portrait' ? '_portrait' : ''}.png`;
   link.href = dataUrl;
   link.click();

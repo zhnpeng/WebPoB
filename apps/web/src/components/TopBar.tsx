@@ -203,10 +203,14 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
 
   const handleDownloadPng = async () => {
     if (!calcReady || dataLoading) return;
-    const { downloadBuildSummaryPng } = await import('../utils/exportBuildCard');
-    const current = useWebPobStore.getState();
-    if (current.build !== build || current.calc !== calc || !current.calcReady || current.dataLoading) return;
-    await downloadBuildSummaryPng(build, calc, locale);
+    try {
+      const { downloadBuildSummaryPng } = await import('../utils/exportBuildCard');
+      const current = useWebPobStore.getState();
+      if (current.build !== build || current.calc !== calc || !current.calcReady || current.dataLoading) return;
+      await downloadBuildSummaryPng(build, calc, locale);
+    } catch {
+      // ignore canvas export errors
+    }
   };
 
   const betaBadge = Object.values(experiments).some(Boolean) ? (
