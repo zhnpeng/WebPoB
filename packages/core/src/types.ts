@@ -675,6 +675,8 @@ export interface BuildConfig {
   hollowFormChannelDps?: boolean;
   /** PoE 2 Martial Artist — Hollow Focus (bell spawn interval) & Hollow Resonance (0.5s crit CD + bell crit) sustained DPS mode. */
   hollowBellsTriggerDps?: boolean;
+  /** PoE 2 1.0+ Martyr of the First Edict (+1 permanent normal passive skill point; defaults to active at Lv.65+ on 1.0+ trees). */
+  poe2MartyrPassivePoint?: boolean;
   /** Free-form custom modifiers (supports both English and Chinese lines!). */
   customMods: string;
   /** Generic PoB `<ConfigSet><Input>` key-value map for Condition/Multiplier resolution. */

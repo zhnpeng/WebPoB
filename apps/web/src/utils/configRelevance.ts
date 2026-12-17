@@ -7,9 +7,10 @@ import {
   type DamageType,
   type GameId,
 } from '@webpob/core';
-import { getGemsForGame, getTreeForGame, resolveDefaultEnemyDefences } from '@webpob/data';
+import { getGemsForGame, getTreeForGame, isPoe2Pre1Tree, resolveDefaultEnemyDefences } from '@webpob/data';
 import { collectAllocatedAnointNodes } from '@webpob/calc';
 import { t, toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
+import { POE2_MARTYR_MIN_LEVEL } from './poe2/poe2PassivePoints';
 import {
   buildSpiritSkillRows,
   martialArtistControls,
@@ -715,6 +716,33 @@ export function analyzeConfigRelevance(
     mechanicallyRelevant: Boolean(build.bandit && build.bandit !== 'None'),
     isCustomized: Boolean(build.bandit && build.bandit !== 'None'),
   });
+
+  if (build.game === 'poe2' && !isPoe2Pre1Tree(build.tree.treeVersion)) {
+    const defaultMartyr = build.level >= POE2_MARTYR_MIN_LEVEL;
+    const isCustomized =
+      typeof cfg.poe2MartyrPassivePoint === 'boolean' && cfg.poe2MartyrPassivePoint !== defaultMartyr;
+    pushControl({
+      id: 'poe2MartyrPassivePoint',
+      section: 'combat',
+      game: 'poe2',
+      labelEn: 'Martyr of the First Edict (+1 Passive Skill Point)',
+      labelZhCn: '第一法令的殉道者（+1 额外普通天赋点）',
+      labelZhTw: '第一法令的殉道者（+1 額外共用天賦點）',
+      keywords: [
+        'martyr',
+        'first edict',
+        'mote',
+        'passive point',
+        'skill point',
+        '殉道者',
+        '第一法令',
+        '额外天赋点',
+        '額外天賦點',
+      ],
+      mechanicallyRelevant: defaultMartyr,
+      isCustomized,
+    });
+  }
 
   pushControl({
     id: 'pantheonMajor',

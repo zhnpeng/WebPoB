@@ -10,10 +10,13 @@ import {
 } from '@webpob/data';
 import {
   POE2_CAMPAIGN_QUEST_MILESTONES,
+  POE2_MARTYR_MIN_LEVEL,
+  POE2_MARTYR_PASSIVE_POINT,
   POE2_MAX_ASCENDANCY_POINTS,
   POE2_MAX_QUEST_POINTS,
   computePoe2PassivePoints,
   estimatePoe2RequiredLevel,
+  getPoe2MartyrPassivePoints,
   getPoe2QuestPointsForLevel,
 } from './poe2PassivePoints';
 
@@ -53,6 +56,7 @@ function makePoe2Build(opts: {
   allocatedNodeIds?: number[];
   weaponSet1NodeIds?: number[];
   weaponSet2NodeIds?: number[];
+  poe2MartyrPassivePoint?: boolean;
 }): Build {
   const base = createEmptyBuild('poe2');
   return {
@@ -60,6 +64,12 @@ function makePoe2Build(opts: {
     level: opts.level ?? 90,
     classId: opts.classId ?? 'Ranger',
     ascendancyId: opts.ascendancyId ?? 'Pathfinder',
+    config: {
+      ...base.config,
+      ...(opts.poe2MartyrPassivePoint !== undefined
+        ? { poe2MartyrPassivePoint: opts.poe2MartyrPassivePoint }
+        : {}),
+    },
     tree: {
       ...base.tree,
       treeVersion: tree.version,
@@ -161,15 +171,26 @@ describe('poe2PassivePoints', () => {
     // Lv.64 grants 63 level points + 24 quest points = 87 total points
     expect(estimatePoe2RequiredLevel(87)).toBe(64);
     expect(estimatePoe2RequiredLevel(88)).toBe(65);
-    // Endgame boundary around Lv.90 (113) vs Lv.91 (114)
+    // Endgame boundary around Lv.90 (113) vs Lv.91 (114) without Martyr, and +1 from Lv.65+ with Martyr
     expect(estimatePoe2RequiredLevel(113)).toBe(90);
     expect(estimatePoe2RequiredLevel(114)).toBe(91);
     expect(estimatePoe2RequiredLevel(114, 1)).toBe(90);
     expect(estimatePoe2RequiredLevel(123)).toBe(100);
     expect(estimatePoe2RequiredLevel(130)).toBe(100);
+
+    expect(POE2_MARTYR_PASSIVE_POINT).toBe(1);
+    expect(POE2_MARTYR_MIN_LEVEL).toBe(65);
+    expect(estimatePoe2RequiredLevel(87, 0, true)).toBe(64);
+    expect(estimatePoe2RequiredLevel(88, 0, true)).toBe(65);
+    expect(estimatePoe2RequiredLevel(89, 0, true)).toBe(65);
+    expect(estimatePoe2RequiredLevel(111, 0, true)).toBe(87);
+    expect(estimatePoe2RequiredLevel(114, 0, true)).toBe(90);
+    expect(estimatePoe2RequiredLevel(115, 0, true)).toBe(91);
+    expect(estimatePoe2RequiredLevel(119, 0, true)).toBe(95);
+    expect(estimatePoe2RequiredLevel(124, 0, true)).toBe(100);
   });
 
-  it('reproduces diagnostic Issue #23 (Lv.90 Ranger/Pathfinder 106 shared + 8 asc + 8 ws2 -> 114/113 over-cap, cleared at Lv.91)', () => {
+  it('reproduces diagnostic Issue #23 without Martyr (114/113 over-cap at Lv.90, cleared at Lv.91) and accounts for 1.0 Martyr +1 default', () => {
     const rangerStartId = tree.classStartNodeIds.Ranger!;
     const shared106 = allNormalNodeIds.slice(0, 106);
     const ws2Eight = allNormalNodeIds.slice(106, 114);
@@ -179,20 +200,22 @@ describe('poe2PassivePoints', () => {
     expect(pathfinderStartId).toBe(1583);
     expect(ascEight).toHaveLength(8);
 
-    const buildLv90 = makePoe2Build({
+    const buildLv90NoMartyr = makePoe2Build({
       level: 90,
       classId: 'Ranger',
       ascendancyId: 'Pathfinder',
       allocatedNodeIds: [rangerStartId, pathfinderStartId, ...shared106, ...ascEight],
       weaponSet1NodeIds: [],
       weaponSet2NodeIds: ws2Eight,
+      poe2MartyrPassivePoint: false,
     });
 
-    const summaryLv90 = computePoe2PassivePoints(buildLv90, tree);
+    const summaryLv90 = computePoe2PassivePoints(buildLv90NoMartyr, tree);
     expect(summaryLv90).toEqual({
       level: 90,
       levelPoints: 89,
       questPoints: 24,
+      martyrPoints: 0,
       extraPassivePoints: 0,
       extraWeaponSetPoints: 0,
       sharedUsed: 106,
@@ -217,15 +240,36 @@ describe('poe2PassivePoints', () => {
       isAnyOverCap: true,
     });
 
-    const summaryLv91 = computePoe2PassivePoints({ ...buildLv90, level: 91 }, tree);
+    const summaryLv91 = computePoe2PassivePoints({ ...buildLv90NoMartyr, level: 91 }, tree);
     expect(summaryLv91.level).toBe(91);
     expect(summaryLv91.levelPoints).toBe(90);
+    expect(summaryLv91.martyrPoints).toBe(0);
     expect(summaryLv91.normalUsed).toBe(114);
     expect(summaryLv91.totalBudget).toBe(114);
     expect(summaryLv91.requiredLevel).toBe(91);
     expect(summaryLv91.isNormalOverCap).toBe(false);
     expect(summaryLv91.isAnyOverCap).toBe(false);
     expect(summaryLv91.spareWeaponSet).toEqual({ set: 1, count: 8 });
+
+    // On PoE 2 1.0 default (Martyr active at Lv.65+), Lv.90 has 114 normal budget (89 + 24 + 1) and Lv.100 cap 124
+    const summaryLv90Martyr = computePoe2PassivePoints(
+      makePoe2Build({
+        level: 90,
+        classId: 'Ranger',
+        ascendancyId: 'Pathfinder',
+        allocatedNodeIds: [rangerStartId, pathfinderStartId, ...shared106, ...ascEight],
+        weaponSet1NodeIds: [],
+        weaponSet2NodeIds: ws2Eight,
+      }),
+      tree,
+    );
+    expect(summaryLv90Martyr.martyrPoints).toBe(1);
+    expect(summaryLv90Martyr.totalBudget).toBe(114);
+    expect(summaryLv90Martyr.maxEndgameTotal).toBe(124);
+    expect(summaryLv90Martyr.weaponSetBudget).toBe(24);
+    expect(summaryLv90Martyr.requiredLevel).toBe(90);
+    expect(summaryLv90Martyr.isNormalOverCap).toBe(false);
+    expect(summaryLv90Martyr.isAnyOverCap).toBe(false);
   });
 
   it('counts balanced and asymmetric dual weapon sets using shared + max(ws1, ws2)', () => {
@@ -322,7 +366,7 @@ describe('poe2PassivePoints', () => {
   it('applies real PoE 2 1.0 ascendancy bonus passive and weapon-set conversion nodes', () => {
     const shared114 = allNormalNodeIds.slice(0, 114);
 
-    // Pathfinder Passive Points (12183, 36676): each Grants 1 Passive Skill Point
+    // Pathfinder Passive Points (12183, 36676): each Grants 1 Passive Skill Point (+1 Martyr on 1.0 Lv.90)
     const pfOneBonus = computePoe2PassivePoints(
       makePoe2Build({
         level: 90,
@@ -332,10 +376,11 @@ describe('poe2PassivePoints', () => {
       }),
       tree,
     );
+    expect(pfOneBonus.martyrPoints).toBe(1);
     expect(pfOneBonus.extraPassivePoints).toBe(1);
-    expect(pfOneBonus.totalBudget).toBe(114);
-    expect(pfOneBonus.maxEndgameTotal).toBe(124);
-    expect(pfOneBonus.requiredLevel).toBe(90);
+    expect(pfOneBonus.totalBudget).toBe(115);
+    expect(pfOneBonus.maxEndgameTotal).toBe(125);
+    expect(pfOneBonus.requiredLevel).toBe(89);
     expect(pfOneBonus.isNormalOverCap).toBe(false);
 
     const pfTwoBonus = computePoe2PassivePoints(
@@ -347,10 +392,11 @@ describe('poe2PassivePoints', () => {
       }),
       tree,
     );
+    expect(pfTwoBonus.martyrPoints).toBe(1);
     expect(pfTwoBonus.extraPassivePoints).toBe(2);
-    expect(pfTwoBonus.totalBudget).toBe(115);
-    expect(pfTwoBonus.maxEndgameTotal).toBe(125);
-    expect(pfTwoBonus.requiredLevel).toBe(89);
+    expect(pfTwoBonus.totalBudget).toBe(116);
+    expect(pfTwoBonus.maxEndgameTotal).toBe(126);
+    expect(pfTwoBonus.requiredLevel).toBe(88);
 
     // Oracle Passive Points (11335, 47190): each Grants 1 Passive Skill Point
     const oracleStartId = getAscendancyStartNodeId(tree, 'Oracle')!;
@@ -363,9 +409,10 @@ describe('poe2PassivePoints', () => {
       }),
       tree,
     );
+    expect(oracleBonus.martyrPoints).toBe(1);
     expect(oracleBonus.extraPassivePoints).toBe(2);
-    expect(oracleBonus.totalBudget).toBe(115);
-    expect(oracleBonus.maxEndgameTotal).toBe(125);
+    expect(oracleBonus.totalBudget).toBe(116);
+    expect(oracleBonus.maxEndgameTotal).toBe(126);
     expect(oracleBonus.ascendancyUsed).toBe(2);
 
     // Master at Arms: Passive Points (34463 -> +1 passive) + Manifold Master (50042 -> +6 weapon set)
@@ -380,10 +427,11 @@ describe('poe2PassivePoints', () => {
       }),
       tree,
     );
+    expect(maaBonus.martyrPoints).toBe(1);
     expect(maaBonus.extraPassivePoints).toBe(1);
     expect(maaBonus.extraWeaponSetPoints).toBe(6);
-    expect(maaBonus.totalBudget).toBe(114);
-    expect(maaBonus.maxEndgameTotal).toBe(124);
+    expect(maaBonus.totalBudget).toBe(115);
+    expect(maaBonus.maxEndgameTotal).toBe(125);
     expect(maaBonus.hasThirdWeaponSet).toBe(true);
     expect(maaBonus.weaponSet3Used).toBe(0);
     expect(maaBonus.weaponSetBudget).toBe(30);
@@ -647,7 +695,100 @@ describe('poe2PassivePoints', () => {
       tree05,
     );
     expect(pf05.ascendancyUsed).toBe(1);
+    expect(pf05.martyrPoints).toBe(0);
     expect(pf05.extraPassivePoints).toBe(4);
     expect(pf05.totalBudget).toBe(117);
+    expect(pf05.maxEndgameTotal).toBe(127);
+  });
+
+  it('models PoE 2 1.0 Martyr of the First Edict (+1 normal passive point) across levels, real endgame budgets, explicit overrides, and pre-1.0 trees', () => {
+    const rangerStartId = tree.classStartNodeIds.Ranger!;
+    const tree05 = hydrateCompactTree(
+      JSON.parse(readFileSync(new URL('../../../public/data/poe2-tree-0_5.json', import.meta.url), 'utf8')) as CompactTreePayload,
+    );
+
+    // Real 1.0 endgame profiles: Lv.87 (111/111), Lv.95 (119/119, WS 24/24), Lv.100 (124/124)
+    const lv87Duelist = computePoe2PassivePoints(
+      makePoe2Build({
+        level: 87,
+        allocatedNodeIds: [rangerStartId, ...allNormalNodeIds.slice(0, 90)],
+        weaponSet1NodeIds: allNormalNodeIds.slice(90, 111),
+      }),
+      tree,
+    );
+    expect(lv87Duelist.martyrPoints).toBe(1);
+    expect(lv87Duelist.normalUsed).toBe(111);
+    expect(lv87Duelist.totalBudget).toBe(111);
+    expect(lv87Duelist.weaponSet1Used).toBe(21);
+    expect(lv87Duelist.weaponSetBudget).toBe(24);
+    expect(lv87Duelist.requiredLevel).toBe(87);
+    expect(lv87Duelist.isAnyOverCap).toBe(false);
+
+    const lv95Ritualist = computePoe2PassivePoints(
+      makePoe2Build({
+        level: 95,
+        allocatedNodeIds: [rangerStartId, ...allNormalNodeIds.slice(0, 95)],
+        weaponSet1NodeIds: allNormalNodeIds.slice(95, 119),
+      }),
+      tree,
+    );
+    expect(lv95Ritualist.martyrPoints).toBe(1);
+    expect(lv95Ritualist.normalUsed).toBe(119);
+    expect(lv95Ritualist.totalBudget).toBe(119);
+    expect(lv95Ritualist.weaponSet1Used).toBe(24);
+    expect(lv95Ritualist.weaponSetBudget).toBe(24);
+    expect(lv95Ritualist.requiredLevel).toBe(95);
+    expect(lv95Ritualist.isAnyOverCap).toBe(false);
+
+    const lv100Endgame = computePoe2PassivePoints(
+      makePoe2Build({
+        level: 100,
+        allocatedNodeIds: [rangerStartId, ...allNormalNodeIds.slice(0, 124)],
+      }),
+      tree,
+    );
+    expect(lv100Endgame.martyrPoints).toBe(1);
+    expect(lv100Endgame.totalBudget).toBe(124);
+    expect(lv100Endgame.maxEndgameTotal).toBe(124);
+    expect(lv100Endgame.weaponSetBudget).toBe(24);
+    expect(lv100Endgame.requiredLevel).toBe(100);
+    expect(lv100Endgame.isNormalOverCap).toBe(false);
+
+    // Campaign Lv.64 defaults to 0 Martyr points (87 total), while explicit true grants +1 (88 total)
+    const lv64Default = computePoe2PassivePoints(makePoe2Build({ level: 64 }), tree);
+    expect(lv64Default.martyrPoints).toBe(0);
+    expect(lv64Default.totalBudget).toBe(87);
+    expect(lv64Default.maxEndgameTotal).toBe(124);
+
+    const lv64ExplicitOn = computePoe2PassivePoints(
+      makePoe2Build({
+        level: 64,
+        allocatedNodeIds: [rangerStartId, ...allNormalNodeIds.slice(0, 88)],
+        poe2MartyrPassivePoint: true,
+      }),
+      tree,
+    );
+    expect(lv64ExplicitOn.martyrPoints).toBe(1);
+    expect(lv64ExplicitOn.totalBudget).toBe(88);
+    expect(lv64ExplicitOn.requiredLevel).toBe(64);
+    expect(lv64ExplicitOn.isNormalOverCap).toBe(false);
+
+    // Historical 0_5 tree ignores Martyr even if explicitly set to true
+    const pre1Build: Build = {
+      ...makePoe2Build({ level: 95, poe2MartyrPassivePoint: true }),
+      tree: {
+        title: 'Default',
+        treeVersion: '0_5',
+        allocatedNodeIds: [tree05.classStartNodeIds.Ranger!],
+        weaponSet1NodeIds: [],
+        weaponSet2NodeIds: [],
+        masteryEffects: {},
+      },
+    };
+    expect(getPoe2MartyrPassivePoints(pre1Build, '0_5')).toBe(0);
+    const pre1Summary = computePoe2PassivePoints(pre1Build, tree05);
+    expect(pre1Summary.martyrPoints).toBe(0);
+    expect(pre1Summary.totalBudget).toBe(118);
+    expect(pre1Summary.maxEndgameTotal).toBe(123);
   });
 });

@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Filter, Search, X } from 'lucide-react';
 import type { Build, BuildConfig } from '@webpob/core';
-import { resolveDefaultEnemyDefences } from '@webpob/data';
+import { isPoe2Pre1Tree, resolveDefaultEnemyDefences } from '@webpob/data';
 import { localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
+import { getPoe2MartyrPassivePoints } from '../utils/poe2/poe2PassivePoints';
 import {
   applyGenericSpiritSkillToggle,
   applyRawConfigInput,
@@ -990,6 +991,36 @@ export function ConfigTab() {
                       )}
                     </option>
                   </select>
+                </div>
+              )}
+
+              {build.game === 'poe2' && !isPoe2Pre1Tree(build.tree.treeVersion) && isVisible('poe2MartyrPassivePoint') && (
+                <div className="pt-2 border-t border-[#242a3c] space-y-1">
+                  <label className="flex items-center gap-2 text-zinc-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      data-testid="config-poe2MartyrPassivePoint"
+                      checked={getPoe2MartyrPassivePoints(build) > 0}
+                      onChange={(e) => updateConfig({ poe2MartyrPassivePoint: e.target.checked })}
+                      className="accent-amber-500"
+                    />
+                    <span>
+                      {uiText(
+                        locale,
+                        '第一法令的殉道者（+1 额外普通天赋点）',
+                        'Martyr of the First Edict (+1 Passive Skill Point)',
+                        '第一法令的殉道者（+1 額外共用天賦點）',
+                      )}
+                    </span>
+                  </label>
+                  <p className="pl-5 text-[11px] text-zinc-500">
+                    {uiText(
+                      locale,
+                      'PoE 2 1.0 终局角色（Lv.65+）默认启用；仅增加普通天赋预算，不增加武器组天赋上限。',
+                      'Enabled by default at Lv.65+ in PoE 2 1.0; adds +1 normal passive point only (Weapon Set cap unchanged).',
+                      'PoE 2 1.0 終局角色（Lv.65+）預設啟用；僅增加共用天賦預算，不增加武器組天賦上限。',
+                    )}
+                  </p>
                 </div>
               )}
 

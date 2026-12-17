@@ -790,6 +790,7 @@ export function buildToPobXml(build: Build): string {
     'haveMountainsTeachings',
     'hollowFormChannelDps',
     'hollowBellsTriggerDps',
+    'poe2MartyrPassivePoint',
     'conditionEnemyChilled',
     'conditionLowLife',
     'conditionFullLife',
@@ -860,6 +861,9 @@ export function buildToPobXml(build: Build): string {
   if (cfg.haveMountainsTeachings) setBool('haveMountainsTeachings', true);
   if (cfg.hollowFormChannelDps) setBool('hollowFormChannelDps', true);
   if (cfg.hollowBellsTriggerDps) setBool('hollowBellsTriggerDps', true);
+  if (poe2 && typeof cfg.poe2MartyrPassivePoint === 'boolean') {
+    setBool('poe2MartyrPassivePoint', cfg.poe2MartyrPassivePoint);
+  }
   if (cfg.enemyChilled) setBool('conditionEnemyChilled', true);
   if (cfg.conditionLowLife) setBool('conditionLowLife', true);
   if (cfg.conditionFullLife) setBool('conditionFullLife', true);
@@ -2432,6 +2436,9 @@ export function xmlToBuild(xml: string): Build {
     if (key === 'haveMountainsTeachings' && attrs.boolean) config.haveMountainsTeachings = attrs.boolean === 'true';
     if (key === 'hollowFormChannelDps' && attrs.boolean) config.hollowFormChannelDps = attrs.boolean === 'true';
     if (key === 'hollowBellsTriggerDps' && attrs.boolean) config.hollowBellsTriggerDps = attrs.boolean === 'true';
+    if (key === 'poe2MartyrPassivePoint' && attrs.boolean !== undefined) {
+      config.poe2MartyrPassivePoint = attrs.boolean === 'true';
+    }
     if (key === 'conditionLowLife' && attrs.boolean) config.conditionLowLife = attrs.boolean === 'true';
     if (key === 'conditionFullLife' && attrs.boolean) config.conditionFullLife = attrs.boolean === 'true';
     if (key === 'buffArcaneSurge' && attrs.boolean) config.buffArcaneSurge = attrs.boolean === 'true';

@@ -692,3 +692,72 @@ describe('configRelevance smart filter & trilingual search', () => {
     expect(relIncChill.byId.playerChilled?.relevant).toBe(true);
   });
 });
+
+describe('PoE 2 1.0 Martyr of the First Edict passive point toggle', () => {
+  it('shows by default for PoE 2 1.0 Lv.65+ builds, hides on PoE 1 and pre-1.0 trees, and updates config cleanly', () => {
+    const poe2Endgame = createSamplePoe2Build();
+    poe2Endgame.level = 90;
+    poe2Endgame.tree.treeVersion = '1_0';
+    const relEndgame = analyzeConfigRelevance(poe2Endgame, null, { relevantOnly: true });
+    expect(relEndgame.byId.poe2MartyrPassivePoint).toMatchObject({
+      game: 'poe2',
+      section: 'combat',
+      visible: true,
+      relevant: true,
+      isCustomized: false,
+    });
+
+    // Campaign Lv.64 stays hidden under Relevant Only unless explicitly overridden or searched
+    const poe2Campaign = { ...poe2Endgame, level: 64 };
+    expect(analyzeConfigRelevance(poe2Campaign, null, { relevantOnly: true }).byId.poe2MartyrPassivePoint?.visible).toBe(false);
+    expect(
+      analyzeConfigRelevance(poe2Campaign, null, { relevantOnly: false, searchQuery: '殉道者' }).byId
+        .poe2MartyrPassivePoint?.visible,
+    ).toBe(true);
+
+    // Explicitly toggling off on Lv.90 marks customized and remains visible
+    const poe2Disabled: Build = {
+      ...poe2Endgame,
+      config: { ...poe2Endgame.config, poe2MartyrPassivePoint: false },
+    };
+    expect(analyzeConfigRelevance(poe2Disabled, null, { relevantOnly: true }).byId.poe2MartyrPassivePoint).toMatchObject({
+      visible: true,
+      relevant: true,
+      isCustomized: true,
+    });
+
+    // Historical 0_5 and PoE 1 never expose this control
+    const poe2Pre1: Build = {
+      ...poe2Endgame,
+      tree: { ...poe2Endgame.tree, treeVersion: '0_5' },
+    };
+    expect(analyzeConfigRelevance(poe2Pre1, null, { relevantOnly: false }).byId.poe2MartyrPassivePoint).toBeUndefined();
+    expect(analyzeConfigRelevance(createEmptyBuild('poe1'), null, { relevantOnly: false }).byId.poe2MartyrPassivePoint).toBeUndefined();
+
+    // Renders checked by default at Lv.90 and calls updateConfig({ poe2MartyrPassivePoint: false })
+    mockStore.build = poe2Endgame;
+    mockStore.locale = 'zh-CN';
+    mockStore.calc = calculateBuild(poe2Endgame);
+    mockStore.updateConfig.mockClear();
+    let rendered: ReactNode;
+    function Probe() {
+      rendered = ConfigTab();
+      return rendered;
+    }
+    const html = renderToStaticMarkup(createElement(Probe));
+    expect(html).toContain('第一法令的殉道者');
+    expect(html).toMatch(/data-testid="config-poe2MartyrPassivePoint"[^>]*checked=""/);
+
+    function findInput(node: ReactNode): Record<string, unknown> | undefined {
+      if (Array.isArray(node)) return node.map(findInput).find(Boolean);
+      if (!isValidElement<Record<string, unknown>>(node)) return undefined;
+      return node.props['data-testid'] === 'config-poe2MartyrPassivePoint'
+        ? node.props
+        : findInput(node.props.children as ReactNode);
+    }
+    const input = findInput(rendered);
+    expect(input).toBeDefined();
+    (input!.onChange as (event: { target: { checked: boolean } }) => void)({ target: { checked: false } });
+    expect(mockStore.updateConfig).toHaveBeenCalledWith({ poe2MartyrPassivePoint: false });
+  });
+});

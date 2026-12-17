@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.9.36",
+    "date": "2026-12-17",
+    "notes": {
+      "zh-CN": [
+        "支持 PoE 2 1.0「第一法令的殉道者」+1 额外普通天赋点预算：1.0 及后续版本 65 级及以上终局角色默认计入这 1 点额外普通天赋（满级普通天赋上限为 124 点，武器组天赋上限仍保持 24 点），悬停天赋点数栏可查看完整构成，也可在「配置 → 增益与充能球」中手动开关并通过 PoB 分享码保留该选项；0.5 及更早的历史版本构筑不受影响。"
+      ],
+      "zh-TW": [
+        "支援 PoE 2 1.0「第一法令的殉道者」+1 額外共用天賦點預算：1.0 及後續版本 65 級及以上終局角色預設納入這 1 點額外共用天賦（滿級共用天賦上限為 124 點，武器組天賦上限仍維持 24 點），懸停天賦點數列可查看完整構成，也可在「設定 → 增益與充能球」中手動切換並透過 PoB 分享碼保留該選項；0.5 及更早的歷史版本配裝不受影響。"
+      ],
+      "en": [
+        "Added PoE 2 1.0 Martyr of the First Edict (+1 permanent normal passive skill point) budget support: PoE 2 1.0+ endgame characters (Lv.65+) include this +1 normal passive point by default (124 max normal passives at Lv.100 while keeping the Weapon Set cap at 24), with a clear breakdown in the passive points tooltip and a toggle in Configuration → Combat & Buffs that round-trips in PoB share codes; historical 0.5 and earlier builds remain unchanged."
+      ]
+    }
+  },
+  {
     "version": "0.9.35",
     "date": "2026-12-17",
     "notes": {
