@@ -22,6 +22,12 @@ import {
 import { normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
 import { parseMasteryEffectsAttr } from './pobXmlHelpers.js';
 import { parseCatalystQualityProperty } from './itemParser.js';
+import {
+  inferClassAndAscendancyFromNodes,
+  isDisconnectedWrongStartNode,
+  POE2_CLASS_ZH_ALIASES,
+  POE2_V1_JEWEL_SLOTS,
+} from './poe2/exportMetadata.js';
 
 export interface GggCharacterPayload {
   name?: string;
@@ -126,13 +132,8 @@ const INVENTORY_TO_SLOT: Record<string, EquipmentSlotId> = {
   BrequelGrafts2: 'Graft 2',
 };
 
-// Matches upstream PathOfBuilding-PoE2 TreeData/0_5/tree.lua `jewelSlots` (0-indexed `item.x`).
-const POE2_JEWEL_SLOTS = [
-  26725, 36634, 33989, 41263, 60735, 61834, 31683, 28475,
-  6230, 48768, 34483, 7960, 46882, 55190, 61419, 2491,
-  54127, 32763, 26196, 33631, 21984, 59740, 63132, 36044,
-  17788, 62152, 26178, 23960, 39087, 3367, 11184,
-] as const;
+// Matches upstream PathOfBuilding-PoE2 TreeData/1_0/tree.lua `jewelSlots[1..68]` (0-indexed `item.x`).
+const POE2_JEWEL_SLOTS = POE2_V1_JEWEL_SLOTS;
 
 function mapFrameTypeToRarity(frameType?: number): ItemRarity {
   switch (frameType) {
@@ -564,29 +565,23 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
   let classId = classes[0]!.id;
   let ascendancyId = '';
   let matchedClass = false;
-  if (rawClass) {
-    const rawClassLower = rawClass.toLowerCase();
+  if (rawClass && !/^none$/i.test(rawClass)) {
     const rawClassSimplified = toSimplifiedZh(rawClass);
-    const exactClass = classes.find(
-      (c) =>
-        c.id.toLowerCase() === rawClassLower ||
-        c.name.en.toLowerCase() === rawClassLower ||
-        c.name.zh === rawClass ||
-        c.name.zhTw === rawClass ||
-        c.name.zh === rawClassSimplified,
+    const aliasedPoe2 = game === 'poe2' ? POE2_CLASS_ZH_ALIASES[rawClassSimplified] : undefined;
+    const compact = (s: string) => s.trim().toLowerCase().replace(/[\s_-]+/g, '');
+    const candidateCompacts = new Set(
+      [rawClass, rawClassSimplified, ...(aliasedPoe2 ? [aliasedPoe2] : [])].map(compact),
+    );
+    const exactClass = classes.find((c) =>
+      [c.id, c.name.en, c.name.zh, c.name.zhTw].some((v) => v && candidateCompacts.has(compact(v))),
     );
     if (exactClass) {
       classId = exactClass.id;
       matchedClass = true;
     } else {
       for (const c of classes) {
-        const asc = c.ascendancies.find(
-          (a) =>
-            a.id.toLowerCase() === rawClassLower ||
-            a.name.en.toLowerCase() === rawClassLower ||
-            a.name.zh === rawClass ||
-            a.name.zhTw === rawClass ||
-            a.name.zh === rawClassSimplified,
+        const asc = c.ascendancies.find((a) =>
+          [a.id, a.name.en, a.name.zh, a.name.zhTw].some((v) => v && candidateCompacts.has(compact(v))),
         );
         if (asc) {
           classId = c.id;
@@ -598,17 +593,40 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
     }
   }
 
-  const startNodeId = tree.classStartNodeIds[classId] ?? Object.values(tree.classStartNodeIds)[0]!;
+  const initialStartNodeId = tree.classStartNodeIds[classId] ?? Object.values(tree.classStartNodeIds)[0]!;
   const wsExclusive = new Set([
     ...weaponSet1NodeIds,
     ...weaponSet2NodeIds,
     ...weaponSet3NodeIds,
   ]);
+  const allParsedNodes = [
+    ...parsedHashes,
+    ...parsedHashesEx,
+    ...weaponSet1NodeIds,
+    ...weaponSet2NodeIds,
+    ...weaponSet3NodeIds,
+  ];
+  if (!ascendancyId && allParsedNodes.length > 0) {
+    const inferred = inferClassAndAscendancyFromNodes(tree, classes, allParsedNodes);
+    if (inferred) {
+      classId = inferred.classId;
+      ascendancyId = inferred.ascendancyId;
+      matchedClass = true;
+    }
+  }
+
+  const startNodeId = tree.classStartNodeIds[classId] ?? Object.values(tree.classStartNodeIds)[0]!;
   const hashSet = new Set([
     startNodeId,
     ...parsedHashes,
     ...parsedHashesEx,
   ]);
+  if (initialStartNodeId !== startNodeId && hashSet.has(initialStartNodeId)) {
+    const allAllocatedSet = new Set([...hashSet, ...wsExclusive]);
+    if (isDisconnectedWrongStartNode(tree, initialStartNodeId, startNodeId, allAllocatedSet)) {
+      hashSet.delete(initialStartNodeId);
+    }
+  }
   for (const wsId of wsExclusive) {
     if (wsId !== startNodeId) {
       hashSet.delete(wsId);

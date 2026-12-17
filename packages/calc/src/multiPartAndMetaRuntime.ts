@@ -146,6 +146,7 @@ export interface ResolvedSkillPartStats {
   melee: boolean;
   projectile: boolean;
   area: boolean;
+  hit?: boolean;
   baseDamage: Partial<Record<DamageType, [number, number]>>;
   damageEffectivenessPct: number;
   attackDamageMultiplierPct?: number;
@@ -465,6 +466,9 @@ export function resolveActiveSkillPartAndStats(
         skillData[`${type}Max`] = 0;
       }
     }
+    if (selectedPart.skillData?.showAverage === undefined && partLevelEntry?.skillData?.showAverage === undefined) {
+      skillData.showAverage = false;
+    }
   }
 
   // PoE 1 off-hand shield attacks (Shield Crush, Shield Charge, Divine Blast, Spectral Shield Throw, etc.)
@@ -495,23 +499,37 @@ export function resolveActiveSkillPartAndStats(
   }
 
   // Exported attack parts and PoE 2 statSets serialize truthy `baseFlags` only (omitting `false`), so a Projectile-only
-  // statSet (e.g. Falling Thunder part 2) must NOT inherit `ModFlag.Melee` / `ModFlag.Area` from the gem union.
-  const hasExplicitPartFlags =
+  // statSet (e.g. Falling Thunder part 2, Charged Slash part 3) must NOT inherit `ModFlag.Melee` / `ModFlag.Area` from
+  // the gem union. Delivery flags (`melee`, `projectile`, `area`) are part-scoped whenever a PoE 2 part declares any
+  // explicit flag (`spell`, `attack`, `melee`, `projectile`, `area`, or `hit`), while `spell`/`attack` only override the
+  // gem's class flags when the part itself specifies `spell` or `attack` (so Herald of Blood Explosion `{ area: true }`
+  // preserves its gem's `attack` flag).
+  const hasExplicitPartClassFlags =
     (game === 'poe2' && Boolean(selectedPart && (selectedPart.spell || selectedPart.attack))) ||
     (game === 'poe1' && Boolean(selectedPart?.attack));
-  const spell = hasExplicitPartFlags
+  const hasExplicitPartDeliveryFlags =
+    hasExplicitPartClassFlags ||
+    (game === 'poe2' &&
+      Boolean(
+        selectedPart &&
+          (selectedPart.melee ||
+            selectedPart.projectile ||
+            selectedPart.area ||
+            selectedPart.hit !== undefined),
+      ));
+  const spell = hasExplicitPartClassFlags
     ? Boolean(selectedPart!.spell)
     : (selectedPart?.spell ?? (gemDef.modFlags & ModFlag.Spell) !== 0);
-  const attack = hasExplicitPartFlags
+  const attack = hasExplicitPartClassFlags
     ? Boolean(selectedPart!.attack)
     : (selectedPart?.attack ?? (gemDef.modFlags & ModFlag.Attack) !== 0);
-  const melee = hasExplicitPartFlags
+  const melee = hasExplicitPartDeliveryFlags
     ? Boolean(selectedPart!.melee)
     : (selectedPart?.melee ?? (gemDef.modFlags & ModFlag.Melee) !== 0);
-  const projectile = hasExplicitPartFlags
+  const projectile = hasExplicitPartDeliveryFlags
     ? Boolean(selectedPart!.projectile)
     : (selectedPart?.projectile ?? (gemDef.modFlags & ModFlag.Projectile) !== 0);
-  const area = hasExplicitPartFlags
+  const area = hasExplicitPartDeliveryFlags
     ? Boolean(selectedPart!.area)
     : (selectedPart?.area ?? (gemDef.modFlags & ModFlag.Area) !== 0);
 
@@ -725,6 +743,7 @@ export function resolveActiveSkillPartAndStats(
     melee,
     projectile,
     area,
+    ...(selectedPart?.hit !== undefined ? { hit: selectedPart.hit } : gemDef.hit !== undefined ? { hit: gemDef.hit } : {}),
     baseDamage,
     damageEffectivenessPct,
     ...(attackDamageMultiplierPct !== undefined ? { attackDamageMultiplierPct } : {}),
@@ -2561,6 +2580,56 @@ export function getPoe2SecondaryGrantedEffect(def: GemDefinition, lookup: GemDef
     const combustion = lookup('poe2_temperweaponcombustionplayer');
     // Combust is an empowered hit's triggered effect and has no independent attack time.
     return combustion && { ...combustion, castTime: 0 };
+  }
+  const ammoAltId =
+    def.category === 'active' &&
+    def.id !== 'poe2_unloadammoplayer' &&
+    (def.tags.includes('ammunition') || (def.skillTypes ?? []).includes('CrossbowAmmoSkill'))
+      ? def.altIds?.find((alt) => /AmmoPlayer$/i.test(alt))
+      : undefined;
+  if (ammoAltId) {
+    const nonDamageTags = def.tags.filter(
+      (tag) =>
+        !/^(?:physical|fire|cold|lightning|chaos|projectile|area|melee|spell|strike|slam|detonator|payoff|merging|chaining|hazard|attack|ammunition|crossbow)$/i.test(
+          tag,
+        ),
+    );
+    const zeroCostAmmoScaling = def.levelScaling
+      ? Object.fromEntries(Object.keys(def.levelScaling).map((lv) => [lv, { manaCost: 0 }]))
+      : undefined;
+    return {
+      id: `poe2_${ammoAltId.toLowerCase()}`,
+      altIds: [ammoAltId, `Load ${def.name.en}`],
+      game: 'poe2',
+      category: 'active',
+      color: def.color,
+      name: {
+        en: `Load ${def.name.en}`,
+        zh: `装填：${def.name.zh}`,
+        zhTw: `裝填：${def.name.zhTw ?? def.name.zh}`,
+      },
+      tags: ['attack', 'ammunition', 'crossbow', ...nonDamageTags],
+      skillTypes: [
+        'CrossbowAmmoSkill',
+        'ReservesManually',
+        'Attack',
+        'Hit',
+        'UsableWhileMoving',
+        'MirageArcherCanUse',
+        'DoesNotBreakStealth',
+      ],
+      modFlags: ModFlag.Attack,
+      keywordFlags: 0,
+      hit: false,
+      castTime: 1.5,
+      manaCost: 0,
+      baseCritChance: 0,
+      stats: [],
+      compiledMods: [],
+      weaponRequirements: def.weaponRequirements ?? 'Crossbow',
+      skillData: {},
+      ...(zeroCostAmmoScaling ? { levelScaling: zeroCostAmmoScaling } : {}),
+    };
   }
   const secondary = POE2_SECONDARY_EFFECTS[def.id];
   if (!secondary) return undefined;

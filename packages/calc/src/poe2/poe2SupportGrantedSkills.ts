@@ -30,9 +30,13 @@ interface SupportEffectMetadata {
   debuff?: boolean;
   noDirectHit?: boolean;
   dotIsArea?: boolean;
-  requiresEnemyCondition?: 'Ignited' | 'Frozen' | 'Pinned';
+  requiresEnemyCondition?: 'Ignited' | 'Frozen' | 'Pinned' | 'Bleeding';
   triggerChancePct?: number;
   assumingEveryHitKills?: boolean;
+  detonationTime?: number;
+  remainingBleedDamagePct?: number;
+  baseProjectiles?: number;
+  globalMaxFragments?: number;
 }
 
 const CORRUPTED_CRY_AMOUNT_BY_LEVEL = [
@@ -54,6 +58,7 @@ const FALLBACK_SUPPORT_GRANTED_EFFECTS: Record<string, readonly string[]> = {
   SupportCorruptingCryPlayer: ['TriggeredCorruptingCryPlayer'],
   SupportCorruptingCryPlayerTwo: ['TriggeredCorruptingCryTwoPlayer'],
   SupportCorruptingCryPlayerThree: ['TriggeredCorruptingCryThreePlayer'],
+  SupportHaemocrystalsPlayer: ['TriggeredHaemocrystalsPlayer'],
 };
 
 /** Explicit secondary-effect contract from PoB2 d6633d64 Data/Skills/sup_*.lua.
@@ -180,6 +185,30 @@ const SUPPORT_EFFECTS: Record<string, SupportEffectMetadata> = {
     noDirectHit: true,
     dotIsArea: false,
     corruptedBloodAmountByLevel: TWISTED_PACT_AMOUNT_BY_LEVEL,
+    triggerOnCrit: false,
+    allowTriggered: true,
+  },
+  // PoB2 #2750 (01b8050f8) Data/Skills/sup_str.lua:4388-4430: Haemocrystals granted fragment skill
+  TriggeredHaemocrystalsPlayer: {
+    customName: { en: 'Haemocrystals', zh: '赤炼水晶', zhTw: '血晶' },
+    skillTypes: [
+      'Triggerable', 'Triggered', 'InbuiltTrigger', 'Hit', 'Area', 'Physical',
+      'SkillGrantedBySupport', 'AttackInPlace', 'Fragment', 'DetonatesAfterTime',
+      'Projectile', 'ProjectileNoCollision', 'Cooldown',
+    ],
+    castTime: 1,
+    cooldown: 0.5,
+    baseCritChance: 0,
+    radius: 20,
+    detonationTime: 1.5,
+    remainingBleedDamagePct: 8,
+    baseProjectiles: 4,
+    globalMaxFragments: 20,
+    requiresEnemyCondition: 'Bleeding',
+    compiledMods: [
+      { name: 'CannotBleed', type: 'FLAG', value: true, flags: 0, keywordFlags: 0 },
+      { name: 'ProjectileCount', type: 'BASE', value: 3, flags: 0, keywordFlags: 0 },
+    ],
     triggerOnCrit: false,
     allowTriggered: true,
   },
@@ -533,7 +562,8 @@ export function resolvePoe2SupportGrantedEffects(support: GemDefinition,
         ...levelScaling[20]?.skillData,
         ...Object.fromEntries(['explodeCorpse', 'corpseExplosionLifeMultiplier', 'corpseExplosionDamageType',
           'hitTimeOverride', 'duration', 'requiresEnemyCondition', 'triggerChancePct', 'assumingEveryHitKills',
-          'debuff', 'noDirectHit', 'dotIsArea']
+          'debuff', 'noDirectHit', 'dotIsArea', 'detonationTime', 'remainingBleedDamagePct',
+          'baseProjectiles', 'globalMaxFragments']
           .flatMap(key => {
             const value = metadata[key as keyof SupportEffectMetadata];
             return value === undefined ? [] : [[key, value as string | number | boolean]];

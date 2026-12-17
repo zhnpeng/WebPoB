@@ -114,6 +114,7 @@ export interface CompactSkillPartEntry {
   melee?: boolean;
   projectile?: boolean;
   area?: boolean;
+  hit?: boolean;
   cc?: number;
   de?: number;
   am?: number;
@@ -173,6 +174,7 @@ export interface CompactGemEntry {
   qs?: Array<{ t: string; q: number }> | Record<string, never>;
   ls?: Record<string, CompactGemLevelEntry>;
   parts?: CompactSkillPartEntry[];
+  hit?: boolean;
   supportContext?: 'attack' | 'spell';
   additionalGrantedEffectIds?: string[];
 }
@@ -1345,6 +1347,7 @@ function hydrateSkillParts(
       ...(p.melee !== undefined ? { melee: p.melee } : {}),
       ...(p.projectile !== undefined ? { projectile: p.projectile } : {}),
       ...(p.area !== undefined ? { area: p.area } : {}),
+      ...(p.hit !== undefined ? { hit: p.hit } : {}),
       ...(p.cc !== undefined ? { critChance: p.cc } : {}),
       ...(p.de !== undefined ? { damageEffectiveness: p.de } : {}),
       ...(p.am !== undefined ? { attackDamageMultiplierPct: p.am } : {}),
@@ -2067,6 +2070,7 @@ function synthesizeGemDefinition(
     ...(entry.internalOnly || (game === 'poe2' && tagSet.has('support') && !entry.zh?.trim() &&
       (/^Support[A-Z].*Player$/.test(entry.en) || entry.en === 'SpiritVesselSupport'))
       ? { internalOnly: true } : {}),
+    ...(entry.hit !== undefined ? { hit: entry.hit } : {}),
     ...(altIds ? { altIds } : {}),
     ...(skillTypes ? { skillTypes } : {}),
     ...(minionSkillTypes ? { minionSkillTypes } : {}),

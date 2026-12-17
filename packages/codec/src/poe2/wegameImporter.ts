@@ -29,25 +29,35 @@ import {
 } from '@webpob/data';
 import { normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
 import { parseCatalystQualityProperty } from '../itemParser.js';
+import {
+  inferClassAndAscendancyFromNodes,
+  isDisconnectedWrongStartNode,
+  POE2_CLASS_ZH_ALIASES,
+  POE2_V1_JEWEL_SLOTS,
+} from './exportMetadata.js';
 
-const normalizeStatLineToEn = (line: string): string => normalizeStatLineToPoe2En(line, { target: 'import' });
-
-/** Tencent 1.0 names and historical WeGame names must both survive catalog refreshes. */
-const POE2_CLASS_ZH_ALIASES: Readonly<Record<string, string>> = {
-  魔巫: 'Sorceress', 行者: 'Monk', 武僧: 'Monk', 游侠: 'Ranger',
-  战士: 'Warrior', 佣兵: 'Mercenary', 女巫: 'Witch', 女猎手: 'Huntress', 德鲁伊: 'Druid',
-  决斗者: 'Duelist', 暗影: 'Shadow', 暗影刺客: 'Shadow',
-  风暴编织者: 'Stormweaver', 塑时术师: 'Chronomancer', 时空法师: 'Chronomancer',
-  瓦拉煞的门徒: 'Disciple of Varashta', 瓦拉什塔门徒: 'Disciple of Varashta',
-  武圣: 'Martial Artist', 武术家: 'Martial Artist', 祈求者: 'Invoker',
-  夏乌拉追随者: 'Acolyte of Chayula', 夏乌拉侍僧: 'Acolyte of Chayula',
-  锐眼: 'Deadeye', 追猎者: 'Pathfinder', 泰坦: 'Titan', 战争使者: 'Warbringer',
-  奇塔弗匠师: 'Smith of Kitava', 奇塔弗铁匠: 'Smith of Kitava', 战术家: 'Tactician',
-  猎巫人: 'Witchhunter', 古灵使徒斗士: 'Gemling Legionnaire', 宝石军团: 'Gemling Legionnaire', 宝石军团长: 'Gemling Legionnaire',
-  驱炎使: 'Infernalist', 炼狱师: 'Infernalist', 命源法师: 'Blood Mage', 血法师: 'Blood Mage',
-  巫妖: 'Lich', 深渊巫妖: 'Abyssal Lich', 亚马逊: 'Amazon', 灵魂行者: 'Spirit Walker',
-  仪祭师: 'Ritualist', 仪式师: 'Ritualist', 神谕者: 'Oracle', 萨满: 'Shaman',
-  武器大师: 'Master at Arms', 骑士: 'Knight', 刺客: 'Assassin', 潜行者: 'Infiltrator', 潜入者: 'Infiltrator',
+const normalizeStatLineToEn = (line: string): string => {
+  let en = normalizeStatLineToPoe2En(line, { target: 'import' });
+  if (/[\u4e00-\u9fff]/.test(en)) {
+    en = en
+      .replace(
+        /(?:获得的|獲得的)\s*生命(?:药剂|藥劑)充能(?:提高|增加)\s*([+-]?\d+(?:\.\d+)?)%/g,
+        '$1% increased Life Flask Charges gained',
+      )
+      .replace(
+        /(?:获得的|獲得的)\s*生命(?:药剂|藥劑)充能(?:降低|减少|減少)\s*([+-]?\d+(?:\.\d+)?)%/g,
+        '$1% reduced Life Flask Charges gained',
+      )
+      .replace(
+        /(?:沙盘|沙盤)的效果(?:区域|區域)(?:提高|增加)\s*([+-]?\d+(?:\.\d+)?)%/g,
+        'Sand Disks have $1% increased Area of Effect',
+      )
+      .replace(
+        /(?:沙盘|沙盤)的效果(?:区域|區域)(?:降低|减少|減少)\s*([+-]?\d+(?:\.\d+)?)%/g,
+        'Sand Disks have $1% reduced Area of Effect',
+      );
+  }
+  return en;
 };
 
 const WEGAME_POE2_API_BASE = 'https://www.wegame.com.cn/api/v1/wegame.pallas.poe2.Profile';
@@ -670,27 +680,55 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     }
   }
 
-  // Passive tree + Weapon Set I / II dual trees + Ascendancy Start Hub
-  const startNodeId = tree.classStartNodeIds[classId] ?? Object.values(tree.classStartNodeIds)[0]!;
-  const hashSet = new Set<number>([startNodeId]);
-  const ascStartNodeId = getAscendancyStartNodeId(tree, ascendancyId);
-  if (ascStartNodeId) {
-    hashSet.add(ascStartNodeId);
-  }
+  // Passive tree + Weapon Set I / II / III trees + Ascendancy inference & Start Hub
+  const initialStartNodeId = tree.classStartNodeIds[classId] ?? Object.values(tree.classStartNodeIds)[0]!;
   const rawTree = bundle.talentTree?.talent_tree;
-  for (const h of rawTree?.hashes ?? []) {
-    if (typeof h === 'number' && Number.isFinite(h)) hashSet.add(h);
-  }
+  const rawHashes = (rawTree?.hashes ?? []).filter(
+    (h): h is number => typeof h === 'number' && Number.isFinite(h),
+  );
   const weaponSet1NodeIds = (rawTree?.specialisations?.set1 ?? []).filter(
     (h): h is number => typeof h === 'number' && Number.isFinite(h),
   );
   const weaponSet2NodeIds = (rawTree?.specialisations?.set2 ?? []).filter(
     (h): h is number => typeof h === 'number' && Number.isFinite(h),
   );
-
   const weaponSet3NodeIds = (rawTree?.specialisations?.set3 ?? []).filter(
     (h): h is number => typeof h === 'number' && Number.isFinite(h),
   );
+  const allAllocatedInputNodes = [
+    ...rawHashes,
+    ...weaponSet1NodeIds,
+    ...weaponSet2NodeIds,
+    ...weaponSet3NodeIds,
+  ];
+  if (!ascendancyId && allAllocatedInputNodes.length > 0) {
+    const inferred = inferClassAndAscendancyFromNodes(tree, classes, allAllocatedInputNodes);
+    if (inferred) {
+      classId = inferred.classId;
+      ascendancyId = inferred.ascendancyId;
+    }
+  }
+
+  const startNodeId = tree.classStartNodeIds[classId] ?? Object.values(tree.classStartNodeIds)[0]!;
+  const hashSet = new Set<number>([startNodeId]);
+  const ascStartNodeId = getAscendancyStartNodeId(tree, ascendancyId);
+  if (ascStartNodeId) {
+    hashSet.add(ascStartNodeId);
+  }
+  for (const h of rawHashes) {
+    hashSet.add(h);
+  }
+  if (initialStartNodeId !== startNodeId && hashSet.has(initialStartNodeId)) {
+    const allAllocatedSet = new Set([
+      ...hashSet,
+      ...weaponSet1NodeIds,
+      ...weaponSet2NodeIds,
+      ...weaponSet3NodeIds,
+    ]);
+    if (isDisconnectedWrongStartNode(tree, initialStartNodeId, startNodeId, allAllocatedSet)) {
+      hashSet.delete(initialStartNodeId);
+    }
+  }
 
   // Parse PoE 2 self-selected attribute travel nodes & custom overrides from `talent_tree.skill_overrides`
   const masteryEffects: Record<number, string> = {};
@@ -1040,22 +1078,11 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     return [];
   })();
 
-  // Exact PoE 2 0.5 PassiveJewel_<index> -> passive tree jewel socket nodeId mapping
+  // Exact PoE 2 1.0 PassiveJewel_<0..67> -> passive tree jewel socket nodeId mapping
   // (critical for radius jewels like Against the Darkness, Time-Lost Jewels, and Controlled Metamorphosis)
-  const POE2_PASSIVE_JEWEL_SOCKET_TO_NODE: Record<number, number> = {
-    0: 26725,
-    4: 60735,
-    5: 61834,
-    11: 7960,
-    12: 46882,
-    13: 55190,
-    14: 61419,
-    15: 2491,
-    16: 54127,
-    17: 32763,
-    18: 26196,
-    20: 21984,
-  };
+  const POE2_PASSIVE_JEWEL_SOCKET_TO_NODE: Readonly<Record<number, number>> = Object.fromEntries(
+    POE2_V1_JEWEL_SLOTS.map((nodeId, idx) => [idx, nodeId]),
+  );
   const JEWEL_UNIQUE_ZH_TO_EN: Record<string, string> = {
     浮华: 'The Adorned',
     聚光之石: 'Grand Spectrum',

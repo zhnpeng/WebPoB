@@ -1,6 +1,16 @@
-import { isPoe2V1Tree, POE2_V1_CLASSES, POE2_V1_NEW_ASCENDANCIES } from './poe2/exportMetadata.js';
+import {
+  inferClassAndAscendancyFromNodes,
+  isDisconnectedWrongStartNode,
+  isPoe2V1Tree,
+  POE2_ASCENDANCY_META,
+  POE2_CLASS_META,
+  POE2_CLASS_ZH_ALIASES,
+  POE2_V1_CLASSES,
+  POE2_V1_NEW_ASCENDANCIES,
+  resolvePoe2ClassFromSpecAttrs,
+} from './poe2/exportMetadata.js';
 import { deflate, Inflate } from 'pako';
-import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
+import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
 import {
   KeywordFlag,
   ModFlag,
@@ -250,44 +260,9 @@ const POE1_ASCENDANCY_TO_NUM: Record<string, number> = {
   Saboteur: 3,
 };
 
-// Official PoB 2 0.5 tree.lua class indices (`classes[1..8]`) & internal integer IDs (`integerId`)
-const POE2_CLASS_META: Record<string, { treeClassId: number; internalId: number }> = {
-  Ranger: { treeClassId: 1, internalId: 2 },
-  Huntress: { treeClassId: 2, internalId: 8 },
-  Warrior: { treeClassId: 3, internalId: 6 },
-  Mercenary: { treeClassId: 4, internalId: 9 },
-  Druid: { treeClassId: 5, internalId: 11 },
-  Witch: { treeClassId: 6, internalId: 1 },
-  Sorceress: { treeClassId: 7, internalId: 7 },
-  Monk: { treeClassId: 8, internalId: 10 },
-};
-
-// Official PoB 2 0.5 tree.lua ascendancy indices (`ascendancies[1..4]`) & internal IDs (`internalId`)
-const POE2_ASCENDANCY_META: Record<string, { ascendClassId: number; internalId: string }> = {
-  Deadeye: { ascendClassId: 1, internalId: 'Ranger1' },
-  Pathfinder: { ascendClassId: 2, internalId: 'Ranger3' },
-  Amazon: { ascendClassId: 1, internalId: 'Huntress1' },
-  'Spirit Walker': { ascendClassId: 2, internalId: 'Huntress2' },
-  Ritualist: { ascendClassId: 3, internalId: 'Huntress3' },
-  Titan: { ascendClassId: 1, internalId: 'Warrior1' },
-  Warbringer: { ascendClassId: 2, internalId: 'Warrior2' },
-  'Smith of Kitava': { ascendClassId: 3, internalId: 'Warrior3' },
-  Tactician: { ascendClassId: 1, internalId: 'Mercenary1' },
-  Witchhunter: { ascendClassId: 2, internalId: 'Mercenary2' },
-  'Gemling Legionnaire': { ascendClassId: 3, internalId: 'Mercenary3' },
-  Oracle: { ascendClassId: 1, internalId: 'Druid1' },
-  Shaman: { ascendClassId: 2, internalId: 'Druid2' },
-  Infernalist: { ascendClassId: 1, internalId: 'Witch1' },
-  'Blood Mage': { ascendClassId: 2, internalId: 'Witch2' },
-  Lich: { ascendClassId: 3, internalId: 'Witch3' },
-  'Abyssal Lich': { ascendClassId: 4, internalId: 'Witch3b' },
-  Stormweaver: { ascendClassId: 1, internalId: 'Sorceress1' },
-  Chronomancer: { ascendClassId: 2, internalId: 'Sorceress2' },
-  'Disciple of Varashta': { ascendClassId: 3, internalId: 'Sorceress3' },
-  'Martial Artist': { ascendClassId: 1, internalId: 'Monk1' },
-  Invoker: { ascendClassId: 2, internalId: 'Monk2' },
-  'Acolyte of Chayula': { ascendClassId: 3, internalId: 'Monk3' },
-};
+const POE1_NUM_TO_CLASS: Record<number, string> = Object.fromEntries(
+  Object.entries(POE1_CLASS_TO_NUM).map(([name, id]) => [id, name]),
+);
 
 const POE2_DEFAULT_SKILL_IDS: Record<string, string> = {
   poe2_playerdefault1hmace: 'Melee1HMacePlayer',
@@ -1206,24 +1181,77 @@ export function xmlToBuild(xml: string): Build {
     );
   }
 
+  const hasPoe2Markers =
+    /treeVersion="(?:0_\d+|1_0(?:[_."]|$))/i.test(trimmedXml) ||
+    /targetVersion="0_\d+"/i.test(trimmedXml) ||
+    /\b(?:classInternalId|ascendancyInternalId)="/i.test(trimmedXml) ||
+    /weaponSet[123]Nodes="/i.test(trimmedXml) ||
+    /<WeaponSet[123]\b/i.test(trimmedXml);
   const isPoe2 =
     /<PathOfBuilding2\b/i.test(trimmedXml) ||
     /className="(?:Sorceress|Monk|Warrior|Mercenary|Huntress|Druid)"/i.test(trimmedXml) ||
-    /ascendClassName="(?:Master at Arms|Knight|Infiltrator)"/i.test(trimmedXml) ||
-    /treeVersion="1_0"/i.test(trimmedXml) ||
-    /weaponSet[123]Nodes="/i.test(trimmedXml) ||
-    /<WeaponSet3\b/i.test(trimmedXml);
+    /(?:ascendClassName|ascendancyName)="(?:Master at Arms|Knight|Infiltrator)"/i.test(trimmedXml) ||
+    hasPoe2Markers;
   const game: GameId = isPoe2 ? 'poe2' : 'poe1';
 
   const buildTag = trimmedXml.match(/<Build\b([^>]*)\/?>/i);
   const buildAttrs = buildTag ? parseAttributes(buildTag[1]!) : {};
 
   const classes = getClassesForGame(game);
-  const classDef =
-    classes.find((c) => c.id.toLowerCase() === (buildAttrs.className ?? '').toLowerCase()) ??
-    classes[0]!;
+  const matchBuildClassOrAsc = (
+    raw: string | undefined,
+  ): { classId?: string; ascendancyId?: string } => {
+    const clean = (raw ?? '').trim();
+    if (!clean || /^none$/i.test(clean)) return {};
+    const simplified = toSimplifiedZh(clean);
+    const aliased = game === 'poe2' ? POE2_CLASS_ZH_ALIASES[simplified] : undefined;
+    const candidates = [clean, simplified, ...(aliased ? [aliased] : [])];
+    const compact = (s: string) => s.trim().toLowerCase().replace(/[\s_-]+/g, '');
+    const candidateCompacts = new Set(candidates.map(compact));
+    const directClass = classes.find((c) =>
+      [c.id, c.name.en, c.name.zh, c.name.zhTw].some((v) => v && candidateCompacts.has(compact(v))),
+    );
+    if (directClass) return { classId: directClass.id };
+    for (const c of classes) {
+      const asc = c.ascendancies.find((a) =>
+        [a.id, a.name.en, a.name.zh, a.name.zhTw].some((v) => v && candidateCompacts.has(compact(v))),
+      );
+      if (asc) return { classId: c.id, ascendancyId: asc.id };
+    }
+    return {};
+  };
+
+  let classDef = classes[0]!;
+  let matchedBuildClass = false;
+  let ascendancyId = '';
+
+  const matchedFromClassName = matchBuildClassOrAsc(buildAttrs.className);
+  if (matchedFromClassName.classId) {
+    classDef = classes.find((c) => c.id === matchedFromClassName.classId) ?? classDef;
+    matchedBuildClass = true;
+    if (matchedFromClassName.ascendancyId) {
+      ascendancyId = matchedFromClassName.ascendancyId;
+    }
+  }
+
+  const rawBuildAsc = (buildAttrs.ascendClassName || buildAttrs.ascendancyName || '').trim();
+  if (rawBuildAsc && !/^none$/i.test(rawBuildAsc)) {
+    const matchedFromAscName = matchBuildClassOrAsc(rawBuildAsc);
+    if (matchedFromAscName.ascendancyId) {
+      ascendancyId = matchedFromAscName.ascendancyId;
+      if (matchedFromAscName.classId && (!matchedBuildClass || classDef.id !== matchedFromAscName.classId)) {
+        classDef = classes.find((c) => c.id === matchedFromAscName.classId) ?? classDef;
+        matchedBuildClass = true;
+      }
+    } else if (!matchedFromAscName.classId) {
+      // Preserve unlisted alternate ascendancy names (e.g. PoE 1 Phrecia Aristocrat / Harbinger).
+      ascendancyId = rawBuildAsc;
+    }
+  }
+
+  const initialClassId = classDef.id;
+  const initialAscendancyId = ascendancyId;
   const level = Math.max(1, Math.min(100, Number(buildAttrs.level ?? 90) || 90));
-  const ascendancyId = buildAttrs.ascendClassName || buildAttrs.ascendancyName || '';
   const buildSecondaryAscendancyId =
     game === 'poe1'
       ? resolveBloodlineAscendancyId(
@@ -1288,28 +1316,40 @@ export function xmlToBuild(xml: string): Build {
   const itemsSectionXml = itemsSectionMatch?.[2] ?? xml;
   const requestedItemSetId = itemsHeaderAttrs.activeItemSet || '1';
   const itemSets: ItemSetSpec[] = [];
+  const itemSetJewelsList: Array<Record<number, string>> = [];
   const parseSlotsFromBlock = (
     blockXml: string,
   ): {
     eq: Partial<Record<EquipmentSlotId, string>>;
     fl: Partial<Record<EquipmentSlotId, boolean>>;
+    jewels: Record<number, string>;
   } => {
     const eq: Partial<Record<EquipmentSlotId, string>> = {};
     const fl: Partial<Record<EquipmentSlotId, boolean>> = {};
+    const jewels: Record<number, string> = {};
     const slotRegex = /<Slot\b([^>]*)\/?>/gi;
     let slotMatch: RegExpExecArray | null;
     while ((slotMatch = slotRegex.exec(blockXml)) !== null) {
       const attrs = parseAttributes(slotMatch[1]!);
-      const slotName = attrs.name as EquipmentSlotId | undefined;
+      const rawSlotName = attrs.name?.trim();
       const itemId = attrs.itemId ? numIdToItemId.get(attrs.itemId) : undefined;
-      if (slotName && itemId) {
+      if (rawSlotName && itemId) {
+        const jewelSlotMatch = rawSlotName.match(/^Jewel(?:\s+Socket)?\s+(\d+)$/i);
+        if (jewelSlotMatch) {
+          const jewelNodeId = Number(jewelSlotMatch[1]);
+          if (Number.isSafeInteger(jewelNodeId) && jewelNodeId > 0) {
+            jewels[jewelNodeId] = itemId;
+          }
+          continue;
+        }
+        const slotName = rawSlotName as EquipmentSlotId;
         eq[slotName] = itemId;
         if ((slotName.startsWith('Flask ') || slotName.startsWith('Charm ')) && attrs.active === 'true') {
           fl[slotName] = true;
         }
       }
     }
-    return { eq, fl };
+    return { eq, fl, jewels };
   };
   const itemSetBlockRegex = /<ItemSet\b([^>]*?)(?:\/>|>([\s\S]*?)<\/ItemSet>)/gi;
   let isMatch: RegExpExecArray | null;
@@ -1319,7 +1359,7 @@ export function xmlToBuild(xml: string): Build {
     }
     const isAttrs = parseAttributes(isMatch[1]!);
     const isInner = isMatch[2] ?? '';
-    const { eq, fl } = parseSlotsFromBlock(isInner);
+    const { eq, fl, jewels } = parseSlotsFromBlock(isInner);
     const ws = parseXmlWeaponSet(isAttrs) ?? parseXmlWeaponSet(itemsHeaderAttrs);
     itemSets.push({
       id: isAttrs.id || String(itemSets.length + 1),
@@ -1328,10 +1368,13 @@ export function xmlToBuild(xml: string): Build {
       ...(ws ? { weaponSet: ws.active, ...(ws.raw > 3 ? { rawWeaponSet: ws.raw } : {}) } : {}),
       ...(Object.keys(fl).length > 0 ? { activeFlaskSlots: fl } : {}),
     });
+    itemSetJewelsList.push(jewels);
   }
+  let legacyItemSetJewels: Record<number, string> = {};
   if (itemSets.length === 0) {
     // Legacy PoB XML without <ItemSet> wrappers: parse direct <Slot> children of <Items>
-    const { eq, fl } = parseSlotsFromBlock(itemsSectionXml);
+    const { eq, fl, jewels } = parseSlotsFromBlock(itemsSectionXml);
+    legacyItemSetJewels = jewels;
     const ws = parseXmlWeaponSet(itemsHeaderAttrs);
     if (Object.keys(eq).length > 0 || (game === 'poe2' && ws)) {
       itemSets.push({
@@ -1341,6 +1384,7 @@ export function xmlToBuild(xml: string): Build {
         ...(ws ? { weaponSet: ws.active, ...(ws.raw > 3 ? { rawWeaponSet: ws.raw } : {}) } : {}),
         ...(Object.keys(fl).length > 0 ? { activeFlaskSlots: fl } : {}),
       });
+      itemSetJewelsList.push(jewels);
     }
   }
   let activeItemSetIndex = itemSets.findIndex((s) => s.id === requestedItemSetId);
@@ -1350,6 +1394,7 @@ export function xmlToBuild(xml: string): Build {
       Number.isFinite(numericIdx) && numericIdx >= 0 && numericIdx < itemSets.length ? numericIdx : 0;
   }
   const activeItemSet = itemSets[activeItemSetIndex];
+  const activeItemSetJewels = itemSetJewelsList[activeItemSetIndex] ?? legacyItemSetJewels;
   const equipped: Partial<Record<EquipmentSlotId, string>> = activeItemSet ? { ...activeItemSet.equipped } : {};
   const activeFlaskSlots: Partial<Record<EquipmentSlotId, boolean>> = activeItemSet?.activeFlaskSlots
     ? { ...activeItemSet.activeFlaskSlots }
@@ -1375,6 +1420,28 @@ export function xmlToBuild(xml: string): Build {
   const treeSpecs: TreeSpec[] = [];
   const treeSpecIds: Array<string | undefined> = [];
   const treeSpecPhreciaModLines: string[][] = [];
+  const treeSpecResolvedMeta: Array<{ classId: string; ascendancyId: string }> = [];
+  const resolvePoe1ClassFromSpecAttrs = (
+    specAttrs: Record<string, string>,
+    knownClassId?: string,
+  ): { classId?: string; ascendancyId?: string } => {
+    const classNum = specAttrs.classId !== undefined && specAttrs.classId !== '' ? Number(specAttrs.classId) : NaN;
+    const resolvedClassId = Number.isInteger(classNum) ? POE1_NUM_TO_CLASS[classNum] : undefined;
+    const effectiveClassId = resolvedClassId ?? knownClassId;
+    const ascNum =
+      specAttrs.ascendClassId !== undefined && specAttrs.ascendClassId !== ''
+        ? Number(specAttrs.ascendClassId)
+        : NaN;
+    let resolvedAscId: string | undefined;
+    if (effectiveClassId && Number.isInteger(ascNum) && ascNum > 0) {
+      const cls = classes.find((c) => c.id === effectiveClassId);
+      resolvedAscId = cls?.ascendancies.find((a) => POE1_ASCENDANCY_TO_NUM[a.id] === ascNum)?.id;
+    }
+    return {
+      ...(resolvedClassId ? { classId: resolvedClassId } : {}),
+      ...(resolvedAscId ? { ascendancyId: resolvedAscId } : {}),
+    };
+  };
   const specBlockRegex = /<Spec\b([^>]*?)(?:\/>|>([\s\S]*?)<\/Spec>)/gi;
   const fullSpecTreeCache = new WeakMap<object, boolean>();
   let spMatch: RegExpExecArray | null;
@@ -1396,7 +1463,6 @@ export function xmlToBuild(xml: string): Build {
       }
       return result;
     };
-    const specStartNodeId = specTree.classStartNodeIds[classDef.id] ?? defaultStartNodeId;
     let isFullSpecTree = fullSpecTreeCache.get(specTree);
     if (isFullSpecTree === undefined) {
       isFullSpecTree = Object.keys(specTree.nodes).length >= 500;
@@ -1431,6 +1497,66 @@ export function xmlToBuild(xml: string): Build {
             (id) => (id >= 65536 || POE1_NESTED_EXPANSION_SOCKET_IDS.has(id)) && !specTree.nodes[id],
           )
         : [];
+
+    let specClassId = initialClassId;
+    let specAscendancyId = initialAscendancyId;
+    if (!matchedBuildClass || !specAscendancyId) {
+      const fromSpecAttrs =
+        game === 'poe2'
+          ? resolvePoe2ClassFromSpecAttrs({
+              treeVersion: specAttrs.treeVersion || specTree.version,
+              classId: specAttrs.classId,
+              ascendClassId: specAttrs.ascendClassId,
+              classInternalId: specAttrs.classInternalId,
+              ascendancyInternalId: specAttrs.ascendancyInternalId,
+              knownClassId: matchedBuildClass ? specClassId : undefined,
+            })
+          : resolvePoe1ClassFromSpecAttrs(specAttrs, matchedBuildClass ? specClassId : undefined);
+      if (!matchedBuildClass) {
+        if (fromSpecAttrs.classId) specClassId = fromSpecAttrs.classId;
+        if (!specAscendancyId && fromSpecAttrs.ascendancyId) {
+          specAscendancyId = fromSpecAttrs.ascendancyId;
+        }
+      } else if (!specAscendancyId) {
+        if (fromSpecAttrs.ascendancyId) {
+          specAscendancyId = fromSpecAttrs.ascendancyId;
+          if (fromSpecAttrs.classId) specClassId = fromSpecAttrs.classId;
+        } else if (
+          game === 'poe2' &&
+          specAttrs.classInternalId &&
+          fromSpecAttrs.classId &&
+          initialClassId === classes[0]!.id
+        ) {
+          specClassId = fromSpecAttrs.classId;
+        }
+      }
+    }
+    if (isFullSpecTree && !specAscendancyId) {
+      const inferred = inferClassAndAscendancyFromNodes(specTree, classes, [
+        ...allocatedNodeIds,
+        ...weaponSet1NodeIds,
+        ...weaponSet2NodeIds,
+        ...weaponSet3NodeIds,
+      ]);
+      if (inferred) {
+        specClassId = inferred.classId;
+        specAscendancyId = inferred.ascendancyId;
+      }
+    }
+
+    const oldSpecStartNodeId = specTree.classStartNodeIds[initialClassId] ?? defaultStartNodeId;
+    const specStartNodeId = specTree.classStartNodeIds[specClassId] ?? defaultStartNodeId;
+    if (oldSpecStartNodeId !== specStartNodeId) {
+      const currentSpecNodeSet = new Set([
+        ...allocatedNodeIds,
+        ...weaponSet1NodeIds,
+        ...weaponSet2NodeIds,
+        ...weaponSet3NodeIds,
+      ]);
+      if (isDisconnectedWrongStartNode(specTree, oldSpecStartNodeId, specStartNodeId, currentSpecNodeSet)) {
+        allocatedNodeIds = allocatedNodeIds.filter((id) => id !== oldSpecStartNodeId);
+      }
+    }
     if (specStartNodeId && !allocatedNodeIds.includes(specStartNodeId)) {
       allocatedNodeIds = [specStartNodeId, ...allocatedNodeIds];
     }
@@ -1457,6 +1583,12 @@ export function xmlToBuild(xml: string): Build {
       }
     }
     specJewels = canonicalNodeRecord(specJewels);
+    for (const [rawJewelNodeId, jewelItemId] of Object.entries(activeItemSetJewels)) {
+      const jewelNodeId = canonicalNodeId(Number(rawJewelNodeId));
+      if (Number.isSafeInteger(jewelNodeId) && jewelNodeId > 0 && !specJewels[jewelNodeId]) {
+        specJewels[jewelNodeId] = jewelItemId;
+      }
+    }
     let specAttributeOverrides: Record<number, 'str' | 'dex' | 'int'> = {};
     const attrOverrideRegex = /<AttributeOverride\b([^>]*)\/?>/gi;
     let aoMatch: RegExpExecArray | null;
@@ -1487,7 +1619,7 @@ export function xmlToBuild(xml: string): Build {
       }
       if (isFullSpecTree) {
         masteryEffects = inferPassiveVariantEffects(specTree,
-          [...allocatedNodeIds, ...weaponSet1NodeIds, ...weaponSet2NodeIds, ...weaponSet3NodeIds], masteryEffects, ascendancyId);
+          [...allocatedNodeIds, ...weaponSet1NodeIds, ...weaponSet2NodeIds, ...weaponSet3NodeIds], masteryEffects, specAscendancyId);
       }
     }
     const specNodeOverrides = parseNodeOverrides(specInner);
@@ -1526,6 +1658,7 @@ export function xmlToBuild(xml: string): Build {
     });
     treeSpecIds.push(specAttrs.id);
     treeSpecPhreciaModLines.push(phreciaModLines);
+    treeSpecResolvedMeta.push({ classId: specClassId, ascendancyId: specAscendancyId });
   }
   if (treeSpecs.length === 0) {
     treeSpecs.push({
@@ -1535,15 +1668,22 @@ export function xmlToBuild(xml: string): Build {
       weaponSet1NodeIds: [],
       weaponSet2NodeIds: [],
       masteryEffects: {},
+      ...(Object.keys(activeItemSetJewels).length > 0 ? { socketedJewels: { ...activeItemSetJewels } } : {}),
     });
     treeSpecIds.push(undefined);
     treeSpecPhreciaModLines.push([]);
+    treeSpecResolvedMeta.push({ classId: initialClassId, ascendancyId: initialAscendancyId });
   }
   const specIdMatchIdx = treeSpecIds.findIndex((id) => id !== undefined && id === requestedSpecId);
   const activeTreeSpecIndex =
     specIdMatchIdx >= 0 ? specIdMatchIdx : Math.max(0, Math.min(treeSpecs.length - 1, requestedSpecIdx));
   const activeTreeSpec = treeSpecs[activeTreeSpecIndex]!;
   const activeSpecPhreciaModLines = treeSpecPhreciaModLines[activeTreeSpecIndex] ?? [];
+  const activeSpecResolvedMeta = treeSpecResolvedMeta[activeTreeSpecIndex];
+  if (activeSpecResolvedMeta) {
+    classDef = classes.find((c) => c.id === activeSpecResolvedMeta.classId) ?? classDef;
+    ascendancyId = activeSpecResolvedMeta.ascendancyId;
+  }
 
   // Parse <Skills activeSkillSet="..."> & all <SkillSet> blocks
   // Track exact 1-based XML <Skill> ordinal so `mainSocketGroup` never shifts when empty or item-source <Skill/> tags precede it.

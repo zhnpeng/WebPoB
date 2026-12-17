@@ -1,3 +1,48 @@
+import type { CharacterClassDef, PassiveTreeData } from '@webpob/core';
+
+/**
+ * Official PoB 2 0.5 tree.lua class indices (`classes[1..8]`) & internal integer IDs (`integerId`).
+ */
+export const POE2_CLASS_META: Record<string, { treeClassId: number; internalId: number }> = {
+  Ranger: { treeClassId: 1, internalId: 2 },
+  Huntress: { treeClassId: 2, internalId: 8 },
+  Warrior: { treeClassId: 3, internalId: 6 },
+  Mercenary: { treeClassId: 4, internalId: 9 },
+  Druid: { treeClassId: 5, internalId: 11 },
+  Witch: { treeClassId: 6, internalId: 1 },
+  Sorceress: { treeClassId: 7, internalId: 7 },
+  Monk: { treeClassId: 8, internalId: 10 },
+};
+
+/**
+ * Official PoB 2 0.5 tree.lua ascendancy indices (`ascendancies[1..4]`) & internal IDs (`internalId`).
+ */
+export const POE2_ASCENDANCY_META: Record<string, { classId: string; ascendClassId: number; internalId: string }> = {
+  Deadeye: { classId: 'Ranger', ascendClassId: 1, internalId: 'Ranger1' },
+  Pathfinder: { classId: 'Ranger', ascendClassId: 2, internalId: 'Ranger3' },
+  Amazon: { classId: 'Huntress', ascendClassId: 1, internalId: 'Huntress1' },
+  'Spirit Walker': { classId: 'Huntress', ascendClassId: 2, internalId: 'Huntress2' },
+  Ritualist: { classId: 'Huntress', ascendClassId: 3, internalId: 'Huntress3' },
+  Titan: { classId: 'Warrior', ascendClassId: 1, internalId: 'Warrior1' },
+  Warbringer: { classId: 'Warrior', ascendClassId: 2, internalId: 'Warrior2' },
+  'Smith of Kitava': { classId: 'Warrior', ascendClassId: 3, internalId: 'Warrior3' },
+  Tactician: { classId: 'Mercenary', ascendClassId: 1, internalId: 'Mercenary1' },
+  Witchhunter: { classId: 'Mercenary', ascendClassId: 2, internalId: 'Mercenary2' },
+  'Gemling Legionnaire': { classId: 'Mercenary', ascendClassId: 3, internalId: 'Mercenary3' },
+  Oracle: { classId: 'Druid', ascendClassId: 1, internalId: 'Druid1' },
+  Shaman: { classId: 'Druid', ascendClassId: 2, internalId: 'Druid2' },
+  Infernalist: { classId: 'Witch', ascendClassId: 1, internalId: 'Witch1' },
+  'Blood Mage': { classId: 'Witch', ascendClassId: 2, internalId: 'Witch2' },
+  Lich: { classId: 'Witch', ascendClassId: 3, internalId: 'Witch3' },
+  'Abyssal Lich': { classId: 'Witch', ascendClassId: 4, internalId: 'Witch3b' },
+  Stormweaver: { classId: 'Sorceress', ascendClassId: 1, internalId: 'Sorceress1' },
+  Chronomancer: { classId: 'Sorceress', ascendClassId: 2, internalId: 'Sorceress2' },
+  'Disciple of Varashta': { classId: 'Sorceress', ascendClassId: 3, internalId: 'Sorceress3' },
+  'Martial Artist': { classId: 'Monk', ascendClassId: 1, internalId: 'Monk1' },
+  Invoker: { classId: 'Monk', ascendClassId: 2, internalId: 'Monk2' },
+  'Acolyte of Chayula': { classId: 'Monk', ascendClassId: 3, internalId: 'Monk3' },
+};
+
 /**
  * GGG poe2-skilltree-export tag 1.0.0 (73854d1d3484e99dac5a4f82f3b6e0ab9ee45c18).
  * Class integer IDs are zero-based indices in data.json.classes; PoB's
@@ -9,13 +54,193 @@ export const POE2_V1_CLASSES: Record<string, { treeClassId: number; internalId: 
     Warrior: 6, Sorceress: 7, Huntress: 8, Mercenary: 9, Monk: 10, Druid: 11 })
     .map(([name, id]) => [name, { treeClassId: id, internalId: id }]));
 
-export const POE2_V1_NEW_ASCENDANCIES: Record<string, { ascendClassId: number; internalId: string }> = {
-  'Master at Arms': { ascendClassId: 1, internalId: 'Duelist1' },
-  Knight: { ascendClassId: 2, internalId: 'Duelist2' },
-  Assassin: { ascendClassId: 1, internalId: 'Shadow1' },
-  Infiltrator: { ascendClassId: 2, internalId: 'Shadow2' },
+export const POE2_V1_NEW_ASCENDANCIES: Record<string, { classId: string; ascendClassId: number; internalId: string }> = {
+  'Master at Arms': { classId: 'Duelist', ascendClassId: 1, internalId: 'Duelist1' },
+  Knight: { classId: 'Duelist', ascendClassId: 2, internalId: 'Duelist2' },
+  Assassin: { classId: 'Shadow', ascendClassId: 1, internalId: 'Shadow1' },
+  Infiltrator: { classId: 'Shadow', ascendClassId: 2, internalId: 'Shadow2' },
+};
+
+export const POE2_ALL_ASCENDANCY_META: Record<string, { classId: string; ascendClassId: number; internalId: string }> = {
+  ...POE2_ASCENDANCY_META,
+  ...POE2_V1_NEW_ASCENDANCIES,
+};
+
+/**
+ * Matches upstream PathOfBuilding-PoE2 `TreeData/1_0/tree.lua` `jewelSlots[1..68]`
+ * (0-indexed `item.x` / `PassiveJewel_<index>`, including index 50 -> 53779 and index 51 -> 32671).
+ */
+export const POE2_V1_JEWEL_SLOTS = [
+  26725, 36634, 33989, 41263, 60735, 61834, 31683, 28475,
+  6230, 48768, 34483, 7960, 46882, 55190, 61419, 2491,
+  54127, 32763, 26196, 33631, 21984, 59740, 63132, 36044,
+  17788, 62152, 26178, 23960, 39087, 3367, 11184, 36578,
+  20785, 42961, 11753, 23788, 54258, 39047, 45196, 40415,
+  58953, 19598, 15484, 24912, 22613, 42747, 51396, 47055,
+  17820, 38296, 53779, 32671, 25809, 15438, 28544, 36130,
+  50864, 29123, 13511, 25970, 344, 60028, 38615, 60234,
+  57242, 27860, 16878, 43398,
+] as const;
+
+/** Tencent 1.0 names and historical WeGame/CN aliases for PoE 2 classes & ascendancies. */
+export const POE2_CLASS_ZH_ALIASES: Readonly<Record<string, string>> = {
+  魔巫: 'Sorceress', 行者: 'Monk', 武僧: 'Monk', 游侠: 'Ranger',
+  战士: 'Warrior', 佣兵: 'Mercenary', 女巫: 'Witch', 女猎手: 'Huntress', 德鲁伊: 'Druid',
+  决斗者: 'Duelist', 暗影: 'Shadow', 暗影刺客: 'Shadow', 影武者: 'Shadow',
+  风暴编织者: 'Stormweaver', 塑时术师: 'Chronomancer', 时空法师: 'Chronomancer',
+  瓦拉煞的门徒: 'Disciple of Varashta', 瓦拉什塔门徒: 'Disciple of Varashta',
+  武圣: 'Martial Artist', 武术家: 'Martial Artist', 祈求者: 'Invoker',
+  夏乌拉追随者: 'Acolyte of Chayula', 夏乌拉侍僧: 'Acolyte of Chayula',
+  锐眼: 'Deadeye', 追猎者: 'Pathfinder', 泰坦: 'Titan', 战争使者: 'Warbringer',
+  奇塔弗匠师: 'Smith of Kitava', 奇塔弗铁匠: 'Smith of Kitava', 战术家: 'Tactician',
+  猎巫人: 'Witchhunter', 古灵使徒斗士: 'Gemling Legionnaire', 宝石军团: 'Gemling Legionnaire', 宝石军团长: 'Gemling Legionnaire',
+  驱炎使: 'Infernalist', 炼狱师: 'Infernalist', 命源法师: 'Blood Mage', 血法师: 'Blood Mage',
+  巫妖: 'Lich', 深渊巫妖: 'Abyssal Lich', 亚马逊: 'Amazon', 灵魂行者: 'Spirit Walker',
+  仪祭师: 'Ritualist', 仪式师: 'Ritualist', 神谕者: 'Oracle', 萨满: 'Shaman',
+  武器大师: 'Master at Arms', 骑士: 'Knight', 刺客: 'Assassin', 潜行者: 'Infiltrator', 潜入者: 'Infiltrator',
 };
 
 export function isPoe2V1Tree(version: string): boolean {
   return /^1[_.]0(?:[_.]|$)/.test(version);
+}
+
+const POE2_CLASS_BY_INTERNAL_ID = new Map<number, string>(
+  Object.entries(POE2_V1_CLASSES).map(([name, meta]) => [meta.internalId, name]),
+);
+
+const POE2_V1_CLASS_BY_TREE_ID = new Map<number, string>(
+  Object.entries(POE2_V1_CLASSES).map(([name, meta]) => [meta.treeClassId, name]),
+);
+
+const POE2_V0_CLASS_BY_TREE_ID = new Map<number, string>(
+  Object.entries(POE2_CLASS_META).map(([name, meta]) => [meta.treeClassId, name]),
+);
+
+const POE2_ASC_BY_INTERNAL_ID = new Map<string, { classId: string; ascendancyId: string }>(
+  Object.entries(POE2_ALL_ASCENDANCY_META).map(([ascName, meta]) => [
+    meta.internalId.toLowerCase(),
+    { classId: meta.classId, ascendancyId: ascName },
+  ]),
+);
+
+/** Reverse-lookup a PoE 2 class by stable `internalId` (GGG `integerId`). */
+export function resolvePoe2ClassByInternalId(internalId: number | string | undefined): string | undefined {
+  if (internalId === undefined || internalId === '') return undefined;
+  const num = Number(internalId);
+  return Number.isInteger(num) ? POE2_CLASS_BY_INTERNAL_ID.get(num) : undefined;
+}
+
+/** Reverse-lookup a PoE 2 class by tree-version-scoped numeric `classId`. */
+export function resolvePoe2ClassByTreeId(
+  treeClassId: number | string | undefined,
+  treeVersion?: string,
+): string | undefined {
+  if (treeClassId === undefined || treeClassId === '') return undefined;
+  const num = Number(treeClassId);
+  if (!Number.isInteger(num)) return undefined;
+  const table = isPoe2V1Tree(treeVersion ?? '') ? POE2_V1_CLASS_BY_TREE_ID : POE2_V0_CLASS_BY_TREE_ID;
+  return table.get(num);
+}
+
+/** Reverse-lookup a PoE 2 `(classId, ascendancyId)` by `ascendancyInternalId` (e.g. `"Shadow1"`). */
+export function resolvePoe2AscendancyByInternalId(
+  internalId: string | undefined,
+): { classId: string; ascendancyId: string } | undefined {
+  const clean = internalId?.trim().toLowerCase();
+  if (!clean || clean === 'none') return undefined;
+  return POE2_ASC_BY_INTERNAL_ID.get(clean);
+}
+
+/** Reverse-lookup a PoE 2 ascendancy by `(classId, ascendClassId)`. */
+export function resolvePoe2AscendancyByTreeId(
+  classId: string | undefined,
+  ascendClassId: number | string | undefined,
+): string | undefined {
+  if (!classId || ascendClassId === undefined || ascendClassId === '') return undefined;
+  const num = Number(ascendClassId);
+  if (!Number.isInteger(num) || num <= 0) return undefined;
+  for (const [ascName, meta] of Object.entries(POE2_ALL_ASCENDANCY_META)) {
+    if (meta.classId === classId && meta.ascendClassId === num) {
+      return ascName;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Resolves PoE 2 `classId` and `ascendancyId` from `<Spec>` attributes
+ * (`ascendancyInternalId`, `classInternalId`, `classId`, `ascendClassId`).
+ */
+export function resolvePoe2ClassFromSpecAttrs(attrs: {
+  treeVersion?: string;
+  classId?: string;
+  ascendClassId?: string;
+  classInternalId?: string;
+  ascendancyInternalId?: string;
+  knownClassId?: string;
+}): { classId?: string; ascendancyId?: string } {
+  const byAscInternal = resolvePoe2AscendancyByInternalId(attrs.ascendancyInternalId);
+  const byClassInternal = resolvePoe2ClassByInternalId(attrs.classInternalId);
+  const byTreeClass = resolvePoe2ClassByTreeId(attrs.classId, attrs.treeVersion);
+
+  const resolvedClassId = byAscInternal?.classId ?? byClassInternal ?? byTreeClass;
+  const effectiveClassId = resolvedClassId ?? attrs.knownClassId;
+  const resolvedAscendancyId =
+    byAscInternal?.ascendancyId ??
+    resolvePoe2AscendancyByTreeId(effectiveClassId, attrs.ascendClassId);
+
+  return {
+    ...(resolvedClassId ? { classId: resolvedClassId } : {}),
+    ...(resolvedAscendancyId ? { ascendancyId: resolvedAscendancyId } : {}),
+  };
+}
+
+/**
+ * Infers `(classId, ascendancyId)` from allocated official tree ascendancy nodes
+ * (ignoring PoE 1 `bloodline_*` secondary ascendancy nodes).
+ */
+export function inferClassAndAscendancyFromNodes(
+  tree: PassiveTreeData,
+  classes: readonly CharacterClassDef[],
+  nodeIds: Iterable<number>,
+): { classId: string; ascendancyId: string } | undefined {
+  const ascOwnerMap = new Map<string, { classId: string; ascendancyId: string }>();
+  for (const c of classes) {
+    for (const a of c.ascendancies) {
+      ascOwnerMap.set(a.id.toLowerCase(), { classId: c.id, ascendancyId: a.id });
+    }
+  }
+  const counts = new Map<string, { classId: string; ascendancyId: string; count: number }>();
+  for (const id of nodeIds) {
+    const rawAsc = tree.nodes[id]?.ascendancyId?.trim();
+    if (!rawAsc || rawAsc.toLowerCase().startsWith('bloodline_')) continue;
+    const owner = ascOwnerMap.get(rawAsc.toLowerCase());
+    if (!owner) continue;
+    const prev = counts.get(owner.ascendancyId);
+    if (prev) prev.count += 1;
+    else counts.set(owner.ascendancyId, { ...owner, count: 1 });
+  }
+  let best: { classId: string; ascendancyId: string; count: number } | undefined;
+  for (const entry of counts.values()) {
+    if (!best || entry.count > best.count) best = entry;
+  }
+  return best ? { classId: best.classId, ascendancyId: best.ascendancyId } : undefined;
+}
+
+/**
+ * Returns true if `candidateStartNodeId` differs from `realStartNodeId` and has no
+ * adjacent allocated nodes in `tree` (safe to prune as a stray default start node).
+ */
+export function isDisconnectedWrongStartNode(
+  tree: PassiveTreeData,
+  candidateStartNodeId: number | undefined,
+  realStartNodeId: number | undefined,
+  allocatedNodeSet: ReadonlySet<number>,
+): boolean {
+  if (!candidateStartNodeId || !realStartNodeId || candidateStartNodeId === realStartNodeId) {
+    return false;
+  }
+  const node = tree.nodes[candidateStartNodeId];
+  if (!node) return false;
+  return !node.adjacent.some((adj) => allocatedNodeSet.has(adj));
 }

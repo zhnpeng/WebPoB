@@ -205,7 +205,7 @@ export function computeOffence(
   return aggregateFullDps(computeGroupOffence, build, globalDb, defence, uniqueGearResult, activePowerCharges, auraMinionDb, auraEnemyDb, preUniqueRes, postUniqueRes, expandPoe2LocalRunes);
 }
 
-function computeGroupOffence(
+export function computeGroupOffence(
   build: Build,
   baseBuses: ActorModBuses,
   _defence: CalcDefenceOutput,
@@ -1900,6 +1900,11 @@ function computeGroupOffence(
     finalBaseMin, finalBaseMax, doubleHitsDualWield, finalBaseAvg,
   } = computeOffenceBaseDamageResult;
   ({ effectiveness } = computeOffenceBaseDamageResult);
+  const explicitHitFalsePoe2 =
+    build.game === 'poe2' &&
+    (resolvedPartStats?.hit === false ||
+      (resolvedPartStats?.hit === undefined && activeDef.hit === false));
+  const isFakeHitPoe2 = build.game === 'poe2' && Boolean(activeSkillData?.fakeHit);
   const isPoe2DegenOnly = build.game === 'poe2' && effectiveSkillTypeSet.has('degenonlyspelldamage');
   const isPoe2PureDotPart = isPoe2DegenOnly ||
     (build.game === 'poe2' && activeNameLower === 'essence drain' && (resolvedPartStats?.partIndex ?? 1) === 2);
@@ -1910,7 +1915,7 @@ function computeGroupOffence(
     Object.values(specialSkillDmg.flatAddedDamage).some((range) => range.max > 0);
   const effectiveCanCrit = specialSkillDmg.canHit && !isPoe2DegenOnly && !activeSkillData?.noDirectHit &&
     (build.game !== 'poe2' || hasPoe2HitSource);
-  const effectiveCanHit = effectiveCanCrit && !isPoe2PureDotPart;
+  const effectiveCanHit = effectiveCanCrit && !isPoe2PureDotPart && !explicitHitFalsePoe2;
 
   // Step C: Enemy mitigation & DamageTaken from groupEnemyDb (with Double & Triple Damage + High-Impact Mine aura)
   const ruleset = getRuleset(build.game);
@@ -2084,7 +2089,7 @@ function computeGroupOffence(
   const cannotBeEvaded =
     skillDb.flag('HitsCantBeEvaded', flags, kwFlags) ||
     skillDb.flag('CannotBeEvaded', flags, kwFlags) ||
-    Boolean(activeSkillData?.cannotBeEvaded) || isNonWeaponAttack;
+    Boolean(activeSkillData?.cannotBeEvaded) || isFakeHitPoe2 || isNonWeaponAttack;
   const canExceedHitChance =
     build.game === 'poe2' &&
     isAttack &&
@@ -2463,7 +2468,7 @@ function computeGroupOffence(
   // Impale DPS (PoB 1 CalcOffence.lua:5648-5680: 10% stored PRE-MITIGATION phys hit * (1 + impaleEffect) * impaleStacks,
   // mitigated by enemy armour against the combined impale hit + EnemyImpalePhysicalDamageReduction, capped at 75% PDR)
   const spellCritImpales = build.game === 'poe1' && !isAttack && skillDb.flag('SpellCritInflictsImpale', flags, kwFlags);
-  const canImpale = isAttack || spellCritImpales;
+  const canImpale = effectiveCanHit && !isFakeHitPoe2 && (isAttack || spellCritImpales);
   const impaleChanceNonCrit = isAttack
     ? Math.min(100, Math.max(0, skillDb.sum('BASE', 'ImpaleChance', flags, kwFlags)))
     : 0;
@@ -2738,8 +2743,12 @@ function computeGroupOffence(
         flags: 0, keywordFlags: KeywordFlag.Poison, source: 'Poison double damage chance' });
     }
   }
-  // A non-hitting damage skill may still carry an intrinsic ailment, such as a poison cloud.
-  const hasAilmentDamageSource = build.game !== 'poe2' || effectiveCanHit || effectiveSkillTypeSet.has('damage') || effectiveSkillTypeSet.has('hit');
+  // A non-hitting damage skill may still carry an intrinsic ailment, such as a poison cloud or fakeHit ground.
+  const hasAilmentDamageSource =
+    build.game !== 'poe2' ||
+    (!explicitHitFalsePoe2 &&
+      (effectiveCanHit || effectiveSkillTypeSet.has('damage') || effectiveSkillTypeSet.has('hit'))) ||
+    isFakeHitPoe2;
   const dotResult = computeAuthenticAilmentAndSkillDots({
     game: build.game,
     skillDb,
@@ -2887,7 +2896,6 @@ function computeGroupOffence(
       skillDb.getEvalContext().conditions.WarcryMaxHit ||
         String(build.config.rawInputs?.warcryMode ?? '').toUpperCase() === 'MAX',
     );
-  const isFakeHitPoe2 = build.game === 'poe2' && Boolean(activeSkillData?.fakeHit);
   const pureNonHitDotPoe2 =
     build.game === 'poe2' &&
     !effectiveCanHit &&
@@ -3160,10 +3168,19 @@ function computeGroupOffence(
     instantLifeLeechPct,
   });
 
+  const canTriggerOnHit =
+    (effectiveCanHit ||
+      (build.game === 'poe2' &&
+        isPoe2DegenOnly &&
+        !explicitHitFalsePoe2 &&
+        (activeDef.modFlags & ModFlag.Hit) !== 0)) &&
+    !isFakeHitPoe2;
+  const triggerHitRate = canTriggerOnHit ? (hitRateForDps * hitChance) / 100 : 0;
+
   return {
     activeCount,
     fullDpsComponents: {
-      hitDps,
+      hitDps: effectiveHitDps,
       impaleDps,
       poisonDps,
       spellDotDps,
@@ -3178,11 +3195,11 @@ function computeGroupOffence(
       reservationDpsMult,
     },
     ...(sustainedFocus ? { bellTriggerRate: speedExact } : {}),
-    triggerSourceRates: { hitRate: hitRateForDps * hitChance / 100, useRate: speedExact, critChance },
-    attackHitRate: isAttack ? hitRateForDps * hitChance / 100 : 0,
+    triggerSourceRates: { hitRate: triggerHitRate, useRate: speedExact, critChance },
+    attackHitRate: isAttack ? triggerHitRate : 0,
     attackUseRate: isAttack && !isTrapSkill && !isMineSkill && !effectiveSkillTypeSet.has('totem') &&
       triggerRate === undefined ? hitRateForDps : 0,
-    attackCritRate: isAttack ? hitRateForDps * hitChance / 100 * critChance / 100 : 0,
+    attackCritRate: isAttack ? (triggerHitRate * critChance) / 100 : 0,
     offence: offenceOutput,
   };
 }

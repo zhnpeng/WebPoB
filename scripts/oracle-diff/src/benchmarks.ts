@@ -8624,6 +8624,143 @@ Implicits: 4
   <Notes/>
 </PathOfBuilding2>`,
   },
+  {
+    id: 'poe2_sync47_charged_slash_projectiles',
+    title: 'PoE 2 1.0 — Charged Slash Part 3 (Projectiles) Scales with Projectile Damage Only (PoB2 #2750)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Duelist" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Charged Slash Projectiles"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="3" classInternalId="3" ascendClassId="0" nodes="50986"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Charged Slash">
+        <Gem gemId="Metadata/Items/Gems/SkillGemChargedSlash" skillId="ChargedSlashPlayer" nameSpec="Charged Slash" variantId="ChargedSlash" level="20" quality="0" enabled="true" skillPart="3" statSetIndex="3">
+          <StatSetIndex grantedEffect="ChargedSlashPlayer" index="3"/>
+          <StatSetCalcsIndex grantedEffect="ChargedSlashPlayer" index="3"/>
+        </Gem>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: NORMAL
+Shortsword
+Implicits: 0
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="100% increased Projectile Damage
+100% increased Melee Damage
+100% increased Area Damage"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_sync47_spear_of_solaris_ignited_ground',
+    title: 'PoE 2 1.0 — Spear of Solaris Part 3 (Ignited Ground) fakeHit Zeroes Direct Hit DPS While Preserving Ignite (PoB2 #2750)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Huntress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Spear of Solaris Ignited Ground"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="8" classInternalId="8" ascendClassId="0" nodes="50459"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Spear of Solaris">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSpearOfSolaris" skillId="SpearOfSolarisPlayer" nameSpec="Spear of Solaris" variantId="SpearOfSolaris" level="20" quality="0" enabled="true" skillPart="3" statSetIndex="3">
+          <StatSetIndex grantedEffect="SpearOfSolarisPlayer" index="3"/>
+          <StatSetCalcsIndex grantedEffect="SpearOfSolarisPlayer" index="3"/>
+        </Gem>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: NORMAL
+Hardwood Spear
+Implicits: 0
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_sync47_explosive_shot_load_ammo',
+    title: 'PoE 2 1.0 — Explosive Shot Load Ammunition (mainActiveSkill=2) Has hit=false and Zero DPS (PoB2 #2750)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Mercenary" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Explosive Shot Load"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="9" classInternalId="9" ascendClassId="0" nodes="50986"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="2" mainActiveSkillCalcs="2" set1="true" set2="true" label="Explosive Shot">
+        <Gem gemId="Metadata/Items/Gems/SkillGemExplosiveShot" skillId="ExplosiveShotAmmoPlayer" nameSpec="Explosive Shot" variantId="ExplosiveShot" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: NORMAL
+Gemini Crossbow
+Implicits: 0
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="Adds 10 to 20 Fire Damage to Attacks"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_sync47_unearth_temp_minion_recently',
+    title: 'PoE 2 1.0 — Temporary Minion Skill (Raise Zombie) Sets UsedMinionSkillRecently (PoB2 #2750)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Temporary Minion UsedMinionSkillRecently"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Raise Zombie">
+        <Gem gemId="Metadata/Items/Gems/SkillGemRaiseZombie" skillId="RaiseZombiePlayer" nameSpec="Raise Zombie" variantId="RaiseZombie" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: NORMAL
+Silk Robe
+Implicits: 0
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Body Armour" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="100% increased maximum Energy Shield if you've used a Minion Skill Recently
+Minions deal 50% increased Damage if you've used a Minion Skill Recently"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
   ...acidicConcoctionBenchmarks,
   ...toxicQuiverBenchmarks,
   ...v1ParityBenchmarks,

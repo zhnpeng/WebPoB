@@ -318,6 +318,7 @@ export interface SkillPartDefinition {
   melee?: boolean;
   projectile?: boolean;
   area?: boolean;
+  hit?: boolean;
   critChance?: number;
   damageEffectiveness?: number;
   attackDamageMultiplierPct?: number;
@@ -375,6 +376,8 @@ export interface GemDefinition {
   excludeSkillTypes?: string[];
   modFlags: number;
   keywordFlags: number;
+  /** Explicit upstream `baseFlags.hit` override (e.g. `false` for non-hitting crossbow ammo/DoT skills). */
+  hit?: boolean;
   /** For active skills: base damage by type at level 20 (scales with gem level). */
   baseDamage?: Partial<Record<DamageType, [number, number]>>;
   /** For attack skills: weapon damage multiplier as percentage (e.g., 165 = 165% of base). */

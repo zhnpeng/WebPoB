@@ -484,6 +484,9 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
   for (const gemInst of mainGroup.gems) {
     if (!gemInst.enabled) continue;
     let def = getGemById(build.game, gemInst.gemId, build.tree.treeVersion);
+    if (!def && build.game === 'poe2' && /^poe2_.+ammoplayer$/i.test(gemInst.gemId)) {
+      def = getGemById('poe2', gemInst.gemId.slice(5), build.tree.treeVersion);
+    }
     // The former Artillery effect's second stat set predates the current
     // Ripwire metadata alias. PoB migrates those instances to Siege Ballista.
     if (build.game === 'poe2' && def?.id === 'poe2_artilleryballista' &&
@@ -723,6 +726,26 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       Math.min(effectiveActiveCandidates.length - 1, (mainGroup.mainActiveSkillIndex ?? 1) - 1),
     );
     let chosen = effectiveActiveCandidates[pickIdx];
+    if (
+      build.game === 'poe2' &&
+      !(mainGroup.mainActiveSkillIndex && mainGroup.mainActiveSkillIndex > 1) &&
+      chosen &&
+      chosen.def.id !== 'poe2_unloadammoplayer' &&
+      /AmmoPlayer$/i.test(chosen.inst.gemId)
+    ) {
+      const rawLower = chosen.inst.gemId.toLowerCase();
+      const ammoMatchIdx = effectiveActiveCandidates.findIndex(
+        (c) =>
+          c.inst.instanceId === chosen!.inst.instanceId &&
+          (c.def.id.toLowerCase() === rawLower ||
+            c.def.altIds?.some((a) => a.toLowerCase() === rawLower || /AmmoPlayer$/i.test(a))) &&
+          c.def.hit === false,
+      );
+      if (ammoMatchIdx >= 0) {
+        pickIdx = ammoMatchIdx;
+        chosen = effectiveActiveCandidates[pickIdx];
+      }
+    }
     if (input.targetActiveInstanceId) {
       const matchedPayloadIdx = effectiveActiveCandidates.findIndex(
         (c) => c.inst.instanceId === input.targetActiveInstanceId,

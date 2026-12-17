@@ -517,7 +517,7 @@ describe('Round 2 review regressions — authoritative levels and scoped modifie
   });
 
   it.each(['Spark', 'Fireball', 'Arc', 'Frostbolt', 'Lightning Bolt', 'Eye of Winter',
-    'Ball Lightning', 'Shard of Winter', "Candlemaker's Incinerate"])(
+    'Ball Lightning', 'Shard of Winter'])(
     'supports the hitting component of %s with Elemental Penetration', name => {
       const active = gemByNameOrId(name);
       expect(canSupportActiveSkill(gemByNameOrId('Elemental Penetration'), active)).toBe(true);
@@ -533,6 +533,20 @@ describe('Round 2 review regressions — authoritative levels and scoped modifie
       expect(after.hitDps).toBeCloseTo(before.hitDps * 1.6, 1);
     },
   );
+
+  it("treats Candlemaker's Incinerate as fakeHit (zero direct hit DPS while preserving DoT/Ignite)", () => {
+    const active = gemByNameOrId("Candlemaker's Incinerate");
+    expect(canSupportActiveSkill(gemByNameOrId('Elemental Penetration'), active)).toBe(true);
+    const build = makeBuild("Candlemaker's Incinerate");
+    build.skills[0]!.includeInFullDps = true;
+    build.config.customMods += '\nNever deal Critical Strikes';
+    const offence = calculateBuild(build).offence;
+    expect(offence.averageHit).toBe(0);
+    expect(offence.hitDps).toBe(0);
+    expect(offence.totalDps).toBe(0);
+    expect(offence.igniteDps).toBeGreaterThan(0);
+    expect(offence.fullDps).toBeGreaterThan(0);
+  });
 
   it.each(['Soulrend', 'Contagion', 'Soul Extraction', 'Essence Drain'])(
     'does not change chaos or pure DoT damage for %s', name => {
