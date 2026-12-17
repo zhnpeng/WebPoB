@@ -6,6 +6,7 @@ import type {
   GemInstance,
   Item,
   ItemRarity,
+  PassiveNodeVariantEffect,
   SkillGroup,
   SkippedGemDiagnostic,
   WeaponBaseStats,
@@ -32,6 +33,7 @@ import { parseCatalystQualityProperty } from '../itemParser.js';
 import {
   inferClassAndAscendancyFromNodes,
   isDisconnectedWrongStartNode,
+  matchPassiveVariantEffect,
   POE2_CLASS_ZH_ALIASES,
   POE2_V1_JEWEL_SLOTS,
 } from './exportMetadata.js';
@@ -734,17 +736,25 @@ export function parseWeGamePoe2BuildWithDiagnostics(
   const masteryEffects: Record<number, string> = {};
   const attributeOverrides: Record<number, 'str' | 'dex' | 'int'> = {};
   const nodeOverrides: Record<number, { name?: string; stats: string[] }> = {};
+  const matchWeGameVariantEffect = (
+    options: readonly PassiveNodeVariantEffect[] | undefined,
+    ov: { id?: string; name?: string; stats?: string[] },
+    ovNormalizedStats: readonly string[],
+  ): PassiveNodeVariantEffect | undefined =>
+    matchPassiveVariantEffect(options, {
+      id: ov.id,
+      name: cleanWeGameMarkup(ov.name ?? ''),
+      statLists: [ov.stats ?? [], ovNormalizedStats],
+    });
+
   for (const [rawNodeId, ov] of Object.entries(rawTree?.skill_overrides ?? {})) {
     if (!/^\d+$/.test(rawNodeId) || !ov) continue;
     const nodeId = resolveCanonicalPassiveNodeId(tree, Number(rawNodeId));
-    const name = cleanWeGameMarkup(ov.name ?? '').trim().toLowerCase();
-    const options = tree.nodes[nodeId]?.variantEffects;
-    const matched = options?.find(effect => name &&
-      [effect.name.en, effect.name.zh, effect.name.zhTw].some(n => n?.trim().toLowerCase() === name)) ??
-      options?.find(effect => String(effect.id) === ov.id);
-    if (matched) masteryEffects[nodeId] = String(matched.id);
     const ovId = (ov.id ?? '').toLowerCase();
     const ovStats = (ov.stats ?? []).map((s) => normalizeStatLineToEn(s)).filter(Boolean);
+    const options = tree.nodes[nodeId]?.variantEffects;
+    const matched = matchWeGameVariantEffect(options, ov, ovStats);
+    if (matched) masteryEffects[nodeId] = String(matched.id);
     if (
       (ov.grantedStrength && ov.grantedStrength > 0) ||
       ovId.includes('generic_attribute_strength') ||

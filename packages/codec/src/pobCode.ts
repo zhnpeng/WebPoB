@@ -2,6 +2,7 @@ import {
   inferClassAndAscendancyFromNodes,
   isDisconnectedWrongStartNode,
   isPoe2V1Tree,
+  matchPassiveVariantEffect,
   POE2_ASCENDANCY_META,
   POE2_CLASS_META,
   POE2_CLASS_ZH_ALIASES,
@@ -27,6 +28,7 @@ import {
   type Mod,
   type ModTag,
   type ModType,
+  type PassiveNodeVariantEffect,
   type SkillGroup,
   type SkillSetSpec,
   type TreeSpec,
@@ -95,6 +97,16 @@ function extractCanonicalModSourceTags(line: string): string {
     }
   }
   return tags.join('');
+}
+
+function matchPassiveVariantEffectFromOverride(
+  variantEffects: readonly PassiveNodeVariantEffect[],
+  override: { name?: string; stats: string[] },
+): PassiveNodeVariantEffect | undefined {
+  return matchPassiveVariantEffect(variantEffects, {
+    name: override.name,
+    statLists: [override.stats],
+  });
 }
 
 /**
@@ -1473,11 +1485,15 @@ export function xmlToBuild(xml: string): Build {
     const ws1ChildMatch = specInner.match(/<WeaponSet1\b[^>]*\bnodes="([^"]*)"/i);
     const ws2ChildMatch = specInner.match(/<WeaponSet2\b[^>]*\bnodes="([^"]*)"/i);
     const ws3ChildMatch = specInner.match(/<WeaponSet3\b[^>]*\bnodes="([^"]*)"/i);
-    const weaponSet1NodeIds = canonicalNodeIds(parseNodeList(ws1ChildMatch?.[1] ?? specAttrs.weaponSet1Nodes)).filter(keepSpecNode);
-    const weaponSet2NodeIds = canonicalNodeIds(parseNodeList(ws2ChildMatch?.[1] ?? specAttrs.weaponSet2Nodes)).filter(keepSpecNode);
-    const weaponSet3NodeIds = canonicalNodeIds(parseNodeList(ws3ChildMatch?.[1] ?? specAttrs.weaponSet3Nodes)).filter(keepSpecNode);
+    const rawWs1NodeIds = parseNodeList(ws1ChildMatch?.[1] ?? specAttrs.weaponSet1Nodes);
+    const rawWs2NodeIds = parseNodeList(ws2ChildMatch?.[1] ?? specAttrs.weaponSet2Nodes);
+    const rawWs3NodeIds = parseNodeList(ws3ChildMatch?.[1] ?? specAttrs.weaponSet3Nodes);
+    const weaponSet1NodeIds = canonicalNodeIds(rawWs1NodeIds).filter(keepSpecNode);
+    const weaponSet2NodeIds = canonicalNodeIds(rawWs2NodeIds).filter(keepSpecNode);
+    const weaponSet3NodeIds = canonicalNodeIds(rawWs3NodeIds).filter(keepSpecNode);
     const wsExclusiveSet = new Set<number>([...weaponSet1NodeIds, ...weaponSet2NodeIds, ...weaponSet3NodeIds]);
-    const rawSpecNodes = canonicalNodeIds(parseNodeList(specAttrs.nodes));
+    const rawUnmappedSpecNodes = parseNodeList(specAttrs.nodes);
+    const rawSpecNodes = canonicalNodeIds(rawUnmappedSpecNodes);
     let allocatedNodeIds = rawSpecNodes.filter(
       (id) => keepSpecNode(id) && !wsExclusiveSet.has(id),
     );
@@ -1532,12 +1548,21 @@ export function xmlToBuild(xml: string): Build {
       }
     }
     if (isFullSpecTree && !specAscendancyId) {
-      const inferred = inferClassAndAscendancyFromNodes(specTree, classes, [
-        ...allocatedNodeIds,
-        ...weaponSet1NodeIds,
-        ...weaponSet2NodeIds,
-        ...weaponSet3NodeIds,
-      ]);
+      // Inspect pre-canonical IDs first so ascendancy class-option shadow nodes
+      // (e.g. PoE 2 Abyssal Lich shadows) retain their distinct ascendancy identity.
+      const inferred =
+        inferClassAndAscendancyFromNodes(specTree, classes, [
+          ...rawUnmappedSpecNodes,
+          ...rawWs1NodeIds,
+          ...rawWs2NodeIds,
+          ...rawWs3NodeIds,
+        ]) ??
+        inferClassAndAscendancyFromNodes(specTree, classes, [
+          ...allocatedNodeIds,
+          ...weaponSet1NodeIds,
+          ...weaponSet2NodeIds,
+          ...weaponSet3NodeIds,
+        ]);
       if (inferred) {
         specClassId = inferred.classId;
         specAscendancyId = inferred.ascendancyId;
@@ -1623,6 +1648,22 @@ export function xmlToBuild(xml: string): Build {
       }
     }
     const specNodeOverrides = parseNodeOverrides(specInner);
+    if (game === 'poe2' && isFullSpecTree && Object.keys(specNodeOverrides).length > 0) {
+      for (const [nodeIdStr, ov] of Object.entries(specNodeOverrides)) {
+        const nodeId = canonicalNodeId(Number(nodeIdStr));
+        const node = specTree.nodes[nodeId];
+        if (!node?.variantEffects?.length) continue;
+        if (!getSelectedPassiveVariantEffect(node, masteryEffects[nodeId])) {
+          const matched = matchPassiveVariantEffectFromOverride(node.variantEffects, ov);
+          if (matched) {
+            masteryEffects[nodeId] = String(matched.id);
+          }
+        }
+        if (getSelectedPassiveVariantEffect(node, masteryEffects[nodeId])) {
+          delete specNodeOverrides[Number(nodeIdStr)];
+        }
+      }
+    }
     let specSecondaryAscendancyId =
       game === 'poe1'
         ? resolveBloodlineAscendancyId(specAttrs.secondaryAscendClassId)

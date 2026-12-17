@@ -25,6 +25,7 @@ import { parseCatalystQualityProperty } from './itemParser.js';
 import {
   inferClassAndAscendancyFromNodes,
   isDisconnectedWrongStartNode,
+  matchPassiveVariantEffect,
   POE2_CLASS_ZH_ALIASES,
   POE2_V1_JEWEL_SLOTS,
 } from './poe2/exportMetadata.js';
@@ -516,11 +517,16 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
   const legacyItems = itemsPayload as GggItemsResponse | undefined;
   const charMeta = oauthCharacter ?? (isRecord(legacyItems?.character) ? legacyItems.character : undefined);
 
-  const parsedHashes = canonicalNodeIds(parsePassiveHashes(passives?.hashes));
-  const parsedHashesEx = canonicalNodeIds(parsePassiveHashes(passives?.hashes_ex));
-  const weaponSet1NodeIds = canonicalNodeIds(parsePassiveHashes(oauthCharacter?.passives?.specialisations?.set1));
-  const weaponSet2NodeIds = canonicalNodeIds(parsePassiveHashes(oauthCharacter?.passives?.specialisations?.set2));
-  const weaponSet3NodeIds = canonicalNodeIds(parsePassiveHashes(oauthCharacter?.passives?.specialisations?.set3));
+  const rawParsedHashes = parsePassiveHashes(passives?.hashes);
+  const rawParsedHashesEx = parsePassiveHashes(passives?.hashes_ex);
+  const rawWeaponSet1NodeIds = parsePassiveHashes(oauthCharacter?.passives?.specialisations?.set1);
+  const rawWeaponSet2NodeIds = parsePassiveHashes(oauthCharacter?.passives?.specialisations?.set2);
+  const rawWeaponSet3NodeIds = parsePassiveHashes(oauthCharacter?.passives?.specialisations?.set3);
+  const parsedHashes = canonicalNodeIds(rawParsedHashes);
+  const parsedHashesEx = canonicalNodeIds(rawParsedHashesEx);
+  const weaponSet1NodeIds = canonicalNodeIds(rawWeaponSet1NodeIds);
+  const weaponSet2NodeIds = canonicalNodeIds(rawWeaponSet2NodeIds);
+  const weaponSet3NodeIds = canonicalNodeIds(rawWeaponSet3NodeIds);
   const equipment = oauthCharacter?.equipment ?? legacyItems?.items;
 
   const rawJewels: GggRawItem[] = [];
@@ -599,6 +605,13 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
     ...weaponSet2NodeIds,
     ...weaponSet3NodeIds,
   ]);
+  const allRawParsedNodes = [
+    ...rawParsedHashes,
+    ...rawParsedHashesEx,
+    ...rawWeaponSet1NodeIds,
+    ...rawWeaponSet2NodeIds,
+    ...rawWeaponSet3NodeIds,
+  ];
   const allParsedNodes = [
     ...parsedHashes,
     ...parsedHashesEx,
@@ -607,7 +620,9 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
     ...weaponSet3NodeIds,
   ];
   if (!ascendancyId && allParsedNodes.length > 0) {
-    const inferred = inferClassAndAscendancyFromNodes(tree, classes, allParsedNodes);
+    const inferred =
+      inferClassAndAscendancyFromNodes(tree, classes, allRawParsedNodes) ??
+      inferClassAndAscendancyFromNodes(tree, classes, allParsedNodes);
     if (inferred) {
       classId = inferred.classId;
       ascendancyId = inferred.ascendancyId;
@@ -644,12 +659,13 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
     if (!/^\d+$/.test(rawNodeId) || !override) continue;
     const nodeId = resolveCanonicalPassiveNodeId(tree, Number(rawNodeId));
     const node = tree.nodes[nodeId];
-    const name = cleanGggName(override.name).toLowerCase();
-    const matched = node?.variantEffects?.find(effect => name &&
-      [effect.name.en, effect.name.zh, effect.name.zhTw].some(n => n?.trim().toLowerCase() === name)) ??
-      node?.variantEffects?.find(effect => String(effect.id) === override.id);
-    if (matched) masteryEffects[nodeId] = String(matched.id);
     const stats = (override.stats ?? []).map(line => normalizeStatLineToPoe2En(line, { target: 'import' }));
+    const matched = matchPassiveVariantEffect(node?.variantEffects, {
+      id: override.id,
+      name: cleanGggName(override.name),
+      statLists: [override.stats ?? [], stats],
+    });
+    if (matched) masteryEffects[nodeId] = String(matched.id);
     for (const [attribute, field, stat] of [
       ['str', 'grantedStrength', 'Strength'], ['dex', 'grantedDexterity', 'Dexterity'],
       ['int', 'grantedIntelligence', 'Intelligence'],

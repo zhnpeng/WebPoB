@@ -117,11 +117,11 @@ describe('viewport LPT scheduling and deterministic report assembly', () => {
     ...cnFixtures.builds,
   ];
 
-  it('retains all real build fixtures and appends Crafting Simulator at the tail: 177 viewport tasks', () => {
+  it('retains all real build fixtures and appends Dirty Import Tree Parity at the tail: 179 viewport tasks', () => {
     const rows = buildE2eRows(builds, parse([]));
     const buildCount = builds.length;
     expect(buildCount).toBe(43);
-    expect(rows).toHaveLength(buildCount + 46);
+    expect(rows).toHaveLength(buildCount + 47);
     expect(rows.slice(0, buildCount).map(entry => entry.id)).toEqual(builds.map(entry => entry.id));
     expect(rows.slice(buildCount, buildCount + 27).map(entry => entry.id)).toEqual([
       'fn-poe1-nested-cluster-walkthrough',
@@ -166,7 +166,9 @@ describe('viewport LPT scheduling and deterministic report assembly', () => {
     expect(rows[buildCount + 44].game).toBe('poe2');
     expect(rows[buildCount + 45].id).toBe('fn-poe2-crafting-simulator');
     expect(rows[buildCount + 45].game).toBe('poe2');
-    expect(rows.filter(entry => entry.id.startsWith('fn-'))).toHaveLength(46);
+    expect(rows[buildCount + 46].id).toBe('fn-poe2-dirty-import-tree-parity');
+    expect(rows[buildCount + 46].game).toBe('poe2');
+    expect(rows.filter(entry => entry.id.startsWith('fn-'))).toHaveLength(47);
     const schedule = buildViewportSchedule(rows);
     expect(schedule).toHaveLength(rows.length * 2 - 1);
     expect(new Set(schedule.map(task => `${task.row.id}:${task.viewport.name}`)).size).toBe(rows.length * 2 - 1);
@@ -176,7 +178,7 @@ describe('viewport LPT scheduling and deterministic report assembly', () => {
 
   it('filters both row kinds without changing report order or the fixture inputs', () => {
     expect(buildE2eRows(builds, parse(['--builds-only'])).map(entry => entry.id)).toEqual(builds.map(entry => entry.id));
-    expect(buildE2eRows(builds, parse(['--fn-only']))).toHaveLength(46);
+    expect(buildE2eRows(builds, parse(['--fn-only']))).toHaveLength(47);
     expect(buildE2eRows(builds, parse([`--only=${fnId},${buildId}`])).map(entry => entry.id)).toEqual([buildId, fnId]);
     expect(buildE2eRows(builds, parse(['--game=poe2', '--builds-only', '--only=poe2-1_0-master-at-arms'])).map(entry => entry.id))
       .toEqual(['poe2-1_0-master-at-arms']);
@@ -206,6 +208,13 @@ describe('viewport LPT scheduling and deterministic report assembly', () => {
     expect(rows.map(entry => entry.id)).toEqual(['fn-poe2-weapon-set-3']);
     expect(buildViewportSchedule(rows).map(task => task.viewport.name)).toEqual(['desktop', 'mobile']);
     expect(() => parse(['--game=poe1', '--only=fn-poe2-weapon-set-3'])).toThrow('does not match --game poe1');
+  });
+
+  it('schedules PoE 2 1.0 dirty import tree parity for PoE 2 on both viewports only', () => {
+    const rows = buildE2eRows(builds, parse(['--game=poe2', '--only=fn-poe2-dirty-import-tree-parity']));
+    expect(rows.map(entry => entry.id)).toEqual(['fn-poe2-dirty-import-tree-parity']);
+    expect(buildViewportSchedule(rows).map(task => task.viewport.name)).toEqual(['desktop', 'mobile']);
+    expect(() => parse(['--game=poe1', '--only=fn-poe2-dirty-import-tree-parity'])).toThrow('does not match --game poe1');
   });
 
   it('recognizes live CN build IDs and rejects them when live checks are explicitly disabled', () => {

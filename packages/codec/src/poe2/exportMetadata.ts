@@ -1,4 +1,5 @@
-import type { CharacterClassDef, PassiveTreeData } from '@webpob/core';
+import type { CharacterClassDef, PassiveNodeVariantEffect, PassiveTreeData } from '@webpob/core';
+import { toSimplifiedZh } from '@webpob/i18n';
 
 /**
  * Official PoB 2 0.5 tree.lua class indices (`classes[1..8]`) & internal integer IDs (`integerId`).
@@ -211,20 +212,149 @@ export function inferClassAndAscendancyFromNodes(
     }
   }
   const counts = new Map<string, { classId: string; ascendancyId: string; count: number }>();
+  const shadowOverridesBase = new Map<string, Set<string>>();
   for (const id of nodeIds) {
-    const rawAsc = tree.nodes[id]?.ascendancyId?.trim();
+    const node = tree.nodes[id];
+    const rawAsc = node?.ascendancyId?.trim();
     if (!rawAsc || rawAsc.toLowerCase().startsWith('bloodline_')) continue;
     const owner = ascOwnerMap.get(rawAsc.toLowerCase());
     if (!owner) continue;
     const prev = counts.get(owner.ascendancyId);
     if (prev) prev.count += 1;
     else counts.set(owner.ascendancyId, { ...owner, count: 1 });
+    if (node?.shadowOfNodeId !== undefined) {
+      const baseRawAsc = tree.nodes[node.shadowOfNodeId]?.ascendancyId?.trim();
+      const baseOwner = baseRawAsc ? ascOwnerMap.get(baseRawAsc.toLowerCase()) : undefined;
+      if (baseOwner && baseOwner.ascendancyId !== owner.ascendancyId) {
+        let bases = shadowOverridesBase.get(owner.ascendancyId);
+        if (!bases) {
+          bases = new Set<string>();
+          shadowOverridesBase.set(owner.ascendancyId, bases);
+        }
+        bases.add(baseOwner.ascendancyId);
+      }
+    }
+  }
+  // A base ascendancy (e.g. Lich) can never allocate an overriding shadow ascendancy's nodes
+  // (e.g. Abyssal Lich), while the shadow ascendancy always allocates shared base nodes.
+  const overriddenBases = new Set<string>();
+  for (const [shadowAsc, bases] of shadowOverridesBase) {
+    const shadowEntry = counts.get(shadowAsc);
+    if (!shadowEntry) continue;
+    for (const baseAsc of bases) {
+      const baseEntry = counts.get(baseAsc);
+      if (baseEntry) {
+        shadowEntry.count += baseEntry.count;
+        overriddenBases.add(baseAsc);
+      }
+    }
   }
   let best: { classId: string; ascendancyId: string; count: number } | undefined;
   for (const entry of counts.values()) {
+    if (overriddenBases.has(entry.ascendancyId)) continue;
     if (!best || entry.count > best.count) best = entry;
   }
   return best ? { classId: best.classId, ascendancyId: best.ascendancyId } : undefined;
+}
+
+function normalizeVariantLine(text: string): string {
+  return text
+    .replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function splitVariantLines(lines: readonly string[]): { raw: Set<string>; sim: Set<string> } {
+  const raw = new Set<string>();
+  const sim = new Set<string>();
+  for (const entry of lines) {
+    for (const part of entry.split(/\r?\n/)) {
+      const cleaned = normalizeVariantLine(part);
+      if (!cleaned) continue;
+      raw.add(cleaned);
+      sim.add(toSimplifiedZh(cleaned).toLowerCase());
+    }
+  }
+  return { raw, sim };
+}
+
+/**
+ * Shared PoE 2 multi-choice passive variant matcher across PoB XML, WeGame, and GGG/OAuth importers.
+ * Resolution order: exact `id` -> unique localized `name` (EN/ZH-CN/ZH-TW + Simplified) ->
+ * unique stat-line set/subset match (splitting embedded newlines and stripping `[Key|Display]` markup).
+ */
+export function matchPassiveVariantEffect(
+  variantEffects: readonly PassiveNodeVariantEffect[] | undefined,
+  override: {
+    id?: string | number;
+    name?: string;
+    statLists?: ReadonlyArray<readonly string[]>;
+  },
+): PassiveNodeVariantEffect | undefined {
+  if (!variantEffects?.length) return undefined;
+
+  const rawId = override.id !== undefined ? String(override.id).trim() : '';
+  if (rawId) {
+    const byId = variantEffects.find((effect) => String(effect.id) === rawId);
+    if (byId) return byId;
+  }
+
+  const rawName = override.name ? normalizeVariantLine(override.name) : '';
+  const simName = rawName ? toSimplifiedZh(rawName).toLowerCase() : '';
+  const nameMatches = rawName
+    ? variantEffects.filter((effect) =>
+        [effect.name.en, effect.name.zh, effect.name.zhTw].some((candidate) => {
+          const norm = candidate ? normalizeVariantLine(candidate) : '';
+          return Boolean(norm) && (norm === rawName || toSimplifiedZh(norm).toLowerCase() === simName);
+        }),
+      )
+    : [];
+  if (nameMatches.length === 1) {
+    return nameMatches[0];
+  }
+
+  const statLists = (override.statLists ?? [])
+    .map((list) => splitVariantLines(list))
+    .filter((sets) => sets.raw.size > 0);
+  if (statLists.length === 0) return undefined;
+
+  const candidates = nameMatches.length > 1 ? nameMatches : variantEffects;
+  const effectLineSets = (effect: PassiveNodeVariantEffect) =>
+    [effect.stats, effect.statsZh, effect.statsZhTw]
+      .filter((arr): arr is string[] => Array.isArray(arr) && arr.length > 0)
+      .map((arr) => splitVariantLines(arr))
+      .filter((sets) => sets.raw.size > 0);
+
+  const isSetEqual = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
+    a.size === b.size && [...a].every((item) => b.has(item));
+  const isSubset = (sub: ReadonlySet<string>, sup: ReadonlySet<string>): boolean =>
+    sub.size > 0 && [...sub].every((item) => sup.has(item));
+
+  for (const { raw: ovRawSet, sim: ovSimSet } of statLists) {
+    const exactMatches = candidates.filter((effect) =>
+      effectLineSets(effect).some(
+        ({ raw, sim }) => isSetEqual(ovRawSet, raw) || isSetEqual(ovSimSet, sim),
+      ),
+    );
+    if (exactMatches.length === 1) return exactMatches[0];
+
+    const ovSubsetMatches = candidates.filter((effect) =>
+      effectLineSets(effect).some(
+        ({ raw, sim }) => isSubset(ovRawSet, raw) || isSubset(ovSimSet, sim),
+      ),
+    );
+    if (ovSubsetMatches.length === 1) return ovSubsetMatches[0];
+
+    const effSubsetMatches = candidates.filter((effect) =>
+      effectLineSets(effect).some(
+        ({ raw, sim }) => isSubset(raw, ovRawSet) || isSubset(sim, ovSimSet),
+      ),
+    );
+    if (effSubsetMatches.length === 1) return effSubsetMatches[0];
+  }
+
+  return undefined;
 }
 
 /**

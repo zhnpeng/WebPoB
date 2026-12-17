@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.9.33",
+    "date": "2026-12-17",
+    "notes": {
+      "zh-CN": [
+        "修复 PoE 2 1.0 多选升华节点在导入简／繁体中文覆盖条目（例如刺客「遁入暗影」的「无踪幽影」子项，覆盖全部 15 处多选升华节点）时未能自动还原为官方选中态的问题，同时修正「深渊巫妖」在仅凭已分配升华节点推断升华时被误判为普通「巫妖」的边界情况。"
+      ],
+      "zh-TW": [
+        "修復 PoE 2 1.0 多選昇華節點於匯入簡／繁體中文覆寫條目（例如刺客「遁入暗影」的「靈巧幽影」子項，涵蓋全部 15 處多選昇華節點）時未能自動還原為官方選中態的問題，同時修正「深淵妖巫」僅依已分配昇華節點推斷昇華時被誤判為一般「巫妖」的邊界情況。"
+      ],
+      "en": [
+        "Fixed PoE 2 1.0 multi-choice ascendancy overrides (including Simplified/Traditional Chinese names such as Assassin's Into the Shadows / Elusive Shade, across all 15 multi-choice ascendancy nodes) not restoring their selected option state on import, and fixed Abyssal Lich builds inferring as Lich when class metadata is omitted."
+      ]
+    }
+  },
+  {
     "version": "0.9.32",
     "date": "2026-12-17",
     "notes": {
