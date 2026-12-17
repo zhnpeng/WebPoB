@@ -374,13 +374,20 @@ const getTreeBucket = (game: GameId): Map<string, PassiveTreeData> => {
 
 /**
  * Returns true when an official full tree is loaded for `game`. When `treeVersion`
- * is supplied, only that specific historical version counts.
+ * is supplied, only that specific version counts. Passing `'latest'` requires the
+ * manifest-pinned latest tree version to be loaded (never short-circuiting on a
+ * previously loaded historical tree such as `0_5` when `1_0` is latest).
  */
 export function hasOfficialTreeLoaded(game: GameId, treeVersion?: string): boolean {
   const bucket = getTreeBucket(game);
-  if (treeVersion) {
+  if (treeVersion && treeVersion !== 'latest') {
     return Boolean(bucket.get(normalizeTreeVersion(treeVersion))?.isOfficialFull);
   }
+  const latest = getLatestTreeVersion(game);
+  if (latest) {
+    return Boolean(bucket.get(normalizeTreeVersion(latest))?.isOfficialFull);
+  }
+  if (treeVersion === 'latest') return false;
   return [...bucket.values()].some((t) => t.isOfficialFull);
 }
 

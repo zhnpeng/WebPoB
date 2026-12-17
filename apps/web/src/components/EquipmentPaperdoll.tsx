@@ -174,7 +174,9 @@ export function EquipmentPaperdoll({ build, locale, equipmentSlots, selectedSlot
     const item = itemAt(slot);
     const ghost = slot === offWeaponSlot && !item && mainWeaponTwoHanded ? mainWeapon : undefined;
     const selected = selectedJewelSocketId === null && !selectedSubSocketKey && selectedSlot === slot;
-    const disabled = Boolean(disabledSlots?.[slot]);
+    const disabledReason = disabledSlots?.[slot];
+    const disabled = Boolean(disabledReason);
+    const localizedDisabledReason = disabledReason ? localizedText(disabledReason, locale) : '';
     const supply = supplies.includes(slot);
     const active = Boolean(build.activeFlaskSlots?.[slot]);
     const slotLabel = getSlotLabel(locale, slot);
@@ -182,10 +184,11 @@ export function EquipmentPaperdoll({ build, locale, equipmentSlots, selectedSlot
     const display = item ? resolveLocalizedItemDisplay(item, locale, build.game) : null;
     const title = display ? localizedText(display.listTitle, locale, slotLabel) : uiText(locale, '空槽位', 'Empty slot', '空槽位');
     const disabledLabel = uiText(locale, '已禁用', 'Disabled', '已停用');
+    const disabledSuffix = localizedDisabledReason ? ` (${localizedDisabledReason})` : '';
     return <div key={slot} className={`relative min-w-0 ${extraClass}`}>
       <button type="button" data-testid={`paperdoll-slot-${slot}`} aria-pressed={selected}
-        aria-label={`${slotLabel}: ${title}${disabled ? ` · ${disabledLabel}` : ''}`}
-        title={disabled ? `${slotLabel} · ${disabledLabel}` : `${slotLabel}: ${title}`}
+        aria-label={`${slotLabel}: ${title}${disabled ? ` · ${disabledLabel}${disabledSuffix}` : ''}`}
+        title={disabled ? `${slotLabel} · ${disabledLabel}${disabledSuffix}` : `${slotLabel}: ${title}`}
         onClick={() => onSelectSlot(slot)} onMouseEnter={event => enter(event, item)} onMouseLeave={() => setHover(null)} onBlur={() => setHover(null)}
         className={`relative flex h-full w-full min-w-0 flex-col items-center justify-center gap-0.5 overflow-hidden rounded border px-0.5 py-1 transition-colors hover:bg-[#171d2b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${selected ? 'ring-2 ring-amber-400/90 bg-[#171d2b]' : 'bg-[#0b0f19]'} ${disabled ? 'border-rose-500/70' : 'border-[#252c40]'}`}>
         <ItemIcon game={build.game} item={item ?? ghost} slotHint={slot} variant="slot" width={width} height={height} decorative className={ghost ? 'opacity-30 grayscale' : ''} />

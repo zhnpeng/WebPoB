@@ -1048,22 +1048,33 @@ export async function loadOfficialTree(
 ): Promise<PassiveTreeData> {
   // Optional constants hydrate independently; a missing asset never blocks the tree.
   void loadOfficialGameConstants(game, basePath);
-  const requested = normalizeVersionKey(treeVersion);
+  const isExplicitLatest = treeVersion === 'latest';
+  const requested = isExplicitLatest ? '' : normalizeVersionKey(treeVersion);
 
   if (requested && hasOfficialTreeLoaded(game, requested)) {
     return getTreeForGame(game, requested);
   }
-  if (!requested && hasOfficialTreeLoaded(game)) {
+  if (isExplicitLatest && hasOfficialTreeLoaded(game, 'latest')) {
+    return getTreeForGame(game);
+  }
+  if (!requested && !isExplicitLatest && hasOfficialTreeLoaded(game)) {
     return getTreeForGame(game);
   }
 
   const manifest = await loadDataManifest(basePath);
-  const file = resolveTreeFileFromManifest(manifest, game, treeVersion) ?? OFFICIAL_TREE_FILES[game];
+  const manifestLatest = manifest?.games?.[game]?.latestTreeVersion;
+  if (manifestLatest) setLatestTreeVersion(game, manifestLatest);
+  if (isExplicitLatest && manifestLatest && hasOfficialTreeLoaded(game, manifestLatest)) {
+    return getTreeForGame(game, manifestLatest);
+  }
+  const file =
+    resolveTreeFileFromManifest(manifest, game, isExplicitLatest ? undefined : treeVersion) ??
+    OFFICIAL_TREE_FILES[game];
   let payload: CompactTreePayload;
   try {
     payload = await fetchVersionedDataJson<CompactTreePayload>(basePath, file, manifest);
   } catch (err) {
-    if (hasOfficialTreeLoaded(game)) return getTreeForGame(game, treeVersion);
+    if (hasOfficialTreeLoaded(game)) return getTreeForGame(game, isExplicitLatest ? undefined : treeVersion);
     const status = err instanceof DataFetchHttpError ? err.status : 'network';
     throw new Error(`Failed to load official ${game} tree (${status})`);
   }
@@ -1077,7 +1088,6 @@ export async function loadOfficialTree(
   registerTreeData(tree);
   // Pin the manifest's latest version as the active tree even when we just loaded a
   // historical version for an old share link.
-  const manifestLatest = manifest?.games?.[game]?.latestTreeVersion;
   if (manifestLatest) setLatestTreeVersion(game, manifestLatest);
   return tree;
 }

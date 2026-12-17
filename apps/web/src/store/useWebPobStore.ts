@@ -33,6 +33,7 @@ import {
   getAscendancyStartNodeId,
   getClassesForGame,
   getGemsForGame,
+  getLatestTreeVersion,
   getSampleBuild,
   getTreeForGame,
   hasOfficialTreeLoaded,
@@ -734,20 +735,28 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
 
     ensureOfficialDataLoaded: async (gameArg, treeVersionArg) => {
       const game = gameArg ?? get().build.game;
+      const wantsLatest = treeVersionArg === 'latest';
       // For the active game, an omitted version means the selected tree, not latest.
-      treeVersionArg ??= get().build.game === game ? get().build.tree.treeVersion : undefined;
+      // Live importers (WeGame, Maxroll, Character) explicitly pass `'latest'` so a
+      // previously saved historical build in localStorage (e.g. PoE 2 `0_5`) never
+      // hijacks a `1_0` import onto an outdated passive tree.
+      const effectiveVersion = wantsLatest
+        ? 'latest'
+        : (treeVersionArg ?? (get().build.game === game ? get().build.tree.treeVersion : undefined));
       const activeLocale = get().locale;
       const pendingUrlImport = hasPendingUrlBuildImport();
       // Boot the calc Web Worker in parallel with main-thread Stage 1 data fetches.
-      warmCalcWorker(game, treeVersionArg, activeLocale);
-      // A specific historical tree version only short-circuits when THAT version is loaded.
-      if (treeVersionArg ? hasOfficialTreeLoaded(game, treeVersionArg) : hasOfficialTreeLoaded(game)) {
+      warmCalcWorker(game, wantsLatest ? undefined : effectiveVersion, activeLocale);
+      // A specific historical tree version (or explicit `'latest'`) only short-circuits
+      // when THAT exact version is loaded.
+      if (effectiveVersion ? hasOfficialTreeLoaded(game, effectiveVersion) : hasOfficialTreeLoaded(game)) {
         await Promise.all([
           loadOfficialClasses(game, '/data'),
           pendingUrlImport ? get().ensureBuildCodecDataLoaded(game) : Promise.resolve(),
           activeLocale === 'zh-TW' ? get().ensureLocaleOverlayLoaded(game, activeLocale) : Promise.resolve(),
         ]);
-        if (get().build.game === game && normalizeTreeVersion(get().build.tree.treeVersion) === normalizeTreeVersion(treeVersionArg)) {
+        const expectedVersion = wantsLatest ? getLatestTreeVersion(game) : effectiveVersion;
+        if (get().build.game === game && normalizeTreeVersion(get().build.tree.treeVersion) === normalizeTreeVersion(expectedVersion)) {
           if (!officialLoadCount) set({ dataLoading: false });
           if (!get().calcReady) {
             const curBuild = get().build;
@@ -765,7 +774,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       }
       const activeBuild = get().build;
       const affectsActiveBuild = activeBuild.game === game &&
-        (!treeVersionArg || activeBuild.tree.treeVersion === treeVersionArg);
+        (!effectiveVersion || (!wantsLatest && activeBuild.tree.treeVersion === effectiveVersion));
       if (affectsActiveBuild) ++calcSeq;
       ++officialLoadCount;
       set({ dataLoading: true, ...(affectsActiveBuild ? { calcReady: false } : {}) });
@@ -777,7 +786,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         const manifest = await loadDataManifest('/data');
         const [, tree] = await Promise.all([
           loadOfficialClasses(game, '/data'),
-          loadOfficialTree(game, '/data', treeVersionArg),
+          loadOfficialTree(game, '/data', effectiveVersion),
           pendingUrlImport ? get().ensureBuildCodecDataLoaded(game) : Promise.resolve(),
           hasSocketedJewels
             ? Promise.all([
@@ -799,7 +808,12 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             : Promise.resolve(null),
         ]);
         const cur = get().build;
-        if (cur.game === game && (!treeVersionArg || cur.tree.treeVersion === treeVersionArg)) {
+        if (
+          cur.game === game &&
+          (!effectiveVersion ||
+            (!wantsLatest && cur.tree.treeVersion === effectiveVersion) ||
+            (wantsLatest && normalizeTreeVersion(cur.tree.treeVersion) === normalizeTreeVersion(tree.version)))
+        ) {
           // If current build is a sample build created before official tree loaded, upgrade to official sample path
           const isStarterSample =
             (cur.id === 'sample-poe1-arc' || cur.id === 'sample-poe2-spark') &&

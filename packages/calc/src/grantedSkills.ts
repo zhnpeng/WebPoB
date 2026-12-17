@@ -6,7 +6,7 @@ import { hasPoe2ProsperosCoins } from './poe2/prosperosCoins.js';
  */
 
 import { hasPoe2AdditionalWeaponSet } from './poe2/weaponSets.js';
-import { isVariantActiveForItem, isProsperoCoinSlot, getAllWeaponSetNodeIds, getWeaponSetNodeIds, isSlotActiveForWeaponSet, getWeaponSetForSlot, ALL_WEAPON_SETS } from '@webpob/core';
+import { isVariantActiveForItem, isProsperoCoinSlot, POE2_EXTRA_RING_SLOT, hasPoe2ExtraRingSlotUnlock, getAllWeaponSetNodeIds, getWeaponSetNodeIds, isSlotActiveForWeaponSet, getWeaponSetForSlot, ALL_WEAPON_SETS } from '@webpob/core';
 import type { Build, EquipmentSlotId, GemDefinition, LocalizedText, SkillGroup, WeaponSetId } from '@webpob/core';
 import { areNodeUnlockConstraintsMet, getSelectedPassiveVariantEffect, resolvePassiveUnlockSet, getBaseItemStats, getGemById, getGemsForGame, getTreeForGame, resolveGemFromPobRef, resolveCanonicalPassiveNodeId, resolvePassiveNodeForClass } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
@@ -161,6 +161,7 @@ export function discoverGrantedSkills(
       const item = itemId ? build.items[itemId] : undefined;
       if (!item || (getWeaponSetForSlot(slot) === 3 && !thirdSetUnlocked)) continue;
       if (isProsperoCoinSlot(slot) && !hasPoe2ProsperosCoins(build)) continue;
+      if (slot === POE2_EXTRA_RING_SLOT && !hasPoe2ExtraRingSlotUnlock(build)) continue;
       if ((slot.startsWith('Flask ') || slot.startsWith('Charm ')) && !build.activeFlaskSlots?.[slot as EquipmentSlotId]) continue;
       if (!activeItemLines(item).some(line => /^Cannot use Shield Skills$/i.test(cleanLine(line)))) continue;
       const slotSet = getWeaponSetForSlot(slot);
@@ -254,6 +255,7 @@ export function discoverGrantedSkills(
     if (!itemId) continue;
     const slot = rawSlot as EquipmentSlotId;
     if (build.game === 'poe2' && isProsperoCoinSlot(slot) && !hasPoe2ProsperosCoins(build)) continue;
+    if (build.game === 'poe2' && slot === POE2_EXTRA_RING_SLOT && !hasPoe2ExtraRingSlotUnlock(build)) continue;
     if (build.game === 'poe2' && getWeaponSetForSlot(slot) === 3 && !thirdSetUnlocked) continue;
     if (!includeInactive && !isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game)) continue;
     if (!includeInactive && (slot.startsWith('Flask ') || slot.startsWith('Charm ')) && !build.activeFlaskSlots?.[slot]) {

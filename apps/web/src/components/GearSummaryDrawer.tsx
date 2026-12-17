@@ -1,4 +1,10 @@
-import { isSlotActiveForWeaponSet, POE2_WEAPON_SET_3_SLOTS } from '@webpob/core';
+import {
+  isSlotActiveForWeaponSet,
+  POE2_WEAPON_SET_3_SLOTS,
+  POE2_EXTRA_RING_SLOT,
+  hasExtraRingSlotUiState,
+  hasPoe2ExtraRingSlotUnlock,
+} from '@webpob/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -230,10 +236,35 @@ function accumulateModLine(totals: GearTotals, rawLine: string) {
   }
 }
 
+function getGearSummarySlots(build: Build): EquipmentSlotId[] {
+  const ruleset = getRuleset(build.game);
+  const slots = [...ruleset.equipmentSlots];
+  const includeRing3 =
+    build.game === 'poe2'
+      ? hasExtraRingSlotUiState(build)
+      : Boolean(build.equipped[POE2_EXTRA_RING_SLOT]);
+  if (includeRing3 && !slots.includes(POE2_EXTRA_RING_SLOT)) {
+    const ring2Idx = slots.indexOf('Ring 2');
+    if (ring2Idx >= 0) slots.splice(ring2Idx + 1, 0, POE2_EXTRA_RING_SLOT);
+    else slots.push(POE2_EXTRA_RING_SLOT);
+  }
+  return slots;
+}
+
 function getActiveEquippedEntries(build: Build): Array<{ slot: EquipmentSlotId; item: Item }> {
   const ruleset = getRuleset(build.game);
+  const includeRing3 =
+    build.game === 'poe2'
+      ? hasPoe2ExtraRingSlotUnlock(build)
+      : Boolean(build.equipped[POE2_EXTRA_RING_SLOT]);
+  const slots = new Set<EquipmentSlotId>([
+    ...ruleset.equipmentSlots,
+    ...(build.game === 'poe2' ? POE2_WEAPON_SET_3_SLOTS : []),
+    ...(includeRing3 ? [POE2_EXTRA_RING_SLOT] : []),
+  ]);
   const out: Array<{ slot: EquipmentSlotId; item: Item }> = [];
-  for (const slot of new Set([...ruleset.equipmentSlots, ...(build.game === 'poe2' ? POE2_WEAPON_SET_3_SLOTS : [])])) {
+  for (const slot of slots) {
+    if (build.game === 'poe2' && slot === POE2_EXTRA_RING_SLOT && !includeRing3) continue;
     if (build.game === 'poe2' && !isSlotActiveForWeaponSet(slot, build.activeWeaponSet)) continue;
     if (slot.startsWith('Flask ') && !build.activeFlaskSlots?.[slot]) continue;
     if (slot.startsWith('Charm ') && !build.activeFlaskSlots?.[slot]) continue;
@@ -247,8 +278,18 @@ function getActiveEquippedEntries(build: Build): Array<{ slot: EquipmentSlotId; 
 function computeGearTotals(build: Build): GearTotals {
   const totals: GearTotals = { ...EMPTY_TOTALS, gemLevelLines: [] };
   const entries = getActiveEquippedEntries(build);
+  const includeRing3 =
+    build.game === 'poe2'
+      ? hasPoe2ExtraRingSlotUnlock(build)
+      : Boolean(build.equipped[POE2_EXTRA_RING_SLOT]);
   totals.itemCount = entries.length;
-  totals.activeSlots = [...new Set([...getRuleset(build.game).equipmentSlots, ...(build.game === 'poe2' ? POE2_WEAPON_SET_3_SLOTS : [])])].filter(
+  totals.activeSlots = [
+    ...new Set<EquipmentSlotId>([
+      ...getRuleset(build.game).equipmentSlots,
+      ...(build.game === 'poe2' ? POE2_WEAPON_SET_3_SLOTS : []),
+      ...(includeRing3 ? [POE2_EXTRA_RING_SLOT] : []),
+    ]),
+  ].filter(
     (slot) => build.game !== 'poe2' || isSlotActiveForWeaponSet(slot, build.activeWeaponSet),
   ).length;
 
@@ -319,7 +360,7 @@ const TRADE_FILTER_LABELS: Record<TradeFilterId, { en: string; zh: string; unit:
 
 const WEAPON_SLOTS: EquipmentSlotId[] = ['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap', 'Weapon 1 Set 3', 'Weapon 2 Set 3'];
 const ARMOUR_SLOTS: EquipmentSlotId[] = ['Helmet', 'Body Armour', 'Gloves', 'Boots'];
-const ACCESSORY_SLOTS: EquipmentSlotId[] = ['Amulet', 'Ring 1', 'Ring 2', 'Belt'];
+const ACCESSORY_SLOTS: EquipmentSlotId[] = ['Amulet', 'Ring 1', 'Ring 2', 'Ring 3', 'Belt'];
 
 function applicableFilters(slot: EquipmentSlotId, category?: string): TradeFilterId[] {
   const list: TradeFilterId[] = ['life'];
@@ -351,6 +392,7 @@ const TRADE_CATEGORY: Partial<Record<EquipmentSlotId, { poe1: string; poe2: stri
   Amulet: { poe1: 'accessory.amulet', poe2: 'accessory.amulet' },
   'Ring 1': { poe1: 'accessory.ring', poe2: 'accessory.ring' },
   'Ring 2': { poe1: 'accessory.ring', poe2: 'accessory.ring' },
+  'Ring 3': { poe1: 'accessory.ring', poe2: 'accessory.ring' },
   Belt: { poe1: 'accessory.belt', poe2: 'accessory.belt' },
 };
 
@@ -510,14 +552,16 @@ export function GearSummaryDrawer({
   const dialogRef = useTradeDialogFocus(open);
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
 
+  const drawerSlots = useMemo(() => getGearSummarySlots(build), [build]);
+
   useEffect(() => {
     if (open) {
       if (!wasOpen.current) setTradeSlot(selectedSlot);
-      if (!getRuleset(build.game).equipmentSlots.includes(tradeSlot)) setTradeSlot(selectedSlot);
+      if (!drawerSlots.includes(tradeSlot)) setTradeSlot(selectedSlot);
       void ensureSecondaryDataLoaded(build.game);
     } else setCompareSlot(null);
     wasOpen.current = open;
-  }, [open, selectedSlot, build.game, ensureSecondaryDataLoaded]);
+  }, [open, selectedSlot, build.game, drawerSlots, ensureSecondaryDataLoaded]);
 
   const totals = useMemo(() => computeGearTotals(build), [build]);
   const tree = useMemo(() => {
@@ -528,7 +572,6 @@ export function GearSummaryDrawer({
     () => listBuildJewelSocketEntries(build, tree, locale),
     [build, tree, locale],
   );
-  const ruleset = getRuleset(build.game);
   const activeSlot = tradeSlot;
 
   const activeItem = build.items[build.equipped[activeSlot] ?? ''];
@@ -710,10 +753,12 @@ export function GearSummaryDrawer({
               {l('逐槽位概览', 'Per-Slot Overview')}
             </h3>
             <div className="space-y-1">
-              {ruleset.equipmentSlots.map((slot) => {
+              {drawerSlots.map((slot) => {
                 const itemId = build.equipped[slot];
                 const item = itemId ? build.items[itemId] : undefined;
                 const isMissingCore = !item && CORE_SLOTS.includes(slot);
+                const isLockedExtraRing =
+                  build.game === 'poe2' && slot === POE2_EXTRA_RING_SLOT && !hasPoe2ExtraRingSlotUnlock(build);
                 return (
                   <button
                     key={slot}
@@ -725,9 +770,11 @@ export function GearSummaryDrawer({
                     className={`w-full flex items-center justify-between gap-2 rounded px-2 py-1 text-left text-xs border transition cursor-pointer ${
                       selectedSlot === slot
                         ? 'bg-[#191e2c] border-amber-500/60'
-                        : isMissingCore
-                          ? 'bg-amber-500/5 border-amber-500/25 hover:border-amber-500/45'
-                          : 'bg-[#0c0e15] border-[#212738] hover:border-[#2f3850]'
+                        : isLockedExtraRing
+                          ? 'bg-rose-500/5 border-rose-500/35 hover:border-rose-500/55'
+                          : isMissingCore
+                            ? 'bg-amber-500/5 border-amber-500/25 hover:border-amber-500/45'
+                            : 'bg-[#0c0e15] border-[#212738] hover:border-[#2f3850]'
                     }`}
                   >
                     <ItemIcon game={build.game} item={item} slotHint={slot} size="xs" decorative />
@@ -738,7 +785,7 @@ export function GearSummaryDrawer({
                       {item ? (() => {
                         const disp = resolveLocalizedItemDisplay(item, locale, build.game);
                         return (
-                          <span className={`font-semibold ${RARITY_TEXT[item.rarity]}`}>
+                          <span className={`font-semibold ${RARITY_TEXT[item.rarity]} ${isLockedExtraRing ? 'opacity-50 line-through' : ''}`}>
                             {disp.listTitle}
                             {disp.listSecondary && item.rarity === 'RARE' && (
                               <span className="text-zinc-400 font-normal"> · {disp.listSecondary}</span>
@@ -751,6 +798,11 @@ export function GearSummaryDrawer({
                         </span>
                       )}
                     </span>
+                    {isLockedExtraRing && (
+                      <span className="text-[9px] px-1 py-0.5 rounded bg-rose-500/15 border border-rose-500/40 text-rose-300 shrink-0">
+                        {uiText(locale, '已禁用', 'Disabled', '已停用')}
+                      </span>
+                    )}
                     {item && (
                       <span className="text-[10px] font-mono text-zinc-400 min-w-0 max-w-[25%] sm:max-w-[9rem] truncate">
                         {quickStatPill(item, locale)}
@@ -856,7 +908,7 @@ export function GearSummaryDrawer({
                 onChange={(e) => setTradeSlot(e.target.value as EquipmentSlotId)}
                 className="pob-input rounded px-2 py-0.5 text-[11px]"
               >
-                {ruleset.equipmentSlots.map((slot) => (
+                {drawerSlots.map((slot) => (
                   <option key={slot} value={slot}>
                     {getSlotLabel(locale, slot)}
                   </option>
