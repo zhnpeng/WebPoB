@@ -1,3 +1,7 @@
+## v0.9.34 - 2026-12-17
+
+- Add real PoE 2 1.0 WeGame JSON regression fixtures and live E2E links; fix WeGame GetJewels RequestFail retry, Infiltrator Target: Cadigan's Forge multi-choice override resolution, Pale Sovereign's Demand jewel mapping, and PoE 2 1.0 CN extra-damage/ES-threshold normalization
+
 ## v0.9.33 - 2026-12-17
 
 - Unify PoE 2 1.0 multi-choice ascendancy override resolution across EN/ZH-CN/ZH-TW, fix mixed Abyssal Lich inference, and add full-matrix import topology and browser dirty-import E2E gates
