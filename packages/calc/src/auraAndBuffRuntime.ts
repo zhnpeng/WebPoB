@@ -1101,20 +1101,25 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
   }> = [];
   const resolvedMainIdx = build.skills.findIndex((g) => g.id === build.mainSkillGroupId);
   const mainGroupIndex = resolvedMainIdx >= 0 ? resolvedMainIdx : 0;
-  if (build.game === 'poe1') {
-    const mainDef = build.skills[mainGroupIndex]?.gems
-      .filter((gem) => gem.enabled)
-      .map((gem) => lookupGem('poe1', gem.gemId))
-      .find((gem) => gem?.category === 'active');
-    const mainTypes = new Set(mainDef?.skillTypes?.map((type) => type.toLowerCase()));
-    const mainTags = new Set(mainDef?.tags.map((tag) => tag.toLowerCase()));
-    const usedTemporaryMinionSkill = mainTags.has('minion') && mainTypes.has('duration') &&
-      !['triggered', 'trapped', 'remotemined', 'summonstotem', 'permanentminion'].some((type) => mainTypes.has(type)) &&
-      !mainTags.has('herald') && !mainTags.has('aura');
-    if (usedTemporaryMinionSkill || playerDb.getEvalContext().conditions.UsedMinionSkillRecently) {
-      playerDb.setCondition('UsedMinionSkillRecently', true);
-      minionDb.setCondition('UsedMinionSkillRecently', true);
-    }
+  const mainDef = build.skills[mainGroupIndex]?.gems
+    .filter((gem) => gem.enabled)
+    .map((gem) => lookupGem(build.game, gem.gemId))
+    .find((gem) => gem?.category === 'active');
+  const mainTypes = new Set(mainDef?.skillTypes?.map((type) => type.toLowerCase()));
+  const mainTags = new Set(mainDef?.tags.map((tag) => tag.toLowerCase()));
+  const usedTemporaryMinionSkill =
+    (mainTags.has('minion') || mainTypes.has('minion') || mainTypes.has('createsminion')) &&
+    (mainTypes.has('duration') || (build.game === 'poe2' && mainTags.has('duration'))) &&
+    !['triggered', 'trapped', 'remotemined', 'summonstotem', 'permanentminion', 'persistent', 'hasreservation'].some(
+      (type) => mainTypes.has(type),
+    ) &&
+    !['herald', 'aura', 'persistent', 'totem', 'trap', 'mine', 'trigger'].some((tag) => mainTags.has(tag));
+  if (
+    (usedTemporaryMinionSkill && build.config.rawInputs?.conditionUsedMinionSkillRecently !== false) ||
+    playerDb.getEvalContext().conditions.UsedMinionSkillRecently
+  ) {
+    playerDb.setCondition('UsedMinionSkillRecently', true);
+    minionDb.setCondition('UsedMinionSkillRecently', true);
   }
   // PoE 2 `Ice Bite I/II` GlobalEffect support buff:
   // Only applies when linked to an Attack/Warcry active skill (never spells like Orb of Storms / Ice Nova),

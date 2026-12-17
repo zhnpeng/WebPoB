@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.9.32",
+    "date": "2026-12-17",
+    "notes": {
+      "zh-CN": [
+        "修复玩家反馈的 PoE 2 1.0 角色职业／升华丢失与珠宝装上不显示问题：补全 1.0 新增职业与升华（如「暗影／刺客」「决斗者／武器大师」等）的中英文识别与按已分配升华天赋自动校正（同步清理误带入的其他职业起点节点），完整支持 1.0 天赋树全部 68 个珠宝插槽的导入绑定与展示，并补充「时迭珠宝」部分简体中文半径词缀解析，确保装配的珠宝在天赋树与数值计算中正常生效。",
+        "进一步细化 PoE 2 1.0 多段技能与触发计算精度：逐分段隔离「充能挥砍」等技能的近战／范围／投射物伤害标签，修正「日耀之矛」燃烧地面等非直接击中分段不再误计直伤与击中触发，区分战弩「爆炸射击」等技能的装填与射击行为，并补齐「赤炼水晶」辅助衍生技能及「开掘」等临时召唤物的近期条件判定。"
+      ],
+      "zh-TW": [
+        "修復玩家回報的 PoE 2 1.0 角色職業／昇華遺失與珠寶裝上不顯示問題：補全 1.0 新增職業與昇華（如「暗影／刺客」「決鬥者／武器大師」等）的名稱辨識與依已分配昇華天賦自動校正（同步清理誤帶入的其他職業起點節點），完整支援 1.0 天賦樹全部 68 個珠寶插槽的匯入綁定與顯示，並補充「時迭珠寶」部分中文半徑詞綴解析，確保裝配的珠寶在天賦樹與數值計算中正常生效。",
+        "進一步細化 PoE 2 1.0 多段技能與觸發計算精度：逐分段隔離「充能斬」等技能的近戰／範圍／投射物傷害標籤，修正「日耀長矛」燃燒地面等非直接擊中分段不再誤計直傷與擊中觸發，區分十字弓「爆炸箭矢」等技能的裝填與射擊行為，並補齊「血晶」輔助衍生技能及「屍術矢」等臨時召喚物的近期條件判定。"
+      ],
+      "en": [
+        "Fixed a player-reported PoE 2 1.0 issue where character class/ascendancy fell back to defaults and socketed jewels did not display: added full class/ascendancy recognition (including Shadow/Assassin and Duelist/Master at Arms) with automatic recovery from allocated ascendancy nodes and stray start-node cleanup, expanded jewel socket binding to all 68 PoE 2 1.0 tree sockets (including saved jewel slot mappings), and added localized Time-Lost Jewel radius mod parsing so equipped jewels render and calculate properly.",
+        "Refined PoE 2 1.0 multi-part skill and trigger calculation accuracy: isolated per-part Melee/Area/Projectile damage scaling (such as Charged Slash), prevented non-hitting damage-over-time parts (such as Spear of Solaris Ignited Ground) from inflating direct hit DPS or on-hit triggers, separated Crossbow ammo-loading from firing skills (such as Explosive Shot), and added Haemocrystals support-granted skill resolution plus temporary duration minion recently-used conditions (such as Unearth)."
+      ]
+    }
+  },
+  {
     "version": "0.9.31",
     "date": "2026-12-17",
     "notes": {

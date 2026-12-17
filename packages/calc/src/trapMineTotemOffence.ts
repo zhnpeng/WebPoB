@@ -1303,7 +1303,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
   // The upstream minimum-one fallback is only for an unmatched ammo effect.
   if (build.game === 'poe2' && weaponStats?.weaponType === 'Crossbow' &&
       activeDef.skillTypes?.includes('CrossbowAmmoSkill') && crossbowBoltCount <= 0 &&
-      !effectiveSkillTypeSet.has('grenade')) {
+      !effectiveSkillTypeSet.has('grenade') && activeDef.hit !== false) {
     speedExact = 0;
     zeroSpeedReason = 'no_ammo';
     triggerKind = undefined;
