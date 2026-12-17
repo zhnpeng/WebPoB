@@ -1,3 +1,7 @@
+## v0.9.33 - 2026-12-17
+
+- Unify PoE 2 1.0 multi-choice ascendancy override resolution across EN/ZH-CN/ZH-TW, fix mixed Abyssal Lich inference, and add full-matrix import topology and browser dirty-import E2E gates
+
 ## v0.9.32 - 2026-12-17
 
 - Fix PoE 2 1.0 class/ascendancy recovery and 68-slot jewel socket binding/display (Issue #35), and refine PoE 2 1.0 multi-part skill flags, fakeHit handling, Crossbow ammo/firing separation, Haemocrystals granted skill, and temporary minion recently-used conditions
