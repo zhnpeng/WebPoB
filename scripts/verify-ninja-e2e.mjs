@@ -8038,6 +8038,244 @@ async function verifyPoe2CraftingSimulator(port, viewport) {
   });
 }
 
+async function verifyPoe2DirtyImportTreeParity(port, viewport) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    const assert = (cond, msg) => { if (!cond) throw new Error(msg); };
+    const state = 'window.__WEBPOB_STATE__?.()';
+    const ready = `Boolean(${state} && !${state}.dataLoading && ${state}.calcReady)`;
+    const control = id => visible(`[data-testid="${id}"]`);
+
+    // Purely synthetic dirty PoE 2 1.0 XML (Sorceress fallback + stray 54447 start node + Assassin nodes + multi-choice Override + 1.0 jewel sockets 32671/53779)
+    const dirtyXml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<PathOfBuilding2>',
+      '  <Build level="86" targetVersion="0_1" className="Sorceress" ascendClassName="" mainSocketGroup="1" activeWeaponSet="1" />',
+      '  <Tree activeSpec="1">',
+      '    <Spec title="Default" treeVersion="1_0" classId="7" ascendClassId="0" nodes="54447,44683,10364,12925,30634,36479,48198,1053,11312,12799,25344,43404,49159,32671,53779,2134,29527">',
+      '      <Overrides>',
+      '        <Override nodeId="11312" dn="无踪幽影">Deflect all Hits while in Stealth</Override>',
+      '      </Overrides>',
+      '    </Spec>',
+      '  </Tree>',
+      '  <Skills activeSkillSet="1">',
+      '    <SkillSet id="1">',
+      '      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">',
+      '        <Gem skillId="MeleeDaggerPlayer" nameSpec="Dagger Stab" level="19" quality="0" enabled="true" />',
+      '      </Skill>',
+      '    </SkillSet>',
+      '  </Skills>',
+      '  <Items activeItemSet="1">',
+      '    <Item id="1">',
+      'Rarity: UNIQUE',
+      'Controlled Metamorphosis',
+      'Diamond',
+      'Radius: Variable',
+      'Implicits: 0',
+      'Only affects Passives in Very Large Ring',
+      'Passives in Radius can be Allocated without being connected to your tree',
+      '-11% to all Elemental Resistances',
+      '    </Item>',
+      '    <Item id="2">',
+      'Rarity: RARE',
+      'Synthetic Echo',
+      'Time-Lost Emerald',
+      'Radius: Small',
+      'Implicits: 0',
+      'Small Passive Skills in Radius also grant Herald Skills deal 4% increased Damage',
+      'Notable Passive Skills in Radius also grant 5% increased Magnitude of Poison you inflict',
+      '    </Item>',
+      '    <Item id="3">',
+      'Rarity: RARE',
+      'Synthetic Fang',
+      'Parrying Dagger',
+      'Quality: 20',
+      'Implicits: 0',
+      '100% increased Physical Damage',
+      'Adds 15 to 30 Physical Damage',
+      '    </Item>',
+      '    <ItemSet id="1">',
+      '      <Slot name="Weapon 1" itemId="3" />',
+      '      <Slot name="Jewel 32671" itemId="1" />',
+      '      <Slot name="Jewel 53779" itemId="2" />',
+      '    </ItemSet>',
+      '  </Items>',
+      '</PathOfBuilding2>',
+    ].join('\n');
+    const dirtyCode = deflateSync(Buffer.from(dirtyXml, 'utf8')).toString('base64url');
+
+    // 1. Open WebPoB in zh-CN, navigate to Import/Export tab, paste encoded PoB code & click Import
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
+    await waitForBrowser(
+      cdp,
+      `document.documentElement?.lang === 'zh-CN' && ${ready}`,
+      'WebPoB zh-CN initial load',
+    );
+    await cdpClick(cdp, viewport, navButton('导入 / 导出'), 'Open zh-CN Import / Export tab');
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="main-build-import-input"]'))`,
+      'Import PoB textarea visible',
+    );
+    await fillControl(cdp, `document.querySelector('[data-testid="main-build-import-input"]')`, dirtyCode);
+    await cdpClick(cdp, viewport, mainButton('导入 BD'), 'Submit PoE 2 1.0 dirty PoB code');
+
+    // 2. Wait for import completion and verify Shadow/Assassin recovery + Override preservation
+    await waitForBrowser(
+      cdp,
+      `${ready} && ${state}.build?.game === 'poe2' && ${state}.build?.classId === 'Shadow' && ${state}.build?.ascendancyId === 'Assassin' && (document.querySelector('main')?.innerText || '').includes('BD 导入成功')`,
+      'PoE 2 1.0 dirty import completed with Shadow/Assassin recovery',
+      25_000,
+    );
+
+    if (viewport.mobile) {
+      const compactHeaderText = await cdp.evaluate(`document.querySelector('header')?.innerText || ''`);
+      assert(compactHeaderText.includes('刺客'), `Mobile header should show Assassin (刺客), got "${compactHeaderText}"`);
+      assert(!/魔巫|Sorceress/i.test(compactHeaderText), `Mobile header must not show Sorceress (魔巫), got "${compactHeaderText}"`);
+      await setMobileMenu(cdp, viewport, true);
+      await waitForBrowser(
+        cdp,
+        `Boolean(${control('mobile-class-select')}) && Boolean(${control('mobile-ascendancy-select')})`,
+        'Mobile menu class & ascendancy selects visible',
+      );
+      const mobileMeta = await cdp.evaluate(`({
+        classText: (${control('mobile-class-select')})?.innerText?.trim() || '',
+        classVal: (${control('mobile-class-select')})?.getAttribute('data-value') || '',
+        ascText: (${control('mobile-ascendancy-select')})?.innerText?.trim() || '',
+        ascVal: (${control('mobile-ascendancy-select')})?.getAttribute('data-value') || '',
+      })`);
+      assert(
+        mobileMeta.classVal === 'Shadow' && mobileMeta.classText.includes('暗影') && !/魔巫|Sorceress/i.test(mobileMeta.classText),
+        `Expected mobile class Shadow/暗影 without Sorceress/魔巫, got ${JSON.stringify(mobileMeta)}`,
+      );
+      assert(
+        mobileMeta.ascVal === 'Assassin' && mobileMeta.ascText.includes('刺客'),
+        `Expected mobile ascendancy Assassin/刺客, got ${JSON.stringify(mobileMeta)}`,
+      );
+      await setMobileMenu(cdp, viewport, false);
+    } else {
+      await waitForBrowser(
+        cdp,
+        `Boolean(${control('topbar-class-select')}) && Boolean(${control('topbar-ascendancy-select')})`,
+        'Desktop topbar class & ascendancy selects visible',
+      );
+      const desktopMeta = await cdp.evaluate(`({
+        classText: (${control('topbar-class-select')})?.innerText?.trim() || '',
+        classVal: (${control('topbar-class-select')})?.getAttribute('data-value') || '',
+        ascText: (${control('topbar-ascendancy-select')})?.innerText?.trim() || '',
+        ascVal: (${control('topbar-ascendancy-select')})?.getAttribute('data-value') || '',
+      })`);
+      assert(
+        desktopMeta.classVal === 'Shadow' && desktopMeta.classText.includes('暗影') && !/魔巫|Sorceress/i.test(desktopMeta.classText),
+        `Expected desktop class Shadow/暗影 without Sorceress/魔巫, got ${JSON.stringify(desktopMeta)}`,
+      );
+      assert(
+        desktopMeta.ascVal === 'Assassin' && desktopMeta.ascText.includes('刺客'),
+        `Expected desktop ascendancy Assassin/刺客, got ${JSON.stringify(desktopMeta)}`,
+      );
+    }
+
+    const importedState = await cdp.evaluate(`(() => {
+      const s = window.__WEBPOB_STATE__();
+      const persisted = JSON.parse(localStorage.getItem('webpob_state_v1') || '{}')?.build;
+      return {
+        classId: s.build.classId,
+        ascendancyId: s.build.ascendancyId,
+        allocatedNodeIds: s.build.allocatedNodeIds || [],
+        socketedJewels: s.build.socketedJewels || {},
+        masteryEffect11312: String(persisted?.tree?.masteryEffects?.['11312'] ?? persisted?.tree?.masteryEffects?.[11312] ?? ''),
+        override11312: persisted?.tree?.nodeOverrides?.['11312'] || persisted?.tree?.nodeOverrides?.[11312] || null,
+      };
+    })()`);
+    const expectedNodes = [44683, 10364, 12925, 30634, 36479, 48198, 1053, 11312, 12799, 25344, 43404, 49159, 32671, 53779, 2134, 29527];
+    assert(!importedState.allocatedNodeIds.includes(54447), `Stray Sorceress start node 54447 must be pruned: ${JSON.stringify(importedState.allocatedNodeIds)}`);
+    const missingNodes = expectedNodes.filter(id => !importedState.allocatedNodeIds.includes(id));
+    assert(
+      missingNodes.length === 0,
+      `Recovered tree missing expected Shadow/Assassin/jewel nodes ${JSON.stringify(missingNodes)}: ${JSON.stringify(importedState.allocatedNodeIds)}`,
+    );
+    assert(
+      importedState.masteryEffect11312 === '7897' && !importedState.override11312,
+      `Multi-choice Override on node 11312 (无踪幽影) must resolve into masteryEffects['11312']='7897' with no redundant nodeOverrides: masteryEffect=${JSON.stringify(importedState.masteryEffect11312)}, override=${JSON.stringify(importedState.override11312)}`,
+    );
+    assert(
+      Boolean(importedState.socketedJewels['32671']) && Boolean(importedState.socketedJewels['53779']),
+      `Expected both 1.0 jewel sockets 32671 & 53779 bound in state, got ${JSON.stringify(importedState.socketedJewels)}`,
+    );
+    await inspectFunctionalTab(cdp, `PoE 2 1.0 dirty import tab (${viewport.name})`, issues);
+
+    // 3. Navigate to Passive Tree tab: verify canvas renders cleanly, passive count reflects recovered build, 0 overflow
+    await cdpClick(cdp, viewport, navButton('天赋树'), 'Open Passive Tree tab');
+    const pointsTestId = viewport.mobile ? 'mobile-poe2-points-normal' : 'poe2-points-normal';
+    await waitForBrowser(
+      cdp,
+      `(() => {
+        const canvas = document.querySelector('main canvas');
+        const pill = ${control(pointsTestId)};
+        if (!canvas || !pill) return false;
+        const r = canvas.getBoundingClientRect();
+        return canvas.width > 0 && canvas.height > 0 && r.width > 0 && r.height > 0;
+      })()`,
+      'Passive Tree canvas and PoE 2 points bar rendered',
+      20_000,
+    );
+    const treeCheck = await cdp.evaluate(`(() => {
+      const canvas = document.querySelector('main canvas');
+      const r = canvas.getBoundingClientRect();
+      const pill = ${control(pointsTestId)};
+      return {
+        canvasWidth: canvas.width,
+        canvasHeight: canvas.height,
+        rectWidth: Math.round(r.width),
+        rectHeight: Math.round(r.height),
+        pointsText: pill?.innerText?.trim() || '',
+      };
+    })()`);
+    assert(
+      treeCheck.canvasWidth > 0 && treeCheck.canvasHeight > 0 && treeCheck.rectWidth > 0 && treeCheck.rectHeight > 0,
+      `Passive Tree canvas failed to render cleanly: ${JSON.stringify(treeCheck)}`,
+    );
+    assert(
+      /\b9\s*\//.test(treeCheck.pointsText),
+      `Expected recovered passive count 9/budget (without stray 54447) in "${treeCheck.pointsText}"`,
+    );
+    await inspectFunctionalTab(cdp, `PoE 2 1.0 dirty import tree (${viewport.name})`, issues);
+
+    // 4. Navigate to Items tab: verify 1.0 jewel sockets 32671 & 53779 + both equipped jewels rendered, 0 overflow
+    await cdpClick(cdp, viewport, navButton('装备'), 'Open Items tab');
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="items-jewel-sockets-section"]')) && Boolean(document.querySelector('[data-testid="jewel-socket-row-32671"]')) && Boolean(document.querySelector('[data-testid="jewel-socket-row-53779"]'))`,
+      'Items tab jewel sockets 32671 and 53779 rendered',
+      20_000,
+    );
+    const jewelCheck = await cdp.evaluate(`({
+      sectionText: document.querySelector('[data-testid="items-jewel-sockets-section"]')?.innerText || '',
+      row32671: document.querySelector('[data-testid="jewel-socket-row-32671"]')?.innerText || '',
+      row53779: document.querySelector('[data-testid="jewel-socket-row-53779"]')?.innerText || '',
+    })`);
+    assert(
+      /Controlled Metamorphosis|受控蜕变|可控变形/i.test(jewelCheck.row32671) && !/空珠宝槽|未点亮/.test(jewelCheck.row32671),
+      `Jewel socket 32671 missing Controlled Metamorphosis: "${jewelCheck.row32671}"`,
+    );
+    assert(
+      /Time-Lost Emerald|失落的翡翠|时迭翡翠/i.test(jewelCheck.row53779) && !/空珠宝槽|未点亮/.test(jewelCheck.row53779),
+      `Jewel socket 53779 missing Time-Lost Emerald: "${jewelCheck.row53779}"`,
+    );
+    await inspectFunctionalTab(cdp, `PoE 2 1.0 dirty import items (${viewport.name})`, issues);
+
+    return {
+      classId: importedState.classId,
+      ascendancyId: importedState.ascendancyId,
+      allocatedNodeCount: importedState.allocatedNodeIds.length,
+      masteryEffect11312: importedState.masteryEffect11312,
+      override11312: importedState.override11312,
+      treeCheck,
+      jewelSockets: ['32671', '53779'],
+    };
+  });
+}
+
 function getFunctionalDefinitions(builds = [], gameFilter = 'all') {
   const parityBuilds = () => ['poe1-hierophant-spark-nova', 'poe2-stormweaver-spark'].map(id => {
     const entry = builds.find(entry => entry.id === id);
@@ -8100,6 +8338,7 @@ function getFunctionalDefinitions(builds = [], gameFilter = 'all') {
     ['both', 'fn-passive-allocation-order', 'Passive Tree Allocation Order mode, deletion topological repair, Weapon Set primary numbering & #pob= share round-trip (Desktop 1440x860 / 1280x720 & Mobile 390x844)', verifyPassiveAllocationOrder],
     ['poe2', 'fn-poe2-weapon-set-3', 'PoE 2 Manifold Master Set III cold import, weapon/passive/skill isolation and lossless share round-trip', verifyPoe2WeaponSet3],
     ['poe2', 'fn-poe2-crafting-simulator', 'PoE 2 1.0 Crafting Simulator: Forgemarks, Reforge, Confidence Badges, 1.0 Guide & MDP Route Planner (Desktop/Mobile 0 overflow)', verifyPoe2CraftingSimulator],
+    ['poe2', 'fn-poe2-dirty-import-tree-parity', 'PoE 2 1.0 dirty import recovery: Shadow/Assassin class+ascendancy, multi-choice Override, 1.0 jewel sockets 32671/53779 & tree render (Desktop/Mobile 0 overflow)', verifyPoe2DirtyImportTreeParity],
   ];
   return definitions.map(([game, id, title, verify, desktopOnly]) => ({
     game, id, title, verify, desktopOnly,
