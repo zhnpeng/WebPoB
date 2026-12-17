@@ -4,12 +4,18 @@
     "date": "2026-12-17",
     "notes": {
       "zh-CN": [
+        "全新改版 2× 高清暗金海报级「构筑战报卡片」与实时预览弹窗：整合职业升华立绘头图与圆框徽章、动态游戏版本号（如 PoE 2 v1.0 / PoE 1 v3.30）、伤害类型构成条、带进度条的四抗徽章、真实技能宝石与装备图标及迷你天赋星图；支持横版海报（1200×675）与竖版长图（750×1200）一键切换、高清 PNG 下载、一键复制图片到剪贴板及三语 Markdown 摘要分享。",
+        "全面升级「经典构筑模板库」至 PoE 2 1.0：原有 3 套 PoE 2 模板全部迁移至 1.0 官方天赋树并补齐升华路径与完整连通校验，同时新增「决斗者 / 武器大师 · 旋风斩巨剑」与「暗影 / 刺客 · 暗影突袭暴击匕首」2 套 1.0 新职业旗舰模板，并修正命令面板中残留的旧版 0.5 切换文案。",
         "支持 PoE 2 1.0「第一法令的殉道者」+1 额外普通天赋点预算：1.0 及后续版本 65 级及以上终局角色默认计入这 1 点额外普通天赋（满级普通天赋上限为 124 点，武器组天赋上限仍保持 24 点），悬停天赋点数栏可查看完整构成，也可在「配置 → 增益与充能球」中手动开关并通过 PoB 分享码保留该选项；0.5 及更早的历史版本构筑不受影响。"
       ],
       "zh-TW": [
+        "全新改版 2× 高畫質暗金海報級「流派戰報卡片」與即時預覽視窗：整合職業昇華立繪頭圖與圓框徽章、動態遊戲版本號（如 PoE 2 v1.0 / PoE 1 v3.30）、傷害類型構成條、帶進度條的四抗徽章、真實技能寶石與裝備圖示及迷你天賦星圖；支援橫版海報（1200×675）與豎版長圖（750×1200）一鍵切換、高畫質 PNG 下載、一鍵複製圖片至剪貼簿及三語 Markdown 摘要分享。",
+        "全面升級「經典配裝範本庫」至 PoE 2 1.0：原有 3 套 PoE 2 範本全數遷移至 1.0 官方天賦樹並補齊昇華路徑與完整連通校驗，同時新增「決鬥者 / 武器大師 · 旋風斬巨劍」與「暗影 / 刺客 · 潛影突襲暴擊匕首」2 套 1.0 新職業旗艦範本，並修正命令面板中殘留的舊版 0.5 切換文案。",
         "支援 PoE 2 1.0「第一法令的殉道者」+1 額外共用天賦點預算：1.0 及後續版本 65 級及以上終局角色預設納入這 1 點額外共用天賦（滿級共用天賦上限為 124 點，武器組天賦上限仍維持 24 點），懸停天賦點數列可查看完整構成，也可在「設定 → 增益與充能球」中手動切換並透過 PoB 分享碼保留該選項；0.5 及更早的歷史版本配裝不受影響。"
       ],
       "en": [
+        "Redesigned high-DPI (2× Retina) Build Showcase Cards with a live preview modal: features ascendancy splash art & portrait medallions, dynamic game/tree version badges (PoE 2 v1.0 / PoE 1 v3.30), damage-type mix bars, resistance progress badges, real gem & gear icons, and a mini passive tree map, with instant Landscape (1200×675) / Portrait (750×1200) switching, PNG download, one-click image copy, and trilingual Markdown sharing.",
+        "Upgraded the Curated Build Presets gallery to PoE 2 1.0: migrated all 3 existing PoE 2 presets to the 1.0 passive tree with verified connected ascendancy paths, added 2 new PoE 2 1.0 flagship presets (Duelist / Master at Arms Cyclone & Shadow / Assassin Shadow Assault), and updated the command palette switcher label from 0.5 to 1.0.",
         "Added PoE 2 1.0 Martyr of the First Edict (+1 permanent normal passive skill point) budget support: PoE 2 1.0+ endgame characters (Lv.65+) include this +1 normal passive point by default (124 max normal passives at Lv.100 while keeping the Weapon Set cap at 24), with a clear breakdown in the passive points tooltip and a toggle in Configuration → Combat & Buffs that round-trips in PoB share codes; historical 0.5 and earlier builds remain unchanged."
       ]
     }

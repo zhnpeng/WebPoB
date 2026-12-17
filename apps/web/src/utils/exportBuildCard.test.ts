@@ -238,6 +238,7 @@ describe('exportBuildCard', () => {
     expect(poe2V1Md).toContain('PoE 2 (v1.0)');
     expect(poe2V1Md).not.toContain('0.5');
     expect(poe2V1Md).toContain('主技能连法');
+    expect(poe2V1Md).toContain('WebPoB 分享链接');
     expect(poe2V1Md).toContain('https://webpob.pages.dev/#pob=abc');
 
     const poe2LegacyMd = buildSummaryToMarkdown(

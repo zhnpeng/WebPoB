@@ -25,6 +25,15 @@ export function BuildCardModal({ open, onClose, build, calc, locale }: BuildCard
   const [copiedMd, setCopiedMd] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const copyImgTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyMdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyImgTimerRef.current) clearTimeout(copyImgTimerRef.current);
+      if (copyMdTimerRef.current) clearTimeout(copyMdTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!open || !dialogRef.current) return;
@@ -41,7 +50,20 @@ export function BuildCardModal({ open, onClose, build, calc, locale }: BuildCard
       .then((canvas) => {
         if (cancelled) return;
         canvasRef.current = canvas;
-        setPreviewUrl(canvas ? canvas.toDataURL('image/png') : null);
+        if (!canvas) {
+          setPreviewUrl(null);
+          return;
+        }
+        try {
+          setPreviewUrl(canvas.toDataURL('image/png'));
+        } catch {
+          setPreviewUrl(null);
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        canvasRef.current = null;
+        setPreviewUrl(null);
       })
       .finally(() => {
         if (!cancelled) setRendering(false);
@@ -54,11 +76,16 @@ export function BuildCardModal({ open, onClose, build, calc, locale }: BuildCard
 
   if (!open) return null;
 
+  const scheduleCopiedImgReset = (ms: number) => {
+    if (copyImgTimerRef.current) clearTimeout(copyImgTimerRef.current);
+    copyImgTimerRef.current = setTimeout(() => setCopiedImg('idle'), ms);
+  };
+
   const handleDownload = () => {
     if (!previewUrl) return;
     const link = document.createElement('a');
     const safeName =
-      build.name.replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]+/g, '_').slice(0, 40) || 'WebPoB_Build';
+      (build.name || '').replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]+/g, '_').slice(0, 40) || 'WebPoB_Build';
     link.download = `WebPoB_${safeName}${layout === 'portrait' ? '_portrait' : ''}.png`;
     link.href = previewUrl;
     link.click();
@@ -68,24 +95,28 @@ export function BuildCardModal({ open, onClose, build, calc, locale }: BuildCard
     const canvas = canvasRef.current;
     if (!canvas || typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
       setCopiedImg('unsupported');
-      setTimeout(() => setCopiedImg('idle'), 2400);
-      return;
-    }
-    const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob((b) => resolve(b), 'image/png'),
-    );
-    if (!blob) {
-      setCopiedImg('unsupported');
-      setTimeout(() => setCopiedImg('idle'), 2400);
+      scheduleCopiedImgReset(2400);
       return;
     }
     try {
+      const blob = await new Promise<Blob | null>((resolve, reject) => {
+        try {
+          canvas.toBlob((b) => resolve(b), 'image/png');
+        } catch (err) {
+          reject(err);
+        }
+      });
+      if (!blob) {
+        setCopiedImg('unsupported');
+        scheduleCopiedImgReset(2400);
+        return;
+      }
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
       setCopiedImg('ok');
-      setTimeout(() => setCopiedImg('idle'), 2000);
+      scheduleCopiedImgReset(2000);
     } catch {
       setCopiedImg('unsupported');
-      setTimeout(() => setCopiedImg('idle'), 2400);
+      scheduleCopiedImgReset(2400);
     }
   };
 
@@ -97,7 +128,8 @@ export function BuildCardModal({ open, onClose, build, calc, locale }: BuildCard
       const md = buildSummaryToMarkdown(build, calc, locale, url);
       await navigator.clipboard.writeText(md);
       setCopiedMd(true);
-      setTimeout(() => setCopiedMd(false), 1800);
+      if (copyMdTimerRef.current) clearTimeout(copyMdTimerRef.current);
+      copyMdTimerRef.current = setTimeout(() => setCopiedMd(false), 1800);
     } catch {
       // ignore clipboard errors
     }
