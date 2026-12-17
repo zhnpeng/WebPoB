@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.31",
+      "tag": "v0.9.31",
+      "commit": "7702b67",
+      "deploymentId": "8e7f0b60-9acf-45dd-9773-9f40c7ff025a",
+      "previewUrl": "https://8e7f0b60.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Enlarge PoE 2 1.0 Crafting Simulator material, omen, and equipment icons for a fuller layout.",
+      "status": "active",
+      "deployedAt": "2026-12-17T00:39:49.367Z"
+    },
+    {
       "version": "0.9.30",
       "tag": "v0.9.30",
       "commit": "f86fabe",
@@ -11,7 +22,7 @@
       "previewUrl": "https://44372a7c.webpob.pages.dev",
       "branch": "main",
       "notes": "Add official in-game equipment artwork across PoE 2 1.0 Crafting Simulator and align Fox Idol local unlock, Enfeeble scaling, Soul Eater, and 1.0 skill data.",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-16T16:30:21.497Z"
     },
     {
@@ -949,5 +960,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-16T16:30:21.497Z"
+  "updatedAt": "2026-12-17T00:39:49.367Z"
 }
