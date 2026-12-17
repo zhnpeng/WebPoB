@@ -964,4 +964,32 @@ describe('PoE 2 1.0 skill, notable, and class-option localization', () => {
       }
     }
   });
+
+  it('unwraps PoE rich-text tags and normalizes real Tencent PoE 2 1.0 extra-damage & ES threshold lines', () => {
+    expect(normalizeStatLineToEn('获得技能：<underline>{卡古兰残片}', 'poe2')).toBe('获得技能：卡古兰残片');
+    expect(normalizeStatLineToEn('获得等同于13%伤害的额外混沌伤害', 'poe2')).toBe(
+      'Gain 13% of Damage as Extra Chaos Damage',
+    );
+    expect(normalizeStatLineToEn('获得等同于 10% 伤害的额外冰冷伤害', 'poe2')).toBe(
+      'Gain 10% of Damage as Extra Cold Damage',
+    );
+    expect(normalizeStatLineToEn('Bonded: 获得等同于8%伤害的额外物理伤害', 'poe2')).toBe(
+      'Bonded: Gain 8% of Damage as Extra Physical Damage',
+    );
+    expect(normalizeStatLineToEn('羁绊：获得等同于8%伤害的额外物理伤害', 'poe2')).toBe(
+      'Bonded: Gain 8% of Damage as Extra Physical Damage',
+    );
+    expect(normalizeStatLineToEn('最大能量护盾的10%加入你的晕眩阈值', 'poe2')).toBe(
+      'Add 10% of maximum Energy Shield to your Stun Threshold',
+    );
+    expect(normalizeStatLineToEn('最大能量护盾的 15% 加入你的晕眩阈值', 'poe2')).toBe(
+      'Add 15% of maximum Energy Shield to your Stun Threshold',
+    );
+    expect(normalizeStatLineToEn('最大能量护盾的10%加入你的异常状态阈值', 'poe2')).toBe(
+      'Add 10% of maximum Energy Shield to your Ailment Threshold',
+    );
+    expect(normalizeStatLineToEn('最大能量护盾的 12% 加入你的异常状态阈值', 'poe2')).toBe(
+      'Add 12% of maximum Energy Shield to your Ailment Threshold',
+    );
+  });
 });

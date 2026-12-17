@@ -259,9 +259,14 @@ export function inferClassAndAscendancyFromNodes(
 
 function normalizeVariantLine(text: string): string {
   return text
+    .replace(/<[a-z_]+>\{([^}]+)\}/gi, '$1')
     .replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1')
     .replace(/\s+/g, ' ')
     .trim()
+    .replace(/^(?:[•·]|[-–—](?!\d))\s*/, '')
+    .replace(/^获得(技能|物品)\s*[:：]\s*/, '赋予$1：')
+    .replace(/^獲得(技能|物品)\s*[:：]\s*/, '賦予$1：')
+    .replace(/^(赋予|賦予)(技能|物品)\s*[:：]\s*/, '$1$2：')
     .toLowerCase();
 }
 
@@ -282,13 +287,15 @@ function splitVariantLines(lines: readonly string[]): { raw: Set<string>; sim: S
 /**
  * Shared PoE 2 multi-choice passive variant matcher across PoB XML, WeGame, and GGG/OAuth importers.
  * Resolution order: exact `id` -> unique localized `name` (EN/ZH-CN/ZH-TW + Simplified) ->
- * unique stat-line set/subset match (splitting embedded newlines and stripping `[Key|Display]` markup).
+ * unique `grantedSkill` token match -> unique stat-line set/subset match ->
+ * unique distinguishing stat-line match (splitting embedded newlines and stripping markup).
  */
 export function matchPassiveVariantEffect(
   variantEffects: readonly PassiveNodeVariantEffect[] | undefined,
   override: {
     id?: string | number;
     name?: string;
+    grantedSkill?: string;
     statLists?: ReadonlyArray<readonly string[]>;
   },
 ): PassiveNodeVariantEffect | undefined {
@@ -314,12 +321,34 @@ export function matchPassiveVariantEffect(
     return nameMatches[0];
   }
 
+  const candidates = nameMatches.length > 1 ? nameMatches : variantEffects;
+
+  const rawGrantedSkill = override.grantedSkill?.trim() ?? '';
+  if (rawGrantedSkill && candidates.length > 1) {
+    const skillToken = rawGrantedSkill
+      .replace(/^.*\//, '')
+      .replace(/^SkillGem(?:Ascendancy)?/i, '')
+      .replace(/[^a-z0-9]/gi, '')
+      .toLowerCase();
+    if (skillToken) {
+      const grantMatches = candidates.filter((effect) =>
+        (effect.stats ?? []).some((line) =>
+          line.split(/\r?\n/).some((part) => {
+            const m = normalizeVariantLine(part).match(/^grants (?:skill|item):\s*(.+)$/i);
+            if (!m) return false;
+            return m[1]!.replace(/[^a-z0-9]/gi, '').toLowerCase() === skillToken;
+          }),
+        ),
+      );
+      if (grantMatches.length === 1) return grantMatches[0];
+    }
+  }
+
   const statLists = (override.statLists ?? [])
     .map((list) => splitVariantLines(list))
     .filter((sets) => sets.raw.size > 0);
   if (statLists.length === 0) return undefined;
 
-  const candidates = nameMatches.length > 1 ? nameMatches : variantEffects;
   const effectLineSets = (effect: PassiveNodeVariantEffect) =>
     [effect.stats, effect.statsZh, effect.statsZhTw]
       .filter((arr): arr is string[] => Array.isArray(arr) && arr.length > 0)
@@ -352,6 +381,38 @@ export function matchPassiveVariantEffect(
       ),
     );
     if (effSubsetMatches.length === 1) return effSubsetMatches[0];
+  }
+
+  if (candidates.length > 1) {
+    const candidateSets = candidates.map((effect) => {
+      const raw = new Set<string>();
+      const sim = new Set<string>();
+      for (const sets of effectLineSets(effect)) {
+        for (const line of sets.raw) raw.add(line);
+        for (const line of sets.sim) sim.add(line);
+      }
+      return { effect, raw, sim };
+    });
+
+    const uniqueRawLines = new Set<string>();
+    const uniqueSimLines = new Set<string>();
+    for (const { raw, sim } of statLists) {
+      for (const line of raw) uniqueRawLines.add(line);
+      for (const line of sim) uniqueSimLines.add(line);
+    }
+
+    const distinguished = new Set<PassiveNodeVariantEffect>();
+    for (const line of uniqueRawLines) {
+      const matching = candidateSets.filter((c) => c.raw.has(line));
+      if (matching.length === 1) distinguished.add(matching[0]!.effect);
+    }
+    for (const line of uniqueSimLines) {
+      const matching = candidateSets.filter((c) => c.sim.has(line));
+      if (matching.length === 1) distinguished.add(matching[0]!.effect);
+    }
+    if (distinguished.size === 1) {
+      return [...distinguished][0];
+    }
   }
 
   return undefined;

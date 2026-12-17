@@ -2960,6 +2960,10 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     toEn: (_, v, el) => `Gain ${v}% of Damage as Extra ${ZH_DAMAGE_TYPE_TO_EN[el] ?? el} Damage`,
   },
   {
+    zhPattern: /^获得等同于\s*(\d+)%\s*伤害的额外(物理|火焰|冰霜|冰冷|闪电|混沌)伤害$/,
+    toEn: (_, v, el) => `Gain ${v}% of Damage as Extra ${ZH_DAMAGE_TYPE_TO_EN[el] ?? el} Damage`,
+  },
+  {
     zhPattern: /^获得相当于元素伤害\s*(\d+)%\s*的额外(物理|火焰|冰霜|冰冷|闪电|混沌)伤害$/,
     toEn: (_, v, el) => `Gain ${v}% of Elemental Damage as Extra ${ZH_DAMAGE_TYPE_TO_EN[el] ?? el} Damage`,
   },
@@ -3251,6 +3255,14 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
   {
     zhPattern: /^获得额外异常状态阈值[，,]?\s*相当于(?:最大能量护盾|能量护盾上限)的\s*(\d+)%$/,
     toEn: (_, v) => `Gain additional Ailment Threshold equal to ${v}% of maximum Energy Shield`,
+  },
+  {
+    zhPattern: /^最大能量护盾的\s*(\d+)%\s*加入你的晕眩阈值$/,
+    toEn: (_, v) => `Add ${v}% of maximum Energy Shield to your Stun Threshold`,
+  },
+  {
+    zhPattern: /^最大能量护盾的\s*(\d+)%\s*加入你的异常状态阈值$/,
+    toEn: (_, v) => `Add ${v}% of maximum Energy Shield to your Ailment Threshold`,
   },
 ];
 
@@ -5059,6 +5071,7 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
   }
 
   const preCleaned = rawTrimmed
+    .replace(/<[a-z_]+>\{([^}]+)\}/gi, '$1')
     .replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1')
     .replace(/^\{[^}]+\}\s*/g, '')
     .replace(/\{[^}]+\}/g, '')
