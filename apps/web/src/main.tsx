@@ -10,7 +10,7 @@ import './index.css';
 import { App } from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { installVitePreloadErrorHandler } from './utils/lazyWithRetry';
-import { useWebPobStore } from './store/useWebPobStore';
+import { installDraftAutosaveLifecycle, useWebPobStore } from './store/useWebPobStore';
 import { bootCalcWorkerEarly } from './workers/calcWorkerClient';
 
 if (import.meta.env.VITE_DATA_CDN_BASE && import.meta.env.MODE !== 'test') {
@@ -18,6 +18,7 @@ if (import.meta.env.VITE_DATA_CDN_BASE && import.meta.env.MODE !== 'test') {
 }
 
 installVitePreloadErrorHandler();
+installDraftAutosaveLifecycle();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

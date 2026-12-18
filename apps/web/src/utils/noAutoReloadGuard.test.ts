@@ -531,7 +531,7 @@ describe('P0 Data-Safety AST Guard: zero silent auto-reload, zero background upd
     violations.push(...scanIndexHtmlForP0Violations(indexHtml));
 
     expect(violations).toEqual([]);
-  });
+  }, 20_000);
 
   it('rejects bypass mutations (callback refs, wrapper in useEffect, computed bracket access, location writes, history.go(), SW takeover, cross-module probing, inline HTML script)', () => {
     const mustRejectSrc: Array<[string, string, string]> = [

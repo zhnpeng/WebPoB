@@ -1,4 +1,6 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
+import type { Locale } from '@webpob/core';
+import { uiText } from '@webpob/i18n';
 import {
   clearImportedUrlSignature,
   markPreserveDraftAcrossReload,
@@ -30,10 +32,62 @@ export function isStaleAssetChunkError(error: unknown): error is StaleAssetChunk
 }
 
 export type DraftFlushHook = () => boolean | Promise<boolean> | void;
+export type StaleAssetFlushState = 'idle' | 'flushing' | 'confirmed' | 'failed';
+
+export function formatStaleAssetBannerMessage(
+  state: StaleAssetFlushState,
+  locale: Locale,
+): string {
+  switch (state) {
+    case 'flushing':
+      return uiText(
+        locale,
+        '检测到 WebPoB 已发布新版本，正在保存当前构筑草稿，请稍候再点击刷新…',
+        'A new version of WebPoB is available. Saving your current build draft — please wait a moment before refreshing…',
+        '偵測到 WebPoB 已發布新版本，正在儲存目前構築草稿，請稍候再點擊重新整理…',
+      );
+    case 'confirmed':
+      return uiText(
+        locale,
+        '检测到 WebPoB 已发布新版本，当前构筑草稿已安全保存在本地，点击刷新即可加载新版本（不会丢失进度）。',
+        'A new version of WebPoB is available. Your current build draft is safely saved locally — click refresh to load the update without losing progress.',
+        '偵測到 WebPoB 已發布新版本，目前構築草稿已安全儲存在本地，點擊重新整理即可載入新版本（不會遺失進度）。',
+      );
+    case 'failed':
+      return uiText(
+        locale,
+        '检测到 WebPoB 已发布新版本，但浏览器本地存储受限，未能确认草稿已保存；请先导出 PoB 分享码备份，再手动刷新。',
+        'A new version of WebPoB is available, but browser storage is restricted and your draft could not be confirmed saved. Please export your PoB code first, then refresh manually.',
+        '偵測到 WebPoB 已發布新版本，但瀏覽器本地儲存受限，未能確認草稿已儲存；請先匯出 PoB 分享碼備份，再手動重新整理。',
+      );
+    case 'idle':
+    default:
+      return uiText(
+        locale,
+        '检测到 WebPoB 已发布新版本，点击下方按钮将先保存当前草稿再安全刷新加载新版本。',
+        'A new version of WebPoB is available. Click below to save your current draft and safely refresh to load the update.',
+        '偵測到 WebPoB 已發布新版本，點擊下方按鈕將先儲存目前草稿再安全重新整理載入新版本。',
+      );
+  }
+}
 
 const draftFlushHooks = new Set<DraftFlushHook>();
 const staleAssetListeners = new Set<(detected: boolean) => void>();
+const staleAssetFlushListeners = new Set<(state: StaleAssetFlushState) => void>();
 let staleAssetDetected = false;
+let staleAssetFlushState: StaleAssetFlushState = 'idle';
+let staleAssetFlushToken = 0;
+
+function setStaleAssetFlushState(next: StaleAssetFlushState): void {
+  staleAssetFlushState = next;
+  for (const listener of [...staleAssetFlushListeners]) {
+    try {
+      listener(next);
+    } catch {
+      // ignore listener errors
+    }
+  }
+}
 
 /**
  * Registers a draft flush callback invoked whenever a stale asset is detected
@@ -97,6 +151,10 @@ export function getStaleAssetDetected(): boolean {
   return staleAssetDetected;
 }
 
+export function getStaleAssetFlushState(): StaleAssetFlushState {
+  return staleAssetFlushState;
+}
+
 export function subscribeStaleAssetRecovery(listener: (detected: boolean) => void): () => void {
   staleAssetListeners.add(listener);
   return () => {
@@ -104,13 +162,25 @@ export function subscribeStaleAssetRecovery(listener: (detected: boolean) => voi
   };
 }
 
+export function subscribeStaleAssetFlushState(
+  listener: (state: StaleAssetFlushState) => void,
+): () => void {
+  staleAssetFlushListeners.add(listener);
+  return () => {
+    staleAssetFlushListeners.delete(listener);
+  };
+}
+
 /**
- * Synchronously flushes all registered drafts, marks stale-asset recovery as active,
- * and notifies all subscribed UI banners/listeners without auto-reloading the page.
+ * Synchronously invokes all registered draft flush hooks, marks stale-asset recovery as active,
+ * tracks honest async flush state (`flushing` -> `confirmed` | `failed`), and notifies all
+ * subscribed UI banners/listeners without auto-reloading the page.
  */
 export function notifyStaleAssetDetected(): void {
-  flushRegisteredDrafts();
+  const token = ++staleAssetFlushToken;
   staleAssetDetected = true;
+  setStaleAssetFlushState('flushing');
+  const flushPromise = flushRegisteredDraftsAsync();
   for (const listener of [...staleAssetListeners]) {
     try {
       listener(true);
@@ -118,11 +188,18 @@ export function notifyStaleAssetDetected(): void {
       // ignore listener errors
     }
   }
+  void flushPromise.then((result) => {
+    if (token !== staleAssetFlushToken) return;
+    setStaleAssetFlushState(result === 'confirmed' ? 'confirmed' : 'failed');
+  });
 }
 
 export function resetStaleAssetRecoveryForTest(): void {
+  staleAssetFlushToken += 1;
   staleAssetDetected = false;
+  staleAssetFlushState = 'idle';
   staleAssetListeners.clear();
+  staleAssetFlushListeners.clear();
   draftFlushHooks.clear();
 }
 
@@ -231,19 +308,21 @@ export function installVitePreloadErrorHandler(
  * Awaits durable draft preservation, strips stale `?import=` / `#pob=` / `#/share/` URL params,
  * clears only non-immutable manifest entries inside WebPoB caches (preserving hashed `/assets/*`
  * for any other open editing tabs), and navigates to the fresh app shell.
- * Returns `false` WITHOUT navigating if all registered flush hooks report persistence failure.
+ * Returns `false` WITHOUT navigating unless at least one registered flush hook explicitly confirms
+ * durable persistence (`'confirmed'`).
  */
 export async function forceHardRefreshApp(): Promise<boolean> {
-  const flushResult = await flushRegisteredDraftsAsync();
-  if (flushResult === 'failed') {
+  const preFlush = await flushRegisteredDraftsAsync();
+  if (preFlush !== 'confirmed') {
     return false;
   }
-  markPreserveDraftAcrossReload();
-  clearImportedUrlSignature();
 
   if (typeof window === 'undefined') return true;
+
+  let awaitedCacheCleanup = false;
   try {
     if ('caches' in window && typeof window.caches?.keys === 'function') {
+      awaitedCacheCleanup = true;
       const keys = await window.caches.keys();
       const webpobKeys = keys.filter((key) => key.startsWith('webpob-'));
       await Promise.all(
@@ -275,6 +354,17 @@ export async function forceHardRefreshApp(): Promise<boolean> {
   } catch {
     // ignore CacheStorage cleanup errors
   }
+
+  if (awaitedCacheCleanup) {
+    const finalFlush = await flushRegisteredDraftsAsync();
+    if (finalFlush !== 'confirmed') {
+      return false;
+    }
+  }
+
+  markPreserveDraftAcrossReload();
+  clearImportedUrlSignature();
+
   const url = new URL(window.location.href);
   for (const key of [...url.searchParams.keys()]) {
     if (key.toLowerCase() === 'import') {

@@ -1,13 +1,19 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, Check, Copy, RefreshCw, RotateCcw, Sparkles } from 'lucide-react';
-import type { Locale } from '@webpob/core';
+import type { Build, Locale } from '@webpob/core';
 import { uiText } from '@webpob/i18n';
+import { markExplicitBuildReset, type AutosaveStatus } from '../storage/draftAutosave';
+import { preserveBuildForExplicitReset, useWebPobStore } from '../store/useWebPobStore';
 import {
   flushRegisteredDrafts,
   forceHardRefreshApp,
   formatCompactCrashSummary,
+  formatStaleAssetBannerMessage,
+  getStaleAssetFlushState,
   isChunkLoadError,
   isStaleAssetChunkError,
+  subscribeStaleAssetFlushState,
+  type StaleAssetFlushState,
 } from '../utils/lazyWithRetry';
 import { refreshAppPreservingBuild } from '../utils/updateChecker';
 
@@ -28,6 +34,7 @@ interface ErrorBoundaryState {
   retryEpoch: number;
   copied: boolean;
   saveFailedBeforeRefresh?: boolean;
+  staleFlushState?: StaleAssetFlushState;
 }
 
 function detectFallbackLocale(propLocale?: Locale): Locale {
@@ -51,10 +58,13 @@ function resetKeysChanged(prev?: readonly unknown[], next?: readonly unknown[]):
 }
 
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  private unsubscribeStaleFlush: (() => void) | null = null;
+
   state: ErrorBoundaryState = {
     error: null,
     retryEpoch: 0,
     copied: false,
+    staleFlushState: getStaleAssetFlushState(),
   };
 
   static getDerivedStateFromError(error: unknown): Partial<ErrorBoundaryState> {
@@ -64,13 +74,32 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     };
   }
 
+  componentDidMount(): void {
+    const current = getStaleAssetFlushState();
+    if (this.state.staleFlushState !== current) {
+      this.setState({ staleFlushState: current });
+    }
+    this.unsubscribeStaleFlush = subscribeStaleAssetFlushState((staleFlushState) => {
+      this.setState({ staleFlushState });
+    });
+  }
+
+  componentWillUnmount(): void {
+    this.unsubscribeStaleFlush?.();
+    this.unsubscribeStaleFlush = null;
+  }
+
   componentDidCatch(error: Error, info: ErrorInfo): void {
     console.error(`[WebPoB ErrorBoundary:${this.props.scope ?? 'panel'}]`, error, info.componentStack);
   }
 
   componentDidUpdate(prevProps: ErrorBoundaryProps): void {
     if (this.state.error && resetKeysChanged(prevProps.resetKeys, this.props.resetKeys)) {
-      this.setState({ error: null, copied: false });
+      this.setState({
+        error: null,
+        copied: false,
+        ...(this.state.saveFailedBeforeRefresh ? { saveFailedBeforeRefresh: false } : {}),
+      });
     }
   }
 
@@ -79,6 +108,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       error: null,
       retryEpoch: prev.retryEpoch + 1,
       copied: false,
+      saveFailedBeforeRefresh: false,
     }));
   };
 
@@ -94,11 +124,21 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       error: null,
       retryEpoch: prev.retryEpoch + 1,
       copied: false,
+      saveFailedBeforeRefresh: false,
     }));
   };
 
   private handleSafeRefresh = async () => {
-    const ok = await refreshAppPreservingBuild();
+    let build: Build | undefined;
+    let locale: Locale | undefined = this.props.locale;
+    try {
+      const state = useWebPobStore.getState();
+      build = state.build;
+      locale = state.locale ?? locale;
+    } catch {
+      // fallback to registered flush hooks if store state cannot be read
+    }
+    const ok = await refreshAppPreservingBuild(build, locale);
     if (!ok) {
       this.setState({ saveFailedBeforeRefresh: true });
     }
@@ -111,29 +151,51 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     }
   };
 
-  private handleResetBuild = () => {
-    // Always flush a recovery snapshot (including IndexedDB backup) before resetting build state
-    flushRegisteredDrafts();
+  private handleResetBuild = async () => {
     if (this.props.onResetBuild) {
+      // Panel boundary: synchronously flush recovery snapshot before resetting build state
+      flushRegisteredDrafts();
       try {
         this.props.onResetBuild();
       } catch (err) {
         console.warn('[WebPoB] onResetBuild failed, clearing persisted state:', err);
       }
-    } else if (typeof window !== 'undefined') {
-      try {
-        window.localStorage.removeItem('webpob_state_v1');
-      } catch {
-        // ignore storage errors
-      }
-      window.location.reload();
+      this.setState((prev) => ({
+        error: null,
+        retryEpoch: prev.retryEpoch + 1,
+        copied: false,
+        saveFailedBeforeRefresh: false,
+      }));
       return;
     }
-    this.setState((prev) => ({
-      error: null,
-      retryEpoch: prev.retryEpoch + 1,
-      copied: false,
-    }));
+
+    if (typeof window === 'undefined') return;
+
+    // Root boundary: confirm a reset-surviving durable recovery snapshot (IDB or LS rescue)
+    // BEFORE marking explicit reset, deleting `webpob_state_v1`, and reloading.
+    let build: Build | undefined;
+    let locale: Locale = detectFallbackLocale(this.props.locale);
+    try {
+      const state = useWebPobStore.getState();
+      build = state.build;
+      locale = state.locale ?? locale;
+    } catch {
+      build = undefined;
+    }
+
+    const preservedForReset = build ? await preserveBuildForExplicitReset(build, locale) : false;
+    if (!preservedForReset) {
+      this.setState({ saveFailedBeforeRefresh: true });
+      return;
+    }
+
+    markExplicitBuildReset();
+    try {
+      window.localStorage.removeItem('webpob_state_v1');
+    } catch {
+      // ignore storage errors
+    }
+    window.location.reload();
   };
 
   private handleCopySummary = async () => {
@@ -190,12 +252,10 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
         'WebPoB Update Available',
         '偵測到 WebPoB 新版本',
       );
-      const updateDesc = uiText(
-        locale,
-        '页面后台已发布新版本，当前构筑草稿已自动保存在本地，点击下方按钮即可安全刷新加载新版本，不会丢失进度。',
-        'A new version of WebPoB has been deployed in the background. Your current build draft is automatically saved locally — click below to safely refresh and load the update without losing progress.',
-        '頁面後台已發布新版本，目前構築草稿已自動儲存在本地，點擊下方按鈕即可安全重新整理載入新版本，不會遺失進度。',
-      );
+      const effectiveStaleFlushState: StaleAssetFlushState = this.state.saveFailedBeforeRefresh
+        ? 'failed'
+        : (this.state.staleFlushState ?? getStaleAssetFlushState());
+      const updateDesc = formatStaleAssetBannerMessage(effectiveStaleFlushState, locale);
 
       return (
         <div className={outerClass} role="alert" data-testid={`error-boundary-${scope}`}>
@@ -280,12 +340,39 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             '目前面板渲染遇到異常',
           );
 
-    const hint = uiText(
-      locale,
-      '当前构筑草稿已自动备份在本地。如果是导入了特殊/损坏的第三方 BD 导致的异常，可点击“重置为默认示例 BD”恢复（重置前会自动保留本地恢复快照），或复制精简报错摘要反馈排查。',
-      'Your current build draft is automatically backed up locally. If triggered by a corrupted or non-standard imported build, click "Reset to sample build" to recover (a local recovery snapshot is preserved beforehand), or copy the compact crash summary for bug reports.',
-      '目前構築草稿已自動備份在本地。如果是匯入了特殊/損毀的第三方 BD 導致異常，可點擊「重設為預設範例 BD」恢復（重設前會自動保留本地恢復快照），或複製精簡報錯摘要回報排查。',
-    );
+    let autosaveStatus: AutosaveStatus | undefined;
+    try {
+      autosaveStatus = useWebPobStore.getState().autosaveStatus;
+    } catch {
+      autosaveStatus = undefined;
+    }
+    const staleFlushState = this.state.staleFlushState ?? getStaleAssetFlushState();
+
+    const hint =
+      this.state.saveFailedBeforeRefresh ||
+      autosaveStatus === 'error' ||
+      staleFlushState === 'failed'
+        ? uiText(
+            locale,
+            '当前浏览器本地存储受限，未能确认构筑草稿已保存。请勿直接清除数据，建议先尝试「重试加载当前面板」后导出 PoB 分享码，或复制精简报错摘要反馈排查。',
+            'Browser local storage is restricted and your build draft could not be confirmed saved. Do not clear data directly — try "Retry panel" to export your PoB code first, or copy the compact crash summary for bug reports.',
+            '目前瀏覽器本地儲存受限，未能確認構築草稿已儲存。請勿直接清除資料，建議先嘗試「重試載入目前面板」後匯出 PoB 分享碼，或複製精簡報錯摘要回報排查。',
+          )
+        : autosaveStatus === 'saved' ||
+            autosaveStatus === 'fallback-idb' ||
+            staleFlushState === 'confirmed'
+          ? uiText(
+              locale,
+              '当前构筑草稿已自动备份在本地。如果是导入了特殊/损坏的第三方 BD 导致的异常，可点击“重置为默认示例 BD”恢复（重置前会自动保留本地恢复快照），或复制精简报错摘要反馈排查。',
+              'Your current build draft is automatically backed up locally. If triggered by a corrupted or non-standard imported build, click "Reset to sample build" to recover (a local recovery snapshot is preserved beforehand), or copy the compact crash summary for bug reports.',
+              '目前構築草稿已自動備份在本地。如果是匯入了特殊/損毀的第三方 BD 導致異常，可點擊「重設為預設範例 BD」恢復（重設前會自動保留本地恢復快照），或複製精簡報錯摘要回報排查。',
+            )
+          : uiText(
+              locale,
+              '当前构筑尚未产生新修改；如因特殊第三方 BD 触发异常，可尝试重试或重置为示例 BD。',
+              'No new unsaved edits have been made to the current build. If triggered by a non-standard imported build, try retrying the panel or resetting to a sample build.',
+              '目前構築尚未產生新修改；如因特殊第三方 BD 觸發異常，可嘗試重試或重設為範例 BD。',
+            );
 
     return (
       <div className={outerClass} role="alert" data-testid={`error-boundary-${scope}`}>
@@ -304,6 +391,21 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           >
             {summary}
           </pre>
+
+          {this.state.saveFailedBeforeRefresh && (
+            <div
+              role="alert"
+              data-testid="error-boundary-refresh-save-failed"
+              className="rounded-md border border-rose-400/50 bg-rose-500/15 px-3 py-2 text-xs text-rose-200 leading-relaxed"
+            >
+              {uiText(
+                locale,
+                '已取消刷新：浏览器本地存储不可用或已满，无法确认当前构筑已保存。请先重试加载面板后导出 PoB 分享码备份，或复制报错摘要反馈排查。',
+                'Refresh cancelled: browser storage is blocked or full, so draft preservation could not be confirmed. Retry the panel and export your PoB code first, or copy the crash summary.',
+                '已取消重新整理：瀏覽器本地儲存無法寫入或已滿，無法確認目前構築已保存。請先重試載入面板後匯出 PoB 分享碼備份，或複製報錯摘要回報排查。',
+              )}
+            </div>
+          )}
 
           <div className="flex flex-wrap gap-2 min-w-0">
             <button

@@ -18,7 +18,7 @@ import { useWebPobStore } from '../store/useWebPobStore';
 import {
   deleteSavedBuild,
   exportLibraryJson,
-  importLibraryJson,
+  importLibraryJsonDetailed,
   listSavedBuilds,
   type SavedBuildRecord,
 } from '../storage/buildLibrary';
@@ -132,12 +132,32 @@ export function isDraftStorageWarningStatus(status: AutosaveStatus | undefined):
   return status === 'fallback-idb' || status === 'error';
 }
 
-export function formatDraftStorageWarningNotice(locale: Locale): string {
+export function formatDraftStorageWarningNotice(
+  locale: Locale,
+  status?: AutosaveStatus,
+  opts?: { idbConfirmed?: boolean; tabSessionOk?: boolean },
+): string {
+  if (status === 'error') {
+    return uiText(
+      locale,
+      '浏览器本地存储受限或已满（含本地数据库写入失败），当前修改仅暂存在内存中，刷新或关闭页面可能丢失，请立即导出 PoB 分享码备份！',
+      'Browser storage is blocked or full (including local database failure). Current edits exist only in memory and may be lost on reload — please export your PoB code immediately!',
+      '瀏覽器本地儲存受限或已滿（含本地資料庫寫入失敗），目前修改僅暫存在記憶體中，重新整理或關閉頁面可能遺失，請立即匯出 PoB 分享碼備份！',
+    );
+  }
+  if (opts?.idbConfirmed === false && opts?.tabSessionOk) {
+    return uiText(
+      locale,
+      'localStorage 空间不足或受限，当前仅保存在标签页会话中，本地数据库备份尚未确认，请及时导出 PoB 分享码备份。',
+      'localStorage is full or restricted; currently saved only in this tab session while local database backup is unconfirmed. Please export your PoB code as a backup.',
+      'localStorage 空間不足或受限，目前僅儲存在分頁工作階段中，本地資料庫備份尚未確認，請及時匯出 PoB 分享碼備份。',
+    );
+  }
   return uiText(
     locale,
-    'localStorage 空间不足或受限，已自动改用本地数据库备份草稿，请及时导出构筑码或清理空间。',
-    'localStorage is full or restricted; drafts are automatically backed up to the local database. Please export your PoB code or free up browser space.',
-    'localStorage 空間不足或受限，已自動改用本地資料庫備份草稿，請及時匯出流派代碼或清理空間。',
+    'localStorage 空间不足或受限，已改用本地数据库备份草稿，请及时导出构筑码或清理空间。',
+    'localStorage is full or restricted; drafts are backed up to the local database. Please export your PoB code or free up browser space.',
+    'localStorage 空間不足或受限，已改用本地資料庫備份草稿，請及時匯出流派代碼或清理空間。',
   );
 }
 
@@ -156,6 +176,9 @@ export function BuildLibraryModal({
     ensureOfficialDataLoaded,
     autosaveStatus,
     autosaveError,
+    autosaveSnapshotRevision,
+    autosaveIdbConfirmed,
+    autosaveTabSessionOk,
     flushDraftNow,
     saveCurrentBuildToLibrary,
     restoreDraftFromSnapshot,
@@ -166,11 +189,18 @@ export function BuildLibraryModal({
   const [records, setRecords] = useState<SavedBuildRecord[]>(() => initialSavedRecords ?? []);
   const [drafts, setDrafts] = useState<DraftSnapshotRecord[]>(() => initialDraftSnapshots ?? []);
   const [filter, setFilter] = useState<'all' | GameId>('all');
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<{
+    text: string;
+    tone: 'success' | 'warning' | 'error';
+  } | null>(null);
   const [backingUpDraft, setBackingUpDraft] = useState(false);
   const [restoringDraftId, setRestoringDraftId] = useState<string | null>(null);
+  const [loadingBuildId, setLoadingBuildId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const prevOpenRef = useRef(open);
+  const openRef = useRef(open);
+  const restoreTicketRef = useRef(0);
+  const loadTicketRef = useRef(0);
 
   const refresh = useCallback(async () => {
     const list = await listSavedBuilds();
@@ -183,17 +213,32 @@ export function BuildLibraryModal({
   }, []);
 
   useEffect(() => {
+    openRef.current = open;
     const justOpened = open && !prevOpenRef.current;
     if (justOpened) {
       setActiveView(initialTab ?? 'saved');
-      setStatusMsg(null);
+      setStatusNotice(null);
+    }
+    if (!open) {
+      restoreTicketRef.current += 1;
+      setRestoringDraftId(null);
+      loadTicketRef.current += 1;
+      setLoadingBuildId(null);
     }
     prevOpenRef.current = open;
     if (open) {
       void refresh();
       void refreshDrafts();
     }
-  }, [open, initialTab, libraryRevision, refresh, refreshDrafts]);
+  }, [open, initialTab, libraryRevision, autosaveSnapshotRevision, refresh, refreshDrafts]);
+
+  useEffect(() => {
+    return () => {
+      openRef.current = false;
+      restoreTicketRef.current += 1;
+      loadTicketRef.current += 1;
+    };
+  }, []);
 
   const sortedDrafts = useMemo(
     () => [...drafts].sort((a, b) => b.savedAt - a.savedAt),
@@ -203,35 +248,88 @@ export function BuildLibraryModal({
   if (!open) return null;
 
   const storageWarning = isDraftStorageWarningStatus(autosaveStatus);
+  const storageError = autosaveStatus === 'error';
 
   const handleSaveCurrent = async (asNewCopy = false) => {
     const res = await saveCurrentBuildToLibrary({ asNewCopy });
     await refresh();
     if (!res.ok) {
-      setStatusMsg(
-        uiText(
+      setStatusNotice({
+        tone: 'error',
+        text: uiText(
           locale,
           '保存失败：浏览器本地存储不可用或已满，请先导出 PoB 分享码备份。',
           'Save failed: browser storage is blocked or full. Please export your PoB code as a backup.',
           '儲存失敗：瀏覽器本地儲存空間無法寫入或已滿，請先匯出 PoB 分享碼備份。',
         ),
-      );
+      });
       return;
     }
-    setStatusMsg(
-      uiText(
+    setStatusNotice({
+      tone: 'success',
+      text: uiText(
         locale,
         `已保存「${res.record.name}」到本地 BD 库`,
         `Saved "${res.record.name}" to local build library`,
         `已儲存「${res.record.name}」到本地 BD 庫`,
       ),
-    );
+    });
   };
 
   const handleLoad = async (rec: SavedBuildRecord) => {
-    await ensureOfficialDataLoaded(rec.game);
-    replaceBuild(rec.build);
-    onClose();
+    if (loadingBuildId !== null) return;
+    const ticket = ++loadTicketRef.current;
+    const startState = useWebPobStore.getState();
+    const expectedMutationSeq = startState.getBuildMutationSeq();
+    const expectedSessionEpoch = startState.buildSessionEpoch;
+    const isCancelled = () => !openRef.current || loadTicketRef.current !== ticket;
+    setLoadingBuildId(rec.id);
+    try {
+      await ensureOfficialDataLoaded(rec.game, rec.build.tree?.treeVersion);
+      if (isCancelled()) return;
+      const postLoadState = useWebPobStore.getState();
+      if (
+        postLoadState.getBuildMutationSeq() !== expectedMutationSeq ||
+        postLoadState.buildSessionEpoch !== expectedSessionEpoch
+      ) {
+        if (!isCancelled()) {
+          setStatusNotice({
+            tone: 'warning',
+            text: uiText(
+              locale,
+              '加载已取消：加载准备期间检测到新的构筑修改，已保留您的最新编辑。',
+              'Load cancelled: newer build edits were detected while preparing to load; your latest changes were kept.',
+              '載入已取消：載入準備期間偵測到新的構築修改，已保留您的最新編輯。',
+            ),
+          });
+        }
+        return;
+      }
+      await replaceBuild(rec.build, {
+        expectedMutationSeq,
+        expectedSessionEpoch,
+        isCancelled,
+      });
+      if (isCancelled()) return;
+      const afterState = useWebPobStore.getState();
+      const succeeded =
+        afterState.buildSessionEpoch !== expectedSessionEpoch ||
+        (afterState.build.id === rec.build.id && !afterState.lastManualSaveError);
+      if (!succeeded) {
+        if (afterState.lastManualSaveError) {
+          setStatusNotice({
+            tone: 'error',
+            text: afterState.lastManualSaveError,
+          });
+        }
+        return;
+      }
+      onClose();
+    } finally {
+      if (loadTicketRef.current === ticket) {
+        setLoadingBuildId(null);
+      }
+    }
   };
 
   const handleDelete = async (id: string) => {
@@ -248,89 +346,222 @@ export function BuildLibraryModal({
     a.download = `webpob-library-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    setStatusMsg(
-      uiText(
+    setStatusNotice({
+      tone: 'success',
+      text: uiText(
         locale,
         `已导出 ${records.length} 套 BD 备份 (.json)`,
         `Exported ${records.length} builds backup (.json)`,
         `已匯出 ${records.length} 套 BD 備份 (.json)`,
       ),
-    );
+    });
   };
 
   const handleImportBackup = async (file: File) => {
     try {
       const text = await file.text();
-      const count = await importLibraryJson(text);
+      const res = await importLibraryJsonDetailed(text);
       await refresh();
-      setStatusMsg(
-        uiText(
-          locale,
-          `已从备份文件导入 ${count} 套 BD`,
-          `Imported ${count} builds from backup file`,
-          `已從備份檔案匯入 ${count} 套 BD`,
-        ),
-      );
+      if (res.imported === 0 && res.failed > 0) {
+        setStatusNotice({
+          tone: 'error',
+          text: uiText(
+            locale,
+            `导入失败：浏览器本地存储不可用或已满（失败 ${res.failed} 套${res.skipped > 0 ? `，跳过 ${res.skipped} 套无效记录` : ''}）。`,
+            `Import failed: browser storage is unavailable or full (${res.failed} failed${res.skipped > 0 ? `, ${res.skipped} invalid skipped` : ''}).`,
+            `匯入失敗：瀏覽器本地儲存無法寫入或已滿（失敗 ${res.failed} 套${res.skipped > 0 ? `，略過 ${res.skipped} 套無效紀錄` : ''}）。`,
+          ),
+        });
+      } else if (res.failed > 0 || res.skipped > 0) {
+        setStatusNotice({
+          tone: 'warning',
+          text: uiText(
+            locale,
+            `成功导入 ${res.imported} 套，跳过 ${res.skipped} 套无效记录，失败 ${res.failed} 套`,
+            `Imported ${res.imported} ${res.imported === 1 ? 'build' : 'builds'}, skipped ${res.skipped} invalid, ${res.failed} failed`,
+            `成功匯入 ${res.imported} 套，略過 ${res.skipped} 套無效紀錄，失敗 ${res.failed} 套`,
+          ),
+        });
+      } else {
+        setStatusNotice({
+          tone: 'success',
+          text: uiText(
+            locale,
+            `已从备份文件导入 ${res.imported} 套 BD`,
+            `Imported ${res.imported} builds from backup file`,
+            `已從備份檔案匯入 ${res.imported} 套 BD`,
+          ),
+        });
+      }
     } catch {
-      setStatusMsg(
-        uiText(
+      setStatusNotice({
+        tone: 'error',
+        text: uiText(
           locale,
           '导入失败：备份 JSON 格式无效',
           'Import failed: invalid backup JSON format',
           '匯入失敗：備份 JSON 格式無效',
         ),
-      );
+      });
     }
   };
 
   const handleBackupDraftNow = async () => {
     setBackingUpDraft(true);
     try {
-      await Promise.resolve(flushDraftNow('manual'));
+      const res = await Promise.resolve(flushDraftNow('manual'));
       await refreshDrafts();
       await Promise.resolve(refreshAutosaveSnapshotCount());
-      setStatusMsg(
-        uiText(
-          locale,
-          '已立即备份当前构筑草稿',
-          'Created a manual draft snapshot of the current build',
-          '已立即備份目前流派草稿',
-        ),
-      );
+      if (res && res.durable) {
+        setStatusNotice({
+          tone: 'success',
+          text: uiText(
+            locale,
+            '已立即备份当前构筑草稿',
+            'Created a manual draft snapshot of the current build',
+            '已立即備份目前流派草稿',
+          ),
+        });
+      } else if (res && res.storage === 'memory') {
+        setStatusNotice({
+          tone: 'warning',
+          text: uiText(
+            locale,
+            '本地数据库暂不可用，仅生成临时内存快照，刷新后将丢失，请导出 PoB 分享码备份',
+            'Local database is unavailable; created a temporary in-memory snapshot that will be lost on reload. Please export your PoB code as a backup.',
+            '本地資料庫暫不可用，僅建立暫時記憶體快照，重新整理後將遺失，請匯出 PoB 分享碼備份',
+          ),
+        });
+      } else {
+        setStatusNotice({
+          tone: 'error',
+          text: uiText(
+            locale,
+            '备份失败：浏览器本地存储不可用或已满，请导出 PoB 分享码备份',
+            'Backup failed: browser storage is unavailable or full. Please export your PoB code as a backup.',
+            '備份失敗：瀏覽器本地儲存無法寫入或已滿，請匯出 PoB 分享碼備份',
+          ),
+        });
+      }
     } finally {
       setBackingUpDraft(false);
     }
   };
 
   const handleClearDrafts = async () => {
-    await clearDraftSnapshots();
+    const ok = await clearDraftSnapshots();
     await refreshDrafts();
     await Promise.resolve(refreshAutosaveSnapshotCount());
-    setStatusMsg(
-      uiText(
+    if (!ok) {
+      setStatusNotice({
+        tone: 'error',
+        text: uiText(
+          locale,
+          '清空失败：浏览器本地数据库暂不可用，草稿记录未能全部清除。',
+          'Clear failed: browser local database is unavailable; draft snapshots could not be fully cleared.',
+          '清空失敗：瀏覽器本地資料庫暫不可用，草稿紀錄未能全部清除。',
+        ),
+      });
+      return;
+    }
+    setStatusNotice({
+      tone: 'success',
+      text: uiText(
         locale,
         '已清空自动保存草稿记录',
         'Cleared auto-saved draft snapshots',
         '已清空自動儲存草稿紀錄',
       ),
-    );
+    });
   };
 
   const handleRestoreDraft = async (snap: DraftSnapshotRecord) => {
+    if (restoringDraftId !== null) return;
+    const ticket = ++restoreTicketRef.current;
+    const startState = useWebPobStore.getState();
+    const expectedMutationSeq = startState.getBuildMutationSeq();
+    const expectedSessionEpoch = startState.buildSessionEpoch;
+    const isCancelled = () => !openRef.current || restoreTicketRef.current !== ticket;
     setRestoringDraftId(snap.id);
     try {
       await ensureOfficialDataLoaded(snap.build.game, snap.build.tree.treeVersion);
-      await Promise.resolve(restoreDraftFromSnapshot(snap.build));
-      onClose();
+      if (isCancelled()) return;
+      const postLoadState = useWebPobStore.getState();
+      if (
+        postLoadState.getBuildMutationSeq() !== expectedMutationSeq ||
+        postLoadState.buildSessionEpoch !== expectedSessionEpoch
+      ) {
+        if (!isCancelled()) {
+          setStatusNotice({
+            tone: 'warning',
+            text: uiText(
+              locale,
+              '恢复已取消：恢复准备期间检测到新的构筑修改，已保留您的最新编辑。',
+              'Restore cancelled: newer build edits were detected while preparing recovery; your latest changes were kept.',
+              '還原已取消：還原準備期間偵測到新的構築修改，已保留您的最新編輯。',
+            ),
+          });
+        }
+        return;
+      }
+      const res = await Promise.resolve(
+        restoreDraftFromSnapshot(snap.build, {
+          expectedMutationSeq,
+          expectedSessionEpoch,
+          isCancelled,
+        }),
+      );
+      if (res && res.aborted) {
+        if (res.reason === 'backup-failed') {
+          if (!isCancelled()) {
+            setStatusNotice({
+              tone: 'error',
+              text: uiText(
+                locale,
+                '恢复已取消：浏览器本地存储受限，无法先备份您当前的构筑，请先导出 PoB 分享码。',
+                'Restore cancelled: browser storage is restricted and could not back up your current build first. Please export your PoB code.',
+                '還原已取消：瀏覽器本地儲存受限，無法先備份您目前的構築，請先匯出 PoB 分享碼。',
+              ),
+            });
+          }
+        } else if (!isCancelled()) {
+          setStatusNotice({
+            tone: 'warning',
+            text: uiText(
+              locale,
+              '恢复已取消：恢复准备期间检测到新的构筑修改，已保留您的最新编辑。',
+              'Restore cancelled: newer build edits were detected while preparing recovery; your latest changes were kept.',
+              '還原已取消：還原準備期間偵測到新的構築修改，已保留您的最新編輯。',
+            ),
+          });
+        }
+        return;
+      }
+      if (res?.ok && !isCancelled()) {
+        onClose();
+      }
     } finally {
-      setRestoringDraftId(null);
+      if (restoreTicketRef.current === ticket) {
+        setRestoringDraftId(null);
+      }
     }
   };
 
   const handleDeleteDraft = async (id: string) => {
-    await deleteDraftSnapshot(id);
+    const ok = await deleteDraftSnapshot(id);
     await refreshDrafts();
     await Promise.resolve(refreshAutosaveSnapshotCount());
+    if (!ok) {
+      setStatusNotice({
+        tone: 'error',
+        text: uiText(
+          locale,
+          '删除失败：浏览器本地数据库暂不可用，未能删除该草稿快照。',
+          'Delete failed: browser local database is unavailable; could not delete that draft snapshot.',
+          '刪除失敗：瀏覽器本地資料庫暫不可用，未能刪除該草稿快照。',
+        ),
+      });
+    }
   };
 
   const filtered = filter === 'all' ? records : records.filter((r) => r.game === filter);
@@ -368,7 +599,7 @@ export function BuildLibraryModal({
             aria-pressed={activeView === 'saved'}
             onClick={() => {
               setActiveView('saved');
-              setStatusMsg(null);
+              setStatusNotice(null);
             }}
             className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded font-semibold transition cursor-pointer min-w-0 ${
               activeView === 'saved'
@@ -392,7 +623,7 @@ export function BuildLibraryModal({
             aria-pressed={activeView === 'drafts'}
             onClick={() => {
               setActiveView('drafts');
-              setStatusMsg(null);
+              setStatusNotice(null);
             }}
             className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded font-semibold transition cursor-pointer min-w-0 ${
               activeView === 'drafts'
@@ -412,9 +643,18 @@ export function BuildLibraryModal({
           </button>
         </div>
 
-        {statusMsg && (
-          <div className="px-4 py-1.5 bg-emerald-950/40 border-b border-emerald-500/30 text-[11px] text-emerald-300">
-            {statusMsg}
+        {statusNotice && (
+          <div
+            role={statusNotice.tone === 'error' ? 'alert' : 'status'}
+            className={`px-4 py-1.5 border-b text-[11px] ${
+              statusNotice.tone === 'error'
+                ? 'bg-rose-950/50 border-rose-500/40 text-rose-200'
+                : statusNotice.tone === 'warning'
+                  ? 'bg-amber-950/50 border-amber-500/40 text-amber-200'
+                  : 'bg-emerald-950/40 border-emerald-500/30 text-emerald-300'
+            }`}
+          >
+            {statusNotice.text}
           </div>
         )}
 
@@ -539,28 +779,34 @@ export function BuildLibraryModal({
                       </div>
                       <div className="text-[11px] text-zinc-400 font-mono mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
                         <span>
-                          Lv.{rec.level}{' '}
+                          Lv.{Number.isFinite(rec.level) ? rec.level : 1}{' '}
                           {formatLibraryClassAscLabel(rec.game, rec.classId, rec.ascendancyId, locale)}
                         </span>
-                        <span className="text-amber-300">{rec.dps.toLocaleString()} DPS</span>
-                        <span className="text-rose-300">
-                          {rec.life.toLocaleString()} {uiText(locale, '生命', 'Life', '生命')}
+                        <span className="text-amber-300">
+                          {(Number.isFinite(rec.dps) ? rec.dps : 0).toLocaleString()} DPS
                         </span>
-                        {rec.energyShield > 0 && (
+                        <span className="text-rose-300">
+                          {(Number.isFinite(rec.life) ? rec.life : 0).toLocaleString()}{' '}
+                          {uiText(locale, '生命', 'Life', '生命')}
+                        </span>
+                        {(Number.isFinite(rec.energyShield) ? rec.energyShield : 0) > 0 && (
                           <span className="text-sky-300">
-                            {rec.energyShield.toLocaleString()} {uiText(locale, '护盾', 'ES', '護盾')}
+                            {(Number.isFinite(rec.energyShield) ? rec.energyShield : 0).toLocaleString()}{' '}
+                            {uiText(locale, '护盾', 'ES', '護盾')}
                           </span>
                         )}
                         <span className="text-zinc-500">
-                          {new Date(rec.updatedAt).toLocaleString(locale)}
+                          {Number.isFinite(rec.updatedAt) ? new Date(rec.updatedAt).toLocaleString(locale) : ''}
                         </span>
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
+                        data-testid="saved-build-load-btn"
+                        disabled={loadingBuildId !== null}
                         onClick={() => void handleLoad(rec)}
-                        className="px-2.5 py-1 rounded text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 cursor-pointer"
+                        className="px-2.5 py-1 rounded text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/30 disabled:opacity-50 text-amber-200 border border-amber-500/40 cursor-pointer"
                       >
                         {uiText(locale, '加载', 'Load', '載入')}
                       </button>
@@ -586,22 +832,35 @@ export function BuildLibraryModal({
               <p className="text-[11px] leading-relaxed text-zinc-400 break-words">
                 {uiText(
                   locale,
-                  '编辑构筑时会自动在本地保存草稿快照（防抖保存 + 每 2 分钟定时备份 + 切换构筑或更新刷新前自动留档），与「已保存构筑」完全独立，互不覆盖。',
-                  'Local draft snapshots are saved automatically while editing (debounced + every 2 minutes + before switching builds or reloading for updates), completely independent from your manual Saved Builds.',
-                  '編輯流派時會自動在本地儲存草稿快照（防抖儲存 + 每 2 分鐘定時備份 + 切換流派或更新重整前自動留檔），與「已儲存流派」完全獨立，互不覆蓋。',
+                  '每次编辑都会实时保存最新草稿，并每 2 分钟自动留存历史检查点（切换构筑、手动备份或刷新前也会单独留档），与「已保存构筑」完全独立，互不覆盖。',
+                  'Latest edits are saved automatically as you work, with historical checkpoints recorded every 2 minutes (plus dedicated backups before switching builds, manual snapshots, or reloads), completely independent from your Saved Builds.',
+                  '每次編輯都會即時儲存最新草稿，並每 2 分鐘自動留存歷史檢查點（切換流派、手動備份或重整前也會單獨留檔），與「已儲存流派」完全獨立，互不覆蓋。',
                 )}
               </p>
 
               {storageWarning && (
                 <div
                   data-testid="draft-storage-warning-banner"
+                  data-autosave-status={autosaveStatus ?? 'fallback-idb'}
                   role="alert"
                   title={autosaveError ?? undefined}
-                  className="rounded-md border border-amber-500/45 bg-amber-500/15 px-3 py-2 flex items-start gap-2 text-[11px] text-amber-200"
+                  className={`rounded-md border px-3 py-2 flex items-start gap-2 text-[11px] ${
+                    storageError
+                      ? 'border-rose-500/50 bg-rose-500/15 text-rose-200'
+                      : 'border-amber-500/45 bg-amber-500/15 text-amber-200'
+                  }`}
                 >
-                  <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" aria-hidden="true" />
+                  <AlertTriangle
+                    className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                      storageError ? 'text-rose-300' : 'text-amber-300'
+                    }`}
+                    aria-hidden="true"
+                  />
                   <span className="leading-relaxed break-words">
-                    {formatDraftStorageWarningNotice(locale)}
+                    {formatDraftStorageWarningNotice(locale, autosaveStatus, {
+                      idbConfirmed: autosaveIdbConfirmed,
+                      tabSessionOk: autosaveTabSessionOk,
+                    })}
                   </span>
                 </div>
               )}
@@ -699,7 +958,7 @@ export function BuildLibraryModal({
                         <button
                           type="button"
                           data-testid="draft-restore-btn"
-                          disabled={restoringDraftId === snap.id}
+                          disabled={restoringDraftId !== null}
                           onClick={() => void handleRestoreDraft(snap)}
                           className="flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 disabled:opacity-50 text-emerald-200 border border-emerald-500/40 cursor-pointer"
                         >

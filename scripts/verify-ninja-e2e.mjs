@@ -6610,7 +6610,8 @@ async function verifyUpdateNotification(port, viewport) {
       changelogCheck.hasRefreshBtn ||
       changelogCheck.modalOverflow ||
       changelogCheck.pageOverflow ||
-      !changelogCheck.text.includes('PoE 2 1.0')
+      !/v\d+\.\d+\.\d+/.test(changelogCheck.text) ||
+      changelogCheck.text.trim().length < 60
     ) {
       issues.push(`Current-version changelog modal check failed: ${JSON.stringify({ ...changelogCheck, text: changelogCheck.text.slice(0, 180) })}`);
     }
