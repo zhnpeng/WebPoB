@@ -1,3 +1,7 @@
+## v0.9.42 - 2026-12-18
+
+- PoE 2 item parsing, canonical importers, local stats/charms & ModParser overhaul, plus zh-TW and TopBar polish
+
 ## v0.9.41 - 2026-12-18
 
 - Fix Issue #41: eliminate silent auto-reload on stale assets and add multi-layer draft autosave & recovery
