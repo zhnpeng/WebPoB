@@ -1,3 +1,7 @@
+## v0.9.46 - 2026-12-18
+
+- Streamline desktop TopBar into 4 clusters with Save+Autosave and Share+Card split buttons
+
 ## v0.9.45 - 2026-12-18
 
 - Redesign desktop TopBar responsive breakpoints and declutter actions to fix clipping at 1280/1536/1680px
