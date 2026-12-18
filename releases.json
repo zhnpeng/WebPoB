@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.38",
+      "tag": "v0.9.38",
+      "commit": "baf8f43",
+      "deploymentId": "941a2283-1870-49de-870a-c309c29aff46",
+      "previewUrl": "https://941a2283.webpob.pages.dev",
+      "branch": "main",
+      "notes": "PoE 2 1.0 hidden notable passive bridge connectivity (Aspect of the Sisters, Viridi's Boon, Vial of Tainted Blood, Master of the Arena), weapon-set unlock alignment, and consumed-Frenzy extra elemental damage calculation",
+      "status": "active",
+      "deployedAt": "2026-12-18T03:48:21.461Z"
+    },
+    {
       "version": "0.9.37",
       "tag": "v0.9.37",
       "commit": "9b5fb2e",
@@ -11,7 +22,7 @@
       "previewUrl": "https://ff6c2966.webpob.pages.dev",
       "branch": "main",
       "notes": "PoE 2 1.0 Boosted-as-Empowered mechanics, Eviscerate/bottom-left passive hover & calc support, PoE 2 Boosted/Empowered config toggles, and 1.0 warcry uptime",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-18T02:29:47.876Z"
     },
     {
@@ -1026,5 +1037,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-18T02:29:47.876Z"
+  "updatedAt": "2026-12-18T03:48:21.461Z"
 }
