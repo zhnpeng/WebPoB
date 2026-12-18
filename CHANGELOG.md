@@ -1,3 +1,7 @@
+## v0.9.41 - 2026-12-18
+
+- Fix Issue #41: eliminate silent auto-reload on stale assets and add multi-layer draft autosave & recovery
+
 ## v0.9.40 - 2026-12-18
 
 - Full EN/zh-CN/zh-TW localization fix across UI, PoE 2 runes/jewels/crafting, codec errors, and PoE 1 3.30 passive tree
