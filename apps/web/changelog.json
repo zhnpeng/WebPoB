@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.9.42",
+    "date": "2026-12-18",
+    "notes": {
+      "zh-CN": [
+        "全面重构 PoE 2 装备解析与外部导入链路：完整支持游戏内 Ctrl+Alt+C 高级复制文本、符文锻造、圣化、双重腐化、镜像、催化剂、破溃与渎灵词缀、长锋/链锤/陷阱武器类别及符文孔/深渊孔规范读写，并统一官方角色导入、腾讯国服 WeGame 与 Maxroll 构筑导入的装备解析与镶嵌孔统计，大幅减少中文粘贴与跨平台导入时的词缀遗漏。",
+        "大幅提升 PoE 2 装备本地属性、符文/魂核、咒符与词缀计算精度：修复法杖/长杖多类符文与绑定符文本地属性重复计算、完整补齐咒符基底与效果缩放去重、修正本地武器元素点伤与战弩装填时间、短杖精魂基础值、双持手部隔离、武器组 II/III 槽位条件及装备精魂禁用规则，并显著扩大 PoE 2 暗金与条件词缀的可解析覆盖率。"
+      ],
+      "zh-TW": [
+        "全面重構 PoE 2 裝備解析與外部匯入鏈路：完整支援遊戲內 Ctrl+Alt+C 進階複製文字、符文鍛造、聖化、雙重腐化、鏡像、催化劑、分裂與褻瀆詞綴、長鋒/鏈錘/陷阱武器類別及符文孔/深淵孔規範讀寫，並統一官方角色匯入、騰訊國服 WeGame 與 Maxroll 流派匯入的裝備解析與鑲嵌孔統計，大幅減少中文貼上與跨平台匯入時的詞綴遺漏。",
+        "大幅提升 PoE 2 裝備本地屬性、符文/靈魂核心、護符與詞綴計算精度：修復法杖/長杖多類符文與綁定符文本地屬性重複計算、完整補齊護符基底與效果縮放去重、修正本地武器元素點傷與十字弓裝填時間、權杖精魂基礎值、雙持手部隔離、武器組 II/III 槽位條件及裝備精魂停用規則，並顯著擴大 PoE 2 傳奇與條件詞綴的可解析覆蓋率。"
+      ],
+      "en": [
+        "Overhauled PoE 2 item parsing and external importers: added full support for in-game Ctrl+Alt+C advanced copy text, Runeforging, Sanctified, Twice Corrupted, Mirrored, catalysts, Fractured/Desecrated affixes, Spear/Flail/Trap weapon classes, and lossless Rune/Abyssal socket round-trips; unified official character import, WeGame, and Maxroll Planner through one canonical item pipeline for consistent sockets and localized mods.",
+        "Significantly improved PoE 2 local item stats, runes/soul cores, charms, and modifier parsing accuracy: fixed multi-bucket and Bonded local rune stacking on wands/staves, added full Charm scaling/deduplication, fixed local elemental weapon damage, Crossbow reload time, Sceptre base Spirit, dual-wield hand isolation, Weapon Set II/III slot conditions, and disabled equipment Spirit rules, while substantially expanding PoE 2 unique and conditional modifier coverage."
+      ]
+    }
+  },
+  {
     "version": "0.9.41",
     "date": "2026-12-18",
     "notes": {
