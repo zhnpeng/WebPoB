@@ -1,3 +1,7 @@
+## v0.9.39 - 2026-12-18
+
+- Complete zh-CN/zh-TW localization across Calcs, Config, Sidebar, and default labels (Issue #40), plus PoE 2 mixed Shared+WeaponSet cycle pruning and hover DPS preview parity
+
 ## v0.9.38 - 2026-12-18
 
 - PoE 2 1.0 hidden notable passive bridge connectivity (Aspect of the Sisters, Viridi's Boon, Vial of Tainted Blood, Master of the Arena), weapon-set unlock alignment, and consumed-Frenzy extra elemental damage calculation
