@@ -20,9 +20,9 @@ import {
   getTreeForGame,
   isUnallocatablePlaceholderNode,
   isWeaponSetDisallowedNode,
-  removeNodeAndPruneDisconnected,
   removePassiveNodeWithWeaponSets,
   resolveCanonicalPassiveNodeId,
+  resolvePassiveUnlockSet,
 } from '@webpob/data';
 import type { CalcSetupResult } from './calcSetup.js';
 import type { CalcDefenceResult } from './calcDefence.js';
@@ -552,30 +552,40 @@ export function computeNodePowerWithRunner(
     if (rootIds.includes(targetNodeId)) {
       return { nodeId: rawNodeId, isAllocated: true, dpsDelta: 0, dpsDeltaPct: 0, lifeDelta: 0, esDelta: 0, ehpDelta: 0 };
     }
-    const pruned = removeNodeAndPruneDisconnected(tree, [...allAllocated], rootIds, targetNodeId);
-    const prunedSet = new Set(pruned);
-    const nextShared = canonicalShared.filter((id) => prunedSet.has(id));
-    const sharedChanged = nextShared.length !== canonicalShared.length;
-
-    const nextSets = canonicalSets.map((ids, index) => {
-      if (build.game !== 'poe2' || index + 1 === build.activeWeaponSet) {
-        return ids.filter(id => prunedSet.has(id));
-      }
-      if (!sharedChanged || ids.length === 0) return ids;
-      const reachable = new Set(removeNodeAndPruneDisconnected(
-        tree, [...canonicalShared, ...ids], rootIds, targetNodeId,
-      ));
-      return ids.filter(id => reachable.has(id));
-    });
+    const activeSetMode: 'set1' | 'set2' | 'set3' =
+      build.activeWeaponSet === 1 ? 'set1' : build.activeWeaponSet === 2 ? 'set2' : 'set3';
+    const removalMode: 'shared' | 'set1' | 'set2' | 'set3' =
+      build.game !== 'poe2' || canonicalShared.includes(targetNodeId)
+        ? 'shared'
+        : canonicalSets[build.activeWeaponSet - 1]?.includes(targetNodeId)
+          ? activeSetMode
+          : canonicalSets[0]!.includes(targetNodeId)
+            ? 'set1'
+            : canonicalSets[1]!.includes(targetNodeId)
+              ? 'set2'
+              : 'set3';
+    const removalRoots = [...new Set([...rootIds, ...resolveActiveAlternateClassStartIds(build, tree)])];
+    const nextTreeSets = removePassiveNodeWithWeaponSets(
+      tree,
+      {
+        allocatedNodeIds: canonicalShared,
+        weaponSet1NodeIds: canonicalSets[0]!,
+        weaponSet2NodeIds: canonicalSets[1]!,
+        weaponSet3NodeIds: canonicalSets[2]!,
+      },
+      removalRoots,
+      targetNodeId,
+      removalMode,
+    );
 
     simulatedBuild = {
       ...build,
       tree: {
         ...build.tree,
-        allocatedNodeIds: nextShared,
-        weaponSet1NodeIds: nextSets[0]!,
-        weaponSet2NodeIds: nextSets[1]!,
-        weaponSet3NodeIds: nextSets[2]!,
+        allocatedNodeIds: nextTreeSets.allocatedNodeIds,
+        weaponSet1NodeIds: nextTreeSets.weaponSet1NodeIds,
+        weaponSet2NodeIds: nextTreeSets.weaponSet2NodeIds,
+        weaponSet3NodeIds: nextTreeSets.weaponSet3NodeIds,
       },
     };
   } else {
@@ -589,7 +599,15 @@ export function computeNodePowerWithRunner(
         ? canonicalSets[build.activeWeaponSet - 1]!
         : [];
     const targetNode = tree.nodes[targetNodeId];
-    let path = findShortestPathToNode(tree, new Set([...allAllocated, ...activeAlternateStarts]), targetNodeId);
+    const activeUnlockSet = new Set(
+      resolvePassiveUnlockSet(
+        tree,
+        new Set([...allAllocated, ...activeAlternateStarts]),
+        build.tree.masteryEffects,
+        build.ascendancyId,
+      ),
+    );
+    let path = findShortestPathToNode(tree, activeUnlockSet, targetNodeId);
     if (path.length === 0) {
       return { nodeId: rawNodeId, isAllocated: false, dpsDelta: 0, dpsDeltaPct: 0, lifeDelta: 0, esDelta: 0, ehpDelta: 0 };
     }
@@ -603,7 +621,7 @@ export function computeNodePowerWithRunner(
       const guardedWsPath = !isWeaponSetDisallowedNode(targetNode)
         ? findShortestPathToNode(
             tree,
-            new Set([...allAllocated, ...activeAlternateStarts]),
+            activeUnlockSet,
             targetNodeId,
             { forbidUnallocatedGlobalNodes: true },
           )
@@ -614,7 +632,15 @@ export function computeNodePowerWithRunner(
       } else {
         // Target or its only route requires a global node (Keystone/Jewel Socket): recompute a valid Shared path.
         const sharedAltStarts = resolveActiveAlternateClassStartIds(build, tree, { mode: 0 });
-        path = findShortestPathToNode(tree, new Set([...sharedSet, ...sharedAltStarts]), targetNodeId);
+        const sharedUnlockSet = new Set(
+          resolvePassiveUnlockSet(
+            tree,
+            new Set([...sharedSet, ...sharedAltStarts]),
+            build.tree.masteryEffects,
+            build.ascendancyId,
+          ),
+        );
+        path = findShortestPathToNode(tree, sharedUnlockSet, targetNodeId);
         if (path.length === 0) {
           return { nodeId: rawNodeId, isAllocated: false, dpsDelta: 0, dpsDeltaPct: 0, lifeDelta: 0, esDelta: 0, ehpDelta: 0 };
         }

@@ -914,7 +914,17 @@ export function removePassiveNodeWithWeaponSets(
   }
 
   const survivingFull = computeSurvivingAfterRemoval(tree, fullBefore, roots, new Set([targetNodeId]));
-  const nextAllocated = state.allocatedNodeIds.filter((id) => survivingFull.has(id));
+  const sharedBefore = new Set<number>(state.allocatedNodeIds);
+  const sharedRoots = collectEffectiveTreeRoots(tree, sharedBefore, rootNodeIds);
+  const survivingShared = computeSurvivingAfterRemoval(
+    tree,
+    sharedBefore,
+    sharedRoots,
+    new Set([targetNodeId]),
+  );
+  const nextAllocated = state.allocatedNodeIds.filter(
+    (id) => survivingFull.has(id) && survivingShared.has(id),
+  );
   const nextAllocatedSet = new Set(nextAllocated);
   const removedShared = new Set<number>(
     state.allocatedNodeIds.filter((id) => !nextAllocatedSet.has(id)),
