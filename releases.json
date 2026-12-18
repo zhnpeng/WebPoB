@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.44",
+      "tag": "v0.9.44",
+      "commit": "0b7fcce",
+      "deploymentId": "63e53210-a0c9-42c2-9827-952b9f7f9494",
+      "previewUrl": "https://63e53210.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Set periodic draft autosave snapshot interval to 2 minutes",
+      "status": "active",
+      "deployedAt": "2026-12-18T11:47:02.391Z"
+    },
+    {
       "version": "0.9.43",
       "tag": "v0.9.43",
       "commit": "aade4bb",
@@ -11,7 +22,7 @@
       "previewUrl": "https://66c5ace2.webpob.pages.dev",
       "branch": "main",
       "notes": "Disable background update probing, harden P0 reload/SW safety with AST guard, and add one-click Save + Ctrl/Cmd+S",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-18T10:46:29.702Z"
     },
     {
@@ -1092,5 +1103,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-18T10:46:29.702Z"
+  "updatedAt": "2026-12-18T11:47:02.391Z"
 }
