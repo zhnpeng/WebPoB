@@ -226,7 +226,7 @@ interface WebPobState {
 
 const STORAGE_KEY = 'webpob_state_v1';
 const AUTOSAVE_DEBOUNCE_MS = 2_500;
-const PERIODIC_SNAPSHOT_INTERVAL_MS = 60_000;
+export const PERIODIC_SNAPSHOT_INTERVAL_MS = 120_000;
 
 function isStarterSampleId(id: string | undefined): boolean {
   return id === 'sample-poe1-arc' || id === 'sample-poe2-spark';
@@ -2402,7 +2402,7 @@ let draftAutosaveLifecycleTeardown: (() => void) | null = null;
 
 /**
  * Installs idempotent draft auto-save lifecycle listeners (stale-asset flush hook,
- * 60-second periodic snapshot timer, visibilitychange/pagehide/beforeunload flush-only hooks).
+ * 2-minute periodic snapshot timer, visibilitychange/pagehide/beforeunload flush-only hooks).
  * Never calls `preventDefault()` on `beforeunload` so reloads and E2E remain unblocked.
  */
 export function installDraftAutosaveLifecycle(): () => void {

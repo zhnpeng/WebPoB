@@ -586,9 +586,9 @@ export function BuildLibraryModal({
               <p className="text-[11px] leading-relaxed text-zinc-400 break-words">
                 {uiText(
                   locale,
-                  '编辑构筑时会自动在本地保存草稿快照（防抖保存 + 每 60 秒定时备份 + 切换构筑或更新刷新前自动留档），与「已保存构筑」完全独立，互不覆盖。',
-                  'Local draft snapshots are saved automatically while editing (debounced + every 60s + before switching builds or reloading for updates), completely independent from your manual Saved Builds.',
-                  '編輯流派時會自動在本地儲存草稿快照（防抖儲存 + 每 60 秒定時備份 + 切換流派或更新重整前自動留檔），與「已儲存流派」完全獨立，互不覆蓋。',
+                  '编辑构筑时会自动在本地保存草稿快照（防抖保存 + 每 2 分钟定时备份 + 切换构筑或更新刷新前自动留档），与「已保存构筑」完全独立，互不覆盖。',
+                  'Local draft snapshots are saved automatically while editing (debounced + every 2 minutes + before switching builds or reloading for updates), completely independent from your manual Saved Builds.',
+                  '編輯流派時會自動在本地儲存草稿快照（防抖儲存 + 每 2 分鐘定時備份 + 切換流派或更新重整前自動留檔），與「已儲存流派」完全獨立，互不覆蓋。',
                 )}
               </p>
 

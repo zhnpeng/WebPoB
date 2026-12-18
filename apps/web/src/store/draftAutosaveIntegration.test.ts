@@ -247,7 +247,8 @@ describe('draftAutosave store integration (Issue #41)', () => {
     };
     vi.stubGlobal('window', mockWindow);
 
-    const { installDraftAutosaveLifecycle, useWebPobStore: store } = await import('./useWebPobStore');
+    const { installDraftAutosaveLifecycle, PERIODIC_SNAPSHOT_INTERVAL_MS, useWebPobStore: store } = await import('./useWebPobStore');
+    expect(PERIODIC_SNAPSHOT_INTERVAL_MS).toBe(120_000);
     const { flushRegisteredDrafts } = await import('../utils/lazyWithRetry');
     const { listDraftSnapshots } = await import('../storage/draftAutosave');
 
