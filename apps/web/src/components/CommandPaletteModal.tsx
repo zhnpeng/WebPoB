@@ -80,7 +80,11 @@ function getNavTabsForGame(game: 'poe1' | 'poe2') {
   ];
 }
 
-const SHORTCUTS: Array<{ groupEn: string; groupZh: string; rows: Array<{ keys: string; en: string; zh: string }> }> = [
+const SHORTCUTS: Array<{
+  groupEn: string;
+  groupZh: string;
+  rows: Array<{ keys: string; keysZh?: string; keysZhTw?: string; en: string; zh: string }>;
+}> = [
   {
     groupEn: 'Global',
     groupZh: '全局',
@@ -99,14 +103,14 @@ const SHORTCUTS: Array<{ groupEn: string; groupZh: string; rows: Array<{ keys: s
     groupEn: 'Passive Tree Canvas',
     groupZh: '天赋树画布',
     rows: [
-      { keys: 'Drag', en: 'Pan the tree canvas', zh: '拖拽平移天赋树' },
-      { keys: 'Mouse wheel', en: 'Zoom at cursor position', zh: '以光标为中心缩放' },
-      { keys: 'Search field', en: 'Highlight matching passives', zh: '高亮匹配的天赋节点' },
-      { keys: 'Enter in search', en: 'Jump to next match', zh: '跳转到下一个匹配项' },
-      { keys: 'Fit All', en: 'Frame the whole passive tree', zh: '框选整棵天赋树' },
-      { keys: 'Fit Allocated', en: 'Frame allocated passives', zh: '框选已点天赋' },
-      { keys: 'Hover node', en: 'Preview DPS/EHP delta & per-point efficiency', zh: '预览 DPS/EHP 增益与每点效率' },
-      { keys: 'Click node', en: 'Allocate / unallocate passive', zh: '点选 / 取消天赋节点' },
+      { keys: 'Drag', keysZh: '拖拽', keysZhTw: '拖曳', en: 'Pan the tree canvas', zh: '拖拽平移天赋树' },
+      { keys: 'Mouse wheel', keysZh: '鼠标滚轮', keysZhTw: '滑鼠滾輪', en: 'Zoom at cursor position', zh: '以光标为中心缩放' },
+      { keys: 'Search field', keysZh: '搜索框', keysZhTw: '搜尋欄', en: 'Highlight matching passives', zh: '高亮匹配的天赋节点' },
+      { keys: 'Enter in search', keysZh: '搜索框回车', keysZhTw: '搜尋欄按 Enter', en: 'Jump to next match', zh: '跳转到下一个匹配项' },
+      { keys: 'Fit All', keysZh: '适配全局', keysZhTw: '適配全局', en: 'Frame the whole passive tree', zh: '框选整棵天赋树' },
+      { keys: 'Fit Allocated', keysZh: '适配已点', keysZhTw: '適配已配', en: 'Frame allocated passives', zh: '框选已点天赋' },
+      { keys: 'Hover node', keysZh: '悬停节点', keysZhTw: '懸停節點', en: 'Preview DPS/EHP delta & per-point efficiency', zh: '预览 DPS/EHP 增益与每点效率' },
+      { keys: 'Click node', keysZh: '点击节点', keysZhTw: '點擊節點', en: 'Allocate / unallocate passive', zh: '点选 / 取消天赋节点' },
     ],
   },
 ];
@@ -379,7 +383,7 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
         id: 'help.labs',
         group: 'Language & Help',
         labelEn: 'Experimental Labs',
-        labelZh: '实验功能 (Beta)',
+        labelZh: '实验功能',
         keywords: ['labs', 'experimental', 'beta', '实验', '實驗'],
         run: () => onOpenLabs?.(),
       },
@@ -708,7 +712,11 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
                           {uiText(locale, row.zh, row.en)}
                         </span>
                         <kbd className="shrink-0 rounded border border-[#333c55] bg-[#121724] px-1.5 py-0.5 text-[9px] font-mono text-amber-200 whitespace-nowrap">
-                          {row.keys === '1 – 7' && build.game === 'poe2' ? '1 – 8' : row.keys}
+                          {row.keys === '1 – 7' && build.game === 'poe2'
+                            ? '1 – 8'
+                            : row.keysZh
+                              ? uiText(locale, row.keysZh, row.keys, row.keysZhTw)
+                              : row.keys}
                         </kbd>
                       </div>
                     ))}
@@ -754,6 +762,10 @@ function useTelemetryOneLiner(
       calc.defence.lightningResist,
       calc.defence.chaosResist,
     ].join('/');
-    return `${buildTitle} ${localizeText(calc.offence.mainSkillName, locale)} (Lv.${build.level}) | ${formatNumber(calc.offence.totalDps)} DPS | ${formatNumber(calc.defence.life)} Life / ${formatNumber(calc.defence.energyShield)} ES | ${formatNumber(calc.defence.effectiveHitPool)} EHP | ${resLine}% Res`;
+    const lifeLabel = uiText(locale, '生命', 'Life', '生命');
+    const esLabel = uiText(locale, '护盾', 'ES', '護盾');
+    const ehpLabel = uiText(locale, '有效血池', 'EHP', '有效血池');
+    const resLabel = uiText(locale, '抗性', 'Res', '抗性');
+    return `${buildTitle} ${localizeText(calc.offence.mainSkillName, locale)} (Lv.${build.level}) | ${formatNumber(calc.offence.totalDps)} DPS | ${formatNumber(calc.defence.life)} ${lifeLabel} / ${formatNumber(calc.defence.energyShield)} ${esLabel} | ${formatNumber(calc.defence.effectiveHitPool)} ${ehpLabel} | ${resLine}% ${resLabel}`;
   }, [build, calc, locale]);
 }

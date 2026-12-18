@@ -1100,7 +1100,8 @@ for (const [zh, en] of [...Object.entries(AUGMENT_ZH_TO_EN), ...Object.entries(P
   AUGMENT_NAMES.set(normalizeAugmentName(zh), canonicalLegacyName(en));
   AUGMENT_NAMES.set(en.toLowerCase(), canonicalLegacyName(en));
 }
-// The UI's TW phrase conversion currently treats 护符 within these rune names as 咒符.
+// Legacy reverse-lookup aliases kept for historical clipboard compatibility
+// (earlier versions erroneously converted 护符 -> 咒符 inside 守护符文 / 庇护符文).
 AUGMENT_NAMES.set(normalizeAugmentName('涌现守咒符文'), 'Emergent Protection');
 AUGMENT_NAMES.set(normalizeAugmentName('结界庇咒符文'), 'Warding Rune of Protection');
 

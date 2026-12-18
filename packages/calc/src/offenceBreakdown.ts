@@ -173,8 +173,8 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     ? `伤害提高与总增 (${DAMAGE_TYPE_ZH[domType].zh})`
     : '伤害提高与总增';
   const domLabelZhTw = domType
-    ? `傷害提高與更多 (${DAMAGE_TYPE_ZH[domType].zhTw})`
-    : '傷害提高與更多';
+    ? `傷害增加與更多 (${DAMAGE_TYPE_ZH[domType].zhTw})`
+    : '傷害增加與更多';
   rows.push({
     label: domLabelEn,
     labelZh: domLabelZh,
@@ -183,7 +183,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     unit: 'x',
     note: `Total multiplier ×${dmgTotalMult.toFixed(2)} (+${Math.round(dmgScaleEval.incPct)}% inc × ${dmgScaleEval.moreMultiplier.toFixed(2)} more)`,
     noteZh: `综合伤害倍率 ×${dmgTotalMult.toFixed(2)}（提高 ${Math.round(dmgScaleEval.incPct)}% × 总增 ${dmgScaleEval.moreMultiplier.toFixed(2)}）`,
-    noteZhTw: `綜合傷害倍率 ×${dmgTotalMult.toFixed(2)}（提高 ${Math.round(dmgScaleEval.incPct)}% × 更多 ${dmgScaleEval.moreMultiplier.toFixed(2)}）`,
+    noteZhTw: `綜合傷害倍率 ×${dmgTotalMult.toFixed(2)}（增加 ${Math.round(dmgScaleEval.incPct)}% × 更多 ${dmgScaleEval.moreMultiplier.toFixed(2)}）`,
     base: 1,
     incPct: round1(dmgScaleEval.incPct),
     moreMultiplier: round2(dmgScaleEval.moreMultiplier),
@@ -498,7 +498,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       overrideSrc = 'Zero Crossbow Bolts';
       noteEn = '0 /s: Crossbow ammo skill has 0 loaded bolts';
       noteZh = '0 /s：当前战弩弹药数为 0，无法射击';
-      noteZhTw = '0 /s：目前戰弩彈藥數為 0，無法射擊';
+      noteZhTw = '0 /s：目前十字弓彈藥數為 0，無法射擊';
       zeroSources.push({ source: overrideSrc, type: 'OVERRIDE', value: '0.00 /s' });
     } else if (reason === 'zero_speed_modifier') {
       overrideSrc = 'Speed Multiplier Reduced to 0%';
@@ -1061,7 +1061,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
   rows.push({
     label: 'Critical Strike Multiplier',
     labelZh: '暴击伤害加成',
-    labelZhTw: '暴擊傷害加成',
+    labelZhTw: '暴擊加成',
     category: 'offence',
     unit: '%',
     base: round1(critMultiEval.base),
@@ -1233,7 +1233,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     } else if (rawEnemyRes > 75) {
       resNoteEn = `Enemy Res ${rawEnemyRes}% (capped 75%) − Pen ${penVal}% = Effective ${effRes}%`;
       resNoteZh = `敌人抗性 ${rawEnemyRes}%（上限 75%）− 穿透 ${penVal}% = 最终抗性 ${effRes}%`;
-      resNoteZhTw = `敵人抗性 ${rawEnemyRes}%（上限 75%）− 穿透 ${penVal}% = 最终抗性 ${effRes}%`;
+      resNoteZhTw = `敵人抗性 ${rawEnemyRes}%（上限 75%）− 穿透 ${penVal}% = 最終抗性 ${effRes}%`;
     } else {
       resNoteEn = `Enemy Res ${cappedEnemyRes}% − Pen ${penVal}% = Effective ${effRes}%`;
       resNoteZh = `敌人抗性 ${cappedEnemyRes}% − 穿透 ${penVal}% = 最终抗性 ${effRes}%`;
@@ -1277,7 +1277,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     rows.push({
       label: 'Enemy Damage Taken',
       labelZh: '敌人承受伤害提高',
-      labelZhTw: '敵人承受傷害提高',
+      labelZhTw: '敵人承受傷害增加',
       category: 'offence',
       unit: '%',
       base: 0,

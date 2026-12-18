@@ -43,3 +43,22 @@ it.each([
   expect(hint!.detailText.includes('Boundary Keystone')).toBe(replaced);
   expect(hint!.detailText.includes('Leader keystone active')).toBe(replaced);
 });
+
+it('detects Olroth CN alias and Heroic Tragedy TW name, and avoids raw Allocates in Chinese Megalomaniac hints', () => {
+  const olrothTw: Item = {
+    id: 'olroth', name: 'Heroic Tragedy', nameZhTw: '英雄悲劇', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+    slotType: 'Any', quality: 0, implicits: [], explicits: ['铭记奥尔罗斯血脉的 512 项功绩'],
+  };
+  const olrothHint = getJewelTransparencyHint(olrothTw, 7960, createEmptyBuild('poe2'), getTreeForGame('poe2'), 'zh-TW');
+  expect(olrothHint).not.toBeNull();
+
+  const mega: Item = {
+    id: 'mega', name: 'Megalomaniac', nameZh: '妄想症', nameZhTw: '妄想症', baseName: 'Diamond', rarity: 'UNIQUE',
+    slotType: 'Any', quality: 0, implicits: [], explicits: [],
+  };
+  for (const locale of ['zh-CN', 'zh-TW'] as const) {
+    const hint = getJewelTransparencyHint(mega, 7960, createEmptyBuild('poe2'), getTreeForGame('poe2'), locale);
+    expect(hint).not.toBeNull();
+    expect(hint!.detailText).not.toContain('Allocates');
+  }
+});

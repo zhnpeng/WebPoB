@@ -5,6 +5,7 @@ import type {
   Locale,
   PassiveTreeData,
 } from '@webpob/core';
+import { toTraditionalZh } from '@webpob/i18n';
 import { lookupBaseNameZh, lookupBaseNameZhTw, refreshBaseItemLocaleIndex } from './baseItems.js';
 import { getClassesForGame } from './classes.js';
 import type { ClusterNotableDef } from './clusters.js';
@@ -279,6 +280,10 @@ export function getLocalizedBaseName(
       ? overlayTw
       : lookupBaseNameZhTw(enBaseName, game) ?? lookupUniqueBaseNameZhTw(enBaseName, game);
     if (tw && HAS_CJK_RE.test(tw)) return tw;
+    const cn = lookupBaseNameZh(enBaseName, game) ?? lookupUniqueBaseNameZh(enBaseName, game);
+    if (cn && HAS_CJK_RE.test(cn)) return toTraditionalZh(cn);
+    if (fallbackZh && HAS_CJK_RE.test(fallbackZh)) return toTraditionalZh(fallbackZh);
+    return fallbackZh || enBaseName;
   }
   if (locale === 'zh-CN') {
     const cn = lookupBaseNameZh(enBaseName, game) ?? lookupUniqueBaseNameZh(enBaseName, game);
@@ -305,6 +310,10 @@ export function getLocalizedUniqueName(
       ? overlayTw
       : lookupUniqueNameZhTw(enName, game);
     if (tw && HAS_CJK_RE.test(tw)) return tw;
+    const cn = lookupUniqueNameZh(enName, game);
+    if (cn && HAS_CJK_RE.test(cn)) return toTraditionalZh(cn);
+    if (fallbackZh && HAS_CJK_RE.test(fallbackZh)) return toTraditionalZh(fallbackZh);
+    return fallbackZh || enName;
   }
   if (locale === 'zh-CN') {
     const cn = lookupUniqueNameZh(enName, game);

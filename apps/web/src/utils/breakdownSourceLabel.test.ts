@@ -19,6 +19,7 @@ import {
   buildPassiveNodeNameMap,
   classifyBreakdownSourceCategory,
   localizeBreakdownSource,
+  localizeBreakdownValue,
   localizeItemNameIfKnown,
   localizePassiveNodeName,
   localizeTreeStatLine,
@@ -396,5 +397,22 @@ describe('breakdownSourceLabel Issue #40 localization', () => {
     expect(localizeBreakdownSource('Escape Artist (Body Armour Evasion)', 'en', 'poe1')).toBe(
       'Escape Artist (Body Armour Evasion)',
     );
+
+    // Fully Broken Armour & formatted breakdown values (% ES, % faster start, max 100%)
+    expect(localizeBreakdownSource('Fully Broken Armour', 'zh-CN', 'poe2')).toBe('完全破甲');
+    expect(localizeBreakdownSource('Fully Broken Armour', 'zh-TW', 'poe2')).toBe('完全破甲');
+    expect(localizeBreakdownSource('Fully Broken Armour', 'en', 'poe2')).toBe('Fully Broken Armour');
+
+    expect(localizeBreakdownValue('12.5 (1.5% ES)', 'zh-CN')).toBe('12.5 (1.5% 能量护盾)');
+    expect(localizeBreakdownValue('12.5 (1.5% ES)', 'zh-TW')).toBe('12.5 (1.5% 能量護盾)');
+    expect(localizeBreakdownValue('12.5 (1.5% ES)', 'en')).toBe('12.5 (1.5% ES)');
+
+    expect(localizeBreakdownValue('+20% faster start', 'zh-CN')).toBe('+20% 加速开始充能');
+    expect(localizeBreakdownValue('+20% faster start', 'zh-TW')).toBe('+20% 加速開始充能');
+    expect(localizeBreakdownValue('+20% faster start', 'en')).toBe('+20% faster start');
+
+    expect(localizeBreakdownValue('100 (max 100%)', 'zh-CN')).toBe('100（上限 100%）');
+    expect(localizeBreakdownValue('100 (max 100%)', 'zh-TW')).toBe('100（上限 100%）');
+    expect(localizeBreakdownValue('100 (max 100%)', 'en')).toBe('100 (max 100%)');
   });
 });

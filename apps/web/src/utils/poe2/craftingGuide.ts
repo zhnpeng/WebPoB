@@ -58,13 +58,13 @@ export function formatRarityLabel(rarity: CraftingItemState['rarity'], locale: L
 
 const ITEM_CLASS_LABELS: Record<string, [zh: string, en: string, zhTw: string]> = {
   Wand: ['法杖', 'Wand', '法杖'],
-  Sceptre: ['权杖', 'Sceptre', '權杖'],
+  Sceptre: ['短杖', 'Sceptre', '權杖'],
   Staff: ['长杖', 'Staff', '長杖'],
   Warstaff: ['细杖', 'Quarterstaff', '細杖'],
   Quarterstaff: ['细杖', 'Quarterstaff', '細杖'],
   Trap: ['陷阱', 'Trap', '陷阱'],
   Bow: ['弓', 'Bow', '弓'],
-  Crossbow: ['十字弩', 'Crossbow', '十字弩'],
+  Crossbow: ['战弩', 'Crossbow', '十字弓'],
   Spear: ['长锋', 'Spear', '長鋒'],
   'One Hand Mace': ['单手锤', 'One Hand Mace', '單手錘'],
   'Two Hand Mace': ['双手锤', 'Two Hand Mace', '雙手錘'],
@@ -91,7 +91,8 @@ const ITEM_CLASS_LABELS: Record<string, [zh: string, en: string, zhTw: string]> 
   Flask: ['药剂', 'Flask', '藥劑'],
   'Life Flask': ['生命药剂', 'Life Flask', '生命藥劑'],
   'Mana Flask': ['魔力药剂', 'Mana Flask', '魔力藥劑'],
-  Charm: ['护符', 'Charm', '護符'],
+  Charm: ['咒符', 'Charm', '護符'],
+  Limb: ['肢体', 'Limb', '肢體'],
   'Transcendent Limb': ['超凡义肢', 'Transcendent Limb', '超凡義肢'],
 };
 
@@ -265,7 +266,7 @@ export function getOmenTriggerAndBrief(
           locale,
           '口诀：左旋 = 前缀；可与【强效崇高预兆】【催化崇高预兆】同时激活叠加。',
           'Mnemonic: Sinistral = Prefix. Stacks orthogonally with Greater & Catalysing Exaltation.',
-          '口訣：左旋 = 前綴；可與【強效崇高預兆】【催化崇高預兆】同時激活疊加。',
+          '口訣：左旋 = 前綴；可與【強效崇高預兆】【催化崇高預兆】同時啟用疊加。',
         ),
       };
     case 'OmenofDextralExaltation':
@@ -276,7 +277,7 @@ export function getOmenTriggerAndBrief(
           locale,
           '口诀：右旋 = 后缀；可与【强效崇高预兆】【催化崇高预兆】同时激活叠加。',
           'Mnemonic: Dextral = Suffix. Stacks orthogonally with Greater & Catalysing Exaltation.',
-          '口訣：右旋 = 後綴；可與【強效崇高預兆】【催化崇高預兆】同時激活疊加。',
+          '口訣：右旋 = 後綴；可與【強效崇高預兆】【催化崇高預兆】同時啟用疊加。',
         ),
       };
     case 'OmenofGreaterExaltation':
@@ -320,7 +321,7 @@ export function getOmenTriggerAndBrief(
           locale,
           '锁死完美后缀不动，用高阶/完美混沌石洗前缀；可与【消减预兆】同时激活。',
           'Protects finished Suffixes while Chaos rolling; stacks with Omen of Whittling.',
-          '鎖死完美後綴不動，用高階/完美混沌石洗前綴；可與【削切預兆】同時激活。',
+          '鎖死完美後綴不動，用高階/完美混沌石洗前綴；可與【削切預兆】同時啟用。',
         ),
       };
     case 'OmenofDextralErasure':
@@ -331,7 +332,7 @@ export function getOmenTriggerAndBrief(
           locale,
           '锁死完美前缀不动，用高阶/完美混沌石洗后缀；可与【消减预兆】同时激活。',
           'Protects finished Prefixes while Chaos rolling; stacks with Omen of Whittling.',
-          '鎖死完美前綴不動，用高階/完美混沌石洗後綴；可與【削切預兆】同時激活。',
+          '鎖死完美前綴不動，用高階/完美混沌石洗後綴；可與【削切預兆】同時啟用。',
         ),
       };
     case 'OmenofSinistralAnnulment':
@@ -397,7 +398,7 @@ export function getOmenTriggerAndBrief(
           locale,
           '打入深渊骸骨时必定落入前缀位；可与【封君 / 主宰 / 黑血预兆】同时激活定向狙击深渊领主专属前缀。',
           'Guarantees a Prefix Desecration; stacks with Liege / Sovereign / Blackblooded Omens.',
-          '打入深淵骸骨時必定落入前綴位；可與【封君 / 主宰 / 黑血預兆】同時激活定向狙擊深淵領主專屬前綴。',
+          '打入深淵骸骨時必定落入前綴位；可與【封君 / 主宰 / 黑血預兆】同時啟用定向狙擊深淵領主專屬前綴。',
         ),
       };
     case 'OmenofDextralNecromancy':
@@ -408,7 +409,7 @@ export function getOmenTriggerAndBrief(
           locale,
           '打入深渊骸骨时必定落入后缀位；可与【封君 / 主宰 / 黑血预兆】同时激活定向狙击深渊领主专属后缀。',
           'Guarantees a Suffix Desecration; stacks with Liege / Sovereign / Blackblooded Omens.',
-          '打入深淵骸骨時必定落入後綴位；可與【封君 / 主宰 / 黑血預兆】同時激活定向狙擊深淵領主專屬後綴。',
+          '打入深淵骸骨時必定落入後綴位；可與【封君 / 主宰 / 黑血預兆】同時啟用定向狙擊深淵領主專屬後綴。',
         ),
       };
     case 'OmenofAbyssalEchoes':
@@ -419,7 +420,7 @@ export function getOmenTriggerAndBrief(
           locale,
           '在点击【灵魂之井揭露】前激活，可在三选一面板额外获得 1 次不重复重抽（合计看 6 个选项）。',
           'Activate before clicking Reveal at the Well of Souls to unlock 1 extra reroll of the 3 choices.',
-          '在點擊【靈魂之井揭露】前激活，可在三選一面板額外獲得 1 次不重複重抽（合計看 6 個選項）。',
+          '在點擊【靈魂之井揭露】前啟用，可在三選一面板額外獲得 1 次不重複重抽（合計看 6 個選項）。',
         ),
       };
     case 'OmenoftheLiege':
@@ -631,7 +632,7 @@ export function buildMaterialInspectorDetail(
               locale,
               `点击将触发并消耗已激活预兆：${consumedNames.join(' + ')}`,
               `Will trigger & consume active Omens: ${consumedNames.join(' + ')}`,
-              `點擊將觸發並消耗已激活預兆：${consumedNames.join(' + ')}`,
+              `點擊將觸發並消耗已啟用預兆：${consumedNames.join(' + ')}`,
             ),
           }
         : {}),
@@ -670,7 +671,7 @@ export function buildMaterialInspectorDetail(
             locale,
             `✓ 已激活待命：下次执行【${triggerLabel}】操作时自动生效并消耗。`,
             `✓ Active: Will apply automatically on your next ${triggerLabel} action.`,
-            `✓ 已激活待命：下次執行【${triggerLabel}】操作時自動生效並消耗。`,
+            `✓ 已啟用待命：下次執行【${triggerLabel}】操作時自動生效並消耗。`,
           )
         : uiText(
             locale,
@@ -688,22 +689,30 @@ export function buildMaterialInspectorDetail(
     const ess = ctx.essenceById.get(ref.id);
     if (!ess) return null;
     const check = validateCraftAction(state, { kind: 'essence', id: ess.id }, activeOmenIds, ctx);
-    const name = formatCraftText(locale === 'en' ? ess.en : locale === 'zh-TW' ? ess.zhTw ?? ess.en : ess.zh ?? ess.en, locale);
+    const name = formatCraftText(
+      locale === 'en'
+        ? ess.en
+        : locale === 'zh-TW'
+          ? ess.zhTw ?? (ess.zh ? toTraditionalZh(ess.zh) : ess.en)
+          : ess.zh ?? ess.en,
+      locale,
+    );
     const reason = formatCraftText((locale === 'en' ? check.reasonEn : locale === 'zh-TW' ? check.reasonZhTw : check.reasonZh) ?? '', locale);
     const isReplace = ess.tier === 'perfect' || ess.tier === 'corrupted';
-    const modEffect = ref.previewText ? `「${ref.previewText}」` : '';
+    const modEffectZh = ref.previewText ? `「${ref.previewText}」` : '';
+    const modEffectEn = ref.previewText ? `"${ref.previewText}"` : '';
     const description = isReplace
       ? uiText(
           locale,
-          `在稀有（黄装）物品上随机移除 1 条非破溃词缀，并必定植入专属词缀${modEffect}。`,
-          `Removes 1 random non-fractured modifier from a Rare item and guarantees ${modEffect || 'its Essence modifier'}.`,
-          `在稀有（黃裝）物品上隨機移除 1 條非分裂詞綴，並必定植入專屬詞綴${modEffect}。`,
+          `在稀有（黄装）物品上随机移除 1 条非破溃词缀，并必定植入专属词缀${modEffectZh}。`,
+          `Removes 1 random non-fractured modifier from a Rare item and guarantees ${modEffectEn || 'its Essence modifier'}.`,
+          `在稀有（黃裝）物品上隨機移除 1 條非分裂詞綴，並必定植入專屬詞綴${modEffectZh}。`,
         )
       : uiText(
           locale,
-          `将魔法（蓝装）物品升级为稀有（黄装）物品，保留原有蓝装词缀并必定新增${modEffect}。`,
-          `Upgrades a Magic item to a Rare item, preserving existing Magic mods and guaranteeing ${modEffect || 'its Essence modifier'}.`,
-          `將魔法（藍裝）物品升級為稀有（黃裝）物品，保留原有藍裝詞綴並必定新增${modEffect}。`,
+          `将魔法（蓝装）物品升级为稀有（黄装）物品，保留原有蓝装词缀并必定新增${modEffectZh}。`,
+          `Upgrades a Magic item to a Rare item, preserving existing Magic mods and guaranteeing ${modEffectEn || 'its Essence modifier'}.`,
+          `將魔法（藍裝）物品升級為稀有（黃裝）物品，保留原有藍裝詞綴並必定新增${modEffectZh}。`,
         );
     const consumedNames = check.consumedOmenIds.map(omenNameById);
 
@@ -732,7 +741,7 @@ export function buildMaterialInspectorDetail(
               locale,
               `点击将触发并消耗已激活预兆：${consumedNames.join(' + ')}`,
               `Will trigger & consume active Omens: ${consumedNames.join(' + ')}`,
-              `點擊將觸發並消耗已激活預兆：${consumedNames.join(' + ')}`,
+              `點擊將觸發並消耗已啟用預兆：${consumedNames.join(' + ')}`,
             ),
           }
         : {}),
@@ -758,19 +767,14 @@ export function buildMaterialInspectorDetail(
         bone.minLevel > 0 ? ` · Lv≥${bone.minLevel}` : bone.maxItemLevel ? ` · iLvl≤${bone.maxItemLevel}` : ''
       }`,
       description,
-      proTip: uiText(
-        locale,
-        getCraftingSystemGuide('desecration', locale).description,
-        getCraftingSystemGuide('desecration', locale).description,
-        '每件稀有裝備最多擁有 1 條褻瀆詞綴；打入後在中間【靈魂之井】三選一（系統會自動測算 3 個選項的即時 DPS 收益）。若不滿意可用【光明預兆 + 剝離石】無損重做。',
-      ),
+      proTip: getCraftingSystemGuide('desecration', locale).description,
       ...(consumedNames.length > 0
         ? {
             synergyText: uiText(
               locale,
               `点击将触发并消耗已激活预兆：${consumedNames.join(' + ')}`,
               `Will trigger & consume active Omens: ${consumedNames.join(' + ')}`,
-              `點擊將觸發並消耗已激活預兆：${consumedNames.join(' + ')}`,
+              `點擊將觸發並消耗已啟用預兆：${consumedNames.join(' + ')}`,
             ),
           }
         : {}),
@@ -858,7 +862,7 @@ export function buildActiveOmensSummary(
 export function formatCraftText(text: string, locale: Locale): string {
   const clean = stripPoe2Markup(text);
   return locale === 'zh-CN'
-    ? clean.replace(/分裂石|分裂宝珠|破溃石/g, '破溃宝珠').replace(/亵渎/g, '渎灵').replace(/分裂/g, '破溃').replace(/之兆/g, '预兆')
+    ? clean.replace(/分裂石|分裂宝珠|破溃石|破裂石/g, '破溃宝珠').replace(/亵渎/g, '渎灵').replace(/分裂/g, '破溃').replace(/之兆/g, '预兆')
     : locale === 'zh-TW' ? toTraditionalZh(clean) : clean;
 }
 
@@ -920,9 +924,19 @@ export function getCraftMaterialLabel(id: string, ctx: CraftDataContext, locale:
   const material = [...ctx.meta.currencies, ...ctx.meta.omens, ...ctx.meta.bones, ...ctx.meta.catalysts, ...ctx.meta.fluxes, ...(ctx.meta.marks ?? [])].find((m) => m.id === id);
   if (material) return formatCraftText(locale === 'en' ? material.en : locale === 'zh-TW' ? material.zhTw : material.zh, locale);
   const essence = ctx.essenceById.get(id);
-  if (essence) return formatCraftText(locale === 'en' ? essence.en : locale === 'zh-TW' ? essence.zhTw ?? uiText(locale, '精髓', 'Essence', '精髓') : essence.zh ?? '精髓', locale);
+  if (essence) {
+    return formatCraftText(
+      locale === 'en'
+        ? essence.en
+        : locale === 'zh-TW'
+          ? essence.zhTw ?? (essence.zh ? toTraditionalZh(essence.zh) : uiText(locale, '精髓', 'Essence', '精髓'))
+          : essence.zh ?? '精髓',
+      locale,
+    );
+  }
   const mod = ctx.modById.get(id.replace(/^alloy:/, ''));
   if (mod) return getCraftModLines(mod, locale).join(' / ');
+  if (id === 'Verisium' || id.toLowerCase() === 'verisium') return uiText(locale, '维里西姆', 'Verisium', '維里西姆');
   if (id === 'reforge_marks' || /reforge.*mark|reforging.?bench/i.test(id)) return t(locale, 'craft.reforgeMarks');
   if (id.startsWith('essence:')) return uiText(locale, '精髓（均价）', 'Essence (average)', '精髓（均價）');
   if (id.startsWith('catalyst:')) return uiText(locale, '催化剂（均价）', 'Catalyst (average)', '催化劑（均價）');
@@ -959,7 +973,7 @@ const SYSTEM_GUIDES = {
   alchemy_omens: [
     ['左旋 / 右旋点金预兆', '点金预兆随点金石触发：左旋使前缀数量最大化，右旋使后缀数量最大化；不是让全部词缀都落在同一侧。', '先激活预兆，再对普通物品使用点金石；仍受装备词缀位上限限制。'],
     ['Sinistral / Dextral Alchemy', 'Alchemy Omens trigger with an Orb of Alchemy: Sinistral maximises prefixes and Dextral maximises suffixes; they do not put every modifier on one side.', 'Activate before using Alchemy on a Normal item. Item affix capacities still apply.'],
-    ['左旋 / 右旋點金預兆', '點金預兆隨點金石觸發：左旋使前綴數量最大化，右旋使後綴數量最大化；不是讓全部詞綴都落在同一側。', '先激活預兆，再對普通物品使用點金石；仍受裝備詞綴位上限限制。'],
+    ['左旋 / 右旋點金預兆', '點金預兆隨點金石觸發：左旋使前綴數量最大化，右旋使後綴數量最大化；不是讓全部詞綴都落在同一側。', '先啟用預兆，再對普通物品使用點金石；仍受裝備詞綴位上限限制。'],
   ],
   coronation_omens: [
     ['左旋 / 右旋加冕预兆', '加冕预兆随富豪石触发，保留魔法物品的原有词缀：左旋新增前缀，右旋新增后缀。', '目标侧必须有空位；预兆在对应操作成功时消耗。'],
@@ -1037,7 +1051,7 @@ const NEW_OMEN_GUIDES: Record<string, CraftingSystemGuideId> = {
   OmenofSinistralCoronation: 'coronation_omens',
   OmenofDextralCoronation: 'coronation_omens',
   OmenofGreaterAnnulment: 'greater_annulment',
-  OmenofBlessed: 'blessed',
+  OmenoftheBlessed: 'blessed',
   OmenofSanctification: 'sanctification',
   OmenofPutrefaction: 'putrefaction',
   OmenofCorruption: 'corruption',

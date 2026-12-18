@@ -253,7 +253,7 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
             </option>
             {saved.map((record) => (
               <option key={record.id} value={record.id}>
-                {record.name} · {record.game} · Lv.{record.level}
+                {record.name} · {record.game === "poe2" ? "PoE 2" : "PoE 1"} · Lv.{record.level}
               </option>
             ))}
           </select>
@@ -337,7 +337,8 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
           data-testid="reference-result"
         >
           <h2 className="text-sm text-amber-200 break-words">
-            {result.reference.name} · {result.reference.game} ·{" "}
+            {result.reference.name} ·{" "}
+            {result.reference.game === "poe2" ? "PoE 2" : "PoE 1"} ·{" "}
             {result.reference.tree.treeVersion}
           </h2>
           {!pair && (

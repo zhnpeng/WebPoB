@@ -533,7 +533,7 @@ export function buildCardViewModel(
       : 'totalDps';
   const headlineLabel =
     headlineKind === 'fullDps'
-      ? uiText(locale, '综合 FULL DPS', 'FULL DPS', '綜合 FULL DPS')
+      ? uiText(locale, '全技能总 DPS', 'FULL DPS', '全技能總 DPS')
       : headlineKind === 'averageDamage'
         ? uiText(locale, '平均单次伤害', 'AVG DAMAGE', '平均單次傷害')
         : uiText(locale, '主技能总 DPS', 'TOTAL DPS', '主技能總 DPS');
@@ -665,10 +665,10 @@ export function buildSummaryToMarkdown(
     `| ${uiText(locale, '总 DPS', 'Total DPS', '總 DPS')} | **${fmtInt(o.totalDps)}** | ${uiText(locale, '生命 / 护盾', 'Life / ES', '生命 / 護盾')} | ${fmtInt(d.life)} / ${fmtInt(d.energyShield)} |`,
     ...(o.fullDps
       ? [
-          `| Full DPS | **${fmtInt(o.fullDps)}** | ${uiText(locale, '有效血池 (EHP)', 'Effective HP', '有效血池 (EHP)')} | **${fmtInt(d.effectiveHitPool)}** |`,
+          `| ${uiText(locale, '全技能总 DPS', 'Full DPS', '全技能總 DPS')} | **${fmtInt(o.fullDps)}** | ${uiText(locale, '有效血池', 'Effective HP', '有效血池')} | **${fmtInt(d.effectiveHitPool)}** |`,
         ]
       : [
-          `| ${uiText(locale, '击中 DPS', 'Hit DPS', '擊中 DPS')} | ${fmtInt(o.hitDps)} | ${uiText(locale, '有效血池 (EHP)', 'Effective HP', '有效血池 (EHP)')} | **${fmtInt(d.effectiveHitPool)}** |`,
+          `| ${uiText(locale, '击中 DPS', 'Hit DPS', '擊中 DPS')} | ${fmtInt(o.hitDps)} | ${uiText(locale, '有效血池', 'Effective HP', '有效血池')} | **${fmtInt(d.effectiveHitPool)}** |`,
         ]),
     `| ${uiText(locale, '攻速/施速', 'Speed', '攻速/施速')} | ${o.speed.toFixed(2)} /s | ${uiText(locale, '护甲 / 闪避', 'Armour / Evasion', '護甲 / 閃避')} | ${fmtInt(d.armour)} / ${fmtInt(d.evasion)} |`,
     `| ${uiText(locale, '暴击 / 爆伤', 'Crit / Multi', '暴擊 / 爆傷')} | ${o.critChance.toFixed(1)}% / ${o.critMultiplier}% | ${uiText(locale, '元素 / 混沌抗', 'Ele / Chaos Res', '元素 / 混沌抗')} | ${d.fireResist}/${d.coldResist}/${d.lightningResist}/${d.chaosResist}% |`,
@@ -1841,10 +1841,10 @@ function renderLandscapeCard(
       : [
           uiText(locale, '技能消耗', 'Skill Cost', '技能消耗'),
           o.lifeCost && o.lifeCost > 0
-            ? `${Math.round(o.lifeCost)} HP`
+            ? `${Math.round(o.lifeCost)} ${uiText(locale, '生命', 'HP', '生命')}`
             : o.energyShieldCost && o.energyShieldCost > 0
-              ? `${Math.round(o.energyShieldCost)} ES`
-              : `${Math.round(o.manaCost)} MP`,
+              ? `${Math.round(o.energyShieldCost)} ${uiText(locale, '护盾', 'ES', '護盾')}`
+              : `${Math.round(o.manaCost)} ${uiText(locale, '魔力', 'MP', '魔力')}`,
           '#93c5fd',
           `${o.manaPerSecond.toFixed(1)} /s`,
         ],
@@ -2252,7 +2252,7 @@ function renderPortraitCard(
     padX + 14 + kpiW + kpiGap,
     uiText(locale, '有效血池 EHP', 'EFFECTIVE HP', '有效血池 EHP'),
     fmtCompactMetric(d.effectiveHitPool),
-    `${uiText(locale, '生命', 'HP', '生命')} ${fmtCompactMetric(d.life)} · ES ${fmtCompactMetric(d.energyShield)}`,
+    `${uiText(locale, '生命', 'HP', '生命')} ${fmtCompactMetric(d.life)} · ${uiText(locale, '护盾', 'ES', '護盾')} ${fmtCompactMetric(d.energyShield)}`,
     '#34d399',
   );
   drawHeroKpi(
@@ -2311,10 +2311,10 @@ function renderPortraitCard(
           '#f8fafc',
           `${uiText(locale, '消耗', 'Cost', '消耗')} ${
             o.lifeCost && o.lifeCost > 0
-              ? `${Math.round(o.lifeCost)} HP`
+              ? `${Math.round(o.lifeCost)} ${uiText(locale, '生命', 'HP', '生命')}`
               : o.energyShieldCost && o.energyShieldCost > 0
-                ? `${Math.round(o.energyShieldCost)} ES`
-                : `${Math.round(o.manaCost)} MP`
+                ? `${Math.round(o.energyShieldCost)} ${uiText(locale, '护盾', 'ES', '護盾')}`
+                : `${Math.round(o.manaCost)} ${uiText(locale, '魔力', 'MP', '魔力')}`
           }`,
         ],
   ];

@@ -13,7 +13,11 @@ export function localizeText(text: LocalizedText, locale: Locale): string {
   const localized = locale === 'en' ? text.en
     : locale === 'zh-TW' ? text.zhTw?.trim() || (text.zh?.trim() ? toTraditionalZh(text.zh) : text.en)
     : text.zh || text.en;
-  return localized.replace(/\s*[:：]\s*\{\d+\}\s*$/, '').replace(/\[(?:[^|\]]+\|)([^\]]+)\]/g, '$1');
+  return localized
+    .replace(/\s*[:：]\s*\{\d+\}\s*$/, '')
+    .replace(/<[a-z_]+>\{([^}]+)\}/gi, '$1')
+    .replace(/\[(?:[^|\]]+\|)([^\]]+)\]/g, '$1')
+    .replace(/\[([A-Za-z][A-Za-z0-9_]*)\]/g, '$1');
 }
 
 /**

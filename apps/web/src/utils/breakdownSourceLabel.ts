@@ -333,9 +333,9 @@ const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string]> = {
   'resistance shrine': ['抗性神殿', 'Resistance Shrine', '抗性神殿'],
   'lesser resistance shrine': ['次级抗性神殿', 'Lesser Resistance Shrine', '次級抗性神殿'],
   'cooldown cap': ['冷却上限', 'Cooldown Cap', '冷卻上限'],
-  'crossbow reload cycle': ['战弩装填周期', 'Crossbow Reload Cycle', '戰弩裝填週期'],
+  'crossbow reload cycle': ['战弩装填周期', 'Crossbow Reload Cycle', '十字弓裝填週期'],
   'instant skill': ['瞬发技能', 'Instant Skill', '瞬發技能'],
-  'zero crossbow bolts': ['战弩弹药为 0', 'Zero Crossbow Bolts', '戰弩彈藥為 0'],
+  'zero crossbow bolts': ['战弩弹药为 0', 'Zero Crossbow Bolts', '十字弓彈藥為 0'],
   'no attack / cast time': ['无攻击 / 施法时间', 'No Attack / Cast Time', '無攻擊 / 施放時間'],
   'hollow form channel base': ['虚空魅影引导基础速率', 'Hollow Form Channel Base', '空無型態引導基礎速率'],
   'action speed (tailwind / boots)': [
@@ -410,6 +410,7 @@ const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string]> = {
   'enemy always has decay': ['敌人始终处于腐朽状态', 'Enemy always has Decay', '敵人始終處於腐朽狀態'],
   'decay inflicted': ['施加腐朽', 'Decay Inflicted', '施加腐朽'],
   'no decay inflicted': ['未施加腐朽', 'No Decay Inflicted', '未施加腐朽'],
+  'fully broken armour': ['完全破甲', 'Fully Broken Armour', '完全破甲'],
 };
 
 const PREFIX_PROVENANCE_LABELS: ReadonlyArray<[string, [string, string, string]]> = [
@@ -1365,7 +1366,13 @@ function localizeCoreSource(
 export function localizeBreakdownValue(value: number | string, locale: Locale): string {
   if (typeof value === 'number') return String(value);
   if (locale === 'en') return value;
-  return value.replace(/%\s*Life\)/g, uiText(locale, '% 生命)', '% Life)', '% 生命)'));
+  return value
+    .replace(/%\s*Life\)/g, uiText(locale, '% 生命)', '% Life)', '% 生命)'))
+    .replace(/%\s*ES\)/g, uiText(locale, '% 能量护盾)', '% ES)', '% 能量護盾)'))
+    .replace(/%\s*faster start\b/g, uiText(locale, '% 加速开始充能', '% faster start', '% 加速開始充能'))
+    .replace(/\s*\(max\s+(\d+(?:\.\d+)?)%\)/g, (_m, pct: string) =>
+      uiText(locale, `（上限 ${pct}%）`, ` (max ${pct}%)`, `（上限 ${pct}%）`),
+    );
 }
 
 /** Localizes calc breakdown provenance strings (`Support: ...`, `Item (Gloves): ...`,

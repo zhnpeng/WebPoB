@@ -175,7 +175,7 @@ export function Poe2RuneEditorPanel({ slot, item, onStatus }: Poe2RuneEditorPane
                         <div className="text-[11px] text-sky-200/90 space-y-0.5">
                           {eff.lines.map((l, li) => (
                             <div key={li} className="break-words">
-                              {localizeStatLine(l, locale)}
+                              {localizeStatLine(l, locale, 'poe2')}
                             </div>
                           ))}
                         </div>
@@ -184,7 +184,7 @@ export function Poe2RuneEditorPanel({ slot, item, onStatus }: Poe2RuneEditorPane
                         <div className="text-[11px] text-cyan-300/85 space-y-0.5">
                           {eff.bonded.map((b, bi) => (
                             <div key={bi} className="break-words">
-                              {uiText(locale, '羁绊', 'Bonded', '羈絆')}: {localizeStatLine(b, locale)}
+                              {uiText(locale, '羁绊', 'Bonded', '羈絆')}: {localizeStatLine(b, locale, 'poe2')}
                             </div>
                           ))}
                         </div>
@@ -305,12 +305,12 @@ export function Poe2RuneEditorPanel({ slot, item, onStatus }: Poe2RuneEditorPane
                 </div>
                 {cand.lines.length > 0 && (
                   <div className="text-[11px] text-indigo-200/90 mt-0.5 break-words">
-                    {cand.lines.map((l) => localizeStatLine(l, locale)).join(' · ')}
+                    {cand.lines.map((l) => localizeStatLine(l, locale, 'poe2')).join(' · ')}
                   </div>
                 )}
                 {cand.bonded.length > 0 && (
                   <div className="text-[10px] text-cyan-300/80 mt-0.5 break-words">
-                    {uiText(locale, '羁绊', 'Bonded', '羈絆')}: {cand.bonded.map((b) => localizeStatLine(b, locale)).join(' · ')}
+                    {uiText(locale, '羁绊', 'Bonded', '羈絆')}: {cand.bonded.map((b) => localizeStatLine(b, locale, 'poe2')).join(' · ')}
                   </div>
                 )}
               </button>

@@ -1229,7 +1229,7 @@ export const CURATED_PRESETS: CuratedPresetMeta[] = [
     roleZhTw: '決鬥者 / 武器大師 · Lv.90',
     roleEn: 'Duelist / Master at Arms · Lv.90',
     tagsZh: ['1.0 新职业', '旋风斩', '先祖之剑', '多面大师'],
-    tagsZhTw: ['1.0 新職業', '旋風斬', '先祖之劍', '多面大師'],
+    tagsZhTw: ['1.0 新職業', '旋風斬', '先祖之劍', '百藝大師'],
     tagsEn: ['1.0 New Class', 'Cyclone', 'Ancestral Sword', 'Manifold Master'],
   },
   {
@@ -1299,7 +1299,7 @@ export const CURATED_PRESETS: CuratedPresetMeta[] = [
     roleZhTw: '女巫 / 元素使 · Lv.92',
     roleEn: 'Witch / Elementalist · Lv.92',
     tagsZh: ['6L 电弧', '雷霆 + 纪律', '元素使升华', '开荒友好'],
-    tagsZhTw: ['6L 電弧', '雷霆 + 紀律', '元素使昇華', '開荒友好'],
+    tagsZhTw: ['6L 電弧', '雷霆 + 紀律', '元素使昇華', '開荒友善'],
     tagsEn: ['6L Arc', 'Wrath + Discipline', 'Elementalist', 'League starter'],
   },
   {

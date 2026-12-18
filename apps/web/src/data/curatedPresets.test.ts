@@ -124,4 +124,13 @@ describe('CURATED_PRESETS contract (PoE 1 3.30 & PoE 2 1.0)', () => {
       expect(calc.defence.effectiveHitPool, `${preset.id} EHP`).toBeGreaterThan(0);
     }
   });
+
+  it('uses authentic zh-TW terminology in preset tags', () => {
+    const duelist = CURATED_PRESETS.find((p) => p.id === 'poe2-duelist-master-at-arms')!;
+    const elementalist = CURATED_PRESETS.find((p) => p.id === 'poe1-elementalist-arc')!;
+    expect(duelist.tagsZhTw).toContain('百藝大師');
+    expect(duelist.tagsZhTw).not.toContain('多面大師');
+    expect(elementalist.tagsZhTw).toContain('開荒友善');
+    expect(elementalist.tagsZhTw).not.toContain('開荒友好');
+  });
 });

@@ -3,10 +3,13 @@ import { Search, Shield, X } from 'lucide-react';
 import type { Build, Locale } from '@webpob/core';
 import {
   findPoe1AnimateGuardianPreset,
+  getLocalizedUniqueName,
   POE1_ANIMATE_GUARDIAN_SLOTS,
   type Poe1AnimateGuardianSlot,
 } from '@webpob/data';
 import { localizeText, uiText } from '@webpob/i18n';
+import { formatItemSetTitle } from '../utils/buildDisplayLabels';
+import { resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
 import {
   getEffectivePoe1AnimateGuardianState,
   hasAnimateGuardianGem,
@@ -59,6 +62,26 @@ export function Poe1AnimateGuardianPanel({
     () => searchPoe1AnimateGuardianPresets(query, slotFilter, locale),
     [query, slotFilter, locale],
   );
+  const localizedBoundItemNames = useMemo(() => {
+    const boundSet = agState.boundItemSetId
+      ? build.itemSets?.find((s) => s.id === agState.boundItemSetId)
+      : undefined;
+    const boundItems = boundSet
+      ? Object.values(boundSet.equipped)
+          .map((id) => (id ? build.items[id] : undefined))
+          .filter((item): item is NonNullable<typeof item> => Boolean(item))
+      : [];
+    const allItems = Object.values(build.items);
+    return agState.boundItemNames.map((rawName) => {
+      const matchedItem =
+        boundItems.find((item) => item.name === rawName) ??
+        allItems.find((item) => item.name === rawName);
+      if (matchedItem) {
+        return resolveLocalizedItemDisplay(matchedItem, locale, 'poe1').listTitle;
+      }
+      return locale === 'en' ? rawName : getLocalizedUniqueName(rawName, locale, 'poe1');
+    });
+  }, [agState.boundItemNames, agState.boundItemSetId, build.itemSets, build.items, locale]);
 
   if (build.game !== 'poe1') return null;
 
@@ -80,9 +103,9 @@ export function Poe1AnimateGuardianPanel({
           <span className="text-xs font-bold text-sky-200 truncate">
             {uiText(
               locale,
-              '幻化守卫（AG）装备与光环加成',
+              '幻化守卫装备与光环加成',
               'Animate Guardian Gear & Buffs',
-              '幻化守衛（AG）裝備與光環加成',
+              '幻化守衛裝備與光環加成',
             )}
           </span>
           <span
@@ -142,9 +165,9 @@ export function Poe1AnimateGuardianPanel({
       <p className="text-[11px] text-zinc-400 leading-relaxed break-words">
         {uiText(
           locale,
-          '一键勾选幻化守卫穿戴的核心光环/减益装备（同部位互斥自动切换，手套威吓/惊恐与古灵曝露可同时生效），也兼容桌面版 PoB 独立装备组（ItemSet），实时更新暴伤、终结、护体、点伤、降抗、诅咒效果与烧灼。',
+          '一键勾选幻化守卫穿戴的核心光环/减益装备（同部位互斥自动切换，手套威吓/惊恐与古灵曝露可同时生效），也兼容桌面版 PoB 独立装备组，实时更新暴伤、终结、护体、点伤、降抗、诅咒效果与烧灼。',
           'Toggle your Animate Guardian\'s aura and debuff gear by slot (same-slot uniques swap automatically; Eldritch glove debuff and exposure coexist), or bind a dedicated PoB ItemSet. Live-updates Crit Multi, Culling, Fortification, Flat Damage, Resist Shred, Curse Effect, and Scorch.',
-          '一鍵勾選幻化守衛穿戴的核心光環／減益裝備（同部位互斥自動切換，手套威嚇／驚恐與古靈曝曬可同時生效），亦相容桌面版 PoB 獨立裝備組（ItemSet），即時更新暴傷、撲殺、護體、點傷、降抗、詛咒效果與燒灼。',
+          '一鍵勾選幻化守衛穿戴的核心光環／減益裝備（同部位互斥自動切換，手套威嚇／驚恐與古靈曝曬可同時生效），亦相容桌面版 PoB 獨立裝備組，即時更新暴傷、撲殺、護體、點傷、降抗、詛咒效果與燒灼。',
         )}
       </p>
 
@@ -158,9 +181,9 @@ export function Poe1AnimateGuardianPanel({
             <span className="text-[11px] font-semibold text-sky-200">
               {uiText(
                 locale,
-                '绑定 PoB 独立装备组（ItemSet）',
+                '绑定 PoB 独立装备组',
                 'Bound PoB Item Set',
-                '綁定 PoB 獨立裝備組（ItemSet）',
+                '綁定 PoB 獨立裝備組',
               )}
             </span>
             <select
@@ -176,14 +199,14 @@ export function Poe1AnimateGuardianPanel({
               </option>
               {agState.availableAltItemSets.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.title} ({s.itemCount})
+                  {formatItemSetTitle(s.title, locale)} ({s.itemCount})
                 </option>
               ))}
             </select>
           </div>
-          {agState.boundItemNames.length > 0 && (
+          {localizedBoundItemNames.length > 0 && (
             <div className="flex flex-wrap gap-1 text-[10px] text-zinc-300">
-              {agState.boundItemNames.map((name, i) => (
+              {localizedBoundItemNames.map((name, i) => (
                 <span
                   key={`${name}-${i}`}
                   className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 font-mono text-sky-100"

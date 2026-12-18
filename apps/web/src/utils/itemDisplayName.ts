@@ -102,7 +102,16 @@ export function resolveLocalizedItemDisplay(
   const isNormalOrMagic = item.rarity === 'NORMAL' || item.rarity === 'MAGIC';
   const hasCjkBase = HAS_CJK_RE.test(displayBase);
 
-  if (locale === 'zh-CN') {
+  if (locale === 'en') {
+    if (HAS_CJK_RE.test(item.name)) {
+      const enUnique = lookupUniqueNameEnFromZh(item.name, game);
+      if (enUnique) {
+        displayName = enUnique;
+      } else if (isNormalOrMagic && displayBase && !HAS_CJK_RE.test(displayBase)) {
+        displayName = displayBase;
+      }
+    }
+  } else if (locale === 'zh-CN') {
     if (item.nameZh?.trim()) {
       displayName = item.nameZh.trim();
     } else if (item.rarity === 'UNIQUE') {
@@ -137,7 +146,7 @@ export function resolveLocalizedItemDisplay(
 
   let subtitle = displayBase;
   if (locale !== 'en' && item.rarity === 'UNIQUE' && displayName !== item.name) {
-    subtitle = displayBase ? `${displayBase} (${item.name})` : item.name;
+    subtitle = displayBase;
   } else if (locale !== 'en' && isNormalOrMagic && hasCjkBase && item.name.trim() && item.name.trim() !== displayBase) {
     subtitle = item.name.trim();
   }

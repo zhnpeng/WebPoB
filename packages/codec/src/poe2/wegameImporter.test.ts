@@ -14,7 +14,7 @@ import {
   parseWeGamePoe2BuildWithDiagnostics,
   type WeGamePoe2Bundle,
 } from './wegameImporter.js';
-import { buildToPobXml, xmlToBuild } from '../pobCode.js';
+import { buildToPobXml, RemoteBuildFetchError, xmlToBuild } from '../pobCode.js';
 import { formatItemToPobText, parseItemText } from '../itemParser.js';
 
 beforeAll(() => {
@@ -1280,14 +1280,43 @@ describe('fetchWeGamePoe2Build retry & bounded concurrency (WG_COMM_ERR_SEND)', 
       });
     };
 
-    await expect(
-      fetchWeGamePoe2Build(shareCode, undefined, {
+    let caught: unknown;
+    try {
+      await fetchWeGamePoe2Build(shareCode, undefined, {
         fetchImpl: mockFetch,
         retryDelaysMs: [1, 2],
         sleep: async () => {},
-      }),
-    ).rejects.toThrow(/WG_COMM_ERR_SEND.*已自动重试 3 次/);
+      });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(RemoteBuildFetchError);
+    expect(caught).toMatchObject({
+      code: 'WEGAME_RATE_LIMITED',
+      endpoint: 'GetTalentTree',
+      attempts: 3,
+      detail: 'WG_COMM_ERR_SEND',
+    });
+    expect((caught as Error).message).toMatch(/WG_COMM_ERR_SEND.*retried 3 times/i);
+    expect((caught as Error).message).not.toMatch(/[\u4e00-\u9fff]/);
     expect(attempts).toBe(3);
+
+    await expect(fetchWeGamePoe2Build('https://example.test/invalid')).rejects.toMatchObject({
+      name: 'RemoteBuildFetchError',
+      code: 'WEGAME_INVALID_LINK',
+    });
+
+    const emptyRoleFetch: typeof fetch = async () =>
+      new Response(JSON.stringify({ result: { error_code: 0 }, role: {} }), { status: 200 });
+    await expect(
+      fetchWeGamePoe2Build(shareCode, undefined, {
+        fetchImpl: emptyRoleFetch,
+        retryDelaysMs: [],
+      }),
+    ).rejects.toMatchObject({
+      name: 'RemoteBuildFetchError',
+      code: 'WEGAME_EMPTY_ROLE',
+    });
   });
 
   it('preserves jewel corruptedMods and implicitMods without duplicating mirrored mod_descriptions', () => {

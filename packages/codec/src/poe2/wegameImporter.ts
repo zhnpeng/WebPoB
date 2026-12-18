@@ -30,6 +30,7 @@ import {
 } from '@webpob/data';
 import { normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
 import { parseCatalystQualityProperty } from '../itemParser.js';
+import { RemoteBuildFetchError } from '../pobCode.js';
 import {
   inferClassAndAscendancyFromNodes,
   isDisconnectedWrongStartNode,
@@ -1611,11 +1612,17 @@ async function postWeGameEndpoint<T>(
   }
 
   if (lastWasRetryable) {
-    throw new Error(
-      `WeGame ${endpoint} error: ${lastErrorMessage}（已自动重试 ${maxAttempts} 次仍遇腾讯接口限流/超时，请等待 5–10 秒后重试或改用 PoB 分享码导入）`,
+    throw new RemoteBuildFetchError(
+      'WEGAME_RATE_LIMITED',
+      `WeGame ${endpoint} error: ${lastErrorMessage} (retried ${maxAttempts} times; rate-limited or timed out)`,
+      { endpoint, attempts: maxAttempts, detail: lastErrorMessage },
     );
   }
-  throw new Error(`WeGame ${endpoint} error: ${lastErrorMessage || 'unknown error'}`);
+  throw new RemoteBuildFetchError(
+    'WEGAME_RPC_ERROR',
+    `WeGame ${endpoint} error: ${lastErrorMessage || 'unknown error'}`,
+    { endpoint, detail: lastErrorMessage || 'unknown error' },
+  );
 }
 
 /**
@@ -1642,7 +1649,11 @@ export async function fetchWeGamePoe2BuildWithDiagnostics(
     (/^[A-Za-z0-9_=-]{16,256}$/.test(shareUrlOrCode.trim()) ? shareUrlOrCode.trim() : null);
 
   if (!shareCode) {
-    throw new Error('Invalid WeGame PoE 2 share link.');
+    throw new RemoteBuildFetchError(
+      'WEGAME_INVALID_LINK',
+      'Invalid WeGame PoE 2 share link.',
+      { sourceUrl: shareUrlOrCode },
+    );
   }
 
   const baseReq = { share_code: shareCode, area: 0, from_src: 'poe2_helper' };
@@ -1654,7 +1665,11 @@ export async function fetchWeGamePoe2BuildWithDiagnostics(
   );
   const roleId = roleInfo.role?.role_id;
   if (!roleId) {
-    throw new Error('WeGame share link did not return a valid character role.');
+    throw new RemoteBuildFetchError(
+      'WEGAME_EMPTY_ROLE',
+      'WeGame share link did not return a valid character role.',
+      { endpoint: 'GetRoleInfo', sourceUrl: shareUrlOrCode },
+    );
   }
 
   const detailReq = { ...baseReq, role_id: roleId };

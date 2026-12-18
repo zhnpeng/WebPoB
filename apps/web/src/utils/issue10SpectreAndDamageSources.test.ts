@@ -445,7 +445,7 @@ describe('Issue #10: PoE 1 Support Spectre independent toggles & localized damag
     const htmlZh = renderToStaticMarkup(
       createElement(Poe1AnimateGuardianPanel, { build: b, locale: 'zh-CN', onTransformBuild: noop }),
     );
-    expect(htmlZh).toContain('幻化守卫（AG）装备与光环加成');
+    expect(htmlZh).toContain('幻化守卫装备与光环加成');
     expect(htmlZh).toContain('王者之刃');
     expect(htmlZh).toContain('暴君王冠（绿槽 · 冰霜点伤）');
     expect(htmlZh).toContain('4 件生效');
@@ -453,7 +453,7 @@ describe('Issue #10: PoE 1 Support Spectre independent toggles & localized damag
     const htmlTw = renderToStaticMarkup(
       createElement(Poe1AnimateGuardianPanel, { build: b, locale: 'zh-TW', onTransformBuild: noop }),
     );
-    expect(htmlTw).toContain('幻化守衛（AG）裝備與光環加成');
+    expect(htmlTw).toContain('幻化守衛裝備與光環加成');
     expect(htmlTw).toContain('暴君王冠（綠槽 · 冰冷點傷）');
 
     const htmlEn = renderToStaticMarkup(

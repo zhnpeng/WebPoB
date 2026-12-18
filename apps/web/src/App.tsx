@@ -534,7 +534,7 @@ export function App() {
                   type="button"
                   onClick={() => setImportErrorToast(null)}
                   className="text-rose-300 hover:text-white shrink-0 cursor-pointer"
-                  aria-label="Dismiss import error"
+                  aria-label={uiText(locale, '关闭导入错误提示', 'Dismiss import error', '關閉匯入錯誤提示')}
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>

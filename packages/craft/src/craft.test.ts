@@ -1000,6 +1000,9 @@ describe('PoE 2 1.0 crafting mechanism regressions (F01–F09, P1-1, P2-1)', () 
     const marked = applyCraftAction(item, { kind: 'mark', id: 'bloodmark', targetUid: first.uid }, [], testCtx, () => 0);
     expect(marked.ok).toBe(true);
     expect(validateCraftAction(marked.nextState, { kind: 'mark', id: 'bloodmark', targetUid: second.uid }, [], testCtx).valid).toBe(false);
+    const secondCheck = validateCraftAction(marked.nextState, { kind: 'mark', id: 'bloodmark', targetUid: second.uid }, [], testCtx);
+    expect(secondCheck.reasonZh).toContain('鲜血印记');
+    expect(secondCheck.reasonZhTw).toContain('鮮血印記');
     const result = applyCraftAction(marked.nextState, { kind: 'reforge_marks' }, [], testCtx, () => 0);
     expect(result.addedAffixes[0]).toMatchObject({ side: 'S', pool: 'bloodforged', isBloodforged: true, isFractured: true });
   });
@@ -1044,6 +1047,14 @@ describe('PoE 2 1.0 crafting mechanism regressions (F01–F09, P1-1, P2-1)', () 
     const { testCtx, item, add } = fixture(); add('P0'); add('S0');
     const outcomes = [0, 0.25, 0.5, 0.999].map((roll) => applyCraftAction(item, currency('testVaal'), [], testCtx, () => roll));
     expect(outcomes.every((r) => r.ok && r.nextState.corrupted)).toBe(true);
+    expect(outcomes[0]?.logZh).toContain('无变化');
+    expect(outcomes[0]?.logZhTw).toContain('無變化');
+    expect(outcomes[1]?.logZh).toContain('新增腐化基底词缀');
+    expect(outcomes[1]?.logZhTw).toContain('新增腐化固定詞綴');
+    expect(outcomes[2]?.logZh).toContain('重掷词缀');
+    expect(outcomes[2]?.logZhTw).toContain('重擲詞綴');
+    expect(outcomes[3]?.logZh).toContain('+1 镶嵌孔');
+    expect(outcomes[3]?.logZhTw).toContain('+1 鑲嵌孔');
     expect(outcomes[0]?.nextState.prefixes).toEqual(item.prefixes);
     expect(outcomes[1]?.nextState.corruptedImplicits).toHaveLength(1);
     expect(outcomes[2]?.removedAffixes.length).toBeGreaterThanOrEqual(1);
@@ -1182,5 +1193,14 @@ describe('PoE 2 1.0 crafting mechanism regressions (F01–F09, P1-1, P2-1)', () 
     expect(qArmour.ok).toBe(true);
     expect(qArmour.nextState.quality).toBe(20);
     expect(qArmour.consumedMaterials.CurrencyArmourQuality).toBe(20);
+  });
+
+  it('populates baseNameZhTw and nameZhTw via toTraditionalZh fallback when baseZh exists without baseZhTw', () => {
+    const rare = createBlankCraftingItem('Rusted Cuirass', ctx, { itemLevel: 82, rarity: 'RARE' });
+    const exported = exportCraftingItemToCore(rare);
+    if (exported.baseNameZh) {
+      expect(exported.baseNameZhTw).toBeTruthy();
+      expect(exported.nameZhTw).toBeTruthy();
+    }
   });
 });

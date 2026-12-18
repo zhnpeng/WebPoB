@@ -2682,7 +2682,7 @@ async function verifyForeignTree(port, viewport) {
     const expectedNodes = [...fixture.allocated, 50986]; // importer includes the primary class root
     if (beforeCount !== expectedNodes.length || !expectedNodes.every(id => before.tree.allocatedNodeIds.includes(id)))
       throw new Error(`Fixture hydration changed allocation: ${JSON.stringify(before.tree)}`);
-    const undo = viewport.mobile ? `document.querySelector('button[aria-label="Undo"]')` : `document.querySelector('button[title*="撤销"]')`;
+    const undo = viewport.mobile ? `document.querySelector('[data-testid="mobile-undo-btn"]')` : `document.querySelector('button[title*="撤销"]')`;
     const assertUndo = async disabled => {
       await setMobileMenu(cdp, viewport, true);
       const actual = await cdp.evaluate(`(() => { const el = (${undo}); if (!el) throw new Error('Missing Undo button'); return el.disabled; })()`);
@@ -3973,9 +3973,9 @@ async function verifySkillsDpsSortAndSpectre(port, viewport) {
 
     const triggerUndo = async () => {
       if (viewport.mobile) {
-        const menuBtn = `Array.from(document.querySelectorAll('header button[aria-expanded]')).find(b => b.getAttribute('aria-label') !== 'Toggle language')`;
+        const menuBtn = `Array.from(document.querySelectorAll('header button[aria-expanded]')).find(b => b.getAttribute('data-testid') !== 'mobile-lang-btn')`;
         await cdpClick(cdp, viewport, menuBtn, 'Open mobile menu for Undo');
-        await cdpClick(cdp, viewport, `document.querySelector('button[aria-label="Undo"]')`, 'Mobile Undo');
+        await cdpClick(cdp, viewport, `document.querySelector('[data-testid="mobile-undo-btn"]')`, 'Mobile Undo');
         await cdpClick(cdp, viewport, menuBtn, 'Close mobile menu after Undo');
       } else {
         await cdpClick(cdp, viewport, `document.querySelector('button[title*="Ctrl/Cmd+Z"]')`, 'Desktop Undo');

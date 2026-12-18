@@ -94,7 +94,11 @@ export function SidebarStats() {
     const buildTitle = ascendancy ? localizeText(ascendancy.name, locale) : currentClass ? localizeText(currentClass.name, locale) : build.classId;
     const resLine = [defence.fireResist, defence.coldResist, defence.lightningResist, defence.chaosResist].join('/');
     const primaryLabel = offence.showAverage ? uiText(locale, '平均伤害', 'Avg', '平均傷害') : 'DPS';
-    const summary = `${buildTitle} ${localizeText(offence.mainSkillName, locale)} (Lv.${build.level}) | ${fmtNum(offence.totalDps)} ${primaryLabel} | ${fmtNum(defence.life)} Life / ${fmtNum(defence.energyShield)} ES | ${fmtNum(defence.effectiveHitPool)} EHP | ${resLine}% Res`;
+    const lifeLabel = uiText(locale, '生命', 'Life', '生命');
+    const esLabel = uiText(locale, '护盾', 'ES', '護盾');
+    const ehpLabel = uiText(locale, '有效血池', 'EHP', '有效血池');
+    const resLabel = uiText(locale, '抗性', 'Res', '抗性');
+    const summary = `${buildTitle} ${localizeText(offence.mainSkillName, locale)} (Lv.${build.level}) | ${fmtNum(offence.totalDps)} ${primaryLabel} | ${fmtNum(defence.life)} ${lifeLabel} / ${fmtNum(defence.energyShield)} ${esLabel} | ${fmtNum(defence.effectiveHitPool)} ${ehpLabel} | ${resLine}% ${resLabel}`;
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(summary);
@@ -732,13 +736,37 @@ export function SidebarStats() {
                         onClick={() => setActiveTab(d.actionTab!)}
                         className="px-1.5 py-0.5 rounded bg-[#1a2033] hover:bg-[#232b42] border border-[#323b56] text-[10px] text-amber-200 cursor-pointer"
                       >
-                        {uiText(locale, d.actionTab === 'items'
+                        {uiText(
+                          locale,
+                          d.actionTab === 'items'
                             ? '去装备页修复 →'
                             : d.actionTab === 'skills'
                               ? '去技能页调整 →'
                               : d.actionTab === 'tree'
                                 ? '去天赋树优化 →'
-                                : '去配置页 →', `Fix in ${d.actionTab} →`)}
+                                : '去配置页 →',
+                          `Fix in ${
+                            (
+                              {
+                                items: 'Items',
+                                skills: 'Skills',
+                                tree: 'Tree',
+                                calcs: 'Calcs',
+                                config: 'Config',
+                                notes: 'Notes',
+                                import: 'Import',
+                                compare: 'Compare',
+                              } as Record<string, string>
+                            )[d.actionTab] ?? d.actionTab
+                          } →`,
+                          d.actionTab === 'items'
+                            ? '去裝備頁修復 →'
+                            : d.actionTab === 'skills'
+                              ? '去技能頁調整 →'
+                              : d.actionTab === 'tree'
+                                ? '去天賦樹優化 →'
+                                : '去配置頁 →',
+                        )}
                       </button>
                     )}
                   </div>

@@ -3,6 +3,7 @@ import { formatItemToPobText } from '@webpob/codec';
 import {
   getBaseItemStats,
   getUniquesForGame,
+  lookupUniqueNameEnFromZh,
   type CompactUniqueEntry,
   type CompactUniqueVariant,
 } from '@webpob/data';
@@ -64,7 +65,12 @@ export function getUniqueVariantOptions(
   item: Item,
 ): { entry: CompactUniqueEntry; currentVariantId: string | undefined; variants: CompactUniqueVariant[] } | null {
   if (item.rarity !== 'UNIQUE') return null;
-  const entry = getUniquesForGame(game).find((candidate) => candidate.en.toLowerCase() === item.name.toLowerCase());
+  const canonicalEn = lookupUniqueNameEnFromZh(item.name, game) ?? item.name;
+  const entry = getUniquesForGame(game).find(
+    (candidate) =>
+      candidate.en.toLowerCase() === canonicalEn.toLowerCase() ||
+      candidate.en.toLowerCase() === item.name.toLowerCase(),
+  );
   const variants = entry?.variants ?? [];
   if (!entry || variants.length <= 1) return null;
   const metaIndex = item.selectedVariant ?? item.variant;

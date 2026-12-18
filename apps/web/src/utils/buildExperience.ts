@@ -24,7 +24,7 @@ const METRICS: Record<InspectorMetric, [string, string, string, string?]> = {
     "Maximum Energy Shield",
     "最大能量护盾",
     "Energy Shield",
-    "能量護盾",
+    "最大能量護盾",
   ],
   mana: ["Maximum Mana", "最大魔力", "Maximum Mana"],
   spirit: ["Spirit", "精魂", "Spirit"],

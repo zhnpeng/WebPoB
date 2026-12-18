@@ -17,6 +17,7 @@ import {
 import { localizeStatLine, localizeText, toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
 import {
   buildTradeSearchUrlWithPayload,
+  resolveLocalizedItemDisplay,
   type TradeLeague,
   type TradeRealm,
   type TradeStatusOption,
@@ -923,13 +924,13 @@ export function listForbiddenClassNotables(
     const statsZhCn =
       node.statsZh && node.statsZh.length === statsEn.length
         ? [...node.statsZh]
-        : statsEn.map((line) => localizeStatLine(line, 'zh-CN'));
+        : statsEn.map((line) => localizeStatLine(line, 'zh-CN', 'poe1'));
     const statsZhTw =
       node.statsZhTw && node.statsZhTw.length === statsEn.length
         ? [...node.statsZhTw]
         : node.statsZh && node.statsZh.length === statsEn.length
           ? node.statsZh.map((line) => toTraditionalZh(line))
-          : statsEn.map((line) => localizeStatLine(line, 'zh-TW'));
+          : statsEn.map((line) => localizeStatLine(line, 'zh-TW', 'poe1'));
 
     options.push({
       nodeId: node.id,
@@ -1173,11 +1174,7 @@ export function listAllocatedJewelSockets(
     const isClusterHost = Boolean(item && /cluster jewel/i.test(item.baseName));
     const nodeTitle = localizeText(node.name, locale);
     const occupiedLabel = item
-      ? locale === 'zh-TW'
-        ? item.nameZhTw ?? (item.nameZh ? toTraditionalZh(item.nameZh) : item.name)
-        : locale === 'zh-CN'
-          ? item.nameZh ?? item.name
-          : item.name
+      ? resolveLocalizedItemDisplay(item, locale, build.game).listTitle
       : undefined;
     list.push({
       nodeId: node.id,

@@ -78,7 +78,7 @@ export const POE1_SPECTRE_CATALOG: readonly SpectreCompanionEntry[] = [
     summary: {
       en: 'Cold Mortar Spell · Area + Projectile Volley',
       zh: '冰霜迫击法术 · 范围 + 投射物齐射',
-      zhTw: '冰霜迫擊法術 · 範圍 + 投射物齊射',
+      zhTw: '冰冷迫擊法術 · 範圍 + 投射物齊射',
     },
     searchKeywords: ['cold', 'spell', 'mortar', 'projectile', 'area', 'frost', '冰霜', '法术', '投射物'],
     damageMult: 1.4,
@@ -152,7 +152,7 @@ export const POE1_SPECTRE_CATALOG: readonly SpectreCompanionEntry[] = [
     summary: {
       en: 'Cold Bow Attack + Hatred Aura (20% Extra Cold, 16% More Cold)',
       zh: '冰霜弓箭攻击 + 憎恨光环（20% 物理额外冰霜，16% 总增冰伤）',
-      zhTw: '冰霜弓箭攻擊 + 憎恨光環（20% 物理額外冰霜，16% 更多冰傷）',
+      zhTw: '冰冷弓箭攻擊 + 憎恨光環（20% 物理額外冰冷，16% 更多冰傷）',
     },
     searchKeywords: ['hatred', 'cold', 'bow', 'projectile', 'attack', 'aura', '憎恨', '冰霜', '光环', '九头蛇'],
     damageMult: 4.5,
@@ -175,7 +175,7 @@ export const POE1_SPECTRE_CATALOG: readonly SpectreCompanionEntry[] = [
     summary: {
       en: 'Precision Aura (Accuracy + Crit Chance, activates Precision Watcher\'s Eye) + 5% Reduced Cold Damage Taken',
       zh: '精准光环（命中值 + 暴击几率，触发精准三相珠宝）+ 承受冰霜伤害降低 5%',
-      zhTw: '精準光環（命中值 + 暴擊機率，觸發精準三相珠寶）+ 承受冰冷傷害降低 5%',
+      zhTw: '精準光環（命中值 + 暴擊機率，觸發精準三相珠寶）+ 承受冰冷傷害減少 5%',
     },
     searchKeywords: [
       'precision', 'accuracy', 'crit', 'cold', 'fortify', 'naval', 'officer', 'admiral', 'aura',
@@ -337,7 +337,7 @@ export const POE1_SPECTRE_CATALOG: readonly SpectreCompanionEntry[] = [
     summary: {
       en: 'Debuff · Enemies Take 15% Increased Damage',
       zh: '易伤减益 · 使敌人承受的伤害提高 15%',
-      zhTw: '易傷減益 · 使敵人承受的傷害提高 15%',
+      zhTw: '易傷減益 · 使敵人承受的傷害增加 15%',
     },
     searchKeywords: ['debuff', 'pale', 'seraphim', 'damage taken', '苍白', '炽天使', '易伤', '承受伤害'],
     damageMult: 1.65,
@@ -822,7 +822,7 @@ export const POE2_SPECTRE_COMPANION_CATALOG: readonly SpectreCompanionEntry[] = 
     summary: {
       en: 'Low-Spirit Fast Cold Melee · High Attack Cadence',
       zh: '低精魂高频冰霜近战 · 快速撕咬攻击',
-      zhTw: '低精魂高頻冰霜近戰 · 快速撕咬攻擊',
+      zhTw: '低精魂高頻冰冷近戰 · 快速撕咬攻擊',
     },
     searchKeywords: ['frozen', 'mandibles', 'ant', 'cold', 'melee', 'fast', '冰封', '巨颚', '蚂蚁', '冰霜'],
     damageMult: 1.9,
@@ -955,7 +955,7 @@ export const POE2_SPECTRE_COMPANION_CATALOG: readonly SpectreCompanionEntry[] = 
     summary: {
       en: 'Fierce Presence Aura · Allies Gain +25% Increased Damage',
       zh: '凶猛威慑光环 · 友军获得 +25% 伤害提高',
-      zhTw: '凶猛威懾光環 · 友軍獲得 +25% 傷害提高',
+      zhTw: '凶猛威懾光環 · 友軍獲得 +25% 傷害增加',
     },
     searchKeywords: ['boar', 'damage', 'aura', 'companion', 'beast', '野猪', '增伤', '光环', '伙伴'],
     damageMult: 2.4,
@@ -1044,7 +1044,7 @@ export const POE2_SPECTRE_COMPANION_CATALOG: readonly SpectreCompanionEntry[] = 
     summary: {
       en: 'Cold Projectile Caster · Ranged Frost Bolt Barrage',
       zh: '冰霜法术施法者 · 远程寒冰弹齐射',
-      zhTw: '冰霜法術施法者 · 遠程寒冰彈齊射',
+      zhTw: '冰冷法術施法者 · 遠程寒冰彈齊射',
     },
     searchKeywords: ['wraith', 'frost', 'cold', 'spell', 'projectile', '寒霜', '幽灵', '冰霜', '法术'],
     damageMult: 1.75,

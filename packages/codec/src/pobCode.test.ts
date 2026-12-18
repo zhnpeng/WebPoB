@@ -588,3 +588,33 @@ describe('PoE 2 legacy Warband XML inference', () => {
     expect(xmlToBuild(legacyXml(nodes)).tree.masteryEffects[635]).toBeUndefined();
   });
 });
+
+describe('recoverItemModSourceTagQueues PoE 2 1.0 CN tags', () => {
+  it('recovers {desecrated} and {fractured} from 渎灵 and 破溃 tags in both full-width and half-width parens', async () => {
+    const { recoverItemModSourceTagQueues } = await import('./pobCode.js');
+    const rawText = [
+      'Rarity: Rare',
+      'Test Ring',
+      'Ruby Ring',
+      'Implicits: 0',
+      '+30 to maximum Life（破溃）',
+      '+20 to Strength (渎灵)',
+    ].join('\n');
+    const queues = recoverItemModSourceTagQueues(
+      {
+        id: 'cn-1-0-tags',
+        name: 'Test Ring',
+        baseName: 'Ruby Ring',
+        rarity: 'RARE',
+        slotType: 'Ring 1',
+        quality: 0,
+        implicits: [],
+        explicits: ['+30 to maximum Life', '+20 to Strength'],
+        rawText,
+      },
+      'poe2',
+    );
+    expect(queues.get('+30 to maximum life')).toEqual(['{fractured}']);
+    expect(queues.get('+20 to strength')).toEqual(['{desecrated}']);
+  });
+});

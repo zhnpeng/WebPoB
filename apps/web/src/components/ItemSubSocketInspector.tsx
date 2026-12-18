@@ -4,6 +4,7 @@ import { getDisplayItemModEntries, type Item } from '@webpob/core';
 import { parseItemText } from '@webpob/codec';
 import { getSlotLabel, localizeStatLine, toTraditionalZh, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
+import { resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
 import {
   ensureParentSocketsForSubSocket,
   instantiateSubSocketPresetJewel,
@@ -57,12 +58,7 @@ export function ItemSubSocketInspector({
       equipItem(subSocket.slotKey, jewel.id);
     }
     const label = getSlotLabel(locale, subSocket.slotKey);
-    const jName =
-      locale === 'zh-TW'
-        ? jewel.nameZhTw || (jewel.nameZh ? toTraditionalZh(jewel.nameZh) : jewel.name)
-        : locale === 'zh-CN'
-          ? jewel.nameZh || jewel.name
-          : jewel.name;
+    const jName = resolveLocalizedItemDisplay(jewel, locale, build.game).listTitle;
     onStatus?.({
       ok: true,
       text: uiText(locale, `已镶嵌 ${jName} → ${label}`, `Socketed ${jName} → ${label}`),
@@ -82,19 +78,9 @@ export function ItemSubSocketInspector({
     setPasteText('');
   };
 
-  const displayJewelName = (j: Item) =>
-    locale === 'zh-TW'
-      ? j.nameZhTw || (j.nameZh ? toTraditionalZh(j.nameZh) : j.name)
-      : locale === 'zh-CN'
-        ? j.nameZh || j.name
-        : j.name;
+  const displayJewelName = (j: Item) => resolveLocalizedItemDisplay(j, locale, build.game).listTitle;
 
-  const displayJewelBase = (j: Item) =>
-    locale === 'zh-TW'
-      ? j.baseNameZhTw || (j.baseNameZh ? toTraditionalZh(j.baseNameZh) : j.baseName)
-      : locale === 'zh-CN'
-        ? j.baseNameZh || j.baseName
-        : j.baseName;
+  const displayJewelBase = (j: Item) => resolveLocalizedItemDisplay(j, locale, build.game).displayBase;
 
   const slotLabel = getSlotLabel(locale, subSocket.slotKey);
   const equipped = subSocket.equippedItem;
@@ -156,7 +142,7 @@ export function ItemSubSocketInspector({
           {equipped.implicits.length > 0 && (
             <div className="border-t border-[#232838] pt-1.5 space-y-0.5 text-xs text-sky-300">
               {getDisplayItemModEntries(equipped.implicits, equipped.variant).map((entry, i) => (
-                <div key={i}>{localizeStatLine(entry.text, locale)}</div>
+                <div key={i}>{localizeStatLine(entry.text, locale, build.game)}</div>
               ))}
             </div>
           )}
@@ -173,7 +159,7 @@ export function ItemSubSocketInspector({
                     {uiText(locale, '工艺', 'Crafted', '工藝')}
                   </span>
                 )}
-                <span>{localizeStatLine(entry.text, locale)}</span>
+                <span>{localizeStatLine(entry.text, locale, build.game)}</span>
               </div>
             ))}
           </div>
@@ -224,7 +210,7 @@ export function ItemSubSocketInspector({
                       : preset.baseName}
                 </div>
                 <div className="text-[10px] text-indigo-200/80 line-clamp-2 mt-0.5">
-                  {preset.explicits.slice(0, 2).map((l) => localizeStatLine(l, locale)).join(' · ')}
+                  {preset.explicits.slice(0, 2).map((l) => localizeStatLine(l, locale, build.game)).join(' · ')}
                 </div>
               </button>
             ))}

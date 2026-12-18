@@ -82,12 +82,13 @@ export function RareItemTradeModal({
         item,
         game: build.game,
         realm,
+        locale,
         league,
         affixes,
         restrictBaseType,
         slotOverride,
       }),
-    [item, build.game, realm, league, affixes, restrictBaseType, slotOverride],
+    [item, build.game, realm, locale, league, affixes, restrictBaseType, slotOverride],
   );
 
   useEffect(() => {
@@ -121,10 +122,16 @@ export function RareItemTradeModal({
       return { label: text('附魔', 'Enchant', '附魔'), cls: 'bg-amber-500/15 text-amber-300 border-amber-500/35' };
     }
     if (origin === 'desecrated') {
-      return { label: text('亵渎', 'Desecrated', '褻瀆'), cls: 'bg-violet-500/15 text-violet-300 border-violet-500/35' };
+      return { label: text('渎灵', 'Desecrated', '褻瀆'), cls: 'bg-violet-500/15 text-violet-300 border-violet-500/35' };
     }
     if (origin === 'fractured') {
-      return { label: text('分裂', 'Fractured', '分裂'), cls: 'bg-yellow-500/15 text-yellow-300 border-yellow-500/35' };
+      return {
+        label:
+          build.game === 'poe2'
+            ? text('破溃', 'Fractured', '分裂')
+            : text('分裂', 'Fractured', '分裂'),
+        cls: 'bg-yellow-500/15 text-yellow-300 border-yellow-500/35',
+      };
     }
     if (origin === 'implicit') {
       return {
@@ -220,7 +227,7 @@ export function RareItemTradeModal({
               value={league}
               placeholder={
                 realm === 'tencent'
-                  ? text('留空=当前赛季 / 填 永久', 'Blank = active / 永久', '留空=當前賽季 / 填 永久')
+                  ? text('留空=当前赛季 / 填 永久', 'Blank = active / Standard (永久)', '留空=當前賽季 / 填 永久')
                   : text('留空=当前赛季 / Standard', 'Blank = active / Standard', '留空=當前賽季 / Standard')
               }
               onChange={(e) => setLeague(e.target.value)}
@@ -241,9 +248,9 @@ export function RareItemTradeModal({
             <span className="text-zinc-200 truncate">
               {restrictBaseType && query.resolvedType
                 ? text(
-                    `限定同底材：${query.resolvedType}`,
-                    `Same base: ${query.resolvedType}`,
-                    `限定同底材：${query.resolvedType}`,
+                    `限定同底材：${query.displayType ?? itemDisplay.displayBase}`,
+                    `Same base: ${query.displayType ?? itemDisplay.displayBase}`,
+                    `限定同底材：${query.displayType ?? itemDisplay.displayBase}`,
                   )
                 : text(
                     `不限底材（按部位平替${fallbackCategoryLabel ? ` · ${fallbackCategoryLabel}` : ''}）`,
@@ -292,7 +299,7 @@ export function RareItemTradeModal({
                 `已匹配市集詞綴（${matchedRows.length} 條）`,
               )}
             </span>
-            <span>{text('最小值 (min)', 'Min value', '最小值 (min)')}</span>
+            <span>{text('最小值', 'Min value', '最小值')}</span>
           </div>
 
           {matchedRows.length === 0 ? (
@@ -339,7 +346,7 @@ export function RareItemTradeModal({
                         <span className="min-w-0 text-zinc-100 break-words [overflow-wrap:anywhere]">{localizedLine}</span>
                       </div>
                       <div className="text-[10px] text-zinc-400 mt-0.5 truncate">
-                        {locale === 'en' ? row.labelEn : text(row.labelZh ?? '', row.labelEn ?? '')}
+                        {locale === 'en' ? row.labelEn : text(row.labelZh ?? '', row.labelEn ?? '', row.labelZhTw)}
                         {row.rawValue !== undefined
                           ? ` · ${text('原值', 'Raw', '原值')} ${Number.isInteger(row.rawValue) ? row.rawValue : row.rawValue.toFixed(1)}`
                           : ''}
@@ -354,7 +361,7 @@ export function RareItemTradeModal({
                       min={0}
                       step="any"
                       placeholder={text('不限', 'Any', '不限')}
-                      aria-label={`${localizedLine} min`}
+                      aria-label={`${localizedLine} ${text('最小值', 'min', '最小值')}`}
                       disabled={!row.enabled}
                       value={row.minValue ?? ''}
                       onChange={(e) => {
@@ -393,7 +400,7 @@ export function RareItemTradeModal({
                   key={row.id}
                   className="flex items-center justify-between gap-2 rounded border border-zinc-800/70 bg-[#090b12] px-2.5 py-1 text-[11px] text-zinc-500"
                 >
-                  <span className="min-w-0 break-words">{localizeStatLine(row.canonicalEn, locale)}</span>
+                  <span className="min-w-0 break-words">{localizeStatLine(row.canonicalEn, locale, build.game)}</span>
                   <span className="shrink-0 rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 text-[10px] text-zinc-500">
                     {text('暂未匹配市集词缀 ID', 'No Trade stat ID', '暫未匹配市集詞綴 ID')}
                   </span>

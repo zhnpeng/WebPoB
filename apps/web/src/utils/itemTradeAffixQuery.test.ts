@@ -757,7 +757,7 @@ describe('PoE 2 v0.26.0 verified trade catalog and retained origins', () => {
 
   it.each([
     ['en', 'Enchant', 'Desecrated', 'Fractured', 'Exact'],
-    ['zh-CN', '附魔', '亵渎', '分裂', '精准匹配'],
+    ['zh-CN', '附魔', '渎灵', '破溃', '精准匹配'],
     ['zh-TW', '附魔', '褻瀆', '分裂', '精準匹配'],
   ] as const)('renders origin badges and option pills without numeric option inputs in %s', (locale, enchant, desecrated, fractured, exact) => {
     const source = item([`{desecrated}${daggers}`, `{crafted}${duration}`, `{fractured}${duration}`], ['{enchant}Allocates Greatsword']);
@@ -770,6 +770,41 @@ describe('PoE 2 v0.26.0 verified trade catalog and retained origins', () => {
     const optionRow = html.split('data-testid="rare-trade-matched-row"')[1]!.split('data-testid="rare-trade-matched-row"')[0]!;
     expect(optionRow).toContain(exact);
     expect(optionRow).not.toContain('type="number"');
+  });
+
+  it('keeps query.resolvedType bound to trade realm while displayType follows UI locale', () => {
+    const regalia: Item = {
+      id: 'reg',
+      name: 'Storm Shroud',
+      baseName: 'Vaal Regalia',
+      baseNameZh: '瓦尔法衣',
+      baseNameZhTw: '瓦爾法衣',
+      rarity: 'RARE',
+      slotType: 'Body Armour',
+      quality: 20,
+      implicits: [],
+      explicits: ['+80 to maximum Life', '已汙染', '已複製', '未鑑定'],
+    };
+    const affixes = extractItemTradeAffixes(regalia, 'poe1');
+    expect(affixes.every(a => !/已汙染|已複製|未鑑定/.test(a.rawLine))).toBe(true);
+
+    const enOnTencent = buildRareItemTradeQuery({
+      item: regalia, game: 'poe1', realm: 'tencent', locale: 'en', affixes, restrictBaseType: true,
+    });
+    expect(enOnTencent.resolvedType).toBe('瓦尔法衣');
+    expect(enOnTencent.displayType).toBe('Vaal Regalia');
+
+    const cnOnIntl = buildRareItemTradeQuery({
+      item: regalia, game: 'poe1', realm: 'intl', locale: 'zh-CN', affixes, restrictBaseType: true,
+    });
+    expect(cnOnIntl.resolvedType).toBe('Vaal Regalia');
+    expect(cnOnIntl.displayType).toBe('瓦尔法衣');
+
+    const twOnIntl = buildRareItemTradeQuery({
+      item: regalia, game: 'poe1', realm: 'intl', locale: 'zh-TW', affixes, restrictBaseType: true,
+    });
+    expect(twOnIntl.resolvedType).toBe('Vaal Regalia');
+    expect(twOnIntl.displayType).toBe('瓦爾法衣');
   });
 
   it('preserves clipboard EN, zh-CN, and zh-TW desecrated/crafted origins across XML round-trip on both realms', () => {

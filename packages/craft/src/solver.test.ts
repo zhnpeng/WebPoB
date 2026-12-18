@@ -524,3 +524,46 @@ it('never recommends live Resistance Flux on a forgemarked elemental resistance'
   const advice = adviseLiveNextStep(amulet, route, goal, realCtx);
   expect(advice.recommendedSpec?.action?.kind).not.toBe('flux');
 });
+
+it('cleanModPreview strips PoE 2 markup in en and localizes/converts missing zh/zhTw fallbacks', () => {
+  const realCtx = buildCraftDataContext()!;
+  const synthMod = {
+    id: 'SynthMarkupMod',
+    g: 'SynthMarkupGroup',
+    t: 'P' as const,
+    lv: 1,
+    s: ['+(10-20) to [MaximumLife|maximum Life]'],
+    p: 'item' as const,
+    w: { default: 1000 },
+    wk: [['default', 1000]] as Array<[string, number]>,
+  };
+  const synthModZhOnly = {
+    id: 'SynthZhOnlyMod',
+    g: 'SynthZhOnlyGroup',
+    t: 'S' as const,
+    lv: 1,
+    s: ['+(10-20) to Intelligence'],
+    sz: ['+(10-20) 智慧（测试）'],
+    p: 'item' as const,
+    w: { default: 1000 },
+    wk: [['default', 1000]] as Array<[string, number]>,
+  };
+  const customCtx = {
+    ...realCtx,
+    mods: [...realCtx.mods, synthMod, synthModZhOnly],
+    modById: new Map([
+      ...realCtx.modById.entries(),
+      [synthMod.id, synthMod],
+      [synthModZhOnly.id, synthModZhOnly],
+    ]),
+  };
+  const groups = listAvailableGoalGroups('Crimson Amulet', 82, customCtx);
+  const g1 = groups.find((g) => g.group === 'SynthMarkupGroup')!;
+  expect(g1.sampleEn).toBe('+(10-20) to maximum Life');
+  expect(g1.sampleEn).not.toContain('[');
+  expect(g1.sampleZh).toMatch(/[\u4e00-\u9fff]/);
+  expect(g1.sampleZhTw).toMatch(/[\u4e00-\u9fff]/);
+
+  const g2 = groups.find((g) => g.group === 'SynthZhOnlyGroup')!;
+  expect(g2.sampleZhTw).toBe('+(10-20) 智慧（測試）');
+});

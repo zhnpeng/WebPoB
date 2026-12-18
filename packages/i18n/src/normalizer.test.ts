@@ -71,28 +71,35 @@ describe('PoE 2 Tencent CN nouns and legacy clipboard aliases', () => {
   });
 
   it.each([
-    ['Monk', '行者', '武僧'], ['Shadow', '暗影', '暗影刺客'],
-    ['Chronomancer', '塑时术师', '时空法师'], ['Disciple of Varashta', '瓦拉煞的门徒', '瓦拉什塔门徒'],
-    ['Martial Artist', '武圣', '武术家'], ['Acolyte of Chayula', '夏乌拉追随者', '夏乌拉侍僧'],
-    ['Smith of Kitava', '奇塔弗匠师', '奇塔弗铁匠'], ['Gemling Legionnaire', '古灵使徒斗士', '宝石军团'],
-    ['Infernalist', '驱炎使', '炼狱师'], ['Blood Mage', '命源法师', '血法师'],
-    ['Ritualist', '仪祭师', '仪式师'], ['Infiltrator', '潜行者', '潜行者'],
-    ['Flesh Crucible', '血肉玄炉', '血肉熔炉'], ['Heart of the Well', '泉井之心', '深井之心'],
-    ['From Nothing', '无根之源', '无根之源'], ['Megalomaniac', '妄想症', '妄想症'],
-    ['Controlled Metamorphosis', '可控变形', '可控变形'], ['Prism of Belief', '信念的棱镜', '信念的棱镜'],
-    ['Sandstorm Visage', '禁域面容', '禁域面容'], ['Forbidden Gaze', '荆棘凝视', '荆棘凝视'],
-    ['Guiding Palm', '指引之掌', '指引之掌'],
-  ])('uses official %s only in the PoE 2 CN namespace', (en, cn, legacy) => {
+    ['Monk', '行者', '武僧', '僧侶'], ['Shadow', '暗影', '暗影刺客', '暗影刺客'],
+    ['Chronomancer', '塑时术师', '时空法师', '時空幻術師'], ['Disciple of Varashta', '瓦拉煞的门徒', '瓦拉什塔门徒', '瓦拉什塔門徒'],
+    ['Martial Artist', '武圣', '武术家', '武聖'], ['Acolyte of Chayula', '夏乌拉追随者', '夏乌拉侍僧', '夏烏拉侍僧'],
+    ['Smith of Kitava', '奇塔弗匠师', '奇塔弗铁匠', '奇塔弗工匠'], ['Gemling Legionnaire', '古灵使徒斗士', '宝石军团', '古靈軍團'],
+    ['Infernalist', '驱炎使', '炼狱师', '獄火師'], ['Blood Mage', '命源法师', '血法师', '血法師'],
+    ['Ritualist', '仪祭师', '仪式师', '儀式行者'], ['Infiltrator', '潜行者', '潜行者', '潛入者'],
+    ['Flesh Crucible', '血肉玄炉', '血肉熔炉', '血肉熔爐'], ['Heart of the Well', '泉井之心', '深井之心', '井之心'],
+    ['From Nothing', '无根之源', '无根之源', '無中生有'], ['Megalomaniac', '妄想症', '妄想症', '妄想症'],
+    ['Controlled Metamorphosis', '可控变形', '可控变形', '受控的蛻變'], ['Prism of Belief', '信念的棱镜', '信念的棱镜', '信仰稜鏡'],
+    ['Sandstorm Visage', '禁域面容', '禁域面容', '沙暴面容'], ['Forbidden Gaze', '荆棘凝视', '荆棘凝视', '禁忌凝視'],
+    ['Guiding Palm', '指引之掌', '指引之掌', '引導之掌'],
+  ])('uses official %s in PoE 2 CN and TW namespaces while keeping PoE 1 isolated', (en, cn, legacy, tw) => {
     expect(localizeStatLine(en!, 'zh-CN', 'poe2')).toBe(cn);
-    for (const alias of [cn, legacy]) expect(normalizeStatLineToEn(alias!, 'poe2')).toBe(en);
+    expect(localizeStatLine(en!, 'zh-TW', 'poe2')).toBe(tw);
+    for (const alias of [cn, legacy, tw]) expect(normalizeStatLineToEn(alias!, 'poe2')).toBe(en);
     expect(localizeStatLine(en!, 'zh-CN', 'poe1')).toBe(en);
-    expect(localizeStatLine(en!, 'zh-TW', 'poe2')).toBe(en);
+    expect(localizeStatLine(en!, 'zh-TW', 'poe1')).toBe(en);
   });
 
   it('uses official class requirements and starting points while importing old class names', () => {
-    for (const [en, cn, legacy] of [['Monk', '行者', '武僧'], ['Shadow', '暗影', '暗影刺客']]) {
+    for (const [en, cn, legacy, tw] of [
+      ['Monk', '行者', '武僧', '僧侶'],
+      ['Shadow', '暗影', '暗影刺客', '暗影刺客'],
+      ['Huntress', '女猎手', '女猎手', '女獵人'],
+    ]) {
       expect(localizeStatLine(`Requires Class ${en}`, 'zh-CN', 'poe2')).toBe(`限定${cn}职业`);
+      expect(localizeStatLine(`Requires Class ${en}`, 'zh-TW', 'poe2')).toBe(`限定${tw}職業`);
       for (const alias of [cn, legacy]) expect(normalizeStatLineToEn(`限定${alias}职业`, 'poe2')).toBe(`Requires Class ${en}`);
+      expect(normalizeStatLineToEn(`限定${tw}職業`, 'poe2')).toBe(`Requires Class ${en}`);
       for (const wording of ['Passives', 'Passive Skills']) {
         expect(localizeStatLine(`Can Allocate ${wording} from the ${en}'s starting point`, 'zh-CN', 'poe2'))
           .toBe(`可以从${cn}的起点配置天赋${wording === 'Passive Skills' ? '技能' : ''}`);
@@ -349,8 +356,8 @@ describe('alternate class start trilingual parity', () => {
     ['Sorceress', '魔巫', '女術者'], ['Mercenary', '佣兵', '傭兵'],
     ['Templar', '圣堂武僧', '聖堂僧侶'], ['Shadow', '暗影', '暗影刺客'],
     ['Witch', '女巫', '女巫'], ['Marauder', '野蛮人', '野蠻人'],
-    ['Duelist', '决斗者', '決鬥者'], ['Huntress', '女猎手', '女獵手'],
-    ['Monk', '行者', '武僧'], ['Druid', '德鲁伊', '德魯伊'], ['Scion', '贵族', '貴族'],
+    ['Duelist', '决斗者', '決鬥者'], ['Huntress', '女猎手', '女獵人'],
+    ['Monk', '行者', '僧侶'], ['Druid', '德鲁伊', '德魯伊'], ['Scion', '贵族', '貴族'],
   ] as const;
 
   it.each(classes)('localizes both English wordings for %s without English leaks', (name, cn, tw) => {
@@ -822,7 +829,7 @@ describe('normalizer bilingual parity (PoE 1 & PoE 2)', () => {
       for (const [en, cn, tw] of browser.slice(shared.length)) {
         const sample = (line: string) => line.replace(/\{\d+\}/g, '15');
         expect(localizeStatLine(sample(en!), 'zh-CN', 'poe2')).toBe(sample(cn!));
-        expect(localizeStatLine(sample(en!), 'zh-TW', 'poe2')).toBe(sample(tw!));
+        expect(localizeStatLine(sample(en!), 'zh-TW', 'poe2')).toBe(sample(tw!).replace('冰霜湧動', '冰冷湧動'));
       }
     }
   });

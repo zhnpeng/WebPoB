@@ -182,7 +182,7 @@ function resolvePoe2OverrideNameZh(
   if (HAS_CJK_RE.test(trimmed)) return trimmed;
   const fromTree = treeNameIndex.get(trimmed.toLowerCase());
   if (fromTree) return fromTree;
-  const localized = localizeStatLine(trimmed, 'zh-CN');
+  const localized = localizeStatLine(trimmed, 'zh-CN', 'poe2');
   if (HAS_CJK_RE.test(localized)) return localized;
   return `永恒替换天赋（${trimmed}）`;
 }
@@ -310,7 +310,7 @@ export function buildPoe2TimelessNodeAnnotations(
     const localizeGrantZh = (stat: string) =>
       /^\+(\d+)\s+to\s+Tribute$/i.test(stat)
         ? stat.replace(/^\+(\d+)\s+to\s+Tribute$/i, '+$1 贡品')
-        : localizeStatLine(stat, 'zh-CN');
+        : localizeStatLine(stat, 'zh-CN', 'poe2');
 
     // Prefer loaded official PoE 2 timeless metadata when available, falling back to built-in table
     const ksKey = `${parsed.jewelType.toLowerCase()}:${parsed.conqueror.toLowerCase()}`;
@@ -329,7 +329,7 @@ export function buildPoe2TimelessNodeAnnotations(
           nameEn: dataKs.name,
           nameZh: POE2_KEYSTONE_ID_ZH[dataKs.keystoneId] ?? builtInKs?.nameZh ?? dataKs.name,
           stats: [...dataKs.stats],
-          statsZh: builtInKs ? [...builtInKs.statsZh] : dataKs.stats.map((s) => localizeStatLine(s, 'zh-CN')),
+          statsZh: builtInKs ? [...builtInKs.statsZh] : dataKs.stats.map((s) => localizeStatLine(s, 'zh-CN', 'poe2')),
         }
       : builtInKs;
 
@@ -364,7 +364,7 @@ export function buildPoe2TimelessNodeAnnotations(
               newNameEn: overrideNameEn,
               newNameZh: resolvePoe2OverrideNameZh(override?.name, node, treeNameIndex),
               stats: [...cleanOverrideStats, ...bonusEn],
-              statsZh: [...cleanOverrideStats.map((s) => localizeStatLine(s, 'zh-CN')), ...bonusZh],
+              statsZh: [...cleanOverrideStats.map((s) => localizeStatLine(s, 'zh-CN', 'poe2')), ...bonusZh],
             });
           } else {
             map.set(node.id, {

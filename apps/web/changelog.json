@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.40",
+    "date": "2026-12-18",
+    "notes": {
+      "zh-CN": [
+        "全面修复简体中文、繁体中文与英文三语界面的串味与遗漏：修正英文模式下天赋树悬停提示误显示中文副标题、示例构筑与星团附魔中英混排、市集同底材按区服串语、中文粘贴暗金在英文模式下未还原英文名及 WeGame 限流报错漏出中文的问题。",
+        "补齐 PoE 2 与 PoE 1 装备/技能/模拟做装的中文覆盖：补全全部 137 条 PoE 2 符文/魂核/神像未翻译词条、珠宝工坊失落时间与妄想症预览、模拟做装与做装路线规划词条与按钮文案、天赋树与构筑库/装备对比/工作台/幻化守卫面板的残留英文标签，并补齐 PoE 1 3.30 天赋树 29 个升华与核心节点缺失的中文词条。",
+        "修正繁简术语与转换精度：校准 PoE 2「咒符 / 護符」简繁对应并避免误伤符文名称，补齐笔记页与多处下拉/详情的繁体中文转换，修正繁简转换器缺字与常见错字（如「恢復」「只有」「多里亞尼」「系統」），并修复模拟做装「祝福预兆」词条说明匹配与做装术语统一。"
+      ],
+      "zh-TW": [
+        "全面修復簡體中文、繁體中文與英文三語介面的串味與遺漏：修正英文模式下天賦樹懸停提示誤顯示中文副標題、範例流派與星團附魔中英混排、市集同底材依區服串語、中文貼上傳奇在英文模式下未還原英文名及 WeGame 限流報錯漏出中文的問題。",
+        "補齊 PoE 2 與 PoE 1 裝備/技能/模擬做裝的中文覆蓋：補全全部 137 條 PoE 2 符文/靈魂核心/神像未翻譯詞條、珠寶工坊失落時間與妄想症預覽、模擬做裝與做裝路線規劃詞條與按鈕文案、天賦樹與流派庫/裝備對比/工作台/幻化守衛面板的殘留英文標籤，並補齊 PoE 1 3.30 天賦樹 29 個昇華與核心節點缺失的中文詞條。",
+        "修正繁簡術語與轉換精度：校準 PoE 2「咒符 / 護符」簡繁對應並避免誤傷符文名稱，補齊筆記頁與多處下拉/詳情的繁體中文轉換，修正繁簡轉換器缺字與常見錯字（如「恢復」「只有」「多里亞尼」「系統」），並修復模擬做裝「祝福預兆」詞條說明匹配與做裝術語統一。"
+      ],
+      "en": [
+        "Fixed cross-language leaks across English, Simplified Chinese, and Traditional Chinese UI: resolved Chinese subtitles leaking into English passive tree tooltips, mixed-language sample buttons and cluster jewel enchants, trade-realm base-type label mismatches, Chinese-pasted uniques not resolving to English in EN mode, and localized WeGame/remote import error messages.",
+        "Completed Chinese localization across PoE 2 and PoE 1 gear, skills, and crafting: added translations for all 137 previously untranslated PoE 2 rune/soul core/idol stat lines, Jewel Workshop Time-Lost and Megalomaniac previews, Crafting Simulator and Route Planner controls/stats, remaining English badges in Passive Tree, Build Library, Item Compare, Rare Workbench, and Animate Guardian panels, plus 29 missing PoE 1 3.30 passive node stat translations.",
+        "Improved Simplified/Traditional Chinese terminology parity and conversion accuracy: fixed reversed PoE 2 Charm CN/TW labels without corrupting rune names, brought Notes and fallback pickers to full Traditional Chinese parity, fixed common S-to-T character conversions, and corrected the Omen of the Blessed guide lookup in the Crafting Simulator."
+      ]
+    }
+  },
+  {
     "version": "0.9.39",
     "date": "2026-12-18",
     "notes": {

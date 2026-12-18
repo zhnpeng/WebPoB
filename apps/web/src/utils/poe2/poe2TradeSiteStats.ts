@@ -1,5 +1,5 @@
 import { getTreeForGame } from '@webpob/data';
-import { localizeStatLine } from '@webpob/i18n';
+import { localizeStatLine, toTraditionalZh } from '@webpob/i18n';
 import type { AffixOrigin } from '../itemTradeAffixQuery';
 
 /**
@@ -1466,6 +1466,7 @@ export interface Poe2TradeStatMatch {
   isOptionOnly?: boolean;
   labelEn: string;
   labelZh: string;
+  labelZhTw?: string;
 }
 
 /** Resolve localized names through the currently loaded tree, using only verified options. */
@@ -1484,6 +1485,11 @@ export function matchPoe2AllocatesNotable(line: string): Poe2TradeStatMatch | nu
     isOptionOnly: true,
     labelEn: `Allocates ${canonicalName}`,
     labelZh: node?.name.zh ? `配置 ${node.name.zh}` : localizeStatLine(`Allocates ${canonicalName}`, 'zh-CN', 'poe2'),
+    labelZhTw: node?.name.zhTw
+      ? `配置 ${node.name.zhTw}`
+      : node?.name.zh
+        ? `配置 ${toTraditionalZh(node.name.zh)}`
+        : localizeStatLine(`Allocates ${canonicalName}`, 'zh-TW', 'poe2'),
   };
 }
 
@@ -1536,6 +1542,7 @@ export function matchPoe2TradeSiteStat(canonicalEn: string, origin: AffixOrigin)
       statId: `${origin}.${suffix}`, rawValue, isRange, isOptionOnly,
       labelEn: candidate.template,
       labelZh: localizeStatLine(canonicalEn, 'zh-CN', 'poe2'),
+      labelZhTw: localizeStatLine(canonicalEn, 'zh-TW', 'poe2'),
     };
   }
   return null;

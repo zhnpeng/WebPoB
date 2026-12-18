@@ -372,7 +372,10 @@ export function importCoreItemToCrafting(
 export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreItem {
   const extraBase = getCraftMetaForGame('poe2')?.extraBases?.[state.baseName];
   const baseZh = lookupBaseNameZh(state.baseName, 'poe2') ?? extraBase?.zh;
-  const baseZhTw = lookupBaseNameZhTw(state.baseName, 'poe2') ?? extraBase?.zhTw;
+  const baseZhTw =
+    lookupBaseNameZhTw(state.baseName, 'poe2') ??
+    extraBase?.zhTw ??
+    (baseZh ? toTraditionalZh(baseZh) : undefined);
 
   const explicits: string[] = [];
   if (!state.destroyed) {

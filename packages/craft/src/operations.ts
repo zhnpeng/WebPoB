@@ -1,4 +1,5 @@
 import { evaluateModSpawnTag, modBelongsToPool, type CompactEssenceEntry, type CompactItemModEntry, type CraftMarkDef, type CraftOmenDef } from '@webpob/data';
+import { toTraditionalZh } from '@webpob/i18n';
 import {
   buildBaseTierRankMap,
   computePoolProbabilities,
@@ -574,7 +575,7 @@ export function validateCraftAction(
     if (def.kind === 'upgrading_forgemark' && (state.itemLevel > (def.maxItemLevel ?? 35) || !upgradeTier(target, state, ctx)))
       return failValidation('no_upgrade', 'No eligible higher tier or item level exceeds the mark limit.', '没有可用的更高阶词缀，或物品等级超过上限。', '沒有可用的更高階詞綴，或物品等級超過上限。');
     if (def.kind === 'bloodmark' && all.some((a) => a.forgemark?.kind === 'bloodmark'))
-      return failValidation('bloodmark_limit', 'Only one Bloodmark is allowed.', '最多只能有一个血印。', '最多只能有一個血印。');
+      return failValidation('bloodmark_limit', 'Only one Bloodmark is allowed.', '最多只能有一个鲜血印记。', '最多只能有一個鮮血印記。');
     const preview = { ...target, forgemark: { markId: def.id, kind: def.kind, minLevel: def.minLevel, bloodforgedFaction: def.bloodforgedFaction } };
     if (def.kind !== 'upgrading_forgemark' && markedPool(state, preview, ctx).totalWeight <= 0)
       return failValidation('no_mark_pool', 'No eligible replacement modifiers.', '没有可用的替换词缀。', '沒有可用的替換詞綴。');
@@ -1070,7 +1071,7 @@ export function applyCraftAction(
         remainingOmenIds,
         logEn: `${essence.en}: upgraded to Rare & added ${inst.enLines.join(' / ')}`,
         logZh: `${essence.zh ?? essence.en}：升级为稀有并添加「${inst.zhLines.join(' / ')}」`,
-        logZhTw: `${essence.zhTw ?? essence.en}：升級為稀有並添加「${inst.zhTwLines.join(' / ')}」`,
+        logZhTw: `${essence.zhTw ?? (essence.zh ? toTraditionalZh(essence.zh) : essence.en)}：升級為稀有並添加「${inst.zhTwLines.join(' / ')}」`,
         addedAffixes,
         removedAffixes,
         consumedMaterials,
@@ -1107,7 +1108,7 @@ export function applyCraftAction(
       remainingOmenIds,
       logEn: `${essence.en}: removed ${victim.enLines[0]} -> added ${inst.enLines[0]}`,
       logZh: `${essence.zh ?? essence.en}：移除「${victim.zhLines[0]}」，添加「${inst.zhLines[0]}」`,
-      logZhTw: `${essence.zhTw ?? essence.en}：移除「${victim.zhTwLines[0]}」，添加「${inst.zhTwLines[0]}」`,
+      logZhTw: `${essence.zhTw ?? (essence.zh ? toTraditionalZh(essence.zh) : essence.en)}：移除「${victim.zhTwLines[0]}」，添加「${inst.zhTwLines[0]}」`,
       addedAffixes,
       removedAffixes,
       consumedMaterials,
@@ -1351,8 +1352,25 @@ export function applyCraftAction(
         }
       }
       next.corrupted = true;
+      const outcomeKey = outcome ?? 'nothing';
+      const outcomeZh =
+        outcomeKey === 'implicit'
+          ? '新增腐化基底词缀'
+          : outcomeKey === 'socket'
+            ? '+1 镶嵌孔'
+            : outcomeKey === 'reroll'
+              ? '重掷词缀'
+              : '无变化';
+      const outcomeZhTw =
+        outcomeKey === 'implicit'
+          ? '新增腐化固定詞綴'
+          : outcomeKey === 'socket'
+            ? '+1 鑲嵌孔'
+            : outcomeKey === 'reroll'
+              ? '重擲詞綴'
+              : '無變化';
       return { ok: true, nextState: next, validation, remainingOmenIds, addedAffixes, removedAffixes, consumedMaterials,
-        logEn: `Vaal Orb corrupted the item (${outcome ?? 'nothing'}).`, logZh: '瓦尔宝珠已腐化物品。', logZhTw: '瓦爾寶珠已腐化物品。' };
+        logEn: `Vaal Orb corrupted the item (${outcomeKey}).`, logZh: `瓦尔宝珠已腐化物品（${outcomeZh}）。`, logZhTw: `瓦爾寶珠已腐化物品（${outcomeZhTw}）。` };
     }
     case 'fracture': {
       const all = [...next.prefixes, ...next.suffixes].filter((a) => !a.isFractured && !a.isDesecrated && !a.forgemark);

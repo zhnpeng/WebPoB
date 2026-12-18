@@ -1,7 +1,8 @@
-import { uiText } from '@webpob/i18n';
+import { localizeText, uiText } from '@webpob/i18n';
+import { getClassesForGame } from '@webpob/data';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Copy, Download, FolderOpen, Save, Trash2, Upload, X } from 'lucide-react';
-import type { GameId } from '@webpob/core';
+import type { GameId, Locale } from '@webpob/core';
 import { useWebPobStore } from '../store/useWebPobStore';
 import {
   deleteSavedBuild,
@@ -11,6 +12,26 @@ import {
   saveBuildRecord,
   type SavedBuildRecord,
 } from '../storage/buildLibrary';
+
+function formatLibraryGameBadge(game: GameId): string {
+  return game === 'poe2' ? 'PoE 2' : 'PoE 1';
+}
+
+function formatLibraryClassAscLabel(
+  game: GameId,
+  classId: string,
+  ascendancyId: string | undefined,
+  locale: Locale,
+): string {
+  const classDef = getClassesForGame(game).find((c) => c.id === classId);
+  const ascDef =
+    ascendancyId && ascendancyId !== 'None'
+      ? classDef?.ascendancies.find((a) => a.id === ascendancyId)
+      : undefined;
+  if (ascDef) return localizeText(ascDef.name, locale);
+  if (ascendancyId && ascendancyId !== 'None') return ascendancyId;
+  return classDef ? localizeText(classDef.name, locale) : classId;
+}
 
 export function BuildLibraryModal({
   open,
@@ -65,7 +86,12 @@ export function BuildLibraryModal({
     });
     await refresh();
     setStatusMsg(
-      uiText(locale, `已保存「${savedBuild.name}」到本地 IndexedDB 库`, `Saved "${savedBuild.name}" to local IndexedDB library`),
+      uiText(
+        locale,
+        `已保存「${savedBuild.name}」到本地 BD 库`,
+        `Saved "${savedBuild.name}" to local build library`,
+        `已儲存「${savedBuild.name}」到本地 BD 庫`,
+      ),
     );
   };
 
@@ -90,7 +116,12 @@ export function BuildLibraryModal({
     a.click();
     URL.revokeObjectURL(url);
     setStatusMsg(
-      uiText(locale, `已导出 ${records.length} 套 BD 备份 (.json)`, `Exported ${records.length} builds backup (.json)`),
+      uiText(
+        locale,
+        `已导出 ${records.length} 套 BD 备份 (.json)`,
+        `Exported ${records.length} builds backup (.json)`,
+        `已匯出 ${records.length} 套 BD 備份 (.json)`,
+      ),
     );
   };
 
@@ -100,11 +131,21 @@ export function BuildLibraryModal({
       const count = await importLibraryJson(text);
       await refresh();
       setStatusMsg(
-        uiText(locale, `已从备份文件导入 ${count} 套 BD`, `Imported ${count} builds from backup file`),
+        uiText(
+          locale,
+          `已从备份文件导入 ${count} 套 BD`,
+          `Imported ${count} builds from backup file`,
+          `已從備份檔案匯入 ${count} 套 BD`,
+        ),
       );
     } catch {
       setStatusMsg(
-        uiText(locale, '导入失败：备份 JSON 格式无效', 'Import failed: invalid backup JSON format'),
+        uiText(
+          locale,
+          '导入失败：备份 JSON 格式无效',
+          'Import failed: invalid backup JSON format',
+          '匯入失敗：備份 JSON 格式無效',
+        ),
       );
     }
   };
@@ -118,7 +159,7 @@ export function BuildLibraryModal({
         <div className="px-4 py-3 border-b border-[#252b3d] flex items-center justify-between bg-[#121622]">
           <div className="flex items-center gap-2 text-amber-200 font-bold text-sm">
             <FolderOpen className="w-4 h-4 text-amber-400" />
-            {uiText(locale, '本地 BD 库 (IndexedDB)', 'Local Build Library (IndexedDB)')}
+            {uiText(locale, '本地 BD 库', 'Local Build Library', '本地 BD 庫')}
             <span className="text-[11px] font-mono text-zinc-400 font-normal">
               ({records.length})
             </span>
@@ -137,7 +178,8 @@ export function BuildLibraryModal({
           <div className="min-w-0">
             <div className="text-xs font-semibold text-zinc-200 truncate">{build.name}</div>
             <div className="text-[11px] text-zinc-400 font-mono">
-              {build.game.toUpperCase()} · Lv.{build.level} {build.ascendancyId || build.classId} ·{' '}
+              {formatLibraryGameBadge(build.game)} · Lv.{build.level}{' '}
+              {formatLibraryClassAscLabel(build.game, build.classId, build.ascendancyId, locale)} ·{' '}
               {Math.round(calc.offence.totalDps).toLocaleString()} DPS
             </div>
           </div>
@@ -148,7 +190,7 @@ export function BuildLibraryModal({
               className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 cursor-pointer"
             >
               <Save className="w-3.5 h-3.5" />
-              {uiText(locale, '保存当前 BD', 'Save Current')}
+              {uiText(locale, '保存当前 BD', 'Save Current', '儲存目前 BD')}
             </button>
             <button
               type="button"
@@ -156,7 +198,7 @@ export function BuildLibraryModal({
               className="flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs text-zinc-300 bg-[#1a1f2e] hover:bg-[#242b3f] border border-[#2c3348] cursor-pointer"
             >
               <Copy className="w-3.5 h-3.5" />
-              {uiText(locale, '另存副本', 'Save Copy')}
+              {uiText(locale, '另存副本', 'Save Copy', '另存副本')}
             </button>
           </div>
         </div>
@@ -203,7 +245,7 @@ export function BuildLibraryModal({
               className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-sky-200 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 cursor-pointer"
             >
               <Download className="w-3 h-3" />
-              {uiText(locale, '导出备份', 'Export JSON')}
+              {uiText(locale, '导出备份', 'Export JSON', '匯出備份')}
             </button>
             <button
               type="button"
@@ -211,7 +253,7 @@ export function BuildLibraryModal({
               className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-emerald-200 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 cursor-pointer"
             >
               <Upload className="w-3 h-3" />
-              {uiText(locale, '导入备份', 'Import JSON')}
+              {uiText(locale, '导入备份', 'Import JSON', '匯入備份')}
             </button>
           </div>
         </div>
@@ -220,7 +262,12 @@ export function BuildLibraryModal({
         <div className="flex-1 overflow-y-auto px-4 pb-4 space-y-2">
           {filtered.length === 0 ? (
             <div className="py-10 text-center text-xs text-zinc-500">
-              {uiText(locale, '暂无已保存的 BD，点击上方「保存当前 BD」即可离线保存。', 'No saved builds yet. Click "Save Current" above to store builds offline.')}
+              {uiText(
+                locale,
+                '暂无已保存的 BD，点击上方「保存当前 BD」即可离线保存。',
+                'No saved builds yet. Click "Save Current" above to store builds offline.',
+                '暫無已儲存的 BD，點擊上方「儲存目前 BD」即可離線儲存。',
+              )}
             </div>
           ) : (
             filtered.map((rec) => (
@@ -231,13 +278,13 @@ export function BuildLibraryModal({
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <span
-                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded uppercase ${
+                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
                         rec.game === 'poe1'
                           ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
                           : 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
                       }`}
                     >
-                      {rec.game}
+                      {formatLibraryGameBadge(rec.game)}
                     </span>
                     <span className="text-xs font-semibold text-zinc-100 truncate">
                       {rec.name}
@@ -245,15 +292,20 @@ export function BuildLibraryModal({
                   </div>
                   <div className="text-[11px] text-zinc-400 font-mono mt-1 flex flex-wrap gap-3">
                     <span>
-                      Lv.{rec.level} {rec.ascendancyId || rec.classId}
+                      Lv.{rec.level}{' '}
+                      {formatLibraryClassAscLabel(rec.game, rec.classId, rec.ascendancyId, locale)}
                     </span>
                     <span className="text-amber-300">{rec.dps.toLocaleString()} DPS</span>
-                    <span className="text-rose-300">{rec.life.toLocaleString()} Life</span>
+                    <span className="text-rose-300">
+                      {rec.life.toLocaleString()} {uiText(locale, '生命', 'Life', '生命')}
+                    </span>
                     {rec.energyShield > 0 && (
-                      <span className="text-sky-300">{rec.energyShield.toLocaleString()} ES</span>
+                      <span className="text-sky-300">
+                        {rec.energyShield.toLocaleString()} {uiText(locale, '护盾', 'ES', '護盾')}
+                      </span>
                     )}
                     <span className="text-zinc-500">
-                      {new Date(rec.updatedAt).toLocaleString()}
+                      {new Date(rec.updatedAt).toLocaleString(locale)}
                     </span>
                   </div>
                 </div>
@@ -263,7 +315,7 @@ export function BuildLibraryModal({
                     onClick={() => void handleLoad(rec)}
                     className="px-2.5 py-1 rounded text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 cursor-pointer"
                   >
-                    {uiText(locale, '加载', 'Load')}
+                    {uiText(locale, '加载', 'Load', '載入')}
                   </button>
                   <button
                     type="button"

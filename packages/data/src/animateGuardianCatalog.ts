@@ -61,7 +61,7 @@ export const POE1_ANIMATE_GUARDIAN_PRESETS: readonly Poe1AnimateGuardianPreset[]
     summary: {
       en: '+50% Crit Multiplier · Culling Strike (10%) · +10 Fortification · +30% Item Rarity',
       zh: '+50% 暴击伤害加成 · 终结（10%）· +10 护体（-10% 击中承伤）· +30% 物品稀有度',
-      zhTw: '+50% 暴擊傷害加成 · 撲殺（10%）· +10 護體（-10% 擊中承傷）· +30% 物品稀有度',
+      zhTw: '+50% 暴擊加成 · 撲殺（10%）· +10 護體（-10% 擊中承傷）· +30% 物品稀有度',
     },
     searchKeywords: ['kingmaker', 'crit', 'culling', 'fortify', 'fortification', 'rarity', '王者之刃', '暴伤', '终结', '护体'],
     tags: ['offence', 'defence', 'utility'],
@@ -75,7 +75,7 @@ export const POE1_ANIMATE_GUARDIAN_PRESETS: readonly Poe1AnimateGuardianPreset[]
     summary: {
       en: '+18% increased Damage · +18% increased Curse Effect on Nearby Enemies',
       zh: '友军伤害提高 18% · 周围敌人身上的诅咒效果提高 18%',
-      zhTw: '友軍傷害提高 18% · 周圍敵人身上的詛咒效果提高 18%',
+      zhTw: '友軍傷害增加 18% · 周圍敵人身上的詛咒效果增加 18%',
     },
     searchKeywords: ['dying breath', 'curse', 'damage', 'staff', '幽魂之息', '垂死之息', '诅咒效果', '增伤'],
     tags: ['offence'],
@@ -177,7 +177,7 @@ export const POE1_ANIMATE_GUARDIAN_PRESETS: readonly Poe1AnimateGuardianPreset[]
     summary: {
       en: 'You and Nearby Allies gain 50% increased Damage',
       zh: '你和周围友军伤害提高 50%',
-      zhTw: '你和周圍友軍傷害提高 50%',
+      zhTw: '你和周圍友軍傷害增加 50%',
     },
     searchKeywords: ['leer cast', 'damage', 'mask', '共鸣之面', '邪眼之冠', '增伤'],
     tags: ['offence'],
@@ -280,7 +280,7 @@ export const POE1_ANIMATE_GUARDIAN_PRESETS: readonly Poe1AnimateGuardianPreset[]
     summary: {
       en: 'Intimidates Enemies (+10% Attack Damage Taken; no double-count)',
       zh: '使敌人处于威吓状态（承受攻击伤害提高 10%，不与配置重复叠加）',
-      zhTw: '使敵人處於威嚇狀態（承受攻擊傷害提高 10%，不與配置重複疊加）',
+      zhTw: '使敵人處於威嚇狀態（承受攻擊傷害增加 10%，不與配置重複疊加）',
     },
     searchKeywords: ['gloves', 'intimidate', 'attack', 'eldritch', '威吓', '手套', '击中威吓', '攻击易伤'],
     tags: ['offence'],
@@ -297,7 +297,7 @@ export const POE1_ANIMATE_GUARDIAN_PRESETS: readonly Poe1AnimateGuardianPreset[]
     summary: {
       en: 'Unnerves Enemies (+10% Spell Damage Taken; no double-count)',
       zh: '使敌人处于惊恐状态（承受法术伤害提高 10%，不与配置重复叠加）',
-      zhTw: '使敵人處於驚恐狀態（承受法術傷害提高 10%，不與配置重複疊加）',
+      zhTw: '使敵人處於驚恐狀態（承受法術傷害增加 10%，不與配置重複疊加）',
     },
     searchKeywords: ['gloves', 'unnerve', 'spell', 'eldritch', '惊恐', '恐吓', '手套', '法术易伤'],
     tags: ['offence'],

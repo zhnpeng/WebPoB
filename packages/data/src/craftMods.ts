@@ -202,7 +202,9 @@ export function queryCraftModFamilies(opts: {
 const NUMERIC_TOKEN = /\(([+-]?\d*\.?\d+)\s*-\s*([+-]?\d*\.?\d+)\)|([+-]?\d*\.?\d+)/g;
 function numericPattern(text: string): { skeleton: string; lineCount: number; ranges: [number, number][] } {
   const ranges: [number, number][] = [];
-  const statLines = text.replace(/\[([^\]|]+)\|([^\]]+)\]/g, '$2')
+  const statLines = text
+    .replace(/<[a-z_]+>\{([^}]+)\}/gi, '$1')
+    .replace(/\[(?:[^\]|]+\|)?([^\]]+)\]/g, '$1')
     .split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const skeleton = statLines.map(line => line
     .replace(NUMERIC_TOKEN, (_all, low: string | undefined, high: string | undefined, fixed: string | undefined) => {

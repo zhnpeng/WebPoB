@@ -125,14 +125,15 @@ describe('Unified trilingual item & base localization and official Trade URL bui
         const cn = resolveLocalizedItemDisplay(item, 'zh-CN', 'poe1');
         expect(cn.displayName).toBe(sample.cnName);
         expect(cn.displayBase).toBe(sample.cnBase);
-        expect(cn.subtitle).toBe(`${sample.cnBase} (${sample.name})`);
+        expect(cn.subtitle).toBe(sample.cnBase);
 
         const tw = resolveLocalizedItemDisplay(item, 'zh-TW', 'poe1');
         expect(tw.displayName).toMatch(/[\u3400-\u9fff]/);
         expect(tw.displayName).not.toBe(sample.name);
         expect(tw.displayBase).toMatch(/[\u3400-\u9fff]/);
         expect(tw.displayBase).not.toBe(sample.baseName);
-        expect(tw.subtitle).toContain(sample.name);
+        expect(tw.subtitle).toBe(tw.displayBase);
+        expect(tw.subtitle).not.toContain(sample.name);
       }
     });
 
@@ -156,7 +157,7 @@ describe('Unified trilingual item & base localization and official Trade URL bui
         const cn = resolveLocalizedItemDisplay(item, 'zh-CN', 'poe2');
         expect(cn.displayName).toBe(sample.cnName);
         expect(cn.displayBase).toBe(sample.cnBase);
-        expect(cn.subtitle).toBe(`${sample.cnBase} (${sample.name})`);
+        expect(cn.subtitle).toBe(sample.cnBase);
 
         const tw = resolveLocalizedItemDisplay(item, 'zh-TW', 'poe2');
         expect(tw.displayName).toMatch(/[\u3400-\u9fff]/);
@@ -377,6 +378,18 @@ describe('Unified trilingual item & base localization and official Trade URL bui
       const svParsed = parseTradeQuery(buildItemTradeSearchUrl(sandstormVisage, 'poe2', { realm: 'intl' }));
       expect(svParsed.payload.query.name).toBe('Sandstorm Visage');
       expect(svParsed.payload.query.type).toBe('Chain Tiara');
+    });
+
+    it('reverse-localizes Chinese-pasted Unique names back to English in en mode', () => {
+      const cnMageblood = makeItem({ name: '法师之血', baseName: '重革腰带', rarity: 'UNIQUE' });
+      const en1 = resolveLocalizedItemDisplay(cnMageblood, 'en', 'poe1');
+      expect(en1.displayName).toBe('Mageblood');
+      expect(en1.displayBase).toBe('Heavy Belt');
+
+      const cnIngenuity = makeItem({ name: '奇思妙想', baseName: '万用腰带', rarity: 'UNIQUE' });
+      const en2 = resolveLocalizedItemDisplay(cnIngenuity, 'en', 'poe2');
+      expect(en2.displayName).toBe('Ingenuity');
+      expect(en2.displayBase).toBe('Utility Belt');
     });
   });
 });

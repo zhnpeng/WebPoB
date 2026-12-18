@@ -80,7 +80,7 @@ const constantsLoaded: Partial<Record<GameId, boolean>> = {};
 
 export const POE1_RULESET: GameRuleset = {
   game: 'poe1',
-  displayName: { en: 'Path of Exile 1', zh: '流放之路 1' },
+  displayName: { en: 'Path of Exile 1', zh: '流放之路 1', zhTw: '流亡黯道 1' },
   maxLevel: 100,
   baseLife: 38,
   lifePerLevel: 12,
@@ -129,7 +129,7 @@ export const POE1_RULESET: GameRuleset = {
 
 export const POE2_RULESET: GameRuleset = {
   game: 'poe2',
-  displayName: { en: 'Path of Exile 2', zh: '流放之路 2' },
+  displayName: { en: 'Path of Exile 2', zh: '流放之路 2', zhTw: '流亡黯道 2' },
   maxLevel: 100,
   baseLife: 16,
   lifePerLevel: 12,

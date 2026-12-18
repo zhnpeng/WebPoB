@@ -134,7 +134,7 @@ describe('Issue #12 Attack Speed & Action Speed breakdown source localization', 
     expect(localizeBreakdownSource('Cooldown Cap', 'zh-CN', 'poe1', ctx)).toBe('冷却上限');
     expect(localizeBreakdownSource('Cooldown Cap', 'zh-TW', 'poe1', ctx)).toBe('冷卻上限');
     expect(localizeBreakdownSource('Instant Skill', 'zh-CN', 'poe1', ctx)).toBe('瞬发技能');
-    expect(localizeBreakdownSource('Zero Crossbow Bolts', 'zh-TW', 'poe2', ctx)).toBe('戰弩彈藥為 0');
+    expect(localizeBreakdownSource('Zero Crossbow Bolts', 'zh-TW', 'poe2', ctx)).toBe('十字弓彈藥為 0');
     expect(localizeBreakdownSource('Weapon Local Attack Speed', 'zh-CN', 'poe2', ctx)).toBe('武器本地攻击速度');
     expect(localizeBreakdownSource('Weapon Local Attack Speed', 'zh-TW', 'poe2', ctx)).toBe('武器本地攻擊速度');
     expect(localizeBreakdownSource('Custom Mod (Base Time)', 'zh-CN', 'poe1', ctx)).toBe('自定义词缀（基础时间）');
