@@ -301,6 +301,10 @@ export interface ItemVariantSelection {
   usesVariantGroups: boolean;
   selectedVersion?: number;
   variantGroupSelections: Map<number, number>;
+  /** Selected Runeforging base variant index (`Selected Base Variant: N`, default `1`). */
+  selectedBase?: number;
+  /** Whether the item declares `Base Variant:` / `Selected Base Variant:` entries. */
+  hasBaseVariants?: boolean;
 }
 
 /**
@@ -308,6 +312,19 @@ export interface ItemVariantSelection {
  */
 export function parseModLineVariantTag(line: string): number[] | null {
   const match = line.match(/\{variant:([\d,\s]+)\}/i);
+  if (!match) return null;
+  const ids = match[1]!
+    .split(',')
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  return ids.length > 0 ? ids : null;
+}
+
+/**
+ * Extracts base variant IDs from `{base:1,2}` tag on a PoB2 Runeforging mod/base line.
+ */
+export function parseModLineBaseTag(line: string): number[] | null {
+  const match = line.match(/\{base:([\d,\s]+)\}/i);
   if (!match) return null;
   const ids = match[1]!
     .split(',')
@@ -330,13 +347,21 @@ export function parseModLineRangeTag(line: string): number[] | null {
 }
 
 /**
- * Evaluates whether a PoB item mod line should be kept given the item's active variant/version selection.
+ * Evaluates whether a PoB item mod line should be kept given the item's active variant/version/base selection.
  * Mirrors upstream PoB `ItemClass:CheckModLineVariant`.
  */
 export function shouldIncludeVariantLine(line: string, selection: ItemVariantSelection): boolean {
   const variantIds = parseModLineVariantTag(line);
+  const baseIds = parseModLineBaseTag(line);
   const versionMatch = line.match(/\{version:([\d,\s]+)\}/i);
   const groupMatch = line.match(/\{group:([\d,\s]+)\}/i);
+
+  if (baseIds) {
+    const effectiveBase = selection.selectedBase ?? (selection.hasBaseVariants ? 1 : 1);
+    if (!baseIds.includes(effectiveBase)) {
+      return false;
+    }
+  }
 
   if (selection.usesVariantGroups) {
     if (versionMatch) {
@@ -406,6 +431,12 @@ export function interpolateModRanges(line: string, rangeValues?: number | number
   // First strip in-game advanced copy parenthetical ranges attached to a rolled value, e.g. `32(25-35)` -> `32`
   let processed = line.replace(
     /(-?\d+(?:\.\d+)?)\((-?\d+(?:\.\d+)?(?:--?\d+(?:\.\d+)?)?)\)/g,
+    '$1',
+  );
+
+  // Strip non-numeric advanced copy enum ranges like `Fire(Fire-Cold)` -> `Fire`
+  processed = processed.replace(
+    /([A-Za-z\u3400-\u9fff]+)\s*[（(]([A-Za-z\u3400-\u9fff][A-Za-z\u3400-\u9fff\s']*(?:-|–|~|至)[A-Za-z\u3400-\u9fff][A-Za-z\u3400-\u9fff\s']*)[）)]/g,
     '$1',
   );
 

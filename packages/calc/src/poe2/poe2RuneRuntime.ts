@@ -321,55 +321,73 @@ export const POE2_RUNE_CATALOG: Readonly<Record<string, Poe2RuneDef>> = {
     "name": "Lesser Robust Rune",
     "armour": {"stats": ["+6 to Strength"]},
     "weapon": {"stats": ["+6 to Strength"]},
-    "caster": {"stats": []},
+    "caster": {"stats": ["+6 to Strength"]},
   },
   "robust rune": {
     "name": "Robust Rune",
     "armour": {"stats": ["+9 to Strength"]},
     "weapon": {"stats": ["+9 to Strength"]},
-    "caster": {"stats": []},
+    "caster": {"stats": ["+9 to Strength"]},
   },
   "greater robust rune": {
     "name": "Greater Robust Rune",
     "armour": {"stats": ["+12 to Strength"]},
     "weapon": {"stats": ["+12 to Strength"]},
-    "caster": {"stats": []},
+    "caster": {"stats": ["+12 to Strength"]},
+  },
+  "perfect robust rune": {
+    "name": "Perfect Robust Rune",
+    "armour": {"stats": ["+15 to Strength"]},
+    "weapon": {"stats": ["+15 to Strength"]},
+    "caster": {"stats": ["+15 to Strength"]},
   },
   "lesser adept rune": {
     "name": "Lesser Adept Rune",
     "armour": {"stats": ["+6 to Dexterity"]},
     "weapon": {"stats": ["+6 to Dexterity"]},
-    "caster": {"stats": []},
+    "caster": {"stats": ["+6 to Dexterity"]},
   },
   "adept rune": {
     "name": "Adept Rune",
     "armour": {"stats": ["+9 to Dexterity"]},
     "weapon": {"stats": ["+9 to Dexterity"]},
-    "caster": {"stats": []},
+    "caster": {"stats": ["+9 to Dexterity"]},
   },
   "greater adept rune": {
     "name": "Greater Adept Rune",
     "armour": {"stats": ["+12 to Dexterity"]},
     "weapon": {"stats": ["+12 to Dexterity"]},
-    "caster": {"stats": []},
+    "caster": {"stats": ["+12 to Dexterity"]},
+  },
+  "perfect adept rune": {
+    "name": "Perfect Adept Rune",
+    "armour": {"stats": ["+15 to Dexterity"]},
+    "weapon": {"stats": ["+15 to Dexterity"]},
+    "caster": {"stats": ["+15 to Dexterity"]},
   },
   "lesser resolve rune": {
     "name": "Lesser Resolve Rune",
     "armour": {"stats": ["+6 to Intelligence"]},
     "weapon": {"stats": ["+6 to Intelligence"]},
-    "caster": {"stats": []},
+    "caster": {"stats": ["+6 to Intelligence"]},
   },
   "resolve rune": {
     "name": "Resolve Rune",
     "armour": {"stats": ["+9 to Intelligence"]},
     "weapon": {"stats": ["+9 to Intelligence"]},
-    "caster": {"stats": []},
+    "caster": {"stats": ["+9 to Intelligence"]},
   },
   "greater resolve rune": {
     "name": "Greater Resolve Rune",
     "armour": {"stats": ["+12 to Intelligence"]},
     "weapon": {"stats": ["+12 to Intelligence"]},
-    "caster": {"stats": []},
+    "caster": {"stats": ["+12 to Intelligence"]},
+  },
+  "perfect resolve rune": {
+    "name": "Perfect Resolve Rune",
+    "armour": {"stats": ["+15 to Intelligence"]},
+    "weapon": {"stats": ["+15 to Intelligence"]},
+    "caster": {"stats": ["+15 to Intelligence"]},
   },
   "soul core of tacati": {
     "name": "Soul Core of Tacati",
@@ -526,21 +544,20 @@ export function hasBakedRuneImplicits(
   const slotCategory = classifyPoe2RuneSlotCategory(slot ?? 'Body Armour', item);
   const dsMap = buildCaseInsensitiveRuneMap(datasetRunes);
   const candidateKeys = resolveDatasetRuneCandidateKeys(slot ?? 'Body Armour', item, slotCategory);
+  const extraSoulCoreKeys = extractExtraSoulCoreSlotKeys(item);
   const implicitTemplates = new Set(item.implicits.map(normalizeRuneStatTemplate));
 
   for (const rawRuneName of runesFound) {
     const lowerName = rawRuneName.trim().toLowerCase();
     const dsEntry = dsMap?.get(lowerName);
     if (dsEntry) {
-      for (const k of candidateKeys) {
-        const sub = dsEntry.slots[k];
-        if (!sub) continue;
+      const subs = collectMatchingDatasetRuneSubEntries(dsEntry, candidateKeys, extraSoulCoreKeys);
+      for (const sub of subs) {
         for (const l of [...(sub.lines ?? []), ...(sub.bonded ?? [])]) {
           if (implicitTemplates.has(normalizeRuneStatTemplate(l))) {
             return true;
           }
         }
-        break;
       }
     }
     const fb = Object.prototype.hasOwnProperty.call(POE2_RUNE_CATALOG, lowerName)
@@ -705,37 +722,85 @@ export function classifyPoe2RuneSlotCategory(
   return 'armour';
 }
 
-function getSocketedEffectMultipliers(item: Item): {
+function extractExtraSoulCoreSlotKeys(item: Item): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of [...item.implicits, ...item.explicits]) {
+    const line = normalizeStatLineToEn(stripPobTags(raw));
+    const m = line.match(
+      /^This item gains bonuses from Socketed Soul Cores as though it (?:was|were) also (?:a |an )?(.+)$/i,
+    );
+    if (!m) continue;
+    const rawKey = m[1]!.trim().toLowerCase();
+    const key = rawKey === 'shield' ? 'targe' : rawKey;
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      out.push(key);
+    }
+  }
+  return out;
+}
+
+interface SocketedEffectMultipliers {
+  augmentMult: number;
   runeMult: number;
   soulCoreMult: number;
-} {
-  let runePct = 0;
-  let soulCorePct = 0;
+  idolMult: number;
+}
+
+function getSocketedEffectMultipliers(item: Item): SocketedEffectMultipliers {
+  let augmentPct = 0;
+  let runeOnlyPct = 0;
+  let soulCoreOnlyPct = 0;
+  let idolOnlyPct = 0;
   for (const raw of [...item.implicits, ...item.explicits]) {
-    const line = stripPobTags(raw);
+    const line = normalizeStatLineToEn(stripPobTags(raw));
     let m = line.match(/^(\d+)% increased effect of Socketed Soul Cores$/i);
     if (m) {
-      soulCorePct += Number(m[1]);
+      soulCoreOnlyPct += Number(m[1]);
       continue;
     }
     m = line.match(/^(\d+)% increased effect of Socketed Runes$/i);
     if (m) {
-      runePct += Number(m[1]);
+      runeOnlyPct += Number(m[1]);
       continue;
     }
-    m = line.match(
-      /^(\d+)% increased effect of Socketed (?:Runes and Soul Cores|Augment Items)$/i,
-    );
+    m = line.match(/^(\d+)% increased effect of Socketed Idols$/i);
     if (m) {
-      runePct += Number(m[1]);
-      soulCorePct += Number(m[1]);
+      idolOnlyPct += Number(m[1]);
+      continue;
+    }
+    m = line.match(/^(\d+)% increased effect of Socketed Runes and Soul Cores$/i);
+    if (m) {
+      runeOnlyPct += Number(m[1]);
+      soulCoreOnlyPct += Number(m[1]);
+      continue;
+    }
+    m = line.match(/^(\d+)% increased effect of Socketed Augment Items$/i);
+    if (m) {
+      augmentPct += Number(m[1]);
       continue;
     }
   }
   return {
-    runeMult: 1 + runePct / 100,
-    soulCoreMult: 1 + soulCorePct / 100,
+    augmentMult: 1 + augmentPct / 100,
+    runeMult: 1 + (augmentPct + runeOnlyPct) / 100,
+    soulCoreMult: 1 + (augmentPct + soulCoreOnlyPct) / 100,
+    idolMult: 1 + (augmentPct + idolOnlyPct) / 100,
   };
+}
+
+function getAugmentEffectMultiplier(
+  augType: string | undefined,
+  canonicalName: string,
+  mults: SocketedEffectMultipliers,
+): number {
+  if (augType === 'Idol') return mults.idolMult;
+  if (augType === 'SoulCore' || (!augType && /soul core/i.test(canonicalName))) {
+    return mults.soulCoreMult;
+  }
+  if (augType === 'Rune') return mults.runeMult;
+  return mults.augmentMult;
 }
 
 function translateUnparsedRuneStatLine(
@@ -813,16 +878,21 @@ function resolveDatasetRuneCandidateKeys(
   const impersonated = extractImpersonatedRuneSlotKey(item);
   if (impersonated) {
     if (impersonated === 'martial weapon') {
-      keys.push('weapon');
-    } else if (['shield', 'buckler', 'targe', 'crest shield', 'tower shield'].includes(impersonated)) {
-      keys.push(resolveShieldRuneKey(impersonated, undefined, undefined), 'shield');
-    } else if (impersonated === 'wand' || impersonated === 'staff') {
-      keys.push(impersonated, 'caster');
-    } else if (impersonated === 'sceptre') {
-      keys.push('sceptre', 'caster');
-    } else {
-      keys.push(impersonated);
+      return ['weapon'];
     }
+    if (['shield', 'buckler', 'targe', 'crest shield', 'tower shield'].includes(impersonated)) {
+      return [...new Set([resolveShieldRuneKey(impersonated, undefined, undefined), 'shield', 'armour'])];
+    }
+    if (impersonated === 'wand' || impersonated === 'staff') {
+      return [impersonated, 'caster'];
+    }
+    if (impersonated === 'sceptre') {
+      return ['sceptre', 'caster'];
+    }
+    if (['body armour', 'helmet', 'gloves', 'boots', 'focus', 'armour'].includes(impersonated)) {
+      return [...new Set([impersonated, 'armour'])];
+    }
+    return [impersonated];
   }
 
   if (slot === 'Helmet') {
@@ -868,7 +938,7 @@ function resolveDatasetRuneCandidateKeys(
   } else if (wt === 'Mace' || /\bmace\b|\bhammer\b|\bmaul\b|\bclub\b/.test(baseLower)) {
     keys.push(twoHanded ? 'two hand mace' : 'one hand mace', 'weapon');
   } else if (slotCategory === 'caster') {
-    keys.push('wand', 'caster', 'staff', 'weapon');
+    keys.push('caster');
   } else if (slotCategory === 'weapon') {
     keys.push('weapon');
   }
@@ -879,7 +949,135 @@ function resolveDatasetRuneCandidateKeys(
   if (slotCategory === 'armour' && !keys.includes('armour')) {
     keys.push('armour');
   }
-  return keys;
+  return [...new Set(keys)];
+}
+
+function collectMatchingDatasetRuneSubEntries(
+  dsEntry: { canonicalName: string; slots: Record<string, DatasetRuneSubEntry> },
+  candidateKeys: readonly string[],
+  extraSoulCoreKeys: readonly string[],
+): DatasetRuneSubEntry[] {
+  const out: DatasetRuneSubEntry[] = [];
+  const seenKeys = new Set<string>();
+  const seenObjs = new Set<DatasetRuneSubEntry>();
+  let hasLines = false;
+  let hasBonded = false;
+  for (const k of candidateKeys) {
+    if (seenKeys.has(k)) continue;
+    const sub = dsEntry.slots[k];
+    if (!sub || seenObjs.has(sub)) continue;
+    const subHasLines = Array.isArray(sub.lines) && sub.lines.length > 0;
+    const subHasBonded = Array.isArray(sub.bonded) && sub.bonded.length > 0;
+    // Complement specific slot buckets (`wand`, `staff`, `body armour`) with broad buckets
+    // (`caster`, `armour`) ONLY for missing `lines` or missing `bonded` — never stack a broad
+    // bucket's `lines` on top of a specific bucket that already provided `lines`.
+    if (hasLines && subHasLines) {
+      if (subHasBonded && !hasBonded) {
+        seenKeys.add(k);
+        seenObjs.add(sub);
+        out.push({ ...sub, lines: [] });
+        hasBonded = true;
+      }
+      continue;
+    }
+    if (hasBonded && subHasBonded) {
+      if (subHasLines && !hasLines) {
+        seenKeys.add(k);
+        seenObjs.add(sub);
+        out.push({ ...sub, bonded: [] });
+        hasLines = true;
+      }
+      continue;
+    }
+    seenKeys.add(k);
+    seenObjs.add(sub);
+    out.push(sub);
+    if (subHasLines) hasLines = true;
+    if (subHasBonded) hasBonded = true;
+  }
+  for (const scKey of extraSoulCoreKeys) {
+    if (seenKeys.has(scKey)) continue;
+    const sub = dsEntry.slots[scKey];
+    if (sub && sub.type === 'SoulCore' && !seenObjs.has(sub)) {
+      seenKeys.add(scKey);
+      seenObjs.add(sub);
+      out.push(sub);
+    }
+  }
+  return out;
+}
+
+/**
+ * Returns true when a PoE 2 rune/idol stat line is a local armour/shield or local weapon modifier
+ * on the given item and MUST be routed through `localItem.ts` rather than global `ModDB`.
+ */
+export function isLocalPoe2RuneStatLine(
+  rawLine: string,
+  slot: EquipmentSlotId | string,
+  item: Item,
+): boolean {
+  const line = normalizeStatLineToEn(stripPobTags(rawLine))
+    .replace(/^Bonded\s*:\s*/i, '')
+    .trim();
+  if (!line) return false;
+
+  const slotCategory = classifyPoe2RuneSlotCategory(slot, item);
+  if (slotCategory === 'armour') {
+    const baseStats = getBaseItemStats(item.baseName, 0, 'poe2');
+    const isShield =
+      /\b(?:shield|buckler|targe)\b/i.test(item.baseName) ||
+      Boolean(baseStats?.armour?.blockChance || item.armourStats?.blockChance);
+    if (
+      /^\+\d+ to (?:Armour|Evasion Rating|maximum Energy Shield|Armour and Evasion(?: Rating)?|Armour and Energy Shield|Evasion(?: Rating)? and Energy Shield|Armour, Evasion(?: Rating)? and Energy Shield|(?:maximum )?(?:Runic )?Ward)$/i.test(
+        line,
+      )
+    ) {
+      return true;
+    }
+    if (
+      /^\d+% (?:increased|reduced) (?:Armour|Evasion Rating|(?:maximum )?Energy Shield|Armour and Evasion(?: Rating)?|Armour and Energy Shield|Evasion(?: Rating)? and Energy Shield|Armour, Evasion(?: Rating)? and Energy Shield|Defences|(?:maximum )?(?:Runic )?Ward)$/i.test(
+        line,
+      )
+    ) {
+      return true;
+    }
+    if (
+      isShield &&
+      (/^\+\d+% Chance to Block$/i.test(line) ||
+        /^\d+% (?:increased|reduced) (?:Block Chance|Chance to Block)$/i.test(line))
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  if (slotCategory === 'weapon') {
+    if (/\b(?:with\s+Attacks?|with\s+Attack\s+Skills?|to\s+Attacks?|to\s+Spells?|for\s+Spells?|Global)\b/i.test(line)) {
+      return false;
+    }
+    if (/^Adds \d+ to \d+ (?:Physical|Fire|Cold|Lightning|Chaos) Damage$/i.test(line)) {
+      return true;
+    }
+    if (
+      /^\d+(?:\.\d+)?% (?:increased|reduced) (?:Physical Damage|Attack Speed|Critical (?:Strike|Hit) Chance)$/i.test(
+        line,
+      ) ||
+      /^\+\d+(?:\.\d+)?% to Critical (?:Strike|Hit) Chance$/i.test(line) ||
+      /^Has \d+(?:\.\d+)?% (?:increased|reduced) (?:Elemental|Fire|Cold|Lightning) Damage$/i.test(line)
+    ) {
+      return true;
+    }
+    const baseWeaponType =
+      item.weaponStats?.weaponType ?? getBaseItemStats(item.baseName, 0, 'poe2')?.weapon?.weaponType;
+    if (
+      (baseWeaponType === 'Crossbow' || /crossbow/i.test(item.baseName)) &&
+      /^\d+(?:\.\d+)?% (?:increased|reduced) Reload Speed$/i.test(line)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 function buildCaseInsensitiveRuneMap(
@@ -910,55 +1108,83 @@ export function resolvePoe2ItemLocalRuneLines(
   slot: EquipmentSlotId | string,
   item: Item,
   datasetRunes?: import('@webpob/core').Poe2RunesDataset | null,
+  opts?: { allowBonded?: boolean },
 ): string[] {
-  if (item.localStatsPrecomputed || hasBakedRuneImplicits(item, slot, datasetRunes)) return [];
+  if (hasBakedRuneImplicits(item, slot, datasetRunes)) return [];
   const runesFound = extractRawRuneNames(item);
   if (runesFound.length === 0) return [];
 
   const slotCategory = classifyPoe2RuneSlotCategory(slot, item);
-  const { runeMult, soulCoreMult } = getSocketedEffectMultipliers(item);
+  const effectMults = getSocketedEffectMultipliers(item);
   const dsMap = buildCaseInsensitiveRuneMap(datasetRunes);
   const candidateKeys = resolveDatasetRuneCandidateKeys(slot, item, slotCategory);
-  const out: string[] = [];
-
-  for (const rawRuneName of runesFound) {
+  // Extra Soul Core slot bonuses (`as though it was also a <Slot>`) are owned exclusively by
+  // `localItem.ts` (`applyPoe2SocketedAugmentBonuses`) for both baked and unbaked items, so
+  // `resolvePoe2ItemLocalRuneLines` resolves only native/impersonated `candidateKeys`.
+  const resolvedRunes = runesFound.map((rawRuneName) => {
     const lowerName = rawRuneName.trim().toLowerCase();
     const dsEntry = dsMap?.get(lowerName);
+    const subs = dsEntry
+      ? collectMatchingDatasetRuneSubEntries(dsEntry, candidateKeys, [])
+      : [];
+    const isIdolUnlockSource = subs.some(
+      (sub) => Array.isArray(sub.lines) && sub.lines.some(isLocalIdolBondedUnlockLine),
+    );
+    return { rawRuneName, lowerName, dsEntry, subs, isIdolUnlockSource };
+  });
+  const hasItemIdolsUseBondedLine = [...item.implicits, ...item.explicits].some(
+    isLocalIdolBondedUnlockLine,
+  );
+  const hasRuneIdolsUseBonded = resolvedRunes.some((r) => r.isIdolUnlockSource);
+  const allowIdolBonded = Boolean(hasItemIdolsUseBondedLine || hasRuneIdolsUseBonded);
+
+  const out: string[] = [];
+
+  for (const { lowerName, dsEntry, subs, isIdolUnlockSource } of resolvedRunes) {
     if (dsEntry) {
-      let sub: DatasetRuneSubEntry | undefined;
-      for (const k of candidateKeys) {
-        if (dsEntry.slots[k]) {
-          sub = dsEntry.slots[k];
-          break;
+      for (const sub of subs) {
+        const mult = getAugmentEffectMultiplier(sub.type, dsEntry.canonicalName, effectMults);
+        if (!item.localStatsPrecomputed && sub.isLocalBaked && Array.isArray(sub.lines)) {
+          for (const l of sub.lines) {
+            out.push(mult !== 1 ? scaleStatLineNumeric(l, mult) : l);
+          }
         }
-      }
-      if (sub && sub.isLocalBaked && Array.isArray(sub.lines)) {
-        const isSoulCore = sub.type === 'SoulCore' || /soul core/i.test(dsEntry.canonicalName);
-        const mult = isSoulCore ? soulCoreMult : runeMult;
-        for (const l of sub.lines) {
-          out.push(mult !== 1 ? scaleStatLineNumeric(l, mult) : l);
+        if (Array.isArray(sub.bonded) && sub.bonded.length > 0) {
+          const isIdol = sub.type === 'Idol';
+          const unlockedByIdol = allowIdolBonded && isIdol && !isIdolUnlockSource;
+          for (const bl of sub.bonded) {
+            if (!isLocalPoe2RuneStatLine(bl, slot, item)) continue;
+            const scaled = mult !== 1 ? scaleStatLineNumeric(bl, mult) : bl;
+            if (opts?.allowBonded === true || unlockedByIdol) {
+              out.push(scaled);
+            } else if (opts?.allowBonded === undefined) {
+              out.push(`Bonded: ${scaled}`);
+            }
+          }
         }
       }
       continue;
     }
 
+    if (item.localStatsPrecomputed) continue;
     const fallback = Object.prototype.hasOwnProperty.call(POE2_RUNE_CATALOG, lowerName)
       ? POE2_RUNE_CATALOG[lowerName]
       : undefined;
-    let fbSub: Poe2RuneEntry | undefined;
+    const fbSubs: Poe2RuneEntry[] = [];
     if (fallback?.slots) {
       for (const k of candidateKeys) {
-        if (fallback.slots[k]) {
-          fbSub = fallback.slots[k];
-          break;
-        }
+        const entry = fallback.slots[k];
+        if (entry && !fbSubs.includes(entry)) fbSubs.push(entry);
       }
     }
-    fbSub ??= fallback?.[slotCategory];
-    if (fbSub?.isLocalDefenceOrPhys) {
-      const mult = fallback?.isSoulCore ? soulCoreMult : runeMult;
-      for (const l of fbSub.stats) {
-        out.push(mult !== 1 ? scaleStatLineNumeric(l, mult) : l);
+    const catSub = fallback?.[slotCategory];
+    if (catSub && !fbSubs.includes(catSub)) fbSubs.push(catSub);
+    const mult = fallback?.isSoulCore ? effectMults.soulCoreMult : effectMults.runeMult;
+    for (const fbSub of fbSubs) {
+      if (fbSub.isLocalDefenceOrPhys) {
+        for (const l of fbSub.stats) {
+          out.push(mult !== 1 ? scaleStatLineNumeric(l, mult) : l);
+        }
       }
     }
   }
@@ -1057,24 +1283,20 @@ export function evaluatePoe2UnbakedSocketedRunes(
       item.weaponStats &&
         (item.weaponStats.physicalMin > 0 || item.weaponStats.physicalMax > 0),
     );
-    const { runeMult, soulCoreMult } = getSocketedEffectMultipliers(item);
+    const effectMults = getSocketedEffectMultipliers(item);
     const candidateKeys = resolveDatasetRuneCandidateKeys(slot, item, slotCategory);
+    // Extra Soul Core slot bonuses (`as though it was also a <Slot>`) are owned exclusively by
+    // `localItem.ts` (`applyPoe2SocketedAugmentBonuses`), preventing double-counting on unbaked items.
     const resolvedRunes = runesFound.map((rawRuneName) => {
       const lowerName = rawRuneName.trim().toLowerCase();
       const dsEntry = !options?.runesLookup ? dsMap?.get(lowerName) : undefined;
-      let sub: DatasetRuneSubEntry | undefined;
-      if (dsEntry) {
-        for (const k of candidateKeys) {
-          if (dsEntry.slots[k]) {
-            sub = dsEntry.slots[k];
-            break;
-          }
-        }
-      }
-      const isIdolUnlockSource = Boolean(
-        sub && Array.isArray(sub.lines) && sub.lines.some(isLocalIdolBondedUnlockLine),
+      const subs = dsEntry
+        ? collectMatchingDatasetRuneSubEntries(dsEntry, candidateKeys, [])
+        : [];
+      const isIdolUnlockSource = subs.some(
+        (sub) => Array.isArray(sub.lines) && sub.lines.some(isLocalIdolBondedUnlockLine),
       );
-      return { rawRuneName, lowerName, dsEntry, sub, isIdolUnlockSource };
+      return { rawRuneName, lowerName, dsEntry, subs, isIdolUnlockSource };
     });
     const hasItemIdolsUseBondedLine = [...item.implicits, ...item.explicits].some(
       isLocalIdolBondedUnlockLine,
@@ -1087,9 +1309,9 @@ export function evaluatePoe2UnbakedSocketedRunes(
     const skippedRunes: Array<{ name: string; reason: string }> = [];
     const src = `PoE 2 Rune (${slot}): ${item.name}`;
 
-    for (const { rawRuneName, lowerName, dsEntry, sub, isIdolUnlockSource } of resolvedRunes) {
+    for (const { rawRuneName, dsEntry, subs, isIdolUnlockSource } of resolvedRunes) {
       if (dsEntry) {
-        if (!sub) {
+        if (subs.length === 0) {
           skippedRunes.push({
             name: rawRuneName,
             reason: `unsupported-slot-category:${slotCategory}`,
@@ -1097,41 +1319,47 @@ export function evaluatePoe2UnbakedSocketedRunes(
           continue;
         }
 
-        const isIdol = sub.type === 'Idol';
-        // Upstream PoB2 #2827 (`fromIdolUnlockSource`): a local Idol unlock only unlocks OTHER
-        // Idols socketed in the same item, never the Idol that grants the unlock itself.
-        // Global Bonded unlock (`options.allowBonded`) still unlocks all Bonded modifiers.
-        const includeBonded = Boolean(
-          options?.allowBonded || (allowIdolBonded && isIdol && !isIdolUnlockSource),
-        );
-        const bondedLines = includeBonded && Array.isArray(sub.bonded) ? sub.bonded : [];
+        let appliedAnyForRune = false;
+        let onlyLocalBaked = true;
+        for (const sub of subs) {
+          const isIdol = sub.type === 'Idol';
+          // Upstream PoB2 #2827 (`fromIdolUnlockSource`): a local Idol unlock only unlocks OTHER
+          // Idols socketed in the same item, never the Idol that grants the unlock itself.
+          // Global Bonded unlock (`options.allowBonded`) still unlocks all Bonded modifiers.
+          const includeBonded = Boolean(
+            options?.allowBonded || (allowIdolBonded && isIdol && !isIdolUnlockSource),
+          );
+          // Bonded local armour/weapon mods are routed through `resolvePoe2ItemLocalRuneLines` -> `localItem.ts`.
+          const bondedLines =
+            includeBonded && Array.isArray(sub.bonded)
+              ? sub.bonded.filter((bl) => !isLocalPoe2RuneStatLine(bl, slot, item))
+              : [];
 
-        if (sub.isLocalBaked && bondedLines.length === 0) {
+          const baseLines = sub.isLocalBaked ? [] : (sub.lines ?? []);
+          const linesToApply = [...baseLines, ...bondedLines];
+          if (linesToApply.length === 0) continue;
+
+          onlyLocalBaked = false;
+          appliedAnyForRune = true;
+          const mult = getAugmentEffectMultiplier(sub.type, dsEntry.canonicalName, effectMults);
+          for (const rawStat of linesToApply) {
+            const effectiveLine =
+              mult !== 1 ? scaleStatLineNumeric(rawStat, mult) : rawStat;
+            const directMods = translateUnparsedRuneStatLine(effectiveLine, src);
+            if (directMods && directMods.length > 0) {
+              addedMods.push(...directMods);
+            } else {
+              itemStatLines.push(effectiveLine);
+            }
+          }
+        }
+        if (appliedAnyForRune) {
+          appliedRunes.push(dsEntry.canonicalName);
+        } else if (onlyLocalBaked && subs.some((s) => s.isLocalBaked)) {
           skippedRunes.push({
             name: rawRuneName,
             reason: 'local-baked-handled-in-local-item',
           });
-          continue;
-        }
-
-        const isSoulCore = sub.type === 'SoulCore' || /soul core/i.test(dsEntry.canonicalName);
-        const mult = isSoulCore ? soulCoreMult : runeMult;
-        const linesToApply = [
-          ...(sub.isLocalBaked ? [] : (sub.lines ?? [])),
-          ...bondedLines,
-        ];
-        if (linesToApply.length === 0) continue;
-
-        appliedRunes.push(dsEntry.canonicalName);
-        for (const rawStat of linesToApply) {
-          const effectiveLine =
-            mult !== 1 ? scaleStatLineNumeric(rawStat, mult) : rawStat;
-          const directMods = translateUnparsedRuneStatLine(effectiveLine, src);
-          if (directMods && directMods.length > 0) {
-            addedMods.push(...directMods);
-          } else {
-            itemStatLines.push(effectiveLine);
-          }
         }
         continue;
       }
@@ -1142,19 +1370,20 @@ export function evaluatePoe2UnbakedSocketedRunes(
         continue;
       }
 
-      let entry: Poe2RuneEntry | undefined;
+      const fbEntries: Poe2RuneEntry[] = [];
       if (def.slots) {
         for (const k of candidateKeys) {
-          if (def.slots[k]) {
-            entry = def.slots[k];
-            break;
-          }
+          const e = def.slots[k];
+          if (e && !fbEntries.includes(e)) fbEntries.push(e);
         }
       }
-      entry ??=
+      const catEntry =
         def[slotCategory] ??
         (slotCategory === 'sceptre' ? def.weapon ?? def.caster : undefined);
-      if (!entry) {
+      if (catEntry && !fbEntries.includes(catEntry)) {
+        fbEntries.push(catEntry);
+      }
+      if (fbEntries.length === 0) {
         skippedRunes.push({
           name: rawRuneName,
           reason: `unsupported-slot-category:${slotCategory}`,
@@ -1162,36 +1391,42 @@ export function evaluatePoe2UnbakedSocketedRunes(
         continue;
       }
 
-      // Skip local defence/physical runes that PoB 2 already bakes into item header stats
-      if (entry.isLocalDefenceOrPhys) {
-        if (slotCategory === 'armour' && hasArmourHeader) {
-          skippedRunes.push({
-            name: rawRuneName,
-            reason: 'local-armour-already-in-header',
-          });
-          continue;
+      const mult = def.isSoulCore ? effectMults.soulCoreMult : effectMults.runeMult;
+      let appliedAnyFb = false;
+      for (const entry of fbEntries) {
+        // Skip local defence/physical runes that PoB 2 already bakes into item header stats
+        if (entry.isLocalDefenceOrPhys) {
+          if (slotCategory === 'armour' && hasArmourHeader) {
+            skippedRunes.push({
+              name: rawRuneName,
+              reason: 'local-armour-already-in-header',
+            });
+            continue;
+          }
+          if (slotCategory === 'weapon' && hasWeaponHeader) {
+            skippedRunes.push({
+              name: rawRuneName,
+              reason: 'local-weapon-phys-already-in-header',
+            });
+            continue;
+          }
         }
-        if (slotCategory === 'weapon' && hasWeaponHeader) {
-          skippedRunes.push({
-            name: rawRuneName,
-            reason: 'local-weapon-phys-already-in-header',
-          });
-          continue;
+
+        if (entry.stats.length === 0) continue;
+        appliedAnyFb = true;
+        for (const rawStat of entry.stats) {
+          const effectiveLine =
+            mult !== 1 ? scaleStatLineNumeric(rawStat, mult) : rawStat;
+          const directMods = translateUnparsedRuneStatLine(effectiveLine, src);
+          if (directMods && directMods.length > 0) {
+            addedMods.push(...directMods);
+          } else {
+            itemStatLines.push(effectiveLine);
+          }
         }
       }
-
-      const mult = def.isSoulCore ? soulCoreMult : runeMult;
-      appliedRunes.push(def.name);
-
-      for (const rawStat of entry.stats) {
-        const effectiveLine =
-          mult !== 1 ? scaleStatLineNumeric(rawStat, mult) : rawStat;
-        const directMods = translateUnparsedRuneStatLine(effectiveLine, src);
-        if (directMods && directMods.length > 0) {
-          addedMods.push(...directMods);
-        } else {
-          itemStatLines.push(effectiveLine);
-        }
+      if (appliedAnyFb) {
+        appliedRunes.push(def.name);
       }
     }
 

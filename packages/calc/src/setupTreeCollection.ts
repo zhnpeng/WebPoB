@@ -207,7 +207,11 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     const item = refreshPoe2ItemRunesFromDataset(rawInItem, poe2RunesDataset);
     const localRuneLines = resolvePoe2ItemLocalRuneLines(slot, item, poe2RunesDataset);
     return localRuneLines.length > 0
-      ? { ...item, implicits: [...localRuneLines, ...item.implicits] }
+      ? {
+          ...item,
+          localStatsPrecomputed: item.localStatsPrecomputed ?? false,
+          implicits: [...localRuneLines, ...item.implicits],
+        }
       : item;
   };
 

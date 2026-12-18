@@ -54,7 +54,7 @@ describe('@webpob/codec', () => {
     expect(item!.corrupted).toBe(true);
     expect([...item!.implicits, ...item!.explicits]).toEqual(expect.arrayContaining([
       '85% increased Armour', '+38% to Fire and Cold Resistances', '+40 to Spirit',
-      '+70 to maximum Life', '20% reduced Duration', '20% increased Critical Strike Chance',
+      '+70 to maximum Life', '20% reduced Duration', '20% increased Critical Hit Chance',
     ]));
     expect([...item!.implicits, ...item!.explicits].join('\n')).not.toMatch(/[\u3400-\u9fff]/);
   });

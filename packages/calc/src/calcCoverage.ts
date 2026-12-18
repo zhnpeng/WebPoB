@@ -5,13 +5,18 @@
  * and custom config lines to report legacy parser/route counts (`parsedLines / totalLines`)
  * and lists scan evidence. Recognition is not proof of engine application or accuracy.
  */
-import type {
-  Build,
-  ModParseCoverage,
-  ModCoverageEvidence,
-  UnparsedModCategory,
-  UnparsedModEntry,
+import {
+  isMainHandWeaponSlot,
+  isOffHandWeaponSlot,
+  type Build,
+  type GameId,
+  type Item,
+  type ModParseCoverage,
+  type ModCoverageEvidence,
+  type UnparsedModCategory,
+  type UnparsedModEntry,
 } from '@webpob/core';
+import { getBaseItemStats } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { parseModLineWithProvenance, type ModParserLayer } from './modParser.js';
 import { getStructuredPassiveMods } from './statMatcher.js';
@@ -46,6 +51,145 @@ function splitStatLines(lines: readonly string[]): string[] {
     }
   }
   return out;
+}
+
+const HAND_SLOT_SUFFIX_RE = /\s+while\s+in\s+(?:your\s+)?(?:Main|Off)[-\s]Hand\b/gi;
+const OFF_HAND_CLAUSE_RE = /\bwhile\s+in\s+(?:your\s+)?Off[-\s]Hand\b/i;
+const MAIN_HAND_CLAUSE_RE = /\bwhile\s+in\s+(?:your\s+)?Main[-\s]Hand\b/i;
+
+const ARMOUR_BASE_NAME_RE =
+  /\b(?:plate|cuirass|garb|vestment|regalia|robe|brigandine|doublet|jacket|coat|tunic|mail|raiment|mantle|garment|helmet|helm|crown|tiara|circlet|cap|hood|mask|burgonet|bascinet|greathelm|gloves|gauntlets|mitts|bracers|wraps|cuffs|boots|greaves|sandals|shoes|slippers|sabatons|leggings|shield|buckler|targe|focus)\b/i;
+
+const POE2_LOCAL_PER_LEVEL_ARMOUR_RE =
+  /^(?:Has )?\+(\d+(?:\.\d+)?) to (?:maximum )?(Armour|Evasion Rating|Energy Shield|Runic Ward) per (?:(\d+) player levels|(?:player )?level)$/i;
+
+/**
+ * Mirrors `localItem.ts`'s local stat consumption predicates so `calcCoverage` only
+ * classifies lines as `route: 'local'` when `resolveItemEffectiveStats` genuinely
+ * consumes them into `armourStats`/`weaponStats`/sceptre local Spirit — never when a
+ * line is merely transformed (augment scaling, explicit magnitude scaling, Idol Bonded
+ * unlock, or quality-grant expansion).
+ */
+function isConsumedLocalItemLine(
+  rawLine: string,
+  item: Item,
+  game: GameId,
+  allowBonded: boolean,
+  playerLevel: number,
+): boolean {
+  let clean = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
+  if (!clean) return false;
+  if (/^Bonded\s*:/i.test(clean)) {
+    if (!allowBonded) return false;
+    clean = clean.replace(/^Bonded\s*:\s*/i, '').trim();
+    if (!clean) return false;
+  }
+
+  const lazyPoe2Base =
+    game === 'poe2' && !item.weaponStats && !item.armourStats
+      ? getBaseItemStats(item.baseName, 0, 'poe2')
+      : undefined;
+  const needsPoe2LocalArmour =
+    game === 'poe2' &&
+    !item.weaponStats &&
+    !lazyPoe2Base?.weapon &&
+    [...item.implicits, ...item.explicits].some((l) => {
+      const c = normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim());
+      return /^Has no Energy Shield$/i.test(c) || POE2_LOCAL_PER_LEVEL_ARMOUR_RE.test(c);
+    });
+
+  if (
+    item.localStatsPrecomputed === undefined &&
+    !item.weaponStats &&
+    !item.armourStats &&
+    !lazyPoe2Base?.weapon &&
+    !lazyPoe2Base?.armour &&
+    !needsPoe2LocalArmour &&
+    !(game === 'poe2' && (/\bsceptre\b/i.test(item.baseName) || (typeof item.spiritBase === 'number' && item.spiritBase > 0)))
+  ) {
+    return false;
+  }
+
+  const hasPrecomputedSpiritHeader = Boolean(
+    item.rawText && /^(?:Spirit|精魂)\s*[:：]\s*\+?\d+/im.test(item.rawText),
+  );
+  const isPoe2Sceptre = game === 'poe2' && /\bsceptre\b/i.test(item.baseName);
+  const hasInherentSpiritBase =
+    isPoe2Sceptre || (game === 'poe2' && typeof item.spiritBase === 'number' && item.spiritBase > 0);
+  const hasImplicitFlatSpirit = item.implicits.some((l) =>
+    /^\+\d+\s+to\s+Spirit$/i.test(normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim())),
+  );
+  const injectSceptreBaseSpirit = hasInherentSpiritBase && (Boolean(item.rawText) || !hasImplicitFlatSpirit);
+  if (hasInherentSpiritBase && (hasPrecomputedSpiritHeader || injectSceptreBaseSpirit)) {
+    if (/^\d+%\s+(?:increased|reduced)\s+Spirit$/i.test(clean)) return true;
+    if (injectSceptreBaseSpirit && /^\+\d+\s+to\s+Spirit$/i.test(clean)) return true;
+  }
+
+  const isWeapon = Boolean(item.weaponStats || lazyPoe2Base?.weapon);
+  const isArmour =
+    !isWeapon &&
+    (Boolean(item.armourStats || lazyPoe2Base?.armour) ||
+      needsPoe2LocalArmour ||
+      item.slotType === 'Body Armour' ||
+      item.slotType === 'Helmet' ||
+      item.slotType === 'Gloves' ||
+      item.slotType === 'Boots' ||
+      ARMOUR_BASE_NAME_RE.test(item.baseName));
+
+  if (isWeapon) {
+    if (/^No Physical Damage$/i.test(clean)) return true;
+    if (/^Quality does not increase Physical Damage$/i.test(clean)) return true;
+    if (/^(?:Grants\s+)?\d+% increased (?:Critical (?:Strike|Hit) Chance|Attack Speed) per \d+% Quality$/i.test(clean)) {
+      return true;
+    }
+    if (/^(?:Grants\s+)?\+\d+(?:\.\d+)?\s*(?:metres?\s+to\s+|to\s+)?Weapon Range per \d+% Quality$/i.test(clean)) {
+      return true;
+    }
+    if (/\b(?:with\s+Attacks?|with\s+Attack\s+Skills?|to\s+Attacks?|to\s+Spells?|for\s+Spells?|Global)\b/i.test(clean)) {
+      return false;
+    }
+    if (/^Adds \d+ to \d+ (?:Physical|Fire|Cold|Lightning|Chaos) Damage$/i.test(clean)) return true;
+    if (/^Has \d+(?:\.\d+)?% (?:increased|reduced) Elemental Damage$/i.test(clean)) return true;
+    if (/^(?:Has \d+(?:\.\d+)?% (?:increased|reduced) (?:Local )?|\d+(?:\.\d+)?% (?:increased|reduced) Local )(?:Fire|Cold|Lightning) Damage$/i.test(clean)) {
+      return true;
+    }
+    if (/^\d+(?:\.\d+)?% (?:increased|reduced) Local Elemental Damage$/i.test(clean)) return true;
+    if (/^\d+(?:\.\d+)?% (?:increased|reduced) (?:Physical Damage|Attack Speed|Critical (?:Strike|Hit) Chance)$/i.test(clean)) {
+      return true;
+    }
+    if (/^\+\d+(?:\.\d+)?% to Critical (?:Strike|Hit) Chance$/i.test(clean)) return true;
+    const isCrossbow =
+      (item.weaponStats?.weaponType ?? lazyPoe2Base?.weapon?.weaponType) === 'Crossbow' ||
+      /\bcrossbow\b/i.test(item.baseName);
+    if (isCrossbow && /^\d+(?:\.\d+)?% (?:increased|reduced) Reload Speed$/i.test(clean)) {
+      return true;
+    }
+    return false;
+  }
+
+  if (isArmour) {
+    if (game === 'poe2' && playerLevel >= 0 && POE2_LOCAL_PER_LEVEL_ARMOUR_RE.test(clean)) return true;
+    if (/^(?:Has no Energy Shield|Quality does not increase Defences)$/i.test(clean)) return true;
+    if (/^\+\d+ to (?:Armour|Evasion Rating|maximum Energy Shield|Armour and Evasion(?: Rating)?|Armour and Energy Shield|Evasion(?: Rating)? and Energy Shield|Armour, Evasion(?: Rating)? and Energy Shield|(?:maximum )?(?:Runic )?Ward)$/i.test(clean)) {
+      return true;
+    }
+    if (/^\d+% (?:increased|reduced) (?:Armour|Evasion Rating|Armour and Evasion(?: Rating)?|Armour and Energy Shield|Evasion(?: Rating)? and Energy Shield|Armour, Evasion(?: Rating)? and Energy Shield|Defences|(?:maximum )?(?:Runic )?Ward)$/i.test(clean)) {
+      return true;
+    }
+    if (/^\d+% (?:increased|reduced) (?:maximum )?Energy Shield$/i.test(clean)) {
+      return !(game === 'poe1' && /maximum Energy Shield$/i.test(clean));
+    }
+    const baseBlockFromDb = getBaseItemStats(item.baseName, 0, game)?.armour?.blockChance;
+    const isShield =
+      /\b(?:shield|buckler|targe)\b/i.test(item.baseName) ||
+      Boolean(baseBlockFromDb || item.armourStats?.blockChance);
+    if (isShield) {
+      if (/^\+\d+% Chance to Block$/i.test(clean)) return true;
+      if (/^\d+% (?:increased|reduced) (?:Block Chance|Chance to Block)$/i.test(clean)) return true;
+    }
+  }
+
+  return false;
 }
 
 function isSkippableMetadata(rawLine: string, canonicalEn: string): boolean {
@@ -158,6 +302,55 @@ export function collectBuildModCoverage(
     }
   };
 
+  const recordLineSequence = (
+    category: UnparsedModCategory,
+    source: string,
+    items: ReadonlyArray<{ text: string; original?: string; textOrigin?: ModCoverageEvidence['textOrigin'] }>,
+    opts?: { allowBonded?: boolean },
+  ) => {
+    const parserSource = category === 'tree' && !source.startsWith('Timeless') ? `Tree: ${source}` : source;
+    const effectiveAllowBonded = opts?.allowBonded ?? allowBonded;
+    const isIndependentOrMatched = (rawLine: string): boolean => {
+      const canonicalEn = normalizeStatLineToEn(rawLine);
+      if (isSkippableMetadata(rawLine, canonicalEn)) return true;
+      if (/^Bonded\s*:/i.test(canonicalEn) && !effectiveAllowBonded) return true;
+      if (KNOWN_SPECIAL_ENGINE_LINE_RE.test(canonicalEn)) return true;
+      const prov = parseModLineWithProvenance(rawLine, parserSource, {
+        game: build.game,
+        allowBonded: effectiveAllowBonded,
+      });
+      return prov.status !== 'unsupported';
+    };
+
+    for (let i = 0; i < items.length; i++) {
+      const cur = items[i]!;
+      if (i + 1 < items.length && !isIndependentOrMatched(cur.text)) {
+        const next = items[i + 1]!;
+        if (!isIndependentOrMatched(next.text)) {
+          const joined = `${cur.text} ${next.text}`;
+          const joinedProv = parseModLineWithProvenance(joined, parserSource, {
+            game: build.game,
+            allowBonded: effectiveAllowBonded,
+          });
+          if (joinedProv.status === 'matched') {
+            recordLine(category, source, joined, {
+              allowBonded: effectiveAllowBonded,
+              original: cur.original && next.original ? `${cur.original} ${next.original}` : joined,
+              textOrigin: cur.textOrigin,
+            });
+            i += 1;
+            continue;
+          }
+        }
+      }
+      recordLine(category, source, cur.text, {
+        allowBonded: effectiveAllowBonded,
+        ...(cur.original !== undefined ? { original: cur.original } : {}),
+        ...(cur.textOrigin !== undefined ? { textOrigin: cur.textOrigin } : {}),
+      });
+    }
+  };
+
   // 1. Active Passive Tree Nodes
   const attrOverrides = build.tree.attributeOverrides ?? {};
   for (const nodeId of activeTreeNodes) {
@@ -203,49 +396,123 @@ export function collectBuildModCoverage(
     }
   }
 
-  // 2. Equipped Items & Active Flasks
+  // 2. Equipped Items, Active Flasks & Active Charms
   for (const { slot, item: rawItem } of equippedItems) {
     sourceId = `item:${slot}:${rawItem.id}`;
     const isFlask = slot.startsWith('Flask ');
-    if (isFlask && !build.activeFlaskSlots?.[slot]) {
-      for (const line of splitStatLines([...rawItem.implicits, ...rawItem.explicits])) recordLine('flask', `${slot}: ${rawItem.name || rawItem.baseName}`, line, { route: 'inactive', reason: 'flask-off', evidenceOnly: true });
+    const isCharm = slot.startsWith('Charm ');
+    if ((isFlask || isCharm) && !build.activeFlaskSlots?.[slot]) {
+      for (const line of splitStatLines([...rawItem.implicits, ...rawItem.explicits])) {
+        recordLine(isFlask ? 'flask' : 'item', `${slot}: ${rawItem.name || rawItem.baseName}`, line, {
+          route: 'inactive',
+          reason: isFlask ? 'flask-off' : 'charm-off',
+          evidenceOnly: true,
+        });
+      }
       continue;
     }
 
     const item = expandPoe2LocalRunes(slot, rawItem);
     const inputLines = splitStatLines([...rawItem.implicits, ...rawItem.explicits]);
     const allRawLines = splitStatLines([...item.implicits, ...item.explicits]);
-    const itemAllowBonded =
-      allowBonded ||
-      allRawLines.some((l) => /gain the benefits of their bonded modifiers/i.test(normalizeStatLineToEn(l)));
-    const localResolved = resolveItemEffectiveStats(item, build.game, { allowBonded: itemAllowBonded });
+    // Match `setupCollectionRuntime.ts`: Idol Bonded unlocking is scoped per-Idol inside
+    // `resolveItemEffectiveStats` (`unlockSocketedIdolBondedLines`); do NOT set item-wide
+    // `allowBonded = true`, or unrelated non-Idol Bonded runes falsely appear active.
+    const localResolved = resolveItemEffectiveStats(item, build.game, {
+      allowBonded,
+      playerLevel: build.level,
+    });
     const globalLines = splitStatLines([
       ...localResolved.globalImplicits,
       ...localResolved.globalExplicits,
     ]);
     const globalSet = new Set(globalLines.map((l) => l.toLowerCase()));
-    const filledSockets = countFilledSockets(item);
+    const filledSockets = countFilledSockets(item, build.game);
     const source = `${slot}: ${item.name || item.baseName}`;
     for (const line of inputLines) {
-      if (!allRawLines.includes(line)) recordLine(isFlask ? 'flask' : 'item', source, line, { evidenceOnly: true, route: 'context-limited', reason: 'rune-refresh-original' });
+      if (!allRawLines.includes(line)) {
+        recordLine(isFlask ? 'flask' : 'item', source, line, {
+          evidenceOnly: true,
+          route: 'context-limited',
+          reason: 'rune-refresh-original',
+        });
+      }
     }
 
-    // Local lines consumed by resolveItemEffectiveStats count as parsed!
-    // Skip Bonded lines whose prefix was stripped into globalLines by unlockSocketedIdolBondedLines.
+    // Only lines genuinely consumed as local stats by `resolveItemEffectiveStats` get `route: 'local'`.
+    // Transformed lines (augment scaling, explicit magnitude scaling, Idol Bonded unlock, quality-grant
+    // expansion) are recorded as evidence-only without inflating `parsedLines` or false `local` status.
     for (const line of allRawLines) {
       const lower = line.toLowerCase();
       if (globalSet.has(lower)) continue;
-      if (itemAllowBonded && /^Bonded\s*:/i.test(normalizeStatLineToEn(line))) {
-        recordLine(isFlask ? 'flask' : 'item', source, line, { evidenceOnly: true, route: 'context-limited', reason: 'local-resolution-not-line-proof', allowBonded: itemAllowBonded, textOrigin: inputLines.includes(line) ? 'input' : 'effective' });
+      const textOrigin: ModCoverageEvidence['textOrigin'] = inputLines.includes(line) ? 'input' : 'effective';
+      if (isConsumedLocalItemLine(line, item, build.game, allowBonded, build.level)) {
+        if (allowBonded && /^Bonded\s*:/i.test(normalizeStatLineToEn(line))) {
+          recordLine(isFlask ? 'flask' : 'item', source, line, {
+            evidenceOnly: true,
+            route: 'context-limited',
+            reason: 'local-resolution-not-line-proof',
+            allowBonded,
+            textOrigin,
+          });
+          continue;
+        }
+        recordLine(isFlask ? 'flask' : 'item', source, line, {
+          preParsed: true,
+          route: 'local',
+          reason: 'local-resolution-not-line-proof',
+          allowBonded,
+          textOrigin,
+        });
         continue;
       }
-      recordLine(isFlask ? 'flask' : 'item', source, line, { preParsed: true, route: 'local', reason: 'local-resolution-not-line-proof', allowBonded: itemAllowBonded, textOrigin: inputLines.includes(line) ? 'input' : 'effective' });
+      recordLine(isFlask ? 'flask' : 'item', source, line, {
+        evidenceOnly: true,
+        route: 'context-limited',
+        reason: 'item-resolution-transformed',
+        allowBonded,
+        textOrigin,
+      });
     }
 
+    const isOffHandSlot = isOffHandWeaponSlot(slot);
+    const isMainHandSlot = isMainHandWeaponSlot(slot);
+    const activeGlobalEntries: Array<{ text: string; original: string; textOrigin: ModCoverageEvidence['textOrigin'] }> = [];
     for (const original of globalLines) {
-      const expandedGlobals = expandPerPlayerLevelMods(expandPerSocketFilledMods([original], filledSockets), build.level);
-      for (const line of expandedGlobals) recordLine(isFlask ? 'flask' : 'item', source, line, { allowBonded: itemAllowBonded, original, textOrigin: inputLines.includes(original) ? 'input' : 'effective' });
+      const textOrigin: ModCoverageEvidence['textOrigin'] = inputLines.includes(original) ? 'input' : 'effective';
+      const expandedGlobals = expandPerPlayerLevelMods(
+        expandPerSocketFilledMods([original], filledSockets),
+        build.level,
+      );
+      for (const line of expandedGlobals) {
+        const clean = line.replace(/\{[^}]*\}/g, '').trim();
+        if (OFF_HAND_CLAUSE_RE.test(clean) && !isOffHandSlot) {
+          recordLine(isFlask ? 'flask' : 'item', source, line, {
+            evidenceOnly: true,
+            route: 'inactive',
+            reason: 'wrong-hand-slot',
+            allowBonded,
+            original,
+            textOrigin,
+          });
+          continue;
+        }
+        if (MAIN_HAND_CLAUSE_RE.test(clean) && !isMainHandSlot) {
+          recordLine(isFlask ? 'flask' : 'item', source, line, {
+            evidenceOnly: true,
+            route: 'inactive',
+            reason: 'wrong-hand-slot',
+            allowBonded,
+            original,
+            textOrigin,
+          });
+          continue;
+        }
+        const handStripped = line.replace(HAND_SLOT_SUFFIX_RE, '').trim();
+        activeGlobalEntries.push({ text: handStripped, original, textOrigin });
+      }
     }
+    recordLineSequence(isFlask ? 'flask' : 'item', source, activeGlobalEntries, { allowBonded });
   }
 
   // 3. Socketed Jewels
@@ -255,18 +522,20 @@ export function collectBuildModCoverage(
     // Keep occurrences distinct even if an imported build reuses an item ID.
     sourceId = `jewel:${sockets.join(',') || 'unresolved'}:${index}:${jewel.id}`;
     const source = jewel.name || jewel.baseName || 'Jewel';
-    for (const line of splitStatLines([...jewel.implicits, ...jewel.explicits])) {
-      recordLine('jewel', source, line);
-    }
+    recordLineSequence(
+      'jewel',
+      source,
+      splitStatLines([...jewel.implicits, ...jewel.explicits]).map((text) => ({ text })),
+    );
   }
 
   // 4. Custom Configuration Modifiers
   if (build.config.customMods?.trim()) {
     sourceId = 'custom';
-    for (const line of splitStatLines([build.config.customMods])) {
-      if (line.startsWith('#') || line.startsWith('//')) continue;
-      recordLine('custom', 'Custom Config', line);
-    }
+    const customEntries = splitStatLines([build.config.customMods])
+      .filter((line) => !line.startsWith('#') && !line.startsWith('//'))
+      .map((text) => ({ text }));
+    recordLineSequence('custom', 'Custom Config', customEntries);
   }
 
   // Expose actual generated text separately from raw base-node/jewel descriptions.

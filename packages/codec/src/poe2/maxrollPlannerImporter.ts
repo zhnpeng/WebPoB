@@ -1,5 +1,5 @@
 import type {
-  Build, EquipmentSlotId, GemDefinition, GemInstance, Item, ItemRarity,
+  Build, EquipmentSlotId, GemDefinition, GemInstance, Item, ItemGrantedSkillRef, ItemRarity,
   ItemSetSpec, PassiveTreeData, SkillGroup, SkillSetSpec, TreeSpec, WeaponBaseStats, WeaponSetId,
 } from '@webpob/core';
 import {
@@ -9,6 +9,7 @@ import {
   resolveCharacterDefaultEnemyConfig, resolveGemFromPobRef,
   resolvePassiveNodeForClass, resolvePoe2MetadataBaseName,
 } from '@webpob/data';
+import { buildItemViaCanonicalPipeline } from '../canonicalItemBuilder.js';
 
 export interface MaxrollPoe2PlannerResponse {
   id?: string;
@@ -69,7 +70,15 @@ export interface MaxrollPoe2PassiveVariant {
   notes?: unknown[];
 }
 
-type StatSection = 'implicit' | 'explicit' | 'enchant' | 'crafted' | 'fractured' | 'rune';
+type StatSection =
+  | 'implicit'
+  | 'explicit'
+  | 'enchant'
+  | 'crafted'
+  | 'fractured'
+  | 'rune'
+  | 'desecrated'
+  | 'mutated';
 
 export interface MaxrollPoe2RawItem {
   base?: string;
@@ -77,16 +86,26 @@ export interface MaxrollPoe2RawItem {
   unique?: string;
   rarity?: string;
   ilvl?: number;
+  levelReq?: number;
   quality?: number;
+  catalyst?: string;
+  catalystQuality?: number;
   flags?: number;
   corrupted?: boolean;
-  sockets?: string[];
+  doubleCorrupted?: boolean;
+  twiceCorrupted?: boolean;
+  sanctified?: boolean;
+  mirrored?: boolean;
+  sockets?: Array<string | null>;
+  grantedSkills?: Array<string | { name?: string; level?: number; skillId?: string }>;
   properties?: {
-    armour?: number; evasion?: number; energyShield?: number; block?: number;
+    armour?: number; evasion?: number; energyShield?: number; ward?: number; block?: number;
     physicalMin?: number; physicalMax?: number; critChance?: number; attacksPerSecond?: number;
+    reloadTime?: number;
     fireMin?: number; fireMax?: number; coldMin?: number; coldMax?: number;
     lightningMin?: number; lightningMax?: number; chaosMin?: number; chaosMax?: number;
-    spirit?: number;
+    spirit?: number; charmSlots?: number;
+    catalyst?: string; catalystQuality?: number;
   };
   stats?: Partial<Record<StatSection, Record<string, number>>>;
   mods?: Partial<Record<StatSection, Record<string, Record<string, number>>>>;
@@ -191,7 +210,13 @@ const SLOTS: Record<string, EquipmentSlotId> = {
   Weapon: 'Weapon 1', Offhand: 'Weapon 2', Weapon2: 'Weapon 1 Swap', Offhand2: 'Weapon 2 Swap',
   Weapon3: 'Weapon 1 Set 3', Offhand3: 'Weapon 2 Set 3', BodyArmour: 'Body Armour', Helm: 'Helmet',
   Gloves: 'Gloves', Boots: 'Boots', Amulet: 'Amulet', Ring: 'Ring 1', Ring2: 'Ring 2', Ring3: 'Ring 3', Belt: 'Belt',
-  Flask1: 'Flask 1', Flask2: 'Flask 2', Charm1: 'Charm 1', Charm2: 'Charm 2', Charm3: 'Charm 3',
+  AssassinCoin1: "Prospero's Coin 1", AssassinCoin2: "Prospero's Coin 2",
+  IncursionArm: 'Arm', IncursionLeg: 'Leg', Arm: 'Arm', Leg: 'Leg',
+  Chakra: 'Chakra' as EquipmentSlotId,
+  Graft: 'Graft 1', Graft1: 'Graft 1', Graft2: 'Graft 2',
+  Flask1: 'Flask 1', Flask2: 'Flask 2',
+  Charm1: 'Charm 1', Charm2: 'Charm 2', Charm3: 'Charm 3',
+  Charm4: 'Charm 4', Charm5: 'Charm 5', Charm6: 'Charm 6',
 };
 
 function clampIndex(index: number | undefined, length: number): number {
@@ -233,9 +258,14 @@ function formatCommonStats(stats: Record<string, number> | undefined, mods?: Rec
   });
 }
 
-// These sections are also encoded in the standard mod arrays, which drive calculations and PoB XML.
+// These sections are also encoded in the canonical `modLines` and `rawText`, which drive calculations and PoB XML.
 type PlannerItem = Item & {
-  enchantMods: string[]; craftedMods: string[]; fracturedMods: string[]; runeMods: string[];
+  enchantMods: string[];
+  craftedMods: string[];
+  fracturedMods: string[];
+  runeMods: string[];
+  desecratedMods: string[];
+  mutatedMods: string[];
 };
 
 function convertItem(raw: MaxrollPoe2RawItem, id: string, slot: EquipmentSlotId | 'Any', resolvers?: MaxrollPoe2PlannerResolvers): Item {
@@ -257,7 +287,7 @@ function convertItem(raw: MaxrollPoe2RawItem, id: string, slot: EquipmentSlotId 
     props.lightningMin, props.lightningMax, props.chaosMin, props.chaosMax,
   ].some(value => value !== undefined));
   const localArmourPrecomputed = Boolean(props && [
-    props.armour, props.evasion, props.energyShield, props.block,
+    props.armour, props.evasion, props.energyShield, props.ward, props.block,
   ].some(value => value !== undefined));
   const localStatsPrecomputed = localWeaponPrecomputed || localArmourPrecomputed;
   // The calculation engine applies quality and local mods to uncomputed base stats.
@@ -265,6 +295,8 @@ function convertItem(raw: MaxrollPoe2RawItem, id: string, slot: EquipmentSlotId 
   const enchantMods = section('enchant');
   const craftedMods = section('crafted');
   const fracturedMods = section('fractured');
+  const desecratedMods = section('desecrated');
+  const mutatedMods = section('mutated');
   const runeMods = section('rune');
   const implicits = section('implicit');
   let explicits = section('explicit');
@@ -275,7 +307,7 @@ function convertItem(raw: MaxrollPoe2RawItem, id: string, slot: EquipmentSlotId 
       : /Crossbow/i.test(path) ? 'Crossbow' : /Bow/i.test(path) ? 'Bow' : /Wand/i.test(path) ? 'Wand'
         : /Staff/i.test(path) ? 'Staff' : /Spear/i.test(path) ? 'Spear' : /Trap/i.test(path) ? 'Trap'
           : /Dagger|Kris/i.test(path) ? 'Dagger' : /Claw/i.test(path) ? 'Claw' : /Axe/i.test(path) ? 'Axe'
-            : /Mace|Sceptre|Flail/i.test(path) ? 'Mace' : 'Sword';
+            : /Flail/i.test(path) ? 'Flail' : /Mace|Sceptre/i.test(path) ? 'Mace' : 'Sword';
     const elementalDamage: NonNullable<WeaponBaseStats['elementalDamage']> = {};
     const affixEle: Partial<Record<'Fire' | 'Cold' | 'Lightning' | 'Chaos', [number, number]>> = {};
     let affixFlatPhysMin = 0;
@@ -285,7 +317,7 @@ function convertItem(raw: MaxrollPoe2RawItem, id: string, slot: EquipmentSlotId 
     let affixFlatCrit = 0;
     let affixIncCrit = 0;
     let noQualityPhys = false;
-    for (const line of [...implicits, ...explicits, ...enchantMods, ...craftedMods, ...fracturedMods, ...runeMods]) {
+    for (const line of [...implicits, ...explicits, ...enchantMods, ...craftedMods, ...fracturedMods, ...desecratedMods, ...mutatedMods, ...runeMods]) {
       const clean = line.replace(/\{[^}]*\}/g, '').trim();
       if (/^Quality does not increase Physical Damage$/i.test(clean)) { noQualityPhys = true; continue; }
       const mPhysFlat = /^Adds (\d+) to (\d+) Physical Damage$/i.exec(clean);
@@ -388,6 +420,11 @@ function convertItem(raw: MaxrollPoe2RawItem, id: string, slot: EquipmentSlotId 
       attacksPerSecond: props?.attacksPerSecond ?? weaponStats?.attacksPerSecond ?? 1,
       weaponType: weaponStats?.weaponType ?? weaponType,
       twoHanded: weaponStats?.twoHanded ?? /TwoHand|Quarterstaff|Crossbow|Bow|Staff|Talisman/i.test(path),
+      ...(props?.reloadTime !== undefined
+        ? { reloadTime: props.reloadTime }
+        : weaponStats?.reloadTime !== undefined
+          ? { reloadTime: weaponStats.reloadTime }
+          : {}),
       ...(Object.keys(elementalDamage).length > 0 ? { elementalDamage } : {}),
     };
   }
@@ -395,16 +432,19 @@ function convertItem(raw: MaxrollPoe2RawItem, id: string, slot: EquipmentSlotId 
   if (props?.armour !== undefined) armourStats.armour = props.armour;
   if (props?.evasion !== undefined) armourStats.evasion = props.evasion;
   if (props?.energyShield !== undefined) armourStats.energyShield = props.energyShield;
+  if (props?.ward !== undefined) armourStats.ward = props.ward;
   if (props?.block !== undefined) armourStats.blockChance = props.block;
-  // A Spirit property is a final local value; place in implicits so Sceptre base Spirit
-  // is not double-counted in calc and exports cleanly as a `Spirit: <N>` XML header.
-  if (props?.spirit !== undefined) {
+  // A Spirit property is a final local value; strip local Spirit mods so Sceptre base Spirit
+  // is never double-counted, and let `canonicalItemBuilder` emit `Spirit: <N>` + reconcile cleanly.
+  const spiritBase = props?.spirit !== undefined && Number.isFinite(props.spirit) && props.spirit > 0
+    ? Math.round(props.spirit)
+    : undefined;
+  if (spiritBase !== undefined) {
     const isSpirit = (line: string): boolean => /(?:to Spirit|(?:increased|reduced) Spirit)$/i.test(line);
     explicits = explicits.filter(line => !isSpirit(line));
-    for (const lines of [implicits, enchantMods, craftedMods, fracturedMods, runeMods]) {
+    for (const lines of [implicits, enchantMods, craftedMods, fracturedMods, desecratedMods, mutatedMods, runeMods]) {
       for (let i = lines.length - 1; i >= 0; i--) if (isSpirit(lines[i]!)) lines.splice(i, 1);
     }
-    implicits.push(`+${props.spirit} to Spirit`);
   }
   const rawSockets = Array.isArray(raw.sockets) ? raw.sockets : [];
   const runes = rawSockets
@@ -413,18 +453,78 @@ function convertItem(raw: MaxrollPoe2RawItem, id: string, slot: EquipmentSlotId 
   const sockets = rawSockets.length ? Array(rawSockets.length).fill('S').join(' ') : undefined;
   const rarity: ItemRarity = raw.unique || raw.rarity?.toLowerCase() === 'unique' ? 'UNIQUE'
     : raw.rarity?.toLowerCase() === 'rare' ? 'RARE' : raw.rarity?.toLowerCase() === 'magic' ? 'MAGIC' : 'NORMAL';
-  const item: PlannerItem = {
-    id, name: unique?.en || raw.name || raw.unique || baseName, baseName, rarity, slotType: slot, quality,
+  const catalyst = raw.catalyst ?? props?.catalyst;
+  const catalystQuality = raw.catalystQuality ?? props?.catalystQuality;
+  const itemLevel = typeof raw.ilvl === 'number' && Number.isFinite(raw.ilvl) && raw.ilvl > 0
+    ? Math.trunc(raw.ilvl)
+    : undefined;
+  const levelReq = typeof raw.levelReq === 'number' && Number.isFinite(raw.levelReq) && raw.levelReq > 0
+    ? Math.trunc(raw.levelReq)
+    : undefined;
+  const doubleCorrupted = Boolean(raw.doubleCorrupted || raw.twiceCorrupted);
+  const corrupted = Boolean(raw.corrupted || doubleCorrupted || unique?.corrupted);
+  const sanctified = Boolean(raw.sanctified);
+  const mirrored = Boolean(raw.mirrored);
+  const charmSlots = props?.charmSlots !== undefined && Number.isFinite(props.charmSlots) && props.charmSlots > 0
+    ? Math.round(props.charmSlots)
+    : undefined;
+  const grantedSkills: ItemGrantedSkillRef[] = [];
+  for (const gs of raw.grantedSkills ?? []) {
+    if (typeof gs === 'string' && gs.trim()) {
+      const m = gs.trim().match(/^(?:Grants\s+Skill:\s*)?(?:Level\s+(\d+)\s+)?(.+)$/i);
+      if (m?.[2]) grantedSkills.push({ name: m[2].trim(), level: m[1] ? Number(m[1]) : 20 });
+    } else if (gs && typeof gs === 'object' && typeof gs.name === 'string' && gs.name.trim()) {
+      grantedSkills.push({
+        name: gs.name.trim(),
+        level: typeof gs.level === 'number' && Number.isFinite(gs.level) ? Math.trunc(gs.level) : 20,
+        ...(gs.skillId ? { skillId: gs.skillId } : {}),
+      });
+    }
+  }
+
+  const built = buildItemViaCanonicalPipeline({
+    game: 'poe2',
+    id,
+    rarity,
+    name: unique?.en || raw.name || raw.unique || baseName,
     ...(unique?.zh ? { nameZh: unique.zh } : {}),
     ...(unique?.zhTw ? { nameZhTw: unique.zhTw } : {}),
+    baseName,
+    slotType: slot,
+    quality,
+    ...(catalyst ? { catalyst } : {}),
+    ...(catalystQuality !== undefined && catalystQuality > 0 ? { catalystQuality } : {}),
+    ...(itemLevel !== undefined ? { itemLevel } : {}),
+    ...(levelReq !== undefined ? { levelReq } : {}),
+    ...(rawSockets.length ? { sockets, runes, socketCount: rawSockets.length, filledSocketCount: runes.length } : {}),
+    ...(corrupted ? { corrupted: true } : {}),
+    ...(doubleCorrupted ? { doubleCorrupted: true } : {}),
+    ...(sanctified ? { sanctified: true } : {}),
+    ...(mirrored ? { mirrored: true } : {}),
+    ...(spiritBase !== undefined ? { spiritBase } : {}),
+    ...(charmSlots !== undefined ? { charmSlots } : {}),
+    ...(grantedSkills.length > 0 ? { grantedSkills } : {}),
+    enchantMods,
+    runeMods,
+    implicitMods: implicits,
+    fracturedMods,
+    desecratedMods,
+    mutatedMods,
+    explicitMods: explicits,
+    craftedMods,
     ...(weaponStats ? { weaponStats } : {}),
     ...(Object.keys(armourStats).length ? { armourStats } : {}),
     localStatsPrecomputed,
-    corrupted: raw.corrupted ?? unique?.corrupted ?? false,
-    ...(rawSockets.length ? { sockets, runes, socketCount: rawSockets.length, filledSocketCount: runes.length } : {}),
-    implicits: [...implicits, ...enchantMods.map(line => `{enchant}${line}`), ...runeMods.map(line => `{rune}${line}`)],
-    explicits: [...explicits, ...craftedMods.map(line => `{crafted}${line}`), ...fracturedMods.map(line => `{fractured}${line}`)],
-    enchantMods, craftedMods, fracturedMods, runeMods,
+  });
+
+  const item: PlannerItem = {
+    ...built,
+    enchantMods,
+    craftedMods,
+    fracturedMods,
+    runeMods,
+    desecratedMods,
+    mutatedMods,
   };
   return item;
 }

@@ -802,4 +802,144 @@ describe('Wave 7G Defence Pipeline (Vaal Grace EvadeChance + Weapon-Socket Maste
       .reduce((acc, s) => acc + Number(s.value), 0);
     expect(masteryMana).toBe(5);
   });
+
+  it('consumes PoE 2 local weapon "Has X% increased Elemental Damage" without touching global "% increased Fire Damage", and computes additive Crossbow reloadTime', () => {
+    const eleSword = mkWeapon({
+      name: 'Elemental Edge',
+      baseName: 'Synthetic Sword',
+      quality: 0,
+      weaponStats: {
+        weaponType: 'Sword',
+        twoHanded: false,
+        physicalMin: 50,
+        physicalMax: 100,
+        critChance: 5,
+        attacksPerSecond: 1.5,
+        elementalDamage: {
+          Fire: [20, 40],
+          Cold: [10, 20],
+        },
+      },
+      explicits: [
+        'Has 50% increased Elemental Damage',
+        '30% increased Fire Damage',
+      ],
+    });
+    const resEle = resolveItemEffectiveStats(eleSword, 'poe2');
+    // Local "Has 50% increased Elemental Damage" scales weapon Fire/Cold and is consumed locally
+    expect(resEle.weaponStats?.elementalDamage?.Fire).toEqual([30, 60]);
+    expect(resEle.weaponStats?.elementalDamage?.Cold).toEqual([15, 30]);
+    // Bare "30% increased Fire Damage" stays global!
+    expect(resEle.globalExplicits).toEqual(['30% increased Fire Damage']);
+
+    // Crossbow local Reload Speed combines ADDITIVELY with local Attack Speed into weaponStats.reloadTime
+    // Base Gemini Crossbow reload = 0.8s; +20% local AS + 30% local Reload Speed = +50% total -> 0.8 / 1.5 = 0.53s
+    const xbow = mkWeapon({
+      name: 'Rapid Crossbow',
+      baseName: 'Gemini Crossbow',
+      quality: 0,
+      weaponStats: {
+        weaponType: 'Crossbow',
+        twoHanded: true,
+        physicalMin: 40,
+        physicalMax: 80,
+        critChance: 5,
+        attacksPerSecond: 1.6,
+        reloadTime: 0.8,
+      },
+      explicits: ['20% increased Attack Speed', '30% increased Reload Speed'],
+    });
+    const resXbow = resolveItemEffectiveStats(xbow, 'poe2');
+    expect(resXbow.weaponStats?.attacksPerSecond).toBe(1.92);
+    expect(resXbow.weaponStats?.reloadTime).toBe(0.53);
+    // Both Attack Speed and Reload Speed consumed locally (not leaked into globalExplicits)
+    expect(resXbow.globalExplicits).toEqual([]);
+  });
+
+  it('restricts stripLocalSpirit strictly to Sceptres/inherent Spirit items, supports item.spiritBase, handles Geofri\'s Sanctuary zero ES, and scales PoE 2 modMagnitudeMods', () => {
+    // Non-Sceptre item with global "% increased Spirit" must NOT have it stripped
+    const spiritAmulet: Item = {
+      id: 'spirit-amulet',
+      name: 'Spirit Neck',
+      baseName: 'Solar Amulet',
+      rarity: 'RARE',
+      slotType: 'Amulet',
+      quality: 0,
+      localStatsPrecomputed: false,
+      implicits: ['+15 to Spirit'],
+      explicits: ['12% increased Spirit'],
+    };
+    const amuletRes = resolveItemEffectiveStats(spiritAmulet, 'poe2');
+    expect(amuletRes.globalImplicits).toEqual(['+15 to Spirit']);
+    expect(amuletRes.globalExplicits).toEqual(['12% increased Spirit']);
+
+    // Custom inherent spiritBase (e.g. 120) scaled by local % increased Spirit
+    const customSceptre: Item = {
+      id: 'custom-sceptre',
+      name: 'Grand Sceptre',
+      baseName: 'Omen Sceptre',
+      rarity: 'RARE',
+      slotType: 'Weapon 2',
+      quality: 0,
+      spiritBase: 120,
+      localStatsPrecomputed: false,
+      implicits: [],
+      explicits: ['50% increased Spirit'],
+    };
+    const scRes = resolveItemEffectiveStats(customSceptre, 'poe2');
+    expect(scRes.globalImplicits).toContain('+180 to Spirit');
+    expect(scRes.globalExplicits).toEqual([]);
+
+    // Geofri's Sanctuary zero-ES override
+    const geofris: Item = {
+      id: 'geofris',
+      name: "Geofri's Sanctuary",
+      baseName: 'Elegant Ringmail',
+      rarity: 'UNIQUE',
+      slotType: 'Body Armour',
+      quality: 20,
+      localStatsPrecomputed: false,
+      armourStats: { armour: 300, energyShield: 100 },
+      implicits: [],
+      explicits: ['100% increased Armour and Energy Shield'],
+    };
+    const geoRes = resolveItemEffectiveStats(geofris, 'poe1');
+    expect(geoRes.armourStats?.energyShield).toBe(0);
+    expect(geoRes.armourStats?.armour).toBeGreaterThan(0);
+
+    // Eyes of the Greatwolf ("Implicit Modifier magnitudes are doubled") & PoE 2 Desecrated magnitude scaling
+    const greatwolf: Item = {
+      id: 'greatwolf',
+      name: 'Eyes of the Greatwolf',
+      baseName: 'Greatwolf Talisman',
+      rarity: 'UNIQUE',
+      slotType: 'Amulet',
+      quality: 0,
+      implicits: ['15% increased Attributes', 'Implicit Modifier magnitudes are doubled'],
+      explicits: ['+30 to maximum Life'],
+    };
+    const gwRes = resolveItemEffectiveStats(greatwolf, 'poe1');
+    expect(gwRes.globalImplicits).toContain('30% increased Attributes');
+    expect(gwRes.globalExplicits).toContain('+30 to maximum Life');
+
+    const desecratedRing: Item = {
+      id: 'desecrated-ring',
+      name: 'Breach Band',
+      baseName: 'Breach Ring',
+      rarity: 'RARE',
+      slotType: 'Ring 1',
+      quality: 0,
+      localStatsPrecomputed: false,
+      implicits: ['50% increased Desecrated Modifier magnitudes'],
+      explicits: ['+40 to maximum Life', '+20 to Strength'],
+      modLines: [
+        { line: '50% increased Desecrated Modifier magnitudes', bucket: 'implicit' },
+        { line: '+40 to maximum Life', bucket: 'explicit', desecrated: true },
+        { line: '+20 to Strength', bucket: 'explicit', desecrated: false },
+      ],
+    };
+    const desRes = resolveItemEffectiveStats(desecratedRing, 'poe2');
+    expect(desRes.globalExplicits).toContain('+60 to maximum Life');
+    expect(desRes.globalExplicits).toContain('+20 to Strength');
+  });
 });

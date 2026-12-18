@@ -1,4 +1,4 @@
-import { KeywordFlag, ModFlag, type ModTag, type ModType } from '@webpob/core';
+import { KeywordFlag, ModFlag, type GameId, type ModTag, type ModType } from '@webpob/core';
 
 export type ActorScope = 'player' | 'minion' | 'enemy' | 'totem' | 'ally' | 'companion';
 
@@ -39,11 +39,13 @@ export interface Stage1Effect {
 
 export interface Stage1Rule {
   regex: RegExp;
+  game?: GameId;
   apply: (match: RegExpMatchArray) => Stage1Effect;
 }
 
 export interface Stage2ScopeRule {
   regex: RegExp;
+  game?: GameId;
   flags?: number;
   keywordFlags?: number;
   tags?: readonly ModTag[];
@@ -72,6 +74,8 @@ export interface ModNameTarget {
   forceType?: ModType;
   /** Optional actor scope override (e.g. "minion damage"). */
   actorScope?: ActorScope;
+  /** Optional game restriction (e.g. 'poe2' to avoid altering PoE 1 parser snapshots). */
+  game?: GameId;
 }
 
 export function toPascalCase(raw: string): string {
@@ -348,12 +352,38 @@ export const STAGE1_PREFIX_RULES: readonly Stage1Rule[] = [
 
   // Rage-scaling prefix (PoB `ModParser.lua`: "Every Rage also grants ..." scales with `Multiplier:RageEffect`)
   {
-    regex: /^(?:Every|Each) (\d+) Rage also grants /i,
+    regex: /^(?:Every|Each) (\d+) Rage also grants (?:you )?/i,
     apply: (m) => ({ tags: [{ type: 'PerStat', stat: 'Rage', div: Number(m[1]) }] }),
   },
   {
-    regex: /^(?:Every|Each) Rage also grants /i,
+    regex: /^(?:Every|Each) Rage also grants (?:you )?/i,
     apply: () => ({ tags: [{ type: 'Multiplier', var: 'RageEffect' }] }),
+  },
+  {
+    regex: /^Body Armour grants /i,
+    game: 'poe2',
+    apply: () => ({}),
+  },
+  {
+    regex: /^(?:While|When) you are not on Low Mana,\s*/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Condition', var: 'LowMana', neg: true }] }),
+  },
+  {
+    regex: /^(?:Targets|Enemies) Cursed by you have /i,
+    game: 'poe2',
+    apply: () => ({
+      actorScope: 'enemy',
+      tags: [{ type: 'Condition', var: 'EnemyCursed' }],
+    }),
+  },
+  {
+    regex: /^Enemies you (Shock|Chill|Freeze|Ignite|Poison|Bleed) have /i,
+    game: 'poe2',
+    apply: (m) => ({
+      actorScope: 'enemy',
+      tags: [{ type: 'Condition', var: `Enemy${capFirst(m[1]!)}ed`.replace(/eeded$/i, 'eeding').replace(/eezeed$/i, 'ozen').replace(/iteed$/i, 'ited') }],
+    }),
   },
 
   // Enemy debuff & damage-taken actor scopes (specific before generic)
@@ -608,6 +638,11 @@ export const STAGE1_PREFIX_RULES: readonly Stage1Rule[] = [
     apply: () => ({ tags: [{ type: 'Multiplier', var: 'RageEffect' }] }),
   },
   {
+    regex: /^Grants (?=\d+% (?:increased|reduced|more|less)\b)/i,
+    game: 'poe2',
+    apply: () => ({}),
+  },
+  {
     regex: /^Has (?=[+-]\d)/i,
     apply: () => ({}),
   },
@@ -675,56 +710,70 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
     }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(\d+)%?\s+Chance\s+to\s+Block(?:\s+Attack\s+Damage|\s+Attacks)?$/i,
+    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(\d+)%?\s+(?:Chance\s+to\s+Block(?:\s+Attack\s+Damage|\s+Attacks)?|Block\s+Chance)(?:(?:,\s*|\s+)up to (?:a maximum of )?\+?(\d+(?:\.\d+)?)%?)?$/i,
     apply: (m) => ({
-      tags: [{ type: 'PerStat', stat: 'BlockChance', div: Number(m[1]) }],
+      tags: [
+        {
+          type: 'PerStat',
+          stat: 'BlockChance',
+          div: Number(m[1]),
+          ...(m[2] ? { limit: Number(m[2]), limitTotal: true } : {}),
+        },
+      ],
     }),
   },
 
   // --- PerStat: Core character stats ---
   {
-    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?Strength(?:,\s*up to (?:a maximum of )?\+?(\d+)%?)?$/i,
+    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?Strength(?:\s+you\s+have)?(?:(?:,\s*|\s+)up to (?:a maximum of )?\+?(\d+(?:\.\d+)?)%?)?$/i,
     apply: (m) => ({
       tags: [
         {
           type: 'PerStat',
           stat: 'Str',
           div: Number(m[1] ?? 1),
-          ...(m[2] ? { limit: Number(m[2]) } : {}),
+          ...(m[2] ? { limit: Number(m[2]), limitTotal: true } : {}),
         },
       ],
     }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?Dexterity(?:,\s*up to (?:a maximum of )?\+?(\d+)%?)?$/i,
+    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?Dexterity(?:\s+you\s+have)?(?:(?:,\s*|\s+)up to (?:a maximum of )?\+?(\d+(?:\.\d+)?)%?)?$/i,
     apply: (m) => ({
       tags: [
         {
           type: 'PerStat',
           stat: 'Dex',
           div: Number(m[1] ?? 1),
-          ...(m[2] ? { limit: Number(m[2]) } : {}),
+          ...(m[2] ? { limit: Number(m[2]), limitTotal: true } : {}),
         },
       ],
     }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?Intelligence(?:,\s*up to (?:a maximum of )?\+?(\d+)%?)?$/i,
+    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?Intelligence(?:\s+you\s+have)?(?:(?:,\s*|\s+)up to (?:a maximum of )?\+?(\d+(?:\.\d+)?)%?)?$/i,
     apply: (m) => ({
       tags: [
         {
           type: 'PerStat',
           stat: 'Int',
           div: Number(m[1] ?? 1),
-          ...(m[2] ? { limit: Number(m[2]) } : {}),
+          ...(m[2] ? { limit: Number(m[2]), limitTotal: true } : {}),
         },
       ],
     }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?(?:of your )?Lowest Attribute$/i,
+    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?(?:of your )?Lowest Attribute(?:(?:,\s*|\s+)up to (?:a maximum of )?\+?(\d+(?:\.\d+)?)%?)?$/i,
     apply: (m) => ({
-      tags: [{ type: 'PerStat', stat: 'LowestAttr', div: Number(m[1] ?? 1) }],
+      tags: [
+        {
+          type: 'PerStat',
+          stat: 'LowestAttr',
+          div: Number(m[1] ?? 1),
+          ...(m[2] ? { limit: Number(m[2]), limitTotal: true } : {}),
+        },
+      ],
     }),
   },
   {
@@ -734,93 +783,240 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
     }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?Total Attributes$/i,
+    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?Total Attributes(?:(?:,\s*|\s+)up to (?:a maximum of )?\+?(\d+(?:\.\d+)?)%?)?$/i,
     apply: (m) => ({
-      tags: [{ type: 'PerStat', stat: 'TotalAttributes', div: Number(m[1] ?? 1) }],
+      tags: [
+        {
+          type: 'PerStat',
+          stat: 'TotalAttributes',
+          div: Number(m[1] ?? 1),
+          ...(m[2] ? { limit: Number(m[2]), limitTotal: true } : {}),
+        },
+      ],
     }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?Accuracy Rating$/i,
+    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?Accuracy Rating(?:(?:,\s*|\s+)up to (?:a maximum of )?\+?(\d+(?:\.\d+)?)%?)?$/i,
     apply: (m) => ({
-      tags: [{ type: 'PerStat', stat: 'Accuracy', div: Number(m[1] ?? 1) }],
+      tags: [
+        {
+          type: 'PerStat',
+          stat: 'Accuracy',
+          div: Number(m[1] ?? 1),
+          ...(m[2] ? { limit: Number(m[2]), limitTotal: true } : {}),
+        },
+      ],
     }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?Armour(?:,\s*up to (?:a maximum of )?\+?(\d+)%?)?$/i,
+    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(\d+)\s+(?:of\s+the\s+)?lowest\s+of\s+Armour\s+and\s+Evasion(?:\s+Rating)?(?:(?:,\s*|\s+)up to (?:a maximum of )?\+?(\d+(?:\.\d+)?)%?)?$/i,
+    game: 'poe2',
+    apply: (m) => ({
+      tags: [
+        {
+          type: 'PerStat',
+          stat: 'LowestArmourEvasion',
+          div: Number(m[1]),
+          ...(m[2] ? { limit: Number(m[2]), limitTotal: true } : {}),
+        },
+      ],
+    }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(\d+)\s+total\s+Item\s+Armour\s+on\s+Equipped\s+Armour\s+Items(?:(?:,\s*|\s+)up to (?:a maximum of )?\+?(\d+(?:\.\d+)?)%?)?$/i,
+    game: 'poe2',
+    apply: (m) => ({
+      tags: [
+        {
+          type: 'PerStat',
+          stat: 'ArmourOnEquippedArmour',
+          div: Number(m[1]),
+          ...(m[2] ? { limit: Number(m[2]), limitTotal: true } : {}),
+        },
+      ],
+    }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?Armour(?:(?:,\s*|\s+)up to (?:a maximum of )?\+?(\d+(?:\.\d+)?)%?)?$/i,
     apply: (m) => ({
       tags: [
         {
           type: 'PerStat',
           stat: 'Armour',
           div: Number(m[1] ?? 1),
-          ...(m[2] ? { limit: Number(m[2]) } : {}),
+          ...(m[2] ? { limit: Number(m[2]), limitTotal: true } : {}),
         },
       ],
     }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?Evasion(?: Rating)?(?:,\s*up to (?:a maximum of )?\+?(\d+)%?)?$/i,
+    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?Evasion(?: Rating)?(?:(?:,\s*|\s+)up to (?:a maximum of )?\+?(\d+(?:\.\d+)?)%?)?$/i,
     apply: (m) => ({
       tags: [
         {
           type: 'PerStat',
           stat: 'Evasion',
           div: Number(m[1] ?? 1),
-          ...(m[2] ? { limit: Number(m[2]) } : {}),
+          ...(m[2] ? { limit: Number(m[2]), limitTotal: true } : {}),
         },
       ],
     }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?(?:Maximum\s+)?Energy Shield(?:,\s*up to (?:a maximum of )?\+?(\d+)%?)?$/i,
+    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?missing\s+Energy\s+Shield(?:(?:,\s*|\s+)up to (?:a maximum of )?\+?(\d+(?:\.\d+)?)%?)?$/i,
+    game: 'poe2',
+    apply: (m) => ({
+      tags: [
+        {
+          type: 'PerStat',
+          stat: 'MissingEnergyShield',
+          div: Number(m[1] ?? 1),
+          ...(m[2] ? { limit: Number(m[2]), limitTotal: true } : {}),
+        },
+      ],
+    }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?(?:Maximum\s+)?Energy Shield(?:(?:,\s*|\s+)up to (?:a maximum of )?\+?(\d+(?:\.\d+)?)%?)?$/i,
     apply: (m) => ({
       tags: [
         {
           type: 'PerStat',
           stat: 'EnergyShield',
           div: Number(m[1] ?? 1),
-          ...(m[2] ? { limit: Number(m[2]) } : {}),
+          ...(m[2] ? { limit: Number(m[2]), limitTotal: true } : {}),
         },
       ],
     }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?(?:Player\s+)?(?:Maximum\s+)?Life(?:,\s*up to (?:a maximum of )?\+?(\d+)%?)?$/i,
+    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?(?:Player\s+)?(?:Maximum\s+)?Life(?:(?:,\s*|\s+)up to (?:a maximum of )?\+?(\d+(?:\.\d+)?)%?)?$/i,
     apply: (m) => ({
       tags: [
         {
           type: 'PerStat',
           stat: 'Life',
           div: Number(m[1] ?? 1),
-          ...(m[2] ? { limit: Number(m[2]) } : {}),
+          ...(m[2] ? { limit: Number(m[2]), limitTotal: true } : {}),
         },
       ],
     }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?Unreserved\s+(?:Maximum\s+)?Mana(?:,\s*up to (?:a maximum of )?\+?(\d+)%?)?$/i,
+    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?Unreserved\s+(?:Maximum\s+)?Mana(?:(?:,\s*|\s+)up to (?:a maximum of )?\+?(\d+(?:\.\d+)?)%?)?$/i,
     apply: (m) => ({
       tags: [
         {
           type: 'PerStat',
           stat: 'ManaUnreserved',
           div: Number(m[1] ?? 1),
-          ...(m[2] ? { limit: Number(m[2]) } : {}),
+          ...(m[2] ? { limit: Number(m[2]), limitTotal: true } : {}),
         },
       ],
     }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?(?:Maximum\s+)?Mana(?:,\s*up to (?:a maximum of )?\+?(\d+)%?)?$/i,
+    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?(?:Maximum\s+)?Mana(?:(?:,\s*|\s+)up to (?:a maximum of )?\+?(\d+(?:\.\d+)?)%?)?$/i,
     apply: (m) => ({
       tags: [
         {
           type: 'PerStat',
           stat: 'Mana',
           div: Number(m[1] ?? 1),
-          ...(m[2] ? { limit: Number(m[2]) } : {}),
+          ...(m[2] ? { limit: Number(m[2]), limitTotal: true } : {}),
         },
       ],
+    }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?(?:Maximum\s+)?Runic\s+Ward\s+Cost(?:(?:,\s*|\s+)up to (?:a maximum of )?\+?(\d+(?:\.\d+)?)%?)?$/i,
+    game: 'poe2',
+    apply: (m) => ({
+      tags: [
+        {
+          type: 'PerStat',
+          stat: 'RunicWardCost',
+          div: Number(m[1] ?? 1),
+          ...(m[2] ? { limit: Number(m[2]), limitTotal: true } : {}),
+        },
+      ],
+    }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?(?:Maximum\s+)?Runic\s+Ward(?:(?:,\s*|\s+)up to (?:a maximum of )?\+?(\d+(?:\.\d+)?)%?)?$/i,
+    game: 'poe2',
+    apply: (m) => ({
+      tags: [
+        {
+          type: 'PerStat',
+          stat: 'Ward',
+          div: Number(m[1] ?? 1),
+          ...(m[2] ? { limit: Number(m[2]), limitTotal: true } : {}),
+        },
+      ],
+    }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?(?:Maximum\s+)?Spirit(?:(?:,\s*|\s+)up to (?:a maximum of )?\+?(\d+(?:\.\d+)?)%?)?$/i,
+    game: 'poe2',
+    apply: (m) => ({
+      tags: [
+        {
+          type: 'PerStat',
+          stat: 'Spirit',
+          div: Number(m[1] ?? 1),
+          ...(m[2] ? { limit: Number(m[2]), limitTotal: true } : {}),
+        },
+      ],
+    }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?Tribute(?:(?:,\s*|\s+)up to (?:a maximum of )?\+?(\d+(?:\.\d+)?)%?)?$/i,
+    game: 'poe2',
+    apply: (m) => ({
+      tags: [
+        {
+          type: 'PerStat',
+          stat: 'Tribute',
+          div: Number(m[1] ?? 1),
+          ...(m[2] ? { limit: Number(m[2]), limitTotal: true } : {}),
+        },
+      ],
+    }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(?:(\d+)\s+)?Devotion(?:(?:,\s*|\s+)up to (?:a maximum of )?\+?(\d+(?:\.\d+)?)%?)?$/i,
+    game: 'poe2',
+    apply: (m) => ({
+      tags: [
+        {
+          type: 'PerStat',
+          stat: 'Devotion',
+          div: Number(m[1] ?? 1),
+          ...(m[2] ? { limit: Number(m[2]), limitTotal: true } : {}),
+        },
+      ],
+    }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(\d+)%\s+Quality$/i,
+    game: 'poe2',
+    apply: (m) => ({
+      tags: [{ type: 'PerStat', stat: 'ItemQuality', div: Number(m[1]) }],
+    }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(\d+)\s+Rampage\s+Kills$/i,
+    game: 'poe2',
+    apply: (m) => ({
+      tags: [{ type: 'PerStat', stat: 'Rampage', div: Number(m[1]) }],
+    }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(\d+)\s+(Red|Green|Blue)\s+Support\s+Gems\s+Socketed$/i,
+    game: 'poe2',
+    apply: (m) => ({
+      tags: [{ type: 'PerStat', stat: `${capFirst(m[2]!)}SupportGems`, div: Number(m[1]) }],
     }),
   },
   {
@@ -843,7 +1039,7 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
           type: 'PerStat',
           stat: 'ManaSpentRecently',
           div: Number(m[1]),
-          ...(m[2] ? { limit: Number(m[2]) } : {}),
+          ...(m[2] ? { limit: Number(m[2]), limitTotal: true } : {}),
         },
       ],
     }),
@@ -985,7 +1181,33 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
     }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)(?:for each|per)\s+Minion(?:,\s*up to (?:a maximum of )?\+?(\d+)%?)?$/i,
+    regex: /(?:\s*,\s*|\s+)(?:for each|per)\s+Minion\s+in\s+your\s+Presence(?:(?:,\s*|\s+)up to (?:a maximum of )?\+?(\d+(?:\.\d+)?)%?)?$/i,
+    game: 'poe2',
+    apply: (m) => ({
+      tags: [
+        {
+          type: 'Multiplier',
+          var: 'MinionInPresence',
+          ...(m[1] ? { limit: Number(m[1]), limitTotal: true } : {}),
+        } as unknown as ModTag,
+      ],
+    }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)(?:for each|per)\s+Persistent\s+Minion(?:(?:,\s*|\s+)up to (?:a maximum of )?\+?(\d+(?:\.\d+)?)%?)?$/i,
+    game: 'poe2',
+    apply: (m) => ({
+      tags: [
+        {
+          type: 'Multiplier',
+          var: 'PersistentMinion',
+          ...(m[1] ? { limit: Number(m[1]), limitTotal: true } : {}),
+        } as unknown as ModTag,
+      ],
+    }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)(?:for each|per)\s+Minion(?:(?:,\s*|\s+)up to (?:a maximum of )?\+?(\d+(?:\.\d+)?)%?)?$/i,
     apply: (m) => ({
       tags: [
         {
@@ -994,6 +1216,73 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
           ...(m[1] ? { limit: Number(m[1]), limitTotal: true } : {}),
         } as unknown as ModTag,
       ],
+    }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)(?:for each|per)\s+Idol\s+socketed\s+in\s+(?:your\s+)?Equipment(?:(?:,\s*|\s+)up to (?:a maximum of )?\+?(\d+(?:\.\d+)?)%?)?$/i,
+    game: 'poe2',
+    apply: (m) => ({
+      tags: [
+        {
+          type: 'Multiplier',
+          var: 'IdolsInEquipment',
+          ...(m[1] ? { limit: Number(m[1]), limitTotal: true } : {}),
+        } as unknown as ModTag,
+      ],
+    }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)(?:for each|per)\s+Spirit\s+Charge$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Multiplier', var: 'SpiritCharge' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)(?:for each|per)\s+(?:socketed\s+)?Grand\s+Spectrum$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Multiplier', var: 'GrandSpectrum' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)(?:for each|per)\s+Curse\s+on\s+you$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Multiplier', var: 'CurseOnSelf' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)(?:for each|per)\s+Type\s+of\s+Golem\s+you\s+have\s+Summoned$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Multiplier', var: 'SummonedGolemTypes' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)for\s+each\s+time\s+you(?:'ve|\s+have)\s+Blocked\s+in\s+the\s+past\s+\d+\s+seconds$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Multiplier', var: 'BlockedRecently' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)for\s+each\s+time\s+you(?:'ve|\s+have)\s+been\s+Stunned\s+Recently$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Multiplier', var: 'StunnedRecently' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)(?:for each|per)\s+different\s+Command\s+Skill\s+used\s+in\s+the\s+past\s+\d+\s+seconds$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Multiplier', var: 'DifferentCommandSkillsRecently' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)(?:for each|per)\s+(?:each\s+)?different\s+Companion\s+in\s+your\s+Presence$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Multiplier', var: 'DifferentCompanionsInPresence' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)for\s+each\s+time\s+they\s+have\s+(Pierced|Chained)$/i,
+    game: 'poe2',
+    apply: (m) => ({
+      tags: [{ type: 'Multiplier', var: `${capFirst(m[1]!)}Count` }],
+    }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)for\s+each\s+(Shocked|Ignited|Chilled|Frozen|Bleeding|Poisoned|Cursed)\s+Enemy\s+you(?:'ve|\s+have)\s+Killed\s+Recently$/i,
+    game: 'poe2',
+    apply: (m) => ({
+      tags: [{ type: 'Multiplier', var: `${capFirst(m[1]!)}EnemyKilledRecently` }],
     }),
   },
   {
@@ -1097,12 +1386,12 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
     }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)(?:for each|per)\s+Poison(?:\s+on (?:you|Enemy)|\s+you have inflicted Recently)(?:,\s*up to (?:a maximum of )?\+?(\d+)%?)?$/i,
+    regex: /(?:\s*,\s*|\s+)(?:for each|per)\s+Poison(?:\s+on\s+(?:you|Enemy|them)|\s+you\s+have\s+inflicted\s+Recently)?(?:(?:,\s*|\s+)up to (?:a maximum of )?\+?(\d+(?:\.\d+)?)%?)?$/i,
     apply: (m) => ({
       tags: [
         {
           type: 'Multiplier',
-          var: 'PoisonStack',
+          var: /on\s+(?:Enemy|them)/i.test(m[0]!) ? 'EnemyPoison' : 'PoisonStack',
           ...(m[1] ? { limit: Number(m[1]) } : {}),
         },
       ],
@@ -1113,7 +1402,7 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
     apply: () => ({ tags: [{ type: 'Multiplier', var: 'AbyssJewel' }] }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)(?:for each|per)\s+(Ghastly|Murderous|Hypnotic|Searching)\s+Eye Jewel affecting you(?:,\s*up to (?:a maximum of )?\+?(\d+)%?)?$/i,
+    regex: /(?:\s*,\s*|\s+)(?:for each|per)\s+(Ghastly|Murderous|Hypnotic|Searching)\s+Eye Jewel affecting you(?:(?:,\s*|\s+)up to (?:a maximum of )?\+?(\d+(?:\.\d+)?)%?)?$/i,
     apply: (m) => ({
       tags: [
         {
@@ -1133,7 +1422,7 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
     apply: () => ({ tags: [{ type: 'Multiplier', var: 'EnemyImpaleStacks' }] }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)(?:for each|per)\s+Socketed Rune(?:\s+or Soul Core)?$/i,
+    regex: /(?:\s*,\s*|\s+)(?:for each|per)\s+(?:Socketed\s+Rune(?:\s+or\s+Soul\s+Core)?|Rune(?:\s+or\s+Soul\s+Core)?(?:\s+Socketed)?\s+in\s+(?:your\s+)?(?:Equipment|Equipped\s+Items))$/i,
     apply: () => ({ tags: [{ type: 'Multiplier', var: 'SocketedRune' }] }),
   },
   {
@@ -1183,7 +1472,17 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
     apply: () => ({ tags: [{ type: 'Condition', var: 'FullEnergyShield' }] }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)(?:while|when)\s+on\s+Low\s+Mana$/i,
+    regex: /(?:\s*,\s*|\s+)(?:while|when)\s+not\s+on\s+Low\s+Mana$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Condition', var: 'LowMana', neg: true }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)(?:while|when)\s+on\s+Full\s+Mana$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Condition', var: 'FullMana' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)(?:while|when|if)\s+on\s+Low\s+Mana$/i,
     apply: () => ({ tags: [{ type: 'Condition', var: 'LowMana' }] }),
   },
   {
@@ -1206,12 +1505,160 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
     }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)if\s+you\s+have\s+at\s+least\s+(\d+)\s+(Strength|Dexterity|Intelligence)$/i,
+    regex: /(?:\s*,\s*|\s+)while\s+no\s+Mana\s+is\s+Reserved$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Condition', var: 'NoManaReserved' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)while\s+on\s+Low\s+Runic\s+Ward$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Condition', var: 'LowWard' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)while\s+you\s+are\s+missing\s+Runic\s+Ward$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Condition', var: 'MissingWard' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)while\s+you\s+have\s+no\s+Runic\s+Ward$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Condition', var: 'HaveWard', neg: true }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)while\s+you\s+have\s+Runic\s+Ward$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Condition', var: 'HaveWard' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)while\s+you\s+have\s+an\s+active\s+Charm$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Condition', var: 'UsingCharm' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)while\s+holding\s+a\s+Focus$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Condition', var: 'UsingFocus' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)while\s+you\s+have\s+no\s+Life\s+Flask\s+uses\s+left$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Condition', var: 'NoLifeFlaskUsesLeft' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)while\s+not\s+Cursed$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Condition', var: 'Cursed', neg: true }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)(?:if|while)\s+you\s+have\s+at\s+least\s+(\d+)\s+(Strength|Dexterity|Intelligence|Devotion)$/i,
     apply: (m) => {
       const attr = m[2]!.toLowerCase();
-      const stat = attr === 'strength' ? 'Str' : attr === 'dexterity' ? 'Dex' : 'Int';
+      const stat =
+        attr === 'strength'
+          ? 'Str'
+          : attr === 'dexterity'
+            ? 'Dex'
+            : attr === 'intelligence'
+              ? 'Int'
+              : 'Devotion';
       return { tags: [{ type: 'Condition', var: `StatThreshold:${stat}:${m[1]}` }] };
     },
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)if\s+you\s+have\s+at\s+least\s+(\d+)\s+Red,\s*Green\s+and\s+Blue\s+Support\s+Gems\s+Socketed$/i,
+    game: 'poe2',
+    apply: (m) => ({
+      tags: [
+        { type: 'MultiplierThreshold', var: 'RedSupportGems', threshold: Number(m[1]) },
+        { type: 'MultiplierThreshold', var: 'GreenSupportGems', threshold: Number(m[1]) },
+        { type: 'MultiplierThreshold', var: 'BlueSupportGems', threshold: Number(m[1]) },
+      ],
+    }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)if\s+you\s+have\s+at\s+least\s+(\d+)\s+(Red|Green|Blue)\s+Support\s+Gems\s+Socketed$/i,
+    game: 'poe2',
+    apply: (m) => ({
+      tags: [{ type: 'MultiplierThreshold', var: `${capFirst(m[2]!)}SupportGems`, threshold: Number(m[1]) }],
+    }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)while\s+you\s+have\s+no\s+(Power|Frenzy|Endurance)\s+Charges$/i,
+    game: 'poe2',
+    apply: (m) => ({
+      tags: [{ type: 'StatThreshold', stat: `${capFirst(m[1]!)}Charges`, threshold: 0, upper: true }],
+    }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)while\s+you\s+do\s+not\s+have\s+Iron\s+Reflexes$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Condition', var: 'IronReflexes', neg: true }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)while\s+you\s+have\s+Iron\s+Reflexes$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Condition', var: 'IronReflexes' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)while\s+Dual\s+Wielding\s+Claws$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Condition', var: 'DualWieldingClaws' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)while\s+you\s+have\s+a\s+Bestial\s+Minion$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Condition', var: 'HaveBestialMinion' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)while\s+you\s+have\s+Avian's\s+(Might|Flight)$/i,
+    game: 'poe2',
+    apply: (m) => ({ tags: [{ type: 'Condition', var: `Avians${capFirst(m[1]!)}` }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)while\s+on\s+(Chilled|Ignited|Shocked|Burning|Desecrated)\s+Ground$/i,
+    game: 'poe2',
+    apply: (m) => ({ tags: [{ type: 'Condition', var: `On${capFirst(m[1]!)}Ground` }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)if\s+(all|no)\s+Equipped\s+Items\s+are\s+Corrupted$/i,
+    game: 'poe2',
+    apply: (m) => ({
+      tags: [{ type: 'Condition', var: m[1]!.toLowerCase() === 'all' ? 'AllEquippedCorrupted' : 'NoEquippedCorrupted' }],
+    }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)if\s+(Strength|Dexterity|Intelligence)\s+is\s+higher\s+than\s+(Strength|Dexterity|Intelligence)$/i,
+    game: 'poe2',
+    apply: (m) => ({
+      tags: [{ type: 'Condition', var: `${capFirst(m[1]!)}HigherThan${capFirst(m[2]!)}` }],
+    }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)if\s+you\s+have\s+(\d+)\s+Primordial\s+Items\s+Socketed\s+or\s+Equipped$/i,
+    game: 'poe2',
+    apply: (m) => ({
+      tags: [{ type: 'MultiplierThreshold', var: 'PrimordialItem', threshold: Number(m[1]) }],
+    }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)when\s+Socketed\s+with\s+a\s+(Red|Green|Blue)\s+Gem$/i,
+    game: 'poe2',
+    apply: (m) => ({ tags: [{ type: 'Condition', var: `SocketedWith${capFirst(m[1]!)}Gem` }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)with\s+a\s+(Normal|Magic|Rare|Unique)\s+Item\s+Equipped$/i,
+    game: 'poe2',
+    apply: (m) => ({ tags: [{ type: 'Condition', var: `Has${capFirst(m[1]!)}ItemEquipped` }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)(?:when|while)\s+in\s+(?:your\s+)?(Main|Off)[-\s]Hand$/i,
+    game: 'poe2',
+    apply: (m) => ({ tags: [{ type: 'Condition', var: `${capFirst(m[1]!)}Hand` }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)in\s+(Main|Off)\s+Hand$/i,
+    game: 'poe2',
+    apply: (m) => ({ tags: [{ type: 'Condition', var: `${capFirst(m[1]!)}Hand` }] }),
   },
   {
     regex: /(?:\s*,\s*|\s+)if\s+you\s+have\s+at\s+least\s+(\d+)\s+([A-Za-z ]+?)\s+Master(?:y|ies)\s+allocated$/i,
@@ -1278,7 +1725,17 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
     },
   },
   {
+    regex: /(?:\s*,\s*|\s+)while\s+(Parrying|Ignited|Frozen|Chilled|Shocked|Bleeding|Poisoned|Cursed|Blinded)$/i,
+    game: 'poe2',
+    apply: (m) => ({ tags: [{ type: 'Condition', var: capFirst(m[1]!) }] }),
+  },
+  {
     regex: /(?:\s*,\s*|\s+)while\s+you\s+are\s+(Stationary|Moving|Fortified|Phasing|Elusive|Ignited|Chilled|Shocked|Bleeding|Poisoned|Cursed)$/i,
+    apply: (m) => ({ tags: [{ type: 'Condition', var: capFirst(m[1]!) }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)while\s+you\s+are\s+(Frozen|Blinded|Parrying)$/i,
+    game: 'poe2',
     apply: (m) => ({ tags: [{ type: 'Condition', var: capFirst(m[1]!) }] }),
   },
   {
@@ -1296,6 +1753,11 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
   {
     regex: /(?:\s*,\s*|\s+)while\s+under\s+no\s+Flask\s+Effects$/i,
     apply: () => ({ tags: [{ type: 'Condition', var: 'UsingFlask', neg: true }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)during\s+(?:Effect\s+of\s+)?any\s+(Life|Mana)\s+Flask(?:\s+Effect)?$/i,
+    game: 'poe2',
+    apply: (m) => ({ tags: [{ type: 'Condition', var: `Using${capFirst(m[1]!)}Flask` }] }),
   },
   {
     regex: /(?:\s*,\s*|\s+)(?:during\s+(?:any\s+)?(?:Flask\s+)?Effect|while\s+using\s+a\s+Flask|while\s+affected\s+by\s+(?:a\s+)?Flasks?)$/i,
@@ -1361,7 +1823,7 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
 
   // Recent / combat event conditions
   {
-    regex: /(?:\s*,\s*|\s+)if\s+you\s+haven't\s+(?:dealt\s+a\s+Critical\s+(?:Strike|Hit)|Crit)\s+Recently$/i,
+    regex: /(?:\s*,\s*|\s+)if\s+you\s+(?:haven't|have\s+not)\s+(?:dealt\s+a\s+Critical\s+(?:Strike|Hit)|Crit)\s+Recently$/i,
     apply: () => ({ tags: [{ type: 'Condition', var: 'CritRecently', neg: true }] }),
   },
   {
@@ -1369,20 +1831,30 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
     apply: () => ({ tags: [{ type: 'Condition', var: 'CritRecently' }] }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)if\s+you\s+haven't\s+Killed\s+Recently$/i,
+    regex: /(?:\s*,\s*|\s+)if\s+you\s+(?:haven't|have\s+not)\s+Killed\s+Recently$/i,
     apply: () => ({ tags: [{ type: 'Condition', var: 'KilledRecently', neg: true }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)if\s+you(?:'ve|\s+have)\s+Killed\s+a\s+(Cursed|Bleeding|Shocked|Frozen|Ignited|Poisoned)\s+Enemy\s+Recently$/i,
+    game: 'poe2',
+    apply: (m) => ({ tags: [{ type: 'Condition', var: `Killed${capFirst(m[1]!)}EnemyRecently` }] }),
   },
   {
     regex: /(?:\s*,\s*|\s+)if\s+you(?:'ve|\s+have)\s+Killed(?:\s+an\s+Enemy)?\s+Recently$/i,
     apply: () => ({ tags: [{ type: 'Condition', var: 'KilledRecently' }] }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)if\s+you\s+haven't\s+been\s+Hit\s+Recently$/i,
+    regex: /(?:\s*,\s*|\s+)if\s+you\s+(?:haven't|have\s+not)\s+been\s+Hit\s+Recently$/i,
     apply: () => ({ tags: [{ type: 'Condition', var: 'BeenHitRecently', neg: true }] }),
   },
   {
     regex: /(?:\s*,\s*|\s+)if\s+you(?:'ve|\s+have)\s+been\s+Hit\s+Recently$/i,
     apply: () => ({ tags: [{ type: 'Condition', var: 'BeenHitRecently' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)if\s+you(?:'ve|\s+have)\s+taken\s+a\s+Savage\s+Hit\s+Recently$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Condition', var: 'TakenSavageHitRecently' }] }),
   },
   {
     regex: /(?:\s*,\s*|\s+)if\s+you(?:'ve|\s+have)\s+Hit(?:\s+an\s+Enemy)?\s+with\s+a\s+Melee\s+Attack\s+Recently$/i,
@@ -1393,8 +1865,28 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
     apply: () => ({ tags: [{ type: 'Condition', var: 'HitRecently' }] }),
   },
   {
+    regex: /(?:\s*,\s*|\s+)if\s+you(?:'ve|\s+have)\s+Blocked\s+a\s+Hit\s+with\s+a\s+Blocking\s+Skill\s+Recently$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Condition', var: 'BlockedWithBlockingSkillRecently' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)if\s+you\s+(?:haven't|have\s+not)\s+Blocked(?:\s+an\s+Attack|\s+a\s+Spell)?\s+Recently$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Condition', var: 'BlockedRecently', neg: true }] }),
+  },
+  {
     regex: /(?:\s*,\s*|\s+)if\s+you(?:'ve|\s+have)\s+Blocked(?:\s+an\s+Attack|\s+a\s+Spell)?\s+Recently$/i,
     apply: () => ({ tags: [{ type: 'Condition', var: 'BlockedRecently' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)if\s+you(?:'ve|\s+have)\s+Deflected\s+no\s+Hits\s+Recently$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Condition', var: 'DeflectedHitRecently', neg: true }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)if\s+you(?:'ve|\s+have)\s+successfully\s+Parried\s+Recently$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Condition', var: 'ParriedRecently' }] }),
   },
   {
     regex: /(?:\s*,\s*|\s+)if\s+you(?:'ve|\s+have)\s+Attacked\s+Recently$/i,
@@ -1417,15 +1909,29 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
     apply: () => ({ tags: [{ type: 'Condition', var: 'SuppressedRecently' }] }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)if\s+you(?:'ve|\s+have)\s+Used\s+a\s+(Warcry|Movement Skill|Travel Skill|Minion Skill|Retaliation Skill|Fire Skill|Cold Skill|Lightning Skill|Chaos Skill|Vaal Skill|Skill)\s+Recently$/i,
+    regex: /(?:\s*,\s*|\s+)if\s+you(?:'ve|\s+have)\s+Used\s+a\s+(Warcry|Movement Skill|Travel Skill|Minion Skill|Command Skill|Retaliation Skill|Fire Skill|Cold Skill|Lightning Skill|Chaos Skill|Vaal Skill|Skill)\s+Recently$/i,
     apply: (m) => ({
       tags: [{ type: 'Condition', var: `Used${toPascalCase(m[1]!)}Recently` }],
     }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)if\s+you(?:'ve|\s+have)\s+consumed\s+a\s+(Power|Frenzy|Endurance)\s+Charge\s+Recently$/i,
+    regex: /(?:\s*,\s*|\s+)if\s+you(?:'ve|\s+have)\s+(?:consumed|spent)\s+an?\s+(Power|Frenzy|Endurance)\s+Charge(?:\s+Recently|\s+in\s+the\s+past\s+\d+\s+seconds?)$/i,
     apply: (m) => ({
       tags: [{ type: 'Condition', var: `Consumed${capFirst(m[1]!)}ChargeRecently` }],
+    }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)if\s+you(?:'ve|\s+have)\s+collected\s+an?\s+(Fire|Cold|Lightning)\s+Infusion\s+in\s+the\s+past\s+\d+\s+seconds?$/i,
+    game: 'poe2',
+    apply: (m) => ({
+      tags: [{ type: 'Condition', var: `Collected${capFirst(m[1]!)}InfusionRecently` }],
+    }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)if\s+you(?:'ve|\s+have)\s+dealt\s+a\s+(Projectile\s+Attack|Melee|Spell)\s+Hit\s+in\s+the\s+past\s+(?:eight|\d+)\s+seconds?$/i,
+    game: 'poe2',
+    apply: (m) => ({
+      tags: [{ type: 'Condition', var: `Dealt${toPascalCase(m[1]!)}HitRecently` }],
     }),
   },
   {
@@ -1433,21 +1939,32 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
     apply: () => ({ tags: [{ type: 'Condition', var: 'HaveTotem' }] }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)if\s+you(?:'ve|\s+have)\s+(Frozen|Chilled|Ignited|Shocked|Stunned|Impaled|Cursed|Taunted)\s+an\s+Enemy\s+Recently$/i,
+    regex: /(?:\s*,\s*|\s+)if\s+you(?:'ve|\s+have)\s+(Frozen|Chilled|Ignited|Shocked|Stunned|Pinned|Impaled|Cursed|Taunted)\s+an\s+Enemy\s+Recently$/i,
     apply: (m) => ({
       tags: [{ type: 'Condition', var: `${capFirst(m[1]!)}EnemyRecently` }],
     }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)if\s+you\s+haven't\s+Summoned\s+a\s+Totem\s+in\s+the\s+past\s+\d+\s+seconds$/i,
+    regex: /(?:\s*,\s*|\s+)if\s+you\s+Summoned\s+a\s+Golem\s+in\s+the\s+past\s+\d+\s+seconds?$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Condition', var: 'SummonedGolemRecently' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)if\s+you\s+(?:haven't|have\s+not)\s+Summoned\s+a\s+Totem\s+in\s+the\s+past\s+\d+\s+seconds$/i,
     apply: () => ({ tags: [{ type: 'Condition', var: 'NoSummonedTotemsRecently' }] }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)if\s+Energy\s+Shield\s+Recharge\s+has\s+started\s+in\s+the\s+past\s+\d+\s+seconds$/i,
+    regex: /(?:\s*,\s*|\s+)if\s+Energy\s+Shield\s+Recharge\s+has\s+started(?:\s+in\s+the\s+past\s+\d+\s+seconds|\s+Recently)$/i,
     apply: () => ({ tags: [{ type: 'Condition', var: 'EnergyShieldRechargeStartedRecently' }] }),
   },
   {
+    regex: /(?:\s*,\s*|\s+)if\s+you\s+(?:haven't|have\s+not)\s+Dodge\s+Rolled\s+Recently$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Condition', var: 'DodgeRolledRecently', neg: true }] }),
+  },
+  {
     regex: /(?:\s*,\s*|\s+)if\s+you(?:'ve|\s+have)\s+Dodge\s+Rolled\s+Recently$/i,
+    game: 'poe2',
     apply: () => ({ tags: [{ type: 'Condition', var: 'DodgeRolledRecently' }] }),
   },
   {
@@ -1473,10 +1990,25 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
 
   // --- Enemy status conditions ("against <Status> Enemies") ---
   {
-    regex: new RegExp(`(?:\\s*,\\s*|\\s+)against\\s+${ENEMY_STATUS_PATTERN}\\s+Enem(?:y|ies)$`, 'i'),
+    regex: new RegExp(`(?:\\s*,\\s*|\\s+)against\\s+${ENEMY_STATUS_PATTERN}\\s+(?:Enem(?:y|ies)|targets?)$`, 'i'),
     apply: (m) => ({
       tags: [{ type: 'Condition', var: `Enemy${capFirst(m[1]!)}` }],
     }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)against\s+(?:Enemies|targets)\s+affected\s+by\s+Abyssal\s+Wasting$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Condition', var: 'EnemyAbyssalWasting' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)against\s+(?:Enemies|targets)\s+on\s+Consecrated\s+Ground$/i,
+    game: 'poe2',
+    apply: () => ({ tags: [{ type: 'Condition', var: 'EnemyOnConsecratedGround' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)against\s+(?:Enemies|targets)\s+(?:that\s+are\s+)?not\s+(Poisoned|Bleeding|Ignited|Chilled|Frozen|Shocked|Cursed)$/i,
+    game: 'poe2',
+    apply: (m) => ({ tags: [{ type: 'Condition', var: `Enemy${capFirst(m[1]!)}`, neg: true }] }),
   },
   {
     regex: /(?:\s*,\s*|\s+)against\s+(?:Rare\s+(?:and|or)\s+)?Unique\s+Enemies$/i,
@@ -1493,6 +2025,13 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
   {
     regex: /(?:\s*,\s*|\s+)against\s+Enemies\s+(?:that\s+are\s+)?not\s+on\s+Low\s+Life$/i,
     apply: () => ({ tags: [{ type: 'Condition', var: 'EnemyLowLife', neg: true }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)against\s+Enemies\s+affected\s+by\s+at\s+least\s+(\d+)\s+Poisons$/i,
+    game: 'poe2',
+    apply: (m) => ({
+      tags: [{ type: 'MultiplierThreshold', var: 'EnemyPoison', threshold: Number(m[1]) }],
+    }),
   },
   {
     regex: /(?:\s*,\s*|\s+)against\s+Enemies\s+affected\s+by\s+(?:Elemental\s+)?Ailments$/i,
@@ -1653,6 +2192,14 @@ export const STAGE2_PREFIX_SCOPE_RULES: readonly Stage2ScopeRule[] = [
   { regex: /^Attacks with Melee Weapons (?:deal |have |gain )/i, flags: ModFlag.Attack | ModFlag.WeaponMelee },
   { regex: /^Attacks with Ranged Weapons (?:deal |have |gain )/i, flags: ModFlag.Attack | ModFlag.WeaponRanged },
   { regex: /^Attacks with this Weapon (?:deal |have |gain )?/i, flags: ModFlag.Attack },
+  { regex: /^Hits with this [Ww]eapon (?:deal |have |gain )/i, game: 'poe2', flags: ModFlag.Attack | ModFlag.Hit },
+  { regex: /^Shapeshift Skills (?:deal |have |gain )/i, game: 'poe2', tags: [{ type: 'SkillType', skillType: 'Shapeshift' }] },
+  { regex: /^Invocated Spells (?:deal |have |gain )/i, game: 'poe2', flags: ModFlag.Spell, tags: [{ type: 'SkillType', skillType: 'Invocation' }] },
+  { regex: /^Golem Skills (?:deal |have |gain )/i, game: 'poe2', keywordFlags: KeywordFlag.Minion, tags: [{ type: 'SkillType', skillType: 'Golem' }] },
+  { regex: /^Nova Spells (?:deal |have |gain )/i, game: 'poe2', flags: ModFlag.Spell, tags: [{ type: 'SkillType', skillType: 'Nova' }] },
+  { regex: /^Movement Attack Skills (?:deal |have |gain )/i, game: 'poe2', flags: ModFlag.Attack, keywordFlags: KeywordFlag.Movement },
+  { regex: /^Spells which cost Life (?:deal |have |gain )/i, game: 'poe2', flags: ModFlag.Spell, tags: [{ type: 'Condition', var: 'SpellCostsLife' }] },
+  { regex: /^Golems Summoned in the past \d+ seconds (?:deal |have |gain )/i, game: 'poe2', actorScope: 'minion', keywordFlags: KeywordFlag.Minion, tags: [{ type: 'Condition', var: 'SummonedGolemRecently' }] },
 
   // Totem / Trap / Mine skill prefixes
   { regex: /^Attacks used by Totems (?:deal |have )/i, flags: ModFlag.Attack, keywordFlags: KeywordFlag.Totem },
@@ -1798,6 +2345,8 @@ export const STAGE2_SUFFIX_SCOPE_RULES: readonly Stage2ScopeRule[] = [
   { regex: /\s+(?:of|with|for) Minion Skills$/i, keywordFlags: KeywordFlag.Minion },
 
   // Element Skill suffixes
+  { regex: /\s+(?:with|of|for) Elemental Spells$/i, game: 'poe2', flags: ModFlag.Spell, keywordFlags: KeywordFlag.Fire | KeywordFlag.Cold | KeywordFlag.Lightning },
+  { regex: /\s+(?:with|of|for) Elemental Skills$/i, game: 'poe2', keywordFlags: KeywordFlag.Fire | KeywordFlag.Cold | KeywordFlag.Lightning },
   { regex: /\s+(?:with|of|for) Fire Spells$/i, flags: ModFlag.Spell, keywordFlags: KeywordFlag.Fire },
   { regex: /\s+(?:with|of|for) Cold Spells$/i, flags: ModFlag.Spell, keywordFlags: KeywordFlag.Cold },
   { regex: /\s+(?:with|of|for) Lightning Spells$/i, flags: ModFlag.Spell, keywordFlags: KeywordFlag.Lightning },
@@ -1808,6 +2357,93 @@ export const STAGE2_SUFFIX_SCOPE_RULES: readonly Stage2ScopeRule[] = [
   { regex: /\s+(?:with|of|for) Lightning Skills$/i, keywordFlags: KeywordFlag.Lightning },
   { regex: /\s+(?:with|of|for) Chaos Skills$/i, keywordFlags: KeywordFlag.Chaos },
   { regex: /\s+(?:with|of|for) Physical Skills$/i, keywordFlags: KeywordFlag.Physical },
+  { regex: /\s+(?:with|of|for) Unarmed Attacks$/i, game: 'poe2', flags: ModFlag.Attack, tags: [{ type: 'Condition', var: 'Unarmed' }] },
+  { regex: /\s+(?:with|of|for) Arrow Hits$/i, game: 'poe2', flags: ModFlag.Bow | ModFlag.Hit, keywordFlags: KeywordFlag.Arrow },
+  { regex: /\s+(?:with|of|for) Arrows(?: that Fork)?$/i, game: 'poe2', flags: ModFlag.Bow, keywordFlags: KeywordFlag.Arrow },
+  { regex: /\s+(?:with|of|for) non-Minion Skills$/i, game: 'poe2', tags: [{ type: 'SkillType', skillType: 'Minion', neg: true }] },
+  { regex: /\s+with Fire Damage$/i, game: 'poe2', keywordFlags: KeywordFlag.Fire },
+  { regex: /\s+with Cold Damage$/i, game: 'poe2', keywordFlags: KeywordFlag.Cold },
+  { regex: /\s+with Lightning Damage$/i, game: 'poe2', keywordFlags: KeywordFlag.Lightning },
+  { regex: /\s+with Chaos Damage$/i, game: 'poe2', keywordFlags: KeywordFlag.Chaos },
+  { regex: /\s+with Physical Damage$/i, game: 'poe2', keywordFlags: KeywordFlag.Physical },
+  { regex: /\s+with Elemental Damage$/i, game: 'poe2', keywordFlags: KeywordFlag.Fire | KeywordFlag.Cold | KeywordFlag.Lightning },
+];
+
+// ============================================================================
+// Stage 3C: Mid-Line Scope Extraction (between numeric form and MOD_NAME_TABLE)
+// Mirrors upstream PoB2 ModParser.lua scan() for compound stems like:
+//   "+4.5% to Fire Spell Critical Hit Chance"
+//   "+113% to Melee Critical Damage Bonus"
+//   "+14% to Critical Damage Bonus with Elemental Skills"
+//   "15% increased Hazard Critical Hit Chance"
+// ============================================================================
+
+export const MIDLINE_PREFIX_SCOPE_RULES: readonly Stage2ScopeRule[] = [
+  { regex: /^unarmed melee attack\s+/i, flags: ModFlag.Melee | ModFlag.Attack, tags: [{ type: 'Condition', var: 'Unarmed' }] },
+  { regex: /^unarmed attack\s+/i, flags: ModFlag.Attack, tags: [{ type: 'Condition', var: 'Unarmed' }] },
+  { regex: /^unarmed\s+/i, tags: [{ type: 'Condition', var: 'Unarmed' }] },
+  { regex: /^fire spell\s+/i, flags: ModFlag.Spell, keywordFlags: KeywordFlag.Fire },
+  { regex: /^cold spell\s+/i, flags: ModFlag.Spell, keywordFlags: KeywordFlag.Cold },
+  { regex: /^lightning spell\s+/i, flags: ModFlag.Spell, keywordFlags: KeywordFlag.Lightning },
+  { regex: /^chaos spell\s+/i, flags: ModFlag.Spell, keywordFlags: KeywordFlag.Chaos },
+  { regex: /^physical spell\s+/i, flags: ModFlag.Spell, keywordFlags: KeywordFlag.Physical },
+  { regex: /^elemental spell\s+/i, flags: ModFlag.Spell, keywordFlags: KeywordFlag.Fire | KeywordFlag.Cold | KeywordFlag.Lightning },
+  { regex: /^projectile attack\s+/i, flags: ModFlag.Projectile | ModFlag.Attack },
+  { regex: /^melee attack\s+/i, flags: ModFlag.Melee | ModFlag.Attack },
+  { regex: /^vaal skill\s+/i, tags: [{ type: 'SkillType', skillType: 'Vaal' }] },
+  { regex: /^hazard\s+/i, tags: [{ type: 'SkillType', skillType: 'Hazard' }] },
+  { regex: /^grenade\s+/i, tags: [{ type: 'SkillType', skillType: 'Grenade' }] },
+  { regex: /^brand\s+/i, tags: [{ type: 'SkillType', skillType: 'Brand' }] },
+  { regex: /^fire\s+/i, keywordFlags: KeywordFlag.Fire },
+  { regex: /^cold\s+/i, keywordFlags: KeywordFlag.Cold },
+  { regex: /^lightning\s+/i, keywordFlags: KeywordFlag.Lightning },
+  { regex: /^chaos\s+/i, keywordFlags: KeywordFlag.Chaos },
+  { regex: /^physical\s+/i, keywordFlags: KeywordFlag.Physical },
+  { regex: /^elemental\s+/i, keywordFlags: KeywordFlag.Fire | KeywordFlag.Cold | KeywordFlag.Lightning },
+  { regex: /^melee\s+/i, flags: ModFlag.Melee },
+  { regex: /^projectile\s+/i, flags: ModFlag.Projectile },
+  { regex: /^area\s+/i, flags: ModFlag.Area },
+  { regex: /^attack\s+/i, flags: ModFlag.Attack },
+  { regex: /^spell\s+/i, flags: ModFlag.Spell },
+  { regex: /^totem\s+/i, keywordFlags: KeywordFlag.Totem },
+  { regex: /^trap\s+/i, keywordFlags: KeywordFlag.Trap },
+  { regex: /^mine\s+/i, keywordFlags: KeywordFlag.Mine },
+  { regex: /^minion\s+/i, actorScope: 'minion', keywordFlags: KeywordFlag.Minion },
+  { regex: /^skeleton\s+/i, actorScope: 'minion', keywordFlags: KeywordFlag.Minion },
+  { regex: /^spectre\s+/i, actorScope: 'minion', keywordFlags: KeywordFlag.Minion },
+  { regex: /^golem\s+/i, actorScope: 'minion', keywordFlags: KeywordFlag.Minion },
+  { regex: /^bow\s+/i, flags: ModFlag.Bow },
+  { regex: /^wand\s+/i, flags: ModFlag.Wand },
+  { regex: /^claw\s+/i, flags: ModFlag.Claw },
+  { regex: /^dagger\s+/i, flags: ModFlag.Dagger },
+  { regex: /^sword\s+/i, flags: ModFlag.Sword },
+  { regex: /^axe\s+/i, flags: ModFlag.Axe },
+  { regex: /^mace\s+/i, flags: ModFlag.Mace },
+  { regex: /^quarterstaff\s+/i, flags: ModFlag.Quarterstaff },
+  { regex: /^crossbow\s+/i, flags: ModFlag.Crossbow },
+  { regex: /^staff\s+/i, flags: ModFlag.Staff },
+  { regex: /^global\s+/i },
+  { regex: /^additional\s+/i },
+  { regex: /^all\s+/i },
+];
+
+export const MIDLINE_SUFFIX_SCOPE_RULES: readonly Stage2ScopeRule[] = [
+  ...STAGE2_SUFFIX_SCOPE_RULES,
+  { regex: /\s+with Fire Damage$/i, keywordFlags: KeywordFlag.Fire },
+  { regex: /\s+with Cold Damage$/i, keywordFlags: KeywordFlag.Cold },
+  { regex: /\s+with Lightning Damage$/i, keywordFlags: KeywordFlag.Lightning },
+  { regex: /\s+with Chaos Damage$/i, keywordFlags: KeywordFlag.Chaos },
+  { regex: /\s+with Physical Damage$/i, keywordFlags: KeywordFlag.Physical },
+  { regex: /\s+with Elemental Damage$/i, keywordFlags: KeywordFlag.Fire | KeywordFlag.Cold | KeywordFlag.Lightning },
+  { regex: /\s+with this Weapon$/i, flags: ModFlag.Attack },
+  { regex: /\s+inflicted with this Weapon$/i, flags: ModFlag.Attack },
+  { regex: /\s+from\s+(?:your\s+)?Equipped\s+Body Armour$/i, slotScope: 'BodyArmour' },
+  { regex: /\s+from\s+(?:your\s+)?Equipped\s+Shield$/i, slotScope: 'Shield' },
+  { regex: /\s+from\s+(?:your\s+)?Equipped\s+Helmet$/i, slotScope: 'Helmet' },
+  { regex: /\s+from\s+(?:your\s+)?Equipped\s+Focus$/i, slotScope: 'Focus' },
+  { regex: /\s+from\s+(?:your\s+)?Equipped\s+Boots$/i, slotScope: 'Boots' },
+  { regex: /\s+from\s+(?:your\s+)?Equipped\s+Gloves$/i, slotScope: 'Gloves' },
+  { regex: /\s+on Enemies$/i },
 ];
 
 // ============================================================================
@@ -1834,6 +2470,9 @@ export const MOD_NAME_TABLE: Record<string, ModNameTarget> = {
   'strength requirement': { names: ['StrRequirement'] },
   'dexterity requirement': { names: ['DexRequirement'] },
   'intelligence requirement': { names: ['IntRequirement'] },
+  'strength and intelligence requirement': { names: ['StrRequirement', 'IntRequirement'] },
+  'strength and dexterity requirement': { names: ['StrRequirement', 'DexRequirement'] },
+  'dexterity and intelligence requirement': { names: ['DexRequirement', 'IntRequirement'] },
 
   // --- Life / Mana / Energy Shield / Ward / Spirit ---
   life: { names: ['Life'] },
@@ -1851,6 +2490,8 @@ export const MOD_NAME_TABLE: Record<string, ModNameTarget> = {
   'maximum ward': { names: ['Ward'] },
   'runic ward': { names: ['Ward'] },
   'maximum runic ward': { names: ['Ward'] },
+  'maximum divinity': { names: ['Divinity'] },
+  divinity: { names: ['Divinity'] },
   spirit: { names: ['Spirit'] },
   'maximum spirit': { names: ['Spirit'] },
   'maximum darkness': { names: ['Darkness'] },
@@ -1934,11 +2575,17 @@ export const MOD_NAME_TABLE: Record<string, ModNameTarget> = {
   'maximum spell block chance': { names: ['SpellBlockChanceMax'] },
   'chance to block attack and spell damage': { names: ['BlockChance', 'SpellBlockChance'] },
   'chance to block attacks and spells': { names: ['BlockChance', 'SpellBlockChance'] },
+  'chance to block projectile attack damage': { names: ['ProjectileBlockChance'], game: 'poe2' },
+  'to block projectile attack damage': { names: ['ProjectileBlockChance'], game: 'poe2' },
+  'block chance against projectiles': { names: ['ProjectileBlockChance'], game: 'poe2' },
+  'chance to block against projectiles': { names: ['ProjectileBlockChance'], game: 'poe2' },
   'chance to suppress spell damage': { names: ['SpellSuppressionChance'] },
   'to suppress spell damage': { names: ['SpellSuppressionChance'] },
   'amount of suppressed spell damage prevented': { names: ['SpellSuppressionEffect'] },
   'of suppressed spell damage': { names: ['SpellSuppressionEffect'] },
   'of damage from deflected hits': { names: ['DeflectedHitDamagePrevented'] },
+  'amount of damage prevented by deflection': { names: ['DeflectedHitDamagePrevented'] },
+  'to amount of damage prevented by deflection': { names: ['DeflectedHitDamagePrevented'] },
   'chance to evade': { names: ['EvadeChance'] },
   'chance to evade attacks': { names: ['EvadeChance'] },
   'chance to evade attack hits': { names: ['EvadeChance'] },
@@ -2007,6 +2654,11 @@ export const MOD_NAME_TABLE: Record<string, ModNameTarget> = {
   'damage taken when hit': { names: ['DamageTaken'] },
   'damage taken from damage over time': { names: ['DamageTakenOverTime'] },
   'damage over time taken': { names: ['DamageTakenOverTime'] },
+  'physical damage taken over time': { names: ['PhysicalDamageTakenOverTime'], game: 'poe2' },
+  'fire damage taken over time': { names: ['FireDamageTakenOverTime'], game: 'poe2' },
+  'cold damage taken over time': { names: ['ColdDamageTakenOverTime'], game: 'poe2' },
+  'lightning damage taken over time': { names: ['LightningDamageTakenOverTime'], game: 'poe2' },
+  'chaos damage taken over time': { names: ['ChaosDamageTakenOverTime'], game: 'poe2' },
   'physical damage taken': { names: ['PhysicalDamageTaken'] },
   'physical damage taken from hits': { names: ['PhysicalDamageTaken'] },
   'physical damage taken from attack hits': { names: ['PhysicalDamageTakenFromAttacks'] },
@@ -2016,6 +2668,7 @@ export const MOD_NAME_TABLE: Record<string, ModNameTarget> = {
   'lightning damage taken': { names: ['LightningDamageTaken'] },
   'chaos damage taken': { names: ['ChaosDamageTaken'] },
   'elemental damage taken': { names: ['ElementalDamageTaken'] },
+  'elemental damage taken from hits': { names: ['ElementalDamageTaken'], game: 'poe2' },
   'attack damage taken': { names: ['AttackDamageTaken'] },
   'spell damage taken': { names: ['SpellDamageTaken'] },
   'extra damage from critical strikes': { names: ['CritExtraDamageTaken'] },
@@ -2056,15 +2709,27 @@ export const MOD_NAME_TABLE: Record<string, ModNameTarget> = {
   'attack physical damage': { names: ['PhysicalDamage'], flags: ModFlag.Attack },
   'physical attack damage': { names: ['PhysicalDamage'], flags: ModFlag.Attack },
   'attack fire damage': { names: ['FireDamage'], flags: ModFlag.Attack },
+  'fire attack damage': { names: ['FireDamage'], flags: ModFlag.Attack },
   'attack cold damage': { names: ['ColdDamage'], flags: ModFlag.Attack },
+  'cold attack damage': { names: ['ColdDamage'], flags: ModFlag.Attack },
   'attack lightning damage': { names: ['LightningDamage'], flags: ModFlag.Attack },
+  'lightning attack damage': { names: ['LightningDamage'], flags: ModFlag.Attack },
   'attack chaos damage': { names: ['ChaosDamage'], flags: ModFlag.Attack },
+  'chaos attack damage': { names: ['ChaosDamage'], flags: ModFlag.Attack },
   'attack elemental damage': { names: ['ElementalDamage'], flags: ModFlag.Attack },
+  'elemental attack damage': { names: ['ElementalDamage'], flags: ModFlag.Attack },
   'spell physical damage': { names: ['PhysicalDamage'], flags: ModFlag.Spell },
+  'physical spell damage': { names: ['PhysicalDamage'], flags: ModFlag.Spell },
   'spell fire damage': { names: ['FireDamage'], flags: ModFlag.Spell },
+  'fire spell damage': { names: ['FireDamage'], flags: ModFlag.Spell },
   'spell cold damage': { names: ['ColdDamage'], flags: ModFlag.Spell },
+  'cold spell damage': { names: ['ColdDamage'], flags: ModFlag.Spell },
   'spell lightning damage': { names: ['LightningDamage'], flags: ModFlag.Spell },
+  'lightning spell damage': { names: ['LightningDamage'], flags: ModFlag.Spell },
   'spell chaos damage': { names: ['ChaosDamage'], flags: ModFlag.Spell },
+  'chaos spell damage': { names: ['ChaosDamage'], flags: ModFlag.Spell },
+  'spell elemental damage': { names: ['ElementalDamage'], flags: ModFlag.Spell },
+  'elemental spell damage': { names: ['ElementalDamage'], flags: ModFlag.Spell },
   'projectile damage': { names: ['Damage'], flags: ModFlag.Projectile },
   'projectile attack damage': { names: ['Damage'], flags: ModFlag.Projectile | ModFlag.Attack },
   'area damage': { names: ['Damage'], flags: ModFlag.Area },
@@ -2126,7 +2791,9 @@ export const MOD_NAME_TABLE: Record<string, ModNameTarget> = {
   'magnitude of non-damaging ailments you inflict': { names: ['NonDamagingAilmentMagnitude'] },
   'magnitude of ignite': { names: ['IgniteMagnitude'] },
   'magnitude of ignite you inflict': { names: ['IgniteMagnitude'] },
+  'magnitude of ignite inflicted': { names: ['IgniteMagnitude'] },
   'ignite magnitude': { names: ['IgniteMagnitude'] },
+  'decay inflicted': { names: ['DecayInflicted'] },
   'magnitude of bleeding': { names: ['BleedingMagnitude'] },
   'magnitude of bleeding you inflict': { names: ['BleedingMagnitude'] },
   'bleeding magnitude': { names: ['BleedingMagnitude'] },
@@ -2246,6 +2913,35 @@ export const MOD_NAME_TABLE: Record<string, ModNameTarget> = {
   'to avoid being chilled': { names: ['AvoidChill'] },
   'to avoid being shocked': { names: ['AvoidShock'] },
   'to avoid being ignited': { names: ['AvoidIgnite'] },
+  'to avoid physical damage from hits': { names: ['AvoidPhysicalDamageChance'], game: 'poe2' },
+  'to avoid fire damage from hits': { names: ['AvoidFireDamageChance'], game: 'poe2' },
+  'to avoid cold damage from hits': { names: ['AvoidColdDamageChance'], game: 'poe2' },
+  'to avoid lightning damage from hits': { names: ['AvoidLightningDamageChance'], game: 'poe2' },
+  'to avoid chaos damage from hits': { names: ['AvoidChaosDamageChance'], game: 'poe2' },
+  'to avoid elemental damage from hits': { names: ['AvoidElementalDamageChance'], game: 'poe2' },
+  'to avoid projectiles': { names: ['AvoidProjectilesChance'], game: 'poe2' },
+  'to avoid death from hits': { names: ['AvoidDeathFromHitsChance'], game: 'poe2' },
+  'to ignore enemy monster physical damage reduction': { names: ['EnemyPhysicalDamageReductionIgnoreChance'], game: 'poe2' },
+  'to defend with 200% of armour': { names: ['DefendWithDoubleArmourChance'], game: 'poe2' },
+  'to inflict withered': { names: ['WitherOnHitChance'], game: 'poe2' },
+  'to inflict withered with hits': { names: ['WitherOnHitChance'], flags: ModFlag.Hit, game: 'poe2' },
+  'to inflict fire exposure on hit': { names: ['FireExposureOnHitChance'], game: 'poe2' },
+  'to inflict cold exposure on hit': { names: ['ColdExposureOnHitChance'], game: 'poe2' },
+  'to inflict lightning exposure on hit': { names: ['LightningExposureOnHitChance'], game: 'poe2' },
+  'to inflict exposure': { names: ['ExposureOnHitChance'], game: 'poe2' },
+  'to cause poison on critical hit': { names: ['CritPoisonChance'], game: 'poe2' },
+  'to cause bleeding on critical hit': { names: ['CritBleedChance'], game: 'poe2' },
+  'to fork': { names: ['ForkChance'], flags: ModFlag.Projectile, game: 'poe2' },
+  'to chain': { names: ['ChainChance'], flags: ModFlag.Projectile, game: 'poe2' },
+  'duration of lightning ailments': { names: ['ShockDuration'], game: 'poe2' },
+  'duration of cold ailments': { names: ['ChillDuration', 'FreezeDuration'], game: 'poe2' },
+  'duration of fire ailments': { names: ['IgniteDuration'], game: 'poe2' },
+  'chill and freeze duration on enemies': { names: ['ChillDuration', 'FreezeDuration'], game: 'poe2' },
+  'chill and freeze duration': { names: ['ChillDuration', 'FreezeDuration'], game: 'poe2' },
+  'effect of withered on you': { names: ['SelfWitherEffect'], game: 'poe2' },
+  'magnitude of abyssal wasting you inflict': { names: ['AbyssalWastingMagnitude'], game: 'poe2' },
+  'magnitude of abyssal wasting': { names: ['AbyssalWastingMagnitude'], game: 'poe2' },
+  'shock chance': { names: ['ShockChance'], game: 'poe2' },
   'duration of ailments on enemies': { names: ['AilmentDuration'] },
   'duration of ailments': { names: ['AilmentDuration'] },
   'duration of damaging ailments': { names: ['AilmentDuration'] },
@@ -2298,6 +2994,13 @@ export const MOD_NAME_TABLE: Record<string, ModNameTarget> = {
   },
   'reload speed': { names: ['ReloadSpeed'], flags: ModFlag.Crossbow },
   'crossbow reload speed': { names: ['ReloadSpeed'], flags: ModFlag.Crossbow },
+  'weapon swap speed': { names: ['WeaponSwapSpeed'], game: 'poe2' },
+  'curse activation': { names: ['CurseActivationSpeed'], keywordFlags: KeywordFlag.Curse, game: 'poe2' },
+  'dodge roll distance': { names: ['DodgeRollDistance'], game: 'poe2' },
+  'metre to dodge roll distance': { names: ['DodgeRollDistance'], game: 'poe2' },
+  'metres to dodge roll distance': { names: ['DodgeRollDistance'], game: 'poe2' },
+  'second to base energy shield recharge delay': { names: ['EnergyShieldRechargeDelayFlat'], game: 'poe2' },
+  'seconds to base energy shield recharge delay': { names: ['EnergyShieldRechargeDelayFlat'], game: 'poe2' },
   'warcry speed': { names: ['WarcrySpeed'], keywordFlags: KeywordFlag.Warcry },
   'use speed': { names: ['UseSpeed'] },
   accuracy: { names: ['Accuracy'] },
@@ -2362,6 +3065,10 @@ export const MOD_NAME_TABLE: Record<string, ModNameTarget> = {
     baseNames: ['CritDamageBonusFlat'],
     keywordFlags: KeywordFlag.Totem,
   },
+  'thorns critical hit chance': {
+    names: ['ThornsCritChance'],
+    baseNames: ['ThornsBaseCritChance'],
+  },
   'thorns critical damage bonus': {
     names: ['ThornsCritDamageBonus'],
   },
@@ -2395,6 +3102,13 @@ export const MOD_NAME_TABLE: Record<string, ModNameTarget> = {
   'cost efficiency of skills': { names: ['CostEfficiency'] },
   'mana cost efficiency': { names: ['ManaCostEfficiency'] },
   'mana cost efficiency of skills': { names: ['ManaCostEfficiency'] },
+  'runic ward cost efficiency': { names: ['RunicWardCostEfficiency'], game: 'poe2' },
+  'rage cost efficiency': { names: ['RageCostEfficiency'], game: 'poe2' },
+  'rage cost': { names: ['RageCost'], game: 'poe2' },
+  'to rage cost': { names: ['RageCost'], game: 'poe2' },
+  'detonation time': { names: ['DetonationTime'], game: 'poe2' },
+  'surrounded area of effect': { names: ['SurroundedAreaOfEffect'], game: 'poe2' },
+  'effect duration': { names: ['Duration'], game: 'poe2' },
   'cooldown recovery': { names: ['CooldownRecovery'] },
   'cooldown recovery rate': { names: ['CooldownRecovery'] },
   'cooldown recovery speed': { names: ['CooldownRecovery'] },
@@ -2460,6 +3174,10 @@ export const MOD_NAME_TABLE: Record<string, ModNameTarget> = {
   'flask effect duration': { names: ['FlaskDuration'] },
   'charm effect duration': { names: ['CharmDuration'] },
   'flask charges gained': { names: ['FlaskChargesGained'] },
+  'charges gained': { names: ['FlaskChargesGained'], game: 'poe2' },
+  'maximum charges': { names: ['FlaskCharges'], game: 'poe2' },
+  'life recovered': { names: ['FlaskLifeRecovery'], game: 'poe2' },
+  'mana recovered': { names: ['FlaskManaRecovery'], game: 'poe2' },
   'flask charges used': { names: ['FlaskChargesUsed'] },
   'charges per use': { names: ['FlaskChargesUsed'] },
   'charges used': { names: ['FlaskChargesUsed'] },
@@ -2496,6 +3214,15 @@ export const MOD_NAME_TABLE: Record<string, ModNameTarget> = {
   'bonuses gained from equipped focus': { names: ['EffectOfBonusesFromFocus'] },
   'bonus gained from equipped focus': { names: ['EffectOfBonusesFromFocus'] },
   'effect of socketed jewels': { names: ['SocketedJewelEffect'] },
+  'effect of socketed soul cores': { names: ['SocketedAugmentEffect'] },
+  'effect of socketed augment items': { names: ['SocketedAugmentEffect'] },
+  'bonuses gained from equipped rings and amulets': { names: ['JewelleryEffect'] },
+  'effect of non-curse auras from your skills on your minions': { names: ['AuraEffectOnMinions'], keywordFlags: KeywordFlag.Aura | KeywordFlag.Minion },
+  'aspect of the avian buff effect': { names: ['AspectOfTheAvianBuffEffect'] },
+  'arctic armour buff effect': { names: ['ArcticArmourBuffEffect'] },
+  'effect of jewel socket passive skills containing corrupted magic jewels': { names: ['CorruptedMagicJewelEffect'] },
+  'effect of jewel socket passive skills containing corrupted rare jewels': { names: ['CorruptedRareJewelEffect'] },
+  'bonuses gained from shapeshifting forms': { names: ['ShapeshiftBonusEffect'] },
   'effect of buffs granted by your golems': { names: ['GolemBuffEffect'] },
   'effect of consecrated ground you create': { names: ['ConsecratedGroundEffect'] },
   'exposure effect': { names: ['ExposureEffect'] },
@@ -2531,6 +3258,9 @@ export const MOD_NAME_TABLE: Record<string, ModNameTarget> = {
   'power charge duration': { names: ['PowerChargeDuration'] },
   'frenzy charge duration': { names: ['FrenzyChargeDuration'] },
   'endurance charge duration': { names: ['EnduranceChargeDuration'] },
+  'endurance, frenzy and power charge duration': {
+    names: ['EnduranceChargeDuration', 'FrenzyChargeDuration', 'PowerChargeDuration'],
+  },
   'charge duration': { names: ['ChargeDuration'] },
   'maximum rage': { names: ['MaximumRage'] },
   'minimum rage': { names: ['MinimumRage'] },
@@ -2539,6 +3269,11 @@ export const MOD_NAME_TABLE: Record<string, ModNameTarget> = {
   'maximum valour': { names: ['MaxValour'] },
   'maximum intensity': { names: ['MaxIntensity'] },
   'maximum number of seals': { names: ['MaxUnleashSeals'] },
+  'maximum seals': { names: ['MaxUnleashSeals'] },
+  'maximum number of elemental infusions': { names: ['MaxElementalInfusions'] },
+  'maximum spirit charges': { names: ['MaxSpiritCharges'] },
+  'maximum stacks of puppet master': { names: ['MaxPuppetMasterStacks'] },
+  fortification: { names: ['Fortification'] },
 
   // --- Totem / Trap / Mine / Minion Limits & Utility ---
   'totem placement speed': { names: ['TotemPlacementSpeed'], keywordFlags: KeywordFlag.Totem },
@@ -2584,6 +3319,21 @@ export const MOD_NAME_TABLE: Record<string, ModNameTarget> = {
   'enemy stun threshold': { names: ['EnemyStunThreshold'] },
   'stun duration': { names: ['EnemyStunDuration'] },
   'stun duration on enemies': { names: ['EnemyStunDuration'] },
+  'stun duration on you': { names: ['SelfStunDuration'], game: 'poe2' },
+  'penalty to accuracy rating at range': { names: ['AccuracyDistancePenalty'], game: 'poe2' },
+  'ice crystal life': { names: ['IceCrystalLife'], game: 'poe2' },
+  'guard gained': { names: ['GuardGained'], game: 'poe2' },
+  'total power counted by warcries': { names: ['WarcryPowerCounted'], keywordFlags: KeywordFlag.Warcry, game: 'poe2' },
+  'rarity of items dropped by slain magic enemies': { names: ['LootRarity'], game: 'poe2' },
+  'rarity of items dropped by slain shocked enemies': { names: ['LootRarity'], game: 'poe2' },
+  'rarity of items dropped by frozen enemies': { names: ['LootRarity'], game: 'poe2' },
+  'quantity of items dropped by slain frozen enemies': { names: ['LootQuantity'], game: 'poe2' },
+  'quantity of items dropped by slain normal enemies': { names: ['LootQuantity'], game: 'poe2' },
+  'quantity of gold dropped by slain enemies': { names: ['GoldQuantity'], game: 'poe2' },
+  'longer perfect timing window': { names: ['PerfectTimingWindow'], game: 'poe2' },
+  'a longer perfect timing window': { names: ['PerfectTimingWindow'], game: 'poe2' },
+  'limit': { names: ['AdditionalCooldownUses'], game: 'poe2' },
+  'trap limit': { names: ['ActiveTrapLimit'], keywordFlags: KeywordFlag.Trap, game: 'poe2' },
   'stun buildup': { names: ['StunBuildup'] },
   'freeze buildup': { names: ['FreezeBuildup'] },
   'pin buildup': { names: ['PinBuildup'] },

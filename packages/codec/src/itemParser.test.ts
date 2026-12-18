@@ -292,11 +292,12 @@ describe('localized catalyst quality and rune clipboard regression', () => {
   });
 
   it.each(['poe1', 'poe2'] as const)('keeps CN/TW catalyst properties separate and baked mods stable in %s', game => {
-    for (const [header, catalyst, mod] of [
-      ['品质（闪电词缀）: +20% (augmented)', 'Lightning Modifiers', '+37% to Lightning Resistance'],
-      ['品質（屬性詞綴）: +20%', 'Attribute Modifiers', '+24 to Strength'],
-      ['品质(物理与混沌伤害词缀)：+20%', 'Physical and Chaos Modifiers', '24% increased Physical Damage'],
+    for (const [header, poe1Catalyst, poe2Catalyst, mod] of [
+      ['品质（闪电词缀）: +20% (augmented)', 'Lightning Modifiers', "Esh's", '+37% to Lightning Resistance'],
+      ['品質（屬性詞綴）: +20%', 'Attribute Modifiers', 'Adaptive', '+24 to Strength'],
+      ['品质(物理与混沌伤害词缀)：+20%', 'Physical and Chaos Modifiers', 'Physical and Chaos Modifiers', '24% increased Physical Damage'],
     ]) {
+      const catalyst = game === 'poe2' ? poe2Catalyst : poe1Catalyst;
       const first = parseItemText(['Rarity: RARE', 'Example Band', 'Gold Ring', header,
         ...(game === 'poe2' ? ['符文: 完美钢铁符文'] : []), 'Implicits: 0', mod].join('\n'), undefined, game)!;
       expect(first).toMatchObject({ quality: 0, catalyst, catalystQuality: 20, implicits: [], explicits: [mod] });
@@ -318,9 +319,10 @@ describe('localized catalyst quality and rune clipboard regression', () => {
   it.each(['poe1', 'poe2'] as const)('accepts actual CN and TW Ctrl+C sections in %s', game => {
     const cn = ['物品类别: 戒指', '稀有度: 稀有', '示例之环', 'Gold Ring', '--------',
       '品质（闪电词缀）: +20% (augmented)', '--------', '+37% 闪电抗性'].join('\n');
+    const expectedCatalyst = game === 'poe2' ? "Esh's" : 'Lightning Modifiers';
     for (const text of [cn, toTraditionalZh(cn)]) {
       const parsed = parseItemText(text, undefined, game)!;
-      expect(parsed).toMatchObject({ quality: 0, catalyst: 'Lightning Modifiers', catalystQuality: 20 });
+      expect(parsed).toMatchObject({ quality: 0, catalyst: expectedCatalyst, catalystQuality: 20 });
       expect([...parsed.implicits, ...parsed.explicits]).toEqual(['+37% to Lightning Resistance']);
       const formatted = formatItemToPobText(parsed, game);
       expect(formatItemToPobText(parseItemText(formatted, undefined, game)!, game)).toBe(formatted);

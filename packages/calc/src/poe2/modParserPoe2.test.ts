@@ -2464,5 +2464,167 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
         }),
       ]);
     });
+
+    it('parses PoE 2 1.0 item/flask/charm/ward/divinity/infusion/deflect/limit/recoup/crit-immunity families', () => {
+      const p2 = (line: string) => parseModLine(line, 'Item', { game: 'poe2' });
+
+      // Limits & Crossbow / Weapon Utility
+      expect(p2('Skills have +1 to Limit')).toEqual([
+        expect.objectContaining({ name: 'AdditionalCooldownUses', type: 'BASE', value: 1 }),
+      ]);
+      expect(p2('+2 to Limit for Elemental Skills')).toEqual([
+        expect.objectContaining({ name: 'AdditionalCooldownUses', type: 'BASE', value: 2 }),
+      ]);
+      expect(p2('Storm Skills have +1 to Limit')).toEqual([
+        expect.objectContaining({
+          name: 'AdditionalCooldownUses',
+          type: 'BASE',
+          value: 1,
+          tags: [{ type: 'SkillType', skillType: 'Storm' }],
+        }),
+      ]);
+      expect(p2('Fissure Skills have +1 to Limit')).toEqual([
+        expect.objectContaining({
+          name: 'AdditionalCooldownUses',
+          type: 'BASE',
+          value: 1,
+          tags: [{ type: 'SkillType', skillType: 'Fissure' }],
+        }),
+      ]);
+      expect(p2('+1 to Trap Limit')).toEqual([
+        expect.objectContaining({ name: 'ActiveTrapLimit', type: 'BASE', value: 1, keywordFlags: KeywordFlag.Trap }),
+      ]);
+      expect(p2('Loads 2 additional bolts')).toEqual([
+        expect.objectContaining({ name: 'CrossbowBoltCount', type: 'BASE', value: 2, flags: ModFlag.Crossbow }),
+      ]);
+      expect(p2('20% increased Weapon Swap Speed')).toEqual([
+        expect.objectContaining({ name: 'WeaponSwapSpeed', type: 'INC', value: 20 }),
+      ]);
+      expect(p2('+4 to Level of Despair Skills')).toEqual([
+        expect.objectContaining({ name: 'GemLevel:despair', type: 'BASE', value: 4 }),
+      ]);
+
+      // Runic Ward, Elemental Infusions, Divinity, Deflect/Parry, Rage
+      expect(p2('Regenerate 15 Runic Ward per second')).toEqual([
+        expect.objectContaining({ name: 'WardRegen', type: 'BASE', value: 15 }),
+      ]);
+      expect(p2('Recover 20 Runic Ward when you Block')).toEqual([
+        expect.objectContaining({ name: 'WardOnBlock', type: 'BASE', value: 20 }),
+      ]);
+      expect(p2('20% of Life Recovery from Flasks also applies to Runic Ward')).toEqual([
+        expect.objectContaining({ name: 'LifeFlaskRecoveryAppliesToWard', type: 'BASE', value: 20 }),
+      ]);
+      expect(p2('+1 to maximum number of Elemental Infusions')).toEqual([
+        expect.objectContaining({ name: 'MaxElementalInfusions', type: 'BASE', value: 1 }),
+      ]);
+      expect(p2('Convert 100% of maximum Energy Shield to maximum Divinity')).toEqual([
+        expect.objectContaining({ name: 'EsConvertToDivinity', type: 'BASE', value: 100 }),
+      ]);
+      expect(p2('Chance to Deflect is Lucky while on Low Life')).toEqual([
+        expect.objectContaining({
+          name: 'DeflectIsLucky',
+          type: 'FLAG',
+          value: true,
+          tags: [{ type: 'Condition', var: 'LowLife' }],
+        }),
+      ]);
+      expect(p2('Parried lasts for an additional +1 second')).toEqual([
+        expect.objectContaining({ name: 'ParriedDebuffDuration', type: 'BASE', value: 1 }),
+      ]);
+      expect(p2('Engage applies Parried on Hit while in Off-hand')).toEqual([
+        expect.objectContaining({
+          name: 'EngageAppliesParriedOnHit',
+          type: 'FLAG',
+          value: true,
+          tags: [{ type: 'Condition', var: 'OffHand' }],
+        }),
+      ]);
+      expect(p2('25% increased effects of Rage')).toEqual([
+        expect.objectContaining({ name: 'RageEffect', type: 'INC', value: 25 }),
+      ]);
+      expect(p2('20% reduced effect of Rage')).toEqual([
+        expect.objectContaining({ name: 'RageEffect', type: 'INC', value: -20 }),
+      ]);
+
+      // Flask & Charm Modifiers
+      expect(p2('Recover 8 Life when Used')).toEqual([
+        expect.objectContaining({ name: 'FlaskLifeOnUse', type: 'BASE', value: 8 }),
+      ]);
+      expect(p2('23% increased Charges gained')).toEqual([
+        expect.objectContaining({ name: 'FlaskChargesGained', type: 'INC', value: 23 }),
+      ]);
+      expect(p2('27% increased maximum Charges')).toEqual([
+        expect.objectContaining({ name: 'FlaskCharges', type: 'INC', value: 27 }),
+      ]);
+      expect(p2('56% more Recovery if used while on Low Life')).toEqual([
+        expect.objectContaining({
+          name: 'FlaskLifeRecoveryLowLife',
+          type: 'MORE',
+          value: 56,
+          tags: [{ type: 'Condition', var: 'LowLife' }],
+        }),
+      ]);
+      expect(p2('65% increased Life Recovered')).toEqual([
+        expect.objectContaining({ name: 'FlaskLifeRecovery', type: 'INC', value: 65 }),
+      ]);
+      expect(p2('22% of Recovery applied Instantly')).toEqual([
+        expect.objectContaining({ name: 'FlaskInstantRecoveryPct', type: 'BASE', value: 22 }),
+      ]);
+      expect(p2('Gains 0.15 Charges per Second')).toEqual([
+        expect.objectContaining({ name: 'FlaskChargesPerSec', type: 'BASE', value: 0.15 }),
+      ]);
+      expect(p2('Life Flask Effects are not removed when Unreserved Life is Filled')).toEqual([
+        expect.objectContaining({ name: 'LifeFlaskEffectNotRemoved', type: 'FLAG', value: true }),
+      ]);
+      expect(p2('Charms use no Charges')).toEqual([
+        expect.objectContaining({ name: 'CharmsUseNoCharges', type: 'FLAG', value: true }),
+      ]);
+
+      // Minion / Ally / Companion / Recoup / Ailment-Contribution / Crit-Immunity
+      expect(p2('20% of your Base Life Regeneration is granted to Allies in your Presence')).toEqual([
+        expect.objectContaining({ name: 'AllyLifeRegenFromPlayerBase', type: 'BASE', value: 20 }),
+      ]);
+      expect(p2('15% of damage Blocked is Recouped as Mana')).toEqual([
+        expect.objectContaining({ name: 'BlockedDamageRecoupedAsMana', type: 'BASE', value: 15 }),
+      ]);
+      expect(p2("5% of Damage from Hits is taken from your Spectres' Life before you")).toEqual([
+        expect.objectContaining({ name: 'DamageTakenFromSpectreBeforeLife', type: 'BASE', value: 5 }),
+      ]);
+      expect(p2("12% of Damage from Deflected Hits is taken from Damageable Companion's Life before you")).toEqual([
+        expect.objectContaining({ name: 'DamageTakenFromCompanionBeforeLife', type: 'BASE', value: 12 }),
+      ]);
+      expect(p2('All Damage from Hits Contributes to Chill Magnitude')).toEqual([
+        expect.objectContaining({ name: 'AllDamageContributesToChill', type: 'FLAG', value: true }),
+      ]);
+      expect(p2('All Damage from Hits Contributes to Freeze Buildup')).toEqual([
+        expect.objectContaining({ name: 'AllDamageContributesToFreeze', type: 'FLAG', value: true }),
+      ]);
+      expect(p2('All Damage from Hits Contributes to Shock Chance')).toEqual([
+        expect.objectContaining({ name: 'AllDamageContributesToShock', type: 'FLAG', value: true }),
+      ]);
+      expect(p2('Minions Break Armour equal to 2% of Physical damage dealt')).toEqual([
+        expect.objectContaining({
+          name: 'MinionBreakArmourFromPhysPct',
+          type: 'BASE',
+          value: 2,
+          keywordFlags: KeywordFlag.Minion,
+        }),
+      ]);
+      expect(p2('Leech Mana 20% slower')).toEqual([
+        expect.objectContaining({ name: 'ManaLeechRate', type: 'INC', value: -20 }),
+      ]);
+      expect(p2('You have no Critical Damage Bonus')).toEqual([
+        expect.objectContaining({ name: 'NoCritExtraDamage', type: 'FLAG', value: true }),
+      ]);
+      expect(p2('Take no Extra Damage from Critical Hits')).toEqual([
+        expect.objectContaining({ name: 'NoExtraDamageFromCrits', type: 'FLAG', value: true }),
+        expect.objectContaining({ name: 'ReduceCritExtraDamage', type: 'BASE', value: 100 }),
+      ]);
+      expect(p2('Enemies in your Presence have no Elemental Resistances')).toEqual([
+        expect.objectContaining({ name: 'EnemyFireResist', type: 'OVERRIDE', value: 0, target: 'enemy' }),
+        expect.objectContaining({ name: 'EnemyColdResist', type: 'OVERRIDE', value: 0, target: 'enemy' }),
+        expect.objectContaining({ name: 'EnemyLightningResist', type: 'OVERRIDE', value: 0, target: 'enemy' }),
+      ]);
+    });
   });
 });

@@ -9,6 +9,7 @@ import { collectSetupTree } from './setupTreeCollection.js';
  *   and build configuration (charges, onslaught, rage, custom mods) into a typed `CalcSetupResult`.
  */
 import {
+  getBaseWeaponSlotName,
   isSlotActiveForWeaponSet,
   KeywordFlag,
   ModFlag,
@@ -22,7 +23,7 @@ import {
   type PassiveTreeData,
   type WeaponSetId,
 } from '@webpob/core';
-import { getGemById } from '@webpob/data';
+import { getBaseItemStats, getGemById } from '@webpob/data';
 import { resolveGemLevelEntry } from './calcSharedHelpers.js';
 import {
   buildInactiveWeaponSetGemBonusDb,
@@ -32,6 +33,7 @@ import {
 import { applyPoolZeroingAndKeystoneRules, evaluateAurasAndWatchersEye } from './clusterAndReservation.js';
 import { type SpecialUniqueGearResult } from './equipmentAndFlasks.js';
 import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
+import { countPoe2EquipmentAugments } from './localItem.js';
 import { ModDB, evaluateAttributesTwoPass } from './modDb.js';
 import {
   evaluatePersistentBuffAndStanceSkills,
@@ -41,7 +43,7 @@ import {
 import { computePoe2BlasphemyCurseMultiplier } from './offenceUpgrade.js';
 import { injectCompiledGemMods } from './skillActorRuntime.js';
 import { spiritSkillAvailability } from './poe2/spiritReservation.js';
-import { evaluateTimelessJewels } from './timelessAndTattooRuntime.js';
+import { evaluateTimelessJewels, resolvePoe2ItemLocalRuneLines } from './timelessAndTattooRuntime.js';
 import {
   resolveCrystallisedOmniscience,
   type PreStatUniqueResult,
@@ -105,9 +107,34 @@ export function runCalcSetup(build: Build): CalcSetupResult {
     warnings, nodeOverrides, timelessEval,
   } = collectSetupTree({ build });
 
+  // Unlock local Bonded rune modifiers when Wisdom of the Maji / global Bonded is allocated,
+  // so both equipment setup and calcOffence receive bonded local weapon/armour runes.
+  const allowBondedLocalRunes =
+    build.game === 'poe2' &&
+    allAllocatedNodeDefs.some(
+      (n) =>
+        n.name.en.trim().toLowerCase() === 'wisdom of the maji' ||
+        (n.stats ?? []).some((s) => /gain the benefits of bonded modifiers/i.test(s)),
+    );
+  if (allowBondedLocalRunes) {
+    expandPoe2LocalRunes = (slot: string, rawInItem: Item): Item => {
+      const item = refreshPoe2ItemRunesFromDataset(rawInItem);
+      const localRuneLines = resolvePoe2ItemLocalRuneLines(slot, item, poe2RunesDataset, {
+        allowBonded: true,
+      });
+      return localRuneLines.length > 0
+        ? {
+            ...item,
+            localStatsPrecomputed: item.localStatsPrecomputed ?? false,
+            implicits: [...localRuneLines, ...item.implicits],
+          }
+        : item;
+    };
+  }
+
   // 3. Equipped Items & Active Utility Flasks (with PoB-authentic Local Armour/Weapon resolution)
   let {
-    nonFlaskEquippedForUniques, necromanticAegisMods, flaskEval, bodyArmourEquipped,
+    nonFlaskEquippedForUniques, necromanticAegisMods, flaskEval, charmEval, bodyArmourEquipped,
     bodyArmourHasLifeMod, usingShield, focusLocalEs, shieldLocalArmour,
     shieldLocalEvasion, socketColorTotals, totalSocketFilledCount, bodyArmourFilledRunes,
     socketColorBySlot, influenceCounts, equippedItems, shieldBaseBlock,
@@ -146,11 +173,34 @@ export function runCalcSetup(build: Build): CalcSetupResult {
   db.setEvalContext({ ...db.getEvalContext(), skillName: mainHitDef?.name.en,
     skillId: mainHitDef?.altIds?.find(id => id.endsWith('Player')) ?? mainHitDef?.altIds?.find(id => !/^(?:Metadata\/|SkillGem|SupportGem)/.test(id)) ?? mainHitDef?.id,
     skillPart: initialMainGroup?.gems.find(g => g.enabled)?.skillPart,
-    slotName: initialMainGroup?.slot,
-    items: Object.fromEntries(nonFlaskEquippedForUniques.map(({ slot, item }) => [slot, {
-      name: item.name, rarity: item.rarity, corrupted: item.corrupted,
-      modifierLines: [...item.implicits, ...item.explicits],
-    }])),
+    slotName: initialMainGroup?.slot ? getBaseWeaponSlotName(initialMainGroup.slot) : undefined,
+    items: Object.fromEntries(nonFlaskEquippedForUniques.map(({ slot, item }) => {
+      const normalizedSlot = getBaseWeaponSlotName(slot);
+      const baseMeta = getBaseItemStats(item.baseName, 0, build.game);
+      const itemType =
+        item.weaponStats?.weaponType ??
+        baseMeta?.itemType ??
+        (slot.includes('Jewel')
+          ? 'Jewel'
+          : slot === 'Arm' ||
+              slot === 'Leg' ||
+              slot.startsWith('Arm ') ||
+              slot.startsWith('Leg ') ||
+              slot.startsWith('Graft')
+            ? 'Graft'
+            : item.slotType);
+      const rawText = item.rawText ?? '';
+      return [normalizedSlot, {
+        name: item.name,
+        rarity: item.rarity,
+        corrupted: item.corrupted,
+        shaper: /^\s*Shaper Item\s*$/im.test(rawText),
+        elder: /^\s*Elder Item\s*$/im.test(rawText),
+        type: itemType,
+        modifierLines: [...item.implicits, ...item.explicits],
+        explicitLines: [...item.explicits],
+      }];
+    })),
   });
   evaluateAttributesTwoPass(db);
   if (mainHitDef && (mainHitDef.modFlags & ModFlag.Hit) !== 0 &&
@@ -1129,6 +1179,15 @@ export function runCalcSetup(build: Build): CalcSetupResult {
     mainWeaponType: mainWeaponResolved?.weaponType,
   });
   const totalSpiritReserved = auraEval.totalSpiritReserved;
+  // Re-sync PoE 2 equipment augment counters from filtered active equipment so
+  // reservation helpers cannot overwrite them with disabled slots (e.g. Bringer of Rain).
+  if (build.game === 'poe2') {
+    const activeAugments = countPoe2EquipmentAugments(
+      nonFlaskEquippedForUniques.map(({ item }) => item),
+    );
+    db.setMultiplier('IdolsInEquipment', activeAugments.idols);
+    db.setMultiplier('NonIdolAugmentsInEquipment', activeAugments.nonIdols);
+  }
   // Elemental Relics use monster-level aura gems, capped at minion level 85.
   // Their auras originate from the minion, so the player's outgoing aura effect does not apply.
   if (build.game === 'poe1' && initialMainGroup?.gems.some((gem) => gem.enabled &&
@@ -1747,7 +1806,7 @@ export function runCalcSetup(build: Build): CalcSetupResult {
     bodyLocalEs, bodyLocalEvasion, bodyLocalArmour, helmetLocalEs,
     helmetLocalArmour, helmetLocalEvasion, glovesLocalArmour, glovesLocalEvasion,
     glovesLocalEs, bootsLocalArmour, bootsLocalEvasion, bootsLocalEs,
-    shieldLocalEs, slotAttrReqs, beltCharmSlots, corruptedEquippedCount,
+    shieldLocalEs, slotAttrReqs, beltCharmSlots, charmEval, corruptedEquippedCount,
     tree, uniqueGearResult,
   });
 
