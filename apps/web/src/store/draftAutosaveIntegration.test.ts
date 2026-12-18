@@ -191,6 +191,11 @@ describe('draftAutosave store integration (Issue #41)', () => {
       cleanupPendingTimers.push(mod.clearPendingAutosaveForTest);
     }
   };
+  const loadStore = async () => {
+    const mod = await import('./useWebPobStore');
+    trackStoreCleanup(mod);
+    return mod;
+  };
 
   beforeEach(async () => {
     while (cleanupPendingTimers.length > 0) {
@@ -216,7 +221,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
 
   it('promotes starter sample to a draft ID on first user edit while keeping untouched samples intact', async () => {
     await registerSyntheticPoe2Tree('1_0');
-    const { useWebPobStore } = await import('./useWebPobStore');
+    const { useWebPobStore } = await loadStore();
 
     useWebPobStore.getState().loadSampleBuild('poe2');
     expect(useWebPobStore.getState().build.id).toBe('sample-poe2-spark');
@@ -232,7 +237,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
 
   it('protects Tab 1 draft against Tab 2 overwriting shared localStorage', async () => {
     await registerSyntheticPoe2Tree('1_0');
-    const { useWebPobStore: tab1Store } = await import('./useWebPobStore');
+    const { useWebPobStore: tab1Store } = await loadStore();
 
     // Tab 1 creates and edits Build A
     const buildA = { ...createEmptyBuild('poe2'), id: 'tab1-build-a', name: 'Tab 1 Mercenary' };
@@ -246,21 +251,21 @@ describe('draftAutosave store integration (Issue #41)', () => {
 
     // Tab 1 reloads (same sessionStorage, shared localStorage now holds Build B)
     vi.resetModules();
-    const { useWebPobStore: tab1Reloaded } = await import('./useWebPobStore');
+    const { useWebPobStore: tab1Reloaded } = await loadStore();
     expect(tab1Reloaded.getState().build.id).toBe('tab1-build-a');
     expect(tab1Reloaded.getState().build.name).toBe('Tab 1 Mercenary');
     expect(tab1Reloaded.getState().build.config.powerCharges).toBe(5);
   });
 
   it('preserves valid sessionStorage tabDraft when localStorage is missing or throws, and clears it only on explicit build reset (H1)', async () => {
-    const { useWebPobStore: store } = await import('./useWebPobStore');
+    const { useWebPobStore: store } = await loadStore();
     await store.getState().replaceBuild({ ...createEmptyBuild('poe2'), id: 'custom-temp', name: 'Temp Tab Draft' });
     expect(tabSessionStorage.getItem('webpob_tab_draft_v1')).not.toBeNull();
 
     // 1. Missing localStorage (e.g. cleared by browser eviction or another tab) -> MUST preserve tabDraft
     sharedLocalStorage.clear();
     vi.resetModules();
-    const { useWebPobStore: reloadedMissingLs } = await import('./useWebPobStore');
+    const { useWebPobStore: reloadedMissingLs } = await loadStore();
     expect(reloadedMissingLs.getState().build.id).toBe('custom-temp');
     expect(reloadedMissingLs.getState().build.name).toBe('Temp Tab Draft');
     expect(reloadedMissingLs.getState().autosaveStatus).toBe('saved');
@@ -279,7 +284,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
     };
     vi.stubGlobal('localStorage', securityBrokenLs);
     vi.resetModules();
-    const { useWebPobStore: reloadedThrowingLs } = await import('./useWebPobStore');
+    const { useWebPobStore: reloadedThrowingLs } = await loadStore();
     expect(reloadedThrowingLs.getState().build.id).toBe('custom-temp');
     expect(reloadedThrowingLs.getState().autosaveStatus).toBe('fallback-idb');
     expect(reloadedThrowingLs.getState().autosaveTabSessionOk).toBe(true);
@@ -290,7 +295,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
     const { markExplicitBuildReset } = await import('../storage/draftAutosave');
     markExplicitBuildReset();
     vi.resetModules();
-    const { useWebPobStore: reloadedAfterReset } = await import('./useWebPobStore');
+    const { useWebPobStore: reloadedAfterReset } = await loadStore();
     expect(reloadedAfterReset.getState().build.id).toBe('sample-poe1-arc');
     expect(tabSessionStorage.getItem('webpob_tab_draft_v1')).toBeNull();
   });
@@ -307,7 +312,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
     };
     vi.stubGlobal('localStorage', quotaBrokenLocalStorage);
 
-    const { useWebPobStore: store } = await import('./useWebPobStore');
+    const { useWebPobStore: store } = await loadStore();
     const { listDraftSnapshots, readTabDraft } = await import('../storage/draftAutosave');
 
     store.getState().updateConfig({ frenzyCharges: 6 });
@@ -327,13 +332,13 @@ describe('draftAutosave store integration (Issue #41)', () => {
 
     // Reloading the tab with localStorage still returning null recovers via tabDraft.storageFallback!
     vi.resetModules();
-    const { useWebPobStore: reloaded } = await import('./useWebPobStore');
+    const { useWebPobStore: reloaded } = await loadStore();
     expect(reloaded.getState().build.config.frenzyCharges).toBe(6);
     expect(reloaded.getState().autosaveStatus).toBe('fallback-idb');
   });
 
   it('saves a before-replace snapshot when replacing an edited build and supports restoring it', async () => {
-    const { useWebPobStore: store } = await import('./useWebPobStore');
+    const { useWebPobStore: store } = await loadStore();
     const { listDraftSnapshots } = await import('../storage/draftAutosave');
 
     const edited = { ...createEmptyBuild('poe2'), id: 'draft-poe2-edited', name: 'My Handcrafted Tactician', level: 88 };
@@ -362,7 +367,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
 
   it('preserves Issue #41 scenario: editing starter PoE 2 build to Mercenary/Tactician + passives across reload', async () => {
     await registerSyntheticPoe2Tree('1_0');
-    const { useWebPobStore: store } = await import('./useWebPobStore');
+    const { useWebPobStore: store } = await loadStore();
 
     // Start on PoE 2 starter sample (Sorceress / Stormweaver)
     store.getState().loadSampleBuild('poe2');
@@ -389,7 +394,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
     // Simulate reload (re-import store module with same localStorage & sessionStorage)
     vi.resetModules();
     await registerSyntheticPoe2Tree('1_0');
-    const { useWebPobStore: reloaded } = await import('./useWebPobStore');
+    const { useWebPobStore: reloaded } = await loadStore();
     const afterReload = reloaded.getState().build;
 
     expect(afterReload.id).toBe(beforeReload.id);
@@ -413,7 +418,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
     };
     vi.stubGlobal('window', mockWindow);
 
-    const { installDraftAutosaveLifecycle, PERIODIC_SNAPSHOT_INTERVAL_MS, useWebPobStore: store } = await import('./useWebPobStore');
+    const { installDraftAutosaveLifecycle, PERIODIC_SNAPSHOT_INTERVAL_MS, useWebPobStore: store } = await loadStore();
     expect(PERIODIC_SNAPSHOT_INTERVAL_MS).toBe(120_000);
     const { flushRegisteredDrafts } = await import('../utils/lazyWithRetry');
     const { listDraftSnapshots } = await import('../storage/draftAutosave');
@@ -447,7 +452,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
   });
 
   it('saveCurrentBuildToLibrary promotes sample IDs once without resetting camera epoch, updates in-place on repeated saves, preserves identity across undo/redo, and supports asNewCopy', async () => {
-    const { useWebPobStore: store } = await import('./useWebPobStore');
+    const { useWebPobStore: store } = await loadStore();
     const { listSavedBuilds } = await import('../storage/buildLibrary');
 
     const initialEpoch = store.getState().buildSessionEpoch;
@@ -515,7 +520,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
       length: 0,
     };
     vi.stubGlobal('localStorage', throwingLocalStorage);
-    const { useWebPobStore: failStore } = await import('./useWebPobStore');
+    const { useWebPobStore: failStore } = await loadStore();
     const failRes = await failStore.getState().saveCurrentBuildToLibrary();
     expect(failRes.ok).toBe(false);
     expect(failRes.storage).toBe('none');
@@ -549,7 +554,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
         },
       };
     });
-    const raceStoreMod = await import('./useWebPobStore');
+    const raceStoreMod = await loadStore();
     trackStoreCleanup(raceStoreMod);
     const { useWebPobStore: raceStore } = raceStoreMod;
     const { TAB_DRAFT_STORAGE_KEY } = await import('../storage/draftAutosave');
@@ -609,7 +614,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
       sessionStorage: throwingStorage,
     });
 
-    const { installDraftAutosaveLifecycle, useWebPobStore: noStorageStore } = await import('./useWebPobStore');
+    const { installDraftAutosaveLifecycle, useWebPobStore: noStorageStore } = await loadStore();
     const { refreshAppPreservingBuild } = await import('../utils/updateChecker');
     const teardown = installDraftAutosaveLifecycle();
     try {
@@ -672,7 +677,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
       sessionStorage: throwingStorage,
     });
 
-    const { installDraftAutosaveLifecycle: install2, useWebPobStore: store2 } = await import('./useWebPobStore');
+    const { installDraftAutosaveLifecycle: install2, useWebPobStore: store2 } = await loadStore();
     const { refreshAppPreservingBuild: refresh2 } = await import('../utils/updateChecker');
     const teardown2 = install2();
     try {
@@ -703,7 +708,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
       pickBestSkillInWorker: vi.fn(),
       warmCalcWorker: vi.fn(),
     }));
-    const calcStoreMod = await import('./useWebPobStore');
+    const calcStoreMod = await loadStore();
     trackStoreCleanup(calcStoreMod);
     const { useWebPobStore: calcStore } = calcStoreMod;
     const { createEmptyCalcOutput } = await import('../utils/emptyCalcOutput');
@@ -749,7 +754,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
     tabSessionStorage.clear();
     vi.resetModules();
     vi.stubGlobal('indexedDB', fakeIdb);
-    const { useWebPobStore: coldStore, checkRecoverableIdbDraft } = await import('./useWebPobStore');
+    const { useWebPobStore: coldStore, checkRecoverableIdbDraft } = await loadStore();
     await checkRecoverableIdbDraft();
     expect(coldStore.getState().build.id).toBe('sample-poe1-arc');
     expect(coldStore.getState().recoverableDraft?.build.id).toBe('draft-idb-only-1');
@@ -777,7 +782,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
 
     vi.resetModules();
     vi.stubGlobal('indexedDB', fakeIdb);
-    const { useWebPobStore: autoRestoreStore, checkRecoverableIdbDraft: checkAuto } = await import('./useWebPobStore');
+    const { useWebPobStore: autoRestoreStore, checkRecoverableIdbDraft: checkAuto } = await loadStore();
     await checkAuto();
     expect(autoRestoreStore.getState().build.id).toBe('draft-idb-only-1');
     expect(autoRestoreStore.getState().build.name).toBe('IDB Survived Build');
@@ -816,7 +821,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
     });
 
     try {
-      const { useWebPobStore: store } = await import('./useWebPobStore');
+      const { useWebPobStore: store } = await loadStore();
       await store.getState().replaceBuild({
         ...createEmptyBuild('poe2'),
         id: 'current-build',
@@ -861,7 +866,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
     vi.stubGlobal('indexedDB', undefined);
 
     vi.resetModules();
-    const { useWebPobStore: store } = await import('./useWebPobStore');
+    const { useWebPobStore: store } = await loadStore();
     expect(store.getState().lastAutosavedAt).toBeNull();
 
     store.getState().setBuildMeta({ name: 'All Storage Blocked' });
@@ -901,7 +906,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
       sessionStorage: tabSessionStorage,
     });
 
-    const { installDraftAutosaveLifecycle, useWebPobStore: store } = await import('./useWebPobStore');
+    const { installDraftAutosaveLifecycle, useWebPobStore: store } = await loadStore();
     const { forceHardRefreshApp, resetStaleAssetRecoveryForTest } = await import('../utils/lazyWithRetry');
     const { ErrorBoundary } = await import('../components/ErrorBoundary');
 
@@ -975,7 +980,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
       });
 
       const { installDraftAutosaveLifecycle, PERIODIC_SNAPSHOT_INTERVAL_MS, useWebPobStore: store } =
-        await import('./useWebPobStore');
+        await loadStore();
       const cleanup = installDraftAutosaveLifecycle();
 
       try {
@@ -1036,7 +1041,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
     vi.resetModules();
     vi.stubGlobal('indexedDB', undefined);
     await registerSyntheticPoe2Tree('1_0');
-    const lsOnlyMod = await import('./useWebPobStore');
+    const lsOnlyMod = await loadStore();
     trackStoreCleanup(lsOnlyMod);
     const { useWebPobStore: lsOnlyStore } = lsOnlyMod;
     const { listDraftSnapshots } = await import('../storage/draftAutosave');
@@ -1080,7 +1085,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
     vi.resetModules();
     vi.stubGlobal('indexedDB', undefined);
     await registerSyntheticPoe2Tree('1_0');
-    const failAllMod = await import('./useWebPobStore');
+    const failAllMod = await loadStore();
     trackStoreCleanup(failAllMod);
     const { useWebPobStore: failAllStore } = failAllMod;
     await failAllStore.getState().replaceBuild({
@@ -1210,7 +1215,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
     });
 
     try {
-      const { useWebPobStore: coldStore, checkRecoverableIdbDraft } = await import('./useWebPobStore');
+      const { useWebPobStore: coldStore, checkRecoverableIdbDraft } = await loadStore();
       const recoveryPromise = checkRecoverableIdbDraft();
       await idbReadEntered;
 
@@ -1266,7 +1271,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
     });
 
     try {
-      const { useWebPobStore: autoStore, checkRecoverableIdbDraft: checkAuto } = await import('./useWebPobStore');
+      const { useWebPobStore: autoStore, checkRecoverableIdbDraft: checkAuto } = await loadStore();
       const recoveryPromise2 = checkAuto();
       await idbReadEntered2;
 
@@ -1298,14 +1303,16 @@ describe('draftAutosave store integration (Issue #41)', () => {
         installDraftAutosaveLifecycle,
         PERIODIC_SNAPSHOT_INTERVAL_MS,
         useWebPobStore: store,
-      } = await import('./useWebPobStore');
+      } = await loadStore();
       const { listDraftSnapshots } = await import('../storage/draftAutosave');
 
       const cleanup = installDraftAutosaveLifecycle();
       try {
         // t = 0s: User edits to v1 -> 2.5s debounce writes BOTH latest AND history checkpoint for v1
         store.getState().setBuildMeta({ name: 'Checkpoint v1' });
-        await vi.advanceTimersByTimeAsync(2_650);
+        await vi.advanceTimersByTimeAsync(2_700);
+        await Promise.resolve();
+        await Promise.resolve();
 
         const snapsAfterV1 = await listDraftSnapshots();
         expect(
@@ -1364,7 +1371,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
     vi.stubGlobal('indexedDB', undefined);
     await registerSyntheticPoe2Tree('1_0');
 
-    const modA = await import('./useWebPobStore');
+    const modA = await loadStore();
     trackStoreCleanup(modA);
     const { useWebPobStore: storeA } = modA;
     const { listDraftSnapshots: listA } = await import('../storage/draftAutosave');
@@ -1400,7 +1407,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
     vi.stubGlobal('indexedDB', undefined);
     await registerSyntheticPoe2Tree('1_0');
 
-    const modB = await import('./useWebPobStore');
+    const modB = await loadStore();
     trackStoreCleanup(modB);
     const { useWebPobStore: storeB } = modB;
     expect(storeB.getState().build.id).toBe('sample-poe2-spark');
@@ -1475,7 +1482,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
       }),
     );
 
-    const mod = await import('./useWebPobStore');
+    const mod = await loadStore();
     trackStoreCleanup(mod);
     const { useWebPobStore: store } = mod;
 
@@ -1497,7 +1504,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
     // Case 1: LS works + IDB unavailable -> rescue survives removing webpob_state_v1, markExplicitBuildReset(), and reload
     vi.resetModules();
     vi.stubGlobal('indexedDB', undefined);
-    const { preserveBuildForExplicitReset } = await import('./useWebPobStore');
+    const { preserveBuildForExplicitReset } = await loadStore();
     const { markExplicitBuildReset, listDraftSnapshots } = await import('../storage/draftAutosave');
 
     const editedBuild = {
@@ -1520,7 +1527,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
 
     vi.resetModules();
     vi.stubGlobal('indexedDB', undefined);
-    const { useWebPobStore: reloadedStore } = await import('./useWebPobStore');
+    const { useWebPobStore: reloadedStore } = await loadStore();
     const { listDraftSnapshots: listAfterReload } = await import('../storage/draftAutosave');
 
     // Active build resets to default starter sample...
@@ -1548,7 +1555,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
     vi.stubGlobal('localStorage', throwingLs);
     vi.resetModules();
     vi.stubGlobal('indexedDB', undefined);
-    const { preserveBuildForExplicitReset: preserveWhenBroken } = await import('./useWebPobStore');
+    const { preserveBuildForExplicitReset: preserveWhenBroken } = await loadStore();
     expect(await preserveWhenBroken(editedBuild, 'zh-CN')).toBe(false);
     expect(await preserveWhenBroken(getSampleBuild('poe1'), 'zh-CN')).toBe(true);
     expect(await listDraftSnapshots()).toBeDefined();
@@ -1590,7 +1597,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
     vi.resetModules();
     stubTreeFetch();
 
-    const mod1 = await import('./useWebPobStore');
+    const mod1 = await loadStore();
     trackStoreCleanup(mod1);
     await mod1.useWebPobStore.getState().ensureOfficialDataLoaded('poe2', '0_5');
     expect(mod1.useWebPobStore.getState().build.tree.weaponSet1NodeIds).toEqual([54447, 44871]);
@@ -1615,7 +1622,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
     vi.resetModules();
     stubTreeFetch();
 
-    const mod2 = await import('./useWebPobStore');
+    const mod2 = await loadStore();
     trackStoreCleanup(mod2);
     const { listDraftSnapshots: listAfterRepair } = await import('../storage/draftAutosave');
     await mod2.useWebPobStore.getState().ensureOfficialDataLoaded('poe2', '0_5');
@@ -1676,7 +1683,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
     });
 
     try {
-      const mod = await import('./useWebPobStore');
+      const mod = await loadStore();
       trackStoreCleanup(mod);
       const { useWebPobStore: store } = mod;
 
@@ -1704,6 +1711,73 @@ describe('draftAutosave store integration (Issue #41)', () => {
       expect(store.getState().build.id).not.toBe('saved-build-b');
     } finally {
       vi.doUnmock('../storage/draftAutosave');
+    }
+  });
+
+  it('ensureOfficialDataLoaded({ forUrlImport: true }) never bumps buildMutationSeq or mutates outgoing custom build during URL import preload', async () => {
+    const customPoe2 = {
+      ...createEmptyBuild('poe2'),
+      id: 'existing-custom-poe2',
+      name: 'Existing Custom PoE 2 Build',
+      tree: {
+        ...createEmptyBuild('poe2').tree,
+        treeVersion: '1_0',
+        allocatedNodeIds: [50459],
+      },
+    };
+    sharedLocalStorage.setItem(
+      'webpob_state_v1',
+      JSON.stringify({ build: customPoe2, locale: 'zh-CN' }),
+    );
+    sharedLocalStorage.setItem('webpob_poe2_tree_epoch', '1_0');
+
+    vi.resetModules();
+    vi.doMock('@webpob/data', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('@webpob/data')>();
+      return {
+        ...actual,
+        hasOfficialTreeLoaded: () => false,
+        loadDataManifest: async () => ({ hashes: {}, games: {} }),
+        loadOfficialClasses: async () => [],
+        loadOfficialTree: async () => ({
+          version: '1_0',
+          classStartNodeIds: { Shadow: 50459 },
+          nodes: { 50459: { id: 50459, name: 'Shadow Start', out: [] } },
+        }),
+      };
+    });
+
+    try {
+      const mod = await loadStore();
+      trackStoreCleanup(mod);
+      const { useWebPobStore: store } = mod;
+
+      expect(store.getState().build.id).toBe('existing-custom-poe2');
+      const seqBefore = store.getState().getBuildMutationSeq();
+      const epochBefore = store.getState().buildSessionEpoch;
+
+      // URL import preload for the same game/version MUST NOT commit the outgoing custom build
+      // or bump buildMutationSeq (otherwise App.tsx abortIfStale() would falsely cancel ?import=).
+      await store.getState().ensureOfficialDataLoaded('poe2', 'latest', { forUrlImport: true });
+
+      expect(store.getState().getBuildMutationSeq()).toBe(seqBefore);
+      expect(store.getState().buildSessionEpoch).toBe(epochBefore);
+      expect(store.getState().build.id).toBe('existing-custom-poe2');
+
+      // Subsequent replaceBuild from URL importer with expectedMutationSeq MUST succeed.
+      const imported = {
+        ...createEmptyBuild('poe2'),
+        id: 'url-imported-build',
+        name: 'Imported From Share Link',
+      };
+      const replaced = await store.getState().replaceBuild(imported, {
+        expectedMutationSeq: seqBefore,
+        expectedSessionEpoch: epochBefore,
+      });
+      expect(replaced).toBe(true);
+      expect(store.getState().build.id).toBe('url-imported-build');
+    } finally {
+      vi.doUnmock('@webpob/data');
     }
   });
 });

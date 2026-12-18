@@ -191,7 +191,11 @@ interface WebPobState {
   transformBuild: (updater: (cur: Build) => Build) => void;
   undo: () => void;
   redo: () => void;
-  ensureOfficialDataLoaded: (game?: GameId, treeVersion?: string) => Promise<void>;
+  ensureOfficialDataLoaded: (
+    game?: GameId,
+    treeVersion?: string,
+    options?: { forUrlImport?: boolean },
+  ) => Promise<void>;
   ensureBuildCodecDataLoaded: (game?: GameId) => Promise<void>;
   ensureSecondaryDataLoaded: (game?: GameId) => Promise<void>;
   ensureLocaleOverlayLoaded: (game?: GameId, locale?: Locale) => Promise<void>;
@@ -217,7 +221,7 @@ interface WebPobState {
       expectedSessionEpoch?: number;
       isCancelled?: () => boolean;
     },
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   autoPickBestDpsSkill: () => Promise<BestDpsSkillSelection | null>;
 
   // Character & Tree
@@ -1525,9 +1529,10 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       }
     },
 
-    ensureOfficialDataLoaded: async (gameArg, treeVersionArg) => {
+    ensureOfficialDataLoaded: async (gameArg, treeVersionArg, options) => {
       const game = gameArg ?? get().build.game;
       const wantsLatest = treeVersionArg === 'latest';
+      const forUrlImport = Boolean(options?.forUrlImport);
       // For the active game, an omitted version means the selected tree, not latest.
       // Live importers (WeGame, Maxroll, Character) explicitly pass `'latest'` so a
       // previously saved historical build in localStorage (e.g. PoE 2 `0_5`) never
@@ -1536,7 +1541,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         ? 'latest'
         : (treeVersionArg ?? (get().build.game === game ? get().build.tree.treeVersion : undefined));
       const activeLocale = get().locale;
-      const pendingUrlImport = hasPendingUrlBuildImport();
+      const pendingUrlImport = forUrlImport || hasPendingUrlBuildImport();
       // Boot the calc Web Worker in parallel with main-thread Stage 1 data fetches.
       warmCalcWorker(game, wantsLatest ? undefined : effectiveVersion, activeLocale);
       // A specific historical tree version (or explicit `'latest'`) only short-circuits
@@ -1548,7 +1553,11 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           activeLocale === 'zh-TW' ? get().ensureLocaleOverlayLoaded(game, activeLocale) : Promise.resolve(),
         ]);
         const expectedVersion = wantsLatest ? getLatestTreeVersion(game) : effectiveVersion;
-        if (get().build.game === game && normalizeTreeVersion(get().build.tree.treeVersion) === normalizeTreeVersion(expectedVersion)) {
+        if (
+          !forUrlImport &&
+          get().build.game === game &&
+          normalizeTreeVersion(get().build.tree.treeVersion) === normalizeTreeVersion(expectedVersion)
+        ) {
           if (!officialLoadCount) set({ dataLoading: false });
           if (!get().calcReady) {
             const curBuild = get().build;
@@ -1565,7 +1574,9 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         return;
       }
       const activeBuild = get().build;
-      const affectsActiveBuild = activeBuild.game === game &&
+      const affectsActiveBuild =
+        !forUrlImport &&
+        activeBuild.game === game &&
         (!effectiveVersion || (!wantsLatest && activeBuild.tree.treeVersion === effectiveVersion));
       if (affectsActiveBuild) ++calcSeq;
       ++officialLoadCount;
@@ -1618,8 +1629,9 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             (cur.tree.weaponSet2NodeIds ?? []).filter((id) => Boolean(tree.nodes[id])).length +
             (cur.tree.weaponSet3NodeIds ?? []).filter((id) => Boolean(tree.nodes[id])).length;
           const validCount = validSharedCount + validWeaponSetCount;
-          if (untouchedStarter && hasPendingUrlBuildImport()) {
-            // The URL importer replaces this starter after critical data is ready.
+          if (forUrlImport || (untouchedStarter && hasPendingUrlBuildImport())) {
+            // The URL importer replaces the current build after critical data is ready;
+            // do not commit or bump buildMutationSeq on the outgoing build.
             set({ treeRevision: get().treeRevision + 1 });
           } else if (isStarterSample || validCount === 0) {
             if (untouchedStarter) {
@@ -1780,7 +1792,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         Boolean(options?.isCancelled?.()) ||
         (options?.expectedMutationSeq !== undefined && buildMutationSeq !== options.expectedMutationSeq) ||
         (options?.expectedSessionEpoch !== undefined && get().buildSessionEpoch !== options.expectedSessionEpoch);
-      if (isCallerGuardStale()) return;
+      if (isCallerGuardStale()) return false;
       if (!options?.fromColdStartRecovery) {
         userHasInteractedWithBuild = true;
       }
@@ -1798,19 +1810,19 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             buildMutationSeq !== startMutationSeq ||
             get().buildSessionEpoch !== startSessionEpoch
           ) {
-            return;
+            return false;
           }
           if (!idbOk) {
             set({
               autosaveStatus: 'error',
               lastManualSaveError: backupFailedErrorMessage(get().locale),
             });
-            return;
+            return false;
           }
           existingBuild = get().build;
         }
       }
-      if (isCallerGuardStale()) return;
+      if (isCallerGuardStale()) return false;
       let effectiveBuild = nextBuild;
       let preservedMainSkill = false;
       if (
@@ -1890,6 +1902,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           console.warn('[WebPoB] Auto-pick highest DPS skill failed:', err);
         }
       }
+      return true;
     },
 
     autoPickBestDpsSkill: async () => {
