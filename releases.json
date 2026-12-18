@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.39",
+      "tag": "v0.9.39",
+      "commit": "8f16e66",
+      "deploymentId": "90b68373-4dfb-49db-b212-29c50c62ce7b",
+      "previewUrl": "https://90b68373.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Complete zh-CN/zh-TW localization across Calcs, Config, Sidebar, and default labels (Issue #40), plus PoE 2 mixed Shared+WeaponSet cycle pruning and hover DPS preview parity",
+      "status": "active",
+      "deployedAt": "2026-12-18T05:24:24.671Z"
+    },
+    {
       "version": "0.9.38",
       "tag": "v0.9.38",
       "commit": "baf8f43",
@@ -11,7 +22,7 @@
       "previewUrl": "https://941a2283.webpob.pages.dev",
       "branch": "main",
       "notes": "PoE 2 1.0 hidden notable passive bridge connectivity (Aspect of the Sisters, Viridi's Boon, Vial of Tainted Blood, Master of the Arena), weapon-set unlock alignment, and consumed-Frenzy extra elemental damage calculation",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-18T03:48:21.461Z"
     },
     {
@@ -1037,5 +1048,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-18T03:48:21.461Z"
+  "updatedAt": "2026-12-18T05:24:24.671Z"
 }
