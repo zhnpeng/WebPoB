@@ -1,3 +1,7 @@
+## v0.9.38 - 2026-12-18
+
+- PoE 2 1.0 hidden notable passive bridge connectivity (Aspect of the Sisters, Viridi's Boon, Vial of Tainted Blood, Master of the Arena), weapon-set unlock alignment, and consumed-Frenzy extra elemental damage calculation
+
 ## v0.9.37 - 2026-12-18
 
 - PoE 2 1.0 Boosted-as-Empowered mechanics, Eviscerate/bottom-left passive hover & calc support, PoE 2 Boosted/Empowered config toggles, and 1.0 warcry uptime
