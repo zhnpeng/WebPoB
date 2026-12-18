@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.41",
+      "tag": "v0.9.41",
+      "commit": "4a793d9",
+      "deploymentId": "acbb3821-e511-4fe2-ab74-9c78c5c0b2e4",
+      "previewUrl": "https://acbb3821.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Fix Issue #41: eliminate silent auto-reload on stale assets and add multi-layer draft autosave & recovery",
+      "status": "active",
+      "deployedAt": "2026-12-18T08:42:47.162Z"
+    },
+    {
       "version": "0.9.40",
       "tag": "v0.9.40",
       "commit": "d2308f2",
@@ -11,7 +22,7 @@
       "previewUrl": "https://0580f799.webpob.pages.dev",
       "branch": "main",
       "notes": "Full EN/zh-CN/zh-TW localization fix across UI, PoE 2 runes/jewels/crafting, codec errors, and PoE 1 3.30 passive tree",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-18T06:57:02.242Z"
     },
     {
@@ -1059,5 +1070,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-18T06:57:02.242Z"
+  "updatedAt": "2026-12-18T08:42:47.162Z"
 }
