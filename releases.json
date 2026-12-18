@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.45",
+      "tag": "v0.9.45",
+      "commit": "1bf19e4",
+      "deploymentId": "a2def31d-a3a1-427d-a963-f8d96928dace",
+      "previewUrl": "https://a2def31d.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Redesign desktop TopBar responsive breakpoints and declutter actions to fix clipping at 1280/1536/1680px",
+      "status": "active",
+      "deployedAt": "2026-12-18T12:59:47.833Z"
+    },
+    {
       "version": "0.9.44",
       "tag": "v0.9.44",
       "commit": "0b7fcce",
@@ -11,7 +22,7 @@
       "previewUrl": "https://63e53210.webpob.pages.dev",
       "branch": "main",
       "notes": "Set periodic draft autosave snapshot interval to 2 minutes",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-18T11:47:02.391Z"
     },
     {
@@ -1103,5 +1114,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-18T11:47:02.391Z"
+  "updatedAt": "2026-12-18T12:59:47.833Z"
 }
