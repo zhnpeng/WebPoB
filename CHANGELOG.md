@@ -1,3 +1,7 @@
+## v0.9.43 - 2026-12-18
+
+- Disable background update probing, harden P0 reload/SW safety with AST guard, and add one-click Save + Ctrl/Cmd+S
+
 ## v0.9.42 - 2026-12-18
 
 - PoE 2 item parsing, canonical importers, local stats/charms & ModParser overhaul, plus zh-TW and TopBar polish
