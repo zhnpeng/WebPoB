@@ -583,8 +583,8 @@ export function CraftingSimulatorTab() {
       setActiveOmenIds([]);
       commitNextState(fresh, {
         en: `Created new ilvl ${fresh.itemLevel} ${targetBase} (${rarity}).`,
-        zh: `新建物等 ${fresh.itemLevel} 底材：${formatBaseDisplayName(targetBase, 'zh-CN')}（${rarity === 'NORMAL' ? '普通' : '稀有'}）。`,
-        zhTw: `新建物等 ${fresh.itemLevel} 基底：${formatBaseDisplayName(targetBase, 'zh-TW')}（${rarity === 'NORMAL' ? '普通' : '稀有'}）。`,
+        zh: `新建物等 ${fresh.itemLevel} 底材：${formatBaseDisplayName(targetBase, 'zh-CN')}（${rarity === 'NORMAL' ? '普通' : rarity === 'MAGIC' ? '魔法' : '稀有'}）。`,
+        zhTw: `新建物等 ${fresh.itemLevel} 基底：${formatBaseDisplayName(targetBase, 'zh-TW')}（${rarity === 'NORMAL' ? '普通' : rarity === 'MAGIC' ? '魔法' : '稀有'}）。`,
       });
     },
     [ctx, selectedBaseName, itemLevelInput, targetSlot, commitNextState],
@@ -926,9 +926,9 @@ export function CraftingSimulatorTab() {
         ok: false,
         text: uiText(
           locale,
-          `当前装备类型（${craftState.itemClass}）与目标槽位「${getSlotLabel(locale, targetSlot)}」不兼容，请切换对应底材或槽位。`,
-          `Current item class (${craftState.itemClass}) is incompatible with ${getSlotLabel(locale, targetSlot)}. Switch slot or base first.`,
-          `目前裝備類型（${craftState.itemClass}）與目標欄位「${getSlotLabel(locale, targetSlot)}」不相容，請切換對應基底或欄位。`,
+          `当前装备类型（${formatItemClassLabel(craftState.itemClass, locale)}）与目标槽位「${getSlotLabel(locale, targetSlot)}」不兼容，请切换对应底材或槽位。`,
+          `Current item class (${formatItemClassLabel(craftState.itemClass, locale)}) is incompatible with ${getSlotLabel(locale, targetSlot)}. Switch slot or base first.`,
+          `目前裝備類型（${formatItemClassLabel(craftState.itemClass, locale)}）與目標欄位「${getSlotLabel(locale, targetSlot)}」不相容，請切換對應基底或欄位。`,
         ),
       });
       return;
@@ -1266,7 +1266,7 @@ export function CraftingSimulatorTab() {
         >
           <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
           <p className="min-w-0 break-words">
-            <span className="font-semibold text-amber-200 mr-1.5">{t(locale, 'craft.disclaimerTitle')}：</span>
+            <span className="font-semibold text-amber-200 mr-1.5">{t(locale, 'craft.disclaimerTitle')}{uiText(locale, '：', ': ', '：')}</span>
             <span>{t(locale, 'craft.disclaimerBody')}</span>
           </p>
         </div>
@@ -1537,11 +1537,14 @@ export function CraftingSimulatorTab() {
               <Compass className="w-4 h-4 text-emerald-400 shrink-0" />
               <span className="text-xs font-bold text-emerald-200 truncate">
                 {uiText(locale, '跟练领航中：', 'Guided Route: ', '跟練領航中：')}
-                {locale === 'en'
-                  ? guidedSession.route.titleEn
-                  : locale === 'zh-TW'
-                    ? guidedSession.route.titleZhTw
-                    : guidedSession.route.titleZh}
+                {formatCraftText(
+                  locale === 'en'
+                    ? guidedSession.route.titleEn
+                    : locale === 'zh-TW'
+                      ? guidedSession.route.titleZhTw
+                      : guidedSession.route.titleZh,
+                  locale,
+                )}
               </span>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
@@ -1566,18 +1569,24 @@ export function CraftingSimulatorTab() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0 flex-1 space-y-0.5">
               <div className="text-xs font-bold text-amber-200 break-words">
-                {locale === 'en'
-                  ? liveGuidedAdvice.headlineEn
-                  : locale === 'zh-TW'
-                    ? liveGuidedAdvice.headlineZhTw
-                    : liveGuidedAdvice.headlineZh}
+                {formatCraftText(
+                  locale === 'en'
+                    ? liveGuidedAdvice.headlineEn
+                    : locale === 'zh-TW'
+                      ? liveGuidedAdvice.headlineZhTw
+                      : liveGuidedAdvice.headlineZh,
+                  locale,
+                )}
               </div>
               <div className="text-[11px] text-zinc-300 break-words">
-                {locale === 'en'
-                  ? liveGuidedAdvice.detailEn
-                  : locale === 'zh-TW'
-                    ? liveGuidedAdvice.detailZhTw
-                    : liveGuidedAdvice.detailZh}
+                {formatCraftText(
+                  locale === 'en'
+                    ? liveGuidedAdvice.detailEn
+                    : locale === 'zh-TW'
+                      ? liveGuidedAdvice.detailZhTw
+                      : liveGuidedAdvice.detailZh,
+                  locale,
+                )}
               </div>
             </div>
 
@@ -1617,7 +1626,7 @@ export function CraftingSimulatorTab() {
                 >
                   <span>{hit ? '✓' : '○'}</span>
                   <span className="truncate max-w-[220px]">
-                    [{t.side}≤T{t.maxTierRank > 10 ? '*' : t.maxTierRank}] {formatCraftText(label, locale)}
+                    [{t.side === 'P' ? uiText(locale, '前', 'P', '前') : uiText(locale, '后', 'S', '後')}≤T{t.maxTierRank > 10 ? '*' : t.maxTierRank}] {formatCraftText(label, locale)}
                   </span>
                 </span>
               );
@@ -1886,7 +1895,11 @@ export function CraftingSimulatorTab() {
                         ctx,
                       );
                       const name = formatCraftText(
-                        locale === 'en' ? ess.en : locale === 'zh-TW' ? ess.zhTw ?? ess.en : ess.zh ?? ess.en,
+                        locale === 'en'
+                          ? ess.en
+                          : locale === 'zh-TW'
+                            ? ess.zhTw ?? (ess.zh ? toTraditionalZh(ess.zh) : ess.en)
+                            : ess.zh ?? ess.en,
                         locale,
                       );
                       const preview = getEssencePreviewText(ess);
@@ -2171,7 +2184,7 @@ export function CraftingSimulatorTab() {
                 <div className="flex items-center gap-1.5 min-w-0">
                   <span className="text-xs font-bold text-purple-300 flex items-center gap-1">
                     <Flame className="w-3.5 h-3.5 shrink-0" />
-                    <span>{uiText(locale, '预兆激活栏', 'Active Omens', '預兆激活欄')}</span>
+                    <span>{uiText(locale, '预兆激活栏', 'Active Omens', '預兆啟用欄')}</span>
                   </span>
                   <span className="px-1.5 py-0.2 rounded text-[10px] bg-purple-500/12 border border-purple-400/30 text-purple-200">
                     {uiText(locale, '左旋=前缀 · 右旋=后缀', 'Sinistral=P · Dextral=S', '左旋=前綴 · 右旋=後綴')}
@@ -2224,7 +2237,7 @@ export function CraftingSimulatorTab() {
                     {activeOmensSummary.items.map((item) => (
                       <div key={item.id} className="break-words">
                         <span className="font-semibold text-amber-200">[{item.triggerLabel}]</span>{' '}
-                        <span className="font-semibold">{item.name}：</span>
+                        <span className="font-semibold">{item.name}{uiText(locale, '：', ': ', '：')}</span>
                         <span className="text-zinc-200">{item.description}</span>
                       </div>
                     ))}
@@ -2304,7 +2317,12 @@ export function CraftingSimulatorTab() {
                   <strong className={rarityTextColor}>{formatRarityLabel(craftState.rarity, locale)}</strong>
                 </span>
                 <span className="font-mono">
-                  iLvl {craftState.itemLevel} · P {craftState.prefixes.length}/{capacities.maxPrefixes} · S {craftState.suffixes.length}/{capacities.maxSuffixes}
+                  {uiText(
+                    locale,
+                    `物等 ${craftState.itemLevel} · 前 ${craftState.prefixes.length}/${capacities.maxPrefixes} · 后 ${craftState.suffixes.length}/${capacities.maxSuffixes}`,
+                    `iLvl ${craftState.itemLevel} · P ${craftState.prefixes.length}/${capacities.maxPrefixes} · S ${craftState.suffixes.length}/${capacities.maxSuffixes}`,
+                    `物等 ${craftState.itemLevel} · 前 ${craftState.prefixes.length}/${capacities.maxPrefixes} · 後 ${craftState.suffixes.length}/${capacities.maxSuffixes}`,
+                  )}
                 </span>
               </div>
               <div className="flex justify-center pt-1.5 pb-1" data-testid="craft-item-card-icon">
@@ -2330,7 +2348,7 @@ export function CraftingSimulatorTab() {
               <div className="text-[11px] text-zinc-400 flex flex-wrap items-center justify-center gap-2">
                 <span>{formatItemClassLabel(craftState.itemClass, locale)}</span>
                 {craftState.quality > 0 && (
-                  <span className="text-sky-300 font-mono">+{craftState.quality}% Q</span>
+                  <span className="text-sky-300 font-mono">+{craftState.quality}% {uiText(locale, '品质', 'Q', '品質')}</span>
                 )}
                 {craftState.catalystQuality > 0 && (
                   <span className="text-cyan-300 font-mono">
@@ -2365,11 +2383,11 @@ export function CraftingSimulatorTab() {
                           ((buildDelta.resolved.weaponStats.physicalMin + buildDelta.resolved.weaponStats.physicalMax) / 2) *
                             buildDelta.resolved.weaponStats.attacksPerSecond,
                         )}{' '}
-                        pDPS
+                        {uiText(locale, '物伤 DPS', 'pDPS', '物傷 DPS')}
                       </span>
                     </div>
                     <div className="text-[11px] text-zinc-400">
-                      {uiText(locale, '暴击率', 'Crit', '暴擊率')}: {buildDelta.resolved.weaponStats.critChance.toFixed(2)}% · APS: {buildDelta.resolved.weaponStats.attacksPerSecond.toFixed(2)}
+                      {uiText(locale, '暴击率', 'Crit', '暴擊率')}: {buildDelta.resolved.weaponStats.critChance.toFixed(2)}% · {uiText(locale, '攻速', 'APS', '攻速')}: {buildDelta.resolved.weaponStats.attacksPerSecond.toFixed(2)}
                     </div>
                   </>
                 )}
@@ -2400,7 +2418,7 @@ export function CraftingSimulatorTab() {
               <div className="border-t border-white/10 pt-2 text-center text-xs text-sky-200/90 space-y-0.5">
                 {craftState.implicits.map((imp, idx) => (
                   <div key={idx} className="break-words">
-                    {stripPoe2Markup(localizeStatLine(imp, locale, 'poe2'))}
+                    {formatCraftText(localizeStatLine(imp, locale, 'poe2'), locale)}
                   </div>
                 ))}
               </div>
@@ -2586,7 +2604,7 @@ export function CraftingSimulatorTab() {
                               DPS: {formatSignedNum(delta.dpsDeltaPct, 1)}% ({formatSignedNum(delta.dpsDelta)})
                             </span>
                             <span className={delta.ehpDelta >= 0 ? 'text-sky-300' : 'text-rose-300'}>
-                              EHP: {formatSignedNum(delta.ehpDelta)}
+                              {uiText(locale, '有效血池', 'EHP', '有效血池')}: {formatSignedNum(delta.ehpDelta)}
                             </span>
                           </div>
                         )}
@@ -2651,14 +2669,14 @@ export function CraftingSimulatorTab() {
             {buildDelta ? (
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-xs font-mono" data-testid="craft-build-delta">
                 <div className="rounded bg-[#121723] border border-[#232a3d] p-2">
-                  <div className="text-[10px] text-zinc-400">Full DPS</div>
+                  <div className="text-[10px] text-zinc-400">{uiText(locale, '全技能总 DPS', 'Full DPS', '全技能總 DPS')}</div>
                   <div className={`font-bold ${buildDelta.dpsDelta >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
                     {formatSignedNum(buildDelta.dpsDeltaPct, 1)}%
                   </div>
                   <div className="text-[10px] text-zinc-400">{formatSignedNum(buildDelta.dpsDelta)}</div>
                 </div>
                 <div className="rounded bg-[#121723] border border-[#232a3d] p-2">
-                  <div className="text-[10px] text-zinc-400">EHP</div>
+                  <div className="text-[10px] text-zinc-400">{uiText(locale, '有效血池', 'EHP', '有效血池')}</div>
                   <div className={`font-bold ${buildDelta.ehpDelta >= 0 ? 'text-sky-300' : 'text-rose-300'}`}>
                     {formatSignedNum(buildDelta.ehpDeltaPct, 1)}%
                   </div>
@@ -2794,11 +2812,11 @@ export function CraftingSimulatorTab() {
                 title={uiText(locale, '预览最低词缀等级截断（对应高阶/完美通货）', 'Minimum Modifier Level cutoff preview', '預覽最低詞綴等級截斷（對應高階/完美通貨）')}
               >
                 <option value={0}>Lv ≥ 1</option>
-                <option value={35}>Lv ≥ 35 (Greater)</option>
-                <option value={40}>Lv ≥ 40 (Ancient)</option>
-                <option value={44}>Lv ≥ 44 (Gr. Magic)</option>
-                <option value={50}>Lv ≥ 50 (Perfect)</option>
-                <option value={70}>Lv ≥ 70 (Pf. Magic)</option>
+                <option value={35}>{uiText(locale, 'Lv ≥ 35 (高阶)', 'Lv ≥ 35 (Greater)', 'Lv ≥ 35 (高階)')}</option>
+                <option value={40}>{uiText(locale, 'Lv ≥ 40 (远古)', 'Lv ≥ 40 (Ancient)', 'Lv ≥ 40 (遠古)')}</option>
+                <option value={44}>{uiText(locale, 'Lv ≥ 44 (高阶魔法)', 'Lv ≥ 44 (Gr. Magic)', 'Lv ≥ 44 (高階魔法)')}</option>
+                <option value={50}>{uiText(locale, 'Lv ≥ 50 (完美)', 'Lv ≥ 50 (Perfect)', 'Lv ≥ 50 (完美)')}</option>
+                <option value={70}>{uiText(locale, 'Lv ≥ 70 (完美魔法)', 'Lv ≥ 70 (Pf. Magic)', 'Lv ≥ 70 (完美魔法)')}</option>
               </select>
 
               <div className="relative flex-1 min-w-[110px]">
@@ -2868,7 +2886,7 @@ export function CraftingSimulatorTab() {
                                   : 'bg-amber-500/20 text-amber-200'
                               }`}
                             >
-                              {grp.side}
+                              {grp.side === 'P' ? uiText(locale, '前', 'P', '前') : uiText(locale, '后', 'S', '後')}
                             </span>
                             <span className="text-[10px] text-zinc-400 font-mono">
                               {grp.tiers.length} {uiText(locale, '阶', 'tiers', '階')}
@@ -3036,7 +3054,7 @@ export function CraftingSimulatorTab() {
                   </span>
                   {isActiveOmen && (
                     <span className="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-purple-500/25 border border-purple-400/55 text-purple-100">
-                      {uiText(locale, '已激活', 'Active', '已激活')}
+                      {uiText(locale, '已激活', 'Active', '已啟用')}
                     </span>
                   )}
                 </div>

@@ -7,7 +7,7 @@ import {
   resolvePoe1SpectreTailKey,
   type SpectreCompanionEntry,
 } from '@webpob/data';
-import { localizeText, uiText } from '@webpob/i18n';
+import { localizeText, toTraditionalZh, uiText } from '@webpob/i18n';
 import {
   getEffectivePoe1SpectreBuffStates,
   hasRaiseSpectreGem,
@@ -83,7 +83,7 @@ export function Poe1SpectreBuffsPanel({
               name: {
                 en: `${fallback.name.en.replace(/^Perfect\s+/i, '')} (${rawTail})`,
                 zh: `${fallback.name.zh.replace(/^完美/, '')}（${rawTail}）`,
-                zhTw: `${(fallback.name.zhTw ?? fallback.name.zh).replace(/^完美/, '')}（${rawTail}）`,
+                zhTw: `${(fallback.name.zhTw ?? toTraditionalZh(fallback.name.zh)).replace(/^完美/, '')}（${rawTail}）`,
               },
               summary: fallback.summary,
             }

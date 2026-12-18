@@ -5,6 +5,7 @@ import { recoverItemModSourceTagQueues } from '@webpob/codec';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
 import {
   getDefaultTradeStatus,
+  resolveLocalizedBaseName,
   resolveLocalizedItemDisplay,
   type TradeRealm,
   type TradeStatusOption,
@@ -25,6 +26,7 @@ export interface ExtractedTradeAffix {
   statId?: string;
   labelEn?: string;
   labelZh?: string;
+  labelZhTw?: string;
   rawValue?: number;
   minValue?: number;
   enabled: boolean;
@@ -852,7 +854,7 @@ export function extractItemTradeAffixes(
         const tags = stripAffixMetadataTags(part);
         const { cleaned } = tags;
         if (!cleaned || tags.isRune) continue;
-        if (/^(?:Corrupted|Mirrored|Unidentified|Split|Synthesised Item|已污染|已复制|未鉴定)$/i.test(cleaned)) {
+        if (/^(?:Corrupted|Mirrored|Unidentified|Split|Synthesised Item|已污染|已汙染|已复制|已複製|未鉴定|未鑑定)$/i.test(cleaned)) {
           continue;
         }
         const canonicalEn = normalizeStatLineToEn(cleaned).trim();
@@ -1091,6 +1093,7 @@ export interface RareItemTradeQueryOptions {
   item: Item;
   game: GameId;
   realm: TradeRealm;
+  locale?: Locale;
   league?: string;
   status?: TradeStatusOption;
   affixes: readonly ExtractedTradeAffix[];
@@ -1104,6 +1107,7 @@ export interface RareItemTradeQueryResult {
   queryJson: string;
   activeFilterCount: number;
   resolvedType?: string;
+  displayType?: string;
   resolvedCategory?: string;
   payload: {
     query: {
@@ -1134,6 +1138,7 @@ export function buildRareItemTradeQuery(options: RareItemTradeQueryOptions): Rar
     item,
     game,
     realm,
+    locale,
     league = '',
     status,
     affixes,
@@ -1145,6 +1150,7 @@ export function buildRareItemTradeQuery(options: RareItemTradeQueryOptions): Rar
   const effectiveStatus: TradeStatusOption = status ?? getDefaultTradeStatus(realm);
 
   let resolvedType: string | undefined;
+  let displayType: string | undefined;
   if (restrictBaseType) {
     if (realm === 'tencent') {
       const zh = resolveLocalizedItemDisplay(item, 'zh-CN', game);
@@ -1156,6 +1162,11 @@ export function buildRareItemTradeQuery(options: RareItemTradeQueryOptions): Rar
         ? (resolveBaseItemName(item.baseName, game) ?? item.baseName)
         : item.baseName;
       if (enBase.trim()) resolvedType = enBase.trim();
+    }
+    if (resolvedType) {
+      displayType = locale
+        ? (resolveLocalizedBaseName(item.baseName, locale, game, item.baseNameZh, item.baseNameZhTw).trim() || resolvedType)
+        : resolvedType;
     }
   }
 
@@ -1230,6 +1241,7 @@ export function buildRareItemTradeQuery(options: RareItemTradeQueryOptions): Rar
     queryJson,
     activeFilterCount: statFilters.length,
     resolvedType,
+    displayType,
     resolvedCategory,
     payload,
   };

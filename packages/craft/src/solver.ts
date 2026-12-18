@@ -5,6 +5,7 @@ import {
   type CompactItemModEntry,
   type ItemModPoolId,
 } from '@webpob/data';
+import { localizeStatLine, toTraditionalZh } from '@webpob/i18n';
 import { createBlankCraftingItem } from './itemBridge.js';
 import { resolveEssenceConcreteMod } from './operations.js';
 import {
@@ -288,9 +289,20 @@ export interface LiveNextStepAdvice {
 /* ========================= Goal Extraction & Available Group Discovery ========================= */
 
 function cleanModPreview(mod: CompactItemModEntry): { en: string; zh: string; zhTw: string } {
-  const en = mod.s.join(' / ');
-  const zh = (mod.sz && mod.sz.length > 0 ? mod.sz : mod.s).map(stripPoe2Markup).join(' / ');
-  const zhTw = (mod.stw && mod.stw.length > 0 ? mod.stw : mod.sz ?? mod.s).map(stripPoe2Markup).join(' / ');
+  const enLines = mod.s.map(stripPoe2Markup);
+  const en = enLines.join(' / ');
+  const zhLines =
+    mod.sz && mod.sz.length > 0
+      ? mod.sz.map(stripPoe2Markup)
+      : enLines.map((line) => stripPoe2Markup(localizeStatLine(line, 'zh-CN', 'poe2')));
+  const zh = zhLines.join(' / ');
+  const zhTwLines =
+    mod.stw && mod.stw.length > 0
+      ? mod.stw.map(stripPoe2Markup)
+      : mod.sz && mod.sz.length > 0
+        ? mod.sz.map((line) => toTraditionalZh(stripPoe2Markup(line)))
+        : enLines.map((line) => stripPoe2Markup(localizeStatLine(line, 'zh-TW', 'poe2')));
+  const zhTw = zhTwLines.join(' / ');
   return { en, zh, zhTw };
 }
 
@@ -1701,7 +1713,7 @@ function solveMdpForStrategy(
             materialsPerAttempt: { [bestEss.essence.id]: 1 },
             labelEn: `${bestEss.essence.en} (Magic→Rare 100% lock)`,
             labelZh: `${bestEss.essence.zh ?? bestEss.essence.en}（蓝升黄 100% 必出）`,
-            labelZhTw: `${bestEss.essence.zhTw ?? bestEss.essence.zh ?? bestEss.essence.en}（藍升黃 100% 必出）`,
+            labelZhTw: `${bestEss.essence.zhTw ?? (bestEss.essence.zh ? toTraditionalZh(bestEss.essence.zh) : bestEss.essence.en)}（藍升黃 100% 必出）`,
           },
           expectedExtraCostEx: 0,
           transitions: [{ toIdx: nextSt.idx, prob: 1 }],
@@ -1949,7 +1961,7 @@ function solveMdpForStrategy(
           cost += getMaterialPriceEx(cm.omenId, prices, ctx);
         }
         const essZh = swapEss.essence.zh ?? swapEss.essence.en;
-        const essTw = swapEss.essence.zhTw ?? essZh;
+        const essTw = swapEss.essence.zhTw ?? (swapEss.essence.zh ? toTraditionalZh(swapEss.essence.zh) : swapEss.essence.en);
         candList.push({
           spec: {
             kind: 'craft_action',

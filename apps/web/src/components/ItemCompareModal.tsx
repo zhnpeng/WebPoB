@@ -9,7 +9,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { getDisplayItemModEntries, stripItemModTags, type EquipmentSlotId, type Item, type ItemRarity, type Locale } from '@webpob/core';
+import { getDisplayItemModEntries, stripItemModTags, type EquipmentSlotId, type GameId, type Item, type ItemRarity, type Locale } from '@webpob/core';
 import { baseMatchesEquipmentSlot, getLocalizedBaseName, listBaseItemsForGame, resolveBaseItemName } from '@webpob/data';
 import { parseItemText } from '@webpob/codec';
 import { resolveItemEffectiveStats } from '@webpob/calc/localItem';
@@ -173,7 +173,7 @@ function StatSummary({
       {armourStats?.armour ? <span>{l('护甲', 'Armour')} {fmt(armourStats.armour)}</span> : null}
       {armourStats?.evasion ? <span>{l('闪避', 'Evasion')} {fmt(armourStats.evasion)}</span> : null}
       {armourStats?.energyShield ? (
-        <span className="text-sky-300">ES {fmt(armourStats.energyShield)}</span>
+        <span className="text-sky-300">{uiText(locale, '护盾', 'ES', '護盾')} {fmt(armourStats.energyShield)}</span>
       ) : null}
       {armourStats?.ward ? <span className="text-indigo-300">{l('结界', 'Ward')} {fmt(armourStats.ward)}</span> : null}
       {armourStats?.blockChance ? <span>{l('格挡', 'Block')} {fmt(armourStats.blockChance)}%</span> : null}
@@ -187,6 +187,71 @@ function StatSummary({
         </>
       ) : null}
     </div>
+  );
+}
+
+export function buildCompareBaseOptions(
+  allBases: ReadonlyArray<{ name: string }>,
+  locale: Locale,
+  game: GameId,
+): Array<{ name: string; value: string; hint?: string }> {
+  const counts = new Map<string, number>();
+  const localizedList = allBases.map((base) => {
+    const localized = resolveLocalizedBaseName(base.name, locale, game);
+    counts.set(localized, (counts.get(localized) ?? 0) + 1);
+    return { name: base.name, localized };
+  });
+  return localizedList.map(({ name, localized }) => {
+    const collides = locale !== 'en' && localized !== name && (counts.get(localized) ?? 0) > 1;
+    return {
+      name,
+      value: collides ? `${localized} [${name}]` : localized,
+      hint: locale !== 'en' && localized !== name ? name : undefined,
+    };
+  });
+}
+
+export function resolveCompareCanonicalBase(
+  inputBaseName: string,
+  source: Pick<Item, 'baseName' | 'baseNameZh' | 'baseNameZhTw'> | undefined,
+  allBases: ReadonlyArray<{ name: string }>,
+  locale: Locale,
+  game: GameId,
+): string {
+  const trimmed = inputBaseName.trim();
+  if (!trimmed) return '';
+  if (source) {
+    const sourceLocalized = resolveLocalizedBaseName(
+      source.baseName,
+      locale,
+      game,
+      source.baseNameZh,
+      source.baseNameZhTw,
+    ).trim();
+    if (
+      trimmed === source.baseName ||
+      trimmed === sourceLocalized ||
+      trimmed === `${sourceLocalized} [${source.baseName}]`
+    ) {
+      return source.baseName;
+    }
+  }
+  const bracketMatch = trimmed.match(/\[([^\]]+)\]$/);
+  if (bracketMatch) {
+    const candidateEn = bracketMatch[1]!.trim();
+    const matched = allBases.find((base) => base.name === candidateEn);
+    if (matched) return matched.name;
+  }
+  const exact = allBases.find((base) => base.name === trimmed);
+  if (exact) return exact.name;
+  return (
+    resolveBaseItemName(trimmed, game) ??
+    allBases.find(
+      (base) =>
+        resolveLocalizedBaseName(base.name, locale, game) === trimmed ||
+        getLocalizedBaseName(base.name, locale, game) === trimmed,
+    )?.name ??
+    trimmed
   );
 }
 
@@ -218,7 +283,7 @@ export function ItemCompareModal({
 
   const [draft, setDraft] = useState<CandidateDraft>(() => ({
     id: newId(),
-    name: 'New Item',
+    name: uiText(locale, '新装备', 'New Item', '新裝備'),
     baseName: '',
     rarity: 'RARE',
     quality: 20,
@@ -245,12 +310,17 @@ export function ItemCompareModal({
       : build.equipped[effectiveSlot];
     const source = initialItem ?? (equippedId ? build.items[equippedId] : undefined);
     if (source) {
-      setDraft(candidateDraft(source, newId()));
+      const nextDraft = candidateDraft(source, newId());
+      setDraft({
+        ...nextDraft,
+        baseName: resolveLocalizedBaseName(nextDraft.baseName, locale, build.game, source.baseNameZh, source.baseNameZhTw),
+      });
     } else if (isJewelMode) {
+      const rawJewelBase = build.game === 'poe2' ? 'Sapphire' : 'Cobalt Jewel';
       setDraft({
         id: newId(),
         name: l('新珠宝草案', 'New Jewel Draft'),
-        baseName: build.game === 'poe2' ? 'Sapphire' : 'Cobalt Jewel',
+        baseName: resolveLocalizedBaseName(rawJewelBase, locale, build.game),
         rarity: 'RARE',
         quality: 0,
         implicits: '',
@@ -264,10 +334,11 @@ export function ItemCompareModal({
           : category === 'armour'
             ? allBases.find((b) => baseMatchesEquipmentSlot(effectiveSlot, b.entry, build.game, b.name))?.name
             : undefined;
+      const rawSlotBase = base ?? FALLBACK_BASE[effectiveSlot] ?? '';
       setDraft({
         id: newId(),
         name: l('新装备草案', 'New Item Draft'),
-        baseName: base ?? FALLBACK_BASE[effectiveSlot] ?? '',
+        baseName: resolveLocalizedBaseName(rawSlotBase, locale, build.game),
         rarity: 'RARE',
         quality: 20,
         implicits: '',
@@ -294,11 +365,13 @@ export function ItemCompareModal({
     [equippedItem, build.game, build.level],
   );
 
+  const compareBaseOptions = useMemo(
+    () => buildCompareBaseOptions(allBases, locale, build.game),
+    [allBases, locale, build.game],
+  );
   const canonicalBase = useMemo(
-    () => resolveBaseItemName(draft.baseName.trim(), build.game)
-      ?? allBases.find(base => getLocalizedBaseName(base.name, locale, build.game) === draft.baseName.trim())?.name
-      ?? draft.baseName.trim(),
-    [draft.baseName, build.game, locale, allBases],
+    () => resolveCompareCanonicalBase(draft.baseName, draft.source, allBases, locale, build.game),
+    [draft.baseName, draft.source, allBases, locale, build.game],
   );
   const baseEntry = useMemo(
     () => allBases.find((b) => b.name === canonicalBase)?.entry,
@@ -333,7 +406,11 @@ export function ItemCompareModal({
       setPasteError(l('无法解析装备文本，请检查格式。', 'Could not parse item text. Check the format.'));
       return;
     }
-    setDraft(candidateDraft(parsed, newId()));
+    const nextDraft = candidateDraft(parsed, newId());
+    setDraft({
+      ...nextDraft,
+      baseName: resolveLocalizedBaseName(nextDraft.baseName, locale, build.game, parsed.baseNameZh, parsed.baseNameZhTw),
+    });
     setPasteError(null);
     setPasteText('');
     setPasteOpen(false);
@@ -482,7 +559,7 @@ export function ItemCompareModal({
                 {equippedItem.implicits.length > 0 && (
                   <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-sky-300">
                     {getDisplayItemModEntries(equippedItem.implicits, equippedItem.variant).map((entry, i) => (
-                      <div key={i}>{localizeStatLine(entry.text, locale)}</div>
+                      <div key={i}>{localizeStatLine(entry.text, locale, build.game)}</div>
                     ))}
                   </div>
                 )}
@@ -493,7 +570,7 @@ export function ItemCompareModal({
                         key={i}
                         className={entry.isCrafted ? 'text-cyan-300' : entry.isFractured ? 'text-amber-300' : ''}
                       >
-                        {localizeStatLine(entry.text, locale)}
+                        {localizeStatLine(entry.text, locale, build.game)}
                       </div>
                     ))}
                   </div>
@@ -604,7 +681,13 @@ export function ItemCompareModal({
               </span>
               <input value={draft.baseName} onChange={(event) => setDraft(d => ({ ...d, baseName: event.target.value }))}
                 list="compare-base-types" className="pob-input w-full rounded px-2 py-1.5 text-xs" />
-              <datalist id="compare-base-types">{allBases.map(base => <option key={base.name} value={base.name}>{resolveLocalizedBaseName(base.name, locale, build.game)}</option>)}</datalist>
+              <datalist id="compare-base-types">
+                {compareBaseOptions.map(opt => (
+                  <option key={opt.name} value={opt.value}>
+                    {opt.hint}
+                  </option>
+                ))}
+              </datalist>
               <span className="block text-[11px] text-zinc-400">
                 {l('修改基底、品质或词缀后，本地属性按所选基底重新计算；重新粘贴可保留游戏内属性。', 'Base, quality or modifier edits recalculate local properties from the selected base; paste again to retain in-game properties.')}
               </span>
@@ -654,7 +737,7 @@ export function ItemCompareModal({
                     .map(stripItemModTags)
                     .filter(Boolean)
                     .map((line, i) => (
-                      <div key={i}>{localizeStatLine(line, locale)}</div>
+                      <div key={i}>{localizeStatLine(line, locale, build.game)}</div>
                     ))}
                 </div>
               )}
@@ -664,7 +747,7 @@ export function ItemCompareModal({
                     .map(stripItemModTags)
                     .filter(Boolean)
                     .map((line, i) => (
-                      <div key={i}>{localizeStatLine(line, locale)}</div>
+                      <div key={i}>{localizeStatLine(line, locale, build.game)}</div>
                     ))
                 ) : (
                   <div className="text-zinc-500 italic">

@@ -305,7 +305,7 @@ export const SUB_SOCKET_JEWEL_PRESETS: readonly SubSocketJewelPreset[] = [
     name: 'Astral Prism',
     nameZh: '星界棱镜',
     baseName: 'Sapphire',
-    baseNameZh: '蓝宝石',
+    baseNameZh: '蓝玉',
     explicits: [
       '15% increased maximum Energy Shield',
       '12% increased Spell Damage',
@@ -319,7 +319,7 @@ export const SUB_SOCKET_JEWEL_PRESETS: readonly SubSocketJewelPreset[] = [
     name: 'Crimson Heart',
     nameZh: '绯红之心',
     baseName: 'Ruby',
-    baseNameZh: '红宝石',
+    baseNameZh: '红玉',
     explicits: [
       '15% increased Armour',
       '15% increased Melee Damage',
@@ -333,7 +333,7 @@ export const SUB_SOCKET_JEWEL_PRESETS: readonly SubSocketJewelPreset[] = [
     name: 'Gale Shard',
     nameZh: '疾风碎片',
     baseName: 'Emerald',
-    baseNameZh: '绿宝石',
+    baseNameZh: '翡翠',
     explicits: [
       '15% increased Evasion Rating',
       '12% increased Projectile Damage',

@@ -646,7 +646,7 @@ export function resolvePoe1TimelessPassiveNameZh(
   if (direct) return direct;
   const fromTree = treeNameIndex?.get(key);
   if (fromTree) return fromTree;
-  const localized = localizeStatLine(trimmed, 'zh-CN');
+  const localized = localizeStatLine(trimmed, 'zh-CN', 'poe1');
   if (HAS_CJK_RE.test(localized)) return localized;
   return `永恒替换天赋（${trimmed}）`;
 }
@@ -791,7 +791,7 @@ export function buildPoe1TimelessNodeAnnotations(
           statsZh:
             localizedKs && localizedKs.stats.length === runtimeSpec.descriptionLines.length
               ? [...localizedKs.statsZh]
-              : runtimeSpec.descriptionLines.map((line) => localizeStatLine(line, 'zh-CN')),
+              : runtimeSpec.descriptionLines.map((line) => localizeStatLine(line, 'zh-CN', 'poe1')),
         }
       : localizedKs;
 

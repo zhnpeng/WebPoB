@@ -1107,7 +1107,10 @@ export function SkillsTab() {
     try {
       const picked = await autoPickBestDpsSkill();
       if (picked && picked.totalDps > 0) {
-        const wsTag = build.game === 'poe2' ? `WS${picked.activeWeaponSet} · ` : '';
+        const wsTag =
+          build.game === 'poe2'
+            ? uiText(locale, `武器组 ${picked.activeWeaponSet} · `, `WS${picked.activeWeaponSet} · `, `武器組 ${picked.activeWeaponSet} · `)
+            : '';
         const pickedLabel = localizeText(picked.skillName, locale);
         setAutoPickNote(
           uiText(
@@ -1248,17 +1251,21 @@ export function SkillsTab() {
     const rows = [...breakdown]
       .filter((row) => row.dps > 0)
       .sort((a, b) => b.dps - a.dps)
-      .map((row, index) => ({
-        ...row,
-        rowKey: `${row.groupId}:${index}`,
-        label: breakdown.filter(entry => entry.groupId === row.groupId).length > 1
-          ? `${row.label} · ${localizeText(row.skillName, locale)}` : row.label,
-        sharePct: fullDps > 0 ? (row.dps / fullDps) * 100 : 0,
-        color: FULL_DPS_SHARE_COLORS[index % FULL_DPS_SHARE_COLORS.length]!,
-      }));
+      .map((row, index) => {
+        const groupIdx = build.skills.findIndex((g) => g.id === row.groupId);
+        const formattedLabel = formatSkillGroupLabel(row.label, groupIdx >= 0 ? groupIdx + 1 : index + 1, locale);
+        return {
+          ...row,
+          rowKey: `${row.groupId}:${index}`,
+          label: breakdown.filter(entry => entry.groupId === row.groupId).length > 1
+            ? `${formattedLabel} · ${localizeText(row.skillName, locale)}` : formattedLabel,
+          sharePct: fullDps > 0 ? (row.dps / fullDps) * 100 : 0,
+          color: FULL_DPS_SHARE_COLORS[index % FULL_DPS_SHARE_COLORS.length]!,
+        };
+      });
     if (rows.length === 0) return null;
     return { fullDps, rows, groupCount: new Set(rows.map(row => row.groupId)).size };
-  }, [calc, locale]);
+  }, [calc, locale, build.skills]);
 
   const applyGemPreset = (groupId: string, preset: SkillGroupGemPreset) => {
     const target = build.skills.find((g) => g.id === groupId);
@@ -1429,7 +1436,7 @@ export function SkillsTab() {
             type="button"
             onClick={() => setAutoPickNote(null)}
             className="text-emerald-300/70 hover:text-emerald-100 cursor-pointer"
-            aria-label="Dismiss"
+            aria-label={uiText(locale, '关闭提示', 'Dismiss', '關閉提示')}
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -2412,7 +2419,7 @@ export function SkillsTab() {
                               </span>
                               <span className="font-mono text-[11px] text-amber-300 shrink-0">
                                 Lv.{sup.level}
-                                {sup.quality > 0 ? ` Q${sup.quality}%` : ''}
+                                {sup.quality > 0 ? uiText(locale, ` 品质 ${sup.quality}%`, ` Q${sup.quality}%`, ` 品質 ${sup.quality}%`) : ''}
                               </span>
                             </div>
                             <span
@@ -2444,7 +2451,7 @@ export function SkillsTab() {
                             data-testid="item-socketed-bonus-chip"
                             className="rounded border border-sky-500/35 bg-sky-950/25 px-2 py-0.5 text-[11px] text-sky-200 break-words max-w-full"
                           >
-                            {localizeStatLine(line, locale)}
+                            {localizeStatLine(line, locale, build.game)}
                           </span>
                         ))}
                       </div>

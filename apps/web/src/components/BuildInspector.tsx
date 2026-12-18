@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { X } from "lucide-react";
-import type { ModType } from "@webpob/core";
+import type { Locale, ModType } from "@webpob/core";
 import { getTreeForGame } from "@webpob/data";
 import { uiText } from "@webpob/i18n";
 import { useWebPobStore } from "../store/useWebPobStore";
@@ -28,6 +28,41 @@ import {
   localizeBreakdownSource,
   localizeBreakdownValue,
 } from "../utils/breakdownSourceLabel";
+
+const EXTRA_METRIC_LABELS: Record<string, [string, string, string]> = {
+  Guard: ["护卫", "Guard", "防衛"],
+  Nightguard: ["夜卫", "Nightguard", "夜衛"],
+  "ES Regen": ["护盾每秒再生", "ES Regen", "護盾每秒再生"],
+  "ES Recharge Rate": ["护盾充能速率", "ES Recharge Rate", "護盾充能速率"],
+  "ES Leech Rate": ["护盾偷取速率", "ES Leech Rate", "護盾偷取速率"],
+};
+
+export function resolveInspectorMetricTitle(
+  metric: string,
+  row: { label: string; labelZh: string; labelZhTw?: string } | undefined,
+  locale: Locale,
+): string {
+  if (row) return uiText(locale, row.labelZh, row.label, row.labelZhTw);
+  if (
+    [
+      "dps",
+      "life",
+      "energyShield",
+      "mana",
+      "spirit",
+      "armour",
+      "evasion",
+      "ehp",
+      "crit",
+      "speed",
+    ].includes(metric)
+  ) {
+    return metricLabel(metric as InspectorMetric, locale);
+  }
+  const extra = EXTRA_METRIC_LABELS[metric];
+  if (extra) return uiText(locale, extra[0], extra[1], extra[2]);
+  return metric;
+}
 
 const InspectorContext = createContext<
   (metric: InspectorMetric | string) => void
@@ -80,22 +115,7 @@ function BuildInspector({
         Math.abs(extractBreakdownSortValue(b)) -
         Math.abs(extractBreakdownSortValue(a)),
     );
-  const title = row
-    ? uiText(locale, row.labelZh, row.label, row.labelZhTw)
-    : [
-          "dps",
-          "life",
-          "energyShield",
-          "mana",
-          "spirit",
-          "armour",
-          "evasion",
-          "ehp",
-          "crit",
-          "speed",
-        ].includes(metric)
-      ? metricLabel(metric as InspectorMetric, locale)
-      : metric;
+  const title = resolveInspectorMetricTitle(metric, row, locale);
   const categories: Record<string, string> = {
     tree: uiText(locale, "天赋与珠宝", "Tree and jewels", "天賦與珠寶"),
     gear: uiText(locale, "装备与药剂", "Gear and flasks", "裝備與藥劑"),

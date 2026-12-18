@@ -1,6 +1,6 @@
 import type { CompiledGemMod, GameId, GemDefinition, Locale } from '@webpob/core';
 import { KeywordFlag, ModFlag } from '@webpob/core';
-import { localizeStatLine, localizeText, toSimplifiedZh, uiText } from '@webpob/i18n';
+import { localizeStatLine, localizeText, toSimplifiedZh, toTraditionalZh, uiText } from '@webpob/i18n';
 import type { GemEngravingSubCategory } from './gemEngravingContract';
 import { gemMatchesClassFilter, getGemClassFilterOptions, searchGemsCatalog } from './gemSearch';
 import { getLocalizedGemStatLines, localizeGemTag } from './skillsDpsAndSpectre';
@@ -53,7 +53,13 @@ export function groupGemsByOfficialTier(gems: readonly GemDefinition[], game: Ga
     } else {
       key = game === 'poe2' ? 'granted' : gem.color === 'white' && !gem.attrWeights?.some(weight => weight > 0) ? 'SP' : gem.category === 'support' ? 'SUP' : 'ACT';
       order = key === 'ACT' ? 1000 : key === 'SUP' ? 1001 : 1002;
-      label = game === 'poe2' ? uiText(locale, '赋予', 'SP', '賦予') : key === 'SP' ? uiText(locale, '特殊', 'SP', '特殊') : key;
+      label = game === 'poe2'
+        ? uiText(locale, '赋予', 'SP', '賦予')
+        : key === 'SP'
+          ? uiText(locale, '特殊', 'SP', '特殊')
+          : key === 'SUP'
+            ? uiText(locale, '辅助', 'SUP', '輔助')
+            : uiText(locale, '主动', 'ACT', '主動');
       title = game === 'poe2' ? uiText(locale, '升华 / 装备赋予技能', 'Ascendancy / Item Granted Skills', '昇華 / 裝備賦予技能') : uiText(locale, '未提供解锁等级', 'Unlock level unavailable', '未提供解鎖等級');
     }
     if (!groups.has(key)) groups.set(key, { key, label, title, order, gems: [] });
@@ -245,7 +251,15 @@ export function buildGemDetailViewModel(gem: GemDefinition, previewLevel: number
   else {
     const preferred = cleanGemText(locale === 'zh-TW' ? gem.description?.zhTw : gem.description?.zh);
     const fallback = cleanGemText(locale === 'zh-TW' ? gem.description?.zh : gem.description?.zhTw);
-    description = safeLocalized(preferred, locale) ? preferred : safeLocalized(fallback, locale) ? locale === 'zh-CN' ? toSimplifiedZh(fallback) : fallback : null;
+    description = safeLocalized(preferred, locale)
+      ? preferred
+      : safeLocalized(fallback, locale)
+        ? locale === 'zh-CN'
+          ? toSimplifiedZh(fallback)
+          : locale === 'zh-TW'
+            ? toTraditionalZh(fallback)
+            : fallback
+        : null;
   }
   const damage = lvStats?.baseDamage ?? gem.baseDamage;
   const statLines: string[] = [];
@@ -258,12 +272,12 @@ export function buildGemDetailViewModel(gem: GemDefinition, previewLevel: number
   }
   // Prefer exact-level lines. Never append the level-20 values to another preview.
   const localizedStats = lvStats?.stats?.length
-    ? lvStats.stats.map(line => cleanGemText(localizeStatLine(line, locale), locale))
+    ? lvStats.stats.map(line => cleanGemText(localizeStatLine(line, locale, gem.game), locale))
     : getLocalizedGemStatLines(gem, locale).map(line => cleanGemText(line, locale));
   const safeStats = localizedStats.filter(line => line && safeLocalized(line, locale));
-  // Keep translated mechanics and their omitted-index fallbacks together. If
-  // none translate, prefer exact-level compiled modifiers before raw English.
-  if (safeStats.length) statLines.push(...localizedStats.filter(Boolean));
+  // Keep only safely localized stat lines; if none translate, prefer exact-level
+  // compiled modifiers before falling back to scaling lines.
+  if (safeStats.length) statLines.push(...safeStats);
   if (!safeStats.length) {
     for (const mod of lvStats?.compiledMods ?? gem.compiledMods ?? []) {
       const line = synthesizedModLine(mod, locale);
@@ -276,12 +290,12 @@ export function buildGemDetailViewModel(gem: GemDefinition, previewLevel: number
       if (minion.baseLimit !== undefined) statLines.push(uiText(locale, `召唤物基础上限：${minion.baseLimit}`, `Base Minion Limit: ${minion.baseLimit}`, `召喚物基礎上限：${minion.baseLimit}`));
     }
   }
-  if (!statLines.length) statLines.push(...localizedStats.filter(Boolean));
+  if (!statLines.length) statLines.push(...safeStats);
   if (!statLines.length) statLines.push(...scalingLines);
   const qualityLines = previewQuality > 0 ? (gem.qualityStats ?? []).map(q => {
     const value = previewQuality * q.perQuality;
     const formatted = value !== 0 && Math.abs(value) < 1 ? value.toFixed(1) : String(Math.trunc(value));
-    return cleanGemText(localizeStatLine(q.template.replace(/\{0\}|\{v\}|\{value\}|%[dgfs]|#/g, formatted), locale));
+    return cleanGemText(localizeStatLine(q.template.replace(/\{0\}|\{v\}|\{value\}|%[dgfs]|#/g, formatted), locale, gem.game));
   }).filter(line => line && safeLocalized(line, locale)) : [];
   if (previewQuality > 0 && !qualityLines.length) {
     for (const mod of gem.qualityCompiledMods ?? []) {

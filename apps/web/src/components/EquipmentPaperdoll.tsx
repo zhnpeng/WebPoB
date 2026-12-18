@@ -87,7 +87,7 @@ export function buildPaperdollHoverPreviewModel(
   const localizedMods: string[] = [];
   let unlocalizedCount = 0;
   for (const entry of rawModEntries) {
-    const clean = stripLinkMarkup(localizeStatLine(entry.text, locale));
+    const clean = stripLinkMarkup(localizeStatLine(entry.text, locale, game));
     if (!clean) continue;
     if (isLocalizedPreviewLine(clean, locale)) {
       localizedMods.push(clean);

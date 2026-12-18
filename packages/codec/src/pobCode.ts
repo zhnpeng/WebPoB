@@ -66,11 +66,11 @@ import {
   unescapeXml,
 } from './pobXmlHelpers.js';
 
-const HAS_SOURCE_TAG_RE = /(?:(?:\{(enchant|desecrated|crafted|fractured)\})|[（(](enchant|desecrated|crafted|fractured|附魔|[亵褻][渎瀆]|工艺|工藝|分裂)[）)])/i;
-const SOURCE_TAG_RE = /(?:(?:\{(enchant|desecrated|crafted|fractured)\})|[（(](enchant|desecrated|crafted|fractured|附魔|[亵褻][渎瀆]|工艺|工藝|分裂)[）)])/gi;
+const HAS_SOURCE_TAG_RE = /(?:(?:\{(enchant|desecrated|crafted|fractured)\})|[（(](enchant|desecrated|crafted|fractured|附魔|[亵褻][渎瀆]|渎灵|瀆靈|工艺|工藝|分裂|破溃|破潰)[）)])/i;
+const SOURCE_TAG_RE = /(?:(?:\{(enchant|desecrated|crafted|fractured)\})|[（(](enchant|desecrated|crafted|fractured|附魔|[亵褻][渎瀆]|渎灵|瀆靈|工艺|工藝|分裂|破溃|破潰)[）)])/gi;
 const RUNE_SOURCE_TAG_RE = /(?:\{(?:rune|scourge)\}|[（(](?:rune|scourge|符文)[）)])/i;
 const ITEM_HEADER_OR_META_LINE_RE =
-  /^(?:(?:Item Class|Rarity|Quality|Implicits|Sockets|Item Level|LevelReq|Requires|Radius|Limited to|Catalyst|CatalystQuality|Variant|Selected Variant|Selected Alt Variant|Has Alt Variant|Allow Duplicate Variants|Prefix|Suffix|Crafted|Unique ID|Armour|Evasion|Energy Shield|Ward|Block|Chance to Block|Physical Damage|Elemental Damage|Chaos Damage|Critical Strike Chance|Critical Hit Chance|Attacks per Second|Weapon Range|ModRange|物品类别|物品種類|稀缺度|稀有度|物品等级|物品等級|需求|品质|品質|护甲|護甲|闪避值|閃避值|能量护盾|能量護盾|格挡几率|格擋機率|攻击速度|攻擊速度|暴击率|暴擊率|物理伤害|物理傷害|元素伤害|元素傷害|混沌伤害|混沌傷害)\s*[:：]|(?:Corrupted|Mirrored|Unidentified|Split|Fractured Item|Synthesised Item|已腐化|已复制|已複製|未鉴定|未鑑定|已分裂|-{4,}|\s*)$|<ModRange\b)/i;
+  /^(?:(?:Item Class|Rarity|Quality|Implicits|Sockets|Item Level|LevelReq|Requires|Radius|Limited to|Catalyst|CatalystQuality|Variant|Selected Variant|Selected Alt Variant|Has Alt Variant|Allow Duplicate Variants|Prefix|Suffix|Crafted|Unique ID|Armour|Evasion|Energy Shield|Ward|Block|Chance to Block|Physical Damage|Elemental Damage|Chaos Damage|Critical Strike Chance|Critical Hit Chance|Attacks per Second|Weapon Range|ModRange|物品类别|物品種類|稀缺度|稀有度|物品等级|物品等級|需求|品质|品質|护甲|護甲|闪避值|閃避值|能量护盾|能量護盾|格挡几率|格擋機率|攻击速度|攻擊速度|暴击率|暴擊率|物理伤害|物理傷害|元素伤害|元素傷害|混沌伤害|混沌傷害)\s*[:：]|(?:Corrupted|Mirrored|Unidentified|Split|Sanctified|Fractured Item|Synthesised Item|已腐化|已复制|已複製|未鉴定|未鑑定|已分裂|已圣化|已聖化|破溃物品|破潰物品|-{4,}|\s*)$|<ModRange\b)/i;
 const STRUCTURED_ITEM_HEADER_RE =
   /^(?:Rarity|Item Class|稀缺度|稀有度|物品类别|物品種類)\s*[:：]|^Implicits\s*:|^-{4,}$/i;
 
@@ -84,11 +84,11 @@ function extractCanonicalModSourceTags(line: string): string {
     const canonical =
       token === 'enchant' || token === '附魔'
         ? '{enchant}'
-        : token === 'desecrated' || /^[亵褻][渎瀆]$/.test(token)
+        : token === 'desecrated' || /^[亵褻][渎瀆]$/.test(token) || token === '渎灵' || token === '瀆靈'
           ? '{desecrated}'
           : token === 'crafted' || token === '工艺' || token === '工藝'
             ? '{crafted}'
-            : token === 'fractured' || token === '分裂'
+            : token === 'fractured' || token === '分裂' || token === '破溃' || token === '破潰'
               ? '{fractured}'
               : '';
     if (canonical && !seen.has(canonical)) {
@@ -119,7 +119,8 @@ export function recoverItemModSourceTagQueues(item: Item, game: GameId): Map<str
   const sources = new Map<string, string[]>();
   if (!item.rawText || !HAS_SOURCE_TAG_RE.test(item.rawText)) return sources;
   const keyFor = (line: string) => {
-    const normalized = normalizeStatLineToEn(interpolateModRanges(line), game);
+    const cleaned = interpolateModRanges(line).replace(SOURCE_TAG_RE, '').trim();
+    const normalized = normalizeStatLineToEn(cleaned, game);
     const poe2 = game === 'poe2' ? normalizeStatLineToPoe2En(normalized, { item: true }) : normalized;
     return poe2.toLowerCase().replace(/\s+/g, ' ').trim();
   };
@@ -191,7 +192,8 @@ function formatItemWithSourceTags(item: Item, game: GameId): string {
   const sources = recoverItemModSourceTagQueues(item, game);
   if (sources.size === 0) return itemText;
   const keyFor = (line: string) => {
-    const normalized = normalizeStatLineToEn(interpolateModRanges(line), game);
+    const cleaned = interpolateModRanges(line).replace(SOURCE_TAG_RE, '').trim();
+    const normalized = normalizeStatLineToEn(cleaned, game);
     const poe2 = game === 'poe2' ? normalizeStatLineToPoe2En(normalized, { item: true }) : normalized;
     return poe2.toLowerCase().replace(/\s+/g, ' ').trim();
   };
@@ -2955,18 +2957,30 @@ export type RemoteBuildFetchErrorCode =
   | 'POE_NINJA_CHARACTER_PAGE'
   | 'POE_NINJA_CHALLENGE'
   | 'UPSTREAM_HTML'
-  | 'HTTP_ERROR';
+  | 'HTTP_ERROR'
+  | 'WEGAME_RATE_LIMITED'
+  | 'WEGAME_RPC_ERROR'
+  | 'WEGAME_INVALID_LINK'
+  | 'WEGAME_EMPTY_ROLE';
 
 export class RemoteBuildFetchError extends Error {
   readonly code: RemoteBuildFetchErrorCode;
   readonly status?: number;
   readonly endpoint?: string;
   readonly sourceUrl?: string;
+  readonly attempts?: number;
+  readonly detail?: string;
 
   constructor(
     code: RemoteBuildFetchErrorCode,
     message: string,
-    details: { status?: number; endpoint?: string; sourceUrl?: string } = {},
+    details: {
+      status?: number;
+      endpoint?: string;
+      sourceUrl?: string;
+      attempts?: number;
+      detail?: string;
+    } = {},
   ) {
     super(message);
     this.name = 'RemoteBuildFetchError';
@@ -2974,6 +2988,8 @@ export class RemoteBuildFetchError extends Error {
     this.status = details.status;
     this.endpoint = details.endpoint;
     this.sourceUrl = details.sourceUrl;
+    this.attempts = details.attempts;
+    this.detail = details.detail;
   }
 }
 

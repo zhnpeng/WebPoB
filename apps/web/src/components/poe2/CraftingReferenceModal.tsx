@@ -122,7 +122,7 @@ export function CraftingReferenceModal({
   const showEssenceRuleCard =
     (section === 'all' || section === 'advanced') &&
     (!q ||
-      '精髓 essence 蓝升黄 完美 腐化 结晶 lesser greater perfect corrupted'.includes(q));
+      '精髓 essence 蓝升黄 藍升黃 完美 腐化 结晶 結晶 lesser greater perfect corrupted'.includes(q));
 
   return (
     <div
@@ -261,7 +261,7 @@ export function CraftingReferenceModal({
                       locale,
                       '两个预兆可同时激活：既锁死另一侧完美词缀不动，又 100% 只拆目标侧需求等级（Lv.）最低的废词！',
                       'Both Omens stack: locks the opposite side completely AND deterministically removes only the lowest-level mod on the target side!',
-                      '兩個預兆可同時激活：既鎖死另一側完美詞綴不動，又 100% 只拆目標側需求等級（Lv.）最低的廢詞！',
+                      '兩個預兆可同時啟用：既鎖死另一側完美詞綴不動，又 100% 只拆目標側需求等級（Lv.）最低的廢詞！',
                     )}
                   </div>
                 </div>
@@ -285,7 +285,7 @@ export function CraftingReferenceModal({
                       locale,
                       '灵魂之井三选一没出核心词缀？激活【光明预兆】点剥离石，只会精确擦除那条深渊渎灵词缀，随后可再次打入骸骨重抽。',
                       'Bad Well of Souls reveal? Omen of Light + Annulment removes ONLY the Desecrated mod with zero risk to your regular affixes.',
-                      '靈魂之井三選一沒出核心詞綴？激活【光明預兆】點剝離石，只會精確擦除那條深淵褻瀆詞綴，隨後可再次打入骸骨重抽。',
+                      '靈魂之井三選一沒出核心詞綴？啟用【光明預兆】點剝離石，只會精確擦除那條深淵褻瀆詞綴，隨後可再次打入骸骨重抽。',
                     )}
                   </div>
                 </div>
@@ -363,7 +363,7 @@ export function CraftingReferenceModal({
                     locale,
                     `全部做装预兆详解（${filteredOmens.length}）— 点击右侧按钮可直接激活`,
                     `Crafting Omens (${filteredOmens.length}) — Click Toggle to activate directly`,
-                    `全部做裝預兆詳解（${filteredOmens.length}）— 點擊右側按鈕可直接激活`,
+                    `全部做裝預兆詳解（${filteredOmens.length}）— 點擊右側按鈕可直接啟用`,
                   )}
                 </span>
               </div>
@@ -411,8 +411,8 @@ export function CraftingReferenceModal({
                             {active && <Check className="w-3 h-3" />}
                             <span>
                               {active
-                                ? uiText(locale, '已激活', 'Active', '已激活')
-                                : uiText(locale, '激活', 'Toggle', '激活')}
+                                ? uiText(locale, '已激活', 'Active', '已啟用')
+                                : uiText(locale, '激活', 'Toggle', '啟用')}
                             </span>
                           </button>
                         </div>
@@ -538,7 +538,7 @@ export function CraftingReferenceModal({
                       locale,
                       '相当于「定向混沌置换」：随机移除黄装上 1 条非破溃词缀并植入 T0/专属精髓词缀。激活【左旋结晶预兆】或【右旋结晶预兆】可限定只移除前缀或只移除后缀！',
                       'Removes 1 random non-fractured mod on a Rare item and implants the Perfect/Corrupted Essence mod. Pair with Sinistral/Dextral Crystallisation to restrict removal to Prefix or Suffix!',
-                      '相當於「定向混沌置換」：隨機移除黃裝上 1 條非分裂詞綴並植入 T0/專屬精髓詞綴。激活【左旋結晶預兆】或【右旋結晶預兆】可限定只移除前綴或只移除後綴！',
+                      '相當於「定向混沌置換」：隨機移除黃裝上 1 條非分裂詞綴並植入 T0/專屬精髓詞綴。啟用【左旋結晶預兆】或【右旋結晶預兆】可限定只移除前綴或只移除後綴！',
                     )}
                   </div>
                 </div>

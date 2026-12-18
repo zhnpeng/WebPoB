@@ -499,7 +499,7 @@ export function ItemsTab() {
 
     setStatusMsg({
       ok: true,
-      text: `${t(locale, 'items.parseSuccess')} (${parsed.name} → ${destLabel}${noEmptySocketNote})`,
+      text: `${t(locale, 'items.parseSuccess')} (${displayName(parsed)} → ${destLabel}${noEmptySocketNote})`,
     });
     setPasteText('');
 
@@ -535,7 +535,7 @@ export function ItemsTab() {
             : '';
         setStatusMsg({
           ok: true,
-          text: `${t(locale, 'items.parseSuccess')} (${parsed.name} → ${destLabel}${modCountNote}${deltaSummary}${noEmptySocketNote})`,
+          text: `${t(locale, 'items.parseSuccess')} (${displayName(parsed)} → ${destLabel}${modCountNote}${deltaSummary}${noEmptySocketNote})`,
         });
       })
       .catch(() => {
@@ -637,7 +637,11 @@ export function ItemsTab() {
   const localizeSpiritSkill = (name: string | undefined) => {
     if (!name) return '';
     const gem = getGemsForGame('poe2').find((entry) => entry.name.en.toLowerCase() === name.toLowerCase());
-    return locale === 'en' ? name : locale === 'zh-TW' ? (gem?.name.zhTw ?? gem?.name.zh ?? name) : (gem?.name.zh ?? name);
+    return locale === 'en'
+      ? name
+      : locale === 'zh-TW'
+        ? (gem?.name.zhTw ?? (gem?.name.zh ? toTraditionalZh(gem.name.zh) : name))
+        : (gem?.name.zh ?? name);
   };
 
   const allBases = useMemo(() => {
@@ -1487,7 +1491,7 @@ export function ItemsTab() {
                         locale !== 'en' &&
                         jInfo.listTitle === jInfo.displayBase &&
                         jInfo.listSecondary
-                          ? `${jInfo.listSecondary} (${activeJewelEntry.item.baseName})`
+                          ? jInfo.listSecondary
                           : jInfo.subtitle;
                       return (
                         <div className="min-w-0 break-words">
@@ -1509,7 +1513,7 @@ export function ItemsTab() {
                     <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-sky-300">
                       {getDisplayItemModEntries(activeJewelEntry.item.implicits, activeJewelEntry.item.variant).map(
                         (entry, i) => (
-                          <div key={i}>{localizeStatLine(entry.text, locale)}</div>
+                          <div key={i}>{localizeStatLine(entry.text, locale, build.game)}</div>
                         ),
                       )}
                     </div>
@@ -1540,7 +1544,7 @@ export function ItemsTab() {
                                 {uiText(locale, '渎灵', 'Desecrated', '褻瀆')}
                               </span>
                             )}
-                            <span>{localizeStatLine(entry.text, locale)}</span>
+                            <span>{localizeStatLine(entry.text, locale, build.game)}</span>
                           </div>
                         ),
                       )}
@@ -1721,7 +1725,7 @@ export function ItemsTab() {
                     locale !== 'en' &&
                     eqInfo.listTitle === eqInfo.displayBase &&
                     eqInfo.listSecondary
-                      ? `${eqInfo.listSecondary} (${equippedItem.baseName})`
+                      ? eqInfo.listSecondary
                       : eqInfo.subtitle;
                   return (
                     <div className="min-w-0 break-words">
@@ -1761,7 +1765,7 @@ export function ItemsTab() {
               {equippedItem.implicits.length > 0 && (
                 <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-sky-300">
                   {getDisplayItemModEntries(equippedItem.implicits, equippedItem.variant).map((entry, i) => (
-                    <div key={i}>{localizeStatLine(entry.text, locale)}</div>
+                    <div key={i}>{localizeStatLine(entry.text, locale, build.game)}</div>
                   ))}
                 </div>
               )}
@@ -1779,7 +1783,11 @@ export function ItemsTab() {
                   >
                     {equippedUniqueVariantState.variants.map((variant) => (
                       <option key={variant.id} value={variant.id}>
-                        {locale === 'en' ? variant.en : locale === 'zh-TW' ? (variant.zhTw ?? variant.zh ?? variant.en) : (variant.zh ?? variant.en)}
+                        {locale === 'en'
+                          ? variant.en
+                          : locale === 'zh-TW'
+                            ? (variant.zhTw ?? (variant.zh ? toTraditionalZh(variant.zh) : variant.en))
+                            : (variant.zh ?? variant.en)}
                       </option>
                     ))}
                   </select>
@@ -1839,10 +1847,10 @@ export function ItemsTab() {
                     )}
                     {entry.isDesecrated && (
                       <span className="px-1 py-0.2 rounded text-[9px] font-semibold bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 shrink-0">
-                        {uiText(locale, '亵渎', 'Desecrated', '褻瀆')}
+                        {uiText(locale, '渎灵', 'Desecrated', '褻瀆')}
                       </span>
                     )}
-                    <span>{localizeStatLine(entry.text, locale)}</span>
+                    <span>{localizeStatLine(entry.text, locale, build.game)}</span>
                   </div>
                 ))}
               </div>
@@ -1903,8 +1911,9 @@ export function ItemsTab() {
                   ok: true,
                   text: uiText(
                     locale,
-                    `已制作并装备 ${finalItem.name} → ${getSlotLabel(locale, slot)}`,
-                    `Crafted & equipped ${finalItem.name} → ${getSlotLabel(locale, slot)}`,
+                    `已制作并装备 ${displayName(finalItem)} → ${getSlotLabel(locale, slot)}`,
+                    `Crafted & equipped ${displayName(finalItem)} → ${getSlotLabel(locale, slot)}`,
+                    `已製作並裝備 ${displayName(finalItem)} → ${getSlotLabel(locale, slot)}`,
                   ),
                 });
               }}
@@ -2023,12 +2032,12 @@ export function ItemsTab() {
                       </span>
                       {rec.lifeDelta !== 0 && (
                         <span className={rec.lifeDelta > 0 ? 'text-emerald-300' : 'text-rose-400'}>
-                          Life {rec.lifeDelta > 0 ? '+' : ''}{rec.lifeDelta}
+                          {uiText(locale, '生命', 'Life', '生命')} {rec.lifeDelta > 0 ? '+' : ''}{rec.lifeDelta}
                         </span>
                       )}
                       {rec.esDelta !== 0 && (
                         <span className={rec.esDelta > 0 ? 'text-sky-300' : 'text-rose-400'}>
-                          ES {rec.esDelta > 0 ? '+' : ''}{rec.esDelta}
+                          {uiText(locale, '护盾', 'ES', '護盾')} {rec.esDelta > 0 ? '+' : ''}{rec.esDelta}
                         </span>
                       )}
                     </div>
@@ -2090,9 +2099,13 @@ export function ItemsTab() {
                     </div>
                     <div className="text-[10px] text-zinc-400 truncate">
                       {locale === 'zh-TW' && (u.bzTw || u.bz)
-                        ? `${isMeaningfulTraditionalName(u.bzTw, u.b) ? u.bzTw : u.bz ? toTraditionalZh(u.bz) : u.b} (${u.en})`
+                        ? isMeaningfulTraditionalName(u.bzTw, u.b)
+                          ? u.bzTw
+                          : u.bz
+                            ? toTraditionalZh(u.bz)
+                            : u.b
                         : locale === 'zh-CN' && u.bz
-                          ? `${u.bz} (${u.en})`
+                          ? u.bz
                           : u.b}{' '}
                       ·{' '}
                       {u.s === 'Jewel'
@@ -2141,7 +2154,7 @@ export function ItemsTab() {
                 </div>}
                 {u.e.length > 0 && (
                   <div className="text-[10px] text-indigo-200/80 line-clamp-2 leading-tight">
-                    {u.e.slice(0, 2).map((line) => localizeStatLine(line, locale)).join(' · ')}
+                    {u.e.slice(0, 2).map((line) => localizeStatLine(line, locale, build.game)).join(' · ')}
                   </div>
                 )}
               </div>

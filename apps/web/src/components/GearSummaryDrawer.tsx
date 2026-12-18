@@ -26,6 +26,7 @@ import {
   stripItemModTags,
   type Build,
   type EquipmentSlotId,
+  type GameId,
   type Item,
   type ItemRarity,
   type Locale,
@@ -114,6 +115,7 @@ const ZH_ELEMENT: Record<string, string> = {
   冰冷: 'Cold',
   冰霜: 'Cold',
   闪电: 'Lightning',
+  閃電: 'Lightning',
   混沌: 'Chaos',
 };
 
@@ -131,13 +133,13 @@ function normalizeGearLine(rawLine: string): string {
     return v.startsWith('-') ? v : `+${v.replace(/^\+/, '')}`;
   };
 
-  let m = en.match(/^结界\s*\+?(\d+)$/);
+  let m = en.match(/^[结結]界\s*\+?(\d+)$/);
   if (m) return `+${m[1]} to Ward`;
-  m = en.match(/^护甲\s*\+?(\d+)$/);
+  m = en.match(/^[护護]甲\s*\+?(\d+)$/);
   if (m) return `+${m[1]} to Armour`;
-  m = en.match(/^闪避值?\s*\+?(\d+)$/);
+  m = en.match(/^[闪閃]避值?\s*\+?(\d+)$/);
   if (m) return `+${m[1]} to Evasion Rating`;
-  m = en.match(/^移动速度\s*\+?([+-]?\d+)%$/);
+  m = en.match(/^移[动動]速度\s*\+?([+-]?\d+)%$/);
   if (m) return `${m[1]}% increased Movement Speed`;
   m = en.match(/^(?:全部|所有)元素抗性\s*\+?([+-]?\d+)%$/);
   if (m) return `${sign(m[1])}% to all Elemental Resistances`;
@@ -145,7 +147,7 @@ function normalizeGearLine(rawLine: string): string {
   if (m) return `${sign(m[1])}% to all Elemental Resistances`;
 
   const dual = en.match(
-    /^\+?([+-]?\d+)%\s*(火焰|冰冷|冰霜|闪电|混沌)(?:与|和|、|\/)?(火焰|冰冷|冰霜|闪电|混沌)抗性$/,
+    /^\+?([+-]?\d+)%\s*(火焰|冰冷|冰霜|闪电|閃電|混沌)(?:与|與|和|、|\/)?(火焰|冰冷|冰霜|闪电|閃電|混沌)抗性$/,
   );
   if (dual) {
     const a = ZH_ELEMENT[dual[2]!];
@@ -153,7 +155,7 @@ function normalizeGearLine(rawLine: string): string {
     if (a && b) return `${sign(dual[1]!)}% to ${a} and ${b} Resistances`;
   }
 
-  const single = en.match(/^(?:\+?([+-]?\d+)%\s*(火焰|冰冷|冰霜|闪电|混沌)抗性|(火焰|冰冷|冰霜|闪电|混沌)抗性\s*\+?([+-]?\d+)%)$/);
+  const single = en.match(/^(?:\+?([+-]?\d+)%\s*(火焰|冰冷|冰霜|闪电|閃電|混沌)抗性|(火焰|冰冷|冰霜|闪电|閃電|混沌)抗性\s*\+?([+-]?\d+)%)$/);
   if (single) {
     const meta = ZH_ELEMENT[single[2] ?? single[3] ?? ''];
     const value = single[1] ?? single[4];
@@ -499,23 +501,23 @@ function StatCell({
   );
 }
 
-function quickStatPill(item: Item, locale: Locale): string | null {
+function quickStatPill(item: Item, locale: Locale, game: GameId): string | null {
   if (item.weaponStats) {
     const dps = ((item.weaponStats.physicalMin + item.weaponStats.physicalMax) / 2) * item.weaponStats.attacksPerSecond;
-    return `${Math.round(dps)} pDPS · ${item.weaponStats.attacksPerSecond.toFixed(2)} APS`;
+    return `${Math.round(dps)} ${uiText(locale, '物伤 DPS', 'pDPS', '物傷 DPS')} · ${item.weaponStats.attacksPerSecond.toFixed(2)} ${uiText(locale, '攻速', 'APS', '攻速')}`;
   }
   if (item.armourStats) {
     const parts: string[] = [];
-    if (item.armourStats.energyShield) parts.push(`ES ${item.armourStats.energyShield}`);
-    if (item.armourStats.armour) parts.push(`AR ${item.armourStats.armour}`);
-    if (item.armourStats.evasion) parts.push(`EV ${item.armourStats.evasion}`);
-    if (item.armourStats.ward) parts.push(`${uiText(locale, '结界', 'Ward')} ${item.armourStats.ward}`);
+    if (item.armourStats.energyShield) parts.push(`${uiText(locale, '护盾', 'ES', '護盾')} ${item.armourStats.energyShield}`);
+    if (item.armourStats.armour) parts.push(`${uiText(locale, '护甲', 'AR', '護甲')} ${item.armourStats.armour}`);
+    if (item.armourStats.evasion) parts.push(`${uiText(locale, '闪避', 'EV', '閃避')} ${item.armourStats.evasion}`);
+    if (item.armourStats.ward) parts.push(`${uiText(locale, '结界', 'Ward', '結界')} ${item.armourStats.ward}`);
     if (parts.length > 0) return parts.slice(0, 2).join(' · ');
   }
   const line = getCleanItemModLines(item)
     .map((l) => normalizeStatLineToEn(l))
     .find((l) => /maximum Life|Resistance|Attributes|maximum Mana|Spirit/i.test(l));
-  return line ? localizeStatLine(line, locale) : null;
+  return line ? localizeStatLine(line, locale, game) : null;
 }
 
 export function GearSummaryDrawer({
@@ -739,7 +741,7 @@ export function GearSummaryDrawer({
               ) : (
                 totals.gemLevelLines.map((line, i) => (
                   <div key={`gl-${i}`} className="text-[11px] font-mono text-cyan-200">
-                    {localizeStatLine(line, locale)}
+                    {localizeStatLine(line, locale, build.game)}
                   </div>
                 ))
               )}
@@ -805,7 +807,7 @@ export function GearSummaryDrawer({
                     )}
                     {item && (
                       <span className="text-[10px] font-mono text-zinc-400 min-w-0 max-w-[25%] sm:max-w-[9rem] truncate">
-                        {quickStatPill(item, locale)}
+                        {quickStatPill(item, locale, build.game)}
                       </span>
                     )}
                   </button>
@@ -879,7 +881,7 @@ export function GearSummaryDrawer({
                             ? hint.shortBadge
                             : isCluster
                               ? resolveLocalizedItemDisplay(jItem, locale, build.game).displayBase
-                              : quickStatPill(jItem, locale) ??
+                              : quickStatPill(jItem, locale, build.game) ??
                                 resolveLocalizedItemDisplay(jItem, locale, build.game).displayBase}
                         </span>
                       )}

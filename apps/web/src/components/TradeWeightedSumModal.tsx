@@ -197,7 +197,7 @@ export function TradeWeightedSumModal({
               value={league}
               placeholder={
                 realm === 'tencent'
-                  ? text('留空=当前赛季 / 填 永久', 'Blank = active / 永久')
+                  ? text('留空=当前赛季 / 填 永久', 'Blank = active / Standard (永久)')
                   : text('留空=当前赛季 / Standard', 'Blank = active / Standard')
               }
               onChange={(e) => setLeague(e.target.value)}

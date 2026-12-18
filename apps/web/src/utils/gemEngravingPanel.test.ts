@@ -83,6 +83,8 @@ describe('official gem tier model', () => {
     const result = groupGemsByOfficialTier([1, 13, 30, 70].map(level => gem(String(level), { game: 'poe1', reqLevels: [level, 90] })), 'poe1', 'en');
     expect(result.map(group => group.label)).toEqual(['Lv.1', 'Lv.12', 'Lv.28', 'Lv.38']);
     expect(groupGemsByOfficialTier([gem('a'), gem('s', { category: 'support' }), gem('w', { color: 'white' })], 'poe1', 'en').map(group => group.key)).toEqual(['ACT', 'SUP', 'SP']);
+    expect(groupGemsByOfficialTier([gem('a'), gem('s', { category: 'support' }), gem('w', { color: 'white' })], 'poe1', 'zh-CN').map(group => group.label)).toEqual(['主动', '辅助', '特殊']);
+    expect(groupGemsByOfficialTier([gem('a'), gem('s', { category: 'support' }), gem('w', { color: 'white' })], 'poe1', 'zh-TW').map(group => group.label)).toEqual(['主動', '輔助', '特殊']);
     expect(groupGemsByOfficialTier([gem('low', { reqLevels: [0, 0] }), gem('awakened', { reqLevels: [80, 80] })], 'poe1', 'en').map(group => group.label)).toEqual(['Lv.1', 'Lv.72']);
     expect(groupGemsByOfficialTier([gem('attributed', { color: 'white', attrWeights: [100, 0, 0] })], 'poe1', 'en')[0]?.key).toBe('ACT');
   });
@@ -173,11 +175,21 @@ describe('localized official skill detail', () => {
     expect(buildGemDetailViewModel(rich, 30, 0, 'en').requirementLine).toContain('Level 70');
     expect(buildGemDetailViewModel(gem('unknown'), 20, 0, 'en').requirementLine).toBeNull();
   });
-  it('prefers localized descriptions, converts traditional fallback, and hides English-only descriptions', () => {
+  it('prefers localized descriptions, converts traditional/simplified fallback, and hides English-only descriptions', () => {
     const fallback = gem('fallback', { description: { en: '[Key|Damage]', zh: 'English only', zhTw: '[Key|造成傷害]' } });
     expect(buildGemDetailViewModel(fallback, 1, 0, 'zh-CN').description).toBe('造成伤害');
     expect(buildGemDetailViewModel(fallback, 1, 0, 'zh-TW').description).toBe('造成傷害');
+    const cnOnly = gem('cn-only', { description: { en: 'Damage', zh: '造成冰霜伤害并触发连击' } });
+    expect(buildGemDetailViewModel(cnOnly, 1, 0, 'zh-TW').description).toBe('造成冰冷傷害並觸發連擊');
     expect(buildGemDetailViewModel({ ...fallback, description: { en: 'English only', zh: 'English only' } }, 1, 0, 'zh-CN').description).toBeNull();
+  });
+  it('excludes untranslated English lines when mixing translated and untranslated stats in Chinese', () => {
+    const mixed = gem('mixed', {
+      stats: ['5% increased Damage', 'Unrecognized English mechanic line'],
+      statsZh: ['伤害提高 5%', 'Unrecognized English mechanic line'],
+    });
+    const detail = buildGemDetailViewModel(mixed, 20, 0, 'zh-CN');
+    expect(detail.statLines).toEqual(['伤害提高 5%']);
   });
   it.each(['zh-CN', 'zh-TW'] as const)('never exposes raw weapon strings in %s', locale => {
     for (const weapon of ['Spear', 'Bow', 'Quarterstaff', 'Crossbow', 'Talisman', 'One Hand Mace, Two Hand Mace', 'Mace', 'Shield', 'Buckler', 'Sceptre', 'Wand', 'Staff', 'Sword', 'Axe', 'Dagger', 'Claw', 'Flail', 'Unarmed', 'Martial Weapon', 'Any non-Talisman Martial Weapon', 'Unknown Weapon']) {

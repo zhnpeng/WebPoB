@@ -27,7 +27,7 @@ export const POE1_BLOODLINE_ASCENDANCIES: readonly BloodlineAscendancyDef[] = [
     pobName: 'Aul Bloodline',
     startNodeId: 542,
     group: 'bloodline',
-    name: { en: 'Aul Bloodline', zh: '奥尔血脉' },
+    name: { en: 'Aul Bloodline', zh: '奥尔血脉', zhTw: '奧爾血脈' },
     nameZhTw: '奧爾血脈',
   },
   {
@@ -36,7 +36,7 @@ export const POE1_BLOODLINE_ASCENDANCIES: readonly BloodlineAscendancyDef[] = [
     pobName: 'Lycia Bloodline',
     startNodeId: 31958,
     group: 'bloodline',
-    name: { en: 'Lycia Bloodline', zh: '莉西娅血脉' },
+    name: { en: 'Lycia Bloodline', zh: '莉西娅血脉', zhTw: '莉西婭血脈' },
     nameZhTw: '莉西婭血脈',
   },
   {
@@ -45,7 +45,7 @@ export const POE1_BLOODLINE_ASCENDANCIES: readonly BloodlineAscendancyDef[] = [
     pobName: 'Farrul Bloodline',
     startNodeId: 10861,
     group: 'bloodline',
-    name: { en: 'Farrul Bloodline', zh: '法瑞尔血脉' },
+    name: { en: 'Farrul Bloodline', zh: '法瑞尔血脉', zhTw: '法瑞爾血脈' },
     nameZhTw: '法瑞爾血脈',
   },
   {
@@ -54,7 +54,7 @@ export const POE1_BLOODLINE_ASCENDANCIES: readonly BloodlineAscendancyDef[] = [
     pobName: 'Oshabi Bloodline',
     startNodeId: 41389,
     group: 'bloodline',
-    name: { en: 'Oshabi Bloodline', zh: '欧莱娜血脉' },
+    name: { en: 'Oshabi Bloodline', zh: '欧莱娜血脉', zhTw: '歐莎比血脈' },
     nameZhTw: '歐莎比血脈',
   },
   {
@@ -63,7 +63,7 @@ export const POE1_BLOODLINE_ASCENDANCIES: readonly BloodlineAscendancyDef[] = [
     pobName: 'Nameless Bloodline',
     startNodeId: 9920,
     group: 'bloodline',
-    name: { en: 'Nameless Bloodline', zh: '无名血脉' },
+    name: { en: 'Nameless Bloodline', zh: '无名血脉', zhTw: '無名血脈' },
     nameZhTw: '無名血脈',
   },
   {
@@ -72,7 +72,7 @@ export const POE1_BLOODLINE_ASCENDANCIES: readonly BloodlineAscendancyDef[] = [
     pobName: 'Catarina Bloodline',
     startNodeId: 9086,
     group: 'bloodline',
-    name: { en: 'Catarina Bloodline', zh: '卡塔莉娜血脉' },
+    name: { en: 'Catarina Bloodline', zh: '卡塔莉娜血脉', zhTw: '卡塔莉娜血脈' },
     nameZhTw: '卡塔莉娜血脈',
   },
   {
@@ -81,7 +81,7 @@ export const POE1_BLOODLINE_ASCENDANCIES: readonly BloodlineAscendancyDef[] = [
     pobName: 'Olroth Bloodline',
     startNodeId: 37815,
     group: 'bloodline',
-    name: { en: 'Olroth Bloodline', zh: '欧罗什血脉' },
+    name: { en: 'Olroth Bloodline', zh: '欧罗什血脉', zhTw: '歐羅什血脈' },
     nameZhTw: '歐羅什血脈',
   },
   {
@@ -90,7 +90,7 @@ export const POE1_BLOODLINE_ASCENDANCIES: readonly BloodlineAscendancyDef[] = [
     pobName: 'Chaos Bloodline',
     startNodeId: 17297,
     group: 'bloodline',
-    name: { en: 'Chaos Bloodline', zh: '混沌血脉' },
+    name: { en: 'Chaos Bloodline', zh: '混沌血脉', zhTw: '混沌血脈' },
     nameZhTw: '混沌血脈',
   },
   {
@@ -99,7 +99,7 @@ export const POE1_BLOODLINE_ASCENDANCIES: readonly BloodlineAscendancyDef[] = [
     pobName: 'Delirious',
     startNodeId: 9939,
     group: 'bloodline',
-    name: { en: 'Delirious Bloodline', zh: '亢奋血脉' },
+    name: { en: 'Delirious Bloodline', zh: '亢奋血脉', zhTw: '譫妄血脈' },
     nameZhTw: '譫妄血脈',
   },
   {
@@ -108,7 +108,7 @@ export const POE1_BLOODLINE_ASCENDANCIES: readonly BloodlineAscendancyDef[] = [
     pobName: 'Breachlord',
     startNodeId: 63630,
     group: 'bloodline',
-    name: { en: 'Breachlord Bloodline', zh: '裂隙领主血脉' },
+    name: { en: 'Breachlord Bloodline', zh: '裂隙领主血脉', zhTw: '裂痕領主血脈' },
     nameZhTw: '裂痕領主血脈',
   },
   {
@@ -117,7 +117,7 @@ export const POE1_BLOODLINE_ASCENDANCIES: readonly BloodlineAscendancyDef[] = [
     pobName: 'Necromantic',
     startNodeId: 8133,
     group: 'bloodline',
-    name: { en: 'Necromantic Bloodline', zh: '死灵血脉' },
+    name: { en: 'Necromantic Bloodline', zh: '死灵血脉', zhTw: '死靈血脈' },
     nameZhTw: '死靈血脈',
   },
   {
@@ -126,7 +126,7 @@ export const POE1_BLOODLINE_ASCENDANCIES: readonly BloodlineAscendancyDef[] = [
     pobName: 'Velka Bloodline',
     startNodeId: 7600,
     group: 'bloodline',
-    name: { en: 'Velka Bloodline', zh: '维尔卡血脉' },
+    name: { en: 'Velka Bloodline', zh: '维尔卡血脉', zhTw: '維爾卡血脈' },
     nameZhTw: '維爾卡血脈',
   },
   {
@@ -135,7 +135,7 @@ export const POE1_BLOODLINE_ASCENDANCIES: readonly BloodlineAscendancyDef[] = [
     pobName: 'Abyssal Bloodline',
     startNodeId: 35214,
     group: 'bloodline',
-    name: { en: 'Abyssal Bloodline', zh: '深渊血脉' },
+    name: { en: 'Abyssal Bloodline', zh: '深渊血脉', zhTw: '深淵血脈' },
     nameZhTw: '深淵血脈',
   },
   // Legacy Wildwood Secondary Ascendancies (IDs 1–3)
@@ -145,7 +145,7 @@ export const POE1_BLOODLINE_ASCENDANCIES: readonly BloodlineAscendancyDef[] = [
     pobName: 'Warden of the Maji',
     startNodeId: 9414,
     group: 'wildwood',
-    name: { en: 'Warden of the Maji', zh: '众神守望者' },
+    name: { en: 'Warden of the Maji', zh: '众神守望者', zhTw: '眾神守望者' },
     nameZhTw: '眾神守望者',
   },
   {
@@ -154,7 +154,7 @@ export const POE1_BLOODLINE_ASCENDANCIES: readonly BloodlineAscendancyDef[] = [
     pobName: 'Warlock of the Mists',
     startNodeId: 42328,
     group: 'wildwood',
-    name: { en: 'Warlock of the Mists', zh: '迷雾术士' },
+    name: { en: 'Warlock of the Mists', zh: '迷雾术士', zhTw: '迷霧術士' },
     nameZhTw: '迷霧術士',
   },
   {
@@ -163,7 +163,7 @@ export const POE1_BLOODLINE_ASCENDANCIES: readonly BloodlineAscendancyDef[] = [
     pobName: 'Wildwood Primalist',
     startNodeId: 10622,
     group: 'wildwood',
-    name: { en: 'Wildwood Primalist', zh: '荒林原初者' },
+    name: { en: 'Wildwood Primalist', zh: '荒林原初者', zhTw: '荒林原初者' },
     nameZhTw: '荒林原初者',
   },
 ];

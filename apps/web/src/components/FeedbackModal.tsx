@@ -889,8 +889,8 @@ export function FeedbackModal({
               </div>
               <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded border border-emerald-500/25 bg-[#0b1318] px-3 py-2">
                 <span className="text-zinc-300">
-                  {uiText(locale, '反馈单号', 'Ticket ID', '回饋單號')}：
-                  <strong data-testid="feedback-ticket-id" className="ml-1 font-mono text-emerald-200">
+                  {uiText(locale, '反馈单号：', 'Ticket ID: ', '回饋單號：')}
+                  <strong data-testid="feedback-ticket-id" className="font-mono text-emerald-200">
                     #{ticketId}
                   </strong>
                 </span>

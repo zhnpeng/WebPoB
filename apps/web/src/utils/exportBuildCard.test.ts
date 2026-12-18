@@ -277,5 +277,31 @@ describe('exportBuildCard', () => {
     expect(poe1Md).toContain('PoE 1 (v3.30)');
     expect(poe1Md).toContain('進攻指標');
     expect(poe1Md).toContain('防禦指標');
+    expect(poe1Md).toContain('| 有效血池 |');
+    expect(poe1Md).not.toContain('有效血池 (EHP)');
+  });
+
+  it('localizes Full DPS headline and Markdown labels cleanly across en / zh-CN / zh-TW', () => {
+    const build = makeMinimalBuild();
+    const calc = makeMinimalCalc('poe2');
+    calc.offence.fullDps = 620_000;
+
+    expect(buildCardViewModel(build, calc, 'en').headlineLabel).toBe('FULL DPS');
+    expect(buildCardViewModel(build, calc, 'zh-CN').headlineLabel).toBe('全技能总 DPS');
+    expect(buildCardViewModel(build, calc, 'zh-TW').headlineLabel).toBe('全技能總 DPS');
+
+    const mdEn = buildSummaryToMarkdown(build, calc, 'en');
+    const mdZh = buildSummaryToMarkdown(build, calc, 'zh-CN');
+    const mdTw = buildSummaryToMarkdown(build, calc, 'zh-TW');
+
+    expect(mdEn).toContain('| Full DPS |');
+    expect(mdEn).toContain('| Effective HP |');
+    expect(mdZh).toContain('| 全技能总 DPS |');
+    expect(mdZh).toContain('| 有效血池 |');
+    expect(mdZh).not.toContain('| Full DPS |');
+    expect(mdZh).not.toContain('有效血池 (EHP)');
+    expect(mdTw).toContain('| 全技能總 DPS |');
+    expect(mdTw).toContain('| 有效血池 |');
+    expect(mdTw).not.toContain('有效血池 (EHP)');
   });
 });

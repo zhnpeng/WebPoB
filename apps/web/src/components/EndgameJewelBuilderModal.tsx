@@ -494,10 +494,10 @@ export function EndgameJewelBuilderModal({
                 className="pob-input min-w-0 max-w-full rounded px-2 py-1 text-xs"
               >
                 <option value="intl">
-                  {uiText(locale, '国际服 (Global)', 'International', '國際服 (Global)')}
+                  {uiText(locale, '国际服', 'International', '國際服')}
                 </option>
                 <option value="tencent">
-                  {uiText(locale, '腾讯国服 (CN)', 'Tencent CN', '騰訊國服 (CN)')}
+                  {uiText(locale, '腾讯国服', 'Tencent CN', '騰訊國服')}
                 </option>
               </select>
             </label>
@@ -905,11 +905,6 @@ export function EndgameJewelBuilderModal({
                       <span className="font-bold text-rose-300 text-sm">
                         {localizeText(selectedForbiddenOption.name, locale)}
                       </span>
-                      {locale !== 'en' && (
-                        <span className="ml-1.5 text-[11px] text-zinc-400">
-                          ({selectedForbiddenOption.name.en})
-                        </span>
-                      )}
                       <span className="ml-2 rounded border border-purple-500/35 bg-purple-950/30 px-1.5 py-0.5 text-[10px] text-purple-200">
                         {localizeText(selectedForbiddenOption.ascendancyName, locale)}
                       </span>
@@ -980,11 +975,6 @@ export function EndgameJewelBuilderModal({
                         <div className="flex min-w-0 flex-wrap items-center justify-between gap-1.5 mb-1">
                           <span className="font-semibold text-amber-200 break-words">
                             {localizeText(opt.name, locale)}
-                            {locale !== 'en' && (
-                              <span className="ml-1 text-[11px] font-normal text-zinc-400">
-                                ({opt.name.en})
-                              </span>
-                            )}
                           </span>
                           <span className="rounded border border-purple-500/30 bg-purple-950/25 px-1.5 py-0.5 text-[10px] text-purple-200">
                             {localizeText(opt.ascendancyName, locale)}

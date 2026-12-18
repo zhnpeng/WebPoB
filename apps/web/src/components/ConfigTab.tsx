@@ -2607,7 +2607,7 @@ export function ConfigTab() {
             onChange={(e) => updateConfig({ customMods: e.target.value })}
             placeholder={uiText(
               locale,
-              '最大生命 +100\n闪电伤害提高 30%\n+25% to Global Critical Strike Multiplier',
+              '最大生命 +100\n闪电伤害提高 30%\n+25% 全域暴击伤害加成',
               '+100 to maximum Life\n30% increased Lightning Damage\n+25% to Global Critical Strike Multiplier',
               '最大生命 +100\n增加 30% 閃電傷害\n+25% 全域暴擊加成',
             )}

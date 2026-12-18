@@ -228,7 +228,7 @@ describe('PoE 2 1.0 Crafting Guide & Live Effect Inspector', () => {
     const definitions = [
       ['OmenofSinistralAlchemy', 'alchemy', 'P'], ['OmenofDextralAlchemy', 'alchemy', 'S'],
       ['OmenofSinistralCoronation', 'regal', 'P'], ['OmenofDextralCoronation', 'regal', 'S'],
-      ['OmenofGreaterAnnulment', 'annul', undefined], ['OmenofBlessed', 'divine', undefined],
+      ['OmenofGreaterAnnulment', 'annul', undefined], ['OmenoftheBlessed', 'divine', undefined],
       ['OmenofSanctification', 'divine', undefined], ['OmenofPutrefaction', 'vaal', undefined],
       ['OmenofCorruption', 'vaal', undefined],
     ] as const;
@@ -419,6 +419,68 @@ describe('PoE 2 1.0 Crafting Guide & Live Effect Inspector', () => {
     expect(getCraftItemIconSpec('Bow')).toEqual({ slotHint: 'Weapon 1', cardWidth: 88, cardHeight: 116 });
     expect(getCraftItemIconSpec('Body Armour')).toEqual({ slotHint: 'Body Armour', cardWidth: 88, cardHeight: 116 });
     expect(getCraftItemIconSpec('Quiver')).toEqual({ slotHint: 'Weapon 2', cardWidth: 84, cardHeight: 112 });
+  });
+
+  it('aligns PoE 2 1.0 CN item class labels, formatCraftText 破裂石, Verisium, Essence quotes/TW fallback, and TW 啟用 wording', () => {
+    expect(formatItemClassLabel('Sceptre', 'zh-CN')).toBe('短杖');
+    expect(formatItemClassLabel('Sceptre', 'zh-TW')).toBe('權杖');
+    expect(formatItemClassLabel('Crossbow', 'zh-CN')).toBe('战弩');
+    expect(formatItemClassLabel('Crossbow', 'zh-TW')).toBe('十字弓');
+    expect(formatItemClassLabel('Limb', 'zh-CN')).toBe('肢体');
+    expect(formatItemClassLabel('Limb', 'en')).toBe('Limb');
+    expect(formatItemClassLabel('Limb', 'zh-TW')).toBe('肢體');
+
+    expect(formatCraftText('使用破裂石锁定词缀', 'zh-CN')).toBe('使用破溃宝珠锁定词缀');
+    expect(getCraftMaterialLabel('Verisium', ctx, 'zh-CN')).toBe('维里西姆');
+    expect(getCraftMaterialLabel('Verisium', ctx, 'en')).toBe('Verisium');
+    expect(getCraftMaterialLabel('Verisium', ctx, 'zh-TW')).toBe('維里西姆');
+
+    // Essence inspector uses ASCII quotes in EN (no 「...」) and toTraditionalZh fallback in zh-TW
+    const syntheticEss = {
+      id: 'SyntheticEssenceZhOnly',
+      en: 'Essence of Test',
+      zh: '测试精髓',
+      type: 'test',
+      tier: 'perfect' as const,
+      lv: 70,
+      mods: {},
+    };
+    const syntheticCtx = {
+      ...ctx,
+      essenceById: new Map([...ctx.essenceById.entries(), [syntheticEss.id, syntheticEss]]),
+    };
+    expect(getCraftMaterialLabel(syntheticEss.id, syntheticCtx, 'zh-TW')).toBe('測試精髓');
+    const enEssDetail = buildMaterialInspectorDetail(
+      { kind: 'essence', id: syntheticEss.id, previewText: '+20 to Strength' },
+      makeRare(),
+      [],
+      syntheticCtx,
+      'en',
+    )!;
+    expect(enEssDetail.description).toContain('"+20 to Strength"');
+    expect(enEssDetail.description).not.toContain('「');
+    const twEssDetail = buildMaterialInspectorDetail(
+      { kind: 'essence', id: syntheticEss.id, previewText: '+20 力量' },
+      makeRare(),
+      [],
+      syntheticCtx,
+      'zh-TW',
+    )!;
+    expect(twEssDetail.name).toBe('測試精髓');
+
+    // Bone proTip matches desecration system guide across locales including zh-TW
+    const bone = ctx.meta.bones[0]!;
+    const twBoneDetail = buildMaterialInspectorDetail({ kind: 'bone', id: bone.id }, makeRare(), [], ctx, 'zh-TW')!;
+    expect(twBoneDetail.proTip).toBe(getCraftingSystemGuide('desecration', 'zh-TW').description);
+
+    // No mainland 激活 in zh-TW omen inspector / guides
+    for (const omen of ctx.meta.omens) {
+      const detail = buildMaterialInspectorDetail({ kind: 'omen', id: omen.id }, makeRare(), [omen.id], ctx, 'zh-TW')!;
+      expect(detail.proTip ?? '').not.toContain('激活');
+      expect(detail.synergyText ?? '').not.toContain('激活');
+    }
+    expect(getCraftingSystemGuide('alchemy_omens', 'zh-TW').hint).toContain('啟用');
+    expect(getCraftingSystemGuide('alchemy_omens', 'zh-TW').hint).not.toContain('激活');
   });
 
 });

@@ -65,7 +65,10 @@ export function resolvePoe2MetadataBaseName(metadataPath: string | null | undefi
 const CRAFT_PLACEHOLDER = /\([+-]?\d*\.?\d+\s*-\s*[+-]?\d*\.?\d+\)|#/g;
 
 function cleanDisplay(text: string): string {
-  return text.replace(/\[([^\]|]+)\|([^\]]+)\]/g, '$2').replace(/\+\s*-/g, '-');
+  return text
+    .replace(/<[a-z_]+>\{([^}]+)\}/gi, '$1')
+    .replace(/\[(?:[^\]|]+\|)?([^\]]+)\]/g, '$1')
+    .replace(/\+\s*-/g, '-');
 }
 
 /** Substitutes roll ranges or # tokens while leaving fixed numeric text intact. */

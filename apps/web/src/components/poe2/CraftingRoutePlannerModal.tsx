@@ -123,7 +123,7 @@ const KEY_EDITABLE_MATERIALS: Array<{ id: string; zh: string; en: string; zhTw: 
   { id: 'GreaterChaosOrb', zh: '高阶混沌石', en: 'Greater Chaos Orb', zhTw: '高階混沌石' },
   { id: 'PerfectRegalOrb', zh: '完美富豪石', en: 'Perfect Regal Orb', zhTw: '完美富豪石' },
   { id: 'OrbofAnnulment', zh: '剥离石', en: 'Orb of Annulment', zhTw: '剝離石' },
-  { id: 'OmenofWhittling', zh: '消减预兆', en: 'Omen of Whittling', zhTw: '削切之兆' },
+  { id: 'OmenofWhittling', zh: '消减预兆', en: 'Omen of Whittling', zhTw: '削切預兆' },
   { id: 'OmenofSinistralErasure', zh: '左旋消抹预兆', en: 'Omen of Sinistral Erasure', zhTw: '左旋消抹預兆' },
   { id: 'OmenofDextralErasure', zh: '右旋消抹预兆', en: 'Omen of Dextral Erasure', zhTw: '右旋消抹預兆' },
   { id: 'OmenofSinistralExaltation', zh: '左旋崇高预兆', en: 'Omen of Sinistral Exaltation', zhTw: '左旋崇高預兆' },
@@ -247,7 +247,7 @@ export function CraftingRoutePlannerModal({
   const selectedBaseClass = ctx.bases[baseName]?.itemClass ?? ctx.bases[baseName]?.itemType ?? '';
   const extraPriceMaterials = [
     ...(ctx.meta.marks ?? []),
-    ...ctx.meta.omens.filter((omen) => ['OmenofSinistralAlchemy', 'OmenofDextralAlchemy', 'OmenofSinistralCoronation', 'OmenofDextralCoronation', 'OmenofGreaterAnnulment', 'OmenofBlessed', 'OmenofSanctification', 'OmenofPutrefaction', 'OmenofCorruption'].includes(omen.id)),
+    ...ctx.meta.omens.filter((omen) => ['OmenofSinistralAlchemy', 'OmenofDextralAlchemy', 'OmenofSinistralCoronation', 'OmenofDextralCoronation', 'OmenofGreaterAnnulment', 'OmenoftheBlessed', 'OmenofSanctification', 'OmenofPutrefaction', 'OmenofCorruption'].includes(omen.id)),
     ...getApplicableCatalysts(selectedBaseClass, ctx.meta.catalysts),
   ];
   const editableMaterials = [...KEY_EDITABLE_MATERIALS, ...extraPriceMaterials.filter((m) => !KEY_EDITABLE_MATERIALS.some((old) => old.id === m.id))];
@@ -554,7 +554,7 @@ export function CraftingRoutePlannerModal({
                   <label key={item.id} className="space-y-0.5">
                     <span className="text-[10px] text-zinc-400 flex items-center gap-1 min-w-0">
                       <CraftMaterialIcon materialId={item.id} size={16} />
-                      <span className="truncate">{locale === 'en' ? item.en : locale === 'zh-TW' ? item.zhTw : item.zh}</span>
+                      <span className="truncate">{formatCraftText(locale === 'en' ? item.en : locale === 'zh-TW' ? item.zhTw : item.zh, locale)}</span>
                     </span>
                     <input
                       type="number"
@@ -595,7 +595,7 @@ export function CraftingRoutePlannerModal({
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] text-zinc-400">iLvl</span>
+                    <span className="text-[11px] text-zinc-400">{uiText(locale, '物等', 'iLvl', '物等')}</span>
                     <input
                       type="number"
                       min={1}
@@ -794,7 +794,7 @@ export function CraftingRoutePlannerModal({
                                     : 'bg-amber-500/20 text-amber-200'
                                 }`}
                               >
-                                {grp.side}
+                                {grp.side === 'P' ? uiText(locale, '前', 'P', '前') : uiText(locale, '后', 'S', '後')}
                               </span>
                               {grp.origin === 'essence' && (
                                 <span className="text-[9px] px-1 rounded bg-cyan-500/15 text-cyan-200">
@@ -812,7 +812,7 @@ export function CraftingRoutePlannerModal({
                               {!!grp.bestTierRank && <span className="text-[9px] text-zinc-400">{uiText(locale, '最高可用', 'Best available', '最高可用')} T{grp.bestTierRank}</span>}
                               {grp.bestWeight > 0 && (
                                 <span className="text-[9px] font-mono text-zinc-500">
-                                  T1 W:{grp.bestWeight}
+                                  T1 {uiText(locale, '权重:', 'W:', '權重:')}{grp.bestWeight}
                                 </span>
                               )}
                             </div>
@@ -837,11 +837,14 @@ export function CraftingRoutePlannerModal({
                       {uiText(locale, '当前目标词缀组合暂无法生成路线', 'Cannot solve route for current goal', '目前目標詞綴組合暫無法生成路線')}
                     </div>
                     <div className="text-[11px] text-amber-100/90">
-                      {locale === 'en'
-                        ? report?.infeasibleReasonEn
-                        : locale === 'zh-TW'
-                          ? report?.infeasibleReasonZhTw
-                          : report?.infeasibleReasonZh}
+                      {formatCraftText(
+                        (locale === 'en'
+                          ? report?.infeasibleReasonEn
+                          : locale === 'zh-TW'
+                            ? report?.infeasibleReasonZhTw
+                            : report?.infeasibleReasonZh) ?? '',
+                        locale,
+                      )}
                     </div>
                   </div>
                 </div>
@@ -912,7 +915,7 @@ export function CraftingRoutePlannerModal({
                         <div key={i} className="text-[11px] text-purple-100 flex items-start gap-1.5">
                           <Sparkles className="w-3.5 h-3.5 text-purple-300 shrink-0 mt-0.5" />
                           <span className="break-words">
-                            {locale === 'en' ? ins.en : locale === 'zh-TW' ? ins.zhTw : ins.zh}
+                            {formatCraftText(locale === 'en' ? ins.en : locale === 'zh-TW' ? ins.zhTw : ins.zh, locale)}
                           </span>
                         </div>
                       ))}
@@ -924,18 +927,24 @@ export function CraftingRoutePlannerModal({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <div className="font-bold text-emerald-200">
-                          {locale === 'en'
-                            ? activeRoute.titleEn
-                            : locale === 'zh-TW'
-                              ? activeRoute.titleZhTw
-                              : activeRoute.titleZh}
+                          {formatCraftText(
+                            locale === 'en'
+                              ? activeRoute.titleEn
+                              : locale === 'zh-TW'
+                                ? activeRoute.titleZhTw
+                                : activeRoute.titleZh,
+                            locale,
+                          )}
                         </div>
                         <div className="text-[11px] text-zinc-400">
-                          {locale === 'en'
-                            ? activeRoute.subtitleEn
-                            : locale === 'zh-TW'
-                              ? activeRoute.subtitleZhTw
-                              : activeRoute.subtitleZh}
+                          {formatCraftText(
+                            locale === 'en'
+                              ? activeRoute.subtitleEn
+                              : locale === 'zh-TW'
+                                ? activeRoute.subtitleZhTw
+                                : activeRoute.subtitleZh,
+                            locale,
+                          )}
                         </div>
                       </div>
                     </div>

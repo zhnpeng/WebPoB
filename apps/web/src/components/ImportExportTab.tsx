@@ -604,7 +604,7 @@ export function ImportExportTab() {
                   rel="noopener noreferrer"
                   className="px-2.5 py-1 rounded text-[11px] font-medium bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 border border-sky-400/40"
                 >
-                  {uiText(locale, '1. 打开天赋数据 (get-passive-skills) ↗', '1. Open Passives JSON ↗', '1. 開啟天賦資料 (get-passive-skills) ↗')}
+                  {uiText(locale, '1. 打开天赋数据 ↗', '1. Open Passives JSON ↗', '1. 開啟天賦資料 ↗')}
                 </a>
                 <a
                   href={directJsonUrls.itemsUrl}
@@ -612,7 +612,7 @@ export function ImportExportTab() {
                   rel="noopener noreferrer"
                   className="px-2.5 py-1 rounded text-[11px] font-medium bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-400/40"
                 >
-                  {uiText(locale, '2. 打开装备数据 (get-items) ↗', '2. Open Items JSON ↗', '2. 開啟裝備資料 (get-items) ↗')}
+                  {uiText(locale, '2. 打开装备数据 ↗', '2. Open Items JSON ↗', '2. 開啟裝備資料 ↗')}
                 </a>
               </div>
             </div>
@@ -816,14 +816,14 @@ export function ImportExportTab() {
             onClick={() => loadSampleBuild('poe1')}
             className="px-3 py-1.5 rounded text-xs bg-amber-600/20 hover:bg-amber-600/30 text-amber-200 border border-amber-500/40 cursor-pointer"
           >
-            PoE 1 — Elementalist Arc (女巫元素使电弧)
+            {uiText(locale, 'PoE 1 — 女巫元素使电弧', 'PoE 1 — Elementalist Arc', 'PoE 1 — 女巫元素使電弧')}
           </button>
           <button
             type="button"
             onClick={() => loadSampleBuild('poe2')}
             className="px-3 py-1.5 rounded text-xs bg-sky-600/20 hover:bg-sky-600/30 text-sky-200 border border-sky-500/40 cursor-pointer"
           >
-            PoE 2 — Stormweaver Archmage Spark (魔巫大法师电球)
+            {uiText(locale, 'PoE 2 — 风暴编织者大法师电球', 'PoE 2 — Stormweaver Archmage Spark', 'PoE 2 — 風暴編織者大法師電球')}
           </button>
         </div>
       </div>

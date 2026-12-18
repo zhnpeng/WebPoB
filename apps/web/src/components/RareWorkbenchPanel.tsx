@@ -12,7 +12,7 @@ import {
   type CraftModPoolId,
   type CraftModTier,
 } from '@webpob/data';
-import { getSlotLabel, localizeStatLine, uiText } from '@webpob/i18n';
+import { getSlotLabel, localizeStatLine, toTraditionalZh, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { calculateBuildInWorker } from '../workers/calcWorkerClient';
 import { resolveLocalizedBaseName } from '../utils/itemDisplayName';
@@ -220,7 +220,11 @@ export function RareWorkbenchPanel({
     const gem = option.skillName
       ? getGemsForGame('poe2').find((candidate) => candidate.name.en.toLowerCase() === option.skillName!.toLowerCase())
       : undefined;
-    return locale === 'en' ? option.skillName : locale === 'zh-TW' ? (gem?.name.zhTw ?? gem?.name.zh ?? option.skillName) : (gem?.name.zh ?? option.skillName);
+    return locale === 'en'
+      ? option.skillName
+      : locale === 'zh-TW'
+        ? (gem?.name.zhTw ?? (gem?.name.zh ? toTraditionalZh(gem.name.zh) : option.skillName))
+        : (gem?.name.zh ?? option.skillName);
   };
   const baseAffixLimits = useMemo(
     () =>
@@ -1473,7 +1477,7 @@ export function RareWorkbenchPanel({
                     key={`${index}-${line}`}
                     className="flex items-start gap-1 min-w-0 max-w-full rounded bg-[#1b1b24] px-2 py-1 text-zinc-300"
                   >
-                    <span className="break-words min-w-0">{localizeStatLine(line, locale)}</span>
+                    <span className="break-words min-w-0">{localizeStatLine(line, locale, build.game)}</span>
                     <button
                       type="button"
                       aria-label={text('移除额外词缀', 'Remove extra mod')}
@@ -1500,9 +1504,17 @@ export function RareWorkbenchPanel({
               className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px]"
             >
               {delta ? (
-                Object.entries(delta).map(([key, value]) => (
+                (
+                  [
+                    ['DPS', delta.DPS, 'DPS', 'DPS', 'DPS'],
+                    ['Life', delta.Life, '生命', 'Life', '生命'],
+                    ['ES', delta.ES, '护盾', 'ES', '護盾'],
+                    ['Ward', delta.Ward, '结界', 'Ward', '結界'],
+                    ['EHP', delta.EHP, '有效血池', 'EHP', '有效血池'],
+                  ] as const
+                ).map(([key, value, zhCn, en, zhTw]) => (
                   <span key={key} className={value >= 0 ? 'text-emerald-300' : 'text-rose-400'}>
-                    Δ{key}: {value >= 0 ? '+' : ''}
+                    Δ{uiText(locale, zhCn, en, zhTw)}: {value >= 0 ? '+' : ''}
                     {Math.round(value).toLocaleString()}
                     {key === 'DPS' && calc.offence.totalDps > 0
                       ? ` (${((value / calc.offence.totalDps) * 100).toFixed(1)}%)`

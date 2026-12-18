@@ -67,5 +67,19 @@ describe('game-correct advice without survival promises', () => {
       expect(localizeText(diagnostics.find(d => d.id === 'low_hit_pool')!.detail, locale)).toMatch(/does not guarantee|并不保证|並不保證/);
       expect(localizeText(diagnostics.find(d => d.id === 'low_hit_pool')!.detail, locale)).not.toContain('to avoid endgame one-shots');
     }
+
+    // Explicit idiomatic zh-TW diagnostics wording
+    calc.defence.lightningResist = 10;
+    calc.defence.lightningMaxResist = 75;
+    calc.defence.spirit = 100;
+    calc.defence.spiritUnreserved = -10;
+    calc.defence.spiritReserved = 110;
+    const twDiags = analyzeBuildDiagnostics(build, calc);
+    expect(localizeText(twDiags.find(d => d.id === 'uncapped_ele_res')!.detail, 'zh-TW')).toContain('電抗缺');
+    expect(localizeText(twDiags.find(d => d.id === 'uncapped_ele_res')!.detail, 'zh-TW')).toContain('透過');
+    expect(localizeText(twDiags.find(d => d.id === 'low_hit_pool')!.detail, 'zh-TW')).toContain('恢復');
+    if (game === 'poe2') {
+      expect(localizeText(twDiags.find(d => d.id === 'over_reserved_spirit')!.detail, 'zh-TW')).toContain('項鍊');
+    }
   });
 });

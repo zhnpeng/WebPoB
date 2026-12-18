@@ -71,6 +71,7 @@ import {
   getAllClusterNotables,
   getAscendancyStartNodeId,
   getBloodlineById,
+  getClassesForGame,
   getDataManifest,
   getTreeForGame,
   getUniquesForGame,
@@ -146,6 +147,44 @@ import {
   shouldAutoPanToAscendancy,
 } from '../utils/treeCameraFocus';
 
+export function formatPassiveNodeKindLabel(kind: string, locale: Locale): string {
+  switch (kind) {
+    case 'keystone':
+      return t(locale, 'tree.keystone');
+    case 'notable':
+      return t(locale, 'tree.notable');
+    case 'small':
+      return t(locale, 'tree.small');
+    case 'start':
+      return t(locale, 'tree.start');
+    case 'jewel':
+      return uiText(locale, '珠宝插槽', 'Jewel Socket', '珠寶插槽');
+    case 'mastery':
+      return uiText(locale, '专精', 'Mastery', '專精');
+    case 'ascendancy':
+      return uiText(locale, '升华天赋', 'Ascendancy', '昇華天賦');
+    default:
+      return kind;
+  }
+}
+
+export function formatClusterNodeKindLabel(
+  kind: VisualClusterNode['kind'],
+  locale: Locale,
+): string {
+  switch (kind) {
+    case 'keystone':
+      return uiText(locale, '星团基石', 'Cluster Keystone', '星團關鍵天賦');
+    case 'notable':
+      return uiText(locale, '星团核心', 'Cluster Notable', '星團核心天賦');
+    case 'jewel':
+      return uiText(locale, '星团插槽', 'Cluster Socket', '星團插槽');
+    case 'small':
+    default:
+      return uiText(locale, '星团小点', 'Cluster Passive', '星團小天賦');
+  }
+}
+
 /** Shared canvas/search/hit-test visibility gate, including the Oracle hover preview. */
 export function isPassiveNodeUnlockedForDisplay(
   node: Pick<PassiveNode, 'unlockConstraint'>,
@@ -190,7 +229,7 @@ export function formatPoe2ChosenAttributeDisplay(
     const match = line.trim().match(/^\+(\d+)\s+(?:to\s+any\s+Attribute|任意属性|任意屬性)$/i)
       ?? node.stats[index]?.trim().match(/^\+(\d+)\s+to\s+any\s+Attribute$/i);
     if (choice && match) return locale === 'en' ? `+${match[1]} to ${labels[choice]}` : `+${match[1]} ${labels[choice]}`;
-    return locale === 'zh-TW' && /[\u4e00-\u9fff]/.test(line) ? toTraditionalZh(line) : localizeStatLine(line, locale);
+    return locale === 'zh-TW' && /[\u4e00-\u9fff]/.test(line) ? toTraditionalZh(line) : localizeStatLine(line, locale, 'poe2');
   });
   return {
     title: choice ? labels[choice] : localizeText(node.name, locale),
@@ -1664,7 +1703,9 @@ export function PassiveTreeCanvas() {
     const modifierCounts = new Map<string, number>();
     const addLine = (line: string, alreadyLocalized = false) => {
       const localized = (
-        alreadyLocalized && /[\u4e00-\u9fff]/.test(line) ? line : localizeStatLine(line, locale)
+        alreadyLocalized && /[\u4e00-\u9fff]/.test(line)
+          ? line.replace(/\[(?:[^|\]\r\n]+\|)?([^\]\r\n]+)\]/g, '$1')
+          : localizeStatLine(line, locale, build.game)
       ).trim();
       if (!localized) return;
       modifierCounts.set(localized, (modifierCounts.get(localized) ?? 0) + 1);
@@ -1755,7 +1796,7 @@ export function PassiveTreeCanvas() {
         `${uiText(locale, '专精', 'Masteries')}:\n${allocatedSummary.masteries
           .map((node) => {
             const chosen = build.tree.masteryEffects[node.id];
-            return `- ${localizeText(node.name, locale)}${chosen ? `: ${localizeStatLine(chosen, locale)}` : ''}`;
+            return `- ${localizeText(node.name, locale)}${chosen ? `: ${localizeStatLine(chosen, locale, build.game)}` : ''}`;
           })
           .join('\n')}`,
       );
@@ -1959,6 +2000,37 @@ export function PassiveTreeCanvas() {
     [camera],
   );
 
+  const { localizedClassName, localizedAscendancyName } = useMemo(() => {
+    const classDef = getClassesForGame(build.game).find((c) => c.id === build.classId);
+    const ascDef =
+      build.ascendancyId && build.ascendancyId !== 'None'
+        ? classDef?.ascendancies.find((a) => a.id === build.ascendancyId)
+        : undefined;
+    return {
+      localizedClassName: classDef ? localizeText(classDef.name, locale) : build.classId,
+      localizedAscendancyName:
+        build.ascendancyId && build.ascendancyId !== 'None'
+          ? ascDef
+            ? localizeText(ascDef.name, locale)
+            : build.ascendancyId
+          : '',
+    };
+  }, [build.game, build.classId, build.ascendancyId, locale]);
+
+  const clusterNotableLabelByEn = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const notable of getAllClusterNotables()) {
+      const label =
+        locale === 'zh-TW' && (notable.zhTw || notable.zh)
+          ? notable.zhTw || toTraditionalZh(notable.zh!)
+          : locale === 'zh-CN' && notable.zh
+            ? notable.zh
+            : notable.en;
+      map.set(notable.en, label);
+    }
+    return map;
+  }, [locale]);
+
   const exportTreePng = useCallback(() => {
     const srcCanvas = canvasRef.current;
     if (!srcCanvas || srcCanvas.width === 0 || srcCanvas.height === 0) return;
@@ -1989,8 +2061,16 @@ export function PassiveTreeCanvas() {
     ctx.fillStyle = '#cbd5e1';
     ctx.font = '11px ui-monospace, SFMono-Regular, monospace';
     const dps = Math.round(calc.offence.fullDps ?? calc.offence.totalDps).toLocaleString();
+    const gameLabel = build.game === 'poe2' ? 'PoE 2' : 'PoE 1';
+    const ascSuffix = localizedAscendancyName ? ` (${localizedAscendancyName})` : '';
+    const pointsText = uiText(
+      locale,
+      `${calc.allocatedPoints} 点`,
+      `${calc.allocatedPoints} pts`,
+      `${calc.allocatedPoints} 點`,
+    );
     ctx.fillText(
-      `${build.game.toUpperCase()} Lv.${build.level} ${build.classId}${build.ascendancyId !== 'None' ? ` (${build.ascendancyId})` : ''} · ${calc.allocatedPoints} pts · DPS ${dps}`,
+      `${gameLabel} Lv.${build.level} ${localizedClassName}${ascSuffix} · ${pointsText} · DPS ${dps}`,
       pad + 12,
       pad + 40,
       boxW - 24,
@@ -2002,7 +2082,7 @@ export function PassiveTreeCanvas() {
     const safeName = build.name.replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]+/g, '_').slice(0, 48) || 'tree';
     a.download = `WebPoB-Tree-${safeName}.png`;
     a.click();
-  }, [build.name, build.game, build.level, build.classId, build.ascendancyId, calc]);
+  }, [build.name, build.game, build.level, calc, locale, localizedClassName, localizedAscendancyName]);
 
   // High-FPS Viewport-Culled Canvas Render
   useEffect(() => {
@@ -3574,7 +3654,7 @@ export function PassiveTreeCanvas() {
     if (locale === 'zh-CN' && ann.statsZh && ann.statsZh.length > 0) {
       return ann.statsZh;
     }
-    return ann.stats.map((s) => localizeStatLine(s, locale));
+    return ann.stats.map((s) => localizeStatLine(s, locale, build.game));
   };
 
   const getDisplayStats = (node: PassiveNode): string[] => {
@@ -3600,24 +3680,14 @@ export function PassiveTreeCanvas() {
         : selectedVariant
           ? `${localizeText(node.name, locale)} — ${localizeText(selectedVariant.name, locale)}`
           : localizeText(node.name, locale);
-    const secondaryTitle = isTimelessReplace
-      ? (timelessAnn.newNameZh && timelessAnn.newNameEn && timelessAnn.newNameZh !== timelessAnn.newNameEn
-          ? uiText(locale, timelessAnn.newNameEn, timelessAnn.newNameZh)
-          : null)
-      : override
-        ? uiText(
-            locale,
-            `原天赋：${localizeText(node.name, locale)}`,
-            `Original: ${localizeText(node.name, locale)}`,
-            `原天賦：${localizeText(node.name, locale)}`,
-          )
-        : selectedVariant
-          ? (selectedVariant.name.zh !== selectedVariant.name.en
-              ? uiText(locale, selectedVariant.name.en, selectedVariant.name.zh)
-              : null)
-          : (node.name.zh !== node.name.en
-              ? uiText(locale, node.name.en, node.name.zh)
-              : null);
+    const secondaryTitle = !isTimelessReplace && override
+      ? uiText(
+          locale,
+          `原天赋：${localizeText(node.name, locale)}`,
+          `Original: ${localizeText(node.name, locale)}`,
+          `原天賦：${localizeText(node.name, locale)}`,
+        )
+      : null;
     return {
       timelessAnn,
       isTimelessReplace,
@@ -4124,7 +4194,7 @@ export function PassiveTreeCanvas() {
             <button
               type="button"
               onClick={focusAscendancy}
-              title={build.ascendancyId}
+              title={localizedAscendancyName || build.ascendancyId}
               className={`flex items-center gap-1 px-2 py-1.5 rounded border text-xs cursor-pointer whitespace-nowrap shrink-0 ${
                 poe2Points?.isAscendancyOverCap
                   ? 'bg-rose-500/25 border-rose-500/60 text-rose-200 hover:bg-rose-500/35'
@@ -4494,10 +4564,10 @@ export function PassiveTreeCanvas() {
                               +{primaryPct.toFixed(1)}% {isDpsMode ? 'DPS' : 'EHP'}
                             </span>
                             <span className="text-zinc-400">
-                              {item.pathCost} {uiText(locale, '点', 'pts')}
+                              {item.pathCost} {uiText(locale, '点', 'pts', '點')}
                             </span>
                             <span className="text-emerald-300">
-                              (+{perPt.toFixed(1)}%/pt)
+                              (+{perPt.toFixed(1)}{uiText(locale, '%/点', '%/pt', '%/點')})
                             </span>
                           </div>
                         </button>
@@ -4724,7 +4794,7 @@ export function PassiveTreeCanvas() {
                           </div>
                           {masteryLine && (
                             <div className="pl-3 mt-0.5 text-[10px] text-violet-200/80 truncate font-mono">
-                              {localizeStatLine(masteryLine, locale)}
+                              {localizeStatLine(masteryLine, locale, build.game)}
                             </div>
                           )}
                           {hasVariantChoices && (
@@ -4939,7 +5009,7 @@ export function PassiveTreeCanvas() {
                   </div>
                   {getCleanItemModLines(socketedItem).map((l, i) => (
                       <div key={i} className="text-indigo-200/90">
-                        • {localizeStatLine(l, locale)}
+                        • {localizeStatLine(l, locale, build.game)}
                       </div>
                     ))}
                   {isPoe2SplitPersonalityJewel(socketedItem, build.game) && <div className="flex flex-wrap gap-1">
@@ -5071,18 +5141,42 @@ export function PassiveTreeCanvas() {
                       onChange={(e) => setClusterSmallGrant(e.target.value)}
                       className="pob-input w-full rounded px-2 py-1 text-xs"
                     >
-                      <option value="12% increased Lightning Damage">12% Lightning Damage (闪电伤害)</option>
-                      <option value="12% increased Fire Damage">12% Fire Damage (火焰伤害)</option>
-                      <option value="12% increased Cold Damage">12% Cold Damage (冰霜伤害)</option>
-                      <option value="12% increased Physical Damage">12% Physical Damage (物理伤害)</option>
-                      <option value="12% increased Chaos Damage">12% Chaos Damage (混沌伤害)</option>
-                      <option value="10% increased Elemental Damage">10% Elemental Damage (元素伤害)</option>
-                      <option value="10% increased Spell Damage">10% Spell Damage (法术伤害)</option>
-                      <option value="10% increased Attack Damage">10% Attack Damage (攻击伤害)</option>
-                      <option value="4% increased maximum Life">4% maximum Life (最大生命)</option>
-                      <option value="6% increased maximum Energy Shield">6% maximum Energy Shield (能量护盾)</option>
-                      <option value="15% increased Armour">15% Armour (护甲)</option>
-                      <option value="15% increased Evasion Rating">15% Evasion Rating (闪避)</option>
+                      <option value="12% increased Lightning Damage">
+                        {uiText(locale, '闪电伤害提高 12%', '12% increased Lightning Damage', '增加 12% 閃電傷害')}
+                      </option>
+                      <option value="12% increased Fire Damage">
+                        {uiText(locale, '火焰伤害提高 12%', '12% increased Fire Damage', '增加 12% 火焰傷害')}
+                      </option>
+                      <option value="12% increased Cold Damage">
+                        {uiText(locale, '冰霜伤害提高 12%', '12% increased Cold Damage', '增加 12% 冰冷傷害')}
+                      </option>
+                      <option value="12% increased Physical Damage">
+                        {uiText(locale, '物理伤害提高 12%', '12% increased Physical Damage', '增加 12% 物理傷害')}
+                      </option>
+                      <option value="12% increased Chaos Damage">
+                        {uiText(locale, '混沌伤害提高 12%', '12% increased Chaos Damage', '增加 12% 混沌傷害')}
+                      </option>
+                      <option value="10% increased Elemental Damage">
+                        {uiText(locale, '元素伤害提高 10%', '10% increased Elemental Damage', '增加 10% 元素傷害')}
+                      </option>
+                      <option value="10% increased Spell Damage">
+                        {uiText(locale, '法术伤害提高 10%', '10% increased Spell Damage', '增加 10% 法術傷害')}
+                      </option>
+                      <option value="10% increased Attack Damage">
+                        {uiText(locale, '攻击伤害提高 10%', '10% increased Attack Damage', '增加 10% 攻擊傷害')}
+                      </option>
+                      <option value="4% increased maximum Life">
+                        {uiText(locale, '最大生命提高 4%', '4% increased maximum Life', '增加 4% 最大生命')}
+                      </option>
+                      <option value="6% increased maximum Energy Shield">
+                        {uiText(locale, '最大能量护盾提高 6%', '6% increased maximum Energy Shield', '增加 6% 最大能量護盾')}
+                      </option>
+                      <option value="15% increased Armour">
+                        {uiText(locale, '护甲提高 15%', '15% increased Armour', '增加 15% 護甲')}
+                      </option>
+                      <option value="15% increased Evasion Rating">
+                        {uiText(locale, '闪避值提高 15%', '15% increased Evasion Rating', '增加 15% 閃避值')}
+                      </option>
                     </select>
                   </label>
                 </div>
@@ -5120,7 +5214,7 @@ export function PassiveTreeCanvas() {
                         key={name}
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[11px]"
                       >
-                        {name}
+                        {clusterNotableLabelByEn.get(name) ?? name}
                         <button
                           type="button"
                           onClick={() =>
@@ -5141,9 +5235,12 @@ export function PassiveTreeCanvas() {
                     type="text"
                     value={clusterNotableSearch}
                     onChange={(e) => setClusterNotableSearch(e.target.value)}
-                    placeholder={
-                      uiText(locale, '搜索 308 个官方星团核心天赋 (如 风暴痛饮 / 棱光之心 / Prismatic)...', 'Search 308 official Cluster Notables (e.g. Storm Drinker, Prismatic Heart)...')
-                    }
+                    placeholder={uiText(
+                      locale,
+                      '搜索 308 个官方星团核心天赋（如 风暴痛饮 / 棱光之心）...',
+                      'Search 308 official Cluster Notables (e.g. Storm Drinker, Prismatic Heart)...',
+                      '搜尋 308 個官方星團核心天賦（如 風暴飲者 / 稜光之心）...',
+                    )}
                     className="pob-input w-full rounded px-2.5 py-1.5 text-xs"
                   />
                   <div className="max-h-40 overflow-y-auto space-y-1">
@@ -5179,9 +5276,9 @@ export function PassiveTreeCanvas() {
                           >
                             <div className="font-semibold text-amber-200">
                               {locale === 'zh-TW' && (n.zhTw || n.zh)
-                                ? `${n.zhTw || toTraditionalZh(n.zh!)} (${n.en})`
+                                ? n.zhTw || toTraditionalZh(n.zh!)
                                 : locale === 'zh-CN' && n.zh
-                                  ? `${n.zh} (${n.en})`
+                                  ? n.zh
                                   : n.en}
                             </div>
                             <div className="text-[10px] text-indigo-200/80 truncate">
@@ -5316,7 +5413,12 @@ export function PassiveTreeCanvas() {
                     data-testid="socket-unique-search"
                     value={jewelSearch}
                     onChange={(e) => setJewelSearch(e.target.value)}
-                    placeholder={uiText(locale, '搜索官方传奇珠宝 (如 守望之眼 / Watcher)...', 'Search official Unique Jewels...')}
+                    placeholder={uiText(
+                      locale,
+                      '搜索官方传奇珠宝（如 守望之眼）...',
+                      "Search official Unique Jewels (e.g. Watcher's Eye)...",
+                      '搜尋官方傳奇珠寶（如 守望之眼）...',
+                    )}
                     className="pob-input w-full rounded px-2.5 py-1.5 text-xs"
                   />
                   <div className="max-h-44 overflow-y-auto space-y-1">
@@ -5346,14 +5448,14 @@ export function PassiveTreeCanvas() {
                         >
                           <div className="font-semibold text-orange-300">
                             {locale === 'zh-TW' && (u.zhTw || u.zh)
-                              ? `${u.zhTw || toTraditionalZh(u.zh!)} (${u.en})`
+                              ? u.zhTw || toTraditionalZh(u.zh!)
                               : locale === 'zh-CN' && u.zh
-                                ? `${u.zh} (${u.en})`
+                                ? u.zh
                                 : u.en}
                           </div>
                           {u.e.length > 0 && (
                             <div className="text-[10px] text-indigo-200/80 truncate">
-                              {u.e.slice(0, 2).map((l) => localizeStatLine(l, locale)).join(' · ')}
+                              {u.e.slice(0, 2).map((l) => localizeStatLine(l, locale, build.game)).join(' · ')}
                             </div>
                           )}
                         </button>
@@ -5418,10 +5520,12 @@ export function PassiveTreeCanvas() {
                 const display =
                   locale === 'zh-TW'
                     ? effect.statsZhTw ??
-                      (effect.statsZh ? effect.statsZh.map((s) => toTraditionalZh(s)) : effect.stats.map((s) => localizeStatLine(s, locale)))
-                    : locale === 'zh-CN' && effect.statsZh
-                      ? effect.statsZh
-                      : effect.stats;
+                      (effect.statsZh
+                        ? effect.statsZh.map((s) => toTraditionalZh(s))
+                        : effect.stats.map((s) => localizeStatLine(s, locale, build.game)))
+                    : locale === 'zh-CN'
+                      ? effect.statsZh ?? effect.stats.map((s) => localizeStatLine(s, locale, build.game))
+                      : effect.stats.map((s) => localizeStatLine(s, locale, build.game));
                 return (
                   <button
                     key={effect.id}
@@ -5466,15 +5570,10 @@ export function PassiveTreeCanvas() {
                     ? hoveredClusterNode.nameZh
                     : hoveredClusterNode.name}
               </div>
-              {hoveredClusterNode.nameZh && (
-                <div className="text-[10px] text-zinc-400 truncate">
-                  {uiText(locale, hoveredClusterNode.name, hoveredClusterNode.nameZh)}
-                </div>
-              )}
             </div>
             <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40 shrink-0">
               {hoveredClusterNode.allocated
-                ? `Cluster ${hoveredClusterNode.kind}`
+                ? formatClusterNodeKindLabel(hoveredClusterNode.kind, locale)
                 : uiText(locale, '未点亮', 'Unallocated', '未點亮')}
             </span>
           </div>
@@ -5491,7 +5590,7 @@ export function PassiveTreeCanvas() {
                   )}
                   {getCleanItemModLines(j).map((line, idx) => (
                       <div key={idx} className="text-indigo-200">
-                        • {localizeStatLine(line, locale)}
+                        • {localizeStatLine(line, locale, build.game)}
                       </div>
                     ))}
                 </div>
@@ -5503,7 +5602,7 @@ export function PassiveTreeCanvas() {
                 ? hoveredClusterNode.statsZh.map((s) => toTraditionalZh(s))
                 : locale === 'zh-CN' && hoveredClusterNode.statsZh
                   ? hoveredClusterNode.statsZh
-                  : hoveredClusterNode.stats.map((s) => localizeStatLine(stripItemModTags(s), locale))
+                  : hoveredClusterNode.stats.map((s) => localizeStatLine(stripItemModTags(s), locale, build.game))
               ).map((s, idx) => (
                 <div key={idx}>• {s}</div>
               ))}
@@ -5607,7 +5706,7 @@ export function PassiveTreeCanvas() {
               )}
             </div>
             <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0">
-              {hoveredNode.kind}
+              {formatPassiveNodeKindLabel(hoveredNode.kind, locale)}
             </span>
           </div>
 
@@ -5640,13 +5739,13 @@ export function PassiveTreeCanvas() {
             ) : hoveredNode.kind === 'mastery' ? (
               <div className="text-sky-300">
                 {build.tree.masteryEffects[hoveredNode.id]
-                  ? localizeStatLine(build.tree.masteryEffects[hoveredNode.id]!, locale)
+                  ? localizeStatLine(build.tree.masteryEffects[hoveredNode.id]!, locale, build.game)
                   : uiText(locale, '点击选择专精词缀效果', 'Click to choose a Mastery effect')}
               </div>
             ) : hoveredNode.kind === 'jewel' && build.tree.socketedJewels?.[hoveredNode.id] ? (
               (() => {
                 const j = build.items[build.tree.socketedJewels![hoveredNode.id]!];
-                if (!j) return <div className="text-zinc-400 italic">Jewel Socket</div>;
+                if (!j) return <div className="text-zinc-400 italic">{uiText(locale, '珠宝插槽', 'Jewel Socket', '珠寶插槽')}</div>;
                 const jewelDisplay = resolveLocalizedItemDisplay(j, locale, build.game);
                 return (
                   <div className="space-y-0.5">
@@ -5658,7 +5757,7 @@ export function PassiveTreeCanvas() {
                     )}
                     {getCleanItemModLines(j).map((line, idx) => (
                         <div key={idx} className="text-indigo-200">
-                          • {localizeStatLine(line, locale)}
+                          • {localizeStatLine(line, locale, build.game)}
                         </div>
                       ))}
                   </div>
@@ -5728,7 +5827,13 @@ export function PassiveTreeCanvas() {
               <div className="flex items-center justify-between gap-2">
                 <div className="text-[10px] uppercase tracking-wider text-zinc-400 font-semibold">
                   {t(locale, 'tree.nodePower')}{' '}
-                  {hoverPathNodeCount > 1 && `(+${hoverPathNodeCount} pts)`}
+                  {hoverPathNodeCount > 1 &&
+                    uiText(
+                      locale,
+                      `(+${hoverPathNodeCount} 点)`,
+                      `(+${hoverPathNodeCount} pts)`,
+                      `(+${hoverPathNodeCount} 點)`,
+                    )}
                 </div>
                 {isHighEfficiencyHover && (
                   <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/50 bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-mono font-semibold text-emerald-300">
@@ -5745,11 +5850,11 @@ export function PassiveTreeCanvas() {
                   {hoveredPower.dpsDeltaPct}%)
                 </div>
                 <div className={hoveredPower.lifeDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
-                  Life: {hoveredPower.lifeDelta >= 0 ? '+' : ''}
+                  {uiText(locale, '生命', 'Life', '生命')}: {hoveredPower.lifeDelta >= 0 ? '+' : ''}
                   {hoveredPower.lifeDelta}
                 </div>
                 <div className={hoveredPower.esDelta >= 0 ? 'text-sky-300' : 'text-rose-400'}>
-                  ES: {hoveredPower.esDelta >= 0 ? '+' : ''}
+                  {uiText(locale, '护盾', 'ES', '護盾')}: {hoveredPower.esDelta >= 0 ? '+' : ''}
                   {hoveredPower.esDelta}
                 </div>
                 <div className={hoveredPower.ehpDelta >= 0 ? 'text-emerald-300' : 'text-rose-400'}>

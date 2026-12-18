@@ -99,9 +99,17 @@ describe('manifest.json data contract', () => {
       expect(entry.name.zh).toMatch(/[\u3400-\u9fff]/u);
       const fallback = POE2_CLASSES.find((candidate) => candidate.id === entry.id)!;
       // Ascendancy order can differ; names, summaries and base attributes must agree.
-      expect({ ...fallback, ascendancies: undefined }).toEqual({ ...entry, ascendancies: undefined });
-      expect([...fallback.ascendancies].sort((a, b) => a.id.localeCompare(b.id)))
-        .toEqual([...entry.ascendancies].sort((a, b) => a.id.localeCompare(b.id)));
+      // Offline fallback classes also supply explicit zhTw names before the TW overlay loads.
+      const stripOptionalZhTw = <T extends { name: { en: string; zh: string; zhTw?: string } }>(obj: T) => ({
+        ...obj,
+        name: { en: obj.name.en, zh: obj.name.zh },
+      });
+      expect(stripOptionalZhTw({ ...fallback, ascendancies: undefined }))
+        .toEqual(stripOptionalZhTw({ ...entry, ascendancies: undefined }));
+      expect([...fallback.ascendancies].sort((a, b) => a.id.localeCompare(b.id)).map(stripOptionalZhTw))
+        .toEqual([...entry.ascendancies].sort((a, b) => a.id.localeCompare(b.id)).map(stripOptionalZhTw));
+      expect(fallback.name.zhTw).toMatch(/[\u3400-\u9fff]/u);
+      for (const ascendancy of fallback.ascendancies) expect(ascendancy.name.zhTw).toMatch(/[\u3400-\u9fff]/u);
       for (const ascendancy of entry.ascendancies) expect(ascendancy.name.zh).toMatch(/[\u3400-\u9fff]/u);
     }
   });

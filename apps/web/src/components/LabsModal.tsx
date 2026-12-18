@@ -7,7 +7,7 @@ export function LabsModal({ onClose }: { onClose: () => void }) {
   const { locale, experiments, setExperimentEnabled, resetExperiments } = useWebPobStore();
   const dialog = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState<ExperimentId | null>(null);
-  const text = (zh: string, en: string) => uiText(locale, zh, en);
+  const text = (zh: string, en: string, tw?: string) => uiText(locale, zh, en, tw);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     dialog.current?.focus();
@@ -60,7 +60,7 @@ export function LabsModal({ onClose }: { onClose: () => void }) {
       >
         <div className="flex justify-between items-center gap-3 mb-3">
           <h2 id="labs-title" className="font-semibold">
-            {text('实验功能 (Beta)', 'Experimental Labs')}
+            {text('实验功能', 'Experimental Labs', '實驗功能')}
           </h2>
           <button
             type="button"

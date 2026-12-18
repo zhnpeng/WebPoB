@@ -14,7 +14,7 @@ function detectPoe2HeroicLeader(item: Item): 'vorana' | 'medved' | 'olroth' | nu
   const joined = [...item.implicits, ...item.explicits].join(' ');
   if (/vorana|沃拉娜/i.test(joined)) return 'vorana';
   if (/medved|梅德[韦韋]德/i.test(joined)) return 'medved';
-  if (/olroth|[欧歐][罗羅]什/i.test(joined)) return 'olroth';
+  if (/olroth|[欧歐][罗羅]什|[奥奧][尔爾][罗羅]斯/i.test(joined)) return 'olroth';
   return null;
 }
 
@@ -32,21 +32,25 @@ export function getJewelTransparencyHint(
   if (!item) return null;
 
   const nameLower = item.name.trim().toLowerCase();
-  const isMegalomaniac = nameLower === 'megalomaniac' || item.nameZh === '妄想症';
+  const isMegalomaniac =
+    nameLower === 'megalomaniac' || item.nameZh === '妄想症' || item.nameZhTw === '妄想症';
   if (isMegalomaniac && item.explicits.length === 0) {
     return {
       tone: 'amber',
       shortBadge: uiText(locale, '待补选大点', 'Missing Notables', '待補選大點'),
       detailText: uiText(
         locale,
-        'WeGame 接口未返回「妄想症」的涂油大点词缀，请点击「对比 / 编辑」手动补充对应 Allocates 词缀以计入面板。',
+        'WeGame 接口未返回「妄想症」的涂油大点词缀，请点击「对比 / 编辑」手动补充对应涂油大点词缀以计入面板。',
         'WeGame API omits Megalomaniac anointed notables. Click "Compare / Edit" to add its Allocates modifiers.',
-        'WeGame 介面未回傳「妄想症」的塗油大點詞綴，請點擊「對比 / 編輯」手動補充對應 Allocates 詞綴以計入面板。',
+        'WeGame 介面未回傳「妄想症」的塗油大點詞綴，請點擊「對比 / 編輯」手動補充對應塗油大點詞綴以計入面板。',
       ),
     };
   }
 
-  if (build.game === 'poe2' && (nameLower === 'heroic tragedy' || item.nameZh === '英雄的悲歌')) {
+  if (
+    build.game === 'poe2' &&
+    (nameLower === 'heroic tragedy' || item.nameZh === '英雄的悲歌' || item.nameZhTw === '英雄悲劇')
+  ) {
     const leader = detectPoe2HeroicLeader(item);
     if (!leader) return null;
     const targetKs = POE2_CONQUEROR_KEYSTONES[`heroic tragedy:${leader}`];

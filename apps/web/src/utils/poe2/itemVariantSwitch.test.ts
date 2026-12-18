@@ -104,5 +104,9 @@ describe('PoE 2 in-place item variant switching', () => {
       explicits: ['112% increased Cold Damage', '15% increased Cast Speed', '100% increased Freeze Buildup', 'Enemies Frozen by you take 50% increased Damage'],
     };
     expect(getUniqueVariantOptions('poe2', tarynRolled)?.currentVariantId).toBe('1');
+
+    // Matches Chinese-named unique via lookupUniqueNameEnFromZh
+    const cnHeroic: Item = { ...heroicRolled, name: '英雄的悲歌' };
+    expect(getUniqueVariantOptions('poe2', cnHeroic)?.currentVariantId).toBe('3');
   });
 });

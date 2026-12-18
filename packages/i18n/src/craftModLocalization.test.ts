@@ -79,7 +79,7 @@ describe('shipping crafting catalogs', () => {
       const localized = localizeStatLine(tier.template, locale);
       assertLocalized(localized, id!);
       expect(localized).toContain(range);
-      if (id === 'AbyssModWandKurgalPrefixInvocatedMoreSpellDamage') expect(localized).toContain(locale === 'zh-CN' ? '总增' : '總增');
+      if (id === 'AbyssModWandKurgalPrefixInvocatedMoreSpellDamage') expect(localized).toContain(locale === 'zh-CN' ? '总增' : '更多');
       if (id === 'GenesisTreeAmuletAnaemiaOnHit') expect(localized).toContain(locale === 'zh-CN' ? '额外生命流失' : '額外生命流失');
     }
   });

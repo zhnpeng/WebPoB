@@ -225,7 +225,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
 
   const betaBadge = Object.values(experiments).some(Boolean) ? (
     <button data-testid="active-experiments-badge" type="button" onClick={onOpenLabs}
-      title={uiText(locale, '实验功能 (Beta)', 'Experimental Labs')}
+      title={uiText(locale, '实验功能', 'Experimental Labs', '實驗功能')}
       className="shrink-0 rounded border border-amber-500/50 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">Beta</button>
   ) : null;
   return (
@@ -286,9 +286,10 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
           <div className="relative">
             <button
               type="button"
+              data-testid="mobile-lang-btn"
               onClick={() => setLangMenuOpen((v) => !v)}
               className="flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-500/40 transition cursor-pointer whitespace-nowrap"
-              aria-label="Toggle language"
+              aria-label={uiText(locale, '切换语言', 'Toggle language', '切換語言')}
               aria-expanded={langMenuOpen}
             >
               <Globe className="w-3 h-3" />
@@ -404,7 +405,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
         <div className="fixed inset-0 top-12 z-40 md:hidden flex flex-col">
           <div className="relative z-10 bg-[#10131c] border-b border-[#2a3147] shadow-2xl p-3 space-y-3 max-h-[calc(100dvh-3rem)] overflow-y-auto">
             <button type="button" data-testid="mobile-labs-btn" onClick={() => { setMobileMenuOpen(false); onOpenLabs?.(); }} className="text-xs text-amber-200 rounded border border-zinc-700 px-3 py-2">
-              {uiText(locale, '实验功能 (Beta)', 'Experimental Labs')}
+              {uiText(locale, '实验功能', 'Experimental Labs', '實驗功能')}
             </button>
             {/* Game Toggle + Undo/Redo */}
             <div className="flex items-center justify-between gap-2">
@@ -437,19 +438,21 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                 <div className="flex items-center rounded bg-[#0a0c12] p-0.5 border border-[#252b3d]">
                   <button
                     type="button"
+                    data-testid="mobile-undo-btn"
                     disabled={!canUndo}
                     onClick={undo}
                     className="p-1.5 rounded text-zinc-300 hover:bg-[#1a1f2e] disabled:opacity-35 cursor-pointer"
-                    aria-label="Undo"
+                    aria-label={uiText(locale, '撤销', 'Undo', '復原')}
                   >
                     <Undo2 className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
+                    data-testid="mobile-redo-btn"
                     disabled={!canRedo}
                     onClick={redo}
                     className="p-1.5 rounded text-zinc-300 hover:bg-[#1a1f2e] disabled:opacity-35 cursor-pointer"
-                    aria-label="Redo"
+                    aria-label={uiText(locale, '重做', 'Redo', '重做')}
                   >
                     <Redo2 className="w-3.5 h-3.5" />
                   </button>
@@ -470,7 +473,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                   setBuildMeta({ name: next });
                 }}
                 className="pob-input rounded px-2.5 py-1.5 text-xs font-medium w-full"
-                aria-label="Build Name"
+                aria-label={uiText(locale, '构筑名称', 'Build Name', '構築名稱')}
               />
               <div className="grid grid-cols-12 gap-1.5">
                 <TopBarSelect
@@ -764,7 +767,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
             setBuildMeta({ name: next });
           }}
           className="pob-input rounded px-2 py-1 text-xs font-medium min-w-[60px] max-w-[164px] 2xl:max-w-[196px] flex-1"
-          aria-label="Build Name"
+          aria-label={uiText(locale, '构筑名称', 'Build Name', '構築名稱')}
         />
 
         <TopBarSelect
@@ -977,7 +980,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
             type="button"
             onClick={() => setLangMenuOpen((v) => !v)}
             className="flex items-center gap-1 rounded px-2 py-1 text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-500/40 transition cursor-pointer whitespace-nowrap"
-            aria-label="Language switcher"
+            aria-label={uiText(locale, '切换语言', 'Language switcher', '切換語言')}
             aria-expanded={langMenuOpen}
           >
             <Globe className="w-3.5 h-3.5" />

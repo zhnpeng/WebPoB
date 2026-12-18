@@ -31,6 +31,25 @@ import type { TimelessLiveMatch } from '../../workers/calc.worker';
 
 export { equipTimelessFinderItem } from '../../utils/poe1/timelessFinderGuards';
 
+const LEGACY_CONQUEROR_NAMES: Readonly<Record<string, readonly [string, string]>> = {
+  zerphi: ['泽菲', '澤菲'],
+  kiloava: ['奇洛瓦', '奇洛瓦'],
+  deshret: ['德虚瑞特', '德虛瑞特'],
+  venarius: ['维纳留斯', '維納留斯'],
+  chitus: ['切特斯', '切特斯'],
+  olroth: ['奥尔罗斯', '歐羅什'],
+  caspiro: ['卡斯皮罗', '卡斯皮羅'],
+  medved: ['梅德伟', '梅德偉'],
+  vorana: ['沃拉娜', '沃拉娜'],
+};
+
+function localizeLegacyConqueror(name: string, locale: 'en' | 'zh-CN' | 'zh-TW'): string {
+  if (!name || locale === 'en') return name;
+  const entry = LEGACY_CONQUEROR_NAMES[name.trim().toLowerCase()];
+  if (entry) return locale === 'zh-TW' ? entry[1] : entry[0];
+  return name;
+}
+
 export function chooseTimelessFinderSocket(sockets: readonly TimelessFinderSocket[], requested?: number) {
   const selected = sockets.find(entry => entry.nodeId === requested) ?? [...sockets].sort((a, b) =>
     Number(b.allocated) - Number(a.allocated) || b.allocatedNotableCount - a.allocatedNotableCount)[0];
@@ -387,10 +406,13 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
             </select></label>
           </div>
         </div>
-        {legacyConqueror && <p data-testid="timeless-legacy-conqueror-notice" role="status" className="min-w-0 break-words rounded border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-200">{uiText(locale,
-          `检测到已镶嵌的传统征服者「${legacyConqueror}」不在当前版本可搜索列表中，已切换为「任意征服者」；请手动选择现役征服者后再装备或交易。`,
-          `Detected equipped legacy conqueror "${legacyConqueror}", which is not in the current finder list. Switched to "Any conqueror"; select a current conqueror before equipping or trading.`,
-          `偵測到已鑲嵌的傳統征服者「${legacyConqueror}」不在目前版本可搜尋列表中，已切換為「任意征服者」；請手動選擇現役征服者後再裝備或交易。`)}</p>}
+        {legacyConqueror && (() => {
+          const localizedLegacy = localizeLegacyConqueror(legacyConqueror, locale);
+          return <p data-testid="timeless-legacy-conqueror-notice" role="status" className="min-w-0 break-words rounded border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-200">{uiText(locale,
+            `检测到已镶嵌的传统征服者「${localizedLegacy}」不在当前版本可搜索列表中，已切换为「任意征服者」；请手动选择现役征服者后再装备或交易。`,
+            `Detected equipped legacy conqueror "${legacyConqueror}", which is not in the current finder list. Switched to "Any conqueror"; select a current conqueror before equipping or trading.`,
+            `偵測到已鑲嵌的傳統征服者「${localizedLegacy}」不在目前版本可搜尋列表中，已切換為「任意征服者」；請手動選擇現役征服者後再裝備或交易。`)}</p>;
+        })()}
         {['lethalPride', 'brutalRestraint', 'militantFaith'].includes(jewelKey) && <p className="min-w-0 break-words text-xs text-zinc-400">{uiText(locale, '总力量、敏捷与奉献计入范围内已分配的小天赋及选中的显著天赋；仅全范围模式包含未分配的小天赋。', 'Attribute and Devotion totals include allocated small passives in radius and selected notables. Only all-radius mode includes unallocated small passives.', '總力量、敏捷與奉獻計入範圍內已配置的小天賦及選中的顯著天賦；僅全範圍模式包含未配置的小天賦。')}</p>}
         {jewelKey !== 'reclaimedMalevolence' && selectedConqueror && (conqueror === 'any'
           ? <div className="min-w-0 break-words rounded border border-amber-500/20 p-3 text-xs text-zinc-300">{uiText(locale,
@@ -444,7 +466,7 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
                   }}
                   className="accent-cyan-400"
                 />
-                <span>{uiText(locale, '通途圆环联动（希望之线 / Thread of Hope）', 'Thread of Hope Ring Linkage', '通途圓環聯動（希望之線 / Thread of Hope）')}</span>
+                <span>{uiText(locale, '通途圆环联动（希望之线）', 'Thread of Hope Ring Linkage', '通途圓環聯動（希望之線）')}</span>
               </label>
               {tohEnabled && (
                 <span className="rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-200">

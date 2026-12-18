@@ -645,11 +645,13 @@ export function getLocalizedPoe2RuneName(runeName: string, locale: Locale): stri
   const zhCn = toZhCnRuneName(canonicalName);
   if (locale === 'zh-TW') {
     const uniqueTw = legacyUniqueNames(canonicalName, 'zh-TW').find(name => /[\u3400-\u9fff]/.test(name));
+    const legacyZh = toLegacyZhCnRuneName(canonicalName);
+    const fallbackZh = /[\u3400-\u9fff]/.test(legacyZh) ? legacyZh : zhCn;
     return officialLegacyTwName(canonicalName)
       ?? lookupPoe2LegacyRuneName(canonicalName, 'zh-TW')
       ?? SPECIAL_AUGMENT_ZH_TW[normalizeLegacySpelling(canonicalName)]
       ?? (uniqueTw ? `傳承．${uniqueTw}` : undefined)
-      ?? toTraditionalZh(toLegacyZhCnRuneName(canonicalName)).replace(/远/g, '遠');
+      ?? toTraditionalZh(fallbackZh).replace(/远/g, '遠');
   }
   return zhCn;
 }
@@ -1058,10 +1060,10 @@ export function filterPoe2RunesForItem(
     if (kindFilter !== 'ALL' && entry.kind !== kindFilter) return false;
     if (!q) return true;
     const statHayEn = [...entry.lines, ...entry.bonded].join(' ');
-    const statHayZhCn = [...entry.lines, ...entry.bonded].map((l) => localizeStatLine(l, 'zh-CN')).join(' ');
+    const statHayZhCn = [...entry.lines, ...entry.bonded].map((l) => localizeStatLine(l, 'zh-CN', 'poe2')).join(' ');
     const statHayZhTw =
       locale === 'zh-TW'
-        ? [...entry.lines, ...entry.bonded].map((l) => localizeStatLine(l, 'zh-TW')).join(' ')
+        ? [...entry.lines, ...entry.bonded].map((l) => localizeStatLine(l, 'zh-TW', 'poe2')).join(' ')
         : toTraditionalZh(statHayZhCn);
     const uniqueNames = (['en', 'zh-CN', 'zh-TW'] as const).flatMap(lang => legacyUniqueNames(entry.name, lang));
     const hay = `${legacySpellings(entry.name).join(' ')} ${entry.nameZh} ${entry.nameZhTw} ${uniqueNames.join(' ')} ${statHayEn} ${statHayZhCn} ${statHayZhTw}`.toLowerCase();

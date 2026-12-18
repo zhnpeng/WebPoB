@@ -1031,7 +1031,7 @@ export function CalcsTab() {
                 locale,
                 selectedRow.noteZh ?? selectedRow.note ?? '',
                 selectedRow.note ?? selectedRow.noteZh ?? '',
-                selectedRow.noteZhTw ?? selectedRow.noteZh ?? selectedRow.note ?? '',
+                selectedRow.noteZhTw || undefined,
               )}
             </div>
           )}

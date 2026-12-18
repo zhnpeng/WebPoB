@@ -402,4 +402,26 @@ describe('PoE 2 exact Traditional base clipboard imports', () => {
     expect(parsed.explicits).toContain('{fractured}+30 to maximum Life');
     expect(parsed.explicits).toContain('{desecrated}+20 to Strength');
   });
+
+  it('recognizes half-width CN implicit tags and 破溃物品 / 已圣化 / 已聖化 metadata lines', () => {
+    const text = [
+      'Rarity: Rare',
+      'Sanctified Ring',
+      'Ruby Ring',
+      '--------',
+      '+25% to Fire Resistance (基底)',
+      '+10 to Strength (固定)',
+      '--------',
+      '+60 to maximum Life',
+      '--------',
+      '破溃物品',
+      '已圣化',
+      '已聖化',
+    ].join('\n');
+    const parsed = parseItemText(text, 'cn-halfwidth-meta', 'poe2')!;
+    expect(parsed.implicits).toContain('+25% to Fire Resistance');
+    expect(parsed.implicits).toContain('+10 to Strength');
+    expect(parsed.explicits).toContain('+60 to maximum Life');
+    expect(parsed.explicits.join('\n')).not.toMatch(/破溃物品|已圣化|已聖化/);
+  });
 });
