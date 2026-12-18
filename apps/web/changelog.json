@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.9.46",
+    "date": "2026-12-18",
+    "notes": {
+      "zh-CN": [
+        "进一步精简顶部工具栏布局与视觉噪音：将「保存」与「自动保存状态」合并为连体按钮（正常态仅显示紧凑绿点、异常时展示醒目提醒，悬停可查看最近保存时间与快照数，点击直达草稿恢复）；将「分享链接」与「战报卡片 / Markdown 导出」合并为「分享 ▾」组合按钮；同步收敛搜索、反馈与 GitHub 按钮宽度并移除顶栏副标题占位，让各桌面分辨率下操作区更清爽、构筑信息区更舒展。"
+      ],
+      "zh-TW": [
+        "進一步精簡頂部工具列版面與視覺噪音：將「儲存」與「自動儲存狀態」合併為連體按鈕（正常狀態僅顯示精巧綠點、異常時顯示醒目提醒，滑鼠移入可檢視最近儲存時間與快照數，點擊直達草稿還原）；將「分享連結」與「戰報卡片 / Markdown 匯出」合併為「分享 ▾」組合按鈕；同步收斂搜尋、回饋與 GitHub 按鈕寬度並移除頂列副標題佔位，讓各桌面解析度下操作區更清爽、流派資訊區更舒展。"
+      ],
+      "en": [
+        "Streamlined the desktop top bar into four clean action clusters: merged Save and Auto-save into a single split pill (compact green status dot with full hover timestamp and one-click draft recovery, expanding automatically on storage warnings), combined Share URL and Build Card/Markdown export into a unified Share split button, and tightened Search, Feedback, GitHub, and Brand chrome for a calmer, more spacious header at every desktop width."
+      ]
+    }
+  },
+  {
     "version": "0.9.45",
     "date": "2026-12-18",
     "notes": {
