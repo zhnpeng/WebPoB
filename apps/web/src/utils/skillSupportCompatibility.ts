@@ -7,6 +7,7 @@ import {
   type SkillGemDef,
 } from '@webpob/calc';
 import { localizeText, uiText } from '@webpob/i18n';
+import { formatSkillGroupLabel } from './buildDisplayLabels';
 
 export type SupportCompatibilityKind =
   | 'compatible'
@@ -52,9 +53,7 @@ export interface SkillGroupSupportAnalysis {
 }
 
 function getGroupDisplayLabel(group: SkillGroup, index: number, locale: Locale): string {
-  const trimmed = group.label.trim();
-  if (trimmed) return trimmed;
-  return uiText(locale, `技能组 ${index + 1}`, `Skill Group ${index + 1}`, `技能組 ${index + 1}`);
+  return formatSkillGroupLabel(group.label, index + 1, locale);
 }
 
 function sameSupportConflictFamily(a: GemDefinition, b: GemDefinition): boolean {

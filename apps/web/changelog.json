@@ -4,12 +4,15 @@
     "date": "2026-12-18",
     "notes": {
       "zh-CN": [
+        "响应玩家反馈，全面完善简体中文界面汉化与术语一致性：修复计算明细（Calcs）面板中「总 DPS」、成长曲线与假设模拟表头、未解析天赋词缀（「狙击手」「被窃之视」「目标：卡迪甘的锻炉」等）、珠宝协同词缀、稀有珠宝与副手/护符/药剂名称的中文展示；系统清理配置面板、左侧属性栏及表头中的冗余英文括注（如「暴击球」「结界」「有效血池」「物减」「基础值 / 提高 / 额外总增」等）；同时在中文界面下将默认天赋方案、默认配装方案、默认技能组与默认职业名称以中文展示，且保持 PoB 分享码导出导入完全兼容。",
         "修复 PoE 2 天赋树中「共享天赋 + 武器组天赋」混合成环时的取消裁剪与悬停 DPS 预估一致性，并补齐「战争之课」战团等条件解锁天赋悬停时的 DPS 预估计算。"
       ],
       "zh-TW": [
+        "回應玩家回饋，全面完善繁體中文介面在地化與術語一致性：修復計算明細（Calcs）面板中「總 DPS」、成長曲線與假設模擬表頭、未解析天賦詞綴（「狙擊手」「被竊之視」「目標：卡迪根的熔爐」等）、珠寶協同詞綴、稀有珠寶與副手/護符/藥劑名稱的中文顯示；系統清理設定面板、左側屬性欄及表頭中的冗餘英文括註（如「暴擊球」「結界」「有效血池」「物減」「基礎值 / 增加 / 額外更多」等）；同時在中文介面下將預設天賦方案、預設配裝方案、預設技能組與預設職業名稱以中文顯示，且保持 PoB 分享碼匯出匯入完全相容。",
         "修復 PoE 2 天賦樹中「共用天賦 + 武器組天賦」混合成環時的取消裁剪與懸停 DPS 預估一致性，並補齊「戰爭教誨」戰團等條件解鎖天賦懸停時的 DPS 預估計算。"
       ],
       "en": [
+        "Improved Simplified and Traditional Chinese localization consistency across WebPoB in response to player feedback: localized hardcoded Calcs headers, progression curve labels, passive node stat lines (such as Sniper, Stolen Sight, and Target: Cadigan's Forge), socketed jewel synergy mods, and offhand/charm/flask/jewel names; removed redundant English parentheticals from Chinese Configuration, Sidebar, and Calcs labels while preserving bilingual search; and localized default display names for tree specs, item/skill sets, skill groups, and class names without altering canonical PoB XML export.",
         "Aligned passive tree pruning and hover DPS previews for PoE 2 mixed Shared + Weapon Set passive cycles, and fixed hover DPS preview calculation for unlock-gated passives such as Master at Arms Warband notables."
       ]
     }

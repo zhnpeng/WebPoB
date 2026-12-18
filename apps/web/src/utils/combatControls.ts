@@ -99,7 +99,7 @@ export function showGemSkillPart(def: GemDefinition): boolean {
 
 export function localizeSkillPartLabel(def: GemDefinition, part: SkillPartDefinition, locale: Locale): string {
   if (def.id === 'poe2_fallingthunder' || def.name.en === 'Falling Thunder') {
-    if (part.index === 1) return uiText(locale, '近战敲击 (Melee)', 'Melee Slam', '近戰敲擊 (Melee)');
+    if (part.index === 1) return uiText(locale, '近战敲击', 'Melee Slam', '近戰敲擊');
     if (part.index === 2) return uiText(locale, '闪电投射物 (吃暴击球)', 'Projectiles (Power Charges)', '閃電投射物 (吃暴擊球)');
   }
   const labels: Record<string, [string, string, string]> = {

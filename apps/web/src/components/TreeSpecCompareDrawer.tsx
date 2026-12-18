@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Build, CalcOutput, Locale, TreeSpec } from '@webpob/core';
 import { uiText } from '@webpob/i18n';
 import { getDesktopTreeTopDrawerClass } from '../utils/passiveTreeLayout';
+import { formatTreeSpecTitle } from '../utils/buildDisplayLabels';
 import { calculateBuildInWorker } from '../workers/calcWorkerClient';
 import {
   buildBuildForTreeSpec,
@@ -113,7 +114,8 @@ export function TreeSpecCompareDrawer({
     >
       <div className="sticky top-0 bg-[#131826] p-3 border-b border-zinc-700">
         <div className="break-words font-semibold">
-          {build.tree.title} {text('对比', 'vs')} {baseline.title}
+          {formatTreeSpecTitle(build.tree.title, locale)} {text('对比', 'vs')}{' '}
+          {formatTreeSpecTitle(baseline.title, locale)}
         </div>
         <div className="flex flex-wrap gap-3 my-2">
           <span className="text-emerald-400">+{diff.added.size}</span>

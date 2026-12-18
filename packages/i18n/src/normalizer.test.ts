@@ -9,6 +9,7 @@ import {
   normalizeStatLineToPoe2En,
 } from './normalizer.js';
 import { toSimplifiedZh, toTraditionalZh } from './traditional.js';
+import { UI_MESSAGES } from './messages.js';
 
 const officialPassiveNames = [
   ['Trarthan Ingenuity', '特拉特斯匠心', '塔萨奇巧'],
@@ -991,5 +992,50 @@ describe('PoE 2 1.0 skill, notable, and class-option localization', () => {
     expect(normalizeStatLineToEn('最大能量护盾的 12% 加入你的异常状态阈值', 'poe2')).toBe(
       'Add 12% of maximum Energy Shield to your Ailment Threshold',
     );
+  });
+
+  it('localizes and round-trips PoE 2 socketed-tree Ruby/Emerald/Sapphire synergy jewel mods in CN and TW', () => {
+    const cases: ReadonlyArray<readonly [string, string, string]> = [
+      [
+        'Blind Enemies on Hit while you have a Ruby and a Sapphire socketed in your tree',
+        '天赋树中镶嵌有红玉与蓝玉时，击中致盲敌人',
+        '天賦樹中鑲嵌有紅玉與藍玉時，擊中致盲敵人',
+      ],
+      [
+        'Debilitate Enemies on Hit while you have an Emerald and a Sapphire socketed in your tree',
+        '天赋树中镶嵌有翡翠与蓝玉时，击中使敌人疲惫',
+        '天賦樹中鑲嵌有翠綠與藍玉時，擊中使敵人虛弱',
+      ],
+      [
+        'Inflict Elemental Exposure on Hit while you have a Ruby and an Emerald socketed in your tree',
+        '天赋树中镶嵌有红玉与翡翠时，击中施加元素曝露',
+        '天賦樹中鑲嵌有紅玉與翠綠時，擊中施加元素曝露',
+      ],
+    ];
+    for (const [en, expectedCn, expectedTw] of cases) {
+      const cn = localizeStatLine(en, 'zh-CN', 'poe2');
+      const tw = localizeStatLine(en, 'zh-TW', 'poe2');
+      expect(cn).toBe(expectedCn);
+      expect(tw).toBe(expectedTw);
+      expect(cn).not.toMatch(/[A-Za-z]/);
+      expect(tw).not.toMatch(/[A-Za-z]/);
+      expect(normalizeStatLineToEn(cn, 'poe2')).toBe(en);
+      expect(normalizeStatLineToEn(tw, 'poe2')).toBe(en);
+    }
+  });
+
+  it('omits redundant parenthetical English labels in zh-CN and zh-TW UI messages', () => {
+    const redundantRe = /\((?:Power Charges|Frenzy Charges|Endurance Charges|Uber|Inc%|More|Base|Increased|EHP)\)/;
+    for (const locale of ['zh-CN', 'zh-TW'] as const) {
+      for (const [key, value] of Object.entries(UI_MESSAGES[locale])) {
+        expect(value, `${locale}.${key}`).not.toMatch(redundantRe);
+      }
+    }
+    expect(UI_MESSAGES['zh-CN']['sidebar.ehp']).toBe('有效血池');
+    expect(UI_MESSAGES['zh-TW']['sidebar.ehp']).toBe('有效血池');
+    expect(UI_MESSAGES['zh-CN']['config.enemyPinnacle']).toBe('超级终局首领');
+    expect(UI_MESSAGES['zh-TW']['config.enemyPinnacle']).toBe('終極首領');
+    expect(UI_MESSAGES['zh-CN']['config.powerCharges']).toBe('暴击球');
+    expect(UI_MESSAGES['zh-TW']['config.powerCharges']).toBe('暴擊球');
   });
 });

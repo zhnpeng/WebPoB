@@ -30,8 +30,12 @@ import {
   localizeBreakdownModType,
   localizeBreakdownSource,
   localizeBreakdownValue,
+  localizeItemNameIfKnown,
+  localizePassiveNodeName,
+  localizeTreeStatLine,
   type BreakdownSourceCategory,
 } from '../utils/breakdownSourceLabel';
+import { resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
 import { useBuildInspector } from './BuildInspector';
 import { useCalculationEpoch } from '../utils/useCalculationEpoch';
 import { calculateBatchInWorker } from '../workers/calcWorkerClient';
@@ -290,6 +294,7 @@ export function CalcsTab() {
         const ehp = res.defence.effectiveHitPool;
         return {
           key,
+          displayLabel: key,
           isCurrent: build.level === lv,
           dps,
           dpsPct: pct,
@@ -311,6 +316,7 @@ export function CalcsTab() {
       const ehp = res.defence.effectiveHitPool;
       return {
         key,
+        displayLabel: uiText(locale, `宝石 ${glv}`, `Gem ${glv}`, `寶石 ${glv}`),
         isCurrent: curGemLv === glv,
         dps,
         dpsPct: pct,
@@ -349,13 +355,15 @@ export function CalcsTab() {
   }, [selectedRow?.label]);
 
   const sourceLabelContext = useMemo(() => {
+    void treeRevision;
+    void locale;
     const tree = getTreeForGame(build.game, build.tree.treeVersion);
     return {
       build,
       tree,
       nodeNameMap: buildPassiveNodeNameMap(tree),
     };
-  }, [build]);
+  }, [build, treeRevision, locale]);
 
   const jumpToBreakdownRow = (predicate: (label: string) => boolean) => {
     const target = calc.breakdowns.find((r) => predicate(r.label));
@@ -591,7 +599,8 @@ export function CalcsTab() {
             )}
           </h3>
           <span className="text-xs font-mono text-amber-300">
-            Total DPS: {Math.round(calc.offence.totalDps).toLocaleString()}
+            {uiText(locale, '总 DPS：', 'Total DPS: ', '總 DPS：')}
+            {Math.round(calc.offence.totalDps).toLocaleString()}
           </span>
         </div>
         {/* Damage Type Composition Bar */}
@@ -1196,7 +1205,7 @@ export function CalcsTab() {
               </span>
             ))}
             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 border border-emerald-500/35 px-2 py-0.5 text-[10px] font-mono">
-              <span className="text-zinc-400">EHP</span>
+              <span className="text-zinc-400">{uiText(locale, '有效血池', 'EHP', '有效血池')}</span>
               <span className="text-emerald-300 font-semibold">
                 {defence.effectiveHitPool.toLocaleString()}
               </span>
@@ -1292,7 +1301,12 @@ export function CalcsTab() {
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#242a3c] pb-2">
           <h3 className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
             <TrendingUp className="w-4 h-4 text-emerald-400" />
-            {uiText(locale, '等级与主技能宝石成长曲线 (ROI 收益预测)', 'Level & Gem Progression Scaling Curve')}
+            {uiText(
+              locale,
+              '等级与主技能宝石成长曲线（收益预测）',
+              'Level & Gem Progression Scaling Curve',
+              '等級與主技能寶石成長曲線（收益預測）',
+            )}
           </h3>
           <div className="flex items-center gap-1 rounded bg-[#0a0c12] p-0.5 border border-[#252b3d] text-[11px]">
             <button
@@ -1342,10 +1356,10 @@ export function CalcsTab() {
                 }`}
               >
                 <div className="col-span-2 flex items-center gap-1.5 font-semibold text-zinc-200">
-                  <span>{row.key}</span>
+                  <span>{row.displayLabel}</span>
                   {row.isCurrent && (
                     <span className="text-[9px] px-1 py-0.2 rounded bg-amber-500/30 text-amber-200">
-                      NOW
+                      {uiText(locale, '当前', 'NOW', '目前')}
                     </span>
                   )}
                 </div>
@@ -1383,7 +1397,7 @@ export function CalcsTab() {
                 >
                   {curveMode === 'char' ? (
                     <>
-                      ΔEHP {row.ehpPct > 0 ? '+' : ''}
+                      {uiText(locale, 'Δ有效血池', 'ΔEHP', 'Δ有效血池')} {row.ehpPct > 0 ? '+' : ''}
                       {row.ehpPct.toFixed(1)}%
                     </>
                   ) : (
@@ -1396,10 +1410,13 @@ export function CalcsTab() {
                 <div className="col-span-3 sm:col-span-2 text-right text-[10px] sm:text-[11px] text-sky-300">
                   {curveMode === 'char' ? (
                     <span className="text-zinc-400">
-                      Life {row.life.toLocaleString()} · EHP {row.ehp.toLocaleString()}
+                      {uiText(locale, '生命', 'Life', '生命')} {row.life.toLocaleString()} ·{' '}
+                      {uiText(locale, '有效血池', 'EHP', '有效血池')} {row.ehp.toLocaleString()}
                     </span>
                   ) : (
-                    <>EHP {row.ehp.toLocaleString()}</>
+                    <>
+                      {uiText(locale, '有效血池', 'EHP', '有效血池')} {row.ehp.toLocaleString()}
+                    </>
                   )}
                 </div>
               </div>
@@ -1413,7 +1430,12 @@ export function CalcsTab() {
         <div className="flex items-center justify-between border-b border-[#242a3c] pb-2">
           <h3 className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
             <Zap className="w-4 h-4 text-amber-400" />
-            {uiText(locale, '快速情景与假设收益模拟 (What-If)', 'Quick Combat Scenario & What-If Simulator')}
+            {uiText(
+              locale,
+              '快速情景与假设收益模拟',
+              'Quick Combat Scenario & What-If Simulator',
+              '快速情景與假設收益模擬',
+            )}
           </h3>
           <span className="text-[10px] text-zinc-400">
             {uiText(locale, '基于当前构筑实时重算', 'Simulated live from current build')}
@@ -1451,7 +1473,7 @@ export function CalcsTab() {
                         : 'text-rose-400 font-semibold'
                   }
                 >
-                  EHP {row.ehpPct > 0 ? '+' : ''}
+                  {uiText(locale, '有效血池', 'EHP', '有效血池')} {row.ehpPct > 0 ? '+' : ''}
                   {row.ehpPct.toFixed(1)}%
                 </span>
               </div>
@@ -1513,9 +1535,44 @@ export function CalcsTab() {
         const pctColor =
           pct >= 90 ? 'text-emerald-300' : pct >= 75 ? 'text-amber-300' : 'text-rose-300';
 
-        const formatSource = (source: string) => {
+        const formatSource = (category: UnparsedModCategory, source: string) => {
           if (source === 'Custom Config') {
-            return uiText(locale, '自定义词缀', 'Custom Config');
+            return uiText(locale, '自定义词缀', 'Custom Config', '自訂詞綴');
+          }
+          if (category === 'tree') {
+            return localizePassiveNodeName(source, locale, sourceLabelContext);
+          }
+          if (category === 'jewel') {
+            const trimmed = source.trim();
+            const socketedIds = new Set(Object.values(build.tree.socketedJewels ?? {}));
+            const matchedJewel =
+              [...socketedIds]
+                .map((id) => build.items[id])
+                .find((item) => item && (item.name.trim() === trimmed || item.baseName.trim() === trimmed)) ??
+              Object.values(build.items).find((item) => item.name.trim() === trimmed);
+            if (matchedJewel) {
+              const disp = resolveLocalizedItemDisplay(matchedJewel, locale, build.game);
+              if (disp.listTitle) return disp.listTitle;
+              if (disp.displayBase) return disp.displayBase;
+            }
+            return localizeItemNameIfKnown(trimmed, locale, build.game, undefined, sourceLabelContext);
+          }
+          if (category === 'item' || category === 'flask') {
+            const colonIdx = source.indexOf(': ');
+            if (colonIdx > 0) {
+              const slotPart = source.slice(0, colonIdx);
+              const rest = source.slice(colonIdx + 2);
+              const localizedSlot = getSlotLabel(locale, slotPart as Parameters<typeof getSlotLabel>[1]);
+              const localizedItem = localizeItemNameIfKnown(
+                rest,
+                locale,
+                build.game,
+                slotPart,
+                sourceLabelContext,
+              );
+              return `${localizedSlot}: ${localizedItem}`;
+            }
+            return localizeItemNameIfKnown(source, locale, build.game, undefined, sourceLabelContext);
           }
           const colonIdx = source.indexOf(': ');
           if (colonIdx > 0) {
@@ -1671,11 +1728,20 @@ export function CalcsTab() {
                           {categoryLabel(entry.category)}
                         </span>
                         <span className="text-[11px] text-zinc-400 break-words">
-                          {formatSource(entry.source)}
+                          {formatSource(entry.category, entry.source)}
                         </span>
                       </div>
                       <span className="text-zinc-200 font-mono text-[11px] min-w-0 break-words sm:ml-auto sm:text-right">
-                        {localizeStatLine(entry.text, locale)}
+                        {(entry.category === 'tree'
+                          ? localizeTreeStatLine(
+                              sourceLabelContext.tree,
+                              entry.source,
+                              entry.text,
+                              locale,
+                              build.classId,
+                              build.ascendancyId,
+                            )
+                          : null) ?? localizeStatLine(entry.text, locale, build.game)}
                       </span>
                     </div>
                   ))}

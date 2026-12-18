@@ -14,8 +14,9 @@ import {
   getClusterNotable,
   getLocalizedBaseName,
   getLocalizedUniqueName,
+  resolveBaseItemName,
 } from '@webpob/data';
-import { getSlotLabel, localizeText, uiText } from '@webpob/i18n';
+import { getSlotLabel, localizeText, toTraditionalZh, uiText } from '@webpob/i18n';
 import { resolveLocalizedItemDisplay } from './itemDisplayName';
 
 export interface BreakdownSourceContext {
@@ -26,21 +27,69 @@ export interface BreakdownSourceContext {
 
 export type BreakdownSourceCategory = 'gear' | 'tree' | 'skills' | 'auras' | 'config';
 
+function hasDistinctTranslation(candidate: string | undefined, en: string): candidate is string {
+  const trimmed = candidate?.trim();
+  return Boolean(trimmed && trimmed.toLowerCase() !== en.trim().toLowerCase());
+}
+
+function mergeLocalizedNodeName(
+  existing: LocalizedText | undefined,
+  incoming: LocalizedText,
+): LocalizedText {
+  if (!existing) return incoming;
+  const en = existing.en || incoming.en;
+  const zh = hasDistinctTranslation(existing.zh, en)
+    ? existing.zh
+    : hasDistinctTranslation(incoming.zh, en)
+      ? incoming.zh
+      : existing.zh || incoming.zh || en;
+  const zhTw = hasDistinctTranslation(existing.zhTw, en)
+    ? existing.zhTw
+    : hasDistinctTranslation(incoming.zhTw, en)
+      ? incoming.zhTw
+      : existing.zhTw ?? incoming.zhTw;
+  return {
+    en,
+    zh,
+    ...(zhTw ? { zhTw } : {}),
+  };
+}
+
 /**
  * Builds an O(1) lowercase-English-name -> LocalizedText lookup map from a PassiveTreeData
- * so `CalcsTab` can localize `Tree: <name>`, `Ascendancy: <name>`, `Anoint: <name>`, etc.
+ * so `CalcsTab` can localize `Tree: <name>`, `Ascendancy: <name>`, `Anoint: <name>`, etc.,
+ * including PoE 2 `classOptions` and `variantEffects` names.
  */
 export function buildPassiveNodeNameMap(tree?: PassiveTreeData | null): Map<string, LocalizedText> {
   const map = new Map<string, LocalizedText>();
   if (!tree) return map;
-  for (const node of Object.values(tree.nodes)) {
-    const en = node.name?.en?.trim();
-    if (!en) continue;
+  const upsert = (entry: LocalizedText) => {
+    const en = entry.en?.trim();
+    if (!en) return;
     const key = en.toLowerCase();
-    // Prefer entries that actually carry a Chinese translation
-    const existing = map.get(key);
-    if (!existing || (!existing.zh && node.name.zh) || (!existing.zhTw && node.name.zhTw)) {
-      map.set(key, node.name);
+    map.set(key, mergeLocalizedNodeName(map.get(key), entry));
+  };
+  for (const node of Object.values(tree.nodes)) {
+    if (node.name?.en?.trim()) {
+      upsert(node.name);
+    }
+    if (node.classOptions) {
+      for (const opt of Object.values(node.classOptions)) {
+        const optEn = opt.name?.trim();
+        if (!optEn) continue;
+        upsert({
+          en: optEn,
+          zh: opt.nameZh?.trim() || optEn,
+          ...(opt.nameZhTw?.trim() ? { zhTw: opt.nameZhTw.trim() } : {}),
+        });
+      }
+    }
+    if (node.variantEffects) {
+      for (const eff of node.variantEffects) {
+        if (eff.name?.en?.trim()) {
+          upsert(eff.name);
+        }
+      }
     }
   }
   return map;
@@ -79,11 +128,11 @@ export function classifyBreakdownSourceCategory(rawSource: string): BreakdownSou
     return 'tree';
   }
   if (
-    /^(?:Aura\/Buff:|Aura:|Curse:|Mark:|Spectre:|Companion:|Animate Guardian:|Minion aura:|Party|Phantasmal Might|Righteous Fire)/i.test(s)
+    /^(?:Aura\/Buff:|Aura:|Curse:|PoE2 Curse Scaling\b|Mark:|Spectre:|Companion:|Animate Guardian:|Minion aura:|Party|Phantasmal Might|Righteous Fire)/i.test(s)
   ) {
     return 'auras';
   }
-  if (/^(?:Support:|Channel support:|Skill:|Skill Base |Fixed Skill Base|Trap Base |Mine Base |Mine Throw Count|Hollow Form |Trigger Rate:|Snipe|Channelled Snipe|Uptime Scaled)/i.test(s)) {
+  if (/^(?:Support:|Support Buff:|Channel support:|Skill:|Skill Base |Fixed Skill Base|Trap Base |Mine Base |Mine Throw Count|Hollow Form |Trigger Rate:|Snipe|Channelled Snipe|Uptime Scaled)/i.test(s)) {
     return 'skills';
   }
   return 'config';
@@ -132,11 +181,19 @@ const KNOWN_SLOTS: readonly EquipmentSlotId[] = [
   "Prospero's Coin 1",
   "Prospero's Coin 2",
   'Belt',
+  'Graft 1',
+  'Graft 2',
   'Flask 1',
   'Flask 2',
   'Flask 3',
   'Flask 4',
   'Flask 5',
+  'Charm 1',
+  'Charm 2',
+  'Charm 3',
+  'Charm 4',
+  'Charm 5',
+  'Charm 6',
 ];
 
 const DAMAGE_TYPE_TAG_LABELS: Record<string, [string, string, string]> = {
@@ -226,6 +283,7 @@ const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string]> = {
   'body armour evasion': ['胸甲闪避值', 'Body Armour Evasion', '胸甲閃避值'],
   'body armour doubled': ['胸甲防御翻倍', 'Body Armour doubled', '胸甲防禦翻倍'],
   'body armour -> ward': ['胸甲转为结界', 'Body Armour -> Ward', '胸甲轉為結界'],
+  'escape artist': ['逃脱大师', 'Escape Artist', '逃脫大師'],
   'es -> mana': ['能量护盾转为魔力', 'ES -> Mana', '能量護盾轉為魔力'],
   'taunted enemy': ['受嘲讽的敌人', 'Taunted Enemy', '受嘲諷的敵人'],
   'vulnerability on hit': ['击中时施加脆弱', 'Vulnerability on Hit', '擊中時施加脆弱'],
@@ -356,6 +414,7 @@ const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string]> = {
 
 const PREFIX_PROVENANCE_LABELS: ReadonlyArray<[string, [string, string, string]]> = [
   ['Support: ', ['辅助宝石', 'Support', '輔助寶石']],
+  ['Support Buff: ', ['辅助增益', 'Support Buff', '輔助增益']],
   ['Channel support: ', ['引导辅助', 'Channel Support', '引導輔助']],
   ['Skill Base Attack Speed: ', ['技能攻击速度效用', 'Skill Base Attack Speed', '技能攻擊速度效用']],
   ['Trigger Rate: ', ['触发频率', 'Trigger Rate', '觸發頻率']],
@@ -441,7 +500,27 @@ function localizeGemNameIfKnown(rawName: string, locale: Locale, game?: GameId):
   return rawName;
 }
 
-function localizeItemNameIfKnown(
+function lookupUniqueWithTwFallback(name: string, locale: Locale, game: GameId): string {
+  const direct = getLocalizedUniqueName(name, locale, game);
+  if (direct !== name) return direct;
+  if (locale === 'zh-TW') {
+    const cn = getLocalizedUniqueName(name, 'zh-CN', game);
+    if (cn !== name) return toTraditionalZh(cn);
+  }
+  return name;
+}
+
+function lookupBaseWithTwFallback(name: string, locale: Locale, game: GameId): string {
+  const direct = getLocalizedBaseName(name, locale, game);
+  if (direct !== name) return direct;
+  if (locale === 'zh-TW') {
+    const cn = getLocalizedBaseName(name, 'zh-CN', game);
+    if (cn !== name) return toTraditionalZh(cn);
+  }
+  return name;
+}
+
+export function localizeItemNameIfKnown(
   rawName: string,
   locale: Locale,
   game?: GameId,
@@ -473,7 +552,7 @@ function localizeItemNameIfKnown(
   if (mParenTag) {
     const basePart = mParenTag[1]!.trim();
     const tagPart = mParenTag[2]!.trim();
-    const locBase = getLocalizedUniqueName(basePart, locale, effectiveGame);
+    const locBase = lookupUniqueWithTwFallback(basePart, locale, effectiveGame);
     if (locBase !== basePart) {
       const locTag = localizeGemNameIfKnown(tagPart, locale, effectiveGame);
       return `${locBase} (${locTag})`;
@@ -492,9 +571,9 @@ function localizeItemNameIfKnown(
   }
 
   // Try official unique dictionary, then base item dictionary
-  const uniqueHit = getLocalizedUniqueName(trimmed, locale, effectiveGame);
+  const uniqueHit = lookupUniqueWithTwFallback(trimmed, locale, effectiveGame);
   if (uniqueHit !== trimmed) return uniqueHit;
-  const baseHit = getLocalizedBaseName(trimmed, locale, effectiveGame);
+  const baseHit = lookupBaseWithTwFallback(trimmed, locale, effectiveGame);
   if (baseHit !== trimmed) return baseHit;
 
   // Match by equipped item in build when exact name matches an item in `build.items`
@@ -507,10 +586,25 @@ function localizeItemNameIfKnown(
     }
   }
 
+  // Resolve magic flask/charm/item names carrying English prefixes/suffixes
+  // (e.g. `Analyst's Stone Charm of the Verdant`, `Impairing Ultimate Life Flask of the Verdant`)
+  if (locale !== 'en') {
+    const resolvedBase = resolveBaseItemName(trimmed, effectiveGame);
+    if (
+      resolvedBase &&
+      (slot !== undefined ||
+        resolvedBase.includes(' ') ||
+        /(?:'s\s|\bof\s+(?:the\s+)?)/i.test(trimmed))
+    ) {
+      const resolvedHit = lookupBaseWithTwFallback(resolvedBase, locale, effectiveGame);
+      if (resolvedHit !== resolvedBase) return resolvedHit;
+    }
+  }
+
   return trimmed;
 }
 
-function localizePassiveNodeName(
+export function localizePassiveNodeName(
   rawName: string,
   locale: Locale,
   context?: BreakdownSourceContext,
@@ -521,11 +615,31 @@ function localizePassiveNodeName(
   const fromMap = context?.nodeNameMap?.get(lower);
   if (fromMap) return localizeText(fromMap, locale);
   if (context?.tree) {
+    let matched: LocalizedText | undefined;
     for (const node of Object.values(context.tree.nodes)) {
       if (node.name?.en?.trim().toLowerCase() === lower) {
-        return localizeText(node.name, locale);
+        matched = mergeLocalizedNodeName(matched, node.name);
+      }
+      if (node.classOptions) {
+        for (const opt of Object.values(node.classOptions)) {
+          if (opt.name?.trim().toLowerCase() === lower) {
+            matched = mergeLocalizedNodeName(matched, {
+              en: opt.name.trim(),
+              zh: opt.nameZh?.trim() || opt.name.trim(),
+              ...(opt.nameZhTw?.trim() ? { zhTw: opt.nameZhTw.trim() } : {}),
+            });
+          }
+        }
+      }
+      if (node.variantEffects) {
+        for (const eff of node.variantEffects) {
+          if (eff.name?.en?.trim().toLowerCase() === lower) {
+            matched = mergeLocalizedNodeName(matched, eff.name);
+          }
+        }
       }
     }
+    if (matched) return localizeText(matched, locale);
   }
   const clusterHit = getClusterNotable(trimmed);
   if (clusterHit) {
@@ -535,6 +649,137 @@ function localizePassiveNodeName(
     );
   }
   return rawName;
+}
+
+function cleanTreeStatDisplay(text: string): string {
+  return stripPoe2Markup(
+    text
+      .replace(/^\{[^}]+\}\s*/g, '')
+      .replace(/\{[^}]+\}/g, '')
+      .replace(/\[(?:[^|\]\r\n]+\|)?([^\]\r\n]+)\]/g, '$1'),
+  ).trim();
+}
+
+function normalizeTreeStatForMatch(text: string): string {
+  return cleanTreeStatDisplay(text).replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/**
+ * Localizes a passive tree stat line in `zh-CN` / `zh-TW` directly from the loaded
+ * `PassiveTreeData`'s official `statsZh` / `statsZhTw` arrays (including `classOptions`,
+ * `variantEffects`, and `masteryEffects`), handling wrapped multiline lines and split fragments.
+ */
+export function localizeTreeStatLine(
+  tree: PassiveTreeData | undefined,
+  sourceName: string,
+  rawStatText: string,
+  locale: Locale,
+  classId?: string,
+  ascendancyId?: string,
+): string | null {
+  if (locale === 'en' || !tree) return null;
+  const targetName = sourceName.trim().toLowerCase();
+  const targetStat = normalizeTreeStatForMatch(rawStatText);
+  if (!targetName || !targetStat) return null;
+
+  const pickLocalized = (zhArr?: string[], zhTwArr?: string[], index = 0): string | null => {
+    const raw =
+      locale === 'zh-TW'
+        ? zhTwArr?.[index]?.trim() || (zhArr?.[index]?.trim() ? toTraditionalZh(zhArr[index]!.trim()) : '')
+        : zhArr?.[index]?.trim() || '';
+    if (!raw) return null;
+    const cleaned = cleanTreeStatDisplay(raw);
+    return cleaned || null;
+  };
+
+  const matchExactInArrays = (
+    stats?: string[],
+    statsZh?: string[],
+    statsZhTw?: string[],
+  ): string | null => {
+    if (!stats?.length) return null;
+    for (let i = 0; i < stats.length; i++) {
+      const enStat = stats[i]!;
+      const normEn = normalizeTreeStatForMatch(enStat);
+      if (normEn === targetStat) {
+        const hit = pickLocalized(statsZh, statsZhTw, i);
+        if (hit) return hit;
+      }
+      if (/\r?\n/.test(enStat)) {
+        const enParts = enStat.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+        const matchPartIdx = enParts.findIndex((part) => normalizeTreeStatForMatch(part) === targetStat);
+        if (matchPartIdx >= 0) {
+          const loc = pickLocalized(statsZh, statsZhTw, i);
+          if (loc) {
+            const locParts = loc.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+            return locParts.length === enParts.length ? locParts[matchPartIdx]! : loc;
+          }
+        }
+      }
+    }
+    return null;
+  };
+
+  const matchFragmentInArrays = (
+    stats?: string[],
+    statsZh?: string[],
+    statsZhTw?: string[],
+  ): string | null => {
+    if (!stats?.length || targetStat.length < 12) return null;
+    for (let i = 0; i < stats.length; i++) {
+      const normEn = normalizeTreeStatForMatch(stats[i]!);
+      if (normEn.startsWith(targetStat) || normEn.endsWith(targetStat)) {
+        const hit = pickLocalized(statsZh, statsZhTw, i);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  };
+
+  const candidateArrays: Array<{ stats?: string[]; statsZh?: string[]; statsZhTw?: string[] }> = [];
+  for (const node of Object.values(tree.nodes)) {
+    if (node.classOptions) {
+      const preferredOpts = [
+        ascendancyId ? node.classOptions[ascendancyId] : undefined,
+        classId ? node.classOptions[classId] : undefined,
+      ];
+      for (const opt of preferredOpts) {
+        if (opt?.name?.trim().toLowerCase() === targetName) {
+          candidateArrays.push({ stats: opt.stats, statsZh: opt.statsZh, statsZhTw: opt.statsZhTw });
+        }
+      }
+      for (const opt of Object.values(node.classOptions)) {
+        if (opt.name?.trim().toLowerCase() === targetName) {
+          candidateArrays.push({ stats: opt.stats, statsZh: opt.statsZh, statsZhTw: opt.statsZhTw });
+        }
+      }
+    }
+    if (node.name?.en?.trim().toLowerCase() === targetName) {
+      candidateArrays.push({ stats: node.stats, statsZh: node.statsZh, statsZhTw: node.statsZhTw });
+      if (node.masteryEffects) {
+        for (const eff of node.masteryEffects) {
+          candidateArrays.push({ stats: eff.stats, statsZh: eff.statsZh, statsZhTw: eff.statsZhTw });
+        }
+      }
+    }
+    if (node.variantEffects) {
+      for (const eff of node.variantEffects) {
+        if (eff.name?.en?.trim().toLowerCase() === targetName) {
+          candidateArrays.push({ stats: eff.stats, statsZh: eff.statsZh, statsZhTw: eff.statsZhTw });
+        }
+      }
+    }
+  }
+
+  for (const entry of candidateArrays) {
+    const exactHit = matchExactInArrays(entry.stats, entry.statsZh, entry.statsZhTw);
+    if (exactHit) return exactHit;
+  }
+  for (const entry of candidateArrays) {
+    const fragmentHit = matchFragmentInArrays(entry.stats, entry.statsZh, entry.statsZhTw);
+    if (fragmentHit) return fragmentHit;
+  }
+  return null;
 }
 
 function localizeSpectreOrCompanionRest(
@@ -763,6 +1008,14 @@ function peelTrailingProvenanceSuffixes(
       core = core.slice(0, mQuality.index).trimEnd();
       continue;
     }
+    const mMovePenalty = core.match(/\s*\(Movement Penalty\)$/i);
+    if (mMovePenalty) {
+      localizedSuffixes.unshift(
+        uiText(locale, '（移速惩罚）', ' (Movement Penalty)', '（移速懲罰）'),
+      );
+      core = core.slice(0, mMovePenalty.index).trimEnd();
+      continue;
+    }
     const mMaxPct = core.match(/\s*\(max (\d+)%\)$/i);
     if (mMaxPct) {
       localizedSuffixes.unshift(uiText(locale, `（最高 ${mMaxPct[1]}%）`, ` (max ${mMaxPct[1]}%)`, `（最高 ${mMaxPct[1]}%）`));
@@ -837,6 +1090,18 @@ function localizeCoreSource(
     );
   }
 
+  const mPoe2CurseScaling = core.match(/^PoE2 Curse Scaling \((.+)\)$/);
+  if (mPoe2CurseScaling) {
+    const curseName = mPoe2CurseScaling[1]!.trim();
+    const localizedCurse = localizeGemNameIfKnown(curseName, locale, game ?? 'poe2');
+    return uiText(
+      locale,
+      `诅咒倍率（${localizedCurse}）`,
+      `Curse Scaling (${curseName})`,
+      `詛咒倍率（${localizedCurse}）`,
+    );
+  }
+
   const mDualWield = core.match(/^Dual Wield \((.+?)\s*\+\s*(.+)\)$/);
   if (mDualWield) {
     const mainLoc = localizeItemNameIfKnown(mDualWield[1]!, locale, game, 'Weapon 1', context);
@@ -895,6 +1160,7 @@ function localizeCoreSource(
       const rest = core.slice(prefix.length).trim();
       const isGemPrefixed =
         prefix === 'Support: ' ||
+        prefix === 'Support Buff: ' ||
         prefix === 'Channel support: ' ||
         prefix === 'Skill Base Attack Speed: ' ||
         prefix === 'Trigger Rate: ' ||
@@ -971,13 +1237,18 @@ function localizeCoreSource(
   if (mJewel) {
     const nodeId = Number(mJewel[1]);
     const rawLabel = mJewel[2]!.trim();
-    let locJewel = localizeItemNameIfKnown(rawLabel, locale, game, undefined, context);
-    if (locJewel === 'Item' && context?.build) {
+    const effectiveGame: GameId = game ?? context?.build?.game ?? 'poe1';
+    let locJewel = localizeItemNameIfKnown(rawLabel, locale, effectiveGame, undefined, context);
+    if ((locJewel === rawLabel || locJewel === 'Item') && context?.build) {
       const jewelId = context.build.tree.socketedJewels?.[nodeId];
-      const jewelItem = jewelId ? context.build.items[jewelId] : undefined;
+      const jewelItem =
+        (jewelId ? context.build.items[jewelId] : undefined) ??
+        Object.values(context.build.tree.socketedJewels ?? {})
+          .map((id) => context.build!.items[id])
+          .find((item) => item && item.name.trim() === rawLabel);
       if (jewelItem) {
-        const disp = resolveLocalizedItemDisplay(jewelItem, locale, game ?? context.build.game);
-        locJewel = disp.listTitle || disp.displayBase;
+        const disp = resolveLocalizedItemDisplay(jewelItem, locale, effectiveGame);
+        locJewel = disp.listTitle || disp.displayBase || locJewel;
       }
     }
     return `${uiText(locale, '珠宝', 'Jewel', '珠寶')}: ${locJewel}`;

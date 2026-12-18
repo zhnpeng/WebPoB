@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { TreeSpec } from '@webpob/core';
 import { uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
+import { formatTreeSpecTitle } from '../utils/buildDisplayLabels';
 
 export function TreeSpecManagerModal({
   onClose,
@@ -139,11 +140,11 @@ export function TreeSpecManagerModal({
                 ) : (
                   <button
                     className="min-w-0 flex-1 text-left truncate text-sm"
-                    title={spec.title}
+                    title={formatTreeSpecTitle(spec.title, locale)}
                     onClick={() => switchTreeSpec(index)}
                   >
                     {index === active ? '● ' : ''}
-                    {spec.title}
+                    {formatTreeSpecTitle(spec.title, locale)}
                   </button>
                 )}
               </div>

@@ -1,0 +1,400 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { Build, PassiveTreeData } from '@webpob/core';
+import {
+  createEmptyBuild,
+  hydrateCompactTree,
+  registerBaseItems,
+  registerGemsData,
+  registerTreeData,
+  registerUniques,
+  type CompactBaseItemsPayload,
+  type CompactGemsPayload,
+  type CompactTreePayload,
+  type CompactUniquesPayload,
+} from '@webpob/data';
+import {
+  buildPassiveNodeNameMap,
+  classifyBreakdownSourceCategory,
+  localizeBreakdownSource,
+  localizeItemNameIfKnown,
+  localizePassiveNodeName,
+  localizeTreeStatLine,
+  type BreakdownSourceContext,
+} from './breakdownSourceLabel';
+
+const dataDir = fileURLToPath(new URL('../../public/data', import.meta.url));
+
+let poe2TreeV1: PassiveTreeData;
+
+function buildIssue40Poe2Build(): Build {
+  const build = createEmptyBuild('poe2');
+  build.classId = 'Shadow';
+  build.ascendancyId = 'Infiltrator';
+  build.tree.treeVersion = '1_0';
+  build.tree.socketedJewels = {
+    10001: 'jewel-sapphire',
+    10002: 'jewel-emerald',
+    10003: 'jewel-ruby',
+  };
+  build.items = {
+    'jewel-sapphire': {
+      id: 'jewel-sapphire',
+      name: 'Chimeric Vessel',
+      baseName: 'Sapphire',
+      rarity: 'RARE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: ['12% increased Maximum Energy Shield'],
+    },
+    'jewel-emerald': {
+      id: 'jewel-emerald',
+      name: 'Plague Splinter',
+      baseName: 'Emerald',
+      rarity: 'RARE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: ['10% increased Attack Speed with Bows'],
+    },
+    'jewel-ruby': {
+      id: 'jewel-ruby',
+      name: 'Chimeric Stone',
+      baseName: 'Ruby',
+      rarity: 'RARE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: ['15% increased Armour'],
+    },
+    'body-gale-skin': {
+      id: 'body-gale-skin',
+      name: 'Gale Skin',
+      baseName: 'Slipstrike Vest',
+      rarity: 'RARE',
+      slotType: 'Body Armour',
+      quality: 20,
+      implicits: [],
+      explicits: ['+120 to maximum Life'],
+    },
+    'quiver-cadiro': {
+      id: 'quiver-cadiro',
+      name: "Cadiro's Gambit",
+      baseName: 'Primed Quiver',
+      rarity: 'UNIQUE',
+      slotType: 'Weapon 2',
+      quality: 0,
+      implicits: ['8% increased Attack Speed'],
+      explicits: [],
+    },
+    'charm-nascent': {
+      id: 'charm-nascent',
+      name: 'Nascent Hope',
+      baseName: 'Thawing Charm',
+      rarity: 'UNIQUE',
+      slotType: 'Charm 1',
+      quality: 0,
+      implicits: ['Used when you become Frozen'],
+      explicits: [],
+    },
+    'charm-stone': {
+      id: 'charm-stone',
+      name: "Analyst's Stone Charm of the Verdant",
+      baseName: 'Stone Charm',
+      rarity: 'MAGIC',
+      slotType: 'Charm 2',
+      quality: 0,
+      implicits: ['Used when you become Stunned'],
+      explicits: [],
+    },
+    'flask-life': {
+      id: 'flask-life',
+      name: 'Impairing Ultimate Life Flask of the Verdant',
+      baseName: 'Ultimate Life Flask',
+      rarity: 'MAGIC',
+      slotType: 'Flask 1',
+      quality: 20,
+      implicits: [],
+      explicits: [],
+    },
+  };
+  build.equipped = {
+    'Body Armour': 'body-gale-skin',
+    'Weapon 2': 'quiver-cadiro',
+    'Charm 1': 'charm-nascent',
+    'Charm 2': 'charm-stone',
+    'Flask 1': 'flask-life',
+  };
+  return build;
+}
+
+describe('breakdownSourceLabel Issue #40 localization', () => {
+  beforeAll(() => {
+    poe2TreeV1 = hydrateCompactTree(
+      JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-tree-1_0.json'), 'utf8')) as CompactTreePayload,
+    );
+    registerTreeData(poe2TreeV1);
+    registerBaseItems(
+      JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-bases.json'), 'utf8')) as CompactBaseItemsPayload,
+    );
+    registerUniques(
+      JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-uniques.json'), 'utf8')) as CompactUniquesPayload,
+    );
+    registerGemsData(
+      'poe2',
+      JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-gems.json'), 'utf8')) as CompactGemsPayload,
+    );
+  });
+
+  it('indexes PoE 2 classOptions and variantEffects in buildPassiveNodeNameMap', () => {
+    const nodeNameMap = buildPassiveNodeNameMap(poe2TreeV1);
+    const context: BreakdownSourceContext = { tree: poe2TreeV1, nodeNameMap };
+
+    // Class options: Nimble Hands & Shadewalk
+    expect(localizeBreakdownSource('Tree: Nimble Hands', 'zh-CN', 'poe2', context)).toBe('天赋: 灵巧之手');
+    expect(localizeBreakdownSource('Tree: Nimble Hands', 'zh-TW', 'poe2', context)).toBe('天賦: 靈巧雙手');
+    expect(localizeBreakdownSource('Tree: Nimble Hands', 'en', 'poe2', context)).toBe('Tree: Nimble Hands');
+
+    expect(localizeBreakdownSource('Tree: Shadewalk', 'zh-CN', 'poe2', context)).toBe('天赋: 暗影阔步');
+    expect(localizeBreakdownSource('Tree: Shadewalk', 'zh-TW', 'poe2', context)).toBe('天賦: 影行');
+    expect(localizeBreakdownSource('Tree: Shadewalk', 'en', 'poe2', context)).toBe('Tree: Shadewalk');
+
+    // Target: Cadigan's Forge preserves colon and picks up variantEffects zhTw
+    expect(localizePassiveNodeName("Target: Cadigan's Forge", 'zh-CN', context)).toBe('目标：卡迪甘的锻炉');
+    expect(localizePassiveNodeName("Target: Cadigan's Forge", 'zh-TW', context)).toBe('目標：卡迪根的熔爐');
+    expect(localizePassiveNodeName("Target: Cadigan's Forge", 'en', context)).toBe("Target: Cadigan's Forge");
+
+    // Sniper & Stolen Sight
+    expect(localizePassiveNodeName('Sniper', 'zh-CN', context)).toBe('狙击手');
+    expect(localizePassiveNodeName('Sniper', 'zh-TW', context)).toBe('狙擊手');
+    expect(localizePassiveNodeName('Sniper', 'en', context)).toBe('Sniper');
+
+    expect(localizePassiveNodeName('Stolen Sight', 'zh-CN', context)).toBe('被窃之视');
+    expect(localizePassiveNodeName('Stolen Sight', 'zh-TW', context)).toBe('被竊之視');
+    expect(localizePassiveNodeName('Stolen Sight', 'en', context)).toBe('Stolen Sight');
+
+    // Also works directly via context.tree without prebuilt nodeNameMap
+    expect(localizePassiveNodeName('Nimble Hands', 'zh-CN', { tree: poe2TreeV1 })).toBe('灵巧之手');
+    expect(localizePassiveNodeName('Shadewalk', 'zh-TW', { tree: poe2TreeV1 })).toBe('影行');
+  });
+
+  it('localizes PoE 2 tree stat lines via localizeTreeStatLine (including multiline and split lines)', () => {
+    // Sniper — joined single line
+    expect(
+      localizeTreeStatLine(
+        poe2TreeV1,
+        'Sniper',
+        'Arrows gain Critical Damage Bonus as they travel farther, up to 50% increased Critical Damage Bonus after 7 metres',
+        'zh-CN',
+      ),
+    ).toBe('箭矢的暴击伤害加成随飞行距离提高，飞行 7 米后最多提高 50%');
+    expect(
+      localizeTreeStatLine(
+        poe2TreeV1,
+        'Sniper',
+        'Arrows gain Critical Damage Bonus as they travel farther, up to 50% increased Critical Damage Bonus after 7 metres',
+        'zh-TW',
+      ),
+    ).toBe('箭矢的暴擊加成隨飛行距離增加，飛行 7 米後最多增加 50%');
+    expect(
+      localizeTreeStatLine(
+        poe2TreeV1,
+        'Sniper',
+        'Arrows gain Critical Damage Bonus as they travel farther, up to 50% increased Critical Damage Bonus after 7 metres',
+        'en',
+      ),
+    ).toBeNull();
+
+    // Sniper — split prefix fragment (when splitStatLines splits before digit)
+    expect(
+      localizeTreeStatLine(
+        poe2TreeV1,
+        'Sniper',
+        'Arrows gain Critical Damage Bonus as they travel farther, up to',
+        'zh-CN',
+      ),
+    ).toBe('箭矢的暴击伤害加成随飞行距离提高，飞行 7 米后最多提高 50%');
+
+    // Stolen Sight
+    expect(
+      localizeTreeStatLine(
+        poe2TreeV1,
+        'Stolen Sight',
+        'You have Stolen Sight while a Blinded enemy is in your Presence',
+        'zh-CN',
+        'Shadow',
+        'Infiltrator',
+      ),
+    ).toBe('周围有致盲敌人时，你获得窃取视野');
+    expect(
+      localizeTreeStatLine(
+        poe2TreeV1,
+        'Stolen Sight',
+        'You have Stolen Sight while a Blinded enemy is in your Presence',
+        'zh-TW',
+        'Shadow',
+        'Infiltrator',
+      ),
+    ).toBe('周圍有致盲敵人時，你獲得竊取視野');
+
+    // Target: Cadigan's Forge — base line and variantEffect line
+    expect(
+      localizeTreeStatLine(
+        poe2TreeV1,
+        "Target: Cadigan's Forge",
+        'You infiltrated the forges of Kalguur, and returned with the secrets of Runeforging:',
+        'zh-CN',
+        'Shadow',
+        'Infiltrator',
+      ),
+    ).toBe('你潜入卡古尔的锻炉，带回符文锻造的秘密：');
+    expect(
+      localizeTreeStatLine(
+        poe2TreeV1,
+        "Target: Cadigan's Forge",
+        '+1 to maximum Runic Ward per 5 Armour and Evasion on Equipped Body Armour',
+        'zh-TW',
+        'Shadow',
+        'Infiltrator',
+      ),
+    ).toBe('已裝備胸甲每有 5 點護甲與閃避值，符文守護上限 +1');
+
+    // classOptions stat line (Shadewalk)
+    expect(
+      localizeTreeStatLine(
+        poe2TreeV1,
+        'Shadewalk',
+        '4% increased Movement Speed',
+        'zh-TW',
+        'Shadow',
+        'Infiltrator',
+      ),
+    ).toBe('增加4%移動速度');
+
+    // Strips PoE 2 [Key|Display] inline markup cleanly
+    const syntheticTree: PassiveTreeData = {
+      game: 'poe2',
+      version: '1_0',
+      classStartNodeIds: {},
+      nodes: {
+        1: {
+          id: 1,
+          name: { en: 'Markup Test', zh: '标记测试' },
+          kind: 'notable',
+          x: 0,
+          y: 0,
+          adjacent: [],
+          stats: ['Gain [Stealth|Stealth] on [Kill|Kill]'],
+          statsZh: ['[Kill|击败]时获得[Stealth|潜行]'],
+          statsZhTw: ['[Kill|擊殺]時獲得[Stealth|潛行]'],
+        },
+      },
+    };
+    expect(localizeTreeStatLine(syntheticTree, 'Markup Test', 'Gain Stealth on Kill', 'zh-CN')).toBe('击败时获得潜行');
+    expect(localizeTreeStatLine(syntheticTree, 'Markup Test', 'Gain Stealth on Kill', 'zh-TW')).toBe('擊殺時獲得潛行');
+  });
+
+  it('localizes PoE 2 unique and magic charm/flask names across en, zh-CN, and zh-TW', () => {
+    const build = buildIssue40Poe2Build();
+    const context: BreakdownSourceContext = { build, tree: poe2TreeV1 };
+
+    // Uniques: Cadiro's Gambit & Nascent Hope
+    expect(localizeItemNameIfKnown("Cadiro's Gambit", 'zh-CN', 'poe2', 'Weapon 2', context)).toBe('卡迪罗的赌局');
+    expect(localizeItemNameIfKnown("Cadiro's Gambit", 'zh-TW', 'poe2', 'Weapon 2', context)).toBe('卡迪羅的賭局');
+    expect(localizeItemNameIfKnown("Cadiro's Gambit", 'en', 'poe2', 'Weapon 2', context)).toBe("Cadiro's Gambit");
+
+    expect(localizeItemNameIfKnown('Nascent Hope', 'zh-CN', 'poe2', 'Charm 1', context)).toBe('新生希望');
+    expect(localizeItemNameIfKnown('Nascent Hope', 'zh-TW', 'poe2', 'Charm 1', context)).toBe('新生希望');
+    expect(localizeItemNameIfKnown('Nascent Hope', 'en', 'poe2', 'Charm 1', context)).toBe('Nascent Hope');
+
+    // Magic charm & flask names with English affixes (both with and without build context)
+    expect(
+      localizeItemNameIfKnown("Analyst's Stone Charm of the Verdant", 'zh-CN', 'poe2'),
+    ).toBe('磐石咒符');
+    expect(
+      localizeItemNameIfKnown("Analyst's Stone Charm of the Verdant", 'zh-TW', 'poe2'),
+    ).toBe('岩石護符');
+    expect(
+      localizeItemNameIfKnown("Analyst's Stone Charm of the Verdant", 'en', 'poe2'),
+    ).toBe("Analyst's Stone Charm of the Verdant");
+
+    expect(
+      localizeItemNameIfKnown('Impairing Ultimate Life Flask of the Verdant', 'zh-CN', 'poe2'),
+    ).toBe('终极生命药剂');
+    expect(
+      localizeItemNameIfKnown('Impairing Ultimate Life Flask of the Verdant', 'zh-TW', 'poe2'),
+    ).toBe('終極生命藥劑');
+    expect(
+      localizeItemNameIfKnown('Impairing Ultimate Life Flask of the Verdant', 'en', 'poe2'),
+    ).toBe('Impairing Ultimate Life Flask of the Verdant');
+
+    expect(
+      localizeBreakdownSource('Flask (Flask 1): Impairing Ultimate Life Flask of the Verdant', 'zh-CN', 'poe2', context),
+    ).toContain('终极生命药剂');
+  });
+
+  it('localizes socketed rare jewels via build.tree.socketedJewels and resolveLocalizedItemDisplay', () => {
+    const build = buildIssue40Poe2Build();
+    const context: BreakdownSourceContext = { build, tree: poe2TreeV1 };
+
+    expect(localizeBreakdownSource('Jewel (10001): Chimeric Vessel', 'zh-CN', 'poe2', context)).toBe('珠宝: 蓝玉');
+    expect(localizeBreakdownSource('Jewel (10001): Chimeric Vessel', 'zh-TW', 'poe2', context)).toBe('珠寶: 藍玉');
+    expect(localizeBreakdownSource('Jewel (10001): Chimeric Vessel', 'en', 'poe2', context)).toBe('Jewel (10001): Chimeric Vessel');
+
+    expect(localizeBreakdownSource('Jewel (10002): Plague Splinter', 'zh-CN', 'poe2', context)).toBe('珠宝: 翡翠');
+    expect(localizeBreakdownSource('Jewel (10002): Plague Splinter', 'zh-TW', 'poe2', context)).toBe('珠寶: 翠綠');
+    expect(localizeBreakdownSource('Jewel (10002): Plague Splinter', 'en', 'poe2', context)).toBe('Jewel (10002): Plague Splinter');
+
+    expect(localizeBreakdownSource('Jewel (10003): Chimeric Stone', 'zh-CN', 'poe2', context)).toBe('珠宝: 红玉');
+    expect(localizeBreakdownSource('Jewel (10003): Chimeric Stone', 'zh-TW', 'poe2', context)).toBe('珠寶: 紅玉');
+    expect(localizeBreakdownSource('Jewel (10003): Chimeric Stone', 'en', 'poe2', context)).toBe('Jewel (10003): Chimeric Stone');
+  });
+
+  it('localizes Support Buff, PoE2 Curse Scaling, Movement Penalty, and Escape Artist provenance', () => {
+    const build = buildIssue40Poe2Build();
+    const context: BreakdownSourceContext = { build, tree: poe2TreeV1 };
+
+    // Support Buff: Precision II
+    expect(classifyBreakdownSourceCategory('Support Buff: Precision II')).toBe('skills');
+    expect(localizeBreakdownSource('Support Buff: Precision II', 'zh-CN', 'poe2', context)).toBe('辅助增益: 精准 II');
+    expect(localizeBreakdownSource('Support Buff: Precision II', 'zh-TW', 'poe2', context)).toBe('輔助增益: 精準 II');
+    expect(localizeBreakdownSource('Support Buff: Precision II', 'en', 'poe2', context)).toBe('Support Buff: Precision II');
+
+    // PoE2 Curse Scaling (Elemental Weakness)
+    expect(classifyBreakdownSourceCategory('PoE2 Curse Scaling (Elemental Weakness)')).toBe('auras');
+    expect(localizeBreakdownSource('PoE2 Curse Scaling (Elemental Weakness)', 'zh-CN', 'poe2', context)).toBe(
+      '诅咒倍率（元素要害）',
+    );
+    expect(localizeBreakdownSource('PoE2 Curse Scaling (Elemental Weakness)', 'zh-TW', 'poe2', context)).toBe(
+      '詛咒倍率（元素要害）',
+    );
+    expect(localizeBreakdownSource('PoE2 Curse Scaling (Elemental Weakness)', 'en', 'poe2', context)).toBe(
+      'PoE2 Curse Scaling (Elemental Weakness)',
+    );
+
+    // Item (Body Armour): Gale Skin (Movement Penalty)
+    expect(
+      localizeBreakdownSource('Item (Body Armour): Gale Skin (Movement Penalty)', 'zh-CN', 'poe2', context),
+    ).toBe('装备 (胸甲): 滑击背心（移速惩罚）');
+    expect(
+      localizeBreakdownSource('Item (Body Armour): Gale Skin (Movement Penalty)', 'zh-TW', 'poe2', context),
+    ).toBe('裝備 (胸甲): 滑擊背心（移速懲罰）');
+    expect(
+      localizeBreakdownSource('Item (Body Armour): Gale Skin (Movement Penalty)', 'en', 'poe2', context),
+    ).toBe('Item (Body Armour): Gale Skin (Movement Penalty)');
+
+    // Escape Artist (Body Armour Evasion)
+    expect(localizeBreakdownSource('Escape Artist (Body Armour Evasion)', 'zh-CN', 'poe1')).toBe(
+      '逃脱大师 (胸甲闪避值)',
+    );
+    expect(localizeBreakdownSource('Escape Artist (Body Armour Evasion)', 'zh-TW', 'poe1')).toBe(
+      '逃脫大師 (胸甲閃避值)',
+    );
+    expect(localizeBreakdownSource('Escape Artist (Body Armour Evasion)', 'en', 'poe1')).toBe(
+      'Escape Artist (Body Armour Evasion)',
+    );
+  });
+});

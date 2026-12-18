@@ -207,7 +207,7 @@ export function SidebarStats() {
           <div className="mt-2 pt-2 border-t border-emerald-500/30 space-y-1">
             <div className="flex items-baseline justify-between">
               <span className="text-[11px] font-semibold text-emerald-300">
-                {uiText(locale, '全技能合计 (Full DPS)', 'Full DPS')}
+                {uiText(locale, '全技能总 DPS', 'Full DPS', '全技能總 DPS')}
               </span>
               <span className="text-base font-mono font-bold text-emerald-300 tabular-nums">
                 {fmtNum(offence.fullDps)}
@@ -271,7 +271,7 @@ export function SidebarStats() {
         <StatRow
           label={
             offence.triggerRate !== undefined
-              ? uiText(locale, '触发频率 (CoC)', 'Trigger Rate (CoC)')
+              ? uiText(locale, '触发频率', 'Trigger Rate (CoC)', '觸發頻率')
               : t(locale, 'sidebar.speed')
           }
           value={`${offence.speed.toFixed(2)} /s`}
@@ -417,7 +417,7 @@ export function SidebarStats() {
         )}
         {(defence.ward ?? 0) > 0 && (
           <StatRow
-            label={uiText(locale, '结界 (Ward)', 'Ward')}
+            label={uiText(locale, '结界', 'Ward', '結界')}
             value={fmtNum(defence.ward!)}
             valueClass="text-indigo-300"
           />
@@ -491,8 +491,8 @@ export function SidebarStats() {
           value={fmtNum(defence.armour)}
           sub={
             defence.armourDefendPct && defence.armourDefendPct > 100
-              ? `(×${defence.armourDefendPct}% · ${defence.physDamageReduction}% PDR)`
-              : `(${defence.physDamageReduction}% PDR)`
+              ? `(×${defence.armourDefendPct}% · ${defence.physDamageReduction}% ${uiText(locale, '物减', 'PDR', '物減')})`
+              : `(${defence.physDamageReduction}% ${uiText(locale, '物减', 'PDR', '物減')})`
           }
         />
         <StatRow label={t(locale, 'sidebar.evasion')} value={fmtNum(defence.evasion)} sub={`(${defence.evadeChance}%)`} />

@@ -1,5 +1,5 @@
 import { getWeaponSetRomanLabel, hasThirdWeaponSetState } from '@webpob/core';
-import { Suspense, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
 import { Check, ChevronDown, Download, FileText, FolderOpen, Globe, Image as ImageIcon, Link2, Menu, MessageSquarePlus, PlusCircle, Redo2, RotateCcw, Search, Sparkles, Swords, Undo2, X } from 'lucide-react';
 import type { Locale } from '@webpob/core';
 import { getAvailableBloodlinesForTree, getClassesForGame, getTreeForGame } from '@webpob/data';
@@ -16,6 +16,7 @@ import {
 import { GitHubStarButton } from './GitHubStarButton';
 import { TopBarSelect, type TopBarSelectOption } from './TopBarSelect';
 import { getPoe2ClassesForTree } from '../utils/poe2/poe2TreeCompatibility';
+import { formatDefaultBuildName } from '../utils/buildDisplayLabels';
 
 const BuildLibraryModal = lazyWithRetry(() =>
   import('./BuildLibraryModal').then((m) => ({ default: m.BuildLibraryModal })),
@@ -82,6 +83,15 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [copiedMd, setCopiedMd] = useState(false);
+  const [editingBuildName, setEditingBuildName] = useState<{ rawAtFocus: string; value: string } | null>(null);
+  const displayBuildName = formatDefaultBuildName(build.name, build.classId, build.game, locale);
+  useEffect(() => {
+    setEditingBuildName(null);
+  }, [build.id, build.game, build.classId, build.tree.treeVersion, locale, mobileMenuOpen]);
+  const activeBuildNameDraft =
+    editingBuildName && (build.name === editingBuildName.rawAtFocus || build.name === editingBuildName.value)
+      ? editingBuildName.value
+      : null;
   const [hasUnseenVersion, setHasUnseenVersion] = useState(() =>
     hasUnseenCurrentVersion(APP_VERSION, readLastSeenVersion()),
   );
@@ -451,8 +461,14 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
             <div className="space-y-2 rounded-md bg-[#0b0e15] border border-[#22283a] p-2.5">
               <input
                 type="text"
-                value={build.name}
-                onChange={(e) => setBuildMeta({ name: e.target.value })}
+                value={activeBuildNameDraft ?? displayBuildName}
+                onFocus={() => setEditingBuildName({ rawAtFocus: build.name, value: displayBuildName })}
+                onBlur={() => setEditingBuildName(null)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setEditingBuildName((cur) => (cur ? { ...cur, value: next } : cur));
+                  setBuildMeta({ name: next });
+                }}
                 className="pob-input rounded px-2.5 py-1.5 text-xs font-medium w-full"
                 aria-label="Build Name"
               />
@@ -739,8 +755,14 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
         <input
           type="text"
           data-testid="topbar-build-name"
-          value={build.name}
-          onChange={(e) => setBuildMeta({ name: e.target.value })}
+          value={activeBuildNameDraft ?? displayBuildName}
+          onFocus={() => setEditingBuildName({ rawAtFocus: build.name, value: displayBuildName })}
+          onBlur={() => setEditingBuildName(null)}
+          onChange={(e) => {
+            const next = e.target.value;
+            setEditingBuildName((cur) => (cur ? { ...cur, value: next } : cur));
+            setBuildMeta({ name: next });
+          }}
           className="pob-input rounded px-2 py-1 text-xs font-medium min-w-[60px] max-w-[164px] 2xl:max-w-[196px] flex-1"
           aria-label="Build Name"
         />

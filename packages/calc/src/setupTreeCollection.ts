@@ -159,6 +159,28 @@ export function resolveActiveTreeNodes(build: Build, tree: PassiveTreeData): Set
   return activeTreeNodes;
 }
 
+function splitTreeStatLines(
+  lines: readonly string[],
+  transform?: (line: string) => string,
+): string[] {
+  const out: string[] = [];
+  for (const raw of lines) {
+    const joined = raw
+      .replace(/\r?\n(?=[a-z])/g, ' ')
+      .replace(/(?:,\s*up to|\bup to)\r?\n(?=\d)/gi, (m) => m.replace(/\r?\n/, ' '));
+    for (const part of joined.split(/\r?\n/)) {
+      const trimmed = transform ? transform(part.trim()) : part.trim();
+      if (!trimmed) continue;
+      if (out.length > 0 && /\bup to$/i.test(out[out.length - 1]!) && /^\d/.test(trimmed)) {
+        out[out.length - 1] = `${out[out.length - 1]} ${trimmed}`;
+      } else {
+        out.push(trimmed);
+      }
+    }
+  }
+  return out;
+}
+
 export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeCollectionResult {
   const { build } = input;
   const initialMainGroup =
@@ -548,13 +570,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
       : rawNodeStats;
     const stripLeadingBullet = (line: string): string =>
       line.replace(/^(?:[•·]\s+|-\s+)/, '').trim();
-    const splitEffectiveStats = rawEffectiveStats.flatMap((line) =>
-      line
-        .replace(/\r?\n(?=[a-z])/g, ' ')
-        .split(/\r?\n/)
-        .map((s) => stripLeadingBullet(s.trim()))
-        .filter(Boolean),
-    );
+    const splitEffectiveStats = splitTreeStatLines(rawEffectiveStats, stripLeadingBullet);
     const effectiveStats =
       build.game === 'poe2' &&
       splitEffectiveStats.length >= 2 &&
@@ -695,13 +711,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   for (const anointNode of anointNodes) {
     if (build.game === 'poe1' && suppressedPassiveNodeIds.has(anointNode.id)) continue;
     const anointSource = `Anoint: ${anointNode.name.en}`;
-    const splitAnointStats = anointNode.stats.flatMap((line) =>
-      line
-        .replace(/\r?\n(?=[a-z])/g, ' ')
-        .split(/\r?\n/)
-        .map((s) => s.trim())
-        .filter(Boolean),
-    );
+    const splitAnointStats = splitTreeStatLines(anointNode.stats);
     const gameAwareAnointStats = splitAnointStats.filter(
       (line) =>
         (build.game === 'poe2' && /Reservation|Spirit|dealt a (?:Melee Hit|Projectile Attack Hit) in the past eight seconds/i.test(normalizeStatLineToEn(line))) ||
