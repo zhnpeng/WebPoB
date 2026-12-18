@@ -14,13 +14,37 @@ export interface SavedBuildRecord {
   build: Build;
 }
 
+export interface SaveBuildRecordResult {
+  ok: boolean;
+  storage: 'idb' | 'localStorage' | 'none';
+  error?: string;
+}
+
 const DB_NAME = 'webpob_library_v1';
 const STORE_NAME = 'builds';
 const FALLBACK_KEY = 'webpob_library_fallback_v1';
+const IDB_OPEN_TIMEOUT_MS = 3_000;
 
 function openDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (db: IDBDatabase | null) => {
+      if (settled) {
+        if (db) {
+          try {
+            db.close();
+          } catch {
+            // ignore close errors
+          }
+        }
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      resolve(db);
+    };
+    const timer = setTimeout(() => finish(null), IDB_OPEN_TIMEOUT_MS);
     try {
       const req = indexedDB.open(DB_NAME, 1);
       req.onupgradeneeded = () => {
@@ -29,10 +53,11 @@ function openDb(): Promise<IDBDatabase | null> {
           db.createObjectStore(STORE_NAME, { keyPath: 'id' });
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
+      req.onsuccess = () => finish(req.result);
+      req.onerror = () => finish(null);
+      req.onblocked = () => finish(null);
     } catch {
-      resolve(null);
+      finish(null);
     }
   });
 }
@@ -48,71 +73,141 @@ function readFallback(): SavedBuildRecord[] {
   }
 }
 
-function writeFallback(records: SavedBuildRecord[]): void {
+function writeFallback(records: SavedBuildRecord[]): boolean {
   try {
     localStorage.setItem(FALLBACK_KEY, JSON.stringify(records));
+    return true;
   } catch {
-    // ignore storage quota errors
+    return false;
   }
 }
 
+function mergeSavedRecords(
+  primary: readonly SavedBuildRecord[],
+  secondary: readonly SavedBuildRecord[],
+): SavedBuildRecord[] {
+  const byId = new Map<string, SavedBuildRecord>();
+  for (const rec of [...secondary, ...primary]) {
+    if (!rec || typeof rec.id !== 'string') continue;
+    const existing = byId.get(rec.id);
+    if (!existing || (rec.updatedAt ?? 0) >= (existing.updatedAt ?? 0)) {
+      byId.set(rec.id, rec);
+    }
+  }
+  return [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
 export async function listSavedBuilds(): Promise<SavedBuildRecord[]> {
+  const fallbackRows = readFallback();
   const db = await openDb();
   if (!db) {
-    return readFallback().sort((a, b) => b.updatedAt - a.updatedAt);
+    return mergeSavedRecords([], fallbackRows);
   }
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (rows: SavedBuildRecord[]) => {
+      if (settled) return;
+      settled = true;
+      try {
+        db.close();
+      } catch {
+        // ignore close errors
+      }
+      resolve(mergeSavedRecords(rows, fallbackRows));
+    };
     try {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const req = tx.objectStore(STORE_NAME).getAll();
       req.onsuccess = () => {
         const rows = (req.result as SavedBuildRecord[]) ?? [];
-        resolve(rows.sort((a, b) => b.updatedAt - a.updatedAt));
+        finish(rows);
       };
-      req.onerror = () => resolve(readFallback());
+      req.onerror = () => finish([]);
+      tx.onabort = () => finish([]);
+      tx.onerror = () => finish([]);
     } catch {
-      resolve(readFallback());
+      finish([]);
     }
   });
 }
 
-export async function saveBuildRecord(record: SavedBuildRecord): Promise<void> {
+export async function saveBuildRecord(record: SavedBuildRecord): Promise<SaveBuildRecordResult> {
+  const saveToFallback = (reason?: string): SaveBuildRecordResult => {
+    const existing = readFallback().filter((r) => r.id !== record.id);
+    if (writeFallback([record, ...existing])) {
+      return { ok: true, storage: 'localStorage' };
+    }
+    return {
+      ok: false,
+      storage: 'none',
+      error: reason ?? 'Both IndexedDB and localStorage writes failed',
+    };
+  };
+
   const db = await openDb();
   if (!db) {
-    const existing = readFallback().filter((r) => r.id !== record.id);
-    writeFallback([record, ...existing]);
-    return;
+    return saveToFallback('IndexedDB unavailable');
   }
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (res: SaveBuildRecordResult) => {
+      if (settled) return;
+      settled = true;
+      try {
+        db.close();
+      } catch {
+        // ignore close errors
+      }
+      resolve(res);
+    };
     try {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       tx.objectStore(STORE_NAME).put(record);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => {
-        const existing = readFallback().filter((r) => r.id !== record.id);
-        writeFallback([record, ...existing]);
-        resolve();
+      tx.oncomplete = () => {
+        // Keep fallback store in sync if a stale fallback copy existed for this id
+        const fallback = readFallback();
+        if (fallback.some((r) => r.id === record.id)) {
+          writeFallback(fallback.filter((r) => r.id !== record.id));
+        }
+        finish({ ok: true, storage: 'idb' });
       };
-    } catch {
-      resolve();
+      tx.onerror = () => finish(saveToFallback(tx.error?.message || 'IndexedDB transaction error'));
+      tx.onabort = () => finish(saveToFallback(tx.error?.message || 'IndexedDB transaction aborted'));
+    } catch (err) {
+      finish(saveToFallback(err instanceof Error ? err.message : String(err)));
     }
   });
 }
 
 export async function deleteSavedBuild(id: string): Promise<void> {
+  const fallback = readFallback();
+  if (fallback.some((r) => r.id === id)) {
+    writeFallback(fallback.filter((r) => r.id !== id));
+  }
   const db = await openDb();
   if (!db) {
-    writeFallback(readFallback().filter((r) => r.id !== id));
     return;
   }
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      try {
+        db.close();
+      } catch {
+        // ignore close errors
+      }
+      resolve();
+    };
     try {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       tx.objectStore(STORE_NAME).delete(id);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
+      tx.oncomplete = finish;
+      tx.onerror = finish;
+      tx.onabort = finish;
     } catch {
-      resolve();
+      finish();
     }
   });
 }

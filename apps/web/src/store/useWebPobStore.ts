@@ -59,7 +59,7 @@ import {
   resolvePassiveUnlockSet,
   syncEnemyConfigForCharacterLevel,
 } from '@webpob/data';
-import { loadOfficialItemTemplates, type OfficialItemTemplateTuple } from '@webpob/i18n';
+import { loadOfficialItemTemplates, uiText, type OfficialItemTemplateTuple } from '@webpob/i18n';
 import {
   reconcileGrantedSkillGroups,
   resolveActiveAlternateClassStartIds,
@@ -95,6 +95,7 @@ import {
   type DraftSnapshotReason,
 } from '../storage/draftAutosave';
 import { registerDraftFlushHook } from '../utils/lazyWithRetry';
+import { saveBuildRecord, type SaveBuildRecordResult, type SavedBuildRecord } from '../storage/buildLibrary';
 
 if (import.meta.env.VITE_DATA_CDN_BASE && import.meta.env.MODE !== 'test') {
   configureDataCdnBase(import.meta.env.VITE_DATA_CDN_BASE);
@@ -138,9 +139,16 @@ interface WebPobState {
   lastAutosavedAt: number | null;
   autosaveError: string | null;
   autosaveSnapshotCount: number;
+  lastManualSavedAt: number | null;
+  lastManualSavedName: string | null;
+  lastManualSaveError: string | null;
+  libraryRevision: number;
 
   // Actions
+  getBuildMutationSeq: () => number;
   flushDraftNow: (reason?: DraftSnapshotReason) => Promise<void>;
+  saveCurrentBuildToLibrary: (opts?: { asNewCopy?: boolean }) => Promise<SaveBuildRecordResult & { record: SavedBuildRecord }>;
+  clearManualSaveError: () => void;
   restoreDraftFromSnapshot: (build: Build) => Promise<void>;
   refreshAutosaveSnapshotCount: () => Promise<void>;
   retryCalc: () => Promise<void>;
@@ -537,34 +545,41 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
   let treeSpecSeq = 0;
   let officialLoadCount = 0;
   let calcInFlightCount = 0;
-  let inFlightCalcTarget: { build: Build; locale: Locale; promise: Promise<void> } | null = null;
+  let manualSaveQueue: Promise<unknown> = Promise.resolve();
+  let inFlightCalcTarget: { mutationSeq: number; locale: Locale; promise: Promise<void> } | null = null;
   let queuedCoalescedCalc: {
     build: Build;
+    mutationSeq: number;
     locale: Locale;
     ticket: number;
     resolve: () => void;
     promise: Promise<void>;
   } | null = null;
 
-  const dispatchCalcNow = (targetBuild: Build, locale: Locale, ticket: number): Promise<void> => {
+  const dispatchCalcNow = (
+    targetBuild: Build,
+    locale: Locale,
+    ticket: number,
+    mutationSeq: number,
+  ): Promise<void> => {
     const version = targetBuild.tree.treeVersion;
     calcInFlightCount += 1;
     const calculation = targetBuild.game === 'poe2' && !hasOfficialTreeLoaded(targetBuild.game, version)
       ? loadOfficialTree(targetBuild.game, '/data', version).then(() => {
-          if (ticket !== calcSeq || get().build !== targetBuild || get().locale !== locale ||
+          if (ticket !== calcSeq || buildMutationSeq !== mutationSeq || get().locale !== locale ||
               !hasOfficialTreeLoaded(targetBuild.game, version)) return;
           return calculateBuildInWorker(targetBuild, locale);
         })
       : calculateBuildInWorker(targetBuild, locale);
     const runPromise = calculation
       .then((output) => {
-        if (output && ticket === calcSeq && get().build === targetBuild && get().locale === locale) {
+        if (output && ticket === calcSeq && buildMutationSeq === mutationSeq && get().locale === locale) {
           set({ calc: output, calcReady: true, calcError: null });
         }
       })
       .catch((err) => {
         console.warn('[WebPoB] Background calculation error:', err);
-        if (ticket === calcSeq && get().build === targetBuild && get().locale === locale) {
+        if (ticket === calcSeq && buildMutationSeq === mutationSeq && get().locale === locale) {
           set({ calcError: err instanceof Error ? err.message : String(err) });
         }
       })
@@ -576,19 +591,20 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         if (calcInFlightCount === 0 && queuedCoalescedCalc) {
           const next = queuedCoalescedCalc;
           queuedCoalescedCalc = null;
-          if (next.ticket === calcSeq && get().build === next.build && get().locale === next.locale) {
-            void dispatchCalcNow(next.build, next.locale, next.ticket).finally(next.resolve);
+          if (next.ticket === calcSeq && buildMutationSeq === next.mutationSeq && get().locale === next.locale) {
+            void dispatchCalcNow(next.build, next.locale, next.ticket, next.mutationSeq).finally(next.resolve);
           } else {
             next.resolve();
           }
         }
       });
-    inFlightCalcTarget = { build: targetBuild, locale, promise: runPromise };
+    inFlightCalcTarget = { mutationSeq, locale, promise: runPromise };
     return runPromise;
   };
 
   const scheduleCalc = (targetBuild: Build, opts?: { coalesce?: boolean }): Promise<void> => {
     const ticket = ++calcSeq;
+    const mutationSeq = buildMutationSeq;
     const locale = get().locale;
     set({ calcReady: false, calcError: null });
     if (opts?.coalesce && calcInFlightCount > 0) {
@@ -597,14 +613,14 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       }
       let resolveQueued!: () => void;
       const promise = new Promise<void>((res) => { resolveQueued = res; });
-      queuedCoalescedCalc = { build: targetBuild, locale, ticket, resolve: resolveQueued, promise };
+      queuedCoalescedCalc = { build: targetBuild, mutationSeq, locale, ticket, resolve: resolveQueued, promise };
       return promise;
     }
     if (queuedCoalescedCalc) {
       queuedCoalescedCalc.resolve();
       queuedCoalescedCalc = null;
     }
-    return dispatchCalcNow(targetBuild, locale, ticket);
+    return dispatchCalcNow(targetBuild, locale, ticket, mutationSeq);
   };
 
   const saveSnapshotAndSyncCount = async (
@@ -725,18 +741,25 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
   const activateTreeSpec = (cur: Build, specs: NonNullable<Build['treeSpecs']>, index: number): void => {
     ++treeVersionSeq;
     const ticket = ++treeSpecSeq;
+    const startSessionEpoch = get().buildSessionEpoch;
+    const startMutationSeq = buildMutationSeq;
     const target = specs[index]!;
+    const isStillValid = () =>
+      ticket === treeSpecSeq &&
+      get().buildSessionEpoch === startSessionEpoch &&
+      buildMutationSeq === startMutationSeq;
     const activate = () => {
-      if (ticket !== treeSpecSeq || get().build !== cur) return;
-      const tree = getTreeForGame(cur.game, target.treeVersion);
-      if (cur.game === 'poe2' && tree.isOfficialFull &&
+      if (!isStillValid()) return;
+      const liveCur = get().build;
+      const tree = getTreeForGame(liveCur.game, target.treeVersion);
+      if (liveCur.game === 'poe2' && tree.isOfficialFull &&
           ((target.treeVersion && normalizeTreeVersion(tree.version) !== normalizeTreeVersion(target.treeVersion)) ||
-            !isPoe2CharacterCompatible(tree, cur.classId, cur.ascendancyId))) {
+            !isPoe2CharacterCompatible(tree, liveCur.classId, liveCur.ascendancyId))) {
         set({ treeVersionError: poe2TreeCompatibilityError(get().locale) });
         return;
       }
       void commitBuild({
-        ...cur,
+        ...liveCur,
         tree: {
           ...target,
           allocatedNodeIds: [...target.allocatedNodeIds],
@@ -747,12 +770,12 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           ...(target.socketedJewels ? { socketedJewels: { ...target.socketedJewels } } : {}),
           ...(target.attributeOverrides ? { attributeOverrides: { ...target.attributeOverrides } } : {}),
         },
-        ...(cur.game === 'poe1' ? { secondaryAscendancyId: target.secondaryAscendancyId } : {}),
+        ...(liveCur.game === 'poe1' ? { secondaryAscendancyId: target.secondaryAscendancyId } : {}),
         treeSpecs: specs,
         activeTreeSpecIndex: index,
       });
-      if (target.treeVersion && !hasOfficialTreeLoaded(cur.game, target.treeVersion)) {
-        void get().ensureOfficialDataLoaded(cur.game, target.treeVersion);
+      if (target.treeVersion && !hasOfficialTreeLoaded(liveCur.game, target.treeVersion)) {
+        void get().ensureOfficialDataLoaded(liveCur.game, target.treeVersion);
       }
     };
     if (cur.game !== 'poe2' || hasOfficialTreeLoaded(cur.game, target.treeVersion)) {
@@ -761,7 +784,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     }
     // Validate the exact historical dataset before publishing any spec or history change.
     void loadOfficialTree(cur.game, '/data', target.treeVersion).then(tree => {
-      if (ticket !== treeSpecSeq || get().build !== cur) return;
+      if (!isStillValid()) return;
       if (!hasOfficialTreeLoaded(cur.game, target.treeVersion) ||
           normalizeTreeVersion(tree.version) !== normalizeTreeVersion(target.treeVersion)) {
         set({ treeVersionError: poe2TreeCompatibilityError(get().locale) });
@@ -769,7 +792,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       }
       activate();
     }).catch(() => {
-      if (ticket === treeSpecSeq && get().build === cur) set({ treeVersionError: poe2TreeCompatibilityError(get().locale) });
+      if (isStillValid()) set({ treeVersionError: poe2TreeCompatibilityError(get().locale) });
     });
   };
 
@@ -824,6 +847,14 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     lastAutosavedAt: initial.lastAutosavedAt,
     autosaveError: null,
     autosaveSnapshotCount: 0,
+    lastManualSavedAt: null,
+    lastManualSavedName: null,
+    lastManualSaveError: null,
+    libraryRevision: 0,
+
+    getBuildMutationSeq: () => buildMutationSeq,
+
+    clearManualSaveError: () => set({ lastManualSaveError: null }),
 
     refreshAutosaveSnapshotCount: async () => {
       const snapshots = await listDraftSnapshots();
@@ -843,6 +874,94 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       if (!ok && !res.lsOk && !res.tabOk) {
         set({ autosaveStatus: 'error' });
       }
+    },
+
+    saveCurrentBuildToLibrary: (opts) => {
+      const asNewCopy = Boolean(opts?.asNewCopy);
+      const runSave = async (): Promise<SaveBuildRecordResult & { record: SavedBuildRecord }> => {
+        clearAutosaveDebounce();
+        const { build, calc, locale, past, future } = get();
+        const now = Date.now();
+        const suffix = Math.random().toString(36).slice(2, 6);
+        const needsStableId =
+          !build.id ||
+          build.id.startsWith('sample-') ||
+          build.id.startsWith('new-') ||
+          build.id.startsWith('draft-');
+        const oldId = build.id;
+        const id = asNewCopy || needsStableId ? `saved_${now}_${suffix}` : build.id;
+        const savedName = asNewCopy
+          ? `${build.name} (${uiText(locale, '副本', 'Copy', '副本')})`
+          : build.name;
+        const savedBuild: Build = {
+          ...build,
+          id,
+          name: savedName,
+        };
+        const record: SavedBuildRecord = {
+          id,
+          name: savedBuild.name,
+          game: savedBuild.game,
+          classId: savedBuild.classId,
+          ascendancyId: savedBuild.ascendancyId,
+          level: savedBuild.level,
+          dps: Math.round(calc.offence.totalDps),
+          life: calc.defence.life,
+          energyShield: calc.defence.energyShield,
+          updatedAt: now,
+          build: savedBuild,
+        };
+
+        // Synchronously promote ephemeral sample/new/draft IDs onto the active build AND its
+        // undo/redo history BEFORE any async await (without bumping buildSessionEpoch or
+        // buildMutationSeq, so tree camera and in-flight calculations remain completely intact).
+        const promotedActiveBuild = !asNewCopy && oldId !== id ? { ...build, id } : build;
+        if (promotedActiveBuild !== build) {
+          const isEphemeralEntryId = (entryId: string) =>
+            entryId === oldId ||
+            entryId.startsWith('sample-') ||
+            entryId.startsWith('new-') ||
+            entryId.startsWith('draft-');
+          const rewriteHistory = (list: Build[]): Build[] =>
+            list.map((entry) => (isEphemeralEntryId(entry.id) ? { ...entry, id } : entry));
+          set({
+            build: promotedActiveBuild,
+            past: rewriteHistory(past),
+            future: rewriteHistory(future),
+          });
+        }
+
+        // Persist the current editing session synchronously BEFORE awaiting IndexedDB so a
+        // slow library write can NEVER later overwrite newer edits/locale in browser storage.
+        const syncRes = persistToBrowserStorage(promotedActiveBuild, locale);
+        set({
+          autosaveStatus: syncRes.status,
+          lastAutosavedAt: syncRes.savedAt,
+          autosaveError: syncRes.error,
+        });
+
+        const saveRes = await saveBuildRecord(record);
+        if (!saveRes.ok) {
+          const errMsg = saveRes.error || 'Unable to write build to browser storage';
+          set({ lastManualSaveError: errMsg });
+          return { ...saveRes, record };
+        }
+
+        // Library persistence confirmed: bump libraryRevision (refreshes open BuildLibraryModal)
+        // and append a manual draft snapshot of the saved build without touching live browser storage.
+        set((state) => ({
+          lastManualSavedAt: now,
+          lastManualSavedName: record.name,
+          lastManualSaveError: null,
+          libraryRevision: state.libraryRevision + 1,
+        }));
+        await saveSnapshotAndSyncCount(savedBuild, 'manual');
+        return { ...saveRes, record };
+      };
+
+      const next = manualSaveQueue.then(runSave, runSave);
+      manualSaveQueue = next.then(() => undefined, () => undefined);
+      return next;
     },
 
     restoreDraftFromSnapshot: async (snapshotBuild) => {
@@ -1024,9 +1143,9 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           if (!get().calcReady) {
             const curBuild = get().build;
             const curLocale = get().locale;
-            if (inFlightCalcTarget && inFlightCalcTarget.build === curBuild && inFlightCalcTarget.locale === curLocale) {
+            if (inFlightCalcTarget && inFlightCalcTarget.mutationSeq === buildMutationSeq && inFlightCalcTarget.locale === curLocale) {
               await inFlightCalcTarget.promise;
-            } else if (queuedCoalescedCalc && queuedCoalescedCalc.build === curBuild && queuedCoalescedCalc.locale === curLocale) {
+            } else if (queuedCoalescedCalc && queuedCoalescedCalc.mutationSeq === buildMutationSeq && queuedCoalescedCalc.locale === curLocale) {
               await queuedCoalescedCalc.promise;
             } else {
               await scheduleCalc(curBuild);
@@ -1298,6 +1417,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const snapshotBuild = get().build;
       if (snapshotBuild.skills.length === 0) return null;
       const startSeq = calcSeq;
+      const startMutationSeq = buildMutationSeq;
       let picked: BestDpsSkillSelection;
       try {
         picked = await pickBestSkillInWorker(snapshotBuild, get().locale);
@@ -1306,7 +1426,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         return null;
       }
       const latest = get().build;
-      if (latest !== snapshotBuild || calcSeq !== startSeq) return null;
+      if (buildMutationSeq !== startMutationSeq || calcSeq !== startSeq) return null;
       if (picked.changed && picked.totalDps > 0) {
         let upgraded: Build = syncActiveItemSetWeaponSet(
           { ...latest, mainSkillGroupId: picked.mainSkillGroupId },
@@ -1325,6 +1445,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           };
         }
         ++calcSeq;
+        ++buildMutationSeq;
         persistState(upgraded, get().locale);
         const nextPast = [...get().past, latest].slice(-MAX_HISTORY);
         set({
@@ -1346,11 +1467,22 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       ++treeSpecSeq;
       set({ treeVersionError: null });
       const ticket = ++treeVersionSeq;
+      const startSessionEpoch = get().buildSessionEpoch;
+      const startMutationSeq = buildMutationSeq;
       const initialBuild = get().build;
       if (normalizeTreeVersion(initialBuild.tree.treeVersion) === nextVersion && hasOfficialTreeLoaded(initialBuild.game, nextVersion)) return;
       const tree = await loadOfficialTree(initialBuild.game, '/data', nextVersion);
       const cur = get().build;
-      if (ticket !== treeVersionSeq || cur.id !== initialBuild.id || cur.game !== initialBuild.game || cur.tree.treeVersion !== initialBuild.tree.treeVersion || cur.activeTreeSpecIndex !== initialBuild.activeTreeSpecIndex) return;
+      if (
+        ticket !== treeVersionSeq ||
+        get().buildSessionEpoch !== startSessionEpoch ||
+        buildMutationSeq !== startMutationSeq ||
+        cur.game !== initialBuild.game ||
+        cur.tree.treeVersion !== initialBuild.tree.treeVersion ||
+        cur.activeTreeSpecIndex !== initialBuild.activeTreeSpecIndex
+      ) {
+        return;
+      }
       if (normalizeTreeVersion(tree.version) !== nextVersion) throw new Error('Requested passive tree version is unavailable');
       if (cur.game === 'poe2' && !isPoe2CharacterCompatible(tree, cur.classId, cur.ascendancyId)) {
         const message = poe2TreeCompatibilityError(get().locale);
@@ -2279,21 +2411,41 @@ export function installDraftAutosaveLifecycle(): () => void {
   if (!draftAutosaveLifecycleTeardown) {
     void useWebPobStore.getState().refreshAutosaveSnapshotCount();
 
-    const syncFlushForReload = () => {
-      clearAutosaveDebounce();
-      const { build, locale } = useWebPobStore.getState();
-      const res = persistToBrowserStorage(build, locale);
-      useWebPobStore.setState({
-        autosaveStatus: res.status,
-        lastAutosavedAt: res.savedAt,
-        autosaveError: res.error,
-      });
-      const fp = computeBuildFingerprint(build);
-      if (fp !== lastSavedSnapshotFingerprint) {
-        void saveDraftSnapshot(build, 'before-reload').then((rec) => {
-          if (rec) lastSavedSnapshotFingerprint = rec.fingerprint;
+    const syncFlushForReload = async (): Promise<boolean> => {
+      for (let pass = 0; pass < 3; pass++) {
+        clearAutosaveDebounce();
+        const startState = useWebPobStore.getState();
+        const { build, locale, buildSessionEpoch } = startState;
+        const startMutationSeq = startState.getBuildMutationSeq();
+        const res = persistToBrowserStorage(build, locale);
+        useWebPobStore.setState({
+          autosaveStatus: res.status,
+          lastAutosavedAt: res.savedAt,
+          autosaveError: res.error,
         });
+        const fp = computeBuildFingerprint(build);
+        let idbDurable = false;
+        if (fp !== lastSavedSnapshotFingerprint || (!res.lsOk && !res.tabOk)) {
+          const rec = await saveDraftSnapshot(build, 'before-reload');
+          if (rec && rec.durable === true) {
+            lastSavedSnapshotFingerprint = rec.fingerprint;
+            idbDurable = true;
+          }
+        }
+        // Re-verify live state after async IDB commit: if ANY mutation occurred (including
+        // metadata/spec renames) while awaiting persistence, loop to flush the newer build.
+        const latest = useWebPobStore.getState();
+        const unchanged =
+          latest.build === build &&
+          latest.getBuildMutationSeq() === startMutationSeq &&
+          latest.buildSessionEpoch === buildSessionEpoch &&
+          computeBuildFingerprint(latest.build) === fp &&
+          latest.locale === locale;
+        if (unchanged) {
+          return res.lsOk || res.tabOk || idbDurable;
+        }
       }
+      return false;
     };
 
     const passiveLifecycleFlush = () => {

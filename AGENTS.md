@@ -44,6 +44,7 @@ Game-specific modules and tests are physically isolated into symmetric `poe1/` a
 3. **Backward-Compatible Data Contract**: Never remove or break existing versioned passive tree entries in `apps/web/public/data/manifest.json` — historical shared build URLs depend on them.
 4. **Cache Hygiene**: Keep `apps/web/public/sw.js` Network-First for `/data/*` and bump the SW cache version whenever caching strategy changes; keep `/version.json` `Cache-Control: no-store` in `apps/web/public/_headers`.
 5. **Cloudflare Pages Function Integrity**: Never deploy `apps/web/dist` from the repo root (`wrangler pages deploy` MUST run from `apps/web` via `scripts/release.mjs`, otherwise `/api/proxy` is dropped).
+6. **Zero Silent Auto-Reload & Zero Background Update Probing (P0 Data-Safety Invariant)**: Never trigger an automatic `window.location.reload()` / navigation, never poll `/version.json` in the background (timers, `visibilitychange`, `online`, `focus`), and never call `self.skipWaiting()` / `self.clients.claim()` or listen to `controllerchange` to hijack an active editing session. Version update checks MUST be strictly manual (explicit user click), and any refresh MUST flush and preserve active build drafts first. Enforced permanently by the TypeScript AST guard in `apps/web/src/utils/noAutoReloadGuard.test.ts`.
 
 ### Parallel Multi-Worker Execution Discipline (Speed & Throughput)
 

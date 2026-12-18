@@ -20,7 +20,6 @@ import {
   exportLibraryJson,
   importLibraryJson,
   listSavedBuilds,
-  saveBuildRecord,
   type SavedBuildRecord,
 } from '../storage/buildLibrary';
 import {
@@ -158,8 +157,10 @@ export function BuildLibraryModal({
     autosaveStatus,
     autosaveError,
     flushDraftNow,
+    saveCurrentBuildToLibrary,
     restoreDraftFromSnapshot,
     refreshAutosaveSnapshotCount,
+    libraryRevision,
   } = useWebPobStore();
   const [activeView, setActiveView] = useState<BuildLibraryModalTab>(initialTab ?? 'saved');
   const [records, setRecords] = useState<SavedBuildRecord[]>(() => initialSavedRecords ?? []);
@@ -182,16 +183,17 @@ export function BuildLibraryModal({
   }, []);
 
   useEffect(() => {
-    if (open && !prevOpenRef.current) {
+    const justOpened = open && !prevOpenRef.current;
+    if (justOpened) {
       setActiveView(initialTab ?? 'saved');
+      setStatusMsg(null);
     }
     prevOpenRef.current = open;
     if (open) {
       void refresh();
       void refreshDrafts();
-      setStatusMsg(null);
     }
-  }, [open, initialTab, refresh, refreshDrafts]);
+  }, [open, initialTab, libraryRevision, refresh, refreshDrafts]);
 
   const sortedDrafts = useMemo(
     () => [...drafts].sort((a, b) => b.savedAt - a.savedAt),
@@ -203,36 +205,25 @@ export function BuildLibraryModal({
   const storageWarning = isDraftStorageWarningStatus(autosaveStatus);
 
   const handleSaveCurrent = async (asNewCopy = false) => {
-    const id = asNewCopy
-      ? `saved_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
-      : build.id.startsWith('sample-')
-        ? `saved_${Date.now()}`
-        : build.id;
-    const savedBuild = {
-      ...build,
-      id,
-      name: asNewCopy ? `${build.name} (${uiText(locale, '副本', 'Copy', '副本')})` : build.name,
-    };
-    await saveBuildRecord({
-      id,
-      name: savedBuild.name,
-      game: savedBuild.game,
-      classId: savedBuild.classId,
-      ascendancyId: savedBuild.ascendancyId,
-      level: savedBuild.level,
-      dps: Math.round(calc.offence.totalDps),
-      life: calc.defence.life,
-      energyShield: calc.defence.energyShield,
-      updatedAt: Date.now(),
-      build: savedBuild,
-    });
+    const res = await saveCurrentBuildToLibrary({ asNewCopy });
     await refresh();
+    if (!res.ok) {
+      setStatusMsg(
+        uiText(
+          locale,
+          '保存失败：浏览器本地存储不可用或已满，请先导出 PoB 分享码备份。',
+          'Save failed: browser storage is blocked or full. Please export your PoB code as a backup.',
+          '儲存失敗：瀏覽器本地儲存空間無法寫入或已滿，請先匯出 PoB 分享碼備份。',
+        ),
+      );
+      return;
+    }
     setStatusMsg(
       uiText(
         locale,
-        `已保存「${savedBuild.name}」到本地 BD 库`,
-        `Saved "${savedBuild.name}" to local build library`,
-        `已儲存「${savedBuild.name}」到本地 BD 庫`,
+        `已保存「${res.record.name}」到本地 BD 库`,
+        `Saved "${res.record.name}" to local build library`,
+        `已儲存「${res.record.name}」到本地 BD 庫`,
       ),
     );
   };

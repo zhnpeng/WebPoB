@@ -77,7 +77,7 @@ const NAV_TABS: Array<{ id: ActiveTab; labelKey: MessageKey; icon: typeof GitBra
 ];
 
 export function App() {
-  const { locale, activeTab, setActiveTab, switchGame, treeFocusMode, setTreeFocusMode, toggleTreeFocusMode, buildSessionEpoch, build, calc, calcReady, dataLoading, ensureOfficialDataLoaded, ensureBuildCodecDataLoaded, ensureSecondaryDataLoaded, replaceBuild, loadSampleBuild, undo, redo } =
+  const { locale, activeTab, setActiveTab, switchGame, treeFocusMode, setTreeFocusMode, toggleTreeFocusMode, buildSessionEpoch, build, calc, calcReady, dataLoading, ensureOfficialDataLoaded, ensureBuildCodecDataLoaded, ensureSecondaryDataLoaded, replaceBuild, loadSampleBuild, saveCurrentBuildToLibrary, lastManualSavedAt, lastManualSavedName, lastManualSaveError, clearManualSaveError, undo, redo } =
     useWebPobStore();
   const visibleNavTabs = useMemo(() => {
     if (build.game !== 'poe2') return NAV_TABS;
@@ -97,6 +97,26 @@ export function App() {
   }, []);
   useEffect(() => { writeDesktopStatsCollapsed(desktopStatsCollapsed); }, [desktopStatsCollapsed]);
   const [hashToast, setHashToast] = useState<string | null>(null);
+  const [manualSaveToast, setManualSaveToast] = useState<string | null>(null);
+  const [manualSaveErrorToast, setManualSaveErrorToast] = useState<string | null>(null);
+  const urlImportGenRef = useRef(0);
+  useEffect(() => {
+    if (!lastManualSavedAt || !lastManualSavedName) return;
+    setManualSaveErrorToast(null);
+    setManualSaveToast(lastManualSavedName);
+    const timer = window.setTimeout(() => setManualSaveToast(null), 2200);
+    return () => window.clearTimeout(timer);
+  }, [lastManualSavedAt, lastManualSavedName]);
+  useEffect(() => {
+    if (!lastManualSaveError) return;
+    setManualSaveToast(null);
+    setManualSaveErrorToast(lastManualSaveError);
+    const timer = window.setTimeout(() => {
+      setManualSaveErrorToast(null);
+      clearManualSaveError();
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [lastManualSaveError, clearManualSaveError]);
   const [labsOpen, setLabsOpen] = useState(false);
   const openLabs = useCallback(() => setLabsOpen(true), []);
   const closeLabs = useCallback(() => setLabsOpen(false), []);
@@ -239,6 +259,14 @@ export function App() {
         setTreeFocusMode(false);
         return;
       }
+      // Global Ctrl/Cmd+S quick-save (works even inside inputs/textareas; prevents browser "Save Webpage" dialog)
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        if (!e.repeat) {
+          void saveCurrentBuildToLibrary();
+        }
+        return;
+      }
       // A contained dialog owns keyboard input. The palette may toggle itself.
       if (!commandPaletteOpen && document.querySelector('[role="dialog"][aria-modal="true"]')) {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') e.preventDefault();
@@ -280,12 +308,30 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTab, visibleNavTabs, treeFocusMode, setTreeFocusMode, toggleTreeFocusMode, labsOpen, mobileStatsOpen, moreOpen, commandPaletteOpen, setActiveTab, undo, redo, openCommandPalette, closeCommandPalette]);
+  }, [activeTab, visibleNavTabs, treeFocusMode, setTreeFocusMode, toggleTreeFocusMode, labsOpen, mobileStatsOpen, moreOpen, commandPaletteOpen, setActiveTab, undo, redo, saveCurrentBuildToLibrary, openCommandPalette, closeCommandPalette]);
 
   // Auto-load shared build from URL query (?import=https://pobb.in/... or poe.ninja/poe2/pob/...) or hash (#pob=...)
   useEffect(() => {
     let cancelled = false;
     const loadFromUrl = async () => {
+      const importGen = ++urlImportGenRef.current;
+      const startState = useWebPobStore.getState();
+      const startMutationSeq = startState.getBuildMutationSeq();
+      const startSessionEpoch = startState.buildSessionEpoch;
+      const isStaleImport = () => {
+        if (cancelled || importGen !== urlImportGenRef.current) return true;
+        const cur = useWebPobStore.getState();
+        return cur.getBuildMutationSeq() !== startMutationSeq || cur.buildSessionEpoch !== startSessionEpoch;
+      };
+      const abortIfStale = () => {
+        if (!isStaleImport()) return false;
+        if (!cancelled && importGen === urlImportGenRef.current) {
+          pendingUrlImportRef.current = false;
+          const retained = useWebPobStore.getState();
+          void ensureOfficialDataLoaded(retained.build.game, retained.build.tree.treeVersion);
+        }
+        return true;
+      };
       const currentSearch = window.location.search;
       const currentHash = window.location.hash;
       const urlImportSig = computeUrlImportSignature(currentSearch, currentHash);
@@ -334,13 +380,13 @@ export function App() {
               ensureBuildCodecDataLoaded('poe2'),
               ensureSecondaryDataLoaded('poe2'),
             ]);
-            if (cancelled) return;
+            if (abortIfStale()) return;
             const imported = await codec.fetchWeGamePoe2Build(importUrl, proxy);
-            if (cancelled) return;
+            if (abortIfStale()) return;
             await replaceBuild(imported, { autoPickBestSkill: true });
             markUrlImported(urlImportSig);
             pendingUrlImportRef.current = false;
-            if (cancelled) return;
+            if (cancelled || importGen !== urlImportGenRef.current) return;
             setImportErrorToast(null);
             setHashToast(imported.name);
             setTimeout(() => setHashToast(null), 4500);
@@ -353,11 +399,11 @@ export function App() {
               ensureBuildCodecDataLoaded,
               ensureSecondaryDataLoaded,
             });
-            if (cancelled) return;
+            if (abortIfStale()) return;
             await replaceBuild(imported, { autoPickBestSkill: true });
             markUrlImported(urlImportSig);
             pendingUrlImportRef.current = false;
-            if (cancelled) return;
+            if (cancelled || importGen !== urlImportGenRef.current) return;
             setImportErrorToast(null);
             setHashToast(imported.name);
             setTimeout(() => setHashToast(null), 4500);
@@ -379,24 +425,25 @@ export function App() {
             return;
           }
           const code = await codec.fetchRemoteBuildCode(importUrl, proxy);
-          if (cancelled || !code) return;
+          if (abortIfStale() || !code) return;
           const { build: imported, game } = await importBuildInWorker(code);
-          if (cancelled) return;
+          if (abortIfStale()) return;
           await Promise.all([
             ensureOfficialDataLoaded(game, imported.tree.treeVersion || 'latest'),
             ensureBuildCodecDataLoaded(game),
             ensureSecondaryDataLoaded(game),
           ]);
-          if (cancelled) return;
+          if (abortIfStale()) return;
           await replaceBuild(imported);
           markUrlImported(urlImportSig);
           pendingUrlImportRef.current = false;
-          if (cancelled) return;
+          if (cancelled || importGen !== urlImportGenRef.current) return;
           setImportErrorToast(null);
           setHashToast(imported.name);
           setTimeout(() => setHashToast(null), 4500);
           return;
         } catch (err) {
+          if (cancelled || importGen !== urlImportGenRef.current) return;
           console.warn('[WebPoB] Failed to load ?import URL build:', err);
           const activeLocale = useWebPobStore.getState().locale;
           const detail = formatRemoteImportError(err, activeLocale);
@@ -423,21 +470,22 @@ export function App() {
       }
       try {
         const { build: imported, game } = await importBuildInWorker(code);
-        if (cancelled) return;
+        if (abortIfStale()) return;
         await Promise.all([
           ensureOfficialDataLoaded(game, imported.tree.treeVersion || 'latest'),
           ensureBuildCodecDataLoaded(game),
           ensureSecondaryDataLoaded(game),
         ]);
-        if (cancelled) return;
+        if (abortIfStale()) return;
         await replaceBuild(imported);
         markUrlImported(urlImportSig);
         pendingUrlImportRef.current = false;
-        if (cancelled) return;
+        if (cancelled || importGen !== urlImportGenRef.current) return;
         setImportErrorToast(null);
         setHashToast(imported.name);
         setTimeout(() => setHashToast(null), 4000);
       } catch (err) {
+        if (cancelled || importGen !== urlImportGenRef.current) return;
         console.warn('[WebPoB] Failed to load #pob URL hash build:', err);
         const activeLocale = useWebPobStore.getState().locale;
         const detail = err instanceof Error ? err.message : String(err);
@@ -502,7 +550,19 @@ export function App() {
             <button
               type="button"
               data-testid="stale-asset-refresh-btn"
-              onClick={() => refreshAppPreservingBuild(build, locale)}
+              onClick={async () => {
+                const ok = await refreshAppPreservingBuild(build, locale);
+                if (!ok) {
+                  setManualSaveErrorToast(
+                    uiText(
+                      locale,
+                      '已取消刷新：浏览器本地存储不可用或已满，请先导出 PoB 码备份后再手动刷新。',
+                      'Refresh cancelled: browser storage is blocked or full. Please export your PoB code first.',
+                      '已取消重新整理：瀏覽器本地儲存無法寫入或已滿，請先匯出 PoB 碼備份後再手動重新整理。',
+                    ),
+                  );
+                }
+              }}
               className="inline-flex items-center gap-1.5 rounded bg-amber-500/25 hover:bg-amber-500/35 border border-amber-400/60 px-2.5 py-1 text-xs font-semibold text-amber-100 cursor-pointer whitespace-nowrap"
             >
               <RefreshCw className="w-3.5 h-3.5 shrink-0" />
@@ -611,6 +671,48 @@ export function App() {
             {hashToast && (
               <div className="absolute top-12 right-2 md:top-3 md:right-3 z-50 rounded-md bg-emerald-950/90 border border-emerald-500/50 px-3 py-1.5 text-xs text-emerald-200 shadow-lg pointer-events-none">
                 {uiText(locale, `已从分享链接加载：${hashToast}`, `Loaded shared build: ${hashToast}`)}
+              </div>
+            )}
+            {manualSaveToast && (
+              <div
+                role="status"
+                aria-live="polite"
+                data-testid="manual-save-toast"
+                className="absolute top-12 right-2 md:top-3 md:right-3 z-50 rounded-md bg-emerald-950/95 border border-emerald-400/60 px-3 py-1.5 text-xs font-medium text-emerald-100 shadow-lg pointer-events-none"
+              >
+                {uiText(
+                  locale,
+                  `已保存「${manualSaveToast}」到本地 BD 库`,
+                  `Saved "${manualSaveToast}" to local build library`,
+                  `已儲存「${manualSaveToast}」到本地 BD 庫`,
+                )}
+              </div>
+            )}
+            {manualSaveErrorToast && (
+              <div
+                role="alert"
+                data-testid="manual-save-error-toast"
+                className="absolute top-12 right-2 left-2 md:left-auto md:top-3 md:right-3 md:max-w-lg z-50 rounded-md bg-rose-950/95 border border-rose-400/60 px-3 py-2 text-xs font-medium text-rose-100 shadow-xl flex items-start justify-between gap-2"
+              >
+                <span>
+                  {uiText(
+                    locale,
+                    `保存失败：浏览器本地存储不可用或已满，请先导出 PoB 分享码备份。（${manualSaveErrorToast}）`,
+                    `Save failed: browser storage is unavailable or full. Please export your PoB code as a backup. (${manualSaveErrorToast})`,
+                    `儲存失敗：瀏覽器本地儲存無法寫入或已滿，請先匯出 PoB 分享碼備份。（${manualSaveErrorToast}）`,
+                  )}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setManualSaveErrorToast(null);
+                    clearManualSaveError();
+                  }}
+                  className="text-rose-300 hover:text-white shrink-0 cursor-pointer"
+                  aria-label={uiText(locale, '关闭提示', 'Dismiss', '關閉提示')}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               </div>
             )}
             {importErrorToast && (

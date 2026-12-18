@@ -27,6 +27,7 @@ interface ErrorBoundaryState {
   error: Error | null;
   retryEpoch: number;
   copied: boolean;
+  saveFailedBeforeRefresh?: boolean;
 }
 
 function detectFallbackLocale(propLocale?: Locale): Locale {
@@ -96,12 +97,18 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     }));
   };
 
-  private handleSafeRefresh = () => {
-    refreshAppPreservingBuild();
+  private handleSafeRefresh = async () => {
+    const ok = await refreshAppPreservingBuild();
+    if (!ok) {
+      this.setState({ saveFailedBeforeRefresh: true });
+    }
   };
 
-  private handleHardRefresh = () => {
-    void forceHardRefreshApp();
+  private handleHardRefresh = async () => {
+    const ok = await forceHardRefreshApp();
+    if (!ok) {
+      this.setState({ saveFailedBeforeRefresh: true });
+    }
   };
 
   private handleResetBuild = () => {
@@ -205,6 +212,21 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
                 <p className="text-xs text-zinc-300 leading-relaxed break-words">{updateDesc}</p>
               </div>
             </div>
+
+            {this.state.saveFailedBeforeRefresh && (
+              <div
+                role="alert"
+                data-testid="error-boundary-refresh-save-failed"
+                className="rounded-md border border-rose-400/50 bg-rose-500/15 px-3 py-2 text-xs text-rose-200 leading-relaxed"
+              >
+                {uiText(
+                  locale,
+                  '已取消刷新：浏览器本地存储不可用或已满，无法确认当前构筑已保存。请先点击「返回继续编辑」导出 PoB 分享码备份。',
+                  'Refresh cancelled: browser storage is blocked or full, so draft preservation could not be confirmed. Dismiss and export your PoB code first.',
+                  '已取消重新整理：瀏覽器本地儲存無法寫入或已滿，無法確認目前構築已保存。請先點擊「返回繼續編輯」匯出 PoB 分享碼備份。',
+                )}
+              </div>
+            )}
 
             <div className="flex flex-wrap gap-2 min-w-0">
               <button

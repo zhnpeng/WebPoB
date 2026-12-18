@@ -5,7 +5,7 @@ import {
   markPreserveDraftAcrossReload,
   writeTabDraft,
 } from '../storage/draftAutosave';
-import { flushRegisteredDrafts } from './lazyWithRetry';
+import { flushRegisteredDraftsAsync } from './lazyWithRetry';
 
 export interface ChangelogEntry {
   version: string;
@@ -34,9 +34,6 @@ export interface AvailableUpdate {
 
 const STORAGE_KEY = 'webpob_state_v1';
 export const LAST_SEEN_VERSION_STORAGE_KEY = 'webpob_last_seen_version_v1';
-const DEFAULT_INITIAL_DELAY_MS = 3_000;
-const DEFAULT_POLL_INTERVAL_MS = 5 * 60 * 1000;
-const DEFAULT_MIN_CHECK_GAP_MS = 60_000;
 
 export function normalizeVersionString(raw: string): string {
   return String(raw ?? '').trim().replace(/^v/i, '');
@@ -261,9 +258,6 @@ export interface UseAppUpdateCheckerOptions {
   currentVersion: string;
   currentGitSha: string;
   enabled?: boolean;
-  initialDelayMs?: number;
-  pollIntervalMs?: number;
-  minCheckGapMs?: number;
 }
 
 export type UpdateCheckFeedback = 'idle' | 'up-to-date' | 'error';
@@ -351,21 +345,18 @@ export interface AppUpdateStatus {
 }
 
 /**
- * Passively checks `/version.json` in the background and exposes update status + manual `checkNow`.
- * Never auto-reloads and never auto-opens any modal.
+ * Manual-only update status hook.
+ * NEVER polls `/version.json` in the background, NEVER auto-reloads, and NEVER auto-opens any modal.
+ * `/version.json` is fetched strictly when the user explicitly clicks "Check for Updates" (`checkNow`).
  */
 export function useAppUpdateStatus({
   currentVersion,
   currentGitSha,
   enabled = true,
-  initialDelayMs = DEFAULT_INITIAL_DELAY_MS,
-  pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
-  minCheckGapMs = DEFAULT_MIN_CHECK_GAP_MS,
 }: UseAppUpdateCheckerOptions): AppUpdateStatus {
   const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdate | null>(null);
   const [checking, setChecking] = useState(false);
   const [checkFeedback, setCheckFeedback] = useState<UpdateCheckFeedback>('idle');
-  const lastCheckAtRef = useRef(0);
   const inflightFetchRef = useRef<Promise<RemoteVersionPayload | null> | null>(null);
   const feedbackGuardRef = useRef<ManualCheckFeedbackGuard>(createManualCheckFeedbackGuard());
   const mountedRef = useRef(true);
@@ -377,86 +368,43 @@ export function useAppUpdateStatus({
     };
   }, []);
 
-  const performCheck = useCallback(
-    async (force: boolean, manual: boolean): Promise<AvailableUpdate | null> => {
-      if (!enabled || typeof window === 'undefined' || typeof fetch !== 'function') return null;
-      const now = Date.now();
-      if (!force && !manual && (inflightFetchRef.current || now - lastCheckAtRef.current < minCheckGapMs)) {
-        return null;
+  const checkNow = useCallback(async (): Promise<AvailableUpdate | null> => {
+    if (!enabled || typeof window === 'undefined' || typeof fetch !== 'function') return null;
+    const getFetchPromise = () => {
+      if (!inflightFetchRef.current) {
+        const next = fetchLatestVersionPayload().finally(() => {
+          if (inflightFetchRef.current === next) {
+            inflightFetchRef.current = null;
+          }
+        });
+        inflightFetchRef.current = next;
       }
-      const getFetchPromise = () => {
-        if (!inflightFetchRef.current) {
-          lastCheckAtRef.current = now;
-          const next = fetchLatestVersionPayload().finally(() => {
-            if (inflightFetchRef.current === next) {
-              inflightFetchRef.current = null;
-            }
-          });
-          inflightFetchRef.current = next;
-        }
-        return inflightFetchRef.current;
-      };
-      return executeUpdateCheck({
-        current: { version: currentVersion, gitSha: currentGitSha },
-        manual,
-        fetchVersion: getFetchPromise,
-        feedbackGuard: feedbackGuardRef.current,
-        isMounted: () => mountedRef.current,
-        onUpdate: (detected) => {
-          setAvailableUpdate((prev) => {
-            if (
-              prev &&
-              prev.latestVersion === detected.latestVersion &&
-              prev.latestGitSha === detected.latestGitSha &&
-              prev.entries.length === detected.entries.length
-            ) {
-              return prev;
-            }
-            return detected;
-          });
-        },
-        onFeedback: setCheckFeedback,
-        onCheckingChange: setChecking,
-      });
-    },
-    [currentGitSha, currentVersion, enabled, minCheckGapMs],
-  );
-
-  useEffect(() => {
-    if (!enabled || typeof window === 'undefined' || typeof fetch !== 'function') return;
-
-    const initialTimer = window.setTimeout(() => {
-      void performCheck(true, false);
-    }, initialDelayMs);
-
-    const intervalId = window.setInterval(() => {
-      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
-        void performCheck(false, false);
-      }
-    }, pollIntervalMs);
-
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        void performCheck(false, false);
-      }
+      return inflightFetchRef.current;
     };
+    return executeUpdateCheck({
+      current: { version: currentVersion, gitSha: currentGitSha },
+      manual: true,
+      fetchVersion: getFetchPromise,
+      feedbackGuard: feedbackGuardRef.current,
+      isMounted: () => mountedRef.current,
+      onUpdate: (detected) => {
+        setAvailableUpdate((prev) => {
+          if (
+            prev &&
+            prev.latestVersion === detected.latestVersion &&
+            prev.latestGitSha === detected.latestGitSha &&
+            prev.entries.length === detected.entries.length
+          ) {
+            return prev;
+          }
+          return detected;
+        });
+      },
+      onFeedback: setCheckFeedback,
+      onCheckingChange: setChecking,
+    });
+  }, [currentGitSha, currentVersion, enabled]);
 
-    const handleOnline = () => {
-      void performCheck(false, false);
-    };
-
-    document.addEventListener('visibilitychange', handleVisibility);
-    window.addEventListener('online', handleOnline);
-
-    return () => {
-      window.clearTimeout(initialTimer);
-      window.clearInterval(intervalId);
-      document.removeEventListener('visibilitychange', handleVisibility);
-      window.removeEventListener('online', handleOnline);
-    };
-  }, [enabled, initialDelayMs, performCheck, pollIntervalMs]);
-
-  const checkNow = useCallback(() => performCheck(true, true), [performCheck]);
   const clearCheckFeedback = useCallback(() => {
     feedbackGuardRef.current.invalidate();
     setChecking(false);
@@ -464,14 +412,6 @@ export function useAppUpdateStatus({
   }, []);
 
   return { availableUpdate, checking, checkFeedback, checkNow, clearCheckFeedback };
-}
-
-/**
- * Passively checks `/version.json` in the background and exposes `AvailableUpdate | null`.
- * Never auto-reloads and never auto-opens any modal.
- */
-export function useAppUpdateChecker(options: UseAppUpdateCheckerOptions): AvailableUpdate | null {
-  return useAppUpdateStatus(options).availableUpdate;
 }
 
 /**
@@ -507,15 +447,17 @@ export function buildCleanReloadUrl(href: string): string {
 
 /**
  * Safely preserves the user's current build before reloading (only called on explicit user click).
- * Synchronously flushes drafts, marks preserve-across-reload, strips stale `?import=` & `#pob=`,
- * and reloads without ever dynamically importing chunks that may be stale after a deploy.
+ * Awaits durable persistence (localStorage, sessionStorage tab draft, and IndexedDB snapshot hooks)
+ * before reloading. If ALL storage layers fail to persist, keeps the page open and returns `false`
+ * without calling `window.location.reload()` so the user never loses edits.
  */
-export function refreshAppPreservingBuild(build?: Build, locale?: Locale): void {
-  flushRegisteredDrafts();
+export async function refreshAppPreservingBuild(build?: Build, locale?: Locale): Promise<boolean> {
+  let lsOk = false;
+  let tabOk = false;
 
   if (build && typeof window !== 'undefined') {
+    let resolvedLocale = locale;
     try {
-      let resolvedLocale = locale;
       if (!resolvedLocale) {
         const existingRaw = window.localStorage.getItem(STORAGE_KEY);
         if (existingRaw) {
@@ -527,16 +469,35 @@ export function refreshAppPreservingBuild(build?: Build, locale?: Locale): void 
         STORAGE_KEY,
         JSON.stringify(resolvedLocale ? { build, locale: resolvedLocale } : { build }),
       );
-      writeTabDraft(build, resolvedLocale ?? 'zh-CN');
+      lsOk = true;
     } catch {
-      writeTabDraft(build, locale ?? 'zh-CN', { storageFallback: true });
+      lsOk = false;
     }
+    tabOk = writeTabDraft(build, resolvedLocale ?? 'zh-CN', { storageFallback: !lsOk });
+  }
+
+  const hookResult = await flushRegisteredDraftsAsync();
+
+  // An explicit failure from a registered flush hook (e.g. concurrent edits exhausted the
+  // re-flush passes or durable commit could not be confirmed) MUST always veto reload.
+  if (hookResult === 'failed') {
+    return false;
+  }
+
+  const preserved =
+    lsOk ||
+    tabOk ||
+    hookResult === 'confirmed' ||
+    (!build && hookResult === 'unverified');
+
+  if (!preserved) {
+    return false;
   }
 
   markPreserveDraftAcrossReload();
   clearImportedUrlSignature();
 
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined') return true;
 
   try {
     const cleanUrl = buildCleanReloadUrl(window.location.href);
@@ -548,4 +509,5 @@ export function refreshAppPreservingBuild(build?: Build, locale?: Locale): void 
   }
 
   window.location.reload();
+  return true;
 }

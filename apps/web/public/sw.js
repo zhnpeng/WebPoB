@@ -1,4 +1,4 @@
-const CACHE_NAME = 'webpob-offline-v8';
+const CACHE_NAME = 'webpob-offline-v9';
 
 /**
  * Optional allowed CDN origin injected dynamically via `/sw.js?cdnOrigin=<encodeURIComponent(origin)>`
@@ -227,8 +227,11 @@ async function handleNetworkFirstData(req, url) {
   }
 }
 
+// P0 session-stability invariant:
+// NEVER call self.skipWaiting() or self.clients.claim() here.
+// A newly deployed Service Worker must wait until all existing editing tabs are closed
+// so it never hijacks an in-progress session or evicts the active tab's cache mid-session.
 self.addEventListener('install', (event) => {
-  self.skipWaiting();
   event.waitUntil(caches.open(CACHE_NAME));
 });
 
@@ -236,8 +239,13 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim()),
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((k) => k.startsWith('webpob-offline-') && k !== CACHE_NAME)
+            .map((k) => caches.delete(k)),
+        ),
+      ),
   );
 });
 

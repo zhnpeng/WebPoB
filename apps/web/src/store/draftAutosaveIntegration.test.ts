@@ -278,4 +278,283 @@ describe('draftAutosave store integration (Issue #41)', () => {
     }
     expect(listeners.get('beforeunload')?.size ?? 0).toBe(0);
   });
+
+  it('saveCurrentBuildToLibrary promotes sample IDs once without resetting camera epoch, updates in-place on repeated saves, preserves identity across undo/redo, and supports asNewCopy', async () => {
+    const { useWebPobStore: store } = await import('./useWebPobStore');
+    const { listSavedBuilds } = await import('../storage/buildLibrary');
+
+    const initialEpoch = store.getState().buildSessionEpoch;
+    store.getState().setBuildMeta({ name: 'Manual Save Test Build' });
+
+    const firstRes = await store.getState().saveCurrentBuildToLibrary();
+    expect(firstRes.ok).toBe(true);
+    const first = firstRes.record;
+    expect(first.id).toMatch(/^saved_/);
+    expect(first.name).toBe('Manual Save Test Build');
+    expect(store.getState().build.id).toBe(first.id);
+    expect(store.getState().buildSessionEpoch).toBe(initialEpoch);
+    expect(store.getState().lastManualSavedAt).toBeTypeOf('number');
+    expect(store.getState().lastManualSavedName).toBe('Manual Save Test Build');
+    expect(store.getState().libraryRevision).toBeGreaterThanOrEqual(1);
+
+    // Second save updates the exact same record cleanly (no duplicate entry)
+    store.getState().setBuildMeta({ level: 96 });
+    const secondRes = await store.getState().saveCurrentBuildToLibrary();
+    expect(secondRes.ok).toBe(true);
+    expect(secondRes.record.id).toBe(first.id);
+    expect(secondRes.record.level).toBe(96);
+    const savedAfterUpdate = await listSavedBuilds();
+    expect(savedAfterUpdate.filter((r) => r.id === first.id)).toHaveLength(1);
+    expect(savedAfterUpdate.find((r) => r.id === first.id)?.level).toBe(96);
+
+    // Save -> Undo ALL the way back to starter (first edit) -> Save MUST keep the exact same library ID (Finding #6)
+    store.getState().undo(); // back to before level=96
+    expect(store.getState().build.id).toBe(first.id);
+    store.getState().undo(); // back to original starter sample entry!
+    expect(store.getState().build.id).toBe(first.id);
+    const afterUndoStarterSave = await store.getState().saveCurrentBuildToLibrary();
+    expect(afterUndoStarterSave.ok).toBe(true);
+    expect(afterUndoStarterSave.record.id).toBe(first.id);
+    store.getState().redo();
+    expect(store.getState().build.id).toBe(first.id);
+    store.getState().redo();
+    expect(store.getState().build.id).toBe(first.id);
+    const afterRedoSave = await store.getState().saveCurrentBuildToLibrary();
+    expect(afterRedoSave.ok).toBe(true);
+    expect(afterRedoSave.record.id).toBe(first.id);
+    const savedAfterUndoRedo = await listSavedBuilds();
+    expect(savedAfterUndoRedo.filter((r) => r.id === first.id)).toHaveLength(1);
+
+    // Save as copy creates a distinct entry without changing active build ID
+    const copyRes = await store.getState().saveCurrentBuildToLibrary({ asNewCopy: true });
+    expect(copyRes.ok).toBe(true);
+    expect(copyRes.record.id).not.toBe(first.id);
+    expect(copyRes.record.name).toContain('Manual Save Test Build');
+    expect(store.getState().build.id).toBe(first.id);
+    const savedAfterCopy = await listSavedBuilds();
+    expect(savedAfterCopy.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('delayed saveBuildRecord never overwrites newer edits/locale in browser storage and fails honestly when all storage writes fail', async () => {
+    // 1. Failing both IDB (undefined) and localStorage must return ok: false and never announce success (Finding #2)
+    const throwingLocalStorage: Storage = {
+      getItem: () => null,
+      setItem: () => {
+        throw new DOMException('QuotaExceededError', 'QuotaExceededError');
+      },
+      removeItem: () => {},
+      clear: () => {},
+      key: () => null,
+      length: 0,
+    };
+    vi.stubGlobal('localStorage', throwingLocalStorage);
+    const { useWebPobStore: failStore } = await import('./useWebPobStore');
+    const failRes = await failStore.getState().saveCurrentBuildToLibrary();
+    expect(failRes.ok).toBe(false);
+    expect(failRes.storage).toBe('none');
+    expect(failStore.getState().lastManualSavedAt).toBeNull();
+    expect(failStore.getState().lastManualSaveError).toBeTruthy();
+
+    // 2. Delayed saveBuildRecord completion (after save actually entered!) must NOT overwrite newer build edits or locale in localStorage OR sessionStorage (Finding #1)
+    vi.resetModules();
+    const freshLs = createMemoryStorage();
+    const freshSs = createMemoryStorage();
+    vi.stubGlobal('localStorage', freshLs);
+    vi.stubGlobal('sessionStorage', freshSs);
+    let signalEnteredSave!: () => void;
+    const enteredSave = new Promise<void>((resolve) => {
+      signalEnteredSave = resolve;
+    });
+    let releaseSave!: () => void;
+    const delayedSaveGate = new Promise<void>((resolve) => {
+      releaseSave = resolve;
+    });
+    let capturedSavedName = '';
+    vi.doMock('../storage/buildLibrary', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('../storage/buildLibrary')>();
+      return {
+        ...actual,
+        saveBuildRecord: async (rec: import('../storage/buildLibrary').SavedBuildRecord) => {
+          capturedSavedName = rec.name;
+          signalEnteredSave();
+          await delayedSaveGate;
+          return actual.saveBuildRecord(rec);
+        },
+      };
+    });
+    const { useWebPobStore: raceStore } = await import('./useWebPobStore');
+    const { TAB_DRAFT_STORAGE_KEY } = await import('../storage/draftAutosave');
+    raceStore.getState().setLocale('en');
+    raceStore.getState().setBuildMeta({ name: 'Before save' });
+    const pendingSave = raceStore.getState().saveCurrentBuildToLibrary();
+
+    // Wait until saveBuildRecord has actually captured "Before save" and is suspended mid-write
+    await enteredSave;
+    expect(capturedSavedName).toBe('Before save');
+
+    // Now edit build AND change locale while IDB library save is still pending
+    raceStore.getState().setBuildMeta({ name: 'New edits while IDB pending' });
+    raceStore.getState().setLocale('zh-CN');
+    releaseSave();
+    const res = await pendingSave;
+    expect(res.ok).toBe(true);
+
+    const persistedLs = JSON.parse(freshLs.getItem('webpob_state_v1')!) as {
+      build: { name: string };
+      locale: string;
+    };
+    expect(persistedLs.build.name).toBe('New edits while IDB pending');
+    expect(persistedLs.locale).toBe('zh-CN');
+
+    const persistedSs = JSON.parse(freshSs.getItem(TAB_DRAFT_STORAGE_KEY)!) as {
+      build: { name: string };
+      locale: string;
+    };
+    expect(persistedSs.build.name).toBe('New edits while IDB pending');
+    expect(persistedSs.locale).toBe('zh-CN');
+    vi.doUnmock('../storage/buildLibrary');
+  });
+
+  it('real installDraftAutosaveLifecycle flush hook rejects memory-only snapshots as non-durable and re-flushes edits made while awaiting IDB', async () => {
+    // Case 1: IDB unavailable + localStorage/sessionStorage throwing -> memory-only snapshot MUST NOT confirm refresh!
+    vi.resetModules();
+    const throwingStorage: Storage = {
+      getItem: () => null,
+      setItem: () => {
+        throw new DOMException('QuotaExceededError', 'QuotaExceededError');
+      },
+      removeItem: () => {},
+      clear: () => {},
+      key: () => null,
+      length: 0,
+    };
+    const reloadSpy = vi.fn();
+    vi.stubGlobal('localStorage', throwingStorage);
+    vi.stubGlobal('sessionStorage', throwingStorage);
+    vi.stubGlobal('window', {
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      location: { href: 'https://example.test/', search: '', hash: '', origin: 'https://example.test', reload: reloadSpy },
+      history: { replaceState: vi.fn() },
+      localStorage: throwingStorage,
+      sessionStorage: throwingStorage,
+    });
+
+    const { installDraftAutosaveLifecycle, useWebPobStore: noStorageStore } = await import('./useWebPobStore');
+    const { refreshAppPreservingBuild } = await import('../utils/updateChecker');
+    const teardown = installDraftAutosaveLifecycle();
+    try {
+      noStorageStore.getState().setBuildMeta({ name: 'Unsavable Build' });
+      const refreshed = await refreshAppPreservingBuild(noStorageStore.getState().build, 'zh-CN');
+      expect(refreshed).toBe(false);
+      expect(reloadSpy).not.toHaveBeenCalled();
+    } finally {
+      teardown();
+    }
+
+    // Case 2: Edits made while refresh awaits a delayed durable IDB commit -> loop re-flushes newer build B before confirming
+    vi.resetModules();
+    vi.stubGlobal('localStorage', throwingStorage);
+    vi.stubGlobal('sessionStorage', throwingStorage);
+    const savedBeforeReloadNames: string[] = [];
+    let releaseFirstIdb!: () => void;
+    let enteredFirstIdb!: () => void;
+    const firstIdbEntered = new Promise<void>((r) => { enteredFirstIdb = r; });
+    const firstIdbGate = new Promise<void>((r) => { releaseFirstIdb = r; });
+
+    vi.doMock('../storage/draftAutosave', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('../storage/draftAutosave')>();
+      return {
+        ...actual,
+        saveDraftSnapshot: async (build: import('@webpob/core').Build, reason: import('../storage/draftAutosave').DraftSnapshotReason) => {
+          if (reason === 'before-reload') {
+            savedBeforeReloadNames.push(build.name);
+            if (savedBeforeReloadNames.length === 1) {
+              enteredFirstIdb();
+              await firstIdbGate;
+            }
+          }
+          return {
+            id: `durable_${Date.now()}_${savedBeforeReloadNames.length}`,
+            savedAt: Date.now(),
+            reason,
+            game: build.game,
+            buildName: build.name,
+            classId: build.classId,
+            ascendancyId: build.ascendancyId,
+            level: build.level,
+            allocatedCount: build.tree.allocatedNodeIds.length,
+            itemCount: Object.keys(build.items).length,
+            fingerprint: actual.computeBuildFingerprint(build),
+            durable: true,
+            build,
+          };
+        },
+      };
+    });
+
+    const reloadSpy2 = vi.fn();
+    vi.stubGlobal('window', {
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      location: { href: 'https://example.test/', search: '', hash: '', origin: 'https://example.test', reload: reloadSpy2 },
+      history: { replaceState: vi.fn() },
+      localStorage: throwingStorage,
+      sessionStorage: throwingStorage,
+    });
+
+    const { installDraftAutosaveLifecycle: install2, useWebPobStore: store2 } = await import('./useWebPobStore');
+    const { refreshAppPreservingBuild: refresh2 } = await import('../utils/updateChecker');
+    const teardown2 = install2();
+    try {
+      store2.getState().setBuildMeta({ name: 'Build A Before Refresh' });
+      const pendingRefresh = refresh2(store2.getState().build, 'zh-CN');
+      await firstIdbEntered;
+      // Edit while IDB commit for A is still in-flight!
+      store2.getState().setBuildMeta({ name: 'Build B During Refresh' });
+      releaseFirstIdb();
+      const ok = await pendingRefresh;
+      expect(ok).toBe(true);
+      expect(savedBeforeReloadNames).toEqual(['Build A Before Refresh', 'Build B During Refresh']);
+      expect(reloadSpy2).toHaveBeenCalledTimes(1);
+    } finally {
+      teardown2();
+      vi.doUnmock('../storage/draftAutosave');
+    }
+  });
+
+  it('saveCurrentBuildToLibrary ID promotion preserves pending calculation completion (Finding #4)', async () => {
+    vi.resetModules();
+    let resolveWorkerCalc!: (output: unknown) => void;
+    const calcDeferred = new Promise((resolve) => {
+      resolveWorkerCalc = resolve;
+    });
+    vi.doMock('../workers/calcWorkerClient', () => ({
+      calculateBuildInWorker: vi.fn(() => calcDeferred),
+      pickBestSkillInWorker: vi.fn(),
+      warmCalcWorker: vi.fn(),
+    }));
+    const { useWebPobStore: calcStore } = await import('./useWebPobStore');
+    const { createEmptyCalcOutput } = await import('../utils/emptyCalcOutput');
+
+    // Trigger edit -> schedules pending calc on ephemeral draft-* ID
+    calcStore.getState().setBuildMeta({ name: 'Pending Calc Build' });
+    expect(calcStore.getState().calcReady).toBe(false);
+    expect(calcStore.getState().build.id).toMatch(/^draft-/);
+
+    // Immediately press Ctrl+S / Save while worker calculation is still in flight -> promotes ID to saved_*
+    const saveRes = await calcStore.getState().saveCurrentBuildToLibrary();
+    expect(saveRes.ok).toBe(true);
+    expect(calcStore.getState().build.id).toMatch(/^saved_/);
+
+    // Worker finishes -> result MUST still be accepted (calcReady=true, DPS=12345)
+    const mockOutput = createEmptyCalcOutput(calcStore.getState().build);
+    mockOutput.offence.totalDps = 12345;
+    resolveWorkerCalc(mockOutput);
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(calcStore.getState().calcReady).toBe(true);
+    expect(calcStore.getState().calc.offence.totalDps).toBe(12345);
+    vi.doUnmock('../workers/calcWorkerClient');
+  });
 });
