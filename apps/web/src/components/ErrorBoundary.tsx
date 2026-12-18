@@ -1,12 +1,15 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
-import { AlertTriangle, Check, Copy, RefreshCw, RotateCcw } from 'lucide-react';
+import { AlertTriangle, Check, Copy, RefreshCw, RotateCcw, Sparkles } from 'lucide-react';
 import type { Locale } from '@webpob/core';
 import { uiText } from '@webpob/i18n';
 import {
+  flushRegisteredDrafts,
   forceHardRefreshApp,
   formatCompactCrashSummary,
   isChunkLoadError,
+  isStaleAssetChunkError,
 } from '../utils/lazyWithRetry';
+import { refreshAppPreservingBuild } from '../utils/updateChecker';
 
 export interface ErrorBoundaryProps {
   children: ReactNode;
@@ -17,6 +20,7 @@ export interface ErrorBoundaryProps {
   buildName?: string;
   resetKeys?: readonly unknown[];
   onResetBuild?: () => void;
+  onDismiss?: () => void;
 }
 
 interface ErrorBoundaryState {
@@ -77,11 +81,32 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     }));
   };
 
+  private handleDismiss = () => {
+    if (this.props.onDismiss) {
+      try {
+        this.props.onDismiss();
+      } catch {
+        // ignore dismiss callback errors
+      }
+    }
+    this.setState((prev) => ({
+      error: null,
+      retryEpoch: prev.retryEpoch + 1,
+      copied: false,
+    }));
+  };
+
+  private handleSafeRefresh = () => {
+    refreshAppPreservingBuild();
+  };
+
   private handleHardRefresh = () => {
     void forceHardRefreshApp();
   };
 
   private handleResetBuild = () => {
+    // Always flush a recovery snapshot (including IndexedDB backup) before resetting build state
+    flushRegisteredDrafts();
     if (this.props.onResetBuild) {
       try {
         this.props.onResetBuild();
@@ -144,7 +169,72 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
     const locale = detectFallbackLocale(this.props.locale);
     const scope = this.props.scope ?? 'panel';
-    const isChunkErr = isChunkLoadError(this.state.error);
+    const isStaleUpdate = isStaleAssetChunkError(this.state.error) || isChunkLoadError(this.state.error);
+
+    const outerClass =
+      scope === 'root'
+        ? 'min-h-[100dvh] w-full flex items-center justify-center bg-[#0b0d12] text-zinc-100 p-4'
+        : 'h-full w-full flex items-center justify-center bg-[#0b0d12] text-zinc-100 p-3 sm:p-6 overflow-y-auto';
+
+    if (isStaleUpdate) {
+      const updateTitle = uiText(
+        locale,
+        '检测到 WebPoB 新版本',
+        'WebPoB Update Available',
+        '偵測到 WebPoB 新版本',
+      );
+      const updateDesc = uiText(
+        locale,
+        '页面后台已发布新版本，当前构筑草稿已自动保存在本地，点击下方按钮即可安全刷新加载新版本，不会丢失进度。',
+        'A new version of WebPoB has been deployed in the background. Your current build draft is automatically saved locally — click below to safely refresh and load the update without losing progress.',
+        '頁面後台已發布新版本，目前構築草稿已自動儲存在本地，點擊下方按鈕即可安全重新整理載入新版本，不會遺失進度。',
+      );
+
+      return (
+        <div className={outerClass} role="alert" data-testid={`error-boundary-${scope}`}>
+          <div
+            data-testid="error-boundary-stale-update"
+            className="w-full max-w-lg min-w-0 rounded-xl border border-amber-500/40 bg-[#121624] p-4 sm:p-5 shadow-2xl space-y-4"
+          >
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="h-8 w-8 rounded-lg bg-amber-500/20 border border-amber-400/50 flex items-center justify-center text-amber-300 shrink-0 mt-0.5">
+                <Sparkles className="w-4 h-4" aria-hidden="true" />
+              </div>
+              <div className="min-w-0 space-y-1.5">
+                <h2 className="text-sm font-bold text-amber-100 break-words">{updateTitle}</h2>
+                <p className="text-xs text-zinc-300 leading-relaxed break-words">{updateDesc}</p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2 min-w-0">
+              <button
+                type="button"
+                data-testid="error-boundary-safe-refresh-btn"
+                onClick={this.handleSafeRefresh}
+                className="inline-flex items-center gap-1.5 rounded-md bg-amber-400 hover:bg-amber-300 px-3.5 py-1.5 text-xs font-semibold text-amber-950 transition cursor-pointer shadow-sm"
+              >
+                <RefreshCw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  {uiText(locale, '安全刷新更新', 'Safe Refresh & Update', '安全重新整理更新')}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="error-boundary-dismiss-btn"
+                onClick={this.handleDismiss}
+                className="inline-flex items-center gap-1.5 rounded-md border border-[#343d59] bg-[#181f33] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-[#202944] transition cursor-pointer"
+              >
+                <span>
+                  {uiText(locale, '返回继续编辑', 'Dismiss', '返回繼續編輯')}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     const summary = formatCompactCrashSummary({
       error: this.state.error,
       scope,
@@ -153,14 +243,8 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       buildName: this.props.buildName,
     });
 
-    const title = isChunkErr
-      ? uiText(
-          locale,
-          '面板资源加载失败（可能刚发布新版本或网络波动）',
-          'Failed to load panel resources (new version deployed or network hiccup)',
-          '面板資源載入失敗（可能剛發布新版本或網路波動）',
-        )
-      : scope === 'root'
+    const title =
+      scope === 'root'
         ? uiText(
             locale,
             '页面渲染遇到异常',
@@ -174,24 +258,12 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             '目前面板渲染遇到異常',
           );
 
-    const hint = isChunkErr
-      ? uiText(
-          locale,
-          '顶部栏与其它页面仍可正常切换。点击下方“重试加载”或“强制刷新获取最新版本”即可恢复。',
-          'Navigation remains available. Click "Retry panel" or "Hard refresh latest version" below to recover.',
-          '頂部欄與其他分頁仍可正常切換。點擊下方「重試載入」或「強制重新整理取得最新版本」即可恢復。',
-        )
-      : uiText(
-          locale,
-          '如果是导入了特殊/损坏的第三方 BD 导致的异常，可点击“重置为默认示例 BD”一键恢复，或复制精简报错摘要反馈排查。',
-          'If triggered by a corrupted or non-standard imported build, click "Reset to sample build" to recover, or copy the compact crash summary for bug reports.',
-          '如果是匯入了特殊/損毀的第三方 BD 導致異常，可點擊「重設為預設範例 BD」一鍵恢復，或複製精簡報錯摘要回報排查。',
-        );
-
-    const outerClass =
-      scope === 'root'
-        ? 'min-h-[100dvh] w-full flex items-center justify-center bg-[#0b0d12] text-zinc-100 p-4'
-        : 'h-full w-full flex items-center justify-center bg-[#0b0d12] text-zinc-100 p-3 sm:p-6 overflow-y-auto';
+    const hint = uiText(
+      locale,
+      '当前构筑草稿已自动备份在本地。如果是导入了特殊/损坏的第三方 BD 导致的异常，可点击“重置为默认示例 BD”恢复（重置前会自动保留本地恢复快照），或复制精简报错摘要反馈排查。',
+      'Your current build draft is automatically backed up locally. If triggered by a corrupted or non-standard imported build, click "Reset to sample build" to recover (a local recovery snapshot is preserved beforehand), or copy the compact crash summary for bug reports.',
+      '目前構築草稿已自動備份在本地。如果是匯入了特殊/損毀的第三方 BD 導致異常，可點擊「重設為預設範例 BD」恢復（重設前會自動保留本地恢復快照），或複製精簡報錯摘要回報排查。',
+    );
 
     return (
       <div className={outerClass} role="alert" data-testid={`error-boundary-${scope}`}>

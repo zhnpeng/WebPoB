@@ -80,6 +80,21 @@ import {
 } from '../utils/poe1/clusterSubgraphLayout';
 
 import { defaultExperiments, loadPersistedExperiments, parseExperimentQuery, resolveInitialExperiments, savePersistedExperiments, type ExperimentId, type Experiments } from '../utils/experiments';
+import {
+  clearTabDraft,
+  computeBuildFingerprint,
+  computeUrlImportSignature,
+  consumePreserveDraftAcrossReload,
+  listDraftSnapshots,
+  markUrlImported,
+  readTabDraft,
+  saveDraftSnapshot,
+  shouldSkipAlreadyImportedUrl,
+  writeTabDraft,
+  type AutosaveStatus,
+  type DraftSnapshotReason,
+} from '../storage/draftAutosave';
+import { registerDraftFlushHook } from '../utils/lazyWithRetry';
 
 if (import.meta.env.VITE_DATA_CDN_BASE && import.meta.env.MODE !== 'test') {
   configureDataCdnBase(import.meta.env.VITE_DATA_CDN_BASE);
@@ -112,14 +127,22 @@ interface WebPobState {
   calcError: string | null;
   treeRevision: number;
   treeVersionError: string | null;
+  buildSessionEpoch: number;
   build: Build;
   calc: CalcOutput;
   past: Build[];
   future: Build[];
   canUndo: boolean;
   canRedo: boolean;
+  autosaveStatus: AutosaveStatus;
+  lastAutosavedAt: number | null;
+  autosaveError: string | null;
+  autosaveSnapshotCount: number;
 
   // Actions
+  flushDraftNow: (reason?: DraftSnapshotReason) => Promise<void>;
+  restoreDraftFromSnapshot: (build: Build) => Promise<void>;
+  refreshAutosaveSnapshotCount: () => Promise<void>;
   retryCalc: () => Promise<void>;
   transformBuild: (updater: (cur: Build) => Build) => void;
   undo: () => void;
@@ -194,10 +217,62 @@ interface WebPobState {
 }
 
 const STORAGE_KEY = 'webpob_state_v1';
+const AUTOSAVE_DEBOUNCE_MS = 2_500;
+const PERIODIC_SNAPSHOT_INTERVAL_MS = 60_000;
+
+function isStarterSampleId(id: string | undefined): boolean {
+  return id === 'sample-poe1-arc' || id === 'sample-poe2-spark';
+}
+
+function safeGetLocalStorage(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalStorageState(build: Build, locale: Locale): { ok: boolean; error?: string } {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ build, locale }));
+    if (build.game === 'poe2') {
+      localStorage.setItem(POE2_TREE_EPOCH_KEY, POE2_CURRENT_TREE_EPOCH);
+    }
+    return { ok: true };
+  } catch (err) {
+    const error =
+      err instanceof Error
+        ? err.name === 'QuotaExceededError'
+          ? 'QuotaExceededError'
+          : err.message || err.name
+        : String(err);
+    return { ok: false, error: error || 'quota' };
+  }
+}
+
+function persistToBrowserStorage(
+  build: Build,
+  locale: Locale,
+): { status: AutosaveStatus; savedAt: number; error: string | null; lsOk: boolean; tabOk: boolean } {
+  const lsResult = writeLocalStorageState(build, locale);
+  const tabOk = writeTabDraft(build, locale, { storageFallback: !lsResult.ok });
+  const savedAt = Date.now();
+  return {
+    status: lsResult.ok ? 'saved' : 'fallback-idb',
+    savedAt,
+    error: lsResult.ok ? null : (lsResult.error ?? 'quota'),
+    lsOk: lsResult.ok,
+    tabOk,
+  };
+}
 
 export function hasPendingUrlBuildImport(loc?: Pick<Location, 'search' | 'hash'>): boolean {
   const target = loc ?? (typeof window !== 'undefined' ? window.location : undefined);
-  return Boolean(target && (new URLSearchParams(target.search).has('import') || target.hash.startsWith('#pob=')));
+  if (!target) return false;
+  const hasParam = new URLSearchParams(target.search).has('import') || target.hash.startsWith('#pob=');
+  if (!hasParam) return false;
+  if (!loc && shouldSkipAlreadyImportedUrl(target.search, target.hash)) return false;
+  return true;
 }
 
 function syncDocumentLang(locale: Locale): void {
@@ -265,30 +340,89 @@ export function migrateLegacyWeaponSet3Build(build: Build): { build: Build; chan
   };
 }
 
-function loadInitialBuild(): { build: Build; locale: Locale } {
+function loadInitialBuild(): {
+  build: Build;
+  locale: Locale;
+  autosaveStatus: AutosaveStatus;
+  lastAutosavedAt: number | null;
+} {
   const urlLocale = getUrlLocaleOverride();
+  const preserveReload = consumePreserveDraftAcrossReload();
+  const tabDraft = readTabDraft();
+  const lsRaw = safeGetLocalStorage(STORAGE_KEY);
+
+  const hydrateCandidate = (
+    candidateBuild: Build,
+    storedLocale: Locale,
+    opts: { fromTabDraft: boolean; storageFallback?: boolean; savedAt?: number | null },
+  ): {
+    build: Build;
+    locale: Locale;
+    autosaveStatus: AutosaveStatus;
+    lastAutosavedAt: number | null;
+  } => {
+    const locale: Locale = urlLocale ?? storedLocale;
+    syncDocumentLang(locale);
+    if (preserveReload && typeof window !== 'undefined') {
+      const currentSig = computeUrlImportSignature(window.location.search, window.location.hash);
+      if (currentSig) markUrlImported(currentSig);
+    }
+    const migrated = migratePersistedPoe2Build(candidateBuild, {
+      persistedEpoch: safeGetLocalStorage(POE2_TREE_EPOCH_KEY),
+      hasUrlImport: preserveReload ? false : hasPendingUrlBuildImport(),
+      createDefaultSample: () => getSampleBuild('poe2'),
+    });
+    const ws3Migrated = migrateLegacyWeaponSet3Build(migrated.build);
+    if (migrated.writeEpoch) {
+      try {
+        localStorage.setItem(POE2_TREE_EPOCH_KEY, POE2_CURRENT_TREE_EPOCH);
+      } catch {
+        // ignore storage errors
+      }
+    }
+    if (migrated.upgraded || ws3Migrated.changed) {
+      const persisted = persistToBrowserStorage(ws3Migrated.build, locale);
+      return {
+        build: ws3Migrated.build,
+        locale,
+        autosaveStatus: persisted.status,
+        lastAutosavedAt: persisted.savedAt,
+      };
+    }
+    if (!opts.fromTabDraft) {
+      writeTabDraft(ws3Migrated.build, locale);
+    }
+    return {
+      build: ws3Migrated.build,
+      locale,
+      autosaveStatus: opts.storageFallback ? 'fallback-idb' : 'saved',
+      lastAutosavedAt: opts.savedAt ?? null,
+    };
+  };
+
+  // Prefer this tab's sessionStorage draft when preserving across reload, recovering from
+  // localStorage quota failure, or protecting against another tab clobbering localStorage.
+  if (tabDraft && (preserveReload || tabDraft.storageFallback || lsRaw !== null)) {
+    return hydrateCandidate(tabDraft.build, tabDraft.locale, {
+      fromTabDraft: true,
+      storageFallback: tabDraft.storageFallback,
+      savedAt: tabDraft.savedAt || null,
+    });
+  }
+
+  // If localStorage was explicitly cleared (e.g. user reset or E2E harness) without a
+  // preserve-reload or quota-fallback flag, discard the stale tab draft.
+  if (tabDraft && lsRaw === null && !preserveReload && !tabDraft.storageFallback) {
+    clearTabDraft();
+  }
+
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as { build?: Build; locale?: Locale };
+    if (lsRaw) {
+      const parsed = JSON.parse(lsRaw) as { build?: Build; locale?: Locale };
       if (parsed.build && (parsed.build.game === 'poe1' || parsed.build.game === 'poe2')) {
         const storedLocale: Locale =
           parsed.locale === 'en' ? 'en' : parsed.locale === 'zh-TW' ? 'zh-TW' : 'zh-CN';
-        const locale: Locale = urlLocale ?? storedLocale;
-        syncDocumentLang(locale);
-        const migrated = migratePersistedPoe2Build(parsed.build, {
-          persistedEpoch: localStorage.getItem(POE2_TREE_EPOCH_KEY),
-          hasUrlImport: hasPendingUrlBuildImport(),
-          createDefaultSample: () => getSampleBuild('poe2'),
-        });
-        const ws3Migrated = migrateLegacyWeaponSet3Build(migrated.build);
-        if (migrated.writeEpoch) {
-          try { localStorage.setItem(POE2_TREE_EPOCH_KEY, POE2_CURRENT_TREE_EPOCH); } catch { /* ignore */ }
-        }
-        if (migrated.upgraded || ws3Migrated.changed) {
-          persistState(ws3Migrated.build, locale);
-        }
-        return { build: ws3Migrated.build, locale };
+        return hydrateCandidate(parsed.build, storedLocale, { fromTabDraft: false });
       }
     }
   } catch {
@@ -296,21 +430,24 @@ function loadInitialBuild(): { build: Build; locale: Locale } {
   }
   const locale: Locale = urlLocale ?? detectDefaultLocale();
   syncDocumentLang(locale);
-  return { build: getSampleBuild('poe1'), locale };
-}
-
-function persistState(build: Build, locale: Locale): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ build, locale }));
-    if (build.game === 'poe2') {
-      localStorage.setItem(POE2_TREE_EPOCH_KEY, POE2_CURRENT_TREE_EPOCH);
-    }
-  } catch {
-    // ignore quota errors
-  }
+  return {
+    build: getSampleBuild('poe1'),
+    locale,
+    autosaveStatus: 'idle',
+    lastAutosavedAt: null,
+  };
 }
 
 const initial = loadInitialBuild();
+let lastSavedSnapshotFingerprint: string | null = computeBuildFingerprint(initial.build);
+let autosaveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearAutosaveDebounce(): void {
+  if (autosaveDebounceTimer !== null) {
+    clearTimeout(autosaveDebounceTimer);
+    autosaveDebounceTimer = null;
+  }
+}
 
 function reconcileBuildAllocationOrder(
   build: Build,
@@ -464,6 +601,73 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     return dispatchCalcNow(targetBuild, locale, ticket);
   };
 
+  const saveSnapshotAndSyncCount = async (
+    targetBuild: Build,
+    reason: DraftSnapshotReason,
+  ): Promise<boolean> => {
+    const rec = await saveDraftSnapshot(targetBuild, reason);
+    if (rec) {
+      lastSavedSnapshotFingerprint = rec.fingerprint;
+    }
+    const snapshots = await listDraftSnapshots();
+    set({ autosaveSnapshotCount: snapshots.length });
+    return rec !== null;
+  };
+
+  const persistState = (
+    targetBuild: Build,
+    locale: Locale,
+    opts?: { skipDebounce?: boolean; immediateSnapshotReason?: DraftSnapshotReason },
+  ): void => {
+    const prevStatus = get().autosaveStatus;
+    const res = persistToBrowserStorage(targetBuild, locale);
+    set({
+      autosaveStatus: res.status,
+      lastAutosavedAt: res.savedAt,
+      autosaveError: res.error,
+    });
+    clearAutosaveDebounce();
+    if (!res.lsOk || opts?.immediateSnapshotReason) {
+      const reason = opts?.immediateSnapshotReason ?? 'autosave';
+      const runSave = (snapshotBuild: Build) => {
+        void saveSnapshotAndSyncCount(snapshotBuild, reason).then((ok) => {
+          if (!ok && !res.lsOk && !res.tabOk) {
+            set({ autosaveStatus: 'error' });
+          }
+        });
+      };
+      if (opts?.immediateSnapshotReason || !res.tabOk || prevStatus !== 'fallback-idb') {
+        runSave(targetBuild);
+      } else {
+        autosaveDebounceTimer = setTimeout(() => {
+          autosaveDebounceTimer = null;
+          runSave(get().build);
+        }, 500);
+      }
+    } else if (!opts?.skipDebounce) {
+      autosaveDebounceTimer = setTimeout(() => {
+        autosaveDebounceTimer = null;
+        const latestBuild = get().build;
+        const fp = computeBuildFingerprint(latestBuild);
+        if (fp === lastSavedSnapshotFingerprint) return;
+        void saveSnapshotAndSyncCount(latestBuild, 'autosave');
+      }, AUTOSAVE_DEBOUNCE_MS);
+    }
+  };
+
+  let skipNextBeforeReplaceBackup = false;
+
+  const backupBeforeDestructiveReplace = (cur: Build, next?: Build): void => {
+    if (skipNextBeforeReplaceBackup) {
+      skipNextBeforeReplaceBackup = false;
+      return;
+    }
+    const isUntouchedStarter = isStarterSampleId(cur.id) && get().past.length === 0;
+    if (isUntouchedStarter) return;
+    if (next && computeBuildFingerprint(cur) === computeBuildFingerprint(next)) return;
+    void saveSnapshotAndSyncCount(cur, 'before-replace');
+  };
+
   const commitBuild = (
     rawNext: Build,
     opts?: { recordHistory?: boolean; clearHistory?: boolean; coalesceCalc?: boolean; preserveMutationSeq?: boolean },
@@ -472,8 +676,14 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       ++buildMutationSeq;
     }
     const prevBuild = get().build;
-    const reconciled = rawNext.game === 'poe2' && hasOfficialTreeLoaded(rawNext.game, rawNext.tree.treeVersion)
-      ? reconcilePoe2Unlocks(prevBuild, rawNext, getTreeForGame(rawNext.game, rawNext.tree.treeVersion)) : rawNext;
+    // Promote untouched starter samples into user drafts on the first real user edit so
+    // startup sample-upgrade/migration checks can never wipe user progress.
+    const promotedRaw =
+      opts?.recordHistory !== false && !opts?.clearHistory && isStarterSampleId(rawNext.id)
+        ? { ...rawNext, id: `draft-${rawNext.game}-${Date.now()}` }
+        : rawNext;
+    const reconciled = promotedRaw.game === 'poe2' && hasOfficialTreeLoaded(promotedRaw.game, promotedRaw.tree.treeVersion)
+      ? reconcilePoe2Unlocks(prevBuild, promotedRaw, getTreeForGame(promotedRaw.game, promotedRaw.tree.treeVersion)) : promotedRaw;
     // Repair after unlock/jewel pruning too, then synchronize the active spec.
     // Imports keep their exact metadata until their versioned tree has loaded.
     const ordered = opts?.clearHistory ? reconciled : reconcileBuildAllocationOrder(
@@ -486,8 +696,17 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     if (nextPaintMode !== get().treePaintMode) set({ treePaintMode: nextPaintMode });
     if (get().treeVersionError) set({ treeVersionError: null });
     if (opts?.clearHistory) {
-      set({ build: nextBuild, calcReady: false, calcError: null, past: [], future: [], canUndo: false, canRedo: false,
-        ...(nextBuild.id !== prevBuild.id ? { calc: createEmptyCalcOutput(nextBuild), calcReady: false } : {}) });
+      set((state) => ({
+        buildSessionEpoch: state.buildSessionEpoch + 1,
+        build: nextBuild,
+        calcReady: false,
+        calcError: null,
+        past: [],
+        future: [],
+        canUndo: false,
+        canRedo: false,
+        ...(nextBuild.id !== prevBuild.id ? { calc: createEmptyCalcOutput(nextBuild), calcReady: false } : {}),
+      }));
     } else if (opts?.recordHistory !== false) {
       const nextPast = [...get().past, prevBuild].slice(-MAX_HISTORY);
       set({ build: nextBuild, calcReady: false, calcError: null, past: nextPast, future: [], canUndo: nextPast.length > 0, canRedo: false });
@@ -577,6 +796,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     calcError: null,
     treeRevision: 0,
     treeVersionError: null,
+    buildSessionEpoch: 0,
     retryCalc: () => scheduleCalc(get().build),
     experiments: initialExperiments,
     setExperimentEnabled: (id, enabled) => {
@@ -594,6 +814,43 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     future: [],
     canUndo: false,
     canRedo: false,
+    autosaveStatus: initial.autosaveStatus,
+    lastAutosavedAt: initial.lastAutosavedAt,
+    autosaveError: null,
+    autosaveSnapshotCount: 0,
+
+    refreshAutosaveSnapshotCount: async () => {
+      const snapshots = await listDraftSnapshots();
+      set({ autosaveSnapshotCount: snapshots.length });
+    },
+
+    flushDraftNow: async (reason = 'manual') => {
+      clearAutosaveDebounce();
+      const { build, locale } = get();
+      const res = persistToBrowserStorage(build, locale);
+      set({
+        autosaveStatus: res.status,
+        lastAutosavedAt: res.savedAt,
+        autosaveError: res.error,
+      });
+      const ok = await saveSnapshotAndSyncCount(build, reason);
+      if (!ok && !res.lsOk && !res.tabOk) {
+        set({ autosaveStatus: 'error' });
+      }
+    },
+
+    restoreDraftFromSnapshot: async (snapshotBuild) => {
+      const cur = get().build;
+      if (computeBuildFingerprint(cur) !== computeBuildFingerprint(snapshotBuild)) {
+        await saveSnapshotAndSyncCount(cur, 'before-replace');
+      }
+      skipNextBeforeReplaceBackup = true;
+      try {
+        await get().replaceBuild(snapshotBuild);
+      } finally {
+        skipNextBeforeReplaceBackup = false;
+      }
+    },
 
     transformBuild: (updater) => { void commitBuild(updater(get().build)); },
 
@@ -921,6 +1178,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     switchGame: (game) => {
       if (get().build.game === game) return;
       const sample = withPoe2DefaultTree(getSampleBuild(game));
+      backupBeforeDestructiveReplace(get().build, sample);
       set((state) => ({
         treePaintMode: 'shared',
         showAllocationOrder: false,
@@ -933,18 +1191,23 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
 
     loadSampleBuild: (game) => {
       const targetGame = game ?? get().build.game;
+      const sample = withPoe2DefaultTree(getSampleBuild(targetGame));
+      backupBeforeDestructiveReplace(get().build, sample);
       set({ treePaintMode: 'shared', showAllocationOrder: false });
-      void commitBuild(withPoe2DefaultTree(getSampleBuild(targetGame)), { clearHistory: true });
+      void commitBuild(sample, { clearHistory: true });
     },
 
     createNewBuild: (game) => {
       const targetGame = game ?? get().build.game;
+      const blank = withPoe2DefaultTree(createEmptyBuild(targetGame));
+      backupBeforeDestructiveReplace(get().build, blank);
       set({ treePaintMode: 'shared', showAllocationOrder: false });
-      void commitBuild(withPoe2DefaultTree(createEmptyBuild(targetGame)), { clearHistory: true });
+      void commitBuild(blank, { clearHistory: true });
     },
 
     replaceBuild: async (nextBuild, options) => {
       const existingBuild = get().build;
+      backupBeforeDestructiveReplace(existingBuild, nextBuild);
       let effectiveBuild = nextBuild;
       let preservedMainSkill = false;
       if (
@@ -1995,3 +2258,95 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     },
   };
 });
+
+let draftAutosaveLifecycleRefs = 0;
+let draftAutosaveLifecycleTeardown: (() => void) | null = null;
+
+/**
+ * Installs idempotent draft auto-save lifecycle listeners (stale-asset flush hook,
+ * 60-second periodic snapshot timer, visibilitychange/pagehide/beforeunload flush-only hooks).
+ * Never calls `preventDefault()` on `beforeunload` so reloads and E2E remain unblocked.
+ */
+export function installDraftAutosaveLifecycle(): () => void {
+  draftAutosaveLifecycleRefs += 1;
+
+  if (!draftAutosaveLifecycleTeardown) {
+    void useWebPobStore.getState().refreshAutosaveSnapshotCount();
+
+    const syncFlushForReload = () => {
+      clearAutosaveDebounce();
+      const { build, locale } = useWebPobStore.getState();
+      const res = persistToBrowserStorage(build, locale);
+      useWebPobStore.setState({
+        autosaveStatus: res.status,
+        lastAutosavedAt: res.savedAt,
+        autosaveError: res.error,
+      });
+      const fp = computeBuildFingerprint(build);
+      if (fp !== lastSavedSnapshotFingerprint) {
+        void saveDraftSnapshot(build, 'before-reload').then((rec) => {
+          if (rec) lastSavedSnapshotFingerprint = rec.fingerprint;
+        });
+      }
+    };
+
+    const unregisterFlushHook = registerDraftFlushHook(syncFlushForReload);
+
+    const periodicTimer =
+      typeof setInterval === 'function'
+        ? setInterval(() => {
+            const { build } = useWebPobStore.getState();
+            const fp = computeBuildFingerprint(build);
+            if (fp === lastSavedSnapshotFingerprint) return;
+            void saveDraftSnapshot(build, 'periodic').then((rec) => {
+              if (rec) lastSavedSnapshotFingerprint = rec.fingerprint;
+              void useWebPobStore.getState().refreshAutosaveSnapshotCount();
+            });
+          }, PERIODIC_SNAPSHOT_INTERVAL_MS)
+        : null;
+
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        syncFlushForReload();
+      }
+    };
+    const onPageHide = () => {
+      syncFlushForReload();
+    };
+    const onBeforeUnload = () => {
+      // Flush-only: intentionally do NOT call event.preventDefault() or set returnValue.
+      syncFlushForReload();
+    };
+
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('pagehide', onPageHide);
+      window.addEventListener('beforeunload', onBeforeUnload);
+    }
+
+    draftAutosaveLifecycleTeardown = () => {
+      unregisterFlushHook();
+      if (periodicTimer !== null) clearInterval(periodicTimer);
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('pagehide', onPageHide);
+        window.removeEventListener('beforeunload', onBeforeUnload);
+      }
+    };
+  }
+
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    draftAutosaveLifecycleRefs = Math.max(0, draftAutosaveLifecycleRefs - 1);
+    if (draftAutosaveLifecycleRefs === 0 && draftAutosaveLifecycleTeardown) {
+      draftAutosaveLifecycleTeardown();
+      draftAutosaveLifecycleTeardown = null;
+    }
+  };
+}

@@ -14,19 +14,32 @@ import {
   MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
+  RefreshCw,
   Shield,
   Sliders,
   Sparkles,
   X,
 } from 'lucide-react';
 import { t, type MessageKey, uiText } from '@webpob/i18n';
-import { useWebPobStore, type ActiveTab } from './store/useWebPobStore';
+import { installDraftAutosaveLifecycle, useWebPobStore, type ActiveTab } from './store/useWebPobStore';
 import { importBuildInWorker } from './workers/importPobWorkerClient';
 import { TopBar } from './components/TopBar';
 import { SidebarStats } from './components/SidebarStats';
 import { PassiveTreeCanvas } from './components/PassiveTreeCanvas';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { lazyWithRetry } from './utils/lazyWithRetry';
+import {
+  getStaleAssetDetected,
+  lazyWithRetry,
+  subscribeStaleAssetRecovery,
+} from './utils/lazyWithRetry';
+import { buildCleanReloadUrl, refreshAppPreservingBuild } from './utils/updateChecker';
+import {
+  clearImportedUrlSignature,
+  clearPreserveDraftLatch,
+  computeUrlImportSignature,
+  markUrlImported,
+  shouldSkipAlreadyImportedUrl,
+} from './storage/draftAutosave';
 import { formatRemoteImportError } from './utils/importErrors';
 import type { CommandPaletteMode } from './components/CommandPaletteModal';
 import { BuildInspectorProvider } from './components/BuildInspector';
@@ -64,7 +77,7 @@ const NAV_TABS: Array<{ id: ActiveTab; labelKey: MessageKey; icon: typeof GitBra
 ];
 
 export function App() {
-  const { locale, activeTab, setActiveTab, switchGame, treeFocusMode, setTreeFocusMode, toggleTreeFocusMode, build, calc, calcReady, dataLoading, ensureOfficialDataLoaded, ensureBuildCodecDataLoaded, ensureSecondaryDataLoaded, replaceBuild, loadSampleBuild, undo, redo } =
+  const { locale, activeTab, setActiveTab, switchGame, treeFocusMode, setTreeFocusMode, toggleTreeFocusMode, buildSessionEpoch, build, calc, calcReady, dataLoading, ensureOfficialDataLoaded, ensureBuildCodecDataLoaded, ensureSecondaryDataLoaded, replaceBuild, loadSampleBuild, undo, redo } =
     useWebPobStore();
   const visibleNavTabs = useMemo(() => {
     if (build.game !== 'poe2') return NAV_TABS;
@@ -88,11 +101,21 @@ export function App() {
   const openLabs = useCallback(() => setLabsOpen(true), []);
   const closeLabs = useCallback(() => setLabsOpen(false), []);
   const [importErrorToast, setImportErrorToast] = useState<string | null>(null);
+  const [staleAssetDetected, setStaleAssetDetected] = useState<boolean>(() => getStaleAssetDetected());
+  const [staleAssetDismissed, setStaleAssetDismissed] = useState(false);
   const [mobileStatsOpen, setMobileStatsOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const mobileDialog = useRef<HTMLDivElement>(null);
   const closeMobile = useCallback(() => { setMobileStatsOpen(false); setMoreOpen(false); }, []);
   useEffect(() => (mobileStatsOpen || moreOpen) && mobileDialog.current ? containDialog(mobileDialog.current, closeMobile) : undefined, [mobileStatsOpen, moreOpen, closeMobile]);
+
+  useEffect(() => installDraftAutosaveLifecycle(), []);
+  useEffect(() => {
+    return subscribeStaleAssetRecovery((detected) => {
+      setStaleAssetDetected(detected);
+      if (detected) setStaleAssetDismissed(false);
+    });
+  }, []);
 
   // Expose read-only runtime state snapshot for browser E2E verification
   useEffect(() => {
@@ -163,7 +186,8 @@ export function App() {
   const paletteTrigger = useRef<HTMLElement | null>(null);
   const pendingUrlImportRef = useRef<boolean>(
     typeof window !== 'undefined' &&
-      (new URLSearchParams(window.location.search).has('import') || window.location.hash.startsWith('#pob=')),
+      (new URLSearchParams(window.location.search).has('import') || window.location.hash.startsWith('#pob=')) &&
+      !shouldSkipAlreadyImportedUrl(window.location.search, window.location.hash),
   );
 
   const openCommandPalette = useCallback((mode: CommandPaletteMode = 'command') => {
@@ -262,17 +286,42 @@ export function App() {
   useEffect(() => {
     let cancelled = false;
     const loadFromUrl = async () => {
-      if (new URLSearchParams(window.location.search).has('import') || window.location.hash.startsWith('#pob=')) {
+      const currentSearch = window.location.search;
+      const currentHash = window.location.hash;
+      const urlImportSig = computeUrlImportSignature(currentSearch, currentHash);
+      if (urlImportSig && shouldSkipAlreadyImportedUrl(currentSearch, currentHash)) {
+        pendingUrlImportRef.current = false;
+        try {
+          const cleanUrl = buildCleanReloadUrl(window.location.href);
+          const parsedClean = new URL(cleanUrl);
+          if (parsedClean.hash.startsWith('#/share/')) {
+            parsedClean.hash = '';
+          }
+          const finalUrl = parsedClean.toString();
+          if (finalUrl !== window.location.href) {
+            window.history.replaceState(null, '', finalUrl);
+          }
+        } catch {
+          // ignore history errors
+        }
+        clearImportedUrlSignature();
+        clearPreserveDraftLatch();
+        const state = useWebPobStore.getState();
+        void ensureOfficialDataLoaded(state.build.game, state.build.tree.treeVersion);
+        return;
+      }
+      clearPreserveDraftLatch();
+      if (new URLSearchParams(currentSearch).has('import') || currentHash.startsWith('#pob=')) {
         pendingUrlImportRef.current = true;
       }
-      const params = new URLSearchParams(window.location.search);
+      const params = new URLSearchParams(currentSearch);
       const rawImportParam = params.get('import')?.trim() ?? '';
       // Handle unencoded WeGame hash URLs (?import=https://www.wegame.com.cn/helper/poe2/#/share/...)
       const importUrl =
         rawImportParam &&
         /wegame\.com\.cn\/helper\/poe2\/?$/i.test(rawImportParam) &&
-        window.location.hash.startsWith('#/share/')
-          ? `${rawImportParam}${window.location.hash}`
+        currentHash.startsWith('#/share/')
+          ? `${rawImportParam}${currentHash}`
           : rawImportParam;
       if (importUrl) {
         try {
@@ -289,6 +338,7 @@ export function App() {
             const imported = await codec.fetchWeGamePoe2Build(importUrl, proxy);
             if (cancelled) return;
             await replaceBuild(imported, { autoPickBestSkill: true });
+            markUrlImported(urlImportSig);
             pendingUrlImportRef.current = false;
             if (cancelled) return;
             setImportErrorToast(null);
@@ -305,6 +355,7 @@ export function App() {
             });
             if (cancelled) return;
             await replaceBuild(imported, { autoPickBestSkill: true });
+            markUrlImported(urlImportSig);
             pendingUrlImportRef.current = false;
             if (cancelled) return;
             setImportErrorToast(null);
@@ -338,6 +389,7 @@ export function App() {
           ]);
           if (cancelled) return;
           await replaceBuild(imported);
+          markUrlImported(urlImportSig);
           pendingUrlImportRef.current = false;
           if (cancelled) return;
           setImportErrorToast(null);
@@ -379,6 +431,7 @@ export function App() {
         ]);
         if (cancelled) return;
         await replaceBuild(imported);
+        markUrlImported(urlImportSig);
         pendingUrlImportRef.current = false;
         if (cancelled) return;
         setImportErrorToast(null);
@@ -430,6 +483,42 @@ export function App() {
       <div data-testid="workspace-topbar" className={isTreeFocusActive ? 'hidden' : 'shrink-0'}>
         <TopBar onOpenCommandPalette={() => openCommandPalette('command')} onOpenLabs={openLabs} />
       </div>
+
+      {staleAssetDetected && !staleAssetDismissed && (
+        <div
+          role="status"
+          data-testid="stale-asset-update-banner"
+          className="shrink-0 w-full border-b border-amber-500/45 bg-amber-950/90 px-3 py-2 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-2"
+        >
+          <span className="min-w-0 leading-relaxed">
+            {uiText(
+              locale,
+              '检测到 WebPoB 已发布新版本，当前构筑草稿已自动保存，点击刷新即可加载新版本（不会丢失进度）。',
+              'A new version of WebPoB is available. Your current build draft has been auto-saved — click refresh to load the update without losing progress.',
+              '偵測到 WebPoB 已發布新版本，目前構築草稿已自動儲存，點擊重新整理即可載入新版本（不會遺失進度）。',
+            )}
+          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              data-testid="stale-asset-refresh-btn"
+              onClick={() => refreshAppPreservingBuild(build, locale)}
+              className="inline-flex items-center gap-1.5 rounded bg-amber-500/25 hover:bg-amber-500/35 border border-amber-400/60 px-2.5 py-1 text-xs font-semibold text-amber-100 cursor-pointer whitespace-nowrap"
+            >
+              <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+              {uiText(locale, '安全刷新更新', 'Safe Refresh & Update', '安全重新整理更新')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setStaleAssetDismissed(true)}
+              className="p-1 rounded text-amber-200/80 hover:text-white hover:bg-amber-500/20 cursor-pointer"
+              aria-label={uiText(locale, '关闭更新提示', 'Dismiss update banner', '關閉更新提示')}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="flex-1 flex min-h-0 overflow-hidden relative">
         {/* Desktop fixed sidebar */}
@@ -546,7 +635,8 @@ export function App() {
               activeTab={activeTab}
               game={build.game}
               buildName={build.name}
-              resetKeys={[activeTab, build.id]}
+              resetKeys={[activeTab, buildSessionEpoch]}
+              onDismiss={() => setActiveTab('tree')}
               onResetBuild={() => loadSampleBuild(build.game)}
             >
               <Suspense fallback={null}>
@@ -635,18 +725,20 @@ export function App() {
         <button type="button" data-testid="mobile-more" aria-expanded={moreOpen} aria-haspopup="dialog" onClick={() => setMoreOpen(true)}><MoreHorizontal size={18} /><span>{uiText(locale, '更多', 'More')}</span></button>
       </nav>
       {moreOpen && <div className="experience-overlay md:hidden" onMouseDown={event => { if (event.target === event.currentTarget) closeMobile(); }}><div ref={mobileDialog} role="dialog" aria-modal="true" aria-labelledby="mobile-more-title" tabIndex={-1} className="experience-more"><header className="flex justify-between items-center"><h2 id="mobile-more-title">{uiText(locale, '更多工作区', 'More workspaces', '更多工作區')}</h2><button type="button" className="experience-button" aria-label={uiText(locale, '关闭更多', 'Close More', '關閉更多')} onClick={closeMobile}><X size={18} /></button></header><div className="grid grid-cols-2 gap-2 mt-4">{visibleNavTabs.map(({ id, labelKey }) => <button type="button" className="experience-button" data-experience-route={id} key={id} onClick={() => { closeMobile(); setActiveTab(id); }}>{t(locale, labelKey)}</button>)}<button type="button" className="experience-button" data-testid="mobile-more-compare" onClick={() => { closeMobile(); setActiveTab('compare'); }}>{uiText(locale, '参考对比', 'Reference comparison', '參考對比')}</button><button type="button" className="experience-button" onClick={() => { closeMobile(); setMobileStatsOpen(true); }}>{uiText(locale, '构筑面板', 'Build stats', '構築面板')}</button><button type="button" className="experience-button" onClick={() => { closeMobile(); openLabs(); }}>{uiText(locale, '实验室', 'Labs', '實驗室')}</button><button type="button" className="experience-button" data-testid="mobile-more-commands" onClick={() => { closeMobile(); openCommandPalette(); }}>{uiText(locale, '命令与帮助', 'Commands and help', '命令與說明')}</button></div></div></div>}
-      {labsOpen && <ErrorBoundary scope="workspace" locale={locale} resetKeys={[labsOpen]}>
+      {labsOpen && <ErrorBoundary scope="workspace" locale={locale} resetKeys={[labsOpen]} onDismiss={closeLabs} onResetBuild={() => loadSampleBuild(build.game)}>
         <Suspense fallback={null}><LabsModal onClose={closeLabs} /></Suspense>
       </ErrorBoundary>}
       {commandPaletteOpen && (
-        <Suspense fallback={null}>
-          <CommandPaletteModal
-            onOpenLabs={openLabs}
-            open={commandPaletteOpen}
-            initialMode={commandPaletteMode}
-            onClose={closeCommandPalette}
-          />
-        </Suspense>
+        <ErrorBoundary scope="workspace" locale={locale} resetKeys={[commandPaletteOpen]} onDismiss={closeCommandPalette} onResetBuild={() => loadSampleBuild(build.game)}>
+          <Suspense fallback={null}>
+            <CommandPaletteModal
+              onOpenLabs={openLabs}
+              open={commandPaletteOpen}
+              initialMode={commandPaletteMode}
+              onClose={closeCommandPalette}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
     </div></BuildInspectorProvider>
   );

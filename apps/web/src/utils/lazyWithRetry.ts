@@ -1,7 +1,97 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
+import {
+  clearImportedUrlSignature,
+  markPreserveDraftAcrossReload,
+} from '../storage/draftAutosave';
 
 export const CHUNK_RELOAD_STORAGE_KEY = 'webpob_chunk_reload_at';
 export const CHUNK_RELOAD_COOLDOWN_MS = 30_000;
+
+const STALE_ASSET_DEFAULT_MESSAGE =
+  'A new version of WebPoB is available. Your build draft has been saved; refresh to load the update.';
+
+export class StaleAssetChunkError extends Error {
+  readonly isStaleAssetChunkError = true;
+  readonly causeError?: unknown;
+
+  constructor(message = STALE_ASSET_DEFAULT_MESSAGE, causeError?: unknown) {
+    super(message);
+    this.name = 'StaleAssetChunkError';
+    this.causeError = causeError;
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+}
+
+export function isStaleAssetChunkError(error: unknown): error is StaleAssetChunkError {
+  return (
+    error instanceof StaleAssetChunkError ||
+    (typeof error === 'object' &&
+      error !== null &&
+      'isStaleAssetChunkError' in error &&
+      (error as { isStaleAssetChunkError?: unknown }).isStaleAssetChunkError === true)
+  );
+}
+
+const draftFlushHooks = new Set<() => void>();
+const staleAssetListeners = new Set<(detected: boolean) => void>();
+let staleAssetDetected = false;
+
+/**
+ * Registers a synchronous draft flush callback invoked whenever a stale asset is detected
+ * or before any user-initiated safe/hard refresh.
+ */
+export function registerDraftFlushHook(hook: () => void): () => void {
+  draftFlushHooks.add(hook);
+  return () => {
+    draftFlushHooks.delete(hook);
+  };
+}
+
+/**
+ * Synchronously invokes all registered draft flush hooks inside try/catch guards.
+ */
+export function flushRegisteredDrafts(): void {
+  for (const hook of [...draftFlushHooks]) {
+    try {
+      hook();
+    } catch {
+      // Never allow one flush hook failure to block other hooks or recovery
+    }
+  }
+}
+
+export function getStaleAssetDetected(): boolean {
+  return staleAssetDetected;
+}
+
+export function subscribeStaleAssetRecovery(listener: (detected: boolean) => void): () => void {
+  staleAssetListeners.add(listener);
+  return () => {
+    staleAssetListeners.delete(listener);
+  };
+}
+
+/**
+ * Synchronously flushes all registered drafts, marks stale-asset recovery as active,
+ * and notifies all subscribed UI banners/listeners without auto-reloading the page.
+ */
+export function notifyStaleAssetDetected(): void {
+  flushRegisteredDrafts();
+  staleAssetDetected = true;
+  for (const listener of [...staleAssetListeners]) {
+    try {
+      listener(true);
+    } catch {
+      // ignore listener errors
+    }
+  }
+}
+
+export function resetStaleAssetRecoveryForTest(): void {
+  staleAssetDetected = false;
+  staleAssetListeners.clear();
+  draftFlushHooks.clear();
+}
 
 const CHUNK_ERROR_PATTERNS = [
   /failed to fetch dynamically imported module/i,
@@ -15,6 +105,7 @@ const CHUNK_ERROR_PATTERNS = [
 ];
 
 export function isChunkLoadError(error: unknown): boolean {
+  if (isStaleAssetChunkError(error)) return true;
   const message =
     error instanceof Error
       ? `${error.name}: ${error.message}`
@@ -33,9 +124,8 @@ export interface StaleAssetReloadOptions {
 }
 
 /**
- * Triggers at most one automatic page reload per cooldown window (default 30s)
- * when a stale deployment asset hash causes a dynamic import or Vite preload failure.
- * Returns true if a reload was initiated, or false if guarded by the cooldown lock.
+ * Legacy cooldown-guarded reload helper kept for backward-compatible exports.
+ * Not called automatically by `retryDynamicImport`, `lazyWithRetry`, or `installVitePreloadErrorHandler`.
  */
 export function triggerSingleReloadForStaleAssets(options: StaleAssetReloadOptions = {}): boolean {
   const now = options.now ?? Date.now();
@@ -80,15 +170,15 @@ export interface RetryDynamicImportOptions {
   retries?: number;
   baseDelayMs?: number;
   sleep?: (ms: number) => Promise<void>;
-  onExhaustedChunkError?: (error: unknown) => boolean;
+  onExhaustedChunkError?: (error: unknown) => boolean | void;
 }
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
- * Executes a dynamic `import()` factory with exponential backoff retries.
- * If all attempts fail with a stale/network chunk load error, invokes `onExhaustedChunkError`
- * (defaults to a single sessionStorage-guarded page reload) before rethrowing so ErrorBoundary can recover.
+ * Executes a dynamic `import()` factory with backoff retries (300ms + 600ms by default).
+ * If retries exhaust on a stale/chunk load error, flushes drafts, notifies stale-asset recovery
+ * subscribers, and throws `StaleAssetChunkError` WITHOUT ever auto-reloading the page.
  */
 export async function retryDynamicImport<T>(
   importer: () => Promise<T>,
@@ -97,8 +187,6 @@ export async function retryDynamicImport<T>(
   const retries = Math.max(0, options.retries ?? 2);
   const baseDelayMs = Math.max(0, options.baseDelayMs ?? 300);
   const sleep = options.sleep ?? defaultSleep;
-  const onExhaustedChunkError =
-    options.onExhaustedChunkError ?? (() => triggerSingleReloadForStaleAssets());
 
   let lastError: unknown;
   for (let attempt = 0; attempt <= retries; attempt++) {
@@ -113,18 +201,20 @@ export async function retryDynamicImport<T>(
   }
 
   if (isChunkLoadError(lastError)) {
-    const reloaded = onExhaustedChunkError(lastError);
-    if (reloaded) {
-      // Hold briefly while the browser navigates so React does not flash an error frame before reload.
-      await sleep(5_000);
+    notifyStaleAssetDetected();
+    options.onExhaustedChunkError?.(lastError);
+    if (isStaleAssetChunkError(lastError)) {
+      throw lastError;
     }
+    throw new StaleAssetChunkError(STALE_ASSET_DEFAULT_MESSAGE, lastError);
   }
 
   throw lastError;
 }
 
 /**
- * Drop-in resilient wrapper around `React.lazy()` with automatic retry and stale-chunk reload protection.
+ * Drop-in resilient wrapper around `React.lazy()` with transient retry and non-destructive
+ * stale-asset detection (never triggers silent auto-reloads).
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function lazyWithRetry<T extends ComponentType<any>>(
@@ -136,28 +226,34 @@ export function lazyWithRetry<T extends ComponentType<any>>(
 
 /**
  * Registers Vite's `vite:preloadError` listener so stale CSS/JS preloads after a deploy
- * trigger a guarded single reload instead of crashing the React tree.
+ * prevent default browser reload/throw, flush drafts, and surface non-destructive update UI
+ * instead of silently reloading the page.
  */
 export function installVitePreloadErrorHandler(
   target: Pick<Window, 'addEventListener' | 'removeEventListener'> | undefined =
     typeof window !== 'undefined' ? window : undefined,
-  options?: StaleAssetReloadOptions,
+  _options?: StaleAssetReloadOptions,
 ): () => void {
   if (!target) return () => {};
   const handler = (event: Event) => {
-    const reloaded = triggerSingleReloadForStaleAssets(options);
-    if (reloaded && typeof event.preventDefault === 'function') {
+    if (typeof event.preventDefault === 'function') {
       event.preventDefault();
     }
+    notifyStaleAssetDetected();
   };
   target.addEventListener('vite:preloadError', handler);
   return () => target.removeEventListener('vite:preloadError', handler);
 }
 
 /**
- * Unregisters active Service Workers, purges WebPoB offline caches, and reloads the latest app shell.
+ * Flushes and preserves the user's current draft, strips stale `?import=` / `#pob=` URL params,
+ * unregisters active Service Workers, purges WebPoB offline caches, and reloads the latest app shell.
  */
 export async function forceHardRefreshApp(): Promise<void> {
+  flushRegisteredDrafts();
+  markPreserveDraftAcrossReload();
+  clearImportedUrlSignature();
+
   if (typeof window === 'undefined') return;
   try {
     if ('serviceWorker' in navigator) {
@@ -181,6 +277,14 @@ export async function forceHardRefreshApp(): Promise<void> {
     // ignore storage errors
   }
   const url = new URL(window.location.href);
+  for (const key of [...url.searchParams.keys()]) {
+    if (key.toLowerCase() === 'import') {
+      url.searchParams.delete(key);
+    }
+  }
+  if (url.hash.toLowerCase().startsWith('#pob=')) {
+    url.hash = '';
+  }
   url.searchParams.set('_refresh', String(Date.now()));
   window.location.replace(url.toString());
 }

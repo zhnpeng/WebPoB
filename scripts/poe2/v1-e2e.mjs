@@ -145,7 +145,7 @@ export function poe2V1Definitions(adapter) {
   async function cold(cdp, viewport, locale, version, issues) {
     const build = restoreFixture(version);
     const { identifier } = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
-      source: `if (location.origin === ${JSON.stringify(baseUrl)}) localStorage.setItem('webpob_state_v1', ${JSON.stringify(JSON.stringify({ build, locale }))});`,
+      source: `if (location.origin === ${JSON.stringify(baseUrl)}) { sessionStorage.removeItem('webpob_tab_draft_v1'); localStorage.setItem('webpob_state_v1', ${JSON.stringify(JSON.stringify({ build, locale }))}); }`,
     });
     await cdp.send('Page.navigate', { url: `${baseUrl}/?lang=${locale}` });
     await loaded(cdp, locale);

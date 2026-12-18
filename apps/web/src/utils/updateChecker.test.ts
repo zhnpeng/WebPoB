@@ -2,11 +2,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
-import type { Locale } from '@webpob/core';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Build, Locale } from '@webpob/core';
 import { UpdateNotesModal } from '../components/UpdateNotesModal';
 import {
+  PRESERVE_DRAFT_RELOAD_STORAGE_KEY,
+  consumePreserveDraftAcrossReload,
+  getImportedUrlSignature,
+  markUrlImported,
+} from '../storage/draftAutosave';
+import {
+  registerDraftFlushHook,
+  resetStaleAssetRecoveryForTest,
+} from './lazyWithRetry';
+import {
   LAST_SEEN_VERSION_STORAGE_KEY,
+  buildCleanReloadUrl,
   compareSemver,
   createManualCheckFeedbackGuard,
   detectAppUpdate,
@@ -17,6 +28,7 @@ import {
   markVersionSeen,
   normalizeRemoteVersionPayload,
   readLastSeenVersion,
+  refreshAppPreservingBuild,
   resolveModalChangelogEntries,
   type AvailableUpdate,
   type ChangelogEntry,
@@ -260,6 +272,7 @@ describe('updateChecker', () => {
     );
     expect(updateHtml).toContain('data-testid="update-refresh-btn"');
     expect(updateHtml).toContain('data-testid="update-later-btn"');
+    expect(updateHtml).toContain('data-testid="update-autosave-hint"');
     expect(updateHtml).toContain('v0.8.0');
   });
 
@@ -382,5 +395,98 @@ describe('updateChecker', () => {
 
     const failFetch = vi.fn<typeof fetch>().mockRejectedValue(new Error('offline'));
     expect(await fetchLatestVersionPayload(failFetch)).toBeNull();
+  });
+
+  describe('buildCleanReloadUrl & refreshAppPreservingBuild', () => {
+    afterEach(() => {
+      resetStaleAssetRecoveryForTest();
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    });
+
+    it('strips stale ?import= and #pob= while preserving ?lang=, ?exp=, and non-pob hashes', () => {
+      expect(
+        buildCleanReloadUrl(
+          'https://example.test/?import=https%3A%2F%2Fpobb.in%2Fabc&lang=zh-CN&exp=1#pob=eNrtSTALE',
+        ),
+      ).toBe('https://example.test/?lang=zh-CN&exp=1');
+
+      expect(
+        buildCleanReloadUrl(
+          'https://example.test/poe2?lang=en&IMPORT=old_url&exp=tree&tab=items#POB=OLD_CODE',
+        ),
+      ).toBe('https://example.test/poe2?lang=en&exp=tree&tab=items');
+
+      expect(
+        buildCleanReloadUrl('https://example.test/?import=https://poe.ninja/builds/xyz#pob=12345'),
+      ).toBe('https://example.test/');
+
+      expect(
+        buildCleanReloadUrl('https://example.test/?lang=zh-TW&exp=1#custom-section'),
+      ).toBe('https://example.test/?lang=zh-TW&exp=1#custom-section');
+    });
+
+    it('flushes drafts, marks preserve-reload, clears imported URL signature, cleans URL, reloads, and never imports @webpob/codec', () => {
+      const makeStorage = () => {
+        const map = new Map<string, string>();
+        return {
+          getItem: (k: string) => map.get(k) ?? null,
+          setItem: (k: string, v: string) => {
+            map.set(k, v);
+          },
+          removeItem: (k: string) => {
+            map.delete(k);
+          },
+          clear: () => {
+            map.clear();
+          },
+          key: (idx: number) => [...map.keys()][idx] ?? null,
+          get length() {
+            return map.size;
+          },
+        } as Storage;
+      };
+
+      const sessionStorage = makeStorage();
+      const localStorage = makeStorage();
+      const replaceStateSpy = vi.fn();
+      const reloadSpy = vi.fn();
+
+      vi.stubGlobal('window', {
+        location: {
+          href: 'https://example.test/?import=https%3A%2F%2Fpobb.in%2Fold&lang=zh-CN&exp=1#pob=OLD_BUILD',
+          reload: reloadSpy,
+        },
+        history: {
+          replaceState: replaceStateSpy,
+        },
+        sessionStorage,
+        localStorage,
+      });
+
+      markUrlImported('import:https://pobb.in/old');
+      expect(getImportedUrlSignature()).toBe('import:https://pobb.in/old');
+
+      const flushHook = vi.fn();
+      registerDraftFlushHook(flushHook);
+
+      const sampleBuild = { name: 'Edited Draft Build', game: 'poe1' } as unknown as Build;
+      refreshAppPreservingBuild(sampleBuild, 'zh-CN');
+
+      expect(flushHook).toHaveBeenCalledTimes(1);
+      expect(sessionStorage.getItem(PRESERVE_DRAFT_RELOAD_STORAGE_KEY)).not.toBeNull();
+      expect(consumePreserveDraftAcrossReload()).toBe(true);
+      expect(getImportedUrlSignature()).toBeNull();
+      expect(JSON.parse(localStorage.getItem('webpob_state_v1')!)).toEqual({
+        build: sampleBuild,
+        locale: 'zh-CN',
+      });
+      expect(replaceStateSpy).toHaveBeenCalledWith(null, '', 'https://example.test/?lang=zh-CN&exp=1');
+      expect(reloadSpy).toHaveBeenCalledTimes(1);
+
+      // Static regression guard: updateChecker.ts must NEVER dynamically import @webpob/codec
+      const source = fs.readFileSync(path.resolve(__dirname, './updateChecker.ts'), 'utf8');
+      expect(source).not.toMatch(/import\(\s*['"]@webpob\/codec['"]\s*\)/);
+    });
   });
 });

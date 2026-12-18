@@ -66,10 +66,10 @@ export function UpdateNotesModal({
   })();
   const entries = resolveModalChangelogEntries(normalizedCurrent, bundledEntries, update);
 
-  const handleRefreshNow = async () => {
+  const handleRefreshNow = () => {
     if (refreshing) return;
     setRefreshing(true);
-    await refreshAppPreservingBuild(build, locale);
+    refreshAppPreservingBuild(build, locale);
   };
 
   return (
@@ -248,35 +248,48 @@ export function UpdateNotesModal({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-[#252c40] bg-[#0c101a] shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-[#252c40] bg-[#0c101a] shrink-0">
           {isUpdateMode ? (
             <>
-              <button
-                type="button"
-                data-testid="update-later-btn"
-                onClick={onClose}
-                disabled={refreshing}
-                className="rounded-md px-3 py-1.5 text-xs font-medium text-zinc-300 bg-[#181e2f] hover:bg-[#232b42] border border-[#2d3650] transition cursor-pointer disabled:opacity-50"
+              <span
+                data-testid="update-autosave-hint"
+                className="text-[11px] text-zinc-400 leading-snug min-w-0"
               >
-                {uiText(locale, '稍后再说', 'Later', '稍後再說')}
-              </button>
-              <button
-                type="button"
-                data-testid="update-refresh-btn"
-                onClick={() => void handleRefreshNow()}
-                disabled={refreshing}
-                className="flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold text-amber-950 bg-amber-400 hover:bg-amber-300 transition cursor-pointer shadow-sm disabled:opacity-70"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-                <span>
-                  {refreshing
-                    ? uiText(locale, '正在刷新...', 'Refreshing...', '正在重新整理...')
-                    : uiText(locale, '立即刷新更新', 'Refresh Now', '立即重新整理更新')}
-                </span>
-              </button>
+                {uiText(
+                  locale,
+                  '当前编辑已自动保存在本地，刷新后自动恢复',
+                  'Edits are auto-saved locally and preserved across refresh',
+                  '目前編輯已自動儲存在本地，重新整理後自動恢復',
+                )}
+              </span>
+              <div className="flex items-center justify-end gap-2 ml-auto shrink-0">
+                <button
+                  type="button"
+                  data-testid="update-later-btn"
+                  onClick={onClose}
+                  disabled={refreshing}
+                  className="rounded-md px-3 py-1.5 text-xs font-medium text-zinc-300 bg-[#181e2f] hover:bg-[#232b42] border border-[#2d3650] transition cursor-pointer disabled:opacity-50"
+                >
+                  {uiText(locale, '稍后再说', 'Later', '稍後再說')}
+                </button>
+                <button
+                  type="button"
+                  data-testid="update-refresh-btn"
+                  onClick={handleRefreshNow}
+                  disabled={refreshing}
+                  className="flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold text-amber-950 bg-amber-400 hover:bg-amber-300 transition cursor-pointer shadow-sm disabled:opacity-70"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                  <span>
+                    {refreshing
+                      ? uiText(locale, '正在刷新...', 'Refreshing...', '正在重新整理...')
+                      : uiText(locale, '立即刷新更新', 'Refresh Now', '立即重新整理更新')}
+                  </span>
+                </button>
+              </div>
             </>
           ) : (
-            <>
+            <div className="flex items-center justify-end gap-2 ml-auto">
               {onCheckNow && (
                 <button
                   type="button"
@@ -301,7 +314,7 @@ export function UpdateNotesModal({
               >
                 {uiText(locale, '知道了', 'Got it', '知道了')}
               </button>
-            </>
+            </div>
           )}
         </div>
       </div>

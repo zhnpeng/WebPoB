@@ -198,6 +198,7 @@ export function ItemsTab() {
     build,
     calc,
     treeRevision,
+    buildSessionEpoch,
     addItem,
     updateItem,
     equipItem,
@@ -257,7 +258,7 @@ export function ItemsTab() {
   useEffect(() => {
     setSelectedSubSocketKey(null);
     setSelectedJewelSocketId(null);
-  }, [build.game, build.id]);
+  }, [build.game, buildSessionEpoch]);
 
   const ruleset = getRuleset(build.game);
   const equipmentSlots = useMemo(() => {
