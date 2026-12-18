@@ -1169,15 +1169,7 @@ const officialChinese = new Map<string, OfficialItemRule[]>();
 let officialTemplateCount = 0;
 let officialTemplatesLoadPromise: Promise<number> | null = null;
 
-/**
- * Registers official client stat description templates (en / zh-CN / optional zh-TW)
- * with lazy per-rule RegExp compilation so startup never compiles ~14,500 regexes eagerly.
- */
-export function registerOfficialItemTemplates(
-  templates: readonly OfficialItemTemplateTuple[],
-): number {
-  if (!Array.isArray(templates) || templates.length === 0) return officialTemplateCount;
-  if (officialTemplateCount === templates.length) return officialTemplateCount;
+function indexItemTemplates(templates: readonly OfficialItemTemplateTuple[]): void {
   officialEnglish.clear();
   officialChinese.clear();
   for (const [en, rawCn, tw] of [...templates, ...CRAFT_ITEM_CLIENT_TEMPLATES]) {
@@ -1214,6 +1206,18 @@ export function registerOfficialItemTemplates(
       );
     }
   }
+}
+
+/**
+ * Registers official client stat description templates (en / zh-CN / optional zh-TW)
+ * with lazy per-rule RegExp compilation so startup never compiles ~14,500 regexes eagerly.
+ */
+export function registerOfficialItemTemplates(
+  templates: readonly OfficialItemTemplateTuple[],
+): number {
+  if (!Array.isArray(templates) || templates.length === 0) return officialTemplateCount;
+  if (officialTemplateCount === templates.length) return officialTemplateCount;
+  indexItemTemplates(templates);
   officialTemplateCount = templates.length;
   return officialTemplateCount;
 }
@@ -1259,6 +1263,9 @@ export async function loadOfficialItemTemplates(
 
 if (INITIAL_OFFICIAL_ITEM_TEMPLATES.length > 0) {
   registerOfficialItemTemplates(INITIAL_OFFICIAL_ITEM_TEMPLATES);
+} else {
+  // Always index built-in CRAFT_ITEM_CLIENT_TEMPLATES even in browser bundles before async JSON loads.
+  indexItemTemplates([]);
 }
 
 function normalizeClientDescription(normalized: string): string | undefined {
@@ -3902,6 +3909,33 @@ const POE2_CN_FIXED_STATS: Record<string, string> = {
 export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 'import' | 'export'; item?: boolean }): string {
   if (typeof rawLine !== 'string') return '';
   if (/[\r\n]/.test(rawLine)) {
+    // Attempt full multi-line template match before splitting on \r?\n
+    // (so multi-line entries in CRAFT_ITEM_CLIENT_TEMPLATES and POE2_CN_FIXED_STATS match).
+    if (rawLine.length <= MAX_STAT_LINE_CHARS && /[\u3400-\u9fff]/.test(rawLine)) {
+      const blockTags = rawLine.match(/^(?:\{[^}]+\})+/)?.[0] ?? '';
+      const strippedBlock = rawLine.slice(blockTags.length);
+      const cleanedBlock = toSimplifiedZh(
+        interpolatePobRanges(strippedBlock)
+          .replace(/<[a-z_]+>\{([^}]+)\}/gi, '$1')
+          .replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1')
+          .replace(/\{[^}]+\}/g, '')
+          .replace(
+            /[（(]\s*(?:已增强|已增強|未满足|未滿足|基底|固有|固定|工艺|工藝|附魔|符文|分裂|破溃|破潰|已锁定|已鎖定|锁定|鎖定|[亵褻][渎瀆]|渎灵|瀆靈|深渊|深淵|已腐化|已污染|已汙染|变异|變異)\s*[）)]/g,
+            '',
+          )
+          .replace(/\s+/g, ' ')
+          .trim(),
+      );
+      if (cleanedBlock) {
+        const wholeMatch =
+          normalizeClientDescription(cleanedBlock) ??
+          normalizeClientDescription(cleanedBlock.replace(/增加/g, '提高').replace(/减少/g, '降低')) ??
+          POE2_CN_FIXED_STATS[cleanedBlock];
+        if (wholeMatch) {
+          return normalizeStatLineToPoe2En(blockTags + wholeMatch, options);
+        }
+      }
+    }
     const lines = rawLine.split(/\r?\n/);
     if (lines.length > MAX_STAT_BLOCK_LINES) {
       return lines
@@ -3915,6 +3949,8 @@ export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 
   if (rawLine.length > MAX_STAT_LINE_CHARS) return rawLine;
   if (/^\s*(?:#|\/\/)/.test(rawLine) || !rawLine.trim()) return rawLine;
   const tags = rawLine.match(/^(?:\{[^}]+\})+/)?.[0] ?? '';
+  const hasCjk = /[\u3400-\u9fff]/.test(rawLine);
+  const hasAugmenterWord = /增幅器/.test(toSimplifiedZh(rawLine));
   return normalizeStatLineToEn(rawLine.slice(tags.length), 'poe2').split(/\r?\n/).map(line => {
     const critical = line
     .replace(/Critical Strike Chance/gi, 'Critical Hit Chance')
@@ -3926,12 +3962,12 @@ export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 
       // Preserve the established ASCII import alias, while restoring the exact
       // Augment Items scope from native client wording for local rune scaling.
       let imported = critical.replace(/^Gain ([\d.]+)% of Damage as Extra Elemental Damage$/i, 'Gain $1% of Damage as Extra Damage of all Elements');
-      if (options.item && /增幅器/.test(toSimplifiedZh(rawLine))) {
+      if (options.item && hasAugmenterWord) {
         imported = imported.replace(/effect of Socketed Items/gi, 'effect of Socketed Augment Items');
       }
       // Both client languages omit "maximum" in percentage on-kill recovery.
       // The PoE 2 item description is still a percentage of the maximum pool.
-      if (options.item && /[\u3400-\u9fff]/.test(rawLine)) {
+      if (options.item && hasCjk) {
         imported = imported.replace(/^Recover ([\d.]+)% of (Life|Mana|Energy Shield) on Kill$/i, 'Recover $1% of maximum $2 on Kill');
       }
       return tags + imported;
@@ -3946,10 +3982,10 @@ export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 
       const interval = localDefence[3] ? `${localDefence[3]} player levels` : 'player level';
       return `${/\{unscalable\}/i.test(tags) ? tags : '{unscalable}' + tags}Has +${localDefence[1]} to ${defence} per ${interval}`;
     }
-    return tags + critical
+    let exported = critical
     .replace(/^Reflects your other Ring$/i, 'Reflects opposite Ring')
     .replace(/increased effect of (Prefix|Suffix) Modifiers/gi, (_, kind: string) => `increased Effect of ${kind.toLowerCase() === 'prefix' ? 'Prefixes' : 'Suffixes'}`)
-    .replace(/increased effect of Socketed Items/gi, 'increased effect of Socketed Augment Items')
+    .replace(/effect of Socketed Items/gi, 'effect of Socketed Augment Items')
     .replace(/^(Minion|Companion) Skills have (\d+)% increased Reservation Efficiency$/i, '$2% increased Reservation Efficiency of $1 Skills')
     .replace(/^Minion Command Skills have (\d+)% increased Cooldown Recovery Rate$/i, 'Minions have $1% increased Cooldown Recovery Rate for Command Skills')
     .replace(/^(Companions deal \d+% increased Damage) to Marked Enemies$/i, '$1 to your Marked targets')
@@ -3970,6 +4006,10 @@ export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 
     .replace(/^You take no Extra Damage from Critical Hits$/i, 'Take no Extra Damage from Critical Hits')
     .replace(/^(\d+)% (reduced|increased) Extra Damage taken from Critical Hits$/i, 'You take $1% $2 Extra Damage from Critical Hits')
     .replace(/^Spells that Cost Life Gain (\d+)% of Damage as Extra (Physical|Fire|Cold|Lightning|Chaos) Damage$/i, 'Gain $1% of Damage as Extra $2 Damage with Spells that Cost Life');
+    if (options?.item && hasCjk) {
+      exported = exported.replace(/^Recover ([\d.]+)% of (Life|Mana|Energy Shield) on Kill$/i, 'Recover $1% of maximum $2 on Kill');
+    }
+    return tags + exported;
   }).join('\n');
 }
 
@@ -5279,9 +5319,12 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
     .replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1')
     .replace(/^\{[^}]+\}\s*/g, '')
     .replace(/\{[^}]+\}/g, '')
-    .replace(/（(?:已增强|未满足|基底|工艺|工藝|附魔|分裂|[亵褻][渎瀆])）/g, '')
     .replace(
-      /\((?:implicit|crafted|enchant|fractured|rune|desecrated|scourge|mutated|augmented|unmet|crucible|veiled|synthetic)\)/gi,
+      /[（(]\s*(?:已增强|已增強|未满足|未滿足|基底|固有|固定|工艺|工藝|附魔|符文|分裂|破溃|破潰|已锁定|已鎖定|锁定|鎖定|[亵褻][渎瀆]|渎灵|瀆靈|深渊|深淵|已腐化|已污染|已汙染|变异|變異)\s*[）)]/g,
+      '',
+    )
+    .replace(
+      /[（(]\s*(?:implicit|crafted|enchant|fractured|rune|desecrated|scourge|mutated|augmented|unmet|crucible|veiled|synthetic)\s*[）)]/gi,
       '',
     )
     .replace(/\s+/g, ' ')
@@ -5372,22 +5415,42 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
   if (manaCost) return wrapBonded(`${manaCost[1]}% reduced Mana Cost`);
   const wardRestoration = normalized.match(/^结界恢复速度(?:提高|增加)\s*(\d+)%$/);
   if (wardRestoration) return wrapBonded(`${wardRestoration[1]}% faster Restoration of Ward`);
+  const withoutItemPrefix = normalized.replace(/^(?:该装备|此物品)的\s*/, '').trim();
   const clientDescription = normalizeClientDescription(normalized)
-    ?? normalizeClientDescription(normalized.replace(/增加/g, '提高').replace(/减少/g, '降低'));
+    ?? normalizeClientDescription(normalized.replace(/增加/g, '提高').replace(/减少/g, '降低'))
+    ?? (withoutItemPrefix && withoutItemPrefix !== normalized
+      ? (normalizeClientDescription(withoutItemPrefix)
+        ?? normalizeClientDescription(withoutItemPrefix.replace(/增加/g, '提高').replace(/减少/g, '降低')))
+      : undefined);
   if (clientDescription) return wrapBonded(clientDescription);
   const wrapped = translateItemWrapper(normalized, true, 'zh-CN', game);
   if (wrapped) return wrapBonded(wrapped);
-  if (/^(?:增加|提高|降低|减少)\s*[\d.]+%/.test(normalized)) {
+  if (/^(?:增加|提高|降低|减少|延长|缩短|加快)\s*[\d.]+%/.test(normalized)) {
     for (const rule of officialChinese.get(clientTemplateKey(normalized)) ?? []) {
       const compiledTw = getRuleTraditional(rule);
       const match = normalized.match(compiledTw.pattern);
       if (match) return wrapBonded(canonicalClientEnglish(formatClientTemplate(rule.en, compiledTw, match)));
     }
   }
-  const twMore = normalized.match(/^([\d.]+)%\s*(总增|总降)\s*(.+)$/);
-  if (twMore) return wrapBonded(normalizeStatLineToEn(`${twMore[3]}${twMore[2]} ${twMore[1]}%`, game));
-  const twPrefix = normalized.match(/^(增加|提高|减少|降低)\s*([\d.]+)%\s*(.+)$/);
-  if (twPrefix) return wrapBonded(normalizeStatLineToEn(`${twPrefix[3]}${/增加|提高/.test(twPrefix[1]!) ? '提高' : '降低'} ${twPrefix[2]}%`, game));
+  const twMore = normalized.match(/^([\d.]+)%\s*(更多|更少|总增|总降|總增|總降)\s*(.+)$/);
+  if (twMore) {
+    const dir = /更多|总增|總增/.test(twMore[2]!) ? '总增' : '总降';
+    const rewritten = `${twMore[3]}${dir} ${twMore[1]}%`;
+    if (rewritten !== normalized) return wrapBonded(normalizeStatLineToEn(rewritten, game));
+  }
+  const twPrefix = normalized.match(/^(增加|提高|减少|降低|延长|延長|缩短|縮短|加快)\s*([\d.]+)%\s*(.+)$/);
+  if (twPrefix) {
+    const verb = twPrefix[1]!;
+    const suffix = /增加|提高|延长|延長|加快/.test(verb) ? '提高' : '降低';
+    const primaryAttempt = normalizeStatLineToEn(`${twPrefix[3]}${suffix} ${twPrefix[2]}%`, game);
+    if (!/[\u3400-\u9fff]/.test(primaryAttempt)) return wrapBonded(primaryAttempt);
+    if (/延长|延長|缩短|縮短|加快/.test(verb)) {
+      const simpVerb = toSimplifiedZh(verb);
+      const exactAttempt = normalizeStatLineToEn(`${twPrefix[3]}${simpVerb} ${twPrefix[2]}%`, game);
+      if (!/[\u3400-\u9fff]/.test(exactAttempt)) return wrapBonded(exactAttempt);
+    }
+    return wrapBonded(primaryAttempt);
+  }
   for (const rule of REVERSIBLE_ITEM_RULES) {
     const match = normalized.match(rule.zhPattern);
     if (match) return wrapBonded(canonicalCraftCounts(fillItemTemplate(rule.en, match.slice(1))));

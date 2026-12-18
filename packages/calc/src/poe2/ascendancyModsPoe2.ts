@@ -168,7 +168,7 @@ export function applyPoe2PreStatAscendancies(
     const esDivisor = extractNumberFromStats(leadMe.stats, /every (\d+) (?:Item )?Energy Shield/i, 8);
     const evaDivisor = extractNumberFromStats(leadMe.stats, /every (\d+) (?:Item )?Evasion Rating/i, 20);
     const bonusSpirit = Math.floor(bodyEs / esDivisor) + Math.floor(bodyEva / evaDivisor);
-    if (bonusSpirit > 0) {
+    if (bonusSpirit > 0 && !hasRawSourceMod(db, 'Spirit', 'lead me through grace')) {
       addMod(db, 'Spirit', 'BASE', bonusSpirit, src);
     }
     addMod(db, 'NoSpiritFromEquipment', 'FLAG', true, src);

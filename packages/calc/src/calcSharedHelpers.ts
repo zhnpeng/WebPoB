@@ -436,9 +436,15 @@ export function weaponTypeToModFlags(weaponType: string | undefined, twoHanded?:
     case 'Crossbow':
       wf |= ModFlag.Crossbow | ModFlag.WeaponRanged;
       break;
+    case 'Spear':
+      wf |= ModFlag.Spear | ModFlag.WeaponMelee;
+      break;
+    case 'Flail':
+      wf |= ModFlag.Flail | ModFlag.WeaponMelee;
+      break;
     case 'Trap':
       // Trap tools are ranged weapons; the skill supplies KeywordFlag.Trap.
-      wf |= ModFlag.WeaponRanged;
+      wf |= ModFlag.TrapTool | ModFlag.WeaponRanged;
       break;
     default:
       break;

@@ -21,6 +21,7 @@ import { getBaseItemStats, getGemById } from '@webpob/data';
 import { calcActionSpeedMod, resolveGemLevelEntry, weaponTypeToModFlags } from './calcSharedHelpers.js';
 import type { SpecialUniqueGearResult } from './equipmentAndFlasks.js';
 import { resolveGemBonuses } from './gemBonus.js';
+import { CROSSBOW_BASE_RELOAD_TABLE } from './localItem.js';
 import {
   hollowFocusTriggerRate,
   hollowResonanceTriggerRate,
@@ -1232,61 +1233,25 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
           ? activeSkillData.boltCount
           : skillDb.sum('BASE', 'CrossbowBoltCount', flags, kwFlags))
       : 0;
-  const crossbowBaseReloadTable: Record<string, number> = {
-    'alloy crossbow': 0.7,
-    'blackfire crossbow': 0.85,
-    'bleak crossbow': 1,
-    'bombard crossbow': 0.75,
-    'cannonade crossbow': 0.75,
-    'conscripted instrument': 0.7,
-    'construct crossbow': 1,
-    'cumbrous crossbow': 0.9,
-    'dedalian crossbow': 0.85,
-    'desolate crossbow': 1,
-    'dyad crossbow': 0.8,
-    'elegant crossbow': 0.85,
-    'engraved crossbow': 0.6,
-    'esoteric crossbow': 0.95,
-    'extravagant crossbow': 0.95,
-    'flexed crossbow': 0.85,
-    'gemini crossbow': 0.8,
-    'infernal crossbow': 0.85,
-    'intricate crossbow': 0.7,
-    'makeshift crossbow': 0.8,
-    'painted crossbow': 0.6,
-    'piercing crossbow': 0.85,
-    'robust crossbow': 0.75,
-    'runeforged bombard crossbow': 0.75,
-    'runeforged dyad crossbow': 0.8,
-    'runeforged makeshift crossbow': 0.8,
-    'runeforged sturdy crossbow': 0.75,
-    'runeforged tense crossbow': 0.85,
-    'runemastered dyad crossbow': 0.5,
-    'runemastered tense crossbow': 0.6,
-    'siege crossbow': 0.75,
-    'stout crossbow': 0.75,
-    'sturdy crossbow': 0.75,
-    'taut crossbow': 0.85,
-    'tense crossbow': 0.85,
-    'twin crossbow': 0.8,
-    'varnished crossbow': 0.6,
-  };
-  const rawWeaponCrossbowReload =
-    activeWeapons.main?.baseName
-      ? crossbowBaseReloadTable[activeWeapons.main.baseName.trim().toLowerCase()]
+  let weaponCrossbowReload: number | undefined =
+    typeof weaponStats?.reloadTime === 'number' && weaponStats.reloadTime > 0
+      ? weaponStats.reloadTime
       : undefined;
-  let weaponCrossbowReload = rawWeaponCrossbowReload;
-  if (rawWeaponCrossbowReload && activeWeapons.main && weaponStats) {
-    // PoB 2 Classes/Item.lua:2510-2513:
-    // weaponData.ReloadSpeedInc = calcLocal(modList, "ReloadSpeed", "INC", ModFlag.Attack) + weaponData.AttackSpeedInc
-    // weaponData.ReloadTime = round(ReloadTimeBase / (1 + ReloadSpeedInc / 100), 2)
-    const rawBaseAps = getBaseItemStats(activeWeapons.main.baseName, 0, 'poe2')?.weapon?.attacksPerSecond;
-    const localAsMult =
-      rawBaseAps && rawBaseAps > 0 && weaponStats.attacksPerSecond > 0
-        ? weaponStats.attacksPerSecond / rawBaseAps
-        : 1;
-    if (localAsMult > 0 && Math.abs(localAsMult - 1) > 1e-4) {
-      weaponCrossbowReload = Math.round((rawWeaponCrossbowReload / localAsMult) * 100) / 100;
+  if (weaponCrossbowReload === undefined && activeWeapons.main?.baseName) {
+    const rawWeaponCrossbowReload =
+      CROSSBOW_BASE_RELOAD_TABLE[activeWeapons.main.baseName.trim().toLowerCase()];
+    weaponCrossbowReload = rawWeaponCrossbowReload;
+    if (rawWeaponCrossbowReload && weaponStats) {
+      // Fallback when `weaponStats.reloadTime` was not computed by `resolveItemEffectiveStats`:
+      // PoB 2 Classes/Item.lua:2510-2513 (`ReloadTime = round(ReloadTimeBase / (1 + ReloadSpeedInc / 100), 2)`)
+      const rawBaseAps = getBaseItemStats(activeWeapons.main.baseName, 0, 'poe2')?.weapon?.attacksPerSecond;
+      const localAsMult =
+        rawBaseAps && rawBaseAps > 0 && weaponStats.attacksPerSecond > 0
+          ? weaponStats.attacksPerSecond / rawBaseAps
+          : 1;
+      if (localAsMult > 0 && Math.abs(localAsMult - 1) > 1e-4) {
+        weaponCrossbowReload = Math.round((rawWeaponCrossbowReload / localAsMult) * 100) / 100;
+      }
     }
   }
   const crossbowBaseReload =

@@ -201,8 +201,16 @@ describe('Maxroll PoE 2 planner conversion', () => {
     expect(weapon.enchantMods).toEqual(['+3 to Dexterity']);
     expect(weapon.craftedMods).toEqual(['+5 to maximum Mana']);
     expect(weapon.fracturedMods).toEqual(['+2 to Intelligence']);
-    expect(weapon.implicits).toContain('{rune}+12% to Cold Resistance');
-    expect(weapon.explicits).toContain('{crafted}+5 to maximum Mana');
+    expect(weapon.implicits).toContain('+12% to Cold Resistance');
+    expect(weapon.explicits).toContain('+5 to maximum Mana');
+    expect(weapon.rawText).toContain('{rune}+12% to Cold Resistance');
+    expect(weapon.rawText).toContain('{enchant}+3 to Dexterity');
+    expect(weapon.rawText).toContain('{crafted}+5 to maximum Mana');
+    expect(weapon.rawText).toContain('{fractured}+2 to Intelligence');
+    expect(weapon.modLines).toContainEqual({ line: '+12% to Cold Resistance', bucket: 'rune' });
+    expect(weapon.modLines).toContainEqual({ line: '+3 to Dexterity', bucket: 'enchant' });
+    expect(weapon.modLines).toContainEqual({ line: '+5 to maximum Mana', bucket: 'explicit', crafted: true });
+    expect(weapon.modLines).toContainEqual({ line: '+2 to Intelligence', bucket: 'explicit', fractured: true });
     expect(build.items[build.equipped['Weapon 1 Swap']!]).toMatchObject({ name: 'Example Blade', rarity: 'UNIQUE', corrupted: true,
       weaponStats: { physicalMin: 10, physicalMax: 20 } });
     expect(build.equipped['Weapon 1 Set 3']).toBe(build.equipped['Weapon 1']);
@@ -433,8 +441,12 @@ describe('fetchMaxrollPoe2PlannerBuild', () => {
     const body = build.items[build.equipped['Body Armour']!]!;
     expect(body.baseName).toBe('Full Plate');
     expect(body.runes).toEqual(['Glacial Rune', 'Storm Rune']);
-    expect(body.implicits).toContain('{rune}+14% to Cold Resistance');
-    expect(body.implicits).toContain('{rune}+14% to Lightning Resistance');
+    expect(body.implicits).toContain('+14% to Cold Resistance');
+    expect(body.implicits).toContain('+14% to Lightning Resistance');
+    expect(body.rawText).toContain('{rune}+14% to Cold Resistance');
+    expect(body.rawText).toContain('{rune}+14% to Lightning Resistance');
+    expect(body.modLines).toContainEqual({ line: '+14% to Cold Resistance', bucket: 'rune' });
+    expect(body.modLines).toContainEqual({ line: '+14% to Lightning Resistance', bucket: 'rune' });
 
     expect(build.skills[0]?.gems.map(entry => entry.gemId)).toEqual(['poe2_swordslash', 'poe2_support']);
   });
@@ -704,5 +716,119 @@ describe('fetchMaxrollPoe2PlannerBuild', () => {
     // Maxroll planner imports must not inherit demo sample build shock/power-charge toggles
     expect(build.config.enemyShocked).toBe(false);
     expect(build.config.usePowerCharges).toBe(false);
+  });
+
+  it('supports desecrated/mutated sections, Runic Ward, catalysts, ilvl, sanctified/doubleCorrupted flags, and new PoE 2 slots via canonical pipeline', () => {
+    const build = parseMaxrollPoe2Planner({
+      id: 'maxroll_canonical_w2',
+      name: 'Canonical W2 Test',
+      data: JSON.stringify({
+        activeProfile: 0,
+        profiles: [{
+          name: 'Endgame',
+          class: 'StrDexFour',
+          ascendancy: 'Duelist2',
+          level: 95,
+          passives: { active: 0, variants: [{ name: 'Main', history: [110] }] },
+          skills: { step: 0, steps: [{ name: 'Main', skills: [] }] },
+          equipment: {
+            active: 0,
+            variants: [{
+              name: 'Main',
+              items: {
+                BodyArmour: 'body',
+                Ring: 'ring',
+                Belt: 'belt',
+                Charm4: 'c4',
+                Charm5: 'c5',
+                Charm6: 'c6',
+                AssassinCoin1: 'coin1',
+                AssassinCoin2: 'coin2',
+                IncursionArm: 'arm',
+                IncursionLeg: 'leg',
+                Chakra: 'chakra',
+              },
+            }],
+          },
+        }],
+        items: {
+          body: {
+            base: 'Metadata/Items/Armours/BodyArmours/ExampleBody',
+            name: 'Runic Mantle',
+            rarity: 'rare',
+            ilvl: 85,
+            quality: 20,
+            doubleCorrupted: true,
+            sanctified: true,
+            properties: { armour: 400, ward: 320 },
+            stats: {
+              desecrated: { additional_strength: 18 },
+              mutated: { additional_dexterity: 14 },
+              explicit: { base_maximum_life: 90 },
+            },
+          },
+          ring: {
+            base: 'Gold Ring',
+            name: 'Catalyst Band',
+            rarity: 'rare',
+            ilvl: 82,
+            catalyst: 'Lightning Modifiers',
+            catalystQuality: 20,
+            stats: { explicit: { 'base_lightning_damage_resistance_%': 36 } },
+          },
+          belt: {
+            base: 'Fine Belt',
+            rarity: 'rare',
+            properties: { charmSlots: 3 },
+          },
+          c4: { base: 'Stone Charm', rarity: 'magic' },
+          c5: { base: 'Silver Charm', rarity: 'magic' },
+          c6: { base: 'Golden Charm', rarity: 'magic' },
+          coin1: { base: "Prospero's Coin", rarity: 'normal' },
+          coin2: { base: "Prospero's Coin", rarity: 'normal' },
+          arm: { base: 'Example Arm', rarity: 'rare' },
+          leg: { base: 'Example Leg', rarity: 'rare' },
+          chakra: { base: 'Example Chakra', rarity: 'rare' },
+        },
+      }),
+    }, { resolvers });
+
+    const body = build.items[build.equipped['Body Armour']!]!;
+    expect(body.itemLevel).toBe(85);
+    expect(body.armourStats?.armour).toBe(400);
+    expect(body.armourStats?.ward).toBe(320);
+    expect(body.corrupted).toBe(true);
+    expect(body.doubleCorrupted).toBe(true);
+    expect(body.sanctified).toBe(true);
+    expect(body.explicits).toContain('+18 to Strength');
+    expect(body.explicits).toContain('+14 to Dexterity');
+    expect(body.explicits).toContain('+90 to maximum Life');
+    expect(body.modLines).toContainEqual({ line: '+18 to Strength', bucket: 'explicit', desecrated: true });
+    expect(body.modLines).toContainEqual({ line: '+14 to Dexterity', bucket: 'explicit', mutated: true });
+    expect(body.rawText).toContain('ItemLevel: 85');
+    expect(body.rawText).toContain('Ward: 320');
+    expect(body.rawText).toContain('{desecrated}+18 to Strength');
+    expect(body.rawText).toContain('{mutated}+14 to Dexterity');
+    expect(body.rawText).toContain('Twice Corrupted');
+    expect(body.rawText).toContain('Sanctified');
+
+    const ring = build.items[build.equipped['Ring 1']!]!;
+    expect(ring.catalyst).toBe("Esh's");
+    expect(ring.catalystQuality).toBe(20);
+    expect(ring.itemLevel).toBe(82);
+    expect(ring.rawText).toContain('CatalystQuality: 20');
+
+    const belt = build.items[build.equipped.Belt!]!;
+    expect(belt.charmSlots).toBe(3);
+    expect(belt.rawText).toContain('Charm Slots: 3');
+
+    expect(build.equipped['Charm 4']).toBe('maxroll_item_c4');
+    expect(build.equipped['Charm 5']).toBe('maxroll_item_c5');
+    expect(build.equipped['Charm 6']).toBe('maxroll_item_c6');
+    expect(build.equipped["Prospero's Coin 1"]).toBe('maxroll_item_coin1');
+    expect(build.equipped["Prospero's Coin 2"]).toBe('maxroll_item_coin2');
+    expect(build.equipped.Arm).toBe('maxroll_item_arm');
+    expect(build.equipped.Leg).toBe('maxroll_item_leg');
+    expect((build.equipped as Record<string, string | undefined>).Chakra).toBe('maxroll_item_chakra');
   });
 });

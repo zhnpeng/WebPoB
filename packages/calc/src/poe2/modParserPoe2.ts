@@ -151,7 +151,7 @@ function parsePoe2Clause(line: string, source: string): Mod[] {
     const mods = rule.build(match, source);
     if (mods.length) return mods;
   }
-  return parseModCompositional(line, source);
+  return parseModCompositional(line, source, { game: 'poe2' });
 }
 
 const POE2_EXTRA_CONDITIONAL_SUFFIXES: ReadonlyArray<{
@@ -417,9 +417,9 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   },
   { pattern: /^(?:Gain an additional Weapon Set|获得额外一个武器组|獲得額外一個武器組)(?:\r?\n[\s\S]*)?$/i,
     build: (_m, src) => [mkMod('AdditionalWeaponSet', 'FLAG', true, src)] },
-  { pattern: /^Charms gain (\d+(?:\.\d+)?) charges per Second$/i,
+  { pattern: /^Charms gain (\d+(?:\.\d+)?) charges? per Second$/i,
     build: (m, src) => [mkMod('CharmChargesPerSecond', 'BASE', Number(m[1]), src)] },
-  { pattern: /^\+(\d+(?:\.\d+)?) metres to Dodge Roll distance$/i,
+  { pattern: /^\+(\d+(?:\.\d+)?) metres? to Dodge Roll distance$/i,
     build: (m, src) => [mkMod('DodgeRollDistance', 'BASE', Number(m[1]), src)] },
   { pattern: /^(\d+)% increased Armour if you haven't Dodge Rolled Recently$/i,
     build: (m, src) => [{ ...mkMod('Armour', 'INC', Number(m[1]), src),
@@ -431,7 +431,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (_, src) => [mkMod('OffHandHitsInflictRunefathersChallenge', 'FLAG', true, src)] },
   { pattern: /^Treat Cold Damage as though it was Physical for determining Impale Magnitude$/i,
     build: (_, src) => [mkMod('ColdDamageContributesToImpale', 'FLAG', true, src)] },
-  { pattern: /^Parried Debuff lasts for an additional \+(\d+(?:\.\d+)?) seconds?$/i,
+  { pattern: /^Parried(?: Debuff)? lasts for an additional \+(\d+(?:\.\d+)?) seconds?$/i,
     build: (m, src) => [mkMod('ParriedDebuffDuration', 'BASE', Number(m[1]), src)] },
   { pattern: /^Allies in your Presence Regenerate (Life|Mana) equal to (\d+(?:\.\d+)?)% of your maximum \1 per second$/i,
     build: (m, src) => [mkMod(`Ally${capFirst(m[1]!)}RegenFromPlayerMaximum`, 'BASE', Number(m[2]), src)] },
@@ -640,8 +640,11 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('GlobalWeaponAttributeRequirements', 'INC', /^reduced$/i.test(m[2]!) ? -Number(m[1]) : Number(m[1]), src)] },
   { pattern: /^Triple attribute requirements of martial weapons$/i,
     build: (_, src) => [mkMod('GlobalWeaponAttributeRequirements', 'MORE', 200, src)] },
-  { pattern: /^(\d+)% (less|more) effects? of Rage$/i,
-    build: (m, src) => [mkMod('RageEffect', 'MORE', /^less$/i.test(m[2]!) ? -Number(m[1]) : Number(m[1]), src)] },
+  { pattern: /^(-?\d+(?:\.\d+)?)% (increased|reduced|less|more) effects? of Rage$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [mkMod('RageEffect', type, value, src)];
+    } },
   { pattern: /^Chaos Damage from Hits also Contributes to (Freeze Buildup|Shock Chance)$/i,
     build: (m, src) => [mkMod(/^Freeze/i.test(m[1]!) ? 'ChaosContributesToFreeze' : 'ChaosContributesToShock', 'FLAG', true, src)] },
   { pattern: /^(\d+)% (more Damage|less Damage taken) while (a single Rare or Unique enemy is in your Presence|Surrounded)$/i,
@@ -1473,7 +1476,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod(`${resourceModName(m[2]!)}OnHit`, 'BASE', Number(m[1]), src)],
   },
   {
-    pattern: /^Recover (\d+)% of (Life|Mana|Energy Shield) on Kill$/i,
+    pattern: /^Recover (-?\d+(?:\.\d+)?)% of (?:maximum )?(Life|Mana|Energy Shield) on Kill$/i,
     build: (m, src) => [mkMod(`${resourceModName(m[2]!)}OnKillPercent`, 'BASE', Number(m[1]), src)],
   },
   {
@@ -5656,10 +5659,592 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod(`GemLevel:${m[2]!.toLowerCase()}`, 'BASE', Number(m[1]), src)],
   },
   {
-    pattern: /^\+(\d+) to Level of all ([A-Za-z][A-Za-z', -]*?) (?:Skill Gems?|Skills?)$/i,
+    pattern: /^\+(\d+) to Level of (?:all )?([A-Za-z][A-Za-z', -]*?) (?:Skill Gems?|Skills?)$/i,
     build: (m, src) => {
       const rawKey = m[2]!.trim().toLowerCase().replace(/\s+/g, '+');
       return [mkMod(`GemLevel:${rawKey}`, 'BASE', Number(m[1]), src)];
     },
+  },
+  // =========================================================================
+  // 6. PoE 2 1.0 Item, Unique, Rune, Charm & Mechanics Coverage (Task W4)
+  // =========================================================================
+  {
+    pattern: /^Skills have \+(\d+) to Limit$/i,
+    build: (m, src) => [mkMod('AdditionalCooldownUses', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^\+(\d+) to Limit for ([A-Za-z ]+?) Skills$/i,
+    build: (m, src) => {
+      const tag = m[2]!.trim();
+      const lower = tag.toLowerCase();
+      const skillTag: ModTag =
+        lower === 'elemental'
+          ? { type: 'SkillType', skillType: 'Fire', skillTypeList: ['Fire', 'Cold', 'Lightning'] }
+          : { type: 'SkillType', skillType: capFirst(tag) };
+      return [{ ...mkMod('AdditionalCooldownUses', 'BASE', Number(m[1]), src), tags: [skillTag] }];
+    },
+  },
+  {
+    pattern: /^([A-Za-z ]+?) Skills have \+(\d+) to Limit(?: of Minions summoned)?$/i,
+    build: (m, src) => {
+      const tag = m[1]!.trim();
+      const stat = /Minions summoned$/i.test(m[0]!) ? 'ActiveMinionLimit' : 'AdditionalCooldownUses';
+      return [{ ...mkMod(stat, 'BASE', Number(m[2]), src), tags: [{ type: 'SkillType', skillType: capFirst(tag) }] }];
+    },
+  },
+  {
+    pattern: /^Sealed Skills have \+(\d+) to maximum Seals$/i,
+    build: (m, src) => [mkMod('MaxUnleashSeals', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Loads (\d+) additional bolts?$/i,
+    build: (m, src) => [mkMod('CrossbowBoltCount', 'BASE', Number(m[1]), src, ModFlag.Crossbow)],
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% (?:of )?Life Recovery from Flasks also applies to Runic Ward$/i,
+    build: (m, src) => [mkMod('LifeFlaskRecoveryAppliesToWard', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Convert (\d+(?:\.\d+)?)% of maximum Energy Shield to maximum Divinity$/i,
+    build: (m, src) => [mkMod('EsConvertToDivinity', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Skills Cost Divinity instead of Mana or Life$/i,
+    build: (_, src) => [mkMod('CostDivinityInsteadOfManaOrLife', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Engage applies Parried on Hit(?: while in (?:your )?(Main|Off)[-\s]Hand)?$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('EngageAppliesParriedOnHit', 'FLAG', true, src),
+        ...(m[1] ? { tags: [{ type: 'Condition', var: `${capFirst(m[1])}Hand` }] } : {}),
+      },
+    ],
+  },
+  {
+    pattern: /^(?:Hits do not remove the Parried Debuff|All Hits count as Consuming the Parried Debuff)(?: while in (?:your )?(Main|Off)[-\s]Hand)?$/i,
+    build: (m, src) => [
+      {
+        ...mkMod(/do not remove/i.test(m[0]!) ? 'HitsDoNotRemoveParried' : 'AllHitsConsumeParried', 'FLAG', true, src),
+        ...(m[1] ? { tags: [{ type: 'Condition', var: `${capFirst(m[1])}Hand` }] } : {}),
+      },
+    ],
+  },
+  {
+    pattern: /^Charms use no Charges$/i,
+    build: (_, src) => [mkMod('CharmsUseNoCharges', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Abyssal Wasting also applies -(\d+)% to (Fire|Cold|Lightning|Chaos) Resistance$/i,
+    build: (m, src) => [
+      {
+        ...mkMod(`Enemy${capFirst(m[2]!)}Resist`, 'BASE', -Number(m[1]), src),
+        target: 'enemy' as const,
+        tags: [{ type: 'Condition', var: 'EnemyAbyssalWasting' }],
+      },
+    ],
+  },
+  {
+    pattern: /^Abyssal Wasting you inflict also prevents targets from (dealing Critical Hits|inflicting Elemental Ailments)$/i,
+    build: (m, src) => [
+      mkMod(/Critical/i.test(m[1]!) ? 'AbyssalWastingPreventsCrits' : 'AbyssalWastingPreventsEleAilments', 'FLAG', true, src),
+    ],
+  },
+  {
+    pattern: /^Targets affected by Abyssal Wasting you inflict are (Blinded|Debilitated|Hindered)$/i,
+    build: (m, src) => [
+      {
+        ...mkMod(`Enemy${capFirst(m[1]!)}`, 'FLAG', true, src),
+        tags: [{ type: 'Condition', var: 'EnemyAbyssalWasting' }],
+      },
+    ],
+  },
+  {
+    pattern: /^Inflict Abyssal Wasting on Hit$/i,
+    build: (_, src) => [mkMod('AbyssalWastingOnHit', 'FLAG', true, src, ModFlag.Hit)],
+  },
+  {
+    pattern: /^Skills from Corrupted Gems have (\d+)% of Mana Costs Converted to Life Costs$/i,
+    build: (m, src) => [
+      mkMod('ManaCostConvertToLife', 'BASE', Number(m[1]), src),
+      mkMod('SkillManaCostConvertToLifeCost', 'BASE', Number(m[1]), src),
+    ],
+  },
+  {
+    pattern: /^Skills Gain (\d+(?:\.\d+)?)% of Mana Cost as Extra Life Cost$/i,
+    build: (m, src) => [mkMod('ManaCostGainAsLifeCost', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Skills reserve (\d+)% (less|more|reduced|increased) Spirit$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [mkMod('SpiritReserved', type, value, src)];
+    },
+  },
+  {
+    pattern: /^Skills Cost \+(\d+) Rage$/i,
+    build: (m, src) => [mkMod('RageCost', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Enemies in your Presence Gain (\d+)% of Damage as Extra (Physical|Fire|Cold|Lightning|Chaos) Damage$/i,
+    build: (m, src) => [
+      {
+        ...mkMod(`EnemyDamageGainAs${capFirst(m[2]!)}`, 'BASE', Number(m[1]), src),
+        target: 'enemy' as const,
+      },
+    ],
+  },
+  {
+    pattern: /^Every second, inflicts Critical Weakness on enemies in your Presence for (\d+) seconds?$/i,
+    build: (m, src) => [mkMod('CriticalWeaknessInPresenceDuration', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Apply (\d+) Critical Weakness to Enemies when Consuming a Mark on them$/i,
+    build: (m, src) => [mkMod('CriticalWeaknessOnConsumeMark', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(?:Attacks )?Gain (\d+(?:\.\d+)?)% of [Dd]amage as Extra [Dd]amage of a random Element(?: per Rune Socketed in Equipped Items)?$/i,
+    build: (m, src) => {
+      const val = Number(m[1]) / 3;
+      const flags = /^Attacks/i.test(m[0]!) ? ModFlag.Attack : 0;
+      const tags: ModTag[] = /per Rune/i.test(m[0]!) ? [{ type: 'Multiplier', var: 'SocketedRune' }] : [];
+      return (['Fire', 'Cold', 'Lightning'] as const).map((el) => ({
+        ...mkMod(`DamageGainAs${el}`, 'BASE', val, src, flags),
+        ...(tags.length ? { tags } : {}),
+      }));
+    },
+  },
+  {
+    pattern: /^Attacks have Added maximum (Lightning|Fire|Cold|Physical|Chaos) Damage equal to (\d+(?:\.\d+)?)% of maximum Mana$/i,
+    build: (m, src) => [
+      {
+        ...mkMod(`${capFirst(m[1]!)}Max`, 'BASE', 1, src, ModFlag.Attack),
+        tags: [{ type: 'PercentStat', stat: 'Mana', percent: Number(m[2]) }],
+      },
+    ],
+  },
+  {
+    pattern: /^Gain (Physical|Fire|Cold|Lightning|Chaos) Thorns [Dd]amage equal to (\d+(?:\.\d+)?)% of your maximum Mana$/i,
+    build: (m, src) => ['Min', 'Max'].map((bound) => ({
+      ...mkMod(`Thorns${capFirst(m[1]!)}${bound}`, 'BASE', 1, src),
+      tags: [{ type: 'PercentStat', stat: 'Mana', percent: Number(m[2]) }],
+    })),
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% of your current Energy Shield is added to your Armour for determining your Physical Damage Reduction from Armour$/i,
+    build: (m, src) => [mkMod('EsAddedToArmourForPdrPct', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Defend against Hits as though you had (\d+)% more Armour per 1% current Energy Shield$/i,
+    build: (m, src) => [mkMod('MoreArmourPerCurrentEsPct', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Physical Damage Reduction from Armour is based on your combined Armour and Evasion Rating$/i,
+    build: (_, src) => [mkMod('ArmourPdrUsesCombinedArmourAndEvasion', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Evasion Rating from Equipped Helmet, Gloves and Boots is doubled$/i,
+    build: (_, src) => [
+      mkMod('EvasionFromHelmet', 'MORE', 100, src),
+      mkMod('EvasionFromGloves', 'MORE', 100, src),
+      mkMod('EvasionFromBoots', 'MORE', 100, src),
+    ],
+  },
+  {
+    pattern: /^(\d+) Passive Skill Points become Weapon Set Skill Points$/i,
+    build: (m, src) => [mkMod('WeaponSetPassivePoints', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Allocates (\d+) Sinister Jewel sockets?$/i,
+    build: (m, src) => [mkMod('SinisterJewelSockets', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Benefits from consuming (Frenzy|Power|Endurance) Charges for your Skills have (\d+)% chance to be doubled$/i,
+    build: (m, src) => [mkMod(`Double${capFirst(m[1]!)}ChargeBenefitChance`, 'BASE', Number(m[2]), src)],
+  },
+  {
+    pattern: /^Bow Attacks consume (\d+)% of your maximum Life Flask Charges if possible to deal added Physical damage equal to (\d+)% of Flask's Life Recovery amount$/i,
+    build: (m, src) => [mkMod('BowAddedPhysFromLifeFlaskPct', 'BASE', Number(m[2]), src, ModFlag.Attack | ModFlag.Bow)],
+  },
+  {
+    pattern: /^Strength can satisfy other Attribute Requirements of Melee Weapons and Melee Skills$/i,
+    build: (_, src) => [mkMod('StrengthSatisfiesMeleeAttrReqs', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Attribute Requirements of Gems can be satis(?:fi|if)ed by your highest Attribute$/i,
+    build: (_, src) => [mkMod('GemAttrReqsUseHighestAttribute', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Can Attack as though using an? (One Handed Mace|Quarterstaff) while both of your hand slots are empty$/i,
+    build: (m, src) => [mkMod(/Quarterstaff/i.test(m[1]!) ? 'HollowPalmQuarterstaff' : 'UnarmedCountsAs1HMace', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Unarmed Attacks that would use an Equipped (One Hand Mace|Quarterstaff)'s damage use this Item's damage$/i,
+    build: (_, src) => [mkMod('UnarmedUsesItemDamage', 'FLAG', true, src, ModFlag.Attack)],
+  },
+  {
+    pattern: /^Stun Threshold is based on (?:(\d+)% of )?(?:your )?Energy Shield instead of Life$/i,
+    build: (m, src) => [mkMod('StunThresholdFromEsInsteadPct', 'BASE', Number(m[1] ?? 100), src)],
+  },
+  {
+    pattern: /^Life that would be lost by taking Damage is instead Reserved$/i,
+    build: (_, src) => [mkMod('LifeLossReservedInstead', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^When taking damage from Hits, (\d+)% of Life Loss is prevented, then (\d+)% of Life Loss prevented this way is Lost over (\d+) seconds$/i,
+    build: (m, src) => [mkMod('LifeLossFromHitsPreventedPct', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^You can equip a Focus while wielding a Staff$/i,
+    build: (_, src) => [mkMod('CanEquipFocusWithStaff', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^You can Socket (an|\d+) additional cop(?:y|ies) of each Lineage Support Gem, in different Skills$/i,
+    build: (m, src) => [mkMod('ExtraLineageSupportCopies', 'BASE', m[1]!.toLowerCase() === 'an' ? 1 : Number(m[1]), src)],
+  },
+  {
+    pattern: /^Modifiers to (Maximum )?Fire Resistance also grant (?:Maximum )?Cold and Lightning Resistance(?: at (\d+)% of their value)?$/i,
+    build: (m, src) => [mkMod(m[1] ? 'FireMaxResAppliesToColdLightning' : 'FireResAppliesToColdLightningPct', 'BASE', Number(m[2] ?? 100), src)],
+  },
+  {
+    pattern: /^Modifiers to Maximum Block Chance instead apply to Maximum Resistances$/i,
+    build: (_, src) => [mkMod('MaxBlockAppliesToMaxRes', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Modifiers to Claw (Attack Speed|Critical Hit Chance|Damage) also apply to Unarmed (?:Attack Speed|Critical Hit Chance|Attack Damage) with Melee Skills$/i,
+    build: (m, src) => [mkMod(`Claw${m[1]!.replace(/\s+/g, '')}AppliesToUnarmed`, 'FLAG', true, src)],
+  },
+  {
+    pattern: /^(Sword|Bear) Skills Convert (\d+)% of Physical Damage to (Fire|Cold|Lightning|Chaos) Damage$/i,
+    build: (m, src) => [
+      {
+        ...mkMod(`PhysicalDamageConvertTo${capFirst(m[3]!)}`, 'BASE', Number(m[2]), src, /^Sword/i.test(m[1]!) ? ModFlag.Sword : 0),
+        ...(/^Bear/i.test(m[1]!) ? { tags: [{ type: 'SkillType', skillType: 'Bear' }] } : {}),
+      },
+    ],
+  },
+  {
+    pattern: /^(Cold|Fire|Lightning|Chaos) Damage from Hits (?:also )?Contributes to (?:Flammability and Ignite Magnitudes|Shock Chance|Freeze Buildup|Electrocute Buildup)(?: instead of .+)?$/i,
+    build: (m, src) => [mkMod(`${capFirst(m[1]!)}ContributesToAlternateAilment`, 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Elemental Damage from Hits Contributes to Flammability, Ignite, and Chill Magnitudes, Freeze Buildup, and Shock Chance$/i,
+    build: (_, src) => [
+      mkMod('AllDamageContributesToChill', 'FLAG', true, src),
+      mkMod('AllDamageContributesToFreeze', 'FLAG', true, src),
+      mkMod('AllDamageContributesToShock', 'FLAG', true, src),
+      mkMod('AllDamageContributesToIgnite', 'FLAG', true, src),
+    ],
+  },
+  {
+    pattern: /^Cannot Regenerate Mana if you haven't dealt a Critical Hit Recently$/i,
+    build: (_, src) => [{ ...mkMod('NoManaRegen', 'FLAG', true, src), tags: [{ type: 'Condition', var: 'CritRecently', neg: true }] }],
+  },
+  {
+    pattern: /^Targets can be affected by two of your Chills at the same time$/i,
+    build: (_, src) => [mkMod('MaxChillStacks', 'BASE', 1, src)],
+  },
+  {
+    pattern: /^Your Chills can Slow targets by up to a maximum of (\d+)%$/i,
+    build: (m, src) => [mkMod('ChillMaxEffect', 'OVERRIDE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Unwithered enemies are Withered for (\d+) seconds when they enter your Presence$/i,
+    build: (_, src) => [mkMod('Condition:EnemyWithered', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Sorcery Ward's Barrier can also take Physical and Chaos Damage from Hits$/i,
+    build: (_, src) => [mkMod('SorceryWardTakesPhysAndChaos', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Gain (\d+(?:\.\d+)?)% of Cold damage as Extra Fire damage per 1% Chill Magnitude on enemy$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('ColdDamageGainAsFire', 'BASE', Number(m[1]), src),
+        tags: [{ type: 'Multiplier', var: 'EnemyChillEffect' }],
+      },
+    ],
+  },
+  {
+    pattern: /^Gain (\d+(?:\.\d+)?)% of Unarmed Damage as extra (Fire|Cold|Lightning|Chaos) damage per (\d+) (Strength|Dexterity|Intelligence)$/i,
+    build: (m, src) => [
+      {
+        ...mkMod(`DamageGainAs${capFirst(m[2]!)}`, 'BASE', Number(m[1]), src),
+        tags: [
+          { type: 'Condition', var: 'Unarmed' },
+          { type: 'PerStat', stat: attrCode(m[4]!), div: Number(m[3]) },
+        ],
+      },
+    ],
+  },
+  {
+    pattern: /^Gain (\d+(?:\.\d+)?)% of Physical Damage as Extra Damage of each Element per Spirit Charge$/i,
+    build: (m, src) => (['Fire', 'Cold', 'Lightning'] as const).map((el) => ({
+      ...mkMod(`PhysicalDamageGainAs${el}`, 'BASE', Number(m[1]), src),
+      tags: [{ type: 'Multiplier', var: 'SpiritCharge' }],
+    })),
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?) Rage Regenerated for every (\d+(?:\.\d+)?) Mana Regeneration per Second$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('RageRegen', 'BASE', Number(m[1]), src),
+        tags: [{ type: 'PerStat', stat: 'ManaRegen', div: Number(m[2]) }],
+      },
+    ],
+  },
+  {
+    pattern: /^Attacks cost an additional (\d+(?:\.\d+)?)% of your maximum Mana$/i,
+    build: (m, src) => [mkMod('AttackAdditionalManaCostPct', 'BASE', Number(m[1]), src, ModFlag.Attack)],
+  },
+  {
+    pattern: /^Bleeding you inflict deals (Fire|Cold|Lightning|Chaos) Damage instead of Physical Damage$/i,
+    build: (m, src) => [mkMod(`BleedingDeals${capFirst(m[1]!)}Damage`, 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Deal no Non-Elemental Damage$/i,
+    build: (_, src) => [
+      mkMod('DealNoPhysical', 'FLAG', true, src),
+      mkMod('DealNoChaos', 'FLAG', true, src),
+    ],
+  },
+  {
+    pattern: /^Enemies Chilled by your Hits increase damage taken by Chill Magnitude$/i,
+    build: (_, src) => [
+      {
+        ...mkMod('DamageTaken', 'INC', 1, src),
+        target: 'enemy' as const,
+        tags: [
+          { type: 'Multiplier', var: 'EnemyChillEffect' },
+          { type: 'Condition', var: 'EnemyChilled' },
+        ],
+      },
+    ],
+  },
+  {
+    pattern: /^Enemies take (\d+)% increased Elemental Damage from your Hits for each Withered you have inflicted on them$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('ElementalDamageTaken', 'INC', Number(m[1]), src, ModFlag.Hit),
+        target: 'enemy' as const,
+        tags: [{ type: 'Multiplier', var: 'WitheredStack' }],
+      },
+    ],
+  },
+  {
+    pattern: /^Hits ignore Enemy Monster (Fire|Cold|Lightning|Elemental) Resistance while you are (Ignited|Chilled|Frozen|Shocked)$/i,
+    build: (m, src) => [
+      {
+        ...mkMod(`HitsIgnore${capFirst(m[1]!)}Res`, 'FLAG', true, src, ModFlag.Hit),
+        tags: [{ type: 'Condition', var: capFirst(m[2]!) }],
+      },
+    ],
+  },
+  {
+    pattern: /^Hits that Heavy Stun Enemies have Culling Strike$/i,
+    build: (_, src) => [mkMod('CullingStrikeOnHeavyStun', 'FLAG', true, src, ModFlag.Hit)],
+  },
+  {
+    pattern: /^Hits with this Weapon Shock Enemies as though dealing (\d+)% more Damage$/i,
+    build: (m, src) => [mkMod('ShockAsThoughDealingMore', 'MORE', Number(m[1]), src, ModFlag.Hit)],
+  },
+  {
+    pattern: /^Always Poison on Hit(?: against Cursed Enemies| with this weapon)?$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('PoisonChance', 'BASE', 100, src, ModFlag.Hit),
+        ...(/Cursed/i.test(m[0]!) ? { tags: [{ type: 'Condition', var: 'EnemyCursed' }] } : {}),
+      },
+    ],
+  },
+  {
+    pattern: /^Dazes on Hit$/i,
+    build: (_, src) => [mkMod('DazeChance', 'BASE', 100, src, ModFlag.Hit)],
+  },
+  {
+    pattern: /^Poison Cursed Enemies on hit$/i,
+    build: (_, src) => [
+      { ...mkMod('PoisonChance', 'BASE', 100, src, ModFlag.Hit), tags: [{ type: 'Condition', var: 'EnemyCursed' }] },
+    ],
+  },
+  {
+    pattern: /^Curse Enemies with ([A-Za-z ]+?) on (Hit|Block)$/i,
+    build: (m, src) => [mkMod(`CurseOn${capFirst(m[2]!)}`, 'LIST', m[1]!.trim(), src)],
+  },
+  {
+    pattern: /^(?:(\d+)% chance to )?Shock Attackers for (\d+) seconds on Block$/i,
+    build: (m, src) => [mkMod('ShockOnBlockChance', 'BASE', Number(m[1] ?? 100), src)],
+  },
+  {
+    pattern: /^Permanently Intimidate enemies on Block$/i,
+    build: (_, src) => [mkMod('IntimidateOnBlock', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Warcries Debilitate Enemies$/i,
+    build: (_, src) => [mkMod('WarcryDebilitatesEnemies', 'FLAG', true, src, 0, KeywordFlag.Warcry)],
+  },
+  {
+    pattern: /^Warcries have (\d+)% chance to Empower (\d+) additional Attacks?$/i,
+    build: (m, src) => [mkMod('WarcryExtraEmpowerChance', 'BASE', Number(m[1]), src, 0, KeywordFlag.Warcry)],
+  },
+  {
+    pattern: /^Demonflame has no maximum$/i,
+    build: (_, src) => [mkMod('DemonflameNoMax', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Immobilise enemies at (\d+)% buildup instead of 100%$/i,
+    build: (m, src) => [mkMod('ImmobiliseThresholdPct', 'OVERRIDE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Enemies you (?:Curse cannot Recharge Energy Shield|Mark cannot deal Critical Hits)|^Nearby Enemies cannot deal Critical Hits$/i,
+    build: (m, src) => [mkMod(m[0]!.replace(/[^A-Za-z]/g, ''), 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Nearby Enemies take (\d+) (Physical|Fire|Cold|Lightning|Chaos) Damage per second$/i,
+    build: (m, src) => [mkMod(`NearbyEnemy${capFirst(m[2]!)}Degen`, 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Bolts fired by Crossbow Attacks have (\d+)% chance to not expend Ammunition$/i,
+    build: (m, src) => [mkMod('CrossbowNoAmmoConsumeChance', 'BASE', Number(m[1]), src, ModFlag.Crossbow)],
+  },
+  {
+    pattern: /^Has (\d+) to (\d+) (Physical|Fire|Cold|Lightning|Chaos) damage, \+(\d+) to \+(\d+) per Boss's Face Broken$/i,
+    build: (m, src) => {
+      const el = capFirst(m[3]!);
+      return [
+        mkMod(`${el}Min`, 'BASE', Number(m[1]), src),
+        mkMod(`${el}Max`, 'BASE', Number(m[2]), src),
+      ];
+    },
+  },
+  {
+    pattern: /^Half of your Strength is added to your Minions$|^Companions gain your Strength$/i,
+    build: (m, src) => [mkMod(/Companions/i.test(m[0]!) ? 'CompanionsGainPlayerStr' : 'MinionsGainHalfPlayerStr', 'FLAG', true, src, 0, KeywordFlag.Minion)],
+  },
+  {
+    pattern: /^(Agony Crawler|Sentinels of Purity) deals? (\d+)% increased Damage$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('MinionDamage', 'INC', Number(m[2]), src, 0, KeywordFlag.Minion),
+        tags: [{ type: 'SkillName', skillName: m[1]! }],
+      },
+    ],
+  },
+  {
+    pattern: /^Mana Reservation of Herald Skills is always (\d+)%$/i,
+    build: (m, src) => [
+      { ...mkMod('ManaReserved', 'OVERRIDE', Number(m[1]), src), tags: [{ type: 'SkillType', skillType: 'Herald' }] },
+    ],
+  },
+  {
+    pattern: /^Gain the benefits of Bonded modifiers on Runes and Idols$/i,
+    build: (_, src) => [mkMod('CanUseBonded', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Gain (\d+)% to (\d+)% increased Movement Speed at random when Hit, until Hit again$/i,
+    build: (m, src) => [mkMod('MovementSpeed', 'INC', (Number(m[1]) + Number(m[2])) / 2, src)],
+  },
+  {
+    pattern: /^Gain a Flask Charge when you deal a Critical Hit(?: while at maximum Frenzy Charges)?$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('FlaskChargeOnCritChance', 'BASE', 100, src),
+        ...(/Frenzy/i.test(m[0]!) ? { tags: [{ type: 'Condition', var: 'AtMaxFrenzyCharges' }] } : {}),
+      },
+    ],
+  },
+  {
+    pattern: /^Gain Arcane Surge on Hit with Spells(?: while at maximum Power Charges| if you have at least \d+ Devotion)?$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('ArcaneSurgeOnHitChance', 'BASE', 100, src, ModFlag.Spell | ModFlag.Hit),
+        ...(/Power/i.test(m[0]!) ? { tags: [{ type: 'Condition', var: 'AtMaxPowerCharges' }] } : {}),
+      },
+    ],
+  },
+  {
+    pattern: /^Gain (\d+) Rage after Spending a total of (\d+) Mana$/i,
+    build: (m, src) => [mkMod('RageOnManaSpent', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Your Hits cannot be Evaded by Heavy Stunned Enemies$/i,
+    build: (_, src) => [
+      { ...mkMod('CannotBeEvaded', 'FLAG', true, src, ModFlag.Hit), tags: [{ type: 'Condition', var: 'EnemyHeavyStunned' }] },
+    ],
+  },
+  {
+    pattern: /^Your Curses have (\d+)% increased Effect if (\d+)% of Curse Duration expired$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('CurseEffect', 'INC', Number(m[1]), src, 0, KeywordFlag.Curse),
+        tags: [{ type: 'Condition', var: 'CurseDurationHalfExpired' }],
+      },
+    ],
+  },
+  {
+    pattern: /^Projectiles have (\d+)% chance for an additional Projectile when Forking$/i,
+    build: (m, src) => [mkMod('ExtraForkProjectileChance', 'BASE', Number(m[1]), src, ModFlag.Projectile)],
+  },
+  {
+    pattern: /^(\d+)% chance for Remnants you pick up to count as picking up an additional Remnant$/i,
+    build: (m, src) => [mkMod('ExtraRemnantChance', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Generate (\d+) Glory when you kill an enemy$/i,
+    build: (m, src) => [mkMod('GloryOnKill', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% chance to gain ([A-Za-z ']+) when (?:you create an Offering|your Plants Overgrow)$/i,
+    build: (m, src) => [mkMod('ArchonTriggerChance', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% chance for Skills to retain (\d+)% of Glory on use$/i,
+    build: (m, src) => [mkMod('GloryRetainChance', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Minions' Strikes have Melee Splash$/i,
+    build: (_, src) => [mkMod('MinionMeleeSplash', 'FLAG', true, src, ModFlag.Melee, KeywordFlag.Minion)],
+  },
+  {
+    pattern: /^(\d+)% of Parry Physical Damage Converted to (Fire|Cold|Lightning|Chaos) Damage$/i,
+    build: (m, src) => [
+      {
+        ...mkMod(`PhysicalDamageConvertTo${capFirst(m[2]!)}`, 'BASE', Number(m[1]), src),
+        tags: [{ type: 'SkillType', skillType: 'Parry' }],
+      },
+    ],
+  },
+  {
+    pattern: /^Modifiers to Stun Buildup apply to Freeze Buildup instead for Parry$/i,
+    build: (_, src) => [mkMod('ParryStunBuildupAppliesToFreeze', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Take (\d+) (Physical|Fire|Cold|Lightning|Chaos) [Dd]amage (?:when you Ignite an Enemy|per second(?: per Endurance Charge)?)$/i,
+    build: (m, src) => [
+      {
+        ...mkMod(`${capFirst(m[2]!)}SelfDamage`, 'BASE', Number(m[1]), src),
+        ...(/per Endurance Charge$/i.test(m[0]!) ? { tags: [{ type: 'Multiplier', var: 'EnduranceCharge' }] } : {}),
+      },
+    ],
+  },
+  {
+    pattern: /^Enemies have an Accuracy Penalty against you based on Distance$/i,
+    build: (_, src) => [mkMod('EnemyAccuracyPenaltyAtDistance', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Deal (\d+)% increased Damage with Hits to Rare or Unique Enemies for each second they've ever been in your Presence(?:,\s*up to (?:a maximum of )?(\d+)%)?$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Hit),
+        tags: [
+          { type: 'Condition', var: 'EnemyRareOrUnique' },
+          {
+            type: 'Multiplier',
+            var: 'EnemySecondsInPresence',
+            ...(m[2] ? { limit: Number(m[2]), limitTotal: true } : {}),
+          },
+        ],
+      },
+    ],
   },
 ];

@@ -4,6 +4,7 @@ import type {
   GameId,
   GemInstance,
   Item,
+  ItemGrantedSkillRef,
   ItemRarity,
   SkillGroup,
   SkippedGemDiagnostic,
@@ -16,10 +17,13 @@ import {
   getClassesForGame,
   getGemsForGame,
   getTreeForGame,
+  resolveBaseItemName,
   resolveCanonicalPassiveNodeId,
   resolveCharacterDefaultEnemyConfig,
+  resolvePoe2RuneNameToEn,
 } from '@webpob/data';
-import { normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
+import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
+import { buildItemViaCanonicalPipeline } from './canonicalItemBuilder.js';
 import { parseMasteryEffectsAttr } from './pobXmlHelpers.js';
 import { parseCatalystQualityProperty } from './itemParser.js';
 import {
@@ -47,7 +51,20 @@ export type GggRawModEntry =
       mods?: unknown;
       stats?: unknown;
       values?: unknown;
+      flags?: Record<string, unknown>;
     };
+
+export interface GggRawSocket {
+  group?: number;
+  attr?: string;
+  sColour?: string;
+  type?: string;
+}
+
+export interface GggRawProperty {
+  name?: string;
+  values?: Array<[string | number, number?]>;
+}
 
 export interface GggRawItem {
   id?: string | number;
@@ -58,6 +75,20 @@ export interface GggRawItem {
   frameType?: number;
   x?: number;
   ilvl?: number;
+  support?: boolean;
+  abyssJewel?: boolean;
+  corrupted?: boolean | number | string;
+  is_corrupted?: boolean | number | string;
+  isCorrupted?: boolean | number | string;
+  doubleCorrupted?: boolean | number | string;
+  twiceCorrupted?: boolean | number | string;
+  sanctified?: boolean | number | string;
+  is_sanctified?: boolean | number | string;
+  isSanctified?: boolean | number | string;
+  mirrored?: boolean | number | string;
+  duplicated?: boolean | number | string;
+  is_mirrored?: boolean | number | string;
+  sockets?: GggRawSocket[];
   implicitMods?: unknown;
   explicitMods?: unknown;
   craftedMods?: unknown;
@@ -69,14 +100,12 @@ export interface GggRawItem {
   scourgeMods?: unknown;
   crucibleMods?: unknown;
   mutatedMods?: unknown;
-  weaponRequirements?: Array<{ name?: string; values?: Array<[string | number, number?]> }>;
-  properties?: Array<{ name?: string; values?: Array<[string | number, number?]> }>;
-  socketedItems?: Array<{
-    baseType?: string;
-    typeLine?: string;
-    support?: boolean;
-    properties?: Array<{ name?: string; values?: Array<[string | number, number?]> }>;
-  }>;
+  corruptedMods?: unknown;
+  requirements?: GggRawProperty[];
+  weaponRequirements?: GggRawProperty[];
+  properties?: GggRawProperty[];
+  grantedSkills?: Array<GggRawProperty | string>;
+  socketedItems?: GggRawItem[];
 }
 
 export interface GggPassiveSkillsResponse {
@@ -131,6 +160,22 @@ const INVENTORY_TO_SLOT: Record<string, EquipmentSlotId> = {
   Belt: 'Belt',
   BrequelGrafts: 'Graft 1',
   BrequelGrafts2: 'Graft 2',
+  Graft: 'Graft 1',
+  Graft1: 'Graft 1',
+  Graft2: 'Graft 2',
+  IncursionArm: 'Arm',
+  IncursionLeg: 'Leg',
+  Arm: 'Arm',
+  Leg: 'Leg',
+  Head: 'Head',
+  Body: 'Body',
+  Chakra: 'Chakra' as EquipmentSlotId,
+  Charm1: 'Charm 1',
+  Charm2: 'Charm 2',
+  Charm3: 'Charm 3',
+  Charm4: 'Charm 4',
+  Charm5: 'Charm 5',
+  Charm6: 'Charm 6',
 };
 
 // Matches upstream PathOfBuilding-PoE2 TreeData/1_0/tree.lua `jewelSlots[1..68]` (0-indexed `item.x`).
@@ -161,12 +206,11 @@ function extractNumericProp(
 ): number {
   if (!Array.isArray(props)) return fallback;
   const targets = (Array.isArray(propNames) ? propNames : [propNames]).map((name) =>
-    name.toLowerCase(),
+    toSimplifiedZh(name).toLowerCase(),
   );
   const found = props.find((p) => {
     if (typeof p?.name !== 'string') return false;
-    const name = p.name.replace(/<<[^>]+>>/g, '')
-      .replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1').trim();
+    const name = toSimplifiedZh(cleanGggName(p.name));
     return targets.includes(name.toLowerCase());
   });
   const raw =
@@ -179,7 +223,13 @@ function extractNumericProp(
 }
 
 function cleanGggName(str: unknown): string {
-  if (typeof str === 'string') return str.replace(/<<[^>]+>>/g, '').replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1').trim();
+  if (typeof str === 'string') {
+    return str
+      .replace(/<<[^>]+>>/g, '')
+      .replace(/<[a-z_]+>\{([^}]+)\}/gi, '$1')
+      .replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1')
+      .trim();
+  }
   if (typeof str === 'number' && Number.isFinite(str)) return String(str);
   return '';
 }
@@ -187,8 +237,254 @@ function cleanGggName(str: unknown): string {
 function splitCleanModLines(text: string): string[] {
   return text
     .split(/\r?\n/)
-    .map((line) => line.replace(/<<[^>]+>>/g, '').trim())
+    .map((line) => line.replace(/<<[^>]+>>/g, '').replace(/<[a-z_]+>\{([^}]+)\}/gi, '$1').trim())
     .filter(Boolean);
+}
+
+function isTruthyFlag(value: unknown): boolean {
+  if (value === true) return true;
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0;
+  if (typeof value === 'string') {
+    return /^(?:true|1|yes|corrupted|twice corrupted|sanctified|mirrored|已腐化|双重腐化|雙重腐化|已圣化|已聖化|已复制|已複製)$/i.test(
+      value.trim(),
+    );
+  }
+  return false;
+}
+
+type ModBucketKey =
+  | 'enchantMods'
+  | 'runeMods'
+  | 'implicitMods'
+  | 'fracturedMods'
+  | 'desecratedMods'
+  | 'mutatedMods'
+  | 'explicitMods'
+  | 'craftedMods';
+
+interface BucketedGggMods {
+  enchantMods: string[];
+  runeMods: string[];
+  implicitMods: string[];
+  fracturedMods: string[];
+  desecratedMods: string[];
+  mutatedMods: string[];
+  explicitMods: string[];
+  craftedMods: string[];
+  corrupted: boolean;
+}
+
+function createEmptyBucketedMods(): BucketedGggMods {
+  return {
+    enchantMods: [],
+    runeMods: [],
+    implicitMods: [],
+    fracturedMods: [],
+    desecratedMods: [],
+    mutatedMods: [],
+    explicitMods: [],
+    craftedMods: [],
+    corrupted: false,
+  };
+}
+
+function normalizeGggModLine(rawLine: string, game: GameId): string {
+  const cleaned = rawLine
+    .replace(/<<[^>]+>>/g, '')
+    .replace(/<[a-z_]+>\{([^}]+)\}/gi, '$1')
+    .trim();
+  if (!cleaned) return '';
+  if (game === 'poe2') {
+    const normalized = normalizeStatLineToPoe2En(cleaned, { target: 'import', item: true });
+    return normalized.replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1').trim();
+  }
+  return normalizeStatLineToEn(cleaned.replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1').trim(), 'poe1').trim();
+}
+
+function collectFlaggedMods(
+  input: unknown,
+  defaultBucket: ModBucketKey,
+  out: BucketedGggMods,
+  game: GameId,
+  depth = 0,
+): void {
+  if (depth > 4 || input === null || input === undefined) return;
+  if (typeof input === 'string') {
+    for (const line of splitCleanModLines(input)) {
+      const normalized = normalizeGggModLine(line, game);
+      if (normalized) out[defaultBucket].push(normalized);
+    }
+    return;
+  }
+  if (Array.isArray(input)) {
+    for (const entry of input) {
+      collectFlaggedMods(entry, defaultBucket, out, game, depth + 1);
+    }
+    return;
+  }
+  if (typeof input === 'object') {
+    const obj = input as Record<string, unknown>;
+    const flags = isRecord(obj.flags) ? obj.flags : undefined;
+    let targetBucket: ModBucketKey = defaultBucket;
+    let extraPrefix = '';
+    if (flags) {
+      if (isTruthyFlag(flags.corrupted) || isTruthyFlag(flags.is_corrupted)) {
+        out.corrupted = true;
+      }
+      if (isTruthyFlag(flags.enchant)) targetBucket = 'enchantMods';
+      else if (isTruthyFlag(flags.rune)) targetBucket = 'runeMods';
+      else if (isTruthyFlag(flags.fractured)) targetBucket = 'fracturedMods';
+      else if (isTruthyFlag(flags.desecrated)) targetBucket = 'desecratedMods';
+      else if (isTruthyFlag(flags.mutated)) targetBucket = 'mutatedMods';
+      else if (isTruthyFlag(flags.crafted)) targetBucket = 'craftedMods';
+      if (isTruthyFlag(flags.unscalable)) extraPrefix += '{unscalable}';
+      if (isTruthyFlag(flags.bonded)) extraPrefix += '{bonded}';
+    }
+    for (const key of ['description', 'text', 'mod', 'value'] as const) {
+      const candidate = obj[key];
+      if (typeof candidate === 'string' && candidate.trim()) {
+        for (const line of splitCleanModLines(candidate)) {
+          const normalized = normalizeGggModLine(line, game);
+          if (normalized) out[targetBucket].push(`${extraPrefix}${normalized}`);
+        }
+        return;
+      }
+    }
+    for (const key of ['mods', 'stats', 'values'] as const) {
+      const candidate = obj[key];
+      if (Array.isArray(candidate)) {
+        collectFlaggedMods(candidate, targetBucket, out, game, depth + 1);
+        return;
+      }
+    }
+  }
+}
+
+function isGggSocketedJewel(si: GggRawItem): boolean {
+  if (si.abyssJewel === true) return true;
+  const base = cleanGggName(si.baseType || si.typeLine || si.name);
+  const simpleBase = toSimplifiedZh(base);
+  const propNames = (si.properties ?? []).map((p) => toSimplifiedZh(cleanGggName(p.name))).join(' ');
+  if (/珠宝|\bJewel\b/i.test(propNames)) return true;
+  if (
+    /^(?:宝钻|红玉|翡翠|翠绿|蓝玉|钻石|蓝宝石|绿宝石|红宝石|失落的(?:宝钻|红玉|翡翠|翠绿|蓝玉)|永恒珠宝|Time-Lost(?:\s+(?:Ruby|Emerald|Sapphire|Diamond))?|Timeless(?:\s+Jewel)?|Ruby|Emerald|Sapphire|Diamond)(?:\s+Jewel)?$/i.test(
+      simpleBase,
+    )
+  ) {
+    return true;
+  }
+  return /珠宝|\bJewel\b/i.test(simpleBase);
+}
+
+function isGggSocketedSkillGem(si: GggRawItem, game: GameId): boolean {
+  if (si.support === true || si.frameType === 4) return true;
+  if (isGggSocketedJewel(si)) return false;
+  const base = cleanGggName(si.baseType || si.typeLine || si.name);
+  if (!base) return false;
+  const simple = toSimplifiedZh(base);
+  if (/\b(?:Skill|Support|Spirit)\s+Gem\b|技能宝石|辅助宝石|精魂宝石/i.test(simple)) return true;
+  if (game === 'poe2') {
+    const isKnownAugment =
+      /\b(?:Rune|Idol|Soul Core|Talisman|Eye)\b|符文|雕像|神像|灵魂核心|灵魂之核|魔符/i.test(simple) ||
+      resolvePoe2RuneNameToEn(base) !== base;
+    if (isKnownAugment) return false;
+    const hasMods = Boolean(
+      extractModStrings(si.implicitMods).length ||
+        extractModStrings(si.explicitMods).length ||
+        extractModStrings(si.runeMods).length ||
+        extractModStrings(si.enchantMods).length ||
+        extractModStrings(si.fracturedMods).length ||
+        extractModStrings(si.desecratedMods).length ||
+        extractModStrings(si.mutatedMods).length ||
+        extractModStrings(si.craftedMods).length,
+    );
+    if (!hasMods && findGemByName('poe2', base)) return true;
+    return false;
+  }
+  return true;
+}
+
+function parseGggSockets(
+  rawSockets: GggRawSocket[] | undefined,
+  game: GameId,
+): { sockets?: string; socketCount?: number; jewelSocketCount?: number } {
+  if (!Array.isArray(rawSockets) || rawSockets.length === 0) return {};
+  if (game === 'poe2') {
+    const tokens: string[] = [];
+    let runeSocketCount = 0;
+    let jewelSocketCount = 0;
+    for (const s of rawSockets) {
+      const kind = `${s?.type ?? ''} ${s?.sColour ?? ''}`.trim();
+      if (/^(?:j|jewel|abyss|a)$/i.test(kind) || /\bjewel\b/i.test(kind)) {
+        tokens.push('J');
+        jewelSocketCount++;
+      } else {
+        tokens.push('S');
+        runeSocketCount++;
+      }
+    }
+    return {
+      sockets: tokens.join(' '),
+      ...(runeSocketCount > 0 ? { socketCount: runeSocketCount } : {}),
+      ...(jewelSocketCount > 0 ? { jewelSocketCount } : {}),
+    };
+  }
+  const groups = new Map<number, string[]>();
+  let fallbackGroup = 0;
+  for (const s of rawSockets) {
+    const group = typeof s?.group === 'number' && Number.isFinite(s.group) ? s.group : fallbackGroup++;
+    const colour = (s?.sColour || s?.attr || 'W').trim().toUpperCase();
+    const token = /^[RGBWAD]|DV$/i.test(colour) ? (colour === 'DV' ? 'DV' : colour[0]!) : 'W';
+    const list = groups.get(group) ?? [];
+    list.push(token);
+    groups.set(group, list);
+  }
+  const sockets = [...groups.values()].map((list) => list.join('-')).join(' ');
+  return {
+    ...(sockets ? { sockets, socketCount: rawSockets.length } : {}),
+  };
+}
+
+function extractGggGrantedSkills(raw: GggRawItem, game: GameId): ItemGrantedSkillRef[] {
+  const out: ItemGrantedSkillRef[] = [];
+  const seen = new Set<string>();
+  const pushFromText = (rawText: string) => {
+    const cleaned = cleanGggName(rawText)
+      .replace(/^(?:Grants\s+Skill|获得技能|獲得技能|赋予技能|賦予技能)\s*[:：]\s*/i, '')
+      .trim();
+    if (!cleaned) return;
+    const mLvl = cleaned.match(/^(?:Level|等级|等級)\s*(\d+)\s+(.+)$/i);
+    const level = mLvl?.[1] ? Math.max(1, Math.min(40, Math.trunc(Number(mLvl[1])))) : 20;
+    const rawSkillName = (mLvl?.[2] ?? cleaned).replace(/\s*(?:Skill|技能)$/i, '').trim();
+    if (!rawSkillName) return;
+    const gem = findGemByName(game, rawSkillName) ?? findGemByName(game, toSimplifiedZh(rawSkillName));
+    const name = gem?.name.en ?? rawSkillName;
+    const key = name.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ name, level });
+  };
+  for (const entry of Array.isArray(raw.grantedSkills) ? raw.grantedSkills : []) {
+    if (typeof entry === 'string') {
+      pushFromText(entry);
+    } else if (isRecord(entry)) {
+      if (Array.isArray(entry.values) && entry.values.length > 0) {
+        for (const pair of entry.values) {
+          if (Array.isArray(pair) && pair[0] !== undefined) pushFromText(String(pair[0]));
+        }
+      } else if (typeof entry.name === 'string') {
+        pushFromText(entry.name);
+      }
+    }
+  }
+  for (const prop of Array.isArray(raw.properties) ? raw.properties : []) {
+    const pName = toSimplifiedZh(cleanGggName(prop?.name));
+    if (!/^(?:Grants Skill|获得技能|赋予技能)$/i.test(pName)) continue;
+    for (const pair of prop.values ?? []) {
+      if (Array.isArray(pair) && pair[0] !== undefined) pushFromText(String(pair[0]));
+    }
+  }
+  return out;
 }
 
 /**
@@ -233,6 +529,9 @@ function resolveSlot(raw: GggRawItem): EquipmentSlotId | undefined {
   if (inv === 'Flask' && typeof raw.x === 'number' && raw.x >= 0 && raw.x < 5) {
     return `Flask ${raw.x + 1}` as EquipmentSlotId;
   }
+  if ((inv === 'Charm' || inv === 'Charms') && typeof raw.x === 'number' && raw.x >= 0 && raw.x < 6) {
+    return `Charm ${raw.x + 1}` as EquipmentSlotId;
+  }
   return INVENTORY_TO_SLOT[inv];
 }
 
@@ -242,29 +541,104 @@ function convertRawItem(
   idx: number,
   slot?: EquipmentSlotId,
 ): Item {
-  const baseName = cleanGggName(raw.baseType) || cleanGggName(raw.typeLine) || 'Unknown Base';
-  const name = cleanGggName(raw.name) || baseName;
+  const rawBaseName = cleanGggName(raw.baseType) || cleanGggName(raw.typeLine) || 'Unknown Base';
+  const baseName = resolveBaseItemName(rawBaseName, game) ?? rawBaseName;
+  const rawName = cleanGggName(raw.name) || rawBaseName;
+  const name = rawName === rawBaseName ? baseName : rawName;
   const quality = extractNumericProp(raw.properties, ['Quality', '品质', '品質'], 0);
   const catalystProps = raw.properties?.map(p =>
-    parseCatalystQualityProperty(p.name ?? '', p.values?.[0]?.[0]),
+    parseCatalystQualityProperty(p.name ?? '', p.values?.[0]?.[0], game),
   ).find(p => p !== undefined);
+  const spiritProp = extractNumericProp(raw.properties, ['Spirit', '精魂'], 0);
+  const charmSlotsProp = extractNumericProp(raw.properties, ['Charm Slots', '咒符栏', '咒符槽', '护符栏', '护符槽'], 0);
+  const levelReq = extractNumericProp(raw.requirements, ['Level', '等级', '等級'], 0) || undefined;
+  const itemLevel =
+    typeof raw.ilvl === 'number' && Number.isFinite(raw.ilvl) && raw.ilvl > 0
+      ? Math.trunc(raw.ilvl)
+      : undefined;
   const baseStats = getBaseItemStats(baseName, 0, game);
 
-  const implicits = [
-    ...extractModStrings(raw.enchantMods),
-    ...extractModStrings(raw.runeMods),
-    ...extractModStrings(raw.implicitMods),
-    ...extractModStrings(raw.utilityMods),
-  ];
-  const explicits = [
-    ...extractModStrings(raw.fracturedMods),
-    ...extractModStrings(raw.explicitMods),
-    ...extractModStrings(raw.craftedMods),
-    ...extractModStrings(raw.desecratedMods),
-    ...extractModStrings(raw.scourgeMods),
-    ...extractModStrings(raw.crucibleMods),
-    ...extractModStrings(raw.mutatedMods),
-  ];
+  const mods = createEmptyBucketedMods();
+  collectFlaggedMods(raw.enchantMods, 'enchantMods', mods, game);
+  collectFlaggedMods(raw.runeMods, 'runeMods', mods, game);
+  collectFlaggedMods(raw.corruptedMods, 'implicitMods', mods, game);
+  collectFlaggedMods(raw.implicitMods, 'implicitMods', mods, game);
+  collectFlaggedMods(raw.utilityMods, 'implicitMods', mods, game);
+  collectFlaggedMods(raw.fracturedMods, 'fracturedMods', mods, game);
+  collectFlaggedMods(raw.desecratedMods, 'desecratedMods', mods, game);
+  collectFlaggedMods(raw.mutatedMods, 'mutatedMods', mods, game);
+  collectFlaggedMods(raw.explicitMods, 'explicitMods', mods, game);
+  collectFlaggedMods(raw.scourgeMods, 'explicitMods', mods, game);
+  collectFlaggedMods(raw.crucibleMods, 'explicitMods', mods, game);
+  collectFlaggedMods(raw.craftedMods, 'craftedMods', mods, game);
+
+  // Extract socketed Runes / Soul Cores / Idols and equipment-socketed Jewels
+  // (works for both PoE 2 OAuth `equipment[].socketedItems` and legacy character payloads).
+  const runes: string[] = [];
+  let nonSkillSocketedCount = 0;
+  for (const si of Array.isArray(raw.socketedItems) ? raw.socketedItems : []) {
+    if (!isRecord(si)) continue;
+    if (isGggSocketedSkillGem(si, game)) continue;
+    nonSkillSocketedCount++;
+    if (isGggSocketedJewel(si)) {
+      collectFlaggedMods(si.enchantMods, 'enchantMods', mods, game);
+      collectFlaggedMods(si.corruptedMods, 'implicitMods', mods, game);
+      collectFlaggedMods(si.implicitMods, 'implicitMods', mods, game);
+      collectFlaggedMods(si.fracturedMods, 'fracturedMods', mods, game);
+      collectFlaggedMods(si.desecratedMods, 'desecratedMods', mods, game);
+      collectFlaggedMods(si.mutatedMods, 'mutatedMods', mods, game);
+      collectFlaggedMods(si.explicitMods, 'explicitMods', mods, game);
+      collectFlaggedMods(si.craftedMods, 'craftedMods', mods, game);
+    } else if (game === 'poe2') {
+      const rawAugment = cleanGggName(si.baseType || si.typeLine || si.name);
+      if (rawAugment) {
+        const canonicalRune = resolvePoe2RuneNameToEn(rawAugment);
+        runes.push(canonicalRune !== rawAugment ? canonicalRune : (resolveBaseItemName(rawAugment, 'poe2') ?? rawAugment));
+      }
+    }
+  }
+
+  const parsedSockets = parseGggSockets(raw.sockets, game);
+  const socketCount =
+    parsedSockets.socketCount ??
+    (game === 'poe2' && nonSkillSocketedCount > 0 ? nonSkillSocketedCount : undefined);
+  const filledSocketCount =
+    game === 'poe2' && (nonSkillSocketedCount > 0 || (socketCount !== undefined && Array.isArray(raw.socketedItems)))
+      ? socketCount !== undefined
+        ? Math.min(socketCount, nonSkillSocketedCount)
+        : nonSkillSocketedCount
+      : undefined;
+
+  const isPoe2Sceptre = game === 'poe2' && (/\bSceptre\b/i.test(baseName) || /权杖|權杖/.test(rawBaseName));
+  const hasPrecomputedSpirit = game === 'poe2' && spiritProp > 0;
+  const filterLocalSpiritLine = (line: string): boolean => {
+    if (!hasPrecomputedSpirit) return true;
+    const clean = line.replace(/\{[^}]*\}/g, '').trim();
+    if (/^\d+(?:\.\d+)?%\s*(?:increased|reduced|less)\s+Spirit$/i.test(clean)) return false;
+    if (isPoe2Sceptre && /^\+\d+\s+to\s+Spirit$/i.test(clean)) return false;
+    return true;
+  };
+
+  const doubleCorrupted =
+    isTruthyFlag(raw.doubleCorrupted) ||
+    isTruthyFlag(raw.twiceCorrupted) ||
+    (typeof raw.corrupted === 'number' && raw.corrupted >= 2);
+  const corrupted =
+    doubleCorrupted ||
+    mods.corrupted ||
+    isTruthyFlag(raw.corrupted) ||
+    isTruthyFlag(raw.is_corrupted) ||
+    isTruthyFlag(raw.isCorrupted) ||
+    extractModStrings(raw.corruptedMods).length > 0;
+  const sanctified =
+    isTruthyFlag(raw.sanctified) ||
+    isTruthyFlag(raw.is_sanctified) ||
+    isTruthyFlag(raw.isSanctified);
+  const mirrored =
+    isTruthyFlag(raw.mirrored) ||
+    isTruthyFlag(raw.duplicated) ||
+    isTruthyFlag(raw.is_mirrored);
+  const grantedSkills = extractGggGrantedSkills(raw, game);
 
   const rawId =
     typeof raw.id === 'string'
@@ -273,20 +647,43 @@ function convertRawItem(
         ? String(raw.id)
         : '';
 
-  return {
+  return buildItemViaCanonicalPipeline({
+    game,
     id: rawId ? `ggg_${rawId.slice(0, 12)}` : `ggg_item_${idx}_${Date.now()}`,
-    name,
-    baseName,
     rarity: mapFrameTypeToRarity(raw.frameType),
+    name,
+    ...(rawName !== name && /[\u4e00-\u9fff]/.test(rawName) ? { nameZh: rawName } : {}),
+    baseName,
+    ...(rawBaseName !== baseName && /[\u4e00-\u9fff]/.test(rawBaseName) ? { baseNameZh: rawBaseName } : {}),
     slotType: slot ?? 'Any',
     quality,
     ...catalystProps,
+    ...(itemLevel !== undefined ? { itemLevel } : {}),
+    ...(levelReq !== undefined ? { levelReq } : {}),
+    ...(parsedSockets.sockets ? { sockets: parsedSockets.sockets } : {}),
+    ...(socketCount !== undefined ? { socketCount } : {}),
+    ...(parsedSockets.jewelSocketCount !== undefined ? { jewelSocketCount: parsedSockets.jewelSocketCount } : {}),
+    ...(filledSocketCount !== undefined ? { filledSocketCount } : {}),
+    ...(runes.length > 0 ? { runes } : {}),
+    ...(corrupted ? { corrupted: true } : {}),
+    ...(doubleCorrupted ? { doubleCorrupted: true } : {}),
+    ...(sanctified ? { sanctified: true } : {}),
+    ...(mirrored ? { mirrored: true } : {}),
+    ...(spiritProp > 0 ? { spiritBase: spiritProp } : {}),
+    ...(charmSlotsProp > 0 ? { charmSlots: charmSlotsProp } : {}),
+    ...(grantedSkills.length > 0 ? { grantedSkills } : {}),
+    enchantMods: mods.enchantMods.filter(filterLocalSpiritLine),
+    runeMods: mods.runeMods.filter(filterLocalSpiritLine),
+    implicitMods: mods.implicitMods.filter(filterLocalSpiritLine),
+    fracturedMods: mods.fracturedMods.filter(filterLocalSpiritLine),
+    desecratedMods: mods.desecratedMods.filter(filterLocalSpiritLine),
+    mutatedMods: mods.mutatedMods.filter(filterLocalSpiritLine),
+    explicitMods: mods.explicitMods.filter(filterLocalSpiritLine),
+    craftedMods: mods.craftedMods.filter(filterLocalSpiritLine),
     weaponStats: baseStats?.weapon,
     armourStats: baseStats?.armour,
-    implicits,
-    explicits,
     localStatsPrecomputed: false,
-  };
+  });
 }
 
 /** Equipment variants use the granting hand, not the character skill response order. */
@@ -771,7 +1168,12 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
     }
 
     if (!oauthCharacter && Array.isArray(rawItem.socketedItems)) {
-      addSkillGroup(rawItem.socketedItems, idx, slot);
+      const socketedSkillGems = rawItem.socketedItems.filter(
+        (si) => isRecord(si) && isGggSocketedSkillGem(si, game),
+      );
+      if (socketedSkillGems.length > 0) {
+        addSkillGroup(socketedSkillGems, idx, slot);
+      }
     }
   }
 

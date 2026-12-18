@@ -2788,7 +2788,7 @@ export function parseModLineWithProvenance(rawLine: string, source: string, opts
       }
     }
   }
-  let mods = parseModCompositional(canonical, source, { allowBonded: opts?.allowBonded });
+  let mods = parseModCompositional(canonical, source, { allowBonded: opts?.allowBonded, game: opts?.game });
   if (/\bfrom Equipped\b/i.test(canonical)) mods = mods.filter(m => !['Armour', 'Evasion', 'EnergyShield'].includes(m.name));
   return result(mods, mods.length ? 'matched' : 'unsupported', mods.length ? 'compositional' : undefined);
 }

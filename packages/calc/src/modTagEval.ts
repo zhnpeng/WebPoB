@@ -1,4 +1,4 @@
-import type { Mod, ModTag } from '@webpob/core';
+import { getBaseWeaponSlotName, type Mod, type ModTag } from '@webpob/core';
 
 /**
  * Evaluation context for Path of Building-style `ModTag`s (`Condition`, `Multiplier`, `PerStat`,
@@ -16,6 +16,7 @@ export interface ModEvalContext {
   skillId?: string;
   skillPart?: number | string;
   slotName?: string;
+  slotNumber?: number;
   modFlags?: number;
   keywordFlags?: number;
   baseFlags?: Record<string, boolean>;
@@ -23,7 +24,7 @@ export interface ModEvalContext {
   actorConditions?: Record<string, Record<string, boolean>>;
   actorStats?: Record<string, Record<string, number>>;
   monsterTags?: readonly string[];
-  items?: Record<string, { name?: string; rarity?: string; corrupted?: boolean; shaper?: boolean; elder?: boolean; type?: string; modifierLines?: readonly string[] }>;
+  items?: Record<string, { name?: string; rarity?: string; corrupted?: boolean; shaper?: boolean; elder?: boolean; type?: string; modifierLines?: readonly string[]; explicitLines?: readonly string[] }>;
 
 }
 
@@ -32,7 +33,7 @@ export function getUnsupportedTagTypesSeen(): readonly string[] { return [...uns
 export const SUPPORTED_MOD_TAG_TYPES: ReadonlySet<string> = new Set([
   'Condition', 'Multiplier', 'PerStat', 'SkillType', 'SocketedIn', 'DistanceRamp',
   'MultiplierThreshold', 'StatThreshold', 'Limit', 'PercentStat', 'SkillName', 'SkillId',
-  'SkillPart', 'SlotName', 'ActorCondition', 'ItemCondition', 'ModFlagOr', 'KeywordFlagAnd', 'BaseFlag', 'MonsterTag',
+  'SkillPart', 'SlotName', 'SlotNumber', 'InSlot', 'ActorCondition', 'ItemCondition', 'ModFlagOr', 'KeywordFlagAnd', 'BaseFlag', 'MonsterTag',
 ]);
 
 export interface ModTagEvalResult {
@@ -924,9 +925,12 @@ export function evaluateModTags(mod: Mod, ctx?: ModEvalContext): ModTagEvalResul
         break;
       }
       case 'SocketedIn': {
-        let match = tag.slotName
-          ? (ctx?.socketedIn ?? ctx?.slotName) === tag.slotName
-          : Boolean(ctx?.socketedIn ?? ctx?.slotName);
+        const rawActual = ctx?.socketedIn ?? ctx?.slotName;
+        const actual = rawActual ? getBaseWeaponSlotName(rawActual) : undefined;
+        const wanted = tag.slotName ? getBaseWeaponSlotName(tag.slotName) : undefined;
+        let match = wanted
+          ? actual === wanted
+          : Boolean(actual);
         if (tag.neg) match = !match;
         if (!match) {
           return { active: false, scale: 0 };
@@ -1025,10 +1029,47 @@ export function evaluateModTags(mod: Mod, ctx?: ModEvalContext): ModTagEvalResul
       case 'SkillId':
       case 'SkillPart':
       case 'SlotName': {
-        const actual = tag.type === 'SkillId' ? ctx?.skillId : tag.type === 'SkillPart' ? ctx?.skillPart : ctx?.slotName ?? ctx?.socketedIn;
-        const values = tag.type === 'SkillId' ? [tag.skillId] : tag.type === 'SkillPart' ? tag.skillPartList ?? [tag.skillPart] : tag.slotNameList ?? [tag.slotName];
+        const rawSlot = ctx?.slotName ?? ctx?.socketedIn;
+        const actual =
+          tag.type === 'SkillId'
+            ? ctx?.skillId
+            : tag.type === 'SkillPart'
+              ? ctx?.skillPart
+              : rawSlot
+                ? getBaseWeaponSlotName(rawSlot)
+                : undefined;
+        const values =
+          tag.type === 'SkillId'
+            ? [tag.skillId]
+            : tag.type === 'SkillPart'
+              ? tag.skillPartList ?? [tag.skillPart]
+              : (tag.slotNameList ?? [tag.slotName]).map((v) =>
+                  typeof v === 'string' ? getBaseWeaponSlotName(v) : v,
+                );
         if (actual === undefined) return { active: false, scale: 0 };
-        const match = values.some(value => value === actual);
+        const match = values.some((value) => value === actual);
+        if (tag.neg ? match : !match) return { active: false, scale: 0 };
+        break;
+      }
+      case 'SlotNumber': {
+        const rawSlot = ctx?.slotName ?? ctx?.socketedIn;
+        const normalizedSlot = rawSlot ? getBaseWeaponSlotName(rawSlot) : undefined;
+        const inferredNum = normalizedSlot?.match(/ (\d+)$/)?.[1];
+        const actualNum =
+          ctx?.slotNumber ?? (inferredNum !== undefined ? Number(inferredNum) : undefined);
+        const match = actualNum !== undefined && actualNum === tag.num;
+        if (tag.neg ? match : !match) return { active: false, scale: 0 };
+        break;
+      }
+      case 'InSlot': {
+        const rawSlot = ctx?.slotName ?? ctx?.socketedIn;
+        if (!rawSlot || !tag.slotName) {
+          if (!tag.neg) return { active: false, scale: 0 };
+          break;
+        }
+        const actual = getBaseWeaponSlotName(rawSlot).toLowerCase();
+        const wanted = getBaseWeaponSlotName(tag.slotName).toLowerCase();
+        const match = actual === wanted;
         if (tag.neg ? match : !match) return { active: false, scale: 0 };
         break;
       }
@@ -1056,20 +1097,89 @@ export function evaluateModTags(mod: Mod, ctx?: ModEvalContext): ModTagEvalResul
         break;
       }
       case 'ItemCondition': {
-        const slot = tag.itemSlot.toLowerCase().replace(/\b\w/g, c => c.toUpperCase()).trim();
-        let selected = Object.entries(ctx?.items ?? {}).filter(([name, item]) => tag.allSlots
-          ? !['Jewel', 'Graft'].includes(item.type ?? '') && (!tag.excludeSelf || name !== slot)
-          : tag.bothSlots ? name === `${slot} 1` || name === `${slot} 2` : name === slot);
+        const slot = getBaseWeaponSlotName(
+          tag.itemSlot.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()).trim(),
+        );
+        const normalizedItems = new Map<
+          string,
+          NonNullable<ModEvalContext['items']>[string]
+        >();
+        for (const [rawKey, item] of Object.entries(ctx?.items ?? {})) {
+          normalizedItems.set(getBaseWeaponSlotName(rawKey), item);
+        }
+        const resolveKalandraItem = (
+          itemSlot: string,
+          item: NonNullable<ModEvalContext['items']>[string],
+        ): NonNullable<ModEvalContext['items']>[string] => {
+          if (
+            (itemSlot === 'Ring 1' || itemSlot === 'Ring 2') &&
+            item.name?.trim().toLowerCase() === "kalandra's touch"
+          ) {
+            const opposite = normalizedItems.get(itemSlot === 'Ring 1' ? 'Ring 2' : 'Ring 1');
+            if (opposite && opposite.name?.trim().toLowerCase() !== "kalandra's touch") {
+              return opposite;
+            }
+          }
+          return item;
+        };
+        const matchesSearchCond = (
+          item: NonNullable<ModEvalContext['items']>[string],
+          rawSearch: string,
+        ): boolean => {
+          let search = rawSearch.trim().toLowerCase();
+          let explicitOnly = false;
+          if (search.startsWith('explicit ')) {
+            explicitOnly = true;
+            search = search.slice('explicit '.length).trim();
+          }
+          if (!search) return false;
+          const lines = explicitOnly
+            ? (item.explicitLines ?? item.modifierLines ?? [])
+            : (item.modifierLines ?? []);
+          const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          // PoB Item.lua:296-335 `FindModifierSubstring`: reject meta-lines such as
+          // "if there are no Life Modifiers" or "Life Modifier magnitudes".
+          const metaGuardRe = new RegExp(
+            `(?:\\bno\\s+${escaped}\\s+modifiers?\\b|\\b${escaped}\\s+modifier\\s+magnitudes?\\b)`,
+            'i',
+          );
+          return lines.some((rawLine) => {
+            const line = rawLine.replace(/\{[^}]*\}/g, '').trim();
+            if (!line.toLowerCase().includes(search)) return false;
+            return !metaGuardRe.test(line);
+          });
+        };
+        let selected = [...normalizedItems.entries()]
+          .filter(([name, item]) =>
+            tag.allSlots
+              ? !['Jewel', 'Graft', 'Charm'].includes(item.type ?? '') &&
+                (!tag.excludeSelf || name !== slot)
+              : tag.bothSlots
+                ? name === `${slot} 1` || name === `${slot} 2`
+                : name === slot,
+          )
+          .map(([name, item]) => [name, resolveKalandraItem(name, item)] as const);
         if (tag.bothSlots && selected.length !== 2) selected = [];
         const matches = selected.flatMap(([, item]) => [
-          ...(tag.nameCond !== undefined ? [item.name?.toLowerCase() === tag.nameCond.toLowerCase()] : []),
-          ...(tag.rarityCond !== undefined ? [item.rarity?.toLowerCase() === tag.rarityCond.toLowerCase()] : []),
-          ...(tag.corruptedCond !== undefined ? [Boolean(item.corrupted) === tag.corruptedCond] : []),
+          ...(tag.nameCond !== undefined
+            ? [item.name?.toLowerCase() === tag.nameCond.toLowerCase()]
+            : []),
+          ...(tag.rarityCond !== undefined
+            ? [item.rarity?.toLowerCase() === tag.rarityCond.toLowerCase()]
+            : []),
+          ...(tag.corruptedCond !== undefined
+            ? [Boolean(item.corrupted) === tag.corruptedCond]
+            : []),
           ...(tag.shaperCond !== undefined ? [Boolean(item.shaper) === tag.shaperCond] : []),
           ...(tag.elderCond !== undefined ? [Boolean(item.elder) === tag.elderCond] : []),
-          ...(tag.searchCond !== undefined ? [item.modifierLines?.some(line => line.toLowerCase().includes(tag.searchCond!.toLowerCase())) ?? false] : []),
+          ...(tag.searchCond !== undefined ? [matchesSearchCond(item, tag.searchCond)] : []),
         ]);
-        if ((!selected.length && !tag.neg) || !matches.every(match => match !== Boolean(tag.neg))) return { active: false, scale: 0 };
+        if (
+          (!selected.length && !tag.neg) ||
+          !matches.every((match) => match !== Boolean(tag.neg))
+        ) {
+          return { active: false, scale: 0 };
+        }
         break;
       }
       case 'PerStat': {

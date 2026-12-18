@@ -1128,4 +1128,218 @@ describe('Real-World Corpus Coverage (parseModLine + parseModCompositional fallb
       }),
     ]);
   });
+
+  it('extracts mid-line element, skill, weapon & damage scopes cleanly', () => {
+    expect(parseModCompositional('+4.5% to Fire Spell Critical Hit Chance', 'item', { game: 'poe2' })).toEqual([
+      expect.objectContaining({
+        name: 'BaseCritChance',
+        type: 'BASE',
+        value: 4.5,
+        flags: ModFlag.Spell,
+        keywordFlags: KeywordFlag.Fire,
+      }),
+    ]);
+    expect(parseModCompositional('+113% to Melee Critical Damage Bonus', 'item', { game: 'poe2' })).toEqual([
+      expect.objectContaining({
+        name: 'CritDamageBonusFlat',
+        type: 'BASE',
+        value: 113,
+        flags: ModFlag.Melee,
+      }),
+    ]);
+    expect(
+      parseModCompositional('+14% to Critical Damage Bonus with Elemental Skills', 'item', { game: 'poe2' }),
+    ).toEqual([
+      expect.objectContaining({
+        name: 'CritDamageBonusFlat',
+        type: 'BASE',
+        value: 14,
+        keywordFlags: KeywordFlag.Fire | KeywordFlag.Cold | KeywordFlag.Lightning,
+      }),
+    ]);
+    expect(parseModCompositional('+2% chance to Block Projectile Attack Damage', 'item', { game: 'poe2' })).toEqual([
+      expect.objectContaining({
+        name: 'ProjectileBlockChance',
+        type: 'BASE',
+        value: 2,
+      }),
+    ]);
+    expect(parseModCompositional('15% increased Hazard Critical Hit Chance', 'item', { game: 'poe2' })).toEqual([
+      expect.objectContaining({
+        name: 'CritChance',
+        type: 'INC',
+        value: 15,
+        tags: [{ type: 'SkillType', skillType: 'Hazard' }],
+      }),
+    ]);
+    expect(parseModCompositional('50% increased Hazard Critical Damage Bonus', 'item', { game: 'poe2' })).toEqual([
+      expect.objectContaining({
+        name: 'CritDamageBonusInc',
+        type: 'INC',
+        value: 50,
+        tags: [{ type: 'SkillType', skillType: 'Hazard' }],
+      }),
+    ]);
+    expect(parseModCompositional('12% increased Fire Damage with Attack Skills', 'item', { game: 'poe2' })).toEqual([
+      expect.objectContaining({
+        name: 'FireDamage',
+        type: 'INC',
+        value: 12,
+        flags: ModFlag.Attack,
+      }),
+    ]);
+    expect(parseModCompositional('20% increased Cold Spell Damage', 'item', { game: 'poe2' })).toEqual([
+      expect.objectContaining({
+        name: 'ColdDamage',
+        type: 'INC',
+        value: 20,
+        flags: ModFlag.Spell,
+      }),
+    ]);
+  });
+
+  it('composes PoE 2 conditions, Dodge Roll metre/metres, signed negative rolls & capped PerStat/Multipliers', () => {
+    expect(parseModCompositional('+1 metre to Dodge Roll distance', 'item', { game: 'poe2' })).toEqual([
+      expect.objectContaining({ name: 'DodgeRollDistance', type: 'BASE', value: 1 }),
+    ]);
+    expect(parseModCompositional('+0.5 metres to Dodge Roll distance while Surrounded', 'item', { game: 'poe2' })).toEqual([
+      expect.objectContaining({
+        name: 'DodgeRollDistance',
+        type: 'BASE',
+        value: 0.5,
+        tags: [{ type: 'Condition', var: 'Surrounded' }],
+      }),
+    ]);
+    expect(parseModCompositional('+20% to Block Chance while holding a Focus', 'item', { game: 'poe2' })).toEqual([
+      expect.objectContaining({
+        name: 'BlockChance',
+        type: 'BASE',
+        value: 20,
+        tags: [{ type: 'Condition', var: 'UsingFocus' }],
+      }),
+    ]);
+    expect(parseModCompositional('6% increased Movement Speed while you have an active Charm', 'item', { game: 'poe2' })).toEqual([
+      expect.objectContaining({
+        name: 'MovementSpeed',
+        type: 'INC',
+        value: 6,
+        tags: [{ type: 'Condition', var: 'UsingCharm' }],
+      }),
+    ]);
+    expect(parseModCompositional('20% less Damage taken if you have not been Hit Recently', 'item', { game: 'poe2' })).toEqual([
+      expect.objectContaining({
+        name: 'DamageTaken',
+        type: 'MORE',
+        value: -20,
+        tags: [{ type: 'Condition', var: 'BeenHitRecently', neg: true }],
+      }),
+    ]);
+    expect(parseModCompositional('Gain 21% of Damage as Extra Fire Damage while you are missing Runic Ward', 'item', { game: 'poe2' })).toEqual([
+      expect.objectContaining({
+        name: 'DamageGainAsFire',
+        type: 'BASE',
+        value: 21,
+        tags: [{ type: 'Condition', var: 'MissingWard' }],
+      }),
+    ]);
+    expect(parseModCompositional("41% increased Cold Damage if you've collected a Cold Infusion in the past 8 seconds", 'item', { game: 'poe2' })).toEqual([
+      expect.objectContaining({
+        name: 'ColdDamage',
+        type: 'INC',
+        value: 41,
+        tags: [{ type: 'Condition', var: 'CollectedColdInfusionRecently' }],
+      }),
+    ]);
+    expect(parseModCompositional('25% increased Life Regeneration rate during Effect of any Life Flask', 'item', { game: 'poe2' })).toEqual([
+      expect.objectContaining({
+        name: 'LifeRegen',
+        type: 'INC',
+        value: 25,
+        tags: [{ type: 'Condition', var: 'UsingLifeFlask' }],
+      }),
+    ]);
+    // Signed negative rolls (corrupted/Kalandra items)
+    expect(parseModCompositional('Minions Revive -40% faster', 'item', { game: 'poe2' })).toEqual([
+      expect.objectContaining({
+        name: 'MinionReviveSpeed',
+        type: 'INC',
+        value: -40,
+        keywordFlags: KeywordFlag.Minion,
+      }),
+    ]);
+    expect(parseModCompositional('Recover -1% of maximum Life on Kill', 'item', { game: 'poe2' })).toEqual([
+      expect.objectContaining({
+        name: 'LifeOnKillPercent',
+        type: 'BASE',
+        value: -1,
+      }),
+    ]);
+    // Comma-optional capped multipliers & PoE 2 1.0 PerStat/Multipliers
+    expect(
+      parseModCompositional('10% increased Movement Speed for each Poison on you up to a maximum of 50%', 'item', { game: 'poe2' }),
+    ).toEqual([
+      expect.objectContaining({
+        name: 'MovementSpeed',
+        type: 'INC',
+        value: 10,
+        tags: [expect.objectContaining({ type: 'Multiplier', var: 'PoisonStack', limit: 50, limitTotal: true })],
+      }),
+    ]);
+    expect(
+      parseModCompositional('5% increased Attack Damage for each Minion in your Presence, up to a maximum of 80%', 'item', { game: 'poe2' }),
+    ).toEqual([
+      expect.objectContaining({
+        name: 'Damage',
+        type: 'INC',
+        value: 5,
+        flags: ModFlag.Attack,
+        tags: [expect.objectContaining({ type: 'Multiplier', var: 'MinionInPresence', limit: 80, limitTotal: true })],
+      }),
+    ]);
+    expect(
+      parseModCompositional('+3 to Spirit per Idol socketed in your Equipment', 'item', { game: 'poe2' }),
+    ).toEqual([
+      expect.objectContaining({
+        name: 'Spirit',
+        type: 'BASE',
+        value: 3,
+        tags: [{ type: 'Multiplier', var: 'IdolsInEquipment' }],
+      }),
+    ]);
+    expect(
+      parseModCompositional('1% increased Attack Damage per 200 of the lowest of Armour and Evasion Rating', 'item', { game: 'poe2' }),
+    ).toEqual([
+      expect.objectContaining({
+        name: 'Damage',
+        type: 'INC',
+        value: 1,
+        flags: ModFlag.Attack,
+        tags: [{ type: 'PerStat', stat: 'LowestArmourEvasion', div: 200 }],
+      }),
+    ]);
+
+    // Review regression: "Projectiles cannot Pierce" must NOT force ModFlag.Spell; omitted game defaults to PoE 1
+    expect(
+      parseModCompositional('Projectiles cannot Pierce', 'item', { game: 'poe2' }),
+    ).toEqual([
+      expect.objectContaining({
+        name: 'CannotPierce',
+        type: 'FLAG',
+        value: true,
+        flags: ModFlag.Projectile,
+      }),
+    ]);
+    expect(
+      parseModCompositional('Projectiles from Spells cannot Pierce', 'item', { game: 'poe2' }),
+    ).toEqual([
+      expect.objectContaining({
+        name: 'CannotPierce',
+        type: 'FLAG',
+        value: true,
+        flags: ModFlag.Spell | ModFlag.Projectile,
+      }),
+    ]);
+    expect(parseModCompositional('You have no Critical Damage Bonus', 'item')).toEqual([]);
+    expect(parseModCompositional('Instant Recovery', 'item')).toEqual([]);
+  });
 });

@@ -401,15 +401,20 @@ describe('characterImporter (Tencent CN & GGG PoE 1/2 resilience)', () => {
     expect(bodyItem.explicits.every((m) => typeof m === 'string')).toBe(true);
     expect(bodyItem.implicits).toEqual([
       'Life and Mana Modifiers have 8% increased effect',
-      '+24 最大生命',
+      '+24 to maximum Life',
     ]);
     expect(bodyItem.explicits).toContain('+110 to maximum Life');
     expect(bodyItem.explicits).toContain('+45% to Fire Resistance');
-    expect(bodyItem.explicits).toContain('+38% 冰霜抗性');
-    expect(bodyItem.explicits).toContain('+30 力量');
-    expect(bodyItem.explicits).toContain('+25 智慧');
-    expect(bodyItem.explicits).toContain('+18% 混沌抗性');
+    expect(bodyItem.explicits).toContain('+38% to Cold Resistance');
+    expect(bodyItem.explicits).toContain('+30 to Strength');
+    expect(bodyItem.explicits).toContain('+25 to Intelligence');
+    expect(bodyItem.explicits).toContain('+18% to Chaos Resistance');
     expect(bodyItem.explicits).toContain('+22% to Lightning Resistance');
+    expect(bodyItem.rawText).toContain('{enchant}Life and Mana Modifiers have 8% increased effect');
+    expect(bodyItem.rawText).toContain('{fractured}+110 to maximum Life');
+    expect(bodyItem.rawText).toContain('{crafted}+22% to Lightning Resistance');
+    expect(bodyItem.modLines).toContainEqual({ line: '+110 to maximum Life', bucket: 'explicit', fractured: true });
+    expect(bodyItem.modLines).toContainEqual({ line: '+22% to Lightning Resistance', bucket: 'explicit', crafted: true });
 
     // Socketed gems parsed with numeric CN property values
     expect(build.skills.length).toBeGreaterThanOrEqual(1);
@@ -485,7 +490,12 @@ describe('GGG catalyst quality properties', () => {
         ],
       }) });
       const item = build.items[build.equipped['Ring 1']!]!;
-      expect(item).toMatchObject({ quality: 0, catalyst: 'Attack Modifiers', catalystQuality: 20, explicits: ['+37% to Lightning Resistance'] });
+      expect(item).toMatchObject({
+        quality: 0,
+        catalyst: game === 'poe2' ? 'Reaver' : 'Attack Modifiers',
+        catalystQuality: 20,
+        explicits: ['+37% to Lightning Resistance'],
+      });
       for (const slot of ['Helmet', 'Body Armour', 'Gloves', 'Boots'] as const) {
         const plain = build.items[build.equipped[slot]!]!;
         expect(plain.quality).toBe(20);
@@ -519,5 +529,120 @@ describe('GGG catalyst quality properties', () => {
     expect(endgame.config.enemyIsBoss).toBe('Guardian');
     expect(endgame.config.enemyLevel).toBe(game === 'poe2' ? 85 : 84);
     expect(endgame.config.enemyFireResist).toBe(game === 'poe2' ? 30 : 40);
+  });
+
+  it('imports PoE 2 OAuth equipment socketed runes/idols/jewels, flags, metadata, grantedSkills, CJK normalization, and new slots', () => {
+    const build = parseCharacterJsonToBuild({
+      itemsJson: {
+        character: {
+          name: 'Poe2CanonicalHero',
+          class: 'Stormweaver',
+          level: 94,
+          equipment: [
+            {
+              id: 'body-aug',
+              inventoryId: 'BodyArmour',
+              name: 'Augment Garb',
+              baseType: 'Expert Plumed Focus',
+              frameType: 2,
+              ilvl: 82,
+              doubleCorrupted: true,
+              sanctified: true,
+              mirrored: true,
+              sockets: [{ group: 0, type: 'rune' }, { group: 1, type: 'rune' }, { group: 2, type: 'jewel' }],
+              socketedItems: [
+                { baseType: '完美钢铁符文' },
+                { baseType: 'Fox Idol' },
+                {
+                  baseType: '翡翠',
+                  explicitMods: [{ description: '+12% 闪电抗性', flags: { fractured: true } }],
+                },
+                { baseType: 'Spark', frameType: 4 },
+              ],
+              runeMods: ['[ShamanOnlyMods|羁绊]： +40 生命上限'],
+              explicitMods: [
+                { description: '镶嵌的增幅器物品效果提高 40%' },
+                { description: '+25 力量', flags: { desecrated: true } },
+                { description: '+18 敏捷', flags: { mutated: true } },
+                { description: '+30 生命上限', flags: { crafted: true } },
+              ],
+            },
+            {
+              id: 'sceptre-grant',
+              inventoryId: 'Offhand',
+              name: 'Granted Sceptre',
+              baseType: 'Rattling Sceptre',
+              frameType: 2,
+              properties: [{ name: 'Spirit', values: [['150', 1]] }],
+              grantedSkills: [{ name: 'Grants Skill', values: [['Level 18 Sigil of Power', 0]] }],
+              explicitMods: ['50% increased Spirit', '+30 to Spirit'],
+            },
+            {
+              id: 'belt-charms',
+              inventoryId: 'Belt',
+              name: 'Charm Belt',
+              baseType: 'Fine Belt',
+              frameType: 2,
+              properties: [{ name: 'Charm Slots', values: [['3', 0]] }],
+            },
+            { id: 'arm-item', inventoryId: 'IncursionArm', baseType: 'Example Arm' },
+            { id: 'leg-item', inventoryId: 'IncursionLeg', baseType: 'Example Leg' },
+            { id: 'chakra-item', inventoryId: 'Chakra', baseType: 'Example Chakra' },
+            { id: 'coin-1', inventoryId: 'AssassinCoin1', baseType: "Prospero's Coin" },
+            { id: 'coin-2', inventoryId: 'AssassinCoin2', baseType: "Prospero's Coin" },
+            { id: 'charm-4', inventoryId: 'Charm4', baseType: 'Stone Charm' },
+          ],
+          skills: [{ baseType: 'Spark' }],
+        },
+      },
+    });
+
+    const body = build.items[build.equipped['Body Armour']!]!;
+    expect(body.baseName).toBe('Expert Plumed Focus');
+    expect(body.itemLevel).toBe(82);
+    expect(body.sockets).toBe('S S J');
+    expect(body.socketCount).toBe(2);
+    expect(body.jewelSocketCount).toBe(1);
+    expect(body.filledSocketCount).toBe(2);
+    expect(body.runes).toEqual(['Perfect Iron Rune', 'Fox Idol']);
+    expect(body.corrupted).toBe(true);
+    expect(body.doubleCorrupted).toBe(true);
+    expect(body.sanctified).toBe(true);
+    expect(body.mirrored).toBe(true);
+    expect(body.implicits).toContain('Bonded: +40 to maximum Life');
+    expect(body.explicits).toContain('40% increased effect of Socketed Augment Items');
+    expect(body.explicits).toContain('+12% to Lightning Resistance');
+    expect(body.explicits).toContain('+25 to Strength');
+    expect(body.explicits).toContain('+18 to Dexterity');
+    expect(body.explicits).toContain('+30 to maximum Life');
+    expect(body.modLines).toContainEqual({ line: 'Bonded: +40 to maximum Life', bucket: 'rune', bonded: true });
+    expect(body.modLines).toContainEqual({ line: '+12% to Lightning Resistance', bucket: 'explicit', fractured: true });
+    expect(body.modLines).toContainEqual({ line: '+25 to Strength', bucket: 'explicit', desecrated: true });
+    expect(body.modLines).toContainEqual({ line: '+18 to Dexterity', bucket: 'explicit', mutated: true });
+    expect(body.modLines).toContainEqual({ line: '+30 to maximum Life', bucket: 'explicit', crafted: true });
+    expect(body.rawText).toContain('Rune: Perfect Iron Rune');
+    expect(body.rawText).toContain('Twice Corrupted');
+    expect(body.rawText).toContain('Sanctified');
+    expect(body.rawText).toContain('Mirrored');
+    // OAuth skill gems come strictly from `character.skills`, not `equipment[].socketedItems`.
+    expect(build.skills).toHaveLength(1);
+
+    const sceptre = build.items[build.equipped['Weapon 2']!]!;
+    expect(sceptre.spiritBase).toBe(150);
+    expect(sceptre.implicits).toContain('+150 to Spirit');
+    expect(sceptre.implicits).toContain('Grants Skill: Level 18 Sigil of Power');
+    expect(sceptre.grantedSkills).toEqual([{ name: 'Sigil of Power', level: 18 }]);
+    expect(sceptre.explicits).not.toContain('+30 to Spirit');
+
+    const belt = build.items[build.equipped.Belt!]!;
+    expect(belt.charmSlots).toBe(3);
+    expect(belt.rawText).toContain('Charm Slots: 3');
+
+    expect(build.equipped.Arm).toBe('ggg_arm-item');
+    expect(build.equipped.Leg).toBe('ggg_leg-item');
+    expect((build.equipped as Record<string, string | undefined>).Chakra).toBe('ggg_chakra-item');
+    expect(build.equipped["Prospero's Coin 1"]).toBe('ggg_coin-1');
+    expect(build.equipped["Prospero's Coin 2"]).toBe('ggg_coin-2');
+    expect(build.equipped['Charm 4']).toBe('ggg_charm-4');
   });
 });

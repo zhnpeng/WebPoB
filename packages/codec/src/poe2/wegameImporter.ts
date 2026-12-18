@@ -5,6 +5,7 @@ import type {
   GemDefinition,
   GemInstance,
   Item,
+  ItemGrantedSkillRef,
   ItemRarity,
   PassiveNodeVariantEffect,
   SkillGroup,
@@ -29,6 +30,7 @@ import {
   resolveCanonicalPassiveNodeId,
 } from '@webpob/data';
 import { normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
+import { buildItemViaCanonicalPipeline } from '../canonicalItemBuilder.js';
 import { parseCatalystQualityProperty } from '../itemParser.js';
 import { RemoteBuildFetchError } from '../pobCode.js';
 import {
@@ -40,7 +42,7 @@ import {
 } from './exportMetadata.js';
 
 const normalizeStatLineToEn = (line: string): string => {
-  let en = normalizeStatLineToPoe2En(line, { target: 'import' });
+  let en = normalizeStatLineToPoe2En(line, { target: 'import', item: true });
   if (/[\u4e00-\u9fff]/.test(en)) {
     en = en
       .replace(
@@ -94,9 +96,16 @@ export interface WeGameRawSocketedItem {
   typeLine?: string;
   rarity?: string;
   frameType?: number;
+  corrupted?: boolean | number | string;
   properties?: WeGameProperty[];
+  enchantMods?: Array<string | WeGameModEntry>;
   implicitMods?: Array<string | WeGameModEntry>;
+  corruptedMods?: Array<string | WeGameModEntry>;
+  fracturedMods?: Array<string | WeGameModEntry>;
+  desecratedMods?: Array<string | WeGameModEntry>;
+  mutatedMods?: Array<string | WeGameModEntry>;
   explicitMods?: Array<string | WeGameModEntry>;
+  craftedMods?: Array<string | WeGameModEntry>;
 }
 
 export interface WeGameRawEquipment {
@@ -108,9 +117,21 @@ export interface WeGameRawEquipment {
   frameType?: number;
   rarity?: string;
   ilvl?: number;
+  corrupted?: boolean | number | string;
+  is_corrupted?: boolean | number | string;
+  isCorrupted?: boolean | number | string;
+  doubleCorrupted?: boolean | number | string;
+  twiceCorrupted?: boolean | number | string;
+  sanctified?: boolean | number | string;
+  is_sanctified?: boolean | number | string;
+  isSanctified?: boolean | number | string;
+  mirrored?: boolean | number | string;
+  duplicated?: boolean | number | string;
+  is_mirrored?: boolean | number | string;
+  requirements?: WeGameProperty[];
   properties?: WeGameProperty[];
   grantedSkills?: WeGameProperty[];
-  sockets?: Array<{ group?: number; type?: string }>;
+  sockets?: Array<{ group?: number; type?: string; sColour?: string }>;
   socketedItems?: WeGameRawSocketedItem[];
   implicitMods?: Array<string | WeGameModEntry>;
   explicitMods?: Array<string | WeGameModEntry>;
@@ -118,6 +139,9 @@ export interface WeGameRawEquipment {
   runeMods?: Array<string | WeGameModEntry>;
   craftedMods?: Array<string | WeGameModEntry>;
   fracturedMods?: Array<string | WeGameModEntry>;
+  desecratedMods?: Array<string | WeGameModEntry>;
+  mutatedMods?: Array<string | WeGameModEntry>;
+  corruptedMods?: Array<string | WeGameModEntry>;
 }
 
 export interface WeGameSkillOverride {
@@ -139,12 +163,22 @@ export interface WeGameRawJewelSlot {
     name?: string;
     rarity?: number;
     level?: number;
+    ilvl?: number;
     corrupted?: boolean | number | string;
     is_corrupted?: boolean | number | string;
     isCorrupted?: boolean | number | string;
+    doubleCorrupted?: boolean | number | string;
+    twiceCorrupted?: boolean | number | string;
+    sanctified?: boolean | number | string;
+    mirrored?: boolean | number | string;
+    enchantMods?: Array<string | WeGameModEntry>;
     implicitMods?: Array<string | WeGameModEntry>;
     corruptedMods?: Array<string | WeGameModEntry>;
-    mod_descriptions?: Array<{ type?: number; values?: string[] }>;
+    fracturedMods?: Array<string | WeGameModEntry>;
+    desecratedMods?: Array<string | WeGameModEntry>;
+    mutatedMods?: Array<string | WeGameModEntry>;
+    craftedMods?: Array<string | WeGameModEntry>;
+    mod_descriptions?: Array<{ type?: number | string; values?: Array<string | WeGameModEntry> }>;
   };
 }
 
@@ -224,6 +258,78 @@ export function cleanWeGameMarkup(raw?: string | null): string {
     .trim();
 }
 
+const WEGAME_DANGLING_WRAP_RE =
+  /\b(?:for|per|between|while|among|with|from|into|of|to|an|or|and|is|are|as|than|their|your|if|when|until|without|containing)$/i;
+
+function splitAndJoinWeGameLines(text: string): string[] {
+  const parts = text
+    .split(/\r?\n/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (parts.length <= 1) return parts;
+  const merged: string[] = [];
+  for (const part of parts) {
+    if (merged.length > 0) {
+      const prev = merged[merged.length - 1]!;
+      const prevBody = prev.replace(/\{[^}]+\}/g, '').trim();
+      const curBody = part.replace(/\{[^}]+\}/g, '').trim();
+      if (curBody && (/^[a-z]/.test(curBody) || WEGAME_DANGLING_WRAP_RE.test(prevBody))) {
+        merged[merged.length - 1] = `${prev} ${curBody}`;
+        continue;
+      }
+    }
+    merged.push(part);
+  }
+  return merged;
+}
+
+function isWeGameTruthyFlag(value: unknown): boolean {
+  if (value === true) return true;
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0;
+  if (typeof value === 'string') {
+    return /^(?:true|1|yes|corrupted|twice corrupted|sanctified|mirrored|已腐化|双重腐化|雙重腐化|已圣化|已聖化|已复制|已複製)$/i.test(
+      value.trim(),
+    );
+  }
+  return false;
+}
+
+type WeGameModBucketKey =
+  | 'enchantMods'
+  | 'runeMods'
+  | 'implicitMods'
+  | 'fracturedMods'
+  | 'desecratedMods'
+  | 'mutatedMods'
+  | 'explicitMods'
+  | 'craftedMods';
+
+interface BucketedWeGameMods {
+  enchantMods: string[];
+  runeMods: string[];
+  implicitMods: string[];
+  fracturedMods: string[];
+  desecratedMods: string[];
+  mutatedMods: string[];
+  explicitMods: string[];
+  craftedMods: string[];
+  corrupted: boolean;
+}
+
+function createEmptyWeGameBuckets(): BucketedWeGameMods {
+  return {
+    enchantMods: [],
+    runeMods: [],
+    implicitMods: [],
+    fracturedMods: [],
+    desecratedMods: [],
+    mutatedMods: [],
+    explicitMods: [],
+    craftedMods: [],
+    corrupted: false,
+  };
+}
+
 function extractModLines(
   list?: Array<string | WeGameModEntry>,
   notableEnByNorm?: Map<string, string>,
@@ -293,36 +399,78 @@ function extractModLines(
     // "[DeliriumAnoint_Paragon|典范]" and "[LegacyOfBismuth|灰岩] 继承" are preserved before bracket stripping.
     let en = normalizeStatLineToEn(raw);
     if (!en) continue;
-    if (notableEnByNorm && /^Allocates\s+/i.test(en)) {
-      const target = en.replace(/^Allocates\s+/i, '').trim();
-      const normKey = target.toLowerCase().replace(/[^a-z0-9]/g, '');
-      const exact = notableEnByNorm.get(normKey);
-      if (exact) {
-        en = `Allocates ${exact}`;
+    for (let single of splitAndJoinWeGameLines(en)) {
+      if (notableEnByNorm && /^Allocates\s+/i.test(single)) {
+        const target = single.replace(/^Allocates\s+/i, '').trim();
+        const normKey = target.toLowerCase().replace(/[^a-z0-9]/g, '');
+        const exact = notableEnByNorm.get(normKey);
+        if (exact) {
+          single = `Allocates ${exact}`;
+        }
       }
+      out.push(single);
     }
-    out.push(en);
   }
   return out;
 }
 
+function collectBucketedWeGameMods(
+  list: Array<string | WeGameModEntry> | undefined,
+  defaultBucket: WeGameModBucketKey,
+  out: BucketedWeGameMods,
+  notableEnByNorm?: Map<string, string>,
+  notableEnByZh?: Map<string, string>,
+): void {
+  if (!Array.isArray(list)) return;
+  for (const entry of list) {
+    let targetBucket: WeGameModBucketKey = defaultBucket;
+    let extraPrefix = '';
+    if (typeof entry !== 'string' && entry?.flags) {
+      const f = entry.flags;
+      if (isWeGameTruthyFlag(f.corrupted) || isWeGameTruthyFlag(f.is_corrupted)) out.corrupted = true;
+      if (isWeGameTruthyFlag(f.enchant)) targetBucket = 'enchantMods';
+      else if (isWeGameTruthyFlag(f.rune)) targetBucket = 'runeMods';
+      else if (isWeGameTruthyFlag(f.fractured)) targetBucket = 'fracturedMods';
+      else if (isWeGameTruthyFlag(f.desecrated)) targetBucket = 'desecratedMods';
+      else if (isWeGameTruthyFlag(f.mutated)) targetBucket = 'mutatedMods';
+      else if (isWeGameTruthyFlag(f.crafted)) targetBucket = 'craftedMods';
+      if (isWeGameTruthyFlag(f.unscalable)) extraPrefix += '{unscalable}';
+      if (isWeGameTruthyFlag(f.bonded)) extraPrefix += '{bonded}';
+    }
+    const lines = extractModLines([entry], notableEnByNorm, notableEnByZh);
+    for (const line of lines) {
+      out[targetBucket].push(`${extraPrefix}${line}`);
+    }
+  }
+}
+
 function isWeGameSocketedJewel(si: WeGameRawSocketedItem): boolean {
-  const base = cleanWeGameMarkup(si.baseType || si.typeLine || si.name);
-  const propNames = (si.properties ?? []).map((p) => cleanWeGameMarkup(p.name)).join(' ');
+  const base = toSimplifiedZh(cleanWeGameMarkup(si.baseType || si.typeLine || si.name));
+  const propNames = (si.properties ?? []).map((p) => toSimplifiedZh(cleanWeGameMarkup(p.name))).join(' ');
   if (/珠宝|Jewel/i.test(propNames)) return true;
-  if (/^(?:宝钻|红玉|翠绿|蓝玉|钻石|蓝宝石|绿宝石|红宝石|失落的(?:红玉|翠绿|蓝玉)|永恒珠宝|Time-Lost|Timeless|Ruby|Emerald|Sapphire|Diamond)$/i.test(base)) {
+  if (
+    /^(?:宝钻|红玉|翡翠|翠绿|蓝玉|钻石|蓝宝石|绿宝石|红宝石|失落的(?:宝钻|红玉|翡翠|翠绿|蓝玉)|永恒珠宝|Time-Lost(?:\s+(?:Ruby|Emerald|Sapphire|Diamond))?|Timeless(?:\s+Jewel)?|Ruby|Emerald|Sapphire|Diamond)(?:\s+Jewel)?$/i.test(
+      base,
+    )
+  ) {
     return true;
   }
-  return /珠宝|Jewel/i.test(base);
+  return /珠宝|\bJewel\b/i.test(base);
 }
 
 function isWeGameGrantedSkillSocket(si: WeGameRawSocketedItem): boolean {
   // WeGame includes item-granted active skills in `socketedItems` with no mods & no rune/jewel base
   const hasMods =
     (Array.isArray(si.explicitMods) && si.explicitMods.length > 0) ||
-    (Array.isArray(si.implicitMods) && si.implicitMods.length > 0);
-  const base = cleanWeGameMarkup(si.baseType || si.typeLine || si.name);
-  const isAugment = /Rune|Idol|Soul Core|符文|神像|灵魂核心|灵魂之核/i.test(base);
+    (Array.isArray(si.implicitMods) && si.implicitMods.length > 0) ||
+    (Array.isArray(si.enchantMods) && si.enchantMods.length > 0) ||
+    (Array.isArray(si.fracturedMods) && si.fracturedMods.length > 0) ||
+    (Array.isArray(si.desecratedMods) && si.desecratedMods.length > 0) ||
+    (Array.isArray(si.mutatedMods) && si.mutatedMods.length > 0) ||
+    (Array.isArray(si.craftedMods) && si.craftedMods.length > 0) ||
+    (Array.isArray(si.corruptedMods) && si.corruptedMods.length > 0);
+  const base = toSimplifiedZh(cleanWeGameMarkup(si.baseType || si.typeLine || si.name));
+  const isAugment = /Rune|Idol|Soul Core|符文|雕像|神像|灵魂核心|灵魂之核/i.test(base);
   return !hasMods && !isAugment && !isWeGameSocketedJewel(si);
 }
 
@@ -381,7 +529,8 @@ function inferWeaponType(
   if (/匕首|短匕|Dagger|Kris/i.test(joined)) return { weaponType: 'Dagger', twoHanded: false };
   if (/爪|Claw/i.test(joined)) return { weaponType: 'Claw', twoHanded: false };
   if (/斧|Axe/i.test(joined)) return { weaponType: 'Axe', twoHanded: /双手|Two Hand/i.test(joined) };
-  if (/锤|权杖|Mace|Sceptre|Flail/i.test(joined)) {
+  if (/连枷|Flail/i.test(joined)) return { weaponType: 'Flail', twoHanded: false };
+  if (/锤|权杖|Mace|Sceptre/i.test(joined)) {
     return { weaponType: 'Mace', twoHanded: /双手|Two Hand/i.test(joined) };
   }
   return { weaponType: 'Sword', twoHanded: /双手|Two Hand/i.test(joined) };
@@ -397,6 +546,7 @@ function parseWeGameItemProperties(
   armour?: ArmourBaseStats;
   weapon?: WeaponBaseStats;
   spirit?: number;
+  charmSlots?: number;
   isCharm: boolean;
 } {
   let quality = 0;
@@ -407,6 +557,7 @@ function parseWeGameItemProperties(
   let ward = 0;
   let blockChance: number | undefined;
   let spirit: number | undefined;
+  let charmSlots: number | undefined;
   let physRange: [number, number] | null = null;
   const elementalDamage: Partial<Record<'Fire' | 'Cold' | 'Lightning' | 'Chaos', [number, number]>> = {};
   let critChance: number | null = null;
@@ -414,14 +565,17 @@ function parseWeGameItemProperties(
   let isCharm = false;
 
   for (const prop of props ?? []) {
-    const name = cleanWeGameMarkup(prop.name);
+    const name = toSimplifiedZh(cleanWeGameMarkup(prop.name));
     const val0 = prop.values?.[0]?.[0];
-    const parsedCatalyst = parseCatalystQualityProperty(name, val0);
+    const parsedCatalyst = parseCatalystQualityProperty(name, val0, 'poe2');
 
     if (parsedCatalyst) {
       catalystProps = parsedCatalyst;
     } else if (name === '咒符' || /^Charm$/i.test(name)) {
       isCharm = true;
+    } else if (/^(?:咒符栏|咒符槽|护符栏|护符槽|Charm Slots)$/i.test(name) && val0) {
+      const v = parseFirstNumber(val0);
+      if (v !== null && v > 0) charmSlots = Math.round(v);
     } else if (/品质|Quality/i.test(name)) {
       const q = parseFirstNumber(val0);
       if (q !== null) quality = Math.round(q);
@@ -434,10 +588,10 @@ function parseWeGameItemProperties(
     } else if (/^(?:能量护盾|Energy Shield)$/i.test(name) && val0) {
       const v = parseFirstNumber(val0);
       if (v !== null) energyShield = v;
-    } else if (/^(?:符文结界|结界|Ward)$/i.test(name) && val0) {
+    } else if (/^(?:符文结界|结界|Runic Ward|Ward)$/i.test(name) && val0) {
       const v = parseFirstNumber(val0);
       if (v !== null) ward = v;
-    } else if (/格挡几率|Chance to Block/i.test(name) && val0) {
+    } else if (/格挡几率|格挡率|Chance to Block|Block Chance/i.test(name) && val0) {
       const v = parseFirstNumber(val0);
       if (v !== null) blockChance = v;
     } else if ((/^(?:精魂|Spirit)$/i.test(name) || prop.type === 25) && val0) {
@@ -458,6 +612,8 @@ function parseWeGameItemProperties(
       const r = parseRange(val0);
       if (r) elementalDamage.Chaos = r;
     } else if (/元素伤害|Elemental Damage/i.test(name)) {
+      const untaggedOrder: Array<'Fire' | 'Cold' | 'Lightning'> = ['Fire', 'Cold', 'Lightning'];
+      let untaggedIdx = 0;
       for (const pair of prop.values ?? []) {
         const r = parseRange(pair[0]);
         if (!r) continue;
@@ -467,9 +623,16 @@ function parseWeGameItemProperties(
         else if (code === 5) elementalDamage.Cold = r;
         else if (code === 6) elementalDamage.Lightning = r;
         else if (code === 7) elementalDamage.Chaos = r;
-        else elementalDamage.Lightning = r;
+        else {
+          const target =
+            untaggedOrder.find((dt) => !elementalDamage[dt]) ??
+            untaggedOrder[Math.min(untaggedIdx, untaggedOrder.length - 1)]!;
+          untaggedIdx++;
+          const prev = elementalDamage[target];
+          elementalDamage[target] = prev ? [prev[0] + r[0], prev[1] + r[1]] : r;
+        }
       }
-    } else if (/暴击率|暴击几率|Critical Strike Chance/i.test(name) && val0) {
+    } else if (/暴击率|暴击几率|Critical (?:Strike|Hit) Chance/i.test(name) && val0) {
       const v = parseFirstNumber(val0);
       if (v !== null) critChance = v;
     } else if (/每秒攻击次数|Attacks per Second/i.test(name) && val0) {
@@ -504,7 +667,7 @@ function parseWeGameItemProperties(
         }
       : undefined;
 
-  return { quality, ...catalystProps, armour: armourStats, weapon: weaponStats, spirit, isCharm };
+  return { quality, ...catalystProps, armour: armourStats, weapon: weaponStats, spirit, charmSlots, isCharm };
 }
 
 const WEGAME_INVENTORY_TO_SLOT: Record<string, EquipmentSlotId> = {
@@ -525,6 +688,22 @@ const WEGAME_INVENTORY_TO_SLOT: Record<string, EquipmentSlotId> = {
   AssassinCoin1: "Prospero's Coin 1",
   AssassinCoin2: "Prospero's Coin 2",
   Belt: 'Belt',
+  IncursionArm: 'Arm',
+  IncursionLeg: 'Leg',
+  Arm: 'Arm',
+  Leg: 'Leg',
+  Chakra: 'Chakra' as EquipmentSlotId,
+  Graft: 'Graft 1',
+  Graft1: 'Graft 1',
+  Graft2: 'Graft 2',
+  BrequelGrafts: 'Graft 1',
+  BrequelGrafts2: 'Graft 2',
+  Charm1: 'Charm 1',
+  Charm2: 'Charm 2',
+  Charm3: 'Charm 3',
+  Charm4: 'Charm 4',
+  Charm5: 'Charm 5',
+  Charm6: 'Charm 6',
 };
 
 type GemCategoryPref = 'active' | 'support';
@@ -971,25 +1150,53 @@ export function parseWeGamePoe2BuildWithDiagnostics(
         twoHanded: fallbackStats.weapon.twoHanded,
       } : {}) }
       : fallbackStats?.weapon;
-    const armourStats = parsedProps.armour ?? fallbackStats?.armour;
+    const armourStats = parsedProps.armour
+      ? {
+          ...parsedProps.armour,
+          ...(parsedProps.armour.blockChance === undefined && fallbackStats?.armour?.blockChance !== undefined
+            ? { blockChance: fallbackStats.armour.blockChance }
+            : {}),
+        }
+      : fallbackStats?.armour;
     const localStatsPrecomputed = Boolean(parsedProps.weapon || parsedProps.armour);
 
     const hasPrecomputedSpiritProp = Boolean(parsedProps.spirit && parsedProps.spirit > 0);
-    const filterLocalSpiritLine = (line: string): boolean =>
-      !(hasPrecomputedSpiritProp && /(?:该装备|此装备|此物品)?(?:精魂|Spirit)(?:提高|增加)\s*\d+%|^\d+%\s*increased Spirit$/i.test(line));
+    const isSceptreBase = /\bSceptre\b/i.test(baseName) || /权杖|權杖/.test(rawBaseZh);
+    const filterLocalSpiritLine = (line: string): boolean => {
+      if (!hasPrecomputedSpiritProp) return true;
+      const clean = line.replace(/\{[^}]*\}/g, '').trim();
+      if (/(?:该装备|此装备|此物品)?(?:精魂|Spirit)(?:提高|增加|降低|减少|減少)\s*\d+(?:\.\d+)?%/i.test(clean)) return false;
+      if (/^\d+(?:\.\d+)?%\s*(?:increased|reduced|less)\s+Spirit$/i.test(clean)) return false;
+      if (isSceptreBase && /^(?:\+\d+\s*(?:点|點)?(?:最大)?(?:精魂|to\s+Spirit)|(?:最大)?精魂\s*\+?\d+)$/i.test(clean)) return false;
+      return true;
+    };
 
-    // Extract any equipment-socketed Jewels (e.g. PoE 2 0.5 Grafted / Cardigan's Jewel sockets inside Gloves/Rings)
-    const equipSocketedJewelMods: string[] = [];
+    const mods = createEmptyWeGameBuckets();
+    collectBucketedWeGameMods(rawEq.enchantMods, 'enchantMods', mods, notableEnByNorm, notableEnByZh);
+    collectBucketedWeGameMods(rawEq.corruptedMods, 'implicitMods', mods, notableEnByNorm, notableEnByZh);
+    collectBucketedWeGameMods(rawEq.implicitMods, 'implicitMods', mods, notableEnByNorm, notableEnByZh);
+    collectBucketedWeGameMods(rawEq.runeMods, 'runeMods', mods, notableEnByNorm, notableEnByZh);
+    collectBucketedWeGameMods(rawEq.fracturedMods, 'fracturedMods', mods, notableEnByNorm, notableEnByZh);
+    collectBucketedWeGameMods(rawEq.desecratedMods, 'desecratedMods', mods, notableEnByNorm, notableEnByZh);
+    collectBucketedWeGameMods(rawEq.mutatedMods, 'mutatedMods', mods, notableEnByNorm, notableEnByZh);
+    collectBucketedWeGameMods(rawEq.explicitMods, 'explicitMods', mods, notableEnByNorm, notableEnByZh);
+    collectBucketedWeGameMods(rawEq.craftedMods, 'craftedMods', mods, notableEnByNorm, notableEnByZh);
+
+    // Extract any equipment-socketed Jewels (e.g. PoE 2 0.5/1.0 Grafted / Cardigan's Jewel sockets)
     const runes: string[] = [];
     let nonSkillSocketedCount = 0;
     for (const si of rawEq.socketedItems ?? []) {
       if (isWeGameGrantedSkillSocket(si)) continue;
       nonSkillSocketedCount++;
       if (isWeGameSocketedJewel(si)) {
-        equipSocketedJewelMods.push(
-          ...extractModLines(si.implicitMods, notableEnByNorm, notableEnByZh),
-          ...extractModLines(si.explicitMods, notableEnByNorm, notableEnByZh),
-        );
+        collectBucketedWeGameMods(si.enchantMods, 'enchantMods', mods, notableEnByNorm, notableEnByZh);
+        collectBucketedWeGameMods(si.corruptedMods, 'implicitMods', mods, notableEnByNorm, notableEnByZh);
+        collectBucketedWeGameMods(si.implicitMods, 'implicitMods', mods, notableEnByNorm, notableEnByZh);
+        collectBucketedWeGameMods(si.fracturedMods, 'fracturedMods', mods, notableEnByNorm, notableEnByZh);
+        collectBucketedWeGameMods(si.desecratedMods, 'desecratedMods', mods, notableEnByNorm, notableEnByZh);
+        collectBucketedWeGameMods(si.mutatedMods, 'mutatedMods', mods, notableEnByNorm, notableEnByZh);
+        collectBucketedWeGameMods(si.explicitMods, 'explicitMods', mods, notableEnByNorm, notableEnByZh);
+        collectBucketedWeGameMods(si.craftedMods, 'craftedMods', mods, notableEnByNorm, notableEnByZh);
       } else {
         const rawAugment = cleanWeGameMarkup(si.baseType || si.typeLine || si.name);
         if (rawAugment) {
@@ -998,7 +1205,28 @@ export function parseWeGamePoe2BuildWithDiagnostics(
         }
       }
     }
-    const socketCount = Array.isArray(rawEq.sockets) && rawEq.sockets.length > 0 ? rawEq.sockets.length : undefined;
+
+    let sockets: string | undefined;
+    let socketCount: number | undefined;
+    let jewelSocketCount: number | undefined;
+    if (Array.isArray(rawEq.sockets) && rawEq.sockets.length > 0) {
+      const tokens: string[] = [];
+      let sCount = 0;
+      let jCount = 0;
+      for (const s of rawEq.sockets) {
+        const kind = `${s?.type ?? ''} ${s?.sColour ?? ''}`.trim();
+        if (/^(?:j|jewel|abyss|a)$/i.test(kind) || /\bjewel\b/i.test(kind)) {
+          tokens.push('J');
+          jCount++;
+        } else {
+          tokens.push('S');
+          sCount++;
+        }
+      }
+      sockets = tokens.join(' ');
+      if (sCount > 0) socketCount = sCount;
+      if (jCount > 0) jewelSocketCount = jCount;
+    }
     const filledSocketCount =
       nonSkillSocketedCount > 0
         ? socketCount !== undefined
@@ -1006,22 +1234,18 @@ export function parseWeGamePoe2BuildWithDiagnostics(
           : nonSkillSocketedCount
         : undefined;
 
-    const implicits = [
-      ...(hasPrecomputedSpiritProp ? [`+${parsedProps.spirit} to Spirit`] : []),
-      ...extractModLines(rawEq.enchantMods, notableEnByNorm, notableEnByZh).filter(filterLocalSpiritLine),
-      ...extractModLines(rawEq.implicitMods, notableEnByNorm, notableEnByZh).filter(filterLocalSpiritLine),
-      ...extractModLines(rawEq.runeMods, notableEnByNorm, notableEnByZh).filter(filterLocalSpiritLine),
-    ];
-    const explicits = [
-      ...extractModLines(rawEq.fracturedMods, notableEnByNorm, notableEnByZh).filter(filterLocalSpiritLine),
-      ...extractModLines(rawEq.explicitMods, notableEnByNorm, notableEnByZh).filter(filterLocalSpiritLine),
-      ...extractModLines(rawEq.craftedMods, notableEnByNorm, notableEnByZh).filter(filterLocalSpiritLine),
-      ...equipSocketedJewelMods,
-    ];
+    const enchantMods = mods.enchantMods.filter(filterLocalSpiritLine);
+    const runeMods = mods.runeMods.filter(filterLocalSpiritLine);
+    const implicitMods = mods.implicitMods.filter(filterLocalSpiritLine);
+    const fracturedMods = mods.fracturedMods.filter(filterLocalSpiritLine);
+    const desecratedMods = mods.desecratedMods.filter(filterLocalSpiritLine);
+    const mutatedMods = mods.mutatedMods.filter(filterLocalSpiritLine);
+    const explicitMods = mods.explicitMods.filter(filterLocalSpiritLine);
+    const craftedMods = mods.craftedMods.filter(filterLocalSpiritLine);
 
     // Estimate flat Spirit contribution per weapon set so activeWeaponSet picks the Sceptre set when needed
     let itemFlatSpirit = parsedProps.spirit ?? 0;
-    for (const line of [...implicits, ...explicits]) {
+    for (const line of [...enchantMods, ...runeMods, ...implicitMods, ...fracturedMods, ...desecratedMods, ...mutatedMods, ...explicitMods, ...craftedMods]) {
       if (line === `+${parsedProps.spirit} to Spirit`) continue;
       const m = line.match(/^(?:\+(\d+)\s*点?(?:最大)?(?:精魂|to Spirit)|(?:最大)?精魂\s*\+?(\d+))$/i);
       if (m) itemFlatSpirit += Number(m[1] || m[2] || 0);
@@ -1032,46 +1256,105 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     else if (weaponSet === 3) ws3SpiritBonus += itemFlatSpirit;
     else sharedSpiritBonus += itemFlatSpirit;
 
-    // Record weapon-set-specific granted skills (e.g. Weapon2 Staff granting Sigil of Power -> WS2 only)
-    if (
-      weaponSet !== null &&
-      Array.isArray(rawEq.grantedSkills)
-    ) {
-      const targetGrantedSet =
-        weaponSet === 3 ? ws3GrantedGemIds : weaponSet === 2 ? ws2GrantedGemIds : ws1GrantedGemIds;
-      for (const gs of rawEq.grantedSkills) {
-        for (const [rawVal] of gs.values ?? []) {
-          const cleaned = cleanWeGameMarkup(rawVal)
-            .replace(/^(?:等级|等級|Level)\s*\d+\s*/i, '')
-            .replace(/\s*(?:技能|Skill)$/i, '')
-            .trim();
-          const matched = matchGem(cleaned, 'active');
-          if (matched) targetGrantedSet.add(matched.id);
+    // Extract item-granted skills (both for weapon-set scoping AND preserving `Grants Skill:` on item/XML)
+    const itemGrantedSkills: ItemGrantedSkillRef[] = [];
+    const seenGrantKeys = new Set<string>();
+    const targetGrantedSet =
+      weaponSet === 3 ? ws3GrantedGemIds : weaponSet === 2 ? ws2GrantedGemIds : weaponSet === 1 ? ws1GrantedGemIds : undefined;
+    for (const gs of Array.isArray(rawEq.grantedSkills) ? rawEq.grantedSkills : []) {
+      for (const [rawVal] of gs.values ?? []) {
+        const cleanedRaw = cleanWeGameMarkup(rawVal);
+        const mLevel = cleanedRaw.match(/^(?:等级|等級|Level)\s*(\d+)\s*/i);
+        const level = mLevel?.[1] ? Math.max(1, Math.min(40, Math.trunc(Number(mLevel[1])))) : 20;
+        const cleaned = cleanedRaw
+          .replace(/^(?:等级|等級|Level)\s*\d+\s*/i, '')
+          .replace(/\s*(?:技能|Skill)$/i, '')
+          .trim();
+        if (!cleaned) continue;
+        const matched = matchGem(cleaned, 'active');
+        if (matched && targetGrantedSet) targetGrantedSet.add(matched.id);
+        const skillName = matched?.name.en ?? cleaned;
+        const key = skillName.toLowerCase();
+        if (!seenGrantKeys.has(key)) {
+          seenGrantKeys.add(key);
+          itemGrantedSkills.push({ name: skillName, level });
         }
       }
     }
 
+    const doubleCorrupted =
+      isWeGameTruthyFlag(rawEq.doubleCorrupted) ||
+      isWeGameTruthyFlag(rawEq.twiceCorrupted) ||
+      (typeof rawEq.corrupted === 'number' && rawEq.corrupted >= 2);
+    const corrupted =
+      doubleCorrupted ||
+      mods.corrupted ||
+      isWeGameTruthyFlag(rawEq.corrupted) ||
+      isWeGameTruthyFlag(rawEq.is_corrupted) ||
+      isWeGameTruthyFlag(rawEq.isCorrupted) ||
+      (rawEq.corruptedMods?.length ?? 0) > 0;
+    const sanctified =
+      isWeGameTruthyFlag(rawEq.sanctified) ||
+      isWeGameTruthyFlag(rawEq.is_sanctified) ||
+      isWeGameTruthyFlag(rawEq.isSanctified);
+    const mirrored =
+      isWeGameTruthyFlag(rawEq.mirrored) ||
+      isWeGameTruthyFlag(rawEq.duplicated) ||
+      isWeGameTruthyFlag(rawEq.is_mirrored);
+    const itemLevel =
+      typeof rawEq.ilvl === 'number' && Number.isFinite(rawEq.ilvl) && rawEq.ilvl > 0
+        ? Math.trunc(rawEq.ilvl)
+        : undefined;
+    const levelReq = (() => {
+      for (const req of rawEq.requirements ?? []) {
+        const rName = toSimplifiedZh(cleanWeGameMarkup(req.name));
+        if (/^(?:等级|Level)$/i.test(rName) && req.values?.[0]?.[0]) {
+          const n = parseFirstNumber(req.values[0][0]);
+          if (n !== null && n > 0) return Math.trunc(n);
+        }
+      }
+      return undefined;
+    })();
+
     const id = rawEq.id ? `wg_${rawEq.id.slice(0, 12)}` : `wg_item_${itemIdx}`;
-    items[id] = {
+    items[id] = buildItemViaCanonicalPipeline({
+      game,
       id,
+      rarity,
       name,
       ...(rawNameZh !== name ? { nameZh: rawNameZh } : {}),
       baseName,
       ...(rawBaseZh !== baseName ? { baseNameZh: rawBaseZh } : {}),
-      rarity,
       slotType: slot,
       quality: parsedProps.quality,
       ...(parsedProps.catalyst ? { catalyst: parsedProps.catalyst } : {}),
       ...(parsedProps.catalystQuality ? { catalystQuality: parsedProps.catalystQuality } : {}),
-      ...(socketCount !== undefined ? { socketCount, sockets: Array(socketCount).fill('S').join(' ') } : {}),
+      ...(itemLevel !== undefined ? { itemLevel } : {}),
+      ...(levelReq !== undefined ? { levelReq } : {}),
+      ...(sockets ? { sockets } : {}),
+      ...(socketCount !== undefined ? { socketCount } : {}),
+      ...(jewelSocketCount !== undefined ? { jewelSocketCount } : {}),
       ...(filledSocketCount !== undefined ? { filledSocketCount } : {}),
       ...(runes.length > 0 ? { runes } : {}),
+      ...(corrupted ? { corrupted: true } : {}),
+      ...(doubleCorrupted ? { doubleCorrupted: true } : {}),
+      ...(sanctified ? { sanctified: true } : {}),
+      ...(mirrored ? { mirrored: true } : {}),
+      ...(hasPrecomputedSpiritProp ? { spiritBase: parsedProps.spirit } : {}),
+      ...(parsedProps.charmSlots !== undefined ? { charmSlots: parsedProps.charmSlots } : {}),
+      ...(itemGrantedSkills.length > 0 ? { grantedSkills: itemGrantedSkills } : {}),
+      enchantMods,
+      runeMods,
+      implicitMods,
+      fracturedMods,
+      desecratedMods,
+      mutatedMods,
+      explicitMods,
+      craftedMods,
       weaponStats,
       armourStats,
-      implicits,
-      explicits,
       localStatsPrecomputed,
-    };
+    });
     equipped[slot] = id;
     if (slot.startsWith('Flask ') || slot.startsWith('Charm ')) {
       activeFlaskSlots[slot] = true;
@@ -1145,51 +1428,129 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     const rawJBase = cleanWeGameMarkup(j.name) || 'Jewel';
     const jRarity = mapRarity(j.rarity);
     const jName = (jRarity === 'UNIQUE' ? JEWEL_UNIQUE_ZH_TO_EN[toSimplifiedZh(rawJName)] : undefined) ?? rawJName;
-    const jBase = JEWEL_BASE_ZH_TO_EN[rawJBase] ?? rawJBase;
-    const jMods: string[] = [];
+    const jBase = JEWEL_BASE_ZH_TO_EN[toSimplifiedZh(rawJBase)] ?? JEWEL_BASE_ZH_TO_EN[rawJBase] ?? rawJBase;
+    const jBuckets = createEmptyWeGameBuckets();
+    const mdImplicitMods: string[] = [];
+    let mdCorrupted = false;
     for (const md of j.mod_descriptions ?? []) {
-      jMods.push(...extractModLines(md.values, notableEnByNorm, notableEnByZh));
+      const mdType = md.type;
+      const mdTypeStr = typeof mdType === 'string' ? mdType.trim().toLowerCase() : '';
+      if (mdType === 1 || mdTypeStr === 'implicit' || mdTypeStr === 'corrupted') {
+        if (mdTypeStr === 'corrupted') mdCorrupted = true;
+        mdImplicitMods.push(...extractModLines(md.values, notableEnByNorm, notableEnByZh));
+      } else if (mdType === 2 || mdTypeStr === 'enchant') {
+        collectBucketedWeGameMods(md.values, 'enchantMods', jBuckets, notableEnByNorm, notableEnByZh);
+      } else if (mdType === 3 || mdTypeStr === 'crafted') {
+        collectBucketedWeGameMods(md.values, 'craftedMods', jBuckets, notableEnByNorm, notableEnByZh);
+      } else if (mdType === 4 || mdTypeStr === 'fractured') {
+        collectBucketedWeGameMods(md.values, 'fracturedMods', jBuckets, notableEnByNorm, notableEnByZh);
+      } else if (mdType === 5 || mdTypeStr === 'desecrated') {
+        collectBucketedWeGameMods(md.values, 'desecratedMods', jBuckets, notableEnByNorm, notableEnByZh);
+      } else if (mdType === 6 || mdTypeStr === 'mutated') {
+        collectBucketedWeGameMods(md.values, 'mutatedMods', jBuckets, notableEnByNorm, notableEnByZh);
+      } else {
+        collectBucketedWeGameMods(md.values, 'explicitMods', jBuckets, notableEnByNorm, notableEnByZh);
+      }
     }
+    collectBucketedWeGameMods(j.enchantMods, 'enchantMods', jBuckets, notableEnByNorm, notableEnByZh);
+    collectBucketedWeGameMods(j.fracturedMods, 'fracturedMods', jBuckets, notableEnByNorm, notableEnByZh);
+    collectBucketedWeGameMods(j.desecratedMods, 'desecratedMods', jBuckets, notableEnByNorm, notableEnByZh);
+    collectBucketedWeGameMods(j.mutatedMods, 'mutatedMods', jBuckets, notableEnByNorm, notableEnByZh);
+    collectBucketedWeGameMods(j.craftedMods, 'craftedMods', jBuckets, notableEnByNorm, notableEnByZh);
     const rawCorruptedMods = extractModLines(j.corruptedMods, notableEnByNorm, notableEnByZh);
-    const rawImplicitMods = extractModLines(j.implicitMods, notableEnByNorm, notableEnByZh);
+    const rawImplicitMods = [
+      ...extractModLines(j.implicitMods, notableEnByNorm, notableEnByZh),
+      ...mdImplicitMods,
+    ];
     const jImplicits: string[] = [];
     const seenImp = new Set<string>();
-    const isBareCorruptionMarker = (line: string) => /^(?:已腐化|corrupted)$/i.test(line.trim());
+    const isBareStatusMarker = (line: string) =>
+      /^(?:已腐化|双重腐化|雙重腐化|已圣化|已聖化|已复制|已複製|corrupted|twice corrupted|sanctified|mirrored)$/i.test(
+        line.trim(),
+      );
     const pushJewelImplicit = (line: string) => {
       const trimmed = line.trim();
       const key = trimmed.toLowerCase();
-      if (!key || seenImp.has(key) || isBareCorruptionMarker(trimmed)) return;
+      if (!key || seenImp.has(key) || isBareStatusMarker(trimmed)) return;
       seenImp.add(key);
       jImplicits.push(line);
     };
     for (const line of rawCorruptedMods) pushJewelImplicit(line);
     for (const line of rawImplicitMods) pushJewelImplicit(line);
-    const jExplicits = jMods.filter(
-      (line) => !seenImp.has(line.trim().toLowerCase()) && !isBareCorruptionMarker(line),
-    );
-    const allJewelMods = [...jImplicits, ...jExplicits];
-    const corrupted = isCorruptedFlag(j.corrupted) || isCorruptedFlag(j.is_corrupted)
-      || isCorruptedFlag(j.isCorrupted) || (j.corruptedMods?.length ?? 0) > 0
-      || j.implicitMods?.some(mod => typeof mod !== 'string' &&
-        ['corrupted', 'is_corrupted'].some(key => isCorruptedFlag(mod.flags?.[key] as boolean | number | string | undefined)))
-      || (jRarity === 'UNIQUE' && INHERENTLY_CORRUPTED_JEWELS.has(jName))
-      || [rawJName, rawJBase, ...jMods, ...rawImplicitMods, ...rawCorruptedMods]
-        .some(line => /^(?:已腐化|corrupted)$|[（(](?:已腐化|corrupted)[）)]/i.test(line.trim()));
+    const dedupExplicit = (lines: string[]) =>
+      lines.filter((line) => !seenImp.has(line.trim().toLowerCase()) && !isBareStatusMarker(line));
+    const jExplicits = dedupExplicit(jBuckets.explicitMods);
+    const jFractured = dedupExplicit(jBuckets.fracturedMods);
+    const jDesecrated = dedupExplicit(jBuckets.desecratedMods);
+    const jMutated = dedupExplicit(jBuckets.mutatedMods);
+    const jCrafted = dedupExplicit(jBuckets.craftedMods);
+    const jEnchants = jBuckets.enchantMods.filter((line) => !isBareStatusMarker(line));
+    const allRawJewelLines = [
+      rawJName,
+      rawJBase,
+      ...jBuckets.explicitMods,
+      ...jBuckets.enchantMods,
+      ...jBuckets.fracturedMods,
+      ...jBuckets.desecratedMods,
+      ...jBuckets.mutatedMods,
+      ...jBuckets.craftedMods,
+      ...rawImplicitMods,
+      ...rawCorruptedMods,
+    ];
+    const doubleCorrupted =
+      isWeGameTruthyFlag(j.doubleCorrupted) ||
+      isWeGameTruthyFlag(j.twiceCorrupted) ||
+      (typeof j.corrupted === 'number' && j.corrupted >= 2);
+    const corrupted =
+      doubleCorrupted ||
+      mdCorrupted ||
+      jBuckets.corrupted ||
+      isCorruptedFlag(j.corrupted) ||
+      isCorruptedFlag(j.is_corrupted) ||
+      isCorruptedFlag(j.isCorrupted) ||
+      (j.corruptedMods?.length ?? 0) > 0 ||
+      j.implicitMods?.some(
+        (mod) =>
+          typeof mod !== 'string' &&
+          ['corrupted', 'is_corrupted'].some((key) =>
+            isCorruptedFlag(mod.flags?.[key] as boolean | number | string | undefined),
+          ),
+      ) ||
+      (jRarity === 'UNIQUE' && INHERENTLY_CORRUPTED_JEWELS.has(jName)) ||
+      allRawJewelLines.some((line) => /^(?:已腐化|corrupted)$|[（(](?:已腐化|corrupted)[）)]/i.test(line.trim()));
+    const sanctified = isWeGameTruthyFlag(j.sanctified);
+    const mirrored = isWeGameTruthyFlag(j.mirrored);
+    const jewelItemLevel =
+      typeof j.ilvl === 'number' && Number.isFinite(j.ilvl) && j.ilvl > 0
+        ? Math.trunc(j.ilvl)
+        : undefined;
     const id = j.id ? `wg_jewel_${j.id.slice(0, 12)}` : `wg_jewel_${idx + 1}`;
-    items[id] = {
+    const builtJewel = buildItemViaCanonicalPipeline({
+      game,
       id,
+      rarity: jRarity,
       name: jName,
       ...(rawJName !== jName ? { nameZh: rawJName } : {}),
       baseName: jBase,
       ...(rawJBase !== jBase ? { baseNameZh: rawJBase } : {}),
-      rarity: jRarity,
-      ...(corrupted ? { corrupted: true } : {}),
       slotType: 'Any',
       quality: 0,
-      implicits: jImplicits,
-      explicits: jExplicits,
+      ...(jewelItemLevel !== undefined ? { itemLevel: jewelItemLevel } : {}),
+      ...(corrupted ? { corrupted: true } : {}),
+      ...(doubleCorrupted ? { doubleCorrupted: true } : {}),
+      ...(sanctified ? { sanctified: true } : {}),
+      ...(mirrored ? { mirrored: true } : {}),
+      enchantMods: jEnchants,
+      implicitMods: jImplicits,
+      fracturedMods: jFractured,
+      desecratedMods: jDesecrated,
+      mutatedMods: jMutated,
+      explicitMods: jExplicits,
+      craftedMods: jCrafted,
       localStatsPrecomputed: false,
-    };
+    });
+    items[id] = builtJewel;
+    const allJewelMods = [...builtJewel.implicits, ...builtJewel.explicits];
     const mSockIdx = slotEntry.socket_id?.match(/PassiveJewel_(\d+)/i);
     const socketIdx = mSockIdx ? Number(mSockIdx[1]) : undefined;
     parsedJewels.push({ id, socketIdx, mods: allJewelMods });

@@ -66,13 +66,39 @@ import {
   unescapeXml,
 } from './pobXmlHelpers.js';
 
-const HAS_SOURCE_TAG_RE = /(?:(?:\{(enchant|desecrated|crafted|fractured)\})|[（(](enchant|desecrated|crafted|fractured|附魔|[亵褻][渎瀆]|渎灵|瀆靈|工艺|工藝|分裂|破溃|破潰)[）)])/i;
-const SOURCE_TAG_RE = /(?:(?:\{(enchant|desecrated|crafted|fractured)\})|[（(](enchant|desecrated|crafted|fractured|附魔|[亵褻][渎瀆]|渎灵|瀆靈|工艺|工藝|分裂|破溃|破潰)[）)])/gi;
+const HAS_SOURCE_TAG_RE = /(?:(?:\{(enchant|desecrated|crafted|fractured|mutated)\})|[（(](enchant|desecrated|crafted|fractured|mutated|附魔|[亵褻][渎瀆]|渎灵|瀆靈|工艺|工藝|分裂|破溃|破潰|变异|變異)[）)])/i;
+const SOURCE_TAG_RE = /(?:(?:\{(enchant|desecrated|crafted|fractured|mutated)\})|[（(](enchant|desecrated|crafted|fractured|mutated|附魔|[亵褻][渎瀆]|渎灵|瀆靈|工艺|工藝|分裂|破溃|破潰|变异|變異)[）)])/gi;
 const RUNE_SOURCE_TAG_RE = /(?:\{(?:rune|scourge)\}|[（(](?:rune|scourge|符文)[）)])/i;
 const ITEM_HEADER_OR_META_LINE_RE =
-  /^(?:(?:Item Class|Rarity|Quality|Implicits|Sockets|Item Level|LevelReq|Requires|Radius|Limited to|Catalyst|CatalystQuality|Variant|Selected Variant|Selected Alt Variant|Has Alt Variant|Allow Duplicate Variants|Prefix|Suffix|Crafted|Unique ID|Armour|Evasion|Energy Shield|Ward|Block|Chance to Block|Physical Damage|Elemental Damage|Chaos Damage|Critical Strike Chance|Critical Hit Chance|Attacks per Second|Weapon Range|ModRange|物品类别|物品種類|稀缺度|稀有度|物品等级|物品等級|需求|品质|品質|护甲|護甲|闪避值|閃避值|能量护盾|能量護盾|格挡几率|格擋機率|攻击速度|攻擊速度|暴击率|暴擊率|物理伤害|物理傷害|元素伤害|元素傷害|混沌伤害|混沌傷害)\s*[:：]|(?:Corrupted|Mirrored|Unidentified|Split|Sanctified|Fractured Item|Synthesised Item|已腐化|已复制|已複製|未鉴定|未鑑定|已分裂|已圣化|已聖化|破溃物品|破潰物品|-{4,}|\s*)$|<ModRange\b)/i;
+  /^(?:(?:Item Class|Rarity|Quality|Implicits|Sockets|Item Level|LevelReq|Requires|Radius|Limited to|Catalyst|CatalystQuality|Charm Slots|Reload Time|Base Variant|Base Type Id|Selected Base Variant|Variant|Version|Selected Variant|Selected Version|Selected Variant Group|Selected Alt Variant(?:\s+(?:Two|Three|Four|Five))?|Has Alt Variant(?:\s+(?:Two|Three|Four|Five))?|Allow Duplicate Variants|Prefix|Suffix|Crafted|Unique ID|Armour|Evasion|Energy Shield|Ward|Block|Chance to Block|Physical Damage|Elemental Damage|Chaos Damage|Critical Strike Chance|Critical Hit Chance|Attacks per Second|Weapon Range|ModRange|物品类别|物品種類|稀缺度|稀有度|物品等级|物品等級|需求|品质|品質|护甲|護甲|闪避值|閃避值|能量护盾|能量護盾|格挡几率|格擋機率|攻击速度|攻擊速度|暴击率|暴擊率|物理伤害|物理傷害|元素伤害|元素傷害|混沌伤害|混沌傷害)\s*[:：]|(?:Corrupted|Twice Corrupted|Mirrored|Unidentified|Split|Sanctified|Desecrated Prefix|Desecrated Suffix|Fractured Item|Synthesised Item|已腐化|双重腐化|雙重腐化|已复制|已複製|未鉴定|未鑑定|已分裂|已圣化|已聖化|破溃物品|破潰物品|-{4,}|\s*)$|<ModRange\b)/i;
 const STRUCTURED_ITEM_HEADER_RE =
   /^(?:Rarity|Item Class|稀缺度|稀有度|物品类别|物品種類)\s*[:：]|^Implicits\s*:|^-{4,}$/i;
+
+const itemVariantAltsMap = new WeakMap<Item, number[]>();
+
+function getItemAltVariants(item: Item): number[] {
+  const fromMap = itemVariantAltsMap.get(item);
+  if (fromMap && fromMap.length > 0) return fromMap;
+  if (!item.rawText) return [];
+  const slots: Array<number | undefined> = [];
+  const labelToIdx: Record<string, number> = {
+    '': 0,
+    two: 1,
+    three: 2,
+    four: 3,
+    five: 4,
+  };
+  for (const rawLine of item.rawText.split(/\r?\n/)) {
+    const m = rawLine.trim().match(/^Selected Alt Variant(?:\s+(Two|Three|Four|Five))?\s*[:：]\s*(\d+)$/i);
+    if (!m) continue;
+    const idx = labelToIdx[(m[1] ?? '').toLowerCase()] ?? 0;
+    const val = Number(m[2]);
+    if (Number.isFinite(val) && val > 0) {
+      slots[idx] = val;
+    }
+  }
+  return slots.filter((v): v is number => v !== undefined);
+}
 
 function extractCanonicalModSourceTags(line: string): string {
   if (RUNE_SOURCE_TAG_RE.test(line)) return '';
@@ -90,7 +116,9 @@ function extractCanonicalModSourceTags(line: string): string {
             ? '{crafted}'
             : token === 'fractured' || token === '分裂' || token === '破溃' || token === '破潰'
               ? '{fractured}'
-              : '';
+              : token === 'mutated' || token === '变异' || token === '變異'
+                ? '{mutated}'
+                : '';
     if (canonical && !seen.has(canonical)) {
       seen.add(canonical);
       tags.push(canonical);
@@ -200,7 +228,7 @@ function formatItemWithSourceTags(item: Item, game: GameId): string {
   return itemText.split(/\r?\n/).map((line) => {
     // Consume even untagged occurrences so equal rolls keep their own sources.
     const tags = sources.get(keyFor(line))?.shift() ?? '';
-    return /\{(?:enchant|desecrated|crafted|fractured)\}/i.test(line) ? line : tags + line;
+    return /\{(?:enchant|desecrated|crafted|fractured|mutated)\}/i.test(line) ? line : tags + line;
   }).join('\n');
 }
 
@@ -703,9 +731,14 @@ export function buildToPobXml(build: Build): string {
     const numId = index + 1;
     const itemVariant = item.variant ?? item.selectedVariant;
     const variantAttr = itemVariant !== undefined ? ` variant="${itemVariant}"` : '';
+    const altAttrNames = ['variantAlt', 'variantAlt2', 'variantAlt3', 'variantAlt4', 'variantAlt5'] as const;
+    const altAttrs = getItemAltVariants(item)
+      .slice(0, altAttrNames.length)
+      .map((val, i) => ` ${altAttrNames[i]}="${val}"`)
+      .join('');
     const itemText = formatItemWithSourceTags(item, build.game);
     const body = escapeXml(itemText);
-    lines.push(`    <Item id="${numId}"${variantAttr}>\n${body}\n    </Item>`);
+    lines.push(`    <Item id="${numId}"${variantAttr}${altAttrs}>\n${body}\n    </Item>`);
   });
   itemSetsToWrite.forEach((setSpec, idx) => {
     const setId = setSpec.id || String(idx + 1);
@@ -1312,6 +1345,9 @@ export function xmlToBuild(xml: string): Build {
         : undefined;
     const parsed = parseItemText(body, itemId, game, itemOptions);
     if (parsed) {
+      if (variantAlts.length > 0) {
+        itemVariantAltsMap.set(parsed, variantAlts);
+      }
       items[itemId] = parsed;
       numIdToItemId.set(numId, itemId);
     }

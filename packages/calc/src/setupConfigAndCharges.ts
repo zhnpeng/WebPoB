@@ -1,7 +1,7 @@
 /** Combat configuration, charge limits, Rage and late actor aliases. */
 import type { BuildConfig, SkillGroup, WeaponBaseStats } from '@webpob/core';
 import type { AuraAndWatchersEyeResult } from './clusterAndReservation.js';
-import type { ActiveFlaskEvaluation } from './equipmentAndFlasks.js';
+import type { ActiveCharmEvaluation, ActiveFlaskEvaluation } from './equipmentAndFlasks.js';
 import {
   isSlotActiveForWeaponSet,
   isOffHandWeaponSlot,
@@ -149,6 +149,7 @@ export interface SetupConfigPrimingInput {
   shieldLocalEs: number;
   slotAttrReqs: Record<string, { str: number; dex: number; int: number; }>;
   beltCharmSlots: number;
+  charmEval?: ActiveCharmEvaluation;
   corruptedEquippedCount: number;
   tree: PassiveTreeData;
   uniqueGearResult: SpecialUniqueGearResult;
@@ -174,7 +175,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     bodyLocalEs, bodyLocalEvasion, bodyLocalArmour, helmetLocalEs,
     helmetLocalArmour, helmetLocalEvasion, glovesLocalArmour, glovesLocalEvasion,
     glovesLocalEs, bootsLocalArmour, bootsLocalEvasion, bootsLocalEs,
-    shieldLocalEs, slotAttrReqs, beltCharmSlots, corruptedEquippedCount,
+    shieldLocalEs, slotAttrReqs, beltCharmSlots, charmEval, corruptedEquippedCount,
     tree, uniqueGearResult,
   } = input;
   if (build.game === 'poe2') {
@@ -1294,13 +1295,23 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
         if (mCh) passiveCharmSlots += Number(mCh[1]);
       }
     }
+    const maxCharmCap = /^0[_.]/.test(build.tree.treeVersion || '') ? 3 : 6;
+    const cannotUseCharms =
+      db.flag('CannotUseCharms') ||
+      db.override('CharmLimit') === 0 ||
+      db.override('CharmSlots') === 0;
+    const explicitCharmOverride = db.override('CharmLimit') ?? db.override('CharmSlots');
     const questCharms = Number(cfg.rawInputs?.__questCharmSlots ?? 0);
-    const totalCharmSlots = db.flag('CannotUseCharms')
+    const dbCharmSlots = db.sum('BASE', ['CharmSlots', 'CharmLimit']);
+    const resolvedCharmSlots = Math.max(beltCharmSlots + passiveCharmSlots, dbCharmSlots) + questCharms;
+    const totalCharmSlots = cannotUseCharms
       ? 0
-      : Math.min(6, Math.max(0, beltCharmSlots + questCharms + passiveCharmSlots));
-    const activeCharms = (['Charm 1', 'Charm 2', 'Charm 3', 'Charm 4', 'Charm 5', 'Charm 6'] as const).filter(
-      (s) => Boolean(build.activeFlaskSlots?.[s] && build.equipped[s]),
-    ).length;
+      : Math.min(maxCharmCap, Math.max(0, explicitCharmOverride !== null ? explicitCharmOverride : resolvedCharmSlots));
+    const activeCharms = charmEval
+      ? charmEval.activeSlots.length
+      : (['Charm 1', 'Charm 2', 'Charm 3', 'Charm 4', 'Charm 5', 'Charm 6'] as const).filter(
+          (s) => Boolean(build.activeFlaskSlots?.[s] && build.equipped[s]),
+        ).length;
     const emptyCharmCount = Math.max(0, totalCharmSlots - activeCharms);
     db.setStat('EmptyCharms', emptyCharmCount);
     db.setMultiplier('EmptyCharmSlot', emptyCharmCount);

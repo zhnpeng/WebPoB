@@ -117,8 +117,27 @@ function truncPoB(n: number): number {
 }
 
 /**
+ * Returns true if the matched numeric token at `offset` is a fixed constant
+ * (divisor, interval, duration, or cap) that must NOT be scaled by effect multipliers:
+ * e.g. `per 100 Accuracy`, `every 4 seconds`, `each 10 Strength`,
+ * `in the past 4 seconds`, `within 3 metres`, `up to 40%`, `for 4 seconds`.
+ */
+function isFixedConstantToken(line: string, offset: number, matchLen: number): boolean {
+  const before = line.slice(0, offset);
+  const after = line.slice(offset + matchLen);
+  if (/(?:\b(?:per|every|each)\s+|\b(?:in\s+the\s+(?:past|last)|within|up\s+to(?:\s+a\s+maximum\s+of)?)\s+)$/i.test(before)) {
+    return true;
+  }
+  if (/\bfor\s+$/i.test(before) && /^\s*(?:seconds?|secs?|s\b|minutes?|mins?)/i.test(after)) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * Scales every numeric token in a modifier line by `mult` using PoB integer truncation (`Math.trunc`),
  * preserving leading `+`/`-` signs and decimal precision only when `preserveDecimals` is true.
+ * Skips fixed divisor/duration/cap tokens (`per N`, `every N`, `in the past N`, `within N`, `up to N`, `for N seconds`).
  */
 export function scaleModLineByMultiplier(
   line: string,
@@ -126,7 +145,10 @@ export function scaleModLineByMultiplier(
   preserveDecimals = false,
 ): string {
   if (!Number.isFinite(mult) || Math.abs(mult - 1) < 1e-9) return line;
-  return line.replace(/([+-]?)(\d+(?:\.\d+)?)/g, (_match, sign: string, numStr: string) => {
+  return line.replace(/([+-]?)(\d+(?:\.\d+)?)/g, (match, sign: string, numStr: string, offset: number) => {
+    if (isFixedConstantToken(line, offset, match.length)) {
+      return match;
+    }
     const raw = Number(numStr);
     const scaled = preserveDecimals
       ? truncPoB(raw * mult * 100) / 100
@@ -143,7 +165,10 @@ export function scaleModLineByMultiplier(
 function buildDeltaScaledLine(line: string, totalMult: number): string | null {
   if (!Number.isFinite(totalMult) || totalMult <= 1) return null;
   let anyNonZero = false;
-  const out = line.replace(/([+-]?)(\d+(?:\.\d+)?)/g, (_match, sign: string, numStr: string) => {
+  const out = line.replace(/([+-]?)(\d+(?:\.\d+)?)/g, (match, sign: string, numStr: string, offset: number) => {
+    if (isFixedConstantToken(line, offset, match.length)) {
+      return match;
+    }
     const raw = Number(numStr);
     const totalVal = truncPoB(raw * totalMult);
     const delta = totalVal - raw;
@@ -783,6 +808,304 @@ export function evaluateActiveFlasks(
 }
 
 /**
+ * Canonical PoE 2 Charm base buff definitions (upstream PoB2 `Data/Bases/flask.lua` + `CalcPerform.lua:1998-2075`).
+ */
+export const POE2_CHARM_BASE_BUFFS: Record<string, readonly string[]> = {
+  'Thawing Charm': ['Immune to Freeze'],
+  'Staunching Charm': ['You are Immune to Bleeding'],
+  'Antidote Charm': ['Immune to Poison'],
+  'Dousing Charm': ['Immune to Ignite'],
+  'Grounding Charm': ['Immune to Shock'],
+  'Stone Charm': ['Cannot be Stunned'],
+  'Silver Charm': ['Your speed is unaffected by Slows'],
+  'Ruby Charm': ['+25% to Fire Resistance'],
+  'Sapphire Charm': ['+25% to Cold Resistance'],
+  'Topaz Charm': ['+25% to Lightning Resistance'],
+  'Amethyst Charm': ['+18% to Chaos Resistance'],
+  'Golden Charm': ['15% increased Rarity of Items found'],
+  'Cleansing Charm': ['Immune to Curses'],
+  'Warding Charm': ['Immune to Curses'],
+};
+
+const POE2_CHARM_IMMUNITY_FLAGS: Readonly<Record<string, string>> = {
+  'immune to freeze': 'FreezeImmune',
+  'you are immune to bleeding': 'BleedImmune',
+  'immune to bleeding': 'BleedImmune',
+  'immune to poison': 'PoisonImmune',
+  'immune to ignite': 'IgniteImmune',
+  'immune to shock': 'ShockImmune',
+  'cannot be stunned': 'StunImmune',
+  'your speed is unaffected by slows': 'UnaffectedBySlows',
+  'immune to curses': 'CurseImmune',
+};
+
+const CANONICAL_POE2_CHARM_BASES: readonly string[] = Object.keys(POE2_CHARM_BASE_BUFFS);
+
+const CHARM_SLOTS: readonly EquipmentSlotId[] = [
+  'Charm 1',
+  'Charm 2',
+  'Charm 3',
+  'Charm 4',
+  'Charm 5',
+  'Charm 6',
+];
+
+const CHARM_META_LINE_RE =
+  /^(?:(?:\d+(?:\.\d+)?)% (?:increased|reduced) (?:effect(?: of Charm)?|Charm effect|Duration|Charges? gained|Charges? per use|Charges? used|Charge Recovery)|Used when |Triggered when |Gains? \d+(?:\.\d+)? Charges? per second|\+\d+ to Maximum Charges?|Has \d+ Charges?|Lasts \d|Consumes \d|Requires Level|Corrupted$|Mirrored$|Unidentified$)/i;
+
+/**
+ * Resolves a PoE 2 Charm item to its canonical base name in `POE2_CHARM_BASE_BUFFS`.
+ */
+export function resolvePoe2CharmBaseName(item: Item): string | null {
+  const baseLower = (item.baseName ?? '').trim().toLowerCase();
+  const nameLower = (item.name ?? '').trim().toLowerCase();
+  for (const canonical of CANONICAL_POE2_CHARM_BASES) {
+    const needle = canonical.toLowerCase();
+    if (baseLower.includes(needle) || nameLower.includes(needle)) {
+      return canonical;
+    }
+  }
+  return null;
+}
+
+/**
+ * Extracts local per-charm increased/reduced effect percentage from a charm's implicits & explicits.
+ */
+export function extractLocalCharmEffectPct(item: Item): number {
+  let localEffect = 0;
+  for (const raw of [...item.implicits, ...item.explicits]) {
+    const line = cleanModLine(raw);
+    const mInc = line.match(/^(\d+)% increased (?:effect(?: of Charm)?|Charm effect)$/i);
+    if (mInc) {
+      localEffect += Number(mInc[1]);
+      continue;
+    }
+    const mRed = line.match(/^(\d+)% reduced (?:effect(?: of Charm)?|Charm effect)$/i);
+    if (mRed) {
+      localEffect -= Number(mRed[1]);
+    }
+  }
+  return localEffect;
+}
+
+export interface EvaluatedCharmEntry {
+  slot: EquipmentSlotId;
+  itemName: string;
+  baseName: string | null;
+  localEffectPct: number;
+  totalEffectPct: number;
+  effectMult: number;
+}
+
+export interface ActiveCharmEvaluation {
+  mods: Mod[];
+  activeSlots: EquipmentSlotId[];
+  usingCharm: boolean;
+  usingCharmNames: string[];
+  grantsOnslaught: boolean;
+  grantsConsecratedGround: boolean;
+  perCharm: EvaluatedCharmEntry[];
+}
+
+function scaleCharmParsedMod(mod: Mod, effectMult: number): Mod | null {
+  if (
+    typeof mod.value !== 'number' ||
+    !Number.isFinite(mod.value) ||
+    (mod.type !== 'BASE' && mod.type !== 'INC' && mod.type !== 'MORE' && mod.type !== 'MAX')
+  ) {
+    return mod;
+  }
+  // Guard absorption rate (100% of Hit Damage) is fixed; only GuardAbsorbLimit scales with charm effect.
+  if (mod.name === 'GuardAbsorbRate') {
+    return mod;
+  }
+  if (Math.abs(effectMult - 1) <= 1e-9) {
+    return mod;
+  }
+  const scaled = scaleModNumericValue(mod.name, mod.type, mod.value, effectMult);
+  if (scaled === 0) return null;
+  return { ...mod, value: scaled };
+}
+
+function buildCharmBuffKey(mod: Mod): string {
+  return `${mod.name}|${mod.type}|${mod.flags}|${mod.keywordFlags}|${mod.target ?? ''}|${mod.omniDiv ?? ''}|${JSON.stringify(mod.tags ?? [])}`;
+}
+
+/**
+ * Evaluates active PoE 2 Charms (`Charm 1`..`Charm 6`) up to `charmLimit`,
+ * matching upstream PoB2 `CalcPerform.lua:1998-2075`:
+ * - Applies canonical charm base buffs + non-meta implicit/explicit mods.
+ * - Scales numeric modifiers by `1 + (globalCharmEffectPct + localEffectPct + magicCharmEffectPct) / 100`.
+ * - Deduplicates base buffs by charm base name (highest effect wins) and explicit/implicit buffs
+ *   by unique name (for `UNIQUE` charms) or modifier key (keeping highest magnitude).
+ * - Emits `UsingCharm` & `Using<CharmBase>` conditions.
+ */
+export function evaluateActiveCharms(
+  build: Build,
+  charmLimit: number,
+  globalCharmEffectPct: number,
+  magicCharmEffectPct = 0,
+): ActiveCharmEvaluation {
+  const mods: Mod[] = [];
+  const activeSlots: EquipmentSlotId[] = [];
+  const usingCharmNameSet = new Set<string>();
+  const perCharm: EvaluatedCharmEntry[] = [];
+  let grantsOnslaught = false;
+  let grantsConsecratedGround = false;
+
+  if (build.game !== 'poe2' || charmLimit <= 0) {
+    return {
+      mods,
+      activeSlots,
+      usingCharm: false,
+      usingCharmNames: [],
+      grantsOnslaught,
+      grantsConsecratedGround,
+      perCharm,
+    };
+  }
+
+  const bestBaseByCanonical = new Map<string, { effectMult: number; src: string; lines: readonly string[] }>();
+  const bestUniqueByName = new Map<string, { effectMult: number; mods: Mod[] }>();
+  const bestNonUniqueByKey = new Map<string, { mag: number; mod: Mod }>();
+
+  for (const slot of CHARM_SLOTS) {
+    if (activeSlots.length >= charmLimit) break;
+    if (!build.activeFlaskSlots?.[slot]) continue;
+    const itemId = build.equipped[slot];
+    if (!itemId) continue;
+    const item = build.items[itemId];
+    if (!item) continue;
+
+    const baseName = resolvePoe2CharmBaseName(item);
+    const localEffectPct = extractLocalCharmEffectPct(item);
+    const isMagic = item.rarity === 'MAGIC';
+    const totalEffectPct = globalCharmEffectPct + localEffectPct + (isMagic ? magicCharmEffectPct : 0);
+    const effectMult = Math.max(0, 1 + totalEffectPct / 100);
+    const src = `Charm (${slot}): ${item.name}`;
+
+    activeSlots.push(slot);
+    perCharm.push({
+      slot,
+      itemName: item.name,
+      baseName,
+      localEffectPct,
+      totalEffectPct,
+      effectMult,
+    });
+    const canonicalBaseBuffLines = new Set<string>();
+    if (baseName) {
+      usingCharmNameSet.add(baseName.replace(/\s+/g, ''));
+      const canonicalBuffs = POE2_CHARM_BASE_BUFFS[baseName];
+      if (canonicalBuffs) {
+        for (const cb of canonicalBuffs) {
+          canonicalBaseBuffLines.add(normalizeFlaskBuffLine(cleanModLine(cb)).toLowerCase());
+        }
+        const prev = bestBaseByCanonical.get(baseName);
+        if (!prev || effectMult > prev.effectMult) {
+          bestBaseByCanonical.set(baseName, { effectMult, src, lines: canonicalBuffs });
+        }
+      }
+    }
+
+    const itemMods: Mod[] = [];
+    const charmModSources: Array<{ raw: string; isImplicit: boolean }> = [
+      ...item.implicits.map((raw) => ({ raw, isImplicit: true })),
+      ...item.explicits.map((raw) => ({ raw, isImplicit: false })),
+    ];
+    for (const { raw, isImplicit } of charmModSources) {
+      const cleaned = cleanModLine(raw);
+      if (!cleaned || CHARM_META_LINE_RE.test(cleaned)) continue;
+      if (/\b(?:grants\s+)?onslaught\b/i.test(cleaned)) {
+        grantsOnslaught = true;
+        continue;
+      }
+      if (/\bcreates?\s+consecrated\s+ground\b/i.test(cleaned)) {
+        grantsConsecratedGround = true;
+        continue;
+      }
+      const normalized = normalizeFlaskBuffLine(cleaned);
+      // Skip canonical base buff lines already duplicated into `item.implicits` (e.g. GGG `utilityMods`
+      // or clipboard paste), since `bestBaseByCanonical` owns emitting and deduplicating them.
+      if (isImplicit && canonicalBaseBuffLines.has(normalized.toLowerCase())) {
+        continue;
+      }
+      const parsed = parseModLines([normalized], src, { game: 'poe2' });
+      const immuneFlag = POE2_CHARM_IMMUNITY_FLAGS[normalized.toLowerCase()];
+      if (immuneFlag && !parsed.some((m) => m.name === immuneFlag && m.type === 'FLAG')) {
+        itemMods.push({
+          name: immuneFlag,
+          type: 'FLAG',
+          value: true,
+          flags: 0,
+          keywordFlags: 0,
+          source: src,
+        });
+      }
+      for (const m of parsed) {
+        const scaled = scaleCharmParsedMod(m, effectMult);
+        if (scaled) itemMods.push(scaled);
+      }
+    }
+
+    if (item.rarity === 'UNIQUE') {
+      const uKey = item.name.trim().toLowerCase();
+      const prev = bestUniqueByName.get(uKey);
+      if (!prev || effectMult > prev.effectMult) {
+        bestUniqueByName.set(uKey, { effectMult, mods: itemMods });
+      }
+    } else {
+      for (const m of itemMods) {
+        const key = buildCharmBuffKey(m);
+        const mag = typeof m.value === 'number' ? Math.abs(m.value) : 1;
+        const prev = bestNonUniqueByKey.get(key);
+        if (!prev || mag > prev.mag) {
+          bestNonUniqueByKey.set(key, { mag, mod: m });
+        }
+      }
+    }
+  }
+
+  // Emit deduplicated canonical base buffs (highest effectMult per charm base)
+  for (const { effectMult, src, lines } of bestBaseByCanonical.values()) {
+    for (const line of lines) {
+      const parsed = parseModLines([line], src, { game: 'poe2' });
+      const immuneFlag = POE2_CHARM_IMMUNITY_FLAGS[line.toLowerCase()];
+      if (immuneFlag && !parsed.some((m) => m.name === immuneFlag && m.type === 'FLAG')) {
+        mods.push({
+          name: immuneFlag,
+          type: 'FLAG',
+          value: true,
+          flags: 0,
+          keywordFlags: 0,
+          source: src,
+        });
+      }
+      for (const m of parsed) {
+        const scaled = scaleCharmParsedMod(m, effectMult);
+        if (scaled) mods.push(scaled);
+      }
+    }
+  }
+  for (const { mods: uniqueMods } of bestUniqueByName.values()) {
+    mods.push(...uniqueMods);
+  }
+  for (const { mod } of bestNonUniqueByKey.values()) {
+    mods.push(mod);
+  }
+
+  return {
+    mods,
+    activeSlots,
+    usingCharm: activeSlots.length > 0,
+    usingCharmNames: [...usingCharmNameSet],
+    grantsOnslaught,
+    grantsConsecratedGround,
+    perCharm,
+  };
+}
+
+/**
  * Official PoE 2 `Mageblood` Legacy base stat definitions (verified against upstream PoB2 `CalcPerform.lua`).
  */
 interface Poe2LegacyEffect {
@@ -1142,6 +1465,7 @@ export function evaluateSpecialUniqueGearMechanics(
   ];
 
   let widowhailQuiverBonusPct = 0;
+  const widowhailSourceItems = new Set<string>();
   let meldingOfTheFleshActive = false;
   let meldingHighestMaxResist: number | null = null;
   const ralakeshCharges = { power: false, frenzy: false, endurance: false };
@@ -1165,6 +1489,7 @@ export function evaluateSpecialUniqueGearMechanics(
       const mWidow = line.match(/^(\d+)% increased bonuses gained from Equipped Quiver$/i);
       if (mWidow) {
         widowhailQuiverBonusPct += Number(mWidow[1]);
+        widowhailSourceItems.add(item.name.trim().toLowerCase());
         continue;
       }
 
@@ -1419,124 +1744,92 @@ export function evaluateSpecialUniqueGearMechanics(
     }
   }
 
-  // Apply Widowhail + Passive Tree / Jewel QuiverEffect bonuses (scaled by N/100 on top of the 1x quiver already equipped)
-  const totalQuiverBonusPct = Math.max(
-    widowhailQuiverBonusPct,
-    db.sum('INC', ['QuiverEffect', 'EffectOfBonusesFromQuiver']),
-  );
-  if (totalQuiverBonusPct > 0) {
+  // Apply Widowhail + Passive Tree / Jewel QuiverEffect bonuses (parse-then-scale via applySlotBonusEffect)
+  const dbQuiverSources = [
+    ...db.calcStat('QuiverEffect').sources,
+    ...db.calcStat('EffectOfBonusesFromQuiver').sources,
+  ];
+  const widowhailAlreadyInDb =
+    widowhailQuiverBonusPct !== 0 &&
+    dbQuiverSources.some(
+      (s) =>
+        s.type === 'INC' &&
+        typeof s.value === 'number' &&
+        widowhailSourceItems.size > 0 &&
+        [...widowhailSourceItems].some((nm) => s.source.toLowerCase().includes(nm)),
+    );
+  const totalQuiverBonusPct =
+    db.sum('INC', ['QuiverEffect', 'EffectOfBonusesFromQuiver']) +
+    (widowhailAlreadyInDb ? 0 : widowhailQuiverBonusPct);
+  const totalQuiverMore = db.more(['QuiverEffect', 'EffectOfBonusesFromQuiver']);
+  const quiverMult = Math.max(0, (1 + totalQuiverBonusPct / 100) * totalQuiverMore);
+  if (Math.abs(quiverMult - 1) > 1e-9) {
     const quiverEntry = equippedItems.find(
       ({ slot, item }) =>
         isOffHandWeaponSlot(slot) &&
         item.baseName.toLowerCase().includes('quiver'),
     );
     if (quiverEntry) {
-      const totalMult = 1 + totalQuiverBonusPct / 100;
-      const quiverSrc = `Quiver Effect (+${totalQuiverBonusPct}% Quiver: ${quiverEntry.item.name})`;
-      for (const raw of [...quiverEntry.item.implicits, ...quiverEntry.item.explicits]) {
-        const line = cleanModLine(raw);
-        if (!line) continue;
-        const deltaLine = buildDeltaScaledLine(line, totalMult);
-        if (!deltaLine) continue;
-        const parsed = parseModLines([deltaLine], quiverSrc);
-        if (parsed.length > 0) {
-          db.addMods(parsed);
-        }
-      }
-      appliedSources.push(quiverSrc);
+      const effPct = Math.round((quiverMult - 1) * 100);
+      const signLabel = effPct >= 0 ? `+${effPct}%` : `${effPct}%`;
+      applySlotBonusEffect({
+        db,
+        item: quiverEntry.item,
+        slotSrc: `Quiver Effect (${signLabel} Quiver: ${quiverEntry.item.name})`,
+        slotItemSourcePrefix: `Item (${quiverEntry.slot}): `,
+        game,
+        scale: quiverMult - 1,
+        appliedSources,
+      });
     }
   }
 
-  // Apply Passive Tree / Jewel AmuletEffect bonuses (`% increased Bonus gained from Equipped Amulet`)
+  // Apply Passive Tree / Jewel AmuletEffect bonuses (`% increased/reduced Bonus gained from Equipped Amulet`)
   const totalAmuletBonusPct = db.sum('INC', ['AmuletEffect', 'EffectOfBonusesFromAmulet']);
-  if (totalAmuletBonusPct > 0) {
+  const totalAmuletMore = db.more(['AmuletEffect', 'EffectOfBonusesFromAmulet']);
+  const amuletMult = Math.max(0, (1 + totalAmuletBonusPct / 100) * totalAmuletMore);
+  if (Math.abs(amuletMult - 1) > 1e-9) {
     const amuletEntry = equippedItems.find(({ slot }) => slot === 'Amulet');
     if (amuletEntry) {
-      const totalMult = 1 + totalAmuletBonusPct / 100;
-      const amuletSrc = `Amulet Effect (+${totalAmuletBonusPct}% Amulet: ${amuletEntry.item.name})`;
-      for (const raw of [...amuletEntry.item.implicits, ...amuletEntry.item.explicits]) {
-        const line = cleanModLine(raw);
-        if (!line) continue;
-        const deltaLine = buildDeltaScaledLine(line, totalMult);
-        if (!deltaLine) continue;
-        const parsed = parseModLines([deltaLine], amuletSrc);
-        if (parsed.length > 0) {
-          db.addMods(parsed);
-        }
-      }
-      appliedSources.push(amuletSrc);
+      const effPct = Math.round((amuletMult - 1) * 100);
+      const signLabel = effPct >= 0 ? `+${effPct}%` : `${effPct}%`;
+      applySlotBonusEffect({
+        db,
+        item: amuletEntry.item,
+        slotSrc: `Amulet Effect (${signLabel} Amulet: ${amuletEntry.item.name})`,
+        slotItemSourcePrefix: 'Item (Amulet): ',
+        game,
+        scale: amuletMult - 1,
+        appliedSources,
+      });
     }
   }
 
   // Apply Passive Tree / Ascendancy FocusEffect bonuses (e.g. Disciple of Varashta `Instruments of Power`:
   // `50% reduced bonuses gained from Equipped Focus` -> `EffectOfBonusesFromFocus` = -50).
-  // Uses PoB 2 `CalcSetup.lua:1625-1636` + `ModStore.lua:114` (`m_modf(round(val * scale, 2))`) delta scaling.
   const totalFocusBonusPct = db.sum('INC', ['FocusEffect', 'EffectOfBonusesFromFocus']);
-  if (totalFocusBonusPct !== 0 && !db.flag('FocusEffectApplied')) {
+  const totalFocusMore = db.more(['FocusEffect', 'EffectOfBonusesFromFocus']);
+  const focusMult = Math.max(0, (1 + totalFocusBonusPct / 100) * totalFocusMore);
+  if (Math.abs(focusMult - 1) > 1e-9 && !db.flag('FocusEffectApplied')) {
     const focusEntry = equippedItems.find(
       ({ slot, item }) =>
         isOffHandWeaponSlot(slot) &&
         /\bfocus\b/i.test(item.baseName),
     );
     if (focusEntry) {
-      const scale = Math.max(0, 1 + totalFocusBonusPct / 100) - 1;
-      if (Math.abs(scale) > 1e-9) {
-        const isReduction = scale < 0;
-        const signLabel = totalFocusBonusPct >= 0 ? `+${totalFocusBonusPct}%` : `${totalFocusBonusPct}%`;
-        const focusSrc = `Focus Effect (${signLabel} Focus: ${focusEntry.item.name})`;
-        let appliedAny = false;
-        for (const raw of [...focusEntry.item.implicits, ...focusEntry.item.explicits]) {
-          const line = cleanModLine(raw);
-          if (
-            !line ||
-            /^\+\d+ to maximum Energy Shield$/i.test(line) ||
-            /^\d+% (?:increased|reduced) (?:maximum )?Energy Shield$/i.test(line) ||
-            /^(?:Grants Skill:|Corrupted$|Mirrored$|Unidentified$|Requires Level)/i.test(line)
-          ) {
-            continue;
-          }
-          let anyNonZero = false;
-          const deltaLine = line.replace(/([+-]?)(\d+(?:\.\d+)?)/g, (_m, sign: string, numStr: string) => {
-            const rawNum = Number(numStr);
-            const dotIdx = numStr.indexOf('.');
-            const decimals = dotIdx === -1 ? 0 : numStr.length - dotIdx - 1;
-            let delta: number;
-            if (decimals === 0) {
-              // PoB 2 ModStore.lua:114: m_modf(round(value * scale, 2))
-              delta = Math.trunc(Math.round(rawNum * scale * 100) / 100);
-            } else {
-              const factor = Math.pow(10, decimals);
-              delta = Math.trunc(Math.round(rawNum * scale * factor * 100) / 100) / factor;
-            }
-            const mag = isReduction ? -delta : delta;
-            if (mag !== 0) anyNonZero = true;
-            return `${sign}${decimals > 0 ? mag.toFixed(decimals).replace(/\.?0+$/, '') : String(Math.max(0, mag))}`;
-          });
-          if (!anyNonZero) continue;
-          const parsed = parseModLines([deltaLine], focusSrc);
-          if (parsed.length === 0) continue;
-          const adjusted = isReduction
-            ? parsed.map((m) =>
-                typeof m.value === 'number' && (m.type === 'BASE' || m.type === 'INC' || m.type === 'MORE')
-                  ? { ...m, value: -m.value }
-                  : m,
-              )
-            : parsed;
-          db.addMods(adjusted);
-          appliedAny = true;
-        }
-        if (appliedAny) {
-          db.addMod({
-            name: 'FocusEffectApplied',
-            type: 'FLAG',
-            value: true,
-            flags: 0,
-            keywordFlags: 0,
-            source: focusSrc,
-          });
-          appliedSources.push(focusSrc);
-        }
-      }
+      const effPct = Math.round((focusMult - 1) * 100);
+      const signLabel = effPct >= 0 ? `+${effPct}%` : `${effPct}%`;
+      applySlotBonusEffect({
+        db,
+        item: focusEntry.item,
+        slotSrc: `Focus Effect (${signLabel} Focus: ${focusEntry.item.name})`,
+        slotItemSourcePrefix: `Item (${focusEntry.slot}): `,
+        game,
+        scale: focusMult - 1,
+        skipLocalDefences: true,
+        flagName: 'FocusEffectApplied',
+        appliedSources,
+      });
     }
   }
 
@@ -1734,6 +2027,97 @@ export function scaleModNumericValue(
 }
 
 /**
+ * Shared upstream PoB `CalcSetup.lua` + `ModStore:ScaleAddMod` slot-bonus scaling helper.
+ * Parses an item's non-local modifiers FIRST, merges identical numeric `BASE`/`INC`/`MORE` mods,
+ * then scales ONLY `mod.value` by `scale` (`mult - 1`) so `PerStat.div`, `Multiplier.limit`,
+ * durations, and `Condition` tags remain intact.
+ */
+function applySlotBonusEffect(opts: {
+  db: ModDB;
+  item: Item;
+  slotSrc: string;
+  slotItemSourcePrefix: string;
+  game: GameId;
+  scale: number;
+  skipLocalDefences?: boolean;
+  flagName?: string;
+  appliedSources: string[];
+}): boolean {
+  const { db, item, slotSrc, slotItemSourcePrefix, game, scale, skipLocalDefences, flagName, appliedSources } = opts;
+  if (Math.abs(scale) <= 1e-9) return false;
+  const mergedMods = new Map<string, { mod: Mod; count: number }>();
+  const resolved = resolveItemEffectiveStats(item, game);
+  for (const raw of [...resolved.globalImplicits, ...resolved.globalExplicits]) {
+    const line = cleanModLine(raw);
+    if (
+      !line ||
+      /^(?:Grants Skill:|Corrupted$|Mirrored$|Unidentified$|Requires Level|Socketed )/i.test(line)
+    ) {
+      continue;
+    }
+    if (
+      skipLocalDefences &&
+      (/^\+\d+ to (?:Armour|Evasion Rating|maximum Energy Shield)$/i.test(line) ||
+        /^\d+% (?:increased|reduced) (?:Armour|Evasion(?: Rating)?|(?:maximum )?Energy Shield)(?: and (?:Armour|Evasion(?: Rating)?|Energy Shield))*$/i.test(line))
+    ) {
+      continue;
+    }
+    const parsed = parseModLines([line], slotSrc, { game });
+    for (const mod of parsed) {
+      if (
+        typeof mod.value !== 'number' ||
+        !Number.isFinite(mod.value) ||
+        (mod.type !== 'BASE' && mod.type !== 'INC' && mod.type !== 'MORE')
+      ) {
+        continue;
+      }
+      const key = `${mod.name}|${mod.type}|${mod.flags}|${mod.keywordFlags}|${mod.target ?? ''}|${mod.omniDiv ?? ''}|${JSON.stringify(mod.tags ?? [])}`;
+      const existing = mergedMods.get(key);
+      if (existing && typeof existing.mod.value === 'number') {
+        existing.mod.value += mod.value;
+        existing.count += 1;
+      } else {
+        mergedMods.set(key, { mod: { ...mod, source: slotSrc }, count: 1 });
+      }
+    }
+  }
+  let appliedAny = false;
+  for (const { mod, count } of mergedMods.values()) {
+    const rawVal = mod.value as number;
+    if (rawVal === 0) continue;
+    const delta = scaleModNumericValue(mod.name, mod.type, rawVal, scale);
+    if (mod.type === 'MORE') {
+      if (delta === 0 && count <= 1) continue;
+      const mergedVal = rawVal + delta;
+      if (db.mergeSlotMoreMod(slotItemSourcePrefix, mod, mergedVal, slotSrc)) {
+        appliedAny = true;
+      } else if (delta !== 0) {
+        db.addMod({ ...mod, value: delta, source: slotSrc });
+        appliedAny = true;
+      }
+      continue;
+    }
+    if (delta === 0) continue;
+    db.addMod({ ...mod, value: delta, source: slotSrc });
+    appliedAny = true;
+  }
+  if (appliedAny) {
+    if (flagName) {
+      db.addMod({
+        name: flagName,
+        type: 'FLAG',
+        value: true,
+        flags: 0,
+        keywordFlags: 0,
+        source: slotSrc,
+      });
+    }
+    appliedSources.push(slotSrc);
+  }
+  return appliedAny;
+}
+
+/**
  * Applies PoE 1 `EffectOfBonusesFromGloves` / `EffectOfBonusesFromBoots` scaling
  * (e.g. `Runegraft of the Bound` or custom modifiers; upstream `CalcSetup.lua:1278-1305`).
  * Idempotent per slot via `GlovesBonusEffectApplied` / `BootsBonusEffectApplied` flags.
@@ -1756,71 +2140,16 @@ export function applyEquippedGlovesBootsBonusEffect(
     const scale = mult - 1;
     const effPct = Math.round(scale * 100);
     const signLabel = effPct >= 0 ? `+${effPct}%` : `${effPct}%`;
-    const slotSrc = `${slotCfg.slot} Effect (${signLabel} ${slotCfg.slot}: ${slotEntry.item.name})`;
-    const slotItemSourcePrefix = `Item (${slotCfg.slot}): `;
-    // Upstream PoB1 `CalcSetup.lua:1278-1305` + `ModStore.lua:56-84`:
-    // Parse item mods FIRST, merge identical mods, then scale ONLY numeric `mod.value`
-    // so `PerStat.div`, `StatThreshold`, `Condition`, `Multiplier`, and `Duration` tags stay intact.
-    const mergedMods = new Map<string, { mod: Mod; count: number }>();
-    const resolved = resolveItemEffectiveStats(slotEntry.item, 'poe1');
-    for (const raw of [...resolved.globalImplicits, ...resolved.globalExplicits]) {
-      const line = cleanModLine(raw);
-      if (
-        !line ||
-        /^\+\d+ to (?:Armour|Evasion Rating|maximum Energy Shield)$/i.test(line) ||
-        /^\d+% (?:increased|reduced) (?:Armour|Evasion(?: Rating)?|Energy Shield)(?: and (?:Armour|Evasion(?: Rating)?|Energy Shield))*$/i.test(line) ||
-        /^(?:Grants Skill:|Corrupted$|Mirrored$|Unidentified$|Requires Level|Socketed )/i.test(line)
-      ) {
-        continue;
-      }
-      const parsed = parseModLines([line], slotSrc, { game: 'poe1' });
-      for (const mod of parsed) {
-        if (
-          typeof mod.value !== 'number' ||
-          !Number.isFinite(mod.value) ||
-          (mod.type !== 'BASE' && mod.type !== 'INC' && mod.type !== 'MORE')
-        ) {
-          continue;
-        }
-        const key = `${mod.name}|${mod.type}|${mod.flags}|${mod.keywordFlags}|${mod.target ?? ''}|${mod.omniDiv ?? ''}|${JSON.stringify(mod.tags ?? [])}`;
-        const existing = mergedMods.get(key);
-        if (existing && typeof existing.mod.value === 'number') {
-          existing.mod.value += mod.value;
-          existing.count += 1;
-        } else {
-          mergedMods.set(key, { mod: { ...mod, source: slotSrc }, count: 1 });
-        }
-      }
-    }
-    let appliedAny = false;
-    for (const { mod, count } of mergedMods.values()) {
-      const rawVal = mod.value as number;
-      if (rawVal === 0) continue;
-      const delta = scaleModNumericValue(mod.name, mod.type, rawVal, scale);
-      if (mod.type === 'MORE') {
-        if (delta === 0 && count <= 1) continue;
-        // Upstream `CalcSetup.lua:1286-1288`: merge scaled `MORE` delta back into the slot's own
-        // modifier instead of adding an independent multiplicative `MORE` factor to the DB.
-        const mergedVal = rawVal + delta;
-        if (db.mergeSlotMoreMod(slotItemSourcePrefix, mod, mergedVal, slotSrc)) {
-          appliedAny = true;
-        }
-        continue;
-      }
-      if (delta === 0) continue;
-      db.addMod({ ...mod, value: delta, source: slotSrc });
-      appliedAny = true;
-    }
-    if (appliedAny) {
-      db.addMod({
-        name: slotCfg.flag,
-        type: 'FLAG',
-        value: true,
-        flags: 0,
-        keywordFlags: 0,
-        source: slotSrc,
-      });
-      appliedSources.push(slotSrc);
-    }
+    applySlotBonusEffect({
+      db,
+      item: slotEntry.item,
+      slotSrc: `${slotCfg.slot} Effect (${signLabel} ${slotCfg.slot}: ${slotEntry.item.name})`,
+      slotItemSourcePrefix: `Item (${slotCfg.slot}): `,
+      game: 'poe1',
+      scale,
+      skipLocalDefences: true,
+      flagName: slotCfg.flag,
+      appliedSources,
+    });
   }
 }

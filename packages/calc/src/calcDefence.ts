@@ -11,6 +11,7 @@ import { KeywordFlag, ModFlag, type Build, type CalcDefenceOutput, type StatBrea
 import { getGameRuntimeConstants, getGemById } from '@webpob/data';
 import type { ModDB } from './modDb.js';
 import { resolveGemBonuses } from './gemBonus.js';
+import { countPoe2EquipmentAugments } from './localItem.js';
 import { computePoe2BlasphemyCurseMultiplier } from './offenceUpgrade.js';
 import { applyPostLifeAscendancyMechanics } from './ascendancyMods.js';
 import {
@@ -814,6 +815,11 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     if (build.game === 'poe2') {
       const converted = evaluateSpiritReservations(build, db, 0);
       totalLifeReservedPct += converted.lifePercent;
+      const activeAugments = countPoe2EquipmentAugments(
+        nonFlaskEquippedForUniques.map(({ item }) => item),
+      );
+      db.setMultiplier('IdolsInEquipment', activeAugments.idols);
+      db.setMultiplier('NonIdolAugmentsInEquipment', activeAugments.nonIdols);
     }
     // Upstream PoB CalcPerform.lua:576: sum reserved percentage across skills before ceiling.
     totalLifeReservedFlat =
@@ -1093,10 +1099,18 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         dex,
       })
     : poolConvRes;
-  if (ruleset.supportsSpirit && db.flag('NoSpiritFromEquipment')) {
+  if (ruleset.supportsSpirit && db.flag(['NoSpiritFromEquipment', 'CannotGainSpiritFromEquipment'])) {
+    const isEquipmentSpiritSource = (source: string): boolean =>
+      /^(?:Item\b|Per-Socket\b|PoE 2 Rune\b|Socketed \(|Amulet Effect \(|Quiver Effect \(|Focus Effect \(|Gloves Effect \(|Boots Effect \(|Ingenuity\b)/i.test(
+        source,
+      ) ||
+      /^Unique \((?!Jewel\b)/i.test(source) ||
+      /\((?:[+-]?\d+% )?Ring [123]:/i.test(source);
     const equipBaseSpirit = db
       .calcStat('Spirit')
-      .sources.filter((s) => s.type === 'BASE' && typeof s.value === 'number' && /^(?:Item\b|Per-Socket\b)/i.test(s.source))
+      .sources.filter(
+        (s) => s.type === 'BASE' && typeof s.value === 'number' && isEquipmentSpiritSource(s.source),
+      )
       .reduce((sum, s) => sum + (s.value as number), 0);
     if (equipBaseSpirit !== 0) {
       db.addMod({
@@ -1381,6 +1395,13 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const manaUnreserved = Math.max(0, mana - totalManaReservedFlat);
   db.setStat('ManaUnreserved', manaUnreserved);
   const spiritReservation = build.game === 'poe2' ? evaluateSpiritReservations(build, db, spirit) : undefined;
+  if (build.game === 'poe2') {
+    const activeAugments = countPoe2EquipmentAugments(
+      nonFlaskEquippedForUniques.map(({ item }) => item),
+    );
+    db.setMultiplier('IdolsInEquipment', activeAugments.idols);
+    db.setMultiplier('NonIdolAugmentsInEquipment', activeAugments.nonIdols);
+  }
   const rawSpiritReserved = spiritReservation?.total ?? legacySpiritReserved;
   const totalSpiritReserved = build.game === 'poe2' ? Math.min(spirit, rawSpiritReserved) : rawSpiritReserved;
   const spiritUnreserved = build.game === 'poe2' && (db.flag('ZeroSpirit') || db.override('Spirit') === 0)

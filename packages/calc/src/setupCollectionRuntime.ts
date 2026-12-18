@@ -6,8 +6,9 @@ import type {
   SkillGroup,
   WeaponBaseStats,
 } from '@webpob/core';
-import type { ActiveFlaskEvaluation } from './equipmentAndFlasks.js';
+import type { ActiveCharmEvaluation, ActiveFlaskEvaluation } from './equipmentAndFlasks.js';
 import {
+  getBaseWeaponSlotName,
   isSlotActiveForWeaponSet,
   isOffHandWeaponSlot,
   isMainHandWeaponSlot,
@@ -18,6 +19,7 @@ import {
   type EquipmentSlotId,
   type Item,
   type Mod,
+  type ModTag,
   type PassiveNode,
   type PassiveTreeData,
 } from '@webpob/core';
@@ -35,6 +37,7 @@ import {
 import {
   applyEquippedGlovesBootsBonusEffect,
   collectExtraSocketedEquipment,
+  evaluateActiveCharms,
   evaluateActiveFlasks,
   evaluatePoe2MagebloodLegacies,
   evaluateSpecialUniqueGearMechanics,
@@ -77,6 +80,7 @@ export interface SetupEquipmentCollectionResult {
   nonFlaskEquippedForUniques: { slot: string; item: Item; }[];
   necromanticAegisMods: Mod[];
   flaskEval: ActiveFlaskEvaluation;
+  charmEval?: ActiveCharmEvaluation;
   bodyArmourEquipped: boolean;
   bodyArmourHasLifeMod: boolean;
   usingShield: boolean;
@@ -86,6 +90,7 @@ export interface SetupEquipmentCollectionResult {
   socketColorTotals: { R: number; G: number; B: number; W: number; };
   totalSocketFilledCount: number;
   bodyArmourFilledRunes: number;
+  filledRunesBySlot?: Record<string, number>;
   socketColorBySlot: Record<string, { R: number; G: number; B: number; W: number; }>;
   influenceCounts: Record<string, number>;
   equippedItems: { slot: EquipmentSlotId; item: Item; }[];
@@ -124,7 +129,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     ? cfg.customMods.split(/\r?\n/).map(line => normalizeStatLineToPoe2En(line).replace(/\{[^}]*\}/g, '').trim()).filter(Boolean)
     : [];
   const customWandEffect = earlyCustomModLines.reduce((acc, line) => {
-    const m = line.match(/^(\d+)% (increased|reduced|more|less) bonuses gained from equipped Wand$/i);
+    const m = line.match(/^(\d+)% (increased|reduced|more|less) bonus(?:es)? gained from (?:equipped )?Wand$/i);
     if (!m) return acc;
     const n = Number(m[1]);
     const dir = m[2]!.toLowerCase();
@@ -145,11 +150,6 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
         ))) ||
     earlyCustomModLines.some(line => /^You can equip a Wand while wielding a Bow$/i.test(line))
   );
-  if (build.game === 'poe2') {
-    const augments = countPoe2EquipmentAugments(equippedItems.map(({ item }) => item));
-    db.setMultiplier('IdolsInEquipment', augments.idols);
-    db.setMultiplier('NonIdolAugmentsInEquipment', augments.nonIdols);
-  }
   // PoE 2 Shaman ascendancy ("Shaman" / 萨满) unlocks Bonded ("Bonded:" / "羁绊：") modifiers on all items.
   // Items with "gain the benefits of their Bonded modifiers" unlock Bonded modifiers locally on that item only.
   // Per PoB2 CalcSetup.lua:1143 (`canUseBonded = nodesModsList:Flag(nil, "CanUseBonded")`), global Bonded
@@ -191,13 +191,19 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
   let shieldLocalEs = 0;
   let focusLocalEs = 0;
   let beltCharmSlots = 0;
+  let hasEquippedBelt = false;
+  let beltEmittedCharmSlotsMod = false;
   let corruptedEquippedCount = 0;
+  let nonCorruptedEquippedCount = 0;
+  const rarityCounts = { UNIQUE: 0, RARE: 0, MAGIC: 0, NORMAL: 0 };
   let usingShield = false;
   let shieldBaseBlock = 0;
   let bodyArmourEquipped = false;
   let bodyArmourHasLifeMod = false;
   let totalSocketFilledCount = 0;
   let bodyArmourFilledRunes = 0;
+  const filledRunesBySlot: Record<string, number> = {};
+  const wandScaleBySlot = new Map<string, number>();
   const socketColorTotals = { R: 0, G: 0, B: 0, W: 0 };
   const socketColorBySlot: Record<string, { R: number; G: number; B: number; W: number }> = {};
   const influenceCounts: Record<string, number> = {
@@ -236,8 +242,32 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
         continue;
       }
     }
-    if (!slot.startsWith('Flask ') && !slot.startsWith('Charm ') && rawItem.corrupted) {
+    if (slot.startsWith('Flask ')) {
+      // Flasks are evaluated after equipment & tree via `evaluateActiveFlasks` (supports Mageblood & FlaskEffect scaling)
+      continue;
+    }
+    if (slot.startsWith('Charm ')) {
+      // PoE 2 Charms are evaluated via `evaluateActiveCharms` (supports base buffs, CharmEffect, deduplication & charmLimit)
+      // and must never enter `nonFlaskEquippedForUniques` or equipment rarity/resist/socket counters.
+      continue;
+    }
+    if (rawItem.corrupted) {
       corruptedEquippedCount++;
+    } else if (!slot.includes('Jewel')) {
+      nonCorruptedEquippedCount++;
+    }
+    if (!slot.includes('Jewel')) {
+      const rarityKey = (rawItem.rarity ?? 'NORMAL').toUpperCase() as keyof typeof rarityCounts;
+      if (rarityKey in rarityCounts) {
+        rarityCounts[rarityKey]++;
+      }
+      const rarityTitle =
+        rarityKey.charAt(0).toUpperCase() + rarityKey.slice(1).toLowerCase();
+      const baseSlotForCond = getBaseWeaponSlotName(slot);
+      db.setCondition(`${rarityTitle}ItemIn${slot}`, true);
+      if (baseSlotForCond !== slot) {
+        db.setCondition(`${rarityTitle}ItemIn${baseSlotForCond}`, true);
+      }
     }
     let item = rawItem;
     let mirroredLabel = '';
@@ -248,16 +278,6 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       if (oppositeItem && !isKalandrasTouch(oppositeItem)) {
         item = oppositeItem;
         mirroredLabel = ` → ${oppositeItem.name}`;
-      }
-    }
-    if (slot.startsWith('Flask ')) {
-      // Flasks are evaluated after equipment & tree via `evaluateActiveFlasks` (supports Mageblood & FlaskEffect scaling)
-      continue;
-    }
-    if (slot.startsWith('Charm ')) {
-      // PoE 2 Charms only grant combat effects when explicitly toggled active; equipped charms do not passively apply
-      if (!build.activeFlaskSlots?.[slot]) {
-        continue;
       }
     }
     const isNecromanticAegisShield =
@@ -280,8 +300,8 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
         necromanticAegisMods.push({ name: 'BlockChance', type: 'BASE', value: aegisResolved.armourStats.blockChance, flags: 0, keywordFlags: 0, source: aegisSrc });
       }
       necromanticAegisMods.push(
-        ...parseModLines(aegisResolved.globalImplicits, `${aegisSrc} [Implicit]`),
-        ...parseModLines(aegisResolved.globalExplicits, aegisSrc),
+        ...parseModLines(aegisResolved.globalImplicits, `${aegisSrc} [Implicit]`, { game: build.game }),
+        ...parseModLines(aegisResolved.globalExplicits, aegisSrc, { game: build.game }),
       );
       continue;
     }
@@ -289,8 +309,8 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       const talismanSrc = `Necromantic Talisman (Amulet): ${item.name}`;
       const talismanResolved = resolveItemEffectiveStats(item, build.game, itemModOpts);
       necromanticAegisMods.push(
-        ...parseModLines(talismanResolved.globalImplicits, `${talismanSrc} [Implicit]`),
-        ...parseModLines(talismanResolved.globalExplicits, talismanSrc),
+        ...parseModLines(talismanResolved.globalImplicits, `${talismanSrc} [Implicit]`, { game: build.game }),
+        ...parseModLines(talismanResolved.globalExplicits, talismanSrc, { game: build.game }),
       );
       continue;
     }
@@ -310,6 +330,22 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     const resolved = resolveItemEffectiveStats(levelExpandedItem, build.game, thisItemModOpts);
     const filledSockets = countFilledSockets(item, build.game);
     totalSocketFilledCount += filledSockets;
+    const baseSlotName = getBaseWeaponSlotName(slot);
+    filledRunesBySlot[slot] = filledSockets;
+    db.setMultiplier(`RunesSocketedIn${slot}`, filledSockets);
+    if (baseSlotName !== slot) {
+      filledRunesBySlot[baseSlotName] = filledSockets;
+      db.setMultiplier(`RunesSocketedIn${baseSlotName}`, filledSockets);
+    }
+    const itemQualityVal = Math.max(0, item.quality ?? 0);
+    db.setMultiplier(`QualityOn${slot}`, itemQualityVal);
+    const compactSlotName = baseSlotName.replace(/\s+/g, '');
+    if (baseSlotName !== slot) {
+      db.setMultiplier(`QualityOn${baseSlotName}`, itemQualityVal);
+    }
+    if (compactSlotName !== slot && compactSlotName !== baseSlotName) {
+      db.setMultiplier(`QualityOn${compactSlotName}`, itemQualityVal);
+    }
     if (slot === 'Body Armour') {
       bodyArmourEquipped = true;
       bodyArmourFilledRunes = filledSockets;
@@ -421,11 +457,15 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     const effectiveImplicits = expandPerSocketFilledMods(resolved.globalImplicits, filledSockets);
     const effectiveExplicits = expandPerSocketFilledMods(resolved.globalExplicits, filledSockets);
     if (slot === 'Belt' && build.game === 'poe2') {
+      hasEquippedBelt = true;
       for (const bl of [...effectiveImplicits, ...effectiveExplicits]) {
         const mHasCharms = bl.match(/^Has (\d+) Charm Slots?$/i);
         if (mHasCharms) beltCharmSlots = Math.max(beltCharmSlots, Number(mHasCharms[1]));
         const mPlusCharms = bl.match(/^\+(\d+) Charm Slots?$/i);
         if (mPlusCharms) beltCharmSlots += Number(mPlusCharms[1]);
+      }
+      if (beltCharmSlots === 0 && typeof item.charmSlots === 'number' && item.charmSlots > 0) {
+        beltCharmSlots = item.charmSlots;
       }
       if (beltCharmSlots === 0 && item.rawText) {
         const mHeader = item.rawText.match(/^\s*Charm Slots\s*:\s*(\d+)/im);
@@ -536,54 +576,116 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       const out: string[] = [];
       for (const line of lines) {
         const clean = line.replace(/\{[^}]*\}/g, '').trim();
-        if (/\bwhile in Off Hand\b/i.test(clean) && !isOffHandSlot) continue;
-        if (/\bwhile in Main Hand\b/i.test(clean) && !isMainHandSlot) continue;
-        out.push(line.replace(/\s+while in (?:Main|Off) Hand\b/gi, '').trim());
+        if (/\bwhile in (?:your )?Off[-\s]Hand\b/i.test(clean) && !isOffHandSlot) continue;
+        if (/\bwhile in (?:your )?Main[-\s]Hand\b/i.test(clean) && !isMainHandSlot) continue;
+        out.push(line.replace(/\s+while in (?:your )?(?:Main|Off)[-\s]Hand\b/gi, '').trim());
       }
       return out;
     };
     const parsedImpMods = parseModLines(filterAndStripHandSlot(effectiveImplicits), `${src} [Implicit]`, thisItemModOpts).filter(keepGlobalWeaponMod);
     const parsedExpMods = parseModLines(filterAndStripHandSlot(effectiveExplicits), src, thisItemModOpts).filter(keepGlobalWeaponMod);
-    if (build.game === 'poe2' && slot === 'Belt' &&
-        ![...parsedImpMods, ...parsedExpMods].some(mod => mod.name === 'CharmSlots' && mod.type === 'BASE')) {
-      const slots = 'charmSlots' in rawItem ? Number(rawItem.charmSlots)
-        : Number(rawItem.rawText?.match(/^\s*Charm Slots\s*:\s*(\d+)/im)?.[1] ?? 0);
-      if (slots > 0) parsedImpMods.push({ name: 'CharmSlots', type: 'BASE', value: slots,
-        flags: 0, keywordFlags: 0, source: src });
+    if (build.game === 'poe2' && slot === 'Belt') {
+      const alreadyHasCharmSlotsMod = [...parsedImpMods, ...parsedExpMods].some(
+        (mod) => mod.name === 'CharmSlots' && mod.type === 'BASE',
+      );
+      if (alreadyHasCharmSlotsMod) {
+        beltEmittedCharmSlotsMod = true;
+      } else {
+        const slots =
+          typeof rawItem.charmSlots === 'number' && rawItem.charmSlots > 0
+            ? rawItem.charmSlots
+            : Number(rawItem.rawText?.match(/^\s*Charm Slots\s*:\s*(\d+)/im)?.[1] ?? 0);
+        if (slots > 0) {
+          parsedImpMods.push({
+            name: 'CharmSlots',
+            type: 'BASE',
+            value: slots,
+            flags: 0,
+            keywordFlags: 0,
+            source: src,
+          });
+          beltEmittedCharmSlotsMod = true;
+        }
+      }
     }
 
-    if (build.game === 'poe1' && resolved.weaponStats) {
+    // Auto-scope unconsumed weapon semi-local mods to the weapon's hand so dual-wield
+    // MainHand vs OffHand queries remain isolated while single-hand queries still apply.
+    if (resolved.weaponStats) {
+      const oppositeHandCond = isMainHandSlot ? 'OffHandAttack' : 'MainHandAttack';
+      const handAttackCond = isMainHandSlot ? 'MainHandAttack' : 'OffHandAttack';
+      const wepScopeFlags =
+        ModFlag.Attack |
+        weaponTypeToModFlags(resolved.weaponStats.weaponType, resolved.weaponStats.twoHanded, build.game);
+      const SEMI_LOCAL_HAND_STATS = new Set([
+        'Accuracy',
+        'ImpaleChance',
+        'LifeOnHit',
+        'ManaOnHit',
+        'PhysicalDamageLifeLeech',
+        'PhysicalDamageManaLeech',
+        'PoisonChance',
+        'BleedChance',
+      ]);
+      const ATTACK_ONLY_SEMI_LOCAL_STATS = new Set([
+        'ImpaleChance',
+        'PhysicalDamageLifeLeech',
+        'PhysicalDamageManaLeech',
+        'PoisonChance',
+        'BleedChance',
+      ]);
       for (const mod of [...parsedImpMods, ...parsedExpMods]) {
-        if (mod.name === 'Accuracy' && mod.flags === 0 &&
-          (mod.keywordFlags === 0 || mod.keywordFlags === KeywordFlag.Attack) && !mod.tags?.length) {
-          mod.tags = [{ type: 'Condition', var: isMainHandSlot ? 'OffHandAttack' : 'MainHandAttack', neg: true }];
+        // Expand `{Hand}Attack` placeholders in both PoE 1 & PoE 2
+        if (mod.tags?.some((tag) => tag.type === 'Condition' && tag.var === '{Hand}Attack')) {
+          mod.tags = mod.tags.map((tag) =>
+            tag.type === 'Condition' && tag.var === '{Hand}Attack'
+              ? { ...tag, var: handAttackCond }
+              : tag,
+          );
         }
-        mod.tags = mod.tags?.map((tag) => tag.type === 'Multiplier' &&
-          /^(?:Red|Green|Blue|White)Socket$/.test(tag.var)
-          ? { ...tag, var: `${tag.var}In${slot}` } : tag);
+        if (build.game === 'poe1') {
+          mod.tags = mod.tags?.map((tag) =>
+            tag.type === 'Multiplier' && /^(?:Red|Green|Blue|White)Socket$/.test(tag.var)
+              ? { ...tag, var: `${tag.var}In${baseSlotName}` }
+              : tag,
+          );
+        }
+        const alreadyHasHandTag = mod.tags?.some(
+          (tag) =>
+            tag.type === 'Condition' &&
+            (tag.var === 'MainHandAttack' || tag.var === 'OffHandAttack'),
+        );
+        // PoE 2 weapon flat CritMultiplier / CritDamageBonusFlat applies only to attacks with this weapon
+        if (
+          build.game === 'poe2' &&
+          mod.type === 'BASE' &&
+          (mod.name === 'CritDamageBonusFlat' || mod.name === 'CritMultiplier') &&
+          mod.flags === 0
+        ) {
+          mod.flags = wepScopeFlags;
+          if (!alreadyHasHandTag) {
+            mod.tags = [...(mod.tags ?? []), { type: 'Condition', var: oppositeHandCond, neg: true }];
+          }
+          continue;
+        }
+        if (
+          SEMI_LOCAL_HAND_STATS.has(mod.name) &&
+          (mod.flags === 0 || (mod.flags & ModFlag.Attack) !== 0) &&
+          (mod.keywordFlags === 0 || (mod.keywordFlags & KeywordFlag.Attack) !== 0)
+        ) {
+          if (mod.flags === 0 && ATTACK_ONLY_SEMI_LOCAL_STATS.has(mod.name)) {
+            mod.flags = ModFlag.Attack;
+          }
+          if (!alreadyHasHandTag) {
+            mod.tags = [...(mod.tags ?? []), { type: 'Condition', var: oppositeHandCond, neg: true }];
+          }
+        }
       }
     }
     const isPoe2QuiverOffensiveStat = (name: string): boolean =>
       /^(?:CritChance|CritDamageBonusInc|CritDamageBonusFlat|CritMultiplier|Speed|Damage|PhysicalDamage|FireDamage|ColdDamage|LightningDamage|ChaosDamage|ElementalDamage|BowDamage|AttackDamage|ProjectileDamage|ProjectileSpeed|Accuracy|PierceChance|(?:Physical|Fire|Cold|Lightning|Chaos)(?:Min|Max))$/.test(
         name,
       );
-    if (build.game === 'poe2' && resolved.weaponStats) {
-      const wepScopeFlags =
-        ModFlag.Attack | weaponTypeToModFlags(resolved.weaponStats.weaponType, resolved.weaponStats.twoHanded, build.game);
-      const handAttackCond = isMainHandSlot ? 'MainHandAttack' : 'OffHandAttack';
-      for (const m of [...parsedImpMods, ...parsedExpMods]) {
-        if (m.name === 'CritDamageBonusFlat' && m.flags === 0) {
-          m.flags = wepScopeFlags;
-        }
-        if (m.tags?.some((tag) => tag.type === 'Condition' && tag.var === '{Hand}Attack')) {
-          m.tags = m.tags.map((tag) =>
-            tag.type === 'Condition' && tag.var === '{Hand}Attack'
-              ? { ...tag, var: handAttackCond }
-              : tag,
-          );
-        }
-      }
-    }
     // PoE 2 Quiver offensive attack/crit/damage/speed/accuracy mods ONLY apply to Bow attacks (CalcSetup.lua),
     // NOT Unarmed Concoctions (`Shattering/Poisonous/Fulminating Concoction`), while +Level of Projectile Skills stays global.
     // Scope to ModFlag.Bow only when main skill is an Unarmed Concoction so Bow Poison/Ailment queries remain intact.
@@ -686,24 +788,76 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
         }
       }
     }
-    const stampSlotSocketedIn = (mods: typeof parsedImpMods) =>
-      mods.map((m) =>
-        m.tags?.some((t) => t.type === 'SocketedIn' && !t.slotName)
-          ? {
-              ...m,
-              tags: m.tags.map((t) =>
-                t.type === 'SocketedIn' && !t.slotName ? { ...t, slotName: slot } : t,
-              ),
+    const slotNumMatch = baseSlotName.match(/ (\d+)$/);
+    const slotNum = slotNumMatch ? Number(slotNumMatch[1]) : undefined;
+    const otherSlotNum = slotNum === 1 ? 2 : slotNum === 2 ? 1 : undefined;
+    const handLabel = isMainHandSlot ? 'MainHand' : isOffHandSlot ? 'OffHand' : '';
+    const replaceSlotPlaceholders = (s: string): string =>
+      s
+        .replace(/\{SlotName\}/g, baseSlotName)
+        .replace(/\{Hand\}/g, handLabel)
+        .replace(/\{OtherSlotNum\}/g, otherSlotNum !== undefined ? String(otherSlotNum) : '');
+    const resolveSlotTags = (mods: typeof parsedImpMods): typeof parsedImpMods => {
+      const out: Mod[] = [];
+      for (const m of mods) {
+        if (!m.tags || m.tags.length === 0) {
+          out.push(m);
+          continue;
+        }
+        let dropMod = false;
+        const nextTags: ModTag[] = [];
+        for (const tag of m.tags) {
+          if (tag.type === 'SlotNumber') {
+            const match = slotNum !== undefined && slotNum === tag.num;
+            if (tag.neg ? match : !match) {
+              dropMod = true;
+              break;
             }
-          : m,
-      );
-    const globalImpMods = stampSlotSocketedIn(parsedImpMods);
-    const globalExpMods = stampSlotSocketedIn(parsedExpMods);
-    if (build.game === 'poe2' && resolved.weaponStats?.weaponType === 'Wand') {
+            continue;
+          }
+          if (tag.type === 'InSlot') {
+            const target = tag.slotName ? replaceSlotPlaceholders(tag.slotName).toLowerCase() : '';
+            const match = Boolean(target) && (baseSlotName.toLowerCase() === target || slot.toLowerCase() === target);
+            if (tag.neg ? match : !match) {
+              dropMod = true;
+              break;
+            }
+            continue;
+          }
+          if (tag.type === 'SocketedIn') {
+            nextTags.push({
+              ...tag,
+              slotName: tag.slotName ? replaceSlotPlaceholders(tag.slotName) : baseSlotName,
+            });
+            continue;
+          }
+          const cloned = { ...tag } as Record<string, unknown>;
+          for (const key of ['var', 'slotName', 'itemSlot', 'stat', 'limitVar']) {
+            if (typeof cloned[key] === 'string' && /\{(?:SlotName|Hand|OtherSlotNum)\}/.test(cloned[key] as string)) {
+              cloned[key] = replaceSlotPlaceholders(cloned[key] as string);
+            }
+          }
+          nextTags.push(cloned as unknown as ModTag);
+        }
+        if (!dropMod) {
+          out.push(nextTags.length > 0 ? { ...m, tags: nextTags } : { ...m, tags: undefined });
+        }
+      }
+      return out;
+    };
+    const globalImpMods = resolveSlotTags(parsedImpMods);
+    const globalExpMods = resolveSlotTags(parsedExpMods);
+    const isPoe2Wand =
+      build.game === 'poe2' &&
+      (resolved.weaponStats?.weaponType === 'Wand' ||
+        getBaseItemStats(item.baseName, 0, 'poe2')?.itemType === 'Wand' ||
+        /\b(?:wand|runic fork)\b/i.test(item.baseName));
+    if (isPoe2Wand) {
       const wandEffectInc = db.sum('INC', 'EffectOfBonusesFromWand') + customWandEffect.inc;
       const wandEffectMore = db.more('EffectOfBonusesFromWand') * customWandEffect.more;
       const scale = Math.max(0, (1 + wandEffectInc / 100) * wandEffectMore);
       if (Math.abs(scale - 1) > 1e-9) {
+        wandScaleBySlot.set(slot, scale);
         // Upstream PoB2 CalcSetup.lua + ModStore:ScaleAddMod: merge equivalent numeric
         // modifiers on the Wand first, then scale with stat-specific precision/truncation
         // so integer stats (e.g. +3 Gem Levels, +41 Life) never become fractional (1.5 / 20.5).
@@ -730,7 +884,9 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
           const scaled = scaleModNumericValue(mod.name, mod.type, mod.value as number, scale);
           if (scaled !== 0) db.addMod({ ...mod, value: scaled });
         }
-        db.addMods(passthroughMods);
+        if (scale > 0) {
+          db.addMods(passthroughMods);
+        }
       } else {
         db.addMods(globalImpMods);
         db.addMods(globalExpMods);
@@ -864,6 +1020,20 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     }
   }
 
+  // Populate equipment rarity & corruption counters (excludes Flasks, Charms, Jewels & disabled slots)
+  db.setMultiplier('UniqueItem', rarityCounts.UNIQUE);
+  db.setMultiplier('RareItem', rarityCounts.RARE);
+  db.setMultiplier('MagicItem', rarityCounts.MAGIC);
+  db.setMultiplier('NormalItem', rarityCounts.NORMAL);
+  db.setMultiplier('NonCorruptedItem', nonCorruptedEquippedCount);
+
+  // Count PoE 2 Idols / Non-Idol Augments AFTER disabled slots and Charms have been filtered out
+  if (build.game === 'poe2') {
+    const augments = countPoe2EquipmentAugments(nonFlaskEquippedForUniques.map(({ item }) => item));
+    db.setMultiplier('IdolsInEquipment', augments.idols);
+    db.setMultiplier('NonIdolAugmentsInEquipment', augments.nonIdols);
+  }
+
   // Extra Socketed Equipment: PoE 1 Abyssal Sockets / Grafts & PoE 2 0.5 Grafted Limbs / Equipment Jewel Sockets
   const activeExtraAbyssItems: Item[] = [];
   for (const { slot, item: extraItem, effectMult } of collectExtraSocketedEquipment(build)) {
@@ -938,7 +1108,21 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       { datasetRunes: poe2RunesDataset, allowBonded },
     );
     for (const entry of poe2RunesEval.addedStatLines) {
-      db.addMods(parseModLines(entry.lines, entry.source, itemModOpts));
+      const parsedRuneMods = parseModLines(entry.lines, entry.source, itemModOpts);
+      const mSlot = entry.source.match(/\(([^)]+)\):/);
+      const wandScale = mSlot?.[1] ? wandScaleBySlot.get(mSlot[1]) : undefined;
+      if (wandScale !== undefined && Math.abs(wandScale - 1) > 1e-9) {
+        for (const m of parsedRuneMods) {
+          if (typeof m.value === 'number' && Number.isFinite(m.value) && (m.type === 'BASE' || m.type === 'INC' || m.type === 'MORE')) {
+            const scaled = scaleModNumericValue(m.name, m.type, m.value, wandScale);
+            if (scaled !== 0) db.addMod({ ...m, value: scaled });
+          } else if (wandScale > 0) {
+            db.addMod(m);
+          }
+        }
+      } else {
+        db.addMods(parsedRuneMods);
+      }
     }
     if (poe2RunesEval.addedMods.length > 0) {
       db.addMods(poe2RunesEval.addedMods);
@@ -1301,7 +1485,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
           customAllocatedNodeIds.add(node.id);
           const allocStats = (node.stats ?? []).flatMap((s) => s.split(/\r?\n/)).map((s) => s.trim()).filter(Boolean);
           if (allocStats.length > 0) {
-            db.addMods(parseModLines(allocStats, `Custom Modifiers (Allocates ${node.name.en})`));
+            db.addMods(parseModLines(allocStats, `Custom Modifiers (Allocates ${node.name.en})`, { game: build.game }));
             if (allocStats.some((s) => /Enemies .* are Covered in Ash/i.test(s))) {
               db.addMod({
                 name: 'EnemyCoveredInAshAuto',
@@ -1335,14 +1519,71 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       }
     }
   }
+  // Evaluate PoE 2 Active Charms AFTER tree, equipment, ascendancy, and customMods (so CharmEffect / CharmLimit apply)
+  let charmEval: ActiveCharmEvaluation | undefined;
+  if (build.game === 'poe2') {
+    const maxCharmCap = /^0[_.]/.test(build.tree.treeVersion || '') ? 3 : 6;
+    const cannotUseCharms =
+      db.flag('CannotUseCharms') ||
+      db.override('CharmLimit') === 0 ||
+      db.override('CharmSlots') === 0;
+    const explicitCharmOverride = db.override('CharmLimit') ?? db.override('CharmSlots');
+    const hasQuestCharms = cfg.rawInputs?.__questCharmSlots !== undefined;
+    const questCharms = Number(cfg.rawInputs?.__questCharmSlots ?? 0);
+    let passiveCharmSlots = 0;
+    for (const nd of allAllocatedNodeDefs) {
+      for (const st of nd.stats ?? []) {
+        const mCh = st.match(/^\+(\d+) Charm Slots?$/i);
+        if (mCh) passiveCharmSlots += Number(mCh[1]);
+      }
+    }
+    const dbCharmSlots = db.sum('BASE', ['CharmSlots', 'CharmLimit']);
+    const beltFallbackAdd = hasEquippedBelt && !beltEmittedCharmSlotsMod ? beltCharmSlots : 0;
+    const resolvedCharmSlots = Math.max(beltCharmSlots + passiveCharmSlots, dbCharmSlots + beltFallbackAdd) + questCharms;
+    const hasExplicitSlotConstraint =
+      cannotUseCharms ||
+      explicitCharmOverride !== null ||
+      hasEquippedBelt ||
+      hasQuestCharms ||
+      dbCharmSlots > 0 ||
+      passiveCharmSlots > 0;
+    const effectiveCharmLimit = cannotUseCharms
+      ? 0
+      : hasExplicitSlotConstraint
+        ? Math.min(maxCharmCap, Math.max(0, explicitCharmOverride !== null ? explicitCharmOverride : resolvedCharmSlots))
+        : maxCharmCap;
+    charmEval = evaluateActiveCharms(
+      build,
+      effectiveCharmLimit,
+      db.sum('INC', 'CharmEffect'),
+      db.sum('INC', 'MagicCharmEffect'),
+    );
+    if (charmEval.mods.length > 0) {
+      db.addMods(charmEval.mods);
+    }
+    if (charmEval.usingCharm) {
+      db.setCondition('UsingCharm', true);
+      db.setCondition('ActiveCharm', true);
+      for (const charmCond of charmEval.usingCharmNames) {
+        db.setCondition(`Using${charmCond}`, true);
+      }
+    }
+    if (charmEval.grantsOnslaught) {
+      db.setCondition('Onslaught', true);
+    }
+    if (charmEval.grantsConsecratedGround) {
+      db.setCondition('OnConsecratedGround', true);
+    }
+  }
   // Immunity may come from the penalised item itself or a later equipment slot.
   if (!db.flag('NoMoveSpeedPenalty') && !db.flag('NoArmourMovePenalty')) {
     db.addMods(armourMovementPenalties);
   }
   return {
-    nonFlaskEquippedForUniques, necromanticAegisMods, flaskEval, bodyArmourEquipped,
+    nonFlaskEquippedForUniques, necromanticAegisMods, flaskEval, charmEval, bodyArmourEquipped,
     bodyArmourHasLifeMod, usingShield, focusLocalEs, shieldLocalArmour,
     shieldLocalEvasion, socketColorTotals, totalSocketFilledCount, bodyArmourFilledRunes,
+    filledRunesBySlot,
     socketColorBySlot, influenceCounts, equippedItems, shieldBaseBlock,
     bodyLocalEs, bodyLocalEvasion, bodyLocalArmour, helmetLocalEs,
     helmetLocalArmour, helmetLocalEvasion, glovesLocalArmour, glovesLocalEvasion,

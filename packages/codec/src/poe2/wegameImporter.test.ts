@@ -321,7 +321,7 @@ describe('parseWeGamePoe2Build', () => {
     });
     for (const slot of ['Ring 1', 'Amulet'] as const) {
       const item = build.items[build.equipped[slot]!]!;
-      const expected = { quality: 0, catalyst: 'Lightning Modifiers', catalystQuality: 20,
+      const expected = { quality: 0, catalyst: "Esh's", catalystQuality: 20,
         explicits: ['+37% to Lightning Resistance'] };
       expect(item).toMatchObject(expected);
       const text = formatItemToPobText(item, 'poe2');
@@ -695,7 +695,7 @@ describe('parseWeGamePoe2Build', () => {
     expect(belt.baseName).toBe('Fine Belt');
     expect(belt.nameZh).toBe('夜临');
     expect(belt.armourStats?.blockChance).toBeUndefined();
-    expect(belt.explicits).toContain('95% increased effect of Socketed Items');
+    expect(belt.explicits).toContain('95% increased effect of Socketed Augment Items');
 
     // 3. Morior Invictus sockets, Runic Ward property, Fox Idol Bonded unlock, and less maximum Life
     const body = build.items[build.equipped['Body Armour']!]!;
@@ -1532,5 +1532,175 @@ describe('Weapon Set III character import', () => {
     } finally {
       setLatestTreeVersion('poe2', '0_5');
     }
+  });
+
+  it('fixes WeGame Emerald jewel socket detection, Spirit dedup, blockChance merge, TW props, untagged elemental damage, md.type buckets, grantedSkills, flags, and new slots', () => {
+    const build = parseWeGamePoe2Build({
+      roleInfo: { role: { name: 'WeGameCanonicalTester', level: 95, class_name: 'Stormweaver' } },
+      equipments: {
+        equipments: [
+          {
+            id: 'wg_body_full',
+            inventoryId: 'BodyArmour',
+            frameType: 2,
+            name: '综合护甲',
+            baseType: 'Simple Robe',
+            ilvl: 84,
+            doubleCorrupted: true,
+            sanctified: true,
+            mirrored: true,
+            properties: [
+              { name: '品質', values: [['+20%', 1]] },
+              { name: '護甲', values: [['600', 1]] },
+            ],
+            sockets: [{ group: 0, type: 'rune' }, { group: 1, type: 'jewel' }],
+            socketedItems: [
+              { baseType: '完美钢铁符文' },
+              {
+                name: '嵌套翡翠',
+                baseType: '翡翠',
+                explicitMods: ['+15% 闪电抗性'],
+                desecratedMods: ['+20 生命上限'],
+              },
+            ],
+            desecratedMods: ['+25 力量'],
+            mutatedMods: ['+18 敏捷'],
+            explicitMods: ['击败时回复 2% 生命'],
+          },
+          {
+            id: 'wg_sceptre_dedup',
+            inventoryId: 'Offhand',
+            frameType: 2,
+            name: '测试权杖',
+            baseType: 'Rattling Sceptre',
+            properties: [{ name: '精魂', type: 25, values: [['150', 1]] }],
+            grantedSkills: [{ name: '获得技能', values: [['等级 18 威能法印', 25]] }],
+            explicitMods: ['+30 精魂', '该装备精魂降低 10%', '该装备精魂提高 50%', '+20 智慧'],
+          },
+          {
+            id: 'wg_shield_block',
+            inventoryId: 'Offhand2',
+            frameType: 2,
+            name: '测试塔盾',
+            baseType: 'Splintered Tower Shield',
+            properties: [{ name: '護甲', values: [['450', 1]] }],
+          },
+          {
+            id: 'wg_untagged_ele',
+            inventoryId: 'Weapon',
+            frameType: 2,
+            name: '元素武器',
+            baseType: 'Claymore',
+            properties: [
+              { name: '元素傷害', values: [['10-20', 0], ['30-40', 0], ['50-60', 6]] },
+              { name: '每秒攻擊次數', values: [['1.50', 0]] },
+            ],
+          },
+          {
+            id: 'wg_belt_charms',
+            inventoryId: 'Belt',
+            frameType: 2,
+            baseType: 'Fine Belt',
+            properties: [{ name: '咒符欄', values: [['3', 0]] }],
+          },
+          { id: 'wg_arm', inventoryId: 'IncursionArm', baseType: 'Example Arm' },
+          { id: 'wg_leg', inventoryId: 'IncursionLeg', baseType: 'Example Leg' },
+          { id: 'wg_chakra', inventoryId: 'Chakra', baseType: 'Example Chakra' },
+          { id: 'wg_graft', inventoryId: 'Graft', baseType: 'Example Graft' },
+        ],
+      },
+      jewels: {
+        jewel_data: [
+          {
+            socket_id: 'PassiveJewel_0',
+            jewel: {
+              id: 'wg_j_typed',
+              display_name: '类型珠宝',
+              name: '翡翠',
+              rarity: 2,
+              ilvl: 81,
+              mod_descriptions: [
+                { type: 1, values: ['+1% to all Elemental Resistances'] },
+                { type: 4, values: ['+15 to maximum Life'] },
+                { type: 5, values: ['10% increased Cold Damage'] },
+                { type: 0, values: ['12% increased Attack Speed\n+10 to Dexterity'] },
+              ],
+            },
+          },
+        ],
+      },
+    });
+
+    const body = build.items[build.equipped['Body Armour']!]!;
+    expect(body.quality).toBe(20);
+    expect(body.itemLevel).toBe(84);
+    expect(body.armourStats?.armour).toBe(600);
+    expect(body.sockets).toBe('S J');
+    expect(body.jewelSocketCount).toBe(1);
+    expect(body.runes).toEqual(['Perfect Iron Rune']);
+    expect(body.runes).not.toContain('翡翠');
+    expect(body.corrupted).toBe(true);
+    expect(body.doubleCorrupted).toBe(true);
+    expect(body.sanctified).toBe(true);
+    expect(body.mirrored).toBe(true);
+    expect(body.explicits).toContain('+15% to Lightning Resistance');
+    expect(body.explicits).toContain('+20 to maximum Life');
+    expect(body.explicits).toContain('+25 to Strength');
+    expect(body.explicits).toContain('+18 to Dexterity');
+    expect(body.explicits).toContain('Recover 2% of maximum Life on Kill');
+    expect(body.modLines).toContainEqual({ line: '+25 to Strength', bucket: 'explicit', desecrated: true });
+    expect(body.modLines).toContainEqual({ line: '+18 to Dexterity', bucket: 'explicit', mutated: true });
+    expect(body.rawText).toContain('{desecrated}+25 to Strength');
+    expect(body.rawText).toContain('{mutated}+18 to Dexterity');
+    expect(body.rawText).toContain('Twice Corrupted');
+    expect(body.rawText).toContain('Sanctified');
+    expect(body.rawText).toContain('Mirrored');
+
+    const sceptre = build.items[build.equipped['Weapon 2']!]!;
+    expect(sceptre.spiritBase).toBe(150);
+    expect(sceptre.implicits).toContain('+150 to Spirit');
+    expect(sceptre.implicits).toContain('Grants Skill: Level 18 Sigil of Power');
+    expect(sceptre.grantedSkills).toEqual([{ name: 'Sigil of Power', level: 18 }]);
+    expect(sceptre.explicits).toEqual(['+20 to Intelligence']);
+    const xml = buildToPobXml(build);
+    expect(xml).toContain('Grants Skill: Level 18 Sigil of Power');
+
+    const shield = build.items[build.equipped['Weapon 2 Swap']!]!;
+    expect(shield.armourStats?.armour).toBe(450);
+    const baseShieldBlock = getBaseItemStats('Splintered Tower Shield', 0, 'poe2')?.armour?.blockChance;
+    if (baseShieldBlock !== undefined) {
+      expect(shield.armourStats?.blockChance).toBe(baseShieldBlock);
+    }
+
+    const weapon = build.items[build.equipped['Weapon 1']!]!;
+    expect(weapon.weaponStats?.elementalDamage).toEqual({
+      Fire: [10, 20],
+      Cold: [30, 40],
+      Lightning: [50, 60],
+    });
+
+    const belt = build.items[build.equipped.Belt!]!;
+    expect(belt.charmSlots).toBe(3);
+    expect(belt.rawText).toContain('Charm Slots: 3');
+
+    expect(build.equipped.Arm).toBe('wg_wg_arm');
+    expect(build.equipped.Leg).toBe('wg_wg_leg');
+    expect((build.equipped as Record<string, string | undefined>).Chakra).toBe('wg_wg_chakra');
+    expect(build.equipped['Graft 1']).toBe('wg_wg_graft');
+
+    const jewel = Object.values(build.items).find((it) => it.name === '类型珠宝')!;
+    expect(jewel.itemLevel).toBe(81);
+    expect(jewel.implicits).toEqual(['+1% to all Elemental Resistances']);
+    expect(jewel.explicits).toEqual([
+      '+15 to maximum Life',
+      '10% increased Cold Damage',
+      '12% increased Attack Speed',
+      '+10 to Dexterity',
+    ]);
+    expect(jewel.explicits.every((l) => !l.includes('\n'))).toBe(true);
+    expect(jewel.modLines).toContainEqual({ line: '+15 to maximum Life', bucket: 'explicit', fractured: true });
+    expect(jewel.modLines).toContainEqual({ line: '10% increased Cold Damage', bucket: 'explicit', desecrated: true });
+    expect(jewel.rawText).toContain('{fractured}+15 to maximum Life');
+    expect(jewel.rawText).toContain('{desecrated}10% increased Cold Damage');
   });
 });
