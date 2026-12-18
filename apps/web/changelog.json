@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.9.44",
+    "date": "2026-12-18",
+    "notes": {
+      "zh-CN": [
+        "将本地草稿定时自动备份间隔调整为每 2 分钟一次，同步更新本地 BD 库「自动保存草稿」页签提示说明；编辑时的防抖保存与刷新前落盘保护保持不变。"
+      ],
+      "zh-TW": [
+        "將本地草稿定時自動備份間隔調整為每 2 分鐘一次，同步更新本地 BD 庫「自動儲存草稿」分頁提示說明；編輯時的防抖儲存與重整前落盤保護維持不變。"
+      ],
+      "en": [
+        "Adjusted the periodic local draft auto-backup interval to every 2 minutes and updated the Auto-Saved Drafts description in the Build Library; debounced saves and pre-refresh draft preservation remain unchanged."
+      ]
+    }
+  },
+  {
     "version": "0.9.43",
     "date": "2026-12-18",
     "notes": {
