@@ -183,6 +183,7 @@ describe('desktop workspace chrome SSR', () => {
     expect(html).toContain('data-testid="topbar-save-group"');
     expect(html).toContain('data-testid="topbar-save-btn"');
     expect(html).toContain('data-testid="autosave-status-btn"');
+    expect(html).toContain('data-testid="topbar-new-build-btn"');
     expect(html).toContain('data-testid="topbar-more-btn"');
     expect(html).toContain('data-testid="mobile-topbar-feedback-btn"');
     expect(html).not.toContain('hidden 2xl:inline');
