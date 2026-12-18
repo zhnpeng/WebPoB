@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.37",
+      "tag": "v0.9.37",
+      "commit": "9b5fb2e",
+      "deploymentId": "ff6c2966-8277-4156-8127-3d3be3e72958",
+      "previewUrl": "https://ff6c2966.webpob.pages.dev",
+      "branch": "main",
+      "notes": "PoE 2 1.0 Boosted-as-Empowered mechanics, Eviscerate/bottom-left passive hover & calc support, PoE 2 Boosted/Empowered config toggles, and 1.0 warcry uptime",
+      "status": "active",
+      "deployedAt": "2026-12-18T02:29:47.876Z"
+    },
+    {
       "version": "0.9.36",
       "tag": "v0.9.36",
       "commit": "9bab994",
@@ -11,7 +22,7 @@
       "previewUrl": "https://c52c104e.webpob.pages.dev",
       "branch": "main",
       "notes": "Redesign 2x Retina build showcase cards & preview modal, upgrade curated PoE 2 presets to 1.0 with 2 new flagship builds, and add PoE 2 1.0 Martyr of the First Edict (+1 normal passive point) budget support",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-17T16:04:22.934Z"
     },
     {
@@ -1015,5 +1026,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-17T16:04:22.934Z"
+  "updatedAt": "2026-12-18T02:29:47.876Z"
 }
