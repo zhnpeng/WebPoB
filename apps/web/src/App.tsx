@@ -397,14 +397,27 @@ export function App() {
             useWebPobStore.getState().corsProxyUrl || `${window.location.origin}/api/proxy`;
           if (codec.isWeGamePoe2ShareUrl(importUrl)) {
             await Promise.all([
-              ensureOfficialDataLoaded('poe2', 'latest'),
+              ensureOfficialDataLoaded('poe2', 'latest', { forUrlImport: true }),
               ensureBuildCodecDataLoaded('poe2'),
               ensureSecondaryDataLoaded('poe2'),
             ]);
             if (abortIfStale()) return;
             const imported = await codec.fetchWeGamePoe2Build(importUrl, proxy);
             if (abortIfStale()) return;
-            await replaceBuild(imported, { autoPickBestSkill: true });
+            const replaced = await replaceBuild(imported, {
+              autoPickBestSkill: true,
+              expectedMutationSeq: startMutationSeq,
+              expectedSessionEpoch: startSessionEpoch,
+              isCancelled: () => cancelled || importGen !== urlImportGenRef.current,
+            });
+            if (!replaced) {
+              if (!cancelled && importGen === urlImportGenRef.current) {
+                pendingUrlImportRef.current = false;
+                const retained = useWebPobStore.getState();
+                void ensureOfficialDataLoaded(retained.build.game, retained.build.tree.treeVersion);
+              }
+              return;
+            }
             markUrlImported(urlImportSig, imported.id);
             stripConsumedImportUrlParams();
             pendingUrlImportRef.current = false;
@@ -417,12 +430,25 @@ export function App() {
           if (codec.isMaxrollPoe2PlannerUrl(importUrl)) {
             const { loadAndFetchMaxrollPoe2Planner } = await import('./utils/poe2/importMaxrollPlanner');
             const imported = await loadAndFetchMaxrollPoe2Planner(importUrl, proxy, {
-              ensureOfficialDataLoaded,
+              ensureOfficialDataLoaded: (g, v) => ensureOfficialDataLoaded(g, v, { forUrlImport: true }),
               ensureBuildCodecDataLoaded,
               ensureSecondaryDataLoaded,
             });
             if (abortIfStale()) return;
-            await replaceBuild(imported, { autoPickBestSkill: true });
+            const replaced = await replaceBuild(imported, {
+              autoPickBestSkill: true,
+              expectedMutationSeq: startMutationSeq,
+              expectedSessionEpoch: startSessionEpoch,
+              isCancelled: () => cancelled || importGen !== urlImportGenRef.current,
+            });
+            if (!replaced) {
+              if (!cancelled && importGen === urlImportGenRef.current) {
+                pendingUrlImportRef.current = false;
+                const retained = useWebPobStore.getState();
+                void ensureOfficialDataLoaded(retained.build.game, retained.build.tree.treeVersion);
+              }
+              return;
+            }
             markUrlImported(urlImportSig, imported.id);
             stripConsumedImportUrlParams();
             pendingUrlImportRef.current = false;
@@ -452,12 +478,24 @@ export function App() {
           const { build: imported, game } = await importBuildInWorker(code);
           if (abortIfStale()) return;
           await Promise.all([
-            ensureOfficialDataLoaded(game, imported.tree.treeVersion || 'latest'),
+            ensureOfficialDataLoaded(game, imported.tree.treeVersion || 'latest', { forUrlImport: true }),
             ensureBuildCodecDataLoaded(game),
             ensureSecondaryDataLoaded(game),
           ]);
           if (abortIfStale()) return;
-          await replaceBuild(imported);
+          const replaced = await replaceBuild(imported, {
+            expectedMutationSeq: startMutationSeq,
+            expectedSessionEpoch: startSessionEpoch,
+            isCancelled: () => cancelled || importGen !== urlImportGenRef.current,
+          });
+          if (!replaced) {
+            if (!cancelled && importGen === urlImportGenRef.current) {
+              pendingUrlImportRef.current = false;
+              const retained = useWebPobStore.getState();
+              void ensureOfficialDataLoaded(retained.build.game, retained.build.tree.treeVersion);
+            }
+            return;
+          }
           markUrlImported(urlImportSig, imported.id);
           stripConsumedImportUrlParams();
           pendingUrlImportRef.current = false;
@@ -496,12 +534,24 @@ export function App() {
         const { build: imported, game } = await importBuildInWorker(code);
         if (abortIfStale()) return;
         await Promise.all([
-          ensureOfficialDataLoaded(game, imported.tree.treeVersion || 'latest'),
+          ensureOfficialDataLoaded(game, imported.tree.treeVersion || 'latest', { forUrlImport: true }),
           ensureBuildCodecDataLoaded(game),
           ensureSecondaryDataLoaded(game),
         ]);
         if (abortIfStale()) return;
-        await replaceBuild(imported);
+        const replaced = await replaceBuild(imported, {
+          expectedMutationSeq: startMutationSeq,
+          expectedSessionEpoch: startSessionEpoch,
+          isCancelled: () => cancelled || importGen !== urlImportGenRef.current,
+        });
+        if (!replaced) {
+          if (!cancelled && importGen === urlImportGenRef.current) {
+            pendingUrlImportRef.current = false;
+            const retained = useWebPobStore.getState();
+            void ensureOfficialDataLoaded(retained.build.game, retained.build.tree.treeVersion);
+          }
+          return;
+        }
         markUrlImported(urlImportSig, imported.id);
         stripConsumedImportUrlParams();
         pendingUrlImportRef.current = false;
