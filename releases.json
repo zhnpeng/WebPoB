@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.47",
+      "tag": "v0.9.47",
+      "commit": "fe1eb0c",
+      "deploymentId": "f03a3207-26c8-40d4-9846-1785f4160ef7",
+      "previewUrl": "https://f03a3207.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Restore direct New Build button beside Saved Builds in desktop TopBar",
+      "status": "active",
+      "deployedAt": "2026-12-18T13:48:49.376Z"
+    },
+    {
       "version": "0.9.46",
       "tag": "v0.9.46",
       "commit": "f7a41c7",
@@ -11,7 +22,7 @@
       "previewUrl": "https://c8e84c61.webpob.pages.dev",
       "branch": "main",
       "notes": "Streamline desktop TopBar into 4 clusters with Save+Autosave and Share+Card split buttons",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-18T13:26:52.726Z"
     },
     {
@@ -1125,5 +1136,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-18T13:26:52.726Z"
+  "updatedAt": "2026-12-18T13:48:49.376Z"
 }
