@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.9.45",
+    "date": "2026-12-18",
+    "notes": {
+      "zh-CN": [
+        "优化桌面端顶部工具栏响应式布局：修复 1280px、1536px、1680px 等常见分辨率下右侧按钮同时展开导致中间构筑名、职业、升华、等级与武器组被挤压裁切的问题，将低频的「新建 BD」「载入示例」收拢至右侧「更多」菜单，并按屏幕宽度分级展示文字标签，兼顾清晰分区与全分辨率零溢出体验。"
+      ],
+      "zh-TW": [
+        "優化桌面端頂部工具列響應式版面：修復 1280px、1536px、1680px 等常見解析度下右側按鈕同時展開導致中間流派名、職業、昇華、等級與武器組被擠壓裁切的問題，將低頻的「新建 BD」「載入範例」收攏至右側「更多」選單，並依螢幕寬度分級顯示文字標籤，兼顧清晰分區與全解析度零溢出體驗。"
+      ],
+      "en": [
+        "Redesigned desktop top bar responsive layout: fixed build name, class, ascendancy, level, and weapon set controls getting clipped at common desktop widths (1280px, 1536px, 1680px) when toolbar labels expanded simultaneously; consolidated Reset Sample and New Build into a clean More menu and staged button labels progressively across breakpoints for crisp, zero-overflow desktop browsing."
+      ]
+    }
+  },
+  {
     "version": "0.9.44",
     "date": "2026-12-18",
     "notes": {

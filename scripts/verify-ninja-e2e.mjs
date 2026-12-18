@@ -5176,7 +5176,14 @@ async function verifyIssue21TreeCanvasLayout(port, viewport) {
 async function verifyTopbarAndSearchPolish(port, viewport) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
     await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
-    const checkWidths = viewport.mobile ? [{ width: 390, height: 844 }] : [{ width: 1280, height: 800 }, { width: 1440, height: 860 }];
+    const checkWidths = viewport.mobile
+      ? [{ width: 390, height: 844 }]
+      : [
+          { width: 1280, height: 800 },
+          { width: 1440, height: 860 },
+          { width: 1536, height: 900 },
+          { width: 1680, height: 900 },
+        ];
     const checked = [];
 
     for (const dim of checkWidths) {
@@ -5397,8 +5404,9 @@ async function verifyTopbarAndSearchPolish(port, viewport) {
                   const outsideMeta = sr.right > mr.right + 1 || sr.left < mr.left - 1;
                   const outsideHeader = sr.right > hr.right + 1;
                   const textTooWide = textW + 20 > sr.width;
-                  classClipped = outsideMeta || outsideHeader || textTooWide;
-                  classInfo = { selectedText, textW: Math.round(textW), selectW: Math.round(sr.width), metaScrollW: meta.scrollWidth, metaClientW: meta.clientWidth, outsideMeta, outsideHeader, textTooWide };
+                  const metaOverflow = meta.scrollWidth > meta.clientWidth + 1;
+                  classClipped = outsideMeta || outsideHeader || textTooWide || metaOverflow;
+                  classInfo = { selectedText, textW: Math.round(textW), selectW: Math.round(sr.width), metaScrollW: meta.scrollWidth, metaClientW: meta.clientWidth, outsideMeta, outsideHeader, textTooWide, metaOverflow };
                 }
               }
               return { overflow, placeholderClipped, placeholderInfo, classClipped, classInfo };
