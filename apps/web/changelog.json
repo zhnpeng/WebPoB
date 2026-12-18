@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.9.39",
+    "date": "2026-12-18",
+    "notes": {
+      "zh-CN": [
+        "修复 PoE 2 天赋树中「共享天赋 + 武器组天赋」混合成环时的取消裁剪与悬停 DPS 预估一致性，并补齐「战争之课」战团等条件解锁天赋悬停时的 DPS 预估计算。"
+      ],
+      "zh-TW": [
+        "修復 PoE 2 天賦樹中「共用天賦 + 武器組天賦」混合成環時的取消裁剪與懸停 DPS 預估一致性，並補齊「戰爭教誨」戰團等條件解鎖天賦懸停時的 DPS 預估計算。"
+      ],
+      "en": [
+        "Aligned passive tree pruning and hover DPS previews for PoE 2 mixed Shared + Weapon Set passive cycles, and fixed hover DPS preview calculation for unlock-gated passives such as Master at Arms Warband notables."
+      ]
+    }
+  },
+  {
     "version": "0.9.38",
     "date": "2026-12-18",
     "notes": {

@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { PassiveNode, PassiveTreeData } from '@webpob/core';
 import {
   collectEffectiveTreeRoots,
+  findShortestPathToNode,
   getAscendancyStartNodeId,
   hydrateCompactTree,
   removeNodeAndPruneDisconnected,
@@ -266,6 +267,98 @@ describe('Passive tree incremental disconnect pruning & foreign-start/weapon-set
       expect(vialAfterBridge.allocatedNodeIds).toContain(8827);
       expect(vialAfterBridge.allocatedNodeIds).not.toContain(22247);
       expect(vialAfterBridge.allocatedNodeIds).not.toContain(6475);
+    });
+
+    it('prunes shared cycle nodes that lose their shared path even when a weapon-set branch also touches them', () => {
+      // Mixed cycle: Start(10) — A(11, shared) — C(12, shared)
+      //           \+ Start(10) — W1(13, ws1)  — C(12, shared)
+      // Plus pre-existing WS1-bridged shared branch (Scenario C style):
+      //   Start(10) — n1(21, shared) — n2(22, ws1) — n4(23, shared)
+      //   Start(10) — side(24, shared)
+      const cycleTree: PassiveTreeData = {
+        game: 'poe2',
+        version: '1_0',
+        classStartNodeIds: { Ranger: 10 },
+        nodes: {
+          10: mkNode(10, [11, 13, 21, 24], { kind: 'start', name: { en: 'Ranger', zh: '游侠' } }),
+          11: mkNode(11, [10, 12]),
+          12: mkNode(12, [11, 13]),
+          13: mkNode(13, [10, 12]),
+          21: mkNode(21, [10, 22]),
+          22: mkNode(22, [21, 23]),
+          23: mkNode(23, [22]),
+          24: mkNode(24, [10]),
+        },
+      };
+
+      // 1) Mixed Shared + WS1 cycle: removing A(11, shared) must prune C(12, shared) while keeping W1(13, ws1).
+      const mixedCycleState = {
+        allocatedNodeIds: [10, 11, 12],
+        weaponSet1NodeIds: [13],
+        weaponSet2NodeIds: [],
+      };
+      const afterRemoveA = removePassiveNodeWithWeaponSets(cycleTree, mixedCycleState, [10], 11, 'shared');
+      expect(afterRemoveA.allocatedNodeIds).toEqual([10]);
+      expect(afterRemoveA.weaponSet1NodeIds).toEqual([13]);
+
+      // 2) Pre-existing WS1-bridged shared branch (Scenario C style):
+      //    - Removing unrelated side(24, shared) preserves n4(23, shared) and n2(22, ws1).
+      //    - Removing trunk n1(21, shared) prunes both n2(22, ws1) and downstream n4(23, shared).
+      const bridgedState = {
+        allocatedNodeIds: [10, 21, 23, 24],
+        weaponSet1NodeIds: [22],
+        weaponSet2NodeIds: [],
+      };
+      const afterRemoveSide = removePassiveNodeWithWeaponSets(cycleTree, bridgedState, [10], 24, 'shared');
+      expect(afterRemoveSide.allocatedNodeIds).toEqual([10, 21, 23]);
+      expect(afterRemoveSide.weaponSet1NodeIds).toEqual([22]);
+
+      const afterRemoveTrunk = removePassiveNodeWithWeaponSets(cycleTree, afterRemoveSide, [10], 21, 'shared');
+      expect(afterRemoveTrunk.allocatedNodeIds).toEqual([10]);
+      expect(afterRemoveTrunk.weaponSet1NodeIds).toEqual([]);
+    });
+
+    it('routes multi-node findShortestPathToNode across PoE 2 1_0 locked/unlocked hidden bridges and chained tiers', () => {
+      // 1) Locked hidden node bypass: with only 53835 allocated (48549 locked), pathing to 29530 or 24344
+      //    routes around the outer ring and NEVER traverses locked 48549.
+      const only53835 = new Set<number>([...RANGER_TO_23209, 53835]);
+      const pathTo29530 = findShortestPathToNode(tree, only53835, 29530);
+      expect(pathTo29530.length).toBeGreaterThan(1);
+      expect(pathTo29530[pathTo29530.length - 1]).toBe(29530);
+      expect(pathTo29530).not.toContain(48549);
+
+      const pathTo24344 = findShortestPathToNode(tree, only53835, 24344);
+      expect(pathTo24344.length).toBeGreaterThan(1);
+      expect(pathTo24344[pathTo24344.length - 1]).toBe(24344);
+      expect(pathTo24344).not.toContain(48549);
+
+      // 2) Unlocked hidden bridge routing: Master of the Arena (55483, prereqs [23537, 43370]) with 20785 allocated
+      //    routes directly through [55483, 40318], whereas without both prereqs 55483 is blocked.
+      expect(findShortestPathToNode(tree, new Set([20785, 23537]), 55483)).toEqual([]);
+      const arenaBridgePath = findShortestPathToNode(tree, new Set([20785, 23537, 43370]), 40318);
+      expect(arenaBridgePath).toEqual([55483, 40318]);
+
+      // 3) Outward multi-node extension from bridged 48549 (outer ring 23162 & 47939 refunded):
+      //    pathing to 21409 (2 hops outside 29530 via 23162) extends cleanly through [23162, 21409].
+      const bridgedSisters = new Set<number>([...RANGER_TO_23209, 53835, 48549, 29530, 24344]);
+      const outwardPath = findShortestPathToNode(tree, bridgedSisters, 21409);
+      expect(outwardPath).toEqual([23162, 21409]);
+
+      // 4) Two-tier chained Brotherhood hidden cluster (20677 -> ... -> 10451 -> ... -> 49819):
+      //    - Refuses Tier 1 (10451) without 20677
+      expect(findShortestPathToNode(tree, new Set([4346]), 10451)).toEqual([]);
+      //    - Finds multi-node path to Tier 1 (10451) once 20677 is allocated
+      const tier1Path = findShortestPathToNode(tree, new Set([4346, 20677]), 10451);
+      expect(tier1Path.length).toBe(3);
+      expect(tier1Path[0]).toBe(25226);
+      expect(tier1Path[tier1Path.length - 1]).toBe(10451);
+      //    - Refuses Tier 2 (49819) without 10451
+      expect(findShortestPathToNode(tree, new Set([4346, 20677, 25226, 12080]), 49819)).toEqual([]);
+      //    - Finds multi-node path to Tier 2 (49819) once 10451 is allocated
+      const tier2Path = findShortestPathToNode(tree, new Set([4346, 20677, ...tier1Path]), 49819);
+      expect(tier2Path.length).toBe(3);
+      expect(tier2Path[0]).toBe(35965);
+      expect(tier2Path[tier2Path.length - 1]).toBe(49819);
     });
 
     it('cascades 49356 and The Hollowkeeper (42078 / 虚空守护者) when indirect prereq branch 60239 is refunded', () => {
