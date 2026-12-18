@@ -1,3 +1,7 @@
+## v0.9.37 - 2026-12-18
+
+- PoE 2 1.0 Boosted-as-Empowered mechanics, Eviscerate/bottom-left passive hover & calc support, PoE 2 Boosted/Empowered config toggles, and 1.0 warcry uptime
+
 ## v0.9.36 - 2026-12-17
 
 - Redesign 2x Retina build showcase cards & preview modal, upgrade curated PoE 2 presets to 1.0 with 2 new flagship builds, and add PoE 2 1.0 Martyr of the First Edict (+1 normal passive point) budget support
