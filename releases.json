@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.43",
+      "tag": "v0.9.43",
+      "commit": "aade4bb",
+      "deploymentId": "66c5ace2-c9ac-4ad4-9251-00f8112b26b9",
+      "previewUrl": "https://66c5ace2.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Disable background update probing, harden P0 reload/SW safety with AST guard, and add one-click Save + Ctrl/Cmd+S",
+      "status": "active",
+      "deployedAt": "2026-12-18T10:46:29.702Z"
+    },
+    {
       "version": "0.9.42",
       "tag": "v0.9.42",
       "commit": "bf04e31",
@@ -11,7 +22,7 @@
       "previewUrl": "https://243b5b8d.webpob.pages.dev",
       "branch": "main",
       "notes": "PoE 2 item parsing, canonical importers, local stats/charms & ModParser overhaul, plus zh-TW and TopBar polish",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-18T09:39:31.891Z"
     },
     {
@@ -1081,5 +1092,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-18T09:39:31.891Z"
+  "updatedAt": "2026-12-18T10:46:29.702Z"
 }
