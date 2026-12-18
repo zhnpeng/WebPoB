@@ -426,7 +426,7 @@ describe('updateChecker', () => {
       ).toBe('https://example.test/?lang=zh-TW&exp=1#custom-section');
     });
 
-    it('flushes drafts, marks preserve-reload, clears imported URL signature, cleans URL, reloads, and never imports @webpob/codec', () => {
+    it('flushes drafts, marks preserve-reload, clears imported URL signature, cleans URL, reloads, and never imports @webpob/codec', async () => {
       const makeStorage = () => {
         const map = new Map<string, string>();
         return {
@@ -467,12 +467,13 @@ describe('updateChecker', () => {
       markUrlImported('import:https://pobb.in/old');
       expect(getImportedUrlSignature()).toBe('import:https://pobb.in/old');
 
-      const flushHook = vi.fn();
+      const flushHook = vi.fn(async () => true);
       registerDraftFlushHook(flushHook);
 
       const sampleBuild = { name: 'Edited Draft Build', game: 'poe1' } as unknown as Build;
-      refreshAppPreservingBuild(sampleBuild, 'zh-CN');
+      const refreshed = await refreshAppPreservingBuild(sampleBuild, 'zh-CN');
 
+      expect(refreshed).toBe(true);
       expect(flushHook).toHaveBeenCalledTimes(1);
       expect(sessionStorage.getItem(PRESERVE_DRAFT_RELOAD_STORAGE_KEY)).not.toBeNull();
       expect(consumePreserveDraftAcrossReload()).toBe(true);
@@ -487,6 +488,71 @@ describe('updateChecker', () => {
       // Static regression guard: updateChecker.ts must NEVER dynamically import @webpob/codec
       const source = fs.readFileSync(path.resolve(__dirname, './updateChecker.ts'), 'utf8');
       expect(source).not.toMatch(/import\(\s*['"]@webpob\/codec['"]\s*\)/);
+    });
+
+    it('awaits delayed IDB flush when browser storage throws, and aborts reload if ALL persistence layers fail', async () => {
+      const throwingStorage: Storage = {
+        getItem: () => null,
+        setItem: () => {
+          throw new DOMException('QuotaExceededError', 'QuotaExceededError');
+        },
+        removeItem: () => {},
+        clear: () => {},
+        key: () => null,
+        length: 0,
+      };
+      const reloadSpy = vi.fn();
+      vi.stubGlobal('window', {
+        location: { href: 'https://example.test/', reload: reloadSpy },
+        history: { replaceState: vi.fn() },
+        sessionStorage: throwingStorage,
+        localStorage: throwingStorage,
+      });
+
+      const sampleBuild = { name: 'Storage Blocked Build', game: 'poe2' } as unknown as Build;
+
+      // Case 1: localStorage/sessionStorage throw, delayed IDB hook commits -> MUST wait for IDB before reloading
+      let idbCommitted = false;
+      const unregOk = registerDraftFlushHook(async () => {
+        await new Promise((r) => setTimeout(r, 25));
+        idbCommitted = true;
+        return true;
+      });
+      const ok = await refreshAppPreservingBuild(sampleBuild, 'zh-CN');
+      unregOk();
+      expect(ok).toBe(true);
+      expect(idbCommitted).toBe(true);
+      expect(reloadSpy).toHaveBeenCalledTimes(1);
+
+      // Case 2: localStorage/sessionStorage throw AND IDB hook also returns false -> MUST NOT reload
+      reloadSpy.mockClear();
+      const unregFail = registerDraftFlushHook(async () => false);
+      const blocked = await refreshAppPreservingBuild(sampleBuild, 'zh-CN');
+      unregFail();
+      expect(blocked).toBe(false);
+      expect(reloadSpy).not.toHaveBeenCalled();
+
+      // Case 3: Even when localStorage/sessionStorage initially succeeded, an explicit hook failure MUST veto reload (H2)
+      const memLs = new Map<string, string>();
+      const workingStorage: Storage = {
+        getItem: (k) => memLs.get(k) ?? null,
+        setItem: (k, v) => { memLs.set(k, v); },
+        removeItem: (k) => { memLs.delete(k); },
+        clear: () => { memLs.clear(); },
+        key: (i) => [...memLs.keys()][i] ?? null,
+        get length() { return memLs.size; },
+      };
+      vi.stubGlobal('window', {
+        location: { href: 'https://example.test/', reload: reloadSpy },
+        history: { replaceState: vi.fn() },
+        sessionStorage: workingStorage,
+        localStorage: workingStorage,
+      });
+      const unregVeto = registerDraftFlushHook(async () => false);
+      const vetoed = await refreshAppPreservingBuild(sampleBuild, 'zh-CN');
+      unregVeto();
+      expect(vetoed).toBe(false);
+      expect(reloadSpy).not.toHaveBeenCalled();
     });
   });
 });

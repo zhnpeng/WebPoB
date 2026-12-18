@@ -4,9 +4,6 @@ import {
   markPreserveDraftAcrossReload,
 } from '../storage/draftAutosave';
 
-export const CHUNK_RELOAD_STORAGE_KEY = 'webpob_chunk_reload_at';
-export const CHUNK_RELOAD_COOLDOWN_MS = 30_000;
-
 const STALE_ASSET_DEFAULT_MESSAGE =
   'A new version of WebPoB is available. Your build draft has been saved; refresh to load the update.';
 
@@ -32,15 +29,18 @@ export function isStaleAssetChunkError(error: unknown): error is StaleAssetChunk
   );
 }
 
-const draftFlushHooks = new Set<() => void>();
+export type DraftFlushHook = () => boolean | Promise<boolean> | void;
+
+const draftFlushHooks = new Set<DraftFlushHook>();
 const staleAssetListeners = new Set<(detected: boolean) => void>();
 let staleAssetDetected = false;
 
 /**
- * Registers a synchronous draft flush callback invoked whenever a stale asset is detected
+ * Registers a draft flush callback invoked whenever a stale asset is detected
  * or before any user-initiated safe/hard refresh.
+ * May return `boolean | Promise<boolean>` to confirm whether durable persistence succeeded.
  */
-export function registerDraftFlushHook(hook: () => void): () => void {
+export function registerDraftFlushHook(hook: DraftFlushHook): () => void {
   draftFlushHooks.add(hook);
   return () => {
     draftFlushHooks.delete(hook);
@@ -53,11 +53,44 @@ export function registerDraftFlushHook(hook: () => void): () => void {
 export function flushRegisteredDrafts(): void {
   for (const hook of [...draftFlushHooks]) {
     try {
-      hook();
+      const result = hook();
+      if (result && typeof (result as Promise<unknown>).catch === 'function') {
+        void (result as Promise<unknown>).catch(() => {});
+      }
     } catch {
       // Never allow one flush hook failure to block other hooks or recovery
     }
   }
+}
+
+export type AsyncDraftFlushResult = 'confirmed' | 'failed' | 'unverified';
+
+/**
+ * Invokes and awaits all registered draft flush hooks (including asynchronous IndexedDB commits).
+ * Returns:
+ * - `'confirmed'` if at least one hook explicitly resolved to `true`,
+ * - `'failed'` if hooks reported explicit `false` and none confirmed,
+ * - `'unverified'` if no hooks registered or hooks returned `void`.
+ */
+export async function flushRegisteredDraftsAsync(): Promise<AsyncDraftFlushResult> {
+  const hooks = [...draftFlushHooks];
+  if (hooks.length === 0) return 'unverified';
+  let sawConfirmed = false;
+  let sawFailed = false;
+  await Promise.all(
+    hooks.map(async (hook) => {
+      try {
+        const res = await Promise.resolve(hook());
+        if (res === true) sawConfirmed = true;
+        else if (res === false) sawFailed = true;
+      } catch {
+        sawFailed = true;
+      }
+    }),
+  );
+  if (sawConfirmed) return 'confirmed';
+  if (sawFailed) return 'failed';
+  return 'unverified';
 }
 
 export function getStaleAssetDetected(): boolean {
@@ -114,56 +147,6 @@ export function isChunkLoadError(error: unknown): boolean {
         : '';
   if (!message) return false;
   return CHUNK_ERROR_PATTERNS.some((re) => re.test(message));
-}
-
-export interface StaleAssetReloadOptions {
-  now?: number;
-  cooldownMs?: number;
-  storage?: Pick<Storage, 'getItem' | 'setItem'> | null;
-  reload?: () => void;
-}
-
-/**
- * Legacy cooldown-guarded reload helper kept for backward-compatible exports.
- * Not called automatically by `retryDynamicImport`, `lazyWithRetry`, or `installVitePreloadErrorHandler`.
- */
-export function triggerSingleReloadForStaleAssets(options: StaleAssetReloadOptions = {}): boolean {
-  const now = options.now ?? Date.now();
-  const cooldownMs = options.cooldownMs ?? CHUNK_RELOAD_COOLDOWN_MS;
-  const storage =
-    options.storage !== undefined
-      ? options.storage
-      : typeof window !== 'undefined'
-        ? (() => {
-            try {
-              return window.sessionStorage;
-            } catch {
-              return null;
-            }
-          })()
-        : null;
-  const reload =
-    options.reload ??
-    (typeof window !== 'undefined' ? () => window.location.reload() : undefined);
-
-  if (!reload) return false;
-
-  if (storage) {
-    try {
-      const prevRaw = storage.getItem(CHUNK_RELOAD_STORAGE_KEY);
-      const prevAt = prevRaw ? Number(prevRaw) : 0;
-      if (Number.isFinite(prevAt) && prevAt > 0 && now - prevAt < cooldownMs) {
-        return false;
-      }
-      storage.setItem(CHUNK_RELOAD_STORAGE_KEY, String(now));
-    } catch {
-      // sessionStorage blocked (e.g. strict privacy mode) — do not risk an infinite reload loop
-      return false;
-    }
-  }
-
-  reload();
-  return true;
 }
 
 export interface RetryDynamicImportOptions {
@@ -232,7 +215,6 @@ export function lazyWithRetry<T extends ComponentType<any>>(
 export function installVitePreloadErrorHandler(
   target: Pick<Window, 'addEventListener' | 'removeEventListener'> | undefined =
     typeof window !== 'undefined' ? window : undefined,
-  _options?: StaleAssetReloadOptions,
 ): () => void {
   if (!target) return () => {};
   const handler = (event: Event) => {
@@ -246,35 +228,52 @@ export function installVitePreloadErrorHandler(
 }
 
 /**
- * Flushes and preserves the user's current draft, strips stale `?import=` / `#pob=` URL params,
- * unregisters active Service Workers, purges WebPoB offline caches, and reloads the latest app shell.
+ * Awaits durable draft preservation, strips stale `?import=` / `#pob=` / `#/share/` URL params,
+ * clears only non-immutable manifest entries inside WebPoB caches (preserving hashed `/assets/*`
+ * for any other open editing tabs), and navigates to the fresh app shell.
+ * Returns `false` WITHOUT navigating if all registered flush hooks report persistence failure.
  */
-export async function forceHardRefreshApp(): Promise<void> {
-  flushRegisteredDrafts();
+export async function forceHardRefreshApp(): Promise<boolean> {
+  const flushResult = await flushRegisteredDraftsAsync();
+  if (flushResult === 'failed') {
+    return false;
+  }
   markPreserveDraftAcrossReload();
   clearImportedUrlSignature();
 
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined') return true;
   try {
-    if ('serviceWorker' in navigator) {
-      const regs = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(regs.map((reg) => reg.unregister().catch(() => false)));
-    }
-  } catch {
-    // ignore SW cleanup errors
-  }
-  try {
-    if ('caches' in window) {
+    if ('caches' in window && typeof window.caches?.keys === 'function') {
       const keys = await window.caches.keys();
-      await Promise.all(keys.map((key) => window.caches.delete(key).catch(() => false)));
+      const webpobKeys = keys.filter((key) => key.startsWith('webpob-'));
+      await Promise.all(
+        webpobKeys.map(async (key) => {
+          try {
+            const cache = await window.caches.open(key);
+            const requests = await cache.keys();
+            await Promise.all(
+              requests
+                .filter((req) => {
+                  try {
+                    const parsed = new URL(req.url);
+                    // Preserve immutable hashed /assets/* and versioned ?v= data so sibling tabs stay intact.
+                    if (parsed.pathname.includes('/assets/')) return false;
+                    if (parsed.pathname.includes('/data/') && parsed.searchParams.get('v')) return false;
+                    return true;
+                  } catch {
+                    return false;
+                  }
+                })
+                .map((req) => cache.delete(req).catch(() => false)),
+            );
+          } catch {
+            // ignore individual cache cleanup errors
+          }
+        }),
+      );
     }
   } catch {
     // ignore CacheStorage cleanup errors
-  }
-  try {
-    window.sessionStorage.removeItem(CHUNK_RELOAD_STORAGE_KEY);
-  } catch {
-    // ignore storage errors
   }
   const url = new URL(window.location.href);
   for (const key of [...url.searchParams.keys()]) {
@@ -282,11 +281,12 @@ export async function forceHardRefreshApp(): Promise<void> {
       url.searchParams.delete(key);
     }
   }
-  if (url.hash.toLowerCase().startsWith('#pob=')) {
+  if (url.hash.toLowerCase().startsWith('#pob=') || url.hash.startsWith('#/share/')) {
     url.hash = '';
   }
   url.searchParams.set('_refresh', String(Date.now()));
   window.location.replace(url.toString());
+  return true;
 }
 
 export interface CompactCrashSummaryInput {

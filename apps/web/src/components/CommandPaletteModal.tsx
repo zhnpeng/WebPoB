@@ -90,6 +90,7 @@ const SHORTCUTS: Array<{
     groupEn: 'Global',
     groupZh: '全局',
     rows: [
+      { keys: 'Ctrl/Cmd + S', en: 'Save current build to local library', zh: '保存当前构筑到本地 BD 库' },
       { keys: 'Ctrl/Cmd + K', en: 'Open Command Palette', zh: '打开命令面板' },
       { keys: '?', en: 'Open Shortcuts Cheat Sheet', zh: '打开快捷键速查表' },
       { keys: '1 – 7', en: 'Switch navigation tabs', zh: '切换导航标签页' },
@@ -167,6 +168,7 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
     setBuildMeta,
     loadSampleBuild,
     createNewBuild,
+    saveCurrentBuildToLibrary,
   } = useWebPobStore();
 
   const [mode, setMode] = useState<CommandPaletteMode>(initialMode);
@@ -230,6 +232,27 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
     }));
 
     list.push(
+      {
+        id: 'build.save',
+        group: 'Build Actions',
+        labelEn: 'Save Current Build to Local Library',
+        labelZh: '保存当前构筑到本地 BD 库',
+        keywords: ['save', 'bookmark', 'library', 'backup', '保存', '存档', '儲存', '備份'],
+        shortcut: 'Ctrl/Cmd + S',
+        run: async () => {
+          const res = await saveCurrentBuildToLibrary();
+          if (!res.ok) {
+            throw new Error(
+              uiText(
+                locale,
+                '保存失败：浏览器本地存储不可用或已满',
+                'Save failed: browser storage is unavailable or full',
+                '儲存失敗：瀏覽器本地儲存無法寫入或已滿',
+              ),
+            );
+          }
+        },
+      },
       {
         id: 'build.undo',
         group: 'Build Actions',
@@ -425,6 +448,7 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
     oneLineStats,
     onOpenLabs,
     redo,
+    saveCurrentBuildToLibrary,
     setActiveTab,
     setBuildMeta,
     setLocale,

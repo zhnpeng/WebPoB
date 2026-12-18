@@ -23,6 +23,7 @@ export interface DraftSnapshotRecord {
   allocatedCount: number;
   itemCount: number;
   fingerprint: string;
+  durable?: boolean;
   build: BuildData;
 }
 
@@ -347,6 +348,15 @@ export function computeBuildFingerprint(build: BuildData): string {
   const attrOverrideStr = stableEntries(tree.attributeOverrides as unknown as Record<string, unknown>);
   const nodeOverrideStr = stableEntries(tree.nodeOverrides as unknown as Record<string, unknown>);
   const flaskStr = stableEntries(build.activeFlaskSlots as unknown as Record<string, unknown>);
+  const treeSpecsStr = (build.treeSpecs ?? [])
+    .map((s) => `${s.title ?? ''}:${s.treeVersion ?? ''}:${s.allocatedNodeIds.length}`)
+    .join('|');
+  const itemSetsStr = (build.itemSets ?? [])
+    .map((s) => `${s.id}:${s.title ?? ''}:${s.weaponSet ?? ''}:${stableEntries(s.equipped as Record<string, unknown>)}`)
+    .join('|');
+  const skillSetsStr = (build.skillSets ?? [])
+    .map((s) => `${s.id}:${s.title ?? ''}:${s.mainSkillGroupId ?? ''}:${s.skills.length}`)
+    .join('|');
 
   const canonical = [
     build.game,
@@ -370,6 +380,11 @@ export function computeBuildFingerprint(build: BuildData): string {
     nodeOverrideStr,
     String(build.treeSpecs?.length ?? 0),
     String(build.activeTreeSpecIndex ?? 0),
+    treeSpecsStr,
+    String(build.activeItemSetIndex ?? 0),
+    itemSetsStr,
+    String(build.activeSkillSetIndex ?? 0),
+    skillSetsStr,
     String(build.skills?.length ?? 0),
     skillsStr,
     equippedStr,
@@ -438,7 +453,11 @@ async function readAllFromDb(db: IDBDatabase): Promise<DraftSnapshotRecord[] | n
 export async function listDraftSnapshots(): Promise<DraftSnapshotRecord[]> {
   const db = await openDraftDb();
   if (!db) {
-    return sortNewestFirst(memorySnapshots).map((r) => ({ ...r, build: cloneBuildData(r.build) }));
+    return sortNewestFirst(memorySnapshots).map((r) => ({
+      ...r,
+      durable: false,
+      build: cloneBuildData(r.build),
+    }));
   }
   const rows = await readAllFromDb(db);
   try {
@@ -447,9 +466,13 @@ export async function listDraftSnapshots(): Promise<DraftSnapshotRecord[]> {
     // ignore
   }
   if (!rows) {
-    return sortNewestFirst(memorySnapshots).map((r) => ({ ...r, build: cloneBuildData(r.build) }));
+    return sortNewestFirst(memorySnapshots).map((r) => ({
+      ...r,
+      durable: false,
+      build: cloneBuildData(r.build),
+    }));
   }
-  return rows;
+  return rows.map((r) => ({ ...r, durable: true }));
 }
 
 export async function saveDraftSnapshot(
@@ -524,11 +547,12 @@ export async function saveDraftSnapshot(
 
       const db = await openDraftDb();
       if (!db) {
+        const memRecord: DraftSnapshotRecord = { ...recordToWrite, durable: false };
         const remaining = memorySnapshots.filter(
-          (r) => r.id !== recordToWrite.id && !toDeleteIds.includes(r.id),
+          (r) => r.id !== memRecord.id && !toDeleteIds.includes(r.id),
         );
-        memorySnapshots = sortNewestFirst([recordToWrite, ...remaining]).slice(0, MAX_SNAPSHOTS);
-        return { ...recordToWrite, build: cloneBuildData(recordToWrite.build) };
+        memorySnapshots = sortNewestFirst([memRecord, ...remaining]).slice(0, MAX_SNAPSHOTS);
+        return { ...memRecord, build: cloneBuildData(memRecord.build) };
       }
 
       return new Promise((resolve) => {
@@ -542,13 +566,14 @@ export async function saveDraftSnapshot(
         try {
           const tx = db.transaction(STORE_NAME, 'readwrite');
           const store = tx.objectStore(STORE_NAME);
-          store.put(recordToWrite);
+          const durableRecord: DraftSnapshotRecord = { ...recordToWrite, durable: true };
+          store.put(durableRecord);
           for (const oldId of toDeleteIds) {
             store.delete(oldId);
           }
           tx.oncomplete = () => {
             closeQuietly();
-            resolve(recordToWrite);
+            resolve(durableRecord);
           };
           tx.onerror = () => {
             closeQuietly();

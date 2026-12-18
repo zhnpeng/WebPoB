@@ -1,6 +1,6 @@
 import { getWeaponSetRomanLabel, hasThirdWeaponSetState } from '@webpob/core';
 import { Suspense, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Check, ChevronDown, Download, FileText, FolderOpen, Globe, History, Image as ImageIcon, Link2, Menu, MessageSquarePlus, PlusCircle, Redo2, RotateCcw, Search, Sparkles, Swords, Undo2, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, Download, FileText, FolderOpen, Globe, History, Image as ImageIcon, Link2, Menu, MessageSquarePlus, PlusCircle, Redo2, RotateCcw, Save, Search, Sparkles, Swords, Undo2, X } from 'lucide-react';
 import type { Locale } from '@webpob/core';
 import { getAvailableBloodlinesForTree, getClassesForGame, getTreeForGame } from '@webpob/data';
 import { localizeText, t, uiText } from '@webpob/i18n';
@@ -153,9 +153,21 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
     lastAutosavedAt,
     autosaveError,
     autosaveSnapshotCount,
+    lastManualSavedAt,
+    saveCurrentBuildToLibrary,
   } = useWebPobStore();
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [libraryInitialTab, setLibraryInitialTab] = useState<'saved' | 'drafts'>('saved');
+  const [justManualSaved, setJustManualSaved] = useState(false);
+  useEffect(() => {
+    if (!lastManualSavedAt) return;
+    setJustManualSaved(true);
+    const timer = window.setTimeout(() => setJustManualSaved(false), 2200);
+    return () => window.clearTimeout(timer);
+  }, [lastManualSavedAt]);
+  const handleQuickSave = () => {
+    void saveCurrentBuildToLibrary();
+  };
   const openLibraryModal = (tab: 'saved' | 'drafts' = 'saved') => {
     setLibraryInitialTab(tab);
     setLibraryOpen(true);
@@ -652,6 +664,22 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
             <div className="grid grid-cols-2 gap-1.5 text-xs">
               <button
                 type="button"
+                data-testid="mobile-save-btn"
+                onClick={() => {
+                  handleQuickSave();
+                  setMobileMenuOpen(false);
+                }}
+                className="flex items-center gap-2 rounded px-2.5 py-2 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 font-medium cursor-pointer"
+              >
+                {justManualSaved ? <Check className="w-3.5 h-3.5 text-emerald-300 shrink-0" /> : <Save className="w-3.5 h-3.5 text-emerald-300 shrink-0" />}
+                <span className="truncate">
+                  {justManualSaved
+                    ? uiText(locale, '已保存', 'Saved', '已儲存')
+                    : uiText(locale, '保存当前 BD', 'Save Build', '儲存目前 BD')}
+                </span>
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   setMobileMenuOpen(false);
                   openLibraryModal('saved');
@@ -1022,6 +1050,39 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
             <Redo2 className="w-3.5 h-3.5" />
           </button>
         </div>
+        <button
+          type="button"
+          data-testid="topbar-save-btn"
+          onClick={handleQuickSave}
+          title={uiText(
+            locale,
+            '保存当前构筑到本地 BD 库 (Ctrl/Cmd+S)',
+            'Save build to local library (Ctrl/Cmd+S)',
+            '儲存目前流派到本地 BD 庫 (Ctrl/Cmd+S)',
+          )}
+          aria-label={uiText(
+            locale,
+            '保存当前构筑 (Ctrl/Cmd+S)',
+            'Save build (Ctrl/Cmd+S)',
+            '儲存目前流派 (Ctrl/Cmd+S)',
+          )}
+          className={`flex items-center gap-1 rounded px-2 py-1 text-xs border transition cursor-pointer shrink-0 whitespace-nowrap ${
+            justManualSaved
+              ? 'text-emerald-100 bg-emerald-500/25 border-emerald-400/60'
+              : 'text-emerald-200 bg-emerald-500/12 hover:bg-emerald-500/22 border-emerald-500/35 hover:border-emerald-400/55'
+          }`}
+        >
+          {justManualSaved ? (
+            <Check className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+          ) : (
+            <Save className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+          )}
+          <span className="hidden 2xl:inline">
+            {justManualSaved
+              ? uiText(locale, '已保存', 'Saved', '已儲存')
+              : uiText(locale, '保存', 'Save', '儲存')}
+          </span>
+        </button>
         <button
           type="button"
           onClick={() => openLibraryModal('saved')}

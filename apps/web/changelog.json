@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.9.43",
+    "date": "2026-12-18",
+    "notes": {
+      "zh-CN": [
+        "彻底取消后台自动更新探测与编辑中静默刷新风险：移除所有定时轮询及切换标签页/网络恢复时的后台版本探测，不再在会话中途强制接管离线缓存，版本检查改为由玩家在版本弹窗内手动触发；点击刷新更新前会先确认当前构筑已可靠落盘，若浏览器存储空间不足则自动取消刷新并提示先导出备份，全力守护长时间配装进度。",
+        "新增顶部栏一键「保存」按钮、移动端快捷保存入口与全局 Ctrl/Cmd + S 快捷保存（同时写入本地 BD 库与手动快照，并弹出保存成功或存储异常提示）；同一构筑重复保存与撤销/重做后保存均保持同一记录不重复建档，打开 BD 库时同步刷新列表，并修正长时远程导入或切换天赋树版本时与保存并发的边界问题。"
+      ],
+      "zh-TW": [
+        "徹底取消背景自動更新偵測與編輯中靜默重整風險：移除所有定時輪詢及切換分頁/網路恢復時的背景版本偵測，不再於工作階段中途強制接管離線快取，版本檢查改為由玩家在版本彈窗內手動觸發；點擊重新整理更新前會先確認目前流派已可靠寫入本地儲存，若瀏覽器儲存空間不足則自動取消重整並提示先匯出備份，全力守護長時間配裝進度。",
+        "新增頂部列一鍵「儲存」按鈕、行動端快捷儲存入口與全域 Ctrl/Cmd + S 快捷儲存（同時寫入本地 BD 庫與手動快照，並彈出儲存成功或儲存異常提示）；同一流派重複儲存與復原/重做後儲存均保持同一筆記錄不重複建檔，開啟 BD 庫時同步更新清單，並修正長時遠端匯入或切換天賦樹版本時與儲存併發的邊界問題。"
+      ],
+      "en": [
+        "Eliminated background automatic update polling and mid-session reload risks: removed all background timer, visibility, and online version checks as well as mid-session offline cache takeovers so update checks are strictly manual from the version modal; manual refreshes now verify durable local persistence before reloading and automatically cancel with a backup warning if browser storage is blocked or full.",
+        "Added a one-click Save button in the desktop top bar and mobile menu plus global Ctrl/Cmd + S quick-save (saving to the local build library and manual draft snapshots with clear confirmation or storage-error feedback); repeated saves and undo/redo preserve a single library entry cleanly, an open Build Library refreshes automatically, and concurrent save/import/tree-version edge cases are resolved."
+      ]
+    }
+  },
+  {
     "version": "0.9.42",
     "date": "2026-12-18",
     "notes": {

@@ -5,12 +5,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { getSlotLabel } from '@webpob/i18n';
 import {
-  CHUNK_RELOAD_STORAGE_KEY,
   formatCompactCrashSummary,
   installVitePreloadErrorHandler,
   isChunkLoadError,
   retryDynamicImport,
-  triggerSingleReloadForStaleAssets,
 } from './lazyWithRetry';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 
@@ -49,21 +47,9 @@ describe('Tab black-screen resilience: lazyWithRetry, vite:preloadError, ErrorBo
     expect(result.default).toBeTypeOf('function');
   });
 
-  it('guards stale-chunk auto-reload with sessionStorage cooldown to prevent reload loops', async () => {
-    const storage = createMemoryStorage();
-    const reload = vi.fn();
-
-    expect(triggerSingleReloadForStaleAssets({ now: 100_000, cooldownMs: 30_000, storage, reload })).toBe(true);
-    expect(reload).toHaveBeenCalledTimes(1);
-    expect(storage.getItem(CHUNK_RELOAD_STORAGE_KEY)).toBe('100000');
-
-    // Second failure within 30s cooldown must NOT trigger another reload
-    expect(triggerSingleReloadForStaleAssets({ now: 110_000, cooldownMs: 30_000, storage, reload })).toBe(false);
-    expect(reload).toHaveBeenCalledTimes(1);
-
-    // After cooldown expires, a fresh reload is permitted
-    expect(triggerSingleReloadForStaleAssets({ now: 135_000, cooldownMs: 30_000, storage, reload })).toBe(true);
-    expect(reload).toHaveBeenCalledTimes(2);
+  it('never exports legacy auto-reload helper triggerSingleReloadForStaleAssets', async () => {
+    const mod = await import('./lazyWithRetry');
+    expect('triggerSingleReloadForStaleAssets' in mod).toBe(false);
   });
 
   it('invokes chunk reload hook only for chunk errors and rethrows non-chunk errors immediately after retries', async () => {
@@ -99,22 +85,17 @@ describe('Tab black-screen resilience: lazyWithRetry, vite:preloadError, ErrorBo
       addEventListener: (type: string, cb: EventListener) => listeners.set(type, cb),
       removeEventListener: (type: string) => listeners.delete(type),
     };
-    const storage = createMemoryStorage();
-    const reload = vi.fn();
-
-    const cleanup = installVitePreloadErrorHandler(fakeTarget, { now: 50_000, cooldownMs: 30_000, storage, reload });
+    const cleanup = installVitePreloadErrorHandler(fakeTarget);
     const handler = listeners.get('vite:preloadError');
     expect(handler).toBeDefined();
 
     const ev1 = { preventDefault: vi.fn() } as unknown as Event;
     handler!(ev1);
     expect(ev1.preventDefault).toHaveBeenCalledTimes(1);
-    expect(reload).not.toHaveBeenCalled();
 
     const ev2 = { preventDefault: vi.fn() } as unknown as Event;
     handler!(ev2);
     expect(ev2.preventDefault).toHaveBeenCalledTimes(1);
-    expect(reload).not.toHaveBeenCalled();
 
     cleanup();
     expect(listeners.size).toBe(0);
@@ -244,7 +225,7 @@ describe('Tab black-screen resilience: lazyWithRetry, vite:preloadError, ErrorBo
     expect(html).toContain('<meta name="google" content="notranslate"');
 
     const sw = fs.readFileSync(path.join(webDir, 'public/sw.js'), 'utf8');
-    expect(sw).toContain('webpob-offline-v8');
+    expect(sw).toContain('webpob-offline-v9');
     expect(sw).toMatch(/text\\\/html/i);
 
     // Execute sw.js inside an isolated Service Worker VM with dynamic ?cdnOrigin=https%3A%2F%2Fcdn.example.test
@@ -320,14 +301,32 @@ describe('Tab black-screen resilience: lazyWithRetry, vite:preloadError, ErrorBo
           origin: 'https://example.test',
           href: 'https://example.test/sw.js?cdnOrigin=https%3A%2F%2Fcdn.example.test',
         },
-        skipWaiting: () => {},
-        clients: { claim: () => {} },
+        skipWaiting: () => {
+          throw new Error('P0 regression: sw.js must NEVER call skipWaiting()');
+        },
+        clients: {
+          claim: () => {
+            throw new Error('P0 regression: sw.js must NEVER call clients.claim()');
+          },
+        },
         addEventListener: (type: string, fn: (ev: unknown) => void) => {
           (listeners[type] ??= []).push(fn);
         },
       },
     };
     vm.runInNewContext(sw, sandbox);
+
+    // Verify install & activate never invoke skipWaiting() or clients.claim()
+    for (const fn of listeners.install ?? []) {
+      const waits: Promise<unknown>[] = [];
+      fn({ waitUntil: (p: Promise<unknown>) => waits.push(p) });
+      await Promise.all(waits);
+    }
+    for (const fn of listeners.activate ?? []) {
+      const waits: Promise<unknown>[] = [];
+      fn({ waitUntil: (p: Promise<unknown>) => waits.push(p) });
+      await Promise.all(waits);
+    }
 
     const dispatchFetchOptional = (url: string): Promise<Response> | null => {
       let responded: Promise<Response> | null = null;
@@ -373,7 +372,7 @@ describe('Tab black-screen resilience: lazyWithRetry, vite:preloadError, ErrorBo
     // 3. Updating ?v=2222222222 fetches new version AND evicts stale ?v=1111111111 entry
     await dispatchFetch('https://example.test/data/poe1-tree-3_30.json?v=2222222222');
     await new Promise((r) => setTimeout(r, 15));
-    const v8Map = stores.get('webpob-offline-v8')!;
+    const v8Map = stores.get('webpob-offline-v9')!;
     expect(v8Map.has('https://example.test/data/poe1-tree-3_30.json?v=2222222222')).toBe(true);
     expect(v8Map.has('https://example.test/data/poe1-tree-3_30.json?v=1111111111')).toBe(false);
 

@@ -77,8 +77,7 @@ describe('lazyWithRetry — non-destructive stale-asset detection & recovery', (
 
     const unregFlush = registerDraftFlushHook(flushHook);
     const unsubRecovery = subscribeStaleAssetRecovery(recoveryListener);
-    const optionReloadSpy = vi.fn();
-    const cleanup = installVitePreloadErrorHandler(fakeTarget, { reload: optionReloadSpy });
+    const cleanup = installVitePreloadErrorHandler(fakeTarget);
 
     expect(getStaleAssetDetected()).toBe(false);
     const handler = listeners.get('vite:preloadError');
@@ -93,7 +92,6 @@ describe('lazyWithRetry — non-destructive stale-asset detection & recovery', (
     expect(recoveryListener).toHaveBeenCalledWith(true);
     expect(callOrder).toEqual(['flush', 'notify:true']);
     expect(reloadSpy).not.toHaveBeenCalled();
-    expect(optionReloadSpy).not.toHaveBeenCalled();
 
     cleanup();
     unregFlush();
@@ -242,6 +240,57 @@ describe('lazyWithRetry — non-destructive stale-asset detection & recovery', (
     expect(nextUrl.hash).toBe('');
 
     clearImportedUrlSignature();
+  });
+
+  it('forceHardRefreshApp preserves immutable /assets/* and ?v= data for sibling tabs and aborts navigation if flush fails', async () => {
+    const deletedUrls: string[] = [];
+    const cacheEntries = [
+      new Request('https://example.test/assets/ItemsTab-old.js'),
+      new Request('https://example.test/data/poe2-tree-1_0.json?v=abc123'),
+      new Request('https://example.test/data/manifest.json'),
+    ];
+    const replaceSpy = vi.fn();
+    vi.stubGlobal('window', {
+      location: {
+        href: 'https://example.test/?lang=zh-CN#/share/stale-wegame',
+        replace: replaceSpy,
+        reload: vi.fn(),
+      },
+      sessionStorage: createMemoryStorage(),
+      localStorage: createMemoryStorage(),
+      caches: {
+        keys: async () => ['webpob-offline-v9', 'third-party-cache'],
+        open: async (name: string) => {
+          if (name !== 'webpob-offline-v9') throw new Error('should not touch non-webpob cache');
+          return {
+            keys: async () => cacheEntries,
+            delete: async (req: Request) => {
+              deletedUrls.push(req.url);
+              return true;
+            },
+          };
+        },
+      },
+    });
+    vi.stubGlobal('navigator', {});
+
+    // 1. Failed persistence hook -> MUST NOT navigate or delete caches
+    const unregFail = registerDraftFlushHook(async () => false);
+    const failed = await forceHardRefreshApp();
+    unregFail();
+    expect(failed).toBe(false);
+    expect(replaceSpy).not.toHaveBeenCalled();
+    expect(deletedUrls).toEqual([]);
+
+    // 2. Confirmed persistence hook -> deletes ONLY unversioned manifest, preserves /assets/* and ?v= data, strips #/share/
+    const unregOk = registerDraftFlushHook(async () => true);
+    const ok = await forceHardRefreshApp();
+    unregOk();
+    expect(ok).toBe(true);
+    expect(deletedUrls).toEqual(['https://example.test/data/manifest.json']);
+    expect(replaceSpy).toHaveBeenCalledTimes(1);
+    const nextUrl = new URL(replaceSpy.mock.calls[0]![0] as string);
+    expect(nextUrl.hash).toBe('');
   });
 
   it.each([

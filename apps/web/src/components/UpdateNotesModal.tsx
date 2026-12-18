@@ -42,6 +42,7 @@ export function UpdateNotesModal({
   const { locale: storeLocale, build } = useWebPobStore();
   const locale = localeProp ?? storeLocale;
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -66,10 +67,15 @@ export function UpdateNotesModal({
   })();
   const entries = resolveModalChangelogEntries(normalizedCurrent, bundledEntries, update);
 
-  const handleRefreshNow = () => {
+  const handleRefreshNow = async () => {
     if (refreshing) return;
     setRefreshing(true);
-    refreshAppPreservingBuild(build, locale);
+    setRefreshFailed(false);
+    const ok = await refreshAppPreservingBuild(build, locale);
+    if (!ok) {
+      setRefreshing(false);
+      setRefreshFailed(true);
+    }
   };
 
   return (
@@ -205,6 +211,21 @@ export function UpdateNotesModal({
             )}
           </div>
 
+          {refreshFailed && (
+            <div
+              role="alert"
+              data-testid="update-refresh-save-failed"
+              className="rounded-lg bg-rose-500/15 border border-rose-400/50 px-3 py-2 text-[11px] text-rose-200 leading-relaxed"
+            >
+              {uiText(
+                locale,
+                '已取消刷新：浏览器本地存储不可用或已满，无法确认草稿保存。请先复制分享链接或导出 PoB 码备份后再手动刷新。',
+                'Refresh cancelled: browser storage is unavailable or full, so draft preservation could not be confirmed. Copy a share URL or export your PoB code first.',
+                '已取消重新整理：瀏覽器本地儲存無法寫入或已滿，無法確認草稿已保存。請先複製分享連結或匯出 PoB 碼備份後再手動重新整理。',
+              )}
+            </div>
+          )}
+
           {isUpdateMode ? (
             <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/30 px-3 py-2.5 flex items-start gap-2 text-[11px] text-emerald-200/95 leading-relaxed">
               <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
@@ -226,9 +247,9 @@ export function UpdateNotesModal({
               <span>
                 {uiText(
                   locale,
-                  `当前已是最新版本 v${normalizedCurrent}，有新版本发布时右上角会自动提示。`,
-                  `You are up to date on v${normalizedCurrent}. Future releases will appear automatically in the top bar.`,
-                  `目前已是最新版本 v${normalizedCurrent}，有新版本發布時右上角會自動提示。`,
+                  `当前已是最新版本 v${normalizedCurrent}，不会在后台自动刷新或打断编辑，随时可在此手动检查更新。`,
+                  `You are up to date on v${normalizedCurrent}. WebPoB never probes or reloads in the background — check here manually anytime.`,
+                  `目前已是最新版本 v${normalizedCurrent}，不會在背景自動重新整理或中斷編輯，隨時可在此手動檢查更新。`,
                 )}
               </span>
             </div>

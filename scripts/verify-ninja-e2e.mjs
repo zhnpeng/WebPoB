@@ -6650,14 +6650,17 @@ async function verifyUpdateNotification(port, viewport) {
       ],
     };
 
-    // Intercept /version.json BEFORE page load so the real update checker detects v9.9.9 passively
+    // Intercept /version.json BEFORE page load to prove ZERO automatic background probing happens,
+    // and that v9.9.9 is ONLY discovered after the user explicitly clicks manual "Check for Updates".
     await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
       source: `(() => {
         window.__WEBPOB_NO_RELOAD_TOKEN__ = 'stay-put-' + Math.random().toString(36).slice(2);
+        window.__WEBPOB_VERSION_FETCH_COUNT__ = 0;
         const origFetch = window.fetch.bind(window);
         window.fetch = async (input, init) => {
           const url = typeof input === 'string' ? input : (input && input.url) || '';
           if (url.includes('/version.json')) {
+            window.__WEBPOB_VERSION_FETCH_COUNT__ += 1;
             return new Response(${JSON.stringify(JSON.stringify(mockVersionPayload))}, {
               status: 200,
               headers: { 'Content-Type': 'application/json' },
@@ -6668,45 +6671,61 @@ async function verifyUpdateNotification(port, viewport) {
       })();`,
     });
 
-    // 1. zh-CN: verify top-right badge appears passively WITHOUT auto-opening modal or reloading
+    // 1. zh-CN: verify ZERO background /version.json requests even after waiting & visibility/online events
     await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
     await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
     await waitForBrowser(cdp, `typeof window.__WEBPOB_STATE__ === 'function' && window.__WEBPOB_STATE__().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`, 'Update E2E zh-CN load');
     const initialToken = await cdp.evaluate(`window.__WEBPOB_NO_RELOAD_TOKEN__`);
 
-    await waitForBrowser(cdp, `Boolean(document.querySelector('${btnSelector}'))`, `Top-right update button (${viewport.mobile ? 'mobile' : 'desktop'})`, 12_000);
+    await cdp.evaluate(`(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('online'));
+      window.dispatchEvent(new Event('focus'));
+    })()`);
+    await sleep(3500);
 
     const passiveCheck = await cdp.evaluate(`(() => {
-      const btn = document.querySelector('${btnSelector}');
-      const rect = btn ? btn.getBoundingClientRect() : null;
+      const updateBtn = document.querySelector('${btnSelector}');
+      const versionBtn = document.querySelector('${versionBtnSelector}');
+      const rect = versionBtn ? versionBtn.getBoundingClientRect() : null;
       return {
+        versionFetchCount: window.__WEBPOB_VERSION_FETCH_COUNT__,
+        autoUpdateBtnAppeared: Boolean(updateBtn),
         modalAutoOpened: Boolean(document.querySelector('[data-testid="update-notes-modal"]')),
         token: window.__WEBPOB_NO_RELOAD_TOKEN__,
         pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
-        btnText: btn ? btn.textContent?.trim() : '',
         inTopRight: Boolean(rect && rect.top >= 0 && rect.top < 64 && rect.right <= window.innerWidth + 1 && rect.left > window.innerWidth * 0.45),
       };
     })()`);
+    if (passiveCheck.versionFetchCount !== 0) {
+      issues.push(`P0 regression: /version.json was polled automatically without user action (count=${passiveCheck.versionFetchCount})`);
+    }
+    if (passiveCheck.autoUpdateBtnAppeared) {
+      issues.push('P0 regression: update button appeared automatically without manual check');
+    }
     if (passiveCheck.modalAutoOpened) {
       issues.push('Update modal must NOT auto-open and interrupt user');
     }
     if (passiveCheck.token !== initialToken) {
-      issues.push('Page must NOT auto-reload when an update is detected');
+      issues.push('Page must NOT auto-reload during an active session');
     }
     if (passiveCheck.pageOverflow) {
-      issues.push('Horizontal overflow after top-right update indicator appeared');
+      issues.push('Horizontal overflow on top-right version indicator');
     }
     if (!passiveCheck.inTopRight) {
-      issues.push(`Update indicator is not positioned in top-right header: ${JSON.stringify(passiveCheck)}`);
+      issues.push(`Version indicator is not positioned in top-right header: ${JSON.stringify(passiveCheck)}`);
     }
 
-    // 2. Click top-right indicator -> modal opens with version, zh-CN changelog, and manual refresh button
-    await cdpClick(cdp, viewport, `document.querySelector('${btnSelector}')`, 'Click top-right update indicator');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="update-notes-modal"]'))`, 'Update notes modal open', 10_000);
+    // 2. Open version modal manually -> click manual "Check for Updates" -> discovers v9.9.9 with zh-CN changelog & manual refresh
+    await cdpClick(cdp, viewport, `document.querySelector('${versionBtnSelector}')`, 'Open version modal for manual check');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="update-check-now-btn"]'))`, 'Manual check button visible', 10_000);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="update-check-now-btn"]')`, 'Click manual Check for Updates');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="update-refresh-btn"]'))`, 'Manual check discovered v9.9.9', 10_000);
 
     const modalCheck = await cdp.evaluate(`(() => {
       const modal = document.querySelector('[data-testid="update-notes-modal"]');
       return {
+        versionFetchCount: window.__WEBPOB_VERSION_FETCH_COUNT__,
         text: modal ? modal.innerText : '',
         latestBadge: document.querySelector('[data-testid="update-latest-version-badge"]')?.textContent?.trim() || '',
         hasRefreshBtn: Boolean(document.querySelector('[data-testid="update-refresh-btn"]')),
@@ -6715,6 +6734,9 @@ async function verifyUpdateNotification(port, viewport) {
         pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
       };
     })()`);
+    if (modalCheck.versionFetchCount !== 1) {
+      issues.push(`Expected exactly 1 manual /version.json fetch, got ${modalCheck.versionFetchCount}`);
+    }
     if (modalCheck.modalOverflow || modalCheck.pageOverflow) {
       issues.push(`Update notes modal overflow: modal=${modalCheck.modalOverflow}, page=${modalCheck.pageOverflow}`);
     }
@@ -6742,11 +6764,34 @@ async function verifyUpdateNotification(port, viewport) {
       issues.push('Top-right update button disappeared after clicking Later');
     }
 
-    // 4. zh-TW locale parity check
+    // 3b. Verify one-click manual Save button (and Desktop Ctrl+S shortcut) saves without overflow or reload
+    if (!viewport.mobile) {
+      const saveBtnVisible = await cdp.evaluate(`Boolean(document.querySelector('[data-testid="topbar-save-btn"]'))`);
+      if (!saveBtnVisible) {
+        issues.push('Missing desktop topbar-save-btn');
+      } else {
+        await cdpClick(cdp, viewport, `document.querySelector('[data-testid="topbar-save-btn"]')`, 'Click desktop Quick Save button');
+        await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="manual-save-toast"]'))`, 'Manual save toast visible after click', 5_000);
+        const saveOverflow = await cdp.evaluate(`document.documentElement.scrollWidth > document.documentElement.clientWidth`);
+        if (saveOverflow) issues.push('Horizontal overflow after desktop quick-save');
+      }
+      // Exercise Ctrl+S keyboard shortcut directly
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 's', code: 'KeyS', modifiers: 2, windowsVirtualKeyCode: 83 });
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 's', code: 'KeyS', modifiers: 2, windowsVirtualKeyCode: 83 });
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="manual-save-toast"]'))`, 'Manual save toast visible after Ctrl+S', 5_000);
+      const tokenAfterSave = await cdp.evaluate(`window.__WEBPOB_NO_RELOAD_TOKEN__`);
+      if (tokenAfterSave !== initialToken) {
+        issues.push('Manual Save / Ctrl+S unexpectedly reloaded the page');
+      }
+    }
+
+    // 4. zh-TW locale parity check (strictly manual-only)
     await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW` });
-    await waitForBrowser(cdp, `document.documentElement?.lang === 'zh-TW' && Boolean(document.querySelector('${btnSelector}'))`, 'Update E2E zh-TW badge', 12_000);
-    await cdpClick(cdp, viewport, `document.querySelector('${btnSelector}')`, 'Open update modal (zh-TW)');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="update-notes-modal"]'))`, 'Update modal (zh-TW)', 10_000);
+    await waitForBrowser(cdp, `document.documentElement?.lang === 'zh-TW' && Boolean(document.querySelector('${versionBtnSelector}'))`, 'Update E2E zh-TW version btn', 12_000);
+    await cdpClick(cdp, viewport, `document.querySelector('${versionBtnSelector}')`, 'Open version modal (zh-TW)');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="update-check-now-btn"]'))`, 'Manual check button (zh-TW)', 10_000);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="update-check-now-btn"]')`, 'Click manual Check for Updates (zh-TW)');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="update-refresh-btn"]'))`, 'Update modal (zh-TW)', 10_000);
     const twText = await cdp.evaluate(`document.querySelector('[data-testid="update-notes-modal"]')?.innerText || ''`);
     if (!twText.includes('測試新版本說明：站內回饋與更新日誌彈窗上線') || !twText.includes('立即重新整理更新')) {
       issues.push(`zh-TW update modal missing Traditional Chinese copy: "${twText.slice(0, 180)}"`);
