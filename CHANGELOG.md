@@ -1,3 +1,7 @@
+## v0.9.40 - 2026-12-18
+
+- Full EN/zh-CN/zh-TW localization fix across UI, PoE 2 runes/jewels/crafting, codec errors, and PoE 1 3.30 passive tree
+
 ## v0.9.39 - 2026-12-18
 
 - Complete zh-CN/zh-TW localization across Calcs, Config, Sidebar, and default labels (Issue #40), plus PoE 2 mixed Shared+WeaponSet cycle pruning and hover DPS preview parity
