@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.9.47",
+    "date": "2026-12-18",
+    "notes": {
+      "zh-CN": [
+        "在桌面端顶部工具栏「BD库」旁恢复常驻「新建」构筑按钮（窄屏紧凑图标、宽屏带文字标签），无需展开更多菜单即可一键创建空白 BD，同时保持各桌面分辨率零溢出。"
+      ],
+      "zh-TW": [
+        "於桌面端頂部工具列「BD庫」旁恢復常駐「新建」流派按鈕（窄螢幕精巧圖示、寬螢幕附文字標籤），無需展開更多選單即可一鍵建立空白 BD，同時維持各桌面解析度零溢出。"
+      ],
+      "en": [
+        "Restored the New Build button directly in the desktop top bar beside Saved Builds (compact icon on narrower widths, labeled on wider screens) for one-click blank build creation while keeping zero overflow across all desktop breakpoints."
+      ]
+    }
+  },
+  {
     "version": "0.9.46",
     "date": "2026-12-18",
     "notes": {

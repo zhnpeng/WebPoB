@@ -1127,6 +1127,17 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
           <FolderOpen className="w-3.5 h-3.5 text-amber-300" />
           <span className="hidden min-[1360px]:inline">{uiText(locale, 'BD库', 'Builds', 'BD庫')}</span>
         </button>
+        <button
+          type="button"
+          data-testid="topbar-new-build-btn"
+          onClick={() => createNewBuild(build.game)}
+          title={t(locale, 'topbar.newBuild')}
+          aria-label={t(locale, 'topbar.newBuild')}
+          className="flex items-center gap-1 rounded px-2 py-1 text-xs text-zinc-200 bg-[#1a1f2e] hover:bg-[#242b3f] border border-[#2c3348] transition cursor-pointer shrink-0"
+        >
+          <PlusCircle className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+          <span className="hidden min-[1500px]:inline">{uiText(locale, '新建', 'New', '新建')}</span>
+        </button>
 
         {/* Cluster 3: Unified Share + Card Split Button & More Menu */}
         <div className="relative flex items-center rounded border border-sky-500/40 bg-sky-500/12 shrink-0">
@@ -1137,7 +1148,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
             className="flex items-center gap-1 px-2 py-1 text-xs text-sky-200 hover:bg-sky-500/22 transition cursor-pointer rounded-l"
           >
             {copiedUrl ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Link2 className="w-3.5 h-3.5" />}
-            <span className="hidden min-[1360px]:inline">
+            <span className="hidden min-[1500px]:inline">
               {copiedUrl
                 ? uiText(locale, '已复制', 'Copied')
                 : uiText(locale, '分享', 'Share')}
@@ -1212,7 +1223,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
               setLangMenuOpen(false);
               setMoreMenuOpen((v) => !v);
             }}
-            title={uiText(locale, '更多构筑操作（新建 BD / 载入示例 / 草稿历史）', 'More build actions (New Build / Load Sample / Draft History)', '更多構築操作（新建 BD / 載入範例 / 草稿歷史）')}
+            title={uiText(locale, '更多构筑操作（载入示例 / 草稿历史）', 'More build actions (Load Sample / Draft History)', '更多構築操作（載入範例 / 草稿歷史）')}
             aria-label={uiText(locale, '更多构筑操作', 'More build actions', '更多構築操作')}
             aria-expanded={moreMenuOpen}
             className="flex items-center justify-center rounded px-1.5 py-1 text-xs text-zinc-300 bg-[#1a1f2e] hover:bg-[#242b3f] border border-[#2c3348] transition cursor-pointer shrink-0"
@@ -1226,18 +1237,6 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                 data-testid="topbar-more-menu"
                 className="absolute right-0 top-9 z-50 w-52 rounded-md bg-[#121623] border border-[#2d3650] shadow-2xl p-1.5 space-y-1 text-xs"
               >
-                <button
-                  type="button"
-                  data-testid="topbar-new-build-btn"
-                  onClick={() => {
-                    createNewBuild(build.game);
-                    setMoreMenuOpen(false);
-                  }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded hover:bg-[#1d2438] text-zinc-200 cursor-pointer text-left"
-                >
-                  <PlusCircle className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-                  <span>{t(locale, 'topbar.newBuild')}</span>
-                </button>
                 <button
                   type="button"
                   data-testid="topbar-reset-sample-btn"
