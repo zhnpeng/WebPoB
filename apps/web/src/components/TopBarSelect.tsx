@@ -420,6 +420,7 @@ export function TopBarSelect({
       aria-controls={open ? listboxId : undefined}
       aria-activedescendant={activeOptionId}
       aria-label={ariaLabel}
+      title={ariaLabel}
       data-testid={testId}
       data-value={value}
       onClick={handleTriggerClick}

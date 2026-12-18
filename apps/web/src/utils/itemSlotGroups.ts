@@ -43,7 +43,7 @@ export function getEquipmentSlotGroupLabel(groupId: EquipmentSlotGroupId, locale
     case 'armour': return uiText(locale, '护甲', 'Armour', '護甲');
     case 'accessories': return uiText(locale, '首饰', 'Accessories', '飾品');
     case 'flasks': return uiText(locale, '药剂', 'Flasks', '藥劑');
-    case 'charms': return uiText(locale, '咒符', 'Charms', '咒符');
+    case 'charms': return uiText(locale, '咒符', 'Charms', '護符');
     case 'grafts': return uiText(locale, '移植物', 'Grafts', '移植物');
   }
 }

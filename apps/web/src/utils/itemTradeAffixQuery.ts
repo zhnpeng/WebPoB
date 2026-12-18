@@ -1066,7 +1066,7 @@ const TRADE_CATEGORY_LABELS: Readonly<
   flask: { en: 'Flask', zhCn: '药剂', zhTw: '藥劑' },
   'flask.life': { en: 'Life Flask', zhCn: '生命药剂', zhTw: '生命藥劑' },
   'flask.mana': { en: 'Mana Flask', zhCn: '魔力药剂', zhTw: '魔力藥劑' },
-  charm: { en: 'Charm', zhCn: '咒符', zhTw: '咒符' },
+  charm: { en: 'Charm', zhCn: '咒符', zhTw: '護符' },
 };
 
 /**

@@ -52,9 +52,10 @@ describe('full PoE 2 augment contract', () => {
     const traditional = Object.fromEntries([...names].sort().map(name => [name, getLocalizedPoe2RuneName(name, 'zh-TW')]));
     expect(traditional['Emergent Protection']).toBe('湧現守護符文');
     expect(traditional['Warding Rune of Protection']).toBe('結界庇護符文');
+    expect(traditional['Rune of Culmination']).toBe('巔峰符文');
     expect(Object.values(traditional).some((label) => /守咒符文|庇咒符文|回複|恢複/.test(label))).toBe(false);
     expect(createHash('sha256').update(JSON.stringify(traditional)).digest('hex'))
-      .toBe('645ea5cef594ed9257916d6176118bbe7f6ac83b0e44e8fe1cde24cd269c8553');
+      .toBe('e7b5fbae3eb5ba19da361d99c9206b043372e2d38f541dc4bbcd325c35fda905');
   });
   it('pins all official Tencent CN labels and displays and reverse-parses every catalog entry', () => {
     const official = Object.fromEntries(names.sort().map(name => [name, POE2_RUNE_ZH_CN_NAMES[name]]));

@@ -67,6 +67,10 @@ describe('Track A localization parity & regression guards', () => {
       ['项链', '項鍊'],
       ['支持', '支援'],
       ['数据', '資料'],
+      ['构筑体检诊断', '構築體檢診斷'],
+      ['暗金升级推荐', '傳奇升級推薦'],
+      ['对阵巅峰 Boss', '對陣巔峰 Boss'],
+      ['官方传奇暗金库', '官方傳奇庫'],
       // Compound words containing 行者 must never be corrupted to 僧侶
       ['灵魂行者', '魂靈行者'],
       ['苦行者', '苦行者'],
@@ -88,6 +92,12 @@ describe('Track A localization parity & regression guards', () => {
     for (const [en, , tw] of POE2_JEWEL_SKILLS) {
       expect(tw, `POE2_JEWEL_SKILLS[${en}]`).not.toMatch(forbiddenSkillTw);
     }
+
+    const poe2TwOverlay = JSON.parse(
+      fs.readFileSync(path.join(dataDir, 'poe2-i18n-zh-TW.json'), 'utf8'),
+    ) as { nodes?: Record<string, string> };
+    expect(poe2TwOverlay.nodes?.['27078']).toBe('消耗狂怒球後的傷害');
+    expect(poe2TwOverlay.nodes?.['35604']).toBe('消耗狂怒球後的傷害');
   });
 
   it('translates 100% of PoE 2 rune lines (lines + bonded) and Jewel Workshop lines in zh-CN and zh-TW', () => {
