@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.40",
+      "tag": "v0.9.40",
+      "commit": "d2308f2",
+      "deploymentId": "0580f799-57c0-4aba-a897-c3ac42ff8c2e",
+      "previewUrl": "https://0580f799.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Full EN/zh-CN/zh-TW localization fix across UI, PoE 2 runes/jewels/crafting, codec errors, and PoE 1 3.30 passive tree",
+      "status": "active",
+      "deployedAt": "2026-12-18T06:57:02.242Z"
+    },
+    {
       "version": "0.9.39",
       "tag": "v0.9.39",
       "commit": "8f16e66",
@@ -11,7 +22,7 @@
       "previewUrl": "https://90b68373.webpob.pages.dev",
       "branch": "main",
       "notes": "Complete zh-CN/zh-TW localization across Calcs, Config, Sidebar, and default labels (Issue #40), plus PoE 2 mixed Shared+WeaponSet cycle pruning and hover DPS preview parity",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-18T05:24:24.671Z"
     },
     {
@@ -1048,5 +1059,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-18T05:24:24.671Z"
+  "updatedAt": "2026-12-18T06:57:02.242Z"
 }
