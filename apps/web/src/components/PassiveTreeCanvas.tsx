@@ -48,6 +48,7 @@ import {
   type Locale,
 } from '@webpob/core';
 import { resolveJewelRadiusSpec } from '../utils/jewelRadius';
+import { formatTreeSpecPoints, formatTreeSpecTitle } from '../utils/buildDisplayLabels';
 import { buildSameNameNodeIndex, getSameNameSiblingIds, resolveClickTreePaintMode } from '../utils/poe2/poe2TreeInteractions';
 import { computePoe2PassivePoints } from '../utils/poe2/poe2PassivePoints';
 import { isWarbandPreviewNode, selectWarbandChoice } from '../utils/poe2/warbandChoices';
@@ -4311,13 +4312,13 @@ export function PassiveTreeCanvas() {
       {treeCompareEnabled ? <>
       <div data-testid="tree-spec-bar" className="absolute bottom-2 left-2 right-2 md:left-auto md:bottom-3 md:right-3 z-10 pointer-events-auto flex items-center gap-1.5 rounded-md bg-[#0e121c]/95 border border-[#2a3147] px-2 py-1.5 shadow-xl text-xs md:max-w-[600px]">
         <select data-testid="tree-spec-select" value={activeTreeSpecIdx} onChange={e => switchTreeSpec(Number(e.target.value))} className="pob-input rounded px-1 py-0.5 min-w-0 flex-1 md:max-w-[160px]" aria-label={uiText(locale, '天赋方案', 'Tree Spec')}>
-          {treeSpecs.map((spec, idx) => <option key={idx} value={idx}>{spec.title}</option>)}
+          {treeSpecs.map((spec, idx) => <option key={idx} value={idx}>{formatTreeSpecTitle(spec.title, locale)}</option>)}
         </select>
         <button data-testid="tree-spec-manage-btn" type="button" className="shrink-0 text-amber-200 px-1" onClick={() => setSpecManagerOpen(true)}>{uiText(locale, '管理…', 'Manage…')}</button>
         {treeSpecs.length > 1 && <>
           <select data-testid="tree-spec-compare-select" value={effectiveCompareIdx ?? ''} onChange={e => selectCompare(e.target.value === '' ? null : Number(e.target.value))} aria-label={uiText(locale, '对比方案', 'Compare Spec')} className="pob-input rounded px-1 py-0.5 min-w-0 flex-1 md:max-w-[160px]">
             <option value="">{uiText(locale, '对比: 关', 'Compare: Off')}</option>
-            {treeSpecs.map((spec, idx) => idx === activeTreeSpecIdx ? null : <option key={idx} value={idx}>{uiText(locale, '对比', 'vs')} {spec.title}</option>)}
+            {treeSpecs.map((spec, idx) => idx === activeTreeSpecIdx ? null : <option key={idx} value={idx}>{uiText(locale, '对比', 'vs', '對比')} {formatTreeSpecTitle(spec.title, locale)}</option>)}
           </select>
           {effectiveCompareSpec && <button data-testid="tree-spec-compare-toggle" aria-expanded={compareDrawerOpen} aria-label={uiText(locale, '展开或收起属性对比', 'Expand or collapse stat comparison')} onClick={() => { const next = !compareDrawerOpen; setCompareDrawerOpen(next); if (next) { setJumpDrawerOpen(false); setAllocatedDrawerOpen(false); setHeatmapEnabled(false); } }} className="shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px]"><span className="text-emerald-400">+{diffAddedSet.size}</span> <span className="text-rose-400">−{diffRemovedSet.size}</span> {compareDrawerOpen ? '▾' : '▴'}</button>}
         </>}
@@ -4339,7 +4340,7 @@ export function PassiveTreeCanvas() {
         >
           {treeSpecs.map((spec, idx) => (
             <option key={`${spec.title}_${idx}`} value={idx}>
-              {spec.title} ({Math.max(0, spec.allocatedNodeIds.length - 1)}p)
+              {formatTreeSpecTitle(spec.title, locale)} ({formatTreeSpecPoints(Math.max(0, spec.allocatedNodeIds.length - 1), locale)})
             </option>
           ))}
         </select>
@@ -4384,7 +4385,7 @@ export function PassiveTreeCanvas() {
               {treeSpecs.map((spec, idx) =>
                 idx === activeTreeSpecIdx ? null : (
                   <option key={`cmp_${idx}`} value={idx}>
-                    vs {spec.title}
+                    {uiText(locale, '对比', 'vs', '對比')} {formatTreeSpecTitle(spec.title, locale)}
                   </option>
                 ),
               )}

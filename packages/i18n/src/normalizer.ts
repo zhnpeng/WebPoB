@@ -4814,6 +4814,28 @@ function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | unde
   }
   const tribute = zh.match(/^(.*?)当你(?:拥有|有)至少\s*(\d+)\s*点?(?:贡品|贡礼)时$/);
   if (tribute) return `${tribute[1] ? `${normalizeStatLineToEn(tribute[1]!.trim(), game)} ` : ''}while you have at least ${tribute[2]} Tribute`;
+  const socketedTreeJewels = zh.match(
+    /^(?:你在)?天赋树中镶嵌(?:有)?(红玉|翡翠|翠绿|蓝玉)(?:与|和)(红玉|翡翠|翠绿|蓝玉)时[，,]?\s*(.+)$/,
+  );
+  if (socketedTreeJewels) {
+    const jewelToEn: Record<string, { name: string; article: string }> = {
+      红玉: { name: 'Ruby', article: 'a' },
+      翡翠: { name: 'Emerald', article: 'an' },
+      翠绿: { name: 'Emerald', article: 'an' },
+      蓝玉: { name: 'Sapphire', article: 'a' },
+    };
+    const first = jewelToEn[socketedTreeJewels[1]!]!;
+    const second = jewelToEn[socketedTreeJewels[2]!]!;
+    const effectZh = socketedTreeJewels[3]!.trim();
+    const knownReverseEffects: ReadonlyArray<readonly [RegExp, string]> = [
+      [/^击中(?:后使敌人致盲|致盲敌人|敌人时致盲)$/, 'Blind Enemies on Hit'],
+      [/^击中(?:使敌人(?:疲惫|虚弱)|(?:疲惫|虚弱)敌人)$/, 'Debilitate Enemies on Hit'],
+      [/^击中(?:时)?施加元素曝露$/, 'Inflict Elemental Exposure on Hit'],
+    ];
+    const matchedEffect = knownReverseEffects.find(([pattern]) => pattern.test(effectZh));
+    const effectEn = matchedEffect ? matchedEffect[1] : normalizeStatLineToEn(effectZh, game);
+    return `${effectEn} while you have ${first.article} ${first.name} and ${second.article} ${second.name} socketed in your tree`;
+  }
   const inherent = zh.match(/^不再从(力量|敏捷|智慧)获得固有加成$/);
   if (inherent) return `Gain no inherent bonus from ${{ 力量: 'Strength', 敏捷: 'Dexterity', 智慧: 'Intelligence' }[inherent[1]!]}`;
   const spirit = zh.match(/^精魂(?:总降低|总降|减少)\s*(\d+)%$/);
@@ -4883,6 +4905,31 @@ function localizePoe2Jewel(line: string, locale: Locale, game?: GameId): string 
   }
   const tribute = line.match(/^(.*?)while you have at least (\d+) Tribute$/i);
   if (tribute) return `${tribute[1] ? `${localizeStatLine(tribute[1]!.trim(), locale)} ` : ''}${tw ? `當你擁有至少 ${tribute[2]} 貢品時` : `当你拥有至少 ${tribute[2]} 贡品时`}`;
+  const socketedTreeJewels = line.match(
+    /^(.+?)\s+while you have (?:a|an) (Ruby|Emerald|Sapphire) and (?:a|an) (Ruby|Emerald|Sapphire) socketed in your tree$/i,
+  );
+  if (socketedTreeJewels) {
+    const jewelNames: Record<string, readonly [string, string]> = {
+      ruby: ['红玉', '紅玉'],
+      emerald: ['翡翠', '翠綠'],
+      sapphire: ['蓝玉', '藍玉'],
+    };
+    const first = jewelNames[socketedTreeJewels[2]!.toLowerCase()]!;
+    const second = jewelNames[socketedTreeJewels[3]!.toLowerCase()]!;
+    const effectRaw = socketedTreeJewels[1]!.trim();
+    const knownEffects: ReadonlyArray<readonly [RegExp, string, string]> = [
+      [/^Blind Enemies on Hit$/i, '击中致盲敌人', '擊中致盲敵人'],
+      [/^Debilitate Enemies on Hit$/i, '击中使敌人疲惫', '擊中使敵人虛弱'],
+      [/^Inflict Elemental Exposure on Hit$/i, '击中施加元素曝露', '擊中施加元素曝露'],
+    ];
+    const matchedEffect = knownEffects.find(([pattern]) => pattern.test(effectRaw));
+    const localizedEffect = matchedEffect
+      ? (tw ? matchedEffect[2] : matchedEffect[1])
+      : localizeStatLine(effectRaw, locale, game);
+    return tw
+      ? `天賦樹中鑲嵌有${first[1]}與${second[1]}時，${localizedEffect}`
+      : `天赋树中镶嵌有${first[0]}与${second[0]}时，${localizedEffect}`;
+  }
   return undefined;
 }
 

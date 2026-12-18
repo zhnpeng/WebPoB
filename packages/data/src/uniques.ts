@@ -72,6 +72,8 @@ const CURATED_UNIQUE_LOCALIZATIONS: Record<GameId, Readonly<Record<string, { zh:
     'flesh crucible': { zh: '血肉玄炉', zhTw: '血肉熔爐' },
     'heart of the well': { zh: '泉井之心', zhTw: '深井之心' },
     "pale sovereign's demand": { zh: '苍白王谕', zhTw: '蒼白王諭' },
+    'the flame of hope': { zh: '希望之火', zhTw: '希望之火' },
+    greentusk: { zh: '绿獠牙', zhTw: '綠獠牙' },
   },
 };
 

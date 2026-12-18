@@ -9,8 +9,10 @@ import {
   ScrollText,
   Sparkles,
 } from 'lucide-react';
-import { isChineseLocale, t } from '@webpob/i18n';
+import { getClassesForGame } from '@webpob/data';
+import { isChineseLocale, localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
+import { formatDefaultBuildName } from '../utils/buildDisplayLabels';
 
 type NotesMode = 'edit' | 'preview' | 'split';
 
@@ -175,19 +177,24 @@ export function NotesTab() {
     const dps = Math.round(calc.offence.fullDps ?? calc.offence.totalDps);
     const ehp = calc.defence.effectiveHitPool;
     const res = `${calc.defence.fireResist}/${calc.defence.coldResist}/${calc.defence.lightningResist}/${calc.defence.chaosResist}`;
-    const title = cn ? '## 当前 BD 概要' : '## Current Build Summary';
+    const classDef = getClassesForGame(build.game).find((c) => c.id === build.classId);
+    const ascDef = classDef?.ascendancies.find((a) => a.id === build.ascendancyId);
+    const displayBuildName = formatDefaultBuildName(build.name, build.classId, build.game, locale);
+    const displayClassName = classDef ? localizeText(classDef.name, locale) : build.classId;
+    const displayAscName = ascDef ? localizeText(ascDef.name, locale) : build.ascendancyId;
+    const title = uiText(locale, '## 当前 BD 概要', '## Current Build Summary', '## 目前 BD 概要');
     const lines = [
       title,
-      `^4${build.name}^7${cn ? ` · ${build.classId}${build.ascendancyId ? ` / ${build.ascendancyId}` : ''} · Lv.${build.level}` : ` · ${build.classId}${build.ascendancyId ? ` / ${build.ascendancyId}` : ''} · Lv.${build.level}`}`,
-      `- ^2${cn ? '总 DPS' : 'Total DPS'}^7: ${dps.toLocaleString()}`,
-      `- ^1${cn ? '生命' : 'Life'}^7: ${calc.defence.life.toLocaleString()}`,
-      `- ^3${cn ? '能量护盾' : 'Energy Shield'}^7: ${calc.defence.energyShield.toLocaleString()}`,
-      `- ^5${cn ? '有效生命池 (EHP)' : 'Effective Hit Pool (EHP)'}^7: ${ehp.toLocaleString()}`,
-      `- ^6${cn ? '抗性 (火/冰/电/混)' : 'Resistances (F/C/L/Chaos)'}^7: ${res}%`,
-      `- ^8${cn ? '生成时间' : 'Generated'}^7: ${new Date().toLocaleString()}`,
+      `^4${displayBuildName}^7 · ${displayClassName}${displayAscName ? ` / ${displayAscName}` : ''} · Lv.${build.level}`,
+      `- ^2${uiText(locale, '总 DPS', 'Total DPS', '總 DPS')}^7: ${dps.toLocaleString()}`,
+      `- ^1${uiText(locale, '生命', 'Life', '生命')}^7: ${calc.defence.life.toLocaleString()}`,
+      `- ^3${uiText(locale, '能量护盾', 'Energy Shield', '能量護盾')}^7: ${calc.defence.energyShield.toLocaleString()}`,
+      `- ^5${uiText(locale, '有效生命池', 'Effective Hit Pool (EHP)', '有效生命池')}^7: ${ehp.toLocaleString()}`,
+      `- ^6${uiText(locale, '抗性 (火/冰/电/混)', 'Resistances (F/C/L/Chaos)', '抗性 (火/冰/電/混)')}^7: ${res}%`,
+      `- ^8${uiText(locale, '生成时间', 'Generated', '生成時間')}^7: ${new Date().toLocaleString()}`,
     ];
     return lines.join('\n');
-  }, [build.name, build.classId, build.ascendancyId, build.level, calc, cn]);
+  }, [build.game, build.name, build.classId, build.ascendancyId, build.level, calc, locale]);
 
   const levelingBlock = useMemo(() => {
     const title = cn ? '## 开荒路线模板' : '## Leveling Checklist';

@@ -31,6 +31,7 @@ import { getGemById, getGemsForGame, getRuleset, getTreeForGame, type SpectreCom
 import { discoverGrantedSkills, enumerateGroupActiveSkills, resolveSkillGroupPseudoLinks, type RankedSupportRecommendation } from '@webpob/calc';
 import { getSlotLabel, localizeStatLine, localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
+import { formatSkillGroupLabel, formatSkillSetTitle } from '../utils/buildDisplayLabels';
 import { resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
 import {
   getGemClassFilterOptions,
@@ -1168,6 +1169,14 @@ export function SkillsTab() {
   }, [build.skills, optimizerGroupId, optimizerReplaceId]);
 
   const [rankedSupports, setRankedSupports] = useState<RankedSupportRecommendation[]>([]);
+  const [editingGroupLabel, setEditingGroupLabel] = useState<{
+    groupId: string;
+    rawAtFocus: string;
+    value: string;
+  } | null>(null);
+  useEffect(() => {
+    setEditingGroupLabel(null);
+  }, [build.id, build.game, build.activeSkillSetIndex, locale]);
   useEffect(() => {
     if (!optimizerGroupId) {
       setRankedSupports([]);
@@ -1294,9 +1303,7 @@ export function SkillsTab() {
             >
               {skillSets.map((ss, idx) => (
                 <option key={ss.id || idx} value={idx}>
-                  {ss.title === 'Default'
-                    ? uiText(locale, '默认', 'Default', '預設')
-                    : ss.title || uiText(locale, `方案 ${idx + 1}`, `Set ${idx + 1}`, `方案 ${idx + 1}`)}
+                  {formatSkillSetTitle(ss.title || (idx === 0 ? 'Default' : `Skill Set ${idx + 1}`), locale)}
                 </option>
               ))}
             </select>
@@ -1582,8 +1589,12 @@ export function SkillsTab() {
       )}
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        {build.skills.map((group) => {
+        {build.skills.map((group, idx) => {
           const isMain = group.id === build.mainSkillGroupId;
+          const displayGroupLabel = formatSkillGroupLabel(group.label, idx + 1, locale);
+          const isEditingGroupLabel =
+            editingGroupLabel?.groupId === group.id &&
+            (group.label === editingGroupLabel.rawAtFocus || group.label === editingGroupLabel.value);
           const groupSpirit = spiritRows.filter((row) => row.groupId === group.id && row.isSpiritSkill);
           const socketedSupports = group.gems
             .map((instance) => ({
@@ -1639,8 +1650,20 @@ export function SkillsTab() {
                   />
                   <input
                     type="text"
-                    value={group.label}
-                    onChange={(e) => updateSkillGroup(group.id, { label: e.target.value })}
+                    value={isEditingGroupLabel ? editingGroupLabel.value : displayGroupLabel}
+                    onFocus={() =>
+                      setEditingGroupLabel({ groupId: group.id, rawAtFocus: group.label, value: displayGroupLabel })
+                    }
+                    onBlur={() =>
+                      setEditingGroupLabel((cur) => (cur?.groupId === group.id ? null : cur))
+                    }
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setEditingGroupLabel((cur) =>
+                        cur?.groupId === group.id ? { ...cur, value: next } : cur,
+                      );
+                      updateSkillGroup(group.id, { label: next });
+                    }}
                     className="pob-input min-w-0 max-w-full rounded px-2 py-1 text-xs font-semibold w-44"
                   />
                   {groupSpirit[0] && (

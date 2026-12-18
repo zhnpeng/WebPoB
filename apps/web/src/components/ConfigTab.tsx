@@ -105,9 +105,9 @@ export function ConfigTab() {
 
   const spiritLabels: Record<SpiritBuffKey, [string, string, string]> = {
     trinity: [
-      '三位一体 / 三相生效 (Trinity：每 30 共鸣总增元素伤，≥250 触发品质加速)',
+      '三位一体 / 三相生效（每 30 共鸣总增元素伤，≥250 触发品质加速）',
       'Trinity Active (More Ele Dmg per 30 Resonance, ≥250 Quality Speed)',
-      '三相生效 (Trinity：每 30 共鳴更多元素傷害，≥250 觸發品質加速)',
+      '三相生效（每 30 共鳴更多元素傷害，≥250 觸發品質加速）',
     ],
     elementalconflux: ['元素汇流生效', 'Elemental Conflux Active', '元素匯流生效'],
     fallingthunder: [
@@ -410,17 +410,17 @@ export function ConfigTab() {
           className="pob-panel min-w-0 max-w-full rounded-lg p-4 space-y-3 text-xs"
           aria-label={uiText(
             locale,
-            '精魂与充能技能配置 (Spirit & Charge Mechanics)',
+            '精魂与充能技能配置',
             'Spirit & Charge Skill Mechanics',
-            '精魂與充能技能設定 (Spirit & Charge Mechanics)',
+            '精魂與充能技能設定',
           )}
         >
           <h3 className="break-words font-bold text-amber-300 border-b border-[#242a3c] pb-1.5">
             {uiText(
               locale,
-              '精魂与充能技能配置 (Spirit & Charge Mechanics)',
+              '精魂与充能技能配置',
               'Spirit & Charge Skill Mechanics',
-              '精魂與充能技能設定 (Spirit & Charge Mechanics)',
+              '精魂與充能技能設定',
             )}
           </h3>
           <div
@@ -570,9 +570,9 @@ export function ConfigTab() {
           <h3 className="font-bold text-amber-300 border-b border-[#242a3c] pb-1.5">
             {uiText(
               locale,
-              '武圣实战机制 (Martial Artist)',
+              '武圣实战机制',
               'Martial Artist Combat Mechanics',
-              '武聖實戰機制 (Martial Artist)',
+              '武聖實戰機制',
             )}
           </h3>
           {martialArtist.mountain && isVisible('haveMountainsTeachings') && (
@@ -591,9 +591,9 @@ export function ConfigTab() {
               <span className="min-w-0 flex-1 basis-48 break-words">
                 {uiText(
                   locale,
-                  "山之教诲生效 (Mountain's Teachings：攻击 +15% 总增 / 眩晕门槛 +50% 总增)",
+                  '山之教诲生效（攻击 +15% 总增 / 眩晕门槛 +50% 总增）',
                   "Have Mountain's Teachings (+15% more Attack Dmg, +50% more Stun Threshold)",
-                  "山之教誨生效 (Mountain's Teachings：攻擊 +15% 更多 / 暈眩門檻 +50% 更多)",
+                  '山之教誨生效（攻擊 +15% 更多 / 暈眩門檻 +50% 更多）',
                 )}
               </span>
               {!martialArtist.mountainReady && (
@@ -895,9 +895,9 @@ export function ConfigTab() {
                   <span className="min-w-0 break-words text-orange-300">
                     {uiText(
                       locale,
-                      '怒火层数 (Rage, 每层 +1% 攻击总增)',
+                      '怒火层数（每层 +1% 攻击总增）',
                       'Rage Stacks (1% more Attack Dmg each)',
-                      '盛怒層數 (Rage, 每層 +1% 更多攻擊傷害)',
+                      '盛怒層數（每層 +1% 更多攻擊傷害）',
                     )}
                   </span>
                   <input
@@ -930,9 +930,9 @@ export function ConfigTab() {
                     <span className="min-w-0 break-words">
                       {uiText(
                         locale,
-                        '护体层数 (Fortify, 每层 -1% 击中承伤)',
+                        '护体层数（每层 -1% 击中承伤）',
                         'Fortified (1% less Hit Dmg Taken / stack)',
-                        '護體層數 (Fortify, 每層 -1% 承受擊中傷害)',
+                        '護體層數（每層 -1% 承受擊中傷害）',
                       )}
                     </span>
                   </span>
@@ -954,7 +954,7 @@ export function ConfigTab() {
               {build.game === 'poe1' && isVisible('activeGuardSkill') && (
                 <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#242a3c]">
                   <span className="text-sky-300">
-                    {uiText(locale, '防卫技能 (Guard Skill)', 'Active Guard Skill', '防衛技能 (Guard Skill)')}
+                    {uiText(locale, '防卫技能', 'Active Guard Skill', '防衛技能')}
                   </span>
                   <select
                     value={cfg.activeGuardSkill ?? 'None'}
@@ -965,29 +965,29 @@ export function ConfigTab() {
                     }
                     className="pob-input min-w-0 max-w-full rounded px-2 py-1 text-xs"
                   >
-                    <option value="None">{uiText(locale, '无 (None)', 'None', '無 (None)')}</option>
+                    <option value="None">{uiText(locale, '无', 'None', '無')}</option>
                     <option value="MoltenShell">
                       {uiText(
                         locale,
-                        '熔岩护盾 (Molten Shell Lv.20)',
+                        '熔岩护盾 (Lv.20)',
                         'Molten Shell (Lv.20)',
-                        '熔岩護盾 (Molten Shell Lv.20)',
+                        '熔岩護盾 (Lv.20)',
                       )}
                     </option>
                     <option value="Steelskin">
                       {uiText(
                         locale,
-                        '钢铁之肤 (Steelskin Lv.20)',
+                        '钢铁之肤 (Lv.20)',
                         'Steelskin (Lv.20)',
-                        '鋼鐵之膚 (Steelskin Lv.20)',
+                        '鋼鐵之膚 (Lv.20)',
                       )}
                     </option>
                     <option value="ArcaneCloak">
                       {uiText(
                         locale,
-                        '奥术斗篷 (Arcane Cloak Lv.20)',
+                        '奥术斗篷 (Lv.20)',
                         'Arcane Cloak (Lv.20)',
-                        '奧術斗篷 (Arcane Cloak Lv.20)',
+                        '奧術斗篷 (Lv.20)',
                       )}
                     </option>
                   </select>
@@ -1068,7 +1068,7 @@ export function ConfigTab() {
                   {isVisible('pantheonMajor') && (
                     <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
                       <span className="text-amber-200/90">
-                        {uiText(locale, '众神殿·主神 (Major)', 'Pantheon Major', '眾神殿·主神 (Major)')}
+                        {uiText(locale, '众神殿·主神', 'Pantheon Major', '眾神殿·主神')}
                       </span>
                       <select
                         value={cfg.pantheonMajor ?? 'None'}
@@ -1079,37 +1079,37 @@ export function ConfigTab() {
                         }
                         className="pob-input min-w-0 max-w-full rounded px-2 py-1 text-xs"
                       >
-                        <option value="None">{uiText(locale, '无 (None)', 'None', '無 (None)')}</option>
+                        <option value="None">{uiText(locale, '无', 'None', '無')}</option>
                         <option value="BrineKing">
                           {uiText(
                             locale,
-                            '惊海之王 (Brine King)',
+                            '惊海之王',
                             'Soul of the Brine King',
-                            '驚海之王 (Brine King)',
+                            '驚海之王',
                           )}
                         </option>
                         <option value="Lunaris">
                           {uiText(
                             locale,
-                            '月影女神 (Lunaris +1% PDR)',
+                            '月影女神 (+1% 物减)',
                             'Soul of Lunaris (+1% PDR)',
-                            '月影女神 (Lunaris +1% 物減)',
+                            '月影女神 (+1% 物減)',
                           )}
                         </option>
                         <option value="Solaris">
                           {uiText(
                             locale,
-                            '日耀女神 (Solaris +6% PDR)',
+                            '日耀女神 (+6% 物减)',
                             'Soul of Solaris (+6% PDR)',
-                            '日耀女神 (Solaris +6% 物減)',
+                            '日耀女神 (+6% 物減)',
                           )}
                         </option>
                         <option value="Arakaali">
                           {uiText(
                             locale,
-                            '暗影女皇 (Arakaali)',
+                            '暗影女皇',
                             'Soul of Arakaali',
-                            '暗影女皇 (Arakaali)',
+                            '暗影女皇',
                           )}
                         </option>
                       </select>
@@ -1118,7 +1118,7 @@ export function ConfigTab() {
                   {isVisible('pantheonMinor') && (
                     <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
                       <span className="text-amber-200/90">
-                        {uiText(locale, '众神殿·次神 (Minor)', 'Pantheon Minor', '眾神殿·次神 (Minor)')}
+                        {uiText(locale, '众神殿·次神', 'Pantheon Minor', '眾神殿·次神')}
                       </span>
                       <select
                         value={cfg.pantheonMinor ?? 'None'}
@@ -1129,59 +1129,59 @@ export function ConfigTab() {
                         }
                         className="pob-input min-w-0 max-w-full rounded px-2 py-1 text-xs"
                       >
-                        <option value="None">{uiText(locale, '无 (None)', 'None', '無 (None)')}</option>
+                        <option value="None">{uiText(locale, '无', 'None', '無')}</option>
                         <option value="Abberath">
-                          {uiText(locale, '艾贝拉斯 (Abberath)', 'Soul of Abberath', '艾貝拉斯 (Abberath)')}
+                          {uiText(locale, '艾贝拉斯', 'Soul of Abberath', '艾貝拉斯')}
                         </option>
                         <option value="Gruthkul">
                           {uiText(
                             locale,
-                            '格鲁斯寇 (Gruthkul 受击最高+5% PDR)',
+                            '格鲁斯寇 (受击最高 +5% 物减)',
                             'Soul of Gruthkul (up to +5% PDR on Hit)',
-                            '格魯斯寇 (Gruthkul 受擊最高+5% 物減)',
+                            '格魯斯寇 (受擊最高 +5% 物減)',
                           )}
                         </option>
                         <option value="Ralakesh">
-                          {uiText(locale, '芮勒盖许 (Ralakesh)', 'Soul of Ralakesh', '芮勒蓋許 (Ralakesh)')}
+                          {uiText(locale, '芮勒盖许', 'Soul of Ralakesh', '芮勒蓋許')}
                         </option>
                         <option value="Shakari">
                           {uiText(
                             locale,
-                            '沙卡丽 (Shakari +5% 混沌减伤)',
+                            '沙卡丽 (+5% 混沌减伤)',
                             'Soul of Shakari (+5% Chaos DR)',
-                            '沙卡麗 (Shakari +5% 混沌減傷)',
+                            '沙卡麗 (+5% 混沌減傷)',
                           )}
                         </option>
                         <option value="Tukohama">
                           {uiText(
                             locale,
-                            '图克哈玛 (Tukohama 静止+2%回复/+9% PDR)',
+                            '图克哈玛 (静止 +2% 回复 / +9% 物减)',
                             'Soul of Tukohama (Stationary +2% Regen / up to +9% PDR)',
-                            '圖克哈瑪 (Tukohama 靜止+2%回復/+9% 物減)',
+                            '圖克哈瑪 (靜止 +2% 回復 / +9% 物減)',
                           )}
                         </option>
                         <option value="Garukhan">
                           {uiText(
                             locale,
-                            '绝望之母 (Garukhan -60%感电/免致盲瘫痪)',
+                            '绝望之母 (-60% 感电 / 免致盲瘫痪)',
                             'Soul of Garukhan (-60% Shock / Blind & Maim Immune)',
-                            '絕望之母 (Garukhan -60%感電/免致盲癱瘓)',
+                            '絕望之母 (-60% 感電 / 免致盲癱瘓)',
                           )}
                         </option>
                         <option value="Yugul">
                           {uiText(
                             locale,
-                            '伊果 (Yugul -30%诅咒/-50%反伤)',
+                            '伊果 (-30% 诅咒 / -50% 反伤)',
                             'Soul of Yugul (-30% Curse / -50% Reflect)',
-                            '伊果 (Yugul -30%詛咒/-50%反傷)',
+                            '伊果 (-30% 詛咒 / -50% 反傷)',
                           )}
                         </option>
                         <option value="Ryslatha">
                           {uiText(
                             locale,
-                            '瑞斯拉萨 (Ryslatha 低血+60%药水回复)',
+                            '瑞斯拉萨 (低血 +60% 药水回复)',
                             'Soul of Ryslatha (+60% Low Life Flask Recovery)',
-                            '瑞斯拉薩 (Ryslatha 低血+60%藥水回復)',
+                            '瑞斯拉薩 (低血 +60% 藥水回復)',
                           )}
                         </option>
                       </select>
@@ -1414,9 +1414,9 @@ export function ConfigTab() {
           <h3 className="font-bold text-amber-300 border-b border-[#242a3c] pb-1.5">
             {uiText(
               locale,
-              '终局战斗增益 / 敌人减益与异常状态 (PoB 完整对齐)',
+              '终局战斗增益 / 敌人减益与异常状态',
               'Endgame Buffs, Debuffs & Ailments',
-              '終局戰鬥增益 / 敵人減益與異常狀態 (PoB 完整對齊)',
+              '終局戰鬥增益 / 敵人減益與異常狀態',
             )}
           </h3>
           <div className="grid min-w-0 grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-5 gap-y-2.5">
@@ -1522,7 +1522,7 @@ export function ConfigTab() {
                   className="accent-emerald-500 shrink-0"
                 />
                 <span className="min-w-0 break-words">
-                  {uiText(locale, '处于满血状态 (Full Life)', 'Are you on Full Life?', '處於滿血狀態 (Full Life)')}
+                  {uiText(locale, '处于满血状态', 'Are you on Full Life?', '處於滿血狀態')}
                 </span>
               </label>
             )}
@@ -1615,9 +1615,9 @@ export function ConfigTab() {
                 <span className="min-w-0 break-words text-amber-200">
                   {uiText(
                     locale,
-                    '连击数 (Combo：节杖 / 武术连击)',
+                    '连击数（节杖 / 武术连击）',
                     'Combo Count (Quarterstaff)',
-                    '連擊數 (Combo：長杖 / 武術連擊)',
+                    '連擊數（長杖 / 武術連擊）',
                   )}
                 </span>
                 <input
@@ -1850,9 +1850,9 @@ export function ConfigTab() {
                 <span className="min-w-0 break-words text-amber-200">
                   {uiText(
                     locale,
-                    '敌人被嘲讽 (触发冠军 Worthy Foe 等增伤/必中)',
+                    '敌人被嘲讽（触发冠军值得敬畏的对手等增伤/必中）',
                     'Enemy Taunted (Worthy Foe)',
-                    '敵人被嘲諷 (觸發冠軍 Worthy Foe 等增傷/必中)',
+                    '敵人被嘲諷（觸發冠軍可敬的對手等增傷/必中）',
                   )}
                 </span>
               </label>
@@ -1958,7 +1958,7 @@ export function ConfigTab() {
                   className="accent-cyan-300 shrink-0"
                 />
                 <span className="min-w-0 break-words text-cyan-100">
-                  {uiText(locale, '敌人处于冰冻状态 (Frozen)', 'Enemy Frozen', '敵人處於冰凍狀態 (Frozen)')}
+                  {uiText(locale, '敌人处于冰冻状态', 'Enemy Frozen', '敵人處於冰凍狀態')}
                 </span>
               </label>
             )}
@@ -1991,7 +1991,7 @@ export function ConfigTab() {
                   className="accent-rose-500 shrink-0"
                 />
                 <span className="min-w-0 break-words text-rose-200">
-                  {uiText(locale, '敌人处于流血状态 (Bleeding)', 'Enemy Bleeding', '敵人處於流血狀態 (Bleeding)')}
+                  {uiText(locale, '敌人处于流血状态', 'Enemy Bleeding', '敵人處於流血狀態')}
                 </span>
               </label>
             )}
@@ -2005,7 +2005,7 @@ export function ConfigTab() {
                   className="accent-emerald-500 shrink-0"
                 />
                 <span className="min-w-0 break-words text-emerald-200">
-                  {uiText(locale, '敌人处于中毒状态 (Poisoned)', 'Enemy Poisoned', '敵人處於中毒狀態 (Poisoned)')}
+                  {uiText(locale, '敌人处于中毒状态', 'Enemy Poisoned', '敵人處於中毒狀態')}
                 </span>
               </label>
             )}
@@ -2038,7 +2038,7 @@ export function ConfigTab() {
                   className="accent-rose-400 shrink-0"
                 />
                 <span className="min-w-0 break-words">
-                  {uiText(locale, '敌人处于瘫痪状态 (Maimed)', 'Enemy Maimed', '敵人處於癱瘓狀態 (Maimed)')}
+                  {uiText(locale, '敌人处于瘫痪状态', 'Enemy Maimed', '敵人處於癱瘓狀態')}
                 </span>
               </label>
             )}
@@ -2054,9 +2054,9 @@ export function ConfigTab() {
                 <span className="min-w-0 break-words">
                   {uiText(
                     locale,
-                    '敌人处于碾压状态 (Crushed)',
+                    '敌人处于碾压状态',
                     'Enemy Crushed (-15% Phys DR)',
-                    '敵人處於碾壓狀態 (Crushed)',
+                    '敵人處於碾壓狀態',
                   )}
                 </span>
               </label>
@@ -2111,9 +2111,9 @@ export function ConfigTab() {
                 <span className="min-w-0 break-words text-orange-300">
                   {uiText(
                     locale,
-                    '敌人处于焦灼状态 (Scorched, 降全元抗)',
+                    '敌人处于焦灼状态（降全元抗）',
                     'Enemy Scorched (-Elemental Res)',
-                    '敵人處於焦灼狀態 (Scorched, 降全元抗)',
+                    '敵人處於焦灼狀態（降全元抗）',
                   )}
                 </span>
               </label>
@@ -2130,9 +2130,9 @@ export function ConfigTab() {
                 <span className="min-w-0 break-words text-cyan-200">
                   {uiText(
                     locale,
-                    '敌人处于脆弱状态 (Brittle, +基础暴击)',
+                    '敌人处于脆弱状态（+基础暴击）',
                     'Enemy Brittle (+Base Crit)',
-                    '敵人處於脆化狀態 (Brittle, +基礎暴擊)',
+                    '敵人處於脆化狀態（+基礎暴擊）',
                   )}
                 </span>
               </label>
@@ -2168,9 +2168,9 @@ export function ConfigTab() {
                 <span className="min-w-0 break-words text-yellow-200">
                   {uiText(
                     locale,
-                    '敌人处于触电麻痹状态 (Electrocuted)',
+                    '敌人处于触电麻痹状态',
                     'Enemy Electrocuted',
-                    '敵人處於觸電麻痺狀態 (Electrocuted)',
+                    '敵人處於觸電麻痺狀態',
                   )}
                 </span>
               </label>
@@ -2254,9 +2254,9 @@ export function ConfigTab() {
                 <span className="min-w-0 break-words text-amber-100">
                   {uiText(
                     locale,
-                    '处于奉献地面上 (Consecrated Ground)',
+                    '处于奉献地面上',
                     'On Consecrated Ground',
-                    '處於奉獻地面上 (Consecrated Ground)',
+                    '處於奉獻地面上',
                   )}
                 </span>
               </label>
@@ -2318,9 +2318,9 @@ export function ConfigTab() {
                 <span className="min-w-0 break-words text-emerald-200">
                   {uiText(
                     locale,
-                    '灵巧状态生效 (Elusive：夜刃 / 刺客)',
+                    '灵巧状态生效（夜刃 / 刺客）',
                     'Elusive Active (Nightblade / Assassin)',
-                    '靈巧狀態生效 (Elusive：夜刃 / 刺客)',
+                    '靈巧狀態生效（夜刃 / 刺客）',
                   )}
                 </span>
               </label>
@@ -2335,9 +2335,9 @@ export function ConfigTab() {
                   <div className="font-medium text-violet-200 break-words">
                     {uiText(
                       locale,
-                      '威能法印层数 (Sigil of Power)',
+                      '威能法印层数',
                       'Sigil of Power Stages',
-                      '威能法印層數 (Sigil of Power)',
+                      '威能法印層數',
                     )}
                   </div>
                   <div className="text-[11px] text-zinc-400">
@@ -2389,9 +2389,9 @@ export function ConfigTab() {
                 <span className="min-w-0 break-words">
                   {uiText(
                     locale,
-                    '处于药剂效果期间 (Flask Effect)',
+                    '处于药剂效果期间',
                     'During any Flask Effect',
-                    '處於藥劑效果期間 (Flask Effect)',
+                    '處於藥劑效果期間',
                   )}
                 </span>
               </label>
@@ -2408,9 +2408,9 @@ export function ConfigTab() {
                 <span className="min-w-0 break-words">
                   {uiText(
                     locale,
-                    '近期进行过偷取 (Leeched Recently)',
+                    '近期进行过偷取',
                     'Leeched Recently',
-                    '近期曾進行偷取 (Leeched Recently)',
+                    '近期曾進行偷取',
                   )}
                 </span>
               </label>
@@ -2427,9 +2427,9 @@ export function ConfigTab() {
                 <span className="min-w-0 break-words">
                   {uiText(
                     locale,
-                    '近期击败过敌人 (Killed Recently)',
+                    '近期击败过敌人',
                     'Killed Recently',
-                    '近期曾擊殺敵人 (Killed Recently)',
+                    '近期曾擊殺敵人',
                   )}
                 </span>
               </label>
@@ -2446,9 +2446,9 @@ export function ConfigTab() {
                 <span className="min-w-0 break-words">
                   {uiText(
                     locale,
-                    '近期造成过暴击 (Crit Recently)',
+                    '近期造成过暴击',
                     'Dealt a Critical Strike Recently',
-                    '近期曾造成暴擊 (Crit Recently)',
+                    '近期曾造成暴擊',
                   )}
                 </span>
               </label>
@@ -2465,9 +2465,9 @@ export function ConfigTab() {
                 <span className="min-w-0 break-words">
                   {uiText(
                     locale,
-                    '近期使用过战吼 (Warcry Recently)',
+                    '近期使用过战吼',
                     'Used a Warcry Recently',
-                    '近期曾使用戰吼 (Warcry Recently)',
+                    '近期曾使用戰吼',
                   )}
                 </span>
               </label>
@@ -2484,9 +2484,9 @@ export function ConfigTab() {
                 <span className="min-w-0 break-words">
                   {uiText(
                     locale,
-                    '拥有激活的图腾 (Have Totem)',
+                    '拥有激活的图腾',
                     'Have an Active Totem',
-                    '擁有啟用的圖騰 (Have Totem)',
+                    '擁有啟用的圖騰',
                   )}
                 </span>
               </label>
@@ -2503,9 +2503,9 @@ export function ConfigTab() {
                 <span className="min-w-0 break-words">
                   {uiText(
                     locale,
-                    '正在引导施放 (Channelling)',
+                    '正在引导施放',
                     'Are you Channelling?',
-                    '正在引導施放 (Channelling)',
+                    '正在引導施放',
                   )}
                 </span>
               </label>
@@ -2522,9 +2522,9 @@ export function ConfigTab() {
                 <span className="min-w-0 break-words">
                   {uiText(
                     locale,
-                    '烙印附着于敌人 (Brand Attached)',
+                    '烙印附着于敌人',
                     'Brand Attached to Enemy',
-                    '烙印附著於敵人 (Brand Attached)',
+                    '烙印附著於敵人',
                   )}
                 </span>
               </label>
@@ -2541,9 +2541,9 @@ export function ConfigTab() {
                 <span className="min-w-0 break-words">
                   {uiText(
                     locale,
-                    '战旗已插下 (Banner Planted)',
+                    '战旗已插下',
                     'Banner Planted (Max Valour)',
-                    '戰旗已插下 (Banner Planted)',
+                    '戰旗已插下',
                   )}
                 </span>
               </label>

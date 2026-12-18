@@ -1013,3 +1013,63 @@ describe('PoE 2 Boosted and Empowered skill config controls', () => {
     },
   );
 });
+
+describe('ConfigTab & configRelevance Chinese label hygiene', () => {
+  const redundantEnglishParentheticalRe =
+    /\((?:Power Charges|Frenzy Charges|Endurance Charges|Frozen|Chilled|Ignited|Bleeding|Poisoned|Cursed|Maimed|Crushed|Scorched|Brittle|Electrocuted|Full Life|Armour|Evasion|Fire Res %|Cold Res %|Light Res %|Chaos Res %|Consecrated Ground|Flask Effect|Leeched Recently|Killed Recently|Crit Recently|Warcry Recently|Have Totem|Channelling|Brand Attached|Banner Planted|Summoned Minions|Point Blank|Far Shot|Rage|Fortify|Guard Skill|Major|Minor|Trinity|Mountain's Teachings|Combo|Elusive|Sigil of Power|None|PoB 完整[对對][齐齊]|Spirit & Charge Mechanics|Martial Artist)\b/;
+
+  it.each(['poe1', 'poe2'] as const)(
+    'strips redundant parenthetical English translations from %s zh-CN and zh-TW descriptors while keeping English search working',
+    (game) => {
+      const build = createEmptyBuild(game);
+      if (game === 'poe2') {
+        build.ascendancyId = 'Martial Artist';
+        build.skills = [
+          {
+            id: 'sg-trinity',
+            label: 'Spirit Buffs',
+            enabled: true,
+            gems: [{ instanceId: 'g-trinity', gemId: 'poe2_trinity', level: 20, quality: 0, enabled: true }],
+          },
+        ];
+      }
+
+      const result = analyzeConfigRelevance(build, null, { relevantOnly: false });
+      expect(result.controls.length).toBeGreaterThan(30);
+
+      for (const ctrl of result.controls) {
+        expect(ctrl.labelZhCn, `${game}:${ctrl.id} labelZhCn`).not.toMatch(redundantEnglishParentheticalRe);
+        expect(ctrl.labelZhTw, `${game}:${ctrl.id} labelZhTw`).not.toMatch(redundantEnglishParentheticalRe);
+        expect(ctrl.labelZhCn, `${game}:${ctrl.id} Worthy Foe`).not.toContain('Worthy Foe');
+        expect(ctrl.labelZhTw, `${game}:${ctrl.id} Worthy Foe`).not.toContain('Worthy Foe');
+      }
+
+      // English search queries still match every cleaned control via labelEn & keywords
+      const englishQueries: Array<[string, string]> = [
+        ['Power Charge', 'powerCharges'],
+        ['Frenzy Charge', 'frenzyCharges'],
+        ['Endurance Charge', 'enduranceCharges'],
+        ['Frozen', 'enemyFrozen'],
+        ['Crit Recently', 'critRecently'],
+        ['Full Life', 'conditionFullLife'],
+        ['Armour', 'enemyArmour'],
+        ['Evasion', 'enemyEvasion'],
+        ['Fire Res', 'enemyFireResist'],
+        ['Consecrated Ground', 'onConsecratedGround'],
+        ['Point Blank', 'enemyDistance'],
+        ['Warcry Recently', 'usedWarcryRecently'],
+        ['Have Totem', 'haveTotem'],
+        ['Worthy Foe', 'enemyTaunted'],
+        ['Sigil of Power', 'sigilOfPowerStages'],
+      ];
+
+      for (const [query, expectedId] of englishQueries) {
+        const searched = analyzeConfigRelevance(build, null, {
+          relevantOnly: false,
+          searchQuery: query,
+        });
+        expect(searched.byId[expectedId]?.visible, `${game} query "${query}" -> ${expectedId}`).toBe(true);
+      }
+    },
+  );
+});

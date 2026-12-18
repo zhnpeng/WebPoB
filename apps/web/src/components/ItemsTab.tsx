@@ -38,6 +38,7 @@ import {
 import { resolveItemEffectiveStats } from '@webpob/calc/localItem';
 import { getSlotLabel, localizeStatLine, t, toTraditionalZh, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
+import { formatItemSetTitle } from '../utils/buildDisplayLabels';
 import {
   buildItemTradeSearchUrl,
   isMeaningfulTraditionalName,
@@ -802,7 +803,7 @@ export function ItemsTab() {
             >
               {itemSets.map((s, idx) => (
                 <option key={s.id} value={idx}>
-                  {s.title}
+                  {formatItemSetTitle(s.title, locale)}
                 </option>
               ))}
             </select>
@@ -835,7 +836,10 @@ export function ItemsTab() {
         {itemSetBaselineDelta && (
           <div className="rounded bg-[#111624] border border-sky-500/30 px-2.5 py-1.5 text-[11px] flex flex-wrap items-center justify-between gap-2 font-mono min-w-0">
             <span className="font-sans text-zinc-400 min-w-0 break-words">
-              {uiText(locale, `对比「${itemSets[0]!.title}」:`, `vs "${itemSets[0]!.title}":`)}
+              {(() => {
+                const baselineTitle = formatItemSetTitle(itemSets[0]!.title, locale);
+                return uiText(locale, `对比「${baselineTitle}」:`, `vs "${baselineTitle}":`, `對比「${baselineTitle}」:`);
+              })()}
             </span>
             <span className="flex items-center gap-2">
               <span className={itemSetBaselineDelta.dpsPct >= 0 ? 'text-emerald-400 font-semibold' : 'text-rose-400 font-semibold'}>

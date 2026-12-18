@@ -116,4 +116,27 @@ describe.each(['poe1', 'poe2'] as const)('SidebarStats (%s)', game => {
       expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining(`12,345 ${showAverage ? copyLabel : 'DPS'} |`));
     }
   });
+
+  it('localizes Ward, PDR, Full DPS, and Trigger Rate cleanly in zh-CN, zh-TW, and en', () => {
+    const cases = [
+      { locale: 'zh-CN' as const, ward: '结界', pdr: '物减', fullDps: '全技能总 DPS', trigger: '触发频率', forbidden: ['(Ward)', 'PDR', '(Full DPS)', '(CoC)'] },
+      { locale: 'zh-TW' as const, ward: '結界', pdr: '物減', fullDps: '全技能總 DPS', trigger: '觸發頻率', forbidden: ['(Ward)', 'PDR', '(Full DPS)', '(CoC)'] },
+      { locale: 'en' as const, ward: 'Ward', pdr: 'PDR', fullDps: 'Full DPS', trigger: 'Trigger Rate (CoC)', forbidden: ['结界', '物减'] },
+    ];
+    for (const c of cases) {
+      setup(game, c.locale);
+      store.calc.offence.fullDps = 25000;
+      store.calc.offence.triggerRate = 6.5;
+      store.calc.defence.ward = 1200;
+      store.calc.defence.physDamageReduction = 42;
+      const { html } = render();
+      expect(html).toContain(c.ward);
+      expect(html).toContain(`42% ${c.pdr}`);
+      expect(html).toContain(c.fullDps);
+      expect(html).toContain(c.trigger);
+      for (const bad of c.forbidden) {
+        expect(html).not.toContain(bad);
+      }
+    }
+  });
 });

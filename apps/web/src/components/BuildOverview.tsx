@@ -6,9 +6,16 @@ import {
   getGemById,
   getTreeForGame,
 } from "@webpob/data";
-import { getSlotLabel, localizeText, uiText } from "@webpob/i18n";
+import { getSlotLabel, localizeText, t, uiText } from "@webpob/i18n";
 import type { EquipmentSlotId, ItemRarity } from "@webpob/core";
 import { useWebPobStore } from "../store/useWebPobStore";
+import {
+  formatDefaultBuildName,
+  formatItemSetTitle,
+  formatSkillGroupLabel,
+  formatSkillSetTitle,
+  formatTreeSpecTitle,
+} from "../utils/buildDisplayLabels";
 import {
   formatMetric,
   metricLabel,
@@ -59,9 +66,10 @@ export function BuildOverview() {
           (entry) => entry.id === build.secondaryAscendancyId,
         )
       : undefined;
-  const main = build.skills.find(
+  const mainIdx = build.skills.findIndex(
     (group) => group.id === build.mainSkillGroupId,
   );
+  const main = mainIdx >= 0 ? build.skills[mainIdx] : undefined;
   const metrics: InspectorMetric[] = [
     "dps",
     "life",
@@ -75,11 +83,11 @@ export function BuildOverview() {
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs text-zinc-400">
-            {build.game === "poe1" ? "Path of Exile 1" : "Path of Exile 2"} ·{" "}
+            {t(locale, build.game === "poe1" ? "game.poe1" : "game.poe2")} ·{" "}
             {uiText(locale, "构筑总览", "Build overview", "構築總覽")}
           </p>
           <h1 className="text-xl text-amber-200 font-bold break-words">
-            {build.name}
+            {formatDefaultBuildName(build.name, build.classId, build.game, locale)}
           </h1>
           <p className="text-sm text-zinc-300">
             Lv.{build.level} ·{" "}
@@ -180,8 +188,9 @@ export function BuildOverview() {
             className="experience-button"
             onClick={() => setActiveTab("skills")}
           >
-            {main?.label ||
-              uiText(locale, "选择主技能", "Select main skill", "選擇主技能")}
+            {main
+              ? formatSkillGroupLabel(main.label, mainIdx + 1, locale)
+              : uiText(locale, "选择主技能", "Select main skill", "選擇主技能")}
           </button>
           <ul className="space-y-2">
             {main?.gems.map((gem) => {
@@ -282,11 +291,21 @@ export function BuildOverview() {
           {uiText(locale, "武器组", "Weapon set", "武器組")}{" "}
           {build.activeWeaponSet} ·{" "}
           {uiText(locale, "天赋方案", "Tree spec", "天賦方案")}:{" "}
-          {build.tree.title} ·{" "}
+          {formatTreeSpecTitle(build.tree.title, locale)} ·{" "}
           {uiText(locale, "装备方案", "Item set", "裝備方案")}:{" "}
-          {build.itemSets?.[build.activeItemSetIndex ?? 0]?.title ?? "—"} ·{" "}
-          {uiText(locale, "技能方案", "Skill set")}:{" "}
-          {build.skillSets?.[build.activeSkillSetIndex ?? 0]?.title ?? "—"}
+          {build.itemSets?.[build.activeItemSetIndex ?? 0]
+            ? formatItemSetTitle(
+                build.itemSets[build.activeItemSetIndex ?? 0]!.title,
+                locale,
+              )
+            : "—"}{" "}
+          · {uiText(locale, "技能方案", "Skill set")}:{" "}
+          {build.skillSets?.[build.activeSkillSetIndex ?? 0]
+            ? formatSkillSetTitle(
+                build.skillSets[build.activeSkillSetIndex ?? 0]!.title,
+                locale,
+              )
+            : "—"}
         </p>
         <p>
           {uiText(locale, "未保留魔力", "Unreserved mana")}:{" "}

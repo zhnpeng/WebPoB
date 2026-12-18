@@ -32,9 +32,17 @@ const KNOWN_SPECIAL_ENGINE_LINE_RE =
 function splitStatLines(lines: readonly string[]): string[] {
   const out: string[] = [];
   for (const raw of lines) {
-    for (const part of raw.replace(/\r?\n(?=[a-z])/g, ' ').split(/\r?\n/)) {
+    const joined = raw
+      .replace(/\r?\n(?=[a-z])/g, ' ')
+      .replace(/(?:,\s*up to|\bup to)\r?\n(?=\d)/gi, (m) => m.replace(/\r?\n/, ' '));
+    for (const part of joined.split(/\r?\n/)) {
       const trimmed = part.trim();
-      if (trimmed) out.push(trimmed);
+      if (!trimmed) continue;
+      if (out.length > 0 && /\bup to$/i.test(out[out.length - 1]!) && /^\d/.test(trimmed)) {
+        out[out.length - 1] = `${out[out.length - 1]} ${trimmed}`;
+      } else {
+        out.push(trimmed);
+      }
     }
   }
   return out;
