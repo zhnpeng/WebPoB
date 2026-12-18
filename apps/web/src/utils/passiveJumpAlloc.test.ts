@@ -237,18 +237,37 @@ describe('passiveJumpAlloc', () => {
     const prunedAfterUnsocket = pruneInvalidJumpNodes(prevBuild, nextUnsocketed, tree, [1]);
     expect(prunedAfterUnsocket.allocatedNodeIds).toEqual([1, 2, 12, 65540]);
 
-    // Unallocating Entwined Realities prunes disconnected node 11 around allocated Keystone 10, keeping connected nodes & unrelated 12
+    // Unallocating Entwined Realities prunes disconnected node 11 around connected Keystone 10, keeping connected nodes & unrelated 12
     const prevOracle: Build = createEmptyBuild('poe2');
-    prevOracle.tree.allocatedNodeIds = [1, 10, 11, 12, 30];
-    // Disconnect 10 from 11 in graph check by making 11 unreachable except via Entwined Realities
-    tree.nodes[10]!.adjacent = [];
+    prevOracle.tree.allocatedNodeIds = [1, 2, 10, 11, 12, 30];
+    // Connect Keystone 10 to socket 2, while leaving 11 disconnected so 11 is reachable only via Entwined Realities
+    tree.nodes[2]!.adjacent = [1, 10];
+    tree.nodes[10]!.adjacent = [2];
     tree.nodes[11]!.adjacent = [];
     const nextNoOracle: Build = {
       ...prevOracle,
-      tree: { ...prevOracle.tree, allocatedNodeIds: [1, 10, 11, 12] },
+      tree: { ...prevOracle.tree, allocatedNodeIds: [1, 2, 10, 11, 12] },
     };
     const prunedOracle = pruneInvalidJumpNodes(prevOracle, nextNoOracle, tree, [1]);
-    expect(prunedOracle.allocatedNodeIds).toEqual([1, 10, 12]);
+    expect(prunedOracle.allocatedNodeIds).toEqual([1, 2, 10, 12]);
+
+    // Disconnected Keystone 10 + adjacent node 11 under Entwined Realities MUST NOT self-bootstrap
+    // after unsocketing the From Nothing jewel that originally bridged Keystone 10.
+    const selfBootstrapTree = makeTree('poe2');
+    const prevCmOracle: Build = createEmptyBuild('poe2');
+    prevCmOracle.tree.allocatedNodeIds = [1, 2, 10, 11, 30];
+    prevCmOracle.items['j-fn-ks'] = makeJewel({
+      id: 'j-fn-ks',
+      name: 'From Nothing',
+      explicits: ['Passives in Radius of Chaos Inoculation can be Allocated without being connected to your tree'],
+    });
+    prevCmOracle.tree.socketedJewels = { 2: 'j-fn-ks' };
+    const nextCmUnsocketed: Build = {
+      ...prevCmOracle,
+      tree: { ...prevCmOracle.tree, socketedJewels: {} },
+    };
+    const prunedCmOracle = pruneInvalidJumpNodes(prevCmOracle, nextCmUnsocketed, selfBootstrapTree, [1]);
+    expect(prunedCmOracle.allocatedNodeIds).toEqual([1, 2, 30]);
   });
 
   it('prunes a Split-rooted branch containing From Nothing when Split Personality is unsocketed and rejects invalid shared sockets for set1 (Review P2 #1 & #2)', () => {
@@ -340,5 +359,104 @@ describe('passiveJumpAlloc', () => {
     };
     const afterUnsocketJump = socketJewelInBuild(fullRespecViaJump, 102, null, fullRespecTree);
     expect(afterUnsocketJump.tree.allocatedNodeIds).toEqual([1]);
+  });
+
+  it('preserves cyclic unlock-bridge notables in pruneInvalidJumpNodes while cascading broken prerequisites and refusing disconnected jump-jewel self-bootstrap', () => {
+    const bridgeTree: PassiveTreeData = {
+      game: 'poe2',
+      version: '1_0',
+      bounds: { minX: -5000, maxX: 5000, minY: -5000, maxY: 5000 },
+      classStartNodeIds: { Witch: 1 },
+      nodes: {
+        1: { id: 1, name: { en: 'Start', zh: '起点' }, kind: 'start', x: 0, y: 0, stats: [], adjacent: [2, 6] },
+        2: { id: 2, name: { en: 'Trunk A', zh: '干道 A' }, kind: 'small', x: 100, y: 0, stats: [], adjacent: [1, 3] },
+        3: { id: 3, name: { en: 'Prereq A', zh: '前置 A' }, kind: 'notable', x: 200, y: 0, stats: [], adjacent: [2, 4] },
+        4: {
+          id: 4,
+          name: { en: 'Bridge Notable', zh: '桥接核心' },
+          kind: 'notable',
+          x: 300,
+          y: 0,
+          stats: [],
+          adjacent: [3, 5],
+          unlockConstraint: { nodes: [3, 5] },
+        },
+        5: { id: 5, name: { en: 'Prereq B', zh: '前置 B' }, kind: 'notable', x: 400, y: 0, stats: [], adjacent: [4, 6] },
+        6: { id: 6, name: { en: 'Outer Travel B', zh: '外侧通路 B' }, kind: 'small', x: 400, y: 100, stats: [], adjacent: [1, 5] },
+        7: {
+          id: 7,
+          name: { en: 'Hidden Ascendancy', zh: '隐藏升华' },
+          kind: 'notable',
+          ascendancyId: 'Spirit Walker',
+          x: -500,
+          y: -500,
+          stats: [],
+          adjacent: [],
+          unlockConstraint: { nodes: [3] },
+        },
+        // Disconnected From Nothing cycle: keystone 10 near node 11 -> jewel socket 12 holding From Nothing(10)
+        10: { id: 10, name: { en: 'Chaos Inoculation', zh: '异灵之体' }, kind: 'keystone', x: 3000, y: 0, stats: [], adjacent: [] },
+        11: { id: 11, name: { en: 'Cycle Small', zh: '循环小点' }, kind: 'small', x: 3100, y: 0, stats: [], adjacent: [12] },
+        12: { id: 12, name: { en: 'Cycle Socket', zh: '循环插槽' }, kind: 'jewel', x: 3800, y: 0, stats: [], adjacent: [11] },
+      },
+    };
+    const fromNothing = makeJewel({
+      id: 'fn-cycle',
+      name: 'From Nothing',
+      rawText: 'Radius: Small',
+      explicits: ['Passives in Radius of Chaos Inoculation can be Allocated without being connected to your tree'],
+    });
+    const base = createEmptyBuild('poe2');
+    const prevBuild: Build = {
+      ...base,
+      classId: 'Witch',
+      items: { [fromNothing.id]: fromNothing },
+      tree: {
+        ...base.tree,
+        treeVersion: '1_0',
+        allocatedNodeIds: [1, 2, 3, 4, 5, 6],
+        weaponSet1NodeIds: [],
+        weaponSet2NodeIds: [],
+        socketedJewels: {},
+      },
+    };
+
+    // 1. Refunding outer travel 6 leaves 5 bridged solely via 4 (which requires [3, 5]) -> all of [1,2,3,4,5] survive!
+    const afterRefundOuter: Build = {
+      ...prevBuild,
+      tree: { ...prevBuild.tree, allocatedNodeIds: [1, 2, 3, 4, 5] },
+    };
+    expect(pruneInvalidJumpNodes(prevBuild, afterRefundOuter, bridgeTree, [1]).allocatedNodeIds).toEqual([1, 2, 3, 4, 5]);
+
+    // 2. Severing remaining trunk 2 collapses the entire bridge cluster [3, 4, 5]
+    const afterSeverTrunk: Build = {
+      ...prevBuild,
+      tree: { ...prevBuild.tree, allocatedNodeIds: [1, 3, 4, 5] },
+    };
+    expect(pruneInvalidJumpNodes(afterRefundOuter, afterSeverTrunk, bridgeTree, [1]).allocatedNodeIds).toEqual([1]);
+
+    // 3. Removing prereq 5 directly cascades bridge 4
+    const afterRemovePrereq: Build = {
+      ...prevBuild,
+      tree: { ...prevBuild.tree, allocatedNodeIds: [1, 2, 3, 4] },
+    };
+    expect(pruneInvalidJumpNodes(afterRefundOuter, afterRemovePrereq, bridgeTree, [1]).allocatedNodeIds).toEqual([1, 2, 3]);
+
+    // 4. Disconnected From Nothing cycle cannot self-bootstrap when severed from root
+    bridgeTree.nodes[2]!.adjacent = [1, 3, 12];
+    bridgeTree.nodes[12]!.adjacent = [11, 2];
+    const prevWithJump: Build = {
+      ...prevBuild,
+      tree: {
+        ...prevBuild.tree,
+        allocatedNodeIds: [1, 2, 11, 12],
+        socketedJewels: { 12: fromNothing.id },
+      },
+    };
+    const severedJump: Build = {
+      ...prevWithJump,
+      tree: { ...prevWithJump.tree, allocatedNodeIds: [1, 11, 12] },
+    };
+    expect(pruneInvalidJumpNodes(prevWithJump, severedJump, bridgeTree, [1]).allocatedNodeIds).toEqual([1]);
   });
 });

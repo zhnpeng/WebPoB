@@ -233,4 +233,79 @@ describe('PoE 2 legacy Warband unlock reconciliation', () => {
     expect(next.tree.masteryEffects).toEqual({ 635: '19993' });
     expect(next.tree.allocatedNodeIds).toEqual([62386, 42459, 635, 40578]);
   });
+
+  it('multi-pass cascades an indirectly disconnected prerequisite (60239 -> 49356 -> 42078) in a single reconcile call', () => {
+    const base = createEmptyBuild('poe2');
+    const fullNodes = [
+      50459, 56651, 38143, 43746, 16460, 24825, 29479, 50469, 32701, 26598, 14658,
+      12253, 32183, 49996, 33463, 58593, 26556, 59657, 18314, 60239, 49356, 42078,
+    ];
+    const previous: Build = {
+      ...base,
+      id: 'hollowkeeper-cascade',
+      classId: 'Ranger',
+      ascendancyId: '',
+      tree: {
+        ...base.tree,
+        treeVersion: official.version,
+        allocatedNodeIds: fullNodes,
+        weaponSet1NodeIds: [],
+        weaponSet2NodeIds: [],
+        weaponSet3NodeIds: [],
+        masteryEffects: {},
+      },
+    };
+    // Remove only 60239 (leaving 49356 disconnected and 42078 still adjacent to 59657):
+    // Pass 1 drops 49356 via reachability; Pass 2 immediately drops 42078 via unlock constraint!
+    const candidate: Build = {
+      ...previous,
+      tree: {
+        ...previous.tree,
+        allocatedNodeIds: fullNodes.filter((id) => id !== 60239),
+      },
+    };
+    const next = reconcilePoe2Unlocks(previous, candidate, official);
+    expect(next.tree.allocatedNodeIds).toContain(59657);
+    expect(next.tree.allocatedNodeIds).not.toContain(49356);
+    expect(next.tree.allocatedNodeIds).not.toContain(42078);
+  });
+
+  it('supports per-mode weapon-set unlocks for cyclic bridges while keeping shared-node prerequisite strictness intact', () => {
+    const base = createEmptyBuild('poe2');
+    const sharedTrunk = [
+      54447, 44871, 56216, 9485, 60685, 42736, 4203, 30555, 53960, 8975,
+      61196, 56045, 24647, 43691, 21746, 32701, 29517, 65009, 60505, 28050,
+      21280, 30047, 18882, 26786, 42250, 16484, 18923, 24922, 34201, 20952, 23209, 53835,
+    ];
+    const ws1Bridged = [48549, 29530, 24344];
+    const validWs1: Build = {
+      ...base,
+      id: 'ws1-sisters-bridge',
+      classId: 'Witch',
+      ascendancyId: '',
+      tree: {
+        ...base.tree,
+        treeVersion: official.version,
+        allocatedNodeIds: sharedTrunk,
+        weaponSet1NodeIds: ws1Bridged,
+        weaponSet2NodeIds: [],
+        weaponSet3NodeIds: [],
+        masteryEffects: {},
+      },
+    };
+    // Valid ws1 cyclic bridge survives reconciliation untouched (same reference)
+    expect(reconcilePoe2Unlocks(validWs1, validWs1, official)).toBe(validWs1);
+
+    // Invalid shared 48549 relying on ws1 prerequisites 29530 & 24344 MUST be pruned from shared
+    const invalidShared: Build = {
+      ...validWs1,
+      tree: {
+        ...validWs1.tree,
+        allocatedNodeIds: [...sharedTrunk, 48549],
+        weaponSet1NodeIds: [29530, 24344],
+      },
+    };
+    const reconciled = reconcilePoe2Unlocks(invalidShared, invalidShared, official);
+    expect(reconciled.tree.allocatedNodeIds).not.toContain(48549);
+  });
 });

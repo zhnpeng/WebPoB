@@ -1,6 +1,13 @@
+import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { Build, Item, PassiveNode, PassiveTreeData } from '@webpob/core';
-import { createSamplePoe2Build, registerTreeData } from '@webpob/data';
+import {
+  createEmptyBuild,
+  createSamplePoe2Build,
+  hydrateCompactTree,
+  registerTreeData,
+  type CompactTreePayload,
+} from '@webpob/data';
 import {
   POE2_SPLIT_PERSONALITY_VARIANTS,
   createPoe2SplitPersonalityItem,
@@ -9,6 +16,7 @@ import {
   parseAlternateClassStartLine,
   resolveActiveAlternateClassStartIds,
   resolveActiveAlternateClassStarts,
+  resolveActiveTreeReachability,
   resolveClassStartNodeIdByAlias,
 } from './alternateClassStart.js';
 import { evaluateRadiusAndDistanceJewels, scaleJewelModLines } from './jewelAndTreeSetup.js';
@@ -470,5 +478,149 @@ describe('alternate-root node power simulation', () => {
     // Socket 3 is an invalid shared orphan (cannot rely on set1 node 2), so neither
     // socket 3 nor set1 node 101 off Ranger start 100 may survive converged pruning.
     expect([...pruned(build, tree)].sort((a, b) => a - b)).toEqual([1, 2]);
+  });
+});
+
+describe('PoE 2 1.0 hidden passive bridge reachability & weapon-set unlock isolation (Issue #39)', () => {
+  const poe2Tree10 = hydrateCompactTree(
+    JSON.parse(
+      fs.readFileSync(new URL('../../../apps/web/public/data/poe2-tree-1_0.json', import.meta.url), 'utf8'),
+    ) as CompactTreePayload,
+  );
+
+  // Shortest Class Start paths verified on poe2-tree-1_0.json:
+  const RANGER_TO_23209 = [50459, 13828, 1140, 15507, 48401, 10909, 16489, 48568, 26786, 42250, 16484, 18923, 24922, 34201, 20952, 23209];
+  const RANGER_TO_62438 = [50459, 13828, 1140, 15507, 48401, 61312, 21280, 28050, 63888, 35901, 27500, 11825, 54984, 18055, 62438];
+  const WARRIOR_TO_28175 = [47175, 38646, 23570, 41031, 54232, 16168, 25374, 53589, 48670, 51299, 35265, 31903, 37258, 28304, 21762, 28175];
+  const MONK_TO_58593 = [44683, 10364, 55342, 17248, 53960, 8975, 61196, 56045, 11604, 17088, 16387, 24958, 41877, 33463, 58593];
+
+  function makeV1Build(
+    classId: string,
+    allocatedNodeIds: number[],
+    weaponSet1NodeIds: number[] = [],
+    weaponSet2NodeIds: number[] = [],
+  ): Build {
+    const build = createEmptyBuild('poe2');
+    build.classId = classId;
+    build.ascendancyId = '';
+    build.tree = {
+      ...build.tree,
+      treeVersion: '1_0',
+      allocatedNodeIds,
+      weaponSet1NodeIds,
+      weaponSet2NodeIds,
+      weaponSet3NodeIds: [],
+      socketedJewels: {},
+    };
+    return build;
+  }
+
+  it('keeps Aspect of the Sisters (48549) and its 3 bridged notables alive via single entry 23209 -> 53835, and prunes on sever or prerequisite loss', () => {
+    const sisters = [53835, 48549, 29530, 24344];
+    // Outer travel nodes 23162 & 47939 are unallocated; only 23209 -> 53835 -> 48549 -> {29530, 24344} connects to Ranger Start.
+    const bridged = makeV1Build('Ranger', [...RANGER_TO_23209, ...sisters]);
+    const reachable = resolveActiveTreeReachability(bridged, poe2Tree10, { mode: 0 }).reachable;
+    const surviving = pruned(bridged, poe2Tree10);
+    for (const id of sisters) {
+      expect(reachable.has(id)).toBe(true);
+      expect(surviving.has(id)).toBe(true);
+    }
+
+    // Severing 23209 disconnects the entire group from Class Start -> all 4 are pruned.
+    const severed = makeV1Build('Ranger', [...RANGER_TO_23209.filter((id) => id !== 23209), ...sisters]);
+    const severedReachable = resolveActiveTreeReachability(severed, poe2Tree10, { mode: 0 }).reachable;
+    const severedSurviving = pruned(severed, poe2Tree10);
+    for (const id of sisters) {
+      expect(severedReachable.has(id)).toBe(false);
+      expect(severedSurviving.has(id)).toBe(false);
+    }
+
+    // Removing prerequisite 29530 locks 48549 and disconnects bridged sibling 24344 while keeping 53835.
+    const missingPrereq = makeV1Build('Ranger', [...RANGER_TO_23209, 53835, 48549, 24344]);
+    const missingReachable = resolveActiveTreeReachability(missingPrereq, poe2Tree10, { mode: 0 }).reachable;
+    const missingSurviving = pruned(missingPrereq, poe2Tree10);
+    expect(missingReachable.has(53835)).toBe(true);
+    expect(missingReachable.has(48549)).toBe(false);
+    expect(missingReachable.has(24344)).toBe(false);
+    expect(missingSurviving.has(53835)).toBe(true);
+    expect(missingSurviving.has(48549)).toBe(false);
+    expect(missingSurviving.has(24344)).toBe(false);
+  });
+
+  it("keeps Viridi's Boon (27512) and Vial of Tainted Blood (22247) bridged clusters alive when one outer travel path is refunded", () => {
+    // Viridi's Boon (27512, prereqs [28272, 1594]): outer travel 34282 -> 1594 refunded; 62438 -> 3597 -> 28272 -> 27512 -> 1594 stays alive.
+    const viridi = makeV1Build('Ranger', [...RANGER_TO_62438, 3597, 28272, 27512, 1594]);
+    const viridiReach = resolveActiveTreeReachability(viridi, poe2Tree10, { mode: 0 }).reachable;
+    const viridiPruned = pruned(viridi, poe2Tree10);
+    for (const id of [28272, 27512, 1594]) {
+      expect(viridiReach.has(id)).toBe(true);
+      expect(viridiPruned.has(id)).toBe(true);
+    }
+
+    // Vial of Tainted Blood (22247, prereqs [8827, 6475]): outer travel 16358 -> 6475 refunded; 28175 -> 21716 -> 16691 -> 8827 -> 22247 -> 6475 stays alive.
+    const vial = makeV1Build('Warrior', [...WARRIOR_TO_28175, 21716, 16691, 8827, 22247, 6475]);
+    const vialReach = resolveActiveTreeReachability(vial, poe2Tree10, { mode: 0 }).reachable;
+    const vialPruned = pruned(vial, poe2Tree10);
+    for (const id of [8827, 22247, 6475]) {
+      expect(vialReach.has(id)).toBe(true);
+      expect(vialPruned.has(id)).toBe(true);
+    }
+  });
+
+  it('drops both 49356 and The Hollowkeeper (42078) in prunePoe2OrphanAllocations when 60239 -> 49356 is severed', () => {
+    // Full connected Hollowkeeper: both 58593 -> 26556 -> 59657 -> 42078 and 58593 -> 18314 -> 60239 -> 49356 connected.
+    const full = makeV1Build('Monk', [...MONK_TO_58593, 26556, 59657, 42078, 18314, 60239, 49356]);
+    const fullPruned = pruned(full, poe2Tree10);
+    expect(fullPruned.has(59657)).toBe(true);
+    expect(fullPruned.has(49356)).toBe(true);
+    expect(fullPruned.has(42078)).toBe(true);
+
+    // Sever 60239 -> 49356 becomes unreachable, which in turn invalidates 42078's unlockConstraint [59657, 49356].
+    const severed = makeV1Build('Monk', [...MONK_TO_58593, 26556, 59657, 42078, 18314, 49356]);
+    const severedPruned = pruned(severed, poe2Tree10);
+    expect(severedPruned.has(59657)).toBe(true);
+    expect(severedPruned.has(49356)).toBe(false);
+    expect(severedPruned.has(42078)).toBe(false);
+  });
+
+  it('supports weapon-set prerequisites for weapon-set hidden passives while strictly isolating shared and cross-set unlocks', () => {
+    // 1) Valid WS1 hidden bridge: 53835 in shared, 48549 + 29530 + 24344 in weaponSet1NodeIds.
+    const ws1Bridge = makeV1Build('Ranger', [...RANGER_TO_23209, 53835], [48549, 29530, 24344]);
+    const reachMode0 = resolveActiveTreeReachability(ws1Bridge, poe2Tree10, { mode: 0 }).reachable;
+    const reachMode1 = resolveActiveTreeReachability(ws1Bridge, poe2Tree10, { mode: 1 }).reachable;
+    expect(reachMode0.has(53835)).toBe(true);
+    expect(reachMode0.has(48549)).toBe(false);
+    expect(reachMode1.has(48549)).toBe(true);
+    expect(reachMode1.has(29530)).toBe(true);
+    expect(reachMode1.has(24344)).toBe(true);
+    const ws1Pruned = pruned(ws1Bridge, poe2Tree10);
+    expect(ws1Pruned.has(48549)).toBe(true);
+    expect(ws1Pruned.has(29530)).toBe(true);
+    expect(ws1Pruned.has(24344)).toBe(true);
+
+    // 2) Shared hidden passive 48549 MUST NOT be unlocked by WS1 prerequisites (29530, 24344).
+    const sharedWithWs1Prereq = makeV1Build('Ranger', [...RANGER_TO_23209, 53835, 48549], [29530, 24344]);
+    expect(resolveActiveTreeReachability(sharedWithWs1Prereq, poe2Tree10, { mode: 0 }).reachable.has(48549)).toBe(false);
+    expect(resolveActiveTreeReachability(sharedWithWs1Prereq, poe2Tree10, { mode: 1 }).reachable.has(48549)).toBe(false);
+    expect(resolveActiveTreeReachability(sharedWithWs1Prereq, poe2Tree10, { mode: 'all' }).reachable.has(48549)).toBe(false);
+    const sharedPruned = pruned(sharedWithWs1Prereq, poe2Tree10);
+    expect(sharedPruned.has(53835)).toBe(true);
+    expect(sharedPruned.has(48549)).toBe(false);
+    expect(sharedPruned.has(29530)).toBe(false);
+    expect(sharedPruned.has(24344)).toBe(false);
+
+    // 3) WS1 prerequisites MUST NOT leak unlocks to a WS2 hidden passive 48549 even in mode === 'all'.
+    const crossSet = makeV1Build(
+      'Ranger',
+      [...RANGER_TO_23209, 53835],
+      [38463, 23162, 29530, 37973, 49778, 47939, 24344],
+      [48549],
+    );
+    expect(resolveActiveTreeReachability(crossSet, poe2Tree10, { mode: 2 }).reachable.has(48549)).toBe(false);
+    expect(resolveActiveTreeReachability(crossSet, poe2Tree10, { mode: 'all' }).reachable.has(48549)).toBe(false);
+    const crossPruned = pruned(crossSet, poe2Tree10);
+    expect(crossPruned.has(48549)).toBe(false);
+    expect(crossPruned.has(29530)).toBe(true);
+    expect(crossPruned.has(24344)).toBe(true);
   });
 });

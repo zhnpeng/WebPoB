@@ -12216,4 +12216,162 @@ describe('PoE 2 structured passive version mechanism and historical LuaJIT parit
     expect(boosted.offence.averageHit / plain.offence.averageHit).toBeCloseTo(1.5 * 1.16, 2);
     expect(empoweredOnly.offence.averageHit / plain.offence.averageHit).toBeCloseTo(1.35 * 1.16, 2);
   });
+
+  it('retains PoE 2 1.0 hidden passive bridge notables in calculateBuild when outer travel nodes are unallocated and drops them when the remaining trunk is severed (Issue #39)', () => {
+    const read = <T,>(file: string): T => JSON.parse(fs.readFileSync(new URL(file, import.meta.url), 'utf8')) as T;
+    const tree = hydrateCompactTree(read<CompactTreePayload>('../../../apps/web/public/data/poe2-tree-1_0.json'));
+    registerTreeData(tree);
+    registerGemsData('poe2', read<CompactGemsPayload>('../../../apps/web/public/data/poe2-gems.json'));
+
+    const sword = makeWeapon({
+      id: 'sisters_sword',
+      name: 'Synthetic Elemental Sword',
+      baseName: 'Broad Sword',
+      explicits: ['Adds 100 to 100 Lightning Damage'],
+      weaponStats: {
+        weaponType: 'Sword',
+        twoHanded: false,
+        physicalMin: 100,
+        physicalMax: 100,
+        attacksPerSecond: 1.5,
+        critChance: 5,
+      },
+    });
+    const RANGER_TO_23209 = [50459, 13828, 1140, 15507, 48401, 10909, 16489, 48568, 26786, 42250, 16484, 18923, 24922, 34201, 20952, 23209];
+    const SISTERS_CLUSTER = [53835, 48549, 29530, 24344];
+
+    const makeSistersBuild = (allocatedNodeIds: number[]): Build => {
+      const b = createEmptyBuild('poe2');
+      b.level = 90;
+      b.classId = 'Ranger';
+      b.ascendancyId = '';
+      b.items = { [sword.id]: sword };
+      b.equipped = { 'Weapon 1': sword.id };
+      b.tree = { ...b.tree, treeVersion: '1_0', allocatedNodeIds, weaponSet1NodeIds: [], weaponSet2NodeIds: [], socketedJewels: {} };
+      b.skills = [{
+        id: 'main',
+        label: 'Eviscerate',
+        enabled: true,
+        mainActiveSkillIndex: 1,
+        gems: [{ instanceId: 'g1', gemId: 'poe2_eviscerate', level: 20, quality: 0, enabled: true }],
+      }];
+      b.mainSkillGroupId = 'main';
+      b.config = {
+        ...b.config,
+        enemyArmour: 0,
+        enemyEvasion: 0,
+        enemyFireResist: 50,
+        enemyColdResist: 50,
+        enemyLightningResist: 50,
+        enemyShocked: true,
+        customMods: "Your Hits can't be Evaded\nNever deal Critical Hits\nInflict Lightning Exposure on Hit",
+        rawInputs: { conditionEnemyLightningExposure: true },
+      };
+      return b;
+    };
+
+    // Outer travel nodes 23162 & 47939 are unallocated; 48549 bridges 29530 & 24344 through 23209 -> 53835.
+    const bridgedBuild = makeSistersBuild([...RANGER_TO_23209, ...SISTERS_CLUSTER]);
+    const bridgedActive = resolveActiveTreeNodes(bridgedBuild, tree);
+    for (const id of SISTERS_CLUSTER) {
+      expect(bridgedActive.has(id)).toBe(true);
+    }
+    const bridgedSetup = runCalcSetup(bridgedBuild);
+    expect(bridgedSetup.db.sum('INC', 'ExposureEffect')).toBe(20);
+    expect(bridgedSetup.db.sum('INC', 'NonDamagingAilmentMagnitude')).toBe(20);
+    const bridgedResult = calculateBuild(bridgedBuild);
+
+    // Severing 23209 disconnects all 4 notables and removes 48549's Exposure Effect & Non-Damaging Ailment Magnitude.
+    const severedBuild = makeSistersBuild([...RANGER_TO_23209.filter((id) => id !== 23209), ...SISTERS_CLUSTER]);
+    const severedActive = resolveActiveTreeNodes(severedBuild, tree);
+    for (const id of SISTERS_CLUSTER) {
+      expect(severedActive.has(id)).toBe(false);
+    }
+    const severedSetup = runCalcSetup(severedBuild);
+    expect(severedSetup.db.sum('INC', 'ExposureEffect')).toBe(0);
+    expect(severedSetup.db.sum('INC', 'NonDamagingAilmentMagnitude')).toBe(0);
+    const severedResult = calculateBuild(severedBuild);
+    expect(bridgedResult.offence.totalDps).toBeGreaterThan(severedResult.offence.totalDps);
+
+    // With Frenzy Charges enabled (at 0% enemy resist for clean ratio verification), all three Sisters
+    // (53835 +15% Extra Cold, 29530 +15% Extra Fire, 24344 +15% Extra Lightning) apply +45% total Extra
+    // Elemental Damage to Frenzy-consuming Eviscerate while bridged through 48549, and do NOT apply
+    // when Frenzy Charges are disabled or when the trunk 23209 is severed.
+    const zeroResCfg = {
+      enemyFireResist: 0,
+      enemyColdResist: 0,
+      enemyLightningResist: 0,
+      customMods: "Your Hits can't be Evaded\nNever deal Critical Hits",
+      rawInputs: { conditionEnemyLightningExposure: false },
+    };
+    const zeroResBridgedPlain = calculateBuild({
+      ...bridgedBuild,
+      config: { ...bridgedBuild.config, ...zeroResCfg, useFrenzyCharges: false, frenzyCharges: 0 },
+    });
+    const zeroResBridgedFrenzy = calculateBuild({
+      ...bridgedBuild,
+      config: { ...bridgedBuild.config, ...zeroResCfg, useFrenzyCharges: true, frenzyCharges: 3 },
+    });
+    const zeroResSeveredFrenzy = calculateBuild({
+      ...severedBuild,
+      config: { ...severedBuild.config, ...zeroResCfg, useFrenzyCharges: true, frenzyCharges: 3 },
+    });
+    expect(zeroResBridgedFrenzy.offence.averageHit / zeroResBridgedPlain.offence.averageHit).toBeCloseTo(1.45, 2);
+    // Severed drops both the +45% Extra Elemental from the 3 Sisters AND 48549's +20% Shock magnitude (20% -> 24% Shock => 1.24/1.20)
+    expect(zeroResBridgedFrenzy.offence.averageHit / zeroResSeveredFrenzy.offence.averageHit).toBeCloseTo(1.45 * (1.24 / 1.2), 2);
+
+    // Negative gates: Condition:CannotConsumeCharges (e.g. Hollow Form support on compatible Frenzy-consuming
+    // Bloodied Blade, which adds Condition:CannotConsumeCharges without SkillType:CannotConsumeCharges)
+    // must NOT receive the Sisters' consumed-Frenzy extra elemental damage.
+    const bbPlain = calculateBuild({
+      ...bridgedBuild,
+      skills: [{
+        ...bridgedBuild.skills[0]!,
+        gems: [{ instanceId: 'g_bb', gemId: 'poe2_bloodiedblade', level: 20, quality: 0, enabled: true }],
+      }],
+      config: { ...bridgedBuild.config, ...zeroResCfg, useFrenzyCharges: false, frenzyCharges: 0 },
+    });
+    const bbFrenzy = calculateBuild({
+      ...bridgedBuild,
+      skills: [{
+        ...bridgedBuild.skills[0]!,
+        gems: [{ instanceId: 'g_bb', gemId: 'poe2_bloodiedblade', level: 20, quality: 0, enabled: true }],
+      }],
+      config: { ...bridgedBuild.config, ...zeroResCfg, useFrenzyCharges: true, frenzyCharges: 3 },
+    });
+    expect(bbFrenzy.offence.averageHit / bbPlain.offence.averageHit).toBeCloseTo(1.45, 2);
+
+    const inhibitedPlain = calculateBuild({
+      ...bridgedBuild,
+      skills: [{
+        ...bridgedBuild.skills[0]!,
+        gems: [
+          { instanceId: 'g_bb', gemId: 'poe2_bloodiedblade', level: 20, quality: 0, enabled: true },
+          { instanceId: 'g_hf', gemId: 'poe2_supporthollowformplayer', level: 20, quality: 0, enabled: true },
+        ],
+      }],
+      config: { ...bridgedBuild.config, ...zeroResCfg, useFrenzyCharges: false, frenzyCharges: 0 },
+    });
+    const inhibitedFrenzy = calculateBuild({
+      ...bridgedBuild,
+      skills: [{
+        ...bridgedBuild.skills[0]!,
+        gems: [
+          { instanceId: 'g_bb', gemId: 'poe2_bloodiedblade', level: 20, quality: 0, enabled: true },
+          { instanceId: 'g_hf', gemId: 'poe2_supporthollowformplayer', level: 20, quality: 0, enabled: true },
+        ],
+      }],
+      config: { ...bridgedBuild.config, ...zeroResCfg, useFrenzyCharges: true, frenzyCharges: 3 },
+    });
+    expect(inhibitedFrenzy.offence.averageHit).toBeCloseTo(inhibitedPlain.offence.averageHit, 4);
+
+    // Also verify a bridged sibling notable's direct damage stat survives in calculateBuild:
+    // Viridi's Boon (27512) bridging Autumn Forest (28272, +20% increased Physical Damage) through Spring Forest (1594) with outer travel 3597 unallocated.
+    const RANGER_TO_62438 = [50459, 13828, 1140, 15507, 48401, 61312, 21280, 28050, 63888, 35901, 27500, 11825, 54984, 18055, 62438];
+    const viridiBridged = makeSistersBuild([...RANGER_TO_62438, 34282, 1594, 27512, 28272]);
+    const viridiSevered = makeSistersBuild([...RANGER_TO_62438, 1594, 27512, 28272]);
+    expect(resolveActiveTreeNodes(viridiBridged, tree).has(28272)).toBe(true);
+    expect(resolveActiveTreeNodes(viridiSevered, tree).has(28272)).toBe(false);
+    expect(calculateBuild(viridiBridged).offence.totalDps).toBeGreaterThan(calculateBuild(viridiSevered).offence.totalDps);
+  });
 });

@@ -219,7 +219,7 @@ export function resolveActiveTreeReachability(
   const ws1 = new Set(build.tree.weaponSet1NodeIds.map(canon));
   const ws2 = new Set(build.tree.weaponSet2NodeIds.map(canon));
   const ws3 = new Set((build.tree.weaponSet3NodeIds ?? []).map(canon));
-  const nodeMode = (id: number) => (ws3.has(id) ? 3 : ws2.has(id) ? 2 : ws1.has(id) ? 1 : 0);
+  const nodeMode = (id: number): 0 | 1 | 2 | 3 => (ws3.has(id) ? 3 : ws2.has(id) ? 2 : ws1.has(id) ? 1 : 0);
   const canonicalAllocated = new Set(build.tree.allocatedNodeIds.map(canon));
   const traversable = new Set(canonicalAllocated);
   if (build.game === 'poe2') {
@@ -243,8 +243,58 @@ export function resolveActiveTreeReachability(
       canonicalMasteryEffects[canonicalId] = effect;
     }
   }
-  const shared = resolvePassiveUnlockSet(tree, canonicalAllocated, canonicalMasteryEffects, build.ascendancyId);
-  const isUnlocked = (id: number) => areNodeUnlockConstraintsMet(tree.nodes[id], shared, build.ascendancyId);
+  const sharedAllocated =
+    build.game === 'poe2' && (ws1.size > 0 || ws2.size > 0 || ws3.size > 0)
+      ? new Set([...canonicalAllocated].filter((id) => nodeMode(id) === 0))
+      : canonicalAllocated;
+  let sharedUnlocks: ReadonlySet<number> | undefined;
+  let ws1Unlocks: ReadonlySet<number> | undefined;
+  let ws2Unlocks: ReadonlySet<number> | undefined;
+  let ws3Unlocks: ReadonlySet<number> | undefined;
+  const getUnlocksForMode = (targetMode: 0 | 1 | 2 | 3): ReadonlySet<number> => {
+    if (targetMode === 0 || build.game !== 'poe2') {
+      return (sharedUnlocks ??= resolvePassiveUnlockSet(
+        tree,
+        sharedAllocated,
+        canonicalMasteryEffects,
+        build.ascendancyId,
+      ));
+    }
+    if (targetMode === 1) {
+      if (ws1.size === 0) return getUnlocksForMode(0);
+      return (ws1Unlocks ??= resolvePassiveUnlockSet(
+        tree,
+        new Set([...sharedAllocated, ...[...ws1].filter((id) => nodeMode(id) === 1)]),
+        canonicalMasteryEffects,
+        build.ascendancyId,
+      ));
+    }
+    if (targetMode === 2) {
+      if (ws2.size === 0) return getUnlocksForMode(0);
+      return (ws2Unlocks ??= resolvePassiveUnlockSet(
+        tree,
+        new Set([...sharedAllocated, ...[...ws2].filter((id) => nodeMode(id) === 2)]),
+        canonicalMasteryEffects,
+        build.ascendancyId,
+      ));
+    }
+    if (ws3.size === 0) return getUnlocksForMode(0);
+    return (ws3Unlocks ??= resolvePassiveUnlockSet(
+      tree,
+      new Set([...sharedAllocated, ...ws3]),
+      canonicalMasteryEffects,
+      build.ascendancyId,
+    ));
+  };
+  const isUnlocked = (id: number) => {
+    const node = tree.nodes[id];
+    if (!node?.unlockConstraint) return true;
+    return areNodeUnlockConstraintsMet(
+      node,
+      getUnlocksForMode(build.game === 'poe2' ? nodeMode(id) : 0),
+      build.ascendancyId,
+    );
+  };
   if (build.game === 'poe2') {
     for (const id of traversable) if (!isUnlocked(id)) traversable.delete(id);
   }

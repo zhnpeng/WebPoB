@@ -765,6 +765,16 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (_m, src) => [
       { ...mkMod('Condition:LunarisBoosted', 'FLAG', true, src), tags: [{ type: 'SkillType', skillType: 'Strike' }] },
     ] },
+  { pattern: /^Skills that have consumed a (Frenzy|Power|Endurance) Charge Gain (\d+)% of Damage as Extra (Physical|Fire|Cold|Lightning|Chaos) Damage$/i,
+    build: (m, src) => [{
+      ...mkMod(`DamageGainAs${capFirst(m[3]!)}`, 'BASE', Number(m[2]), src),
+      tags: [
+        { type: 'SkillType', skillType: `SkillConsumes${capFirst(m[1]!)}ChargesOnUse` },
+        { type: 'SkillType', skillType: 'CannotConsumeCharges', neg: true },
+        { type: 'Condition', var: 'CannotConsumeCharges', neg: true },
+        { type: 'Condition', var: `Consumed${capFirst(m[1]!)}ChargeRecently` },
+      ],
+    }] },
   { pattern: /^Fragment Skills fire (\d+) additional Projectiles$/i,
     build: (m, src) => [{ ...mkMod('ProjectileCount', 'BASE', Number(m[1]), src), tags: [{ type: 'SkillType', skillType: 'Fragment' }] }] },
   { pattern: /^Fissures Branch an additional time$/i,

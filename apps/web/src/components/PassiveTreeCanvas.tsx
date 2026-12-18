@@ -679,14 +679,56 @@ export function PassiveTreeCanvas() {
   const visibleNodes = useMemo(() => {
     const out: PassiveNode[] = [];
     const shiftAsc = ascOffset.dx !== 0 || ascOffset.dy !== 0;
-    const allocatedSet = resolvePassiveUnlockSet(tree, new Set<number>(
+    const sharedCanonical = new Set<number>(
       build.tree.allocatedNodeIds.map((id) => resolveCanonicalPassiveNodeId(tree, id)),
-    ), build.tree.masteryEffects, build.ascendancyId);
+    );
+    const allocatedSet = resolvePassiveUnlockSet(tree, sharedCanonical, build.tree.masteryEffects, build.ascendancyId);
+    const ws1Canonical = build.game === 'poe2'
+      ? build.tree.weaponSet1NodeIds.map((id) => resolveCanonicalPassiveNodeId(tree, id))
+      : [];
+    const ws2Canonical = build.game === 'poe2'
+      ? build.tree.weaponSet2NodeIds.map((id) => resolveCanonicalPassiveNodeId(tree, id))
+      : [];
+    const ws3Canonical = build.game === 'poe2'
+      ? (build.tree.weaponSet3NodeIds ?? []).map((id) => resolveCanonicalPassiveNodeId(tree, id))
+      : [];
+    const allWeaponSetNodes = build.game === 'poe2'
+      ? new Set<number>([...ws1Canonical, ...ws2Canonical, ...ws3Canonical])
+      : null;
+    const activeWeaponSetNodes =
+      build.game !== 'poe2'
+        ? null
+        : treePaintMode === 'set1'
+          ? ws1Canonical
+          : treePaintMode === 'set2'
+            ? ws2Canonical
+            : treePaintMode === 'set3'
+              ? ws3Canonical
+              : null;
+    const activePaintUnlockSet =
+      activeWeaponSetNodes && activeWeaponSetNodes.length > 0
+        ? resolvePassiveUnlockSet(
+            tree,
+            new Set<number>([...sharedCanonical, ...activeWeaponSetNodes]),
+            build.tree.masteryEffects,
+            build.ascendancyId,
+          )
+        : null;
     const warbandSelected = build.game === 'poe2' && allocatedSet.has(635) &&
       Boolean(getSelectedPassiveVariantEffect(tree.nodes[635], build.tree.masteryEffects[635]));
     for (const n of Object.values(tree.nodes)) {
       if (warbandSelected && isWarbandPreviewNode(n.name.en)) continue;
-      if (!isPassiveNodeUnlockedForDisplay(n, allocatedSet, ascTreeKey, previewUnlockNodeId)) continue;
+      const unlockedForDisplay =
+        isPassiveNodeUnlockedForDisplay(n, allocatedSet, ascTreeKey, previewUnlockNodeId) ||
+        (build.game === 'poe2' &&
+          !n.ascendancyId &&
+          Boolean(n.unlockConstraint) &&
+          (!n.unlockConstraint?.ascendancy ||
+            normalizeAscendancyTreeKey(n.unlockConstraint.ascendancy) === ascTreeKey) &&
+          (Boolean(allWeaponSetNodes?.has(n.id)) ||
+            (activePaintUnlockSet !== null &&
+              isPassiveNodeUnlockedForDisplay(n, activePaintUnlockSet, ascTreeKey, previewUnlockNodeId))));
+      if (!unlockedForDisplay) continue;
       if (n.isClassOptionShadow) {
         continue;
       }
@@ -712,7 +754,11 @@ export function PassiveTreeCanvas() {
     build.classId,
     build.ascendancyId,
     build.tree.allocatedNodeIds,
+    build.tree.weaponSet1NodeIds,
+    build.tree.weaponSet2NodeIds,
+    build.tree.weaponSet3NodeIds,
     build.tree.masteryEffects,
+    treePaintMode,
     previewUnlockNodeId,
     treeRevision,
     locale,
