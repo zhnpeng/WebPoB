@@ -1,3 +1,7 @@
+## v0.9.47 - 2026-12-18
+
+- Restore direct New Build button beside Saved Builds in desktop TopBar
+
 ## v0.9.46 - 2026-12-18
 
 - Streamline desktop TopBar into 4 clusters with Save+Autosave and Share+Card split buttons
