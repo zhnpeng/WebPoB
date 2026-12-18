@@ -1,3 +1,7 @@
+## v0.9.45 - 2026-12-18
+
+- Redesign desktop TopBar responsive breakpoints and declutter actions to fix clipping at 1280/1536/1680px
+
 ## v0.9.44 - 2026-12-18
 
 - Set periodic draft autosave snapshot interval to 2 minutes
