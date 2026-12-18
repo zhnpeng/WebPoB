@@ -1,9 +1,18 @@
 import type { Build, CharacterClassDef, Locale, PassiveTreeData } from '@webpob/core';
 import { getAscendancyStartNodeId, getDataManifest, normalizeTreeVersion } from '@webpob/data';
 import { uiText } from '@webpob/i18n';
+import { computeBuildFingerprint } from '../../storage/draftAutosave';
 
 export const POE2_TREE_EPOCH_KEY = 'webpob_poe2_tree_epoch';
 export const POE2_CURRENT_TREE_EPOCH = '1_0';
+
+const UNTOUCHED_STARTER_NAMES = new Set([
+  '',
+  'PoE 2 Spark Stormweaver',
+  '电球风暴编织者',
+  'PoE 1 Arc Elementalist',
+  '电弧元素使',
+]);
 
 /** An unloaded latest tree must not let the last historical import become the new-build default. */
 export function withPoe2DefaultTree(build: Build): Build {
@@ -25,9 +34,72 @@ export function withPoe2DefaultTree(build: Build): Build {
 }
 
 /**
- * Automatically upgrades stale pre-1.0 cached PoE 2 sessions (such as an older `0_5` starter sample
- * or a browser cache saved before 1.0 launched) onto the latest `1_0` passive tree on startup,
- * while preserving explicit post-1.0 historical `0_5` restores and URL share imports.
+ * Full canonical untouched-starter detector comparing every persistable Build field
+ * via `computeBuildFingerprint` after normalizing only `treeVersion` (and single
+ * matching starter `treeSpecs` entry) and known untouched localized starter names.
+ * Any user edit to passives, config, gems, items, equipped slots, or notes returns false.
+ */
+export function isUntouchedStarterBuild(build: Build, defaultSample: Build): boolean {
+  if (build.id !== defaultSample.id || build.game !== defaultSample.game) return false;
+  if (!build.tree || !defaultSample.tree) return false;
+
+  const trimmedName = (build.name ?? '').trim();
+  const isDefaultStarterName =
+    trimmedName === '' ||
+    build.name === defaultSample.name ||
+    UNTOUCHED_STARTER_NAMES.has(build.name);
+
+  const normalizedTree = {
+    ...build.tree,
+    treeVersion: defaultSample.tree.treeVersion,
+  };
+
+  let normalizedTreeSpecs = build.treeSpecs;
+  let normalizedActiveTreeSpecIndex = build.activeTreeSpecIndex;
+  if (build.treeSpecs?.length === 1) {
+    const normalizedSingleSpec = {
+      ...build.treeSpecs[0]!,
+      treeVersion: defaultSample.tree.treeVersion,
+    };
+    if (defaultSample.treeSpecs?.length === 1) {
+      normalizedTreeSpecs = [normalizedSingleSpec];
+    } else if (
+      !defaultSample.treeSpecs &&
+      (build.activeTreeSpecIndex === undefined || build.activeTreeSpecIndex === 0) &&
+      computeBuildFingerprint({ ...defaultSample, tree: normalizedSingleSpec }) ===
+        computeBuildFingerprint(defaultSample)
+    ) {
+      normalizedTreeSpecs = undefined;
+      normalizedActiveTreeSpecIndex = defaultSample.activeTreeSpecIndex;
+    }
+  }
+
+  const normalizedBuild: Build = {
+    ...build,
+    name: isDefaultStarterName ? defaultSample.name : build.name,
+    tree: normalizedTree,
+    treeSpecs: normalizedTreeSpecs,
+    activeTreeSpecIndex: normalizedActiveTreeSpecIndex,
+  };
+
+  return computeBuildFingerprint(normalizedBuild) === computeBuildFingerprint(defaultSample);
+}
+
+/**
+ * Returns true ONLY when a persisted PoE 2 build is still an untouched built-in
+ * `sample-poe2-spark` starter sample. Any user-edited draft that retained
+ * `sample-poe2-spark` as its ID returns false so migration never overwrites user edits.
+ */
+export function isUntouchedPoe2StarterSample(build: Build, defaultSample: Build): boolean {
+  if (build.game !== 'poe2' || build.id !== 'sample-poe2-spark') return false;
+  return isUntouchedStarterBuild(build, defaultSample);
+}
+
+/**
+ * Automatically upgrades stale pre-1.0 PoE 2 built-in starter samples onto the latest `1_0`
+ * passive tree on startup, while preserving all custom historical builds (including `0_5`
+ * custom builds without an epoch key and edited drafts that retained `sample-poe2-spark`)
+ * and URL share imports.
  */
 export function migratePersistedPoe2Build(
   build: Build,
@@ -44,23 +116,20 @@ export function migratePersistedPoe2Build(
   const current = normalizeTreeVersion(build.tree?.treeVersion);
   const alreadyAtEpoch = normalizeTreeVersion(opts.persistedEpoch ?? undefined) === latest;
 
-  // Built-in PoE 2 starter sample from an older season always upgrades straight to 1.0.
+  // Built-in PoE 2 starter sample from an older season upgrades straight to 1.0 ONLY when untouched.
   if (build.id === 'sample-poe2-spark' && current !== latest && !opts.hasUrlImport) {
+    const defaultSample = opts.createDefaultSample();
+    if (isUntouchedPoe2StarterSample(build, defaultSample)) {
+      return {
+        build: withPoe2DefaultTree(defaultSample),
+        upgraded: true,
+        writeEpoch: true,
+      };
+    }
     return {
-      build: withPoe2DefaultTree(opts.createDefaultSample()),
-      upgraded: true,
-      writeEpoch: true,
-    };
-  }
-
-  // Returning visitors carrying a pre-1.0 browser cache (written before 1.0 epoch existed)
-  // land directly on 1.0 instead of staying trapped on 0.5. Once migrated, explicit user
-  // downgrades back to 0.5 are respected on subsequent reloads.
-  if (!alreadyAtEpoch && current && current !== latest && !opts.hasUrlImport) {
-    return {
-      build: withPoe2DefaultTree(opts.createDefaultSample()),
-      upgraded: true,
-      writeEpoch: true,
+      build,
+      upgraded: false,
+      writeEpoch: false,
     };
   }
 

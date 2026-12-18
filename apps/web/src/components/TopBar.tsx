@@ -64,6 +64,10 @@ export function isAutosaveStorageWarning(status: AutosaveStatus | undefined): bo
   return status === 'fallback-idb' || status === 'error';
 }
 
+export function isAutosaveStorageError(status: AutosaveStatus | undefined): boolean {
+  return status === 'error';
+}
+
 export function formatAutosaveTimeHms(
   timestamp: number | null | undefined,
   locale: Locale,
@@ -89,8 +93,14 @@ export function formatAutosaveStatusLabel(
   status: AutosaveStatus | undefined,
   locale: Locale,
 ): string {
-  if (isAutosaveStorageWarning(status)) {
+  if (status === 'error') {
+    return uiText(locale, '保存失败', 'Save Failed', '儲存失敗');
+  }
+  if (status === 'fallback-idb') {
     return uiText(locale, '草稿备份中', 'Draft Backup', '草稿備份中');
+  }
+  if (status === 'idle') {
+    return uiText(locale, '编辑后自动保存', 'Auto-saves on edit', '編輯後自動儲存');
   }
   return uiText(locale, '已自动保存', 'Auto-saved', '已自動儲存');
 }
@@ -100,17 +110,43 @@ export function formatAutosaveStatusTooltip(params: {
   lastAutosavedAt?: number | null;
   autosaveError?: string | null;
   snapshotCount?: number;
+  idbConfirmed?: boolean;
+  tabSessionOk?: boolean;
   locale: Locale;
 }): string {
-  const { status, lastAutosavedAt, snapshotCount, locale } = params;
+  const { status, lastAutosavedAt, snapshotCount, idbConfirmed, tabSessionOk, locale } = params;
   const count = Math.max(0, Math.floor(snapshotCount ?? 0));
   const timeStr = formatAutosaveTimeHms(lastAutosavedAt, locale);
-  if (isAutosaveStorageWarning(status)) {
+  if (status === 'error') {
     return uiText(
       locale,
-      `localStorage 空间不足或受限，已自动改用本地数据库备份，请及时导出或清理空间（本地草稿快照 ${count} 份${timeStr ? `，上次保存 ${timeStr}` : ''}）`,
-      `localStorage is full or restricted; automatically backed up to local database. Please export or free up space (${count} local draft ${count === 1 ? 'snapshot' : 'snapshots'}${timeStr ? `, last saved ${timeStr}` : ''})`,
-      `localStorage 空間不足或受限，已自動改用本地資料庫備份，請及時匯出或清理空間（本地草稿快照 ${count} 份${timeStr ? `，上次儲存 ${timeStr}` : ''}）`,
+      `浏览器本地存储不可用或已满，当前构筑未能可靠保存，请立即导出 PoB 分享码备份${count > 0 ? `（本地草稿快照 ${count} 份）` : ''}`,
+      `Browser storage is blocked or full; your current edits could not be durably saved. Please export your PoB code immediately${count > 0 ? ` (${count} local draft ${count === 1 ? 'snapshot' : 'snapshots'})` : ''}`,
+      `瀏覽器本地儲存無法寫入或已滿，目前構築未能可靠儲存，請立即匯出 PoB 分享碼備份${count > 0 ? `（本地草稿快照 ${count} 份）` : ''}`,
+    );
+  }
+  if (status === 'fallback-idb') {
+    if (idbConfirmed === false && tabSessionOk) {
+      return uiText(
+        locale,
+        `localStorage 空间不足或受限，当前已保存在标签页会话中，正在尝试本地数据库备份，请及时导出 PoB 分享码（本地草稿快照 ${count} 份${timeStr ? `，上次保存 ${timeStr}` : ''}）`,
+        `localStorage is full or restricted; currently saved in this tab session while local database backup is pending. Please export your PoB code (${count} local draft ${count === 1 ? 'snapshot' : 'snapshots'}${timeStr ? `, last saved ${timeStr}` : ''})`,
+        `localStorage 空間不足或受限，目前已儲存在分頁工作階段中，正在嘗試本地資料庫備份，請及時匯出 PoB 分享碼（本地草稿快照 ${count} 份${timeStr ? `，上次儲存 ${timeStr}` : ''}）`,
+      );
+    }
+    return uiText(
+      locale,
+      `localStorage 空间不足或受限，已改用本地数据库备份，请及时导出或清理空间（本地草稿快照 ${count} 份${timeStr ? `，上次保存 ${timeStr}` : ''}）`,
+      `localStorage is full or restricted; backed up to local database. Please export or free up space (${count} local draft ${count === 1 ? 'snapshot' : 'snapshots'}${timeStr ? `, last saved ${timeStr}` : ''})`,
+      `localStorage 空間不足或受限，已改用本地資料庫備份，請及時匯出或清理空間（本地草稿快照 ${count} 份${timeStr ? `，上次儲存 ${timeStr}` : ''}）`,
+    );
+  }
+  if (status === 'idle') {
+    return uiText(
+      locale,
+      `编辑构筑后将自动保存 · 本地草稿快照 ${count} 份，点击查看或恢复`,
+      `Changes will auto-save on edit · ${count} local draft ${count === 1 ? 'snapshot' : 'snapshots'}, click to view or restore`,
+      `編輯構築後將自動儲存 · 本地草稿快照 ${count} 份，點擊查看或還原`,
     );
   }
   if (timeStr) {
@@ -153,6 +189,8 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
     lastAutosavedAt,
     autosaveError,
     autosaveSnapshotCount,
+    autosaveIdbConfirmed,
+    autosaveTabSessionOk,
     lastManualSavedAt,
     saveCurrentBuildToLibrary,
   } = useWebPobStore();
@@ -172,13 +210,17 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
     setLibraryInitialTab(tab);
     setLibraryOpen(true);
   };
+  const autosaveIsError = isAutosaveStorageError(autosaveStatus);
   const autosaveWarning = isAutosaveStorageWarning(autosaveStatus);
+  const autosaveIsIdle = autosaveStatus === 'idle';
   const autosaveLabel = formatAutosaveStatusLabel(autosaveStatus, locale);
   const autosaveTooltip = formatAutosaveStatusTooltip({
     status: autosaveStatus,
     lastAutosavedAt,
     autosaveError,
     snapshotCount: autosaveSnapshotCount,
+    idbConfirmed: autosaveIdbConfirmed,
+    tabSessionOk: autosaveTabSessionOk,
     locale,
   });
   const [feedbackOpen, setFeedbackOpen] = useState(false);
@@ -758,20 +800,34 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
               }}
               title={autosaveTooltip}
               className={`w-full flex items-center justify-between gap-2 rounded px-3 py-2 text-xs font-medium border transition cursor-pointer ${
-                autosaveWarning
-                  ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-400/50 text-amber-200'
-                  : 'bg-[#141a26] hover:bg-[#1d2536] border-emerald-500/30 text-emerald-200'
+                autosaveIsError
+                  ? 'bg-rose-500/15 hover:bg-rose-500/25 border-rose-500/50 text-rose-200'
+                  : autosaveWarning
+                    ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-400/50 text-amber-200'
+                    : autosaveIsIdle
+                      ? 'bg-[#141a26] hover:bg-[#1d2536] border-[#2a3147] text-zinc-300'
+                      : 'bg-[#141a26] hover:bg-[#1d2536] border-emerald-500/30 text-emerald-200'
               }`}
             >
               <span className="flex items-center gap-2 min-w-0">
                 <span
                   className={`h-2 w-2 rounded-full shrink-0 ${
-                    autosaveWarning ? 'bg-amber-400' : 'bg-emerald-400'
+                    autosaveIsError
+                      ? 'bg-rose-400'
+                      : autosaveWarning
+                        ? 'bg-amber-400'
+                        : autosaveIsIdle
+                          ? 'bg-zinc-400/70'
+                          : 'bg-emerald-400'
                   }`}
                   aria-hidden="true"
                 />
-                {autosaveWarning ? (
+                {autosaveIsError ? (
+                  <AlertTriangle className="w-3.5 h-3.5 text-rose-300 shrink-0" aria-hidden="true" />
+                ) : autosaveWarning ? (
                   <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+                ) : autosaveIsIdle ? (
+                  <History className="w-3.5 h-3.5 text-zinc-400 shrink-0" aria-hidden="true" />
                 ) : (
                   <History className="w-3.5 h-3.5 text-emerald-300 shrink-0" aria-hidden="true" />
                 )}
@@ -1051,11 +1107,13 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
         <div
           data-testid="topbar-save-group"
           className={`flex items-center rounded border overflow-hidden shrink-0 transition ${
-            autosaveWarning
-              ? 'border-amber-400/55 bg-amber-500/10'
-              : justManualSaved
-                ? 'border-emerald-400/60 bg-emerald-500/20'
-                : 'border-emerald-500/35 bg-emerald-500/10'
+            autosaveIsError
+              ? 'border-rose-500/50 bg-rose-500/15'
+              : autosaveWarning
+                ? 'border-amber-400/55 bg-amber-500/10'
+                : justManualSaved
+                  ? 'border-emerald-400/60 bg-emerald-500/20'
+                  : 'border-emerald-500/35 bg-emerald-500/10'
           }`}
         >
           <button
@@ -1088,7 +1146,13 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
             </span>
           </button>
           <span
-            className={`w-px self-stretch ${autosaveWarning ? 'bg-amber-400/40' : 'bg-emerald-500/25'}`}
+            className={`w-px self-stretch ${
+              autosaveIsError
+                ? 'bg-rose-500/40'
+                : autosaveWarning
+                  ? 'bg-amber-400/40'
+                  : 'bg-emerald-500/25'
+            }`}
             aria-hidden="true"
           />
           <button
@@ -1099,15 +1163,29 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
             title={autosaveTooltip}
             aria-label={autosaveTooltip}
             className={`flex items-center gap-1 px-1.5 py-1 text-xs transition cursor-pointer whitespace-nowrap ${
-              autosaveWarning
-                ? 'text-amber-200 hover:bg-amber-500/25'
-                : 'text-emerald-200/90 hover:bg-emerald-500/20'
+              autosaveIsError
+                ? 'text-rose-200 bg-rose-500/15 hover:bg-rose-500/25'
+                : autosaveWarning
+                  ? 'text-amber-200 hover:bg-amber-500/25'
+                  : autosaveIsIdle
+                    ? 'text-zinc-300 hover:bg-zinc-500/20'
+                    : 'text-emerald-200/90 hover:bg-emerald-500/20'
             }`}
           >
-            {autosaveWarning ? (
+            {autosaveIsError ? (
+              <>
+                <AlertTriangle className="w-3.5 h-3.5 text-rose-300 shrink-0" aria-hidden="true" />
+                <span>{autosaveLabel}</span>
+              </>
+            ) : autosaveWarning ? (
               <>
                 <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
                 <span>{autosaveLabel}</span>
+              </>
+            ) : autosaveIsIdle ? (
+              <>
+                <span className="h-2 w-2 rounded-full bg-zinc-400/70 shrink-0" aria-hidden="true" />
+                <span className="sr-only">{autosaveLabel}</span>
               </>
             ) : (
               <>

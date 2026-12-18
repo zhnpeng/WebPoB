@@ -554,5 +554,45 @@ describe('updateChecker', () => {
       expect(vetoed).toBe(false);
       expect(reloadSpy).not.toHaveBeenCalled();
     });
+
+    it('strictly rejects unverified reload when called without build and no flush hook confirms persistence (H8)', async () => {
+      const reloadSpy = vi.fn();
+      vi.stubGlobal('window', {
+        location: { href: 'https://example.test/', reload: reloadSpy },
+        history: { replaceState: vi.fn() },
+        sessionStorage: {
+          getItem: () => null,
+          setItem: () => {},
+          removeItem: () => {},
+          clear: () => {},
+          key: () => null,
+          length: 0,
+        },
+        localStorage: {
+          getItem: () => null,
+          setItem: () => {},
+          removeItem: () => {},
+          clear: () => {},
+          key: () => null,
+          length: 0,
+        },
+      });
+
+      // No flush hook registered + no build arg -> hookResult is 'unverified' -> MUST refuse reload
+      expect(await refreshAppPreservingBuild()).toBe(false);
+      expect(reloadSpy).not.toHaveBeenCalled();
+
+      // Void-returning flush hook + no build arg -> hookResult is 'unverified' -> MUST refuse reload
+      const unregVoid = registerDraftFlushHook(() => undefined);
+      expect(await refreshAppPreservingBuild()).toBe(false);
+      unregVoid();
+      expect(reloadSpy).not.toHaveBeenCalled();
+
+      // Confirmed flush hook + no build arg -> allowed
+      const unregOk = registerDraftFlushHook(async () => true);
+      expect(await refreshAppPreservingBuild()).toBe(true);
+      unregOk();
+      expect(reloadSpy).toHaveBeenCalledTimes(1);
+    });
   });
 });

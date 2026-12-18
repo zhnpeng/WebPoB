@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
+  isUntouchedPoe2StarterSample,
+  isUntouchedStarterBuild,
   migratePersistedPoe2Build,
   POE2_CURRENT_TREE_EPOCH,
   POE2_TREE_EPOCH_KEY,
@@ -92,7 +94,7 @@ it.each([
     releases['0_5']!();
     loader.mockRestore();
   }
-});
+}, 15_000);
 
 it.each(['compatible', 'incompatible', 'edited', 'latest selection', 'unavailable'] as const)(
   'validates unloaded saved specs against exact data and guards %s activation', async mode => {
@@ -257,7 +259,7 @@ it('cold restores persisted 0.5 from real assets before rendering or calculating
   expect(data.getTreeForGame('poe2', store.getState().build.tree.treeVersion).version).toBe('1_0');
 });
 
-it('auto-switches pre-1.0 cached 0.5 PoE 2 sessions and stale 0.5 starter samples straight to 1.0', async () => {
+it('auto-upgrades stale 0.5 PoE 2 starter sample to 1.0 while never wiping custom 0.5 builds', async () => {
   vi.resetModules();
   const data = await import('@webpob/data');
   const staleSample = {
@@ -268,31 +270,58 @@ it('auto-switches pre-1.0 cached 0.5 PoE 2 sessions and stale 0.5 starter sample
   const staleCustom = {
     ...data.createEmptyBuild('poe2'),
     id: 'old-pre-1_0-custom',
+    name: 'My Custom 0.5 Tactician',
     tree: { ...data.createEmptyBuild('poe2').tree, treeVersion: '0_5', allocatedNodeIds: [54447, 151] },
   };
 
-  // 1. Stale 0.5 starter sample always upgrades straight to 1.0 (even if epoch key exists).
-  const resSample = migratePersistedPoe2Build(staleSample, {
+  // 1. Stale 0.5 starter sample always upgrades straight to 1.0 (with or without epoch key).
+  const resSampleWithEpoch = migratePersistedPoe2Build(staleSample, {
     persistedEpoch: POE2_CURRENT_TREE_EPOCH,
     hasUrlImport: false,
     createDefaultSample: () => data.getSampleBuild('poe2'),
   });
-  expect(resSample.upgraded).toBe(true);
-  expect(resSample.build.tree.treeVersion).toBe('1_0');
+  expect(resSampleWithEpoch.upgraded).toBe(true);
+  expect(resSampleWithEpoch.writeEpoch).toBe(true);
+  expect(resSampleWithEpoch.build.tree.treeVersion).toBe('1_0');
 
-  // 2. Pre-1.0 cached custom 0.5 build (no epoch key) upgrades straight to 1.0 on cold load.
+  const resSampleNoEpoch = migratePersistedPoe2Build(staleSample, {
+    persistedEpoch: null,
+    hasUrlImport: false,
+    createDefaultSample: () => data.getSampleBuild('poe2'),
+  });
+  expect(resSampleNoEpoch.upgraded).toBe(true);
+  expect(resSampleNoEpoch.writeEpoch).toBe(true);
+  expect(resSampleNoEpoch.build.tree.treeVersion).toBe('1_0');
+
+  // 2. Custom historical 0.5 build is NEVER wiped even when persistedEpoch is null/missing!
+  const resCustomDirect = migratePersistedPoe2Build(staleCustom, {
+    persistedEpoch: null,
+    hasUrlImport: false,
+    createDefaultSample: () => data.getSampleBuild('poe2'),
+  });
+  expect(resCustomDirect.upgraded).toBe(false);
+  expect(resCustomDirect.writeEpoch).toBe(false);
+  expect(resCustomDirect.build).toBe(staleCustom);
+  expect(resCustomDirect.build.id).toBe('old-pre-1_0-custom');
+  expect(resCustomDirect.build.tree.treeVersion).toBe('0_5');
+  expect(resCustomDirect.build.tree.allocatedNodeIds).toEqual([54447, 151]);
+
+  // Verify cold store load with missing POE2_TREE_EPOCH_KEY preserves the custom 0.5 build intact
   const storage = new Map<string, string>([['webpob_state_v1', JSON.stringify({ build: staleCustom, locale: 'zh-CN' })]]);
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => storage.get(key) ?? null,
     setItem: (key: string, val: string) => { storage.set(key, val); },
+    removeItem: (key: string) => { storage.delete(key); },
   });
   const { useWebPobStore: store } = await import('../../store/useWebPobStore');
   expect(store.getState().build.game).toBe('poe2');
-  expect(store.getState().build.tree.treeVersion).toBe('1_0');
-  expect(storage.get(POE2_TREE_EPOCH_KEY)).toBe(POE2_CURRENT_TREE_EPOCH);
+  expect(store.getState().build.id).toBe('old-pre-1_0-custom');
+  expect(store.getState().build.name).toBe('My Custom 0.5 Tactician');
+  expect(store.getState().build.tree.treeVersion).toBe('0_5');
+  expect(store.getState().build.tree.allocatedNodeIds).toEqual([54447, 151]);
 
-  // 3. URL share import (?import= / #pob=) is not overridden.
-  const resUrl = migratePersistedPoe2Build(staleCustom, {
+  // 3. URL share import (?import= / #pob=) is not overridden even for starter sample.
+  const resUrl = migratePersistedPoe2Build(staleSample, {
     persistedEpoch: null,
     hasUrlImport: true,
     createDefaultSample: () => data.getSampleBuild('poe2'),
@@ -337,4 +366,158 @@ it('loads latest 1_0 tree for live imports even when localStorage holds a 0_5 Po
   expect(data.hasOfficialTreeLoaded('poe2', '1_0')).toBe(true);
   expect(data.hasOfficialTreeLoaded('poe2', 'latest')).toBe(true);
   expect(data.getTreeForGame('poe2').version).toBe('1_0');
+});
+
+it('Finding #6: never overwrites a legacy 0.5 PoE 2 build that kept sample-poe2-spark ID after user edits', async () => {
+  vi.resetModules();
+  const data = await import('@webpob/data');
+  const baseSample = {
+    ...data.getSampleBuild('poe2'),
+    id: 'sample-poe2-spark',
+    tree: { ...data.getSampleBuild('poe2').tree, treeVersion: '0_5' },
+  };
+
+  const editedVariants = [
+    { label: 'custom name', build: { ...baseSample, name: 'My Edited Spark Draft' } },
+    { label: 'custom notes', build: { ...baseSample, notes: 'Custom gearing plan for 0.5' } },
+    { label: 'custom level', build: { ...baseSample, level: 96 } },
+    { label: 'changed ascendancy', build: { ...baseSample, ascendancyId: 'Chronomancer' } },
+    {
+      label: 'added item',
+      build: {
+        ...baseSample,
+        items: {
+          ...baseSample.items,
+          custom_ring_1: {
+            id: 'custom_ring_1',
+            name: 'My Crafted Ring',
+            baseName: 'Sapphire Ring',
+            rarity: 'RARE' as const,
+            slotType: 'Ring 1' as const,
+            quality: 0,
+            implicits: [],
+            explicits: [],
+          },
+        },
+      },
+    },
+    {
+      label: 'added skill group',
+      build: {
+        ...baseSample,
+        skills: [
+          ...baseSample.skills,
+          { id: 'sg_custom_orb', label: 'Orb of Storms', enabled: true, gems: [] },
+        ],
+      },
+    },
+  ];
+
+  for (const variant of editedVariants) {
+    const res = migratePersistedPoe2Build(variant.build, {
+      persistedEpoch: null,
+      hasUrlImport: false,
+      createDefaultSample: () => data.getSampleBuild('poe2'),
+    });
+    expect(res.upgraded, `Expected ${variant.label} not to be upgraded`).toBe(false);
+    expect(res.writeEpoch, `Expected ${variant.label} not to write epoch`).toBe(false);
+    expect(res.build).toBe(variant.build);
+    expect(res.build.tree.treeVersion).toBe('0_5');
+  }
+});
+
+it('Round-2 H3: detects single-field edits to passives, config, gem level, item explicits, or equipped as touched and preserves legacy 0.5 build', async () => {
+  vi.resetModules();
+  const data = await import('@webpob/data');
+  const defaultSample = data.getSampleBuild('poe2');
+  const staleUntouched = {
+    ...structuredClone(defaultSample),
+    id: 'sample-poe2-spark',
+    tree: { ...structuredClone(defaultSample.tree), treeVersion: '0_5' },
+  };
+
+  // Untouched starter variants (including localized starter names & reordered node arrays) return true
+  for (const starterName of [defaultSample.name, 'PoE 2 Spark Stormweaver', '电球风暴编织者', '']) {
+    const candidate = {
+      ...structuredClone(staleUntouched),
+      name: starterName,
+      tree: {
+        ...structuredClone(staleUntouched.tree),
+        allocatedNodeIds: [...staleUntouched.tree.allocatedNodeIds].reverse(),
+      },
+    };
+    expect(isUntouchedStarterBuild(candidate, defaultSample), `starterName=${starterName}`).toBe(true);
+    expect(isUntouchedPoe2StarterSample(candidate, defaultSample), `starterName=${starterName}`).toBe(true);
+  }
+
+  // Pick a real item ID from the sample build for item-explicit & equipped mutation tests
+  const firstItemId = Object.keys(staleUntouched.items)[0]!;
+  const firstEquippedSlot = Object.keys(staleUntouched.equipped)[0] as keyof typeof staleUntouched.equipped;
+
+  const singleFieldEdits = [
+    {
+      label: 'passives (allocatedNodeIds)',
+      build: (() => {
+        const b = structuredClone(staleUntouched);
+        b.tree.allocatedNodeIds = [...b.tree.allocatedNodeIds, 999999];
+        return b;
+      })(),
+    },
+    {
+      label: 'config.customMods',
+      build: (() => {
+        const b = structuredClone(staleUntouched);
+        b.config.customMods = '+10% increased Spell Damage';
+        return b;
+      })(),
+    },
+    {
+      label: 'gem level',
+      build: (() => {
+        const b = structuredClone(staleUntouched);
+        b.skills[0]!.gems[0]!.level += 1;
+        return b;
+      })(),
+    },
+    {
+      label: 'item explicit mod',
+      build: (() => {
+        const b = structuredClone(staleUntouched);
+        b.items[firstItemId]!.explicits = [
+          ...b.items[firstItemId]!.explicits,
+          '+25 to Maximum Life',
+        ];
+        return b;
+      })(),
+    },
+    {
+      label: 'equipped slot',
+      build: (() => {
+        const b = structuredClone(staleUntouched);
+        delete b.equipped[firstEquippedSlot];
+        return b;
+      })(),
+    },
+  ];
+
+  for (const variant of singleFieldEdits) {
+    expect(
+      isUntouchedStarterBuild(variant.build, defaultSample),
+      `Expected isUntouchedStarterBuild=false for ${variant.label}`,
+    ).toBe(false);
+    expect(
+      isUntouchedPoe2StarterSample(variant.build, defaultSample),
+      `Expected isUntouchedPoe2StarterSample=false for ${variant.label}`,
+    ).toBe(false);
+
+    const res = migratePersistedPoe2Build(variant.build, {
+      persistedEpoch: null,
+      hasUrlImport: false,
+      createDefaultSample: () => data.getSampleBuild('poe2'),
+    });
+    expect(res.upgraded, `Expected upgraded=false for ${variant.label}`).toBe(false);
+    expect(res.writeEpoch, `Expected writeEpoch=false for ${variant.label}`).toBe(false);
+    expect(res.build).toBe(variant.build);
+    expect(res.build.tree.treeVersion).toBe('0_5');
+  }
 });

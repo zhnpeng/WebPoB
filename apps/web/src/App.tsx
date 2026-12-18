@@ -7,6 +7,7 @@ import {
   FileText,
   GitBranch,
   Hammer,
+  History,
   Import,
   Loader2,
   LayoutDashboard,
@@ -28,9 +29,13 @@ import { SidebarStats } from './components/SidebarStats';
 import { PassiveTreeCanvas } from './components/PassiveTreeCanvas';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import {
+  formatStaleAssetBannerMessage,
   getStaleAssetDetected,
+  getStaleAssetFlushState,
   lazyWithRetry,
+  subscribeStaleAssetFlushState,
   subscribeStaleAssetRecovery,
+  type StaleAssetFlushState,
 } from './utils/lazyWithRetry';
 import { buildCleanReloadUrl, refreshAppPreservingBuild } from './utils/updateChecker';
 import {
@@ -41,6 +46,7 @@ import {
   shouldSkipAlreadyImportedUrl,
 } from './storage/draftAutosave';
 import { formatRemoteImportError } from './utils/importErrors';
+import { formatDefaultBuildName } from './utils/buildDisplayLabels';
 import type { CommandPaletteMode } from './components/CommandPaletteModal';
 import { BuildInspectorProvider } from './components/BuildInspector';
 import { containDialog } from './utils/experienceDialog';
@@ -76,8 +82,26 @@ const NAV_TABS: Array<{ id: ActiveTab; labelKey: MessageKey; icon: typeof GitBra
   { id: 'notes', labelKey: 'nav.notes', icon: FileText },
 ];
 
+function stripConsumedImportUrlParams(): void {
+  try {
+    const cleanUrl = buildCleanReloadUrl(window.location.href);
+    const parsedClean = new URL(cleanUrl);
+    if (parsedClean.hash.startsWith('#/share/')) {
+      parsedClean.hash = '';
+    }
+    const finalUrl = parsedClean.toString();
+    if (finalUrl !== window.location.href) {
+      window.history.replaceState(null, '', finalUrl);
+    }
+  } catch {
+    // ignore history errors
+  }
+}
+
+export { formatStaleAssetBannerMessage };
+
 export function App() {
-  const { locale, activeTab, setActiveTab, switchGame, treeFocusMode, setTreeFocusMode, toggleTreeFocusMode, buildSessionEpoch, build, calc, calcReady, dataLoading, ensureOfficialDataLoaded, ensureBuildCodecDataLoaded, ensureSecondaryDataLoaded, replaceBuild, loadSampleBuild, saveCurrentBuildToLibrary, lastManualSavedAt, lastManualSavedName, lastManualSaveError, clearManualSaveError, undo, redo } =
+  const { locale, activeTab, setActiveTab, switchGame, treeFocusMode, setTreeFocusMode, toggleTreeFocusMode, buildSessionEpoch, build, calc, calcReady, dataLoading, ensureOfficialDataLoaded, ensureBuildCodecDataLoaded, ensureSecondaryDataLoaded, replaceBuild, loadSampleBuild, saveCurrentBuildToLibrary, lastManualSavedAt, lastManualSavedName, lastManualSaveError, clearManualSaveError, recoverableDraft, acceptRecoverableDraft, dismissRecoverableDraft, undo, redo } =
     useWebPobStore();
   const visibleNavTabs = useMemo(() => {
     if (build.game !== 'poe2') return NAV_TABS;
@@ -122,7 +146,9 @@ export function App() {
   const closeLabs = useCallback(() => setLabsOpen(false), []);
   const [importErrorToast, setImportErrorToast] = useState<string | null>(null);
   const [staleAssetDetected, setStaleAssetDetected] = useState<boolean>(() => getStaleAssetDetected());
+  const [staleAssetFlushState, setStaleAssetFlushState] = useState<StaleAssetFlushState>(() => getStaleAssetFlushState());
   const [staleAssetDismissed, setStaleAssetDismissed] = useState(false);
+  const [restoringRecoverableDraft, setRestoringRecoverableDraft] = useState(false);
   const [mobileStatsOpen, setMobileStatsOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const mobileDialog = useRef<HTMLDivElement>(null);
@@ -131,10 +157,17 @@ export function App() {
 
   useEffect(() => installDraftAutosaveLifecycle(), []);
   useEffect(() => {
-    return subscribeStaleAssetRecovery((detected) => {
+    const unsubRecovery = subscribeStaleAssetRecovery((detected) => {
       setStaleAssetDetected(detected);
       if (detected) setStaleAssetDismissed(false);
     });
+    const unsubFlush = subscribeStaleAssetFlushState((state) => {
+      setStaleAssetFlushState(state);
+    });
+    return () => {
+      unsubRecovery();
+      unsubFlush();
+    };
   }, []);
 
   // Expose read-only runtime state snapshot for browser E2E verification
@@ -337,19 +370,7 @@ export function App() {
       const urlImportSig = computeUrlImportSignature(currentSearch, currentHash);
       if (urlImportSig && shouldSkipAlreadyImportedUrl(currentSearch, currentHash)) {
         pendingUrlImportRef.current = false;
-        try {
-          const cleanUrl = buildCleanReloadUrl(window.location.href);
-          const parsedClean = new URL(cleanUrl);
-          if (parsedClean.hash.startsWith('#/share/')) {
-            parsedClean.hash = '';
-          }
-          const finalUrl = parsedClean.toString();
-          if (finalUrl !== window.location.href) {
-            window.history.replaceState(null, '', finalUrl);
-          }
-        } catch {
-          // ignore history errors
-        }
+        stripConsumedImportUrlParams();
         clearImportedUrlSignature();
         clearPreserveDraftLatch();
         const state = useWebPobStore.getState();
@@ -384,7 +405,8 @@ export function App() {
             const imported = await codec.fetchWeGamePoe2Build(importUrl, proxy);
             if (abortIfStale()) return;
             await replaceBuild(imported, { autoPickBestSkill: true });
-            markUrlImported(urlImportSig);
+            markUrlImported(urlImportSig, imported.id);
+            stripConsumedImportUrlParams();
             pendingUrlImportRef.current = false;
             if (cancelled || importGen !== urlImportGenRef.current) return;
             setImportErrorToast(null);
@@ -401,7 +423,8 @@ export function App() {
             });
             if (abortIfStale()) return;
             await replaceBuild(imported, { autoPickBestSkill: true });
-            markUrlImported(urlImportSig);
+            markUrlImported(urlImportSig, imported.id);
+            stripConsumedImportUrlParams();
             pendingUrlImportRef.current = false;
             if (cancelled || importGen !== urlImportGenRef.current) return;
             setImportErrorToast(null);
@@ -435,7 +458,8 @@ export function App() {
           ]);
           if (abortIfStale()) return;
           await replaceBuild(imported);
-          markUrlImported(urlImportSig);
+          markUrlImported(urlImportSig, imported.id);
+          stripConsumedImportUrlParams();
           pendingUrlImportRef.current = false;
           if (cancelled || importGen !== urlImportGenRef.current) return;
           setImportErrorToast(null);
@@ -478,7 +502,8 @@ export function App() {
         ]);
         if (abortIfStale()) return;
         await replaceBuild(imported);
-        markUrlImported(urlImportSig);
+        markUrlImported(urlImportSig, imported.id);
+        stripConsumedImportUrlParams();
         pendingUrlImportRef.current = false;
         if (cancelled || importGen !== urlImportGenRef.current) return;
         setImportErrorToast(null);
@@ -532,19 +557,104 @@ export function App() {
         <TopBar onOpenCommandPalette={() => openCommandPalette('command')} onOpenLabs={openLabs} />
       </div>
 
+      {recoverableDraft && (
+        <div
+          role="status"
+          data-testid="recoverable-idb-draft-banner"
+          className="shrink-0 w-full border-b border-emerald-500/40 bg-emerald-950/85 px-3 py-2 text-xs text-emerald-100 flex flex-wrap items-center justify-between gap-2 min-w-0"
+        >
+          <div className="flex items-center flex-wrap gap-x-2 gap-y-1 min-w-0 flex-1">
+            <History className="w-3.5 h-3.5 text-emerald-300 shrink-0" aria-hidden="true" />
+            <span
+              className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                recoverableDraft.game === 'poe2'
+                  ? 'bg-sky-500/20 text-sky-300 border border-sky-500/35'
+                  : 'bg-amber-500/20 text-amber-300 border border-amber-500/35'
+              }`}
+            >
+              {recoverableDraft.game === 'poe2' ? 'PoE 2' : 'PoE 1'}
+            </span>
+            <span className="leading-relaxed min-w-0">
+              {uiText(
+                locale,
+                '发现上次未保存至主存储的本地草稿：',
+                'Found a locally backed-up draft from your previous session: ',
+                '發現上次未儲存至主儲存空間的本地草稿：',
+              )}
+              <strong className="font-semibold text-white">
+                {formatDefaultBuildName(
+                  recoverableDraft.build.name,
+                  recoverableDraft.build.classId,
+                  recoverableDraft.build.game,
+                  locale,
+                )}
+              </strong>
+            </span>
+            <span className="text-[11px] font-mono text-emerald-200/85 shrink-0">
+              {uiText(
+                locale,
+                `${recoverableDraft.allocatedCount ?? recoverableDraft.build.tree.allocatedNodeIds.length} 点天赋`,
+                `${recoverableDraft.allocatedCount ?? recoverableDraft.build.tree.allocatedNodeIds.length} passives`,
+                `${recoverableDraft.allocatedCount ?? recoverableDraft.build.tree.allocatedNodeIds.length} 點天賦`,
+              )}
+            </span>
+            <span className="text-[11px] font-mono text-emerald-200/70 shrink-0">
+              {(() => {
+                try {
+                  return new Date(recoverableDraft.savedAt).toLocaleString(locale);
+                } catch {
+                  return '';
+                }
+              })()}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              data-testid="recoverable-draft-restore-btn"
+              disabled={restoringRecoverableDraft}
+              onClick={async () => {
+                if (restoringRecoverableDraft) return;
+                setRestoringRecoverableDraft(true);
+                try {
+                  await ensureOfficialDataLoaded(
+                    recoverableDraft.build.game,
+                    recoverableDraft.build.tree.treeVersion,
+                  );
+                  await acceptRecoverableDraft();
+                } finally {
+                  setRestoringRecoverableDraft(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded bg-emerald-500/25 hover:bg-emerald-500/35 disabled:opacity-50 border border-emerald-400/60 px-2.5 py-1 text-xs font-semibold text-emerald-100 cursor-pointer whitespace-nowrap"
+            >
+              {uiText(locale, '恢复上次草稿', 'Restore Draft', '還原上次草稿')}
+            </button>
+            <button
+              type="button"
+              data-testid="recoverable-draft-dismiss-btn"
+              onClick={dismissRecoverableDraft}
+              className="inline-flex items-center rounded bg-emerald-900/50 hover:bg-emerald-800/60 border border-emerald-500/35 px-2 py-1 text-xs text-emerald-200/90 hover:text-white cursor-pointer whitespace-nowrap"
+            >
+              {uiText(locale, '忽略', 'Dismiss', '忽略')}
+            </button>
+          </div>
+        </div>
+      )}
+
       {staleAssetDetected && !staleAssetDismissed && (
         <div
           role="status"
           data-testid="stale-asset-update-banner"
-          className="shrink-0 w-full border-b border-amber-500/45 bg-amber-950/90 px-3 py-2 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-2"
+          data-flush-state={staleAssetFlushState}
+          className={`shrink-0 w-full border-b px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2 ${
+            staleAssetFlushState === 'failed'
+              ? 'border-rose-500/50 bg-rose-950/90 text-rose-100'
+              : 'border-amber-500/45 bg-amber-950/90 text-amber-100'
+          }`}
         >
           <span className="min-w-0 leading-relaxed">
-            {uiText(
-              locale,
-              '检测到 WebPoB 已发布新版本，当前构筑草稿已自动保存，点击刷新即可加载新版本（不会丢失进度）。',
-              'A new version of WebPoB is available. Your current build draft has been auto-saved — click refresh to load the update without losing progress.',
-              '偵測到 WebPoB 已發布新版本，目前構築草稿已自動儲存，點擊重新整理即可載入新版本（不會遺失進度）。',
-            )}
+            {formatStaleAssetBannerMessage(staleAssetFlushState, locale)}
           </span>
           <div className="flex items-center gap-1.5 shrink-0">
             <button

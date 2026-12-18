@@ -71,13 +71,20 @@ export function poe2V1Definitions(adapter) {
   async function loaded(cdp, locale) {
     await wait(cdp, `typeof window.__WEBPOB_STATE__ === 'function' && ${ready} && ${state}.build.game === 'poe2' && document.documentElement.lang === ${JSON.stringify(locale)}`, 'PoE 2 Worker and shipped data');
   }
+  async function reloadDocument(cdp, locale) {
+    await cdp.evaluate('window.__E2E_PRE_RELOAD__ = true');
+    await cdp.send('Page.reload');
+    await wait(cdp, '!window.__E2E_PRE_RELOAD__', 'document reload');
+    await loaded(cdp, locale);
+  }
   async function reloadPersisted(cdp, locale) {
     // A reload of #pob reimports its original XML. Clear the import URL before
     // reloading so this actually exercises persisted user edits.
+    await cdp.evaluate('window.__E2E_PRE_NAV__ = true');
     await cdp.send('Page.navigate', { url: `${baseUrl}/?lang=${locale}&restore=poe2-regression` });
+    await wait(cdp, '!window.__E2E_PRE_NAV__', 'navigation to persisted URL');
     await loaded(cdp, locale);
-    await cdp.send('Page.reload');
-    await loaded(cdp, locale);
+    await reloadDocument(cdp, locale);
   }
   async function importXml(cdp, locale, xml) {
     const priorId = await cdp.evaluate(`window.__WEBPOB_STATE__?.().build.id ?? null`);
@@ -173,8 +180,7 @@ export function poe2V1Definitions(adapter) {
       : { en: '16% increased Accuracy Rating at Close Range', 'zh-CN': '近程命中值提高16%', 'zh-TW': '在近距離下，增加16%命中值' };
     assert.ok(text.replace(/\s/g, '').includes(expectedStat[locale].replace(/\s/g, '')), 'wrong or untranslated version-specific stat: ' + text);
     await inspect(cdp, `${locale} ${version} details`, issues);
-    await cdp.send('Page.reload');
-    await loaded(cdp, locale);
+    await reloadDocument(cdp, locale);
     assert.equal(await cdp.evaluate(`${persisted}.tree.treeVersion`), version);
     assert.deepEqual(await cdp.evaluate(`${persisted}.tree.allocatedNodeIds`), build.tree.allocatedNodeIds);
     return { version, text, unseededReload: true };

@@ -484,11 +484,7 @@ export async function refreshAppPreservingBuild(build?: Build, locale?: Locale):
     return false;
   }
 
-  const preserved =
-    lsOk ||
-    tabOk ||
-    hookResult === 'confirmed' ||
-    (!build && hookResult === 'unverified');
+  const preserved = lsOk || tabOk || hookResult === 'confirmed';
 
   if (!preserved) {
     return false;

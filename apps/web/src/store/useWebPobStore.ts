@@ -4,6 +4,7 @@ import { getWeaponSetForSlot, hasThirdWeaponSetState, hasSpecAllocationOrder, re
 import {
   getPoe2ClassesForTree,
   isPoe2CharacterCompatible,
+  isUntouchedStarterBuild,
   migratePersistedPoe2Build,
   POE2_CURRENT_TREE_EPOCH,
   POE2_TREE_EPOCH_KEY,
@@ -54,6 +55,10 @@ import {
   loadOfficialTree,
   loadOfficialUniques,
   normalizeTreeVersion,
+  OFFICIAL_POE1_WITCH_SAMPLE_NODES,
+  OFFICIAL_POE2_SORC_SET1_NODES,
+  OFFICIAL_POE2_SORC_SET2_NODES,
+  OFFICIAL_POE2_SORC_SHARED_NODES,
   removePassiveNodeWithWeaponSets,
   resolveCanonicalPassiveNodeId,
   resolvePassiveUnlockSet,
@@ -84,15 +89,21 @@ import {
   clearTabDraft,
   computeBuildFingerprint,
   computeUrlImportSignature,
+  consumeExplicitBuildReset,
   consumePreserveDraftAcrossReload,
+  getDraftSnapshotRevision,
   listDraftSnapshots,
   markUrlImported,
+  readLatestDurableRecoverySnapshot,
   readTabDraft,
   saveDraftSnapshot,
   shouldSkipAlreadyImportedUrl,
+  subscribeDraftSnapshotsChanged,
+  writeBeforeReplaceRescue,
   writeTabDraft,
   type AutosaveStatus,
   type DraftSnapshotReason,
+  type DraftSnapshotRecord,
 } from '../storage/draftAutosave';
 import { registerDraftFlushHook } from '../utils/lazyWithRetry';
 import { saveBuildRecord, type SaveBuildRecordResult, type SavedBuildRecord } from '../storage/buildLibrary';
@@ -108,6 +119,25 @@ export interface CraftBenchHandoff {
   slot: EquipmentSlotId;
   item: Item | null;
   nonce: number;
+}
+
+export interface FlushDraftResult {
+  ok: boolean;
+  durable: boolean;
+  storage: 'idb' | 'localStorage' | 'sessionStorage' | 'memory' | 'none';
+}
+
+export interface RestoreDraftGuard {
+  expectedMutationSeq?: number;
+  expectedSessionEpoch?: number;
+  isCancelled?: () => boolean;
+}
+
+export interface RestoreDraftResult {
+  ok: boolean;
+  backedUpDurable: boolean;
+  aborted?: boolean;
+  reason?: 'stale' | 'backup-failed';
 }
 
 interface WebPobState {
@@ -139,6 +169,10 @@ interface WebPobState {
   lastAutosavedAt: number | null;
   autosaveError: string | null;
   autosaveSnapshotCount: number;
+  autosaveSnapshotRevision: number;
+  autosaveIdbConfirmed: boolean;
+  autosaveTabSessionOk: boolean;
+  recoverableDraft: DraftSnapshotRecord | null;
   lastManualSavedAt: number | null;
   lastManualSavedName: string | null;
   lastManualSaveError: string | null;
@@ -146,10 +180,12 @@ interface WebPobState {
 
   // Actions
   getBuildMutationSeq: () => number;
-  flushDraftNow: (reason?: DraftSnapshotReason) => Promise<void>;
+  flushDraftNow: (reason?: DraftSnapshotReason) => Promise<FlushDraftResult>;
   saveCurrentBuildToLibrary: (opts?: { asNewCopy?: boolean }) => Promise<SaveBuildRecordResult & { record: SavedBuildRecord }>;
   clearManualSaveError: () => void;
-  restoreDraftFromSnapshot: (build: Build) => Promise<void>;
+  restoreDraftFromSnapshot: (snapshotBuild: Build, guard?: RestoreDraftGuard) => Promise<RestoreDraftResult>;
+  dismissRecoverableDraft: () => void;
+  acceptRecoverableDraft: () => Promise<boolean>;
   refreshAutosaveSnapshotCount: () => Promise<void>;
   retryCalc: () => Promise<void>;
   transformBuild: (updater: (cur: Build) => Build) => void;
@@ -170,7 +206,18 @@ interface WebPobState {
   switchGame: (game: GameId) => void;
   loadSampleBuild: (game?: GameId) => void;
   createNewBuild: (game?: GameId) => void;
-  replaceBuild: (nextBuild: Build, options?: { autoPickBestSkill?: boolean; reconcileCharacterSkills?: boolean }) => Promise<void>;
+  replaceBuild: (
+    nextBuild: Build,
+    options?: {
+      autoPickBestSkill?: boolean;
+      reconcileCharacterSkills?: boolean;
+      skipBeforeReplaceBackup?: boolean;
+      fromColdStartRecovery?: boolean;
+      expectedMutationSeq?: number;
+      expectedSessionEpoch?: number;
+      isCancelled?: () => boolean;
+    },
+  ) => Promise<void>;
   autoPickBestDpsSkill: () => Promise<BestDpsSkillSelection | null>;
 
   // Character & Tree
@@ -228,21 +275,91 @@ const STORAGE_KEY = 'webpob_state_v1';
 const AUTOSAVE_DEBOUNCE_MS = 2_500;
 export const PERIODIC_SNAPSHOT_INTERVAL_MS = 120_000;
 
+const FALLBACK_POE1_WITCH_SAMPLE_NODES = [
+  1100, 2001, 2002, 2003,
+  3101, 3102, 3103, 3104, 3105, 3106,
+  3201, 3202, 3203, 3204,
+];
+const FALLBACK_POE2_SORC_SHARED_NODES = [5100, 6001, 6002, 6003, 6012, 7101, 7104, 7105, 7601];
+const FALLBACK_POE2_SORC_SET1_NODES = [7102, 7103];
+const FALLBACK_POE2_SORC_SET2_NODES = [7201, 7202, 7203];
+
 function isStarterSampleId(id: string | undefined): boolean {
   return id === 'sample-poe1-arc' || id === 'sample-poe2-spark';
 }
 
-function safeGetLocalStorage(key: string): string | null {
+function isCurrentBuildUntouchedStarter(build: Build): boolean {
+  if (!isStarterSampleId(build.id)) return false;
+  const sample = getSampleBuild(build.game);
+  const candidates: Build[] = [sample];
+  if (build.game === 'poe2') {
+    candidates.push(withPoe2DefaultTree(sample));
+    const fallbackSample: Build = {
+      ...sample,
+      tree: {
+        ...sample.tree,
+        allocatedNodeIds: FALLBACK_POE2_SORC_SHARED_NODES,
+        weaponSet1NodeIds: FALLBACK_POE2_SORC_SET1_NODES,
+        weaponSet2NodeIds: FALLBACK_POE2_SORC_SET2_NODES,
+      },
+    };
+    const officialSample: Build = {
+      ...sample,
+      tree: {
+        ...sample.tree,
+        allocatedNodeIds: OFFICIAL_POE2_SORC_SHARED_NODES,
+        weaponSet1NodeIds: OFFICIAL_POE2_SORC_SET1_NODES,
+        weaponSet2NodeIds: OFFICIAL_POE2_SORC_SET2_NODES,
+      },
+    };
+    candidates.push(fallbackSample, withPoe2DefaultTree(fallbackSample), officialSample, withPoe2DefaultTree(officialSample));
+  } else {
+    candidates.push(
+      {
+        ...sample,
+        tree: {
+          ...sample.tree,
+          allocatedNodeIds: FALLBACK_POE1_WITCH_SAMPLE_NODES,
+          weaponSet1NodeIds: [],
+          weaponSet2NodeIds: [],
+        },
+      },
+      {
+        ...sample,
+        tree: {
+          ...sample.tree,
+          allocatedNodeIds: OFFICIAL_POE1_WITCH_SAMPLE_NODES,
+          weaponSet1NodeIds: [],
+          weaponSet2NodeIds: [],
+        },
+      },
+    );
+  }
+  return candidates.some((candidate) => isUntouchedStarterBuild(build, candidate));
+}
+
+type LocalStorageReadResult =
+  | { status: 'ok'; value: string }
+  | { status: 'missing'; value: null }
+  | { status: 'error'; value: null };
+
+function readLocalStorageSafe(key: string): LocalStorageReadResult {
   try {
-    return localStorage.getItem(key);
+    const value = localStorage.getItem(key);
+    return value === null ? { status: 'missing', value: null } : { status: 'ok', value };
   } catch {
-    return null;
+    return { status: 'error', value: null };
   }
 }
 
-function writeLocalStorageState(build: Build, locale: Locale): { ok: boolean; error?: string } {
+function writeLocalStorageState(
+  build: Build,
+  locale: Locale,
+  preSerializedBuildJson?: string,
+): { ok: boolean; error?: string } {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ build, locale }));
+    const buildJson = preSerializedBuildJson ?? JSON.stringify(build);
+    localStorage.setItem(STORAGE_KEY, `{"build":${buildJson},"locale":${JSON.stringify(locale)}}`);
     if (build.game === 'poe2') {
       localStorage.setItem(POE2_TREE_EPOCH_KEY, POE2_CURRENT_TREE_EPOCH);
     }
@@ -258,20 +375,30 @@ function writeLocalStorageState(build: Build, locale: Locale): { ok: boolean; er
   }
 }
 
-let lastPersistedBrowserKey: string | null = null;
+let lastPersistedStateRef: { build: Build; locale: Locale } | null = null;
 
 function persistToBrowserStorage(
   build: Build,
   locale: Locale,
 ): { status: AutosaveStatus; savedAt: number; error: string | null; lsOk: boolean; tabOk: boolean } {
-  const lsResult = writeLocalStorageState(build, locale);
-  const tabOk = writeTabDraft(build, locale, { storageFallback: !lsResult.ok });
   const savedAt = Date.now();
+  let buildJson: string | undefined;
+  try {
+    buildJson = JSON.stringify(build);
+  } catch {
+    buildJson = undefined;
+  }
+  const lsResult = writeLocalStorageState(build, locale, buildJson);
+  const tabOk = writeTabDraft(build, locale, {
+    storageFallback: !lsResult.ok,
+    preSerializedBuildJson: buildJson,
+    savedAt,
+  });
   if (lsResult.ok || tabOk) {
-    lastPersistedBrowserKey = `${computeBuildFingerprint(build)}|${locale}`;
+    lastPersistedStateRef = { build, locale };
   }
   return {
-    status: lsResult.ok ? 'saved' : 'fallback-idb',
+    status: lsResult.ok ? 'saved' : tabOk ? 'fallback-idb' : 'error',
     savedAt,
     error: lsResult.ok ? null : (lsResult.error ?? 'quota'),
     lsOk: lsResult.ok,
@@ -353,39 +480,46 @@ export function migrateLegacyWeaponSet3Build(build: Build): { build: Build; chan
   };
 }
 
-function loadInitialBuild(): {
+interface InitialBuildLoadResult {
   build: Build;
   locale: Locale;
   autosaveStatus: AutosaveStatus;
   lastAutosavedAt: number | null;
-} {
+  autosaveTabSessionOk: boolean;
+  hydratedFromDefault: boolean;
+  preserveReloadActive: boolean;
+  explicitReset: boolean;
+}
+
+function loadInitialBuild(): InitialBuildLoadResult {
   const urlLocale = getUrlLocaleOverride();
   const preserveReload = consumePreserveDraftAcrossReload();
-  const tabDraft = readTabDraft();
-  const lsRaw = safeGetLocalStorage(STORAGE_KEY);
+  const explicitReset = consumeExplicitBuildReset();
+  if (explicitReset) {
+    clearTabDraft();
+  }
+  const tabDraft = explicitReset ? null : readTabDraft();
+  const lsRead = readLocalStorageSafe(STORAGE_KEY);
+  const lsRaw = lsRead.status === 'ok' ? lsRead.value : null;
 
   const hydrateCandidate = (
     candidateBuild: Build,
     storedLocale: Locale,
     opts: { fromTabDraft: boolean; storageFallback?: boolean; savedAt?: number | null },
-  ): {
-    build: Build;
-    locale: Locale;
-    autosaveStatus: AutosaveStatus;
-    lastAutosavedAt: number | null;
-  } => {
+  ): InitialBuildLoadResult => {
     const locale: Locale = urlLocale ?? storedLocale;
     syncDocumentLang(locale);
-    if (preserveReload && typeof window !== 'undefined') {
-      const currentSig = computeUrlImportSignature(window.location.search, window.location.hash);
-      if (currentSig) markUrlImported(currentSig);
-    }
+    const epochRead = readLocalStorageSafe(POE2_TREE_EPOCH_KEY);
     const migrated = migratePersistedPoe2Build(candidateBuild, {
-      persistedEpoch: safeGetLocalStorage(POE2_TREE_EPOCH_KEY),
+      persistedEpoch: epochRead.status === 'ok' ? epochRead.value : null,
       hasUrlImport: preserveReload ? false : hasPendingUrlBuildImport(),
       createDefaultSample: () => getSampleBuild('poe2'),
     });
     const ws3Migrated = migrateLegacyWeaponSet3Build(migrated.build);
+    if (preserveReload && typeof window !== 'undefined') {
+      const currentSig = computeUrlImportSignature(window.location.search, window.location.hash);
+      if (currentSig) markUrlImported(currentSig, ws3Migrated.build.id);
+    }
     if (migrated.writeEpoch) {
       try {
         localStorage.setItem(POE2_TREE_EPOCH_KEY, POE2_CURRENT_TREE_EPOCH);
@@ -399,38 +533,50 @@ function loadInitialBuild(): {
         build: ws3Migrated.build,
         locale,
         autosaveStatus: persisted.status,
-        lastAutosavedAt: persisted.savedAt,
+        lastAutosavedAt: persisted.lsOk || persisted.tabOk ? persisted.savedAt : null,
+        autosaveTabSessionOk: persisted.tabOk,
+        hydratedFromDefault: false,
+        preserveReloadActive: preserveReload,
+        explicitReset,
       };
     }
     if (!opts.fromTabDraft) {
-      writeTabDraft(ws3Migrated.build, locale);
+      const tabOk = writeTabDraft(ws3Migrated.build, locale);
+      return {
+        build: ws3Migrated.build,
+        locale,
+        autosaveStatus: opts.storageFallback ? 'fallback-idb' : 'saved',
+        lastAutosavedAt: opts.savedAt ?? null,
+        autosaveTabSessionOk: tabOk,
+        hydratedFromDefault: false,
+        preserveReloadActive: preserveReload,
+        explicitReset,
+      };
     }
     return {
       build: ws3Migrated.build,
       locale,
-      autosaveStatus: opts.storageFallback ? 'fallback-idb' : 'saved',
+      autosaveStatus: opts.storageFallback || lsRead.status === 'error' ? 'fallback-idb' : 'saved',
       lastAutosavedAt: opts.savedAt ?? null,
+      autosaveTabSessionOk: true,
+      hydratedFromDefault: false,
+      preserveReloadActive: preserveReload,
+      explicitReset,
     };
   };
 
-  // Prefer this tab's sessionStorage draft when preserving across reload, recovering from
-  // localStorage quota failure, or protecting against another tab clobbering localStorage.
-  if (tabDraft && (preserveReload || tabDraft.storageFallback || lsRaw !== null)) {
+  // Always hydrate from this tab's valid sessionStorage draft unless user performed an explicit reset.
+  // Never delete a valid tabDraft just because localStorage is missing or throws SecurityError.
+  if (tabDraft) {
     return hydrateCandidate(tabDraft.build, tabDraft.locale, {
       fromTabDraft: true,
-      storageFallback: tabDraft.storageFallback,
+      storageFallback: Boolean(tabDraft.storageFallback || lsRead.status === 'error'),
       savedAt: tabDraft.savedAt || null,
     });
   }
 
-  // If localStorage was explicitly cleared (e.g. user reset or E2E harness) without a
-  // preserve-reload or quota-fallback flag, discard the stale tab draft.
-  if (tabDraft && lsRaw === null && !preserveReload && !tabDraft.storageFallback) {
-    clearTabDraft();
-  }
-
   try {
-    if (lsRaw) {
+    if (lsRead.status === 'ok' && lsRaw) {
       const parsed = JSON.parse(lsRaw) as { build?: Build; locale?: Locale };
       if (parsed.build && (parsed.build.game === 'poe1' || parsed.build.game === 'poe2')) {
         const storedLocale: Locale =
@@ -448,19 +594,49 @@ function loadInitialBuild(): {
     locale,
     autosaveStatus: 'idle',
     lastAutosavedAt: null,
+    autosaveTabSessionOk: false,
+    hydratedFromDefault: true,
+    preserveReloadActive: preserveReload,
+    explicitReset,
   };
 }
 
 const initial = loadInitialBuild();
-let lastSavedSnapshotFingerprint: string | null = computeBuildFingerprint(initial.build);
-lastPersistedBrowserKey = `${lastSavedSnapshotFingerprint}|${initial.locale}`;
+let lastDurableLatestFingerprint: string | null = null;
+let lastDurableLatestBuildRef: Build | null = null;
+let lastDurableHistoryFingerprint: string | null = null;
+let userHasInteractedWithBuild = false;
+
+function isHistorySnapshotRecord(rec: DraftSnapshotRecord): boolean {
+  return rec.slotType === 'history' || (!rec.slotType && !rec.id.startsWith('latest_recovery_'));
+}
+
+function recordDurableSnapshotFingerprint(rec: DraftSnapshotRecord, sourceBuild?: Build): void {
+  lastDurableLatestFingerprint = rec.fingerprint;
+  if (sourceBuild) {
+    lastDurableLatestBuildRef = sourceBuild;
+  }
+  if (isHistorySnapshotRecord(rec)) {
+    lastDurableHistoryFingerprint = rec.fingerprint;
+  }
+}
+lastPersistedStateRef =
+  initial.hydratedFromDefault || initial.autosaveStatus !== 'error'
+    ? { build: initial.build, locale: initial.locale }
+    : null;
 let autosaveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let recoverableDraftDismissed = false;
+let idbRecoveryCheckPromise: Promise<void> | null = null;
 
 function clearAutosaveDebounce(): void {
   if (autosaveDebounceTimer !== null) {
     clearTimeout(autosaveDebounceTimer);
     autosaveDebounceTimer = null;
   }
+}
+
+export function clearPendingAutosaveForTest(): void {
+  clearAutosaveDebounce();
 }
 
 function reconcileBuildAllocationOrder(
@@ -541,6 +717,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
   if (parseExperimentQuery(experimentSearch).mode === 'clear') savePersistedExperiments(null);
   let calcSeq = 0;
   let buildMutationSeq = 0;
+  let restoreOpSeq = 0;
+  let destructiveReplaceOpSeq = 0;
   let treeVersionSeq = 0;
   let treeSpecSeq = 0;
   let officialLoadCount = 0;
@@ -623,17 +801,56 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     return dispatchCalcNow(targetBuild, locale, ticket, mutationSeq);
   };
 
+  const doesCurrentBuildMatch = (snapshotBuild: Build, expectedFp: string): boolean => {
+    const cur = get().build;
+    return cur === snapshotBuild || computeBuildFingerprint(cur) === expectedFp;
+  };
+
+  const applySyncPersistStatus = (
+    res: { savedAt: number; error: string | null; lsOk: boolean; tabOk: boolean },
+  ): void => {
+    if (res.lsOk) {
+      set({
+        autosaveStatus: 'saved',
+        lastAutosavedAt: res.savedAt,
+        autosaveError: null,
+        autosaveTabSessionOk: res.tabOk,
+      });
+    } else if (res.tabOk) {
+      set({
+        autosaveStatus: 'fallback-idb',
+        lastAutosavedAt: res.savedAt,
+        autosaveError: res.error,
+        autosaveTabSessionOk: true,
+        autosaveIdbConfirmed: false,
+      });
+    } else {
+      set({
+        autosaveStatus: 'error',
+        autosaveError: res.error,
+        autosaveTabSessionOk: false,
+        autosaveIdbConfirmed: false,
+      });
+    }
+  };
+
   const saveSnapshotAndSyncCount = async (
     targetBuild: Build,
     reason: DraftSnapshotReason,
-  ): Promise<boolean> => {
-    const rec = await saveDraftSnapshot(targetBuild, reason);
-    if (rec) {
-      lastSavedSnapshotFingerprint = rec.fingerprint;
+    localeArg?: Locale,
+  ): Promise<{ rec: DraftSnapshotRecord | null; durableOk: boolean; expectedFp: string }> => {
+    const expectedFp = computeBuildFingerprint(targetBuild);
+    const rec = await saveDraftSnapshot(targetBuild, reason, { locale: localeArg ?? get().locale });
+    const durableOk = Boolean(rec && rec.durable === true && rec.fingerprint === expectedFp);
+    if (durableOk && rec) {
+      recordDurableSnapshotFingerprint(rec, targetBuild);
     }
     const snapshots = await listDraftSnapshots();
-    set({ autosaveSnapshotCount: snapshots.length });
-    return rec !== null;
+    set({
+      autosaveSnapshotCount: snapshots.length,
+      autosaveSnapshotRevision: getDraftSnapshotRevision(),
+    });
+    return { rec, durableOk, expectedFp };
   };
 
   const persistState = (
@@ -643,57 +860,156 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
   ): void => {
     const prevStatus = get().autosaveStatus;
     const res = persistToBrowserStorage(targetBuild, locale);
-    set({
-      autosaveStatus: res.status,
-      lastAutosavedAt: res.savedAt,
-      autosaveError: res.error,
-    });
+    applySyncPersistStatus(res);
+
+    const commitAsyncSnapshot = (
+      snapshotBuild: Build,
+      reason: DraftSnapshotReason,
+      snapshotLocale: Locale,
+      lsOk: boolean,
+      tabOk: boolean,
+    ) => {
+      void saveSnapshotAndSyncCount(snapshotBuild, reason, snapshotLocale).then(
+        ({ rec, durableOk, expectedFp }) => {
+          if (!doesCurrentBuildMatch(snapshotBuild, expectedFp)) return;
+          if (durableOk && rec) {
+            if (!lsOk) {
+              set({
+                autosaveStatus: 'fallback-idb',
+                autosaveIdbConfirmed: true,
+                lastAutosavedAt: rec.savedAt,
+              });
+            } else {
+              set({ autosaveIdbConfirmed: true });
+            }
+          } else if (!lsOk && !tabOk) {
+            set({
+              autosaveStatus: 'error',
+              autosaveIdbConfirmed: false,
+            });
+          } else {
+            set({ autosaveIdbConfirmed: false });
+          }
+        },
+      );
+    };
+
     clearAutosaveDebounce();
     if (!res.lsOk || opts?.immediateSnapshotReason) {
       const reason = opts?.immediateSnapshotReason ?? 'autosave';
-      const runSave = (snapshotBuild: Build) => {
-        void saveSnapshotAndSyncCount(snapshotBuild, reason).then((ok) => {
-          if (!ok && !res.lsOk && !res.tabOk) {
-            set({ autosaveStatus: 'error' });
-          }
-        });
-      };
       if (opts?.immediateSnapshotReason || !res.tabOk || prevStatus !== 'fallback-idb') {
-        runSave(targetBuild);
+        commitAsyncSnapshot(targetBuild, reason, locale, res.lsOk, res.tabOk);
       } else {
         autosaveDebounceTimer = setTimeout(() => {
           autosaveDebounceTimer = null;
-          runSave(get().build);
+          const latest = get();
+          commitAsyncSnapshot(latest.build, reason, latest.locale, res.lsOk, res.tabOk);
         }, 500);
       }
     } else if (!opts?.skipDebounce) {
       autosaveDebounceTimer = setTimeout(() => {
         autosaveDebounceTimer = null;
-        const latestBuild = get().build;
-        const fp = computeBuildFingerprint(latestBuild);
-        if (fp === lastSavedSnapshotFingerprint) return;
-        void saveSnapshotAndSyncCount(latestBuild, 'autosave');
+        const latest = get();
+        const fp = computeBuildFingerprint(latest.build);
+        if (fp === lastDurableLatestFingerprint) return;
+        commitAsyncSnapshot(latest.build, 'autosave', latest.locale, true, res.tabOk);
       }, AUTOSAVE_DEBOUNCE_MS);
     }
   };
 
-  let skipNextBeforeReplaceBackup = false;
+  const backupFailedErrorMessage = (locale: Locale): string =>
+    uiText(
+      locale,
+      '切换失败：无法备份当前构筑，已保留您的编辑，请先导出 PoB 分享码。',
+      'Switch cancelled: unable to back up your current build. Your edits are preserved — please export your PoB code first.',
+      '切換失敗：無法備份目前構築，已保留您的編輯，請先匯出 PoB 分享碼。',
+    );
 
-  const backupBeforeDestructiveReplace = (cur: Build, next?: Build): void => {
-    if (skipNextBeforeReplaceBackup) {
-      skipNextBeforeReplaceBackup = false;
+  const isEditedNonStarterBuild = (cur: Build, next?: Build): boolean => {
+    if (get().past.length === 0 && isCurrentBuildUntouchedStarter(cur)) return false;
+    if (next && computeBuildFingerprint(cur) === computeBuildFingerprint(next)) return false;
+    return true;
+  };
+
+  const hasBrowserStorageEnvironment = (): boolean => {
+    try {
+      if (typeof localStorage !== 'undefined' || typeof indexedDB !== 'undefined') return true;
+    } catch {
+      return true;
+    }
+    if (typeof window !== 'undefined') {
+      try {
+        return 'localStorage' in window || 'indexedDB' in window;
+      } catch {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const protectBeforeDestructiveReplace = (
+    cur: Build,
+    next?: Build,
+  ): { needed: boolean; lsRescueOk: boolean; idbPromise: Promise<boolean> } => {
+    if (!isEditedNonStarterBuild(cur, next)) {
+      return { needed: false, lsRescueOk: true, idbPromise: Promise.resolve(true) };
+    }
+    const locale = get().locale;
+    const lsRescueOk = writeBeforeReplaceRescue(cur, locale);
+    const idbPromise = saveSnapshotAndSyncCount(cur, 'before-replace', locale).then((r) => r.durableOk);
+    if (!hasBrowserStorageEnvironment()) {
+      return { needed: false, lsRescueOk: true, idbPromise };
+    }
+    return { needed: true, lsRescueOk, idbPromise };
+  };
+
+  const applyProtectedDestructiveAction = (
+    cur: Build,
+    target: Build,
+    commitAction: () => void,
+  ): void => {
+    userHasInteractedWithBuild = true;
+    const opTicket = ++destructiveReplaceOpSeq;
+    const backup = protectBeforeDestructiveReplace(cur, target);
+    if (!backup.needed || backup.lsRescueOk) {
+      commitAction();
       return;
     }
-    const isUntouchedStarter = isStarterSampleId(cur.id) && get().past.length === 0;
-    if (isUntouchedStarter) return;
-    if (next && computeBuildFingerprint(cur) === computeBuildFingerprint(next)) return;
-    void saveSnapshotAndSyncCount(cur, 'before-replace');
+    const startMutationSeq = buildMutationSeq;
+    const startSessionEpoch = get().buildSessionEpoch;
+    void backup.idbPromise.then((idbOk) => {
+      if (
+        opTicket !== destructiveReplaceOpSeq ||
+        buildMutationSeq !== startMutationSeq ||
+        get().buildSessionEpoch !== startSessionEpoch
+      ) {
+        return;
+      }
+      if (!idbOk) {
+        set({
+          autosaveStatus: 'error',
+          lastManualSaveError: backupFailedErrorMessage(get().locale),
+        });
+        return;
+      }
+      commitAction();
+    });
   };
 
   const commitBuild = (
     rawNext: Build,
-    opts?: { recordHistory?: boolean; clearHistory?: boolean; coalesceCalc?: boolean; preserveMutationSeq?: boolean },
+    opts?: {
+      recordHistory?: boolean;
+      clearHistory?: boolean;
+      coalesceCalc?: boolean;
+      preserveMutationSeq?: boolean;
+      preserveRecoverableDraft?: boolean;
+      backgroundHydration?: boolean;
+    },
   ): Promise<void> => {
+    if (!opts?.backgroundHydration) {
+      userHasInteractedWithBuild = true;
+    }
     if (!opts?.preserveMutationSeq && opts?.recordHistory !== false) {
       ++buildMutationSeq;
     }
@@ -713,10 +1029,18 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       { force: get().showAllocationOrder },
     );
     const nextBuild = reconcileGrantedSkillGroups(normalizeActiveBuildSets(migrateLegacyWeaponSet3Build(ordered).build));
-    persistState(nextBuild, get().locale);
+    const isStarterBackgroundHydration =
+      Boolean(opts?.backgroundHydration) &&
+      get().past.length === 0 &&
+      isCurrentBuildUntouchedStarter(nextBuild);
+    if (!isStarterBackgroundHydration) {
+      persistState(nextBuild, get().locale);
+    }
     const nextPaintMode = reconcileTreePaintMode(get().treePaintMode, nextBuild);
     if (nextPaintMode !== get().treePaintMode) set({ treePaintMode: nextPaintMode });
     if (get().treeVersionError) set({ treeVersionError: null });
+    const recoverablePatch =
+      opts?.preserveRecoverableDraft || opts?.backgroundHydration ? {} : { recoverableDraft: null };
     if (opts?.clearHistory) {
       set((state) => ({
         buildSessionEpoch: state.buildSessionEpoch + 1,
@@ -727,13 +1051,23 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         future: [],
         canUndo: false,
         canRedo: false,
+        ...recoverablePatch,
         ...(nextBuild.id !== prevBuild.id ? { calc: createEmptyCalcOutput(nextBuild), calcReady: false } : {}),
       }));
     } else if (opts?.recordHistory !== false) {
       const nextPast = [...get().past, prevBuild].slice(-MAX_HISTORY);
-      set({ build: nextBuild, calcReady: false, calcError: null, past: nextPast, future: [], canUndo: nextPast.length > 0, canRedo: false });
+      set({
+        build: nextBuild,
+        calcReady: false,
+        calcError: null,
+        past: nextPast,
+        future: [],
+        canUndo: nextPast.length > 0,
+        canRedo: false,
+        ...recoverablePatch,
+      });
     } else {
-      set({ build: nextBuild, calcReady: false, calcError: null });
+      set({ build: nextBuild, calcReady: false, calcError: null, ...recoverablePatch });
     }
     return scheduleCalc(nextBuild, { coalesce: opts?.coalesceCalc });
   };
@@ -801,6 +1135,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       (initial.build.id === 'sample-poe1-arc' || initial.build.id === 'sample-poe2-spark'))) {
       void scheduleCalc(initial.build);
     }
+    void checkRecoverableIdbDraft();
   });
 
   return {
@@ -847,6 +1182,10 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     lastAutosavedAt: initial.lastAutosavedAt,
     autosaveError: null,
     autosaveSnapshotCount: 0,
+    autosaveSnapshotRevision: getDraftSnapshotRevision(),
+    autosaveIdbConfirmed: false,
+    autosaveTabSessionOk: initial.autosaveTabSessionOk,
+    recoverableDraft: null,
     lastManualSavedAt: null,
     lastManualSavedName: null,
     lastManualSaveError: null,
@@ -856,24 +1195,70 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
 
     clearManualSaveError: () => set({ lastManualSaveError: null }),
 
-    refreshAutosaveSnapshotCount: async () => {
-      const snapshots = await listDraftSnapshots();
-      set({ autosaveSnapshotCount: snapshots.length });
+    dismissRecoverableDraft: () => {
+      recoverableDraftDismissed = true;
+      set({ recoverableDraft: null });
     },
 
-    flushDraftNow: async (reason = 'manual') => {
+    acceptRecoverableDraft: async () => {
+      const rec = get().recoverableDraft;
+      if (!rec) return false;
+      recoverableDraftDismissed = true;
+      userHasInteractedWithBuild = true;
+      set({ recoverableDraft: null });
+      await get().replaceBuild(rec.build, { skipBeforeReplaceBackup: true });
+      return true;
+    },
+
+    refreshAutosaveSnapshotCount: async () => {
+      const snapshots = await listDraftSnapshots();
+      set({
+        autosaveSnapshotCount: snapshots.length,
+        autosaveSnapshotRevision: getDraftSnapshotRevision(),
+      });
+    },
+
+    flushDraftNow: async (reason = 'manual'): Promise<FlushDraftResult> => {
       clearAutosaveDebounce();
       const { build, locale } = get();
       const res = persistToBrowserStorage(build, locale);
-      set({
-        autosaveStatus: res.status,
-        lastAutosavedAt: res.savedAt,
-        autosaveError: res.error,
-      });
-      const ok = await saveSnapshotAndSyncCount(build, reason);
-      if (!ok && !res.lsOk && !res.tabOk) {
-        set({ autosaveStatus: 'error' });
+      applySyncPersistStatus(res);
+      const { rec, durableOk, expectedFp } = await saveSnapshotAndSyncCount(build, reason, locale);
+      if (doesCurrentBuildMatch(build, expectedFp)) {
+        if (durableOk && rec) {
+          if (!res.lsOk) {
+            set({
+              autosaveStatus: 'fallback-idb',
+              autosaveIdbConfirmed: true,
+              lastAutosavedAt: rec.savedAt,
+            });
+          } else {
+            set({ autosaveIdbConfirmed: true });
+          }
+        } else if (!res.lsOk && !res.tabOk) {
+          set({
+            autosaveStatus: 'error',
+            autosaveIdbConfirmed: false,
+          });
+        } else {
+          set({ autosaveIdbConfirmed: false });
+        }
       }
+      const durable = durableOk || res.lsOk || res.tabOk;
+      const storage: FlushDraftResult['storage'] = durableOk
+        ? 'idb'
+        : res.lsOk
+          ? 'localStorage'
+          : res.tabOk
+            ? 'sessionStorage'
+            : rec
+              ? 'memory'
+              : 'none';
+      return {
+        ok: durable,
+        durable,
+        storage,
+      };
     },
 
     saveCurrentBuildToLibrary: (opts) => {
@@ -934,11 +1319,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         // Persist the current editing session synchronously BEFORE awaiting IndexedDB so a
         // slow library write can NEVER later overwrite newer edits/locale in browser storage.
         const syncRes = persistToBrowserStorage(promotedActiveBuild, locale);
-        set({
-          autosaveStatus: syncRes.status,
-          lastAutosavedAt: syncRes.savedAt,
-          autosaveError: syncRes.error,
-        });
+        applySyncPersistStatus(syncRes);
 
         const saveRes = await saveBuildRecord(record);
         if (!saveRes.ok) {
@@ -955,7 +1336,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           lastManualSaveError: null,
           libraryRevision: state.libraryRevision + 1,
         }));
-        await saveSnapshotAndSyncCount(savedBuild, 'manual');
+        await saveSnapshotAndSyncCount(savedBuild, 'manual', locale);
         return { ...saveRes, record };
       };
 
@@ -964,17 +1345,42 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       return next;
     },
 
-    restoreDraftFromSnapshot: async (snapshotBuild) => {
+    restoreDraftFromSnapshot: async (snapshotBuild, guard): Promise<RestoreDraftResult> => {
+      const myRestoreOp = ++restoreOpSeq;
+      const startMutationSeq = guard?.expectedMutationSeq ?? buildMutationSeq;
+      const startSessionEpoch = guard?.expectedSessionEpoch ?? get().buildSessionEpoch;
+      const isStaleOrCancelled = (): boolean =>
+        myRestoreOp !== restoreOpSeq ||
+        buildMutationSeq !== startMutationSeq ||
+        get().buildSessionEpoch !== startSessionEpoch ||
+        Boolean(guard?.isCancelled?.());
+
+      if (isStaleOrCancelled()) {
+        return { ok: false, backedUpDurable: false, aborted: true, reason: 'stale' };
+      }
+
       const cur = get().build;
-      if (computeBuildFingerprint(cur) !== computeBuildFingerprint(snapshotBuild)) {
-        await saveSnapshotAndSyncCount(cur, 'before-replace');
+      const backup = protectBeforeDestructiveReplace(cur, snapshotBuild);
+      let backedUpDurable = backup.lsRescueOk;
+      if (backup.needed) {
+        const idbOk = await backup.idbPromise;
+        backedUpDurable = backup.lsRescueOk || idbOk;
       }
-      skipNextBeforeReplaceBackup = true;
-      try {
-        await get().replaceBuild(snapshotBuild);
-      } finally {
-        skipNextBeforeReplaceBackup = false;
+
+      if (isStaleOrCancelled()) {
+        return { ok: false, backedUpDurable, aborted: true, reason: 'stale' };
       }
+
+      if (backup.needed && !backedUpDurable) {
+        set({
+          autosaveStatus: 'error',
+          lastManualSaveError: backupFailedErrorMessage(get().locale),
+        });
+        return { ok: false, backedUpDurable: false, aborted: true, reason: 'backup-failed' };
+      }
+
+      await get().replaceBuild(snapshotBuild, { skipBeforeReplaceBackup: true });
+      return { ok: true, backedUpDurable };
     },
 
     transformBuild: (updater) => { void commitBuild(updater(get().build)); },
@@ -982,6 +1388,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     undo: () => {
       const { past, future, build, showAllocationOrder } = get();
       if (past.length === 0) return;
+      userHasInteractedWithBuild = true;
       ++buildMutationSeq;
       const rawPrevious = past[past.length - 1]!;
       const previous = migrateLegacyWeaponSet3Build(
@@ -1006,6 +1413,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         future: nextFuture,
         canUndo: nextPast.length > 0,
         canRedo: nextFuture.length > 0,
+        recoverableDraft: null,
       });
       void scheduleCalc(previous);
     },
@@ -1013,6 +1421,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     redo: () => {
       const { past, future, build, showAllocationOrder } = get();
       if (future.length === 0) return;
+      userHasInteractedWithBuild = true;
       ++buildMutationSeq;
       const rawNext = future[0]!;
       const next = migrateLegacyWeaponSet3Build(
@@ -1037,6 +1446,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         future: nextFuture,
         canUndo: nextPast.length > 0,
         canRedo: nextFuture.length > 0,
+        recoverableDraft: null,
       });
       void scheduleCalc(next);
     },
@@ -1196,20 +1606,26 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             (!wantsLatest && cur.tree.treeVersion === effectiveVersion) ||
             (wantsLatest && normalizeTreeVersion(cur.tree.treeVersion) === normalizeTreeVersion(tree.version)))
         ) {
-          // If current build is a sample build created before official tree loaded, upgrade to official sample path
+          // If current build is an untouched starter sample created before official tree loaded, upgrade to official sample path
+          const untouchedStarter = isCurrentBuildUntouchedStarter(cur);
           const isStarterSample =
-            (cur.id === 'sample-poe1-arc' || cur.id === 'sample-poe2-spark') &&
+            untouchedStarter &&
             (!hasOfficialTreeLoaded(game, cur.tree.treeVersion) ||
               cur.tree.allocatedNodeIds.some((id) => !tree.nodes[id]));
-          const validCount = cur.tree.allocatedNodeIds.filter((id) => Boolean(tree.nodes[id])).length;
-          if ((cur.id === 'sample-poe1-arc' || cur.id === 'sample-poe2-spark') && hasPendingUrlBuildImport()) {
+          const validSharedCount = cur.tree.allocatedNodeIds.filter((id) => Boolean(tree.nodes[id])).length;
+          const validWeaponSetCount =
+            (cur.tree.weaponSet1NodeIds ?? []).filter((id) => Boolean(tree.nodes[id])).length +
+            (cur.tree.weaponSet2NodeIds ?? []).filter((id) => Boolean(tree.nodes[id])).length +
+            (cur.tree.weaponSet3NodeIds ?? []).filter((id) => Boolean(tree.nodes[id])).length;
+          const validCount = validSharedCount + validWeaponSetCount;
+          if (untouchedStarter && hasPendingUrlBuildImport()) {
             // The URL importer replaces this starter after critical data is ready.
             set({ treeRevision: get().treeRevision + 1 });
           } else if (isStarterSample || validCount === 0) {
-            if (cur.id === 'sample-poe1-arc' || cur.id === 'sample-poe2-spark') {
+            if (untouchedStarter) {
               const upgraded = withPoe2DefaultTree(getSampleBuild(game));
               set({ treeRevision: get().treeRevision + 1 });
-              await commitBuild(upgraded, { clearHistory: true });
+              await commitBuild(upgraded, { clearHistory: true, backgroundHydration: true });
             } else {
               const startId = tree.classStartNodeIds[cur.classId] ?? Object.values(tree.classStartNodeIds)[0]!;
               const nextBuild: Build = {
@@ -1223,12 +1639,34 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
                   weaponSet3NodeIds: [],
                 },
               };
+              const backup = protectBeforeDestructiveReplace(cur, nextBuild);
+              if (backup.needed && !backup.lsRescueOk) {
+                const startMutationSeq = buildMutationSeq;
+                const startSessionEpoch = get().buildSessionEpoch;
+                const idbOk = await backup.idbPromise;
+                if (
+                  get().build !== cur ||
+                  buildMutationSeq !== startMutationSeq ||
+                  get().buildSessionEpoch !== startSessionEpoch
+                ) {
+                  set({ treeRevision: get().treeRevision + 1 });
+                  return;
+                }
+                if (!idbOk) {
+                  set({
+                    treeRevision: get().treeRevision + 1,
+                    autosaveStatus: 'error',
+                    lastManualSaveError: backupFailedErrorMessage(get().locale),
+                  });
+                  return;
+                }
+              }
               set({ treeRevision: get().treeRevision + 1 });
               await commitBuild(nextBuild, { clearHistory: true });
             }
           } else {
             set({ treeRevision: get().treeRevision + 1 });
-            await commitBuild(cur, { recordHistory: false });
+            await commitBuild(cur, { recordHistory: false, backgroundHydration: true });
           }
         } else {
           set({ treeRevision: get().treeRevision + 1 });
@@ -1302,37 +1740,77 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
 
     switchGame: (game) => {
       if (get().build.game === game) return;
+      const cur = get().build;
       const sample = withPoe2DefaultTree(getSampleBuild(game));
-      backupBeforeDestructiveReplace(get().build, sample);
-      set((state) => ({
-        treePaintMode: 'shared',
-        showAllocationOrder: false,
-        craftHandoff: null,
-        ...(game === 'poe1' && state.activeTab === 'craft' ? { activeTab: 'items' as ActiveTab } : {}),
-      }));
-      void commitBuild(sample, { clearHistory: true });
-      void get().ensureOfficialDataLoaded(game);
+      applyProtectedDestructiveAction(cur, sample, () => {
+        set((state) => ({
+          treePaintMode: 'shared',
+          showAllocationOrder: false,
+          craftHandoff: null,
+          recoverableDraft: null,
+          ...(game === 'poe1' && state.activeTab === 'craft' ? { activeTab: 'items' as ActiveTab } : {}),
+        }));
+        void commitBuild(sample, { clearHistory: true });
+        void get().ensureOfficialDataLoaded(game);
+      });
     },
 
     loadSampleBuild: (game) => {
-      const targetGame = game ?? get().build.game;
+      const cur = get().build;
+      const targetGame = game ?? cur.game;
       const sample = withPoe2DefaultTree(getSampleBuild(targetGame));
-      backupBeforeDestructiveReplace(get().build, sample);
-      set({ treePaintMode: 'shared', showAllocationOrder: false });
-      void commitBuild(sample, { clearHistory: true });
+      applyProtectedDestructiveAction(cur, sample, () => {
+        set({ treePaintMode: 'shared', showAllocationOrder: false, recoverableDraft: null });
+        void commitBuild(sample, { clearHistory: true });
+      });
     },
 
     createNewBuild: (game) => {
-      const targetGame = game ?? get().build.game;
+      const cur = get().build;
+      const targetGame = game ?? cur.game;
       const blank = withPoe2DefaultTree(createEmptyBuild(targetGame));
-      backupBeforeDestructiveReplace(get().build, blank);
-      set({ treePaintMode: 'shared', showAllocationOrder: false });
-      void commitBuild(blank, { clearHistory: true });
+      applyProtectedDestructiveAction(cur, blank, () => {
+        set({ treePaintMode: 'shared', showAllocationOrder: false, recoverableDraft: null });
+        void commitBuild(blank, { clearHistory: true });
+      });
     },
 
     replaceBuild: async (nextBuild, options) => {
-      const existingBuild = get().build;
-      backupBeforeDestructiveReplace(existingBuild, nextBuild);
+      const isCallerGuardStale = () =>
+        Boolean(options?.isCancelled?.()) ||
+        (options?.expectedMutationSeq !== undefined && buildMutationSeq !== options.expectedMutationSeq) ||
+        (options?.expectedSessionEpoch !== undefined && get().buildSessionEpoch !== options.expectedSessionEpoch);
+      if (isCallerGuardStale()) return;
+      if (!options?.fromColdStartRecovery) {
+        userHasInteractedWithBuild = true;
+      }
+      const opTicket = ++destructiveReplaceOpSeq;
+      let existingBuild = get().build;
+      if (!options?.skipBeforeReplaceBackup) {
+        const startMutationSeq = buildMutationSeq;
+        const startSessionEpoch = get().buildSessionEpoch;
+        const guard = protectBeforeDestructiveReplace(existingBuild, nextBuild);
+        if (guard.needed && !guard.lsRescueOk) {
+          const idbOk = await guard.idbPromise;
+          if (
+            isCallerGuardStale() ||
+            opTicket !== destructiveReplaceOpSeq ||
+            buildMutationSeq !== startMutationSeq ||
+            get().buildSessionEpoch !== startSessionEpoch
+          ) {
+            return;
+          }
+          if (!idbOk) {
+            set({
+              autosaveStatus: 'error',
+              lastManualSaveError: backupFailedErrorMessage(get().locale),
+            });
+            return;
+          }
+          existingBuild = get().build;
+        }
+      }
+      if (isCallerGuardStale()) return;
       let effectiveBuild = nextBuild;
       let preservedMainSkill = false;
       if (
@@ -1351,6 +1829,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       set((state) => ({
         treePaintMode: 'shared',
         showAllocationOrder: hasSpecAllocationOrder(effectiveBuild.tree),
+        recoverableDraft: null,
         ...(effectiveBuild.game === 'poe1' && state.activeTab === 'craft'
           ? { activeTab: 'items' as ActiveTab, craftHandoff: null }
           : {}),
@@ -1618,6 +2097,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         const allocated = new Set([...next.tree.allocatedNodeIds, ...next.tree.weaponSet1NodeIds, ...next.tree.weaponSet2NodeIds, ...(next.tree.weaponSet3NodeIds ?? [])]);
         next.tree.attributeOverrides = Object.fromEntries(Object.entries(next.tree.attributeOverrides ?? {}).filter(([id]) => allocated.has(Number(id))));
       }
+      userHasInteractedWithBuild = true;
       commitBuild(next);
     },
 
@@ -2397,12 +2877,172 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
   };
 });
 
+/**
+ * Checks IndexedDB for a durable recovery snapshot on cold startup when neither localStorage nor
+ * sessionStorage contained a draft. Auto-restores seamlessly during preserve-reload IDB-only
+ * fallback mode, or surfaces a non-destructive 1-click recovery banner otherwise.
+ */
+export function checkRecoverableIdbDraft(): Promise<void> {
+  if (idbRecoveryCheckPromise) return idbRecoveryCheckPromise;
+  idbRecoveryCheckPromise = (async () => {
+    if (
+      !initial.hydratedFromDefault ||
+      initial.explicitReset ||
+      recoverableDraftDismissed ||
+      userHasInteractedWithBuild ||
+      hasPendingUrlBuildImport()
+    ) {
+      return;
+    }
+    const rec = await readLatestDurableRecoverySnapshot();
+    if (
+      !rec ||
+      rec.durable !== true ||
+      recoverableDraftDismissed ||
+      userHasInteractedWithBuild ||
+      hasPendingUrlBuildImport()
+    ) {
+      return;
+    }
+    const latestState = useWebPobStore.getState();
+    if (initial.preserveReloadActive) {
+      await latestState.replaceBuild(rec.build, {
+        skipBeforeReplaceBackup: true,
+        fromColdStartRecovery: true,
+      });
+      recordDurableSnapshotFingerprint(rec);
+      const after = useWebPobStore.getState();
+      if (after.build.id === rec.build.id || computeBuildFingerprint(after.build) === rec.fingerprint) {
+        useWebPobStore.setState({
+          autosaveStatus: after.autosaveStatus === 'saved' ? 'saved' : 'fallback-idb',
+          autosaveIdbConfirmed: true,
+          lastAutosavedAt: rec.savedAt,
+        });
+      }
+    } else {
+      useWebPobStore.setState({ recoverableDraft: rec });
+    }
+  })().catch(() => {
+    // ignore IDB startup recovery errors
+  });
+  return idbRecoveryCheckPromise;
+}
+
+/**
+ * Preserves a reset-surviving durable recovery snapshot (reset-safe localStorage rescue
+ * and/or durable IndexedDB `before-replace` checkpoint) BEFORE an explicit build reset
+ * deletes `webpob_state_v1` and marks `webpob_explicit_reset_v1`.
+ *
+ * Unlike `syncFlushBuildForReload`, `webpob_state_v1` and `webpob_tab_draft_v1` are
+ * NEVER treated as sufficient here because the explicit reset deletes both.
+ */
+export async function preserveBuildForExplicitReset(
+  build: Build,
+  locale: Locale,
+): Promise<boolean> {
+  if (isCurrentBuildUntouchedStarter(build)) return true;
+  const fp = computeBuildFingerprint(build);
+  const lsRescueOk = writeBeforeReplaceRescue(build, locale);
+  let idbDurable = false;
+  try {
+    const idbRec = await saveDraftSnapshot(build, 'before-replace', { locale });
+    if (idbRec && idbRec.durable === true && idbRec.fingerprint === fp) {
+      recordDurableSnapshotFingerprint(idbRec);
+      idbDurable = true;
+    }
+  } catch {
+    idbDurable = false;
+  }
+  return lsRescueOk || idbDurable;
+}
+
+/**
+ * Synchronously persists the active build to browser storage and awaits durable IndexedDB
+ * confirmation before user-initiated reloads. Re-flushes up to 3 passes if edits occur mid-commit,
+ * and strictly verifies that any confirmed IDB record matches the exact build fingerprint.
+ */
+export async function syncFlushBuildForReload(): Promise<boolean> {
+  for (let pass = 0; pass < 3; pass++) {
+    clearAutosaveDebounce();
+    const startState = useWebPobStore.getState();
+    const { build, locale, buildSessionEpoch } = startState;
+    const startMutationSeq = startState.getBuildMutationSeq();
+    const res = persistToBrowserStorage(build, locale);
+    if (res.lsOk) {
+      useWebPobStore.setState({
+        autosaveStatus: 'saved',
+        lastAutosavedAt: res.savedAt,
+        autosaveError: null,
+        autosaveTabSessionOk: res.tabOk,
+      });
+    } else if (res.tabOk) {
+      useWebPobStore.setState({
+        autosaveStatus: 'fallback-idb',
+        lastAutosavedAt: res.savedAt,
+        autosaveError: res.error,
+        autosaveTabSessionOk: true,
+        autosaveIdbConfirmed: false,
+      });
+    } else {
+      useWebPobStore.setState({
+        autosaveStatus: 'error',
+        autosaveError: res.error,
+        autosaveTabSessionOk: false,
+        autosaveIdbConfirmed: false,
+      });
+    }
+    const fp = computeBuildFingerprint(build);
+    let idbDurable = false;
+    let idbSavedAt: number | null = null;
+    if (fp !== lastDurableLatestFingerprint || (!res.lsOk && !res.tabOk)) {
+      const rec = await saveDraftSnapshot(build, 'before-reload', { locale });
+      if (rec && rec.durable === true && rec.fingerprint === fp) {
+        recordDurableSnapshotFingerprint(rec);
+        idbDurable = true;
+        idbSavedAt = rec.savedAt;
+      }
+    } else {
+      idbDurable = true;
+    }
+    // Re-verify live state after async IDB commit: if ANY mutation occurred (including
+    // metadata/spec renames) while awaiting persistence, loop to flush the newer build.
+    const latest = useWebPobStore.getState();
+    const unchanged =
+      latest.build === build &&
+      latest.getBuildMutationSeq() === startMutationSeq &&
+      latest.buildSessionEpoch === buildSessionEpoch &&
+      computeBuildFingerprint(latest.build) === fp &&
+      latest.locale === locale;
+    if (unchanged) {
+      if (idbDurable) {
+        if (!res.lsOk) {
+          useWebPobStore.setState({
+            autosaveStatus: 'fallback-idb',
+            autosaveIdbConfirmed: true,
+            ...(idbSavedAt !== null ? { lastAutosavedAt: idbSavedAt } : {}),
+          });
+        } else {
+          useWebPobStore.setState({ autosaveIdbConfirmed: true });
+        }
+      } else if (!res.lsOk && !res.tabOk) {
+        useWebPobStore.setState({
+          autosaveStatus: 'error',
+          autosaveIdbConfirmed: false,
+        });
+      }
+      return res.lsOk || res.tabOk || idbDurable;
+    }
+  }
+  return false;
+}
+
 let draftAutosaveLifecycleRefs = 0;
 let draftAutosaveLifecycleTeardown: (() => void) | null = null;
 
 /**
  * Installs idempotent draft auto-save lifecycle listeners (stale-asset flush hook,
- * 2-minute periodic snapshot timer, visibilitychange/pagehide/beforeunload flush-only hooks).
+ * 2-minute periodic snapshot timer, live snapshot-revision subscription, IDB cold-startup
+ * recovery check, and visibilitychange/pagehide/beforeunload flush-only hooks).
  * Never calls `preventDefault()` on `beforeunload` so reloads and E2E remain unblocked.
  */
 export function installDraftAutosaveLifecycle(): () => void {
@@ -2410,76 +3050,89 @@ export function installDraftAutosaveLifecycle(): () => void {
 
   if (!draftAutosaveLifecycleTeardown) {
     void useWebPobStore.getState().refreshAutosaveSnapshotCount();
+    void checkRecoverableIdbDraft();
 
-    const syncFlushForReload = async (): Promise<boolean> => {
-      for (let pass = 0; pass < 3; pass++) {
-        clearAutosaveDebounce();
-        const startState = useWebPobStore.getState();
-        const { build, locale, buildSessionEpoch } = startState;
-        const startMutationSeq = startState.getBuildMutationSeq();
-        const res = persistToBrowserStorage(build, locale);
-        useWebPobStore.setState({
-          autosaveStatus: res.status,
-          lastAutosavedAt: res.savedAt,
-          autosaveError: res.error,
-        });
-        const fp = computeBuildFingerprint(build);
-        let idbDurable = false;
-        if (fp !== lastSavedSnapshotFingerprint || (!res.lsOk && !res.tabOk)) {
-          const rec = await saveDraftSnapshot(build, 'before-reload');
-          if (rec && rec.durable === true) {
-            lastSavedSnapshotFingerprint = rec.fingerprint;
-            idbDurable = true;
-          }
-        }
-        // Re-verify live state after async IDB commit: if ANY mutation occurred (including
-        // metadata/spec renames) while awaiting persistence, loop to flush the newer build.
-        const latest = useWebPobStore.getState();
-        const unchanged =
-          latest.build === build &&
-          latest.getBuildMutationSeq() === startMutationSeq &&
-          latest.buildSessionEpoch === buildSessionEpoch &&
-          computeBuildFingerprint(latest.build) === fp &&
-          latest.locale === locale;
-        if (unchanged) {
-          return res.lsOk || res.tabOk || idbDurable;
-        }
-      }
-      return false;
-    };
+    let lastPassiveIdbTriggeredBuildRef: Build | null = null;
 
-    const passiveLifecycleFlush = () => {
+    const passiveLifecycleFlush = (opts?: { syncOnly?: boolean }) => {
       clearAutosaveDebounce();
-      const { build, locale } = useWebPobStore.getState();
-      const fp = computeBuildFingerprint(build);
-      const browserKey = `${fp}|${locale}`;
+      const { build, locale, autosaveStatus } = useWebPobStore.getState();
       // Never resurrect an explicitly cleared localStorage key during page unload when
       // the latest in-memory build was already persisted synchronously on commit.
-      if (browserKey !== lastPersistedBrowserKey) {
+      const browserNeedsPersist =
+        build !== lastPersistedStateRef?.build || locale !== lastPersistedStateRef?.locale;
+      if (browserNeedsPersist) {
         const res = persistToBrowserStorage(build, locale);
-        useWebPobStore.setState({
-          autosaveStatus: res.status,
-          lastAutosavedAt: res.savedAt,
-          autosaveError: res.error,
-        });
+        if (res.lsOk) {
+          useWebPobStore.setState({
+            autosaveStatus: 'saved',
+            lastAutosavedAt: res.savedAt,
+            autosaveError: null,
+            autosaveTabSessionOk: res.tabOk,
+          });
+        } else if (res.tabOk) {
+          useWebPobStore.setState({
+            autosaveStatus: 'fallback-idb',
+            lastAutosavedAt: res.savedAt,
+            autosaveError: res.error,
+            autosaveTabSessionOk: true,
+            autosaveIdbConfirmed: false,
+          });
+        } else {
+          useWebPobStore.setState({
+            autosaveStatus: 'error',
+            autosaveError: res.error,
+            autosaveTabSessionOk: false,
+            autosaveIdbConfirmed: false,
+          });
+        }
       }
-      if (fp !== lastSavedSnapshotFingerprint) {
-        void saveDraftSnapshot(build, 'before-reload').then((rec) => {
-          if (rec) lastSavedSnapshotFingerprint = rec.fingerprint;
+      if (opts?.syncOnly) return;
+      // Fast-path O(1) exit on hide/pagehide when no user edits occurred since cold load
+      // and primary browser storage is healthy, or when this exact immutable Build ref
+      // was already durably committed or queued during this unload sequence (avoids
+      // running heavy canonical hashing & structuredClone redundantly).
+      const liveStatus = browserNeedsPersist ? useWebPobStore.getState().autosaveStatus : autosaveStatus;
+      if (
+        (!userHasInteractedWithBuild && liveStatus === 'saved') ||
+        build === lastDurableLatestBuildRef ||
+        build === lastPassiveIdbTriggeredBuildRef
+      ) {
+        return;
+      }
+      lastPassiveIdbTriggeredBuildRef = build;
+      const fp = computeBuildFingerprint(build);
+      if (fp !== lastDurableLatestFingerprint) {
+        void saveDraftSnapshot(build, 'before-reload', { locale }).then((rec) => {
+          if (rec && rec.durable === true && rec.fingerprint === fp) {
+            recordDurableSnapshotFingerprint(rec, build);
+          }
         });
       }
     };
 
-    const unregisterFlushHook = registerDraftFlushHook(syncFlushForReload);
+    const unregisterFlushHook = registerDraftFlushHook(syncFlushBuildForReload);
+
+    const unsubSnapshotsChanged = subscribeDraftSnapshotsChanged(() => {
+      useWebPobStore.setState({ autosaveSnapshotRevision: getDraftSnapshotRevision() });
+      void useWebPobStore.getState().refreshAutosaveSnapshotCount();
+    });
 
     const periodicTimer =
       typeof setInterval === 'function'
         ? setInterval(() => {
-            const { build } = useWebPobStore.getState();
+            const { build, locale, past } = useWebPobStore.getState();
+            if (past.length === 0 && isCurrentBuildUntouchedStarter(build)) return;
             const fp = computeBuildFingerprint(build);
-            if (fp === lastSavedSnapshotFingerprint) return;
-            void saveDraftSnapshot(build, 'periodic').then((rec) => {
-              if (rec) lastSavedSnapshotFingerprint = rec.fingerprint;
+            if (fp === lastDurableHistoryFingerprint) return;
+            void saveDraftSnapshot(build, 'periodic', { locale }).then((rec) => {
+              if (rec && rec.durable === true && rec.fingerprint === fp) {
+                recordDurableSnapshotFingerprint(rec);
+                const cur = useWebPobStore.getState();
+                if (cur.build === build || computeBuildFingerprint(cur.build) === fp) {
+                  useWebPobStore.setState({ autosaveIdbConfirmed: true });
+                }
+              }
               void useWebPobStore.getState().refreshAutosaveSnapshotCount();
             });
           }, PERIODIC_SNAPSHOT_INTERVAL_MS)
@@ -2494,8 +3147,10 @@ export function installDraftAutosaveLifecycle(): () => void {
       passiveLifecycleFlush();
     };
     const onBeforeUnload = () => {
-      // Flush-only: intentionally do NOT call event.preventDefault() or set returnValue.
-      passiveLifecycleFlush();
+      // Flush-only: intentionally do NOT call event.preventDefault() or set returnValue,
+      // and keep beforeunload O(1) sync-only so navigation/reload is never delayed;
+      // visibilitychange(hidden) + pagehide immediately handle async IDB snapshotting.
+      passiveLifecycleFlush({ syncOnly: true });
     };
 
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
@@ -2508,6 +3163,7 @@ export function installDraftAutosaveLifecycle(): () => void {
 
     draftAutosaveLifecycleTeardown = () => {
       unregisterFlushHook();
+      unsubSnapshotsChanged();
       if (periodicTimer !== null) clearInterval(periodicTimer);
       if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
         document.removeEventListener('visibilitychange', onVisibilityChange);
