@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.9.37",
+    "date": "2026-12-18",
+    "notes": {
+      "zh-CN": [
+        "响应玩家反馈，完善 PoE 2 1.0 加持（Boosted）与强化攻击（Empowered）计算链路：全面支持先祖、吸血、圣焰、月影与符文五类加持及其固有增益，打通「加持技能视为强化技能」规则，确保「为了战斗」「为了正义」「为了荣誉」「加持技能伤害」「碾碎恐惧」「冰雹骤降」「焚化战吼」「振奋呐喊」「强化攻击伤害」等天赋在「剔骨」等技能的实际配装与天赋树悬停 DPS 预估中正确生效；同时在「配置 → 终局战斗增益 / 敌人减益与异常状态」新增 PoE 2 专属的「技能处于加持状态（同时视为强化技能）」与「技能处于强化状态」开关，并补齐「威吓」等 1.0 战吼的强化攻击覆盖率计算。"
+      ],
+      "zh-TW": [
+        "回應玩家回饋，完善 PoE 2 1.0 加持（Boosted）與強化攻擊（Empowered）計算鏈路：全面支援先祖、吸血、聖焰、月影與符文五類加持及其固有增益，打通「加持技能視為強化技能」規則，確保「為了戰鬥」「為了正義」「為了榮譽」「增幅技能傷害」「碾碎恐懼」「冰雹」「火化嚎叫」「壯膽咆哮」「強化攻擊傷害」等天賦在「剔骨」等技能的實際配裝與天賦樹懸停 DPS 預估中正確生效；同時於「設定 → 終局戰鬥增益 / 敵人減益與異常狀態」新增 PoE 2 專屬的「技能處於加持狀態（同時視為強化技能）」與「技能處於強化狀態」開關，並補齊「威嚇」等 1.0 戰吼的強化攻擊覆蓋率計算。"
+      ],
+      "en": [
+        "Expanded PoE 2 1.0 Boosted and Empowered Attacks calculation support in response to player feedback: added full support for all five Boost types (Ancestral, Vampiric, Holyflame, Lunaris, and Runic) with their innate bonuses and implemented the core \"Boosted skills are considered Empowered\" propagation so passives such as For Battle, For Justice, For Honour, Boosted Skill Damage, Crushing Fear, Hail, Cremating Cries, Bolstering Yell, and Empowered Attack Damage apply accurately to skills like Eviscerate both when allocated and in passive tree hover DPS previews; also added PoE 2 \"Skill is Boosted (counts as Empowered)\" and \"Skill is Empowered\" toggles in Configuration → Endgame Buffs, Debuffs & Ailments and added empowering uptime support for Intimidate and other 1.0 Warcries."
+      ]
+    }
+  },
+  {
     "version": "0.9.36",
     "date": "2026-12-17",
     "notes": {

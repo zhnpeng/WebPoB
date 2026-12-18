@@ -693,6 +693,78 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [{ ...mkMod('Ward', 'BASE', Number(m[1]), src), tags: [{ type: 'PerStat', stat: 'BodyArmourES', ...(/^Armour/i.test(m[3]!) ? { statList: ['BodyArmourArmour', 'BodyArmourEvasion'] } : {}), div: Number(m[2]) }] }] },
   { pattern: /^Boosted Skills have a (\d+)% chance to Intimidate on hit$/i,
     build: (m, src) => [{ ...mkMod('IntimidateChance', 'BASE', Number(m[1]), src), tags: [{ type: 'Condition', var: 'Boosted' }] }] },
+  { pattern: /^(\d+)% increased effect of Intimidate inflicted by Boosted Skills$/i,
+    build: (m, src) => [{ ...mkMod('IntimidateEffect', 'INC', Number(m[1]), src), tags: [{ type: 'Condition', var: 'Boosted' }] }] },
+  { pattern: /^Gain Onslaught for (\d+) seconds on Killing Blow with Boosted Skills$/i,
+    build: (_m, src) => [
+      { ...mkMod('Condition:CanGainOnslaught', 'FLAG', true, src), tags: [{ type: 'Condition', var: 'Boosted' }] },
+      { ...mkMod('Condition:Onslaught', 'FLAG', true, src), tags: [{ type: 'Condition', var: 'Boosted' }, { type: 'Condition', var: 'KilledRecently' }] },
+    ] },
+  { pattern: /^Skills gain (\d+) Glory when you use a Boosted Skill$/i,
+    build: (_m, src) => [{ ...mkMod('Condition:CanGainGlory', 'FLAG', true, src), tags: [{ type: 'Condition', var: 'Boosted' }] }] },
+  { pattern: /^Hits with Empowered Attacks Impale$/i,
+    build: (_m, src) => [{ ...mkMod('ImpaleChance', 'BASE', 100, src, ModFlag.Attack), tags: [{ type: 'Condition', var: 'EmpoweredAttack' }] }] },
+  { pattern: /^Empowered Attacks have (\d+)% increased Stun Buildup$/i,
+    build: (m, src) => [{ ...mkMod('StunBuildup', 'INC', Number(m[1]), src, ModFlag.Attack), tags: [{ type: 'Condition', var: 'EmpoweredAttack' }] }] },
+  { pattern: /^(\d+)% increased Freeze Buildup with Empowered Attacks$/i,
+    build: (m, src) => [{ ...mkMod('FreezeBuildup', 'INC', Number(m[1]), src, ModFlag.Attack), tags: [{ type: 'Condition', var: 'EmpoweredAttack' }] }] },
+  // All 5 PoE 2 1.0 Boost Types — Source Rules (Ancestral, Vampiric, Holyflame, Lunaris, Runic)
+  { pattern: /^Supported Skills are Vampirically Boosted$/i,
+    build: (_m, src) => [
+      { ...mkMod('Condition:VampiricallyBoosted', 'FLAG', true, src), tags: [{ type: 'SkillType', skillType: 'Strike' }] },
+      { ...mkMod('MaxVampiricBoostUptime', 'FLAG', true, src), tags: [{ type: 'SkillType', skillType: 'Strike' }] },
+    ] },
+  { pattern: /^(?:Your Strikes|Supported Skills) are Vampirically Boosted once every (\d+) seconds$/i,
+    build: (m, src) => [
+      { ...mkMod('Condition:VampiricallyBoosted', 'FLAG', true, src), tags: [{ type: 'SkillType', skillType: 'Strike' }] },
+      { ...mkMod('VampiricBoostCooldown', 'BASE', Number(m[1]), src), tags: [{ type: 'SkillType', skillType: 'Strike' }] },
+    ] },
+  { pattern: /^Your next Strike Skill is Vampirically Boosted after using a Life Flask$/i,
+    build: (_m, src) => [
+      { ...mkMod('Condition:HasVampiricBoostSource', 'FLAG', true, src), tags: [{ type: 'SkillType', skillType: 'Strike' }] },
+    ] },
+  { pattern: /^Supported Strikes are Ancestrally Boosted$/i,
+    build: (_m, src) => [
+      { ...mkMod('Condition:AncestrallyBoosted', 'FLAG', true, src), tags: [{ type: 'SkillType', skillType: 'Strike' }] },
+      { ...mkMod('MaxBoostedUptimeRatio', 'FLAG', true, src), tags: [{ type: 'SkillType', skillType: 'Strike' }] },
+    ] },
+  { pattern: /^Every second (Slam|Strike) Skill you use while Shapeshifted is Ancestrally Boosted$/i,
+    build: (m, src) => {
+      const st = capFirst(m[1]!);
+      return [
+        { ...mkMod('AncestralEmpowerment', 'FLAG', true, src), tags: [{ type: 'SkillType', skillType: st }, { type: 'Condition', var: 'Shapeshifted' }] },
+        { ...mkMod('Condition:AncestrallyBoosted', 'FLAG', true, src), tags: [{ type: 'SkillType', skillType: st }, { type: 'Condition', var: 'Shapeshifted' }] },
+      ];
+    } },
+  { pattern: /^Strikes are Ancestrally Boosted, no more than once every (\d+) seconds$/i,
+    build: (m, src) => [
+      { ...mkMod('Condition:AncestrallyBoosted', 'FLAG', true, src), tags: [{ type: 'SkillType', skillType: 'Strike' }] },
+      { ...mkMod('AncestralCallCooldown', 'BASE', Number(m[1]), src), tags: [{ type: 'SkillType', skillType: 'Strike' }] },
+    ] },
+  { pattern: /^Buried Blades are Ancestrally Boosted$/i,
+    build: (_m, src) => [
+      { ...mkMod('Condition:AncestrallyBoosted', 'FLAG', true, src), tags: [{ type: 'SkillType', skillType: 'BuriedBlade' }] },
+    ] },
+  { pattern: /^The next Fire Spell you cast yourself after using a Warcry is Ancestrally Boosted$/i,
+    build: (_m, src) => [
+      {
+        ...mkMod('Condition:AncestrallyBoosted', 'FLAG', true, src),
+        tags: [
+          { type: 'SkillType', skillType: 'Fire' },
+          { type: 'SkillType', skillType: 'Spell' },
+          { type: 'Condition', var: 'UsedWarcryRecently' },
+        ],
+      },
+    ] },
+  { pattern: /^Your Strikes are Holyflame Boosted once every (\d+) seconds$/i,
+    build: (m, src) => [
+      { ...mkMod('Condition:HolyflameBoosted', 'FLAG', true, src), tags: [{ type: 'SkillType', skillType: 'Strike' }] },
+      { ...mkMod('HolyflameBoostCooldown', 'BASE', Number(m[1]), src), tags: [{ type: 'SkillType', skillType: 'Strike' }] },
+    ] },
+  { pattern: /^Ambushing Strikes are Lunaris Boosted$/i,
+    build: (_m, src) => [
+      { ...mkMod('Condition:LunarisBoosted', 'FLAG', true, src), tags: [{ type: 'SkillType', skillType: 'Strike' }] },
+    ] },
   { pattern: /^Fragment Skills fire (\d+) additional Projectiles$/i,
     build: (m, src) => [{ ...mkMod('ProjectileCount', 'BASE', Number(m[1]), src), tags: [{ type: 'SkillType', skillType: 'Fragment' }] }] },
   { pattern: /^Fissures Branch an additional time$/i,

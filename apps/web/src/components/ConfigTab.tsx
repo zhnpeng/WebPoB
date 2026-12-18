@@ -1420,6 +1420,63 @@ export function ConfigTab() {
             )}
           </h3>
           <div className="grid min-w-0 grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-5 gap-y-2.5">
+            {build.game === 'poe2' && isVisible('conditionBoosted') && (
+              <label className="flex min-w-0 items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid="config-conditionBoosted"
+                  checked={Boolean(cfg.rawInputs?.conditionBoosted)}
+                  onChange={(e) => updateConfig({
+                    rawInputs: { ...(cfg.rawInputs ?? {}), conditionBoosted: e.target.checked },
+                  })}
+                  className="accent-amber-400 shrink-0"
+                />
+                <span className="min-w-0 break-words text-amber-200">
+                  {uiText(
+                    locale,
+                    '技能处于加持状态（同时视为强化技能）',
+                    'Skill is Boosted (counts as Empowered)',
+                    '技能處於加持狀態（同時視為強化技能）',
+                  )}
+                </span>
+              </label>
+            )}
+
+            {build.game === 'poe2' && isVisible('conditionEmpowered') && (
+              <label
+                className={`flex min-w-0 flex-wrap items-center gap-2 ${
+                  cfg.rawInputs?.conditionBoosted ? 'cursor-not-allowed' : 'cursor-pointer'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  data-testid="config-conditionEmpowered"
+                  checked={Boolean(cfg.rawInputs?.conditionEmpowered || cfg.rawInputs?.conditionBoosted)}
+                  disabled={Boolean(cfg.rawInputs?.conditionBoosted)}
+                  onChange={(e) => updateConfig({
+                    rawInputs: { ...(cfg.rawInputs ?? {}), conditionEmpowered: e.target.checked },
+                  })}
+                  className="accent-amber-400 shrink-0"
+                />
+                <span className="min-w-0 break-words text-amber-100">
+                  {uiText(
+                    locale,
+                    '技能处于强化状态',
+                    'Skill is Empowered',
+                    '技能處於強化狀態',
+                  )}
+                </span>
+                {Boolean(cfg.rawInputs?.conditionBoosted) && (
+                  <span
+                    data-testid="config-conditionEmpowered-boosted-badge"
+                    className="rounded border border-amber-500/35 bg-amber-950/30 px-1.5 py-0.5 text-[10px] text-amber-200/90"
+                  >
+                    {uiText(locale, '(由加持自动激活)', '(auto via Boosted)', '(由加持自動啟用)')}
+                  </span>
+                )}
+              </label>
+            )}
+
             {build.game === 'poe2' && isVisible('conditionHitByEnemyOnLowLifeInPast8Seconds') && (
               <label className="flex min-w-0 items-center gap-2 cursor-pointer">
                 <input
