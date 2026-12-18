@@ -255,6 +255,8 @@ function computeForwardModeSupported(
   const ws1 = build.game === 'poe2' ? canonicalizeNodeSet(tree, build.tree.weaponSet1NodeIds) : new Set<number>();
   const ws2 = build.game === 'poe2' ? canonicalizeNodeSet(tree, build.tree.weaponSet2NodeIds) : new Set<number>();
   const ws3 = build.game === 'poe2' ? canonicalizeNodeSet(tree, build.tree.weaponSet3NodeIds ?? []) : new Set<number>();
+  const isWeaponSetMode = build.game === 'poe2' && (mode === 1 || mode === 2 || mode === 3);
+  const sharedBase = validSharedOverride ?? shared;
 
   const traversable = new Set<number>();
   if (build.game !== 'poe2' || mode === 'all') {
@@ -265,77 +267,90 @@ function computeForwardModeSupported(
   } else if (mode === 0) {
     for (const id of shared) traversable.add(id);
   } else {
-    const baseShared = validSharedOverride ?? shared;
-    for (const id of baseShared) traversable.add(id);
+    for (const id of sharedBase) traversable.add(id);
     for (const id of mode === 1 ? ws1 : mode === 2 ? ws2 : ws3) traversable.add(id);
   }
 
-  const canonicalBuild: Build = {
-    ...build,
-    tree: {
-      ...build.tree,
-      allocatedNodeIds: [...(validSharedOverride && mode !== 0 ? validSharedOverride : shared)],
-      weaponSet1NodeIds: mode === 0 ? [] : [...ws1],
-      weaponSet2NodeIds: mode === 0 ? [] : [...ws2],
-      weaponSet3NodeIds: mode === 0 ? [] : [...ws3],
-    },
-  };
-
-  const activeSeedRoots = [
-    ...rootIds.filter((r) => traversable.has(r)),
-    ...[...traversable].filter((id) => Boolean(tree.nodes[id]?.ascendancyId)),
-  ];
-  const supported = new Set<number>();
-  let supportedSize = -1;
-  let unlocks: ReadonlySet<number> = supported;
-  const isConstraintMet = (id: number): boolean => {
-    if (supported.size !== supportedSize) {
-      unlocks = resolvePassiveUnlockSet(tree, supported, build.tree.masteryEffects, build.ascendancyId);
-      supportedSize = supported.size;
-    }
-    return areNodeUnlockConstraintsMet(tree.nodes[id], unlocks, build.ascendancyId);
-  };
-  for (const id of bfsReachable(tree, traversable, activeSeedRoots, isConstraintMet)) {
-    supported.add(id);
-  }
-  if (supported.size === 0) return supported;
-
+  // Greatest-fixed-point contraction loop: allows cyclic unlock-bridge notables (e.g. PoE 2
+  // 48549 Aspect of the Sisters, 27512 Viridi's Boon, 22247 Vial of Tainted Blood, 55483 Master
+  // of the Arena) to remain supported while their prerequisites are reachable through them, yet
+  // iteratively drops unreachable prerequisites and any constrained notables depending on them.
+  let active = new Set<number>(traversable);
   for (;;) {
-    const sizeBefore = supported.size;
-    // Re-expand graph reachability once newly-supported prerequisites unlock constrained notables.
-    for (const id of bfsReachable(tree, traversable, [...activeSeedRoots, ...supported], isConstraintMet)) {
-      supported.add(id);
-    }
-    // Only sockets/passives reachable from already-validated roots can grant alternate starts.
-    const altStarts = resolveActiveAlternateClassStartIds(canonicalBuild, tree, { mode });
-    if (altStarts.size > 0) {
-      for (const id of bfsReachable(tree, traversable, altStarts, isConstraintMet)) {
-        supported.add(id);
-      }
-    }
-    // Only jewel sockets already in `supported` may authorize jump seeds (preventing
-    // disconnected From Nothing / Thread of Hope cycles from self-sustaining).
-    const jumpSeeds = new Set<number>();
-    for (const id of traversable) {
-      if (id >= 65536 || supported.has(id) || !isConstraintMet(id)) continue;
-      if (
-        isJumpAuthorizedNode(canonicalBuild, tree, id, traversable, {
-          graphUnreachable: true,
-          socketReachable: supported,
-        })
-      ) {
-        jumpSeeds.add(id);
-      }
-    }
-    if (jumpSeeds.size > 0) {
-      for (const id of bfsReachable(tree, traversable, jumpSeeds, isConstraintMet)) {
-        supported.add(id);
-      }
-    }
-    if (supported.size === sizeBefore) break;
-  }
+    const sharedActive = isWeaponSetMode
+      ? new Set<number>([...active].filter((id) => sharedBase.has(id)))
+      : active;
+    const sharedUnlocks = resolvePassiveUnlockSet(
+      tree,
+      sharedActive,
+      build.tree.masteryEffects,
+      build.ascendancyId,
+    );
+    const modeUnlocks =
+      sharedActive === active
+        ? sharedUnlocks
+        : resolvePassiveUnlockSet(tree, active, build.tree.masteryEffects, build.ascendancyId);
+    const isConstraintMet = (id: number): boolean => {
+      const unlockSet = isWeaponSetMode && sharedBase.has(id) ? sharedUnlocks : modeUnlocks;
+      return areNodeUnlockConstraintsMet(tree.nodes[id], unlockSet, build.ascendancyId);
+    };
 
-  return supported;
+    const activeSeedRoots = [
+      ...rootIds.filter((r) => active.has(r)),
+      ...[...active].filter((id) => Boolean(tree.nodes[id]?.ascendancyId) && isConstraintMet(id)),
+    ];
+    const supported = bfsReachable(tree, active, activeSeedRoots, isConstraintMet);
+    if (supported.size === 0) return supported;
+
+    const iterBuild: Build = {
+      ...build,
+      tree: {
+        ...build.tree,
+        allocatedNodeIds: [...sharedActive],
+        weaponSet1NodeIds: mode === 'all' || mode === 1 ? [...ws1].filter((id) => active.has(id)) : [],
+        weaponSet2NodeIds: mode === 'all' || mode === 2 ? [...ws2].filter((id) => active.has(id)) : [],
+        weaponSet3NodeIds: mode === 'all' || mode === 3 ? [...ws3].filter((id) => active.has(id)) : [],
+      },
+    };
+    // Only sockets/passives reachable from already-validated roots can grant alternate starts.
+    const altStarts = resolveActiveAlternateClassStartIds(iterBuild, tree, { mode });
+
+    for (;;) {
+      const sizeBefore = supported.size;
+      if (altStarts.size > 0) {
+        for (const id of bfsReachable(tree, active, altStarts, isConstraintMet)) {
+          supported.add(id);
+        }
+      }
+      // Only jewel sockets already in `supported` may authorize jump seeds (preventing
+      // disconnected From Nothing / Thread of Hope cycles from self-sustaining).
+      const jumpSeeds = new Set<number>();
+      for (const id of active) {
+        if (id >= 65536 || supported.has(id) || !isConstraintMet(id)) continue;
+        if (
+          isJumpAuthorizedNode(iterBuild, tree, id, supported, {
+            graphUnreachable: true,
+            socketReachable: supported,
+          })
+        ) {
+          jumpSeeds.add(id);
+        }
+      }
+      if (jumpSeeds.size > 0) {
+        for (const id of bfsReachable(tree, active, jumpSeeds, isConstraintMet)) {
+          supported.add(id);
+        }
+      }
+      if (supported.size === sizeBefore) break;
+    }
+
+    const nextActive = new Set<number>();
+    for (const id of active) {
+      if (supported.has(id)) nextActive.add(id);
+    }
+    if (nextActive.size === active.size) return supported;
+    active = nextActive;
+  }
 }
 
 function computeSupportedByMode(
@@ -387,7 +402,7 @@ export function pruneInvalidJumpNodes(
     return prevMode.has(id) && !nextMode.has(id);
   };
 
-  for (let pass = 0; pass < 6; pass++) {
+  for (let pass = 0; pass < 32; pass++) {
     const candidateBuild: Build = {
       ...nextBuild,
       tree: {

@@ -1188,12 +1188,26 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         };
       }
       if (cur.game === 'poe2' && (next.classId !== cur.classId || next.ascendancyId !== cur.ascendancyId)) {
-        const shared = resolvePassiveUnlockSet(tree, new Set(next.tree.allocatedNodeIds), next.tree.masteryEffects, next.ascendancyId);
-        const unlocked = (id: number) => areNodeUnlockConstraintsMet(tree.nodes[id], shared, next.ascendancyId);
+        const sharedSet = new Set(next.tree.allocatedNodeIds);
+        const shared = resolvePassiveUnlockSet(tree, sharedSet, next.tree.masteryEffects, next.ascendancyId);
+        const modeUnlockSets = [
+          shared,
+          next.tree.weaponSet1NodeIds.length
+            ? resolvePassiveUnlockSet(tree, new Set([...sharedSet, ...next.tree.weaponSet1NodeIds]), next.tree.masteryEffects, next.ascendancyId)
+            : shared,
+          next.tree.weaponSet2NodeIds.length
+            ? resolvePassiveUnlockSet(tree, new Set([...sharedSet, ...next.tree.weaponSet2NodeIds]), next.tree.masteryEffects, next.ascendancyId)
+            : shared,
+          (next.tree.weaponSet3NodeIds ?? []).length
+            ? resolvePassiveUnlockSet(tree, new Set([...sharedSet, ...(next.tree.weaponSet3NodeIds ?? [])]), next.tree.masteryEffects, next.ascendancyId)
+            : shared,
+        ] as const;
         const modes = [0, 1, 2, 3] as const;
         const before = modes.map(mode => resolveActiveTreeReachability(cur, tree, { mode }).reachable);
         const after = modes.map(mode => resolveActiveTreeReachability(next, tree, { mode }).reachable);
-        const keep = (id: number, mode: number) => unlocked(id) && !(before[mode]!.has(id) && !after[mode]!.has(id));
+        const keep = (id: number, mode: 0 | 1 | 2 | 3) =>
+          areNodeUnlockConstraintsMet(tree.nodes[id], modeUnlockSets[mode], next.ascendancyId) &&
+          !(before[mode]!.has(id) && !after[mode]!.has(id));
         next = { ...next, tree: { ...next.tree,
           allocatedNodeIds: next.tree.allocatedNodeIds.filter(id => keep(id, 0)),
           weaponSet1NodeIds: next.tree.weaponSet1NodeIds.filter(id => keep(id, 1)),
@@ -1329,21 +1343,28 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           : canonicalShared;
 
       const sharedSet = new Set(baseAlloc);
-      const unlockSet = resolvePassiveUnlockSet(tree, sharedSet, cur.tree.masteryEffects, cur.ascendancyId);
+      const sharedUnlockSet = resolvePassiveUnlockSet(tree, sharedSet, cur.tree.masteryEffects, cur.ascendancyId);
+      const set1Set = new Set(canonicalWs1);
+      const set2Set = new Set(canonicalWs2);
+      const set3Set = new Set(canonicalWs3);
+      const effectiveMode = reconcileTreePaintMode(mode, canonicalCur);
+      const isWeaponSetPaint =
+        cur.game === 'poe2' &&
+        (effectiveMode === 'set1' || effectiveMode === 'set2' || effectiveMode === 'set3') &&
+        !clickedNode?.ascendancyId;
+      const targetSet = effectiveMode === 'set1' ? set1Set : effectiveMode === 'set2' ? set2Set : set3Set;
+      const modeUnlockSet = isWeaponSetPaint
+        ? resolvePassiveUnlockSet(tree, new Set([...sharedSet, ...targetSet]), cur.tree.masteryEffects, cur.ascendancyId)
+        : sharedUnlockSet;
       const isAllocatedInAnyLane =
         canonicalShared.includes(nodeId) ||
         canonicalWs1.includes(nodeId) ||
         canonicalWs2.includes(nodeId) ||
         canonicalWs3.includes(nodeId);
       if (!isAllocatedInAnyLane && isUnallocatablePlaceholderNode(clickedNode)) return;
-      if (!areNodeUnlockConstraintsMet(clickedNode, unlockSet, cur.ascendancyId) && !isAllocatedInAnyLane) return;
-      const set1Set = new Set(canonicalWs1);
-      const set2Set = new Set(canonicalWs2);
-      const set3Set = new Set(canonicalWs3);
+      if (!areNodeUnlockConstraintsMet(clickedNode, modeUnlockSet, cur.ascendancyId) && !isAllocatedInAnyLane) return;
 
-      const effectiveMode = reconcileTreePaintMode(mode, canonicalCur);
-      if (cur.game === 'poe2' && (effectiveMode === 'set1' || effectiveMode === 'set2' || effectiveMode === 'set3') && !clickedNode?.ascendancyId) {
-        const targetSet = effectiveMode === 'set1' ? set1Set : effectiveMode === 'set2' ? set2Set : set3Set;
+      if (isWeaponSetPaint) {
         const otherSets = [set1Set, set2Set, set3Set].filter(set => set !== targetSet);
         if (targetSet.has(nodeId)) {
           get().unallocatePassiveNode(nodeId);
@@ -1373,7 +1394,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             path.some(
               (id) =>
                 isWeaponSetDisallowedNode(tree.nodes[id]) ||
-                !areNodeUnlockConstraintsMet(tree.nodes[id], unlockSet, cur.ascendancyId),
+                !areNodeUnlockConstraintsMet(tree.nodes[id], modeUnlockSet, cur.ascendancyId),
             )
           ) {
             return;
@@ -1415,7 +1436,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             path = [nodeId];
           }
         }
-        if (path.length === 0 || path.some(id => !areNodeUnlockConstraintsMet(tree.nodes[id], unlockSet, cur.ascendancyId))) return;
+        if (path.length === 0 || path.some(id => !areNodeUnlockConstraintsMet(tree.nodes[id], sharedUnlockSet, cur.ascendancyId))) return;
         const mergedAllocated = [...new Set([...baseAlloc, ...path])];
         const mergedSet = new Set(mergedAllocated);
         const excludedOptions = findMutuallyExclusiveMultipleChoiceOptionIds(tree, mergedAllocated, path);

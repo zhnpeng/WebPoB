@@ -178,4 +178,107 @@ describe('Passive tree incremental disconnect pruning & foreign-start/weapon-set
     expect(afterAscUnalloc).toContain(ascAdj1);
     expect(afterAscUnalloc).not.toContain(ascAdj2);
   });
+
+  describe('PoE 2 1_0 hidden passive bridge pruning via removePassiveNodeWithWeaponSets (Issue #39)', () => {
+    const treePath = path.resolve(process.cwd(), 'apps/web/public/data/poe2-tree-1_0.json');
+    const tree = hydrateCompactTree(JSON.parse(fs.readFileSync(treePath, 'utf8')) as CompactTreePayload);
+
+    const RANGER_TO_23209 = [50459, 13828, 1140, 15507, 48401, 10909, 16489, 48568, 26786, 42250, 16484, 18923, 24922, 34201, 20952, 23209];
+    const RANGER_TO_62438 = [50459, 13828, 1140, 15507, 48401, 61312, 21280, 28050, 63888, 35901, 27500, 11825, 54984, 18055, 62438];
+    const WARRIOR_TO_28175 = [47175, 38646, 23570, 41031, 54232, 16168, 25374, 53589, 48670, 51299, 35265, 31903, 37258, 28304, 21762, 28175];
+    const MONK_TO_58593 = [44683, 10364, 55342, 17248, 53960, 8975, 61196, 56045, 11604, 17088, 16387, 24958, 41877, 33463, 58593];
+
+    it('handles Aspect of the Sisters (48549 / 姐妹之相) outer travel refunding, trunk severing, prerequisite cascade, and direct bridge refund', () => {
+      const fullAllocated = [
+        ...RANGER_TO_23209,
+        53835,
+        38463, 23162, 29530,
+        37973, 49778, 47939, 24344,
+        48549,
+      ];
+      const initialState = { allocatedNodeIds: fullAllocated, weaponSet1NodeIds: [], weaponSet2NodeIds: [] };
+
+      // 1) Refunding 23162 (Flammability Magnitude) then 47939 (Shock Chance) keeps all 4 notables intact and reduces node count.
+      const after23162 = removePassiveNodeWithWeaponSets(tree, initialState, [50459], 23162, 'shared');
+      expect(after23162.allocatedNodeIds).not.toContain(23162);
+      expect(after23162.allocatedNodeIds.length).toBeLessThan(fullAllocated.length);
+      for (const id of [53835, 48549, 29530, 24344]) {
+        expect(after23162.allocatedNodeIds).toContain(id);
+      }
+
+      const after47939 = removePassiveNodeWithWeaponSets(tree, after23162, [50459], 47939, 'shared');
+      expect(after47939.allocatedNodeIds).not.toContain(47939);
+      expect(after47939.allocatedNodeIds.length).toBeLessThan(after23162.allocatedNodeIds.length);
+      for (const id of [53835, 48549, 29530, 24344]) {
+        expect(after47939.allocatedNodeIds).toContain(id);
+      }
+
+      // 2) Refunding 23209 (last route to Class Start) prunes all 4 notables.
+      const after23209 = removePassiveNodeWithWeaponSets(tree, after47939, [50459], 23209, 'shared');
+      for (const id of [23209, 53835, 48549, 29530, 24344]) {
+        expect(after23209.allocatedNodeIds).not.toContain(id);
+      }
+
+      // 3) Refunding prerequisite 29530 directly cascades 48549 and 24344 (which hung only off 48549), keeping 53835.
+      const after29530 = removePassiveNodeWithWeaponSets(tree, after47939, [50459], 29530, 'shared');
+      expect(after29530.allocatedNodeIds).toContain(53835);
+      expect(after29530.allocatedNodeIds).not.toContain(29530);
+      expect(after29530.allocatedNodeIds).not.toContain(48549);
+      expect(after29530.allocatedNodeIds).not.toContain(24344);
+
+      // 4) Refunding 48549 directly (after outer paths were refunded) prunes 29530 and 24344, keeping 53835.
+      const after48549 = removePassiveNodeWithWeaponSets(tree, after47939, [50459], 48549, 'shared');
+      expect(after48549.allocatedNodeIds).toContain(53835);
+      expect(after48549.allocatedNodeIds).not.toContain(48549);
+      expect(after48549.allocatedNodeIds).not.toContain(29530);
+      expect(after48549.allocatedNodeIds).not.toContain(24344);
+    });
+
+    it("handles Viridi's Boon (27512 / 翠绿恩典) and Vial of Tainted Blood (22247 / 污血之瓶) outer travel refunding and bridge pruning", () => {
+      // Viridi's Boon (27512): both branches connected -> refund 34282 keeps 28272, 27512, 1594; refunding 27512 then prunes 1594.
+      const viridiFull = {
+        allocatedNodeIds: [...RANGER_TO_62438, 3597, 28272, 34282, 1594, 27512],
+        weaponSet1NodeIds: [],
+        weaponSet2NodeIds: [],
+      };
+      const viridiAfter34282 = removePassiveNodeWithWeaponSets(tree, viridiFull, [50459], 34282, 'shared');
+      expect(viridiAfter34282.allocatedNodeIds).not.toContain(34282);
+      for (const id of [28272, 27512, 1594]) {
+        expect(viridiAfter34282.allocatedNodeIds).toContain(id);
+      }
+      const viridiAfterBridge = removePassiveNodeWithWeaponSets(tree, viridiAfter34282, [50459], 27512, 'shared');
+      expect(viridiAfterBridge.allocatedNodeIds).toContain(28272);
+      expect(viridiAfterBridge.allocatedNodeIds).not.toContain(27512);
+      expect(viridiAfterBridge.allocatedNodeIds).not.toContain(1594);
+
+      // Vial of Tainted Blood (22247): both branches connected -> refund 16358 keeps 8827, 22247, 6475; refunding 22247 then prunes 6475.
+      const vialFull = {
+        allocatedNodeIds: [...WARRIOR_TO_28175, 21716, 16691, 8827, 63725, 64757, 16358, 6475, 22247],
+        weaponSet1NodeIds: [],
+        weaponSet2NodeIds: [],
+      };
+      const vialAfter16358 = removePassiveNodeWithWeaponSets(tree, vialFull, [47175], 16358, 'shared');
+      expect(vialAfter16358.allocatedNodeIds).not.toContain(16358);
+      for (const id of [8827, 22247, 6475]) {
+        expect(vialAfter16358.allocatedNodeIds).toContain(id);
+      }
+      const vialAfterBridge = removePassiveNodeWithWeaponSets(tree, vialAfter16358, [47175], 22247, 'shared');
+      expect(vialAfterBridge.allocatedNodeIds).toContain(8827);
+      expect(vialAfterBridge.allocatedNodeIds).not.toContain(22247);
+      expect(vialAfterBridge.allocatedNodeIds).not.toContain(6475);
+    });
+
+    it('cascades 49356 and The Hollowkeeper (42078 / 虚空守护者) when indirect prereq branch 60239 is refunded', () => {
+      const hollowFull = {
+        allocatedNodeIds: [...MONK_TO_58593, 26556, 59657, 42078, 18314, 60239, 49356],
+        weaponSet1NodeIds: [],
+        weaponSet2NodeIds: [],
+      };
+      const after60239 = removePassiveNodeWithWeaponSets(tree, hollowFull, [44683], 60239, 'shared');
+      expect(after60239.allocatedNodeIds).toContain(59657);
+      expect(after60239.allocatedNodeIds).not.toContain(60239);
+      expect(after60239.allocatedNodeIds).not.toContain(49356);
+      expect(after60239.allocatedNodeIds).not.toContain(42078);
+    });
+  });
 });

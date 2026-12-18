@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.9.38",
+    "date": "2026-12-18",
+    "notes": {
+      "zh-CN": [
+        "响应玩家反馈，修复 PoE 2 1.0 隐藏核心天赋（「姐妹之相」「翠绿恩典」「污血之瓶」「竞技场大师」等）启用后无法充当桥接过路点的问题：点亮隐藏天赋后，取消其余前置核心天赋外侧的过路小点（如「姐妹之相」周围「日耀的愤怒」「维里迪的意志」外侧的易燃强度与感电几率过路点）时，只要至少保留一条连向主天赋树起点的通道，所有前置核心天赋与隐藏天赋均保持激活、连线正常且天赋点消耗正确减少；同步修复武器组模式下隐藏天赋的可见性与解锁一致性、PoB 分享码导入导出防误裁剪，并补齐「月影的绝望」「日耀的愤怒」「维里迪的意志」消耗狂怒球获得额外元素伤害的数值计算。"
+      ],
+      "zh-TW": [
+        "回應玩家回饋，修復 PoE 2 1.0 隱藏核心天賦（「姐妹之相」「維裡迪的恩賜」「汙血之瓶」「決戰宗師」等）啟用後無法充當橋接過路點的問題：點亮隱藏天賦後，取消其餘前置核心天賦外側的過路小點（如「姐妹之相」周圍「日耀之怒」「維裡迪的意志」外側的易燃強度與感電機率過路點）時，只要至少保留一條連向主天賦樹起點的通道，所有前置核心天賦與隱藏天賦均保持啟用、連線正常且天賦點消耗正確減少；同步修復武器組模式下隱藏天賦的可見性與解鎖一致性、PoB 分享碼匯入匯出防誤裁剪，並補齊「月影之絕望」「日耀之怒」「維裡迪的意志」消耗狂怒球獲得額外元素傷害的數值計算。"
+      ],
+      "en": [
+        "Fixed PoE 2 1.0 hidden notable passives (such as Aspect of the Sisters, Viridi's Boon, Vial of Tainted Blood, and Master of the Arena) failing to act as passive tree bridges in response to player feedback: once a hidden notable is allocated, refunding outer travel paths to its other prerequisite notables (e.g., the Flammability Magnitude and Shock Chance travel nodes leading to Solaris' Wrath and Viridi's Will around Aspect of the Sisters) now keeps all prerequisite notables and the hidden notable connected, highlighted, and active as long as at least one path to the tree start remains; also aligned Weapon Set hidden-node visibility and unlock rules, preserved bridged setups across PoB import/export, and added damage calculation support for Lunaris' Despair, Solaris' Wrath, and Viridi's Will (Extra Cold/Fire/Lightning Damage for skills that have consumed a Frenzy Charge)."
+      ]
+    }
+  },
+  {
     "version": "0.9.37",
     "date": "2026-12-18",
     "notes": {

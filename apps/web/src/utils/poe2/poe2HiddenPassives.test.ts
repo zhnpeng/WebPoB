@@ -7,9 +7,11 @@ import {
   POE2_DISTILLED_ANOINT_NOTABLES,
   type CompactTreePayload,
 } from '@webpob/data';
+import { encodeBuildToPobCode, importBuildFromCode } from '@webpob/codec';
 import { resolveActiveTreeReachability } from '../../../../../packages/calc/src/alternateClassStart';
 import { collectSetupTree, resolveActiveTreeNodes } from '../../../../../packages/calc/src/setupTreeCollection';
 import { canAllocateDisconnectedNode, pruneInvalidJumpNodes } from '../passiveJumpAlloc';
+import { reconcilePoe2Unlocks } from './poe2UnlockTransition';
 import { useWebPobStore } from '../../store/useWebPobStore';
 import { isPassiveNodeUnlockedForDisplay } from '../../components/PassiveTreeCanvas';
 
@@ -320,5 +322,266 @@ describe('Floating notables UI and calc integration', () => {
     );
     expect(removedSharedIntoWs1.allocatedNodeIds).not.toContain(60239);
     expect(removedSharedIntoWs1.weaponSet1NodeIds).toEqual([]);
+  });
+});
+
+describe('Issue #39: PoE 2 1.0 cyclic-bridge hidden passive notables', () => {
+  const payload10 = JSON.parse(
+    fs.readFileSync(new URL('../../../public/data/poe2-tree-1_0.json', import.meta.url), 'utf8'),
+  ) as CompactTreePayload;
+  const tree10 = hydrateCompactTree(payload10);
+
+  function make10Build(
+    classId: string,
+    allocatedNodeIds: number[],
+    weaponSet1NodeIds: number[] = [],
+  ): Build {
+    registerTreeData(tree10);
+    const build = createEmptyBuild('poe2');
+    build.classId = classId;
+    build.ascendancyId = '';
+    build.tree = {
+      ...build.tree,
+      treeVersion: tree10.version,
+      allocatedNodeIds: [...new Set(allocatedNodeIds)],
+      weaponSet1NodeIds: [...new Set(weaponSet1NodeIds)],
+      weaponSet2NodeIds: [],
+      weaponSet3NodeIds: [],
+      masteryEffects: {},
+    };
+    build.treeSpecs = [build.tree];
+    build.activeTreeSpecIndex = 0;
+    return build;
+  }
+
+  // Real shortest paths from Witch start (54447) to the 3 prerequisites of Aspect of the Sisters (48549)
+  const sistersTrunkTo28050 = [
+    54447, 44871, 56216, 9485, 60685, 42736, 4203, 30555, 53960, 8975,
+    61196, 56045, 24647, 43691, 21746, 32701, 29517, 65009, 60505, 28050,
+  ];
+  const sistersBranchTo23209 = [
+    21280, 30047, 18882, 26786, 42250, 16484, 18923, 24922, 34201, 20952, 23209,
+  ];
+  const sistersBranchTo38463 = [
+    63888, 35901, 27500, 11825, 54984, 34015, 24287, 24786, 30657, 38463,
+  ];
+  const sistersBranchTo49778 = [37973, 49778];
+  const sistersFullNodes = [
+    ...sistersTrunkTo28050,
+    ...sistersBranchTo23209,
+    53835,
+    ...sistersBranchTo38463,
+    23162,
+    29530,
+    ...sistersBranchTo49778,
+    47939,
+    24344,
+    48549,
+  ];
+
+  it('Aspect of the Sisters (48549): preserves all 4 notables when refunding outer travel branches, and prunes cleanly on final trunk sever', () => {
+    const build = make10Build('Witch', sistersFullNodes);
+    setStore(build, 'shared');
+    const initialCount = useWebPobStore.getState().build.tree.allocatedNodeIds.length;
+
+    // 1. Refund 23162 (outer travel to 29530 Solaris' Wrath) -> 48549 bridges 29530, only 23162 removed
+    useWebPobStore.getState().unallocatePassiveNode(23162);
+    let ids = useWebPobStore.getState().build.tree.allocatedNodeIds;
+    expect(ids).toHaveLength(initialCount - 1);
+    expect(ids).not.toContain(23162);
+    for (const id of [48549, 53835, 29530, 24344]) expect(ids).toContain(id);
+
+    // 2. Refund 47939 (outer travel to 24344 Viridi's Will) -> 48549 bridges both 29530 & 24344, only 47939 removed
+    useWebPobStore.getState().unallocatePassiveNode(47939);
+    ids = useWebPobStore.getState().build.tree.allocatedNodeIds;
+    expect(ids).toHaveLength(initialCount - 2);
+    expect(ids).not.toContain(47939);
+    for (const id of [48549, 53835, 29530, 24344]) expect(ids).toContain(id);
+
+    // 3. Refund 23209 (severing the last remaining path from Class Start) -> all 4 notables cleanly pruned
+    useWebPobStore.getState().unallocatePassiveNode(23209);
+    ids = useWebPobStore.getState().build.tree.allocatedNodeIds;
+    for (const id of [23209, 53835, 48549, 29530, 24344]) expect(ids).not.toContain(id);
+  });
+
+  it('Aspect of the Sisters (48549): reverse boundaries cascade-prune when prerequisite 29530 or bridge 48549 is refunded', () => {
+    const bridgedNodes = sistersFullNodes.filter((id) => id !== 23162 && id !== 47939);
+
+    // Reverse boundary A: unallocating prerequisite 29530 directly cascades 48549 and 24344 while keeping 53835
+    setStore(make10Build('Witch', bridgedNodes), 'shared');
+    useWebPobStore.getState().unallocatePassiveNode(29530);
+    let ids = useWebPobStore.getState().build.tree.allocatedNodeIds;
+    expect(ids).toContain(53835);
+    for (const id of [29530, 48549, 24344]) expect(ids).not.toContain(id);
+
+    // Reverse boundary B: unallocating bridge 48549 directly cascades 29530 and 24344 while keeping 53835
+    setStore(make10Build('Witch', bridgedNodes), 'shared');
+    useWebPobStore.getState().unallocatePassiveNode(48549);
+    ids = useWebPobStore.getState().build.tree.allocatedNodeIds;
+    expect(ids).toContain(53835);
+    for (const id of [48549, 29530, 24344]) expect(ids).not.toContain(id);
+  });
+
+  it("Viridi's Boon (27512): bridges prerequisites [28272, 1594] when one outer travel branch is refunded and prunes all 3 when both are severed", () => {
+    const trunkTo62438 = [
+      50459, 13828, 1140, 15507, 48401, 61312, 21280, 28050, 63888, 35901, 27500, 11825, 54984, 18055, 62438,
+    ];
+    const build = make10Build('Ranger', [...trunkTo62438, 34282, 1594, 3597, 28272, 27512]);
+    setStore(build, 'shared');
+    const beforeLen = useWebPobStore.getState().build.tree.allocatedNodeIds.length;
+
+    // Refund outer travel 34282 -> 1594 stays bridged via 27512 -> 28272 -> 3597
+    useWebPobStore.getState().unallocatePassiveNode(34282);
+    let ids = useWebPobStore.getState().build.tree.allocatedNodeIds;
+    expect(ids).toHaveLength(beforeLen - 1);
+    expect(ids).not.toContain(34282);
+    for (const id of [27512, 28272, 1594]) expect(ids).toContain(id);
+
+    // Refund second outer travel 3597 -> all 3 cleanly pruned
+    useWebPobStore.getState().unallocatePassiveNode(3597);
+    ids = useWebPobStore.getState().build.tree.allocatedNodeIds;
+    for (const id of [3597, 27512, 28272, 1594]) expect(ids).not.toContain(id);
+  });
+
+  it('Vial of Tainted Blood (22247): bridges prerequisites [8827, 6475] when one outer travel branch is refunded and prunes all 3 when both are severed', () => {
+    const trunkTo28175 = [
+      50459, 13828, 1140, 15507, 48401, 10909, 16489, 28556, 59881, 54417, 49657, 63526,
+      48635, 21755, 56608, 54282, 52125, 2847, 54099, 8493, 64471, 28175,
+    ];
+    const build = make10Build('Ranger', [
+      ...trunkTo28175,
+      63725, 64757, 16358, 6475,
+      21716, 16691, 8827,
+      22247,
+    ]);
+    setStore(build, 'shared');
+    const beforeLen = useWebPobStore.getState().build.tree.allocatedNodeIds.length;
+
+    // Refund outer travel 16358 -> 6475 stays bridged via 22247 -> 8827 -> 16691
+    useWebPobStore.getState().unallocatePassiveNode(16358);
+    let ids = useWebPobStore.getState().build.tree.allocatedNodeIds;
+    expect(ids).toHaveLength(beforeLen - 1);
+    expect(ids).not.toContain(16358);
+    for (const id of [22247, 8827, 6475]) expect(ids).toContain(id);
+
+    // Refund second outer travel 16691 -> all 3 cleanly pruned
+    useWebPobStore.getState().unallocatePassiveNode(16691);
+    ids = useWebPobStore.getState().build.tree.allocatedNodeIds;
+    for (const id of [16691, 22247, 8827, 6475]) expect(ids).not.toContain(id);
+  });
+
+  it('Master of the Arena (55483): bridges prerequisites [23537, 43370] via [20785, 40318] and enforces reverse boundaries', () => {
+    const socketPath = [
+      50986, 59779, 42350, 61438, 28510, 45969, 25374, 53589, 48670, 51299,
+      35265, 31903, 37258, 28304, 21762, 28175, 48026, 10835, 53367, 20785,
+    ];
+    const champsPath = [
+      50986, 59915, 7741, 42500, 59881, 54417, 49657, 63526, 48635, 21755,
+      56608, 54282, 52125, 2847, 54099, 8493, 64471, 7094,
+    ];
+    const fullArenaNodes = [
+      ...socketPath,
+      ...champsPath,
+      48811, 23537, 38971,
+      49326, 43370, 60831,
+      40318, 55483,
+    ];
+    setStore(make10Build('Duelist', fullArenaNodes), 'shared');
+    const beforeLen = useWebPobStore.getState().build.tree.allocatedNodeIds.length;
+
+    // Refund outer travel nodes 48811 & 49326 -> 55483 bridges 20785 -> 55483 -> 40318 -> {38971 -> 23537, 60831 -> 43370}
+    useWebPobStore.getState().unallocatePassiveNode(48811);
+    useWebPobStore.getState().unallocatePassiveNode(49326);
+    const bridgedIds = useWebPobStore.getState().build.tree.allocatedNodeIds;
+    expect(bridgedIds).toHaveLength(beforeLen - 2);
+    for (const id of [20785, 55483, 40318, 38971, 23537, 60831, 43370]) {
+      expect(bridgedIds).toContain(id);
+    }
+
+    // Reverse boundary A: refunding prerequisite 23537 cascades 55483, 40318, 38971, 60831, 43370 while keeping 20785
+    const bridgedSnapshot = useWebPobStore.getState().build;
+    useWebPobStore.getState().unallocatePassiveNode(23537);
+    let ids = useWebPobStore.getState().build.tree.allocatedNodeIds;
+    expect(ids).toContain(20785);
+    for (const id of [23537, 55483, 40318, 38971, 60831, 43370]) expect(ids).not.toContain(id);
+
+    // Reverse boundary B: refunding bridge 55483 cascades 40318, 38971, 23537, 60831, 43370 while keeping 20785
+    setStore(bridgedSnapshot, 'shared');
+    useWebPobStore.getState().unallocatePassiveNode(55483);
+    ids = useWebPobStore.getState().build.tree.allocatedNodeIds;
+    expect(ids).toContain(20785);
+    for (const id of [55483, 40318, 38971, 23537, 60831, 43370]) expect(ids).not.toContain(id);
+  });
+
+  it('The Hollowkeeper (42078) on 1_0: severing indirect prerequisite 60239 -> 49356 cleanly prunes both 49356 and 42078', () => {
+    const hollowkeeperNodes = [
+      50459, 56651, 38143, 43746, 16460, 24825, 29479, 50469, 32701, 26598, 14658,
+      12253, 32183, 49996, 33463, 58593, 26556, 59657, 18314, 60239, 49356, 42078,
+    ];
+    setStore(make10Build('Ranger', hollowkeeperNodes), 'shared');
+    useWebPobStore.getState().unallocatePassiveNode(60239);
+    const ids = useWebPobStore.getState().build.tree.allocatedNodeIds;
+    expect(ids).toContain(59657);
+    for (const id of [60239, 49356, 42078]) expect(ids).not.toContain(id);
+  });
+
+  it('PoB export/import round-trip preserves cyclic-bridged Aspect of the Sisters (48549) and all prerequisites', () => {
+    const bridgedNodes = sistersFullNodes.filter((id) => id !== 23162 && id !== 47939);
+    const build = make10Build('Witch', bridgedNodes);
+    const code = encodeBuildToPobCode(build);
+    const { build: decoded } = importBuildFromCode(code);
+    const reconciled = reconcilePoe2Unlocks(decoded, decoded, tree10);
+    for (const id of [48549, 53835, 29530, 24344]) {
+      expect(decoded.tree.allocatedNodeIds).toContain(id);
+      expect(reconciled.tree.allocatedNodeIds).toContain(id);
+    }
+    const reach = resolveActiveTreeReachability(reconciled, tree10, { mode: 0 }).reachable;
+    for (const id of [48549, 53835, 29530, 24344]) expect(reach.has(id)).toBe(true);
+  });
+
+  it('Weapon-set interaction: allocates 48549 in ws1 with ws1 prerequisites, preserves bridged ws1 notables on travel refund, and keeps shared prerequisite strictness', () => {
+    const sharedTrunk = [
+      ...sistersTrunkTo28050,
+      ...sistersBranchTo23209,
+      53835,
+      ...sistersBranchTo38463,
+      ...sistersBranchTo49778,
+    ];
+    const ws1PrereqNodes = [23162, 29530, 47939, 24344];
+    const build = make10Build('Witch', sharedTrunk, ws1PrereqNodes);
+
+    // 1. Shared paint mode MUST refuse allocating 48549 when 29530 & 24344 are only in ws1
+    setStore(build, 'shared').togglePassiveNode(48549);
+    expect(useWebPobStore.getState().build.tree.allocatedNodeIds).not.toContain(48549);
+    expect(useWebPobStore.getState().build.tree.weaponSet1NodeIds).not.toContain(48549);
+
+    // 2. Weapon Set 1 paint mode allocates 48549 cleanly into ws1
+    setStore(build, 'set1').togglePassiveNode(48549);
+    let current = useWebPobStore.getState().build;
+    expect(current.tree.allocatedNodeIds).not.toContain(48549);
+    expect(current.tree.weaponSet1NodeIds).toContain(48549);
+
+    // 3. Refunding ws1 travel nodes 23162 and 47939 keeps 48549, 29530, 24344 alive in ws1 and 53835 in shared
+    useWebPobStore.getState().unallocatePassiveNode(23162);
+    useWebPobStore.getState().unallocatePassiveNode(47939);
+    current = useWebPobStore.getState().build;
+    expect(current.tree.allocatedNodeIds).toContain(53835);
+    expect(current.tree.weaponSet1NodeIds).not.toContain(23162);
+    expect(current.tree.weaponSet1NodeIds).not.toContain(47939);
+    for (const id of [48549, 29530, 24344]) {
+      expect(current.tree.weaponSet1NodeIds).toContain(id);
+    }
+
+    // 4. Shared-node strictness: forcing 48549 into shared while 29530/24344 remain in ws1 is rejected by reconcilePoe2Unlocks
+    const invalidSharedForced: Build = {
+      ...current,
+      tree: {
+        ...current.tree,
+        allocatedNodeIds: [...current.tree.allocatedNodeIds, 48549],
+        weaponSet1NodeIds: current.tree.weaponSet1NodeIds.filter((id) => id !== 48549),
+      },
+    };
+    const reconciled = reconcilePoe2Unlocks(invalidSharedForced, invalidSharedForced, tree10);
+    expect(reconciled.tree.allocatedNodeIds).not.toContain(48549);
   });
 });
