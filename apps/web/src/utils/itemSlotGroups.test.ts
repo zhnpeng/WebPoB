@@ -71,7 +71,7 @@ describe('getEquipmentSlotGroupLabel', () => {
     ['armour', 'Armour', '护甲', '護甲'],
     ['accessories', 'Accessories', '首饰', '飾品'],
     ['flasks', 'Flasks', '药剂', '藥劑'],
-    ['charms', 'Charms', '咒符', '咒符'],
+    ['charms', 'Charms', '咒符', '護符'],
     ['grafts', 'Grafts', '移植物', '移植物'],
   ];
 

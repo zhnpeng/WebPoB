@@ -920,6 +920,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
           testId="topbar-ascendancy-select"
           ariaLabel={t(locale, 'topbar.ascendancy')}
           prefixLabel={t(locale, 'topbar.ascendancy')}
+          prefixClassName="hidden 2xl:inline text-zinc-400 hover:text-zinc-200"
           value={build.ascendancyId}
           options={ascendancyOptions}
           onChange={(ascendancyId) => setBuildMeta({ ascendancyId })}
@@ -945,7 +946,10 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
         )}
 
         <div className="flex items-center gap-1 text-xs shrink-0 whitespace-nowrap">
-          <span className="text-zinc-400 shrink-0">{t(locale, 'topbar.level')}</span>
+          <span className="text-zinc-400 shrink-0" title={t(locale, 'topbar.level')}>
+            <span className="hidden 2xl:inline">{t(locale, 'topbar.level')}</span>
+            <span className="2xl:hidden">{uiText(locale, '级', 'Lv', '級')}</span>
+          </span>
           <input
             type="number"
             min={1}
@@ -954,20 +958,23 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
             onChange={(e) =>
               setBuildMeta({ level: Math.max(1, Math.min(100, Number(e.target.value) || 1)) })
             }
-            className="pob-input rounded px-1.5 py-1 text-xs w-12 xl:w-14 text-center shrink-0"
+            className="pob-input rounded px-1.5 py-1 text-xs w-11 2xl:w-14 text-center shrink-0"
           />
         </div>
 
         {build.game === 'poe2' && (
-          <div className="flex items-center gap-1 bg-[#0a0c12] p-0.5 rounded border border-[#252b3d] shrink-0 whitespace-nowrap">
-            <span className="text-[11px] text-zinc-400 px-1">{t(locale, 'topbar.weaponSet')}</span>
+          <div className="flex items-center gap-0.5 2xl:gap-1 bg-[#0a0c12] p-0.5 rounded border border-[#252b3d] shrink-0 whitespace-nowrap">
+            <span className="text-[11px] text-zinc-400 px-1" title={t(locale, 'topbar.weaponSet')}>
+              <span className="hidden 2xl:inline">{t(locale, 'topbar.weaponSet')}</span>
+              <span className="2xl:hidden">{uiText(locale, '武器', 'Set', '武器')}</span>
+            </span>
             {(hasThirdWeaponSetState(build) ? [1, 2, 3] as const : [1, 2] as const).map(ws => (
               <button key={ws} type="button" data-testid={`topbar-weapon-set-${ws}`}
                 aria-pressed={build.activeWeaponSet === ws}
                 aria-label={`${t(locale, 'topbar.weaponSet')} ${getWeaponSetRomanLabel(ws)}`}
                 title={`${t(locale, 'topbar.weaponSet')} ${getWeaponSetRomanLabel(ws)}`}
                 onClick={() => setBuildMeta({ activeWeaponSet: ws })}
-                className={`px-2 py-0.5 text-xs rounded font-semibold cursor-pointer ${build.activeWeaponSet === ws
+                className={`px-1.5 2xl:px-2 py-0.5 text-xs rounded font-semibold cursor-pointer ${build.activeWeaponSet === ws
                   ? ws === 1 ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/40'
                     : ws === 2 ? 'bg-fuchsia-500/25 text-fuchsia-200 border border-fuchsia-400/40'
                       : 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40'

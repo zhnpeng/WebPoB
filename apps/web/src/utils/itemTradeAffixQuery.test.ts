@@ -601,6 +601,9 @@ describe('itemTradeAffixQuery (Rare/Magic item affix-based Trade search)', () =>
       expect(zhTw, `${cat} zh-TW no raw key`).not.toContain('.');
       expect(en, `${cat} en no raw key`).not.toContain('.');
     }
+    expect(formatTradeCategoryLabel('charm', 'zh-CN')).toBe('咒符');
+    expect(formatTradeCategoryLabel('charm', 'zh-TW')).toBe('護符');
+    expect(formatTradeCategoryLabel('charm', 'en')).toBe('Charm');
     // Unknown category falls back gracefully without leaking dot-key
     expect(formatTradeCategoryLabel('future.exotic_slot', 'zh-CN')).toBe('同部位装备');
     expect(formatTradeCategoryLabel('future.exotic_slot', 'zh-TW')).toBe('同部位裝備');
