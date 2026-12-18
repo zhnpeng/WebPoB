@@ -1,3 +1,7 @@
+## v0.9.44 - 2026-12-18
+
+- Set periodic draft autosave snapshot interval to 2 minutes
+
 ## v0.9.43 - 2026-12-18
 
 - Disable background update probing, harden P0 reload/SW safety with AST guard, and add one-click Save + Ctrl/Cmd+S
