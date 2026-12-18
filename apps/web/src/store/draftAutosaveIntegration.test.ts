@@ -260,13 +260,19 @@ describe('draftAutosave store integration (Issue #41)', () => {
       const snaps = await listDraftSnapshots();
       expect(snaps.some((s) => s.reason === 'before-reload' && s.build.config.powerCharges === 11)).toBe(true);
 
-      // Verify beforeunload does NOT call preventDefault
+      // Verify beforeunload/pagehide do NOT call preventDefault AND do NOT resurrect
+      // an explicitly cleared localStorage key when nothing changed since last persist.
+      localStorage.clear();
       const preventDefault = vi.fn();
       const evt = { preventDefault } as unknown as Event;
       for (const fn of listeners.get('beforeunload') ?? []) {
         fn(evt);
       }
+      for (const fn of listeners.get('pagehide') ?? []) {
+        fn(evt);
+      }
       expect(preventDefault).not.toHaveBeenCalled();
+      expect(localStorage.getItem('webpob_state_v1')).toBeNull();
     } finally {
       cleanup();
     }

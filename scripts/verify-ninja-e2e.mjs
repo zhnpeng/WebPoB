@@ -3601,7 +3601,7 @@ async function verifyItemsGroupingAndStructuredWorkbench(port, viewport) {
     // The finished delta wraps the equip button onto a new line on mobile. Wait before measuring its click point.
     await waitForBrowser(cdp, `(() => {
       const delta = document.querySelector('[data-testid="rare-workbench"] [aria-live="polite"]')?.textContent;
-      return delta?.includes('ΔDPS') && delta.includes('ΔEHP');
+      return delta?.includes('ΔDPS') && (delta.includes('ΔEHP') || delta.includes('Δ有效血池'));
     })()`, 'Corrupted Breach Ring worker preview');
     const ringDraft = await cdp.evaluate(`(() => {
       const filled = kind => document.querySelectorAll('[data-testid^="workbench-' + kind + '-slot-"] button[aria-pressed]').length;

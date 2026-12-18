@@ -250,6 +250,8 @@ function writeLocalStorageState(build: Build, locale: Locale): { ok: boolean; er
   }
 }
 
+let lastPersistedBrowserKey: string | null = null;
+
 function persistToBrowserStorage(
   build: Build,
   locale: Locale,
@@ -257,6 +259,9 @@ function persistToBrowserStorage(
   const lsResult = writeLocalStorageState(build, locale);
   const tabOk = writeTabDraft(build, locale, { storageFallback: !lsResult.ok });
   const savedAt = Date.now();
+  if (lsResult.ok || tabOk) {
+    lastPersistedBrowserKey = `${computeBuildFingerprint(build)}|${locale}`;
+  }
   return {
     status: lsResult.ok ? 'saved' : 'fallback-idb',
     savedAt,
@@ -440,6 +445,7 @@ function loadInitialBuild(): {
 
 const initial = loadInitialBuild();
 let lastSavedSnapshotFingerprint: string | null = computeBuildFingerprint(initial.build);
+lastPersistedBrowserKey = `${lastSavedSnapshotFingerprint}|${initial.locale}`;
 let autosaveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
 function clearAutosaveDebounce(): void {
@@ -2290,6 +2296,28 @@ export function installDraftAutosaveLifecycle(): () => void {
       }
     };
 
+    const passiveLifecycleFlush = () => {
+      clearAutosaveDebounce();
+      const { build, locale } = useWebPobStore.getState();
+      const fp = computeBuildFingerprint(build);
+      const browserKey = `${fp}|${locale}`;
+      // Never resurrect an explicitly cleared localStorage key during page unload when
+      // the latest in-memory build was already persisted synchronously on commit.
+      if (browserKey !== lastPersistedBrowserKey) {
+        const res = persistToBrowserStorage(build, locale);
+        useWebPobStore.setState({
+          autosaveStatus: res.status,
+          lastAutosavedAt: res.savedAt,
+          autosaveError: res.error,
+        });
+      }
+      if (fp !== lastSavedSnapshotFingerprint) {
+        void saveDraftSnapshot(build, 'before-reload').then((rec) => {
+          if (rec) lastSavedSnapshotFingerprint = rec.fingerprint;
+        });
+      }
+    };
+
     const unregisterFlushHook = registerDraftFlushHook(syncFlushForReload);
 
     const periodicTimer =
@@ -2307,15 +2335,15 @@ export function installDraftAutosaveLifecycle(): () => void {
 
     const onVisibilityChange = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-        syncFlushForReload();
+        passiveLifecycleFlush();
       }
     };
     const onPageHide = () => {
-      syncFlushForReload();
+      passiveLifecycleFlush();
     };
     const onBeforeUnload = () => {
       // Flush-only: intentionally do NOT call event.preventDefault() or set returnValue.
-      syncFlushForReload();
+      passiveLifecycleFlush();
     };
 
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
