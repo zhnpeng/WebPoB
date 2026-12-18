@@ -180,7 +180,12 @@ describe('desktop workspace chrome SSR', () => {
     expect(html).toMatch(/^<header class="h-12 /);
     expect(html).not.toContain('md:h-14');
     expect(html).toContain('data-testid="topbar-class-select"');
+    expect(html).toContain('data-testid="topbar-save-btn"');
+    expect(html).toContain('data-testid="autosave-status-btn"');
+    expect(html).toContain('data-testid="topbar-more-btn"');
     expect(html).toContain('data-testid="mobile-topbar-feedback-btn"');
+    expect(html).not.toContain('hidden 2xl:inline');
+    expect(html).not.toContain('hidden 2xl:block');
     expect(html).toMatch(/<div role="alert"[^>]*>Synthetic tree version warning<\/div>/);
   });
 
