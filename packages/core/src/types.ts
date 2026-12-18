@@ -96,6 +96,9 @@ export const ModFlag = {
   Quarterstaff: 1 << 21,
   Talisman: 1 << 22,
   WeaponMelee: 1 << 23,
+  Spear: 1 << 24,
+  Flail: 1 << 25,
+  TrapTool: 1 << 26,
 } as const;
 
 export const KeywordFlag = {
@@ -156,6 +159,8 @@ export type ModTag =
   | { type: 'SkillId'; skillId: string; neg?: boolean }
   | { type: 'SkillPart'; skillPart?: number | string; skillPartList?: Array<number | string>; neg?: boolean }
   | { type: 'SlotName'; slotName?: string; slotNameList?: string[]; neg?: boolean }
+  | { type: 'SlotNumber'; num: number; neg?: boolean }
+  | { type: 'InSlot'; slotName?: string; neg?: boolean }
   | { type: 'ActorCondition'; actor?: string; var?: string; varList?: string[]; neg?: boolean }
   | { type: 'ItemCondition'; itemSlot: string; bothSlots?: boolean; allSlots?: boolean; excludeSelf?: boolean; searchCond?: string; rarityCond?: string; corruptedCond?: boolean; shaperCond?: boolean; elderCond?: boolean; nameCond?: string; neg?: boolean }
   | { type: 'ModFlagOr'; modFlags: number; neg?: boolean }
@@ -533,8 +538,10 @@ export interface WeaponBaseStats {
   elementalDamage?: Partial<Record<'Fire' | 'Cold' | 'Lightning' | 'Chaos', [number, number]>>;
   attacksPerSecond: number;
   critChance: number;
-  weaponType: 'Sword' | 'Axe' | 'Mace' | 'Bow' | 'Wand' | 'Staff' | 'Dagger' | 'Claw' | 'Crossbow' | 'Quarterstaff' | 'Talisman' | 'Trap' | 'Spear';
+  weaponType: 'Sword' | 'Axe' | 'Mace' | 'Bow' | 'Wand' | 'Staff' | 'Dagger' | 'Claw' | 'Crossbow' | 'Quarterstaff' | 'Talisman' | 'Trap' | 'Spear' | 'Flail';
   twoHanded: boolean;
+  /** Crossbow local reload time in seconds (scaled by local AttackSpeed + local ReloadSpeed). */
+  reloadTime?: number;
 }
 
 export interface ArmourBaseStats {
@@ -543,6 +550,33 @@ export interface ArmourBaseStats {
   energyShield?: number;
   blockChance?: number;
   ward?: number;
+}
+
+export type ItemModBucket = 'buff' | 'enchant' | 'rune' | 'classRequirement' | 'implicit' | 'explicit';
+
+/**
+ * Structured per-line item modifier provenance mirroring PathOfBuilding-PoE2's `ModLine` buckets.
+ * Optional alongside flat `implicits[]` / `explicits[]` for 100% backward compatibility.
+ */
+export interface ItemModLine {
+  line: string;
+  bucket: ItemModBucket;
+  crafted?: boolean;
+  fractured?: boolean;
+  desecrated?: boolean;
+  mutated?: boolean;
+  bonded?: boolean;
+  unscalable?: boolean;
+  modTags?: string[];
+  corruptedRange?: number;
+}
+
+export interface ItemGrantedSkillRef {
+  name: string;
+  level: number;
+  skillId?: string;
+  noReservation?: boolean;
+  noSupports?: boolean;
 }
 
 export interface Item {
@@ -559,27 +593,43 @@ export interface Item {
   sockets?: string;
   /** Total socket count parsed from `Sockets:` header (e.g. `S S S S S` -> 5, `R-G-B-W` -> 4). */
   socketCount?: number;
+  /** PoE 2 item jewel sockets parsed from `Sockets: J ...`, kept separate from rune sockets `S`. */
+  jewelSocketCount?: number;
   /** Number of filled sockets (PoE 2 Runes / Soul Cores / rune implicits, clamped to `socketCount`). */
   filledSocketCount?: number;
   /** Ordered list of socketed PoE 2 Runes / Soul Cores (`Rune:` lines, preserving duplicates). */
   runes?: string[];
-  /** Jewellery Catalyst type (`Catalyst:` header, e.g. `Abrasive`, `Fertile`). */
+  /** Jewellery Catalyst type (`Catalyst:` header, e.g. `Flesh`, `Abrasive`, `Fertile`). */
   catalyst?: string;
   /** Jewellery Catalyst quality (`CatalystQuality:` header, e.g. `20`). */
   catalystQuality?: number;
   levelReq?: number;
   /** Crafting item level, independent of the level requirement. */
   itemLevel?: number;
+  /** PoE 2 inherent base Spirit property (e.g. Sceptres), kept separate from global implicits. */
+  spiritBase?: number;
+  /** PoE 2 belt `Charm Slots: N` property. */
+  charmSlots?: number;
   weaponStats?: WeaponBaseStats;
   armourStats?: ArmourBaseStats;
   /** Canonical English implicit mod lines. */
   implicits: string[];
   /** Canonical English explicit mod lines. */
   explicits: string[];
+  /** Structured 6-bucket mod provenance (populated by itemParser & canonical importers). */
+  modLines?: ItemModLine[];
+  /** Structured item-granted skills preserved across importers and XML export. */
+  grantedSkills?: ItemGrantedSkillRef[];
   /** Optional raw source text (EN or ZH) preserved for tooltip/export. */
   rawText?: string;
   /** Whether the item is Corrupted (or Twice Corrupted in PoE 2). */
   corrupted?: boolean;
+  /** Whether the item is Twice Corrupted in PoE 2. */
+  doubleCorrupted?: boolean;
+  /** Whether the item is Sanctified in PoE 2. */
+  sanctified?: boolean;
+  /** Whether the item is Mirrored. */
+  mirrored?: boolean;
   /** Selected unique variant index (PoB `<Item variant="N">` / `Selected Variant: N`). */
   variant?: number;
   /** Selected unique variant index when specified in PoB item text (`Selected Variant: N`). */
