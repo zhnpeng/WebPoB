@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.42",
+      "tag": "v0.9.42",
+      "commit": "bf04e31",
+      "deploymentId": "243b5b8d-8ee0-4518-b7a9-918d7beaa2e7",
+      "previewUrl": "https://243b5b8d.webpob.pages.dev",
+      "branch": "main",
+      "notes": "PoE 2 item parsing, canonical importers, local stats/charms & ModParser overhaul, plus zh-TW and TopBar polish",
+      "status": "active",
+      "deployedAt": "2026-12-18T09:39:31.891Z"
+    },
+    {
       "version": "0.9.41",
       "tag": "v0.9.41",
       "commit": "4a793d9",
@@ -11,7 +22,7 @@
       "previewUrl": "https://acbb3821.webpob.pages.dev",
       "branch": "main",
       "notes": "Fix Issue #41: eliminate silent auto-reload on stale assets and add multi-layer draft autosave & recovery",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-18T08:42:47.162Z"
     },
     {
@@ -1070,5 +1081,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-18T08:42:47.162Z"
+  "updatedAt": "2026-12-18T09:39:31.891Z"
 }
