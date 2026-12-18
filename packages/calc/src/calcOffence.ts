@@ -1216,6 +1216,31 @@ export function computeGroupOffence(
     }
   }
 
+  // PoE 2 1.0 Fist Of Kalguur support: Runically Boosted Slams gain 20% Damage as Extra Physical
+  if (
+    build.game === 'poe2' &&
+    compatibleSupportNames.has('fist of kalguur') &&
+    effectiveSkillTypeSet.has('slam') &&
+    !effectiveSkillTypeSet.has('channel')
+  ) {
+    skillDb.addMod({
+      name: 'Condition:RunicallyBoosted',
+      type: 'FLAG',
+      value: true,
+      flags: 0,
+      keywordFlags: 0,
+      source: 'Support: Fist Of Kalguur',
+    });
+    skillDb.addMod({
+      name: 'DamageGainAsPhysical',
+      type: 'BASE',
+      value: 20,
+      flags: 0,
+      keywordFlags: 0,
+      source: 'Support: Fist Of Kalguur',
+    });
+  }
+
   // Sync skill-injected `Multiplier:*` BASE mods and `Condition:*` FLAG mods into skillDb's eval context
   // (e.g. Blade Vortex `Multiplier:BladeVortexBlade`, `Condition:HaveBladeVortex`, brand/stage part multipliers)
   for (const [mKey] of skillDb.entriesByPrefix('Multiplier:')) {
@@ -1226,16 +1251,92 @@ export function computeGroupOffence(
       skillDb.setMultiplier(varName, mVal);
     }
   }
+  const isPoe2WarcryMaxHit =
+    build.game === 'poe2' && String(build.config.rawInputs?.warcryMode ?? 'AVERAGE').toUpperCase() === 'MAX';
+  const hasPoe2MaxBoostedFlag =
+    build.game === 'poe2' &&
+    (skillDb.flag('MaxBoostedUptimeRatio', flags, kwFlags) ||
+      skillDb.flag('MaxEmpoweredUptimeRatio', flags, kwFlags));
+  const hasPoe2MaxVampiricFlag =
+    build.game === 'poe2' && skillDb.flag('MaxVampiricBoostUptime', flags, kwFlags);
+  const rawCfgInputs = build.config.rawInputs;
+  const isDeferredPeriodicBoostCond = (condName: string): boolean => {
+    if (build.game !== 'poe2' || isPoe2WarcryMaxHit) return false;
+    if (condName === 'AncestrallyBoosted') {
+      return (
+        !hasPoe2MaxBoostedFlag &&
+        rawCfgInputs?.conditionAncestrallyBoosted !== true &&
+        (skillDb.sum('BASE', 'FistOfWarCooldown', flags, kwFlags) > 0 ||
+          skillDb.sum('BASE', 'AncestralCallCooldown', flags, kwFlags) > 0 ||
+          skillDb.flag('AncestralEmpowerment', flags, kwFlags))
+      );
+    }
+    if (condName === 'VampiricallyBoosted') {
+      return (
+        !hasPoe2MaxBoostedFlag &&
+        !hasPoe2MaxVampiricFlag &&
+        rawCfgInputs?.conditionVampiricallyBoosted !== true &&
+        skillDb.sum('BASE', 'VampiricBoostCooldown', flags, kwFlags) > 0
+      );
+    }
+    if (condName === 'HolyflameBoosted') {
+      return (
+        !hasPoe2MaxBoostedFlag &&
+        rawCfgInputs?.conditionHolyflameBoosted !== true &&
+        skillDb.sum('BASE', 'HolyflameBoostCooldown', flags, kwFlags) > 0
+      );
+    }
+    return false;
+  };
   for (const [cKey] of skillDb.entriesByPrefix('Condition:')) {
     const condName = cKey.slice('Condition:'.length);
-    if (!condName) continue;
+    if (!condName || isDeferredPeriodicBoostCond(condName)) continue;
     if (skillDb.flag(cKey, flags, kwFlags)) {
       skillDb.setCondition(condName, true);
     }
   }
-  // Upstream PoB2 CalcSetup.lua:1032: Ancestrally Boosted skills count as Empowered.
-  if (build.game === 'poe2' && skillDb.getEvalContext().conditions.AncestrallyBoosted) {
-    skillDb.setCondition('Empowered', true);
+  // PoE 2 1.0 core rule: all Boosted skills (Ancestral, Vampiric, Holyflame, Lunaris, Runic)
+  // count as Boosted -> Empowered -> EmpoweredAttack (for Attacks), and Empowered FLAG (Mana Tempest / Unleash) syncs in.
+  if (build.game === 'poe2') {
+    if (skillDb.flag('Empowered', flags, kwFlags)) {
+      skillDb.setCondition('Empowered', true);
+    }
+    const conds = skillDb.getEvalContext().conditions;
+    const isAnyBoosted = Boolean(
+      conds.Boosted ||
+      (!isDeferredPeriodicBoostCond('AncestrallyBoosted') && conds.AncestrallyBoosted) ||
+      (!isDeferredPeriodicBoostCond('VampiricallyBoosted') && conds.VampiricallyBoosted) ||
+      (!isDeferredPeriodicBoostCond('HolyflameBoosted') && conds.HolyflameBoosted) ||
+      conds.LunarisBoosted ||
+      conds.RunicallyBoosted,
+    );
+    if (isAnyBoosted) {
+      skillDb.setCondition('Boosted', true);
+      skillDb.setCondition('Empowered', true);
+    }
+    if ((skillDb.getEvalContext().conditions.Empowered || skillDb.flag('Empowered', flags, kwFlags)) && isAttack) {
+      skillDb.setCondition('EmpoweredAttack', true);
+    }
+    // Second pass: sync derived Condition:* mods gated on Boosted / Empowered / EmpoweredAttack
+    // (e.g. For Battle Condition:Onslaught / Condition:CanGainOnslaught, For Honour Condition:CanGainGlory)
+    for (const [cKey] of skillDb.entriesByPrefix('Condition:')) {
+      const condName = cKey.slice('Condition:'.length);
+      if (!condName || isDeferredPeriodicBoostCond(condName) || skillDb.getEvalContext().conditions[condName]) continue;
+      if (skillDb.flag(cKey, flags, kwFlags)) {
+        skillDb.setCondition(condName, true);
+      }
+    }
+    if (
+      skillDb.getEvalContext().conditions.Onslaught &&
+      !skillDb.calcStat('Speed', flags, kwFlags).sources.some((s) => /onslaught|thrillsteel/i.test(s.source))
+    ) {
+      const onslaughtEffInc = skillDb.sum('INC', ['OnslaughtEffect', 'BuffEffectOnSelf'], flags, kwFlags);
+      const onslaughtVal = Math.floor(20 * Math.max(0, 1 + onslaughtEffInc / 100) + 1e-9);
+      if (onslaughtVal > 0) {
+        skillDb.addMod({ name: 'Speed', type: 'INC', value: onslaughtVal, flags: ModFlag.Attack, keywordFlags: 0, source: 'Onslaught' });
+        skillDb.addMod({ name: 'Speed', type: 'INC', value: onslaughtVal, flags: ModFlag.Spell, keywordFlags: 0, source: 'Onslaught' });
+      }
+    }
   }
 
   const linkedSnipe = build.game === 'poe1' && activeDef.id !== 'poe1_snipe'
@@ -2001,6 +2102,30 @@ export function computeGroupOffence(
       if (pConds[pKey] || eConds[eKey]) ailmentTypes++;
     }
     yokeTakenInc = yokePerAilment * ailmentTypes;
+  }
+  if (build.game === 'poe2') {
+    const enemyIntimidated = Boolean(
+      build.config.enemyIntimidated ||
+      build.config.rawInputs?.conditionEnemyIntimidated ||
+      groupEnemyDb.getEvalContext().conditions.Intimidated,
+    );
+    if (enemyIntimidated) {
+      const intimidateEffectInc = skillDb.sum('INC', 'IntimidateEffect', flags, kwFlags);
+      if (intimidateEffectInc !== 0) {
+        const scaledIntimidate = Math.floor(10 * Math.max(0, 1 + intimidateEffectInc / 100) + 1e-9);
+        const intimidateDelta = scaledIntimidate - 10;
+        if (intimidateDelta !== 0) {
+          groupEnemyDb.addMod({
+            name: 'DamageTaken',
+            type: 'INC',
+            value: intimidateDelta,
+            flags: 0,
+            keywordFlags: 0,
+            source: 'Intimidate Effect',
+          });
+        }
+      }
+    }
   }
   const enemyGlobalDmgTakenInc =
     groupEnemyDb.sum('INC', 'DamageTaken', flags, kwFlags) +

@@ -963,7 +963,15 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
     }
   }
 
-  // PoE 2 Uptime Scaled Infernal Cry & Empowered / Ancestrally Boosted Attacks (`CalcOffence.lua:3458-3780`)
+  // PoE 2 Uptime Scaled Warcries & Empowered / Boosted Attacks (`CalcOffence.lua:3458-3780`)
+  const EMPOWERED_GAIN_STAT_NAMES = [
+    'DamageGainAsFire', 'DamageGainAsCold', 'DamageGainAsLightning', 'DamageGainAsChaos', 'DamageGainAsPhysical',
+    'PhysicalDamageGainAsFire', 'PhysicalDamageGainAsCold', 'PhysicalDamageGainAsLightning', 'PhysicalDamageGainAsChaos',
+    'FireDamageGainAsCold', 'FireDamageGainAsLightning', 'FireDamageGainAsChaos',
+    'ColdDamageGainAsFire', 'ColdDamageGainAsLightning', 'ColdDamageGainAsChaos',
+    'LightningDamageGainAsFire', 'LightningDamageGainAsCold', 'LightningDamageGainAsChaos',
+    'ElementalDamageGainAsFire', 'ElementalDamageGainAsCold', 'ElementalDamageGainAsLightning', 'ElementalDamageGainAsChaos',
+  ] as const;
   const isPoe2ExertableMelee =
     build.game === 'poe2' &&
     isAttack &&
@@ -973,8 +981,90 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
     !effectiveSkillTypeSet.has('otherthingusesskill') &&
     activeNameLower !== 'mace strike';
   if (isPoe2ExertableMelee) {
-    let infernalCryGem: { def: GemDefinition; level: number; quality: number; extraCdr: number; cdrMore: number; weaponSet: WeaponSetId } | undefined;
+    type Poe2WarcryEntry = {
+      def: GemDefinition;
+      level: number;
+      quality: number;
+      extraCdr: number;
+      cdrMore: number;
+      weaponSet: WeaponSetId;
+      isAncestralCry?: boolean;
+    };
+    const isSlamBoostEligible =
+      effectiveSkillTypeSet.has('slam') &&
+      // A slam's secondary projectile does not inherit its melee boost.
+      !((flags & ModFlag.Projectile) !== 0 && (flags & ModFlag.Melee) === 0) &&
+      !effectiveSkillTypeSet.has('vaal') &&
+      !effectiveSkillTypeSet.has('otherthingusesskill');
+    const isStrikeBoostEligible =
+      effectiveSkillTypeSet.has('strike') &&
+      !((flags & ModFlag.Projectile) !== 0 && (flags & ModFlag.Melee) === 0) &&
+      !effectiveSkillTypeSet.has('vaal') &&
+      !effectiveSkillTypeSet.has('otherthingusesskill');
+    const isShieldAttackEligible =
+      isShieldOffHandAttack ||
+      effectiveSkillTypeSet.has('shieldskill') ||
+      effectiveSkillTypeSet.has('requiresshield');
+    let infernalCryGem: Poe2WarcryEntry | undefined;
+    const otherWarcryGems: Poe2WarcryEntry[] = [];
+    const OTHER_EMPOWER_WARCRY_IDS = new Set([
+      'poe2_intimidate',
+      'poe2_seismiccry',
+      'poe2_fortifyingcry',
+      'poe2_ancestralcry',
+      'poe2_ferociousroar',
+      'poe2_wolfarctichowl',
+    ]);
     const thirdSetAllowed = build.activeWeaponSet === 3 || hasPoe2AdditionalWeaponSet(build);
+    const buildWarcryEntry = (
+      grp: Build['skills'][number],
+      validCrySets: WeaponSetId[] | null,
+      cryInst: Build['skills'][number]['gems'][number],
+      cryDef: GemDefinition,
+      isAncestralCry = false,
+    ): Poe2WarcryEntry => {
+      let extraCdr = 0;
+      let cdrMore = 1;
+      const gemBonus = resolveGemBonuses(cryDef, baseBuses.playerDb, []);
+      const roar = cryInst.gemId !== 'poe2_ferociousroar'
+        ? grp.gems.find((gem) => gem.enabled && gem.gemId === 'poe2_ferociousroar')
+        : undefined;
+      const roarWeaponSet = roar ? [build.activeWeaponSet, ...ALL_WEAPON_SETS.filter(set => set !== build.activeWeaponSet && (set !== 3 || thirdSetAllowed))]
+        .find((set) => {
+          if (validCrySets && !validCrySets.includes(set)) return false;
+          const item = getActiveWeapons({ ...build, activeWeaponSet: set }).main;
+          return /\btalisman\b/i.test(item?.baseName ?? '');
+        }) : undefined;
+      if (roar && roarWeaponSet) {
+        const roarDef = getGemById('poe2', roar.gemId)!;
+        const bonus = resolveGemBonuses(roarDef, baseBuses.playerDb, []);
+        extraCdr += Math.trunc(2 * (roar.quality + bonus.qualityBonus));
+      }
+      for (const sg of grp.gems) {
+        if (!sg.enabled) continue;
+        const sd = getGemById('poe2', sg.gemId);
+        if (!sd || sd.category !== 'support') continue;
+        for (const mod of sd.compiledMods ?? []) {
+          if (mod.name !== 'CooldownRecovery' || typeof mod.value !== 'number') continue;
+          if (mod.type === 'INC') extraCdr += mod.value;
+          if (mod.type === 'MORE') cdrMore *= 1 + mod.value / 100;
+        }
+      }
+      const resolvedCryWeaponSet: WeaponSetId =
+        roarWeaponSet ??
+        (validCrySets
+          ? (validCrySets.includes(build.activeWeaponSet) ? build.activeWeaponSet : validCrySets[0]!)
+          : build.activeWeaponSet);
+      return {
+        def: cryDef,
+        level: cryInst.level + gemBonus.levelBonus,
+        quality: cryInst.quality + gemBonus.qualityBonus,
+        extraCdr,
+        cdrMore,
+        weaponSet: resolvedCryWeaponSet,
+        isAncestralCry,
+      };
+    };
     for (const grp of build.skills) {
       if (!grp.enabled) continue;
       const grpSlotSet = getWeaponSetForSlot(grp.slot);
@@ -987,45 +1077,35 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
       if (validCrySets && validCrySets.length === 0) {
         continue;
       }
-      const icInst = grp.gems.find((g) => {
-        if (!g.enabled) return false;
+      if (!infernalCryGem) {
+        const icInst = grp.gems.find((g) => {
+          if (!g.enabled) return false;
+          const d = getGemById('poe2', g.gemId);
+          return Boolean(d && d.name.en.trim().toLowerCase() === 'infernal cry');
+        });
+        if (icInst) {
+          infernalCryGem = buildWarcryEntry(grp, validCrySets, icInst, getGemById('poe2', icInst.gemId)!);
+        }
+      }
+      const hasHumanWarcryInGroup = grp.gems.some((g) => {
+        if (!g.enabled || g.gemId === 'poe2_ferociousroar') return false;
         const d = getGemById('poe2', g.gemId);
-        return Boolean(d && d.name.en.trim().toLowerCase() === 'infernal cry');
+        return Boolean(
+          d &&
+          (d.name.en.trim().toLowerCase() === 'infernal cry' ||
+            (OTHER_EMPOWER_WARCRY_IDS.has(d.id) && d.id !== 'poe2_wolfarctichowl')),
+        );
       });
-      if (icInst) {
-        const icDef = getGemById('poe2', icInst.gemId)!;
-        let extraCdr = 0;
-        let cdrMore = 1;
-        const gemBonus = resolveGemBonuses(icDef, baseBuses.playerDb, []);
-        const roar = grp.gems.find((gem) => gem.enabled && gem.gemId === 'poe2_ferociousroar');
-        const roarWeaponSet = roar ? [build.activeWeaponSet, ...ALL_WEAPON_SETS.filter(set => set !== build.activeWeaponSet && (set !== 3 || thirdSetAllowed))]
-          .find((set) => {
-            if (validCrySets && !validCrySets.includes(set)) return false;
-            const item = getActiveWeapons({ ...build, activeWeaponSet: set }).main;
-            return /\btalisman\b/i.test(item?.baseName ?? '');
-          }) : undefined;
-        if (roar && roarWeaponSet) {
-          const roarDef = getGemById('poe2', roar.gemId)!;
-          const bonus = resolveGemBonuses(roarDef, baseBuses.playerDb, []);
-          extraCdr += Math.trunc(2 * (roar.quality + bonus.qualityBonus));
-        }
-        for (const sg of grp.gems) {
-          if (!sg.enabled) continue;
-          const sd = getGemById('poe2', sg.gemId);
-          if (!sd || sd.category !== 'support') continue;
-          for (const mod of sd.compiledMods ?? []) {
-            if (mod.name !== 'CooldownRecovery' || typeof mod.value !== 'number') continue;
-            if (mod.type === 'INC') extraCdr += mod.value;
-            if (mod.type === 'MORE') cdrMore *= 1 + mod.value / 100;
-          }
-        }
-        const resolvedCryWeaponSet: WeaponSetId =
-          roarWeaponSet ??
-          (validCrySets
-            ? (validCrySets.includes(build.activeWeaponSet) ? build.activeWeaponSet : validCrySets[0]!)
-            : build.activeWeaponSet);
-        infernalCryGem = { def: icDef, level: icInst.level + gemBonus.levelBonus, quality: icInst.quality + gemBonus.qualityBonus, extraCdr, cdrMore, weaponSet: resolvedCryWeaponSet };
-        break;
+      for (const g of grp.gems) {
+        if (!g.enabled || g.gemId === activeDef.id) continue;
+        if (!OTHER_EMPOWER_WARCRY_IDS.has(g.gemId)) continue;
+        if (g.gemId === 'poe2_ferociousroar' && hasHumanWarcryInGroup) continue;
+        if (g.gemId === 'poe2_seismiccry' && !effectiveSkillTypeSet.has('slam')) continue;
+        if (g.gemId === 'poe2_fortifyingcry' && !isShieldAttackEligible) continue;
+        if (g.gemId === 'poe2_ancestralcry' && !(isSlamBoostEligible || isStrikeBoostEligible)) continue;
+        const cryDef = getGemById('poe2', g.gemId);
+        if (!cryDef) continue;
+        otherWarcryGems.push(buildWarcryEntry(grp, validCrySets, g, cryDef, g.gemId === 'poe2_ancestralcry'));
       }
     }
     const fixedAttackTime = offHandAttackTimeMs ??
@@ -1068,18 +1148,13 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
     const cooldownRecovery = Math.max(0.1, (1 + skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags) / 100) *
       skillDb.more('CooldownRecovery', flags, kwFlags));
     const useRate = skillCooldown > 0 ? Math.min(estAtkSpd, cooldownRecovery / skillCooldown) : estAtkSpd;
-    let infernalUptime = 0;
-    if (infernalCryGem) {
-      const icLv = Math.min(40, Math.max(1, infernalCryGem.level));
-      const lvEntry = resolveGemLevelEntry(infernalCryGem.def, icLv);
-      const icCmods = lvEntry?.compiledMods ?? infernalCryGem.def.compiledMods ?? [];
-      const basePerPower =
-        (icCmods.find((m) => m.name === 'InfernalExtraFireDamageMultiplier' && typeof m.value === 'number')?.value as number | undefined) ??
-        29 + icLv;
-      const qualPerPower = Math.trunc(Math.max(0, infernalCryGem.quality) * 0.5);
-      // PoB2 CalcPerform.lua:1413 & CalcOffence.lua:3504: InfernalExtraFireDamage = base + quality (not scaled by power/10)
-      const infernalExtraFire = basePerPower + qualPerPower;
-      const baseCd = typeof infernalCryGem.def.skillData?.cooldown === 'number' ? infernalCryGem.def.skillData.cooldown : 8;
+    const isWarcryMaxHit = Boolean(
+      skillDb.flag('Condition:WarcryMaxHit') ||
+        skillDb.getEvalContext().conditions.WarcryMaxHit ||
+        String(build.config.rawInputs?.warcryMode ?? '').toUpperCase() === 'MAX',
+    );
+    let computeWarcryUptime: ((cry: Poe2WarcryEntry, isInfernal: boolean) => number) | undefined;
+    if (infernalCryGem || otherWarcryGems.length > 0) {
       const cryDb = baseBuses.playerDb;
       const warcryKeywords = KeywordFlag.Warcry;
       const speedStats = ['WarcrySpeed', 'Speed'];
@@ -1087,7 +1162,10 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
       const cryTree = getTreeForGame(build.game, build.tree.treeVersion);
       const crySmallPassiveMult = computeSmallPassiveEffectMultiplier(build.tree.allocatedNodeIds
         .map((id) => cryTree.nodes[id]).filter((node): node is PassiveNode => Boolean(node)));
+      const passiveDbCache = new Map<WeaponSetId, ModDB>();
       const passiveDbForSet = (weaponSet: WeaponSetId) => {
+        const cached = passiveDbCache.get(weaponSet);
+        if (cached) return cached;
         const passiveDb = new ModDB();
         const shared = new Set(build.tree.allocatedNodeIds);
         const ids = getWeaponSetNodeIds(build.tree, weaponSet);
@@ -1099,28 +1177,11 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
           passiveDb.addMods(node.kind === 'small' && !node.ascendancyId
             ? scaleSmallPassiveMods(mods, crySmallPassiveMult) : mods);
         }
+        passiveDbCache.set(weaponSet, passiveDb);
         return passiveDb;
       };
       const activePassives = passiveDbForSet(build.activeWeaponSet);
-      // SkillsTab:GetSocketGroupWeaponSet uses the matched group's resolved weapon set.
-      const cryWeaponSet = infernalCryGem.weaponSet;
-      const passives = passiveDbForSet(cryWeaponSet);
-      const warcrySpdInc = cryDb.sum('INC', speedStats, 0, warcryKeywords) -
-        activePassives.sum('INC', speedStats, 0, warcryKeywords) + passives.sum('INC', speedStats, 0, warcryKeywords);
-      const cdrInc = cryDb.sum('INC', cdrStats, 0, warcryKeywords) + infernalCryGem.extraCdr -
-        activePassives.sum('INC', cdrStats, 0, warcryKeywords) + passives.sum('INC', cdrStats, 0, warcryKeywords);
       const hasWarcryNoCooldown = skillDb.flag('WarcryNoCooldown');
-      const rawIcCd = baseCd / Math.max(0.1, (1 + cdrInc / 100) * infernalCryGem.cdrMore);
-      const effIcCd = hasWarcryNoCooldown ? 0 : Math.ceil(rawIcCd / 0.033 - 1e-9) * 0.033;
-      const effIcCast = (infernalCryGem.def.castTime ?? 0.8) / Math.max(0.1, 1 + warcrySpdInc / 100);
-      // PoB2 CalcPerform.lua:2201-2211 & CalcOffence.lua:3487,3505:
-      // baseEmpowers = floor(min(warcryPower, 50) / 10); Boss/Pinnacle grants 20 WarcryPower (2 empowers), Normal=0.
-      // When baseEmpowers > 0, add ExtraEmpoweredAttacks (`Echoing Cry` / tree). WarcryMaxHit (`warcryMode=MAX`) forces 100%.
-      const isWarcryMaxHit = Boolean(
-        skillDb.flag('Condition:WarcryMaxHit') ||
-          skillDb.getEvalContext().conditions.WarcryMaxHit ||
-          String(build.config.rawInputs?.warcryMode ?? '').toUpperCase() === 'MAX',
-      );
       const warcryPowerOverride = skillDb.override('WarcryPower');
       const baseBossPower = build.config.enemyIsBoss !== 'None' ? 20 : 0;
       const rawWarcryPower =
@@ -1131,21 +1192,48 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
                 Math.max(0, 1 + skillDb.sum('INC', 'WarcryPower') / 100),
               skillDb.sum('BASE', 'MinimumWarcryPower'),
             );
-      const basePowerEmpowers = Math.floor(Math.min(50, Math.max(0, rawWarcryPower)) / 10);
-      const directInfernalEmpowers = skillDb.sum('BASE', 'NumInfernalEmpowers');
-      const totalEmpowers =
-        basePowerEmpowers + directInfernalEmpowers > 0
-          ? (basePowerEmpowers +
-              directInfernalEmpowers +
-              skillDb.sum('BASE', 'ExtraEmpoweredAttacks')) *
-            skillDb.more('ExtraEmpoweredAttacks')
-          : 0;
+      const extraEmpowers = skillDb.sum('BASE', 'ExtraEmpoweredAttacks');
+      const extraEmpowersMore = skillDb.more('ExtraEmpoweredAttacks');
       const storedUses = Math.max(1, 1 + skillDb.sum('BASE', 'AdditionalCooldownUses'));
-      infernalUptime = isWarcryMaxHit
-        ? 1
-        : useRate > 0 && totalEmpowers > 0
-          ? Math.min(1, Math.min((totalEmpowers / useRate) / Math.max(0.1, effIcCd + effIcCast), 1) * storedUses)
-          : 0;
+      computeWarcryUptime = (cry: Poe2WarcryEntry, isInfernal: boolean): number => {
+        const baseCd = typeof cry.def.skillData?.cooldown === 'number' ? cry.def.skillData.cooldown : 8;
+        const passives = passiveDbForSet(cry.weaponSet);
+        const warcrySpdInc = cryDb.sum('INC', speedStats, 0, warcryKeywords) -
+          activePassives.sum('INC', speedStats, 0, warcryKeywords) + passives.sum('INC', speedStats, 0, warcryKeywords);
+        const cdrInc = cryDb.sum('INC', cdrStats, 0, warcryKeywords) + cry.extraCdr -
+          activePassives.sum('INC', cdrStats, 0, warcryKeywords) + passives.sum('INC', cdrStats, 0, warcryKeywords);
+        const rawCd = baseCd / Math.max(0.1, (1 + cdrInc / 100) * cry.cdrMore);
+        const effCd = hasWarcryNoCooldown ? 0 : Math.ceil(rawCd / 0.033 - 1e-9) * 0.033;
+        const effCast = (cry.def.castTime ?? 0.8) / Math.max(0.1, 1 + warcrySpdInc / 100);
+        const powerPer =
+          (cry.def.compiledMods?.find((m) => m.name === 'WarcryPowerPer' && typeof m.value === 'number')?.value as number | undefined) ?? 10;
+        const powerCap =
+          (cry.def.compiledMods?.find((m) => m.name === 'WarcryPowerCap' && typeof m.value === 'number')?.value as number | undefined) ?? 50;
+        const basePowerEmpowers = Math.floor(Math.min(powerCap, Math.max(0, rawWarcryPower)) / Math.max(1, powerPer));
+        const directEmpowers = isInfernal ? skillDb.sum('BASE', 'NumInfernalEmpowers') : 0;
+        const totalEmpowers =
+          basePowerEmpowers + directEmpowers > 0
+            ? (basePowerEmpowers + directEmpowers + extraEmpowers) * extraEmpowersMore
+            : 0;
+        return isWarcryMaxHit
+          ? 1
+          : useRate > 0 && totalEmpowers > 0
+            ? Math.min(1, Math.min((totalEmpowers / useRate) / Math.max(0.1, effCd + effCast), 1) * storedUses)
+            : 0;
+      };
+    }
+    let infernalUptime = 0;
+    if (infernalCryGem && computeWarcryUptime) {
+      const icLv = Math.min(40, Math.max(1, infernalCryGem.level));
+      const lvEntry = resolveGemLevelEntry(infernalCryGem.def, icLv);
+      const icCmods = lvEntry?.compiledMods ?? infernalCryGem.def.compiledMods ?? [];
+      const basePerPower =
+        (icCmods.find((m) => m.name === 'InfernalExtraFireDamageMultiplier' && typeof m.value === 'number')?.value as number | undefined) ??
+        29 + icLv;
+      const qualPerPower = Math.trunc(Math.max(0, infernalCryGem.quality) * 0.5);
+      // PoB2 CalcPerform.lua:1413 & CalcOffence.lua:3504: InfernalExtraFireDamage = base + quality (not scaled by power/10)
+      const infernalExtraFire = basePerPower + qualPerPower;
+      infernalUptime = computeWarcryUptime(infernalCryGem, true);
       const scaledFireGain = infernalExtraFire * infernalUptime;
       if (scaledFireGain > 0) {
         skillDb.addMod({
@@ -1158,35 +1246,150 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
         });
       }
     }
+    let otherWarcryEmpowerUptime = 0;
+    let ancestralCryUptime = 0;
+    if (otherWarcryGems.length > 0 && computeWarcryUptime) {
+      for (const cry of otherWarcryGems) {
+        const up = computeWarcryUptime(cry, false);
+        if (up > otherWarcryEmpowerUptime) otherWarcryEmpowerUptime = up;
+        if (cry.isAncestralCry && up > ancestralCryUptime) ancestralCryUptime = up;
+      }
+    }
     const maxEmpFlag =
       skillDb.flag('MaxBoostedUptimeRatio', flags, kwFlags) ||
       skillDb.flag('MaxEmpoweredUptimeRatio', flags, kwFlags);
+    const maxVampiricFlag = skillDb.flag('MaxVampiricBoostUptime', flags, kwFlags);
     const fowCd = skillDb.sum('BASE', 'FistOfWarCooldown', flags, kwFlags);
-    const isSlamBoostEligible =
-      effectiveSkillTypeSet.has('slam') &&
-      // A slam's secondary projectile does not inherit its melee boost.
-      !((flags & ModFlag.Projectile) !== 0 && (flags & ModFlag.Melee) === 0) &&
-      !effectiveSkillTypeSet.has('vaal') &&
-      !effectiveSkillTypeSet.has('otherthingusesskill');
     const fowUptime =
       fowCd > 0 && useRate > 0 && isSlamBoostEligible ? Math.min(1, (1 / useRate) / fowCd) : 0;
+    const ancestralCallCd = skillDb.sum('BASE', 'AncestralCallCooldown', flags, kwFlags);
+    const ancestralCallUptime =
+      ancestralCallCd > 0 && useRate > 0 && isStrikeBoostEligible ? Math.min(1, (1 / useRate) / ancestralCallCd) : 0;
     const hasAncestralEmpowerment =
-      isSlamBoostEligible && skillDb.flag('AncestralEmpowerment', flags, kwFlags);
-    const maximumAncestralHit = (hasAncestralEmpowerment || (isSlamBoostEligible && fowCd > 0)) && Boolean(
-      skillDb.getEvalContext().conditions.WarcryMaxHit ||
-      String(build.config.rawInputs?.warcryMode ?? '').toUpperCase() === 'MAX');
-    const ancestralUptime = skillDb.flag('MaxBoostedUptimeRatio', flags, kwFlags) || maximumAncestralHit
+      (isSlamBoostEligible || isStrikeBoostEligible) && skillDb.flag('AncestralEmpowerment', flags, kwFlags);
+    const maximumAncestralHit =
+      (hasAncestralEmpowerment ||
+        (isSlamBoostEligible && fowCd > 0) ||
+        (isStrikeBoostEligible && ancestralCallCd > 0) ||
+        ancestralCryUptime > 0) &&
+      isWarcryMaxHit;
+    const ancestralBaseUptime = Math.max(fowUptime, ancestralCallUptime, ancestralCryUptime);
+    const ancestralUptime =
+      skillDb.flag('MaxBoostedUptimeRatio', flags, kwFlags) ||
+      build.config.rawInputs?.conditionAncestrallyBoosted === true ||
+      maximumAncestralHit
+        ? 1
+        : hasAncestralEmpowerment
+          ? Math.min(1, 0.5 + ancestralBaseUptime)
+          : ancestralBaseUptime;
+    const vampiricCd = skillDb.sum('BASE', 'VampiricBoostCooldown', flags, kwFlags);
+    const isVampiricPermanent =
+      maxVampiricFlag ||
+      build.config.rawInputs?.conditionVampiricallyBoosted === true ||
+      (skillDb.flag('Condition:VampiricallyBoosted', flags, kwFlags) && vampiricCd <= 0);
+    const vampiricUptime = isVampiricPermanent
       ? 1
-      : hasAncestralEmpowerment
-        ? Math.min(1, 0.5 + fowUptime)
-        : fowUptime;
-    const empoweredUptime = maxEmpFlag ? 1 : Math.max(infernalUptime, ancestralUptime);
+      : vampiricCd > 0 && isStrikeBoostEligible
+        ? isWarcryMaxHit
+          ? 1
+          : useRate > 0
+            ? Math.min(1, (1 / useRate) / vampiricCd)
+            : 0
+        : 0;
+    const holyflameCd = skillDb.sum('BASE', 'HolyflameBoostCooldown', flags, kwFlags);
+    const isHolyflamePermanent =
+      build.config.rawInputs?.conditionHolyflameBoosted === true ||
+      (skillDb.flag('Condition:HolyflameBoosted', flags, kwFlags) && holyflameCd <= 0);
+    const holyflameUptime = isHolyflamePermanent
+      ? 1
+      : holyflameCd > 0 && isStrikeBoostEligible
+        ? isWarcryMaxHit
+          ? 1
+          : useRate > 0
+            ? Math.min(1, (1 / useRate) / holyflameCd)
+            : 0
+        : 0;
+    if (vampiricUptime > 0) {
+      const vampVal = Math.round(30 * vampiricUptime * 100) / 100;
+      skillDb.addMod({
+        name: 'PhysicalDamage',
+        type: 'MORE',
+        value: vampVal,
+        flags: ModFlag.Hit,
+        keywordFlags: 0,
+        source: 'Vampiric Boost',
+      });
+      skillDb.addMod({
+        name: 'PhysicalLifeLeech',
+        type: 'BASE',
+        value: vampVal,
+        flags: ModFlag.Hit,
+        keywordFlags: 0,
+        source: 'Vampiric Boost',
+      });
+    }
+    const rawInputs = build.config.rawInputs;
+    const hasExplicitBoostOrEmpowerConfig = Boolean(
+      rawInputs?.conditionEmpowered === true ||
+      rawInputs?.conditionBoosted === true ||
+      rawInputs?.conditionAncestrallyBoosted === true ||
+      rawInputs?.conditionVampiricallyBoosted === true ||
+      rawInputs?.conditionHolyflameBoosted === true ||
+      rawInputs?.conditionLunarisBoosted === true ||
+      rawInputs?.conditionRunicallyBoosted === true,
+    );
+    const hasNonPeriodicBoostOrEmpowerSource = Boolean(
+      skillDb.flag('Condition:Empowered', flags, kwFlags) ||
+      skillDb.flag('Empowered', flags, kwFlags) ||
+      skillDb.flag('Condition:Boosted', flags, kwFlags) ||
+      skillDb.flag('Condition:LunarisBoosted', flags, kwFlags) ||
+      skillDb.flag('Condition:RunicallyBoosted', flags, kwFlags) ||
+      (skillDb.flag('Condition:VampiricallyBoosted', flags, kwFlags) && vampiricCd <= 0) ||
+      (skillDb.flag('Condition:HolyflameBoosted', flags, kwFlags) && holyflameCd <= 0) ||
+      (skillDb.flag('Condition:AncestrallyBoosted', flags, kwFlags) &&
+        fowCd <= 0 &&
+        ancestralCallCd <= 0 &&
+        !skillDb.flag('AncestralEmpowerment', flags, kwFlags)),
+    );
+    const permanentOrConfigEmpowered = Boolean(
+      maxEmpFlag || maxVampiricFlag || hasExplicitBoostOrEmpowerConfig || hasNonPeriodicBoostOrEmpowerSource,
+    );
+    const empoweredUptime = permanentOrConfigEmpowered
+      ? 1
+      : Math.max(infernalUptime, otherWarcryEmpowerUptime, ancestralUptime, vampiricUptime, holyflameUptime);
     if (empoweredUptime > 0) {
-      const wasEmpowered = Boolean(skillDb.getEvalContext().conditions.Empowered);
-      skillDb.setCondition('Empowered', wasEmpowered || ancestralUptime > 0 ||
-        skillDb.flag('Condition:Empowered', flags, kwFlags));
+      const prevConds = skillDb.getEvalContext().conditions;
+      const wasEmpowered = Boolean(prevConds.Empowered);
+      const wasEmpoweredAttack = Boolean(prevConds.EmpoweredAttack);
+      skillDb.setCondition('Empowered', true);
       const empInc = skillDb.sum('INC', ['EmpoweredIncrease', 'ExertIncrease'], flags, kwFlags);
-      skillDb.setCondition('Empowered', wasEmpowered);
+      if (empoweredUptime >= 1) {
+        skillDb.setCondition('EmpoweredAttack', true);
+      } else {
+        if (!wasEmpoweredAttack) {
+          skillDb.setCondition('Empowered', false);
+          skillDb.setCondition('EmpoweredAttack', false);
+          const baseGains = EMPOWERED_GAIN_STAT_NAMES.map((stat) => skillDb.sum('BASE', stat, flags, kwFlags));
+          skillDb.setCondition('Empowered', true);
+          skillDb.setCondition('EmpoweredAttack', true);
+          for (let i = 0; i < EMPOWERED_GAIN_STAT_NAMES.length; i++) {
+            const stat = EMPOWERED_GAIN_STAT_NAMES[i]!;
+            const delta = skillDb.sum('BASE', stat, flags, kwFlags) - baseGains[i]!;
+            if (delta !== 0) {
+              skillDb.addMod({
+                name: stat,
+                type: 'BASE',
+                value: delta * empoweredUptime,
+                flags: ModFlag.Attack,
+                keywordFlags: 0,
+                source: 'Uptime Scaled Empowered Attacks',
+              });
+            }
+          }
+        }
+        skillDb.setCondition('Empowered', wasEmpowered);
+        skillDb.setCondition('EmpoweredAttack', wasEmpoweredAttack);
+      }
       if (empInc !== 0) {
         skillDb.addMod({
           name: 'Damage',
@@ -1198,7 +1401,38 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
         });
       }
     }
+    const boostedUptime = Math.max(ancestralUptime, vampiricUptime, holyflameUptime);
+    if (boostedUptime > 0) {
+      const prevBoostConds = skillDb.getEvalContext().conditions;
+      const wasBoosted = Boolean(prevBoostConds.Boosted);
+      if (boostedUptime >= 1) {
+        skillDb.setCondition('Boosted', true);
+        if (ancestralUptime >= 1) skillDb.setCondition('AncestrallyBoosted', true);
+        if (vampiricUptime >= 1) skillDb.setCondition('VampiricallyBoosted', true);
+        if (holyflameUptime >= 1) skillDb.setCondition('HolyflameBoosted', true);
+      } else if (!wasBoosted) {
+        const baseDmgInc = skillDb.sum('INC', 'Damage', flags, kwFlags);
+        skillDb.setCondition('Boosted', true);
+        const boostedDmgInc = skillDb.sum('INC', 'Damage', flags, kwFlags);
+        skillDb.setCondition('Boosted', false);
+        const boostedIncDelta = boostedDmgInc - baseDmgInc;
+        if (boostedIncDelta !== 0) {
+          skillDb.addMod({
+            name: 'Damage',
+            type: 'INC',
+            value: boostedIncDelta * boostedUptime,
+            flags: ModFlag.Attack,
+            keywordFlags: 0,
+            source: 'Uptime Scaled Boosted Skills',
+          });
+        }
+      }
+    }
     if (ancestralUptime > 0) {
+      if (ancestralCryUptime >= 1) {
+        skillDb.setCondition('AncestrallyBoosted', true);
+        skillDb.setCondition('Boosted', true);
+      }
       const ancInc = skillDb.sum('INC', 'AncestralBoostIncrease', flags, kwFlags);
       if (ancInc !== 0) {
         skillDb.addMod({
@@ -1230,6 +1464,52 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
           source: 'Uptime Scaled Ancestral Boost',
         });
       }
+    }
+  } else if (build.game === 'poe2' && isAttack) {
+    const conds = skillDb.getEvalContext().conditions;
+    if (conds.Empowered) {
+      const empInc = skillDb.sum('INC', ['EmpoweredIncrease', 'ExertIncrease'], flags, kwFlags);
+      if (empInc !== 0) {
+        skillDb.addMod({
+          name: 'Damage',
+          type: 'INC',
+          value: empInc,
+          flags: ModFlag.Attack,
+          keywordFlags: 0,
+          source: 'Empowered Attacks',
+        });
+      }
+    }
+    if (conds.AncestrallyBoosted) {
+      const ancInc = skillDb.sum('INC', 'AncestralBoostIncrease', flags, kwFlags);
+      if (ancInc !== 0) {
+        skillDb.addMod({
+          name: 'Damage',
+          type: 'INC',
+          value: ancInc,
+          flags: ModFlag.Attack,
+          keywordFlags: 0,
+          source: 'Ancestrally Boosted Attacks',
+        });
+      }
+    }
+    if (conds.VampiricallyBoosted) {
+      skillDb.addMod({
+        name: 'PhysicalDamage',
+        type: 'MORE',
+        value: 30,
+        flags: ModFlag.Hit,
+        keywordFlags: 0,
+        source: 'Vampiric Boost',
+      });
+      skillDb.addMod({
+        name: 'PhysicalLifeLeech',
+        type: 'BASE',
+        value: 30,
+        flags: ModFlag.Hit,
+        keywordFlags: 0,
+        source: 'Vampiric Boost',
+      });
     }
   }
 

@@ -761,3 +761,255 @@ describe('PoE 2 1.0 Martyr of the First Edict passive point toggle', () => {
     expect(mockStore.updateConfig).toHaveBeenCalledWith({ poe2MartyrPassivePoint: false });
   });
 });
+
+describe('PoE 2 Boosted and Empowered skill config controls', () => {
+  const boostedLabels = [
+    ['en', 'Skill is Boosted (counts as Empowered)', '(auto via Boosted)'],
+    ['zh-CN', '技能处于加持状态（同时视为强化技能）', '(由加持自动激活)'],
+    ['zh-TW', '技能處於加持狀態（同時視為強化技能）', '(由加持自動啟用)'],
+  ] as const;
+
+  const empoweredLabels = [
+    ['en', 'Skill is Empowered'],
+    ['zh-CN', '技能处于强化状态'],
+    ['zh-TW', '技能處於強化狀態'],
+  ] as const;
+
+  function registerBoostedEmpoweredTree(): void {
+    const baseTree = getTreeForGame('poe2');
+    const template = Object.values(baseTree.nodes)[0]!;
+    registerTreeData({
+      ...baseTree,
+      version: '999_1',
+      isOfficialFull: false,
+      nodes: {
+        44424: {
+          ...template,
+          id: 44424,
+          name: { en: 'For Battle', zh: '为了战斗', zhTw: '為了戰鬥' },
+          stats: ['Gain Onslaught for 8 seconds on Killing Blow with Boosted Skills'],
+          statsZh: ['增幅技能造成击杀一击时，获得猛攻，持续 8 秒'],
+        },
+        40321: {
+          ...template,
+          id: 40321,
+          name: { en: 'Boosted Skill Damage', zh: '加持技能伤害', zhTw: '加持技能傷害' },
+          stats: ['Boosted Skills deal 15% increased Damage'],
+          statsZh: ['增幅技能伤害提高 15%'],
+        },
+        7668: {
+          ...template,
+          id: 7668,
+          name: { en: 'Crushing Fear', zh: '碾碎恐惧', zhTw: '碾碎恐懼' },
+          stats: ['10% increased effect of Intimidate', 'Empowered Attacks deal 35% increased Damage'],
+          statsZh: ['威吓效果提高 10%', '强化攻击造成的伤害提高 35%'],
+        },
+        44974: {
+          ...template,
+          id: 44974,
+          name: { en: 'Hail', zh: '冰雹骤降', zhTw: '冰雹驟降' },
+          stats: ['Empowered Attacks Gain 16% of Damage as Extra Cold Damage'],
+          statsZh: ['被强化攻击获得 16% 的伤害作为额外冰霜伤害'],
+        },
+      },
+    });
+  }
+
+  function findInputByTestId(node: ReactNode, testId: string): Record<string, unknown> | undefined {
+    if (Array.isArray(node)) return node.map((child) => findInputByTestId(child, testId)).find(Boolean);
+    if (!isValidElement<Record<string, unknown>>(node)) return undefined;
+    return node.props['data-testid'] === testId
+      ? node.props
+      : findInputByTestId(node.props.children as ReactNode, testId);
+  }
+
+  it('surfaces conditionBoosted for Boosted Skills nodes in weaponSet1NodeIds regardless of active weapon set', () => {
+    registerBoostedEmpoweredTree();
+    const build = createEmptyBuild('poe2');
+    build.tree.treeVersion = '999_1';
+    expect(analyzeConfigRelevance(build, null).byId.conditionBoosted).toMatchObject({
+      game: 'poe2',
+      section: 'buffsAndAilments',
+      relevant: false,
+      visible: false,
+      isCustomized: false,
+    });
+
+    build.tree.weaponSet1NodeIds = [44424, 40321];
+    build.activeWeaponSet = 1;
+    expect(analyzeConfigRelevance(build, null).byId.conditionBoosted).toMatchObject({
+      game: 'poe2',
+      section: 'buffsAndAilments',
+      relevant: true,
+      visible: true,
+      isCustomized: false,
+    });
+
+    // Still detected when viewing Weapon Set 2 (e.g., boost/warcry setup on another weapon set)
+    build.activeWeaponSet = 2;
+    expect(analyzeConfigRelevance(build, null).byId.conditionBoosted).toMatchObject({
+      relevant: true,
+      visible: true,
+    });
+  });
+
+  it('surfaces conditionEmpowered for Crushing Fear, Hail, and Intimidate warcry', () => {
+    registerBoostedEmpoweredTree();
+
+    for (const nodeId of [7668, 44974]) {
+      const build = createEmptyBuild('poe2');
+      build.tree.treeVersion = '999_1';
+      build.tree.allocatedNodeIds = [nodeId];
+      expect(analyzeConfigRelevance(build, null).byId.conditionEmpowered).toMatchObject({
+        game: 'poe2',
+        section: 'buffsAndAilments',
+        relevant: true,
+        visible: true,
+        isCustomized: false,
+      });
+    }
+
+    const warcryBuild = createEmptyBuild('poe2');
+    warcryBuild.skills = [
+      {
+        id: 'warcry',
+        label: 'Warcry',
+        enabled: true,
+        gems: [
+          {
+            instanceId: 'intimidate',
+            gemId: 'poe2_intimidate',
+            nameSpec: 'Intimidate',
+            level: 20,
+            quality: 0,
+            enabled: true,
+          },
+        ],
+      },
+    ];
+    expect(analyzeConfigRelevance(warcryBuild, null).byId.conditionEmpowered).toMatchObject({
+      game: 'poe2',
+      section: 'buffsAndAilments',
+      relevant: true,
+      visible: true,
+      isCustomized: false,
+    });
+  });
+
+  it('stays hidden on unrelated PoE 2 builds under relevantOnly and matches trilingual search queries', () => {
+    const build = createEmptyBuild('poe2');
+    const rel = analyzeConfigRelevance(build, null, { relevantOnly: true });
+    expect(rel.byId.conditionBoosted).toMatchObject({ relevant: false, visible: false });
+    expect(rel.byId.conditionEmpowered).toMatchObject({ relevant: false, visible: false });
+
+    for (const query of ['Boosted', '加持', '為了戰鬥', 'for battle']) {
+      const res = analyzeConfigRelevance(build, null, { relevantOnly: false, searchQuery: query });
+      expect(res.byId.conditionBoosted, `query "${query}"`).toMatchObject({
+        matchesSearch: true,
+        visible: true,
+      });
+    }
+
+    for (const query of ['Empowered', '强化', '強化', 'warcry', '战吼', '戰吼']) {
+      const res = analyzeConfigRelevance(build, null, { relevantOnly: false, searchQuery: query });
+      expect(res.byId.conditionEmpowered, `query "${query}"`).toMatchObject({
+        matchesSearch: true,
+        visible: true,
+      });
+    }
+  });
+
+  it('never exposes conditionBoosted or conditionEmpowered on PoE 1 builds even with relevantOnly: false and rawInputs', () => {
+    const build = createEmptyBuild('poe1');
+    build.config.rawInputs = { conditionBoosted: true, conditionEmpowered: true };
+    const res = analyzeConfigRelevance(build, null, { relevantOnly: false });
+    expect(res.byId.conditionBoosted).toBeUndefined();
+    expect(res.byId.conditionEmpowered).toBeUndefined();
+
+    mockStore.build = build;
+    mockStore.locale = 'en';
+    mockStore.calc = calculateBuild(build);
+    const html = renderToStaticMarkup(createElement(ConfigTab));
+    expect(html).not.toContain('config-conditionBoosted');
+    expect(html).not.toContain('config-conditionEmpowered');
+  });
+
+  it.each(boostedLabels)(
+    'renders conditionBoosted and implied active conditionEmpowered in %s with immutable rawInputs updates',
+    (locale, boostedLabel, impliedBadge) => {
+      const build = createEmptyBuild('poe2');
+      build.config.rawInputs = Object.freeze({ conditionBoosted: true, enemyDistance: 20 });
+      const originalRaw = build.config.rawInputs;
+
+      const rel = analyzeConfigRelevance(build, null, { relevantOnly: true });
+      expect(rel.byId.conditionBoosted).toMatchObject({ relevant: true, visible: true, isCustomized: true });
+      expect(rel.byId.conditionEmpowered).toMatchObject({ relevant: true, visible: true, isCustomized: false });
+
+      mockStore.build = build;
+      mockStore.locale = locale;
+      mockStore.calc = calculateBuild(build);
+      mockStore.updateConfig.mockClear();
+
+      let rendered: ReactNode;
+      function Probe() {
+        rendered = ConfigTab();
+        return rendered;
+      }
+      const html = renderToStaticMarkup(createElement(Probe));
+      expect(html).toContain(boostedLabel);
+      expect(html).toContain(impliedBadge);
+      expect(html).toContain('data-testid="config-conditionEmpowered-boosted-badge"');
+      expect(html).toMatch(/data-testid="config-conditionBoosted"[^>]*checked=""/);
+      const empoweredTag = html.match(/<input[^>]*data-testid="config-conditionEmpowered"[^>]*>/)?.[0] ?? '';
+      expect(empoweredTag).toContain('checked=""');
+      expect(empoweredTag).toContain('disabled=""');
+      const empoweredInput = findInputByTestId(rendered, 'config-conditionEmpowered');
+      expect(empoweredInput).toMatchObject({ checked: true, disabled: true });
+
+      const boostedInput = findInputByTestId(rendered, 'config-conditionBoosted');
+      expect(boostedInput).toBeDefined();
+      (boostedInput!.onChange as (event: { target: { checked: boolean } }) => void)({
+        target: { checked: false },
+      });
+      const update = mockStore.updateConfig.mock.calls[0]![0] as Partial<Build['config']>;
+      expect(update).toEqual({ rawInputs: { conditionBoosted: false, enemyDistance: 20 } });
+      expect(update.rawInputs).not.toBe(originalRaw);
+      expect(originalRaw.conditionBoosted).toBe(true);
+    },
+  );
+
+  it.each(empoweredLabels)(
+    'renders standalone conditionEmpowered in %s and updates rawInputs immutably',
+    (locale, empoweredLabel) => {
+      const build = createEmptyBuild('poe2');
+      build.config.rawInputs = Object.freeze({ conditionEmpowered: true, enemyDistance: 20 });
+      const originalRaw = build.config.rawInputs;
+
+      mockStore.build = build;
+      mockStore.locale = locale;
+      mockStore.calc = calculateBuild(build);
+      mockStore.updateConfig.mockClear();
+
+      let rendered: ReactNode;
+      function Probe() {
+        rendered = ConfigTab();
+        return rendered;
+      }
+      const html = renderToStaticMarkup(createElement(Probe));
+      expect(html).toContain(empoweredLabel);
+      expect(html).not.toContain('config-conditionEmpowered-boosted-badge');
+      expect(html).toMatch(/data-testid="config-conditionEmpowered"[^>]*checked=""/);
+      expect(html).not.toMatch(/data-testid="config-conditionEmpowered"[^>]*disabled=""/);
+
+      const empoweredInput = findInputByTestId(rendered, 'config-conditionEmpowered');
+      expect(empoweredInput).toBeDefined();
+      (empoweredInput!.onChange as (event: { target: { checked: boolean } }) => void)({
+        target: { checked: false },
+      });
+      const update = mockStore.updateConfig.mock.calls[0]![0] as Partial<Build['config']>;
+      expect(update).toEqual({ rawInputs: { conditionEmpowered: false, enemyDistance: 20 } });
+      expect(update.rawInputs).not.toBe(originalRaw);
+      expect(originalRaw.conditionEmpowered).toBe(true);
+    },
+  );
+});

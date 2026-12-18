@@ -12168,4 +12168,52 @@ describe('PoE 2 structured passive version mechanism and historical LuaJIT parit
     expect(Math.abs(actual.defence.int / golden.oracle.Int - 1)).toBeLessThanOrEqual(0.005);
     expect(Math.abs(actual.offence.critMultiplier / (golden.oracle.CritMultiplier * 100) - 1)).toBeLessThanOrEqual(0.005);
   });
+
+  it('propagates PoE 2 Boosted -> Empowered -> EmpoweredAttack without leaking when unboosted', () => {
+    const read = <T,>(file: string): T => JSON.parse(fs.readFileSync(new URL(file, import.meta.url), 'utf8')) as T;
+    registerTreeData(hydrateCompactTree(read<CompactTreePayload>('../../../apps/web/public/data/poe2-tree-1_0.json')));
+    registerGemsData('poe2', read<CompactGemsPayload>('../../../apps/web/public/data/poe2-gems.json'));
+    const sword = makeWeapon({
+      id: 'boost_sword',
+      name: 'Synthetic Sword',
+      baseName: 'Broad Sword',
+      weaponStats: { weaponType: 'Sword', twoHanded: false, physicalMin: 100, physicalMax: 100, attacksPerSecond: 1.5, critChance: 5 },
+    });
+    const base = createEmptyBuild('poe2');
+    base.level = 90;
+    base.classId = 'Warrior';
+    base.ascendancyId = '';
+    base.items = { [sword.id]: sword };
+    base.equipped = { 'Weapon 1': sword.id };
+    base.tree = { ...base.tree, treeVersion: '1_0', allocatedNodeIds: [47175], weaponSet1NodeIds: [], weaponSet2NodeIds: [], socketedJewels: {} };
+    base.skills = [{
+      id: 'main',
+      label: 'Eviscerate',
+      enabled: true,
+      mainActiveSkillIndex: 1,
+      gems: [{ instanceId: 'g1', gemId: 'poe2_eviscerate', level: 20, quality: 0, enabled: true }],
+    }];
+    base.mainSkillGroupId = 'main';
+    base.config = {
+      ...base.config,
+      enemyArmour: 0,
+      enemyEvasion: 0,
+      enemyColdResist: 0,
+      customMods: "Your Hits can't be Evaded\nNever deal Critical Hits",
+      rawInputs: {},
+    };
+    const plain = calculateBuild(base);
+    const mods = [
+      base.config.customMods,
+      'Boosted Skills deal 15% increased Damage',
+      'Empowered Attacks deal 35% increased Damage',
+      'Empowered Attacks Gain 16% of Damage as Extra Cold Damage',
+    ].join('\n');
+    const unboosted = calculateBuild({ ...base, config: { ...base.config, customMods: mods } });
+    const boosted = calculateBuild({ ...base, config: { ...base.config, customMods: mods, rawInputs: { conditionBoosted: true } } });
+    const empoweredOnly = calculateBuild({ ...base, config: { ...base.config, customMods: mods, rawInputs: { conditionEmpowered: true } } });
+    expect(unboosted.offence.averageHit).toBeCloseTo(plain.offence.averageHit, 4);
+    expect(boosted.offence.averageHit / plain.offence.averageHit).toBeCloseTo(1.5 * 1.16, 2);
+    expect(empoweredOnly.offence.averageHit / plain.offence.averageHit).toBeCloseTo(1.35 * 1.16, 2);
+  });
 });

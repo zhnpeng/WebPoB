@@ -1,4 +1,4 @@
-import { getWeaponSetNodeIds } from '@webpob/core';
+import { getAllWeaponSetNodeIds, getWeaponSetNodeIds } from '@webpob/core';
 import {
   KeywordFlag,
   ModFlag,
@@ -173,10 +173,14 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
       ? getWeaponSetNodeIds(build.tree, build.activeWeaponSet)
       : []),
   ]);
+  const corpusNodeIds = new Set<number>([
+    ...activeNodeIds,
+    ...(game === 'poe2' ? getAllWeaponSetNodeIds(build.tree) : []),
+  ]);
 
   const anointNodes = collectAllocatedAnointNodes(build, tree, activeNodeIds);
   const allocatedNodes = [
-    ...[...activeNodeIds].map((id) => tree.nodes[id]).filter((n): n is NonNullable<typeof n> => Boolean(n)),
+    ...[...corpusNodeIds].map((id) => tree.nodes[id]).filter((n): n is NonNullable<typeof n> => Boolean(n)),
     ...anointNodes,
   ];
 
@@ -189,9 +193,11 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
   let hasResoluteTechnique = false;
   let hasPainAttunement = false;
   for (const node of allocatedNodes) {
-    const enLower = node.name.en.trim().toLowerCase();
-    if (enLower === 'resolute technique') hasResoluteTechnique = true;
-    if (enLower === 'pain attunement') hasPainAttunement = true;
+    if (activeNodeIds.has(node.id)) {
+      const enLower = node.name.en.trim().toLowerCase();
+      if (enLower === 'resolute technique') hasResoluteTechnique = true;
+      if (enLower === 'pain attunement') hasPainAttunement = true;
+    }
     corpusParts.push(node.name.en, node.name.zh, node.name.zhTw ?? '');
     const override = build.tree.nodeOverrides?.[node.id];
     if (override) {
@@ -282,6 +288,9 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
           ...def.parts?.flatMap(part => [part.skillData, ...Object.values(part.levels ?? {}).map(level => level.skillData)]) ?? []]
         .some(data => data?.decayPerSecond || data?.decayRemovedPerSecond)) corpusParts.push('decay');
       corpusParts.push(def.name.en, def.name.zh, def.name.zhTw ?? '', ...def.stats);
+      if ((def.skillTypes ?? []).some((st) => /empowersother/i.test(st))) {
+        corpusParts.push('empowersother');
+      }
       const modGroups = [
         def.compiledMods,
         ...Object.values(def.levelScaling ?? {}).map((level) => level.compiledMods),
@@ -865,6 +874,85 @@ export function analyzeConfigRelevance(
   });
 
   // 5. Endgame Buffs, Debuffs, Ailments & Combat Conditions
+  pushControl({
+    id: 'conditionBoosted',
+    section: 'buffsAndAilments',
+    game: 'poe2',
+    labelEn: 'Skill is Boosted (counts as Empowered)',
+    labelZhCn: '技能处于加持状态（同时视为强化技能）',
+    labelZhTw: '技能處於加持狀態（同時視為強化技能）',
+    keywords: [
+      'boosted',
+      'empowered',
+      'ancestral',
+      'vampiric',
+      'holyflame',
+      'lunaris',
+      'runic',
+      'for battle',
+      'for justice',
+      'for honour',
+      'eviscerate',
+      '加持',
+      '加持技能',
+      '强化',
+      '強化',
+      '为了战斗',
+      '為了戰鬥',
+      '为了正义',
+      '為了正義',
+      '为了荣誉',
+      '為了榮譽',
+      '剔骨',
+    ],
+    mechanicallyRelevant:
+      Boolean(raw.conditionBoosted) ||
+      /\bboosted\b|ancestrally boosted|vampirically boosted|holyflame boosted|lunaris boosted|runically boosted|for battle|for justice|for honour|加持|为了战斗|為了戰鬥|为了正义|為了正義|为了荣誉|為了榮譽|增幅技能/i.test(
+        sig.corpus,
+      ),
+    isCustomized: Boolean(raw.conditionBoosted),
+  });
+
+  pushControl({
+    id: 'conditionEmpowered',
+    section: 'buffsAndAilments',
+    game: 'poe2',
+    labelEn: 'Skill is Empowered',
+    labelZhCn: '技能处于强化状态',
+    labelZhTw: '技能處於強化狀態',
+    keywords: [
+      'empowered',
+      'empowered attack',
+      'boosted',
+      'warcry',
+      'intimidate',
+      'infernal cry',
+      'rakiata',
+      'unerring power',
+      'crushing fear',
+      'hail',
+      'cremating cries',
+      '强化',
+      '強化',
+      '强化攻击',
+      '強化攻擊',
+      '加持',
+      '威吓',
+      '威嚇',
+      '战吼',
+      '戰吼',
+      '炽焰战吼',
+      '熾焰戰吼',
+    ],
+    mechanicallyRelevant:
+      Boolean(raw.conditionEmpowered) ||
+      Boolean(raw.conditionBoosted) ||
+      /\bempowered\b|empowersother|infernal cry|intimidate|seismic cry|fortifying cry|ancestral cry|ferocious roar|arctic howl|echoing strikes|slicing winds|barrage|mana tempest|rakiata|unerring power|强化攻击|強化攻擊|强化技能|強化技能|威吓|威嚇|炼狱战吼|煉獄戰吼/i.test(
+        sig.corpus,
+      ),
+    isCustomized: Boolean(raw.conditionEmpowered),
+  });
+
   pushControl({
     id: 'conditionHitByEnemyOnLowLifeInPast8Seconds',
     section: 'buffsAndAilments',
