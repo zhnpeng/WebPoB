@@ -15,6 +15,7 @@ import { encodeBuildToPobCode } from '@webpob/codec';
 import { getClassesForGame } from '@webpob/data';
 import { localizeText, toSimplifiedZh, uiText } from '@webpob/i18n';
 import { useWebPobStore, type ActiveTab } from '../store/useWebPobStore';
+import { computeUrlImportSignature, markUrlImported } from '../storage/draftAutosave';
 import { buildSummaryToMarkdown, downloadBuildSummaryPng } from '../utils/exportBuildCard';
 
 export type CommandPaletteMode = 'command' | 'shortcuts';
@@ -334,7 +335,9 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
         run: async () => {
           const code = shareCode();
           const url = shareUrl();
-          window.history.replaceState(null, '', `#pob=${code}`);
+          const nextHash = `#pob=${code}`;
+          window.history.replaceState(null, '', nextHash);
+          markUrlImported(computeUrlImportSignature(window.location.search, nextHash));
           await writeClipboard(url);
         },
       },

@@ -89,11 +89,11 @@ describe('Tab black-screen resilience: lazyWithRetry, vite:preloadError, ErrorBo
         },
         { retries: 1, sleep: async () => {}, onExhaustedChunkError: onChunk },
       ),
-    ).rejects.toThrow('Importing a module script failed.');
+    ).rejects.toMatchObject({ isStaleAssetChunkError: true });
     expect(onChunk).toHaveBeenCalledTimes(1);
   });
 
-  it('handles vite:preloadError by preventing default and triggering a single guarded reload', () => {
+  it('handles vite:preloadError by preventing default without triggering a silent reload', () => {
     const listeners = new Map<string, EventListener>();
     const fakeTarget = {
       addEventListener: (type: string, cb: EventListener) => listeners.set(type, cb),
@@ -109,12 +109,12 @@ describe('Tab black-screen resilience: lazyWithRetry, vite:preloadError, ErrorBo
     const ev1 = { preventDefault: vi.fn() } as unknown as Event;
     handler!(ev1);
     expect(ev1.preventDefault).toHaveBeenCalledTimes(1);
-    expect(reload).toHaveBeenCalledTimes(1);
+    expect(reload).not.toHaveBeenCalled();
 
     const ev2 = { preventDefault: vi.fn() } as unknown as Event;
     handler!(ev2);
-    expect(ev2.preventDefault).not.toHaveBeenCalled();
-    expect(reload).toHaveBeenCalledTimes(1);
+    expect(ev2.preventDefault).toHaveBeenCalledTimes(1);
+    expect(reload).not.toHaveBeenCalled();
 
     cleanup();
     expect(listeners.size).toBe(0);
@@ -151,7 +151,7 @@ describe('Tab black-screen resilience: lazyWithRetry, vite:preloadError, ErrorBo
       constructor(props: ConstructorParameters<typeof ErrorBoundary>[0]) {
         super(props);
         this.state = {
-          error: new TypeError('Failed to fetch dynamically imported module'),
+          error: new Error('Unexpected panel render failure'),
           retryEpoch: 0,
           copied: false,
         };

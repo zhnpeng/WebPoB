@@ -344,6 +344,7 @@ export function PassiveTreeCanvas() {
   const {
     locale,
     experiments,
+    buildSessionEpoch,
     build,
     calc,
     calcReady,
@@ -466,7 +467,7 @@ export function PassiveTreeCanvas() {
       document.removeEventListener('keydown', closeOnEscape, true);
     };
   }, [toolsMenuOpen]);
-  useEffect(() => { setToolsMenuOpen(false); setMobileToolsOpen(false); }, [build.game, build.id]);
+  useEffect(() => { setToolsMenuOpen(false); setMobileToolsOpen(false); }, [build.game, buildSessionEpoch]);
   const [artManifest, setArtManifest] = useState<AscendancyArtManifest | null>(null);
   const [nodeSprites, setNodeSprites] = useState<TreeNodeSpriteManifest | null>(() =>
     getLoadedTreeNodeSprites(build.game),
@@ -481,7 +482,7 @@ export function PassiveTreeCanvas() {
     0,
     Math.min((build.treeSpecs?.length ?? 1) - 1, build.activeTreeSpecIndex ?? 0),
   );
-  const prevBuildContextRef = useRef<string>(`${build.id}:${build.game}:${initialTreeSpecIdx}`);
+  const prevBuildContextRef = useRef<string>(`${buildSessionEpoch}:${build.game}:${initialTreeSpecIdx}`);
   const prevAscRef = useRef<string>(build.ascendancyId);
   const prevSecondaryAscRef = useRef<string>(build.secondaryAscendancyId ?? '');
   const lastAutoFrameKeyRef = useRef<string>('');
@@ -541,7 +542,7 @@ export function PassiveTreeCanvas() {
     setCompareSpecIdx(null);
     setCompareDrawerOpen(false);
     setSpecManagerOpen(false);
-  }, [build.id, build.game, treeCompareEnabled]);
+  }, [buildSessionEpoch, build.game, treeCompareEnabled]);
   const selectCompare = (index: number | null) => {
     setCompareSpecIdx(index);
     setCompareDrawerOpen(index !== null);
@@ -1435,7 +1436,7 @@ export function PassiveTreeCanvas() {
     (build.game === 'poe2' &&
       (build.tree.weaponSet1NodeIds.length > 0 || build.tree.weaponSet2NodeIds.length > 0 || (build.tree.weaponSet3NodeIds?.length ?? 0) > 0));
 
-  const buildFocusContextKey = `${build.id}:${build.game}:${activeTreeSpecIdx}`;
+  const buildFocusContextKey = `${buildSessionEpoch}:${build.game}:${activeTreeSpecIdx}`;
 
   useEffect(() => {
     const frameKey = `${buildFocusContextKey}:${treeRevision}:${hasAllocatedNodes ? 'alloc' : 'empty'}`;

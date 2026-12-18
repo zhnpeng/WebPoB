@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Build, Locale } from '@webpob/core';
+import {
+  clearImportedUrlSignature,
+  markPreserveDraftAcrossReload,
+  writeTabDraft,
+} from '../storage/draftAutosave';
+import { flushRegisteredDrafts } from './lazyWithRetry';
 
 export interface ChangelogEntry {
   version: string;
@@ -469,29 +475,76 @@ export function useAppUpdateChecker(options: UseAppUpdateCheckerOptions): Availa
 }
 
 /**
- * Safely preserves the user's current build before reloading (only called on explicit user click).
+ * Pure helper that strips stale `?import=...` query parameters and `#pob=...` hashes
+ * while preserving user preferences like `?lang=...`, `?exp=...`, and non-PoB hashes.
  */
-export async function refreshAppPreservingBuild(build: Build, locale: Locale): Promise<void> {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ build, locale }));
-  } catch {
-    // ignore storage quota errors
-  }
+export function buildCleanReloadUrl(href: string): string {
+  const stripStaleParams = (url: URL) => {
+    for (const key of [...url.searchParams.keys()]) {
+      if (key.toLowerCase() === 'import') {
+        url.searchParams.delete(key);
+      }
+    }
+    if (url.hash.toLowerCase().startsWith('#pob=') || url.hash.startsWith('#/share/')) {
+      url.hash = '';
+    }
+  };
 
   try {
-    if (window.location.hash.startsWith('#pob=')) {
-      const { encodeBuildToPobCode } = await import('@webpob/codec');
-      const code = encodeBuildToPobCode(build);
-      window.history.replaceState(null, '', `#pob=${code}`);
-    }
+    const url = new URL(href);
+    stripStaleParams(url);
+    return url.toString();
   } catch {
     try {
-      if (window.location.hash.startsWith('#pob=')) {
-        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
-      }
+      const url = new URL(href, 'http://localhost');
+      stripStaleParams(url);
+      return `${url.pathname}${url.search}${url.hash}`;
     } catch {
-      // ignore history errors
+      return href;
     }
+  }
+}
+
+/**
+ * Safely preserves the user's current build before reloading (only called on explicit user click).
+ * Synchronously flushes drafts, marks preserve-across-reload, strips stale `?import=` & `#pob=`,
+ * and reloads without ever dynamically importing chunks that may be stale after a deploy.
+ */
+export function refreshAppPreservingBuild(build?: Build, locale?: Locale): void {
+  flushRegisteredDrafts();
+
+  if (build && typeof window !== 'undefined') {
+    try {
+      let resolvedLocale = locale;
+      if (!resolvedLocale) {
+        const existingRaw = window.localStorage.getItem(STORAGE_KEY);
+        if (existingRaw) {
+          const parsed = JSON.parse(existingRaw) as { locale?: Locale } | null;
+          if (parsed?.locale) resolvedLocale = parsed.locale;
+        }
+      }
+      window.localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify(resolvedLocale ? { build, locale: resolvedLocale } : { build }),
+      );
+      writeTabDraft(build, resolvedLocale ?? 'zh-CN');
+    } catch {
+      writeTabDraft(build, locale ?? 'zh-CN', { storageFallback: true });
+    }
+  }
+
+  markPreserveDraftAcrossReload();
+  clearImportedUrlSignature();
+
+  if (typeof window === 'undefined') return;
+
+  try {
+    const cleanUrl = buildCleanReloadUrl(window.location.href);
+    if (cleanUrl !== window.location.href) {
+      window.history.replaceState(null, '', cleanUrl);
+    }
+  } catch {
+    // ignore history errors
   }
 
   window.location.reload();

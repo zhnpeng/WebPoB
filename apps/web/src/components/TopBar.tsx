@@ -1,6 +1,6 @@
 import { getWeaponSetRomanLabel, hasThirdWeaponSetState } from '@webpob/core';
 import { Suspense, useEffect, useMemo, useState } from 'react';
-import { Check, ChevronDown, Download, FileText, FolderOpen, Globe, Image as ImageIcon, Link2, Menu, MessageSquarePlus, PlusCircle, Redo2, RotateCcw, Search, Sparkles, Swords, Undo2, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, Download, FileText, FolderOpen, Globe, History, Image as ImageIcon, Link2, Menu, MessageSquarePlus, PlusCircle, Redo2, RotateCcw, Search, Sparkles, Swords, Undo2, X } from 'lucide-react';
 import type { Locale } from '@webpob/core';
 import { getAvailableBloodlinesForTree, getClassesForGame, getTreeForGame } from '@webpob/data';
 import { localizeText, t, uiText } from '@webpob/i18n';
@@ -13,6 +13,12 @@ import {
   useAppUpdateStatus,
   type ChangelogEntry,
 } from '../utils/updateChecker';
+import {
+  computeUrlImportSignature,
+  markUrlImported,
+  type AutosaveStatus,
+} from '../storage/draftAutosave';
+import { ErrorBoundary } from './ErrorBoundary';
 import { GitHubStarButton } from './GitHubStarButton';
 import { TopBarSelect, type TopBarSelectOption } from './TopBarSelect';
 import { getPoe2ClassesForTree } from '../utils/poe2/poe2TreeCompatibility';
@@ -54,10 +60,80 @@ const BUILD_DATE = (() => {
   return Number.isNaN(d.getTime()) ? BUILT_AT : d.toISOString().slice(0, 10);
 })();
 
+export function isAutosaveStorageWarning(status: AutosaveStatus | undefined): boolean {
+  return status === 'fallback-idb' || status === 'error';
+}
+
+export function formatAutosaveTimeHms(
+  timestamp: number | null | undefined,
+  locale: Locale,
+): string {
+  if (typeof timestamp !== 'number' || !Number.isFinite(timestamp) || timestamp <= 0) {
+    return '';
+  }
+  try {
+    return new Date(timestamp).toLocaleTimeString(locale, {
+      hour12: false,
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+  } catch {
+    const d = new Date(timestamp);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+}
+
+export function formatAutosaveStatusLabel(
+  status: AutosaveStatus | undefined,
+  locale: Locale,
+): string {
+  if (isAutosaveStorageWarning(status)) {
+    return uiText(locale, '草稿备份中', 'Draft Backup', '草稿備份中');
+  }
+  return uiText(locale, '已自动保存', 'Auto-saved', '已自動儲存');
+}
+
+export function formatAutosaveStatusTooltip(params: {
+  status?: AutosaveStatus;
+  lastAutosavedAt?: number | null;
+  autosaveError?: string | null;
+  snapshotCount?: number;
+  locale: Locale;
+}): string {
+  const { status, lastAutosavedAt, snapshotCount, locale } = params;
+  const count = Math.max(0, Math.floor(snapshotCount ?? 0));
+  const timeStr = formatAutosaveTimeHms(lastAutosavedAt, locale);
+  if (isAutosaveStorageWarning(status)) {
+    return uiText(
+      locale,
+      `localStorage 空间不足或受限，已自动改用本地数据库备份，请及时导出或清理空间（本地草稿快照 ${count} 份${timeStr ? `，上次保存 ${timeStr}` : ''}）`,
+      `localStorage is full or restricted; automatically backed up to local database. Please export or free up space (${count} local draft ${count === 1 ? 'snapshot' : 'snapshots'}${timeStr ? `, last saved ${timeStr}` : ''})`,
+      `localStorage 空間不足或受限，已自動改用本地資料庫備份，請及時匯出或清理空間（本地草稿快照 ${count} 份${timeStr ? `，上次儲存 ${timeStr}` : ''}）`,
+    );
+  }
+  if (timeStr) {
+    return uiText(
+      locale,
+      `已自动保存（${timeStr}）· 本地草稿快照 ${count} 份，点击查看或恢复`,
+      `Auto-saved (${timeStr}) · ${count} local draft ${count === 1 ? 'snapshot' : 'snapshots'}, click to view or restore`,
+      `已自動儲存（${timeStr}）· 本地草稿快照 ${count} 份，點擊查看或還原`,
+    );
+  }
+  return uiText(
+    locale,
+    `已自动保存 · 本地草稿快照 ${count} 份，点击查看或恢复`,
+    `Auto-saved · ${count} local draft ${count === 1 ? 'snapshot' : 'snapshots'}, click to view or restore`,
+    `已自動儲存 · 本地草稿快照 ${count} 份，點擊查看或還原`,
+  );
+}
+
 export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
   const {
     locale,
     experiments,
+    buildSessionEpoch,
     build,
     calc,
     calcReady,
@@ -73,8 +149,26 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
     setBuildMeta,
     loadSampleBuild,
     createNewBuild,
+    autosaveStatus,
+    lastAutosavedAt,
+    autosaveError,
+    autosaveSnapshotCount,
   } = useWebPobStore();
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [libraryInitialTab, setLibraryInitialTab] = useState<'saved' | 'drafts'>('saved');
+  const openLibraryModal = (tab: 'saved' | 'drafts' = 'saved') => {
+    setLibraryInitialTab(tab);
+    setLibraryOpen(true);
+  };
+  const autosaveWarning = isAutosaveStorageWarning(autosaveStatus);
+  const autosaveLabel = formatAutosaveStatusLabel(autosaveStatus, locale);
+  const autosaveTooltip = formatAutosaveStatusTooltip({
+    status: autosaveStatus,
+    lastAutosavedAt,
+    autosaveError,
+    snapshotCount: autosaveSnapshotCount,
+    locale,
+  });
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [cardModalOpen, setCardModalOpen] = useState(false);
@@ -87,7 +181,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
   const displayBuildName = formatDefaultBuildName(build.name, build.classId, build.game, locale);
   useEffect(() => {
     setEditingBuildName(null);
-  }, [build.id, build.game, build.classId, build.tree.treeVersion, locale, mobileMenuOpen]);
+  }, [buildSessionEpoch, build.game, build.classId, build.tree.treeVersion, locale, mobileMenuOpen]);
   const activeBuildNameDraft =
     editingBuildName && (build.name === editingBuildName.rawAtFocus || build.name === editingBuildName.value)
       ? editingBuildName.value
@@ -179,8 +273,10 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
     try {
       const { encodeBuildToPobCode } = await import('@webpob/codec');
       const code = encodeBuildToPobCode(build);
-      const url = `${window.location.origin}${window.location.pathname}#pob=${code}`;
-      window.history.replaceState(null, '', `#pob=${code}`);
+      const nextHash = `#pob=${code}`;
+      const url = `${window.location.origin}${window.location.pathname}${nextHash}`;
+      window.history.replaceState(null, '', nextHash);
+      markUrlImported(computeUrlImportSignature(window.location.search, nextHash));
       await navigator.clipboard.writeText(url);
       setCopiedUrl(true);
       setTimeout(() => setCopiedUrl(false), 1800);
@@ -558,12 +654,12 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                 type="button"
                 onClick={() => {
                   setMobileMenuOpen(false);
-                  setLibraryOpen(true);
+                  openLibraryModal('saved');
                 }}
                 className="flex items-center gap-2 rounded px-2.5 py-2 bg-[#161b29] hover:bg-[#1f263a] border border-[#2a3147] text-zinc-200 cursor-pointer"
               >
                 <FolderOpen className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                <span className="truncate">{uiText(locale, '本地 BD 库', 'Saved Builds')}</span>
+                <span className="truncate">{uiText(locale, '本地 BD 库', 'Saved Builds', '本地 BD 庫')}</span>
               </button>
               {onOpenCommandPalette && (
                 <button
@@ -622,6 +718,45 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                 <span className="truncate">{t(locale, 'topbar.newBuild')}</span>
               </button>
             </div>
+
+            <button
+              type="button"
+              data-testid="mobile-autosave-status-btn"
+              data-autosave-status={autosaveStatus ?? 'saved'}
+              onClick={() => {
+                setMobileMenuOpen(false);
+                openLibraryModal('drafts');
+              }}
+              title={autosaveTooltip}
+              className={`w-full flex items-center justify-between gap-2 rounded px-3 py-2 text-xs font-medium border transition cursor-pointer ${
+                autosaveWarning
+                  ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-400/50 text-amber-200'
+                  : 'bg-[#141a26] hover:bg-[#1d2536] border-emerald-500/30 text-emerald-200'
+              }`}
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <span
+                  className={`h-2 w-2 rounded-full shrink-0 ${
+                    autosaveWarning ? 'bg-amber-400' : 'bg-emerald-400'
+                  }`}
+                  aria-hidden="true"
+                />
+                {autosaveWarning ? (
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+                ) : (
+                  <History className="w-3.5 h-3.5 text-emerald-300 shrink-0" aria-hidden="true" />
+                )}
+                <span className="truncate">{autosaveLabel}</span>
+              </span>
+              <span className="text-[11px] font-mono text-zinc-400 shrink-0">
+                {uiText(
+                  locale,
+                  `${autosaveSnapshotCount ?? 0} 份快照`,
+                  `${autosaveSnapshotCount ?? 0} ${(autosaveSnapshotCount ?? 0) === 1 ? 'snapshot' : 'snapshots'}`,
+                  `${autosaveSnapshotCount ?? 0} 份快照`,
+                )}
+              </span>
+            </button>
 
             <button
               type="button"
@@ -882,12 +1017,38 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
         </div>
         <button
           type="button"
-          onClick={() => setLibraryOpen(true)}
-          title={uiText(locale, '本地 BD 库', 'Saved Builds')}
+          onClick={() => openLibraryModal('saved')}
+          title={uiText(locale, '本地 BD 库', 'Saved Builds', '本地 BD 庫')}
           className="flex items-center gap-1 rounded px-2 py-1 text-xs text-zinc-200 bg-[#1a1f2e] hover:bg-[#242b3f] border border-[#2c3348] transition cursor-pointer"
         >
           <FolderOpen className="w-3.5 h-3.5 text-amber-300" />
-          <span className="hidden 2xl:inline">{uiText(locale, 'BD库', 'Builds')}</span>
+          <span className="hidden 2xl:inline">{uiText(locale, 'BD库', 'Builds', 'BD庫')}</span>
+        </button>
+        <button
+          type="button"
+          data-testid="autosave-status-btn"
+          data-autosave-status={autosaveStatus ?? 'saved'}
+          onClick={() => openLibraryModal('drafts')}
+          title={autosaveTooltip}
+          aria-label={autosaveTooltip}
+          className={`flex items-center gap-1 rounded px-1.5 2xl:px-2 py-1 text-xs border transition cursor-pointer shrink-0 whitespace-nowrap ${
+            autosaveWarning
+              ? 'text-amber-200 bg-amber-500/15 hover:bg-amber-500/25 border-amber-400/50'
+              : 'text-emerald-200/90 bg-[#141a26] hover:bg-[#1d2536] border-emerald-500/30 hover:border-emerald-400/50'
+          }`}
+        >
+          <span
+            className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+              autosaveWarning ? 'bg-amber-400' : 'bg-emerald-400'
+            }`}
+            aria-hidden="true"
+          />
+          {autosaveWarning ? (
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+          ) : (
+            <History className="w-3.5 h-3.5 text-emerald-300/90 shrink-0" aria-hidden="true" />
+          )}
+          <span className="hidden 2xl:inline">{autosaveLabel}</span>
         </button>
         <button
           type="button"
@@ -1100,49 +1261,108 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
       </div>
       </div>
       {libraryOpen && (
-        <Suspense fallback={null}>
-          <BuildLibraryModal open={libraryOpen} onClose={() => setLibraryOpen(false)} />
-        </Suspense>
+        <div className="fixed inset-0 z-50 pointer-events-none flex items-center justify-center [&>*]:pointer-events-auto">
+          <ErrorBoundary
+            scope="panel"
+            locale={locale}
+            activeTab="build-library"
+            game={build.game}
+            buildName={build.name}
+            resetKeys={[libraryOpen, libraryInitialTab]}
+            onDismiss={() => setLibraryOpen(false)}
+            onResetBuild={() => loadSampleBuild(build.game)}
+          >
+            <Suspense fallback={null}>
+              <BuildLibraryModal
+                open={libraryOpen}
+                initialTab={libraryInitialTab}
+                onClose={() => setLibraryOpen(false)}
+              />
+            </Suspense>
+          </ErrorBoundary>
+        </div>
       )}
       {feedbackOpen && (
-        <Suspense fallback={null}>
-          <FeedbackModal
-            open={feedbackOpen}
-            onClose={() => setFeedbackOpen(false)}
-            appVersion={APP_VERSION}
-            gitSha={GIT_SHA}
-          />
-        </Suspense>
+        <div className="fixed inset-0 z-[100] pointer-events-none flex items-center justify-center [&>*]:pointer-events-auto">
+          <ErrorBoundary
+            scope="panel"
+            locale={locale}
+            activeTab="feedback"
+            game={build.game}
+            buildName={build.name}
+            resetKeys={[feedbackOpen]}
+            onDismiss={() => setFeedbackOpen(false)}
+            onResetBuild={() => loadSampleBuild(build.game)}
+          >
+            <Suspense fallback={null}>
+              <FeedbackModal
+                open={feedbackOpen}
+                onClose={() => setFeedbackOpen(false)}
+                appVersion={APP_VERSION}
+                gitSha={GIT_SHA}
+              />
+            </Suspense>
+          </ErrorBoundary>
+        </div>
       )}
       {updateModalOpen && (
-        <Suspense fallback={null}>
-          <UpdateNotesModal
-            open={updateModalOpen}
-            update={availableUpdate}
-            currentVersion={APP_VERSION}
-            currentGitSha={GIT_SHA}
-            builtAt={BUILT_AT}
-            bundledEntries={APP_CHANGELOG}
-            checking={checkingUpdate}
-            checkFeedback={checkFeedback}
-            onCheckNow={checkNow}
-            onClose={() => {
+        <div className="fixed inset-0 z-50 pointer-events-none flex items-center justify-center [&>*]:pointer-events-auto">
+          <ErrorBoundary
+            scope="panel"
+            locale={locale}
+            activeTab="update-notes"
+            game={build.game}
+            buildName={build.name}
+            resetKeys={[updateModalOpen]}
+            onDismiss={() => {
               setUpdateModalOpen(false);
               clearCheckFeedback();
             }}
-          />
-        </Suspense>
+            onResetBuild={() => loadSampleBuild(build.game)}
+          >
+            <Suspense fallback={null}>
+              <UpdateNotesModal
+                open={updateModalOpen}
+                update={availableUpdate}
+                currentVersion={APP_VERSION}
+                currentGitSha={GIT_SHA}
+                builtAt={BUILT_AT}
+                bundledEntries={APP_CHANGELOG}
+                checking={checkingUpdate}
+                checkFeedback={checkFeedback}
+                onCheckNow={checkNow}
+                onClose={() => {
+                  setUpdateModalOpen(false);
+                  clearCheckFeedback();
+                }}
+              />
+            </Suspense>
+          </ErrorBoundary>
+        </div>
       )}
       {cardModalOpen && (
-        <Suspense fallback={null}>
-          <BuildCardModal
-            open={cardModalOpen}
-            onClose={() => setCardModalOpen(false)}
-            build={build}
-            calc={calc}
+        <div className="fixed inset-0 z-50 pointer-events-none flex items-center justify-center [&>*]:pointer-events-auto">
+          <ErrorBoundary
+            scope="panel"
             locale={locale}
-          />
-        </Suspense>
+            activeTab="build-card"
+            game={build.game}
+            buildName={build.name}
+            resetKeys={[cardModalOpen]}
+            onDismiss={() => setCardModalOpen(false)}
+            onResetBuild={() => loadSampleBuild(build.game)}
+          >
+            <Suspense fallback={null}>
+              <BuildCardModal
+                open={cardModalOpen}
+                onClose={() => setCardModalOpen(false)}
+                build={build}
+                calc={calc}
+                locale={locale}
+              />
+            </Suspense>
+          </ErrorBoundary>
+        </div>
       )}
     </header>
   );

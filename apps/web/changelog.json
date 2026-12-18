@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.41",
+    "date": "2026-12-18",
+    "notes": {
+      "zh-CN": [
+        "响应玩家反馈，彻底修复编辑构筑过程中因新版本发布触发意外自动刷新并丢失进度的问题：移除静默强刷机制，当后台发布新版本导致未加载模块资源变化时，改为自动保存当前草稿并在顶部展示温和的「安全刷新更新」提示条，由玩家自主决定刷新时机。",
+        "全面升级本地定时自动保存与刷新防丢进度保护：编辑天赋树、装备、技能、配置或笔记时自动执行防抖与每 60 秒定时本地数据库草稿备份（最多保留 15 份滚动历史快照，独立于手动保存的构筑库）；同步加入当前标签页草稿隔离（多开页面不再互相覆盖）、地址栏旧分享链接防重导入覆盖、默认示例构筑编辑后防误重置，以及页面切后台或刷新前的即时落盘保护。",
+        "在顶部栏新增轻量级「已自动保存」状态提示（含最近保存时间与存储异常降级提醒），并在「本地 BD 库」新增「自动保存草稿」页签，支持随时手动快照、查看保存原因（自动保存 / 定时备份 / 切换前备份 / 刷新前备份）及一键恢复任意历史草稿。"
+      ],
+      "zh-TW": [
+        "回應玩家回饋，徹底修復編輯流派過程中因新版本發布觸發意外自動重新整理並遺失進度的問題：移除靜默強制重新整理機制，當背景發布新版本導致未載入模組資源變動時，改為自動儲存目前草稿並在頂部顯示溫和的「安全重新整理更新」提示列，由玩家自主決定更新時機。",
+        "全面升級本地定時自動儲存與重整防遺失保護：編輯天賦樹、裝備、技能、設定或筆記時自動執行防抖與每 60 秒定時本地資料庫草稿備份（最多保留 15 份滾動歷史快照，獨立於手動儲存的流派庫）；同步加入目前分頁草稿隔離（多開分頁不再互相覆蓋）、網址列舊分享連結防重匯入覆蓋、預設範例流派編輯後防誤重設，以及頁面切至背景或重整前的即時落盤保護。",
+        "於頂部列新增輕量級「已自動儲存」狀態提示（含最近儲存時間與儲存異常降級提醒），並在「本地 BD 庫」新增「自動儲存草稿」分頁，支援隨時手動快照、檢視儲存原因（自動儲存 / 定時備份 / 切換前備份 / 重整前備份）及一鍵還原任意歷史草稿。"
+      ],
+      "en": [
+        "Fixed unexpected automatic page reloads and lost build progress after new releases in response to player feedback: removed all silent forced reloads when uncached module chunks change after a deploy; WebPoB now flushes your active draft and displays a non-blocking \"Safe Refresh & Update\" banner so you always control when to reload.",
+        "Added multi-layer automatic draft saving and reload protection across PoE 1 and PoE 2: edits to passives, items, skills, config, or notes are saved synchronously per tab (preventing multi-tab clobbering) and backed up to a dedicated rolling IndexedDB draft history (debounced + every 60 seconds + before build switches/reloads, keeping up to 15 snapshots separate from manually saved builds); also prevented stale #pob= / ?import= URLs from overwriting edits on reload and promoted edited starter sample builds so they can never be auto-reset.",
+        "Added a compact Auto-Saved status indicator in the top bar (with timestamp and storage-fallback warning) and an \"Auto-Saved Drafts\" tab inside the Build Library modal for 1-click snapshot backup and recovery."
+      ]
+    }
+  },
+  {
     "version": "0.9.40",
     "date": "2026-12-18",
     "notes": {
