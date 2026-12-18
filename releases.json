@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.46",
+      "tag": "v0.9.46",
+      "commit": "f7a41c7",
+      "deploymentId": "c8e84c61-3292-4b39-80db-12b4747c55d7",
+      "previewUrl": "https://c8e84c61.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Streamline desktop TopBar into 4 clusters with Save+Autosave and Share+Card split buttons",
+      "status": "active",
+      "deployedAt": "2026-12-18T13:26:52.726Z"
+    },
+    {
       "version": "0.9.45",
       "tag": "v0.9.45",
       "commit": "1bf19e4",
@@ -11,7 +22,7 @@
       "previewUrl": "https://a2def31d.webpob.pages.dev",
       "branch": "main",
       "notes": "Redesign desktop TopBar responsive breakpoints and declutter actions to fix clipping at 1280/1536/1680px",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-18T12:59:47.833Z"
     },
     {
@@ -1114,5 +1125,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-18T12:59:47.833Z"
+  "updatedAt": "2026-12-18T13:26:52.726Z"
 }
