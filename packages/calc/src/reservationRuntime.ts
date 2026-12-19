@@ -859,6 +859,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
         });
       }
       const enemyCmods = compiledMods.filter((m) => m.target === 'enemy');
+      const minionBuffCmods = compiledMods.filter((m) => m.target === 'minion');
       // Only `target === 'player'` modifiers are global aura/buff grants; `target === undefined` or `'skill'`
       // on Heralds / Tempest Shield are local to that skill's own secondary hit/orb.
       const allyCmods = compiledMods.filter((m) => m.target === 'player');
@@ -938,9 +939,9 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       }
 
       const isPoe2MinionOffering =
-        build.game === 'poe2' && lowerAuraName === 'pain offering';
-      if (allyCmods.length > 0 && isPoe2MinionOffering) {
-        const forcedMinionOffering = allyCmods.map((m) => ({
+        build.game === 'poe2' && (lowerAuraName === 'pain offering' || lowerAuraName === "covenant of k'tash");
+      if ((allyCmods.length > 0 || minionBuffCmods.length > 0) && isPoe2MinionOffering) {
+        const forcedMinionOffering = [...allyCmods, ...minionBuffCmods].map((m) => ({
           ...m,
           target: 'player' as const,
         }));

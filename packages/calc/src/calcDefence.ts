@@ -183,13 +183,8 @@ export function computeDeflectChance(rating: number, accuracy: number, lucky = f
   return lucky ? (1 - (1 - chance / 100) ** 2) * 100 : chance;
 }
 
-/** PoB 2 checks the unrounded chance against LightStunMinimumChancePlayer before avoidance. */
-export function computePoe2SelfStunChance(effectiveEnemyDamage: number, stunThreshold: number, stunAvoidChance: number): number {
-  if (effectiveEnemyDamage <= 0) return 0;
-  const baseChance = stunThreshold > 0 ? Math.min(200 * effectiveEnemyDamage / stunThreshold, 100) : 100;
-  const notAvoidChance = clamp(100 - stunAvoidChance, 0, 100);
-  return baseChance >= 15 ? Math.round(baseChance * notAvoidChance) / 100 : 0;
-}
+import { computePoe2SelfStunChance } from './poe2/poe2Sync2822Skills.js';
+export { computePoe2SelfStunChance };
 
 export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenceResult {
   const {

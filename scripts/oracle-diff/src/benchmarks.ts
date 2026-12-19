@@ -8839,6 +8839,120 @@ Minions deal 50% increased Damage if you've used a Minion Skill Recently"/>
   <Notes/>
 </PathOfBuilding2>`,
   },
+  {
+    id: 'poe2_v1_sync2876_flicker_strike',
+    title: 'PoE 2 1.0 — Flicker Strike Level 20 (+185% Repeat Attack Speed, 2 Power Charges)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1" buildName="Oracle: PoE2 1.0 Flicker Strike +185% Repeat Speed">
+  </Build>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Flicker Strike">
+        <Gem gemId="Metadata/Items/Gems/SkillGemFlickerStrike" skillId="FlickerStrikePlayer" nameSpec="Flicker Strike" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: Normal
+Wrapped Quarterstaff
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="usePowerCharges" boolean="true"/>
+      <Input name="overridePowerCharges" number="2"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_sync2822_covenant_beidat',
+    title: 'PoE 2 1.0 — Spark + Covenant of Beidat (+15% More Spell Damage Global Buff)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1" buildName="Oracle: PoE2 1.0 Spark + Covenant of Beidat">
+  </Build>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Spark">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Covenant of Beidat">
+        <Gem skillId="CovenantOfBeidatPlayer" nameSpec="Covenant of Beidat" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_sync2937_uhtred_constellation',
+    title: 'PoE 2 1.0 — Seismic Cry + Uhtred\'s Constellation (50% Less Cooldown Recovery)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1" buildName="Oracle: PoE2 1.0 Seismic Cry + Uhtred Constellation">
+  </Build>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Seismic Cry">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSeismicCry" skillId="SeismicCryPlayer" nameSpec="Seismic Cry" level="20" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemUhtredsConstellation" skillId="SupportUhtredsConstellationPlayer" nameSpec="Uhtred's Constellation" level="1" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_sync2822_eviscerate_frenzy',
+    title: 'PoE 2 1.0 — Eviscerate Level 20 + Corroded Longsword (2 Frenzy Charges, 6 Strikes)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Duelist" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1" buildName="Oracle: PoE2 1.0 Eviscerate 2 Frenzy Charges">
+  </Build>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="1_0" classId="9" classInternalId="9" ascendClassId="0" nodes="47175"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Eviscerate">
+        <Gem gemId="Metadata/Items/Gems/SkillGemEviscerate" skillId="EvisceratePlayer" nameSpec="Eviscerate" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: Normal
+Corroded Longsword
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="useFrenzyCharges" boolean="true"/>
+      <Input name="overrideFrenzyCharges" number="2"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
   ...acidicConcoctionBenchmarks,
   ...toxicQuiverBenchmarks,
   ...v1ParityBenchmarks,

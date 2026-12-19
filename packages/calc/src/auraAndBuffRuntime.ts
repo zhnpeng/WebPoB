@@ -1864,6 +1864,8 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
                     lowerGemName === 'freezing mark' ||
                     lowerGemName === 'pain offering' ||
                     lowerGemName === 'soul offering' ||
+                    lowerGemName === 'covenant of beidat' ||
+                    lowerGemName === 'covenant of ghorr' ||
                     (lowerGemName === 'demon form' && Boolean(playerDb.getEvalContext().conditions.DemonForm))),
               ) ||
               def.qualityCompiledMods?.some(
@@ -1871,7 +1873,11 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
                   (lowerGemName === 'electrocuting arrow' ||
                   (def.skillTypes ?? []).some((type) => ['Meta', 'Persistent'].includes(type))),
               ) ||
-              def.compiledMods?.some((m) => m.target === 'minion' && lowerGemName === 'pain offering'),
+              def.compiledMods?.some(
+                (m) =>
+                  m.target === 'minion' &&
+                  (lowerGemName === 'pain offering' || lowerGemName === "covenant of k'tash"),
+              ),
           );
         const isNonAuraReservationBuff =
           build.game === 'poe1' &&

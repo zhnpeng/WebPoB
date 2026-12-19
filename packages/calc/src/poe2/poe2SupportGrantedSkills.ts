@@ -227,7 +227,6 @@ const SUPPORT_EFFECTS: Record<string, SupportEffectMetadata> = {
   TriggeredCorruptingCryThreePlayer: {
     ...CORRUPTED_CRY,
     customName: { en: 'Twisted Pact', zh: '扭曲契约', zhTw: '扭曲契約' },
-    compiledMods: [],
     corruptedBloodAmountByLevel: TWISTED_PACT_AMOUNT_BY_LEVEL,
   },
   // PoB2 #2750 (01b8050f8) Data/Skills/sup_str.lua:4388-4430: Haemocrystals granted fragment skill

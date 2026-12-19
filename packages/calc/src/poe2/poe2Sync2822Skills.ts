@@ -1,4 +1,7 @@
-import type { GemLevelStats } from '@webpob/core';
+import { getRuleset, type Build, type BuildConfig, type CalcDefenceOutput, type DamageType, type GemLevelStats } from '@webpob/core';
+import type { ModDB } from '../modDb.js';
+
+const DAMAGE_TYPES: readonly DamageType[] = ['Physical', 'Lightning', 'Cold', 'Fire', 'Chaos'];
 
 /** Cyclone's sustained hit interval when all overlapping sand disks connect. */
 export function computePoe2CycloneSandDiskHitTime(
@@ -60,4 +63,162 @@ export function computePoe2EvisceratePreDamage(
     averageMoreDamagePct: (strikes - 1) * damagePerFlicker / 2,
     averageBurstHits: strikes,
   };
+}
+
+/** Sacrificial Flame is a hit on the player. Resolve each damage-taken shift once,
+ * then apply the player's resistances and hit mitigation for each type. */
+export function computePoe2SacrificialFlameHit(
+  db: ModDB,
+  defence: CalcDefenceOutput,
+  firePerFlame: number,
+): { selfHitDamageTaken: number; selfHitBreakdown: string[] } {
+  const { rawFireDamage: raw, flames } = computePoe2InfernalStepSelfHit(
+    firePerFlame,
+    db.sum('BASE', 'Multiplier:SacrificialFlame'),
+  );
+  const resist = {
+    Fire: defence.fireResist,
+    Cold: defence.coldResist,
+    Lightning: defence.lightningResist,
+    Chaos: defence.chaosResist,
+    Physical: 0,
+  };
+  const shares = { Fire: 100, Cold: 0, Lightning: 0, Chaos: 0, Physical: 0 };
+  for (const type of DAMAGE_TYPES) {
+    if (type === 'Fire') continue;
+    shares[type] = Math.max(0, db.sum('BASE', [
+      `FireDamageTakenAs${type}`, `FireDamageFromHitsTakenAs${type}`,
+      `ElementalDamageTakenAs${type}`, `ElementalDamageFromHitsTakenAs${type}`,
+    ]));
+    shares.Fire -= shares[type];
+  }
+  const selfHitBreakdown = [`${firePerFlame} Fire × ${flames} Sacrificial Flames = ${raw} Fire`];
+  let total = 0;
+  for (const type of DAMAGE_TYPES) {
+    if (shares[type] <= 0) continue;
+    const damage = raw * shares[type] / 100;
+    const elemental = type !== 'Physical' && type !== 'Chaos';
+    const resistance = db.flag(`SelfIgnore${type}Resistance`) ? 0 : resist[type];
+    const taken = ['DamageTaken', 'DamageTakenWhenHit', `${type}DamageTaken`, `${type}DamageTakenWhenHit`,
+      ...(elemental ? ['ElementalDamageTaken', 'ElementalDamageTakenWhenHit'] : [])];
+    const takenMult = Math.max(0, (1 + db.sum('INC', taken) / 100) * db.more(taken));
+    const baseReduction = db.flag(`SelfIgnoreBase${type}DamageReduction`) ? 0
+      : db.sum('BASE', [`${type}DamageReduction`, `Base${type}DamageReduction`,
+        ...(elemental ? ['ElementalDamageReduction'] : [])]);
+    const applies = (pool: string) => db.flag(`${pool}DoesNotApplyTo${type}DamageTaken`) ? 0
+      : db.sum('BASE', `${pool}AppliesTo${type}DamageTaken`) / 100;
+    const armour = defence.armour * applies('Armour') * (defence.armourDefendPct ?? 100) / 100 +
+      defence.evasion * applies('Evasion') + defence.energyShield * applies('EnergyShield');
+    const armourReduction = armour > 0
+      ? Math.round(100 * armour / (armour + getRuleset('poe2').armourFormulaFactor * damage)) : 0;
+    const reduction = Math.min(90, Math.max(0, baseReduction + armourReduction));
+    const mitigated = damage * (1 - resistance / 100) * (1 - reduction / 100) * takenMult;
+    total += mitigated;
+    selfHitBreakdown.push(`${damage} ${type} × (1 − ${resistance}%) × (1 − ${reduction}%) × ${takenMult} = ${mitigated.toFixed(2)}`);
+  }
+  selfHitBreakdown.push(`Total Sacrificial Flame damage taken per use = ${total.toFixed(2)}`);
+  return { selfHitDamageTaken: Math.round(total * 100) / 100, selfHitBreakdown };
+}
+
+/** PoB 2 checks the unrounded chance against LightStunMinimumChancePlayer (15%) before avoidance. */
+export function computePoe2SelfStunChance(
+  effectiveEnemyDamage: number,
+  stunThreshold: number,
+  stunAvoidChance: number,
+): number {
+  if (effectiveEnemyDamage <= 0) return 0;
+  const baseChance = stunThreshold > 0 ? Math.min(200 * effectiveEnemyDamage / stunThreshold, 100) : 100;
+  const notAvoidChance = Math.min(100, Math.max(0, 100 - stunAvoidChance));
+  return baseChance >= 15 ? Math.round(baseChance * notAvoidChance) / 100 : 0;
+}
+
+function poe2ConfigInput(cfg: BuildConfig, key: string): unknown {
+  const direct = (cfg as unknown as Record<string, unknown>)[key];
+  return direct !== undefined ? direct : cfg.rawInputs?.[key];
+}
+
+function poe2ConfigCount(cfg: BuildConfig, key: string): number | undefined {
+  const raw = poe2ConfigInput(cfg, key);
+  if (typeof raw !== 'number' && !(typeof raw === 'string' && raw.trim())) return undefined;
+  const number = Number(raw);
+  return Number.isFinite(number) ? Math.max(0, number) : undefined;
+}
+
+export function primePoe2DarkWhispers(cfg: BuildConfig, db: ModDB): void {
+  const whispers = poe2ConfigCount(cfg, 'multiplierDarkWhisper');
+  if (!whispers) return;
+  db.addMod({
+    name: 'CurseEffect',
+    type: 'INC',
+    value: 4 * Math.min(10, whispers),
+    flags: 0,
+    keywordFlags: 0,
+    source: 'Dark Whispers',
+    tags: [{ type: 'Condition', var: 'CanGainDarkWhispers' }],
+  });
+}
+
+/** Resolve PoE 2 skill inputs after the generic importer has seeded raw multipliers. */
+export function primePoe2SkillConfig(input: {
+  cfg: BuildConfig;
+  db: ModDB;
+  flaskEval: { activeSlots: string[] };
+  build: Build;
+}): void {
+  const { cfg, db, flaskEval, build } = input;
+  const value = (key: string) => poe2ConfigInput(cfg, key);
+  const count = (key: string) => poe2ConfigCount(cfg, key);
+  const config = { flags: 0, keywordFlags: 0, source: 'Config' };
+  const combat = db.getEvalContext().conditions.Combat !== false;
+  const life = Math.min(100, count('multiplierCurrentLifePercentage') ?? 100);
+  db.setMultiplier('CurrentLifePercentage', life);
+  db.setStat('CurrentLifePercentage', life);
+  db.addMod({ ...config, name: 'Multiplier:CurrentLifePercentage', type: 'BASE', value: life });
+  const highMana = value('conditionHighMana');
+  if (typeof highMana === 'boolean') db.setCondition('HighMana', highMana);
+  const element = value('cycloneElement');
+  if (element === 'Cold' || element === 'Fire' || element === 'Lightning') {
+    db.setCondition(`Cyclone${element}`, true);
+  }
+
+  // Meta energy reads BASE directly. Corrupted Blood also respects OVERRIDE.
+  const power = count('monsterPower');
+  db.addMod({
+    ...config,
+    name: 'MonsterPower',
+    type: 'BASE',
+    value: power ?? 20,
+    source: power === undefined ? 'PoE2 default' : 'Config',
+  });
+  if (power !== undefined) db.addMod({ ...config, name: 'MonsterPower', type: 'OVERRIDE', value: power });
+  for (const name of ['SacrificialFlame', 'LeviathanScale']) {
+    const configured = count(`multiplier${name}`);
+    if (configured === undefined) continue;
+    const amount = name === 'SacrificialFlame' && !combat ? 0 : configured;
+    db.setMultiplier(name, amount);
+    db.addMod({ ...config, name: `Multiplier:${name}`, type: 'BASE', value: amount });
+  }
+  // Preserve the tagged modifier for conditions supplied later by the skill.
+  if (!db.flag('Condition:CanGainDarkWhispers')) primePoe2DarkWhispers(cfg, db);
+  for (const resource of ['Life', 'Mana']) {
+    const using = `Using${resource}Flask`;
+    const recent = `Used${resource}FlaskInPast8Sec`;
+    const active = value(`condition${using}`) === true || db.getEvalContext().conditions[using] ||
+      flaskEval.activeSlots.some(slot => {
+        const id = build.equipped[slot as keyof typeof build.equipped];
+        const item = id ? build.items[id] : undefined;
+        return item?.baseName.endsWith(`${resource} Flask`) || item?.name.endsWith(`${resource} Flask`);
+      });
+    if (active) {
+      db.setCondition(using, true);
+      db.setCondition('UsingFlask', true);
+    }
+    db.setCondition(recent, combat && (active || value(`condition${recent}`) === true));
+  }
+  for (const [seconds, window] of [[4, 'Four'], [8, 'Eight']] as const) {
+    const bolts = count(`multiplierBoltsReloadedPer${seconds}Seconds`);
+    if (bolts !== undefined) {
+      db.addMod({ ...config, name: `Multiplier:BoltsReloadedPast${window}Seconds`, type: 'OVERRIDE', value: bolts });
+    }
+  }
 }

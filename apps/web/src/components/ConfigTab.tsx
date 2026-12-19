@@ -1679,6 +1679,124 @@ export function ConfigTab() {
                   className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
               </label>
             )}
+            {build.game === 'poe2' && isVisible('cycloneElement') && (
+              <label className="flex min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 break-words">{uiText(locale, '旋风斩元素地面', 'Cyclone Elemental Ground', '旋風斬元素地面')}</span>
+                <select
+                  data-testid="config-cycloneElement"
+                  value={typeof raw.cycloneElement === 'string' ? raw.cycloneElement : 'NONE'}
+                  onChange={e => updateConfig({ rawInputs: { ...raw, cycloneElement: e.target.value } })}
+                  className="pob-input rounded w-28 min-w-0 shrink-0 px-2 py-1 text-xs font-mono"
+                >
+                  <option value="NONE">{uiText(locale, '无', 'None', '無')}</option>
+                  <option value="Cold">{uiText(locale, '冰霜', 'Cold', '冰冷')}</option>
+                  <option value="Fire">{uiText(locale, '火焰', 'Fire', '火焰')}</option>
+                  <option value="Lightning">{uiText(locale, '闪电', 'Lightning', '閃電')}</option>
+                </select>
+              </label>
+            )}
+            {build.game === 'poe2' && isVisible('multiplierCurrentLifePercentage') && (
+              <label className="flex min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 break-words">{uiText(locale, '当前生命百分比 (%)', 'Current Life %', '當前生命百分比 (%)')}</span>
+                <input type="number" min={0} max={100} step={1} data-testid="config-multiplierCurrentLifePercentage"
+                  value={raw.multiplierCurrentLifePercentage !== undefined ? Math.min(100, nonNegativeInteger(raw.multiplierCurrentLifePercentage)) : 100}
+                  onChange={e => setRawNum('multiplierCurrentLifePercentage', Math.min(100, nonNegativeInteger(e.target.value)))}
+                  className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
+              </label>
+            )}
+            {build.game === 'poe2' && isVisible('conditionHighMana') && (
+              <label className="flex min-w-0 items-center gap-2 cursor-pointer">
+                <input type="checkbox" data-testid="config-conditionHighMana"
+                  checked={Boolean(raw.conditionHighMana)}
+                  onChange={e => updateConfig({ rawInputs: { ...raw, conditionHighMana: e.target.checked } })}
+                  className="accent-sky-400 shrink-0" />
+                <span className="min-w-0 break-words">{uiText(locale, '处于高魔力状态', 'Always on High Mana', '處於高魔力狀態')}</span>
+              </label>
+            )}
+            {build.game === 'poe2' && isVisible('monsterPower') && (
+              <label className="flex min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 break-words">{uiText(locale, '怪物强度', 'Monster Power', '怪物強度')}</span>
+                <input type="number" min={0} max={100} step={1} data-testid="config-monsterPower"
+                  value={raw.monsterPower !== undefined ? nonNegativeInteger(raw.monsterPower) : 20}
+                  onChange={e => setRawNum('monsterPower', nonNegativeInteger(e.target.value))}
+                  className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
+              </label>
+            )}
+            {build.game === 'poe2' && isVisible('multiplierSacrificialFlame') && (
+              <label className="flex min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 break-words">{uiText(locale, '献祭之焰层数', '# of Sacrificial Flames', '獻祭之焰層數')}</span>
+                <input type="number" min={0} max={50} step={1} data-testid="config-multiplierSacrificialFlame"
+                  value={nonNegativeInteger(raw.multiplierSacrificialFlame ?? 0)}
+                  onChange={e => setRawNum('multiplierSacrificialFlame', nonNegativeInteger(e.target.value))}
+                  className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
+              </label>
+            )}
+            {build.game === 'poe2' && isVisible('multiplierLeviathanScale') && (
+              <label className="flex min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 break-words">{uiText(locale, '利维坦鳞片层数', '# of Leviathan Scales', '利維坦鱗片層數')}</span>
+                <input type="number" min={0} max={10} step={1} data-testid="config-multiplierLeviathanScale"
+                  value={Math.min(10, nonNegativeInteger(raw.multiplierLeviathanScale ?? 0))}
+                  onChange={e => setRawNum('multiplierLeviathanScale', Math.min(10, nonNegativeInteger(e.target.value)))}
+                  className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
+              </label>
+            )}
+            {build.game === 'poe2' && isVisible('multiplierDarkWhisper') && (
+              <label className="flex min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 break-words">{uiText(locale, '暗影低语层数', '# of Dark Whispers', '暗影低語層數')}</span>
+                <input type="number" min={0} max={10} step={1} data-testid="config-multiplierDarkWhisper"
+                  value={Math.min(10, nonNegativeInteger(raw.multiplierDarkWhisper ?? 0))}
+                  onChange={e => setRawNum('multiplierDarkWhisper', Math.min(10, nonNegativeInteger(e.target.value)))}
+                  className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
+              </label>
+            )}
+            {build.game === 'poe2' && isVisible('conditionUsedLifeFlaskInPast8Sec') && (
+              <label className="flex min-w-0 items-center gap-2 cursor-pointer">
+                <input type="checkbox" data-testid="config-conditionUsedLifeFlaskInPast8Sec"
+                  checked={Boolean(raw.conditionUsedLifeFlaskInPast8Sec)}
+                  onChange={e => updateConfig({ rawInputs: { ...raw, conditionUsedLifeFlaskInPast8Sec: e.target.checked } })}
+                  className="accent-rose-400 shrink-0" />
+                <span className="min-w-0 break-words">{uiText(locale, '过去 8 秒内使用过生命药剂', 'Used Life Flask in past 8s', '過去 8 秒內使用過生命藥劑')}</span>
+              </label>
+            )}
+            {build.game === 'poe2' && isVisible('conditionUsedManaFlaskInPast8Sec') && (
+              <label className="flex min-w-0 items-center gap-2 cursor-pointer">
+                <input type="checkbox" data-testid="config-conditionUsedManaFlaskInPast8Sec"
+                  checked={Boolean(raw.conditionUsedManaFlaskInPast8Sec)}
+                  onChange={e => updateConfig({ rawInputs: { ...raw, conditionUsedManaFlaskInPast8Sec: e.target.checked } })}
+                  className="accent-blue-400 shrink-0" />
+                <span className="min-w-0 break-words">{uiText(locale, '过去 8 秒内使用过魔力药剂', 'Used Mana Flask in past 8s', '過去 8 秒內使用過魔力藥劑')}</span>
+              </label>
+            )}
+            {build.game === 'poe2' && isVisible('multiplierBoltsReloadedPer4Seconds') && (
+              <label className="flex min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 break-words">{uiText(locale, '过去 4 秒重装弩矢数（覆写）', '# Bolts reloaded past 4s', '過去 4 秒裝填弩箭數（覆寫）')}</span>
+                <input type="number" min={0} step={1} data-testid="config-multiplierBoltsReloadedPer4Seconds"
+                  placeholder="auto"
+                  value={raw.multiplierBoltsReloadedPer4Seconds !== undefined ? nonNegativeInteger(raw.multiplierBoltsReloadedPer4Seconds) : ''}
+                  onChange={e => {
+                    const next = { ...raw };
+                    if (e.target.value === '') delete next.multiplierBoltsReloadedPer4Seconds;
+                    else next.multiplierBoltsReloadedPer4Seconds = nonNegativeInteger(e.target.value);
+                    updateConfig({ rawInputs: next });
+                  }}
+                  className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
+              </label>
+            )}
+            {build.game === 'poe2' && isVisible('multiplierBoltsReloadedPer8Seconds') && (
+              <label className="flex min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 break-words">{uiText(locale, '过去 8 秒重装弩矢数（覆写）', '# Bolts reloaded past 8s', '過去 8 秒裝填弩箭數（覆寫）')}</span>
+                <input type="number" min={0} step={1} data-testid="config-multiplierBoltsReloadedPer8Seconds"
+                  placeholder="auto"
+                  value={raw.multiplierBoltsReloadedPer8Seconds !== undefined ? nonNegativeInteger(raw.multiplierBoltsReloadedPer8Seconds) : ''}
+                  onChange={e => {
+                    const next = { ...raw };
+                    if (e.target.value === '') delete next.multiplierBoltsReloadedPer8Seconds;
+                    else next.multiplierBoltsReloadedPer8Seconds = nonNegativeInteger(e.target.value);
+                    updateConfig({ rawInputs: next });
+                  }}
+                  className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
+              </label>
+            )}
 
             {build.game === 'poe2' && isVisible('multiplierHazardsTriggeredPast8s') && (
               <label className="flex min-w-0 items-center justify-between gap-2">

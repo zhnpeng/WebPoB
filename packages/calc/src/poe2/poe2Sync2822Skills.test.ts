@@ -435,25 +435,203 @@ describe('PoE 2 support-granted skills', () => {
     expect(scaled.offence.damageByType.Physical.average / fullAverage).toBeCloseTo(2.64, 4);
   });
 
-  it.each([['', true], ['two', true], ['three', false]] as const)(
-    'applies the Corrupted Blood amount to the granted skill only, variant %s', (suffix, usesPower) => {
+  it.each([
+    ['', 'Corrupted Cry'],
+    ['two', 'Corrupted Cry'],
+    ['three', 'Twisted Pact'],
+  ] as const)(
+    'applies Monster Power and Unique scaling to Corrupted Blood granted skill, variant %s', (suffix, expectedName) => {
       const support = gem('corruptingcrysupport' + suffix);
       const [effect] = resolvePoe2SupportGrantedEffects(support, lookup);
       expect(support.compiledMods?.some(mod => mod.name === 'CorruptedBlood')).not.toBe(true);
-      expect(effect!.name.en).toBe(usesPower ? 'Corrupted Cry' : 'Twisted Pact');
+      expect(effect!.name.en).toBe(expectedName);
       for (let level = 1; level <= 40; level++) {
         const amount = (resolveGemLevelEntry(support, level) ?? support).skillData!.CorruptedBloodAmount;
         const levelMods = (resolveGemLevelEntry(effect!, level) ?? effect!).compiledMods!;
         const db = database(levelMods);
         expect(db.sum('BASE', 'CorruptedBlood')).toBe(amount);
-        expect(db.flag('CorruptedBloodMultiplyByMonsterPower')).toBe(usesPower);
-        expect(db.flag('UsesMonsterPower')).toBe(usesPower);
+        expect(db.flag('CorruptedBloodMultiplyByMonsterPower')).toBe(true);
+        expect(db.flag('UsesMonsterPower')).toBe(true);
         expect(db.more('CorruptedBlood')).toBe(1);
         db.setEvalContext({ ...db.getEvalContext(), actorConditions: { enemy: { Unique: true } } });
-        expect(db.more('CorruptedBlood')).toBe(usesPower ? 0.5 : 1);
+        expect(db.more('CorruptedBlood')).toBe(0.5);
       }
     },
   );
+
+  it('verifies Twisted Pact Corrupted Blood parity (11,860 at power 10 / 23,720 at power 20) vs Unique enemy', () => {
+    const run = (power: number) => {
+      const build = createEmptyBuild('poe2');
+      build.tree.allocatedNodeIds = [];
+      build.items = {};
+      build.equipped = {};
+      build.skills = [{
+        id: 'main',
+        label: 'Seismic Cry + Twisted Pact',
+        enabled: true,
+        mainActiveSkillIndex: 2,
+        gems: [
+          { instanceId: 'cry', gemId: 'poe2_seismiccry', level: 20, quality: 0, enabled: true },
+          { instanceId: 'pact', gemId: 'poe2_corruptingcrysupportthree', level: 1, quality: 0, enabled: true },
+        ],
+      }];
+      build.mainSkillGroupId = 'main';
+      build.config = { ...build.config, enemyIsBoss: 'Pinnacle', rawInputs: { monsterPower: power } };
+      return calculateBuild(build).offence;
+    };
+    expect(run(10).corruptedBlood).toBe(11860);
+    expect(run(20).corruptedBlood).toBe(23720);
+  });
+
+  it('applies Covenant of Beidat (spell), Ghorr (DoT), and K\'Tash (minion) buffs via secondary groups', () => {
+    const makeBase = (mainGemId: string, extraGroupGemId?: string) => {
+      const build = createEmptyBuild('poe2');
+      build.tree.allocatedNodeIds = [];
+      build.items = {};
+      build.equipped = {};
+      build.skills = [
+        {
+          id: 'main',
+          label: 'Main',
+          enabled: true,
+          gems: [{ instanceId: 'main', gemId: mainGemId, level: 20, quality: 0, enabled: true }],
+        },
+        ...(extraGroupGemId ? [{
+          id: 'cov',
+          label: 'Covenant',
+          enabled: true,
+          gems: [{ instanceId: 'cov', gemId: extraGroupGemId, level: 20, quality: 0, enabled: true }],
+        }] : []),
+      ];
+      build.mainSkillGroupId = 'main';
+      build.config = { ...build.config, enemyIsBoss: 'None', enemyFireResist: 0, enemyColdResist: 0, enemyLightningResist: 0, enemyChaosResist: 0, customMods: '' };
+      return calculateBuild(build).offence;
+    };
+    const sparkBase = makeBase('poe2_spark');
+    const sparkBeidat = makeBase('poe2_spark', 'poe2_covenantofbeidat');
+    expect(sparkBeidat.averageHit / sparkBase.averageHit).toBeCloseTo(1.15, 2);
+
+    const dotBase = makeBase('poe2_contagion');
+    const dotGhorr = makeBase('poe2_contagion', 'poe2_covenantofghorr');
+    expect(dotGhorr.totalDps / dotBase.totalDps).toBeCloseTo(1.15, 2);
+
+    const skelBase = makeBase('poe2_skeletalwarrior');
+    const skelKtash = makeBase('poe2_skeletalwarrior', 'poe2_covenantofktash');
+    expect(skelKtash.totalDps / skelBase.totalDps).toBeCloseTo(1.15, 2);
+  });
+
+  it('applies shipped Uhtred\'s Constellation 50% less Cooldown Recovery Rate and +2 stored uses to Seismic Cry', () => {
+    const run = (withConstellation: boolean) => {
+      const build = createEmptyBuild('poe2');
+      build.tree.allocatedNodeIds = [];
+      build.items = {};
+      build.equipped = {};
+      build.skills = [{
+        id: 'main',
+        label: 'Seismic Cry',
+        enabled: true,
+        gems: [
+          { instanceId: 'cry', gemId: 'poe2_seismiccry', level: 20, quality: 0, enabled: true },
+          ...(withConstellation ? [{ instanceId: 'sup', gemId: 'poe2_uhtredsconstellationsupport', level: 1, quality: 0, enabled: true }] : []),
+        ],
+      }];
+      build.mainSkillGroupId = 'main';
+      return calculateBuild(build).offence;
+    };
+    const base = run(false);
+    const supported = run(true);
+    expect(supported.storedUses).toBe(3);
+    expect(supported.speed).toBeCloseTo(0.06, 2);
+    expect(supported.speed).toBeLessThan(base.speed * 0.6);
+  });
+
+  it('scales Eviscerate live attack speed and average hit damage across Frenzy Charges', () => {
+    const run = (frenzy: number) => {
+      const build = createEmptyBuild('poe2');
+      build.tree.allocatedNodeIds = [];
+      build.items = {
+        sword: {
+          id: 'sword',
+          rarity: 'NORMAL',
+          name: 'Corroded Longsword',
+          baseName: 'Corroded Longsword',
+          slotType: 'Weapon 1',
+          quality: 0,
+          implicits: [],
+          explicits: [],
+          weaponStats: { weaponType: 'Sword', twoHanded: true, physicalMin: 100, physicalMax: 100, attacksPerSecond: 1.3, critChance: 5 },
+        },
+      };
+      build.equipped = { 'Weapon 1': 'sword' };
+      build.skills = [{
+        id: 'main',
+        label: 'Eviscerate',
+        enabled: true,
+        gems: [{ instanceId: 'ev', gemId: 'poe2_eviscerate', level: 20, quality: 0, enabled: true }],
+      }];
+      build.mainSkillGroupId = 'main';
+      build.config = {
+        ...build.config,
+        enemyIsBoss: 'None',
+        enemyArmour: 0,
+        enemyEvasion: 0,
+        useFrenzyCharges: frenzy > 0,
+        frenzyCharges: frenzy,
+        customMods: '',
+      };
+      return calculateBuild(build).offence;
+    };
+    const zero = run(0);
+    const two = run(2);
+    expect(zero.speed).toBeCloseTo(1.82, 2);
+    expect(two.speed).toBeCloseTo(5.37, 2);
+    expect(two.damageByType.Physical.average / zero.damageByType.Physical.average).toBeCloseTo(1.13, 2);
+  });
+
+  it('does not double-count single or stacked elemental armour sources in PoE 2 defence', () => {
+    const run = (customMods: string) => {
+      const build = createEmptyBuild('poe2');
+      build.tree.allocatedNodeIds = [];
+      build.items = {};
+      build.equipped = {};
+      build.skills = [{
+        id: 'main',
+        label: 'Spark',
+        enabled: true,
+        gems: [{ instanceId: 's', gemId: 'poe2_spark', level: 20, quality: 0, enabled: true }],
+      }];
+      build.mainSkillGroupId = 'main';
+      build.config = {
+        ...build.config,
+        enemyIsBoss: 'None',
+        enemyFireResist: 0,
+        enemyColdResist: 0,
+        enemyLightningResist: 0,
+        customMods: `+10000 to Armour\n${customMods}`,
+      };
+      return calculateBuild(build).defence;
+    };
+    const base = run('');
+    const single100 = run('+100% of Armour also applies to Elemental Damage');
+    const stacked150 = run('+100% of Armour also applies to Elemental Damage\n+50% of Armour also applies to Elemental Damage');
+    expect(single100.maxEleHitTaken).toBeGreaterThan(base.maxEleHitTaken);
+    expect(stacked150.maxEleHitTaken).toBeGreaterThan(single100.maxEleHitTaken);
+    // Single 100% must NOT equal doubled 200% (which would exceed stacked 150%!)
+    const double200 = run('+200% of Armour also applies to Elemental Damage');
+    expect(single100.maxEleHitTaken).toBeLessThan(stacked150.maxEleHitTaken);
+    expect(stacked150.maxEleHitTaken).toBeLessThan(double200.maxEleHitTaken);
+  });
+
+  it('reflects upstream #2876 updates on Igniferis and Atsak\'s Sight in poe2-uniques.json', () => {
+    const uniques = JSON.parse(readFileSync(new URL('../../../../apps/web/public/data/poe2-uniques.json', import.meta.url), 'utf8')) as {
+      uniques: Array<{ en: string; e: string[] }>;
+    };
+    const igniferis = uniques.uniques.find(u => u.en === 'Igniferis');
+    const atsak = uniques.uniques.find(u => u.en === "Atsak's Sight");
+    expect(igniferis?.e.join('\n')).toContain('every 0.5 Life Recovery per second from Regeneration');
+    expect(atsak?.e).toContain('Ambushing Hits inflict Poison');
+    expect(atsak?.e).not.toContain('Critical Hits Poison the enemy');
+  });
 
   it('grants each Barbs tier and keeps Stomping Ground free of the former Strength scaling', () => {
     for (const suffix of ['', 'Two', 'Three']) {

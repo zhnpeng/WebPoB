@@ -377,25 +377,11 @@ export function applyPoolZeroingAndKeystoneRules(
       }
     }
     const desiredPct = parsedPct > 0 ? parsedPct : 100;
-    const existingEle = db.sum('BASE', 'ArmourAppliesToEle');
+    const existingEle = db.sum('BASE', ['ArmourAppliesToEle', 'ArmourAppliesToElementalPct']);
     if (existingEle < desiredPct) {
       db.addMod(mkMod('ArmourAppliesToEle', 'BASE', desiredPct - existingEle, src));
     }
     appliedRules.push('Blackbraid');
-  } else {
-    // Bridge PoE 2 `ArmourAppliesToElementalPct` (from modParserPoe2) into `ArmourAppliesToEle`
-    const poe2ArmourToEle = db.sum('BASE', 'ArmourAppliesToElementalPct');
-    const existingEle = db.sum('BASE', 'ArmourAppliesToEle');
-    if (poe2ArmourToEle > 0 && existingEle < poe2ArmourToEle) {
-      db.addMod(
-        mkMod(
-          'ArmourAppliesToEle',
-          'BASE',
-          poe2ArmourToEle - existingEle,
-          'Armour Applies to Elemental Damage',
-        ),
-      );
-    }
   }
 
   // --- 9. Ghostwrithe (Life Converted to Energy Shield, respecting CI) ---

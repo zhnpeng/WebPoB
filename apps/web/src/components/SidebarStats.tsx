@@ -6,6 +6,7 @@ import { localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { getDemandedSpirit } from '../utils/combatControls';
 import { computePoe2PassivePoints } from '../utils/poe2/poe2PassivePoints';
+import { formatPoe2SelfHitTooltip } from '../utils/poe2/poe2SelfHitTooltip';
 import { formatPoe2PassivePointsTooltip } from './poe2/Poe2PassivePointsBar';
 import { useBuildInspector } from './BuildInspector';
 
@@ -409,7 +410,7 @@ export function SidebarStats() {
             testId="sidebar-self-hit-row"
             label={uiText(locale, '自伤（每次）', 'Self-Hit Damage', '自傷（每次）')}
             value={fmtNum(offence.selfHitDamageTaken!)}
-            title={offence.selfHitBreakdown?.join('\n')}
+            title={formatPoe2SelfHitTooltip(offence.selfHitBreakdown, locale)}
             valueClass="text-orange-300"
           />
         )}

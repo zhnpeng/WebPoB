@@ -1239,6 +1239,88 @@ export function analyzeConfigRelevance(
     keywords: ['decay', '腐朽'], mechanicallyRelevant: hasDecay, isCustomized: decayConfigured,
   });
 
+  const hasCyclone = /cyclone|旋风斩|旋風斬/.test(sig.corpus);
+  pushControl({
+    id: 'cycloneElement', section: 'buffsAndAilments', game: 'poe2',
+    labelEn: 'Cyclone Elemental Ground', labelZhCn: '旋风斩元素地面', labelZhTw: '旋風斬元素地面',
+    keywords: ['cyclone', 'elemental', 'ground', '旋风斩', '旋風斬', '元素地面'],
+    mechanicallyRelevant: hasCyclone,
+    isCustomized: raw.cycloneElement === 'Cold' || raw.cycloneElement === 'Fire' || raw.cycloneElement === 'Lightning',
+  });
+  pushControl({
+    id: 'multiplierCurrentLifePercentage', section: 'buffsAndAilments', game: 'poe2',
+    labelEn: 'Current Life %', labelZhCn: '当前生命百分比 (%)', labelZhTw: '當前生命百分比 (%)',
+    keywords: ['blood nova', 'sevira', 'current life', '鲜血新星', '塞维拉', '瑟薇拉', '当前生命'],
+    mechanicallyRelevant: /blood\s*nova|sevira|鲜血新星|鮮血新星|塞维拉|瑟薇拉/.test(sig.corpus),
+    isCustomized: raw.multiplierCurrentLifePercentage !== undefined && Number(raw.multiplierCurrentLifePercentage) !== 100,
+  });
+  pushControl({
+    id: 'conditionHighMana', section: 'buffsAndAilments', game: 'poe2',
+    labelEn: 'On High Mana', labelZhCn: '处于高魔力状态', labelZhTw: '處於高魔力狀態',
+    keywords: ['high mana', 'pyromantic', '高魔力', '烈焰契约', '烈焰契約'],
+    mechanicallyRelevant: /high\s*mana|pyromantic|烈焰契约|烈焰契約/.test(sig.corpus),
+    isCustomized: Boolean(raw.conditionHighMana),
+  });
+  pushControl({
+    id: 'monsterPower', section: 'buffsAndAilments', game: 'poe2',
+    labelEn: 'Monster Power', labelZhCn: '怪物强度 (Monster Power)', labelZhTw: '怪物強度 (Monster Power)',
+    keywords: ['monster power', 'corrupted blood', 'corrupting cry', 'twisted pact', 'meta', '怪物强度', '腐化之血', '腐化战吼'],
+    mechanicallyRelevant: (calc?.offence.corruptedBlood ?? 0) > 0 || (calc?.offence.maxEnergy ?? 0) > 0 ||
+      /corrupting\s*cry|twisted\s*pact|corrupted\s*blood|cast\s*on|invocation|腐化之血|腐化战吼|扭曲契约/.test(sig.corpus),
+    isCustomized: raw.monsterPower !== undefined && Number(raw.monsterPower) !== 20,
+  });
+  pushControl({
+    id: 'multiplierSacrificialFlame', section: 'buffsAndAilments', game: 'poe2',
+    labelEn: '# of Sacrificial Flames', labelZhCn: '献祭之焰层数', labelZhTw: '獻祭之焰層數',
+    keywords: ['sacrificial flame', 'infernal step', 'oro', '献祭之焰', '地狱阔步', '歐羅', '欧罗'],
+    mechanicallyRelevant: (calc?.offence.selfHitDamageTaken ?? 0) > 0 ||
+      /sacrificial\s*flame|infernal\s*step|oro'?s\s*sacrifice|献祭之焰|地狱阔步|煉獄步伐/.test(sig.corpus),
+    isCustomized: Number(raw.multiplierSacrificialFlame ?? 0) > 0,
+  });
+  pushControl({
+    id: 'multiplierLeviathanScale', section: 'buffsAndAilments', game: 'poe2',
+    labelEn: '# of Leviathan Scales', labelZhCn: '利维坦鳞片层数', labelZhTw: '利維坦鱗片層數',
+    keywords: ['leviathan', 'scale', '利维坦', '利維坦'],
+    mechanicallyRelevant: /leviathan\s*scale|利维坦|利維坦/.test(sig.corpus),
+    isCustomized: Number(raw.multiplierLeviathanScale ?? 0) > 0,
+  });
+  pushControl({
+    id: 'multiplierDarkWhisper', section: 'buffsAndAilments', game: 'poe2',
+    labelEn: '# of Dark Whispers', labelZhCn: '暗影低语层数', labelZhTw: '暗影低語層數',
+    keywords: ['dark whisper', '暗影低语', '暗影低語'],
+    mechanicallyRelevant: /dark\s*whisper|暗影低语|暗影低語/.test(sig.corpus),
+    isCustomized: Number(raw.multiplierDarkWhisper ?? 0) > 0,
+  });
+  const hasUhtredFlaskWindow = /uhtred|past\s*8\s*seconds|乌崔德|烏特雷/.test(sig.corpus);
+  pushControl({
+    id: 'conditionUsedLifeFlaskInPast8Sec', section: 'buffsAndAilments', game: 'poe2',
+    labelEn: 'Used Life Flask in past 8s', labelZhCn: '过去 8 秒内使用过生命药剂', labelZhTw: '過去 8 秒內使用過生命藥劑',
+    keywords: ['life flask', '8 seconds', 'uhtred', '生命药剂', '生命藥劑'],
+    mechanicallyRelevant: hasUhtredFlaskWindow,
+    isCustomized: Boolean(raw.conditionUsedLifeFlaskInPast8Sec),
+  });
+  pushControl({
+    id: 'conditionUsedManaFlaskInPast8Sec', section: 'buffsAndAilments', game: 'poe2',
+    labelEn: 'Used Mana Flask in past 8s', labelZhCn: '过去 8 秒内使用过魔力药剂', labelZhTw: '過去 8 秒內使用過魔力藥劑',
+    keywords: ['mana flask', '8 seconds', 'uhtred', '魔力药剂', '魔力藥劑'],
+    mechanicallyRelevant: hasUhtredFlaskWindow,
+    isCustomized: Boolean(raw.conditionUsedManaFlaskInPast8Sec),
+  });
+  pushControl({
+    id: 'multiplierBoltsReloadedPer4Seconds', section: 'buffsAndAilments', game: 'poe2',
+    labelEn: '# Bolts reloaded past 4s', labelZhCn: '过去 4 秒重装弩矢数（覆写）', labelZhTw: '過去 4 秒裝填弩箭數（覆寫）',
+    keywords: ['rapid clip', 'bolts reloaded', '4 seconds', '快速箭匣', '迅敏彈匣'],
+    mechanicallyRelevant: /rapid\s*clip|快速箭匣|迅敏彈匣/.test(sig.corpus),
+    isCustomized: raw.multiplierBoltsReloadedPer4Seconds !== undefined,
+  });
+  pushControl({
+    id: 'multiplierBoltsReloadedPer8Seconds', section: 'buffsAndAilments', game: 'poe2',
+    labelEn: '# Bolts reloaded past 8s', labelZhCn: '过去 8 秒重装弩矢数（覆写）', labelZhTw: '過去 8 秒裝填弩箭數（覆寫）',
+    keywords: ['fresh clip', 'bolts reloaded', '8 seconds', '新装箭匣', '全新彈夾'],
+    mechanicallyRelevant: /fresh\s*clip|新装箭匣|全新彈夾/.test(sig.corpus),
+    isCustomized: raw.multiplierBoltsReloadedPer8Seconds !== undefined,
+  });
+
   pushControl({
     id: 'enemyChilled',
     section: 'buffsAndAilments',

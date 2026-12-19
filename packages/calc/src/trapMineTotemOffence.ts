@@ -783,8 +783,8 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
   ) {
     const cdr = Math.max(0, skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags));
     const cdRepeats = Math.max(1, 1 + skillDb.sum('BASE', 'RepeatCount', flags, kwFlags));
-    let rawCooldownTime = rawEffCooldown / ((1 + cdr / 100) *
-      (build.game === 'poe1' ? skillDb.more('CooldownRecovery', flags, kwFlags) : 1));
+    const cdrMore = Math.max(0.01, skillDb.more('CooldownRecovery', flags, kwFlags));
+    let rawCooldownTime = rawEffCooldown / Math.max(0.01, (1 + cdr / 100) * cdrMore);
     if (build.game === 'poe2' && baseSkillCooldown > 0 && temporalisCooldown !== 0) {
       rawCooldownTime = Math.max(0.1, rawCooldownTime);
     }

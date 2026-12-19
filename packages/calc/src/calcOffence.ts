@@ -1,6 +1,7 @@
 import { applyModTagEval, evaluateModTags } from './modTagEval.js';
 import { resolvePoe2PersistentUndeadMinionTypes } from './minionOffenceEngine.js';
 import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
+import { computePoe2EvisceratePreDamage, computePoe2SacrificialFlameHit } from './poe2/poe2Sync2822Skills.js';
 import { isPoe2MetaGemDefinition } from './multiPartAndMetaRuntime.js';
 import { estimatePoe2EnergySource, type Poe2EnergySource, type Poe2TriggerSourceRates } from './poe2/poe2MetaTriggers.js';
 import { calcActionSpeedMod } from './calcSharedHelpers.js';
@@ -188,50 +189,6 @@ export function resolveImpaleMaxStacks(
 ): number {
   const maximum = ((game === 'poe2' ? 20 : 5) + extraStacks) * additionalDurationMultiplier;
   return configuredStacks > 0 ? Math.min(maximum, configuredStacks) : maximum;
-}
-
-/** Sacrificial Flame is a hit on the player. Resolve each damage-taken shift
- * once, then use the player's resistances and hit mitigation for that type. */
-function sacrificialFlameHit(db: ModDB, defence: CalcDefenceOutput, firePerFlame: number) {
-  const flames = Math.max(1, db.sum('BASE', 'Multiplier:SacrificialFlame'));
-  const raw = firePerFlame * flames;
-  const resist = { Fire: defence.fireResist, Cold: defence.coldResist, Lightning: defence.lightningResist,
-    Chaos: defence.chaosResist, Physical: 0 };
-  const shares = { Fire: 100, Cold: 0, Lightning: 0, Chaos: 0, Physical: 0 };
-  for (const type of DAMAGE_TYPES) {
-    if (type === 'Fire') continue;
-    shares[type] = Math.max(0, db.sum('BASE', [
-      `FireDamageTakenAs${type}`, `FireDamageFromHitsTakenAs${type}`,
-      `ElementalDamageTakenAs${type}`, `ElementalDamageFromHitsTakenAs${type}`,
-    ]));
-    shares.Fire -= shares[type];
-  }
-  const selfHitBreakdown = [`${firePerFlame} Fire × ${flames} Sacrificial Flames = ${raw} Fire`];
-  let total = 0;
-  for (const type of DAMAGE_TYPES) {
-    if (shares[type] <= 0) continue;
-    const damage = raw * shares[type] / 100;
-    const elemental = type !== 'Physical' && type !== 'Chaos';
-    const resistance = db.flag(`SelfIgnore${type}Resistance`) ? 0 : resist[type];
-    const taken = ['DamageTaken', 'DamageTakenWhenHit', `${type}DamageTaken`, `${type}DamageTakenWhenHit`,
-      ...(elemental ? ['ElementalDamageTaken', 'ElementalDamageTakenWhenHit'] : [])];
-    const takenMult = Math.max(0, (1 + db.sum('INC', taken) / 100) * db.more(taken));
-    const baseReduction = db.flag(`SelfIgnoreBase${type}DamageReduction`) ? 0
-      : db.sum('BASE', [`${type}DamageReduction`, `Base${type}DamageReduction`,
-        ...(elemental ? ['ElementalDamageReduction'] : [])]);
-    const applies = (pool: string) => db.flag(`${pool}DoesNotApplyTo${type}DamageTaken`) ? 0
-      : db.sum('BASE', `${pool}AppliesTo${type}DamageTaken`) / 100;
-    const armour = defence.armour * applies('Armour') * (defence.armourDefendPct ?? 100) / 100 +
-      defence.evasion * applies('Evasion') + defence.energyShield * applies('EnergyShield');
-    const armourReduction = armour > 0
-      ? Math.round(100 * armour / (armour + getRuleset('poe2').armourFormulaFactor * damage)) : 0;
-    const reduction = Math.min(90, Math.max(0, baseReduction + armourReduction));
-    const mitigated = damage * (1 - resistance / 100) * (1 - reduction / 100) * takenMult;
-    total += mitigated;
-    selfHitBreakdown.push(`${damage} ${type} × (1 − ${resistance}%) × (1 − ${reduction}%) × ${takenMult} = ${mitigated.toFixed(2)}`);
-  }
-  selfHitBreakdown.push(`Total Sacrificial Flame damage taken per use = ${total.toFixed(2)}`);
-  return { selfHitDamageTaken: Math.round(total * 100) / 100, selfHitBreakdown };
 }
 
 export function computeOffence(
@@ -1127,6 +1084,36 @@ export function computeGroupOffence(
     // TotalCharges is the evaluator fallback for upstream varList charge thresholds.
     skillDb.setMultiplier('TotalCharges', ['FrenzyCharge', 'PowerCharge', 'EnduranceCharge']
       .reduce((total, name) => total + (skillDb.getEvalContext().multipliers[name] ?? 0), 0));
+    // Eviscerate preDamageFunc (upstream Data/Skills/act_str.lua:24731-24739)
+    const eviscerateStrikes = skillDb.sum('BASE', 'EviscerateStrikes', flags, kwFlags);
+    if (eviscerateStrikes > 0) {
+      const ev = computePoe2EvisceratePreDamage(
+        eviscerateStrikes,
+        Number(activeSkillData?.flickersMoreSpeed ?? 0),
+        Number(activeSkillData?.damagePerFlicker ?? 0),
+      );
+      if (activeSkillData) activeSkillData.averageBurstHits = ev.averageBurstHits;
+      if (ev.averageMoreSpeedPct !== 0) {
+        skillDb.addMod({
+          name: 'Speed',
+          type: 'MORE',
+          value: ev.averageMoreSpeedPct,
+          flags: ModFlag.Attack,
+          keywordFlags: 0,
+          source: 'Eviscerate Strikes',
+        });
+      }
+      if (ev.averageMoreDamagePct !== 0) {
+        skillDb.addMod({
+          name: 'Damage',
+          type: 'MORE',
+          value: ev.averageMoreDamagePct,
+          flags: ModFlag.Attack,
+          keywordFlags: 0,
+          source: 'Eviscerate damage per strike',
+        });
+      }
+    }
   }
   const enemyChill = applyEnemyChill(build, skillDb, groupEnemyDb, flags, kwFlags);
   if (
@@ -3351,7 +3338,7 @@ export function computeGroupOffence(
       ...(wardCost > 0 ? { wardCost } : {}),
       ...(storedUses !== undefined ? { storedUses } : {}),
       ...(build.game === 'poe2' && Number(activeSkillData?.fireDamagePerFlame) > 0
-        ? sacrificialFlameHit(skillDb, _defence, Number(activeSkillData?.fireDamagePerFlame)) : {}),
+        ? computePoe2SacrificialFlameHit(skillDb, _defence, Number(activeSkillData?.fireDamagePerFlame)) : {}),
       ...(decaySummary?.hasInteraction ? {
         ...(Number(decaySummary.perSkillInflicted[activeDef.id]) > 0
           ? { decayInflicted: decaySummary.perSkillInflicted[activeDef.id] } : {}),
