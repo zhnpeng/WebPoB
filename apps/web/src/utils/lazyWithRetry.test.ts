@@ -406,15 +406,17 @@ describe('lazyWithRetry — non-destructive stale-asset detection & recovery', (
     },
   );
 
-  it('flushes drafts before ErrorBoundary handleResetBuild clears persisted state on non-chunk crashes', () => {
-    const callOrder: string[] = [];
-    registerDraftFlushHook(() => {
-      callOrder.push('flush');
-    });
+  it('awaits async onResetBuild without racing flushRegisteredDrafts and keeps crash UI open if reset backup fails', async () => {
+    const flushSpy = vi.fn();
+    registerDraftFlushHook(flushSpy);
 
-    const onResetBuild = vi.fn(() => {
-      callOrder.push('reset');
-    });
+    let resolveReset!: (ok: boolean) => void;
+    const onResetBuild = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveReset = resolve;
+        }),
+    );
 
     const boundary = new ErrorBoundary({
       scope: 'panel',
@@ -422,13 +424,29 @@ describe('lazyWithRetry — non-destructive stale-asset detection & recovery', (
       onResetBuild,
       children: null,
     });
-    boundary.setState = vi.fn();
+    const setStateSpy = vi.fn();
+    boundary.setState = setStateSpy;
 
-    // Invoke private reset handler to confirm flush runs before reset
-    (boundary as unknown as { handleResetBuild: () => void }).handleResetBuild();
+    const resetPromise = (boundary as unknown as { handleResetBuild: () => Promise<void> }).handleResetBuild();
 
     expect(onResetBuild).toHaveBeenCalledTimes(1);
-    expect(callOrder).toEqual(['flush', 'reset']);
+    expect(flushSpy).not.toHaveBeenCalled();
+    // Panel must NOT clear error state before async onResetBuild settles
+    expect(setStateSpy).toHaveBeenCalledTimes(1);
+    expect(setStateSpy).toHaveBeenCalledWith({
+      busyAction: 'reset',
+      saveFailedBeforeRefresh: false,
+      resetFailed: false,
+    });
+
+    resolveReset(false);
+    await resetPromise;
+
+    expect(setStateSpy).toHaveBeenLastCalledWith({
+      resetFailed: true,
+      saveFailedBeforeRefresh: false,
+      busyAction: null,
+    });
   });
 
   it('renders saveFailedBeforeRefresh alert banner on non-stale crash view when hard refresh is cancelled (H8)', () => {
@@ -652,7 +670,11 @@ describe('lazyWithRetry — non-destructive stale-asset detection & recovery', (
       expect(reloadSpy).not.toHaveBeenCalled();
       expect(removeItemSpy).not.toHaveBeenCalledWith('webpob_state_v1');
       expect(sessionStorage.getItem(EXPLICIT_RESET_STORAGE_KEY)).toBeNull();
-      expect(setStateSpy).toHaveBeenCalledWith({ saveFailedBeforeRefresh: true });
+      expect(setStateSpy).toHaveBeenLastCalledWith({
+        resetFailed: true,
+        saveFailedBeforeRefresh: false,
+        busyAction: null,
+      });
     } finally {
       clearBeforeReplaceRescue();
       useWebPobStore.setState({ build: prevState.build, past: prevState.past });
@@ -704,7 +726,7 @@ describe('lazyWithRetry — non-destructive stale-asset detection & recovery', (
       useWebPobStore.setState({ autosaveStatus: 'error' });
       const nonStaleErrorCases = [
         ['zh-CN', '未能确认构筑草稿已保存', '已自动备份在本地'],
-        ['zh-TW', '未能確認構築草稿已儲存', '已自動備份在本地'],
+        ['zh-TW', '未能確認流派草稿已儲存', '已自動備份在本地'],
         ['en', 'could not be confirmed saved', 'automatically backed up locally'],
       ] as const;
 

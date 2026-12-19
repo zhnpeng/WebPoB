@@ -77,12 +77,31 @@ function openDb(): Promise<IDBDatabase | null> {
     try {
       const req = indexedDB.open(DB_NAME, 1);
       req.onupgradeneeded = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains(STORE_NAME)) {
-          db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+        try {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(STORE_NAME)) {
+            db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+          }
+        } catch {
+          try {
+            req.transaction?.abort();
+          } catch {
+            // ignore
+          }
+          finish(null);
         }
       };
-      req.onsuccess = () => finish(req.result);
+      req.onsuccess = () => {
+        try {
+          const db = req.result;
+          if (db) {
+            db.onversionchange = () => closeDbQuietly(db);
+          }
+          finish(db);
+        } catch {
+          finish(null);
+        }
+      };
       req.onerror = () => finish(null);
       req.onblocked = () => finish(null);
     } catch {
@@ -171,9 +190,9 @@ export function validateAndNormalizeSavedBuildRecord(
   if (typeof item.classId !== 'string') return null;
   if (typeof item.ascendancyId !== 'string') return null;
   if (!isFiniteNumber(item.level)) return null;
-  if (!isFiniteNumber(item.dps)) return null;
-  if (!isFiniteNumber(item.life)) return null;
-  if (!isFiniteNumber(item.energyShield)) return null;
+  const dps = isFiniteNumber(item.dps) ? item.dps : 0;
+  const life = isFiniteNumber(item.life) ? item.life : 0;
+  const energyShield = isFiniteNumber(item.energyShield) ? item.energyShield : 0;
 
   let updatedAt: number;
   if (isFiniteNumber(item.updatedAt)) {
@@ -222,9 +241,9 @@ export function validateAndNormalizeSavedBuildRecord(
     classId: item.classId,
     ascendancyId: item.ascendancyId,
     level: item.level,
-    dps: item.dps,
-    life: item.life,
-    energyShield: item.energyShield,
+    dps,
+    life,
+    energyShield,
     updatedAt,
     build: build as Build,
   };
@@ -402,20 +421,14 @@ function mergeSavedRecords(
   return [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
-export async function listSavedBuilds(): Promise<SavedBuildRecord[]> {
-  const fallbackRows = readFallback();
-  const db = await openDb();
-  if (!db) {
-    return mergeSavedRecords([], fallbackRows);
-  }
+function readAllFromDb(db: IDBDatabase): Promise<SavedBuildRecord[] | null> {
   return new Promise((resolve) => {
     let settled = false;
-    const finish = (rows: SavedBuildRecord[]) => {
+    const finish = (rows: SavedBuildRecord[] | null) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      closeDbQuietly(db);
-      resolve(mergeSavedRecords(rows, fallbackRows));
+      resolve(rows);
     };
     let tx: IDBTransaction | null = null;
     const timer = setTimeout(() => {
@@ -424,27 +437,140 @@ export async function listSavedBuilds(): Promise<SavedBuildRecord[]> {
       } catch {
         // ignore abort errors
       }
-      finish([]);
+      finish(null);
     }, IDB_TX_TIMEOUT_MS);
     try {
       tx = db.transaction(STORE_NAME, 'readonly');
       const req = tx.objectStore(STORE_NAME).getAll();
       req.onsuccess = () => {
-        const rawRows = Array.isArray(req.result) ? req.result : [];
-        const validRows: SavedBuildRecord[] = [];
-        for (const rawRow of rawRows) {
-          const normalized = validateAndNormalizeSavedBuildRecord(rawRow);
-          if (normalized) validRows.push(normalized);
+        try {
+          const rawRows = Array.isArray(req.result) ? req.result : [];
+          const validRows: SavedBuildRecord[] = [];
+          for (const rawRow of rawRows) {
+            const normalized = validateAndNormalizeSavedBuildRecord(rawRow);
+            if (normalized) validRows.push(normalized);
+          }
+          finish(validRows);
+        } catch {
+          try {
+            tx?.abort();
+          } catch {
+            // ignore
+          }
+          finish(null);
         }
-        finish(validRows);
       };
-      req.onerror = () => finish([]);
-      tx.onabort = () => finish([]);
-      tx.onerror = () => finish([]);
+      req.onerror = () => finish(null);
+      tx.onabort = () => finish(null);
+      tx.onerror = () => finish(null);
     } catch {
-      finish([]);
+      finish(null);
     }
   });
+}
+
+function migrateFallbackToDb(db: IDBDatabase): Promise<SavedBuildRecord[] | null> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (rows: SavedBuildRecord[] | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(rows);
+    };
+    let tx: IDBTransaction | null = null;
+    const timer = setTimeout(() => {
+      try {
+        tx?.abort();
+      } catch {
+        // ignore abort errors
+      }
+      finish(null);
+    }, IDB_TX_TIMEOUT_MS);
+    try {
+      tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const getAllReq = store.getAll();
+      let finalRows: SavedBuildRecord[] = [];
+      const cleanupTargets: Array<{ id: string; updatedAt: number }> = [];
+
+      getAllReq.onsuccess = () => {
+        try {
+          if (settled) return;
+          const rawRows = Array.isArray(getAllReq.result) ? getAllReq.result : [];
+          const idbById = new Map<string, SavedBuildRecord>();
+          for (const rawRow of rawRows) {
+            const normalized = validateAndNormalizeSavedBuildRecord(rawRow);
+            if (normalized) {
+              idbById.set(normalized.id, normalized);
+            }
+          }
+
+          const freshFallback = readFallback();
+          for (const rec of freshFallback) {
+            const existing = idbById.get(rec.id);
+            if (existing && existing.updatedAt > rec.updatedAt) {
+              // Respect newer IDB record; mark stale fallback copy for cleanup on commit
+              cleanupTargets.push({ id: rec.id, updatedAt: rec.updatedAt });
+              continue;
+            }
+            store.put(rec);
+            idbById.set(rec.id, rec);
+            cleanupTargets.push({ id: rec.id, updatedAt: rec.updatedAt });
+          }
+
+          finalRows = [...idbById.values()];
+        } catch {
+          try {
+            tx?.abort();
+          } catch {
+            // ignore
+          }
+          finish(null);
+        }
+      };
+      getAllReq.onerror = () => finish(null);
+      tx.oncomplete = () => {
+        try {
+          if (settled) return;
+          for (const item of cleanupTargets) {
+            deleteFallbackRecord(item.id, item.updatedAt);
+          }
+          finish(finalRows);
+        } catch {
+          finish(finalRows);
+        }
+      };
+      tx.onabort = () => finish(null);
+      tx.onerror = () => finish(null);
+    } catch {
+      finish(null);
+    }
+  });
+}
+
+export async function listSavedBuilds(): Promise<SavedBuildRecord[]> {
+  const db = await openDb();
+  if (!db) {
+    return mergeSavedRecords([], readFallback());
+  }
+  try {
+    const idbRows = await readAllFromDb(db);
+    if (idbRows === null) {
+      return mergeSavedRecords([], readFallback());
+    }
+    const fallbackRows = readFallback();
+    if (fallbackRows.length === 0) {
+      return mergeSavedRecords(idbRows, []);
+    }
+    const migratedRows = await migrateFallbackToDb(db);
+    if (migratedRows !== null) {
+      return mergeSavedRecords(migratedRows, readFallback());
+    }
+    return mergeSavedRecords(idbRows, readFallback());
+  } finally {
+    closeDbQuietly(db);
+  }
 }
 
 export async function saveBuildRecord(record: SavedBuildRecord): Promise<SaveBuildRecordResult> {
@@ -473,6 +599,8 @@ export async function saveBuildRecord(record: SavedBuildRecord): Promise<SaveBui
   }
   return new Promise((resolve) => {
     let settled = false;
+    let superseded = false;
+    let wroteRecord = false;
     const finish = (res: SaveBuildRecordResult) => {
       if (settled) return;
       settled = true;
@@ -491,34 +619,84 @@ export async function saveBuildRecord(record: SavedBuildRecord): Promise<SaveBui
     }, IDB_TX_TIMEOUT_MS);
     try {
       tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).put(record);
-      tx.oncomplete = () => {
-        // Only remove fallback copy for this id if it is not newer than this committed IDB write
-        deleteFallbackRecord(record.id, record.updatedAt);
-        finish({ ok: true, storage: 'idb' });
+      const store = tx.objectStore(STORE_NAME);
+      const getReq = store.get(record.id);
+      getReq.onsuccess = () => {
+        try {
+          if (settled) return;
+          const existing = validateAndNormalizeSavedBuildRecord(getReq.result);
+          if (existing && existing.updatedAt > record.updatedAt) {
+            superseded = true;
+            try {
+              tx?.abort();
+            } catch {
+              // ignore abort errors
+            }
+            finish({
+              ok: false,
+              storage: 'none',
+              error: 'Superseded by newer saved record',
+            });
+            return;
+          }
+          wroteRecord = true;
+          store.put(record);
+        } catch (err) {
+          try {
+            tx?.abort();
+          } catch {
+            // ignore abort errors
+          }
+          finish(saveToFallback(err instanceof Error ? err.message : String(err)));
+        }
       };
-      tx.onerror = () => finish(saveToFallback(tx?.error?.message || 'IndexedDB transaction error'));
-      tx.onabort = () => finish(saveToFallback(tx?.error?.message || 'IndexedDB transaction aborted'));
+      getReq.onerror = () =>
+        finish(saveToFallback(tx?.error?.message || 'IndexedDB get error'));
+      tx.oncomplete = () => {
+        try {
+          if (superseded || settled) return;
+          if (!wroteRecord) {
+            finish(saveToFallback('IndexedDB transaction completed before write'));
+            return;
+          }
+          // Only remove fallback copy for this id if it is not newer than this committed IDB write
+          deleteFallbackRecord(record.id, record.updatedAt);
+          finish({ ok: true, storage: 'idb' });
+        } catch {
+          finish({ ok: true, storage: 'idb' });
+        }
+      };
+      tx.onerror = () => {
+        if (superseded || settled) return;
+        finish(saveToFallback(tx?.error?.message || 'IndexedDB transaction error'));
+      };
+      tx.onabort = () => {
+        if (superseded || settled) return;
+        finish(saveToFallback(tx?.error?.message || 'IndexedDB transaction aborted'));
+      };
     } catch (err) {
       finish(saveToFallback(err instanceof Error ? err.message : String(err)));
     }
   });
 }
 
-export async function deleteSavedBuild(id: string): Promise<void> {
-  deleteFallbackRecord(id);
+export async function deleteSavedBuild(id: string): Promise<boolean> {
+  if (typeof indexedDB === 'undefined') {
+    deleteFallbackRecord(id);
+    return true;
+  }
   const db = await openDb();
   if (!db) {
-    return;
+    return false;
   }
-  return new Promise((resolve) => {
+  return new Promise<boolean>((resolve) => {
     let settled = false;
-    const finish = () => {
+    const finish = (ok: boolean) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       closeDbQuietly(db);
-      resolve();
+      resolve(ok);
     };
     let tx: IDBTransaction | null = null;
     const timer = setTimeout(() => {
@@ -527,16 +705,24 @@ export async function deleteSavedBuild(id: string): Promise<void> {
       } catch {
         // ignore abort errors
       }
-      finish();
+      finish(false);
     }, IDB_TX_TIMEOUT_MS);
     try {
       tx = db.transaction(STORE_NAME, 'readwrite');
       tx.objectStore(STORE_NAME).delete(id);
-      tx.oncomplete = finish;
-      tx.onerror = finish;
-      tx.onabort = finish;
+      tx.oncomplete = () => {
+        try {
+          if (settled) return;
+          deleteFallbackRecord(id);
+        } catch {
+          // ignore fallback cleanup error after durable IDB delete
+        }
+        finish(true);
+      };
+      tx.onerror = () => finish(false);
+      tx.onabort = () => finish(false);
     } catch {
-      finish();
+      finish(false);
     }
   });
 }
@@ -556,12 +742,15 @@ export async function exportLibraryJson(): Promise<string> {
 }
 
 export async function importLibraryJsonDetailed(jsonStr: string): Promise<ImportLibraryResult> {
-  const parsed = JSON.parse(jsonStr) as { records?: unknown } | unknown[];
-  const list = Array.isArray(parsed)
-    ? parsed
-    : Array.isArray(parsed?.records)
-      ? parsed.records
-      : [];
+  const parsed = JSON.parse(jsonStr) as unknown;
+  let list: unknown[];
+  if (Array.isArray(parsed)) {
+    list = parsed;
+  } else if (isPlainObject(parsed) && Array.isArray(parsed.records)) {
+    list = parsed.records;
+  } else {
+    throw new Error('Invalid library backup format');
+  }
 
   let imported = 0;
   let failed = 0;

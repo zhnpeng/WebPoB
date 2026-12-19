@@ -43,6 +43,7 @@ export interface SaveDraftSnapshotOptions {
   locale?: Locale;
   forceHistory?: boolean;
   now?: number;
+  skipLatestSlot?: boolean;
 }
 
 const DB_NAME = 'webpob_drafts_v1';
@@ -101,6 +102,7 @@ let snapshotWriteQueue: Promise<unknown> = Promise.resolve();
 let clearGeneration = 0;
 let pendingAutosaveSlot: PendingAutosaveSlot | null = null;
 let snapshotRevision = 0;
+let clearAndDeleteRevision = 0;
 const snapshotListeners = new Set<() => void>();
 
 function isMetaRecord(raw: unknown): raw is ClearEpochMetaRecord {
@@ -226,7 +228,7 @@ function normalizeLocale(raw: unknown): Locale {
   return 'zh-CN';
 }
 
-function isValidBuild(raw: unknown): raw is BuildData {
+export function isValidBuild(raw: unknown): raw is BuildData {
   if (!raw || typeof raw !== 'object') return false;
   const candidate = raw as Partial<BuildData>;
   return (
@@ -330,6 +332,10 @@ export function getDraftSnapshotRevision(): number {
   return snapshotRevision;
 }
 
+export function getDraftClearAndDeleteRevision(): number {
+  return clearAndDeleteRevision;
+}
+
 export function subscribeDraftSnapshotsChanged(listener: () => void): () => void {
   snapshotListeners.add(listener);
   return () => {
@@ -353,6 +359,7 @@ export function resetDraftAutosaveInternalStateForTest(): void {
   preserveDraftLatchForCurrentLoad = false;
   snapshotWriteQueue = Promise.resolve();
   snapshotRevision = 0;
+  clearAndDeleteRevision = 0;
   snapshotListeners.clear();
 }
 
@@ -561,6 +568,25 @@ export function clearPreserveDraftLatch(): void {
   preserveDraftLatchForCurrentLoad = false;
 }
 
+interface TabDraftStaleSentinel {
+  __stale: true;
+  savedAt: number;
+}
+
+function writeTabDraftStaleSentinel(storage: Storage, savedAt: number): void {
+  try {
+    storage.removeItem(TAB_DRAFT_STORAGE_KEY);
+  } catch {
+    // ignore secondary removal errors
+  }
+  try {
+    const sentinel: TabDraftStaleSentinel = { __stale: true, savedAt };
+    storage.setItem(TAB_DRAFT_STORAGE_KEY, JSON.stringify(sentinel));
+  } catch {
+    // ignore secondary sentinel write errors
+  }
+}
+
 export function writeTabDraft(
   build: BuildData,
   locale: Locale,
@@ -585,6 +611,7 @@ export function writeTabDraft(
     storage.setItem(TAB_DRAFT_STORAGE_KEY, JSON.stringify(payload));
     return true;
   } catch {
+    writeTabDraftStaleSentinel(storage, savedAt);
     return false;
   }
 }
@@ -595,8 +622,13 @@ export function readTabDraft(): TabDraftPayload | null {
   try {
     const raw = storage.getItem(TAB_DRAFT_STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<TabDraftPayload>;
-    if (!parsed || typeof parsed !== 'object' || !isValidBuild(parsed.build)) {
+    const parsed = JSON.parse(raw) as (Partial<TabDraftPayload> & { __stale?: unknown }) | null;
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      parsed.__stale === true ||
+      !isValidBuild(parsed.build)
+    ) {
       return null;
     }
     return {
@@ -605,6 +637,28 @@ export function readTabDraft(): TabDraftPayload | null {
       savedAt: typeof parsed.savedAt === 'number' && Number.isFinite(parsed.savedAt) ? parsed.savedAt : 0,
       ...(parsed.storageFallback ? { storageFallback: true } : {}),
     };
+  } catch {
+    return null;
+  }
+}
+
+export function readTabDraftStaleAt(): number | null {
+  const storage = getSafeSessionStorage();
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(TAB_DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { __stale?: unknown; savedAt?: unknown } | null;
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      parsed.__stale === true &&
+      typeof parsed.savedAt === 'number' &&
+      Number.isFinite(parsed.savedAt)
+    ) {
+      return parsed.savedAt;
+    }
+    return null;
   } catch {
     return null;
   }
@@ -940,10 +994,42 @@ export function writeBeforeReplaceRescue(build: BuildData, locale: Locale): bool
     };
     const serialized = JSON.stringify(payload);
 
-    // Evict oldest sibling rescue keys one-by-one if localStorage hits quota
+    // On QuotaExceededError, first reclaim any corrupt/unparseable rescue keys, then evict
+    // oldest sibling rescues one-by-one with a rollback stack in case the write still fails.
     const evictableOldestFirst = existingEntries
       .filter((entry) => entry.storageKey !== targetKey)
       .reverse();
+    const evictedRollbackStack: Array<{ key: string; raw: string }> = [];
+    let reclaimedCorruptKeys = false;
+
+    const restoreEvicted = (): void => {
+      for (let i = evictedRollbackStack.length - 1; i >= 0; i--) {
+        const item = evictedRollbackStack[i]!;
+        try {
+          storage.setItem(item.key, item.raw);
+        } catch {
+          // best-effort restore newest-first
+        }
+      }
+    };
+
+    const reclaimCorruptRescueKeys = (): boolean => {
+      let removedAny = false;
+      const allKeys = listBeforeReplaceRescueStorageKeys(storage);
+      for (const key of allKeys) {
+        if (key === targetKey) continue;
+        try {
+          const raw = storage.getItem(key);
+          if (raw === null || parseBeforeReplaceRescueRaw(key, raw) === null) {
+            storage.removeItem(key);
+            removedAny = true;
+          }
+        } catch {
+          // ignore
+        }
+      }
+      return removedAny;
+    };
 
     let wrote = false;
     while (!wrote) {
@@ -951,13 +1037,34 @@ export function writeBeforeReplaceRescue(build: BuildData, locale: Locale): bool
         storage.setItem(targetKey, serialized);
         wrote = true;
       } catch (err) {
-        if (!isQuotaExceededError(err) || evictableOldestFirst.length === 0) {
+        if (!isQuotaExceededError(err)) {
+          restoreEvicted();
+          return false;
+        }
+        if (!reclaimedCorruptKeys) {
+          reclaimedCorruptKeys = true;
+          if (reclaimCorruptRescueKeys()) {
+            continue;
+          }
+        }
+        if (evictableOldestFirst.length === 0) {
+          restoreEvicted();
           return false;
         }
         const oldest = evictableOldestFirst.shift()!;
+        let rawBeforeEvict: string | null = null;
+        try {
+          rawBeforeEvict = storage.getItem(oldest.storageKey);
+        } catch {
+          rawBeforeEvict = null;
+        }
         try {
           storage.removeItem(oldest.storageKey);
+          if (rawBeforeEvict !== null) {
+            evictedRollbackStack.push({ key: oldest.storageKey, raw: rawBeforeEvict });
+          }
         } catch {
+          restoreEvicted();
           return false;
         }
       }
@@ -1105,13 +1212,32 @@ function openDraftDb(): Promise<IDBDatabase | null> {
     try {
       const req = indexedDB.open(DB_NAME, DB_VERSION);
       req.onupgradeneeded = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains(STORE_NAME)) {
-          const store = db.createObjectStore(STORE_NAME, { keyPath: 'id' });
-          store.createIndex('savedAt', 'savedAt', { unique: false });
+        try {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(STORE_NAME)) {
+            const store = db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+            store.createIndex('savedAt', 'savedAt', { unique: false });
+          }
+        } catch {
+          try {
+            req.transaction?.abort();
+          } catch {
+            // ignore
+          }
+          finish(null);
         }
       };
-      req.onsuccess = () => finish(req.result);
+      req.onsuccess = () => {
+        try {
+          const db = req.result;
+          if (db) {
+            db.onversionchange = () => closeDbQuietly(db);
+          }
+          finish(db);
+        } catch {
+          finish(null);
+        }
+      };
       req.onerror = () => finish(null);
       req.onblocked = () => finish(null);
     } catch {
@@ -1128,6 +1254,120 @@ function sortNewestFirst(rows: DraftSnapshotRecord[]): DraftSnapshotRecord[] {
     if (aLatest !== bLatest) return aLatest - bLatest;
     return b.id.localeCompare(a.id);
   });
+}
+
+const VALID_DRAFT_SNAPSHOT_REASONS = new Set<DraftSnapshotReason>([
+  'autosave',
+  'periodic',
+  'before-replace',
+  'before-reload',
+  'manual',
+]);
+
+function normalizeDbSnapshotRow(raw: unknown): DraftSnapshotRecord | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const candidate = raw as Partial<DraftSnapshotRecord>;
+  if (typeof candidate.id !== 'string' || candidate.id.trim().length === 0) return null;
+  if (typeof candidate.savedAt !== 'number' || !Number.isFinite(candidate.savedAt)) return null;
+  if (!isValidBuild(candidate.build)) return null;
+
+  const build = candidate.build;
+  if (
+    candidate.game !== undefined &&
+    candidate.game !== null &&
+    (candidate.game as string) !== '' &&
+    candidate.game !== build.game
+  ) {
+    return null;
+  }
+  const game: GameId = build.game;
+
+  const reason: DraftSnapshotReason =
+    typeof candidate.reason === 'string' &&
+    VALID_DRAFT_SNAPSHOT_REASONS.has(candidate.reason as DraftSnapshotReason)
+      ? (candidate.reason as DraftSnapshotReason)
+      : 'autosave';
+
+  const slotType: DraftSnapshotSlotType =
+    candidate.slotType === 'latest' || candidate.id.startsWith(LATEST_RECOVERY_ID_PREFIX)
+      ? 'latest'
+      : 'history';
+
+  const fingerprint =
+    typeof candidate.fingerprint === 'string' && candidate.fingerprint.trim().length > 0
+      ? candidate.fingerprint
+      : computeBuildFingerprint(build);
+
+  const buildId =
+    typeof candidate.buildId === 'string' && candidate.buildId.trim().length > 0
+      ? candidate.buildId
+      : typeof build.id === 'string'
+        ? build.id
+        : undefined;
+
+  const buildName =
+    typeof candidate.buildName === 'string'
+      ? candidate.buildName
+      : typeof build.name === 'string'
+        ? build.name.trim()
+        : '';
+
+  const classId =
+    typeof candidate.classId === 'string'
+      ? candidate.classId
+      : typeof build.classId === 'string'
+        ? build.classId
+        : '';
+
+  const ascendancyId =
+    typeof candidate.ascendancyId === 'string'
+      ? candidate.ascendancyId
+      : typeof build.ascendancyId === 'string'
+        ? build.ascendancyId
+        : '';
+
+  const level =
+    typeof candidate.level === 'number' && Number.isFinite(candidate.level)
+      ? candidate.level
+      : typeof build.level === 'number' && Number.isFinite(build.level)
+        ? build.level
+        : 1;
+
+  const allocatedCount =
+    typeof candidate.allocatedCount === 'number' && Number.isFinite(candidate.allocatedCount)
+      ? candidate.allocatedCount
+      : countAllocatedNodes(build);
+
+  const itemCount =
+    typeof candidate.itemCount === 'number' && Number.isFinite(candidate.itemCount)
+      ? candidate.itemCount
+      : build.items && typeof build.items === 'object'
+        ? Object.keys(build.items).length
+        : 0;
+
+  const locale =
+    candidate.locale === 'en' || candidate.locale === 'zh-TW' || candidate.locale === 'zh-CN'
+      ? candidate.locale
+      : undefined;
+
+  return {
+    id: candidate.id,
+    savedAt: candidate.savedAt,
+    reason,
+    slotType,
+    game,
+    ...(buildId !== undefined ? { buildId } : {}),
+    buildName,
+    classId,
+    ascendancyId,
+    level,
+    allocatedCount,
+    itemCount,
+    fingerprint,
+    ...(locale ? { locale } : {}),
+    durable: true,
+    build,
+  };
 }
 
 function splitDbRows(rawRows: unknown): {
@@ -1153,8 +1393,9 @@ function splitDbRows(rawRows: unknown): {
       }
       continue;
     }
-    if (row && typeof row === 'object' && typeof (row as DraftSnapshotRecord).id === 'string') {
-      snapshots.push(row as DraftSnapshotRecord);
+    const normalized = normalizeDbSnapshotRow(row);
+    if (normalized) {
+      snapshots.push(normalized);
     }
   }
   return {
@@ -1189,7 +1430,16 @@ function readAllFromDbWithMeta(
       tx = db.transaction(STORE_NAME, 'readonly');
       const req = tx.objectStore(STORE_NAME).getAll();
       req.onsuccess = () => {
-        finish(splitDbRows(req.result));
+        try {
+          finish(splitDbRows(req.result));
+        } catch {
+          try {
+            tx?.abort();
+          } catch {
+            // ignore
+          }
+          finish(null);
+        }
       };
       req.onerror = () => finish(null);
       tx.onerror = () => finish(null);
@@ -1366,10 +1616,20 @@ function computeHistoryTrimIds(
 }
 
 interface TwoTierWritePlan {
-  latestRecord: DraftSnapshotRecord;
+  latestRecord: DraftSnapshotRecord | null;
   historyRecord: DraftSnapshotRecord | null;
   toDeleteIds: string[];
   returnedRecord: DraftSnapshotRecord;
+}
+
+function getNormalizedRecordBuildId(rec: DraftSnapshotRecord): string {
+  if (typeof rec.buildId === 'string' && rec.buildId.trim().length > 0) {
+    return rec.buildId.trim();
+  }
+  if (typeof rec.build?.id === 'string' && rec.build.id.trim().length > 0) {
+    return rec.build.id.trim();
+  }
+  return '';
 }
 
 function buildTwoTierWritePlan(
@@ -1379,9 +1639,10 @@ function buildTwoTierWritePlan(
   fingerprint: string,
   durable: boolean,
   opts?: SaveDraftSnapshotOptions,
+  minClearSavedAt = 0,
 ): TwoTierWritePlan {
   const maxExistingSavedAt = existingAll.reduce((max, r) => (r.savedAt > max ? r.savedAt : max), 0);
-  const minFloor = Math.max(maxExistingSavedAt, knownClearSavedAt);
+  const minFloor = Math.max(maxExistingSavedAt, knownClearSavedAt, minClearSavedAt);
   const now =
     typeof opts?.now === 'number' && Number.isFinite(opts.now)
       ? opts.now
@@ -1389,6 +1650,7 @@ function buildTwoTierWritePlan(
         ? minFloor + 1
         : Date.now();
 
+  const skipLatest = opts?.skipLatestSlot === true;
   const commonFields = {
     savedAt: now,
     reason,
@@ -1406,16 +1668,27 @@ function buildTwoTierWritePlan(
     build: clonedBuild,
   };
 
-  // Tier 1: per-game latest recovery slot
-  const latestRecord: DraftSnapshotRecord = {
-    id: getLatestSlotId(clonedBuild.game),
-    slotType: 'latest',
-    ...commonFields,
-  };
+  // Tier 1: per-game latest recovery slot (omitted when skipLatestSlot is requested)
+  const latestRecord: DraftSnapshotRecord | null = skipLatest
+    ? null
+    : {
+        id: getLatestSlotId(clonedBuild.game),
+        slotType: 'latest',
+        ...commonFields,
+      };
 
   // Tier 2: history checkpoint
   const existingHistory = sortNewestFirst(existingAll.filter((r) => !isLatestSlot(r)));
   const newestGameHistory = existingHistory.find((r) => r.game === clonedBuild.game) ?? null;
+  const normalizedBuildId =
+    typeof clonedBuild.id === 'string' && clonedBuild.id.trim().length > 0
+      ? clonedBuild.id.trim()
+      : '';
+  const newestBuildHistory = normalizedBuildId
+    ? (existingHistory.find(
+        (r) => r.game === clonedBuild.game && getNormalizedRecordBuildId(r) === normalizedBuildId,
+      ) ?? null)
+    : newestGameHistory;
 
   let historyRecord: DraftSnapshotRecord | null = null;
   let nextHistory: DraftSnapshotRecord[] = existingHistory;
@@ -1456,12 +1729,15 @@ function buildTwoTierWritePlan(
       nextHistory = sortNewestFirst([historyRecord, ...existingHistory]);
     }
   } else {
-    // autosave / periodic
+    // autosave / periodic: evaluate 2-minute interval per (game, buildId) and tolerate backward clock skew
+    const refHistory = newestBuildHistory;
     const shouldAppendHistory =
       opts?.forceHistory === true ||
-      !newestGameHistory ||
-      (newestGameHistory.fingerprint !== fingerprint &&
-        now - newestGameHistory.savedAt >= HISTORY_MIN_INTERVAL_MS);
+      !refHistory ||
+      (refHistory.fingerprint !== fingerprint &&
+        (skipLatest ||
+          now - refHistory.savedAt >= HISTORY_MIN_INTERVAL_MS ||
+          now < refHistory.savedAt));
 
     if (shouldAppendHistory) {
       idCounter += 1;
@@ -1475,7 +1751,16 @@ function buildTwoTierWritePlan(
   }
 
   const toDeleteIds = computeHistoryTrimIds(nextHistory, historyRecord?.id ?? null);
-  const returnedRecord = historyRecord ?? latestRecord;
+  const fallbackExisting =
+    reason === 'before-reload' ? newestGameHistory : newestBuildHistory ?? newestGameHistory;
+  const returnedRecord =
+    historyRecord ??
+    latestRecord ??
+    fallbackExisting ?? {
+      id: `draft_snap_${now}_${++idCounter}_${Math.random().toString(36).slice(2, 7)}`,
+      slotType: 'history',
+      ...commonFields,
+    };
 
   return {
     latestRecord,
@@ -1517,6 +1802,7 @@ function writeMemoryFallbackSnapshot(
   opts?: SaveDraftSnapshotOptions,
 ): DraftSnapshotRecord | null {
   if (opGen !== clearGeneration) return null;
+  const { epoch: effectiveEpoch, savedAt: effectiveClearSavedAt } = getEffectiveClearMeta();
   const plan = buildTwoTierWritePlan(
     memorySnapshots,
     clonedBuild,
@@ -1524,18 +1810,27 @@ function writeMemoryFallbackSnapshot(
     fingerprint,
     false,
     opts,
+    effectiveClearSavedAt,
   );
   const deleteSet = new Set<string>(plan.toDeleteIds);
-  deleteSet.add(plan.latestRecord.id);
+  if (plan.latestRecord) {
+    deleteSet.add(plan.latestRecord.id);
+  }
   if (plan.historyRecord) {
     deleteSet.add(plan.historyRecord.id);
   }
   const remaining = memorySnapshots.filter((r) => !deleteSet.has(r.id));
-  const next = [plan.latestRecord, ...(plan.historyRecord ? [plan.historyRecord] : []), ...remaining];
+  const next = [
+    ...(plan.latestRecord ? [plan.latestRecord] : []),
+    ...(plan.historyRecord ? [plan.historyRecord] : []),
+    ...remaining,
+  ];
   memorySnapshots = sortNewestFirst(next);
-  setMemoryRecordClearEpoch(plan.latestRecord, knownClearEpoch);
+  if (plan.latestRecord) {
+    setMemoryRecordClearEpoch(plan.latestRecord, effectiveEpoch);
+  }
   if (plan.historyRecord) {
-    setMemoryRecordClearEpoch(plan.historyRecord, knownClearEpoch);
+    setMemoryRecordClearEpoch(plan.historyRecord, effectiveEpoch);
   }
   pruneMemoryClearEpochMap();
   notifySnapshotsChanged();
@@ -1547,7 +1842,11 @@ function mergeRescueIntoList(
   rescue: DraftSnapshotRecord | null,
 ): DraftSnapshotRecord[] {
   if (!rescue) return rows;
-  if (rows.some((r) => r.durable === true && r.fingerprint === rescue.fingerprint)) {
+  if (
+    rows.some(
+      (r) => r.durable === true && !isLatestSlot(r) && r.fingerprint === rescue.fingerprint,
+    )
+  ) {
     return rows;
   }
   const filtered = rows.filter(
@@ -1609,99 +1908,121 @@ async function migrateRescuesToIdb(): Promise<DraftSnapshotRecord[] | null> {
         const keysToRemoveOnCommit: Array<{ storageKey: string; savedAt: number }> = [];
 
         getAllReq.onsuccess = () => {
-          if (settled) return;
-          if (opGen !== clearGeneration) {
+          try {
+            if (settled) return;
+            if (opGen !== clearGeneration) {
+              try {
+                tx?.abort();
+              } catch {
+                // ignore
+              }
+              finish(null);
+              return;
+            }
+            const { snapshots: dbRows, clearMeta } = splitDbRows(getAllReq.result);
+            if (clearMeta) {
+              syncKnownClearMeta(clearMeta.epoch, clearMeta.savedAt);
+            }
+
+            // Combine entries captured before open with any current LS entries, keyed by storageKey
+            const entryByKey = new Map<string, BeforeReplaceRescueEntry>();
+            for (const e of snapshotEntries) {
+              entryByKey.set(e.storageKey, e);
+            }
+            for (const e of readAllBeforeReplaceRescueEntries()) {
+              const existing = entryByKey.get(e.storageKey);
+              if (!existing || e.record.savedAt >= existing.record.savedAt) {
+                entryByKey.set(e.storageKey, e);
+              }
+            }
+            const allEntries = [...entryByKey.values()].sort((a, b) => {
+              if (b.record.savedAt !== a.record.savedAt) return b.record.savedAt - a.record.savedAt;
+              return b.record.id.localeCompare(a.record.id);
+            });
+
+            // Only durable HISTORY rows count as backing up a rescue — never volatile latest_recovery_${game}
+            const existingHistoryFingerprints = new Set(
+              dbRows
+                .filter((r) => !isLatestSlot(r) && r.durable === true)
+                .map((r) => r.fingerprint),
+            );
+            const promotedList: DraftSnapshotRecord[] = [];
+
+            for (const entry of allEntries) {
+              if (isRescueObsoleteByClearMeta(entry, clearMeta)) {
+                // Obsolete rescue predating IDB clear epoch -> remove on commit and NEVER write to IDB!
+                keysToRemoveOnCommit.push({
+                  storageKey: entry.storageKey,
+                  savedAt: entry.record.savedAt,
+                });
+                continue;
+              }
+              if (existingHistoryFingerprints.has(entry.record.fingerprint)) {
+                keysToRemoveOnCommit.push({
+                  storageKey: entry.storageKey,
+                  savedAt: entry.record.savedAt,
+                });
+                continue;
+              }
+              const promoted: DraftSnapshotRecord = {
+                ...entry.record,
+                reason: 'before-replace',
+                slotType: 'history',
+                durable: true,
+                build: cloneBuildData(entry.record.build),
+              };
+              promotedList.push(promoted);
+              existingHistoryFingerprints.add(promoted.fingerprint);
+              keysToRemoveOnCommit.push({
+                storageKey: entry.storageKey,
+                savedAt: entry.record.savedAt,
+              });
+            }
+
+            if (promotedList.length === 0) {
+              finalRows = dbRows.map((r) => ({ ...r, durable: true }));
+              return;
+            }
+
+            const combined = sortNewestFirst([
+              ...promotedList,
+              ...dbRows.map((r) => ({ ...r, durable: true })),
+            ]);
+            const historyOnly = sortNewestFirst(combined.filter((r) => !isLatestSlot(r)));
+            const trimIds = computeHistoryTrimIds(historyOnly, promotedList[0]?.id ?? null);
+            const trimSet = new Set(trimIds);
+
+            for (const promoted of promotedList) {
+              if (!trimSet.has(promoted.id)) {
+                store.put(promoted);
+              }
+            }
+            for (const oldId of trimIds) {
+              store.delete(oldId);
+            }
+            finalRows = combined.filter((r) => !trimSet.has(r.id));
+          } catch {
             try {
               tx?.abort();
             } catch {
               // ignore
             }
             finish(null);
-            return;
           }
-          const { snapshots: dbRows, clearMeta } = splitDbRows(getAllReq.result);
-          if (clearMeta) {
-            syncKnownClearMeta(clearMeta.epoch, clearMeta.savedAt);
-          }
-
-          // Combine entries captured before open with any current LS entries, keyed by storageKey
-          const entryByKey = new Map<string, BeforeReplaceRescueEntry>();
-          for (const e of snapshotEntries) {
-            entryByKey.set(e.storageKey, e);
-          }
-          for (const e of readAllBeforeReplaceRescueEntries()) {
-            const existing = entryByKey.get(e.storageKey);
-            if (!existing || e.record.savedAt >= existing.record.savedAt) {
-              entryByKey.set(e.storageKey, e);
-            }
-          }
-          const allEntries = [...entryByKey.values()].sort((a, b) => {
-            if (b.record.savedAt !== a.record.savedAt) return b.record.savedAt - a.record.savedAt;
-            return b.record.id.localeCompare(a.record.id);
-          });
-
-          const existingFingerprints = new Set(dbRows.map((r) => r.fingerprint));
-          const promotedList: DraftSnapshotRecord[] = [];
-
-          for (const entry of allEntries) {
-            if (isRescueObsoleteByClearMeta(entry, clearMeta)) {
-              // Obsolete rescue predating IDB clear epoch -> discard immediately and NEVER write to IDB!
-              removeRescueStorageKeyIfNotNewer(entry.storageKey, entry.record.savedAt);
-              continue;
-            }
-            if (existingFingerprints.has(entry.record.fingerprint)) {
-              keysToRemoveOnCommit.push({
-                storageKey: entry.storageKey,
-                savedAt: entry.record.savedAt,
-              });
-              continue;
-            }
-            const promoted: DraftSnapshotRecord = {
-              ...entry.record,
-              reason: 'before-replace',
-              slotType: 'history',
-              durable: true,
-              build: cloneBuildData(entry.record.build),
-            };
-            promotedList.push(promoted);
-            existingFingerprints.add(promoted.fingerprint);
-            keysToRemoveOnCommit.push({
-              storageKey: entry.storageKey,
-              savedAt: entry.record.savedAt,
-            });
-          }
-
-          if (promotedList.length === 0) {
-            finalRows = dbRows.map((r) => ({ ...r, durable: true }));
-            return;
-          }
-
-          const combined = sortNewestFirst([
-            ...promotedList,
-            ...dbRows.map((r) => ({ ...r, durable: true })),
-          ]);
-          const historyOnly = sortNewestFirst(combined.filter((r) => !isLatestSlot(r)));
-          const trimIds = computeHistoryTrimIds(historyOnly, promotedList[0]?.id ?? null);
-          const trimSet = new Set(trimIds);
-
-          for (const promoted of promotedList) {
-            if (!trimSet.has(promoted.id)) {
-              store.put(promoted);
-            }
-          }
-          for (const oldId of trimIds) {
-            store.delete(oldId);
-          }
-          finalRows = combined.filter((r) => !trimSet.has(r.id));
         };
 
         getAllReq.onerror = () => finish(null);
         tx.oncomplete = () => {
-          for (const item of keysToRemoveOnCommit) {
-            removeRescueStorageKeyIfNotNewer(item.storageKey, item.savedAt);
+          try {
+            if (settled) return;
+            for (const item of keysToRemoveOnCommit) {
+              removeRescueStorageKeyIfNotNewer(item.storageKey, item.savedAt);
+            }
+            notifySnapshotsChanged();
+            finish(finalRows);
+          } catch {
+            finish(null);
           }
-          notifySnapshotsChanged();
-          finish(finalRows);
         };
         tx.onerror = () => finish(null);
         tx.onabort = () => finish(null);
@@ -1759,53 +2080,67 @@ async function migrateMemorySnapshotsToIdb(): Promise<DraftSnapshotRecord[] | nu
         const migratedKeys = new Set<string>();
 
         getAllReq.onsuccess = () => {
-          if (settled) return;
-          if (opGen !== clearGeneration) {
+          try {
+            if (settled) return;
+            if (opGen !== clearGeneration) {
+              try {
+                tx?.abort();
+              } catch {
+                // ignore
+              }
+              finish(null);
+              return;
+            }
+            const { snapshots: dbRows, clearMeta } = splitDbRows(getAllReq.result);
+            if (clearMeta) {
+              syncKnownClearMeta(clearMeta.epoch, clearMeta.savedAt);
+            }
+
+            // Discard obsolete memory records predating another tab's clear epoch
+            const validMem = snapshotOfMem.filter(
+              (mem) => !isMemoryRecordObsoleteByClearMeta(mem, clearMeta),
+            );
+
+            const { combined, toPutFromMemory } = mergeRecordsForMigration(dbRows, validMem, {
+              markMemoryDurable: true,
+            });
+            const historyOnly = sortNewestFirst(combined.filter((r) => !isLatestSlot(r)));
+            const trimIds = computeHistoryTrimIds(historyOnly, null);
+            const trimSet = new Set(trimIds);
+
+            for (const rec of toPutFromMemory) {
+              if (!trimSet.has(rec.id)) {
+                store.put(rec);
+              }
+            }
+            for (const oldId of trimIds) {
+              store.delete(oldId);
+            }
+            for (const mem of snapshotOfMem) {
+              migratedKeys.add(memoryRecordKey(mem));
+            }
+            finalRows = combined.filter((r) => !trimSet.has(r.id));
+          } catch {
             try {
               tx?.abort();
             } catch {
               // ignore
             }
             finish(null);
-            return;
           }
-          const { snapshots: dbRows, clearMeta } = splitDbRows(getAllReq.result);
-          if (clearMeta) {
-            syncKnownClearMeta(clearMeta.epoch, clearMeta.savedAt);
-          }
-
-          // Discard obsolete memory records predating another tab's clear epoch
-          const validMem = snapshotOfMem.filter(
-            (mem) => !isMemoryRecordObsoleteByClearMeta(mem, clearMeta),
-          );
-
-          const { combined, toPutFromMemory } = mergeRecordsForMigration(dbRows, validMem, {
-            markMemoryDurable: true,
-          });
-          const historyOnly = sortNewestFirst(combined.filter((r) => !isLatestSlot(r)));
-          const trimIds = computeHistoryTrimIds(historyOnly, null);
-          const trimSet = new Set(trimIds);
-
-          for (const rec of toPutFromMemory) {
-            if (!trimSet.has(rec.id)) {
-              store.put(rec);
-            }
-          }
-          for (const oldId of trimIds) {
-            store.delete(oldId);
-          }
-          for (const mem of snapshotOfMem) {
-            migratedKeys.add(memoryRecordKey(mem));
-          }
-          finalRows = combined.filter((r) => !trimSet.has(r.id));
         };
 
         getAllReq.onerror = () => finish(null);
         tx.oncomplete = () => {
-          memorySnapshots = memorySnapshots.filter((r) => !migratedKeys.has(memoryRecordKey(r)));
-          pruneMemoryClearEpochMap();
-          notifySnapshotsChanged();
-          finish(finalRows);
+          try {
+            if (settled) return;
+            memorySnapshots = memorySnapshots.filter((r) => !migratedKeys.has(memoryRecordKey(r)));
+            pruneMemoryClearEpochMap();
+            notifySnapshotsChanged();
+            finish(finalRows);
+          } catch {
+            finish(null);
+          }
         };
         tx.onerror = () => finish(null);
         tx.onabort = () => finish(null);
@@ -1853,9 +2188,6 @@ export async function listDraftSnapshots(): Promise<DraftSnapshotRecord[]> {
     }
   }
 
-  // Filter out and remove any obsolete LS rescue records predating clearMeta BEFORE merging or migrating
-  pruneObsoleteBeforeReplaceRescues(clearMeta);
-
   let effectiveRows: DraftSnapshotRecord[] = rows.map((r) => ({ ...r, durable: true }));
 
   if (memorySnapshots.length > 0) {
@@ -1874,33 +2206,19 @@ export async function listDraftSnapshots(): Promise<DraftSnapshotRecord[]> {
     }
   }
 
-  const validRescues = pruneObsoleteBeforeReplaceRescues(clearMeta);
-  if (validRescues.length > 0) {
-    const durableFingerprints = new Set(
-      effectiveRows.filter((r) => r.durable === true).map((r) => r.fingerprint),
-    );
-    const alreadyCoveredKeys: string[] = [];
-    const pendingRescues: BeforeReplaceRescueEntry[] = [];
-    for (const entry of validRescues) {
-      if (durableFingerprints.has(entry.record.fingerprint)) {
-        alreadyCoveredKeys.push(entry.storageKey);
-      } else {
-        pendingRescues.push(entry);
-      }
-    }
-    if (alreadyCoveredKeys.length > 0) {
-      removeRescueStorageKeys(alreadyCoveredKeys);
-    }
-    if (pendingRescues.length > 0) {
-      const migratedWithRescues = await migrateRescuesToIdb();
-      if (migratedWithRescues) {
-        effectiveRows = migratedWithRescues.map((r) => ({ ...r, durable: true }));
-      } else {
-        const remainingValidRescues = pruneObsoleteBeforeReplaceRescues(clearMeta).map(
-          (e) => e.record,
-        );
-        effectiveRows = mergeRescuesIntoList(effectiveRows, remainingValidRescues);
-      }
+  // Never delete LS rescue keys directly outside snapshotWriteQueue; always delegate cleanup
+  // and migration to migrateRescuesToIdb() so keys are only removed in tx.oncomplete after
+  // verifying durable history coverage.
+  const allRescueEntries = readAllBeforeReplaceRescueEntries();
+  if (allRescueEntries.length > 0) {
+    const migratedWithRescues = await migrateRescuesToIdb();
+    if (migratedWithRescues) {
+      effectiveRows = migratedWithRescues.map((r) => ({ ...r, durable: true }));
+    } else {
+      const remainingValidRescues = readAllBeforeReplaceRescueEntries()
+        .filter((entry) => !isRescueObsoleteByClearMeta(entry, clearMeta))
+        .map((entry) => entry.record);
+      effectiveRows = mergeRescuesIntoList(effectiveRows, remainingValidRescues);
     }
   }
 
@@ -1999,149 +2317,182 @@ async function executeWriteSnapshot(
       const rescuesToRemoveOnCommit: Array<{ storageKey: string; savedAt: number }> = [];
 
       getAllReq.onsuccess = () => {
-        if (settled) return;
-        if (opGen !== clearGeneration) {
+        try {
+          if (settled) return;
+          if (opGen !== clearGeneration) {
+            try {
+              tx?.abort();
+            } catch {
+              // ignore
+            }
+            finish(null);
+            return;
+          }
+
+          const { snapshots: dbRows, clearMeta } = splitDbRows(getAllReq.result);
+          if (clearMeta) {
+            syncKnownClearMeta(clearMeta.epoch, clearMeta.savedAt);
+          }
+
+          const validMem = memAtStart.filter(
+            (mem) => !isMemoryRecordObsoleteByClearMeta(mem, clearMeta),
+          );
+          const { combined, toPutFromMemory, conflictLatestIds } = mergeRecordsForMigration(
+            dbRows,
+            validMem,
+            { markMemoryDurable: true },
+          );
+
+          // Migrate non-obsolete localStorage before-replace rescues inside this same readwrite tx,
+          // and discard any obsolete rescues predating clearMeta. Only durable HISTORY rows count
+          // as backing up a rescue — never volatile latest_recovery_${game}.
+          const extraPromoted: DraftSnapshotRecord[] = [];
+          const existingHistoryFingerprints = new Set(
+            combined
+              .filter((r) => !isLatestSlot(r) && r.durable === true)
+              .map((r) => r.fingerprint),
+          );
+          const rescueEntries = readAllBeforeReplaceRescueEntries();
+          for (const entry of rescueEntries) {
+            if (isRescueObsoleteByClearMeta(entry, clearMeta)) {
+              rescuesToRemoveOnCommit.push({
+                storageKey: entry.storageKey,
+                savedAt: entry.record.savedAt,
+              });
+              continue;
+            }
+            if (reason === 'before-replace' && entry.record.fingerprint === fingerprint) {
+              rescuesToRemoveOnCommit.push({
+                storageKey: entry.storageKey,
+                savedAt: entry.record.savedAt,
+              });
+              continue;
+            }
+            if (existingHistoryFingerprints.has(entry.record.fingerprint)) {
+              rescuesToRemoveOnCommit.push({
+                storageKey: entry.storageKey,
+                savedAt: entry.record.savedAt,
+              });
+              continue;
+            }
+            const promotedRescue: DraftSnapshotRecord = {
+              ...entry.record,
+              reason: 'before-replace',
+              slotType: 'history',
+              durable: true,
+              build: cloneBuildData(entry.record.build),
+            };
+            combined.push(promotedRescue);
+            extraPromoted.push(promotedRescue);
+            existingHistoryFingerprints.add(promotedRescue.fingerprint);
+            rescuesToRemoveOnCommit.push({
+              storageKey: entry.storageKey,
+              savedAt: entry.record.savedAt,
+            });
+          }
+
+          // Before overwriting latest_recovery_${game} (when not skipping latest slot):
+          // promote any displaced latest slot whose fingerprint isn't covered by history yet
+          // either from a migration conflict OR from another tab/buildId (online multi-tab).
+          const targetLatestId = getLatestSlotId(clonedBuild.game);
+          if (opts?.skipLatestSlot !== true) {
+            const existingLatest = combined.find((r) => r.id === targetLatestId);
+            if (existingLatest && existingLatest.fingerprint !== fingerprint) {
+              const existingBuildId = getNormalizedRecordBuildId(existingLatest);
+              const incomingBuildId =
+                typeof clonedBuild.id === 'string' && clonedBuild.id.trim().length > 0
+                  ? clonedBuild.id.trim()
+                  : '';
+              const isCrossBuildDisplacement = Boolean(
+                existingBuildId && incomingBuildId && existingBuildId !== incomingBuildId,
+              );
+              if (conflictLatestIds.has(targetLatestId) || isCrossBuildDisplacement) {
+                const hasHistoryForExisting = combined.some(
+                  (r) => !isLatestSlot(r) && r.fingerprint === existingLatest.fingerprint,
+                );
+                if (!hasHistoryForExisting) {
+                  idCounter += 1;
+                  const promotedLatest: DraftSnapshotRecord = {
+                    ...existingLatest,
+                    id: `draft_snap_${existingLatest.savedAt}_${idCounter}_${Math.random().toString(36).slice(2, 7)}`,
+                    slotType: 'history',
+                    durable: true,
+                    build: cloneBuildData(existingLatest.build),
+                  };
+                  combined.push(promotedLatest);
+                  extraPromoted.push(promotedLatest);
+                }
+              }
+            }
+          }
+
+          const plan = buildTwoTierWritePlan(
+            combined,
+            clonedBuild,
+            reason,
+            fingerprint,
+            true,
+            opts,
+          );
+
+          const trimSet = new Set<string>(plan.toDeleteIds);
+          for (const memRec of [...toPutFromMemory, ...extraPromoted]) {
+            if (
+              memRec.id !== plan.latestRecord?.id &&
+              memRec.id !== plan.historyRecord?.id &&
+              !trimSet.has(memRec.id)
+            ) {
+              store.put(memRec);
+            }
+          }
+          for (const mem of memAtStart) {
+            migratedMemKeys.add(memoryRecordKey(mem));
+          }
+
+          if (plan.latestRecord) {
+            store.put(plan.latestRecord);
+          }
+          if (plan.historyRecord) {
+            store.put(plan.historyRecord);
+          }
+          for (const oldId of plan.toDeleteIds) {
+            store.delete(oldId);
+          }
+
+          writtenReturn = plan.returnedRecord;
+        } catch {
           try {
             tx?.abort();
           } catch {
             // ignore
           }
           finish(null);
-          return;
         }
-
-        const { snapshots: dbRows, clearMeta } = splitDbRows(getAllReq.result);
-        if (clearMeta) {
-          knownClearEpoch = Math.max(knownClearEpoch, clearMeta.epoch);
-          knownClearSavedAt = Math.max(knownClearSavedAt, clearMeta.savedAt);
-        }
-
-        const validMem = memAtStart.filter(
-          (mem) => !isMemoryRecordObsoleteByClearMeta(mem, clearMeta),
-        );
-        const { combined, toPutFromMemory, conflictLatestIds } = mergeRecordsForMigration(
-          dbRows,
-          validMem,
-          { markMemoryDurable: true },
-        );
-
-        // Migrate non-obsolete localStorage before-replace rescues inside this same readwrite tx,
-        // and discard any obsolete rescues predating clearMeta.
-        const extraPromoted: DraftSnapshotRecord[] = [];
-        const existingFingerprints = new Set(combined.map((r) => r.fingerprint));
-        const rescueEntries = readAllBeforeReplaceRescueEntries();
-        for (const entry of rescueEntries) {
-          if (isRescueObsoleteByClearMeta(entry, clearMeta)) {
-            removeRescueStorageKeyIfNotNewer(entry.storageKey, entry.record.savedAt);
-            continue;
-          }
-          if (reason === 'before-replace' && entry.record.fingerprint === fingerprint) {
-            rescuesToRemoveOnCommit.push({
-              storageKey: entry.storageKey,
-              savedAt: entry.record.savedAt,
-            });
-            continue;
-          }
-          if (existingFingerprints.has(entry.record.fingerprint)) {
-            rescuesToRemoveOnCommit.push({
-              storageKey: entry.storageKey,
-              savedAt: entry.record.savedAt,
-            });
-            continue;
-          }
-          const promotedRescue: DraftSnapshotRecord = {
-            ...entry.record,
-            reason: 'before-replace',
-            slotType: 'history',
-            durable: true,
-            build: cloneBuildData(entry.record.build),
-          };
-          combined.push(promotedRescue);
-          extraPromoted.push(promotedRescue);
-          existingFingerprints.add(promotedRescue.fingerprint);
-          rescuesToRemoveOnCommit.push({
-            storageKey: entry.storageKey,
-            savedAt: entry.record.savedAt,
-          });
-        }
-
-        // If a cross-tab latest-slot conflict occurred during migration and this new write
-        // will overwrite that same latest slot with a different fingerprint, promote the
-        // conflict winner too so neither Tab A's nor Tab B's final edit can ever be lost.
-        const targetLatestId = getLatestSlotId(clonedBuild.game);
-        if (conflictLatestIds.has(targetLatestId)) {
-          const winnerLatest = combined.find((r) => r.id === targetLatestId);
-          if (winnerLatest && winnerLatest.fingerprint !== fingerprint) {
-            const hasHistoryForWinner = combined.some(
-              (r) => !isLatestSlot(r) && r.fingerprint === winnerLatest.fingerprint,
-            );
-            if (!hasHistoryForWinner) {
-              idCounter += 1;
-              const promotedWinner: DraftSnapshotRecord = {
-                ...winnerLatest,
-                id: `draft_snap_${winnerLatest.savedAt}_${idCounter}_${Math.random().toString(36).slice(2, 7)}`,
-                slotType: 'history',
-                durable: true,
-                build: cloneBuildData(winnerLatest.build),
-              };
-              combined.push(promotedWinner);
-              extraPromoted.push(promotedWinner);
-            }
-          }
-        }
-
-        const plan = buildTwoTierWritePlan(
-          combined,
-          clonedBuild,
-          reason,
-          fingerprint,
-          true,
-          opts,
-        );
-
-        const trimSet = new Set<string>(plan.toDeleteIds);
-        for (const memRec of [...toPutFromMemory, ...extraPromoted]) {
-          if (
-            memRec.id !== plan.latestRecord.id &&
-            memRec.id !== plan.historyRecord?.id &&
-            !trimSet.has(memRec.id)
-          ) {
-            store.put(memRec);
-          }
-        }
-        for (const mem of memAtStart) {
-          migratedMemKeys.add(memoryRecordKey(mem));
-        }
-
-        store.put(plan.latestRecord);
-        if (plan.historyRecord) {
-          store.put(plan.historyRecord);
-        }
-        for (const oldId of plan.toDeleteIds) {
-          store.delete(oldId);
-        }
-
-        writtenReturn = plan.returnedRecord;
       };
 
       getAllReq.onerror = () => finish(null);
       tx.oncomplete = () => {
-        if (migratedMemKeys.size > 0) {
-          memorySnapshots = memorySnapshots.filter(
-            (r) => !migratedMemKeys.has(memoryRecordKey(r)),
-          );
-          pruneMemoryClearEpochMap();
+        try {
+          if (settled) return;
+          if (migratedMemKeys.size > 0) {
+            memorySnapshots = memorySnapshots.filter(
+              (r) => !migratedMemKeys.has(memoryRecordKey(r)),
+            );
+            pruneMemoryClearEpochMap();
+          }
+          for (const item of rescuesToRemoveOnCommit) {
+            removeRescueStorageKeyIfNotNewer(item.storageKey, item.savedAt);
+          }
+          if (reason === 'before-replace') {
+            deleteBeforeReplaceRescuesByFingerprint(fingerprint);
+          }
+          if (writtenReturn) {
+            notifySnapshotsChanged();
+          }
+          finish(writtenReturn ? cloneSnapshotRecord(writtenReturn, true) : null);
+        } catch {
+          finish(null);
         }
-        for (const item of rescuesToRemoveOnCommit) {
-          removeRescueStorageKeyIfNotNewer(item.storageKey, item.savedAt);
-        }
-        if (reason === 'before-replace') {
-          deleteBeforeReplaceRescuesByFingerprint(fingerprint);
-        }
-        if (writtenReturn) {
-          notifySnapshotsChanged();
-        }
-        finish(writtenReturn ? cloneSnapshotRecord(writtenReturn, true) : null);
       };
       tx.onerror = () => finish(null);
       tx.onabort = () => finish(null);
@@ -2171,7 +2522,7 @@ export function saveDraftSnapshot(
   const fingerprint = computeBuildFingerprint(build);
   const cloned = cloneBuildData(build);
 
-  if (reason === 'autosave' && !opts?.forceHistory) {
+  if (reason === 'autosave' && !opts?.forceHistory && !opts?.skipLatestSlot) {
     if (pendingAutosaveSlot) {
       if (
         pendingAutosaveSlot.opGen === opGen &&
@@ -2217,20 +2568,33 @@ export function saveDraftSnapshot(
       const currentWaiters = slot.waiters;
       slot.waiters = [];
       if (currentWaiters.length === 0) return;
-      if (slot.opGen !== clearGeneration) {
-        for (const w of currentWaiters) w(null);
-        return;
-      }
-      const result = await executeWriteSnapshot(
-        slot.build,
-        'autosave',
-        slot.fingerprint,
-        slot.opGen,
-        slot.opts,
-      );
-      const safeResult = result && result.fingerprint === slot.fingerprint ? result : null;
-      for (const w of currentWaiters) {
-        w(safeResult ? cloneSnapshotRecord(safeResult) : null);
+      let safeResult: DraftSnapshotRecord | null = null;
+      try {
+        if (slot.opGen !== clearGeneration) {
+          return;
+        }
+        const result = await executeWriteSnapshot(
+          slot.build,
+          'autosave',
+          slot.fingerprint,
+          slot.opGen,
+          slot.opts,
+        );
+        safeResult = result && result.fingerprint === slot.fingerprint ? result : null;
+      } catch {
+        safeResult = null;
+      } finally {
+        for (const w of currentWaiters) {
+          try {
+            w(safeResult ? cloneSnapshotRecord(safeResult) : null);
+          } catch {
+            try {
+              w(null);
+            } catch {
+              // ignore
+            }
+          }
+        }
       }
     };
 
@@ -2238,14 +2602,18 @@ export function saveDraftSnapshot(
     return promise;
   }
 
-  // Non-coalesced reasons (manual / before-replace / before-reload / periodic / forceHistory):
+  // Non-coalesced reasons (manual / before-replace / before-reload / periodic / forceHistory / skipLatestSlot):
   // detach any earlier pending autosave so future autosaves cannot jump ahead of this write.
   pendingAutosaveSlot = null;
 
   const run = async (): Promise<DraftSnapshotRecord | null> => {
-    if (opGen !== clearGeneration) return null;
-    const result = await executeWriteSnapshot(cloned, reason, fingerprint, opGen, opts);
-    return result && result.fingerprint === fingerprint ? result : null;
+    try {
+      if (opGen !== clearGeneration) return null;
+      const result = await executeWriteSnapshot(cloned, reason, fingerprint, opGen, opts);
+      return result && result.fingerprint === fingerprint ? result : null;
+    } catch {
+      return null;
+    }
   };
 
   const task = snapshotWriteQueue.then(run, run);
@@ -2256,7 +2624,7 @@ export function saveDraftSnapshot(
   return task;
 }
 
-function removeFromMemorySnapshots(id: string): void {
+function removeFromMemorySnapshots(id: string): { removed: boolean; hadOnlyNonDurable: boolean } {
   const target = memorySnapshots.find((r) => r.id === id);
   const toRemove = new Set<string>([id]);
   if (target && !isLatestSlot(target)) {
@@ -2268,8 +2636,12 @@ function removeFromMemorySnapshots(id: string): void {
       toRemove.add(latestId);
     }
   }
+  const beforeLen = memorySnapshots.length;
   memorySnapshots = memorySnapshots.filter((r) => !toRemove.has(r.id));
   pruneMemoryClearEpochMap();
+  const removed = memorySnapshots.length < beforeLen;
+  const hadOnlyNonDurable = removed && target !== undefined && target.durable !== true;
+  return { removed, hadOnlyNonDurable };
 }
 
 export function deleteDraftSnapshot(id: string): Promise<boolean> {
@@ -2280,18 +2652,20 @@ export function deleteDraftSnapshot(id: string): Promise<boolean> {
   pendingAutosaveSlot = null;
 
   const run = async (): Promise<boolean> => {
-    const matchesRescue = deleteBeforeReplaceRescueById(id);
-
     if (typeof indexedDB === 'undefined') {
+      deleteBeforeReplaceRescueById(id);
       removeFromMemorySnapshots(id);
+      clearAndDeleteRevision += 1;
       notifySnapshotsChanged();
       return true;
     }
 
     const db = await openDraftDb();
     if (!db) {
-      removeFromMemorySnapshots(id);
-      if (matchesRescue) {
+      const matchesRescue = deleteBeforeReplaceRescueById(id);
+      const memResult = removeFromMemorySnapshots(id);
+      if (matchesRescue || (memResult.removed && memResult.hadOnlyNonDurable)) {
+        clearAndDeleteRevision += 1;
         notifySnapshotsChanged();
         return true;
       }
@@ -2321,29 +2695,49 @@ export function deleteDraftSnapshot(id: string): Promise<boolean> {
         tx = db.transaction(STORE_NAME, 'readwrite');
         const store = tx.objectStore(STORE_NAME);
         const getAllReq = store.getAll();
+        let targetFingerprint: string | null = null;
 
         getAllReq.onsuccess = () => {
-          if (settled) return;
-          const { snapshots: rows } = splitDbRows(getAllReq.result);
-          const target = rows.find((r) => r.id === id);
-          store.delete(id);
-          if (target && !isLatestSlot(target)) {
-            const latestId = getLatestSlotId(target.game);
-            const matchingLatest = rows.find(
-              (r) => r.id === latestId && r.fingerprint === target.fingerprint,
-            );
-            if (matchingLatest) {
-              store.delete(latestId);
+          try {
+            if (settled) return;
+            const { snapshots: rows } = splitDbRows(getAllReq.result);
+            const target = rows.find((r) => r.id === id);
+            targetFingerprint = target?.fingerprint ?? null;
+            store.delete(id);
+            if (target && !isLatestSlot(target)) {
+              const latestId = getLatestSlotId(target.game);
+              const matchingLatest = rows.find(
+                (r) => r.id === latestId && r.fingerprint === target.fingerprint,
+              );
+              if (matchingLatest) {
+                store.delete(latestId);
+              }
             }
+          } catch {
+            try {
+              tx?.abort();
+            } catch {
+              // ignore
+            }
+            finish(false);
           }
         };
 
         getAllReq.onerror = () => finish(false);
         tx.oncomplete = () => {
-          removeFromMemorySnapshots(id);
-          deleteBeforeReplaceRescueById(id);
-          notifySnapshotsChanged();
-          finish(true);
+          try {
+            if (settled) return;
+            removeFromMemorySnapshots(id);
+            deleteBeforeReplaceRescueById(id);
+            if (targetFingerprint) {
+              deleteBeforeReplaceRescuesByFingerprint(targetFingerprint);
+            }
+            clearAndDeleteRevision += 1;
+            notifySnapshotsChanged();
+            finish(true);
+          } catch {
+            finish(false);
+          }
         };
         tx.onerror = () => finish(false);
         tx.onabort = () => finish(false);
@@ -2371,29 +2765,45 @@ export function clearDraftSnapshots(): Promise<boolean> {
   }
 
   const run = async (): Promise<boolean> => {
+    const hadLocalRecords =
+      memorySnapshots.length > 0 || readAllBeforeReplaceRescueEntries().length > 0;
     memorySnapshots = [];
     memorySnapshotClearEpochs.clear();
     clearBeforeReplaceRescue();
     if (typeof indexedDB === 'undefined') {
       const { epoch, savedAt } = getEffectiveClearMeta();
       syncKnownClearMeta(epoch + 1, Math.max(Date.now(), savedAt + 1));
+      clearAndDeleteRevision += 1;
       notifySnapshotsChanged();
       return true;
     }
 
     const db = await openDraftDb();
     if (!db) {
+      if (hadLocalRecords) {
+        clearAndDeleteRevision += 1;
+      }
       notifySnapshotsChanged();
       return false;
     }
 
     return new Promise<boolean>((resolve) => {
       let settled = false;
+      let incrementedClearRev = false;
+      const bumpClearRevOnce = () => {
+        if (!incrementedClearRev) {
+          incrementedClearRev = true;
+          clearAndDeleteRevision += 1;
+        }
+      };
       const finish = (ok: boolean) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
         closeDbQuietly(db);
+        if (ok || hadLocalRecords) {
+          bumpClearRevOnce();
+        }
         resolve(ok);
       };
       let tx: IDBTransaction | null = null;
@@ -2414,39 +2824,54 @@ export function clearDraftSnapshots(): Promise<boolean> {
         let nextSavedAt = Math.max(Date.now(), knownClearSavedAt + 1);
 
         getAllReq.onsuccess = () => {
-          if (settled) return;
-          const rawAll = Array.isArray(getAllReq.result) ? getAllReq.result : [];
-          const { clearMeta } = splitDbRows(rawAll);
-          for (const raw of rawAll) {
-            if (
-              !isMetaRecord(raw) &&
-              raw &&
-              typeof raw === 'object' &&
-              typeof (raw as { id?: unknown }).id === 'string'
-            ) {
-              store.delete((raw as { id: string }).id);
+          try {
+            if (settled) return;
+            const rawAll = Array.isArray(getAllReq.result) ? getAllReq.result : [];
+            const { clearMeta } = splitDbRows(rawAll);
+            for (const raw of rawAll) {
+              if (
+                !isMetaRecord(raw) &&
+                raw &&
+                typeof raw === 'object' &&
+                typeof (raw as { id?: unknown }).id === 'string'
+              ) {
+                store.delete((raw as { id: string }).id);
+              }
             }
+            nextEpoch = Math.max(knownClearEpoch, clearMeta?.epoch ?? 0) + 1;
+            nextSavedAt = Math.max(
+              Date.now(),
+              (clearMeta?.savedAt ?? 0) + 1,
+              knownClearSavedAt + 1,
+            );
+            const nextMeta: ClearEpochMetaRecord = {
+              id: CLEAR_EPOCH_META_ID,
+              epoch: nextEpoch,
+              savedAt: nextSavedAt,
+            };
+            store.put(nextMeta);
+          } catch {
+            try {
+              tx?.abort();
+            } catch {
+              // ignore
+            }
+            finish(false);
           }
-          nextEpoch = Math.max(knownClearEpoch, clearMeta?.epoch ?? 0) + 1;
-          nextSavedAt = Math.max(
-            Date.now(),
-            (clearMeta?.savedAt ?? 0) + 1,
-            knownClearSavedAt + 1,
-          );
-          const nextMeta: ClearEpochMetaRecord = {
-            id: CLEAR_EPOCH_META_ID,
-            epoch: nextEpoch,
-            savedAt: nextSavedAt,
-          };
-          store.put(nextMeta);
         };
 
         getAllReq.onerror = () => finish(false);
         tx.oncomplete = () => {
-          syncKnownClearMeta(nextEpoch, nextSavedAt);
-          clearBeforeReplaceRescue();
-          notifySnapshotsChanged();
-          finish(true);
+          try {
+            if (settled) return;
+            syncKnownClearMeta(nextEpoch, nextSavedAt);
+            clearBeforeReplaceRescue();
+            bumpClearRevOnce();
+            notifySnapshotsChanged();
+            finish(true);
+          } catch {
+            finish(false);
+          }
         };
         tx.onerror = () => finish(false);
         tx.onabort = () => finish(false);

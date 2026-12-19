@@ -2,10 +2,14 @@ import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, Check, Copy, RefreshCw, RotateCcw, Sparkles } from 'lucide-react';
 import type { Build, Locale } from '@webpob/core';
 import { uiText } from '@webpob/i18n';
-import { markExplicitBuildReset, type AutosaveStatus } from '../storage/draftAutosave';
+import {
+  clearImportedUrlSignature,
+  clearTabDraft,
+  markExplicitBuildReset,
+  type AutosaveStatus,
+} from '../storage/draftAutosave';
 import { preserveBuildForExplicitReset, useWebPobStore } from '../store/useWebPobStore';
 import {
-  flushRegisteredDrafts,
   forceHardRefreshApp,
   formatCompactCrashSummary,
   formatStaleAssetBannerMessage,
@@ -15,7 +19,7 @@ import {
   subscribeStaleAssetFlushState,
   type StaleAssetFlushState,
 } from '../utils/lazyWithRetry';
-import { refreshAppPreservingBuild } from '../utils/updateChecker';
+import { buildCleanReloadUrl, refreshAppPreservingBuild } from '../utils/updateChecker';
 
 export interface ErrorBoundaryProps {
   children: ReactNode;
@@ -25,15 +29,21 @@ export interface ErrorBoundaryProps {
   game?: string;
   buildName?: string;
   resetKeys?: readonly unknown[];
-  onResetBuild?: () => void;
+  onResetBuild?: () => void | Promise<unknown>;
   onDismiss?: () => void;
 }
+
+export type ErrorBoundaryBusyAction = 'safe-refresh' | 'hard-refresh' | 'reset' | null;
 
 interface ErrorBoundaryState {
   error: Error | null;
   retryEpoch: number;
   copied: boolean;
+  copiedPob?: boolean;
+  pobCopyFailed?: boolean;
   saveFailedBeforeRefresh?: boolean;
+  resetFailed?: boolean;
+  busyAction?: ErrorBoundaryBusyAction;
   staleFlushState?: StaleAssetFlushState;
 }
 
@@ -59,11 +69,17 @@ function resetKeysChanged(prev?: readonly unknown[], next?: readonly unknown[]):
 
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   private unsubscribeStaleFlush: (() => void) | null = null;
+  private unmounted = false;
 
   state: ErrorBoundaryState = {
     error: null,
     retryEpoch: 0,
     copied: false,
+    copiedPob: false,
+    pobCopyFailed: false,
+    saveFailedBeforeRefresh: false,
+    resetFailed: false,
+    busyAction: null,
     staleFlushState: getStaleAssetFlushState(),
   };
 
@@ -71,20 +87,30 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     return {
       error: error instanceof Error ? error : new Error(String(error ?? 'Unknown error')),
       copied: false,
+      copiedPob: false,
+      pobCopyFailed: false,
+      saveFailedBeforeRefresh: false,
+      resetFailed: false,
+      busyAction: null,
+      staleFlushState: getStaleAssetFlushState(),
     };
   }
 
   componentDidMount(): void {
+    this.unmounted = false;
     const current = getStaleAssetFlushState();
-    if (this.state.staleFlushState !== current) {
+    if (this.state.error !== null && this.state.staleFlushState !== current) {
       this.setState({ staleFlushState: current });
     }
     this.unsubscribeStaleFlush = subscribeStaleAssetFlushState((staleFlushState) => {
-      this.setState({ staleFlushState });
+      if (this.state.error !== null) {
+        this.setState({ staleFlushState });
+      }
     });
   }
 
   componentWillUnmount(): void {
+    this.unmounted = true;
     this.unsubscribeStaleFlush?.();
     this.unsubscribeStaleFlush = null;
   }
@@ -98,21 +124,31 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       this.setState({
         error: null,
         copied: false,
+        ...(this.state.copiedPob ? { copiedPob: false } : {}),
+        ...(this.state.pobCopyFailed ? { pobCopyFailed: false } : {}),
         ...(this.state.saveFailedBeforeRefresh ? { saveFailedBeforeRefresh: false } : {}),
+        ...(this.state.resetFailed ? { resetFailed: false } : {}),
+        ...(this.state.busyAction ? { busyAction: null } : {}),
       });
     }
   }
 
   private handleRetry = () => {
+    if (this.state.busyAction) return;
     this.setState((prev) => ({
       error: null,
       retryEpoch: prev.retryEpoch + 1,
       copied: false,
+      copiedPob: false,
+      pobCopyFailed: false,
       saveFailedBeforeRefresh: false,
+      resetFailed: false,
+      busyAction: null,
     }));
   };
 
   private handleDismiss = () => {
+    if (this.state.busyAction) return;
     if (this.props.onDismiss) {
       try {
         this.props.onDismiss();
@@ -124,11 +160,17 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       error: null,
       retryEpoch: prev.retryEpoch + 1,
       copied: false,
+      copiedPob: false,
+      pobCopyFailed: false,
       saveFailedBeforeRefresh: false,
+      resetFailed: false,
+      busyAction: null,
     }));
   };
 
   private handleSafeRefresh = async () => {
+    if (this.state.busyAction) return;
+    this.setState({ busyAction: 'safe-refresh', saveFailedBeforeRefresh: false, resetFailed: false });
     let build: Build | undefined;
     let locale: Locale | undefined = this.props.locale;
     try {
@@ -138,41 +180,85 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     } catch {
       // fallback to registered flush hooks if store state cannot be read
     }
-    const ok = await refreshAppPreservingBuild(build, locale);
-    if (!ok) {
-      this.setState({ saveFailedBeforeRefresh: true });
+    try {
+      const ok = await refreshAppPreservingBuild(build, locale);
+      if (!ok && !this.unmounted) {
+        this.setState({ saveFailedBeforeRefresh: true, busyAction: null });
+      }
+    } catch {
+      if (!this.unmounted) {
+        this.setState({ saveFailedBeforeRefresh: true, busyAction: null });
+      }
     }
   };
 
   private handleHardRefresh = async () => {
-    const ok = await forceHardRefreshApp();
-    if (!ok) {
-      this.setState({ saveFailedBeforeRefresh: true });
+    if (this.state.busyAction) return;
+    this.setState({ busyAction: 'hard-refresh', saveFailedBeforeRefresh: false, resetFailed: false });
+    try {
+      const ok = await forceHardRefreshApp();
+      if (!ok && !this.unmounted) {
+        this.setState({ saveFailedBeforeRefresh: true, busyAction: null });
+      }
+    } catch {
+      if (!this.unmounted) {
+        this.setState({ saveFailedBeforeRefresh: true, busyAction: null });
+      }
     }
   };
 
   private handleResetBuild = async () => {
+    if (this.state.busyAction) return;
+    this.setState({ busyAction: 'reset', saveFailedBeforeRefresh: false, resetFailed: false });
+
     if (this.props.onResetBuild) {
-      // Panel boundary: synchronously flush recovery snapshot before resetting build state
-      flushRegisteredDrafts();
       try {
-        this.props.onResetBuild();
+        const result = await Promise.resolve(this.props.onResetBuild());
+        if (result === false) {
+          if (!this.unmounted) {
+            this.setState({
+              resetFailed: true,
+              saveFailedBeforeRefresh: false,
+              busyAction: null,
+            });
+          }
+          return;
+        }
       } catch (err) {
-        console.warn('[WebPoB] onResetBuild failed, clearing persisted state:', err);
+        console.warn('[WebPoB] onResetBuild failed:', err);
+        if (!this.unmounted) {
+          this.setState({
+            resetFailed: true,
+            saveFailedBeforeRefresh: false,
+            busyAction: null,
+          });
+        }
+        return;
       }
-      this.setState((prev) => ({
-        error: null,
-        retryEpoch: prev.retryEpoch + 1,
-        copied: false,
-        saveFailedBeforeRefresh: false,
-      }));
+      if (!this.unmounted) {
+        this.setState((prev) => ({
+          error: null,
+          retryEpoch: prev.retryEpoch + 1,
+          copied: false,
+          copiedPob: false,
+          pobCopyFailed: false,
+          saveFailedBeforeRefresh: false,
+          resetFailed: false,
+          busyAction: null,
+        }));
+      }
       return;
     }
 
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined') {
+      if (!this.unmounted) {
+        this.setState({ busyAction: null });
+      }
+      return;
+    }
 
     // Root boundary: confirm a reset-surviving durable recovery snapshot (IDB or LS rescue)
-    // BEFORE marking explicit reset, deleting `webpob_state_v1`, and reloading.
+    // BEFORE marking explicit reset, clearing tab draft/URL params/state, and reloading.
     let build: Build | undefined;
     let locale: Locale = detectFallbackLocale(this.props.locale);
     try {
@@ -185,17 +271,65 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
     const preservedForReset = build ? await preserveBuildForExplicitReset(build, locale) : false;
     if (!preservedForReset) {
-      this.setState({ saveFailedBeforeRefresh: true });
+      if (!this.unmounted) {
+        this.setState({ resetFailed: true, saveFailedBeforeRefresh: false, busyAction: null });
+      }
       return;
     }
 
     markExplicitBuildReset();
+    clearTabDraft();
+    clearImportedUrlSignature();
+    try {
+      const cleanUrl = buildCleanReloadUrl(window.location.href);
+      if (cleanUrl !== window.location.href) {
+        window.history.replaceState(null, '', cleanUrl);
+      }
+    } catch {
+      // ignore history errors
+    }
     try {
       window.localStorage.removeItem('webpob_state_v1');
     } catch {
       // ignore storage errors
     }
     window.location.reload();
+  };
+
+  private handleCopyPobCode = async () => {
+    try {
+      const build = useWebPobStore.getState().build;
+      if (!build) {
+        if (!this.unmounted) {
+          this.setState({ copiedPob: false, pobCopyFailed: true });
+        }
+        return;
+      }
+      const { encodeBuildToPobCode } = await import('@webpob/codec');
+      const code = encodeBuildToPobCode(build);
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(code);
+      } else if (typeof document !== 'undefined') {
+        const ta = document.createElement('textarea');
+        ta.value = code;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (!copied) throw new Error('execCommand copy failed');
+      } else {
+        throw new Error('Clipboard unavailable');
+      }
+      if (!this.unmounted) {
+        this.setState({ copiedPob: true, pobCopyFailed: false });
+      }
+    } catch {
+      if (!this.unmounted) {
+        this.setState({ copiedPob: false, pobCopyFailed: true });
+      }
+    }
   };
 
   private handleCopySummary = async () => {
@@ -239,6 +373,47 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     const locale = detectFallbackLocale(this.props.locale);
     const scope = this.props.scope ?? 'panel';
     const isStaleUpdate = isStaleAssetChunkError(this.state.error) || isChunkLoadError(this.state.error);
+    const isBusy = Boolean(this.state.busyAction);
+
+    let autosaveStatus: AutosaveStatus | undefined;
+    let autosaveIdbConfirmed = false;
+    try {
+      const storeState = useWebPobStore.getState();
+      autosaveStatus = storeState.autosaveStatus;
+      autosaveIdbConfirmed = Boolean(storeState.autosaveIdbConfirmed);
+    } catch {
+      autosaveStatus = undefined;
+      autosaveIdbConfirmed = false;
+    }
+
+    const isUnconfirmedFallback = autosaveStatus === 'fallback-idb' && !autosaveIdbConfirmed;
+    const showEmergencyCopyPobBase =
+      Boolean(this.state.saveFailedBeforeRefresh) ||
+      Boolean(this.state.resetFailed) ||
+      autosaveStatus === 'error' ||
+      isUnconfirmedFallback;
+
+    const emergencyCopyPobButton = (
+      <button
+        type="button"
+        data-testid="error-boundary-copy-pob-btn"
+        onClick={() => void this.handleCopyPobCode()}
+        className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/55 bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-100 hover:bg-emerald-500/30 transition cursor-pointer"
+      >
+        {this.state.copiedPob ? (
+          <Check className="w-3.5 h-3.5 shrink-0 text-emerald-300" aria-hidden="true" />
+        ) : (
+          <Copy className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        )}
+        <span>
+          {this.state.copiedPob
+            ? uiText(locale, '已复制 PoB 分享码', 'PoB Code Copied', '已複製 PoB 分享碼')
+            : this.state.pobCopyFailed
+              ? uiText(locale, '复制失败，请重试', 'Copy Failed — Retry', '複製失敗，請重試')
+              : uiText(locale, '复制 PoB 分享码', 'Copy PoB Code', '複製 PoB 分享碼')}
+        </span>
+      </button>
+    );
 
     const outerClass =
       scope === 'root'
@@ -256,6 +431,8 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
         ? 'failed'
         : (this.state.staleFlushState ?? getStaleAssetFlushState());
       const updateDesc = formatStaleAssetBannerMessage(effectiveStaleFlushState, locale);
+      const showStaleEmergencyCopyPob =
+        showEmergencyCopyPobBase || effectiveStaleFlushState === 'failed';
 
       return (
         <div className={outerClass} role="alert" data-testid={`error-boundary-${scope}`}>
@@ -281,9 +458,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               >
                 {uiText(
                   locale,
-                  '已取消刷新：浏览器本地存储不可用或已满，无法确认当前构筑已保存。请先点击「返回继续编辑」导出 PoB 分享码备份。',
-                  'Refresh cancelled: browser storage is blocked or full, so draft preservation could not be confirmed. Dismiss and export your PoB code first.',
-                  '已取消重新整理：瀏覽器本地儲存無法寫入或已滿，無法確認目前構築已保存。請先點擊「返回繼續編輯」匯出 PoB 分享碼備份。',
+                  '已取消刷新：浏览器本地存储不可用或已满，无法确认当前构筑已保存。请先点击「复制 PoB 分享码」或「返回继续编辑」导出备份。',
+                  'Refresh cancelled: browser storage is blocked or full, so draft preservation could not be confirmed. Copy your PoB code below or dismiss to export first.',
+                  '已取消重新整理：瀏覽器本地儲存無法寫入或已滿，無法確認目前流派已儲存。請先點擊「複製 PoB 分享碼」或「返回繼續編輯」匯出備份。',
                 )}
               </div>
             )}
@@ -292,20 +469,27 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               <button
                 type="button"
                 data-testid="error-boundary-safe-refresh-btn"
+                disabled={isBusy}
                 onClick={this.handleSafeRefresh}
-                className="inline-flex items-center gap-1.5 rounded-md bg-amber-400 hover:bg-amber-300 px-3.5 py-1.5 text-xs font-semibold text-amber-950 transition cursor-pointer shadow-sm"
+                className="inline-flex items-center gap-1.5 rounded-md bg-amber-400 hover:bg-amber-300 disabled:opacity-50 px-3.5 py-1.5 text-xs font-semibold text-amber-950 transition cursor-pointer shadow-sm"
               >
-                <RefreshCw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <RefreshCw
+                  className={`w-3.5 h-3.5 shrink-0 ${this.state.busyAction === 'safe-refresh' ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
                 <span>
                   {uiText(locale, '安全刷新更新', 'Safe Refresh & Update', '安全重新整理更新')}
                 </span>
               </button>
 
+              {showStaleEmergencyCopyPob && emergencyCopyPobButton}
+
               <button
                 type="button"
                 data-testid="error-boundary-dismiss-btn"
+                disabled={isBusy}
                 onClick={this.handleDismiss}
-                className="inline-flex items-center gap-1.5 rounded-md border border-[#343d59] bg-[#181f33] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-[#202944] transition cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-md border border-[#343d59] bg-[#181f33] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-[#202944] disabled:opacity-50 transition cursor-pointer"
               >
                 <span>
                   {uiText(locale, '返回继续编辑', 'Dismiss', '返回繼續編輯')}
@@ -340,39 +524,35 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             '目前面板渲染遇到異常',
           );
 
-    let autosaveStatus: AutosaveStatus | undefined;
-    try {
-      autosaveStatus = useWebPobStore.getState().autosaveStatus;
-    } catch {
-      autosaveStatus = undefined;
-    }
     const staleFlushState = this.state.staleFlushState ?? getStaleAssetFlushState();
+    const hasStorageFailure =
+      showEmergencyCopyPobBase || staleFlushState === 'failed';
+    const isDurableBackupConfirmed =
+      !hasStorageFailure &&
+      (autosaveStatus === 'saved' ||
+        (autosaveStatus === 'fallback-idb' && autosaveIdbConfirmed) ||
+        staleFlushState === 'confirmed');
 
-    const hint =
-      this.state.saveFailedBeforeRefresh ||
-      autosaveStatus === 'error' ||
-      staleFlushState === 'failed'
+    const hint = hasStorageFailure
+      ? uiText(
+          locale,
+          '当前浏览器存储空间受限，未能确认构筑草稿已保存。请勿直接清除数据，建议先复制 PoB 分享码或尝试「重试加载当前面板」后导出 PoB 分享码，或复制精简报错摘要反馈排查。',
+          'Browser storage is restricted and your build draft could not be confirmed saved. Do not clear data directly — copy your PoB code below or try "Retry panel" to export your PoB code first, or copy the compact crash summary for bug reports.',
+          '目前瀏覽器儲存空間受限，未能確認流派草稿已儲存。請勿直接清除資料，建議先複製 PoB 分享碼或嘗試「重試載入目前面板」後匯出 PoB 分享碼，或複製精簡報錯摘要回報排查。',
+        )
+      : isDurableBackupConfirmed
         ? uiText(
             locale,
-            '当前浏览器本地存储受限，未能确认构筑草稿已保存。请勿直接清除数据，建议先尝试「重试加载当前面板」后导出 PoB 分享码，或复制精简报错摘要反馈排查。',
-            'Browser local storage is restricted and your build draft could not be confirmed saved. Do not clear data directly — try "Retry panel" to export your PoB code first, or copy the compact crash summary for bug reports.',
-            '目前瀏覽器本地儲存受限，未能確認構築草稿已儲存。請勿直接清除資料，建議先嘗試「重試載入目前面板」後匯出 PoB 分享碼，或複製精簡報錯摘要回報排查。',
+            '当前构筑草稿已自动备份在本地。如果是导入了特殊/损坏的第三方 BD 导致的异常，可点击“重置为默认示例 BD”恢复（重置前会自动保留本地恢复快照），或复制精简报错摘要反馈排查。',
+            'Your current build draft is automatically backed up locally. If triggered by a corrupted or non-standard imported build, click "Reset to sample build" to recover (a local recovery snapshot is preserved beforehand), or copy the compact crash summary for bug reports.',
+            '目前流派草稿已自動備份在本地。如果是匯入了特殊/損毀的第三方 BD 導致異常，可點擊「重設為預設範例 BD」還原（重設前會自動保留本地還原快照），或複製精簡報錯摘要回報排查。',
           )
-        : autosaveStatus === 'saved' ||
-            autosaveStatus === 'fallback-idb' ||
-            staleFlushState === 'confirmed'
-          ? uiText(
-              locale,
-              '当前构筑草稿已自动备份在本地。如果是导入了特殊/损坏的第三方 BD 导致的异常，可点击“重置为默认示例 BD”恢复（重置前会自动保留本地恢复快照），或复制精简报错摘要反馈排查。',
-              'Your current build draft is automatically backed up locally. If triggered by a corrupted or non-standard imported build, click "Reset to sample build" to recover (a local recovery snapshot is preserved beforehand), or copy the compact crash summary for bug reports.',
-              '目前構築草稿已自動備份在本地。如果是匯入了特殊/損毀的第三方 BD 導致異常，可點擊「重設為預設範例 BD」恢復（重設前會自動保留本地恢復快照），或複製精簡報錯摘要回報排查。',
-            )
-          : uiText(
-              locale,
-              '当前构筑尚未产生新修改；如因特殊第三方 BD 触发异常，可尝试重试或重置为示例 BD。',
-              'No new unsaved edits have been made to the current build. If triggered by a non-standard imported build, try retrying the panel or resetting to a sample build.',
-              '目前構築尚未產生新修改；如因特殊第三方 BD 觸發異常，可嘗試重試或重設為範例 BD。',
-            );
+        : uiText(
+            locale,
+            '当前构筑尚未产生新修改；如因特殊第三方 BD 触发异常，可尝试重试或重置为示例 BD。',
+            'No new unsaved edits have been made to the current build. If triggered by a non-standard imported build, try retrying the panel or resetting to a sample build.',
+            '目前流派尚未產生新修改；如因特殊第三方 BD 觸發異常，可嘗試重試或重設為範例 BD。',
+          );
 
     return (
       <div className={outerClass} role="alert" data-testid={`error-boundary-${scope}`}>
@@ -400,9 +580,24 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             >
               {uiText(
                 locale,
-                '已取消刷新：浏览器本地存储不可用或已满，无法确认当前构筑已保存。请先重试加载面板后导出 PoB 分享码备份，或复制报错摘要反馈排查。',
-                'Refresh cancelled: browser storage is blocked or full, so draft preservation could not be confirmed. Retry the panel and export your PoB code first, or copy the crash summary.',
-                '已取消重新整理：瀏覽器本地儲存無法寫入或已滿，無法確認目前構築已保存。請先重試載入面板後匯出 PoB 分享碼備份，或複製報錯摘要回報排查。',
+                '已取消刷新：浏览器本地存储不可用或已满，无法确认当前构筑已保存。请先复制 PoB 分享码或重试加载面板后导出备份，或复制报错摘要反馈排查。',
+                'Refresh cancelled: browser storage is blocked or full, so draft preservation could not be confirmed. Copy your PoB code below, retry the panel to export first, or copy the crash summary.',
+                '已取消重新整理：瀏覽器本地儲存無法寫入或已滿，無法確認目前流派已儲存。請先複製 PoB 分享碼或重試載入面板後匯出備份，或複製報錯摘要回報排查。',
+              )}
+            </div>
+          )}
+
+          {this.state.resetFailed && (
+            <div
+              role="alert"
+              data-testid="error-boundary-reset-save-failed"
+              className="rounded-md border border-rose-400/50 bg-rose-500/15 px-3 py-2 text-xs text-rose-200 leading-relaxed"
+            >
+              {uiText(
+                locale,
+                '已取消重置：浏览器本地存储不可用或已满，无法先为当前构筑保留恢复快照。请先复制 PoB 分享码备份，或重试加载面板。',
+                'Reset cancelled: browser storage is blocked or full, so a recovery snapshot could not be preserved first. Copy your PoB code below or retry the panel first.',
+                '已取消重設：瀏覽器本地儲存無法寫入或已滿，無法先為目前流派保留還原快照。請先複製 PoB 分享碼備份，或重試載入面板。',
               )}
             </div>
           )}
@@ -411,8 +606,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <button
               type="button"
               data-testid="error-boundary-retry-btn"
+              disabled={isBusy}
               onClick={this.handleRetry}
-              className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/45 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-100 hover:bg-amber-500/25 transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/45 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-100 hover:bg-amber-500/25 disabled:opacity-50 transition cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span>
@@ -423,10 +619,14 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <button
               type="button"
               data-testid="error-boundary-hard-refresh-btn"
+              disabled={isBusy}
               onClick={this.handleHardRefresh}
-              className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-100 hover:bg-sky-500/25 transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-100 hover:bg-sky-500/25 disabled:opacity-50 transition cursor-pointer"
             >
-              <RefreshCw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <RefreshCw
+                className={`w-3.5 h-3.5 shrink-0 ${this.state.busyAction === 'hard-refresh' ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
               <span>
                 {uiText(
                   locale,
@@ -440,8 +640,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <button
               type="button"
               data-testid="error-boundary-reset-build-btn"
+              disabled={isBusy}
               onClick={this.handleResetBuild}
-              className="inline-flex items-center gap-1.5 rounded-md border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-100 hover:bg-rose-500/25 transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-md border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-100 hover:bg-rose-500/25 disabled:opacity-50 transition cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span>
@@ -453,6 +654,8 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
                 )}
               </span>
             </button>
+
+            {hasStorageFailure && emergencyCopyPobButton}
 
             <button
               type="button"

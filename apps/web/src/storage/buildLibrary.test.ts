@@ -7,6 +7,7 @@ import {
   importLibraryJsonDetailed,
   listSavedBuilds,
   saveBuildRecord,
+  validateAndNormalizeSavedBuildRecord,
   type SavedBuildRecord,
 } from './buildLibrary';
 
@@ -50,23 +51,40 @@ interface HangingFakeIdb {
   stores: Map<string, Map<string, unknown>>;
   closedDbCount: number;
   abortedTxCount: number;
+  lastOpenedDb: IDBDatabase | null;
+  failOpen: boolean;
   hangReadonly: boolean;
   hangReadwrite: boolean;
+  failReadwrite: boolean;
+  onReadonlyGetAll?: () => Promise<void> | void;
 }
 
-function createFakeLibraryIdb(opts: { hangReadonly?: boolean; hangReadwrite?: boolean } = {}): HangingFakeIdb {
+function createFakeLibraryIdb(
+  opts: {
+    failOpen?: boolean;
+    hangReadonly?: boolean;
+    hangReadwrite?: boolean;
+    failReadwrite?: boolean;
+    onReadonlyGetAll?: () => Promise<void> | void;
+  } = {},
+): HangingFakeIdb {
   const stores = new Map<string, Map<string, unknown>>();
   const state: HangingFakeIdb = {
     indexedDB: null as unknown as IDBFactory,
     stores,
     closedDbCount: 0,
     abortedTxCount: 0,
+    lastOpenedDb: null,
+    failOpen: Boolean(opts.failOpen),
     hangReadonly: Boolean(opts.hangReadonly),
     hangReadwrite: Boolean(opts.hangReadwrite),
+    failReadwrite: Boolean(opts.failReadwrite),
+    onReadonlyGetAll: opts.onReadonlyGetAll,
   };
 
   function makeDb(): IDBDatabase {
-    return {
+    const db: Record<string, unknown> = {
+      onversionchange: null,
       objectStoreNames: {
         contains: (name: string) => stores.has(name),
       },
@@ -80,54 +98,116 @@ function createFakeLibraryIdb(opts: { hangReadonly?: boolean; hangReadwrite?: bo
       transaction: (storeName: string, mode: IDBTransactionMode = 'readonly') => {
         const backing = stores.get(storeName) ?? new Map<string, unknown>();
         if (!stores.has(storeName)) stores.set(storeName, backing);
+        let staged = new Map<string, unknown>(backing);
         let aborted = false;
+        let completed = false;
+        let pendingOps = 0;
+
         const tx: Record<string, unknown> = {
           error: null,
           oncomplete: null,
           onerror: null,
           onabort: null,
           abort: () => {
-            if (aborted) return;
+            if (aborted || completed) return;
             aborted = true;
+            staged = new Map(backing);
             state.abortedTxCount += 1;
             queueMicrotask(() => {
               if (typeof tx.onabort === 'function') (tx.onabort as () => void)();
             });
           },
-          objectStore: () => ({
-            getAll: () => {
-              const req: Record<string, unknown> = { result: null, onsuccess: null, onerror: null };
-              if (mode === 'readonly' && state.hangReadonly) return req;
-              queueMicrotask(() => {
-                if (aborted) return;
-                req.result = [...backing.values()].map((v) => structuredClone(v));
-                if (typeof req.onsuccess === 'function') (req.onsuccess as () => void)();
-              });
-              return req;
-            },
-            put: (rec: SavedBuildRecord) => {
-              if (mode === 'readwrite' && state.hangReadwrite) return {};
-              queueMicrotask(() => {
-                if (aborted) return;
-                backing.set(rec.id, structuredClone(rec));
-                if (typeof tx.oncomplete === 'function') (tx.oncomplete as () => void)();
-              });
-              return {};
-            },
-            delete: (id: string) => {
-              if (mode === 'readwrite' && state.hangReadwrite) return {};
-              queueMicrotask(() => {
-                if (aborted) return;
-                backing.delete(id);
-                if (typeof tx.oncomplete === 'function') (tx.oncomplete as () => void)();
-              });
-              return {};
-            },
-          }),
         };
+
+        const scheduleFinalize = () => {
+          if (pendingOps > 0 || aborted || completed) return;
+          if (mode === 'readonly' && state.hangReadonly) return;
+          if (mode === 'readwrite' && state.hangReadwrite) return;
+          queueMicrotask(() => {
+            if (pendingOps > 0 || aborted || completed) return;
+            if (mode === 'readwrite' && state.failReadwrite) {
+              completed = true;
+              tx.error = new Error('Simulated IDB readwrite failure');
+              if (typeof tx.onerror === 'function') (tx.onerror as () => void)();
+              return;
+            }
+            if (mode === 'readwrite') {
+              backing.clear();
+              for (const [k, v] of staged.entries()) {
+                backing.set(k, structuredClone(v));
+              }
+            }
+            completed = true;
+            if (typeof tx.oncomplete === 'function') (tx.oncomplete as () => void)();
+          });
+        };
+
+        tx.objectStore = () => ({
+          get: (id: string) => {
+            const req: Record<string, unknown> = { result: undefined, onsuccess: null, onerror: null };
+            pendingOps += 1;
+            if (mode === 'readonly' && state.hangReadonly) return req;
+            if (mode === 'readwrite' && state.hangReadwrite) return req;
+            queueMicrotask(() => {
+              if (aborted) return;
+              const val = staged.get(id);
+              req.result = val !== undefined ? structuredClone(val) : undefined;
+              pendingOps -= 1;
+              if (typeof req.onsuccess === 'function') (req.onsuccess as () => void)();
+              scheduleFinalize();
+            });
+            return req;
+          },
+          getAll: () => {
+            const req: Record<string, unknown> = { result: null, onsuccess: null, onerror: null };
+            pendingOps += 1;
+            if (mode === 'readonly' && state.hangReadonly) return req;
+            if (mode === 'readwrite' && state.hangReadwrite) return req;
+            const gate =
+              mode === 'readonly' && state.onReadonlyGetAll
+                ? Promise.resolve().then(() => state.onReadonlyGetAll?.())
+                : Promise.resolve();
+            void gate.then(() => {
+              if (aborted) return;
+              req.result = [...staged.values()].map((v) => structuredClone(v));
+              pendingOps -= 1;
+              if (typeof req.onsuccess === 'function') (req.onsuccess as () => void)();
+              scheduleFinalize();
+            });
+            return req;
+          },
+          put: (rec: SavedBuildRecord) => {
+            const req: Record<string, unknown> = { result: rec.id, onsuccess: null, onerror: null };
+            pendingOps += 1;
+            if (mode === 'readwrite' && state.hangReadwrite) return req;
+            queueMicrotask(() => {
+              if (aborted) return;
+              staged.set(rec.id, structuredClone(rec));
+              pendingOps -= 1;
+              if (typeof req.onsuccess === 'function') (req.onsuccess as () => void)();
+              scheduleFinalize();
+            });
+            return req;
+          },
+          delete: (id: string) => {
+            const req: Record<string, unknown> = { result: undefined, onsuccess: null, onerror: null };
+            pendingOps += 1;
+            if (mode === 'readwrite' && state.hangReadwrite) return req;
+            queueMicrotask(() => {
+              if (aborted) return;
+              staged.delete(id);
+              pendingOps -= 1;
+              if (typeof req.onsuccess === 'function') (req.onsuccess as () => void)();
+              scheduleFinalize();
+            });
+            return req;
+          },
+        });
+
         return tx as unknown as IDBTransaction;
       },
-    } as unknown as IDBDatabase;
+    };
+    return db as unknown as IDBDatabase;
   }
 
   state.indexedDB = {
@@ -140,7 +220,12 @@ function createFakeLibraryIdb(opts: { hangReadonly?: boolean; hangReadwrite?: bo
         onblocked: null,
       };
       queueMicrotask(() => {
+        if (state.failOpen) {
+          if (typeof req.onerror === 'function') (req.onerror as () => void)();
+          return;
+        }
         const db = makeDb();
+        state.lastOpenedDb = db;
         req.result = db;
         if (!stores.has('builds') && typeof req.onupgradeneeded === 'function') {
           (req.onupgradeneeded as () => void)();
@@ -189,14 +274,21 @@ describe('buildLibrary hardening (M3, M5, M6)', () => {
       expect(listed).toHaveLength(1);
       expect(listed[0]!.id).toBe('saved_timeout_1');
 
-      // deleteSavedBuild removes fallback immediately and times out cleanly on hanging IDB delete
+      // P1-4: deleteSavedBuild times out cleanly on hanging IDB delete, returns false,
+      // and preserves localStorage fallback until IDB actually commits!
       const delPromise = deleteSavedBuild('saved_timeout_1');
       await vi.advanceTimersByTimeAsync(IDB_TX_TIMEOUT_MS + 50);
-      await delPromise;
+      expect(await delPromise).toBe(false);
 
-      const listAfterPromise = listSavedBuilds();
+      const listWhileStillHanging = listSavedBuilds();
       await vi.advanceTimersByTimeAsync(IDB_TX_TIMEOUT_MS + 50);
-      expect(await listAfterPromise).toHaveLength(0);
+      expect(await listWhileStillHanging).toHaveLength(1);
+
+      // Once IDB recovers, deleteSavedBuild commits, removes fallback in tx.oncomplete, and returns true!
+      fakeIdb.hangReadwrite = false;
+      fakeIdb.hangReadonly = false;
+      expect(await deleteSavedBuild('saved_timeout_1')).toBe(true);
+      expect(await listSavedBuilds()).toHaveLength(0);
     } finally {
       vi.useRealTimers();
     }
@@ -335,6 +427,15 @@ describe('buildLibrary hardening (M3, M5, M6)', () => {
                 onabort: null,
                 abort: () => {},
                 objectStore: () => ({
+                  get: (id: string) => {
+                    const getReq: Record<string, unknown> = { result: undefined, onsuccess: null, onerror: null };
+                    queueMicrotask(() => {
+                      const val = backing.get(id);
+                      getReq.result = val !== undefined ? structuredClone(val) : undefined;
+                      if (typeof getReq.onsuccess === 'function') (getReq.onsuccess as () => void)();
+                    });
+                    return getReq;
+                  },
                   getAll: () => {
                     const getReq: Record<string, unknown> = { result: null, onsuccess: null, onerror: null };
                     queueMicrotask(() => {
@@ -391,13 +492,19 @@ describe('buildLibrary hardening (M3, M5, M6)', () => {
     expect(listed[0]!.updatedAt).toBe(1_700_000_002_000);
   });
 
-  it('Finding #10: strictly validates numeric/structural fields on import, fallback, and IDB reads without crashing', async () => {
+  it('Finding #10 & P2-5: sanitizes non-finite dps/life/energyShield to 0 for legacy builds while strictly isolating structurally corrupted records', async () => {
     const validRec = makeRecord('valid_strict', 'poe2', 'Valid Strict Record', 1_700_000_005_000);
 
-    // 1. Missing/non-finite dps or life on import -> imported: 0, skipped: N
-    const missingDps = { ...makeRecord('no_dps', 'poe2', 'Missing DPS') } as Record<string, unknown>;
+    // 1. Legacy builds with missing/non-finite dps/life/energyShield sanitize safely to 0 (never crash .toLocaleString()),
+    //    while structurally corrupted records (badNodes, non-finite level) are skipped!
+    const missingDps = { ...makeRecord('no_dps', 'poe2', 'Missing DPS', 1_700_000_003_000) } as Record<string, unknown>;
     delete missingDps.dps;
-    const missingLife = { ...makeRecord('no_life', 'poe2', 'Missing Life'), life: undefined };
+    const missingLife = {
+      ...makeRecord('no_life', 'poe2', 'Missing Life', 1_700_000_002_000),
+      life: undefined,
+      energyShield: Number.NaN,
+    };
+    const badLevel = { ...makeRecord('bad_level', 'poe2', 'Bad Level'), level: Number.NaN };
     const badNodes = {
       ...makeRecord('bad_nodes', 'poe2', 'Bad Allocated Node IDs'),
       build: {
@@ -407,23 +514,33 @@ describe('buildLibrary hardening (M3, M5, M6)', () => {
     };
 
     const importRes = await importLibraryJsonDetailed(
-      JSON.stringify({ records: [missingDps, missingLife, badNodes] }),
+      JSON.stringify({ records: [missingDps, missingLife, badLevel, badNodes] }),
     );
-    expect(importRes).toEqual({ imported: 0, failed: 0, skipped: 3 });
+    expect(importRes).toEqual({ imported: 2, failed: 0, skipped: 2 });
+    const importedLegacy = await listSavedBuilds();
+    expect(importedLegacy.find((r) => r.id === 'no_dps')?.dps).toBe(0);
+    expect(importedLegacy.find((r) => r.id === 'no_life')?.life).toBe(0);
+    expect(importedLegacy.find((r) => r.id === 'no_life')?.energyShield).toBe(0);
+    for (const r of importedLegacy) {
+      expect(r.dps.toLocaleString()).toBeTruthy();
+      expect(r.life.toLocaleString()).toBeTruthy();
+      expect(r.energyShield.toLocaleString()).toBeTruthy();
+    }
 
     // 2. Structurally corrupted records in per-record fallback, legacy fallback, AND IDB are isolated cleanly
+    localMem.clear();
     const healthyIdb = createFakeLibraryIdb();
     healthyIdb.stores.set(
       'builds',
       new Map<string, unknown>([
         ['valid_strict', validRec],
-        ['corrupt_idb_no_dps', missingDps],
+        ['corrupt_idb_bad_level', badLevel],
         ['corrupt_idb_null_build', { ...makeRecord('null_build', 'poe1', 'Null Build'), build: null }],
       ]),
     );
     vi.stubGlobal('indexedDB', healthyIdb.indexedDB);
 
-    localMem.setItem('webpob_library_rec_v1:corrupt_fb', JSON.stringify(missingLife));
+    localMem.setItem('webpob_library_rec_v1:corrupt_fb', JSON.stringify(badLevel));
     localMem.setItem('webpob_library_fallback_v1', JSON.stringify([badNodes, { id: 'partial_only' }]));
 
     const listed = await listSavedBuilds();
@@ -467,6 +584,15 @@ describe('buildLibrary hardening (M3, M5, M6)', () => {
                 onabort: null,
                 abort: () => {},
                 objectStore: () => ({
+                  get: (id: string) => {
+                    const getReq: Record<string, unknown> = { result: undefined, onsuccess: null, onerror: null };
+                    queueMicrotask(() => {
+                      const val = backing.get(id);
+                      getReq.result = val !== undefined ? structuredClone(val) : undefined;
+                      if (typeof getReq.onsuccess === 'function') (getReq.onsuccess as () => void)();
+                    });
+                    return getReq;
+                  },
                   getAll: () => {
                     const getReq: Record<string, unknown> = { result: null, onsuccess: null, onerror: null };
                     queueMicrotask(() => {
@@ -663,5 +789,134 @@ describe('buildLibrary hardening (M3, M5, M6)', () => {
     const validRes = await importLibraryJsonDetailed(JSON.stringify({ records: [richValid] }));
     expect(validRes).toEqual({ imported: 1, failed: 0, skipped: 0 });
     expect((await listSavedBuilds()).map((r) => r.id)).toEqual(['rich_valid']);
+  });
+
+  it('P1-4: preserves newer fallback record on failed IDB delete, prevents stale IDB put via check-then-put, reads fallback fresh after IDB, and migrates fallback into IDB', async () => {
+    const fakeIdb = createFakeLibraryIdb();
+    vi.stubGlobal('indexedDB', fakeIdb.indexedDB);
+
+    // 1. Delete safety: IDB holds older v1 (1000), LS fallback holds newer v2 (2000).
+    //    If IDB open or delete tx fails, deleteSavedBuild MUST return false and keep newer v2 in LS!
+    const v1 = makeRecord('del_safe_1', 'poe2', 'Older IDB v1', 1_000);
+    const v2 = makeRecord('del_safe_1', 'poe2', 'Newer Fallback v2', 2_000);
+    fakeIdb.stores.set('builds', new Map<string, unknown>([['del_safe_1', v1]]));
+    localMem.setItem('webpob_library_rec_v1:del_safe_1', JSON.stringify(v2));
+
+    fakeIdb.failOpen = true;
+    expect(await deleteSavedBuild('del_safe_1')).toBe(false);
+    expect(localMem.getItem('webpob_library_rec_v1:del_safe_1')).not.toBeNull();
+
+    fakeIdb.failOpen = false;
+    fakeIdb.failReadwrite = true;
+    expect(await deleteSavedBuild('del_safe_1')).toBe(false);
+    expect(localMem.getItem('webpob_library_rec_v1:del_safe_1')).not.toBeNull();
+
+    // When IDB recovers and delete succeeds, BOTH IDB and LS fallback are deleted and deleteSavedBuild returns true
+    fakeIdb.failReadwrite = false;
+    expect(await deleteSavedBuild('del_safe_1')).toBe(true);
+    expect(fakeIdb.stores.get('builds')!.has('del_safe_1')).toBe(false);
+    expect(localMem.getItem('webpob_library_rec_v1:del_safe_1')).toBeNull();
+
+    // When indexedDB is undefined in runtime, deleteSavedBuild cleans LS fallback and returns true
+    vi.stubGlobal('indexedDB', undefined);
+    localMem.setItem('webpob_library_rec_v1:no_idb_del', JSON.stringify(makeRecord('no_idb_del', 'poe1', 'Offline Only', 1_000)));
+    expect(await deleteSavedBuild('no_idb_del')).toBe(true);
+    expect(localMem.getItem('webpob_library_rec_v1:no_idb_del')).toBeNull();
+
+    // 2. Check-then-put inside IDB readwrite tx: older save NEVER overwrites newer IDB record or writes fallback
+    vi.stubGlobal('indexedDB', fakeIdb.indexedDB);
+    const newerIdb = makeRecord('ctp_1', 'poe2', 'Newer IDB Record', 5_000);
+    expect(await saveBuildRecord(newerIdb)).toEqual({ ok: true, storage: 'idb' });
+
+    const staleSave = makeRecord('ctp_1', 'poe2', 'Stale Overwrite Attempt', 4_000);
+    expect(await saveBuildRecord(staleSave)).toEqual({
+      ok: false,
+      storage: 'none',
+      error: 'Superseded by newer saved record',
+    });
+    expect((fakeIdb.stores.get('builds')!.get('ctp_1') as SavedBuildRecord).name).toBe('Newer IDB Record');
+    expect(localMem.getItem('webpob_library_rec_v1:ctp_1')).toBeNull();
+
+    // 3. listSavedBuilds() reads fallback FRESH after IDB finishes + opportunistically migrates fallback into IDB
+    //    (respecting existing.updatedAt > rec.updatedAt) and cleans migrated fallback keys on commit!
+    fakeIdb.stores.set(
+      'builds',
+      new Map<string, unknown>([
+        ['mig_keep_idb', makeRecord('mig_keep_idb', 'poe2', 'Newer In IDB', 3_000)],
+        ['mig_promote_fb', makeRecord('mig_promote_fb', 'poe2', 'Older In IDB', 1_000)],
+      ]),
+    );
+    localMem.clear();
+    localMem.setItem(
+      'webpob_library_rec_v1:mig_keep_idb',
+      JSON.stringify(makeRecord('mig_keep_idb', 'poe2', 'Stale In Fallback', 2_000)),
+    );
+    localMem.setItem(
+      'webpob_library_rec_v1:mig_promote_fb',
+      JSON.stringify(makeRecord('mig_promote_fb', 'poe2', 'Newer In Fallback', 4_000)),
+    );
+
+    // Also write a concurrent fallback record DURING the readonly IDB getAll to verify fresh fallback read!
+    let injectedConcurrent = false;
+    fakeIdb.onReadonlyGetAll = () => {
+      if (!injectedConcurrent) {
+        injectedConcurrent = true;
+        localMem.setItem(
+          'webpob_library_rec_v1:concurrent_fb',
+          JSON.stringify(makeRecord('concurrent_fb', 'poe1', 'Written During IDB Read', 5_000)),
+        );
+      }
+    };
+
+    const listedAfterMigration = await listSavedBuilds();
+    fakeIdb.onReadonlyGetAll = undefined;
+
+    expect(listedAfterMigration.map((r) => [r.id, r.name])).toEqual([
+      ['concurrent_fb', 'Written During IDB Read'],
+      ['mig_promote_fb', 'Newer In Fallback'],
+      ['mig_keep_idb', 'Newer In IDB'],
+    ]);
+
+    // Verify IDB now durably holds all 3 latest versions and LS fallback keys were cleaned up on commit!
+    const idbBuilds = fakeIdb.stores.get('builds')!;
+    expect((idbBuilds.get('concurrent_fb') as SavedBuildRecord).name).toBe('Written During IDB Read');
+    expect((idbBuilds.get('mig_promote_fb') as SavedBuildRecord).name).toBe('Newer In Fallback');
+    expect((idbBuilds.get('mig_keep_idb') as SavedBuildRecord).name).toBe('Newer In IDB');
+    expect(localMem.getItem('webpob_library_rec_v1:concurrent_fb')).toBeNull();
+    expect(localMem.getItem('webpob_library_rec_v1:mig_promote_fb')).toBeNull();
+    expect(localMem.getItem('webpob_library_rec_v1:mig_keep_idb')).toBeNull();
+  });
+
+  it('P2-5: attaches db.onversionchange, sanitizes non-finite stats in validator, and rejects invalid library backup formats', async () => {
+    // 1. db.onversionchange closes DB cleanly
+    const fakeIdb = createFakeLibraryIdb();
+    vi.stubGlobal('indexedDB', fakeIdb.indexedDB);
+    await listSavedBuilds();
+    expect(typeof fakeIdb.lastOpenedDb?.onversionchange).toBe('function');
+    const closedBefore = fakeIdb.closedDbCount;
+    fakeIdb.lastOpenedDb?.onversionchange?.({} as IDBVersionChangeEvent);
+    expect(fakeIdb.closedDbCount).toBe(closedBefore + 1);
+
+    // 2. validateAndNormalizeSavedBuildRecord sanitizes NaN / Infinity / null / undefined dps/life/energyShield to 0
+    const rawLegacy = {
+      ...makeRecord('legacy_nan', 'poe1', 'Legacy Stats', 1_700_000_000_000),
+      dps: Number.POSITIVE_INFINITY,
+      life: Number.NaN,
+      energyShield: null,
+    };
+    const normalized = validateAndNormalizeSavedBuildRecord(rawLegacy);
+    expect(normalized).not.toBeNull();
+    expect(normalized?.dps).toBe(0);
+    expect(normalized?.life).toBe(0);
+    expect(normalized?.energyShield).toBe(0);
+
+    // 3. importLibraryJsonDetailed throws on non-Array / non-{ records: Array } payloads
+    await expect(importLibraryJsonDetailed('{}')).rejects.toThrow('Invalid library backup format');
+    await expect(importLibraryJsonDetailed('{"records":"bad"}')).rejects.toThrow(
+      'Invalid library backup format',
+    );
+    await expect(importLibraryJsonDetailed('null')).rejects.toThrow('Invalid library backup format');
+    await expect(importLibraryJsonDetailed('"hello"')).rejects.toThrow('Invalid library backup format');
+    await expect(importLibraryJsonDetailed('123')).rejects.toThrow('Invalid library backup format');
   });
 });

@@ -15,12 +15,14 @@ import {
   consumeExplicitBuildReset,
   consumePreserveDraftAcrossReload,
   deleteDraftSnapshot,
+  getDraftClearAndDeleteRevision,
   getDraftSnapshotRevision,
   getImportedUrlSignature,
   hasPreserveDraftAcrossReload,
   HISTORY_MIN_INTERVAL_MS,
   IDB_OPEN_TIMEOUT_MS,
   IDB_TX_TIMEOUT_MS,
+  isValidBuild,
   LATEST_RECOVERY_ID_PREFIX,
   listDraftSnapshots,
   markExplicitBuildReset,
@@ -32,10 +34,12 @@ import {
   readBeforeReplaceRescue,
   readLatestDurableRecoverySnapshot,
   readTabDraft,
+  readTabDraftStaleAt,
   resetDraftAutosaveInternalStateForTest,
   saveDraftSnapshot,
   shouldSkipAlreadyImportedUrl,
   subscribeDraftSnapshotsChanged,
+  TAB_DRAFT_STORAGE_KEY,
   writeBeforeReplaceRescue,
   writeTabDraft,
 } from './draftAutosave';
@@ -66,6 +70,7 @@ interface FakeIdbOptions {
   hangReadwriteTx?: boolean;
   failReadwriteTx?: boolean;
   abortReadwriteTx?: boolean;
+  throwOnPut?: boolean;
   onTxStart?: (mode: IDBTransactionMode, txIndex: number) => Promise<void> | void;
 }
 
@@ -75,6 +80,7 @@ interface FakeIdbController {
   closedDbCount: number;
   openCount: number;
   txCount: number;
+  lastOpenedDb: IDBDatabase | null;
   options: FakeIdbOptions;
   resolveLateOpens: () => void;
 }
@@ -89,6 +95,7 @@ function createFakeIndexedDB(initialOptions: FakeIdbOptions = {}): FakeIdbContro
     closedDbCount: 0,
     openCount: 0,
     txCount: 0,
+    lastOpenedDb: null,
     options: { ...initialOptions },
     resolveLateOpens: () => {
       const fns = pendingLateOpens.splice(0, pendingLateOpens.length);
@@ -195,6 +202,9 @@ function createFakeIndexedDB(initialOptions: FakeIdbOptions = {}): FakeIdbContro
             return req;
           },
           put: (value: { id: string }) => {
+            if (controller.options.throwOnPut) {
+              throw new Error('Simulated synchronous store.put failure');
+            }
             const req: Record<string, unknown> = { result: value.id, onsuccess: null, onerror: null };
             pendingOps += 1;
             queueMicrotask(() => {
@@ -251,6 +261,7 @@ function createFakeIndexedDB(initialOptions: FakeIdbOptions = {}): FakeIdbContro
 
       const completeOpen = () => {
         const db = makeDb();
+        controller.lastOpenedDb = db;
         req.result = db;
         if (!stores.has('snapshots') && typeof req.onupgradeneeded === 'function') {
           (req.onupgradeneeded as () => void)();
@@ -1456,5 +1467,454 @@ describe('draftAutosave storage primitives & hardening', () => {
     expect(listedPostClear.map((r) => r.buildName)).toEqual(['Post-Clear Fresh Rescue']);
     expect(listedPostClear[0]!.durable).toBe(true);
     expect(readAllBeforeReplaceRescues()).toHaveLength(0);
+  });
+
+  it('P0-1: never treats volatile latest_recovery_${game} as durable history backup for before-replace rescues, and delegates list cleanup to serialized migration', async () => {
+    const base = createEmptyBuild('poe2');
+    const t0 = 1_700_000_000_000;
+
+    // 1. Create initial history V0, then rapid autosave V1 (ONLY in volatile latest_recovery_poe2, NO history row!)
+    const v0 = { ...base, id: 'p0-build', name: 'V0 History', level: 70 };
+    const v1 = { ...base, id: 'p0-build', name: 'V1 Latest Only', level: 75 };
+    const v2 = { ...base, id: 'p0-build-new', name: 'V2 Replacement', level: 90 };
+
+    const r0 = await saveDraftSnapshot(v0, 'autosave', { now: t0 });
+    const r1 = await saveDraftSnapshot(v1, 'autosave', { now: t0 + 2_500 });
+    expect(r0?.slotType).toBe('history');
+    expect(r1?.slotType).toBe('latest');
+
+    // 2. Write synchronous LS rescue for V1, then immediately autosave replacement V2 into IDB
+    expect(writeBeforeReplaceRescue(v1, 'zh-CN')).toBe(true);
+    expect(readAllBeforeReplaceRescues().map((r) => r.buildName)).toEqual(['V1 Latest Only']);
+
+    const r2 = await saveDraftSnapshot(v2, 'autosave', { now: t0 + 5_000 });
+    expect(r2?.durable).toBe(true);
+    // LS rescue was promoted into durable IDB HISTORY before latest_recovery_poe2 was overwritten!
+    expect(readAllBeforeReplaceRescues()).toHaveLength(0);
+
+    const listed = await listDraftSnapshots();
+    const v1History = listed.find((r) => r.buildName === 'V1 Latest Only');
+    expect(v1History).toBeDefined();
+    expect(v1History?.slotType).toBe('history');
+    expect(v1History?.reason).toBe('before-replace');
+    expect(v1History?.durable).toBe(true);
+    expect(listed.map((r) => r.buildName)).toContain('V2 Replacement');
+    expect(listed.map((r) => r.buildName)).toContain('V0 History');
+
+    // 3. listDraftSnapshots() when V3 is ONLY in latest_recovery_poe2 + LS rescue, and IDB readwrite fails:
+    //    MUST NOT delete LS rescue outside snapshotWriteQueue and mergeRescueIntoList MUST keep surfacing V3!
+    await clearDraftSnapshots();
+    const v3Base = { ...base, id: 'p0-build-3', name: 'V3 Base', level: 60 };
+    const v3Edit = { ...base, id: 'p0-build-3', name: 'V3 Volatile Latest', level: 65 };
+    await saveDraftSnapshot(v3Base, 'autosave', { now: t0 + 10_000 });
+    const latestV3 = await saveDraftSnapshot(v3Edit, 'autosave', { now: t0 + 12_500 });
+    expect(latestV3?.slotType).toBe('latest');
+    expect(writeBeforeReplaceRescue(v3Edit, 'zh-CN')).toBe(true);
+
+    fakeIdb.options.failReadwriteTx = true;
+    const listedWhenWriteFails = await listDraftSnapshots();
+    // Rescue key MUST remain in localStorage because readwrite tx failed!
+    expect(readAllBeforeReplaceRescues().map((r) => r.buildName)).toEqual(['V3 Volatile Latest']);
+    // mergeRescueIntoList surfaces the durable before-replace history record despite volatile latest_recovery_poe2
+    const surfacedV3 = listedWhenWriteFails.find((r) => r.buildName === 'V3 Volatile Latest');
+    expect(surfacedV3?.slotType).toBe('history');
+    expect(surfacedV3?.reason).toBe('before-replace');
+    expect(surfacedV3?.durable).toBe(true);
+
+    // 4. Once readwrite tx recovers, listDraftSnapshots() migrates V3 into a durable IDB history row and cleans LS key in tx.oncomplete
+    fakeIdb.options.failReadwriteTx = false;
+    const listedAfterRecover = await listDraftSnapshots();
+    expect(readAllBeforeReplaceRescues()).toHaveLength(0);
+    const snapStore = fakeIdb.stores.get('snapshots')!;
+    const durableV3History = [...snapStore.values()].find(
+      (r) =>
+        (r as { id?: string; slotType?: string; buildName?: string }).id !== CLEAR_EPOCH_META_ID &&
+        (r as { slotType?: string }).slotType === 'history' &&
+        (r as { buildName?: string }).buildName === 'V3 Volatile Latest',
+    );
+    expect(durableV3History).toBeDefined();
+    expect(listedAfterRecover.find((r) => r.buildName === 'V3 Volatile Latest')?.slotType).toBe(
+      'history',
+    );
+
+    // 5. Even if a rescue IS already covered by durable history in IDB, listDraftSnapshots() MUST NOT
+    //    delete LS keys directly when readwrite tx fails (serialized cleanup only in tx.oncomplete)
+    expect(writeBeforeReplaceRescue(v3Base, 'zh-CN')).toBe(true);
+    fakeIdb.options.failReadwriteTx = true;
+    await listDraftSnapshots();
+    expect(readAllBeforeReplaceRescues().map((r) => r.buildName)).toEqual(['V3 Base']);
+
+    fakeIdb.options.failReadwriteTx = false;
+    await listDraftSnapshots();
+    expect(readAllBeforeReplaceRescues()).toHaveLength(0);
+  });
+
+  it('P0-2: writes stale sentinel on tabDraft QuotaExceededError, exports isValidBuild, and exposes readTabDraftStaleAt', () => {
+    const v1 = { ...createEmptyBuild('poe2'), id: 'tab-v1', name: 'Older V1 Draft', level: 55 };
+    const v2 = { ...createEmptyBuild('poe2'), id: 'tab-v2', name: 'Newer V2 Draft', level: 95 };
+
+    expect(isValidBuild(v1)).toBe(true);
+    expect(isValidBuild(null)).toBe(false);
+    expect(isValidBuild({ game: 'poe2' })).toBe(false);
+    expect(isValidBuild({ game: 'invalid', tree: { allocatedNodeIds: [] } })).toBe(false);
+
+    // 1. Initial V1 succeeds
+    const map = new Map<string, string>();
+    let maxBytes = Number.POSITIVE_INFINITY;
+    const boundedSession: Storage = {
+      get length() {
+        return map.size;
+      },
+      clear: () => map.clear(),
+      getItem: (k: string) => map.get(k) ?? null,
+      key: (i: number) => [...map.keys()][i] ?? null,
+      removeItem: (k: string) => {
+        map.delete(k);
+      },
+      setItem: (k: string, v: string) => {
+        if (String(v).length > maxBytes) {
+          throw new DOMException('QuotaExceededError', 'QuotaExceededError');
+        }
+        map.set(k, String(v));
+      },
+    };
+    vi.stubGlobal('sessionStorage', boundedSession);
+
+    expect(writeTabDraft(v1, 'zh-CN', { savedAt: 1_000 })).toBe(true);
+    expect(readTabDraft()?.build.name).toBe('Older V1 Draft');
+    expect(readTabDraftStaleAt()).toBeNull();
+
+    // 2. Quota tightens so full V2 fails, while tiny stale sentinel succeeds -> V1 is purged and replaced by sentinel!
+    maxBytes = 100;
+    expect(writeTabDraft(v2, 'zh-CN', { savedAt: 2_500 })).toBe(false);
+    expect(readTabDraft()).toBeNull();
+    expect(readTabDraftStaleAt()).toBe(2_500);
+    expect(JSON.parse(boundedSession.getItem(TAB_DRAFT_STORAGE_KEY)!)).toEqual({
+      __stale: true,
+      savedAt: 2_500,
+    });
+
+    // 3. clearTabDraft removes sentinel cleanly
+    clearTabDraft();
+    expect(readTabDraftStaleAt()).toBeNull();
+
+    // 4. Even if sentinel write ALSO throws, stale V1 is still removed and writeTabDraft returns false safely
+    maxBytes = Number.POSITIVE_INFINITY;
+    expect(writeTabDraft(v1, 'zh-CN', { savedAt: 3_000 })).toBe(true);
+    maxBytes = 0;
+    expect(writeTabDraft(v2, 'zh-CN', { savedAt: 4_000 })).toBe(false);
+    expect(readTabDraft()).toBeNull();
+    expect(readTabDraftStaleAt()).toBeNull();
+  });
+
+  it('P1-2 & P2-5: promotes online cross-build latest_recovery_${game} displacement, scopes 2m interval by (game, buildId), supports skipLatestSlot, and tolerates backward clock skew', async () => {
+    const baseA = { ...createEmptyBuild('poe2'), id: 'multi-tab-a', name: 'Tab A', level: 70 };
+    const baseB = { ...createEmptyBuild('poe2'), id: 'multi-tab-b', name: 'Tab B', level: 80 };
+    const t0 = 1_700_000_000_000;
+
+    // 1. Online cross-build displacement promotes Tab A's volatile latest edit to durable history
+    await saveDraftSnapshot({ ...baseA, name: 'Tab A v1' }, 'autosave', { now: t0 });
+    const a2 = await saveDraftSnapshot({ ...baseA, name: 'Tab A v2 Unsaved History', level: 72 }, 'autosave', {
+      now: t0 + 2_500,
+    });
+    expect(a2?.slotType).toBe('latest');
+
+    // Tab B saves a different buildId for the same game ('poe2')
+    const b1 = await saveDraftSnapshot({ ...baseB, name: 'Tab B v1', level: 81 }, 'autosave', {
+      now: t0 + 5_000,
+    });
+    expect(b1?.slotType).toBe('history');
+
+    const listedAfterCrossTab = await listDraftSnapshots();
+    const promotedA2 = listedAfterCrossTab.find((r) => r.buildName === 'Tab A v2 Unsaved History');
+    expect(promotedA2).toBeDefined();
+    expect(promotedA2?.slotType).toBe('history');
+    expect(promotedA2?.durable).toBe(true);
+
+    // 2. Per-(game, buildId) 2-minute history interval prevents Tab B from starving Tab A!
+    // Tab B saves at t0 + 110_000 (just 10s before Tab A's 2-minute mark)
+    await saveDraftSnapshot({ ...baseB, name: 'Tab B v2', level: 82 }, 'autosave', {
+      now: t0 + 110_000,
+    });
+    // Tab A's last history was A2 at t0 + 2_500 -> at t0 + 2_500 + HISTORY_MIN_INTERVAL_MS, Tab A MUST get a new history checkpoint!
+    const a3 = await saveDraftSnapshot({ ...baseA, name: 'Tab A v3 After 2m', level: 74 }, 'autosave', {
+      now: t0 + 2_500 + HISTORY_MIN_INTERVAL_MS,
+    });
+    expect(a3?.slotType).toBe('history');
+    expect(a3?.buildName).toBe('Tab A v3 After 2m');
+
+    // 3. skipLatestSlot: true writes history checkpoint WITHOUT overwriting latest_recovery_poe2
+    const copyBuild = { ...createEmptyBuild('poe2'), id: 'library-copy-1', name: 'Saved Copy', level: 99 };
+    const copyRes = await saveDraftSnapshot(copyBuild, 'manual', {
+      now: t0 + 300_000,
+      skipLatestSlot: true,
+    });
+    expect(copyRes?.slotType).toBe('history');
+    expect(copyRes?.buildName).toBe('Saved Copy');
+
+    const rawLatestOnline = fakeIdb.stores
+      .get('snapshots')!
+      .get(`${LATEST_RECOVERY_ID_PREFIX}poe2`) as { buildName?: string } | undefined;
+    expect(rawLatestOnline?.buildName).toBe('Tab A v3 After 2m');
+
+    // Also verify skipLatestSlot: true in offline memory fallback does not clobber memory latest slot
+    fakeIdb.options.failOpen = true;
+    const offlineActive = { ...baseA, name: 'Offline Active Latest', level: 76 };
+    await saveDraftSnapshot(offlineActive, 'autosave', { now: t0 + 310_000 });
+    const offlineCopy = { ...createEmptyBuild('poe2'), id: 'offline-copy', name: 'Offline Copy', level: 98 };
+    const offlineCopyRes = await saveDraftSnapshot(offlineCopy, 'manual', {
+      now: t0 + 320_000,
+      skipLatestSlot: true,
+    });
+    expect(offlineCopyRes?.slotType).toBe('history');
+    expect(offlineCopyRes?.durable).toBe(false);
+    const offlineListed = await listDraftSnapshots();
+    expect(offlineListed.some((r) => r.buildName === 'Offline Active Latest')).toBe(true);
+    expect(offlineListed.some((r) => r.buildName === 'Offline Copy')).toBe(true);
+
+    // 4. Backward clock skew (P2-5): now < refHistory.savedAt still creates a history checkpoint instead of freezing
+    fakeIdb.options.failOpen = false;
+    await clearDraftSnapshots();
+    const skewBase = { ...createEmptyBuild('poe1'), id: 'clock-skew-build', name: 'Clock Skew v1', level: 85 };
+    const skewT0 = 1_700_000_500_000;
+    const s1 = await saveDraftSnapshot(skewBase, 'autosave', { now: skewT0 });
+    expect(s1?.slotType).toBe('history');
+
+    const s2 = await saveDraftSnapshot({ ...skewBase, name: 'Clock Skew v2', level: 86 }, 'autosave', {
+      now: skewT0 - 60_000,
+    });
+    expect(s2?.slotType).toBe('history');
+    expect(s2?.buildName).toBe('Clock Skew v2');
+  });
+
+  it('P1-3: preserves post-clear offline memory drafts when Tab B reads clear epoch from localStorage', async () => {
+    const base = createEmptyBuild('poe2');
+
+    // 1. Tab A saves then clears snapshots (persisting clear epoch + savedAt to BOTH IDB and localStorage)
+    await saveDraftSnapshot({ ...base, name: 'Pre-Clear Build', level: 70 }, 'manual');
+    expect(await clearDraftSnapshots()).toBe(true);
+
+    // 2. Simulate Tab B with fresh in-memory clear state (knownClearEpoch = 0) sharing localStorage + IDB
+    resetDraftAutosaveInternalStateForTest();
+
+    // 3. Tab B goes offline and saves a brand-new post-clear draft
+    fakeIdb.options.failOpen = true;
+    const postClear = { ...base, id: 'tab-b-post-clear', name: 'Tab B Post-Clear Offline Edit', level: 93 };
+    const memSaved = await saveDraftSnapshot(postClear, 'manual');
+    expect(memSaved?.durable).toBe(false);
+
+    // 4. Tab B reconnects to IDB -> post-clear offline draft MUST migrate durably (NOT be discarded!)
+    fakeIdb.options.failOpen = false;
+    const listed = await listDraftSnapshots();
+    expect(listed.map((r) => r.buildName)).toEqual(['Tab B Post-Clear Offline Edit']);
+    expect(listed[0]!.durable).toBe(true);
+  });
+
+  it('P1-5 & P2-5: skips corrupt IDB rows, normalizes legacy rows, fails fast on IDB callback throws, resolves coalesced waiters on error, and closes DB on versionchange', async () => {
+    const validBuild = {
+      ...createEmptyBuild('poe2'),
+      id: 'legacy-valid',
+      name: 'Legacy Minimal Build',
+      level: 88,
+    };
+    const snapStore = fakeIdb.stores.get('snapshots')!;
+    // Corrupt rows + minimal valid legacy row omitting optional fields
+    snapStore.set('empty-id', { id: '   ', savedAt: 1_000, build: validBuild });
+    snapStore.set('nan-saved-at', { id: 'nan-saved-at', savedAt: Number.NaN, build: validBuild });
+    snapStore.set('corrupt-build', { id: 'corrupt-build', savedAt: 2_000, build: { game: 'poe2' } });
+    snapStore.set('null-row', null);
+    snapStore.set('legacy_min', {
+      id: 'legacy_min',
+      savedAt: 1_700_000_000_500,
+      build: validBuild,
+    });
+
+    const listed = await listDraftSnapshots();
+    expect(listed).toHaveLength(1);
+    expect(listed[0]!.id).toBe('legacy_min');
+    expect(listed[0]!.game).toBe('poe2');
+    expect(listed[0]!.buildName).toBe('Legacy Minimal Build');
+    expect(listed[0]!.fingerprint).toBe(computeBuildFingerprint(validBuild));
+    expect(listed[0]!.allocatedCount).toBe(validBuild.tree.allocatedNodeIds.length);
+    expect(listed[0]!.itemCount).toBe(0);
+    expect(listed[0]!.durable).toBe(true);
+
+    // P2-5: openDraftDb attaches db.onversionchange which closes DB cleanly
+    expect(typeof fakeIdb.lastOpenedDb?.onversionchange).toBe('function');
+    const closedBefore = fakeIdb.closedDbCount;
+    fakeIdb.lastOpenedDb?.onversionchange?.({} as IDBVersionChangeEvent);
+    expect(fakeIdb.closedDbCount).toBe(closedBefore + 1);
+
+    // P1-5: synchronous throw inside IDB onsuccess callback fails fast (no 5s stall) and falls back cleanly
+    fakeIdb.options.throwOnPut = true;
+    const startMs = Date.now();
+    const fastFallback = await saveDraftSnapshot(
+      { ...validBuild, id: 'throw-put-test', name: 'Fast Fallback On Throw' },
+      'autosave',
+    );
+    expect(Date.now() - startMs).toBeLessThan(1_000);
+    expect(fastFallback?.durable).toBe(false);
+    expect(fastFallback?.buildName).toBe('Fast Fallback On Throw');
+    fakeIdb.options.throwOnPut = false;
+
+    // P1-5: coalesced autosave waiters ALWAYS resolve (even if clone/storage throws unexpectedly)
+    const circularSafe = { ...createEmptyBuild('poe2'), id: 'coalesce-safe', name: 'Coalesced Safe' };
+    const origStructuredClone = globalThis.structuredClone;
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((r) => {
+      releaseFirst = r;
+    });
+    let enteredResolve!: () => void;
+    const entered = new Promise<void>((r) => {
+      enteredResolve = r;
+    });
+    let blockedOnce = false;
+    fakeIdb.options.onTxStart = (mode) => {
+      if (mode === 'readwrite' && !blockedOnce) {
+        blockedOnce = true;
+        enteredResolve();
+        return firstGate;
+      }
+      return undefined;
+    };
+
+    const p0 = saveDraftSnapshot({ ...validBuild, name: 'Blocker' }, 'manual');
+    await entered;
+    const pWait1 = saveDraftSnapshot(circularSafe, 'autosave');
+    const pWait2 = saveDraftSnapshot(circularSafe, 'autosave');
+
+    // Force an error inside executeWriteSnapshot/run by making structuredClone throw once when coalesced slot executes
+    let shouldThrowClone = true;
+    vi.stubGlobal('structuredClone', (val: unknown) => {
+      if (shouldThrowClone && (val as { id?: string })?.id === 'coalesce-safe') {
+        shouldThrowClone = false;
+        throw new Error('Simulated unexpected clone failure');
+      }
+      return origStructuredClone(val);
+    });
+
+    fakeIdb.options.onTxStart = undefined;
+    releaseFirst();
+    const [, w1, w2] = await Promise.all([p0, pWait1, pWait2]);
+    vi.stubGlobal('structuredClone', origStructuredClone);
+    // Both waiters resolved cleanly (never hung!)
+    expect(w1 === null || w1.buildName === 'Coalesced Safe').toBe(true);
+    expect(w2 === null || w2.buildName === 'Coalesced Safe').toBe(true);
+  });
+
+  it('P1-6: reclaims corrupt rescue keys before evicting valid siblings and rolls back evicted rescues if quota still fails', () => {
+    const buildA = { ...createEmptyBuild('poe2'), id: 'q-a', name: 'Valid Rescue A', level: 80 };
+    const buildB = { ...createEmptyBuild('poe2'), id: 'q-b', name: 'Valid Rescue B', level: 85 };
+
+    // 1. Corrupt key is reclaimed FIRST on QuotaExceededError, preserving valid sibling A!
+    const keyBoundedMap = new Map<string, string>();
+    const keyBoundedStorage: Storage = {
+      get length() {
+        return keyBoundedMap.size;
+      },
+      clear: () => keyBoundedMap.clear(),
+      getItem: (k: string) => keyBoundedMap.get(k) ?? null,
+      key: (i: number) => [...keyBoundedMap.keys()][i] ?? null,
+      removeItem: (k: string) => {
+        keyBoundedMap.delete(k);
+      },
+      setItem: (k: string, v: string) => {
+        if (!keyBoundedMap.has(k) && keyBoundedMap.size >= 2) {
+          throw new DOMException('QuotaExceededError', 'QuotaExceededError');
+        }
+        keyBoundedMap.set(k, String(v));
+      },
+    };
+    vi.stubGlobal('localStorage', keyBoundedStorage);
+
+    expect(writeBeforeReplaceRescue(buildA, 'zh-CN')).toBe(true);
+    keyBoundedMap.set(`${BEFORE_REPLACE_RESCUE_PREFIX}corrupt_garbage`, '{broken-json');
+    expect(writeBeforeReplaceRescue(buildB, 'zh-CN')).toBe(true);
+    expect(keyBoundedMap.has(`${BEFORE_REPLACE_RESCUE_PREFIX}corrupt_garbage`)).toBe(false);
+    expect(readAllBeforeReplaceRescues().map((r) => r.buildName)).toEqual([
+      'Valid Rescue B',
+      'Valid Rescue A',
+    ]);
+
+    // 2. If setItem STILL fails after exhausting all evictions, evicted rescues are restored newest-first!
+    const byteMap = new Map<string, string>();
+    const totalChars = () => [...byteMap.values()].reduce((sum, v) => sum + v.length, 0);
+    const MAX_CHARS = 8_000;
+    const byteBoundedStorage: Storage = {
+      get length() {
+        return byteMap.size;
+      },
+      clear: () => byteMap.clear(),
+      getItem: (k: string) => byteMap.get(k) ?? null,
+      key: (i: number) => [...byteMap.keys()][i] ?? null,
+      removeItem: (k: string) => {
+        byteMap.delete(k);
+      },
+      setItem: (k: string, v: string) => {
+        const prevLen = byteMap.get(k)?.length ?? 0;
+        if (totalChars() - prevLen + String(v).length > MAX_CHARS) {
+          throw new DOMException('QuotaExceededError', 'QuotaExceededError');
+        }
+        byteMap.set(k, String(v));
+      },
+    };
+    vi.stubGlobal('localStorage', byteBoundedStorage);
+
+    expect(writeBeforeReplaceRescue(buildA, 'zh-CN')).toBe(true);
+    expect(writeBeforeReplaceRescue(buildB, 'zh-CN')).toBe(true);
+
+    const giantBuild = {
+      ...createEmptyBuild('poe2'),
+      id: 'q-giant',
+      name: 'Giant Unfittable Build',
+      notes: 'X'.repeat(MAX_CHARS + 500),
+    };
+    expect(writeBeforeReplaceRescue(giantBuild, 'zh-CN')).toBe(false);
+    // Both previously evicted valid rescues MUST be restored!
+    expect(readAllBeforeReplaceRescues().map((r) => r.buildName)).toEqual([
+      'Valid Rescue B',
+      'Valid Rescue A',
+    ]);
+  });
+
+  it('P2-1 & P2-2: tracks clear/delete revision separately from writes, allows deleting offline non-durable memory drafts, and deletes matching-fingerprint LS rescues on online delete', async () => {
+    const revStart = getDraftClearAndDeleteRevision();
+    const buildA = { ...createEmptyBuild('poe2'), id: 'p2-a', name: 'P2 Build A', level: 82 };
+
+    // Normal writes MUST NOT increment getDraftClearAndDeleteRevision()
+    const savedA = await saveDraftSnapshot(buildA, 'manual');
+    expect(savedA).not.toBeNull();
+    expect(writeBeforeReplaceRescue(buildA, 'zh-CN')).toBe(true);
+    expect(getDraftClearAndDeleteRevision()).toBe(revStart);
+
+    // Online delete of IDB record ALSO deletes any LS rescue with the SAME fingerprint (even different id!)
+    expect(readAllBeforeReplaceRescues()).toHaveLength(1);
+    expect(await deleteDraftSnapshot(savedA!.id)).toBe(true);
+    expect(readAllBeforeReplaceRescues()).toHaveLength(0);
+    expect(getDraftClearAndDeleteRevision()).toBe(revStart + 1);
+
+    // Offline delete of a non-durable in-memory record removes it, notifies listeners, increments revision, and returns true!
+    fakeIdb.options.failOpen = true;
+    const offlineBuild = { ...createEmptyBuild('poe1'), id: 'p2-offline', name: 'Offline Memory Draft', level: 74 };
+    const memRec = await saveDraftSnapshot(offlineBuild, 'manual');
+    expect(memRec?.durable).toBe(false);
+    expect(getDraftClearAndDeleteRevision()).toBe(revStart + 1);
+
+    let notified = 0;
+    const unsub = subscribeDraftSnapshotsChanged(() => {
+      notified += 1;
+    });
+    expect(await deleteDraftSnapshot(memRec!.id)).toBe(true);
+    unsub();
+    expect(notified).toBe(1);
+    expect(getDraftClearAndDeleteRevision()).toBe(revStart + 2);
+    expect(await listDraftSnapshots()).toHaveLength(0);
+
+    // clearDraftSnapshots() increments clear/delete revision when online
+    fakeIdb.options.failOpen = false;
+    await saveDraftSnapshot(buildA, 'manual');
+    const beforeClearRev = getDraftClearAndDeleteRevision();
+    expect(await clearDraftSnapshots()).toBe(true);
+    expect(getDraftClearAndDeleteRevision()).toBe(beforeClearRev + 1);
   });
 });

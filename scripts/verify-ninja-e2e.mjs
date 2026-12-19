@@ -6595,8 +6595,14 @@ async function verifyUpdateNotification(port, viewport) {
     await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="update-notes-modal"]'))`, 'Changelog modal visible', 10_000);
     const changelogCheck = await cdp.evaluate(`(() => {
       const modal = document.querySelector('[data-testid="update-notes-modal"]');
+      const changelogList = modal ? modal.querySelector('[data-testid="update-changelog-list"]') : null;
+      const nonEmptyReleaseNoteItems = modal
+        ? Array.from(modal.querySelectorAll('li')).filter((li) => (li.textContent || '').trim().length > 0)
+        : [];
       return {
         text: modal ? modal.innerText : '',
+        hasChangelogList: Boolean(changelogList),
+        releaseNoteItemCount: nonEmptyReleaseNoteItems.length,
         hasCheckBtn: Boolean(document.querySelector('[data-testid="update-check-now-btn"]')),
         hasCloseBtn: Boolean(document.querySelector('[data-testid="update-close-btn"]')),
         hasRefreshBtn: Boolean(document.querySelector('[data-testid="update-refresh-btn"]')),
@@ -6610,6 +6616,8 @@ async function verifyUpdateNotification(port, viewport) {
       changelogCheck.hasRefreshBtn ||
       changelogCheck.modalOverflow ||
       changelogCheck.pageOverflow ||
+      !changelogCheck.hasChangelogList ||
+      changelogCheck.releaseNoteItemCount < 1 ||
       !/v\d+\.\d+\.\d+/.test(changelogCheck.text) ||
       changelogCheck.text.trim().length < 60
     ) {

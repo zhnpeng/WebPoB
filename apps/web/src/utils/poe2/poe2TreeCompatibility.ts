@@ -1,17 +1,30 @@
 import type { Build, CharacterClassDef, Locale, PassiveTreeData } from '@webpob/core';
-import { getAscendancyStartNodeId, getDataManifest, normalizeTreeVersion } from '@webpob/data';
+import {
+  getAscendancyStartNodeId,
+  getDataManifest,
+  normalizeTreeVersion,
+  OFFICIAL_POE2_SORC_SET1_NODES,
+  OFFICIAL_POE2_SORC_SET2_NODES,
+  OFFICIAL_POE2_SORC_SHARED_NODES,
+} from '@webpob/data';
 import { uiText } from '@webpob/i18n';
 import { computeBuildFingerprint } from '../../storage/draftAutosave';
 
 export const POE2_TREE_EPOCH_KEY = 'webpob_poe2_tree_epoch';
 export const POE2_CURRENT_TREE_EPOCH = '1_0';
 
+export const FALLBACK_POE2_SORC_SHARED_NODES = [5100, 6001, 6002, 6003, 6012, 7101, 7104, 7105, 7601];
+export const FALLBACK_POE2_SORC_SET1_NODES = [7102, 7103];
+export const FALLBACK_POE2_SORC_SET2_NODES = [7201, 7202, 7203];
+
 const UNTOUCHED_STARTER_NAMES = new Set([
   '',
   'PoE 2 Spark Stormweaver',
   '电球风暴编织者',
+  '電球風暴編織者',
   'PoE 1 Arc Elementalist',
   '电弧元素使',
+  '電弧元素使',
 ]);
 
 /** An unloaded latest tree must not let the last historical import become the new-build default. */
@@ -34,6 +47,40 @@ export function withPoe2DefaultTree(build: Build): Build {
 }
 
 /**
+ * Builds every canonical untouched PoE 2 starter sample variant (both fallback and
+ * official node sets, with and without default latest tree version) so cold-boot
+ * starter detection works even before `poe2-tree-*.json` has finished loading.
+ */
+export function buildPoe2StarterCandidates(baseSample: Build): Build[] {
+  const fallbackVariant: Build = {
+    ...baseSample,
+    tree: {
+      ...baseSample.tree,
+      allocatedNodeIds: [...FALLBACK_POE2_SORC_SHARED_NODES],
+      weaponSet1NodeIds: [...FALLBACK_POE2_SORC_SET1_NODES],
+      weaponSet2NodeIds: [...FALLBACK_POE2_SORC_SET2_NODES],
+    },
+  };
+  const officialVariant: Build = {
+    ...baseSample,
+    tree: {
+      ...baseSample.tree,
+      allocatedNodeIds: [...OFFICIAL_POE2_SORC_SHARED_NODES],
+      weaponSet1NodeIds: [...OFFICIAL_POE2_SORC_SET1_NODES],
+      weaponSet2NodeIds: [...OFFICIAL_POE2_SORC_SET2_NODES],
+    },
+  };
+  return [
+    baseSample,
+    withPoe2DefaultTree(baseSample),
+    fallbackVariant,
+    withPoe2DefaultTree(fallbackVariant),
+    officialVariant,
+    withPoe2DefaultTree(officialVariant),
+  ];
+}
+
+/**
  * Full canonical untouched-starter detector comparing every persistable Build field
  * via `computeBuildFingerprint` after normalizing only `treeVersion` (and single
  * matching starter `treeSpecs` entry) and known untouched localized starter names.
@@ -49,18 +96,23 @@ export function isUntouchedStarterBuild(build: Build, defaultSample: Build): boo
     build.name === defaultSample.name ||
     UNTOUCHED_STARTER_NAMES.has(build.name);
 
-  const normalizedTree = {
+  const normalizeEmptySet3 = (spec: Build['tree']): Build['tree'] =>
+    !defaultSample.tree.weaponSet3NodeIds && spec.weaponSet3NodeIds?.length === 0
+      ? { ...spec, weaponSet3NodeIds: undefined }
+      : spec;
+
+  const normalizedTree = normalizeEmptySet3({
     ...build.tree,
     treeVersion: defaultSample.tree.treeVersion,
-  };
+  });
 
   let normalizedTreeSpecs = build.treeSpecs;
   let normalizedActiveTreeSpecIndex = build.activeTreeSpecIndex;
   if (build.treeSpecs?.length === 1) {
-    const normalizedSingleSpec = {
+    const normalizedSingleSpec = normalizeEmptySet3({
       ...build.treeSpecs[0]!,
       treeVersion: defaultSample.tree.treeVersion,
-    };
+    });
     if (defaultSample.treeSpecs?.length === 1) {
       normalizedTreeSpecs = [normalizedSingleSpec];
     } else if (
@@ -87,12 +139,19 @@ export function isUntouchedStarterBuild(build: Build, defaultSample: Build): boo
 
 /**
  * Returns true ONLY when a persisted PoE 2 build is still an untouched built-in
- * `sample-poe2-spark` starter sample. Any user-edited draft that retained
- * `sample-poe2-spark` as its ID returns false so migration never overwrites user edits.
+ * `sample-poe2-spark` starter sample (either fallback or official node set). Any
+ * user-edited draft that retained `sample-poe2-spark` as its ID returns false so
+ * migration never overwrites user edits.
  */
-export function isUntouchedPoe2StarterSample(build: Build, defaultSample: Build): boolean {
+export function isUntouchedPoe2StarterSample(
+  build: Build,
+  defaultSample: Build | readonly Build[],
+): boolean {
   if (build.game !== 'poe2' || build.id !== 'sample-poe2-spark') return false;
-  return isUntouchedStarterBuild(build, defaultSample);
+  const candidates = Array.isArray(defaultSample)
+    ? defaultSample
+    : buildPoe2StarterCandidates(defaultSample as Build);
+  return candidates.some((candidate) => isUntouchedStarterBuild(build, candidate));
 }
 
 /**
@@ -107,6 +166,7 @@ export function migratePersistedPoe2Build(
     persistedEpoch: string | null;
     hasUrlImport: boolean;
     createDefaultSample: () => Build;
+    createStarterCandidates?: () => readonly Build[];
   },
 ): { build: Build; upgraded: boolean; writeEpoch: boolean } {
   if (build.game !== 'poe2') {
@@ -119,7 +179,10 @@ export function migratePersistedPoe2Build(
   // Built-in PoE 2 starter sample from an older season upgrades straight to 1.0 ONLY when untouched.
   if (build.id === 'sample-poe2-spark' && current !== latest && !opts.hasUrlImport) {
     const defaultSample = opts.createDefaultSample();
-    if (isUntouchedPoe2StarterSample(build, defaultSample)) {
+    const candidates = opts.createStarterCandidates
+      ? opts.createStarterCandidates()
+      : buildPoe2StarterCandidates(defaultSample);
+    if (isUntouchedPoe2StarterSample(build, candidates)) {
       return {
         build: withPoe2DefaultTree(defaultSample),
         upgraded: true,
