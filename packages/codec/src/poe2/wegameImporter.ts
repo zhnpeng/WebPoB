@@ -1832,8 +1832,15 @@ export function parseWeGamePoe2BuildWithDiagnostics(
   let bestPriority = -1;
   let bestScore = -Infinity;
   for (const sg of skills) {
-    const primaryDef = gemsCatalog.find((g) => g.id === sg.gems[0]?.gemId);
-    const hasDamageSkill = primaryDef && isImportedDamageSkill(primaryDef);
+    const activeEntries = sg.gems.flatMap((gemInst) => {
+      if (gemInst.enabled === false) return [];
+      const def = gemsCatalog.find((g) => g.id === gemInst.gemId);
+      return def?.category === 'active' ? [{ gemInst, def }] : [];
+    });
+    const damageEntry = activeEntries.find(({ def }) => isImportedDamageSkill(def));
+    const primaryEntry = damageEntry ?? activeEntries[0];
+    const primaryDef = primaryEntry?.def ?? gemsCatalog.find((g) => g.id === sg.gems[0]?.gemId);
+    const hasDamageSkill = Boolean(damageEntry);
     const active = sg.weaponSets?.includes(activeWeaponSet) ?? true;
     const priority = (hasDamageSkill ? 2 : 0) + Number(active);
     if (priority < bestPriority) continue;
@@ -1858,12 +1865,13 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     }
     const isMinion = primaryDef?.tags.some((t) => t.toLowerCase() === 'minion') ?? false;
     const isUtilitySkill =
+      !hasDamageSkill &&
       Boolean(
         primaryDef &&
           (primaryDef.tags.some((t) => /^(?:mark|curse|guard|warcry|travel|movement|meta|activeblock|active_?blocking)$/i.test(t)) ||
             /\b(?:mark|curse|barrage|blink|parry|raise shield)\b/i.test(primaryDef.name.en)),
       );
-    const primaryLevel = sg.gems[0]?.level ?? 20;
+    const primaryLevel = primaryEntry?.gemInst.level ?? sg.gems[0]?.level ?? 20;
     const lowLevelUtilityPenalty = primaryLevel <= 5 ? -45 : 0;
     const score =
       (isUtilitySkill ? -45 : 0) +

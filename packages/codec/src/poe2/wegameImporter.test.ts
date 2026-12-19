@@ -1792,4 +1792,59 @@ describe('Weapon Set III character import', () => {
     expect(jewel.rawText).toContain('{fractured}+15 to maximum Life');
     expect(jewel.rawText).toContain('{desecrated}10% increased Cold Damage');
   });
+
+  it('prefers a Meta trigger group with a damaging payload spell (Cast on Critical + Comet) over Blood of the Arena even when the buff is ranked first', () => {
+    const bundle: WeGamePoe2Bundle = {
+      roleInfo: { role: { name: 'MetaHero', level: 92, class_name: 'Stormweaver' } },
+      roleProfile: {
+        skills: [
+          { name: 'Blood of the Arena', total_dps: 50000 },
+          { name: 'Comet', total_dps: 12000 },
+        ],
+      },
+      talentTree: { talent_tree: { hashes: [54447] } },
+      equipments: { equipments: [] },
+      skills: {
+        skills: [
+          {
+            baseType: 'Blood of the Arena',
+            properties: [{ name: 'Level', values: [['20', 0]] }],
+            socketedItems: [{ baseType: 'Cannibalism II', support: true }],
+          },
+          {
+            baseType: 'Cast on Critical',
+            properties: [{ name: 'Level', values: [['20', 0]] }],
+            socketedItems: [{ baseType: 'Comet', support: false, properties: [{ name: 'Level', values: [['20', 0]] }] }],
+          },
+        ],
+      },
+    };
+    const build = parseWeGamePoe2Build(bundle);
+    const mainGroup = build.skills.find((sg) => sg.id === build.mainSkillGroupId);
+    expect(mainGroup?.gems.some((g) => g.gemId === 'poe2_comet')).toBe(true);
+    expect(mainGroup?.gems[0]?.gemId).not.toBe('poe2_bloodofthearena');
+  });
+
+  it('indexes mainActiveSkillIndex against calculator-selectable PoE 2 actives when a profile item leads with War Banner', () => {
+    const build = parseCharacterJsonToBuild({
+      game: 'poe2',
+      itemsJson: {
+        items: [
+          {
+            inventoryId: 'BodyArmour',
+            baseType: 'Simple Robe',
+            socketedItems: [
+              { baseType: 'War Banner' },
+              { baseType: 'Spark' },
+              { baseType: 'Despair' },
+            ],
+          },
+        ],
+      },
+    });
+    const mainGroup = build.skills.find((sg) => sg.id === build.mainSkillGroupId)!;
+    expect(mainGroup.gems.map((g) => g.gemId)).toEqual(['poe2_warbanner', 'poe2_spark', 'poe2_despair']);
+    // War Banner is excluded from PoE 2 calculator selectable actives; Spark is index 1 (not 2 = Despair).
+    expect(mainGroup.mainActiveSkillIndex ?? 1).toBe(1);
+  });
 });

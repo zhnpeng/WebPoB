@@ -8953,6 +8953,65 @@ Corroded Longsword
   <Notes/>
 </PathOfBuilding2>`,
   },
+  {
+    id: 'poe2_v1_sword_slash_two_hand',
+    title: 'PoE 2 1.0 — Two-Handed Sword Slash (Flamberge)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Duelist" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1" buildName="Oracle: PoE2 1.0 Two-Handed Sword Slash"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="1_0" classId="9" classInternalId="9" ascendClassId="0" nodes="47175"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Sword Slash">
+        <Gem skillId="Melee2HSwordPlayer" nameSpec="Sword Slash" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Flamberge
+Flamberge
+Implicits: 0
+100% increased Physical Damage
+    </Item>
+    <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="Your Hits can&apos;t be Evaded"/></ConfigSet></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_poisonburst_poison_burst_cloud',
+    title: 'PoE 2 1.0 — Poisonburst Arrow Part 2 Poison Burst (fakeHit Intrinsic Poison)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1" buildName="Oracle: PoE2 1.0 Poisonburst Arrow Poison Burst"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="1_0" classId="2" classInternalId="2" ascendClassId="0" nodes="50459"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Poisonburst Arrow">
+        <Gem gemId="Metadata/Items/Gems/SkillGemPoisonburstArrow" skillId="PoisonBurstArrowPlayer" nameSpec="Poisonburst Arrow" level="20" quality="0" enabled="true"><StatSetIndex grantedEffect="PoisonBurstArrowPlayer" index="2"/><StatSetCalcsIndex grantedEffect="PoisonBurstArrowPlayer" index="2"/></Gem>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Bow
+Warmonger Bow
+Implicits: 0
+Adds 100 to 100 Physical Damage
+    </Item>
+    <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="Your Hits can&apos;t be Evaded
+Targets can be affected by +1 of your Poisons at the same time"/></ConfigSet></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
   ...acidicConcoctionBenchmarks,
   ...toxicQuiverBenchmarks,
   ...v1ParityBenchmarks,

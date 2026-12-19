@@ -1271,17 +1271,36 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
 
   // Prefer a damaging group on the active set, then the largest set of links.
   const activeWeaponSet = 1;
+  const isSelectableActiveInCalc = (def: GemDefinition, gi: GemInstance): boolean => {
+    if (def.category !== 'active' || gi.enabled === false) return false;
+    if (game === 'poe1') return true;
+    const isDamagingMine =
+      def.tags.some((t) => t.toLowerCase() === 'mine') ||
+      (def.skillTypes ?? []).some((t) => {
+        const tl = t.toLowerCase();
+        return tl === 'remotemined' || tl === 'mine';
+      });
+    return !def.isAuraOrBuff || isDamagingMine || Boolean(def.minionBase) || Boolean(gi.skillMinion);
+  };
   const stableKey = (group: SkillGroup) => `${group.gems[0]?.skillIdAttr ?? group.gems[0]?.gemId}|${group.slot ?? ''}|${group.weaponSets?.join(',') ?? ''}`;
   let main: SkillGroup | undefined;
   let bestPriority = -1;
   for (const sg of skills) {
-    // Profile items can contain multiple active gems. The selected index skips supports.
-    const actives = sg.gems.map(gi => gemsCatalog.find(g => g.id === gi.gemId))
-      .filter((def): def is GemDefinition => def?.category === 'active');
-    const damageIndex = actives.findIndex(isImportedDamageSkill);
+    // Profile items can contain multiple active gems. Match the calculator's selectable active order
+    // (which excludes pure PoE 2 auras/buffs) so mainActiveSkillIndex targets the damaging skill.
+    const selectableActives = sg.gems.flatMap((gi) => {
+      const def = gemsCatalog.find((g) => g.id === gi.gemId);
+      return def && isSelectableActiveInCalc(def, gi) ? [def] : [];
+    });
+    const damageIndex = selectableActives.findIndex(isImportedDamageSkill);
     if (!oauthCharacter && damageIndex > 0) sg.mainActiveSkillIndex = damageIndex + 1;
+    const hasDamage = damageIndex >= 0 || sg.gems.some((gi) => {
+      if (gi.enabled === false) return false;
+      const def = gemsCatalog.find((g) => g.id === gi.gemId);
+      return Boolean(def && isImportedDamageSkill(def));
+    });
     const active = sg.weaponSets?.includes(activeWeaponSet) ?? isSlotActiveForWeaponSet(sg.slot, activeWeaponSet, game);
-    const priority = (damageIndex >= 0 ? 2 : 0) + Number(active);
+    const priority = (hasDamage ? 2 : 0) + Number(active);
     if (priority < bestPriority) continue;
     if (!main || priority > bestPriority || sg.gems.length > main.gems.length ||
         (sg.gems.length === main.gems.length && stableKey(sg) < stableKey(main))) {

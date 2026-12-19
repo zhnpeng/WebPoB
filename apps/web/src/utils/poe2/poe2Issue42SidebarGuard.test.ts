@@ -206,4 +206,64 @@ describe('Issue #42 sidebar main skill switch', () => {
     expect(store.calc.offence.totalDps).toBeGreaterThan(0);
     expectNoSwitch();
   });
+
+  it('pins candidates to the active weapon set during scoring so swap-only bow damage does not beat Weapon Set I Engage', async () => {
+    store.build.items.bow2 = {
+      id: 'bow2',
+      name: 'Swap Bow',
+      baseName: 'Warmonger Bow',
+      rarity: 'RARE',
+      slotType: 'Weapon 1 Swap',
+      quality: 0,
+      implicits: [],
+      explicits: ['Adds 200 to 300 Physical Damage'],
+      weaponStats: { weaponType: 'Bow', twoHanded: true, physicalMin: 250, physicalMax: 400, attacksPerSecond: 1.4, critChance: 5 },
+    };
+    store.build.equipped['Weapon 1 Swap'] = 'bow2';
+    store.build.skills = [
+      store.build.skills[0]!,
+      { ...group('gas', 'poe2_gasarrow'), weaponSets: [1, 2] },
+      { ...group('engage', 'poe2_engage'), weaponSets: [1, 2] },
+    ];
+    await renderSidebar().click!();
+    expect(store.build.mainSkillGroupId).toBe('engage');
+    // Original weaponSets must remain untouched on the returned build
+    expect(store.build.skills.find(g => g.id === 'engage')?.weaponSets).toEqual([1, 2]);
+    expect(store.calc.offence.mainSkillName.en).toBe('Engage');
+    expect(store.calc.offence.totalDps).toBeGreaterThan(0);
+  });
+
+  it('detects and selects a damaging active skill sharing the same group as the selected buff', async () => {
+    store.build.skills = [
+      { ...group('shared', 'poe2_bloodofthearena', 'poe2_eviscerate'), mainActiveSkillIndex: 1, weaponSets: [1] },
+      { ...group('other', 'poe2_engage'), weaponSets: [1] },
+    ];
+    store.build.mainSkillGroupId = 'shared';
+    store.calc = calculator.calculateBuild(store.build);
+    expect(findZeroDpsMainSkillSwitchCandidate(store.build, store.calc.offence)).toBe('utility');
+    await renderSidebar().click!();
+    expect(store.build.mainSkillGroupId).toBe('shared');
+    expect(store.build.skills[0]!.mainActiveSkillIndex).toBe(2);
+    expect(store.calc.offence.mainSkillName.en).toBe('Eviscerate');
+    expect(store.calc.offence.totalDps).toBeGreaterThan(0);
+  });
+
+  it('includes bound PoE 2 Spectres and fakeHit ignite-only Incinerate as switchable DPS candidates', async () => {
+    const spectreGroup = group('spectre', 'poe2_bindspectre');
+    spectreGroup.gems[0]!.skillMinion = 'Metadata/Monsters/VaalMonsters/Zealots/VaalZealotDaggersLightning';
+    store.build.skills = [store.build.skills[0]!, spectreGroup];
+    expect(findZeroDpsMainSkillSwitchCandidate(store.build, store.calc.offence)).toBe('utility');
+    await renderSidebar().click!();
+    expect(store.build.mainSkillGroupId).toBe('spectre');
+
+    // Now test Incinerate (totalDps === 0 in showAverage mode, igniteDps > 0)
+    store.build.skills = [store.build.skills[0]!, group('incin', 'poe2_incinerate')];
+    store.build.mainSkillGroupId = 'sg_1';
+    store.calc = createEmptyCalcOutput(store.build);
+    expect(findZeroDpsMainSkillSwitchCandidate(store.build, store.calc.offence)).toBe('utility');
+    await renderSidebar().click!();
+    expect(store.build.mainSkillGroupId).toBe('incin');
+    expect(store.calc.offence.igniteDps).toBeGreaterThan(0);
+    expectNoSwitch();
+  });
 });

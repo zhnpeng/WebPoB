@@ -21,8 +21,12 @@ import { enumerateGroupActiveSkills, type RankedSupportRecommendation } from '@w
 import { localizeStatLine, localizeText, toSimplifiedZh, uiText } from '@webpob/i18n';
 import { calculateBatchInWorker } from '../workers/calcWorkerClient';
 
-function activeSkillRole(def: GemDefinition): 'utility' | 'damage' | null {
+function activeSkillRole(def: GemDefinition, gem?: GemInstance): 'utility' | 'damage' | null {
   if (def.category !== 'active') return null;
+  const spectreKind = getSpectreSelectorKind(def);
+  if (spectreKind) {
+    return gem?.skillMinion ? 'damage' : 'utility';
+  }
   if (def.isAuraOrBuff) return 'utility';
   const types = [...def.tags, ...(def.skillTypes ?? [])];
   // A curse can be a Spell, and a damaging minion can reserve Spirit.
@@ -38,12 +42,40 @@ function onCurrentWeaponSet(build: Build, group: SkillGroup): boolean {
     (!group.weaponSets?.length || group.weaponSets.includes(build.activeWeaponSet));
 }
 
-function isAlternativeDamageGroup(build: Build, group: SkillGroup): boolean {
-  return group.id !== build.mainSkillGroupId && group.enabled && onCurrentWeaponSet(build, group) &&
-    group.gems.some(gem => {
-      const def = gem.enabled && getGemById(build.game, gem.gemId, build.tree.treeVersion);
-      return !!def && activeSkillRole(def) === 'damage';
-    });
+function enumerateAlternativeDamageCandidates(
+  build: Build,
+  currentSelectedInstanceId?: string,
+): Array<{ group: SkillGroup; activeIndex: number }> {
+  const candidates: Array<{ group: SkillGroup; activeIndex: number }> = [];
+  for (const group of build.skills) {
+    if (!group.enabled || !onCurrentWeaponSet(build, group)) continue;
+    const isCurrentGroup = group.id === build.mainSkillGroupId;
+    const currentIndex = group.mainActiveSkillIndex ?? 1;
+    const actives = enumerateGroupActiveSkills(build.game, group, id =>
+      getGemById(build.game, id, build.tree.treeVersion));
+    for (const [index, entry] of actives.entries()) {
+      const activeIndex = index + 1;
+      if (isCurrentGroup && (activeIndex === currentIndex || (currentSelectedInstanceId && entry.inst.instanceId === currentSelectedInstanceId))) {
+        continue;
+      }
+      if (activeSkillRole(entry.def, entry.inst) !== 'damage') continue;
+      candidates.push({ group, activeIndex });
+    }
+  }
+  return candidates;
+}
+
+function effectiveSidebarCandidateDps(offence?: CalcOffenceOutput & { dotDps?: number }): number {
+  if (!offence) return 0;
+  const total = Number.isFinite(offence.totalDps) ? offence.totalDps : 0;
+  const hitAndDot =
+    (Number.isFinite(offence.hitDps) ? offence.hitDps : 0) +
+    (Number.isFinite(offence.impaleDps ?? 0) ? (offence.impaleDps ?? 0) : 0) +
+    (Number.isFinite(offence.igniteDps) ? offence.igniteDps : 0) +
+    (Number.isFinite(offence.bleedDps) ? offence.bleedDps : 0) +
+    (Number.isFinite(offence.poisonDps) ? offence.poisonDps : 0) +
+    (Number.isFinite(offence.dotDps ?? 0) ? (offence.dotDps ?? 0) : 0);
+  return Math.max(total, hitAndDot);
 }
 
 /** Sidebar render path. Only inspect gem metadata, even for builds with many groups. */
@@ -66,34 +98,37 @@ export function findZeroDpsMainSkillSwitchCandidate(
     });
     const primary = gems.find(({ gem }) => gem.instanceId === offence.mainSkillGemInstanceId) ??
       gems[Math.max(0, Math.min(gems.length - 1, (current.mainActiveSkillIndex ?? 1) - 1))];
-    if (!primary || activeSkillRole(primary.def) !== 'utility') return null;
+    if (!primary || activeSkillRole(primary.def, primary.gem) !== 'utility') return null;
   }
-  if (!build.skills.some(group => isAlternativeDamageGroup(build, group))) return null;
+  if (enumerateAlternativeDamageCandidates(build, offence.mainSkillGemInstanceId).length === 0) return null;
   return active ? 'utility' : 'inactive-weapon-set';
 }
 
 /** Unlike the Skills tab's cross-set picker, keep the current weapon set and rank its active effects. */
 export async function pickBestDpsSkillForActiveWeaponSet(build: Build, locale: Locale): Promise<Build | null> {
-  const batch: Array<{ key: string; build: Build }> = [];
-  for (const group of build.skills) {
-    if (!isAlternativeDamageGroup(build, group)) continue;
-    const actives = enumerateGroupActiveSkills(build.game, group, id =>
-      getGemById(build.game, id, build.tree.treeVersion));
-    for (const [index, { def }] of actives.entries()) {
-      if (activeSkillRole(def) !== 'damage') continue;
-      const skills = (group.mainActiveSkillIndex ?? 1) === index + 1
-        ? build.skills
-        : build.skills.map(g => g === group ? { ...g, mainActiveSkillIndex: index + 1 } : g);
-      batch.push({ key: String(batch.length), build: { ...build, mainSkillGroupId: group.id, skills } });
-    }
+  const candidates = enumerateAlternativeDamageCandidates(build);
+  if (candidates.length === 0) return null;
+  const batch: Array<{ key: string; build: Build; resultBuild: Build }> = [];
+  for (const { group, activeIndex } of candidates) {
+    const resultSkills = (group.mainActiveSkillIndex ?? 1) === activeIndex
+      ? build.skills
+      : build.skills.map(g => g === group ? { ...g, mainActiveSkillIndex: activeIndex } : g);
+    const resultBuild: Build = { ...build, mainSkillGroupId: group.id, skills: resultSkills };
+    // Pin the candidate group to the active weapon set during scoring only so PoE 2
+    // automatic off-set weapon selection cannot inflate DPS using another set's weapon.
+    const scoringSkills = build.game === 'poe2'
+      ? resultSkills.map(g => g.id === group.id ? { ...g, weaponSets: [build.activeWeaponSet] } : g)
+      : resultSkills;
+    const scoringBuild: Build = { ...resultBuild, skills: scoringSkills };
+    batch.push({ key: String(batch.length), build: scoringBuild, resultBuild });
   }
-  const outputs = await calculateBatchInWorker(batch, locale);
+  const outputs = await calculateBatchInWorker(batch.map(({ key, build: scoringBuild }) => ({ key, build: scoringBuild })), locale);
   let best: Build | null = null;
   let bestDps = 0;
   for (const candidate of batch) {
-    const dps = outputs[candidate.key]?.offence.totalDps ?? 0;
+    const dps = effectiveSidebarCandidateDps(outputs[candidate.key]?.offence as (CalcOffenceOutput & { dotDps?: number }) | undefined);
     if (Number.isFinite(dps) && dps > bestDps) {
-      best = candidate.build;
+      best = candidate.resultBuild;
       bestDps = dps;
     }
   }
