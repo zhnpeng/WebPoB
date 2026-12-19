@@ -119,7 +119,7 @@ describe('PoE 2 1.0 reviewed Chinese node displays', () => {
         }
       }
     }
-    expect(added).toBe(552);
+    expect(added).toBe(553);
   });
 
   it('localizes all 12 Warband notables and the parent/option labels without code markup', () => {

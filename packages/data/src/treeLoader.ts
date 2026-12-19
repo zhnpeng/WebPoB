@@ -35,6 +35,10 @@ export interface CompactTreeNode {
   ve?: Array<{ id: number; en: string; zh?: string; tw?: string; st: string[]; sz?: string[]; stz?: string[] }>;
   /** Compact PoE 2 node unlock constraint. */
   uc?: { asc?: string; n: number[] };
+  /** Variant effect and its selector node (e.g. Lessons in War). */
+  vr?: { e: number; n: number };
+  hc?: true;
+  ows?: true;
   id: number;
   en: string;
   zh?: string;
@@ -850,6 +854,11 @@ export function resolvePassiveNodeForClass(
 export function hydrateCompactTree(payload: CompactTreePayload): PassiveTreeData {
   const nodes: Record<number, PassiveNode> = {};
   for (const cn of payload.nodes) {
+    // Older clients read the effect ID from uc. Keep one prerequisite even when
+    // both formats are present, and retain any additional node requirements.
+    const requiredIds = cn.vr
+      ? [...new Set([...(cn.uc?.n ?? []), cn.vr.e])]
+      : cn.uc?.n.slice();
     nodes[cn.id] = {
       id: cn.id,
       name: { en: cn.en, zh: cn.zh ?? cn.en },
@@ -872,7 +881,10 @@ export function hydrateCompactTree(payload: CompactTreePayload): PassiveTreeData
         statsZh: v.sz,
         statsZhTw: v.stz,
       })) } : {}),
-      ...(cn.uc ? { unlockConstraint: { ...(cn.uc.asc ? { ascendancy: cn.uc.asc } : {}), nodes: [...cn.uc.n] } } : {}),
+      ...(requiredIds ? { unlockConstraint: { ...(cn.uc?.asc ? { ascendancy: cn.uc.asc } : {}), nodes: requiredIds } } : {}),
+      ...(cn.vr ? { variantRequirement: { effectId: cn.vr.e, nodeId: cn.vr.n } } : {}),
+      ...(cn.hc ? { isHideConnection: true } : {}),
+      ...(cn.ows ? { isOnlyWeaponSet: true } : {}),
       ...(cn.fa ? { isFreeAllocate: true } : {}),
       ...(cn.mc ? { isMultipleChoice: true } : {}),
       ...(cn.mco ? { isMultipleChoiceOption: true } : {}),

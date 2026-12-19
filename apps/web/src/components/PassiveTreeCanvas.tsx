@@ -207,6 +207,14 @@ export function isPassiveTreeEdgeAnchor(
   );
 }
 
+/** Hidden connectors still participate in pathing and dependency pruning. */
+export function isPassiveTreeConnectionVisible(
+  a: Pick<PassiveNode, 'isHideConnection'>,
+  b: Pick<PassiveNode, 'isHideConnection'>,
+): boolean {
+  return !a.isHideConnection && !b.isHideConnection;
+}
+
 /** Shared canvas/search/hit-test visibility gate, including the Oracle hover preview. */
 export function isPassiveNodeUnlockedForDisplay(
   node: Pick<PassiveNode, 'unlockConstraint'>,
@@ -978,13 +986,18 @@ export function PassiveTreeCanvas() {
       return (
         <div
           data-testid="poe2-free-node-badge"
-          className="mb-1.5 inline-flex items-center gap-1 rounded border border-emerald-400/45 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200 max-w-full truncate"
+          className="mb-1.5 inline-flex flex-wrap items-center gap-1 rounded border border-emerald-400/45 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200 max-w-full"
         >
           {uiText(
             locale,
             '免费配置 · 不消耗天赋点',
             'Free Allocation · 0 pts',
             '免費配置 · 不消耗天賦點',
+          )}
+          {node.isOnlyWeaponSet && (
+            <span data-testid="poe2-weapon-set-only-hint" className={isWeaponSetPaint ? '' : 'text-amber-200'}>
+              {uiText(locale, '仅限武器组分配', 'Weapon sets only', '僅限武器組配置')}
+            </span>
           )}
         </div>
       );
@@ -1169,7 +1182,7 @@ export function PassiveTreeCanvas() {
     for (const a of visibleNodes) {
       for (const bId of a.adjacent) {
         const b = visibleNodeMap.get(bId);
-        if (!b) continue;
+        if (!b || !isPassiveTreeConnectionVisible(a, b)) continue;
         const key = a.id < bId ? `${a.id}-${bId}` : `${bId}-${a.id}`;
         if (seen.has(key)) continue;
         seen.add(key);
@@ -1268,11 +1281,12 @@ export function PassiveTreeCanvas() {
       if (!node) continue;
       for (const adjId of node.adjacent) {
         const canonical = resolveCanonicalPassiveNodeId(tree, adjId);
+        if (treePaintMode === 'shared' && tree.nodes[canonical]?.isOnlyWeaponSet) continue;
         if (!allocatedAll.has(canonical) && tree.nodes[canonical]?.kind !== 'start') out.add(canonical);
       }
     }
     return out;
-  }, [sharedSet, set1Set, set2Set, set3Set, tree, activeAlternateStartSet, classStartNodeId, ascStartNodeId, secondaryAscStartNodeId]);
+  }, [sharedSet, set1Set, set2Set, set3Set, tree, treePaintMode, activeAlternateStartSet, classStartNodeId, ascStartNodeId, secondaryAscStartNodeId]);
 
   // PoE 1 Mastery nodes whose cluster has at least one allocated notable (receive lit "masteryConnected" icon).
   const connectedMasterySet = useMemo(() => {
@@ -1897,7 +1911,8 @@ export function PassiveTreeCanvas() {
     const isWeaponSetPaint =
       build.game === 'poe2' &&
       (treePaintMode === 'set1' || treePaintMode === 'set2' || treePaintMode === 'set3') &&
-      !hovered.ascendancyId;
+      (!hovered.ascendancyId || hovered.isOnlyWeaponSet);
+    if (hovered.isOnlyWeaponSet && !isWeaponSetPaint) return new Set<number>();
     if (isWeaponSetPaint && !sharedSet.has(hoveredNodeId) && isWeaponSetDisallowedNode(hovered)) {
       return new Set<number>();
     }
@@ -3437,7 +3452,7 @@ export function PassiveTreeCanvas() {
             shiftKey: e.shiftKey,
           });
           const targetMode = clickMode === 'ws1' ? 'set1' : clickMode === 'ws2' ? 'set2' : clickMode === 'ws3' ? 'set3' : 'shared';
-          // The store keeps ascendancy nodes shared and applies existing path/jump rules.
+          // The store keeps ordinary ascendancy nodes shared and routes Weapon Masteries to the chosen set.
           try {
             setTreePaintMode(targetMode);
             togglePassiveNode(clickedId);

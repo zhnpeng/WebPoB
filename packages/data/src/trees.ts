@@ -468,20 +468,22 @@ export function inferPassiveVariantEffects(
   return inferred;
 }
 
-const variantEffectIdsCache = new WeakMap<PassiveTreeData, ReadonlySet<number>>();
+const nonNodeUnlockIdsCache = new WeakMap<PassiveTreeData, ReadonlySet<number>>();
 
-function getTreeVariantEffectIds(tree: PassiveTreeData): ReadonlySet<number> {
+function getNonNodeUnlockIds(tree: PassiveTreeData): ReadonlySet<number> {
   if (tree.isOfficialFull) {
-    const cached = variantEffectIdsCache.get(tree);
+    const cached = nonNodeUnlockIdsCache.get(tree);
     if (cached) return cached;
   }
-  const effectIds = new Set<number>();
+  const ids = new Set<number>();
   for (const node of Object.values(tree.nodes)) {
-    if (!node.variantEffects) continue;
-    for (const effect of node.variantEffects) effectIds.add(effect.id);
+    for (const effect of node.variantEffects ?? []) ids.add(effect.id);
+    for (const required of node.unlockConstraint?.nodes ?? []) {
+      if (!tree.nodes[required]) ids.add(required);
+    }
   }
-  if (tree.isOfficialFull) variantEffectIdsCache.set(tree, effectIds);
-  return effectIds;
+  if (tree.isOfficialFull) nonNodeUnlockIdsCache.set(tree, ids);
+  return ids;
 }
 
 /** Add valid selected effect IDs for prerequisite checks only; never persist this set as allocations. */
@@ -492,12 +494,12 @@ export function resolvePassiveUnlockSet(
   activeAscendancyId?: string,
 ): ReadonlySet<number> {
   allocatedSet = new Set(canonicalNodeIds(tree, allocatedSet));
-  const effectIds = getTreeVariantEffectIds(tree);
-  // Imported numeric allocation lists cannot select an effect. Preserve unrelated synthetic
-  // cluster IDs, but remove variant IDs until an allocated parent's choice validates them.
+  const nonNodeIds = getNonNodeUnlockIds(tree);
+  // A missing prerequisite cannot be allocated. Preserve unrelated synthetic
+  // cluster IDs and add effects only through a validated parent selection below.
   const unlocked = new Set<number>();
   for (const id of allocatedSet) {
-    if (!effectIds.has(id)) unlocked.add(id);
+    if (!nonNodeIds.has(id)) unlocked.add(id);
   }
   for (const [parentId, value] of Object.entries(masteryEffects)) {
     const parent = tree.nodes[Number(parentId)];
@@ -512,10 +514,12 @@ export function resolvePassiveUnlockSet(
 
 /** Whether a passive is unlocked by the active shared prerequisites and ascendancy. */
 export function areNodeUnlockConstraintsMet(
-  node: Pick<PassiveNode, 'unlockConstraint'> | undefined | null,
+  node: Pick<PassiveNode, 'unlockConstraint' | 'variantRequirement'> | undefined | null,
   allocatedSet: ReadonlySet<number>,
   activeAscendancyId?: string,
 ): boolean {
+  const variant = node?.variantRequirement;
+  if (variant && (!allocatedSet.has(variant.nodeId) || !allocatedSet.has(variant.effectId))) return false;
   const constraint = node?.unlockConstraint;
   if (!constraint) return true;
   if (
@@ -527,15 +531,15 @@ export function areNodeUnlockConstraintsMet(
 
 /**
  * Mirrors upstream PoB2 `PassiveSpec.lua` (`isUnallocGlobalNode` / `allocMode = 0`):
- * Keystones, Jewel Sockets (including `Crystalline Phylactery`), Ascendancy nodes, and Start nodes
- * are always global/shared and can never be allocated into or traversed unallocated by a Weapon Set.
+ * Keystones, Jewel Sockets (including `Crystalline Phylactery`), Start nodes and ordinary
+ * Ascendancy nodes are shared. Weapon Masteries explicitly opt into weapon-set allocation.
  */
 export function isWeaponSetDisallowedNode(
-  node: Pick<PassiveNode, 'kind' | 'ascendancyId'> | undefined | null,
+  node: Pick<PassiveNode, 'kind' | 'ascendancyId' | 'isOnlyWeaponSet'> | undefined | null,
 ): boolean {
   return Boolean(
     node &&
-    (node.ascendancyId || node.kind === 'start' || node.kind === 'keystone' || node.kind === 'jewel'),
+    ((node.ascendancyId && !node.isOnlyWeaponSet) || node.kind === 'start' || node.kind === 'keystone' || node.kind === 'jewel'),
   );
 }
 
@@ -560,8 +564,8 @@ export function isUnallocatablePlaceholderNode(
 export interface FindShortestPathOptions {
   /**
    * When true (PoE 2 Weapon Set I/II/III pathing), unallocated Keystones, Jewel Sockets,
-   * Ascendancy nodes, and Start nodes cannot be targeted or traversed; already-allocated
-   * shared Keystones/Jewel Sockets remain valid path roots.
+   * ordinary Ascendancy nodes, and Start nodes cannot be targeted or traversed.
+   * Already allocated shared nodes remain valid roots. Only this mode allows Weapon Masteries.
    */
   forbidUnallocatedGlobalNodes?: boolean;
 }
@@ -579,11 +583,13 @@ export function findShortestPathToNode(
   allocatedSet = new Set(canonicalNodeIds(tree, allocatedSet));
   targetNodeId = resolveCanonicalPassiveNodeId(tree, targetNodeId);
   const targetNode = tree.nodes[targetNodeId];
+  const blockedInMode = (node: PassiveNode) =>
+    opts?.forbidUnallocatedGlobalNodes ? isWeaponSetDisallowedNode(node) : node.isOnlyWeaponSet;
   if (
     allocatedSet.has(targetNodeId) ||
     !targetNode ||
     isUnallocatablePlaceholderNode(targetNode) ||
-    (opts?.forbidUnallocatedGlobalNodes && isWeaponSetDisallowedNode(targetNode)) ||
+    blockedInMode(targetNode) ||
     !areNodeUnlockConstraintsMet(targetNode, allocatedSet)
   ) {
     return [];
@@ -606,11 +612,11 @@ export function findShortestPathToNode(
 
     for (const neighbor of node.adjacent) {
       const neighborNode = tree.nodes[neighbor];
-      if (!areNodeUnlockConstraintsMet(neighborNode, allocatedSet)) continue;
+      if (!neighborNode || !areNodeUnlockConstraintsMet(neighborNode, allocatedSet)) continue;
       if (parent.has(neighbor)) continue;
       if (!allocatedSet.has(neighbor)) {
-        if (neighborNode?.kind === 'start' || isUnallocatablePlaceholderNode(neighborNode)) continue;
-        if (opts?.forbidUnallocatedGlobalNodes && isWeaponSetDisallowedNode(neighborNode)) continue;
+        if (neighborNode.kind === 'start' || isUnallocatablePlaceholderNode(neighborNode)) continue;
+        if (blockedInMode(neighborNode)) continue;
       }
       parent.set(neighbor, current);
       if (neighbor === targetNodeId) {

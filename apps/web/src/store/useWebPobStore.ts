@@ -57,6 +57,7 @@ import {
   loadOfficialStatMatcher,
   loadOfficialTree,
   loadOfficialUniques,
+  normalizeAscendancyTreeKey,
   normalizeTreeVersion,
   OFFICIAL_POE1_WITCH_SAMPLE_NODES,
   removePassiveNodeWithWeaponSets,
@@ -2469,10 +2470,17 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const clickedNode = tree.nodes[nodeId];
       if (clickedNode?.kind === 'start') return;
       const isCurrentlyAllocated = canonicalShared.includes(nodeId);
+      const effectiveMode = reconcileTreePaintMode(mode, canonicalCur);
+      const isWeaponSetPaint =
+        cur.game === 'poe2' && effectiveMode !== 'shared' &&
+        (!clickedNode?.ascendancyId || clickedNode.isOnlyWeaponSet);
+      // Legacy XML can contain shared Weapon Masteries. Leave them in place until refunded.
+      if (clickedNode?.isOnlyWeaponSet && !isCurrentlyAllocated && !isWeaponSetPaint) return;
       const clickedIsBloodline = isBloodlineAscendancyId(clickedNode?.ascendancyId);
       const targetAscStartId = clickedIsBloodline ? secondaryAscStartId : ascStartId;
       const baseAlloc =
         !isCurrentlyAllocated &&
+        !clickedNode?.isOnlyWeaponSet &&
         clickedNode?.ascendancyId &&
         targetAscStartId &&
         !canonicalShared.includes(targetAscStartId)
@@ -2484,11 +2492,6 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const set1Set = new Set(canonicalWs1);
       const set2Set = new Set(canonicalWs2);
       const set3Set = new Set(canonicalWs3);
-      const effectiveMode = reconcileTreePaintMode(mode, canonicalCur);
-      const isWeaponSetPaint =
-        cur.game === 'poe2' &&
-        (effectiveMode === 'set1' || effectiveMode === 'set2' || effectiveMode === 'set3') &&
-        !clickedNode?.ascendancyId;
       const targetSet = effectiveMode === 'set1' ? set1Set : effectiveMode === 'set2' ? set2Set : set3Set;
       const modeUnlockSet = isWeaponSetPaint
         ? resolvePassiveUnlockSet(tree, new Set([...sharedSet, ...targetSet]), cur.tree.masteryEffects, cur.ascendancyId)
@@ -2509,6 +2512,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         } else if (!sharedSet.has(nodeId)) {
           // PoE 2 Keystones and Jewel Sockets are always global/shared and cannot be allocated into Weapon Sets.
           if (isWeaponSetDisallowedNode(clickedNode)) return;
+          if (clickedNode?.isOnlyWeaponSet && clickedNode.ascendancyId &&
+              normalizeAscendancyTreeKey(clickedNode.ascendancyId) !== normalizeAscendancyTreeKey(cur.ascendancyId)) return;
           const combined = new Set([...sharedSet, ...targetSet]);
           const fullAlloc = new Set([...sharedSet, ...set1Set, ...set2Set, ...set3Set]);
           let path: number[];
@@ -2535,6 +2540,15 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             )
           ) {
             return;
+          }
+          // Manifold Master grants one free choice per set. Switching replaces
+          // only sibling masteries in this set, never the shared ascendancy path.
+          if (clickedNode?.isOnlyWeaponSet) {
+            for (const parentId of clickedNode.adjacent) {
+              for (const siblingId of tree.nodes[parentId]?.adjacent ?? []) {
+                if (tree.nodes[siblingId]?.isOnlyWeaponSet) targetSet.delete(siblingId);
+              }
+            }
           }
           for (const id of path) {
             for (const otherSet of otherSets) otherSet.delete(id);

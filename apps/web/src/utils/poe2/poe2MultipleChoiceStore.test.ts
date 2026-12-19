@@ -172,21 +172,27 @@ describe('PoE 2 free ascendancy & multiple-choice option store + tooltip behavio
     expect(computePoe2PassivePoints(store.getState().build, tree10).ascendancyUsed).toBe(3);
   });
 
-  it('allows multiple free Weapon Masteries behind Manifold Master (50042) at 0 extra ascendancy cost', () => {
+  it('allocates free Weapon Masteries only in sets I, II and III behind Manifold Master (50042)', () => {
     seedMasterAtArms('zh-CN');
 
-    store.getState().togglePassiveNode(8478);
-    store.getState().togglePassiveNode(13437);
-    store.getState().togglePassiveNode(18262);
+    store.getState().togglePassiveNode(50042);
+    const before = store.getState().build;
+    expect(before.tree.allocatedNodeIds).toEqual([50986, 62386, 34463, 50042]);
+    for (const id of [8478, 13437, 18262]) store.getState().togglePassiveNode(id);
+    expect(store.getState().build).toBe(before);
 
-    const allocated = store.getState().build.tree.allocatedNodeIds;
-    expect(allocated).toContain(34463);
-    expect(allocated).toContain(50042);
-    expect(allocated).toContain(8478);
-    expect(allocated).toContain(13437);
-    expect(allocated).toContain(18262);
-    // Only Passive Points (34463) + Manifold Master (50042) cost ascendancy points
-    expect(computePoe2PassivePoints(store.getState().build, tree10).ascendancyUsed).toBe(2);
+    for (const [mode, id] of [['set1', 8478], ['set2', 13437], ['set3', 18262]] as const) {
+      store.getState().setTreePaintMode(mode);
+      store.getState().togglePassiveNode(id);
+    }
+    const after = store.getState().build;
+    expect(after.tree).toMatchObject({
+      allocatedNodeIds: before.tree.allocatedNodeIds,
+      weaponSet1NodeIds: [8478], weaponSet2NodeIds: [13437], weaponSet3NodeIds: [18262],
+    });
+    expect(computePoe2PassivePoints(after, tree10)).toMatchObject({
+      ascendancyUsed: 2, normalUsed: 0, weaponSet1Used: 0, weaponSet2Used: 0, weaponSet3Used: 0,
+    });
   });
 
   it('prunes historical 0_5 Warrior-start normal branch when switching Path of the Warrior (57253) to Path of the Sorceress (12795)', () => {
@@ -267,8 +273,12 @@ describe('PoE 2 free ascendancy & multiple-choice option store + tooltip behavio
     expect(batchPrediction.ehpDelta).toBe(after.defence.effectiveHitPool - before.defence.effectiveHitPool);
 
     // Free Weapon Masteries behind Manifold Master also report 0 extra calc.ascendancyPoints
+    store.getState().togglePassiveNode(50042);
+    store.getState().setTreePaintMode('set1');
     store.getState().togglePassiveNode(8478);
+    store.getState().setTreePaintMode('set2');
     store.getState().togglePassiveNode(13437);
+    expect(store.getState().build.tree).toMatchObject({ weaponSet1NodeIds: [8478], weaponSet2NodeIds: [13437] });
     expect(calculateBuild(store.getState().build).ascendancyPoints).toBe(6);
 
     // Historical 0_5 switch prediction also accounts for pruning orphaned Warrior-start branch
@@ -310,11 +320,11 @@ describe('PoE 2 free ascendancy & multiple-choice option store + tooltip behavio
     expect(pfAfter.ascendancyPoints).toBe(2);
   });
 
-  it.each<[Locale, string, string]>([
-    ['zh-CN', '免费配置 · 不消耗天赋点', '多选一免费 · 不消耗升华点'],
-    ['en', 'Free Allocation · 0 pts', 'Free Choice · 0 Asc pts'],
-    ['zh-TW', '免費配置 · 不消耗天賦點', '多選一免費 · 不消耗昇華點'],
-  ])('renders localized free-node and free-choice badges in desktop tooltip for %s', (locale, freeLabel, choiceLabel) => {
+  it.each<[Locale, string, string, string]>([
+    ['zh-CN', '免费配置 · 不消耗天赋点', '多选一免费 · 不消耗升华点', '仅限武器组分配'],
+    ['en', 'Free Allocation · 0 pts', 'Free Choice · 0 Asc pts', 'Weapon sets only'],
+    ['zh-TW', '免費配置 · 不消耗天賦點', '多選一免費 · 不消耗昇華點', '僅限武器組配置'],
+  ])('renders localized free-node and free-choice badges in desktop tooltip for %s', (locale, freeLabel, choiceLabel, setLabel) => {
     seedMasterAtArms(locale);
     const render = () => {
       hooks.idx = 0;
@@ -340,6 +350,7 @@ describe('PoE 2 free ascendancy & multiple-choice option store + tooltip behavio
     };
 
     expect(inspectTooltipHtml(8478, 'poe2-free-node-badge')).toContain(freeLabel);
+    expect(inspectTooltipHtml(8478, 'poe2-weapon-set-only-hint')).toContain(setLabel);
     expect(inspectTooltipHtml(49874, 'poe2-free-choice-badge')).toContain(choiceLabel);
   });
 });
