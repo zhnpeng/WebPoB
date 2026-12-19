@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.51",
+      "tag": "v0.9.51",
+      "commit": "9e6d57f",
+      "deploymentId": "7baab7d2-f1f2-4bd4-b6f4-0639ea950a46",
+      "previewUrl": "https://7baab7d2.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Sync upstream PoB2 1871953..2e216b1: 1.0 passive tree & Weapon Masteries, Flicker Strike, 1.0 skills/supports/Corrupted Blood, 1.0 uniques/Wildwood Empowerments & 15% Light Stun",
+      "status": "active",
+      "deployedAt": "2026-12-19T14:37:46.254Z"
+    },
+    {
       "version": "0.9.50",
       "tag": "v0.9.50",
       "commit": "7710da9",
@@ -11,7 +22,7 @@
       "previewUrl": "https://80111e79.webpob.pages.dev",
       "branch": "main",
       "notes": "Sync full PoE 2 1.0 Spectres & Companions catalog (609 monsters, 188 Beasts, 256 skills) with LuaJIT parity and trilingual picker modal",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-19T07:39:17.000Z"
     },
     {
@@ -1169,5 +1180,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-19T07:39:17.000Z"
+  "updatedAt": "2026-12-19T14:37:46.254Z"
 }
