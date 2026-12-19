@@ -636,7 +636,7 @@ describe('PoE 2 support-granted skills', () => {
           quality: 0,
           implicits: [],
           explicits: [],
-          weaponStats: { weaponType: 'Sword', twoHanded: true, physicalMin: 0, physicalMax: 0, fireMin: 251, fireMax: 371, attacksPerSecond: 1.5, critChance: 5 },
+          weaponStats: { weaponType: 'Sword', twoHanded: true, physicalMin: 0, physicalMax: 0, elementalDamage: { Fire: [251, 371] }, attacksPerSecond: 1.5, critChance: 5 },
         },
       };
       build.equipped = { 'Weapon 1': 'sword' };

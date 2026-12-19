@@ -1267,7 +1267,7 @@ export function analyzeConfigRelevance(
     keywords: ['monster power', 'corrupted blood', 'corrupting cry', 'twisted pact', 'meta', '怪物强度', '腐化之血', '腐化战吼'],
     mechanicallyRelevant: (calc?.offence.corruptedBlood ?? 0) > 0 || (calc?.offence.maxEnergy ?? 0) > 0 ||
       /corrupting\s*cry|twisted\s*pact|corrupted\s*blood|cast\s*on|invocation|腐化之血|腐化战吼|扭曲契约/.test(sig.corpus),
-    isCustomized: raw.monsterPower !== undefined && Number(raw.monsterPower) !== 20,
+    isCustomized: raw.monsterPower !== undefined && Number(raw.monsterPower) > 0 && Number(raw.monsterPower) !== 20,
   });
   pushControl({
     id: 'multiplierSacrificialFlame', section: 'buffsAndAilments', game: 'poe2',
@@ -1275,21 +1275,21 @@ export function analyzeConfigRelevance(
     keywords: ['sacrificial flame', 'infernal step', 'oro', '献祭之焰', '地狱阔步', '歐羅', '欧罗'],
     mechanicallyRelevant: (calc?.offence.selfHitDamageTaken ?? 0) > 0 ||
       /sacrificial\s*flame|infernal\s*step|oro'?s\s*sacrifice|献祭之焰|地狱阔步|煉獄步伐/.test(sig.corpus),
-    isCustomized: Number(raw.multiplierSacrificialFlame ?? 0) > 0,
+    isCustomized: raw.multiplierSacrificialFlame !== undefined && Number(raw.multiplierSacrificialFlame) > 0 && Number(raw.multiplierSacrificialFlame) !== 3,
   });
   pushControl({
     id: 'multiplierLeviathanScale', section: 'buffsAndAilments', game: 'poe2',
     labelEn: '# of Leviathan Scales', labelZhCn: '利维坦鳞片层数', labelZhTw: '利維坦鱗片層數',
     keywords: ['leviathan', 'scale', '利维坦', '利維坦'],
     mechanicallyRelevant: /leviathan\s*scale|利维坦|利維坦/.test(sig.corpus),
-    isCustomized: Number(raw.multiplierLeviathanScale ?? 0) > 0,
+    isCustomized: raw.multiplierLeviathanScale !== undefined && Number(raw.multiplierLeviathanScale) !== 10,
   });
   pushControl({
     id: 'multiplierDarkWhisper', section: 'buffsAndAilments', game: 'poe2',
     labelEn: '# of Dark Whispers', labelZhCn: '暗影低语层数', labelZhTw: '暗影低語層數',
     keywords: ['dark whisper', '暗影低语', '暗影低語'],
     mechanicallyRelevant: /dark\s*whisper|暗影低语|暗影低語/.test(sig.corpus),
-    isCustomized: Number(raw.multiplierDarkWhisper ?? 0) > 0,
+    isCustomized: raw.multiplierDarkWhisper !== undefined && Number(raw.multiplierDarkWhisper) !== 10,
   });
   const hasUsedLifeFlask8s = /uhtred'?s\s*rite|used\s+a?\s*life\s+flask\s+in\s+(?:the\s+)?past\s+8\s+seconds|乌崔德的仪式|烏特雷的儀式|过去\s*8\s*秒内使用过生命药剂|過去\s*8\s*秒內使用過生命藥劑/.test(sig.corpus);
   const hasUsedManaFlask8s = /uhtred'?s\s*rite|used\s+a?\s*mana\s+flask\s+in\s+(?:the\s+)?past\s+8\s+seconds|乌崔德的仪式|烏特雷的儀式|过去\s*8\s*秒内使用过魔力药剂|過去\s*8\s*秒內使用過魔力藥劑/.test(sig.corpus);
