@@ -224,6 +224,12 @@ export interface PassiveNode {
   variantEffects?: PassiveNodeVariantEffect[];
   /** PoE 2 ascendancy/node unlock prerequisite (e.g. Oracle The Unseen Path). */
   unlockConstraint?: { ascendancy?: string; nodes: number[] };
+  /** PoE 2 multiple-choice variant unlock prerequisite (e.g. Lessons in War Warband branches). */
+  variantRequirement?: { effectId: number; nodeId: number };
+  /** True when passive tree connectors to/from this node should be hidden (PoE 2 Weapon Masteries `isHideConnection`). */
+  isHideConnection?: boolean;
+  /** True when this node can only be allocated in a weapon-set allocation mode (PoE 2 Weapon Masteries `isOnlyWeaponSet`). */
+  isOnlyWeaponSet?: boolean;
   id: number;
   name: LocalizedText;
   kind: PassiveNodeKind;
@@ -1026,6 +1032,14 @@ export interface CalcOffenceOutput {
   decayUptimeRatio?: number;
   /** PoE 2 1.0 Decay bonus uptime fraction (0-1) applied to consuming DoT skills. */
   decayBonusUptime?: number;
+  /** PoE 2 1.0 Corrupted Blood inflicted per application (distinct from DoT DPS, scaled by MonsterPower when flagged). */
+  corruptedBlood?: number;
+  /** Upfront Ward cost per skill use (e.g. PoE 2 Constellation / `base_ward_cost_+`). */
+  wardCost?: number;
+  /** Self-inflicted hit damage taken per skill use after mitigation (e.g. Oro's Sacrifice / Infernal Step Sacrificial Flame). */
+  selfHitDamageTaken?: number;
+  /** Breakdown lines for self-inflicted hit damage taken per skill use. */
+  selfHitBreakdown?: string[];
 }
 
 export interface Poe2DecaySummary {
@@ -1104,6 +1118,10 @@ export interface CalcDefenceOutput {
   nightguardUnreserved?: number;
   /** PoE 2 defensive thresholds (Stun / Elemental Ailment / Freeze). */
   stunThreshold?: number;
+  /** PoE 2 Light Stun chance against player (%) from enemy hit (>= 15% minimum threshold, scaled by stun avoidance). */
+  selfStunChance?: number;
+  /** PoE 2 Wildwood Empowerment bonuses granted per equipped Charm base or unique (e.g. Pragmatism). */
+  charmEmpowerments?: Array<{ charmName: string; mods: string[] }>;
   ailmentThreshold?: number;
   freezeThreshold?: number;
   armour: number;
