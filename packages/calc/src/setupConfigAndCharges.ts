@@ -57,8 +57,28 @@ export function primePoe2ArmourBreakConditions(build: Build, db: ModDB, enemyDb:
   enemyDb.setCondition('ArmourPartiallyBroken', enabled && !fullyBroken);
 }
 
+function configInput(cfg: BuildConfig, key: string) {
+  return cfg[key as keyof BuildConfig] ?? cfg.rawInputs?.[key];
+}
+
+function configCount(cfg: BuildConfig, key: string) {
+  const raw = configInput(cfg, key);
+  if (typeof raw !== 'number' && !(typeof raw === 'string' && raw.trim())) return undefined;
+  const number = Number(raw);
+  return Number.isFinite(number) ? Math.max(0, number) : undefined;
+}
+
+function primeDarkWhispers(cfg: BuildConfig, db: ModDB) {
+  const whispers = configCount(cfg, 'multiplierDarkWhisper');
+  if (!whispers) return;
+  db.addMod({ name: 'CurseEffect', type: 'INC', value: 4 * Math.min(10, whispers),
+    flags: 0, keywordFlags: 0, source: 'Dark Whispers', tags: [{ type: 'Condition', var: 'CanGainDarkWhispers' }] });
+}
+
 /** Prime explicit combat state before aura and buff evaluation; typed controls override imported inputs. */
 export function primeCombatStancesAndResources(cfg: BuildConfig, db: ModDB, enemyDb: ModDB): void {
+  // The PoE 2 item flag must scale curses before the aura pass snapshots them.
+  if (db.flag('Condition:CanGainDarkWhispers')) primeDarkWhispers(cfg, db);
   const typedStance = typeof cfg.stance === 'string' ? cfg.stance.trim().toLowerCase() : '';
   const hasTypedStance = ['none', 'ready', 'blood', 'sand'].includes(typedStance);
   const stance = String(cfg.stance ?? cfg.rawInputs?.bloodSandStance ?? cfg.rawInputs?.stance ?? '').trim().toLowerCase();
@@ -163,6 +183,60 @@ export interface SetupConfigPrimingResult {
   activePower: number;
   effEnemyDist: number;
 }
+/** Resolve PoE 2 skill inputs after the generic importer has seeded raw multipliers. */
+function primePoe2SkillConfig({ cfg, db, flaskEval, build }: SetupConfigPrimingInput): void {
+  const value = (key: string) => configInput(cfg, key);
+  const count = (key: string) => configCount(cfg, key);
+  const config = { flags: 0, keywordFlags: 0, source: 'Config' };
+  const combat = db.getEvalContext().conditions.Combat !== false;
+  const life = Math.min(100, count('multiplierCurrentLifePercentage') ?? 100);
+  db.setMultiplier('CurrentLifePercentage', life);
+  db.setStat('CurrentLifePercentage', life);
+  db.addMod({ ...config, name: 'Multiplier:CurrentLifePercentage', type: 'BASE', value: life });
+  const highMana = value('conditionHighMana');
+  if (typeof highMana === 'boolean') db.setCondition('HighMana', highMana);
+  const element = value('cycloneElement');
+  if (element === 'Cold' || element === 'Fire' || element === 'Lightning') {
+    db.setCondition(`Cyclone${element}`, true);
+  }
+
+  // Meta energy reads BASE directly. Corrupted Blood also respects OVERRIDE.
+  const power = count('monsterPower');
+  db.addMod({ ...config, name: 'MonsterPower', type: 'BASE', value: power ?? 20,
+    source: power === undefined ? 'PoE2 default' : 'Config' });
+  if (power !== undefined) db.addMod({ ...config, name: 'MonsterPower', type: 'OVERRIDE', value: power });
+  for (const name of ['SacrificialFlame', 'LeviathanScale']) {
+    const configured = count(`multiplier${name}`);
+    if (configured === undefined) continue;
+    const amount = name === 'SacrificialFlame' && !combat ? 0 : configured;
+    db.setMultiplier(name, amount);
+    db.addMod({ ...config, name: `Multiplier:${name}`, type: 'BASE', value: amount });
+  }
+  // Preserve the tagged modifier for conditions supplied later by the skill.
+  if (!db.flag('Condition:CanGainDarkWhispers')) primeDarkWhispers(cfg, db);
+  for (const resource of ['Life', 'Mana']) {
+    const using = `Using${resource}Flask`;
+    const recent = `Used${resource}FlaskInPast8Sec`;
+    const active = value(`condition${using}`) === true || db.getEvalContext().conditions[using] ||
+      flaskEval.activeSlots.some(slot => {
+        const id = build.equipped[slot];
+        const item = id ? build.items[id] : undefined;
+        return item?.baseName.endsWith(`${resource} Flask`) || item?.name.endsWith(`${resource} Flask`);
+      });
+    if (active) {
+      db.setCondition(using, true);
+      db.setCondition('UsingFlask', true);
+    }
+    db.setCondition(recent, combat && (active || value(`condition${recent}`) === true));
+  }
+  for (const [seconds, window] of [[4, 'Four'], [8, 'Eight']] as const) {
+    const bolts = count(`multiplierBoltsReloadedPer${seconds}Seconds`);
+    if (bolts !== undefined) {
+      db.addMod({ ...config, name: `Multiplier:BoltsReloadedPast${window}Seconds`, type: 'OVERRIDE', value: bolts });
+    }
+  }
+}
+
 export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPrimingResult {
   const {
     build, cfg, db, flaskEval,
@@ -188,9 +262,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     // PoB2 CalcTriggers defaults (Data.lua / CalcTriggers.lua).
     db.addMod({ name: 'DodgeRollDistance', type: 'BASE', value: 4.6, flags: 0, keywordFlags: 0, source: 'PoE2 default' });
     db.addMod({ name: 'DodgeRollTime', type: 'BASE', value: 1, flags: 0, keywordFlags: 0, source: 'PoE2 default' });
-    db.addMod({ name: 'MonsterPower', type: 'BASE', value: 20, flags: 0, keywordFlags: 0, source: 'PoE2 default' });
-    const override = Number(build.config.rawInputs?.monsterPower);
-    if (Number.isFinite(override) && override >= 0) db.addMod({ name: 'MonsterPower', type: 'OVERRIDE', value: override, flags: 0, keywordFlags: 0, source: 'Config: monsterPower' });
+    primePoe2SkillConfig(input);
   }
   primePoe2ArmourBreakConditions(build, db, auraEnemyDb);
   if (build.game === 'poe1') {

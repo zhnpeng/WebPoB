@@ -190,6 +190,50 @@ export function resolveImpaleMaxStacks(
   return configuredStacks > 0 ? Math.min(maximum, configuredStacks) : maximum;
 }
 
+/** Sacrificial Flame is a hit on the player. Resolve each damage-taken shift
+ * once, then use the player's resistances and hit mitigation for that type. */
+function sacrificialFlameHit(db: ModDB, defence: CalcDefenceOutput, firePerFlame: number) {
+  const flames = Math.max(1, db.sum('BASE', 'Multiplier:SacrificialFlame'));
+  const raw = firePerFlame * flames;
+  const resist = { Fire: defence.fireResist, Cold: defence.coldResist, Lightning: defence.lightningResist,
+    Chaos: defence.chaosResist, Physical: 0 };
+  const shares = { Fire: 100, Cold: 0, Lightning: 0, Chaos: 0, Physical: 0 };
+  for (const type of DAMAGE_TYPES) {
+    if (type === 'Fire') continue;
+    shares[type] = Math.max(0, db.sum('BASE', [
+      `FireDamageTakenAs${type}`, `FireDamageFromHitsTakenAs${type}`,
+      `ElementalDamageTakenAs${type}`, `ElementalDamageFromHitsTakenAs${type}`,
+    ]));
+    shares.Fire -= shares[type];
+  }
+  const selfHitBreakdown = [`${firePerFlame} Fire × ${flames} Sacrificial Flames = ${raw} Fire`];
+  let total = 0;
+  for (const type of DAMAGE_TYPES) {
+    if (shares[type] <= 0) continue;
+    const damage = raw * shares[type] / 100;
+    const elemental = type !== 'Physical' && type !== 'Chaos';
+    const resistance = db.flag(`SelfIgnore${type}Resistance`) ? 0 : resist[type];
+    const taken = ['DamageTaken', 'DamageTakenWhenHit', `${type}DamageTaken`, `${type}DamageTakenWhenHit`,
+      ...(elemental ? ['ElementalDamageTaken', 'ElementalDamageTakenWhenHit'] : [])];
+    const takenMult = Math.max(0, (1 + db.sum('INC', taken) / 100) * db.more(taken));
+    const baseReduction = db.flag(`SelfIgnoreBase${type}DamageReduction`) ? 0
+      : db.sum('BASE', [`${type}DamageReduction`, `Base${type}DamageReduction`,
+        ...(elemental ? ['ElementalDamageReduction'] : [])]);
+    const applies = (pool: string) => db.flag(`${pool}DoesNotApplyTo${type}DamageTaken`) ? 0
+      : db.sum('BASE', `${pool}AppliesTo${type}DamageTaken`) / 100;
+    const armour = defence.armour * applies('Armour') * (defence.armourDefendPct ?? 100) / 100 +
+      defence.evasion * applies('Evasion') + defence.energyShield * applies('EnergyShield');
+    const armourReduction = armour > 0
+      ? Math.round(100 * armour / (armour + getRuleset('poe2').armourFormulaFactor * damage)) : 0;
+    const reduction = Math.min(90, Math.max(0, baseReduction + armourReduction));
+    const mitigated = damage * (1 - resistance / 100) * (1 - reduction / 100) * takenMult;
+    total += mitigated;
+    selfHitBreakdown.push(`${damage} ${type} × (1 − ${resistance}%) × (1 − ${reduction}%) × ${takenMult} = ${mitigated.toFixed(2)}`);
+  }
+  selfHitBreakdown.push(`Total Sacrificial Flame damage taken per use = ${total.toFixed(2)}`);
+  return { selfHitDamageTaken: Math.round(total * 100) / 100, selfHitBreakdown };
+}
+
 export function computeOffence(
   build: Build,
   globalDb: ModDB,
@@ -330,6 +374,12 @@ export function computeGroupOffence(
   const activeBaseQuality = chosenActiveInst?.quality ?? 0;
   if (build.game === 'poe2') {
     primePoe2ChaosDebuffs(skillDb, groupEnemyDb, baseBuses.enemyDb, activeDef.id);
+    // ActorCondition tags (e.g. Corrupted Cry's penalty against Uniques) query
+    // the enemy actor directly, independently of player condition aliases.
+    const ctx = skillDb.getEvalContext();
+    skillDb.setEvalContext({ ...ctx, actorConditions: {
+      ...ctx.actorConditions, enemy: groupEnemyDb.getEvalContext().conditions,
+    } });
   }
   const globalSkillQualityBonus = Math.max(0, Math.round(baseBuses.playerDb.sum('BASE', 'GemQuality:all')));
 
@@ -1032,6 +1082,33 @@ export function computeGroupOffence(
     flags, kwFlags, groupEnemyDb, activeNameLower,
     effectiveSkillTypeSet, compatibleSupportNames, isAttack, activePowerCharges,
   });
+  if (build.game === 'poe2') {
+    skillDb.setStat('LifeUnreserved', _defence.lifeUnreserved);
+    // PercentStat applies the current-life percentage and rounds up once, before
+    // spell effectiveness. Accept raw points and SkillStatMap's pre-divided
+    // fraction for Blood Nova without modifying shared gem data.
+    for (const [name, mods] of skillDb.entriesByPrefix('Physical')) {
+      if (name !== 'PhysicalMin' && name !== 'PhysicalMax') continue;
+      for (const [i, mod] of mods.entries()) {
+        if (mod.type === 'BASE' && typeof mod.value === 'number' && mod.value > 1 &&
+          mod.tags?.some(tag => tag.type === 'PercentStat' && tag.stat === 'LifeUnreserved' &&
+            tag.percentVar === 'CurrentLifePercentage')) {
+          mods[i] = { ...mod, value: mod.value / 100 };
+        }
+      }
+    }
+    if (activeSkillData?.sandDiskSpawnInterval && activeSkillData.sandDiskHitInterval) {
+      const baseDuration = Number(activeSkillData.duration ?? 0) +
+        skillDb.sum('BASE', ['Duration', 'PrimaryDuration'], flags, kwFlags);
+      const durationStats = ['Duration', 'PrimaryDuration', 'DamagingAilmentDuration'];
+      const duration = baseDuration * (1 + skillDb.sum('INC', durationStats, flags, kwFlags) / 100) *
+        skillDb.more(durationStats, flags, kwFlags);
+      if (duration > 0) {
+        activeSkillData.hitTimeOverride =
+          Number(activeSkillData.sandDiskSpawnInterval) * Number(activeSkillData.sandDiskHitInterval) / duration;
+      }
+    }
+  }
   const effFrenzyCharges = skillDb.getEvalContext().multipliers.FrenzyCharge ?? (build.config.useFrenzyCharges ? build.config.frenzyCharges : 0);
   if (effFrenzyCharges > 0) {
     skillDb.setMultiplier('FrenzyCharge', effFrenzyCharges);
@@ -1195,6 +1272,18 @@ export function computeGroupOffence(
       : Math.max(1, Math.floor((1 + rawExtraProj) * skillDb.more('ProjectileCount', flags, kwFlags)));
   skillDb.setStat('ProjectileCount', projCount);
   skillDb.setMultiplier('ProjectileCount', projCount);
+  if (build.game === 'poe2') {
+    const stagesPerProjectile = skillDb.sum('BASE', 'MaxStagesPerAdditionalProjectile', flags, kwFlags);
+    if (stagesPerProjectile !== 0) {
+      // Crushing Earth and Worldcutter suppress the extra projectiles themselves,
+      // but convert the unrounded bonus into stages before that restriction.
+      const additionalProjectiles = (1 + rawExtraProj) * skillDb.more('ProjectileCount', flags, kwFlags) - 1;
+      const name = `Multiplier:${noSpaceSkill}MaxStages`;
+      skillDb.addMod({ name, type: 'BASE', value: Math.floor(additionalProjectiles * stagesPerProjectile),
+        flags: 0, keywordFlags: 0, source: 'Additional Projectiles' });
+      skillDb.setMultiplier(`${noSpaceSkill}MaxStages`, skillDb.sum('BASE', name, flags, kwFlags));
+    }
+  }
 
   // Kinetic Fusillade Part 1 sequential projectile MORE damage (must apply BEFORE Step E hit damage!)
   if (
@@ -1463,9 +1552,9 @@ export function computeGroupOffence(
     activeNameLower === 'blight of contagion' ||
     activeNameLower === 'blight of atrophy';
   let declaredMaxStages = Math.round(
-    skillDb.sum('BASE', build.game === 'poe1'
-      ? [...skillDb.entriesByPrefix('Multiplier:')].find(([key]) => key.toLowerCase() === `multiplier:${noSpaceSkill}maxstages`.toLowerCase())?.[0] ?? `Multiplier:${noSpaceSkill}MaxStages`
-      : `Multiplier:${noSpaceSkill}MaxStages`) ||
+    (build.game === 'poe1'
+      ? skillDb.sum('BASE', [...skillDb.entriesByPrefix('Multiplier:')].find(([key]) => key.toLowerCase() === `multiplier:${noSpaceSkill}maxstages`.toLowerCase())?.[0] ?? `Multiplier:${noSpaceSkill}MaxStages`)
+      : skillDb.sum('BASE', `Multiplier:${noSpaceSkill}MaxStages`, flags, kwFlags)) ||
       (activeNameLower === 'scorching ray' || activeNameLower === 'scorching ray of immolation' ? 8 : 0) ||
       (activeNameLower === 'vaal flameblast' ? 15 : 0) ||
       (activeNameLower === 'bonestorm' ? 20 : 0),
@@ -1907,6 +1996,34 @@ export function computeGroupOffence(
     weaponStats, usePartOverride, resolvedPartStats, groupMinionDb,
     postUniqueRes, activePowerCharges,
   });
+  let wardCost = 0;
+  let corruptedBlood: number | undefined;
+  let storedUses: number | undefined;
+  if (build.game === 'poe2') {
+    if (!skillDb.flag('HasNoCost', flags, kwFlags)) {
+      const manaShare = skillDb.sum('BASE', 'WardCostAsPercentOfManaCost', flags, kwFlags);
+      const lifeShare = skillDb.sum('BASE', 'WardCostAsPercentOfLifeCost', flags, kwFlags);
+      wardCost = skillDb.sum('BASE', 'WardCost', flags, kwFlags) +
+        Math.round(resolvedManaCost * manaShare / 100) + Math.round(resolvedLifeCost * lifeShare / 100);
+      if (wardCost > 0) skillDb.setStat('WardCost', wardCost);
+    }
+    // Stored cooldown uses increase the initial burst, not the sustained rate.
+    if (activeSkillData?.storedUses !== undefined || activeDef.cooldown || activeSkillData?.cooldown) {
+      storedUses = Number(activeSkillData?.storedUses ?? 1) +
+        skillDb.sum('BASE', 'AdditionalCooldownUses', flags, kwFlags);
+      skillDb.setStat('StoredUses', storedUses);
+    }
+    // Corrupted Blood is an amount per application, independent of DoT DPS.
+    const baseBlood = skillDb.sum('BASE', 'CorruptedBlood', flags, kwFlags);
+    if (baseBlood > 0) {
+      const inc = 1 + skillDb.sum('INC', 'CorruptedBlood', flags, kwFlags) / 100;
+      const more = skillDb.more('CorruptedBlood', flags, kwFlags);
+      const power = skillDb.flag('CorruptedBloodMultiplyByMonsterPower', flags, kwFlags)
+        ? skillDb.override('MonsterPower', flags, kwFlags) ?? (skillDb.sum('BASE', 'MonsterPower', flags, kwFlags) || 20)
+        : 1;
+      corruptedBlood = Math.round(baseBlood * inc * more * power * 1000) / 1000;
+    }
+  }
 
   const hasResolvedPartDmg = Boolean(
     usePartOverride && resolvedPartStats && Object.keys(resolvedPartStats.baseDamage).length > 0,
@@ -2411,6 +2528,27 @@ export function computeGroupOffence(
     }
   }
 
+  const resolveCadence = (weaponBaseCrit = 0, enemyCritBonus = 0, hasDiamondShrine = false) => computeSkillCadence({
+    effectiveSkillTypeSet, activeDef, isNonWeaponAttack, build,
+    isUnarmedConcoction, forceMainHand, mainWeaponStats, isDualWield,
+    offWeaponStats, skillDb, flags, kwFlags,
+    weaponStats, activeSkillData, offHandAttackTimeMs, isShieldOffHandAttack,
+    usePartOverride, resolvedPartStats, activeWeapons, offSlotLabel,
+    isAttack, expandPoe2LocalRunes, mainSlotLabel, compatibleSupportNames,
+    postUniqueRes, specialSkillDmg, activeNameLower, proxyKwFlags,
+    mainGroup, linkedSnipe, linkedSnipeStages, activeCandidates,
+    computeGroupOffence, baseBuses, _defence, uniqueGearResult,
+    activePowerCharges, squireBridgedSupports, preUniqueRes, triggerAttackDef,
+    groupEnemyDb, weaponBaseCrit, enemyCritBonus, hasDiamondShrine,
+    poe2MetaResolution, supportCandidates, socketedRules, groupMinionDb,
+    weaponModFlags, activeLevel, hollowBellInput,
+  });
+  // Rapid Clip and Fresh Clip scale hit damage by the reload cycle. Resolve it
+  // once before hit scaling, retaining the same speed for the DPS calculation.
+  const isPoe2CrossbowNonGrenade = build.game === 'poe2' &&
+    weaponStats?.weaponType === 'Crossbow' && !effectiveSkillTypeSet.has('grenade');
+  const crossbowCadence = isPoe2CrossbowNonGrenade ? resolveCadence() : undefined;
+
   // PoE 1 Explosive Arrow fuse calculation (upstream Data/Skills/act_dex.lua:6701-6750 explosiveArrowFunc)
   // Must run BEFORE Step E (damage/crit) so `ExplosiveArrowStage` and `ExplosiveArrowStageAfterFirst`
   // MORE damage multipliers apply to both explosion hit damage and Ignite DPS.
@@ -2428,21 +2566,7 @@ export function computeGroupOffence(
         baseDur *
         Math.max(0.05, 1 + skillDb.sum('INC', 'Duration', flags, kwFlags) / 100) *
         skillDb.more('Duration', flags, kwFlags);
-      const eaCadence = computeSkillCadence({
-        effectiveSkillTypeSet, activeDef, isNonWeaponAttack, build,
-        isUnarmedConcoction, forceMainHand, mainWeaponStats, isDualWield,
-        offWeaponStats, skillDb, flags, kwFlags,
-        weaponStats, activeSkillData, offHandAttackTimeMs, isShieldOffHandAttack,
-        usePartOverride, resolvedPartStats, activeWeapons, offSlotLabel,
-        isAttack, expandPoe2LocalRunes, mainSlotLabel, compatibleSupportNames,
-        postUniqueRes, specialSkillDmg, activeNameLower, proxyKwFlags,
-        mainGroup, linkedSnipe, linkedSnipeStages, activeCandidates,
-        computeGroupOffence, baseBuses, _defence, uniqueGearResult,
-        activePowerCharges, squireBridgedSupports, preUniqueRes, triggerAttackDef,
-        groupEnemyDb, weaponBaseCrit: 0, enemyCritBonus: 0, hasDiamondShrine: false,
-        poe2MetaResolution, supportCandidates, socketedRules, groupMinionDb,
-        weaponModFlags, activeLevel, hollowBellInput,
-      });
+      const eaCadence = resolveCadence();
       const isTotemEa = (kwFlags & KeywordFlag.Totem) !== 0;
       const eaActiveTotems = isTotemEa
         ? Math.max(
@@ -2522,21 +2646,9 @@ export function computeGroupOffence(
   } = critHitResult;
 
   // Step F: Attack / Cast Speed (with Dual-Wield harmonic APS, Trap/Mine throw times, Cooldowns & CoC)
-  let { speedExact, effCooldown, actionSpeedMult, hollowFormChannel, sustainedFocus, sustainedResonance, baseSkillCooldown, isTrapSkill, isMineSkill, triggerRate, speedBreakdownMeta } = computeSkillCadence({
-    effectiveSkillTypeSet, activeDef, isNonWeaponAttack, build,
-    isUnarmedConcoction, forceMainHand, mainWeaponStats, isDualWield,
-    offWeaponStats, skillDb, flags, kwFlags,
-    weaponStats, activeSkillData, offHandAttackTimeMs, isShieldOffHandAttack,
-    usePartOverride, resolvedPartStats, activeWeapons, offSlotLabel,
-    isAttack, expandPoe2LocalRunes, mainSlotLabel, compatibleSupportNames,
-    postUniqueRes, specialSkillDmg, activeNameLower, proxyKwFlags,
-    mainGroup, linkedSnipe, linkedSnipeStages, activeCandidates,
-    computeGroupOffence, baseBuses, _defence, uniqueGearResult,
-    activePowerCharges, squireBridgedSupports, preUniqueRes, triggerAttackDef,
-    groupEnemyDb, weaponBaseCrit, enemyCritBonus, hasDiamondShrine,
-    poe2MetaResolution, supportCandidates, socketedRules, groupMinionDb,
-    weaponModFlags, activeLevel, hollowBellInput,
-  });
+  let { speedExact, effCooldown, actionSpeedMult, hollowFormChannel, sustainedFocus, sustainedResonance,
+    baseSkillCooldown, isTrapSkill, isMineSkill, triggerRate, triggerRateCap, speedBreakdownMeta } =
+    crossbowCadence ?? resolveCadence(weaponBaseCrit, enemyCritBonus, hasDiamondShrine);
   const speed = Math.round(speedExact * 100) / 100;
 
   // Fist of War cooldown-uptime average multiplier (CalcOffence.lua:2812)
@@ -3009,10 +3121,6 @@ export function computeGroupOffence(
     : 0;
   const reservationDpsMult = 100 / (100 - enemyReservationPct);
 
-  const isPoe2CrossbowNonGrenade =
-    build.game === 'poe2' &&
-    weaponStats?.weaponType === 'Crossbow' &&
-    !effectiveSkillTypeSet.has('grenade');
   const hasHitTimeOverride =
     typeof activeSkillData?.hitTimeOverride === 'number' && activeSkillData.hitTimeOverride > 0;
   const selfCastCooldownDisablesAvg =
@@ -3104,6 +3212,17 @@ export function computeGroupOffence(
             ? `Item (${mainSlotLabel}): ${activeWeapons.main.name}`
             : 'Unarmed Base Damage'
     : `Skill: ${activeDef.name.en}`;
+  // Hit mitigation already floors PoE 2 elemental penetration at zero while
+  // preserving negative resistance. Report only the resistance penetrated so
+  // the numeric summary stays finite for Lua's math.huge and compact sentinels.
+  const dominantType = critHitResult.dominantDamageType;
+  const infinitePenetration = build.game === 'poe2' && includeBreakdowns &&
+    (dominantType === 'Fire' || dominantType === 'Cold' || dominantType === 'Lightning') &&
+    (critHitResult.penetrationByType[dominantType] ?? 0) >= 1e9;
+  if (infinitePenetration) {
+    critHitResult.penetrationByType[dominantType] =
+      Math.max(0, Math.min(75, critHitResult.enemyResistByType[dominantType] ?? 0));
+  }
   const breakdownBundle = includeBreakdowns
     ? buildOffenceBreakdowns({
         build,
@@ -3150,6 +3269,12 @@ export function computeGroupOffence(
       })
     : undefined;
 
+  if (infinitePenetration && breakdownBundle) {
+    const row = breakdownBundle.offenceBreakdowns.find(r => r.label === `${dominantType} Penetration & Enemy Res`);
+    for (const source of row?.sources ?? []) {
+      if (typeof source.value === 'number' && source.value >= 1e9) source.value = '∞';
+    }
+  }
   const isProxySkillForLeech = isTrapSkill || isMineSkill || effectiveSkillTypeSet.has('totem');
   let rawLifeLeechPerSec = 0;
   let rawEsLeechPerSec = 0;
@@ -3222,6 +3347,11 @@ export function computeGroupOffence(
   );
 
   const offenceOutput: CalcOffenceOutput = {
+      ...(corruptedBlood !== undefined ? { corruptedBlood } : {}),
+      ...(wardCost > 0 ? { wardCost } : {}),
+      ...(storedUses !== undefined ? { storedUses } : {}),
+      ...(build.game === 'poe2' && Number(activeSkillData?.fireDamagePerFlame) > 0
+        ? sacrificialFlameHit(skillDb, _defence, Number(activeSkillData?.fireDamagePerFlame)) : {}),
       ...(decaySummary?.hasInteraction ? {
         ...(Number(decaySummary.perSkillInflicted[activeDef.id]) > 0
           ? { decayInflicted: decaySummary.perSkillInflicted[activeDef.id] } : {}),
@@ -3281,6 +3411,7 @@ export function computeGroupOffence(
       totalDps,
       ...(showAverage ? { showAverage: true } : {}),
       ...(triggerRate !== undefined ? { triggerRate } : {}),
+      ...(triggerRateCap !== undefined ? { triggerRateCap } : {}),
       manaCost,
       manaPerSecond,
       energyShieldCost: resolvedEnergyShieldCost,

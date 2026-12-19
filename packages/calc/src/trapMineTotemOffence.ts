@@ -230,6 +230,7 @@ export interface SkillCadenceResult {
   isTrapSkill: boolean;
   isMineSkill: boolean;
   triggerRate: number | undefined;
+  triggerRateCap?: number;
   speedBreakdownMeta: SpeedBreakdownMeta;
 }
 export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResult {
@@ -343,7 +344,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
 
   // PoE 2 Hazards `Chance To Rearm` (`CalcOffence.lua:1647-1650`) & `GrenadeActivateTwice` (`CalcOffence.lua:1281-1284`)
   if (build.game === 'poe2' && skillDb.flag('CanCreateHazards', flags, kwFlags)) {
-    const rearmChance = Math.min(100, Math.max(0, skillDb.sum('BASE', 'HazardRearmChance', flags, kwFlags)));
+    const rearmChance = skillDb.sum('BASE', 'HazardRearmChance', flags, kwFlags);
     if (rearmChance > 0) {
       skillDb.addMod({
         name: 'DPS',
@@ -471,7 +472,9 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
   } else if (isAttack) {
     if (build.game === 'poe2' && Boolean(activeSkillData?.castTimeOverridesAttackTime)) {
       let localWepSpdInc = 0;
-      if (activeWeapons.main) {
+      const override = activeSkillData?.castTimeOverride;
+      const hasOverride = typeof override === 'number' && override > 0;
+      if (!hasOverride && activeWeapons.main) {
         const expMain = expandPoe2LocalRunes
           ? expandPoe2LocalRunes(mainSlotLabel, activeWeapons.main)
           : activeWeapons.main;
@@ -483,7 +486,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
           }
         }
       }
-      const rawCastTimeSec = Math.max(0.001, activeDef.castTime ?? 1);
+      const rawCastTimeSec = hasOverride ? override : Math.max(0.001, activeDef.castTime ?? 1);
       baseTimeSec = rawCastTimeSec / Math.max(0.1, 1 + localWepSpdInc / 100);
       baseSpeedKind = 'cast_override';
       rawBaseSpeed = 1 / rawCastTimeSec;
@@ -571,13 +574,22 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
           (isMineSkill ? skillDb.sum('INC', 'MineLayingSpeed', speedQueryFlags, kwFlags) : 0) +
           (isTrapSkill ? skillDb.sum('INC', 'TrapThrowingSpeed', speedQueryFlags, kwFlags) : 0)) +
     specialSkillDmg.hitRateIncPct;
-  const isPoe2Flicker = build.game === 'poe2' && activeNameLower === 'flicker strike';
-  const additionalFlickerStrikes = isPoe2Flicker
-    ? Math.max(0, skillDb.sum('BASE', 'AdditionalFlickersPerPowerCharge', flags, kwFlags))
-    : 0;
-  const flickerSeqSpeedMult = additionalFlickerStrikes > 0
-    ? (1 + additionalFlickerStrikes) / (1 + additionalFlickerStrikes / 3.85)
-    : 1;
+  // Only strikes after the first use the faster attack time. The charge/flame
+  // multipliers have already been applied by the skill's tagged modifiers.
+  const flameStrikes = build.game === 'poe2'
+    ? skillDb.sum('BASE', 'AdditionalFlickersPerSacrificialFlame', flags, kwFlags) : 0;
+  const isPoe2Flicker = build.game === 'poe2' &&
+    (activeNameLower === 'flicker strike' || activeSkillData?.baseFlickers !== undefined || flameStrikes > 0);
+  let flickerSeqSpeedMult = 1;
+  if (isPoe2Flicker) {
+    const additional = activeNameLower === 'flicker strike'
+      ? skillDb.sum('BASE', 'AdditionalFlickersPerPowerCharge', flags, kwFlags)
+      : Number(activeSkillData?.baseFlickers ?? 1) - 1 + flameStrikes;
+    const repeatSpeed = 1 + Number(activeSkillData?.flickerMoreSpeed ?? 185) / 100;
+    if (additional > 0 && repeatSpeed > 0) {
+      flickerSeqSpeedMult = (1 + additional) / (1 + additional / repeatSpeed);
+    }
+  }
   // Wilma redirects increases/reductions, not more/less cast-speed multipliers.
   const speedMoreQueryFlags = build.game === 'poe1' ? baseSpeedQueryFlags : speedQueryFlags;
   const skillTimeDiv = isAttack
@@ -799,6 +811,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     }
   }
   let triggerRate: number | undefined;
+  let triggerRateCap: number | undefined;
   let triggerKind: SpeedBreakdownMeta['triggerKind'];
   let triggerLabel: string | undefined;
   let triggerLabelZh: string | undefined;
@@ -862,7 +875,8 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
       if (!alreadyVisiting) path.delete(selectedKey);
       if (path.size === 0) supportTriggerPaths.delete(build);
     }
-    speedExact = Math.min(rate, effCooldown ? 1 / roundPoe2Cooldown(effCooldown / recovery) : Infinity);
+    triggerRateCap = effCooldown ? 1 / roundPoe2Cooldown(effCooldown / recovery) : undefined;
+    speedExact = Math.min(rate, triggerRateCap ?? Infinity);
     if (!conditionMet) triggerRate = 0;
     if (rate > 0) {
       triggerRate = speedExact;
@@ -1289,21 +1303,29 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
       100,
       Math.max(0, skillDb.sum('BASE', ['InstantReloadChance', 'CrossbowInstantReloadChance'], flags, kwFlags)),
     );
+    let boltsReloadedPerSecond = 0;
     if (noConsumePct < 100) {
-      const effBolts = crossbowBoltCount / Math.max(0.01, 1 - noConsumePct / 100);
+      const effBolts = crossbowBoltCount / (1 - noConsumePct / 100);
       const reloadInc = skillDb.sum('INC', ['ReloadSpeed', 'Speed'], flags, kwFlags);
       const reloadMore =
         skillDb.more('ReloadSpeed', flags, kwFlags) * skillDb.more('Speed', flags, kwFlags);
       const effReloadSec =
         (crossbowBaseReload / Math.max(0.05, (1 + reloadInc / 100) * reloadMore)) *
         (1 - instantReloadPct / 100);
-      if (effReloadSec > 1e-6) {
-        const totalFiringTime = effBolts / speedExact;
-        speedExact = effBolts / Math.max(0.01, totalFiringTime + effReloadSec);
+      const cycle = effBolts / speedExact + effReloadSec;
+      // An instant reload still reloads the magazine. Infinite ammo never does.
+      boltsReloadedPerSecond = crossbowBoltCount / cycle;
+      if (effReloadSec > 0) {
+        speedExact = effBolts / cycle;
         isCrossbowReloadAdjusted = true;
         crossbowReloadSec = effReloadSec;
         crossbowEffBolts = effBolts;
       }
+    }
+    for (const [window, seconds] of [['Four', 4], ['Eight', 8]] as const) {
+      const name = `Multiplier:BoltsReloadedPast${window}Seconds`;
+      const value = skillDb.override(name, flags, kwFlags) ?? boltsReloadedPerSecond * seconds;
+      skillDb.addMod({ name, type: 'BASE', value, flags: 0, keywordFlags: 0, source: activeDef.name.en });
     }
   }
   // The channel spawns parallel one-use clones. Its clock belongs to the meta
@@ -1446,5 +1468,6 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     ...(zeroSpeedReason ? { zeroSpeedReason } : {}),
     activeSkillName: activeDef.name.en,
   };
-  return { speedExact, effCooldown, actionSpeedMult, hollowFormChannel, sustainedFocus, sustainedResonance, baseSkillCooldown, isTrapSkill, isMineSkill, triggerRate, speedBreakdownMeta };
+  return { speedExact, effCooldown, actionSpeedMult, hollowFormChannel, sustainedFocus, sustainedResonance,
+    baseSkillCooldown, isTrapSkill, isMineSkill, triggerRate, triggerRateCap, speedBreakdownMeta };
 }

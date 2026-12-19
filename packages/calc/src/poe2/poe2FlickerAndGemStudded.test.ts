@@ -8,6 +8,9 @@ import {
   registerGemsData,
 } from '@webpob/data';
 import { calculateBuild } from '../engine.js';
+import { runCalcSetup } from '../calcSetup.js';
+import { runCalcDefence } from '../calcDefence.js';
+import { computeGroupOffence } from '../calcOffence.js';
 import { applyPreStatAscendancyMechanics } from '../ascendancyMods.js';
 import { ModDB } from '../modDb.js';
 import { parseModLines } from '../modParser.js';
@@ -103,11 +106,23 @@ describe('PoE 2 Flicker Strike and Gem Studded sync regressions', () => {
   });
 
   it('uses the Flicker charge sequence ratio without changing single-hit damage', () => {
-    const zero = calculateBuild(flickerBuild(0)).offence;
-    const one = calculateBuild(flickerBuild(1)).offence;
-    const two = calculateBuild(flickerBuild(2)).offence;
-    expect(one.speed / zero.speed).toBeCloseTo(3 / (1 + 2 / 3.85), 1);
-    expect(two.speed / zero.speed).toBeCloseTo(5 / (1 + 4 / 3.85), 1);
+    const sequence = (charges: number) => {
+      const build = flickerBuild(charges);
+      const setup = runCalcSetup(build);
+      const { defence } = runCalcDefence(build, setup);
+      const result = computeGroupOffence(build, {
+        playerDb: setup.db, enemyDb: setup.auraEnemyDb, minionDb: setup.auraMinionDb,
+      }, defence, build.skills[0], setup.uniqueGearResult, setup.activePower);
+      // The sheet rounds speed to two decimals. Trigger rates retain the exact cadence.
+      return { speed: result.triggerSourceRates!.useRate, averageHit: result.offence.averageHit };
+    };
+    const zero = sequence(0);
+    const one = sequence(1);
+    const two = sequence(2);
+    expect(zero.speed).toBeCloseTo(1.25 * 0.5, 8);
+    expect(zero.averageHit).toBeGreaterThan(0);
+    expect(one.speed / zero.speed).toBeCloseTo(3 / (1 + 2 / 2.85), 8);
+    expect(two.speed / zero.speed).toBeCloseTo(5 / (1 + 4 / 2.85), 8);
     expect(one.averageHit).toBeCloseTo(zero.averageHit, 8);
     expect(two.averageHit).toBeCloseTo(zero.averageHit, 8);
   });
