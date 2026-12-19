@@ -36,6 +36,7 @@ import {
 } from '@webpob/core';
 import {
   createDefaultConfig,
+  getAscendancyStartNodeId,
   getBloodlineById,
   getClassesForGame,
   getGemById,
@@ -1626,6 +1627,17 @@ export function xmlToBuild(xml: string): Build {
     }
     if (specStartNodeId && !allocatedNodeIds.includes(specStartNodeId)) {
       allocatedNodeIds = [specStartNodeId, ...allocatedNodeIds];
+    }
+    const specAscStartNodeId =
+      specTree.isOfficialFull && specAscendancyId
+        ? getAscendancyStartNodeId(specTree, specAscendancyId)
+        : undefined;
+    if (
+      specAscStartNodeId !== undefined &&
+      !allocatedNodeIds.includes(specAscStartNodeId) &&
+      allocatedNodeIds.some((id) => specTree.nodes[id]?.ascendancyId)
+    ) {
+      allocatedNodeIds = [...allocatedNodeIds, specAscStartNodeId];
     }
     // Preserve imported order before official tree hydration; membership in this spec is sufficient.
     const specAllocatedSet = new Set([

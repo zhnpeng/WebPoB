@@ -57,9 +57,23 @@ export interface MaxrollPoe2Profile {
   };
 }
 
+export type MaxrollPoe2HistoryNodeRef =
+  | number
+  | {
+      id: number;
+      set?: number;
+    };
+
+export type MaxrollPoe2HistoryEntry =
+  | MaxrollPoe2HistoryNodeRef
+  | {
+      add?: MaxrollPoe2HistoryNodeRef[];
+      remove?: MaxrollPoe2HistoryNodeRef[];
+    };
+
 export interface MaxrollPoe2PassiveVariant {
   name?: string;
-  history?: number[];
+  history?: MaxrollPoe2HistoryEntry[];
   attributes?: Record<string, number>;
   jewels?: Record<string, number | string>;
   masteries?: Record<string, string | number>;
@@ -531,12 +545,114 @@ function convertItem(raw: MaxrollPoe2RawItem, id: string, slot: EquipmentSlotId 
 
 function convertTree(variant: MaxrollPoe2PassiveVariant, title: string, tree: PassiveTreeData,
   classId: string, ascendancyId: string, resolveItem: (id: number | string, slot: EquipmentSlotId | 'Any') => string | undefined): TreeSpec {
-  const validNodes = (ids: number[]): number[] => [...new Set(ids.filter(id => Number.isInteger(id) && id >= 0 && (!tree.isOfficialFull || tree.nodes[id])))];
-  const ws1 = validNodes([...(variant.weaponSet1 ?? []), ...(variant.specialisations?.set1 ?? [])]);
-  const ws2 = validNodes([...(variant.weaponSet2 ?? []), ...(variant.specialisations?.set2 ?? [])]);
-  const ws3 = validNodes([...(variant.weaponSet3 ?? []), ...(variant.specialisations?.set3 ?? [])]);
-  const history = validNodes(variant.history ?? []);
-  const all = new Set([...history, ...ws1, ...ws2, ...ws3]);
+  const isValidNodeId = (id: unknown): id is number =>
+    typeof id === 'number' && Number.isInteger(id) && id >= 0 && (!tree.isOfficialFull || Boolean(tree.nodes[id]));
+  const validNodes = (ids: number[]): number[] => [...new Set(ids.filter(isValidNodeId))];
+
+  const sharedSet = new Set<number>();
+  const ws1Set = new Set<number>();
+  const ws2Set = new Set<number>();
+  const ws3Set = new Set<number>();
+  const orderList: number[] = [];
+
+  const removeFromOrder = (id: number) => {
+    const idx = orderList.indexOf(id);
+    if (idx !== -1) orderList.splice(idx, 1);
+  };
+  const appendToOrder = (id: number) => {
+    if (!orderList.includes(id)) orderList.push(id);
+  };
+  const applyRemove = (ref: MaxrollPoe2HistoryNodeRef) => {
+    if (typeof ref === 'number') {
+      sharedSet.delete(ref);
+      ws1Set.delete(ref);
+      ws2Set.delete(ref);
+      ws3Set.delete(ref);
+      removeFromOrder(ref);
+      return;
+    }
+    if (!ref || typeof ref !== 'object' || typeof ref.id !== 'number') return;
+    if (ref.set === 1) ws1Set.delete(ref.id);
+    else if (ref.set === 2) ws2Set.delete(ref.id);
+    else if (ref.set === 3) ws3Set.delete(ref.id);
+    else {
+      sharedSet.delete(ref.id);
+      ws1Set.delete(ref.id);
+      ws2Set.delete(ref.id);
+      ws3Set.delete(ref.id);
+    }
+    if (!sharedSet.has(ref.id) && !ws1Set.has(ref.id) && !ws2Set.has(ref.id) && !ws3Set.has(ref.id)) {
+      removeFromOrder(ref.id);
+    }
+  };
+  const applyAdd = (ref: MaxrollPoe2HistoryNodeRef) => {
+    if (typeof ref === 'number') {
+      if (!isValidNodeId(ref)) return;
+      ws1Set.delete(ref);
+      ws2Set.delete(ref);
+      ws3Set.delete(ref);
+      sharedSet.add(ref);
+      appendToOrder(ref);
+      return;
+    }
+    if (!ref || typeof ref !== 'object' || !isValidNodeId(ref.id)) return;
+    if (ref.set === 1) {
+      sharedSet.delete(ref.id);
+      ws2Set.delete(ref.id);
+      ws3Set.delete(ref.id);
+      ws1Set.add(ref.id);
+    } else if (ref.set === 2) {
+      sharedSet.delete(ref.id);
+      ws1Set.delete(ref.id);
+      ws3Set.delete(ref.id);
+      ws2Set.add(ref.id);
+    } else if (ref.set === 3) {
+      sharedSet.delete(ref.id);
+      ws1Set.delete(ref.id);
+      ws2Set.delete(ref.id);
+      ws3Set.add(ref.id);
+    } else {
+      ws1Set.delete(ref.id);
+      ws2Set.delete(ref.id);
+      ws3Set.delete(ref.id);
+      sharedSet.add(ref.id);
+    }
+    appendToOrder(ref.id);
+  };
+
+  for (const entry of variant.history ?? []) {
+    if (typeof entry === 'number') {
+      applyAdd(entry);
+    } else if (entry && typeof entry === 'object') {
+      if ('id' in entry && typeof entry.id === 'number') {
+        applyAdd(entry);
+      }
+      if ('remove' in entry && Array.isArray(entry.remove)) {
+        for (const removed of entry.remove) applyRemove(removed);
+      }
+      if ('add' in entry && Array.isArray(entry.add)) {
+        for (const added of entry.add) applyAdd(added);
+      }
+    }
+  }
+
+  for (const id of validNodes([...(variant.weaponSet1 ?? []), ...(variant.specialisations?.set1 ?? [])])) {
+    sharedSet.delete(id);
+    ws1Set.add(id);
+  }
+  for (const id of validNodes([...(variant.weaponSet2 ?? []), ...(variant.specialisations?.set2 ?? [])])) {
+    sharedSet.delete(id);
+    ws2Set.add(id);
+  }
+  for (const id of validNodes([...(variant.weaponSet3 ?? []), ...(variant.specialisations?.set3 ?? [])])) {
+    sharedSet.delete(id);
+    ws3Set.add(id);
+  }
+
+  const ws1 = [...ws1Set];
+  const ws2 = [...ws2Set];
+  const ws3 = [...ws3Set];
+  const all = new Set([...sharedSet, ...ws1, ...ws2, ...ws3]);
   const start = tree.classStartNodeIds[classId];
   const ascStart = getAscendancyStartNodeId(tree, ascendancyId);
   if (start !== undefined && (!tree.isOfficialFull || tree.nodes[start])) all.add(start);
@@ -564,12 +680,13 @@ function convertTree(variant: MaxrollPoe2PassiveVariant, title: string, tree: Pa
   for (const [key, value] of Object.entries(variant.masteries ?? {})) {
     if (all.has(Number(key))) masteryEffects[Number(key)] = String(value);
   }
+  const finalOrder = orderList.filter(id => all.has(id));
   return {
     title, treeVersion: tree.version,
     allocatedNodeIds: [...all].filter(id => !exclusive.has(id)),
     weaponSet1NodeIds: ws1, weaponSet2NodeIds: ws2, weaponSet3NodeIds: ws3,
-    allocationOrder: history.filter(id => tree.nodes[id]?.kind !== 'start' && id !== start && !tree.nodes[id]?.ascendancyId),
-    ascendancyAllocationOrder: history.filter(id => tree.nodes[id]?.ascendancyId && tree.nodes[id]?.kind !== 'start' && id !== ascStart),
+    allocationOrder: finalOrder.filter(id => tree.nodes[id]?.kind !== 'start' && id !== start && !tree.nodes[id]?.ascendancyId),
+    ascendancyAllocationOrder: finalOrder.filter(id => tree.nodes[id]?.ascendancyId && tree.nodes[id]?.kind !== 'start' && id !== ascStart),
     masteryEffects, attributeOverrides, socketedJewels,
   };
 }

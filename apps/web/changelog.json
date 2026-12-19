@@ -6,17 +6,20 @@
       "zh-CN": [
         "全面加固自动保存与草稿恢复体系：将本地自动保存升级为「实时最新恢复槽 + 每 2 分钟历史检查点（最高 60 份，完整覆盖 2 小时编辑记录）」双层机制，并为手动快照、切换前备份与 PoE 1 / PoE 2 各自最新进度提供独立保护配额，彻底避免高频点天赋挤掉历史备份。",
         "修复多标签页、浏览器存储空间受限或离线降级下的潜在丢稿与误覆盖场景：本地缓存异常时优先保留当前标签页草稿，并支持冷启动一键恢复本地数据库草稿；通过分享链接导入构筑后自动清理链接参数，防止刷新时被旧链接覆盖；切换游戏、新建、加载或重置构筑前强制确认备份落盘，历史自定义构筑与武器组天赋不再被误重置。",
-        "完善保存状态提示与离线构筑库可靠性：顶部状态灯与弹窗诚实区分「尚未修改 / 已自动保存 / 降级备份中 / 保存失败」，草稿列表实时刷新，构筑库备份导入增加严格完整性校验并准确汇报成功/跳过/失败数量。"
+        "完善保存状态提示与离线构筑库可靠性：顶部状态灯与弹窗诚实区分「尚未修改 / 已自动保存 / 降级备份中 / 保存失败」，草稿列表实时刷新，构筑库备份导入增加严格完整性校验并准确汇报成功/跳过/失败数量。",
+        "修复 PoE 2 天赋树导入与升华连线显示问题：完整还原 Maxroll 构筑规划器中的洗点步骤与武器组专精天赋，解决部分导入构筑天赋点虚高及武器组天赋丢失的问题；补齐导入构筑中升华中心起点至首层升华天赋的金色连线显示。"
       ],
       "zh-TW": [
         "全面加固自動儲存與草稿還原體系：將本地自動儲存升級為「即時最新還原槽 + 每 2 分鐘歷史檢查點（最高 60 份，完整涵蓋 2 小時編輯紀錄）」雙層機制，並為手動快照、切換前備份與 PoE 1 / PoE 2 各自最新進度提供獨立保護配額，徹底避免高頻點天賦擠掉歷史備份。",
         "修復多分頁、瀏覽器儲存空間受限或離線降級下的潛在遺失與誤覆蓋情境：本地快取異常時優先保留目前分頁草稿，並支援冷啟動一鍵還原本地資料庫草稿；透過分享連結匯入流派後自動清理連結參數，防止重新整理時被舊連結覆蓋；切換遊戲、新建、載入或重設流派前強制確認備份落盤，歷史自訂流派與武器組天賦不再被誤重設。",
-        "完善儲存狀態提示與離線流派庫可靠性：頂部狀態燈與彈窗誠實區分「尚未修改 / 已自動儲存 / 降級備份中 / 儲存失敗」，草稿清單即時重新整理，流派庫備份匯入新增嚴格完整性校驗並準確回報成功／略過／失敗數量。"
+        "完善儲存狀態提示與離線流派庫可靠性：頂部狀態燈與彈窗誠實區分「尚未修改 / 已自動儲存 / 降級備份中 / 儲存失敗」，草稿清單即時重新整理，流派庫備份匯入新增嚴格完整性校驗並準確回報成功／略過／失敗數量。",
+        "修復 PoE 2 天賦樹匯入與昇華連線顯示問題：完整還原 Maxroll 流派規劃器中的洗點步驟與武器組專精天賦，解決部分匯入流派天賦點虛高及武器組天賦遺失的問題；補齊匯入流派中昇華中心起點至首層昇華天賦的金色連線顯示。"
       ],
       "en": [
         "Overhauled auto-save and draft recovery with a two-tier storage design: an in-place Latest Recovery Slot paired with 2-minute Historical Checkpoints (up to 60 checkpoints covering a full 2-hour session) with protected retention for manual snapshots, before-switch backups, and the latest checkpoint of both PoE 1 and PoE 2.",
         "Closed data-loss and overwrite edge cases across multi-tab editing, storage quota fallback, and crash recovery: valid tab drafts are preserved when browser storage is restricted, cold startup offers one-click recovery from durable local database drafts, consumed share URL parameters are stripped after import to prevent reload overwrites, and destructive switches, loads, and resets verify durable backup before replacing your build.",
-        "Improved storage status honesty and Build Library reliability: status indicators and modals clearly distinguish Unmodified, Auto-saved, Fallback Backup, and Save Failed states across all languages; draft lists stay live-synced; and JSON library backup imports strictly validate records and report exact imported, skipped, and failed counts."
+        "Improved storage status honesty and Build Library reliability: status indicators and modals clearly distinguish Unmodified, Auto-saved, Fallback Backup, and Save Failed states across all languages; draft lists stay live-synced; and JSON library backup imports strictly validate records and report exact imported, skipped, and failed counts.",
+        "Fixed PoE 2 passive tree import and ascendancy connector rendering: Maxroll planner imports now accurately replay respec/remove steps and weapon-set specializations (eliminating inflated passive counts and missing weapon-set passives), and imported builds that omit the zero-point ascendancy root node now render gold connector lines from the ascendancy hub to allocated ascendancy passives."
       ]
     }
   },

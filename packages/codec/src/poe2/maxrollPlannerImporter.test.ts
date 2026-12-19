@@ -831,4 +831,63 @@ describe('fetchMaxrollPoe2PlannerBuild', () => {
     expect(build.equipped.Leg).toBe('maxroll_item_leg');
     expect((build.equipped as Record<string, string | undefined>).Chakra).toBe('maxroll_item_chakra');
   });
+
+  it('replays Maxroll history remove, add+remove, weapon-set {id,set}, and empty no-op entries accurately', () => {
+    const res: MaxrollPoe2PlannerResponse = {
+      id: 'history-replay',
+      name: 'Maxroll History Replay',
+      data: JSON.stringify({
+        activeProfile: 0,
+        profiles: [{
+          id: 'midgame',
+          name: 'Midgame',
+          class: 'StrDexFour',
+          ascendancy: 'Duelist2',
+          level: 90,
+          passives: {
+            active: 0,
+            variants: [{
+              name: 'Variant 1',
+              history: [
+                110,
+                111,
+                112,
+                // Respec node 111
+                { remove: [111] },
+                // Weapon set 1 and 2 nodes directly in history
+                { id: 113, set: 1 },
+                { id: 114, set: 2 },
+                // Empty no-op step
+                {},
+                // Combined remove + add (including moving 112 from shared -> set 1, and adding ascendancy 201/202)
+                { remove: [112], add: [{ id: 112, set: 1 }, 201, 202] },
+                // Respec ascendancy 202 and weapon-set node 114
+                { remove: [202, 114] },
+                // Add node 120 via add array
+                { add: [120] },
+              ],
+            }],
+          },
+        }],
+        items: {},
+      }),
+    };
+
+    const build = parseMaxrollPoe2Planner(res, { resolvers });
+    // Shared regular + ascendancy nodes: 100 (start), 110, 120, 200 (asc start), 201
+    expect(build.tree.allocatedNodeIds).toEqual(expect.arrayContaining([100, 110, 120, 200, 201]));
+    // Respecced nodes 111, 114, 202 and weapon-set-moved 112/113 MUST NOT remain in shared allocatedNodeIds
+    expect(build.tree.allocatedNodeIds).not.toContain(111);
+    expect(build.tree.allocatedNodeIds).not.toContain(112);
+    expect(build.tree.allocatedNodeIds).not.toContain(113);
+    expect(build.tree.allocatedNodeIds).not.toContain(114);
+    expect(build.tree.allocatedNodeIds).not.toContain(202);
+    // Weapon Set 1 has 113 & 112; Weapon Set 2 had 114 removed
+    expect(build.tree.weaponSet1NodeIds).toEqual(expect.arrayContaining([113, 112]));
+    expect(build.tree.weaponSet1NodeIds).toHaveLength(2);
+    expect(build.tree.weaponSet2NodeIds).toEqual([]);
+    // Allocation orders exclude removed nodes 111, 114, 202
+    expect(build.tree.allocationOrder).toEqual([110, 113, 112, 120]);
+    expect(build.tree.ascendancyAllocationOrder).toEqual([201]);
+  });
 });
