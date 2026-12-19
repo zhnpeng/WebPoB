@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.52",
+    "date": "2026-12-20",
+    "notes": {
+      "zh-CN": [
+        "新增 PoE 2 官方游戏内 BD 规划器（.build）双向导出与导入：支持直接导出为游戏内规划器可用的 .build 文件（含 1.0 天赋节点与武器组 I/II/III、属性选择、多选升华、传奇珠宝与装备本地化词缀提示、药剂/护符书签及精准技能宝石映射，已通过国服 1.0 客户端实机导入验证），也支持在「导入 / 导出」页上传文件或直接粘贴社区 .build JSON 反向导入构筑。",
+        "修复 PoE 2 1.0 毒气云技能（瓦斯榴弹、瓦斯之箭、毒爆箭、瘟疫齐射、剧毒陷阱、释放毒素）的毒气云分段中毒伤害归零问题：补齐毒气云无需直接击中即可施加中毒的 100% 基础中毒几率，瓦斯榴弹毒气云分段现可正常计入总 DPS 与全技能总 DPS。",
+        "修复多项 PoE 2 1.0 技能计算、导入与主技能切换体验：支持双手剑正常使用默认攻击「剑挥砍」，修复已分配升华天赋技能（如「斗场之血」）在导入后仍重复提示创建技能组的问题，优化角色导入器的主技能自动识别以避开纯增益/常驻技能，并在左侧栏主技能落在 0 DPS 增益技能时新增一键切换输出技能提示，同时大幅优化满树构筑的整体计算速度。"
+      ],
+      "zh-TW": [
+        "新增 PoE 2 官方遊戲內流派規劃器（.build）雙向匯出與匯入：支援直接匯出為遊戲內規劃器可用的 .build 檔案（含 1.0 天賦節點與武器組 I/II/III、屬性選擇、多選昇華、傳奇珠寶與裝備在地化詞綴提示、藥劑／護符書籤與精準技能寶石對應），亦支援於「匯入／匯出」頁上傳檔案或直接貼上社群 .build JSON 反向匯入流派。",
+        "修復 PoE 2 1.0 毒氣雲技能（毒氣擲彈、毒氣箭矢、毒爆箭矢、染疫齊射、劇毒陷阱、毒素釋放）的毒氣雲分段中毒傷害歸零問題：補齊毒氣雲無需直接擊中即可施加中毒的 100% 基礎中毒機率，毒氣擲彈毒氣雲分段現可正常計入總 DPS 與全技能總 DPS。",
+        "修復多項 PoE 2 1.0 技能計算、匯入與主技能切換體驗：支援雙手劍正常使用預設攻擊「劍刃斬」，修復已連結昇華自帶技能（如「競技場之血」）於匯入後仍重複提示建立技能組的問題，最佳化角色匯入器的主技能自動識別以避開純增益／常駐技能，並在左側欄主技能落在 0 DPS 增益技能時新增一鍵切換輸出技能提示，同時大幅提升滿樹流派的整體計算速度。"
+      ],
+      "en": [
+        "Added bidirectional PoE 2 official in-game Build Planner (.build) export and import: export builds directly as ready-to-import .build files (complete with 1.0 passive IDs, Weapon Sets I/II/III, attribute choices, multi-choice ascendancies, localized item/jewel tooltips, flask/charm bookmarks, and accurate skill gem mappings), or import official and community .build files via file upload or direct paste in the Import / Export tab.",
+        "Fixed PoE 2 1.0 Gas Cloud skills (Gas Grenade, Gas Arrow, Poisonburst Arrow, Pestilent Volley, Poison Trap, and Release Toxins) calculating zero Poison DPS on their Gas Cloud / Poison Burst parts by restoring their intrinsic 100% poison-without-hit chance, so Gas Grenade's Gas Cloud now calculates accurately in Total DPS and Full DPS.",
+        "Fixed PoE 2 1.0 skill calculation, import, and main-skill selection issues: enabled Two-Handed Swords for Sword Slash, deduplicated passive/ascendancy granted skills linked by node ID (such as Blood of the Arena), improved character importers to prefer active damaging skills over pure persistent buffs, added a one-click Switch to DPS Skill hint in the sidebar when a 0-DPS buff is selected as main skill, and significantly accelerated full-tree PoE 2 calculations."
+      ]
+    }
+  },
+  {
     "version": "0.9.51",
     "date": "2026-12-19",
     "notes": {
