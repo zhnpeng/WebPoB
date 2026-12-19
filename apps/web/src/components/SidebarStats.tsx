@@ -7,6 +7,7 @@ import { useWebPobStore } from '../store/useWebPobStore';
 import { getDemandedSpirit } from '../utils/combatControls';
 import { computePoe2PassivePoints } from '../utils/poe2/poe2PassivePoints';
 import { formatPoe2SelfHitTooltip } from '../utils/poe2/poe2SelfHitTooltip';
+import { findZeroDpsMainSkillSwitchCandidate, pickBestDpsSkillForActiveWeaponSet } from '../utils/skillsDpsAndSpectre';
 import { formatPoe2PassivePointsTooltip } from './poe2/Poe2PassivePointsBar';
 import { useBuildInspector } from './BuildInspector';
 
@@ -61,13 +62,15 @@ function StatRow({
 }
 
 export function SidebarStats() {
-  const { locale, build, calc, calcReady, calcError, dataLoading, treeRevision, retryCalc, setActiveTab, toggleFlaskActive } = useWebPobStore();
+  const { locale, build, calc, calcReady, calcError, dataLoading, treeRevision, retryCalc, setActiveTab, toggleFlaskActive, transformBuild } = useWebPobStore();
   const ready = calcReady && !dataLoading;
   const inspect = useBuildInspector();
   const { offence, defence } = calc;
   const inspectTitle = uiText(locale, '点击查看构成明细', 'Click to inspect breakdown', '點擊查看構成明細');
   const [diagOpen, setDiagOpen] = useState(true);
   const [copiedStats, setCopiedStats] = useState(false);
+  const [pick, setPick] = useState<{ build: typeof build; status: 'pending' | 'empty' | 'error' } | null>(null);
+  const pickStatus = pick?.build === build ? pick.status : null;
   const diagnostics = useMemo(
     () => (ready ? analyzeBuildDiagnostics(build, calc) : []),
     [build, calc, ready],
@@ -145,6 +148,20 @@ export function SidebarStats() {
     );
   }
 
+  const switchReason = findZeroDpsMainSkillSwitchCandidate(build, offence);
+  const switchToDpsSkill = async () => {
+    setPick({ build, status: 'pending' });
+    try {
+      const best = await pickBestDpsSkillForActiveWeaponSet(build, locale);
+      // Discard the result if the player edited or replaced the build while the worker ran.
+      if (useWebPobStore.getState().build !== build) return;
+      setPick(best ? null : { build, status: 'empty' });
+      if (best) transformBuild(() => best);
+    } catch {
+      setPick({ build, status: 'error' });
+    }
+  };
+
   return (
     <aside className="h-full w-64 lg:w-72 shrink-0 border-r border-[#232838] bg-[#10131b] flex flex-col overflow-y-auto p-3 gap-3 select-none">
       {copiedStats && (
@@ -155,7 +172,7 @@ export function SidebarStats() {
       )}
       {/* Main Skill */}
       <div className="pob-panel rounded-md p-2.5">
-        <div className="flex items-center justify-between gap-2 mb-1.5">
+        <div className="flex items-center justify-between gap-2 mb-1.5 max-md:pr-6">
           <div className="text-[10px] uppercase tracking-wider text-amber-400/90 font-semibold">
             {t(locale, 'sidebar.mainSkill')}
           </div>
@@ -208,6 +225,36 @@ export function SidebarStats() {
             </span>
           )}
         </div>
+        {switchReason && (
+          <div
+            data-testid="sidebar-zero-dps-switch-banner"
+            className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5 rounded border border-amber-400/35 bg-amber-950/25 p-2 text-[11px] leading-snug text-amber-200"
+          >
+            <span className="min-w-0 break-words text-balance">
+              {switchReason === 'inactive-weapon-set'
+                ? uiText(locale, '当前主技能未在当前武器组启用', 'Selected main skill is inactive on this weapon set', '目前主技能未在目前武器組啟用')
+                : uiText(locale, '当前主技能为增益/辅助技能（0 DPS）', 'Selected main skill is a buff/utility skill (0 DPS)', '目前主技能為增益／輔助技能（0 DPS）')}
+            </span>
+            <button
+              type="button"
+              data-testid="sidebar-auto-pick-dps-btn"
+              className="min-w-0 max-w-full rounded border border-emerald-400/40 bg-emerald-500/15 px-2 py-1 font-semibold text-emerald-200 hover:bg-emerald-500/30 cursor-pointer disabled:cursor-wait disabled:opacity-70"
+              onClick={switchToDpsSkill}
+              disabled={pickStatus === 'pending'}
+            >
+              {pickStatus === 'pending'
+                ? uiText(locale, '正在计算…', 'Calculating…', '正在計算…')
+                : uiText(locale, '切换输出技能', 'Switch to DPS Skill', '切換輸出技能')}
+            </button>
+            {(pickStatus === 'empty' || pickStatus === 'error') && (
+              <span role="status" className="min-w-0 break-words">
+                {pickStatus === 'empty'
+                  ? uiText(locale, '其他技能的 DPS 也为 0', 'Other skills also have 0 DPS', '其他技能的 DPS 也為 0')
+                  : uiText(locale, '计算失败，请重试', 'Calculation failed. Please retry.', '計算失敗，請重試')}
+              </span>
+            )}
+          </div>
+        )}
         {offence.fullDps !== undefined && offence.fullDps > 0 && (
           <div className="mt-2 pt-2 border-t border-emerald-500/30 space-y-1">
             <div className="flex items-baseline justify-between">

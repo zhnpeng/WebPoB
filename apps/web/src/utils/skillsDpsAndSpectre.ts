@@ -1,5 +1,5 @@
 import { isSlotActiveForWeaponSet } from '@webpob/core';
-import type { Build, GameId, GemDefinition, GemInstance, Locale } from '@webpob/core';
+import type { Build, CalcOffenceOutput, GameId, GemDefinition, GemInstance, Locale, SkillGroup } from '@webpob/core';
 import {
   animateGuardianPresetsConflict,
   canonicalizePoe1SpectreIdPreservingVariant,
@@ -19,6 +19,86 @@ import {
 } from '@webpob/data';
 import { enumerateGroupActiveSkills, type RankedSupportRecommendation } from '@webpob/calc';
 import { localizeStatLine, localizeText, toSimplifiedZh, uiText } from '@webpob/i18n';
+import { calculateBatchInWorker } from '../workers/calcWorkerClient';
+
+function activeSkillRole(def: GemDefinition): 'utility' | 'damage' | null {
+  if (def.category !== 'active') return null;
+  if (def.isAuraOrBuff) return 'utility';
+  const types = [...def.tags, ...(def.skillTypes ?? [])];
+  // A curse can be a Spell, and a damaging minion can reserve Spirit.
+  if (types.some(t => /^(damage|damageovertime|createsminion)$/i.test(t))) return 'damage';
+  if (types.some(t => /^(curse|appliescurse|hex|mark|guard|banner|meta|activeblock|active_blocking)$/i.test(t))) return 'utility';
+  if (types.some(t => /^(attack|minion|hit)$/i.test(t))) return 'damage';
+  if (types.some(t => /^(buff|persistent|ongoingskill|hasreservation|aura|warcry)$/i.test(t))) return 'utility';
+  return types.some(t => /^spell$/i.test(t)) ? 'damage' : null;
+}
+
+function onCurrentWeaponSet(build: Build, group: SkillGroup): boolean {
+  return isSlotActiveForWeaponSet(group.slot, build.activeWeaponSet, build.game) &&
+    (!group.weaponSets?.length || group.weaponSets.includes(build.activeWeaponSet));
+}
+
+function isAlternativeDamageGroup(build: Build, group: SkillGroup): boolean {
+  return group.id !== build.mainSkillGroupId && group.enabled && onCurrentWeaponSet(build, group) &&
+    group.gems.some(gem => {
+      const def = gem.enabled && getGemById(build.game, gem.gemId, build.tree.treeVersion);
+      return !!def && activeSkillRole(def) === 'damage';
+    });
+}
+
+/** Sidebar render path. Only inspect gem metadata, even for builds with many groups. */
+export function findZeroDpsMainSkillSwitchCandidate(
+  build: Build,
+  offence: CalcOffenceOutput & { dotDps?: number },
+): 'utility' | 'inactive-weapon-set' | null {
+  if (offence.totalDps !== 0 || offence.hitDps > 0 || (offence.impaleDps ?? 0) > 0 ||
+      offence.igniteDps > 0 || offence.bleedDps > 0 || offence.poisonDps > 0 || (offence.dotDps ?? 0) > 0) {
+    return null;
+  }
+  const current = build.skills.find(group => group.id === build.mainSkillGroupId);
+  if (!current?.enabled) return null;
+  const active = onCurrentWeaponSet(build, current);
+  if (active) {
+    // Pure auras can be omitted from the calculator's list of selectable effects.
+    const gems = current.gems.flatMap(gem => {
+      const def = gem.enabled && getGemById(build.game, gem.gemId, build.tree.treeVersion);
+      return def && def.category === 'active' ? [{ gem, def }] : [];
+    });
+    const primary = gems.find(({ gem }) => gem.instanceId === offence.mainSkillGemInstanceId) ??
+      gems[Math.max(0, Math.min(gems.length - 1, (current.mainActiveSkillIndex ?? 1) - 1))];
+    if (!primary || activeSkillRole(primary.def) !== 'utility') return null;
+  }
+  if (!build.skills.some(group => isAlternativeDamageGroup(build, group))) return null;
+  return active ? 'utility' : 'inactive-weapon-set';
+}
+
+/** Unlike the Skills tab's cross-set picker, keep the current weapon set and rank its active effects. */
+export async function pickBestDpsSkillForActiveWeaponSet(build: Build, locale: Locale): Promise<Build | null> {
+  const batch: Array<{ key: string; build: Build }> = [];
+  for (const group of build.skills) {
+    if (!isAlternativeDamageGroup(build, group)) continue;
+    const actives = enumerateGroupActiveSkills(build.game, group, id =>
+      getGemById(build.game, id, build.tree.treeVersion));
+    for (const [index, { def }] of actives.entries()) {
+      if (activeSkillRole(def) !== 'damage') continue;
+      const skills = (group.mainActiveSkillIndex ?? 1) === index + 1
+        ? build.skills
+        : build.skills.map(g => g === group ? { ...g, mainActiveSkillIndex: index + 1 } : g);
+      batch.push({ key: String(batch.length), build: { ...build, mainSkillGroupId: group.id, skills } });
+    }
+  }
+  const outputs = await calculateBatchInWorker(batch, locale);
+  let best: Build | null = null;
+  let bestDps = 0;
+  for (const candidate of batch) {
+    const dps = outputs[candidate.key]?.offence.totalDps ?? 0;
+    if (Number.isFinite(dps) && dps > bestDps) {
+      best = candidate.build;
+      bestDps = dps;
+    }
+  }
+  return best;
+}
 
 export type SpectreSelectorKind = 'poe1-spectre' | 'poe2-spectre' | 'poe2-companion';
 
