@@ -122,7 +122,7 @@ beforeAll(() => {
 describe('PoE 2 1.0 Round 2 — Skills, Weapons & Offence Regressions (A-01..A-08, C-01)', () => {
   describe('A-01: Catalog weaponRequirements, DualWieldOnly & RequiresBothHands enforcement', () => {
     it('resolves weapon requirements from catalog metadata for new 1.0 skills', () => {
-      expect(getPoe2SkillWeaponTypes(gemByNameOrId('Sword Slash'))).toEqual(['One Hand Sword']);
+      expect(getPoe2SkillWeaponTypes(gemByNameOrId('Sword Slash'))).toEqual(['One Hand Sword', 'Two Hand Sword']);
       expect(getPoe2SkillWeaponTypes(gemByNameOrId('Dagger Stab'))).toEqual(['Dagger']);
       expect(getPoe2SkillWeaponTypes(gemByNameOrId('Blade Plunge'))).toEqual(['Two Hand Sword']);
       expect(getPoe2SkillWeaponTypes(gemByNameOrId('Shrapnel Trap'))).toEqual(['Trap']);
@@ -134,6 +134,8 @@ describe('PoE 2 1.0 Round 2 — Skills, Weapons & Offence Regressions (A-01..A-0
       const invalidCases: Array<[string, string | null]> = [
         ['Sword Slash', 'Adherent Bow'],
         ['Sword Slash', 'Akoyan Spear'],
+        ['Sword Slash', 'Bandit Mace'],
+        ['Sword Slash', 'Temple Maul'],
         ['Dagger Stab', 'Claymore'],
         ['Blade Plunge', 'Basket Trap'],
         ['Shrapnel Trap', 'Claymore'],
@@ -147,6 +149,7 @@ describe('PoE 2 1.0 Round 2 — Skills, Weapons & Offence Regressions (A-01..A-0
 
       // Valid single-weapon pairings succeed
       expect(calculateBuild(makeBuild('Sword Slash', 'Kopis')).offence.hitDps).toBeGreaterThan(150);
+      expect(calculateBuild(makeBuild('Sword Slash', 'Flamberge')).offence.hitDps).toBeGreaterThan(150);
       expect(calculateBuild(makeBuild('Dagger Stab', 'Winged Dagger')).offence.hitDps).toBeGreaterThan(150);
       expect(calculateBuild(makeBuild('Blade Plunge', 'Claymore')).offence.hitDps).toBeGreaterThan(50);
       expect(calculateBuild(makeBuild('Shrapnel Trap', 'Basket Trap')).offence.hitDps).toBeGreaterThan(1);

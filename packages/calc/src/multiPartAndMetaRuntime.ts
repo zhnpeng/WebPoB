@@ -469,6 +469,11 @@ export function resolveActiveSkillPartAndStats(
     if (selectedPart.skillData?.showAverage === undefined && partLevelEntry?.skillData?.showAverage === undefined) {
       skillData.showAverage = false;
     }
+    // Poison Trap and Release Toxins export their cloud as the default set.
+    // Its fake hit must not suppress the explosion's real hit.
+    if (gemDef.skillTypes?.includes('CreatesGasCloud') && parts[0]?.skillData?.fakeHit) {
+      skillData.fakeHit = partLevelEntry?.skillData?.fakeHit ?? selectedPart.skillData?.fakeHit ?? false;
+    }
   }
 
   // PoE 1 off-hand shield attacks (Shield Crush, Shield Charge, Divine Blast, Spectral Shield Throw, etc.)

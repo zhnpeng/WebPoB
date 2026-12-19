@@ -426,18 +426,6 @@ export function computeGroupOffence(
         flags: 0, keywordFlags: 0, source: 'Custom nearby Scorch' });
     }
   }
-  // Upstream PoB 2 SkillStatMap.lua:1321-1324 (`display_fake_attack_hit_poison`):
-  // Poison Burst (Poisonburst Arrow part 2) & Poison Cloud (Gas Arrow / Gas Grenade) always poison on hit (100% BASE).
-  if (build.game === 'poe2' && Boolean(activeSkillData?.poisonDurationIsSkillDuration)) {
-    skillDb.addMod({
-      name: 'PoisonChance',
-      type: 'BASE',
-      value: 100,
-      flags: ModFlag.Attack,
-      keywordFlags: 0,
-      source: `Skill: ${activeDef.name.en}`,
-    });
-  }
   // Hybrid Attack+Minion skills (e.g. Dominating Blow / of Inspiring) default to Player Melee Attack in PoB1 (`CalcOffence.lua`)
   const selectedMinion = build.game === 'poe1'
     ? resolvePoe1SelectedMinion(chosenActiveInst, activeLevel, activeSkillData, groupMinionDb, build.level) : undefined;
@@ -3125,9 +3113,14 @@ export function computeGroupOffence(
     build.game === 'poe2' &&
     !effectiveCanHit &&
     spellDotDps + igniteDps + bleedDps + poisonDps + causticGroundDps + burningGroundDps > 0;
+  // The cloud's synthetic attack supplies poison damage but has no average hit to display.
+  // Other fake hits (e.g. Incinerate) still follow their own display mode.
+  const poisonWithoutHitPoe2 = isFakeHitPoe2 && isAttack && poisonDps > 0 &&
+    (effectiveSkillTypeSet.has('createsgascloud') || activeSkillData?.poisonsWithoutHit ||
+      activeSkillData?.poisonDurationIsSkillDuration);
   const showAverage =
     !hollowFormChannel && !sustainedFocus && !sustainedResonance &&
-    !pureNonHitDotPoe2 &&
+    !pureNonHitDotPoe2 && !poisonWithoutHitPoe2 &&
     (Boolean(activeSkillData?.showAverage) || warcryMaxHitShowAvg) &&
     triggerRate === undefined &&
     !isPoe2CrossbowNonGrenade &&
