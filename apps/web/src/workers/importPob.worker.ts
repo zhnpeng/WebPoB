@@ -30,6 +30,7 @@ import {
   loadOfficialGems,
   loadOfficialPoe2MetadataIndex,
   loadOfficialPoe2Runes,
+  loadOfficialPoe2Spectres,
   loadOfficialTree,
   loadOfficialUniques,
 } from '@webpob/data';
@@ -110,6 +111,9 @@ export async function hydrateWorkerCodecData(
     game === 'poe1'
       ? loadOfficialClusterNotables(basePath).catch(() => undefined)
       : loadOfficialPoe2Runes(basePath).catch(() => undefined),
+    game === 'poe2'
+      ? loadOfficialPoe2Spectres(basePath).catch(() => 0)
+      : Promise.resolve(0),
   ]);
 }
 

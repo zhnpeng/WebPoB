@@ -42,11 +42,11 @@ describe('PoE 2 selected minion actors and upstream damage snapshots', () => {
   });
 
   it.each([
-    ['Metadata/Monsters/Quadrilla/QuadrillaBossMinion1', 15, 1 / 1.995],
-    ['Metadata/Monsters/PlagueBringer/PlagueBringer', 5, 1 / 1.755],
-    ['Metadata/Monsters/VaalMonsters/Zealots/VaalZealotDaggersLightning', 5, 1 / 1.245],
-  ])('resolves selected monster %s instead of the summoning gem default', (skillMinion, crit, rate) => {
-    const profile = resolvePoe2MinionProfile({ gemId: 'poe2_summonbeast', skillMinion }, base)!;
+    ['poe2_summonbeast', 'Metadata/Monsters/Quadrilla/QuadrillaBossMinion1', 15, 1 / 1.995],
+    ['poe2_summonbeast', 'Metadata/Monsters/PlagueBringer/PlagueBringer', 5, 1 / 1.755],
+    ['poe2_summonspectre', 'Metadata/Monsters/VaalMonsters/Zealots/VaalZealotDaggersLightning', 5, 1 / 1.245],
+  ])('resolves selected monster %s (%s) instead of the summoning gem default', (gemId, skillMinion, crit, rate) => {
+    const profile = resolvePoe2MinionProfile({ gemId, skillMinion }, base)!;
     expect(profile.critChance).toBe(crit);
     expect(profile.attacksPerSecond).toBeCloseTo(rate);
     expect(profile.poe2MonsterDamage).toBe(true);

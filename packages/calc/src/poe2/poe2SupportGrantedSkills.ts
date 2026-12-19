@@ -1,6 +1,11 @@
 import { ModFlag, type CompiledGemMod, type GameId, type GemDefinition, type GemInstance, type SkillGroup, type DamageType } from '@webpob/core';
 import { canSupportActiveSkill } from '../supportCompatibility.js';
 import { getPoe2SecondaryGrantedEffect, isPoe2MetaGemDefinition } from '../multiPartAndMetaRuntime.js';
+import {
+  isPoe2SpectreOrCompanionGemId,
+  resolveBoundPoe2SummonGemId,
+  resolvePoe2MinionProfile,
+} from './poe2SpectreOffence.js';
 
 interface SupportEffectMetadata {
   compiledMods?: CompiledGemMod[];
@@ -585,13 +590,21 @@ export function enumerateGroupActiveSkills(game: GameId, group: SkillGroup,
   overrideActives?: readonly GroupActiveSkill[],
 ): GroupActiveSkill[] {
   const resolved = group.gems.filter(inst => inst.enabled).flatMap(inst => {
-    const def = lookup(inst.gemId);
+    const effectiveId = game === 'poe2' ? (resolveBoundPoe2SummonGemId(inst) ?? inst.gemId) : inst.gemId;
+    const def = lookup(effectiveId) ?? lookup(inst.gemId);
     return def ? [{ inst, def }] : [];
   });
   const actives: GroupActiveSkill[] = overrideActives
     ? overrideActives.filter(({ def }) => !def.supportContext)
-    : resolved.filter(({ def }) => def.category === 'active' &&
-        !def.supportContext && (game !== 'poe2' || (!def.isAuraOrBuff && !isPoe2MetaGemDefinition(def))));
+    : resolved.filter(({ inst, def }) => {
+        if (def.category !== 'active' || def.supportContext) return false;
+        if (game !== 'poe2') return true;
+        if (isPoe2MetaGemDefinition(def)) return false;
+        if (isPoe2SpectreOrCompanionGemId(inst.gemId)) {
+          return Boolean(resolvePoe2MinionProfile(inst, def.minionBase));
+        }
+        return !def.isAuraOrBuff || Boolean(resolvePoe2MinionProfile(inst, def.minionBase));
+      });
   if (game !== 'poe2') return actives;
   const out: GroupActiveSkill[] = overrideActives ? [...overrideActives] : [];
   if (!overrideActives) {

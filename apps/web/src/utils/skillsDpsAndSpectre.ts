@@ -5,6 +5,7 @@ import {
   canonicalizePoe1SpectreIdPreservingVariant,
   findPoe1AnimateGuardianPreset,
   findSpectreCompanionEntry,
+  getGemById,
   getPoe1AnimateGuardianPresets,
   getPoe1SupportBuffSpectres,
   getSpectreCompanionCatalog,
@@ -16,10 +17,13 @@ import {
   type SpectreCompanionEntry,
   type SpectreCompanionRole,
 } from '@webpob/data';
-import type { RankedSupportRecommendation } from '@webpob/calc';
+import { enumerateGroupActiveSkills, type RankedSupportRecommendation } from '@webpob/calc';
 import { localizeStatLine, localizeText, toSimplifiedZh, uiText } from '@webpob/i18n';
 
 export type SpectreSelectorKind = 'poe1-spectre' | 'poe2-spectre' | 'poe2-companion';
+
+const SPECTRE_COMPANION_NAMESPEC_PREFIX_RE =
+  /^(?:companion|spectre|伴侣|伴侶|伙伴|夥伴|盟友|幽魂|灵体|靈體)\s*[：:]/i;
 
 export function getSpectreSelectorKind(def: GemDefinition): SpectreSelectorKind | null {
   if (def.category !== 'active') return null;
@@ -27,7 +31,7 @@ export function getSpectreSelectorKind(def: GemDefinition): SpectreSelectorKind 
     return 'poe1-spectre';
   }
   if (def.game === 'poe2') {
-    if (def.id === 'poe2_summonspectre') return 'poe2-spectre';
+    if (def.id === 'poe2_summonspectre' || def.id === 'poe2_bindspectre') return 'poe2-spectre';
     if (def.id === 'poe2_tamebeast' || def.id === 'poe2_summonbeast') return 'poe2-companion';
   }
   return null;
@@ -149,7 +153,7 @@ export function resolveSelectedSpectreOrCompanion(
       entry: findSpectreCompanionEntry(build.game, directRaw, gemInst.nameSpec),
     };
   }
-  if (gemInst.nameSpec && /^(?:companion|spectre|伴侣|盟友|幽魂|灵体|靈體)\s*[：:]/i.test(gemInst.nameSpec)) {
+  if (gemInst.nameSpec && SPECTRE_COMPANION_NAMESPEC_PREFIX_RE.test(gemInst.nameSpec)) {
     const byName = findSpectreCompanionEntry(build.game, undefined, gemInst.nameSpec);
     if (byName) return { rawId: byName.id, entry: byName };
   }
@@ -193,30 +197,85 @@ export function applySpectreOrCompanionSelection(
 
   const nextSkills = build.skills.map((group) => {
     if (group.id !== groupId) return group;
-    return {
-      ...group,
-      gems: group.gems.map((gm) => {
-        if (gm.instanceId !== instanceId) return gm;
-        const nextGem: GemInstance = { ...gm };
-        if (!canonicalId) {
-          delete nextGem.skillMinion;
-          if (
-            nextGem.nameSpec &&
-            /^(?:companion|spectre|伴侣|盟友|幽魂|灵体|靈體)\s*[：:]/i.test(nextGem.nameSpec)
-          ) {
-            delete nextGem.nameSpec;
+    const beforeActives =
+      build.game === 'poe2'
+        ? enumerateGroupActiveSkills('poe2', group, (id) => getGemById('poe2', id))
+        : [];
+    const prevSelected =
+      beforeActives.length > 0
+        ? beforeActives[
+            Math.max(0, Math.min(beforeActives.length - 1, (group.mainActiveSkillIndex ?? 1) - 1))
+          ]
+        : undefined;
+    const nextGems = group.gems.map((gm) => {
+      if (gm.instanceId !== instanceId) return gm;
+      const nextGem: GemInstance = { ...gm };
+      if (!canonicalId) {
+        delete nextGem.skillMinion;
+        if (build.game === 'poe2') {
+          delete nextGem.skillMinionSkill;
+          delete nextGem.skillMinionSkillCalcs;
+          delete nextGem.skillIdAttr;
+          delete nextGem.nameSpec;
+          if (nextGem.gemId === 'poe2_summonbeast') {
+            nextGem.gemId = 'poe2_tamebeast';
+          } else if (nextGem.gemId === 'poe2_summonspectre') {
+            nextGem.gemId = 'poe2_bindspectre';
           }
-          return nextGem;
-        }
-        nextGem.skillMinion = canonicalId;
-        if (gm.gemId === 'poe2_summonspectre' && baseEnName) {
-          nextGem.nameSpec = `Spectre: ${baseEnName}`;
-        } else if (gm.gemId === 'poe2_summonbeast' && baseEnName) {
-          nextGem.nameSpec = `Companion: ${baseEnName}`;
+        } else if (nextGem.nameSpec && SPECTRE_COMPANION_NAMESPEC_PREFIX_RE.test(nextGem.nameSpec)) {
+          delete nextGem.nameSpec;
         }
         return nextGem;
-      }),
-    };
+      }
+      const prevRaw = gm.skillMinion?.trim();
+      const prevResolvedId =
+        prevRaw || gm.nameSpec?.trim()
+          ? (findSpectreCompanionEntry(build.game, prevRaw, gm.nameSpec)?.id ?? prevRaw)
+          : undefined;
+      const monsterChanged =
+        !prevResolvedId || prevResolvedId.toLowerCase() !== canonicalId.toLowerCase();
+      nextGem.skillMinion = canonicalId;
+      if (build.game === 'poe2' && monsterChanged) {
+        delete nextGem.skillMinionSkill;
+        delete nextGem.skillMinionSkillCalcs;
+      }
+      if ((gm.gemId === 'poe2_summonspectre' || gm.gemId === 'poe2_bindspectre') && baseEnName) {
+        nextGem.nameSpec = `Spectre: ${baseEnName}`;
+      } else if ((gm.gemId === 'poe2_summonbeast' || gm.gemId === 'poe2_tamebeast') && baseEnName) {
+        nextGem.nameSpec = `Companion: ${baseEnName}`;
+      }
+      return nextGem;
+    });
+    const nextGroup = { ...group, gems: nextGems };
+    if (build.game === 'poe2') {
+      const afterActives = enumerateGroupActiveSkills('poe2', nextGroup, (id) =>
+        getGemById('poe2', id),
+      );
+      if (afterActives.length === 0) {
+        delete nextGroup.mainActiveSkillIndex;
+      } else if (prevSelected) {
+        const remappedIdx = afterActives.findIndex(
+          (a) =>
+            a.inst.instanceId === prevSelected.inst.instanceId &&
+            (a.def.id === prevSelected.def.id || a.inst.instanceId === instanceId),
+        );
+        if (remappedIdx > 0) {
+          nextGroup.mainActiveSkillIndex = remappedIdx + 1;
+        } else if (remappedIdx === 0 || prevSelected.inst.instanceId === instanceId) {
+          delete nextGroup.mainActiveSkillIndex;
+        } else if (
+          nextGroup.mainActiveSkillIndex !== undefined &&
+          nextGroup.mainActiveSkillIndex > afterActives.length
+        ) {
+          if (afterActives.length === 1) {
+            delete nextGroup.mainActiveSkillIndex;
+          } else {
+            nextGroup.mainActiveSkillIndex = afterActives.length;
+          }
+        }
+      }
+    }
+    return nextGroup;
   });
 
   if (build.game !== 'poe1') {
@@ -275,6 +334,37 @@ export function applySpectreOrCompanionSelection(
       ...build.config,
       rawInputs: nextRawInputs,
     },
+  };
+}
+
+/**
+ * Pure `Build -> Build` updater setting the 1-based `skillMinionSkill` index on a Spectre / Companion gem.
+ */
+export function applySpectreOrCompanionSkillSelection(
+  build: Build,
+  groupId: string,
+  instanceId: string,
+  skillIndex: number,
+): Build {
+  const normalized = Number.isFinite(skillIndex) ? Math.floor(skillIndex) : 0;
+  return {
+    ...build,
+    skills: build.skills.map((group) => {
+      if (group.id !== groupId) return group;
+      return {
+        ...group,
+        gems: group.gems.map((gm) => {
+          if (gm.instanceId !== instanceId) return gm;
+          const nextGem: GemInstance = { ...gm };
+          if (normalized >= 1) {
+            nextGem.skillMinionSkill = normalized;
+          } else {
+            delete nextGem.skillMinionSkill;
+          }
+          return nextGem;
+        }),
+      };
+    }),
   };
 }
 

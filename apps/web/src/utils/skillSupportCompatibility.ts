@@ -3,6 +3,7 @@ import {
   canSupportActiveSkill,
   isPoe2LineageSupport,
   parseSupportFamily,
+  resolveBoundPoe2SummonGemId,
   resolveCompatibleSupports,
   type SkillGemDef,
 } from '@webpob/calc';
@@ -136,7 +137,13 @@ export function analyzeSkillGroupSupportStatus(
   }
 
   const allActives = group.gems
-    .map((instance) => ({ instance, def: gemById.get(instance.gemId) }))
+    .map((instance) => {
+      const resolvedId =
+        build.game === 'poe2'
+          ? (resolveBoundPoe2SummonGemId(instance) ?? instance.gemId)
+          : instance.gemId;
+      return { instance, def: gemById.get(resolvedId) ?? gemById.get(instance.gemId) };
+    })
     .filter(
       (entry): entry is { instance: GemInstance; def: GemDefinition } =>
         Boolean(entry.def && entry.def.category === 'active'),

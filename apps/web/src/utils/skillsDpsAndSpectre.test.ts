@@ -140,7 +140,7 @@ describe('SkillsTab Support DPS Sorter & Spectre/Companion UI Helpers', () => {
       searchSpectreCompanionCatalog('poe2', 'Frozen Mandibles', 'damage', 'en')[0]?.id,
     ).toBe('Metadata/Monsters/NettleAnt/NettleAntSummoned');
     expect(
-      searchSpectreCompanionCatalog('poe2', '迅捷光環', 'aura', 'zh-TW')[0]?.id,
+      searchSpectreCompanionCatalog('poe2', '荊棘恐喙鳥', 'damage', 'zh-TW')[0]?.id,
     ).toBe('Metadata/Monsters/StonebackRhoa/BrambleRhoa');
 
     // State update + clear for PoE 1 (syncs rawInputs.spectreIds) and PoE 2 (syncs nameSpec + skillMinion)

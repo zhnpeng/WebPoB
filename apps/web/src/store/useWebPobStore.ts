@@ -38,6 +38,7 @@ import {
   getLatestTreeVersion,
   getSampleBuild,
   getTreeForGame,
+  hasOfficialPoe2SpectresLoaded,
   hasOfficialTreeLoaded,
   isBloodlineAscendancyId,
   isUnallocatablePlaceholderNode,
@@ -52,6 +53,7 @@ import {
   loadOfficialGameConstants,
   loadOfficialPassiveMods,
   loadOfficialPoe2Runes,
+  loadOfficialPoe2Spectres,
   loadOfficialStatMatcher,
   loadOfficialTree,
   loadOfficialUniques,
@@ -1700,9 +1702,15 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
                   manifest,
                 ),
             ),
+            game === 'poe2'
+              ? loadOfficialPoe2Spectres('/data').catch(() => 0)
+              : Promise.resolve(0),
           ]),
         )
-        .then(() => {
+        .then(([, , spectreCount]) => {
+          if (game === 'poe2' && !(spectreCount > 0 && hasOfficialPoe2SpectresLoaded())) {
+            delete codecDataLoaded[game];
+          }
           if (get().build.game === game) {
             set({ treeRevision: get().treeRevision + 1 });
           }
@@ -1730,6 +1738,9 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         game === 'poe2' ? loadOfficialPoe2Runes('/data') : Promise.resolve(null),
       ])
         .then(async () => {
+          if (game === 'poe2' && !hasOfficialPoe2SpectresLoaded()) {
+            delete secondaryLoaded[game];
+          }
           const cur = get().build;
           if (cur.game === game) {
             set({ treeRevision: get().treeRevision + 1 });

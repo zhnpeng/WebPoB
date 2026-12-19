@@ -558,6 +558,11 @@ export function computeGroupOffence(
           flags: 0, keywordFlags: 0, source: 'Chaotic Might' });
       }
     }
+    if (build.game === 'poe2' && !skillDb.flag('MinionAccuracyEqualsAccuracy')) {
+      // PoE 2 (patch 0.3.0+, upstream CalcPerform.lua:1287-1292): minion attacks cannot be evaded unless MinionAccuracyEqualsAccuracy is active.
+      groupMinionDb.addMod({ name: 'CannotBeEvaded', type: 'FLAG', value: true,
+        flags: 0, keywordFlags: 0, source: 'Minion Attacks always hit' });
+    }
     let relicTriggerHitRate: number | undefined;
     if (build.game === 'poe1' && /^poe1_summonholyrelic/.test(activeDef.id) && !evaluatingRelicTrigger) {
       let fastestAttack = 0;

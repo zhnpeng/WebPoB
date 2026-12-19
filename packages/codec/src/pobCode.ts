@@ -36,6 +36,7 @@ import {
 } from '@webpob/core';
 import {
   createDefaultConfig,
+  findSpectreCompanionEntry,
   getAscendancyStartNodeId,
   getBloodlineById,
   getClassesForGame,
@@ -43,6 +44,7 @@ import {
   getGemsForGame,
   getRuleset,
   getTreeForGame,
+  hasOfficialPoe2SpectresLoaded,
   resolveCanonicalPassiveNodeId,
   getSelectedPassiveVariantEffect,
   inferPassiveVariantEffects,
@@ -314,6 +316,130 @@ const POE2_DEFAULT_SKILL_IDS: Record<string, string> = {
   poe2_playerdefaultspearthrow: 'SpearThrowPlayer',
 };
 
+const POE2_SPECTRE_COMPANION_XML_REFS: Readonly<Record<string, { skillId: string; gemId?: string; boundSkillId?: string; boundGemId?: string }>> = {
+  poe2_summonspectre: {
+    skillId: 'BindSpectrePlayer',
+    boundSkillId: 'SummonSpectrePlayer',
+    boundGemId: 'Metadata/Items/Gems/SkillGemSummonSpectre',
+  },
+  poe2_bindspectre: {
+    skillId: 'BindSpectrePlayer',
+    boundSkillId: 'SummonSpectrePlayer',
+    boundGemId: 'Metadata/Items/Gems/SkillGemSummonSpectre',
+  },
+  poe2_summonbeast: {
+    skillId: 'TameBeastPlayer',
+    gemId: 'Metadata/Items/Gems/SkillGemTameBeast',
+    boundSkillId: 'SummonBeastPlayer',
+    boundGemId: 'Metadata/Items/Gems/SkillGemSummonBeast',
+  },
+  poe2_tamebeast: {
+    skillId: 'TameBeastPlayer',
+    gemId: 'Metadata/Items/Gems/SkillGemTameBeast',
+    boundSkillId: 'SummonBeastPlayer',
+    boundGemId: 'Metadata/Items/Gems/SkillGemSummonBeast',
+  },
+};
+
+function resolveExportedMinionId(game: GameId, gm: GemInstance): string | undefined {
+  const direct = gm.skillMinion?.trim();
+  if (direct && !/^(?:none|nil)$/i.test(direct)) return direct;
+  if (
+    game === 'poe2' &&
+    (gm.gemId === 'poe2_summonspectre' ||
+      gm.gemId === 'poe2_bindspectre' ||
+      gm.gemId === 'poe2_summonbeast' ||
+      gm.gemId === 'poe2_tamebeast') &&
+    gm.nameSpec?.trim()
+  ) {
+    return findSpectreCompanionEntry('poe2', undefined, gm.nameSpec)?.id;
+  }
+  return undefined;
+}
+
+function isValidBoundPoe2Summon(gm: GemInstance, resolvedMinionId: string | undefined): boolean {
+  if (!resolvedMinionId) return false;
+  const isCompanion = gm.gemId === 'poe2_summonbeast' || gm.gemId === 'poe2_tamebeast';
+  const entry = findSpectreCompanionEntry('poe2', resolvedMinionId);
+  if (entry) {
+    return isCompanion ? entry.monsterCategory === 'Beast' : true;
+  }
+  // Not in official payload or curated catalog: reject any unresolved ID (including bare tails or lowercase paths)
+  // once the official catalog is loaded, while preserving unresolved bindings until official data is available.
+  return !hasOfficialPoe2SpectresLoaded();
+}
+
+function getPoe2GroupActiveSlots(gems: readonly GemInstance[]): {
+  upstreamSlots: number[];
+  webSlots: number[];
+} {
+  const upstreamSlots: number[] = [];
+  const webSlots: number[] = [];
+  for (let i = 0; i < gems.length; i++) {
+    const gm = gems[i]!;
+    if (!gm.enabled) continue;
+    const def = getGemById('poe2', gm.gemId);
+    if (!def || def.category !== 'active') continue;
+    if (def.skillTypes?.includes('Meta')) {
+      // Upstream PoB2 counts Meta skills (e.g. Blasphemy, Cast on ...) as active slots in displaySkillList,
+      // whereas WebPoB filters Meta wrapper gems out of activeCandidates.
+      upstreamSlots.push(i);
+      continue;
+    }
+    const isSpectre = gm.gemId === 'poe2_summonspectre' || gm.gemId === 'poe2_bindspectre';
+    const isCompanion = gm.gemId === 'poe2_summonbeast' || gm.gemId === 'poe2_tamebeast';
+    if (!isSpectre && !isCompanion) {
+      if (def.isAuraOrBuff && !def.minionBase) continue;
+      upstreamSlots.push(i);
+      webSlots.push(i);
+      continue;
+    }
+    const resolvedId = resolveExportedMinionId('poe2', gm);
+    const hasValidSummon = isValidBoundPoe2Summon(gm, resolvedId);
+    // Upstream PoB2 counts TameBeastPlayer (even unbound) and any valid bound SummonSpectre/SummonBeast,
+    // while unbound BindSpectrePlayer is absent from upstream Data/Skills/.
+    if (isCompanion || hasValidSummon) {
+      upstreamSlots.push(i);
+    }
+    if (hasValidSummon) {
+      webSlots.push(i);
+    }
+  }
+  return { upstreamSlots, webSlots };
+}
+
+/**
+ * Translates PoE 2 `mainActiveSkill` indices between WebPoB's filtered active list
+ * (which skips Meta gems and unbound/invalid Spectre & Companion gems) and upstream PoB2's XML active list
+ * (where Meta gems and unbound `TameBeastPlayer` occupy active slots while unbound `BindSpectrePlayer` does not).
+ */
+function translatePoe2GroupMainActiveIndex(
+  gems: readonly GemInstance[],
+  index: number,
+  direction: 'toXml' | 'fromXml',
+): number {
+  const safeIndex = Number.isFinite(index) && index >= 1 ? Math.floor(index) : 1;
+  const { upstreamSlots, webSlots } = getPoe2GroupActiveSlots(gems);
+  if (upstreamSlots.length === webSlots.length || webSlots.length === 0) {
+    return safeIndex;
+  }
+  const delta = upstreamSlots.length - webSlots.length;
+  if (direction === 'toXml') {
+    if (safeIndex > webSlots.length) {
+      return Math.max(1, safeIndex + delta);
+    }
+    const gemIdx = webSlots[safeIndex - 1]!;
+    const upstreamPos = upstreamSlots.indexOf(gemIdx);
+    return upstreamPos >= 0 ? upstreamPos + 1 : safeIndex;
+  }
+  if (safeIndex > upstreamSlots.length) {
+    return Math.max(1, safeIndex - delta);
+  }
+  const gemIdx = upstreamSlots[safeIndex - 1]!;
+  const webPos = webSlots.indexOf(gemIdx);
+  return webPos >= 0 ? webPos + 1 : 1;
+}
+
 /** Desktop PoB ignores our Override extension, but accepts additive custom modifiers. */
 function exportPoe2NodeOverrideMods(build: Build): string[] {
   const spec = build.tree;
@@ -364,10 +490,38 @@ function stripPoe2NodeOverrideMods(text: string, overrides: TreeSpec['nodeOverri
 /** Serializes a build into official Path of Building XML for its game. */
 export function buildToPobXml(build: Build): string {
   const rootTag = build.game === 'poe2' ? 'PathOfBuilding2' : 'PathOfBuilding';
-  const mainIdx = Math.max(
+  let mainIdx = Math.max(
     1,
     build.skills.findIndex((s) => s.id === build.mainSkillGroupId) + 1,
   );
+  if (build.game === 'poe2') {
+    const chosenGrp = build.skills[mainIdx - 1];
+    const isEligibleWeaponSet = (grp: SkillGroup): boolean =>
+      !grp.weaponSets || grp.weaponSets.includes(build.activeWeaponSet);
+    const hasOnlyInactiveOrInvalidPoe2Summons = (grp: SkillGroup | undefined): boolean => {
+      if (!grp) return false;
+      const hasSummonGem = grp.gems.some(
+        (gm) =>
+          gm.gemId === 'poe2_summonspectre' ||
+          gm.gemId === 'poe2_bindspectre' ||
+          gm.gemId === 'poe2_summonbeast' ||
+          gm.gemId === 'poe2_tamebeast',
+      );
+      if (!hasSummonGem) return false;
+      return getPoe2GroupActiveSlots(grp.gems).webSlots.length === 0;
+    };
+    if (hasOnlyInactiveOrInvalidPoe2Summons(chosenGrp)) {
+      const fallbackIdx = build.skills.findIndex(
+        (grp) =>
+          grp.enabled &&
+          isEligibleWeaponSet(grp) &&
+          getPoe2GroupActiveSlots(grp.gems).webSlots.length > 0,
+      );
+      if (fallbackIdx >= 0) {
+        mainIdx = fallbackIdx + 1;
+      }
+    }
+  }
   const gemsCatalog = getGemsForGame(build.game);
   const tree = getTreeForGame(build.game);
   const targetVersion = build.game === 'poe2' ? '0_1' : '3_0';
@@ -377,40 +531,80 @@ export function buildToPobXml(build: Build): string {
   lines.push(`<${rootTag}>`);
 
   // <Build>
-  const rawSpectreIds = build.config.rawInputs?.spectreIds;
-  const spectreIdsToWrite =
-    typeof rawSpectreIds === 'string' && rawSpectreIds.trim().length > 0
-      ? rawSpectreIds
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean)
-      : [];
-  const beastCompanionIdsToWrite: string[] = [];
   const allSkillGroupsForBuildBank = [
     ...build.skills,
     ...(build.skillSets?.flatMap((ss) => ss.skills) ?? []),
   ];
+  const activeSpectreIds: string[] = [];
+  const activeBeastCompanionIds: string[] = [];
   for (const grp of allSkillGroupsForBuildBank) {
     for (const gm of grp.gems) {
-      const mid = gm.skillMinion?.trim();
-      if (!mid || /^(?:none|nil)$/i.test(mid)) continue;
+      const mid = resolveExportedMinionId(build.game, gm);
+      if (!mid) continue;
+      if (build.game === 'poe2' && !isValidBoundPoe2Summon(gm, mid)) continue;
       if (
         (build.game === 'poe1' && /^poe1_raisespectre/i.test(gm.gemId)) ||
-        (build.game === 'poe2' && gm.gemId === 'poe2_summonspectre')
+        (build.game === 'poe2' && (gm.gemId === 'poe2_summonspectre' || gm.gemId === 'poe2_bindspectre'))
       ) {
-        if (!spectreIdsToWrite.includes(mid)) {
-          spectreIdsToWrite.push(mid);
+        if (!activeSpectreIds.includes(mid)) {
+          activeSpectreIds.push(mid);
         }
       } else if (
         build.game === 'poe2' &&
         (gm.gemId === 'poe2_summonbeast' || gm.gemId === 'poe2_tamebeast')
       ) {
-        if (!beastCompanionIdsToWrite.includes(mid)) {
-          beastCompanionIdsToWrite.push(mid);
+        if (!activeBeastCompanionIds.includes(mid)) {
+          activeBeastCompanionIds.push(mid);
         }
       }
     }
   }
+  const mergeCappedMinionIds = (rawCsv: unknown, activeIds: readonly string[]): string[] => {
+    const banked =
+      typeof rawCsv === 'string' && rawCsv.trim().length > 0
+        ? rawCsv
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [];
+    const merged: string[] = [];
+    const seen = new Set<string>();
+    for (const id of banked) {
+      if (!seen.has(id)) {
+        seen.add(id);
+        merged.push(id);
+      }
+    }
+    for (const id of activeIds) {
+      if (!seen.has(id)) {
+        seen.add(id);
+        merged.push(id);
+      }
+    }
+    if (merged.length <= MAX_XML_MINION_IDS) return merged;
+    const capped: string[] = [];
+    const cappedSet = new Set<string>();
+    for (const id of activeIds) {
+      if (capped.length >= MAX_XML_MINION_IDS) break;
+      if (!cappedSet.has(id)) {
+        cappedSet.add(id);
+        capped.push(id);
+      }
+    }
+    for (const id of banked) {
+      if (capped.length >= MAX_XML_MINION_IDS) break;
+      if (!cappedSet.has(id)) {
+        cappedSet.add(id);
+        capped.push(id);
+      }
+    }
+    return capped;
+  };
+  const spectreIdsToWrite = mergeCappedMinionIds(build.config.rawInputs?.spectreIds, activeSpectreIds);
+  const beastCompanionIdsToWrite = mergeCappedMinionIds(
+    build.config.rawInputs?.beastCompanionIds,
+    activeBeastCompanionIds,
+  );
   const buildSecondaryBloodline =
     build.game === 'poe1' ? getBloodlineById(build.secondaryAscendancyId) : undefined;
   const secondaryAscBuildAttr = buildSecondaryBloodline
@@ -613,7 +807,11 @@ export function buildToPobXml(build: Build): string {
         build.game === 'poe2' && sets !== undefined
           ? ` set1="${sets.includes(1)}" set2="${sets.includes(2)}" set3="${sets.includes(3)}"`
           : '';
-      const mainActive = group.mainActiveSkillIndex ?? 1;
+      const rawMainActive = group.mainActiveSkillIndex ?? 1;
+      const mainActive =
+        build.game === 'poe2'
+          ? translatePoe2GroupMainActiveIndex(group.gems, rawMainActive, 'toXml')
+          : rawMainActive;
       const fullDpsAttr = group.includeInFullDps ? ' includeInFullDPS="true"' : '';
       const groupPartAttr =
         group.skillPart !== undefined && group.skillPart >= 1
@@ -629,12 +827,28 @@ export function buildToPobXml(build: Build): string {
       );
       for (const gem of group.gems) {
         const def = gemsCatalog.find((g) => g.id === gem.gemId);
+        const resolvedMinionId = resolveExportedMinionId(build.game, gem);
+        const spectreCompanionXmlRef =
+          build.game === 'poe2' ? POE2_SPECTRE_COMPANION_XML_REFS[gem.gemId] : undefined;
+        const hasBoundMinion =
+          build.game === 'poe2' && spectreCompanionXmlRef
+            ? isValidBoundPoe2Summon(gem, resolvedMinionId)
+            : Boolean(resolvedMinionId);
+        const unboundPoe2SummonNameSpec =
+          spectreCompanionXmlRef && !hasBoundMinion
+            ? gem.gemId === 'poe2_summonbeast' || gem.gemId === 'poe2_tamebeast'
+              ? 'Tame Beast'
+              : 'Bind Spectre'
+            : undefined;
         const nameSpec =
-          gem.nameSpec && /^(?:companion|spectre|伴侣|幽魂)\s*[：:]/i.test(gem.nameSpec)
+          unboundPoe2SummonNameSpec ??
+          (gem.nameSpec &&
+          (/^(?:companion|spectre|伴侣|伴侶|盟友|伙伴|夥伴|幽魂|灵体|靈體)\s*[：:]/i.test(gem.nameSpec) ||
+            (build.game === 'poe2' && gem.gemId === 'poe2_bindspectre' && Boolean(gem.nameSpec.trim())))
             ? gem.nameSpec
             : def
               ? def.name.en.replace(/\s+Support$/i, '')
-              : gem.gemId;
+              : gem.gemId);
         const countAttr = (gem.count && gem.count > 1 ? ` count="${gem.count}"` : '') +
           (gem.noReservation !== undefined ? ` noReservation="${gem.noReservation}"` : '');
         const gemPartAttr =
@@ -650,10 +864,14 @@ export function buildToPobXml(build: Build): string {
             ? ` skillStageCount="${gem.stageCount}"`
             : '';
         const gemSkillMinionAttr =
-          gem.skillMinion ? ` skillMinion="${escapeXml(gem.skillMinion)}"` : '';
+          resolvedMinionId ? ` skillMinion="${escapeXml(resolvedMinionId)}"` : '';
         const gemSkillMinionSkillAttr =
           gem.skillMinionSkill !== undefined && gem.skillMinionSkill >= 1
             ? ` skillMinionSkill="${gem.skillMinionSkill}"`
+            : '';
+        const gemSkillMinionSkillCalcsAttr =
+          gem.skillMinionSkillCalcs !== undefined && gem.skillMinionSkillCalcs >= 1
+            ? ` skillMinionSkillCalcs="${gem.skillMinionSkillCalcs}"`
             : '';
         const gemSkillMinionItemSetAttr = gem.skillMinionItemSet
           ? ` skillMinionItemSet="${escapeXml(gem.skillMinionItemSet)}"` : '';
@@ -668,6 +886,16 @@ export function buildToPobXml(build: Build): string {
             [...candidates].sort((a, b) => a.length - b.length)[0]
           );
         };
+        const spectreResolvedSkillId = spectreCompanionXmlRef
+          ? hasBoundMinion && spectreCompanionXmlRef.boundSkillId
+            ? spectreCompanionXmlRef.boundSkillId
+            : spectreCompanionXmlRef.skillId
+          : undefined;
+        const spectreResolvedGemId = spectreCompanionXmlRef
+          ? hasBoundMinion && spectreCompanionXmlRef.boundGemId
+            ? spectreCompanionXmlRef.boundGemId
+            : spectreCompanionXmlRef.gemId
+          : undefined;
         const isPoe2InnateOrItemSkill =
           build.game === 'poe2' &&
           (gem.gemId.startsWith('poe2_playerdefault') ||
@@ -675,15 +903,23 @@ export function buildToPobXml(build: Build): string {
             (def?.category !== 'support' && group.source?.startsWith('Item:')) ||
             Boolean(def?.category !== 'support' && def?.color === 'white' && def.tags?.includes('shapeshift')) ||
             Boolean(def && def.category !== 'support' && def.uncutTier === undefined && def.gemType !== undefined));
-        const exportedSkillId = gem.skillIdAttr || (isPoe2InnateOrItemSkill
-          ? resolveCanonicalPoe2SkillId(gem.gemId, def?.altIds)
-          : undefined);
+        const exportedSkillId = spectreCompanionXmlRef
+          ? spectreResolvedSkillId
+          : gem.skillIdAttr ||
+            (isPoe2InnateOrItemSkill
+              ? resolveCanonicalPoe2SkillId(gem.gemId, def?.altIds)
+              : undefined);
         const omitInternalGemId = Boolean(
           exportedSkillId &&
-          isPoe2InnateOrItemSkill &&
-          !/^(?:companion|spectre|伴侣|幽魂)\s*[：:]/i.test(nameSpec),
+          (Boolean(spectreCompanionXmlRef) || isPoe2InnateOrItemSkill),
         );
-        const gemIdAttr = omitInternalGemId ? '' : ` gemId="${escapeXml(gem.gemId)}"`;
+        const gemIdAttr = spectreCompanionXmlRef
+          ? spectreResolvedGemId
+            ? ` gemId="${escapeXml(spectreResolvedGemId)}"`
+            : ''
+          : omitInternalGemId
+            ? ''
+            : ` gemId="${escapeXml(gem.gemId)}"`;
         const gemSkillIdAttr = exportedSkillId ? ` skillId="${escapeXml(exportedSkillId)}"` : '';
         const gemCorrupted = gem.corrupted;
         const gemCorruptedAttr =
@@ -698,7 +934,7 @@ export function buildToPobXml(build: Build): string {
             ? ` corruptLevel="${gem.corruptLevel}"`
             : '';
         lines.push(
-          `        <Gem${gemIdAttr}${gemSkillIdAttr}${gem.fromItem ? ' fromItem="true"' : ''} nameSpec="${escapeXml(nameSpec)}" level="${xmlBaseLevel}"${corruptLevelAttr} quality="${gem.quality}" enabled="${gem.enabled}"${gemCorruptedAttr}${countAttr}${gem.mineCount !== undefined ? ` skillMineCount="${gem.mineCount}"` : ''}${gemPartAttr}${gemStatSetAttr}${gemStageCountAttr}${gemSkillMinionAttr}${gemSkillMinionSkillAttr}${gemSkillMinionItemSetAttr}${global1Attr}${global2Attr} />`,
+          `        <Gem${gemIdAttr}${gemSkillIdAttr}${gem.fromItem ? ' fromItem="true"' : ''} nameSpec="${escapeXml(nameSpec)}" level="${xmlBaseLevel}"${corruptLevelAttr} quality="${gem.quality}" enabled="${gem.enabled}"${gemCorruptedAttr}${countAttr}${gem.mineCount !== undefined ? ` skillMineCount="${gem.mineCount}"` : ''}${gemPartAttr}${gemStatSetAttr}${gemStageCountAttr}${gemSkillMinionAttr}${gemSkillMinionSkillAttr}${gemSkillMinionSkillCalcsAttr}${gemSkillMinionItemSetAttr}${global1Attr}${global2Attr} />`,
         );
       }
       lines.push(`      </Skill>`);
@@ -1137,6 +1373,26 @@ function parsePositiveIntAttr(raw: string | undefined): number | undefined {
   return Number.isFinite(n) && n >= 1 ? Math.round(n) : undefined;
 }
 
+const POE2_EXPLICIT_SPECTRE_COMPANION_REF_MAP: Readonly<Record<string, string>> = {
+  summonspectreplayer: 'poe2_summonspectre',
+  skillgemsummonspectre: 'poe2_summonspectre',
+  'metadata/items/gems/skillgemsummonspectre': 'poe2_summonspectre',
+  poe2_summonspectre: 'poe2_summonspectre',
+  bindspectreplayer: 'poe2_bindspectre',
+  skillgembindspectre: 'poe2_bindspectre',
+  'metadata/items/gems/skillgembindspectre': 'poe2_bindspectre',
+  poe2_bindspectre: 'poe2_bindspectre',
+  summonbeastplayer: 'poe2_summonbeast',
+  skillgemsummonbeast: 'poe2_summonbeast',
+  'metadata/items/gems/skillgemsummonbeast': 'poe2_summonbeast',
+  poe2_summonbeast: 'poe2_summonbeast',
+  tamebeastplayer: 'poe2_tamebeast',
+  skillgemtamebeast: 'poe2_tamebeast',
+  'metadata/items/gems/skillgemtamebeast': 'poe2_tamebeast',
+  'metadata/items/gem/skillgemtamebeast': 'poe2_tamebeast',
+  poe2_tamebeast: 'poe2_tamebeast',
+};
+
 function matchGemId(
   game: GameId,
   rawGemId?: string,
@@ -1144,6 +1400,23 @@ function matchGemId(
   rawSkillId?: string,
   rawVariantId?: string,
 ): string | null {
+  if (game === 'poe2') {
+    const skillKey = rawSkillId?.trim().toLowerCase();
+    if (skillKey && POE2_EXPLICIT_SPECTRE_COMPANION_REF_MAP[skillKey]) {
+      return POE2_EXPLICIT_SPECTRE_COMPANION_REF_MAP[skillKey]!;
+    }
+    const variantKey = rawVariantId?.trim().toLowerCase();
+    if (!skillKey && variantKey) {
+      if (variantKey === 'tamebeast') return 'poe2_tamebeast';
+      if (variantKey === 'summonbeast') return 'poe2_summonbeast';
+      if (variantKey === 'bindspectre') return 'poe2_bindspectre';
+      if (variantKey === 'summonspectre') return 'poe2_summonspectre';
+    }
+    const gemKey = rawGemId?.trim().toLowerCase();
+    if (!skillKey && gemKey && POE2_EXPLICIT_SPECTRE_COMPANION_REF_MAP[gemKey]) {
+      return POE2_EXPLICIT_SPECTRE_COMPANION_REF_MAP[gemKey]!;
+    }
+  }
   return (
     resolveGemFromPobRef(game, {
       gemId: rawGemId,
@@ -1874,8 +2147,11 @@ export function xmlToBuild(xml: string): Build {
                 ? gAttrs.skillMinionCalcs
                 : undefined;
           const gemSkillMinionSkill =
-            parsePositiveIntAttr(gAttrs.skillMinionSkill) ??
-            parsePositiveIntAttr(gAttrs.skillMinionSkillCalcs);
+            game === 'poe1'
+              ? (parsePositiveIntAttr(gAttrs.skillMinionSkill) ??
+                parsePositiveIntAttr(gAttrs.skillMinionSkillCalcs))
+              : parsePositiveIntAttr(gAttrs.skillMinionSkill);
+          const gemSkillMinionSkillCalcs = parsePositiveIntAttr(gAttrs.skillMinionSkillCalcs);
           gems.push({
             instanceId: `${prefix}_g_${groupCounter}_${gemCounter++}`,
             gemId: matchedId,
@@ -1887,6 +2163,9 @@ export function xmlToBuild(xml: string): Build {
             ...(gAttrs.noReservation !== undefined ? { noReservation: gAttrs.noReservation === 'true' } : {}),
             ...(gemSkillMinion ? { skillMinion: gemSkillMinion } : {}),
             ...(gemSkillMinionSkill !== undefined ? { skillMinionSkill: gemSkillMinionSkill } : {}),
+            ...(gemSkillMinionSkillCalcs !== undefined
+              ? { skillMinionSkillCalcs: gemSkillMinionSkillCalcs }
+              : {}),
             ...(gAttrs.skillMinionItemSet && gAttrs.skillMinionItemSet !== 'nil'
               ? { skillMinionItemSet: gAttrs.skillMinionItemSet } : {}),
             ...(gAttrs.nameSpec ? { nameSpec: gAttrs.nameSpec } : {}),
@@ -2080,6 +2359,10 @@ export function xmlToBuild(xml: string): Build {
         if (resolvedMineCount !== undefined) {
           groupMineCounts.set(groupId, resolvedMineCount);
         }
+        const translatedMainActive =
+          game === 'poe2' && Number.isFinite(mainActiveRaw) && mainActiveRaw >= 1
+            ? translatePoe2GroupMainActiveIndex(gems, mainActiveRaw, 'fromXml')
+            : mainActiveRaw;
         parsed.push({
           id: groupId,
           label: attrs.label || `Skill Group ${groupCounter}`,
@@ -2087,7 +2370,9 @@ export function xmlToBuild(xml: string): Build {
           ...(attrs.includeInFullDPS === 'true' ? { includeInFullDps: true } : {}),
           slot: attrs.slot as EquipmentSlotId | undefined,
           weaponSets,
-          ...(Number.isFinite(mainActiveRaw) && mainActiveRaw > 1 ? { mainActiveSkillIndex: mainActiveRaw } : {}),
+          ...(Number.isFinite(translatedMainActive) && translatedMainActive > 1
+            ? { mainActiveSkillIndex: translatedMainActive }
+            : {}),
           ...(groupSkillPart !== undefined ? { skillPart: groupSkillPart } : {}),
           ...(groupStatSetIndex !== undefined ? { statSetIndex: groupStatSetIndex } : {}),
           ...(groupStageCount !== undefined ? { stageCount: groupStageCount } : {}),
@@ -2249,10 +2534,14 @@ export function xmlToBuild(xml: string): Build {
   const questCustomModLines: string[] = [...activeSpecPhreciaModLines];
   const rawInputs: Record<string, boolean | number | string> = {};
   const spectreIdSet = new Set<string>();
+  const beastIdSet = new Set<string>();
   const buildSectionMatch = trimmedXml.match(/<Build\b[^>]*>([\s\S]*?)<\/Build>/i);
   const spectreSearchBlocks = [
     ...(buildSectionMatch ? [buildSectionMatch[1]!] : []),
     ...Array.from(trimmedXml.matchAll(/<Spectres\b[^>]*>([\s\S]*?)<\/Spectres>/gi), (m) => m[1]!),
+    ...(game === 'poe2'
+      ? Array.from(trimmedXml.matchAll(/<BeastCompanions\b[^>]*>([\s\S]*?)<\/BeastCompanions>/gi), (m) => m[1]!)
+      : []),
   ];
   for (const sBlock of spectreSearchBlocks) {
     const spRegex = /<Spectre\b([^>]*)\/?>/gi;
@@ -2270,7 +2559,6 @@ export function xmlToBuild(xml: string): Build {
     if (game === 'poe2') {
       const bcRegex = /<BeastCompanion\b([^>]*)\/?>/gi;
       let bcm: RegExpExecArray | null;
-      const beastIdSet = new Set<string>();
       while ((bcm = bcRegex.exec(sBlock)) !== null) {
         const bcAttrs = parseAttributes(bcm[1]!);
         const bid = bcAttrs.id?.trim();
@@ -2281,15 +2569,15 @@ export function xmlToBuild(xml: string): Build {
           beastIdSet.add(bid);
         }
       }
-      if (beastIdSet.size > 0) {
-        // Store the `<Build><BeastCompanion>` bank in `rawInputs.beastCompanionIds` without
-        // overwriting unconfigured `SummonBeast` / `TameBeast` gems whose `skillMinion` was intentionally unset.
-        rawInputs.beastCompanionIds = [...beastIdSet].join(',');
-      }
     }
   }
   if (spectreIdSet.size > 0) {
     rawInputs.spectreIds = [...spectreIdSet].join(',');
+  }
+  if (game === 'poe2' && beastIdSet.size > 0) {
+    // Store the `<Build><BeastCompanion>` bank in `rawInputs.beastCompanionIds` without
+    // overwriting unconfigured `SummonBeast` / `TameBeast` gems whose `skillMinion` was intentionally unset.
+    rawInputs.beastCompanionIds = [...beastIdSet].join(',');
   }
   const decodeCustomModString = (raw: string): string =>
     raw

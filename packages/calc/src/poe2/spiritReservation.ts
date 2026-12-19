@@ -1,11 +1,12 @@
 import { hasPoe2AdditionalWeaponSet } from './weaponSets.js';
+import { resolveBoundPoe2SummonGemId } from './poe2SpectreOffence.js';
 import {
   ALL_WEAPON_SETS, getWeaponSetNodeIds, getWeaponSetForSlot, getWeaponSlotsForSet,
   isOffHandWeaponSlot, isSlotActiveForWeaponSet,
   type Build, type GemDefinition, type GemInstance, type SkillGroup,
   type SpiritReservationEntry, type WeaponSetId,
 } from '@webpob/core';
-import { getBaseItemStats, getGemById, getTreeForGame } from '@webpob/data';
+import { findSpectreCompanionEntry, getBaseItemStats, getGemById, getPoe2SpectreMonsterData, getTreeForGame } from '@webpob/data';
 import { ModDB } from '../modDb.js';
 import { resolveGemBonuses, parseSocketedGemBonuses } from '../gemBonus.js';
 import { canSupportActiveSkill, injectCompiledGemMods } from '../skillActorRuntime.js';
@@ -21,6 +22,30 @@ import { canWieldTwoHandedMartialInOneHand, getActiveEquippedItems } from '../ca
 const reservationDefaultSets = new WeakMap<Build, WeaponSetId>();
 export function setReservationDefaultWeaponSet(build: Build, set: WeaponSetId): void {
   reservationDefaultSets.set(build, set);
+}
+
+function resolvePoe2MonsterReservation(
+  skillMinion: string | null | undefined,
+  nameSpec?: string | null,
+  allowNameSpecFallback = false,
+): { spectre?: number; companion?: number; category?: string } | undefined {
+  let key = skillMinion?.trim();
+  if (!key || /^(?:none|nil)$/i.test(key)) {
+    if (!allowNameSpecFallback || !nameSpec?.trim()) return undefined;
+    const entry = findSpectreCompanionEntry('poe2', undefined, nameSpec);
+    if (!entry) return undefined;
+    key = entry.id;
+  }
+  const official = getPoe2SpectreMonsterData(key);
+  if (official) {
+    return { spectre: official.sRes, companion: official.cRes, category: official.cat };
+  }
+  const table = monsterReservations as Record<string, { spectre?: number; companion?: number }>;
+  if (Object.hasOwn(table, key)) {
+    const entry = findSpectreCompanionEntry('poe2', key);
+    return { ...table[key], ...(entry?.monsterCategory ? { category: entry.monsterCategory } : {}) };
+  }
+  return undefined;
 }
 
 function reservationLevel(def: GemDefinition, level: number): { spiritReservationFlat?: number; spiritReservationPercent?: number; reservationMultiplier?: number; minionFreeSpiritCount?: number } {
@@ -120,10 +145,18 @@ export function meetsPoe2SkillWeaponRequirement(
 }
 
 export function spiritSkillAvailability(build: Build, group: SkillGroup, gem: GemInstance, def: GemDefinition, db?: ModDB): SpiritReservationEntry['inactiveReason'] | undefined {
-  // Keep the raw selection for share-link fidelity while disabling removed monsters.
+  // Keep the raw selection for share-link fidelity while disabling removed monsters
+  // and non-Beast monsters on Companion gems (PoE 2 only allows Beasts to be tamed).
+  const isCompanionGem =
+    def.skillTypes?.includes('Companion') || def.id === 'poe2_tamebeast' || def.id === 'poe2_summonbeast';
   if (gem.skillMinion?.startsWith('Metadata/Monsters/') &&
-    (/spectre/i.test(def.id) || def.skillTypes?.includes('Companion')) &&
-    !Object.hasOwn(monsterReservations, gem.skillMinion)) return 'weapon_requirement';
+    (/spectre/i.test(def.id) || isCompanionGem)) {
+    const monster = resolvePoe2MonsterReservation(gem.skillMinion);
+    if (!monster) return 'weapon_requirement';
+    if (isCompanionGem && monster.category !== undefined && monster.category !== 'Beast') {
+      return 'weapon_requirement';
+    }
+  }
   if (def.skillData?.reservesInAllWeaponSets) return undefined;
   if (!gem.fromItem && !group.source) {
     const granted = build.skills.find(g => g.source?.startsWith('Item:') &&
@@ -159,15 +192,26 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
     if (!group.enabled) continue;
     for (const gem of group.gems) {
       if (!gem.enabled) continue;
-      const def = getGemById('poe2', gem.gemId);
+      const effectiveGemId = resolveBoundPoe2SummonGemId(gem) ?? gem.gemId;
+      const def = getGemById('poe2', effectiveGemId) ?? getGemById('poe2', gem.gemId);
       if (!def || def.category !== 'active') continue;
       const types = new Set(def.skillTypes ?? []);
       const totem = types.has('SummonsTotem') && (db.flag('AncestralBond') || db.sum('BASE', 'TotemSpiritReservation') > 0);
-      const monster = gem.skillMinion ? (monsterReservations as Record<string, { spectre?: number; companion?: number }>)[gem.skillMinion] : undefined;
-      const companion = types.has('Companion') && Boolean(monster?.companion);
-      const spectre = /spectre/i.test(def.id) && Boolean(monster?.spectre);
+      const isCompanionGem = types.has('Companion') || def.id === 'poe2_tamebeast' || def.id === 'poe2_summonbeast';
+      const isSpectreGem = def.id === 'poe2_summonspectre' || def.id === 'poe2_bindspectre' || /spectre/i.test(def.id);
+      const monster = resolvePoe2MonsterReservation(
+        gem.skillMinion,
+        gem.nameSpec,
+        isCompanionGem || isSpectreGem,
+      );
+      const isNonBeastCompanion = Boolean(
+        isCompanionGem && monster && monster.category !== undefined && monster.category !== 'Beast',
+      );
+      const companion =
+        isCompanionGem && !isNonBeastCompanion && Boolean(monster?.companion && monster.companion > 0);
+      const spectre = isSpectreGem && Boolean(monster?.spectre && monster.spectre > 0);
       const relevant = types.has('HasReservation') || types.has('Persistent') || types.has('Aura') || types.has('Herald') ||
-        types.has('Companion') || companion || spectre || totem || (def.spiritReservation ?? 0) > 0;
+        types.has('Companion') || isCompanionGem || companion || spectre || totem || (def.spiritReservation ?? 0) > 0;
       if (!relevant) continue;
       const skillDb = db.clone();
       skillDb.setEvalContext({ ...db.getEvalContext(), skillTypes: Object.fromEntries([...types].map(type => [type, true])) });
@@ -224,7 +268,7 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
           !getGemById('poe2', g.gemId)?.tags.includes('mark')).length;
       }
       baseFlat += supportSpirit + skillDb.sum('BASE', 'ExtraSpirit');
-      const count = types.has('MultipleReservation') || totem ? Math.max(0, gem.count ?? 1) : 1;
+      const count = types.has('MultipleReservation') || spectre || totem ? Math.max(0, gem.count ?? 1) : 1;
       const freeCount = skillDb.sum('BASE', 'MinionFreeSpiritCount') + (reservationData.minionFreeSpiritCount ?? 0);
       const multiplier = Math.floor(supportMultiplier * (1 + (reservationData.reservationMultiplier ?? 0) / 100) * skillDb.more('ReservationMultiplier') * 10000 + 1e-8) / 10000;
       const flags = def.modFlags ?? 0;
@@ -248,7 +292,8 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
       const unitFlat = baseFlat > 0 && inc > -100 && more > 0 ? Math.max(0, Math.round(baseFlat * factor)) : 0;
       const reservedPercent = basePercent > 0 ? Math.max(0, Math.round(basePercent * factor * 100) / 100) : 0;
       let inactiveReason = spiritSkillAvailability(build, group, gem, def, db);
-      if (/spectre/i.test(def.id) && !monster) inactiveReason ??= 'weapon_requirement';
+      if (isSpectreGem && !monster) inactiveReason ??= 'weapon_requirement';
+      if (isNonBeastCompanion) inactiveReason ??= 'weapon_requirement';
       const activeInWeaponSet = !inactiveReason;
       const spiritToLife = skillDb.sum('BASE', 'LifeReservePercentPerSpirit');
       if (!inactiveReason && spiritToLife > 0) {
@@ -259,13 +304,13 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
           (1 + eff / 100) / skillDb.more(['LifeReservationEfficiency', 'ReservationEfficiency'], flags) * 100) / 100;
       }
       if (!inactiveReason && (multiplier === 0 || freeBase && baseFlat === 0 && basePercent === 0 || count <= freeCount)) inactiveReason = 'no_reservation';
-      if (!inactiveReason && def.skillTypes !== undefined && !types.has('HasReservation') && !totem && !companion) inactiveReason = 'no_reservation';
+      if (!inactiveReason && def.skillTypes !== undefined && !types.has('HasReservation') && !totem && !companion && !spectre) inactiveReason = 'no_reservation';
       const reserved = inactiveReason ? 0 : unitFlat * Math.max(0, count - freeCount) + Math.ceil(spirit * reservedPercent / 100);
       if (!inactiveReason) { totalFlat += unitFlat * Math.max(0, count - freeCount); totalPercent += reservedPercent; }
       const genericName = (name: string) => name.replace(/\s*[:：]?\s*\{0\}/g, '').trim();
       const skillName = { en: genericName(gem.nameSpec ?? def.name.en), zh: genericName(def.name.zh),
         ...(def.name.zhTw ? { zhTw: genericName(def.name.zhTw) } : {}) };
-      entries.push({ groupId: group.id, instanceId: gem.instanceId, gemId: def.id, skillName,
+      entries.push({ groupId: group.id, instanceId: gem.instanceId, gemId: gem.gemId, skillName,
         enabled: true, activeInWeaponSet, baseFlat, ...(basePercent ? { basePercent } : {}), count,
         ...(freeCount ? { freeCount } : {}), reserved, ...(inactiveReason ? { inactiveReason } : {}) });
     }

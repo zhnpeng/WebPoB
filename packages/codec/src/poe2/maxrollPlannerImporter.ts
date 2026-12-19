@@ -3,7 +3,7 @@ import type {
   ItemSetSpec, PassiveTreeData, SkillGroup, SkillSetSpec, TreeSpec, WeaponBaseStats, WeaponSetId,
 } from '@webpob/core';
 import {
-  createDefaultConfig, formatPoe2StatMapToModLines, getAscendancyStartNodeId, getBaseItemStats,
+  createDefaultConfig, findSpectreCompanionEntry, formatPoe2StatMapToModLines, getAscendancyStartNodeId, getBaseItemStats,
   getGemsForGame, getPoe2MetadataIndex, getSelectedPassiveVariantEffect, getTreeForGame,
   getUniquesForGame, normalizeAscendancyTreeKey, resolveCanonicalPassiveNodeId,
   resolveCharacterDefaultEnemyConfig, resolveGemFromPobRef,
@@ -45,7 +45,19 @@ export interface MaxrollPoe2Profile {
       skills?: Array<{
         name?: string;
         enabled?: boolean;
-        gems?: Array<{ id?: string; level?: number; quality?: number; corrupted?: boolean; enabled?: boolean }>;
+        gems?: Array<{
+          id?: string;
+          name?: string;
+          level?: number;
+          quality?: number;
+          corrupted?: boolean;
+          enabled?: boolean;
+          spectre?: string;
+          minion?: string;
+          skillMinion?: string;
+          skillMinionSkill?: number | string;
+          monster?: string;
+        }>;
       }>;
     }>;
     step?: number;
@@ -803,6 +815,19 @@ function collectAscendancyGrantedSkills(
   return out;
 }
 
+const MAXROLL_SPECTRE_PREFIX_RE = /^(?:spectre|灵体|靈體|幽魂)\s*[：:]\s*(.+)$/i;
+const MAXROLL_COMPANION_PREFIX_RE = /^(?:companion|伙伴|夥伴|伴侣|伴侶|盟友)\s*[：:]\s*(.+)$/i;
+
+function extractMaxrollPrefixedMonster(raw?: string): { kind: 'spectre' | 'companion'; monster: string; title: string } | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  const mSpec = trimmed.match(MAXROLL_SPECTRE_PREFIX_RE);
+  if (mSpec?.[1]) return { kind: 'spectre', monster: mSpec[1].trim(), title: trimmed };
+  const mComp = trimmed.match(MAXROLL_COMPANION_PREFIX_RE);
+  if (mComp?.[1]) return { kind: 'companion', monster: mComp[1].trim(), title: trimmed };
+  return undefined;
+}
+
 function convertSkills(step: NonNullable<NonNullable<MaxrollPoe2Profile['skills']>['steps']>[number],
   prefix: string, lookup: Map<string, GemDefinition>,
   ascendancyGrants: AscendancyGrantedSkill[] = []): { skills: SkillGroup[]; mainSkillGroupId: string } {
@@ -810,14 +835,63 @@ function convertSkills(step: NonNullable<NonNullable<MaxrollPoe2Profile['skills'
   for (const [index, raw] of (step.skills ?? []).entries()) {
     const gems: GemInstance[] = [];
     for (const [gemIndex, gem] of (raw.gems ?? []).entries()) {
-      const key = gem.id?.toLowerCase();
-      if (!key) continue;
-      const def = lookup.get(key) ?? lookup.get(key.split('/').pop()!);
+      const key = gem.id?.trim().toLowerCase();
+      const prefixedFromId = extractMaxrollPrefixedMonster(gem.id);
+      const prefixedFromName = extractMaxrollPrefixedMonster(gem.name);
+      const prefixed = prefixedFromId ?? prefixedFromName;
+      let def = key ? (lookup.get(key) ?? lookup.get(key.split('/').pop()!)) : undefined;
+      if (!def && prefixed) {
+        def = lookup.get(prefixed.kind === 'companion' ? 'poe2_summonbeast' : 'poe2_summonspectre');
+      }
       if (!def) continue;
+      const isSpectreOrBeastGem =
+        def.id === 'poe2_summonspectre' ||
+        def.id === 'poe2_bindspectre' ||
+        def.id === 'poe2_summonbeast' ||
+        def.id === 'poe2_tamebeast';
+      let skillMinion: string | undefined;
+      let skillMinionSkill: number | undefined;
+      let nameSpec: string | undefined;
+      if (isSpectreOrBeastGem) {
+        const prefixedFromGroup = extractMaxrollPrefixedMonster(raw.name);
+        const rawMonsterRef =
+          gem.skillMinion?.trim() ||
+          gem.spectre?.trim() ||
+          gem.minion?.trim() ||
+          gem.monster?.trim() ||
+          prefixed?.monster ||
+          prefixedFromGroup?.monster;
+        if (rawMonsterRef) {
+          const entry = findSpectreCompanionEntry('poe2', rawMonsterRef, rawMonsterRef);
+          if (entry) {
+            skillMinion = entry.id;
+          } else if (/^Metadata\/Monsters\//i.test(rawMonsterRef)) {
+            skillMinion = rawMonsterRef;
+          }
+        }
+        const rawSkillIdx =
+          typeof gem.skillMinionSkill === 'number'
+            ? gem.skillMinionSkill
+            : typeof gem.skillMinionSkill === 'string' && gem.skillMinionSkill.trim()
+              ? Number(gem.skillMinionSkill)
+              : undefined;
+        skillMinionSkill =
+          rawSkillIdx !== undefined && Number.isFinite(rawSkillIdx) && rawSkillIdx >= 1
+            ? Math.trunc(rawSkillIdx)
+            : undefined;
+        nameSpec =
+          prefixed?.title ??
+          (!skillMinion && rawMonsterRef
+            ? `${def.id === 'poe2_summonbeast' || def.id === 'poe2_tamebeast' ? 'Companion' : 'Spectre'}: ${rawMonsterRef}`
+            : undefined);
+      }
       gems.push({
         instanceId: `${prefix}_${index}_${gemIndex}`, gemId: def.id,
         level: gem.level ?? 1, quality: gem.quality ?? 0, enabled: gem.enabled !== false,
         ...(gem.corrupted !== undefined ? { corrupted: gem.corrupted } : {}),
+        ...(skillMinion ? { skillMinion } : {}),
+        ...(skillMinionSkill !== undefined ? { skillMinionSkill } : {}),
+        ...(nameSpec ? { nameSpec } : {}),
       });
     }
     if (!gems.length) continue;

@@ -16,6 +16,7 @@ import type {
 import { getWeaponSetForSlot } from '@webpob/core';
 import {
   createDefaultConfig,
+  findSpectreCompanionEntry,
   getAscendancyStartNodeId,
   getBaseItemStats,
   POE2_CN_BASE_ALIASES,
@@ -86,6 +87,8 @@ export interface WeGameRawGem {
   inventoryId?: string | null;
   support?: boolean;
   properties?: WeGameProperty[];
+  descrText?: string;
+  secDescrText?: string;
   socketedItems?: WeGameRawGem[];
 }
 
@@ -1606,31 +1609,135 @@ export function parseWeGamePoe2BuildWithDiagnostics(
   let groupIdx = 0;
   let totalReservedSpirit = 0;
 
+  const WEGAME_SPECTRE_PREFIX_RE = /^(?:spectre|灵体|靈體|幽魂)\s*[：:]\s*(.+)$/i;
+  const WEGAME_COMPANION_PREFIX_RE = /^(?:companion|伙伴|夥伴|伴侣|伴侶|盟友)\s*[：:]\s*(.+)$/i;
+  const WEGAME_MINION_PROP_NAME_RE = /^(?:spectre|monster|beast|companion|灵体|靈體|幽魂|怪物|野兽|野獸|伙伴|夥伴|伴侣|伴侶|盟友)$/i;
+  const lookupPoe2SpectreId = (rawName: string | undefined): string | undefined => {
+    const clean = cleanWeGameMarkup(rawName);
+    if (!clean) return undefined;
+    const direct = findSpectreCompanionEntry('poe2', clean, clean);
+    if (direct) return direct.id;
+    const simplified = toSimplifiedZh(clean);
+    if (simplified !== clean) {
+      const bySimplified = findSpectreCompanionEntry('poe2', simplified, simplified);
+      if (bySimplified) return bySimplified.id;
+    }
+    if (/^Metadata\/Monsters\//i.test(clean)) {
+      return clean;
+    }
+    return undefined;
+  };
+  const resolveWeGameMinionGem = (
+    rawSk: WeGameRawGem,
+  ): { activeDef?: GemDefinition; skillMinion?: string; nameSpec?: string } => {
+    const titleCandidates = [cleanWeGameMarkup(rawSk.baseType), cleanWeGameMarkup(rawSk.typeLine)].filter(Boolean);
+    for (const title of titleCandidates) {
+      const mSpec = title.match(WEGAME_SPECTRE_PREFIX_RE);
+      if (mSpec?.[1]) {
+        const activeDef =
+          gemsCatalog.find((g) => g.id === 'poe2_summonspectre') ??
+          matchGem('Summon Spectre', 'active');
+        const skillMinion = lookupPoe2SpectreId(mSpec[1]);
+        return { activeDef, ...(skillMinion ? { skillMinion } : {}), nameSpec: title };
+      }
+      const mComp = title.match(WEGAME_COMPANION_PREFIX_RE);
+      if (mComp?.[1]) {
+        const activeDef =
+          gemsCatalog.find((g) => g.id === 'poe2_summonbeast') ??
+          matchGem('Summon Beast', 'active');
+        const skillMinion = lookupPoe2SpectreId(mComp[1]);
+        return { activeDef, ...(skillMinion ? { skillMinion } : {}), nameSpec: title };
+      }
+    }
+    const matched = matchGem(rawSk.baseType || rawSk.typeLine, rawSk.support === true ? 'support' : 'active');
+    if (
+      matched &&
+      ['poe2_summonspectre', 'poe2_bindspectre', 'poe2_summonbeast', 'poe2_tamebeast'].includes(matched.id)
+    ) {
+      const isCompanion = matched.id === 'poe2_summonbeast' || matched.id === 'poe2_tamebeast';
+      const propAndDescrCandidates: Array<{ text: string; explicit: boolean }> = [];
+      for (const prop of rawSk.properties ?? []) {
+        const pName = cleanWeGameMarkup(prop.name);
+        const val0 = cleanWeGameMarkup(prop.values?.[0]?.[0]);
+        if (WEGAME_SPECTRE_PREFIX_RE.test(pName) || WEGAME_COMPANION_PREFIX_RE.test(pName)) {
+          propAndDescrCandidates.push({ text: pName, explicit: true });
+        }
+        if (val0 && (WEGAME_MINION_PROP_NAME_RE.test(pName) || WEGAME_SPECTRE_PREFIX_RE.test(val0) || WEGAME_COMPANION_PREFIX_RE.test(val0))) {
+          propAndDescrCandidates.push({ text: val0, explicit: true });
+        }
+      }
+      for (const text of [rawSk.descrText, rawSk.secDescrText]) {
+        if (!text) continue;
+        for (const line of text.split(/\r?\n/)) {
+          const cleaned = cleanWeGameMarkup(line);
+          if (cleaned) {
+            const explicit =
+              WEGAME_SPECTRE_PREFIX_RE.test(cleaned) ||
+              WEGAME_COMPANION_PREFIX_RE.test(cleaned) ||
+              /^Metadata\/Monsters\//i.test(cleaned);
+            propAndDescrCandidates.push({ text: cleaned, explicit });
+          }
+        }
+      }
+      let fallbackNameSpec: string | undefined;
+      for (const { text: candidate, explicit } of propAndDescrCandidates) {
+        const prefixMatch = candidate.match(WEGAME_SPECTRE_PREFIX_RE) ?? candidate.match(WEGAME_COMPANION_PREFIX_RE);
+        const rawMonster = prefixMatch?.[1]?.trim() ?? candidate;
+        const candidateNameSpec = prefixMatch
+          ? candidate
+          : `${isCompanion ? 'Companion' : 'Spectre'}: ${rawMonster}`;
+        if (explicit && !fallbackNameSpec && rawMonster) {
+          fallbackNameSpec = candidateNameSpec;
+        }
+        const skillMinion = lookupPoe2SpectreId(rawMonster);
+        if (skillMinion) {
+          return { activeDef: matched, skillMinion, nameSpec: candidateNameSpec };
+        }
+      }
+      if (fallbackNameSpec) {
+        return { activeDef: matched, nameSpec: fallbackNameSpec };
+      }
+    }
+    return { activeDef: matched };
+  };
+
   for (const rawSk of bundle.skills?.skills ?? []) {
     const supportList = rawSk.socketedItems ?? [];
     const parentSkillName = cleanWeGameMarkup(rawSk.baseType || rawSk.typeLine);
-    const activeDef = matchGem(rawSk.baseType || rawSk.typeLine, rawSk.support === true ? 'support' : 'active');
+    const { activeDef, skillMinion, nameSpec } = resolveWeGameMinionGem(rawSk);
     if (!activeDef) {
       skippedGems.push({ name: parentSkillName, kind: 'active', skippedSupportCount: supportList.length });
       continue;
     }
 
     // Deduplicate bare weapon-granted skills (e.g. duplicate Spear Throw with 0 supports)
-    if (supportList.length === 0 && seenBareActiveIds.has(activeDef.id)) {
+    // while keeping distinct Spectres/Companions even when the catalog is not yet loaded.
+    const bareDedupDiscriminator = skillMinion || nameSpec?.trim().toLowerCase();
+    const bareDedupKey = bareDedupDiscriminator
+      ? `${activeDef.id}:${bareDedupDiscriminator}`
+      : activeDef.id;
+    if (supportList.length === 0 && seenBareActiveIds.has(bareDedupKey)) {
       continue;
     }
     if (supportList.length === 0) {
-      seenBareActiveIds.add(activeDef.id);
+      seenBareActiveIds.add(bareDedupKey);
     }
 
     groupIdx++;
     const { level, quality, spiritReservation } = extractGemLevelAndQuality(rawSk.properties);
-    // Item/Ascendancy-granted skills without an explicit reservation property reserve 0 Spirit (e.g. Sceptre Purity of Fire)
+    // Item/Ascendancy-granted skills without an explicit reservation property reserve 0 Spirit (e.g. Sceptre Purity of Fire).
+    // Spectre and Companion gems resolve their true Spirit cost from `skillMinion` in `spiritReservation.ts`,
+    // so never force a 0 override on them when `inventoryId` is omitted.
+    const isSpectreOrCompanionGem =
+      activeDef.id === 'poe2_summonspectre' ||
+      activeDef.id === 'poe2_bindspectre' ||
+      activeDef.id === 'poe2_summonbeast' ||
+      activeDef.id === 'poe2_tamebeast';
     const isItemOrAscGranted = !rawSk.inventoryId || rawSk.inventoryId === 'AscendancySkills';
     const spiritReservationOverride =
       spiritReservation !== undefined
         ? spiritReservation
-        : isItemOrAscGranted && activeDef.isAuraOrBuff
+        : isItemOrAscGranted && activeDef.isAuraOrBuff && !isSpectreOrCompanionGem
           ? 0
           : undefined;
     totalReservedSpirit += spiritReservationOverride ?? activeDef.spiritReservation ?? 0;
@@ -1642,6 +1749,8 @@ export function parseWeGamePoe2BuildWithDiagnostics(
         level,
         quality,
         enabled: true,
+        ...(skillMinion ? { skillMinion } : {}),
+        ...(nameSpec ? { nameSpec } : {}),
         ...(spiritReservationOverride !== undefined ? { spiritReservationOverride } : {}),
       },
     ];

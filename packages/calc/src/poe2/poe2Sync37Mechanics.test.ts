@@ -593,11 +593,13 @@ describe('PoE 2 Sync #37 end-to-end calculation integration', () => {
   });
 
   it('computes Companion (15s -> 10s at +50% speed) and Skeletal Warrior (7.5s -> 5s in v0.26.0) revival timers end-to-end', () => {
+    const companionGroup = makeSkillGroup('main', ['poe2_tamebeast']);
+    companionGroup.gems[0]!.skillMinion = 'Metadata/Monsters/Werewolves/WerewolfProwler1';
     const companionBase = calculateBuild(makeBuild({
-      skills: [makeSkillGroup('main', ['poe2_tamebeast'])],
+      skills: [companionGroup],
     }));
     const companionFast = calculateBuild(makeBuild({
-      skills: [makeSkillGroup('main', ['poe2_tamebeast'])],
+      skills: [companionGroup],
       customMods: 'Minions Revive 50% faster',
     }));
     const skelBase = calculateBuild(makeBuild({

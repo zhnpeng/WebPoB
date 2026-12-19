@@ -667,5 +667,28 @@ Implicits: 0
       expect(spark.tree.socketedJewels?.[26178]).toBeDefined();
       expect(spark.tree.socketedJewels?.[62152]).toBeDefined();
     });
+
+    it('preserves PoE 1 Calcs-only skillMinionSkillCalcs fallback without affecting PoE 2 separation (R3-M1)', () => {
+      const poe1CalcsOnlyXml = `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" mainSocketGroup="1">
+    <Spectre id="Metadata/Monsters/LeagueCrucible/Cold/Pyromaniac" />
+  </Build>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447" /></Tree>
+  <Skills activeSkillSet="1">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" label="Spectres">
+        <Gem gemId="Metadata/Items/Gems/SkillGemRaiseSpectre" skillId="RaiseSpectre" nameSpec="Raise Spectre" level="20" quality="0" enabled="true" skillMinion="Metadata/Monsters/LeagueCrucible/Cold/Pyromaniac" skillMinionSkillCalcs="2" />
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1" /></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1" /></Config>
+</PathOfBuilding>`;
+      const decoded = xmlToBuild(poe1CalcsOnlyXml);
+      const gem = decoded.skills[0]!.gems[0]!;
+      expect(gem.skillMinionSkill).toBe(2);
+      expect(gem.skillMinionSkillCalcs).toBe(2);
+    });
   });
 });

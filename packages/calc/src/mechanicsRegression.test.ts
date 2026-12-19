@@ -4097,16 +4097,16 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       const build = spiritMechanismBuild();
       build.skills.push({ id: 'companion', label: 'Companion', enabled: true,
         gems: [{ instanceId: 'companion', gemId: 'poe2_summonbeast', level: 20, quality: 0, enabled: true,
-          skillMinion: 'Metadata/Monsters/LeagueAbyss/Lightless/Cocoon3Spectre' }] });
+          skillMinion: 'Metadata/Monsters/Quadrilla/Quadrilla' }] });
       build.skills.push({ id: 'totem', label: 'Dark Effigy', enabled: true,
         gems: [{ instanceId: 'totem', gemId: 'poe2_darkeffigy', level: 20, quality: 0, enabled: true, count: 2 }] });
       const db = new ModDB();
       db.addMod({ name: 'AncestralBond', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'Synthetic Keystone' });
       db.addMod({ name: 'TotemSpiritReservation', type: 'BASE', value: 75, flags: 0, keywordFlags: 0, source: 'Synthetic Keystone' });
       const result = evaluateSpiritReservations(build, db, 500);
-      expect(result.total).toBe(150 + 222);
+      expect(result.total).toBe(150 + 212);
       expect(result.entries).toEqual(expect.arrayContaining([
-        expect.objectContaining({ groupId: 'companion', basePercent: 44.4, reserved: 222 }),
+        expect.objectContaining({ groupId: 'companion', basePercent: 42.3, reserved: 212 }),
         expect.objectContaining({ groupId: 'totem', baseFlat: 75, count: 2, reserved: 150 }),
       ]));
       db.addMods([
@@ -4115,7 +4115,8 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
         { name: 'ReservationEfficiency', type: 'INC', value: 18, flags: 0, keywordFlags: 0, source: 'Synthetic Reservation' },
         { name: 'ReservationEfficiency', type: 'MORE', value: 30, flags: 0, keywordFlags: 0, source: 'Synthetic Reservation' },
       ]);
-      expect(evaluateSpiritReservations(build, db, 500).total).toBe(263);
+      // Base 42.3% * 1.2 * 0.9 / (1.18 * 1.3) = 29.781% -> ceil(148.91) = 149; totems = 106 -> total 255
+      expect(evaluateSpiritReservations(build, db, 500).total).toBe(255);
     });
 
     it('rebuilds local Sceptre Spirit from modifiers instead of stale headers and ignores weapon quality', () => {

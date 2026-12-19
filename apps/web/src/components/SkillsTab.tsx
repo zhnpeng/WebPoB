@@ -1,5 +1,6 @@
 import { getWeaponSetRomanLabel, hasThirdWeaponSetState } from '@webpob/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { isPublicGem, resolveGemPresetTarget, type SkillGroupGemPreset } from '../utils/gemEngravingModel';
 import { resolveSkillGemQualityBadge } from '../utils/skillGemQuality';
 import {
@@ -27,7 +28,15 @@ import type {
   SkillGroup,
   WeaponSetId,
 } from '@webpob/core';
-import { getGemById, getGemsForGame, getRuleset, getTreeForGame, type SpectreCompanionRole } from '@webpob/data';
+import {
+  getGemById,
+  getGemsForGame,
+  getRuleset,
+  getTreeForGame,
+  hasOfficialPoe2SpectresLoaded,
+  loadOfficialPoe2Spectres,
+  type SpectreCompanionRole,
+} from '@webpob/data';
 import { discoverGrantedSkills, enumerateGroupActiveSkills, resolveSkillGroupPseudoLinks, type RankedSupportRecommendation } from '@webpob/calc';
 import { getSlotLabel, localizeStatLine, localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
@@ -52,6 +61,7 @@ import {
 } from '../utils/combatControls';
 import {
   applySpectreOrCompanionSelection,
+  applySpectreOrCompanionSkillSelection,
   applySupportGemAddOrReplace,
   getLocalizedGemStatLines,
   getSpectreSelectorKind,
@@ -62,12 +72,17 @@ import {
   type SpectreSelectorKind,
 } from '../utils/skillsDpsAndSpectre';
 import {
+  localizePoe2SpectreSkillName,
+  resolveDisplayedPoe2SpectreSkillIndex,
+} from '../utils/poe2/poe2SpectrePicker';
+import {
   analyzeSkillGroupSupportStatus,
   formatSupportStatusBadge,
   formatSupportStatusTooltip,
   type SkillGroupSupportAnalysis,
 } from '../utils/skillSupportCompatibility';
 import { Poe1SpectreBuffsPanel } from './Poe1SpectreBuffsPanel';
+import { Poe2SpectrePickerModal } from './poe2/Poe2SpectrePickerModal';
 import { GemIcon } from './GemIcon';
 import { GemEngravingPanel } from './GemEngravingPanel';
 import {
@@ -222,6 +237,7 @@ interface SpectreCompanionSelectorProps {
   selectorKind: SpectreSelectorKind;
   locale: Locale;
   onSelectMonster: (monsterId: string | null) => void;
+  onSelectMinionSkill?: (skillIndex: number) => void;
 }
 
 function SpectreCompanionSelector({
@@ -230,19 +246,37 @@ function SpectreCompanionSelector({
   selectorKind,
   locale,
   onSelectMonster,
+  onSelectMinionSkill,
 }: SpectreCompanionSelectorProps) {
+  const isPoe2 = selectorKind === 'poe2-spectre' || selectorKind === 'poe2-companion';
+  const treeRevision = useWebPobStore((s) => s.treeRevision);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | SpectreCompanionRole>('all');
+  const [poe2SpectreRevision, setPoe2SpectreRevision] = useState(0);
 
-  const resolved = useMemo(
-    () => resolveSelectedSpectreOrCompanion(build, gemInst),
-    [build, gemInst],
-  );
+  useEffect(() => {
+    if (!isPoe2 || hasOfficialPoe2SpectresLoaded()) return;
+    let cancelled = false;
+    void loadOfficialPoe2Spectres('/data').then((count) => {
+      if (!cancelled && count > 0) {
+        setPoe2SpectreRevision((n) => n + 1);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isPoe2]);
+
+  const resolved = useMemo(() => {
+    void treeRevision;
+    void poe2SpectreRevision;
+    return resolveSelectedSpectreOrCompanion(build, gemInst);
+  }, [build, gemInst, treeRevision, poe2SpectreRevision]);
 
   const items = useMemo(
-    () => searchSpectreCompanionCatalog(build.game, query, roleFilter, locale),
-    [build.game, query, roleFilter, locale],
+    () => (isPoe2 ? [] : searchSpectreCompanionCatalog(build.game, query, roleFilter, locale)),
+    [isPoe2, build.game, query, roleFilter, locale],
   );
 
   const selectorTitle =
@@ -258,7 +292,7 @@ function SpectreCompanionSelector({
       ? resolved.rawId.split('/').pop() || resolved.rawId
       : uiText(locale, '点击选择灵体 / 伙伴…', 'Select Spectre / Companion…', '點擊選擇幽魂 / 盟友…');
 
-  const spiritBadgeFor = (entry: (typeof items)[number]) => {
+  const spiritBadgeFor = (entry: NonNullable<typeof resolved.entry>) => {
     if (selectorKind === 'poe2-spectre' && entry.poe2SpectreSpirit) {
       return `${entry.poe2SpectreSpirit} ${uiText(locale, '精魂', 'Spirit', '精魂')}`;
     }
@@ -270,6 +304,12 @@ function SpectreCompanionSelector({
       : uiText(locale, '主力输出', 'Damage', '主力輸出');
   };
 
+  const minionSkills = isPoe2 ? resolved.entry?.skills : undefined;
+  const effectiveSkillIndex = resolveDisplayedPoe2SpectreSkillIndex(
+    minionSkills,
+    gemInst.skillMinionSkill,
+  );
+
   return (
     <div
       data-testid="spectre-companion-selector"
@@ -280,33 +320,69 @@ function SpectreCompanionSelector({
           type="button"
           data-testid="spectre-selector-trigger"
           aria-expanded={open}
-          onClick={() => setOpen((v) => !v)}
-          className="flex flex-1 min-w-0 items-center justify-between gap-2 rounded border border-cyan-500/35 bg-[#101625] hover:bg-[#162036] px-2.5 py-1 text-left text-xs cursor-pointer transition"
+          onClick={() => {
+            if (isPoe2 && !hasOfficialPoe2SpectresLoaded()) {
+              void loadOfficialPoe2Spectres('/data').then((count) => {
+                if (count > 0) setPoe2SpectreRevision((n) => n + 1);
+              });
+            }
+            setOpen((v) => !v);
+          }}
+          className="flex flex-wrap w-full sm:w-auto sm:flex-1 sm:min-w-[min(100%,17rem)] min-w-0 items-center justify-between gap-x-2 gap-y-1 rounded border border-cyan-500/35 bg-[#101625] hover:bg-[#162036] px-2.5 py-1 text-left text-xs cursor-pointer transition"
         >
-          <div className="flex items-center gap-1.5 min-w-0">
+          <div className="flex flex-1 items-center gap-1.5 min-w-0 overflow-hidden">
             <span className="text-[10px] font-semibold text-cyan-300 shrink-0">
               {selectorTitle}:
             </span>
             <span
               data-testid="spectre-selected-label"
-              className={`truncate font-semibold ${
+              className={`flex-1 min-w-0 truncate font-semibold ${
                 resolved.entry || resolved.rawId ? 'text-amber-100' : 'text-zinc-400'
               }`}
             >
               {selectedLabel}
             </span>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0 ml-auto">
             {resolved.entry && (
-              <span className="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/30 text-[10px] font-mono text-cyan-200">
+              <span className="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/30 text-[10px] font-mono text-cyan-200 shrink-0">
                 {spiritBadgeFor(resolved.entry)}
               </span>
             )}
             <ChevronDown
-              className={`w-3.5 h-3.5 text-cyan-300 transition-transform ${open ? 'rotate-180' : ''}`}
+              className={`w-3.5 h-3.5 text-cyan-300 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
             />
           </div>
         </button>
+
+        {minionSkills && minionSkills.length > 1 && onSelectMinionSkill && (
+          <select
+            data-testid="spectre-skill-select"
+            aria-label={uiText(locale, '怪物技能', 'Minion Skill', '怪物技能')}
+            value={effectiveSkillIndex}
+            onChange={(e) => {
+              const nextIdx = Number(e.target.value);
+              if (Number.isFinite(nextIdx) && nextIdx >= 1) {
+                onSelectMinionSkill(nextIdx);
+              }
+            }}
+            className="pob-input rounded px-2 py-1 text-[11px] flex-1 sm:flex-initial max-w-full sm:max-w-[14rem] min-w-0 truncate cursor-pointer"
+          >
+            {minionSkills.map((sk, idx) => {
+              const kindTag = sk.isAura
+                ? uiText(locale, '光环', 'Aura', '光環')
+                : sk.isSpell && !sk.isAttack
+                  ? uiText(locale, '法术', 'Spell', '法術')
+                  : uiText(locale, '攻击', 'Attack', '攻擊');
+              return (
+                <option key={`${sk.id}-${idx}`} value={idx + 1}>
+                  {`${localizePoe2SpectreSkillName(sk, locale)} (${kindTag})`}
+                </option>
+              );
+            })}
+          </select>
+        )}
+
         {(resolved.entry || resolved.rawId) && (
           <button
             type="button"
@@ -329,7 +405,7 @@ function SpectreCompanionSelector({
         </div>
       )}
 
-      {open && (
+      {!isPoe2 && open && (
         <div
           data-testid="spectre-selector-panel"
           className="rounded-lg border border-cyan-500/35 bg-[#090d16] p-2 space-y-2 min-w-0"
@@ -434,6 +510,25 @@ function SpectreCompanionSelector({
           </div>
         </div>
       )}
+
+      {isPoe2 &&
+        open &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <Poe2SpectrePickerModal
+            open={open}
+            selectorKind={selectorKind}
+            selectedMonsterId={resolved.entry?.id ?? resolved.rawId}
+            locale={locale}
+            catalogRevision={treeRevision + poe2SpectreRevision}
+            onSelect={(monsterId) => {
+              onSelectMonster(monsterId);
+              setOpen(false);
+            }}
+            onClose={() => setOpen(false)}
+          />,
+          document.body,
+        )}
     </div>
   );
 }
@@ -1758,7 +1853,7 @@ export function SkillsTab() {
                   {(() => {
                     const activeInGroup = enumerateGroupActiveSkills(build.game, group,
                       id => gemsCatalog.find(g => g.id === id || g.altIds?.includes(id)))
-                      .filter(({ def }) => !def.isAuraOrBuff)
+                      .filter(({ inst, def }) => !def.isAuraOrBuff || (build.game === 'poe2' && /^poe2_(?:summon|bind|tame)(?:spectre|beast)$/i.test(inst.gemId)))
                       .map(({ inst, def }) => ({ gi: { ...inst, instanceId: `${inst.instanceId}:${def.id}` }, def }));
                     if (activeInGroup.length < 2) return null;
                     return (
@@ -2292,6 +2387,16 @@ export function SkillsTab() {
                                 group.id,
                                 gemInst.instanceId,
                                 monsterId,
+                              ),
+                            )
+                          }
+                          onSelectMinionSkill={(skillIndex) =>
+                            transformBuild((cur) =>
+                              applySpectreOrCompanionSkillSelection(
+                                cur,
+                                group.id,
+                                gemInst.instanceId,
+                                skillIndex,
                               ),
                             )
                           }

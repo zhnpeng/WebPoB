@@ -1,4 +1,12 @@
 import { KeywordFlag, ModFlag, type GameId, type LocalizedText } from '@webpob/core';
+import {
+  getOfficialPoe2SpectresPayload,
+  type Poe2MonsterCategory,
+  type Poe2SpectreCombatMod,
+  type Poe2SpectreMonsterData,
+  type Poe2SpectreSkillData,
+  type Poe2SpectresPayload,
+} from './poe2/poe2Spectres.js';
 
 export type SpectreCompanionRole = 'damage' | 'aura';
 
@@ -39,16 +47,40 @@ export interface SpectreCompanionEntry {
   readonly keywordFlags: number;
   /** Multi-hit / multi-projectile volley count per action when > 1. */
   readonly dpsMultiplier?: number;
-  /** Innate physical conversions on the monster's primary skill. */
-  readonly conversions?: Partial<
-    Record<'PhysicalToFire' | 'PhysicalToCold' | 'PhysicalToLightning' | 'PhysicalToChaos', number>
-  >;
+  /** Innate damage conversions on the monster's primary skill. */
+  readonly conversions?: Readonly<Partial<Record<string, number>>>;
   /** PoE 2 flat Spirit reservation when raised via `Summon Spectre` (`Bind Spectre`). */
   readonly poe2SpectreSpirit?: number;
   /** PoE 2 percentage Spirit reservation when tamed via `Tame Beast` / `Tamed Companion`. */
   readonly poe2CompanionSpiritPct?: number;
-  /** Upstream PoB1 `m.skillList`. */
+  /** Upstream PoB1/PoB2 `m.skillList`. */
   readonly skillList?: readonly string[];
+  /** PoE 2 monster category (`Beast`, `Humanoid`, `Undead`, `Demon`, `Construct`, etc.). */
+  readonly monsterCategory?: Poe2MonsterCategory;
+  /** Upstream PoB2 `extraFlags.recommendedSpectre` / `recommendedBeast`. */
+  readonly recommendedSpectre?: boolean;
+  readonly recommendedBeast?: boolean;
+  /** Localized capture / spawn areas (`WorldAreas`). */
+  readonly spawnLocations?: {
+    readonly en: readonly string[];
+    readonly zh?: readonly string[];
+    readonly zhTw?: readonly string[];
+  };
+  /** Base monster resistances `[fire, cold, lightning, chaos]` (Spectre vs Companion). */
+  readonly resistances?: readonly [number, number, number, number];
+  readonly companionResistances?: readonly [number, number, number, number];
+  readonly armourMult?: number;
+  readonly evasionMult?: number;
+  readonly energyShieldMult?: number;
+  readonly damageSpread?: number;
+  /** Resolved ordered PoE 2 monster skills (1-based `skillMinionSkill` index). */
+  readonly skills?: readonly Poe2SpectreSkillData[];
+  /** Optional inherent monster mod lines. */
+  readonly monsterMods?: readonly string[];
+  /** `true` only when upstream PoB2 `Spectres.lua` does NOT set `baseDamageIgnoresAttackSpeed = true`. */
+  readonly atkSpdDmg?: boolean;
+  /** Structured offensive combat mods parsed from upstream `Spectres.lua` `modList`. */
+  readonly mMods?: ReadonlyArray<Poe2SpectreCombatMod>;
 }
 
 export const POE1_SPECTRE_CATALOG: readonly SpectreCompanionEntry[] = [
@@ -809,6 +841,7 @@ export const POE2_SPECTRE_COMPANION_CATALOG: readonly SpectreCompanionEntry[] = 
     conversions: { PhysicalToFire: 80 },
     poe2SpectreSpirit: 50,
     poe2CompanionSpiritPct: 30,
+    monsterCategory: 'Humanoid',
     minionSkillTypes: ['Attack', 'Projectile', 'Area', 'Grenade', 'Fire', 'Damage'],
     modFlags: ModFlag.Attack | ModFlag.Projectile | ModFlag.Area | ModFlag.Hit,
     keywordFlags: KeywordFlag.Minion | KeywordFlag.Attack | KeywordFlag.Fire | KeywordFlag.Hit,
@@ -832,6 +865,7 @@ export const POE2_SPECTRE_COMPANION_CATALOG: readonly SpectreCompanionEntry[] = 
     conversions: { PhysicalToCold: 60 },
     poe2SpectreSpirit: 38,
     poe2CompanionSpiritPct: 24.9,
+    monsterCategory: 'Beast',
     minionSkillTypes: ['Attack', 'Melee', 'MeleeSingleTarget', 'Cold', 'Damage'],
     modFlags: ModFlag.Attack | ModFlag.Melee | ModFlag.Hit,
     keywordFlags: KeywordFlag.Minion | KeywordFlag.Attack | KeywordFlag.Cold | KeywordFlag.Hit,
@@ -854,6 +888,7 @@ export const POE2_SPECTRE_COMPANION_CATALOG: readonly SpectreCompanionEntry[] = 
     critChance: 15,
     poe2SpectreSpirit: 99,
     poe2CompanionSpiritPct: 47.4,
+    monsterCategory: 'Beast',
     minionSkillTypes: ['Attack', 'Melee', 'MeleeSingleTarget', 'Area', 'Physical', 'Damage'],
     modFlags: ModFlag.Attack | ModFlag.Melee | ModFlag.Hit,
     keywordFlags: KeywordFlag.Minion | KeywordFlag.Attack | KeywordFlag.Physical | KeywordFlag.Hit,
@@ -876,6 +911,7 @@ export const POE2_SPECTRE_COMPANION_CATALOG: readonly SpectreCompanionEntry[] = 
     critChance: 12,
     poe2SpectreSpirit: 84,
     poe2CompanionSpiritPct: 42.3,
+    monsterCategory: 'Beast',
     minionSkillTypes: ['Attack', 'Melee', 'Area', 'Physical', 'Damage'],
     modFlags: ModFlag.Attack | ModFlag.Melee | ModFlag.Area | ModFlag.Hit,
     keywordFlags: KeywordFlag.Minion | KeywordFlag.Attack | KeywordFlag.Physical | KeywordFlag.Hit,
@@ -898,6 +934,7 @@ export const POE2_SPECTRE_COMPANION_CATALOG: readonly SpectreCompanionEntry[] = 
     critChance: 5,
     poe2SpectreSpirit: 50,
     poe2CompanionSpiritPct: 30,
+    monsterCategory: 'Humanoid',
     minionSkillTypes: ['Attack', 'Melee', 'MeleeSingleTarget', 'Damage'],
     modFlags: ModFlag.Attack | ModFlag.Melee | ModFlag.Hit,
     keywordFlags: KeywordFlag.Minion | KeywordFlag.Attack | KeywordFlag.Hit,
@@ -920,6 +957,7 @@ export const POE2_SPECTRE_COMPANION_CATALOG: readonly SpectreCompanionEntry[] = 
     critChance: 5,
     poe2SpectreSpirit: 84,
     poe2CompanionSpiritPct: 42.3,
+    monsterCategory: 'Beast',
     minionSkillTypes: ['Attack', 'Melee', 'MeleeSingleTarget', 'Damage'],
     modFlags: ModFlag.Attack | ModFlag.Melee | ModFlag.Hit,
     keywordFlags: KeywordFlag.Minion | KeywordFlag.Attack | KeywordFlag.Hit,
@@ -928,20 +966,21 @@ export const POE2_SPECTRE_COMPANION_CATALOG: readonly SpectreCompanionEntry[] = 
     id: 'Metadata/Monsters/StonebackRhoa/BrambleRhoa',
     aliases: ['BrambleRhoa', 'Hasted Companion', 'Bramble Rhoa'],
     game: 'poe2',
-    name: { en: 'Bramble Rhoa (Haste Aura)', zh: '荆棘恐喙鸟（迅捷光环）', zhTw: '荊棘恐喙鳥（迅捷光環）' },
-    role: 'aura',
+    name: { en: 'Bramble Rhoa', zh: '荆棘恐喙鸟', zhTw: '荊棘恐喙鳥' },
+    role: 'damage',
     summary: {
-      en: 'Haste Aura · Allies Gain +15% Attack/Cast Speed & +10% Move Speed',
-      zh: '迅捷光环 · 友军获得 +15% 攻击/施法速度与 +10% 移动速度',
-      zhTw: '迅捷光環 · 友軍獲得 +15% 攻擊/施法速度與 +10% 移動速度',
+      en: 'Physical Melee Beast Companion',
+      zh: '物理近战野兽伙伴',
+      zhTw: '物理近戰野獸夥伴',
     },
-    searchKeywords: ['haste', 'hasted', 'aura', 'rhoa', 'speed', 'companion', '迅捷', '光环', '恐喙鸟', '攻速'],
+    searchKeywords: ['rhoa', 'companion', 'beast', '恐喙鸟', '野兽', '伙伴'],
     damageMult: 2.1,
     attackTime: 1.35,
     lifeMult: 2.0,
     critChance: 8,
     poe2SpectreSpirit: 60,
     poe2CompanionSpiritPct: 34.2,
+    monsterCategory: 'Beast',
     minionSkillTypes: ['Attack', 'Melee', 'MeleeSingleTarget', 'Physical', 'Damage'],
     modFlags: ModFlag.Attack | ModFlag.Melee | ModFlag.Hit,
     keywordFlags: KeywordFlag.Minion | KeywordFlag.Attack | KeywordFlag.Physical | KeywordFlag.Hit,
@@ -950,42 +989,44 @@ export const POE2_SPECTRE_COMPANION_CATALOG: readonly SpectreCompanionEntry[] = 
     id: 'Metadata/Monsters/BloodFeverKarui/BloodFeverBoar',
     aliases: ['BloodFeverBoar', 'Diretusk Boar'],
     game: 'poe2',
-    name: { en: 'Diretusk Boar (Damage Aura)', zh: '凶牙野猪（增伤光环）', zhTw: '凶牙野豬（增傷光環）' },
-    role: 'aura',
+    name: { en: 'Diretusk Boar', zh: '凶牙野猪', zhTw: '凶牙野豬' },
+    role: 'damage',
     summary: {
-      en: 'Fierce Presence Aura · Allies Gain +25% Increased Damage',
-      zh: '凶猛威慑光环 · 友军获得 +25% 伤害提高',
-      zhTw: '凶猛威懾光環 · 友軍獲得 +25% 傷害增加',
+      en: 'Physical Melee Beast Companion',
+      zh: '物理近战野兽伙伴',
+      zhTw: '物理近戰野獸夥伴',
     },
-    searchKeywords: ['boar', 'damage', 'aura', 'companion', 'beast', '野猪', '增伤', '光环', '伙伴'],
+    searchKeywords: ['boar', 'companion', 'beast', '野猪', '野兽', '伙伴'],
     damageMult: 2.4,
     attackTime: 1.5,
     lifeMult: 2.2,
     critChance: 8,
     poe2SpectreSpirit: 50,
     poe2CompanionSpiritPct: 30,
+    monsterCategory: 'Beast',
     minionSkillTypes: ['Attack', 'Melee', 'MeleeSingleTarget', 'Physical', 'Damage'],
     modFlags: ModFlag.Attack | ModFlag.Melee | ModFlag.Hit,
     keywordFlags: KeywordFlag.Minion | KeywordFlag.Attack | KeywordFlag.Physical | KeywordFlag.Hit,
   },
   {
     id: 'Metadata/Monsters/Werewolves/WerewolfProwler1',
-    aliases: ['WerewolfProwler1', 'Moon Clan Prowler'],
+    aliases: ['WerewolfProwler1', 'Moon Clan Prowler', 'Werewolf Prowler'],
     game: 'poe2',
-    name: { en: 'Moon Clan Prowler (Crit Aura)', zh: '月族潜狼（暴击光环）', zhTw: '月族潛狼（暴擊光環）' },
-    role: 'aura',
+    name: { en: 'Moon Clan Prowler', zh: '月族潜狼', zhTw: '月族潛狼' },
+    role: 'damage',
     summary: {
-      en: 'Pack Hunter Aura · Allies Gain +30% Crit Chance & +10% Speed',
-      zh: '狼群狩猎光环 · 友军获得 +30% 暴击率与 +10% 技能速度',
-      zhTw: '狼群狩獵光環 · 友軍獲得 +30% 暴擊率與 +10% 技能速度',
+      en: 'Fast Melee Beast Companion',
+      zh: '高速近战野兽伙伴',
+      zhTw: '高速近戰野獸夥伴',
     },
-    searchKeywords: ['wolf', 'werewolf', 'crit', 'speed', 'aura', 'companion', '潜狼', '暴击', '光环'],
+    searchKeywords: ['wolf', 'werewolf', 'companion', 'beast', '潜狼', '野兽', '伙伴'],
     damageMult: 2.2,
     attackTime: 1.15,
     lifeMult: 1.9,
     critChance: 15,
     poe2SpectreSpirit: 64,
     poe2CompanionSpiritPct: 35.4,
+    monsterCategory: 'Beast',
     minionSkillTypes: ['Attack', 'Melee', 'MeleeSingleTarget', 'Physical', 'Damage'],
     modFlags: ModFlag.Attack | ModFlag.Melee | ModFlag.Hit,
     keywordFlags: KeywordFlag.Minion | KeywordFlag.Attack | KeywordFlag.Physical | KeywordFlag.Hit,
@@ -994,20 +1035,21 @@ export const POE2_SPECTRE_COMPANION_CATALOG: readonly SpectreCompanionEntry[] = 
     id: 'Metadata/Monsters/TerracottaGuardians/TerracottaGuardianSceptre',
     aliases: ['TerracottaGuardianSceptre', 'Terracotta Guardian'],
     game: 'poe2',
-    name: { en: 'Terracotta Guardian (Resist Aura)', zh: '陶俑守卫（抗性光环）', zhTw: '陶俑守衛（抗性光環）' },
-    role: 'aura',
+    name: { en: 'Terracotta Guardian', zh: '陶俑守卫', zhTw: '陶俑守衛' },
+    role: 'damage',
     summary: {
-      en: 'Elemental Ward Aura · Allies Gain +15% to All Elemental Resistances',
-      zh: '元素庇护光环 · 友军获得 +15% 全部元素抗性',
-      zhTw: '元素庇護光環 · 友軍獲得 +15% 全部元素抗性',
+      en: 'Physical Melee Construct Spectre',
+      zh: '物理近战构装灵体',
+      zhTw: '物理近戰構裝靈體',
     },
-    searchKeywords: ['terracotta', 'resist', 'elemental', 'aura', 'defence', '陶俑', '抗性', '光环'],
+    searchKeywords: ['terracotta', 'construct', 'spectre', '陶俑', '灵体'],
     damageMult: 1.8,
     attackTime: 1.4,
     lifeMult: 2.5,
     critChance: 5,
     poe2SpectreSpirit: 53,
     poe2CompanionSpiritPct: 31.2,
+    monsterCategory: 'Construct',
     minionSkillTypes: ['Attack', 'Melee', 'MeleeSingleTarget', 'Physical', 'Damage'],
     modFlags: ModFlag.Attack | ModFlag.Melee | ModFlag.Hit,
     keywordFlags: KeywordFlag.Minion | KeywordFlag.Attack | KeywordFlag.Physical | KeywordFlag.Hit,
@@ -1031,6 +1073,7 @@ export const POE2_SPECTRE_COMPANION_CATALOG: readonly SpectreCompanionEntry[] = 
     conversions: { PhysicalToChaos: 40 },
     poe2SpectreSpirit: 90,
     poe2CompanionSpiritPct: 44.4,
+    monsterCategory: 'Demon',
     minionSkillTypes: ['Attack', 'Melee', 'Area', 'Chaos', 'Damage'],
     modFlags: ModFlag.Attack | ModFlag.Melee | ModFlag.Area | ModFlag.Hit,
     keywordFlags: KeywordFlag.Minion | KeywordFlag.Attack | KeywordFlag.Chaos | KeywordFlag.Hit,
@@ -1055,39 +1098,228 @@ export const POE2_SPECTRE_COMPANION_CATALOG: readonly SpectreCompanionEntry[] = 
     spellElement: 'Cold',
     poe2SpectreSpirit: 59,
     poe2CompanionSpiritPct: 33.3,
+    monsterCategory: 'Undead',
     minionSkillTypes: ['Spell', 'Projectile', 'Area', 'Cold', 'Damage', 'Multicastable'],
     modFlags: ModFlag.Spell | ModFlag.Cast | ModFlag.Projectile | ModFlag.Area | ModFlag.Hit,
     keywordFlags: KeywordFlag.Minion | KeywordFlag.Spell | KeywordFlag.Cold | KeywordFlag.Hit,
   },
 ];
 
-function buildCatalogLookup(entries: readonly SpectreCompanionEntry[]): Map<string, SpectreCompanionEntry> {
+function buildCatalogLookup(
+  entries: readonly SpectreCompanionEntry[],
+  prioritizedIds?: ReadonlySet<string>,
+): Map<string, SpectreCompanionEntry> {
   const map = new Map<string, SpectreCompanionEntry>();
   const cleanPrefix = (raw: string) =>
-    raw.replace(/^(?:companion|spectre|伴侣|盟友|幽魂|灵体|靈體)\s*[：:]\s*/i, '').trim();
+    raw.replace(/^(?:companion|spectre|伴侣|伴侶|伙伴|夥伴|盟友|幽魂|灵体|靈體)\s*[：:]\s*/i, '').trim();
+  const setIfAbsent = (key: string | undefined, entry: SpectreCompanionEntry) => {
+    const normalized = key?.trim().toLowerCase();
+    if (normalized && !map.has(normalized)) {
+      map.set(normalized, entry);
+    }
+  };
+  // Pass 1: Register every entry's exact full ID first so non-ID names/tails/aliases never overwrite an exact ID.
   for (const entry of entries) {
     map.set(entry.id.toLowerCase(), entry);
+  }
+  const registerSecondaryKeys = (entry: SpectreCompanionEntry) => {
     const tail = entry.id.split('/').pop();
-    if (tail) map.set(tail.toLowerCase(), entry);
-    map.set(entry.name.en.toLowerCase(), entry);
-    map.set(entry.name.zh.toLowerCase(), entry);
-    if (entry.name.zhTw) map.set(entry.name.zhTw.toLowerCase(), entry);
+    setIfAbsent(tail, entry);
+    setIfAbsent(entry.name.en, entry);
+    setIfAbsent(entry.name.zh, entry);
+    setIfAbsent(entry.name.zhTw, entry);
     // Also register base English name without parenthetical tag (e.g. "Bramble Rhoa (Haste Aura)" -> "Bramble Rhoa")
     const strippedEn = entry.name.en.replace(/\s*\([^)]*\)\s*$/, '').trim();
-    if (strippedEn) map.set(strippedEn.toLowerCase(), entry);
+    setIfAbsent(strippedEn, entry);
     for (const alias of entry.aliases ?? []) {
-      const cleaned = cleanPrefix(alias).toLowerCase();
-      if (cleaned) map.set(cleaned, entry);
+      setIfAbsent(cleanPrefix(alias), entry);
+    }
+  };
+  // Pass 2: Register curated/prioritized entries' names, tails & aliases before hydrated non-curated entries.
+  if (prioritizedIds && prioritizedIds.size > 0) {
+    for (const entry of entries) {
+      if (prioritizedIds.has(entry.id.toLowerCase())) {
+        registerSecondaryKeys(entry);
+      }
+    }
+    for (const entry of entries) {
+      if (!prioritizedIds.has(entry.id.toLowerCase())) {
+        registerSecondaryKeys(entry);
+      }
+    }
+  } else {
+    for (const entry of entries) {
+      registerSecondaryKeys(entry);
     }
   }
   return map;
 }
 
 const POE1_LOOKUP = buildCatalogLookup(POE1_SPECTRE_CATALOG);
-const POE2_LOOKUP = buildCatalogLookup(POE2_SPECTRE_COMPANION_CATALOG);
+const POE2_BUILTIN_LOOKUP = buildCatalogLookup(POE2_SPECTRE_COMPANION_CATALOG);
+
+let cachedPoe2PayloadRef: Poe2SpectresPayload | null = null;
+let cachedPoe2Catalog: readonly SpectreCompanionEntry[] = POE2_SPECTRE_COMPANION_CATALOG;
+let cachedPoe2Lookup: Map<string, SpectreCompanionEntry> = POE2_BUILTIN_LOOKUP;
+
+const POE2_CURATED_BY_ID = new Map<string, SpectreCompanionEntry>();
+const POE2_CURATED_ID_SET = new Set<string>();
+for (const entry of POE2_SPECTRE_COMPANION_CATALOG) {
+  const lowerId = entry.id.toLowerCase();
+  POE2_CURATED_BY_ID.set(lowerId, entry);
+  POE2_CURATED_ID_SET.add(lowerId);
+}
+
+const POE2_CATEGORY_LABELS: Record<string, { en: string; zh: string; zhTw: string }> = {
+  Beast: { en: 'Beast', zh: '野兽', zhTw: '野獸' },
+  Humanoid: { en: 'Humanoid', zh: '人形', zhTw: '人形' },
+  Undead: { en: 'Undead', zh: '不死', zhTw: '不死' },
+  Demon: { en: 'Demon', zh: '恶魔', zhTw: '惡魔' },
+  Construct: { en: 'Construct', zh: '构装', zhTw: '構裝' },
+  Eldritch: { en: 'Eldritch', zh: '古灵', zhTw: '古靈' },
+};
+
+function hydratePoe2MonsterEntry(
+  m: Poe2SpectreMonsterData,
+  skillsById: Readonly<Record<string, Poe2SpectreSkillData>>,
+): SpectreCompanionEntry {
+  const curated = POE2_CURATED_BY_ID.get(m.id.toLowerCase());
+  const resolvedSkills: Poe2SpectreSkillData[] = [];
+  for (const sid of m.skills) {
+    const sk = skillsById[sid];
+    if (sk) resolvedSkills.push(sk);
+  }
+  const primarySkill =
+    resolvedSkills.find((s) => !/^MeleeAtAnimationSpeed/i.test(s.id) && !s.isAura) ??
+    resolvedSkills[0];
+  const isSpell = primarySkill ? Boolean(primarySkill.isSpell && !primarySkill.isAttack) : curated?.isSpell ?? false;
+  const role: SpectreCompanionRole =
+    curated?.role ?? m.role ?? (resolvedSkills.some((s) => s.isAura) ? 'aura' : 'damage');
+  const grantsPlayerBuff = curated?.grantsPlayerBuff ?? m.grantsPlayerBuff ?? (role === 'aura');
+
+  const catLabel = POE2_CATEGORY_LABELS[m.cat] ?? { en: m.cat, zh: m.cat, zhTw: m.cat };
+  const primarySkillNameEn = primarySkill?.name || (isSpell ? 'Spell' : 'Attack');
+  const primarySkillNameZh =
+    primarySkill?.nameZh || (primarySkill ? primarySkillNameEn : isSpell ? '法术' : '攻击');
+  const primarySkillNameZhTw =
+    primarySkill?.nameZhTw || (primarySkill ? primarySkillNameZh : isSpell ? '法術' : '攻擊');
+  const defaultSummary: LocalizedText = {
+    en: `${catLabel.en} · ${primarySkillNameEn}`,
+    zh: `${catLabel.zh} · ${primarySkillNameZh}`,
+    zhTw: `${catLabel.zhTw} · ${primarySkillNameZhTw}`,
+  };
+
+  const minionSkillTypes =
+    primarySkill?.skillTypes?.length
+      ? primarySkill.skillTypes
+      : curated?.minionSkillTypes ?? (isSpell ? ['Spell', 'Damage'] : ['Attack', 'Melee', 'Damage']);
+  const modFlags =
+    primarySkill?.modFlags
+      ? primarySkill.modFlags
+      : curated?.modFlags ?? (isSpell ? ModFlag.Spell | ModFlag.Cast | ModFlag.Hit : ModFlag.Attack | ModFlag.Melee | ModFlag.Hit);
+  const keywordFlags =
+    primarySkill?.keywordFlags
+      ? primarySkill.keywordFlags
+      : curated?.keywordFlags ?? (KeywordFlag.Minion | KeywordFlag.Hit | (isSpell ? KeywordFlag.Spell : KeywordFlag.Attack));
+
+  const kwSet = new Set<string>([
+    m.en.toLowerCase(),
+    m.zh.toLowerCase(),
+    (m.zhTw || m.zh).toLowerCase(),
+    m.cat.toLowerCase(),
+    catLabel.zh.toLowerCase(),
+    catLabel.zhTw.toLowerCase(),
+    ...(curated?.searchKeywords ?? []),
+  ]);
+  for (const loc of [...(m.locs ?? []), ...(m.locsZh ?? []), ...(m.locsZhTw ?? [])]) {
+    if (loc) kwSet.add(loc.toLowerCase());
+  }
+  for (const sk of resolvedSkills) {
+    if (sk.name) kwSet.add(sk.name.toLowerCase());
+    if (sk.nameZh) kwSet.add(sk.nameZh.toLowerCase());
+    if (sk.nameZhTw) kwSet.add(sk.nameZhTw.toLowerCase());
+  }
+
+  return {
+    id: m.id,
+    aliases: curated?.aliases,
+    game: 'poe2',
+    name: {
+      en: m.en,
+      zh: m.zh || curated?.name.zh || m.en,
+      zhTw: m.zhTw || curated?.name.zhTw || m.zh || m.en,
+    },
+    role,
+    grantsPlayerBuff: grantsPlayerBuff || undefined,
+    summary: curated?.summary ?? defaultSummary,
+    searchKeywords: [...kwSet],
+    damageMult: m.dmg,
+    attackTime: m.atkTime > 0 ? m.atkTime : (curated?.attackTime ?? 1.5),
+    lifeMult: m.life,
+    critChance: m.crit,
+    isSpell,
+    spellBaseEffectiveness: primarySkill?.spellBaseEffectiveness ?? curated?.spellBaseEffectiveness,
+    spellIncrementalEffectiveness:
+      primarySkill?.spellLinearEffectiveness ??
+      primarySkill?.spellIncrementalEffectiveness ??
+      curated?.spellIncrementalEffectiveness,
+    spellElement: primarySkill?.spellElement ?? curated?.spellElement,
+    minionSkillTypes,
+    modFlags,
+    keywordFlags,
+    dpsMultiplier: primarySkill?.dpsMultiplier ?? curated?.dpsMultiplier,
+    conversions: primarySkill?.conversions ?? curated?.conversions,
+    poe2SpectreSpirit: m.sRes,
+    poe2CompanionSpiritPct: m.cRes,
+    skillList: m.skills,
+    monsterCategory: m.cat,
+    recommendedSpectre: m.recS || undefined,
+    recommendedBeast: m.recB || undefined,
+    spawnLocations: m.locs?.length
+      ? { en: m.locs, zh: m.locsZh, zhTw: m.locsZhTw }
+      : undefined,
+    resistances: m.res,
+    companionResistances: m.cResists,
+    armourMult: m.armour,
+    evasionMult: m.evasion,
+    energyShieldMult: m.es,
+    damageSpread: m.dmgSpread,
+    skills: resolvedSkills.length ? resolvedSkills : undefined,
+    monsterMods: m.mods?.length ? m.mods : undefined,
+    atkSpdDmg: m.atkSpdDmg || undefined,
+    mMods: m.mMods?.length ? m.mMods : undefined,
+  };
+}
+
+function getResolvedPoe2CatalogAndLookup(): {
+  catalog: readonly SpectreCompanionEntry[];
+  lookup: Map<string, SpectreCompanionEntry>;
+} {
+  const payload = getOfficialPoe2SpectresPayload();
+  if (!payload) {
+    return { catalog: POE2_SPECTRE_COMPANION_CATALOG, lookup: POE2_BUILTIN_LOOKUP };
+  }
+  if (payload === cachedPoe2PayloadRef) {
+    return { catalog: cachedPoe2Catalog, lookup: cachedPoe2Lookup };
+  }
+  const hydrated: SpectreCompanionEntry[] = payload.monsters.map((m) =>
+    hydratePoe2MonsterEntry(m, payload.skills),
+  );
+  const seenIds = new Set(hydrated.map((e) => e.id.toLowerCase()));
+  // Keep any curated fallback entries absent from payload (e.g., synthetic test fixtures)
+  for (const curated of POE2_SPECTRE_COMPANION_CATALOG) {
+    if (!seenIds.has(curated.id.toLowerCase())) {
+      hydrated.push(curated);
+    }
+  }
+  cachedPoe2PayloadRef = payload;
+  cachedPoe2Catalog = hydrated;
+  cachedPoe2Lookup = buildCatalogLookup(hydrated, POE2_CURATED_ID_SET);
+  return { catalog: cachedPoe2Catalog, lookup: cachedPoe2Lookup };
+}
 
 export function getSpectreCompanionCatalog(game: GameId): readonly SpectreCompanionEntry[] {
-  return game === 'poe2' ? POE2_SPECTRE_COMPANION_CATALOG : POE1_SPECTRE_CATALOG;
+  return game === 'poe2' ? getResolvedPoe2CatalogAndLookup().catalog : POE1_SPECTRE_CATALOG;
 }
 
 const POE1_SUPPORT_BUFF_PRIORITY: readonly string[] = [
@@ -1172,20 +1404,34 @@ export function findSpectreCompanionEntry(
   skillMinion?: string | null,
   nameSpec?: string | null,
 ): SpectreCompanionEntry | undefined {
-  const lookup = game === 'poe2' ? POE2_LOOKUP : POE1_LOOKUP;
-  for (const candidate of [skillMinion, nameSpec]) {
+  const lookup = game === 'poe2' ? getResolvedPoe2CatalogAndLookup().lookup : POE1_LOOKUP;
+  const candidates: Array<{ value: string | null | undefined; isPrimaryId: boolean }> = [
+    { value: skillMinion, isPrimaryId: true },
+    { value: nameSpec, isPrimaryId: false },
+  ];
+  for (const { value: candidate, isPrimaryId } of candidates) {
     if (!candidate) continue;
     const raw = candidate.trim();
     if (!raw || /^(?:none|nil)$/i.test(raw)) continue;
-    const direct = lookup.get(raw.toLowerCase());
+    const lower = raw.toLowerCase();
+    const direct = lookup.get(lower);
     if (direct) return direct;
+    if (game === 'poe2' && lower.startsWith('metadata/monsters/')) {
+      // Full PoE 2 metadata paths must match exact monster ID, never a colliding tail or nameSpec fallback.
+      if (isPrimaryId) return undefined;
+      continue;
+    }
     const stripped = raw
-      .replace(/^(?:companion|spectre|伴侣|盟友|幽魂|灵体|靈體)\s*[：:]\s*/i, '')
+      .replace(/^(?:companion|spectre|伴侣|伴侶|伙伴|夥伴|盟友|幽魂|灵体|靈體)\s*[：:]\s*/i, '')
       .trim()
       .toLowerCase();
     if (stripped) {
       const byStripped = lookup.get(stripped);
       if (byStripped) return byStripped;
+      if (game === 'poe2' && stripped.startsWith('metadata/monsters/')) {
+        if (isPrimaryId) return undefined;
+        continue;
+      }
     }
     const tail = raw.split('/').pop()?.toLowerCase();
     if (tail) {

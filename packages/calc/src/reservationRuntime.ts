@@ -1846,57 +1846,8 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
     }
   }
 
-  // PoE 2 Tamed Companion & Bound Spectre Ally Auras (`Bramble Rhoa`, `Diretusk Boar`, `Moon Clan Prowler`, `Terracotta Guardian`):
-  if (build.game === 'poe2') {
-    const seenPoe2Monsters = new Set<string>();
-    for (const grp of build.skills) {
-      if (!grp.enabled) continue;
-      if (grp.weaponSets?.length && !grp.weaponSets.includes(build.activeWeaponSet)) continue;
-      for (const gm of grp.gems) {
-        if (!gm.enabled) continue;
-        if (!['poe2_summonbeast', 'poe2_tamebeast', 'poe2_summonspectre'].includes(gm.gemId)) continue;
-        const entry = findSpectreCompanionEntry('poe2', gm.skillMinion, gm.nameSpec);
-        if (!entry || seenPoe2Monsters.has(entry.id)) continue;
-        seenPoe2Monsters.add(entry.id);
-        const key = entry.id.split('/').pop()?.toLowerCase() ?? '';
-        if (key === 'bramblerhoa') {
-          const src = 'Companion: Haste Aura (Bramble Rhoa)';
-          playerDb.addMods([
-            mkMod('Speed', 'INC', 15, src, ModFlag.Attack),
-            mkMod('Speed', 'INC', 15, src, ModFlag.Cast),
-            mkMod('MovementSpeed', 'INC', 10, src),
-          ]);
-          minionDb.addMods([
-            mkMod('Speed', 'INC', 15, src),
-            mkMod('MovementSpeed', 'INC', 10, src),
-          ]);
-        } else if (key === 'bloodfeverboar' && gm.gemId === 'poe2_tamebeast') {
-          const src = 'Companion: Fierce Presence (Diretusk Boar)';
-          playerDb.addMod(mkMod('Damage', 'INC', 25, src));
-          minionDb.addMod(mkMod('Damage', 'INC', 25, src));
-        } else if (key === 'werewolfprowler1' && gm.gemId === 'poe2_tamebeast') {
-          const src = 'Companion: Pack Hunter (Moon Clan Prowler)';
-          playerDb.addMods([
-            mkMod('CritChance', 'INC', 30, src),
-            mkMod('Speed', 'INC', 10, src, ModFlag.Attack),
-            mkMod('Speed', 'INC', 10, src, ModFlag.Cast),
-          ]);
-          minionDb.addMods([
-            mkMod('CritChance', 'INC', 30, src),
-            mkMod('Speed', 'INC', 10, src),
-          ]);
-        } else if (key === 'terracottaguardiansceptre') {
-          const src = 'Companion: Elemental Ward (Terracotta Guardian)';
-          playerDb.addMods([
-            mkMod('FireResist', 'BASE', 15, src),
-            mkMod('ColdResist', 'BASE', 15, src),
-            mkMod('LightningResist', 'BASE', 15, src),
-          ]);
-          minionDb.addMod(mkMod('ElementalResist', 'BASE', 15, src));
-        }
-      }
-    }
-  }
+  // PoE 2 Spectres & Companions: upstream PoB2 does not grant fabricated innate
+  // player aura buffs by monster species (rare Beast Companion mods are rolled separately).
 
   // PoE 1 Phantasmal Might (`The Black Cane` / Reliquarian ascendancy: `Each Summoned Phantasm grants you Phantasmal Might`):
   // Matches upstream PoB 1 `Data/Skills/sup_int.lua` (`SupportSummonPhantasm`) & `other.lua` (`TriggeredSummonGhostOnKill`):
