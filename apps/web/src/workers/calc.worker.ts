@@ -30,6 +30,8 @@ import {
   loadOfficialTimelessJewels,
   loadTimelessLutBuffer,
   loadOfficialPoe2Runes,
+  loadOfficialPoe2Spectres,
+  hasOfficialPoe2SpectresLoaded,
   getTimelessLutBuffer,
   pinTimelessLutKeys,
   TimelessTimeoutError,
@@ -209,7 +211,7 @@ async function ensureWorkerCoreMetadata(game: GameId, locale?: Locale): Promise<
   if (!coreTask) {
     coreTask = loadDataManifest('/data')
       .then(async (manifest) => {
-        const [templates, classes, bases, matcher, passives, clusters, runes] = await Promise.all([
+        const [templates, classes, bases, matcher, passives, clusters, runes, spectres] = await Promise.all([
           loadOfficialItemTemplates(
             '/data',
             manifest?.hashes?.['i18n-item-templates.json'],
@@ -226,16 +228,18 @@ async function ensureWorkerCoreMetadata(game: GameId, locale?: Locale): Promise<
           loadOfficialPassiveMods(game, '/data'),
           game === 'poe1' ? loadOfficialClusterNotables('/data') : Promise.resolve(0),
           game === 'poe2' ? loadOfficialPoe2Runes('/data') : Promise.resolve(null),
+          game === 'poe2' ? loadOfficialPoe2Spectres('/data').catch(() => 0) : Promise.resolve(0),
           loadOfficialGameConstants(game, '/data').catch(() => null),
         ]);
         const evidence: WorkerCoreEvidence = { manifest,
           templates: templates > 0, classes: classes.length > 0 && hasRegisteredClasses(game), bases: bases > 0,
           matcher: Boolean(matcher?.rules?.length), passives: Boolean(passives?.defs?.length && passives.nodes && Object.keys(passives.nodes).length),
           clusters: clusters > 0, runes: Boolean(runes?.runes && Object.keys(runes.runes).length),
+          spectresReady: game === 'poe2' && spectres > 0 && hasOfficialPoe2SpectresLoaded(),
         };
         // A null-success loader must be retriable rather than cached as fully hydrated.
         if (!evidence.classes || !evidence.bases || !evidence.matcher || !evidence.passives || !evidence.templates ||
-          (game === 'poe1' ? !evidence.clusters : !evidence.runes) || !manifest) gameCoreDataPromises.delete(game);
+          (game === 'poe1' ? !evidence.clusters : !evidence.runes || !evidence.spectresReady) || !manifest) gameCoreDataPromises.delete(game);
         return evidence;
       })
       .catch((err) => {

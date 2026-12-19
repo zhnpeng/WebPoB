@@ -3965,7 +3965,7 @@ async function verifySkillsDpsSortAndSpectre(port, viewport) {
       {
         game: 'poe2',
         code: deflateSync(poe2Xml).toString('base64url'),
-        monsterQueryByLocale: { en: 'Bramble Rhoa', 'zh-CN': '迅捷', 'zh-TW': '迅捷' },
+        monsterQueryByLocale: { en: 'Bramble Rhoa', 'zh-CN': '荆棘恐喙鸟', 'zh-TW': '刺荊恐喙鳥' },
         expectedMonsterId: 'Metadata/Monsters/StonebackRhoa/BrambleRhoa',
         expectedSelectorTitle: { en: 'Beast Companion:', 'zh-CN': '野兽伙伴:', 'zh-TW': '野獸盟友:' },
       },
@@ -4252,49 +4252,77 @@ async function verifySkillsDpsSortAndSpectre(port, viewport) {
           `(${group2Card}).querySelector('[data-testid="spectre-selector-trigger"]')`,
           `${fx.game} ${locale} open Spectre/Companion selector`,
         );
+        const minExpectedOptions = fx.game === 'poe2' ? 10 : 8;
         await waitForBrowser(
           cdp,
-          `(${group2Card}).querySelectorAll('[data-testid="spectre-option"]').length >= 8`,
+          `Boolean(document.querySelector('[data-testid="spectre-selector-panel"]')) &&
+            !document.querySelector('[data-testid="poe2-spectre-loading"]') &&
+            document.querySelectorAll('[data-testid="spectre-option"]').length >= ${minExpectedOptions}`,
           `${fx.game} ${locale} Spectre/Companion options`,
         );
         await inspectFunctionalTab(cdp, `${fx.game} ${locale} spectre panel ${viewport.name}`, issues);
 
+        if (fx.game === 'poe2') {
+          const modalOverflow = await cdp.evaluate(`(() => {
+            const m = document.querySelector('[data-testid="poe2-spectre-picker-modal"]');
+            return !m || m.scrollWidth > m.clientWidth + 1;
+          })()`);
+          if (modalOverflow) {
+            issues.push(`poe2 ${locale} ${viewport.name}: Companion modal horizontal overflow or missing`);
+          }
+        }
+
         if (locale !== 'en') {
-          const nonCjkMonsters = await cdp.evaluate(`Array.from((${group2Card}).querySelectorAll('[data-testid="spectre-option"] .font-semibold'))
+          const nonCjkMonsters = await cdp.evaluate(`Array.from(document.querySelectorAll('[data-testid="spectre-option"] .font-semibold'))
             .map(el => el.textContent.trim()).filter(t => !/[\\u4e00-\\u9fff]/.test(t))`);
           if (nonCjkMonsters.length > 0) {
             issues.push(`${fx.game} ${locale}: untranslated monster names: ${nonCjkMonsters.join(', ')}`);
+          }
+          if (fx.game === 'poe2') {
+            const rawEnChips = await cdp.evaluate(`(() => {
+              const panel = document.querySelector('[data-testid="spectre-selector-panel"]');
+              const txt = panel?.textContent || '';
+              return /\\b(?:HP|DMG)\\s+\\d/.test(txt);
+            })()`);
+            if (rawEnChips) {
+              issues.push(`poe2 ${locale}: raw English HP/DMG stat chips leaked in Spectre/Companion modal`);
+            }
           }
         }
 
         await fillControl(
           cdp,
-          `(${group2Card}).querySelector('[data-testid="spectre-search-input"]')`,
+          `document.querySelector('[data-testid="spectre-search-input"]')`,
           fx.monsterQueryByLocale[locale],
         );
         await waitForBrowser(
           cdp,
-          `Boolean((${group2Card}).querySelector('[data-testid="spectre-option"][data-monster-id="${fx.expectedMonsterId}"]'))`,
+          `Boolean(document.querySelector('[data-testid="spectre-option"][data-monster-id="${fx.expectedMonsterId}"]'))`,
           `${fx.game} ${locale} filtered monster option`,
         );
         const beforeSpectreCalc = await settledCalcSnapshot(cdp);
         await cdpClick(
           cdp,
           viewport,
-          `(${group2Card}).querySelector('[data-testid="spectre-option"][data-monster-id="${fx.expectedMonsterId}"]')`,
+          `document.querySelector('[data-testid="spectre-option"][data-monster-id="${fx.expectedMonsterId}"]')`,
           `${fx.game} ${locale} select Spectre/Companion`,
         );
         await waitForBrowser(
           cdp,
-          `!(${group2Card}).querySelector('[data-testid="spectre-selector-panel"]') && window.__WEBPOB_STATE__().calcReady`,
+          `!document.querySelector('[data-testid="spectre-selector-panel"]') && !document.querySelector('[data-testid="poe2-spectre-picker-modal"]') && window.__WEBPOB_STATE__().calcReady`,
           `${fx.game} ${locale} Spectre/Companion applied`,
         );
         const afterSpectreCalc = await settledCalcSnapshot(cdp);
-        if (!(afterSpectreCalc.totalDps > beforeSpectreCalc.totalDps)) {
+        if (fx.game === 'poe1' && !(afterSpectreCalc.totalDps > beforeSpectreCalc.totalDps)) {
           issues.push(`${fx.game} ${locale}: selecting ${fx.expectedMonsterId} did not increase DPS (${beforeSpectreCalc.totalDps} -> ${afterSpectreCalc.totalDps})`);
         }
-        if (fx.game === 'poe2' && !(afterSpectreCalc.spiritUnreserved < beforeSpectreCalc.spiritUnreserved)) {
-          issues.push(`poe2 ${locale}: selecting Companion did not reserve Spirit (${beforeSpectreCalc.spiritUnreserved} -> ${afterSpectreCalc.spiritUnreserved})`);
+        if (fx.game === 'poe2') {
+          if (!(afterSpectreCalc.spiritUnreserved < beforeSpectreCalc.spiritUnreserved)) {
+            issues.push(`poe2 ${locale}: selecting Companion did not reserve Spirit (${beforeSpectreCalc.spiritUnreserved} -> ${afterSpectreCalc.spiritUnreserved})`);
+          }
+          if (afterSpectreCalc.totalDps !== beforeSpectreCalc.totalDps) {
+            issues.push(`poe2 ${locale}: selecting base Beast Companion unexpectedly changed Spark DPS (${beforeSpectreCalc.totalDps} -> ${afterSpectreCalc.totalDps})`);
+          }
         }
         const persistedMinion = await cdp.evaluate(
           `JSON.parse(localStorage.getItem('webpob_state_v1')).build.skills[1].gems[0].skillMinion`,
@@ -4312,6 +4340,96 @@ async function verifySkillsDpsSortAndSpectre(port, viewport) {
         );
         if (undoneMinion !== null || undoneCalc.totalDps !== beforeSpectreCalc.totalDps) {
           issues.push(`${fx.game} ${locale}: Undo failed to restore prior state (minion=${undoneMinion}, dps=${undoneCalc.totalDps} vs ${beforeSpectreCalc.totalDps})`);
+        }
+
+        // 4. Exercise PoE 2 Bound Spectre portaled modal (60 paginated options, trilingual search, skill dropdown, mobile label visibility)
+        if (fx.game === 'poe2') {
+          const group3Card = `document.querySelectorAll('[data-testid="skill-group-card"]')[2]`;
+          const spectreQueryByLocale = { en: 'Vaal Guard', 'zh-CN': '瓦尔守卫', 'zh-TW': '瓦爾守衛' };
+          const expectedSpectreId = 'Metadata/Monsters/VaalMonsters/Living/VaalGuardMortarLiving';
+
+          await cdpClick(
+            cdp,
+            viewport,
+            `(${group3Card}).querySelector('[data-testid="spectre-selector-trigger"]')`,
+            `poe2 ${locale} open Bound Spectre modal`,
+          );
+          await waitForBrowser(
+            cdp,
+            `Boolean(document.querySelector('[data-testid="poe2-spectre-picker-modal"]')) &&
+              Boolean(document.querySelector('[data-testid="spectre-selector-panel"]')) &&
+              !document.querySelector('[data-testid="poe2-spectre-loading"]') &&
+              document.querySelectorAll('[data-testid="spectre-option"]').length >= 10`,
+            `poe2 ${locale} Bound Spectre modal options`,
+          );
+          const spectreModalAudit = await cdp.evaluate(`(() => {
+            const m = document.querySelector('[data-testid="poe2-spectre-picker-modal"]');
+            return {
+              overflow: !m || m.scrollWidth > m.clientWidth + 1,
+              optionCount: document.querySelectorAll('[data-testid="spectre-option"]').length,
+            };
+          })()`);
+          if (spectreModalAudit.overflow || spectreModalAudit.optionCount < 10) {
+            issues.push(`poe2 ${locale} ${viewport.name}: Bound Spectre modal audit failed ${JSON.stringify(spectreModalAudit)}`);
+          }
+          await inspectFunctionalTab(cdp, `poe2 ${locale} bound spectre modal ${viewport.name}`, issues);
+
+          await fillControl(
+            cdp,
+            `document.querySelector('[data-testid="spectre-search-input"]')`,
+            spectreQueryByLocale[locale],
+          );
+          await waitForBrowser(
+            cdp,
+            `Boolean(document.querySelector('[data-testid="spectre-option"][data-monster-id="${expectedSpectreId}"]'))`,
+            `poe2 ${locale} filtered Bound Spectre option`,
+          );
+          await cdpClick(
+            cdp,
+            viewport,
+            `document.querySelector('[data-testid="spectre-option"][data-monster-id="${expectedSpectreId}"]')`,
+            `poe2 ${locale} select Bound Spectre`,
+          );
+          await waitForBrowser(
+            cdp,
+            `!document.querySelector('[data-testid="poe2-spectre-picker-modal"]') &&
+              !document.querySelector('[data-testid="spectre-selector-panel"]') &&
+              window.__WEBPOB_STATE__().calcReady`,
+            `poe2 ${locale} Bound Spectre modal closed & applied`,
+          );
+          const selectedBarAudit = await cdp.evaluate(`(() => {
+            const card = ${group3Card};
+            const trigger = card?.querySelector('[data-testid="spectre-selector-trigger"]');
+            const label = card?.querySelector('[data-testid="spectre-selected-label"]');
+            const badge = trigger?.querySelector('.font-mono');
+            const skillSelect = card?.querySelector('[data-testid="spectre-skill-select"]');
+            const labelRect = label ? label.getBoundingClientRect() : null;
+            const badgeRect = badge ? badge.getBoundingClientRect() : null;
+            const labelOverlapsBadge = Boolean(
+              labelRect &&
+              badgeRect &&
+              labelRect.right > badgeRect.left + 1 &&
+              labelRect.bottom > badgeRect.top + 1 &&
+              badgeRect.bottom > labelRect.top + 1
+            );
+            return {
+              labelText: label?.textContent?.trim() || '',
+              labelWidth: labelRect ? Math.round(labelRect.width) : 0,
+              labelOverlapsBadge,
+              skillValue: skillSelect ? skillSelect.value : null,
+              cardOverflow: card ? card.scrollWidth > card.clientWidth + 1 : true,
+            };
+          })()`);
+          if (
+            !selectedBarAudit.labelText ||
+            selectedBarAudit.labelWidth < 40 ||
+            selectedBarAudit.labelOverlapsBadge ||
+            selectedBarAudit.skillValue !== '1' ||
+            selectedBarAudit.cardOverflow
+          ) {
+            issues.push(`poe2 ${locale} ${viewport.name}: Bound Spectre bar audit failed ${JSON.stringify(selectedBarAudit)}`);
+          }
+          await inspectFunctionalTab(cdp, `poe2 ${locale} bound spectre selected ${viewport.name}`, issues);
         }
 
         records.push({

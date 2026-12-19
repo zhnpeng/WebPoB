@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.50",
+    "date": "2026-12-19",
+    "notes": {
+      "zh-CN": [
+        "PoE 2 灵体（束缚灵体 / 灵体）与野兽伙伴（驯服野兽 / 伙伴）数据全量同步：从原有 12 条精选扩展至全部 609 种 PoE 2 1.0 怪物（含 188 种可驯服野兽、36 种推荐灵体、38 种推荐野兽）与 256 个怪物技能，提供简中 / 繁中 / 英文三语名称、已知捕捉地点（覆盖全部剧情区域怪物）、固定/百分比精魂保留、生命与伤害倍率及灵体/伙伴双四抗数据，并采用独立静态数据文件，避免增大主脚本体积。",
+        "全新升级 PoE 2 灵体与野兽选择体验：桌面端居中弹窗 / 移动端底部抽屉支持三语模糊搜索（按怪物名、技能名、捕捉地点搜索）、野兽模式自动仅展示可驯服野兽、按推荐/分类/输出与光环/法术与攻击筛选，并支持按推荐度、精魂消耗、伤害倍率与生命倍率排序；拥有多技能的怪物新增「怪物技能」切换下拉，实时联动伤害计算与辅助宝石推荐。",
+        "修复多项 PoE 2 灵体与伙伴计算及导入导出问题：补齐「束缚灵体」精魂保留与伤害计算、对齐怪物法术伤害与冷却/倍率公式、确保非野兽怪物无法在伙伴宝石下错误保留精魂或计入输出、修复 PoB 分享码导出丢失已存野兽列表及多技能/计算明细索引的问题，并完善国服 WeGame 与 Maxroll 构筑导入对灵体/伙伴名称的识别。"
+      ],
+      "zh-TW": [
+        "PoE 2 靈體（束縛靈體 / 靈體）與野獸夥伴（馴服野獸 / 夥伴）資料全量同步：從原有 12 筆精選擴充至全部 609 種 PoE 2 1.0 怪物（含 188 種可馴服野獸、36 種推薦靈體、38 種推薦野獸）與 256 個怪物技能，提供簡中 / 繁中 / 英文三語名稱、已知捕捉地點（涵蓋全部劇情區域怪物）、固定／百分比精魂保留、生命與傷害倍率及靈體／夥伴雙四抗資料，並採用獨立靜態資料檔案，避免增大主腳本體積。",
+        "全新升級 PoE 2 靈體與野獸選擇體驗：桌面端置中彈窗／行動端底部抽屜支援三語模糊搜尋（可依怪物名、技能名、捕捉地點搜尋）、野獸模式自動僅顯示可馴服野獸、依推薦／分類／輸出與光環／法術與攻擊篩選，並支援依推薦度、精魂消耗、傷害倍率與生命倍率排序；擁有多技能的怪物新增「怪物技能」切換下拉選單，即時聯動傷害計算與輔助寶石推薦。",
+        "修復多項 PoE 2 靈體與夥伴計算及匯入匯出問題：補齊「束縛靈體」精魂保留與傷害計算、對齊怪物法術傷害與冷卻／倍率公式、確保非野獸怪物無法在夥伴寶石下錯誤保留精魂或計入輸出、修復 PoB 分享碼匯出遺失已存野獸清單及多技能／計算明細索引的問題，並完善國服 WeGame 與 Maxroll 流派匯入對靈體／夥伴名稱的識別。"
+      ],
+      "en": [
+        "Expanded PoE 2 Spectres (Bind Spectre / Summon Spectre) and Beast Companions (Tame Beast / Tamed Companion) from 12 curated entries to the full 1.0 catalog: all 609 PoE 2 monsters (including 188 tameable Beasts, 36 recommended Spectres, and 38 recommended Beasts) and 256 monster skills with EN / ZH-CN / ZH-TW trilingual names, known capture locations (covering all campaign-area monsters), flat and percentage Spirit reservations, life/damage multipliers, and separate Spectre/Companion resistances, packaged in a separate static data file to avoid bloating the main bundle.",
+        "Upgraded the PoE 2 Spectre & Companion picker to a responsive desktop modal and mobile bottom sheet with fast trilingual search (by monster name, skill name, or capture location), automatic Beast-only filtering for Companions, recommended/category/role/attack-or-spell filters, Spirit/damage/life sorting, and a new Monster Skill selector for multi-skill monsters that updates live DPS and support gem recommendations.",
+        "Fixed PoE 2 Spectre and Companion calculation and import/export gaps: enabled Spirit reservation and offence calculation for Bind Spectre, aligned monster skill spell damage, cooldown, and multiplier math, blocked non-Beast monsters from reserving Spirit or dealing damage on Companion gems, preserved banked Beast Companion lists and main/calcs skill indices on PoB XML round-trip, and improved monster name resolution for WeGame and Maxroll imports."
+      ]
+    }
+  },
+  {
     "version": "0.9.49",
     "date": "2026-12-19",
     "notes": {

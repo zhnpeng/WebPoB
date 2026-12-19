@@ -18,6 +18,7 @@ export interface WorkerCoreEvidence {
   passives: boolean;
   clusters: boolean;
   runes: boolean;
+  spectresReady?: boolean;
   templates: boolean;
 }
 export interface WorkerDataEvidence {
@@ -81,6 +82,25 @@ export function itemNeedsRuneData(item: Item): boolean {
   );
 }
 
+const POE2_SPECTRE_COMPANION_GEM_IDS = new Set([
+  "poe2_summonspectre",
+  "poe2_bindspectre",
+  "poe2_summonbeast",
+  "poe2_tamebeast",
+]);
+
+/** Dependency observation only: checks whether a PoE 2 build uses any Spectre/Companion gem or monster ID. */
+export function buildNeedsPoe2SpectreData(build: Build): boolean {
+  if (build.game !== "poe2") return false;
+  return build.skills.some((group) =>
+    group.gems.some((gem) => {
+      const gemId = gem.gemId.trim().toLowerCase();
+      if (POE2_SPECTRE_COMPANION_GEM_IDS.has(gemId)) return true;
+      return Boolean(gem.skillMinion?.trim().startsWith("Metadata/Monsters/"));
+    }),
+  );
+}
+
 /** Interpret actual worker loader observations, never editor/main-thread registration. */
 export function resolveWorkerContext(
   build: Build,
@@ -136,8 +156,16 @@ export function resolveWorkerContext(
       }));
   const runesNeeded =
     build.game === "poe2" && activeItems.some(itemNeedsRuneData);
+  const spectresNeeded = buildNeedsPoe2SpectreData(build);
   asset(game?.clusters, core.clusters, clusterNeeded);
   asset(game?.runes, core.runes, runesNeeded);
+  if (build.game === "poe2" && (game?.spectres || spectresNeeded)) {
+    asset(
+      game?.spectres ?? "poe2-spectres.json",
+      Boolean(game?.spectres && core.spectresReady),
+      spectresNeeded,
+    );
+  }
   const chineseInput = /[\u3400-\u9fff]/.test(
     [
       build.config.customMods ?? "",

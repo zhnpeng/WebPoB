@@ -52,7 +52,8 @@
         "zh-TW": "poe2-i18n-zh-TW.json"
       },
       "craftMods": "poe2-craft-mods.json",
-      "constants": "poe2-constants.json"
+      "constants": "poe2-constants.json",
+      "spectres": "poe2-spectres.json"
     }
   },
   "hashes": {
@@ -1855,6 +1856,7 @@
     "poe2-metadata-index.json": "ae385645b3",
     "poe2-passive-mods.json": "9e87048f6b",
     "poe2-runes.json": "0af83feccb",
+    "poe2-spectres.json": "44acd9905d",
     "poe2-stat-matcher.json": "f58a6219db",
     "poe2-timeless-jewels.json": "33785c3585",
     "poe2-tree-0_1.json": "262a0e122f",

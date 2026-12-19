@@ -499,8 +499,10 @@ export interface GemInstance {
   corrupted?: boolean;
   /** PoB selected minion/spectre/companion monster id (`skillMinion` / `skillMinionCalcs`). */
   skillMinion?: string;
-  /** PoB selected 1-based minion skill index (`skillMinionSkill` / `skillMinionSkillCalcs`). */
+  /** PoB selected 1-based minion skill index (`skillMinionSkill`). */
   skillMinionSkill?: number;
+  /** PoB selected 1-based Calcs-tab minion skill index (`skillMinionSkillCalcs`), preserved independently from `skillMinionSkill`. */
+  skillMinionSkillCalcs?: number;
   /** Item loadout used by an equipped minion, referenced by its PoB item-set id. */
   skillMinionItemSet?: string;
   /** Original PoB `<Gem nameSpec="..."/>` label (e.g. `Companion: Quadrilla`). */

@@ -37,6 +37,7 @@ export * from './offenceUpgrade.js';
 export * from './multiPartAndMetaRuntime.js';
 export * from './poe2/poe2MetaTriggers.js';
 export * from './poe2/poe2SupportGrantedSkills.js';
+export { resolveBoundPoe2SummonGemId } from './poe2/poe2SpectreOffence.js';
 export * from './uniqueMechanicsRuntime.js';
 export * from './timelessAndTattooRuntime.js';
 export { resolveActiveSocketedJewels } from './jewelAndTreeSetup.js';

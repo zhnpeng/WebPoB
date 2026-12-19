@@ -416,25 +416,27 @@ describe('PoE 1 Raise Spectre & PoE 2 Spectre / Companion Catalog, Calc & XML Ro
       'Metadata/Monsters/StonebackRhoa/BrambleRhoa',
     );
     const rhoaOut = calculateBuild(rhoaBuild);
-    expect(rhoaOut.offence.totalDps).toBeGreaterThan(baseSpark.offence.totalDps);
-    expect(rhoaOut.defence.movementSpeedPct).toBe(baseSpark.defence.movementSpeedPct + 10);
+    // Upstream PoB2 does not grant fabricated innate player aura buffs by monster species:
+    expect(rhoaOut.offence.totalDps).toBe(baseSpark.offence.totalDps);
+    expect(rhoaOut.defence.movementSpeedPct).toBe(baseSpark.defence.movementSpeedPct);
     // 200 Spirit * 34.2% = ceil(68.4) = 69 Spirit reserved
     expect(rhoaOut.defence.spiritReserved).toBe(69);
 
+    // Non-Beast Construct (`Terracotta Guardian`) is rejected on Companion gems (0 Spirit, no buffs)
     const terracottaBuild = mkCompanionBuild(
       'poe2_summonbeast',
       'Metadata/Monsters/TerracottaGuardians/TerracottaGuardianSceptre',
     );
     const terracottaOut = calculateBuild(terracottaBuild);
-    expect(terracottaOut.defence.fireResist).toBe(baseSpark.defence.fireResist + 15);
-    // 200 Spirit * 31.2% = ceil(62.4) = 63 Spirit reserved
-    expect(terracottaOut.defence.spiritReserved).toBe(63);
+    expect(terracottaOut.defence.fireResist).toBe(baseSpark.defence.fireResist);
+    expect(terracottaOut.defence.spiritReserved).toBe(0);
 
-    // XML Round-trip for PoE 2 Tame Beast & Tamed Companion
+    // XML Round-trip for PoE 2 Tame Beast -> exports upstream SummonBeastPlayer so upstream PoB2 reserves Spirit
     const rhoaXml = buildToPobXml(rhoaBuild);
     expect(rhoaXml).toContain('<BeastCompanion id="Metadata/Monsters/StonebackRhoa/BrambleRhoa" />');
+    expect(rhoaXml).toContain('skillId="SummonBeastPlayer"');
     const rhoaDecoded = xmlToBuild(rhoaXml);
-    expect(rhoaDecoded.skills[1]!.gems[0]!.gemId).toBe('poe2_tamebeast');
+    expect(rhoaDecoded.skills[1]!.gems[0]!.gemId).toBe('poe2_summonbeast');
     expect(rhoaDecoded.skills[1]!.gems[0]!.skillMinion).toBe(
       'Metadata/Monsters/StonebackRhoa/BrambleRhoa',
     );

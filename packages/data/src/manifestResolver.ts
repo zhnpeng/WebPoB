@@ -17,6 +17,8 @@ export interface DataManifestGame {
   ascendancyArt?: string;
   timelessJewels?: string;
   runes?: string;
+  /** Optional PoE 2 Spectre & Tameable Beast catalog (`poe2-spectres.json`). */
+  spectres?: string;
   statMatcher?: string;
   passiveMods?: string;
   craftMods?: string;

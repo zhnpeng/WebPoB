@@ -23,6 +23,7 @@ import {
   selectBestSupportChoices,
 } from './itemPseudoLinks.js';
 import { isMartialArtistSkill, martialArtistOption } from './poe2/martialArtistRuntime.js';
+import { isPoe2SpectreOrCompanionGemId, resolveBoundPoe2SummonGemId } from './poe2/poe2SpectreOffence.js';
 import { ModDB } from './modDb.js';
 import { isMinionSupportCombatStat } from './actorBusRuntime.js';
 import { parseModLines } from './modParser.js';
@@ -505,9 +506,21 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     const isExplicitQualityTarget = Boolean(
       input.targetActiveInstanceId && gemInst.instanceId === input.targetActiveInstanceId,
     );
-    if (def.category === 'active' && (isExplicitQualityTarget || build.game === 'poe1' || !def.isAuraOrBuff || isDamagingMineSkill ||
-      (martialArtistOption(build, 'hollowBellsTriggerDps') && isMartialArtistSkill(def, 'poe2_hollowfocus', 'HollowFocusPlayer')) ||
-      (build.game === 'poe2' && Boolean(resolvePoe2MinionProfile(gemInst, def.minionBase))))) {
+    const isUnboundOrInvalidPoe2Summon =
+      build.game === 'poe2' &&
+      isPoe2SpectreOrCompanionGemId(gemInst.gemId) &&
+      !resolvePoe2MinionProfile(gemInst, def.minionBase);
+    if (
+      def.category === 'active' &&
+      (isExplicitQualityTarget ||
+        (!isUnboundOrInvalidPoe2Summon &&
+          (build.game === 'poe1' ||
+            !def.isAuraOrBuff ||
+            isDamagingMineSkill ||
+            (martialArtistOption(build, 'hollowBellsTriggerDps') &&
+              isMartialArtistSkill(def, 'poe2_hollowfocus', 'HollowFocusPlayer')) ||
+            (build.game === 'poe2' && Boolean(resolvePoe2MinionProfile(gemInst, def.minionBase))))))
+    ) {
       if (build.game === 'poe1' && /^Vaal\s+/i.test(def.name.en)) {
         // In PoB 1 Data/Gems.lua, Vaal gems expose [1] Vaal <Skill> (enableGlobal1) and [2] Base <Skill> (enableGlobal2)
         // Keep `baseDef` free of `'vaal'` so Multistrike / Spell Echo / Warcry Exertion are NOT falsely excluded!
@@ -790,7 +803,9 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     const SECONDARY_PAYLOAD_SKILL_ID: Record<string, string> = {
       poe1_frozenlegion: 'poe1_frozensweep',
     };
-    const delegatedId = SECONDARY_PAYLOAD_SKILL_ID[chosen.def.id];
+    const delegatedId =
+      SECONDARY_PAYLOAD_SKILL_ID[chosen.def.id] ??
+      (build.game === 'poe2' ? resolveBoundPoe2SummonGemId(chosen.inst) : undefined);
     const delegatedDef = delegatedId ? getGemById(build.game, delegatedId) : undefined;
     activeDef = delegatedDef
       ? {
@@ -1725,9 +1740,12 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       chosen.inst.fromItem || isSupportGrantedActive
         ? { qualBonus: 0, diallaLevelBonus: 0, diallaQualBonus: 0 }
         : consumeMatchingSocketBonus(chosen.def, chosen.inst.instanceId);
+    const boundPoe2SummonId =
+      build.game === 'poe2' ? resolveBoundPoe2SummonGemId(chosen.inst) : undefined;
     const parentGem = build.game === 'poe2' ? getGemById(build.game, chosen.inst.gemId) : undefined;
-    const defForBonus =
-      parentGem && parentGem.id !== chosen.def.id && parentGem.category === 'active'
+    const defForBonus = boundPoe2SummonId
+      ? activeDef
+      : parentGem && parentGem.id !== chosen.def.id && parentGem.category === 'active'
         ? parentGem
         : (chosen as { fromVaalGem?: boolean }).fromVaalGem &&
       !chosen.def.tags.some((t) => t.toLowerCase() === 'vaal')

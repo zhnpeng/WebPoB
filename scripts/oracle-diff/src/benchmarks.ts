@@ -8761,6 +8761,84 @@ Minions deal 50% increased Damage if you've used a Minion Skill Recently"/>
   <Notes/>
 </PathOfBuilding2>`,
   },
+  {
+    id: 'poe2_v1_spectre_frost_wraith_cold_spell',
+    title: 'PoE 2 1.0 — Summon Spectre Frost Wraith Level 20 Cold Spell DPS & 59 Spirit Reservation',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1" buildName="Oracle: PoE2 1.0 Summon Spectre Frost Wraith">
+    <Spectre id="Metadata/Monsters/Wraith/WraithSpookyColdSpectre"/>
+  </Build>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Frost Wraith">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSummonSpectre" skillId="SummonSpectrePlayer" nameSpec="Spectre: Frost Wraith" variantId="SummonSpectre" level="20" quality="0" enabled="true" skillMinion="Metadata/Monsters/Wraith/WraithSpookyColdSpectre" skillMinionSkill="1"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="+200 to Spirit"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_companion_bloodfever_boar',
+    title: 'PoE 2 1.0 — Tamed Companion Blood-fevered Tuskbeast Level 20 Attack DPS & 30% Spirit Reservation',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1" buildName="Oracle: PoE2 1.0 Tamed Companion Bloodfever Boar">
+    <BeastCompanion id="Metadata/Monsters/BloodFeverKarui/BloodFeverBoar"/>
+  </Build>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Bloodfever Boar">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSummonBeast" skillId="SummonBeastPlayer" nameSpec="Companion: Blood-fevered Tuskbeast" variantId="SummonBeast" level="20" quality="0" enabled="true" skillMinion="Metadata/Monsters/BloodFeverKarui/BloodFeverBoar" skillMinionSkill="1"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="+200 to Spirit"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_companion_werewolf_prowler',
+    title: 'PoE 2 1.0 — Tamed Companion Werewolf Prowler Level 20 Attack DPS & 35.4% Spirit Reservation',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1" buildName="Oracle: PoE2 1.0 Tamed Companion Werewolf Prowler">
+    <BeastCompanion id="Metadata/Monsters/Werewolves/WerewolfProwler1"/>
+  </Build>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Werewolf Prowler">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSummonBeast" skillId="SummonBeastPlayer" nameSpec="Companion: Werewolf Prowler" variantId="SummonBeast" level="20" quality="0" enabled="true" skillMinion="Metadata/Monsters/Werewolves/WerewolfProwler1" skillMinionSkill="1"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="+200 to Spirit"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
   ...acidicConcoctionBenchmarks,
   ...toxicQuiverBenchmarks,
   ...v1ParityBenchmarks,
