@@ -34,7 +34,7 @@ import {
   resolveGemFromPobRef,
   type CompactUniqueEntry,
 } from '@webpob/data';
-import { toSimplifiedZh } from '@webpob/i18n';
+import { localizeStatLine, toSimplifiedZh } from '@webpob/i18n';
 import { buildItemViaCanonicalPipeline } from '../canonicalItemBuilder.js';
 import {
   POE2_ALL_ASCENDANCY_META,
@@ -535,7 +535,12 @@ function formatItemHintAdditionalText(item: Item, locale: Locale): string {
 
   const modLines: string[] = [];
   for (const rawLine of [...(item.implicits ?? []), ...(item.explicits ?? [])]) {
-    const cleanLine = sanitizeSegmentForGggMarkup(rawLine);
+    const preClean = sanitizeSegmentForGggMarkup(rawLine);
+    if (!preClean) continue;
+    const cleanLine =
+      locale === 'en'
+        ? preClean
+        : sanitizeSegmentForGggMarkup(localizeStatLine(preClean, locale, 'poe2'));
     if (cleanLine) modLines.push(cleanLine);
   }
   if (modLines.length > 0) {
@@ -545,9 +550,15 @@ function formatItemHintAdditionalText(item: Item, locale: Locale): string {
   return lines.join('\n');
 }
 
-function formatGemLevelQuality(level: number, quality: number): string {
+function formatGemLevelQuality(level: number, quality: number, locale: Locale = 'en'): string {
   const lv = Math.max(1, Math.trunc(Number.isFinite(level) ? level : 1));
   const q = Math.max(0, Math.trunc(Number.isFinite(quality) ? quality : 0));
+  if (locale === 'zh-CN') {
+    return q > 0 ? `${lv}级 · ${q}%品质` : `${lv}级`;
+  }
+  if (locale === 'zh-TW') {
+    return q > 0 ? `${lv}級 · ${q}%品質` : `${lv}級`;
+  }
   return q > 0 ? `Level ${lv}, ${q}% Quality` : `Level ${lv}`;
 }
 
@@ -657,7 +668,9 @@ export function exportBuildToPoe2BuildPlanner(
               : selectedVariant.name.en;
         const safeVariant = sanitizeSegmentForGggMarkup(variantLabel);
         if (safeVariant) {
-          noteParts.push(`Option: <blue>{${safeVariant}}`);
+          const optionPrefix =
+            locale === 'zh-CN' ? '选项：' : locale === 'zh-TW' ? '選項：' : 'Option: ';
+          noteParts.push(`${optionPrefix}<blue>{${safeVariant}}`);
         }
       }
     }
@@ -750,7 +763,7 @@ export function exportBuildToPoe2BuildPlanner(
       const q = Math.max(0, Math.trunc(extraActive.gem.quality || 0));
       supportSkills.push({
         id: extraActive.def.gameId,
-        additional_text: formatGemLevelQuality(lv, q),
+        additional_text: formatGemLevelQuality(lv, q, locale),
       });
       supportCount += 1;
     }
@@ -767,7 +780,7 @@ export function exportBuildToPoe2BuildPlanner(
       } else {
         supportSkills.push({
           id: sup.def.gameId,
-          additional_text: formatGemLevelQuality(lv, q),
+          additional_text: formatGemLevelQuality(lv, q, locale),
         });
       }
       supportCount += 1;
@@ -775,7 +788,7 @@ export function exportBuildToPoe2BuildPlanner(
 
     skills.push({
       id: primaryEntry.def.gameId,
-      additional_text: formatGemLevelQuality(primaryEntry.gem.level, primaryEntry.gem.quality),
+      additional_text: formatGemLevelQuality(primaryEntry.gem.level, primaryEntry.gem.quality, locale),
       ...(supportSkills.length > 0 ? { support_skills: supportSkills } : {}),
     });
     skillCount += 1;
@@ -1067,8 +1080,8 @@ function parseVariantEffectFromNote(
   const stripped = stripPoe2BuildPlannerMarkup(filteredRaw).trim();
   if (!stripped) return undefined;
 
-  // 1. Explicit `Option:` block (Maxroll / WebPoB export format).
-  const optionMatch = /(?:^|\n)\s*Option\s*[:：]\s*([^\n]+(?:\n[^\n]+)*)/i.exec(stripped);
+  // 1. Explicit `Option:` / `选项：` / `選項：` block (Maxroll / WebPoB export format).
+  const optionMatch = /(?:^|\n)\s*(?:Option|选项|選項)\s*[:：]\s*([^\n]+(?:\n[^\n]+)*)/i.exec(stripped);
   if (optionMatch?.[1]) {
     const firstNonEmptyLine = optionMatch[1]
       .split('\n')
@@ -1294,6 +1307,7 @@ function parseGemLevelAndQuality(
   const lvMatch =
     /\bLevel\s+(\d{1,2})\b/i.exec(stripped) ??
     /\bLv\.?\s*(\d{1,2})\b/i.exec(stripped) ??
+    /(?:等级|等級)\s*[:：]?\s*(\d{1,2})/.exec(stripped) ??
     /(\d{1,2})\s*[等段级級]/.exec(stripped);
   if (lvMatch?.[1]) {
     const parsed = Number(lvMatch[1]);
@@ -1305,6 +1319,7 @@ function parseGemLevelAndQuality(
   const qualMatch =
     /(\d{1,2})%\s*Quality\b/i.exec(stripped) ??
     /\bQuality\s*[:：]?\s*\+?(\d{1,2})%?/i.exec(stripped) ??
+    /(?:品质|品質)\s*[:：]?\s*\+?(\d{1,2})%?/.exec(stripped) ??
     /(\d{1,2})%\s*[品品质質]/.exec(stripped);
   if (qualMatch?.[1]) {
     const parsed = Number(qualMatch[1]);

@@ -854,6 +854,26 @@ describe('Export whitelist, edge cases, and lossless round-trip', () => {
       });
       assertExportWhitelist(exported.file, tree10SidSet);
 
+      // Verify localized item/jewel mods, option prefixes, and gem Lv/Q labels in zh-CN & zh-TW
+      const exportedSkill0 = exported.file.skills?.[0];
+      const exportedBodySlot = exported.file.inventory_slots?.find((s) => s.inventory_id === 'BodyArmour1');
+      const exportedBannerNode = (exported.file.passives ?? []).find(
+        (p) => typeof p === 'object' && p.id === 'AscendancyDuelist2Notable6',
+      );
+      if (locale === 'zh-CN') {
+        expect(typeof exportedSkill0 === 'object' ? exportedSkill0.additional_text : '').toBe('21级 · 20%品质');
+        expect(exportedBodySlot?.additional_text).toContain('精魂');
+        expect(typeof exportedBannerNode === 'object' ? exportedBannerNode.additional_text : '').toMatch(/^选项：<blue>\{/);
+      } else if (locale === 'zh-TW') {
+        expect(typeof exportedSkill0 === 'object' ? exportedSkill0.additional_text : '').toBe('21級 · 20%品質');
+        expect(exportedBodySlot?.additional_text).toContain('精魂');
+        expect(typeof exportedBannerNode === 'object' ? exportedBannerNode.additional_text : '').toMatch(/^選項：<blue>\{/);
+      } else {
+        expect(typeof exportedSkill0 === 'object' ? exportedSkill0.additional_text : '').toBe('Level 21, 20% Quality');
+        expect(exportedBodySlot?.additional_text).toContain('+60 to Spirit');
+        expect(typeof exportedBannerNode === 'object' ? exportedBannerNode.additional_text : '').toMatch(/^Option: <blue>\{/);
+      }
+
       const reimported = importBuildFromPoe2BuildPlanner(exported.json);
       expect(reimported.build.classId).toBe('Duelist');
       expect(reimported.build.ascendancyId).toBe('Knight');
