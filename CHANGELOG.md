@@ -1,3 +1,7 @@
+## v0.9.49 - 2026-12-19
+
+- Harden two-tier autosave recovery, Build Library durability, cold-start PoE 2 compatibility, and crash/modal UX
+
 ## v0.9.48 - 2026-12-19
 
 - Overhaul two-tier autosave & draft recovery durability, fix Maxroll PoE 2 planner history replay, and restore ascendancy hub connector lines
