@@ -34,16 +34,35 @@ vi.mock('./lazyWithRetry', async (original) => ({
   lazyWithRetry: () => () => null,
 }));
 
+vi.mock('../components/SidebarStats', () => ({
+  SidebarStats: () => null,
+}));
+
+vi.mock('../components/PassiveTreeCanvas', () => ({
+  PassiveTreeCanvas: () => null,
+}));
+
+vi.mock('../workers/importPobWorkerClient', () => ({
+  importBuildInWorker: vi.fn(),
+}));
+
 import { useWebPobStore as store } from '../store/useWebPobStore';
+import {
+  formatManualSaveErrorMessage,
+  formatRecoverableDraftTimestamp,
+} from '../App';
 import {
   BuildLibraryModal,
   countBuildAllocatedPassives,
   countBuildItems,
+  formatBackupDraftStatusNotice,
   formatBuildDisplayName,
   formatDraftItemCount,
   formatDraftPassiveCount,
   formatDraftSnapshotReasonLabel,
   formatDraftStorageWarningNotice,
+  formatLibraryLoadError,
+  formatSnapshotTime,
   isDraftStorageWarningStatus,
 } from '../components/BuildLibraryModal';
 import {
@@ -53,7 +72,7 @@ import {
   isAutosaveStorageError,
   isAutosaveStorageWarning,
 } from '../components/TopBar';
-import { ErrorBoundary, type ErrorBoundaryProps } from '../components/ErrorBoundary';
+import { ErrorBoundary, type ErrorBoundaryBusyAction, type ErrorBoundaryProps } from '../components/ErrorBoundary';
 import {
   StaleAssetChunkError,
   formatStaleAssetBannerMessage,
@@ -411,6 +430,10 @@ describe('BuildLibraryModal SSR in saved and drafts modes across zh-CN, zh-TW, a
     );
     const text = stripHtmlTags(html);
 
+    expect(html).toContain('role="dialog"');
+    expect(html).toContain('aria-modal="true"');
+    expect(html).toContain('aria-labelledby="build-library-modal-title"');
+    expect(html).toContain('id="build-library-modal-title"');
     expect(html).toContain('data-testid="library-tab-saved"');
     expect(html).toContain('data-testid="library-tab-drafts"');
     expect(html).not.toContain('data-testid="draft-restore-btn"');
@@ -674,7 +697,7 @@ describe('TopBar autosave status pill, lazy modal ErrorBoundary wrapping & share
       expect(warnBtnMatch![0]).toContain('text-amber-200');
       expect(warnBtnMatch![0]).toContain(formatAutosaveStatusLabel('fallback-idb', locale));
 
-      // H7: error renders rose styling, "Save Failed" label, and NEVER claims local DB backup
+      // H7: error renders rose styling on status half (never double-tinting Save half), hidden 2xl:inline label, and NEVER claims local DB backup
       store.setState({
         locale,
         autosaveStatus: 'error',
@@ -686,17 +709,29 @@ describe('TopBar autosave status pill, lazy modal ErrorBoundary wrapping & share
       const errHtml = renderToStaticMarkup(createElement(TopBar));
       const errGroupMatch = errHtml.match(/data-testid="topbar-save-group"[\s\S]*?data-testid="autosave-status-btn"[\s\S]*?<\/button>/);
       expect(errGroupMatch).not.toBeNull();
-      expect(errGroupMatch![0]).toContain('data-autosave-status="error"');
-      expect(errGroupMatch![0]).toContain('text-rose-200');
+      const errSaveBtnMatch = errGroupMatch![0].match(/<button[^>]*data-testid="topbar-save-btn"[\s\S]*?<\/button>/);
+      const errStatusBtnMatch = errGroupMatch![0].match(/<button[^>]*data-testid="autosave-status-btn"[\s\S]*?<\/button>/);
+      expect(errSaveBtnMatch).not.toBeNull();
+      expect(errStatusBtnMatch).not.toBeNull();
       expect(errGroupMatch![0]).toContain('border-rose-500/50');
-      expect(errGroupMatch![0]).toContain('bg-rose-500/15');
-      expect(errGroupMatch![0]).toContain(formatAutosaveStatusLabel('error', locale));
+      // Group wrapper itself must NOT carry bg-rose-500/15 (only status half does, preventing double-rose & Save button clash)
+      const groupOpenTag = errGroupMatch![0].slice(0, errGroupMatch![0].indexOf('>'));
+      expect(groupOpenTag).not.toContain('bg-rose-500/15');
+      expect(errSaveBtnMatch![0]).toContain('bg-emerald-500/10');
+      expect(errStatusBtnMatch![0]).toContain('data-autosave-status="error"');
+      expect(errStatusBtnMatch![0]).toContain('text-rose-200');
+      expect(errStatusBtnMatch![0]).toContain('bg-rose-500/15');
+      expect(errStatusBtnMatch![0]).toContain('hidden 2xl:inline');
+      expect(errStatusBtnMatch![0]).toContain(formatAutosaveStatusLabel('error', locale));
       expect(errGroupMatch![0]).not.toContain('已自动改用本地数据库备份');
       expect(errGroupMatch![0]).not.toContain('automatically backed up to local database');
+      // fallback-idb also gates expanded text with hidden 2xl:inline so 1280px PoE 2 EN never clips
+      expect(warnBtnMatch![0]).toContain('hidden 2xl:inline');
+      expect(warnBtnMatch![0]).toContain('bg-amber-500/15');
     },
   );
 
-  it('wraps all 4 lazy modals in TopBar inside ErrorBoundary, marks copied share URL, and wires App URL cleanup & recovery banner', () => {
+  it('wraps all 4 lazy modals in TopBar inside ErrorBoundary, marks copied share URL with build.id, and wires App URL cleanup & recovery banner', () => {
     const topBarSrc = fs.readFileSync(
       path.resolve(__dirname, '../components/TopBar.tsx'),
       'utf8',
@@ -710,10 +745,10 @@ describe('TopBar autosave status pill, lazy modal ErrorBoundary wrapping & share
       'utf8',
     );
 
-    // Share URL guard right after replaceState
+    // Share URL guard right after replaceState binds build.id
     expect(topBarSrc).toContain('window.history.replaceState(null, \'\', nextHash);');
     expect(topBarSrc).toContain(
-      'markUrlImported(computeUrlImportSignature(window.location.search, nextHash));',
+      'markUrlImported(computeUrlImportSignature(window.location.search, nextHash), build.id);',
     );
 
     // All 4 lazy modals wrapped in ErrorBoundary
@@ -729,19 +764,45 @@ describe('TopBar autosave status pill, lazy modal ErrorBoundary wrapping & share
       expect(topBarSrc).toMatch(pattern);
     }
 
-    // H3 + R1#7: App binds markUrlImported to imported.id and strips consumed import params at all 4 sites
-    const markAndStripMatches = appSrc.match(
-      /markUrlImported\(urlImportSig,\s*imported\.id\);\s*stripConsumedImportUrlParams\(\);/g,
+    // H3 + R1#7 + P1-9: App checks generation/cancelled BEFORE markUrlImported + stripConsumedImportUrlParams at all 4 sites
+    const guardedMarkAndStripMatches = appSrc.match(
+      /if \(cancelled \|\| importGen !== urlImportGenRef\.current\) return;\s*markUrlImported\(urlImportSig,\s*imported\.id\);\s*stripConsumedImportUrlParams\(\);/g,
     );
-    expect(markAndStripMatches?.length).toBe(4);
+    expect(guardedMarkAndStripMatches?.length).toBe(4);
 
-    // H1: Non-destructive recoverable IDB draft banner & buttons present in App
+    // P1-9: Already-imported skip path only clears signature/latch if URL params were actually stripped
+    expect(appSrc).toMatch(
+      /stripConsumedImportUrlParams\(\);\s*if \(!computeUrlImportSignature\(window\.location\.search,\s*window\.location\.hash\)\)\s*\{\s*clearImportedUrlSignature\(\);\s*clearPreserveDraftLatch\(\);\s*\}/,
+    );
+
+    // P1-9: Empty HTTP 200 remote response does not deadlock pendingUrlImportRef
+    expect(appSrc).toMatch(
+      /const code = await codec\.fetchRemoteBuildCode\(importUrl,\s*proxy\);\s*if \(abortIfStale\(\)\) return;\s*if \(!code \|\| !code\.trim\(\)\)/,
+    );
+
+    // H1 + P2-7: Non-destructive recoverable IDB draft banner & buttons with break-words + dismiss disabled while restoring
     expect(appSrc).toContain('data-testid="recoverable-idb-draft-banner"');
     expect(appSrc).toContain('data-testid="recoverable-draft-restore-btn"');
     expect(appSrc).toContain('data-testid="recoverable-draft-dismiss-btn"');
+    expect(appSrc).toContain('className="font-semibold text-white break-words"');
+    expect(appSrc).toContain('hashToastTimerRef');
+    expect(appSrc).toContain('refreshingStaleAsset');
 
-    // H6: BuildLibraryModal locks all restore buttons while any restore is in progress
-    expect(modalSrc).toContain('disabled={restoringDraftId !== null}');
+    // H6 + P1-10: BuildLibraryModal locks BOTH load & restore buttons with shared mutual lock
+    expect(modalSrc).toContain('const isBusyLoadingOrRestoring = loadingBuildId !== null || restoringDraftId !== null;');
+    expect(modalSrc).toContain('disabled={isBusyLoadingOrRestoring}');
+    expect(modalSrc).toContain('window.addEventListener(\'keydown\', onKeyDown, true)');
+    expect(modalSrc).toContain('refreshSeqRef');
+    expect(modalSrc).toContain('refreshDraftsSeqRef');
+    expect(modalSrc).not.toContain('window.confirm');
+
+    // P1-4: handleDelete checks deleteSavedBuild boolean return and shows error notice on failure
+    const handleDeleteMatch = modalSrc.match(
+      /const handleDelete = async \(id: string\) => \{[\s\S]*?\n  \};/,
+    );
+    expect(handleDeleteMatch).not.toBeNull();
+    expect(handleDeleteMatch![0]).toContain('await deleteSavedBuild(id)');
+    expect(handleDeleteMatch![0]).toContain("tone: 'error'");
 
     // R1#11: BuildLibraryModal captures click-time mutation/epoch guard BEFORE ensureOfficialDataLoaded,
     // invalidates in-flight restore on close/unmount, and handles backup-failed vs stale aborts
@@ -778,10 +839,9 @@ describe('TopBar autosave status pill, lazy modal ErrorBoundary wrapping & share
       /openRef\.current\s*=\s*false;\s*restoreTicketRef\.current\s*\+=\s*1;/,
     );
 
-    // R2-M2: BuildLibraryModal handleLoad captures click-time mutation/epoch guard BEFORE ensureOfficialDataLoaded,
-    // invalidates loadTicketRef on close/unmount, disables all Load buttons while loading, and awaits replaceBuild
+    // R2-M2 + P1-10: BuildLibraryModal handleLoad captures click-time mutation/epoch guard BEFORE ensureOfficialDataLoaded,
+    // captures replaced boolean from replaceBuild, never closes on !replaced, and sanitizes errors
     expect(modalSrc).toContain('const loadTicketRef = useRef(0);');
-    expect(modalSrc).toContain('disabled={loadingBuildId !== null}');
     expect(modalSrc).toMatch(
       /if\s*\(!open\)\s*\{[\s\S]*?loadTicketRef\.current\s*\+=\s*1;\s*setLoadingBuildId\(null\);/,
     );
@@ -804,11 +864,13 @@ describe('TopBar autosave status pill, lazy modal ErrorBoundary wrapping & share
     expect(loadEpochIdx).toBeGreaterThan(-1);
     expect(loadEnsureIdx).toBeGreaterThan(loadSeqIdx);
     expect(loadEnsureIdx).toBeGreaterThan(loadEpochIdx);
-    expect(handleLoadBody).toContain('await replaceBuild(rec.build, {');
+    expect(handleLoadBody).toContain('const replaced = await replaceBuild(rec.build, {');
     expect(handleLoadBody).toContain('expectedMutationSeq,');
     expect(handleLoadBody).toContain('expectedSessionEpoch,');
     expect(handleLoadBody).toContain('isCancelled,');
     expect(handleLoadBody).toContain('if (isCancelled()) return;');
+    expect(handleLoadBody).toContain('if (!replaced)');
+    expect(handleLoadBody).toContain('formatLibraryLoadError(');
     expect(handleLoadBody).toContain("tone: 'warning'");
     expect(handleLoadBody).toContain('if (loadTicketRef.current === ticket)');
   });
@@ -820,6 +882,8 @@ function renderErrorBoundaryView(
   extraState?: {
     staleFlushState?: StaleAssetFlushState;
     saveFailedBeforeRefresh?: boolean;
+    resetFailed?: boolean;
+    busyAction?: ErrorBoundaryBusyAction;
   },
 ): string {
   const instance = new ErrorBoundary({ ...props, children: null });
@@ -949,7 +1013,7 @@ describe('ErrorBoundary trilingual honesty across flushing, confirmed, and faile
       if (locale === 'zh-CN') {
         expect(flushingText).toContain('当前构筑尚未产生新修改');
       } else if (locale === 'zh-TW') {
-        expect(flushingText).toContain('目前構築尚未產生新修改');
+        expect(flushingText).toContain('目前流派尚未產生新修改');
       } else {
         expect(flushingText).toContain('No new unsaved edits');
         expect(flushingText).not.toMatch(/[\u4e00-\u9fff]/);
@@ -966,7 +1030,7 @@ describe('ErrorBoundary trilingual honesty across flushing, confirmed, and faile
       if (locale === 'zh-CN') {
         expect(confirmedText).toContain('当前构筑草稿已自动备份在本地');
       } else if (locale === 'zh-TW') {
-        expect(confirmedText).toContain('目前構築草稿已自動備份在本地');
+        expect(confirmedText).toContain('目前流派草稿已自動備份在本地');
       } else {
         expect(confirmedText).toContain('automatically backed up locally');
         expect(confirmedText).not.toMatch(/[\u4e00-\u9fff]/);
@@ -985,6 +1049,7 @@ describe('ErrorBoundary trilingual honesty across flushing, confirmed, and faile
         );
         const failedText = stripHtmlTags(failedHtml);
         expect(failedHtml).toContain('data-testid="error-boundary-root"');
+        expect(failedHtml).toContain('data-testid="error-boundary-copy-pob-btn"');
         expect(failedText).not.toContain('已自动备份');
         expect(failedText).not.toContain('已自動備份');
         expect(failedText).not.toContain('已自动保存');
@@ -996,7 +1061,7 @@ describe('ErrorBoundary trilingual honesty across flushing, confirmed, and faile
           expect(failedText).toContain('未能确认构筑草稿已保存');
           expect(failedText).toContain('导出 PoB 分享码');
         } else if (locale === 'zh-TW') {
-          expect(failedText).toContain('未能確認構築草稿已儲存');
+          expect(failedText).toContain('未能確認流派草稿已儲存');
           expect(failedText).toContain('匯出 PoB 分享碼');
         } else {
           expect(failedText).toContain('could not be confirmed saved');
@@ -1006,4 +1071,262 @@ describe('ErrorBoundary trilingual honesty across flushing, confirmed, and faile
       }
     },
   );
+
+  it.each(ALL_LOCALES)(
+    'gates ErrorBoundary fallback-idb durability on autosaveIdbConfirmed, separates resetFailed copy, and exposes emergency Copy PoB button in %s',
+    (locale) => {
+      const crashErr = new Error('Synthetic render failure');
+
+      // 1. fallback-idb with autosaveIdbConfirmed=false: must NOT claim durable backup, MUST render emergency Copy PoB button
+      store.setState({
+        locale,
+        autosaveStatus: 'fallback-idb',
+        autosaveIdbConfirmed: false,
+      });
+      const unconfirmedHtml = renderErrorBoundaryView(
+        { scope: 'root', locale },
+        crashErr,
+        { staleFlushState: 'idle' },
+      );
+      const unconfirmedText = stripHtmlTags(unconfirmedHtml);
+      expect(unconfirmedHtml).toContain('data-testid="error-boundary-copy-pob-btn"');
+      expect(unconfirmedText).not.toContain('已自动备份');
+      expect(unconfirmedText).not.toContain('已自動備份');
+      expect(unconfirmedText).not.toContain('automatically backed up');
+
+      // 2. fallback-idb with autosaveIdbConfirmed=true: claims durable backup, does NOT show emergency Copy PoB button
+      store.setState({
+        locale,
+        autosaveStatus: 'fallback-idb',
+        autosaveIdbConfirmed: true,
+      });
+      const confirmedFallbackHtml = renderErrorBoundaryView(
+        { scope: 'root', locale },
+        crashErr,
+        { staleFlushState: 'idle' },
+      );
+      expect(confirmedFallbackHtml).not.toContain('data-testid="error-boundary-copy-pob-btn"');
+
+      // 3. resetFailed=true: shows reset-cancelled banner (NOT refresh-cancelled!) + emergency Copy PoB button
+      store.setState({ locale, autosaveStatus: 'saved', autosaveIdbConfirmed: true });
+      const resetFailedHtml = renderErrorBoundaryView(
+        { scope: 'root', locale },
+        crashErr,
+        { resetFailed: true, saveFailedBeforeRefresh: false },
+      );
+      const resetFailedText = stripHtmlTags(resetFailedHtml);
+      expect(resetFailedHtml).toContain('data-testid="error-boundary-reset-save-failed"');
+      expect(resetFailedHtml).not.toContain('data-testid="error-boundary-refresh-save-failed"');
+      expect(resetFailedHtml).toContain('data-testid="error-boundary-copy-pob-btn"');
+      if (locale === 'zh-CN') {
+        expect(resetFailedText).toContain('已取消重置');
+        expect(resetFailedText).not.toContain('已取消刷新');
+      } else if (locale === 'zh-TW') {
+        expect(resetFailedText).toContain('已取消重設');
+        expect(resetFailedText).not.toContain('已取消重新整理');
+        expect(resetFailedText).not.toContain('保存');
+      } else {
+        expect(resetFailedText).toContain('Reset cancelled');
+        expect(resetFailedText).not.toContain('Refresh cancelled');
+        expect(resetFailedText).not.toMatch(/[\u4e00-\u9fff]/);
+      }
+
+      // 4. busyAction disables interactive recovery buttons
+      const busyHtml = renderErrorBoundaryView(
+        { scope: 'panel', locale },
+        crashErr,
+        { busyAction: 'hard-refresh' },
+      );
+      const retryBtn = busyHtml.match(/<button[^>]*data-testid="error-boundary-retry-btn"[^>]*>/)?.[0] ?? '';
+      const hardBtn = busyHtml.match(/<button[^>]*data-testid="error-boundary-hard-refresh-btn"[^>]*>/)?.[0] ?? '';
+      const resetBtn = busyHtml.match(/<button[^>]*data-testid="error-boundary-reset-build-btn"[^>]*>/)?.[0] ?? '';
+      expect(retryBtn).toContain('disabled=""');
+      expect(hardBtn).toContain('disabled=""');
+      expect(resetBtn).toContain('disabled=""');
+    },
+  );
+
+  it('does not re-render healthy ErrorBoundary on stale-asset flush updates, and cleans tab draft & URL params on root reset', () => {
+    const boundary = new ErrorBoundary({ scope: 'panel', locale: 'en', children: null });
+    const setStateSpy = vi.spyOn(boundary, 'setState').mockImplementation(() => {});
+    boundary.componentDidMount();
+    try {
+      const unsubHook = registerDraftFlushHook(() => Promise.resolve(true));
+      try {
+        notifyStaleAssetDetected();
+        expect(setStateSpy).not.toHaveBeenCalled();
+      } finally {
+        unsubHook();
+      }
+    } finally {
+      boundary.componentWillUnmount();
+      setStateSpy.mockRestore();
+    }
+
+    const boundarySrc = fs.readFileSync(
+      path.resolve(__dirname, '../components/ErrorBoundary.tsx'),
+      'utf8',
+    );
+    expect(boundarySrc).not.toContain('flushRegisteredDrafts(');
+    expect(boundarySrc).toContain('clearTabDraft();');
+    expect(boundarySrc).toContain('clearImportedUrlSignature();');
+    expect(boundarySrc).toContain('buildCleanReloadUrl(window.location.href)');
+    // Verify no mainland "保存" leaks in zh-TW third-arg strings or raw localStorage in user copy
+    expect(boundarySrc).not.toMatch(/uiText\([^)]*,\s*[^)]*,\s*'[^']*保存[^']*'/);
+  });
+});
+
+describe('Track 3 UI hardening: App toast sanitization, BuildLibraryModal idbDurable honesty & safe timestamps', () => {
+  it.each(ALL_LOCALES)(
+    'sanitizes App manual-save & switch-failed error toasts in %s without double-prefixing or raw English leaks',
+    (locale) => {
+      const switchErr = formatManualSaveErrorMessage(
+        '切换失败：无法备份当前构筑，已保留您的编辑，请先导出 PoB 分享码。',
+        locale,
+      );
+      const refreshErr = formatManualSaveErrorMessage(
+        'Refresh cancelled: browser storage is blocked or full.',
+        locale,
+      );
+      const rawEngErr = formatManualSaveErrorMessage(
+        'Unable to write build to browser storage',
+        locale,
+      );
+      const quotaErr = formatManualSaveErrorMessage(
+        'QuotaExceededError: The quota has been exceeded.',
+        locale,
+      );
+      const supersededErr = formatManualSaveErrorMessage(
+        'Superseded by newer saved record',
+        locale,
+      );
+      const supersededZhErr = formatManualSaveErrorMessage(
+        '保存已取消：本地构筑库中已存在更新版本的同构筑记录，请刷新后重试。',
+        locale,
+      );
+
+      // Never double-wrapped like "保存失败：...（切换失败：...）"
+      expect(switchErr).not.toContain('保存失败');
+      expect(switchErr).not.toContain('儲存失敗');
+      expect(switchErr).not.toContain('Save failed');
+      expect(refreshErr).not.toContain('保存失败');
+      expect(refreshErr).not.toContain('儲存失敗');
+      expect(refreshErr).not.toContain('Save failed');
+      expect(supersededErr).not.toContain('浏览器本地存储不可用');
+      expect(supersededErr).not.toContain('browser storage is unavailable');
+
+      if (locale === 'zh-CN') {
+        expect(switchErr).toContain('切换失败');
+        expect(refreshErr).toContain('已取消刷新');
+        expect(rawEngErr).toContain('保存失败');
+        expect(rawEngErr).not.toContain('Unable to write');
+        expect(quotaErr).toContain('空间已满');
+        expect(quotaErr).not.toContain('QuotaExceededError');
+        expect(supersededErr).toContain('保存已取消');
+        expect(supersededZhErr).toContain('保存已取消');
+      } else if (locale === 'zh-TW') {
+        expect(switchErr).toContain('切換失敗');
+        expect(refreshErr).toContain('已取消重新整理');
+        expect(rawEngErr).toContain('儲存失敗');
+        expect(rawEngErr).not.toContain('Unable to write');
+        expect(rawEngErr).not.toContain('保存');
+        expect(quotaErr).toContain('空間已滿');
+        expect(quotaErr).not.toContain('QuotaExceededError');
+        expect(supersededErr).toContain('儲存已取消');
+        expect(supersededZhErr).toContain('儲存已取消');
+        expect(supersededErr).not.toContain('保存');
+      } else {
+        for (const msg of [switchErr, refreshErr, rawEngErr, quotaErr, supersededErr, supersededZhErr]) {
+          expect(msg).not.toMatch(/[\u4e00-\u9fff]/);
+        }
+        expect(switchErr).toContain('Switch cancelled');
+        expect(refreshErr).toContain('Refresh cancelled');
+        expect(quotaErr).toContain('quota is full');
+        expect(supersededErr).toContain('Save skipped');
+        expect(supersededZhErr).toContain('Save skipped');
+      }
+    },
+  );
+
+  it.each(ALL_LOCALES)(
+    'reports BuildLibraryModal backup-now notice honestly based on idbDurable across idb, localStorage, sessionStorage, memory, and none in %s',
+    (locale) => {
+      const idbRes = formatBackupDraftStatusNotice(
+        { ok: true, durable: true, idbDurable: true, storage: 'idb' },
+        locale,
+      );
+      const lsRes = formatBackupDraftStatusNotice(
+        { ok: true, durable: true, idbDurable: false, storage: 'localStorage' },
+        locale,
+      );
+      const ssRes = formatBackupDraftStatusNotice(
+        { ok: true, durable: true, idbDurable: false, storage: 'sessionStorage' },
+        locale,
+      );
+      const memRes = formatBackupDraftStatusNotice(
+        { ok: false, durable: false, idbDurable: false, storage: 'memory' },
+        locale,
+      );
+      const noneRes = formatBackupDraftStatusNotice(
+        { ok: false, durable: false, idbDurable: false, storage: 'none' },
+        locale,
+      );
+
+      expect(idbRes.tone).toBe('success');
+      expect(lsRes.tone).toBe('warning');
+      expect(ssRes.tone).toBe('warning');
+      expect(memRes.tone).toBe('warning');
+      expect(noneRes.tone).toBe('error');
+
+      if (locale === 'en') {
+        for (const notice of [idbRes, lsRes, ssRes, memRes, noneRes]) {
+          expect(notice.text).not.toMatch(/[\u4e00-\u9fff]/);
+        }
+      } else if (locale === 'zh-TW') {
+        for (const notice of [idbRes, lsRes, ssRes, memRes, noneRes]) {
+          expect(notice.text).not.toContain('保存');
+        }
+      }
+
+      const sanitizedLoadErr = formatLibraryLoadError('IndexedDB transaction aborted', locale);
+      if (locale === 'zh-CN') {
+        expect(sanitizedLoadErr).not.toContain('IndexedDB');
+        expect(sanitizedLoadErr).toContain('加载已取消');
+      } else if (locale === 'zh-TW') {
+        expect(sanitizedLoadErr).not.toContain('IndexedDB');
+        expect(sanitizedLoadErr).not.toContain('保存');
+        expect(sanitizedLoadErr).toContain('載入已取消');
+      } else {
+        expect(sanitizedLoadErr).toContain('Load cancelled');
+        expect(sanitizedLoadErr).not.toMatch(/[\u4e00-\u9fff]/);
+      }
+    },
+  );
+
+  it('guards invalid timestamps cleanly without ever rendering "Invalid Date"', () => {
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -1, 0, undefined, 'bad']) {
+      expect(formatSnapshotTime(bad, 'en')).toBe('');
+      expect(formatRecoverableDraftTimestamp(bad, 'zh-CN')).toBe('');
+    }
+    const validTs = Date.UTC(2026, 4, 10, 12, 30, 0);
+    expect(formatSnapshotTime(validTs, 'en').length).toBeGreaterThan(0);
+    expect(formatRecoverableDraftTimestamp(validTs, 'zh-CN').length).toBeGreaterThan(0);
+
+    // SSR draft row with NaN savedAt must not emit "Invalid Date"
+    const corruptedDraft = makeDraftRecord(
+      'snap-bad-ts',
+      Number.NaN,
+      'autosave',
+      getSampleBuild('poe1'),
+    );
+    const html = renderToStaticMarkup(
+      createElement(BuildLibraryModal, {
+        open: true,
+        onClose: () => {},
+        initialTab: 'drafts',
+        initialDraftSnapshots: [corruptedDraft],
+      }),
+    );
+    expect(html).not.toContain('Invalid Date');
+  });
 });

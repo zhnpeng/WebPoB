@@ -216,6 +216,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
     while (cleanupPendingTimers.length > 0) {
       cleanupPendingTimers.pop()?.();
     }
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
@@ -731,7 +732,11 @@ describe('draftAutosave store integration (Issue #41)', () => {
 
     expect(calcStore.getState().calcReady).toBe(true);
     expect(calcStore.getState().calc.offence.totalDps).toBe(12345);
-    vi.doUnmock('../workers/calcWorkerClient');
+    vi.doMock('../workers/calcWorkerClient', () => ({
+      calculateBuildInWorker: workerMocks.calculate,
+      pickBestSkillInWorker: workerMocks.pickBest,
+      warmCalcWorker: workerMocks.warm,
+    }));
   });
 
   it('recovers durable IDB snapshot on cold startup via recoverableDraft banner and auto-restores during preserveReload (H1)', async () => {
@@ -881,6 +886,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
     expect(flushRes).toEqual({
       ok: false,
       durable: false,
+      idbDurable: false,
       storage: 'memory',
     });
     expect(store.getState().autosaveStatus).toBe('error');
@@ -1158,11 +1164,16 @@ describe('draftAutosave store integration (Issue #41)', () => {
     vi.stubGlobal('indexedDB', fakeIdb);
 
     const { saveDraftSnapshot, markPreserveDraftAcrossReload } = await import('../storage/draftAutosave');
+    const baseEmptyPoe2 = createEmptyBuild('poe2');
     const savedBuild = {
-      ...createEmptyBuild('poe2'),
+      ...baseEmptyPoe2,
       id: 'draft-idb-survives-bg-upgrade',
       name: 'IDB Survives Starter Upgrade',
       level: 94,
+      tree: {
+        ...baseEmptyPoe2.tree,
+        allocatedNodeIds: [54447],
+      },
     };
     const rec = await saveDraftSnapshot(savedBuild, 'autosave', { locale: 'zh-CN' });
     expect(rec?.durable).toBe(true);
@@ -1219,9 +1230,11 @@ describe('draftAutosave store integration (Issue #41)', () => {
       const recoveryPromise = checkRecoverableIdbDraft();
       await idbReadEntered;
 
-      // Background official data load upgrades starter sample and bumps buildSessionEpoch!
+      // Background official data load upgrades starter sample WITHOUT bumping buildSessionEpoch or buildMutationSeq (P1-8)!
       await coldStore.getState().ensureOfficialDataLoaded('poe1');
-      expect(coldStore.getState().buildSessionEpoch).toBeGreaterThan(0);
+      expect(coldStore.getState().buildSessionEpoch).toBe(0);
+      expect(coldStore.getState().getBuildMutationSeq()).toBe(0);
+      expect(coldStore.getState().build.tree.allocatedNodeIds).toContain(54447);
 
       releaseIdbRead();
       await recoveryPromise;
@@ -1232,7 +1245,7 @@ describe('draftAutosave store integration (Issue #41)', () => {
       vi.doUnmock('../storage/draftAutosave');
     }
 
-    // Case 2: preserveReload mode — background starter upgrade bumps buildSessionEpoch while IDB recovery is in flight -> STILL auto-restores!
+    // Case 2: preserveReload mode — background starter upgrade runs while IDB recovery is in flight -> STILL auto-restores!
     sharedLocalStorage.clear();
     tabSessionStorage.clear();
     const throwingLs: Storage = {
@@ -1276,7 +1289,9 @@ describe('draftAutosave store integration (Issue #41)', () => {
       await idbReadEntered2;
 
       await autoStore.getState().ensureOfficialDataLoaded('poe1');
-      expect(autoStore.getState().buildSessionEpoch).toBeGreaterThan(0);
+      expect(autoStore.getState().buildSessionEpoch).toBe(0);
+      expect(autoStore.getState().getBuildMutationSeq()).toBe(0);
+      expect(autoStore.getState().build.tree.allocatedNodeIds).toContain(54447);
 
       releaseIdbRead2();
       await recoveryPromise2;
@@ -1778,6 +1793,647 @@ describe('draftAutosave store integration (Issue #41)', () => {
       expect(store.getState().build.id).toBe('url-imported-build');
     } finally {
       vi.doUnmock('@webpob/data');
+    }
+  });
+
+  it('P0-2: invalidates stale localStorage on QuotaExceededError, prefers newer same-build tier, and recovers newer IDB snapshot when hydrated from fallback/stale tier', async () => {
+    const fakeIdb = createFakeIndexedDB();
+    vi.stubGlobal('indexedDB', fakeIdb);
+
+    // Part A: V1 persisted in LS+SS -> LS hits quota on V2 -> LS stale V1 is invalidated to sentinel
+    // so a fresh tab (empty SS) NEVER silently shadows V2 with old V1 and recovers V2 from IDB!
+    let rejectLargeLsWrites = false;
+    const rawLsMap = new Map<string, string>();
+    const quotaCappedLs: Storage = {
+      get length() {
+        return rawLsMap.size;
+      },
+      clear: () => rawLsMap.clear(),
+      getItem: (k: string) => rawLsMap.get(k) ?? null,
+      key: (i: number) => [...rawLsMap.keys()][i] ?? null,
+      removeItem: (k: string) => {
+        rawLsMap.delete(k);
+      },
+      setItem: (k: string, v: string) => {
+        if (rejectLargeLsWrites && k === 'webpob_state_v1' && v.length > 100) {
+          throw new DOMException('QuotaExceededError', 'QuotaExceededError');
+        }
+        rawLsMap.set(k, String(v));
+      },
+    };
+    vi.stubGlobal('localStorage', quotaCappedLs);
+
+    const { useWebPobStore: storeA } = await loadStore();
+    await storeA.getState().replaceBuild({
+      ...createEmptyBuild('poe2'),
+      id: 'split-brain-build',
+      name: 'Build V1',
+      level: 80,
+    });
+    expect(JSON.parse(rawLsMap.get('webpob_state_v1')!).build.name).toBe('Build V1');
+    expect(JSON.parse(rawLsMap.get('webpob_state_v1')!).savedAt).toBeTypeOf('number');
+
+    // Now localStorage quota triggers on V2 while SS and IDB succeed
+    rejectLargeLsWrites = true;
+    storeA.getState().setBuildMeta({ name: 'Build V2 After LS Quota', level: 92 });
+    await new Promise((r) => setTimeout(r, 30));
+
+    // Stale V1 in localStorage was invalidated and replaced with compact __stale sentinel!
+    const lsRawAfterQuota = JSON.parse(rawLsMap.get('webpob_state_v1')!) as {
+      __stale?: boolean;
+      savedAt?: number;
+      build?: unknown;
+    };
+    expect(lsRawAfterQuota.__stale).toBe(true);
+    expect(lsRawAfterQuota.build).toBeUndefined();
+    expect(lsRawAfterQuota.savedAt).toBeTypeOf('number');
+
+    // Fresh tab (empty sessionStorage): MUST NOT load stale V1; surfaces V2 from IDB!
+    tabSessionStorage.clear();
+    vi.resetModules();
+    vi.stubGlobal('indexedDB', fakeIdb);
+    vi.stubGlobal('localStorage', quotaCappedLs);
+    const { useWebPobStore: freshTabStore, checkRecoverableIdbDraft: checkFreshTab } = await loadStore();
+    await checkFreshTab();
+    expect(freshTabStore.getState().build.name).not.toBe('Build V1');
+    expect(freshTabStore.getState().recoverableDraft?.buildName).toBe('Build V2 After LS Quota');
+
+    // Part B: Same build ID in both SS (older savedAt=1000) and LS (newer savedAt=2000) -> LS V2 wins
+    const buildV1 = { ...createEmptyBuild('poe1'), id: 'same-build-id', name: 'Older SS V1', level: 70 };
+    const buildV2 = { ...createEmptyBuild('poe1'), id: 'same-build-id', name: 'Newer LS V2', level: 85 };
+    sharedLocalStorage.clear();
+    tabSessionStorage.clear();
+    sharedLocalStorage.setItem(
+      'webpob_state_v1',
+      JSON.stringify({ build: buildV2, locale: 'zh-CN', savedAt: 2000 }),
+    );
+    tabSessionStorage.setItem(
+      'webpob_tab_draft_v1',
+      JSON.stringify({ build: buildV1, locale: 'zh-CN', savedAt: 1000 }),
+    );
+    vi.resetModules();
+    vi.stubGlobal('localStorage', sharedLocalStorage);
+    vi.stubGlobal('sessionStorage', tabSessionStorage);
+    const { useWebPobStore: newerLsStore } = await loadStore();
+    expect(newerLsStore.getState().build.name).toBe('Newer LS V2');
+    expect(newerLsStore.getState().build.level).toBe(85);
+
+    // Part C: Non-default hydration from older SS V1 (savedAt=1000) with LS __stale sentinel (savedAt=3000)
+    // and newer durable IDB V2 (savedAt=3000) -> checkRecoverableIdbDraft surfaces V2 banner!
+    const fakeIdbC = createFakeIndexedDB();
+    vi.stubGlobal('indexedDB', fakeIdbC);
+    const { saveDraftSnapshot: saveIdbC } = await import('../storage/draftAutosave');
+    const idbNewerV2 = { ...createEmptyBuild('poe2'), id: 'fallback-split-1', name: 'IDB Newer V2', level: 95 };
+    await saveIdbC(idbNewerV2, 'autosave', { locale: 'zh-CN', now: 3000 });
+
+    sharedLocalStorage.clear();
+    tabSessionStorage.clear();
+    sharedLocalStorage.setItem('webpob_state_v1', JSON.stringify({ __stale: true, savedAt: 3000 }));
+    tabSessionStorage.setItem(
+      'webpob_tab_draft_v1',
+      JSON.stringify({
+        build: { ...idbNewerV2, name: 'Stale SS V1', level: 80 },
+        locale: 'zh-CN',
+        savedAt: 1000,
+      }),
+    );
+    vi.resetModules();
+    vi.stubGlobal('indexedDB', fakeIdbC);
+    vi.stubGlobal('localStorage', sharedLocalStorage);
+    vi.stubGlobal('sessionStorage', tabSessionStorage);
+    const { useWebPobStore: splitStore, checkRecoverableIdbDraft: checkSplit } = await loadStore();
+    expect(splitStore.getState().build.name).toBe('Stale SS V1');
+    expect(splitStore.getState().autosaveStatus).toBe('fallback-idb');
+    await checkSplit();
+    expect(splitStore.getState().recoverableDraft?.buildName).toBe('IDB Newer V2');
+    expect(splitStore.getState().recoverableDraft?.level).toBe(95);
+  });
+
+  it('P1-7: ignores corrupt localStorage build cleanly on startup and never lets corrupt build brick preserveBuildForExplicitReset', async () => {
+    sharedLocalStorage.setItem(
+      'webpob_state_v1',
+      JSON.stringify({ build: { game: 'poe2', tree: null }, locale: 'zh-CN' }),
+    );
+    vi.resetModules();
+    const { useWebPobStore: store, preserveBuildForExplicitReset } = await loadStore();
+    // Startup falls back cleanly to default starter instead of crashing
+    expect(store.getState().build.id).toBe('sample-poe1-arc');
+
+    // Even when BOTH localStorage and IndexedDB fail, corrupt build returns true so explicit reset is never bricked
+    const throwingLs: Storage = {
+      ...createMemoryStorage(),
+      setItem: () => {
+        throw new DOMException('QuotaExceededError', 'QuotaExceededError');
+      },
+    };
+    vi.stubGlobal('localStorage', throwingLs);
+    vi.stubGlobal('indexedDB', undefined);
+    const corruptBuild = { game: 'poe2', tree: null } as unknown as import('@webpob/core').Build;
+    expect(await preserveBuildForExplicitReset(corruptBuild, 'zh-CN')).toBe(true);
+  });
+
+  it('P1-8 & P2-3: untouched starter hydration skips passive hide/unload writes and beforeunload keeps pending autosave debounce alive', async () => {
+    vi.useFakeTimers();
+    try {
+      const winListeners = new Map<string, Set<EventListener>>();
+      const docListeners = new Map<string, Set<EventListener>>();
+      let visibilityState: DocumentVisibilityState = 'visible';
+      vi.stubGlobal('window', {
+        addEventListener: (type: string, fn: EventListener) => {
+          if (!winListeners.has(type)) winListeners.set(type, new Set());
+          winListeners.get(type)!.add(fn);
+        },
+        removeEventListener: (type: string, fn: EventListener) => {
+          winListeners.get(type)?.delete(fn);
+        },
+        location: { search: '', hash: '', origin: 'http://localhost:4173', href: 'http://localhost:4173/' },
+      });
+      vi.stubGlobal('document', {
+        documentElement: { lang: 'zh-CN' },
+        readyState: 'complete',
+        get visibilityState() {
+          return visibilityState;
+        },
+        addEventListener: (type: string, fn: EventListener) => {
+          if (!docListeners.has(type)) docListeners.set(type, new Set());
+          docListeners.get(type)!.add(fn);
+        },
+        removeEventListener: (type: string, fn: EventListener) => {
+          docListeners.get(type)?.delete(fn);
+        },
+      });
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL) => {
+          const file = new URL(String(input), 'https://example.test').pathname.replace(/^\/data\//, '');
+          try {
+            return new Response(
+              fs.readFileSync(new URL(`../../public/data/${file}`, import.meta.url), 'utf8'),
+              { status: 200, headers: { 'content-type': 'application/json' } },
+            );
+          } catch {
+            return new Response('', { status: 404 });
+          }
+        }),
+      );
+
+      const savedCalls: Array<{ reason: string; name: string }> = [];
+      let failHideSaveOnce = false;
+      vi.doMock('../storage/draftAutosave', async (importOriginal) => {
+        const actual = await importOriginal<typeof import('../storage/draftAutosave')>();
+        return {
+          ...actual,
+          saveDraftSnapshot: async (
+            build: import('@webpob/core').Build,
+            reason: import('../storage/draftAutosave').DraftSnapshotReason,
+          ) => {
+            savedCalls.push({ reason, name: build.name });
+            if (failHideSaveOnce && reason === 'before-reload') {
+              failHideSaveOnce = false;
+              return null;
+            }
+            return {
+              id: `snap_${savedCalls.length}`,
+              savedAt: Date.now(),
+              reason,
+              slotType: 'latest' as const,
+              game: build.game,
+              buildName: build.name,
+              classId: build.classId,
+              ascendancyId: build.ascendancyId,
+              level: build.level,
+              allocatedCount: build.tree.allocatedNodeIds.length,
+              itemCount: Object.keys(build.items).length,
+              fingerprint: actual.computeBuildFingerprint(build),
+              durable: true,
+              build,
+            };
+          },
+        };
+      });
+
+      const { installDraftAutosaveLifecycle, useWebPobStore: store } = await loadStore();
+      const cleanup = installDraftAutosaveLifecycle();
+      try {
+        // Background starter hydration must NOT bump buildMutationSeq/buildSessionEpoch or write storage on hide
+        await store.getState().ensureOfficialDataLoaded('poe1');
+        expect(store.getState().buildSessionEpoch).toBe(0);
+        expect(store.getState().getBuildMutationSeq()).toBe(0);
+
+        visibilityState = 'hidden';
+        for (const fn of docListeners.get('visibilitychange') ?? []) fn(new Event('visibilitychange'));
+        for (const fn of winListeners.get('pagehide') ?? []) fn(new Event('pagehide'));
+        await Promise.resolve();
+        expect(sharedLocalStorage.getItem('webpob_state_v1')).toBeNull();
+        expect(tabSessionStorage.getItem('webpob_tab_draft_v1')).toBeNull();
+        expect(savedCalls).toHaveLength(0);
+
+        // User edits -> schedules 2.5s debounce -> beforeunload (syncOnly) MUST NOT cancel debounce!
+        store.getState().setBuildMeta({ name: 'Edited Pending Debounce' });
+        for (const fn of winListeners.get('beforeunload') ?? []) fn(new Event('beforeunload'));
+        await vi.advanceTimersByTimeAsync(2_600);
+        expect(savedCalls).toEqual([{ reason: 'autosave', name: 'Edited Pending Debounce' }]);
+
+        // Failed passive hide save MUST reset lastPassiveIdbTriggeredBuildRef so next pagehide retries!
+        store.getState().setBuildMeta({ name: 'Retry On Hide' });
+        failHideSaveOnce = true;
+        visibilityState = 'hidden';
+        for (const fn of docListeners.get('visibilitychange') ?? []) fn(new Event('visibilitychange'));
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(savedCalls.filter((c) => c.name === 'Retry On Hide')).toHaveLength(1);
+
+        // Second hide/pagehide retries because first returned null (non-durable)
+        for (const fn of winListeners.get('pagehide') ?? []) fn(new Event('pagehide'));
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(savedCalls.filter((c) => c.name === 'Retry On Hide')).toHaveLength(2);
+
+        // Teardown clears any pending autosave debounce timer
+        store.getState().setBuildMeta({ name: 'Cancelled By Teardown' });
+      } finally {
+        cleanup();
+      }
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(savedCalls.some((c) => c.name === 'Cancelled By Teardown')).toBe(false);
+    } finally {
+      vi.doUnmock('../storage/draftAutosave');
+      vi.useRealTimers();
+    }
+  });
+
+  it('P1-10 & P2-4: flushDraftNow reports idbDurable honestly, manual save errors are localized, failed save rolls back ID promotion & reschedules autosave, IDB save lifts error status, and asNewCopy passes skipLatestSlot', async () => {
+    // 1. flushDraftNow idbDurable is false when LS succeeds but IDB is unavailable
+    vi.resetModules();
+    vi.stubGlobal('indexedDB', undefined);
+    const { useWebPobStore: lsOnlyStore } = await loadStore();
+    lsOnlyStore.getState().setBuildMeta({ name: 'LS Only Manual Flush' });
+    const lsFlush = await lsOnlyStore.getState().flushDraftNow('manual');
+    expect(lsFlush).toEqual({
+      ok: true,
+      durable: true,
+      idbDurable: false,
+      storage: 'localStorage',
+    });
+
+    // 2. Failed saveCurrentBuildToLibrary localizes error (no raw English in zh-CN/zh-TW), rolls back
+    //    ephemeral ID promotion when unedited mid-save, and reschedules debounced autosave
+    vi.resetModules();
+    const throwingLs: Storage = {
+      ...createMemoryStorage(),
+      setItem: () => {
+        throw new DOMException('QuotaExceededError', 'QuotaExceededError');
+      },
+    };
+    vi.stubGlobal('localStorage', throwingLs);
+    vi.stubGlobal('indexedDB', undefined);
+    const { useWebPobStore: failLocStore } = await loadStore();
+    failLocStore.getState().setLocale('zh-TW');
+    failLocStore.getState().setBuildMeta({ name: 'Save Fail Localized' });
+    const promotedDraftId = failLocStore.getState().build.id;
+    expect(promotedDraftId).toMatch(/^draft-/);
+
+    const failRes = await failLocStore.getState().saveCurrentBuildToLibrary();
+    expect(failRes.ok).toBe(false);
+    // Ephemeral draft-* ID rolled back cleanly (not left as phantom saved_*)
+    expect(failLocStore.getState().build.id).toBe(promotedDraftId);
+    // Error message is localized Traditional Chinese with no raw English storage error leak
+    const errMsg = failLocStore.getState().lastManualSaveError ?? '';
+    expect(errMsg).toContain('儲存失敗');
+    expect(errMsg).not.toContain('IndexedDB unavailable');
+    expect(errMsg).not.toContain('Unable to write');
+
+    // 2b. Superseded library save error localizes in zh-CN AND reschedules cleared autosave debounce
+    vi.useFakeTimers();
+    try {
+      vi.resetModules();
+      vi.stubGlobal('localStorage', sharedLocalStorage);
+      vi.stubGlobal('sessionStorage', tabSessionStorage);
+      vi.stubGlobal('indexedDB', undefined);
+      sharedLocalStorage.clear();
+      tabSessionStorage.clear();
+
+      const rescheduledAutosaves: string[] = [];
+      vi.doMock('../storage/buildLibrary', async (importOriginal) => {
+        const actual = await importOriginal<typeof import('../storage/buildLibrary')>();
+        return {
+          ...actual,
+          saveBuildRecord: async () => ({
+            ok: false,
+            storage: 'none' as const,
+            error: 'Superseded by newer saved record',
+          }),
+        };
+      });
+      vi.doMock('../storage/draftAutosave', async (importOriginal) => {
+        const actual = await importOriginal<typeof import('../storage/draftAutosave')>();
+        return {
+          ...actual,
+          saveDraftSnapshot: async (
+            build: import('@webpob/core').Build,
+            reason: import('../storage/draftAutosave').DraftSnapshotReason,
+          ) => {
+            rescheduledAutosaves.push(`${reason}:${build.name}`);
+            return {
+              id: `resched_${rescheduledAutosaves.length}`,
+              savedAt: Date.now(),
+              reason,
+              slotType: 'latest' as const,
+              game: build.game,
+              buildName: build.name,
+              classId: build.classId,
+              ascendancyId: build.ascendancyId,
+              level: build.level,
+              allocatedCount: build.tree.allocatedNodeIds.length,
+              itemCount: Object.keys(build.items).length,
+              fingerprint: actual.computeBuildFingerprint(build),
+              durable: true,
+              build,
+            };
+          },
+        };
+      });
+
+      const { useWebPobStore: supStore } = await loadStore();
+      supStore.getState().setLocale('zh-CN');
+      supStore.getState().setBuildMeta({ name: 'Superseded Retry Build' });
+      const origDraftId = supStore.getState().build.id;
+      const supRes = await supStore.getState().saveCurrentBuildToLibrary();
+      expect(supRes.ok).toBe(false);
+      expect(supStore.getState().build.id).toBe(origDraftId);
+      const zhCnErr = supStore.getState().lastManualSaveError ?? '';
+      expect(zhCnErr).toContain('保存已取消');
+      expect(zhCnErr).not.toContain('Superseded');
+
+      // Pending autosave debounce was rescheduled after the failed library save
+      await vi.advanceTimersByTimeAsync(2_600);
+      expect(rescheduledAutosaves).toContain('autosave:Superseded Retry Build');
+    } finally {
+      vi.doUnmock('../storage/buildLibrary');
+      vi.doUnmock('../storage/draftAutosave');
+      vi.useRealTimers();
+    }
+
+    // 3. Successful IDB library save when LS+SS throw QuotaExceededError lifts autosaveStatus to fallback-idb
+    //    AND asNewCopy passes skipLatestSlot: true so active build's latest_recovery slot is untouched
+    vi.resetModules();
+    const fakeIdb = createFakeIndexedDB();
+    const throwingStorage: Storage = {
+      ...createMemoryStorage(),
+      setItem: () => {
+        throw new DOMException('QuotaExceededError', 'QuotaExceededError');
+      },
+    };
+    vi.stubGlobal('localStorage', throwingStorage);
+    vi.stubGlobal('sessionStorage', throwingStorage);
+    vi.stubGlobal('indexedDB', fakeIdb);
+
+    const capturedSaveOpts: Array<{ buildId: string; skipLatestSlot?: boolean }> = [];
+    vi.doMock('../storage/draftAutosave', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('../storage/draftAutosave')>();
+      return {
+        ...actual,
+        saveDraftSnapshot: async (
+          build: import('@webpob/core').Build,
+          reason: import('../storage/draftAutosave').DraftSnapshotReason,
+          opts?: import('../storage/draftAutosave').SaveDraftSnapshotOptions,
+        ) => {
+          capturedSaveOpts.push({ buildId: build.id, skipLatestSlot: opts?.skipLatestSlot });
+          return actual.saveDraftSnapshot(build, reason, opts);
+        },
+      };
+    });
+
+    try {
+      const { useWebPobStore: idbStore } = await loadStore();
+      const { listDraftSnapshots } = await import('../storage/draftAutosave');
+      idbStore.getState().setBuildMeta({ name: 'IDB Rescued Manual Save' });
+      const manualRes = await idbStore.getState().saveCurrentBuildToLibrary();
+      expect(manualRes.ok).toBe(true);
+      expect(manualRes.storage).toBe('idb');
+      expect(idbStore.getState().autosaveStatus).toBe('fallback-idb');
+      expect(idbStore.getState().autosaveIdbConfirmed).toBe(true);
+
+      const idbFlush = await idbStore.getState().flushDraftNow('manual');
+      expect(idbFlush.idbDurable).toBe(true);
+      expect(idbFlush.storage).toBe('idb');
+
+      // Save as copy MUST pass skipLatestSlot: true and NOT overwrite active latest_recovery slot!
+      const activeId = idbStore.getState().build.id;
+      const copyRes = await idbStore.getState().saveCurrentBuildToLibrary({ asNewCopy: true });
+      expect(copyRes.ok).toBe(true);
+      const copyCall = capturedSaveOpts.find((c) => c.buildId === copyRes.record.id);
+      expect(copyCall?.skipLatestSlot).toBe(true);
+
+      const latestSlot = await new Promise<import('../storage/draftAutosave').DraftSnapshotRecord | undefined>(
+        (resolve) => {
+          const openReq = fakeIdb.open('webpob_drafts_v1', 1);
+          openReq.onsuccess = () => {
+            const db = openReq.result;
+            const getReq = db
+              .transaction('snapshots', 'readonly')
+              .objectStore('snapshots')
+              .get(`latest_recovery_${idbStore.getState().build.game}`);
+            getReq.onsuccess = () =>
+              resolve(getReq.result as import('../storage/draftAutosave').DraftSnapshotRecord | undefined);
+          };
+        },
+      );
+      expect(latestSlot?.build.id).toBe(activeId);
+      const allSnapshots = await listDraftSnapshots();
+      expect(allSnapshots.some((s) => s.build.id === copyRes.record.id && s.slotType === 'history')).toBe(true);
+    } finally {
+      vi.doUnmock('../storage/draftAutosave');
+    }
+  });
+
+  it('P2-1 & P2-6: invalidates store durable fingerprint caches after clearDraftSnapshots and guards cold-start auto-restore against mid-restore edits', async () => {
+    const fakeIdb = createFakeIndexedDB();
+    vi.stubGlobal('indexedDB', fakeIdb);
+
+    // Part A: P2-1 clear/delete revision invalidates cached fingerprints so syncFlushBuildForReload re-writes snapshot
+    const {
+      installDraftAutosaveLifecycle,
+      syncFlushBuildForReload,
+      useWebPobStore: storeA,
+    } = await loadStore();
+    const { clearDraftSnapshots, listDraftSnapshots } = await import('../storage/draftAutosave');
+    const cleanup = installDraftAutosaveLifecycle();
+    try {
+      storeA.getState().setBuildMeta({ name: 'Before Clear Build' });
+      await storeA.getState().flushDraftNow('manual');
+      expect((await listDraftSnapshots()).length).toBeGreaterThanOrEqual(1);
+
+      // User clears all snapshots in BuildLibraryModal
+      await clearDraftSnapshots();
+      expect(await listDraftSnapshots()).toHaveLength(0);
+
+      // Without editing the build again, syncFlushBuildForReload MUST NOT skip via stale fingerprint cache!
+      const ok = await syncFlushBuildForReload();
+      expect(ok).toBe(true);
+      const afterClearFlush = await listDraftSnapshots();
+      expect(afterClearFlush.some((s) => s.buildName === 'Before Clear Build' && s.durable)).toBe(true);
+    } finally {
+      cleanup();
+    }
+
+    // Part B: P2-6 checkRecoverableIdbDraft auto-restore does not overwrite mid-restore user edit's status
+    const fakeIdbB = createFakeIndexedDB();
+    vi.stubGlobal('indexedDB', fakeIdbB);
+    const { saveDraftSnapshot, markPreserveDraftAcrossReload } = await import('../storage/draftAutosave');
+    const recoveredBuild = {
+      ...createEmptyBuild('poe1'),
+      id: 'cold-auto-1',
+      name: 'Recovered Build',
+      level: 91,
+    };
+    await saveDraftSnapshot(recoveredBuild, 'autosave', { locale: 'zh-CN' });
+
+    sharedLocalStorage.clear();
+    tabSessionStorage.clear();
+    markPreserveDraftAcrossReload();
+
+    vi.resetModules();
+    vi.stubGlobal('indexedDB', fakeIdbB);
+    let resolveCalc!: (out: import('@webpob/core').CalcOutput) => void;
+    let enteredCalc!: () => void;
+    const calcEntered = new Promise<void>((r) => { enteredCalc = r; });
+    const calcDeferred = new Promise<import('@webpob/core').CalcOutput>((r) => { resolveCalc = r; });
+    workerMocks.calculate.mockImplementation((build: import('@webpob/core').Build) => {
+      if (build.id === 'cold-auto-1' && build.name === 'Recovered Build') {
+        enteredCalc();
+        return calcDeferred;
+      }
+      return Promise.resolve(createEmptyCalcOutput(build));
+    });
+
+    const { useWebPobStore: storeB, checkRecoverableIdbDraft } = await loadStore();
+    const checkPromise = checkRecoverableIdbDraft();
+    await calcEntered;
+    // User edits the build right while replaceBuild is still awaiting calcPromise!
+    storeB.getState().setBuildMeta({ name: 'User Edited Mid Restore' });
+    resolveCalc(createEmptyCalcOutput(storeB.getState().build));
+    await checkPromise;
+
+    expect(storeB.getState().build.name).toBe('User Edited Mid Restore');
+    // autosaveIdbConfirmed must NOT be falsely flipped to true for the unbacked newer edit
+    expect(storeB.getState().autosaveIdbConfirmed).toBe(false);
+  });
+
+  it('prevents background tree hydration, visibilitychange, and periodic timers from overwriting a newer recoverable IDB V2 snapshot with stale fallback V1 (Review H1)', async () => {
+    vi.useFakeTimers();
+    const fakeIdb = createFakeIndexedDB();
+    vi.stubGlobal('indexedDB', fakeIdb);
+
+    const buildV1 = {
+      ...createEmptyBuild('poe2'),
+      id: 'same-build-h1',
+      name: 'Stale Fallback V1',
+      tree: {
+        ...createEmptyBuild('poe2').tree,
+        treeVersion: '1_0',
+        allocatedNodeIds: [54447],
+      },
+    };
+    const buildV2 = {
+      ...buildV1,
+      name: 'Newer IDB V2',
+      level: 97,
+    };
+
+    // Seed IndexedDB latest_recovery_poe2 with V2 (at t = 3000) while localStorage holds a stale
+    // sentinel and sessionStorage holds older fallback V1 (at t = 1000).
+    const { saveDraftSnapshot, readLatestDurableRecoverySnapshot, TAB_DRAFT_STORAGE_KEY } =
+      await import('../storage/draftAutosave');
+    const savedV2 = await saveDraftSnapshot(buildV2, 'autosave', { locale: 'zh-CN', now: 3_000 });
+    expect(savedV2?.durable).toBe(true);
+
+    sharedLocalStorage.setItem('webpob_state_v1', JSON.stringify({ __stale: true, savedAt: 3_000 }));
+    sharedLocalStorage.setItem('webpob_poe2_tree_epoch', '1_0');
+    tabSessionStorage.setItem(
+      TAB_DRAFT_STORAGE_KEY,
+      JSON.stringify({ build: buildV1, locale: 'zh-CN', savedAt: 1_000, storageFallback: true }),
+    );
+
+    const docListeners = new Map<string, Set<() => void>>();
+    let visibilityState: 'visible' | 'hidden' = 'visible';
+    vi.stubGlobal('document', {
+      documentElement: { lang: 'zh-CN' },
+      get visibilityState() {
+        return visibilityState;
+      },
+      addEventListener: (type: string, cb: () => void) => {
+        if (!docListeners.has(type)) docListeners.set(type, new Set());
+        docListeners.get(type)!.add(cb);
+      },
+      removeEventListener: (type: string, cb: () => void) => {
+        docListeners.get(type)?.delete(cb);
+      },
+    });
+    vi.stubGlobal('window', {
+      localStorage: sharedLocalStorage,
+      sessionStorage: tabSessionStorage,
+      location: { search: '', hash: '', href: 'https://example.test/' },
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+
+    vi.resetModules();
+    vi.stubGlobal('indexedDB', fakeIdb);
+    vi.doMock('@webpob/data', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('@webpob/data')>();
+      return {
+        ...actual,
+        hasOfficialTreeLoaded: () => false,
+        loadDataManifest: async () => ({ hashes: {}, games: { poe2: { latestTreeVersion: '1_0' } } }),
+        loadOfficialClasses: async () => [],
+        loadOfficialTree: async () => ({
+          version: '1_0',
+          isOfficialFull: true,
+          classStartNodeIds: { Sorceress: 54447 },
+          nodes: { 54447: { id: 54447, name: 'Start', out: [] } },
+        }),
+      };
+    });
+
+    try {
+      const {
+        useWebPobStore: store,
+        installDraftAutosaveLifecycle,
+        checkRecoverableIdbDraft,
+        PERIODIC_SNAPSHOT_INTERVAL_MS,
+      } = await loadStore();
+      const cleanup = installDraftAutosaveLifecycle();
+      try {
+        expect(store.getState().build.name).toBe('Stale Fallback V1');
+        await checkRecoverableIdbDraft();
+        expect(store.getState().recoverableDraft?.build.name).toBe('Newer IDB V2');
+
+        // 1. Background official tree load commits the hydrated V1 without user interaction.
+        await store.getState().ensureOfficialDataLoaded('poe2', '1_0');
+
+        // 2. User switches tabs (visibilitychange -> hidden) and leaves tab open past debounce + periodic interval.
+        visibilityState = 'hidden';
+        for (const cb of docListeners.get('visibilitychange') ?? []) cb();
+        await vi.advanceTimersByTimeAsync(PERIODIC_SNAPSHOT_INTERVAL_MS + 5_000);
+        await Promise.resolve();
+
+        // IndexedDB latest_recovery_poe2 MUST still hold V2 (never overwritten by stale V1)
+        const latestAfter = await readLatestDurableRecoverySnapshot('poe2');
+        expect(latestAfter?.build.name).toBe('Newer IDB V2');
+        expect(latestAfter?.build.level).toBe(97);
+        // Recovery banner remains available for 1-click restore
+        expect(store.getState().recoverableDraft?.build.name).toBe('Newer IDB V2');
+        // Stale sentinel in localStorage was not overwritten by passive V1 flush
+        expect(JSON.parse(sharedLocalStorage.getItem('webpob_state_v1') || '{}')).toMatchObject({
+          __stale: true,
+        });
+      } finally {
+        cleanup();
+      }
+    } finally {
+      vi.doUnmock('@webpob/data');
+      vi.useRealTimers();
     }
   });
 });

@@ -437,7 +437,7 @@ it('Round-2 H3: detects single-field edits to passives, config, gem level, item 
   };
 
   // Untouched starter variants (including localized starter names & reordered node arrays) return true
-  for (const starterName of [defaultSample.name, 'PoE 2 Spark Stormweaver', '电球风暴编织者', '']) {
+  for (const starterName of [defaultSample.name, 'PoE 2 Spark Stormweaver', '电球风暴编织者', '電球風暴編織者', '']) {
     const candidate = {
       ...structuredClone(staleUntouched),
       name: starterName,
@@ -520,4 +520,87 @@ it('Round-2 H3: detects single-field edits to passives, config, gem level, item 
     expect(res.build).toBe(variant.build);
     expect(res.build.tree.treeVersion).toBe('0_5');
   }
+});
+
+it('P1-1: upgrades cold-boot returning 0_5 visitor with official Sorceress starter nodes to 1_0 while keeping edited/custom 0_5 builds untouched', async () => {
+  vi.resetModules();
+  const data = await import('@webpob/data');
+  expect(data.hasOfficialTreeLoaded('poe2')).toBe(false);
+
+  // Cold-boot getSampleBuild('poe2') has fallback nodes [5100, ...], whereas real returning
+  // 0_5 visitors have persisted official nodes [54447, ...] from their previous session.
+  const coldFallbackSample = data.getSampleBuild('poe2');
+  expect(coldFallbackSample.tree.allocatedNodeIds).toContain(5100);
+
+  const persistedOfficial05Starter = {
+    ...structuredClone(coldFallbackSample),
+    id: 'sample-poe2-spark',
+    tree: {
+      ...structuredClone(coldFallbackSample.tree),
+      treeVersion: '0_5',
+      allocatedNodeIds: [...data.OFFICIAL_POE2_SORC_SHARED_NODES],
+      weaponSet1NodeIds: [...data.OFFICIAL_POE2_SORC_SET1_NODES],
+      weaponSet2NodeIds: [...data.OFFICIAL_POE2_SORC_SET2_NODES],
+    },
+  };
+  expect(persistedOfficial05Starter.tree.allocatedNodeIds).toContain(54447);
+
+  // 1. Direct compatibility checks recognize official 0_5 starter even against cold fallback sample
+  expect(isUntouchedPoe2StarterSample(persistedOfficial05Starter, coldFallbackSample)).toBe(true);
+  expect(
+    isUntouchedPoe2StarterSample(
+      { ...persistedOfficial05Starter, name: '電球風暴編織者' },
+      coldFallbackSample,
+    ),
+  ).toBe(true);
+
+  const directMigration = migratePersistedPoe2Build(persistedOfficial05Starter, {
+    persistedEpoch: null,
+    hasUrlImport: false,
+    createDefaultSample: () => data.getSampleBuild('poe2'),
+  });
+  expect(directMigration.upgraded).toBe(true);
+  expect(directMigration.writeEpoch).toBe(true);
+  expect(directMigration.build.tree.treeVersion).toBe('1_0');
+
+  // 2. Real cold store boot with official 0_5 starter in localStorage upgrades straight to 1_0
+  const lsStorage = new Map<string, string>([
+    ['webpob_state_v1', JSON.stringify({ build: persistedOfficial05Starter, locale: 'zh-TW' })],
+  ]);
+  const ssStorage = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => lsStorage.get(key) ?? null,
+    setItem: (key: string, val: string) => { lsStorage.set(key, val); },
+    removeItem: (key: string) => { lsStorage.delete(key); },
+  });
+  vi.stubGlobal('sessionStorage', {
+    getItem: (key: string) => ssStorage.get(key) ?? null,
+    setItem: (key: string, val: string) => { ssStorage.set(key, val); },
+    removeItem: (key: string) => { ssStorage.delete(key); },
+  });
+
+  const { useWebPobStore: upgradedStore } = await import('../../store/useWebPobStore');
+  expect(upgradedStore.getState().build.game).toBe('poe2');
+  expect(upgradedStore.getState().build.id).toBe('sample-poe2-spark');
+  expect(upgradedStore.getState().build.tree.treeVersion).toBe('1_0');
+  expect(lsStorage.get(POE2_TREE_EPOCH_KEY)).toBe(POE2_CURRENT_TREE_EPOCH);
+
+  // 3. Edited 0_5 build based on official starter nodes (e.g. +1 node) MUST remain untouched on 0_5
+  const editedOfficial05 = {
+    ...structuredClone(persistedOfficial05Starter),
+    tree: {
+      ...structuredClone(persistedOfficial05Starter.tree),
+      allocatedNodeIds: [...data.OFFICIAL_POE2_SORC_SHARED_NODES, 151],
+    },
+  };
+  expect(isUntouchedPoe2StarterSample(editedOfficial05, coldFallbackSample)).toBe(false);
+
+  vi.resetModules();
+  lsStorage.clear();
+  ssStorage.clear();
+  lsStorage.set('webpob_state_v1', JSON.stringify({ build: editedOfficial05, locale: 'zh-CN' }));
+  const { useWebPobStore: preservedStore } = await import('../../store/useWebPobStore');
+  expect(preservedStore.getState().build.id).toBe('sample-poe2-spark');
+  expect(preservedStore.getState().build.tree.treeVersion).toBe('0_5');
+  expect(preservedStore.getState().build.tree.allocatedNodeIds).toContain(151);
 });

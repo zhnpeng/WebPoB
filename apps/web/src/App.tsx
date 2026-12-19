@@ -1,3 +1,4 @@
+import type { Locale } from '@webpob/core';
 import { hasThirdWeaponSetState } from '@webpob/core';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { hasOfficialTreeLoaded } from '@webpob/data';
@@ -98,6 +99,88 @@ function stripConsumedImportUrlParams(): void {
   }
 }
 
+export function formatManualSaveErrorMessage(rawError: string, locale: Locale): string {
+  const trimmed = typeof rawError === 'string' ? rawError.trim() : '';
+  if (!trimmed) {
+    return uiText(
+      locale,
+      '保存失败：浏览器本地存储不可用或已满，请先导出 PoB 分享码备份。',
+      'Save failed: browser storage is unavailable or full. Please export your PoB code as a backup.',
+      '儲存失敗：瀏覽器本地儲存無法寫入或已滿，請先匯出 PoB 分享碼備份。',
+    );
+  }
+  if (/^(保存已取消|儲存已取消|Save skipped)|superseded/i.test(trimmed)) {
+    return uiText(
+      locale,
+      '保存已取消：本地构筑库中已存在更新版本的同构筑记录，请刷新后重试。',
+      'Save skipped: a newer version of this build is already saved in the library. Refresh and try again.',
+      '儲存已取消：本地流派庫中已存在更新版本的同流派紀錄，請重新整理後重試。',
+    );
+  }
+  if (/^(切换失败|切換失敗|Switch cancelled)/i.test(trimmed)) {
+    return uiText(
+      locale,
+      '切换失败：无法备份当前构筑，已保留您的编辑，请先导出 PoB 分享码。',
+      'Switch cancelled: unable to back up your current build. Your edits are preserved — please export your PoB code first.',
+      '切換失敗：無法備份目前流派，已保留您的編輯，請先匯出 PoB 分享碼。',
+    );
+  }
+  if (/^(已取消刷新|已取消重新整理|Refresh cancelled)/i.test(trimmed)) {
+    return uiText(
+      locale,
+      '已取消刷新：浏览器本地存储不可用或已满，请先导出 PoB 分享码备份后再手动刷新。',
+      'Refresh cancelled: browser storage is blocked or full. Please export your PoB code first.',
+      '已取消重新整理：瀏覽器本地儲存無法寫入或已滿，請先匯出 PoB 分享碼備份後再手動重新整理。',
+    );
+  }
+  if (/^(保存失败|儲存失敗|Save failed)/i.test(trimmed)) {
+    if (locale === 'en' && !/[\u4e00-\u9fff]/.test(trimmed)) {
+      return trimmed;
+    }
+    if (locale === 'zh-CN' && /^保存失败/.test(trimmed) && !/[A-Za-z]{4,}/.test(trimmed.replace(/PoB/g, ''))) {
+      return trimmed;
+    }
+    if (locale === 'zh-TW' && /^儲存失敗/.test(trimmed) && !/[A-Za-z]{4,}/.test(trimmed.replace(/PoB/g, ''))) {
+      return trimmed;
+    }
+  }
+  if (/quota|storage.*full|exceeded/i.test(trimmed)) {
+    return uiText(
+      locale,
+      '保存失败：浏览器本地存储空间已满，请清理空间或先导出 PoB 分享码备份。',
+      'Save failed: browser storage quota is full. Please free up space or export your PoB code as a backup.',
+      '儲存失敗：瀏覽器本地儲存空間已滿，請清理空間或先匯出 PoB 分享碼備份。',
+    );
+  }
+  if (/security|denied|blocked|permission|private|access/i.test(trimmed)) {
+    return uiText(
+      locale,
+      '保存失败：当前浏览器模式禁止写入本地存储（如隐私/无痕模式），请先导出 PoB 分享码备份。',
+      'Save failed: browser storage is blocked (e.g. private browsing restrictions). Please export your PoB code as a backup.',
+      '儲存失敗：目前瀏覽器模式禁止寫入本地儲存（如私密/無痕模式），請先匯出 PoB 分享碼備份。',
+    );
+  }
+  return uiText(
+    locale,
+    '保存失败：浏览器本地存储不可用或已满，请先导出 PoB 分享码备份。',
+    'Save failed: browser storage is unavailable or full. Please export your PoB code as a backup.',
+    '儲存失敗：瀏覽器本地儲存無法寫入或已滿，請先匯出 PoB 分享碼備份。',
+  );
+}
+
+export function formatRecoverableDraftTimestamp(savedAt: unknown, locale: Locale): string {
+  if (typeof savedAt !== 'number' || !Number.isFinite(savedAt) || savedAt <= 0) {
+    return '';
+  }
+  try {
+    const date = new Date(savedAt);
+    if (Number.isNaN(date.getTime())) return '';
+    return date.toLocaleString(locale);
+  } catch {
+    return '';
+  }
+}
+
 export { formatStaleAssetBannerMessage };
 
 export function App() {
@@ -121,6 +204,25 @@ export function App() {
   }, []);
   useEffect(() => { writeDesktopStatsCollapsed(desktopStatsCollapsed); }, [desktopStatsCollapsed]);
   const [hashToast, setHashToast] = useState<string | null>(null);
+  const hashToastTimerRef = useRef<number | null>(null);
+  const showHashToast = useCallback((name: string, durationMs = 4500) => {
+    if (hashToastTimerRef.current !== null) {
+      window.clearTimeout(hashToastTimerRef.current);
+    }
+    setHashToast(name);
+    hashToastTimerRef.current = window.setTimeout(() => {
+      hashToastTimerRef.current = null;
+      setHashToast(null);
+    }, durationMs);
+  }, []);
+  useEffect(() => {
+    return () => {
+      if (hashToastTimerRef.current !== null) {
+        window.clearTimeout(hashToastTimerRef.current);
+        hashToastTimerRef.current = null;
+      }
+    };
+  }, []);
   const [manualSaveToast, setManualSaveToast] = useState<string | null>(null);
   const [manualSaveErrorToast, setManualSaveErrorToast] = useState<string | null>(null);
   const urlImportGenRef = useRef(0);
@@ -148,6 +250,7 @@ export function App() {
   const [staleAssetDetected, setStaleAssetDetected] = useState<boolean>(() => getStaleAssetDetected());
   const [staleAssetFlushState, setStaleAssetFlushState] = useState<StaleAssetFlushState>(() => getStaleAssetFlushState());
   const [staleAssetDismissed, setStaleAssetDismissed] = useState(false);
+  const [refreshingStaleAsset, setRefreshingStaleAsset] = useState(false);
   const [restoringRecoverableDraft, setRestoringRecoverableDraft] = useState(false);
   const [mobileStatsOpen, setMobileStatsOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -164,6 +267,10 @@ export function App() {
     const unsubFlush = subscribeStaleAssetFlushState((state) => {
       setStaleAssetFlushState(state);
     });
+    const currentDetected = getStaleAssetDetected();
+    setStaleAssetDetected(currentDetected);
+    if (currentDetected) setStaleAssetDismissed(false);
+    setStaleAssetFlushState(getStaleAssetFlushState());
     return () => {
       unsubRecovery();
       unsubFlush();
@@ -371,8 +478,10 @@ export function App() {
       if (urlImportSig && shouldSkipAlreadyImportedUrl(currentSearch, currentHash)) {
         pendingUrlImportRef.current = false;
         stripConsumedImportUrlParams();
-        clearImportedUrlSignature();
-        clearPreserveDraftLatch();
+        if (!computeUrlImportSignature(window.location.search, window.location.hash)) {
+          clearImportedUrlSignature();
+          clearPreserveDraftLatch();
+        }
         const state = useWebPobStore.getState();
         void ensureOfficialDataLoaded(state.build.game, state.build.tree.treeVersion);
         return;
@@ -418,13 +527,12 @@ export function App() {
               }
               return;
             }
+            if (cancelled || importGen !== urlImportGenRef.current) return;
             markUrlImported(urlImportSig, imported.id);
             stripConsumedImportUrlParams();
             pendingUrlImportRef.current = false;
-            if (cancelled || importGen !== urlImportGenRef.current) return;
             setImportErrorToast(null);
-            setHashToast(imported.name);
-            setTimeout(() => setHashToast(null), 4500);
+            showHashToast(imported.name, 4500);
             return;
           }
           if (codec.isMaxrollPoe2PlannerUrl(importUrl)) {
@@ -449,18 +557,19 @@ export function App() {
               }
               return;
             }
+            if (cancelled || importGen !== urlImportGenRef.current) return;
             markUrlImported(urlImportSig, imported.id);
             stripConsumedImportUrlParams();
             pendingUrlImportRef.current = false;
-            if (cancelled || importGen !== urlImportGenRef.current) return;
             setImportErrorToast(null);
-            setHashToast(imported.name);
-            setTimeout(() => setHashToast(null), 4500);
+            showHashToast(imported.name, 4500);
             return;
           }
           const ninjaChar = codec.parsePoeNinjaCharacterUrl(importUrl);
           if (ninjaChar) {
-            const activeLocale = useWebPobStore.getState().locale;
+            if (cancelled || importGen !== urlImportGenRef.current) return;
+            const activeState = useWebPobStore.getState();
+            const activeLocale = activeState.locale;
             pendingUrlImportRef.current = false;
             setImportErrorToast(
               uiText(
@@ -470,11 +579,25 @@ export function App() {
                 `poe.ninja 角色頁（${ninjaChar.game.toUpperCase()} · ${ninjaChar.character}）無法直接匯入：請在瀏覽器開啟角色頁，點擊「Copy PoB code」複製 PoB 分享碼後直接貼上匯入。`,
               ),
             );
-            void ensureOfficialDataLoaded(useWebPobStore.getState().build.game);
+            void ensureOfficialDataLoaded(activeState.build.game, activeState.build.tree.treeVersion);
             return;
           }
           const code = await codec.fetchRemoteBuildCode(importUrl, proxy);
-          if (abortIfStale() || !code) return;
+          if (abortIfStale()) return;
+          if (!code || !code.trim()) {
+            pendingUrlImportRef.current = false;
+            const retained = useWebPobStore.getState();
+            setImportErrorToast(
+              uiText(
+                retained.locale,
+                '分享链接导入失败：远程链接未返回有效的 PoB 分享码，请确认链接有效或直接粘贴 PoB 分享码导入。',
+                'Failed to import URL: remote link returned an empty or invalid PoB code. Please verify the link or paste the PoB code directly.',
+                '分享連結匯入失敗：遠端連結未回傳有效的 PoB 分享碼，請確認連結有效或直接貼上 PoB 分享碼匯入。',
+              ),
+            );
+            void ensureOfficialDataLoaded(retained.build.game, retained.build.tree.treeVersion);
+            return;
+          }
           const { build: imported, game } = await importBuildInWorker(code);
           if (abortIfStale()) return;
           await Promise.all([
@@ -496,38 +619,44 @@ export function App() {
             }
             return;
           }
+          if (cancelled || importGen !== urlImportGenRef.current) return;
           markUrlImported(urlImportSig, imported.id);
           stripConsumedImportUrlParams();
           pendingUrlImportRef.current = false;
-          if (cancelled || importGen !== urlImportGenRef.current) return;
           setImportErrorToast(null);
-          setHashToast(imported.name);
-          setTimeout(() => setHashToast(null), 4500);
+          showHashToast(imported.name, 4500);
           return;
         } catch (err) {
           if (cancelled || importGen !== urlImportGenRef.current) return;
           console.warn('[WebPoB] Failed to load ?import URL build:', err);
-          const activeLocale = useWebPobStore.getState().locale;
-          const detail = formatRemoteImportError(err, activeLocale);
+          const retained = useWebPobStore.getState();
+          const detail = formatRemoteImportError(err, retained.locale);
           setImportErrorToast(
-            uiText(activeLocale, `分享链接导入失败：${detail}`, `Failed to import URL: ${detail}`),
+            uiText(
+              retained.locale,
+              `分享链接导入失败：${detail}`,
+              `Failed to import URL: ${detail}`,
+              `分享連結匯入失敗：${detail}`,
+            ),
           );
           pendingUrlImportRef.current = false;
-          void ensureOfficialDataLoaded(useWebPobStore.getState().build.game);
+          void ensureOfficialDataLoaded(retained.build.game, retained.build.tree.treeVersion);
         }
       }
       const hash = window.location.hash;
       if (!hash.startsWith('#pob=')) {
         if (pendingUrlImportRef.current) {
           pendingUrlImportRef.current = false;
-          void ensureOfficialDataLoaded(useWebPobStore.getState().build.game);
+          const retained = useWebPobStore.getState();
+          void ensureOfficialDataLoaded(retained.build.game, retained.build.tree.treeVersion);
         }
         return;
       }
       const code = hash.slice(5).trim();
       if (!code) {
         pendingUrlImportRef.current = false;
-        void ensureOfficialDataLoaded(useWebPobStore.getState().build.game);
+        const retained = useWebPobStore.getState();
+        void ensureOfficialDataLoaded(retained.build.game, retained.build.tree.treeVersion);
         return;
       }
       try {
@@ -552,28 +681,27 @@ export function App() {
           }
           return;
         }
+        if (cancelled || importGen !== urlImportGenRef.current) return;
         markUrlImported(urlImportSig, imported.id);
         stripConsumedImportUrlParams();
         pendingUrlImportRef.current = false;
-        if (cancelled || importGen !== urlImportGenRef.current) return;
         setImportErrorToast(null);
-        setHashToast(imported.name);
-        setTimeout(() => setHashToast(null), 4000);
+        showHashToast(imported.name, 4000);
       } catch (err) {
         if (cancelled || importGen !== urlImportGenRef.current) return;
         console.warn('[WebPoB] Failed to load #pob URL hash build:', err);
-        const activeLocale = useWebPobStore.getState().locale;
+        const retained = useWebPobStore.getState();
         const detail = err instanceof Error ? err.message : String(err);
         setImportErrorToast(
           uiText(
-            activeLocale,
+            retained.locale,
             `分享码导入失败：${detail}`,
             `Failed to import #pob build: ${detail}`,
             `分享碼匯入失敗：${detail}`,
           ),
         );
         pendingUrlImportRef.current = false;
-        void ensureOfficialDataLoaded(useWebPobStore.getState().build.game);
+        void ensureOfficialDataLoaded(retained.build.game, retained.build.tree.treeVersion);
       }
     };
     void loadFromUrl();
@@ -624,14 +752,14 @@ export function App() {
             >
               {recoverableDraft.game === 'poe2' ? 'PoE 2' : 'PoE 1'}
             </span>
-            <span className="leading-relaxed min-w-0">
+            <span className="leading-relaxed min-w-0 max-w-full break-words">
               {uiText(
                 locale,
                 '发现上次未保存至主存储的本地草稿：',
                 'Found a locally backed-up draft from your previous session: ',
                 '發現上次未儲存至主儲存空間的本地草稿：',
               )}
-              <strong className="font-semibold text-white">
+              <strong className="font-semibold text-white break-words">
                 {formatDefaultBuildName(
                   recoverableDraft.build.name,
                   recoverableDraft.build.classId,
@@ -648,15 +776,12 @@ export function App() {
                 `${recoverableDraft.allocatedCount ?? recoverableDraft.build.tree.allocatedNodeIds.length} 點天賦`,
               )}
             </span>
-            <span className="text-[11px] font-mono text-emerald-200/70 shrink-0">
-              {(() => {
-                try {
-                  return new Date(recoverableDraft.savedAt).toLocaleString(locale);
-                } catch {
-                  return '';
-                }
-              })()}
-            </span>
+            {(() => {
+              const tsLabel = formatRecoverableDraftTimestamp(recoverableDraft.savedAt, locale);
+              return tsLabel ? (
+                <span className="text-[11px] font-mono text-emerald-200/70 shrink-0">{tsLabel}</span>
+              ) : null;
+            })()}
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             <button
@@ -683,8 +808,9 @@ export function App() {
             <button
               type="button"
               data-testid="recoverable-draft-dismiss-btn"
+              disabled={restoringRecoverableDraft}
               onClick={dismissRecoverableDraft}
-              className="inline-flex items-center rounded bg-emerald-900/50 hover:bg-emerald-800/60 border border-emerald-500/35 px-2 py-1 text-xs text-emerald-200/90 hover:text-white cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center rounded bg-emerald-900/50 hover:bg-emerald-800/60 disabled:opacity-50 border border-emerald-500/35 px-2 py-1 text-xs text-emerald-200/90 hover:text-white cursor-pointer whitespace-nowrap"
             >
               {uiText(locale, '忽略', 'Dismiss', '忽略')}
             </button>
@@ -703,29 +829,37 @@ export function App() {
               : 'border-amber-500/45 bg-amber-950/90 text-amber-100'
           }`}
         >
-          <span className="min-w-0 leading-relaxed">
+          <span className="min-w-0 leading-relaxed break-words">
             {formatStaleAssetBannerMessage(staleAssetFlushState, locale)}
           </span>
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               data-testid="stale-asset-refresh-btn"
+              disabled={refreshingStaleAsset}
               onClick={async () => {
-                const ok = await refreshAppPreservingBuild(build, locale);
-                if (!ok) {
-                  setManualSaveErrorToast(
-                    uiText(
-                      locale,
-                      '已取消刷新：浏览器本地存储不可用或已满，请先导出 PoB 码备份后再手动刷新。',
-                      'Refresh cancelled: browser storage is blocked or full. Please export your PoB code first.',
-                      '已取消重新整理：瀏覽器本地儲存無法寫入或已滿，請先匯出 PoB 碼備份後再手動重新整理。',
-                    ),
-                  );
+                if (refreshingStaleAsset) return;
+                setRefreshingStaleAsset(true);
+                try {
+                  const ok = await refreshAppPreservingBuild(build, locale);
+                  if (!ok) {
+                    setRefreshingStaleAsset(false);
+                    setManualSaveErrorToast(
+                      uiText(
+                        locale,
+                        '已取消刷新：浏览器本地存储不可用或已满，请先导出 PoB 分享码备份后再手动刷新。',
+                        'Refresh cancelled: browser storage is blocked or full. Please export your PoB code first.',
+                        '已取消重新整理：瀏覽器本地儲存無法寫入或已滿，請先匯出 PoB 分享碼備份後再手動重新整理。',
+                      ),
+                    );
+                  }
+                } catch {
+                  setRefreshingStaleAsset(false);
                 }
               }}
-              className="inline-flex items-center gap-1.5 rounded bg-amber-500/25 hover:bg-amber-500/35 border border-amber-400/60 px-2.5 py-1 text-xs font-semibold text-amber-100 cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded bg-amber-500/25 hover:bg-amber-500/35 disabled:opacity-50 border border-amber-400/60 px-2.5 py-1 text-xs font-semibold text-amber-100 cursor-pointer whitespace-nowrap"
             >
-              <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${refreshingStaleAsset ? 'animate-spin' : ''}`} />
               {uiText(locale, '安全刷新更新', 'Safe Refresh & Update', '安全重新整理更新')}
             </button>
             <button
@@ -830,7 +964,12 @@ export function App() {
           <div className="flex-1 min-h-0 overflow-hidden relative bg-[#0b0d12]">
             {hashToast && (
               <div className="absolute top-12 right-2 md:top-3 md:right-3 z-50 rounded-md bg-emerald-950/90 border border-emerald-500/50 px-3 py-1.5 text-xs text-emerald-200 shadow-lg pointer-events-none">
-                {uiText(locale, `已从分享链接加载：${hashToast}`, `Loaded shared build: ${hashToast}`)}
+                {uiText(
+                  locale,
+                  `已从分享链接加载：${hashToast}`,
+                  `Loaded shared build: ${hashToast}`,
+                  `已從分享連結載入：${hashToast}`,
+                )}
               </div>
             )}
             {manualSaveToast && (
@@ -854,13 +993,8 @@ export function App() {
                 data-testid="manual-save-error-toast"
                 className="absolute top-12 right-2 left-2 md:left-auto md:top-3 md:right-3 md:max-w-lg z-50 rounded-md bg-rose-950/95 border border-rose-400/60 px-3 py-2 text-xs font-medium text-rose-100 shadow-xl flex items-start justify-between gap-2"
               >
-                <span>
-                  {uiText(
-                    locale,
-                    `保存失败：浏览器本地存储不可用或已满，请先导出 PoB 分享码备份。（${manualSaveErrorToast}）`,
-                    `Save failed: browser storage is unavailable or full. Please export your PoB code as a backup. (${manualSaveErrorToast})`,
-                    `儲存失敗：瀏覽器本地儲存無法寫入或已滿，請先匯出 PoB 分享碼備份。（${manualSaveErrorToast}）`,
-                  )}
+                <span className="min-w-0 break-words">
+                  {formatManualSaveErrorMessage(manualSaveErrorToast, locale)}
                 </span>
                 <button
                   type="button"

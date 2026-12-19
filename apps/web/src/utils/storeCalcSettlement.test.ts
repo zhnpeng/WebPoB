@@ -391,7 +391,12 @@ describe('URL imports and worker calculation settlement', () => {
     mocks.calculate.mockResolvedValue(createEmptyCalcOutput(createEmptyBuild(game)));
     await store.getState().replaceBuild({ ...createEmptyBuild(game), id: 'persistent-build' });
     const saved = () => JSON.parse(values.get('webpob_state_v1')!);
-    const matchesCurrent = () => expect(saved()).toEqual({ build: store.getState().build, locale: store.getState().locale });
+    const matchesCurrent = () =>
+      expect(saved()).toEqual({
+        build: store.getState().build,
+        locale: store.getState().locale,
+        savedAt: expect.any(Number),
+      });
     store.getState().updateConfig({ powerCharges: 17 });
     store.getState().setLocale('zh-CN');
     matchesCurrent();
@@ -450,7 +455,11 @@ describe('URL imports and worker calculation settlement', () => {
     broken = false;
     vi.stubGlobal('localStorage', storage);
     store.getState().setLocale('en');
-    expect(JSON.parse(values.get('webpob_state_v1')!)).toEqual({ build: store.getState().build, locale: 'en' });
+    expect(JSON.parse(values.get('webpob_state_v1')!)).toEqual({
+      build: store.getState().build,
+      locale: 'en',
+      savedAt: expect.any(Number),
+    });
   });
 
   it('coalesces rapid passive node toggles while a calculation is in-flight so only initial + latest run', async () => {

@@ -331,7 +331,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
       const nextHash = `#pob=${code}`;
       const url = `${window.location.origin}${window.location.pathname}${nextHash}`;
       window.history.replaceState(null, '', nextHash);
-      markUrlImported(computeUrlImportSignature(window.location.search, nextHash));
+      markUrlImported(computeUrlImportSignature(window.location.search, nextHash), build.id);
       await navigator.clipboard.writeText(url);
       setCopiedUrl(true);
       setTimeout(() => setCopiedUrl(false), 1800);
@@ -1108,12 +1108,12 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
           data-testid="topbar-save-group"
           className={`flex items-center rounded border overflow-hidden shrink-0 transition ${
             autosaveIsError
-              ? 'border-rose-500/50 bg-rose-500/15'
+              ? 'border-rose-500/50'
               : autosaveWarning
-                ? 'border-amber-400/55 bg-amber-500/10'
+                ? 'border-amber-400/55'
                 : justManualSaved
-                  ? 'border-emerald-400/60 bg-emerald-500/20'
-                  : 'border-emerald-500/35 bg-emerald-500/10'
+                  ? 'border-emerald-400/60'
+                  : 'border-emerald-500/35'
           }`}
         >
           <button
@@ -1132,7 +1132,11 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
               'Save build (Ctrl/Cmd+S)',
               '儲存目前流派 (Ctrl/Cmd+S)',
             )}
-            className="flex items-center gap-1 px-2 py-1 text-xs text-emerald-200 hover:bg-emerald-500/20 transition cursor-pointer whitespace-nowrap"
+            className={`flex items-center gap-1 px-2 py-1 text-xs text-emerald-200 transition cursor-pointer whitespace-nowrap ${
+              justManualSaved
+                ? 'bg-emerald-500/20 hover:bg-emerald-500/25'
+                : 'bg-emerald-500/10 hover:bg-emerald-500/20'
+            }`}
           >
             {justManualSaved ? (
               <Check className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
@@ -1166,21 +1170,23 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
               autosaveIsError
                 ? 'text-rose-200 bg-rose-500/15 hover:bg-rose-500/25'
                 : autosaveWarning
-                  ? 'text-amber-200 hover:bg-amber-500/25'
+                  ? 'text-amber-200 bg-amber-500/15 hover:bg-amber-500/25'
                   : autosaveIsIdle
-                    ? 'text-zinc-300 hover:bg-zinc-500/20'
-                    : 'text-emerald-200/90 hover:bg-emerald-500/20'
+                    ? 'text-zinc-300 bg-emerald-500/10 hover:bg-zinc-500/20'
+                    : 'text-emerald-200/90 bg-emerald-500/10 hover:bg-emerald-500/20'
             }`}
           >
             {autosaveIsError ? (
               <>
                 <AlertTriangle className="w-3.5 h-3.5 text-rose-300 shrink-0" aria-hidden="true" />
-                <span>{autosaveLabel}</span>
+                <span className="hidden 2xl:inline">{autosaveLabel}</span>
+                <span className="sr-only 2xl:hidden">{autosaveLabel}</span>
               </>
             ) : autosaveWarning ? (
               <>
                 <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
-                <span>{autosaveLabel}</span>
+                <span className="hidden 2xl:inline">{autosaveLabel}</span>
+                <span className="sr-only 2xl:hidden">{autosaveLabel}</span>
               </>
             ) : autosaveIsIdle ? (
               <>

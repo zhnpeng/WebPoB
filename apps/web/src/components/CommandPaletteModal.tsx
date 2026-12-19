@@ -336,7 +336,9 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
         labelEn: 'Load Sample Build',
         labelZh: '载入示例构筑',
         keywords: ['sample', 'example', 'preset', '示例', '预设'],
-        run: () => loadSampleBuild(build.game),
+        run: () => {
+          void loadSampleBuild(build.game);
+        },
       },
       {
         id: 'build.new',
@@ -360,7 +362,7 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
           const url = shareUrl();
           const nextHash = `#pob=${code}`;
           window.history.replaceState(null, '', nextHash);
-          markUrlImported(computeUrlImportSignature(window.location.search, nextHash));
+          markUrlImported(computeUrlImportSignature(window.location.search, nextHash), build.id);
           await writeClipboard(url);
         },
       },

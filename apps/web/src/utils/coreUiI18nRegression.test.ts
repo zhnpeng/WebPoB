@@ -117,7 +117,8 @@ describe('Core UI EN / zh-CN / zh-TW localization regressions (Track B)', () => 
     expect(libSrc).not.toContain('(IndexedDB)');
     expect(libSrc).not.toContain('{rec.life.toLocaleString()} Life');
     expect(libSrc).not.toContain('{rec.energyShield.toLocaleString()} ES');
-    expect(libSrc).toContain('new Date(rec.updatedAt).toLocaleString(locale)');
+    expect(libSrc).toContain('formatSnapshotTime(rec.updatedAt, locale)');
+    expect(libSrc).toContain('date.toLocaleString(locale)');
 
     const calcsSrc = readSrc('components/CalcsTab.tsx');
     expect(calcsSrc).not.toContain('selectedRow.noteZhTw ?? selectedRow.noteZh');
