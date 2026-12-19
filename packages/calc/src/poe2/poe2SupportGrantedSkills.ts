@@ -1,4 +1,4 @@
-import { ModFlag, type CompiledGemMod, type GameId, type GemDefinition, type GemInstance, type SkillGroup, type DamageType } from '@webpob/core';
+import { ModFlag, type CompiledGemMod, type GameId, type GemDefinition, type GemInstance, type GemLevelStats, type SkillGroup, type DamageType } from '@webpob/core';
 import { canSupportActiveSkill } from '../supportCompatibility.js';
 import { getPoe2SecondaryGrantedEffect, isPoe2MetaGemDefinition } from '../multiPartAndMetaRuntime.js';
 import {
@@ -9,6 +9,7 @@ import {
 
 interface SupportEffectMetadata {
   compiledMods?: CompiledGemMod[];
+  skillData?: GemLevelStats['skillData'];
   supportContext?: 'attack' | 'spell';
   customName?: { en: string; zh: string; zhTw?: string };
   skillTypes: string[];
@@ -59,6 +60,7 @@ const TWISTED_PACT_AMOUNT_BY_LEVEL = [
 ];
 
 const FALLBACK_SUPPORT_GRANTED_EFFECTS: Record<string, readonly string[]> = {
+  SupportBloodNovaPlayer: ['TriggeredBloodNovaPlayer'],
   SupportElementalDischargePlayer: ['TriggeredElementalDischargePlayer'],
   SupportCorruptingCryPlayer: ['TriggeredCorruptingCryPlayer'],
   SupportCorruptingCryPlayerTwo: ['TriggeredCorruptingCryTwoPlayer'],
@@ -66,9 +68,77 @@ const FALLBACK_SUPPORT_GRANTED_EFFECTS: Record<string, readonly string[]> = {
   SupportHaemocrystalsPlayer: ['TriggeredHaemocrystalsPlayer'],
 };
 
-/** Explicit secondary-effect contract from PoB2 d6633d64 Data/Skills/sup_*.lua.
+const CORRUPTED_CRY: SupportEffectMetadata = {
+  customName: { en: 'Corrupted Cry', zh: '腐化战吼', zhTw: '汙染戰吼' },
+  skillTypes: ['Duration', 'Triggerable', 'Triggered', 'InbuiltTrigger', 'AttackInPlace', 'SkillGrantedBySupport'],
+  castTime: 1, cooldown: 0, baseCritChance: 0,
+  debuff: true, noDirectHit: true, dotIsArea: false,
+  triggerOnCrit: false, allowTriggered: true,
+  corruptedBloodAmountByLevel: CORRUPTED_CRY_AMOUNT_BY_LEVEL,
+  compiledMods: [
+    { name: 'UsesMonsterPower', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, target: 'player' },
+    { name: 'CorruptedBloodMultiplyByMonsterPower', type: 'FLAG', value: true, flags: 0, keywordFlags: 0 },
+    { name: 'CorruptedBlood', type: 'MORE', value: -50, flags: 0, keywordFlags: 0,
+      tags: [{ type: 'ActorCondition', actor: 'enemy', var: 'Unique' }] },
+  ],
+};
+
+const BLOOD_NOVA_LIFE_PCT = 25;
+
+function barbsEffect(tier: 'I' | 'II' | 'III'): SupportEffectMetadata {
+  return {
+    customName: { en: `Barbs ${tier}`, zh: `荆棘倒刺 ${tier}`, zhTw: `倒刺 ${tier}` },
+    skillTypes: ['Damage', 'SkillGrantedBySupport', 'AttackInPlace', 'Thorns'],
+    castTime: 0, cooldown: 0, baseCritChance: 0,
+    triggerOnCrit: false, allowTriggered: true,
+    skillData: { thorns: true, triggeredOnHitBySupportedSkill: true },
+    compiledMods: tier === 'III'
+      ? [{ name: 'DoubleDamageChance', type: 'BASE', value: 100, flags: 0, keywordFlags: 0 }]
+      : [],
+  };
+}
+
+/** Explicit secondary-effect contract from PoB2 Data/Skills/sup_*.lua.
  * IDs are opaque: FanTheFlamesPlayer is an attack despite lacking an Attack suffix. */
 const SUPPORT_EFFECTS: Record<string, SupportEffectMetadata> = {
+  TriggeredBloodNovaPlayer: {
+    customName: { en: 'Blood Nova', zh: '鲜血新星', zhTw: '鮮血新星' },
+    supportContext: 'attack',
+    skillTypes: ['Attack', 'Hit', 'Physical', 'SkillGrantedBySupport', 'Triggerable', 'Cooldown',
+      'Triggered', 'InbuiltTrigger', 'Area', 'AttackInPlace', 'NonWeaponAttack', 'UseGlobalStats', 'Duration'],
+    castTime: 0, cooldown: 4, baseCritChance: 8, radius: 20,
+    triggerOnCrit: false, allowTriggered: true,
+    skillData: { currentLifePercentage: true, bloodNovaCurrentLifePct: BLOOD_NOVA_LIFE_PCT,
+      storedUses: 1, cannotBeEvaded: true, showAverage: true },
+    // SkillStatMap divides the consumed percentage by 100 before PercentStat rounds it up.
+    compiledMods: ['PhysicalMin', 'PhysicalMax'].map((name): CompiledGemMod => ({
+      name, type: 'BASE', value: BLOOD_NOVA_LIFE_PCT / 100, flags: 0, keywordFlags: 0,
+      tags: [{ type: 'PercentStat', stat: 'LifeUnreserved', percentVar: 'CurrentLifePercentage' }],
+    })),
+    attackMultipliers: [
+      100, 110, 121, 131, 141, 151, 160, 169, 176, 183,
+      191, 198, 206, 214, 222, 230, 238, 247, 255, 264,
+      272, 281, 291, 300, 310, 321, 331, 342, 354, 365,
+      378, 390, 403, 416, 430, 445, 459, 475, 490, 507,
+    ],
+  },
+  TriggeredBarbsPlayer: barbsEffect('I'),
+  TriggeredBarbsPlayerTwo: barbsEffect('II'),
+  TriggeredBarbsPlayerThree: barbsEffect('III'),
+  StompingGroundShockwavePlayer: {
+    customName: { en: 'Stomping Ground Shockwave', zh: '震撼大地冲击波', zhTw: '重踏地面衝擊波' },
+    skillTypes: ['Attack', 'Hit', 'Area', 'Triggered', 'InbuiltTrigger', 'Triggerable',
+      'SkillGrantedBySupport', 'NoAttackOrCastTime', 'AttackInPlace'],
+    castTime: 1, cooldown: 0, baseCritChance: 0, radius: 20,
+    triggerOnCrit: false, allowTriggered: true, triggerOnUse: true,
+    skillData: { showAverage: true },
+    attackMultipliers: [
+      50, 55, 60, 66, 71, 77, 82, 87, 91, 96,
+      101, 106, 111, 116, 122, 128, 135, 141, 149, 156,
+      164, 172, 181, 190, 199, 209, 219, 230, 242, 254,
+      267, 280, 294, 309, 324, 340, 357, 375, 394, 414,
+    ],
+  },
   TriggeredBoneShrapnelPlayer: {
     customName: {"en": "Bone Shrapnel", "zh": "骨片飞溅", "zhTw": "骨片飛濺"},
     skillTypes: ["Triggerable", "Triggered", "InbuiltTrigger", "Hit", "Area", "Physical", "SkillGrantedBySupport", "AttackInPlace", "Spell"],
@@ -152,46 +222,13 @@ const SUPPORT_EFFECTS: Record<string, SupportEffectMetadata> = {
     triggerOnCrit: false,
     allowTriggered: true,
   },
-  // PoB2 #2849 (306c7fce) Data/Skills/sup_str.lua: Corrupting Cry I/II and Paquate's Pact
-  // grant Corrupted Cry / Twisted Pact with level-scaled CorruptedBloodAmount (Lv.20 = 1458 / 2372).
-  TriggeredCorruptingCryPlayer: {
-    customName: { en: 'Corrupted Cry', zh: '腐化战吼', zhTw: '汙染戰吼' },
-    skillTypes: ['Duration', 'Triggerable', 'Triggered', 'InbuiltTrigger', 'AttackInPlace', 'SkillGrantedBySupport'],
-    castTime: 1,
-    cooldown: 0,
-    baseCritChance: 0,
-    debuff: true,
-    noDirectHit: true,
-    dotIsArea: false,
-    corruptedBloodAmountByLevel: CORRUPTED_CRY_AMOUNT_BY_LEVEL,
-    triggerOnCrit: false,
-    allowTriggered: true,
-  },
-  TriggeredCorruptingCryTwoPlayer: {
-    customName: { en: 'Corrupted Cry', zh: '腐化战吼', zhTw: '汙染戰吼' },
-    skillTypes: ['Duration', 'Triggerable', 'Triggered', 'InbuiltTrigger', 'AttackInPlace', 'SkillGrantedBySupport'],
-    castTime: 1,
-    cooldown: 0,
-    baseCritChance: 0,
-    debuff: true,
-    noDirectHit: true,
-    dotIsArea: false,
-    corruptedBloodAmountByLevel: CORRUPTED_CRY_AMOUNT_BY_LEVEL,
-    triggerOnCrit: false,
-    allowTriggered: true,
-  },
+  TriggeredCorruptingCryPlayer: CORRUPTED_CRY,
+  TriggeredCorruptingCryTwoPlayer: CORRUPTED_CRY,
   TriggeredCorruptingCryThreePlayer: {
+    ...CORRUPTED_CRY,
     customName: { en: 'Twisted Pact', zh: '扭曲契约', zhTw: '扭曲契約' },
-    skillTypes: ['Duration', 'Triggerable', 'Triggered', 'InbuiltTrigger', 'AttackInPlace', 'SkillGrantedBySupport'],
-    castTime: 1,
-    cooldown: 0,
-    baseCritChance: 0,
-    debuff: true,
-    noDirectHit: true,
-    dotIsArea: false,
+    compiledMods: [],
     corruptedBloodAmountByLevel: TWISTED_PACT_AMOUNT_BY_LEVEL,
-    triggerOnCrit: false,
-    allowTriggered: true,
   },
   // PoB2 #2750 (01b8050f8) Data/Skills/sup_str.lua:4388-4430: Haemocrystals granted fragment skill
   TriggeredHaemocrystalsPlayer: {
@@ -518,7 +555,7 @@ export function resolvePoe2SupportGrantedEffects(support: GemDefinition,
     const metadata = SUPPORT_EFFECTS[id];
     const existing = lookup(id) ?? lookup(`poe2_${id.toLowerCase()}`);
     if (!metadata) return existing ? [existing] : [];
-    const attack = metadata.supportContext === 'attack';
+    const attack = metadata.supportContext === 'attack' || metadata.skillTypes.includes('Attack');
     const flags = (attack ? ModFlag.Attack : metadata.skillTypes.includes('Spell') ? ModFlag.Spell : 0) |
       (metadata.skillTypes.includes('Hit') ? ModFlag.Hit : 0) |
       (metadata.skillTypes.includes('Area') ? ModFlag.Area : 0) |
@@ -535,6 +572,13 @@ export function resolvePoe2SupportGrantedEffects(support: GemDefinition,
           Cold: metadata.elementalDamageByLevel[i]!.slice(4, 6) as [number, number],
         } } : {}),
         ...(metadata.attackMultipliers?.[i] !== undefined ? { attackDamageMultiplierPct: metadata.attackMultipliers[i] } : {}),
+        ...(metadata.corruptedBloodAmountByLevel?.[i] !== undefined ? {
+          compiledMods: [
+            { name: 'CorruptedBlood', type: 'BASE' as const, value: metadata.corruptedBloodAmountByLevel[i],
+              flags: 0, keywordFlags: 0 },
+            ...(metadata.compiledMods ?? []),
+          ],
+        } : {}),
         ...(metadata.decayPerSecondByLevel?.[i] !== undefined || metadata.corruptedBloodAmountByLevel?.[i] !== undefined
           ? {
               skillData: {
@@ -563,6 +607,7 @@ export function resolvePoe2SupportGrantedEffects(support: GemDefinition,
       castTime: metadata.castTime, cooldown: metadata.cooldown, baseCritChance: metadata.baseCritChance,
       ...levelScaling[20], levelScaling,
       skillData: { fromSupport: 1, triggered: 1, triggerOnCrit: Number(metadata.triggerOnCrit),
+        ...metadata.skillData,
         ...(metadata.radius !== undefined ? { radius: metadata.radius } : {}),
         ...levelScaling[20]?.skillData,
         ...Object.fromEntries(['explodeCorpse', 'corpseExplosionLifeMultiplier', 'corpseExplosionDamageType',
@@ -631,6 +676,11 @@ export function enumerateGroupActiveSkills(game: GameId, group: SkillGroup,
     for (const { def } of prunePoe2SupportContexts([...effects, ...(legacy ? [legacy] : [])].map(def => ({ def })), contexts)) {
       const parent = supported.find(({ def: active }) => !def.supportContext ||
         Boolean(active.modFlags & (def.supportContext === 'attack' ? ModFlag.Attack : ModFlag.Spell)));
+      const skillData: GemLevelStats['skillData'] = def.skillData;
+      if (skillData?.bloodNovaCurrentLifePct) {
+        if (!parent) continue;
+        skillData.infoMessage = `${def.name.en}'s Trigger: ${parent.def.name.en}`;
+      }
       // Imported levels already include corruption; granted effects inherit
       // the parent's effective level bonuses but exclude its corruption delta.
       const inheritedLevel = parent
