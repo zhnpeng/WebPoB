@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.49",
+      "tag": "v0.9.49",
+      "commit": "d4cb549",
+      "deploymentId": "ab6386d5-4b34-4755-899d-4e9cde3544fc",
+      "previewUrl": "https://ab6386d5.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Harden two-tier autosave recovery, Build Library durability, cold-start PoE 2 compatibility, and crash/modal UX",
+      "status": "active",
+      "deployedAt": "2026-12-19T03:22:42.942Z"
+    },
+    {
       "version": "0.9.48",
       "tag": "v0.9.48",
       "commit": "ea74df6",
@@ -11,7 +22,7 @@
       "previewUrl": "https://8dcaf4b7.webpob.pages.dev",
       "branch": "main",
       "notes": "Overhaul two-tier autosave & draft recovery durability, fix Maxroll PoE 2 planner history replay, and restore ascendancy hub connector lines",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-19T02:04:06.518Z"
     },
     {
@@ -1147,5 +1158,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-19T02:04:06.518Z"
+  "updatedAt": "2026-12-19T03:22:42.942Z"
 }
