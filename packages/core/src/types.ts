@@ -1036,6 +1036,8 @@ export interface CalcOffenceOutput {
   corruptedBlood?: number;
   /** Upfront Ward cost per skill use (e.g. PoE 2 Constellation / `base_ward_cost_+`). */
   wardCost?: number;
+  /** Stored cooldown uses available for cooldown skills (e.g. PoE 2 Constellation `AdditionalCooldownUses`). */
+  storedUses?: number;
   /** Self-inflicted hit damage taken per skill use after mitigation (e.g. Oro's Sacrifice / Infernal Step Sacrificial Flame). */
   selfHitDamageTaken?: number;
   /** Breakdown lines for self-inflicted hit damage taken per skill use. */

@@ -271,6 +271,15 @@ export function SidebarStats() {
             )}
           </>
         )}
+        {build.game === 'poe2' && (offence.corruptedBlood ?? 0) > 0 && (
+          <StatRow
+            testId="sidebar-corrupted-blood-row"
+            label={uiText(locale, '腐化之血', 'Corrupted Blood', '腐化之血')}
+            value={fmtNum(offence.corruptedBlood!)}
+            sub={`(${uiText(locale, '每次施加', 'per app.', '每次施加')})`}
+            valueClass="text-rose-300"
+          />
+        )}
         <StatRow label={t(locale, 'sidebar.averageHit')} value={fmtNum(offence.averageHit)} />
         <StatRow
           label={
@@ -386,6 +395,23 @@ export function SidebarStats() {
           <StatRow testId="sidebar-es-cost-per-second" label={uiText(locale, '每秒能量护盾消耗', 'Energy Shield /s', '每秒能量護盾消耗')}
             value={[(offence.energyShieldPerSecond ?? 0) > 0 ? `${offence.energyShieldPerSecond}/s` : '',
               (offence.energyShieldPercentPerSecond ?? 0) > 0 ? `${offence.energyShieldPercentPerSecond}%/s` : ''].filter(Boolean).join(' + ')} />
+        )}
+        {build.game === 'poe2' && (offence.wardCost ?? 0) > 0 && (
+          <StatRow
+            testId="sidebar-ward-cost-row"
+            label={uiText(locale, '结界消耗', 'Ward Cost', '結界消耗')}
+            value={fmtNum(offence.wardCost!)}
+            valueClass="text-indigo-300"
+          />
+        )}
+        {build.game === 'poe2' && (offence.selfHitDamageTaken ?? 0) > 0 && (
+          <StatRow
+            testId="sidebar-self-hit-row"
+            label={uiText(locale, '自伤（每次）', 'Self-Hit Damage', '自傷（每次）')}
+            value={fmtNum(offence.selfHitDamageTaken!)}
+            title={offence.selfHitBreakdown?.join('\n')}
+            valueClass="text-orange-300"
+          />
         )}
       </div>
 
@@ -509,6 +535,15 @@ export function SidebarStats() {
           <StatRow label={t(locale, 'sidebar.ehp')} value={fmtNum(defence.effectiveHitPool)} valueClass="text-emerald-300" onInspect={() => inspect('ehp')} inspectTestId="sidebar-inspect-ehp" inspectTitle={inspectTitle} />
           <StatRow label={t(locale, 'sidebar.maxPhysHit')} value={fmtNum(defence.maxPhysHitTaken)} />
           <StatRow label={t(locale, 'sidebar.maxEleHit')} value={fmtNum(defence.maxEleHitTaken)} />
+          {build.game === 'poe2' && (defence.selfStunChance ?? 0) > 0 && (
+            <StatRow
+              testId="sidebar-self-stun-chance-row"
+              label={uiText(locale, '受击轻晕几率', 'Light Stun Chance', '受擊輕暈機率')}
+              value={`${defence.selfStunChance!.toFixed(1)}%`}
+              sub={defence.stunThreshold !== undefined ? `(${fmtNum(defence.stunThreshold)})` : undefined}
+              valueClass="text-amber-300"
+            />
+          )}
         </div>
       </div>
 

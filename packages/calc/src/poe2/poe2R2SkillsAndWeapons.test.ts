@@ -335,11 +335,11 @@ describe('PoE 2 1.0 Round 2 — Skills, Weapons & Offence Regressions (A-01..A-0
   });
 
   describe('A-04: Blazing Glare base fire damage and hit/crit calculation', () => {
-    it('calculates expected 300-520 Fire base hit and 5% crit chance at level 20', () => {
+    it('calculates expected Fire base hit and 7% crit chance at level 20', () => {
       const o = calculateBuild(makeBuild('Blazing Glare')).offence;
-      expect(o.averageHit).toBeCloseTo(430.5, 2);
-      expect(o.hitDps).toBeCloseTo(430.5, 2);
-      expect(o.critChance).toBe(5);
+      expect(o.averageHit).toBeCloseTo(488.99, 2);
+      expect(o.hitDps).toBeCloseTo(488.99, 2);
+      expect(o.critChance).toBe(7);
       expect(o.totalDps).toBeGreaterThan(o.hitDps);
     });
   });

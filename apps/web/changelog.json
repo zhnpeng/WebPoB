@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.51",
+    "date": "2026-12-19",
+    "notes": {
+      "zh-CN": [
+        "同步 PoE 2 1.0 天赋树与武器专精规则：补全血法师升华节点并校对部分天赋数值，全部 7 个武器大师专精节点现遵循游戏内「仅限武器组分配」与隐藏连线规则，同时完善「战争课」三支战帮自由切换与分支裁剪，既有 1.0 构筑与导入完全兼容。",
+        "完善多项 PoE 2 1.0 技能、辅助与腐化之血计算精度：修正「闪现打击」连击攻速倍率，补齐「塞维拉的虔诚」触发「鲜血新星」（按当前未保留生命计算）、旋风斩元素地面／沙盘／血浪分段、碎地／斩界者额外投射物阶数上限、暂逝光环与三契约增益；同步「新弹夹（8 秒）／快装弹夹（4 秒）」与 100% 不耗弹重装口径、解除陷阱／危害重装几率 100% 上限，并在面板独立展示每次施加的「腐化之血」与怪物强度缩放。",
+        "新增并支持一批 PoE 2 1.0 独特装备机制与玩家轻度眩晕概率：收录并支持「实用主义」（保留护符占位并按普通／独特护符授予荒野赋能）、「奥罗的贡品」（地狱步伐与献祭之焰自伤明细）、「混沌化身」及对冰缓敌人的无限冰霜穿透等词缀，并将玩家受击轻度眩晕最低门槛对齐至 15%（含眩晕规避与物理命中修正）。"
+      ],
+      "zh-TW": [
+        "同步 PoE 2 1.0 天賦樹與武器專精規則：補齊血法師昇華節點並校對部分天賦數值，全部 7 個武器大師專精節點現遵循遊戲內「僅限武器組分配」與隱藏連線規則，同時完善「戰爭課」三支戰幫自由切換與分支裁剪，既有 1.0 流派與匯入完全相容。",
+        "完善多項 PoE 2 1.0 技能、輔助與腐化之血計算精度：修正「閃現打擊」連擊攻速倍率，補齊「塞維拉的虔誠」觸發「鮮血新星」（依當前未保留生命計算）、旋風斬元素地面／沙盤／血浪分段、碎地／斬界者額外投射物階數上限、暫逝光環與三契約增益；同步「新彈匣（8 秒）／快裝彈匣（4 秒）」與 100% 不耗彈裝填口徑、解除危害重裝機率 100% 上限，並在面板獨立顯示每次施加的「腐化之血」與怪物強度縮放。",
+        "新增並支援一批 PoE 2 1.0 傳奇裝備機制與玩家輕度暈眩機率：收錄並支援「實用主義」（保留護符占位並依普通／傳奇護符授予荒野賦能）、「奧羅的貢品」（地獄步伐與獻祭之焰自傷明細）、「混沌化身」及對冰緩敵人的無限冰霜穿透等詞綴，並將玩家受擊輕度暈眩最低門檻對齊至 15%（含暈眩規避與物理命中修正）。"
+      ],
+      "en": [
+        "Synced PoE 2 1.0 passive tree and Weapon Mastery rules: added the missing Blood Mage small passive and corrected localized node values, enforced weapon-set-only allocation and hidden connectors for all 7 Weapon Masteries, and verified clean 3-way Warband switching and branch pruning with full backward compatibility for existing 1.0 builds.",
+        "Improved PoE 2 1.0 skill, support, and Corrupted Blood calculation accuracy: corrected Flicker Strike repeat attack speed scaling, added Sevira's Devotion Blood Nova trigger scaling from current unreserved Life, Cyclone elemental ground / sand disk / blood wave parts, Crushing Earth / Worldcutter projectile-to-stage scaling, Transience aura, and the three Covenants; updated Fresh Clip (8s) and Rapid Clip (4s) reload windows with 100% chance not to consume ammo, uncapped Hazard rearm chance above 100%, and surfaced per-application Corrupted Blood with Monster Power scaling separately from DoT DPS.",
+        "Added PoE 2 1.0 unique item mechanics and player Light Stun Chance: added and wired 1.0 uniques including Pragmatism (equipped Charms occupy slots while disabled and grant Wildwood Empowerments), Oro's Sacrifice (Infernal Step and Sacrificial Flame self-hit breakdown), Chaos Incarnate, and weapon-scoped infinite Cold Penetration against Chilled enemies, and aligned player Light Stun Chance to the inclusive 15% minimum threshold with stun avoidance and physical hit scaling."
+      ]
+    }
+  },
+  {
     "version": "0.9.50",
     "date": "2026-12-19",
     "notes": {
