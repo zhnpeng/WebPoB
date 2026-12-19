@@ -185,6 +185,28 @@ export function formatClusterNodeKindLabel(
   }
 }
 
+/**
+ * Whether a passive node counts as an active shared anchor when highlighting edges
+ * (allocated shared passives, active alternate class starts, or the selected class /
+ * ascendancy / bloodline root hub even if an imported PoB omitted that zero-point hub ID).
+ */
+export function isPassiveTreeEdgeAnchor(
+  id: number,
+  sharedSet: ReadonlySet<number>,
+  activeAlternateStartSet: ReadonlySet<number>,
+  ascStartNodeId?: number,
+  secondaryAscStartNodeId?: number,
+  classStartNodeId?: number,
+): boolean {
+  return (
+    sharedSet.has(id) ||
+    activeAlternateStartSet.has(id) ||
+    id === ascStartNodeId ||
+    id === secondaryAscStartNodeId ||
+    id === classStartNodeId
+  );
+}
+
 /** Shared canvas/search/hit-test visibility gate, including the Oracle hover preview. */
 export function isPassiveNodeUnlockedForDisplay(
   node: Pick<PassiveNode, 'unlockConstraint'>,
@@ -1230,10 +1252,18 @@ export function PassiveTreeCanvas() {
   const activeAlternateStartSet = useMemo(() => new Set(activeAlternateGrants.map(g => g.startNodeId)), [activeAlternateGrants]);
 
   // Nodes directly adjacent to any allocated passive or unlocked starting point.
+  const classStartNodeId = useMemo(
+    () => tree.classStartNodeIds[build.classId],
+    [tree, build.classId],
+  );
   const canAllocateSet = useMemo(() => {
     const out = new Set<number>();
     const allocatedAll = new Set<number>([...sharedSet, ...set1Set, ...set2Set, ...set3Set]);
-    for (const id of new Set([...allocatedAll, ...activeAlternateStartSet])) {
+    const roots = new Set([...allocatedAll, ...activeAlternateStartSet]);
+    if (classStartNodeId !== undefined) roots.add(classStartNodeId);
+    if (ascStartNodeId !== undefined) roots.add(ascStartNodeId);
+    if (secondaryAscStartNodeId !== undefined) roots.add(secondaryAscStartNodeId);
+    for (const id of roots) {
       const node = tree.nodes[id];
       if (!node) continue;
       for (const adjId of node.adjacent) {
@@ -1242,7 +1272,7 @@ export function PassiveTreeCanvas() {
       }
     }
     return out;
-  }, [sharedSet, set1Set, set2Set, set3Set, tree, activeAlternateStartSet]);
+  }, [sharedSet, set1Set, set2Set, set3Set, tree, activeAlternateStartSet, classStartNodeId, ascStartNodeId, secondaryAscStartNodeId]);
 
   // PoE 1 Mastery nodes whose cluster has at least one allocated notable (receive lit "masteryConnected" icon).
   const connectedMasterySet = useMemo(() => {
@@ -2313,7 +2343,15 @@ export function PassiveTreeCanvas() {
       const aId = edge.a.id;
       const bId = edge.b.id;
       if (edge.a.kind === 'start' && edge.b.kind === 'start') continue;
-      const sharedAnchor = (id: number) => sharedSet.has(id) || activeAlternateStartSet.has(id);
+      const sharedAnchor = (id: number) =>
+        isPassiveTreeEdgeAnchor(
+          id,
+          sharedSet,
+          activeAlternateStartSet,
+          ascStartNodeId,
+          secondaryAscStartNodeId,
+          classStartNodeId,
+        );
       const bothShared = sharedAnchor(aId) && sharedAnchor(bId);
       const isSet1Edge =
         build.game === 'poe2' &&
@@ -2423,6 +2461,12 @@ export function PassiveTreeCanvas() {
     if (treeCompareEnabled && effectiveCompareSpec) {
       const currentNodes = collectCanonicalSpecNodeSet(build.tree, tree);
       const baselineNodes = collectCanonicalSpecNodeSet(effectiveCompareSpec, tree);
+      for (const rootId of [classStartNodeId, ascStartNodeId, secondaryAscStartNodeId]) {
+        if (rootId !== undefined) {
+          currentNodes.add(rootId);
+          baselineNodes.add(rootId);
+        }
+      }
       ctx.save();
       ctx.lineWidth = activeLineWidth * 1.4;
       ctx.setLineDash([7 * invZoom, 5 * invZoom]);
@@ -3131,6 +3175,9 @@ export function PassiveTreeCanvas() {
     set3Set,
     canAllocateSet,
     activeAlternateStartSet,
+    classStartNodeId,
+    ascStartNodeId,
+    secondaryAscStartNodeId,
     connectedMasterySet,
     previewPathSet,
     hoveredNodeId,
