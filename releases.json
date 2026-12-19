@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.48",
+      "tag": "v0.9.48",
+      "commit": "ea74df6",
+      "deploymentId": "8dcaf4b7-1587-45ef-abe9-937c3e64aa4e",
+      "previewUrl": "https://8dcaf4b7.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Overhaul two-tier autosave & draft recovery durability, fix Maxroll PoE 2 planner history replay, and restore ascendancy hub connector lines",
+      "status": "active",
+      "deployedAt": "2026-12-19T02:04:06.518Z"
+    },
+    {
       "version": "0.9.47",
       "tag": "v0.9.47",
       "commit": "fe1eb0c",
@@ -11,7 +22,7 @@
       "previewUrl": "https://f03a3207.webpob.pages.dev",
       "branch": "main",
       "notes": "Restore direct New Build button beside Saved Builds in desktop TopBar",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-18T13:48:49.376Z"
     },
     {
@@ -1136,5 +1147,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-18T13:48:49.376Z"
+  "updatedAt": "2026-12-19T02:04:06.518Z"
 }
