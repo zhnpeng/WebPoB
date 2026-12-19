@@ -74,6 +74,7 @@ async function fetchText(url: string, cacheFile?: string): Promise<string> {
 interface CompactTreeNode {
   uc?: { asc?: string; n: number[] };
   id: number;
+  sid?: string;
   en: string;
   zh?: string;
   k: 's' | 'n' | 'K' | 'M' | 'J' | 'S'; // small, notable, Keystone, Mastery, Jewel, Start
@@ -449,9 +450,11 @@ async function syncPoe2Tree(dnDict: NameDict, statTranslator: StatTranslator): P
       ? [...distilled.statsZh]
       : statTranslator.translateStatList(stats);
     const asc = typeof node.ascendancyName === 'string' ? node.ascendancyName : undefined;
+    const sid = typeof node.stringId === 'string' && node.stringId.trim() ? node.stringId.trim() : undefined;
 
     nodeMap.set(id, {
       id,
+      ...(sid ? { sid } : {}),
       ...(constraint ? { uc: { ...(constraint.ascendancy ? { asc: constraint.ascendancy } : {}), n: [...(constraint.nodes ?? [])] } } : {}),
       en,
       ...(zh ? { zh } : {}),
@@ -601,9 +604,14 @@ async function syncGems(
       Array.isArray(prev?.cls) && (prev.cls as string[]).length > 0
         ? (prev.cls as string[])
         : classifyGemClasses({ game, en, cat, color, tags, attr, tier, gtype, wreq });
+    const realGameId =
+      game === 'poe2' && typeof entry.gameId === 'string' && /^Metadata\/Items\//i.test(entry.gameId.trim())
+        ? entry.gameId.trim()
+        : undefined;
     const merged: Record<string, unknown> = {
       ...(prev ?? {}),
       id: `${game}_${String(entry.variantId ?? gameId).replace(/[^a-zA-Z0-9_]/g, '_').toLowerCase()}`,
+      ...(realGameId ? { gid: realGameId } : {}),
       en,
       ...(zh ? { zh } : {}),
       cat,
