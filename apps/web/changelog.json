@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.49",
+    "date": "2026-12-19",
+    "notes": {
+      "zh-CN": [
+        "进一步加固本地自动保存与恢复可靠性：优化浏览器缓存空间不足或降级态下的进度保护，按版本时间戳优先保留最新草稿，防止冷启动或后台刷新拿旧缓存覆写已保存的新进度，并确保切换构筑前的应急备份不会被高频编辑提前清理。",
+        "完善本地 BD 库与异常恢复体验：新增删除构筑与清空草稿的内联二次确认并支持 Esc 快捷关闭，避免并发操作或离线降级后已删除条目复活；崩溃恢复页面在浏览器存储不可用时新增「一键复制 PoB 分享码」逃生按钮，并优化 1280px 桌面端顶栏异常提示宽度。",
+        "修复冷启动与分享链接导入边界场景：修正 PoE 2 旧版本默认示例构筑在冷启动时的自动升级判定（同时完整保护自定义构筑），并在分享链接导入被取消或远程返回空响应时妥善恢复页面加载状态。"
+      ],
+      "zh-TW": [
+        "進一步加固本地自動儲存與還原可靠性：優化瀏覽器快取空間不足或降級狀態下的進度保護，依時間戳優先保留最新草稿，防止冷啟動或背景重整以舊快取覆寫已儲存的新進度，並確保切換流派前的應急備份不會因高頻編輯被提前清理。",
+        "完善本地 BD 庫與異常還原體驗：新增刪除流派與清空草稿的內嵌二次確認並支援 Esc 快捷關閉，避免並行操作或離線降級後已刪除項目復活；當機還原頁面在瀏覽器儲存無法使用時新增「一鍵複製 PoB 分享碼」逃生按鈕，並優化 1280px 桌面端頂欄異常提示寬度。",
+        "修復冷啟動與分享連結匯入邊界情境：修正 PoE 2 舊版本預設範例流派在冷啟動時的自動升級判定（同時完整保護自訂流派），並在分享連結匯入被取消或遠端回傳空回應時妥善恢復頁面載入狀態。"
+      ],
+      "en": [
+        "Further hardened local auto-save and recovery durability: improved latest-progress protection when browser storage is full or degraded by preferring newer timestamps, preventing stale cache entries from overwriting newer saved drafts on startup or background refresh, and keeping pre-switch rescue backups safe during rapid edits.",
+        "Polished Build Library and crash-recovery UX: added inline confirmation for deleting builds and clearing drafts with Escape key support, prevented deleted or older builds from resurfacing across offline fallback states, added a one-click Copy PoB Code escape button to crash recovery when browser storage fails, and tightened warning badge layout at 1280px desktop widths.",
+        "Fixed cold-startup and share-link import edge cases: corrected PoE 2 legacy starter build upgrades on startup while preserving customized builds, and prevented stuck loading states when a share-link import is cancelled or returns an empty response."
+      ]
+    }
+  },
+  {
     "version": "0.9.48",
     "date": "2026-12-18",
     "notes": {
