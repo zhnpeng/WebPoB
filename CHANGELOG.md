@@ -1,3 +1,7 @@
+## v0.9.50 - 2026-12-19
+
+- Sync full PoE 2 1.0 Spectres & Companions catalog (609 monsters, 188 Beasts, 256 skills) with LuaJIT parity and trilingual picker modal
+
 ## v0.9.49 - 2026-12-19
 
 - Harden two-tier autosave recovery, Build Library durability, cold-start PoE 2 compatibility, and crash/modal UX
