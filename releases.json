@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.50",
+      "tag": "v0.9.50",
+      "commit": "7710da9",
+      "deploymentId": "80111e79-61db-468c-a6b0-c1fb82bcb5b8",
+      "previewUrl": "https://80111e79.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Sync full PoE 2 1.0 Spectres & Companions catalog (609 monsters, 188 Beasts, 256 skills) with LuaJIT parity and trilingual picker modal",
+      "status": "active",
+      "deployedAt": "2026-12-19T07:39:17.000Z"
+    },
+    {
       "version": "0.9.49",
       "tag": "v0.9.49",
       "commit": "d4cb549",
@@ -11,7 +22,7 @@
       "previewUrl": "https://ab6386d5.webpob.pages.dev",
       "branch": "main",
       "notes": "Harden two-tier autosave recovery, Build Library durability, cold-start PoE 2 compatibility, and crash/modal UX",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-19T03:22:42.942Z"
     },
     {
@@ -1158,5 +1169,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-19T03:22:42.942Z"
+  "updatedAt": "2026-12-19T07:39:17.000Z"
 }
