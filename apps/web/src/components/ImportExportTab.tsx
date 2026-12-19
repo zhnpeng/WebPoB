@@ -23,19 +23,25 @@ import {
   fetchRemoteBuildCode,
   fetchWeGamePoe2BuildWithDiagnostics,
   importBuildFromCode,
+  importBuildFromPoe2BuildPlanner,
   isMaxrollPoe2PlannerUrl,
+  isPoe2BuildPlannerJson,
   isWeGamePoe2ShareUrl,
   parseCharacterJsonToBuildWithDiagnostics,
   parsePoeNinjaCharacterUrl,
   type PoeRealm,
 } from '@webpob/codec';
-import type { Locale, SkippedGemDiagnostic } from '@webpob/core';
+import type { Build, Locale, SkippedGemDiagnostic } from '@webpob/core';
 import { t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { importBuildInWorker } from '../workers/importPobWorkerClient';
 import { formatRemoteImportError } from '../utils/importErrors';
 import { loadAndFetchMaxrollPoe2Planner } from '../utils/poe2/importMaxrollPlanner';
 import { formatCharacterImportError, getPoe2InternationalImportGuidance } from '../utils/characterImportErrorText';
+import {
+  formatPoe2BuildPlannerImportStatus,
+  Poe2BuildPlannerPanel,
+} from './poe2/Poe2BuildPlannerPanel';
 
 import { CURATED_PRESETS, PRESET_XML, type CuratedPresetMeta } from '../data/curatedPresets';
 
@@ -206,6 +212,18 @@ export function ImportExportTab() {
     }
   };
 
+  const ensurePoe2DataReady = async (treeVersion?: string) => {
+    await Promise.all([
+      ensureOfficialDataLoaded('poe2', treeVersion || 'latest'),
+      ensureBuildCodecDataLoaded('poe2'),
+      ensureSecondaryDataLoaded('poe2'),
+    ]);
+  };
+
+  const handlePoe2BuildPlannerImport = async (imported: Build) => {
+    await replaceBuild(imported, { autoPickBestSkill: true });
+  };
+
   const handleImport = async () => {
     const raw = importInput.trim();
     if (!raw) return;
@@ -213,6 +231,24 @@ export function ImportExportTab() {
     setMessage(null);
     setImportSkippedGems([]);
     try {
+      if (isPoe2BuildPlannerJson(raw)) {
+        await ensurePoe2DataReady('latest');
+        let result = importBuildFromPoe2BuildPlanner(raw);
+        if (result.diagnostics.skippedPassives.length > 0) {
+          await ensurePoe2DataReady('0_5');
+          result = importBuildFromPoe2BuildPlanner(raw);
+        }
+        const { build: imported, diagnostics } = result;
+        await replaceBuild(imported, { autoPickBestSkill: true });
+        setImportSkippedGems(diagnostics.skippedGems);
+        setMessage({
+          ok: true,
+          text: formatPoe2BuildPlannerImportStatus(imported.name, diagnostics, locale),
+        });
+        setImportInput('');
+        return;
+      }
+
       const effectiveProxy =
         corsProxyUrl.trim() ||
         (typeof window !== 'undefined' ? `${window.location.origin}/api/proxy` : '');
@@ -429,8 +465,13 @@ export function ImportExportTab() {
             <Download className="w-4 h-4" />
             {t(locale, 'import.importBtn')}
           </h3>
-          <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-200">
-            {uiText(locale, '支持 PoB 码 · pob.codes · pobb.in · poe2db.tw · poe.ninja · maxroll.gg · WeGame 降临助手国服分享链接', 'Supports PoB code · pob.codes · pobb.in · poe2db.tw · poe.ninja · maxroll.gg · WeGame PoE 2 CN share links', '支援 PoB 碼 · pob.codes · pobb.in · poe2db.tw · poe.ninja · maxroll.gg · WeGame 降臨助手國服分享連結')}
+          <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-200 break-words [overflow-wrap:anywhere]">
+            {uiText(
+              locale,
+              '支持 PoB 码 · PoE 2 .build · pob.codes · pobb.in · poe2db.tw · poe.ninja · maxroll.gg · WeGame 降临助手国服分享链接',
+              'Supports PoB code · PoE 2 .build · pob.codes · pobb.in · poe2db.tw · poe.ninja · maxroll.gg · WeGame PoE 2 CN share links',
+              '支援 PoB 碼 · PoE 2 .build · pob.codes · pobb.in · poe2db.tw · poe.ninja · maxroll.gg · WeGame 降臨助手國服分享連結',
+            )}
           </span>
         </div>
         <textarea
@@ -465,12 +506,23 @@ export function ImportExportTab() {
           </button>
         </div>
         {message && (
-          <div className={`text-xs ${message.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
+          <div className={`text-xs break-words [overflow-wrap:anywhere] ${message.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
             {message.text}
           </div>
         )}
         {message?.ok && <SkippedGemsNotice skippedGems={importSkippedGems} locale={locale} testId="import-skipped-gems" />}
       </div>
+
+      {/* PoE 2 In-Game Build Planner (.build) */}
+      {isPoe2 && (
+        <Poe2BuildPlannerPanel
+          locale={locale}
+          build={build}
+          shareUrl={shareUrl}
+          onImportBuild={handlePoe2BuildPlannerImport}
+          ensurePoe2DataReady={ensurePoe2DataReady}
+        />
+      )}
 
       {/* Character Profile Importer (GGG International & Tencent CN + Zero-Proxy JSON) */}
       <div data-testid="character-import-panel" className="pob-panel rounded-lg p-4 space-y-3">

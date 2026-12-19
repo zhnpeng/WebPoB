@@ -231,6 +231,8 @@ export interface PassiveNode {
   /** True when this node can only be allocated in a weapon-set allocation mode (PoE 2 Weapon Masteries `isOnlyWeaponSet`). */
   isOnlyWeaponSet?: boolean;
   id: number;
+  /** Official GGG passive string identifier (`PassiveSkills.Id`, e.g. `chill_and_freeze6`) used by PoE 2 `.build` files. */
+  stringId?: string;
   name: LocalizedText;
   kind: PassiveNodeKind;
   x: number;
@@ -354,6 +356,8 @@ export interface Poe2RunesDataset {
 
 export interface GemDefinition {
   id: string;
+  /** Official GGG gem metadata path (`Metadata/Items/Gem(s)/...`) used by PoE 2 `.build` files. */
+  gameId?: string;
   /** Alternative PoB identifiers (`grantedEffect.id` / `gemData.id` / `variantId`, e.g., `HeavyStrikeTrarthus`, `BlightAltY`). */
   altIds?: string[];
   name: LocalizedText;

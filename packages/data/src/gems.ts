@@ -985,6 +985,7 @@ const POE2_LEGACY_GEM_ALIASES: Readonly<Record<string, string>> = {
 interface GemLookupIndex {
   byId: Map<string, GemDefinition>;
   byIdLower: Map<string, GemDefinition>;
+  byGameIdLower: Map<string, GemDefinition>;
   byAltIdLower: Map<string, GemDefinition>;
   byStrippedIdLower: Map<string, GemDefinition>;
   byExactNameLower: Map<string, GemDefinition>;
@@ -1001,10 +1002,23 @@ function normalizeGemBaseName(name: string): string {
 function buildGemLookupIndex(gems: GemDefinition[]): GemLookupIndex {
   const byId = new Map<string, GemDefinition>();
   const byIdLower = new Map<string, GemDefinition>();
+  const byGameIdLower = new Map<string, GemDefinition>();
   const byAltIdLower = new Map<string, GemDefinition>();
   const byStrippedIdLower = new Map<string, GemDefinition>();
   const byExactNameLower = new Map<string, GemDefinition>();
   const byBaseNameLower = new Map<string, GemDefinition>();
+
+  const isBetterGameIdOwner = (
+    previous: GemDefinition | undefined,
+    candidate: GemDefinition,
+  ): boolean => {
+    if (!previous) return true;
+    if (previous.internalOnly && !candidate.internalOnly) return true;
+    if (!previous.internalOnly && candidate.internalOnly) return false;
+    const prevScore = (previous.altIds?.length ?? 0) + (previous.uncutTier ? 10 : 0);
+    const candScore = (candidate.altIds?.length ?? 0) + (candidate.uncutTier ? 10 : 0);
+    return candScore > prevScore;
+  };
 
   const grantedSkill = (gem: GemDefinition): boolean => Boolean(
     gem.skillData?.fromItem || gem.skillData?.fromTree ||
@@ -1031,6 +1045,17 @@ function buildGemLookupIndex(gems: GemDefinition[]): GemLookupIndex {
     const strippedId = idLower.replace(GEM_PREFIX_RE, '');
     if (strippedId && strippedId !== idLower && !byStrippedIdLower.has(strippedId)) {
       byStrippedIdLower.set(strippedId, gem);
+    }
+
+    if (gem.gameId) {
+      const gidLower = gem.gameId.toLowerCase().trim();
+      if (gidLower && isBetterGameIdOwner(byGameIdLower.get(gidLower), gem)) {
+        byGameIdLower.set(gidLower, gem);
+      }
+      const gidTail = gidLower.split('/').pop()?.trim();
+      if (gidTail && isBetterGameIdOwner(byGameIdLower.get(gidTail), gem)) {
+        byGameIdLower.set(gidTail, gem);
+      }
     }
 
     if (gem.altIds) {
@@ -1061,6 +1086,7 @@ function buildGemLookupIndex(gems: GemDefinition[]): GemLookupIndex {
   return {
     byId,
     byIdLower,
+    byGameIdLower,
     byAltIdLower,
     byStrippedIdLower,
     byExactNameLower,
@@ -1105,6 +1131,7 @@ const METADATA_GEM_PATH_RE = /^metadata\/items\/gems?\//i;
 function lookupGemInIndex(index: GemLookupIndex, key: string): GemDefinition | undefined {
   return (
     index.byIdLower.get(key) ??
+    index.byGameIdLower.get(key) ??
     index.byAltIdLower.get(key) ??
     index.byStrippedIdLower.get(key)
   );

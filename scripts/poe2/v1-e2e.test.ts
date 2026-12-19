@@ -10,11 +10,11 @@ describe('PoE 2 1.0 browser regression registration and synthetic fixture guards
   it('registers every scenario and locale without community fixtures in the default runner', () => {
     const all = buildE2eRows([], parseE2eCliOptions(['--fn-only'], {}));
     const rows = all.filter((row: { id: string }) => row.id.startsWith('fn-poe2-1_0-'));
-    expect(rows).toHaveLength(15);
-    expect(new Set(rows.map((row: { id: string }) => row.id)).size).toBe(15);
+    expect(rows).toHaveLength(18);
+    expect(new Set(rows.map((row: { id: string }) => row.id)).size).toBe(18);
     expect(rows.every((row: { game: string }) => row.game === 'poe2')).toBe(true);
-    expect(buildViewportSchedule(rows)).toHaveLength(30);
-    for (const scenario of ['restore', 'classes', 'warband', 'skills', 'namespaces']) for (const locale of LOCALES) {
+    expect(buildViewportSchedule(rows)).toHaveLength(36);
+    for (const scenario of ['restore', 'classes', 'warband', 'skills', 'namespaces', 'buildplanner']) for (const locale of LOCALES) {
       const id = `fn-poe2-1_0-${scenario}-${locale.toLowerCase()}`;
       const options = parseE2eCliOptions(['--game', 'poe2', '--only', id], {});
       expect(buildE2eRows([], options).map((row: { id: string }) => row.id)).toEqual([id]);

@@ -40,6 +40,8 @@ export interface CompactTreeNode {
   hc?: true;
   ows?: true;
   id: number;
+  /** Compact GGG `PassiveSkills.Id` (`stringId`) for PoE 2 BuildPlanner `.build` import/export. */
+  sid?: string;
   en: string;
   zh?: string;
   k: 's' | 'n' | 'K' | 'M' | 'J' | 'S';
@@ -133,6 +135,8 @@ export interface CompactGemEntry {
   /** Item-granted/internal skills are resolvable but hidden from gem pickers. */
   internalOnly?: boolean;
   id: string;
+  /** Exact upstream GGG metadata path (`Metadata/Items/Gem(s)/...`) for PoE 2 BuildPlanner `.build` import/export. */
+  gid?: string;
   baseLv?: number;
   altIds?: string[];
   en: string;
@@ -861,6 +865,7 @@ export function hydrateCompactTree(payload: CompactTreePayload): PassiveTreeData
       : cn.uc?.n.slice();
     nodes[cn.id] = {
       id: cn.id,
+      ...(cn.sid ? { stringId: cn.sid } : {}),
       name: { en: cn.en, zh: cn.zh ?? cn.en },
       kind: KIND_MAP[cn.k],
       x: cn.x,
@@ -2089,6 +2094,7 @@ function synthesizeGemDefinition(
   } = applyUpstreamTagPatchesToGem(game, entry.id, compiledMods, rawLevelScaling, rawParts);
 
   const structuredFields = {
+    ...(entry.gid ? { gameId: entry.gid } : {}),
     ...(entry.internalOnly || (game === 'poe2' && tagSet.has('support') && !entry.zh?.trim() &&
       (/^Support[A-Z].*Player$/.test(entry.en) || entry.en === 'SpiritVesselSupport'))
       ? { internalOnly: true } : {}),

@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { verifyRejectedSelection, observeUnchangedState } from './v1-observation.mjs';
 import { LOCALES, WARBANDS, WARBAND_PATH, restoreFixture, fixtureXml, conduitFixtureXml, pobCode } from './v1-fixtures.mjs';
 
 const data = name => JSON.parse(fs.readFileSync(new URL(`../../apps/web/public/data/${name}`, import.meta.url), 'utf8'));
 const treeData = data('poe2-tree-1_0.json');
+const treeStringIds = new Set(treeData.nodes.map(n => n.sid).filter(Boolean));
 const gems = data('poe2-gems.json').gems;
+const gemGameIds = new Set(gems.map(g => g.gid).filter(Boolean));
+const buildFixturePath = name => fileURLToPath(new URL(`../../fixtures/poe2-build-planner/${name}`, import.meta.url));
 const labels = {
   en: { tree: 'Tree', skills: 'Skills', items: 'Items', import: 'Import / Export', copy: 'Copy XML', title: 'Frenzy Charge Duration', old: 'Accuracy' },
   'zh-CN': { tree: '天赋树', skills: '技能', items: '装备', import: '导入 / 导出', copy: '复制 XML', title: '狂怒球持续时间', old: '命中' },
@@ -437,6 +441,109 @@ export function poe2V1Definitions(adapter) {
     await inspect(cdp, `${locale} Conduit keystone details`, issues);
     return { gemId: 'poe2_conduit', nodeId: 33979, gemText, modifierLines: expected, nodeText };
   }
+  async function buildplanner(cdp, viewport, locale, issues) {
+    await importXml(cdp, locale, fixtureXml({ classId: 'Duelist', ascendancy: 'Knight' }));
+    await tab(cdp, viewport, locale, 'import');
+    await wait(cdp, `Boolean(document.querySelector('[data-testid="poe2-build-planner-panel"]'))`, 'PoE 2 .build planner panel');
+    await inspect(cdp, `${locale} .build panel initial`, issues);
+
+    // 1. Upload real Maxroll 1.0 .build fixture via native file input
+    const maxrollPath = buildFixturePath('maxroll-1_0-luminary-snapshot.build');
+    const doc = await cdp.send('DOM.getDocument', { depth: -1 });
+    const fileInput = await cdp.send('DOM.querySelector', {
+      nodeId: doc.root.nodeId,
+      selector: '[data-testid="poe2-build-planner-file-input"]',
+    });
+    assert.ok(fileInput.nodeId > 0, 'missing poe2-build-planner-file-input');
+    await cdp.send('DOM.setFileInputFiles', { nodeId: fileInput.nodeId, files: [maxrollPath] });
+    await wait(
+      cdp,
+      `${state}.build.ascendancyId === 'Knight' && ${state}.build.allocatedNodeCount >= 120 && ${ready} && Boolean(document.querySelector('[data-testid="poe2-build-planner-status"]'))`,
+      'Maxroll 1.0 .build file upload import',
+    );
+    const afterUpload = await cdp.evaluate(`${state}.build`);
+    assert.equal(afterUpload.classId, 'Duelist');
+    assert.equal(afterUpload.ascendancyId, 'Knight');
+    assert.ok(afterUpload.skillGroupCount >= 12, `expected >=12 skills, got ${afterUpload.skillGroupCount}`);
+    await inspect(cdp, `${locale} .build file upload`, issues);
+
+    // 2. Export .build from the imported build and verify real 1.0 whitelist + no BOM + no Trinket1
+    await cdp.evaluate(`(() => {
+      window.__E2E_EXPORTED_BUILD__ = null;
+      if (!window.__E2E_ORIG_CREATE_OBJECT_URL__) {
+        window.__E2E_ORIG_CREATE_OBJECT_URL__ = URL.createObjectURL.bind(URL);
+      }
+      URL.createObjectURL = (blob) => {
+        if (blob && typeof blob.text === 'function') {
+          blob.text().then(t => { window.__E2E_EXPORTED_BUILD__ = t; });
+        }
+        return window.__E2E_ORIG_CREATE_OBJECT_URL__(blob);
+      };
+    })()`);
+    try {
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="poe2-build-planner-export-btn"]')`, 'Export .build');
+      const exportedJson = await wait(cdp, `window.__E2E_EXPORTED_BUILD__`, 'captured exported .build blob');
+      assert.equal(exportedJson.startsWith('\uFEFF'), false, 'exported .build must not include UTF-8 BOM');
+      const exported = JSON.parse(exportedJson);
+      assert.equal(exported.ascendancy, 'Duelist2');
+      assert.ok(typeof exported.link === 'string' && /^https?:\/\//.test(exported.link) && !exported.link.includes('#pob='), `unexpected exported link: ${exported.link}`);
+      assert.ok(Array.isArray(exported.passives) && exported.passives.length >= 120, `expected >=120 exported passives`);
+      for (const entry of exported.passives) {
+        const sid = typeof entry === 'string' ? entry : entry.id;
+        assert.ok(treeStringIds.has(sid), `exported passive sid not in 1_0 whitelist: ${sid}`);
+      }
+      assert.ok(Array.isArray(exported.skills) && exported.skills.length >= 10, `expected >=10 exported skills`);
+      const exportedGemIds = new Set();
+      for (const skill of exported.skills) {
+        const gid = typeof skill === 'string' ? skill : skill.id;
+        exportedGemIds.add(gid);
+        assert.doesNotMatch(gid, /SkillGem.*Support/i, `exported skill gid used synthetic PoB2 key: ${gid}`);
+        assert.ok(gemGameIds.has(gid), `exported skill gid not in Gems.lua whitelist: ${gid}`);
+        for (const sup of (typeof skill === 'string' ? [] : skill.support_skills ?? [])) {
+          const supGid = typeof sup === 'string' ? sup : sup.id;
+          exportedGemIds.add(supGid);
+          assert.doesNotMatch(supGid, /SkillGem.*Support/i, `exported support gid used synthetic PoB2 key: ${supGid}`);
+          assert.ok(gemGameIds.has(supGid), `exported support gid not in Gems.lua whitelist: ${supGid}`);
+        }
+      }
+      for (const expectedGggId of [
+        'Metadata/Items/Gem/SkillGemMountedCharge',
+        'Metadata/Items/Gems/SupportGemBrutalityTwo',
+        'Metadata/Items/Gems/SupportGemMartialTempoTwo',
+        'Metadata/Items/Gem/SupportGemInhibitor',
+        'Metadata/Items/Gem/SupportGemVoranasSiege',
+      ]) {
+        assert.ok(exportedGemIds.has(expectedGggId), `exported .build missing real GGG BaseItemTypes.Id ${expectedGggId}`);
+      }
+      for (const slot of exported.inventory_slots ?? []) {
+        assert.notEqual(slot.inventory_id, 'Trinket1', 'exported .build must never use broken Trinket1 slot');
+      }
+    } finally {
+      await cdp.evaluate(`if (window.__E2E_ORIG_CREATE_OBJECT_URL__) { URL.createObjectURL = window.__E2E_ORIG_CREATE_OBJECT_URL__; } delete window.__E2E_EXPORTED_BUILD__;`);
+    }
+
+    // 3. Paste raw ZH-TW 1.0 .build JSON into main import textarea and verify weapon sets + socketed jewels
+    const zhTwRaw = fs.readFileSync(buildFixturePath('community-1_0-maa-sword-zh-tw.build'), 'utf8');
+    await cdp.evaluate(`(() => {
+      const el = document.querySelector('[data-testid="main-build-import-input"]');
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(el, ${JSON.stringify(zhTwRaw)});
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    const importBtnSel = `Array.from(document.querySelectorAll('button')).find(b => b.closest('.pob-panel')?.querySelector('[data-testid="main-build-import-input"]') && /导入|匯入|Import/i.test(b.textContent || ''))`;
+    await cdpClick(cdp, viewport, importBtnSel, 'Main import .build JSON');
+    await wait(
+      cdp,
+      `${state}.build.ascendancyId === 'Master at Arms' && (${persisted}?.tree?.weaponSet1NodeIds?.length ?? 0) > 0 && (${persisted}?.tree?.weaponSet2NodeIds?.length ?? 0) > 0 && Object.keys(${state}.build.socketedJewels || {}).length >= 2 && ${ready}`,
+      'main textarea raw .build JSON import with weapon sets and jewels',
+    );
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="poe2-build-planner-guide"] summary')`, 'Open .build usage guide');
+    const guideText = await wait(cdp, `document.querySelector('[data-testid="poe2-build-planner-guide"]')?.innerText`, 'visible .build usage guide');
+    assert.ok(guideText.includes('BuildPlanner'), guideText);
+    assert.doesNotMatch(guideText, /C:\\Users\\/i, 'guide must never leak Windows user drive path');
+    await inspect(cdp, `${locale} .build raw import & guide`, issues);
+    return { exportedAscendancy: 'Duelist2', pastedAscendancy: 'Master at Arms' };
+  }
   const scenarios = [
     ['restore', 'Exact 1.0 and historical 0.5 cold restore and reused node 151 tooltip', async (cdp, vp, locale, issues) => {
       const evidence = [];
@@ -447,6 +554,7 @@ export function poe2V1Definitions(adapter) {
     ['warband', 'Warband branch visibility, catalog honesty and reload/XML persistence', warband],
     ['skills', 'New Sword Slash localized import and exact level 1 to 2 Worker scaling', skills],
     ['namespaces', 'Conduit skill and keystone titles plus distinct item modifier namespaces', namespaces],
+    ['buildplanner', 'PoE 2 1.0 .build file upload, whitelist export and raw JSON import', buildplanner],
   ];
   return scenarios.flatMap(([scenario, title, verify]) => LOCALES.map(locale => [
     'poe2', `fn-poe2-1_0-${scenario}-${locale.toLowerCase()}`, `${title} (${locale})`,
