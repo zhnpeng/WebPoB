@@ -20,6 +20,7 @@ export * from './poe2RunesZh.js';
 export * from './enemyPresets.js';
 export * from './craftMods.js';
 export * from './poe2/maxrollMetadata.js';
+export * from './poe2/poe2CharmEmpowerments.js';
 export * from './poe2/poe2Spectres.js';
 export * from './itemMods.js';
 export * from './craftMeta.js';

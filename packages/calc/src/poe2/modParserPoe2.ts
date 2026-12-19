@@ -228,7 +228,152 @@ function scopedPoe2Clause(line: string, source: string, tag: ModTag, keywordFlag
   }));
 }
 
+function enemyCondition(variable: string): ModTag {
+  return { type: 'ActorCondition', actor: 'enemy', var: variable };
+}
+
+// Equipment collection replaces {Hand} with the item's actual attacking hand.
+function weaponHit(mod: Mod, ...tags: ModTag[]): Mod {
+  return {
+    ...mod, flags: mod.flags | ModFlag.Hit,
+    tags: [{ type: 'Condition', var: '{Hand}Attack' }, { type: 'SkillType', skillType: 'Attack' }, ...tags],
+  };
+}
+
+// WebPoB represents a weapon attack by Attack with NonWeaponAttack excluded.
+function withThisWeapon(mod: Mod): Mod {
+  return {
+    ...mod, flags: mod.flags | ModFlag.Attack,
+    tags: [{ type: 'Condition', var: '{Hand}Attack' },
+      { type: 'SkillType', skillType: 'NonWeaponAttack', neg: true }, ...(mod.tags ?? [])],
+  };
+}
+
 export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
+  // PoB 2 1.0 uniques (#2876). Keep the conditional rules ahead of generic
+  // damage, penetration and granted-skill parsing so their scopes survive.
+  { pattern: /^Charms cannot be used$/i,
+    build: (_, src) => [mkMod('CannotUseCharms', 'FLAG', true, src)] },
+  { pattern: /^Grants Wildwood Empowerment bonuses based on your Charms$/i,
+    build: (_, src) => [mkMod('WildwoodEmpowermentsFromCharms', 'FLAG', true, src)] },
+  { pattern: /^Chaos Incarnate$/i,
+    build: (_, src) => [
+      mkMod('NonChaosDamageConvertToChaos', 'BASE', 100, src, ModFlag.Attack),
+      mkMod('ChaosCanIgnite', 'FLAG', true, src, ModFlag.Attack),
+      mkMod('IgniteToChaos', 'FLAG', true, src, ModFlag.Attack),
+      mkMod('SkillData', 'LIST', 'IgniteToChaos=true', src, ModFlag.Attack),
+    ] },
+  { pattern: /^Inevitable Attack Critical Hits$/i,
+    build: (_, src) => [mkMod('InevitableCriticalHits', 'FLAG', true, src, ModFlag.Attack)] },
+  { pattern: /^Hits with this Weapon penetrate infinite (Fire|Cold|Lightning|Chaos|Elemental) Resistance of ([a-z]+) monsters$/i,
+    build: (m, src) => [weaponHit(mkMod(capFirst(m[1]!) + 'Penetration', 'BASE', Infinity, src),
+      enemyCondition(capFirst(m[2]!)))] },
+  { pattern: /^Hits with this Weapon always Ignite targets that are on Full Life$/i,
+    build: (_, src) => [weaponHit(mkMod('EnemyIgniteChance', 'BASE', 100, src), enemyCondition('FullLife'))] },
+  { pattern: /^Hits with this Weapon have (\d+) to (\d+) Added (Physical|Fire|Cold|Lightning|Chaos) Damage per Player Level$/i,
+    build: (m, src) => ['Min', 'Max'].map((bound, index) =>
+      weaponHit(mkMod(capFirst(m[3]!) + bound, 'BASE', Number(m[index + 1]), src),
+        { type: 'Multiplier', var: 'Level' })) },
+  { pattern: /^Hits with this Weapon penetrate (\d+)% (Fire|Cold|Lightning|Chaos|Elemental) Resistance(?: against ([a-z]+) Enemies)?$/i,
+    build: (m, src) => [withThisWeapon({
+      ...mkMod(capFirst(m[2]!) + 'Penetration', 'BASE', Number(m[1]), src, ModFlag.Hit),
+      tags: m[3] ? [enemyCondition(capFirst(m[3]))] : [],
+    })] },
+  { pattern: /^(\d+)% increased Magnitude of Ignite inflicted with this Weapon$/i,
+    build: (m, src) => [withThisWeapon(mkMod('AilmentMagnitude', 'INC', Number(m[1]), src, 0, KeywordFlag.Ignite))] },
+  { pattern: /^(?:Hits with this Weapon (?:have |deal )?(.+)|(.+?) (?:from |with )?Hits with this Weapon)$/i,
+    build: (m, src) => parsePoe2Clause((m[1] ?? m[2])!, src)
+      .map(mod => withThisWeapon({ ...mod, flags: mod.flags | ModFlag.Hit })) },
+  { pattern: /^Ignites you inflict on Blinded targets deal damage (\d+)% faster$/i,
+    build: (m, src) => [{ ...mkMod('IgniteFaster', 'INC', Number(m[1]), src), tags: [enemyCondition('Blinded')] }] },
+  { pattern: /^Targets Blinded by you cannot inflict Damaging Ailments$/i,
+    build: (_, src) => ['IgniteImmune', 'BleedImmune', 'PoisonImmune'].map(name => ({
+      ...mkMod(name, 'FLAG', true, src), tags: [enemyCondition('Blinded')],
+    })) },
+  { pattern: /^You count as on Low Life$/i,
+    build: (_, src) => [mkMod('Condition:LowLife', 'FLAG', true, src)] },
+  { pattern: /^You have no Lightning Resistance$/i,
+    build: (_, src) => [mkMod('LightningResist', 'OVERRIDE', 0, src)] },
+  // EnemyModifier is represented by a targeted mod. The actor bus strips the
+  // Enemy prefix so it cannot override the player's own resistance or life state.
+  { pattern: /^Chaos Resistance of Enemies in your Presence is 0$/i,
+    build: (_, src) => [{ ...mkMod('EnemyChaosResist', 'OVERRIDE', 0, src), target: 'enemy',
+      tags: [enemyCondition('EnemyInPresence')] }] },
+  { pattern: /^Targets you Fully Armour Break count as on Full Life$/i,
+    build: (_, src) => [{ ...mkMod('EnemyCondition:FullLife', 'FLAG', true, src), target: 'enemy',
+      tags: [{ type: 'Condition', var: 'ArmourFullyBroken' }] }] },
+  { pattern: /^Gain 1 Dark Whisper every second there is a Cursed Enemy in your Presence$/i,
+    build: (_, src) => [mkMod('Condition:CanGainDarkWhispers', 'FLAG', true, src)] },
+  { pattern: /^Gain 1 Leviathan Scale every 4 seconds$/i,
+    build: (_, src) => [
+      mkMod('Armour', 'MORE', 4, src), mkMod('ArmourAppliesToLightningDamageTaken', 'BASE', 25, src),
+    ].map(mod => ({ ...mod, tags: [{ type: 'Multiplier', var: 'LeviathanScale', limit: 10 }] })) },
+  // A second way to acquire the same stacks. Record the line for coverage
+  // without adding any stacks to the configured number of Leviathan Scales.
+  { pattern: /^Gain 3 Leviathan Scales for each Endurance Charge you consume$/i,
+    build: (_, src) => [mkMod('LeviathanScalesOnEnduranceChargeConsumption', 'LIST', 3, src)] },
+  { pattern: /^(\d+)% of Evasion Rating also grants Chaos Damage Reduction$/i,
+    build: (m, src) => [mkMod('EvasionAppliesToChaosDamageTaken', 'BASE', Number(m[1]), src)] },
+  { pattern: /^Spells have \+(\d+(?:\.\d+)?) seconds? to total Cast Time$/i,
+    build: (m, src) => [mkMod('TotalCastTime', 'BASE', Number(m[1]), src, ModFlag.Spell)] },
+  { pattern: /^Gain (\d+)% of Physical Damage as (?:Extra (Physical|Lightning|Cold|Fire|Chaos) Damage|each Damage Types?) per ([a-z]+) Socketed$/i,
+    build: (m, src) => (m[2] ? [capFirst(m[2])] : ['Physical', 'Lightning', 'Cold', 'Fire', 'Chaos']).map(type => ({
+      ...mkMod('PhysicalDamageGainAs' + type, 'BASE', Number(m[1]), src),
+      tags: [{ type: 'Multiplier', var: capFirst(m[3]!) + 'SocketedIn{SlotName}' }],
+    })) },
+  { pattern: /^(.+) per Sacrificial Flame$/i,
+    build: (m, src) => scopedPoe2Clause(m[1]!, src, { type: 'Multiplier', var: 'SacrificialFlame' }) },
+  { pattern: /^(.+) per (\d+)% Chance to Deflect that Hit$/i,
+    build: (m, src) => {
+      const tag: ModTag = { type: 'PerStat', stat: 'DeflectChance', div: Number(m[2]) };
+      const armour = m[1]!.match(/^\+?(\d+)% of Armour also applies to Elemental Damage$/i);
+      if (!armour) return scopedPoe2Clause(m[1]!, src, tag);
+      return ['Fire', 'Cold', 'Lightning'].map(type => ({
+        ...mkMod('ArmourAppliesTo' + type + 'DamageTaken', 'BASE', Number(armour[1]), src), tags: [tag],
+      }));
+    } },
+  { pattern: /^(.+) against targets in your Presence$/i,
+    build: (m, src) => scopedPoe2Clause(m[1]!, src, { type: 'Condition', var: 'EnemyInPresence' }) },
+  { pattern: /^(Every Rage also grants )?\+?(\d+) Life gained per enemy killed$/i,
+    build: (m, src) => [{ ...mkMod('LifeOnKill', 'BASE', Number(m[2]), src),
+      tags: m[1] ? [{ type: 'Multiplier', var: 'RageEffect' }] : [] }] },
+  { pattern: /^(Every Rage also grants )?(?:Adds )?(\d+) to (\d+) (?:Added )?(Physical|Lightning|Cold|Fire|Chaos) Damage to Melee Attacks$/i,
+    build: (m, src) => ['Min', 'Max'].map((bound, index) => ({
+      ...mkMod(capFirst(m[4]!) + bound, 'BASE', Number(m[index + 2]), src, ModFlag.Melee),
+      tags: m[1] ? [{ type: 'Multiplier', var: 'RageEffect' }] : [],
+    })) },
+  { pattern: /^(.+) to Melee Attacks$/i,
+    build: (m, src) => parsePoe2Clause(m[1]!, src).map(mod => ({ ...mod, flags: mod.flags | ModFlag.Melee })) },
+  { pattern: /^(\d+)% chance to Avoid (?:being Stunned|Stuns?)$/i,
+    build: (m, src) => [mkMod('AvoidStun', 'BASE', Number(m[1]), src)] },
+  // Wildwood Empowerments. Keep rates, triggers and durations in the mod
+  // store without assuming permanent uptime or selecting a random spirit.
+  { pattern: /^Gain a (Power|Frenzy) Charge every ([1-9]\d*) seconds?$/i,
+    build: (m, src) => [mkMod(capFirst(m[1]!) + 'ChargeGeneration', 'BASE', 1 / Number(m[2]), src)] },
+  { pattern: /^(\d+)% of Chaos Damage you prevent when Hit Recouped as Life and Mana$/i,
+    build: (m, src) => ['Life', 'Mana'].map(pool =>
+      mkMod('ChaosDamagePrevented' + pool + 'Recoup', 'BASE', Number(m[1]), src)) },
+  { pattern: /^(\d+)% chance that if you would gain Rage on Hit, you instead gain up to your maximum Rage$/i,
+    build: (m, src) => [mkMod('GainMaximumRageOnRageGainOnHitChance', 'BASE', Number(m[1]), src)] },
+  { pattern: /^Damage of Rare and Unique enemies Hitting you is Unlucky$/i,
+    build: (_, src) => [{ ...mkMod('EnemyDamageUnlucky', 'FLAG', true, src),
+      tags: [{ type: 'Condition', var: 'EnemyRareOrUnique' }] }] },
+  { pattern: /^Lightning Damage of Enemies Hitting you is Unlucky$/i,
+    build: (_, src) => [mkMod('EnemyLightningDamageUnlucky', 'FLAG', true, src)] },
+  { pattern: /^You are Possessed by random Azmeri Spirits, changing every (\d+) seconds?$/i,
+    build: (m, src) => [mkMod('RandomAzmeriSpiritInterval', 'BASE', Number(m[1]), src)] },
+  { pattern: /^Drop Ignited Ground while moving, which lasts (\d+) seconds? and Ignites as though dealing Fire Damage equal to (\d+)% of your maximum Life$/i,
+    build: (m, src) => [
+      mkMod('IgnitedGroundDuration', 'BASE', Number(m[1]), src),
+      mkMod('IgnitedGroundFireDamageFromLifePercent', 'BASE', Number(m[2]), src),
+    ].map(mod => ({ ...mod, tags: [{ type: 'Condition', var: 'Moving' }] })) },
+  { pattern: /^(\d+)% reduced Duration of Bleeding on You$/i,
+    build: (m, src) => [mkMod('SelfBleedDuration', 'INC', -Number(m[1]), src)] },
+  { pattern: /^\d+% chance to gain Onslaught for 4 seconds on Kill$/i,
+    build: (_, src) => [{ ...mkMod('Condition:Onslaught', 'FLAG', true, src),
+      tags: [{ type: 'Condition', var: 'KilledRecently' }] }] },
+  { pattern: /^(\d+)% chance for Energy Shield Recharge to start when you Kill an Enemy$/i,
+    build: (m, src) => [mkMod('EnergyShieldRechargeOnKill', 'BASE', Number(m[1]), src)] },
   // Unique reworks use semantic stats so their consumers retain the skill/resource scope.
   {
     pattern: /^Offering Skills have (\d+)% (increased|reduced) Buff effect$/i,
@@ -1738,7 +1883,10 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   },
   {
     pattern: /^You have Consecrated Ground around you while stationary$/i,
-    build: (_, src) => [mkMod('ConsecratedGroundWhileStationary', 'FLAG', true, src)],
+    build: (_, src) => [
+      mkMod('ConsecratedGroundWhileStationary', 'FLAG', true, src),
+      { ...mkMod('Condition:OnConsecratedGround', 'FLAG', true, src), tags: [{ type: 'Condition', var: 'Stationary' }] },
+    ],
   },
   // Exhaustive static-data parity rules shared with PoE 2 (Blood Magic, Bramblejack Cannot Evade, Mana Cost, Frenzy MS, Minion Regen, Ailment Avoid, Unleash, Supreme Ostentation, Immortal Ambition, Minion Unholy Might, Doryani's Prototype, Avoid Projectiles, Cannot Block, Wither on Hit, Zealot's Oath, Endurance Charge on Hit)
   {

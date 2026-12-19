@@ -1,6 +1,10 @@
 import { evaluateAttributesTwoPass } from './modDb.js';
 import { evaluateSpiritReservations } from './poe2/spiritReservation.js';
 import { evaluatePoe2Guard, type Poe2GuardResult } from './poe2/poe2GuardAndFlasks.js';
+import {
+  applyPoe2CharmEmpowerments, applyPoe2SocketedMultipliers, primePoe2UniqueConditions,
+  type ActiveCharmEmpowerment,
+} from './poe2/poe2CharmEmpowermentRuntime.js';
 /**
  * Stage 2 — CalcDefence:
  *   Computes final Str/Dex/Int and attribute-derived bonuses, resource pools & conversions
@@ -27,7 +31,10 @@ import { calcActionSpeedMod, injectAttributeScaling, resolveGemLevelEntry } from
 type BreakdownCore = Omit<StatBreakdownRow, 'label' | 'labelZh'>;
 
 export interface CalcDefenceResult {
-  defence: CalcDefenceOutput & Partial<RechargeOutput>;
+  defence: Omit<CalcDefenceOutput, 'charmEmpowerments'> & Partial<RechargeOutput> & {
+    selfStunChance?: number;
+    charmEmpowerments?: ActiveCharmEmpowerment[];
+  };
   postUniqueRes: PostPoolUniqueResult;
   str: number;
   dex: number;
@@ -176,6 +183,14 @@ export function computeDeflectChance(rating: number, accuracy: number, lucky = f
   return lucky ? (1 - (1 - chance / 100) ** 2) * 100 : chance;
 }
 
+/** PoB 2 checks the unrounded chance against LightStunMinimumChancePlayer before avoidance. */
+export function computePoe2SelfStunChance(effectiveEnemyDamage: number, stunThreshold: number, stunAvoidChance: number): number {
+  if (effectiveEnemyDamage <= 0) return 0;
+  const baseChance = stunThreshold > 0 ? Math.min(200 * effectiveEnemyDamage / stunThreshold, 100) : 100;
+  const notAvoidChance = clamp(100 - stunAvoidChance, 0, 100);
+  return baseChance >= 15 ? Math.round(baseChance * notAvoidChance) / 100 : 0;
+}
+
 export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenceResult {
   const {
     attackShrines,
@@ -224,9 +239,13 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     nightgripWardChaosPct,
   } = setup;
 
-  if (build.game === 'poe2') applyPoe2SelfChillSlowPotency(db);
-
-  if (build.game === 'poe2') db.setStat('Tribute', Math.floor(db.calcStat('Tribute').total));
+  const charmEmpowerments = build.game === 'poe2' ? applyPoe2CharmEmpowerments(build, db) : undefined;
+  if (build.game === 'poe2') {
+    applyPoe2SocketedMultipliers(build, db, nonFlaskEquippedForUniques);
+    primePoe2UniqueConditions(db, auraEnemyDb);
+    applyPoe2SelfChillSlowPotency(db);
+    db.setStat('Tribute', Math.floor(db.calcStat('Tribute').total));
+  }
 
   if (build.game === 'poe1') {
     for (const [kind, gemId] of [
@@ -1567,6 +1586,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     (evasion * db.sum('BASE', ['EvasionGainAsDeflection', 'DeflectionPerEvasionPct']) / 100 + armour * db.sum('BASE', 'ArmourGainAsDeflection') / 100) *
     (1 + db.sum('INC', 'DeflectionRating') / 100) * db.more('DeflectionRating'))) : 0;
   const deflectChance = build.game === 'poe2' ? computeDeflectChance(deflectionRating, enemyAcc, db.flag(['DeflectIsLucky', 'DeflectChanceLucky'])) : 0;
+  if (build.game === 'poe2') db.setStat('DeflectChance', deflectChance);
   const deflectEffect = clamp(40 + db.sum('BASE', 'DeflectEffect'), 0, 100);
 
   const blockMaxOverride = db.override('BlockChanceMax');
@@ -1851,6 +1871,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     evasion,
     evadeChance,
     ...(build.game === 'poe2' ? { deflectionRating, deflectChance } : {}),
+    ...(charmEmpowerments ? { charmEmpowerments } : {}),
     blockChance,
     spellBlockChance,
     spellSuppressionChance,
@@ -1971,6 +1992,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const inPresence = effEnemyDist <= Math.floor(radius * Math.sqrt(areaMultiplier));
     db.setCondition('EnemyInPresence', inPresence);
     auraEnemyDb.setCondition('EnemyInPresence', inPresence);
+    const enemyChaosOverride = db.override('EnemyChaosResist');
+    if (enemyChaosOverride !== null) preUniqueRes.enemyChaosResistOverride = enemyChaosOverride;
     const enemyOnLowLife = Boolean(build.config.rawInputs?.conditionEnemyLowLife) ||
       (inPresence && db.flag('EnemiesInPresenceCountAsLowLife'));
     if (enemyOnLowLife) {
@@ -2151,6 +2174,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     return row.map(value => value / Math.max(100, shifted));
   });
   const armourAppliesToElePct = db.sum('BASE', ['ArmourAppliesToEle', 'ArmourAppliesToElementalPct']);
+  const evasionAsChaosArmour = !isPoe1 && !db.flag('EvasionDoesNotApplyToChaosDamageTaken')
+    ? Math.max(0, evasion * db.sum('BASE', 'EvasionAppliesToChaosDamageTaken') / 100) : 0;
   const guardGems = isPoe1 && cfg.activeGuardSkill === undefined ? build.skills
     .filter(group => group.enabled)
     .flatMap(group => group.gems)
@@ -2227,10 +2252,12 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         ? (armourDoesNotApplyToPhys ? 0 : 100)
         : (elemental ? armourAppliesToElePct : 0) +
           db.sum('BASE', 'ArmourAppliesTo' + type + 'DamageTaken') +
+          (!isPoe1 && i === 4 ? db.sum('BASE', 'ArmourAppliesToChaosDamage') : 0) +
           (i === 1 && db.flag('DoryanisPrototype') ? 100 : 0);
       const appliedArmour = i === 0 && physWardBased
         ? ward * physWardMult
-        : effectiveDefendArmour * clamp(typeArmourPct, 0, 100) / 100;
+        : effectiveDefendArmour * (isPoe1 ? clamp(typeArmourPct, 0, 100) : Math.max(0, typeArmourPct)) / 100 +
+          (i === 4 ? evasionAsChaosArmour : 0);
       const armourReduction = appliedArmour > 0 ? appliedArmour / (appliedArmour + ruleset.armourFormulaFactor * afterResist) : 0;
       const baseTypeDr = i === 0
         ? flatPdr
@@ -2549,6 +2576,23 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       hit * (1 - effectiveCritChance) * nonCritTaken +
       criticalDamage[i]! * effectiveCritChance * critTaken,
     );
+  }
+  if (!isPoe1) {
+    // CalcDefence.lua uses the mitigated hit before block/deflect averaging.
+    // Data.lua reads monster constants (100 / 100 and 33 / 100), and adds
+    // a separate 25% of the physical component to the effective stun hit.
+    const totalTakenHit = unblockedDamage.reduce((sum, hit) => sum + hit, 0);
+    const physicalStunMult = 100 / 100;
+    const meleeStunMult = 33 / 100;
+    const effectiveEnemyDamage = (totalTakenHit + unblockedDamage[0]! * 0.25) * physicalStunMult *
+      (category === 'Average' ? 1 : (1 + 3 * meleeStunMult) / 4);
+    const immune = db.flag(['StunImmune', 'CannotBeStunned', 'CannotBeLightStunned']);
+    const avoid = immune ? 100 : clamp(db.sum('BASE', 'AvoidStun'), 0, 100);
+    const protectedByEs = defence.energyShield > totalTakenHit && !db.flag('EnergyShieldProtectsMana');
+    const stunAvoidChance = protectedByEs ? 50 + avoid / 2 : avoid;
+    defence.selfStunChance = computePoe2SelfStunChance(effectiveEnemyDamage, defence.stunThreshold!, stunAvoidChance);
+    db.setStat('StunAvoidChance', stunAvoidChance);
+    db.setStat('SelfStunChance', defence.selfStunChance);
   }
   const damage = unblockedDamage.map((hit, index) => hit * blockMultiplier * suppressionMultiplier * deflectionMultiplier *
     (1 - (hasTypeAvoidance ? Math.min(0.75, avoidByType[index]! + avoidProjectile * projectileShare) ** unlucky : 0)));

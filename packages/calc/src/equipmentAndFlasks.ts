@@ -850,6 +850,18 @@ const CHARM_SLOTS: readonly EquipmentSlotId[] = [
   'Charm 6',
 ];
 
+/** Equipped charms can grant Wildwood bonuses even while their buffs are off. */
+export function collectEquippedPoe2Charms(build: Build): Array<{ slot: EquipmentSlotId; item: Item }> {
+  if (build.game !== 'poe2') return [];
+  const equipped = [];
+  for (const slot of CHARM_SLOTS) {
+    const id = build.equipped[slot];
+    const item = id && build.items[id];
+    if (item) equipped.push({ slot, item });
+  }
+  return equipped;
+}
+
 const CHARM_META_LINE_RE =
   /^(?:(?:\d+(?:\.\d+)?)% (?:increased|reduced) (?:effect(?: of Charm)?|Charm effect|Duration|Charges? gained|Charges? per use|Charges? used|Charge Recovery)|Used when |Triggered when |Gains? \d+(?:\.\d+)? Charges? per second|\+\d+ to Maximum Charges?|Has \d+ Charges?|Lasts \d|Consumes \d|Requires Level|Corrupted$|Mirrored$|Unidentified$)/i;
 
@@ -969,13 +981,9 @@ export function evaluateActiveCharms(
   const bestUniqueByName = new Map<string, { effectMult: number; mods: Mod[] }>();
   const bestNonUniqueByKey = new Map<string, { mag: number; mod: Mod }>();
 
-  for (const slot of CHARM_SLOTS) {
+  for (const { slot, item } of collectEquippedPoe2Charms(build)) {
     if (activeSlots.length >= charmLimit) break;
     if (!build.activeFlaskSlots?.[slot]) continue;
-    const itemId = build.equipped[slot];
-    if (!itemId) continue;
-    const item = build.items[itemId];
-    if (!item) continue;
 
     const baseName = resolvePoe2CharmBaseName(item);
     const localEffectPct = extractLocalCharmEffectPct(item);
@@ -1237,6 +1245,8 @@ export interface ExtraSocketedEquipmentEntry {
   slot: string;
   item: Item;
   effectMult: number;
+  /** Parent equipment slot of a PoE 2 socketed jewel. */
+  parentSlot?: string;
 }
 
 /**
@@ -1307,14 +1317,14 @@ export function collectExtraSocketedEquipment(build: Build): ExtraSocketedEquipm
           parentItem.sockets ||
           parentItem.rawText?.match(/^Sockets:\s*(.+)$/im)?.[1] ||
           '';
-        if (socketStr) {
-          const jewelSocketCount = (socketStr.match(/J/gi) ?? []).length;
+        if (socketStr || parentItem.jewelSocketCount !== undefined) {
+          const jewelSocketCount = parentItem.jewelSocketCount ?? (socketStr.match(/J/gi) ?? []).length;
           if (socketIdx > jewelSocketCount) continue;
         }
       }
       const effectPct = extractSocketedAbyssalJewelEffectPct(parentItem);
       const effectMult = 1 + effectPct / 100;
-      result.push({ slot, item, effectMult });
+      result.push({ slot, item, effectMult, parentSlot });
     }
   }
 
