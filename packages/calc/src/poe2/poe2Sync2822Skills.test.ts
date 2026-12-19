@@ -614,12 +614,102 @@ describe('PoE 2 support-granted skills', () => {
     const base = run('');
     const single100 = run('+100% of Armour also applies to Elemental Damage');
     const stacked150 = run('+100% of Armour also applies to Elemental Damage\n+50% of Armour also applies to Elemental Damage');
-    expect(single100.maxEleHitTaken).toBeGreaterThan(base.maxEleHitTaken);
-    expect(stacked150.maxEleHitTaken).toBeGreaterThan(single100.maxEleHitTaken);
-    // Single 100% must NOT equal doubled 200% (which would exceed stacked 150%!)
     const double200 = run('+200% of Armour also applies to Elemental Damage');
-    expect(single100.maxEleHitTaken).toBeLessThan(stacked150.maxEleHitTaken);
-    expect(stacked150.maxEleHitTaken).toBeLessThan(double200.maxEleHitTaken);
+    // Exact max elemental hit values (43 / 193 / 231 / 263) catch double-counting (which inflated 100% to 263).
+    expect(base.maxEleHitTaken).toBe(43);
+    expect(single100.maxEleHitTaken).toBe(193);
+    expect(stacked150.maxEleHitTaken).toBe(231);
+    expect(double200.maxEleHitTaken).toBe(263);
+  });
+
+  it('applies generic elemental armour to Infernal Step self-hit matching LuaJIT (300 / 165 / 132)', () => {
+    const run = (eleArmourPct: number, flames?: number) => {
+      const build = createEmptyBuild('poe2');
+      build.tree.allocatedNodeIds = [];
+      build.items = {
+        sword: {
+          id: 'sword',
+          rarity: 'UNIQUE',
+          name: "Oro's Sacrifice",
+          baseName: 'Twilight Longsword',
+          slotType: 'Weapon 1',
+          quality: 0,
+          implicits: [],
+          explicits: [],
+          weaponStats: { weaponType: 'Sword', twoHanded: true, physicalMin: 0, physicalMax: 0, fireMin: 251, fireMax: 371, attacksPerSecond: 1.5, critChance: 5 },
+        },
+      };
+      build.equipped = { 'Weapon 1': 'sword' };
+      build.skills = [{
+        id: 'main',
+        label: 'Infernal Step',
+        enabled: true,
+        gems: [{ instanceId: 'step', gemId: 'poe2_infernalstep', level: 13, quality: 0, enabled: true }],
+      }];
+      build.mainSkillGroupId = 'main';
+      build.config = {
+        ...build.config,
+        customMods: [
+          '+10000 to Armour',
+          '+150% to Fire Resistance',
+          ...(eleArmourPct > 0 ? [`+${eleArmourPct}% of Armour also applies to Elemental Damage`] : []),
+        ].join('\n'),
+        rawInputs: flames === undefined ? {} : { multiplierSacrificialFlame: flames },
+      };
+      return calculateBuild(build).offence;
+    };
+    // Omitted and explicit-0 flames both fall back to upstream defaultPlaceholderState = 3 (1200 raw Fire)
+    expect(run(0).selfHitDamageTaken).toBe(300);
+    expect(run(0, 0).selfHitDamageTaken).toBe(300);
+    expect(run(0, 3).selfHitDamageTaken).toBe(300);
+    expect(run(100, 3).selfHitDamageTaken).toBe(165);
+    expect(run(150, 3).selfHitDamageTaken).toBe(132);
+  });
+
+  it('honors upstream ConfigTab defaults for Leviathan Scales (10 vs explicit 0) and Dark Whispers (10 vs explicit 0)', () => {
+    const runScales = (scales?: number) => {
+      const build = createEmptyBuild('poe2');
+      build.tree.allocatedNodeIds = [];
+      build.items = {};
+      build.equipped = {};
+      build.skills = [{ id: 'main', label: 'Spark', enabled: true, gems: [{ instanceId: 's', gemId: 'poe2_spark', level: 20, quality: 0, enabled: true }] }];
+      build.mainSkillGroupId = 'main';
+      build.config = {
+        ...build.config,
+        customMods: '+10000 to Armour\nGain 1 Leviathan Scale every 4 seconds',
+        rawInputs: scales === undefined ? {} : { multiplierLeviathanScale: scales },
+      };
+      return calculateBuild(build).defence;
+    };
+    const defaultTen = runScales(undefined);
+    const explicitTwo = runScales(2);
+    const explicitZero = runScales(0);
+    expect(defaultTen.armour).toBe(14000);
+    expect(explicitTwo.armour).toBe(10800);
+    expect(explicitZero.armour).toBe(10000);
+
+    const runWhispers = (whispers?: number) => {
+      const build = createEmptyBuild('poe2');
+      build.tree.allocatedNodeIds = [];
+      build.items = {};
+      build.equipped = {};
+      build.skills = [
+        { id: 'main', label: 'Spark', enabled: true, gems: [{ instanceId: 's', gemId: 'poe2_spark', level: 20, quality: 0, enabled: true }] },
+        { id: 'curse', label: 'Elemental Weakness', enabled: true, gems: [{ instanceId: 'c', gemId: 'poe2_elementalweakness', level: 20, quality: 0, enabled: true }] },
+      ];
+      build.mainSkillGroupId = 'main';
+      build.config = {
+        ...build.config,
+        enemyIsBoss: 'None',
+        enemyLightningResist: 50,
+        customMods: 'Gain 1 Dark Whisper every second there is a Cursed enemy in your Presence',
+        rawInputs: whispers === undefined ? {} : { multiplierDarkWhisper: whispers },
+      };
+      return calculateBuild(build).offence.averageHit;
+    };
+    const whisperDefault = runWhispers(undefined);
+    const whisperZero = runWhispers(0);
+    expect(whisperDefault).toBeGreaterThan(whisperZero);
   });
 
   it('reflects upstream #2876 updates on Igniferis and Atsak\'s Sight in poe2-uniques.json', () => {

@@ -1251,7 +1251,7 @@ export function analyzeConfigRelevance(
     id: 'multiplierCurrentLifePercentage', section: 'buffsAndAilments', game: 'poe2',
     labelEn: 'Current Life %', labelZhCn: '当前生命百分比 (%)', labelZhTw: '當前生命百分比 (%)',
     keywords: ['blood nova', 'sevira', 'current life', '鲜血新星', '塞维拉', '瑟薇拉', '当前生命'],
-    mechanicallyRelevant: /blood\s*nova|sevira|鲜血新星|鮮血新星|塞维拉|瑟薇拉/.test(sig.corpus),
+    mechanicallyRelevant: /blood\s*nova|sevira'?s\s*devotion|鲜血新星|鮮血新星|塞维拉的虔诚|瑟薇拉的虔誠/.test(sig.corpus),
     isCustomized: raw.multiplierCurrentLifePercentage !== undefined && Number(raw.multiplierCurrentLifePercentage) !== 100,
   });
   pushControl({
@@ -1291,19 +1291,20 @@ export function analyzeConfigRelevance(
     mechanicallyRelevant: /dark\s*whisper|暗影低语|暗影低語/.test(sig.corpus),
     isCustomized: Number(raw.multiplierDarkWhisper ?? 0) > 0,
   });
-  const hasUhtredFlaskWindow = /uhtred|past\s*8\s*seconds|乌崔德|烏特雷/.test(sig.corpus);
+  const hasUsedLifeFlask8s = /uhtred'?s\s*rite|used\s+a?\s*life\s+flask\s+in\s+(?:the\s+)?past\s+8\s+seconds|乌崔德的仪式|烏特雷的儀式|过去\s*8\s*秒内使用过生命药剂|過去\s*8\s*秒內使用過生命藥劑/.test(sig.corpus);
+  const hasUsedManaFlask8s = /uhtred'?s\s*rite|used\s+a?\s*mana\s+flask\s+in\s+(?:the\s+)?past\s+8\s+seconds|乌崔德的仪式|烏特雷的儀式|过去\s*8\s*秒内使用过魔力药剂|過去\s*8\s*秒內使用過魔力藥劑/.test(sig.corpus);
   pushControl({
     id: 'conditionUsedLifeFlaskInPast8Sec', section: 'buffsAndAilments', game: 'poe2',
     labelEn: 'Used Life Flask in past 8s', labelZhCn: '过去 8 秒内使用过生命药剂', labelZhTw: '過去 8 秒內使用過生命藥劑',
     keywords: ['life flask', '8 seconds', 'uhtred', '生命药剂', '生命藥劑'],
-    mechanicallyRelevant: hasUhtredFlaskWindow,
+    mechanicallyRelevant: hasUsedLifeFlask8s,
     isCustomized: Boolean(raw.conditionUsedLifeFlaskInPast8Sec),
   });
   pushControl({
     id: 'conditionUsedManaFlaskInPast8Sec', section: 'buffsAndAilments', game: 'poe2',
     labelEn: 'Used Mana Flask in past 8s', labelZhCn: '过去 8 秒内使用过魔力药剂', labelZhTw: '過去 8 秒內使用過魔力藥劑',
     keywords: ['mana flask', '8 seconds', 'uhtred', '魔力药剂', '魔力藥劑'],
-    mechanicallyRelevant: hasUhtredFlaskWindow,
+    mechanicallyRelevant: hasUsedManaFlask8s,
     isCustomized: Boolean(raw.conditionUsedManaFlaskInPast8Sec),
   });
   pushControl({

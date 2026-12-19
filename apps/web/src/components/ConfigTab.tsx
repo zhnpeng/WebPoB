@@ -1716,18 +1716,32 @@ export function ConfigTab() {
             {build.game === 'poe2' && isVisible('monsterPower') && (
               <label className="flex min-w-0 items-center justify-between gap-2">
                 <span className="min-w-0 break-words">{uiText(locale, '怪物强度', 'Monster Power', '怪物強度')}</span>
-                <input type="number" min={0} max={100} step={1} data-testid="config-monsterPower"
-                  value={raw.monsterPower !== undefined ? nonNegativeInteger(raw.monsterPower) : 20}
-                  onChange={e => setRawNum('monsterPower', nonNegativeInteger(e.target.value))}
+                <input type="number" min={1} max={100} step={1} data-testid="config-monsterPower"
+                  placeholder="20"
+                  value={raw.monsterPower !== undefined && Number(raw.monsterPower) > 0 ? nonNegativeInteger(raw.monsterPower) : ''}
+                  onChange={e => {
+                    const next = { ...raw };
+                    const parsed = nonNegativeInteger(e.target.value);
+                    if (e.target.value === '' || parsed <= 0) delete next.monsterPower;
+                    else next.monsterPower = parsed;
+                    updateConfig({ rawInputs: next });
+                  }}
                   className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
               </label>
             )}
             {build.game === 'poe2' && isVisible('multiplierSacrificialFlame') && (
               <label className="flex min-w-0 items-center justify-between gap-2">
                 <span className="min-w-0 break-words">{uiText(locale, '献祭之焰层数', '# of Sacrificial Flames', '獻祭之焰層數')}</span>
-                <input type="number" min={0} max={50} step={1} data-testid="config-multiplierSacrificialFlame"
-                  value={nonNegativeInteger(raw.multiplierSacrificialFlame ?? 0)}
-                  onChange={e => setRawNum('multiplierSacrificialFlame', nonNegativeInteger(e.target.value))}
+                <input type="number" min={1} max={50} step={1} data-testid="config-multiplierSacrificialFlame"
+                  placeholder="3"
+                  value={raw.multiplierSacrificialFlame !== undefined && Number(raw.multiplierSacrificialFlame) > 0 ? nonNegativeInteger(raw.multiplierSacrificialFlame) : ''}
+                  onChange={e => {
+                    const next = { ...raw };
+                    const parsed = nonNegativeInteger(e.target.value);
+                    if (e.target.value === '' || parsed <= 0) delete next.multiplierSacrificialFlame;
+                    else next.multiplierSacrificialFlame = parsed;
+                    updateConfig({ rawInputs: next });
+                  }}
                   className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
               </label>
             )}
@@ -1735,8 +1749,14 @@ export function ConfigTab() {
               <label className="flex min-w-0 items-center justify-between gap-2">
                 <span className="min-w-0 break-words">{uiText(locale, '利维坦鳞片层数', '# of Leviathan Scales', '利維坦鱗片層數')}</span>
                 <input type="number" min={0} max={10} step={1} data-testid="config-multiplierLeviathanScale"
-                  value={Math.min(10, nonNegativeInteger(raw.multiplierLeviathanScale ?? 0))}
-                  onChange={e => setRawNum('multiplierLeviathanScale', Math.min(10, nonNegativeInteger(e.target.value)))}
+                  placeholder="10"
+                  value={raw.multiplierLeviathanScale !== undefined ? Math.min(10, nonNegativeInteger(raw.multiplierLeviathanScale)) : ''}
+                  onChange={e => {
+                    const next = { ...raw };
+                    if (e.target.value === '') delete next.multiplierLeviathanScale;
+                    else next.multiplierLeviathanScale = Math.min(10, nonNegativeInteger(e.target.value));
+                    updateConfig({ rawInputs: next });
+                  }}
                   className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
               </label>
             )}
@@ -1744,8 +1764,14 @@ export function ConfigTab() {
               <label className="flex min-w-0 items-center justify-between gap-2">
                 <span className="min-w-0 break-words">{uiText(locale, '暗影低语层数', '# of Dark Whispers', '暗影低語層數')}</span>
                 <input type="number" min={0} max={10} step={1} data-testid="config-multiplierDarkWhisper"
-                  value={Math.min(10, nonNegativeInteger(raw.multiplierDarkWhisper ?? 0))}
-                  onChange={e => setRawNum('multiplierDarkWhisper', Math.min(10, nonNegativeInteger(e.target.value)))}
+                  placeholder="10"
+                  value={raw.multiplierDarkWhisper !== undefined ? Math.min(10, nonNegativeInteger(raw.multiplierDarkWhisper)) : ''}
+                  onChange={e => {
+                    const next = { ...raw };
+                    if (e.target.value === '') delete next.multiplierDarkWhisper;
+                    else next.multiplierDarkWhisper = Math.min(10, nonNegativeInteger(e.target.value));
+                    updateConfig({ rawInputs: next });
+                  }}
                   className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
               </label>
             )}
@@ -1771,7 +1797,7 @@ export function ConfigTab() {
               <label className="flex min-w-0 items-center justify-between gap-2">
                 <span className="min-w-0 break-words">{uiText(locale, '过去 4 秒重装弩矢数（覆写）', '# Bolts reloaded past 4s', '過去 4 秒裝填弩箭數（覆寫）')}</span>
                 <input type="number" min={0} step={1} data-testid="config-multiplierBoltsReloadedPer4Seconds"
-                  placeholder="auto"
+                  placeholder={uiText(locale, '自动', 'auto', '自動')}
                   value={raw.multiplierBoltsReloadedPer4Seconds !== undefined ? nonNegativeInteger(raw.multiplierBoltsReloadedPer4Seconds) : ''}
                   onChange={e => {
                     const next = { ...raw };
@@ -1786,7 +1812,7 @@ export function ConfigTab() {
               <label className="flex min-w-0 items-center justify-between gap-2">
                 <span className="min-w-0 break-words">{uiText(locale, '过去 8 秒重装弩矢数（覆写）', '# Bolts reloaded past 8s', '過去 8 秒裝填弩箭數（覆寫）')}</span>
                 <input type="number" min={0} step={1} data-testid="config-multiplierBoltsReloadedPer8Seconds"
-                  placeholder="auto"
+                  placeholder={uiText(locale, '自动', 'auto', '自動')}
                   value={raw.multiplierBoltsReloadedPer8Seconds !== undefined ? nonNegativeInteger(raw.multiplierBoltsReloadedPer8Seconds) : ''}
                   onChange={e => {
                     const next = { ...raw };

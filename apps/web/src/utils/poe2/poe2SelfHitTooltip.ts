@@ -1,4 +1,4 @@
-import type { Locale } from '@webpob/i18n';
+import type { Locale } from '@webpob/core';
 
 const DAMAGE_TYPE_LABELS: Record<string, { zh: string; zhTw: string }> = {
   Fire: { zh: '火焰', zhTw: '火焰' },
@@ -15,7 +15,7 @@ export function formatPoe2SelfHitTooltip(lines: readonly string[] | undefined, l
   const isTw = locale === 'zh-TW';
   return lines
     .map((line) => {
-      const header = line.match(/^([\d.]+)\s+Fire\s+×\s+(\d+)\s+Sacrificial Flames\s+=\s+([\d.]+)\s+Fire$/);
+      const header = line.match(/^([\d.]+)\s+Fire\s+×\s+([\d.]+)\s+Sacrificial Flames\s+=\s+([\d.]+)\s+Fire$/);
       if (header) {
         return isTw
           ? `${header[1]} 火焰 × ${header[2]} 層獻祭之焰 = ${header[3]} 火焰傷害`

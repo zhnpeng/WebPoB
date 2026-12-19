@@ -12317,7 +12317,9 @@ describe('PoE 2 structured passive version mechanism and historical LuaJIT parit
       ...severedBuild,
       config: { ...severedBuild.config, ...zeroResCfg, useFrenzyCharges: true, frenzyCharges: 3 },
     });
-    expect(zeroResBridgedFrenzy.offence.averageHit / zeroResBridgedPlain.offence.averageHit).toBeCloseTo(1.45, 2);
+    // 3 Frenzy Charges grant +45% Extra Elemental from the 3 Sisters AND +20% more average hit damage
+    // from Eviscerate's 9-strike preDamageFunc scaling (upstream Data/Skills/act_str.lua:24731-24739): 1.45 * 1.20 = 1.74
+    expect(zeroResBridgedFrenzy.offence.averageHit / zeroResBridgedPlain.offence.averageHit).toBeCloseTo(1.45 * 1.2, 2);
     // Severed drops both the +45% Extra Elemental from the 3 Sisters AND 48549's +20% Shock magnitude (20% -> 24% Shock => 1.24/1.20)
     expect(zeroResBridgedFrenzy.offence.averageHit / zeroResSeveredFrenzy.offence.averageHit).toBeCloseTo(1.45 * (1.24 / 1.2), 2);
 

@@ -1,4 +1,5 @@
-import { getRuleset, type Build, type BuildConfig, type CalcDefenceOutput, type DamageType, type GemLevelStats } from '@webpob/core';
+import type { Build, BuildConfig, CalcDefenceOutput, DamageType, GemLevelStats } from '@webpob/core';
+import { getRuleset } from '@webpob/data';
 import type { ModDB } from '../modDb.js';
 
 const DAMAGE_TYPES: readonly DamageType[] = ['Physical', 'Lightning', 'Cold', 'Fire', 'Chaos'];
@@ -105,8 +106,15 @@ export function computePoe2SacrificialFlameHit(
     const baseReduction = db.flag(`SelfIgnoreBase${type}DamageReduction`) ? 0
       : db.sum('BASE', [`${type}DamageReduction`, `Base${type}DamageReduction`,
         ...(elemental ? ['ElementalDamageReduction'] : [])]);
-    const applies = (pool: string) => db.flag(`${pool}DoesNotApplyTo${type}DamageTaken`) ? 0
-      : db.sum('BASE', `${pool}AppliesTo${type}DamageTaken`) / 100;
+    const applies = (pool: string) => {
+      if (db.flag(`${pool}DoesNotApplyTo${type}DamageTaken`)) return 0;
+      const typeSpecific = db.sum('BASE', `${pool}AppliesTo${type}DamageTaken`);
+      const eleGeneric =
+        pool === 'Armour' && elemental
+          ? db.sum('BASE', ['ArmourAppliesToEle', 'ArmourAppliesToElementalPct'])
+          : 0;
+      return (typeSpecific + eleGeneric) / 100;
+    };
     const armour = defence.armour * applies('Armour') * (defence.armourDefendPct ?? 100) / 100 +
       defence.evasion * applies('Evasion') + defence.energyShield * applies('EnergyShield');
     const armourReduction = armour > 0
@@ -141,12 +149,23 @@ function poe2ConfigCount(cfg: BuildConfig, key: string): number | undefined {
   const raw = poe2ConfigInput(cfg, key);
   if (typeof raw !== 'number' && !(typeof raw === 'string' && raw.trim())) return undefined;
   const number = Number(raw);
-  return Number.isFinite(number) ? Math.max(0, number) : undefined;
+  return Number.isFinite(number) ? Math.max(0, Math.floor(number)) : undefined;
+}
+
+/** Upstream ConfigTab.lua:1243-1247: `count` treats omitted or 0 as placeholder; `countAllowZero` preserves explicit 0. */
+function poe2ResolvedCount(cfg: BuildConfig, key: string, defaultPlaceholder: number, allowZero: boolean): number {
+  const configured = poe2ConfigCount(cfg, key);
+  if (configured === undefined) return defaultPlaceholder;
+  if (!allowZero && configured === 0) return defaultPlaceholder;
+  return configured;
 }
 
 export function primePoe2DarkWhispers(cfg: BuildConfig, db: ModDB): void {
-  const whispers = poe2ConfigCount(cfg, 'multiplierDarkWhisper');
-  if (!whispers) return;
+  if (db.flag('Condition:CanGainDarkWhispers')) {
+    db.setCondition('CanGainDarkWhispers', true);
+  }
+  const whispers = poe2ResolvedCount(cfg, 'multiplierDarkWhisper', 10, true);
+  if (whispers <= 0) return;
   db.addMod({
     name: 'CurseEffect',
     type: 'INC',
@@ -182,21 +201,30 @@ export function primePoe2SkillConfig(input: {
   }
 
   // Meta energy reads BASE directly. Corrupted Blood also respects OVERRIDE.
-  const power = count('monsterPower');
+  // Upstream ConfigOptions.lua:727 uses type="count", defaultPlaceholderState=20 (0 or omitted -> 20).
+  const rawPower = poe2ConfigCount(cfg, 'monsterPower');
+  const power = poe2ResolvedCount(cfg, 'monsterPower', 20, false);
   db.addMod({
     ...config,
     name: 'MonsterPower',
     type: 'BASE',
-    value: power ?? 20,
-    source: power === undefined ? 'PoE2 default' : 'Config',
+    value: power,
+    source: rawPower && rawPower > 0 ? 'Config' : 'PoE2 default',
   });
-  if (power !== undefined) db.addMod({ ...config, name: 'MonsterPower', type: 'OVERRIDE', value: power });
-  for (const name of ['SacrificialFlame', 'LeviathanScale']) {
-    const configured = count(`multiplier${name}`);
-    if (configured === undefined) continue;
-    const amount = name === 'SacrificialFlame' && !combat ? 0 : configured;
-    db.setMultiplier(name, amount);
-    db.addMod({ ...config, name: `Multiplier:${name}`, type: 'BASE', value: amount });
+  if (rawPower !== undefined && rawPower > 0) {
+    db.addMod({ ...config, name: 'MonsterPower', type: 'OVERRIDE', value: power });
+  }
+  // Upstream ConfigOptions.lua:846-854:
+  // - multiplierSacrificialFlame: type="count", defaultPlaceholderState=3 (Combat condition; 0 or omitted -> 3)
+  // - multiplierLeviathanScale: type="countAllowZero", defaultPlaceholderState=10 (omitted -> 10; explicit 0 -> 0)
+  const flames = combat ? poe2ResolvedCount(cfg, 'multiplierSacrificialFlame', 3, false) : 0;
+  db.setMultiplier('SacrificialFlame', flames);
+  db.addMod({ ...config, name: 'Multiplier:SacrificialFlame', type: 'BASE', value: flames });
+
+  const scales = poe2ResolvedCount(cfg, 'multiplierLeviathanScale', 10, true);
+  db.setMultiplier('LeviathanScale', scales);
+  if (scales > 0) {
+    db.addMod({ ...config, name: 'Multiplier:LeviathanScale', type: 'BASE', value: scales });
   }
   // Preserve the tagged modifier for conditions supplied later by the skill.
   if (!db.flag('Condition:CanGainDarkWhispers')) primePoe2DarkWhispers(cfg, db);

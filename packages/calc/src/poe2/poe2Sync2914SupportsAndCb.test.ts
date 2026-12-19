@@ -245,7 +245,8 @@ describe('PoE 2 per-application and self-hit mechanics', () => {
     expect(ten).toHaveProperty('corruptedBlood', 225);
     expect(twenty).toHaveProperty('corruptedBlood', 450);
     expect(offence('cry')).toHaveProperty('corruptedBlood', 450);
-    expect(offence('cry', [], { monsterPower: 0 })).toHaveProperty('corruptedBlood', 0);
+    // Upstream ConfigOptions.lua:727 uses type="count", defaultPlaceholderState=20 (0 falls back to 20 -> 22.5 * 20 = 450).
+    expect(offence('cry', [], { monsterPower: 0 })).toHaveProperty('corruptedBlood', 450);
     for (const monsterPower of [10, 20]) {
       expect(offence('blood', [], { monsterPower })).toHaveProperty('corruptedBlood', 22.5);
     }
@@ -266,21 +267,23 @@ describe('PoE 2 per-application and self-hit mechanics', () => {
   });
 
   it('Infernal Step accelerates only subsequent strikes and takes mitigated Fire damage per flame', () => {
-    const zero = calculateBuild(buildFor('infernal'));
+    const one = calculateBuild(buildFor('infernal', [], { multiplierSacrificialFlame: 1 }));
+    const defaultThree = calculateBuild(buildFor('infernal'));
     const build = buildFor('infernal', [], { multiplierSacrificialFlame: 3 });
     build.config.customMods += '\n+150% to Fire Resistance\n20% reduced Damage taken';
     const three = calculateBuild(build);
-    expect(zero.offence.speed).toBeCloseTo(2 * 2 / (1 + 1 / 2.13), 2);
+    expect(one.offence.speed).toBeCloseTo(2 * 5 / (1 + 4 / 2.13), 2);
+    expect(defaultThree.offence.speed).toBeCloseTo(2 * 11 / (1 + 10 / 2.13), 2);
     expect(three.offence.speed).toBeCloseTo(2 * 11 / (1 + 10 / 2.13), 2);
-    expect(three.offence.averageHit).toBe(zero.offence.averageHit);
-    expect(zero.offence).toHaveProperty('selfHitDamageTaken', 400 * (1 - zero.defence.fireResist / 100));
+    expect(three.offence.averageHit).toBe(one.offence.averageHit);
+    expect(one.offence).toHaveProperty('selfHitDamageTaken', 400 * (1 - one.defence.fireResist / 100));
     expect(three.defence.fireResist).toBe(75);
     expect(three.offence).toHaveProperty('selfHitDamageTaken', 400 * 3 * 0.25 * 0.8);
     expect(three.offence).toHaveProperty('selfHitBreakdown', expect.arrayContaining([expect.stringContaining('1200')]));
   });
 
   it('mitigates Fire damage taken as Cold with the player’s Cold resistance', () => {
-    const build = buildFor('infernal', ['shift']);
+    const build = buildFor('infernal', ['shift'], { multiplierSacrificialFlame: 1 });
     build.config.customMods += '\n+150% to Fire Resistance';
     const { offence: result, defence } = calculateBuild(build);
     expect(result).toHaveProperty('selfHitDamageTaken',
