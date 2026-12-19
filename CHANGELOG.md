@@ -1,3 +1,7 @@
+## v0.9.51 - 2026-12-19
+
+- Sync upstream PoB2 1871953..2e216b1: 1.0 passive tree & Weapon Masteries, Flicker Strike, 1.0 skills/supports/Corrupted Blood, 1.0 uniques/Wildwood Empowerments & 15% Light Stun
+
 ## v0.9.50 - 2026-12-19
 
 - Sync full PoE 2 1.0 Spectres & Companions catalog (609 monsters, 188 Beasts, 256 skills) with LuaJIT parity and trilingual picker modal
