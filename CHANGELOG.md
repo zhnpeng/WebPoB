@@ -1,3 +1,7 @@
+## v0.9.48 - 2026-12-19
+
+- Overhaul two-tier autosave & draft recovery durability, fix Maxroll PoE 2 planner history replay, and restore ascendancy hub connector lines
+
 ## v0.9.47 - 2026-12-18
 
 - Restore direct New Build button beside Saved Builds in desktop TopBar
