@@ -140,8 +140,9 @@ export function discoverGrantedSkills(
 ): GrantedSkillCandidate[] {
   const includeInactive = Boolean(opts?.includeInactive);
   const tree = getTreeForGame(build.game, build.tree.treeVersion);
+  const canonicalNodeId = (id: number) => build.game === 'poe2' ? resolveCanonicalPassiveNodeId(tree, id) : id;
   if (build.game === 'poe2') {
-    const canonicalIds = (ids: number[]) => [...new Set(ids.map(id => resolveCanonicalPassiveNodeId(tree, id)))];
+    const canonicalIds = (ids: number[]) => [...new Set(ids.map(canonicalNodeId))];
     build = { ...build, tree: { ...build.tree,
       allocatedNodeIds: canonicalIds(build.tree.allocatedNodeIds),
       weaponSet1NodeIds: canonicalIds(build.tree.weaponSet1NodeIds),
@@ -177,8 +178,13 @@ export function discoverGrantedSkills(
     sourceNodeId?: number,
   ): string | undefined => {
     for (const grp of build.skills) {
-      const sameSource = grp.source?.toLowerCase() === sourceTag.toLowerCase() ||
-        (build.game === 'poe2' && sourceNodeId === brewNodeId && isBrewSource(grp.source));
+      const source = grp.source?.trim();
+      let sameSource = source?.toLowerCase() === sourceTag.toLowerCase();
+      // PoB also identifies ascendancy grants by node ID, including legacy class-option IDs.
+      if (!sameSource && sourceNodeId !== undefined) {
+        const node = source?.match(/^(?:Tree|Node):(\d+)$/i);
+        sameSource = Boolean(node && canonicalNodeId(Number(node[1])) === canonicalNodeId(sourceNodeId));
+      }
       const sameSlot = slot !== undefined && grp.slot === slot;
       // One source can grant multiple skills; linking one must not hide the others.
       if (grp.gems.some((gi) => {

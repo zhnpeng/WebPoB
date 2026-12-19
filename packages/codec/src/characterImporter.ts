@@ -2,6 +2,7 @@ import type {
   Build,
   EquipmentSlotId,
   GameId,
+  GemDefinition,
   GemInstance,
   Item,
   ItemGrantedSkillRef,
@@ -10,6 +11,7 @@ import type {
   SkippedGemDiagnostic,
   WeaponSetId,
 } from '@webpob/core';
+import { isSlotActiveForWeaponSet } from '@webpob/core';
 import {
   createDefaultConfig,
   findGemByName,
@@ -873,6 +875,24 @@ export interface CharacterImportDiagnosticsResult {
   skippedGems: SkippedGemDiagnostic[];
 }
 
+function isNonDamagingBuffOrUtilityGem(def: GemDefinition): boolean {
+  if (def.isAuraOrBuff || /^(?:Parry|Raise Shield)$/i.test(def.name.en)) return true;
+  const types = [...def.tags, ...(def.skillTypes ?? [])];
+  const has = (pattern: RegExp) => types.some(type => pattern.test(type));
+  if (has(/^Minion$/i)) return false;
+  // Herald hits and Wind Dancer's triggered attack belong to a persistent buff.
+  if (has(/^Herald$/i) || (def.gemType === 'Buff' && has(/^Persistent$/i))) return true;
+  if (!has(/^(?:Buff|Persistent|OngoingSkill|HasReservation|Aura|Banner|Curse|Mark|Warcry|Guard)$/i)) return false;
+  if (has(/^(?:Attack|Hit|Damage|DamageOverTime|Projectile)$/i)) return false;
+  // Instant buffs such as PoE 1 Berserk and pure curses can have the Spell tag.
+  return !has(/^Spell$/i) || has(/^(?:Curse|Mark|Guard|Instant)$/i);
+}
+
+/** Shared by profile, OAuth and WeGame imports. Spectres can be flagged as auras due to Spirit reservation. */
+export function isImportedDamageSkill(def: GemDefinition): boolean {
+  return def.category === 'active' && (def.skillTypes?.includes('CreatesMinion') || !isNonDamagingBuffOrUtilityGem(def));
+}
+
 /**
  * Parses GGG and Tencent character-window JSON or a PoE 2 OAuth character response
  * into a complete WebPoB `Build` without requiring any server roundtrip.
@@ -1249,27 +1269,31 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
     throw new Error('Character JSON does not contain valid class, passive tree, equipment, jewel, or skill data.');
   }
 
-  // Pick largest non-aura skill group as main skill
-  let mainSkillGroupId = skills[0]?.id ?? '';
-  let bestScore = -1;
+  // Prefer a damaging group on the active set, then the largest set of links.
+  const activeWeaponSet = 1;
+  const stableKey = (group: SkillGroup) => `${group.gems[0]?.skillIdAttr ?? group.gems[0]?.gemId}|${group.slot ?? ''}|${group.weaponSets?.join(',') ?? ''}`;
+  let main: SkillGroup | undefined;
+  let bestPriority = -1;
   for (const sg of skills) {
-    const hasActiveNonAura = sg.gems.some((gi) => {
-      const def = gemsCatalog.find((g) => g.id === gi.gemId);
-      return def?.category === 'active' && !def.isAuraOrBuff;
-    });
-    const utility = /^(?:Parry|Raise Shield)$/i.test(gemsCatalog.find(g => g.id === sg.gems[0]?.gemId)?.name.en ?? '');
-    const score = (hasActiveNonAura && !utility ? 100 : 0) + sg.gems.length;
-    const stableKey = (group: SkillGroup) => `${group.gems[0]?.skillIdAttr ?? group.gems[0]?.gemId}|${group.slot ?? ''}|${group.weaponSets?.join(',') ?? ''}`;
-    const currentMain = skills.find(group => group.id === mainSkillGroupId);
-    if (score > bestScore || (score === bestScore && currentMain && stableKey(sg) < stableKey(currentMain))) {
-      bestScore = score;
-      mainSkillGroupId = sg.id;
+    // Profile items can contain multiple active gems. The selected index skips supports.
+    const actives = sg.gems.map(gi => gemsCatalog.find(g => g.id === gi.gemId))
+      .filter((def): def is GemDefinition => def?.category === 'active');
+    const damageIndex = actives.findIndex(isImportedDamageSkill);
+    if (!oauthCharacter && damageIndex > 0) sg.mainActiveSkillIndex = damageIndex + 1;
+    const active = sg.weaponSets?.includes(activeWeaponSet) ?? isSlotActiveForWeaponSet(sg.slot, activeWeaponSet, game);
+    const priority = (damageIndex >= 0 ? 2 : 0) + Number(active);
+    if (priority < bestPriority) continue;
+    if (!main || priority > bestPriority || sg.gems.length > main.gems.length ||
+        (sg.gems.length === main.gems.length && stableKey(sg) < stableKey(main))) {
+      bestPriority = priority;
+      main = sg;
     }
   }
+  let mainSkillGroupId = main?.id ?? '';
 
   // Fallback skill group if only passives JSON was provided
   if (skills.length === 0 && gemsCatalog.length > 0) {
-    const fallbackGem = gemsCatalog.find((g) => g.category === 'active' && !g.isAuraOrBuff) ?? gemsCatalog[0]!;
+    const fallbackGem = gemsCatalog.find(isImportedDamageSkill) ?? gemsCatalog[0]!;
     const sgId = 'ggg_sg_default';
     skills.push({
       id: sgId,
@@ -1304,7 +1328,7 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
     level,
     classId,
     ascendancyId,
-    activeWeaponSet: 1,
+    activeWeaponSet,
     bandit: 'None',
     tree: {
       title: `${buildName} Tree`,

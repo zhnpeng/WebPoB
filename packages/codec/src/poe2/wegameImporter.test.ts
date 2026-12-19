@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
+import type { Build } from '@webpob/core';
 import { getBaseItemStats, getClassesForGame, hydrateCompactTree, registerBaseItems, registerClassesData, registerGemsData, registerTreeData, setLatestTreeVersion } from '@webpob/data';
 import { normalizeStatLineToEn, toTraditionalZh } from '@webpob/i18n';
 import {
@@ -15,6 +16,7 @@ import {
   type WeGamePoe2Bundle,
 } from './wegameImporter.js';
 import { buildToPobXml, RemoteBuildFetchError, xmlToBuild } from '../pobCode.js';
+import { parseCharacterJsonToBuild } from '../characterImporter.js';
 import { formatItemToPobText, parseItemText } from '../itemParser.js';
 
 beforeAll(() => {
@@ -1344,6 +1346,93 @@ describe('fetchWeGamePoe2Build retry & bounded concurrency (WG_COMM_ERR_SEND)', 
     expect(jewel?.corrupted).toBe(true);
     expect(jewel?.implicits).toEqual(['+1% to all Elemental Resistances', '+10 to maximum Life']);
     expect(jewel?.explicits).toEqual(['12% increased Fire Damage']);
+  });
+});
+
+describe('main skill selection on character import (#42)', () => {
+  const mainGem = (build: Build) => build.skills.find(group => group.id === build.mainSkillGroupId)?.gems[0]?.gemId;
+  const supports = ['Brutality II', 'Close Combat I', 'Heft', 'Rapid Attacks I'].map(baseType => ({ baseType, support: true }));
+  const cannibalism = { baseType: 'Cannibalism II', support: true };
+
+  it('selects a five-link attack for Master at Arms even when the panel ranks Blood of the Arena first', () => {
+    const { build, skippedGems } = parseWeGamePoe2BuildWithDiagnostics({
+      roleInfo: { role: { class_name: 'Master at Arms', level: 95 } },
+      roleProfile: { skills: [{ name: 'blood_of_the_arena', total_dps: 100 }] },
+      skills: { skills: [
+        { inventoryId: 'AscendancySkills', baseType: 'Blood of the Arena', socketedItems: [cannibalism] },
+        { baseType: 'Berserk' },
+        { baseType: 'War Banner' },
+        { baseType: 'Engage', socketedItems: supports },
+        { baseType: 'Eviscerate', socketedItems: supports },
+      ] },
+    });
+    expect(skippedGems).toEqual([]);
+    expect(build).toMatchObject({ classId: 'Duelist', ascendancyId: 'Master at Arms' });
+    expect(build.skills.map(group => group.gems.length)).toEqual([2, 1, 1, 5, 5]);
+    expect(build.skills[0]!.gems[1]!.gemId).toBe('poe2_cannibalismsupporttwo');
+    expect(['poe2_engage', 'poe2_eviscerate']).toContain(mainGem(build));
+  });
+
+  it.each([
+    ['Blood of the Arena', 'Eviscerate', 'poe2_eviscerate'],
+    ['Sanguine Revelry', 'Engage', 'poe2_engage'],
+    ['Wind Dancer', 'Cyclone', 'poe2_cyclone'],
+    ['Herald of Ash', 'Gas Grenade', 'poe2_toxicgrenade'],
+    ['Withering Presence', 'Spark', 'poe2_spark'],
+    ['Blasphemy', 'Skeletal Arsonist', 'poe2_skeletalarsonist'],
+    ['Berserk', 'Raging Spirits', 'poe2_ragingspirits'],
+    ['Sanguine Revelry', 'Summon Spectre', 'poe2_summonspectre'],
+    ['War Banner', 'Spark', 'poe2_spark'],
+  ])('ranks supported %s below %s in WeGame, OAuth and socketed profile groups', (buff, skill, expected) => {
+    const skills = [{ baseType: buff, socketedItems: [cannibalism] }, { baseType: skill }];
+    const wegame = parseWeGamePoe2Build({ skills: { skills } });
+    const oauth = parseCharacterJsonToBuild({ game: 'poe2', itemsJson: { character: { skills } } });
+    const profile = parseCharacterJsonToBuild({ game: 'poe2', itemsJson: { items: [
+      { inventoryId: 'Helm', baseType: 'Chain Tiara', socketedItems: [{ baseType: buff }, cannibalism] },
+      { inventoryId: 'BodyArmour', baseType: 'Simple Robe', socketedItems: [{ baseType: skill }] },
+    ] } });
+    for (const build of [wegame, oauth, profile]) {
+      expect(build.skills.map(group => group.gems.length)).toEqual([2, 1]);
+      expect(mainGem(build)).toBe(expected);
+    }
+  });
+
+  it('keeps an offensive skill ahead of a supported defensive skill with panel DPS', () => {
+    const build = parseWeGamePoe2Build({
+      roleProfile: { skills: [{ name: 'parry', total_dps: 100 }] },
+      skills: { skills: [{ baseType: 'Parry', socketedItems: supports }, { baseType: 'Spark' }] },
+    });
+    expect(mainGem(build)).toBe('poe2_spark');
+  });
+
+  it('selects the damage gem when a profile item contains both a buff and an attack', () => {
+    const build = parseCharacterJsonToBuild({ game: 'poe2', itemsJson: { items: [{
+      inventoryId: 'BodyArmour', baseType: 'Simple Robe',
+      socketedItems: [{ baseType: 'Blood of the Arena' }, cannibalism, { baseType: 'Eviscerate' }],
+    }] } });
+    expect(build.skills[0]?.gems.map(gem => gem.gemId)).toEqual([
+      'poe2_bloodofthearena', 'poe2_cannibalismsupporttwo', 'poe2_eviscerate',
+    ]);
+    expect(build.skills[0]?.mainActiveSkillIndex).toBe(2);
+  });
+
+  it.each([1, 3])('prefers a damage skill usable in Spirit-selected weapon set %i', set => {
+    const build = parseWeGamePoe2Build({
+      equipments: { equipments: [
+        { inventoryId: 'Weapon', baseType: 'Attuned Wand', grantedSkills: [{ values: [['Level 18 Spark', 0]] }] },
+        { inventoryId: 'Weapon3', baseType: 'Hardwood Spear', grantedSkills: [{ values: [['Level 18 Spear Throw', 0]] }] },
+        { inventoryId: 'Offhand3', baseType: 'Sceptre', properties: [{ name: 'Spirit', values: [['100', 0]] }] },
+      ] },
+      roleProfile: { skills: [{ name: set === 1 ? 'spear_throw' : 'spark', total_dps: 100 }] },
+      skills: { skills: [
+        { baseType: 'Spear Throw' }, { baseType: 'Spark' },
+        { baseType: 'Archmage', inventoryId: 'SkillSlots',
+          properties: [{ name: 'Reservation', values: [[set === 1 ? '50 Spirit' : '150 Spirit', 0]] }] },
+      ] },
+    });
+    expect(build.activeWeaponSet).toBe(set);
+    expect(build.skills.map(group => group.weaponSets)).toEqual([[3], [1], [1, 2, 3]]);
+    expect(mainGem(build)).toBe(set === 1 ? 'poe2_spark' : 'poe2_playerdefaultspearthrow');
   });
 });
 

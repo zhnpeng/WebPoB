@@ -32,6 +32,7 @@ import {
 } from '@webpob/data';
 import { normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
 import { buildItemViaCanonicalPipeline } from '../canonicalItemBuilder.js';
+import { isImportedDamageSkill } from '../characterImporter.js';
 import { parseCatalystQualityProperty } from '../itemParser.js';
 import { RemoteBuildFetchError } from '../pobCode.js';
 import {
@@ -1798,6 +1799,14 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     });
   }
 
+  // Select the set with the most Spirit when Set 1 cannot cover reservations.
+  const ws1SpiritTotal = 100 + sharedSpiritBonus + ws1SpiritBonus;
+  let activeWeaponSet: WeaponSetId = 1;
+  if (totalReservedSpirit > ws1SpiritTotal) {
+    if (ws2SpiritBonus > ws1SpiritBonus) activeWeaponSet = 2;
+    if (ws3SpiritBonus > Math.max(ws1SpiritBonus, ws2SpiritBonus)) activeWeaponSet = 3;
+  }
+
   // Build normalized lookup of WeGame roleProfile top DPS skills (sorted descending).
   // WeGame returns internal skill IDs such as `channelled_bloodied_blade` or `parry`;
   // index both the full slug and prefix-stripped variants so real active skills match reliably.
@@ -1818,12 +1827,16 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     if (stripped && stripped !== raw) registerProfileNorm(stripped, rank);
   });
 
-  // Pick best non-aura active skill group (prefer WeGame top-DPS match & most linked supports)
+  // Compare panel DPS and links only among equally usable main skills.
   let mainSkillGroupId = skills[0]?.id ?? '';
-  let bestScore = -1;
+  let bestPriority = -1;
+  let bestScore = -Infinity;
   for (const sg of skills) {
     const primaryDef = gemsCatalog.find((g) => g.id === sg.gems[0]?.gemId);
-    const isAttackOrSpell = Boolean(primaryDef && primaryDef.category === 'active' && !primaryDef.isAuraOrBuff);
+    const hasDamageSkill = primaryDef && isImportedDamageSkill(primaryDef);
+    const active = sg.weaponSets?.includes(activeWeaponSet) ?? true;
+    const priority = (hasDamageSkill ? 2 : 0) + Number(active);
+    if (priority < bestPriority) continue;
     let profileBonus = 0;
     for (const gemInst of sg.gems) {
       const def = gemsCatalog.find((g) => g.id === gemInst.gemId);
@@ -1847,26 +1860,26 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     const isUtilitySkill =
       Boolean(
         primaryDef &&
-          (primaryDef.tags.some((t) => /^(?:mark|curse|guard|warcry|travel|movement|meta|activeblock|activeblocking)$/i.test(t)) ||
-            /\b(?:mark|curse|barrage|blink|parry)\b/i.test(primaryDef.name.en)),
+          (primaryDef.tags.some((t) => /^(?:mark|curse|guard|warcry|travel|movement|meta|activeblock|active_?blocking)$/i.test(t)) ||
+            /\b(?:mark|curse|barrage|blink|parry|raise shield)\b/i.test(primaryDef.name.en)),
       );
     const primaryLevel = sg.gems[0]?.level ?? 20;
     const lowLevelUtilityPenalty = primaryLevel <= 5 ? -45 : 0;
     const score =
-      (isAttackOrSpell ? 100 : 0) +
       (isUtilitySkill ? -45 : 0) +
       (isMinion ? -15 : 0) +
       lowLevelUtilityPenalty +
       profileBonus +
       sg.gems.length * 10;
-    if (score > bestScore) {
+    if (priority > bestPriority || score > bestScore) {
+      bestPriority = priority;
       bestScore = score;
       mainSkillGroupId = sg.id;
     }
   }
 
   if (skills.length === 0 && gemsCatalog.length > 0) {
-    const fallbackGem = gemsCatalog.find((g) => g.category === 'active' && !g.isAuraOrBuff) ?? gemsCatalog[0]!;
+    const fallbackGem = gemsCatalog.find(isImportedDamageSkill) ?? gemsCatalog[0]!;
     skills.push({
       id: 'wg_sg_default',
       label: fallbackGem.name.zh || fallbackGem.name.en,
@@ -1953,14 +1966,6 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     ...resolveCharacterDefaultEnemyConfig(game, level),
     ...(allCustomMods.length > 0 ? { customMods: allCustomMods.join('\n') } : {}),
   };
-
-  // Select the set with the most Spirit when Set 1 cannot cover reservations.
-  const ws1SpiritTotal = 100 + sharedSpiritBonus + ws1SpiritBonus;
-  let activeWeaponSet: WeaponSetId = 1;
-  if (totalReservedSpirit > ws1SpiritTotal) {
-    if (ws2SpiritBonus > ws1SpiritBonus) activeWeaponSet = 2;
-    if (ws3SpiritBonus > Math.max(ws1SpiritBonus, ws2SpiritBonus)) activeWeaponSet = 3;
-  }
 
   const build: Build = {
     id: `wegame_${Date.now()}`,
