@@ -8164,6 +8164,45 @@ Small Passive Skills in Radius also grant 8% increased Spell Damage
 </PathOfBuilding2>`,
   },
   {
+    id: 'poe2_v1_timelost_small_effect_24',
+    title: 'PoE 2 1.0 — Time-Lost Sapphire with 24% increased effect of small passives',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 1.0 Time-Lost Sapphire"/>
+  <Tree activeSpec="1">
+    <Spec title="TimeLost10" treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447,4739,22419,18407,47555,53697,3041,19240,46358,30979,44733,1433,15782,46628,40377,46318,32964,34617,344,43893,55101,58016,26739,9654,14354,17386,34570,46213,48343,49123,49308,55625">
+      <Sockets>
+        <Socket nodeId="344" itemId="1"/>
+      </Sockets>
+    </Spec>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Spark">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Chrono Star
+Time-Lost Sapphire
+Radius: Medium
+Implicits: 0
+Upgrades Radius to Medium
+Notable Passive Skills in Radius also grant 6% faster start of Energy Shield Recharge
+Small Passive Skills in Radius also grant Add 1% of maximum Energy Shield to your Stun Threshold
+24% increased Effect of Small Passive Skills in Radius
+    </Item>
+    <ItemSet id="1"/>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
     id: 'poe2_v1_fists_of_stone_per_2_levels',
     title: 'PoE 2 1.0 — Fists of Stone 20% Quality @ Lv17 (per 2 player levels floored before quality)',
     game: 'poe2',

@@ -1104,9 +1104,26 @@ function resolveStatLineMinDecimals(line: string): number {
   return 0;
 }
 
+function radiusPassiveEffects(lines: readonly string[], game: GameId) {
+  let notableEffectPct = 0;
+  let smallEffectPct = 0;
+  for (const line of lines) {
+    const direct = line.match(/^(\d+)% (increased|reduced) Effect of (Small|Notable) Passive Skills in Radius$/i);
+    const match = direct ??
+      line.match(/^Upgraded (Small|Notable) Passive Skills in Radius: (\d+)% (increased|reduced) Effect$/i) ??
+      (game === 'poe1' ? line.match(/^(Small|Notable) Passive Skills in Radius have (\d+)% (increased|reduced) Effect$/i) : null);
+    if (!match) continue;
+    const [, amount, direction, kind] = direct ?? [null, match[2], match[3], match[1]];
+    const pct = direction?.toLowerCase() === 'reduced' ? -Number(amount) : Number(amount);
+    if (kind?.toLowerCase() === 'small') smallEffectPct += pct;
+    else notableEffectPct += pct;
+  }
+  return { notableEffectPct, smallEffectPct };
+}
+
 export function scaleStatLineNumeric(line: string, mult: number): string {
   if (mult === 1 || !Number.isFinite(mult)) return line;
-  if (/Effect of (?:Small|Notable) Passive Skills in Radius|(?:Small|Notable) Passive Skills in Radius(?: have|:) .*increased Effect/i.test(line)) return line;
+  if (/Effect of (?:Small|Notable) Passive Skills in Radius|(?:Small|Notable) Passive Skills in Radius(?: have|:) .*(?:increased|reduced) Effect/i.test(line)) return line;
   return line.replace(
     /([+-]?)(\d+(?:\.\d+)?)/g,
     (_full, sign: string, numStr: string, offset: number) => {
@@ -1883,7 +1900,7 @@ export function evaluateRadiusAndDistanceJewels(
       effectiveExplicits = scaled.explicits;
     }
     const allLines = joinWrappedJewelLines([...effectiveImplicits, ...effectiveExplicits], tree.game);
-    return { nodeId, jewel, socketNode, lowerName, allLines };
+    return { nodeId, jewel, socketNode, lowerName, allLines, ...radiusPassiveEffects(allLines, tree.game) };
   });
 
   // Grand Spectrum (PoE 1 & PoE 2): count active socketed Grand Spectrum jewels (capped at 3)
@@ -1933,42 +1950,23 @@ export function evaluateRadiusAndDistanceJewels(
         [...activeTreeNodes].map((id) => tree.nodes[id]).filter((node): node is PassiveNode => Boolean(node)),
       ) - 1) * 100
     : 0;
-  for (const { nodeId, jewel, socketNode, allLines } of preparedJewels) {
+  for (const { nodeId, jewel, socketNode, notableEffectPct, smallEffectPct } of preparedJewels) {
     if (!socketNode || isPoe2NoRadiusSocket(nodeId, jewel, tree.game)) continue;
-    let preNotEff = 0;
-    let preSmEff = 0;
-    for (const line of allLines) {
-      let m =
-        line.match(/^(\d+)% increased Effect of Notable Passive Skills in Radius$/i) ??
-        line.match(/^Upgraded Notable Passive Skills in Radius: (\d+)% increased Effect$/i) ??
-        (tree.game !== 'poe2' ? line.match(/^Notable Passive Skills in Radius have (\d+)% increased Effect$/i) : null);
-      if (m) {
-        preNotEff += Number(m[1]);
-        continue;
-      }
-      m =
-        line.match(/^(\d+)% increased Effect of Small Passive Skills in Radius$/i) ??
-        line.match(/^Upgraded Small Passive Skills in Radius: (\d+)% increased Effect$/i) ??
-        (tree.game !== 'poe2' ? line.match(/^Small Passive Skills in Radius have (\d+)% increased Effect$/i) : null);
-      if (m) {
-        preSmEff += Number(m[1]);
-      }
-    }
-    if (preNotEff <= 0 && preSmEff <= 0) continue;
+    if (notableEffectPct === 0 && smallEffectPct === 0) continue;
     const rLabel = resolveJewelRadiusLabel(jewel, tree.game);
     const rPx = getJewelRadiusPx(rLabel, tree.game, tree.version) * radiusScale(jewel);
     const rNodes = getAllocatedNodesInRadius(socketNode, tree, activeTreeNodes, rPx);
-    if (preNotEff > 0) {
+    if (notableEffectPct !== 0) {
       for (const n of rNodes) {
         if (n.kind === 'notable') {
-          notableEffectByNodeId.set(n.id, (notableEffectByNodeId.get(n.id) ?? 0) + preNotEff);
+          notableEffectByNodeId.set(n.id, (notableEffectByNodeId.get(n.id) ?? 0) + notableEffectPct);
         }
       }
     }
-    if (preSmEff > 0) {
+    if (smallEffectPct !== 0) {
       for (const n of rNodes) {
         if (n.kind === 'small' && (tree.game !== 'poe2' || !isPoe2AttributeTravelSmall(n))) {
-          smallEffectByNodeId.set(n.id, (smallEffectByNodeId.get(n.id) ?? 0) + preSmEff);
+          smallEffectByNodeId.set(n.id, (smallEffectByNodeId.get(n.id) ?? 0) + smallEffectPct);
         }
       }
     }
@@ -2040,7 +2038,7 @@ export function evaluateRadiusAndDistanceJewels(
     }
   }
 
-  for (const { nodeId, jewel, socketNode, lowerName, allLines } of preparedJewels) {
+  for (const { nodeId, jewel, socketNode, lowerName, allLines, notableEffectPct, smallEffectPct } of preparedJewels) {
 
     // --- A. Split Personality (BFS shortest-path distance scaling) ---
     let splitPctPerNode = 0;
@@ -2115,8 +2113,6 @@ export function evaluateRadiusAndDistanceJewels(
     const smallAlsoGrants: string[] = [];
     const attrAlsoGrants: string[] = [];
     const allAlsoGrants: string[] = [];
-    let notableEffectPct = 0;
-    let smallEffectPct = 0;
     let nonKeystoneEffectPct = 0;
     let disablesNotables = false;
     let disablesAllocatedSmalls = false;
@@ -2160,22 +2156,6 @@ export function evaluateRadiusAndDistanceJewels(
       m = line.match(/^Passive Skills in Radius also grant\s+(.+)$/i);
       if (m) {
         allAlsoGrants.push(normalizeStatLineToEn(m[1]!.trim()));
-        continue;
-      }
-      m =
-        line.match(/^(\d+)% increased Effect of Notable Passive Skills in Radius$/i) ??
-        line.match(/^Upgraded Notable Passive Skills in Radius: (\d+)% increased Effect$/i) ??
-        (tree.game !== 'poe2' ? line.match(/^Notable Passive Skills in Radius have (\d+)% increased Effect$/i) : null);
-      if (m) {
-        notableEffectPct += Number(m[1]);
-        continue;
-      }
-      m =
-        line.match(/^(\d+)% increased Effect of Small Passive Skills in Radius$/i) ??
-        line.match(/^Upgraded Small Passive Skills in Radius: (\d+)% increased Effect$/i) ??
-        (tree.game !== 'poe2' ? line.match(/^Small Passive Skills in Radius have (\d+)% increased Effect$/i) : null);
-      if (m) {
-        smallEffectPct += Number(m[1]);
         continue;
       }
       m = line.match(
@@ -2299,8 +2279,8 @@ export function evaluateRadiusAndDistanceJewels(
       smallAlsoGrants.length > 0 ||
       attrAlsoGrants.length > 0 ||
       allAlsoGrants.length > 0 ||
-      notableEffectPct > 0 ||
-      smallEffectPct > 0 ||
+      notableEffectPct !== 0 ||
+      smallEffectPct !== 0 ||
       nonKeystoneEffectPct > 0 ||
       disablesNotables ||
       disablesAllocatedSmalls ||
@@ -2343,8 +2323,8 @@ export function evaluateRadiusAndDistanceJewels(
       notableAlsoGrants.length > 0 ||
       smallAlsoGrants.length > 0 ||
       attrAlsoGrants.length > 0 ||
-      notableEffectPct > 0 ||
-      smallEffectPct > 0
+      notableEffectPct !== 0 ||
+      smallEffectPct !== 0
     ) {
       evaluatePoe2TimeLostJewel({
         nodeId,

@@ -135,19 +135,20 @@ export function resolvePoe2JewelRadiusLabel(jewel: Item): JewelRadiusLabel {
 
 function scaleStatLineDeltaLocal(line: string, totalMult: number, baseMult = 1): string | null {
   const combined = scaleStatLineNumeric(line, totalMult);
-  const baseNumbers = [...scaleStatLineNumeric(line, baseMult).matchAll(/([+-]?)(\d+(?:\.\d+)?)/g)];
+  const numberPattern = /[+-]?\d+(?:\.\d+)?/g;
+  const baseNumbers = scaleStatLineNumeric(line, baseMult).match(numberPattern) ?? [];
   let index = 0;
   let anyNonZero = false;
   const out = combined.replace(
-    /([+-]?)(\d+(?:\.\d+)?)/g,
-    (full, sign: string, numStr: string, offset: number) => {
-      const base = Number(baseNumbers[index++]![2]);
+    numberPattern,
+    (full, offset: number) => {
+      const base = Number(baseNumbers[index++]);
       if (/(?:\bper|\bfor every|\bfor each|\bin the past|\bat least)\s*$/i.test(combined.slice(0, offset))) {
         return full;
       }
-      const delta = Math.round((Number(numStr) - base) * 100) / 100;
+      const delta = Math.round((Number(full) - base) * 100) / 100;
       anyNonZero ||= delta !== 0;
-      return `${sign}${delta}`;
+      return delta >= 0 && /^[+-]/.test(full) ? `+${delta}` : String(delta);
     },
   );
   return anyNonZero ? out : null;
@@ -476,13 +477,13 @@ export function evaluatePoe2TimeLostJewel(params: Poe2TimeLostEvalParams): void 
   for (const grantLine of notableAlsoGrants) {
     for (const n of notables) {
       const effPct = notableEffectByNodeId.get(n.id) ?? 0;
-      lines.push(effPct > 0 ? scaleStatLineNumeric(grantLine, 1 + effPct / 100) : grantLine);
+      lines.push(scaleStatLineNumeric(grantLine, Math.max(0, 1 + effPct / 100)));
     }
   }
   for (const grantLine of smallAlsoGrants) {
     for (const n of smalls) {
       const effPct = (smallEffectByNodeId.get(n.id) ?? 0) + (n.ascendancyId ? 0 : globalSmallPassiveEffect);
-      lines.push(effPct > 0 ? scaleStatLineNumeric(grantLine, 1 + effPct / 100) : grantLine);
+      lines.push(scaleStatLineNumeric(grantLine, Math.max(0, 1 + effPct / 100)));
     }
   }
   for (const grantLine of attrAlsoGrants) {
@@ -495,7 +496,7 @@ export function evaluatePoe2TimeLostJewel(params: Poe2TimeLostEvalParams): void 
   if (lines.length > 0) addedStatLines.push({ source, lines });
 
   for (const [nodes, effectPct] of [[notables, notableEffectPct], [smalls, smallEffectPct]] as const) {
-    if (effectPct <= 0) continue;
+    if (effectPct === 0) continue;
     for (const n of nodes) {
       if (params.appliedNativeEffects?.has(n.id)) continue;
       params.appliedNativeEffects?.add(n.id);
@@ -503,7 +504,7 @@ export function evaluatePoe2TimeLostJewel(params: Poe2TimeLostEvalParams): void 
       const totalEffect = (n.kind === 'small' ? smallEffectByNodeId : notableEffectByNodeId).get(n.id) ?? effectPct;
       // The tree already includes global small effect; add the delta of the combined, once-truncated value.
       const deltas = n.stats.map(st => scaleStatLineDeltaLocal(
-        st, 1 + (global + totalEffect) / 100, 1 + global / 100,
+        st, Math.max(0, 1 + (global + totalEffect) / 100), 1 + global / 100,
       )).filter((delta): delta is string => Boolean(delta));
       if (deltas.length > 0) {
         addedStatLines.push({ source, lines: deltas, nodeId: n.id, isPreConquestEffectDelta: true });

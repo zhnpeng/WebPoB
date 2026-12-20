@@ -1212,7 +1212,7 @@ function inferLineMagnitudeTags(
   item: Item,
 ): { tagSet: Set<string>; unscalable: boolean; isEnchant: boolean; isRune: boolean } {
   const tagSet = new Set<string>();
-  let unscalable = /\s[-—]\s*Unscalable Value$/i.test(clean);
+  let unscalable = /\s[-–—]\s*(?:Unscalable Value|无法缩放的数值|無法縮放的數值|数值不可调整|數值不可調整)$/i.test(clean);
   let isEnchant = /\{enchant\}/i.test(rawLine);
   let isRune = /\{rune\}/i.test(rawLine);
 
