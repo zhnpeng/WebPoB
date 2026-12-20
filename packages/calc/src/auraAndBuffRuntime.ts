@@ -1134,8 +1134,12 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
   const poe2PersistentSupFamilyBest = new Map<string, { def: GemDefinition; effLevel: number; tier: number }>();
   const poe2OnHitSupportBuffs = new Map<string, { mod: CompiledGemMod; source: string }>();
   const collectPoe2OnHitSupportBuff = (def: GemDefinition, level: number, family: string) => {
-    for (const mod of resolveAuraLevelCompiledMods(def, level) ?? []) {
-      if (mod.target !== 'player') continue;
+    for (const compiled of resolveAuraLevelCompiledMods(def, level) ?? []) {
+      if (compiled.target !== 'player') continue;
+      // Older gem exports gate this buff on any recent crit.
+      const mod = family === 'blazing critical'
+        ? { ...compiled, flags: ModFlag.Attack, tags: [{ type: 'Condition' as const, var: 'BlazingCritical' }] }
+        : compiled;
       const key = JSON.stringify([family, mod.name, mod.type, mod.flags, mod.keywordFlags, mod.tags]);
       const previous = poe2OnHitSupportBuffs.get(key);
       if (!previous || Number(mod.value) > Number(previous.mod.value)) {
@@ -1194,7 +1198,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     const isInactiveWeaponContext = isInactiveWeaponSetGroup || isInactiveWeaponSlotGroup;
     // Blazing Critical's five-second attack buff can persist after a weapon swap,
     // provided the linked attack meets the source weapon set's weapon requirement.
-    if (build.game === 'poe2' && isInactiveWeaponContext && build.config.rawInputs?.conditionCritRecently) {
+    if (build.game === 'poe2' && isInactiveWeaponContext && playerDb.getEvalContext().conditions.BlazingCritical) {
       const sourceWeaponSet = resolvePoe2SkillGroupSourceWeaponSet(group, build.activeWeaponSet);
       for (const gem of group.gems) {
         const support = gem.enabled && gem.enableGlobal1 !== false ? lookupGem('poe2', gem.gemId) : undefined;
@@ -1485,7 +1489,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           if (supNameL === 'blazing critical' && !group.gems.some((active) => {
             if (!active.enabled || active.enableGlobal1 === false) return false;
             const def = lookupGem('poe2', active.gemId);
-            return def && def.category !== 'support' &&
+            return def && def.category !== 'support' && canSupportActiveSkill(supDef, def) &&
               spiritSkillAvailability(build, group, active, def, playerDb) !== 'weapon_requirement';
           })) continue;
           collectPoe2OnHitSupportBuff(supDef, effSupLevel, supNameL);

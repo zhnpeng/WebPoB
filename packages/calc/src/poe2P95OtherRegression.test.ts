@@ -46,10 +46,10 @@ describe('PoE 2 curse priority and added spell damage', () => {
     expect(afterMeleeHit).toBeGreaterThan(calculateBuild(build).offence.averageHit);
   });
 
-  it('retains Blazing Critical from the alternate set after a recent critical hit', () => {
+  it('retains Blazing Critical from the alternate set while its independent buff is enabled', () => {
     const build = xmlToBuild(snapshots.find(s => s.id === 'poe2_p95_other_twister_whirlwind_and_recent_hits')!.xml);
     const withBuff = calculateBuild(build).offence.damageByType.Fire.average;
-    build.config.rawInputs!.conditionCritRecently = false;
+    build.config.rawInputs!.conditionBlazingCritical = false;
     expect(withBuff).toBeGreaterThan(0);
     expect(calculateBuild(build).offence.damageByType.Fire.average).toBe(0);
   });
@@ -64,6 +64,7 @@ describe('PoE 2 curse priority and added spell damage', () => {
 
   it('suppresses Blazing Critical when its linked skill requires an unavailable weapon', () => {
     const build = xmlToBuild(snapshots.find(s => s.id === 'poe2_p95_other_blazing_critical_weapon_requirement')!.xml);
+    build.config.conditionBlazingCritical = true;
     expect(calculateBuild(build).offence.damageByType.Fire.average).toBe(0);
   });
 

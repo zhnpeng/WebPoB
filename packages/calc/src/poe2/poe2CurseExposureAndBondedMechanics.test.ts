@@ -2,6 +2,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { KeywordFlag, ModFlag, type Item } from '@webpob/core';
 import { createSamplePoe2Build, getTreeForGame, registerGemsData, registerTreeData } from '@webpob/data';
+import { runCalcSetup } from '../calcSetup.js';
 import { calculateBuild } from '../engine.js';
 import { resolveItemEffectiveStats } from '../localItem.js';
 import { ModDB } from '../modDb.js';
@@ -88,13 +89,18 @@ describe('PoE 2 offence mechanism regressions', () => {
     }
   });
 
-  it('counts a marked enemy as cursed for conditional passives', () => {
+  it('keeps Mark and Curse independent for conditional passives', () => {
     const build = spellBuild('wave8_hit_spell');
     const baseline = calculateBuild(build).offence.averageHit;
     build.config.customMods = '20% increased Damage against Cursed Enemies';
     expect(calculateBuild(build).offence.averageHit).toBe(baseline);
-    build.config.rawInputs = { conditionEnemyMarked: true };
-    expect(calculateBuild(build).offence.averageHit).toBeCloseTo(baseline * 1.2, 2);
+    for (const [marked, cursed] of [[true, false], [false, true], [true, true]] as const) {
+      build.config.rawInputs = { conditionEnemyMarked: marked, conditionEnemyCursed: cursed };
+      expect(calculateBuild(build).offence.averageHit).toBeCloseTo(baseline * (cursed ? 1.2 : 1), 2);
+      const conditions = runCalcSetup(build).auraEnemyDb.getEvalContext().conditions;
+      expect(conditions.Marked).toBe(marked);
+      expect(conditions.Cursed).toBe(cursed);
+    }
   });
 
   function withBlasphemy(curseId: string) {

@@ -1,3 +1,4 @@
+import { applyPoisonPart, itemPustule, poisonSecondary } from './poe2/poe2Sync2779Mechanics.js';
 import type { SkillGroup } from '@webpob/core';
 import type { SocketedGemBonusRule } from './gemBonus.js';
 import type { Poe2MetaGemResolution, ResolvedSkillPartStats } from './multiPartAndMetaRuntime.js';
@@ -485,6 +486,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
   for (const gemInst of mainGroup.gems) {
     if (!gemInst.enabled) continue;
     let def = getGemById(build.game, gemInst.gemId, build.tree.treeVersion);
+    if (!def && build.game === 'poe2') def = itemPustule(gemInst);
     if (!def && build.game === 'poe2' && /^poe2_.+ammoplayer$/i.test(gemInst.gemId)) {
       def = getGemById('poe2', gemInst.gemId.slice(5), build.tree.treeVersion);
     }
@@ -515,7 +517,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       (isExplicitQualityTarget ||
         (!isUnboundOrInvalidPoe2Summon &&
           (build.game === 'poe1' ||
-            !def.isAuraOrBuff ||
+            !def.isAuraOrBuff || def.id === 'poe2_plaguebearer' ||
             isDamagingMineSkill ||
             (martialArtistOption(build, 'hollowBellsTriggerDps') &&
               isMartialArtistSkill(def, 'poe2_hollowfocus', 'HollowFocusPlayer')) ||
@@ -551,7 +553,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
           supportCandidates.push({ gem: ssSupport, instance: gemInst, enabled: true });
         }
       }
-      const secondary = getPoe2SecondaryGrantedEffect(def, (id) => getGemById(build.game, id));
+      const secondary = poisonSecondary(def) ?? getPoe2SecondaryGrantedEffect(def, (id) => getGemById(build.game, id));
       if (secondary) {
         const secondaryInst = secondary.id === 'poe2_defaultunarmedattack'
           ? { ...gemInst, level: 1, quality: 0, fromItem: true }
@@ -1599,6 +1601,8 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
         const adjustedSupCmods =
           build.game === 'poe2'
             ? baseAdjustedSupCmods.filter((cm) => {
+                // These buffs belong to the global buff and companion collectors.
+                if (cm.target === 'player' && (def.id === 'poe2_blazingcriticalsupport' || def.id === 'poe2_loyaltysupport')) return false;
                 // Avoid double-applying target='player' support buffs (e.g. Ice Bite I/II) already propagated via applyAuraAndBuffSkills
                 if (
                   cm.target === 'player' &&
@@ -1883,6 +1887,9 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       activeSock.qualBonus,
       activeCmods,
     );
+    if (build.game === 'poe2') {
+      applyPoisonPart(build, activeDef, resolvedPartStats.partIndex, activeQuality, resolvedPartStats.skillData, skillDb, groupEnemyDb);
+    }
     const skillSrc = `Skill: ${activeDef.name.en}`;
     if (activeCmods && activeCmods.length > 0) {
       const lowerActive = activeDef.name.en.trim().toLowerCase();

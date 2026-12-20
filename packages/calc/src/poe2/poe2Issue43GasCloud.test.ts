@@ -78,7 +78,10 @@ describe('PoE 2 1.0 poison without a hit (#43)', () => {
     }
     const build = attack(id, 2, null);
     build.config.rawInputs = { multiplierPoisonOnEnemy: 1 };
-    expect(calculateBuild(build).offence).toMatchObject({ averageHit: 0, hitDps: 0, poisonDps: 0, totalDps: 0 });
+    const cloudDamage = calculateBuild(build).offence;
+    expect(cloudDamage).toMatchObject({ averageHit: 0, hitDps: 0, poisonStacksMax: 1, gasCloudPoison: true });
+    expect(cloudDamage.poisonDps).toBeGreaterThan(0);
+    expect(cloudDamage.totalDps).toBe(cloudDamage.poisonDps);
   });
 
   it('counts Gas Grenade itself in Full DPS alongside Cloud Of Vipers and Original Sin', () => {

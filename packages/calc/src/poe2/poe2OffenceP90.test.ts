@@ -125,7 +125,7 @@ describe('PoE 2 player offence parity mechanisms', () => {
     const build = buildFor('test_p90_slam');
     build.items.weapon = weapon('Mace');
     build.equipped['Weapon 1'] = 'weapon';
-    build.config.rawInputs = { conditionCritRecently: true };
+    build.config.rawInputs = { conditionBlazingCritical: true };
     build.skills.push({ id: 'buff', label: 'Buff', enabled: true,
       gems: [gem('poe2_frostbomb'), gem('poe2_blazingcriticalsupport')] });
     const once = calculateBuild(build).offence;

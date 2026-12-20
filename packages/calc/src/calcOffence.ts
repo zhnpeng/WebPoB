@@ -1,3 +1,4 @@
+import { novaId, plagueBearerRelease } from './poe2/poe2Sync2779Mechanics.js';
 import { applyModTagEval, evaluateModTags } from './modTagEval.js';
 import { resolvePoe2PersistentUndeadMinionTypes } from './minionOffenceEngine.js';
 import { curseTiming, curseTriggerRate, migratePoe2SkillLimits, slamAftershock, type CurseTiming } from './poe2/poe2Sync2535AftershockAndTriggers.js';
@@ -350,6 +351,7 @@ export function computeGroupOffence(
     ...(activeDef.skillData ?? {}),
     ...(activeLevelEntry?.skillData ?? {}),
     ...(usePartOverride && resolvedPartStats ? resolvedPartStats.skillData : {}),
+    ...(resolvedPartStats?.skillData.necroticPoison ? { necroticPoison: true } : {}),
   };
   const earthquakeAftershock = build.game === 'poe2' && activeDef.id === 'poe2_earthquake' &&
     resolvedPartStats?.partIndex === 2;
@@ -2657,6 +2659,15 @@ export function computeGroupOffence(
   let { speedExact, effCooldown, actionSpeedMult, hollowFormChannel, sustainedFocus, sustainedResonance,
     baseSkillCooldown, isTrapSkill, isMineSkill, triggerRate, triggerRateCap, speedBreakdownMeta } =
     crossbowCadence ?? resolveCadence(weaponBaseCrit, enemyCritBonus, hasDiamondShrine);
+  const release = activeDef.id === novaId ? plagueBearerRelease(skillDb, activeQuality, speedExact,
+    build.config.enemyArmour, ruleset.armourFormulaFactor, (1 + enemyGlobalDmgTakenInc / 100) * enemyGlobalDmgTakenMore,
+    damageByType, preMitigationHitByType) : undefined;
+  if (release) {
+    speedExact = release.speed;
+    totalAvgHit = damageByType.Physical.average;
+    effectiveCritMultiplier = doubleDamageMult = 1;
+    critChance = 0;
+  }
   const speed = Math.round(speedExact * 100) / 100;
 
   // Fist of War cooldown-uptime average multiplier (CalcOffence.lua:2812)
@@ -3405,6 +3416,14 @@ export function computeGroupOffence(
       damageByType,
       averageHit: Math.round(effectiveAvgHit * 100) / 100,
       speed: displaySpeed,
+      ...(build.game === 'poe2' ? {
+        ...release,
+        gasCloudPoison: Boolean(activeSkillData?.gasCloudPoison),
+        necroticPoison: Boolean(activeSkillData?.necroticPoison),
+        poisonStacksMax: dotResult.poison.maxStacks,
+        poisonDpsUnmitigated: dealNoDot ? 0 : dotResult.poison.unmitigatedDps,
+        areaOfEffectRadius: Math.floor((Number(activeSkillData?.radius ?? 0) + skillDb.sum('BASE', 'AreaOfEffect', flags, kwFlags)) * Math.sqrt(areaOfEffectMod)),
+      } : {}),
       critChance,
       preEffectiveCritChance: critHitResult.preEffectiveCritChance,
       critMultiplier,

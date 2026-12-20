@@ -1,3 +1,4 @@
+import { companionPool } from './poe2/poe2Sync2779Mechanics.js';
 import { evaluateAttributesTwoPass } from './modDb.js';
 import { normalizeEnemyStat } from './actorBusRuntime.js';
 import { evaluateSpiritReservations } from './poe2/spiritReservation.js';
@@ -1325,7 +1326,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     build.game === 'poe1'
       ? Math.max(0, Math.floor(wardEval.total))
       : Math.round(wardEval.total + poe2WardTotalExtra);
-  const spirit = ruleset.supportsSpirit && !db.flag('ZeroSpirit') ? Math.round(spiritEval.total) : 0;
+  const spirit = ruleset.supportsSpirit && !db.flag('ZeroSpirit') ? Math.max(0, Math.round(spiritEval.total)) : 0;
   const hasNightguard =
     build.game === 'poe2' && (db.flag('PlayerHasNightguard') || db.flag('NightguardAbsorbsDamage'));
   const nightguardPool = hasNightguard
@@ -2245,12 +2246,18 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     Number(cfg.rawInputs?.multiplierActiveShade ?? cfg.rawInputs?.activeShades ?? 0) > 0 ||
     hasShadeSkill
   );
+  const companion = build.game === 'poe2' ? companionPool(build, db, deflectChance) : undefined;
+  if (companion) {
+    db.setStat('CompanionAllyDamageMitigation', companion.companionAllyDamageMitigation);
+    db.setStat('TotalCompanionLife', companion.totalCompanionLife);
+    Object.assign(defence, companion);
+  }
   const nearestAllyTransferPct = build.game === 'poe2'
     ? (hasActiveShade ? db.sum('BASE', 'DamageTakenFromNearestShadeBeforeLife') : 0) +
-      db.sum('BASE', [
-        'DamageTakenFromNearestTotemBeforeLife',
-        'DamageTakenFromNearestCompanionBeforeLife',
-      ])
+      db.sum('BASE', 'DamageTakenFromNearestTotemBeforeLife') +
+      // A standalone nearest-ally stat has no resolved life pool. Preserve its
+      // legacy mitigation until a damageable companion supplies a finite pool.
+      (companion?.totalCompanionLife ? 0 : db.sum('BASE', 'DamageTakenFromNearestCompanionBeforeLife'))
     : 0;
   const nearestAllyTakenMult = build.game === 'poe2'
     ? 1 - clamp(nearestAllyTransferPct, 0, 90) / 100
@@ -2258,7 +2265,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const shiftDamage = (incoming: readonly number[]) =>
     types.map((_, j) => incoming.reduce((sum, hit, i) => sum + hit * conversion[i]![j]!, 0));
   const mitigate = (shifted: readonly number[], suppression: number, solvingMaxHit = false) => {
-    return shifted.map((hit, i) => {
+    const mitigated = shifted.map((hit, i) => {
       if (hit <= 0 || (i === 4 && chaosImmune)) return 0;
       const type = types[i]!;
       const elemental = i > 0 && i < 4;
@@ -2291,6 +2298,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       const guardMultiplier = i === 0 ? immortalCallPhysical : elemental ? immortalCallElemental : 1;
       return afterResist * (1 - Math.max(0, reduction - overwhelm)) * multiplier * suppression * guardMultiplier * windDancerTaken * nearestAllyTakenMult;
     });
+    if (!companion?.totalCompanionLife) return mitigated;
+    const total = mitigated.reduce((sum, damage) => sum + damage, 0);
+    const redirected = Math.min(companion.totalCompanionLife, total * companion.companionAllyDamageMitigation / 100);
+    return total > 0 ? mitigated.map(damage => damage * (1 - redirected / total)) : mitigated;
   };
   const taken = (incoming: readonly number[], suppression: number, solvingMaxHit = false) =>
     mitigate(shiftDamage(incoming), suppression, solvingMaxHit);

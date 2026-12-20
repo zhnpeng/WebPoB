@@ -75,6 +75,7 @@ Grand Spear
   <Config activeConfigSet="1"><ConfigSet id="1">
     <Input name="conditionHitMeleeRecently" boolean="true"/>
     <Input name="conditionCritRecently" boolean="true"/>
+    <Input name="conditionBlazingCritical" boolean="true"/>
     <Input name="whirlwindBuffFire" boolean="true"/>
     <Input name="customMods" string="30% increased Projectile Damage if you've dealt a Melee Hit in the past eight seconds
 20% increased Damage for each type of Elemental Ailment on Enemy"/>

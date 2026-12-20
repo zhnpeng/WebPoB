@@ -1,3 +1,4 @@
+import { itemPustule, poisonSecondary, poisonSpores } from './poe2Sync2779Mechanics.js';
 import { ModFlag, type CompiledGemMod, type GameId, type GemDefinition, type GemInstance, type GemLevelStats, type SkillGroup, type DamageType } from '@webpob/core';
 import { canSupportActiveSkill } from '../supportCompatibility.js';
 import { getPoe2SecondaryGrantedEffect, isPoe2MetaGemDefinition } from '../multiPartAndMetaRuntime.js';
@@ -60,6 +61,7 @@ const TWISTED_PACT_AMOUNT_BY_LEVEL = [
 ];
 
 const FALLBACK_SUPPORT_GRANTED_EFFECTS: Record<string, readonly string[]> = {
+  SupportPoisonSporesPlayer: ['TriggeredPoisonSporesPustulePlayer'],
   SupportBloodNovaPlayer: ['TriggeredBloodNovaPlayer'],
   SupportElementalDischargePlayer: ['TriggeredElementalDischargePlayer'],
   SupportCorruptingCryPlayer: ['TriggeredCorruptingCryPlayer'],
@@ -101,6 +103,7 @@ function barbsEffect(tier: 'I' | 'II' | 'III'): SupportEffectMetadata {
 /** Explicit secondary-effect contract from PoB2 Data/Skills/sup_*.lua.
  * IDs are opaque: FanTheFlamesPlayer is an attack despite lacking an Attack suffix. */
 const SUPPORT_EFFECTS: Record<string, SupportEffectMetadata> = {
+  TriggeredPoisonSporesPustulePlayer: poisonSpores,
   TriggeredBloodNovaPlayer: {
     customName: { en: 'Blood Nova', zh: '鲜血新星', zhTw: '鮮血新星' },
     supportContext: 'attack',
@@ -637,7 +640,7 @@ export function enumerateGroupActiveSkills(game: GameId, group: SkillGroup,
 ): GroupActiveSkill[] {
   const resolved = group.gems.filter(inst => inst.enabled).flatMap(inst => {
     const effectiveId = game === 'poe2' ? (resolveBoundPoe2SummonGemId(inst) ?? inst.gemId) : inst.gemId;
-    const def = lookup(effectiveId) ?? lookup(inst.gemId);
+    const def = lookup(effectiveId) ?? lookup(inst.gemId) ?? (game === 'poe2' ? itemPustule(inst) : undefined);
     return def ? [{ inst, def }] : [];
   });
   const actives: GroupActiveSkill[] = overrideActives
@@ -649,14 +652,14 @@ export function enumerateGroupActiveSkills(game: GameId, group: SkillGroup,
         if (isPoe2SpectreOrCompanionGemId(inst.gemId)) {
           return Boolean(resolvePoe2MinionProfile(inst, def.minionBase));
         }
-        return !def.isAuraOrBuff || Boolean(resolvePoe2MinionProfile(inst, def.minionBase));
+        return def.id === 'poe2_plaguebearer' || !def.isAuraOrBuff || Boolean(resolvePoe2MinionProfile(inst, def.minionBase));
       });
   if (game !== 'poe2') return actives;
   const out: GroupActiveSkill[] = overrideActives ? [...overrideActives] : [];
   if (!overrideActives) {
     for (const active of actives) {
       out.push(active);
-      const secondary = getPoe2SecondaryGrantedEffect(active.def, lookup);
+      const secondary = poisonSecondary(active.def) ?? getPoe2SecondaryGrantedEffect(active.def, lookup);
       if (secondary) out.push({ inst: secondary.id === 'poe2_defaultunarmedattack'
         ? { ...active.inst, level: 1, quality: 0, fromItem: true } : active.inst, def: secondary });
     }

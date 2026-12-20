@@ -321,8 +321,10 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
         playerDb.setCondition('EnemyMarked', true);
         return;
       }
-      enemyDb.setCondition('Cursed', true);
-      playerDb.setCondition('EnemyCursed', true);
+      if (!isMark || build.game === 'poe1') {
+        enemyDb.setCondition('Cursed', true);
+        playerDb.setCondition('EnemyCursed', true);
+      }
       if (isMark) {
         enemyDb.setCondition('Marked', true);
         playerDb.setCondition('EnemyMarked', true);

@@ -68,6 +68,7 @@ export interface AuthenticDotInput {
 }
 
 export interface PoisonDotBreakdown {
+  unmitigatedDps: number;
   chancePct: number;
   singleStackDps: number;
   effectiveStacks: number;
@@ -641,7 +642,11 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
       poisonFasterMult;
 
     let maxPoisonStacks: number;
-    if (cannotPoisonAlreadyPoisoned) {
+    const gasCloud = game === 'poe2' && skillData?.gasCloudPoison;
+    const necrotic = game === 'poe2' && skillData?.necroticPoison;
+    if (necrotic) {
+      maxPoisonStacks = Infinity;
+    } else if (gasCloud || cannotPoisonAlreadyPoisoned) {
       maxPoisonStacks = 1;
     } else if (game === 'poe2') {
       const overridePoe2Stacks = skillDb.override('PoisonStacks', flags, poisonKw);
@@ -675,6 +680,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
     }
 
     let singleStackPoisonDps = 0;
+    let unmitigatedStack = 0;
     let effectivePoisonStacks = 0;
 
     if (poisonChanceFrac > 0) {
@@ -700,7 +706,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
             )
           : 0;
       const uncappedStacks =
-        configPoisonStacks > 0
+        gasCloud ? 1 : !necrotic && configPoisonStacks > 0
           ? configPoisonStacks
           : computeAppliedStacks(
               poisonChanceFrac,
@@ -769,13 +775,13 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
             nonCritPre * nonCritMagMult,
             nonCritPre * baseCritMult * critMagMult,
           );
-          singleStackPoisonDps =
+          unmitigatedStack =
             0.2 *
             effectivePreMagTotal *
             rollUplift *
             poisonEffectMod *
-            poisonFasterMult *
-            poisonEnemyMult;
+            poisonFasterMult;
+          singleStackPoisonDps = unmitigatedStack * poisonEnemyMult;
         }
       } else {
         // PoE 1: 0.30 * base(Phys + Chaos [+ Ele if CanPoison]) scaled by type/Chaos/Poison/Ailment INC & MORE
@@ -1742,6 +1748,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
         effectiveDurationSec: round2(effectivePoisonDurationSec),
         fasterMult: round2(poisonFasterMult),
         totalDps: round2(totalPoisonDps),
+        unmitigatedDps: unmitigatedStack * effectivePoisonStacks,
         isSinglePoisonCap: cannotPoisonAlreadyPoisoned,
       },
       bleed: {

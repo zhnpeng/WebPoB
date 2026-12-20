@@ -633,6 +633,10 @@ export function runCalcSetup(build: Build): CalcSetupResult {
         if (rawKey.startsWith('multiplier') && rawKey.length > 'multiplier'.length) {
           const multVar = rawKey.slice('multiplier'.length);
           db.setMultiplier(multVar, rawVal);
+          if (build.game === 'poe2' && rawVal > 0 && /^(Frozen|Chilled)ByYouSeconds$/.test(multVar)) {
+            auraEnemyDb.setMultiplier(multVar, rawVal);
+            auraEnemyDb.setCondition(multVar.slice(0, -7), true);
+          }
           db.setStat(multVar, rawVal);
           if (multVar.endsWith('Count') && multVar.length > 5) {
             const baseVar = multVar.slice(0, -5);
@@ -1167,6 +1171,9 @@ export function runCalcSetup(build: Build): CalcSetupResult {
   }
   if (build.game === 'poe2') db.setCondition('GemlingQuality', db.flag('GemlingQuality'));
   primeCombatStancesAndResources(cfg, db, auraEnemyDb);
+  if (build.game === 'poe2') {
+    db.setCondition('BlazingCritical', cfg.conditionBlazingCritical ?? Boolean(cfg.rawInputs?.conditionBlazingCritical));
+  }
   const auraEval = evaluateAurasAndWatchersEye({
     build: { ...build, skills: attackAuraSkills.filter((g) => g.source !== 'Mercenary') },
     companionPresenceGroups: build.game === 'poe2' ? build.skills : undefined,
@@ -1275,7 +1282,7 @@ export function runCalcSetup(build: Build): CalcSetupResult {
     }
     // PoE 2 Freezing Mark (Buff: Gain 30% of Damage as Extra Cold Damage) & Active-Skill Exposure (e.g. Primal Strikes -50%)
     let hasPoe2FreezingMark = false;
-    let hasAnyPoe2Curse = false;
+    const hasAnyPoe2Curse = auraEnemyDb.getEvalContext().conditions.Cursed;
     for (const grp of build.skills) {
       if (!grp.enabled) continue;
       if (grp.weaponSets && grp.weaponSets.length > 0 && !grp.weaponSets.includes(build.activeWeaponSet)) continue;
@@ -1285,9 +1292,6 @@ export function runCalcSetup(build: Build): CalcSetupResult {
         if (!gd) continue;
         const gn = gd.name.en.trim().toLowerCase();
         if (gn === 'freezing mark') hasPoe2FreezingMark = true;
-        if (gd.tags.some((t) => t.toLowerCase() === 'curse') && !gd.tags.some((t) => t.toLowerCase() === 'mark')) {
-          hasAnyPoe2Curse = true;
-        }
         // Propagate enemy Exposure from enabled active skills (e.g. Primal Strikes `Fire/Cold/LightningExposure: 50`)
         for (const cm of gd.compiledMods ?? []) {
           if (
@@ -1332,18 +1336,6 @@ export function runCalcSetup(build: Build): CalcSetupResult {
           keywordFlags: 0,
           source: 'Enemies you Curse',
         });
-      }
-      for (const el of ['Fire', 'Cold', 'Lightning', 'Chaos', 'Elemental'] as const) {
-        const cRes = db.sum('BASE', `EnemyCursed${el}Resist`);
-        if (cRes !== 0) {
-          if (el === 'Elemental') {
-            for (const sub of ['Fire', 'Cold', 'Lightning'] as const) {
-              auraEnemyDb.addMod({ name: `${sub}Resist`, type: 'BASE', value: cRes, flags: 0, keywordFlags: 0, source: 'Enemies you Curse' });
-            }
-          } else {
-            auraEnemyDb.addMod({ name: `${el}Resist`, type: 'BASE', value: cRes, flags: 0, keywordFlags: 0, source: 'Enemies you Curse' });
-          }
-        }
       }
     }
     // PoE 2 Sigil of Power effective level scaling (includes +Spell / +All Skill levels from its source
@@ -1619,14 +1611,6 @@ export function runCalcSetup(build: Build): CalcSetupResult {
   // 2. Neutralize Support: Potent Exposure if it came from a skill group with no enabled active skill.
   // 3. Apply Blasphemy's `-(50 - floor((lv - 1) / 2))%` less Curse Effect to PoE 2 curses socketed with Blasphemy.
   if (build.game === 'poe2') {
-    // Marks (including Predator's Mark applied by Pounce) are curses. Some mark
-    // skill handlers return after their buff, so synchronize the shared curse
-    // condition before evaluating passives such as Decrepifying Curse.
-    if (db.getEvalContext().conditions.EnemyMarked || auraEnemyDb.getEvalContext().conditions.Marked) {
-      db.setCondition('EnemyCursed', true);
-      db.setCondition('Cursed', true);
-      auraEnemyDb.setCondition('Cursed', true);
-    }
     const exposureSkillSources = new Map<string, Set<'Fire' | 'Cold' | 'Lightning'>>();
     const poe2CurseScalingBySource = new Map<string, { multiplier: number; baseMods: NonNullable<GemDefinition['compiledMods']>; relative?: boolean }>();
     let hasLinkedPotentExposure = false;
