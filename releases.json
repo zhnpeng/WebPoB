@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.57",
+      "tag": "v0.9.57",
+      "commit": "0083fe9e",
+      "deploymentId": "5266a2ca-f77b-4b79-ad80-3390e6af95ea",
+      "previewUrl": "https://5266a2ca.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Trilingual EN/zh-CN/zh-TW localization parity across PoE 1 & PoE 2, PoE 2 1.0 Crafting Simulator Phase 0 (Magic Forgemarks, Desecration clearing, 46 base-filtered Verisium Alloys, route & pricing updates), and Issue #47 regression coverage",
+      "status": "active",
+      "deployedAt": "2026-12-20T23:44:06.134Z"
+    },
+    {
       "version": "0.9.56",
       "tag": "v0.9.56",
       "commit": "a06ca566",
@@ -11,7 +22,7 @@
       "previewUrl": "https://95ab065f.webpob.pages.dev",
       "branch": "main",
       "notes": "Sync PoE 2 1.0 mechanics and data from upstream 2e216b1..f32fc1e: Slam surpassing aftershocks & Earthquake limit, Imminent Doom triggers & SkillLimit, Shield Parry Buckler/Targe scaling, Acidic Concoction Necrotic Poison / Toxic Growth / Plague Bearer charged nova, Loyalty companion cap, independent Blazing Critical & Marked/Cursed states, 1.0 unique grants/variants/Pale Sovereign Affinity/Bloodmarked craft & character affix import, Calcs-to-tree node jump, and Weapon Set I/II/III offhand previews",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-20T12:16:57.073Z"
     },
     {
@@ -1235,5 +1246,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-20T12:16:57.073Z"
+  "updatedAt": "2026-12-20T23:44:06.134Z"
 }
