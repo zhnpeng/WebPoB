@@ -981,7 +981,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
             setEditingBuildName((cur) => (cur ? { ...cur, value: next } : cur));
             setBuildMeta({ name: next });
           }}
-          className="pob-input rounded px-1.5 min-[1536px]:px-2 py-1 text-xs font-medium min-w-[48px] max-w-[144px] min-[1536px]:max-w-[168px] min-[1680px]:max-w-[216px] flex-1"
+          className="pob-input rounded px-1.5 min-[1536px]:px-2 py-1 text-xs font-medium min-w-[48px] max-w-[116px] min-[1536px]:max-w-[168px] min-[1680px]:max-w-[216px] flex-1"
           aria-label={uiText(locale, '构筑名称', 'Build Name', '流派名稱')}
         />
 
@@ -989,7 +989,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
           testId="topbar-class-select"
           ariaLabel={t(locale, 'topbar.class')}
           prefixLabel={t(locale, 'topbar.class')}
-          prefixClassName="hidden min-[1536px]:inline text-zinc-400 hover:text-zinc-200"
+          prefixClassName="hidden min-[1360px]:inline text-zinc-400 hover:text-zinc-200"
           value={build.classId}
           options={classOptions}
           onChange={(classId) => setBuildMeta({ classId })}
