@@ -296,7 +296,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (_, src) => [mkMod('LightningResist', 'OVERRIDE', 0, src)] },
   // EnemyModifier is represented by a targeted mod. The actor bus strips the
   // Enemy prefix so it cannot override the player's own resistance or life state.
-  { pattern: /^Chaos Resistance of Enemies in your Presence is 0$/i,
+  { pattern: /^(?:Chaos Resistance of Enemies in your Presence is 0|Enemies in your Presence(?:'?s? Chaos Resistance is 0| have 0% Chaos Resistance))$/i,
     build: (_, src) => [{ ...mkMod('EnemyChaosResist', 'OVERRIDE', 0, src), target: 'enemy',
       tags: [enemyCondition('EnemyInPresence')] }] },
   { pattern: /^Targets you Fully Armour Break count as on Full Life$/i,
@@ -1204,8 +1204,8 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('AggravateBleedChance', 'BASE', Number(m[1]), src, ModFlag.Attack)],
   },
   {
-    pattern: /^(\d+)% of Physical Damage prevented Recouped as Life$/i,
-    build: (m, src) => [mkMod('PhysicalDamagePreventedLifeRecoup', 'BASE', Number(m[1]), src)],
+    pattern: /^(\d+)% of (Physical|Fire|Cold|Lightning|Chaos|Elemental) Damage prevented Recouped as (Life|Mana|Energy Shield)$/i,
+    build: (m, src) => [mkMod(`${capFirst(m[2]!)}DamagePrevented${resourceModName(m[3]!)}Recoup`, 'BASE', Number(m[1]), src)],
   },
 
   {
@@ -2923,7 +2923,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   },
   {
     pattern: /^\+?(\d+)% of Armour also applies to (Fire|Cold|Lightning) Damage(?: while .+)?$/i,
-    build: (m, src) => [mkMod(`ArmourAppliesTo${m[2]}Pct`, 'BASE', Number(m[1]), src)],
+    build: (m, src) => [mkMod(`ArmourAppliesTo${capFirst(m[2]!)}DamageTaken`, 'BASE', Number(m[1]), src)],
   },
 
   // ES Recharge, Life/Mana Regen & Recovery
@@ -5934,11 +5934,12 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('RageCost', 'BASE', Number(m[1]), src)],
   },
   {
-    pattern: /^Enemies in your Presence Gain (\d+)% of Damage as Extra (Physical|Fire|Cold|Lightning|Chaos) Damage$/i,
+    pattern: /^Enemies in your Presence Gain (\d+)% of (?:their )?(?:(Physical|Fire|Cold|Lightning|Chaos) )?Damage as Extra (Physical|Fire|Cold|Lightning|Chaos) Damage$/i,
     build: (m, src) => [
       {
-        ...mkMod(`EnemyDamageGainAs${capFirst(m[2]!)}`, 'BASE', Number(m[1]), src),
+        ...mkMod(`Enemy${dmgModName(m[2])}GainAs${capFirst(m[3]!)}`, 'BASE', Number(m[1]), src),
         target: 'enemy' as const,
+        tags: [enemyCondition('EnemyInPresence')],
       },
     ],
   },

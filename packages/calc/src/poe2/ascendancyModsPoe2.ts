@@ -479,7 +479,7 @@ export function applyPoe2PreStatAscendancies(
           const kind = mArmApply[2]!.toLowerCase();
           if (kind === 'elemental') addMod(db, 'ArmourAppliesToEle', 'BASE', val, src);
           else if (kind === 'chaos') addMod(db, 'ArmourAppliesToChaos', 'BASE', val, src);
-          else addMod(db, `ArmourAppliesTo${mArmApply[2]}`, 'BASE', val, src);
+          else addMod(db, `ArmourAppliesTo${kind[0]!.toUpperCase()}${kind.slice(1)}DamageTaken`, 'BASE', val, src);
           continue;
         }
         const mArmFull = inner.match(
@@ -489,6 +489,7 @@ export function applyPoe2PreStatAscendancies(
           const kind = mArmFull[1]!.toLowerCase();
           if (kind === 'elemental') addMod(db, 'ArmourAppliesToEle', 'BASE', 100, src);
           else if (kind === 'chaos') addMod(db, 'ArmourAppliesToChaos', 'BASE', 100, src);
+          else addMod(db, `ArmourAppliesTo${kind[0]!.toUpperCase()}${kind.slice(1)}DamageTaken`, 'BASE', 100, src);
           continue;
         }
         const normalizedInner = inner.replace(/^regenerate\b/i, 'Regenerate');

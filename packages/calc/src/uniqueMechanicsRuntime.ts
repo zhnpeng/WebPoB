@@ -765,6 +765,9 @@ export function evaluatePreStatBuildEnablingUniques(
         /^Enemies in your Presence have 0% Chaos Resistance$/i.test(line)
       ) {
         originalSinActive = true;
+        // PoE 2 Presence variants are actor-tagged by the parser. Their
+        // override can only be resolved once defence has computed the radius.
+        if (ctx.game === 'poe2' && /in your Presence/i.test(line)) continue;
         enemyChaosResistOverride = 0;
         db.addMod(mkMod('OriginalSinZeroChaosRes', 'FLAG', true, src));
         db.addMod(mkMod('EnemyChaosResist', 'OVERRIDE', 0, src));

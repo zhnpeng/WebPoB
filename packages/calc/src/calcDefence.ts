@@ -1,4 +1,5 @@
 import { evaluateAttributesTwoPass } from './modDb.js';
+import { normalizeEnemyStat } from './actorBusRuntime.js';
 import { evaluateSpiritReservations } from './poe2/spiritReservation.js';
 import { evaluatePoe2Guard, type Poe2GuardResult } from './poe2/poe2GuardAndFlasks.js';
 import {
@@ -2171,6 +2172,19 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const armourAppliesToElePct = db.sum('BASE', ['ArmourAppliesToEle', 'ArmourAppliesToElementalPct']);
   const evasionAsChaosArmour = !isPoe1 && !db.flag('EvasionDoesNotApplyToChaosDamageTaken')
     ? Math.max(0, evasion * db.sum('BASE', 'EvasionAppliesToChaosDamageTaken') / 100) : 0;
+  const typeArmourPct = types.map(type => db.sum('BASE', 'ArmourAppliesTo' + type + 'DamageTaken'));
+  const useTypedArmour = (i: number) => !isPoe1 && i > 0 && typeArmourPct[i]! > 0;
+  const appliedArmourByType = types.map((_, i) => {
+    if (i === 0 && physWardBased) return ward * physWardMult;
+    const pct = i === 0
+      ? (armourDoesNotApplyToPhys ? 0 : 100)
+      : (i < 4 ? armourAppliesToElePct : 0) +
+        typeArmourPct[i]! +
+        (!isPoe1 && i === 4 ? db.sum('BASE', 'ArmourAppliesToChaosDamage') : 0) +
+        (i === 1 && db.flag('DoryanisPrototype') ? 100 : 0);
+    return effectiveDefendArmour * (isPoe1 ? clamp(pct, 0, 100) : Math.max(0, pct)) / 100 +
+      (i === 4 ? evasionAsChaosArmour : 0);
+  });
   const guardGems = isPoe1 && cfg.activeGuardSkill === undefined ? build.skills
     .filter(group => group.enabled)
     .flatMap(group => group.gems)
@@ -2230,7 +2244,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const nearestAllyTakenMult = build.game === 'poe2'
     ? 1 - clamp(nearestAllyTransferPct, 0, 90) / 100
     : 1;
-  const taken = (incoming: readonly number[], suppression: number) => {
+  const taken = (incoming: readonly number[], suppression: number, solvingMaxHit = false) => {
     const shifted = types.map((_, j) => incoming.reduce((sum, hit, i) => sum + hit * conversion[i]![j]!, 0));
     return shifted.map((hit, i) => {
       if (hit <= 0 || (i === 4 && chaosImmune)) return 0;
@@ -2243,17 +2257,12 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         ? rawRes - penetration
         : (rawRes > 0 ? Math.max(0, rawRes - penetration) : rawRes);
       const afterResist = hit * Math.max(0, 1 - effectiveResist / 100);
-      const typeArmourPct = i === 0
-        ? (armourDoesNotApplyToPhys ? 0 : 100)
-        : (elemental ? armourAppliesToElePct : 0) +
-          db.sum('BASE', 'ArmourAppliesTo' + type + 'DamageTaken') +
-          (!isPoe1 && i === 4 ? db.sum('BASE', 'ArmourAppliesToChaosDamage') : 0) +
-          (i === 1 && db.flag('DoryanisPrototype') ? 100 : 0);
-      const appliedArmour = i === 0 && physWardBased
-        ? ward * physWardMult
-        : effectiveDefendArmour * (isPoe1 ? clamp(typeArmourPct, 0, 100) : Math.max(0, typeArmourPct)) / 100 +
-          (i === 4 ? evasionAsChaosArmour : 0);
-      const armourReduction = appliedArmour > 0 ? appliedArmour / (appliedArmour + ruleset.armourFormulaFactor * afterResist) : 0;
+      const appliedArmour = appliedArmourByType[i]!;
+      // PoE 2 type-specific armour applies to the shifted hit before resistance.
+      // Keep the existing physical and generic elemental armour paths intact.
+      const armourHit = useTypedArmour(i) ? hit : afterResist;
+      const rawReduction = appliedArmour > 0 ? appliedArmour / (appliedArmour + ruleset.armourFormulaFactor * armourHit) : 0;
+      const armourReduction = useTypedArmour(i) && !solvingMaxHit ? Math.round(rawReduction * 100) / 100 : rawReduction;
       const baseTypeDr = i === 0
         ? flatPdr
         : (elemental ? db.sum('BASE', ['ElementalDamageReduction', type + 'DamageReduction', 'Base' + type + 'DamageReduction']) : db.sum('BASE', [type + 'DamageReduction', 'Base' + type + 'DamageReduction']));
@@ -2477,16 +2486,22 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       }
     }
   }
-  const enemyDamageMults = types.map((type, i) => {
-    const names = ['Damage', type + 'Damage', ...(i > 0 && i < 4 ? ['ElementalDamage'] : [])];
+  const enemyDamageMult = (to: number, from = to) => {
+    const names = ['Damage', types[to] + 'Damage'];
+    if (from !== to) names.push(types[from] + 'Damage');
+    if ((to > 0 && to < 4) || (from > 0 && from < 4)) names.push('ElementalDamage');
     return Math.max(0, 1 + auraEnemyDb.sum('INC', names) / 100) * auraEnemyDb.more(names) * poe2EnfeebleDamageCorrection;
-  });
+  };
+  const enemyDamageMults = types.map((_, i) => enemyDamageMult(i));
   const maxHits = types.map((_, i) => {
     const rawMax = solve(hit =>
-      survives(taken(types.map((_, j) => i === j ? hit : 0), guaranteedSuppress)
+      survives(taken(types.map((_, j) => i === j ? hit : 0), guaranteedSuppress, true)
         .map(damage => damage * nonCritTaken), 1));
     const dmgMult = enemyDamageMults[i] ?? 1;
-    return Math.round(dmgMult > 0 ? rawMax / dmgMult : rawMax);
+    // PoB 2 floors the single-type armour solution before enemy damage scaling.
+    const maxHit = useTypedArmour(i) && appliedArmourByType[i]! > 0 && conversion[i]![i] === 1
+      ? Math.floor(rawMax + 1e-9) : rawMax;
+    return Math.round(dmgMult > 0 ? maxHit / dmgMult : maxHit);
   });
   defence.maxPhysHitTaken = maxHits[0]!;
   defence.maxLightningHitTaken = maxHits[1]!;
@@ -2562,6 +2577,32 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     (db.flag(['NoCritExtraDamage', 'CritImmune']) ? 0 : critExtraTakenIncMult * db.more('CritExtraDamageTaken'));
   const unmitigatedDamage = incoming.map((hit, i) => hit * (enemyDamageMults[i] ?? 1));
   const enemyCritEffect = 1 + effectiveCritChance * (enemyCriticalMultiplier - 1);
+  if (!isPoe1) {
+    // Defence runs before the offence actor split. Overlay equipment gains on
+    // the enemy bus without injecting a second copy into the later aura merge.
+    const itemGains = db.entriesByPrefix('Enemy').filter(([name]) => name.includes('DamageGainAs'));
+    if (itemGains.length || auraEnemyDb.entriesByPrefix('').some(([name]) => name.includes('DamageGainAs'))) {
+      const gains = auraEnemyDb.createChild();
+      const ctx = auraEnemyDb.getEvalContext();
+      gains.setEvalContext({ ...ctx, actorConditions: { ...ctx.actorConditions, enemy: ctx.conditions } });
+      for (const [, mods] of itemGains) {
+        for (const mod of mods) gains.addMods(normalizeEnemyStat(mod, 'poe2'));
+      }
+      // CalcDefence.lua:2309 uses the original Physical hit for untyped gains.
+      // Added damage never feeds another gain or inflates the raw EHP numerator.
+      for (const [to, type] of types.entries()) {
+        const stat = 'DamageGainAs' + type;
+        for (const [from, source] of types.entries()) {
+          if (!incoming[from]) continue;
+          const pct = gains.sum('BASE', source === 'Physical' ? [source + stat, stat] : source + stat);
+          if (pct > 0) unmitigatedDamage[to]! += incoming[from]! * pct / 100 * enemyDamageMult(to, from);
+        }
+      }
+    }
+    for (const [to, type] of types.entries()) {
+      db.setStat(type + 'EnemyDamage', unmitigatedDamage[to]! * enemyCritEffect);
+    }
+  }
   let unblockedDamage: number[];
   if (nonCritTaken === 1 && critTaken === 1) {
     unblockedDamage = taken(unmitigatedDamage.map(hit => hit * enemyCritEffect), 1);

@@ -519,25 +519,26 @@ export function resolveGemLevelEntry(def: GemDefinition, level: number) {
   };
 }
 
+// Context records can be nested by actor or item slot. Keep the other actor
+// fields when an aura supplies only part of a record. Arrays are whole values.
+function mergeContextFields<T extends object>(dst: T, src: T): T {
+  const merged = { ...dst };
+  for (const key of Object.keys(src) as (keyof T)[]) {
+    const next = src[key];
+    if (next === undefined) continue;
+    const previous = dst[key];
+    merged[key] = previous && next && typeof previous === 'object' && typeof next === 'object' && !Array.isArray(next)
+      ? mergeContextFields(previous, next)
+      : next;
+  }
+  return merged;
+}
+
 export function mergeModDbInto(target: ModDB, source: ModDB): void {
   for (const [, list] of source.entriesByPrefix('')) {
     target.addMods(list);
   }
-  const srcCtx = source.getEvalContext();
-  const dstCtx = target.getEvalContext();
-  target.setEvalContext({
-    conditions: { ...dstCtx.conditions, ...srcCtx.conditions },
-    multipliers: { ...dstCtx.multipliers, ...srcCtx.multipliers },
-    stats: { ...dstCtx.stats, ...srcCtx.stats },
-    ...(dstCtx.skillTypes || srcCtx.skillTypes
-      ? { skillTypes: { ...(dstCtx.skillTypes ?? {}), ...(srcCtx.skillTypes ?? {}) } }
-      : {}),
-    ...(srcCtx.socketedIn !== undefined
-      ? { socketedIn: srcCtx.socketedIn }
-      : dstCtx.socketedIn !== undefined
-        ? { socketedIn: dstCtx.socketedIn }
-        : {}),
-  });
+  target.setEvalContext(mergeContextFields(target.getEvalContext(), source.getEvalContext()));
 }
 
 export function isKalandrasTouch(item: Item): boolean {
