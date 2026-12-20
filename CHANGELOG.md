@@ -1,3 +1,7 @@
+## v0.9.55 - 2026-12-20
+
+- Unify PoE 2 Weapon Set I/II/III passive tree and UI colors to match in-game Red/Green/Blue (Shared Gold), and localize PoE 2 .build planner item tooltips, uniques, bases, flasks, charms, jewels, and runes across zh-CN/zh-TW/en
+
 ## v0.9.54 - 2026-12-20
 
 - Complete PoE 2 1.0 Time-Lost Jewel forged/radius mod catalog (168 workshop mods, 202 crafting grant prefixes, 2P/2S rare caps, Large compound handoff), fix CN/TW/EN unscalable & spaced-range parsing, add signed radius effect calc with LuaJIT golden parity, and route legacy Maxroll 0.5 builds to tree 0_5
