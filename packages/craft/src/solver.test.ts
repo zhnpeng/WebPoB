@@ -10,6 +10,8 @@ import {
 } from '@webpob/data';
 import {
   adviseLiveNextStep,
+  applyCraftAction,
+  computePoolProbabilities,
   buildCraftDataContext,
   createBlankCraftingItem,
   DEFAULT_CRAFT_PRICES,
@@ -18,6 +20,7 @@ import {
   validateCraftAction,
   instantiateRolledMod,
   listAvailableGoalGroups,
+  listAvailableTargetGroups,
   solveCraftingRoutes,
   type CraftDataContext,
 } from './index.js';
@@ -268,17 +271,46 @@ describe('PoE 2 1.0 smart crafting', () => {
     const route = solveCraftingRoutes(goal, data, prices).routes.find((r) => r.strategyId === 'optimal_mdp')!;
     expect(route.steps.filter((s) => s.actionSpec.action?.kind === 'essence')).toHaveLength(1);
     expect(route.policy.stateActionByKey.get('R:1:0:1:0')?.action).toEqual({ kind: 'essence', id: 'Second' });
-    for (const [key, spec] of route.policy.stateActionByKey) {
-      if (key.includes(':c1')) expect(spec.action?.kind).not.toBe('essence');
-    }
+    // At cap a swap must replace Second itself, so First alone cannot complete both goals.
+    const capped = 'R:2:0:1:0:c1';
+    expect(route.policy.stateActionByKey.get(capped)?.action).toEqual({ kind: 'essence', id: 'First' });
+    expect(route.policy.stateValueByKey.get(capped)).toBeCloseTo(0.001 + route.policy.stateValueByKey.get('R:1:0:1:0:c1')!, 6);
     const state = rare(data);
     state.prefixes.push(instantiateRolledMod(swaps[0]!, 'P', () => 0.5, { isCrafted: true }));
     state.suffixes.push(instantiateRolledMod(data.modById.get('Carrier')!, 'S', () => 0.5));
     const advice = adviseLiveNextStep(state, route, goal, data);
-    expect(advice.recommendedSpec?.action?.kind).not.toBe('essence');
-    expect(advice.expectedRemainingCostEx).toBe(route.policy.stateValueByKey.get('R:1:0:1:0:c1'));
+    const live = advice.recommendedSpec!;
+    if (live.action) expect(validateCraftAction(state, live.action, live.omenIds, data).valid).toBe(true);
+    expect(live.action?.kind).not.toBe('essence');
     const exclusive = goal.targets.map((t) => ({ ...t, sourcePool: 'essence' as const }));
     expect(solveCraftingRoutes({ ...base, targets: exclusive }, data, prices).feasible).toBe(false);
+  });
+
+  it('replaces a crafted junk affix at cap with a shipped Gold Ring Alloy', () => {
+    const data = buildCraftDataContext()!;
+    const baseName = 'Gold Ring';
+    const group = listAvailableTargetGroups(baseName, 82, data).find((g) =>
+      g.origin === 'alloy' && g.group === 'GlobalMaximumRunicWard')!;
+    expect(group).toMatchObject({ side: 'P', bestModId: 'AlloyMaximumRunicWard1' });
+    const goal = { baseName, itemLevel: 82, targets: [
+      { side: group.side, group: group.group, maxTierRank: 1, sourcePool: 'alloy' as const },
+    ] };
+    const report = solveCraftingRoutes(goal, data);
+    expect(report.feasible).toBe(true);
+    const route = report.routes.find((r) => r.strategyId === 'optimal_mdp')!;
+    const item = createBlankCraftingItem(baseName, data, { itemLevel: 82, rarity: 'RARE' });
+    const other = listAvailableTargetGroups(baseName, 82, data).find((g) => g.origin === 'alloy' && g.group !== group.group)!;
+    const carrier = instantiateRolledMod(data.modById.get(other.bestModId)!, other.side, () => 0, { isCrafted: true });
+    (other.side === 'P' ? item.prefixes : item.suffixes).push(carrier);
+    const key = `R:0:${item.prefixes.length}:${item.suffixes.length}:0:c1`;
+    const action = { kind: 'alloy', modId: group.bestModId };
+    expect(route.policy.stateActionByKey.get(key)?.action).toEqual(action);
+    const spec = adviseLiveNextStep(item, route, goal, data).recommendedSpec!;
+    expect(spec.action).toEqual(action);
+    expect(validateCraftAction(item, spec.action!, spec.omenIds, data).valid).toBe(true);
+    const result = applyCraftAction(item, spec.action!, spec.omenIds, data, () => 0);
+    expect(result.removedAffixes[0]?.uid).toBe(carrier.uid);
+    expect(adviseLiveNextStep(result.nextState, route, goal, data).goalCompleted).toBe(true);
   });
 
   it('executes an Alloy finish on the opposite side and preserves the Alloy source on extraction', () => {
@@ -301,10 +333,76 @@ describe('PoE 2 1.0 smart crafting', () => {
     expect(spec.materialsPerAttempt).toEqual({ 'alloy:Metal': 1, OmenofSinistralCrystallisation: 1 });
     expect(validateCraftAction(state, spec.action!, spec.omenIds, data).valid).toBe(true);
     state.suffixes.push(instantiateRolledMod(data.modById.get('Ordinary')!, 'S', () => 0.5));
-    expect(adviseLiveNextStep(state, route, goal, data).goalCompleted).toBe(false);
+    const conflict = adviseLiveNextStep(state, route, goal, data);
+    expect(conflict.goalCompleted).toBe(false);
+    const recovery = conflict.recommendedSpec!;
+    expect(recovery.action).toBeDefined();
+    expect(validateCraftAction(state, recovery.action!, recovery.omenIds, data).valid).toBe(true);
+    if (recovery.action?.kind === 'alloy') {
+      expect(recovery.omenIds).toEqual(['OmenofDextralCrystallisation']);
+      expect(recovery.materialsPerAttempt).toEqual({ 'alloy:Metal': 1, OmenofDextralCrystallisation: 1 });
+      expect(recovery.attemptCostEx).toBeCloseTo(1 + DEFAULT_CRAFT_PRICES.materials.OmenofDextralCrystallisation!);
+    }
     state.suffixes[1] = instantiateRolledMod(alloy, 'S', () => 0.5, { isCrafted: true });
     expect(adviseLiveNextStep(state, route, goal, data).goalCompleted).toBe(true);
     expect(extractTargetsFromItemState(state, data)[2]?.sourcePool).toBe('alloy');
+  });
+
+  it('keeps Whittling for an unrevealed mark and removes its price and labels when it would snipe a hit', () => {
+    const data = tinySolverContext([solverMod('Keep', 'P', 72), solverMod('Junk', 'P', 80), solverMod('Wanted', 'S', 70)]);
+    const goal = { ...base, targets: [
+      { side: 'P' as const, group: 'Keep', maxTierRank: 1 },
+      { side: 'S' as const, group: 'Wanted', maxTierRank: 1 },
+    ] };
+    const prices = cheapPrices({ OmenofWhittling: 17, GreaterChaosOrb: 3 });
+    const solved = solveCraftingRoutes(goal, data, prices).routes[0]!;
+    const chaos = {
+      kind: 'craft_action' as const, action: { kind: 'currency' as const, id: 'GreaterChaosOrb' },
+      omenIds: ['OmenofWhittling'], materialsPerAttempt: { OmenofWhittling: 1, GreaterChaosOrb: 1 },
+      attemptCostEx: 20, labelEn: 'Omen of Whittling → Greater Chaos Orb',
+      labelZh: '消减预兆 → 高阶混沌石', labelZhTw: '削切預兆 → 高階混沌石',
+    };
+    const route = { ...solved, policy: { ...solved.policy, stateActionByKey: new Map([['R:1:1:0:0', chaos]]) } };
+    const item = rare(data);
+    const hit = instantiateRolledMod(data.modById.get('Keep')!, 'P', () => 0);
+    const junk = instantiateRolledMod(data.modById.get('Junk')!, 'P', () => 0);
+    item.prefixes = [hit, junk];
+    junk.forgemark = { kind: 'forgemark', markId: mark().id, minLevel: 0 };
+    const advice = adviseLiveNextStep(item, route, goal, data);
+    const spec = advice.recommendedSpec!;
+    expect(spec.omenIds).toEqual(['OmenofWhittling']);
+    expect(advice.stepProgressProb).toBeCloseTo(0.5);
+    const rolled = applyCraftAction(item, spec.action!, spec.omenIds, data, () => 0);
+    expect(rolled.removedAffixes.map((a) => a.uid)).toEqual([junk.uid]);
+    expect(rolled.nextState.prefixes.some((a) => a.uid === hit.uid)).toBe(true);
+    delete junk.forgemark;
+    const stripped = adviseLiveNextStep(item, route, goal, data).recommendedSpec!;
+    expect(stripped.omenIds).toEqual([]);
+    expect(stripped.materialsPerAttempt).toEqual({ GreaterChaosOrb: 1 });
+    expect(stripped.attemptCostEx).toBe(3);
+    const orb = data.meta.currencies.find((c) => c.id === 'GreaterChaosOrb')!;
+    expect([stripped.labelEn, stripped.labelZh, stripped.labelZhTw]).toEqual([orb.en, orb.zh, orb.zhTw]);
+  });
+
+  it('reuses the second suffix carrying the planned Maraketh Bloodmark', () => {
+    const goal = { ...base, targets: [
+      { side: 'S' as const, group: 'ModType:13012', maxTierRank: 1, sourcePool: 'bloodforged' as const },
+    ] };
+    const id = 'ConquerorsReforgeMaraketh';
+    const route = solveCraftingRoutes(goal, ctx, cheapPrices({ [id]: 0.01 })).routes[0]!;
+    const item = rare(ctx);
+    item.suffixes = ['FireResistance', 'ColdResistance'].map((group) =>
+      instantiateRolledMod(ctx.mods.find((m) => m.p === 'item' && m.g === group && m.t === 'S')!, 'S', () => 0));
+    const marked = applyCraftAction(item, { kind: 'mark', id, targetUid: item.suffixes[1]!.uid }, [], ctx, () => 0);
+    expect(marked.ok).toBe(true);
+    const spec = adviseLiveNextStep(marked.nextState, route, goal, ctx).recommendedSpec!;
+    expect(spec.markPlan?.[0]?.markId).toBe(id);
+    expect(spec.action).toEqual({ kind: 'reforge_marks' });
+    expect(validateCraftAction(marked.nextState, spec.action!, spec.omenIds, ctx).valid).toBe(true);
+    expect(marked.nextState.suffixes[0]?.forgemark).toBeUndefined();
+    const conflicting = { ...marked.nextState, suffixes: marked.nextState.suffixes.map((a) =>
+      a.forgemark ? { ...a, forgemark: { ...a.forgemark, markId: 'ConquerorsReforgeKarui' } } : a) };
+    expect(adviseLiveNextStep(conflicting, route, goal, ctx).recommendedSpec?.kind).toBe('reset_base');
   });
 
   it('wipes missed Desecration with the cheapest eligible Forgemark and resolves its UID', () => {
@@ -321,7 +419,18 @@ describe('PoE 2 1.0 smart crafting', () => {
     const route = solveCraftingRoutes(goal, data, prices).routes.find((r) => r.strategyId === 'optimal_mdp')!;
     const state = rare(data);
     state.suffixes.push(instantiateRolledMod(data.modById.get('Keep')!, 'S', () => 0.5));
-    state.prefixes.push(instantiateRolledMod(data.modById.get('Miss')!, 'P', () => 0.5, { isDesecrated: true }));
+    const miss = instantiateRolledMod(data.modById.get('Miss')!, 'P', () => 0.5, { isDesecrated: true });
+    const pick = adviseLiveNextStep({ ...state, pendingDesecration: {
+      side: 'P', boneId: 'Bone', minLevel: 0, revealedChoices: [miss], rerollsRemaining: 0,
+    } }, route, goal, data);
+    expect(pick.recommendedSpec?.action).toEqual({ kind: 'pick_reveal', choiceIndex: 0 });
+    const labels = [pick.recommendedSpec!.labelEn, pick.recommendedSpec!.labelZh, pick.recommendedSpec!.labelZhTw,
+      pick.headlineEn, pick.headlineZh, pick.headlineZhTw];
+    for (const label of labels) {
+      expect(label).toMatch(/Forgemark|印记|印記/);
+      expect(label).not.toMatch(/Omen of Light|光明之兆/);
+    }
+    state.prefixes.push(miss);
     const spec = adviseLiveNextStep(state, route, goal, data).recommendedSpec!;
     expect(spec.action).toEqual({ kind: 'mark', id: mark().id, targetUid: state.prefixes[0]!.uid });
     expect(spec.attemptCostEx).toBe(80);
@@ -349,6 +458,51 @@ describe('PoE 2 1.0 smart crafting', () => {
     expect(route.policy.stateValueByKey.get(key)).toBeCloseTo(36);
     expect(route.policy.stateActionByKey.get('R:1:1:3:0')?.omenIds).not.toContain('OmenofGreaterExaltation');
   });
+
+  it.each([['Crimson Amulet', 40], ['Breach Ring', 60]] as const)(
+    'keeps the permanent Breach fracture on %s and prepares %i%% quality for Life',
+    (baseName, quality) => {
+      const goal = { baseName, itemLevel: 82, targets: [
+        { side: 'P' as const, group: 'LocalMaximumQuality', maxTierRank: 1, sourcePool: 'essence' as const },
+        { side: 'P' as const, group: 'IncreasedLife', maxTierRank: 1 },
+      ] };
+      const prices = { ...cheapPrices({
+        ExaltedOrb: 500, PerfectExaltedOrb: 500, GreaterExaltedOrb: 1, OmenofCatalysingExaltation: 0.01,
+        FleshCatalyst: 0.001, OmenofSinistralExaltation: 0.01, CurrencyCorruptedEssenceBreach: 0.1,
+      }), whiteBaseCost: 1000 };
+      const route = solveCraftingRoutes(goal, ctx, prices).routes.find((r) => r.strategyId === 'optimal_mdp')!;
+      const item = createBlankCraftingItem(baseName, ctx, { itemLevel: 82, rarity: 'RARE' });
+      item.prefixes.push(instantiateRolledMod(ctx.modById.get('IncreasedLife5')!, 'P', () => 0, { tierRank: 5 }));
+      const breach = applyCraftAction(item, { kind: 'essence', id: 'CurrencyCorruptedEssenceBreach' }, [], ctx, () => 0);
+      expect(breach.addedAffixes[0]).toMatchObject({ group: 'LocalMaximumQuality', isCrafted: true, isFractured: true });
+      const key = 'R:1:0:0:0:c1:f1';
+      const plan = route.policy.stateActionByKey.get(key)!;
+      expect(route.policy.stateValueByKey.has('R:1:0:0:0:f1')).toBe(false);
+      expect(plan.action).toEqual({ kind: 'currency', id: 'GreaterExaltedOrb' });
+      expect(plan.materialsPerAttempt.FleshCatalyst).toBe(quality / 5);
+      expect(plan.catalystPrepCostEx).toBeCloseTo(quality / 5 * 0.001);
+      const advice = adviseLiveNextStep(breach.nextState, route, goal, ctx);
+      expect(advice.expectedRemainingCostEx).toBe(route.policy.stateValueByKey.get(key));
+      const prep = advice.recommendedSpec!;
+      expect(prep.action).toEqual({ kind: 'catalyst', id: 'FleshCatalyst', amount: quality });
+      expect(prep.materialsPerAttempt.FleshCatalyst).toBe(quality / 5);
+      const multiplier = 1 + quality / 10;
+      expect(advice.detailEn).toContain(`${multiplier}×`);
+      const prepared = applyCraftAction(breach.nextState, prep.action!, prep.omenIds, ctx, () => 0);
+      expect(prepared.nextState.catalystQuality).toBe(quality);
+      const exalt = adviseLiveNextStep(prepared.nextState, route, goal, ctx).recommendedSpec!;
+      expect(exalt.action).toEqual(plan.action);
+      expect(validateCraftAction(prepared.nextState, exalt.action!, exalt.omenIds, ctx).valid).toBe(true);
+      const pool = computePoolProbabilities(prepared.nextState, ctx, {
+        allowedSides: plan.omenIds.includes('OmenofSinistralExaltation') ? ['P'] : ['P', 'S'],
+        minLevel: ctx.meta.currencies.find((c) => c.id === 'GreaterExaltedOrb')!.minLevel,
+        catalystMatchTags: ctx.meta.catalysts.find((c) => c.id === 'FleshCatalyst')!.matchTags,
+        catalystMultiplier: multiplier,
+      });
+      const life = pool.prefixGroups.find((g) => g.group === 'IncreasedLife')!;
+      expect(route.policy.stateProgressProbByKey.get(key)).toBeCloseTo(life.tiers[0]!.probability, 6);
+    },
+  );
 
   it('prepares eight Catalysts on a 40% base for Catalysing Greater Exaltation', () => {
     const data = tinySolverContext([solverMod('Goal', 'P', 60),
