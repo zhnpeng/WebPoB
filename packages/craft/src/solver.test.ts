@@ -10,6 +10,7 @@ import {
 } from '@webpob/data';
 import {
   adviseLiveNextStep,
+  analyzeOptimalItemLevels,
   buildRouteDecisionTree,
   applyCraftAction,
   computePoolProbabilities,
@@ -1077,6 +1078,75 @@ describe('PoE 2 conditional crafting routes', () => {
     expect(route.policy.stateValueByKey.get(blocked)).toBeCloseTo(0.01);
   });
 
+  it('branches to unblocked junk when the three choices miss the blocker', () => {
+    const data = tinySolverContext([solverMod('Goal', 'P'), solverMod('Heavy', 'P'), solverMod('Keep', 'S'),
+      ...['Heavy', 'A', 'B', 'C'].map((group) => solverMod('Reveal' + group, 'P', 1, 'desecrated', group))]);
+    data.meta.modWeights = { Goal: 1, Heavy: 10000, Keep: 1000 };
+    data.meta.bones = bones();
+    const goal = { ...base, targets: [suffix('Keep'), prefix('Goal')] };
+    const prices = cheapPrices({ Bone: 0.001, OmenofSinistralNecromancy: 0.001, ExaltedOrb: 0.01,
+      OmenofLight: 0.001, OrbofAnnulment: 0.001 });
+    const route = solveCraftingRoutes(goal, data, prices).routes.find((r) => r.strategyId === 'optimal_mdp')!;
+    const key = 'R:1:0:0:0';
+    expect(route.policy.stateActionByKey.get(key)?.kind).toBe('desecrate_block');
+    const edges = route.policy.transitionsByKey!.get(key)!;
+    expect(edges.map((e) => e.key)).toEqual(['R:1:1:0:1:bP', 'R:1:1:0:1']);
+    expect(edges[0]!.prob).toBeCloseTo(0.75);
+    expect(route.policy.stateProgressProbByKey.get(key)).toBeCloseTo(0.75);
+    expect(edges[1]!.prob).toBeCloseTo(0.25);
+    expect(edges[0]!.prob + edges[1]!.prob).toBe(1);
+  });
+
+  it('charges for Crimson Copper and guides the real T3 → T2 mark and bench sequence', () => {
+    const target = { ...prefix('GlobalIncreaseMinionSpellSkillGemLevelWeapon'), maxTierRank: 2 };
+    const goal = { baseName: 'Shrine Sceptre', itemLevel: 35, targets: [target] };
+    const mark = 'ConquerorsReforgeWeaponModTier';
+    const prices = cheapPrices({ [mark]: 4, ReforgingBench: 2 });
+    const report = solveCraftingRoutes(goal, ctx, prices);
+    expect(report.feasible).toBe(true);
+    expect(analyzeOptimalItemLevels(goal.baseName, 35, goal.targets, ctx).breakpoints[0]?.feasible).toBe(true);
+    const route = report.routes[0]!;
+    const meta = route.policy.targetMeta[0]!;
+    expect(meta.upgradingMarkId).toBe(mark);
+    const tier = meta.naturalTiers[0].find((t) => t.rank === 3)!;
+    expect(meta.naturalAcceptWeight[0]).toBe(tier.weight);
+    expect(route.policy.stateValueByKey.get('M:1:0:0:0')).toBe(6);
+    expect(route.policy.transitionsByKey!.get('M:1:0:0:0')).toEqual([{ key: 'M:1:0:0:0:f1', prob: 1 }]);
+    expect(route.shoppingList.find((m) => m.materialId === mark)?.expectedCount).toBe(1);
+    const state = createBlankCraftingItem(goal.baseName, ctx, { itemLevel: 35, rarity: 'MAGIC' });
+    const affix = instantiateRolledMod(tier.mod, 'P', () => 0, { tierRank: 3 });
+    state.prefixes.push(affix);
+    const first = adviseLiveNextStep(state, route, goal, ctx);
+    expect(first.goalCompleted).toBe(false);
+    expect(first.recommendedSpec?.action).toEqual({ kind: 'mark', id: mark, targetUid: affix.uid });
+    const marked = applyCraftAction(state, first.recommendedSpec!.action!, [], ctx, () => 0);
+    expect(marked.ok).toBe(true);
+    const next = adviseLiveNextStep(marked.nextState, route, goal, ctx);
+    expect(next.recommendedSpec?.action).toEqual({ kind: 'reforge_marks' });
+    expect(next.expectedRemainingCostEx).toBe(2);
+    const done = applyCraftAction(marked.nextState, next.recommendedSpec!.action!, [], ctx, () => 0);
+    expect(done.nextState.prefixes[0]).toMatchObject({ tierRank: 2, isFractured: true });
+    expect(adviseLiveNextStep(done.nextState, route, goal, ctx).goalCompleted).toBe(true);
+  });
+
+  it('requires matching catalyst quality before reporting +4 skills on a Breach amulet', () => {
+    const goal = { ...base, targets: [suffix('GlobalIncreaseMeleeSkillGemLevel')], promoteSkillPlusOneViaBreach: true };
+    const route = solveCraftingRoutes(goal, ctx).routes[0]!;
+    const item = rare(ctx);
+    item.suffixes.push(instantiateRolledMod(ctx.modById.get('GlobalMeleeSkillGemLevel3')!, 'S', () => 0,
+      { tierRank: 1, isFractured: true }));
+    item.prefixes.push(instantiateRolledMod(ctx.modById.get('IncreasedMana1')!, 'P', () => 0));
+    const breach = applyCraftAction(item, { kind: 'essence', id: 'CurrencyCorruptedEssenceBreach' }, [], ctx, () => 0);
+    expect(breach.ok).toBe(true);
+    const advice = adviseLiveNextStep(breach.nextState, route, goal, ctx);
+    expect(advice.goalCompleted).toBe(false);
+    expect(advice.recommendedSpec?.action).toEqual({ kind: 'catalyst', id: 'ReaverCatalyst', amount: 40 });
+    const result = applyCraftAction(breach.nextState, advice.recommendedSpec!.action!, [], ctx, () => 0);
+    expect(result.nextState.catalystQuality).toBe(40);
+    expect(adviseLiveNextStep(result.nextState, route, goal, ctx).goalCompleted).toBe(true);
+    expect(adviseLiveNextStep({ ...result.nextState, catalystQuality: 34 }, route, goal, ctx).goalCompleted).toBe(true);
+  });
+
   it('preserves the 4-lock-1 split and the following permanent Breach phase', () => {
     const data = tinySolverContext([solverMod('Skill', 'S'), solverMod('Life', 'P'), solverMod('Other', 'P'),
       solverMod('Junk', 'S'), ctx.modById.get('EssenceBreach')!]);
@@ -1104,9 +1174,39 @@ describe('PoE 2 conditional crafting routes', () => {
         { key: key + ':f1', prob: 0.25 }, { key: 'N:0:0:0:0', prob: 0.75 },
       ]);
     }
+    const [fractureKey] = fractures[0]!;
+    const [, , jp, js] = fractureKey.split(':');
+    const before = rare(data);
+    before.suffixes.push(instantiateRolledMod(data.modById.get('Skill')!, 'S', () => 0));
+    for (let i = 0; i < Number(jp); i++) before.prefixes.push(instantiateRolledMod(solverMod('P' + i, 'P'), 'P', () => 0));
+    for (let i = 0; i < Number(js); i++) before.suffixes.push(instantiateRolledMod(solverMod('S' + i, 'S'), 'S', () => 0));
+    const orb = adviseLiveNextStep(before, route, goal, data).recommendedSpec!.action!;
+    expect(orb).toEqual({ kind: 'currency', id: 'FracturingOrb' });
+    const miss = applyCraftAction(before, orb, [], data, () => Number(jp) ? 0 : 0.99);
+    expect(miss.ok).toBe(true);
+    expect(validateCraftAction(miss.nextState, orb, [], data).reasonCode).toBe('already_fractured');
+    expect(adviseLiveNextStep(miss.nextState, route, goal, data).recommendedSpec).toMatchObject({
+      kind: 'reset_base', materialsPerAttempt: { __white_base__: 1 },
+    });
     expect([...route.policy.transitionsByKey!].some(([key, edges]) =>
       key.endsWith(':f1') && route.policy.stateActionByKey.get(key)?.materialsPerAttempt[breach.id] &&
       edges.some((edge) => edge.key.endsWith(':f5')))).toBe(true);
+  });
+
+  it('includes unfinished trials in double-fracture amulet budgets and materials', () => {
+    const data = tinySolverContext([solverMod('Skill', 'S'), solverMod('Life', 'P'), solverMod('Other', 'P'),
+      solverMod('Junk', 'S'), ctx.modById.get('EssenceBreach')!]);
+    data.meta.modWeights = { Skill: 1, Life: 1, Other: 10000, Junk: 10000 };
+    const breach = ctx.essenceById.get('CurrencyCorruptedEssenceBreach')!;
+    data.essences = [breach];
+    data.essenceById = new Map([[breach.id, breach]]);
+    const goal = { ...base, targets: [suffix('Skill'), prefix('Life')], promoteSkillPlusOneViaBreach: true };
+    const route = solveCraftingRoutes(goal, data).routes.find((r) => r.strategyId === 'pre_fractured')!;
+    expect(route.p50CostEx).toBeGreaterThanOrEqual(route.expectedCostEx * Math.LN2);
+    expect(route.p90CostEx).toBeGreaterThanOrEqual(route.expectedCostEx * Math.LN10);
+    const total = route.shoppingList.reduce((sum, m) => sum + m.totalCostEx, 0);
+    expect(total / route.expectedCostEx).toBeCloseTo(1, 1);
+    expect(route.shoppingList.find((m) => m.materialId === '__fractured_base__')?.expectedCount).toBe(1);
   });
 
   it('flags repeated Omen of Light recovery and exposes real trilingual decision branches', () => {
