@@ -1082,6 +1082,8 @@ function formatTraditionalStat(chinese: string): string {
   const wrapper = chinese.match(/^(.+：)(.+)$/);
   if (wrapper) return toTraditionalZh(wrapper[1]!) + formatTraditionalStat(wrapper[2]!);
   return toTraditionalZh(chinese)
+    // The standalone 冰霜抗性 phrase does not cover paired resistances.
+    .replace(/冰霜(?=與(?:火焰|閃電|混沌)抗性)/g, '冰冷')
     .replace(/^(.+?)(?:增加|提高|延長|加快)\s*([+-]?(?:[\d.]+|\{\d+\}))%$/, '增加 $2% $1')
     .replace(/^(.+?)(?:減少|降低|縮短)\s*([+-]?(?:[\d.]+|\{\d+\}))%$/, '減少 $2% $1')
     .replace(/^(.+?)更多\s*([+-]?(?:[\d.]+|\{\d+\}))%$/, '$2% 更多$1')
@@ -1166,7 +1168,397 @@ function clientTemplateKey(text: string): string {
 }
 
 // PoE 1 masteries, cluster passives and equipment used before catalog registration.
+const poe1Resistances = [
+  ['Fire', '火焰', '火焰'], ['Cold', '冰霜', '冰冷'],
+  ['Lightning', '闪电', '閃電'], ['Chaos', '混沌', '混沌'],
+] as const;
+const poe1DamageTypes = [...poe1Resistances, ['Physical', '物理', '物理'], ['Elemental', '元素', '元素']] as const;
+const poe1GemColours = [
+  ['Red', '红色', '紅色'], ['Green', '绿色', '綠色'], ['Blue', '蓝色', '藍色'], ['White', '白色', '白色'],
+] as const;
+
 const POE1_STAT_TEMPLATES: ReadonlyArray<readonly [string, string, string]> = [
+  ...poe1Resistances.map(([en, cn, tw]) => [
+    `{0}% reduced ${en} Resistance`, `${cn}抗性降低 {0}%`, `${tw}抗性減少 {0}%`,
+  ] as const),
+  ...poe1Resistances.flatMap(([en, cn, tw]) => poe1GemColours.map(([colour, colourCn, colourTw]) => [
+    `+{0}% to ${en} Resistance when Socketed with a ${colour} Gem`,
+    `镶嵌${colourCn}宝石时${cn}抗性 +{0}%`,
+    `插入${colourTw}寶石時${tw}抗性 +{0}%`,
+  ] as const)),
+  ...poe1DamageTypes.flatMap(([en, cn, tw]) => poe1DamageTypes
+    .filter(([target]) => target !== en)
+    .map(([target, targetCn, targetTw]) => [
+      `{0}% of ${en} Damage from Hits taken as ${target} Damage`,
+      `受到击中的${cn}伤害的 {0}% 视为${targetCn}伤害`,
+      `承受擊中的 {0}% ${tw}傷害視為${targetTw}傷害`,
+    ] as const)),
+  ["{0}% chance to Trigger Level {1} Animate Weapon on Kill", "击败敌人时有 {0}% 的几率触发 {1} 级幻化武器", "擊殺敵人時有 {0}% 的機率觸發等級 {1} 的幻化武器"],
+  // Gem summaries and conditional modifiers from unique equipment.
+  ["Cursed enemies take {0}% increased Physical Damage", "被诅咒的敌人受到的物理伤害提高 {0}%", "被詛咒的敵人受到的物理傷害增加 {0}%"],
+  ["Chains +{0} times", "连锁 +{0} 次", "連鎖 +{0} 次"],
+  ["{0}% more Maximum Damage", "最大伤害总增 {0}%", "{0}% 更多最大傷害"],
+  ["{0}% less Minimum Damage", "最小伤害总降 {0}%", "{0}% 更少最小傷害"],
+  ["Grants Level {0} Shaper's Devastation, which will be used by Shaper Memory", "获得 {0} 级塑界者的毁灭，由塑界者的记忆使用", "獲得等級 {0} 的塑界者的毀滅，由塑界者的記憶使用"],
+  ["You have Phasing while on Low Life", "低血时获得迷踪", "貧血時獲得迷蹤"],
+  ["Cannot Leech Life", "无法偷取生命", "無法偷取生命"],
+  ["Cannot Leech or Regenerate Mana", "无法偷取或再生魔力", "無法偷取或再生魔力"],
+  ["Cannot inflict Ignite", "无法造成点燃", "無法造成點燃"],
+  ["Cannot inflict Shock", "无法造成感电", "無法造成感電"],
+  ["Cannot inflict Freeze or Chill", "无法造成冰冻或冰缓", "無法造成冰凍或冰緩"],
+  ["Arrows Pierce all Targets", "箭矢穿透所有目标", "箭矢穿透所有目標"],
+  ["Lose {0} Rage per second", "每秒失去 {0} 点怒火", "每秒失去 {0} 點盛怒"],
+  ["+{0} to Maximum Rage while wielding a Sword", "持剑时怒火上限 +{0}", "持劍時盛怒上限 +{0}"],
+  ["+{0}% to Critical Strike Multiplier if you've gained a Power Charge Recently", "若近期获得过暴击球，暴击伤害加成 +{0}%", "若近期獲得過暴擊球，暴擊加成 +{0}%"],
+  ["{0}% increased Attack and Cast Speed if you've summoned a Totem Recently", "若近期召唤过图腾，攻击和施法速度提高 {0}%", "若近期召喚過圖騰，攻擊和施放速度增加 {0}%"],
+  ["Totems' Action Speed cannot be modified to below Base Value", "图腾的行动速度无法被降至基础值以下", "圖騰的行動速度無法被降至基礎值以下"],
+  ["Gain Arcane Surge after Channelling for {0} seconds", "持续吟唱 {0} 秒后获得秘术增强", "持續引導 {0} 秒後獲得秘能波動"],
+  ["+{0}% to Cold Resistance while affected by Herald of Ice", "受寒冰之捷影响时冰霜抗性 +{0}%", "受冰霜之捷影響時冰冷抗性 +{0}%"],
+  ["+{0}% to Lightning Resistance while affected by Herald of Thunder", "受闪电之捷影响时闪电抗性 +{0}%", "受閃電之捷影響時閃電抗性 +{0}%"],
+  ["+{0}% to Fire Resistance while affected by Herald of Ash", "受灰烬之捷影响时火焰抗性 +{0}%", "受灰燼之捷影響時火焰抗性 +{0}%"],
+  ["{0}% chance to gain Adrenaline for {1} Seconds when Leech is", "有 {0}% 的几率获得持续 {1} 秒的肾上腺素，条件是偷取", "有 {0}% 的機率獲得持續 {1} 秒的腎上腺素，條件是偷取"],
+  ["{0}% chance to gain Onslaught for {1} Seconds when Leech is", "有 {0}% 的几率获得持续 {1} 秒的猛攻，条件是偷取", "有 {0}% 的機率獲得持續 {1} 秒的猛攻，條件是偷取"],
+  ["also grant an equal chance to gain a Frenzy Charge on Kill", "还会提供等量的击败敌人获得狂怒球的几率", "還會提供等量的擊殺敵人獲得狂怒球的機率"],
+  ["also grant an equal chance to gain a Power Charge on Kill", "还会提供等量的击败敌人获得暴击球的几率", "還會提供等量的擊殺敵人獲得暴擊球的機率"],
+  ["also grant an equal chance to gain an Endurance Charge on Kill", "还会提供等量的击败敌人获得耐力球的几率", "還會提供等量的擊殺敵人獲得耐力球的機率"],
+  ["Accuracy Rating while wielding a Sword", "持剑时的命中值", "持劍時的命中值"],
+  ["dealt by Frost Blades Penetrates {0}% Cold Resistance", "冰霜之刃造成的伤害穿透 {0}% 冰霜抗性", "冰霜之刃造成的傷害穿透 {0}% 冰冷抗性"],
+  ["Zombies' Slam Attack has {0}% increased Cooldown Recovery Rate", "魔卫的猛击攻击冷却回复速度提高 {0}%", "殭屍的猛擊攻擊冷卻回復速度增加 {0}%"],
+  ["Cold-only Splash Damage to surrounding targets", "只对周围目标造成冰霜溅射伤害", "只對周圍目標造成冰冷濺射傷害"],
+  ["to grant an Endurance Charge when you Stun an Enemy", "在你晕眩敌人时给予一个耐力球", "在你暈眩敵人時給予一個耐力球"],
+  ["wielding a Bow, with a {0} second Cooldown", "持弓，冷却时间为 {0} 秒", "持弓，冷卻時間為 {0} 秒"],
+  ["Curses for remaining Hex Duration", "在魔咒剩余持续时间内免疫诅咒", "在魔咒剩餘持續時間內免疫詛咒"],
+  ["Ghastly Eye Jewel affecting you, up to a maximum of +{0}%", "影响你的极惧之眼珠宝，最多 +{0}%", "影響你的極懼之眼珠寶，最多 +{0}%"],
+  ["Hypnotic Eye Jewel affecting you, up to a maximum of {0}%", "影响你的催眠之眼珠宝，最多 {0}%", "影響你的催眠之眼珠寶，最多 {0}%"],
+  ["Murderous Eye Jewel affecting you, up to a maximum of {0}%", "影响你的凶残之眼珠宝，最多 {0}%", "影響你的殺戮之眼珠寶，最多 {0}%"],
+  ["Searching Eye Jewel affecting you, up to a maximum of {0}%", "影响你的勘查之眼珠宝，最多 {0}%", "影響你的勘查之眼珠寶，最多 {0}%"],
+  // Item-only skills include trigger conditions and occasionally reorder the rolls.
+  ["Grants Summon Greater Harbinger of Brutality", "获得召唤高等残暴先驱者", "獲得召喚高等殘暴先驅者"],
+  ["Grants Summon Greater Harbinger of Directions", "获得召唤高等射术先驱者", "獲得召喚高等射術先驅者"],
+  ["Grants Summon Greater Harbinger of Focus", "获得召唤高等不屈先驱者", "獲得召喚高等不屈先驅者"],
+  ["Grants Summon Greater Harbinger of Storms", "获得召唤高等冰雷先驱者", "獲得召喚高等冰雷先驅者"],
+  ["Grants Summon Greater Harbinger of the Arcane", "获得召唤高等秘法先驱者", "獲得召喚高等秘法先驅者"],
+  ["Grants Summon Greater Harbinger of Time", "获得召唤高等时空先驱者", "獲得召喚高等時空先驅者"],
+  ["Grants Summon Harbinger of Brutality", "获得召唤残暴先驱者", "獲得召喚殘暴先驅者"],
+  ["Grants Summon Harbinger of Directions", "获得召唤射术先驱者", "獲得召喚射術先驅者"],
+  ["Grants Summon Harbinger of Focus", "获得召唤不屈先驱者", "獲得召喚不屈先驅者"],
+  ["Grants Summon Harbinger of Storms", "获得召唤冰雷先驱者", "獲得召喚冰雷先驅者"],
+  ["Grants Summon Harbinger of the Arcane", "获得召唤秘法先驱者", "獲得召喚秘法先驅者"],
+  ["Grants Summon Harbinger of Time", "获得召唤时空先驱者", "獲得召喚時空先驅者"],
+  ["Trigger Level {0} Gore Shockwave on Melee Hit if you have at least {1} Strength", "力量至少为 {1} 时，近战击中触发 {0} 级涂炭震波", "力量至少為 {1} 時，近戰擊中觸發等級 {0} 的塗炭震波"],
+  ["Trigger Level {0} Storm Cascade when you Attack", "攻击时触发 {0} 级风暴突袭", "攻擊時觸發等級 {0} 的風暴突襲"],
+  ["Triggers Level {0} Manifest Dancing Dervishes on Rampage", "暴走时触发 {0} 级召唤幻化之刃德尔维希", "暴走時觸發等級 {0} 的召喚幻化之刃德爾維希"],
+  ["Trigger Level {0} Arcane Wake after Spending a total of {1} Mana", "累计消耗 {1} 点魔力后触发 {0} 级秘法余波", "累計消耗 {1} 點魔力後觸發等級 {0} 的秘法餘波"],
+  ["Trigger Level {0} Assassin's Mark when you Hit a Rare or Unique Enemy and have no Mark", "没有印记时，击中稀有或传奇敌人触发 {0} 级刺客印记", "沒有印記時，擊中稀有或傳奇敵人觸發等級 {0} 的刺客印記"],
+  ["Trigger Level {0} Bone Nova when you Hit a Bleeding Enemy", "击中流血的敌人时触发 {0} 级裂骨新星", "擊中流血的敵人時觸發等級 {0} 的裂骨新星"],
+  ["Trigger Level {0} Cinders when Equipped", "装备时触发 {0} 级烬火", "裝備時觸發等級 {0} 的燼火"],
+  ["Trigger Level {0} Contaminate when you Kill an Enemy", "击败敌人时触发 {0} 级玷污", "擊殺敵人時觸發等級 {0} 的玷污"],
+  ["Trigger Level {0} Death Aura when Equipped", "装备时触发 {0} 级陨命光环", "裝備時觸發等級 {0} 的隕命光環"],
+  ["Trigger Level {0} Elemental Warding on Melee Hit while Cursed", "受诅咒时，近战击中触发 {0} 级元素守卫", "受詛咒時，近戰擊中觸發等級 {0} 的元素守衛"],
+  ["Trigger Level {0} Feast of Flesh every {1} seconds", "每 {1} 秒触发 {0} 级血肉盛宴", "每 {1} 秒觸發等級 {0} 的血肉盛宴"],
+  ["Trigger Level {0} Fog of War when your Trap is triggered", "陷阱触发时触发 {0} 级战争迷雾", "陷阱觸發時觸發等級 {0} 的戰爭迷霧"],
+  ["Trigger Level {0} Glimpse of Eternity when Hit", "被击中时触发 {0} 级永恒一瞥", "被擊中時觸發等級 {0} 的永恆一瞥"],
+  ["Trigger Level {0} Goreblossom after spending {1}% of your Maximum Life on Spells", "施法消耗生命达到生命上限的 {1}% 后触发 {0} 级血腥绽放", "施法消耗生命達到生命上限的 {1}% 後觸發等級 {0} 的血腥綻放"],
+  ["Trigger Level {0} Icicle Burst when you Hit a Frozen Enemy", "击中冰冻的敌人时触发 {0} 级爆环冰刺", "擊中冰凍的敵人時觸發等級 {0} 的爆環冰刺"],
+  ["Trigger Level {0} Intimidating Cry when you lose Cat's Stealth", "失去猫之隐匿时触发 {0} 级威吓战吼", "失去貓之隱匿時觸發等級 {0} 的威嚇戰吼"],
+  ["Trigger Level {0} Rain of Arrows when you Attack with a Bow", "用弓攻击时触发 {0} 级箭雨", "用弓攻擊時觸發等級 {0} 的箭雨"],
+  ["Trigger Level {0} Raise Spiders on Kill", "击败敌人时触发 {0} 级召唤毒蛛", "擊殺敵人時觸發等級 {0} 的召喚毒蛛"],
+  ["Trigger Level {0} Shade Form when Hit", "被击中时触发 {0} 级暗影姿态", "被擊中時觸發等級 {0} 的暗影姿態"],
+  ["Trigger Level {0} Spirit Burst when you Use a Skill while you have a Spirit Charge", "拥有精神球时使用技能会触发 {0} 级精神冲击", "擁有精神球時使用技能會觸發等級 {0} 的精神衝擊"],
+  ["Trigger Level {0} Stalking Pustule on Kill", "击败敌人时触发 {0} 级尾随之疮", "擊殺敵人時觸發等級 {0} 的尾隨之瘡"],
+  ["Trigger Level {0} Starfall on Melee Critical Strike", "近战暴击时触发 {0} 级星辰坠落", "近戰暴擊時觸發等級 {0} 的星辰墜落"],
+  ["Trigger Level {0} Summon Void Spawn every {1} seconds", "每 {1} 秒触发 {0} 级召唤虚空造物", "每 {1} 秒觸發等級 {0} 的召喚虛空造物"],
+  ["Trigger Level {0} Tawhoa's Chosen when you Attack with", "以以下技能攻击时触发 {0} 级塔赫亚神选：", "以以下技能攻擊時觸發等級 {0} 的塔赫亞神選："],
+  ["Trigger Level {0} Tears of Rot when Equipped", "装备时触发 {0} 级腐朽之泪", "裝備時觸發等級 {0} 的腐朽之淚"],
+  ["Trigger Level {0} Toxic Rain when you Attack with a Bow", "用弓攻击时触发 {0} 级毒雨", "用弓攻擊時觸發等級 {0} 的腐蝕毒雨"],
+  ["Trigger Level {0} Twister when you gain Avian's Might or Avian's Flight", "获得鸟之力量或鸟之飞行时触发 {0} 级混沌之风", "獲得鳥之力量或鳥之飛行時觸發等級 {0} 的混沌之風"],
+  ["Trigger Level {0} Unseen Strike every {1} seconds while Phasing", "迷踪时每 {1} 秒触发 {0} 级隐形打击", "迷蹤時每 {1} 秒觸發等級 {0} 的隱形打擊"],
+  ["Triggers Level {0} Abberath's Fury when Equipped", "装备时触发 {0} 级艾贝拉斯之怒", "裝備時觸發等級 {0} 的艾貝拉斯之怒"],
+  ["Triggers Level {0} Blinding Aura when Equipped", "装备时触发 {0} 级致盲光环", "裝備時觸發等級 {0} 的致盲光環"],
+  ["Triggers Level {0} Cold Aegis when Equipped", "装备时触发 {0} 级凝冰守护", "裝備時觸發等級 {0} 的凝冰守護"],
+  ["Triggers Level {0} Elemental Aegis when Equipped", "装备时触发 {0} 级元素守护", "裝備時觸發等級 {0} 的元素守護"],
+  ["Triggers Level {0} Fire Aegis when Equipped", "装备时触发 {0} 级烈焰守护", "裝備時觸發等級 {0} 的烈焰守護"],
+  ["Triggers Level {0} Lightning Aegis when Equipped", "装备时触发 {0} 级闪电护盾", "裝備時觸發等級 {0} 的閃電護盾"],
+  // Some catalog sentences are split across adjacent modifier rows. Keep the
+  // continuations separate so copying either row restores its original wording.
+  ["{0}% Chance to Cause Monster to Flee on Block", "格挡时有 {0}% 的几率使怪物逃跑", "格擋時有 {0}% 的機率使怪物逃跑"],
+  ["{0}% chance to Avoid being Shocked while Chilled", "被冰缓时有 {0}% 的几率避免感电", "被冰緩時有 {0}% 的機率避免感電"],
+  ["{0}% increased Attack and Cast Speed per Summoned Raging Spirit", "每个召唤的愤怒狂灵使攻击和施法速度提高 {0}%", "每個召喚的憤怒狂靈使攻擊和施法速度增加 {0}%"],
+  ["{0}% increased Damage if you Summoned a Golem in the past {1} seconds", "若过去 {1} 秒内召唤过魔像，伤害提高 {0}%", "若過去 {1} 秒內召喚過魔像，傷害增加 {0}%"],
+  ["{0}% increased Damage taken while on Full Energy Shield", "能量护盾全满时受到的伤害提高 {0}%", "能量護盾全滿時受到的傷害增加 {0}%"],
+  ["{0}% increased Damage with Hits and Ailments against Blinded Enemies", "对致盲敌人的击中和异常状态伤害提高 {0}%", "對致盲敵人的擊中和異常狀態傷害增加 {0}%"],
+  ["{0}% increased Mana Recovery Rate per {1} Intelligence on Allocated Passives in Radius", "范围内已配置的天赋每提供 {1} 点智慧，魔力恢复率提高 {0}%", "範圍內已配置的天賦每提供 {1} 點智慧，魔力回復率增加 {0}%"],
+  ["{0}% increased Movement Speed while Phasing", "迷踪时移动速度提高 {0}%", "迷蹤時移動速度增加 {0}%"],
+  ["{0}% increased Skeleton Duration", "骷髅持续时间延长 {0}%", "骷髏持續時間延長 {0}%"],
+  ["{0}% less Flask Charges gained from Kills", "击败敌人获得的药剂充能总降 {0}%", "擊殺敵人獲得的藥劑充能更少 {0}%"],
+  ["{0}% of Life Regenerated per second per Fragile Regrowth", "每层脆弱重生每秒再生 {0}% 生命", "每層脆弱重生每秒再生 {0}% 生命"],
+  ["{0}% reduced Maximum Recovery per Life Leech", "每次生命偷取的最大恢复量降低 {0}%", "每次生命偷取的最大回復量減少 {0}%"],
+  ["{0}% reduced Trap Duration", "陷阱持续时间缩短 {0}%", "陷阱持續時間縮短 {0}%"],
+  ["{0}% reduced Trap Throwing Speed", "陷阱投掷速度降低 {0}%", "陷阱投擲速度減少 {0}%"],
+  ["+{0} to Evasion Rating while on Low Life", "低血时闪避值 +{0}", "貧血時閃避值 +{0}"],
+  ["+{0} to Maximum Spirit Charges per Abyss Jewel affecting you", "每颗影响你的深渊珠宝使精神球上限 +{0}", "每顆影響你的深淵珠寶使精神球上限 +{0}"],
+  ["+{0}% Chance to Block Attack Damage while you have at least {1} Crab Barriers", "拥有至少 {1} 层蟹之屏障时，攻击伤害格挡几率 +{0}%", "擁有至少 {1} 層蟹之屏障時，攻擊傷害格擋機率 +{0}%"],
+  ["+{0}% to Rarity of Items Dropped by Enemies killed with a Critical Strike", "暴击击败的敌人掉落物品的稀有度 +{0}%", "暴擊擊殺的敵人掉落物品的稀有度 +{0}%"],
+  ["-{0} Intelligence per {1} Intelligence on Allocated Passives in Radius", "范围内已配置的天赋每提供 {1} 点智慧，智慧 -{0}", "範圍內已配置的天賦每提供 {1} 點智慧，智慧 -{0}"],
+  ["-{0} Physical Damage taken from Projectile Attacks", "受到的投射物攻击物理伤害 -{0}", "受到的投射物攻擊物理傷害 -{0}"],
+  ["Adds {0} to {1} Cold Damage to Attacks per {2} Dexterity", "每 {2} 点敏捷使攻击附加 {0} 到 {1} 点冰霜伤害", "每 {2} 點敏捷使攻擊附加 {0} 到 {1} 點冰冷傷害"],
+  ["Adds {0} to {1} Fire Damage in Main Hand", "主手附加 {0} 到 {1} 点火焰伤害", "主手附加 {0} 到 {1} 點火焰傷害"],
+  ["Adds {0} to {1} Fire Damage to Attacks per {2} Strength", "每 {2} 点力量使攻击附加 {0} 到 {1} 点火焰伤害", "每 {2} 點力量使攻擊附加 {0} 到 {1} 點火焰傷害"],
+  ["Adds {0} to {1} Physical Damage to Attacks per Level", "每级使攻击附加 {0} 到 {1} 点物理伤害", "每級使攻擊附加 {0} 到 {1} 點物理傷害"],
+  ["Cannot Leech when on Low Life", "低血时无法偷取", "貧血時無法偷取"],
+  ["Cannot be used with Chaos Inoculation", "无法与异灵之体一同使用", "無法與異靈之體一同使用"],
+  ["Curse Enemies with Vulnerability on Block", "格挡时对敌人施加脆弱诅咒", "格擋時對敵人施加脆弱詛咒"],
+  ["Enemies killed explode dealing {0}% of their Life as Fire Damage", "被击败的敌人爆炸，造成等同于其生命 {0}% 的火焰伤害", "被擊殺的敵人爆炸，造成等同於其生命 {0}% 的火焰傷害"],
+  ["Flasks applied to you have {0}% reduced Effect", "作用于你的药剂效果降低 {0}%", "作用於你的藥劑效果減少 {0}%"],
+  ["Gain {0} Life per Ignited Enemy Killed", "每击败一个被点燃的敌人获得 {0} 点生命", "每擊殺一個被點燃的敵人獲得 {0} 點生命"],
+  ["Gain {0}% of Physical Attack Damage as Extra Lightning Damage", "获得等同于物理攻击伤害 {0}% 的额外闪电伤害", "獲得等同於物理攻擊傷害 {0}% 的額外閃電傷害"],
+  ["Gain {0}% of Weapon Physical Damage as Extra Damage of a random Element", "获得等同于武器物理伤害 {0}% 的随机元素额外伤害", "獲得等同於武器物理傷害 {0}% 的隨機元素額外傷害"],
+  ["Golems Summoned in the past {0} seconds deal {1}% increased Damage", "过去 {0} 秒内召唤的魔像造成的伤害提高 {1}%", "過去 {0} 秒內召喚的魔像造成的傷害增加 {1}%"],
+  ["Hex Reflection", "魔咒反射", "魔咒反射"],
+  ["Ignited Enemies Killed by your Hits are destroyed", "被你击中击败的点燃敌人会被摧毁", "被你擊中擊殺的點燃敵人會被摧毀"],
+  ["Increases and Reductions to Cast Speed also Apply to Trap Throwing Speed", "施法速度的增减也作用于陷阱投掷速度", "施法速度的增減也作用於陷阱投擲速度"],
+  ["Items and Gems have {0}% increased Attribute Requirements", "物品和宝石的属性需求提高 {0}%", "物品和寶石的屬性需求增加 {0}%"],
+  ["Lose {0} Mana when you use a Skill", "使用技能时失去 {0} 点魔力", "使用技能時失去 {0} 點魔力"],
+  ["Manifested Dancing Dervishes die when Rampage ends", "暴走结束时幻化之刃德尔维希死亡", "暴走結束時幻化之刃德爾維希死亡"],
+  ["Manifested Dancing Dervishes disables both weapon slots", "幻化之刃德尔维希使两个武器栏位失效", "幻化之刃德爾維希使兩個武器欄位失效"],
+  ["Maximum {0} Fragile Regrowth", "最多拥有 {0} 层脆弱重生", "最多擁有 {0} 層脆弱重生"],
+  ["Melee Hits count as Rampage Kills", "近战击中视为暴走击败", "近戰擊中視為暴走擊殺"],
+  ["Minions Recover {0}% of their Life when they Block", "召唤生物格挡时恢复其 {0}% 生命", "召喚生物格擋時回復其 {0}% 生命"],
+  ["Passives granting Cold Resistance or all Elemental Resistances in Radius", "范围内提供冰霜抗性或所有元素抗性的天赋", "範圍內提供冰冷抗性或所有元素抗性的天賦"],
+  ["Passives granting Lightning Resistance or all Elemental Resistances in Radius", "范围内提供闪电抗性或所有元素抗性的天赋", "範圍內提供閃電抗性或所有元素抗性的天賦"],
+  ["Physical Damage per {0} Strength", "物理伤害（每 {0} 点力量）", "物理傷害（每 {0} 點力量）"],
+  ["Recover {0} Life when you Ignite an Enemy", "点燃敌人时恢复 {0} 点生命", "點燃敵人時回復 {0} 點生命"],
+  ["Recover {0} Life when your Trap is triggered by an Enemy", "敌人触发你的陷阱时恢复 {0} 点生命", "敵人觸發你的陷阱時回復 {0} 點生命"],
+  ["Reflects {0} to {1} Lightning Damage to Attackers on Block", "格挡时对攻击者反射 {0} 到 {1} 点闪电伤害", "格擋時對攻擊者反射 {0} 到 {1} 點閃電傷害"],
+  ["Regenerate {0}% of Life per second while on Low Life", "低血时每秒再生 {0}% 生命", "貧血時每秒再生 {0}% 生命"],
+  ["Removes {0}% of Life when Used", "使用时移除 {0}% 生命", "使用時移除 {0}% 生命"],
+  ["Reserves {0}% of Life", "保留 {0}% 生命", "保留 {0}% 生命"],
+  ["Strength's Damage Bonus instead grants {0}% increased Melee", "力量的伤害加成改为提高 {0}% 近战", "力量的傷害加成改為增加 {0}% 近戰"],
+  ["Summoned Golems are Aggressive", "召唤的魔像具有侵略性", "召喚的魔像具有侵略性"],
+  ["Summoned Raging Spirits deal {0}% increased Damage", "召唤的愤怒狂灵造成的伤害提高 {0}%", "召喚的憤怒狂靈造成的傷害增加 {0}%"],
+  ["This Weapon's Critical Strike Chance is {0}%", "此武器的暴击几率为 {0}%", "此武器的暴擊機率為 {0}%"],
+  ["Trigger a Socketed Spell when you Attack with a Bow, with a {0} second Cooldown", "用弓攻击时触发一个插槽内的法术，冷却时间为 {0} 秒", "用弓攻擊時觸發一個插槽中的法術，冷卻時間為 {0} 秒"],
+  ["While your Passive Skill Tree connects to a class' starting location, you gain:", "当天赋树连接到某个职业的起点时，你获得：", "當天賦樹連接到某個職業的起點時，你獲得："],
+  ["You have Phasing if you have Blocked Recently", "若近期格挡过，则获得迷踪", "若近期格擋過，則獲得迷蹤"],
+  ["removed by Filling Unreserved Life", "因未保留的生命回满而移除时", "因未保留的生命回滿而移除時"],
+  ["{0}% Chance for Traps to Trigger an additional time", "陷阱有 {0}% 的几率额外触发一次", "陷阱有 {0}% 的機率額外觸發一次"],
+  ["{0}% chance to Gain Unholy Might for {1} seconds on Melee Kill", "近战击败敌人时有 {0}% 的几率获得持续 {1} 秒的不洁之力", "近戰擊殺敵人時有 {0}% 的機率獲得持續 {1} 秒的不潔之力"],
+  ["{0}% chance to Trigger Level {1} Molten Burst on Melee Hit", "近战击中时有 {0}% 的几率触发 {1} 级熔岩爆破", "近戰擊中時有 {0}% 的機率觸發 {1} 級熔岩爆破"],
+  ["{0}% chance to Trigger Level {1} Summon Spectral Wolf on Critical Strike with this Weapon", "此武器暴击时有 {0}% 的几率触发 {1} 级召唤幽狼", "此武器暴擊時有 {0}% 的機率觸發 {1} 級召喚幽狼"],
+  ["{0}% chance to Trigger Level {1} Tentacle Whip on Kill", "击败敌人时有 {0}% 的几率触发 {1} 级藤蔓抽击", "擊殺敵人時有 {0}% 的機率觸發 {1} 級藤蔓抽擊"],
+  ["{0}% chance to Trigger Socketed Spell on Kill, with a {1} second Cooldown", "击败敌人时有 {0}% 的几率触发插槽内的法术，冷却时间为 {1} 秒", "擊殺敵人時有 {0}% 的機率觸發插槽中的法術，冷卻時間為 {1} 秒"],
+  ["{0}% chance to Trigger Socketed Spells when you Spend at least {1} Mana on an", "有 {0}% 的几率触发插槽内的法术，条件是至少消耗 {1} 点魔力来支付", "有 {0}% 的機率觸發插槽中的法術，條件是至少消耗 {1} 點魔力來支付"],
+  ["{0}% chance to Trigger Summon Spirit of Akoya on Kill", "击败敌人时有 {0}% 的几率触发召唤阿扣亚之灵", "擊殺敵人時有 {0}% 的機率觸發召喚阿扣亞之靈"],
+  ["{0}% chance to gain a Frenzy Charge on Killing an Enemy affected by at least {1} Poisons", "击败身上有至少 {1} 层中毒的敌人时，有 {0}% 的几率获得狂怒球", "擊殺身上有至少 {1} 層中毒的敵人時，有 {0}% 的機率獲得狂怒球"],
+  ["{0}% chance to gain a Siphoning Charge when you use a Skill", "使用技能时有 {0}% 的几率获得虹吸球", "使用技能時有 {0}% 的機率獲得虹吸球"],
+  ["{0}% chance to gain an additional Vaal Soul on Kill", "击败敌人时有 {0}% 的几率额外获得一个瓦尔灵魂", "擊殺敵人時有 {0}% 的機率額外獲得一個瓦爾靈魂"],
+  ["{0}% chance to gain an additional Vaal Soul per Enemy Shattered", "每粉碎一个敌人有 {0}% 的几率额外获得一个瓦尔灵魂", "每粉碎一個敵人有 {0}% 的機率額外獲得一個瓦爾靈魂"],
+  ["{0}% increased Area of Effect per Red Socket", "每个红色插槽使效果区域提高 {0}%", "每個紅色插槽使效果區域增加 {0}%"],
+  ["{0}% increased Attack Speed if you haven't gained a Frenzy Charge Recently", "若近期未获得狂怒球，攻击速度提高 {0}%", "若近期未獲得狂怒球，攻擊速度增加 {0}%"],
+  ["{0}% increased Attack Speed while Chilled", "被冰缓时攻击速度提高 {0}%", "被冰緩時攻擊速度增加 {0}%"],
+  ["{0}% increased Cast Speed while Chilled", "被冰缓时施法速度提高 {0}%", "被冰緩時施法速度增加 {0}%"],
+  ["{0}% increased Chaos Damage per {1} Intelligence from Allocated Passives in Radius", "范围内已配置的天赋每提供 {1} 点智慧，混沌伤害提高 {0}%", "範圍內已配置的天賦每提供 {1} 點智慧，混沌傷害增加 {0}%"],
+  ["{0}% increased Chaos Damage per Level", "每级使混沌伤害提高 {0}%", "每級使混沌傷害增加 {0}%"],
+  ["{0}% increased Claw Physical Damage per {1} Dexterity Allocated in Radius", "范围内每配置 {1} 点敏捷，爪类物理伤害提高 {0}%", "範圍內每配置 {1} 點敏捷，爪類物理傷害增加 {0}%"],
+  ["{0}% increased Critical Strike Chance if you haven't gained a Power Charge Recently", "若近期未获得暴击球，暴击几率提高 {0}%", "若近期未獲得暴擊球，暴擊機率增加 {0}%"],
+  ["{0}% increased Critical Strike Chance with Traps", "陷阱暴击几率提高 {0}%", "陷阱暴擊機率增加 {0}%"],
+  ["{0}% increased Critical Strike Chance with arrows that Fork", "分裂的箭矢暴击几率提高 {0}%", "分裂的箭矢暴擊機率增加 {0}%"],
+  ["{0}% increased Damage for each Magic Item Equipped", "每装备一件魔法物品，伤害提高 {0}%", "每裝備一件魔法物品，傷害增加 {0}%"],
+  ["{0}% increased Damage with Hits against Frozen Enemies", "击中冰冻敌人的伤害提高 {0}%", "擊中冰凍敵人的傷害增加 {0}%"],
+  ["{0}% increased Effect of Arcane Surge on you per", "你身上的秘术增强效果提高 {0}%，每有一颗", "你身上的秘能波動效果增加 {0}%，每有一顆"],
+  ["{0}% increased Effect of Buffs granted by Socketed Golem Skills", "插槽内魔像技能提供的增益效果提高 {0}%", "插槽中魔像技能提供的增益效果增加 {0}%"],
+  ["{0}% increased Evasion Rating per {1} Dexterity Allocated in Radius", "范围内每配置 {1} 点敏捷，闪避值提高 {0}%", "範圍內每配置 {1} 點敏捷，閃避值增加 {0}%"],
+  ["{0}% increased Experience Gain for Corrupted Gems", "腐化宝石获得的经验提高 {0}%", "腐化寶石獲得的經驗增加 {0}%"],
+  ["{0}% increased Fire Damage with Hits and Ailments against Blinded Enemies", "对致盲敌人的击中和异常状态火焰伤害提高 {0}%", "對致盲敵人的擊中和異常狀態火焰傷害增加 {0}%"],
+  ["{0}% increased Global Physical Damage per Red Socket", "每个红色插槽使全局物理伤害提高 {0}%", "每個紅色插槽使全局物理傷害增加 {0}%"],
+  ["{0}% increased Intelligence Requirement", "智慧需求提高 {0}%", "智慧需求增加 {0}%"],
+  ["{0}% increased Main Hand Critical Strike Chance per", "主手暴击几率提高 {0}%，每有一颗", "主手暴擊機率增加 {0}%，每有一顆"],
+  ["{0}% increased Melee Damage against Bleeding Enemies", "对流血敌人的近战伤害提高 {0}%", "對流血敵人的近戰傷害增加 {0}%"],
+  ["{0}% increased Movement Speed if you've Warcried Recently", "若近期使用过战吼，移动速度提高 {0}%", "若近期使用過戰吼，移動速度增加 {0}%"],
+  ["{0}% increased Physical Damage per socketed Murderous Eye Jewel", "每镶嵌一颗凶残之眼珠宝，物理伤害提高 {0}%", "每鑲嵌一顆殺戮之眼珠寶，物理傷害增加 {0}%"],
+  ["{0}% increased Physical Weapon Damage per {1} Strength", "每 {1} 点力量使武器物理伤害提高 {0}%", "每 {1} 點力量使武器物理傷害增加 {0}%"],
+  ["{0}% increased Projectile Damage while in Blood Stance", "血姿态下投射物伤害提高 {0}%", "血姿態下投射物傷害增加 {0}%"],
+  ["{0}% increased Quantity of Items Dropped by Slain Normal Enemies", "被击败的普通敌人掉落的物品数量提高 {0}%", "被擊殺的普通敵人掉落的物品數量增加 {0}%"],
+  ["{0}% increased Shock Duration on you", "你身上的感电持续时间延长 {0}%", "你身上的感電持續時間延長 {0}%"],
+  ["{0}% increased Spell Damage while no Mana is Reserved", "未保留魔力时法术伤害提高 {0}%", "未保留魔力時法術傷害增加 {0}%"],
+  ["{0}% increased Totem Life per {1} Strength Allocated in Radius", "范围内每配置 {1} 点力量，图腾生命提高 {0}%", "範圍內每配置 {1} 點力量，圖騰生命增加 {0}%"],
+  ["{0}% increased Trap Trigger Area of Effect", "陷阱触发范围扩大 {0}%", "陷阱觸發範圍擴大 {0}%"],
+  ["{0}% increased Vaal Skill Critical Strike Chance", "瓦尔技能暴击几率提高 {0}%", "瓦爾技能暴擊機率增加 {0}%"],
+  ["{0}% more Attack Speed with Unarmed Melee Attacks", "空手近战攻击的攻击速度总增 {0}%", "空手近戰攻擊的攻擊速度更多 {0}%"],
+  ["{0}% of Suppressed Spell Damage taken bypasses Energy Shield", "受到的被压制法术伤害有 {0}% 穿透能量护盾", "受到的被壓制法術傷害有 {0}% 穿透能量護盾"],
+  ["{0}% reduced Cost of Aura Skills that summon Totems", "召唤图腾的光环技能消耗降低 {0}%", "召喚圖騰的光環技能消耗減少 {0}%"],
+  ["{0}% reduced Mana Cost of Raise Spectre", "召唤灵体的魔力消耗降低 {0}%", "喚醒幽魂的魔力消耗減少 {0}%"],
+  ["{0}% reduced Quantity of Items found", "物品掉落数量降低 {0}%", "物品掉落數量減少 {0}%"],
+  ["{0}% reduced Skeleton Duration", "骷髅持续时间缩短 {0}%", "骷髏持續時間縮短 {0}%"],
+  ["+{0} second to Summon Skeleton Cooldown", "召唤骷髅的冷却时间 +{0} 秒", "召喚骷髏的冷卻時間 +{0} 秒"],
+  ["+{0} to Level of all Movement Skill Gems", "所有位移技能宝石等级 +{0}", "所有位移技能寶石等級 +{0}"],
+  ["+{0} to Maximum Siphoning Charges per Elder or Shaper Item Equipped", "每装备一件裂界者或塑界者物品，虹吸球上限 +{0}", "每裝備一件裂界者或塑界者物品，虹吸球上限 +{0}"],
+  ["+{0}% to Damage over Time Multiplier if you've dealt a Critical Strike in the past {1} seconds", "若过去 {1} 秒内造成过暴击，持续伤害加成 +{0}%", "若過去 {1} 秒內造成過暴擊，持續傷害加成 +{0}%"],
+  ["+{0}% to Damage over Time Multiplier per {1} Intelligence on Unallocated Passives in Radius", "范围内未配置的天赋每有 {1} 点智慧，持续伤害加成 +{0}%", "範圍內未配置的天賦每有 {1} 點智慧，持續傷害加成 +{0}%"],
+  ["+{0}% to Item Rarity with a Normal Item Equipped", "装备普通物品时物品稀有度 +{0}%", "裝備普通物品時物品稀有度 +{0}%"],
+  ["+{0}% to Rarity of Items Dropped by Slain Magic Enemies", "被击败的魔法敌人掉落物品的稀有度 +{0}%", "被擊殺的魔法敵人掉落物品的稀有度 +{0}%"],
+  ["-{0} to Level of Socketed Non-Vaal Gems", "插槽内非瓦尔宝石等级 -{0}", "插槽中非瓦爾寶石等級 -{0}"],
+  ["Adds {0} maximum Lightning Damage to Attacks per {1} Dexterity Allocated in Radius", "范围内每配置 {1} 点敏捷，攻击附加 {0} 点最大闪电伤害", "範圍內每配置 {1} 點敏捷，攻擊附加 {0} 點最大閃電傷害"],
+  ["Adds {0} to {1} Cold Damage in Off Hand", "副手附加 {0} 到 {1} 点冰霜伤害", "副手附加 {0} 到 {1} 點冰冷傷害"],
+  ["Adds {0} to {1} Fire Attack Damage per Buff on you", "你身上每有一个增益，攻击附加 {0} 到 {1} 点火焰伤害", "你身上每有一個增益，攻擊附加 {0} 到 {1} 點火焰傷害"],
+  ["Adds {0} to {1} Fire Spell Damage per Buff on you", "你身上每有一个增益，法术附加 {0} 到 {1} 点火焰伤害", "你身上每有一個增益，法術附加 {0} 到 {1} 點火焰傷害"],
+  ["Adds {0} to Maximum Life per {1} Intelligence Allocated in Radius", "范围内每配置 {1} 点智慧，生命上限增加 {0} 点", "範圍內每配置 {1} 點智慧，生命上限增加 {0} 點"],
+  ["All Damage from Critical Strikes can apply Cold Ailments during effect", "效果期间暴击的所有伤害都能施加冰霜异常状态", "效果期間暴擊的所有傷害都能施加冰冷異常狀態"],
+  ["All Damage inflicts Poison while affected by Glorious Madness", "受辉煌的疯狂影响时所有伤害都会造成中毒", "受輝煌的瘋狂影響時所有傷害都會造成中毒"],
+  ["An Enemy Writhing Worm spawns every {0} seconds", "每 {0} 秒生成一只敌对的蠕虫", "每 {0} 秒生成一隻敵對的蠕蟲"],
+  ["Attacks Chain an additional time when in Main Hand", "在主手时攻击额外连锁一次", "在主手時攻擊額外連鎖一次"],
+  ["Attacks you use yourself Repeat an additional time", "你亲自使用的攻击额外重复一次", "你親自使用的攻擊額外重複一次"],
+  ["Avoid Projectiles that have Chained", "避免已连锁的投射物", "避免已連鎖的投射物"],
+  ["Bathed in the blood of {0} sacrificed in the name of Mazcotl", "沐浴在以玛兹科托之名献祭的 {0} 人之血中", "沐浴在以瑪茲科托之名獻祭的 {0} 人之血中"],
+  ["Brand Skills have {0}% increased Duration", "烙印技能持续时间延长 {0}%", "烙印技能持續時間延長 {0}%"],
+  ["Call of Steel deals Reflected Damage with {0}% increased Area of Effect", "钢铁呼唤造成的反射伤害范围扩大 {0}%", "鋼鐵呼喚造成的反射傷害範圍擴大 {0}%"],
+  ["Can Consume {0} Uncorrupted Support Gems", "可吞噬 {0} 颗未腐化的辅助宝石", "可吞噬 {0} 顆未腐化的輔助寶石"],
+  ["Can have {0} fewer Traps placed at a time", "可同时放置的陷阱数量减少 {0} 个", "可同時放置的陷阱數量減少 {0} 個"],
+  ["Can't use Life Flasks", "无法使用生命药剂", "無法使用生命藥劑"],
+  ["Can't use Mana Flasks", "无法使用魔力药剂", "無法使用魔力藥劑"],
+  ["Can't use other Rings", "无法使用其他戒指", "無法使用其他戒指"],
+  ["Cannot Leech Life from Critical Strikes", "暴击无法偷取生命", "暴擊無法偷取生命"],
+  ["Cannot gain Intangibility", "无法获得虚无缥缈", "無法獲得虛無縹緲"],
+  ["Chaos Damage taken does not bypass Minions' Energy Shield", "混沌伤害不会穿透召唤生物的能量护盾", "混沌傷害不會穿透召喚生物的能量護盾"],
+  ["Chaos Resistance of Enemies within {0} metres is {1}", "{0} 米范围内敌人的混沌抗性为 {1}", "{0} 公尺範圍內敵人的混沌抗性為 {1}"],
+  ["Chill Effect and Freeze Duration on you are based on {0}% of Energy Shield", "你受到的冰缓效果和冰冻持续时间以 {0}% 能量护盾为基准", "你受到的冰緩效果和冰凍持續時間以 {0}% 能量護盾為基準"],
+  ["Chill Enemies within {0} metres when you Focus, causing {1}% reduced Action Speed", "专注时冰缓 {0} 米范围内的敌人，使其行动速度降低 {1}%", "專注時冰緩 {0} 公尺範圍內的敵人，使其行動速度減少 {1}%"],
+  ["Consumes Socketed Uncorrupted Support Gems when they reach Maximum Level", "插槽内未腐化的辅助宝石达到最高等级时将被吞噬", "插槽中未腐化的輔助寶石達到最高等級時將被吞噬"],
+  ["Crimson Jewel", "赤红珠宝", "赤紅珠寶"],
+  ["Critical Strikes deal no Damage", "暴击不造成伤害", "暴擊不造成傷害"],
+  ["Curse Enemies with Socketed Hex Curse Gem on Hit", "击中时用插槽内的魔咒宝石诅咒敌人", "擊中時用插槽中的魔咒寶石詛咒敵人"],
+  ["Deal no Cold Damage", "不造成冰霜伤害", "不造成冰冷傷害"],
+  ["Deal no Non-Physical Damage", "不造成非物理伤害", "不造成非物理傷害"],
+  ["Debilitate Enemies within {0} metres for {1} Seconds when Effect ends", "效果结束时使 {0} 米范围内的敌人虚弱 {1} 秒", "效果結束時使 {0} 公尺範圍內的敵人虛弱 {1} 秒"],
+  ["Dexterity and Intelligence from passives in Radius count towards Strength Melee Damage bonus", "范围内天赋提供的敏捷和智慧计入力量的近战伤害加成", "範圍內天賦提供的敏捷和智慧計入力量的近戰傷害加成"],
+  ["Enemies display their Monster Category", "显示敌人的怪物类别", "顯示敵人的怪物類別"],
+  ["Enemies within {0} metres are Hindered, with {1}% reduced Movement Speed", "使 {0} 米范围内的敌人受到干扰，移动速度降低 {1}%", "使 {0} 公尺範圍內的敵人受到干擾，移動速度減少 {1}%"],
+  ["Enemies you Attack Reflect {0} Physical Damage to you", "你攻击的敌人向你反射 {0} 点物理伤害", "你攻擊的敵人向你反射 {0} 點物理傷害"],
+  ["Energy Shield: {0}", "能量护盾：{0}", "能量護盾：{0}"],
+  ["Flasks gain {0} Charges every {1} seconds while they are inactive", "药剂未生效时每 {1} 秒获得 {0} 点充能", "藥劑未生效時每 {1} 秒獲得 {0} 點充能"],
+  ["Flasks gain {0} Charges when you hit a Non-Unique Enemy, no more than once per second", "击中非传奇敌人时药剂获得 {0} 点充能，每秒最多一次", "擊中非傳奇敵人時藥劑獲得 {0} 點充能，每秒最多一次"],
+  ["Gain Onslaught for {0} seconds when you Cast Socketed Golem Skill", "施放插槽内的魔像技能时获得持续 {0} 秒的猛攻", "施放插槽中的魔像技能時獲得持續 {0} 秒的猛攻"],
+  ["Golem Skills have {0}% increased Cooldown Recovery Rate", "魔像技能冷却回复速度提高 {0}%", "魔像技能冷卻回復速度增加 {0}%"],
+  ["Grants Last Breath when you Use a Skill during Effect, for {0}% of Mana Cost", "效果期间使用技能时获得最后的呼吸，数值为魔力消耗的 {0}%", "效果期間使用技能時獲得最後的呼吸，數值為魔力消耗的 {0}%"],
+  ["Grants level {0} Affliction", "获得 {0} 级苦痛", "獲得 {0} 級苦痛"],
+  ["Grows four random Passive Skills when Anointed", "涂油时长出四个随机天赋", "塗油時長出四個隨機天賦"],
+  ["Hexes applied by Socketed Curse Skills are Reflected back to you", "插槽内诅咒技能施加的魔咒会反射给你", "插槽中詛咒技能施加的魔咒會反射給你"],
+  ["Immunity to Freeze, Chill, Curses and Stuns during Effect", "效果期间免疫冰冻、冰缓、诅咒和晕眩", "效果期間免疫冰凍、冰緩、詛咒和暈眩"],
+  ["Increases and Reductions to Cold Damage in Radius are Transformed to apply to Physical Damage", "范围内冰霜伤害的增减改为作用于物理伤害", "範圍內冰冷傷害的增減改為作用於物理傷害"],
+  ["Increases and Reductions to Energy Shield in Radius are Transformed to apply to Armour at {0}% of their value", "范围内能量护盾的增减改为以其数值的 {0}% 作用于护甲", "範圍內能量護盾的增減改為以其數值的 {0}% 作用於護甲"],
+  ["Increases and Reductions to Light Radius also apply to Area of Effect at {0}% of their value", "照亮范围的增减也以其数值的 {0}% 作用于效果区域", "照亮範圍的增減也以其數值的 {0}% 作用於效果區域"],
+  ["Increases and Reductions to Physical Damage in Radius are Transformed to apply to Cold Damage", "范围内物理伤害的增减改为作用于冰霜伤害", "範圍內物理傷害的增減改為作用於冰冷傷害"],
+  ["Increases and Reductions to other Damage Types in Radius are Transformed to apply to Fire Damage", "范围内其他伤害类型的增减改为作用于火焰伤害", "範圍內其他傷害類型的增減改為作用於火焰傷害"],
+  ["Inflict Fire, Cold and Lightning Exposure on Enemies within {0} metres when used", "使用时对 {0} 米范围内的敌人施加火焰、冰霜和闪电曝露", "使用時對 {0} 公尺範圍內的敵人施加火焰、冰霜和閃電曝露"],
+  ["Inflict Socketed Hexes on Enemies that trigger your Traps", "对触发你陷阱的敌人施加插槽内的魔咒", "對觸發你陷阱的敵人施加插槽中的魔咒"],
+  ["Intelligence from Passives in Radius is Transformed to Strength", "范围内天赋提供的智慧转化为力量", "範圍內天賦提供的智慧轉化為力量"],
+  ["Link Skills have {0}% increased Cast Speed", "连接技能施法速度提高 {0}%", "連接技能施法速度增加 {0}%"],
+  ["Lose {0} Life per Enemy Hit with Spells", "法术每击中一个敌人失去 {0} 点生命", "法術每擊中一個敵人失去 {0} 點生命"],
+  ["Lose {0} Life per second", "每秒失去 {0} 点生命", "每秒失去 {0} 點生命"],
+  ["Lose {0}% of Life on Kill", "击败敌人时失去 {0}% 生命", "擊殺敵人時失去 {0}% 生命"],
+  ["Lose a Frenzy Charge each second", "每秒失去一个狂怒球", "每秒失去一個狂怒球"],
+  ["Lose a Power Charge each second", "每秒失去一个暴击球", "每秒失去一個暴擊球"],
+  ["Lose an Endurance Charge each second", "每秒失去一个耐力球", "每秒失去一個耐力球"],
+  ["Marauder: {0}% of Life Regenerated per second", "野蛮人：每秒再生 {0}% 生命", "野蠻人：每秒再生 {0}% 生命"],
+  ["Marauder: Melee Skills have {0}% increased Area of Effect", "野蛮人：近战技能效果区域提高 {0}%", "野蠻人：近戰技能效果區域增加 {0}%"],
+  ["Melee Strike Skills deal Splash Damage to surrounding targets", "近战打击技能对周围目标造成溅射伤害", "近戰打擊技能對周圍目標造成濺射傷害"],
+  ["Minion Spells Triggered by this Item have a {0} second Cooldown with {1} Uses", "此物品触发的召唤生物法术冷却时间为 {0} 秒，可使用 {1} 次", "此物品觸發的召喚生物法術冷卻時間為 {0} 秒，可使用 {1} 次"],
+  ["Minions convert {0}% of Physical Damage to Fire Damage per Socketed Red Gem", "每镶嵌一颗红色宝石，召唤生物将 {0}% 的物理伤害转化为火焰伤害", "每鑲嵌一顆紅色寶石，召喚生物將 {0}% 的物理傷害轉化為火焰傷害"],
+  ["Minions have {0}% chance to inflict Withered on Hit", "召唤生物击中时有 {0}% 的几率施加凋零", "召喚生物擊中時有 {0}% 的機率施加凋零"],
+  ["Minions have +{0}% to Damage over Time Multiplier per", "召唤生物的持续伤害加成 +{0}%，每有一颗", "召喚生物的持續傷害加成 +{0}%，每有一顆"],
+  ["Passive Skills grown are influenced by Oils used when Anointing", "长出的天赋受涂油时使用的圣油影响", "長出的天賦受塗油時使用的聖油影響"],
+  ["Passive Skills in Radius also grant: {0}% increased Unarmed Attack Speed with Melee Skills", "范围内的天赋还会提供：近战技能的空手攻击速度提高 {0}%", "範圍內的天賦還會提供：近戰技能的空手攻擊速度增加 {0}%"],
+  ["Passive Skills in Radius also grant: Traps and Mines deal {0} to {1} added Physical Damage", "范围内的天赋还会提供：陷阱和地雷附加 {0} 到 {1} 点物理伤害", "範圍內的天賦還會提供：陷阱和地雷附加 {0} 到 {1} 點物理傷害"],
+  ["Players have +{0} to Accuracy Rating for each Empty Green Socket on any Equipped Item", "所有装备上每有一个空的绿色插槽，玩家命中值 +{0}", "所有裝備上每有一個空的綠色插槽，玩家命中值 +{0}"],
+  ["Players have +{0} to maximum Life for each Empty Red Socket on any Equipped Item", "所有装备上每有一个空的红色插槽，玩家生命上限 +{0}", "所有裝備上每有一個空的紅色插槽，玩家生命上限 +{0}"],
+  ["Players have Resonating Shrine Buff while affected by no Flasks", "未受药剂影响时玩家获得共鸣神龛增益", "未受藥劑影響時玩家獲得共鳴神龕增益"],
+  ["Projectiles have {0}% chance to be able to Chain when colliding with terrain per", "投射物撞击地形时有 {0}% 的几率连锁，每有一颗", "投射物撞擊地形時有 {0}% 的機率連鎖，每有一顆"],
+  ["Queen's Demand can Trigger Level {0} Flames of Judgement", "女王敕令可以触发 {0} 级审判之焰", "女王敕令可以觸發 {0} 級審判之焰"],
+  ["Queen's Demand can Trigger Level {0} Storm of Judgement", "女王敕令可以触发 {0} 级审判风暴", "女王敕令可以觸發 {0} 級審判風暴"],
+  ["Raised Zombies have +{0} to maximum Life", "召唤的魔卫生命上限 +{0}", "殭屍最大生命 +{0}"],
+  ["Raised Zombies have +{0}% to all Resistances", "召唤的魔卫所有抗性 +{0}%", "殭屍所有抗性 +{0}%"],
+  ["Reflects {0} Physical Damage to Attackers on Block", "格挡时向攻击者反射 {0} 点物理伤害", "格擋時向攻擊者反射 {0} 點物理傷害"],
+  ["Regenerate {0} Life per Second while in Blood Stance", "血姿态下每秒再生 {0} 点生命", "血姿態下每秒再生 {0} 點生命"],
+  ["Removes {0}% of your maximum Energy Shield on use", "使用时移除能量护盾上限的 {0}%", "使用時移除能量護盾上限的 {0}%"],
+  ["Shocks Enemies within {0} metres during Effect, causing {1}% increased Damage taken", "效果期间使 {0} 米范围内的敌人感电，使其受到的伤害提高 {1}%", "效果期間使 {0} 公尺範圍內的敵人感電，使其受到的傷害增加 {1}%"],
+  ["Skeletons gain Added Chaos Damage equal to {0}% of Maximum Energy Shield on your Equipped Shield", "骷髅获得等同于你装备的盾牌上能量护盾上限 {0}% 的附加混沌伤害", "骷髏獲得等同於你裝備的盾牌上能量護盾上限 {0}% 的附加混沌傷害"],
+  ["Socketed Gems have {0}% less Mana Cost", "插槽内宝石的魔力消耗总降 {0}%", "插槽中寶石的魔力消耗更少 {0}%"],
+  ["Socketed Gems have {0}% reduced Reservation Efficiency", "插槽内宝石的保留效能降低 {0}%", "插槽中寶石的保留效能減少 {0}%"],
+  ["Socketed Gems have Elemental Equilibrium", "插槽内的宝石拥有元素之相", "插槽中的寶石擁有元素之相"],
+  ["Socketed Gems have Secrets of Suffering", "插槽内的宝石拥有苦难秘辛", "插槽中的寶石擁有苦難秘辛"],
+  ["Socketed Golem Skills gain {0}% of Maximum Life as Extra Maximum Energy Shield", "插槽内魔像技能获得等同于生命上限 {0}% 的额外能量护盾上限", "插槽中魔像技能獲得等同於生命上限 {0}% 的額外能量護盾上限"],
+  ["Socketed Golem Skills have {0}% chance to Taunt on Hit", "插槽内魔像技能击中时有 {0}% 的几率嘲讽", "插槽中魔像技能擊中時有 {0}% 的機率嘲諷"],
+  ["Socketed Golem Skills have {0}% increased Attack and Cast Speed", "插槽内魔像技能的攻击和施法速度提高 {0}%", "插槽中魔像技能的攻擊和施法速度增加 {0}%"],
+  ["Socketed Golem Skills have Minions Regenerate {0}% of Life per second", "插槽内魔像技能的召唤生物每秒再生 {0}% 生命", "插槽中魔像技能的召喚生物每秒再生 {0}% 生命"],
+  ["Socketed Minion Gems are Supported by Level {0} Life Leech", "插槽内的召唤生物宝石受到 {0} 级生命偷取辅助", "插槽中的召喚生物寶石受到 {0} 級生命偷取輔助"],
+  ["Socketed Projectile Spells deal {0}% more Damage with Hits", "插槽内投射物法术的击中伤害总增 {0}%", "插槽中投射物法術的擊中傷害更多 {0}%"],
+  ["Socketed Projectile Spells have +{0} seconds to Cooldown", "插槽内投射物法术的冷却时间 +{0} 秒", "插槽中投射物法術的冷卻時間 +{0} 秒"],
+  ["Socketed Spells are Supported by level {0} Crab Totem", "插槽内的法术受到 {0} 级螃蟹图腾辅助", "插槽中的法術受到 {0} 級螃蟹圖騰輔助"],
+  ["Socketed Travel Skills deal {0}% more Damage", "插槽内旅行技能的伤害总增 {0}%", "插槽中旅行技能的傷害更多 {0}%"],
+  ["Socketed Vaal Skills have {0}% increased Aura Effect", "插槽内瓦尔技能的光环效果提高 {0}%", "插槽中瓦爾技能的光環效果增加 {0}%"],
+  ["Spells have {0}% increased Critical Strike Chance per Intensity", "每层凝聚使法术暴击几率提高 {0}%", "每層凝聚使法術暴擊機率增加 {0}%"],
+  ["Summon {0} additional Skeletons with Summon Skeletons", "召唤骷髅额外召唤 {0} 个骷髅", "召喚骷髏額外召喚 {0} 個骷髏"],
+  ["Summoned Golems have {0}% increased Cooldown Recovery Rate", "召唤的魔像冷却回复速度提高 {0}%", "召喚的魔像冷卻回復速度增加 {0}%"],
+  ["That Which Was Taken", "被夺之物", "被奪之物"],
+  ["This Jewel's Socket has {0}% increased effect per Allocated Passive Skill between", "每配置一个位于以下两点之间的天赋，此珠宝插槽的效果提高 {0}%：", "每配置一個位於以下兩點之間的天賦，此珠寶插槽的效果增加 {0}%："],
+  ["Topaz Flasks applied to you have {0}% increased Effect", "作用于你的黄玉药剂效果提高 {0}%", "作用於你的黃玉藥劑效果增加 {0}%"],
+  ["Totems cannot be Stunned", "图腾无法被晕眩", "圖騰無法被暈眩"],
+  ["Totems have {0}% increased Movement Speed", "图腾移动速度提高 {0}%", "圖騰移動速度增加 {0}%"],
+  ["Traps and Mines have a {0}% chance to Poison on Hit", "陷阱和地雷击中时有 {0}% 的几率造成中毒", "陷阱和地雷擊中時有 {0}% 的機率造成中毒"],
+  ["Trigger Commandment of Inferno on Critical Strike", "暴击时触发炼狱之诫", "暴擊時觸發煉獄之誡"],
+  ["Trigger Socketed Minion Spells on Kill with this Weapon", "用此武器击败敌人时触发插槽内的召唤生物法术", "用此武器擊殺敵人時觸發插槽中的召喚生物法術"],
+  ["Trigger a Socketed Bow Skill when you Cast a Spell while", "在以下状态施法时触发一个插槽内的弓技能：", "在以下狀態施法時觸發一個插槽中的弓技能："],
+  ["Trigger a Socketed Spell on Unarmed Melee Critical Strike, with a {0} second Cooldown", "空手近战暴击时触发一个插槽内的法术，冷却时间为 {0} 秒", "空手近戰暴擊時觸發一個插槽中的法術，冷卻時間為 {0} 秒"],
+  ["Trigger a Socketed Spell when a Hit from this", "当此武器的击中满足以下条件时触发一个插槽内的法术：", "當此武器的擊中滿足以下條件時觸發一個插槽中的法術："],
+  ["Trigger level {0} Suspend in Time on Casting a Spell", "施放法术时触发 {0} 级时间停滞", "施放法術時觸發 {0} 級時間停滯"],
+  ["Trigger level {0} Temporal Mirage on using a Movement Attack", "使用位移攻击时触发 {0} 级时空幻影", "使用位移攻擊時觸發 {0} 級時空幻影"],
+  ["Upfront Cost to Use or Trigger a Skill, with a {0} second Cooldown", "使用或触发技能的初始消耗，冷却时间为 {0} 秒", "使用或觸發技能的初始消耗，冷卻時間為 {0} 秒"],
+  ["Vaal Skills have {0}% chance to regain consumed Souls when used", "使用瓦尔技能时有 {0}% 的几率重新获得消耗的灵魂", "使用瓦爾技能時有 {0}% 的機率重新獲得消耗的靈魂"],
+  ["Vaal Skills have {0}% increased Skill Effect Duration", "瓦尔技能的技能效果持续时间延长 {0}%", "瓦爾技能的技能效果持續時間延長 {0}%"],
+  ["Ward does not Break during Effect", "效果期间守卫不会破坏", "效果期間守衛不會破壞"],
+  ["Weapon Freezes a Target, with a {0} second Cooldown", "武器冰冻目标，冷却时间为 {0} 秒", "武器冰凍目標，冷卻時間為 {0} 秒"],
+  ["When you Kill an Enemy Cursed with a Non-Aura Hex, become Immune to", "击败受非光环魔咒诅咒的敌人时，获得以下免疫效果：", "擊殺受非光環魔咒詛咒的敵人時，獲得以下免疫效果："],
+  ["With {0} Corrupted Items Equipped: {1}% of Chaos Damage taken does not bypass Energy Shield, and {2}% of Physical Damage taken bypasses Energy Shield", "装备 {0} 件腐化物品时，受到的混沌伤害有 {1}% 不穿透能量护盾，受到的物理伤害有 {2}% 穿透能量护盾", "裝備 {0} 件腐化物品時，受到的混沌傷害有 {1}% 不穿透能量護盾，受到的物理傷害有 {2}% 穿透能量護盾"],
+  ["With {0} Corrupted Items Equipped: Life Leech recovers based on your Chaos Damage instead", "装备 {0} 件腐化物品时，生命偷取改为根据你的混沌伤害恢复", "裝備 {0} 件腐化物品時，生命偷取改為根據你的混沌傷害回復"],
+  ["With {0} Intelligence in Radius, Glacial Cascade has an additional Burst", "范围内有 {0} 点智慧时，冰川之刺额外爆发一次", "範圍內有 {0} 點智慧時，冰川之刺額外爆發一次"],
+  ["With {0} total Strength and Intelligence in Radius, Prismatic Skills deal {1}% less Cold Damage", "范围内力量和智慧合计达到 {0} 点时，棱光技能的冰霜伤害总降 {1}%", "範圍內力量和智慧合計達到 {0} 點時，稜光技能的冰冷傷害更少 {1}%"],
+  ["With a Searching Eye Jewel Socketed, Attacks have {0}% chance to grant Onslaught On Kill", "镶嵌勘查之眼珠宝时，攻击击败敌人有 {0}% 的几率获得猛攻", "鑲嵌勘查之眼珠寶時，攻擊擊殺敵人有 {0}% 的機率獲得猛攻"],
+  ["With at least {0} Dexterity in Radius, Animate Weapon can Animate up to {1} Ranged Weapons", "范围内至少有 {0} 点敏捷时，幻化武器最多可幻化 {1} 把远程武器", "範圍內至少有 {0} 點敏捷時，幻化武器最多可幻化 {1} 把遠程武器"],
+  ["With at least {0} Dexterity in Radius, Barrage fires an additional {1} projectiles simultaneously on the first and final attacks", "范围内至少有 {0} 点敏捷时，弹幕的首次和末次攻击同时额外发射 {1} 个投射物", "範圍內至少有 {0} 點敏捷時，彈幕的首次和末次攻擊同時額外發射 {1} 個投射物"],
+  ["With at least {0} Dexterity in Radius, Dual Strike has {1}% increased", "范围内至少有 {0} 点敏捷时，双持打击使以下属性提高 {1}%：", "範圍內至少有 {0} 點敏捷時，雙持打擊使以下屬性增加 {1}%："],
+  ["With at least {0} Dexterity in Radius, Ethereal Knives fires Projectiles in a circle", "范围内至少有 {0} 点敏捷时，虚空匕首向四周发射投射物", "範圍內至少有 {0} 點敏捷時，虛空匕首向四周發射投射物"],
+  ["With at least {0} Dexterity in Radius, Galvanic Arrow has {1}% increased Area of Effect", "范围内至少有 {0} 点敏捷时，电光箭的效果区域提高 {1}%", "範圍內至少有 {0} 點敏捷時，電流箭矢的效果區域增加 {1}%"],
+  ["With at least {0} Dexterity in Radius, Ice Shot has {1}% increased Area of Effect", "范围内至少有 {0} 点敏捷时，冰霜射击的效果区域提高 {1}%", "範圍內至少有 {0} 點敏捷時，冰霜射擊的效果區域增加 {1}%"],
+  ["With at least {0} Dexterity in Radius, Melee Damage", "范围内至少有 {0} 点敏捷时，以下近战伤害获得穿透效果：", "範圍內至少有 {0} 點敏捷時，以下近戰傷害獲得穿透效果："],
+  ["With at least {0} Dexterity in Radius, Viper Strike deals {1}% increased Damage with Hits and Poison for each Poison on the Enemy", "范围内至少有 {0} 点敏捷时，敌人每有一层中毒，毒蛇打击的击中和中毒伤害提高 {1}%", "範圍內至少有 {0} 點敏捷時，敵人每有一層中毒，毒蛇打擊的擊中和中毒傷害增加 {1}%"],
+  ["With at least {0} Dexterity in Radius, each Spectral Throw Projectile gains {1}% increased Damage each time it Hits", "范围内至少有 {0} 点敏捷时，灵体投掷的每个投射物每次击中后伤害提高 {1}%", "範圍內至少有 {0} 點敏捷時，靈體投擲的每個投射物每次擊中後傷害增加 {1}%"],
+  ["With at least {0} Intelligence in Radius, {1}% of Damage taken Recouped as Mana if you've Warcried Recently", "范围内至少有 {0} 点智慧且近期使用过战吼时，受到伤害的 {1}% 转为魔力补偿", "範圍內至少有 {0} 點智慧且近期使用過戰吼時，受到傷害的 {1}% 轉為魔力補償"],
+  ["With at least {0} Intelligence in Radius, Blight inflicts Withered for {1} seconds", "范围内至少有 {0} 点智慧时，枯萎施加持续 {1} 秒的凋零", "範圍內至少有 {0} 點智慧時，萎滅施加持續 {1} 秒的凋零"],
+  ["With at least {0} Intelligence in Radius, Cold Snap grants Power Charges instead of Frenzy Charges when Enemies die in its Area", "范围内至少有 {0} 点智慧时，敌人在霜暴范围内死亡会改为给予暴击球而非狂怒球", "範圍內至少有 {0} 點智慧時，敵人在霜暴範圍內死亡會改為給予暴擊球而非狂怒球"],
+  ["With at least {0} Intelligence in Radius, Discharge has {1}% less Area of Effect", "范围内至少有 {0} 点智慧时，解放的效果区域总降 {1}%", "範圍內至少有 {0} 點智慧時，解放的效果區域更少 {1}%"],
+  ["With at least {0} Intelligence in Radius, Fireball cannot ignite", "范围内至少有 {0} 点智慧时，火球无法点燃", "範圍內至少有 {0} 點智慧時，火球無法點燃"],
+  ["With at least {0} Intelligence in Radius, Freezing Pulse fires {1} additional Projectiles", "范围内至少有 {0} 点智慧时，冰霜脉冲额外发射 {1} 个投射物", "範圍內至少有 {0} 點智慧時，冰霜脈衝額外發射 {1} 個投射物"],
+  ["With at least {0} Intelligence in Radius, Frostbolt fires {1} additional Projectiles", "范围内至少有 {0} 点智慧时，寒冰弹额外发射 {1} 个投射物", "範圍內至少有 {0} 點智慧時，寒冰彈額外發射 {1} 個投射物"],
+  ["With at least {0} Intelligence in Radius, Raised", "范围内至少有 {0} 点智慧时，召唤的", "範圍內至少有 {0} 點智慧時，召喚的"],
+  ["With at least {0} Intelligence in Radius, Raised Spectres have a {1}% chance to gain Soul Eater for {2} seconds on Kill", "范围内至少有 {0} 点智慧时，召唤的灵体击败敌人有 {1}% 的几率获得持续 {2} 秒的噬魂者", "範圍內至少有 {0} 點智慧時，召喚的靈體擊殺敵人有 {1}% 的機率獲得持續 {2} 秒的噬魂者"],
+  ["With at least {0} Intelligence in Radius, Rolling Magma deals {1}% less Damage", "范围内至少有 {0} 点智慧时，熔岩奔涌的伤害总降 {1}%", "範圍內至少有 {0} 點智慧時，熔岩翻騰的傷害更少 {1}%"],
+  ["With at least {0} Intelligence in Radius, Spark fires Projectiles in a circle", "范围内至少有 {0} 点智慧时，电球向四周发射投射物", "範圍內至少有 {0} 點智慧時，電球向四周發射投射物"],
+  ["With at least {0} Strength in Radius, +{1}% to Rarity of Items dropped by Enemies Shattered by Glacial Hammer", "范围内至少有 {0} 点力量时，冰霜之锤粉碎的敌人掉落物品的稀有度 +{1}%", "範圍內至少有 {0} 點力量時，冰霜之錘粉碎的敵人掉落物品的稀有度 +{1}%"],
+  ["With at least {0} Strength in Radius, Attacks Exerted by Infernal Cry deal {1}% more Damage with Ignite", "范围内至少有 {0} 点力量时，炼狱战吼竭尽的攻击造成的点燃伤害总增 {1}%", "範圍內至少有 {0} 點力量時，煉獄戰吼竭盡的攻擊造成的點燃傷害更多 {1}%"],
+  ["With at least {0} Strength in Radius, Combust is Disabled", "范围内至少有 {0} 点力量时，禁用燃烧", "範圍內至少有 {0} 點力量時，禁用燃燒"],
+  ["With at least {0} Strength in Radius, Glacial Hammer deals", "范围内至少有 {0} 点力量时，冰霜之锤造成", "範圍內至少有 {0} 點力量時，冰霜之錘造成"],
+  ["With at least {0} Strength in Radius, Ground Slam has a {1}% chance", "范围内至少有 {0} 点力量时，裂地之击有 {1}% 的几率", "範圍內至少有 {0} 點力量時，裂地之擊有 {1}% 的機率"],
+  ["With at least {0} Strength in Radius, Heavy Strike has a", "范围内至少有 {0} 点力量时，重击有", "範圍內至少有 {0} 點力量時，沉重之擊有"],
+  ["With at least {0} Strength in Radius, Hits with Cleave Fortify", "范围内至少有 {0} 点力量时，劈砍击中时获得护体", "範圍內至少有 {0} 點力量時，劈砍擊中時獲得護體"],
+  ["With at least {0} Strength in Radius, Hits with Vigilant Strike Fortify you and Allies within a {1} metre base radius for {2} seconds", "范围内至少有 {0} 点力量时，戒备打击击中时使你和基础半径 {1} 米内的友军获得持续 {2} 秒的护体", "範圍內至少有 {0} 點力量時，戒備打擊擊中時使你和基礎半徑 {1} 米內的友軍獲得持續 {2} 秒的護體"],
+  ["With at least {0} Strength in Radius, Molten Strike Projectiles Chain on impacting ground", "范围内至少有 {0} 点力量时，熔岩之击的投射物落地时会连锁", "範圍內至少有 {0} 點力量時，熔岩之擊的投射物落地時會連鎖"],
+  ["You can Cast an additional Brand", "你可以额外施放一个烙印", "你可以額外施放一個烙印"],
+  ["You cannot Cast Socketed Hex Curse Skills", "你无法施放插槽内的魔咒技能", "你無法施放插槽中的魔咒技能"],
+  ["You have Consecrated Ground around you while", "满足以下条件时你周围有奉献地面：", "滿足以下條件時你周圍有奉獻地面："],
+  ["Your Fire Damage can Shock but not Ignite", "你的火焰伤害可以感电但无法点燃", "你的火焰傷害可以感電但無法點燃"],
+  ["a Non-Vaal Slam or Strike Skill near an Enemy", "在敌人附近使用非瓦尔猛击或打击技能", "在敵人附近使用非瓦爾猛擊或打擊技能"],
+  ["it and your Class' starting location", "此珠宝与职业起点", "此珠寶與職業起點"],
+  ["stationary if Strength is your highest Attribute", "力量为最高属性且静止时", "力量為最高屬性且靜止時"],
   ["Recover {0}% of Energy Shield when you Kill a Cursed Enemy", "击败被诅咒的敌人时恢复 {0}% 能量护盾", "擊殺被詛咒的敵人時回復 {0}% 能量護盾"],
   ["You and nearby Allies Regenerate {0}% of Life per second", "你和周围友军每秒再生 {0}% 生命", "你和附近友方每秒再生 {0}% 生命"],
   ["Unattached Brands gain {0}% increased Brand Attachment Range per second, up to a maximum of {1}%", "未附着的烙印每秒使烙印附着范围提高 {0}%，最多提高 {1}%", "未附著的烙印每秒增加 {0}% 烙印附著範圍，最多增加 {1}%"],
@@ -4813,6 +5205,108 @@ type NameLookup = (name: string, target: Locale) => string | undefined;
 const gemLookups: Partial<Record<GameId, NameLookup>> = {};
 const notableLookups: Partial<Record<GameId, NameLookup>> = {};
 
+// Unique items can grant skills before the active gem catalog has loaded.
+// The support suffix is part of the item line, but not the gem catalog key.
+const POE1_ITEM_GEMS: ReadonlyArray<readonly [string, string, string]> = [
+  ["Added Cold Damage Support", "附加冰霜伤害辅助", "附加冰冷傷害輔助"],
+  ["Added Lightning Damage Support", "附加闪电伤害辅助", "附加閃電傷害輔助"],
+  ["Approaching Flames", "烈焰之触", "烈焰之觸"],
+  ["Arrow Nova Support", "箭矢新星辅助", "箭矢新星輔助"],
+  ["Aspect of the Avian", "鸟之势", "鳥之勢"],
+  ["Aspect of the Cat", "猫之势", "貓之勢"],
+  ["Aspect of the Crab", "蟹之势", "蟹之勢"],
+  ["Aspect of the Spider", "蛛之势", "蛛之勢"],
+  ["Bear Trap", "捕熊陷阱", "捕熊陷阱"],
+  ["Blazing Glare", "炽燃怒视", "熾燃怒視"],
+  ["Blight", "枯萎", "萎滅"],
+  ["Blood Offering", "生命奉献", "生命奉獻"],
+  ["Blood Sacrament", "赤色誓言", "赤色誓言"],
+  ["Bonechill Support", "彻骨辅助", "寒冰刺骨輔助"],
+  ["Brandsurge", "烙印喷涌", "烙印噴湧"],
+  ["Cast on Death Support", "死亡时施放辅助", "死亡時施放輔助"],
+  ["Caustic Retribution", "腐汁复仇", "腐汁復仇"],
+  ["Cluster Traps Support", "散弹陷阱辅助", "散彈陷阱輔助"],
+  ["Dash", "冲刺", "幻步"],
+  ["Death Wish", "死亡之愿", "死亡之願"],
+  ["Divine Blessing Support", "神圣祝福辅助", "神聖祝福輔助"],
+  ["Doryani's Touch", "多里亚尼之触", "多里亞尼之觸"],
+  ["Earthbreaker Support", "裂地之灵辅助", "地破輔助"],
+  ["Frostblink", "冰霜闪现", "霜漣之瞬"],
+  ["Generosity Support", "和善辅助", "和善輔助"],
+  ["Gluttony of Elements", "元素饕餮", "元素饕餮"],
+  ["Greater Spell Echo Support", "高阶施法回响辅助", "高階施放迴響輔助"],
+  ["Greater Volley Support", "高阶齐射辅助", "高階齊射輔助"],
+  ["Herald of the Hive", "虫群之捷", "蟲群之捷"],
+  ["Icestorm", "冰风暴", "冰風暴"],
+  ["Ignite Proliferation Support", "点燃扩散辅助", "點燃擴散輔助"],
+  ["Infernal Legion Support", "炎军辅助", "煉獄軍團輔助"],
+  ["Intensify Support", "法术凝聚辅助", "強化輔助"],
+  ["Iron Will Support", "钢铁意志辅助", "鋼鐵意志輔助"],
+  ["Knockback Support", "击退辅助", "擊退輔助"],
+  ["Meat Shield Support", "肉盾辅助", "肉盾輔助"],
+  ["Multiple Totems Support", "多重图腾辅助", "多重圖騰輔助"],
+  ["Pacify", "宁心", "寧心"],
+  ["Penance Mark", "忏悔印记", "懺悔印記"],
+  ["Petrification Statue", "石化雕像", "石化雕像"],
+  ["Pierce Support", "穿透辅助", "穿透輔助"],
+  ["Precision", "精准", "精準"],
+  ["Queen's Demand", "女王敕令", "女王敕令"],
+  ["Ravenous", "贪噬", "貪噬"],
+  ["Savage Barnacle", "野性藤壶", "野性藤壺"],
+  ["Scorching Ray", "灼热光线", "熾灼奔流"],
+  ["Smite", "惩击", "雷鳴重擊"],
+  ["Snipe", "狙击", "狙擊"],
+  ["Snipe Support", "狙击辅助", "狙擊輔助"],
+  ["Summon Bestial Ursa", "召唤兽化之爪", "召喚獸化之爪"],
+  ["Summon Doedre's Effigy Skill", "召唤德瑞的雕像技能", "召喚德瑞的雕像技能"],
+  ["Summon Shaper Memory", "召唤塑界者的记忆", "召喚塑界者的記憶"],
+  ["Summon Stone Golem", "召唤巨石魔像", "召喚巨石魔像"],
+  ["Thirst for Blood", "鲜血渴求", "鮮血渴求"],
+  ["Unhinge", "精神失常", "精神失常"],
+  ["Unleash Support", "释出辅助", "釋放輔助"],
+  ["Vile Toxins Support", "猛毒辅助", "罪惡毒素輔助"],
+  ["Will of the Lords", "君主意志", "君主意志"],
+  ["Wintertide Brand", "冬潮烙印", "冬潮烙印"],
+  ["Witchhunter's Pyre", "猎巫人之柴堆", "獵巫人之柴堆"],
+];
+
+function localizePoe1GemGrant(line: string, locale: 'zh-CN' | 'zh-TW'): string | undefined {
+  const match = line.match(/^(Grants|Socketed Gems are Supported by) Level (\d+|\(\d+-\d+\)) (.+)$/);
+  if (!match) return undefined;
+  const [, verb, level, name] = match;
+  const support = verb !== 'Grants';
+  const tw = locale === 'zh-TW';
+  const lookup = gemLookups.poe1;
+  const registered = lookup?.(name!, locale) ?? (support ? lookup?.(name!.replace(/ Support$/, ''), locale) : undefined);
+  const fallback = POE1_ITEM_GEMS.find(([en]) => en === name);
+  // The gem service also returns automatically converted text for missing
+  // overlays. Prefer the explicit name when this would break reverse lookup.
+  const converted = tw && fallback && registered === toTraditionalZh(fallback[1]);
+  const gem = registered && !converted && isLocalizedItemDescription(registered)
+    ? registered
+    : fallback?.[tw ? 2 : 1];
+  if (!gem) return undefined;
+  if (!support) return tw ? `獲得等級 ${level} 的${gem}` : `获得 ${level} 级${gem}`;
+  const base = gem.replace(/(?:（辅）|（輔）|辅助|輔助)$/, '');
+  return tw ? `此物品插槽中的寶石受到等級 ${level} 的${base}輔助` : `此物品上的宝石受到 ${level} 级${base}辅助`;
+}
+
+function normalizePoe1GemGrant(line: string): string | undefined {
+  const grant = line.match(/^(?:获得 |獲得等級 )(\d+|\(\d+-\d+\)) (?:级|的)(.+)$/);
+  const support = line.match(/^(?:此物品上的宝石受到 |此物品插槽中的寶石受到等級 )(\d+|\(\d+-\d+\)) (?:级|的)(.+(?:辅助|輔助))$/);
+  const match = grant ?? support;
+  if (!match) return undefined;
+  const name = match[2]!;
+  const fallback = POE1_ITEM_GEMS.find(([, cn, tw]) => cn === name || tw === name);
+  const lookup = gemLookups.poe1;
+  const gem = fallback?.[0] ?? lookup?.(name, 'en')
+    ?? (support ? lookup?.(name.replace(/辅助$/, '（辅）'), 'en') ?? lookup?.(name.slice(0, -2), 'en') : undefined);
+  if (!gem) return undefined;
+  return support
+    ? `Socketed Gems are Supported by Level ${match[1]} ${gem.replace(/ Support$/, '')} Support`
+    : `Grants Level ${match[1]} ${gem}`;
+}
+
 /** Resolve English or localized names into the requested locale, including 'en' for paste. */
 export function registerGemNameLookup(game: GameId, lookup: NameLookup | undefined): void {
   gemLookups[game] = lookup;
@@ -5523,9 +6017,12 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
     if (lines.every(line => !/[\u3400-\u9fff]/.test(line))) return lines.join('\n');
   }
   // Preview ranges are part of the translated text. Explicit PoB rolls still interpolate.
-  const preview = game !== 'poe1' && raw.includes('(') && !raw.includes('{') && /[\u3400-\u9fff]/.test(raw)
-    && (catalogEnglish.has(poe2Chinese.get(clientTemplateKey(toSimplifiedZh(raw)))?.en ?? '')
-      || /^(授予|获得|獲得)技能/.test(raw));
+  const previewKey = raw.includes('(') && !raw.includes('{') && /[\u3400-\u9fff]/.test(raw)
+    ? clientTemplateKey(toSimplifiedZh(raw)) : undefined;
+  const preview = previewKey && (
+    (game !== 'poe2' && (poe1Chinese.has(previewKey) || normalizePoe1GemGrant(raw)))
+    || (game !== 'poe1' && (catalogEnglish.has(poe2Chinese.get(previewKey)?.en ?? '') || /^(授予|获得|獲得)技能/.test(raw)))
+  );
   const rawTrimmed = preview ? raw : interpolatePobRanges(raw);
   // Preserve the original importer alias for explicitly keyed WeGame markup.
   // The PoE 2 adapter converts this alias back to Critical Damage Bonus.
@@ -5578,6 +6075,10 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
   }
 
   // A registered catalog can distinguish aliases that fold to the same simplified name.
+  if (game !== 'poe2') {
+    const grant = normalizePoe1GemGrant(cleaned);
+    if (grant) return wrapBonded(grant);
+  }
   if (game) {
     const grant = gemLookups[game] && cleaned.match(/^授予技能[：:]\s*(?:等[级級]\s*(\d+|\(\d+-\d+\))\s+)?(.+)$/);
     const skill = grant && gemLookups[game]?.(grant[2]!, 'en');
@@ -5607,6 +6108,7 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
       const english = formatClientTemplate(stat.en, compiled, match);
       if (!catalogEnglish.has(stat.en)) return wrapBonded(canonicalClientEnglish(english));
       return wrapBonded(english
+        .replace(/^Gain Arcane Surge after Channelling for 1 seconds$/, 'Gain Arcane Surge after Channelling for 1 second')
         .replace(/^Fires 1 additional Projectiles$/, 'Fires 1 additional Projectile')
         .replace(/^(Chains \+1|Repeats 1 additional) times$/, '$1 time'));
     }
@@ -5859,6 +6361,7 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
   // Crafting data uses the same inline links as PoE 2 client descriptions.
   // Resolve their display text before matching and in English previews too.
   const clean = enLine
+    .replace(/^\{unscalable\}/i, '')
     .replace(/<[a-z_]+>\{([^}]+)\}/gi, '$1')
     .replace(/\{(?:tags|range|crafted|fractured|implicit|enchant|rune|desecrated|scourge|mutated|variant|custom|radius|corrupted)[^}]*\}/gi, '')
     .replace(/\[(?:[^|\]\r\n]+\|)?([^\]\r\n]+)\]/g, '$1');
@@ -5895,6 +6398,7 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
     }
   }
   const plural = body.replace(/^Fires 1 additional Projectile$/i, 'Fires 1 additional Projectiles')
+    .replace(/^Gain Arcane Surge after Channelling for 1 second$/i, 'Gain Arcane Surge after Channelling for 1 seconds')
     .replace(/^(Chains \+1|Repeats 1 additional) time$/i, '$1 times');
   const key = clientTemplateKey(plural);
   const stat = (game !== 'poe1' ? poe2English.get(key) : undefined)
@@ -5903,6 +6407,10 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
     const compiled = getRuleEnglish(stat);
     const match = plural.match(compiled.pattern);
     if (match) return prefix + formatClientTemplate(locale === 'zh-TW' ? stat.tw : stat.cn, compiled, match);
+  }
+  if (game !== 'poe2') {
+    const grant = localizePoe1GemGrant(body, locale);
+    if (grant) return prefix + grant;
   }
   const runeBody = canonicalPoe2RuneLine(body);
   for (const rule of POE2_V1_RUNE_TEMPLATES) {
