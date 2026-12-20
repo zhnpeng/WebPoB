@@ -300,7 +300,7 @@ describe('allocation order store lifecycle', () => {
 });
 
 describe('allocation order canvas drawing', () => {
-  it('draws Set III with continuous primary numbering and emerald badge colors', () => {
+  it('numbers shared and weapon-set badges continuously in gold, red, green and blue', () => {
     const build = seed('poe2', [1, 2]);
     store.setState({ showAllocationOrder: true, build: { ...build, activeWeaponSet: 3,
       tree: { ...build.tree, weaponSet1NodeIds: [3], weaponSet2NodeIds: [6], weaponSet3NodeIds: [7],
@@ -308,11 +308,11 @@ describe('allocation order canvas drawing', () => {
     expect([...badges().values()].map(badge => [badge.step, badge.kind])).toEqual([
       [1, 'shared'], [2, 'set1'], [3, 'set2'], [4, 'set3'],
     ]);
-    const drawn: Array<{ label: string; color: unknown }> = [];
-    const strokes: unknown[] = [];
+    const drawn: Array<{ label: string; text: unknown; border: unknown }> = [];
+    let border: unknown;
     const ctx = new Proxy({} as Record<string, unknown>, { get: (state, key: string) => {
-      if (key === 'fillText') return (label: string) => { drawn.push({ label, color: state.fillStyle }); };
-      if (key === 'stroke') return () => { strokes.push(state.strokeStyle); };
+      if (key === 'fillText') return (label: string) => { drawn.push({ label, text: state.fillStyle, border }); };
+      if (key === 'stroke') return () => { border = state.strokeStyle; };
       if (key === 'measureText') return (label: string) => ({ width: label.length * 100 });
       if (key.startsWith('create')) return () => ({ addColorStop: () => {} });
       return state[key] ?? (() => {});
@@ -324,8 +324,12 @@ describe('allocation order canvas drawing', () => {
     view.props.ref.current = { clientWidth: 3000, clientHeight: 3000 };
     vi.stubGlobal('window', { devicePixelRatio: 1 });
     hooks.effects.find(effect => effect.run.toString().includes('pendingOrderBadges'))!.run();
-    expect(drawn.find(entry => entry.label === '4')?.color).toBe('#d1fae5');
-    expect(strokes).toContain('#34d399');
+    expect(drawn).toEqual(expect.arrayContaining([
+      { label: '1', text: '#fef3c7', border: '#f59e0b' },
+      { label: '2', text: '#fee2e2', border: '#f87171' },
+      { label: '3', text: '#dcfce7', border: '#4ade80' },
+      { label: '4', text: '#dbeafe', border: '#60a5fa' },
+    ]));
     const map = exposeMetrics().getAllocationOrderMap();
     expect(map[7]).toMatchObject({ step: 4, kind: 'set3', label: '4' });
   });

@@ -126,7 +126,7 @@ describe('alternate start canvas visuals', () => {
     expect(harness.draw().some(stroke => hasConnector(stroke) && stroke.color === '#fbbf24' && stroke.dash.length > 0)).toBe(true);
     store.getState().togglePassiveNode(warriorNode);
     renderCanvas();
-    const color = mode === 'shared' ? '#e8bc72' : mode === 'set1' ? '#22d3ee' : '#e879f9';
+    const color = mode === 'shared' ? '#e8bc72' : mode === 'set1' ? '#f87171' : '#4ade80';
     expect(harness.draw().some(stroke => hasConnector(stroke) && stroke.color === color && stroke.dash.length === 0)).toBe(true);
   });
   it.each(['en', 'zh-CN', 'zh-TW'] as const)('draws an unlocked halo and localized badge in %s', locale => {

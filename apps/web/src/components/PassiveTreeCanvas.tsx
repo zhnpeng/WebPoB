@@ -1,10 +1,11 @@
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { getPoe2WeaponSetTokens, POE2_WEAPON_SET_PALETTE } from '../utils/poe2/weaponSetPalette';
 
 const ALLOCATION_ORDER_COLORS = {
   shared: { border: '#f59e0b', text: '#fef3c7' },
-  set1: { border: '#22d3ee', text: '#cffafe' },
-  set2: { border: '#e879f9', text: '#fae8ff' },
-  set3: { border: '#34d399', text: '#d1fae5' },
+  set1: { border: POE2_WEAPON_SET_PALETTE.set1.badgeBorder, text: POE2_WEAPON_SET_PALETTE.set1.badgeText },
+  set2: { border: POE2_WEAPON_SET_PALETTE.set2.badgeBorder, text: POE2_WEAPON_SET_PALETTE.set2.badgeText },
+  set3: { border: POE2_WEAPON_SET_PALETTE.set3.badgeBorder, text: POE2_WEAPON_SET_PALETTE.set3.badgeText },
   asc: { border: '#fbbf24', text: '#fde68a' },
   bloodline: { border: '#fb7185', text: '#ffe4e6' },
 };
@@ -2393,29 +2394,13 @@ export function PassiveTreeCanvas() {
         activeEdges.push({ edge, color: isAscEdge ? '#fbbf24' : '#e8bc72', dashed: false });
         continue;
       }
-      if (isSet1Edge) {
-        const active = build.activeWeaponSet === 1;
+      const edgeSet = isSet1Edge ? 1 : isSet2Edge ? 2 : isSet3Edge ? 3 : null;
+      if (edgeSet) {
+        const active = build.activeWeaponSet === edgeSet;
+        const colors = getPoe2WeaponSetTokens(edgeSet);
         activeEdges.push({
           edge,
-          color: active ? '#22d3ee' : 'rgba(34, 211, 238, 0.32)',
-          dashed: !active,
-        });
-        continue;
-      }
-      if (isSet2Edge) {
-        const active = build.activeWeaponSet === 2;
-        activeEdges.push({
-          edge,
-          color: active ? '#e879f9' : 'rgba(232, 121, 249, 0.32)',
-          dashed: !active,
-        });
-        continue;
-      }
-      if (isSet3Edge) {
-        const active = build.activeWeaponSet === 3;
-        activeEdges.push({
-          edge,
-          color: active ? '#34d399' : 'rgba(52, 211, 153, 0.32)',
+          color: active ? colors.stroke : colors.inactiveEdge,
           dashed: !active,
         });
         continue;
@@ -2541,6 +2526,9 @@ export function PassiveTreeCanvas() {
       const isSet1 = build.game === 'poe2' && set1Set.has(node.id);
       const isSet2 = build.game === 'poe2' && set2Set.has(node.id);
       const isSet3 = build.game === 'poe2' && set3Set.has(node.id);
+      const nodeSet = isSet1 ? 1 : isSet2 ? 2 : isSet3 ? 3 : null;
+      const setColors = nodeSet ? getPoe2WeaponSetTokens(nodeSet) : null;
+      const activeSet = nodeSet === build.activeWeaponSet;
       const isMasteryChosen = node.kind === 'mastery' && Boolean(build.tree.masteryEffects[node.id]);
       const isPreview = previewPathSet.has(node.id);
       const isHovered = hoveredNodeId === node.id;
@@ -2745,19 +2733,12 @@ export function PassiveTreeCanvas() {
         }
 
         // Preserve semantic rings for all PoE 2 weapon sets, hover, and path preview.
-        if (isSet1 || isSet2 || isSet3) {
-          const active = isSet1 ? build.activeWeaponSet === 1 : isSet2 ? build.activeWeaponSet === 2 : build.activeWeaponSet === 3;
+        if (setColors) {
           const accentR = r * (spritePlan.frameDiameterScale * 0.52);
           ctx.beginPath();
           ctx.arc(node.x, node.y, accentR, 0, Math.PI * 2);
-          ctx.strokeStyle = isSet1
-            ? active
-              ? '#22d3ee'
-              : 'rgba(34, 211, 238, 0.38)'
-            : isSet2
-              ? active ? '#e879f9' : 'rgba(232, 121, 249, 0.38)'
-              : active ? '#34d399' : 'rgba(52, 211, 153, 0.38)';
-          ctx.lineWidth = Math.max(7, (active ? 2.2 : 1.3) * invZoom);
+          ctx.strokeStyle = activeSet ? setColors.stroke : setColors.inactiveRing;
+          ctx.lineWidth = Math.max(7, (activeSet ? 2.2 : 1.3) * invZoom);
           ctx.stroke();
         } else if (isPreview || isHovered) {
           const accentR = r * (spritePlan.frameDiameterScale * 0.52);
@@ -2809,21 +2790,10 @@ export function PassiveTreeCanvas() {
                   : '#3e3018';
           ctx.strokeStyle = isMasteryChosen ? '#38bdf8' : node.ascendancyId ? '#fcd34d' : '#f3cc82';
           ctx.lineWidth = Math.max(isOfficialFull ? 10 : 2.5, (node.ascendancyId ? 2.8 : 2.2) * invZoom);
-        } else if (isSet1) {
-          const active = build.activeWeaponSet === 1;
-          ctx.fillStyle = active ? '#0e3a4c' : 'rgba(14, 58, 76, 0.4)';
-          ctx.strokeStyle = active ? '#22d3ee' : 'rgba(34, 211, 238, 0.35)';
-          ctx.lineWidth = Math.max(isOfficialFull ? 10 : 2.5, (active ? 2.4 : 1.5) * invZoom);
-        } else if (isSet2) {
-          const active = build.activeWeaponSet === 2;
-          ctx.fillStyle = active ? '#4a124f' : 'rgba(74, 18, 79, 0.4)';
-          ctx.strokeStyle = active ? '#e879f9' : 'rgba(232, 121, 249, 0.35)';
-          ctx.lineWidth = Math.max(isOfficialFull ? 10 : 2.5, (active ? 2.4 : 1.5) * invZoom);
-        } else if (isSet3) {
-          const active = build.activeWeaponSet === 3;
-          ctx.fillStyle = active ? '#064e3b' : 'rgba(6, 78, 59, 0.4)';
-          ctx.strokeStyle = active ? '#34d399' : 'rgba(52, 211, 153, 0.35)';
-          ctx.lineWidth = Math.max(isOfficialFull ? 10 : 2.5, (active ? 2.4 : 1.5) * invZoom);
+        } else if (setColors) {
+          ctx.fillStyle = activeSet ? setColors.vectorFill : setColors.inactiveVectorFill;
+          ctx.strokeStyle = activeSet ? setColors.stroke : setColors.inactiveVectorStroke;
+          ctx.lineWidth = Math.max(isOfficialFull ? 10 : 2.5, (activeSet ? 2.4 : 1.5) * invZoom);
         } else if (isPreview) {
           ctx.fillStyle = '#332812';
           ctx.strokeStyle = '#fbbf24';
@@ -2890,7 +2860,7 @@ export function PassiveTreeCanvas() {
         } else if (node.kind === 'notable' || node.kind === 'start') {
           ctx.beginPath();
           ctx.arc(node.x, node.y, r * 0.38, 0, Math.PI * 2);
-          ctx.fillStyle = isShared ? '#f3cc82' : isSet1 ? '#22d3ee' : isSet2 ? '#e879f9' : isSet3 ? '#34d399' : '#4a5575';
+          ctx.fillStyle = isShared ? '#f3cc82' : setColors?.stroke ?? '#4a5575';
           ctx.fill();
         }
       }

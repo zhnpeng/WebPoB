@@ -34,6 +34,15 @@ import {
   type ResolvedItemIcon,
 } from './itemIcons';
 import { resolveLocalizedItemDisplay } from './itemDisplayName';
+import { getPoe2WeaponSetTokens, POE2_WEAPON_SET_PALETTE } from './poe2/weaponSetPalette';
+
+const CARD_TREE_COLORS = {
+  main: { cardEdge: 'rgba(245, 191, 90, 0.68)', cardNode: '#fde68a', cardSmallNode: '#f59e0b' },
+  asc: { cardEdge: 'rgba(244, 114, 182, 0.72)', cardNode: '#f472b6', cardSmallNode: '#f9a8d4' },
+  ws1: POE2_WEAPON_SET_PALETTE.set1,
+  ws2: POE2_WEAPON_SET_PALETTE.set2,
+  ws3: POE2_WEAPON_SET_PALETTE.set3,
+};
 
 export type BuildCardLayout = 'landscape' | 'portrait';
 
@@ -1137,16 +1146,7 @@ function drawMiniPassiveTree(
   // Allocated edges
   ctx.lineCap = 'round';
   for (const edge of preview.edges) {
-    ctx.strokeStyle =
-      edge.kind === 'asc'
-        ? 'rgba(244, 114, 182, 0.72)'
-        : edge.kind === 'ws1'
-          ? 'rgba(56, 189, 248, 0.78)'
-          : edge.kind === 'ws2'
-            ? 'rgba(251, 146, 60, 0.78)'
-            : edge.kind === 'ws3'
-              ? 'rgba(167, 139, 250, 0.78)'
-              : 'rgba(245, 191, 90, 0.68)';
+    ctx.strokeStyle = CARD_TREE_COLORS[edge.kind].cardEdge;
     ctx.lineWidth = edge.kind === 'main' ? 1.5 : 1.35;
     ctx.beginPath();
     ctx.moveTo(px(edge.x1), py(edge.y1));
@@ -1190,30 +1190,12 @@ function drawMiniPassiveTree(
       }
     } else if (node.kind === 'notable' || node.kind === 'start') {
       const r = node.kind === 'start' ? 3.8 : 3.0;
-      ctx.fillStyle =
-        node.set === 'asc'
-          ? '#f472b6'
-          : node.set === 'ws1'
-            ? '#38bdf8'
-            : node.set === 'ws2'
-              ? '#fb923c'
-              : node.set === 'ws3'
-                ? '#a78bfa'
-                : '#fde68a';
+      ctx.fillStyle = CARD_TREE_COLORS[node.set].cardNode;
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.fill();
     } else {
-      ctx.fillStyle =
-        node.set === 'asc'
-          ? '#f9a8d4'
-          : node.set === 'ws1'
-            ? '#7dd3fc'
-            : node.set === 'ws2'
-              ? '#fdba74'
-              : node.set === 'ws3'
-                ? '#c4b5fd'
-                : '#f59e0b';
+      ctx.fillStyle = CARD_TREE_COLORS[node.set].cardSmallNode;
       ctx.beginPath();
       ctx.arc(cx, cy, 1.85, 0, Math.PI * 2);
       ctx.fill();
@@ -1697,10 +1679,11 @@ function renderLandscapeCard(
         : vm.activeWeaponSet === 2
           ? uiText(locale, '武器组 II', 'Set II', '武器組 II')
           : uiText(locale, '武器组 I', 'Set I', '武器組 I');
+    const colors = getPoe2WeaponSetTokens(vm.activeWeaponSet);
     drawPillBadge(ctx, pillX, bannerY + 20, wsLabel, {
-      bg: 'rgba(217, 164, 65, 0.14)',
-      border: 'rgba(217, 164, 65, 0.36)',
-      color: '#fde68a',
+      bg: colors.cardBannerBg,
+      border: colors.cardBannerBorder,
+      color: colors.cardBannerText,
     });
   }
 
