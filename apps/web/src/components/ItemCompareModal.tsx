@@ -171,7 +171,7 @@ function StatSummary({
   return (
     <div className="flex flex-wrap gap-x-3 gap-y-1 font-mono text-xs text-zinc-300">
       {armourStats?.armour ? <span>{l('护甲', 'Armour')} {fmt(armourStats.armour)}</span> : null}
-      {armourStats?.evasion ? <span>{l('闪避', 'Evasion')} {fmt(armourStats.evasion)}</span> : null}
+      {armourStats?.evasion ? <span>{uiText(locale, '闪避', 'Evasion', '閃避值')} {fmt(armourStats.evasion)}</span> : null}
       {armourStats?.energyShield ? (
         <span className="text-sky-300">{uiText(locale, '护盾', 'ES', '護盾')} {fmt(armourStats.energyShield)}</span>
       ) : null}

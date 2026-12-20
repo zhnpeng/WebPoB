@@ -510,7 +510,7 @@ function quickStatPill(item: Item, locale: Locale, game: GameId): string | null 
     const parts: string[] = [];
     if (item.armourStats.energyShield) parts.push(`${uiText(locale, '护盾', 'ES', '護盾')} ${item.armourStats.energyShield}`);
     if (item.armourStats.armour) parts.push(`${uiText(locale, '护甲', 'AR', '護甲')} ${item.armourStats.armour}`);
-    if (item.armourStats.evasion) parts.push(`${uiText(locale, '闪避', 'EV', '閃避')} ${item.armourStats.evasion}`);
+    if (item.armourStats.evasion) parts.push(`${uiText(locale, '闪避', 'EV', '閃避值')} ${item.armourStats.evasion}`);
     if (item.armourStats.ward) parts.push(`${uiText(locale, '结界', 'Ward', '結界')} ${item.armourStats.ward}`);
     if (parts.length > 0) return parts.slice(0, 2).join(' · ');
   }
@@ -694,7 +694,7 @@ export function GearSummaryDrawer({
             </h3>
             <div className="grid grid-cols-4 gap-1.5">
               <StatCell label={l('护甲', 'Armour')} value={totals.armour} tone="amber" />
-              <StatCell label={l('闪避', 'Evasion')} value={totals.evasion} tone="emerald" />
+              <StatCell label={uiText(locale, '闪避', 'Evasion', '閃避值')} value={totals.evasion} tone="emerald" />
               <StatCell label={l('能量护盾', 'Energy Shield')} value={totals.energyShield} tone="sky" />
               <StatCell label={l('结界', 'Ward')} value={totals.ward} tone="violet" />
             </div>
@@ -716,7 +716,7 @@ export function GearSummaryDrawer({
             </div>
             <div className="grid grid-cols-4 gap-1.5">
               <StatCell label={l('火焰抗', 'Fire Res')} value={totals.fireRes} tone="rose" suffix="%" />
-              <StatCell label={l('冰霜抗', 'Cold Res')} value={totals.coldRes} tone="sky" suffix="%" />
+              <StatCell label={uiText(locale, '冰霜抗', 'Cold Res', '冰冷抗性')} value={totals.coldRes} tone="sky" suffix="%" />
               <StatCell label={l('闪电抗', 'Lightning Res')} value={totals.lightningRes} tone="amber" suffix="%" />
               <StatCell label={l('混沌抗', 'Chaos Res')} value={totals.chaosRes} tone="violet" suffix="%" />
             </div>
@@ -937,7 +937,7 @@ export function GearSummaryDrawer({
                 {resistanceGap && applicable.includes('eleRes') && <button type="button" onClick={() => updateFilter('eleRes', { enabled: true })} className="text-[11px] text-amber-200 underline">{l('当前元素抗性未满：添加抗性条件', 'Elemental resistance below cap: add resistance criterion')}</button>}
                 <button type="button" data-testid="drawer-candidate-open" onClick={() => setCompareSlot(activeSlot)} className="w-full rounded p-2 text-xs text-amber-200 border border-amber-500/40 bg-amber-500/10">{l('粘贴候选装备并对比此槽位', 'Paste a candidate and compare this slot')}</button>
                 <p className="text-[11px] text-zinc-400">{l('搜索条件仅用于探索，不保证价格、可用性或最佳升级。', 'Search criteria help exploration; price, availability and best upgrades are not guaranteed.')}</p>
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                   {applicable.map((id) => {
                     const state = filters[id];
                     const meta = TRADE_FILTER_LABELS[id];
@@ -957,7 +957,7 @@ export function GearSummaryDrawer({
                           onChange={(e) => updateFilter(id, { enabled: e.target.checked })}
                           className="accent-sky-400 w-3.5 h-3.5 cursor-pointer shrink-0"
                         />
-                        <span className="flex-1 min-w-0 truncate text-zinc-300">
+                        <span className="flex-1 min-w-0 break-words text-zinc-300">
                           {l(meta.zh, meta.en)}
                         </span>
                         <input

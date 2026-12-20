@@ -2474,7 +2474,7 @@ export function CraftingSimulatorTab() {
                       <span>{uiText(locale, '护甲', 'AR', '護甲')}: {buildDelta.resolved.armourStats.armour}</span>
                     ) : null}
                     {buildDelta.resolved.armourStats.evasion ? (
-                      <span>{uiText(locale, '闪避', 'EV', '閃避')}: {buildDelta.resolved.armourStats.evasion}</span>
+                      <span>{uiText(locale, '闪避', 'EV', '閃避值')}: {buildDelta.resolved.armourStats.evasion}</span>
                     ) : null}
                     {buildDelta.resolved.armourStats.energyShield ? (
                       <span className="text-sky-200">{uiText(locale, '护盾', 'ES', '護盾')}: {buildDelta.resolved.armourStats.energyShield}</span>

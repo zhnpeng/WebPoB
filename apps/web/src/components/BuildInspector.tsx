@@ -171,7 +171,7 @@ function BuildInspector({
               locale,
               "等待当前构筑计算完成…",
               "Waiting for the current build calculation…",
-              "等待目前構築計算完成…",
+              "等待目前流派計算完成…",
             )}
           </p>
         ) : !row ? (

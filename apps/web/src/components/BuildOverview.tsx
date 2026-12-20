@@ -1,13 +1,16 @@
 import { useMemo } from "react";
 import { analyzeBuildDiagnostics } from "@webpob/calc/diagnostics";
 import {
+  findGemByName,
+  findSpectreCompanionEntry,
+  getPoe1MinionProfile,
   getAvailableBloodlinesForTree,
   getClassesForGame,
   getGemById,
   getTreeForGame,
 } from "@webpob/data";
 import { getSlotLabel, localizeText, t, uiText } from "@webpob/i18n";
-import type { EquipmentSlotId, ItemRarity } from "@webpob/core";
+import type { EquipmentSlotId, GameId, GemInstance, ItemRarity, Locale } from "@webpob/core";
 import { useWebPobStore } from "../store/useWebPobStore";
 import {
   formatDefaultBuildName,
@@ -23,6 +26,7 @@ import {
   type InspectorMetric,
 } from "../utils/buildExperience";
 import { resolveLocalizedItemDisplay } from "../utils/itemDisplayName";
+import { localizePoe2SpectreSkillName, resolveDisplayedPoe2SpectreSkillIndex } from "../utils/poe2/poe2SpectrePicker";
 import { useBuildInspector } from "./BuildInspector";
 import { GemIcon } from './GemIcon';
 import { ItemIcon } from './ItemIcon';
@@ -33,6 +37,50 @@ const RARITY_TEXT: Record<ItemRarity, string> = {
   RARE: 'text-yellow-200',
   UNIQUE: 'text-orange-400',
 };
+
+export function overviewMinionLabels(
+  gem: Pick<GemInstance, "skillMinion" | "skillMinionSkill">,
+  game: GameId,
+  locale: Locale,
+): string[] {
+  const id = gem.skillMinion?.trim();
+  if (!id || /^(none|nil)$/i.test(id)) return [];
+
+  const minion = game === "poe1" ? getPoe1MinionProfile(id) : undefined;
+  const spectre = minion ? undefined : findSpectreCompanionEntry(game, id);
+  const summon = minion && findGemByName(game, `Summon ${minion.name}`);
+  const name = spectre
+    ? localizeText(spectre.name, locale)
+    : summon && locale !== "en"
+      ? localizeText(summon.name, locale)
+      : minion?.name;
+  if (!name) return [];
+
+  const labels = [`${uiText(locale, "召唤物", "Minion", "召喚物")}: ${name}`];
+  const index = gem.skillMinionSkill;
+  if (!index) return labels;
+
+  let skill: string | undefined;
+  if (game === "poe2" && spectre?.skills?.length) {
+    const selected = resolveDisplayedPoe2SpectreSkillIndex(spectre.skills, index);
+    skill = localizePoe2SpectreSkillName(spectre.skills[selected - 1]!, locale);
+  } else {
+    const skillId = (minion ?? spectre)?.skillList?.[index - 1];
+    if (skillId === "Melee" || skillId?.startsWith("MeleeAtAnimationSpeed")) {
+      skill = uiText(locale, "近战攻击", "Melee Attack", "近戰攻擊");
+    } else if (skillId && minion?.primarySkill?.id === skillId) {
+      const primary = minion.primarySkill.name;
+      if (locale === "en") skill = primary;
+      else if (skillId === "RelicTriggeredNova") skill = "新星";
+      else if (skillId === "HeraldOfAgonyMinionTailSpike") skill = "尾刺";
+    } else if (skillId) {
+      const definition = getGemById(game, skillId) ?? findGemByName(game, skillId);
+      if (definition) skill = localizeText(definition.name, locale);
+    }
+  }
+  if (skill) labels.push(`${uiText(locale, "召唤物技能", "Minion skill", "召喚物技能")}: ${skill}`);
+  return labels;
+}
 
 export function BuildOverview() {
   const {
@@ -84,7 +132,7 @@ export function BuildOverview() {
         <div className="min-w-0">
           <p className="text-xs text-zinc-400">
             {t(locale, build.game === "poe1" ? "game.poe1" : "game.poe2")} ·{" "}
-            {uiText(locale, "构筑总览", "Build overview", "構築總覽")}
+            {uiText(locale, "构筑总览", "Build overview", "流派總覽")}
           </p>
           <h1 className="text-xl text-amber-200 font-bold break-words">
             {formatDefaultBuildName(build.name, build.classId, build.game, locale)}
@@ -103,7 +151,7 @@ export function BuildOverview() {
           className="experience-button"
           onClick={() => setActiveTab("compare")}
         >
-          {uiText(locale, "对比参考构筑", "Compare reference", "對比參考構築")}
+          {uiText(locale, "对比参考构筑", "Compare reference", "對比參考流派")}
         </button>
       </header>
       <p
@@ -146,7 +194,7 @@ export function BuildOverview() {
               locale,
               "正在加载数据或计算当前构筑…",
               "Loading data or calculating the current build…",
-              "正在載入資料或計算目前構築…",
+              "正在載入資料或計算目前流派…",
             )}
       </p>
       <section
@@ -226,10 +274,7 @@ export function BuildOverview() {
                         gem.stageCount &&
                           `${uiText(locale, "阶段", "Stages", "階段")}: ${gem.stageCount}`,
                         gem.count && `×${gem.count}`,
-                        gem.skillMinion &&
-                          `${uiText(locale, "召唤物", "Minion", "召喚物")}: ${gem.skillMinion}`,
-                        gem.skillMinionSkill &&
-                          `${uiText(locale, "召唤物技能", "Minion skill", "召喚物技能")}: ${gem.skillMinionSkill}`,
+                        ...overviewMinionLabels(gem, build.game, locale),
                       ]
                         .filter(Boolean)
                         .join(" · ")}

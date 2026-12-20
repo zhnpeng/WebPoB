@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Hammer, Plus, Search, Wrench, X } from 'lucide-react';
-import type { EquipmentSlotId, Item } from '@webpob/core';
+import type { EquipmentSlotId, Item, Locale } from '@webpob/core';
 import {
   hasOfficialCraftModsLoaded,
   loadOfficialCraftMods,
@@ -109,6 +109,13 @@ function cleanState(
     selectedImplicitVariant: 1,
     implicitSkillLevel: 20,
   };
+}
+
+export function affixRollLabel(kind: AffixKind, index: number, locale: Locale): string {
+  const slot = index + 1;
+  return kind === 'prefix'
+    ? uiText(locale, `前缀 ${slot} 数值`, `Prefix ${slot} roll`, `前綴 ${slot} 數值`)
+    : uiText(locale, `后缀 ${slot} 数值`, `Suffix ${slot} roll`, `後綴 ${slot} 數值`);
 }
 
 export function RareWorkbenchPanel({
@@ -963,7 +970,7 @@ export function RareWorkbenchPanel({
                   affix.template,
                   affix.roll,
                   (roll) => updateSlot(kind, index, { ...affix, roll }),
-                  `${kind}-${index}-roll`,
+                  affixRollLabel(kind, index, locale),
                 )}
               {renderSubmenu(kind, index)}
             </div>
@@ -1465,7 +1472,7 @@ export function RareWorkbenchPanel({
                           ? { ...previous.corruptedImplicit, roll }
                           : null,
                       })),
-                    'corrupted-roll',
+                    text('腐化基底词缀数值', 'Corrupted implicit roll', '汙染固定詞綴數值'),
                   )}
                 {renderSubmenu('corrupted', 0)}
               </section>

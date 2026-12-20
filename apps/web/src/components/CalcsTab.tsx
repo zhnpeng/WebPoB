@@ -20,8 +20,12 @@ import {
   type CalcOutput,
   type DamageType,
   type ModType,
+  type GameId,
+  type Locale,
   type UnparsedModCategory,
 } from '@webpob/core';
+import { lookupPoe1TattooStats } from '../../../../packages/calc/src/poe1/tattooPassivesData';
+import { overrideStatLabel, tattooOptions } from '../utils/poe1/tattooEditor';
 import { getTreeForGame } from '@webpob/data';
 import { DAMAGE_TYPE_LABELS, getSlotLabel, localizeStatLine, localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
@@ -73,6 +77,99 @@ const DAMAGE_COMPOSITION_ORDER: DamageType[] = [
   'Lightning',
   'Chaos',
 ];
+
+// The editor only lists selectable overrides. Imported builds can use the full
+// PoE 1 catalog. Match effects by canonical text so a reordered list stays safe.
+const runegraftNames: Record<string, [string, string]> = {
+  'Runegraft of Bellows': ['风箱符文嫁接', '風箱符文嫁接'],
+  'Runegraft of Blasphemy': ['亵渎符文嫁接', '褻瀆符文嫁接'],
+  'Runegraft of Connection': ['连接符文嫁接', '連結符文嫁接'],
+  'Runegraft of Consecration': ['奉献符文嫁接', '奉獻符文嫁接'],
+  'Runegraft of Fury': ['愤怒符文嫁接', '憤怒符文嫁接'],
+  'Runegraft of Loyalty': ['忠诚符文嫁接', '忠誠符文嫁接'],
+  'Runegraft of Quaffing': ['畅饮符文嫁接', '暢飲符文嫁接'],
+  'Runegraft of Rallying': ['集结符文嫁接', '集結符文嫁接'],
+  'Runegraft of Refraction': ['折射符文嫁接', '折射符文嫁接'],
+  'Runegraft of Restitching': ['缝合符文嫁接', '縫合符文嫁接'],
+  'Runegraft of Resurgence': ['复苏符文嫁接', '復甦符文嫁接'],
+  'Runegraft of Rotblood': ['腐血符文嫁接', '腐血符文嫁接'],
+  'Runegraft of Stability': ['稳定符文嫁接', '穩定符文嫁接'],
+  'Runegraft of Suffering': ['苦难符文嫁接', '苦難符文嫁接'],
+  'Runegraft of Time': ['时间符文嫁接', '時間符文嫁接'],
+  'Runegraft of Treachery': ['背叛符文嫁接', '背叛符文嫁接'],
+  'Runegraft of the Agile': ['敏捷符文嫁接', '敏捷符文嫁接'],
+  'Runegraft of the Angler': ['垂钓者符文嫁接', '垂釣者符文嫁接'],
+  'Runegraft of the Bound': ['束缚符文嫁接', '束縛符文嫁接'],
+  'Runegraft of the Combatant': ['斗士符文嫁接', '鬥士符文嫁接'],
+  'Runegraft of the Gauche': ['左手符文嫁接', '左手符文嫁接'],
+  'Runegraft of the Imbued': ['灌注符文嫁接', '灌注符文嫁接'],
+  'Runegraft of the Jeweller': ['珠宝匠符文嫁接', '珠寶匠符文嫁接'],
+  'Runegraft of the Novamark': ['新星印记符文嫁接', '新星印記符文嫁接'],
+  'Runegraft of the River': ['河流符文嫁接', '河流符文嫁接'],
+  'Runegraft of the Sinistral': ['左撇子符文嫁接', '左撇子符文嫁接'],
+  'Runegraft of the Soulwick': ['灵魂灯芯符文嫁接', '靈魂燈芯符文嫁接'],
+  'Runegraft of the Spellbound': ['法缚符文嫁接', '法縛符文嫁接'],
+  'Runegraft of the Warp': ['扭曲符文嫁接', '扭曲符文嫁接'],
+  'Runegraft of the Witchmark': ['女巫印记符文嫁接', '女巫印記符文嫁接'],
+};
+
+const runegraftEffects: Record<string, [string, string]> = {
+  "100% increased Warcry Speed if you have not Warcried Recently": ['若近期未战吼，战吼速度提高 100%', '若近期沒有戰吼，增加 100% 戰吼速度'],
+  "30% chance to Curse non-Cursed Enemies with a random Hex on Hit": ['击中未被诅咒的敌人时有 30% 几率施加随机咒术', '擊中未被詛咒的敵人時有 30% 機率施加隨機咒術'],
+  "Link Skills have 50% increased range": ['连接技能范围提高 50%', '連結技能增加 50% 範圍'],
+  "Consecrated Ground you create grants 30% increased Mana Regeneration": ['你创造的奉献地面使你和友军的', '你創造的奉獻地面使你和友方的'],
+  "Rate to you and Allies": ['魔力回复速度提高 30%', '魔力回復率增加 30%'],
+  "Gain 3 Rage when you use a Life Flask": ['使用生命药剂时获得 3 点怒火', '使用生命藥劑時獲得 3 點盛怒'],
+  "40% chance for Elemental Ailments inflicted on you to": ['你受到的元素异常状态有 40% 几率', '你受到的元素異常狀態有 40% 機率'],
+  "be inflicted on a Minion within 4 metres instead": ['改为施加给 4 米内的一个召唤生物', '改為施加給 4 公尺內的 1 個召喚物'],
+  "25% reduced Mana Recovery from Flasks": ['药剂的魔力回复量降低 25%', '減少 25% 藥劑的魔力回復量'],
+  "Non-instant Mana Recovery from Flasks is also Recovered as Life": ['药剂非瞬间回复的魔力也会回复等量生命', '藥劑非立即回復的魔力也會回復等量生命'],
+  "Gain 1 Fortification per 5 Valour consumed to place a Banner": ['放置旗帜时每消耗 5 点勇气获得 1 层护体', '放置旗幟時每消耗 5 點勇氣獲得 1 層護體'],
+  "Fire at most 1 Projectile": ['最多发射 1 个投射物', '最多發射 1 個投射物'],
+  "Projectiles Fork": ['投射物分裂', '投射物分裂'],
+  "Projectiles Chain an additional time": ['投射物额外连锁 1 次', '投射物額外連鎖 1 次'],
+  "40% of Damage taken from Critical Strikes Recouped as Life": ['受到的暴击伤害有 40% 补偿为生命', '受到的暴擊傷害有 40% 補償為生命'],
+  "Arcane Surge also grants 15% increased Life Regeneration Rate to you": ['秘术增强还使你的生命再生速度提高 15%', '秘能波動也使你增加 15% 生命再生率'],
+  "Enemies Poisoned by you have 10% of Physical Damage they deal converted to Chaos": ['因你而中毒的敌人造成的物理伤害有 10% 转化为混沌伤害', '因你而中毒的敵人造成的物理傷害有 10% 轉換為混沌傷害'],
+  "Your Lucky or Unlucky effects are instead Unexciting": ['你的幸运或不幸效果改为平淡无奇', '你的幸運或不幸效果改為平淡無奇'],
+  "50% increased Damage with Damaging Ailments you inflict while you have that same Ailment on you": ['你身上有相同异常状态时，你施加的伤害型异常状态伤害提高 50%', '你身上有相同異常狀態時，你施加的傷害型異常狀態增加 50% 傷害'],
+  "20% chance for Skills to not consume a Cooldown on use": ['使用技能时有 20% 几率不消耗冷却次数', '使用技能時有 20% 機率不消耗冷卻次數'],
+  "15% increased Reservation Efficiency of Skills": ['技能的保留效能提高 15%', '增加 15% 技能的保留效用'],
+  "Auras from your Skills which affect Allies also affect Enemies": ['你技能中影响友军的光环也会影响敌人', '你技能中影響友方的光環也會影響敵人'],
+  "Elusive's Effect on you is increased instead for the first 2 seconds": ['你身上的灵巧效果在最初 2 秒内改为增强', '你身上的靈巧效果在最初 2 秒內改為增強'],
+  "All hits are Critical Strikes while holding a Fishing Rod": ['持鱼竿时所有击中都是暴击', '持釣竿時所有擊中都是暴擊'],
+  "20% reduced bonuses gained from Equipped Boots": ['装备的鞋子提供的加成降低 20%', '減少 20% 裝備的鞋子提供的加成'],
+  "20% increased bonuses gained from Equipped Gloves": ['装备的手套提供的加成提高 20%', '增加 20% 裝備的手套提供的加成'],
+  "50% increased Attack Damage against Enemies with a higher percentage of their Life remaining than you": ['对剩余生命百分比高于你的敌人的攻击伤害提高 50%', '對剩餘生命百分比高於你的敵人增加 50% 攻擊傷害'],
+  "Hit Damage with your Off Hand treats Enemy Monster": ['你的副手击中伤害视敌方怪物的', '你的副手擊中傷害視敵方怪物的'],
+  "Elemental Resistance values as inverted": ['元素抗性数值为相反数', '元素抗性數值為相反數'],
+  "Tinctures applied to you have 30% increased Effect while affected by no Flasks": ['未受药剂影响时，施加于你的酊剂效果提高 30%', '未受藥劑影響時，施加於你的萃取物增加 30% 效果'],
+  "10% increased Damage for each unlinked Socket in Equipped Two Handed Weapon": ['装备的双手武器上每有 1 个未连接插槽，伤害提高 10%', '裝備的雙手武器上每有 1 個未連結插槽，增加 10% 傷害'],
+  "Nova Spells Cast at a Marked target instead of around you if possible": ['若可行，新星法术改为以被标记的目标为中心施放', '若可行，新星法術改為以被標記的目標為中心施放'],
+  "20% chance on reaching Low Life to recover to Full Life": ['进入低血状态时有 20% 几率回复至满血', '進入貧血狀態時有 20% 機率回復至滿血'],
+  "10% more Attack speed with Offhand": ['副手攻击速度总增 10%', '副手有 10% 更多攻擊速度'],
+  "Gain 1 Vaal Soul per second": ['每秒获得 1 个瓦尔之灵', '每秒獲得 1 個瓦爾靈魂'],
+  "Spells have Added Spell Damage equal to 30% of Physical Damage of": ['法术附加等同于你装备的双手武器', '法術附加等同於你裝備的雙手武器'],
+  "your Equipped Two handed Weapon": ['物理伤害 30% 的法术伤害', '物理傷害 30% 的法術傷害'],
+  "Buffs on you expire 30% slower": ['你身上的增益效果消退速度减慢 30%', '你身上的增益效果消退速度減慢 30%'],
+  "Debuffs on you expire 30% faster": ['你身上的减益效果消退速度加快 30%', '你身上的減益效果消退速度加快 30%'],
+  "Spells deal added Chaos Damage equal to 2% of your maximum Life": ['法术附加等同于你最大生命 2% 的混沌伤害', '法術附加等同於你最大生命 2% 的混沌傷害'],
+  "Spells Cost +8% of Life": ['法术额外消耗 8% 生命', '法術額外消耗 8% 生命'],
+};
+
+export function localizeTreeOverride(game: GameId, source: string, locale: Locale, stat?: string): string | undefined {
+  if (game !== 'poe1' || locale === 'en') return undefined;
+  const key = source.trim();
+  if (!/^(Runegraft|Tattoo) of /.test(key)) return undefined;
+  const option = tattooOptions.find(entry => entry.name === key);
+  const index = locale === 'zh-TW' ? 1 : 0;
+  const name = option ? (index ? option.zhTw : option.zh) : runegraftNames[key]?.[index];
+  if (!name || stat === undefined) return name;
+  const line = stat.trim();
+  if (!lookupPoe1TattooStats(key)?.includes(line)) return undefined;
+  if (line === `Limited to 1 ${key}`) return index ? `限定 1 個${name}` : `限用 1 个${name}`;
+  return runegraftEffects[line]?.[index] ?? overrideStatLabel(line, locale);
+}
 
 export function CalcsTab() {
   const { epoch, current: currentEpoch } = useCalculationEpoch();
@@ -552,7 +649,7 @@ export function CalcsTab() {
       (
         [
           ['Fire', uiText(locale, '火焰', 'Fire'), defence.fireResist, defence.fireMaxResist, defence.fireResistOvercap, 'bg-orange-500/15 border-orange-500/40 text-orange-300'],
-          ['Cold', uiText(locale, '冰霜', 'Cold'), defence.coldResist, defence.coldMaxResist, defence.coldResistOvercap, 'bg-sky-400/15 border-sky-400/40 text-sky-300'],
+          ['Cold', uiText(locale, '冰霜', 'Cold', '冰冷'), defence.coldResist, defence.coldMaxResist, defence.coldResistOvercap, 'bg-sky-400/15 border-sky-400/40 text-sky-300'],
           ['Lightning', uiText(locale, '闪电', 'Lightning'), defence.lightningResist, defence.lightningMaxResist, defence.lightningResistOvercap, 'bg-yellow-400/15 border-yellow-400/40 text-yellow-300'],
           ['Chaos', uiText(locale, '混沌', 'Chaos'), defence.chaosResist, defence.chaosMaxResist, defence.chaosResistOvercap, 'bg-purple-500/15 border-purple-500/40 text-purple-300'],
         ] as const
@@ -1557,7 +1654,8 @@ export function CalcsTab() {
             return uiText(locale, '自定义词缀', 'Custom Config', '自訂詞綴');
           }
           if (category === 'tree') {
-            return localizePassiveNodeName(source, locale, sourceLabelContext);
+            return localizeTreeOverride(build.game, source, locale) ??
+              localizePassiveNodeName(source, locale, sourceLabelContext);
           }
           if (category === 'jewel') {
             const trimmed = source.trim();
@@ -1605,7 +1703,7 @@ export function CalcsTab() {
           const lines = [
             `WebPoB ${uiText(locale, '词缀解析覆盖率', 'Modifier Coverage', '詞綴解析覆蓋率')} (${build.game.toUpperCase()} - ${formatDefaultBuildName(build.name, build.classId, build.game, locale)})`,
             `${uiText(locale, '已解析', 'Parsed', '已解析')}: ${cov.parsedLines}/${cov.totalLines} (${pct.toFixed(1)}%) | ${uiText(locale, '未识别', 'Unparsed', '未識別')}: ${cov.unparsedMods.length}`,
-            ...cov.unparsedMods.map((m) => `[${categoryLabel(m.category)}] ${formatSource(m.category, m.source)}: ${m.text}`),
+            ...cov.unparsedMods.map((m) => `[${categoryLabel(m.category)}] ${m.category === 'tree' ? m.source : formatSource(m.category, m.source)}: ${m.text}`),
           ].join('\n');
           if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
             void navigator.clipboard.writeText(lines).then(() => {
@@ -1750,7 +1848,7 @@ export function CalcsTab() {
                       </div>
                       <span className="text-zinc-200 font-mono text-[11px] min-w-0 break-words sm:ml-auto sm:text-right">
                         {(entry.category === 'tree'
-                          ? localizeTreeStatLine(
+                          ? localizeTreeOverride(build.game, entry.source, locale, entry.text) ?? localizeTreeStatLine(
                               sourceLabelContext.tree,
                               entry.source,
                               entry.text,

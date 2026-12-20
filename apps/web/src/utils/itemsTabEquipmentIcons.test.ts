@@ -202,7 +202,7 @@ describe('ItemsTab equipment artwork integration', () => {
       paperdoll().onSelectSlot('Body Armour');
       renderTab();
       const strip = renderToStaticMarkup(byTestId('equipped-item-stats-strip'));
-      for (const [cn, en, tw, value] of [['护甲', 'Armour', '護甲', '100'], ['闪避', 'Evasion', '閃避', '200'], ['能量护盾', 'Energy Shield', '能量護盾', '300'], ['结界', 'Ward', '結界', '40'], ['格挡', 'Block', '格擋', '25%']]) {
+      for (const [cn, en, tw, value] of [['护甲', 'Armour', '護甲', '100'], ['闪避', 'Evasion', '閃避值', '200'], ['能量护盾', 'Energy Shield', '能量護盾', '300'], ['结界', 'Ward', '結界', '40'], ['格挡', 'Block', '格擋', '25%']]) {
         expect(strip).toContain(`${uiText(locale, cn!, en!, tw!)}: ${value}`);
       }
       const affixContainers = elements().filter((e) => e.type === 'div' && /border-t.*space-y-0.5.*text-(sky-300|indigo-200)/.test(String(e.props.className)));

@@ -219,7 +219,7 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
             locale,
             "参考构筑对比",
             "Reference comparison",
-            "參考構築對比",
+            "參考流派對比",
           )}
         </h1>
         <p className="text-xs text-zinc-400 mt-2">
@@ -227,13 +227,13 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
             locale,
             "固定只读参考，不替换当前构筑。数值比较保留双方原始配置。",
             "Freeze a read-only reference without replacing the current build. Numeric comparison preserves both configurations.",
-            "固定唯讀參考，不取代目前構築。數值比較保留雙方原始配置。",
+            "固定唯讀參考，不取代目前流派。數值比較保留雙方原始配置。",
           )}
         </p>
       </header>
       <section className="pob-panel rounded-lg p-4 space-y-3">
         <label className="block text-xs">
-          {uiText(locale, "本地构筑库", "Local build library", "本地構築庫")}
+          {uiText(locale, "本地构筑库", "Local build library", "本地流派庫")}
           <select
             data-testid="reference-saved"
             className="pob-input block w-full mt-1 p-2 rounded"
@@ -248,7 +248,7 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
                 locale,
                 "选择已保存构筑",
                 "Choose a saved build",
-                "選擇已儲存構築",
+                "選擇已儲存流派",
               )}
             </option>
             {saved.map((record) => (
@@ -326,7 +326,7 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
               locale,
               "参考导入或计算失败。请核对分享码、链接与网络后重试；当前构筑未被替换。",
               "Reference import or calculation failed. Check the code, link and connection, then retry; the current build was preserved.",
-              "參考匯入或計算失敗。請核對分享碼、連結與網路後重試；目前構築未被取代。",
+              "參考匯入或計算失敗。請核對分享碼、連結與網路後重試；目前流派未被取代。",
             )}
           </p>
         )}
@@ -358,7 +358,7 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
                     locale,
                     "当前构筑已编辑；重新比较以验证上下文。",
                     "The current build changed; compare again to verify context.",
-                    "目前構築已編輯；重新比較以驗證上下文。",
+                    "目前流派已編輯；重新比較以驗證上下文。",
                   )
                 : reason}
             </p>

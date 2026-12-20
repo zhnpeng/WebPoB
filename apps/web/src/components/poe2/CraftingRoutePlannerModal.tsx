@@ -351,13 +351,8 @@ export function CraftingRoutePlannerModal({
         <div className="px-4 py-3 border-b border-[#242c42] bg-[#101522] flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             <Compass className="w-4 h-4 text-emerald-400 shrink-0" />
-            <h3 className="text-sm font-bold text-emerald-200 truncate">
-              {uiText(
-                locale,
-                'PoE 2 1.0 智能做装路线求解器（选目标词缀 / 粘贴成品 → 最优步骤与期望造价）',
-                'PoE 2 1.0 Optimal Crafting Route Solver (MDP Exact Math & Reverse-Crafting)',
-                'PoE 2 1.0 智慧做裝路線求解器（選目標詞綴 / 貼上成品 → 最優步驟與期望造價）',
-              )}
+            <h3 className="text-sm font-bold text-emerald-200 break-words">
+              {uiText(locale, 'PoE 2 最优做装路线', 'PoE 2 Optimal Crafting Route', 'PoE 2 最佳做裝路線')}
             </h3>
             <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/20 border border-amber-400/50 text-amber-200 shrink-0">
               {translate(locale, 'craft.experimentalBadge')}
@@ -369,6 +364,14 @@ export function CraftingRoutePlannerModal({
             )}
           </div>
 
+          <p className="basis-full min-w-0 break-words text-xs text-zinc-300">
+            {uiText(
+              locale,
+              '选择目标词缀或粘贴成品，查看推荐步骤与预期造价。',
+              'Choose target modifiers or paste a finished item to see the recommended steps and expected cost.',
+              '選擇目標詞綴或貼上成品，查看建議步驟與預期造價。',
+            )}
+          </p>
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"

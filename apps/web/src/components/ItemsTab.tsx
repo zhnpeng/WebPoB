@@ -42,6 +42,7 @@ import { formatItemSetTitle } from '../utils/buildDisplayLabels';
 import {
   buildItemTradeSearchUrl,
   isMeaningfulTraditionalName,
+  localizedVariantCaption,
   resolveLocalizedItemDisplay,
   type TradeRealm,
 } from '../utils/itemDisplayName';
@@ -559,7 +560,7 @@ export function ItemsTab() {
           if (dLife !== 0) parts.push(`${uiText(locale, '生命', 'Life')} ${dLife > 0 ? '+' : ''}${dLife}`);
           if (dEs !== 0) parts.push(`${uiText(locale, '护盾', 'ES')} ${dEs > 0 ? '+' : ''}${dEs}`);
           if (dArm !== 0) parts.push(`${uiText(locale, '护甲', 'Armour')} ${dArm > 0 ? '+' : ''}${dArm}`);
-          if (dEva !== 0) parts.push(`${uiText(locale, '闪避', 'Evasion')} ${dEva > 0 ? '+' : ''}${dEva}`);
+          if (dEva !== 0) parts.push(`${uiText(locale, '闪避', 'Evasion', '閃避值')} ${dEva > 0 ? '+' : ''}${dEva}`);
           if (dRes !== 0) parts.push(`${uiText(locale, '抗性', 'Res')} ${dRes > 0 ? '+' : ''}${dRes}%`);
           if (parts.length > 0) {
             deltaSummary = ` · ${parts.join(' / ')}`;
@@ -1776,7 +1777,7 @@ export function ItemsTab() {
                   {equippedItem.quality > 0 && <span className="text-sky-300">{uiText(locale, '品质', 'Quality', '品質')}: +{equippedItem.quality}%</span>}
                   {equippedItem.catalyst && equippedItem.catalystQuality && equippedItem.catalystQuality > 0 ? <span className="text-sky-300">{formatItemCatalystQualityLine(equippedItem.catalyst, equippedItem.catalystQuality, locale)}</span> : null}
                   {Boolean(resolvedEquipped?.armourStats?.armour) && <span>{uiText(locale, '护甲', 'Armour', '護甲')}: {resolvedEquipped!.armourStats!.armour}</span>}
-                  {Boolean(resolvedEquipped?.armourStats?.evasion) && <span>{uiText(locale, '闪避', 'Evasion', '閃避')}: {resolvedEquipped!.armourStats!.evasion}</span>}
+                  {Boolean(resolvedEquipped?.armourStats?.evasion) && <span>{uiText(locale, '闪避', 'Evasion', '閃避值')}: {resolvedEquipped!.armourStats!.evasion}</span>}
                   {Boolean(resolvedEquipped?.armourStats?.energyShield) && <span className="text-sky-300">{uiText(locale, '能量护盾', 'Energy Shield', '能量護盾')}: {resolvedEquipped!.armourStats!.energyShield}</span>}
                   {Boolean(resolvedEquipped?.armourStats?.ward) && <span className="text-indigo-300">{uiText(locale, '结界', 'Ward', '結界')}: {resolvedEquipped!.armourStats!.ward}</span>}
                   {Boolean(resolvedEquipped?.armourStats?.blockChance) && <span>{uiText(locale, '格挡', 'Block', '格擋')}: {resolvedEquipped!.armourStats!.blockChance}%</span>}
@@ -1819,11 +1820,7 @@ export function ItemsTab() {
                   >
                     {equippedUniqueVariantState.variants.map((variant) => (
                       <option key={variant.id} value={variant.id}>
-                        {locale === 'en'
-                          ? variant.en
-                          : locale === 'zh-TW'
-                            ? (variant.zhTw ?? (variant.zh ? toTraditionalZh(variant.zh) : variant.en))
-                            : (variant.zh ?? variant.en)}
+                        {localizedVariantCaption(variant, locale)}
                       </option>
                     ))}
                   </select>
@@ -2185,7 +2182,7 @@ export function ItemsTab() {
                     className="rounded border border-amber-500/40 px-2 py-1 text-xs text-amber-200"
                     disabled={u.s === 'Jewel' && sinisterSelected}
                     onClick={() => handleEquipUnique(u, undefined, v.id)}>
-                    {uiText(locale, v.zh ?? v.en, v.en, v.zhTw ?? toTraditionalZh(v.zh ?? v.en))}
+                    {localizedVariantCaption(v, locale)}
                   </button>)}
                 </div>}
                 {u.e.length > 0 && (

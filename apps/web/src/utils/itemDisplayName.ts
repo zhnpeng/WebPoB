@@ -3,11 +3,14 @@ import type { EquipmentSlotId, GameId, Item, Locale } from '@webpob/core';
 import {
   getLocalizedBaseName,
   getLocalizedUniqueName,
+  getUniquesForGame,
+  lookupUniqueNameByStableId,
+  type CompactUniqueVariant,
   lookupUniqueNameEnFromZh,
   lookupUniqueOfficialBaseZh,
   resolveBaseItemName,
 } from '@webpob/data';
-import { toTraditionalZh } from '@webpob/i18n';
+import { toTraditionalZh, uiText } from '@webpob/i18n';
 import { inferWeaponTradeCategory } from './tradeWeightedSum';
 
 const HAS_CJK_RE = /[\u3400-\u9fff]/;
@@ -74,6 +77,27 @@ export function resolveLocalizedBaseName(
   return rawBase;
 }
 
+export function localizedVariantCaption(
+  variant: Pick<CompactUniqueVariant, 'en' | 'zh' | 'zhTw'> & { vz?: string; vtw?: string },
+  locale: Locale,
+): string {
+  const cn = variant.zh?.trim() || variant.vz?.trim();
+  const tw = variant.zhTw?.trim() || variant.vtw?.trim();
+  return uiText(locale, cn || variant.en, variant.en, tw || (cn ? toTraditionalZh(cn) : variant.en));
+}
+
+const PLANNER_UNIQUE_ID = /^FourUnique\w+$/i;
+
+// Only infer an imported unique from its base when that base identifies one catalog entry.
+function plannerUniqueName(item: LocalizableItemFields, game: GameId): string | undefined {
+  const exact = lookupUniqueNameByStableId(item.name, game);
+  if (exact) return exact;
+  const base = resolveLocalizedBaseName(item.baseName, 'en', game);
+  if (!base || PLANNER_UNIQUE_ID.test(base)) return undefined;
+  const matches = getUniquesForGame(game).filter(entry => entry.b === base && !PLANNER_UNIQUE_ID.test(entry.en));
+  return matches.length === 1 ? matches[0]!.en : undefined;
+}
+
 /**
  * Unified trilingual item display helper (`en`, `zh-CN`, `zh-TW`) for PoE 1 & PoE 2.
  *
@@ -90,13 +114,24 @@ export function resolveLocalizedItemDisplay(
   locale: Locale,
   game: GameId,
 ): LocalizedItemDisplay {
+  const plannerId = PLANNER_UNIQUE_ID.test(item.name.trim());
   const displayBase = resolveLocalizedBaseName(
-    item.baseName,
+    PLANNER_UNIQUE_ID.test(item.baseName.trim()) ? '' : item.baseName,
     locale,
     game,
     item.baseNameZh,
     item.baseNameZhTw,
   );
+
+  if (plannerId) {
+    const unique = plannerUniqueName(item, game);
+    const localized = unique && getLocalizedUniqueName(unique, locale, game);
+    const displayName = localized && (locale === 'en' || HAS_CJK_RE.test(localized))
+      ? localized
+      : displayBase || uiText(locale, '传奇物品', 'Unique Item', '傳奇物品');
+    const subtitle = displayBase !== displayName ? displayBase : '';
+    return { displayName, displayBase, subtitle, listTitle: displayName, listSecondary: subtitle };
+  }
 
   let displayName = item.name;
   const isNormalOrMagic = item.rarity === 'NORMAL' || item.rarity === 'MAGIC';
@@ -263,6 +298,16 @@ export function buildItemTradeSearchUrl(
   const status: TradeStatusOption = options?.status ?? getDefaultTradeStatus(realm);
 
   const queryFields: Record<string, string> = {};
+  // An ambiguous planner ID can only be searched by base, never as a unique name.
+  if (PLANNER_UNIQUE_ID.test(item.name.trim())) {
+    const name = plannerUniqueName(item, game);
+    item = {
+      ...item,
+      name: name ?? '',
+      rarity: name ? 'UNIQUE' : 'NORMAL',
+      baseName: PLANNER_UNIQUE_ID.test(item.baseName.trim()) ? '' : item.baseName,
+    };
+  }
 
   if (realm === 'tencent') {
     const zh = resolveLocalizedItemDisplay(item, 'zh-CN', game);

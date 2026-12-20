@@ -234,7 +234,7 @@ export function UpdateNotesModal({
                   locale,
                   '刷新页面即可立即使用新版本（当前正在编辑的构筑会自动保留，不会丢失）。不会自动强制刷新，您也可以先继续编辑，随时再点右上角更新。',
                   'Refresh whenever you are ready to load the new version — your current build is preserved automatically. We will never auto-refresh or interrupt your work.',
-                  '重新整理頁面即可立即使用新版本（目前正在編輯的構築會自動保留，不會遺失）。不會自動強制重新整理，您也可以先繼續編輯，隨時再點右上角更新。',
+                  '重新整理頁面即可立即使用新版本（目前正在編輯的流派會自動保留，不會遺失）。不會自動強制重新整理，您也可以先繼續編輯，隨時再點右上角更新。',
                 )}
               </div>
             </div>
