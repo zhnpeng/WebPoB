@@ -1,0 +1,86 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { beforeAll, expect, it } from 'vitest';
+import { registerBaseItems, registerLocaleOverlay, registerUniques, resolveBaseItemName } from '@webpob/data';
+import { parseItemText, formatItemToPobText } from './itemParser.js';
+
+beforeAll(() => {
+  for (const game of ['poe1', 'poe2'] as const) {
+    const read = (file: string) => JSON.parse(fs.readFileSync(
+      path.resolve(import.meta.dirname, '../../../apps/web/public/data', game + '-' + file + '.json'), 'utf8',
+    ));
+    registerBaseItems(read('bases'));
+    registerUniques(read('uniques'));
+    registerLocaleOverlay(game, 'zh-TW', read('i18n-zh-TW'));
+  }
+});
+
+it.each(['异色鞋', '異色鞋'])('selects %s by defenses or implicit resistances', label => {
+  const base = (details: string) => parseItemText('Rarity: RARE\nTest\n' + label + '\n' + details, 'a', 'poe1')!.baseName;
+  expect(base('Armour: 207\nEvasion: 207')).toBe('Two-Toned Boots (Armour/Evasion)');
+  expect(base('護甲: 145\n能量護盾: 30')).toBe('Two-Toned Boots (Armour/Energy Shield)');
+  expect(base('Implicits: 1\n+17% to Cold and Lightning Resistances')).toBe('Two-Toned Boots (Evasion/Energy Shield)');
+  expect(base('Implicits: 0')).toBe(label);
+});
+
+it.each([
+  ['战镐', 'LevelReq: 51', 'Battle Pick'],
+  ['战镐', 'Physical Damage: 19-25', 'Warpick'],
+  ['战镐', '力量: 91', 'Battle Pick'],
+  ['戰鎬', '', 'Warpick'],
+  ['戰鬥鎬', '', 'Battle Pick'],
+  ['远古护手', 'Armour: 137', 'Ancient Mitts'],
+  ['远古护手', 'Armour: 89\nEvasion: 81', 'Ancient Gauntlets'],
+  ['遠古長手套', '', 'Ancient Mitts'],
+  ['遠古護手', '', 'Ancient Gauntlets'],
+  ['Ancient Mitts', '', 'Ancient Mitts'],
+])('resolves %s with %s to %s', (label, details, expected) => {
+  const item = parseItemText('Rarity: RARE\nTest\n' + label + '\n' + details, 'a', 'poe2')!;
+  expect(item.baseName).toBe(expected);
+  expect(formatItemToPobText(item, 'poe2').split('\n')[2]).toBe(expected);
+});
+
+it.each([['战镐', 'One Hand Mace'], ['远古护手', 'Gloves']])('preserves an ambiguous %s even with a class hint', (label, hint) => {
+  expect(resolveBaseItemName(label, 'poe2', hint)).toBeUndefined();
+  const text = 'Item Class: ' + hint + '\nRarity: RARE\nTest\n' + label + '\nImplicits: 1\n{rune}+18% to Lightning Resistance';
+  expect(parseItemText(text, 'a', 'poe2')!.baseName).toBe(label);
+});
+
+it.each([['雕琢的苦难', '战镐'], ['雕刻苦難', '戰鎬']])('uses %s for base matching and only canonicalizes unique titles', (name, base) => {
+  const item = parseItemText('Rarity: UNIQUE\n' + name + '\n' + base, 'a', 'poe2')!;
+  expect(item.baseName).toBe('Warpick');
+  expect(formatItemToPobText(item, 'poe2')).toContain('Sculpted Suffering\nWarpick');
+  expect(formatItemToPobText({ ...item, rarity: 'RARE' }, 'poe2').split('\n')[1]).toBe(name);
+});
+
+it('keeps separate Bonded runes while dropping a repeated prefix on a wrapped continuation', () => {
+  const item = parseItemText([
+    'Rarity: RARE', 'Test', 'Warpick', 'Implicits: 3',
+    '{enchant}{rune}Bonded: 36% chance when collecting an Elemental Infusion to gain an',
+    '{enchant}{rune}Bonded: additional Elemental Infusion of the same type',
+    '{enchant}{rune}Bonded: +20 to maximum Life',
+  ].join('\n'), 'a', 'poe2')!;
+  expect(item.implicits).toHaveLength(2);
+  const output = formatItemToPobText(item, 'poe2');
+  expect(output).toContain('gain an additional Elemental Infusion');
+  expect(output.match(/Bonded:/g)).toHaveLength(2);
+});
+
+it('exports independently translated rolls separated by Chinese commas', () => {
+  const item = parseItemText([
+    '稀有度: 传奇', '元素之章', '三相戒指', 'Implicits: 0',
+    '有 31% 的几率视为受到燃烧地面强化，', '有 50% 的几率视为受到感电地面强化，', '有 50% 的几率视为受到冰缓地面强化',
+  ].join('\n'), 'a', 'poe2')!;
+  expect(item.explicits).toEqual([
+    '31% chance to count as being boosted by Ignited Ground,',
+    '50% chance to count as being boosted by Shocked Ground,',
+    '50% chance to count as being boosted by Chilled Ground',
+  ]);
+  const boots = parseItemText([
+    '稀有度: 传奇', '愤恨遗产', '地蝮鳞长靴', 'Implicits: 0',
+    '你击败烧灼的敌人时有 35% 的几率使周围所有敌人燃烧 4 秒，', '每秒造成被击败敌人 8% 生命的火焰伤害',
+  ].join('\n'), 'b', 'poe1')!;
+  const text = formatItemToPobText(boots, 'poe1');
+  expect(text).toContain('Legacy of Fury');
+  expect(text).toMatch(/35% chance.*\nEnemy for 4 seconds, dealing 8%/);
+});

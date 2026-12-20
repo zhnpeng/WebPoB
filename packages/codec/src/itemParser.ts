@@ -9,7 +9,10 @@ import type {
   ItemRarity,
   WeaponBaseStats,
 } from '@webpob/core';
-import { getPoe2RunesData, isPoe2RenamedOldBase, getBaseItemStats, listBaseItemsForGame, resolveBaseItemName, resolvePoe2RuneNameToEn } from '@webpob/data';
+import {
+  getPoe2RunesData, isPoe2RenamedOldBase, getBaseItemStats, getUniquesForGame, listBaseItemsForGame,
+  lookupUniqueNameEnFromZh, resolveBaseItemName, resolvePoe2RuneNameToEn,
+} from '@webpob/data';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toSimplifiedZh, UNSCALABLE_VALUE_SUFFIX } from '@webpob/i18n';
 import {
   extractModRanges,
@@ -728,7 +731,16 @@ export function parseItemText(
     baseName = "Prospero's Coin";
   }
   let unresolvedBaseName = baseName;
-  baseName = resolveItemBaseName(baseName, game, itemClassHint);
+  // Wait for defenses, requirements and implicit lines before resolving a shared label.
+  let ambiguousBases: readonly string[] | undefined;
+  const resolveHeaderBase = (raw: string): string => {
+    ambiguousBases = undefined;
+    return resolveBaseItemName(raw, game, itemClassHint, candidates => {
+      ambiguousBases = candidates;
+      return undefined;
+    }) ?? raw;
+  };
+  baseName = resolveHeaderBase(baseName);
 
   interface RawCollectedLine {
     rawLine: string;
@@ -1094,7 +1106,7 @@ export function parseItemText(
       if (isBaseSwapLine) {
         if (shouldIncludeVariantLine(line, variantSelection)) {
           unresolvedBaseName = strippedBase;
-          baseName = resolveItemBaseName(strippedBase, game, itemClassHint);
+          baseName = resolveHeaderBase(strippedBase);
         }
         continue;
       }
@@ -1541,6 +1553,11 @@ export function parseItemText(
       return { merge: true, space: ' ' };
     }
     if (cjkDanglingEndRe.test(prevBody) && !cjkNewModStartRe.test(curBody)) {
+      // Some translated templates retain a trailing comma but are individually
+      // reversible. Joining them loses the separate rolled values on export.
+      if (prevBody.endsWith('，') && !/[\u3400-\u9fff]/.test(normalizeStatLineToEn(prevBody, game))) {
+        return { merge: false, space: ' ' };
+      }
       const joiner = isCjkOrPunct(prevBody.slice(-1)) ? '' : ' ';
       return { merge: true, space: joiner };
     }
@@ -1573,7 +1590,10 @@ export function parseItemText(
       const curBody = trimmedLine.slice(curTagPrefix.length).trim();
       const decision = shouldMergeBodies(prevBody, curBody);
       if (decision.merge) {
-        return `${prevTagPrefix}${prevBody}${decision.space}${curBody}`;
+        const continuation = /\{rune\}/i.test(prevTagPrefix) && /^Bonded:/i.test(prevBody)
+          ? curBody.replace(/^Bonded:\s*/i, '')
+          : curBody;
+        return `${prevTagPrefix}${prevBody}${decision.space}${continuation}`;
       }
     }
     return null;
@@ -1780,6 +1800,39 @@ export function parseItemText(
     }
   }
 
+  if (ambiguousBases && baseName === unresolvedBaseName) {
+    const candidates = ambiguousBases.map(en => ({ en, stats: getBaseItemStats(en, quality, game) }));
+    const uniqueBases = new Set<string>();
+    if (rarity === 'UNIQUE') {
+      for (const { en } of candidates) {
+        const title = (lookupUniqueNameEnFromZh(name, game, en) ?? name).replace(/^Foulborn /i, '');
+        if (getUniquesForGame(game).some(u => u.en === title && u.b === en)) uniqueBases.add(en);
+      }
+    }
+    const defenses = ['armour', 'evasion', 'energyShield'] as const;
+    const implicitKey = (line: string) => line.replace(/\{[^}]*\}|\(\d+-\d+\)|\d+/g, '').trim().toLowerCase();
+    const implicitKeys = new Set(implicits.map(implicitKey));
+    const strength = bodyLines.map(line => line.match(/^(?:Str(?:ength)?|力量)\s*[:：]\s*(\d+)/i))
+      .find(Boolean)?.[1];
+    const matches = candidates.filter(({ en, stats }) => {
+      if (uniqueBases.size) return uniqueBases.has(en);
+      if (!stats) return false;
+      if (hasArmourStats && defenses.some(key => Boolean(armourStats[key]) !== Boolean(stats.armour?.[key]))) return false;
+      if (strength && stats.requirements?.str && Number(strength) !== stats.requirements.str) return false;
+      if (levelReq && stats.requirements?.level && levelReq < stats.requirements.level) return false;
+      return true;
+    });
+    const byImplicit = matches.filter(({ stats }) => stats?.implicit && implicitKeys.has(implicitKey(stats.implicit)));
+    const byDamage = matches.filter(({ stats }) => physDamage && stats?.weapon &&
+      stats.weapon.physicalMin === physDamage[0] && stats.weapon.physicalMax === physDamage[1]);
+    const byLevel = matches.filter(({ stats }) => levelReq && levelReq === stats?.requirements?.level);
+    const byName = matches.filter(({ en }) => name === en);
+    const byNoImplicit = implicitCountHint !== null && implicits.every(line => /\{rune\}/i.test(line))
+      ? matches.filter(({ stats }) => !stats?.implicit) : [];
+    const resolved = [matches, byName, byImplicit, byDamage, byLevel, byNoImplicit].find(group => group.length === 1);
+    if (resolved) baseName = resolved[0]!.en;
+  }
+
   // Prioritize official Item Class + Base Name before item display Name so rare random titles
   // containing words like "Shield" or "Focus" never misclassify Helmets/Body Armours/Gloves/Boots.
   const primarySlotHint = `${itemClassHint} ${baseName}`.trim();
@@ -1948,6 +2001,9 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
   const canonicalBase = game === 'poe2'
     ? resolveGenericPoe2ExportBase({ ...item, name: safeName, baseName: resolveItemBaseName(safeBaseName, game) })
     : safeBaseName;
+  const canonicalName = safeRarity === 'UNIQUE' && /[\u3400-\u9fff]/.test(safeName)
+    ? lookupUniqueNameEnFromZh(safeName, game, canonicalBase) ?? safeName
+    : safeName;
   const rawImplicits = coerceItemModStrings(item.implicits);
   const rawExplicits = coerceItemModStrings(item.explicits);
   const exportedRuneTags = new Map((item.rawText ?? '').split(/\r?\n/)
@@ -2039,7 +2095,7 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
   lines.push(
     game === 'poe2' && (safeRarity === 'NORMAL' || (safeRarity === 'MAGIC' && !preservePoe2MagicName))
       ? canonicalBase
-      : safeName,
+      : canonicalName,
   );
   if (
     safeRarity !== 'NORMAL' &&

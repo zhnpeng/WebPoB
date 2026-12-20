@@ -2267,9 +2267,9 @@ export function registerGemsData(game: GameId, payload: CompactGemsPayload): Gem
       ...synth,
       id: g.id,
       name: {
-        en: synth.name.en,
+        ...g.name,
+        ...synth.name,
         zh: cleanDynamicEntityName(official.zh ?? g.name.zh ?? synth.name.en),
-        ...(g.name.zhTw ? { zhTw: g.name.zhTw } : {}),
       },
       isAuraOrBuff: g.isAuraOrBuff ?? synth.isAuraOrBuff,
       ...(altIds ? { altIds } : {}),

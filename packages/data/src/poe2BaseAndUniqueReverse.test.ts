@@ -117,10 +117,16 @@ describe('locale-aware base reverse indexing', () => {
       expect([...base.zh!].every(ch => toSimplifiedZh(ch) === ch), en).toBe(true);
       expect(overlay.bases[en], en).toMatch(/[\u3400-\u9fff]/);
       const resolved = resolveBaseItemName(overlay.bases[en]!, 'poe2', base.t);
-      expect(resolved, en).toBeDefined();
-      // Exact aliases can legitimately share the same item class; retain a
-      // deterministic candidate with that exact displayed name.
-      expect(overlay.bases[resolved!], en).toBe(overlay.bases[en]);
+      if (resolved) {
+        expect(overlay.bases[resolved], en).toBe(overlay.bases[en]);
+      } else {
+        // Ambiguous labels require evidence. The original English base must
+        // still be a selectable candidate with the same class and TW name.
+        expect(resolveBaseItemName(overlay.bases[en]!, 'poe2', base.t, choices => {
+          expect(choices.length).toBeGreaterThan(1);
+          return en;
+        }), en).toBe(en);
+      }
     }
   });
 });

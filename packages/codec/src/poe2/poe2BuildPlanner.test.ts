@@ -19,6 +19,7 @@ import {
   type CompactTreePayload,
   type LocaleOverlayPack,
 } from '@webpob/data';
+import { importBuildFromCode } from '../pobCode.js';
 import { POE2_ALL_ASCENDANCY_META } from './exportMetadata.js';
 import {
   exportBuildToPoe2BuildPlanner,
@@ -824,12 +825,14 @@ describe('Export whitelist, edge cases, and lossless round-trip', () => {
     expect(fromAscNodes.diagnostics.skippedPassives).toEqual(['nonexistent_node_xyz']);
     expect(fromAscNodes.diagnostics.skippedGems).toEqual([
       {
-        name: 'SupportGemDoesNotExist',
+        id: 'Metadata/Items/Gems/SupportGemDoesNotExist',
+        name: 'Unrecognized support gem',
         kind: 'support',
         parentSkillName: 'Earthquake',
       },
       {
-        name: 'SkillGemDoesNotExist',
+        id: 'Metadata/Items/Gems/SkillGemDoesNotExist',
+        name: 'Unrecognized active gem',
         kind: 'active',
         skippedSupportCount: 1,
       },
@@ -1608,4 +1611,62 @@ describe('Export whitelist, edge cases, and lossless round-trip', () => {
     const rtJewelId = Object.values(rt.build.tree.socketedJewels ?? {})[0];
     expect(rtJewelId ? rt.build.items[rtJewelId]?.name : '').toBe('Heart of the Well');
   });
+});
+
+it('keeps client IDs while localizing all unique and flask hints in the 1.0 fixture set', () => {
+  const { builds } = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'fixtures/ninja/poe2-1_0-builds.json'), 'utf8'));
+  let uniqueCount = 0;
+  let flaskCount = 0;
+  const distinct = new Set<string>();
+  for (const { pobCode } of builds) {
+    const { build } = importBuildFromCode(pobCode);
+    const files = (['en', 'zh-CN', 'zh-TW'] as const).map(locale => {
+      const { file, warnings } = exportBuildToPoe2BuildPlanner(build, { locale });
+      expect(warnings).toEqual([]);
+      return [...file.passives ?? [], ...file.inventory_slots ?? []].filter(row => typeof row !== 'string');
+    });
+    for (const [i, row] of files[0]!.entries()) {
+      const title = stripPoe2BuildPlannerMarkup(row.additional_text ?? '').split('\n')[0]!;
+      const unique = row.unique_name?.startsWith('FourUnique');
+      const flask = /^(Greater|Grand|Giant|Colossal) (Life|Mana) Flask$/.test(title);
+      if (!unique && !flask) continue;
+      if (unique) {
+        uniqueCount++;
+        distinct.add(row.unique_name!);
+        expect(title).toMatch(/^.+ \(.+\)$/);
+        expect(title).not.toContain('FourUnique');
+      }
+      if (flask) flaskCount++;
+      for (const rows of files.slice(1)) {
+        const localized = rows[i]!;
+        expect(localized.unique_name).toBe(row.unique_name);
+        const hint = stripPoe2BuildPlannerMarkup(localized.additional_text ?? '').split('\n')[0]!;
+        expect(hint).toMatch(/[\u3400-\u9fff]/);
+        expect(hint).not.toMatch(/[A-Za-z]/);
+      }
+    }
+  }
+  expect([uniqueCount, distinct.size, flaskCount]).toEqual([40, 25, 13]);
+}, 30000);
+
+it.each(['zh-CN', 'zh-TW'] as const)('keeps technical IDs out of %s gem labels and unknown unique hints', locale => {
+  const { build, diagnostics } = importBuildFromPoe2BuildPlanner({
+    name: 'Test',
+    skills: ['SkillGemExample', { id: 'Metadata/Items/Gems/SkillGemEarthquake', support_skills: ['SupportGemExample'] }],
+    inventory_slots: [{ inventory_id: 'Belt1', unique_name: 'FourUniqueBelt21' }],
+  }, { locale });
+  expect(diagnostics.skippedGems.map(gem => gem.id)).toEqual(['SkillGemExample', 'SupportGemExample']);
+  for (const gem of diagnostics.skippedGems) expect(gem.name).not.toMatch(/[a-z]/i);
+  expect(diagnostics.skippedGems[1]!.parentSkillName).toMatch(/[\u3400-\u9fff]/);
+  const belt = Object.values(build.items).find(item => item.name === "Shavronne's Satchel")!;
+  expect(belt.baseName).toBe('Fine Belt');
+  expect(exportBuildToPoe2BuildPlanner(build).file.inventory_slots![0]!.unique_name).toBe('FourUniqueBelt21');
+  belt.name = 'FourUniqueBelt999';
+  const exported = exportBuildToPoe2BuildPlanner(build, { locale });
+  expect(exported.warnings[0]?.code).toBe('unknown_unique_item');
+  const slot = exported.file.inventory_slots![0]!;
+  expect(slot.unique_name).toBe('FourUniqueBelt999');
+  expect(stripPoe2BuildPlannerMarkup(slot.additional_text!).split('\n')[0]).toMatch(/^[\u3400-\u9fff]+$/);
+  const imported = importBuildFromPoe2BuildPlanner(exported.file, { locale });
+  expect(JSON.stringify(imported.diagnostics.warnings)).not.toContain('FourUnique');
 });

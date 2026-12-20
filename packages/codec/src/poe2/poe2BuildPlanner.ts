@@ -31,6 +31,7 @@ import {
   hasOfficialTreeLoaded,
   lookupPoe2LegacyRuneName,
   lookupUniqueNameEnFromZh,
+  lookupUniqueNameByStableId,
   lookupUniqueNameZh,
   lookupUniqueNameZhTw,
   lookupUniqueOfficialBaseZh,
@@ -42,7 +43,7 @@ import {
   resolvePoe2RuneNameToEn,
   type CompactUniqueEntry,
 } from '@webpob/data';
-import { localizeStatLine, toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
+import { localizeText, uiText, localizeStatLine, toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
 import { buildItemViaCanonicalPipeline } from '../canonicalItemBuilder.js';
 import {
   POE2_ALL_ASCENDANCY_META,
@@ -120,6 +121,7 @@ export interface Poe2BuildPlannerExportResult {
   json: string;
   filename: string;
   stats: Poe2BuildPlannerExportStats;
+  warnings: Poe2BuildPlannerWarning[];
 }
 
 export type Poe2BuildPlannerWarningCode =
@@ -139,7 +141,7 @@ export interface Poe2BuildPlannerImportDiagnostics {
   skippedPassives: string[];
   matchedSkills: number;
   matchedSupports: number;
-  skippedGems: SkippedGemDiagnostic[];
+  skippedGems: Array<SkippedGemDiagnostic & { id: string }>;
   equippedUniqueCount: number;
   socketedJewelCount: number;
   slotHintCount: number;
@@ -315,6 +317,15 @@ function sanitizeSegmentForGggMarkup(text: string): string {
     .replace(/\[([^\]]+)\]/g, '$1')
     .replace(/[{}]/g, '')
     .trim();
+}
+
+const UNIQUE_ID = /^FourUnique/i;
+
+// Retain the original protocol value on imported items without using it as a display name.
+function plannerUniqueName(item: Item): string | undefined {
+  const id = 'plannerUniqueId' in item && typeof item.plannerUniqueId === 'string' ? item.plannerUniqueId : undefined;
+  if (id && item.rarity === 'UNIQUE' && (lookupUniqueNameByStableId(id, 'poe2') ?? item.baseName) === item.name) return id;
+  return resolveCanonicalUniqueEn(item);
 }
 
 function resolveCanonicalUniqueEn(item: Item): string | undefined {
@@ -607,11 +618,16 @@ function isUnaffixedCjkBaseName(
 function resolvePlannerTitle(item: Item, locale: Locale): string {
   const rawName = item.name?.trim() || '';
   const rawBase = item.baseName?.trim() || '';
-  const canonicalUniqueEn = resolveCanonicalUniqueEn(item);
+  const canonicalUniqueEn = UNIQUE_ID.test(rawName)
+    ? lookupUniqueNameByStableId(rawName, 'poe2')
+    : resolveCanonicalUniqueEn(item);
 
   const cleanBase = sanitizeSegmentForGggMarkup(
     resolvePlannerBaseName(item, locale, canonicalUniqueEn),
   );
+  if (UNIQUE_ID.test(rawName) && !canonicalUniqueEn) {
+    return cleanBase || uiText(locale, '未知传奇装备', 'Unknown unique item', '未知傳奇裝備');
+  }
   const hasCjkBase = HAS_CJK_RE.test(cleanBase);
   const enBaseForMagic =
     resolveBaseItemName(rawBase || rawName, 'poe2') ?? (rawBase || rawName);
@@ -831,6 +847,21 @@ export function exportBuildToPoe2BuildPlanner(
   }
 
   const locale: Locale = options?.locale ?? 'en';
+  const warnings: Poe2BuildPlannerWarning[] = [];
+  const exportUnique = (item: Item, jewel = false) => {
+    const id = plannerUniqueName(item);
+    if (id && UNIQUE_ID.test(id) && !lookupUniqueNameByStableId(id, 'poe2')) {
+      warnings.push({
+        code: jewel ? 'unknown_unique_jewel' : 'unknown_unique_item',
+        message: {
+          en: 'Unknown unique item. The hint shows its base type.',
+          zh: '未识别的传奇物品，提示中显示其底材名称。',
+          zhTw: '未識別的傳奇物品，提示中顯示其基底名稱。',
+        },
+      });
+    }
+    return id;
+  };
   const name = (options?.name ?? '').trim() || (build.name ?? '').trim() || 'WebPoB Build';
   const author = (options?.author ?? '').trim() || undefined;
   const link = (options?.link ?? '').trim() || undefined;
@@ -930,7 +961,7 @@ export function exportBuildToPoe2BuildPlanner(
     if (socketedItemId) {
       const jewelItem = build.items[socketedItemId];
       if (jewelItem) {
-        uniqueName = resolveCanonicalUniqueEn(jewelItem);
+        uniqueName = exportUnique(jewelItem, true);
         noteParts.push(formatItemHintAdditionalText(jewelItem, locale));
       }
     }
@@ -1049,7 +1080,7 @@ export function exportBuildToPoe2BuildPlanner(
       const item = build.items[itemId];
       if (!item) continue;
 
-      const uniqueName = resolveCanonicalUniqueEn(item);
+      const uniqueName = exportUnique(item);
 
       inventorySlots.push({
         inventory_id: mapping.inventory_id,
@@ -1079,6 +1110,7 @@ export function exportBuildToPoe2BuildPlanner(
     file,
     json,
     filename,
+    warnings,
     stats: {
       passiveCount: passives.length,
       skippedPassives,
@@ -1399,7 +1431,7 @@ function findPoe2UniqueByName(rawName: string): CompactUniqueEntry | undefined {
   if (!trimmed) return undefined;
 
   const uniques = getUniquesForGame('poe2');
-  const lower = trimmed.toLowerCase();
+  const lower = (lookupUniqueNameByStableId(trimmed, 'poe2') ?? trimmed).toLowerCase();
   const exact = uniques.find(
     (entry) =>
       entry.en.toLowerCase() === lower ||
@@ -1469,9 +1501,10 @@ function synthesizeUniqueItemForPlanner(
   itemId: string,
   additionalText?: string,
 ): Item {
+  const protocol = UNIQUE_ID.test(rawUniqueName) ? { plannerUniqueId: rawUniqueName } : {};
   if (catalogEntry) {
     const base = getBaseItemStats(catalogEntry.b, 0, 'poe2');
-    return buildItemViaCanonicalPipeline({
+    const item = buildItemViaCanonicalPipeline({
       game: 'poe2',
       id: itemId,
       rarity: 'UNIQUE',
@@ -1491,15 +1524,19 @@ function synthesizeUniqueItemForPlanner(
       ...(base?.armour ? { armourStats: { ...base.armour } } : {}),
       localStatsPrecomputed: false,
     });
+    return { ...item, ...protocol };
   }
 
-  const canonicalEn = lookupUniqueNameEnFromZh(rawUniqueName.trim(), 'poe2') ?? rawUniqueName.trim();
+  const knownName = lookupUniqueNameByStableId(rawUniqueName, 'poe2');
+  // Loreweave has a client identity but no compact mod template.
+  const fallbackBase = knownName === 'Loreweave' ? 'Ornate Ringmail' : FALLBACK_BASE_BY_SLOT[slot] ?? 'Item';
+  const canonicalEn = knownName ?? (protocol.plannerUniqueId ? fallbackBase :
+    lookupUniqueNameEnFromZh(rawUniqueName.trim(), 'poe2') ?? rawUniqueName.trim());
   const nameZh = lookupUniqueNameZh(canonicalEn, 'poe2');
   const nameZhTw = lookupUniqueNameZhTw(canonicalEn, 'poe2');
-  const fallbackBase = FALLBACK_BASE_BY_SLOT[slot] ?? 'Item';
   const explicitMods = extractFallbackUniqueModLines(additionalText);
 
-  return buildItemViaCanonicalPipeline({
+  const item = buildItemViaCanonicalPipeline({
     game: 'poe2',
     id: itemId,
     rarity: 'UNIQUE',
@@ -1512,6 +1549,7 @@ function synthesizeUniqueItemForPlanner(
     explicitMods,
     localStatsPrecomputed: false,
   });
+  return { ...item, ...protocol };
 }
 
 function resolvePoe2PlannerGem(rawId: string, treeVersion: string): GemDefinition | undefined {
@@ -1723,7 +1761,7 @@ function selectMainSkillGroupId(skills: readonly SkillGroup[], treeVersion: stri
  */
 export function importBuildFromPoe2BuildPlanner(
   raw: string | Poe2BuildPlannerFile,
-  options?: { targetTreeVersion?: string; targetLevel?: number },
+  options?: { targetTreeVersion?: string; targetLevel?: number; locale?: Locale },
 ): Poe2BuildPlannerImportResult {
   let file: Poe2BuildPlannerFile;
   if (typeof raw === 'string') {
@@ -1900,9 +1938,9 @@ export function importBuildFromPoe2BuildPlanner(
         warnings.push({
           code: 'unknown_unique_jewel',
           message: {
-            en: `Unique jewel "${meta.uniqueName}" was not found in the PoE 2 unique catalog; created a fallback item.`,
-            zh: `传奇珠宝「${meta.uniqueName}」未收录在 PoE 2 传奇图鉴中，已生成占位珠宝。`,
-            zhTw: `傳奇珠寶「${meta.uniqueName}」未收錄在 PoE 2 傳奇圖鑑中，已產生佔位珠寶。`,
+            en: 'Unrecognized unique jewel. A placeholder was created.',
+            zh: '未识别的传奇珠宝，已生成占位珠宝。',
+            zhTw: '未識別的傳奇珠寶，已產生佔位珠寶。',
           },
         });
       }
@@ -1958,7 +1996,9 @@ export function importBuildFromPoe2BuildPlanner(
 
   // Parse skills & supports
   const skills: SkillGroup[] = [];
-  const skippedGems: SkippedGemDiagnostic[] = [];
+  const skippedGems: Poe2BuildPlannerImportDiagnostics['skippedGems'] = [];
+  const lang = typeof document === 'undefined' ? '' : document.documentElement.lang;
+  const locale = options?.locale ?? (lang === 'zh-CN' || lang === 'zh-TW' ? lang : 'en');
   let matchedSkills = 0;
   let matchedSupports = 0;
 
@@ -1989,7 +2029,8 @@ export function importBuildFromPoe2BuildPlanner(
     const activeDef = resolvePoe2PlannerGem(trimmedSkillId, tree.version);
     if (!activeDef) {
       skippedGems.push({
-        name: trimmedSkillId.split('/').pop() || trimmedSkillId,
+        id: trimmedSkillId,
+        name: uiText(locale, '未识别的主动技能宝石', 'Unrecognized active gem', '未識別的主動技能寶石'),
         kind: 'active',
         skippedSupportCount: activeSupports.length,
       });
@@ -2025,9 +2066,10 @@ export function importBuildFromPoe2BuildPlanner(
       const supDef = resolvePoe2PlannerGem(trimmedSupId, tree.version);
       if (!supDef) {
         skippedGems.push({
-          name: trimmedSupId.split('/').pop() || trimmedSupId,
+          id: trimmedSupId,
+          name: uiText(locale, '未识别的辅助宝石', 'Unrecognized support gem', '未識別的輔助寶石'),
           kind: 'support',
-          parentSkillName: activeDef.name.en,
+          parentSkillName: localizeText(activeDef.name, locale),
         });
         continue;
       }
@@ -2101,9 +2143,9 @@ export function importBuildFromPoe2BuildPlanner(
         warnings.push({
           code: 'unknown_unique_item',
           message: {
-            en: `Unique "${uniqueName}" in ${slotLabel.en} was not found in the PoE 2 unique catalog; equipped a fallback placeholder item.`,
-            zh: `${slotLabel.zh}槽位的传奇装备「${uniqueName}」未收录在 PoE 2 传奇图鉴中，已生成占位装备。`,
-            zhTw: `${slotLabel.zhTw ?? slotLabel.zh}欄位的傳奇裝備「${uniqueName}」未收錄在 PoE 2 傳奇圖鑑中，已產生佔位裝備。`,
+            en: `No unique item template for ${slotLabel.en}. A placeholder was equipped.`,
+            zh: `${slotLabel.zh}槽位缺少传奇装备模板，已生成占位装备。`,
+            zhTw: `${slotLabel.zhTw ?? slotLabel.zh}欄位缺少傳奇裝備範本，已產生佔位裝備。`,
           },
         });
       }
@@ -2160,11 +2202,13 @@ export function importBuildFromPoe2BuildPlanner(
     const summary = skippedGems
       .map((g) =>
         g.kind === 'active' && g.skippedSupportCount
-          ? `${g.name} (+${g.skippedSupportCount} supports)`
+          ? uiText(locale, `${g.name}（含 ${g.skippedSupportCount} 颗辅助宝石）`,
+            `${g.name} (+${g.skippedSupportCount} supports)`, `${g.name}（含 ${g.skippedSupportCount} 顆輔助寶石）`)
           : g.name,
       )
       .join(', ');
-    noteSections.push(`Skipped unrecognized gems (${skippedGems.length}): ${summary}.`);
+    noteSections.push(uiText(locale, `已跳过 ${skippedGems.length} 颗未识别宝石：${summary}。`,
+      `Skipped unrecognized gems (${skippedGems.length}): ${summary}.`, `已略過 ${skippedGems.length} 顆未識別寶石：${summary}。`));
   }
 
   const treeSpec: TreeSpec = {

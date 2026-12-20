@@ -95,6 +95,7 @@ const CURATED_UNIQUE_LOCALIZATIONS: Record<GameId, Readonly<Record<string, { zh:
     'heart of the well': { zh: '泉井之心', zhTw: '深井之心' },
     "pale sovereign's demand": { zh: '苍白王谕', zhTw: '蒼白王諭' },
     'the flame of hope': { zh: '希望之火', zhTw: '希望之火' },
+    loreweave: { zh: '满溢之甲', zhTw: '智者織衫' },
     greentusk: { zh: '绿獠牙', zhTw: '綠獠牙' },
   },
 };
@@ -195,6 +196,75 @@ export function refreshUniqueLocaleIndex(game: GameId): void {
     addZhCandidate('夜临', 'Nightfall', 'fortress tower shield');
     addZhCandidate('夜臨', 'Nightfall', 'fortress tower shield');
   }
+}
+
+// PoE 2 visual identities from RePoE 1.0.0.5.3 (data/uniques.json).
+// The compact catalog is keyed by English name and omits visual_identity.id.
+// Older exports differ in trailing underscores. Never infer an ID from its base.
+const POE2_UNIQUE_NAMES_BY_ID = new Map([
+  ['FourUniqueAmulet14', 'Yoke of Suffering'],
+  ['FourUniqueAmulet24', 'Bonemeld'],
+  ['FourUniqueAmulet7', 'Surefooted Sigil'],
+  ['FourUniqueAmulet8', 'Defiance of Destiny'],
+  ['FourUniqueBelt10', 'Goregirdle'],
+  ['FourUniqueBelt18', 'Headhunter'],
+  ['FourUniqueBelt21', "Shavronne's Satchel"],
+  ['FourUniqueBelt23', 'Darkness Enthroned'],
+  ['FourUniqueBelt24', 'Mageblood'],
+  ['FourUniqueBodyDex15', "Hyrri's Ire"],
+  ['FourUniqueBodyInt5', 'Cloak of Flame'],
+  ['FourUniqueBodyStr12', 'The Brass Dome'],
+  ['FourUniqueBodyStrInt12', 'Sacrosanctum'],
+  ['FourUniqueBodyStrInt14', 'Loreweave'],
+  ['FourUniqueBodyStrInt1', 'Enfolding Dawn'],
+  ['FourUniqueBootsDex2', 'Briarpatch'],
+  ['FourUniqueBootsDexInt2', 'Ghostmarch'],
+  ['FourUniqueBootsInt3', 'Bones of Ullr'],
+  ['FourUniqueBootsStrInt9', 'Decree of Flight'],
+  ['FourUniqueBow7', 'Voltaxic Rift'],
+  ['FourUniqueCharm1', 'Nascent Hope'],
+  ['FourUniqueCharm10', "Valako's Roar"],
+  ['FourUniqueCharm11', 'Forsaken Bangle'],
+  ['FourUniqueCharm2', 'Sanguis Heroum'],
+  ['FourUniqueCharm4', "Beira's Anguish"],
+  ['FourUniqueCharm6', 'For Utopia'],
+  ['FourUniqueCharm7', 'The Fall of the Axe'],
+  ['FourUniqueCharm8', "Ngamahu's Chosen"],
+  ['FourUniqueExpedition3', "Olroth's Resolve"],
+  ['FourUniqueGlovesDex6', "Maligaro's Virtuosity"],
+  ['FourUniqueGlovesDexInt1', 'Plaguefinger'],
+  ['FourUniqueGlovesInt1', "Painter's Servant"],
+  ['FourUniqueGlovesInt3', "Doedre's Tenure"],
+  ['FourUniqueHelmetDex11', "Alpha's Howl"],
+  ['FourUniqueHelmetStr4', 'Thrillsteel'],
+  ['FourUniqueHelmetStrInt9', 'Vestige of Darkness'],
+  ['FourUniqueJewel12', 'Heart of the Well'],
+  ['FourUniqueJewel14', 'Split Personality'],
+  ['FourUniqueJewel8', 'Prism of Belief'],
+  ['FourUniqueLifeFlask1', 'Blood of the Warrior'],
+  ['FourUniqueManaFlask1', "Lavianga's Spirits"],
+  ['FourUniqueOneHandMace4', 'Trenchtimbre'],
+  ['FourUniquePinnacle1', 'Morior Invictus'],
+  ['FourUniquePinnacle3', 'Sine Aequo'],
+  ['FourUniquePinnacle5', 'Sacred Flame'],
+  ['FourUniqueQuiver8', "Cadiro's Gambit"],
+  ['FourUniqueRing1', 'Blackheart'],
+  ['FourUniqueRing10', 'Polcirkeln'],
+  ['FourUniqueRing17', 'Blackflame'],
+  ['FourUniqueRing22', 'Evergrasping Ring'],
+  ['FourUniqueRing24', 'Snakepit'],
+  ['FourUniqueRing3', 'Prized Pain'],
+  ['FourUniqueRing32', "Kalandra's Touch"],
+  ['FourUniqueSceptre6c', 'Guiding Palm of the Mind'],
+  ['FourUniqueSceptre6d', 'Palm of the Dreamer'],
+  ['FourUniqueShieldStrInt5', 'Prism Guardian'],
+  ['FourUniqueSpirit1', 'Rite of Passage'],
+  ['FourUniqueTalisman1', 'Amor Mandragora'],
+  ['FourUniqueTalisman14', 'Fury of the King'],
+]);
+
+export function lookupUniqueNameByStableId(id: string, game: GameId): string | undefined {
+  return game === 'poe2' ? POE2_UNIQUE_NAMES_BY_ID.get(id.trim().replace(/_+$/, '')) : undefined;
 }
 
 export function lookupUniqueNameZh(enName: string, game: GameId): string | undefined {
@@ -328,8 +398,12 @@ export function instantiateUniqueItem(
   const legacy = entry.legacyVersions?.find(v => v.id === variantId || v.en === variantId);
   const matchedVariant = legacy ?? entry.variants?.find(v => v.id.toLowerCase() === variantId?.toLowerCase());
   const selection = matchedVariant ?? entry;
-  const variant = selection.variant ?? (matchedVariant && !legacy ? entry.variants!.indexOf(matchedVariant) + 1 : undefined);
-  const variantAlts = selection.variantAlts;
+  // A missing choice uses the catalog default. An unrecognized explicit ID
+  // must not be reported as a successful selection of that default.
+  const unknownVariant = Boolean(variantId && !matchedVariant);
+  const variant = unknownVariant ? undefined :
+    selection.variant ?? (matchedVariant && !legacy ? entry.variants!.indexOf(matchedVariant) + 1 : undefined);
+  const variantAlts = unknownVariant ? undefined : selection.variantAlts;
   const baseName = matchedVariant?.b ?? entry.b;
   const implicits = (legacy ? legacy.i ?? [] : matchedVariant?.i ?? entry.i ?? []).filter(isUniqueModifier);
   const explicits = (matchedVariant?.e ?? entry.e ?? []).filter(isUniqueModifier);

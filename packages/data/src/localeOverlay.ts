@@ -177,7 +177,8 @@ export function applyLocaleOverlayToGems(game: GameId, gems: GemDefinition[]): v
   const pack = overlayCache[game]['zh-TW'];
   if (!pack) return;
   for (const gem of gems) {
-    const tw = pack.gems[gem.id];
+    // Merged curated gems can keep a different primary ID from the client catalog.
+    const tw = pack.gems[gem.id] ?? gem.altIds?.map(id => pack.gems[id]).find(Boolean);
     if (tw) gem.name.zhTw = cleanDynamicEntityName(tw);
   }
 }

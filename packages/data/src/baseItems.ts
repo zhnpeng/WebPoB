@@ -894,6 +894,20 @@ export const POE2_CN_BASE_ALIASES: Readonly<Record<string, string>> = {
   军官手甲: 'Commander Gauntlets',
   嵌板轻盾: 'Plated Buckler',
   石拳: 'Fists of Stone',
+  次级生命药剂: 'Lesser Life Flask',
+  次级魔力药剂: 'Lesser Mana Flask',
+  中型生命药剂: 'Medium Life Flask',
+  中型魔力药剂: 'Medium Mana Flask',
+  良质生命药剂: 'Greater Life Flask',
+  良质魔力药剂: 'Greater Mana Flask',
+  优质生命药剂: 'Grand Life Flask',
+  优质魔力药剂: 'Grand Mana Flask',
+  巨型生命药剂: 'Giant Life Flask',
+  巨型魔力药剂: 'Giant Mana Flask',
+  高阶生命药剂: 'Colossal Life Flask',
+  高阶魔力药剂: 'Colossal Mana Flask',
+  恢弘生命药剂: 'Gargantuan Life Flask',
+  恢弘魔力药剂: 'Gargantuan Mana Flask',
   终极生命药剂: 'Ultimate Life Flask',
   终极魔力药剂: 'Ultimate Mana Flask',
   非凡生命药剂: 'Transcendent Life Flask',
@@ -1188,12 +1202,20 @@ export function lookupBaseNameZh(enBaseName: string, game: GameId): string | und
 export function lookupBaseNameZhTw(enBaseName: string, game: GameId): string | undefined {
   const trimmed = enBaseName.trim();
   if (!trimmed) return undefined;
-  return baseNameEnToZhTw[game].get(trimmed.toLowerCase());
+  return baseNameEnToZhTw[game].get(trimmed.toLowerCase())
+    ?? (game === 'poe2' ? POE2_FLASK_TW.get(trimmed) : undefined);
 }
 
+const POE2_FLASK_TW = new Map<string, string>([
+  ['Lesser', '低階'], ['Medium', '中型'], ['Greater', '良質'], ['Grand', '優質'],
+  ['Giant', '巨型'], ['Colossal', '高階'], ['Gargantuan', '巨大'], ['Transcendent', '卓越'], ['Ultimate', '終極'],
+].flatMap(([tier, tw]) => [
+  [`${tier} Life Flask`, `${tw}生命藥劑`] as const,
+  [`${tier} Mana Flask`, `${tw}魔力藥劑`] as const,
+]));
+
 const POE2_NON_EQUIPMENT_BASES = [
-  ...['Lesser', 'Medium', 'Greater', 'Grand', 'Giant', 'Colossal', 'Gargantuan', 'Transcendent', 'Ultimate']
-    .flatMap(tier => [`${tier} Life Flask`, `${tier} Mana Flask`]),
+  ...POE2_FLASK_TW.keys(),
   ...['Thawing', 'Staunching', 'Antidote', 'Dousing', 'Grounding', 'Stone', 'Silver', 'Ruby', 'Sapphire', 'Topaz', 'Amethyst', 'Golden', 'Cleansing']
     .map(type => `${type} Charm`),
   'Ruby', 'Emerald', 'Sapphire', 'Diamond', 'Time-Lost Ruby', 'Time-Lost Emerald', 'Time-Lost Sapphire', 'Time-Lost Diamond', 'Timeless Jewel',
@@ -1228,7 +1250,7 @@ export function refreshBaseItemLocaleIndex(game: GameId): void {
       add(cn, zh, en);
       add(cn, toSimplifiedZh(zh), en);
     }
-    const traditional = baseNameEnToZhTw[game].get(en.toLowerCase());
+    const traditional = lookupBaseNameZhTw(en, game);
     if (traditional) add(tw, traditional, en);
   }
   for (const [en, traditional] of Object.entries(getLocaleOverlay(game, 'zh-TW')?.bases ?? {})) {
@@ -1258,7 +1280,10 @@ export function refreshBaseItemLocaleIndex(game: GameId): void {
 }
 
 /** Resolve exact EN, official TW, and CN names before considering Magic affixes. */
-export function resolveBaseItemName(baseName: string, game: GameId, itemClassHint?: string): string | undefined {
+export function resolveBaseItemName(
+  baseName: string, game: GameId, itemClassHint?: string,
+  disambiguate?: (candidates: readonly string[]) => string | undefined,
+): string | undefined {
   const name = game === 'poe2' ? resolvePoe2RenamedBaseName(baseName) : baseName.trim();
   if (!name) return undefined;
   if (!baseNameCatalogCache[game]) refreshBaseItemLocaleIndex(game);
@@ -1271,19 +1296,24 @@ export function resolveBaseItemName(baseName: string, game: GameId, itemClassHin
     if (mapped) return mapped;
     return simplifiedValue.toLowerCase().replace(/handed/g, 'hand').replace(/\s+tools?$/, '').replace(/s$/, '').trim();
   };
-  const pickPreferred = (pool: string[], alias: string): string => {
+  const pickPreferred = (pool: string[], alias: string): string | undefined => {
     if (pool.length === 1) return pool[0]!;
     const exactCatalogMatches = pool.filter(en => {
       const zh = baseNameEnToZh[game].get(en.toLowerCase());
       return zh === alias || (zh ? toSimplifiedZh(zh) === alias : false);
     });
-    if (exactCatalogMatches.length === 1) return exactCatalogMatches[0]!;
-    if (exactCatalogMatches.length > 1) {
-      return Object.hasOwn(aliases, alias) && exactCatalogMatches.includes(aliases[alias]!)
-        ? aliases[alias]!
-        : exactCatalogMatches[0]!;
+    const matches = exactCatalogMatches.length ? exactCatalogMatches : pool;
+    if (matches.length === 1) return matches[0];
+    const preferred = Object.hasOwn(aliases, alias) ? aliases[alias] : undefined;
+    // The same localized label and class can describe distinct bases. Never let
+    // the alphabetical order of the index decide which stats to apply.
+    const type = dynamicBases[game][matches[0]!]?.itemType;
+    if (type && matches.every(en => dynamicBases[game][en]?.itemType === type)) {
+      const selected = disambiguate?.(matches);
+      if (selected && matches.includes(selected)) return selected;
+      if (!preferred || !matches.includes(preferred)) return undefined;
     }
-    return Object.hasOwn(aliases, alias) && pool.includes(aliases[alias]!) ? aliases[alias]! : pool[0]!;
+    return preferred && matches.includes(preferred) ? preferred : matches[0];
   };
   const choose = (names: string[] | undefined, alias: string): string | undefined => {
     if (!names?.length) return undefined;
@@ -1309,8 +1339,7 @@ export function resolveBaseItemName(baseName: string, game: GameId, itemClassHin
     }
   }
   for (const [names, alias] of exactBuckets) {
-    const exact = choose(names, alias);
-    if (exact) return exact;
+    if (names?.length) return choose(names, alias);
   }
   // Older CN exports use compositional runic prefixes absent from the catalog.
   // Resolve the complete enhanced base before an embedded ordinary base.
