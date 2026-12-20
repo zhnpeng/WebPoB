@@ -53,6 +53,15 @@ const uniqueNameEnToOfficialBaseZh: Record<GameId, Map<string, string>> = { poe1
 const uniqueBaseEnToZh: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
 const uniqueBaseEnToZhTw: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
 
+/** Renamed PoE 2 uniques remain importable without extra picker entries. */
+const POE2_RENAMED_UNIQUES = new Map([
+  ['Infernoclasp', { en: 'Molten Tenet', oldZh: '狱焰之握' }],
+  ['Kingsguard', { en: 'The Biting Gale', oldZh: '皇家卫甲' }],
+  ['The Dancing Mirage', { en: 'Vow of Naoma', oldZh: '跃舞蜃影' }],
+  ["Aerisvane's Wings", { en: 'Pledge of Absolution', oldZh: '艾瑞斯维恩之翼' }],
+  ['Horns of Bynden', { en: 'Horns of Brynden', oldZh: '柏安登的犄角' }],
+]);
+
 /** Iconic multi-variant unique jewels omitted from compact static catalogs. */
 const CURATED_UNIQUE_LOCALIZATIONS: Record<GameId, Readonly<Record<string, { zh: string; zhTw: string }>>> = {
   poe1: {
@@ -85,6 +94,7 @@ const LEGACY_UNIQUE_ZH_TO_EN: Record<GameId, Readonly<Record<string, string>>> =
     无中生有: 'From Nothing',
     从无到有: 'From Nothing',
     信念棱镜: 'Prism of Belief',
+    信念的稜鏡: 'Prism of Belief',
     禁忌凝视: 'Forbidden Gaze',
     禁忌凝視: 'Forbidden Gaze',
     沙瀑面纱: 'Sandstorm Visage',
@@ -138,12 +148,26 @@ export function refreshUniqueLocaleIndex(game: GameId): void {
       uniqueBaseEnToZhTw[game].set(baseKey, u.bzTw);
     }
   }
+  if (game === 'poe2') {
+    for (const [oldEn, { en, oldZh }] of POE2_RENAMED_UNIQUES) {
+      const key = en.toLowerCase();
+      const base = baseByEnLower.get(key);
+      if (!base) continue;
+      addZhCandidate(oldZh, en, base);
+      addZhCandidate(toTraditionalZh(oldZh), en, base);
+      for (const index of [uniqueNameEnToZh, uniqueNameEnToZhTw, uniqueNameEnToOfficialBaseZh]) {
+        const value = index[game].get(key);
+        if (value) index[game].set(oldEn.toLowerCase(), value);
+      }
+    }
+  }
   const twOverlay = getLocaleOverlay(game, 'zh-TW');
   if (twOverlay?.uniques) {
     for (const [en, tw] of Object.entries(twOverlay.uniques)) {
       const twTrim = typeof tw === 'string' ? tw.trim() : '';
       if (twTrim && /[\u3400-\u9fff]/.test(twTrim)) {
-        addZhCandidate(twTrim, en, baseByEnLower.get(en.trim().toLowerCase()) ?? '');
+        const current = game === 'poe2' ? POE2_RENAMED_UNIQUES.get(en)?.en ?? en : en;
+        addZhCandidate(twTrim, current, baseByEnLower.get(current.trim().toLowerCase()) ?? '');
       }
     }
   }
@@ -151,6 +175,12 @@ export function refreshUniqueLocaleIndex(game: GameId): void {
   // aliases cannot steal the canonical name of another unique.
   for (const u of registeredUniques[game]) {
     if (u.zh) addZhCandidate(toTraditionalZh(u.zh), u.en, u.b.trim().toLowerCase());
+  }
+  // Nightfall moved to Glacial Fortress in 1.0 and shares its CN title
+  // with Darkness Enthroned. Retain the old shield hint after current names.
+  if (game === 'poe2' && baseByEnLower.has('nightfall')) {
+    addZhCandidate('夜临', 'Nightfall', 'fortress tower shield');
+    addZhCandidate('夜臨', 'Nightfall', 'fortress tower shield');
   }
 }
 
@@ -177,6 +207,10 @@ export function lookupUniqueNameEnFromZh(zhName: string, game: GameId, baseName?
       const baseLower = canonicalBase.trim().toLowerCase();
       const byBase = candidates.find((item) => item.baseLower === baseLower);
       if (byBase) return byBase.en;
+      // Native unique labels can load before the full base locale overlay.
+      const byLabel = candidates.find(({ baseLower }) =>
+        uniqueBaseEnToZh[game].get(baseLower) === rawBase || uniqueBaseEnToZhTw[game].get(baseLower) === rawBase);
+      if (byLabel) return byLabel.en;
     }
     if (candidates.length === 1 || !baseName?.trim()) {
       return candidates[0]!.en;

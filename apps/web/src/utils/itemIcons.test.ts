@@ -232,6 +232,11 @@ describe('optional catalog and shared sheet lifecycle', () => {
     }
   });
 
+  it.each(['Molten Tenet', '熔火信条', '熔火信條', '狱焰之握', '獄焰之握'])('resolves %s to the current unique belt artwork', name => {
+    const icon = resolveItemIcon(catalogs.poe2, 'poe2', { name, baseName: 'Plate Belt', rarity: 'UNIQUE' });
+    expect(icon).toMatchObject({ matchKind: 'unique', canonicalKey: 'molten tenet' });
+  });
+
   it.each([[0, -1, 0, 10, 10, 1, 1], [0, 0, 0, 0, 10, 1, 1], [0, 4090, 0, 100, 10, 1, 1], [99, 0, 0, 10, 10, 1, 1], [0, 0, 0, NaN, 10, 1, 1]])('rejects invalid rectangles %j', (...tuple) => {
     const catalog = { ...catalogs.poe1, bases: { test: 'test' }, sprites: { test: tuple } } as ItemIconCatalog;
     expect(resolveItemIcon(catalog, 'poe1', { baseName: 'test' })).toBeNull();

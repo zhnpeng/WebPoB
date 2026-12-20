@@ -222,6 +222,47 @@ describe('Oracle output and baseline guard', () => {
   });
 });
 
+it.skipIf(!existsSync(CACHE))('counts every raw implicit before filtering unique versions and variants', async () => {
+  const dir = await tempDir();
+  const targets = pathsIn(dir);
+  await fs.writeFile(path.join(dir, 'HeadlessWrapper.lua'), `
+data = { itemBases = { stub = {} }, gems = { stub = {} }, uniques = { belt = { [[
+Test Belt
+{version:1}Old Belt
+{version:2}Plate Belt
+Version: Pre 1.0.0
+Version: Current
+Base Type Id: Metadata/Items/Belts/Test
+Crafted: true
+Selected Variant Group: 1=2
+Variant: First
+Variant: Second
+Variant: Third
+Sockets: S S
+Implicits: 5
+{version:1}+100 to Armour
+{version:2}+(140-180) to Armour
+{variant:1}{group:1}Has 1 Charm Slot
+{version:1}{variant:2}Has 3 Charm Slots
+{version:2}{variant:2}{group:1}Has (1-2) Charm Slot
+{version:2}+15 to Strength
+{version:1}+5% to Maximum Fire Resistance
+{variant:3}+30 to Strength
++(25-50)% to Fire Resistance
+{variant:2}+(25-50)% of Armour also applies to Fire Damage
+]] } } }
+`);
+  await execFileAsync(path.join(CACHE, 'luajit-src/src/luajit'), [
+    path.join(ROOT, 'scripts/sync-data/lua/export_pob_data.lua'), 'poe2',
+    targets.bases, targets.gems, targets.uniques,
+  ], { cwd: dir });
+  expect(JSON.parse(await fs.readFile(targets.uniques, 'utf8')).uniques).toEqual([{
+    en: 'Test Belt', b: 'Plate Belt', s: 'Belt', sk: 'S S',
+    i: ['+160 to Armour', 'Has 2 Charm Slot'],
+    e: ['+15 to Strength', '+37% to Fire Resistance', '+38% of Armour also applies to Fire Damage'],
+  }]);
+});
+
 // Skip only an entirely absent tool cache (bare CI). Partial/broken caches fail loudly.
 describe.skipIf(!existsSync(CACHE))('real LuaJIT PoB2 #2718 Vaal regression', () => {
   it.each([PRE_2718, POE2_MIN_UPSTREAM_COMMIT_WITH_2718])('protects exports against synthetic Vaal boot failure at %s', async (commit) => {

@@ -5,7 +5,7 @@ import { toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
 import { POE2_CN_BASE_ALIASES, registerBaseItems, resolveBaseItemName, type CompactBaseItemsPayload } from './baseItems.js';
 import { POE2_RENAMED_BASES_1_0 } from './poe2RenamedBases.js';
 import { registerLocaleOverlay, type LocaleOverlayPack } from './localeOverlay.js';
-import { instantiateUniqueItem, lookupUniqueNameEnFromZh, lookupUniqueNameZh, lookupUniqueOfficialBaseZh, registerUniques, getUniquesForGame, type CompactUniquesPayload } from './uniques.js';
+import { instantiateUniqueItem, lookupUniqueNameEnFromZh, lookupUniqueNameZh, lookupUniqueNameZhTw, lookupUniqueOfficialBaseZh, registerUniques, getUniquesForGame, type CompactUniquesPayload } from './uniques.js';
 
 const dataDir = path.resolve(import.meta.dirname, '../../../apps/web/public/data');
 const read = <T>(file: string): T => JSON.parse(fs.readFileSync(path.join(dataDir, file), 'utf8'));
@@ -139,10 +139,87 @@ describe('unique display/import round trips', () => {
     registerBaseItems(read<CompactBaseItemsPayload>(game + '-bases.json'));
     registerUniques(payload);
     registerLocaleOverlay(game, 'zh-TW', read<LocaleOverlayPack>(game + '-i18n-zh-TW.json'));
-    expect(payload.uniques.length).toBe(game === 'poe1' ? 1304 : 449);
+    expect(payload.count).toBe(game === 'poe1' ? 1304 : 506);
+    expect(payload.uniques).toHaveLength(payload.count);
     for (const unique of payload.uniques) {
       for (const name of [unique.zh, unique.zhTw, unique.zh && toTraditionalZh(unique.zh)].filter((s): s is string => Boolean(s))) {
         expect(lookupUniqueNameEnFromZh(name, game, unique.b), unique.en + ':' + name).toBe(unique.en);
+      }
+    }
+  });
+
+  it('ships Chinese names and base hints that round trip before the locale overlay loads', () => {
+    const payload = read<CompactUniquesPayload>('poe2-uniques.json');
+    const overlay = read<LocaleOverlayPack>('poe2-i18n-zh-TW.json');
+    registerLocaleOverlay('poe2', 'zh-TW', { ...overlay, bases: {}, uniques: {} });
+    try {
+      registerUniques(payload);
+      for (const item of payload.uniques) {
+        for (const field of ['zh', 'zhTw', 'bz', 'bzTw'] as const) {
+          expect(item[field], item.en + ' ' + field).toMatch(/[\u3400-\u9fff]/);
+        }
+        expect(lookupUniqueNameEnFromZh(item.zh!, 'poe2', item.bz), item.en).toBe(item.en);
+        expect(lookupUniqueNameEnFromZh(item.zhTw!, 'poe2', item.bzTw), item.en).toBe(item.en);
+      }
+    } finally {
+      registerLocaleOverlay('poe2', 'zh-TW', overlay);
+    }
+  });
+
+  it('exports the current Original Sin and keeps the Presence override explicit', () => {
+    const ring = getUniquesForGame('poe2').find(u => u.en === 'Original Sin')!;
+    expect(ring.i).toEqual(['+10% to Chaos Resistance']);
+    expect(ring.e).toEqual([
+      '100% of Elemental Damage Converted to Chaos Damage',
+      '+20% to Chaos Resistance',
+      'Chaos Resistance of Enemies in your Presence is 0',
+    ]);
+  });
+
+  it('keeps only two of the five raw Molten Tenet implicits and all six current explicits', () => {
+    const belt = getUniquesForGame('poe2').find(u => u.en === 'Molten Tenet')!;
+    expect(belt).toMatchObject({ b: 'Plate Belt', s: 'Belt', bz: '嵌板腰带', bzTw: '板甲腰帶' });
+    expect(belt.i).toEqual(['+160 to Armour', 'Has 2 Charm Slot']);
+    expect(belt.e).toEqual([
+      'Gain 10% of Physical Damage as Extra Fire Damage',
+      '+15 to Strength',
+      '+37% to Fire Resistance',
+      '+38% of Armour also applies to Fire Damage',
+      'Enemies in your Presence Gain 10% of their Physical Damage as Extra Fire Damage',
+      '10% of Fire Damage prevented Recouped as Life',
+    ]);
+  });
+
+  it('keeps the PoE 1 Kingsguard separate from its renamed PoE 2 counterpart', () => {
+    expect(lookupUniqueNameZh('Kingsguard', 'poe1')).toBe('皇家卫甲');
+    expect(lookupUniqueNameEnFromZh('皇家卫甲', 'poe1')).toBe('Kingsguard');
+    expect(lookupUniqueNameEnFromZh('皇家卫甲', 'poe2')).toBe('The Biting Gale');
+    expect(lookupUniqueNameEnFromZh('狱焰之握', 'poe1')).toBeUndefined();
+  });
+
+  it.each([
+    ['Molten Tenet', '熔火信条', '熔火信條', 'Infernoclasp', '狱焰之握'],
+    ['The Biting Gale', '刺骨狂风', '噬咬狂風', 'Kingsguard', '皇家卫甲'],
+    ['Vow of Naoma', '娜奥玛之誓', '納歐瑪之誓', 'The Dancing Mirage', '跃舞蜃影'],
+    ['Pledge of Absolution', '净罪誓约', '淨罪誓約', "Aerisvane's Wings", '艾瑞斯维恩之翼'],
+    ['Horns of Brynden', '柏安登的犄角', '賓登之角', 'Horns of Bynden', '柏安登的犄角'],
+    ['Caged Mammoth', '笼中猛犸', '囚籠猛獸', '', ''],
+  ] as const)('round trips %s and its historical names without duplicate picker entries', (en, zh, zhTw, oldEn, oldZh) => {
+    const overlay = read<LocaleOverlayPack>('poe2-i18n-zh-TW.json');
+    const all = getUniquesForGame('poe2');
+    const item = all.find(u => u.en === en)!;
+    expect(overlay.uniques[en]).toBe(zhTw);
+    expect(lookupUniqueNameZh(en, 'poe2')).toBe(zh);
+    expect(lookupUniqueNameZhTw(en, 'poe2')).toBe(zhTw);
+    expect(lookupUniqueNameEnFromZh(zh, 'poe2', item.bz)).toBe(en);
+    expect(lookupUniqueNameEnFromZh(zhTw, 'poe2', item.bzTw)).toBe(en);
+    if (oldEn) {
+      expect(all.some(u => u.en === oldEn)).toBe(false);
+      expect(lookupUniqueNameZh(oldEn, 'poe2')).toBe(zh);
+      expect(lookupUniqueNameZhTw(oldEn, 'poe2')).toBe(zhTw);
+      expect(lookupUniqueOfficialBaseZh(oldEn, 'poe2')).toBe(item.bz);
+      for (const alias of [oldZh, toTraditionalZh(oldZh), overlay.uniques[oldEn]!]) {
+        expect(lookupUniqueNameEnFromZh(alias, 'poe2'), alias).toBe(en);
       }
     }
   });
@@ -160,6 +237,10 @@ describe('unique display/import round trips', () => {
   });
 
   it('disambiguates unique names using localized base hints', () => {
+    expect(lookupUniqueNameEnFromZh('夜临', 'poe2', '精致腰带')).toBe('Darkness Enthroned');
+    expect(lookupUniqueNameEnFromZh('夜临', 'poe2', '冰川要塞')).toBe('Nightfall');
+    expect(lookupUniqueNameEnFromZh('夜临', 'poe2', 'Fortress Tower Shield')).toBe('Nightfall');
+    expect(lookupUniqueNameEnFromZh('夜臨', 'poe2', '要塞塔盾')).toBe('Nightfall');
     expect(lookupUniqueNameEnFromZh('死亡之聲', 'poe2', '華麗護手')).toBe('Death Articulated');
     expect(lookupUniqueNameEnFromZh('禁忌凝视', 'poe2')).toBe('Forbidden Gaze');
     expect(lookupUniqueNameEnFromZh('禁忌凝視', 'poe2')).toBe('Forbidden Gaze');
@@ -173,6 +254,7 @@ describe('unique display/import round trips', () => {
     ['Forbidden Gaze', '荆棘凝视', '禁忌凝视'],
     ['Sandstorm Visage', '禁域面容', '沙瀑面纱'],
     ['Guiding Palm', '指引之掌', '引导之掌'],
+    ['Prism of Belief', '信念的棱镜', '信念的稜鏡'],
     ['Flesh Crucible', '血肉玄炉', '血肉熔炉'],
     ['Heart of the Well', '泉井之心', '深井之心'],
   ])('displays the Tencent 1.0 name for %s and imports official and legacy aliases', (en, official, legacy) => {

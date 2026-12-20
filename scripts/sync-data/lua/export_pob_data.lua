@@ -886,12 +886,15 @@ if outUniquesPath then
 
   local function resolveRollMidpoint(line)
     -- Replace numeric ranges like (80-120) or (1.5-2.5) with PoB-style midpoint
+    -- PoE 2 charm slots and armour applicability use the upper integer
+    -- midpoint. Other integer rolls (including resistances) round down.
+    local roundUp = isPoe2 and (line:match("^Has .* Charm Slots?$") or line:find("%% of Armour also applies to "))
     local s = line:gsub("%((%-?%d+%.?%d*)%-(%-?%d+%.?%d*)%)", function(a, b)
       local na, nb = tonumber(a), tonumber(b)
       if not na or not nb then return a end
       local isFloat = a:find("%.") or b:find("%.")
       local mid = (na + nb) / 2
-      if not isFloat then return tostring(math.floor(mid)) end
+      if not isFloat then return tostring(roundUp and math.ceil(mid) or math.floor(mid)) end
       local precision = math.max(#(a:match("%.(%d+)") or ""), #(b:match("%.(%d+)") or ""))
       local scale = 10 ^ precision
       return tostring(math.floor(mid * scale + 0.5) / scale)
@@ -949,7 +952,9 @@ if outUniquesPath then
             if l:match("^Variant:") then variantCount = variantCount + 1 end
             if l:match("^Version:") then versionCount = versionCount + 1 end
             if isPoe2 and l:match("^Selected.*Variant.*:") then
-              for num in l:match(":%s*(.+)$"):gmatch("%d+") do
+              -- In "Selected Variant Group: group=variant" only the RHS is a variant.
+              local selection = l:match("=%s*(.+)$") or l:match(":%s*(.+)$") or ""
+              for num in selection:gmatch("%d+") do
                 table.insert(selectedVariants, tonumber(num))
               end
             end
@@ -967,41 +972,39 @@ if outUniquesPath then
           local name = stripTags(lines[1])
           local baseName = nil
           local sockets = nil
-          local impCount = 0
-          local modLines = {}
-          local inMods = false
+          local impCount, rawModIdx = 0, 0
+          local imps, exps = {}, {}
           for i = 2, #lines do
             local l = lines[i]
             local strippedLine = stripTags(l)
             local socketVal = strippedLine:match("^Sockets:%s*(.+)$")
             local isMeta = l:match("^Variant:") or l:match("^Version:") or l:match("^League:") or l:match("^Source:") or l:match("^Requires") or l:match("^Selected") or l:match("^Has Alt") or l:match("^Upgrade") or l:match("^LevelReq:") or socketVal ~= nil or l:match("^Limited") or l:match("^Radius:") or l:match("^Item Level:") or l:match("^Quality:") or l == "Corrupted" or l == "Elder Item" or l == "Shaper Item" or l == "Historic" or l == "Synthesised Item" or l == "Fractured Item" or l == "Mirrored" or l == "Searing Exarch Item" or l == "Eater of Worlds Item" or l == "Crusader Item" or l == "Hunter Item" or l == "Redeemer Item" or l == "Warlord Item" or l:match("^Implicit Modifier") or l:match("^Prefix Modifier") or l:match("^Suffix Modifier")
-            if l:match("^Allow Duplicate Variants:") then isMeta = true end
+            if l:match("^Allow Duplicate Variants:") or l:match("^Base Type Id:") or l:match("^Crafted:") then isMeta = true end
             if socketVal and selectedLineMatches(l) then
               sockets = socketVal:match("^%s*(.-)%s*$")
             elseif l:match("^Implicits:%s*(%d+)") then
               impCount = tonumber(l:match("^Implicits:%s*(%d+)")) or 0
-              inMods = true
+              rawModIdx = 0
             elseif not baseName and not isMeta then
               if selectedLineMatches(l) then
                 baseName = stripTags(l)
               end
             elseif baseName and not isMeta then
-              inMods = true
+              -- Implicits counts raw lines across all versions and variants,
+              -- including the ones excluded from the selected template.
+              rawModIdx = rawModIdx + 1
               if selectedLineMatches(l) then
                 local clean = resolveRollMidpoint(stripTags(l))
                 local isCleanedMeta = clean == "Corrupted" or clean == "Elder Item" or clean == "Shaper Item" or clean == "Historic" or clean == "Synthesised Item" or clean == "Fractured Item" or clean == "Mirrored" or clean == "Searing Exarch Item" or clean == "Eater of Worlds Item" or clean == "Crusader Item" or clean == "Hunter Item" or clean == "Redeemer Item" or clean == "Warlord Item" or clean:match("^Version:")
-                if #clean > 0 and not isCleanedMeta then table.insert(modLines, clean) end
+                if #clean > 0 and not isCleanedMeta then
+                  table.insert(rawModIdx <= impCount and imps or exps, clean)
+                end
               end
             end
           end
 
           if name and #name > 0 and baseName and #baseName > 0 and not seenUnique[name] then
             seenUnique[name] = true
-            local imps = {}
-            local exps = {}
-            for idx, ml in ipairs(modLines) do
-              if idx <= impCount then table.insert(imps, ml) else table.insert(exps, ml) end
-            end
             local entry = {
               en = name,
               b = baseName,
