@@ -1,3 +1,7 @@
+## v0.9.56 - 2026-12-20
+
+- Sync PoE 2 1.0 mechanics and data from upstream 2e216b1..f32fc1e: Slam surpassing aftershocks & Earthquake limit, Imminent Doom triggers & SkillLimit, Shield Parry Buckler/Targe scaling, Acidic Concoction Necrotic Poison / Toxic Growth / Plague Bearer charged nova, Loyalty companion cap, independent Blazing Critical & Marked/Cursed states, 1.0 unique grants/variants/Pale Sovereign Affinity/Bloodmarked craft & character affix import, Calcs-to-tree node jump, and Weapon Set I/II/III offhand previews
+
 ## v0.9.55 - 2026-12-20
 
 - Unify PoE 2 Weapon Set I/II/III passive tree and UI colors to match in-game Red/Green/Blue (Shared Gold), and localize PoE 2 .build planner item tooltips, uniques, bases, flasks, charms, jewels, and runes across zh-CN/zh-TW/en
