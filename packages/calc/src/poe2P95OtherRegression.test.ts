@@ -47,8 +47,12 @@ describe('PoE 2 curse priority and added spell damage', () => {
   });
 
   it('retains Blazing Critical from the alternate set while its independent buff is enabled', () => {
-    const build = xmlToBuild(snapshots.find(s => s.id === 'poe2_p95_other_twister_whirlwind_and_recent_hits')!.xml);
-    const withBuff = calculateBuild(build).offence.damageByType.Fire.average;
+    const snapshot = snapshots.find(s => s.id === 'poe2_p95_other_twister_whirlwind_and_recent_hits')!;
+    const build = xmlToBuild(snapshot.xml);
+    const offence = calculateBuild(build).offence;
+    // Check the legacy tree's current DPS even under the Oracle transition gate.
+    expect(Math.abs(offence.totalDps / snapshot.oracle.CombinedDPS! - 1)).toBeLessThan(0.005);
+    const withBuff = offence.damageByType.Fire.average;
     build.config.conditionBlazingCritical = false;
     build.config.rawInputs!.conditionBlazingCritical = false;
     expect(withBuff).toBeGreaterThan(0);

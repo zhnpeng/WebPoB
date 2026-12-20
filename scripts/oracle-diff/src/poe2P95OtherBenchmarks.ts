@@ -51,7 +51,7 @@ Implicits: 0
   },
   {
     id: 'poe2_p95_other_twister_whirlwind_and_recent_hits',
-    title: 'PoE 2 — Twister uses Whirlwind ailments, recent melee hits, and the persistent attack buff',
+    title: 'PoE 2 — Twister with Whirlwind, recent melee hits and Blazing Critical active',
     game: 'poe2',
     xml: `<PathOfBuilding2>
   <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" weaponSet="1"/>

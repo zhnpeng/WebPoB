@@ -128,8 +128,18 @@ it('PoB2 #2863 uses 3–4 flat physical damage per full five combined Shield Arm
   expect(base).toBeGreaterThan(0);
   expect(parry(22, 22)).toBe(base);
   expect(parry(22, 23)).toBeGreaterThan(base);
-  expect(parry(100, 100)).toBeCloseTo(base * 5, 1);
-  expect(parry(100, 100, 'Desert Buckler')).toBe(parry(20, 20, 'Desert Buckler'));
+  // Each endpoint rounds separately after applying the attack multiplier.
+  expect(Math.abs(parry(100, 100) - base * 5)).toBeLessThan(2);
+  expect(parry(100, 100, 'Desert Buckler')).toBe(parry(100, 100));
+});
+
+it.each([[192, 318.5], [292, 486.5]])('uses %i local Evasion for Desert Buckler Parry', (evasion, dps) => {
+  const b = setup(['parry']);
+  b.config.enemyShocked = false;
+  b.items.shield = { id: 'shield', name: 'Desert Buckler', baseName: 'Desert Buckler', rarity: 'NORMAL',
+    quality: 0, slotType: 'Weapon 2', implicits: [], explicits: [], armourStats: { evasion, blockChance: 20 } };
+  b.equipped['Weapon 2'] = 'shield';
+  expect(calculateBuild(b).offence.hitDps).toBe(dps);
 });
 
 it('PoB2 #2861 applies one Ignite per 2.5s Flameblast channel', () => {

@@ -44,7 +44,7 @@ export function poisonSecondary(def: GemDefinition): GemDefinition | undefined {
     skillTypes, tags: skillTypes.map(t => t.toLowerCase()), stats: [], compiledMods: [poison],
     modFlags: ModFlag.Hit | ModFlag.Area | (nova ? 0 : ModFlag.Attack), keywordFlags: 0,
     manaCost: 0, castTime: 1, baseCritChance: 0, cooldown: 0,
-    skillData: { radius: nova ? 18 : 16 },
+    skillData: nova ? { radius: 18, areaPerStoredPercent: 6 } : { radius: 16 },
     ...(!nova ? { attackDamageMultiplierPct: domainDamage[19],
       levelScaling: Object.fromEntries(domainDamage.map((attackDamageMultiplierPct, i) => [i + 1, { attackDamageMultiplierPct }])) } : {}),
   };
@@ -166,8 +166,11 @@ export function companionPool(build: Build, db: ModDB, deflect: number) {
       const base = allyLife[Math.min(40, Math.max(1, gem.level)) - 1]!;
       const more = mods.filter(m => m.target === 'minion' && m.name === 'Life' && m.type === 'MORE')
         .reduce((mult, m) => mult * (1 + Number(m.value) / 100), 1);
-      const life = Math.round(Math.floor(base * (monster?.life ?? 1)) * more *
-        (1 + db.sum('INC', ['CompanionLife', 'MinionLife']) / 100) * db.more(['CompanionLife', 'MinionLife']));
+      // The compact monster's es is energyShieldMult, a fraction of base life converted before modifiers.
+      const baseLife = Math.floor(base * (monster?.life ?? 1));
+      const remainingLife = baseLife * (1 - Math.min(1, monster?.es ?? 0));
+      const life = Math.max(1, Math.round(remainingLife * more *
+        (1 + db.sum('INC', ['CompanionLife', 'MinionLife']) / 100) * db.more(['CompanionLife', 'MinionLife'])));
       if (redirect) {
         loyalty = Math.max(loyalty, redirect);
         supported += life;

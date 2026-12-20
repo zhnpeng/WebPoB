@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { xmlToBuild } from '@webpob/codec';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Build, CalcOffenceOutput, SkillGroup } from '@webpob/core';
 import {
@@ -6,6 +7,7 @@ import {
 } from '@webpob/data';
 import { calculateBuild, runCalcSetup } from '../index.js';
 import { ModDB } from '../modDb.js';
+import { snapshots } from '../oracleTestFixtures.js';
 import { parseModLine } from '../modParser.js';
 import type { PoisonOutput } from './poe2Sync2779Mechanics.js';
 
@@ -45,7 +47,7 @@ function attack(id: string, part = 1, weapon: string | null = 'Warmonger Bow', i
 const offence = (b: Build): CalcOffenceOutput & PoisonOutput => calculateBuild(b).offence;
 
 describe('PoB2 #2779 poison sources', () => {
-  it('counts one strongest cloud independent of attack speed, alongside regular stacking poison', () => {
+  it('counts one strongest cloud independent of attack speed, alongside ordinary poison', () => {
     const b = attack('gasarrow', 2);
     b.config.customMods = ['Targets can be affected by +3 of your Poisons at the same time',
       '100% chance to Poison on Hit', '100% chance to Bleed on Hit', 'Adds 100 to 200 Fire Damage to Attacks'].join('\n');
@@ -67,6 +69,26 @@ describe('PoB2 #2779 poison sources', () => {
     expect(regular.fullDps).toBeCloseTo(gas.poisonDps + regular.poisonDps, 2);
   });
 
+  it('takes one ordinary poison and one cloud across duplicate groups and counts', () => {
+    const b = attack('gasarrow', 2);
+    const regular = group('poisonburstarrow', 2);
+    b.skills.push(regular);
+    const baseline = offence(b);
+    expect(baseline.fullDps).toBeCloseTo(167.254414, 0);
+    const weak = group('poisonburstarrow', 2);
+    weak.id = weak.gems[0]!.instanceId = 'weak';
+    b.skills.unshift(weak);
+    for (const level of [1, 20]) {
+      weak.gems[0]!.level = level;
+      regular.gems[0]!.count = 2;
+      const out = offence(b);
+      expect(out.fullDps).toBe(baseline.fullDps);
+      expect(out.fullDpsBreakdown).toHaveLength(2);
+      expect(out.fullDpsBreakdown!.map(row => row.count)).toEqual([1, 1]);
+      expect(out.fullDpsBreakdown!.reduce((sum, row) => sum + row.dps, 0)).toBeCloseTo(out.fullDps!, 1);
+    }
+  });
+
   it('adds uncapped Necrotic Poison per flask instance and sustains one cloud on Part 2', () => {
     const b = attack('ascendancypoisonousconcoction', 1, null);
     expect(offence(b).poisonDps).toBe(0);
@@ -77,6 +99,7 @@ describe('PoB2 #2779 poison sources', () => {
     expect(flask.poisonStacksMax).toBe(Infinity);
     expect(flask.poisonDps).toBeGreaterThan(0);
     expect(flask.fullDps).toBeCloseTo(2 * (flask.hitDps + flask.poisonDps), 2);
+    expect(flask.fullDpsBreakdown).toMatchObject([{ count: 2, dps: flask.fullDps }]);
     gem.statSetIndex = 2;
     b.config.customMods = '';
     for (const multiplierPoisonOnEnemy of [1, 3]) {
@@ -116,7 +139,7 @@ describe('PoB2 #2779 poison sources', () => {
 
   it('charges from the strongest pre-mitigation source and caps release speed at the use rate', () => {
     const b = attack('plaguebearer', 1, 'Warmonger Bow', 2);
-    expect(offence(b)).toMatchObject({ speed: 0, hitDps: 0, totalDps: 0 });
+    expect(offence(b)).toMatchObject({ speed: 0, hitDps: 0, totalDps: 0, areaOfEffectRadius: 18 });
     b.skills.push(group('gasarrow', 2), group('poisonburstarrow', 2));
     b.config.enemyChaosResist = 50;
     const sources = b.skills.slice(1).map(g => offence({ ...b, mainSkillGroupId: g.id }));
@@ -124,6 +147,9 @@ describe('PoB2 #2779 poison sources', () => {
     expect(sources.every(s => s.poisonDps > 0)).toBe(true);
     expect(nova.plagueBearerStorage).toBeCloseTo(0.08 * Math.max(...sources.map(s => s.poisonDpsUnmitigated!)), 6);
     expect(nova.plagueBearerStored).toBe(22886);
+    expect(nova.areaOfEffectRadius).toBe(47);
+    b.skills[0]!.gems[0]!.quality = 0;
+    expect(offence(b)).toMatchObject({ plagueBearerStored: 22886, areaOfEffectRadius: 47 });
     expect(nova.speed).toBeCloseTo(nova.plagueBearerStorage! / 22886, 8);
     expect(nova.poisonStacksMax).toBe(Infinity);
     expect(nova.poisonDps).toBeGreaterThan(0);
@@ -165,20 +191,38 @@ describe('PoB2 #2779 poison sources', () => {
   });
 });
 
+it('matches the charged nova and weighted companion pool in the PoB2 1.0 goldens', () => {
+  const nova = snapshots.find(s => s.id === 'poe2_v1_plague_bearer_nova')!;
+  expect(offence(xmlToBuild(nova.xml))).toMatchObject({
+    plagueBearerStored: nova.oracle.PlagueBearerStored,
+    areaOfEffectRadius: nova.oracle.AreaOfEffectRadius,
+  });
+  const loyalty = snapshots.find(s => s.id === 'poe2_v1_loyalty_two_companions')!;
+  expect(calculateBuild(xmlToBuild(loyalty.xml)).defence).toMatchObject({
+    companionAllyDamageMitigation: loyalty.oracle.CompanionAllyDamageMitigation,
+    totalCompanionLife: loyalty.oracle.TotalCompanionLife,
+  });
+});
+
 it('shares one Loyalty redirect and weights the unsupported pool by global redirect', () => {
   const b = attack('gasarrow', 2);
   const pool = () => calculateBuild(b).defence;
   for (const monster of ['Cocoon3Spectre', 'MorayClanCasterSpectre']) {
-    const companion = group('tamebeast', 1, 1, 'loyaltysupport');
+    const companion = group('summonbeast', 1, 1, 'loyaltysupport');
     companion.id = monster;
     companion.gems[0]!.skillMinion = 'Metadata/Monsters/LeagueAbyss/Lightless/' + monster;
     b.skills.push(companion);
-    expect(pool()).toMatchObject({ companionAllyDamageMitigation: 10, totalCompanionLife: b.skills.length === 2 ? 3835 : 6624 });
+    expect(pool()).toMatchObject({ companionAllyDamageMitigation: 10, totalCompanionLife: b.skills.length === 2 ? 3835 : 6345 });
   }
+  const global = "5% of Damage from Hits is taken from your Damageable Companion's Life before you";
+  b.config.customMods = global;
+  expect(pool()).toMatchObject({ companionAllyDamageMitigation: 15, totalCompanionLife: 6345 });
+  b.config.customMods = '';
   b.skills[2]!.gems[1]!.enabled = false;
   expect(pool()).toMatchObject({ companionAllyDamageMitigation: 10, totalCompanionLife: 3835 });
-  b.config.customMods = "5% of Damage from Hits is taken from your Damageable Companion's Life before you";
-  expect(pool()).toMatchObject({ companionAllyDamageMitigation: 15, totalCompanionLife: 3835 + 3984 / 3 });
+  b.config.customMods = global;
+  // Lightless Moray converts 10% of 3984 life to ES before the Loyalty weighting.
+  expect(pool()).toMatchObject({ companionAllyDamageMitigation: 15, totalCompanionLife: 3835 + 3586 / 3 });
   b.skills[1]!.gems[1]!.enabled = false;
   expect(pool()).toMatchObject({ companionAllyDamageMitigation: 5 });
 });

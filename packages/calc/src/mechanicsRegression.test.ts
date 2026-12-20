@@ -6493,7 +6493,8 @@ Implicits: 2
       expect(picked.mainSkillGroupId).toBe('sg_cs');
       expect(picked.activeWeaponSet).toBe(2);
       expect(picked.changed).toBe(true);
-      expect(picked.totalDps).toBeGreaterThan(parryBaseline);
+      // Buckler Parry deals damage, but a reactive utility skill is ineligible for auto-selection.
+      expect(parryBaseline).toBeGreaterThan(0);
       expect(picked.totalDps).toBeGreaterThan(50);
     });
 

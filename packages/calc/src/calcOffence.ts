@@ -2080,8 +2080,6 @@ export function computeGroupOffence(
   const movementSpeedWhileUsingSkillPercent = hasMovementSkillModifier
     ? Math.round(Math.max(0, (1 - (1 - (skillDb.flag('NoMovementSpeedPenalty', flags, kwFlags) ? 1 : skillMovementSpeedMore)) * penaltyMod) * 100) * 1000) / 1000
     : undefined;
-  const areaOfEffectMod = Math.round(Math.max(0,
-    (1 + skillDb.sum('INC', 'AreaOfEffect', flags, kwFlags) / 100) * skillDb.more('AreaOfEffect', flags, kwFlags)) * 10000) / 10000;
   const thornsPhysicalMin = Math.round(skillDb.sum('BASE', 'ThornsPhysicalMin', flags, kwFlags));
   const thornsPhysicalMax = Math.round(skillDb.sum('BASE', 'ThornsPhysicalMax', flags, kwFlags));
   const minionRevivalTime = computePoe2MinionRevivalTime(build.game, activeDef, skillDb, flags, kwFlags);
@@ -2668,6 +2666,11 @@ export function computeGroupOffence(
     effectiveCritMultiplier = doubleDamageMult = 1;
     critChance = 0;
   }
+  // CalcTriggers releases at full storage (100 percentage points) whenever a source is available.
+  const novaArea = release?.plagueBearerStored ? 1 + Number(activeSkillData?.areaPerStoredPercent ?? 0) : 1;
+  const areaOfEffectMod = Math.round(Math.max(0,
+    (1 + skillDb.sum('INC', 'AreaOfEffect', flags, kwFlags) / 100) *
+    skillDb.more('AreaOfEffect', flags, kwFlags) * novaArea) * 10000) / 10000;
   const speed = Math.round(speedExact * 100) / 100;
 
   // Fist of War cooldown-uptime average multiplier (CalcOffence.lua:2812)

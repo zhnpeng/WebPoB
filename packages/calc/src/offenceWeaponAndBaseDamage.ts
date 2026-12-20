@@ -244,13 +244,10 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
       // All damaging ShieldSkill entries carry authoritative off-hand base data.
       // Utility shield skills must not acquire fabricated weapon damage.
       if (build.game === 'poe2' && activeDef.id === 'poe2_parry') {
-        // ParryPlayer uses a single PerStat list over the combined local defences.
-        // Weapon and Buckler Parry do not receive the Shield damage stat.
-        if (activeWeapons.off && !/\bbuckler\b/i.test(activeWeapons.off.baseName)) {
-          const chunks = Math.floor(shieldArmEva / 5);
-          baseMin.Physical += 3 * chunks * atkMult;
-          baseMax.Physical += 4 * chunks * atkMult;
-        }
+        // ParryPlayer combines local Armour and Evasion for Bucklers and Targes.
+        const chunks = Math.floor(shieldArmEva / 5);
+        baseMin.Physical += Math.round(3 * chunks * atkMult);
+        baseMax.Physical += Math.round(4 * chunks * atkMult);
       } else if (chunks15 > 1) {
         const per15Min = cmodsList.find(
           (m) =>

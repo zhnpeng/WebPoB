@@ -13,6 +13,77 @@ import { acidicConcoctionBenchmarks } from './poe2/acidicConcoctionBenchmarks.js
 import { toxicQuiverBenchmarks } from './poe2/toxicQuiverBenchmarks.js';
 import { v1ParityBenchmarks } from './poe2/v1ParityBenchmarks.js';
 
+// PoB2 f32fc1ec models campaign rewards as disconnected quest passives.
+// Include them explicitly to match the WebPoB default character.
+const campaignNodes = '9654,14354,17386,34570,46213,48343,49123,49308,55625';
+
+// Replay with f32fc1ec and read build.calcsTab.mainOutput after OnFrame.
+// Gas clouds (including Acidic Concoction) use TotalPoisonDPS or PoisonDPS,
+// as in CalcOffence.lua. The generic runner reads only TotalPoisonDPS.
+// Also capture AftershockEffect, AreaOfEffectRadius, PlagueBearerStored,
+// PlagueBearerStorage, CompanionAllyDamageMitigation and TotalCompanionLife
+// from the corresponding skills to test values outside the generic DPS gate.
+function poe2MechanismBenchmarks(): OracleBenchmarkCase[] {
+  const skill = (gems: string, index = 1, full = true) =>
+    `<Skill enabled="true" set1="true" set2="true" includeInFullDPS="${full}" mainActiveSkill="${index}" mainActiveSkillCalcs="${index}">${gems}</Skill>`;
+  const earthquake = (part: number) => skill(`<Gem gemId="Metadata/Items/Gems/SkillGemEarthquake" skillId="EarthquakePlayer" nameSpec="Earthquake" enabled="true" level="20" quality="0">
+    <StatSetIndex grantedEffect="EarthquakePlayer" index="${part}"/></Gem>`);
+  const gas = skill(`<Gem gemId="Metadata/Items/Gem/SkillGemGasArrow" skillId="GasArrowPlayer" nameSpec="Gas Arrow" enabled="true" level="20" quality="0">
+    <StatSetIndex grantedEffect="GasArrowPlayer" index="2"/></Gem>`);
+  const spark = '<Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" enabled="true" level="20" quality="0"/>';
+  const bat = 'Metadata/Monsters/ChaosGodTriHeadBat/ChaosGodTri-headBat_';
+  const turtle = 'Metadata/Monsters/KaruiSpiritTortoise/SpiritTortoise_';
+  const companion = (id: string, loyalty: boolean) => skill(`
+    <Gem gemId="Metadata/Items/Gems/SkillGemSummonBeast" skillId="SummonBeastPlayer" nameSpec="Companion: {0}" enabled="true" level="20" quality="0" skillMinion="${id}"/>
+    <Gem gemId="Metadata/Items/Gem/SupportGemLoyalty" skillId="SupportLoyaltyPlayer" nameSpec="Loyalty" enabled="${loyalty}" level="1" quality="0"/>`, 1, false);
+  function benchmark(id: string, title: string, skills: string, config = '', weapon = '', slot = 1, beasts = ''): OracleBenchmarkCase {
+    return {
+      id: 'poe2_v1_' + id, title: 'PoE 2 1.0 — ' + title, game: 'poe2',
+      xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1">${beasts}</Build>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="2" classInternalId="2" ascendClassId="0" nodes="50459,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">${skills}</SkillSet></Skills>
+  <Items activeItemSet="1">${weapon ? `<Item id="1">
+Rarity: NORMAL
+${weapon}
+  </Item><ItemSet id="1"><Slot name="Weapon ${slot}" itemId="1" active="true"/></ItemSet>` : '<ItemSet id="1"/>'}</Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyArmour" number="0"/><Input name="enemyEvasion" number="0"/><Input name="enemyChaosResist" number="0"/>
+    ${config}
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+    };
+  }
+
+  return [
+    benchmark('earthquake_surpassing_aftershock', 'Earthquake with 125% surpassing Aftershock chance', earthquake(2),
+      `<Input name="customMods" string="300% increased Attack Speed
+125% Surpassing chance for Slam Skills you use yourself to cause an Aftershock"/>`, 'Marauding Mace'),
+    benchmark('imminent_doom_expiration', 'Imminent Doom triggered by Temporal Chains expiry', skill(`
+    <Gem gemId="Metadata/Items/Gems/SkillGemTemporalChains" skillId="TemporalChainsPlayer" nameSpec="Temporal Chains" enabled="true" level="20" quality="0"/>
+    <Gem gemId="Metadata/Items/Gems/SupportGemImpendingDoomTwo" skillId="SupportImpendingDoomTwoPlayer" nameSpec="Imminent Doom" enabled="true" level="1" quality="0"/>`, 2),
+      '<Input name="doomBlastSource" string="expiration"/>'),
+    benchmark('desert_buckler_parry', 'Parry with 100 additional local Evasion on a Desert Buckler',
+      skill('<Gem gemId="Metadata/Items/Gem/SkillGemParry" skillId="ParryPlayer" nameSpec="Parry" enabled="true" level="20" quality="0"/>'),
+      '', 'Desert Buckler\n+100 to Evasion Rating', 2),
+    benchmark('gas_and_ordinary_poison', 'Gas Arrow with two Poisonburst Arrow instances', gas + skill(`
+    <Gem gemId="Metadata/Items/Gem/SkillGemPoisonBurstArrow" skillId="PoisonBurstArrowPlayer" nameSpec="Poisonburst Arrow" enabled="true" level="20" quality="0" count="2">
+      <StatSetIndex grantedEffect="PoisonBurstArrowPlayer" index="2"/></Gem>`), '', 'Warmonger Bow'),
+    benchmark('plague_bearer_nova', 'Plague Bearer nova charged by Gas Arrow',
+      skill('<Gem gemId="Metadata/Items/Gems/SkillGemPlagueBearer" skillId="PlagueBearerPlayer" nameSpec="Plague Bearer" enabled="true" level="20" quality="20"/>', 2) + gas,
+      '', 'Warmonger Bow'),
+    benchmark('loyalty_two_companions', 'Loyalty on Cerberic Bat alongside an unsupported Guardian Turtle',
+      skill(spark) + companion(bat, true) + companion(turtle, false),
+      `<Input name="enemyPhysicalDamage" number="100"/><Input name="enemyFireDamage" number="0"/><Input name="enemyColdDamage" number="0"/>
+    <Input name="enemyLightningDamage" number="0"/><Input name="enemyChaosDamage" number="0"/>
+    <Input name="customMods" string="5% of Damage from Hits is taken from your Damageable Companion's Life before you"/>`,
+      '', 1, `<BeastCompanion id="${bat}"/><BeastCompanion id="${turtle}"/>`),
+    benchmark('independent_blazing_critical', 'Blazing Critical active without a recent critical hit',
+      earthquake(1) + skill(spark + '<Gem gemId="Metadata/Items/Gems/SupportGemBlazingCritical" skillId="SupportBlazingCriticalPlayer" nameSpec="Blazing Critical" enabled="true" level="1" quality="0"/>'),
+      '<Input name="conditionBlazingCritical" boolean="true"/><Input name="conditionCritRecently" boolean="false"/>', 'Marauding Mace'),
+  ];
+}
+
 export interface OracleBenchmarkCase {
   id: string;
   title: string;
@@ -9051,7 +9122,9 @@ Targets can be affected by +1 of your Poisons at the same time"/></ConfigSet></C
   <Notes/>
 </PathOfBuilding2>`,
   },
-  ...acidicConcoctionBenchmarks,
+  ...acidicConcoctionBenchmarks.map(bench => bench.id.startsWith('poe2_v1_acidic_concoction_gas_cloud_')
+    ? { ...bench, xml: bench.xml.replace('nodes="50459,', `nodes="50459,${campaignNodes},`) } : bench),
+  ...poe2MechanismBenchmarks(),
   ...toxicQuiverBenchmarks,
   ...v1ParityBenchmarks,
   // Upstream 1.0 represents the default campaign rewards as allocated quest passives.
