@@ -21,7 +21,7 @@ it.each([
 
 it.each([
   ['kalguur_keystone_1', '黑镰的训练', '黑镰训练'],
-  ['kalguur_keystone_2', '循证的训诫', '循环教诲'],
+  ['kalguur_keystone_2', '循证的训诫', '循环教义'],
   ['kalguur_keystone_3', '骑士信条', '骑士信条'],
   ['abyss_keystone_1', '血肉牺牲', '血肉献祭'],
   ['abyss_keystone_2', '忠诚牺牲', '忠诚献祭'],

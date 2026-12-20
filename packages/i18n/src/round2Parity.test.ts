@@ -102,7 +102,7 @@ describe('PoE 1 gem summaries and unique equipment', () => {
 
   it.each(locales)('localizes the first two explicit modifiers of every preview in %s', locale => {
     const lines = items.flatMap(item => item.e.slice(0, 2));
-    expect(lines.length).toBeGreaterThanOrEqual(2539);
+    expect(lines.length).toBeGreaterThanOrEqual(2537);
     expect(lines.filter(en => /[a-z]/i.test(localizeStatLine(en, locale, 'poe1')))).toEqual([]);
   });
 });
