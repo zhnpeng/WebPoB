@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.53",
+      "tag": "v0.9.53",
+      "commit": "79e4731",
+      "deploymentId": "7b4a166c-463a-4299-aae5-462d0036c095",
+      "previewUrl": "https://7b4a166c.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Sync PoE 2 1.0 unique catalog (506 entries incl. Original Sin & Molten Tenet), fix Presence DoT actor context, typed elemental armour, prevented Fire recoup & per-Undead-Minion scaling, and raise feedback screenshot limit to 6",
+      "status": "active",
+      "deployedAt": "2026-12-20T06:09:10.220Z"
+    },
+    {
       "version": "0.9.52",
       "tag": "v0.9.52",
       "commit": "81e6434",
@@ -11,7 +22,7 @@
       "previewUrl": "https://62fc8736.webpob.pages.dev",
       "branch": "main",
       "notes": "PoE 2 official in-game .build planner bidirectional export/import, fix Issue #43 Gas Cloud 0 DPS, fix Issue #42 2H Sword Slash / granted skill dedup / importer & sidebar 0-DPS switch, and support percent-encoded #pob= URL hashes",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-20T02:13:16.293Z"
     },
     {
@@ -1191,5 +1202,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-20T02:13:16.293Z"
+  "updatedAt": "2026-12-20T06:09:10.220Z"
 }
