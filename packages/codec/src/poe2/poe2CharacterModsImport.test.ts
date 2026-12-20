@@ -177,4 +177,40 @@ describe('PoE 2 character affixes', () => {
       }
     }
   });
+
+  it.each([false, true])('handles signed Bloodmarked rolls with external minus and polarity flips (item registry %s)', full => {
+    const registry = read('poe2-item-mods.json');
+    registerItemMods(full ? registry : { ...registry, mods: [] });
+    try {
+      const stormBuild = importBuild({
+        mods: { fractured: [{ id: 'ConquerorsMarakethRingEnemyStormElementalResistance1', stats: { 'enemies_in_your_storms_have_resist_all_elements_%': -20 } }] },
+      });
+      const stormRing = stormBuild.items.ggg_ring!;
+      const stormShared = Object.values(xmlToBuild(buildToPobXml(stormBuild)).items)[0]!;
+      for (const item of [stormRing, stormShared]) {
+        expect(item.explicits).toEqual(['Enemies in your Storms have -20% to all Elemental Resistances']);
+        expect(item.modLines?.[0]?.fractured).toBe(true);
+      }
+
+      for (const [val, expected] of [
+        [20, 'Curse Skills have 20% increased Skill Effect Duration'],
+        [-20, 'Curse Skills have 20% reduced Skill Effect Duration'],
+        [40, 'Curse Skills have 40% increased Skill Effect Duration'],
+      ] as const) {
+        const helmBuild = importBuild({
+          inventoryId: 'Helm',
+          typeLine: 'Iron Greathelm',
+          mods: { fractured: [{ id: 'ConquerorsHelmetReducedCurseDuration1', stats: { 'curse_skill_effect_duration_+%': val } }] },
+        });
+        const helm = helmBuild.items.ggg_ring!;
+        const helmShared = Object.values(xmlToBuild(buildToPobXml(helmBuild)).items)[0]!;
+        for (const item of [helm, helmShared]) {
+          expect(item.explicits).toEqual([expected]);
+          expect(item.modLines?.[0]?.fractured).toBe(true);
+        }
+      }
+    } finally {
+      registerItemMods(registry);
+    }
+  });
 });

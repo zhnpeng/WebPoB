@@ -557,8 +557,20 @@ function displayAffixValue(key: string, raw: unknown, line: string): number | un
   } else if (key.includes('permyriad') || /^(?:local|additional_base)_critical_strike_chance$/.test(key)) {
     value /= 100;
   }
-  if (value < 0 && /\b(?:reduced|less|slower)\b/i.test(line)) value = -value;
   return value;
+}
+
+function flipSignPolarity(line: string, direction: 'toPositive' | 'toNegative'): string {
+  if (direction === 'toPositive') {
+    return line
+      .replace(/\breduced\b/i, m => (m[0] === 'R' ? 'Increased' : 'increased'))
+      .replace(/\bless\b/i, m => (m[0] === 'L' ? 'More' : 'more'))
+      .replace(/\bslower\b/i, m => (m[0] === 'S' ? 'Faster' : 'faster'));
+  }
+  return line
+    .replace(/\bincreased\b/i, m => (m[0] === 'I' ? 'Reduced' : 'reduced'))
+    .replace(/\bmore\b/i, m => (m[0] === 'M' ? 'Less' : 'less'))
+    .replace(/\bfaster\b/i, m => (m[0] === 'F' ? 'Slower' : 'slower'));
 }
 
 // The order of keys in a GGG stats object is unrelated to display order.
@@ -580,18 +592,51 @@ function rollAffixLines(templates: string[], stats: unknown): (string | undefine
   const positional = Array.isArray(stats) || (entries.length === 1 && templates.join('\n').match(AFFIX_RANGE)?.length === 1);
   return templates.map(line => {
     let valid = true;
+    let flipWord: 'toPositive' | 'toNegative' | undefined;
     const rolled = line.replace(AFFIX_RANGE, (range, low, high, offset: number) => {
       const candidates = positional ? entries.slice(0, 1) : entries.filter(([key]) => matchesAffixStat(key, line, offset));
       const stat = candidates.length === 1 ? candidates[0] : undefined;
       if (stat) {
         entries.splice(entries.indexOf(stat), 1);
         const value = displayAffixValue(stat[0], stat[1], line);
-        if (value !== undefined && value >= Math.min(low, high) && value <= Math.max(low, high)) return String(value);
+        const lo = Math.min(Number(low), Number(high));
+        const hi = Math.max(Number(low), Number(high));
+        if (value !== undefined) {
+          const hasLeadingMinus = offset > 0 && line[offset - 1] === '-';
+          const isNegativeWord = !hasLeadingMinus && /\b(?:reduced|less|slower)\b/i.test(line);
+          const isPositiveWord = !hasLeadingMinus && /\b(?:increased|more|faster)\b/i.test(line);
+          if (hasLeadingMinus) {
+            const mag = -value;
+            if (value <= 0 && mag >= lo && mag <= hi) return String(mag);
+          } else if (isNegativeWord) {
+            const reducedVal = lo >= 0 && value > 0 && /(?:^|_)(?:reduced|less|slower)(?:_|$)/i.test(stat[0])
+              ? value
+              : -value;
+            if (reducedVal >= lo && reducedVal <= hi) {
+              if (reducedVal < 0) {
+                flipWord = 'toPositive';
+                return String(-reducedVal);
+              }
+              return String(reducedVal);
+            }
+          } else if (isPositiveWord && lo < 0) {
+            if (value >= lo && value <= hi) {
+              if (value < 0) {
+                flipWord = 'toNegative';
+                return String(-value);
+              }
+              return String(value);
+            }
+          } else if (value >= lo && value <= hi) {
+            return String(value);
+          }
+        }
       }
       valid = false;
       return range;
     });
-    return valid ? rolled : undefined;
+    if (!valid) return undefined;
+    return flipWord ? flipSignPolarity(rolled, flipWord) : rolled;
   });
 }
 
