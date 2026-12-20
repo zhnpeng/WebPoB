@@ -404,20 +404,111 @@ describe('PoE 2 1.0 smart crafting', () => {
       { side: 'S' as const, group: 'ModType:13012', maxTierRank: 1, sourcePool: 'bloodforged' as const },
     ] };
     const id = 'ConquerorsReforgeMaraketh';
-    const route = solveCraftingRoutes(goal, ctx, cheapPrices({ [id]: 0.01 })).routes[0]!;
+    const markPrice = 42;
+    const route = solveCraftingRoutes(goal, ctx, cheapPrices({ [id]: markPrice, ReforgingBench: 0 })).routes[0]!;
     const item = rare(ctx);
     item.suffixes = ['FireResistance', 'ColdResistance'].map((group) =>
       instantiateRolledMod(ctx.mods.find((m) => m.p === 'item' && m.g === group && m.t === 'S')!, 'S', () => 0));
+    const beforeMark = adviseLiveNextStep(item, route, goal, ctx);
     const marked = applyCraftAction(item, { kind: 'mark', id, targetUid: item.suffixes[1]!.uid }, [], ctx, () => 0);
     expect(marked.ok).toBe(true);
-    const spec = adviseLiveNextStep(marked.nextState, route, goal, ctx).recommendedSpec!;
+    const afterMark = adviseLiveNextStep(marked.nextState, route, goal, ctx);
+    const spec = afterMark.recommendedSpec!;
     expect(spec.markPlan?.[0]?.markId).toBe(id);
     expect(spec.action).toEqual({ kind: 'reforge_marks' });
+    expect(spec.materialsPerAttempt[id]).toBeUndefined();
+    expect(spec.attemptCostEx).toBeCloseTo(0, 6);
+    expect(afterMark.expectedRemainingCostEx).toBeCloseTo(beforeMark.expectedRemainingCostEx - markPrice, 6);
     expect(validateCraftAction(marked.nextState, spec.action!, spec.omenIds, ctx).valid).toBe(true);
     expect(marked.nextState.suffixes[0]?.forgemark).toBeUndefined();
     const conflicting = { ...marked.nextState, suffixes: marked.nextState.suffixes.map((a) =>
       a.forgemark ? { ...a, forgemark: { ...a.forgemark, markId: 'ConquerorsReforgeKarui' } } : a) };
     expect(adviseLiveNextStep(conflicting, route, goal, ctx).recommendedSpec?.kind).toBe('reset_base');
+  });
+
+  it('annuls non-fractured junk on a Breach + pre-fractured Amulet instead of reset_base wiping Breach', () => {
+    const goal = {
+      baseName: 'Crimson Amulet',
+      itemLevel: 82,
+      targets: [
+        { side: 'S' as const, group: 'GlobalIncreaseMeleeSkillGemLevel', maxTierRank: 1 },
+        { side: 'P' as const, group: 'LocalMaximumQuality', maxTierRank: 1, sourcePool: 'essence' as const },
+        { side: 'P' as const, group: 'IncreasedLife', maxTierRank: 1 },
+      ],
+    };
+    const prices = {
+      ...cheapPrices({
+        OrbofAnnulment: 0.5,
+        CurrencyCorruptedEssenceBreach: 0.5,
+        ChaosOrb: 500,
+        GreaterChaosOrb: 500,
+        PerfectChaosOrb: 500,
+        OmenofWhittling: 500,
+        OmenofSinistralErasure: 500,
+      }),
+      whiteBaseCost: 1000,
+      fracturedBaseCost: 100,
+    };
+    const report = solveCraftingRoutes(goal, ctx, prices);
+    const route = report.routes.find((r) => r.strategyId === 'pre_fractured')!;
+    expect(route).toBeDefined();
+    expect(route.policy.fracturedTargetIdx).toBe(0);
+    const item = createBlankCraftingItem('Crimson Amulet', ctx, { itemLevel: 82, rarity: 'RARE' });
+    const fracMelee = instantiateRolledMod(ctx.modById.get('GlobalMeleeSkillGemLevel3')!, 'S', () => 0, { isFractured: true, tierRank: 1 });
+    const t5Life = instantiateRolledMod(ctx.modById.get('IncreasedLife5')!, 'P', () => 0, { tierRank: 5 });
+    const tempJunk = instantiateRolledMod(ctx.modById.get('IncreasedMana1')!, 'P', () => 0, { tierRank: 8 });
+    item.suffixes.push(fracMelee);
+    item.prefixes.push(tempJunk);
+    const breeched = applyCraftAction(item, { kind: 'essence', id: 'CurrencyCorruptedEssenceBreach' }, [], ctx, () => 0);
+    expect(breeched.ok).toBe(true);
+    const liveItem = { ...breeched.nextState, prefixes: [...breeched.nextState.prefixes, t5Life] };
+    const advice = adviseLiveNextStep(liveItem, route, goal, ctx);
+    const spec = advice.recommendedSpec!;
+    expect(spec.kind).toBe('craft_action');
+    expect(spec.action).toEqual({ kind: 'currency', id: 'OrbofAnnulment' });
+    expect(spec.materialsPerAttempt).toEqual({ OrbofAnnulment: 1 });
+    expect(validateCraftAction(liveItem, spec.action!, spec.omenIds, ctx).valid).toBe(true);
+    const cleaned = applyCraftAction(liveItem, spec.action!, spec.omenIds, ctx, () => 0);
+    expect(cleaned.ok).toBe(true);
+    expect(cleaned.removedAffixes.map((a) => a.uid)).toEqual([t5Life.uid]);
+    expect(cleaned.nextState.suffixes.some((a) => a.isFractured && a.group === 'GlobalIncreaseMeleeSkillGemLevel')).toBe(true);
+    expect(cleaned.nextState.prefixes.some((a) => a.isFractured && a.group === 'LocalMaximumQuality')).toBe(true);
+  });
+
+  it('does not complete a natural T1 +2 MaximumElementalInfusion Wand target using +1 AlloyMaximumElementalInfusions1', () => {
+    for (const sourcePool of [undefined, 'item'] as const) {
+      const goal = {
+        baseName: 'Attuned Wand',
+        itemLevel: 82,
+        targets: [
+          { side: 'S' as const, group: 'MaximumElementalInfusion', maxTierRank: 1, ...(sourcePool ? { sourcePool } : {}) },
+        ],
+      };
+      const report = solveCraftingRoutes(goal, ctx, cheapPrices({ 'alloy:AlloyMaximumElementalInfusions1': 0.01 }));
+      expect(report.feasible).toBe(true);
+      const route = report.routes.find((r) => r.strategyId === 'optimal_mdp')!;
+      expect(route.policy.targetMeta[0]?.alloyOptions).toEqual([]);
+      expect(route.steps.some((s) => s.actionSpec.action?.kind === 'alloy')).toBe(false);
+      const wand = createBlankCraftingItem('Attuned Wand', ctx, { itemLevel: 82, rarity: 'RARE' });
+      const alloyInfusion = instantiateRolledMod(ctx.modById.get('AlloyMaximumElementalInfusions1')!, 'S', () => 0, { isCrafted: true, tierRank: 1 });
+      wand.suffixes.push(alloyInfusion);
+      const advice = adviseLiveNextStep(wand, route, goal, ctx);
+      expect(advice.goalCompleted).toBe(false);
+      expect(advice.matchedTargetIndices).toEqual([]);
+      const naturalT1 = instantiateRolledMod(ctx.modById.get('MaximumInfusions2')!, 'S', () => 0, { tierRank: 1 });
+      wand.suffixes = [naturalT1];
+      expect(adviseLiveNextStep(wand, route, goal, ctx).goalCompleted).toBe(true);
+    }
+    // Explicit Alloy target still completes cleanly with AlloyMaximumElementalInfusions1
+    const alloyGoal = {
+      baseName: 'Attuned Wand',
+      itemLevel: 82,
+      targets: [{ side: 'S' as const, group: 'MaximumElementalInfusion', maxTierRank: 1, sourcePool: 'alloy' as const }],
+    };
+    const alloyRoute = solveCraftingRoutes(alloyGoal, ctx).routes.find((r) => r.strategyId === 'optimal_mdp')!;
+    const wand = createBlankCraftingItem('Attuned Wand', ctx, { itemLevel: 82, rarity: 'RARE' });
+    wand.suffixes.push(instantiateRolledMod(ctx.modById.get('AlloyMaximumElementalInfusions1')!, 'S', () => 0, { isCrafted: true, tierRank: 1 }));
+    expect(adviseLiveNextStep(wand, alloyRoute, alloyGoal, ctx).goalCompleted).toBe(true);
   });
 
   it('wipes missed Desecration with the cheapest eligible Forgemark and resolves its UID', () => {

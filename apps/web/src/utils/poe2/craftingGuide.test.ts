@@ -19,6 +19,8 @@ import {
 import {
   buildCraftDataContext,
   createBlankCraftingItem,
+  DEFAULT_CRAFT_PRICES,
+  getMaterialPriceEx,
   instantiateRolledMod,
   validateCraftAction,
   type CraftDataContext,
@@ -599,6 +601,31 @@ describe('PoE 2 1.0 Crafting Guide & Live Effect Inspector', () => {
     }
     expect(getCraftingSystemGuide('alchemy_omens', 'zh-TW').hint).toContain('啟用');
     expect(getCraftingSystemGuide('alchemy_omens', 'zh-TW').hint).not.toContain('激活');
+  });
+
+  it('prices every editable route-planner material consistently with solver defaults (no 0 Ex catalysts) and passes ctx to every mark-target check in CraftingSimulatorTab', () => {
+    for (const baseClass of ['Ring', 'Jewel']) {
+      const items = getRoutePlannerEditableMaterials(baseClass, ctx, []);
+      const catalysts = getApplicableCatalysts(baseClass, ctx.meta.catalysts);
+      expect(catalysts.length).toBeGreaterThan(0);
+      for (const cat of catalysts) {
+        expect(items.some((m) => m.id === cat.id)).toBe(true);
+        expect(getMaterialPriceEx(cat.id, DEFAULT_CRAFT_PRICES, ctx)).toBe(2);
+      }
+      expect(getMaterialPriceEx('alloy:default', DEFAULT_CRAFT_PRICES, ctx)).toBe(40);
+      for (const item of items) {
+        expect(getMaterialPriceEx(item.id, DEFAULT_CRAFT_PRICES, ctx), item.id).toBeGreaterThan(0);
+      }
+    }
+    const simSource = fs.readFileSync(
+      path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../components/poe2/CraftingSimulatorTab.tsx'),
+      'utf8',
+    );
+    const markTargetCalls = simSource.match(/getEligibleMarkTargets\([^)]*\)/g) ?? [];
+    expect(markTargetCalls.length).toBeGreaterThanOrEqual(2);
+    for (const call of markTargetCalls) {
+      expect(call, call).toContain(', ctx)');
+    }
   });
 
 });

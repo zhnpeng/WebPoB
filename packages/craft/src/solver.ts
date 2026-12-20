@@ -830,7 +830,7 @@ function analyzeGoalPool(
     }
 
     const alloyOptions: AnalyzedTargetMeta['alloyOptions'] = [];
-    if (!t.sourcePool || t.sourcePool === 'alloy') {
+    if (t.sourcePool === 'alloy' || (!t.sourcePool && naturalAcceptWeight[0] === 0)) {
       for (const mod of alloys) {
         if (mod.g !== t.group || inferSide(mod) !== t.side) continue;
         const lines = cleanModPreview(mod);
@@ -1744,8 +1744,8 @@ function solveMdpForStrategy(
     const phaseStart = st.lockedMask
       ? findState(encodeStateKey('R', st.lockedMask, 0, 0, 0, minPhaseCrafted(st.lockedMask))) ?? startState
       : startState;
-    if (st.lockedMask && st.idx !== phaseStart.idx) {
-      const resetCount = popcount(st.mask & ~st.lockedMask) + st.jp + st.js;
+    const resetCount = st.lockedMask ? popcount(st.mask & ~st.lockedMask) + st.jp + st.js : 0;
+    if (st.lockedMask && st.idx !== phaseStart.idx && resetCount > 0) {
       candList.push({
         spec: {
           kind: 'reset_base', omenIds: [],
@@ -3181,12 +3181,20 @@ export function solveCraftingRoutes(
 
 /* ========================= Live Workbench Next-Step Advisor ========================= */
 
-function doesAffixMatchTarget(aff: CraftedAffixInstance, target: CraftTargetAffix): boolean {
+function doesAffixMatchTarget(
+  aff: CraftedAffixInstance,
+  target: CraftTargetAffix,
+  tm?: AnalyzedTargetMeta,
+): boolean {
   if (aff.side !== target.side || aff.group !== target.group) return false;
   if (aff.forgemark && aff.forgemark.kind !== 'upgrading_forgemark') return false;
   if (target.sourcePool === 'bloodforged' && !aff.isBloodforged && aff.pool !== 'bloodforged') return false;
   if (target.sourcePool === 'desecrated' && !aff.isDesecrated && aff.pool !== 'desecrated') return false;
-  if (target.sourcePool === 'alloy' && aff.pool !== 'alloy') return false;
+  if (target.sourcePool === 'alloy') {
+    if (aff.pool !== 'alloy') return false;
+  } else if (aff.pool === 'alloy') {
+    if (target.sourcePool || !tm || tm.canRollNaturally || tm.alloyOptions.length === 0) return false;
+  }
   if (target.sourcePool === 'essence' && (aff.pool === 'alloy' || (!aff.isCrafted && aff.pool !== 'essence'))) return false;
   const rank = aff.tierRank && aff.tierRank > 0 ? aff.tierRank : 1;
   return rank <= target.maxTierRank;
@@ -3237,10 +3245,14 @@ export function adviseLiveNextStep(
   const missingTargetIndices: number[] = [];
   let mask = 0;
 
+  const matchesTarget = (aff: CraftedAffixInstance, idx: number) =>
+    doesAffixMatchTarget(aff, goal.targets[idx]!, route.policy.targetMeta[idx]);
+  const matchesAnyTarget = (aff: CraftedAffixInstance) =>
+    goal.targets.some((_, idx) => matchesTarget(aff, idx));
+
   const allAffixes = [...state.prefixes, ...state.suffixes];
   for (let i = 0; i < goal.targets.length; i++) {
-    const t = goal.targets[i]!;
-    const hit = allAffixes.some((a) => doesAffixMatchTarget(a, t));
+    const hit = allAffixes.some((a) => matchesTarget(a, i));
     if (hit) {
       matchedTargetIndices.push(i);
       mask |= 1 << i;
@@ -3279,23 +3291,22 @@ export function adviseLiveNextStep(
   // Map live `state` to compressed MDP state key
   const rarityChar: 'N' | 'M' | 'R' =
     state.rarity === 'NORMAL' ? 'N' : state.rarity === 'MAGIC' ? 'M' : 'R';
-  const hitP = state.prefixes.filter((a) =>
-    goal.targets.some((t) => doesAffixMatchTarget(a, t)),
-  ).length;
-  const hitS = state.suffixes.filter((a) =>
-    goal.targets.some((t) => doesAffixMatchTarget(a, t)),
-  ).length;
+  const hitP = state.prefixes.filter((a) => matchesAnyTarget(a)).length;
+  const hitS = state.suffixes.filter((a) => matchesAnyTarget(a)).length;
   const jp = Math.max(0, state.prefixes.length - hitP);
   const js = Math.max(0, state.suffixes.length - hitS);
 
   const desAff = allAffixes.find((a) => a.isDesecrated);
   const desFlag: 0 | 1 | 2 = !desAff
     ? 0
-    : goal.targets.some((t) => doesAffixMatchTarget(desAff, t))
+    : matchesAnyTarget(desAff)
       ? 2
       : 1;
 
-  const liveLockedMask = goal.targets.reduce((bits, target, i) => allAffixes.some((a) => a.isFractured && doesAffixMatchTarget(a, target)) ? bits | (1 << i) : bits, 0);
+  const liveLockedMask = goal.targets.reduce(
+    (bits, _, i) => (allAffixes.some((a) => a.isFractured && matchesTarget(a, i)) ? bits | (1 << i) : bits),
+    0,
+  );
   const liveCrafted = Math.min(getAffixCapacities(state).maxCrafted, allAffixes.filter((a) => a.isCrafted).length);
   const baseLockedMask = route.policy.fracturedTargetIdx >= 0 ? 1 << route.policy.fracturedTargetIdx : 0;
   const phase = liveLockedMask !== baseLockedMask ? `:f${liveLockedMask}` : '';
@@ -3341,7 +3352,7 @@ export function adviseLiveNextStep(
     let hitIdx = -1;
     for (let cIdx = 0; cIdx < choices.length; cIdx++) {
       const ch = choices[cIdx]!;
-      if (missingTargetIndices.some((mIdx) => doesAffixMatchTarget(ch, goal.targets[mIdx]!))) {
+      if (missingTargetIndices.some((mIdx) => matchesTarget(ch, mIdx))) {
         hitIdx = cIdx;
         break;
       }
@@ -3408,9 +3419,15 @@ export function adviseLiveNextStep(
       labelZh = '任选一项落地，随后用印记清除未命中的亵渎标记';
       labelZhTw = '任選一項落地，隨後用印記清除未命中的褻瀆標記';
     } else if (followUp?.kind === 'reset_base') {
-      labelEn = 'Pick any option, then restart as directed by the route';
-      labelZh = '任选一项落地，随后按路线重新起手';
-      labelZhTw = '任選一項落地，隨後按路線重新起手';
+      if ((followUp.materialsPerAttempt.OrbofAnnulment ?? 0) > 0) {
+        labelEn = 'Pick any option, then remove non-fractured modifiers with Orb of Annulment';
+        labelZh = '任选一项落地，随后用剥离石清空非分裂词缀';
+        labelZhTw = '任選一項落地，隨後用剝離石清空非分裂詞綴';
+      } else {
+        labelEn = 'Pick any option, then restart as directed by the route';
+        labelZh = '任选一项落地，随后按路线重新起手';
+        labelZhTw = '任選一項落地，隨後按路線重新起手';
+      }
     } else if (followUp?.omenIds.includes('OmenofLight')) {
       labelEn = 'Pick any option, then wipe with Omen of Light + Annul';
       labelZh = '任选一项落地，随后用【光明之兆+剥离】擦除重做';
@@ -3447,7 +3464,7 @@ export function adviseLiveNextStep(
   if (!route.policy.stateValueByKey.has(key) && route.policy.fracturedTargetIdx < 0 && allAffixes.some((aff) => aff.isFractured) &&
       [...route.policy.stateActionByKey.values()].some((action) => action.markPlan) &&
       ![...route.policy.stateActionByKey.values()].some((action) => action.markPlan?.every((entry) =>
-        allAffixes.some((aff) => aff.isFractured && doesAffixMatchTarget(aff, goal.targets[entry.targetIndex]!))))) {
+        allAffixes.some((aff) => aff.isFractured && matchesTarget(aff, entry.targetIndex))))) {
     return {
       goalCompleted: false, matchedTargetIndices, missingTargetIndices,
       expectedRemainingCostEx: route.expectedCostEx, stepProgressProb: 1,
@@ -3509,6 +3526,34 @@ export function adviseLiveNextStep(
   let progProb = route.policy.stateProgressProbByKey.get(key) ?? 0.25;
 
   const prices = route.policy.prices ?? DEFAULT_CRAFT_PRICES;
+  // Scouring back down to fractured modifiers on an existing item must execute real Annulments
+  // instead of `reset_base` (which rebuilds a fresh base and would wipe Breach / multi-fractures).
+  if (spec?.kind === 'reset_base' && (spec.materialsPerAttempt.OrbofAnnulment ?? 0) > 0) {
+    const removableCount = allAffixes.filter((a) => !a.isFractured).length;
+    const annul: CraftActionPayload = { kind: 'currency', id: 'OrbofAnnulment' };
+    if (removableCount > 0 && validateCraftAction(state, annul, [], _ctx).valid) {
+      spec = {
+        kind: 'craft_action',
+        action: annul,
+        omenIds: [],
+        attemptCostEx: getMaterialPriceEx('OrbofAnnulment', prices, _ctx),
+        materialsPerAttempt: { OrbofAnnulment: 1 },
+        labelEn:
+          removableCount > 1
+            ? `Orb of Annulment (remove ${removableCount} non-fractured modifiers)`
+            : 'Orb of Annulment (remove non-fractured modifier)',
+        labelZh:
+          removableCount > 1
+            ? `剥离石（逐条清空 ${removableCount} 条非分裂词缀，保留已分裂词缀）`
+            : '剥离石（清空非分裂词缀，保留已分裂词缀）',
+        labelZhTw:
+          removableCount > 1
+            ? `剝離石（逐條清空 ${removableCount} 條非分裂詞綴，保留已分裂詞綴）`
+            : '剝離石（清空非分裂詞綴，保留已分裂詞綴）',
+      };
+      progProb = 1;
+    }
+  }
   // Safety guard on live `aff.level`: if `spec` recommends `OmenofWhittling`, verify that the actual lowest-level
   // removable affix on `state` is indeed a non-target junk affix!
   if (spec && spec.omenIds.includes('OmenofWhittling')) {
@@ -3524,7 +3569,7 @@ export function adviseLiveNextStep(
       const minLv = Math.min(...pool.map(effectiveWhittlingLevel));
       const lowestAreAllTargets = pool
         .filter((a) => effectiveWhittlingLevel(a) === minLv)
-        .every((a) => goal.targets.some((t) => doesAffixMatchTarget(a, t)));
+        .every((a) => matchesAnyTarget(a));
       if (lowestAreAllTargets) {
         // Strip Whittling so we never snipe our own low-lv target affix on this exact roll
         spec = withLiveOmens(spec, spec.omenIds.filter((id) => id !== 'OmenofWhittling'), prices, _ctx);
@@ -3548,7 +3593,7 @@ export function adviseLiveNextStep(
       }
       progProb = 0;
       for (const victim of victims) {
-        if (goal.targets.some((target) => doesAffixMatchTarget(victim, target))) continue;
+        if (matchesAnyTarget(victim)) continue;
         const report = computePoolProbabilities(state, _ctx, { excludeUid: victim.uid, minLevel: currency.minLevel });
         for (const family of [...report.prefixGroups, ...report.suffixGroups]) {
           const target = missingTargetIndices.map((i) => goal.targets[i]!).find((t) =>
@@ -3578,7 +3623,7 @@ export function adviseLiveNextStep(
         slot.affix = allAffixes.find((aff) => aff.side === entry.side && !used.has(aff.uid) &&
           !aff.isFractured && !aff.isDesecrated && !aff.isBloodforged && aff.pool !== 'bloodforged' &&
           (reuse ? aff.forgemark?.markId === entry.markId : !aff.forgemark) &&
-          !goal.targets.some((t) => doesAffixMatchTarget(aff, t)));
+          !matchesAnyTarget(aff));
         if (slot.affix) used.add(slot.affix.uid);
       }
     }
@@ -3613,7 +3658,30 @@ export function adviseLiveNextStep(
         list.splice(list.findIndex((aff) => aff.uid === affix.uid), 1, replacement);
       }
     }
-    if (spec) spec = { ...spec, action: nextMark ?? { kind: 'reforge_marks' } };
+    if (spec) {
+      let paidMarkCost = 0;
+      const nextMaterials = { ...spec.materialsPerAttempt };
+      for (const { affix, entry } of carriers) {
+        if (!affix?.forgemark) continue;
+        paidMarkCost += getMaterialPriceEx(entry.markId, prices, _ctx);
+        const remainingCount = (nextMaterials[entry.markId] ?? 0) - 1;
+        if (remainingCount > 0) nextMaterials[entry.markId] = remainingCount;
+        else delete nextMaterials[entry.markId];
+      }
+      if (paidMarkCost > 0) {
+        remCost = Math.max(0, remCost - paidMarkCost);
+      }
+      spec = {
+        ...spec,
+        action: nextMark ?? { kind: 'reforge_marks' },
+        ...(paidMarkCost > 0
+          ? {
+              attemptCostEx: Math.max(0, spec.attemptCostEx - paidMarkCost),
+              materialsPerAttempt: nextMaterials,
+            }
+          : {}),
+      };
+    }
   }
   if (spec?.action && (spec.action.kind === 'mark' || spec.action.kind === 'reforge_marks') &&
       !validateCraftAction(state, spec.action, spec.omenIds, _ctx).valid) {
@@ -3643,7 +3711,7 @@ export function adviseLiveNextStep(
       const candidates = allAffixes.filter((a) => !a.isFractured);
       for (const side of [undefined, 'P', 'S'] as const) {
         const victims = candidates.filter((a) => !side || a.side === side);
-        if (!victims.length || victims.some((a) => goal.targets.some((t) => doesAffixMatchTarget(a, t)))) continue;
+        if (!victims.length || victims.some((a) => matchesAnyTarget(a))) continue;
         const omen = side && _ctx.meta.omens.find((o) => o.operation === 'annul' && o.removeSide === side);
         if (side && !omen) continue;
         const ids = omen ? [omen.id] : [];

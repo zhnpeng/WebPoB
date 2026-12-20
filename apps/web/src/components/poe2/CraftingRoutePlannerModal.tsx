@@ -19,6 +19,7 @@ import {
   DEFAULT_CRAFT_PRICES,
   extractTargetsFromItemState,
   getAffixCapacities,
+  getMaterialPriceEx,
   importCoreItemToCrafting,
   solveCraftingRoutes,
   type CraftDataContext,
@@ -555,7 +556,7 @@ export function CraftingRoutePlannerModal({
                       type="number"
                       min={0}
                       step="0.5"
-                      value={prices.materials[item.id] ?? DEFAULT_CRAFT_PRICES.materials[item.id] ?? 0}
+                      value={getMaterialPriceEx(item.id, prices, ctx)}
                       onChange={(e) => {
                         const val = Math.max(0, Number(e.target.value) || 0);
                         updatePriceField((p) => ({

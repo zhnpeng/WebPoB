@@ -1133,6 +1133,21 @@ export function CraftingSimulatorTab() {
     if (!spec) return;
 
     if (spec.kind === 'reset_base') {
+      if ((spec.materialsPerAttempt.OrbofAnnulment ?? 0) > 0 &&
+          [...craftState.prefixes, ...craftState.suffixes].some((a) => !a.isFractured)) {
+        setMaterialTab('currency');
+        const res = applyCraftAction(craftState, { kind: 'currency', id: 'OrbofAnnulment' }, [], ctx);
+        if (res.ok) {
+          setStatusBanner(null);
+          setActiveOmenIds(res.remainingOmenIds);
+          commitNextState(
+            res.nextState,
+            { en: res.logEn, zh: res.logZh, zhTw: res.logZhTw },
+            res.consumedMaterials,
+          );
+          return;
+        }
+      }
       const fresh = buildGuidedStartingBase(guidedSession.goal, guidedSession.route);
       if (fresh) {
         setActiveOmenIds([]);
@@ -2205,7 +2220,7 @@ export function CraftingSimulatorTab() {
                 <select data-testid="craft-mark-select" className="block w-full min-w-0 max-w-full rounded bg-[#131826] border border-rose-400/30 p-1.5 text-xs" value={selectedMark?.id ?? ''}
                   onChange={(e) => { setSelectedMarkId(e.target.value); setSelectedMarkTargetUid(''); setInspectedMaterial({ kind: 'mark', id: e.target.value }); }}>
                   <option value="">{uiText(locale, '选择印记', 'Choose a mark', '選擇印記')}</option>
-                  {marks.map((mark) => <option key={mark.id} value={mark.id} disabled={getEligibleMarkTargets(craftState, mark).length === 0}>
+                  {marks.map((mark) => <option key={mark.id} value={mark.id} disabled={getEligibleMarkTargets(craftState, mark, ctx).length === 0}>
                     {formatCraftText(locale === 'en' ? mark.en : locale === 'zh-TW' ? mark.zhTw : mark.zh, locale)} · {formatMarkKindLabel(mark.kind, locale)}
                   </option>)}
                 </select>
