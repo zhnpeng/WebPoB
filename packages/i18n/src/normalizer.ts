@@ -5202,7 +5202,8 @@ export const POE2_JEWEL_SKILLS: ReadonlyArray<readonly [string, string, string]>
 
 // Passive names have a separate namespace: skill translations can differ for the same English name.
 type NameLookup = (name: string, target: Locale) => string | undefined;
-const gemLookups: Partial<Record<GameId, NameLookup>> = {};
+type GemNameLookup = (name: string, target: Locale, category?: 'active' | 'support') => string | undefined;
+const gemLookups: Partial<Record<GameId, GemNameLookup>> = {};
 const notableLookups: Partial<Record<GameId, NameLookup>> = {};
 
 // Unique items can grant skills before the active gem catalog has loaded.
@@ -5277,7 +5278,9 @@ function localizePoe1GemGrant(line: string, locale: 'zh-CN' | 'zh-TW'): string |
   const support = verb !== 'Grants';
   const tw = locale === 'zh-TW';
   const lookup = gemLookups.poe1;
-  const registered = lookup?.(name!, locale) ?? (support ? lookup?.(name!.replace(/ Support$/, ''), locale) : undefined);
+  const category = support ? 'support' : 'active';
+  const registered = lookup?.(name!, locale, category)
+    ?? (support ? lookup?.(name!.replace(/ Support$/, ''), locale, 'support') : undefined);
   const fallback = POE1_ITEM_GEMS.find(([en]) => en === name);
   // The gem service also returns automatically converted text for missing
   // overlays. Prefer the explicit name when this would break reverse lookup.
@@ -5299,8 +5302,12 @@ function normalizePoe1GemGrant(line: string): string | undefined {
   const name = match[2]!;
   const fallback = POE1_ITEM_GEMS.find(([, cn, tw]) => cn === name || tw === name);
   const lookup = gemLookups.poe1;
-  const gem = fallback?.[0] ?? lookup?.(name, 'en')
-    ?? (support ? lookup?.(name.replace(/辅助$/, '（辅）'), 'en') ?? lookup?.(name.slice(0, -2), 'en') : undefined);
+  const category = support ? 'support' : 'active';
+  const gem = fallback?.[0] ?? lookup?.(name, 'en', category)
+    ?? (support
+      ? lookup?.(name.replace(/(?:辅助|輔助)$/, '（辅）'), 'en', 'support')
+        ?? lookup?.(name.replace(/(?:辅助|輔助)$/, ''), 'en', 'support')
+      : undefined);
   if (!gem) return undefined;
   return support
     ? `Socketed Gems are Supported by Level ${match[1]} ${gem.replace(/ Support$/, '')} Support`
@@ -5308,7 +5315,7 @@ function normalizePoe1GemGrant(line: string): string | undefined {
 }
 
 /** Resolve English or localized names into the requested locale, including 'en' for paste. */
-export function registerGemNameLookup(game: GameId, lookup: NameLookup | undefined): void {
+export function registerGemNameLookup(game: GameId, lookup: GemNameLookup | undefined): void {
   gemLookups[game] = lookup;
 }
 

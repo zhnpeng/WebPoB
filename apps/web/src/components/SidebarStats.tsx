@@ -400,7 +400,7 @@ export function SidebarStats() {
                     locale,
                     `命中值 ${fmtNum(offence.accuracyRating)} vs 敌人闪避 ${fmtNum(offence.enemyEvasion)}`,
                     `Accuracy ${fmtNum(offence.accuracyRating)} vs Enemy Evasion ${fmtNum(offence.enemyEvasion)}`,
-                    `命中值 ${fmtNum(offence.accuracyRating)} vs 敵人閃避 ${fmtNum(offence.enemyEvasion)}`,
+                    `命中值 ${fmtNum(offence.accuracyRating)} vs 敵人閃避值 ${fmtNum(offence.enemyEvasion)}`,
                   )
                 : undefined
           }

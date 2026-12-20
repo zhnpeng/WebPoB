@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, it } from 'vitest';
-import { localizeText, toTraditionalZh } from '@webpob/i18n';
+import { localizeStatLine, localizeText, normalizeStatLineToEn, toTraditionalZh } from '@webpob/i18n';
 import type { CompactClusterNotablesPayload } from './clusters.js';
 import { registerLocaleOverlay, type LocaleOverlayPack } from './localeOverlay.js';
-import { hydrateCompactTree, type CompactGemsPayload, type CompactTreePayload } from './treeLoader.js';
+import { hydrateCompactTree, registerGemsData, type CompactGemsPayload, type CompactTreePayload } from './treeLoader.js';
 import { registerTreeData } from './trees.js';
 import type { CompactUniquesPayload } from './uniques.js';
 
@@ -126,4 +126,22 @@ it('matches the PoE 2 workshop captions while retaining English conqueror names'
   expect(variants.map(v => [v.en, v.zh, v.zhTw])).toEqual(
     Object.entries(labels).map(([en, zh]) => [en, zh, toTraditionalZh(zh)]),
   );
+});
+
+it('round-trips dynamic PoE 1 gem grants and supports through registered catalogs and TW overlay', () => {
+  registerGemsData('poe1', read<CompactGemsPayload>('poe1-gems'));
+  registerLocaleOverlay('poe1', 'zh-TW', pack);
+  const cases = [
+    'Grants Level 18 Vaal Fireball',
+    'Grants Level 18 Primal Aegis',
+    'Grants Level 18 Cold Aegis',
+    'Socketed Gems are Supported by Level 18 Shockwave Support',
+  ];
+  for (const locale of ['zh-CN', 'zh-TW'] as const) {
+    for (const en of cases) {
+      const display = localizeStatLine(en, locale, 'poe1');
+      expect(chinese(display), `${locale}: ${en} -> ${display}`).toBe(true);
+      expect(normalizeStatLineToEn(display, 'poe1'), `${locale}: ${display}`).toBe(en);
+    }
+  }
 });

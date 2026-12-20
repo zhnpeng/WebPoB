@@ -155,4 +155,21 @@ describe('Calcs and equipment localization', () => {
     expect(affixRollLabel('prefix', 0, locale)).toBe(prefix);
     expect(affixRollLabel('suffix', 1, locale)).toBe(suffix);
   });
+
+  it('uses 閃避值 for numeric evasion labels in rare workbench, paperdoll hover and sidebar hit tooltip', async () => {
+    const { formatBaseItemSummary } = await import('./rareWorkbench');
+    const summary = formatBaseItemSummary(
+      { en: 'Synthetic Helmet', zh: '合成头盔', armour: { evasion: 355 } } as never,
+      'zh-TW',
+      'poe1',
+    );
+    expect(summary.stats).toContain('閃避值 355');
+    expect(summary.stats).not.toMatch(/閃避 355/);
+    const { readFileSync } = await import('node:fs');
+    const path = await import('node:path');
+    const paperdollSrc = readFileSync(path.resolve(import.meta.dirname, '../components/EquipmentPaperdoll.tsx'), 'utf8');
+    const sidebarSrc = readFileSync(path.resolve(import.meta.dirname, '../components/SidebarStats.tsx'), 'utf8');
+    expect(paperdollSrc).toContain("uiText(locale, '闪避', 'Evasion', '閃避值')");
+    expect(sidebarSrc).toContain('敵人閃避值 ${fmtNum(offence.enemyEvasion)}');
+  });
 });

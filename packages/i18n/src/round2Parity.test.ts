@@ -172,4 +172,18 @@ describe('PoE 1 Timeless keystones', () => {
     expect(UI_MESSAGES['zh-CN'][key]).toBe(cn);
     expect(UI_MESSAGES['zh-TW'][key]).toBe(tw);
   });
+
+  it('uses exact Traditional Chinese characters for Aimed Shot and repeatable Bow Repeat lines', () => {
+    expect(localizeStatLine('Aimed Shot', 'zh-TW', 'poe2')).toBe('瞄準射擊');
+    const singular = 'Repeatable Attacks with this Bow Repeat +1 time if no enemies are in your Presence';
+    const plural = 'Repeatable Attacks with this Bow Repeat +2 times if no enemies are in your Presence';
+    const twSingular = localizeStatLine(singular, 'zh-TW', 'poe2');
+    const twPlural = localizeStatLine(plural, 'zh-TW', 'poe2');
+    expect(twSingular).toContain('重複');
+    expect(twSingular).not.toContain('重復');
+    expect(twPlural).toContain('重複');
+    expect(twPlural).not.toContain('重復');
+    expect(normalizeStatLineToEn(twSingular, 'poe2')).toBe(singular);
+    expect(normalizeStatLineToEn(twPlural, 'poe2')).toBe(plural);
+  });
 });

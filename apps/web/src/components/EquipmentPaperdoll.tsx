@@ -67,7 +67,7 @@ export function buildPaperdollHoverPreviewModel(
     item.catalyst && item.catalystQuality && item.catalystQuality > 0
       ? formatItemCatalystQualityLine(item.catalyst, item.catalystQuality, locale) : '',
     armour?.armour ? `${uiText(locale, '护甲', 'Armour', '護甲')}: ${armour.armour}` : '',
-    armour?.evasion ? `${uiText(locale, '闪避', 'Evasion', '閃避')}: ${armour.evasion}` : '',
+    armour?.evasion ? `${uiText(locale, '闪避', 'Evasion', '閃避值')}: ${armour.evasion}` : '',
     armour?.energyShield ? `${uiText(locale, '能量护盾', 'Energy Shield', '能量護盾')}: ${armour.energyShield}` : '',
     armour?.ward ? `${uiText(locale, '结界', 'Ward', '結界')}: ${armour.ward}` : '',
     armour?.blockChance ? `${uiText(locale, '格挡', 'Block', '格擋')}: ${armour.blockChance}%` : '',

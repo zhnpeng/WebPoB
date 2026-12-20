@@ -1223,19 +1223,101 @@ export function findGemByName(game: GameId, name: string): GemDefinition | undef
 }
 
 const HAS_CJK_CHAR_RE = /[\u3400-\u9fff]/;
+const ZH_SUPPORT_SUFFIX_RE = /(?:（辅）|（輔）|\(辅\)|\(輔\)|辅助|輔助)$/;
 
-function lookupLocalizedGemName(game: GameId, name: string, locale: Locale): string | undefined {
-  const gem = findGemByName(game, name);
-  if (!gem) return undefined;
+function stripZhSupportSuffix(text: string): string {
+  return text.trim().replace(ZH_SUPPORT_SUFFIX_RE, '').trim();
+}
+
+function resolveUnambiguousEnglishGemName(
+  candidates: readonly GemDefinition[],
+  category?: 'active' | 'support',
+): string | undefined {
+  if (candidates.length === 0) return undefined;
+  const scoped = category
+    ? candidates.filter(candidate => candidate.category === category)
+    : candidates;
+  const pool = scoped.length > 0 ? scoped : candidates;
+  const validNames = [...new Set(
+    pool
+      .map(candidate => candidate.name.en.trim())
+      .filter(en => en.length > 0 && !/\p{Script=Han}/u.test(en)),
+  )];
+  if (validNames.length === 1) return validNames[0];
+  if (validNames.length > 1) {
+    // Disambiguate base gem vs transfigured variants (e.g. Vaal Fireball vs Vaal Fireball of Radiation)
+    // when all colliding entries share the same base English prefix.
+    const nonTransfigured = pool.filter(
+      candidate => !/(?:alt[xy]|_alt[xy])$/i.test(candidate.id) && !/\bof\b/i.test(candidate.name.en),
+    );
+    const baseNames = [...new Set(
+      nonTransfigured
+        .map(candidate => candidate.name.en.trim())
+        .filter(en => en.length > 0 && !/\p{Script=Han}/u.test(en)),
+    )];
+    if (baseNames.length === 1) {
+      const base = baseNames[0]!;
+      const basePrefix = `${base.toLowerCase()} of `;
+      if (validNames.every(en => en === base || en.toLowerCase().startsWith(basePrefix))) {
+        return base;
+      }
+    }
+  }
+  return undefined;
+}
+
+function lookupLocalizedGemName(
+  game: GameId,
+  name: string,
+  locale: Locale,
+  category?: 'active' | 'support',
+): string | undefined {
+  const trimmed = name.trim();
+  if (!trimmed) return undefined;
   if (locale === 'en') {
-    const matches = getGemLookupIndex(game).localizedCollisions.get(name.trim().toLowerCase());
-    // A skill grant can disambiguate an active skill from a support (e.g. Rend vs Tear).
-    // Leave ties to the normalizer's explicit aliases.
-    const active = matches?.filter(candidate => candidate.category === 'active');
-    const en = (active ? active[0] : gem)?.name.en.trim();
-    if (!en || /\p{Script=Han}/u.test(en) || active?.some(candidate => candidate.name.en !== en)) return undefined;
+    const lower = trimmed.toLowerCase();
+    const stripped = stripZhSupportSuffix(trimmed).toLowerCase();
+    const gems = getGemsForGame(game);
+    const exactMatches: GemDefinition[] = [];
+    const strippedMatches: GemDefinition[] = [];
+    for (const candidate of gems) {
+      const zh = candidate.name.zh?.trim();
+      const zhTw = candidate.name.zhTw?.trim();
+      const zhConverted = zh && HAS_CJK_CHAR_RE.test(zh) ? toTraditionalZh(zh) : undefined;
+      const forms = [zh, zhTw, zhConverted].filter((value): value is string => Boolean(value));
+      if (forms.some(form => form.toLowerCase() === lower)) {
+        exactMatches.push(candidate);
+      } else if (stripped && forms.some(form => stripZhSupportSuffix(form).toLowerCase() === stripped)) {
+        strippedMatches.push(candidate);
+      }
+    }
+    const resolvedExact = resolveUnambiguousEnglishGemName(exactMatches, category);
+    if (resolvedExact) return resolvedExact;
+    const resolvedStripped = resolveUnambiguousEnglishGemName(strippedMatches, category);
+    if (resolvedStripped) return resolvedStripped;
+    const fallbackGem = findGemByName(game, trimmed);
+    if (!fallbackGem) return undefined;
+    const collisionMatches = getGemLookupIndex(game).localizedCollisions.get(lower);
+    if (collisionMatches?.length) {
+      return resolveUnambiguousEnglishGemName(collisionMatches, category ?? 'active');
+    }
+    const en = fallbackGem.name.en.trim();
+    if (!en || /\p{Script=Han}/u.test(en)) return undefined;
     return en;
   }
+  const lower = trimmed.toLowerCase();
+  const strippedEn = lower.replace(SUPPORT_SUFFIX_RE, '');
+  let gem = findGemByName(game, trimmed);
+  if (category && (!gem || gem.category !== category)) {
+    const exactCategoryMatch = getGemsForGame(game).find(
+      candidate => candidate.category === category && (
+        candidate.name.en.trim().toLowerCase() === lower
+        || candidate.name.en.trim().toLowerCase().replace(SUPPORT_SUFFIX_RE, '') === strippedEn
+      ),
+    );
+    if (exactCategoryMatch) gem = exactCategoryMatch;
+  }
+  if (!gem) return undefined;
   const zhTw = gem.name.zhTw?.trim();
   const zh = gem.name.zh?.trim();
   if (locale === 'zh-TW') {
@@ -1246,8 +1328,8 @@ function lookupLocalizedGemName(game: GameId, name: string, locale: Locale): str
   return zh && HAS_CJK_CHAR_RE.test(zh) ? zh : undefined;
 }
 
-registerGemNameLookup('poe1', (name, locale) => lookupLocalizedGemName('poe1', name, locale));
-registerGemNameLookup('poe2', (name, locale) => lookupLocalizedGemName('poe2', name, locale));
+registerGemNameLookup('poe1', (name, locale, category) => lookupLocalizedGemName('poe1', name, locale, category));
+registerGemNameLookup('poe2', (name, locale, category) => lookupLocalizedGemName('poe2', name, locale, category));
 
 export interface PobGemRef {
   gemId?: string;

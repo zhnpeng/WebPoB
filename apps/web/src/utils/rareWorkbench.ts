@@ -1147,7 +1147,7 @@ export function formatBaseItemSummary(
   if (entry.armour) {
     const a = entry.armour;
     if (a.armour) statsParts.push(`${pickLabel('护甲', 'AR', '護甲')} ${a.armour}`);
-    if (a.evasion) statsParts.push(`${pickLabel('闪避', 'EV', '閃避')} ${a.evasion}`);
+    if (a.evasion) statsParts.push(`${pickLabel('闪避', 'EV', '閃避值')} ${a.evasion}`);
     if (a.energyShield) statsParts.push(`${pickLabel('护盾', 'ES', '護盾')} ${a.energyShield}`);
     if (a.ward) statsParts.push(`${pickLabel('结界', 'Ward', '結界')} ${a.ward}`);
     if (a.blockChance) statsParts.push(`${pickLabel('格挡', 'Block', '格擋')} ${a.blockChance}%`);
