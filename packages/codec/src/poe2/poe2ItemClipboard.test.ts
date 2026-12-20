@@ -44,6 +44,34 @@ function roundTrip(text: string, excluded: string[] = []) {
   return item;
 }
 
+describe.each(['poe1', 'poe2'] as const)('%s item requirements', game => {
+  const header = ['Rarity: RARE', 'Demo', 'Plate Belt'];
+  const mods = ['+100 to Armour', '+10 to Strength'];
+
+  it.each(['Requires 50 Str', 'Requires 30 Dex, 40 Int', 'Requires: Level 20', 'Requires Level 20'])(
+    'skips "%s" without consuming an implicit', requirement => {
+      for (const count of [0, 1]) {
+        const text = [...header, ...(count ? ['Implicits: 1'] : []), requirement, ...mods].join('\n');
+        const item = parseItemText(text, 'requirements', game)!;
+        expect(item.levelReq).toBe(requirement.includes('Level') ? 20 : undefined);
+        expect(item.implicits).toEqual(mods.slice(0, count));
+        expect(item.explicits).toEqual(mods.slice(count));
+        expect(item.modLines?.map(mod => mod.line)).toEqual(mods);
+      }
+    });
+
+  it('preserves class and charge modifiers in their own buckets', () => {
+    const text = [...header, 'Implicits: 1', 'Requires Class Witch', mods[0], 'Requires no charge to use'].join('\n');
+    const item = parseItemText(text, 'requirements', game)!;
+    expect(item.implicits).toEqual([mods[0]]);
+    expect(item.explicits).toEqual(['Requires Class Witch', 'Requires no charge to use']);
+    expect(item.modLines).toEqual(expect.arrayContaining([
+      expect.objectContaining({ line: 'Requires Class Witch', bucket: 'classRequirement' }),
+      expect.objectContaining({ line: 'Requires no charge to use', bucket: 'explicit' }),
+    ]));
+  });
+});
+
 describe('PoE 2 game clipboard modifier sections (PoB2 #2675)', () => {
   it.each([false, true])("keeps Sylvan's Effigy skills and all five explicits (advanced: %s)", advanced => {
     const item = roundTrip(clipboard("Sylvan's Effigy", [

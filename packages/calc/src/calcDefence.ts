@@ -787,6 +787,13 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const mana = manaOverriddenZero ? 0 : Math.round(manaEval.total + poe2ManaTotalExtra);
   db.setStat('Life', life);
   db.setStat('Mana', mana);
+  if (build.game === 'poe2') {
+    const raw = cfg.rawInputs;
+    const maxMana = Number(raw?.maxMana ?? mana);
+    const currentPct = Number(raw?.manaPercent ?? raw?.currentManaPercent ?? raw?.currentManaPercentage ??
+      (raw?.currentMana !== undefined && maxMana > 0 ? 100 * Number(raw.currentMana) / maxMana : 100));
+    db.setStat('ManaPercent', Number.isFinite(currentPct) ? clamp(currentPct, 0, 100) : 100);
+  }
 
   // Compute Mana & Life Reservations before ES/Armour so Guardian Radiant Faith & The Ivory Tower apply cleanly!
   const genericResEff = db.sum('INC', 'ReservationEfficiency');
@@ -1421,6 +1428,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const totalSpiritReserved = build.game === 'poe2' ? Math.min(spirit, rawSpiritReserved) : rawSpiritReserved;
   const spiritUnreserved = build.game === 'poe2' && (db.flag('ZeroSpirit') || db.override('Spirit') === 0)
     ? 0 : spirit - rawSpiritReserved;
+  if (build.game === 'poe2') {
+    db.setStat('SpiritUnreserved', spiritUnreserved);
+    db.setStat('SpiritReserved', totalSpiritReserved);
+  }
 
   // Guard skills (Molten Shell / Steelskin / Arcane Cloak) add a temporary hit-absorption pool.
   const poe2Guard = build.game === 'poe2' ? evaluatePoe2Guard(build, db, life, energyShield) : undefined;
@@ -1583,7 +1594,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     (1 + db.sum('INC', 'DeflectionRating') / 100) * db.more('DeflectionRating'))) : 0;
   const deflectChance = build.game === 'poe2' ? computeDeflectChance(deflectionRating, enemyAcc, db.flag(['DeflectIsLucky', 'DeflectChanceLucky'])) : 0;
   if (build.game === 'poe2') db.setStat('DeflectChance', deflectChance);
-  const deflectEffect = clamp(40 + db.sum('BASE', 'DeflectEffect'), 0, 100);
+  const deflectEffect = clamp(40 + db.sum('BASE', ['DeflectEffect', 'DeflectDamagePrevented']), 0, 100);
 
   const blockMaxOverride = db.override('BlockChanceMax');
   const maxAttackBlock =
@@ -2244,8 +2255,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const nearestAllyTakenMult = build.game === 'poe2'
     ? 1 - clamp(nearestAllyTransferPct, 0, 90) / 100
     : 1;
-  const taken = (incoming: readonly number[], suppression: number, solvingMaxHit = false) => {
-    const shifted = types.map((_, j) => incoming.reduce((sum, hit, i) => sum + hit * conversion[i]![j]!, 0));
+  const shiftDamage = (incoming: readonly number[]) =>
+    types.map((_, j) => incoming.reduce((sum, hit, i) => sum + hit * conversion[i]![j]!, 0));
+  const mitigate = (shifted: readonly number[], suppression: number, solvingMaxHit = false) => {
     return shifted.map((hit, i) => {
       if (hit <= 0 || (i === 4 && chaosImmune)) return 0;
       const type = types[i]!;
@@ -2280,6 +2292,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       return afterResist * (1 - Math.max(0, reduction - overwhelm)) * multiplier * suppression * guardMultiplier * windDancerTaken * nearestAllyTakenMult;
     });
   };
+  const taken = (incoming: readonly number[], suppression: number, solvingMaxHit = false) =>
+    mitigate(shiftDamage(incoming), suppression, solvingMaxHit);
 
   const eldritchBattery = isPoe1 && db.flag('EldritchBattery');
   const esProtectingLife = eldritchBattery ? 0 : defence.energyShield;
@@ -2599,13 +2613,15 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         }
       }
     }
-    for (const [to, type] of types.entries()) {
-      db.setStat(type + 'EnemyDamage', unmitigatedDamage[to]! * enemyCritEffect);
-    }
   }
+  const enemyHit = unmitigatedDamage.map(hit => hit * enemyCritEffect);
+  if (!isPoe1) {
+    for (const [i, type] of types.entries()) db.setStat(type + 'EnemyDamage', enemyHit[i]!);
+  }
+  const shifted = shiftDamage(enemyHit);
   let unblockedDamage: number[];
   if (nonCritTaken === 1 && critTaken === 1) {
-    unblockedDamage = taken(unmitigatedDamage.map(hit => hit * enemyCritEffect), 1);
+    unblockedDamage = mitigate(shifted, 1);
   } else {
     const criticalDamage = taken(unmitigatedDamage.map(hit => hit * enemyCriticalMultiplier), 1);
     unblockedDamage = taken(unmitigatedDamage, 1).map((hit, i) =>
@@ -2614,6 +2630,22 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     );
   }
   if (!isPoe1) {
+    // Compare the actual hit after damage shifts with its mitigated components.
+    // Recoup pays out over time and never increases the single-hit survival pool.
+    const prevented = shifted.map((hit, i) => Math.max(0, hit - unblockedDamage[i]!));
+    for (const pool of ['Life', 'Mana', 'EnergyShield']) {
+      let total = 0;
+      const stat = `DamagePrevented${pool}Recoup`;
+      for (const [i, type] of types.entries()) {
+        const elemental = type !== 'Physical' && type !== 'Chaos';
+        const pct = db.sum('BASE', elemental ? [type + stat, 'Elemental' + stat] : type + stat);
+        const recovery = prevented[i]! * (pct / 100) * recoupAmount;
+        db.setStat(type + stat + 'Pct', pct);
+        db.setStat(type + stat + 'PerHit', recovery);
+        total += recovery;
+      }
+      db.setStat(stat + 'PerHit', total);
+    }
     // CalcDefence.lua uses the mitigated hit before block/deflect averaging.
     // Data.lua reads monster constants (100 / 100 and 33 / 100), and adds
     // a separate 25% of the physical component to the effective stun hit.

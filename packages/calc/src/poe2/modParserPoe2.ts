@@ -162,6 +162,7 @@ const POE2_EXTRA_CONDITIONAL_SUFFIXES: ReadonlyArray<{
   { regex: /\s+if\s+you(?:'ve|\s+have)\s+successfully\s+Parried\s+Recently$/i, toTag: () => ({ type: 'Condition', var: 'ParriedRecently' }) },
   { regex: /\s+while\s+stationary$/i, toTag: () => ({ type: 'Condition', var: 'Stationary' }) },
   { regex: /\s+while\s+moving$/i, toTag: () => ({ type: 'Condition', var: 'Moving' }) },
+  { regex: /\s+while\s+Blocking$/i, toTag: () => ({ type: 'Condition', var: 'Blocking' }) },
   { regex: /\s+while\s+(Shocked|Ignited|Chilled|Frozen|Bleeding|Poisoned)$/i, toTag: (m) => ({ type: 'Condition', var: capFirst(m[1]!) }) },
   { regex: /\s+if\s+you(?:'ve|\s+have)\s+(Shocked|Ignited|Chilled|Frozen|Stunned|Impaled|Poisoned)\s+an\s+Enemy\s+Recently$/i, toTag: (m) => ({ type: 'Condition', var: `${capFirst(m[1]!)}EnemyRecently` }) },
   {
@@ -2918,12 +2919,14 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     },
   },
   {
-    pattern: /^\+?(\d+)% of Armour also applies to Elemental Damage(?: while .+)?$/i,
-    build: (m, src) => [mkMod('ArmourAppliesToElementalPct', 'BASE', Number(m[1]), src)],
-  },
-  {
-    pattern: /^\+?(\d+)% of Armour also applies to (Fire|Cold|Lightning) Damage(?: while .+)?$/i,
-    build: (m, src) => [mkMod(`ArmourAppliesTo${capFirst(m[2]!)}DamageTaken`, 'BASE', Number(m[1]), src)],
+    pattern: /^(\+?(\d+)% of Armour also applies to (Elemental|Fire|Cold|Lightning) Damage)(?: while .+)?$/i,
+    build: (m, src) => {
+      const { baseLine, tags } = parsePoe2ConditionalSuffix(m[0]!);
+      if (baseLine !== m[1]) return [];
+      const type = capFirst(m[3]!);
+      const name = type === 'Elemental' ? 'ArmourAppliesToElementalPct' : `ArmourAppliesTo${type}DamageTaken`;
+      return [{ ...mkMod(name, 'BASE', Number(m[2]), src), ...(tags.length ? { tags } : {}) }];
+    },
   },
 
   // ES Recharge, Life/Mana Regen & Recovery
@@ -6440,20 +6443,20 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     pattern: /^Damage Blocked is Recouped as (Life|Mana|Energy Shield)$/i,
     build: (m, src) => {
       const pool = m[1]!.toLowerCase() === 'energy shield' ? 'EnergyShield' : capFirst(m[1]!);
-      return [mkMod(`BlockedDamageRecoupedAs${pool}`, 'FLAG', true, src)];
+      return [mkMod(`BlockedDamageRecoupedAs${pool}`, 'BASE', 100, src)];
     },
   },
   {
     pattern: /^\+(\d+)% Chance to Block per Undead Minion$/i,
-    build: (m, src) => [{ ...mkMod('BlockChance', 'BASE', Number(m[1]), src), tags: [{ type: 'Multiplier', var: 'UndeadMinion' }] }],
+    build: (m, src) => [{ ...mkMod('BlockChance', 'BASE', Number(m[1]), src), tags: [{ type: 'Multiplier', var: 'PersistentUndeadMinionTypes' }] }],
   },
   {
     pattern: /^\+(\d+) to Armour per Undead Minion$/i,
-    build: (m, src) => [{ ...mkMod('Armour', 'BASE', Number(m[1]), src), tags: [{ type: 'Multiplier', var: 'UndeadMinion' }] }],
+    build: (m, src) => [{ ...mkMod('Armour', 'BASE', Number(m[1]), src), tags: [{ type: 'Multiplier', var: 'PersistentUndeadMinionTypes' }] }],
   },
   {
     pattern: /^Gain (\d+)% of Damage as (?:Extra )?(Physical|Fire|Cold|Lightning|Chaos) Damage per Undead Minion$/i,
-    build: (m, src) => [{ ...mkMod(`DamageGainAs${capFirst(m[2]!)}`, 'BASE', Number(m[1]), src), tags: [{ type: 'Multiplier', var: 'UndeadMinion' }] }],
+    build: (m, src) => [{ ...mkMod(`DamageGainAs${capFirst(m[2]!)}`, 'BASE', Number(m[1]), src), tags: [{ type: 'Multiplier', var: 'PersistentUndeadMinionTypes' }] }],
   },
   {
     pattern: /^\+(\d+)% to Block chance per (\d+)% of maximum Mana you have$/i,
@@ -6517,7 +6520,11 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   },
   {
     pattern: /^(\d+)% increased Spell Damage per (\d+) Unreserved Spirit$/i,
-    build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Spell), tags: [{ type: 'PerStat', stat: 'SpiritUnreserved', div: Number(m[2]) }] }],
+    // Keep the negative pool for over-reservation warnings without penalising damage.
+    build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Spell), tags: [
+      { type: 'StatThreshold', stat: 'SpiritUnreserved', threshold: 0 },
+      { type: 'PerStat', stat: 'SpiritUnreserved', div: Number(m[2]) },
+    ] }],
   },
   {
     pattern: /^(\d+)% increased Mana Regeneration Rate per (\d+) Reserved Spirit$/i,
@@ -6537,7 +6544,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   },
   {
     pattern: /^Has No Spirit$/i,
-    build: (_, src) => [mkMod('Spirit', 'OVERRIDE', 0, src)],
+    build: (_, src) => [{ ...mkMod('LocalHasNoSpirit', 'FLAG', true, src), localItem: true }],
   },
   {
     pattern: /^No Mana Recovery$/i,
@@ -6564,8 +6571,16 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('AggravateBleedChance', 'BASE', Number(m[1]), src, ModFlag.Hit)],
   },
   {
-    pattern: /^Aggravate Bleeding on (?:Enemies when they Enter your Presence|targets you Critically Hit with Attacks|targets you Freeze)$/i,
-    build: (_, src) => [mkMod('AggravateBleed', 'FLAG', true, src)],
+    pattern: /^Aggravate Bleeding on Enemies when they Enter your Presence$/i,
+    build: (_, src) => [{ ...mkMod('AggravateBleed', 'FLAG', true, src), tags: [enemyCondition('EnemyInPresence')] }],
+  },
+  {
+    pattern: /^Aggravate Bleeding on targets you Critically Hit with Attacks$/i,
+    build: (_, src) => [{ ...mkMod('AggravateBleed', 'FLAG', true, src, ModFlag.Attack), tags: [{ type: 'Condition', var: 'CriticalStrike' }] }],
+  },
+  {
+    pattern: /^Aggravate Bleeding on targets you Freeze$/i,
+    build: (_, src) => [{ ...mkMod('AggravateBleed', 'FLAG', true, src), tags: [enemyCondition('Frozen')] }],
   },
   {
     pattern: /^(\d+)% increased Freeze Buildup inflicted on Parried targets$/i,
@@ -6573,11 +6588,12 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   },
   {
     pattern: /^(\d+)% Surpassing chance for Empowered Slams to cause an Aftershock$/i,
-    build: (m, src) => [mkMod('AftershockChance', 'BASE', Number(m[1]), src)],
+    build: (m, src) => [{ ...mkMod('AftershockChance', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'SkillType', skillType: 'Slam' }, { type: 'Condition', var: 'EmpoweredAttack' }] }],
   },
   {
     pattern: /^Slam Skills you use yourself cause an additional Aftershock$/i,
-    build: (_, src) => [mkMod('AftershockChance', 'BASE', 100, src)],
+    build: (_, src) => [{ ...mkMod('AftershockChance', 'BASE', 100, src), tags: [{ type: 'SkillType', skillType: 'Slam' }] }],
   },
   {
     pattern: /^Bolts Pierce (\d+) additional targets?$/i,
@@ -6612,15 +6628,19 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   },
   {
     pattern: /^(\d+)% increased Reservation Efficiency of Remnant Skills$/i,
-    build: (m, src) => [mkMod('ReservationEfficiency', 'INC', Number(m[1]), src)],
+    build: (m, src) => [{ ...mkMod('ReservationEfficiency', 'INC', Number(m[1]), src), tags: [{ type: 'SkillType', skillType: 'Remnant' }] }],
   },
   {
     pattern: /^(\d+)% of Melee Physical Damage taken reflected to Attacker$/i,
     build: (m, src) => [mkMod('MeleePhysicalDamageReflected', 'BASE', Number(m[1]), src)],
   },
   {
-    pattern: /^Blind (?:Chilled enemies on Hit|Targets when you Poison them)$/i,
-    build: (_, src) => [mkMod('BlindChance', 'BASE', 100, src)],
+    pattern: /^Blind Chilled enemies on Hit$/i,
+    build: (_, src) => [{ ...mkMod('BlindChance', 'BASE', 100, src), tags: [enemyCondition('Chilled')] }],
+  },
+  {
+    pattern: /^Blind Targets when you Poison them$/i,
+    build: (_, src) => [{ ...mkMod('BlindChance', 'BASE', 100, src), tags: [enemyCondition('Poisoned')] }],
   },
   {
     pattern: /^Inflict (Fire|Cold|Lightning) Exposure on Critical Hit$/i,
@@ -6658,8 +6678,8 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (_, src) => [mkMod('EnemyDoublePowerInPresence', 'FLAG', true, src)],
   },
   {
-    pattern: /^Gain (\d+) (?:Life|Mana) Flask Charges when you Consume a Corpse$/i,
-    build: (m, src) => [mkMod('FlaskChargesOnConsumeCorpse', 'BASE', Number(m[1]), src)],
+    pattern: /^Gain (\d+) (Life|Mana) Flask Charges when you Consume a Corpse$/i,
+    build: (m, src) => [mkMod(`${capFirst(m[2]!)}FlaskChargesOnConsumeCorpse`, 'BASE', Number(m[1]), src)],
   },
   {
     pattern: /^(\d+)% chance when you Reload an empty clip for that Crossbow skill to not expend Ammunition for \d+ seconds$/i,
@@ -6690,7 +6710,8 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('BellLimit', 'BASE', Number(m[1]), src)],
   },
   {
-    pattern: /^Prevent \+(\d+)% of Damage from Deflected Hits(?: while .+)?$/i,
-    build: (m, src) => [mkMod('DeflectDamagePrevented', 'BASE', Number(m[1]), src)],
+    pattern: /^Prevent \+(\d+)% of Damage from Deflected Hits( while you have a Magic Barrier)?$/i,
+    build: (m, src) => [{ ...mkMod('DeflectDamagePrevented', 'BASE', Number(m[1]), src),
+      ...(m[2] ? { tags: [{ type: 'Condition', var: 'HasMagicBarrier' }] } : {}) }],
   },
 ];

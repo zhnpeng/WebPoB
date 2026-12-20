@@ -1,12 +1,15 @@
+import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { xmlToBuild } from '@webpob/codec';
-import type { Build, PassiveNode } from '@webpob/core';
-import { createEmptyBuild, getBaseItemStats } from '@webpob/data';
+import { buildToPobXml, xmlToBuild } from '@webpob/codec';
+import { ModFlag, type Build, type PassiveNode } from '@webpob/core';
+import { createEmptyBuild, getBaseItemStats, instantiateUniqueItem, type CompactUniquesPayload } from '@webpob/data';
 import { splitModDBIntoActorBuses } from '../actorBusRuntime.js';
 import { runCalcDefence } from '../calcDefence.js';
 import { runCalcSetup } from '../calcSetup.js';
 import { mergeModDbInto } from '../calcSharedHelpers.js';
 import { calculateBuild } from '../engine.js';
+import { discoverGrantedSkills } from '../grantedSkills.js';
+import { resolveItemEffectiveStats } from '../localItem.js';
 import { ModDB } from '../modDb.js';
 import { parseModLine } from '../modParser.js';
 import { registerOracleData, snapshots } from '../oracleTestFixtures.js';
@@ -19,6 +22,28 @@ const moltenTenet = snapshots.find(s => s.id === 'poe2_v1_molten_tenet_fire_armo
 const zeroChaos = 'Chaos Resistance of Enemies in your Presence is 0';
 const enemyGain = 'Enemies in your Presence Gain 10% of their Physical Damage as Extra Fire Damage';
 const parse = (line: string) => parseModLine(line, 'Test', { game: 'poe2' });
+const catalog = JSON.parse(readFileSync(new URL('../../../../apps/web/public/data/poe2-uniques.json', import.meta.url),
+  'utf8')) as CompactUniquesPayload;
+
+function equipUnique(build: Build, name: string) {
+  const item = instantiateUniqueItem('poe2', catalog.uniques.find(entry => entry.en === name)!, 0);
+  if (item.slotType === 'Any') throw new Error(`Expected an equipment slot for ${name}`);
+  build.items[item.id] = item;
+  build.equipped[item.slotType] = item.id;
+  return item;
+}
+
+function defenceWithContext(build: Build) {
+  const setup = runCalcSetup(build);
+  const { defence } = runCalcDefence(build, setup);
+  return { defence, db: setup.db, ...setup.db.getEvalContext() };
+}
+
+function addSkill(build: Build, gemId: string, count = 1) {
+  build.skills.push({ id: gemId, label: gemId, enabled: true, gems: [
+    { instanceId: gemId, gemId, enabled: true, level: 20, quality: 0, count },
+  ] });
+}
 
 function ringBuild(gemId: string, enemyDistance?: number, enemyChaosResist = 50): Build {
   const b = createEmptyBuild('poe2');
@@ -58,6 +83,32 @@ function ringBuild(gemId: string, enemyDistance?: number, enemyChaosResist = 50)
 }
 
 describe('Issue #44 — actor context across the aura merge', () => {
+  it('owns one-sided records and arrays from both contexts after merging', () => {
+    const target = new ModDB();
+    const source = new ModDB();
+    target.setEvalContext({ ...target.getEvalContext(), monsterTags: ['Beast'], baseFlags: { hit: true },
+      actorConditions: { player: { FullLife: true } }, items: { Helmet: { explicitLines: ['+40 to Life'] } } });
+    source.setEvalContext({ ...source.getEvalContext(), skillNameAliases: ['Spark'], skillTypes: { Spell: true },
+      actorStats: { enemy: { Life: 500 } }, items: { Belt: { modifierLines: [enemyGain] } } });
+    const previous = target.getEvalContext();
+    const original = source.getEvalContext();
+    mergeModDbInto(target, source);
+    const merged = target.getEvalContext();
+    merged.actorStats!.enemy!.Life = 123;
+    merged.skillNameAliases![0] = 'Other';
+    merged.actorConditions!.player!.FullLife = false;
+    merged.skillTypes!.Spell = false;
+    merged.baseFlags!.hit = false;
+    expect(original.actorStats!.enemy!.Life).toBe(500);
+    expect(original.skillNameAliases).toEqual(['Spark']);
+    expect(original.skillTypes!.Spell).toBe(true);
+    expect(previous.actorConditions!.player!.FullLife).toBe(true);
+    expect(previous.baseFlags!.hit).toBe(true);
+    expect(merged.monsterTags).not.toBe(previous.monsterTags);
+    expect(merged.items!.Helmet!.explicitLines).not.toBe(previous.items!.Helmet!.explicitLines);
+    expect(merged.items!.Belt!.modifierLines).not.toBe(original.items!.Belt!.modifierLines);
+  });
+
   it('preserves actor and item fields, with defined aura values winning at each level', () => {
     const target = new ModDB();
     const aura = new ModDB();
@@ -93,6 +144,237 @@ describe('Issue #44 — actor context across the aura merge', () => {
     expect(target.override('EnemyChaosResist')).toBe(0);
     expect(target.sum('BASE', 'Damage')).toBe(20);
     expect(aura.getEvalContext().actorStats?.enemy).toEqual({ Armour: 0 });
+  });
+});
+
+describe('Issue #44 — reservation and equipment modifiers', () => {
+  function sparkWithReservation() {
+    const b = ringBuild('poe2_spark', 20);
+    b.config.customMods = '+200 to Spirit';
+    addSkill(b, 'poe2_arcticarmour');
+    return b;
+  }
+
+  it('removes only the local Spirit of Hand of Weeping Black, including precomputed panels', () => {
+    const b = sparkWithReservation();
+    const sceptre = equipUnique(b, 'Hand of Weeping Black');
+    expect(parse('Has No Spirit')).toMatchObject([{ name: 'LocalHasNoSpirit', type: 'FLAG', value: true, localItem: true }]);
+    for (const build of [b, xmlToBuild(buildToPobXml(b))]) {
+      const { defence, db } = defenceWithContext(build);
+      expect(db.override('Spirit')).toBeNull();
+      expect(defence).toMatchObject({ spirit: 300, spiritReserved: 30, spiritUnreserved: 270 });
+    }
+    const panel = { ...sceptre, spiritBase: 150, rawText: 'Spirit: 150',
+      implicits: ['+150 to Spirit'], explicits: ['50% increased Spirit', 'Has No Spirit'] };
+    expect(resolveItemEffectiveStats(panel, 'poe2')).toMatchObject({ globalImplicits: [], globalExplicits: [] });
+    expect(resolveItemEffectiveStats({ ...panel, rawText: undefined }, 'poe2').globalImplicits).toEqual([]);
+    sceptre.explicits = sceptre.explicits.filter(line => line !== 'Has No Spirit');
+    expect(calculateBuild(b).defence).toMatchObject({ spirit: 400, spiritReserved: 30 });
+  });
+
+  it('discounts only Mana Remnants alongside Arctic Armour with The Hollow Mask', () => {
+    const b = sparkWithReservation();
+    addSkill(b, 'poe2_manaremnants');
+    expect(calculateBuild(b).defence.spiritReserved).toBe(60);
+    equipUnique(b, 'The Hollow Mask');
+    expect(calculateBuild(b).defence).toMatchObject({ spiritReserved: 46, spiritReservations: [
+      { gemId: 'poe2_arcticarmour', reserved: 30 }, { gemId: 'poe2_manaremnants', reserved: 16 },
+    ] });
+  });
+
+  it('uses final reserved and unreserved Spirit for The Sands of Time', () => {
+    const b = sparkWithReservation();
+    const sceptre = equipUnique(b, 'The Sands of Time');
+    const { stats, db } = defenceWithContext(b);
+    expect(stats).toMatchObject({ SpiritReserved: 30, SpiritUnreserved: 300 });
+    expect(db.sum('INC', 'Damage', ModFlag.Spell)).toBe(300);
+    expect(db.sum('INC', 'ManaRegen')).toBe(9);
+    const scaled = calculateBuild(b);
+    sceptre.explicits = sceptre.explicits.filter(line => !line.includes('per 10'));
+    const control = calculateBuild(b);
+    expect(scaled.offence.hitDps).toBeCloseTo(control.offence.hitDps * 4, 1);
+    expect(scaled.defence.manaRegen).toBeGreaterThan(control.defence.manaRegen);
+  });
+
+  it('keeps the Spirit deficit visible without turning the spell bonus into a penalty', () => {
+    const b = sparkWithReservation();
+    equipUnique(b, 'The Sands of Time');
+    b.skills.at(-1)!.gems[0]!.spiritReservationOverride = 340;
+    const { stats, db } = defenceWithContext(b);
+    expect(stats).toMatchObject({ SpiritUnreserved: -10, SpiritReserved: 330 });
+    expect(db.sum('INC', 'Damage', ModFlag.Spell)).toBe(0);
+  });
+
+  it('scales Stone of Lazhwar block with current Mana, including zero and the default full pool', () => {
+    const b = ringBuild('poe2_spark');
+    equipUnique(b, 'Stone of Lazhwar');
+    b.items.shield = { id: 'shield', name: 'Shield', baseName: 'Tower Shield', slotType: 'Weapon 2',
+      rarity: 'NORMAL', quality: 0, implicits: [], explicits: [], armourStats: { blockChance: 25 } };
+    b.equipped['Weapon 2'] = 'shield';
+    const { mana, blockChance } = calculateBuild(b).defence;
+    expect(blockChance).toBe(50);
+    const cases: Record<string, number>[] = [{ manaPercent: 20 }, { currentManaPercent: 20 },
+      { currentManaPercentage: 20 }, { currentMana: mana / 5 }, { currentMana: 200, maxMana: 1000 }];
+    for (const rawInputs of cases) {
+      b.config.rawInputs = rawInputs;
+      expect(calculateBuild(b).defence.blockChance).toBe(35);
+    }
+    b.config.rawInputs = { manaPercent: 0 };
+    expect(calculateBuild(b).defence.blockChance).toBe(25);
+  });
+
+  it('counts equipped Charms through slot six for Elevore even with inactive buffs', () => {
+    const b = ringBuild('poe2_spark');
+    equipUnique(b, 'Elevore');
+    const empty = defenceWithContext(b);
+    expect(empty.multipliers.EquippedCharm).toBe(0);
+    for (const slot of ['Charm 1', 'Charm 6'] as const) {
+      b.items[slot] = { id: slot, name: 'Stone Charm', baseName: 'Stone Charm', slotType: slot,
+        rarity: 'NORMAL', quality: 0, implicits: [], explicits: [] };
+      b.equipped[slot] = slot;
+    }
+    b.activeFlaskSlots = { 'Charm 1': true, 'Charm 6': false };
+    const equipped = defenceWithContext(b);
+    expect(equipped.multipliers.EquippedCharm).toBe(2);
+    expect(equipped.db.sum('BASE', 'Life') - empty.db.sum('BASE', 'Life')).toBe(80);
+    expect(equipped.defence.life - empty.defence.life).toBe(84); // 5% campaign increase
+  });
+
+  it('uses distinct active persistent undead types for armour, block and gained damage', () => {
+    const b = ringBuild('poe2_spark');
+    b.config.customMods = ['+200 to Spirit', '+1% Chance to Block per Undead Minion',
+      '+50 to Armour per Undead Minion', 'Gain 5% of Damage as Chaos Damage per Undead Minion'].join('\n');
+    addSkill(b, 'poe2_skeletalwarrior', 3);
+    addSkill(b, 'poe2_skeletalsniper');
+    const active = defenceWithContext(b);
+    expect(active.multipliers.PersistentUndeadMinionTypes).toBe(2);
+    expect(active.defence).toMatchObject({ blockChance: 2, armour: 100 });
+    expect(active.db.sum('BASE', 'DamageGainAsChaos')).toBe(10);
+    b.skills.at(-1)!.enabled = false;
+    expect(calculateBuild(b).defence).toMatchObject({ blockChance: 1, armour: 50 });
+  });
+});
+
+describe('Issue #44 — modifier conditions and resources', () => {
+  const armour = '+38% of Armour also applies to Fire Damage';
+
+  it.each([false, true])('applies conditional Armour to Fire hits with Low Life set to %s', conditionLowLife => {
+    const b = createEmptyBuild('poe2');
+    b.tree.treeVersion = '1_0';
+    b.level = 90;
+    b.config.conditionLowLife = conditionLowLife;
+    const fireHit = (line: string) => {
+      b.config.customMods = `+5000 to Armour\n${line}`;
+      return calculateBuild(b).defence.maxFireHitTaken!;
+    };
+    const baseline = fireHit('');
+    const applied = fireHit(armour);
+    expect(applied).toBeGreaterThan(baseline);
+    expect(fireHit(armour + ' while on Low Life')).toBe(conditionLowLife ? applied : baseline);
+  });
+
+  it('recognizes Armour conditions and rejects unknown or partially matched clauses', () => {
+    for (const condition of ['Stationary', 'Moving', 'Blocking', 'Leeching', 'Channelling', 'on Full Life']) {
+      const db = new ModDB();
+      db.addMods(parse(armour + ' while ' + condition));
+      expect(db.sum('BASE', 'ArmourAppliesToFireDamageTaken')).toBe(0);
+      db.setCondition(condition === 'on Full Life' ? 'FullLife' : condition, true);
+      expect(db.sum('BASE', 'ArmourAppliesToFireDamageTaken')).toBe(38);
+    }
+    expect(parse(armour + ' while unknown')).toEqual([]);
+    expect(parse(armour + ' while unknown while Moving')).toEqual([]);
+  });
+
+  it.each([
+    ['Aggravate Bleeding on Enemies when they Enter your Presence', 'EnemyInPresence'],
+    ['Aggravate Bleeding on targets you Freeze', 'Frozen'],
+    ['Blind Chilled enemies on Hit', 'Chilled'],
+    ['Blind Targets when you Poison them', 'Poisoned'],
+  ])('requires the matching enemy condition for "%s"', (line, condition) => {
+    const db = new ModDB();
+    db.addMods(parse(line));
+    const active = () => line.startsWith('Blind') ? db.sum('BASE', 'BlindChance') === 100 : db.flag('AggravateBleed');
+    db.setCondition(condition, true);
+    expect(active()).toBe(false);
+    db.setEvalContext({ ...db.getEvalContext(), actorConditions: { enemy: { [condition]: true } } });
+    expect(active()).toBe(true);
+  });
+
+  it('requires both a critical strike and an attack to aggravate bleeding', () => {
+    const db = new ModDB();
+    db.addMods(parse('Aggravate Bleeding on targets you Critically Hit with Attacks'));
+    expect(db.flag('AggravateBleed', ModFlag.Attack)).toBe(false);
+    db.setCondition('CriticalStrike', true);
+    expect(db.flag('AggravateBleed', ModFlag.Spell)).toBe(false);
+    expect(db.flag('AggravateBleed', ModFlag.Attack)).toBe(true);
+  });
+
+  it('keeps both Aftershock effects on Slams and checks empowerment separately', () => {
+    const db = new ModDB();
+    db.addMods(parse('Slam Skills you use yourself cause an additional Aftershock'));
+    db.addMods(parse('50% Surpassing chance for Empowered Slams to cause an Aftershock'));
+    db.setCondition('EmpoweredAttack', true);
+    expect(db.sum('BASE', 'AftershockChance')).toBe(0);
+    db.setEvalContext({ ...db.getEvalContext(), skillTypes: { Slam: true } });
+    expect(db.sum('BASE', 'AftershockChance')).toBe(150);
+    db.setCondition('EmpoweredAttack', false);
+    expect(db.sum('BASE', 'AftershockChance')).toBe(100);
+  });
+
+  it('prevents extra deflected damage only with a Magic Barrier', () => {
+    const b = createEmptyBuild('poe2');
+    b.tree.treeVersion = '1_0';
+    b.level = 90;
+    b.config.customMods = ['+10000 to Evasion Rating', 'Gain Deflection Rating equal to 100% of Evasion Rating',
+      'Prevent +7% of Damage from Deflected Hits while you have a Magic Barrier'].join('\n');
+    const before = defenceWithContext(b);
+    b.config.rawInputs = { conditionHasMagicBarrier: true };
+    const after = defenceWithContext(b);
+    expect(before.db.sum('BASE', 'DeflectDamagePrevented')).toBe(0);
+    expect(after.db.sum('BASE', 'DeflectDamagePrevented')).toBe(7);
+    expect(after.defence.effectiveHitPool).toBeGreaterThan(before.defence.effectiveHitPool);
+  });
+
+  it('keeps Life and Mana flask charges separate when consuming a corpse', () => {
+    const db = new ModDB();
+    db.addMods(parse('Gain 3 Life Flask Charges when you Consume a Corpse'));
+    expect(db.sum('BASE', 'ManaFlaskChargesOnConsumeCorpse')).toBe(0);
+    db.addMods(parse('Gain 4 Mana Flask Charges when you Consume a Corpse'));
+    expect(db.sum('BASE', 'LifeFlaskChargesOnConsumeCorpse')).toBe(3);
+    expect(db.sum('BASE', 'ManaFlaskChargesOnConsumeCorpse')).toBe(4);
+  });
+
+  it.each(['Life', 'Mana', 'Energy Shield'])('treats blocked damage recoup as 100%% for %s', pool => {
+    const mods = parse(`Damage Blocked is Recouped as ${pool}`);
+    expect(mods).toMatchObject([{ name: `BlockedDamageRecoupedAs${pool.replace(' ', '')}`, type: 'BASE', value: 100 }]);
+    expect(mods).toEqual(parse(`100% of damage Blocked is Recouped as ${pool}`));
+  });
+});
+
+describe('Issue #44 — unique wand grants', () => {
+  it.each([
+    ['Grasp of Undeath', ['Mana Drain', 'Raise Husk']],
+    ['Shattered Moon', ["Arohongui's Bloodmoon", 'Bloodmoon Crystals']],
+  ] as const)('replaces the base spell on %s before and after XML export', (name, expected) => {
+    const b = createEmptyBuild('poe2');
+    equipUnique(b, name);
+    for (const build of [b, xmlToBuild(buildToPobXml(b))]) {
+      expect(discoverGrantedSkills(build).map(grant => grant.skillNameRaw)).toEqual(expected);
+    }
+  });
+
+  it('only replaces a wand base skill for an active unique grant', () => {
+    const b = createEmptyBuild('poe2');
+    const wand = equipUnique(b, 'Grasp of Undeath');
+    const skills = () => discoverGrantedSkills(b).map(grant => grant.skillNameRaw);
+    wand.implicits = [];
+    wand.explicits = ['{variant:2}Grants Skill: Level 10 Raise Husk'];
+    wand.selectedVariant = 1;
+    expect(skills()).toEqual(['Galvanic Field']);
+    wand.selectedVariant = 2;
+    expect(skills()).toEqual(['Raise Husk']);
+    wand.rarity = 'RARE';
+    expect(skills()).toEqual(['Raise Husk', 'Galvanic Field']);
   });
 });
 
@@ -162,6 +444,48 @@ describe('Issue #44 — Original Sin', () => {
 });
 
 describe('Issue #44 — Molten Tenet', () => {
+  it('recoups the prevented part of the incoming Fire hit independently of single-hit survival', () => {
+    const b = xmlToBuild(moltenTenet.xml);
+    b.config.rawInputs = { enemyDistance: 20, enemyPhysicalDamage: 1000, enemyFireDamage: 1000,
+      enemyLightningDamage: 0, enemyColdDamage: 0, enemyChaosDamage: 0, enemyCritChance: 0 };
+    const { defence, stats } = defenceWithContext(b);
+    expect(defence).toMatchObject({ armour: 5160, fireResist: -12, maxFireHitTaken: 1272 });
+    expect(stats).toMatchObject({ PhysicalEnemyDamage: 1000, FireEnemyDamage: 1100,
+      FireDamagePreventedLifeRecoupPct: 10, LifeRecoupRecoveryPct: 0, DamagePreventedManaRecoupPerHit: 0 });
+    // 15% Armour mitigation and -12% Fire resistance leave 1,047.2 of 1,100 Fire.
+    expect(stats.FireDamagePreventedLifeRecoupPerHit).toBeCloseTo(5.28, 6);
+    expect(stats.DamagePreventedLifeRecoupPerHit).toBeCloseTo(5.28, 6);
+    const belt = b.items[b.equipped.Belt!]!;
+    belt.explicits = belt.explicits.filter(line => !line.includes('Recouped as Life'));
+    const control = defenceWithContext(b);
+    expect(control.defence.maxFireHitTaken).toBe(moltenTenet.oracle.FireMaximumHitTaken);
+    expect(control.stats).toMatchObject({ FireDamagePreventedLifeRecoupPct: 0,
+      FireDamagePreventedLifeRecoupPerHit: 0, DamagePreventedLifeRecoupPerHit: 0 });
+  });
+
+  it('uses post-shift damage, sums elemental and typed recoup and scales each pool once', () => {
+    const b = createEmptyBuild('poe2');
+    b.tree.treeVersion = '1_0';
+    b.level = 90;
+    b.config.rawInputs = { enemyPhysicalDamage: 1000, enemyFireDamage: 0, enemyLightningDamage: 100,
+      enemyColdDamage: 100, enemyChaosDamage: 200, enemyCritChance: 0 };
+    b.config.customMods = ['+100% to all Elemental Resistances', '+50% to Chaos Resistance',
+      '50% of Physical Damage taken as Fire Damage', '20% of Elemental Damage prevented Recouped as Mana',
+      '10% of Fire Damage prevented Recouped as Mana', '10% of Physical Damage prevented Recouped as Life',
+      '10% of Chaos Damage prevented Recouped as Life', '10% of Lightning Damage prevented Recouped as Energy Shield',
+    ].join('\n');
+    const setup = runCalcSetup(b);
+    setup.db.addMod({ name: 'RecoupRecoveryAmount', type: 'INC', value: 20, flags: 0, keywordFlags: 0, source: 'Test' });
+    runCalcDefence(b, setup);
+    expect(setup.db.getEvalContext().stats).toMatchObject({
+      PhysicalDamagePreventedLifeRecoupPerHit: 0, ChaosDamagePreventedLifeRecoupPerHit: 12,
+      DamagePreventedLifeRecoupPerHit: 12, FireDamagePreventedManaRecoupPct: 30,
+      FireDamagePreventedManaRecoupPerHit: 90, ColdDamagePreventedManaRecoupPerHit: 12,
+      LightningDamagePreventedManaRecoupPerHit: 12, DamagePreventedManaRecoupPerHit: 114,
+      DamagePreventedEnergyShieldRecoupPerHit: 6,
+    });
+  });
+
   it('applies all six modifiers to their intended actors on a physical attack', () => {
     const b = xmlToBuild(moltenTenet.xml);
     b.config.rawInputs!.enemyDistance = 20;

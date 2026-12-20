@@ -276,7 +276,10 @@ export function discoverGrantedSkills(
       // Innate base skills survive replaced/corrupted implicits and may be absent in legacy imports.
       // Process the item's own lines first so their explicit skill levels win deduplication.
       const base = getBaseItemStats(item.baseName, 0, 'poe2');
-      const baseImplicit = base?.implicit;
+      // A unique wand's own granted skills replace the base wand spell.
+      const replacesWandSkill = base?.itemType === 'Wand' && item.rarity === 'UNIQUE' &&
+        lines.some(line => /^Grants\s+/i.test(cleanLine(line)) && parseGrantedSkillLine(line));
+      const baseImplicit = replacesWandSkill ? undefined : base?.implicit;
       const equipmentSkills = base?.itemType === 'Shield' ? ['Parry', 'Raise Shield']
         : base?.itemType === 'Trap' ? ['Shrapnel Trap']
         : base?.itemType === 'Spear' ? ['Spear Throw']

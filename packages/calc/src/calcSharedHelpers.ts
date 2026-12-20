@@ -520,16 +520,20 @@ export function resolveGemLevelEntry(def: GemDefinition, level: number) {
 }
 
 // Context records can be nested by actor or item slot. Keep the other actor
-// fields when an aura supplies only part of a record. Arrays are whole values.
+// fields when an aura supplies only part of a record. Copy even one-sided
+// branches, replacing arrays as a whole. Some ModDB records are live proxies.
 function mergeContextFields<T extends object>(dst: T, src: T): T {
-  const merged = { ...dst };
-  for (const key of Object.keys(src) as (keyof T)[]) {
-    const next = src[key];
-    if (next === undefined) continue;
+  const merged = { ...dst, ...src };
+  for (const key of Object.keys(merged) as (keyof T)[]) {
     const previous = dst[key];
-    merged[key] = previous && next && typeof previous === 'object' && typeof next === 'object' && !Array.isArray(next)
-      ? mergeContextFields(previous, next)
-      : next;
+    const next = src[key] === undefined ? previous : src[key];
+    if (Array.isArray(next)) {
+      merged[key] = structuredClone(next);
+    } else if (next && typeof next === 'object') {
+      merged[key] = mergeContextFields(previous && typeof previous === 'object' ? previous : next, next);
+    } else {
+      merged[key] = next;
+    }
   }
   return merged;
 }

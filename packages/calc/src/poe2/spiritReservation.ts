@@ -196,6 +196,8 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
       const def = getGemById('poe2', effectiveGemId) ?? getGemById('poe2', gem.gemId);
       if (!def || def.category !== 'active') continue;
       const types = new Set(def.skillTypes ?? []);
+      // The gem catalog encodes Remnant skills as GeneratesRemnants and a remnant tag.
+      if (types.has('GeneratesRemnants') || def.tags.includes('remnant')) types.add('Remnant');
       const totem = types.has('SummonsTotem') && (db.flag('AncestralBond') || db.sum('BASE', 'TotemSpiritReservation') > 0);
       const isCompanionGem = types.has('Companion') || def.id === 'poe2_tamebeast' || def.id === 'poe2_summonbeast';
       const isSpectreGem = def.id === 'poe2_summonspectre' || def.id === 'poe2_bindspectre' || /spectre/i.test(def.id);

@@ -1422,6 +1422,10 @@ export function resolveItemEffectiveStats(
   const hasPrecomputedSpiritHeader = Boolean(
     item.rawText && /^(?:Spirit|精魂)\s*[:：]\s*\+?\d+/im.test(item.rawText),
   );
+  // A local "Has No Spirit" also suppresses a saved panel or pre-baked flat implicit.
+  const noSpirit = hasInherentSpiritBase && [...effectiveImplicits, ...effectiveExplicits].some((line) =>
+    /^Has No Spirit$/i.test(normalizeStatLineToEn(line.replace(/\{[^}]*\}/g, '').trim())),
+  );
   const hasImplicitFlatSpirit = effectiveImplicits.some((l) =>
     /^\+\d+\s+to\s+Spirit$/i.test(normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim())),
   );
@@ -1432,19 +1436,20 @@ export function resolveItemEffectiveStats(
     hasInherentSpiritBase && (Boolean(item.rawText) || !hasImplicitFlatSpirit);
   const isLocalSceptreSpiritLine = (l: string): boolean => {
     const clean = normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim());
+    if (/^Has No Spirit$/i.test(clean)) return true;
     if (/^\d+%\s+(?:increased|reduced)\s+Spirit$/i.test(clean)) return true;
-    if (injectSceptreBaseSpirit && /^\+\d+\s+to\s+Spirit$/i.test(clean)) return true;
+    if ((noSpirit || injectSceptreBaseSpirit) && /^\+\d+\s+to\s+Spirit$/i.test(clean)) return true;
     return false;
   };
   // Only items with an inherent Spirit base (Sceptres / `item.spiritBase`) have local Spirit;
   // never strip global `% increased Spirit` from non-Sceptre items!
   const stripLocalSpirit = (lines: readonly string[]): string[] =>
-    hasInherentSpiritBase && (hasPrecomputedSpiritHeader || injectSceptreBaseSpirit)
+    hasInherentSpiritBase && (noSpirit || hasPrecomputedSpiritHeader || injectSceptreBaseSpirit)
       ? lines.filter((l) => !isLocalSceptreSpiritLine(l))
       : [...lines];
 
   const extraSceptreImplicits: string[] = [];
-  if (injectSceptreBaseSpirit) {
+  if (injectSceptreBaseSpirit && !noSpirit) {
     let localFlatSpirit = 0;
     let localSpiritInc = 0;
     const spiritHeaderMatch = item.rawText?.match(/^(?:Spirit|精魂)\s*[:：]\s*\+?(\d+)/im);

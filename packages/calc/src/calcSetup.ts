@@ -31,7 +31,7 @@ import {
   resolvePoe2SkillGroupSourceWeaponSet,
 } from './auraAndBuffRuntime.js';
 import { applyPoolZeroingAndKeystoneRules, evaluateAurasAndWatchersEye } from './clusterAndReservation.js';
-import { type SpecialUniqueGearResult } from './equipmentAndFlasks.js';
+import { collectEquippedPoe2Charms, type SpecialUniqueGearResult } from './equipmentAndFlasks.js';
 import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import { countPoe2EquipmentAugments } from './localItem.js';
 import { ModDB, evaluateAttributesTwoPass } from './modDb.js';
@@ -1187,6 +1187,7 @@ export function runCalcSetup(build: Build): CalcSetupResult {
     );
     db.setMultiplier('IdolsInEquipment', activeAugments.idols);
     db.setMultiplier('NonIdolAugmentsInEquipment', activeAugments.nonIdols);
+    db.setMultiplier('EquippedCharm', collectEquippedPoe2Charms(build).length);
   }
   // Elemental Relics use monster-level aura gems, capped at minion level 85.
   // Their auras originate from the minion, so the player's outgoing aura effect does not apply.
