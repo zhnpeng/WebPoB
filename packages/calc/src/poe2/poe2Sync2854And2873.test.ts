@@ -1,12 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { KeywordFlag, ModFlag, type Item } from '@webpob/core';
+import { buildToPobXml, formatItemToPobText, parseItemText, xmlToBuild } from '@webpob/codec';
 import { createEmptyBuild, instantiateUniqueItem, registerGemsData, type CompactUniqueEntry } from '@webpob/data';
 import { discoverGrantedSkills } from '../grantedSkills.js';
 import { ModDB } from '../modDb.js';
 import { parseModLine } from '../modParser.js';
 import { applyPoolConversionsAndKeystones, evaluatePreStatBuildEnablingUniques } from '../uniqueMechanicsRuntime.js';
 import { evaluatePoe2Guard } from './poe2GuardAndFlasks.js';
+import { countAffinityTags } from './poe2Sync2854Affinity.js';
 
 const read = (name: string) => JSON.parse(readFileSync(new URL('../../../../apps/web/public/data/' + name, import.meta.url), 'utf8'));
 const uniques: CompactUniqueEntry[] = read('poe2-uniques.json').uniques;
@@ -28,6 +30,23 @@ describe('PoE 2 1.0 unique grants and Bloodmarked modifiers', () => {
     build.equipped[name === 'Thunderstep' ? 'Boots' : 'Weapon 1'] = item.id;
     const grants = discoverGrantedSkills(build);
     for (const id of ids) expect(grants.find(g => g.skillIdAttr === id)?.gem?.id).toMatch(/^poe2_/);
+  });
+
+  it('counts catalyst-scaled equipment once per Affinity tag through text and XML sharing', () => {
+    const tags = ['cold_resistance', 'elemental_resistance', 'elemental', 'cold', 'resistance'];
+    const item = parseItemText([
+      'Rarity: RARE', 'Beast Spiral', 'Gold Ring', "Catalyst: Tul's", 'CatalystQuality: 20',
+      'Implicits: 0', '{tags:' + tags.join(',') + '}+39% to Cold Resistance',
+    ].join('\n'), 'ring', 'poe2')!;
+    const build = createEmptyBuild('poe2');
+    build.items[item.id] = item;
+    build.equipped['Ring 1'] = item.id;
+    const copy = parseItemText(formatItemToPobText(item, 'poe2'), 'copy', 'poe2')!;
+    const shared = Object.values(xmlToBuild(buildToPobXml(build)).items)[0]!;
+    for (const ring of [item, copy, shared]) {
+      expect(ring.explicits).toEqual(['+46% to Cold Resistance']);
+      expect(countAffinityTags([ring])).toEqual(new Map(tags.map(tag => [tag, 1])));
+    }
   });
 
   it('counts distinct active equipped affixes, excluding enchants and inactive variants', () => {

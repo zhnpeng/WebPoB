@@ -30,7 +30,7 @@ import {
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toSimplifiedZh, UNSCALABLE_VALUE_SUFFIX } from '@webpob/i18n';
 import { buildItemViaCanonicalPipeline } from './canonicalItemBuilder.js';
 import { parseMasteryEffectsAttr } from './pobXmlHelpers.js';
-import { parseCatalystQualityProperty } from './itemParser.js';
+import { getCatalystTags, parseCatalystQualityProperty } from './itemParser.js';
 import {
   inferClassAndAscendancyFromNodes,
   isDisconnectedWrongStartNode,
@@ -542,12 +542,72 @@ function resolveSlot(raw: GggRawItem): EquipmentSlotId | undefined {
   return INVENTORY_TO_SLOT[inv];
 }
 
-// GGG's stats are unscaled. Never combine a partially reconstructed item
-// with scaled descriptions, or Catalyst quality would be applied twice.
-function resolvePoe2AffixIds(groups: unknown): BucketedGggMods | undefined {
+const AFFIX_RANGE = /\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)/g;
+
+// Compact mod tables contain display ranges, not the stat_descriptions
+// transformations. Keep the units and precision of PoB2's StatDescriber.
+function displayAffixValue(key: string, raw: unknown, line: string): number | undefined {
+  if (typeof raw !== 'number' && (typeof raw !== 'string' || !raw.trim())) return;
+  let value = Number(raw);
+  if (!Number.isFinite(value)) return;
+  if (key.includes('_per_minute') && /per second/i.test(line)) {
+    value = key.startsWith('generate_x_charges_') ? Math.round(value * 100 / 60) / 100 : Math.floor(value / 6) / 10;
+  } else if (/(?:^|_)(?:ms|milliseconds)(?:_|$)/.test(key) && /seconds?/i.test(line)) {
+    value /= 1000;
+  } else if (key.includes('permyriad') || /^(?:local|additional_base)_critical_strike_chance$/.test(key)) {
+    value /= 100;
+  }
+  if (value < 0 && /\b(?:reduced|less|slower)\b/i.test(line)) value = -value;
+  return value;
+}
+
+// The order of keys in a GGG stats object is unrelated to display order.
+function matchesAffixStat(key: string, line: string, index: number): boolean {
+  if (/\bAdds\b.*\bto\b/i.test(line)) return key.includes(index === 0 ? 'minimum' : 'maximum');
+  if (key.includes('permyriad')) return /^Leech /i.test(line);
+  if (key.includes('%') !== line.includes('%')) return false;
+  const stat = key.replace('physical_damage_reduction_rating', 'armour');
+  const terms = new Set(line.toLowerCase().match(/[a-z]+/g));
+  return stat.split('_').some(term => terms.has(term) && !/^(?:to|of|and|on|damage|rating|increased|maximum)$/.test(term));
+}
+
+function rollAffixLines(templates: string[], stats: unknown): (string | undefined)[] {
+  const entries = isRecord(stats) || Array.isArray(stats) ? Object.entries(stats) : [];
+  const positional = Array.isArray(stats) || (entries.length === 1 && templates.join('\n').match(AFFIX_RANGE)?.length === 1);
+  return templates.map(line => {
+    let index = 0;
+    let valid = true;
+    const rolled = line.replace(AFFIX_RANGE, (range, low, high) => {
+      const candidates = positional ? entries.slice(0, 1) : entries.filter(([key]) => matchesAffixStat(key, line, index));
+      index++;
+      const stat = candidates.length === 1 ? candidates[0] : undefined;
+      if (stat) {
+        entries.splice(entries.indexOf(stat), 1);
+        const value = displayAffixValue(stat[0], stat[1], line);
+        if (value !== undefined && value >= Math.min(low, high) && value <= Math.max(low, high)) return String(value);
+      }
+      valid = false;
+      return range;
+    });
+    return valid ? rolled : undefined;
+  });
+}
+
+function affixShape(line: string): string {
+  return line.replace(/\{[^}]+\}/g, '').replace(AFFIX_RANGE, '0').replace(/\d+(?:\.\d+)?/g, '#').trim().toLowerCase();
+}
+
+interface AffixLine {
+  template: string;
+  rolled?: string;
+  tags: readonly string[];
+}
+
+function resolvePoe2AffixIds(
+  groups: unknown, descriptions: BucketedGggMods, catalystTags?: readonly string[],
+): void {
   if (!isRecord(groups)) return;
-  const out = createEmptyBucketedMods();
-  let resolved = false;
+  const buckets = new Map<ModBucketKey, AffixLine[]>();
   for (const [group, entries] of Object.entries(groups)) {
     if (!Array.isArray(entries)) return;
     for (const entry of entries) {
@@ -557,13 +617,6 @@ function resolvePoe2AffixIds(groups: unknown): BucketedGggMods | undefined {
       const family = getCraftModsForGame('poe2').find(f => f.tiers.some(t => t.id === id));
       const tier = family?.tiers.find(t => t.id === id);
       const stats = entry.stats ?? entry.values;
-      const values = isRecord(stats) || Array.isArray(stats) ? Object.entries(stats) : [];
-      // Do not rely on JSON key order for independently rolled added damage.
-      const low = values.findIndex(([key]) => key.includes('minimum'));
-      const high = values.findIndex(([key]) => key.includes('maximum'));
-      if (low > high && high >= 0) [values[low], values[high]] = [values[high]!, values[low]!];
-      const rolls = values.map(([, value]) => Number(value));
-      if (!rolls.every(Number.isFinite)) return;
       const implicit = getImplicitModById('poe2', id);
       let template = mod?.s.join('\n') ?? tier?.template ?? implicit?.template;
       const tags = mod?.tags?.length ? mod.tags : family?.modTags ?? implicit?.tags ?? [];
@@ -574,18 +627,42 @@ function resolvePoe2AffixIds(groups: unknown): BucketedGggMods | undefined {
         if (notable) template = 'Allocates ' + notable.name.en;
       }
       if (!template) return;
-      let index = 0;
-      const rolled = template.replace(/\(-?\d+(?:\.\d+)?--?\d+(?:\.\d+)?\)/g, () => String(rolls[index++]));
-      if (index > rolls.length) return;
+      const templates = template.split('\n');
+      const rolled = rollAffixLines(templates, stats);
       const bucket = tier?.fractured ? 'fracturedMods' :
         /^(?:implicit|enchant|rune|crafted|fractured|desecrated|mutated)$/.test(group)
           ? group + 'Mods' as ModBucketKey : 'explicitMods';
-      const prefix = tags.length ? '{tags:' + tags.join(',') + '}' : '';
-      for (const line of rolled.split('\n')) out[bucket].push(prefix + line);
-      resolved = true;
+      const lines = buckets.get(bucket) ?? [];
+      templates.forEach((template, i) => lines.push({ template, rolled: rolled[i], tags }));
+      buckets.set(bucket, lines);
     }
   }
-  return resolved ? out : undefined;
+
+  // GGG descriptions already include quality. Only attach tags to unambiguous
+  // matches, preserving the supplied text even for missing or unfamiliar stats.
+  for (const [bucket, lines] of buckets) {
+    const supplied = descriptions[bucket];
+    const remaining = [...lines];
+    const tagged = supplied.map(line => {
+      const shape = affixShape(line);
+      const matches = remaining.filter(candidate => affixShape(candidate.template) === shape);
+      const exact = matches.filter(candidate => candidate.rolled === line);
+      const match = matches.length === 1 ? matches[0] : exact.length === 1 ? exact[0] : undefined;
+      if (!match) return line;
+      remaining.splice(remaining.indexOf(match), 1);
+      const { tags } = match;
+      const fixed = tags.some(tag => catalystTags?.includes(tag)) ? '{unscalable}' : '';
+      return tags.length ? fixed + '{tags:' + tags.join(',') + '}' + line : line;
+    });
+    // ImportTab.canBuildModLinesFromIds checks coverage. Even equal counts
+    // can mask a missing description, so require a match for every line.
+    if (lines.length - remaining.length === supplied.length) {
+      for (const { rolled, tags } of remaining) {
+        if (rolled) tagged.push((tags.length ? '{tags:' + tags.join(',') + '}' : '') + rolled);
+      }
+    }
+    descriptions[bucket] = tagged;
+  }
 }
 
 function convertRawItem(
@@ -625,12 +702,7 @@ function convertRawItem(
   collectFlaggedMods(raw.crucibleMods, 'explicitMods', mods, game);
   collectFlaggedMods(raw.craftedMods, 'craftedMods', mods, game);
   if (game === 'poe2') {
-    const fromIds = resolvePoe2AffixIds(raw.mods);
-    if (fromIds) {
-      for (const key of Object.keys(fromIds) as (keyof BucketedGggMods)[]) {
-        if (key !== 'corrupted' && fromIds[key].length) mods[key] = fromIds[key];
-      }
-    }
+    resolvePoe2AffixIds(raw.mods, mods, getCatalystTags(game, catalystProps?.catalyst, catalystProps?.catalystQuality));
   }
 
   // Extract socketed Runes / Soul Cores / Idols and equipment-socketed Jewels

@@ -247,6 +247,95 @@ export function canonicalizePoe2Catalyst(raw: string): string {
   return POE2_CATALYST_CANONICAL_MAP[key] ?? trimmed;
 }
 
+export function getCatalystTags(game: GameId, catalyst?: string, catalystQuality?: number): readonly string[] | undefined {
+  if (!catalyst || !catalystQuality || catalystQuality <= 0) return;
+  const POE1_CATALYST_TAG_GROUPS: Readonly<Record<string, readonly string[]>> = {
+    'physical and chaos damage': ['physical_damage', 'chaos_damage', 'physical', 'chaos'],
+    'elemental damage': ['jewellery_elemental', 'elemental_damage', 'elemental'],
+    'defences': ['jewellery_defense', 'defences', 'armour', 'evasion', 'energyshield'],
+    'resistances': ['jewellery_resistance', 'elemental_resistance', 'chaos_resistance', 'resistance'],
+    'attributes': ['jewellery_attribute', 'attribute'],
+    'lightning damage': ['lightning_damage', 'lightning'],
+    'fire damage': ['fire_damage', 'fire'],
+    'cold damage': ['cold_damage', 'cold'],
+    'chaos damage': ['chaos_damage', 'chaos'],
+    'physical damage': ['physical_damage', 'physical'],
+    abrasive: ['attack'],
+    attack: ['attack'],
+    accelerating: ['speed'],
+    speed: ['speed'],
+    dextral: ['suffix'],
+    suffix: ['suffix'],
+    fertile: ['resource', 'life', 'mana'],
+    'life and mana': ['resource', 'life', 'mana'],
+    imbued: ['caster'],
+    caster: ['caster'],
+    intrinsic: ['jewellery_attribute', 'attribute'],
+    attribute: ['jewellery_attribute', 'attribute'],
+    noxious: ['physical_damage', 'chaos_damage', 'physical', 'chaos'],
+    'physical and chaos': ['physical_damage', 'chaos_damage', 'physical', 'chaos'],
+    prismatic: ['jewellery_resistance', 'elemental_resistance', 'chaos_resistance', 'resistance'],
+    resistance: ['jewellery_resistance', 'elemental_resistance', 'chaos_resistance', 'resistance'],
+    sinistral: ['prefix'],
+    prefix: ['prefix'],
+    tempering: ['jewellery_defense', 'defences', 'armour', 'evasion', 'energyshield'],
+    defence: ['jewellery_defense', 'defences', 'armour', 'evasion', 'energyshield'],
+    turbulent: ['jewellery_elemental', 'elemental_damage', 'elemental'],
+    elemental: ['jewellery_elemental', 'elemental_damage', 'elemental'],
+    unstable: ['critical'],
+    critical: ['critical'],
+  };
+  const POE2_CATALYST_TAG_GROUPS: Readonly<Record<string, readonly string[]>> = {
+    'physical and chaos damage': ['physical_damage', 'chaos_damage', 'physical', 'chaos'],
+    'elemental damage': ['jewellery_elemental', 'elemental_damage', 'elemental'],
+    'defences': ['jewellery_defense', 'defences', 'armour', 'evasion', 'energyshield'],
+    'resistances': ['jewellery_resistance', 'elemental_resistance', 'chaos_resistance', 'resistance'],
+    'attributes': ['jewellery_attribute', 'attribute'],
+    'lightning damage': ['lightning_damage', 'lightning'],
+    'fire damage': ['fire_damage', 'fire'],
+    'cold damage': ['cold_damage', 'cold'],
+    'chaos damage': ['chaos_damage', 'chaos'],
+    'physical damage': ['physical_damage', 'physical'],
+    flesh: ['life'],
+    life: ['life'],
+    neural: ['mana'],
+    mana: ['mana'],
+    carapace: ['defences', 'armour', 'evasion', 'energyshield'],
+    defence: ['defences', 'armour', 'evasion', 'energyshield'],
+    "uul-netol's": ['physical'],
+    'uul-netol': ['physical'],
+    physical: ['physical'],
+    "xoph's": ['fire'],
+    xoph: ['fire'],
+    fire: ['fire'],
+    "tul's": ['cold'],
+    tul: ['cold'],
+    cold: ['cold'],
+    "esh's": ['lightning'],
+    esh: ['lightning'],
+    lightning: ['lightning'],
+    "chayula's": ['chaos'],
+    chayula: ['chaos'],
+    chaos: ['chaos'],
+    reaver: ['attack'],
+    attack: ['attack'],
+    sibilant: ['caster'],
+    caster: ['caster'],
+    skittering: ['speed'],
+    speed: ['speed'],
+    adaptive: ['attribute'],
+    attribute: ['attribute'],
+    necrotic: ['minion'],
+    minion: ['minion'],
+    sinistral: ['prefix'],
+    prefix: ['prefix'],
+    dextral: ['suffix'],
+    suffix: ['suffix'],
+  };
+  const key = catalyst.trim().toLowerCase().replace(/\s*modifiers\s*$/i, '');
+  return (game === 'poe2' ? POE2_CATALYST_TAG_GROUPS : POE1_CATALYST_TAG_GROUPS)[key];
+}
+
 /** Shared clipboard/API catalyst property decoder; ordinary quality is deliberately excluded. */
 export function parseCatalystQualityProperty(
   name: string,
@@ -1220,96 +1309,7 @@ export function parseItemText(
   let runeImplicitsCount = 0;
   const isRuneLine = (rawLine: string): boolean => /\{rune\}|[（(](?:rune|符文)[）)]/i.test(rawLine);
 
-  const POE1_CATALYST_TAG_GROUPS: Readonly<Record<string, readonly string[]>> = {
-    'physical and chaos damage': ['physical_damage', 'chaos_damage', 'physical', 'chaos'],
-    'elemental damage': ['jewellery_elemental', 'elemental_damage', 'elemental'],
-    'defences': ['jewellery_defense', 'defences', 'armour', 'evasion', 'energyshield'],
-    'resistances': ['jewellery_resistance', 'elemental_resistance', 'chaos_resistance', 'resistance'],
-    'attributes': ['jewellery_attribute', 'attribute'],
-    'lightning damage': ['lightning_damage', 'lightning'],
-    'fire damage': ['fire_damage', 'fire'],
-    'cold damage': ['cold_damage', 'cold'],
-    'chaos damage': ['chaos_damage', 'chaos'],
-    'physical damage': ['physical_damage', 'physical'],
-    abrasive: ['attack'],
-    attack: ['attack'],
-    accelerating: ['speed'],
-    speed: ['speed'],
-    dextral: ['suffix'],
-    suffix: ['suffix'],
-    fertile: ['resource', 'life', 'mana'],
-    'life and mana': ['resource', 'life', 'mana'],
-    imbued: ['caster'],
-    caster: ['caster'],
-    intrinsic: ['jewellery_attribute', 'attribute'],
-    attribute: ['jewellery_attribute', 'attribute'],
-    noxious: ['physical_damage', 'chaos_damage', 'physical', 'chaos'],
-    'physical and chaos': ['physical_damage', 'chaos_damage', 'physical', 'chaos'],
-    prismatic: ['jewellery_resistance', 'elemental_resistance', 'chaos_resistance', 'resistance'],
-    resistance: ['jewellery_resistance', 'elemental_resistance', 'chaos_resistance', 'resistance'],
-    sinistral: ['prefix'],
-    prefix: ['prefix'],
-    tempering: ['jewellery_defense', 'defences', 'armour', 'evasion', 'energyshield'],
-    defence: ['jewellery_defense', 'defences', 'armour', 'evasion', 'energyshield'],
-    turbulent: ['jewellery_elemental', 'elemental_damage', 'elemental'],
-    elemental: ['jewellery_elemental', 'elemental_damage', 'elemental'],
-    unstable: ['critical'],
-    critical: ['critical'],
-  };
-  const POE2_CATALYST_TAG_GROUPS: Readonly<Record<string, readonly string[]>> = {
-    'physical and chaos damage': ['physical_damage', 'chaos_damage', 'physical', 'chaos'],
-    'elemental damage': ['jewellery_elemental', 'elemental_damage', 'elemental'],
-    'defences': ['jewellery_defense', 'defences', 'armour', 'evasion', 'energyshield'],
-    'resistances': ['jewellery_resistance', 'elemental_resistance', 'chaos_resistance', 'resistance'],
-    'attributes': ['jewellery_attribute', 'attribute'],
-    'lightning damage': ['lightning_damage', 'lightning'],
-    'fire damage': ['fire_damage', 'fire'],
-    'cold damage': ['cold_damage', 'cold'],
-    'chaos damage': ['chaos_damage', 'chaos'],
-    'physical damage': ['physical_damage', 'physical'],
-    flesh: ['life'],
-    life: ['life'],
-    neural: ['mana'],
-    mana: ['mana'],
-    carapace: ['defences', 'armour', 'evasion', 'energyshield'],
-    defence: ['defences', 'armour', 'evasion', 'energyshield'],
-    "uul-netol's": ['physical'],
-    'uul-netol': ['physical'],
-    physical: ['physical'],
-    "xoph's": ['fire'],
-    xoph: ['fire'],
-    fire: ['fire'],
-    "tul's": ['cold'],
-    tul: ['cold'],
-    cold: ['cold'],
-    "esh's": ['lightning'],
-    esh: ['lightning'],
-    lightning: ['lightning'],
-    "chayula's": ['chaos'],
-    chayula: ['chaos'],
-    chaos: ['chaos'],
-    reaver: ['attack'],
-    attack: ['attack'],
-    sibilant: ['caster'],
-    caster: ['caster'],
-    skittering: ['speed'],
-    speed: ['speed'],
-    adaptive: ['attribute'],
-    attribute: ['attribute'],
-    necrotic: ['minion'],
-    minion: ['minion'],
-    sinistral: ['prefix'],
-    prefix: ['prefix'],
-    dextral: ['suffix'],
-    suffix: ['suffix'],
-  };
-  const normCatalystKey = catalyst
-    ? catalyst.trim().toLowerCase().replace(/\s*modifiers\s*$/i, '')
-    : '';
-  const activeCatalystTags =
-    normCatalystKey && catalystQuality && catalystQuality > 0
-      ? (game === 'poe2' ? POE2_CATALYST_TAG_GROUPS : POE1_CATALYST_TAG_GROUPS)[normCatalystKey]
-      : undefined;
+  const activeCatalystTags = getCatalystTags(game, catalyst, catalystQuality);
 
   interface ResolvedModEntry {
     text: string;
@@ -1967,6 +1967,7 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
       : normalizeStatLineToEn(stripped, game);
     return norm.toLowerCase().replace(/\s+/g, ' ').trim();
   };
+  const catalystTags = game === 'poe2' ? getCatalystTags(game, item.catalyst, item.catalystQuality ?? 20) : undefined;
   const modLineTagQueues = new Map<string, string[]>();
   if (Array.isArray(item.modLines)) {
     for (const ml of item.modLines) {
@@ -1978,9 +1979,15 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
       if (ml.crafted) t += '{crafted}';
       if (ml.desecrated) t += '{desecrated}';
       if (ml.mutated) t += '{mutated}';
-      if (ml.unscalable) t += '{unscalable}';
-      // Catalyst values in the flat arrays are already scaled.
-      if (game === 'poe2' && ml.modTags?.length && !item.catalystQuality) t += '{tags:' + ml.modTags.join(',') + '}';
+      // Flat lines contain the final roll. PoB2's getCatalystScalar honors
+      // {unscalable} while retaining the mod tags used by Affinity.
+      const tags = game === 'poe2' && ml.modTags?.length ? '{tags:' + ml.modTags.join(',') + '}' : '';
+      if (ml.modTags?.some(tag => catalystTags?.includes(tag))) {
+        // Keep the source marker immediately before the resolved stat.
+        t = tags + '{unscalable}' + t;
+      } else {
+        t += (ml.unscalable ? '{unscalable}' : '') + tags;
+      }
       const key = modLineTagKey(ml.line);
       const q = modLineTagQueues.get(key) ?? [];
       q.push(t);

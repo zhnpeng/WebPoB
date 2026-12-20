@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { registerCraftMods, registerItemMods } from '@webpob/data';
 import { parseCharacterJsonToBuild, type GggRawItem } from '../characterImporter.js';
 import { formatItemToPobText, parseItemText } from '../itemParser.js';
+import { buildToPobXml, xmlToBuild } from '../pobCode.js';
 
 const read = (name: string) => JSON.parse(readFileSync(new URL('../../../../apps/web/public/data/' + name, import.meta.url), 'utf8'));
 beforeAll(() => {
@@ -11,13 +12,83 @@ beforeAll(() => {
 });
 
 const cold = { id: 'ColdResist7', stats: { 'base_cold_damage_resistance_%': 39 } };
-function importRing(extra: GggRawItem) {
+function importBuild(extra: GggRawItem) {
   const gear = [{ inventoryId: 'Ring', name: 'Beast Spiral', frameType: 2, typeLine: 'Gold Ring', id: 'ring', ilvl: 80, ...extra }];
-  const build = parseCharacterJsonToBuild({ game: 'poe2', itemsJson: { character: { class: 'Warrior', level: 90, equipment: gear } } });
-  return build.items.ggg_ring!;
+  return parseCharacterJsonToBuild({ game: 'poe2', itemsJson: { character: { class: 'Warrior', level: 90, equipment: gear } } });
+}
+function importRing(extra: GggRawItem) {
+  return importBuild(extra).items.ggg_ring!;
 }
 
 describe('PoE 2 character affixes', () => {
+  it.each([false, true])('converts regeneration and keeps partial descriptions with item registry %s', full => {
+    const registry = read('poe2-item-mods.json');
+    registerItemMods(full ? registry : { ...registry, mods: [] });
+    try {
+      const regen = { id: 'LifeRegeneration2', stats: { base_life_regeneration_rate_per_minute: 150 } };
+      const line = '2.5 Life Regeneration per second';
+      for (const explicitMods of [undefined, [line]]) {
+        const belt = importRing({ inventoryId: 'Belt', typeLine: 'Leather Belt', explicitMods, mods: { explicit: [regen] } });
+        expect(belt.explicits).toEqual([line]);
+        expect(belt.modLines?.[0]?.modTags).toContain('flat_life_regen');
+      }
+      const explicitMods = ['+39% to Cold Resistance', '+18 to Strength'];
+      const ring = importRing({ explicitMods, mods: { explicit: [cold] } });
+      expect(ring.explicits).toEqual(explicitMods);
+      expect(ring.modLines?.[0]?.modTags).toContain('cold');
+      expect(ring.modLines?.[1]?.modTags).toBeUndefined();
+    } finally {
+      registerItemMods(registry);
+    }
+  });
+
+  it('uses the displayed roll and attaches tags even with incomplete or ambiguous raw stats', () => {
+    const explicitMods = ['+18 to Strength', '2.8 Life Regeneration per second'];
+    const ring = importRing({ explicitMods, mods: { explicit: [
+      { id: 'LifeRegeneration2', stats: { future_rate: 280, extra: 1 } },
+      { id: 'ColdResist7', stats: {} },
+    ] } });
+    expect(ring.explicits).toEqual(explicitMods);
+    expect(ring.modLines?.[0]?.modTags).toBeUndefined();
+    expect(ring.modLines?.[1]?.modTags).toContain('life');
+  });
+
+  it('converts permyriads, base crit, milliseconds, negative reductions and reversed hybrid rolls', () => {
+    const ring = importRing({ mods: { explicit: [
+      { id: 'LifeLeech1', stats: { base_life_leech_from_physical_attack_damage_permyriad: 550 } },
+      { id: 'LocalCriticalStrikeChance1', stats: { local_critical_strike_chance: 125 } },
+      { id: 'BerserkInfluenceRageLossDelay2', stats: { 'rage_loss_delay_ms_+': 4000 } },
+      { id: 'ReducedBleedDuration1', stats: { 'self_bleed_duration_+%': -38 } },
+      { id: 'LocalBaseArmourAndEvasionRating1', stats: { local_base_evasion_rating: 8, local_base_physical_damage_reduction_rating: 14 } },
+    ] } });
+    expect(ring.explicits).toEqual([
+      'Leech 5.5% of Physical Attack Damage as Life', '+1.25% to Critical Hit Chance',
+      'Inherent Rage loss starts 4 seconds later', '38% reduced Duration of Bleeding on You',
+      '+14 to Armour', '+8 to Evasion Rating',
+    ]);
+  });
+
+  it.each([false, true])('keeps catalyst rolls and tags in text and XML with descriptions %s', supplied => {
+    const line = '+46% to Cold Resistance';
+    const build = importBuild({
+      properties: [{ name: 'Quality (Cold Modifiers)', values: [['+20%', 1]] }],
+      explicitMods: supplied ? [line] : undefined,
+      mods: { explicit: [cold] },
+    });
+    const ring = build.items.ggg_ring!;
+    const text = formatItemToPobText(ring, 'poe2');
+    expect(text).toContain('{tags:');
+    const copy = parseItemText(text, 'copy', 'poe2')!;
+    const shared = Object.values(xmlToBuild(buildToPobXml(build)).items)[0]!;
+    for (const item of [ring, copy, shared]) {
+      expect(item.explicits).toEqual([line]);
+      expect(item.catalystQuality).toBe(20);
+      expect(item.modLines?.[0]?.modTags?.slice().sort()).toEqual([
+        'cold', 'cold_resistance', 'elemental', 'elemental_resistance', 'resistance',
+      ]);
+    }
+  });
+
   it('describes independent affix rolls, flags and tags without preformatted lines', () => {
     const ring = importRing({ mods: {
       implicit: [{ id: 'RingImplicitItemFoundRarityIncrease1', stats: { 'base_item_found_rarity_+%': 15 } }],
