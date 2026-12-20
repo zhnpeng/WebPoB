@@ -10,6 +10,7 @@ import {
 } from '@webpob/data';
 import {
   adviseLiveNextStep,
+  buildRouteDecisionTree,
   applyCraftAction,
   computePoolProbabilities,
   buildCraftDataContext,
@@ -1010,4 +1011,134 @@ it('cleanModPreview strips PoE 2 markup in en and localizes/converts missing zh/
 
   const g2 = groups.find((g) => g.group === 'SynthZhOnlyGroup')!;
   expect(g2.sampleZhTw).toBe('+(10-20) 智慧（測試）');
+});
+
+describe('PoE 2 conditional crafting routes', () => {
+  const base = { baseName: 'Crimson Amulet', itemLevel: 82 };
+  const prefix = (group: string) => ({ group, side: 'P' as const, maxTierRank: 1 });
+  const suffix = (group: string) => ({ group, side: 'S' as const, maxTierRank: 1 });
+  const bones = () => [{ ...ctx.meta.bones[0]!, id: 'Bone', targetGroup: 'accessory' as const, maxItemLevel: 100 }];
+  const rare = (data: CraftDataContext) => createBlankCraftingItem(base.baseName, data, { rarity: 'RARE' });
+
+  it.each(['MAGIC', 'RARE'] as const)('evaluates a bought two-mod %s at its exact policy key', (rarity) => {
+    const data = tinySolverContext([solverMod('A', 'P'), solverMod('B', 'S'), solverMod('C', 'P'), solverMod('D', 'S')]);
+    const startingItem = createBlankCraftingItem(base.baseName, data, { rarity });
+    const fractured = rarity === 'RARE';
+    startingItem.prefixes.push(instantiateRolledMod(data.modById.get('A')!, 'P', () => 0, { isFractured: fractured }));
+    startingItem.suffixes.push(instantiateRolledMod(data.modById.get('B')!, 'S', () => 0));
+    const goal = { ...base, startingItem, targets: [prefix('A'), suffix('B'), prefix('C')], marketFinishedPriceEx: 0.001 };
+    const report = solveCraftingRoutes(goal, data);
+    const white = report.routes.find((r) => r.strategyId === 'optimal_mdp')!;
+    const current = report.routes.find((r) => r.strategyId === 'current_item_start')!;
+    const policy = fractured ? report.routes.find((r) => r.strategyId === 'pre_fractured')!.policy : white.policy;
+    const key = fractured ? 'R:3:0:0:0' : 'M:3:0:0:0';
+    expect(current.expectedCostEx).toBe(policy.stateValueByKey.get(key));
+    expect(report.semiFinishedBreakEvenEx).toBe(Math.max(0, white.expectedCostEx - current.expectedCostEx));
+    expect(report.buyVsCraftAlert?.shouldBuy).toBe(true);
+    expect(buildRouteDecisionTree(current, goal, data).stateKey).toBe(key);
+    expect(adviseLiveNextStep(startingItem, current, goal, data).expectedRemainingCostEx).toBe(current.expectedCostEx);
+    expect(solveCraftingRoutes({ ...goal, startingItem: { ...startingItem, corrupted: true } }, data)
+      .routes.some((r) => r.strategyId === 'current_item_start')).toBe(false);
+  });
+
+  it('unions elemental resistance weights and recognizes any acceptable live tier once', () => {
+    const groups = ['FireResistance', 'ColdResistance', 'LightningResistance'];
+    const data = tinySolverContext([...groups.map((g) => solverMod(g, 'S')), solverMod('Junk', 'S')]);
+    data.meta.modWeights = { FireResistance: 100, ColdResistance: 200, LightningResistance: 300, Junk: 400 };
+    const goal = { ...base, targets: [], flexibleGroups: [{
+      id: 'resist', groups, side: 'S' as const, minCount: 1, maxTierRank: 1,
+      labelEn: 'Any elemental resistance', labelZh: '任意元素抗性', labelZhTw: '任意元素抗性',
+    }] };
+    const route = solveCraftingRoutes(goal, data, cheapPrices({ OrbofAlchemy: 1000 })).routes[0]!;
+    expect(route.policy.targetMeta[0]!.naturalAcceptWeight[0]).toBe(600);
+    expect(route.policy.stateProgressProbByKey.get('N:0:0:0:0')).toBeCloseTo(0.6);
+    for (const group of groups) {
+      const state = rare(data);
+      state.suffixes = [instantiateRolledMod(data.modById.get(group)!, 'S', () => 0, { tierRank: 1 })];
+      expect(adviseLiveNextStep(state, route, goal, data).goalCompleted).toBe(true);
+      state.suffixes[0]!.tierRank = 2;
+      expect(adviseLiveNextStep(state, route, goal, data).goalCompleted).toBe(false);
+    }
+  });
+
+  it('uses a directed Desecration to remove a heavy family from the Exalt denominator', () => {
+    const data = tinySolverContext([solverMod('Goal', 'P'), solverMod('Heavy', 'P'), solverMod('Keep', 'S'),
+      solverMod('Block', 'P', 1, 'desecrated', 'Heavy')]);
+    data.meta.modWeights = { Goal: 1, Heavy: 10000, Keep: 1000 };
+    data.meta.bones = bones();
+    const goal = { ...base, targets: [suffix('Keep'), prefix('Goal')] };
+    const prices = cheapPrices({ Bone: 0.001, OmenofSinistralNecromancy: 0.001, ExaltedOrb: 0.01 });
+    const route = solveCraftingRoutes(goal, data, prices).routes.find((r) => r.strategyId === 'optimal_mdp')!;
+    const key = 'R:1:0:0:0';
+    expect(route.policy.stateActionByKey.get(key)).toMatchObject({ kind: 'desecrate_block', blockerGroup: 'Heavy', omenIds: ['OmenofSinistralNecromancy'] });
+    const blocked = route.policy.transitionsByKey!.get(key)![0]!.key;
+    expect(route.policy.stateActionByKey.get(blocked)?.action).toEqual({ kind: 'currency', id: 'ExaltedOrb' });
+    expect(route.policy.transitionsByKey!.get(blocked)).toEqual([{ key: 'R:3:1:0:1:bP', prob: 1 }]);
+    expect(route.policy.stateValueByKey.get(blocked)).toBeCloseTo(0.01);
+  });
+
+  it('preserves the 4-lock-1 split and the following permanent Breach phase', () => {
+    const data = tinySolverContext([solverMod('Skill', 'S'), solverMod('Life', 'P'), solverMod('Other', 'P'),
+      solverMod('Junk', 'S'), ctx.modById.get('EssenceBreach')!]);
+    data.meta.modWeights = { Skill: 100, Life: 100, Other: 1000, Junk: 1000 };
+    const breach = ctx.essenceById.get('CurrencyCorruptedEssenceBreach')!;
+    data.essences = [breach];
+    data.essenceById = new Map([[breach.id, breach]]);
+    const startingItem = rare(data);
+    startingItem.prefixes.push(instantiateRolledMod(data.modById.get('Other')!, 'P', () => 0, { isDesecrated: true }));
+    const goal = { ...base, startingItem, targets: [suffix('Skill'), prefix('Life')], promoteSkillPlusOneViaBreach: true };
+    const prices = cheapPrices({ FracturingOrb: 0.001, CurrencyCorruptedEssenceBreach: 0.01,
+      ChaosOrb: 0.2, GreaterChaosOrb: 0.2, PerfectChaosOrb: 0.2 });
+    const route = solveCraftingRoutes(goal, data, prices).routes.find((r) => r.strategyId === 'optimal_mdp')!;
+    expect(route.policy.targetMeta[2]?.target.group).toBe('LocalMaximumQuality');
+    expect(route.insights[0]!.zh).toContain('34%');
+    const fractures = [...route.policy.stateActionByKey].filter(([, spec]) => spec.materialsPerAttempt.FracturingOrb);
+    expect(fractures.length).toBeGreaterThan(0);
+    expect(route.policy.stateActionByKey.has('R:1:1:2:1')).toBe(true);
+    for (const [key] of fractures) {
+      const [, mask, jp, js, des] = key.split(':');
+      expect(key.startsWith('R:') && !key.includes(':f')).toBe(true);
+      expect(des).toBe('0');
+      expect(Number(jp) + Number(js) + Number(mask).toString(2).split('1').length - 1).toBe(4);
+      expect(route.policy.transitionsByKey!.get(key)).toEqual([
+        { key: key + ':f1', prob: 0.25 }, { key: 'N:0:0:0:0', prob: 0.75 },
+      ]);
+    }
+    expect([...route.policy.transitionsByKey!].some(([key, edges]) =>
+      key.endsWith(':f1') && route.policy.stateActionByKey.get(key)?.materialsPerAttempt[breach.id] &&
+      edges.some((edge) => edge.key.endsWith(':f5')))).toBe(true);
+  });
+
+  it('flags repeated Omen of Light recovery and exposes real trilingual decision branches', () => {
+    const data = tinySolverContext([solverMod('Keep', 'P'), solverMod('Junk', 'S'),
+      solverMod('Goal', 'P', 1, 'desecrated'),
+      ...Array.from({ length: 24 }, (_, i) => solverMod('Miss' + i, 'P', 1, 'desecrated'))]);
+    data.meta.bones = bones();
+    const goal = { ...base, targets: [prefix('Keep'), { ...prefix('Goal'), sourcePool: 'desecrated' as const }] };
+    const prices = { ...cheapPrices({ Bone: 0.1, OmenofLight: 0.01, OrbofAnnulment: 0.01,
+      OmenofAbyssalEchoes: 10000, FracturingOrb: 10000 }), whiteBaseCost: 1000 };
+    const report = solveCraftingRoutes(goal, data, prices);
+    const route = report.routes.find((r) => r.strategyId === 'optimal_mdp')!;
+    expect(report.buyVsCraftAlert?.lightWipeWarning).toBe(true);
+    const root = buildRouteDecisionTree(route, goal, data, 5);
+    const queue = [root];
+    let warnings = 0;
+    let splits = 0;
+    for (const node of queue) {
+      expect(node.depth).toBeLessThanOrEqual(5);
+      expect(node.expectedRemainingCostEx).toBe(route.policy.stateValueByKey.get(node.stateKey));
+      if (node.branches.length > 1) splits++;
+      if (node.branches.length) expect(node.branches.reduce((n, b) => n + b.probability, 0)).toBeCloseTo(1);
+      if (node.stopLossWarningEn) warnings++;
+      for (const branch of node.branches) {
+        for (const label of [branch.labelEn, branch.labelZh, branch.labelZhTw]) {
+          expect(label).toBeTruthy();
+          expect(label).not.toMatch(/\[[^\]]*\|/);
+        }
+        queue.push(branch.nextNode!);
+      }
+    }
+    expect(splits).toBeGreaterThan(0);
+    expect(warnings).toBeGreaterThan(0);
+  });
 });
