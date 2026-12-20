@@ -35,7 +35,7 @@ import type { Build, Locale, SkippedGemDiagnostic } from '@webpob/core';
 import { t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { importBuildInWorker } from '../workers/importPobWorkerClient';
-import { formatRemoteImportError } from '../utils/importErrors';
+import { formatRemoteImportError, skippedGemLabel } from '../utils/importErrors';
 import { loadAndFetchMaxrollPoe2Planner } from '../utils/poe2/importMaxrollPlanner';
 import { formatCharacterImportError, getPoe2InternationalImportGuidance } from '../utils/characterImportErrorText';
 import {
@@ -45,7 +45,8 @@ import {
 
 import { CURATED_PRESETS, PRESET_XML, type CuratedPresetMeta } from '../data/curatedPresets';
 
-function SkippedGemsNotice({ skippedGems, locale, testId }: {
+function SkippedGemsNotice({ skippedGems, locale, testId, game }: {
+  game: 'poe1' | 'poe2';
   skippedGems: SkippedGemDiagnostic[];
   locale: Locale;
   testId: string;
@@ -64,7 +65,7 @@ function SkippedGemsNotice({ skippedGems, locale, testId }: {
           const suffix = gem.kind === 'active' && count > 0
             ? uiText(locale, `（含 ${count} 颗已镶嵌辅助宝石）`, ` (and ${count} socketed support${count === 1 ? '' : 's'})`, `（含 ${count} 顆已鑲嵌輔助寶石）`)
             : '';
-          return <li key={index}>{gem.name}{suffix}</li>;
+          return <li key={index}>{skippedGemLabel(gem, locale, game)}{suffix}</li>;
         })}
       </ul>
     </div>
@@ -175,43 +176,35 @@ export function ImportExportTab() {
       setPresetStatus({
         ok: false,
         presetId: preset.id,
-        text:
-          uiText(locale, `模板加载失败：${err instanceof Error ? err.message : String(err)}`, `Failed to load preset: ${err instanceof Error ? err.message : String(err)}`),
+        text: `${uiText(locale, '模板加载失败', 'Failed to load preset', '範本載入失敗')} · ${formatRemoteImportError(err, locale)}`,
       });
     } finally {
       setLoadingPresetId(null);
     }
   };
 
-  const handleCopyXml = async () => {
+  const [manualCopy, setManualCopy] = useState<'xml' | 'code' | 'url' | null>(null);
+  const copyExport = async (kind: 'xml' | 'code' | 'url') => {
+    const value = kind === 'xml' ? xmlPreview : kind === 'url' ? shareUrl : shareCode;
+    const markCopied = kind === 'xml' ? setXmlCopied : kind === 'url' ? setCopiedLink : setCopied;
     try {
-      await navigator.clipboard.writeText(xmlPreview);
-      setXmlCopied(true);
-      setTimeout(() => setXmlCopied(false), 1800);
+      await navigator.clipboard.writeText(value);
+      setManualCopy(null);
+      markCopied(true);
+      setTimeout(() => markCopied(false), 1800);
     } catch {
-      // ignore clipboard errors
+      markCopied(false);
+      setManualCopy(kind);
     }
   };
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(shareCode);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // ignore clipboard errors in restricted contexts
-    }
-  };
-
-  const handleCopyLink = async () => {
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      setCopiedLink(true);
-      setTimeout(() => setCopiedLink(false), 1800);
-    } catch {
-      // ignore clipboard errors
-    }
-  };
+  const copyFallback = manualCopy && (
+    <label className="block text-xs text-amber-300">
+      <span role="alert">{uiText(locale, '无法访问剪贴板，请手动复制下方内容。', 'Clipboard unavailable. Select and copy the text below.', '無法存取剪貼簿，請手動複製下方內容。')}</span>
+      <textarea readOnly rows={3} onFocus={event => event.currentTarget.select()}
+        value={manualCopy === 'xml' ? xmlPreview : manualCopy === 'url' ? shareUrl : shareCode}
+        className="pob-input mt-1 w-full rounded p-2 text-xs font-mono break-all" />
+    </label>
+  );
 
   const ensurePoe2DataReady = async (treeVersion?: string) => {
     await Promise.all([
@@ -434,7 +427,7 @@ export function ImportExportTab() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={handleCopyLink}
+              onClick={() => void copyExport('url')}
               className="flex items-center gap-1.5 px-3 py-1 rounded text-xs font-semibold bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-500/40 cursor-pointer"
             >
               {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Link2 className="w-3.5 h-3.5" />}
@@ -444,7 +437,7 @@ export function ImportExportTab() {
             </button>
             <button
               type="button"
-              onClick={handleCopy}
+              onClick={() => void copyExport('code')}
               className="flex items-center gap-1.5 px-3 py-1 rounded text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 cursor-pointer"
             >
               {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
@@ -452,6 +445,7 @@ export function ImportExportTab() {
             </button>
           </div>
         </div>
+        {manualCopy !== 'xml' && copyFallback}
         <textarea
           readOnly
           rows={3}
@@ -482,7 +476,7 @@ export function ImportExportTab() {
           data-testid="main-build-import-input"
           value={importInput}
           onChange={(e) => setImportInput(e.target.value)}
-          placeholder={t(locale, 'import.pasteCodePlaceholder')}
+          placeholder={t(locale, 'import.pasteCodePlaceholder').replace(/maxroll\.gg(?! \/ pastebin)/i, 'maxroll.gg / Pastebin')}
           className="pob-input w-full rounded p-2.5 text-xs font-mono"
         />
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -512,7 +506,7 @@ export function ImportExportTab() {
             {message.text}
           </div>
         )}
-        {message?.ok && <SkippedGemsNotice skippedGems={importSkippedGems} locale={locale} testId="import-skipped-gems" />}
+        {message?.ok && <SkippedGemsNotice game={build.game} skippedGems={importSkippedGems} locale={locale} testId="import-skipped-gems" />}
       </div>
 
       {/* PoE 2 In-Game Build Planner (.build) */}
@@ -724,7 +718,7 @@ export function ImportExportTab() {
             {charMsg.text}
           </div>
         )}
-        {charMsg?.ok && <SkippedGemsNotice skippedGems={charSkippedGems} locale={locale} testId="char-import-skipped-gems" />}
+        {charMsg?.ok && <SkippedGemsNotice game={build.game} skippedGems={charSkippedGems} locale={locale} testId="char-import-skipped-gems" />}
       </div>
 
       {/* Curated Build Presets Gallery */}
@@ -902,7 +896,7 @@ export function ImportExportTab() {
             </span>
             <button
               type="button"
-              onClick={() => void handleCopyXml()}
+              onClick={() => void copyExport('xml')}
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-sans font-semibold bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 border border-sky-500/40 cursor-pointer"
             >
               {xmlCopied ? <Check className="w-3 h-3 text-emerald-300" /> : <Copy className="w-3 h-3" />}
@@ -912,6 +906,7 @@ export function ImportExportTab() {
             </button>
           </div>
         </div>
+        {manualCopy === 'xml' && copyFallback}
         {xmlOpen && (
           <pre className="p-3 rounded bg-[#0a0c12] border border-[#222838] text-[11px] font-mono text-zinc-400 overflow-auto max-h-96 leading-relaxed">
             {xmlPreview}

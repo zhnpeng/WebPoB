@@ -14,6 +14,7 @@ import {
   getClusterNotable,
   getLocalizedBaseName,
   getLocalizedUniqueName,
+  getUniquesForGame,
   resolveBaseItemName,
 } from '@webpob/data';
 import { getSlotLabel, localizeText, toTraditionalZh, uiText } from '@webpob/i18n';
@@ -229,6 +230,16 @@ const QUALIFIER_TAG_LABELS: Record<string, [string, string, string]> = {
 };
 
 const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string]> = {
+  'elemental equilibrium exposure': ['元素之相曝露', 'Elemental Equilibrium Exposure', '元素之相曝露'],
+  'spell damage applies to attacks': ['法术伤害也适用于攻击', 'Spell Damage Applies to Attacks', '法術傷害也套用至攻擊'],
+  'projectile speed applies to projectile damage': ['投射物速度也适用于投射物伤害', 'Projectile Speed Applies to Projectile Damage', '投射物速度也套用至投射物傷害'],
+  'dual wielding (doubled)': ['双持（翻倍）', 'Dual Wielding (Doubled)', '雙持（加倍）'],
+  'bear form': ['熊形态', 'Bear Form', '熊型態'],
+  'wolf form': ['狼形态', 'Wolf Form', '狼型態'],
+  'wyvern form': ['飞龙形态', 'Wyvern Form', '飛龍型態'],
+  'empowered attacks': ['强化的攻击', 'Empowered Attacks', '強化的攻擊'],
+  'boosted skills': ['加持的技能', 'Boosted Skills', '加持的技能'],
+  "predator's mark": ['捕食者印记', "Predator's Mark", '掠食者印記'],
   'life after conversion': ['生命转化后的调整', 'Life After Conversion', '生命轉化後的調整'],
   'evasion after equipment modifiers': ['装备词缀调整的闪避', 'Evasion After Equipment Modifiers', '裝備詞綴調整的閃避'],
   'armour after equipment modifiers and conversion': ['装备词缀与转化调整的护甲', 'Armour After Equipment Modifiers and Conversion', '裝備詞綴與轉化調整的護甲'],
@@ -521,6 +532,25 @@ function lookupBaseWithTwFallback(name: string, locale: Locale, game: GameId): s
   return name;
 }
 
+// Imported planner names can be metadata IDs. The compact catalog has no ID field,
+// so use an unambiguous base match only and otherwise show the base itself.
+function plannerUniqueLabel(id: string, locale: Locale, context?: BreakdownSourceContext): string {
+  const item = Object.values(context?.build?.items ?? {}).find(entry => entry.name.trim() === id);
+  const base = item?.baseName.trim();
+  if (base && !/^FourUnique/i.test(base)) {
+    const matches = getUniquesForGame('poe2').filter(entry => entry.b === base && !/^FourUnique/i.test(entry.en));
+    if (matches.length === 1) {
+      const unique = matches[0]!;
+      const name = lookupUniqueWithTwFallback(unique.en, locale, 'poe2');
+      if (locale === 'en' || name !== unique.en) return name;
+    }
+    const localized = lookupBaseWithTwFallback(base, locale, 'poe2');
+    if (locale === 'en' || localized !== base) return localized;
+    if (item?.baseNameZh) return uiText(locale, item.baseNameZh, base);
+  }
+  return uiText(locale, '传奇物品', 'Unique Item', '傳奇物品');
+}
+
 export function localizeItemNameIfKnown(
   rawName: string,
   locale: Locale,
@@ -531,6 +561,8 @@ export function localizeItemNameIfKnown(
   const trimmed = rawName.trim();
   if (!trimmed) return rawName;
   const effectiveGame: GameId = game ?? context?.build?.game ?? 'poe1';
+
+  if (/^FourUnique\w+$/i.test(trimmed)) return plannerUniqueLabel(trimmed, locale, context);
 
   // Handle Kalandra's Touch reflected ring provenance (`Kalandra's Touch → Item` or `Kalandra's Touch (Reflected ...)`)
   const mReflectedArrow = trimmed.match(/^(.+?)\s*→\s*(.+)$/);
@@ -948,6 +980,14 @@ function peelTrailingProvenanceSuffixes(
       core = core.slice(0, mUnnerved.index).trimEnd();
       continue;
     }
+    const adjustment = core.match(/\s*\((Exposure|Stepped Adjustment)\)$/i);
+    if (adjustment) {
+      localizedSuffixes.unshift(adjustment[1]!.toLowerCase() === 'exposure'
+        ? uiText(locale, '（曝露）', ' (Exposure)', '（曝曬）')
+        : uiText(locale, '（分段调整）', ' (Stepped Adjustment)', '（分段調整）'));
+      core = core.slice(0, adjustment.index).trimEnd();
+      continue;
+    }
     const mElExp = core.match(/\s*\((Fire|Cold|Lightning) Exposure\)$/i);
     if (mElExp) {
       const tuple = DAMAGE_TYPE_TAG_LABELS[mElExp[1]!.toLowerCase()]!;
@@ -1079,6 +1119,23 @@ function localizeCoreSource(
   const exact = ownLabel(EXACT_PROVENANCE_LABELS, core.toLowerCase());
   if (exact) {
     return uiText(locale, ...exact);
+  }
+
+  const jewel = core.match(/^(.+?) \((\d+)\): \1$/);
+  if (jewel) {
+    const name = localizeItemNameIfKnown(jewel[1]!, locale, game, undefined, context);
+    return `${name} (${jewel[2]}): ${name}`;
+  }
+  const uptime = core.match(/^Uptime Scaled (.+)$/);
+  if (uptime) {
+    const effect = localizeCoreSource(uptime[1]!, locale, game, context);
+    return uiText(locale, `按覆盖率折算的${effect}`, core, `依覆蓋率換算的${effect}`);
+  }
+  const quality = core.match(/^(.+?) \((.+?) Q(\d+)\)$/);
+  if (quality) {
+    const skill = localizeCoreSource(quality[1]!, locale, game, context);
+    const source = localizeCoreSource(quality[2]!, locale, game, context);
+    return `${skill}（${source} ${uiText(locale, '品质', 'Quality', '品質')} ${quality[3]}%）`;
   }
 
   const mHit = core.match(/^Hit Confirmation \((\d+(?:\.\d+)?)% Hit Chance\)$/);
@@ -1387,7 +1444,7 @@ export function localizeBreakdownSource(
   game?: GameId,
   context?: BreakdownSourceContext,
 ): string {
-  const cleaned = stripPoe2Markup(rawSource);
+  const cleaned = stripPoe2Markup(rawSource).replace(/\bFourUnique\w+\b/gi, id => plannerUniqueLabel(id, locale, context));
   if (locale === 'en') return cleaned;
   const { core, suffix } = peelTrailingProvenanceSuffixes(cleaned, locale);
   return stripPoe2Markup(`${localizeCoreSource(core, locale, game, context)}${suffix}`);

@@ -1,3 +1,4 @@
+import { formatDefaultBuildName } from '../utils/buildDisplayLabels';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -1525,7 +1526,7 @@ export function CalcsTab() {
             case 'flask':
               return uiText(locale, '药剂', 'Flasks');
             case 'custom':
-              return uiText(locale, '自定义', 'Custom');
+              return uiText(locale, '自定义', 'Custom', '自訂');
           }
         };
         const categoryBadgeClass = (cat: UnparsedModCategory) => {
@@ -1602,9 +1603,9 @@ export function CalcsTab() {
 
         const handleCopyUnparsed = () => {
           const lines = [
-            `WebPoB Modifier Coverage (${build.game.toUpperCase()} - ${build.name})`,
-            `Parsed: ${cov.parsedLines}/${cov.totalLines} (${pct.toFixed(1)}%) | Unparsed: ${cov.unparsedMods.length}`,
-            ...cov.unparsedMods.map((m) => `[${m.category}] ${m.source}: ${m.text}`),
+            `WebPoB ${uiText(locale, '词缀解析覆盖率', 'Modifier Coverage', '詞綴解析覆蓋率')} (${build.game.toUpperCase()} - ${formatDefaultBuildName(build.name, build.classId, build.game, locale)})`,
+            `${uiText(locale, '已解析', 'Parsed', '已解析')}: ${cov.parsedLines}/${cov.totalLines} (${pct.toFixed(1)}%) | ${uiText(locale, '未识别', 'Unparsed', '未識別')}: ${cov.unparsedMods.length}`,
+            ...cov.unparsedMods.map((m) => `[${categoryLabel(m.category)}] ${formatSource(m.category, m.source)}: ${m.text}`),
           ].join('\n');
           if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
             void navigator.clipboard.writeText(lines).then(() => {

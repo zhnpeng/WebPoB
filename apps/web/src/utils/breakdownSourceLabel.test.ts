@@ -416,3 +416,32 @@ describe('breakdownSourceLabel Issue #40 localization', () => {
     expect(localizeBreakdownValue('100 (max 100%)', 'en')).toBe('100 (max 100%)');
   });
 });
+
+describe('Composite modifier sources', () => {
+  beforeAll(() => {
+    registerUniques(JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-uniques.json'), 'utf8')));
+    registerGemsData('poe1', JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-gems.json'), 'utf8')));
+  });
+
+  it.each(['zh-CN', 'zh-TW'] as const)('localizes mechanics and preserves generated names in %s', locale => {
+    for (const source of ['The Light of Meaning (48768): The Light of Meaning', 'Might of the Meek (6230): Might of the Meek',
+      'Spell Damage Applies to Attacks', 'Uptime Scaled Pact of Lycia', 'Dual Wielding (Doubled)']) {
+      expect(localizeBreakdownSource(source, locale, 'poe1')).not.toMatch(/[A-Za-z]{3}/);
+    }
+    for (const source of ['Uptime Scaled Empowered Attacks', 'Uptime Scaled Boosted Skills',
+      'Projectile Speed Applies to Projectile Damage', 'Bear Form', 'Wolf Form', 'Wyvern Form',
+      "Predator's Mark (Pounce Q0)", 'Item (Boots): FourUniqueBootsInt3 [Implicit] (Exposure)',
+      'Item (Boots): FourUniqueBootsInt3 (Stepped Adjustment)']) {
+      expect(localizeBreakdownSource(source, locale, 'poe2')).not.toMatch(/[A-Za-z]{3}/);
+    }
+    expect(localizeBreakdownSource('Cluster Small (123): Rapture Star', locale, 'poe1')).toContain('Rapture Star');
+  });
+
+  it('uses the localized base for an ambiguous planner item and hides the ID in English too', () => {
+    const build = buildIssue40Poe2Build();
+    const name = 'FourUniqueBelt21';
+    build.items.belt = { ...build.items['jewel-ruby']!, name, baseName: 'Fine Belt', baseNameZh: '精致腰带' };
+    expect(localizeItemNameIfKnown(name, 'zh-CN', 'poe2', 'Belt', { build })).toContain('精致腰带');
+    expect(localizeBreakdownSource('Item (Belt): FourUniqueBelt21', 'en', 'poe2', { build })).not.toContain(name);
+  });
+});

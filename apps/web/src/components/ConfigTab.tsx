@@ -13,9 +13,8 @@ import {
   martialArtistControls,
   spiritAndChargeControls,
   spiritSkillStatus,
-  type SpiritBuffKey,
 } from '../utils/combatControls';
-import { analyzeConfigRelevance, clampPoe2ArmourBreakAmount, clampPoe2CriticalWeaknessStacks, isPoe2EnemyArmourBrokenChecked, matchesConfigSearchQuery } from '../utils/configRelevance';
+import { configOptions, configOptionKeywords, analyzeConfigRelevance, clampPoe2ArmourBreakAmount, clampPoe2CriticalWeaknessStacks, isPoe2EnemyArmourBrokenChecked, matchesConfigSearchQuery } from '../utils/configRelevance';
 import {
   getEffectivePoe1AnimateGuardianState,
   getEffectivePoe1SpectreBuffStates,
@@ -69,7 +68,7 @@ export function ConfigTab() {
     poe2BuriedBladesLabel,
   ] : [];
   const visiblePoe2Controls = new Set(poe2Controls
-    .filter(labels => matchesConfigSearchQuery(labels, searchQuery))
+    .filter(labels => matchesConfigSearchQuery([...labels, ...configOptionKeywords(labels[0])], searchQuery))
     .map(([key]) => key));
   const showPoe2V1Controls = visiblePoe2Controls.size > 0;
   const martialArtist = martialArtistControls(build);
@@ -81,6 +80,14 @@ export function ConfigTab() {
   );
 
   const isVisible = (id: string) => Boolean(relevance.byId[id]?.visible);
+  const renderOptions = (id: keyof typeof configOptions) =>
+    configOptions[id].map(([value, cn, en, tw]) => (
+      <option key={value} value={value}>{uiText(locale, cn, en, tw)}</option>
+    ));
+  const controlLabel = (id: string) => {
+    const control = relevance.byId[id]!;
+    return uiText(locale, control.labelZhCn, control.labelEn, control.labelZhTw);
+  };
   const criticalWeakness = relevance.byId.enemyCriticalWeakness;
   const criticalWeaknessLabel = criticalWeakness
     ? uiText(locale, criticalWeakness.labelZhCn, criticalWeakness.labelEn, criticalWeakness.labelZhTw)
@@ -103,24 +110,6 @@ export function ConfigTab() {
         ? 100
         : 0;
 
-  const spiritLabels: Record<SpiritBuffKey, [string, string, string]> = {
-    trinity: [
-      '三位一体 / 三相生效（每 30 共鸣总增元素伤，≥250 触发品质加速）',
-      'Trinity Active (More Ele Dmg per 30 Resonance, ≥250 Quality Speed)',
-      '三相生效（每 30 共鳴更多元素傷害，≥250 觸發品質加速）',
-    ],
-    elementalconflux: ['元素汇流生效', 'Elemental Conflux Active', '元素匯流生效'],
-    fallingthunder: [
-      '霹雳闪 / 崩雷鸣：按消耗暴击球的闪电投射物阶段计算（联动启用暴击球加成）',
-      'Falling Thunder: Charged Projectiles Mode (scales with Power Charges)',
-      '崩雷鳴：按消耗暴擊球的閃電投射物階段計算（連動啟用暴擊球加成）',
-    ],
-    chargedstaff: ['充能杖生效', 'Charged Staff Active', '充能長杖生效'],
-    chargeregulation: ['能量球调节生效', 'Charge Regulation Active', '能量球調節生效'],
-    winddancer: ['风舞者生效', 'Wind Dancer Active', '風舞者生效'],
-    scavengedplating: ['装甲回收生效', 'Scavenged Plating Active', '裝甲回收生效'],
-    demonform: ['走火入魔生效', 'Demon Form Active', '走火入魔生效'],
-  };
   const spiritInputs = {
     trinity: {
       key: 'configResonanceCount',
@@ -266,9 +255,10 @@ export function ConfigTab() {
     return !relevantOnly || isRelevant;
   }, [build.game, poe1AgPresence.hasAny, poe1AgState, relevantOnly, searchQuery]);
 
-  const visibleCount = relevance.visibleCount + visiblePoe2Controls.size;
-  const relevantCount = relevance.relevantCount + poe2Controls.length;
-  const totalCount = relevance.totalCount + poe2Controls.length;
+  const visiblePanels = Number(showPoe1SpectreBuffsSection) + Number(showPoe1AnimateGuardianSection);
+  const visibleCount = relevance.visibleCount + visiblePoe2Controls.size + visiblePanels;
+  const relevantCount = relevance.relevantCount + poe2Controls.length + visiblePanels;
+  const totalCount = relevance.totalCount + poe2Controls.length + (build.game === 'poe1' ? 2 : 0);
   const countSummaryText = searchQuery.trim()
     ? uiText(
         locale,
@@ -490,7 +480,7 @@ export function ConfigTab() {
                     className="mt-1 shrink-0"
                   />
                   <span className="min-w-0 flex-1 basis-40 break-words">
-                    {key ? uiText(locale, ...spiritLabels[key]) : localizeText(row.skillName, locale)}
+                    {key ? controlLabel(`spirit:${row.groupId}:${row.instanceId}`) : localizeText(row.skillName, locale)}
                     {row.count > 1 && <span className="ml-1 font-mono">×{row.count}</span>}
                     {row.supportSpirit > 0 && (
                       <span className="ml-1 text-[10px] text-zinc-400">
@@ -544,18 +534,7 @@ export function ConfigTab() {
                         transformBuild((cur) => applyRawConfigInput(cur, 'elementalConfluxElement', value));
                       }}
                     >
-                      <option value={1}>
-                        {uiText(locale, '平均轮转 (1/3 三元素)', 'Average (1/3 All)', '平均輪轉 (1/3 三元素)')}
-                      </option>
-                      <option value={2}>
-                        {uiText(locale, '闪电汇流 (满额雷伤)', 'Lightning Conflux', '閃電匯流 (滿額電傷)')}
-                      </option>
-                      <option value={3}>
-                        {uiText(locale, '冰霜汇流 (满额冰伤)', 'Cold Conflux', '冰霜匯流 (滿額冰傷)')}
-                      </option>
-                      <option value={4}>
-                        {uiText(locale, '火焰汇流 (满额火伤)', 'Fire Conflux', '火焰匯流 (滿額火傷)')}
-                      </option>
+                      {renderOptions('elementalconflux')}
                     </select>
                   </label>
                 )}
@@ -622,12 +601,7 @@ export function ConfigTab() {
                 className="accent-amber-500 shrink-0 mt-0.5"
               />
               <span className="min-w-0 flex-1 basis-48 break-words">
-                {uiText(
-                  locale,
-                  '虚空魅影：按引导产影并行施放计算实战 DPS（启用暴击球时每次 3 幻影）',
-                  'Hollow Form: Sustained Channel Illusions DPS (3 illusions/cycle w/ Power Charges)',
-                  '空無型態：按引導產生幻影並行施放計算實戰 DPS（啟用暴擊球時每次 3 個幻影）',
-                )}
+                {controlLabel('hollowFormChannelDps')}
               </span>
               {!martialArtist.formReady && (
                 <span className="max-w-full rounded border border-amber-500/30 bg-zinc-800 px-2 py-0.5 text-amber-300 break-words">
@@ -733,10 +707,7 @@ export function ConfigTab() {
                   onChange={e => updateConfig({ stance: e.target.value as NonNullable<BuildConfig['stance']> })}
                   className="pob-input min-w-0 max-w-[60%] rounded px-2 py-1 text-xs"
                 >
-                  <option value="None">{uiText(locale, '无', 'None', '無')}</option>
-                  <option value="Ready">{uiText(locale, '备战', 'Ready', '備戰')}</option>
-                  <option value="Blood">{uiText(locale, '鲜血', 'Blood', '鮮血')}</option>
-                  <option value="Sand">{uiText(locale, '沙砾', 'Sand', '沙礫')}</option>
+                  {renderOptions('stance')}
                 </select>
               </label>
             )}
@@ -965,31 +936,7 @@ export function ConfigTab() {
                     }
                     className="pob-input min-w-0 max-w-full rounded px-2 py-1 text-xs"
                   >
-                    <option value="None">{uiText(locale, '无', 'None', '無')}</option>
-                    <option value="MoltenShell">
-                      {uiText(
-                        locale,
-                        '熔岩护盾 (Lv.20)',
-                        'Molten Shell (Lv.20)',
-                        '熔岩護盾 (Lv.20)',
-                      )}
-                    </option>
-                    <option value="Steelskin">
-                      {uiText(
-                        locale,
-                        '钢铁之肤 (Lv.20)',
-                        'Steelskin (Lv.20)',
-                        '鋼鐵之膚 (Lv.20)',
-                      )}
-                    </option>
-                    <option value="ArcaneCloak">
-                      {uiText(
-                        locale,
-                        '奥术斗篷 (Lv.20)',
-                        'Arcane Cloak (Lv.20)',
-                        '奧術斗篷 (Lv.20)',
-                      )}
-                    </option>
+                    {renderOptions('activeGuardSkill')}
                   </select>
                 </div>
               )}
@@ -1026,39 +973,13 @@ export function ConfigTab() {
 
               {build.game === 'poe1' && isVisible('bandit') && (
                 <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#242a3c]">
-                  <span className="text-zinc-300">{t(locale, 'config.bandit')}</span>
+                  <span className="text-zinc-300">{controlLabel('bandit')}</span>
                   <select
                     value={build.bandit ?? 'None'}
                     onChange={(e) => setBuildMeta({ bandit: e.target.value as Build['bandit'] })}
                     className="pob-input min-w-0 max-w-full rounded px-2 py-1 text-xs"
                   >
-                    <option value="None">
-                      {uiText(
-                        locale,
-                        '全杀 (+1 天赋点)',
-                        'Kill All (+1 Skill Point)',
-                        '全殺 (+1 天賦點)',
-                      )}
-                    </option>
-                    <option value="Alira">
-                      {uiText(
-                        locale,
-                        '阿莉亚 (+15% 全元素抗性)',
-                        'Alira (+15% All Res)',
-                        '阿莉亞 (+15% 全元素抗性)',
-                      )}
-                    </option>
-                    <option value="Oak">
-                      {uiText(locale, '欧克 (+40 最大生命)', 'Oak (+40 Life)', '歐克 (+40 最大生命)')}
-                    </option>
-                    <option value="Kraityn">
-                      {uiText(
-                        locale,
-                        '克雷顿 (+8% 移动速度)',
-                        'Kraityn (+8% Move Speed)',
-                        '克雷頓 (+8% 移動速度)',
-                      )}
-                    </option>
+                    {renderOptions('bandit')}
                   </select>
                 </div>
               )}
@@ -1079,39 +1000,7 @@ export function ConfigTab() {
                         }
                         className="pob-input min-w-0 max-w-full rounded px-2 py-1 text-xs"
                       >
-                        <option value="None">{uiText(locale, '无', 'None', '無')}</option>
-                        <option value="BrineKing">
-                          {uiText(
-                            locale,
-                            '惊海之王',
-                            'Soul of the Brine King',
-                            '驚海之王',
-                          )}
-                        </option>
-                        <option value="Lunaris">
-                          {uiText(
-                            locale,
-                            '月影女神 (+1% 物减)',
-                            'Soul of Lunaris (+1% PDR)',
-                            '月影女神 (+1% 物減)',
-                          )}
-                        </option>
-                        <option value="Solaris">
-                          {uiText(
-                            locale,
-                            '日耀女神 (+6% 物减)',
-                            'Soul of Solaris (+6% PDR)',
-                            '日耀女神 (+6% 物減)',
-                          )}
-                        </option>
-                        <option value="Arakaali">
-                          {uiText(
-                            locale,
-                            '暗影女皇',
-                            'Soul of Arakaali',
-                            '暗影女皇',
-                          )}
-                        </option>
+                        {renderOptions('pantheonMajor')}
                       </select>
                     </div>
                   )}
@@ -1129,61 +1018,7 @@ export function ConfigTab() {
                         }
                         className="pob-input min-w-0 max-w-full rounded px-2 py-1 text-xs"
                       >
-                        <option value="None">{uiText(locale, '无', 'None', '無')}</option>
-                        <option value="Abberath">
-                          {uiText(locale, '艾贝拉斯', 'Soul of Abberath', '艾貝拉斯')}
-                        </option>
-                        <option value="Gruthkul">
-                          {uiText(
-                            locale,
-                            '格鲁斯寇 (受击最高 +5% 物减)',
-                            'Soul of Gruthkul (up to +5% PDR on Hit)',
-                            '格魯斯寇 (受擊最高 +5% 物減)',
-                          )}
-                        </option>
-                        <option value="Ralakesh">
-                          {uiText(locale, '芮勒盖许', 'Soul of Ralakesh', '芮勒蓋許')}
-                        </option>
-                        <option value="Shakari">
-                          {uiText(
-                            locale,
-                            '沙卡丽 (+5% 混沌减伤)',
-                            'Soul of Shakari (+5% Chaos DR)',
-                            '沙卡麗 (+5% 混沌減傷)',
-                          )}
-                        </option>
-                        <option value="Tukohama">
-                          {uiText(
-                            locale,
-                            '图克哈玛 (静止 +2% 回复 / +9% 物减)',
-                            'Soul of Tukohama (Stationary +2% Regen / up to +9% PDR)',
-                            '圖克哈瑪 (靜止 +2% 回復 / +9% 物減)',
-                          )}
-                        </option>
-                        <option value="Garukhan">
-                          {uiText(
-                            locale,
-                            '绝望之母 (-60% 感电 / 免致盲瘫痪)',
-                            'Soul of Garukhan (-60% Shock / Blind & Maim Immune)',
-                            '絕望之母 (-60% 感電 / 免致盲癱瘓)',
-                          )}
-                        </option>
-                        <option value="Yugul">
-                          {uiText(
-                            locale,
-                            '伊果 (-30% 诅咒 / -50% 反伤)',
-                            'Soul of Yugul (-30% Curse / -50% Reflect)',
-                            '伊果 (-30% 詛咒 / -50% 反傷)',
-                          )}
-                        </option>
-                        <option value="Ryslatha">
-                          {uiText(
-                            locale,
-                            '瑞斯拉萨 (低血 +60% 药水回复)',
-                            'Soul of Ryslatha (+60% Low Life Flask Recovery)',
-                            '瑞斯拉薩 (低血 +60% 藥水回復)',
-                          )}
-                        </option>
+                        {renderOptions('pantheonMinor')}
                       </select>
                     </div>
                   )}
@@ -1222,9 +1057,7 @@ export function ConfigTab() {
                     }}
                     className="pob-input min-w-0 max-w-full rounded px-2 py-1 text-xs"
                   >
-                    <option value="None">{t(locale, 'config.enemyNormal')}</option>
-                    <option value="Guardian">{t(locale, 'config.enemyGuardian')}</option>
-                    <option value="Pinnacle">{t(locale, 'config.enemyPinnacle')}</option>
+                    {renderOptions('enemyIsBoss')}
                   </select>
                 </div>
               )}
@@ -1489,7 +1322,7 @@ export function ConfigTab() {
                   className="accent-rose-500 shrink-0"
                 />
                 <span className="min-w-0 break-words">
-                  {t(locale, 'conditionHitByEnemyOnLowLifeInPast8Seconds')}
+                  {controlLabel('conditionHitByEnemyOnLowLifeInPast8Seconds')}
                 </span>
               </label>
             )}
@@ -1503,11 +1336,11 @@ export function ConfigTab() {
                   className="accent-rose-500 shrink-0"
                 />
                 <span className="min-w-0 break-words">
-                  {uiText(
-                    locale,
-                    '处于低血状态 (触发苦痛灵曲 30% 更多法伤)',
-                    'Are you on Low Life? (Pain Attunement)',
-                    '處於低血狀態 (觸發苦痛靈曲 30% 更多法傷)',
+                  {controlLabel('conditionLowLife')}
+                  {build.game === 'poe1' && (
+                    <span className="ml-1 text-zinc-400">
+                      {uiText(locale, '（苦痛灵曲提供 30% 更多法术伤害）', '(Pain Attunement grants 30% more Spell Damage)', '（苦痛靈曲提供 30% 更多法術傷害）')}
+                    </span>
                   )}
                 </span>
               </label>
@@ -1590,12 +1423,7 @@ export function ConfigTab() {
             {build.game === 'poe2' && isVisible('multiplierTailwind') && (
               <label className="flex min-w-0 items-center justify-between gap-2">
                 <span className="min-w-0 break-words text-emerald-300">
-                  {uiText(
-                    locale,
-                    '顺风层数 (0–10, 锐眼加速/闪避)',
-                    'Tailwind Stacks (0–10)',
-                    '順風層數 (0–10, 銳眼加速/閃避)',
-                  )}
+                  {controlLabel('multiplierTailwind')}
                 </span>
                 <input
                   type="number"
@@ -1613,12 +1441,7 @@ export function ConfigTab() {
             {build.game === 'poe2' && isVisible('multiplierCombo') && (
               <label className="flex min-w-0 items-center justify-between gap-2">
                 <span className="min-w-0 break-words text-amber-200">
-                  {uiText(
-                    locale,
-                    '连击数（节杖 / 武术连击）',
-                    'Combo Count (Quarterstaff)',
-                    '連擊數（長杖 / 武術連擊）',
-                  )}
+                  {controlLabel('multiplierCombo')}
                 </span>
                 <input
                   type="number"
@@ -1688,10 +1511,7 @@ export function ConfigTab() {
                   onChange={e => updateConfig({ rawInputs: { ...raw, cycloneElement: e.target.value } })}
                   className="pob-input rounded w-28 min-w-0 shrink-0 px-2 py-1 text-xs font-mono"
                 >
-                  <option value="NONE">{uiText(locale, '无', 'None', '無')}</option>
-                  <option value="Cold">{uiText(locale, '冰霜', 'Cold', '冰冷')}</option>
-                  <option value="Fire">{uiText(locale, '火焰', 'Fire', '火焰')}</option>
-                  <option value="Lightning">{uiText(locale, '闪电', 'Lightning', '閃電')}</option>
+                  {renderOptions('cycloneElement')}
                 </select>
               </label>
             )}
@@ -1710,7 +1530,7 @@ export function ConfigTab() {
                   checked={Boolean(raw.conditionHighMana)}
                   onChange={e => updateConfig({ rawInputs: { ...raw, conditionHighMana: e.target.checked } })}
                   className="accent-sky-400 shrink-0" />
-                <span className="min-w-0 break-words">{uiText(locale, '处于高魔力状态', 'Always on High Mana', '處於高魔力狀態')}</span>
+                <span className="min-w-0 break-words">{controlLabel('conditionHighMana')}</span>
               </label>
             )}
             {build.game === 'poe2' && isVisible('monsterPower') && (
@@ -1860,19 +1680,7 @@ export function ConfigTab() {
               <label className="flex min-w-0 items-center justify-between gap-2"
                 title={build.game === 'poe2' ? uiText(locale, '每层凋零使敌人承受的持续伤害提高 5%，最多 10 层。', 'Each Withered stack increases Damage over Time Taken by 5%, up to 10 stacks.', '每層凋零使敵人承受的持續傷害提高 5%，最多 10 層。') : undefined}>
                 <span className="min-w-0 break-words text-purple-200">
-                  {build.game === 'poe2'
-                    ? uiText(
-                        locale,
-                        '凋零层数（0–10，每层承受持续伤害 +5%）',
-                        'Withered Stacks (0–10, +5% DoT Taken)',
-                        '凋零層數（0–10，每層承受持續傷害 +5%）',
-                      )
-                    : uiText(
-                        locale,
-                        '凋零层数 (0–15, 每层+6%混沌承伤)',
-                        'Withered Stacks (0–15)',
-                        '凋零層數 (0–15, 每層+6%混沌承傷)',
-                      )}
+                  {controlLabel('witheredStacks')}
                 </span>
                 <input
                   type="number"
@@ -1916,12 +1724,7 @@ export function ConfigTab() {
                   className="accent-orange-500 shrink-0"
                 />
                 <span className="min-w-0 break-words text-orange-300">
-                  {uiText(
-                    locale,
-                    '火焰曝露 (-10% 火抗 / 元素使 -35%)',
-                    'Fire Exposure (-10% Fire Res)',
-                    '火焰曝露 (-10% 火抗 / 元素使 -35%)',
-                  )}
+                  {controlLabel('enemyFireExposure')}
                 </span>
               </label>
             )}
@@ -1935,12 +1738,7 @@ export function ConfigTab() {
                   className="accent-sky-400 shrink-0"
                 />
                 <span className="min-w-0 break-words text-sky-300">
-                  {uiText(
-                    locale,
-                    '冰霜曝露 (-10% 冰抗 / 元素使 -35%)',
-                    'Cold Exposure (-10% Cold Res)',
-                    '冰冷曝露 (-10% 冰抗 / 元素使 -35%)',
-                  )}
+                  {controlLabel('enemyColdExposure')}
                 </span>
               </label>
             )}
@@ -1954,12 +1752,7 @@ export function ConfigTab() {
                   className="accent-yellow-400 shrink-0"
                 />
                 <span className="min-w-0 break-words text-yellow-300">
-                  {uiText(
-                    locale,
-                    '闪电曝露 (-10% 雷抗 / 元素使 -35%)',
-                    'Lightning Exposure (-10% Light Res)',
-                    '閃電曝露 (-10% 電抗 / 元素使 -35%)',
-                  )}
+                  {controlLabel('enemyLightningExposure')}
                 </span>
               </label>
             )}
@@ -2013,12 +1806,7 @@ export function ConfigTab() {
                     className="accent-cyan-400 shrink-0"
                   />
                   <span className="min-w-0 break-words text-cyan-200">
-                    {uiText(
-                      locale,
-                      '你处于冰缓状态 (自冰缓 / 配合冬织等反转行动速度)',
-                      'Are you Chilled? (Self-Chill / Winterweave Reverse Chill)',
-                      '你處於冰緩狀態 (自冰緩 / 配合冬織等反轉行動速度)',
-                    )}
+                    {controlLabel('playerChilled')}
                   </span>
                 </label>
                 {Boolean(raw.conditionChilled) && (
@@ -2089,7 +1877,7 @@ export function ConfigTab() {
                   onChange={(e) => updateConfig({ enemyChilled: e.target.checked })}
                   className="accent-sky-300 shrink-0"
                 />
-                <span className="min-w-0 break-words text-sky-200">{t(locale, 'config.enemyChilled')}</span>
+                <span className="min-w-0 break-words text-sky-200">{controlLabel('enemyChilled')}</span>
               </label>
             )}
 
@@ -2196,12 +1984,7 @@ export function ConfigTab() {
                   className="accent-amber-500 shrink-0"
                 />
                 <span className="min-w-0 break-words">
-                  {uiText(
-                    locale,
-                    '敌人处于碾压状态',
-                    'Enemy Crushed (-15% Phys DR)',
-                    '敵人處於碾壓狀態',
-                  )}
+                  {controlLabel('enemyCrushed')}
                 </span>
               </label>
             )}
@@ -2253,12 +2036,7 @@ export function ConfigTab() {
                   className="accent-orange-500 shrink-0"
                 />
                 <span className="min-w-0 break-words text-orange-300">
-                  {uiText(
-                    locale,
-                    '敌人处于焦灼状态（降全元抗）',
-                    'Enemy Scorched (-Elemental Res)',
-                    '敵人處於焦灼狀態（降全元抗）',
-                  )}
+                  {controlLabel('enemyScorched')}
                 </span>
               </label>
             )}
@@ -2272,12 +2050,7 @@ export function ConfigTab() {
                   className="accent-cyan-400 shrink-0"
                 />
                 <span className="min-w-0 break-words text-cyan-200">
-                  {uiText(
-                    locale,
-                    '敌人处于脆弱状态（+基础暴击）',
-                    'Enemy Brittle (+Base Crit)',
-                    '敵人處於脆化狀態（+基礎暴擊）',
-                  )}
+                  {controlLabel('enemyBrittle')}
                 </span>
               </label>
             )}
@@ -2291,12 +2064,7 @@ export function ConfigTab() {
                   className="accent-amber-500 shrink-0"
                 />
                 <span className="min-w-0 break-words text-amber-200">
-                  {uiText(
-                    locale,
-                    '敌人重度晕眩 / 无法行动',
-                    'Enemy Heavy Stunned / Immobilised',
-                    '敵人重度暈眩 / 無法行動',
-                  )}
+                  {controlLabel('enemyHeavyStunned')}
                 </span>
               </label>
             )}
@@ -2415,19 +2183,7 @@ export function ConfigTab() {
                   className="accent-purple-500 shrink-0"
                 />
                 <span className="min-w-0 break-words text-purple-200">
-                  {build.game === 'poe2'
-                    ? uiText(
-                        locale,
-                        '混沌之力 (+30% 额外混沌伤害)',
-                        'Chaotic Might (+30% Extra Chaos)',
-                        '混沌之力 (+30% 額外混沌傷害)',
-                      )
-                    : uiText(
-                        locale,
-                        '不洁之力 (100% 物转混 + 击中凋零)',
-                        'Unholy Might (100% Phys to Chaos)',
-                        '不潔之力 (100% 物轉混 + 擊中凋零)',
-                      )}
+                  {controlLabel('buffUnholyMight')}
                 </span>
               </label>
             )}
@@ -2441,12 +2197,7 @@ export function ConfigTab() {
                   className="accent-rose-500 shrink-0"
                 />
                 <span className="min-w-0 break-words text-rose-200">
-                  {uiText(
-                    locale,
-                    '肾上腺素 (+100% 伤害 / +25% 速度 / +10% 物减)',
-                    'Adrenaline (+100% Dmg, +25% Speed)',
-                    '腎上腺素 (+100% 傷害 / +25% 速度 / +10% 物減)',
-                  )}
+                  {controlLabel('buffAdrenaline')}
                 </span>
               </label>
             )}

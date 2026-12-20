@@ -63,21 +63,78 @@ export interface AnalyzeConfigRelevanceOptions {
   spiritRows?: readonly SpiritSkillRow[];
 }
 
+export const configOptions = {
+  elementalconflux: [
+    ['1', '平均轮转 (1/3 三元素)', 'Average (1/3 All)', '平均輪轉 (1/3 三元素)'],
+    ['2', '闪电汇流 (满额雷伤)', 'Lightning Conflux', '閃電匯流 (滿額電傷)'],
+    ['3', '冰霜汇流 (满额冰伤)', 'Cold Conflux', '冰霜匯流 (滿額冰傷)'],
+    ['4', '火焰汇流 (满额火伤)', 'Fire Conflux', '火焰匯流 (滿額火傷)'],
+  ],
+  stance: [
+    ['None', '无', 'None', '無'],
+    ['Ready', '备战', 'Ready', '備戰'],
+    ['Blood', '鲜血', 'Blood', '鮮血'],
+    ['Sand', '沙砾', 'Sand', '沙礫'],
+  ],
+  activeGuardSkill: [
+    ['None', '无', 'None', '無'],
+    ['MoltenShell', '熔岩护盾 (Lv.20)', 'Molten Shell (Lv.20)', '熔岩護盾 (Lv.20)'],
+    ['Steelskin', '钢铁之肤 (Lv.20)', 'Steelskin (Lv.20)', '鋼筋鐵骨 (Lv.20)'],
+    ['ArcaneCloak', '奥术斗篷 (Lv.20)', 'Arcane Cloak (Lv.20)', '秘能披風 (Lv.20)'],
+  ],
+  bandit: [
+    ['None', '全杀 (+1 天赋点)', 'Kill All (+1 Skill Point)', '全殺 (+1 天賦點)'],
+    ['Alira', '阿莉亚 (+15% 全元素抗性)', 'Alira (+15% All Res)', '阿莉亞 (+15% 全元素抗性)'],
+    ['Oak', '欧克 (+40 最大生命)', 'Oak (+40 Life)', '歐克 (+40 最大生命)'],
+    ['Kraityn', '克雷顿 (+8% 移动速度)', 'Kraityn (+8% Move Speed)', '克雷頓 (+8% 移動速度)'],
+  ],
+  pantheonMajor: [
+    ['None', '无', 'None', '無'],
+    ['BrineKing', '惊海之王', 'Soul of the Brine King', '驚海之王'],
+    ['Lunaris', '月影女神 (+1% 物减)', 'Soul of Lunaris (+1% PDR)', '月影女神 (+1% 物減)'],
+    ['Solaris', '日耀女神 (+6% 物减)', 'Soul of Solaris (+6% PDR)', '日耀女神 (+6% 物減)'],
+    ['Arakaali', '暗影女皇', 'Soul of Arakaali', '暗影女皇'],
+  ],
+  pantheonMinor: [
+    ['None', '无', 'None', '無'],
+    ['Abberath', '艾贝拉斯', 'Soul of Abberath', '艾貝拉斯'],
+    ['Gruthkul', '格鲁斯寇 (受击最高 +5% 物减)', 'Soul of Gruthkul (up to +5% PDR on Hit)', '格魯斯寇 (受擊最高 +5% 物減)'],
+    ['Ralakesh', '芮勒盖许', 'Soul of Ralakesh', '芮勒蓋許'],
+    ['Shakari', '沙卡丽 (+5% 混沌减伤)', 'Soul of Shakari (+5% Chaos DR)', '沙卡麗 (+5% 混沌減傷)'],
+    ['Tukohama', '图克哈玛 (静止 +2% 回复 / +9% 物减)', 'Soul of Tukohama (Stationary +2% Regen / up to +9% PDR)', '圖克哈瑪 (靜止 +2% 回復 / +9% 物減)'],
+    ['Garukhan', '绝望之母 (-60% 感电 / 免致盲瘫痪)', 'Soul of Garukhan (-60% Shock / Blind & Maim Immune)', '絕望之母 (-60% 感電 / 免致盲癱瘓)'],
+    ['Yugul', '伊果 (-30% 诅咒 / -50% 反伤)', 'Soul of Yugul (-30% Curse / -50% Reflect)', '伊果 (-30% 詛咒 / -50% 反傷)'],
+    ['Ryslatha', '瑞斯拉萨 (低血 +60% 药水回复)', 'Soul of Ryslatha (+60% Low Life Flask Recovery)', '瑞斯拉薩 (低血 +60% 藥水回復)'],
+  ],
+  enemyIsBoss: [
+    ['None', t('zh-CN', 'config.enemyNormal'), t('en', 'config.enemyNormal'), t('zh-TW', 'config.enemyNormal')],
+    ['Guardian', t('zh-CN', 'config.enemyGuardian'), t('en', 'config.enemyGuardian'), t('zh-TW', 'config.enemyGuardian')],
+    ['Pinnacle', t('zh-CN', 'config.enemyPinnacle'), t('en', 'config.enemyPinnacle'), t('zh-TW', 'config.enemyPinnacle')],
+  ],
+  cycloneElement: [
+    ['NONE', '无', 'None', '無'],
+    ['Cold', '冰霜', 'Cold', '冰冷'],
+    ['Fire', '火焰', 'Fire', '火焰'],
+    ['Lightning', '闪电', 'Lightning', '閃電'],
+  ],
+} as const;
+
+export function configOptionKeywords(key: string): string[] {
+  const options = configOptions[key as keyof typeof configOptions];
+  return options?.flatMap(([, cn, en, tw]) => [cn, en, tw]) ?? [];
+}
+
 const SPIRIT_LABELS_TRILINGUAL: Record<SpiritBuffKey, readonly [string, string, string]> = {
   trinity: [
-    '三位一体 / 三相生效',
-    'Trinity Active (Resonance)',
-    '三相生效',
+    '三位一体 / 三相生效（每 30 共鸣总增元素伤，≥250 触发品质加速）',
+    'Trinity Active (More Ele Dmg per 30 Resonance, ≥250 Quality Speed)',
+    '三相生效（每 30 共鳴更多元素傷害，≥250 觸發品質加速）',
   ],
-  elementalconflux: [
-    '元素汇流生效',
-    'Elemental Conflux Active',
-    '元素匯流生效',
-  ],
+  elementalconflux: ['元素汇流生效', 'Elemental Conflux Active', '元素匯流生效'],
   fallingthunder: [
-    '霹雳闪 / 崩雷鸣：消耗暴击球投射物',
-    'Falling Thunder: Charged Projectiles Mode',
-    '崩雷鳴：消耗暴擊球投射物',
+    '霹雳闪 / 崩雷鸣：按消耗暴击球的闪电投射物阶段计算（联动启用暴击球加成）',
+    'Falling Thunder: Charged Projectiles Mode (scales with Power Charges)',
+    '崩雷鳴：按消耗暴擊球的閃電投射物階段計算（連動啟用暴擊球加成）',
   ],
   chargedstaff: ['充能杖生效', 'Charged Staff Active', '充能長杖生效'],
   chargeregulation: ['能量球调节生效', 'Charge Regulation Active', '能量球調節生效'],
@@ -85,7 +142,6 @@ const SPIRIT_LABELS_TRILINGUAL: Record<SpiritBuffKey, readonly [string, string, 
   scavengedplating: ['装甲回收生效', 'Scavenged Plating Active', '裝甲回收生效'],
   demonform: ['走火入魔生效', 'Demon Form Active', '走火入魔生效'],
 };
-
 /**
  * Matches a multi-word search query against EN, zh-CN, and zh-TW text candidates.
  * Normalizes query & haystack so Simplified/Traditional/case differences match seamlessly.
@@ -93,9 +149,10 @@ const SPIRIT_LABELS_TRILINGUAL: Record<SpiritBuffKey, readonly [string, string, 
 export function matchesConfigSearchQuery(texts: readonly string[], query: string): boolean {
   const trimmed = query.trim();
   if (!trimmed) return true;
-  const rawJoined = texts.filter(Boolean).join(' ');
+  const normalize = (value: string) => value.normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().toLowerCase();
+  const rawJoined = normalize(texts.filter(Boolean).join(' '));
   const haystack = `${rawJoined} ${toSimplifiedZh(rawJoined)} ${toTraditionalZh(rawJoined)}`.toLowerCase();
-  const tokens = trimmed.toLowerCase().split(/\s+/).filter(Boolean);
+  const tokens = normalize(trimmed).split(/\s+/).filter(Boolean);
   return tokens.every(
     (tok) =>
       haystack.includes(tok) ||
@@ -495,8 +552,9 @@ export function analyzeConfigRelevance(
   }) => {
     if (def.game && def.game !== build.game) return;
     const relevant = def.mechanicallyRelevant || def.isCustomized;
+    const keywords = [...(def.keywords ?? []), ...configOptionKeywords(def.id)];
     const matchesSearch = matchesConfigSearchQuery(
-      [def.labelEn, def.labelZhCn, def.labelZhTw, ...(def.keywords ?? [])],
+      [def.labelEn, def.labelZhCn, def.labelZhTw, ...keywords],
       searchQuery,
     );
     const visible = (!relevantOnly || relevant) && matchesSearch;
@@ -507,7 +565,7 @@ export function analyzeConfigRelevance(
       labelEn: def.labelEn,
       labelZhCn: def.labelZhCn,
       labelZhTw: def.labelZhTw,
-      keywords: def.keywords ?? [],
+      keywords,
       relevant,
       isCustomized: def.isCustomized,
       matchesSearch,
@@ -531,7 +589,13 @@ export function analyzeConfigRelevance(
         labelEn,
         labelZhCn,
         labelZhTw,
-        keywords: ['spirit', '精魂', 'reservation', '保留', row.skillName.en, row.gemId],
+        keywords: ['spirit', '精魂', 'reservation', '保留', row.skillName.en, row.gemId,
+          ...(row.specialKey ? configOptionKeywords(row.specialKey) : []),
+          ...(row.specialKey === 'trinity' ? ['共鸣总值', '共鳴總值', 'Resonance'] : []),
+          ...(row.specialKey === 'elementalconflux' ? ['汇流元素', '匯流元素', 'Conflux Element'] : []),
+          ...(row.specialKey === 'winddancer' ? ['层数', '層數', 'Stages'] : []),
+          ...(row.specialKey === 'scavengedplating' || row.specialKey === 'demonform' ? ['层数', '層數', 'Stacks'] : []),
+        ],
         mechanicallyRelevant: true,
         isCustomized: row.active,
       });
@@ -558,9 +622,9 @@ export function analyzeConfigRelevance(
         id: 'hollowFormChannelDps',
         section: 'martialArtist',
         game: 'poe2',
-        labelEn: 'Hollow Form: Sustained Channel Illusions DPS',
-        labelZhCn: '虚空魅影：按引导产影并行施放计算实战 DPS',
-        labelZhTw: '空無型態：按引導產生幻影並行施放計算實戰 DPS',
+        labelEn: 'Hollow Form: Sustained Channel Illusions DPS (3 illusions/cycle w/ Power Charges)',
+        labelZhCn: '虚空魅影：按引导产影并行施放计算实战 DPS（启用暴击球时每次 3 幻影）',
+        labelZhTw: '空無型態：按引導產生幻影並行施放計算實戰 DPS（啟用暴擊球時每次 3 個幻影）',
         keywords: ['martial artist', 'hollow form', '武圣', '武聖', '虚空魅影', '空無型態'],
         mechanicallyRelevant: true,
         isCustomized: Boolean(cfg.hollowFormChannelDps),
@@ -708,7 +772,7 @@ export function analyzeConfigRelevance(
     game: 'poe1',
     labelEn: 'Active Guard Skill (Molten Shell / Steelskin / Arcane Cloak)',
     labelZhCn: '防卫技能（熔岩护盾 / 钢铁之肤 / 奥术斗篷）',
-    labelZhTw: '防衛技能（熔岩護盾 / 鋼鐵之膚 / 奧術斗篷）',
+    labelZhTw: '防衛技能（熔岩護盾 / 鋼筋鐵骨 / 秘能披風）',
     keywords: ['guard', 'molten shell', 'steelskin', 'arcane cloak', '防卫', '防衛'],
     mechanicallyRelevant: sig.hasGuardSkill,
     isCustomized: Boolean(cfg.activeGuardSkill && cfg.activeGuardSkill !== 'None'),
@@ -718,10 +782,10 @@ export function analyzeConfigRelevance(
     id: 'bandit',
     section: 'combat',
     game: 'poe1',
-    labelEn: 'Bandits (PoE 1: Kill All / Alira / Oak / Kraityn)',
-    labelZhCn: '盗贼任务（全杀 / 阿莉亚 / 欧克 / 克雷顿）',
-    labelZhTw: '盜賊任務（全殺 / 阿莉亞 / 歐克 / 克雷頓）',
-    keywords: ['bandit', 'alira', 'oak', 'kraityn', '盗贼', '盜賊'],
+    labelEn: t('en', 'config.bandit'),
+    labelZhCn: t('zh-CN', 'config.bandit'),
+    labelZhTw: t('zh-TW', 'config.bandit'),
+    keywords: ['Bandits', 'bandit', 'alira', 'oak', 'kraityn', '盗贼', '盜賊'],
     mechanicallyRelevant: Boolean(build.bandit && build.bandit !== 'None'),
     isCustomized: Boolean(build.bandit && build.bandit !== 'None'),
   });
@@ -957,9 +1021,9 @@ export function analyzeConfigRelevance(
     id: 'conditionHitByEnemyOnLowLifeInPast8Seconds',
     section: 'buffsAndAilments',
     game: 'poe2',
-    labelEn: t('en', 'conditionHitByEnemyOnLowLifeInPast8Seconds'),
-    labelZhCn: t('zh-CN', 'conditionHitByEnemyOnLowLifeInPast8Seconds'),
-    labelZhTw: t('zh-TW', 'conditionHitByEnemyOnLowLifeInPast8Seconds'),
+    labelEn: 'Were you hit by an enemy while you were on Low Life in the past 8 seconds?',
+    labelZhCn: '过去 8 秒内，你是否在低血状态下被敌人击中？',
+    labelZhTw: '過去 8 秒內，你是否在低血狀態下被敵人擊中？',
     keywords: ['pain attunement', '8 seconds', '苦痛灵曲', '苦痛靈曲'],
     mechanicallyRelevant: sig.hasPainAttunement ||
       /pain attunement|苦痛灵曲|苦痛靈曲|hit by an enemy when on low life/.test(sig.corpus),
@@ -968,10 +1032,12 @@ export function analyzeConfigRelevance(
   pushControl({
     id: 'conditionLowLife',
     section: 'buffsAndAilments',
-    labelEn: 'Are you on Low Life? (Pain Attunement)',
-    labelZhCn: '处于低血状态 (触发苦痛灵曲 30% 更多法伤)',
-    labelZhTw: '處於低血狀態 (觸發苦痛靈曲 30% 更多法傷)',
-    keywords: ['low life', 'pain attunement', 'petrified blood', '低血', '苦痛灵曲', '苦痛靈曲'],
+    labelEn: 'On Low Life',
+    labelZhCn: '处于低血状态',
+    labelZhTw: '處於低血狀態',
+    keywords: ['low life', '低血', ...(build.game === 'poe1' ? [
+      'petrified blood', 'Pain Attunement grants 30% more Spell Damage', '苦痛灵曲提供 30% 更多法术伤害', '苦痛靈曲提供 30% 更多法術傷害',
+    ] : [])],
     mechanicallyRelevant: sig.hasLowLifeSetup,
     isCustomized: Boolean(cfg.conditionLowLife),
   });
@@ -1026,10 +1092,10 @@ export function analyzeConfigRelevance(
     id: 'multiplierTailwind',
     section: 'buffsAndAilments',
     game: 'poe2',
-    labelEn: 'Tailwind Stacks (0–10, Deadeye Speed & Evasion)',
-    labelZhCn: '顺风层数 (0–10, 锐眼攻速/施速/移速/闪避)',
-    labelZhTw: '順風層數 (0–10, 銳眼攻速/施速/移速/閃避)',
-    keywords: ['tailwind', 'deadeye', 'gathering winds', '顺风', '順風'],
+    labelEn: 'Tailwind Stacks (0–10)',
+    labelZhCn: '顺风层数 (0–10, 锐眼加速/闪避)',
+    labelZhTw: '順風層數 (0–10, 銳眼加速/閃避)',
+    keywords: ['Deadeye Speed & Evasion', 'tailwind', 'deadeye', 'gathering winds', '顺风', '順風'],
     mechanicallyRelevant: /\btailwind\b|gathering winds|deadeye|顺风|順風/.test(sig.corpus),
     isCustomized: Number(raw.multiplierTailwind ?? 0) > 0,
   });
@@ -1038,10 +1104,10 @@ export function analyzeConfigRelevance(
     id: 'multiplierCombo',
     section: 'buffsAndAilments',
     game: 'poe2',
-    labelEn: 'Combo Count (Quarterstaff / Martial Skills)',
-    labelZhCn: '连击数（节杖 / 武术连击层数）',
-    labelZhTw: '連擊數（長杖 / 武術連擊層數）',
-    keywords: ['combo', 'tempest bell', 'quarterstaff', 'monk', '连击', '連擊'],
+    labelEn: 'Combo Count (Quarterstaff)',
+    labelZhCn: '连击数（节杖 / 武术连击）',
+    labelZhTw: '連擊數（長杖 / 武術連擊）',
+    keywords: ['Martial Skills', 'combo', 'tempest bell', 'quarterstaff', 'monk', '连击', '連擊'],
     mechanicallyRelevant: /\bcombo\b|tempest bell|culmination|连击|連擊/.test(sig.corpus),
     isCustomized: Number(raw.multiplierCombo ?? 0) > 0,
   });
@@ -1083,9 +1149,9 @@ export function analyzeConfigRelevance(
   pushControl({
     id: 'witheredStacks',
     section: 'buffsAndAilments',
-    labelEn: build.game === 'poe2' ? 'Withered Stacks (0–10, +5% DoT Taken)' : 'Withered Stacks (0–15, +6% Chaos Dmg Taken)',
+    labelEn: build.game === 'poe2' ? 'Withered Stacks (0–10, +5% DoT Taken per stack)' : 'Withered Stacks (0–15, +6% Chaos Dmg Taken per stack)',
     labelZhCn: build.game === 'poe2' ? '凋零层数（0–10，每层承受持续伤害 +5%）' : '凋零层数 (0–15, 每层+6%混沌承伤)',
-    labelZhTw: build.game === 'poe2' ? '凋零層數（0–10，每層承受持續傷害 +5%）' : '凋零層數 (0–15, 每層+6%承受混沌傷害)',
+    labelZhTw: build.game === 'poe2' ? '凋零層數（0–10，每層承受持續傷害 +5%）' : '凋零層數 (0–15, 每層+6%混沌承傷)',
     keywords: ['wither', 'withered', 'chaos', 'poison', 'occultist', 'pathfinder', '凋零', '枯萎'],
     mechanicallyRelevant:
       sig.dealsDamage.Chaos || sig.hasPoison ||
@@ -1109,9 +1175,9 @@ export function analyzeConfigRelevance(
   pushControl({
     id: 'enemyFireExposure',
     section: 'buffsAndAilments',
-    labelEn: 'Fire Exposure (-10% / -20% Fire Res)',
-    labelZhCn: '火焰曝露 (-10% 火抗 / 元素使 -35%)',
-    labelZhTw: '火焰曝露 (-10% 火抗 / 元素使 -35%)',
+    labelEn: build.game === 'poe2' ? 'Fire Exposure (-20%)' : 'Fire Exposure (-10% / Elementalist -35%)',
+    labelZhCn: build.game === 'poe2' ? '火焰曝露 (-20%)' : '火焰曝露 (-10% / 元素使 -35%)',
+    labelZhTw: build.game === 'poe2' ? '火焰曝露 (-20%)' : '火焰曝露 (-10% / 元素使 -35%)',
     keywords: ['fire exposure', 'wave of conviction', 'elementalist', '火焰曝露', '火焰曝光'],
     mechanicallyRelevant:
       sig.dealsDamage.Fire &&
@@ -1122,9 +1188,9 @@ export function analyzeConfigRelevance(
   pushControl({
     id: 'enemyColdExposure',
     section: 'buffsAndAilments',
-    labelEn: 'Cold Exposure (-10% / -20% Cold Res)',
-    labelZhCn: '冰霜曝露 (-10% 冰抗 / 元素使 -35%)',
-    labelZhTw: '冰冷曝露 (-10% 冰抗 / 元素使 -35%)',
+    labelEn: build.game === 'poe2' ? 'Cold Exposure (-20%)' : 'Cold Exposure (-10% / Elementalist -35%)',
+    labelZhCn: build.game === 'poe2' ? '冰霜曝露 (-20%)' : '冰霜曝露 (-10% / 元素使 -35%)',
+    labelZhTw: build.game === 'poe2' ? '冰冷曝露 (-20%)' : '冰冷曝露 (-10% / 元素使 -35%)',
     keywords: ['cold exposure', 'frost bomb', 'hydrosphere', '冰霜曝露', '冰冷曝露'],
     mechanicallyRelevant:
       sig.dealsDamage.Cold &&
@@ -1135,9 +1201,9 @@ export function analyzeConfigRelevance(
   pushControl({
     id: 'enemyLightningExposure',
     section: 'buffsAndAilments',
-    labelEn: 'Lightning Exposure (-10% / -20% Light Res)',
-    labelZhCn: '闪电曝露 (-10% 雷抗 / 元素使 -35%)',
-    labelZhTw: '閃電曝露 (-10% 電抗 / 元素使 -35%)',
+    labelEn: build.game === 'poe2' ? 'Lightning Exposure (-20%)' : 'Lightning Exposure (-10% / Elementalist -35%)',
+    labelZhCn: build.game === 'poe2' ? '闪电曝露 (-20%)' : '闪电曝露 (-10% / 元素使 -35%)',
+    labelZhTw: build.game === 'poe2' ? '閃電曝露 (-20%)' : '閃電曝露 (-10% / 元素使 -35%)',
     keywords: ['lightning exposure', 'wave of conviction', 'hydrosphere', '闪电曝露', '閃電曝露'],
     mechanicallyRelevant:
       sig.dealsDamage.Lightning &&
@@ -1172,10 +1238,15 @@ export function analyzeConfigRelevance(
   pushControl({
     id: 'playerChilled',
     section: 'buffsAndAilments',
-    labelEn: 'Are you Chilled? (Self-Chill / Reverse Chill)',
-    labelZhCn: '你处于冰缓状态 (自冰缓 / 冬织反转加速)',
-    labelZhTw: '你處於冰緩狀態 (自冰緩 / 冬織反轉加速)',
+    labelEn: 'Are you Chilled? (Self-Chill / Winterweave Reverse Chill)',
+    labelZhCn: '你处于冰缓状态 (自冰缓 / 配合冬织等反转行动速度)',
+    labelZhTw: '你處於冰緩狀態 (自冰緩 / 配合冬織等反轉行動速度)',
     keywords: [
+      '自身冰缓幅度', 'Effect of Chill on you',
+      ...(build.game === 'poe2' ? [
+        '默认 30 上限 50', '預設 30 上限 50', 'default 30 max 50',
+        '由自身施加冰缓 (叠加你的冰缓幅度词缀)', '由自身施加冰緩 (疊加你的冰緩幅度詞綴)', 'Did you Chill yourself? (adds Chill Magnitude)',
+      ] : ['默认 10 上限 30', '預設 10 上限 30', 'default 10 max 30']),
       'self chill',
       'self-chill',
       'chilled',
@@ -1256,7 +1327,9 @@ export function analyzeConfigRelevance(
   });
   pushControl({
     id: 'conditionHighMana', section: 'buffsAndAilments', game: 'poe2',
-    labelEn: 'On High Mana', labelZhCn: '处于高魔力状态', labelZhTw: '處於高魔力狀態',
+    labelEn: 'Always on High Mana',
+    labelZhCn: '处于高魔力状态',
+    labelZhTw: '處於高魔力狀態',
     keywords: ['high mana', 'pyromantic', '高魔力', '烈焰契约', '烈焰契約'],
     mechanicallyRelevant: /high\s*mana|pyromantic|烈焰契约|烈焰契約/.test(sig.corpus),
     isCustomized: Boolean(raw.conditionHighMana),
@@ -1325,9 +1398,9 @@ export function analyzeConfigRelevance(
   pushControl({
     id: 'enemyChilled',
     section: 'buffsAndAilments',
-    labelEn: 'Enemy Chilled',
-    labelZhCn: '敌人处于冰缓状态',
-    labelZhTw: '敵人處於冰緩狀態',
+    labelEn: t('en', 'config.enemyChilled'),
+    labelZhCn: t('zh-CN', 'config.enemyChilled'),
+    labelZhTw: t('zh-TW', 'config.enemyChilled'),
     keywords: ['chill', 'cold', 'skitterbots', 'hypothermia', 'bonechill', '冰缓', '冰緩'],
     mechanicallyRelevant:
       sig.dealsDamage.Cold || /\bchill|hypothermia|bonechill|skitterbots|冰缓|冰緩/.test(sig.corpus),
@@ -1404,8 +1477,8 @@ export function analyzeConfigRelevance(
     id: 'enemyCrushed',
     section: 'buffsAndAilments',
     labelEn: 'Enemy Crushed (-15% Phys DR)',
-    labelZhCn: '敌人处于碾压状态',
-    labelZhTw: '敵人處於碾壓狀態',
+    labelZhCn: '敌人处于碾压状态 (-15% 物理伤害减免)',
+    labelZhTw: '敵人處於碾壓狀態 (-15% 物理傷害減免)',
     keywords: ['crush', 'crushed', 'awakened brutality', 'physical', '碾压', '碾壓'],
     mechanicallyRelevant: /\bcrush/i.test(sig.corpus),
     isCustomized: Boolean(raw.conditionEnemyCrushed),
@@ -1437,10 +1510,10 @@ export function analyzeConfigRelevance(
     id: 'enemyScorched',
     section: 'buffsAndAilments',
     game: 'poe1',
-    labelEn: 'Enemy Scorched (Alternate Elemental Ailment)',
-    labelZhCn: '敌人处于焦灼状态（降低元素抗性）',
-    labelZhTw: '敵人處於焦灼狀態（降低元素抗性）',
-    keywords: ['scorch', 'scorched', 'secrets of suffering', 'legacy of fury', 'warden', '焦灼'],
+    labelEn: 'Enemy Scorched (-Elemental Res)',
+    labelZhCn: '敌人处于焦灼状态（降全元抗）',
+    labelZhTw: '敵人處於焦灼狀態（降全元抗）',
+    keywords: ['降低元素抗性', 'Alternate Elemental Ailment', 'scorch', 'scorched', 'secrets of suffering', 'legacy of fury', 'warden', '焦灼'],
     mechanicallyRelevant: /\bscorch|secrets of suffering|legacy of fury|oath of summer|焦灼/.test(sig.corpus),
     isCustomized: Boolean(raw.conditionEnemyScorched),
   });
@@ -1449,10 +1522,10 @@ export function analyzeConfigRelevance(
     id: 'enemyBrittle',
     section: 'buffsAndAilments',
     game: 'poe1',
-    labelEn: 'Enemy Brittle ( up to +6% Base Crit)',
-    labelZhCn: '敌人处于脆弱状态（+基础暴击率）',
-    labelZhTw: '敵人處於脆化狀態（+基礎暴擊率）',
-    keywords: ['brittle', 'secrets of suffering', 'leadership', '脆化'],
+    labelEn: 'Enemy Brittle (+Base Crit)',
+    labelZhCn: '敌人处于脆弱状态（+基础暴击）',
+    labelZhTw: '敵人處於脆化狀態（+基礎暴擊）',
+    keywords: ['基础暴击率', '基礎暴擊率', 'up to +6% Base Crit', 'brittle', 'secrets of suffering', 'leadership', '脆化'],
     mechanicallyRelevant: /\bbrittle\b|secrets of suffering|脆化/.test(sig.corpus),
     isCustomized: Boolean(raw.conditionEnemyBrittle),
   });
@@ -1462,8 +1535,8 @@ export function analyzeConfigRelevance(
     section: 'buffsAndAilments',
     game: 'poe2',
     labelEn: 'Enemy Heavy Stunned / Immobilised',
-    labelZhCn: '敌人处于重度晕眩 / 无法行动状态',
-    labelZhTw: '敵人處於重度暈眩 / 無法行動狀態',
+    labelZhCn: '敌人重度晕眩 / 无法行动',
+    labelZhTw: '敵人重度暈眩 / 無法行動',
     keywords: ['heavy stun', 'stunned', 'titan', 'immobilised', '重度晕眩', '重度暈眩'],
     mechanicallyRelevant: /heavy stun|immobilis|crushing impacts|titan|重度晕眩|重度暈眩/.test(sig.corpus),
     isCustomized: Boolean(raw.conditionEnemyHeavyStunned),
@@ -1488,7 +1561,7 @@ export function analyzeConfigRelevance(
     labelEn: 'Enemy Armour is Fully Broken (0 Armour, +25% Phys Hit Damage Taken)',
     labelZhCn: '敌人护甲完全破损（护甲归零，物理击中承伤 +25%）',
     labelZhTw: '敵人護甲完全破損（護甲歸零，物理擊中承受傷害 +25%）',
-    keywords: ['armour', 'armor', 'broken', 'fully broken', 'armour break', 'break armour', 'physical', '护甲', '破甲', '护甲完全破损', '完全破损', '護甲', '護甲完全破損', '完全破損'],
+    keywords: ['破甲值：0=完全破损，>0=部分破甲', 'Broken Armour: 0=Fully Broken, >0=Partial', 'armour', 'armor', 'broken', 'fully broken', 'armour break', 'break armour', 'physical', '护甲', '破甲', '护甲完全破损', '完全破损', '護甲', '護甲完全破損', '完全破損'],
     mechanicallyRelevant: Boolean(sig.dealsDamage.Physical || /armour\s*break|break\b[^.\n]{0,40}\barmour|fully\s*broken\s*armour|broken\s*armour|破甲|护甲.*破损|護甲.*破損/i.test(sig.corpus)),
     isCustomized: isPoe2EnemyArmourBrokenChecked(raw) || clampPoe2ArmourBreakAmount(raw.multiplierArmourBreak) > 0,
   });
@@ -1500,7 +1573,7 @@ export function analyzeConfigRelevance(
     labelEn: 'Enemy Critical Weakness (+1% Total Crit Chance per stack, max 10 stacks: +10%)',
     labelZhCn: '敌人处于暴击弱点状态（每层总暴击率 +1%，最多 10 层：+10%）',
     labelZhTw: '敵人處於暴擊弱點狀態（每層總暴擊率 +1%，最多 10 層：+10%）',
-    keywords: ['critical weakness', 'eye of winter', 'malice', '暴击弱点', '暴擊弱點'],
+    keywords: ['Critical Weakness Stacks', '暴击弱点层数', 'critical weakness', 'eye of winter', 'malice', '暴击弱点', '暴擊弱點'],
     mechanicallyRelevant: /critical weakness|malice|eye of winter|暴击弱点|暴擊弱點/.test(sig.corpus),
     isCustomized: Boolean(raw.conditionEnemyCriticalWeakness) || raw.enemyCriticalWeaknessStacks !== undefined,
   });
@@ -1511,7 +1584,11 @@ export function analyzeConfigRelevance(
     labelEn: 'Sigil of Power Stages (0–4)',
     labelZhCn: '威能法印层数（0–4 层）',
     labelZhTw: '威能法印 / 咒符之力層數（0–4 層）',
-    keywords: ['sigil of power', 'sigil', 'stage', 'stages', 'spell damage', '威能法印', '咒符之力', '法印', '层数', '層數'],
+    keywords: [
+      '0 Off', '0 关', '0 = Disabled · 1 = Default (1 stage) · 4 = Max spell damage stages',
+      '0 = 关闭增益 · 1 = 默认单层 · 4 = 满层法术总增', '0 = 關閉增益 · 1 = 預設單層 · 4 = 滿層法術更多傷害',
+      'sigil of power', 'sigil', 'stage', 'stages', 'spell damage', '威能法印', '咒符之力', '法印', '层数', '層數',
+    ],
     mechanicallyRelevant: sig.hasSigilOfPower || /sigil of power|威能法印|咒符之力/i.test(sig.corpus),
     isCustomized: raw.sigilOfPowerStages !== undefined && Number(raw.sigilOfPowerStages) !== 1,
   });

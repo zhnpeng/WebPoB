@@ -9,6 +9,7 @@ import {
   type Poe2BuildPlannerImportResult,
 } from '@webpob/codec';
 import type { Build, Locale, LocalizedText, SkippedGemDiagnostic } from '@webpob/core';
+import { skippedGemLabel } from '../../utils/importErrors';
 import { localizeText, uiText } from '@webpob/i18n';
 
 export const DEFAULT_WEBPOB_PLANNER_LINK = 'https://webpob.pages.dev';
@@ -831,7 +832,7 @@ export function Poe2BuildPlannerPanel({
                   : '';
               return (
                 <li key={idx}>
-                  {gem.name}
+                  {skippedGemLabel(gem, locale, 'poe2', true)}
                   {suffix}
                 </li>
               );

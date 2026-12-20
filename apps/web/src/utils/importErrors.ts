@@ -1,5 +1,18 @@
-import type { Locale } from '@webpob/core';
-import { uiText } from '@webpob/i18n';
+import type { GameId, Locale, SkippedGemDiagnostic } from '@webpob/core';
+import { findGemByName } from '@webpob/data';
+import { localizeText, uiText } from '@webpob/i18n';
+
+export function skippedGemLabel(gem: SkippedGemDiagnostic, locale: Locale, game: GameId, planner = false): string {
+  if (!planner && gem.name && !/(?:^SkillGem|^SupportGem|^poe[12]_|[\\/]|^[A-Z][a-z]+[A-Z]\w*$)/.test(gem.name)) {
+    return gem.name;
+  }
+  if (gem.kind === 'active') {
+    return uiText(locale, '未识别的主动技能宝石', 'Unrecognized active gem', '無法辨識的主動技能寶石');
+  }
+  const label = uiText(locale, '未识别的辅助宝石', 'Unrecognized support gem', '無法辨識的輔助寶石');
+  const parent = gem.parentSkillName && findGemByName(game, gem.parentSkillName);
+  return parent ? `${label} (${localizeText(parent.name, locale)})` : label;
+}
 
 function readRemoteErrorCode(err: unknown): string | undefined {
   if (typeof err === 'object' && err !== null && 'code' in err) {
@@ -28,7 +41,9 @@ function readRemoteErrorNumber(err: unknown, key: string): number | undefined {
 function readRemoteErrorString(err: unknown, key: string): string | undefined {
   if (typeof err === 'object' && err !== null && key in err) {
     const value = (err as Record<string, unknown>)[key];
-    return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+    // Only protocol identifiers are safe to interpolate across languages.
+    const pattern = key === 'endpoint' ? /^Get[A-Za-z0-9]{1,48}$/ : /^WG_[A-Z0-9_]{1,60}$/;
+    return typeof value === 'string' && pattern.test(value.trim()) ? value.trim() : undefined;
   }
   return undefined;
 }
@@ -177,6 +192,25 @@ export function formatRemoteImportError(err: unknown, locale: Locale): string {
 
   const rawMessage = err instanceof Error ? err.message : String(err);
 
+  if (/Malformed XML tag header/i.test(rawMessage)) {
+    return uiText(locale, 'XML 标签头格式错误，请检查属性引号是否闭合。', 'Malformed XML tag header. Check for an unterminated attribute quote.', 'XML 標籤開頭格式錯誤，請檢查屬性引號是否成對。');
+  }
+  const limit = rawMessage.match(/exceeds maximum allowed (attribute|<Skill> group) count(?: \((\d+)\))?/i);
+  if (limit) {
+    const suffix = limit[2] ? ` (${limit[2]})` : '';
+    return (limit[1]!.toLowerCase() === 'attribute'
+      ? uiText(locale, 'XML 标签属性数量超过上限', 'XML tag exceeds maximum allowed attribute count', 'XML 標籤屬性數量超過上限')
+      : uiText(locale, 'PoB XML 技能组数量超过上限', 'PoB XML exceeds maximum allowed skill group count', 'PoB XML 技能群組數量超過上限')) + suffix;
+  }
+  if (/Invalid PoE 2 BuildPlanner \(\.build\) syntax/i.test(rawMessage)) {
+    return uiText(locale, 'PoE 2 流派规划器文件 (.build) 语法错误。', 'Invalid PoE 2 BuildPlanner (.build) syntax.', 'PoE 2 流派規劃器檔案 (.build) 語法錯誤。');
+  }
+  const http = rawMessage.match(/^HTTP (\d{3})\b/);
+  if (http || /Failed to fetch|NetworkError|Load failed/i.test(rawMessage)) {
+    const status = http ? ` (HTTP ${http[1]})` : '';
+    return uiText(locale, `获取数据失败${status}，请检查网络和链接后重试。`, `Failed to fetch data${status}. Check the connection and link, then try again.`, `取得資料失敗${status}，請檢查網路和連結後重試。`);
+  }
+
   // Worker-boundary or untyped fallback mapping for common PoB / character / WeGame parse errors
   if (/Received an HTML webpage instead of a Path of Building XML/i.test(rawMessage)) {
     return uiText(
@@ -238,15 +272,8 @@ export function formatRemoteImportError(err: unknown, locale: Locale): string {
       '角色裝備 JSON 格式無效：頂層必須為 JSON 物件。',
     );
   }
-  const apiErrMatch = rawMessage.match(/Character JSON contains an API error:\s*(.+)/i);
-  if (apiErrMatch) {
-    const apiErr = apiErrMatch[1]!.trim();
-    return uiText(
-      locale,
-      `角色 JSON 包含官方接口错误：${apiErr}`,
-      `Character JSON contains an API error: ${apiErr}`,
-      `角色 JSON 包含官方介面錯誤：${apiErr}`,
-    );
+  if (/Character JSON contains an API error/i.test(rawMessage)) {
+    return uiText(locale, '角色 JSON 包含官方接口错误，请检查角色的公开设置。', 'Character JSON contains an API error. Check character privacy settings.', '角色 JSON 包含官方介面錯誤，請檢查角色的公開設定。');
   }
   if (/Character JSON does not contain valid class, passive tree, equipment, jewel, or skill data/i.test(rawMessage)) {
     return uiText(
@@ -276,28 +303,17 @@ export function formatRemoteImportError(err: unknown, locale: Locale): string {
     /^WeGame\s+\S+\s+error:\s*(.+?)\s*\(retried\s+(\d+)\s+times;\s*rate-limited or timed out\)$/i,
   );
   if (wegameRetryMatch) {
-    const detail = wegameRetryMatch[1]!.trim();
-    const attempts = wegameRetryMatch[2]!;
-    return uiText(
-      locale,
-      `WeGame 接口限流或超时 (${detail})（已自动重试 ${attempts} 次仍未成功），请等待 5–10 秒后重试，或改用 PoB 分享码导入。`,
-      `WeGame API was rate-limited or timed out (${detail}) (after ${attempts} attempts). Please wait 5–10 seconds and try again, or import a PoB share code instead.`,
-      `WeGame 介面限流或逾時 (${detail})（已自動重試 ${attempts} 次仍未成功），請等待 5–10 秒後重試，或改用 PoB 分享碼匯入。`,
-    );
+    return formatRemoteImportError({
+      code: 'WEGAME_RATE_LIMITED', detail: wegameRetryMatch[1], attempts: Number(wegameRetryMatch[2]),
+    }, locale);
   }
   const wegameRpcMatch = rawMessage.match(/^WeGame\s+(\S+)\s+error:\s*(.+)$/i);
   if (wegameRpcMatch) {
-    const endpoint = wegameRpcMatch[1]!.trim();
-    const detail = wegameRpcMatch[2]!.trim();
-    return uiText(
-      locale,
-      `WeGame 接口返回错误 (${endpoint}: ${detail})，请确认分享链接有效并稍后重试。`,
-      `WeGame API returned an error (${endpoint}: ${detail}). Please verify the share link and try again later.`,
-      `WeGame 介面回傳錯誤 (${endpoint}: ${detail})，請確認分享連結有效並稍後重試。`,
-    );
+    return formatRemoteImportError({
+      code: 'WEGAME_RPC_ERROR', endpoint: wegameRpcMatch[1], detail: wegameRpcMatch[2],
+    }, locale);
   }
-
-  return rawMessage;
+  return uiText(locale, '无法读取构筑，请检查分享码、链接或文件是否完整。', 'Could not read the build. Check the share code, link or file for missing data.', '無法讀取流派，請檢查分享碼、連結或檔案是否完整。');
 }
 
 export const formatImportError = formatRemoteImportError;

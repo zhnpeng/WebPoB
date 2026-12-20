@@ -32,9 +32,9 @@ vi.mock('../store/useWebPobStore', () => ({
 describe('PoE 2 Pain Attunement triggered buff control', () => {
   const key = 'conditionHitByEnemyOnLowLifeInPast8Seconds';
   const labels = [
-    ['en', 'Hit by an Enemy on Low Life in the past 8 seconds (Pain Attunement)'],
-    ['zh-CN', '过去 8 秒内曾在低血时被敌人击中（苦痛灵曲）'],
-    ['zh-TW', '過去 8 秒內曾在低血時被敵人擊中（苦痛靈曲）'],
+    ['en', 'Were you hit by an enemy while you were on Low Life in the past 8 seconds?'],
+    ['zh-CN', '过去 8 秒内，你是否在低血状态下被敌人击中？'],
+    ['zh-TW', '過去 8 秒內，你是否在低血狀態下被敵人擊中？'],
   ] as const;
 
   it('is relevant when Pain Attunement is allocated and hidden for unrelated builds', () => {
@@ -185,7 +185,7 @@ describe('PoE 2 1.0 debuff controls', () => {
   });
 
   it.each([
-    ['en', 'Withered Stacks (0–10, +5% DoT Taken)', 'Critical Weakness Stacks', '+1% Total Crit Chance per stack, max 10 stacks: +10%'],
+    ['en', 'Withered Stacks (0–10, +5% DoT Taken per stack)', 'Critical Weakness Stacks', '+1% Total Crit Chance per stack, max 10 stacks: +10%'],
     ['zh-CN', '凋零层数（0–10，每层承受持续伤害 +5%）', '暴击弱点层数', '每层总暴击率 +1%，最多 10 层：+10%'],
     ['zh-TW', '凋零層數（0–10，每層承受持續傷害 +5%）', '暴擊弱點層數', '每層總暴擊率 +1%，最多 10 層：+10%'],
   ] as const)('renders localized labels, tooltips and 10-stack defaults in %s', (locale, withered, stacks, critEffect) => {
@@ -233,7 +233,7 @@ describe('PoE 2 1.0 debuff controls', () => {
   });
 
   it.each([
-    ['en', 'Withered Stacks (0–15)'],
+    ['en', 'Withered Stacks (0–15, +6% Chaos Dmg Taken per stack)'],
     ['zh-CN', '凋零层数 (0–15, 每层+6%混沌承伤)'],
     ['zh-TW', '凋零層數 (0–15, 每層+6%混沌承傷)'],
   ] as const)('preserves PoE 1 Withered labels and ranges in %s', (locale, label) => {
@@ -246,7 +246,7 @@ describe('PoE 2 1.0 debuff controls', () => {
     expect(html).toContain(label);
     expect(html).toMatch(/min="0" max="15"[^>]*value="15"/);
     expect(html).not.toContain('Critical Weakness');
-    expect(analyzeConfigRelevance(build, null).byId.witheredStacks?.labelEn).toBe('Withered Stacks (0–15, +6% Chaos Dmg Taken)');
+    expect(analyzeConfigRelevance(build, null).byId.witheredStacks?.labelEn).toBe('Withered Stacks (0–15, +6% Chaos Dmg Taken per stack)');
     expect(analyzeConfigRelevance(build, null).byId.enemyCriticalWeakness).toBeUndefined();
   });
 });

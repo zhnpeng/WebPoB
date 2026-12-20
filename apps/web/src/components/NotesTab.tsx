@@ -9,10 +9,62 @@ import {
   ScrollText,
   Sparkles,
 } from 'lucide-react';
+import type { Build, GameId, Locale } from '@webpob/core';
 import { getClassesForGame } from '@webpob/data';
 import { localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { formatDefaultBuildName } from '../utils/buildDisplayLabels';
+
+export function notesClassLabel(build: Pick<Build, 'game' | 'classId' | 'ascendancyId'>, locale: Locale): string {
+  const base = getClassesForGame(build.game).find(c => c.id === build.classId);
+  if (!base) return uiText(locale, '未知职业', 'Unknown Class', '未知職業');
+  const asc = base.ascendancies.find(a => a.id === build.ascendancyId && !/^none$/i.test(a.id));
+  const name = localizeText(base.name, locale);
+  return asc ? `${name} / ${localizeText(asc.name, locale)}` : name;
+}
+
+export function levelingTemplate(game: GameId, locale: Locale): string {
+  const line = (cn: string, en: string, tw: string) => uiText(locale, cn, en, tw);
+  const routes = game === 'poe2' ? [
+    line('奥格姆村 → 奥格姆庄园', 'Ogham Village → Ogham Manor', '奧格姆村 → 奧格姆莊園'),
+    line('阿杜拉车队 → 无畏号', 'Ardura Caravan → The Dreadnought', '阿杜拉商隊 → 無畏號'),
+    line('丛林遗迹 → 乌扎尔 → 黑室', 'Jungle Ruins → Utzaal → The Black Chambers', '叢林遺跡 → 烏札爾 → 黑室'),
+    line('国王港 → 探索卡鲁群岛', 'Kingsmarch → Explore the Karui islands', '王者之都 → 探索卡魯群島'),
+  ] : [
+    line('暮光海滩 → 海岸 → 炙热盐沼', 'The Twilight Strand → The Coast → The Mud Flats', '暮光海灘 → 海岸 → 炙熱鹽沼'),
+    line('森林营地 → 瓦尔废墟 → 古金字塔', 'The Forest Encampment → The Vaal Ruins → The Ancient Pyramid', '森林營地 → 瓦爾廢墟 → 古金字塔'),
+    line('萨恩营地 → 月影神殿 → 神权之塔', 'The Sarn Encampment → The Lunaris Temple → The Sceptre of God', '薩恩營地 → 月影神殿 → 神權之塔'),
+    line('统治者之殿 → 矿坑 → 水晶矿脉', 'Highgate → The Mines → The Crystal Veins', '統治者之殿 → 礦坑 → 水晶礦脈'),
+    line('奴役监牢 → 奥瑞亚广场 → 大教堂屋顶', 'The Slave Pens → Oriath Square → The Cathedral Rooftop', '奴役監牢 → 奧瑞亞廣場 → 大教堂屋頂'),
+    line('海岸 → 卡鲁堡垒 → 灯塔', 'The Coast → The Karui Fortress → The Beacon', '海岸 → 卡魯堡壘 → 燈塔'),
+    line('十字路口 → 瓦尔城 → 腐朽寺庙', 'The Crossroads → The Vaal City → The Temple of Decay', '十字路口 → 瓦爾城 → 腐朽寺廟'),
+    line('萨恩营地 → 日耀与月影神殿 → 海港大桥', 'The Sarn Encampment → Solaris and Lunaris Temples → The Harbour Bridge', '薩恩營地 → 日耀與月影神殿 → 海港大橋'),
+    line('赤红通道 → 采石场 → 兽腹', 'The Blood Aqueduct → The Quarry → The Belly of the Beast', '赤紅通道 → 採石場 → 獸腹'),
+    line('奥瑞亚码头 → 广场 → 饲槽', 'The Oriath Docks → The Ravaged Square → The Feeding Trough', '奧瑞亞碼頭 → 廣場 → 飼槽'),
+  ];
+  const lines = [line('## 开荒路线模板', '## Leveling Checklist', '## 開荒路線範本')];
+  routes.forEach((route, index) => {
+    const chapter = `第${'一二三四五六七八九十'[index]}章`;
+    lines.push(`- ^3${line(chapter, `Act ${index + 1}`, chapter)}^7 · ${route}`);
+    if (game === 'poe1' && (index === 4 || index === 9)) {
+      lines.push(line('  - 本章结束后所有抗性 -30%，检查装备。', '  - Check gear after the -30% penalty to all resistances at the end of this act.', '  - 本章結束後所有抗性 -30%，檢查裝備。'));
+    }
+  });
+  if (game === 'poe2') {
+    lines.push(
+      line('- ^3间章^7 · 完成各段任务', '- ^3Interlude^7 · Complete each quest chain', '- ^3幕間章節^7 · 完成各段任務'),
+      line('- 升华试炼 · 丝克玛试炼 / 混沌试炼', '- Ascendancy · Trials of the Sekhemas / Trials of Chaos', '- 昇華試煉 · 絲克瑪試煉 / 混沌試煉'),
+      line('- 终局元素抗性惩罚为 -60%，计入每种元素 +10% 的任务奖励后为 -50%。', '- Endgame elemental resistance penalty is -60%, or -50% with the +10% quest reward for each element.', '- 終局元素抗性懲罰為 -60%，計入每種元素 +10% 的任務獎勵後為 -50%。'),
+      line('## 终局异界图鉴 · 使用地图石探索', '## Endgame Atlas · Explore with Waystones', '## 終局輿圖 · 使用換界石探索'),
+    );
+  } else {
+    lines.push(
+      line('- 四大升华迷宫 · 普通 / 残酷 / 无情 / 永恒', '- Four Labyrinths · Normal / Cruel / Merciless / Eternal', '- 四大昇華迷宮 · 普通 / 殘酷 / 無情 / 永恆'),
+      line('## 终局异界图鉴 · 白图 → 黄图 → 红图', '## Endgame Atlas · White → Yellow → Red maps', '## 終局輿圖 · 白圖 → 黃圖 → 紅圖'),
+    );
+  }
+  return lines.join('\n');
+}
 
 type NotesMode = 'edit' | 'preview' | 'split';
 
@@ -176,15 +228,12 @@ export function NotesTab() {
     const dps = Math.round(calc.offence.fullDps ?? calc.offence.totalDps);
     const ehp = calc.defence.effectiveHitPool;
     const res = `${calc.defence.fireResist}/${calc.defence.coldResist}/${calc.defence.lightningResist}/${calc.defence.chaosResist}`;
-    const classDef = getClassesForGame(build.game).find((c) => c.id === build.classId);
-    const ascDef = classDef?.ascendancies.find((a) => a.id === build.ascendancyId);
-    const displayBuildName = formatDefaultBuildName(build.name, build.classId, build.game, locale);
-    const displayClassName = classDef ? localizeText(classDef.name, locale) : build.classId;
-    const displayAscName = ascDef ? localizeText(ascDef.name, locale) : build.ascendancyId;
+    const displayClassName = notesClassLabel(build, locale);
+    const displayBuildName = formatDefaultBuildName(build.name, displayClassName, build.game, locale);
     const title = uiText(locale, '## 当前 BD 概要', '## Current Build Summary', '## 目前 BD 概要');
     const lines = [
       title,
-      `^4${displayBuildName}^7 · ${displayClassName}${displayAscName ? ` / ${displayAscName}` : ''} · Lv.${build.level}`,
+      `^4${displayBuildName}^7 · ${displayClassName} · Lv.${build.level}`,
       `- ^2${uiText(locale, '总 DPS', 'Total DPS', '總 DPS')}^7: ${dps.toLocaleString()}`,
       `- ^1${uiText(locale, '生命', 'Life', '生命')}^7: ${calc.defence.life.toLocaleString()}`,
       `- ^3${uiText(locale, '能量护盾', 'Energy Shield', '能量護盾')}^7: ${calc.defence.energyShield.toLocaleString()}`,
@@ -195,92 +244,8 @@ export function NotesTab() {
     return lines.join('\n');
   }, [build.game, build.name, build.classId, build.ascendancyId, build.level, calc, locale]);
 
-  const levelingBlock = useMemo(() => {
-    const title = uiText(locale, '## 开荒路线模板', '## Leveling Checklist', '## 開荒路線範本');
-    const acts: Array<[string, string]> =
-      locale === 'zh-TW'
-        ? [
-            ['第一章', '怒焰之殿 → 海岸 → 泥沼 → 海妖巢穴（拿傳送點）'],
-            ['第二章', '森林營地 → 古代遺跡 → 瓦爾廢墟 → 金字塔'],
-            ['第三章', '城鎮 → 城塞 → 下水道 → 月影神殿'],
-            ['第四章', '礦坑 → 水晶礦脈 → 大教堂 → 瑪拉凱'],
-            ['第五章', '奧瑞亞 → 廣場 → 大教堂 → 聖堂實驗室'],
-            ['第六章', '海岸 → 海妖巢穴 → 卡魯伊堡壘 → 薛朗之塔'],
-            ['第七章', '十字路口 → 獸穴 → 瑪拉凱之塔 → 蒼白庭院'],
-            ['第八章', '帝國平原 → 日耀神殿 → 月耀神殿 → 血溝'],
-            ['第九章', '血溝 → 綠洲 → 隧道 → 卡塔琳娜'],
-            ['第十章', '卡魯伊堡壘 → 海妖巢穴 → 奧瑞亞 → 奇塔弗'],
-          ]
-        : locale === 'zh-CN'
-          ? [
-              ['第一章', '怒焰之殿 → 海岸 → 泥沼 → 海妖巢穴（拿传送点）'],
-              ['第二章', '森林营地 → 古代遗迹 → 瓦尔废墟 → 金字塔'],
-              ['第三章', '城镇 → 城塞 → 下水道 → 月影神殿'],
-              ['第四章', '矿坑 → 水晶矿脉 → 大教堂 → 玛拉凯'],
-              ['第五章', '奥瑞亚 → 广场 → 大教堂 → 圣堂实验室'],
-              ['第六章', '海岸 → 海妖巢穴 → 卡鲁伊堡垒 → 薛朗之塔'],
-              ['第七章', '十字路口 → 兽穴 → 玛拉凯之塔 → 苍白庭院'],
-              ['第八章', '帝国平原 → 日耀神殿 → 月耀神殿 → 血沟'],
-              ['第九章', '血沟 → 绿洲 → 隧道 → 卡塔琳娜'],
-              ['第十章', '卡鲁伊堡垒 → 海妖巢穴 → 奥瑞亚 → 奇塔弗'],
-            ]
-          : [
-              ['Act 1', 'Ogham → Twilight Strand → Mud Flats → Tidal Island'],
-              ['Act 2', 'Forest Encampment → Ancient Pyramid → Vaal Ruins'],
-              ['Act 3', 'Town → Docks → Sewers → Lunaris Temple'],
-              ['Act 4', 'Mines → Crystal Veins → Grand Cathedral → Malachai'],
-              ['Act 5', 'Overseer → Square → Cathedral → Sanctum Lab'],
-              ['Act 6', 'Coast → Tidal Island → Karui Fortress → Shavronne'],
-              ['Act 7', 'Crossroads → Beast Den → Malachai Tower → Pale Court'],
-              ['Act 8', 'Imperial Fields → Solaris → Lunaris → Blood Aqueduct'],
-              ['Act 9', 'Blood Aqueduct → Oasis → Tunnel → Catarina'],
-              ['Act 10', 'Karui Fortress → Tidal Island → Oriath → Kitava'],
-            ];
-    const lines = [
-      title,
-      `- ^4${uiText(locale, '每章完成后检查抗性 -30% /', 'Check -30% resistances per act /', '每章完成後檢查抗性 -30% /')} ^8${uiText(locale, '升级宝石与药剂', 'upgrade gems & flasks', '升級寶石與藥劑')}^7`,
-    ];
-    for (const [act, route] of acts) {
-      lines.push(`- ^3${act}^7: ${route}`);
-    }
-    lines.push(uiText(locale, '## 终局', '## Endgame', '## 終局'));
-    lines.push(
-      uiText(
-        locale,
-        '- ^4地图进阶^7: 白图 → 黄图 → 红图，优先 T16 守望石',
-        '- ^4Atlas progression^7: white → yellow → red maps, prioritise T16 watchstones',
-        '- ^4地圖進階^7: 白圖 → 黃圖 → 紅圖，優先 T16 守望石',
-      ),
-    );
-    lines.push(
-      uiText(
-        locale,
-        '- ^4大师任务^7: 每日完成琼、扎娜、艾瓦任务',
-        '- ^4Master missions^7: complete Jun, Zana & Alva dailies',
-        '- ^4大師任務^7: 每日完成瓊、札娜、艾瓦任務',
-      ),
-    );
-    lines.push(
-      uiText(
-        locale,
-        '- ^4升华试炼^7: 四大迷宫（帝王 / 残酷 / 无情 / 永恒）',
-        '- ^4Ascendancy trials^7: Normal / Cruel / Merciless / Eternal labyrinths',
-        '- ^4昇華試煉^7: 四大迷宮（普通 / 殘酷 / 無情 / 永恆）',
-      ),
-    );
-    lines.push(
-      uiText(
-        locale,
-        '- ^4装备替换^7: 6L 胸甲 → 双持 → 传奇核心件',
-        '- ^4Gear milestones^7: 6L body → dual wield → core uniques',
-        '- ^4裝備替換^7: 6L 胸甲 → 雙持 → 傳奇核心件',
-      ),
-    );
-    return lines.join('\n');
-  }, [locale]);
-
   const insertBuildSummary = () => appendNotes(buildSummaryBlock);
-  const insertLevelingTemplate = () => appendNotes(levelingBlock);
+  const insertLevelingTemplate = () => appendNotes(levelingTemplate(build.game, locale));
   const insertGoldSnippet = () => {
     const block = uiText(
       locale,

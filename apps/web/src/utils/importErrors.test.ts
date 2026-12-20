@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MaxrollPlannerImportError, RemoteBuildFetchError } from '@webpob/codec';
-import { formatRemoteImportError } from './importErrors';
+import { formatRemoteImportError, skippedGemLabel } from './importErrors';
 
 describe('formatRemoteImportError', () => {
   it('formats POE_NINJA_CHALLENGE cleanly across zh-CN, zh-TW, and en', () => {
@@ -35,7 +35,7 @@ describe('formatRemoteImportError', () => {
     expect(formatRemoteImportError(htmlErr, 'en')).toContain('poe2db.tw');
 
     expect(formatRemoteImportError(new Error('HTTP 502 fetching sample'), 'zh-CN')).toBe(
-      'HTTP 502 fetching sample',
+      '获取数据失败 (HTTP 502)，请检查网络和链接后重试。',
     );
   });
 
@@ -108,9 +108,9 @@ describe('formatRemoteImportError', () => {
           endpoint: 'GetSkills',
           detail: 'bad',
         }),
-        'WeGame 接口返回错误 (GetSkills: bad)',
-        'WeGame 介面回傳錯誤 (GetSkills: bad)',
-        'WeGame API returned an error (GetSkills: bad)',
+        'WeGame 接口返回错误 (GetSkills)',
+        'WeGame 介面回傳錯誤 (GetSkills)',
+        'WeGame API returned an error (GetSkills)',
       ],
       [
         new RemoteBuildFetchError('WEGAME_INVALID_LINK', 'Invalid WeGame PoE 2 share link.'),
@@ -178,6 +178,32 @@ describe('formatRemoteImportError', () => {
       const en = formatRemoteImportError(new Error(raw), 'en');
       expect(en).toContain(enSub);
       expect(en).not.toMatch(/[\u4e00-\u9fff]/);
+    }
+  });
+});
+
+describe('Safe import diagnostics', () => {
+  it.each([
+    ['Malformed XML tag header: unterminated attribute quote.', '标签头', '標籤', 'Malformed XML'],
+    ['XML tag exceeds maximum allowed attribute count (10).', '属性数量超过上限 (10)', '屬性數量超過上限 (10)', 'attribute count (10)'],
+    ['PoB XML exceeds maximum allowed <Skill> group count (20).', '技能组数量超过上限 (20)', '技能群組數量超過上限 (20)', 'skill group count (20)'],
+    ['Invalid PoE 2 BuildPlanner (.build) syntax.', '语法错误', '語法錯誤', 'syntax'],
+    ['Failed to fetch', '获取数据失败', '取得資料失敗', 'Failed to fetch'],
+  ])('translates %s', (message, cn, tw, en) => {
+    expect(formatRemoteImportError(new Error(message), 'zh-CN')).toContain(cn);
+    expect(formatRemoteImportError(new Error(message), 'zh-TW')).toContain(tw);
+    expect(formatRemoteImportError(new Error(message), 'en')).toContain(en);
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('omits remote prose and planner identifiers in %s', locale => {
+    for (const err of ['Character JSON contains an API error: 无权访问', 'WeGame GetSkills error: 無權訪問',
+      'unmapped failure', { code: 'WEGAME_RPC_ERROR', endpoint: '無權訪問', detail: 'bad data' }]) {
+      expect(formatRemoteImportError(err, locale)).not.toMatch(/无权访问|無權訪問|unmapped failure|bad data/);
+    }
+    for (const kind of ['active', 'support'] as const) {
+      const label = skippedGemLabel({ name: 'SkillGemExample', kind }, locale, 'poe2');
+      expect(label).not.toContain('SkillGemExample');
+      expect(label).toMatch(locale === 'en' ? /Unrecognized/ : /寶石|宝石/);
     }
   });
 });
