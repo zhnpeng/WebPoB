@@ -1,17 +1,19 @@
-import { createElement } from 'react';
+import { Children, createElement, isValidElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { Locale } from '@webpob/core';
+import type { Locale, PassiveTreeData } from '@webpob/core';
 import {
-  createBlankCraftingItem, type CraftDataContext, type CraftDecisionTreeNode, type CraftRuneDef,
+  CRAFT_RUNE_CATALOG, createBlankCraftingItem, type CraftDataContext, type CraftDecisionTreeNode, type CraftRuneDef,
 } from '@webpob/craft';
 import {
   CraftingDecisionTreeView, collectDecisionTreeStopLossWarnings, countDecisionTreeNodes, formatTreeCostLabel,
 } from '../../components/poe2/CraftingDecisionTreeView';
 import {
   CraftingEndgameToolsPanel, filterAnointOptions, getVaalInfuserRiskTier, groupCraftRunesByCategory,
-  type CraftAnointOption,
+  areRecombineDonorsDistinct, isHinekoraPreviewFresh, Recombinator, RuneTools,
+  type CraftAnointOption, type CraftingEndgameToolsPanelProps,
 } from '../../components/poe2/CraftingEndgameToolsPanel';
+import { getCraftAnointOptions } from '../../components/poe2/CraftingSimulatorTab';
 
 const ctx: CraftDataContext = {
   bases: {}, mods: [], modById: new Map(), essences: [], essenceById: new Map(),
@@ -56,8 +58,8 @@ const anoint: CraftAnointOption = {
   oils: ['LiquidIre', 'LiquidGreed', 'ConcentratedLiquidIsolation'],
 };
 
-function tools(locale: Locale, overrides = {}) {
-  return renderToStaticMarkup(createElement(CraftingEndgameToolsPanel, {
+function toolProps(locale: Locale, overrides = {}): CraftingEndgameToolsPanelProps {
+  return {
     locale, ctx, applicableRunes: [aldur], anointOptions: [anoint],
     craftState: {
       ...createBlankCraftingItem('Test', ctx, { rarity: 'RARE' }),
@@ -65,7 +67,25 @@ function tools(locale: Locale, overrides = {}) {
     },
     onApplyAction: vi.fn(), onPreviewHinekora: vi.fn(), onPreviewRecombine: vi.fn(),
     onExecuteRecombine: vi.fn(), onLoadRecombinedItem: vi.fn(),
-  }));
+  };
+}
+
+function tools(locale: Locale, overrides = {}) {
+  return renderToStaticMarkup(createElement(CraftingEndgameToolsPanel, toolProps(locale, overrides)));
+}
+
+type Button = { children: ReactNode; onClick: () => void; disabled?: boolean };
+function buttons(view: ReactNode): Button[] {
+  return Children.toArray(view).flatMap(child => {
+    if (!isValidElement<Button>(child)) return [];
+    return child.type === 'button' ? [child.props] : buttons(child.props.children);
+  });
+}
+
+function button(view: ReactNode, name: string) {
+  const match = buttons(view).find(b => Children.toArray(b.children).join('') === name);
+  if (!match) throw new Error(`Missing button ${name}`);
+  return match;
 }
 
 describe('Conditional crafting paths', () => {
@@ -105,6 +125,92 @@ describe('Conditional crafting paths', () => {
 });
 
 describe('Endgame workbench tools', () => {
+  it('invalidates Hinekora previews on changes to omens, seed or item, ignoring omen order', () => {
+    const item = createBlankCraftingItem('Test', ctx);
+    const preview = { item, omenKey: 'A,B', seed: 5 };
+    expect(isHinekoraPreviewFresh(preview, item, ['B', 'A'], 5)).toBe(true);
+    expect(isHinekoraPreviewFresh(preview, item, ['A', 'C'], 5)).toBe(false);
+    expect(isHinekoraPreviewFresh(preview, item, [], 5)).toBe(false);
+    expect(isHinekoraPreviewFresh(preview, item, ['A', 'B'], 6)).toBe(false);
+    expect(isHinekoraPreviewFresh(preview, { ...item }, ['A', 'B'], 5)).toBe(false);
+  });
+
+  it('sends the canonical rune name when the socket button is clicked', () => {
+    const props = toolProps('en', { runes: [], lockedRunes: [] });
+    const rune = CRAFT_RUNE_CATALOG.find(r => r.en === "Astrid's Creativity")!;
+    renderToStaticMarkup(createElement(function TestSocket() {
+      const view = RuneTools({ ...props, applicableRunes: [rune] });
+      const socket = button(view, 'Socket');
+      expect(socket.disabled).toBeFalsy();
+      socket.onClick();
+      return view;
+    }));
+    expect(props.onApplyAction).toHaveBeenCalledWith({ kind: 'socket_rune', runeName: rune.en });
+  });
+
+  it('keeps the quality cap rune socketed while quality exceeds 30%', () => {
+    const state = { itemClass: 'One Hand Mace', runes: ["Legacy of Serle's Grit"], lockedRunes: [] };
+    expect(tools('en', { ...state, quality: 31 })).toMatch(/<button[^>]*disabled=""[^>]*>Unsocket<\/button>/);
+    expect(tools('en', { ...state, quality: 30 })).not.toMatch(/<button[^>]*disabled=""[^>]*>Unsocket<\/button>/);
+  });
+
+  it('compares recombination donors by item ID across cloned snapshots', () => {
+    const item = createBlankCraftingItem('Test', ctx);
+    expect(areRecombineDonorsDistinct(item, structuredClone(item))).toBe(false);
+    expect(areRecombineDonorsDistinct(item, { ...item, id: 'other' })).toBe(true);
+  });
+
+  it.each([true, false])('blocks duplicate donors and consumes both items on a completed roll (success = %s)', succeeded => {
+    const props = toolProps('en');
+    const second = { ...props.craftState, id: 'other' };
+    const preview = vi.fn().mockReturnValue({ valid: true, successProbability: 0.5 });
+    const logEn = succeeded ? 'Recombined' : 'Both items destroyed';
+    const execute = vi.fn().mockReturnValue({ ok: true, succeeded, resultItem: succeeded ? second : undefined, logEn });
+    // Each state-changing click triggers the next React render, with the actual donor snapshots retained.
+    let step = 0;
+    const html = renderToStaticMarkup(createElement(function TestRecombine() {
+      const view = Recombinator({
+        ...props, craftState: step < 2 ? props.craftState : second,
+        onPreviewRecombine: preview, onExecuteRecombine: execute,
+      });
+      switch (step++) {
+        case 0: button(view, 'Set as item A').onClick(); break;
+        case 1: button(view, 'Set as item B').onClick(); break;
+        case 2:
+          expect(preview).not.toHaveBeenCalled();
+          expect(button(view, 'Recombine').disabled).toBe(true);
+          button(view, 'Set as item B').onClick();
+          break;
+        case 3:
+          expect(button(view, 'Recombine').disabled).toBe(false);
+          button(view, 'Recombine').onClick();
+          break;
+        case 4:
+          for (const label of ['Clear A', 'Clear B', 'Recombine']) expect(button(view, label).disabled).toBe(true);
+      }
+      return view;
+    }));
+    expect(step).toBe(5);
+    expect(execute).toHaveBeenCalledOnce();
+    expect(props.onLoadRecombinedItem).toHaveBeenCalledTimes(succeeded ? 1 : 0);
+    expect(html).toContain(logEn);
+  });
+
+  it('ignores the sample tree and non-notables even when their IDs have recipes', () => {
+    const tree: PassiveTreeData = {
+      game: 'poe2', version: '1_0', classStartNodeIds: {},
+      nodes: {
+        7302: { id: 7302, kind: 'small', name: { en: 'Small', zh: '小天赋' }, stats: [], adjacent: [], x: 0, y: 0 },
+        55: { id: 55, kind: 'notable', name: { en: 'Notable', zh: '核心天赋' }, stats: [], adjacent: [], x: 1, y: 0 },
+      },
+    };
+    const oils: [string, string, string] = ['LiquidIre', 'LiquidGreed', 'LiquidIsolation'];
+    const recipes = { 7302: oils, 55: oils };
+    expect(getCraftAnointOptions(tree, recipes)).toEqual([]);
+    for (let id = 100; id < 600; id++) tree.nodes[id] = { ...tree.nodes[7302]!, id };
+    expect(getCraftAnointOptions(tree, recipes).map(o => o.passiveId)).toEqual(['55']);
+  });
+
   it('matches names, effects and categories without changing the rune list', () => {
     const combat: CraftRuneDef = { ...aldur, id: 'combat', en: 'Shield', category: 'combat' };
     const runes = [aldur, combat];

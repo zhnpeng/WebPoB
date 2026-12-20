@@ -40,6 +40,7 @@ import {
   loadOfficialCraftMeta,
   loadOfficialItemMods,
   loadOfficialPoe2Runes,
+  loadOfficialTree,
   lookupBaseNameZh,
   lookupBaseNameZhTw,
   lookupPoe2LegacyRuneName,
@@ -309,6 +310,52 @@ export function craftPreviewBuild(build: Build, slot: EquipmentSlotId, item: Ite
   };
 }
 
+const MIN_ANOINT_TREE_NODES = 500;
+
+export function getCraftAnointOptions(tree: ReturnType<typeof getTreeForGame>, recipes: AnointRecipes): CraftAnointOption[] {
+  if (Object.keys(tree.nodes).length < MIN_ANOINT_TREE_NODES) return [];
+  const list: CraftAnointOption[] = [];
+  for (const [nodeId, oils] of Object.entries(recipes)) {
+    const numericId = Number(nodeId);
+    const node = tree.nodes[numericId];
+    if (node?.kind !== 'notable' || node.isClassOptionShadow || !isAnointRecipeAllowedForTree(numericId, tree)) continue;
+    const en = node.name.en;
+    const zh = localizeText(node.name, 'zh-CN') || en;
+    const zhTw = localizeText(node.name, 'zh-TW') || toTraditionalZh(zh);
+    list.push({ passiveId: nodeId, en, zh, zhTw, oils: [...oils] });
+  }
+  return list.sort((a, b) => a.en.localeCompare(b.en));
+}
+
+export function createGuidedBase(goal: CraftRouteGoal, route: SolvedCraftRoute, ctx: CraftDataContext): CraftingItemState | null {
+  if (!ctx.bases[goal.baseName]) return null;
+  const fracIdx = route.fracturedTargetIndex;
+  const fracMeta = fracIdx !== undefined ? route.policy.targetMeta[fracIdx] : undefined;
+  const fresh = createBlankCraftingItem(goal.baseName, ctx, {
+    itemLevel: goal.itemLevel,
+    rarity: fracMeta ? 'RARE' : 'NORMAL',
+  });
+  if (fracIdx === undefined) return fresh;
+  if (!fracMeta) return null;
+  const { target } = fracMeta;
+  const candidateGroups = target.groups?.length ? target.groups : [target.group];
+  const pool = computePoolProbabilities(fresh, ctx, {
+    pool: resolvePrimaryModPool(fresh.itemClass),
+    minLevel: 0,
+    ignoreSlotCapacity: true,
+  });
+  const grpList = target.side === 'P' ? pool.prefixGroups : pool.suffixGroups;
+  const hitGrp = grpList.find(g => candidateGroups.includes(g.group) && g.tiers.some(t => t.tierRank <= target.maxTierRank));
+  const bestTier = hitGrp?.tiers.find(t => t.tierRank <= target.maxTierRank);
+  if (!bestTier) return null;
+  const affixes = target.side === 'P' ? fresh.prefixes : fresh.suffixes;
+  affixes.push(instantiateRolledMod(bestTier.mod, target.side, Math.random, {
+    tierRank: bestTier.tierRank,
+    isFractured: true,
+  }));
+  return fresh;
+}
+
 export function CraftingSimulatorTab() {
   const {
     locale,
@@ -370,6 +417,7 @@ export function CraftingSimulatorTab() {
   const [formulaModalOpen, setFormulaModalOpen] = useState(false);
   const [plannerInitialRecipe, setPlannerInitialRecipe] = useState<CraftFormulaRecipe | null>(null);
   const [anointRecipes, setAnointRecipes] = useState<AnointRecipes | null>(null);
+  const [anointTreeLoaded, setAnointTreeLoaded] = useState(0);
   const [guidedSession, setGuidedSession] = useState<{
     goal: CraftRouteGoal;
     route: SolvedCraftRoute;
@@ -439,22 +487,21 @@ export function CraftingSimulatorTab() {
     };
   }, [craftState?.itemClass, anointRecipes]);
 
-  const anointOptions = useMemo<CraftAnointOption[]>(() => {
-    if (!anointRecipes) return [];
+  useEffect(() => {
+    if (craftState?.itemClass !== 'Amulet') return;
     const tree = getTreeForGame('poe2', build.tree.treeVersion);
-    if (!tree) return [];
-    const list: CraftAnointOption[] = [];
-    for (const [nodeId, oils] of Object.entries(anointRecipes)) {
-      const numericId = Number(nodeId);
-      const node = tree.nodes[numericId];
-      if (!node || node.isClassOptionShadow || !isAnointRecipeAllowedForTree(numericId, tree)) continue;
-      const en = node.name.en;
-      const zh = localizeText(node.name, 'zh-CN') || en;
-      const zhTw = localizeText(node.name, 'zh-TW') || toTraditionalZh(zh);
-      list.push({ passiveId: nodeId, en, zh, zhTw, oils: [...oils] });
-    }
-    return list.sort((a, b) => a.en.localeCompare(b.en));
-  }, [anointRecipes, build.tree.treeVersion, treeRevision]);
+    if (Object.keys(tree.nodes).length >= MIN_ANOINT_TREE_NODES) return;
+    let active = true;
+    void loadOfficialTree('poe2', '/data', build.tree.treeVersion)
+      .then(() => { if (active) setAnointTreeLoaded(n => n + 1); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [craftState?.itemClass, build.tree.treeVersion, treeRevision]);
+
+  const anointOptions = useMemo(() => {
+    if (craftState?.itemClass !== 'Amulet' || !anointRecipes) return [];
+    return getCraftAnointOptions(getTreeForGame('poe2', build.tree.treeVersion), anointRecipes);
+  }, [craftState?.itemClass, anointRecipes, build.tree.treeVersion, treeRevision, anointTreeLoaded]);
 
   const applicableEndgameRunes = useMemo(
     () => (craftState ? getApplicableCraftRunes(craftState.itemClass) : []),
@@ -1127,64 +1174,42 @@ export function CraftingSimulatorTab() {
 
   const buildGuidedStartingBase = useCallback(
     (goal: CraftRouteGoal, route: SolvedCraftRoute): CraftingItemState | null => {
-      if (!ctx || !ctx.bases[goal.baseName]) return null;
-      const fracIdx = route.fracturedTargetIndex;
-      if (fracIdx !== undefined && goal.targets[fracIdx]) {
-        const fracTarget = goal.targets[fracIdx]!;
-        const freshRare = createBlankCraftingItem(goal.baseName, ctx, {
-          itemLevel: goal.itemLevel,
-          rarity: 'RARE',
-          slotType: targetSlot,
-        });
-        const poolRep = computePoolProbabilities(freshRare, ctx, {
-          pool: resolvePrimaryModPool(freshRare.itemClass),
-          minLevel: 0,
-          ignoreSlotCapacity: true,
-        });
-        const grpList = fracTarget.side === 'P' ? poolRep.prefixGroups : poolRep.suffixGroups;
-        const hitGrp = grpList.find((g) => g.group === fracTarget.group);
-        const bestTier =
-          hitGrp?.tiers.find((t) => t.tierRank <= fracTarget.maxTierRank) ?? hitGrp?.tiers[0];
-        if (bestTier) {
-          const inst = instantiateRolledMod(bestTier.mod, fracTarget.side, Math.random, {
-            tierRank: bestTier.tierRank,
-            isFractured: true,
-          });
-          if (fracTarget.side === 'P') freshRare.prefixes.push(inst);
-          else freshRare.suffixes.push(inst);
-        }
-        return freshRare;
+      if (!ctx) return null;
+      const fresh = createGuidedBase(goal, route, ctx);
+      if (fresh && fresh.slotType !== 'Any') {
+        fresh.slotType = slotMatchesItemClass(targetSlot, fresh.itemClass) ? targetSlot : inferSlot(fresh.slotType);
       }
-      return createBlankCraftingItem(goal.baseName, ctx, {
-        itemLevel: goal.itemLevel,
-        rarity: 'NORMAL',
-        slotType: targetSlot,
-      });
+      return fresh;
     },
-    [ctx, targetSlot],
+    [ctx, targetSlot, inferSlot],
   );
 
   const handleStartGuidedRoute = useCallback(
     (goal: CraftRouteGoal, route: SolvedCraftRoute, prepareStartingBase: boolean) => {
       if (!ctx) return;
+      const baseMatches = Boolean(craftState && craftState.baseName === goal.baseName && craftState.itemLevel === goal.itemLevel);
+      if ((prepareStartingBase || !baseMatches) && route.strategyId !== 'current_item_start') {
+        const fresh = buildGuidedStartingBase(goal, route);
+        if (!fresh) {
+          setStatusBanner({ ok: false, text: uiText(locale,
+            '无法准备符合路线要求的起始底材。', 'Unable to prepare the required starting base.', '無法準備符合路線需求的起始基底。') });
+          return;
+        }
+        if (fresh.slotType !== 'Any') setTargetSlot(fresh.slotType);
+        commitNextState(fresh, {
+          en: `Loaded Guided Route: ${route.titleEn}`,
+          zh: `载入跟练路线：${route.titleZh}`,
+          zhTw: `載入跟練路線：${route.titleZhTw}`,
+        });
+      }
       setSelectedBaseName(goal.baseName);
       setItemLevelInput(goal.itemLevel);
       setGuidedSession({ goal, route });
       setRouteModalOpen(false);
       setPlannerInitialRecipe(null);
       setActiveOmenIds([]);
-      if (prepareStartingBase && route.strategyId !== 'current_item_start') {
-        const fresh = buildGuidedStartingBase(goal, route);
-        if (fresh) {
-          commitNextState(fresh, {
-            en: `Loaded Guided Route: ${route.titleEn}`,
-            zh: `载入跟练路线：${route.titleZh}`,
-            zhTw: `載入跟練路線：${route.titleZhTw}`,
-          });
-        }
-      }
     },
-    [ctx, buildGuidedStartingBase, commitNextState],
+    [ctx, craftState, buildGuidedStartingBase, commitNextState, locale],
   );
 
   const handleLoadFormulaStarter = useCallback(
@@ -1301,6 +1326,7 @@ export function CraftingSimulatorTab() {
       }
       const fresh = buildGuidedStartingBase(guidedSession.goal, guidedSession.route);
       if (fresh) {
+        if (fresh.slotType !== 'Any') setTargetSlot(fresh.slotType);
         setActiveOmenIds([]);
         commitNextState(
           fresh,
@@ -2456,6 +2482,7 @@ export function CraftingSimulatorTab() {
               ctx={ctx}
               craftState={craftState}
               applicableRunes={applicableEndgameRunes}
+              activeOmenIds={activeOmenIds}
               anointOptions={anointOptions}
               onApplyAction={(action) => handleActionClick(action)}
               onExecuteHinekora={handleExecuteHinekora}

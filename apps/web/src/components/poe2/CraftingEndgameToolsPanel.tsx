@@ -25,6 +25,7 @@ export interface CraftingEndgameToolsPanelProps {
   locale: Locale;
   ctx: CraftDataContext;
   craftState: CraftingItemState;
+  activeOmenIds?: readonly string[];
   applicableRunes: readonly CraftRuneDef[];
   anointOptions: readonly CraftAnointOption[];
   onApplyAction: (action: CraftActionPayload) => void;
@@ -75,7 +76,7 @@ export function groupCraftRunesByCategory(runes: readonly CraftRuneDef[], query 
   return groups;
 }
 
-function RuneTools({ locale, craftState: item, applicableRunes, onApplyAction }: Props) {
+export function RuneTools({ locale, ctx, craftState: item, applicableRunes, onApplyAction }: Props) {
   const [query, setQuery] = useState('');
   const { maxCrafted, maxSuffixes } = getAffixCapacities(item);
   const groups = groupCraftRunesByCategory(applicableRunes, query);
@@ -95,8 +96,14 @@ function RuneTools({ locale, craftState: item, applicableRunes, onApplyAction }:
         <span>{uiText(locale, '后缀上限', 'Max suffixes', '後綴上限')} {maxSuffixes}</span>
       </div>
       {item.runes.map((id, index) => {
-        const rune = applicableRunes.find(r => r.id === id || r.en === id);
+        const rune = applicableRunes.find(r => r.en === id || r.id === id);
         const locked = item.lockedRunes?.some(key => key === id || key === rune?.id || key === rune?.en) || rune?.irreversible;
+        const check = validateCraftAction(item, { kind: 'unsocket_rune', index }, [], ctx);
+        const lowersCap = item.quality > 30 && baseQualityCap(item, 30) >
+          baseQualityCap({ ...item, runes: item.runes.filter((_, i) => i !== index) }, 30);
+        const reason = !check.valid
+          ? localizedCraftText(locale, check.reasonEn, check.reasonZh, check.reasonZhTw)
+          : lowersCap ? uiText(locale, '品质超过 30% 时无法拆卸。', 'Cannot unsocket above 30% quality.', '品質超過 30% 時無法拆卸。') : '';
         const label = rune ? nameOf(locale, rune) : localizedCraftText(locale, id,
           POE2_RUNE_ZH_CN_NAMES[id] ?? lookupPoe2LegacyRuneName(id, 'zh-CN'), lookupPoe2LegacyRuneName(id, 'zh-TW'));
         return (
@@ -107,11 +114,12 @@ function RuneTools({ locale, craftState: item, applicableRunes, onApplyAction }:
                 <LockKeyhole size={13} />{uiText(locale, '不可拆卸', 'Irreversible', '不可拆卸')}
               </span>
             ) : (
-              <button type="button" className={button} disabled={frozen}
+              <button type="button" className={button} disabled={frozen || !check.valid || lowersCap}
                 onClick={() => onApplyAction({ kind: 'unsocket_rune', index })}>
                 {uiText(locale, '拆卸', 'Unsocket', '拆卸')}
               </button>
             )}
+            {!locked && reason && <p className="w-full text-rose-200">{reason}</p>}
           </div>
         );
       })}
@@ -130,7 +138,7 @@ function RuneTools({ locale, craftState: item, applicableRunes, onApplyAction }:
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <strong>{nameOf(locale, rune)}</strong>
                     <button type="button" className={primary} disabled={frozen || full || atLimit}
-                      onClick={() => onApplyAction({ kind: 'socket_rune', runeName: rune.id })}>
+                      onClick={() => onApplyAction({ kind: 'socket_rune', runeName: rune.en })}>
                       {atLimit ? uiText(locale, '已达上限', 'Limit reached', '已達上限') : uiText(locale, '镶嵌', 'Socket', '鑲嵌')}
                     </button>
                   </div>
@@ -157,14 +165,28 @@ const risks = {
   brick: ['text-rose-300 bg-rose-400/10', '可能报废', 'Brick risk', '可能報廢'],
 } as const;
 
-function HinekoraTools({ locale, craftState, onPreviewHinekora, onApplyAction, onExecuteHinekora }: Props) {
+type HinekoraPreviewKey = { item: CraftingItemState; omenKey: string; seed: number };
+
+function omenKeyFor(ids: readonly string[] = []) {
+  return [...ids].sort().join(',');
+}
+
+export function isHinekoraPreviewFresh(
+  preview: HinekoraPreviewKey | undefined, item: CraftingItemState, activeOmenIds: readonly string[] | undefined, seed: number,
+) {
+  return preview?.item === item && preview.omenKey === omenKeyFor(activeOmenIds) && preview.seed === seed;
+}
+
+function HinekoraTools({ locale, craftState, activeOmenIds = [], onPreviewHinekora, onApplyAction, onExecuteHinekora }: Props) {
   const [seed, setSeed] = useState(1);
-  const [preview, setPreview] = useState<{ item: CraftingItemState; paths: HinekoraPreviewOutcome[] }>();
-  const paths = preview?.item === craftState ? preview.paths : undefined;
+  const [preview, setPreview] = useState<HinekoraPreviewKey & { paths: HinekoraPreviewOutcome[] }>();
+  const paths = isHinekoraPreviewFresh(preview, craftState, activeOmenIds, seed) ? preview?.paths : undefined;
   return (
     <section data-testid="craft-endgame-hinekora" className="min-w-0 space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className={primary} onClick={() => setPreview({ item: craftState, paths: onPreviewHinekora(seed) })}>
+        <button type="button" className={primary} onClick={() => setPreview({
+          item: craftState, omenKey: omenKeyFor(activeOmenIds), seed, paths: onPreviewHinekora(seed),
+        })}>
           {uiText(locale, '预览下一手多路结果', 'Preview next actions', '預覽下一步的各種結果')}
         </button>
         <button type="button" className={button} onClick={() => { setSeed(s => s + 1); setPreview(undefined); }}>
@@ -295,14 +317,19 @@ function VaalAnointTools({ locale, craftState: item, ctx, onApplyAction, anointO
 type Side = 'A' | 'B';
 type Donor = { item: CraftingItemState; selected: string[] };
 
-function Recombinator({ locale, ctx, craftState, onPreviewRecombine, onExecuteRecombine, onLoadRecombinedItem }: Props) {
+export function areRecombineDonorsDistinct(a: CraftingItemState, b: CraftingItemState) {
+  return !a.id || a.id !== b.id;
+}
+
+export function Recombinator({ locale, ctx, craftState, onPreviewRecombine, onExecuteRecombine, onLoadRecombinedItem }: Props) {
   const [donors, setDonors] = useState<Partial<Record<Side, Donor>>>({});
   const [chosenBase, setChosenBase] = useState<Side>('A');
   const [result, setResult] = useState<RecombineExecutionResult>();
   const { A, B } = donors;
-  const input = useMemo<RecombineInput | undefined>(() => A && B && ({
+  const sameItem = Boolean(A && B && !areRecombineDonorsDistinct(A.item, B.item));
+  const input = useMemo<RecombineInput | undefined>(() => A && B && !sameItem ? {
     itemA: A.item, itemB: B.item, selectedAUids: A.selected, selectedBUids: B.selected, chosenBase,
-  }), [A, B, chosenBase]);
+  } : undefined, [A, B, sameItem, chosenBase]);
   const preview = useMemo(() => input && onPreviewRecombine(input), [input, onPreviewRecombine]);
 
   function update(side: Side, donor?: Donor) {
@@ -313,6 +340,7 @@ function Recombinator({ locale, ctx, craftState, onPreviewRecombine, onExecuteRe
   function execute() {
     if (!input || !preview?.valid) return;
     const res = onExecuteRecombine(input);
+    if (res.ok) setDonors({});
     setResult(res);
     if (res.ok && res.succeeded && res.resultItem) onLoadRecombinedItem(res.resultItem);
   }
@@ -370,6 +398,10 @@ function Recombinator({ locale, ctx, craftState, onPreviewRecombine, onExecuteRe
       <p className="text-slate-300">{uiText(locale, '依次从工作台保存两件底材，再勾选要保留的词缀。',
         'Save two items from the workbench, then select the modifiers to keep.', '依序從工作台儲存兩件基底，再勾選要保留的詞綴。')}</p>
       <div className={columns}>{donorCard('A')}{donorCard('B')}</div>
+      {sameItem && <p role="alert" className={error}>{uiText(locale,
+        '重组需要两件不同的物品，请更换其中一件底材。',
+        'Recombination requires two distinct items. Replace one of the donors.',
+        '重組需要兩件不同的物品，請更換其中一件基底。')}</p>}
       {preview && <div aria-live="polite" className="space-y-1">
         <p className="font-semibold tabular-nums text-emerald-300">{chanceLabel} {chance.toFixed(1)}%</p>
         <progress aria-label={chanceLabel} className="block h-2 w-full accent-emerald-400" value={chance} max={100} />

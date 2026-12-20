@@ -10,8 +10,12 @@ import type {
   CompactItemModEntry,
   CraftOmenDef,
 } from '@webpob/data';
-import { evaluateModSpawnTag, lookupBaseNameZh, lookupBaseNameZhTw, modBelongsToPool } from '@webpob/data';
 import {
+  evaluateModSpawnTag, lookupBaseNameZh, lookupBaseNameZhTw, lookupPoe2LegacyRuneName,
+  modBelongsToPool, POE2_RUNE_ZH_CN_NAMES,
+} from '@webpob/data';
+import {
+  CRAFT_RUNE_CATALOG,
   getEligibleMarkTargets,
   listAvailableGoalGroups,
   type AvailableGoalGroupOption,
@@ -22,6 +26,7 @@ import {
   type CraftingItemState,
 } from '@webpob/craft';
 import { t, toTraditionalZh, uiText } from '@webpob/i18n';
+import { anointReagents } from '../anointPlanner';
 
 export type InspectableMaterialRef =
   | { kind: 'currency'; id: string }
@@ -936,8 +941,19 @@ export function getRoutePlannerEditableMaterials(
 
 /** One catalog lookup for workbench consumption, route steps, and the shopping list. */
 export function getCraftMaterialLabel(id: string, ctx: CraftDataContext, locale: Locale): string {
+  if (id === 'VaalInfuser') return uiText(locale, '瓦尔助能装置', 'Vaal Infuser', '瓦爾助能裝置');
   const material = [...ctx.meta.currencies, ...ctx.meta.omens, ...ctx.meta.bones, ...ctx.meta.catalysts, ...ctx.meta.fluxes, ...(ctx.meta.marks ?? [])].find((m) => m.id === id);
   if (material) return formatCraftText(locale === 'en' ? material.en : locale === 'zh-TW' ? material.zhTw : material.zh, locale);
+  const reagent = anointReagents[id];
+  if (reagent?.[locale]) return reagent[locale];
+  // Accept both snake_case and PascalCase rune IDs in consumption entries.
+  const runeId = id.replaceAll('_', '').toLowerCase();
+  const rune = CRAFT_RUNE_CATALOG.find(r => r.en === id || r.id.replaceAll('_', '').toLowerCase() === runeId);
+  if (rune) return formatCraftText(uiText(locale, rune.zh, rune.en, rune.zhTw), locale);
+  const runeZh = lookupPoe2LegacyRuneName(id, 'zh-CN') ?? POE2_RUNE_ZH_CN_NAMES[id];
+  if (typeof runeZh === 'string') {
+    return formatCraftText(uiText(locale, runeZh, id, lookupPoe2LegacyRuneName(id, 'zh-TW') ?? runeZh), locale);
+  }
   const essence = ctx.essenceById.get(id);
   if (essence) {
     return formatCraftText(

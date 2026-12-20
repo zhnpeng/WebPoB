@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { Children, createElement, isValidElement, type ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { t } from '@webpob/i18n';
 import {
   registerBaseItems,
@@ -22,9 +24,13 @@ import {
   DEFAULT_CRAFT_PRICES,
   getMaterialPriceEx,
   instantiateRolledMod,
+  solveCraftingRoutes,
   validateCraftAction,
   type CraftDataContext,
+  type CraftRouteGoal,
 } from '@webpob/craft';
+import { createGuidedBase } from '../../components/poe2/CraftingSimulatorTab';
+import { CraftingRoutePlannerModal } from '../../components/poe2/CraftingRoutePlannerModal';
 import {
   CRAFTING_SYSTEM_GUIDE_IDS,
   formatCraftText,
@@ -72,6 +78,77 @@ describe('PoE 2 1.0 Crafting Guide & Live Effect Inspector', () => {
     const built = buildCraftDataContext();
     if (!built) throw new Error('Failed to build CraftDataContext');
     ctx = built;
+  });
+
+  it('analyzes a flexible-only route and forces a clean base when the workbench level differs', () => {
+    const item = createBlankCraftingItem('Crimson Amulet', ctx, { itemLevel: 82 });
+    item.suffixLimitBonus = 1;
+    const start = vi.fn();
+    type Control = {
+      children: ReactNode; type?: string; 'data-testid'?: string; checked?: boolean; disabled?: boolean;
+      onClick: () => void; onChange: (event: { target: { checked: boolean } }) => void;
+    };
+    function controls(view: ReactNode): Control[] {
+      return Children.toArray(view).flatMap(el => {
+        if (!isValidElement<Control>(el)) return [];
+        return el.type === 'button' || el.type === 'input' ? [el.props] : controls(el.props.children);
+      });
+    }
+    let first = true;
+    const html = renderToStaticMarkup(createElement(function TestPlanner() {
+      const view = CraftingRoutePlannerModal({
+        open: true, onClose: vi.fn(), locale: 'en', ctx, onStartGuidedRoute: start,
+        currentWorkbenchItem: first ? item : { ...item, itemLevel: 81 },
+      });
+      const fields = controls(view);
+      const prepare = fields.find(field => field.type === 'checkbox' && !field['data-testid'])!;
+      if (first) {
+        first = false;
+        prepare.onChange({ target: { checked: false } });
+        fields.find(field => Children.toArray(field.children).includes('Any Elemental Resistance (Fire / Cold / Lightning)'))!.onClick();
+      } else {
+        expect(prepare).toMatchObject({ checked: true, disabled: true });
+        fields.find(field => field['data-testid'] === 'craft-route-start-guide-btn')!.onClick();
+      }
+      return view;
+    }));
+    expect(html).toContain('craft-route-ilvl-optimizer');
+    expect(html).toContain('Target Affixes (P 0/3 · S 1/3)');
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ itemLevel: 82, targets: [] }), expect.anything(), true);
+  });
+
+  it('pre-fractures a flexible target outside the fixed target array on the intended base', () => {
+    const goal: CraftRouteGoal = {
+      baseName: 'Crimson Amulet', itemLevel: 82,
+      targets: [{ side: 'P', group: 'IncreasedLife', maxTierRank: 99 }],
+      flexibleGroups: [{
+        id: 'resistance', side: 'S', groups: ['FireResistance', 'ColdResistance'], minCount: 1, maxTierRank: 1,
+        labelEn: 'Resistance', labelZh: '抗性', labelZhTw: '抗性',
+      }],
+    };
+    const report = solveCraftingRoutes(goal, ctx, DEFAULT_CRAFT_PRICES);
+    const route = report.routes.find(r => r.strategyId === 'pre_fractured')!;
+    expect(route.fracturedTargetIndex).toBe(1);
+    const item = createGuidedBase(goal, route, ctx);
+    expect(item).toMatchObject({
+      baseName: goal.baseName, itemLevel: goal.itemLevel, rarity: 'RARE', slotType: 'Amulet',
+      suffixes: [{ isFractured: true, tierRank: 1 }],
+    });
+    expect(goal.flexibleGroups![0]!.groups).toContain(item?.suffixes[0]?.group);
+  });
+
+  it.each([
+    ['VaalInfuser', 'Vaal Infuser', '瓦尔助能装置', '瓦爾助能裝置'],
+    ['astrids_creativity', "Astrid's Creativity", '阿斯特丽德的创造', '阿斯特麗德的創造'],
+    ['AstridsCreativity', "Astrid's Creativity", '阿斯特丽德的创造', '阿斯特麗德的創造'],
+    ['Passion of Aldur', 'Passion of Aldur', '奥杜尔之热情', '奧杜爾之熱情'],
+    ['Legacy of Aegis Aurora', 'Legacy of Aegis Aurora', '幻芒圣盾之遗产', '傳承．幻芒聖盾'],
+    ['LiquidIre', 'Distilled Ire', '蒸馏的愤怒', '蒸餾的憤怒'],
+    ['ConcentratedLiquidIsolation', 'Concentrated Isolation', '浓缩的孤独', '濃縮的孤獨'],
+  ])('localizes the endgame material %s in all three locales', (id, en, zh, zhTw) => {
+    expect(getCraftMaterialLabel(id, ctx, 'en')).toBe(en);
+    expect(getCraftMaterialLabel(id, ctx, 'zh-CN')).toBe(zh);
+    expect(getCraftMaterialLabel(id, ctx, 'zh-TW')).toBe(zhTw);
   });
 
   it('provides clean trilingual micro-labels for all currencies, omens, bones, catalysts, and fluxes without raw English leakage in Chinese', () => {

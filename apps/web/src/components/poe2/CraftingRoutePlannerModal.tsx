@@ -21,6 +21,7 @@ import { getCraftMetaForGame, lookupBaseNameZh, lookupBaseNameZhTw } from '@webp
 import {
   analyzeOptimalItemLevels,
   buildRouteDecisionTree,
+  createBlankCraftingItem,
   DEFAULT_CRAFT_PRICES,
   extractTargetsFromItemState,
   getAffixCapacities,
@@ -184,6 +185,7 @@ export function CraftingRoutePlannerModal({
   // Sync base and targets when modal opens (either from a Formula Book recipe or the workbench)
   useEffect(() => {
     if (!open) return;
+    setPrices(loadSavedCraftPrices());
     setSelectedStrategyId(null);
     setRouteViewMode('steps');
     setFlexibleGroups([]);
@@ -259,11 +261,6 @@ export function CraftingRoutePlannerModal({
     [open, baseName, itemLevel, ctx],
   );
 
-  const capacities = useMemo(() => {
-    const dummy = { ...currentWorkbenchItem, baseName, rarity: 'RARE' as const };
-    return getAffixCapacities(dummy);
-  }, [currentWorkbenchItem, baseName]);
-
   const selectedBaseClass = ctx.bases[baseName]?.itemClass ?? ctx.bases[baseName]?.itemType ?? '';
   const editableMaterials = getRoutePlannerEditableMaterials(selectedBaseClass, ctx, KEY_EDITABLE_MATERIALS);
 
@@ -272,12 +269,19 @@ export function CraftingRoutePlannerModal({
   const flexPCount = flexibleGroups.filter((g) => g.side === 'P').length;
   const flexSCount = flexibleGroups.filter((g) => g.side === 'S').length;
 
+  const benchMatchesGoalBase = currentWorkbenchItem.baseName === baseName && currentWorkbenchItem.itemLevel === itemLevel;
   const canUseCurrentItemAsStart =
-    currentWorkbenchItem.baseName === baseName &&
-    currentWorkbenchItem.itemLevel === itemLevel &&
+    benchMatchesGoalBase &&
     currentWorkbenchItem.prefixes.length + currentWorkbenchItem.suffixes.length > 0 &&
     !currentWorkbenchItem.corrupted &&
     !currentWorkbenchItem.sanctified;
+
+  const capacities = useMemo(() => {
+    const base = useCurrentItemAsStart && canUseCurrentItemAsStart
+      ? { ...currentWorkbenchItem, rarity: 'RARE' as const }
+      : createBlankCraftingItem(baseName, ctx, { itemLevel, rarity: 'RARE' });
+    return getAffixCapacities(base);
+  }, [useCurrentItemAsStart, canUseCurrentItemAsStart, currentWorkbenchItem, baseName, itemLevel, ctx]);
 
   const canPromoteBreach =
     selectedBaseClass === 'Amulet' &&
@@ -319,8 +323,13 @@ export function CraftingRoutePlannerModal({
   );
 
   const ilvlReport = useMemo(
-    () => (open && targets.length > 0 ? analyzeOptimalItemLevels(baseName, itemLevel, targets, ctx) : null),
-    [open, baseName, itemLevel, targets, ctx],
+    () => open && (targets.length > 0 || flexibleGroups.length > 0)
+      ? analyzeOptimalItemLevels(baseName, itemLevel, targets, ctx, {
+          flexibleGroups,
+          promoteSkillPlusOneViaBreach: effectivePromoteBreach,
+        })
+      : null,
+    [open, baseName, itemLevel, targets, ctx, flexibleGroups, effectivePromoteBreach],
   );
 
   const report = useMemo(
@@ -1596,15 +1605,23 @@ export function CraftingRoutePlannerModal({
               )}
             </div>
           ) : (
-            <label className="flex items-center gap-1.5 text-xs text-zinc-300 cursor-pointer">
+            <label className="flex items-center gap-1.5 text-xs text-zinc-300">
               <input
                 type="checkbox"
-                checked={prepareCleanStart}
+                checked={!benchMatchesGoalBase || prepareCleanStart}
+                disabled={!benchMatchesGoalBase}
                 onChange={(e) => setPrepareCleanStart(e.target.checked)}
                 className="rounded"
               />
               <span>
-                {activeRoute?.fracturedTargetIndex !== undefined
+                {!benchMatchesGoalBase
+                  ? uiText(
+                      locale,
+                      '工作台当前底材或物等与路线不同，载入时将自动切换至目标底材。',
+                      'The workbench base or item level differs from the route. Loading will switch to the target base and item level.',
+                      '工作台目前的基底或物等與路線不同，載入時將自動切換至目標基底。',
+                    )
+                  : activeRoute?.fracturedTargetIndex !== undefined
                   ? uiText(
                       locale,
                       '载入时自动准备带该「预破溃核心词缀」的起始底材',
@@ -1638,7 +1655,7 @@ export function CraftingRoutePlannerModal({
                 onStartGuidedRoute(
                   goal,
                   activeRoute,
-                  activeRoute.strategyId === 'current_item_start' ? false : prepareCleanStart,
+                  activeRoute.strategyId === 'current_item_start' ? false : (!benchMatchesGoalBase || prepareCleanStart),
                 );
               }}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded text-xs font-bold bg-emerald-600/35 hover:bg-emerald-600/50 disabled:opacity-40 border border-emerald-400/70 text-emerald-100 cursor-pointer disabled:cursor-not-allowed"
