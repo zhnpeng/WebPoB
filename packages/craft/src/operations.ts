@@ -260,18 +260,42 @@ export function resolveEssenceConcreteMod(
   return { mod: rawMod, side: inferExclusiveModSide(rawMod) };
 }
 
+function hasReplacementMark(affix: CraftedAffixInstance): boolean {
+  return Boolean(affix.forgemark && affix.forgemark.kind !== 'upgrading_forgemark');
+}
+
+export function getCatalystMaxQuality(state: CraftingItemState): number {
+  const grantsQuality = (line: string) => /Maximum Quality/i.test(line);
+  const implicits = state.implicits.filter(grantsQuality).length;
+  const explicits = [...state.prefixes, ...state.suffixes].filter((a) =>
+    !hasReplacementMark(a) && (a.group === 'LocalMaximumQuality' || a.enLines.some(grantsQuality))).length;
+  return 20 + 20 * (implicits + explicits);
+}
+
 function getRemovableAffixes(
   state: CraftingItemState,
   opts?: { side?: 'P' | 'S'; desecratedOnly?: boolean; lowestLevelOnly?: boolean },
 ): CraftedAffixInstance[] {
-  let list = [...state.prefixes, ...state.suffixes].filter((a) => !a.isFractured && !a.forgemark);
+  let list = [...state.prefixes, ...state.suffixes].filter((a) => !a.isFractured);
   if (opts?.side) list = list.filter((a) => a.side === opts.side);
   if (opts?.desecratedOnly) list = list.filter((a) => Boolean(a.isDesecrated));
   if (opts?.lowestLevelOnly && list.length > 0) {
-    const minLv = Math.min(...list.map((a) => a.level));
-    list = list.filter((a) => a.level === minLv);
+    const effectiveLevel = (a: CraftedAffixInstance) => hasReplacementMark(a) ? 0 : a.level;
+    const minLv = Math.min(...list.map(effectiveLevel));
+    list = list.filter((a) => effectiveLevel(a) === minLv);
   }
   return list;
+}
+
+function alloyReplacements(state: CraftingItemState, mod: CompactItemModEntry, ctx: CraftDataContext, removeSide?: 'P' | 'S') {
+  const caps = getAffixCapacities(state);
+  const atCap = [...state.prefixes, ...state.suffixes].filter((a) => a.isCrafted).length >= caps.maxCrafted;
+  const side = inferExclusiveModSide(mod);
+  const hasSpace = side === 'P' ? state.prefixes.length < caps.maxPrefixes : state.suffixes.length < caps.maxSuffixes;
+  const victims = getRemovableAffixes(state, { side: removeSide }).filter((a) =>
+    (!atCap || a.isCrafted) && (a.side === side || hasSpace)
+    && evaluateModSpawnTag(mod, getActiveItemTags(state, ctx, a.uid)).canSpawn);
+  return { atCap, side, victims };
 }
 
 function markMatchesItem(def: CraftMarkDef, state: CraftingItemState): boolean {
@@ -286,9 +310,13 @@ function markMatchesItem(def: CraftMarkDef, state: CraftingItemState): boolean {
 }
 
 function upgradeTier(affix: CraftedAffixInstance, state: CraftingItemState, ctx: CraftDataContext): CompactItemModEntry | undefined {
-  return ctx.mods.filter((m) => m.g === affix.group && m.t === affix.side
-    && modBelongsToPool(m, affix.pool) && m.lv > affix.level && m.lv <= state.itemLevel
-    && evaluateModSpawnTag(m, getActiveItemTags(state, ctx, affix.uid)).canSpawn)
+  if (affix.isCrafted) return undefined;
+  // The mark limits the item's level, but the next tier may exceed it.
+  const tags = getActiveItemTags(state, ctx, affix.uid);
+  const primaryPool = resolvePrimaryModPool(state.itemClass);
+  return ctx.mods.filter((m) => m.g === affix.group && m.t === affix.side && m.lv > affix.level
+    && (modBelongsToPool(m, affix.pool) || (affix.pool === 'essence' && modBelongsToPool(m, primaryPool)))
+    && evaluateModSpawnTag(m, tags).canSpawn)
     .sort((a, b) => a.lv - b.lv || a.id.localeCompare(b.id))[0];
 }
 
@@ -345,7 +373,7 @@ function desecrationPlans(state: CraftingItemState, ctx: CraftDataContext, minLe
   if (mark) return [{ victim: mark, report: reportFor(mark) }].filter((p) => p.report.totalWeight > 0);
   const open = reportFor();
   if (open.totalWeight > 0) return [{ victim: undefined, report: open }];
-  return all.filter((a) => !a.isFractured && (!a.isDesecrated || state.itemClass === 'Jewel') && !a.forgemark && (!forcedSide || a.side === forcedSide))
+  return all.filter((a) => !a.isFractured && (!a.isDesecrated || state.itemClass === 'Jewel') && (!forcedSide || a.side === forcedSide))
     .map((victim) => ({ victim, report: reportFor(victim) })).filter((p) => p.report.totalWeight > 0);
 }
 
@@ -435,7 +463,7 @@ export function validateCraftAction(
     if (cat.targetCategory === 'jewel' ? state.itemClass !== 'Jewel' : !['Ring', 'Amulet'].includes(state.itemClass)) {
       return failValidation('catalyst_target', 'This Catalyst does not support this item class.', '该催化剂不适用于此物品分类。', '該催化劑不適用於此物品分類。');
     }
-    const maxCap = state.implicits.some((l) => /Maximum Quality/i.test(l)) ? 40 : 20;
+    const maxCap = getCatalystMaxQuality(state);
     if (state.catalystId === cat.id && state.catalystQuality >= maxCap) {
       return failValidation('quality_cap', 'Catalyst Quality is already at maximum.', '该类型催化剂品质已达上限。', '該類型催化劑品質已達上限。');
     }
@@ -567,9 +595,9 @@ export function validateCraftAction(
     const all = [...state.prefixes, ...state.suffixes];
     const target = all.find((a) => a.uid === action.targetUid);
     if (!def || !markMatchesItem(def, state)) return failValidation('mark_target', 'Mark does not support this item class.', '印记不适用于此物品分类。', '印記不適用於此物品分類。');
-    if (state.rarity !== 'RARE') return failValidation('rare_only', 'Marks require a Rare item.', '印记需要稀有物品。', '印記需要稀有物品。');
+    if (state.rarity !== 'MAGIC' && state.rarity !== 'RARE') return failValidation('magic_or_rare', 'Marks require a Magic or Rare item.', '印记只能用于魔法或稀有物品。', '印記只能用於魔法或稀有物品。');
     if (all.some((a) => a.isFractured)) return failValidation('already_fractured', 'Cannot mark a fractured item.', '无法标记已分裂的物品。', '無法標記已分裂的物品。');
-    if (!target || target.isFractured || target.isDesecrated || target.forgemark || def.sideRestriction && def.sideRestriction !== target.side)
+    if (!target || target.isFractured || target.forgemark || (def.sideRestriction && def.sideRestriction !== target.side))
       return failValidation('invalid_mark_affix', 'Affix cannot receive this mark.', '该词缀无法接受此印记。', '該詞綴無法接受此印記。');
     if (state.itemLevel < def.minLevel) return failValidation('ilvl_too_low', 'Item level is below the mark minimum.', '物品等级低于印记要求。', '物品等級低於印記要求。');
     if (def.kind === 'upgrading_forgemark' && (state.itemLevel > (def.maxItemLevel ?? 35) || !upgradeTier(target, state, ctx)))
@@ -591,13 +619,14 @@ export function validateCraftAction(
   if (action.kind === 'alloy') {
     const mod = ctx.modById.get(action.modId);
     const omens = getMatchingOmens('perfect_essence', activeOmenIds, ctx).filter((o) => o.removeSide);
-    const removable = getRemovableAffixes(state, { side: omens[0]?.removeSide });
+    const invalidTarget = () => failValidation('alloy_target', 'No legal Alloy replacement on this Rare item.', '该稀有物品无法合法替换合金词缀。', '該稀有物品無法合法替換合金詞綴。');
     if (state.rarity !== 'RARE' || !mod || mod.lv > state.itemLevel || !modBelongsToPool(mod, 'alloy')
-      || getExistingModGroups(state).has(mod.g) || !removable.some((a) => {
-        const side = inferExclusiveModSide(mod);
-        return evaluateModSpawnTag(mod, getActiveItemTags(state, ctx, a.uid)).canSpawn
-          && (side === a.side || (side === 'P' ? state.prefixes.length < caps.maxPrefixes : state.suffixes.length < caps.maxSuffixes));
-      })) return failValidation('alloy_target', 'No legal Alloy replacement on this Rare item.', '该稀有物品无法合法替换合金词缀。', '該稀有物品無法合法替換合金詞綴。');
+      || getExistingModGroups(state).has(mod.g)) return invalidTarget();
+    const { atCap, victims } = alloyReplacements(state, mod, ctx, omens[0]?.removeSide);
+    if (!victims.length) {
+      if (atCap) return failValidation('crafted_cap', 'Item has reached its crafted modifier limit.', '当前装备的工艺词缀数量已达上限。', '當前裝備的工藝詞綴數量已達上限。');
+      return invalidTarget();
+    }
     return { valid: true, consumedOmenIds: omens.map((o) => o.id) };
   }
   if (action.kind === 'verisium') {
@@ -754,10 +783,13 @@ export function validateCraftAction(
         return failValidation('rare_only', 'Fracturing Orb requires a Rare item.', '破裂石只能用于稀有物品。', '破裂石只能用於稀有物品。');
       }
       const all = [...state.prefixes, ...state.suffixes];
+      if (all.some((a) => a.isDesecrated)) {
+        return failValidation('desecrated_blocks_fracture', 'Fracturing Orb cannot be used on items with a Desecrated modifier.', '破溃宝珠不能用于带有深渊亵渎词缀的物品。', '破潰寶珠不能用於帶有深淵褻瀆詞綴的物品。');
+      }
       if (all.some((a) => a.isFractured || a.forgemark)) {
         return failValidation('already_fractured', 'Item already has a Fractured modifier.', '当前物品已经有一条分裂锁定词缀。', '當前物品已經有一條分裂鎖定詞綴。');
       }
-      if (all.filter((a) => !a.isFractured && !a.isDesecrated && !a.forgemark).length < 4) {
+      if (all.length < 4) {
         return failValidation('fracture_count', 'Fracturing Orb requires at least 4 explicit modifiers.', '破裂石要求稀有物品至少拥有 4 条外延词缀。', '破裂石要求稀有物品至少擁有 4 條外延詞綴。');
       }
       return { valid: true, consumedOmenIds: [] };
@@ -923,7 +955,7 @@ export function applyCraftAction(
 
   if (action.kind === 'catalyst') {
     const cat = ctx.meta.catalysts.find((c) => c.id === action.id)!;
-    const maxCap = next.implicits.some((l) => /Maximum Quality/i.test(l)) ? 40 : 20;
+    const maxCap = getCatalystMaxQuality(next);
     const step = action.amount ?? 20;
     const prevQuality = next.catalystId === cat.id ? next.catalystQuality : 0;
     if (next.catalystId !== cat.id) {
@@ -1097,6 +1129,7 @@ export function applyCraftAction(
     const inst = instantiateRolledMod(resolved.mod, resolved.side, rng, {
       tierRank: 1,
       isCrafted: true,
+      isFractured: essence.id === 'CurrencyCorruptedEssenceBreach',
     });
     appendAffixToState(next, inst);
     addedAffixes.push(inst);
@@ -1121,6 +1154,7 @@ export function applyCraftAction(
       const def = ctx.meta.marks!.find((m) => m.id === action.id)!;
       const target = [...next.prefixes, ...next.suffixes].find((a) => a.uid === action.targetUid)!;
       target.forgemark = { markId: def.id, kind: def.kind, minLevel: def.minLevel, bloodforgedFaction: def.bloodforgedFaction };
+      if (hasReplacementMark(target)) delete target.isDesecrated;
       consumedMaterials[def.id] = 1;
       logEn = `Applied ${def.en}; use the Reforging Bench to reveal.`;
       logZh = `已使用${def.zh}，请在重铸台揭露。`; logZhTw = `已使用${def.zhTw}，請在重鑄台揭露。`;
@@ -1142,14 +1176,11 @@ export function applyCraftAction(
       logZh = '重铸台揭露了分裂词缀。'; logZhTw = '重鑄台揭露了分裂詞綴。';
     } else if (action.kind === 'alloy') {
       const mod = ctx.modById.get(action.modId)!;
-      const side = inferExclusiveModSide(mod);
       const omens = getMatchingOmens('perfect_essence', activeOmenIds, ctx);
-      const caps = getAffixCapacities(next);
-      const victims = getRemovableAffixes(next, { side: omens.find((o) => o.removeSide)?.removeSide }).filter((a) => evaluateModSpawnTag(mod, getActiveItemTags(next, ctx, a.uid)).canSpawn
-        && (a.side === side || (side === 'P' ? next.prefixes.length < caps.maxPrefixes : next.suffixes.length < caps.maxSuffixes)));
+      const { side, victims } = alloyReplacements(next, mod, ctx, omens.find((o) => o.removeSide)?.removeSide);
       const victim = victims[Math.floor(rng() * victims.length)]!;
       removeAffixFromState(next, victim.uid); removedAffixes.push(victim);
-      const inst = instantiateRolledMod(mod, side, rng); appendAffixToState(next, inst); addedAffixes.push(inst);
+      const inst = instantiateRolledMod(mod, side, rng, { isCrafted: true }); appendAffixToState(next, inst); addedAffixes.push(inst);
       consumedMaterials[action.modId] = 1;
       logEn = 'Alloy replaced a modifier.'; logZh = '合金替换了一个词缀。'; logZhTw = '合金替換了一個詞綴。';
     } else {
