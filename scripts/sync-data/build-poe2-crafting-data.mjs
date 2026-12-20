@@ -397,6 +397,88 @@ function resolveDefaultRuneSockets(itemClass, implicitText) {
 
 /* ========================= Template Interpolation for Alloy Mods ========================= */
 
+// Verified PoE 2 1.0 Verisium Alloy target-category spawn-weight rules.
+// Upstream ModItem.lua leaves Alloy mods with `default = 0` because Alloys apply via
+// Essences / EssenceMods / EssenceTargetItemCategories rather than natural rolling.
+const ALLOY_CATEGORY_WK = {
+  Ring: [['armour', 0], ['ring', 1000], ['default', 0]],
+  Amulet: [['amulet', 1000], ['default', 0]],
+  Belt: [['belt', 1000], ['default', 0]],
+  Staff: [['staff', 1000], ['default', 0]],
+  Wand: [['wand', 1000], ['default', 0]],
+  Sceptre: [['sceptre', 1000], ['default', 0]],
+  Gloves: [['gloves', 1000], ['default', 0]],
+  BodyArmour: [['body_armour', 1000], ['default', 0]],
+  Helmet: [['helmet', 1000], ['default', 0]],
+  Boots: [['boots', 1000], ['default', 0]],
+  Quiver: [['quiver', 1000], ['default', 0]],
+  Bow: [['bow', 1000], ['default', 0]],
+  Crossbow: [['crossbow', 1000], ['default', 0]],
+  Quarterstaff: [['warstaff', 1000], ['quarterstaff', 1000], ['default', 0]],
+  Spear: [['spear', 1000], ['default', 0]],
+  Talisman: [['talisman', 1000], ['default', 0]],
+  Maces: [['mace', 1000], ['one_hand_mace', 1000], ['two_hand_mace', 1000], ['default', 0]],
+  Shield: [['shield', 1000], ['default', 0]],
+  ShieldFocus: [['shield', 1000], ['focus', 1000], ['default', 0]],
+  StaffWand: [['staff', 1000], ['wand', 1000], ['focus', 1000], ['default', 0]],
+  StaffWandNoFocus: [['staff', 1000], ['wand', 1000], ['default', 0]],
+  FocusWand: [['focus', 1000], ['wand', 1000], ['default', 0]],
+  Caster: [['staff', 1000], ['wand', 1000], ['sceptre', 1000], ['default', 0]],
+  Weapons: [['claw', 0], ['weapon', 1000], ['one_hand_sword', 1000], ['two_hand_sword', 1000], ['dagger', 1000], ['default', 0]],
+  AllWeapons: [['claw', 0], ['weapon', 1000], ['staff', 1000], ['wand', 1000], ['sceptre', 1000], ['one_hand_sword', 1000], ['two_hand_sword', 1000], ['dagger', 1000], ['default', 0]],
+  Armour: [['armour', 1000], ['default', 0]],
+  Jewellery: [['armour', 0], ['ring', 1000], ['amulet', 1000], ['belt', 1000], ['default', 0]],
+};
+
+const ALLOY_MOD_CATEGORY = {
+  AlloyAccuracyCritChanceHybrid1: 'Weapons',
+  AlloyAilmentMagnitude1: 'Weapons',
+  AlloyArchonDuration1: 'Helmet',
+  AlloyAttackAreaOfEffect1: 'Gloves',
+  AlloyAttackSpeedIfMissingWardRecently1: 'Gloves',
+  AlloyAttackSpeedRing1: 'Ring',
+  AlloyAttributeIncreasedLocalPhysicalDamageHybrid1: 'Weapons',
+  AlloyBallistaLimit1: 'Crossbow',
+  AlloyBellLimit1: 'Quarterstaff',
+  AlloyCastSpeedDamageAsExtraColdHybrid1: 'Staff',
+  AlloyCastSpeedDamageAsExtraColdHybridOneHand1: 'FocusWand',
+  AlloyCastSpeedGloves1: 'Gloves',
+  AlloyChanceToChain1: 'Quiver',
+  AlloyDamageAsExtraFireTwoHandWhileMissingRunicWard1: 'Staff',
+  AlloyDamageAsExtraFireWhileMissingRunicWard1: 'Wand',
+  AlloyDamagingAilmentDuration1: 'Gloves',
+  AlloyEffectOfResistanceMods1: 'Jewellery',
+  AlloyEffectOfSocketedAugments1: 'AllWeapons',
+  AlloyElementalPenetration1: 'Gloves',
+  AlloyElementalSkillLimit1: 'Wand',
+  AlloyExposureEffect1: 'StaffWand',
+  AlloyLightningDamageIgnites1: 'Talisman',
+  AlloyLocalWardIncreasePercent1: 'Armour',
+  AlloyManaCostEfficiency1: 'Helmet',
+  AlloyMarkEffect: 'Bow',
+  AlloyMaximumElementalInfusions1: 'Caster',
+  AlloyMaximumRunicWard1: 'Ring',
+  AlloyMaximumRunicWardPercent1: 'Amulet',
+  AlloyMaximumRunicWardWeapon1: 'AllWeapons',
+  AlloyMeleeStrikeRange1: 'Spear',
+  AlloyMinionDamagingAilmentMagnitude1: 'Sceptre',
+  AlloyNaturesArchon1: 'Staff',
+  AlloyPresenceAreaOfEffect1: 'BodyArmour',
+  AlloyPuppeteerStacks1: 'Sceptre',
+  AlloyRecoverRunicWardOnCharmUse1: 'Belt',
+  AlloyReducedSlowPotency1: 'BodyArmour',
+  AlloyRemnantPickupRange1: 'Gloves',
+  AlloyRetainGlory1: 'Maces',
+  AlloyRunicWardOnBlock1: 'Shield',
+  AlloyRunicWardRechargeRate1: 'Belt',
+  AlloySkillEffectDuration1: 'Boots',
+  AlloySpellAreaOfEffect1: 'Helmet',
+  AlloySpellLevelManaHybrid1: 'StaffWandNoFocus',
+  AlloySpiritOnBoots1: 'Boots',
+  AlloyTemporaryMinionSkillLimit1: 'Boots',
+  AlloyTotemPlacementSpeed1: 'ShieldFocus',
+};
+
 function extractNumericTokens(enLine) {
   const tokens = [];
   const re = /\(-?\d+(?:\.\d+)?--?\d+(?:\.\d+)?\)|[+-]?\d+(?:\.\d+)?/g;
@@ -1610,9 +1692,11 @@ function main() {
       if (!lines.length) continue;
       const keys = val.map.weightKey?.arr ?? [];
       const vals = val.map.weightVal?.arr ?? [];
-      const wk = keys.flatMap((key, i) =>
-        typeof key === 'string' && typeof vals[i] === 'number' ? [[key, vals[i]]] : []);
       const pool = id.startsWith('Alloy') ? 'alloy' : src.pool;
+      const rawWk = keys.flatMap((key, i) =>
+        typeof key === 'string' && typeof vals[i] === 'number' ? [[key, vals[i]]] : []);
+      const alloyCategory = pool === 'alloy' ? ALLOY_MOD_CATEGORY[id] : undefined;
+      const wk = alloyCategory ? ALLOY_CATEGORY_WK[alloyCategory] : rawWk;
       const type = val.map.type;
       const mod = {
         id, p: pool,
