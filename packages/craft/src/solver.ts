@@ -1897,7 +1897,7 @@ function solveMdpForStrategy(
   const resetBaseCost =
     cfg.fracturedTargetIdx >= 0
       ? getMaterialPriceEx('OrbofAnnulment', prices, ctx) * 2
-      : Math.max(0.05, prices.whiteBaseCost);
+      : getMaterialPriceEx('__white_base__', prices, ctx);
 
   const findState = (key: string, lockedMask = activeLockedMask) => stateByKey.get(phaseKey(key, lockedMask));
 
@@ -3995,7 +3995,7 @@ export function solveCraftingRoutes(
   const optimalRoute = buildRouteFromSolved(
     'optimal_mdp',
     optimalSolved,
-    prices.whiteBaseCost,
+    getMaterialPriceEx('__white_base__', prices, ctx),
     '__white_base__',
     {
       titleEn: 'Global Optimal MDP Route (Full Omen Recovery)',
@@ -4025,7 +4025,7 @@ export function solveCraftingRoutes(
   const budgetRoute = buildRouteFromSolved(
     'budget_progressive',
     budgetSolved,
-    prices.whiteBaseCost,
+    getMaterialPriceEx('__white_base__', prices, ctx),
     '__white_base__',
     {
       titleEn: 'Budget Progressive Route (Low Single-Step Cost)',
@@ -4614,7 +4614,7 @@ export function adviseLiveNextStep(
     return {
       goalCompleted: false, matchedTargetIndices, missingTargetIndices,
       expectedRemainingCostEx: route.expectedCostEx, stepProgressProb: 1,
-      recommendedSpec: { kind: 'reset_base', omenIds: [], attemptCostEx: Math.max(0.05, prices.whiteBaseCost),
+      recommendedSpec: { kind: 'reset_base', omenIds: [], attemptCostEx: getMaterialPriceEx('__white_base__', prices, _ctx),
         materialsPerAttempt: { __white_base__: 1 }, labelEn, labelZh, labelZhTw },
       headlineEn: labelEn, headlineZh: labelZh, headlineZhTw: labelZhTw,
       detailEn: 'This item cannot take the planned fracture. Start again on a fresh base.',

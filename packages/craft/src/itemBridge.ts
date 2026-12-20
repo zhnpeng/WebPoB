@@ -346,7 +346,13 @@ function unscaleBoundForwardVerified(
       }
     }
   }
-  candidates.sort((a, b) => Math.abs(a - targetVal / mult) - Math.abs(b - targetVal / mult));
+  const observedIsInt = !observedToken.includes('.');
+  candidates.sort((a, b) => {
+    if (observedIsInt && Number.isInteger(a) !== Number.isInteger(b)) {
+      return Number.isInteger(a) ? -1 : 1;
+    }
+    return Math.abs(a - targetVal / mult) - Math.abs(b - targetVal / mult);
+  });
   for (const raw of candidates) {
     if (tryCandidate(raw)) return raw;
   }
@@ -445,10 +451,25 @@ export function importCoreItemToCrafting(
   }
   const extended = item as CraftedCoreItem;
   if (item.catalyst && item.catalystQuality) {
-    const lower = item.catalyst.toLowerCase().trim();
+    const lower = item.catalyst.toLowerCase().replace(/\s+modifiers$/i, '').trim();
     const isJewel = blank.itemClass === 'Jewel';
     const isJewellery = blank.itemClass === 'Amulet' || blank.itemClass === 'Ring';
     const isRefinedName = /^refined\b/.test(lower);
+    const matchesExactCatalystAlias = (c: CraftDataContext['meta']['catalysts'][number]): boolean => {
+      const enLower = c.en.toLowerCase().trim();
+      const stem = enLower.replace(/\s+catalyst$/i, '').trim();
+      const plainStem = stem.replace(/'s\b/g, '').trim();
+      const aliases = new Set<string>([
+        c.id.toLowerCase(),
+        c.qualityTag.toLowerCase(),
+        enLower,
+        stem,
+        plainStem,
+      ]);
+      if (c.zh) aliases.add(c.zh.toLowerCase().trim());
+      if (c.zhTw) aliases.add(c.zhTw.toLowerCase().trim());
+      return aliases.has(lower);
+    };
     const matchedCat =
       !isJewel && !isJewellery
         ? undefined
@@ -457,9 +478,7 @@ export function importCoreItemToCrafting(
           : isRefinedName && !isJewel
             ? undefined
             : ctx.meta.catalysts.find(
-                (c) =>
-                  (c.targetCategory === 'jewel') === isJewel &&
-                  (c.qualityTag.toLowerCase() === lower || c.en.toLowerCase().includes(lower)),
+                (c) => (c.targetCategory === 'jewel') === isJewel && matchesExactCatalystAlias(c),
               );
     if (matchedCat) {
       blank.catalystId = matchedCat.id;

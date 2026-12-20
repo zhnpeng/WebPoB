@@ -453,7 +453,7 @@ describe('Recombinator', () => {
   });
 
   it('round-trips decimal rolls, scaled literals, Breach Essence, base-eligible casts and rejects Refined Reaver on jewellery (R4)', () => {
-    // 1. 40% Flesh LifeRegeneration2: 2.1 -> 2.9 -> raw 2.1 -> 2.9 (no drift to 3 -> 4)
+    // 1. 40% Flesh LifeRegeneration2: 2.1 -> 2.9 -> raw 2.1 -> 2.9 AND integer 3 -> 4 -> raw 3 -> 4 (no drift)
     const regenAmulet = rare('Crimson Amulet');
     regenAmulet.prefixes.push(instantiateRolledMod(ctx.modById.get('EssenceBreach')!, 'P', () => 0, { isCrafted: true, isFractured: true }));
     regenAmulet.suffixes.push(instantiateRolledMod(ctx.modById.get('LifeRegeneration2')!, 'S', () => 0, { explicitRolls: [2.1] }));
@@ -464,6 +464,17 @@ describe('Recombinator', () => {
     const regenImp = importCoreItemToCrafting(regenParsed, ctx);
     expect(regenImp.suffixes[0]).toMatchObject({ modId: 'LifeRegeneration2', rolls: [2.1] });
     expect(exportCraftingItemToCore(regenImp).explicits).toContain('2.9 Life Regeneration per second');
+
+    const regenIntAmulet = rare('Crimson Amulet');
+    regenIntAmulet.prefixes.push(instantiateRolledMod(ctx.modById.get('EssenceBreach')!, 'P', () => 0, { isCrafted: true, isFractured: true }));
+    regenIntAmulet.suffixes.push(instantiateRolledMod(ctx.modById.get('LifeRegeneration2')!, 'S', () => 0, { explicitRolls: [3] }));
+    const regenIntCat = apply(regenIntAmulet, { kind: 'catalyst', id: 'FleshCatalyst', amount: 40 }).nextState;
+    const regenIntExp = exportCraftingItemToCore(regenIntCat);
+    expect(regenIntExp.explicits).toContain('4 Life Regeneration per second');
+    const regenIntParsed = parseItemText(formatItemToPobText(regenIntExp, 'poe2'), undefined, 'poe2', { preserveCraftTags: true })!;
+    const regenIntImp = importCoreItemToCrafting(regenIntParsed, ctx);
+    expect(regenIntImp.suffixes[0]).toMatchObject({ modId: 'LifeRegeneration2', rolls: [3] });
+    expect(exportCraftingItemToCore(regenIntImp).explicits).toContain('4 Life Regeneration per second');
 
     // 2. 40% Xoph AddedFireDamage1 on Gold Ring: 1-3 -> 1-4 -> raw 1-3 -> 1-4 (scaled literal preserved)
     const fireRing = rare('Gold Ring');
@@ -535,6 +546,19 @@ describe('Recombinator', () => {
     const wandCatImp = importCoreItemToCrafting(wandCatParsed, ctx);
     expect(wandCatImp.catalystId).toBeUndefined();
     expect(wandCatImp.catalystQuality).toBe(0);
+
+    // Partial catalyst substrings (e.g. "aver") must NEVER match ReaverCatalyst (R6-P2-3)
+    const partialCatParsed = parseItemText(
+      'Rarity: RARE\nTest Amulet\nCrimson Amulet\nCatalyst: aver\nCatalystQuality: 40\nItemLevel: 82\nImplicits: 0\n+3 to Level of all Melee Skills',
+      undefined,
+      'poe2',
+      { preserveCraftTags: true },
+    )!;
+    expect(partialCatParsed.catalyst).toBe('aver');
+    const partialCatImp = importCoreItemToCrafting(partialCatParsed, ctx);
+    expect(partialCatImp.catalystId).toBeUndefined();
+    expect(partialCatImp.catalystQuality).toBe(0);
+    expect(exportCraftingItemToCore(partialCatImp).explicits).toContain('+3 to Level of all Melee Skills');
 
     // 5. Base eligibility: 10% CastSpeedJewellery1 with 20% Sibilant must never match glove-only AlloyCastSpeedGloves1
     const castAmu = rare('Crimson Amulet');

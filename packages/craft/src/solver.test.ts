@@ -114,6 +114,12 @@ describe('@webpob/craft/solver — Compressed-State MDP Crafting Route Solver (P
     const optListSum = optRoute.shoppingList.reduce((sum, m) => sum + m.totalCostEx, 0);
     expect(optListSum / optRoute.expectedCostEx).toBeCloseTo(1, 2);
 
+    // Zero white-base cost must keep exact parity between expectedCostEx and shoppingList total (R6-P2-2)
+    const zeroBaseReport = solveCraftingRoutes(goal, ctx, { ...DEFAULT_CRAFT_PRICES, whiteBaseCost: 0 });
+    const zeroBaseOpt = zeroBaseReport.routes.find((r) => r.strategyId === 'optimal_mdp')!;
+    const zeroBaseSum = zeroBaseOpt.shoppingList.reduce((sum, m) => sum + m.totalCostEx, 0);
+    expect(zeroBaseSum / zeroBaseOpt.expectedCostEx).toBeCloseTo(1, 3);
+
     // Simulate a live workbench item that already hit T1 Life + T1 Cold Resistance:
     // Live Next-Step Advisor should immediately recommend 100% deterministic `VoidFlux`!
     const amulet = createBlankCraftingItem('Crimson Amulet', ctx, {
