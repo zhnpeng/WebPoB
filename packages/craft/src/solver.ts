@@ -2106,7 +2106,7 @@ function solveMdpForStrategy(
         const alloy = tm.alloyOptions[0];
         if (!swap && !alloy) continue;
         const replacements = [];
-        if (swap) {
+        if (swap && !atCap) {
           const { essence } = swap;
           replacements.push({
             action: { kind: 'essence' as const, id: essence.id }, material: essence.id, cost: swap.costEx,

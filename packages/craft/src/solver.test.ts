@@ -271,10 +271,9 @@ describe('PoE 2 1.0 smart crafting', () => {
     const route = solveCraftingRoutes(goal, data, prices).routes.find((r) => r.strategyId === 'optimal_mdp')!;
     expect(route.steps.filter((s) => s.actionSpec.action?.kind === 'essence')).toHaveLength(1);
     expect(route.policy.stateActionByKey.get('R:1:0:1:0')?.action).toEqual({ kind: 'essence', id: 'Second' });
-    // At cap a swap must replace Second itself, so First alone cannot complete both goals.
+    // At cap, operations reject Perfect Essences (`crafted_cap`), so the MDP must NOT plan an illegal capped Essence swap.
     const capped = 'R:2:0:1:0:c1';
-    expect(route.policy.stateActionByKey.get(capped)?.action).toEqual({ kind: 'essence', id: 'First' });
-    expect(route.policy.stateValueByKey.get(capped)).toBeCloseTo(0.001 + route.policy.stateValueByKey.get('R:1:0:1:0:c1')!, 6);
+    expect(route.policy.stateActionByKey.get(capped)?.action?.kind).not.toBe('essence');
     const state = rare(data);
     state.prefixes.push(instantiateRolledMod(swaps[0]!, 'P', () => 0.5, { isCrafted: true }));
     state.suffixes.push(instantiateRolledMod(data.modById.get('Carrier')!, 'S', () => 0.5));
@@ -313,6 +312,24 @@ describe('PoE 2 1.0 smart crafting', () => {
     expect(adviseLiveNextStep(result.nextState, route, goal, data).goalCompleted).toBe(true);
   });
 
+  it('does not plan a capped Perfect Essence swap at maxCrafted because operations reject crafted_cap', () => {
+    const essenceMod = { ...solverMod('ExclusiveSuffix', 'S'), p: 'essence' as const, t: 'E' as const, s: ['+1 to Level of all Spell Skills'] };
+    const data = tinySolverContext([solverMod('JunkP', 'P'), solverMod('JunkS', 'S'), essenceMod]);
+    const essence = { id: 'CappedEssence', en: 'Capped Essence', type: 'Test', tier: 'perfect' as const, lv: 1, mods: { Amulet: 'ExclusiveSuffix' } };
+    data.essences = [essence];
+    data.essenceById = new Map([[essence.id, essence]]);
+    const goal = { ...base, targets: [{ side: 'S' as const, group: 'ExclusiveSuffix', maxTierRank: 1, sourcePool: 'essence' as const }] };
+    const route = solveCraftingRoutes(goal, data, cheapPrices({ CappedEssence: 0.1 })).routes.find((r) => r.strategyId === 'optimal_mdp')!;
+    expect(route.policy.stateActionByKey.get('R:0:1:0:0:c1')?.action?.kind).not.toBe('essence');
+    const item = rare(data);
+    item.prefixes.push(instantiateRolledMod(data.modById.get('JunkP')!, 'P', () => 0, { isCrafted: true }));
+    const advice = adviseLiveNextStep(item, route, goal, data);
+    expect(advice.recommendedSpec?.action?.kind).not.toBe('essence');
+    if (advice.recommendedSpec?.action) {
+      expect(validateCraftAction(item, advice.recommendedSpec.action, advice.recommendedSpec.omenIds, data).valid).toBe(true);
+    }
+  });
+
   it('executes an Alloy finish on the opposite side and preserves the Alloy source on extraction', () => {
     const alloy = solverMod('Metal', 'S', 20, 'alloy');
     const data = tinySolverContext([solverMod('Keep', 'S'), solverMod('Carrier', 'P'), alloy,
@@ -336,13 +353,11 @@ describe('PoE 2 1.0 smart crafting', () => {
     const conflict = adviseLiveNextStep(state, route, goal, data);
     expect(conflict.goalCompleted).toBe(false);
     const recovery = conflict.recommendedSpec!;
-    expect(recovery.action).toBeDefined();
+    expect(recovery.action).toEqual({ kind: 'alloy', modId: 'Metal' });
     expect(validateCraftAction(state, recovery.action!, recovery.omenIds, data).valid).toBe(true);
-    if (recovery.action?.kind === 'alloy') {
-      expect(recovery.omenIds).toEqual(['OmenofDextralCrystallisation']);
-      expect(recovery.materialsPerAttempt).toEqual({ 'alloy:Metal': 1, OmenofDextralCrystallisation: 1 });
-      expect(recovery.attemptCostEx).toBeCloseTo(1 + DEFAULT_CRAFT_PRICES.materials.OmenofDextralCrystallisation!);
-    }
+    expect(recovery.omenIds).toEqual(['OmenofDextralCrystallisation']);
+    expect(recovery.materialsPerAttempt).toEqual({ 'alloy:Metal': 1, OmenofDextralCrystallisation: 1 });
+    expect(recovery.attemptCostEx).toBeCloseTo(1 + DEFAULT_CRAFT_PRICES.materials.OmenofDextralCrystallisation!);
     state.suffixes[1] = instantiateRolledMod(alloy, 'S', () => 0.5, { isCrafted: true });
     expect(adviseLiveNextStep(state, route, goal, data).goalCompleted).toBe(true);
     expect(extractTargetsFromItemState(state, data)[2]?.sourcePool).toBe('alloy');
