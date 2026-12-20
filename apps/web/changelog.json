@@ -4,13 +4,16 @@
     "date": "2026-12-20",
     "notes": {
       "zh-CN": [
-        "统一 PoE 2 天赋树与全站界面的武器组天赋配色，与游戏内保持一致：通用天赋保持金色，武器组 I 改为红色、武器组 II 改为绿色、武器组 III 改为蓝色，同步覆盖天赋树连线与节点外环、加点序号徽标、天赋点数栏、顶部栏与纸娃娃武器组切换、技能武器组标签、侧边栏点数统计、天赋树对比及战报卡片。"
+        "统一 PoE 2 天赋树与全站界面的武器组天赋配色，与游戏内保持一致：通用天赋保持金色，武器组 I 改为红色、武器组 II 改为绿色、武器组 III 改为蓝色，同步覆盖天赋树连线与节点外环、加点序号徽标、天赋点数栏、顶部栏与纸娃娃武器组切换、技能武器组标签、侧边栏点数统计、天赋树对比及战报卡片。",
+        "修复 PoE 2 游戏内 BD 规划器（.build）导出英文来源构筑时，游戏内装备提示中的传奇装备名称、底材、药剂、护符、插槽珠宝及镶嵌符文未随界面语言切换为简体／繁体中文的问题，并保留游戏内传奇图标自动识别。"
       ],
       "zh-TW": [
-        "統一 PoE 2 天賦樹與全站介面的武器組天賦配色，與遊戲內保持一致：通用天賦維持金色，武器組 I 改為紅色、武器組 II 改為綠色、武器組 III 改為藍色，同步涵蓋天賦樹連線與節點外環、點數順序徽章、天賦點數列、頂部列與紙娃娃武器組切換、技能武器組標籤、側邊欄點數統計、天賦樹對比及戰報卡片。"
+        "統一 PoE 2 天賦樹與全站介面的武器組天賦配色，與遊戲內保持一致：通用天賦維持金色，武器組 I 改為紅色、武器組 II 改為綠色、武器組 III 改為藍色，同步涵蓋天賦樹連線與節點外環、點數順序徽章、天賦點數列、頂部列與紙娃娃武器組切換、技能武器組標籤、側邊欄點數統計、天賦樹對比及戰報卡片。",
+        "修正 PoE 2 遊戲內流派規劃器（.build）匯出英文來源流派時，遊戲內裝備提示中的傳奇裝備名稱、基底、藥劑、護符、插槽珠寶及鑲嵌符文未隨介面語言切換為簡體／繁體中文的問題，同時保留遊戲內傳奇圖示自動辨識。"
       ],
       "en": [
-        "Unified PoE 2 Weapon Set passive colors across the passive tree and UI to match in-game conventions: Shared passives remain gold, Weapon Set I is now red, Weapon Set II is green, and Weapon Set III is blue across tree connectors, node rings, allocation order badges, passive point bars, top bar and paperdoll weapon switchers, skill weapon-set toggles, sidebar point breakdowns, spec comparisons, and build cards."
+        "Unified PoE 2 Weapon Set passive colors across the passive tree and UI to match in-game conventions: Shared passives remain gold, Weapon Set I is now red, Weapon Set II is green, and Weapon Set III is blue across tree connectors, node rings, allocation order badges, passive point bars, top bar and paperdoll weapon switchers, skill weapon-set toggles, sidebar point breakdowns, spec comparisons, and build cards.",
+        "Fixed PoE 2 in-game Build Planner (.build) exports from English source builds so unique names, item bases, flasks, charms, socketed jewels, and runes in item tooltips are localized to Simplified/Traditional Chinese while preserving in-game unique icon matching."
       ]
     }
   },
