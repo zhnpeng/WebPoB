@@ -267,11 +267,22 @@ export interface ShoppingListEntry {
 
 export type RouteStrategyId = 'optimal_mdp' | 'budget_progressive' | 'pre_fractured' | 'current_item_start';
 
+export interface BreachSkillPromotionSpec {
+  skillTargetGroup: string;
+  skillTags: string[];
+  catalystId: string;
+  catalystEn: string;
+  catalystZh: string;
+  catalystZhTw: string;
+  targetQuality: number;
+}
+
 /** Internal MDP policy lookup handle stored on a SolvedCraftRoute for live workbench guidance. */
 export interface RoutePolicyHandle {
   prices?: CraftPriceTable;
   startKey?: string;
   blockerGroups?: Partial<Record<'P' | 'S', string>>;
+  breachPromotion?: BreachSkillPromotionSpec;
   transitionsByKey?: ReadonlyMap<string, readonly { key: string; prob: number }[]>;
   fracturedTargetIdx: number;
   stateActionByKey: ReadonlyMap<string, CraftSolverActionSpec>;
@@ -591,6 +602,7 @@ interface GoalAnalysisBundle {
   sideStats: Record<'P' | 'S', Record<CutoffLevel, PrecomputedSideCutoffStats>>;
   desecrateOptions: AnalyzedDesecrateOption[];
   blockers?: Partial<Record<'P' | 'S', { spec: CraftSolverActionSpec; probability: number }>>;
+  breachPromotion?: BreachSkillPromotionSpec;
   feasible: boolean;
   infeasibleReason?: { en: string; zh: string; zhTw: string };
   globalInsights: Array<{ en: string; zh: string; zhTw: string }>;
@@ -669,12 +681,112 @@ export function eligibleItemMarks({ itemClass, itemLevel }: CraftingItemState, c
   });
 }
 
-export function expandGoalTargets(goal: {
-  targets: readonly CraftTargetAffix[];
-  flexibleGroups?: readonly CraftFlexibleTargetGroup[];
-  promoteSkillPlusOneViaBreach?: boolean;
-}): SolverTarget[] {
-  const targets: SolverTarget[] = [...goal.targets];
+/**
+ * Data-driven Breach +3 -> +4 skill promotion check:
+ * Requires an Amulet with an actual +3 skill modifier (iLvl >= 75, maxTierRank allows T1 +3)
+ * whose real mod tags overlap at least one shipped Catalyst's matchTags.
+ */
+export function resolveBreachSkillPromotion(
+  baseName: string,
+  itemLevel: number,
+  targets: readonly CraftTargetAffix[],
+  ctx: CraftDataContext,
+  prices: CraftPriceTable = DEFAULT_CRAFT_PRICES,
+): BreachSkillPromotionSpec | null {
+  const baseDef = ctx.bases[baseName];
+  const itemClass = baseDef?.itemClass ?? baseDef?.itemType ?? '';
+  if (itemClass !== 'Amulet') return null;
+  const minBaseIlvl = baseDef?.req?.level ?? 1;
+  if (itemLevel < minBaseIlvl) return null;
+  const probe = createBlankCraftingItem(baseName, ctx, { itemLevel, rarity: 'RARE' });
+  probe.itemLevel = itemLevel;
+  const pool = computePoolProbabilities(probe, ctx, {
+    pool: resolvePrimaryModPool(probe.itemClass, baseDef?.tags ?? baseDef?.craftTags),
+    minLevel: 0,
+    ignoreSlotCapacity: true,
+  });
+  const allGroups = [...pool.prefixGroups, ...pool.suffixGroups];
+  for (const target of targets) {
+    if (target.sourcePool && target.sourcePool !== 'item') continue;
+    const grp = allGroups.find((g) => g.side === target.side && g.group === target.group);
+    if (!grp) continue;
+    const plusThreeTier = grp.tiers.find(
+      (tier) =>
+        tier.tierRank <= target.maxTierRank &&
+        /\+3\s+to\s+Level\s+of/i.test(tier.mod.s[0] ?? ''),
+    );
+    if (!plusThreeTier) continue;
+    const skillTags = (plusThreeTier.mod.tags ?? []).filter(Boolean);
+    if (skillTags.length === 0) continue;
+    const matchingCats = ctx.meta.catalysts
+      .filter((c) => c.matchTags.some((tag) => skillTags.includes(tag)))
+      .sort((a, b) => {
+        const costDiff = getMaterialPriceEx(a.id, prices, ctx) - getMaterialPriceEx(b.id, prices, ctx);
+        if (Math.abs(costDiff) > 1e-6) return costDiff;
+        const aStandard = a.id.startsWith('CurrencyJewelQuality') ? 1 : 0;
+        const bStandard = b.id.startsWith('CurrencyJewelQuality') ? 1 : 0;
+        return aStandard - bStandard;
+      });
+    const cat = matchingCats[0];
+    if (!cat) continue;
+    return {
+      skillTargetGroup: target.group,
+      skillTags,
+      catalystId: cat.id,
+      catalystEn: cat.en,
+      catalystZh: cat.zh,
+      catalystZhTw: cat.zhTw,
+      targetQuality: 40,
+    };
+  }
+  return null;
+}
+
+export function getMatchingCatalystQuality(
+  state: CraftingItemState,
+  skillTags: readonly string[],
+  ctx: CraftDataContext,
+): number {
+  if (state.catalystQuality <= 0) return 0;
+  const activeCat = state.catalystId
+    ? ctx.meta.catalysts.find((c) => c.id === state.catalystId)
+    : undefined;
+  const activeTags = activeCat
+    ? activeCat.matchTags
+    : state.catalystTag
+      ? [state.catalystTag]
+      : [];
+  return activeTags.some((tag) => skillTags.includes(tag)) ? state.catalystQuality : 0;
+}
+
+export function isBreachSkillPromotionComplete(
+  state: CraftingItemState,
+  promotion: BreachSkillPromotionSpec,
+  ctx: CraftDataContext,
+): boolean {
+  const allAffixes = [...state.prefixes, ...state.suffixes];
+  const hasPlusThree = allAffixes.some(
+    (a) =>
+      a.group === promotion.skillTargetGroup &&
+      /\+3\s+to\s+Level\s+of/i.test(a.enLines.join(' ')),
+  );
+  if (!hasPlusThree) return false;
+  return getMatchingCatalystQuality(state, promotion.skillTags, ctx) >= 34;
+}
+
+export function expandGoalTargets(
+  goal: {
+    targets: readonly CraftTargetAffix[];
+    flexibleGroups?: readonly CraftFlexibleTargetGroup[];
+    promoteSkillPlusOneViaBreach?: boolean;
+  },
+  breachPromotion?: BreachSkillPromotionSpec | null,
+): SolverTarget[] {
+  const targets: SolverTarget[] = goal.targets.map((t) =>
+    breachPromotion && t.group === breachPromotion.skillTargetGroup
+      ? { ...t, maxTierRank: 1 }
+      : { ...t },
+  );
   for (const flex of goal.flexibleGroups ?? []) {
     const groups = [...new Set(flex.groups)].filter((group) =>
       !goal.targets.some((t) => t.side === flex.side && t.group === group));
@@ -700,15 +812,11 @@ function analyzeGoalPool(
   prices: CraftPriceTable,
   ctx: CraftDataContext,
 ): GoalAnalysisBundle {
-  const targets = expandGoalTargets(goal);
   const refState = createBlankCraftingItem(goal.baseName, ctx, {
     itemLevel: goal.itemLevel,
     rarity: 'RARE',
   });
   const caps = getAffixCapacities(refState);
-  const pTargets = targets.filter((t) => t.side === 'P');
-  const sTargets = targets.filter((t) => t.side === 'S');
-
   const minimum = ctx.bases[goal.baseName]?.req?.level ?? 1;
   if (goal.itemLevel < minimum) {
     return {
@@ -721,6 +829,24 @@ function analyzeGoalPool(
       },
     };
   }
+  const breachPromotion = goal.promoteSkillPlusOneViaBreach
+    ? resolveBreachSkillPromotion(goal.baseName, goal.itemLevel, goal.targets, ctx, prices)
+    : undefined;
+  if (goal.promoteSkillPlusOneViaBreach && !breachPromotion) {
+    return {
+      refState, maxPrefixes: caps.maxPrefixes, maxSuffixes: caps.maxSuffixes,
+      targets: [], sideStats: { P: {} as never, S: {} as never }, desecrateOptions: [],
+      feasible: false, globalInsights: [],
+      infeasibleReason: {
+        en: 'Breach +4 promotion requires an Amulet (iLvl ≥ 75) with a +3 skill modifier that has a matching Catalyst.',
+        zh: '裂隙品质进位 +4 需要项链物等 ≥ 75、勾选含 +3 技能词缀，且存在对应标签的催化剂（如施法/召唤/近战）。',
+        zhTw: '裂隙品質進位 +4 需要項鍊物等 ≥ 75、勾選含 +3 技能詞綴，且存在對應標籤的催化劑（如施法/召喚/近戰）。',
+      },
+    };
+  }
+  const targets = expandGoalTargets(goal, breachPromotion);
+  const pTargets = targets.filter((t) => t.side === 'P');
+  const sTargets = targets.filter((t) => t.side === 'S');
   if (targets.length === 0) {
     return {
       refState,
@@ -1383,6 +1509,7 @@ function analyzeGoalPool(
     desecrateOptions,
     feasible: true,
     blockers,
+    ...(breachPromotion ? { breachPromotion } : {}),
     globalInsights,
     activeTagsByMask,
   };
@@ -1665,7 +1792,7 @@ function solveMdpForStrategy(
     const key = phaseKey(encodeStateKey(rarity, mask, jp, js, des, crafted) + (blockSide ? ':b' + blockSide : ''), lockedMask);
     let st = stateByKey.get(key);
     if (!st) {
-      const complete = mask === goalMask && (lockedMask & upgradeBit) === upgradeBit;
+      const complete = !bundle.breachPromotion && mask === goalMask && (lockedMask & upgradeBit) === upgradeBit;
       st = { idx: states.length, key, rarity, mask, complete, jp, js, des, lockedMask, crafted, blockSide };
       states.push(st);
       stateByKey.set(key, st);
@@ -1717,6 +1844,24 @@ function solveMdpForStrategy(
         }
       }
     }
+  }
+
+  let promotedGoalState: AbstractMdpState | undefined;
+  if (bundle.breachPromotion) {
+    promotedGoalState = {
+      idx: states.length,
+      key: 'PROMOTED_GOAL',
+      rarity: 'R',
+      mask: goalMask,
+      complete: true,
+      jp: 0,
+      js: 0,
+      des: 0,
+      lockedMask: ~0,
+      crafted: maxCrafted,
+    };
+    states.push(promotedGoalState);
+    stateByKey.set(promotedGoalState.key, promotedGoalState);
   }
 
   const startState =
@@ -1923,6 +2068,27 @@ function solveMdpForStrategy(
         });
         continue;
       }
+    }
+    if (promotedGoalState && bundle.breachPromotion && st.mask === goalMask && (st.lockedMask & upgradeBit) === upgradeBit) {
+      const promo = bundle.breachPromotion;
+      const targetQ = Math.max(34, baseMaxQ + 20 * popcount(st.mask & qualityBoostMask));
+      const units = Math.ceil(targetQ / 5);
+      const cost = units * getMaterialPriceEx(promo.catalystId, prices, ctx);
+      candList.push({
+        spec: {
+          kind: 'craft_action',
+          action: { kind: 'catalyst', id: promo.catalystId, amount: targetQ },
+          omenIds: [],
+          attemptCostEx: cost,
+          materialsPerAttempt: { [promo.catalystId]: units },
+          labelEn: `Apply ${promo.catalystEn} to reach ${targetQ}% quality (+3 → +4 Skills)`,
+          labelZh: `使用${promo.catalystZh}将品质提升至 ${targetQ}%（+3 技能进位 +4）`,
+          labelZhTw: `使用${promo.catalystZhTw}將品質提升至 ${targetQ}%（+3 技能進位 +4）`,
+        },
+        expectedExtraCostEx: 0,
+        transitions: [{ toIdx: promotedGoalState.idx, prob: 1 }],
+      });
+      continue;
     }
     const phaseStart = st.lockedMask
       ? findState(encodeStateKey('R', st.lockedMask, 0, 0, 0, minPhaseCrafted(st.lockedMask))) ?? startState
@@ -2965,7 +3131,7 @@ function buildGoldenPathSteps(
     let progP = 0;
     for (const tr of act.transitions) {
       const dst = states[tr.toIdx]!;
-      if (act.spec.blockerGroup ? dst.blockSide : popcount(dst.mask) > curHits || V[tr.toIdx]! < V[i]! - 1e-3) {
+      if (act.spec.blockerGroup ? dst.blockSide : dst.complete || popcount(dst.mask) > curHits || V[tr.toIdx]! < V[i]! - 1e-3) {
         progP += tr.prob;
       }
     }
@@ -2998,7 +3164,7 @@ function buildGoldenPathSteps(
       const dstHits = popcount(dst.mask);
       const improves = act.spec.blockerGroup ? !!dst.blockSide : hasTargetAdvance
         ? dstHits > curHits
-        : V[tr.toIdx]! < V[curIdx]! - 1e-3 && dst.idx !== startIdx;
+        : (dst.complete || V[tr.toIdx]! < V[curIdx]! - 1e-3) && dst.idx !== startIdx;
       if (improves) {
         progProb += tr.prob;
         if (tr.prob > bestNextProb) {
@@ -3114,20 +3280,25 @@ function simulatePolicyDistribution(
   const rng = createSeededRng(20260412);
   const costs: number[] = [];
   const maxSteps = 4000;
+  const tailStart = Math.floor(maxSteps / 2);
   let truncatedCount = 0;
-  let observedActionCost = 0;
+  let residualCost = 0;
+  let aggTailSteps = 0;
   let totalActions = 0;
   const stateVisits = new Float64Array(states.length);
+  const aggTailVisits = new Float64Array(states.length);
 
   for (let t = 0; t < trials; t++) {
     let cur = startIdx;
     let cost = initialBaseCostEx;
     let steps = 0;
+    const trialTailVisits = new Map<number, number>();
 
     while (steps < maxSteps && !states[cur]!.complete) {
       const act = bestActionByIdx[cur];
       if (!act) break;
       stateVisits[cur] = (stateVisits[cur] ?? 0) + 1;
+      if (steps >= tailStart) trialTailVisits.set(cur, (trialTailVisits.get(cur) ?? 0) + 1);
       steps += 1;
       cost += act.spec.attemptCostEx + act.expectedExtraCostEx;
       const trs = act.transitions;
@@ -3148,30 +3319,42 @@ function simulatePolicyDistribution(
       }
       cur = picked;
     }
-    observedActionCost += cost - initialBaseCostEx;
     if (!states[cur]!.complete) {
       truncatedCount++;
       const remaining = solved.V[cur] ?? 0;
-      if (Number.isFinite(remaining)) cost += remaining;
+      if (Number.isFinite(remaining)) {
+        cost += remaining;
+        residualCost += remaining;
+      }
+      aggTailSteps += Math.max(0, steps - tailStart);
+      for (const [idx, cnt] of trialTailVisits) {
+        aggTailVisits[idx] = (aggTailVisits[idx] ?? 0) + cnt;
+      }
     }
     costs.push(cost);
     totalActions += steps;
   }
 
   const analyticalExpected = initialBaseCostEx + (solved.V[startIdx] ?? 0);
-  // Extrapolate action visits only. The initial base is purchased exactly once.
-  const visitScale = truncatedCount
-    ? Math.min(1000, Math.max(1, (analyticalExpected - initialBaseCostEx) / Math.max(1, observedActionCost / trials)))
-    : 1;
+  // Extrapolate ONLY repeating tail-loop visits from truncated trials so permanent 1-shot steps never exceed 1.0.
+  let tailCost = 0;
+  for (let i = 0; i < states.length; i++) {
+    const tv = aggTailVisits[i] ?? 0;
+    if (tv <= 0) continue;
+    const act = bestActionByIdx[i];
+    if (!act) continue;
+    tailCost += tv * (act.spec.attemptCostEx + act.expectedExtraCostEx);
+  }
+  const tailScale = residualCost > 0 && tailCost > 0 ? Math.min(1000, residualCost / tailCost) : 0;
   const aggMats = new Map<string, number>();
   if (initialMatId) aggMats.set(initialMatId, trials);
   for (let i = 0; i < states.length; i++) {
-    const visits = stateVisits[i] ?? 0;
+    const visits = (stateVisits[i] ?? 0) + (aggTailVisits[i] ?? 0) * tailScale;
     if (visits <= 0) continue;
     const act = bestActionByIdx[i];
     if (!act) continue;
     for (const [mId, cnt] of Object.entries(act.spec.materialsPerAttempt)) {
-      aggMats.set(mId, (aggMats.get(mId) ?? 0) + cnt * visits * visitScale);
+      aggMats.set(mId, (aggMats.get(mId) ?? 0) + cnt * visits);
     }
   }
 
@@ -3201,7 +3384,7 @@ function simulatePolicyDistribution(
   return {
     p50CostEx: p50,
     p90CostEx: p90,
-    avgActions: totalActions * visitScale / trials,
+    avgActions: (totalActions + aggTailSteps * tailScale) / trials,
     shoppingList,
   };
 }
@@ -3212,11 +3395,11 @@ function reuseFracturedPhase(solved: ReturnType<typeof solveMdpForStrategy>, ind
   const bit = 1 << index;
   const start = encodeStateKey('R', bit, 0, 0, 0);
   if (!solved.stateByKey.has(`${start}:f${bit}`)) return;
-  const retained = solved.states.filter((s) => s.lockedMask & bit);
+  const retained = solved.states.filter((s) => s.key === 'PROMOTED_GOAL' || (s.lockedMask & bit));
   const remap = new Map<number, number>();
   const states = retained.map((s, idx) => {
     remap.set(s.idx, idx);
-    return { ...s, idx, key: s.lockedMask === bit ? s.key.replace(/:f\d+$/, '') : s.key };
+    return { ...s, idx, key: s.key === 'PROMOTED_GOAL' ? s.key : (s.lockedMask === bit ? s.key.replace(/:f\d+$/, '') : s.key) };
   });
   const stateByKey = new Map(states.map((s) => [s.key, s]));
   const actions = retained.map((s) => solved.actionsByState[s.idx]!
@@ -3306,6 +3489,7 @@ export function solveCraftingRoutes(
       policy: {
         prices,
         blockerGroups: { P: bundle.blockers?.P?.spec.blockerGroup, S: bundle.blockers?.S?.spec.blockerGroup },
+        ...(bundle.breachPromotion ? { breachPromotion: bundle.breachPromotion } : {}),
         startKey: solved.states[solved.startIdx]!.key,
         transitionsByKey,
         fracturedTargetIdx: meta.fracturedTargetIndex ?? -1,
@@ -3441,9 +3625,38 @@ export function solveCraftingRoutes(
         strategyId: 'pre_fractured', allowHighEndOmens: true, fracturedTargetIdx: lockedTarget.index,
       });
     }
-    const start = solved.stateByKey.get(live.stateKey(solved.stateByKey, baseLock));
+    let start = solved.stateByKey.get(live.stateKey(solved.stateByKey, baseLock));
+    let currentSolved = solved;
+    if (start && bundle.breachPromotion && start.mask === solved.goalMask && !live.pendingUpgrade) {
+      if (isBreachSkillPromotionComplete(item, bundle.breachPromotion, ctx)) {
+        start = solved.stateByKey.get('PROMOTED_GOAL') ?? start;
+      } else {
+        const promo = bundle.breachPromotion;
+        const matchedQ = getMatchingCatalystQuality(item, promo.skillTags, ctx);
+        const targetQ = Math.max(34, getCatalystMaxQuality(item));
+        const remUnits = Math.max(1, Math.ceil((targetQ - matchedQ) / 5));
+        const origAct = solved.bestActionByIdx[start.idx];
+        const origUnits = origAct?.spec.materialsPerAttempt[promo.catalystId] ?? 0;
+        if (origAct && remUnits !== origUnits) {
+          const remCost = remUnits * getMaterialPriceEx(promo.catalystId, prices, ctx);
+          const patchedAct: MdpCandidateAction = {
+            ...origAct,
+            spec: {
+              ...origAct.spec,
+              attemptCostEx: remCost,
+              materialsPerAttempt: { [promo.catalystId]: remUnits },
+            },
+          };
+          const bestActionByIdx = [...solved.bestActionByIdx];
+          bestActionByIdx[start.idx] = patchedAct;
+          const V = Float64Array.from(solved.V);
+          V[start.idx] = remCost;
+          currentSolved = { ...solved, bestActionByIdx, V };
+        }
+      }
+    }
     if (start) {
-      const current = buildRouteFromSolved('current_item_start', { ...solved, startIdx: start.idx }, 0, '', {
+      const current = buildRouteFromSolved('current_item_start', { ...currentSolved, startIdx: start.idx }, 0, '', {
         titleEn: 'Continue from the current item', titleZh: '从当前半成品继续制作', titleZhTw: '從目前半成品繼續製作',
         subtitleEn: 'Remaining cost excluding the purchase price',
         subtitleZh: '仅计算后续制作成本，不含底材买价', subtitleZhTw: '僅計算後續製作成本，不含基底買價',
@@ -3613,42 +3826,61 @@ export function adviseLiveNextStep(
   const goalMask = (1 << targets.length) - 1;
   const prices = route.policy.prices ?? DEFAULT_CRAFT_PRICES;
   if (mask === goalMask && !state.pendingDesecration && !state.destroyed) {
-    if (_goal.promoteSkillPlusOneViaBreach && state.catalystQuality < 34) {
-      const skills = route.policy.targetMeta.filter((tm) => /skill|gemlevel/i.test(tm.target.group));
-      const groups = skills.map((tm) => tm.target.group).join(' ');
-      const preferred = /Spell/i.test(groups) ? 'SibilantCatalyst'
-        : /Minion/i.test(groups) ? 'NecroticCatalyst'
-        : /Melee|Attack|Projectile/i.test(groups) ? 'ReaverCatalyst' : undefined;
-      const catalysts = _ctx.meta.catalysts;
-      const cat = catalysts.find((c) => c.id === preferred)
-        ?? catalysts.find((c) => skills.some((tm) => tm.bestCatalystId === c.id))
-        ?? catalysts.find((c) => c.id === 'SibilantCatalyst') ?? catalysts[0];
-      const targetQ = getCatalystMaxQuality(state);
-      const action = cat && { kind: 'catalyst' as const, id: cat.id, amount: targetQ };
-      if (!action || !cat || targetQ < 34 || !validateCraftAction(state, action, [], _ctx).valid) {
+    const promo = route.policy.breachPromotion ??
+      (_goal.promoteSkillPlusOneViaBreach ? resolveBreachSkillPromotion(_goal.baseName, _goal.itemLevel, _goal.targets, _ctx, prices) : null);
+    if (_goal.promoteSkillPlusOneViaBreach || promo) {
+      if (!promo) {
         return {
           goalCompleted: false, matchedTargetIndices, missingTargetIndices, recommendedSpec: null,
           expectedRemainingCostEx: 0, stepProgressProb: 0,
-          headlineEn: 'Skill promotion requires at least 34% matching quality.',
-          headlineZh: '技能升至 +4 需要至少 34% 对应品质。', headlineZhTw: '技能升至 +4 需要至少 34% 對應品質。',
-          detailEn: 'Check the Breach Essence quality cap and available Catalysts.',
-          detailZh: '请检查裂隙精髓的品质上限和可用催化剂。', detailZhTw: '請檢查裂隙精髓的品質上限和可用催化劑。',
+          headlineEn: 'Breach +4 promotion requires a +3 skill modifier with a matching Catalyst.',
+          headlineZh: '裂隙进位 +4 需要含 +3 技能词缀且存在对应标签的催化剂。',
+          headlineZhTw: '裂隙進位 +4 需要含 +3 技能詞綴且存在對應標籤的催化劑。',
+          detailEn: 'A +2 skill roll or untagged skill modifier cannot promote to +4.',
+          detailZh: '+2 技能或无匹配催化标签的技能词缀无法靠品质进位到 +4。',
+          detailZhTw: '+2 技能或無對應催化標籤的技能詞綴無法靠品質進位到 +4。',
         };
       }
-      const units = Math.ceil((targetQ - (state.catalystId === cat.id ? state.catalystQuality : 0)) / 5);
-      const cost = units * getMaterialPriceEx(cat.id, prices, _ctx);
-      const labelEn = `Apply ${cat.en} to reach ${targetQ}% quality`;
-      const labelZh = `使用${cat.zh}将品质提升至 ${targetQ}%`;
-      const labelZhTw = `使用${cat.zhTw}將品質提升至 ${targetQ}%`;
-      return {
-        goalCompleted: false, matchedTargetIndices, missingTargetIndices, expectedRemainingCostEx: cost, stepProgressProb: 1,
-        recommendedSpec: { kind: 'craft_action', action, omenIds: [], attemptCostEx: cost,
-          materialsPerAttempt: { [cat.id]: units }, labelEn, labelZh, labelZhTw },
-        headlineEn: labelEn, headlineZh: labelZh, headlineZhTw: labelZhTw,
-        detailEn: 'At 34% matching quality, +3 to skill level becomes +4.',
-        detailZh: '对应品质达到 34% 时，技能等级由 +3 提升至 +4。',
-        detailZhTw: '對應品質達到 34% 時，技能等級由 +3 提升至 +4。',
-      };
+      if (!isBreachSkillPromotionComplete(state, promo, _ctx)) {
+        const hasPlusThree = allAffixes.some(
+          (a) => a.group === promo.skillTargetGroup && /\+3\s+to\s+Level\s+of/i.test(a.enLines.join(' ')),
+        );
+        const targetQ = getCatalystMaxQuality(state);
+        const action = { kind: 'catalyst' as const, id: promo.catalystId, amount: targetQ };
+        if (!hasPlusThree || targetQ < 34 || !validateCraftAction(state, action, [], _ctx).valid) {
+          return {
+            goalCompleted: false, matchedTargetIndices, missingTargetIndices, recommendedSpec: null,
+            expectedRemainingCostEx: 0, stepProgressProb: 0,
+            headlineEn: hasPlusThree
+              ? 'Skill promotion requires at least 34% matching quality.'
+              : 'Skill promotion requires an actual +3 skill roll (not +2).',
+            headlineZh: hasPlusThree
+              ? '技能升至 +4 需要至少 34% 对应标签品质。'
+              : '技能进位 +4 需要实际骰出 +3 技能词缀（+2 无法进位）。',
+            headlineZhTw: hasPlusThree
+              ? '技能升至 +4 需要至少 34% 對應標籤品質。'
+              : '技能進位 +4 需要實際骰出 +3 技能詞綴（+2 無法進位）。',
+            detailEn: 'Check the +3 skill tier, Breach Essence quality cap and matching Catalyst.',
+            detailZh: '请检查 +3 技能词缀、裂隙精髓品质上限与对应标签催化剂。',
+            detailZhTw: '請檢查 +3 技能詞綴、裂隙精髓品質上限與對應標籤催化劑。',
+          };
+        }
+        const matchedQ = getMatchingCatalystQuality(state, promo.skillTags, _ctx);
+        const units = Math.max(1, Math.ceil((targetQ - matchedQ) / 5));
+        const cost = units * getMaterialPriceEx(promo.catalystId, prices, _ctx);
+        const labelEn = `Apply ${promo.catalystEn} to reach ${targetQ}% quality`;
+        const labelZh = `使用${promo.catalystZh}将品质提升至 ${targetQ}%`;
+        const labelZhTw = `使用${promo.catalystZhTw}將品質提升至 ${targetQ}%`;
+        return {
+          goalCompleted: false, matchedTargetIndices, missingTargetIndices, expectedRemainingCostEx: cost, stepProgressProb: 1,
+          recommendedSpec: { kind: 'craft_action', action, omenIds: [], attemptCostEx: cost,
+            materialsPerAttempt: { [promo.catalystId]: units }, labelEn, labelZh, labelZhTw },
+          headlineEn: labelEn, headlineZh: labelZh, headlineZhTw: labelZhTw,
+          detailEn: 'At 34% matching catalyst quality, +3 to skill level becomes +4.',
+          detailZh: '对应标签品质达到 34% 时，技能等级由 +3 提升至 +4。',
+          detailZhTw: '對應標籤品質達到 34% 時，技能等級由 +3 提升至 +4。',
+        };
+      }
     }
     return {
       goalCompleted: true,
@@ -4255,8 +4487,8 @@ export function buildRouteDecisionTree(
     const known = nodes.get(id);
     if (known) return known;
     const spec = policy.stateActionByKey.get(key);
-    const mask = Number(key.split(':')[1]);
-    const isGoal = mask === goalMask && !spec;
+    const mask = key === 'PROMOTED_GOAL' ? goalMask : Number(key.split(':')[1]);
+    const isGoal = key === 'PROMOTED_GOAL' || (mask === goalMask && !spec);
     const pendingUpgrade = spec?.action?.kind === 'reforge_marks' && !spec.markPlan;
     const progress = `${popcount(mask) - Number(pendingUpgrade)}/${total}`;
     const remaining = policy.stateValueByKey.get(key) ?? 0;
@@ -4280,12 +4512,12 @@ export function buildRouteDecisionTree(
     }
     if (!spec || isGoal || depth >= maxDepth) return node;
     for (const edge of policy.transitionsByKey?.get(key) ?? []) {
-      const nextMask = Number(edge.key.split(':')[1]);
+      const nextMask = edge.key === 'PROMOTED_GOAL' ? goalMask : Number(edge.key.split(':')[1]);
       const hits = policy.targetMeta.filter((tm) => (nextMask & ~mask) & (1 << tm.index));
       const locked = spec.action?.kind === 'currency' && spec.action.id === 'FracturingOrb' && edge.key.includes(':f');
       const improved = (policy.stateProgressProbByKey.get(key) ?? 0) > 0 &&
         (policy.stateValueByKey.get(edge.key) ?? Infinity) < remaining;
-      const outcome = stopLoss(edge.key) ? 'stop_loss' : (nextMask === goalMask && !policy.stateActionByKey.has(edge.key)) || locked ? 'hit'
+      const outcome = stopLoss(edge.key) ? 'stop_loss' : edge.key === 'PROMOTED_GOAL' || (nextMask === goalMask && !policy.stateActionByKey.has(edge.key)) || locked ? 'hit'
         : spec.blockerGroup ? (edge.key.includes(':b') ? 'partial' : 'miss')
         : hits.length || (improved && nextMask === mask && spec.kind !== 'reset_base') ? 'partial' : 'miss';
       const labels = outcome === 'stop_loss' ? ['Review stop-loss', '评估止损', '評估停損']

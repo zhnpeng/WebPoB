@@ -1,7 +1,9 @@
 import { createBlankCraftingItem } from './itemBridge.js';
 import { resolveEssenceConcreteMod } from './operations.js';
 import { computePoolProbabilities, getAffixCapacities, resolveDesecrationTargetGroup } from './poolResolver.js';
-import { cleanModPreview, eligibleItemMarks, expandGoalTargets, type CraftTargetAffix } from './solver.js';
+import {
+  cleanModPreview, eligibleItemMarks, expandGoalTargets, resolveBreachSkillPromotion, type CraftTargetAffix,
+} from './solver.js';
 import type { CraftDataContext, CraftFlexibleTargetGroup, IlvlBreakpointAnalysis, IlvlOptimizationReport, MotherAffixGroup } from './types.js';
 
 export function analyzeOptimalItemLevels(
@@ -14,7 +16,10 @@ export function analyzeOptimalItemLevels(
     promoteSkillPlusOneViaBreach?: boolean;
   },
 ): IlvlOptimizationReport {
-  const expanded = expandGoalTargets({ targets, ...opts });
+  const breachRef = opts?.promoteSkillPlusOneViaBreach
+    ? resolveBreachSkillPromotion(baseName, Math.max(82, currentIlvl), targets, ctx)
+    : null;
+  const expanded = expandGoalTargets({ targets, ...opts }, breachRef);
   const minBaseIlvl = ctx.bases[baseName]?.req?.level ?? 1;
   const levels = [...new Set([35, 64, 72, 75, 78, 80, 82, currentIlvl, ...(minBaseIlvl > 35 && minBaseIlvl < 82 ? [minBaseIlvl] : [])])].sort((a, b) => a - b);
   const base = createBlankCraftingItem(baseName, ctx, { rarity: 'RARE' });
@@ -62,7 +67,8 @@ export function analyzeOptimalItemLevels(
     });
     if (gnawed) tools.push({ en: gnawed.en, zh: `${gnawed.zh} · 渎灵`, zhTw: `${gnawed.zhTw} · 褻瀆` });
 
-    let feasible = valid;
+    let feasible = valid && (!opts?.promoteSkillPlusOneViaBreach ||
+      Boolean(resolveBreachSkillPromotion(baseName, itemLevel, targets, ctx)));
     let upgradingCount = 0;
     let accepted = 0;
     let desecrated = 0;

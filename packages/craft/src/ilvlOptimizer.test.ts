@@ -111,7 +111,10 @@ describe('PoE 2 item level optimizer', () => {
     const prefixes = pool.prefixGroups.slice(0, 3).map((g) => ({ side: g.side, group: g.group, maxTierRank: 99 }));
     const opts = { promoteSkillPlusOneViaBreach: true, flexibleGroups: [flex] };
     expect(analyzeOptimalItemLevels('Crimson Amulet', 82, prefixes, ctx, opts).breakpoints.every((b) => !b.feasible)).toBe(true);
-    expect(analyzeOptimalItemLevels('Crimson Amulet', 82, [spell], ctx, opts).summaryEn).toContain('Essence');
+    const breachSpellReport = analyzeOptimalItemLevels('Crimson Amulet', 82, [spell], ctx, opts);
+    expect(breachSpellReport.summaryEn).toContain('Essence');
+    expect(breachSpellReport.breakpoints.find((b) => b.itemLevel === 64)?.feasible).toBe(false);
+    expect(breachSpellReport.breakpoints.find((b) => b.itemLevel === 75)?.feasible).toBe(true);
   });
 
   it('rejects a second required Upgrading Forgemark in both analyses', () => {

@@ -979,6 +979,18 @@ export function getCraftModLines(mod: CompactItemModEntry, locale: Locale): stri
   return (lines?.length ? lines : [uiText(locale, '词缀译文待补充', 'Modifier description unavailable', '詞綴譯文待補充')]).map((line) => formatCraftText(line, locale));
 }
 
+export function isGuidedSessionCompatible(
+  session: { goal: { baseName: string; itemLevel: number } } | null | undefined,
+  item: Pick<CraftingItemState, 'baseName' | 'itemLevel'> | null | undefined,
+): boolean {
+  return Boolean(
+    session &&
+      item &&
+      item.baseName === session.goal.baseName &&
+      item.itemLevel === session.goal.itemLevel,
+  );
+}
+
 type GuideCopy = readonly [title: string, description: string, hint: string];
 const SYSTEM_GUIDES = {
   forgemark: [

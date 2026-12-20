@@ -47,6 +47,7 @@ import {
   getCraftModLines,
   getCatalystDescription,
   getCraftingSystemGuide,
+  isGuidedSessionCompatible,
   listCraftGuideGoalGroups,
   searchCraftBases,
   buildActiveOmensSummary,
@@ -703,6 +704,14 @@ describe('PoE 2 1.0 Crafting Guide & Live Effect Inspector', () => {
     for (const call of markTargetCalls) {
       expect(call, call).toContain(', ctx)');
     }
+  });
+
+  it('invalidates guided sessions whenever workbench baseName or itemLevel mismatches the route goal', () => {
+    const session = { goal: { baseName: 'Shrine Sceptre', itemLevel: 35 } };
+    expect(isGuidedSessionCompatible(session, { baseName: 'Shrine Sceptre', itemLevel: 35 })).toBe(true);
+    expect(isGuidedSessionCompatible(session, { baseName: 'Crimson Amulet', itemLevel: 35 })).toBe(false);
+    expect(isGuidedSessionCompatible(session, { baseName: 'Shrine Sceptre', itemLevel: 82 })).toBe(false);
+    expect(isGuidedSessionCompatible(null, { baseName: 'Shrine Sceptre', itemLevel: 35 })).toBe(false);
   });
 
 });

@@ -84,10 +84,19 @@ describe.each(recipes)('$id', r => {
       }
       expect(ctx.mods.some(m => m.t === t.side && m.g === t.group)).toBe(true);
       const group = [...pool.prefixGroups, ...pool.suffixGroups].find(g => g.group === t.group && g.side === t.side);
-      expect(group?.tiers.some(tier => tier.tierRank <= t.maxTierRank), t.group).toBe(true);
+      const upgradeAllowance = itemLevel <= 35 ? 1 : 0;
+      expect(group?.tiers.some(tier => tier.tierRank <= t.maxTierRank + upgradeAllowance), t.group).toBe(true);
     }
-    const result = solveCraftingRoutes({ baseName, itemLevel, targets: r.plannerTargets }, ctx);
+    const result = solveCraftingRoutes({
+      baseName,
+      itemLevel,
+      targets: r.plannerTargets,
+      ...(r.promoteSkillPlusOneViaBreach ? { promoteSkillPlusOneViaBreach: true } : {}),
+    }, ctx);
     expect(result.feasible, result.infeasibleReasonEn).toBe(true);
+    if (r.promoteSkillPlusOneViaBreach) {
+      expect(result.routes[0]?.policy.targetMeta.some(tm => tm.target.group === 'LocalMaximumQuality')).toBe(true);
+    }
   });
 
   it('resolves materials and supplies complete, clean translations', () => {

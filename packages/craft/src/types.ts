@@ -410,5 +410,6 @@ export interface CraftFormulaRecipe {
     maxTierRank: number;
     sourcePool?: ItemModPoolId;
   }>;
+  promoteSkillPlusOneViaBreach?: boolean;
   tags: string[];
 }

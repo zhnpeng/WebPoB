@@ -66,6 +66,7 @@ import {
   getExistingModCategoryTags,
   importCoreItemToCrafting,
   instantiateRolledMod,
+  isBreachSkillPromotionComplete,
   POE2_CRAFT_FORMULA_RECIPES,
   previewHinekoraOutcomes,
   previewRecombine,
@@ -108,6 +109,7 @@ import {
   formatItemClassLabel,
   formatRarityLabel,
   getCraftItemIconSpec,
+  isGuidedSessionCompatible,
   searchCraftBases,
   type InspectableMaterialRef,
 } from '../../utils/poe2/craftingGuide';
@@ -604,16 +606,26 @@ export function CraftingSimulatorTab() {
     const prev = historyPast[historyPast.length - 1]!;
     setHistoryPast((p) => p.slice(0, -1));
     setHistoryFuture((f) => [craftState, ...f.slice(0, 49)]);
+    setSelectedBaseName(prev.baseName);
+    setItemLevelInput(prev.itemLevel);
+    if (guidedSession && !isGuidedSessionCompatible(guidedSession, prev)) {
+      setGuidedSession(null);
+    }
     setCraftState(prev);
-  }, [historyPast, craftState]);
+  }, [historyPast, craftState, guidedSession]);
 
   const handleCraftRedo = useCallback(() => {
     if (historyFuture.length === 0 || !craftState) return;
     const next = historyFuture[0]!;
     setHistoryFuture((f) => f.slice(1));
     setHistoryPast((p) => [...p.slice(-49), craftState]);
+    setSelectedBaseName(next.baseName);
+    setItemLevelInput(next.itemLevel);
+    if (guidedSession && !isGuidedSessionCompatible(guidedSession, next)) {
+      setGuidedSession(null);
+    }
     setCraftState(next);
-  }, [historyFuture, craftState]);
+  }, [historyFuture, craftState, guidedSession]);
 
   const handleActionClick = useCallback(
     (action: CraftActionPayload, previewMinLevel?: number) => {
@@ -692,6 +704,9 @@ export function CraftingSimulatorTab() {
       });
       setSelectedBaseName(enName);
       setActiveOmenIds([]);
+      if (guidedSession && !isGuidedSessionCompatible(guidedSession, fresh)) {
+        setGuidedSession(null);
+      }
       setBaseDropdownOpen(false);
       setBaseSearch('');
       commitNextState(fresh, {
@@ -700,7 +715,7 @@ export function CraftingSimulatorTab() {
         zhTw: `新建物等 ${fresh.itemLevel} 基底：${formatBaseDisplayName(enName, 'zh-TW')}（普通）。`,
       });
     },
-    [ctx, targetSlot, itemLevelInput, commitNextState, inferSlot],
+    [ctx, targetSlot, itemLevelInput, commitNextState, inferSlot, guidedSession],
   );
 
   const handleStartNewBase = useCallback(
@@ -715,13 +730,16 @@ export function CraftingSimulatorTab() {
       });
       setSelectedBaseName(targetBase);
       setActiveOmenIds([]);
+      if (guidedSession && !isGuidedSessionCompatible(guidedSession, fresh)) {
+        setGuidedSession(null);
+      }
       commitNextState(fresh, {
         en: `Created new ilvl ${fresh.itemLevel} ${targetBase} (${rarity}).`,
         zh: `新建物等 ${fresh.itemLevel} 底材：${formatBaseDisplayName(targetBase, 'zh-CN')}（${rarity === 'NORMAL' ? '普通' : rarity === 'MAGIC' ? '魔法' : '稀有'}）。`,
         zhTw: `新建物等 ${fresh.itemLevel} 基底：${formatBaseDisplayName(targetBase, 'zh-TW')}（${rarity === 'NORMAL' ? '普通' : rarity === 'MAGIC' ? '魔法' : '稀有'}）。`,
       });
     },
-    [ctx, selectedBaseName, itemLevelInput, targetSlot, commitNextState],
+    [ctx, selectedBaseName, itemLevelInput, targetSlot, commitNextState, guidedSession],
   );
 
   const handleCloneEquipped = useCallback(() => {
@@ -741,6 +759,9 @@ export function CraftingSimulatorTab() {
     setSelectedBaseName(imported.baseName);
     setItemLevelInput(imported.itemLevel);
     setActiveOmenIds([]);
+    if (guidedSession && !isGuidedSessionCompatible(guidedSession, imported)) {
+      setGuidedSession(null);
+    }
     setStatusBanner({
       ok: true,
       text: uiText(locale, `已从槽位「${getSlotLabel(locale, targetSlot)}」克隆装备至做装台。`, `Cloned item from ${getSlotLabel(locale, targetSlot)} into the Crafting Bench.`, `已從欄位「${getSlotLabel(locale, targetSlot)}」複製裝備至做裝台。`),
@@ -750,7 +771,7 @@ export function CraftingSimulatorTab() {
       zh: `从已穿戴槽位克隆了装备：${formatBaseDisplayName(imported.baseName, 'zh-CN')}`,
       zhTw: `從已穿戴欄位複製了裝備：${formatBaseDisplayName(imported.baseName, 'zh-TW')}`,
     });
-  }, [ctx, build.equipped, build.items, targetSlot, locale, pickDefaultBaseForSlot, handleStartNewBase, commitNextState]);
+  }, [ctx, build.equipped, build.items, targetSlot, locale, pickDefaultBaseForSlot, handleStartNewBase, commitNextState, guidedSession]);
 
   const isSlotCompatible = useMemo(() => {
     if (!craftState) return false;
@@ -1156,6 +1177,9 @@ export function CraftingSimulatorTab() {
     const imported = importCoreItemToCrafting(parsed, ctx);
     setSelectedBaseName(imported.baseName);
     setItemLevelInput(imported.itemLevel);
+    if (guidedSession && !isGuidedSessionCompatible(guidedSession, imported)) {
+      setGuidedSession(null);
+    }
     if (parsed.slotType !== 'Any' && !slotMatchesItemClass(targetSlot, imported.itemClass)) {
       setTargetSlot(inferSlot(parsed.slotType));
     }
@@ -1170,7 +1194,7 @@ export function CraftingSimulatorTab() {
       ok: true,
       text: uiText(locale, '已成功解析游戏内装备并载入做装台！', 'Imported pasted item into Crafting Bench!', '已成功解析遊戲內裝備並載入做裝台！'),
     });
-  }, [ctx, pasteText, locale, commitNextState, targetSlot, inferSlot]);
+  }, [ctx, pasteText, locale, commitNextState, targetSlot, inferSlot, guidedSession]);
 
   const buildGuidedStartingBase = useCallback(
     (goal: CraftRouteGoal, route: SolvedCraftRoute): CraftingItemState | null => {
@@ -1302,6 +1326,10 @@ export function CraftingSimulatorTab() {
 
   const handleExecuteGuidedStep = useCallback(() => {
     if (!ctx || !craftState || !guidedSession) return;
+    if (!isGuidedSessionCompatible(guidedSession, craftState)) {
+      setGuidedSession(null);
+      return;
+    }
     const advice = adviseLiveNextStep(craftState, guidedSession.route, guidedSession.goal, ctx);
     const spec = advice.recommendedSpec;
     if (!spec) return;
@@ -1394,9 +1422,11 @@ export function CraftingSimulatorTab() {
     locale,
   );
   const activeOmensSummary = buildActiveOmensSummary(activeOmenIds, craftState, ctx, locale);
-  const liveGuidedAdvice = guidedSession
-    ? adviseLiveNextStep(craftState, guidedSession.route, guidedSession.goal, ctx)
-    : null;
+  const guidedSessionCompatible = isGuidedSessionCompatible(guidedSession, craftState);
+  const liveGuidedAdvice =
+    guidedSession && guidedSessionCompatible
+      ? adviseLiveNextStep(craftState, guidedSession.route, guidedSession.goal, ctx)
+      : null;
   const rarityBorder =
     craftState.rarity === 'RARE'
       ? 'border-amber-500/60 bg-gradient-to-b from-[#231c10] to-[#11141d]'
@@ -1770,6 +1800,9 @@ export function CraftingSimulatorTab() {
               onChange={(e) => {
                 const lv = Math.min(100, Math.max(1, Number(e.target.value) || 82));
                 setItemLevelInput(lv);
+                if (guidedSession && guidedSession.goal.itemLevel !== lv) {
+                  setGuidedSession(null);
+                }
                 setCraftState((prev) => (prev ? { ...prev, itemLevel: lv } : prev));
               }}
               className="pob-input w-14 rounded px-1.5 py-1 text-xs text-center font-mono"
@@ -1889,19 +1922,19 @@ export function CraftingSimulatorTab() {
             )}
           </div>
 
-          {/* Target Affix Checklist Pills */}
-          <div className="flex flex-wrap gap-1.5 pt-0.5">
-            {guidedSession.goal.targets.map((t, idx) => {
+          {/* Target Affix Checklist Pills (includes regular, flexible & implicit Breach targets) */}
+          <div className="flex flex-wrap gap-1.5 pt-0.5" data-testid="craft-guided-checklist">
+            {guidedSession.route.policy.targetMeta.map((tm, idx) => {
               const hit = liveGuidedAdvice.matchedTargetIndices.includes(idx);
               const label =
                 locale === 'en'
-                  ? t.sampleEn ?? t.group
+                  ? tm.labelEn || tm.target.sampleEn || tm.target.group
                   : locale === 'zh-TW'
-                    ? t.sampleZhTw ?? '目標詞綴'
-                    : t.sampleZh ?? '目标词缀';
+                    ? tm.labelZhTw || tm.target.sampleZhTw || '目標詞綴'
+                    : tm.labelZh || tm.target.sampleZh || '目标词缀';
               return (
                 <span
-                  key={`${t.side}:${t.group}`}
+                  key={`${tm.target.side}:${tm.target.group}:${idx}`}
                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] border max-w-full ${
                     hit
                       ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200 font-semibold'
@@ -1910,11 +1943,34 @@ export function CraftingSimulatorTab() {
                 >
                   <span>{hit ? '✓' : '○'}</span>
                   <span className="truncate max-w-[220px]">
-                    [{t.side === 'P' ? uiText(locale, '前', 'P', '前') : uiText(locale, '后', 'S', '後')}≤T{t.maxTierRank > 10 ? '*' : t.maxTierRank}] {formatCraftText(label, locale)}
+                    [{tm.target.side === 'P' ? uiText(locale, '前', 'P', '前') : uiText(locale, '后', 'S', '後')}≤T{tm.target.maxTierRank > 10 ? '*' : tm.target.maxTierRank}] {formatCraftText(label, locale)}
                   </span>
                 </span>
               );
             })}
+            {guidedSession.route.policy.breachPromotion && (() => {
+              const promo = guidedSession.route.policy.breachPromotion;
+              const promoted = isBreachSkillPromotionComplete(craftState, promo, ctx);
+              return (
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] border max-w-full ${
+                    promoted
+                      ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200 font-semibold'
+                      : 'bg-purple-950/35 border-purple-400/40 text-purple-200'
+                  }`}
+                >
+                  <span>{promoted ? '✓' : '○'}</span>
+                  <span className="truncate max-w-[220px]">
+                    {uiText(
+                      locale,
+                      `≥34% ${promo.catalystZh}（+3→+4）`,
+                      `≥34% ${promo.catalystEn} (+3→+4)`,
+                      `≥34% ${promo.catalystZhTw}（+3→+4）`,
+                    )}
+                  </span>
+                </span>
+              );
+            })()}
           </div>
         </div>
       )}

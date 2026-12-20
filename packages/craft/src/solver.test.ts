@@ -1129,28 +1129,68 @@ describe('PoE 2 conditional crafting routes', () => {
     expect(adviseLiveNextStep(done.nextState, route, goal, ctx).goalCompleted).toBe(true);
   });
 
-  it('requires matching catalyst quality before reporting +4 skills on a Breach amulet', () => {
+  it('requires matching catalyst tags and +3 tier, prices finish in current_item_start and decision tree, and uses Necrotic for Minions', () => {
+    // 1. Melee +3: zero-quality & wrong 40% FleshCatalyst must NOT complete; both current_item_start & live advice price ReaverCatalyst (16 Ex)
     const goal = { ...base, targets: [suffix('GlobalIncreaseMeleeSkillGemLevel')], promoteSkillPlusOneViaBreach: true };
-    const route = solveCraftingRoutes(goal, ctx).routes[0]!;
     const item = rare(ctx);
     item.suffixes.push(instantiateRolledMod(ctx.modById.get('GlobalMeleeSkillGemLevel3')!, 'S', () => 0,
       { tierRank: 1, isFractured: true }));
     item.prefixes.push(instantiateRolledMod(ctx.modById.get('IncreasedMana1')!, 'P', () => 0));
     const breach = applyCraftAction(item, { kind: 'essence', id: 'CurrencyCorruptedEssenceBreach' }, [], ctx, () => 0);
     expect(breach.ok).toBe(true);
-    const advice = adviseLiveNextStep(breach.nextState, route, goal, ctx);
+    const reportWithCurrent = solveCraftingRoutes({ ...goal, startingItem: breach.nextState }, ctx);
+    const currentRoute = reportWithCurrent.routes.find((r) => r.strategyId === 'current_item_start')!;
+    expect(currentRoute.expectedCostEx).toBe(16);
+    const tree = buildRouteDecisionTree(currentRoute, { ...goal, startingItem: breach.nextState }, ctx);
+    expect(tree.isGoal).toBe(false);
+    expect(tree.branches[0]?.outcome).toBe('hit');
+    expect(tree.branches[0]?.nextNode?.isGoal).toBe(true);
+    const advice = adviseLiveNextStep(breach.nextState, currentRoute, goal, ctx);
     expect(advice.goalCompleted).toBe(false);
+    expect(advice.expectedRemainingCostEx).toBe(16);
     expect(advice.recommendedSpec?.action).toEqual({ kind: 'catalyst', id: 'ReaverCatalyst', amount: 40 });
+
+    // Wrong 40% FleshCatalyst (life tag) on +3 Melee must NOT complete
+    const withFlesh = applyCraftAction(breach.nextState, { kind: 'catalyst', id: 'FleshCatalyst', amount: 40 }, [], ctx, () => 0);
+    expect(withFlesh.ok).toBe(true);
+    expect(withFlesh.nextState.catalystQuality).toBe(40);
+    const fleshAdvice = adviseLiveNextStep(withFlesh.nextState, currentRoute, goal, ctx);
+    expect(fleshAdvice.goalCompleted).toBe(false);
+    expect(fleshAdvice.recommendedSpec?.action).toEqual({ kind: 'catalyst', id: 'ReaverCatalyst', amount: 40 });
+    expect(fleshAdvice.expectedRemainingCostEx).toBe(16);
+
+    // Applying matching ReaverCatalyst reaches >=34% -> completes!
     const result = applyCraftAction(breach.nextState, advice.recommendedSpec!.action!, [], ctx, () => 0);
     expect(result.nextState.catalystQuality).toBe(40);
-    expect(adviseLiveNextStep(result.nextState, route, goal, ctx).goalCompleted).toBe(true);
-    expect(adviseLiveNextStep({ ...result.nextState, catalystQuality: 34 }, route, goal, ctx).goalCompleted).toBe(true);
+    expect(adviseLiveNextStep(result.nextState, currentRoute, goal, ctx).goalCompleted).toBe(true);
+    expect(adviseLiveNextStep({ ...result.nextState, catalystQuality: 34 }, currentRoute, goal, ctx).goalCompleted).toBe(true);
+    const doneCurrent = solveCraftingRoutes({ ...goal, startingItem: result.nextState }, ctx)
+      .routes.find((r) => r.strategyId === 'current_item_start')!;
+    expect(doneCurrent.expectedCostEx).toBe(0);
+    expect(buildRouteDecisionTree(doneCurrent, { ...goal, startingItem: result.nextState }, ctx).isGoal).toBe(true);
+
+    // 2. Minion +3 must pick NecroticCatalyst (minion tag), NOT SibilantCatalyst (caster)
+    const minionGoal = { ...base, targets: [suffix('GlobalIncreaseMinionSpellSkillGemLevel')], promoteSkillPlusOneViaBreach: true };
+    const minionReport = solveCraftingRoutes(minionGoal, ctx);
+    expect(minionReport.feasible).toBe(true);
+    expect(minionReport.routes[0]?.policy.breachPromotion?.catalystId).toBe('NecroticCatalyst');
+
+    // 3. +2 Spell Skills at ilvl 64 cannot promote to +4 via Breach
+    const ilvl64Goal = {
+      baseName: 'Crimson Amulet',
+      itemLevel: 64,
+      targets: [{ side: 'S' as const, group: 'GlobalIncreaseSpellSkillGemLevel', maxTierRank: 2 }],
+      promoteSkillPlusOneViaBreach: true,
+    };
+    expect(solveCraftingRoutes(ilvl64Goal, ctx).feasible).toBe(false);
   });
 
   it('preserves the 4-lock-1 split and the following permanent Breach phase', () => {
-    const data = tinySolverContext([solverMod('Skill', 'S'), solverMod('Life', 'P'), solverMod('Other', 'P'),
+    const skillMod = { ...solverMod('Skill', 'S'), s: ['+3 to Level of all Spell Skills'], tags: ['caster', 'gem'] };
+    const data = tinySolverContext([skillMod, solverMod('Life', 'P'), solverMod('Other', 'P'),
       solverMod('Junk', 'S'), ctx.modById.get('EssenceBreach')!]);
     data.meta.modWeights = { Skill: 100, Life: 100, Other: 1000, Junk: 1000 };
+    data.meta.catalysts = ctx.meta.catalysts.filter((c) => c.id === 'SibilantCatalyst');
     const breach = ctx.essenceById.get('CurrencyCorruptedEssenceBreach')!;
     data.essences = [breach];
     data.essenceById = new Map([[breach.id, breach]]);
@@ -1193,10 +1233,12 @@ describe('PoE 2 conditional crafting routes', () => {
       edges.some((edge) => edge.key.endsWith(':f5')))).toBe(true);
   });
 
-  it('includes unfinished trials in double-fracture amulet budgets and materials', () => {
-    const data = tinySolverContext([solverMod('Skill', 'S'), solverMod('Life', 'P'), solverMod('Other', 'P'),
+  it('includes unfinished trials in double-fracture amulet budgets without inflating permanent 1-shot Breach essences above 1.0', () => {
+    const skillMod = { ...solverMod('Skill', 'S'), s: ['+3 to Level of all Spell Skills'], tags: ['caster', 'gem'] };
+    const data = tinySolverContext([skillMod, solverMod('Life', 'P'), solverMod('Other', 'P'),
       solverMod('Junk', 'S'), ctx.modById.get('EssenceBreach')!]);
     data.meta.modWeights = { Skill: 1, Life: 1, Other: 10000, Junk: 10000 };
+    data.meta.catalysts = ctx.meta.catalysts.filter((c) => c.id === 'SibilantCatalyst');
     const breach = ctx.essenceById.get('CurrencyCorruptedEssenceBreach')!;
     data.essences = [breach];
     data.essenceById = new Map([[breach.id, breach]]);
@@ -1207,6 +1249,8 @@ describe('PoE 2 conditional crafting routes', () => {
     const total = route.shoppingList.reduce((sum, m) => sum + m.totalCostEx, 0);
     expect(total / route.expectedCostEx).toBeCloseTo(1, 1);
     expect(route.shoppingList.find((m) => m.materialId === '__fractured_base__')?.expectedCount).toBe(1);
+    const breachEntry = route.shoppingList.find((m) => m.materialId === breach.id);
+    expect(breachEntry?.expectedCount ?? 0).toBeLessThanOrEqual(1.001);
   });
 
   it('flags repeated Omen of Light recovery and exposes real trilingual decision branches', () => {

@@ -27,6 +27,7 @@ import {
   getAffixCapacities,
   getMaterialPriceEx,
   importCoreItemToCrafting,
+  resolveBreachSkillPromotion,
   solveCraftingRoutes,
   type CraftDataContext,
   type CraftFlexibleTargetGroup,
@@ -195,6 +196,7 @@ export function CraftingRoutePlannerModal({
     if (initialRecipe) {
       setBaseName(initialRecipe.baseName);
       setItemLevel(initialRecipe.recommendedIlvl);
+      setPromoteSkillPlusOneViaBreach(Boolean(initialRecipe.promoteSkillPlusOneViaBreach));
       const groups = listCraftGuideGoalGroups(
         initialRecipe.baseName,
         initialRecipe.recommendedIlvl,
@@ -283,11 +285,13 @@ export function CraftingRoutePlannerModal({
     return getAffixCapacities(base);
   }, [useCurrentItemAsStart, canUseCurrentItemAsStart, currentWorkbenchItem, baseName, itemLevel, ctx]);
 
-  const canPromoteBreach =
-    selectedBaseClass === 'Amulet' &&
-    targets.some((t) => /SkillGemLevel/i.test(t.group)) &&
-    (targets.some((t) => t.group === 'LocalMaximumQuality') ||
-      pCount + flexPCount < capacities.maxPrefixes);
+  const canPromoteBreach = useMemo(
+    () =>
+      Boolean(resolveBreachSkillPromotion(baseName, itemLevel, targets, ctx, prices)) &&
+      (targets.some((t) => t.group === 'LocalMaximumQuality') ||
+        pCount + flexPCount < capacities.maxPrefixes),
+    [baseName, itemLevel, targets, ctx, prices, pCount, flexPCount, capacities.maxPrefixes],
+  );
 
   const effectivePromoteBreach = promoteSkillPlusOneViaBreach && canPromoteBreach;
 

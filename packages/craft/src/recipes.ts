@@ -66,7 +66,8 @@ function step(phase: Step['phase'], materialIds: string[], title: Copy, detail: 
 
 function recipe({ title, builds, cost, guide, summary, warnings, steps, ...data }: Pick<CraftFormulaRecipe,
   'id' | 'slot' | 'baseName' | 'recommendedIlvl' | 'ilvlRange' | 'budgetTier' | 'applicableArchetypes' |
-  'starterRarity' | 'starterMods' | 'starterSockets' | 'starterRunes' | 'plannerTargets' | 'tags'
+  'starterRarity' | 'starterMods' | 'starterSockets' | 'starterRunes' | 'plannerTargets' |
+  'promoteSkillPlusOneViaBreach' | 'tags'
 > & { title: Copy; builds: Copy; cost: Copy; guide: Copy; summary: Copy; warnings: Copy[]; steps: Step[] }): CraftFormulaRecipe {
   return {
     ...data,
@@ -151,6 +152,7 @@ export const POE2_CRAFT_FORMULA_RECIPES: readonly CraftFormulaRecipe[] = [
     budgetTier: 'endgame', applicableArchetypes: ['all', 'caster', 'melee', 'minion'],
     starterRarity: 'MAGIC', starterMods: [suffix('GlobalSpellGemsLevel3')],
     plannerTargets: [spellLevels, spirit, target('S', 'IncreasedCastSpeed')],
+    promoteSkillPlusOneViaBreach: true,
     tags: ['日曜项链', '日曜項鍊'],
     title: ['+4 Spirit amulet without Light', '免光明 +4 技能精魂毕业项链', '免光明 +4 技能精神畢業項鍊'],
     builds: ['Stormweaver, Blood Mage, Chronomancer, Titan, Weapon Master and minion builds.', '风暴编织者、血法师、时空术士、泰坦、武器大师与召唤全系。', '風暴編織者、血法師、時空術士、泰坦、武器大師與召喚流派。'],
@@ -172,6 +174,7 @@ export const POE2_CRAFT_FORMULA_RECIPES: readonly CraftFormulaRecipe[] = [
     budgetTier: 'midgame', applicableArchetypes: ['caster', 'melee'],
     starterRarity: 'RARE', starterMods: [prefix('IncreasedLife8'), prefix('IncreasedMana9'), suffix('GlobalSpellGemsLevel3'), suffix('ColdResist6')],
     plannerTargets: [spellLevels, target('S', 'CriticalStrikeChance'), spirit],
+    promoteSkillPlusOneViaBreach: true,
     tags: ['赤红项链', '赤紅項鍊', '双分裂'],
     title: ['Double-fractured +4 crit amulet', '双破溃 +4 技能暴击项链', '雙分裂 +4 技能暴擊項鍊'],
     builds: ['Crit Stormweaver, Blood Mage, Weapon Master and Monk.', '暴击法系风暴编织者、血法师，暴击近战武器大师、武僧。', '暴擊法術風暴編織者、血法師，暴擊近戰武器大師、武僧。'],
@@ -411,7 +414,7 @@ export const POE2_CRAFT_FORMULA_RECIPES: readonly CraftFormulaRecipe[] = [
     id: 'weapon-sceptre-ilvl35-minion', slot: 'Weapon', baseName: 'Shrine Sceptre', recommendedIlvl: 35, ilvlRange: [26, 35],
     budgetTier: 'starter', applicableArchetypes: ['minion'],
     starterRarity: 'MAGIC', starterMods: [prefix('GlobalMinionSpellSkillGemLevelWeaponPrefix2')],
-    plannerTargets: [target('P', 'GlobalIncreaseMinionSpellSkillGemLevelWeapon', 3), target('P', 'AlliesInPresenceAllDamage', 5)],
+    plannerTargets: [target('P', 'GlobalIncreaseMinionSpellSkillGemLevelWeapon', 2), target('P', 'AlliesInPresenceAllDamage', 5)],
     tags: ['圣地权杖', '聖地權杖'],
     title: ['Low-level +3 minion sceptre', '低物等必升 +3 召唤圣地权杖', '低物等必升 +3 召喚聖地權杖'],
     builds: ['All summoners including Witch, Lich and Infernalist.', '女巫、巫妖、狱火师与召唤全系。', '女巫、巫妖、獄火師與召喚流派。'],
@@ -454,7 +457,7 @@ export const POE2_CRAFT_FORMULA_RECIPES: readonly CraftFormulaRecipe[] = [
     id: 'helmet-ilvl35-minion-upgrade', slot: 'Helmet', baseName: 'Feathered Tiara', recommendedIlvl: 35, ilvlRange: [33, 35],
     budgetTier: 'starter', applicableArchetypes: ['minion'],
     starterRarity: 'MAGIC', starterMods: [suffix('GlobalMinionSpellSkillGemLevel1')],
-    plannerTargets: [target('S', 'GlobalIncreaseMinionSpellSkillGemLevel'), target('S', 'FireResistance', 6)],
+    plannerTargets: [target('S', 'GlobalIncreaseMinionSpellSkillGemLevel', 1), target('S', 'FireResistance', 6)],
     tags: ['羽饰冠冕', '羽飾冠冕', 'Spirit'],
     title: ['+2 minion Spirit helmet with a +4 stretch goal', '低物等 +2/+4 召唤精魂头盔', '低物等 +2/+4 召喚精神頭盔'],
     builds: ['Levelling Witch, Lich, Infernalist and other summoners.', '女巫、巫妖、狱火师与召唤全系开荒进阶。', '女巫、巫妖、獄火師與召喚流派拓荒進階。'],
