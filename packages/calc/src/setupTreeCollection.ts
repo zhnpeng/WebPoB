@@ -557,11 +557,15 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     const poe2ClassOpt = !tattooOverride ? resolvePoe2ClassOption(node) : undefined;
     const selectedVariant = build.game === 'poe2' && (!node.ascendancyId || node.ascendancyId === build.ascendancyId)
       ? getSelectedPassiveVariantEffect(node, build.tree.masteryEffects?.[nodeId]) : undefined;
+    const replacedRadiusStats =
+      !selectedVariant && !tattooOverride && !poe2ClassOpt
+        ? radiusJewelEval.replacedNativeNodeStats?.get(nodeId)
+        : undefined;
     const rawNodeStats = selectedVariant ? selectedVariant.stats : tattooOverride
       ? tattooOverride.stats
       : poe2ClassOpt
         ? poe2ClassOpt.stats
-        : node.stats;
+        : replacedRadiusStats ?? node.stats;
     const chosenAttr = attrOverrides[nodeId];
     const rawEffectiveStats = chosenAttr
       ? rawNodeStats.map((line) => {
@@ -584,7 +588,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     const nodeSource = `Tree: ${tattooOverride?.name ?? poe2ClassOpt?.name ?? node.name.en}`;
     const parserOptions = { game: build.game };
     const parsedNodeMods = parseModLines(effectiveStats, nodeSource, parserOptions);
-    if (!selectedVariant && !tattooOverride && !poe2ClassOpt && !chosenAttr &&
+    if (!selectedVariant && !tattooOverride && !poe2ClassOpt && !chosenAttr && !replacedRadiusStats &&
         effectiveStats.some(line => parseModLines([line], nodeSource, parserOptions).length === 0)) {
       const structured = getStructuredPassiveMods(build.game, nodeId, nodeSource, tree.version);
       if (structured) {
@@ -620,7 +624,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     const isRegularSmall =
       node.kind === 'small' && !node.ascendancyId && (build.game === 'poe2' || !isAttributeTravelSmall);
     db.addMods(
-      isRegularSmall && smallPassiveMult !== 1
+      isRegularSmall && !replacedRadiusStats && smallPassiveMult !== 1
         ? scaleSmallPassiveMods(parsedNodeMods, smallPassiveMult)
         : parsedNodeMods,
     );

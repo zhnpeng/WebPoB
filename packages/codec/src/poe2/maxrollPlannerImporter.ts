@@ -983,6 +983,12 @@ function convertMaxrollPlanner(
 ): Build {
   const { classId, ascendancyId } = characterClass(profile, response?.class);
   const tree = getTreeForGame('poe2', targetTreeVersion);
+  if (targetTreeVersion && tree.version !== targetTreeVersion) {
+    throw new MaxrollPlannerImportError(
+      'MAXROLL_PLANNER_CATALOG_UNAVAILABLE',
+      `Required PoE 2 passive tree ${targetTreeVersion} is unavailable.`,
+    );
+  }
   const lookup = gemLookup();
   const items: Record<string, Item> = {};
   const resolveItem = (ref: number | string, slot: EquipmentSlotId | 'Any'): string | undefined => {

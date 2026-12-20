@@ -293,16 +293,76 @@ export function importCoreItemToCrafting(
       (!modBelongsToPool(m, pool) || evaluateModSpawnTag(m, baseTags).canSpawn),
   );
 
-  for (const rawExp of item.explicits) {
-    const isFractured = isFracturedModLine(rawExp);
-    const isCrafted = isCraftedModLine(rawExp);
-    const isDesecrated = isDesecratedModLine(rawExp);
-    const isBloodforged = /\{bloodforged\}/i.test(rawExp);
-    const markId = rawExp.match(/\{forgemark:([^}]+)\}/i)?.[1];
-    const mark = ctx.meta.marks?.find((m) => m.id === markId);
-    const markedSide = rawExp.match(/\{forgemarkside:([PS])\}/)?.[1] as 'P' | 'S' | undefined;
-    const cleanEn = normalizeStatLineToEn(stripItemModTags(rawExp), 'poe2');
-    if (!cleanEn) continue;
+  const parsedExplicits = item.explicits
+    .map((rawExp) => {
+      const isFractured = isFracturedModLine(rawExp);
+      const isCrafted = isCraftedModLine(rawExp);
+      const isDesecrated = isDesecratedModLine(rawExp);
+      const isBloodforged = /\{bloodforged\}/i.test(rawExp);
+      const markId = rawExp.match(/\{forgemark:([^}]+)\}/i)?.[1];
+      const mark = ctx.meta.marks?.find((m) => m.id === markId);
+      const markedSide = rawExp.match(/\{forgemarkside:([PS])\}/)?.[1] as 'P' | 'S' | undefined;
+      const cleanEn = normalizeStatLineToEn(stripItemModTags(rawExp), 'poe2');
+      return { rawExp, cleanEn, isFractured, isCrafted, isDesecrated, isBloodforged, mark, markedSide };
+    })
+    .filter((entry) => Boolean(entry.cleanEn));
+
+  const consumed = new Set<number>();
+  const compoundCandidates = eligibleBaseMods.filter((m) => m.s.length > 1);
+  for (const mod of compoundCandidates) {
+    const matchedIndices: number[] = [];
+    const matchedRolls: number[] = [];
+    let allMatched = true;
+    for (const template of mod.s) {
+      const { re, bounds } = buildTemplateRegex(template);
+      let bestIdx = -1;
+      let bestNums: number[] = [];
+      let bestInBounds = false;
+      for (let idx = 0; idx < parsedExplicits.length; idx++) {
+        if (consumed.has(idx) || matchedIndices.includes(idx)) continue;
+        const m = parsedExplicits[idx]!.cleanEn.match(re);
+        if (!m) continue;
+        const nums = m.slice(1).map((x) => Number(x));
+        const inBounds = nums.every((val, nIdx) => {
+          const b = bounds[nIdx];
+          return b ? val >= b[0] - 1e-6 && val <= b[1] + 1e-6 : true;
+        });
+        if (bestIdx === -1 || (inBounds && !bestInBounds)) {
+          bestIdx = idx;
+          bestNums = nums;
+          bestInBounds = inBounds;
+          if (inBounds) break;
+        }
+      }
+      if (bestIdx === -1) {
+        allMatched = false;
+        break;
+      }
+      matchedIndices.push(bestIdx);
+      matchedRolls.push(...bestNums);
+    }
+    if (!allMatched) continue;
+    for (const idx of matchedIndices) consumed.add(idx);
+    const matchedEntries = matchedIndices.map((idx) => parsedExplicits[idx]!);
+    const side: 'P' | 'S' = mod.t === 'S' ? 'S' : 'P';
+    const inst = instantiateRolledMod(mod, side, Math.random, {
+      tierRank: tierRankMap.get(mod.id),
+      isFractured: matchedEntries.some((e) => e.isFractured),
+      isCrafted: matchedEntries.some((e) => e.isCrafted),
+      isDesecrated: matchedEntries.some((e) => e.isDesecrated) || mod.p === 'desecrated',
+      explicitRolls: matchedRolls,
+    });
+    if (modBelongsToPool(mod, pool)) inst.pool = pool;
+    if (matchedEntries.some((e) => e.isBloodforged)) inst.isBloodforged = true;
+    const mark = matchedEntries.find((e) => e.mark)?.mark;
+    if (mark) inst.forgemark = { markId: mark.id, kind: mark.kind, minLevel: mark.minLevel, bloodforgedFaction: mark.bloodforgedFaction };
+    if (side === 'P') blank.prefixes.push(inst);
+    else blank.suffixes.push(inst);
+  }
+
+  for (let idx = 0; idx < parsedExplicits.length; idx++) {
+    if (consumed.has(idx)) continue;
+    const { cleanEn, isFractured, isCrafted, isDesecrated, isBloodforged, mark, markedSide } = parsedExplicits[idx]!;
 
     const matched = matchSingleLineToMod(cleanEn, eligibleBaseMods);
     if (matched) {

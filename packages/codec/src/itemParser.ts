@@ -1038,7 +1038,7 @@ export function parseItemText(
 
     if (
       /^Requires\s*(?::|Level\b|(?:\d+\s+)?(?:Str|Dex|Int|Strength|Dexterity|Intelligence)\b)/i.test(line) ||
-      /^(?:范围|範圍)\s*[:：]/.test(line) ||
+      /^(?:范围|範圍|半径|半徑)\s*[:：]/.test(line) ||
       /^(?:Unique ID|Requirements|需求|Item Level|物品等级|需求等级|Note|备注|Weapon Range|攻击范围|Limited to|仅限|Radius|影响范围|ArmourBasePercentile|EvasionBasePercentile|EnergyShieldBasePercentile|WardBasePercentile|<ModRange\b)/i.test(line) ||
       /^(?:Rune|符文|Crafted|Prefix|Suffix|League|Source|Upgrade|Unreleased|Catalyst|CatalystQuality|Cluster Jewel Skill|Cluster Jewel Node Count|Talisman Tier|Memory Strands|Graftblood|Intangibility|Charm Slots|Has Alt Variant(?:\s+(?:Two|Three|Four|Five))?|Allow Duplicate Variants|Has Variants|Selected Variants)\s*[:：]/i.test(line) ||
       /^(?:Str|Dex|Int|Strength|Dexterity|Intelligence|力量|敏捷|智慧|Class|职业)\s*[:：]\s*\d+/i.test(line) ||

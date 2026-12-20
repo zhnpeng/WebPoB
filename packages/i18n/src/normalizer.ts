@@ -4844,13 +4844,22 @@ function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | unde
   const sinister = zh.match(/^配置\s*(\d+)\s*个(?:恶劣|邪恶)之?珠宝插槽$/);
   if (sinister) return `Allocates ${sinister[1]} Sinister Jewel sockets`;
   if (/^范围内的天赋被卡古(?:兰|尔)征服$/.test(zh)) return 'Passives in radius are Conquered by the Kalguur';
-  const grant = zh.match(/^范围内的?(核心|显赫|显著|显着|小型?)天赋(?:技能)?(?:还会赋予|还会使|同时提供|还提供|也会赋予|也会使|还会提供)[：:]?\s*(.+)$/);
+  const grant = zh.match(/^范围内的?(核心|显赫|显著|显着|小型?)天赋(?:技能)?(?:还会赋予|还会使|同时提供|同时赋予|還提供|还提供|也会赋予|也会使|还会提供)[：:]?\s*(.+)$/);
   if (grant) return `${grant[1]!.startsWith('小') ? 'Small' : 'Notable'} Passive Skills in Radius also grant ${normalizeStatLineToEn(grant[2]!, 'poe2')}`;
-  const effect = zh.match(/^范围内的?(核心|显赫|显著|显着|小型?)天赋的?效果(提高|增加|降低|减少|減少)\s*(\d+)%$/);
+  const effect =
+    zh.match(/^范围内的?(核心|显赫|显著|显着|小型?)天赋的?效果(提高|增加|降低|减少|減少)\s*(\d+)%$/) ??
+    (() => {
+      const m = zh.match(/^(提高|增加|降低|减少|減少)\s*(\d+)%\s*范围内的?(核心|显赫|显著|显着|小型?)天赋的?效果$/);
+      return m ? [m[0], m[3]!, m[1]!, m[2]!] : null;
+    })();
   if (effect) {
     const kind = effect[1]!.startsWith('小') ? 'Small' : 'Notable';
     const direction = /提高|增加/.test(effect[2]!) ? 'increased' : 'reduced';
     return `${effect[3]}% ${direction} Effect of ${kind} Passive Skills in Radius`;
+  }
+  const twEsThreshold = zh.match(/^增加等同于你\s*(\d+)%\s*最大能量护盾的(晕眩|异常状态)门槛$/);
+  if (twEsThreshold) {
+    return `Add ${twEsThreshold[1]}% of maximum Energy Shield to your ${twEsThreshold[2] === '晕眩' ? 'Stun' : 'Ailment'} Threshold`;
   }
   const fromNothing = zh.match(/^(?:在)?(.+?)范围内的天赋(?:无需|无须|可以在未)(?:连接|连结)(?:至)?天赋树(?:即可|的情况下|便进行)配置$/);
   if (fromNothing) {
@@ -5534,10 +5543,10 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
   if (mPerTributeTail) {
     return wrapBonded(`${normalizeStatLineToEn(mPerTributeTail[1]!.trim(), game)} per ${mPerTributeTail[2]} Tribute`);
   }
-  const mUpgradeRadius = normalized.match(/^将范围升级为(中型|大型|极大型)$/);
+  const mUpgradeRadius = normalized.match(/^(?:将范围升级为|升级范围至)(中|大|极大)(?:型)?$/);
   if (mUpgradeRadius) {
-    const rMap: Record<string, string> = { 中型: 'Medium', 大型: 'Large', 极大型: 'Very Large' };
-    return wrapBonded(`Upgrades radius to ${rMap[mUpgradeRadius[1]!] ?? mUpgradeRadius[1]}`);
+    const rMap: Record<string, string> = { 中: 'Medium', 大: 'Large', 极大: 'Very Large' };
+    return wrapBonded(`Upgrades Radius to ${rMap[mUpgradeRadius[1]!] ?? mUpgradeRadius[1]}`);
   }
   const mRingRadius = normalized.match(/^只影响(小型|中型|大型|非常大型|巨大)环形范围内的天赋$/);
   if (mRingRadius) {

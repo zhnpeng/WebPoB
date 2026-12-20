@@ -4,7 +4,7 @@ import { formatItemToPobText, parseItemText } from '@webpob/codec';
 import { registerBaseItems, registerCraftMeta, registerItemMods } from '@webpob/data';
 import {
   buildCraftDataContext, computePoolProbabilities, createBlankCraftingItem,
-  exportCraftingItemToCore, getAffixCapacities, instantiateRolledMod,
+  exportCraftingItemToCore, getAffixCapacities, importCoreItemToCrafting, instantiateRolledMod,
   type CraftDataContext, type CraftingItemState,
 } from './index.js';
 
@@ -131,5 +131,30 @@ describe('PoE 2 Time-Lost jewels (#45)', () => {
     expect(item.explicits).toHaveLength(2);
     expect(item.rawText).toContain(item.explicits.join('\n'));
     expect(exportCraftingItemToCore(createBlankCraftingItem('Emerald', ctx)).rawText).toBeUndefined();
+  });
+
+  it('imports a 4-affix Large Time-Lost Sapphire without saved craftState as 2P/2S with JewelRadiusLargeSize as one prefix', () => {
+    const imported = importCoreItemToCrafting({
+      id: 'workshop-large-sapphire',
+      name: 'Time-Lost',
+      baseName: 'Time-Lost Sapphire',
+      slotType: 'Any',
+      rarity: 'RARE',
+      quality: 0,
+      implicits: [],
+      explicits: [
+        'Upgrades Radius to Large',
+        '25% reduced Effect of Small Passive Skills in Radius',
+        'Notable Passive Skills in Radius also grant 6% faster start of Energy Shield Recharge',
+        '24% increased Effect of Small Passive Skills in Radius',
+        'Small Passive Skills in Radius also grant Add 1% of maximum Energy Shield to your Stun Threshold',
+      ],
+    }, ctx);
+    expect(imported.prefixes.map(p => p.modId)).toEqual(['JewelRadiusLargeSize', 'JewelRadiusEnergyShieldDelay']);
+    expect(imported.suffixes.map(s => s.modId)).toEqual(['JewelRadiusSmallNodeEffect', 'JewelRadiusStunThresholdfromEnergyShield']);
+    expect(imported.prefixes[0]!.enLines).toEqual([
+      'Upgrades Radius to Large',
+      '25% reduced Effect of Small Passive Skills in Radius',
+    ]);
   });
 });

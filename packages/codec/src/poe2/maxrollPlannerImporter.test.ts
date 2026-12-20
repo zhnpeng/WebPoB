@@ -923,4 +923,33 @@ describe('fetchMaxrollPoe2PlannerBuild', () => {
     expect(build.tree.allocationOrder).toEqual([110, 113, 112, 120]);
     expect(build.tree.ascendancyAllocationOrder).toEqual([201]);
   });
+
+  it('fails closed when a legacy 0_5 Maxroll planner is requested while 0_5 tree is unavailable', async () => {
+    vi.resetModules();
+    const freshData = await import('@webpob/data');
+    const freshImporter = await import('./maxrollPlannerImporter.js');
+    freshData.registerTreeData({ ...tree, version: '1_0' });
+    const legacyPayload = {
+      id: 'legacy404',
+      season: '404',
+      name: 'Legacy 0.5 Build',
+      data: JSON.stringify({
+        activeProfile: 0,
+        profiles: [{ name: 'Main', class: 'Mercenary', ascendancy: 'Gemling Legionnaire', level: 93, version: 404 }],
+      }),
+    };
+    const ensureTreeVersion = vi.fn(async () => {
+      // Simulate HTTP 503 where 0_5 failed to register and only 1_0 exists in registry
+    });
+    await expect(
+      freshImporter.fetchMaxrollPoe2PlannerBuild('legacy404', undefined, {
+        fetchImpl: async () => new Response(JSON.stringify(legacyPayload), { status: 200 }),
+        ensureTreeVersion,
+      }),
+    ).rejects.toMatchObject({
+      name: 'MaxrollPlannerImportError',
+      code: 'MAXROLL_PLANNER_CATALOG_UNAVAILABLE',
+    });
+    expect(ensureTreeVersion).toHaveBeenCalledWith('0_5');
+  });
 });

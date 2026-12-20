@@ -158,7 +158,7 @@ if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {
         }
         const build = await fetchMaxrollPoe2PlannerBuild(input, proxy, {
           ensureTreeVersion: async (treeVersion) => {
-            await loadOfficialTree('poe2', treeVersion, '/data');
+            await loadOfficialTree('poe2', '/data', treeVersion);
           },
         });
         self.postMessage({ id, ok: true, build, game: 'poe2' } satisfies ImportBuildSuccess);

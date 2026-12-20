@@ -101,16 +101,14 @@ describe('Issue #45 — Time-Lost Sapphire on the 1.0 tree', () => {
     expect(db.sum('INC', 'Damage', ModFlag.Spell)).toBe(damage);
     expect(db.sum('INC', 'EnergyShield')).toBe(es);
     expect(db.sum('BASE', 'Mana') - baseline.sum('BASE', 'Mana')).toBe(2 * str);
-    if (damage === 9) expect(lines).toContain('-3% increased Spell Damage');
   });
 
   it('applies a standalone reduction even without any grant lines', () => {
-    const { lines, db } = fixture([large, reduced], false, true);
-    expect(lines).toContain('-3 to Strength');
+    const { db } = fixture([large, reduced], false, true);
     expect(db.sum('BASE', 'Str') - fixture([]).db.sum('BASE', 'Str')).toBe(7);
   });
 
-  it('combines reductions and increases across overlapping jewels before applying native deltas', () => {
+  it('combines reductions and increases across overlapping jewels before applying once-scaled native lines', () => {
     const tree: PassiveTreeData = {
       game: 'poe2', version: '1_0', classStartNodeIds: {},
       nodes: {
@@ -119,11 +117,35 @@ describe('Issue #45 — Time-Lost Sapphire on the 1.0 tree', () => {
         7424: { ...v1.nodes[7424]!, stats: ['+10.0 to Strength', '15% increased maximum Energy Shield'] },
       },
     };
-    const { addedStatLines } = evaluateRadiusAndDistanceJewels([
+    const { replacedNativeNodeStats } = evaluateRadiusAndDistanceJewels([
       { nodeId: 25970, jewel: sapphire([large, reduced]) },
       { nodeId: 13511, jewel: sapphire([medium, small]) },
     ], tree, new Set([25970, 13511, 7424]), 0);
-    expect(addedStatLines.flatMap(entry => entry.lines)).toEqual(['-0.1 to Strength', '-1% increased maximum Energy Shield']);
+    expect(replacedNativeNodeStats?.get(7424)).toEqual(['+9.9 to Strength', '14% increased maximum Energy Shield']);
+  });
+
+  it('reduces unsigned-only native passive stats (e.g. ES-to-Stun Threshold on node 25363) in final defence calculation', () => {
+    registerTreeData(v1);
+    const stunFixture = (explicits: string[], hulking = false) => {
+      const b = createEmptyBuild('poe2');
+      b.level = 1;
+      b.classId = 'Witch';
+      b.tree.treeVersion = '1_0';
+      b.tree.allocatedNodeIds = hulking ? [25970, 25363, 30115] : [25970, 25363];
+      b.config.customMods = '+1000 to maximum Energy Shield';
+      if (explicits.length > 0) {
+        const j = sapphire(explicits);
+        b.items[j.id] = j;
+        b.tree.socketedJewels = { 25970: j.id };
+      }
+      return calculateBuild(b).defence.stunThreshold;
+    };
+    // Node 25363: "Add 8% of maximum Energy Shield to your Stun Threshold"; Lv.1 Witch base life = 65 -> 65 + 80 = 145
+    expect(stunFixture([])).toBe(145);
+    expect(stunFixture([large, reduced])).toBe(125); // 8 * 0.75 = 6 -> 65 + 60 = 125
+    expect(stunFixture([large, reduced, small])).toBe(135); // 8 * 0.99 = 7 -> 65 + 70 = 135
+    expect(stunFixture([medium, small])).toBe(155); // 8 * 1.24 = 9 -> 65 + 90 = 155
+    expect(stunFixture([large, reduced, small], true)).toBe(175); // Hulking +50% - 25% + 24% = +49%: floor(8 * 1.49) = 11 -> 65 + 110 = 175
   });
 
   it('keeps radius effects unscalable under The Adorned', () => {

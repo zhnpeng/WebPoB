@@ -110,4 +110,35 @@ describe('Issue #45 Time-Lost Sapphire', () => {
   ])('distinguishes rolls and unrolled ranges in %s', (raw, result) => {
     expect(interpolateModRanges(raw)).toBe(result);
   });
+
+  it('imports shipped Traditional Chinese Time-Lost Sapphire catalog text with Medium radius and XML round-trip', () => {
+    const rawTw = [
+      '物品種類: 珠寶',
+      '稀有度: 稀有',
+      '邪風 破碎之地',
+      '失落的藍玉',
+      '--------',
+      '半徑: 中',
+      '--------',
+      '物品等級: 43',
+      '--------',
+      '升級範圍至中 — 數值不可調整',
+      '範圍內的核心天賦同時賦予 能量護盾開始充能速度加快6 (5-7)%',
+      '增加24 (16-24)%範圍內小型天賦的效果 — 數值不可調整',
+      '範圍內的小型天賦同時賦予 增加等同於你1 (1-2)%最大能量護盾的暈眩門檻',
+    ].join('\n');
+    const parsed = parseItemText(rawTw, 'tw_shipped_sapphire', 'poe2')!;
+    expect(parsed.baseName).toBe('Time-Lost Sapphire');
+    expect(parsed.implicits).toEqual([]);
+    expect(parsed.explicits).toEqual([
+      'Upgrades Radius to Medium',
+      'Notable Passive Skills in Radius also grant 6% faster start of Energy Shield Recharge',
+      '24% increased Effect of Small Passive Skills in Radius',
+      'Small Passive Skills in Radius also grant Add 1% of maximum Energy Shield to your Stun Threshold',
+    ]);
+    const pobText = formatItemToPobText(parsed, 'poe2');
+    expect(pobText).toContain('Radius: Medium');
+    expect(pobText).toContain('{unscalable}Upgrades Radius to Medium');
+    expect(pobText).toContain('{unscalable}24% increased Effect of Small Passive Skills in Radius');
+  });
 });

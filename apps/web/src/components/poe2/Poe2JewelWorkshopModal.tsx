@@ -341,9 +341,9 @@ export function buildTimeLostExplicitLines(radius: TimeLostRadius, rolls: TimeLo
 const workshopBaseZh: Record<string, readonly [string, string]> = {
   'Timeless Jewel': ['永恒珠宝', '永恆珠寶'],
   'Time-Lost Diamond': ['失落的宝钻', '失落的寶鑽'],
-  'Time-Lost Ruby': ['失落的红玉', '時迭紅玉'],
-  'Time-Lost Emerald': ['失落的翡翠', '時迭翠綠'],
-  'Time-Lost Sapphire': ['失落的蓝玉', '時迭藍玉'],
+  'Time-Lost Ruby': ['失落的红玉', '失落的紅玉'],
+  'Time-Lost Emerald': ['失落的翡翠', '失落的翠綠'],
+  'Time-Lost Sapphire': ['失落的蓝玉', '失落的藍玉'],
   Ruby: ['红玉', '紅玉'],
   Emerald: ['翡翠', '翠綠'],
   Sapphire: ['蓝玉', '藍玉'],

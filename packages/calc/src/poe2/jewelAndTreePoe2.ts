@@ -439,6 +439,7 @@ export interface Poe2TimeLostEvalParams {
   smallEffectByNodeId: ReadonlyMap<number, number>;
   globalSmallPassiveEffect: number;
   addedStatLines: RadiusJewelStatLines[];
+  replacedNativeNodeStats?: Map<number, string[]>;
   details: RadiusAndDistanceJewelDetail[];
   appliedNativeEffects?: Set<number>;
 }
@@ -462,6 +463,7 @@ export function evaluatePoe2TimeLostJewel(params: Poe2TimeLostEvalParams): void 
     smallEffectByNodeId,
     globalSmallPassiveEffect,
     addedStatLines,
+    replacedNativeNodeStats,
     details,
   } = params;
 
@@ -502,9 +504,22 @@ export function evaluatePoe2TimeLostJewel(params: Poe2TimeLostEvalParams): void 
       params.appliedNativeEffects?.add(n.id);
       const global = n.kind === 'small' ? globalSmallPassiveEffect : 0;
       const totalEffect = (n.kind === 'small' ? smallEffectByNodeId : notableEffectByNodeId).get(n.id) ?? effectPct;
+      if (totalEffect === 0) continue;
+      const totalMult = Math.max(0, 1 + (global + totalEffect) / 100);
+      const baseMult = Math.max(0, 1 + global / 100);
+      if (totalEffect < 0 && replacedNativeNodeStats) {
+        // Apply the final once-scaled positive native line directly in setupTreeCollection so
+        // unsigned-only parser rules and PercentStat/PerStat tags (e.g. ES-to-Stun Threshold,
+        // Projectile Speed, Penetration) preserve exact tags, conditions, and rounding.
+        replacedNativeNodeStats.set(
+          n.id,
+          n.stats.map((st) => scaleStatLineNumeric(st, totalMult)),
+        );
+        continue;
+      }
       // The tree already includes global small effect; add the delta of the combined, once-truncated value.
       const deltas = n.stats.map(st => scaleStatLineDeltaLocal(
-        st, Math.max(0, 1 + (global + totalEffect) / 100), 1 + global / 100,
+        st, totalMult, baseMult,
       )).filter((delta): delta is string => Boolean(delta));
       if (deltas.length > 0) {
         addedStatLines.push({ source, lines: deltas, nodeId: n.id, isPreConquestEffectDelta: true });

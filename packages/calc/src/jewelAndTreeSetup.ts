@@ -100,6 +100,8 @@ export interface RadiusAndDistanceJewelResult {
   addedMods: Mod[];
   /** Node IDs whose base passive stats should be suppressed (e.g. Might of the Meek disables Notables in radius). */
   suppressedNodeIds: Set<number>;
+  /** Native passive nodes whose stats are replaced with once-scaled lines (e.g. negative radius effects). */
+  replacedNativeNodeStats?: Map<number, string[]>;
   /** Structured diagnostic details for each evaluated radius/distance jewel. */
   details: RadiusAndDistanceJewelDetail[];
 }
@@ -1869,6 +1871,7 @@ export function evaluateRadiusAndDistanceJewels(
   const addedStatLines: RadiusJewelStatLines[] = [];
   const addedMods: Mod[] = [];
   const suppressedNodeIds = new Set<number>();
+  const replacedNativeNodeStats = new Map<number, string[]>();
   const details: RadiusAndDistanceJewelDetail[] = [];
   const radiusJewels = tree.game === 'poe2' ? filterPoe2LimitedJewels(jewels) : jewels;
   const allJewelItems = radiusJewels.map((entry) => entry.jewel);
@@ -2345,6 +2348,7 @@ export function evaluateRadiusAndDistanceJewels(
         globalSmallPassiveEffect,
         appliedNativeEffects,
         addedStatLines,
+        replacedNativeNodeStats,
         details,
       });
     }
@@ -2948,6 +2952,7 @@ export function evaluateRadiusAndDistanceJewels(
     addedStatLines,
     addedMods,
     suppressedNodeIds,
+    replacedNativeNodeStats,
     details,
   };
 }
