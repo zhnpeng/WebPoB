@@ -1,5 +1,6 @@
 import { KeywordFlag, ModFlag, type GameId, type GemDefinition, type Locale } from '@webpob/core';
 import { registerGemNameLookup, toTraditionalZh } from '@webpob/i18n';
+import { getLocaleOverlay } from './localeOverlay.js';
 import { POE1_SPECTRE_CATALOG, findSpectreCompanionEntry } from './spectreCatalog.js';
 import { getLatestTreeVersion, normalizeTreeVersion } from './trees.js';
 
@@ -984,6 +985,8 @@ const POE2_LEGACY_GEM_ALIASES: Readonly<Record<string, string>> = {
 };
 
 interface GemLookupIndex {
+  overlay: ReturnType<typeof getLocaleOverlay>;
+  localizedCollisions: Map<string, GemDefinition[]>;
   byId: Map<string, GemDefinition>;
   byIdLower: Map<string, GemDefinition>;
   byGameIdLower: Map<string, GemDefinition>;
@@ -1000,7 +1003,7 @@ function normalizeGemBaseName(name: string): string {
   return name.toLowerCase().trim().replace(SUPPORT_SUFFIX_RE, '');
 }
 
-function buildGemLookupIndex(gems: GemDefinition[]): GemLookupIndex {
+function buildGemLookupIndex(game: GameId, gems: GemDefinition[]): GemLookupIndex {
   const byId = new Map<string, GemDefinition>();
   const byIdLower = new Map<string, GemDefinition>();
   const byGameIdLower = new Map<string, GemDefinition>();
@@ -1008,6 +1011,7 @@ function buildGemLookupIndex(gems: GemDefinition[]): GemLookupIndex {
   const byStrippedIdLower = new Map<string, GemDefinition>();
   const byExactNameLower = new Map<string, GemDefinition>();
   const byBaseNameLower = new Map<string, GemDefinition>();
+  const localizedCollisions = new Map<string, GemDefinition[]>();
 
   const isBetterGameIdOwner = (
     previous: GemDefinition | undefined,
@@ -1077,14 +1081,22 @@ function buildGemLookupIndex(gems: GemDefinition[]): GemLookupIndex {
     const baseEn = enLower.replace(SUPPORT_SUFFIX_RE, '');
     indexName(byBaseNameLower, baseEn, gem);
 
-    const zhLower = gem.name.zh.toLowerCase().trim();
-    indexName(byExactNameLower, zhLower, gem);
-
-    const zhTwLower = gem.name.zhTw?.toLowerCase().trim();
-    if (zhTwLower) indexName(byExactNameLower, zhTwLower, gem);
+    for (const key of [gem.name.zh, gem.name.zhTw]) {
+      const lower = key?.toLowerCase().trim();
+      if (!lower) continue;
+      const previous = byExactNameLower.get(lower);
+      if (previous && previous.name.en !== gem.name.en) {
+        const matches = localizedCollisions.get(lower) ?? [previous];
+        if (!matches.includes(gem)) matches.push(gem);
+        localizedCollisions.set(lower, matches);
+      }
+      indexName(byExactNameLower, lower, gem);
+    }
   }
 
   return {
+    overlay: getLocaleOverlay(game, 'zh-TW'),
+    localizedCollisions,
     byId,
     byIdLower,
     byGameIdLower,
@@ -1102,15 +1114,15 @@ const pre1Catalogs = new WeakMap<GemDefinition[], GemDefinition[]>();
 function getGemLookupIndex(game: GameId, treeVersion?: string): GemLookupIndex {
   const gems = getGemsForGame(game, treeVersion);
   const cached = gemIndexCache.get(gems);
-  if (cached) return cached;
-  const index = buildGemLookupIndex(gems);
+  if (cached && cached.overlay === getLocaleOverlay(game, 'zh-TW')) return cached;
+  const index = buildGemLookupIndex(game, gems);
   gemIndexCache.set(gems, index);
   return index;
 }
 
 export function setRegisteredGems(game: GameId, gems: GemDefinition[], pre1Gems?: GemDefinition[]): void {
   registeredOfficialGems[game] = gems;
-  gemIndexCache.set(gems, buildGemLookupIndex(gems));
+  gemIndexCache.set(gems, buildGemLookupIndex(game, gems));
   if (game === 'poe2' && pre1Gems?.length) {
     const replacements = new Map(pre1Gems.map(gem => [gem.id, gem]));
     pre1Catalogs.set(gems, gems.map(gem => replacements.get(gem.id) ?? gem));
@@ -1215,6 +1227,15 @@ const HAS_CJK_CHAR_RE = /[\u3400-\u9fff]/;
 function lookupLocalizedGemName(game: GameId, name: string, locale: Locale): string | undefined {
   const gem = findGemByName(game, name);
   if (!gem) return undefined;
+  if (locale === 'en') {
+    const matches = getGemLookupIndex(game).localizedCollisions.get(name.trim().toLowerCase());
+    // A skill grant can disambiguate an active skill from a support (e.g. Rend vs Tear).
+    // Leave ties to the normalizer's explicit aliases.
+    const active = matches?.filter(candidate => candidate.category === 'active');
+    const en = (active ? active[0] : gem)?.name.en.trim();
+    if (!en || /\p{Script=Han}/u.test(en) || active?.some(candidate => candidate.name.en !== en)) return undefined;
+    return en;
+  }
   const zhTw = gem.name.zhTw?.trim();
   const zh = gem.name.zh?.trim();
   if (locale === 'zh-TW') {

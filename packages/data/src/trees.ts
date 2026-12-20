@@ -1,6 +1,7 @@
 import type { GameId, Locale, PassiveNode, PassiveNodeVariantEffect, PassiveTreeData } from '@webpob/core';
 import { registerNotableNameLookup, toTraditionalZh } from '@webpob/i18n';
 import { getBloodlineById } from './bloodlineAscendancies.js';
+import { getLocaleOverlay } from './localeOverlay.js';
 import { resolveCanonicalPassiveNodeId } from './treeLoader.js';
 
 function canonicalNodeIds(tree: PassiveTreeData, ids: Iterable<number>): number[] {
@@ -374,23 +375,36 @@ const getTreeBucket = (game: GameId): Map<string, PassiveTreeData> => {
 };
 
 const HAS_CJK_NODE_NAME_RE = /[\u3400-\u9fff]/;
-const treeNotableIndexCache = new WeakMap<PassiveTreeData, Map<string, PassiveNode>>();
+const treeNotableIndexCache = new WeakMap<PassiveTreeData, {
+  overlay: ReturnType<typeof getLocaleOverlay>;
+  names: Map<string, PassiveNode>;
+}>();
 
 function getTreeNotableIndex(tree: PassiveTreeData): Map<string, PassiveNode> {
-  let cached = treeNotableIndexCache.get(tree);
-  if (cached) return cached;
-  cached = new Map<string, PassiveNode>();
+  // Locale packs can be applied or replaced after the tree was first queried.
+  const overlay = getLocaleOverlay(tree.game, 'zh-TW');
+  const cached = treeNotableIndexCache.get(tree);
+  if (cached && cached.overlay === overlay) return cached.names;
+  const names = new Map<string, PassiveNode>();
+  // Allocations favor main-tree notables over ascendancies and small nodes.
+  // Break genuine translation ties by stable node ID, independent of insertion order.
+  const priority = (node: PassiveNode) => node.kind === 'notable' || node.kind === 'keystone'
+    ? (node.ascendancyId ? 1 : 2) : 0;
   for (const node of Object.values(tree.nodes)) {
-    const key = node.name.en?.trim().toLowerCase();
-    if (!key) continue;
-    const prev = cached.get(key);
-    // Prefer notable/keystone over generic small nodes if names collide.
-    if (!prev || ((node.kind === 'notable' || node.kind === 'keystone') && prev.kind !== 'notable' && prev.kind !== 'keystone')) {
-      cached.set(key, node);
+    const { en, zh, zhTw } = node.name;
+    if (!en?.trim()) continue;
+    const tw = zhTw && HAS_CJK_NODE_NAME_RE.test(zhTw) ? zhTw : zh && toTraditionalZh(zh);
+    for (const name of [en, zh, tw]) {
+      const key = name?.trim().toLowerCase();
+      if (!key) continue;
+      const prev = names.get(key);
+      if (!prev || priority(node) > priority(prev) || (priority(node) === priority(prev) && node.id < prev.id)) {
+        names.set(key, node);
+      }
     }
   }
-  treeNotableIndexCache.set(tree, cached);
-  return cached;
+  treeNotableIndexCache.set(tree, { overlay, names });
+  return names;
 }
 
 function lookupLocalizedNotableName(game: GameId, name: string, locale: Locale): string | undefined {
@@ -409,6 +423,7 @@ function lookupLocalizedNotableName(game: GameId, name: string, locale: Locale):
   for (const tree of candidates) {
     const node = getTreeNotableIndex(tree).get(key);
     if (!node) continue;
+    if (locale === 'en') return node.name.en;
     const zhTw = node.name.zhTw?.trim();
     const zh = node.name.zh?.trim();
     if (locale === 'zh-TW') {

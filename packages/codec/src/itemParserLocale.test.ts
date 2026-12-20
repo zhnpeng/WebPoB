@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { beforeAll, expect, it } from 'vitest';
-import { registerBaseItems, registerLocaleOverlay, registerUniques, resolveBaseItemName } from '@webpob/data';
+import { hydrateCompactTree, registerBaseItems, registerGemsData, registerLocaleOverlay, registerTreeData, registerUniques, resolveBaseItemName } from '@webpob/data';
 import { parseItemText, formatItemToPobText } from './itemParser.js';
 
 beforeAll(() => {
@@ -11,8 +11,31 @@ beforeAll(() => {
     ));
     registerBaseItems(read('bases'));
     registerUniques(read('uniques'));
+    if (game === 'poe2') {
+      registerTreeData(hydrateCompactTree(read('tree-1_0')));
+      registerGemsData(game, read('gems'));
+    }
     registerLocaleOverlay(game, 'zh-TW', read('i18n-zh-TW'));
   }
+});
+
+it.each([
+  ['{rune}+9 敏捷', 'Frenzied Talisman'],
+  ['怒火上限 +9', 'Fury Talisman'],
+  ['{rune}+9 敏捷\n怒火上限 +9', 'Fury Talisman'],
+  ['{rune}怒火上限 +9', 'Frenzied Talisman'],
+])('distinguishes rune and intrinsic modifiers on 狂怒魔符 with %s', (mods, expected) => {
+  const text = ['Rarity: RARE', 'Test', '狂怒魔符', 'Implicits: ' + mods.split('\n').length, mods].join('\n');
+  const item = parseItemText(text, 'a', 'poe2')!;
+  expect(item.baseName).toBe(expected);
+  expect(formatItemToPobText(item, 'poe2').split('\n')[2]).toBe(expected);
+});
+
+it('preserves exact TW catalog names until allocation and skill lookup', () => {
+  const text = ['Rarity: RARE', 'Test', 'Gold Amulet', 'Implicits: 0', '配置 永續實踐', '授予技能：等級 11 恐懼終結'].join('\n');
+  const item = parseItemText(text, 'a', 'poe2')!;
+  expect(item.explicits).toEqual(['Allocates Sustainable Practices', 'Grants Skill: Level 11 Crushing Fear']);
+  expect(formatItemToPobText(item, 'poe2')).not.toMatch(/\p{Script=Han}/u);
 });
 
 it.each(['异色鞋', '異色鞋'])('selects %s by defenses or implicit resistances', label => {

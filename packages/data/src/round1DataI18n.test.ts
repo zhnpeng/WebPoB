@@ -1,12 +1,81 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, it } from 'vitest';
-import { registerGemsData } from './treeLoader.js';
+import { localizeStatLine, normalizeStatLineToEn } from '@webpob/i18n';
+import { hydrateCompactTree, registerGemsData } from './treeLoader.js';
+import { registerTreeData } from './trees.js';
 import { registerLocaleOverlay } from './localeOverlay.js';
 
 const read = (file: string) => JSON.parse(fs.readFileSync(
   path.resolve(import.meta.dirname, '../../../apps/web/public/data', file + '.json'), 'utf8',
 ));
+
+const locales = ['zh-CN', 'zh-TW'] as const;
+
+it.each(['poe1', 'poe2'] as const)('round-trips %s skill grants with registered catalogs', game => {
+  registerGemsData(game, read(game + '-gems'));
+  registerLocaleOverlay(game, 'zh-TW', read(game + '-i18n-zh-TW'));
+  const grants = game === 'poe1'
+    ? ['Grants Skill: Level 11 Arc', 'Grants Skill: Fireball']
+    : ['Grants Skill: Level 11 Crushing Fear', 'Grants Skill: Level 10 Rend'];
+  if (game === 'poe2') {
+    const families: { pool: string; tiers: { template: string }[] }[] = read('poe2-craft-mods').families;
+    const bloodmarked = families.filter(f => f.pool === 'bloodmarked')
+      .flatMap(f => f.tiers.map(t => t.template)).filter(line => line.startsWith('Grants Skill:'));
+    expect(bloodmarked).toHaveLength(10);
+    const uniques: { i?: string[] }[] = read('poe2-uniques').uniques;
+    const implicitGrants = uniques.flatMap(u => u.i ?? []).filter(line => line.startsWith('Grants Skill:'));
+    expect(implicitGrants).toHaveLength(190);
+    grants.push(...bloodmarked, ...implicitGrants);
+  }
+  for (const locale of locales) {
+    for (const line of grants) {
+      const localized = localizeStatLine(line, locale, game);
+      expect(localized, line).not.toMatch(/[a-z]/i);
+      expect(normalizeStatLineToEn(localized, game), localized).toBe(line);
+    }
+  }
+});
+
+it.each([
+  { game: 'poe1', version: '3_30', example: 'Twin Terrors', count: 702 },
+  { game: 'poe2', version: '1_0', example: 'Sustainable Practices', count: 1326 },
+] as const)('reverses $game allocations after a late TW overlay', ({ game, version, example, count }) => {
+  const tree = hydrateCompactTree(read(game + '-tree-' + version));
+  registerTreeData(tree);
+  const notables = Object.values(tree.nodes).filter(node => node.kind === 'notable');
+  const names = new Set(notables.map(node => node.name.en));
+  expect(names.size).toBe(count);
+  const line = 'Allocates ' + example;
+  const pack = read(game + '-i18n-zh-TW');
+  const temporary = structuredClone(pack);
+  const scope = game === 'poe2' ? temporary.treeOverlays[version] : temporary;
+  scope.nodes[notables.find(node => node.name.en === example)!.id] = '暫時天賦';
+  registerLocaleOverlay(game, 'zh-TW', temporary);
+  expect(normalizeStatLineToEn('配置 暫時天賦', game)).toBe(line);
+  registerLocaleOverlay(game, 'zh-TW', pack);
+  expect(normalizeStatLineToEn('配置 暫時天賦', game)).not.toBe(line);
+
+  // A localized label can be shared across locales or by distinct notables.
+  // Every unambiguous name must round-trip exactly, and ties must resolve to an owner.
+  const owners = new Map<string, Set<string>>();
+  for (const locale of locales) {
+    const localized = localizeStatLine(line, locale, game);
+    expect(localized).toMatch(/^配置 \p{Script=Han}+$/u);
+    expect(normalizeStatLineToEn(localized, game)).toBe(line);
+    for (const name of names) {
+      const en = 'Allocates ' + name;
+      const key = localizeStatLine(en, locale, game);
+      if (!owners.has(key)) owners.set(key, new Set());
+      owners.get(key)!.add(en);
+    }
+  }
+  for (const [key, candidates] of owners) {
+    const en = normalizeStatLineToEn(key, game);
+    expect(en, key).not.toMatch(/\p{Script=Han}/u);
+    expect(candidates, key).toContain(en);
+  }
+});
 
 it('retains the eight official client names across curated gem merges and TW overlay registration', () => {
   const expected = {

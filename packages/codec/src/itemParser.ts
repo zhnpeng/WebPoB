@@ -1283,9 +1283,12 @@ export function parseItemText(
 
     // Preserve section boundaries here; clipboard flavour is handled after grouping.
     const isImplicitTag = /\((?:implicit|enchant|rune)\)|(?:（|\()(?:基底|固有|固定|附魔|符文)(?:）|\))/i.test(line);
+    // Preserve exact catalog spellings until the stat normalizer has looked up
+    // grants and allocations. Simplifying a TW name can lose its identity.
+    const modText = /^(?:\{[^}]+\}\s*)*(?:授予技能[：:]|(?:已配置|配置|分配)\s*)/.test(line) ? rawLine : line;
     const collectedEntry: RawCollectedLine = pendingAdvancedHeader
-      ? { rawLine: line, headerMeta: pendingAdvancedHeader }
-      : { rawLine: line };
+      ? { rawLine: modText, headerMeta: pendingAdvancedHeader }
+      : { rawLine: modText };
 
     if (afterImplicitsMarker && implicitCountHint !== null) {
       rawStatCandidates.push(collectedEntry);
@@ -1811,7 +1814,9 @@ export function parseItemText(
     }
     const defenses = ['armour', 'evasion', 'energyShield'] as const;
     const implicitKey = (line: string) => line.replace(/\{[^}]*\}|\(\d+-\d+\)|\d+/g, '').trim().toLowerCase();
-    const implicitKeys = new Set(implicits.map(implicitKey));
+    // Normalized implicit text has already lost its rune tags. Only intrinsic
+    // modifiers can identify a base or rule out a base with no implicit.
+    const implicitKeys = new Set(modLines.filter(mod => mod.bucket === 'implicit').map(mod => implicitKey(mod.line)));
     const strength = bodyLines.map(line => line.match(/^(?:Str(?:ength)?|力量)\s*[:：]\s*(\d+)/i))
       .find(Boolean)?.[1];
     const matches = candidates.filter(({ en, stats }) => {
@@ -1827,7 +1832,7 @@ export function parseItemText(
       stats.weapon.physicalMin === physDamage[0] && stats.weapon.physicalMax === physDamage[1]);
     const byLevel = matches.filter(({ stats }) => levelReq && levelReq === stats?.requirements?.level);
     const byName = matches.filter(({ en }) => name === en);
-    const byNoImplicit = implicitCountHint !== null && implicits.every(line => /\{rune\}/i.test(line))
+    const byNoImplicit = implicitCountHint !== null && implicitKeys.size === 0
       ? matches.filter(({ stats }) => !stats?.implicit) : [];
     const resolved = [matches, byName, byImplicit, byDamage, byLevel, byNoImplicit].find(group => group.length === 1);
     if (resolved) baseName = resolved[0]!.en;
