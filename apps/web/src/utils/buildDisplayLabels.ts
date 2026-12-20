@@ -133,6 +133,9 @@ export function formatDefaultBuildName(
 ): string {
   const trimmed = name?.trim() ?? '';
   if (!trimmed) {
+    if (!classId.trim()) {
+      return uiText(locale, '构筑', 'Build', '流派');
+    }
     return findLocalizedClassOrAscendancy(classId, game, locale)
       ?? uiText(locale, '未知职业', 'Unknown Class', '未知職業');
   }

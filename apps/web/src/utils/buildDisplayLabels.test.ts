@@ -102,6 +102,11 @@ describe('buildDisplayLabels — display-only default name formatters', () => {
     expect(formatDefaultBuildName('Shadow', 'Shadow', 'poe2', 'en')).toBe('Shadow');
     expect(formatDefaultBuildName('', 'Witch', 'poe1', 'en')).toBe('Witch');
     expect(formatDefaultBuildName('', '', 'poe1', 'en')).toBe('Build');
+    expect(formatDefaultBuildName('', '', 'poe1', 'zh-CN')).toBe('构筑');
+    expect(formatDefaultBuildName('', '', 'poe1', 'zh-TW')).toBe('流派');
+    expect(formatDefaultBuildName('', 'MissingClass', 'poe1', 'en')).toBe('Unknown Class');
+    expect(formatDefaultBuildName('', 'MissingClass', 'poe1', 'zh-CN')).toBe('未知职业');
+    expect(formatDefaultBuildName('', 'MissingClass', 'poe1', 'zh-TW')).toBe('未知職業');
 
     // Exact class names differ between PoE 1 and PoE 2
     expect(formatDefaultBuildName('Shadow', 'Shadow', 'poe2', 'zh-CN')).toBe('暗影');

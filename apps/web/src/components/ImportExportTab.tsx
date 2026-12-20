@@ -42,6 +42,7 @@ import {
   formatPoe2BuildPlannerImportStatus,
   Poe2BuildPlannerPanel,
   SkippedGemsNotice,
+  type Poe2BuildPlannerImportDiagnosticsLike,
 } from './poe2/Poe2BuildPlannerPanel';
 
 import { CURATED_PRESETS, PRESET_XML, type CuratedPresetMeta } from '../data/curatedPresets';
@@ -64,7 +65,11 @@ export function ImportExportTab() {
   const importTextareaRef = useRef<HTMLTextAreaElement>(null);
   const [copied, setCopied] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
-  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [message, setMessage] = useState<{
+    ok: boolean;
+    text: string;
+    plannerSummary?: { name: string; diagnostics: Poe2BuildPlannerImportDiagnosticsLike };
+  } | null>(null);
   const [importNotice, setImportNotice] = useState<{ skippedGems: SkippedGemDiagnostic[]; planner: boolean } | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -213,6 +218,7 @@ export function ImportExportTab() {
         setMessage({
           ok: true,
           text: formatPoe2BuildPlannerImportStatus(imported.name, diagnostics, locale),
+          plannerSummary: { name: imported.name, diagnostics },
         });
         setImportInput('');
         return;
@@ -477,7 +483,9 @@ export function ImportExportTab() {
         </div>
         {message && (
           <div className={`text-xs break-words [overflow-wrap:anywhere] ${message.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
-            {message.text}
+            {message.plannerSummary
+              ? formatPoe2BuildPlannerImportStatus(message.plannerSummary.name, message.plannerSummary.diagnostics, locale)
+              : message.text}
           </div>
         )}
         {message?.ok && importNotice && <SkippedGemsNotice game="poe2" {...importNotice} locale={locale} testId="import-skipped-gems" />}

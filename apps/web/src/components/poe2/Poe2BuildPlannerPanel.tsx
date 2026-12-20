@@ -455,9 +455,13 @@ export function Poe2BuildPlannerPanel({
   const [busy, setBusy] = useState<'export' | 'copy' | 'import' | null>(null);
   const [copiedJson, setCopiedJson] = useState(false);
   const [copiedPath, setCopiedPath] = useState(false);
-  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [status, setStatus] = useState<{
+    ok: boolean;
+    text: string;
+    plannerSummary?: { name: string; diagnostics: Poe2BuildPlannerImportDiagnosticsLike };
+  } | null>(null);
   const [skippedGems, setSkippedGems] = useState<SkippedGemDiagnostic[]>([]);
-  const [warnings, setWarnings] = useState<string[]>([]);
+  const [rawWarnings, setRawWarnings] = useState<unknown[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const busyRef = useRef<'export' | 'copy' | 'import' | null>(null);
@@ -495,7 +499,7 @@ export function Poe2BuildPlannerPanel({
     setBusy('export');
     setStatus(null);
     setSkippedGems([]);
-    setWarnings([]);
+    setRawWarnings([]);
     try {
       await ensurePoe2DataReady(build.tree.treeVersion || 'latest');
       const result: Poe2BuildPlannerExportResult = exportBuildToPoe2BuildPlanner(
@@ -524,7 +528,7 @@ export function Poe2BuildPlannerPanel({
     setBusy('copy');
     setStatus(null);
     setSkippedGems([]);
-    setWarnings([]);
+    setRawWarnings([]);
     try {
       await ensurePoe2DataReady(build.tree.treeVersion || 'latest');
       const result: Poe2BuildPlannerExportResult = exportBuildToPoe2BuildPlanner(
@@ -571,7 +575,7 @@ export function Poe2BuildPlannerPanel({
     setBusy('import');
     setStatus(null);
     setSkippedGems([]);
-    setWarnings([]);
+    setRawWarnings([]);
     try {
       const rawText = await file.text();
       const trimmed = rawText.replace(/^\uFEFF/, '').trim();
@@ -606,10 +610,11 @@ export function Poe2BuildPlannerPanel({
       setSkippedGems(
         Array.isArray(result.diagnostics.skippedGems) ? result.diagnostics.skippedGems : [],
       );
-      setWarnings(formatPoe2BuildPlannerWarnings(result.diagnostics.warnings, locale));
+      setRawWarnings(result.diagnostics.warnings);
       setStatus({
         ok: true,
         text: formatPoe2BuildPlannerImportStatus(result.build.name, result.diagnostics, locale),
+        plannerSummary: { name: result.build.name, diagnostics: result.diagnostics },
       });
     } catch (err) {
       setStatus({
@@ -812,12 +817,14 @@ export function Poe2BuildPlannerPanel({
               : 'border-rose-500/40 bg-rose-500/10 text-rose-200'
           }`}
         >
-          {status.text}
+          {status.plannerSummary
+            ? formatPoe2BuildPlannerImportStatus(status.plannerSummary.name, status.plannerSummary.diagnostics, locale)
+            : status.text}
         </div>
       )}
 
       {/* Warnings & skipped gems */}
-      {status?.ok && warnings.length > 0 && (
+      {status?.ok && rawWarnings.length > 0 && (
         <div
           role="status"
           className="min-w-0 max-w-full rounded border border-amber-400/40 bg-amber-500/10 p-3 text-xs text-amber-200 break-words [overflow-wrap:anywhere]"
@@ -826,7 +833,7 @@ export function Poe2BuildPlannerPanel({
             {uiText(locale, '导入提示：', 'Import notices:', '匯入提示：')}
           </p>
           <ul className="mt-1 list-disc ps-4 space-y-1">
-            {warnings.map((warning, idx) => (
+            {formatPoe2BuildPlannerWarnings(rawWarnings, locale).map((warning, idx) => (
               <li key={idx}>{warning}</li>
             ))}
           </ul>
