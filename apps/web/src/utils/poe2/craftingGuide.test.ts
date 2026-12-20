@@ -33,6 +33,8 @@ import {
   getAffixStateBadges,
   getItemStateBadges,
   getApplicableCatalysts,
+  getCraftingReferenceComboCopy,
+  matchesCraftGuideOmenQuery,
   getCatalystMaxCap,
   getEligibleMarkTargets,
   getRoutePlannerEditableMaterials,
@@ -652,6 +654,33 @@ describe('PoE 2 1.0 Crafting Guide & Live Effect Inspector', () => {
     expect(markTargetCalls.length).toBeGreaterThanOrEqual(2);
     for (const call of markTargetCalls) {
       expect(call, call).toContain(', ctx)');
+    }
+  });
+
+  it.each(locales)('uses canonical catalog Omen names in CraftingReferenceModal instructions and finds every referenced Omen in %s search', (locale) => {
+    const copy = getCraftingReferenceComboCopy(ctx.meta.omens, locale);
+    const combinedText = [
+      copy.precisionRepairTitle,
+      copy.abyssResetTitle,
+      copy.abyssResetBody,
+      copy.jewelleryTripleTitle,
+      copy.perfectEssenceTitle,
+      copy.perfectEssenceBody,
+    ].join('\n');
+
+    expect(copy.referencedOmenIds).toHaveLength(10);
+    copy.referencedOmenIds.forEach((omenId, idx) => {
+      const displayedName = copy.referencedOmenNames[idx]!;
+      expect(combinedText, `${locale} missing ${omenId} (${displayedName})`).toContain(displayedName);
+      const matches = ctx.meta.omens.filter((o) => matchesCraftGuideOmenQuery(o, locale, displayedName));
+      expect(matches.length, `${locale} query "${displayedName}" returned 0 Omen cards`).toBeGreaterThan(0);
+      expect(matches.some((o) => o.id === omenId), `${locale} query "${displayedName}" missed ${omenId}`).toBe(true);
+    });
+
+    if (locale === 'zh-TW') {
+      for (const obsolete of ['削切預兆', '光明預兆', '左旋結晶預兆', '右旋結晶預兆', '非分裂詞綴']) {
+        expect(combinedText).not.toContain(obsolete);
+      }
     }
   });
 

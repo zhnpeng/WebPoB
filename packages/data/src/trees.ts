@@ -1,5 +1,9 @@
 import type { GameId, Locale, PassiveNode, PassiveNodeVariantEffect, PassiveTreeData } from '@webpob/core';
-import { registerNotableNameLookup, toTraditionalZh } from '@webpob/i18n';
+import {
+  registerNotableNameLookup,
+  toTraditionalZh,
+  type NotableNameLookupOptions,
+} from '@webpob/i18n';
 import { getBloodlineById } from './bloodlineAscendancies.js';
 import { getLocaleOverlay } from './localeOverlay.js';
 import { resolveCanonicalPassiveNodeId } from './treeLoader.js';
@@ -375,39 +379,72 @@ const getTreeBucket = (game: GameId): Map<string, PassiveTreeData> => {
 };
 
 const HAS_CJK_NODE_NAME_RE = /[\u3400-\u9fff]/;
+interface TreeNotableIndex {
+  all: Map<string, PassiveNode>;
+  zhCn: Map<string, PassiveNode>;
+  zhTw: Map<string, PassiveNode>;
+  ascAll: Map<string, PassiveNode>;
+  ascZhCn: Map<string, PassiveNode>;
+  ascZhTw: Map<string, PassiveNode>;
+}
 const treeNotableIndexCache = new WeakMap<PassiveTreeData, {
   overlay: ReturnType<typeof getLocaleOverlay>;
-  names: Map<string, PassiveNode>;
+  index: TreeNotableIndex;
 }>();
 
-function getTreeNotableIndex(tree: PassiveTreeData): Map<string, PassiveNode> {
+function getTreeNotableIndex(tree: PassiveTreeData): TreeNotableIndex {
   // Locale packs can be applied or replaced after the tree was first queried.
   const overlay = getLocaleOverlay(tree.game, 'zh-TW');
   const cached = treeNotableIndexCache.get(tree);
-  if (cached && cached.overlay === overlay) return cached.names;
-  const names = new Map<string, PassiveNode>();
+  if (cached && cached.overlay === overlay) return cached.index;
+  const index: TreeNotableIndex = {
+    all: new Map<string, PassiveNode>(),
+    zhCn: new Map<string, PassiveNode>(),
+    zhTw: new Map<string, PassiveNode>(),
+    ascAll: new Map<string, PassiveNode>(),
+    ascZhCn: new Map<string, PassiveNode>(),
+    ascZhTw: new Map<string, PassiveNode>(),
+  };
   // Allocations favor main-tree notables over ascendancies and small nodes.
   // Break genuine translation ties by stable node ID, independent of insertion order.
   const priority = (node: PassiveNode) => node.kind === 'notable' || node.kind === 'keystone'
     ? (node.ascendancyId ? 1 : 2) : 0;
+  const ascPriority = (node: PassiveNode) => (node.kind === 'notable' || node.kind === 'keystone' ? 2 : 1);
+  const put = (map: Map<string, PassiveNode>, raw: string | undefined, node: PassiveNode, score: (n: PassiveNode) => number) => {
+    const key = raw?.trim().toLowerCase();
+    if (!key) return;
+    const prev = map.get(key);
+    if (!prev || score(node) > score(prev) || (score(node) === score(prev) && node.id < prev.id)) {
+      map.set(key, node);
+    }
+  };
   for (const node of Object.values(tree.nodes)) {
     const { en, zh, zhTw } = node.name;
     if (!en?.trim()) continue;
     const tw = zhTw && HAS_CJK_NODE_NAME_RE.test(zhTw) ? zhTw : zh && toTraditionalZh(zh);
-    for (const name of [en, zh, tw]) {
-      const key = name?.trim().toLowerCase();
-      if (!key) continue;
-      const prev = names.get(key);
-      if (!prev || priority(node) > priority(prev) || (priority(node) === priority(prev) && node.id < prev.id)) {
-        names.set(key, node);
-      }
+    put(index.all, en, node, priority);
+    put(index.all, zh, node, priority);
+    put(index.all, tw, node, priority);
+    if (zh && HAS_CJK_NODE_NAME_RE.test(zh)) put(index.zhCn, zh, node, priority);
+    if (tw && HAS_CJK_NODE_NAME_RE.test(tw)) put(index.zhTw, tw, node, priority);
+    if (node.ascendancyId) {
+      put(index.ascAll, en, node, ascPriority);
+      put(index.ascAll, zh, node, ascPriority);
+      put(index.ascAll, tw, node, ascPriority);
+      if (zh && HAS_CJK_NODE_NAME_RE.test(zh)) put(index.ascZhCn, zh, node, ascPriority);
+      if (tw && HAS_CJK_NODE_NAME_RE.test(tw)) put(index.ascZhTw, tw, node, ascPriority);
     }
   }
-  treeNotableIndexCache.set(tree, { overlay, names });
-  return names;
+  treeNotableIndexCache.set(tree, { overlay, index });
+  return index;
 }
 
-function lookupLocalizedNotableName(game: GameId, name: string, locale: Locale): string | undefined {
+function lookupLocalizedNotableName(
+  game: GameId,
+  name: string,
+  locale: Locale,
+  options?: NotableNameLookupOptions,
+): string | undefined {
   const key = name.trim().toLowerCase();
   if (!key) return undefined;
   const bucket = getTreeBucket(game);
@@ -420,24 +457,38 @@ function lookupLocalizedNotableName(game: GameId, name: string, locale: Locale):
   for (const tree of bucket.values()) {
     if (!candidates.includes(tree)) candidates.push(tree);
   }
-  for (const tree of candidates) {
-    const node = getTreeNotableIndex(tree).get(key);
-    if (!node) continue;
-    if (locale === 'en') return node.name.en;
-    const zhTw = node.name.zhTw?.trim();
-    const zh = node.name.zh?.trim();
-    if (locale === 'zh-TW') {
-      if (zhTw && HAS_CJK_NODE_NAME_RE.test(zhTw)) return zhTw;
-      if (zh && HAS_CJK_NODE_NAME_RE.test(zh)) return toTraditionalZh(zh);
-    } else if (zh && HAS_CJK_NODE_NAME_RE.test(zh)) {
-      return zh;
+  const tierSelectors: Array<(idx: TreeNotableIndex) => Map<string, PassiveNode>> = options?.preferAscendancy
+    ? options.sourceLocale === 'zh-TW'
+      ? [(i) => i.ascZhTw, (i) => i.ascAll, (i) => i.zhTw, (i) => i.all]
+      : options.sourceLocale === 'zh-CN'
+        ? [(i) => i.ascZhCn, (i) => i.ascAll, (i) => i.zhCn, (i) => i.all]
+        : [(i) => i.ascAll, (i) => i.all]
+    : options?.sourceLocale === 'zh-TW'
+      ? [(i) => i.zhTw, (i) => i.all]
+      : options?.sourceLocale === 'zh-CN'
+        ? [(i) => i.zhCn, (i) => i.all]
+        : [(i) => i.all];
+
+  for (const selectMap of tierSelectors) {
+    for (const tree of candidates) {
+      const node = selectMap(getTreeNotableIndex(tree)).get(key);
+      if (!node) continue;
+      if (locale === 'en') return node.name.en;
+      const zhTw = node.name.zhTw?.trim();
+      const zh = node.name.zh?.trim();
+      if (locale === 'zh-TW') {
+        if (zhTw && HAS_CJK_NODE_NAME_RE.test(zhTw)) return zhTw;
+        if (zh && HAS_CJK_NODE_NAME_RE.test(zh)) return toTraditionalZh(zh);
+      } else if (zh && HAS_CJK_NODE_NAME_RE.test(zh)) {
+        return zh;
+      }
     }
   }
   return undefined;
 }
 
-registerNotableNameLookup('poe1', (name, locale) => lookupLocalizedNotableName('poe1', name, locale));
-registerNotableNameLookup('poe2', (name, locale) => lookupLocalizedNotableName('poe2', name, locale));
+registerNotableNameLookup('poe1', (name, locale, options) => lookupLocalizedNotableName('poe1', name, locale, options));
+registerNotableNameLookup('poe2', (name, locale, options) => lookupLocalizedNotableName('poe2', name, locale, options));
 
 /**
  * Returns true when an official full tree is loaded for `game`. When `treeVersion`

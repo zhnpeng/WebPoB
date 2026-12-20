@@ -165,3 +165,24 @@ it('round-trips dynamic PoE 1 gem grants and supports through registered catalog
     }
   }
 });
+
+it('preserves PoE 1 notable identity for TW 設定 allocations and CN/TW Forbidden Flame/Flesh ascendancy pairs', () => {
+  const tree330 = hydrateCompactTree(read<CompactTreePayload>('poe1-tree-3_30'));
+  registerTreeData(tree330);
+  setLatestTreeVersion('poe1', '3_30');
+  registerLocaleOverlay('poe1', 'zh-TW', pack);
+
+  // TW node 46408 (Fangs of the Viper) is 毒蛇之牙, whereas CN 毒蛇之牙 is 32227 (Adder's Touch, TW 毒蛇之觸).
+  expect(normalizeStatLineToEn('設定 毒蛇之牙', 'poe1')).toBe('Allocates Fangs of the Viper');
+  expect(normalizeStatLineToEn('設定 毒蛇之觸', 'poe1')).toBe("Allocates Adder's Touch");
+
+  // CN 背刺 is Assassin ascendancy 21264 (Knife in the Back), whereas TW 背刺 is main-tree 8920 (Backstabbing).
+  expect(normalizeStatLineToEn('若禁断之火上有匹配的词缀，则配置 背刺', 'poe1'))
+    .toBe('Allocates Knife in the Back if you have the matching modifier on Forbidden Flame');
+  expect(normalizeStatLineToEn('若禁断之肉上有匹配的词缀，则配置 背刺', 'poe1'))
+    .toBe('Allocates Knife in the Back if you have the matching modifier on Forbidden Flesh');
+  expect(normalizeStatLineToEn('若禁斷之火上有相符的詞綴，則配置 背中之刃', 'poe1'))
+    .toBe('Allocates Knife in the Back if you have the matching modifier on Forbidden Flame');
+  expect(normalizeStatLineToEn('若禁斷之肉上有相符的詞綴，則配置 背中之刃', 'poe1'))
+    .toBe('Allocates Knife in the Back if you have the matching modifier on Forbidden Flesh');
+});

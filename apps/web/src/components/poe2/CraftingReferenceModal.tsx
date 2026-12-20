@@ -7,6 +7,7 @@ import { CraftMaterialIcon } from './CraftMaterialIcon';
 import {
   CRAFTING_SYSTEM_GUIDE_IDS,
   getCraftingSystemGuide,
+  getCraftingReferenceComboCopy,
   formatMarkKindLabel,
   formatCraftText,
   formatBoneTargetLabel,
@@ -15,6 +16,7 @@ import {
   getCatalystDescription,
   getCurrencyBriefTag,
   getOmenTriggerAndBrief,
+  matchesCraftGuideOmenQuery,
   type CraftingSystemGuideId,
 } from '../../utils/poe2/craftingGuide';
 
@@ -71,14 +73,14 @@ export function CraftingReferenceModal({
     });
   }, [ctx.meta.currencies, section, q, locale]);
 
+  const comboCopy = useMemo(
+    () => getCraftingReferenceComboCopy(ctx.meta.omens, locale),
+    [ctx.meta.omens, locale],
+  );
+
   const filteredOmens = useMemo(() => {
     if (section !== 'all' && section !== 'omen') return [];
-    return ctx.meta.omens.filter((o) => {
-      if (!q) return true;
-      const info = getOmenTriggerAndBrief(o, locale);
-      const hay = `${o.en} ${o.zh} ${o.zhTw} ${o.descEn} ${o.descZh} ${o.descZhTw} ${info.triggerLabel} ${info.briefEffect} ${info.proTip ?? ''}`.toLowerCase();
-      return hay.includes(q);
-    });
+    return ctx.meta.omens.filter((o) => matchesCraftGuideOmenQuery(o, locale, q));
   }, [ctx.meta.omens, section, q, locale]);
 
   const filteredBones = useMemo(() => {
@@ -247,14 +249,7 @@ export function CraftingReferenceModal({
                       <CraftMaterialIcon materialId="OmenofWhittling" size={18} />
                       <CraftMaterialIcon materialId="PerfectChaosOrb" size={18} />
                     </span>
-                    <span>
-                      {uiText(
-                        locale,
-                        '② 精准修装：消减预兆 + 左/右旋消抹 + 高阶/完美混沌石',
-                        '② Precision Repair: Whittling + Sinistral/Dextral Erasure + Chaos',
-                        '② 精準修裝：削切預兆 + 左/右旋消抹 + 高階/完美混沌石',
-                      )}
-                    </span>
+                    <span>{comboCopy.precisionRepairTitle}</span>
                   </div>
                   <div className="text-zinc-400">
                     {uiText(
@@ -271,23 +266,9 @@ export function CraftingReferenceModal({
                       <CraftMaterialIcon materialId="OmenofLight" size={18} />
                       <CraftMaterialIcon materialId="OrbofAnnulment" size={18} />
                     </span>
-                    <span>
-                      {uiText(
-                        locale,
-                        '③ 深渊无损重做：光明预兆 + 剥离石',
-                        '③ Safe Abyss Reset: Omen of Light + Orb of Annulment',
-                        '③ 深淵無損重做：光明預兆 + 剝離石',
-                      )}
-                    </span>
+                    <span>{comboCopy.abyssResetTitle}</span>
                   </div>
-                  <div className="text-zinc-400">
-                    {uiText(
-                      locale,
-                      '灵魂之井三选一没出核心词缀？激活【光明预兆】点剥离石，只会精确擦除那条深渊渎灵词缀，随后可再次打入骸骨重抽。',
-                      'Bad Well of Souls reveal? Omen of Light + Annulment removes ONLY the Desecrated mod with zero risk to your regular affixes.',
-                      '靈魂之井三選一沒出核心詞綴？啟用【光明預兆】點剝離石，只會精確擦除那條深淵褻瀆詞綴，隨後可再次打入骸骨重抽。',
-                    )}
-                  </div>
+                  <div className="text-zinc-400">{comboCopy.abyssResetBody}</div>
                 </div>
                 <div className="rounded bg-black/25 border border-purple-400/20 p-2 space-y-1">
                   <div className="font-semibold text-cyan-200 flex items-center gap-1.5">
@@ -296,14 +277,7 @@ export function CraftingReferenceModal({
                       <CraftMaterialIcon materialId="OmenofCatalysingExaltation" size={18} />
                       <CraftMaterialIcon materialId="PerfectExaltedOrb" size={18} />
                     </span>
-                    <span>
-                      {uiText(
-                        locale,
-                        '④ 饰品三联爆发：+20% 催化剂 + 催化崇高 + 左/右旋 + 强效崇高',
-                        '④ Jewellery Triple Stack: +20% Catalyst + Catalysing + Sinistral/Dextral + Greater Exalt',
-                        '④ 飾品三聯爆發：+20% 催化劑 + 催化崇高 + 左/右旋 + 強效崇高',
-                      )}
-                    </span>
+                    <span>{comboCopy.jewelleryTripleTitle}</span>
                   </div>
                   <div className="text-zinc-400">
                     {uiText(
@@ -524,23 +498,9 @@ export function CraftingReferenceModal({
                       <CraftMaterialIcon materialId="CurrencyPerfectEssenceLife" size={20} />
                       <CraftMaterialIcon materialId="CurrencyCorruptedEssenceHorror" size={20} />
                     </span>
-                    <span>
-                      {uiText(
-                        locale,
-                        '完美 / 腐化精髓 → 只能点【稀有黄装】（可配结晶预兆）',
-                        'Perfect / Corrupted Essences → Rare Items Only (+ Crystallisation)',
-                        '完美 / 腐化精髓 → 只能點【稀有黃裝】（可配結晶預兆）',
-                      )}
-                    </span>
+                    <span>{comboCopy.perfectEssenceTitle}</span>
                   </div>
-                  <div className="text-zinc-300 leading-relaxed">
-                    {uiText(
-                      locale,
-                      '相当于「定向混沌置换」：随机移除黄装上 1 条非破溃词缀并植入 T0/专属精髓词缀。激活【左旋结晶预兆】或【右旋结晶预兆】可限定只移除前缀或只移除后缀！',
-                      'Removes 1 random non-fractured mod on a Rare item and implants the Perfect/Corrupted Essence mod. Pair with Sinistral/Dextral Crystallisation to restrict removal to Prefix or Suffix!',
-                      '相當於「定向混沌置換」：隨機移除黃裝上 1 條非分裂詞綴並植入 T0/專屬精髓詞綴。啟用【左旋結晶預兆】或【右旋結晶預兆】可限定只移除前綴或只移除後綴！',
-                    )}
-                  </div>
+                  <div className="text-zinc-300 leading-relaxed">{comboCopy.perfectEssenceBody}</div>
                 </div>
               </div>
             </div>

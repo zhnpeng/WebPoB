@@ -1260,3 +1260,105 @@ export function getCraftItemIconSpec(
   if (cls === 'Limb') return { slotHint: 'Gloves', cardWidth: 84, cardHeight: 84 };
   return { slotHint: fallbackSlot, cardWidth: 82, cardHeight: 106 };
 }
+
+export function matchesCraftGuideOmenQuery(
+  omen: CraftOmenDef,
+  locale: Locale,
+  query: string,
+): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const info = getOmenTriggerAndBrief(omen, locale);
+  const hay = `${omen.en} ${omen.zh} ${omen.zhTw} ${omen.descEn} ${omen.descZh} ${omen.descZhTw} ${info.triggerLabel} ${info.briefEffect} ${info.proTip ?? ''}`.toLowerCase();
+  return hay.includes(q);
+}
+
+export interface CraftingReferenceComboCopy {
+  precisionRepairTitle: string;
+  abyssResetTitle: string;
+  abyssResetBody: string;
+  jewelleryTripleTitle: string;
+  perfectEssenceTitle: string;
+  perfectEssenceBody: string;
+  referencedOmenIds: readonly string[];
+  referencedOmenNames: readonly string[];
+}
+
+const REFERENCE_COMBO_OMEN_IDS = [
+  'OmenofWhittling',
+  'OmenofSinistralErasure',
+  'OmenofDextralErasure',
+  'OmenofLight',
+  'OmenofCatalysingExaltation',
+  'OmenofSinistralExaltation',
+  'OmenofDextralExaltation',
+  'OmenofGreaterExaltation',
+  'OmenofSinistralCrystallisation',
+  'OmenofDextralCrystallisation',
+] as const;
+
+export function getCraftingReferenceComboCopy(
+  omens: readonly CraftOmenDef[],
+  locale: Locale,
+): CraftingReferenceComboCopy {
+  const omenName = (id: string): string => {
+    const found = omens.find((o) => o.id === id);
+    if (!found) return id;
+    return formatCraftText(
+      locale === 'en' ? found.en : locale === 'zh-TW' ? found.zhTw : found.zh,
+      locale,
+    );
+  };
+
+  const whittling = omenName('OmenofWhittling');
+  const sinistralErasure = omenName('OmenofSinistralErasure');
+  const dextralErasure = omenName('OmenofDextralErasure');
+  const light = omenName('OmenofLight');
+  const catalysing = omenName('OmenofCatalysingExaltation');
+  const sinistralExalt = omenName('OmenofSinistralExaltation');
+  const dextralExalt = omenName('OmenofDextralExaltation');
+  const greaterExalt = omenName('OmenofGreaterExaltation');
+  const sinistralCrystal = omenName('OmenofSinistralCrystallisation');
+  const dextralCrystal = omenName('OmenofDextralCrystallisation');
+
+  return {
+    precisionRepairTitle: uiText(
+      locale,
+      `② 精准修装：${whittling} + ${sinistralErasure} / ${dextralErasure} + 高阶/完美混沌石`,
+      `② Precision Repair: ${whittling} + ${sinistralErasure} / ${dextralErasure} + Chaos`,
+      `② 精準修裝：${whittling} + ${sinistralErasure} / ${dextralErasure} + 高階/完美混沌石`,
+    ),
+    abyssResetTitle: uiText(
+      locale,
+      `③ 深渊无损重做：${light} + 剥离石`,
+      `③ Safe Abyss Reset: ${light} + Orb of Annulment`,
+      `③ 深淵無損重做：${light} + 剝離石`,
+    ),
+    abyssResetBody: uiText(
+      locale,
+      `灵魂之井三选一没出核心词缀？激活【${light}】点剥离石，只会精确擦除那条深渊渎灵词缀，随后可再次打入骸骨重抽。`,
+      `Bad Well of Souls reveal? ${light} + Annulment removes ONLY the Desecrated mod with zero risk to your regular affixes.`,
+      `靈魂之井三選一沒出核心詞綴？啟用【${light}】點剝離石，只會精確擦除那條深淵褻瀆詞綴，隨後可再次打入骸骨重抽。`,
+    ),
+    jewelleryTripleTitle: uiText(
+      locale,
+      `④ 饰品三联爆发：+20% 催化剂 + ${catalysing} + ${sinistralExalt} / ${dextralExalt} + ${greaterExalt}`,
+      `④ Jewellery Triple Stack: +20% Catalyst + ${catalysing} + ${sinistralExalt} / ${dextralExalt} + ${greaterExalt}`,
+      `④ 飾品三聯爆發：+20% 催化劑 + ${catalysing} + ${sinistralExalt} / ${dextralExalt} + ${greaterExalt}`,
+    ),
+    perfectEssenceTitle: uiText(
+      locale,
+      '完美 / 腐化精髓 → 只能点【稀有黄装】（可配结晶预兆）',
+      'Perfect / Corrupted Essences → Rare Items Only (+ Crystallisation)',
+      '完美 / 腐化精髓 → 只能點【稀有黃裝】（可配結晶之兆）',
+    ),
+    perfectEssenceBody: uiText(
+      locale,
+      `相当于「定向混沌置换」：随机移除黄装上 1 条非破溃词缀并植入 T0/专属精髓词缀。激活【${sinistralCrystal}】或【${dextralCrystal}】可限定只移除前缀或只移除后缀！`,
+      `Removes 1 random non-fractured mod on a Rare item and implants the Perfect/Corrupted Essence mod. Pair with ${sinistralCrystal} or ${dextralCrystal} to restrict removal to Prefix or Suffix!`,
+      `相當於「定向混沌置換」：隨機移除黃裝上 1 條非破裂詞綴並植入 T0/專屬精髓詞綴。啟用【${sinistralCrystal}】或【${dextralCrystal}】可限定只移除前綴或只移除後綴！`,
+    ),
+    referencedOmenIds: REFERENCE_COMBO_OMEN_IDS,
+    referencedOmenNames: REFERENCE_COMBO_OMEN_IDS.map((id) => omenName(id)),
+  };
+}

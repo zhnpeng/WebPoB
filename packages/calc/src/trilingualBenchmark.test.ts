@@ -6,7 +6,7 @@ import type { Build, CalcOutput, GameId, Locale, LocalizedText } from '@webpob/c
 import {
   createSamplePoe1Build, createSamplePoe2Build, getGemsForGame, getTreeForGame,
   hydrateCompactTree, registerBaseItems, registerClassesData, registerClusterNotables,
-  registerGemsData, registerLocaleOverlay, registerPoe2RunesData, registerTreeData, registerUniques,
+  registerGemsData, registerLocaleOverlay, registerPoe2RunesData, registerTreeData, registerUniques, setLatestTreeVersion,
   cleanDynamicEntityName, interpolateLocaleStat, applyLocaleOverlayToClusters, getAllClusterNotables,
   type CompactBaseItemsPayload, type CompactClusterNotablesPayload, type CompactGemsPayload,
   type CompactTreePayload, type CompactUniquesPayload, type LocaleOverlayPack,
@@ -17,6 +17,7 @@ import {
   toSimplifiedZh, toTraditionalZh,
 } from '@webpob/i18n';
 import { calculateBuild } from './index.js';
+import { collectAllocatedAnointNodes } from './jewelAndTreeSetup.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const dataDir = path.join(root, 'apps/web/public/data');
@@ -72,6 +73,7 @@ describe('Trilingual benchmark: official entities, endgame affixes and clipboard
       for (const file of fs.readdirSync(dataDir).filter(file => new RegExp(`^${game}-tree-[\\d_]+\\.json$`).test(file))) {
         registerTreeData(hydrateCompactTree(read<CompactTreePayload>(file)));
       }
+      setLatestTreeVersion(game, game === 'poe1' ? '3_30' : '1_0');
       overlays[game] = read<LocaleOverlayPack>(`${game}-i18n-zh-TW.json`);
       registerLocaleOverlay(game, 'zh-TW', overlays[game]);
       const fixture = JSON.parse(fs.readFileSync(path.join(root, `fixtures/ninja/${game}-builds.json`), 'utf8')) as { builds: Array<{ id: string; pobCode: string }> };
@@ -404,6 +406,69 @@ Iron Ring
     });
     expect(outputs[1]).toEqual(outputs[0]);
     expect(outputs[2]).toEqual(outputs[0]);
+  });
+
+  it('preserves exact PoE 1 passive node identity for TW 設定 amulet pastes and CN/TW Forbidden Flame/Flesh pairs', () => {
+    const tree = getTreeForGame('poe1', '3_30');
+    const parseAmulet = (mod: string) => parseItemText(
+      `Rarity: RARE\nTest\nGold Amulet\nImplicits: 0\n${mod}`,
+      'amulet',
+      'poe1',
+    )!;
+    const enAmulet = parseAmulet('Allocates Fangs of the Viper');
+    const twAmulet = parseAmulet('設定 毒蛇之牙');
+    expect(twAmulet.explicits).toEqual(['Allocates Fangs of the Viper']);
+    const enBuild = cleanBuild('poe1');
+    enBuild.items[enAmulet.id] = enAmulet;
+    enBuild.equipped.Amulet = enAmulet.id;
+    const twBuild = cleanBuild('poe1');
+    twBuild.items[twAmulet.id] = twAmulet;
+    twBuild.equipped.Amulet = twAmulet.id;
+    const enNodes = collectAllocatedAnointNodes(enBuild, tree, new Set()).map((n) => n.id);
+    const twNodes = collectAllocatedAnointNodes(twBuild, tree, new Set()).map((n) => n.id);
+    expect(twNodes).toEqual(enNodes);
+    expect(twNodes).toContain(46408);
+    expect(twNodes).not.toContain(32227);
+
+    // Forbidden Flame + Forbidden Flesh pairing for Assassin's Knife in the Back (node 21264)
+    const jewelSockets = Object.values(tree.nodes).filter((n) => n.kind === 'jewel').slice(0, 2);
+    expect(jewelSockets).toHaveLength(2);
+    const [sock1, sock2] = [jewelSockets[0]!.id, jewelSockets[1]!.id];
+    const testForbiddenLocale = (flameMod: string, fleshMod: string) => {
+      const b = cleanBuild('poe1');
+      b.classId = 'shadow';
+      b.ascendancyId = 'assassin';
+      b.tree.allocatedNodeIds = [sock1, sock2];
+      const flame = parseItemText(
+        `Rarity: UNIQUE\nForbidden Flame\nCrimson Jewel\nImplicits: 0\nRequires Class Shadow\n${flameMod}`,
+        'ff_flame',
+        'poe1',
+      )!;
+      const flesh = parseItemText(
+        `Rarity: UNIQUE\nForbidden Flesh\nCobalt Jewel\nImplicits: 0\nRequires Class Shadow\n${fleshMod}`,
+        'ff_flesh',
+        'poe1',
+      )!;
+      b.items[flame.id] = flame;
+      b.items[flesh.id] = flesh;
+      b.tree.socketedJewels = { [sock1]: flame.id, [sock2]: flesh.id };
+      return collectAllocatedAnointNodes(b, tree, new Set([sock1, sock2])).map((n) => n.id);
+    };
+    const enForbidden = testForbiddenLocale(
+      'Allocates Knife in the Back if you have the matching modifier on Forbidden Flesh',
+      'Allocates Knife in the Back if you have the matching modifier on Forbidden Flame',
+    );
+    const cnForbidden = testForbiddenLocale(
+      localizeStatLine('Allocates Knife in the Back if you have the matching modifier on Forbidden Flesh', 'zh-CN', 'poe1'),
+      localizeStatLine('Allocates Knife in the Back if you have the matching modifier on Forbidden Flame', 'zh-CN', 'poe1'),
+    );
+    const twForbidden = testForbiddenLocale(
+      localizeStatLine('Allocates Knife in the Back if you have the matching modifier on Forbidden Flesh', 'zh-TW', 'poe1'),
+      localizeStatLine('Allocates Knife in the Back if you have the matching modifier on Forbidden Flame', 'zh-TW', 'poe1'),
+    );
+    expect(enForbidden).toContain(21264);
+    expect(cnForbidden).toEqual(enForbidden);
+    expect(twForbidden).toEqual(enForbidden);
   });
 
   it('every converted Han character used by tracked localized affixes converts back', () => {

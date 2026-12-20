@@ -5201,10 +5201,18 @@ export const POE2_JEWEL_SKILLS: ReadonlyArray<readonly [string, string, string]>
 ];
 
 // Passive names have a separate namespace: skill translations can differ for the same English name.
-type NameLookup = (name: string, target: Locale) => string | undefined;
+export interface NotableNameLookupOptions {
+  sourceLocale?: 'zh-CN' | 'zh-TW';
+  preferAscendancy?: boolean;
+}
+type NotableNameLookup = (
+  name: string,
+  target: Locale,
+  options?: NotableNameLookupOptions,
+) => string | undefined;
 type GemNameLookup = (name: string, target: Locale, category?: 'active' | 'support') => string | undefined;
 const gemLookups: Partial<Record<GameId, GemNameLookup>> = {};
-const notableLookups: Partial<Record<GameId, NameLookup>> = {};
+const notableLookups: Partial<Record<GameId, NotableNameLookup>> = {};
 
 // Unique items can grant skills before the active gem catalog has loaded.
 // The support suffix is part of the item line, but not the gem catalog key.
@@ -5320,7 +5328,7 @@ export function registerGemNameLookup(game: GameId, lookup: GemNameLookup | unde
 }
 
 /** Register the active tree's notable names. Pass undefined to restore built-in names. */
-export function registerNotableNameLookup(game: GameId, lookup: NameLookup | undefined): void {
+export function registerNotableNameLookup(game: GameId, lookup: NotableNameLookup | undefined): void {
   notableLookups[game] = lookup;
 }
 
@@ -5338,12 +5346,17 @@ const POE1_NOTABLES: ReadonlyArray<readonly [string, string, string]> = [
   ["Veteran's Wrath", "老兵之怒", "老兵的暴怒"],
 ];
 
-function lookupNotable(name: string, locale: Locale, game?: GameId): string | undefined {
-  const registered = game && notableLookups[game]?.(name, locale);
+function lookupNotable(
+  name: string,
+  locale: Locale,
+  game?: GameId,
+  options?: NotableNameLookupOptions,
+): string | undefined {
+  const registered = game && notableLookups[game]?.(name, locale, options);
   if (registered) return registered;
   if (game === 'poe2') return undefined;
   const entry = POE1_NOTABLES.find(([en, cn, tw]) => locale === 'en'
-    ? cn === name || toSimplifiedZh(tw) === name
+    ? cn === name || tw === name || toSimplifiedZh(tw) === toSimplifiedZh(name)
     : en.toLowerCase() === name.toLowerCase());
   return entry?.[locale === 'en' ? 0 : locale === 'zh-TW' ? 2 : 1];
 }
@@ -6090,8 +6103,11 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
     const grant = gemLookups[game] && cleaned.match(/^授予技能[：:]\s*(?:等[级級]\s*(\d+|\(\d+-\d+\))\s+)?(.+)$/);
     const skill = grant && gemLookups[game]?.(grant[2]!, 'en');
     if (grant && skill) return wrapBonded('Grants Skill: ' + (grant[1] ? 'Level ' + grant[1] + ' ' : '') + skill);
-    const allocation = notableLookups[game] && cleaned.match(/^(?:配置|分配|已配置|設定|设定)\s*(.+)$/);
-    const notable = allocation && notableLookups[game]?.(allocation[1]!, 'en');
+    const allocation = notableLookups[game] && cleaned.match(/^(配置|分配|已配置|設定|设定)\s*(.+)$/);
+    const allocationOptions: NotableNameLookupOptions | undefined = allocation?.[1] === '設定'
+      ? { sourceLocale: 'zh-TW' }
+      : undefined;
+    const notable = allocation && notableLookups[game]?.(allocation[2]!, 'en', allocationOptions);
     if (notable) return wrapBonded('Allocates ' + notable);
   }
   const jewel = normalizePoe2Jewel(cleaned, game);
@@ -6287,17 +6303,28 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
   if (mSinister) {
     return wrapBonded(`Allocates ${mSinister[1]} Sinister Jewel sockets`);
   }
-  const mForbiddenZh = normalized.match(
-    /^若[「【]?禁断之(火|肉)[」】]?上有(?:匹配|相符)的词缀[，,]\s*则(?:配置|分配)\s*[「【]?(.+?)[」】]?[。.]?$/,
+  const mForbiddenRaw = cleaned.match(
+    /^若[「【]?禁[断斷]之(火|肉)[」】]?上有(?:匹配|相符)的[词詞][缀綴][，,]\s*[则則](?:配置|分配|設定|设定)\s*[「【]?(.+?)[」】]?[。.]?$/,
   );
-  if (mForbiddenZh) {
-    const partner = mForbiddenZh[1] === '肉' ? 'Flesh' : 'Flame';
-    const rawNotable = mForbiddenZh[2]!.trim();
+  if (mForbiddenRaw) {
+    const partner = mForbiddenRaw[1] === '肉' ? 'Flesh' : 'Flame';
+    const rawOriginalNotable = mForbiddenRaw[2]!.trim();
+    const rawNotable = toSimplifiedZh(rawOriginalNotable);
+    const sourceLocale: 'zh-CN' | 'zh-TW' = /[斷詞綴則設]/.test(cleaned) ? 'zh-TW' : 'zh-CN';
     const matchedEntity = ITEM_ENTITY_NAMES.find((pair) =>
       [pair[1], pair[2]].some((loc) => loc && toSimplifiedZh(loc) === rawNotable),
     );
+    const resolved = lookupNotable(rawOriginalNotable, 'en', game, {
+      preferAscendancy: true,
+      sourceLocale,
+    })
+      ?? (rawNotable !== rawOriginalNotable
+        ? lookupNotable(rawNotable, 'en', game, { preferAscendancy: true, sourceLocale })
+        : undefined)
+      ?? matchedEntity?.[0]
+      ?? rawNotable;
     return wrapBonded(
-      `Allocates ${lookupNotable(rawNotable, 'en', game) ?? matchedEntity?.[0] ?? rawNotable} if you have the matching modifier on Forbidden ${partner}`,
+      `Allocates ${resolved} if you have the matching modifier on Forbidden ${partner}`,
     );
   }
   const namedItem = translateItemName(normalized, true);
@@ -6497,7 +6524,7 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
     const notableEn = forbiddenEn[1]!.trim();
     const partner = forbiddenEn[2]!.toLowerCase();
     const matchedEntity = ITEM_ENTITY_NAMES.find((pair) => pair[0].toLowerCase() === notableEn.toLowerCase());
-    const localizedNotable = lookupNotable(notableEn, locale, game) ?? (matchedEntity
+    const localizedNotable = lookupNotable(notableEn, locale, game, { preferAscendancy: true }) ?? (matchedEntity
       ? locale === 'zh-TW'
         ? (matchedEntity[2] ?? toTraditionalZh(matchedEntity[1]))
         : matchedEntity[1]
