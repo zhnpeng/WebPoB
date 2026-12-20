@@ -6,8 +6,10 @@ import {
   type EquipmentSlotId,
   type Item,
 } from '@webpob/core';
+import { formatItemToPobText } from '@webpob/codec';
 import {
   evaluateModSpawnTag,
+  getBaseItemStats,
   modBelongsToPool,
   getEssencesForGame,
   getItemModsForGame,
@@ -405,7 +407,7 @@ export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreI
         ...([...state.prefixes, ...state.suffixes].map((a) => Math.floor(a.level * 0.8))),
       );
 
-  return {
+  const item: CraftedCoreItem = {
     id: state.id,
     name: state.rarity === 'RARE' ? state.name || `Crafted ${state.baseName}` : state.baseName,
     ...(baseZh && state.rarity === 'RARE' ? { nameZh: `精制 ${baseZh}` } : {}),
@@ -444,4 +446,12 @@ export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreI
     ...(state.corrupted || state.destroyed ? { corrupted: true } : {}),
     localStatsPrecomputed: false,
   };
+  const base = state.itemClass === 'Jewel' ? getBaseItemStats(state.baseName, 0, 'poe2') : undefined;
+  if (state.baseName.startsWith('Time-Lost ') || base?.tags?.includes('radius_jewel') || base?.craftTags?.includes('radius_jewel')) {
+    // Seed the header even when a source tag such as {fractured} precedes the upgrade.
+    const radius = explicits.map(line => stripItemModTags(line).match(/^Upgrades Radius to (Medium|Large|Very Large)$/i)?.[1])
+      .find(Boolean) ?? 'Small';
+    item.rawText = formatItemToPobText({ ...item, rawText: `Radius: ${radius}` }, 'poe2');
+  }
+  return item;
 }

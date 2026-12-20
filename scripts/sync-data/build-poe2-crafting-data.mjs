@@ -21,6 +21,8 @@
  *     [--data-dir apps/web/public/data]
  * Input directories can also be supplied via WEBPOB_POB2_DIR, WEBPOB_TRADE2_DIR,
  * WEBPOB_POE2_LIVE_DIR and WEBPOB_POE2_CDN_DIR. The manifest is managed separately.
+ * To refresh only the radius grant prefixes on an existing localized contract:
+ *   node scripts/sync-data/build-poe2-crafting-data.mjs --pob2-dir <checkout> --radius-only
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -51,9 +53,10 @@ function parseArgs(argv) {
     else if (a === '--live-dir' && argv[i + 1]) opts.liveDir = path.resolve(REPO_ROOT, argv[++i]);
     else if (a === '--cdn-dir' && argv[i + 1]) opts.cdnDir = path.resolve(REPO_ROOT, argv[++i]);
     else if (a === '--data-dir' && argv[i + 1]) opts.dataDir = path.resolve(REPO_ROOT, argv[++i]);
+    else if (a === '--radius-only') opts.radiusOnly = true;
     else throw new Error(`Unknown or incomplete argument: ${a}`);
   }
-  if (!opts.pob2Dir || !opts.tradeDir || !opts.liveDir || !opts.cdnDir) {
+  if (!opts.pob2Dir || (!opts.radiusOnly && (!opts.tradeDir || !opts.liveDir || !opts.cdnDir))) {
     throw new Error('Required: --pob2-dir <checkout> --trade-dir <cache> --live-dir <Tencent poe2 cache containing decoded/ and csd/> --cdn-dir <GGG decoded tables>; alternatively set WEBPOB_POB2_DIR, WEBPOB_TRADE2_DIR, WEBPOB_POE2_LIVE_DIR, WEBPOB_POE2_CDN_DIR.');
   }
   return opts;
@@ -224,6 +227,23 @@ function isLuaTable(v) {
 
 function stripLuaTags(line) {
   return line.replace(/\{[^}]+\}/g, '').replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1').replace(/\s+/g, ' ').trim();
+}
+
+// PoB2 Data.lua applies nodeType after loading ModJewel and ModVeiled. Localize
+// the stat body first so it can still match the ordinary client templates.
+const radiusGrantPrefix = /^(?:(?:Small|Notable) Passive Skills in Radius also grant|范围内的(?:小型|核心)天赋(?:同时提供|还会赋予|还提供)|範圍內的(?:小型|核心)天賦(?:同時賦予|也會賦予))[：:]?\s*/i;
+
+function applyRadiusGrant(mod, nodeType) {
+  if (!/JewelRadius|AbyssModRadiusJewel/.test(mod.id) || (nodeType !== 1 && nodeType !== 2)) return;
+  const small = nodeType === 1;
+  const prefixes = {
+    s: `${small ? 'Small' : 'Notable'} Passive Skills in Radius also grant `,
+    sz: `范围内的${small ? '小型' : '核心'}天赋同时提供 `,
+    stw: `範圍內的${small ? '小型' : '核心'}天賦同時賦予 `,
+  };
+  for (const [key, prefix] of Object.entries(prefixes)) {
+    mod[key] = mod[key].map(line => prefix + line.replace(radiusGrantPrefix, ''));
+  }
 }
 
 function loadJsonIfExists(p) {
@@ -1425,8 +1445,6 @@ function enrichLiveCraftMeta(meta, client, pobDataDir) {
 
 function main() {
   const opts = parseArgs(process.argv.slice(2));
-  const client = loadClientData(opts);
-  const translateClientTemplate = buildClientTemplateTranslator(client);
   const pobDataDir = path.join(opts.pob2Dir, 'src/Data');
   if (!fs.existsSync(pobDataDir)) {
     throw new Error(`PoB2 Data dir not found at ${pobDataDir}`);
@@ -1437,6 +1455,29 @@ function main() {
   const craftMetaJsonPath = path.join(opts.dataDir, 'poe2-craft-meta.json');
   const twOverlayPath = path.join(opts.dataDir, 'poe2-i18n-zh-TW.json');
 
+  if (opts.radiusOnly) {
+    const payload = readRequiredJson(itemModsJsonPath);
+    const byId = new Map(payload.mods.map(mod => [mod.id, mod]));
+    for (const file of ['ModJewel.lua', 'ModVeiled.lua']) {
+      const parsed = new LuaParser(fs.readFileSync(path.join(pobDataDir, file), 'utf8')).parseReturnTable();
+      for (const [id, val] of Object.entries(parsed.map)) {
+        if (!isLuaTable(val) || !val.map.nodeType) continue;
+        const mod = byId.get(id);
+        if (!mod) throw new Error(`Missing radius mod ${id}, run the full sync`);
+        applyRadiusGrant(mod, val.map.nodeType);
+        const source = val.arr.filter(v => typeof v === 'string').map(stripLuaTags).filter(Boolean);
+        if (source.length !== mod.s.length || source.some((line, i) =>
+          mod.s[i].replace(radiusGrantPrefix, '') !== line.replace(radiusGrantPrefix, ''))) {
+          throw new Error(`Radius stat changed for ${id}, run the full sync`);
+        }
+      }
+    }
+    fs.writeFileSync(itemModsJsonPath, JSON.stringify(payload));
+    return;
+  }
+
+  const client = loadClientData(opts);
+  const translateClientTemplate = buildClientTemplateTranslator(client);
   const basesPayload = loadJsonIfExists(basesJsonPath);
   const originalViewerFields = Object.fromEntries(Object.entries(basesPayload.bases).map(([name, base]) =>
     [name, Object.fromEntries(['w', 'we', 'a', 'i', 'r', 'zh'].filter(key => key in base).map(key => [key, base[key]]))]));
@@ -1646,6 +1687,7 @@ function main() {
           mod[key] = mod.sz.map(line => toTraditionalZh(line));
         }
       }
+      if (pool === 'jewel' || pool === 'desecrated') applyRadiusGrant(mod, val.map.nodeType);
       modsById.set(id, mod);
       itemModsPayload.mods.push(mod);
     }

@@ -223,7 +223,7 @@ export function getAffixCapacities(state: CraftingItemState): {
   }
   const serlesBonus = state.runes.filter((r) => /Serle's Triumph/i.test(r)).length;
   const astridsBonus = state.runes.filter((r) => /Astrid's Creativity/i.test(r)).length;
-  const baseCap = state.rarity === 'MAGIC' ? 1 : 3;
+  const baseCap = state.rarity === 'MAGIC' ? 1 : state.itemClass === 'Jewel' ? 2 : 3;
   // Special +/- prefix/suffix implicits apply to Rare items (Magic items keep max 1P/1S unless 0)
   const pDelta = state.rarity === 'RARE' ? state.prefixLimitBonus : Math.min(0, state.prefixLimitBonus);
   const sDelta =
@@ -480,7 +480,8 @@ export function computePoolProbabilities(
   if (!canAddSuffix) allowedSides.delete('S');
 
   const activeTags = getActiveItemTags(state, ctx, opts.excludeUid);
-  // For desecrated boss mods (amanamu_mod / ulaman_mod / kurgal_mod), allow boss tag on weapon/accessory
+  // Only weapons/accessories need boss tags. Time-Lost bases already supply
+  // their attribute-specific radius tags, which ordinary jewels must never gain.
   if (pool === 'desecrated') {
     const desGroup = resolveDesecrationTargetGroup(state.itemClass);
     if (desGroup === 'weapon' || desGroup === 'accessory') {
@@ -491,11 +492,6 @@ export function computePoolProbabilities(
         activeTags.add('ulaman_mod');
         activeTags.add('kurgal_mod');
       }
-    }
-    if (state.itemClass === 'Jewel') {
-      activeTags.add('int_radius_jewel');
-      activeTags.add('str_radius_jewel');
-      activeTags.add('dex_radius_jewel');
     }
   }
 
