@@ -132,25 +132,27 @@ describe('poe2PassivePoints', () => {
   it('computes campaign quest point milestones and level clamping accurately', () => {
     expect(POE2_MAX_QUEST_POINTS).toBe(24);
     expect(POE2_MAX_ASCENDANCY_POINTS).toBe(8);
-    expect(POE2_CAMPAIGN_QUEST_MILESTONES).toHaveLength(10);
+    expect(POE2_CAMPAIGN_QUEST_MILESTONES).toHaveLength(7);
 
     const expectedByLevel: Array<[number, number]> = [
       [-5, 0],
       [0, 0],
       [1, 0],
       [9, 0],
-      [10, 2],
-      [11, 2],
-      [12, 4],
-      [24, 4],
-      [25, 6],
-      [28, 8],
-      [34, 10],
-      [44, 12],
-      [51, 16],
-      [61, 18],
-      [62, 22],
-      [64, 24],
+      [10, 0],
+      [12, 0],
+      [15, 0],
+      [16, 4],
+      [32, 4],
+      [33, 8],
+      [45, 8],
+      [46, 12],
+      [53, 12],
+      [54, 16],
+      [60, 16],
+      [61, 20],
+      [64, 20],
+      [65, 24],
       [90, 24],
       [100, 24],
       [120, 24],
@@ -164,12 +166,12 @@ describe('poe2PassivePoints', () => {
     expect(estimatePoe2RequiredLevel(0)).toBe(1);
     expect(estimatePoe2RequiredLevel(1)).toBe(2);
     expect(estimatePoe2RequiredLevel(8)).toBe(9);
-    // Lv.10 grants 9 level points + 2 quest points = 11 total points
+    // Lv.10 grants only the 9 level points
     expect(estimatePoe2RequiredLevel(9)).toBe(10);
-    expect(estimatePoe2RequiredLevel(11)).toBe(10);
-    expect(estimatePoe2RequiredLevel(12)).toBe(11);
-    // Lv.64 grants 63 level points + 24 quest points = 87 total points
-    expect(estimatePoe2RequiredLevel(87)).toBe(64);
+    expect(estimatePoe2RequiredLevel(11)).toBe(12);
+    expect(estimatePoe2RequiredLevel(12)).toBe(13);
+    // Lv.64 grants 63 level points + 20 quest points = 83 total points
+    expect(estimatePoe2RequiredLevel(83)).toBe(64);
     expect(estimatePoe2RequiredLevel(88)).toBe(65);
     // Endgame boundary around Lv.90 (113) vs Lv.91 (114) without Martyr, and +1 from Lv.65+ with Martyr
     expect(estimatePoe2RequiredLevel(113)).toBe(90);
@@ -180,7 +182,7 @@ describe('poe2PassivePoints', () => {
 
     expect(POE2_MARTYR_PASSIVE_POINT).toBe(1);
     expect(POE2_MARTYR_MIN_LEVEL).toBe(65);
-    expect(estimatePoe2RequiredLevel(87, 0, true)).toBe(64);
+    expect(estimatePoe2RequiredLevel(87, 0, true)).toBe(65);
     expect(estimatePoe2RequiredLevel(88, 0, true)).toBe(65);
     expect(estimatePoe2RequiredLevel(89, 0, true)).toBe(65);
     expect(estimatePoe2RequiredLevel(111, 0, true)).toBe(87);
@@ -540,10 +542,10 @@ describe('poe2PassivePoints', () => {
     expect(initial.isWeaponSet1OverCap).toBe(true);
     expect(initial.isWeaponSet2OverCap).toBe(true);
 
-    // At Lv.10 (questPoints = 2, weaponSetBudget = 2), allocating one more ws2 node shifts normalUsed +1 and reports 1 spare point on Set I
+    // At Lv.16 (questPoints = 4, weaponSetBudget = 4), allocating one more ws2 node shifts normalUsed +1 and reports 1 spare point on Set I
     const afterAlloc = computePoe2PassivePoints(
       makePoe2Build({
-        level: 10,
+        level: 16,
         allocatedNodeIds: [rangerStartId, nA, nB],
         weaponSet1NodeIds: [nC],
         weaponSet2NodeIds: [nD, allNormalNodeIds[4]!],
@@ -554,8 +556,8 @@ describe('poe2PassivePoints', () => {
     expect(afterAlloc.weaponSet1Used).toBe(1);
     expect(afterAlloc.weaponSet2Used).toBe(2);
     expect(afterAlloc.normalUsed).toBe(4);
-    expect(afterAlloc.totalBudget).toBe(11);
-    expect(afterAlloc.weaponSetBudget).toBe(2);
+    expect(afterAlloc.totalBudget).toBe(19);
+    expect(afterAlloc.weaponSetBudget).toBe(4);
     expect(afterAlloc.isNormalOverCap).toBe(false);
     expect(afterAlloc.isAnyOverCap).toBe(false);
     expect(afterAlloc.spareWeaponSet).toEqual({ set: 1, count: 1 });
@@ -563,7 +565,7 @@ describe('poe2PassivePoints', () => {
     // Refunding nB reduces sharedUsed and normalUsed by 1
     const afterRefund = computePoe2PassivePoints(
       makePoe2Build({
-        level: 10,
+        level: 16,
         allocatedNodeIds: [rangerStartId, nA],
         weaponSet1NodeIds: [nC],
         weaponSet2NodeIds: [nD, allNormalNodeIds[4]!],
@@ -754,22 +756,22 @@ describe('poe2PassivePoints', () => {
     expect(lv100Endgame.requiredLevel).toBe(100);
     expect(lv100Endgame.isNormalOverCap).toBe(false);
 
-    // Campaign Lv.64 defaults to 0 Martyr points (87 total), while explicit true grants +1 (88 total)
+    // Campaign Lv.64 defaults to 0 Martyr points (83 total), while explicit true grants +1 (84 total)
     const lv64Default = computePoe2PassivePoints(makePoe2Build({ level: 64 }), tree);
     expect(lv64Default.martyrPoints).toBe(0);
-    expect(lv64Default.totalBudget).toBe(87);
+    expect(lv64Default.totalBudget).toBe(83);
     expect(lv64Default.maxEndgameTotal).toBe(124);
 
     const lv64ExplicitOn = computePoe2PassivePoints(
       makePoe2Build({
         level: 64,
-        allocatedNodeIds: [rangerStartId, ...allNormalNodeIds.slice(0, 88)],
+        allocatedNodeIds: [rangerStartId, ...allNormalNodeIds.slice(0, 84)],
         poe2MartyrPassivePoint: true,
       }),
       tree,
     );
     expect(lv64ExplicitOn.martyrPoints).toBe(1);
-    expect(lv64ExplicitOn.totalBudget).toBe(88);
+    expect(lv64ExplicitOn.totalBudget).toBe(84);
     expect(lv64ExplicitOn.requiredLevel).toBe(64);
     expect(lv64ExplicitOn.isNormalOverCap).toBe(false);
 

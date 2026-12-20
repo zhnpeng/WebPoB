@@ -144,6 +144,7 @@ export function assembleCalcOutput(
       ? lifeRecRateEval.sources
           .filter((s) => (s.type === 'INC' || s.type === 'MORE') && typeof s.value === 'number' && Math.abs(s.value) > 1e-6)
           .map((s) => ({
+            ...s,
             source: `${s.source} (Life Recovery Rate)`,
             type: 'FLAG' as const,
             value: Math.round((s.value as number) * 10) / 10,
@@ -163,7 +164,7 @@ export function assembleCalcOutput(
     ...lifeRegenPctEval.sources
       .filter((s) => s.type === 'BASE' && typeof s.value === 'number' && Math.abs(s.value) > 1e-6)
       .map((s) => ({
-        source: s.source,
+        ...s,
         type: 'BASE' as const,
         value: `${Math.round(((life * (s.value as number)) / 100) * 10) / 10} (${s.value}% Life)`,
       })),
@@ -206,6 +207,7 @@ export function assembleCalcOutput(
     ? esRecoveryEval.sources
         .filter((s) => (s.type === 'INC' || s.type === 'MORE') && typeof s.value === 'number' && Math.abs(s.value) > 1e-6)
         .map((s) => ({
+          ...s,
           source: `${s.source} (ES Recovery Rate)`,
           type: 'FLAG' as const,
           value: Math.round((s.value as number) * 10) / 10,
@@ -257,7 +259,7 @@ export function assembleCalcOutput(
     ...esRegenPctEval.sources
       .filter((s) => s.type === 'BASE' && typeof s.value === 'number' && Math.abs(s.value) > 1e-6)
       .map((s) => ({
-        source: s.source,
+        ...s,
         type: 'BASE' as const,
         value: `${Math.round(((energyShield * (s.value as number)) / 100) * 10) / 10} (${s.value}% ES)`,
       })),
@@ -266,6 +268,7 @@ export function assembleCalcOutput(
           ...lifeRegenBaseOnlyEval.sources
             .filter((s) => s.type === 'BASE' && typeof s.value === 'number' && Math.abs(s.value) > 1e-6)
             .map((s) => ({
+              ...s,
               source: `${s.source} (Zealot's Oath)`,
               type: 'BASE' as const,
               value: zoPoe1 ? (s.value as number) : Math.floor((s.value as number) * lifeToEsConv * 100) / 100,
@@ -275,6 +278,7 @@ export function assembleCalcOutput(
             .map((s) => {
               const effPct = zoPoe1 ? (s.value as number) : Math.floor((s.value as number) * lifeToEsConv * 100) / 100;
               return {
+                ...s,
                 source: `${s.source} (Zealot's Oath)`,
                 type: 'BASE' as const,
                 value: `${Math.round(((energyShield * effPct) / 100) * 10) / 10} (${effPct}% ES)`,
@@ -308,7 +312,7 @@ export function assembleCalcOutput(
   const rechargeDelaySources = [
     ...rechargeDelayEval.sources.map((s) =>
       s.type === 'INC' || s.type === 'MORE'
-        ? { source: s.source, type: 'FLAG' as const, value: `${Number(s.value) >= 0 ? '+' : ''}${s.value}% faster start` }
+        ? { ...s, type: 'FLAG' as const, value: `${Number(s.value) >= 0 ? '+' : ''}${s.value}% faster start` }
         : s,
     ),
     ...((defence.esRechargeDelay ?? 0) === 0

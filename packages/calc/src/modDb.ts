@@ -11,7 +11,7 @@ export interface EvaluatedStat {
   incPct: number;
   moreMultiplier: number;
   total: number;
-  sources: Array<{ source: string; type: ModType; value: number | string }>;
+  sources: Array<{ source: string; type: ModType; value: number | string; nodeId?: number }>;
 }
 
 const KEYWORD_FLAG_MATCH_ALL = 0x40000000;
@@ -682,19 +682,20 @@ export class ModDB {
 
         if (mod.type === 'BASE') {
           base += effectiveVal;
-          if (includeSources) sources.push({ source: mod.source, type: 'BASE', value: effectiveVal });
         } else if (mod.type === 'INC') {
           incPct += effectiveVal;
-          if (includeSources) sources.push({ source: mod.source, type: 'INC', value: effectiveVal });
         } else if (mod.type === 'MORE') {
           bucketMore *= 1 + effectiveVal / 100;
           hasBucketMore = true;
-          if (includeSources) sources.push({ source: mod.source, type: 'MORE', value: effectiveVal });
         } else if (mod.type === 'OVERRIDE') {
           if (overrideVal === null) {
             overrideVal = effectiveVal;
           }
-          if (includeSources) sources.push({ source: mod.source, type: 'OVERRIDE', value: effectiveVal });
+        } else {
+          continue;
+        }
+        if (includeSources) {
+          sources.push({ source: mod.source, type: mod.type, value: effectiveVal, nodeId: mod.sourceNodeId });
         }
       }
       if (hasBucketMore) {

@@ -2579,6 +2579,21 @@ export function ConfigTab() {
               </label>
             )}
 
+            {isVisible('conditionBlazingCritical') && (
+              <label className="flex min-w-0 items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid="config-conditionBlazingCritical"
+                  checked={Boolean(cfg.conditionBlazingCritical)}
+                  onChange={e => updateConfig({ conditionBlazingCritical: e.target.checked })}
+                  className="accent-sky-400 shrink-0"
+                />
+                <span className="min-w-0 break-words">
+                  {uiText(locale, '炽烈绝杀', 'Blazing Critical', '燃焰暴擊')}
+                </span>
+              </label>
+            )}
+
             {isVisible('critRecently') && (
               <label className="flex min-w-0 items-center gap-2 cursor-pointer">
                 <input

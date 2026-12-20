@@ -25,16 +25,13 @@ export interface Poe2QuestMilestone {
 }
 
 export const POE2_CAMPAIGN_QUEST_MILESTONES: readonly Poe2QuestMilestone[] = [
-  { act: 1, areaLevel: 10, questPoints: 2 },
-  { act: 1, areaLevel: 12, questPoints: 4 },
-  { act: 2, areaLevel: 25, questPoints: 6 },
-  { act: 2, areaLevel: 28, questPoints: 8 },
-  { act: 3, areaLevel: 34, questPoints: 10 },
-  { act: 3, areaLevel: 44, questPoints: 12 },
-  { act: 4, areaLevel: 51, questPoints: 16 },
-  { act: 5, areaLevel: 61, questPoints: 18 },
-  { act: 5, areaLevel: 62, questPoints: 22 },
-  { act: 5, areaLevel: 64, questPoints: 24 },
+  { act: 1, areaLevel: 1, questPoints: 0 },
+  { act: 2, areaLevel: 16, questPoints: 4 },
+  { act: 3, areaLevel: 33, questPoints: 8 },
+  { act: 4, areaLevel: 46, questPoints: 12 },
+  { act: 5, areaLevel: 54, questPoints: 16 },
+  { act: 6, areaLevel: 61, questPoints: 20 },
+  { act: 7, areaLevel: 65, questPoints: 24 },
 ];
 
 export interface Poe2PassivePointSummary {
@@ -133,6 +130,7 @@ export function computePoe2PassivePoints(build: Build, tree: PassiveTreeData): P
   for (const rawId of build.tree.allocatedNodeIds ?? []) {
     const id = resolveCanonicalPassiveNodeId(tree, rawId);
     const node = tree.nodes[id];
+    if (node?.stringId?.startsWith('QuestFlagRewardPassive') && !node.adjacent.length) continue;
     if (!node || id === startNodeId || node.kind === 'start' || node.isClassOptionShadow) {
       continue;
     }

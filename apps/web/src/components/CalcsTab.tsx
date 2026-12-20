@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Crosshair,
   GitCompare,
   ShieldCheck,
   TrendingUp,
@@ -74,7 +75,7 @@ const DAMAGE_COMPOSITION_ORDER: DamageType[] = [
 
 export function CalcsTab() {
   const { epoch, current: currentEpoch } = useCalculationEpoch();
-  const { locale, build, calc, calcReady, dataLoading, treeRevision, setActiveTab } = useWebPobStore();
+  const { locale, build, calc, calcReady, dataLoading, treeRevision, setActiveTab, focusPassiveNode } = useWebPobStore();
   const ready = calcReady && !dataLoading;
   const inspect = useBuildInspector();
   const { offence, defence } = calc;
@@ -1128,9 +1129,24 @@ export function CalcsTab() {
                 data-testid="breakdown-source-item"
                 className="flex items-start justify-between gap-2 rounded bg-[#0c0e15] px-2.5 py-1.5 border border-[#1f2436] min-w-0"
               >
-                <span className="text-zinc-200 break-words min-w-0 leading-snug">
-                  {localizeBreakdownSource(src.source, locale, build.game, sourceLabelContext)}
-                </span>
+                {src.nodeId != null ? (
+                  <button
+                    type="button"
+                    data-testid={'calcs-source-jump-' + src.nodeId}
+                    title={uiText(locale, '点击定位至天赋树', 'Jump to passive node', '點擊定位至天賦樹')}
+                    onClick={() => focusPassiveNode(src.nodeId!)}
+                    className="flex min-w-0 items-start gap-1 text-left leading-snug text-sky-200 hover:text-amber-200 hover:underline"
+                  >
+                    <Crosshair aria-hidden="true" className="mt-0.5 h-3 w-3 shrink-0" />
+                    <span className="min-w-0 break-words">
+                      {localizeBreakdownSource(src.source, locale, build.game, sourceLabelContext)}
+                    </span>
+                  </button>
+                ) : (
+                  <span className="text-zinc-200 break-words min-w-0 leading-snug">
+                    {localizeBreakdownSource(src.source, locale, build.game, sourceLabelContext)}
+                  </span>
+                )}
                 <span className="font-mono shrink-0 flex items-center gap-1.5 pt-0.5">
                   <span
                     className={`text-[10px] px-1.5 py-0.5 rounded font-sans font-semibold ${modTypeBadgeClass(src.type)}`}

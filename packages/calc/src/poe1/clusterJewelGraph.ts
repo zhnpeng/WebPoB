@@ -527,6 +527,8 @@ export function evaluateAllocatedClusterJewels(
     const reachable = coords ? reachableClusterPositions(meta, coords.largeSocketIndex, coords.mediumSocketIndex, allocated) : new Set<number>();
     const matchedNodes = coords ? (nodesBySubgraph.get(coords.key) ?? []).filter(n => reachable.has(n.nodeIndex)) : [];
 
+    const notableIds: number[] = [];
+    const smallIds: number[] = [];
     let grantedNotableNames: string[];
     let grantedSmallCount: number;
 
@@ -551,25 +553,29 @@ export function evaluateAllocatedClusterJewels(
       const smallIndexSet = new Set<number>(layout.smallIndices);
 
       // Deduplicate node indices and strip sub-socket indices / blank mastery 12
-      const uniqueNonSocketIndices = new Set<number>();
+      const uniqueNonSocketIndices = new Map<number, number>();
       for (const n of matchedNodes) {
         if (n.nodeIndex >= 12) continue;
         if (socketIndexSet.has(n.nodeIndex)) continue;
-        uniqueNonSocketIndices.add(n.nodeIndex);
+        uniqueNonSocketIndices.set(n.nodeIndex, n.nodeId);
       }
 
       grantedNotableNames = [];
-      grantedSmallCount = 0;
-      for (const idx of [...uniqueNonSocketIndices].sort((a, b) => a - b)) {
+      for (const [idx, id] of [...uniqueNonSocketIndices].sort(([a], [b]) => a - b)) {
         const notableName = notableIndexToName.get(idx);
-        if (notableName) grantedNotableNames.push(notableName);
-        else if (smallIndexSet.has(idx)) grantedSmallCount++;
+        if (notableName) {
+          grantedNotableNames.push(notableName);
+          notableIds.push(id);
+        } else if (smallIndexSet.has(idx)) {
+          smallIds.push(id);
+        }
       }
-      grantedSmallCount = Math.min(maxSmallCount, grantedSmallCount);
+      grantedSmallCount = Math.min(maxSmallCount, smallIds.length);
     }
 
     const jewelMods: Mod[] = [];
-    for (const notableName of grantedNotableNames) {
+    for (const [index, notableName] of grantedNotableNames.entries()) {
+      const start = jewelMods.length;
       const def = getClusterNotableFn(notableName);
       if (def) {
         const notableSrc = `Cluster Notable (${nodeId}): ${def.en}`;
@@ -879,11 +885,15 @@ export function evaluateAllocatedClusterJewels(
         const notableSrc = `Cluster Notable (${nodeId}): Rapid Infusion`;
         jewelMods.push(mkMod('InfusionEffect', 'INC', 50, notableSrc));
       }
+      for (let m = start; m < jewelMods.length; m++) {
+        jewelMods[m] = { ...jewelMods[m]!, sourceNodeId: notableIds[index] ?? nodeId };
+      }
     }
     if (grantedSmallCount > 0 && scaledSmallGrants.length > 0) {
       for (let s = 0; s < grantedSmallCount; s++) {
         jewelMods.push(
-          ...parseModLines(scaledSmallGrants, `Cluster Small (${nodeId}): ${jewel.name}`),
+          ...parseModLines(scaledSmallGrants, `Cluster Small (${nodeId}): ${jewel.name}`)
+            .map(mod => ({ ...mod, sourceNodeId: smallIds[s] ?? nodeId })),
         );
       }
     }

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { reconcileCharacterImportSkills } from '@webpob/codec';
-import { getWeaponSetForSlot, hasThirdWeaponSetState, hasSpecAllocationOrder, reconcileSpecAllocationOrder, type PassiveTreeData } from '@webpob/core';
+import { getWeaponSetForSlot, getWeaponSlotsForSet, isOffHandWeaponSlot, hasThirdWeaponSetState, hasSpecAllocationOrder, reconcileSpecAllocationOrder, type PassiveTreeData } from '@webpob/core';
 import {
   buildPoe2StarterCandidates,
   getPoe2ClassesForTree,
@@ -116,6 +116,21 @@ if (import.meta.env.VITE_DATA_CDN_BASE && import.meta.env.MODE !== 'test') {
   configureDataCdnBase(import.meta.env.VITE_DATA_CDN_BASE);
 }
 
+// Compare against the main skill's weapon set. Only the active item set
+// participates, since an item can occupy a different hand in another loadout.
+export function weaponComparisonSlot(build: Build, slot: EquipmentSlotId): EquipmentSlotId {
+  if (build.game !== 'poe2' || !getWeaponSetForSlot(slot)) return slot;
+  const group = build.skills.find(g => g.id === build.mainSkillGroupId) ?? build.skills.find(g => g.enabled);
+  const allowed = group?.weaponSets;
+  const set = getWeaponSetForSlot(group?.slot) ??
+    (allowed?.length && !allowed.includes(build.activeWeaponSet) ? allowed[0]! : build.activeWeaponSet);
+  const { main, off } = getWeaponSlotsForSet(set);
+  const itemId = build.equipped[slot];
+  if (itemId && itemId === build.equipped[off]) return off;
+  if (itemId && itemId === build.equipped[main]) return main;
+  return isOffHandWeaponSlot(slot) ? off : main;
+}
+
 export type ActiveTab = 'overview' | 'compare' | 'tree' | 'skills' | 'items' | 'craft' | 'calcs' | 'config' | 'import' | 'notes';
 export type { TreePaintMode };
 
@@ -151,6 +166,8 @@ interface WebPobState {
   resetExperiments: () => void;
   locale: Locale;
   activeTab: ActiveTab;
+  pendingFocusNodeId: number | null;
+  focusPassiveNode: (nodeId: number) => void;
   craftHandoff: CraftBenchHandoff | null;
   treePaintMode: TreePaintMode;
   treeFocusMode: boolean;
@@ -1314,6 +1331,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
   return {
     locale: initial.locale,
     activeTab: 'tree',
+    pendingFocusNodeId: null,
+    focusPassiveNode: (nodeId) => set({ activeTab: 'tree', pendingFocusNodeId: nodeId }),
     craftHandoff: null,
     treePaintMode: 'shared',
     treeFocusMode: false,
@@ -1972,6 +1991,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     setActiveTab: (activeTab) =>
       set((state) => ({
         activeTab,
+        pendingFocusNodeId: null,
         ...(activeTab !== 'tree' && state.treeFocusMode ? { treeFocusMode: false } : {}),
       })),
     openCraftingBench: (slot, item = null) => {

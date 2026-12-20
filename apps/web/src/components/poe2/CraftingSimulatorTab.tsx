@@ -27,7 +27,10 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import type { EquipmentSlotId, Locale } from '@webpob/core';
+import {
+  getWeaponSetForSlot, getWeaponSlotsForSet, hasThirdWeaponSetState, isOffHandWeaponSlot,
+  POE2_WEAPON_SET_3_SLOTS, type Build, type CalcOutput, type EquipmentSlotId, type Item, type Locale,
+} from '@webpob/core';
 import {
   evaluateModSpawnTag,
   modBelongsToPool,
@@ -67,7 +70,7 @@ import {
   type SolvedCraftRoute,
 } from '@webpob/craft';
 import { getSlotLabel, localizeStatLine, toTraditionalZh, t, uiText } from '@webpob/i18n';
-import { useWebPobStore } from '../../store/useWebPobStore';
+import { useWebPobStore, weaponComparisonSlot } from '../../store/useWebPobStore';
 import { calculateBatchInWorker, calculateBuildInWorker } from '../../workers/calcWorkerClient';
 import {
   formatCraftText,
@@ -95,6 +98,9 @@ import { CraftMaterialIcon } from './CraftMaterialIcon';
 const CRAFTABLE_SLOTS: EquipmentSlotId[] = [
   'Weapon 1',
   'Weapon 2',
+  'Weapon 1 Swap',
+  'Weapon 2 Swap',
+  ...POE2_WEAPON_SET_3_SLOTS,
   'Helmet',
   'Body Armour',
   'Gloves',
@@ -270,6 +276,17 @@ function formatSignedNum(val: number, decimals = 0): string {
   return rounded.toLocaleString();
 }
 
+export function craftPreviewBuild(build: Build, slot: EquipmentSlotId, item: Item): Build {
+  // A preview must never edit the same item's other equipped copies.
+  let id = '__craft_preview__';
+  while (build.items[id]) id += '_';
+  return {
+    ...build,
+    items: { ...build.items, [id]: { ...item, slotType: slot, id } },
+    equipped: { ...build.equipped, [slot]: id },
+  };
+}
+
 export function CraftingSimulatorTab() {
   const {
     locale,
@@ -283,7 +300,14 @@ export function CraftingSimulatorTab() {
   const [ctx, setCtx] = useState<CraftDataContext | null>(() => buildCraftDataContext());
   const [loadingData, setLoadingData] = useState<boolean>(!ctx);
 
-  const [targetSlot, setTargetSlot] = useState<EquipmentSlotId>('Weapon 1');
+  const [targetSlot, setTargetSlot] = useState<EquipmentSlotId>(() =>
+    craftHandoff?.slot ?? weaponComparisonSlot(build, getWeaponSlotsForSet(build.activeWeaponSet).main));
+  const craftableSlots = CRAFTABLE_SLOTS.filter(slot => getWeaponSetForSlot(slot) !== 3 || hasThirdWeaponSetState(build));
+  const inferSlot = useCallback((slot: EquipmentSlotId) => {
+    if (!getWeaponSetForSlot(slot)) return slot;
+    const set = getWeaponSetForSlot(targetSlot) ?? build.activeWeaponSet;
+    return getWeaponSlotsForSet(set)[isOffHandWeaponSlot(slot) ? 'off' : 'main'];
+  }, [targetSlot, build.activeWeaponSet]);
   const [baseCategory, setBaseCategory] = useState<BaseCategoryFilter>('slot');
   const [baseSearch, setBaseSearch] = useState('');
   const [baseDropdownOpen, setBaseDropdownOpen] = useState(false);
@@ -547,8 +571,8 @@ export function CraftingSimulatorTab() {
       if (itemClass && itemClass !== 'Jewel' && !slotMatchesItemClass(targetSlot, itemClass)) {
         const inferred = CRAFTABLE_SLOTS.find((s) => slotMatchesItemClass(s, itemClass));
         if (inferred) {
-          nextSlot = inferred;
-          setTargetSlot(inferred);
+          nextSlot = inferSlot(inferred);
+          setTargetSlot(nextSlot);
         }
       }
       const fresh = createBlankCraftingItem(enName, ctx, {
@@ -566,7 +590,7 @@ export function CraftingSimulatorTab() {
         zhTw: `新建物等 ${fresh.itemLevel} 基底：${formatBaseDisplayName(enName, 'zh-TW')}（普通）。`,
       });
     },
-    [ctx, targetSlot, itemLevelInput, commitNextState],
+    [ctx, targetSlot, itemLevelInput, commitNextState, inferSlot],
   );
 
   const handleStartNewBase = useCallback(
@@ -632,6 +656,12 @@ export function CraftingSimulatorTab() {
     });
   }, [craftState, targetSlot, isSlotCompatible]);
 
+  const comparison = useMemo(() => {
+    const activeWeaponSet = getWeaponSetForSlot(targetSlot) ?? build.activeWeaponSet;
+    const baseline = activeWeaponSet === build.activeWeaponSet ? build : { ...build, activeWeaponSet };
+    return { baseline, slot: weaponComparisonSlot(baseline, targetSlot) };
+  }, [build, targetSlot]);
+
   // Live Character Build Delta via `@webpob/calc` Web Worker
   useEffect(() => {
     if (!exportedCoreItem || !craftState || craftState.destroyed || craftState.itemClass === 'Jewel' || !isSlotCompatible) {
@@ -640,22 +670,21 @@ export function CraftingSimulatorTab() {
     }
     let cancelled = false;
     const resolved = resolveItemEffectiveStats(exportedCoreItem, 'poe2');
-    const simBuild = {
-      ...build,
-      items: { ...build.items, [exportedCoreItem.id]: exportedCoreItem },
-      equipped: { ...build.equipped, [targetSlot]: exportedCoreItem.id },
-    };
-    void calculateBuildInWorker(simBuild, locale)
-      .then((nextCalc) => {
+    const simBuild = craftPreviewBuild(comparison.baseline, comparison.slot, exportedCoreItem);
+    setBuildDelta(null);
+    void Promise.all([
+      comparison.baseline === build ? calc : calculateBuildInWorker(comparison.baseline, locale),
+      calculateBuildInWorker(simBuild, locale),
+    ]).then(([baseCalc, nextCalc]) => {
         if (cancelled) return;
-        const baseDps = calc.offence.fullDps ?? calc.offence.totalDps;
+        const baseDps = baseCalc.offence.fullDps ?? baseCalc.offence.totalDps;
         const simDps = nextCalc.offence.fullDps ?? nextCalc.offence.totalDps;
         const dpsDelta = simDps - baseDps;
         const dpsDeltaPct = baseDps > 0 ? (dpsDelta / baseDps) * 100 : 0;
-        const ehpDelta = nextCalc.defence.effectiveHitPool - calc.defence.effectiveHitPool;
+        const ehpDelta = nextCalc.defence.effectiveHitPool - baseCalc.defence.effectiveHitPool;
         const ehpDeltaPct =
-          calc.defence.effectiveHitPool > 0
-            ? (ehpDelta / calc.defence.effectiveHitPool) * 100
+          baseCalc.defence.effectiveHitPool > 0
+            ? (ehpDelta / baseCalc.defence.effectiveHitPool) * 100
             : 0;
         setBuildDelta({
           resolved,
@@ -663,10 +692,10 @@ export function CraftingSimulatorTab() {
           dpsDeltaPct,
           ehpDelta,
           ehpDeltaPct,
-          lifeDelta: nextCalc.defence.life - calc.defence.life,
-          esDelta: nextCalc.defence.energyShield - calc.defence.energyShield,
-          manaDelta: nextCalc.defence.mana - calc.defence.mana,
-          spiritDelta: (nextCalc.defence.spirit ?? 0) - (calc.defence.spirit ?? 0),
+          lifeDelta: nextCalc.defence.life - baseCalc.defence.life,
+          esDelta: nextCalc.defence.energyShield - baseCalc.defence.energyShield,
+          manaDelta: nextCalc.defence.mana - baseCalc.defence.mana,
+          spiritDelta: (nextCalc.defence.spirit ?? 0) - (baseCalc.defence.spirit ?? 0),
         });
       })
       .catch(() => {
@@ -675,7 +704,7 @@ export function CraftingSimulatorTab() {
     return () => {
       cancelled = true;
     };
-  }, [exportedCoreItem, craftState, build, targetSlot, calc, locale]);
+  }, [exportedCoreItem, craftState, build, comparison, calc, locale, isSlotCompatible]);
 
   // Batch DPS/EHP evaluation for all 3 Well of Souls Desecration Reveal choices!
   useEffect(() => {
@@ -695,17 +724,16 @@ export function CraftingSimulatorTab() {
       const candidateCore = exportCraftingItemToCore({ ...candidateState, slotType: targetSlot });
       return {
         key: String(idx),
-        build: {
-          ...build,
-          items: { ...build.items, [candidateCore.id]: candidateCore },
-          equipped: { ...build.equipped, [targetSlot]: candidateCore.id },
-        },
+        build: craftPreviewBuild(comparison.baseline, comparison.slot, candidateCore),
       };
     });
+    setRevealDeltas({});
+    batch.push({ key: 'baseline', build: comparison.baseline });
     void calculateBatchInWorker(batch, locale)
       .then((outputs) => {
         if (cancelled) return;
-        const baseDps = calc.offence.fullDps ?? calc.offence.totalDps;
+        const baseCalc = outputs.baseline!;
+        const baseDps = baseCalc.offence.fullDps ?? baseCalc.offence.totalDps;
         const nextMap: Record<number, RevealChoiceDelta> = {};
         choices.forEach((_, idx) => {
           const out = outputs[String(idx)];
@@ -715,7 +743,7 @@ export function CraftingSimulatorTab() {
           nextMap[idx] = {
             dpsDelta,
             dpsDeltaPct: baseDps > 0 ? (dpsDelta / baseDps) * 100 : 0,
-            ehpDelta: out.defence.effectiveHitPool - calc.defence.effectiveHitPool,
+            ehpDelta: out.defence.effectiveHitPool - baseCalc.defence.effectiveHitPool,
           };
         });
         setRevealDeltas(nextMap);
@@ -726,7 +754,7 @@ export function CraftingSimulatorTab() {
     return () => {
       cancelled = true;
     };
-  }, [craftState, isSlotCompatible, build, targetSlot, calc, locale]);
+  }, [craftState, isSlotCompatible, comparison, targetSlot, locale]);
 
   // Live Candidate Pool & Probability Report
   const poolReport = useMemo(() => {
@@ -786,7 +814,7 @@ export function CraftingSimulatorTab() {
     });
   }, [ctx, craftState, poolViewMode, poolSideFilter, poolMinLevel, activeOmenIds]);
 
-  const visiblePoolGroups = useMemo(() => {
+  const filteredPoolGroups = useMemo(() => {
     if (!poolReport) return [];
     const merged = [
       ...(poolSideFilter !== 'S' ? poolReport.prefixGroups : []),
@@ -805,6 +833,49 @@ export function CraftingSimulatorTab() {
       });
     });
   }, [poolReport, poolSideFilter, poolSearch, locale]);
+
+  // Rank the best available tier at its midpoint roll, relative to the
+  // current draft. Keep the default probability order until a stat is chosen.
+  const [sortStat, setSortStat] = useState('');
+  const [poolDeltas, setPoolDeltas] = useState<Record<string, number>>({});
+  useEffect(() => {
+    setPoolDeltas({});
+    if (!sortStat || !exportedCoreItem || !craftState || !isSlotCompatible || craftState.itemClass === 'Jewel') return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      const stat = (out: CalcOutput) => sortStat === 'life' ? out.defence.life :
+        sortStat === 'ehp' ? out.defence.effectiveHitPool : out.offence.fullDps ?? out.offence.totalDps;
+      const preview = (item: Item) => craftPreviewBuild(comparison.baseline, comparison.slot, item);
+      try {
+        const base = stat(await calculateBuildInWorker(preview(exportedCoreItem), locale));
+        const deltas: Record<string, number> = {};
+        for (let i = 0; !cancelled && i < filteredPoolGroups.length; i += 12) {
+          const batch = filteredPoolGroups.slice(i, i + 12).map(group => {
+            const { mod, tierRank } = group.tiers[0]!;
+            const affix = instantiateRolledMod(mod, group.side, () => 0.5, {
+              tierRank, isDesecrated: mod.p === 'desecrated',
+            });
+            const draft = exportCraftingItemToCore({
+              ...craftState, slotType: comparison.slot,
+              prefixes: group.side === 'P' ? [...craftState.prefixes, affix] : craftState.prefixes,
+              suffixes: group.side === 'S' ? [...craftState.suffixes, affix] : craftState.suffixes,
+            });
+            return { key: group.side + ':' + group.group, build: preview(draft) };
+          });
+          const results = await calculateBatchInWorker(batch, locale);
+          for (const [key, result] of Object.entries(results)) deltas[key] = stat(result) - base;
+        }
+        if (!cancelled) setPoolDeltas(deltas);
+      } catch {
+        if (!cancelled) setPoolDeltas({});
+      }
+    }, 150);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [sortStat, exportedCoreItem, craftState, isSlotCompatible, comparison, filteredPoolGroups, locale]);
+  const visiblePoolGroups = useMemo(() => {
+    const score = (g: typeof filteredPoolGroups[number]) => poolDeltas[g.side + ':' + g.group] ?? 0;
+    return sortStat ? [...filteredPoolGroups].sort((a, b) => score(b) - score(a)) : filteredPoolGroups;
+  }, [filteredPoolGroups, poolDeltas, sortStat]);
 
   // Compatible Essences for the current item (uses PoE 2 1.0 itemClass/subType/tag normalization)
   const filteredEssences = useMemo(() => {
@@ -975,7 +1046,9 @@ export function CraftingSimulatorTab() {
     const imported = importCoreItemToCrafting(parsed, ctx);
     setSelectedBaseName(imported.baseName);
     setItemLevelInput(imported.itemLevel);
-    if (parsed.slotType !== 'Any') setTargetSlot(parsed.slotType);
+    if (parsed.slotType !== 'Any' && !slotMatchesItemClass(targetSlot, imported.itemClass)) {
+      setTargetSlot(inferSlot(parsed.slotType));
+    }
     commitNextState(imported, {
       en: `Imported pasted item: ${imported.baseName}`,
       zh: `成功粘贴导入装备：${formatBaseDisplayName(imported.baseName, 'zh-CN')}`,
@@ -987,7 +1060,7 @@ export function CraftingSimulatorTab() {
       ok: true,
       text: uiText(locale, '已成功解析游戏内装备并载入做装台！', 'Imported pasted item into Crafting Bench!', '已成功解析遊戲內裝備並載入做裝台！'),
     });
-  }, [ctx, pasteText, locale, commitNextState]);
+  }, [ctx, pasteText, locale, commitNextState, targetSlot, inferSlot]);
 
   const buildGuidedStartingBase = useCallback(
     (goal: CraftRouteGoal, route: SolvedCraftRoute): CraftingItemState | null => {
@@ -1304,7 +1377,7 @@ export function CraftingSimulatorTab() {
               }}
               className="pob-input flex-1 min-w-0 rounded px-2 py-1 text-xs"
             >
-              {CRAFTABLE_SLOTS.map((s) => (
+              {craftableSlots.map((s) => (
                 <option key={s} value={s}>
                   {getSlotLabel(locale, s)}
                 </option>
@@ -2831,6 +2904,19 @@ export function CraftingSimulatorTab() {
               </div>
             </div>
 
+            <label className="flex min-w-0 items-center gap-2 text-[11px] text-zinc-300">
+              {uiText(locale, '按最高阶中值排序', 'Sort by top-tier midpoint', '按最高階中值排序')}
+              <select
+                data-testid="craft-pool-sort"
+                className="pob-input min-w-0 flex-1 rounded px-2 py-1 text-xs"
+                value={sortStat} onChange={e => setSortStat(e.target.value)}
+              >
+                <option value="">{uiText(locale, '默认', 'Default', '預設')}</option>
+                <option value="life">{uiText(locale, '生命', 'Life', '生命')}</option>
+                <option value="dps">DPS</option>
+                <option value="ehp">{uiText(locale, '有效生命', 'EHP', '有效生命')}</option>
+              </select>
+            </label>
             {/* Prefix / Suffix Group Count Summary */}
             {poolReport && (
               <div className="rounded bg-[#111520] border border-[#22283a] px-2.5 py-1.5 flex items-center justify-between text-[11px]">
@@ -2874,6 +2960,11 @@ export function CraftingSimulatorTab() {
                       >
                         <div className="min-w-0 flex-1 space-y-0.5">
                           <div className="flex flex-wrap items-center gap-1.5">
+                            {sortStat && poolDeltas[key] != null && (
+                              <span className="font-mono text-xs text-emerald-300">
+                                {poolDeltas[key] > 0 ? '+' : ''}{Math.round(poolDeltas[key])}
+                              </span>
+                            )}
                             {expanded ? (
                               <ChevronDown className="w-3 h-3 text-zinc-400 shrink-0" />
                             ) : (

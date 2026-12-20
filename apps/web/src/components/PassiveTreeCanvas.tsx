@@ -383,6 +383,7 @@ export function PassiveTreeCanvas() {
     treeRevision,
     treePaintMode,
     treeFocusMode,
+    pendingFocusNodeId,
     showAllocationOrder,
     toggleAllocationOrder,
     toggleTreeFocusMode,
@@ -1675,6 +1676,16 @@ export function PassiveTreeCanvas() {
     () => new Set(matchedSearchList.map((n) => n.id)),
     [matchedSearchList],
   );
+
+  // Apply a Calcs jump after initial framing and cluster layout are ready.
+  useEffect(() => {
+    if (pendingFocusNodeId == null || dataLoading) return;
+    if (clusterNodeById.has(pendingFocusNodeId) || tree.nodes[pendingFocusNodeId]) {
+      panToNode(pendingFocusNodeId);
+      if (window.innerWidth < 768) setMobileInspectedNodeId(pendingFocusNodeId);
+    }
+    useWebPobStore.setState({ pendingFocusNodeId: null });
+  }, [pendingFocusNodeId, dataLoading, clusterNodeById, tree, panToNode]);
 
   const jumpToNodeId = useCallback(
     (nodeId: number) => {

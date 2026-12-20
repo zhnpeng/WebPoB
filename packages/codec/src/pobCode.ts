@@ -77,30 +77,24 @@ const ITEM_HEADER_OR_META_LINE_RE =
 const STRUCTURED_ITEM_HEADER_RE =
   /^(?:Rarity|Item Class|稀缺度|稀有度|物品类别|物品種類)\s*[:：]|^Implicits\s*:|^-{4,}$/i;
 
-const itemVariantAltsMap = new WeakMap<Item, number[]>();
+const ALT_VARIANT_SUFFIXES = ['', ' Two', ' Three', ' Four', ' Five'];
+const ALT_VARIANT_PATTERN = /^Selected Alt Variant\s*(Two|Three|Four|Five|[2-5])?\s*[:：]\s*(\d+)$/i;
 
-function getItemAltVariants(item: Item): number[] {
-  const fromMap = itemVariantAltsMap.get(item);
-  if (fromMap && fromMap.length > 0) return fromMap;
-  if (!item.rawText) return [];
-  const slots: Array<number | undefined> = [];
-  const labelToIdx: Record<string, number> = {
-    '': 0,
-    two: 1,
-    three: 2,
-    four: 3,
-    five: 4,
-  };
-  for (const rawLine of item.rawText.split(/\r?\n/)) {
-    const m = rawLine.trim().match(/^Selected Alt Variant(?:\s+(Two|Three|Four|Five))?\s*[:：]\s*(\d+)$/i);
-    if (!m) continue;
-    const idx = labelToIdx[(m[1] ?? '').toLowerCase()] ?? 0;
-    const val = Number(m[2]);
-    if (Number.isFinite(val) && val > 0) {
-      slots[idx] = val;
-    }
+function getItemAltVariants(text: string, attrs: Record<string, string> = {}): number[] {
+  const slots: number[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const match = line.trim().match(ALT_VARIANT_PATTERN);
+    if (!match) continue;
+    const label = match[1]?.toLowerCase() ?? '';
+    const index = Number(label) ? Number(label) - 1 : ALT_VARIANT_SUFFIXES.findIndex(s => s.trim().toLowerCase() === label);
+    if (Number(match[2]) > 0) slots[index] = Number(match[2]);
   }
-  return slots.filter((v): v is number => v !== undefined);
+  // An explicit XML selection overrides the corresponding raw header only.
+  ALT_VARIANT_SUFFIXES.forEach((_, i) => {
+    const value = Number(attrs['variantAlt' + (i ? i + 1 : '')]);
+    if (Number.isSafeInteger(value) && value > 0) slots[i] = value;
+  });
+  return slots;
 }
 
 function extractCanonicalModSourceTags(line: string): string {
@@ -156,7 +150,7 @@ export function recoverItemModSourceTagQueues(item: Item, game: GameId): Map<str
     return poe2.toLowerCase().replace(/\s+/g, ' ').trim();
   };
   const rawLines = item.rawText.split(/\r?\n/);
-  const options = { variant: item.variant ?? item.selectedVariant };
+  const options = { variant: item.variant ?? item.selectedVariant, variantAlts: item.variantAlts };
   const hasStructuredHeader = rawLines.some((l) => STRUCTURED_ITEM_HEADER_RE.test(l.trim()));
   const parsed = hasStructuredHeader ? parseItemText(item.rawText, item.id, game, options) : null;
   const parsedKeys = parsed ? [...parsed.implicits, ...parsed.explicits].map(keyFor) : [];
@@ -968,13 +962,19 @@ export function buildToPobXml(build: Build): string {
     const numId = index + 1;
     const itemVariant = item.variant ?? item.selectedVariant;
     const variantAttr = itemVariant !== undefined ? ` variant="${itemVariant}"` : '';
-    const altAttrNames = ['variantAlt', 'variantAlt2', 'variantAlt3', 'variantAlt4', 'variantAlt5'] as const;
-    const altAttrs = getItemAltVariants(item)
-      .slice(0, altAttrNames.length)
-      .map((val, i) => ` ${altAttrNames[i]}="${val}"`)
-      .join('');
+    const selections = item.variantAlts ?? getItemAltVariants(item.rawText ?? '');
+    const headers: string[] = [];
+    let altAttrs = '';
+    selections.slice(0, ALT_VARIANT_SUFFIXES.length).forEach((value, i) => {
+      if (!Number.isSafeInteger(value) || value <= 0) return;
+      altAttrs += ' variantAlt' + (i ? i + 1 : '') + '="' + value + '"';
+      headers.push('Selected Alt Variant' + ALT_VARIANT_SUFFIXES[i] + ': ' + value);
+    });
+    if (item.league) headers.push('League: ' + item.league.replace(/[\r\n]+/g, ' '));
     const itemText = formatItemWithSourceTags(item, build.game);
-    const body = escapeXml(itemText);
+    const body = escapeXml(headers.length ? itemText
+      .split('\n').filter(line => !ALT_VARIANT_PATTERN.test(line) && !/^League:/i.test(line)).join('\n')
+      .replace(/^Implicits:/m, () => headers.join('\n') + '\nImplicits:') : itemText);
     lines.push(`    <Item id="${numId}"${variantAttr}${altAttrs}>\n${body}\n    </Item>`);
   });
   itemSetsToWrite.forEach((setSpec, idx) => {
@@ -1119,6 +1119,14 @@ export function buildToPobXml(build: Build): string {
   setNum(poe2 ? 'overrideEnduranceCharges' : 'enduranceCharges', cfg.enduranceCharges);
   setBool('buffOnslaught', cfg.onslaught);
   if (poe2) {
+    if (cfg.configBossFaceBroken !== undefined) {
+      CANONICAL_CONFIG_KEYS.add('configBossFaceBroken');
+      setNum('configBossFaceBroken', cfg.configBossFaceBroken);
+    }
+    if (cfg.conditionBlazingCritical !== undefined) {
+      CANONICAL_CONFIG_KEYS.add('conditionBlazingCritical');
+      setBool('conditionBlazingCritical', cfg.conditionBlazingCritical);
+    }
     const stationary = cfg.adhesiveGrenadesStationary ?? Number(cfg.rawInputs?.adhesiveGrenadesStationary ?? 0);
     if (Number.isFinite(stationary)) setNum('adhesiveGrenadesStationary', Math.max(0, stationary));
     const decay = cfg.decayInflictedPerSecond ?? Number(cfg.rawInputs?.decayInflictedPerSecond ?? 0);
@@ -1601,15 +1609,7 @@ export function xmlToBuild(xml: string): Build {
     const body = unescapeXml(itemMatch[2] ?? '').trim();
     const itemId = `imp_item_${numId}`;
     const variantNum = attrs.variant !== undefined ? Number(attrs.variant) : undefined;
-    const variantAlts = [
-      attrs.variantAlt,
-      attrs.variantAlt2,
-      attrs.variantAlt3,
-      attrs.variantAlt4,
-      attrs.variantAlt5,
-    ]
-      .map((v) => (v !== undefined ? Number(v) : NaN))
-      .filter((n) => Number.isFinite(n) && n > 0);
+    const variantAlts = getItemAltVariants(body, attrs);
     const itemOptions: ParseItemOptions | undefined =
       (variantNum !== undefined && Number.isFinite(variantNum)) || variantAlts.length > 0
         ? {
@@ -1617,11 +1617,14 @@ export function xmlToBuild(xml: string): Build {
             ...(variantAlts.length > 0 ? { variantAlts } : {}),
           }
         : undefined;
-    const parsed = parseItemText(body, itemId, game, itemOptions);
+    // Accept numeric suffixes as well as PoB's "Two" through "Five".
+    const normalizedBody = body.replace(/^(Selected Alt Variant)\s*([2-5])(?=\s*[:：])/gim,
+      (_, prefix, n) => prefix + ALT_VARIANT_SUFFIXES[Number(n) - 1]);
+    const parsed = parseItemText(normalizedBody, itemId, game, itemOptions);
     if (parsed) {
-      if (variantAlts.length > 0) {
-        itemVariantAltsMap.set(parsed, variantAlts);
-      }
+      if (variantAlts.length) parsed.variantAlts = variantAlts;
+      const league = attrs.league ?? body.match(/^League\s*[:：]\s*([^\r\n]+)/im)?.[1]?.trim();
+      if (league) parsed.league = league;
       items[itemId] = parsed;
       numIdToItemId.set(numId, itemId);
     }
@@ -2691,6 +2694,12 @@ export function xmlToBuild(xml: string): Build {
       if (attrs.string === 'None' || attrs.string === 'Alira' || attrs.string === 'Kraityn' || attrs.string === 'Oak') {
         banditFromConfig = attrs.string;
       }
+    }
+    if (game === 'poe2' && key === 'configBossFaceBroken' && Number.isFinite(Number(attrs.number))) {
+      config.configBossFaceBroken = Number(attrs.number);
+    }
+    if (game === 'poe2' && key === 'conditionBlazingCritical' && attrs.boolean !== undefined) {
+      config.conditionBlazingCritical = attrs.boolean === 'true';
     }
     if (key === 'reservedNightguard' && attrs.number !== undefined && Number.isFinite(Number(attrs.number))) {
       config.reservedNightguard = Math.max(0, Number(attrs.number));

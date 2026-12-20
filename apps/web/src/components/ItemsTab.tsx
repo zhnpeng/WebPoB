@@ -37,7 +37,7 @@ import {
 } from '@webpob/calc';
 import { resolveItemEffectiveStats } from '@webpob/calc/localItem';
 import { getSlotLabel, localizeStatLine, t, toTraditionalZh, uiText } from '@webpob/i18n';
-import { useWebPobStore } from '../store/useWebPobStore';
+import { useWebPobStore, weaponComparisonSlot } from '../store/useWebPobStore';
 import { formatItemSetTitle } from '../utils/buildDisplayLabels';
 import {
   buildItemTradeSearchUrl,
@@ -217,7 +217,14 @@ export function ItemsTab() {
   } = useWebPobStore();
   const [pasteText, setPasteText] = useState('');
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [selectedSlot, setSelectedSlot] = useState<EquipmentSlotId>('Weapon 1');
+  const [selectedSlot, setSelectedSlot] = useState<EquipmentSlotId>(() =>
+    build.game === 'poe2' ? getWeaponSlotsForSet(build.activeWeaponSet).main : 'Weapon 1');
+  useEffect(() => {
+    if (build.game !== 'poe2') return;
+    const slots = getWeaponSlotsForSet(build.activeWeaponSet);
+    setSelectedSlot(slot => isOffHandWeaponSlot(slot) ? slots.off : isMainHandWeaponSlot(slot) ? slots.main : slot);
+    setCompareSlot(null);
+  }, [build.game, build.activeWeaponSet, build.activeItemSetIndex]);
   const [equipmentView, setEquipmentView] = useState<'visual' | 'list'>('visual');
   const [collapsedGroups, setCollapsedGroups] = useState<Partial<Record<EquipmentSlotGroupId | 'wickerman', boolean>>>({});
   const [loadWorkbenchRequest, setLoadWorkbenchRequest] = useState<LoadEquippedRequest | null>(null);
@@ -389,12 +396,12 @@ export function ItemsTab() {
       ) {
         return preferredSlot;
       }
-      if (isMainHandWeaponSlot(preferredSlot) && preferredSlot !== 'Weapon 1') return preferredSlot;
+      if (isMainHandWeaponSlot(preferredSlot)) return preferredSlot;
       if (build.game === 'poe2') return getWeaponSlotsForSet(build.activeWeaponSet).main;
       return 'Weapon 1';
     }
     if (itemSlotType === 'Weapon 2') {
-      if (isOffHandWeaponSlot(preferredSlot) && preferredSlot !== 'Weapon 2') return preferredSlot;
+      if (isOffHandWeaponSlot(preferredSlot)) return preferredSlot;
       if (build.game === 'poe2') return getWeaponSlotsForSet(build.activeWeaponSet).off;
       return 'Weapon 2';
     }
@@ -683,7 +690,7 @@ export function ItemsTab() {
       return;
     }
     let cancelled = false;
-    void rankUniqueUpgradesInWorker(build, selectedSlot, advisorSort, 8, locale)
+    void rankUniqueUpgradesInWorker(build, weaponComparisonSlot(build, selectedSlot), advisorSort, 8, locale)
       .then((items) => {
         if (!cancelled) setRankedUniqueUpgrades(items);
       })
@@ -2237,7 +2244,7 @@ export function ItemsTab() {
       {compareSlot && (
         <ItemCompareModal
           open={compareSlot !== null}
-          slot={compareSlot}
+          slot={weaponComparisonSlot(build, compareSlot)}
           onClose={() => setCompareSlot(null)}
         />
       )}

@@ -1597,6 +1597,20 @@ export function analyzeConfigRelevance(
   });
 
   pushControl({
+    id: 'conditionBlazingCritical',
+    game: 'poe2',
+    section: 'buffsAndAilments',
+    labelEn: 'Blazing Critical',
+    labelZhCn: '炽烈绝杀',
+    labelZhTw: '燃焰暴擊',
+    keywords: ['炽热暴击', '熾熱暴擊'],
+    mechanicallyRelevant: build.skills.some(group => group.enabled && group.gems.some(gem =>
+      gem.enabled && (/^(?:poe2_|SkillGem)?BlazingCriticalSupport$/i.test(gem.gemId) ||
+        /^(?:Blazing Critical(?: Support)?|炽烈绝杀|燃焰暴擊)$/i.test(gem.nameSpec ?? '')))),
+    isCustomized: Boolean(cfg.conditionBlazingCritical),
+  });
+
+  pushControl({
     id: 'critRecently',
     section: 'buffsAndAilments',
     labelEn: 'Dealt a Critical Strike Recently',

@@ -123,6 +123,14 @@ export function resolveActiveTreeNodes(build: Build, tree: PassiveTreeData): Set
   const activeTreeNodes = new Set<number>(
     build.tree.allocatedNodeIds.map((id) => resolveCanonicalPassiveNodeId(tree, id)),
   );
+  // Disconnected 1.0 quest flags are already represented by campaign defaults
+  // and legacy quest inputs. Keep their IDs in the saved spec only.
+  if (build.game === 'poe2') {
+    for (const id of activeTreeNodes) {
+      const node = tree.nodes[id];
+      if (node?.stringId?.startsWith('QuestFlagRewardPassive') && !node.adjacent.length) activeTreeNodes.delete(id);
+    }
+  }
   for (const cid of build.tree.clusterNodeIds ?? []) {
     activeTreeNodes.add(resolveCanonicalPassiveNodeId(tree, cid));
   }
@@ -467,81 +475,82 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     statsToScan: readonly string[],
     parsedNodeMods: readonly Mod[],
     nodeSrc: string,
+    sourceNodeId: number,
   ) => {
     for (const st of statsToScan) {
       const cleanSt = st.replace(/\s+/g, ' ').trim();
       const mMinAs = cleanSt.match(/^Your Action Speed is at least (\d+)% of base value$/i);
       if (mMinAs) {
-        db.addMod({ name: 'MinimumActionSpeed', type: 'MAX', value: Number(mMinAs[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
+        db.addMod({ name: 'MinimumActionSpeed', type: 'MAX', value: Number(mMinAs[1]), flags: 0, keywordFlags: 0, source: nodeSrc, sourceNodeId });
         continue;
       }
       if (/^Energy Shield Leech effects(?: from Attacks)? are not removed (?:when Energy Shield is Filled|at Full Energy Shield)$/i.test(cleanSt)) {
-        db.addMod({ name: 'CanLeechEnergyShieldOnFullEnergyShield', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: nodeSrc });
+        db.addMod({ name: 'CanLeechEnergyShieldOnFullEnergyShield', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: nodeSrc, sourceNodeId });
         continue;
       }
       // Champion: Master of Metal (`Impales you inflict last 1 additional Hit`, `6 to 12 added Physical Damage for each Impale on Enemy`)
       const mImpLast = cleanSt.match(/^Impales you inflict last (\d+) additional Hits?$/i);
       if (mImpLast && !parsedNodeMods.some((m) => m.name === 'ImpaleStacksMax')) {
-        db.addMod({ name: 'ImpaleStacksMax', type: 'BASE', value: Number(mImpLast[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
+        db.addMod({ name: 'ImpaleStacksMax', type: 'BASE', value: Number(mImpLast[1]), flags: 0, keywordFlags: 0, source: nodeSrc, sourceNodeId });
         continue;
       }
       const mImpPhys = cleanSt.match(
         /^(?:You and nearby Allies )?deal (\d+) to (\d+) added Physical Damage for each Impale on Enemy$/i,
       );
       if (mImpPhys) {
-        db.addMod({ name: 'MasterOfMetalPhysMinPerImpale', type: 'BASE', value: Number(mImpPhys[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
-        db.addMod({ name: 'MasterOfMetalPhysMaxPerImpale', type: 'BASE', value: Number(mImpPhys[2]), flags: 0, keywordFlags: 0, source: nodeSrc });
+        db.addMod({ name: 'MasterOfMetalPhysMinPerImpale', type: 'BASE', value: Number(mImpPhys[1]), flags: 0, keywordFlags: 0, source: nodeSrc, sourceNodeId });
+        db.addMod({ name: 'MasterOfMetalPhysMaxPerImpale', type: 'BASE', value: Number(mImpPhys[2]), flags: 0, keywordFlags: 0, source: nodeSrc, sourceNodeId });
         continue;
       }
       // Champion: Unstoppable Hero (`3% more Armour and Evasion Rating per Fortification above 20`, `3% increased Attack Speed per Fortification above 20`)
       const mFortDef = cleanSt.match(/^(\d+)% more Armour and Evasion Rating per Fortification above (\d+)$/i);
       if (mFortDef) {
-        db.addMod({ name: 'MoreArmourEvasionPerFortAbove', type: 'BASE', value: Number(mFortDef[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
-        db.addMod({ name: 'FortAboveThreshold', type: 'MAX', value: Number(mFortDef[2]), flags: 0, keywordFlags: 0, source: nodeSrc });
+        db.addMod({ name: 'MoreArmourEvasionPerFortAbove', type: 'BASE', value: Number(mFortDef[1]), flags: 0, keywordFlags: 0, source: nodeSrc, sourceNodeId });
+        db.addMod({ name: 'FortAboveThreshold', type: 'MAX', value: Number(mFortDef[2]), flags: 0, keywordFlags: 0, source: nodeSrc, sourceNodeId });
         continue;
       }
       const mFortAs = cleanSt.match(/^(\d+)% increased Attack Speed per Fortification above (\d+)$/i);
       if (mFortAs) {
-        db.addMod({ name: 'AttackSpeedPerFortAbove', type: 'BASE', value: Number(mFortAs[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
-        db.addMod({ name: 'FortAboveThreshold', type: 'MAX', value: Number(mFortAs[2]), flags: 0, keywordFlags: 0, source: nodeSrc });
+        db.addMod({ name: 'AttackSpeedPerFortAbove', type: 'BASE', value: Number(mFortAs[1]), flags: 0, keywordFlags: 0, source: nodeSrc, sourceNodeId });
+        db.addMod({ name: 'FortAboveThreshold', type: 'MAX', value: Number(mFortAs[2]), flags: 0, keywordFlags: 0, source: nodeSrc, sourceNodeId });
         continue;
       }
       // Assassin: Ambush and Assassinate / Knife in the Back (`Critical Strikes have Culling Strike`)
       if (/^Critical Strikes have Culling Strike$/i.test(cleanSt) && !parsedNodeMods.some((m) => m.name === 'CritCullingStrike' || m.name === 'CritCanCull')) {
-        db.addMod({ name: 'CritCullingStrike', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: nodeSrc });
+        db.addMod({ name: 'CritCullingStrike', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: nodeSrc, sourceNodeId });
         continue;
       }
       // Elementalist: Mastermind of Discord (`Exposure you inflict applies an extra -25% to the affected Resistance`)
       const mMastermindExp = cleanSt.match(/^Exposure you inflict applies an extra -(\d+)% to the affected Resistance$/i);
       if (mMastermindExp && !parsedNodeMods.some((m) => m.name === 'ExtraExposure')) {
-        db.addMod({ name: 'ExtraExposure', type: 'BASE', value: Number(mMastermindExp[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
+        db.addMod({ name: 'ExtraExposure', type: 'BASE', value: Number(mMastermindExp[1]), flags: 0, keywordFlags: 0, source: nodeSrc, sourceNodeId });
         continue;
       }
       // Assassin: Noxious Strike (`5% increased Poison Duration for each Poison you have inflicted Recently`)
       const mNoxDur = cleanSt.match(/^(\d+)% increased Poison Duration for each Poison you have inflicted Recently$/i);
       if (mNoxDur) {
-        db.addMod({ name: 'PoisonDurationPerRecentPoison', type: 'BASE', value: Number(mNoxDur[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
+        db.addMod({ name: 'PoisonDurationPerRecentPoison', type: 'BASE', value: Number(mNoxDur[1]), flags: 0, keywordFlags: 0, source: nodeSrc, sourceNodeId });
         continue;
       }
       // Mark the Prey (`Marked Enemy takes 10% increased Damage`)
       const mMarkPrey = cleanSt.match(/^Marked Enemy takes (\d+)% increased Damage$/i);
       if (mMarkPrey && !parsedNodeMods.some((m) => m.name === 'EnemyDamageTaken' || m.name === 'DamageTaken')) {
-        db.addMod({ name: 'MarkedEnemyDamageTaken', type: 'BASE', value: Number(mMarkPrey[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
+        db.addMod({ name: 'MarkedEnemyDamageTaken', type: 'BASE', value: Number(mMarkPrey[1]), flags: 0, keywordFlags: 0, source: nodeSrc, sourceNodeId });
         continue;
       }
       // Runegraft of Stability: "Your Lucky or Unlucky effects are instead Unexciting" (`CalcOffence.lua:3157-3160`, `3516-3519`)
       if (/^Your Lucky or Unlucky effects are instead Unexciting$/i.test(cleanSt)) {
-        db.addMod({ name: 'Unexciting', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: nodeSrc });
+        db.addMod({ name: 'Unexciting', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: nodeSrc, sourceNodeId });
         continue;
       }
       // PoE 1 Dual Wield Mastery & Consecrated Ground Accuracy (`CalcSetup.lua:648`, `CalcPerform.lua:823`)
       if (/^Inherent Attack Speed bonus from Dual Wielding is Doubled/i.test(cleanSt)) {
-        db.addMod({ name: 'DoubledInherentDualWieldingSpeed', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: nodeSrc });
+        db.addMod({ name: 'DoubledInherentDualWieldingSpeed', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: nodeSrc, sourceNodeId });
         continue;
       }
       const mConsAcc = cleanSt.match(/^Consecrated Ground you create grants (\d+)% increased Accuracy Rating/i);
       if (mConsAcc) {
-        db.addMod({ name: 'ConsecratedGroundAlsoAccuracy', type: 'INC', value: Number(mConsAcc[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
+        db.addMod({ name: 'ConsecratedGroundAlsoAccuracy', type: 'INC', value: Number(mConsAcc[1]), flags: 0, keywordFlags: 0, source: nodeSrc, sourceNodeId });
         continue;
       }
     }
@@ -553,6 +562,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     }
     const node = tree.nodes[nodeId];
     if (!node) continue;
+    const sourceNodeId = node.id;
     const tattooOverride = nodeOverrides[nodeId];
     const poe2ClassOpt = !tattooOverride ? resolvePoe2ClassOption(node) : undefined;
     const selectedVariant = build.game === 'poe2' && (!node.ascendancyId || node.ascendancyId === build.ascendancyId)
@@ -612,6 +622,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
         value: true,
         flags: 0,
         keywordFlags: 0,
+        sourceNodeId,
         source: `Tree: ${tattooOverride?.name ?? node.name.en}`,
       });
     }
@@ -623,14 +634,13 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     // PoE 2 Titan Hulking Form scales attribute travel nodes too (+5 -> +7, +8 -> +12)
     const isRegularSmall =
       node.kind === 'small' && !node.ascendancyId && (build.game === 'poe2' || !isAttributeTravelSmall);
-    db.addMods(
-      isRegularSmall && !replacedRadiusStats && smallPassiveMult !== 1
+    const treeMods = isRegularSmall && !replacedRadiusStats && smallPassiveMult !== 1
         ? scaleSmallPassiveMods(parsedNodeMods, smallPassiveMult)
-        : parsedNodeMods,
-    );
+        : parsedNodeMods;
+    db.addMods(treeMods.map(mod => ({ ...mod, sourceNodeId })));
     if (build.game === 'poe1') {
       const nodeSrc = `Tree: ${tattooOverride?.name ?? node.name.en}`;
-      applyPoe1SpecialPassiveLines(effectiveStats, parsedNodeMods, nodeSrc);
+      applyPoe1SpecialPassiveLines(effectiveStats, parsedNodeMods, nodeSrc, node.id);
     } else if (build.game === 'poe2') {
       const nodeSrc = `Tree: ${tattooOverride?.name ?? node.name.en}`;
       for (const st of effectiveStats) {
@@ -640,7 +650,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
           /^Exposure you inflict lowers the affected Resistance by an additional (\d+)%$/i,
         );
         if (mExtraAllExp) {
-          db.addMod({ name: 'ExtraExposure', type: 'BASE', value: Number(mExtraAllExp[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
+          db.addMod({ name: 'ExtraExposure', type: 'BASE', value: Number(mExtraAllExp[1]), flags: 0, keywordFlags: 0, source: nodeSrc, sourceNodeId });
           continue;
         }
         const mExtraElExp = cleanSt.match(
@@ -648,33 +658,33 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
         );
         if (mExtraElExp) {
           const elCap = mExtraElExp[1]!.charAt(0).toUpperCase() + mExtraElExp[1]!.slice(1).toLowerCase();
-          db.addMod({ name: `Extra${elCap}Exposure`, type: 'BASE', value: Number(mExtraElExp[2]), flags: 0, keywordFlags: 0, source: nodeSrc });
+          db.addMod({ name: `Extra${elCap}Exposure`, type: 'BASE', value: Number(mExtraElExp[2]), flags: 0, keywordFlags: 0, source: nodeSrc, sourceNodeId });
           continue;
         }
         const mCurseMag = cleanSt.match(/^(\d+)% increased (?:Magnitude of Curses you inflict|Curse Magnitudes?)$/i);
         if (mCurseMag && !parsedNodeMods.some((m) => m.name === 'CurseEffect')) {
-          db.addMod({ name: 'CurseEffect', type: 'INC', value: Number(mCurseMag[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
+          db.addMod({ name: 'CurseEffect', type: 'INC', value: Number(mCurseMag[1]), flags: 0, keywordFlags: 0, source: nodeSrc, sourceNodeId });
           continue;
         }
         const mShockMag = cleanSt.match(/^(\d+)% increased (?:Magnitude of Shock you inflict|Shock Magnitudes?)$/i);
         if (mShockMag && !parsedNodeMods.some((m) => m.name === 'ShockEffect' || m.name === 'ShockMagnitude' || m.name === 'EnemyShockMagnitude')) {
-          db.addMod({ name: 'ShockEffect', type: 'INC', value: Number(mShockMag[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
+          db.addMod({ name: 'ShockEffect', type: 'INC', value: Number(mShockMag[1]), flags: 0, keywordFlags: 0, source: nodeSrc, sourceNodeId });
           continue;
         }
         const mWitherMag = cleanSt.match(/^(\d+)% increased (?:Withered Magnitudes?|Magnitude of Withered you inflict)$/i);
         if (mWitherMag && !parsedNodeMods.some((m) => m.name === 'WitherEffect')) {
-          db.addMod({ name: 'WitherEffect', type: 'INC', value: Number(mWitherMag[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
+          db.addMod({ name: 'WitherEffect', type: 'INC', value: Number(mWitherMag[1]), flags: 0, keywordFlags: 0, source: nodeSrc, sourceNodeId });
           continue;
         }
         const mLuckyEl = cleanSt.match(/^(\d+)% chance for (Lightning|Fire|Cold|Physical|Chaos) Damage with Hits to be Lucky$/i);
         if (mLuckyEl && !parsedNodeMods.some((m) => /LuckyHits/i.test(m.name))) {
           const elCap = mLuckyEl[2]!.charAt(0).toUpperCase() + mLuckyEl[2]!.slice(1).toLowerCase();
-          db.addMod({ name: `${elCap}LuckyHitsChance`, type: 'BASE', value: Number(mLuckyEl[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
+          db.addMod({ name: `${elCap}LuckyHitsChance`, type: 'BASE', value: Number(mLuckyEl[1]), flags: 0, keywordFlags: 0, source: nodeSrc, sourceNodeId });
           continue;
         }
         const mSpellCritDmg = cleanSt.match(/^(\d+)% increased Critical Spell Damage Bonus$/i);
         if (mSpellCritDmg && !parsedNodeMods.some((m) => m.name === 'CritDamageBonusInc' || m.name === 'CritMultiplier')) {
-          db.addMod({ name: 'CritDamageBonusInc', type: 'INC', value: Number(mSpellCritDmg[1]), flags: ModFlag.Spell, keywordFlags: 0, source: nodeSrc });
+          db.addMod({ name: 'CritDamageBonusInc', type: 'INC', value: Number(mSpellCritDmg[1]), flags: ModFlag.Spell, keywordFlags: 0, source: nodeSrc, sourceNodeId });
           continue;
         }
         // PoE 2 Guardian of the Wilds / Random Element extra damage (`Gain 5% of Damage as Extra Damage of a random Element`)
@@ -682,19 +692,19 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
         if (mRandEle && !parsedNodeMods.some((m) => m.name === 'DamageGainAsFire' || m.name === 'DamageGainAsCold' || m.name === 'DamageGainAsLightning')) {
           const third = Number(mRandEle[1]) / 3;
           for (const el of ['Fire', 'Cold', 'Lightning'] as const) {
-            db.addMod({ name: `DamageGainAs${el}`, type: 'BASE', value: third, flags: 0, keywordFlags: 0, source: nodeSrc });
+            db.addMod({ name: `DamageGainAs${el}`, type: 'BASE', value: third, flags: 0, keywordFlags: 0, source: nodeSrc, sourceNodeId });
           }
           continue;
         }
         // PoE 2 Inspiring Ally: "Increases and Reductions to Companion Damage also apply to you"
         // (Note: `Companions deal X% increased Damage` & `while your Companion is in your Presence` are already parsed by modParserPoe2)
         if (/^Increases and Reductions to Companion Damage also apply to you$/i.test(cleanSt)) {
-          db.addMod({ name: 'CompanionDamageAppliesToPlayer', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: nodeSrc });
+          db.addMod({ name: 'CompanionDamageAppliesToPlayer', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: nodeSrc, sourceNodeId });
           continue;
         }
         // PoE 2 Warbringer Greatwolf's Howl: "Ignore Warcry Cooldowns"
         if (/^Ignore Warcry Cooldowns$/i.test(cleanSt)) {
-          db.addMod({ name: 'WarcryNoCooldown', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: nodeSrc });
+          db.addMod({ name: 'WarcryNoCooldown', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: nodeSrc, sourceNodeId });
           continue;
         }
         // PoE 2 Dynamism: "X% increased Damage if you've Triggered a Skill Recently"
@@ -706,7 +716,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
             value: Number(mTrigRec[1]),
             flags: 0,
             keywordFlags: 0,
-            source: nodeSrc,
+            source: nodeSrc, sourceNodeId,
             tags: [{ type: 'Condition', var: 'TriggeredSkillRecently' }],
           });
           continue;
@@ -737,9 +747,9 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
         parsedAnointMods.push(...structured.mods.filter(mod => !parsedAnointMods.some(parsed => parsed.name === mod.name && parsed.type === mod.type && parsed.flags === mod.flags && parsed.keywordFlags === mod.keywordFlags)));
       }
     }
-    db.addMods(parsedAnointMods);
+    db.addMods(parsedAnointMods.map(mod => ({ ...mod, sourceNodeId: anointNode.id })));
     if (build.game === 'poe1') {
-      applyPoe1SpecialPassiveLines(splitAnointStats, parsedAnointMods, anointSource);
+      applyPoe1SpecialPassiveLines(splitAnointStats, parsedAnointMods, anointSource, anointNode.id);
     }
   }
 
@@ -750,6 +760,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     // longer applies alongside the replacement stats parsed above.
     if (build.game === 'poe1' && build.tree.nodeOverrides?.[Number(nodeIdStr)]) continue;
     const node = tree.nodes[Number(nodeIdStr)];
+    const sourceNodeId = node?.id;
     const label = node ? node.name.en : `Mastery ${nodeIdStr}`;
     const masterySrc = `Mastery: ${label}`;
     // Historical imports can resolve mastery ids through the latest data when
@@ -768,14 +779,14 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
           /^Elusive also grants \+(\d+)% to Critical Strike Multiplier for Skills Supported by Nightblade$/i,
         );
         if (mNbCrit) {
-          db.addMod({ name: 'NightbladeElusiveCritMultiplier', type: 'BASE', value: Number(mNbCrit[1]), flags: 0, keywordFlags: 0, source: masterySrc });
+          db.addMod({ name: 'NightbladeElusiveCritMultiplier', type: 'BASE', value: Number(mNbCrit[1]), flags: 0, keywordFlags: 0, source: masterySrc, sourceNodeId });
           continue;
         }
         const mNbEff = cleanMl.match(
           /^Skills Supported by Nightblade have (\d+)% increased Effect of Elusive$/i,
         );
         if (mNbEff) {
-          db.addMod({ name: 'NightbladeSupportedElusiveEffect', type: 'INC', value: Number(mNbEff[1]), flags: 0, keywordFlags: 0, source: masterySrc });
+          db.addMod({ name: 'NightbladeSupportedElusiveEffect', type: 'INC', value: Number(mNbEff[1]), flags: 0, keywordFlags: 0, source: masterySrc, sourceNodeId });
           continue;
         }
         const mExpMin = cleanMl.match(
@@ -783,12 +794,12 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
         );
         if (mExpMin) {
           // Emit ExposureMin OVERRIDE directly (do NOT pass to parseModLines, which misparses this as ExtraExposure +18!)
-          db.addMod({ name: 'ExposureMin', type: 'OVERRIDE', value: -Number(mExpMin[1]), flags: 0, keywordFlags: 0, source: masterySrc });
+          db.addMod({ name: 'ExposureMin', type: 'OVERRIDE', value: -Number(mExpMin[1]), flags: 0, keywordFlags: 0, source: masterySrc, sourceNodeId });
           continue;
         }
         // Wand Mastery: "Wand Attacks fire an additional Projectile"
         if (/^Wand Attacks fire an additional Projectile$/i.test(cleanMl)) {
-          db.addMod({ name: 'ProjectileCount', type: 'BASE', value: 1, flags: ModFlag.Wand, keywordFlags: 0, source: masterySrc });
+          db.addMod({ name: 'ProjectileCount', type: 'BASE', value: 1, flags: ModFlag.Wand, keywordFlags: 0, source: masterySrc, sourceNodeId });
           continue;
         }
         // Shield Mastery: "+1% to Critical Strike Multiplier per 10 Maximum Energy Shield on Shield"
@@ -802,7 +813,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
             value: Number(mShieldEsCrit[1]),
             flags: 0,
             keywordFlags: 0,
-            source: masterySrc,
+            source: masterySrc, sourceNodeId,
             tags: [{ type: 'PerStat', stat: 'EnergyShieldOnWeapon 2', div: Number(mShieldEsCrit[2]) }],
           });
           continue;
@@ -810,13 +821,13 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
         // Energy Shield Mastery: "100% increased Energy Shield from Equipped Helmet"
         const mHelmEs = cleanMl.match(/^(\d+)% increased Energy Shield from Equipped Helmet$/i);
         if (mHelmEs) {
-          db.addMod({ name: 'EnergyShieldFromHelmet', type: 'INC', value: Number(mHelmEs[1]), flags: 0, keywordFlags: 0, source: masterySrc });
+          db.addMod({ name: 'EnergyShieldFromHelmet', type: 'INC', value: Number(mHelmEs[1]), flags: 0, keywordFlags: 0, source: masterySrc, sourceNodeId });
           continue;
         }
         // Critical Mastery: "+3 to Level of all Critical Support Gems"
         const mCritSupLv = cleanMl.match(/^\+(\d+) to Level of all Critical Support Gems$/i);
         if (mCritSupLv) {
-          db.addMod({ name: 'GemLevelSup:critical', type: 'BASE', value: Number(mCritSupLv[1]), flags: 0, keywordFlags: 0, source: masterySrc });
+          db.addMod({ name: 'GemLevelSup:critical', type: 'BASE', value: Number(mCritSupLv[1]), flags: 0, keywordFlags: 0, source: masterySrc, sourceNodeId });
           continue;
         }
         // Critical Mastery: "+25% to Critical Strike Multiplier against Unique Enemies"
@@ -828,7 +839,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
             value: Number(mUniqCrit[1]),
             flags: 0,
             keywordFlags: 0,
-            source: masterySrc,
+            source: masterySrc, sourceNodeId,
             tags: [{ type: 'Condition', var: 'EnemyRareOrUnique' }],
           });
           continue;
@@ -838,7 +849,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
           /^Each Mine applies (\d+)% increased Damage taken to Enemies near it, up to (\d+)%$/i,
         );
         if (mMineTaken) {
-          db.addMod({ name: 'MineNearbyEnemyDmgTakenCap', type: 'BASE', value: Number(mMineTaken[2]), flags: 0, keywordFlags: 0, source: masterySrc });
+          db.addMod({ name: 'MineNearbyEnemyDmgTakenCap', type: 'BASE', value: Number(mMineTaken[2]), flags: 0, keywordFlags: 0, source: masterySrc, sourceNodeId });
           continue;
         }
         // Stun/Mace Mastery: "Hits that Stun Enemies have Culling Strike"
@@ -849,7 +860,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
             value: true,
             flags: 0,
             keywordFlags: 0,
-            source: masterySrc,
+            source: masterySrc, sourceNodeId,
             tags: [{ type: 'Condition', var: 'HitsAlwaysStun' }],
           });
           continue;
@@ -864,7 +875,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
             value: Number(mMoreMaxPhys[1]),
             flags: ModFlag.Attack,
             keywordFlags: 0,
-            source: masterySrc,
+            source: masterySrc, sourceNodeId,
           });
           continue;
         }
@@ -879,7 +890,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
             value: Number(mNonInstCast[1]),
             flags: ModFlag.Cast,
             keywordFlags: 0,
-            source: masterySrc,
+            source: masterySrc, sourceNodeId,
             tags: [{ type: 'Multiplier', var: 'NonInstantSpellCastRecently' }],
           });
           continue;
@@ -896,7 +907,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
             value: Number(mVsEs[1]),
             flags: 0,
             keywordFlags: 0,
-            source: masterySrc,
+            source: masterySrc, sourceNodeId,
             tags: [{ type: 'Condition', var: 'EnemyHaveEnergyShield' }],
           });
           continue;
@@ -905,7 +916,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
       passthroughMasteryLines.push(ml);
     }
     if (passthroughMasteryLines.length > 0) {
-      db.addMods(parseModLines(passthroughMasteryLines, masterySrc));
+      db.addMods(parseModLines(passthroughMasteryLines, masterySrc).map(mod => ({ ...mod, sourceNodeId })));
     }
   }
 
@@ -967,7 +978,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     if (timelessEval.suppressedNodeIds.has(id)) continue;
     const override = hydratedNodeOverrides[id]?.stats;
     const lines = override?.length ? override : tree.nodes[id]!.stats;
-    db.addMods(parseModLines(lines, 'Unnatural Instinct'));
+    db.addMods(parseModLines(lines, 'Unnatural Instinct').map(mod => ({ ...mod, sourceNodeId: id })));
   }
   for (const entry of radiusJewelEval.addedStatLines) {
     if (instinctSources.has(entry.source)) continue;
@@ -981,7 +992,8 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     const radiusLines = build.game === 'poe2'
       ? entry.lines.flatMap((l) => normalizeStatLineToPoe2En(l, { target: 'import' }).split(/\r?\n/))
       : entry.lines;
-    db.addMods(parseModLines(radiusLines, entry.source, build.game === 'poe2' ? { game: 'poe2' } : undefined));
+    db.addMods(parseModLines(radiusLines, entry.source, build.game === 'poe2' ? { game: 'poe2' } : undefined)
+      .map(mod => ({ ...mod, sourceNodeId: entry.nodeId })));
   }
   if (radiusJewelEval.addedMods.length > 0) {
     db.addMods(radiusJewelEval.addedMods.filter(mod => !instinctSources.has(mod.source ?? '')));
