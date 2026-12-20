@@ -33,7 +33,7 @@ export interface LocaleOverlayPack {
   nodes: Record<string, string>;
   nodeStats: Record<string, string[]>;
   masteries: Record<string, string[]>;
-  /** Exact passive-tree version scopes; global node IDs describe the legacy tree only. */
+  /** PoE 1 scopes override individual rows. PoE 2 scopes replace the legacy pack. */
   treeOverlays?: Record<string, {
     nodes: Record<string, string>;
     nodeStats: Record<string, string[]>;
@@ -112,41 +112,46 @@ function restoreNativeTreeLocale(tree: PassiveTreeData): Array<() => void> {
   return restore;
 }
 
+function traditionalStats(lines: string[], source: { stats: string[]; statsZh?: string[] }): string[] {
+  return source.stats.map((english, i) => interpolateLocaleStat(
+    lines[i]?.trim() || toTraditionalZh(source.statsZh?.[i] || '') || english, english,
+  ));
+}
+
 export function applyLocaleOverlayToTree(tree: PassiveTreeData): void {
   const pack = overlayCache[tree.game]['zh-TW'];
   if (!pack) return;
   const version = normalizeTreeVersion(tree.version);
-  const scoped = tree.game === 'poe2'
-    ? Object.entries(pack.treeOverlays ?? {}).find(([key]) => normalizeTreeVersion(key) === version)?.[1]
-    : undefined;
+  const scoped = Object.entries(pack.treeOverlays ?? {}).find(([key]) => normalizeTreeVersion(key) === version)?.[1];
   // The unversioned PoE 2 pack was extracted from 0.5. Reused IDs in later trees
   // cannot inherit it. Missing exact scopes fall back to the current tree's native text.
   const [major, minor] = version.split('_').map(Number);
   const newerPoe2 = tree.game === 'poe2' && (Number(major) >= 1 || (major === 0 && Number(minor) > 5));
   const restore = tree.game === 'poe2' ? restoreNativeTreeLocale(tree) : undefined;
-  const nodePack = scoped ?? (newerPoe2 ? undefined : pack);
+  const nodePack = tree.game === 'poe1' ? pack : scoped ?? (newerPoe2 ? undefined : pack);
   if (!nodePack) return;
   for (const node of Object.values(tree.nodes)) {
     const key = String(node.id);
-    const twName = nodePack.nodes[key];
+    const twName = scoped?.nodes[key] ?? nodePack.nodes[key];
     if (twName) {
       const previous = node.name.zhTw;
       restore?.push(() => { node.name.zhTw = previous; });
       node.name.zhTw = twName;
     }
-    const twStats = nodePack.nodeStats[key];
+    // A new grant can shift every subsequent effect, even when the node ID is stable.
+    const twStats = scoped?.nodeStats[key] ?? nodePack.nodeStats[key];
     if (twStats && twStats.length > 0) {
       const previous = node.statsZhTw;
       restore?.push(() => { node.statsZhTw = previous; });
-      node.statsZhTw = twStats.map((line, i) => interpolateLocaleStat(line || node.statsZh?.[i] || node.stats[i] || '', node.stats[i] ?? ''));
+      node.statsZhTw = traditionalStats(twStats, node);
     }
     if (node.masteryEffects) {
       for (const me of node.masteryEffects) {
-        const twMe = nodePack.masteries?.[String(me.id)];
+        const twMe = scoped?.masteries?.[String(me.id)] ?? nodePack.masteries?.[String(me.id)];
         if (twMe && twMe.length > 0) {
           const previous = me.statsZhTw;
           restore?.push(() => { me.statsZhTw = previous; });
-          me.statsZhTw = twMe.map((line, i) => interpolateLocaleStat(line || me.statsZh?.[i] || me.stats[i] || '', me.stats[i] ?? ''));
+          me.statsZhTw = traditionalStats(twMe, me);
         }
       }
     }
@@ -154,19 +159,17 @@ export function applyLocaleOverlayToTree(tree: PassiveTreeData): void {
       for (const opt of Object.values(node.classOptions)) {
         if (opt.shadowNodeId === undefined) continue;
         const shadowKey = String(opt.shadowNodeId);
-        const twOptName = nodePack.nodes[shadowKey];
+        const twOptName = scoped?.nodes[shadowKey] ?? nodePack.nodes[shadowKey];
         if (twOptName) {
           const previous = opt.nameZhTw;
           restore?.push(() => { opt.nameZhTw = previous; });
           opt.nameZhTw = twOptName;
         }
-        const twOptStats = nodePack.nodeStats[shadowKey];
+        const twOptStats = scoped?.nodeStats[shadowKey] ?? nodePack.nodeStats[shadowKey];
         if (twOptStats && twOptStats.length === opt.stats.length) {
           const previous = opt.statsZhTw;
           restore?.push(() => { opt.statsZhTw = previous; });
-          opt.statsZhTw = twOptStats.map((line, i) =>
-            interpolateLocaleStat(line || opt.statsZh?.[i] || opt.stats[i] || '', opt.stats[i] ?? ''),
-          );
+          opt.statsZhTw = traditionalStats(twOptStats, opt);
         }
       }
     }
@@ -218,7 +221,7 @@ export function applyLocaleOverlayToClusters(clusters: ClusterNotableDef[]): voi
         // aura effect "for / each Herald ... up to 40%" uses 8%, not the 40% cap).
         const context = /\b(?:for|per|with|and|or|if|while)\s*$/i.test(previous)
           ? `${previous}\n${english}` : english;
-        return interpolateLocaleStat(line || def.sz?.[i] || english, context);
+        return interpolateLocaleStat(line || toTraditionalZh(def.sz?.[i] || '') || english, context);
       });
     }
   }
@@ -246,7 +249,7 @@ export function registerLocaleOverlay(
 
   applyLocaleOverlayToClasses(game, getClassesForGame(game));
   applyLocaleOverlayToTree(getTreeForGame(game));
-  for (const version of game === 'poe2' ? getLoadedTreeVersions(game) : []) {
+  for (const version of getLoadedTreeVersions(game)) {
     const tree = getTreeForGame(game, version);
     if (tree !== getTreeForGame(game)) applyLocaleOverlayToTree(tree);
   }

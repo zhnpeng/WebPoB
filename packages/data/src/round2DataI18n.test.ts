@@ -1,0 +1,129 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { expect, it } from 'vitest';
+import { localizeText, toTraditionalZh } from '@webpob/i18n';
+import type { CompactClusterNotablesPayload } from './clusters.js';
+import { registerLocaleOverlay, type LocaleOverlayPack } from './localeOverlay.js';
+import { hydrateCompactTree, type CompactGemsPayload, type CompactTreePayload } from './treeLoader.js';
+import { registerTreeData } from './trees.js';
+import type { CompactUniquesPayload } from './uniques.js';
+
+function read<T>(file: string): T {
+  return JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '../../../apps/web/public/data', file + '.json'), 'utf8'));
+}
+
+const chinese = (line?: string) => !!line && /\p{Script=Han}/u.test(line) && !/[a-z]/i.test(line);
+const pack = read<LocaleOverlayPack>('poe1-i18n-zh-TW');
+
+it('aligns Bastion of Elements on both loaded trees when the TW pack arrives late', () => {
+  const trees = ['3_28', '3_30'].map(version => hydrateCompactTree(read<CompactTreePayload>('poe1-tree-' + version)));
+  trees.forEach(registerTreeData);
+  registerLocaleOverlay('poe1', 'zh-TW', pack);
+  const effects = [
+    '配置時觸發等級 20 的始祖聖盾\n每個配置的核心天賦使始祖聖盾可以承受 75 元素傷害',
+    '其他聖盾技能失效',
+    '不會承受反射的元素傷害',
+  ];
+  expect(pack.nodeStats[4917]).toEqual(effects);
+  for (const tree of trees) {
+    const node = tree.nodes[4917]!;
+    expect(node.statsZhTw).toHaveLength(node.stats.length);
+    expect(node.statsZhTw).toEqual(tree.version === '3_30' ? ['賦予始祖聖盾', ...effects] : effects);
+    expect(node.statsZhTw?.[node.stats.indexOf('Other Aegis Skills are Disabled')]).toBe('其他聖盾技能失效');
+  }
+});
+
+it('has no blank passive rows and matches each version override to its English row count', () => {
+  expect(Object.values(pack.nodeStats).flat().filter(line => !line.trim())).toEqual([]);
+  for (const [version, scope] of Object.entries(pack.treeOverlays!)) {
+    const tree = read<CompactTreePayload>('poe1-tree-' + version);
+    const byId = new Map(tree.nodes.map(n => [n.id, n.st]));
+    for (const [id, lines] of Object.entries(scope.nodeStats)) {
+      expect(lines.every(chinese), id).toBe(true);
+      expect(lines.length, id).toBe(byId.get(Number(id))?.length);
+    }
+  }
+});
+
+it('converts missing TW rows from Simplified before exposing them on the tree', () => {
+  const partial = structuredClone(pack);
+  partial.nodeStats[27096] = ['', '附近敵人 -20% 混沌抗性'];
+  try {
+    registerLocaleOverlay('poe1', 'zh-TW', partial);
+    const tree = hydrateCompactTree(read<CompactTreePayload>('poe1-tree-3_30'));
+    const node = tree.nodes[27096]!;
+    const [first, , last] = node.statsZh!;
+    expect(node.statsZhTw).toEqual([toTraditionalZh(first!), '附近敵人 -20% 混沌抗性', toTraditionalZh(last!)]);
+    expect(node.statsZhTw![0]).not.toBe(first);
+  } finally {
+    registerLocaleOverlay('poe1', 'zh-TW', pack);
+  }
+});
+
+it('keeps every cluster name and stat in Chinese with rolls on the correct row', () => {
+  const clusters = Object.values(read<CompactClusterNotablesPayload>('poe1-clusters').notables);
+  expect(clusters).toHaveLength(308);
+  expect(clusters.flatMap(c => c.st)).toHaveLength(710);
+  const rolls = (line: string): string[] => (line.match(/[+-]?\d+(?:\.\d+)?%?/g) ?? []).sort();
+  for (const { en, zh, st, sz } of clusters) {
+    expect(chinese(zh), en).toBe(true);
+    expect(sz, en).toHaveLength(st.length);
+    st.forEach((english, i) => {
+      const line = sz![i]!;
+      expect(chinese(line), en).toBe(true);
+      // Some client descriptions use a digit for "an additional" or "double".
+      const expected = rolls(english);
+      if (/an additional (Target|Projectile)|double Stun/.test(english)) expected.push('1');
+      expect(rolls(line), en).toEqual(expected.sort());
+    });
+  }
+  expect(clusters.find(c => c.en === 'Purposeful Harbinger')?.sz).toEqual([
+    expect.stringContaining('提高 8%'), expect.stringContaining('最多提高 40%'),
+  ]);
+});
+
+it('keeps item headers out of PoE 1 unique names, bases and modifiers', () => {
+  const { uniques } = read<CompactUniquesPayload>('poe1-uniques');
+  for (const item of uniques) {
+    expect(chinese(item.zh) && chinese(item.bz), item.en).toBe(true);
+    expect([item.en, item.b, ...(item.i ?? []), ...item.e].join('\n')).not.toMatch(/Item Class:|Rarity:/);
+  }
+  expect(uniques.filter(u => u.en === 'That Which Was Taken')).toEqual([
+    expect.objectContaining({ b: 'Crimson Jewel', zh: '被夺之物', zhTw: '奪走之物', i: [], e: [] }),
+  ]);
+});
+
+it('localizes all PoE 1 gem names in both Chinese locales, including trigger supports', () => {
+  const { gems } = read<CompactGemsPayload>('poe1-gems');
+  expect(gems).toHaveLength(1131);
+  for (const gem of gems) {
+    expect(chinese(gem.zh), gem.id).toBe(true);
+    expect(chinese(localizeText({ en: gem.en, zh: gem.zh!, zhTw: gem.zhTw }, 'zh-TW')), gem.id).toBe(true);
+  }
+  expect(gems.find(g => g.id === 'poe1_supporttriggerfirespellonhit')?.zhTw).toBe('擊中時觸發火焰法術');
+});
+
+it('localizes both Forbidden jewel passives and every occurrence of the 11 masteries', () => {
+  const { nodes } = read<CompactTreePayload>('poe1-tree-3_30');
+  expect(nodes.find(n => n.id === 13374)?.sz?.[1]).toMatch(/穿刺.*\n.*6 米.*\+1000 护甲/);
+  expect(nodes.find(n => n.id === 61355)?.sz?.[0]).toMatch(/静止.*6 米.*\n.*持续伤害.*-20%/);
+  const ids = new Set([29161, 47823, 27103, 19142, 18881, 31564, 19628, 6630, 23471, 23955, 52153]);
+  const effects = nodes.flatMap(n => n.me ?? []).filter(me => ids.has(me.id));
+  expect(new Set(effects.map(me => me.id))).toEqual(ids);
+  for (const row of [...nodes.filter(n => [13374, 61355].includes(n.id)), ...effects]) {
+    expect(row.sz?.length).toBe(row.st?.length);
+    expect(row.sz?.every(chinese), String(row.id)).toBe(true);
+  }
+});
+
+it('matches the PoE 2 workshop captions while retaining English conqueror names', () => {
+  const { uniques } = read<CompactUniquesPayload>('poe2-uniques');
+  const labels = {
+    Vorana: '沃拉娜', Medved: '梅德伟德', Olroth: '奥尔罗斯', Amanamu: '阿曼纳姆',
+    Kulemak: '库勒马克', Kurgal: '库尔加尔', Tecrod: '特克罗德', Ulaman: '乌拉曼',
+  };
+  const variants = uniques.filter(u => ['Heroic Tragedy', 'Undying Hate'].includes(u.en)).flatMap(u => u.variants ?? []);
+  expect(variants.map(v => [v.en, v.zh, v.zhTw])).toEqual(
+    Object.entries(labels).map(([en, zh]) => [en, zh, toTraditionalZh(zh)]),
+  );
+});
