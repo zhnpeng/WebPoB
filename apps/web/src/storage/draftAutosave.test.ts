@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEmptyBuild, getSampleBuild } from '@webpob/data';
+import { decodePobCodeToXml, encodeBuildToPobCode } from '@webpob/codec';
 import type { Build, Item } from '@webpob/core';
 import {
   BEFORE_REPLACE_RESCUE_PREFIX,
@@ -14,6 +15,7 @@ import {
   computeUrlImportSignature,
   consumeExplicitBuildReset,
   consumePreserveDraftAcrossReload,
+  decodeHashPobCode,
   deleteDraftSnapshot,
   getDraftClearAndDeleteRevision,
   getDraftSnapshotRevision,
@@ -1013,6 +1015,47 @@ describe('draftAutosave storage primitives & hardening', () => {
     expect(sigA).not.toBeNull();
     expect(sigA!.length).toBeLessThan(120);
     expect(sigA).not.toBe(sigB);
+  });
+
+  it('decodes raw and percent-encoded #pob= hashes identically and falls back cleanly on malformed percent sequences', () => {
+    expect(decodeHashPobCode('')).toBe('');
+    expect(decodeHashPobCode('#notes')).toBe('');
+    expect(decodeHashPobCode('#pob=   ')).toBe('');
+    expect(decodeHashPobCode('#pob=eNrtABC-_==')).toBe('eNrtABC-_==');
+    expect(decodeHashPobCode('#POB=eNrtABC%2B%2F%3D%3D')).toBe('eNrtABC+/==');
+    expect(decodeHashPobCode('#pob=%20eNrtABC%3D%20')).toBe('eNrtABC=');
+    // Malformed percent sequence falls back safely instead of throwing
+    expect(decodeHashPobCode('#pob=eNrt%E0%A4%A')).toBe('eNrt%E0%A4%A');
+
+    // Signature parity between raw and percent-encoded #pob= URLs
+    const rawCode = 'eNrtABC123+/==';
+    const encodedCode = encodeURIComponent(rawCode);
+    expect(encodedCode).toContain('%3D');
+    expect(computeUrlImportSignature('', `#pob=${encodedCode}`)).toBe(
+      computeUrlImportSignature('', `#pob=${rawCode}`),
+    );
+
+    // End-to-end round-trip with a real encoded PoB build including percent-encoded '=' padding
+    const sample = getSampleBuild('poe2');
+    const pobCode = encodeBuildToPobCode(sample);
+    const extracted = decodeHashPobCode(`#pob=${encodeURIComponent(pobCode)}`);
+    expect(extracted).toBe(pobCode);
+    expect(decodePobCodeToXml(extracted)).toContain('<PathOfBuilding');
+
+    // Explicitly verify a real PoB code ending with '=' (%3D after encodeURIComponent)
+    const paddedSample = { ...sample, name: `${sample.name} PadCheck!` };
+    const codeWithPadding =
+      encodeBuildToPobCode(paddedSample).endsWith('=')
+        ? encodeBuildToPobCode(paddedSample)
+        : `${pobCode}=`;
+    const encodedWithPercent3D = encodeURIComponent(codeWithPadding);
+    expect(encodedWithPercent3D).toContain('%3D');
+    expect(decodeHashPobCode(`#pob=${encodedWithPercent3D}`)).toBe(codeWithPadding);
+    if (encodeBuildToPobCode(paddedSample).endsWith('=')) {
+      expect(decodePobCodeToXml(decodeHashPobCode(`#pob=${encodedWithPercent3D}`))).toContain(
+        '<PathOfBuilding',
+      );
+    }
   });
 
   it('Finding #4: promotes displaced latest-slot edit into history during memory migration so neither Tab A nor Tab B loses edits', async () => {

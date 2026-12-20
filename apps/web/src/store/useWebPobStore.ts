@@ -448,7 +448,8 @@ function persistToBrowserStorage(
 export function hasPendingUrlBuildImport(loc?: Pick<Location, 'search' | 'hash'>): boolean {
   const target = loc ?? (typeof window !== 'undefined' ? window.location : undefined);
   if (!target) return false;
-  const hasParam = new URLSearchParams(target.search).has('import') || target.hash.startsWith('#pob=');
+  const hasParam =
+    new URLSearchParams(target.search).has('import') || target.hash.toLowerCase().startsWith('#pob=');
   if (!hasParam) return false;
   if (!loc && shouldSkipAlreadyImportedUrl(target.search, target.hash)) return false;
   return true;

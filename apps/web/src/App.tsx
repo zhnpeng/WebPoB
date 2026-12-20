@@ -43,6 +43,7 @@ import {
   clearImportedUrlSignature,
   clearPreserveDraftLatch,
   computeUrlImportSignature,
+  decodeHashPobCode,
   markUrlImported,
   shouldSkipAlreadyImportedUrl,
 } from './storage/draftAutosave';
@@ -346,7 +347,7 @@ export function App() {
   const paletteTrigger = useRef<HTMLElement | null>(null);
   const pendingUrlImportRef = useRef<boolean>(
     typeof window !== 'undefined' &&
-      (new URLSearchParams(window.location.search).has('import') || window.location.hash.startsWith('#pob=')) &&
+      (new URLSearchParams(window.location.search).has('import') || window.location.hash.toLowerCase().startsWith('#pob=')) &&
       !shouldSkipAlreadyImportedUrl(window.location.search, window.location.hash),
   );
 
@@ -487,7 +488,7 @@ export function App() {
         return;
       }
       clearPreserveDraftLatch();
-      if (new URLSearchParams(currentSearch).has('import') || currentHash.startsWith('#pob=')) {
+      if (new URLSearchParams(currentSearch).has('import') || currentHash.toLowerCase().startsWith('#pob=')) {
         pendingUrlImportRef.current = true;
       }
       const params = new URLSearchParams(currentSearch);
@@ -644,7 +645,7 @@ export function App() {
         }
       }
       const hash = window.location.hash;
-      if (!hash.startsWith('#pob=')) {
+      if (!hash.toLowerCase().startsWith('#pob=')) {
         if (pendingUrlImportRef.current) {
           pendingUrlImportRef.current = false;
           const retained = useWebPobStore.getState();
@@ -652,7 +653,7 @@ export function App() {
         }
         return;
       }
-      const code = hash.slice(5).trim();
+      const code = decodeHashPobCode(hash);
       if (!code) {
         pendingUrlImportRef.current = false;
         const retained = useWebPobStore.getState();

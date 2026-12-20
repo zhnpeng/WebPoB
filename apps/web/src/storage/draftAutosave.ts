@@ -392,6 +392,25 @@ export function consumeExplicitBuildReset(): boolean {
 }
 
 /**
+ * Extracts and safely URL-decodes the PoB share code from a `#pob=...` URL hash.
+ * Supports both raw Base64URL codes (`#pob=eNrt...==`) and percent-encoded hashes
+ * produced by `encodeURIComponent` or chat/browser link wrappers (`#pob=eNrt...%3D%3D`, `%2B`, `%2F`).
+ * Falls back to the trimmed raw payload if percent-decoding encounters a malformed `%` sequence.
+ */
+export function decodeHashPobCode(hash: string): string {
+  const safeHash = typeof hash === 'string' ? hash : '';
+  if (!safeHash.toLowerCase().startsWith('#pob=')) return '';
+  const raw = safeHash.slice(5).trim();
+  if (!raw) return '';
+  if (!/%[0-9A-Fa-f]{2}/.test(raw)) return raw;
+  try {
+    return decodeURIComponent(raw).trim();
+  } catch {
+    return raw;
+  }
+}
+
+/**
  * Extracts a compact, deterministic signature from `?import=...` and/or `#pob=...` URL components.
  * Returns `null` if neither import parameter is present.
  */
@@ -415,7 +434,7 @@ export function computeUrlImportSignature(search: string, hash: string): string 
       ? `${rawImport}${safeHash}`
       : rawImport;
 
-  const pobVal = safeHash.startsWith('#pob=') ? safeHash.slice(5).trim() : '';
+  const pobVal = decodeHashPobCode(safeHash);
 
   if (!effectiveImport && !pobVal) return null;
 
