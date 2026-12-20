@@ -11,6 +11,7 @@ import { localizeText, toTraditionalZh, uiText } from '@webpob/i18n';
 import {
   getEffectivePoe1SpectreBuffStates,
   hasRaiseSpectreGem,
+  importedSpectreName,
   searchPoe1SupportBuffSpectres,
   setPoe1SpectreBuffsMasterEnabled,
   togglePoe1SupportSpectreBuff,
@@ -66,6 +67,7 @@ export function Poe1SpectreBuffsPanel({
     if (query.trim()) return filteredCatalog;
     type DisplayEntry = Pick<SpectreCompanionEntry, 'id' | 'name' | 'summary'>;
     const pinned: DisplayEntry[] = [];
+    let variantNumber = 0;
     const pinnedTailKeys = new Set<string>();
     for (const id of [...buffState.enabledIds, ...buffState.mutedIds]) {
       const tk = resolvePoe1SpectreTailKey(id);
@@ -76,24 +78,28 @@ export function Poe1SpectreBuffsPanel({
         pinned.push(exactCatalog);
       } else {
         const fallback = findSpectreCompanionEntry('poe1', id);
-        const rawTail = id.split('/').pop() ?? id;
+        variantNumber++;
         const variantEntry: DisplayEntry = fallback
           ? {
               id,
               name: {
-                en: `${fallback.name.en.replace(/^Perfect\s+/i, '')} (${rawTail})`,
-                zh: `${fallback.name.zh.replace(/^完美/, '')}（${rawTail}）`,
-                zhTw: `${(fallback.name.zhTw ?? toTraditionalZh(fallback.name.zh)).replace(/^完美/, '')}（${rawTail}）`,
+                en: `${fallback.name.en.replace(/^Perfect\s+/i, '')} (${variantNumber})`,
+                zh: `${fallback.name.zh.replace(/^完美/, '')}（${variantNumber}）`,
+                zhTw: `${(fallback.name.zhTw ?? toTraditionalZh(fallback.name.zh)).replace(/^完美/, '')}（${variantNumber}）`,
               },
               summary: fallback.summary,
             }
           : {
               id,
-              name: { en: rawTail, zh: rawTail, zhTw: rawTail },
+              name: {
+                en: importedSpectreName.en + ' ' + variantNumber,
+                zh: importedSpectreName.zh + ' ' + variantNumber,
+                zhTw: importedSpectreName.zhTw + ' ' + variantNumber,
+              },
               summary: {
                 en: 'Imported Spectre variant',
                 zh: '构筑导入灵体变体',
-                zhTw: '構築匯入幽魂變體',
+                zhTw: '流派匯入的幽魂變體',
               },
             };
         pinnedTailKeys.add(tk);

@@ -254,15 +254,19 @@ function formatBaseDisplayName(baseName: string, locale: Locale): string {
   return lookupBaseNameZh(baseName, 'poe2') ?? extra?.zh ?? baseName;
 }
 
-function formatModTemplateLines(mod: CompactItemModEntry, locale: Locale): string[] {
+export function formatModTemplateLines(mod: CompactItemModEntry, locale: Locale): string[] {
   if (locale === 'en') return mod.s.map(stripPoe2Markup);
-  if (locale === 'zh-CN') {
-    if (mod.sz && mod.sz.length === mod.s.length) return mod.sz.map((line) => formatCraftText(line, locale));
-    return mod.s.map((l) => formatCraftText(localizeStatLine(l, 'zh-CN', 'poe2'), locale));
-  }
-  if (mod.stw && mod.stw.length === mod.s.length) return mod.stw.map(stripPoe2Markup);
-  if (mod.sz && mod.sz.length === mod.s.length) return mod.sz.map((l) => toTraditionalZh(stripPoe2Markup(l)));
-  return mod.s.map((l) => stripPoe2Markup(localizeStatLine(l, 'zh-TW', 'poe2')));
+  const localized = locale === 'zh-TW' ? mod.stw : mod.sz;
+  // The source sometimes wraps a single sentence across two rows. A complete
+  // translation on the preceding row already includes the continuation.
+  return mod.s.flatMap((line, index) => {
+    const translated = localized?.[index];
+    if (translated) return [locale === 'zh-TW' ? stripPoe2Markup(translated) : formatCraftText(translated, locale)];
+    if (localized?.[index - 1] && /\b(?:a|an|among|to)$/.test(mod.s[index - 1]!)) return [];
+    const cn = mod.sz?.[index];
+    if (locale === 'zh-TW' && cn) return [toTraditionalZh(stripPoe2Markup(cn))];
+    return [formatCraftText(localizeStatLine(line, locale, 'poe2'), locale)];
+  });
 }
 
 function formatAffixLines(aff: CraftedAffixInstance, locale: Locale): string[] {

@@ -207,7 +207,7 @@ describe('exportBuildCard', () => {
 
     const vmZh = buildCardViewModel(build, calc, 'zh-CN');
     expect(vmZh.gameShortLabel).toBe('PoE 2 (v1.0)');
-    expect(vmZh.gameFullLabel).toBe('PATH OF EXILE 2 · v1.0');
+    expect(vmZh.gameFullLabel).toBe('流放之路 2 · v1.0');
     expect(vmZh.gameShortLabel).not.toContain('0.5');
     expect(vmZh.damageSegments.map((s) => [s.type, Math.round(s.share * 100)])).toEqual([
       ['Physical', 15],
@@ -304,4 +304,28 @@ describe('exportBuildCard', () => {
     expect(mdTw).toContain('| 有效血池 |');
     expect(mdTw).not.toContain('有效血池 (EHP)');
   });
+});
+
+it.each([
+  ['en', 'Unknown Class', 'Unknown gem', 'PATH OF EXILE', 'Lightning'],
+  ['zh-CN', '未知职业', '未知宝石', '流放之路', '闪电'],
+  ['zh-TW', '未知職業', '未知寶石', '流亡黯道', '閃電'],
+] as const)('keeps unknown class and gem identifiers out of %s card and Markdown', (locale, label, gem, title, lightning) => {
+  const build = makeMinimalBuild({ classId: 'MissingClass', ascendancyId: 'MissingAsc' });
+  const secondary = build.skills[0]!.gems[1]!;
+  secondary.gemId = 'poe2_test_missing';
+  secondary.nameSpec = secondary.skillIdAttr = 'SkillGemUnavailable';
+  const calc = makeMinimalCalc();
+  const vm = buildCardViewModel(build, calc, locale);
+  expect(vm.classLabel).toBe(label);
+  expect(vm.ascendancyLabel).toBe('');
+  expect(vm.gameFullLabel).toContain(title);
+  expect(vm.damageSegments.map(s => s.label)).toContain(lightning);
+  if (locale === 'zh-TW') expect(vm.damageSegments.map(s => s.label)).toContain('冰冷');
+  expect(vm.mainSkillGems[1]).toMatchObject({ name: gem, gemId: secondary.gemId });
+  const md = buildSummaryToMarkdown(build, calc, locale);
+  expect(md).toContain(gem);
+  expect(md).not.toMatch(/MissingClass|MissingAsc|SkillGem|poe2_/);
+  secondary.nameSpec = 'Imported Support';
+  expect(buildCardViewModel(build, calc, locale).mainSkillGems[1]?.name).toBe('Imported');
 });

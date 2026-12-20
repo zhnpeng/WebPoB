@@ -12,6 +12,7 @@ import {
   getClassesForGame,
   getDataManifest,
   getGemById,
+  resolveGemFromPobRef,
   getLatestTreeVersion,
   getTreeForGame,
   resolveSameOriginDataUrl,
@@ -143,8 +144,8 @@ const DAMAGE_META: Record<
 > = {
   Physical: { color: '#d6d3d1', zh: '物理', zhTw: '物理', en: 'Phys' },
   Fire: { color: '#f97316', zh: '火焰', zhTw: '火焰', en: 'Fire' },
-  Cold: { color: '#38bdf8', zh: '冰霜', zhTw: '冰霜', en: 'Cold' },
-  Lightning: { color: '#facc15', zh: '闪电', zhTw: '閃電', en: 'Light' },
+  Cold: { color: '#38bdf8', zh: '冰霜', zhTw: '冰冷', en: 'Cold' },
+  Lightning: { color: '#facc15', zh: '闪电', zhTw: '閃電', en: 'Lightning' },
   Chaos: { color: '#c084fc', zh: '混沌', zhTw: '混沌', en: 'Chaos' },
 };
 
@@ -204,13 +205,18 @@ function extractMainSkillGems(
 
   const enabledGems = mainGroup.gems.filter((g) => g.enabled);
   const targetActiveId = calc.offence.mainSkillGemInstanceId;
-  const resolveGem = (gemId: string): GemDefinition | undefined =>
-    getGemById(build.game, gemId, build.tree.treeVersion);
+  const resolveGem = (inst: typeof enabledGems[number]): GemDefinition | undefined =>
+    getGemById(build.game, inst.gemId, build.tree.treeVersion) ??
+    resolveGemFromPobRef(build.game, {
+      gemId: inst.gemId,
+      skillId: inst.skillIdAttr,
+      nameSpec: inst.nameSpec,
+    });
 
   const activeGem =
     (targetActiveId ? enabledGems.find((g) => g.instanceId === targetActiveId) : undefined) ??
     enabledGems.find((g) => {
-      const def = resolveGem(g.gemId);
+      const def = resolveGem(g);
       return def ? def.category !== 'support' : true;
     }) ??
     enabledGems[0];
@@ -222,13 +228,14 @@ function extractMainSkillGems(
   const result: BuildCardSkillGem[] = [];
   for (let i = 0; i < ordered.length; i++) {
     const inst = ordered[i]!;
-    const def = resolveGem(inst.gemId);
+    const def = resolveGem(inst);
     const isSupport = i > 0 ? (def ? def.category === 'support' : true) : false;
-    const rawName = def
-      ? localizeText(def.name, locale)
-      : i === 0
-        ? localizeText(calc.offence.mainSkillName, locale)
-        : inst.skillIdAttr || inst.gemId;
+    const rawName = [
+      def && localizeText(def.name, locale),
+      i === 0 && localizeText(calc.offence.mainSkillName, locale),
+      inst.nameSpec,
+    ].find((name): name is string => !!name && !!name.trim() && !/^(?:poe[12]_|SkillGem|SupportGem|Metadata\/)/i.test(name.trim()))
+      ?? uiText(locale, '未知宝石', 'Unknown gem', '未知寶石');
     const cleanName = isSupport ? rawName.replace(/\s+Support$/i, '') : rawName;
     const effLevel =
       i === 0 && calc.offence.mainSkillLevel !== undefined
@@ -523,16 +530,14 @@ export function buildCardViewModel(
 ): BuildCardViewModel {
   const classes = getClassesForGame(build.game);
   const cls = classes.find((c) => c.id === build.classId);
-  const asc = cls?.ascendancies.find((a) => a.id === build.ascendancyId);
-  const classLabel = cls ? localizeText(cls.name, locale) : build.classId;
-  const ascLabel = asc ? localizeText(asc.name, locale) : build.ascendancyId || '';
+  const asc = build.ascendancyId !== 'None' && cls?.ascendancies.find((a) => a.id === build.ascendancyId);
+  const classLabel = cls ? localizeText(cls.name, locale) : uiText(locale, '未知职业', 'Unknown Class', '未知職業');
+  const ascLabel = asc ? localizeText(asc.name, locale) : '';
   const versionDisplay = formatTreeVersionLabel(build.tree.treeVersion, build.game);
   const gameShortLabel =
     build.game === 'poe2' ? `PoE 2 (v${versionDisplay})` : `PoE 1 (v${versionDisplay})`;
-  const gameFullLabel =
-    build.game === 'poe2'
-      ? `PATH OF EXILE 2 · v${versionDisplay}`
-      : `PATH OF EXILE 1 · v${versionDisplay}`;
+  const gameTitle = uiText(locale, '流放之路', 'PATH OF EXILE', '流亡黯道');
+  const gameFullLabel = `${gameTitle} ${build.game === 'poe2' ? 2 : 1} · v${versionDisplay}`;
 
   const o = calc.offence;
   const hasFullDps = Boolean(o.fullDps && o.fullDps > 0);
@@ -681,7 +686,7 @@ export function buildSummaryToMarkdown(
           `| ${uiText(locale, '击中 DPS', 'Hit DPS', '擊中 DPS')} | ${fmtInt(o.hitDps)} | ${uiText(locale, '有效血池', 'Effective HP', '有效血池')} | **${fmtInt(d.effectiveHitPool)}** |`,
         ]),
     `| ${uiText(locale, '攻速/施速', 'Speed', '攻速/施速')} | ${o.speed.toFixed(2)} /s | ${uiText(locale, '护甲 / 闪避', 'Armour / Evasion', '護甲 / 閃避')} | ${fmtInt(d.armour)} / ${fmtInt(d.evasion)} |`,
-    `| ${uiText(locale, '暴击 / 爆伤', 'Crit / Multi', '暴擊 / 爆傷')} | ${o.critChance.toFixed(1)}% / ${o.critMultiplier}% | ${uiText(locale, '元素 / 混沌抗', 'Ele / Chaos Res', '元素 / 混沌抗')} | ${d.fireResist}/${d.coldResist}/${d.lightningResist}/${d.chaosResist}% |`,
+    `| ${uiText(locale, '暴击率 / 暴击伤害加成', 'Crit / Multi', '暴擊率 / 暴擊加成')} | ${o.critChance.toFixed(1)}% / ${o.critMultiplier}% | ${uiText(locale, '元素 / 混沌抗', 'Ele / Chaos Res', '元素 / 混沌抗')} | ${d.fireResist}/${d.coldResist}/${d.lightningResist}/${d.chaosResist}% |`,
     `| ${uiText(locale, '命中率', 'Hit Chance', '命中率')} | ${o.hitChance}% | ${uiText(locale, '力 / 敏 / 智', 'Str / Dex / Int', '力 / 敏 / 智')} | ${d.str} / ${d.dex} / ${d.int} |`,
   ];
 
@@ -691,7 +696,7 @@ export function buildSummaryToMarkdown(
   }
   if (vm.keystones.length > 0) {
     lines.push(
-      `**${uiText(locale, '基石天赋', 'Keystones', '核心天賦')}**: ${vm.keystones.map(escapeMarkdownInline).join(' · ')}`,
+      `**${uiText(locale, '基石天赋', 'Keystones', '關鍵天賦')}**: ${vm.keystones.map(escapeMarkdownInline).join(' · ')}`,
     );
   }
 
@@ -1359,7 +1364,7 @@ function drawResistBadges(
       capped: d.coldResist >= d.coldMaxResist,
     },
     {
-      label: uiText(locale, '电抗', 'Light', '電抗'),
+      label: uiText(locale, '电抗', 'Ltng.', '電抗'),
       val: d.lightningResist,
       max: d.lightningMaxResist,
       accent: '#facc15',
@@ -1808,10 +1813,10 @@ function renderLandscapeCard(
       `${uiText(locale, '命中', 'Hit', '命中')} ${o.hitChance}%`,
     ],
     [
-      uiText(locale, '暴击率 / 爆伤', 'Crit / Multi', '暴擊率 / 爆傷'),
+      uiText(locale, '暴击率 / 暴击伤害加成', 'Crit / Multi', '暴擊率 / 暴擊加成'),
       `${o.critChance.toFixed(1)}%`,
       '#fde047',
-      `${uiText(locale, '爆伤', 'Multi', '爆傷')} ${o.critMultiplier}%`,
+      `${uiText(locale, '暴击伤害加成', 'Multi', '暴擊加成')} ${o.critMultiplier}%`,
     ],
     vm.ailmentBadges.length > 0
       ? [
@@ -2229,7 +2234,7 @@ function renderPortraitCard(
     padX + 14,
     vm.headlineLabel,
     fmtCompactMetric(vm.headlineValue),
-    `${o.speed.toFixed(2)}/s · ${o.critChance.toFixed(1)}% ${uiText(locale, '暴', 'Crit', '暴')}`,
+    `${o.speed.toFixed(2)}/s · ${o.critChance.toFixed(1)}% ${uiText(locale, '暴击率', 'Crit', '暴擊率')}`,
     vm.headlineKind === 'fullDps' ? '#34d399' : '#fbbf24',
   );
   drawHeroKpi(
@@ -2275,7 +2280,7 @@ function renderPortraitCard(
       `${uiText(locale, '均伤', 'Avg', '均傷')} ${fmtCompactMetric(o.averageHit)}`,
     ],
     [
-      uiText(locale, '暴击 / 爆伤', 'Crit / Multi', '暴擊 / 爆傷'),
+      uiText(locale, '暴击率 / 暴击伤害加成', 'Crit / Multi', '暴擊率 / 暴擊加成'),
       `${o.critChance.toFixed(1)}%`,
       '#fde047',
       `${o.critMultiplier}% · ${uiText(locale, '命中', 'Hit', '命中')} ${o.hitChance}%`,

@@ -96,9 +96,9 @@ export function SidebarStats() {
 
   const copyStatsSummary = async () => {
     const classes = getClassesForGame(build.game);
-    const currentClass = classes.find((c) => c.id === build.classId) ?? classes[0];
-    const ascendancy = currentClass?.ascendancies.find((a) => a.id === build.ascendancyId);
-    const buildTitle = ascendancy ? localizeText(ascendancy.name, locale) : currentClass ? localizeText(currentClass.name, locale) : build.classId;
+    const currentClass = classes.find((c) => c.id === build.classId);
+    const ascendancy = build.ascendancyId !== 'None' && currentClass?.ascendancies.find((a) => a.id === build.ascendancyId);
+    const buildTitle = ascendancy ? localizeText(ascendancy.name, locale) : currentClass ? localizeText(currentClass.name, locale) : uiText(locale, '未知职业', 'Unknown Class', '未知職業');
     const resLine = [defence.fireResist, defence.coldResist, defence.lightningResist, defence.chaosResist].join('/');
     const primaryLabel = offence.showAverage ? uiText(locale, '平均伤害', 'Avg', '平均傷害') : 'DPS';
     const lifeLabel = uiText(locale, '生命', 'Life', '生命');
@@ -170,7 +170,7 @@ export function SidebarStats() {
       {copiedStats && (
         <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 flex items-center gap-1.5 rounded-full bg-emerald-950/95 border border-emerald-400/60 px-3 py-1.5 text-xs font-semibold text-emerald-200 shadow-xl pointer-events-none">
           <Check className="w-3.5 h-3.5" />
-          {uiText(locale, '战绩已复制到剪贴板', 'Build stats copied to clipboard')}
+          {uiText(locale, '战绩已复制到剪贴板', 'Build stats copied to clipboard', '已將流派數值複製到剪貼簿')}
         </div>
       )}
       {/* Main Skill */}
@@ -182,7 +182,7 @@ export function SidebarStats() {
           <button
             type="button"
             onClick={() => void copyStatsSummary()}
-            title={uiText(locale, '复制一行构筑战绩摘要', 'Copy one-line build stats summary')}
+            title={uiText(locale, '复制一行构筑战绩摘要', 'Copy one-line build stats summary', '複製一行流派數值摘要')}
             className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer transition whitespace-nowrap ${
               copiedStats
                 ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
@@ -770,7 +770,7 @@ export function SidebarStats() {
             ) : (
               <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
             )}
-            {uiText(locale, `构筑体检诊断 (${diagnostics.length})`, `Build Diagnostics (${diagnostics.length})`)}
+            {uiText(locale, `构筑体检诊断 (${diagnostics.length})`, `Build Diagnostics (${diagnostics.length})`, `流派診斷 (${diagnostics.length})`)}
           </span>
           {diagOpen ? (
             <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />

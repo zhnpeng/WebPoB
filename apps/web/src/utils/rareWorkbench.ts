@@ -4,6 +4,7 @@ import {
   baseMatchesEquipmentSlot,
   getAvailablePoolsForGame,
   getLocalizedBaseName,
+  getItemModById,
   hasOfficialCraftModsLoaded,
   matchItemModLineToCraftFamily,
   queryCraftModFamilies,
@@ -226,7 +227,7 @@ const CATALYST_MODIFIER_LABELS = [
   ['Resistance', '抗性', '抗性', ['Resistances', 'Prismatic']],
   ['Elemental', '元素', '元素', ['Elemental Damage', 'Turbulent']],
   ['Fire', '火焰', '火焰', ['Fire Damage', 'Xoph', "Xoph's"]],
-  ['Cold', '冰霜', '冰霜', ['Cold Damage', 'Tul', "Tul's"]],
+  ['Cold', '冰霜', '冰冷', ['Cold Damage', 'Tul', "Tul's"]],
   ['Lightning', '闪电', '閃電', ['Lightning Damage', 'Esh', "Esh's"]],
   ['Chaos', '混沌', '混沌', ['Chaos Damage', 'Chayula', "Chayula's"]],
   ['Physical and Chaos', '物理与混沌', '物理與混沌', ['Physical and Chaos Damage', 'Noxious']],
@@ -367,10 +368,40 @@ export function serializeWorkbenchAffix(
     .join('\n');
 }
 
-export function localizeWorkbenchPreview(template: string, locale: Locale): string {
-  return splitLogicalTemplateLines(template)
-    .map((line) => localizeStatLine(line, locale))
-    .join(' / ');
+export function localizeWorkbenchPreview(
+  template: string,
+  locale: Locale,
+  game?: GameId,
+  tierId?: string,
+  roll?: number,
+  scale = 1,
+): string {
+  const mod = game === 'poe2' && tierId && locale !== 'en' ? getItemModById(tierId) : undefined;
+  const interpolate = (line: string) => roll === undefined ? line : interpolateAffixTemplate(line, roll, scale);
+  return splitLogicalTemplateLines(template).map((line, index) => {
+    const source = mod?.s[index];
+    const translated = locale === 'zh-TW' ? mod?.stw?.[index] : mod?.sz?.[index];
+    if (source && translated) {
+      // Craft and item catalogs can disagree on fixed values or even describe
+      // different legacy effects under one ID. Only reuse aligned sentences.
+      const shape = (text: string) => text.replace(/-?\(-?[\d.]+--?[\d.]+\)|\d+(?:\.\d+)?/g, '#')
+        .replace(/\btimes?\b/g, 'time');
+      if (source === line) return interpolate(translated);
+      if (shape(line) === shape(source)) {
+        const values = line.match(/-?\(-?[\d.]+--?[\d.]+\)|\d+(?:\.\d+)?/g) ?? [];
+        let i = 0;
+        return interpolate(translated.replace(/-?\(-?[\d.]+--?[\d.]+\)|\d+(?:\.\d+)?/g, token => values[i++] ?? token));
+      }
+      // The curse tier is expressed as reduced duration in the craft pool
+      // and increased duration in the item catalog, with reversed endpoints.
+      if (shape(line) === shape(source).replace(' increased ', ' reduced ')) {
+        const value = line.match(/\(-?\d+--?\d+\)/)?.[0];
+        if (value) return interpolate(translated.replace(/\(-?\d+--?\d+\)/, value)
+          .replace('延长', '缩短').replace('增加', '減少'));
+      }
+    }
+    return localizeStatLine(interpolate(line), locale, game);
+  }).join(' / ');
 }
 
 export function getDefaultAffixesForCategory(category: CraftCategory): ActiveWorkbenchAffix[] {
@@ -1085,6 +1116,7 @@ const ELEMENT_SHORT_LABELS: Record<'Fire' | 'Cold' | 'Lightning' | 'Chaos', read
 export function formatBaseItemSummary(
   entry: BaseItemStatsEntry,
   locale: Locale,
+  game?: GameId,
 ): BaseItemSummary {
   const pickLabel = (zh: string, en: string, tw?: string) =>
     locale === 'en' ? en : locale === 'zh-TW' ? (tw ?? toTraditionalZh(zh)) : zh;
@@ -1125,7 +1157,7 @@ export function formatBaseItemSummary(
   const maxImplicitLines = statsParts.length > 0 ? 1 : 2;
   const previewLines = lines
     .slice(0, maxImplicitLines)
-    .map((line) => localizeWorkbenchPreview(line, locale));
+    .map((line) => localizeWorkbenchPreview(line, locale, game));
   const omittedCount = Math.max(0, lines.length - maxImplicitLines) + extraVariants;
   let implicit = previewLines.join(' · ');
   if (implicit && omittedCount > 0) {
@@ -1174,9 +1206,9 @@ export function filterBasesForWorkbenchSlot(
 
   const hasCjkToken = tokens.some((token) => /[\u3400-\u9fff]/.test(token));
   const localizeImplicitLineForSearch = (line: string, targetLocale: 'zh-CN' | 'zh-TW'): string => {
-    const direct = localizeWorkbenchPreview(line, targetLocale);
+    const direct = localizeWorkbenchPreview(line, targetLocale, game);
     if (/[\u3400-\u9fff]/.test(direct)) return direct;
-    return localizeWorkbenchPreview(interpolateAffixTemplate(line, 50), targetLocale);
+    return localizeWorkbenchPreview(interpolateAffixTemplate(line, 50), targetLocale, game);
   };
 
   return bases.filter(({ name, entry }) => {

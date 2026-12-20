@@ -28,7 +28,7 @@ import {
   type PassiveTreeData,
 } from '@webpob/core';
 import { getClusterNotable } from '@webpob/data';
-import { localizeText, uiText } from '@webpob/i18n';
+import { localizeText, toTraditionalZh, uiText } from '@webpob/i18n';
 
 export {
   CLUSTER_NODE_SIGNAL_BIT,
@@ -37,6 +37,32 @@ export {
   type ClusterJewelSize,
   type ClusterJewelSizeIndex,
 };
+
+// These cluster descriptions can be missing in both the compact tree and
+// the generic stat dictionary. Keep the actual rolls from the socketed jewel.
+const clusterStatFallbacks: Record<string, string> = {
+  '#% increased Damage per Summoned Golem': '每个召唤的魔像使伤害提高 #%',
+  '#% of Elemental Damage Leeched as Life': '元素伤害的 #% 转化为生命偷取',
+  '#% chance to gain Arcane Surge when you Hit a Unique enemy': '击中传奇敌人时有 #% 的几率获得秘术增强',
+  '#% increased Damage with Ailments from Attack Skills': '攻击技能造成的异常状态伤害提高 #%',
+  "#% increased Area of Effect if you've Killed at least # Enemies Recently": '若近期击败了至少 {1} 个敌人，则范围效果提高 {0}%',
+  '#% increased Area of Effect per Power Charge, up to a maximum of #%': '每个暴击球使范围效果提高 #%，最多提高 #%',
+  '#% increased Damage with Maces, Sceptres or Staves': '锤类、短杖或长杖的伤害提高 #%',
+  'Mace or Sceptre Attacks deal #% increased Damage with Hits and Ailments': '锤类或短杖攻击的击中和异常状态伤害提高 #%',
+  'Melee Hits with Maces, Sceptres or Staves Fortify for # seconds': '用锤类、短杖或长杖近战击中时获得护体，持续 # 秒',
+  "Regenerate #% of Energy Shield per second if you've Cursed an Enemy Recently": '若近期诅咒过敌人，则每秒再生 #% 能量护盾',
+  'Staff Attacks deal #% increased Damage with Hits and Ailments': '长杖攻击的击中和异常状态伤害提高 #%',
+};
+
+export function fallbackClusterStat(line: string, locale: Locale): string {
+  const number = /\d+(?:\.\d+)?/g;
+  const template = clusterStatFallbacks[line.replace(number, '#')];
+  if (!template || locale === 'en') return line;
+  const values = line.match(number) ?? [];
+  let index = 0;
+  const cn = template.replace(/#|\{(\d+)\}/g, (_, position) => values[position === undefined ? index++ : Number(position)]!);
+  return locale === 'zh-TW' ? toTraditionalZh(cn) : cn;
+}
 
 export interface ExpansionSocketProxySpec {
   socketSize: ClusterJewelSizeIndex;
@@ -458,8 +484,10 @@ export interface VisualClusterNode {
   kind: 'small' | 'notable' | 'keystone' | 'jewel';
   name: string;
   nameZh?: string;
+  nameZhTw?: string;
   stats: string[];
   statsZh?: string[];
+  statsZhTw?: string[];
   allocated: boolean;
   /** When `kind === 'jewel'`, the maximum Cluster Jewel size allowed in this child socket (`1` = Medium, `0` = Small). */
   socketSizeIndex?: ClusterJewelSizeIndex;
@@ -618,8 +646,10 @@ export function synthesizePoE1ClusterSubgraphs(
         kind: 'keystone',
         name: def?.en ?? ksName,
         nameZh: def?.zh,
+        nameZhTw: def?.zhTw,
         stats: def?.st ?? [ksName],
         statsZh: def?.sz,
+        statsZhTw: def?.szTw,
         allocated,
       };
       graphs.push({
@@ -728,8 +758,10 @@ export function synthesizePoE1ClusterSubgraphs(
         kind: 'notable',
         name: def?.en ?? nName,
         nameZh: def?.zh,
+        nameZhTw: def?.zhTw,
         stats: def?.st ?? [nName],
         statsZh: def?.sz,
+        statsZhTw: def?.szTw,
         allocated: isNodeAllocated(nid, false),
       });
     }

@@ -1025,7 +1025,13 @@ const GEM_TAG_ZH_LABELS: Readonly<Record<string, [zhCn: string, zhTw: string]>> 
   attack: ['攻击', '攻擊'],
   projectile: ['投射物', '投射物'],
   fire: ['火焰', '火焰'],
-  cold: ['冰霜', '冰霜'],
+  cold: ['冰霜', '冰冷'],
+  low_max_level: ['等级上限较低', '等級上限較低'],
+  golem: ['魔像', '魔像'],
+  blink: ['闪现', '閃現'],
+  blessing: ['祝福', '祝福'],
+  pact: ['契约', '契約'],
+  random_element: ['随机元素', '隨機元素'],
   lightning: ['闪电', '閃電'],
   chaos: ['混沌', '混沌'],
   physical: ['物理', '物理'],
@@ -1074,15 +1080,25 @@ const GEM_TAG_ZH_LABELS: Readonly<Record<string, [zhCn: string, zhTw: string]>> 
 };
 
 export function localizeGemTag(tag: string, locale: Locale): string {
-  if (locale === 'en') return tag;
+  if (locale === 'en') {
+    switch (tag.toLowerCase()) {
+      case 'low_max_level': return 'Low maximum level';
+      case 'random_element': return 'Random element';
+      case 'golem': case 'blink': case 'blessing': case 'pact':
+        return tag.charAt(0).toUpperCase() + tag.slice(1);
+      default: return tag;
+    }
+  }
   const pair = GEM_TAG_ZH_LABELS[tag.trim().toLowerCase()];
   if (pair) return locale === 'zh-TW' ? pair[1] : pair[0];
   return uiText(locale, '技能', tag, '技能');
 }
 
-export function getLocalizedGemStatLines(gem: GemDefinition, locale: Locale): string[] {
+export const importedSpectreName = { en: 'Imported Spectre', zh: '已导入的灵体', zhTw: '已匯入的幽魂' };
+
+export function getLocalizedGemStatLines(gem: GemDefinition, locale: Locale, game: GameId = gem.game): string[] {
   if (locale === 'en') {
-    return gem.stats.map((s) => localizeStatLine(s, 'en'));
+    return gem.stats.map((s) => localizeStatLine(s, 'en', game));
   }
   const rawList =
     locale === 'zh-TW' && gem.statsZhTw?.length
@@ -1093,6 +1109,6 @@ export function getLocalizedGemStatLines(gem: GemDefinition, locale: Locale): st
   // Localized exports can omit trailing mechanics. Retain each omitted index,
   // using the stat translator where available and English as a last resort.
   return [...new Set([...rawList, ...gem.stats.slice(rawList.length)]
-    .map((s) => localizeStatLine(s, locale))
+    .map((s) => localizeStatLine(s, locale, game))
     .filter(Boolean))];
 }

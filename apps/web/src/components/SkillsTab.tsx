@@ -64,6 +64,7 @@ import {
   applySpectreOrCompanionSkillSelection,
   applySupportGemAddOrReplace,
   getLocalizedGemStatLines,
+  importedSpectreName,
   getSpectreSelectorKind,
   localizeGemTag,
   mergeAndSortGemsByDps,
@@ -290,7 +291,9 @@ function SpectreCompanionSelector({
   const selectedLabel = resolved.entry
     ? localizeText(resolved.entry.name, locale)
     : resolved.rawId
-      ? resolved.rawId.split('/').pop() || resolved.rawId
+      ? selectorKind === 'poe2-companion'
+        ? uiText(locale, '已导入的伙伴', 'Imported Companion', '已匯入的盟友')
+        : localizeText(importedSpectreName, locale)
       : uiText(locale, '点击选择灵体 / 伙伴…', 'Select Spectre / Companion…', '點擊選擇幽魂 / 盟友…');
 
   const spiritBadgeFor = (entry: NonNullable<typeof resolved.entry>) => {
@@ -2025,7 +2028,7 @@ export function SkillsTab() {
                 {group.gems.map((gemInst) => {
                   const def = gemsCatalog.find((g) => g.id === gemInst.gemId);
                   if (!def) return null;
-                  const statLines = getLocalizedGemStatLines(def, locale);
+                  const statLines = getLocalizedGemStatLines(def, locale, build.game);
                   const spectreKind = getSpectreSelectorKind(def);
                   const isBeingReplaced =
                     isOptimizerOpen && activeOptimizerReplaceId === gemInst.instanceId;
@@ -2688,7 +2691,7 @@ export function SkillsTab() {
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                         {rankedSupports.map((rec) => {
-                          const firstStat = getLocalizedGemStatLines(rec.gem, locale)[0];
+                          const firstStat = getLocalizedGemStatLines(rec.gem, locale, build.game)[0];
                           return (
                             <button
                               key={rec.gem.id}

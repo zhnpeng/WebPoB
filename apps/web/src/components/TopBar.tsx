@@ -123,7 +123,7 @@ export function formatAutosaveStatusTooltip(params: {
       locale,
       `浏览器本地存储不可用或已满，当前构筑未能可靠保存，请立即导出 PoB 分享码备份${count > 0 ? `（本地草稿快照 ${count} 份）` : ''}`,
       `Browser storage is blocked or full; your current edits could not be durably saved. Please export your PoB code immediately${count > 0 ? ` (${count} local draft ${count === 1 ? 'snapshot' : 'snapshots'})` : ''}`,
-      `瀏覽器本地儲存無法寫入或已滿，目前構築未能可靠儲存，請立即匯出 PoB 分享碼備份${count > 0 ? `（本地草稿快照 ${count} 份）` : ''}`,
+      `瀏覽器本地儲存無法寫入或已滿，目前流派未能可靠儲存，請立即匯出 PoB 分享碼備份${count > 0 ? `（本地草稿快照 ${count} 份）` : ''}`,
     );
   }
   if (status === 'fallback-idb') {
@@ -147,7 +147,7 @@ export function formatAutosaveStatusTooltip(params: {
       locale,
       `编辑构筑后将自动保存 · 本地草稿快照 ${count} 份，点击查看或恢复`,
       `Changes will auto-save on edit · ${count} local draft ${count === 1 ? 'snapshot' : 'snapshots'}, click to view or restore`,
-      `編輯構築後將自動儲存 · 本地草稿快照 ${count} 份，點擊查看或還原`,
+      `編輯流派後將自動儲存 · 本地草稿快照 ${count} 份，點擊查看或還原`,
     );
   }
   if (timeStr) {
@@ -268,8 +268,8 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
     const all = getClassesForGame(build.game);
     return build.game === 'poe2' ? getPoe2ClassesForTree(all, getTreeForGame(build.game, build.tree.treeVersion)) : all;
   }, [build.game, build.tree.treeVersion, treeRevision]);
-  const currentClass = classes.find((c) => c.id === build.classId) ?? classes[0]!;
-  const currentAsc = currentClass.ascendancies.find((a) => a.id === build.ascendancyId);
+  const currentClass = classes.find((c) => c.id === build.classId);
+  const currentAsc = currentClass?.ascendancies.find((a) => a.id === build.ascendancyId);
   const availableBloodlines = useMemo(
     () =>
       build.game === 'poe1'
@@ -297,7 +297,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
   const ascendancyOptions = useMemo<TopBarSelectOption[]>(
     () => [
       { value: '', label: t(locale, 'topbar.none') },
-      ...currentClass.ascendancies.map((a) => ({
+      ...(currentClass?.ascendancies ?? []).map((a) => ({
         value: a.id,
         label: localizeText(a.name, locale),
       })),
@@ -378,7 +378,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
   const betaBadge = Object.values(experiments).some(Boolean) ? (
     <button data-testid="active-experiments-badge" type="button" onClick={onOpenLabs}
       title={uiText(locale, '实验功能', 'Experimental Labs', '實驗功能')}
-      className="shrink-0 rounded border border-amber-500/50 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">Beta</button>
+      className="shrink-0 rounded border border-amber-500/50 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">{t(locale, 'craft.experimentalTag')}</button>
   ) : null;
   return (
     <header className="h-12 shrink-0 border-b border-[#252b3d] bg-[#10131c] px-2.5 md:px-3 xl:px-4 flex items-center justify-between gap-2 md:gap-2.5 select-none relative z-30">
@@ -393,7 +393,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
             type="button"
             onClick={() => setMobileMenuOpen((v) => !v)}
             className="min-w-0 flex-1 flex items-center gap-1.5 rounded-md bg-[#0a0c12] hover:bg-[#141824] border border-[#252b3d] px-2 py-1 text-left cursor-pointer"
-            title={uiText(locale, '点击编辑 BD 信息或展开菜单', 'Tap to edit build info or open menu')}
+            title={uiText(locale, '点击编辑 BD 信息或展开菜单', 'Tap to edit build info or open menu', '點擊編輯流派資訊或開啟選單')}
           >
             <span
               className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 leading-none ${
@@ -405,7 +405,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
               {build.game === 'poe2' ? 'PoE2' : 'PoE1'}
             </span>
             <span className="text-xs font-semibold text-zinc-100 truncate">
-              {localizeText(currentAsc?.name ?? currentClass.name, locale)}
+              {currentClass ? localizeText(currentAsc?.name ?? currentClass.name, locale) : uiText(locale, '未知职业', 'Unknown Class', '未知職業')}
             </span>
             <span className="text-[11px] font-mono text-zinc-400 shrink-0">
               Lv.{build.level}
@@ -424,7 +424,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
             aria-label={uiText(locale, '问题反馈', 'Feedback', '問題回饋')}
           >
             <MessageSquarePlus className="w-3 h-3 shrink-0" />
-            <span>{uiText(locale, '反馈', 'Bug', '回饋')}</span>
+            <span>{uiText(locale, '反馈', 'Feedback', '回饋')}</span>
           </button>
           <button
             type="button"
@@ -544,7 +544,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                 ? 'bg-amber-500/25 border-amber-400/50 text-amber-200'
                 : 'bg-[#1a1f2e] border-[#2c3348] text-zinc-200 hover:bg-[#242b3f]'
             }`}
-            aria-label={uiText(locale, '打开菜单', 'Open menu')}
+            aria-label={uiText(locale, '打开菜单', 'Open menu', '開啟選單')}
             aria-expanded={mobileMenuOpen}
           >
             {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
@@ -625,7 +625,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                   setBuildMeta({ name: next });
                 }}
                 className="pob-input rounded px-2.5 py-1.5 text-xs font-medium w-full"
-                aria-label={uiText(locale, '构筑名称', 'Build Name', '構築名稱')}
+                aria-label={uiText(locale, '构筑名称', 'Build Name', '流派名稱')}
               />
               <div className="grid grid-cols-12 gap-1.5">
                 <TopBarSelect
@@ -982,7 +982,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
             setBuildMeta({ name: next });
           }}
           className="pob-input rounded px-2 py-1 text-xs font-medium min-w-[80px] max-w-[168px] min-[1680px]:max-w-[216px] flex-1"
-          aria-label={uiText(locale, '构筑名称', 'Build Name', '構築名稱')}
+          aria-label={uiText(locale, '构筑名称', 'Build Name', '流派名稱')}
         />
 
         <TopBarSelect
@@ -1244,7 +1244,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
               setLangMenuOpen(false);
               setCardMenuOpen((v) => !v);
             }}
-            title={uiText(locale, '导出 PNG 构筑卡片 / Markdown 摘要', 'Export Build Card (PNG / Markdown)')}
+            title={uiText(locale, '导出 PNG 构筑卡片 / Markdown 摘要', 'Export Build Card (PNG / Markdown)', '匯出 PNG 流派戰報卡片 / Markdown 摘要')}
             aria-label={uiText(locale, '导出战报卡片与摘要', 'Export build card and summary', '匯出戰報卡片與摘要')}
             aria-expanded={cardMenuOpen}
             className="flex items-center px-1.5 py-1 text-xs text-sky-200 hover:bg-sky-500/22 transition cursor-pointer rounded-r"
@@ -1304,8 +1304,8 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
               setLangMenuOpen(false);
               setMoreMenuOpen((v) => !v);
             }}
-            title={uiText(locale, '更多构筑操作（载入示例 / 草稿历史）', 'More build actions (Load Sample / Draft History)', '更多構築操作（載入範例 / 草稿歷史）')}
-            aria-label={uiText(locale, '更多构筑操作', 'More build actions', '更多構築操作')}
+            title={uiText(locale, '更多构筑操作（载入示例 / 草稿历史）', 'More build actions (Load Sample / Draft History)', '更多流派操作（載入範例 / 草稿歷史）')}
+            aria-label={uiText(locale, '更多构筑操作', 'More build actions', '更多流派操作')}
             aria-expanded={moreMenuOpen}
             className="flex items-center justify-center rounded px-1.5 py-1 text-xs text-zinc-300 bg-[#1a1f2e] hover:bg-[#242b3f] border border-[#2c3348] transition cursor-pointer shrink-0"
           >
@@ -1410,7 +1410,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
           className="flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-emerald-950 bg-emerald-400 hover:bg-emerald-300 border border-emerald-300/80 shadow-[0_0_12px_rgba(52,211,153,0.35)] transition cursor-pointer whitespace-nowrap"
         >
           <MessageSquarePlus className="w-3.5 h-3.5 shrink-0" />
-          <span>{uiText(locale, '反馈', 'Bug', '回饋')}</span>
+          <span>{uiText(locale, '反馈', 'Feedback', '回饋')}</span>
         </button>
 
         <div className="hidden min-[1360px]:flex shrink-0">

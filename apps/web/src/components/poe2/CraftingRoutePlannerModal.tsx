@@ -354,9 +354,9 @@ export function CraftingRoutePlannerModal({
             <h3 className="text-sm font-bold text-emerald-200 truncate">
               {uiText(
                 locale,
-                'PoE 2 1.0 智能做装路线求解器（选目标词条 / 粘贴成品 → 最优步骤与期望造价）',
+                'PoE 2 1.0 智能做装路线求解器（选目标词缀 / 粘贴成品 → 最优步骤与期望造价）',
                 'PoE 2 1.0 Optimal Crafting Route Solver (MDP Exact Math & Reverse-Crafting)',
-                'PoE 2 1.0 智慧做裝路線求解器（選目標詞條 / 貼上成品 → 最優步驟與期望造價）',
+                'PoE 2 1.0 智慧做裝路線求解器（選目標詞綴 / 貼上成品 → 最優步驟與期望造價）',
               )}
             </h3>
             <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/20 border border-amber-400/50 text-amber-200 shrink-0">
@@ -635,9 +635,9 @@ export function CraftingRoutePlannerModal({
                     <div className="rounded border border-dashed border-[#2c3550] py-4 px-2 text-center text-[11px] text-zinc-500">
                       {uiText(
                         locale,
-                        '请从下方词缀列表点击「+」勾选目标词条，或点击右上角「粘贴成品反推」',
+                        '请从下方词缀列表点击「+」勾选目标词缀，或点击右上角「粘贴成品反推」',
                         'Click "+" below to add desired modifiers, or paste a trade item above',
-                        '請從下方詞綴列表點擊「+」勾選目標詞條，或點擊右上角「貼上成品反推」',
+                        '請從下方詞綴列表點擊「+」勾選目標詞綴，或點擊右上角「貼上成品反推」',
                       )}
                     </div>
                   ) : (

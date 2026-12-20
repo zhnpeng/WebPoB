@@ -16,7 +16,7 @@ import {
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { plannerText } from './PlannerDialog';
 import { ChevronDown, ChevronRight, ClipboardPaste, Copy, Diamond, ExternalLink, FlaskConical, Gem, GitCompareArrows, Hammer, Layers, Power, PowerOff, Search, Shield, Sparkles, Sprout, Star, Swords, Trash2, TrendingUp, X } from 'lucide-react';
-import { getDisplayItemModEntries, type Build, type EquipmentSlotId, type Item } from '@webpob/core';
+import { getDisplayItemModEntries, type Build, type GameId, type Locale, type PassiveTreeData, type EquipmentSlotId, type Item } from '@webpob/core';
 import {
   getBaseItemStats,
   getGemsForGame,
@@ -194,6 +194,27 @@ export function resolveCraftingItem(socket: Pick<BuildJewelSocketEntry, 'item'> 
   return socket?.item ?? equipped ?? null;
 }
 
+export function createItemModFormatter(tree: PassiveTreeData, game: GameId, locale: Locale) {
+  // Most items have no allocation. Only build the version-specific index on demand.
+  let names: Map<string, string> | undefined;
+  return (line: string) => {
+    const match = locale !== 'en' && /^(?:Allocates|配置|設定)\s+([A-Za-z].*)$/i.exec(line.trim());
+    if (match) {
+      if (!names) {
+        names = new Map();
+        for (const { name } of Object.values(tree.nodes)) {
+          const label = locale === 'zh-TW' ? name.zhTw || toTraditionalZh(name.zh) : name.zh;
+          if (label && /[\u3400-\u9fff]/.test(label)) names.set(name.en.trim().toLowerCase(), label);
+        }
+      }
+      const name = names.get(match[1]!.trim().toLowerCase());
+      if (name) return (locale === 'zh-TW' ? '設定 ' : '配置 ') + name;
+      return localizeStatLine('Allocates ' + match[1], locale, game);
+    }
+    return localizeStatLine(line, locale, game);
+  };
+}
+
 export function ItemsTab() {
   const [anointOpen, setAnointOpen] = useState(false);
   const closeAnoint = useCallback(() => setAnointOpen(false), []);
@@ -331,6 +352,9 @@ export function ItemsTab() {
     return getTreeForGame(build.game, build.tree.treeVersion);
   }, [build.game, build.tree.treeVersion, treeRevision]);
 
+  const formatItemMod = useMemo(() => createItemModFormatter(tree, build.game, locale),
+    [tree, build.game, locale, treeRevision]);
+
   const jewelSocketEntries = useMemo(() => {
     void treeRevision;
     return listBuildJewelSocketEntries(build, tree, locale);
@@ -426,7 +450,7 @@ export function ItemsTab() {
   };
 
   const filteredUniques = useMemo(() => {
-    const q = uniqueSearch.trim().toLowerCase();
+    const q = uniqueSearch.trim().toLowerCase().replace(/^(?:暗金|传奇|傳奇)\s*/, '');
     const list: CompactUniqueEntry[] = [];
     for (const u of officialUniques) {
       if (uniqueSlotFilter !== 'ALL' && u.s !== uniqueSlotFilter) {
@@ -1525,7 +1549,7 @@ export function ItemsTab() {
                     <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-sky-300">
                       {getDisplayItemModEntries(activeJewelEntry.item.implicits, activeJewelEntry.item.variant).map(
                         (entry, i) => (
-                          <div key={i}>{localizeStatLine(entry.text, locale, build.game)}</div>
+                          <div key={i}>{formatItemMod(entry.text)}</div>
                         ),
                       )}
                     </div>
@@ -1556,7 +1580,7 @@ export function ItemsTab() {
                                 {uiText(locale, '渎灵', 'Desecrated', '褻瀆')}
                               </span>
                             )}
-                            <span>{localizeStatLine(entry.text, locale, build.game)}</span>
+                            <span>{formatItemMod(entry.text)}</span>
                           </div>
                         ),
                       )}
@@ -1777,7 +1801,7 @@ export function ItemsTab() {
               {equippedItem.implicits.length > 0 && (
                 <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-sky-300">
                   {getDisplayItemModEntries(equippedItem.implicits, equippedItem.variant).map((entry, i) => (
-                    <div key={i}>{localizeStatLine(entry.text, locale, build.game)}</div>
+                    <div key={i}>{formatItemMod(entry.text)}</div>
                   ))}
                 </div>
               )}
@@ -1862,7 +1886,7 @@ export function ItemsTab() {
                         {uiText(locale, '渎灵', 'Desecrated', '褻瀆')}
                       </span>
                     )}
-                    <span>{localizeStatLine(entry.text, locale, build.game)}</span>
+                    <span>{formatItemMod(entry.text)}</span>
                   </div>
                 ))}
               </div>
@@ -1939,7 +1963,7 @@ export function ItemsTab() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
               <TrendingUp className="w-4 h-4" />
-              {uiText(locale, `暗金升级推荐 — ${getSlotLabel(locale, selectedSlot)}`, `Unique Upgrade Advisor — ${getSlotLabel(locale, selectedSlot)}`)}
+              {uiText(locale, `传奇升级推荐 — ${getSlotLabel(locale, selectedSlot)}`, `Unique Upgrade Advisor — ${getSlotLabel(locale, selectedSlot)}`)}
             </h3>
             <div className="flex flex-wrap items-center gap-1.5">
               {advisorOpen && (
@@ -1979,7 +2003,7 @@ export function ItemsTab() {
               >
                 {advisorOpen
                   ? uiText(locale, '收起推荐', 'Hide Advisor')
-                  : uiText(locale, '计算最优暗金', 'Rank Best Uniques')}
+                  : uiText(locale, '计算最优传奇', 'Rank Best Uniques')}
               </button>
             </div>
           </div>
@@ -1987,7 +2011,7 @@ export function ItemsTab() {
           {advisorOpen && (
             rankedUniqueUpgrades.length === 0 ? (
               <div className="text-xs text-zinc-500 py-2">
-                {uiText(locale, '当前部位暂未发现更高收益的官方传奇暗金（或该部位当前已装备毕业装）。', 'No higher-value official Unique found for this slot.')}
+                {uiText(locale, '当前部位暂未发现更高收益的官方传奇（或该部位当前已装备毕业装）。', 'No higher-value official Unique found for this slot.')}
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
@@ -2025,7 +2049,7 @@ export function ItemsTab() {
                             ok: true,
                             text: uiText(
                               locale,
-                              `已穿戴推荐暗金 ${freshName} → ${getSlotLabel(locale, selectedSlot)}`,
+                              `已穿戴推荐传奇 ${freshName} → ${getSlotLabel(locale, selectedSlot)}`,
                               `Equipped ${freshName} → ${getSlotLabel(locale, selectedSlot)}`,
                             ),
                           });
@@ -2065,7 +2089,7 @@ export function ItemsTab() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-xs font-bold text-orange-300 flex items-center gap-1.5">
               <Sparkles className="w-4 h-4" />
-              {uiText(locale, `官方传奇暗金库 (${officialUniques.length} 件)`, `Official Unique Database (${officialUniques.length} items)`)}
+              {uiText(locale, `官方传奇库 (${officialUniques.length} 件)`, `Official Unique Database (${officialUniques.length} items)`)}
             </h3>
             <div className="flex items-center gap-1.5 flex-wrap">
               <div className="relative">
@@ -2075,7 +2099,7 @@ export function ItemsTab() {
                   data-testid="items-unique-search"
                   value={uniqueSearch}
                   onChange={(e) => setUniqueSearch(e.target.value)}
-                  placeholder={uiText(locale, '搜暗金名/词缀 (如 猎首 / 薛朗)...', 'Search unique or mod...')}
+                  placeholder={uiText(locale, '搜传奇名/词缀 (如 猎首 / 薛朗)...', 'Search unique or mod...')}
                   className="pob-input rounded pl-7 pr-2 py-1 text-xs w-52 max-w-full"
                 />
               </div>
@@ -2166,7 +2190,7 @@ export function ItemsTab() {
                 </div>}
                 {u.e.length > 0 && (
                   <div className="text-[10px] text-indigo-200/80 line-clamp-2 leading-tight">
-                    {u.e.slice(0, 2).map((line) => localizeStatLine(line, locale, build.game)).join(' · ')}
+                    {u.e.slice(0, 2).map((line) => formatItemMod(line)).join(' · ')}
                   </div>
                 )}
               </div>

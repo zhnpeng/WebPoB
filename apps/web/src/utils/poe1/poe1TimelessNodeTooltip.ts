@@ -634,6 +634,10 @@ function buildTreeNameZhIndex(tree: PassiveTreeData): Map<string, string> {
   return index;
 }
 
+const keystoneNamesZh = new Map(
+  Object.values(POE1_CONQUEROR_KEYSTONES).map(({ nameEn, nameZh }) => [nameEn.toLowerCase(), nameZh]),
+);
+
 export function resolvePoe1TimelessPassiveNameZh(
   nameEn: string | undefined,
   treeNameIndex?: Map<string, string>,
@@ -642,10 +646,8 @@ export function resolvePoe1TimelessPassiveNameZh(
   if (!trimmed) return undefined;
   if (HAS_CJK_RE.test(trimmed)) return trimmed;
   const key = trimmed.toLowerCase();
-  const direct = POE1_TIMELESS_PASSIVE_NAME_ZH[key];
-  if (direct) return direct;
-  const fromTree = treeNameIndex?.get(key);
-  if (fromTree) return fromTree;
+  const known = treeNameIndex?.get(key) ?? keystoneNamesZh.get(key) ?? POE1_TIMELESS_PASSIVE_NAME_ZH[key];
+  if (known) return known;
   const localized = localizeStatLine(trimmed, 'zh-CN', 'poe1');
   if (HAS_CJK_RE.test(localized)) return localized;
   return `永恒替换天赋（${trimmed}）`;

@@ -61,8 +61,7 @@ function formatLibraryClassAscLabel(
       ? classDef?.ascendancies.find((a) => a.id === ascendancyId)
       : undefined;
   if (ascDef) return localizeText(ascDef.name, locale);
-  if (ascendancyId && ascendancyId !== 'None') return ascendancyId;
-  return classDef ? localizeText(classDef.name, locale) : classId;
+  return classDef ? localizeText(classDef.name, locale) : uiText(locale, '未知职业', 'Unknown Class', '未知職業');
 }
 
 export function formatBuildDisplayName(

@@ -4,6 +4,7 @@ import type { EquipmentSlotId, Item } from '@webpob/core';
 import {
   hasOfficialCraftModsLoaded,
   loadOfficialCraftMods,
+  loadOfficialItemMods,
   queryCraftModFamilies,
   getGemsForGame,
   type BaseItemStatsEntry,
@@ -33,7 +34,6 @@ import {
   getDefaultSlotsForBase,
   getExplicitPoolsForGame,
   getFallbackFamiliesForSlot,
-  interpolateAffixTemplate,
   isCatalystSlot,
   listBaseSubtypeOptions,
   loadEquippedItemIntoWorkbench,
@@ -202,9 +202,9 @@ export function RareWorkbenchPanel({
   const effectiveBaseSummary = useMemo(
     () =>
       effectiveBase
-        ? formatBaseItemSummary(effectiveBase.entry, locale)
+        ? formatBaseItemSummary(effectiveBase.entry, locale, build.game)
         : { stats: '', implicit: '' },
-    [effectiveBase, locale],
+    [effectiveBase, locale, build.game],
   );
   const implicitVariantOptions = useMemo(
     () => extractBaseImplicitVariants(effectiveBase?.entry?.implicit).variants,
@@ -252,13 +252,18 @@ export function RareWorkbenchPanel({
     const map = new Map<string, BaseItemSummary>();
     if (!basePickerOpen) return map;
     for (const base of slotBases) {
-      map.set(base.name, formatBaseItemSummary(base.entry, locale));
+      map.set(base.name, formatBaseItemSummary(base.entry, locale, build.game));
     }
     return map;
-  }, [basePickerOpen, slotBases, locale]);
+  }, [basePickerOpen, slotBases, locale, build.game]);
 
   useEffect(() => {
     let cancelled = false;
+    if (build.game === 'poe2') {
+      void loadOfficialItemMods(build.game, '/data').then((count) => {
+        if (!cancelled && count) setRevision((value) => value + 1);
+      }).catch(() => { /* Use the stat translator when offline. */ });
+    }
     if (!hasOfficialCraftModsLoaded(build.game)) {
       void loadOfficialCraftMods(build.game, '/data')
         .then(() => {
@@ -568,9 +573,9 @@ export function RareWorkbenchPanel({
     );
     optionEl?.scrollIntoView({ block: 'nearest' });
   };
-  const preview = (template: string, roll = 50, scale = 1) =>
-    localizeWorkbenchPreview(interpolateAffixTemplate(template, roll, scale), locale);
-  const rangePreview = (template: string) => localizeWorkbenchPreview(template, locale);
+  const preview = (tier: CraftModTier) =>
+    localizeWorkbenchPreview(tier.template, locale, build.game, tier.id, 50);
+  const rangePreview = (tier: CraftModTier) => localizeWorkbenchPreview(tier.template, locale, build.game, tier.id);
   const poolLabel = (pool: Pool) => getCraftPoolLabel(pool, locale, build.game);
   const poolBadge = (pool: CraftModPoolId) => (
     <span className={`rounded border px-1 py-0.5 text-[9px] ${poolColors[pool]}`}>
@@ -622,7 +627,7 @@ export function RareWorkbenchPanel({
       (family) =>
         (pool === 'all' || family.pool === pool) &&
         (!query ||
-          `${rangePreview(family.tiers[0]!.template)} ${preview(family.tiers[0]!.template)} ${family.tiers.map((tier) => tier.template).join(' ')} ${family.group}`
+          `${rangePreview(family.tiers[0]!)} ${preview(family.tiers[0]!)} ${family.tiers.map((tier) => tier.template).join(' ')} ${family.group}`
             .toLocaleLowerCase()
             .includes(query)),
     );
@@ -680,7 +685,7 @@ export function RareWorkbenchPanel({
                 className="flex-1 min-w-0 basis-40 text-left p-1 hover:text-yellow-200 cursor-pointer"
               >
                 <span className="block break-words text-[11px]">
-                  {rangePreview(family.tiers[0]!.template)}
+                  {rangePreview(family.tiers[0]!)}
                 </span>
                 <span className="flex flex-wrap items-center gap-1 mt-1">
                   {pool === 'all' && poolBadge(family.pool)}
@@ -696,7 +701,7 @@ export function RareWorkbenchPanel({
                     key={tier.id}
                     type="button"
                     className={`${buttonClass} px-1.5 font-mono`}
-                    title={`${preview(tier.template)} · ${text('物等', 'ilvl')} ${tier.ilvl}`}
+                    title={`${preview(tier)} · ${text('物等', 'ilvl')} ${tier.ilvl}`}
                     onClick={() => choose(family, index, tierIndex)}
                   >
                     T{tier.tier}
@@ -887,7 +892,7 @@ export function RareWorkbenchPanel({
                     className={`text-[11px] break-words min-w-0 ${affix ? 'text-indigo-200' : 'text-zinc-400'}`}
                   >
                     {affix
-                      ? preview(affix.template, affix.roll, scale)
+                      ? localizeWorkbenchPreview(affix.template, locale, build.game, affix.tierId, affix.roll, scale)
                       : kind === 'prefix'
                         ? text('选择前缀词缀...', 'Pick Prefix...')
                         : text('选择后缀词缀...', 'Pick Suffix...')}
@@ -1428,7 +1433,7 @@ export function RareWorkbenchPanel({
                     {!draft.corruptedImplicit && <Plus className="w-3 h-3 shrink-0" />}
                     <span className="break-words min-w-0">
                       {draft.corruptedImplicit
-                        ? preview(draft.corruptedImplicit.template, draft.corruptedImplicit.roll)
+                        ? localizeWorkbenchPreview(draft.corruptedImplicit.template, locale, build.game, draft.corruptedImplicit.tierId, draft.corruptedImplicit.roll)
                         : text('选择腐化基底词缀...', 'Pick Corrupted Implicit...')}
                     </span>
                   </button>

@@ -390,3 +390,10 @@ it("maintains single-source parity with runtime getConquerorKeystoneSpec for all
     expect(ks?.statsZh?.every((s) => /[\u3400-\u9fff]/.test(s)), `${name} statsZh`).toBe(true);
   }
 });
+
+it('resolves replacement names from the tree and conqueror catalog before text fallback', () => {
+  const index = new Map([['strength of blood', '版本天赋']]);
+  expect(resolvePoe1TimelessPassiveNameZh('Strength of Blood', index)).toBe('版本天赋');
+  expect(resolvePoe1TimelessPassiveNameZh('Strength of Blood')).toBe('血之力量');
+  expect(toTraditionalZh(resolvePoe1TimelessPassiveNameZh('Corrupted Soul')!)).toBe('腐化之魂');
+});

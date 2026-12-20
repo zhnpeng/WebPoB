@@ -149,7 +149,7 @@ describe('catalyst tooltip and badge localization', () => {
     ['Resistance', '抗性', '抗性', ['Prismatic', 'Resistance', 'Resistances', 'Resistance Modifiers']],
     ['Elemental', '元素', '元素', ['Turbulent', 'Elemental', 'Elemental Damage', 'Elemental Modifiers', 'Elemental Damage Modifiers']],
     ['Fire', '火焰', '火焰', ['Xoph', "Xoph's", 'Fire', 'Fire Damage', 'Fire Modifiers']],
-    ['Cold', '冰霜', '冰霜', ['Tul', "Tul's", 'Cold', 'Cold Damage', 'Cold Modifiers']],
+    ['Cold', '冰霜', '冰冷', ['Tul', "Tul's", 'Cold', 'Cold Damage', 'Cold Modifiers']],
     ['Lightning', '闪电', '閃電', ['Esh', "Esh's", 'Lightning', 'Lightning Damage', 'Lightning Modifiers', '闪电词缀', '閃電詞綴']],
     ['Chaos', '混沌', '混沌', ['Chayula', "Chayula's", 'Chaos', 'Chaos Damage', 'Chaos Modifiers']],
     ['Physical and Chaos', '物理与混沌', '物理與混沌', ['Noxious', 'Physical and Chaos', 'Physical and Chaos Damage', 'Physical and Chaos Modifiers', 'Physical and Chaos Damage Modifiers']],
@@ -1857,4 +1857,28 @@ describe('base-aware offline workbench pools and defaults', () => {
     expect([...focus.prefixes, ...focus.suffixes].filter(affix => affix !== null).map(affix => affix.template).join('\n')).not.toMatch(/increased Physical Damage|Attack Speed/);
     expect(getFallbackFamiliesForSlot('Weapon 1', 'prefix')).toHaveLength(8);
   });
+});
+
+it('localizes all Bloodmarked tiers without replacing crafted values with catalog defaults', () => {
+  const craft: data.CompactCraftModsPayload = JSON.parse(readFileSync(
+    new URL('../../public/data/poe2-craft-mods.json', import.meta.url), 'utf8',
+  ));
+  data.registerItemMods(JSON.parse(readFileSync(
+    new URL('../../public/data/poe2-item-mods.json', import.meta.url), 'utf8',
+  )));
+  const tiers = craft.families.filter(f => f.pool === 'bloodmarked').flatMap(f => f.tiers);
+  expect(tiers.length).toBeGreaterThanOrEqual(66);
+  for (const tier of tiers) {
+    for (const locale of ['zh-CN', 'zh-TW'] as const) {
+      for (const roll of [undefined, 0, 50, 100]) {
+        const preview = localizeWorkbenchPreview(tier.template, locale, 'poe2', tier.id, roll);
+        expect(preview, tier.id).toMatch(/[\u3400-\u9fff]/);
+        expect(preview, tier.id).not.toMatch(/[a-z]{3,}/i);
+        if (roll !== undefined && !tier.template.startsWith('Legacy of')) {
+          const values = interpolateAffixTemplate(tier.template, roll).match(/-?\d+/g);
+          expect(preview.match(/-?\d+/g), tier.id).toEqual(values);
+        }
+      }
+    }
+  }
 });

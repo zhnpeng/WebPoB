@@ -137,6 +137,7 @@ import { plannerText } from './PlannerDialog';
 import {
   POE1_EXPANSION_SOCKET_PROXIES,
   computeClusterGeometryMetrics,
+  fallbackClusterStat,
   isClusterJewelItem,
   shouldHideStaticPassiveTreeProxyNode,
   synthesizePoE1ClusterSubgraphs,
@@ -268,6 +269,23 @@ export function formatPoe2ChosenAttributeDisplay(
     stats,
   };
 }
+export function formatPassiveEffectStats(
+  effect: Pick<PassiveNode, 'stats' | 'statsZh' | 'statsZhTw'>,
+  locale: Locale,
+  game: GameId,
+): string[] {
+  return effect.stats.map((line, index) => {
+    const translated = locale === 'zh-TW' ? effect.statsZhTw?.[index] : effect.statsZh?.[index];
+    if (isChineseLocale(locale) && translated && /[\u3400-\u9fff]/.test(translated)) return translated;
+    const cn = effect.statsZh?.[index];
+    if (locale === 'zh-TW' && cn && /[\u3400-\u9fff]/.test(cn)) return toTraditionalZh(cn);
+    const text = localizeStatLine(stripItemModTags(line), locale, game);
+    return game === 'poe1' && isChineseLocale(locale) && /[a-z]/i.test(text)
+      ? fallbackClusterStat(text, locale)
+      : text;
+  });
+}
+
 /** Display-only lines shared by the desktop tooltip and mobile inspector. */
 export function formatPassiveNodeDisplayStats(
   node: PassiveNode,
@@ -275,6 +293,12 @@ export function formatPassiveNodeDisplayStats(
   game: GameId,
   selectedChoice?: string,
 ): string[] {
+  if (node.kind === 'mastery' && selectedChoice) {
+    const matched = node.masteryEffects?.find(
+      (effect) => effect.stats.join('\n') === selectedChoice || effect.stats.includes(selectedChoice),
+    );
+    return formatPassiveEffectStats(matched ?? { stats: selectedChoice.split('\n') }, locale, game);
+  }
   const formatLocalizedStatLines = (stats: string[], statsZh?: string[], statsZhTw?: string[]): string[] => {
     const localized = locale === 'zh-TW' && statsZhTw?.length ? statsZhTw
       : isChineseLocale(locale) && statsZh?.length ? statsZh : stats;
@@ -1779,20 +1803,7 @@ export function PassiveTreeCanvas() {
       if (node.kind === 'mastery') {
         const chosen = build.tree.masteryEffects[node.id];
         if (chosen) {
-          if (isChineseLocale(locale) && node.masteryEffects) {
-            const matched = node.masteryEffects.find(
-              (m) => m.stats.join('\n') === chosen || m.stats.includes(chosen),
-            );
-            const localizedList =
-              locale === 'zh-TW'
-                ? matched?.statsZhTw ?? matched?.statsZh?.map((s) => toTraditionalZh(s))
-                : matched?.statsZh;
-            if (localizedList && localizedList.length > 0) {
-              for (const s of localizedList) addLine(s, true);
-              continue;
-            }
-          }
-          addLine(chosen);
+          for (const line of formatPassiveNodeDisplayStats(node, locale, build.game, chosen)) addLine(line, true);
         }
         continue;
       }
@@ -1838,7 +1849,7 @@ export function PassiveTreeCanvas() {
     const sections: string[] = [];
     if (allocatedSummary.keystones.length > 0) {
       sections.push(
-        `${uiText(locale, '基石', 'Keystones')}:\n${allocatedSummary.keystones
+        `${uiText(locale, '基石', 'Keystones', '關鍵天賦')}:\n${allocatedSummary.keystones
           .map((node) => `- ${localizeText(node.name, locale)}`)
           .join('\n')}`,
       );
@@ -1846,7 +1857,7 @@ export function PassiveTreeCanvas() {
     const notables = [...allocatedSummary.ascendancyNotables, ...allocatedSummary.notables];
     if (notables.length > 0) {
       sections.push(
-        `${uiText(locale, '大点', 'Notables')}:\n${notables
+        `${uiText(locale, '大点', 'Notables', '核心天賦')}:\n${notables
           .map((node) => `- ${localizeText(node.name, locale)}`)
           .join('\n')}`,
       );
@@ -1856,7 +1867,7 @@ export function PassiveTreeCanvas() {
         `${uiText(locale, '专精', 'Masteries')}:\n${allocatedSummary.masteries
           .map((node) => {
             const chosen = build.tree.masteryEffects[node.id];
-            return `- ${localizeText(node.name, locale)}${chosen ? `: ${localizeStatLine(chosen, locale, build.game)}` : ''}`;
+            return `- ${localizeText(node.name, locale)}${chosen ? `: ${formatPassiveNodeDisplayStats(node, locale, build.game, chosen).join(' / ')}` : ''}`;
           })
           .join('\n')}`,
       );
@@ -1882,7 +1893,7 @@ export function PassiveTreeCanvas() {
     } catch {
       // Clipboard unavailable; leave the button state unchanged.
     }
-  }, [allocatedSummary, build.tree.masteryEffects, locale]);
+  }, [allocatedSummary, build.tree.masteryEffects, build.game, locale]);
 
   const topPowerNodes = useMemo(() => {
     if (!heatmapEnabled || heatmapMap.size === 0) return [];
@@ -3648,9 +3659,9 @@ export function PassiveTreeCanvas() {
     const cluster = clusterNodeById.get(nodeId);
     return cluster ? {
       id: cluster.id, kind: cluster.kind,
-      name: { en: cluster.name, zh: cluster.nameZh ?? cluster.name, ...(cluster.nameZh ? { zhTw: toTraditionalZh(cluster.nameZh) } : {}) },
+      name: { en: cluster.name, zh: cluster.nameZh ?? cluster.name, zhTw: cluster.nameZhTw },
       stats: cluster.stats, statsZh: cluster.statsZh,
-      statsZhTw: cluster.statsZh?.map(toTraditionalZh),
+      statsZhTw: cluster.statsZhTw,
       x: cluster.x, y: cluster.y, adjacent: [],
     } : null;
   };
@@ -3707,6 +3718,8 @@ export function PassiveTreeCanvas() {
   const getDisplayStats = (node: PassiveNode): string[] => {
     const choice = effectiveAttributeChoice(node);
     if (choice) return formatPoe2ChosenAttributeDisplay(node, choice, locale).stats;
+    const cluster = clusterNodeById.get(node.id);
+    if (cluster) return formatPassiveEffectStats(cluster, locale, 'poe1');
     return formatPassiveNodeDisplayStats(node, locale, build.game, build.tree.masteryEffects?.[node.id]);
   };
 
@@ -4065,7 +4078,7 @@ export function PassiveTreeCanvas() {
                 }`}
               >
                 <Gem className="w-3.5 h-3.5 shrink-0" />
-                <span>{uiText(locale, '基石/槽', 'Keystones')}</span>
+                <span>{uiText(locale, '基石/槽', 'Keystones', '關鍵天賦')}</span>
               </button>
               <button
                 type="button"
@@ -4324,9 +4337,9 @@ export function PassiveTreeCanvas() {
                 return next;
               });
             }}
-            aria-label={uiText(locale, '基石/插槽', 'Keystones', '基石/插槽')}
+            aria-label={uiText(locale, '基石/插槽', 'Keystones', '關鍵天賦/插槽')}
             title={
-              uiText(locale, '快速跳转基石、珠宝插槽与已点大点', 'Quick-jump to Keystones, Jewel Sockets & allocated Notables')
+              uiText(locale, '快速跳转基石、珠宝插槽与已点大点', 'Quick-jump to Keystones, Jewel Sockets & allocated Notables', '快速跳至關鍵天賦、珠寶插槽與已配置的核心天賦')
             }
             className={`flex h-[30px] min-w-[30px] justify-center items-center gap-1 px-1.5 2xl:px-2 rounded border text-xs cursor-pointer transition whitespace-nowrap shrink-0 ${
               jumpDrawerOpen
@@ -4335,7 +4348,7 @@ export function PassiveTreeCanvas() {
             }`}
           >
             <Gem className="w-3.5 h-3.5" />
-            <span className="hidden 2xl:inline">{uiText(locale, '基石/插槽', 'Keystones', '基石/插槽')}</span>
+            <span className="hidden 2xl:inline">{uiText(locale, '基石/插槽', 'Keystones', '關鍵天賦/插槽')}</span>
           </button>
           <button
             type="button"
@@ -4525,7 +4538,7 @@ export function PassiveTreeCanvas() {
           <div className="flex items-center justify-between px-3 py-2 border-b border-[#252b3d] bg-[#131826]/90">
             <div className="flex items-center gap-1.5 text-xs font-bold text-orange-300">
               <Flame className="w-3.5 h-3.5" />
-              {uiText(locale, '高收益天赋大点排行', 'Top Power Notables')}
+              {uiText(locale, '高收益天赋大点排行', 'Top Power Notables', '高收益核心天賦排行')}
               {heatmapLoading && <Loader2 className="w-3 h-3 animate-spin text-amber-300" />}
             </div>
             <button
@@ -4577,11 +4590,11 @@ export function PassiveTreeCanvas() {
               <div className="overflow-y-auto divide-y divide-[#1b2030]">
                 {heatmapLoading && topPowerNodes.length === 0 ? (
                   <div className="p-4 text-center text-[11px] text-zinc-400">
-                    {uiText(locale, '后台 Web Worker 正在模拟 300 个周边大点...', 'Web Worker simulating 300 nearby notables...')}
+                    {uiText(locale, '后台 Web Worker 正在模拟 300 个周边大点...', 'Web Worker simulating 300 nearby notables...', '正在背景模擬附近的 300 個核心天賦…')}
                   </div>
                 ) : topPowerNodes.length === 0 ? (
                   <div className="p-4 text-center text-[11px] text-zinc-500">
-                    {uiText(locale, '未发现正收益大点', 'No positive power notables found.')}
+                    {uiText(locale, '未发现正收益大点', 'No positive power notables found.', '找不到有正收益的核心天賦。')}
                   </div>
                 ) : (
                   topPowerNodes.map(({ item, node }, idx) => {
@@ -4644,7 +4657,7 @@ export function PassiveTreeCanvas() {
           <div className="flex items-center justify-between px-3 py-2 border-b border-[#252b3d] bg-[#131826]/90">
             <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-300">
               <Gem className="w-3.5 h-3.5" />
-              {uiText(locale, '基石 / 珠宝槽 快速跳转', 'Keystone & Socket Jump')}
+              {uiText(locale, '基石 / 珠宝槽 快速跳转', 'Keystone & Socket Jump', '關鍵天賦 / 珠寶插槽快速跳轉')}
               <span className="rounded bg-cyan-500/15 border border-cyan-500/30 px-1 text-[10px] font-mono text-cyan-200">
                 {jumpDrawerNodes.length}
               </span>
@@ -4662,14 +4675,15 @@ export function PassiveTreeCanvas() {
             <div className="grid grid-cols-3 gap-1 text-[10px]">
               {(
                 [
-                  ['keystone', uiText(locale, '基石', 'Keystones')],
+                  ['keystone', uiText(locale, '基石', 'Keystones', '關鍵天賦')],
                   ['jewel', uiText(locale, '珠宝槽', 'Jewel Sockets')],
-                  ['allocated', uiText(locale, '已点大点', 'Allocated Notables')],
+                  ['allocated', uiText(locale, '已点大点', 'Allocated Notables', '已配置的核心天賦')],
                 ] as const
               ).map(([mode, label]) => (
                 <button
                   key={mode}
                   type="button"
+                  title={label}
                   onClick={() => setJumpFilter(mode)}
                   className={`py-1 px-1 rounded font-semibold cursor-pointer transition truncate ${
                     jumpFilter === mode
@@ -4780,9 +4794,9 @@ export function PassiveTreeCanvas() {
           <div className="grid grid-cols-3 gap-1 p-1.5 bg-[#0a0d14] border-b border-[#1e2436] text-center">
             {(
               [
-                [uiText(locale, '基石', 'Keystones'), allocatedSummary.keystones.length, 'text-orange-300'],
-                [uiText(locale, '升华大点', 'Asc Notables'), allocatedSummary.ascendancyNotables.length, 'text-amber-300'],
-                [uiText(locale, '大点', 'Notables'), allocatedSummary.notables.length, 'text-sky-300'],
+                [uiText(locale, '基石', 'Keystones', '關鍵天賦'), allocatedSummary.keystones.length, 'text-orange-300'],
+                [uiText(locale, '升华大点', 'Asc Notables', '昇華核心天賦'), allocatedSummary.ascendancyNotables.length, 'text-amber-300'],
+                [uiText(locale, '大点', 'Notables', '核心天賦'), allocatedSummary.notables.length, 'text-sky-300'],
                 [uiText(locale, '珠宝槽', 'Jewel Sockets'), allocatedSummary.jewelSockets.length, 'text-emerald-300'],
                 [uiText(locale, '专精', 'Masteries'), allocatedSummary.masteries.length, 'text-violet-300'],
                 [uiText(locale, '小点', 'Small Passives'), allocatedSummary.smallPassives.length, 'text-zinc-300'],
@@ -4798,9 +4812,9 @@ export function PassiveTreeCanvas() {
           <div className="overflow-y-auto divide-y divide-[#1b2030]">
             {(
               [
-                [uiText(locale, '基石', 'Keystones'), allocatedSummary.keystones, 'text-orange-300'],
-                [uiText(locale, '升华大点', 'Ascendancy Notables'), allocatedSummary.ascendancyNotables, 'text-amber-300'],
-                [uiText(locale, '大点', 'Notables'), allocatedSummary.notables, 'text-sky-300'],
+                [uiText(locale, '基石', 'Keystones', '關鍵天賦'), allocatedSummary.keystones, 'text-orange-300'],
+                [uiText(locale, '升华大点', 'Ascendancy Notables', '昇華核心天賦'), allocatedSummary.ascendancyNotables, 'text-amber-300'],
+                [uiText(locale, '大点', 'Notables', '核心天賦'), allocatedSummary.notables, 'text-sky-300'],
                 [uiText(locale, '已点专精', 'Allocated Masteries'), allocatedSummary.masteries, 'text-violet-300'],
               ] as const
             ).map(([label, nodes, tone]) => (
@@ -4841,7 +4855,7 @@ export function PassiveTreeCanvas() {
                           </div>
                           {masteryLine && (
                             <div className="pl-3 mt-0.5 text-[10px] text-violet-200/80 truncate font-mono">
-                              {localizeStatLine(masteryLine, locale, build.game)}
+                              {formatPassiveNodeDisplayStats(node, locale, build.game, masteryLine).join(' / ')}
                             </div>
                           )}
                           {hasVariantChoices && (
@@ -5564,15 +5578,7 @@ export function PassiveTreeCanvas() {
               {masteryModalNode.masteryEffects.map((effect) => {
                 const rawEn = effect.stats.join('\n');
                 const isSelected = build.tree.masteryEffects[masteryModalNode.id] === rawEn;
-                const display =
-                  locale === 'zh-TW'
-                    ? effect.statsZhTw ??
-                      (effect.statsZh
-                        ? effect.statsZh.map((s) => toTraditionalZh(s))
-                        : effect.stats.map((s) => localizeStatLine(s, locale, build.game)))
-                    : locale === 'zh-CN'
-                      ? effect.statsZh ?? effect.stats.map((s) => localizeStatLine(s, locale, build.game))
-                      : effect.stats.map((s) => localizeStatLine(s, locale, build.game));
+                const display = formatPassiveEffectStats(effect, locale, build.game);
                 return (
                   <button
                     key={effect.id}
@@ -5611,8 +5617,8 @@ export function PassiveTreeCanvas() {
           <div className="flex items-center justify-between gap-2 border-b border-[#262d40] pb-1.5 mb-2">
             <div className="min-w-0">
               <div className="font-bold text-amber-200 text-sm truncate">
-                {locale === 'zh-TW' && hoveredClusterNode.nameZh
-                  ? toTraditionalZh(hoveredClusterNode.nameZh)
+                {locale === 'zh-TW'
+                  ? hoveredClusterNode.nameZhTw ?? toTraditionalZh(hoveredClusterNode.nameZh ?? hoveredClusterNode.name)
                   : locale === 'zh-CN' && hoveredClusterNode.nameZh
                     ? hoveredClusterNode.nameZh
                     : hoveredClusterNode.name}
@@ -5645,12 +5651,7 @@ export function PassiveTreeCanvas() {
             })()
           ) : (
             <div className="space-y-1 text-sky-200/95">
-              {(locale === 'zh-TW' && hoveredClusterNode.statsZh
-                ? hoveredClusterNode.statsZh.map((s) => toTraditionalZh(s))
-                : locale === 'zh-CN' && hoveredClusterNode.statsZh
-                  ? hoveredClusterNode.statsZh
-                  : hoveredClusterNode.stats.map((s) => localizeStatLine(stripItemModTags(s), locale, build.game))
-              ).map((s, idx) => (
+              {formatPassiveEffectStats(hoveredClusterNode, locale, 'poe1').map((s, idx) => (
                 <div key={idx}>• {s}</div>
               ))}
               {hoveredClusterNode.kind === 'jewel' && hoveredClusterNode.allocated && (
@@ -5786,7 +5787,7 @@ export function PassiveTreeCanvas() {
             ) : hoveredNode.kind === 'mastery' ? (
               <div className="text-sky-300">
                 {build.tree.masteryEffects[hoveredNode.id]
-                  ? localizeStatLine(build.tree.masteryEffects[hoveredNode.id]!, locale, build.game)
+                  ? getDisplayStats(hoveredNode).join(' / ')
                   : uiText(locale, '点击选择专精词缀效果', 'Click to choose a Mastery effect')}
               </div>
             ) : hoveredNode.kind === 'jewel' && build.tree.socketedJewels?.[hoveredNode.id] ? (
