@@ -1,3 +1,7 @@
+## v0.9.57 - 2026-12-20
+
+- Trilingual EN/zh-CN/zh-TW localization parity across PoE 1 & PoE 2, PoE 2 1.0 Crafting Simulator Phase 0 (Magic Forgemarks, Desecration clearing, 46 base-filtered Verisium Alloys, route & pricing updates), and Issue #47 regression coverage
+
 ## v0.9.56 - 2026-12-20
 
 - Sync PoE 2 1.0 mechanics and data from upstream 2e216b1..f32fc1e: Slam surpassing aftershocks & Earthquake limit, Imminent Doom triggers & SkillLimit, Shield Parry Buckler/Targe scaling, Acidic Concoction Necrotic Poison / Toxic Growth / Plague Bearer charged nova, Loyalty companion cap, independent Blazing Critical & Marked/Cursed states, 1.0 unique grants/variants/Pale Sovereign Affinity/Bloodmarked craft & character affix import, Calcs-to-tree node jump, and Weapon Set I/II/III offhand previews
