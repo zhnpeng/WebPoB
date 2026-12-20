@@ -29,6 +29,7 @@ function slotMatchesUnique(
   if (isWeaponSlot(slot) && getBaseWeaponSlotName(slot) === uniqueSlot) return true;
   if (isOffHandWeaponSlot(slot) && uniqueSlot === 'Weapon 1') {
     const base = getBaseItemStats(unique.b, 0, build.game);
+    if (build.game === 'poe2' && (base?.itemType === 'Sceptre' || /\bsceptre\b/i.test(unique.b))) return true;
     return canWieldWeaponInOneHand(base?.weapon, canWield2HIn1H);
   }
   return false;

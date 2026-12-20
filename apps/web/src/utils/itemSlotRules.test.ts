@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { createEmptyBuild, registerTreeData } from '@webpob/data';
-import type { Item, PassiveNode } from '@webpob/core';
+import { getWeaponSlotsForSet, type Item, type PassiveNode } from '@webpob/core';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
 import { candidateFitsSlot } from './tradeCandidate';
 import {
   canWieldTwoHandedMartialInOneHand,
   canWieldWeaponInOneHand,
   hasCantUseBodyArmour,
+  resolveSceptreEquipSlot,
+  selectedWeaponPair,
   validatePoe2OffHandSlot,
 } from './itemSlotRules';
 
@@ -130,5 +132,54 @@ describe('PoE 2 Arcane Archery off-hand validation', () => {
     expect(candidateFitsSlot(wand, base, slot, 'poe2', false, build)).toBe(true);
     build.tree[setNodes] = [];
     expect(candidateFitsSlot(wand, base, slot, 'poe2', false, build)).toBe(false);
+  });
+});
+
+describe('PoE 2 Sceptre placement', () => {
+  const sceptre: Item = { id: 'sceptre', baseName: 'Shrine Sceptre', name: 'Sacred Flame',
+    slotType: 'Weapon 1', rarity: 'UNIQUE', quality: 0, implicits: [], explicits: [] };
+  const spear: Item = { ...sceptre, id: 'spear', name: 'Test Spear', baseName: 'Akoyan Spear',
+    weaponStats: { weaponType: 'Spear', twoHanded: false, physicalMin: 10, physicalMax: 20, attacksPerSecond: 1, critChance: 6 } };
+
+  it.each([1, 2, 3] as const)('targets the selected weapon pair even when set %i is inactive', set => {
+    const build = createEmptyBuild('poe2');
+    const { main, off } = getWeaponSlotsForSet(set);
+    build.activeWeaponSet = set === 1 ? 2 : 1;
+    build.items = { spear, sceptre };
+    expect(resolveSceptreEquipSlot(build, sceptre, main)).toBe(main);
+    expect(resolveSceptreEquipSlot(build, sceptre, off)).toBe(off);
+    expect(selectedWeaponPair(build, main).off).toBe(off);
+    build.equipped[main] = spear.id;
+    expect(validatePoe2OffHandSlot(build, sceptre, off).valid).toBe(true);
+    expect(candidateFitsSlot(sceptre, undefined, off, 'poe2', false, build)).toBe(true);
+    expect(resolveSceptreEquipSlot(build, sceptre, main)).toBe(off);
+    build.activeWeaponSet = set;
+    expect(resolveSceptreEquipSlot(build, sceptre, 'Helmet')).toBe(off);
+    build.equipped[off] = 'occupied';
+    expect(resolveSceptreEquipSlot(build, sceptre, main)).toBe(main);
+    expect(resolveSceptreEquipSlot(build, sceptre, off)).toBe(off);
+    build.equipped[main] = sceptre.id;
+    expect(validatePoe2OffHandSlot(build, sceptre, off).valid).toBe(true);
+  });
+
+  it.each(['Mace', 'Sword', 'Axe', 'Bow', 'Crossbow', 'Staff', 'Quarterstaff'] as const)(
+    'validates a two-handed %s with and without keystone permissions', weaponType => {
+      const build = createEmptyBuild('poe2');
+      build.items = { spear: { ...spear, weaponStats: { ...spear.weaponStats!, weaponType, twoHanded: true } } };
+      build.equipped['Weapon 1'] = spear.id;
+      build.config.customMods = 'You can equip a Wand while wielding a Bow';
+      expect(validatePoe2OffHandSlot(build, sceptre, 'Weapon 2', 'en', []).valid).toBe(false);
+      const giant: PassiveNode = { id: 1, name: { en: "Giant's Blood", zh: '巨人之血' }, kind: 'keystone',
+        x: 0, y: 0, adjacent: [], stats: [] };
+      expect(validatePoe2OffHandSlot(build, sceptre, 'Weapon 2', 'en', [giant]).valid)
+        .toBe(['Mace', 'Sword', 'Axe'].includes(weaponType));
+    },
+  );
+
+  it('keeps PoE 1 Sceptres on the existing weapon path', () => {
+    const build = createEmptyBuild('poe1');
+    build.equipped['Weapon 1'] = spear.id;
+    expect(resolveSceptreEquipSlot(build, sceptre, 'Weapon 1')).toBe('Weapon 1');
+    expect(candidateFitsSlot(sceptre, undefined, 'Weapon 2', 'poe1', false, build)).toBe(false);
   });
 });

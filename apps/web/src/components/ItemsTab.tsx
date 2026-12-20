@@ -18,7 +18,6 @@ import { plannerText } from './PlannerDialog';
 import { ChevronDown, ChevronRight, ClipboardPaste, Copy, Diamond, ExternalLink, FlaskConical, Gem, GitCompareArrows, Hammer, Layers, Power, PowerOff, Search, Shield, Sparkles, Sprout, Star, Swords, Trash2, TrendingUp, X } from 'lucide-react';
 import { getDisplayItemModEntries, type Build, type GameId, type Locale, type PassiveTreeData, type EquipmentSlotId, type Item } from '@webpob/core';
 import {
-  getBaseItemStats,
   getGemsForGame,
   getRuleset,
   getTreeForGame,
@@ -49,6 +48,10 @@ import {
 import {
   canWieldTwoHandedMartialInOneHand,
   canWieldWeaponInOneHand,
+  canOfferUniqueOffHand,
+  isPoe2Sceptre,
+  resolveSceptreEquipSlot,
+  selectedWeaponPair,
   hasCantUseBodyArmour,
   validatePoe2OffHandSlot,
 } from '../utils/itemSlotRules';
@@ -402,10 +405,11 @@ export function ItemsTab() {
   );
 
   const resolveTargetEquipSlot = (
-    itemSlotType: EquipmentSlotId | 'Any',
-    weaponStats: Item['weaponStats'],
+    item: Item,
     preferredSlot: EquipmentSlotId,
   ): EquipmentSlotId => {
+    const { slotType: itemSlotType, weaponStats } = item;
+    if (isPoe2Sceptre(build.game, item.baseName)) return resolveSceptreEquipSlot(build, item, preferredSlot);
     if (build.game === 'poe1' && itemSlotType !== 'Any' && POE1_WICKERMAN_SLOTS.includes(itemSlotType)) {
       return itemSlotType;
     }
@@ -450,24 +454,22 @@ export function ItemsTab() {
     return true;
   };
 
+  const storedSceptres = useMemo(() => {
+    if (build.game !== 'poe2') return [];
+    const equipped = new Set(Object.values(build.equipped));
+    return Object.values(build.items).filter(item => !equipped.has(item.id) && isPoe2Sceptre(build.game, item.baseName));
+  }, [build.game, build.equipped, build.items]);
+
   const filteredUniques = useMemo(() => {
     const q = uniqueSearch.trim().toLowerCase().replace(/^(?:暗金|传奇|傳奇)\s*/, '');
     const list: CompactUniqueEntry[] = [];
     for (const u of officialUniques) {
-      if (uniqueSlotFilter !== 'ALL' && u.s !== uniqueSlotFilter) {
-        const filterStr = String(uniqueSlotFilter);
-        const allowRingSlot =
-          (filterStr === 'Ring 1' || filterStr === 'Ring 2' || filterStr === 'Ring 3') &&
-          u.s === 'Ring 1';
-        const allowWeaponInOffhand =
-          uniqueSlotFilter === 'Weapon 2' &&
-          u.s === 'Weapon 1' &&
-          canWieldWeaponInOneHand(getBaseItemStats(u.b, 0, build.game)?.weapon, canWield2HIn1H);
-        if (!allowRingSlot && !allowWeaponInOffhand) continue;
-      }
+      const allowOff = uniqueSlotFilter === 'Weapon 2' && u.s === 'Weapon 1' &&
+        canOfferUniqueOffHand(build.game, u.b, canWield2HIn1H);
+      if (!matchesUniqueSlotFilter(u.s, uniqueSlotFilter, allowOff)) continue;
       if (q) {
         const variants = u.variants ?? (build.game === 'poe2' && u.en === 'Split Personality' ? POE2_SPLIT_PERSONALITY_VARIANTS.map(v => ({ ...v, e: [v.explicit] })) : []);
-        const hay = `${u.en} ${u.zh ?? ''} ${u.zhTw ?? ''} ${u.b} ${u.bz ?? ''} ${u.bzTw ?? ''} ${u.e.join(' ')} ${variants.map(v => `${v.en} ${v.zh ?? ''} ${v.zhTw ?? ''} ${v.e.join(' ')}`).join(' ')}`.toLowerCase();
+        const hay = `${u.en} ${u.zh ?? ''} ${u.zhTw ?? (locale === 'zh-TW' && u.zh ? toTraditionalZh(u.zh) : '')} ${u.b} ${u.bz ?? ''} ${u.bzTw ?? ''} ${u.e.join(' ')} ${variants.map(v => `${v.en} ${v.zh ?? ''} ${v.zhTw ?? ''} ${v.e.join(' ')}`).join(' ')}`.toLowerCase();
         if (!hay.includes(q)) continue;
       }
       list.push(u);
@@ -501,7 +503,7 @@ export function ItemsTab() {
       }
     } else {
       targetSlot = autoEquip
-        ? resolveTargetEquipSlot(parsed.slotType, parsed.weaponStats, selectedSlot)
+        ? resolveTargetEquipSlot(parsed, selectedSlot)
         : undefined;
       if (targetSlot && rejectInvalidOffHand(parsed, targetSlot)) return;
       addItem(parsed, targetSlot);
@@ -631,7 +633,8 @@ export function ItemsTab() {
       explicitSlot ?? (charmItem
         ? ((['Charm 1', 'Charm 2', 'Charm 3', 'Charm 4', 'Charm 5', 'Charm 6'] as EquipmentSlotId[])
             .find((slot) => !build.equipped[slot]) ?? 'Charm 1')
-        : resolveTargetEquipSlot(item.slotType, item.weaponStats, selectedSlot));
+        : resolveTargetEquipSlot(item, uniqueSlotFilter === 'Weapon 2' && isPoe2Sceptre(build.game, item.baseName)
+          ? selectedWeaponPair(build, selectedSlot).off : selectedSlot));
     if (rejectInvalidOffHand(item, targetSlot)) return;
     addItem(item, targetSlot);
     equipItem(targetSlot, item.id);
@@ -1940,6 +1943,7 @@ export function ItemsTab() {
               onLoadEquippedHandled={handleWorkbenchLoad}
               compact={true}
               onEquipped={(finalItem, slot) => {
+                setSelectedSlot(slot);
                 setStatusMsg({
                   ok: true,
                   text: uiText(
@@ -2143,7 +2147,9 @@ export function ItemsTab() {
                       ·{' '}
                       {u.s === 'Jewel'
                         ? uiText(locale, '珠宝', 'Jewel')
-                        : getSlotLabel(locale, u.s as EquipmentSlotId)}
+                        : isPoe2Sceptre(build.game, u.b)
+                          ? uiText(locale, '主手或副手', 'Either hand', '主手或副手')
+                          : getSlotLabel(locale, u.s as EquipmentSlotId)}
                     </div>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
@@ -2159,17 +2165,19 @@ export function ItemsTab() {
                         : t(locale, 'items.equip')}
                     </button>
                     {u.s === 'Weapon 1' &&
-                      canWieldWeaponInOneHand(getBaseItemStats(u.b, 0, build.game)?.weapon, canWield2HIn1H) && (
+                      canOfferUniqueOffHand(build.game, u.b, canWield2HIn1H) && (
                         <button
                           type="button"
                           onClick={() =>
                             handleEquipUnique(
                               u,
-                              getWeaponSlotsForSet(build.game === 'poe2' ? build.activeWeaponSet : 1).off,
+                              selectedWeaponPair(build, selectedSlot).off,
                             )
                           }
                           className="px-1.5 py-0.5 rounded text-[11px] bg-amber-500/15 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 shrink-0 cursor-pointer"
-                          title={uiText(locale, '装备到副手（支持双持）', 'Equip to Offhand (Dual Wield)')}
+                          title={isPoe2Sceptre(build.game, u.b)
+                            ? uiText(locale, '装备到副手', 'Equip to Offhand', '裝備到副手')
+                            : uiText(locale, '装备到副手（支持双持）', 'Equip to Offhand (Dual Wield)')}
                         >
                           {uiText(locale, '副手', 'Off')}
                         </button>
@@ -2199,6 +2207,28 @@ export function ItemsTab() {
             )}
           </div>
         </div>
+
+        {storedSceptres.length > 0 && (
+          <div className="pob-panel rounded-lg p-4 space-y-2 min-w-0">
+            <h3 className="text-xs font-bold text-amber-200">{uiText(locale, '库存权杖', 'Stored Sceptres', '庫存權杖')}</h3>
+            {storedSceptres.map(item => (
+              <div key={item.id} className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="min-w-0 flex-1 truncate">{displayName(item)}</span>
+                {(['main', 'off'] as const).map(hand => (
+                  <button type="button" key={hand} className="rounded px-2 py-1 bg-amber-500/15 text-amber-200"
+                    onClick={() => {
+                      const slot = selectedWeaponPair(build, selectedSlot)[hand];
+                      if (rejectInvalidOffHand(item, slot)) return;
+                      equipItem(slot, item.id);
+                      setSelectedSlot(slot);
+                    }}>
+                    {hand === 'main' ? uiText(locale, '主手', 'Main', '主手') : uiText(locale, '副手', 'Off', '副手')}
+                  </button>
+                ))}
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* Bilingual Ctrl+C Item Text Parser */}
         <div className="pob-panel rounded-lg p-4 space-y-3 min-w-0">

@@ -40,6 +40,8 @@ import {
   resolveWorkbenchBaseEntry,
   shouldHydrateWorkbenchDefaults,
 } from './rareWorkbench';
+import { canOfferUniqueOffHand, resolveSceptreEquipSlot } from './itemSlotRules';
+import { matchesUniqueSlotFilter } from '../components/ItemsTab';
 import { RareWorkbenchPanel } from '../components/RareWorkbenchPanel';
 import { useWebPobStore } from '../store/useWebPobStore';
 import * as webStore from '../store/useWebPobStore';
@@ -1881,4 +1883,40 @@ it('localizes all Bloodmarked tiers without replacing crafted values with catalo
       }
     }
   }
+});
+
+describe('PoE 2 Sceptres in the official library and workbench', () => {
+  it('offers Sacred Flame under the off-hand filter and quick action without an attack panel', () => {
+    loadOfficialWorkbenchFixtures('poe2');
+    const catalog: data.CompactUniquesPayload = JSON.parse(readFileSync(
+      new URL('../../public/data/poe2-uniques.json', import.meta.url), 'utf8'));
+    const entry = catalog.uniques.find(u => u.zh?.includes('神圣之') && u.en === 'Sacred Flame')!;
+    expect(entry.s).toBe('Weapon 1');
+    expect(data.getBaseItemStats(entry.b, 0, 'poe2')?.weapon).toBeUndefined();
+    const offerOff = canOfferUniqueOffHand('poe2', entry.b, false);
+    expect(offerOff).toBe(true);
+    expect(matchesUniqueSlotFilter(entry.s, 'Weapon 2', offerOff)).toBe(true);
+    const item = data.instantiateUniqueItem('poe2', entry);
+    const build = data.createEmptyBuild('poe2');
+    const spear = parseItemText('Rarity: RARE\nTest Spear\nAkoyan Spear\nImplicits: 0', 'spear', 'poe2')!;
+    build.items = { spear };
+    build.equipped['Weapon 1'] = spear.id;
+    expect(resolveSceptreEquipSlot(build, item, 'Weapon 1')).toBe('Weapon 2');
+    const pasted = parseItemText(formatItemToPobText(item, 'poe2'), 'pasted', 'poe2')!;
+    expect(resolveSceptreEquipSlot(build, pasted, 'Weapon 1')).toBe('Weapon 2');
+  });
+
+  it.each(['Weapon 2', 'Weapon 2 Swap', 'Weapon 2 Set 3'] as const)('crafts a statless Sceptre in %s', slot => {
+    loadOfficialWorkbenchFixtures('poe2');
+    const name = 'Omen Sceptre';
+    const entry = data.getBaseItemStats(name, 0, 'poe2')!;
+    for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
+      const query = getBaseSubtypeLabel('sceptre', locale);
+      const matches = filterBasesForWorkbenchSlot([{ name, entry }], slot, 'poe2', query, locale, n => n, 'sceptre');
+      expect(matches.map(base => base.name)).toEqual([name]);
+    }
+    const item = buildCraftedRareItem({ baseName: name, baseEntry: entry, slot, quality: 0, affixes: [], implicitSkillLevel: 10 });
+    expect(item.implicits).toContain('Grants Skill: Level 10 Malice');
+    expect(resolveSceptreEquipSlot(data.createEmptyBuild('poe2'), item, slot)).toBe(slot);
+  });
 });

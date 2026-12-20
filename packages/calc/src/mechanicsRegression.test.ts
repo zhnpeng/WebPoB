@@ -48,7 +48,7 @@ import {
   resolveActiveAlternateClassStartIds,
 } from './index.js';
 import { computeNodePowerBatch } from './calcBreakdown.js';
-import { ModFlag, type Build, type Item, type GemDefinition, type CompiledGemMod } from '@webpob/core';
+import { getWeaponSlotsForSet, ModFlag, type Build, type Item, type GemDefinition, type CompiledGemMod } from '@webpob/core';
 import { buildToPobXml, parseItemText, xmlToBuild } from '@webpob/codec';
 import { localizeStatLine, normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { runCalcSetup } from './calcSetup.js';
@@ -4128,6 +4128,54 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       expect(calculateBuild(build).defence.spirit).toBe(247);
       sceptre.quality = 0;
       expect(calculateBuild(build).defence.spirit).toBe(247);
+    });
+
+    it.each([1, 2, 3] as const)('keeps Spear attacks and Sceptre grants isolated in weapon set %i', set => {
+      const build = spiritMechanismBuild('poe2_lightningspear');
+      build.tree.treeVersion = '1_0';
+      build.activeWeaponSet = set;
+      const { main, off } = getWeaponSlotsForSet(set);
+      const spear = makeWeapon({ id: 'spear', baseName: 'Akoyan Spear', quality: 0, weaponStats: {
+        weaponType: 'Spear', twoHanded: false, physicalMin: 100, physicalMax: 200, attacksPerSecond: 1.5, critChance: 6,
+      } });
+      const sceptre: Item = { id: 'sceptre', name: 'Synthetic Sceptre', baseName: 'Shrine Sceptre', rarity: 'RARE',
+        slotType: 'Weapon 1', quality: 20, implicits: ['Grants Skill: Level 10 Purity of Fire'],
+        explicits: ['+20 to Spirit', '50% increased Spirit'] };
+      build.items = { spear, sceptre };
+      build.equipped = { [main]: spear.id };
+      const baseline = calculateBuild(build);
+      expect(baseline.offence.hitDps).toBeGreaterThan(0);
+      build.equipped[off] = sceptre.id;
+      expect(discoverGrantedSkills(build)).toContainEqual(expect.objectContaining({
+        slot: off, skillNameRaw: 'Purity of Fire', level: 10, weaponSets: [set],
+      }));
+      const rare = calculateBuild(build);
+      expect(rare.defence.spirit).toBe(baseline.defence.spirit + 180);
+      expect(rare.defence.fireResist).toBe(baseline.defence.fireResist + 31);
+      expect(rare.offence.hitDps).toBeCloseTo(baseline.offence.hitDps, 6);
+      expect(rare.offence.speed).toBe(baseline.offence.speed);
+      // Pre-catalogue imports sometimes carried a synthetic Mace attack panel.
+      sceptre.weaponStats = { ...spear.weaponStats!, weaponType: 'Mace', attacksPerSecond: 0.5 };
+      expect(calculateBuild(build).offence.hitDps).toBeCloseTo(baseline.offence.hitDps, 6);
+      build.skills.push({ id: 'purity', slot: off, source: 'Item:sceptre', label: 'Purity', enabled: false,
+        gems: [{ instanceId: 'purity', gemId: 'poe2_purityoffire', level: 10, quality: 0, enabled: true, fromItem: true }] });
+      expect(calculateBuild(build).defence.fireResist).toBe(baseline.defence.fireResist);
+      build.skills.pop();
+      build.items.sceptre = { ...sceptre, weaponStats: undefined, name: 'Sacred Flame', rarity: 'UNIQUE',
+        explicits: ['50% reduced Spirit', 'Gain 50% of Damage as Extra Fire Damage',
+          'Enemies in your Presence Resist Elemental Damage based on their Lowest Resistance'] };
+      const sacred = calculateBuild(build);
+      expect(sacred.defence.spirit).toBe(baseline.defence.spirit + 50);
+      expect(sacred.offence.speed).toBe(baseline.offence.speed);
+      expect(sacred.offence.damageByType.Fire.average).toBeGreaterThan(baseline.offence.damageByType.Fire.average);
+      expect(runCalcSetup(build).db.flag('EnemyResistLowestElement')).toBe(true);
+      build.activeWeaponSet = set === 1 ? 2 : 1;
+      // Keep Lightning Spear usable so automatic weapon selection stays on the new set.
+      build.equipped[getWeaponSlotsForSet(build.activeWeaponSet).main] = spear.id;
+      expect(discoverGrantedSkills(build).some(g => g.slot === off)).toBe(false);
+      const inactive = calculateBuild(build);
+      expect(inactive.defence.spirit).toBe(baseline.defence.spirit);
+      expect(inactive.defence.fireResist).toBe(baseline.defence.fireResist);
     });
 
     it('excludes an illegal off-hand Sceptre and its item-granted skill behind a two-handed weapon', () => {

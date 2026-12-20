@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Hammer, Plus, Search, Wrench, X } from 'lucide-react';
+import { isPoe2Sceptre, resolveSceptreEquipSlot, validatePoe2OffHandSlot } from '../utils/itemSlotRules';
 import type { EquipmentSlotId, Item, Locale } from '@webpob/core';
 import {
   hasOfficialCraftModsLoaded,
@@ -468,18 +469,21 @@ export function RareWorkbenchPanel({
       importedLocalState: draft.importedLocalState,
     });
   }, [craftOpen, effectiveBase, selectedSlot, draft, showCatalyst]);
+  const targetSlot = craftedDraftItem ? resolveSceptreEquipSlot(build, craftedDraftItem, selectedSlot) : selectedSlot;
+  const slotError = craftedDraftItem && isPoe2Sceptre(build.game, craftedDraftItem.baseName)
+    ? validatePoe2OffHandSlot(build, craftedDraftItem, targetSlot, locale).reason : undefined;
   const [delta, setDelta] = useState<Record<'DPS' | 'Life' | 'ES' | 'Ward' | 'EHP', number> | null>(
     null,
   );
   useEffect(() => {
     setDelta(null);
-    if (!craftedDraftItem) return;
+    if (!craftedDraftItem || slotError) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       const simulated = {
         ...build,
         items: { ...build.items, [craftedDraftItem.id]: craftedDraftItem },
-        equipped: { ...build.equipped, [selectedSlot]: craftedDraftItem.id },
+        equipped: { ...build.equipped, [targetSlot]: craftedDraftItem.id },
       };
       void calculateBuildInWorker(simulated, locale)
         .then((next) => {
@@ -500,7 +504,7 @@ export function RareWorkbenchPanel({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [craftedDraftItem, build, selectedSlot, calc, locale]);
+  }, [craftedDraftItem, build, targetSlot, slotError, calc, locale]);
 
   const updateSlot = (kind: AffixKind, index: number, affix: WorkbenchSlotEntry) => {
     const key = kind === 'prefix' ? 'prefixes' : 'suffixes';
@@ -1516,7 +1520,7 @@ export function RareWorkbenchPanel({
               aria-live="polite"
               className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px]"
             >
-              {delta ? (
+              {slotError ? <span role="status" className="text-rose-400">{slotError}</span> : delta ? (
                 (
                   [
                     ['DPS', delta.DPS, 'DPS', 'DPS', 'DPS'],
@@ -1543,20 +1547,21 @@ export function RareWorkbenchPanel({
             <button
               type="button"
               data-testid="workbench-equip-btn"
-              disabled={!craftedDraftItem}
+              disabled={!craftedDraftItem || !!slotError}
               className="rounded border border-yellow-400/60 bg-yellow-500/20 px-3 py-1.5 text-xs font-semibold text-yellow-200 hover:bg-yellow-500/30 disabled:opacity-40 cursor-pointer"
               onClick={() => {
-                if (!craftedDraftItem) return;
+                if (!craftedDraftItem || slotError) return;
                 const item = {
                   ...craftedDraftItem,
                   id: `craft_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
                 };
-                addItem(item, selectedSlot);
-                equipItem(selectedSlot, item.id);
-                onEquipped(item, selectedSlot);
+                addItem(item, targetSlot);
+                equipItem(targetSlot, item.id);
+                onEquipped(item, targetSlot);
               }}
             >
               {text('制作并装备', 'Craft & Equip')}
+              {targetSlot !== selectedSlot && ` → ${getSlotLabel(locale, targetSlot)}`}
             </button>
           </div>
         </div>

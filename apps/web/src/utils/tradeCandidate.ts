@@ -1,9 +1,9 @@
-import { getBaseWeaponSlotName, isOffHandWeaponSlot } from '@webpob/core';
+import { getBaseWeaponSlotName, isMainHandWeaponSlot, isOffHandWeaponSlot } from '@webpob/core';
 import type { Build, CalcOutput, EquipmentSlotId, GameId, Item, Locale, PassiveTreeData } from '@webpob/core';
 import { baseMatchesEquipmentSlot, getTreeForGame, type BaseItemStatsEntry } from '@webpob/data';
 import { isJewelItem } from './jewelSockets';
 import { calculateBatchInWorker } from '../workers/calcWorkerClient';
-import { canWieldTwoHandedMartialInOneHand, canWieldWeaponInOneHand, validatePoe2OffHandSlot } from './itemSlotRules';
+import { canWieldTwoHandedMartialInOneHand, canWieldWeaponInOneHand, isPoe2Sceptre, validatePoe2OffHandSlot } from './itemSlotRules';
 import { verifiedOutputContext } from '../workers/calcContext';
 import { normalizeTreeVersion } from '@webpob/data';
 import { uiText } from '@webpob/i18n';
@@ -68,6 +68,7 @@ export function candidateFitsSlot(item: Item, base: BaseItemStatsEntry | undefin
   if (isJewelItem(item, game)) return false;
   if (build && (isOffHandWeaponSlot(slot)) &&
     !validatePoe2OffHandSlot(build, item, slot).valid) return false;
+  if (isPoe2Sceptre(game, item.baseName)) return isMainHandWeaponSlot(slot) || isOffHandWeaponSlot(slot);
   const offhand = /(?:Shield|Buckler|Focus|Quiver)$|盾$|法器$|箭袋$/i.test(item.baseName);
   // Legacy/offline base entries contain properties without official type tags.
   if (offhand && !base?.itemType && !base?.craftTags?.length) return slot.startsWith('Weapon 2');

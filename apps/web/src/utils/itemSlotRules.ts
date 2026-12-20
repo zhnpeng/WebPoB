@@ -12,11 +12,12 @@ import {
   POE2_EXTRA_RING_SLOT,
   type Build,
   type EquipmentSlotId,
+  type GameId,
   type Item,
   type Locale,
   type PassiveNode,
 } from '@webpob/core';
-import { getRuleset, getTreeForGame } from '@webpob/data';
+import { getBaseItemStats, getRuleset, getTreeForGame } from '@webpob/data';
 import { normalizeStatLineToPoe2En, uiText } from '@webpob/i18n';
 
 const TWO_HANDED_IN_ONE_HAND_MOD_RE =
@@ -118,6 +119,31 @@ export function canWieldWeaponInOneHand(
   );
 }
 
+// Sceptres have a one-hand base type but no attack stats in the PoE 2 catalogue.
+export function isPoe2Sceptre(game: GameId, baseName: string): boolean {
+  return game === 'poe2' && (/\bsceptre\b|[权權节節]杖/i.test(baseName) ||
+    getBaseItemStats(baseName, 0, game)?.itemType === 'Sceptre');
+}
+
+export function canOfferUniqueOffHand(game: GameId, baseName: string, canWield2H: boolean): boolean {
+  return isPoe2Sceptre(game, baseName) ||
+    canWieldWeaponInOneHand(getBaseItemStats(baseName, 0, game)?.weapon, canWield2H);
+}
+
+export function selectedWeaponPair(build: Build, preferredSlot: EquipmentSlotId) {
+  return getWeaponSlotsForSet(build.game === 'poe2'
+    ? getWeaponSetForSlot(preferredSlot) ?? build.activeWeaponSet : 1);
+}
+
+/** Explicit off-hand choices go through validation even when occupied or incompatible. */
+export function resolveSceptreEquipSlot(build: Build, item: Item, preferredSlot: EquipmentSlotId): EquipmentSlotId {
+  if (!isPoe2Sceptre(build.game, item.baseName)) return preferredSlot;
+  const { main, off } = selectedWeaponPair(build, preferredSlot);
+  if (preferredSlot === off) return off;
+  if (build.equipped[main] && !build.equipped[off] && validatePoe2OffHandSlot(build, item, off).valid) return off;
+  return main;
+}
+
 export function hasCantUseBodyArmour(build: Build): boolean {
   for (const { slot, item } of getEffectiveEquippedItems(build)) {
     if (slot === 'Body Armour' || slot.startsWith('Flask ') || slot.startsWith('Charm ')) continue;
@@ -151,9 +177,11 @@ export function validatePoe2OffHandSlot(
     customModLines.some(line => modifier.test(line));
   const mainSlot = getWeaponSlotsForSet(getWeaponSetForSlot(slot) ?? 1).main;
   const main = build.items[build.equipped[mainSlot] ?? ''];
-  const mainType = main?.weaponStats?.weaponType;
+  const mainStats = main && (main.weaponStats ?? getBaseItemStats(main.baseName, 0, 'poe2')?.weapon);
+  const mainType = mainStats?.weaponType;
   const mainIsBow = mainType === 'Bow' || (!mainType && /\bbow\b/i.test(main?.baseName ?? ''));
-  const offIsWand = item.weaponStats?.weaponType === 'Wand' || /\bwand\b/i.test(item.baseName);
+  const offIsSceptre = isPoe2Sceptre(build.game, item.baseName);
+  const offIsWand = !offIsSceptre && (item.weaponStats?.weaponType === 'Wand' || /\bwand\b/i.test(item.baseName));
   const offIsQuiver = /\bquiver\b/i.test(item.baseName);
   if (mainIsBow) {
     if (offIsQuiver) return { valid: true };
@@ -171,12 +199,14 @@ export function validatePoe2OffHandSlot(
   }
   if (mainType === 'Staff' && /\bfocus\b/i.test(item.baseName) &&
     hasPermission('instruments of power', /You can equip a Focus while wielding a Staff/i)) return { valid: true };
-  if (mainType === 'Talisman' && /\bsceptre\b/i.test(item.baseName) && item.rarity !== 'UNIQUE' &&
+  if (mainType === 'Talisman' && offIsSceptre && item.rarity !== 'UNIQUE' &&
     hasPermission('lord of the wilds', /You can equip a non-Unique Sceptre while wielding a Talisman/i)) return { valid: true };
   const canWield2H = canWieldTwoHandedMartialInOneHand({ ...build, activeWeaponSet: getWeaponSetForSlot(slot) ?? 1 }, nodes);
+  // PoB2 ItemsTab accepts a Sceptre beside any one-handed base, including
+  // another Sceptre. It is independent of the dual-wield weapon restriction.
   const valid = !offIsQuiver &&
-    (!main?.weaponStats || canWieldWeaponInOneHand(main.weaponStats, canWield2H)) &&
-    (!item.weaponStats || canWieldWeaponInOneHand(item.weaponStats, canWield2H));
+    (!mainStats || canWieldWeaponInOneHand(mainStats, canWield2H)) &&
+    (offIsSceptre || !item.weaponStats || canWieldWeaponInOneHand(item.weaponStats, canWield2H));
   return valid ? { valid: true } : { valid: false, reason: uiText(locale,
     '此副手装备与主手武器不兼容。', 'This off-hand item is incompatible with the main-hand weapon.',
     '此副手裝備與主手武器不相容。') };

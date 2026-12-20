@@ -1159,6 +1159,28 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
   };
 
   const auraSkillGroups = [...build.skills];
+  // PoB activates innate Sceptre auras even before the player links supports.
+  // A saved group owns its toggle and level, including when disabled.
+  if (build.game === 'poe2') {
+    for (const { slot, item } of equipped) {
+      if (!/\bsceptre\b/i.test(item.baseName)) continue;
+      for (const line of collectCleanItemLines(item)) {
+        const grant = line.match(/^Grants Skill: Level (\d+) (.+)$/i);
+        if (!grant) continue;
+        const def = resolveGemFromPobRef('poe2', { nameSpec: grant[2]! });
+        if (!def || !def.tags.some(tag => tag.toLowerCase() === 'aura')) continue;
+        if (build.skills.some(group => group.slot === slot && group.gems.some(g => g.gemId === def.id))) continue;
+        const id = `sceptre-${slot}-${def.id}`;
+        const group: SkillGroup = {
+          id, label: def.name.en, enabled: true, slot, source: `Item:${slot}:${item.name}`,
+          gems: [{ instanceId: id, gemId: def.id, level: Number(grant[1]), quality: 0, enabled: true, fromItem: true }],
+        };
+        if (meetsPoe2SkillWeaponRequirement(build, group, group.gems[0]!, def, build.activeWeaponSet, playerDb)) {
+          auraSkillGroups.push(group);
+        }
+      }
+    }
+  }
   if (build.game === 'poe1') {
     for (const { slot, item } of equipped) {
       if (!slot.startsWith('Flask ') || !build.activeFlaskSlots?.[slot]) continue;

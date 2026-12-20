@@ -1967,6 +1967,55 @@ Adds 16 to 32 Physical Damage
 </PathOfBuilding2>`,
   },
   {
+    id: 'poe2_spear_offhand_sacred_flame',
+    title: 'PoE 2 1.0 — Lightning Spear with Sacred Flame in the off hand',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Huntress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 Huntress Lightning Spear"/>
+  <Tree activeSpec="1">
+    <Spec title="Huntress" treeVersion="1_0" classId="8" classInternalId="8" ascendClassId="0" nodes="50459"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Lightning Spear">
+        <Gem gemId="Metadata/Items/Gems/SkillGemLightningSpear" skillId="LightningSpearPlayer" nameSpec="Lightning Spear" variantId="LightningSpear" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Tempest Pike
+Akoyan Spear
+Quality: 20
+Implicits: 0
+140% increased Physical Damage
+Adds 16 to 32 Physical Damage
+15% increased Attack Speed
+    </Item>
+    <Item id="2">
+Rarity: UNIQUE
+Sacred Flame
+Shrine Sceptre
+Implicits: 1
+Grants Skill: Level 1 Purity of Fire
+50% reduced Spirit
+Gain 50% of Damage as Extra Fire Damage
+Allies in your Presence Regenerate 2% of their Maximum Life per second
+Allies in your Presence Gain 25% of Damage as Extra Fire Damage
+Enemies in your Presence Resist Elemental Damage based on their Lowest Resistance
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Weapon 2" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
     id: 'poe2_druid_volcano_fire_spell',
     title: 'PoE 2 — Lv.90 Druid Volcano (Fire Spell, 8% Base Crit) + Rare Resistance Ring',
     game: 'poe2',

@@ -213,9 +213,13 @@ export function getActiveWeapons(build: Build): { main?: Item; off?: Item } {
   const slots = getWeaponSlotsForSet(build.game === 'poe2' ? build.activeWeaponSet : 1);
   const mId = build.equipped[slots.main];
   const oId = build.equipped[slots.off];
+  // Older imports can represent a PoE 2 Sceptre as a Mace. Keep its equipment
+  // modifiers and granted skills, but never use it as a second attacking hand.
+  const off = oId ? build.items[oId] : undefined;
   return {
     main: mId ? build.items[mId] : undefined,
-    off: oId ? build.items[oId] : undefined,
+    off: build.game === 'poe2' && off?.weaponStats && /\bsceptre\b/i.test(off.baseName)
+      ? { ...off, weaponStats: undefined } : off,
   };
 }
 
