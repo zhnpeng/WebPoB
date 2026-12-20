@@ -24,7 +24,7 @@ import {
   resolveCharacterDefaultEnemyConfig,
   resolvePoe2RuneNameToEn,
 } from '@webpob/data';
-import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
+import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toSimplifiedZh, UNSCALABLE_VALUE_SUFFIX } from '@webpob/i18n';
 import { buildItemViaCanonicalPipeline } from './canonicalItemBuilder.js';
 import { parseMasteryEffectsAttr } from './pobXmlHelpers.js';
 import { parseCatalystQualityProperty } from './itemParser.js';
@@ -297,7 +297,8 @@ function normalizeGggModLine(rawLine: string, game: GameId): string {
     .trim();
   if (!cleaned) return '';
   if (game === 'poe2') {
-    const normalized = normalizeStatLineToPoe2En(cleaned, { target: 'import', item: true });
+    const tagged = UNSCALABLE_VALUE_SUFFIX.test(cleaned) ? '{unscalable}' + cleaned : cleaned;
+    const normalized = normalizeStatLineToPoe2En(tagged, { target: 'import', item: true });
     return normalized.replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1').trim();
   }
   return normalizeStatLineToEn(cleaned.replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1').trim(), 'poe1').trim();

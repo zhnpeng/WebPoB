@@ -10,7 +10,7 @@ import type {
   WeaponBaseStats,
 } from '@webpob/core';
 import { resolvePoe2RuneNameToEn } from '@webpob/data';
-import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
+import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toSimplifiedZh, UNSCALABLE_VALUE_SUFFIX } from '@webpob/i18n';
 import { canonicalizePoe2Catalyst, parseItemText } from './itemParser.js';
 
 export interface CanonicalItemSpec {
@@ -143,7 +143,7 @@ function parseInlineTags(raw: string): {
   let bonded = /\{bonded\}/i.test(raw);
   let unscalable =
     /\{unscalable\}|\bunscalable value\b/i.test(raw) ||
-    /\s*[—–]\s*(?:Unscalable Value|无法缩放的数值|無法縮放的數值)\s*$/i.test(raw);
+    UNSCALABLE_VALUE_SUFFIX.test(raw);
 
   const tagsMatch = raw.match(/\{tags:([^}]*)\}/i);
   const modTags = tagsMatch?.[1]
@@ -157,7 +157,7 @@ function parseInlineTags(raw: string): {
 
   const body = raw
     .replace(/\{[^}]+\}/g, '')
-    .replace(/\s*[—–]\s*(?:Unscalable Value|无法缩放的数值|無法縮放的數值)\s*$/i, '')
+    .replace(UNSCALABLE_VALUE_SUFFIX, '')
     .replace(
       /\s*[（(](?:fractured|分裂|破溃|破潰|已锁定|已鎖定|锁定|鎖定|crafted|工艺|工藝|desecrated|渎灵|瀆靈|亵渎|褻瀆|深渊|深淵|mutated|变异|變異|implicit|enchant|rune|基底|固有|固定|附魔|符文)[）)]/gi,
       '',

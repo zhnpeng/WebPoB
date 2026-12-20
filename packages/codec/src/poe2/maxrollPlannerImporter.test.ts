@@ -8,7 +8,7 @@ import {
 import { buildToPobXml, xmlToBuild } from '../pobCode.js';
 import {
   MaxrollPlannerImportError, extractMaxrollPoe2PlannerId, fetchMaxrollPoe2PlannerBuild,
-  isMaxrollPoe2PlannerUrl, parseMaxrollPoe2Planner,
+  isMaxrollPoe2PlannerUrl, parseMaxrollPoe2Planner, resolveMaxrollPoe2TreeVersion,
   type MaxrollPoe2PlannerData, type MaxrollPoe2PlannerResponse,
 } from './maxrollPlannerImporter.js';
 
@@ -330,6 +330,39 @@ describe('Maxroll PoE 2 planner conversion', () => {
       expect(() => parseMaxrollPoe2Planner(raw as MaxrollPoe2PlannerData)).toThrow(/Maxroll/);
     },
   );
+});
+
+describe('Maxroll PoE 2 tree versions', () => {
+  it('selects 0.5 only for the legacy season or profile version', () => {
+    expect(resolveMaxrollPoe2TreeVersion({ season: '404' })).toBe('0_5');
+    expect(resolveMaxrollPoe2TreeVersion({ season: 404 })).toBe('0_5');
+    expect(resolveMaxrollPoe2TreeVersion({}, { version: 404 })).toBe('0_5');
+    expect(resolveMaxrollPoe2TreeVersion({ season: '405' }, { version: '1.0' })).toBeUndefined();
+    expect(resolveMaxrollPoe2TreeVersion({})).toBeUndefined();
+  });
+
+  it.each(['season', 'active profile'] as const)('loads 0.5 before converting a legacy %s', async source => {
+    const payload = source === 'season'
+      ? { season: '404', data: { profiles: [{}] } }
+      : { data: JSON.stringify({ activeProfile: 1, profiles: [{ version: 405 }, { version: '404' }] }) };
+    const fetchImpl = async () => new Response(JSON.stringify(payload));
+    const ensureTreeVersion = vi.fn(async (version: string) => {
+      await Promise.resolve();
+      registerTreeData({ ...tree, version });
+    });
+    const build = await fetchMaxrollPoe2PlannerBuild('legacy', undefined, { fetchImpl, ensureTreeVersion });
+    expect(ensureTreeVersion).toHaveBeenCalledExactlyOnceWith('0_5');
+    expect(build.tree.treeVersion).toBe('0_5');
+    expect(parseMaxrollPoe2Planner(payload).tree.treeVersion).toBe('0_5');
+  });
+
+  it('keeps the latest registered tree for current planners', async () => {
+    const fetchImpl = async () => new Response(JSON.stringify({ season: 405, data: { profiles: [{}] } }));
+    const ensureTreeVersion = vi.fn();
+    const build = await fetchMaxrollPoe2PlannerBuild('current', undefined, { fetchImpl, ensureTreeVersion });
+    expect(ensureTreeVersion).not.toHaveBeenCalled();
+    expect(build.tree.treeVersion).toBe('1_0');
+  });
 });
 
 describe('fetchMaxrollPoe2PlannerBuild', () => {

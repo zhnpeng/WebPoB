@@ -16,6 +16,7 @@ export interface MaxrollPoe2PlannerResponse {
   name?: string;
   class?: string;
   date?: string;
+  season?: string | number;
   game?: string;
   data: string | MaxrollPoe2PlannerData;
 }
@@ -33,7 +34,7 @@ export interface MaxrollPoe2Profile {
   name?: string;
   class?: string;
   ascendancy?: string;
-  version?: number;
+  version?: number | string;
   level?: number;
   equipment?: {
     variants?: Array<{ id?: string; name?: string; items?: Record<string, number | string> }>;
@@ -175,6 +176,7 @@ export interface MaxrollPoe2PlannerParseOptions {
 
 export interface MaxrollPoe2PlannerFetchOptions {
   fetchImpl?: typeof fetch;
+  ensureTreeVersion?: (treeVersion: string) => Promise<void>;
   resolvers?: MaxrollPoe2PlannerResolvers;
 }
 
@@ -938,10 +940,14 @@ function cleanMaxrollLabel(label: string | undefined): string {
   return (label ?? '').replace(/\s*\{\d+\}/g, '').trim();
 }
 
-export function parseMaxrollPoe2Planner(
-  raw: MaxrollPoe2PlannerResponse | MaxrollPoe2PlannerData,
-  options?: MaxrollPoe2PlannerParseOptions,
-): Build {
+export function resolveMaxrollPoe2TreeVersion(
+  response: Pick<MaxrollPoe2PlannerResponse, 'season'>,
+  profile?: { version?: number | string },
+): string | undefined {
+  return Number(response?.season) === 404 || Number(profile?.version) === 404 ? '0_5' : undefined;
+}
+
+function readMaxrollPlanner(raw: MaxrollPoe2PlannerResponse | MaxrollPoe2PlannerData, profileIndex?: number) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new MaxrollPlannerImportError('MAXROLL_PLANNER_INVALID_DATA', 'Invalid Maxroll PoE 2 planner JSON.');
   }
@@ -958,10 +964,25 @@ export function parseMaxrollPoe2Planner(
   if (!data || !Array.isArray(data.profiles) || !data.profiles.length || data.profiles.some(profile => !profile || typeof profile !== 'object')) {
     throw new MaxrollPlannerImportError('MAXROLL_PLANNER_INVALID_DATA', 'Maxroll PoE 2 planner contains no valid profiles.');
   }
-  const activeProfile = clampIndex(options?.profileIndex ?? data.activeProfile, data.profiles.length);
+  const activeProfile = clampIndex(profileIndex ?? data.activeProfile, data.profiles.length);
   const profile = data.profiles[activeProfile]!;
+  const targetTreeVersion = resolveMaxrollPoe2TreeVersion(response ?? {}, profile);
+  return { response, data, profiles: data.profiles, activeProfile, profile, targetTreeVersion };
+}
+
+export function parseMaxrollPoe2Planner(
+  raw: MaxrollPoe2PlannerResponse | MaxrollPoe2PlannerData,
+  options?: MaxrollPoe2PlannerParseOptions,
+): Build {
+  return convertMaxrollPlanner(readMaxrollPlanner(raw, options?.profileIndex), options);
+}
+
+function convertMaxrollPlanner(
+  { response, data, profiles, activeProfile, profile, targetTreeVersion }: ReturnType<typeof readMaxrollPlanner>,
+  options?: MaxrollPoe2PlannerParseOptions,
+): Build {
   const { classId, ascendancyId } = characterClass(profile, response?.class);
-  const tree = getTreeForGame('poe2');
+  const tree = getTreeForGame('poe2', targetTreeVersion);
   const lookup = gemLookup();
   const items: Record<string, Item> = {};
   const resolveItem = (ref: number | string, slot: EquipmentSlotId | 'Any'): string | undefined => {
@@ -978,7 +999,7 @@ export function parseMaxrollPoe2Planner(
   let activeTreeSpecIndex = 0;
   let activeItemSetIndex = 0;
   let activeSkillSetIndex = 0;
-  for (const [index, entry] of data.profiles.entries()) {
+  for (const [index, entry] of profiles.entries()) {
     const title = cleanMaxrollLabel(entry.name) || `Profile ${index + 1}`;
     const character = characterClass(entry, response?.class);
     const variants = entry.passives?.variants?.length ? entry.passives.variants : [{}];
@@ -1037,7 +1058,7 @@ export function parseMaxrollPoe2Planner(
       ...resolveCharacterDefaultEnemyConfig('poe2', level),
     },
     notes: [`Imported from Maxroll PoE 2 Planner: ${name}`, ...(plannerId ? [`Planner ID: ${plannerId}`] : []),
-      'Profiles:', ...data.profiles.map((entry, index) => `- ${cleanMaxrollLabel(entry.name) || `Profile ${index + 1}`}${index === activeProfile ? ' (active)' : ''}`)].join('\n'),
+      'Profiles:', ...profiles.map((entry, index) => `- ${cleanMaxrollLabel(entry.name) || `Profile ${index + 1}`}${index === activeProfile ? ' (active)' : ''}`)].join('\n'),
   };
 }
 
@@ -1072,5 +1093,7 @@ export async function fetchMaxrollPoe2PlannerBuild(
   } catch {
     throw new MaxrollPlannerImportError('MAXROLL_PLANNER_INVALID_JSON', 'Maxroll PoE 2 planner returned invalid JSON.');
   }
-  return parseMaxrollPoe2Planner(raw, { plannerId: id, resolvers: options?.resolvers });
+  const planner = readMaxrollPlanner(raw);
+  if (planner.targetTreeVersion) await options?.ensureTreeVersion?.(planner.targetTreeVersion);
+  return convertMaxrollPlanner(planner, { plannerId: id, resolvers: options?.resolvers });
 }

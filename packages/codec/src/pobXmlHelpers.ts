@@ -1,4 +1,5 @@
 import type { GameId, PassiveTreeData, WeaponSetId } from '@webpob/core';
+import { stripRolledValueRanges } from '@webpob/i18n';
 
 export function escapeXml(str: string): string {
   return str
@@ -428,11 +429,7 @@ function formatInterpolatedNumber(value: number, decimals: number): string {
  * MUST be invoked BEFORE stripping `{...}` tags.
  */
 export function interpolateModRanges(line: string, rangeValues?: number | number[]): string {
-  // First strip in-game advanced copy parenthetical ranges attached to a rolled value, e.g. `32(25-35)` -> `32`
-  let processed = line.replace(
-    /(-?\d+(?:\.\d+)?)\((-?\d+(?:\.\d+)?(?:--?\d+(?:\.\d+)?)?)\)/g,
-    '$1',
-  );
+  let processed = stripRolledValueRanges(line);
 
   // Strip non-numeric advanced copy enum ranges like `Fire(Fire-Cold)` -> `Fire`
   processed = processed.replace(

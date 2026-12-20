@@ -3815,6 +3815,13 @@ const EN_TO_ZH_RULES: EnToZhRule[] = [
   },
 ];
 
+export const UNSCALABLE_VALUE_SUFFIX = /\s*[—–-]\s*(?:Unscalable Value|无法缩放的数值|無法縮放的數值|数值不可调整|數值不可調整)\s*$/i;
+
+/** Advanced clipboard text shows the actual roll before the possible range. */
+export function stripRolledValueRanges(line: string): string {
+  return line.replace(/(-?\d+(?:\.\d+)?)[^\S\r\n]*\(-?\d+(?:\.\d+)?(?:[-–—]-?\d+(?:\.\d+)?)?\)/g, '$1');
+}
+
 /**
  * Resolves Path of Building item range syntax such as
  * `{range:0.5}+(27-37)% to Chaos Resistance` -> `{range:0.5}+32% to Chaos Resistance`.
@@ -3825,7 +3832,7 @@ export function interpolatePobRanges(rawLine: string): string {
   const ratio = rangeTag ? Math.min(1, Math.max(0, Number(rangeTag[1]))) : 0.5;
   const effectiveRatio = Number.isFinite(ratio) ? ratio : 0.5;
 
-  return rawLine.replace(/\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)/g, (_all, minStr: string, maxStr: string) => {
+  return stripRolledValueRanges(rawLine).replace(/\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)/g, (_all, minStr: string, maxStr: string) => {
     const mn = Number(minStr);
     const mx = Number(maxStr);
     if (!Number.isFinite(mn) || !Number.isFinite(mx)) return _all;
@@ -4839,8 +4846,12 @@ function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | unde
   if (/^范围内的天赋被卡古(?:兰|尔)征服$/.test(zh)) return 'Passives in radius are Conquered by the Kalguur';
   const grant = zh.match(/^范围内的?(核心|显赫|显著|显着|小型?)天赋(?:技能)?(?:还会赋予|还会使|同时提供|还提供|也会赋予|也会使|还会提供)[：:]?\s*(.+)$/);
   if (grant) return `${grant[1]!.startsWith('小') ? 'Small' : 'Notable'} Passive Skills in Radius also grant ${normalizeStatLineToEn(grant[2]!, 'poe2')}`;
-  const effect = zh.match(/^范围内的?(核心|显赫|显著|显着|小型?)天赋效果(?:提高|增加)\s*(\d+)%$/);
-  if (effect && game === 'poe2') return `${effect[2]}% increased Effect of ${effect[1]!.startsWith('小') ? 'Small' : 'Notable'} Passive Skills in Radius`;
+  const effect = zh.match(/^范围内的?(核心|显赫|显著|显着|小型?)天赋的?效果(提高|增加|降低|减少|減少)\s*(\d+)%$/);
+  if (effect) {
+    const kind = effect[1]!.startsWith('小') ? 'Small' : 'Notable';
+    const direction = /提高|增加/.test(effect[2]!) ? 'increased' : 'reduced';
+    return `${effect[3]}% ${direction} Effect of ${kind} Passive Skills in Radius`;
+  }
   const fromNothing = zh.match(/^(?:在)?(.+?)范围内的天赋(?:无需|无须|可以在未)(?:连接|连结)(?:至)?天赋树(?:即可|的情况下|便进行)配置$/);
   if (fromNothing) {
     const name = POE2_JEWEL_KEYSTONE_TO_EN.get(fromNothing[1]!) ?? POE2_JEWEL_NAME_TO_EN.get(fromNothing[1]!);
@@ -4951,10 +4962,13 @@ function localizePoe2Jewel(line: string, locale: Locale, game?: GameId): string 
     const kind = grant[1]!.toLowerCase() === 'small' ? '小型' : (tw ? '顯著' : '核心');
     return tw ? `範圍內的${kind}天賦也會賦予 ${localizeStatLine(grant[2]!, locale, game)}` : `范围内的${kind}天赋还会赋予 ${localizeStatLine(grant[2]!, locale, game)}`;
   }
-  const effect = line.match(/^(\d+)% increased Effect of (Notable|Small) Passive Skills in Radius$/i);
+  const effect = line.match(/^(\d+)% (increased|reduced) Effect of (Notable|Small) Passive Skills in Radius$/i);
   if (effect) {
-    const kind = effect[2]!.toLowerCase() === 'small' ? '小型' : (tw ? '顯著' : '核心');
-    return tw ? `範圍內的${kind}天賦效果增加 ${effect[1]}%` : `范围内的${kind}天赋效果提高 ${effect[1]}%`;
+    const kind = effect[3]!.toLowerCase() === 'small' ? '小型' : (tw ? '顯著' : '核心');
+    const reduced = effect[2]!.toLowerCase() === 'reduced';
+    return tw
+      ? `範圍內的${kind}天賦效果${reduced ? '減少' : '增加'} ${effect[1]}%`
+      : `范围内的${kind}天赋效果${reduced ? '降低' : '提高'} ${effect[1]}%`;
   }
   const tribute = line.match(/^(.*?)while you have at least (\d+) Tribute$/i);
   if (tribute) return `${tribute[1] ? `${localizeStatLine(tribute[1]!.trim(), locale, game)} ` : ''}${tw ? `當你擁有至少 ${tribute[2]} 貢品時` : `当你拥有至少 ${tribute[2]} 贡品时`}`;
@@ -5307,7 +5321,7 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
   // Preserve English keys embedded in PoE 2 / WeGame inline markup before stripping brackets:
   // e.g. "配置 [DeliriumAnoint_Paragon|典范]" -> "Allocates Paragon"
   // e.g. "[LegacyOfBismuth|灰岩] 继承" -> "Legacy of Bismuth"
-  const rawTrimmed = interpolatePobRanges(rawLine).trim();
+  const rawTrimmed = interpolatePobRanges(rawLine.replace(UNSCALABLE_VALUE_SUFFIX, '')).trim();
   // Preserve the original importer alias for explicitly keyed WeGame markup.
   // The PoE 2 adapter converts this alias back to Critical Damage Bonus.
   const keyedCritical = rawTrimmed.match(/^\[CriticalDamageBonus\|[^\]]+\](?:提高|增加)\s*(\d+)%$/i);
@@ -5519,14 +5533,6 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
   const mPerTributeTail = normalized.match(/^(.+?)[，,\s]+每(?:有)?\s*(\d+)\s*点?(?:贡品|贡礼)$/);
   if (mPerTributeTail) {
     return wrapBonded(`${normalizeStatLineToEn(mPerTributeTail[1]!.trim(), game)} per ${mPerTributeTail[2]} Tribute`);
-  }
-  const mNotableEff = normalized.match(/^范围内的核心天赋效果(?:提高|增加)\s*(\d+)%$/);
-  if (mNotableEff) {
-    return wrapBonded(`Notable Passive Skills in Radius have ${mNotableEff[1]}% increased Effect`);
-  }
-  const mSmallEff = normalized.match(/^范围内的小型?天赋效果(?:提高|增加)\s*(\d+)%$/);
-  if (mSmallEff) {
-    return wrapBonded(`Small Passive Skills in Radius have ${mSmallEff[1]}% increased Effect`);
   }
   const mUpgradeRadius = normalized.match(/^将范围升级为(中型|大型|极大型)$/);
   if (mUpgradeRadius) {

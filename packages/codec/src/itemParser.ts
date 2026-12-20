@@ -10,7 +10,7 @@ import type {
   WeaponBaseStats,
 } from '@webpob/core';
 import { getPoe2RunesData, isPoe2RenamedOldBase, getBaseItemStats, listBaseItemsForGame, resolveBaseItemName, resolvePoe2RuneNameToEn } from '@webpob/data';
-import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
+import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toSimplifiedZh, UNSCALABLE_VALUE_SUFFIX } from '@webpob/i18n';
 import {
   extractModRanges,
   interpolateModRanges,
@@ -30,7 +30,6 @@ export interface ParseItemOptions {
   preserveCraftTags?: boolean;
 }
 
-const UNSCALABLE_VALUE_SUFFIX = /\s*[—–]\s*(?:Unscalable Value|无法缩放的数值|無法縮放的數值)\s*$/i;
 const GRANTED_SKILL_LINE = /^(?:Grants\s+Skill|获得技能|獲得技能|赋予技能|賦予技能)\s*[:：]/i;
 const ADVANCED_MOD_HEADER_LINE = /^\{\s*(?:(?:Prefix|Suffix|Unique|Implicit|Explicit|Crafted|Fractured|Desecrated|Corrupted|Enchant|Mutated|Vaal|Runic|Rune|Master)\b[^}]*|[^}]*\bEnhancement\b[^}]*)\}$/i;
 const MODIFIER_LINE_SIGNAL = /[\d%+]|\b(?:You|Your|Grants?|Gain|Cannot|Can|Skills?|Hits?|Damage|Converts?|Socketed|Allocates|Has|Have|Counts|Always|Never|Immune|Unaffected|Enemies|Allies|Minions?|Companions?|Nearby|While|When|Adds?|Deals?|Inflict|Trigger|Spells?|Attacks?|Projectiles?|Critical|Armour|Evasion|Energy Shield|Life|Mana|Spirit|Resistances?|Ailments?|Curses?|Flasks?|Charms?|Charges?|Block|Dodge|Stun|Freeze|Chill|Shock|Ignite|Bleed|Poison|Wither|Lucky|Unlucky)\b|技能|伤害|傷害|获得|獲得|无法|無法|不能|可以|抗性|生命|魔力|精魂|护盾|護盾|护甲|護甲|闪避|閃避|暴击|暴擊/i;
@@ -1039,6 +1038,7 @@ export function parseItemText(
 
     if (
       /^Requires\s*(?::|Level\b|(?:\d+\s+)?(?:Str|Dex|Int|Strength|Dexterity|Intelligence)\b)/i.test(line) ||
+      /^(?:范围|範圍)\s*[:：]/.test(line) ||
       /^(?:Unique ID|Requirements|需求|Item Level|物品等级|需求等级|Note|备注|Weapon Range|攻击范围|Limited to|仅限|Radius|影响范围|ArmourBasePercentile|EvasionBasePercentile|EnergyShieldBasePercentile|WardBasePercentile|<ModRange\b)/i.test(line) ||
       /^(?:Rune|符文|Crafted|Prefix|Suffix|League|Source|Upgrade|Unreleased|Catalyst|CatalystQuality|Cluster Jewel Skill|Cluster Jewel Node Count|Talisman Tier|Memory Strands|Graftblood|Intangibility|Charm Slots|Has Alt Variant(?:\s+(?:Two|Three|Four|Five))?|Allow Duplicate Variants|Has Variants|Selected Variants)\s*[:：]/i.test(line) ||
       /^(?:Str|Dex|Int|Strength|Dexterity|Intelligence|力量|敏捷|智慧|Class|职业)\s*[:：]\s*\d+/i.test(line) ||
@@ -1966,6 +1966,7 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
       if (ml.crafted) t += '{crafted}';
       if (ml.desecrated) t += '{desecrated}';
       if (ml.mutated) t += '{mutated}';
+      if (ml.unscalable) t += '{unscalable}';
       const key = modLineTagKey(ml.line);
       const q = modLineTagQueues.get(key) ?? [];
       q.push(t);
@@ -2092,7 +2093,7 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
   } else if (/^(?:Against the Darkness|抗衡黑暗)$/i.test(safeName)) {
     lines.push('Radius: Small');
   } else if (/^Time-Lost /i.test(safeBaseName) || allItemLines.some((l) => /Passive Skills in Radius/i.test(l))) {
-    const mUp = allItemLines.map((l) => l.match(/^Upgrades radius to (Medium|Large|Very Large)$/i)).find(Boolean);
+    const mUp = allItemLines.map((l) => l.match(/^(?:\{[^}]+\})*Upgrades radius to (Medium|Large|Very Large)$/i)).find(Boolean);
     lines.push(`Radius: ${mUp ? mUp[1] : 'Small'}`);
   }
   // Only emit precomputed armour/weapon header lines when `localStatsPrecomputed !== false`.

@@ -11,6 +11,82 @@ import {
 import { toSimplifiedZh, toTraditionalZh } from './traditional.js';
 import { UI_MESSAGES } from './messages.js';
 
+describe('Time-Lost jewel clipboard and display', () => {
+  it.each([
+    ['范围内的小型天赋效果提高 24 (16-24)% — 数值不可调整', '24% increased Effect of Small Passive Skills in Radius'],
+    ['範圍內小型天賦的效果增加 24% - 數值不可調整', '24% increased Effect of Small Passive Skills in Radius'],
+    ['范围内的小型天赋效果降低 25%', '25% reduced Effect of Small Passive Skills in Radius'],
+    ['範圍內的小型天賦效果減少 25%', '25% reduced Effect of Small Passive Skills in Radius'],
+    ['范围内的核心天赋效果提高 24%', '24% increased Effect of Notable Passive Skills in Radius'],
+    ['範圍內核心天賦效果增加 24%', '24% increased Effect of Notable Passive Skills in Radius'],
+    ['范围内核心天赋效果减少 25%', '25% reduced Effect of Notable Passive Skills in Radius'],
+    ['範圍內的核心天賦效果降低 25%', '25% reduced Effect of Notable Passive Skills in Radius'],
+  ])('round-trips %s in both Chinese locales', (raw, en) => {
+    expect(normalizeStatLineToPoe2En(raw)).toBe(en);
+    expect(normalizeStatLineToPoe2En(en + ' — Unscalable Value')).toBe(en);
+    for (const locale of ['zh-CN', 'zh-TW'] as const) {
+      const text = localizeStatLine(en, locale, 'poe2');
+      expect(text).not.toMatch(/[A-Za-z]/);
+      expect(normalizeStatLineToPoe2En(text)).toBe(en);
+    }
+  });
+
+  it.each([
+    ['-12 (-15--10)%', '-12%'],
+    ['1.5 (1-2)%', '1.5%'],
+    ['+15 (10-20) (Tier 1)', '+15 (Tier 1)'],
+    ['Adds 10 (8-12) to 20 (18-24) Fire Damage', 'Adds 10 to 20 Fire Damage'],
+    ['(16-24)% increased Damage', '20% increased Damage'],
+  ])('keeps rolls before interpolation in %s', (raw, result) => {
+    expect(normalizeStatLineToPoe2En(raw)).toBe(result);
+  });
+
+  it.each(['zh-CN', 'zh-TW'] as const)('localizes radius upgrades, 1.0 and Desecrated grants in %s', locale => {
+    const lines = [
+      'Upgrades Radius to Medium',
+      'Upgrades Radius to Large',
+      'Notable Passive Skills in Radius also grant 4% increased Critical Hit Chance with Daggers',
+      'Small Passive Skills in Radius also grant 1% increased Damage with Daggers',
+      'Notable Passive Skills in Radius also grant 1% increased Attack Speed with Daggers',
+      'Notable Passive Skills in Radius also grant 5% faster start of Energy Shield Recharge',
+      'Notable Passive Skills in Radius also grant +6% Surpassing chance to Pierce a target',
+      'Small Passive Skills in Radius also grant Add 1% of maximum Energy Shield to your Stun Threshold',
+      'Small Passive Skills in Radius also grant Add 1% of maximum Energy Shield to your Ailment Threshold',
+      'Small Passive Skills in Radius also grant 1% increased Damage with Swords',
+      'Notable Passive Skills in Radius also grant 1% increased Attack Speed with Swords',
+      'Small Passive Skills in Radius also grant 1% increased Trap Damage',
+      'Small Passive Skills in Radius also grant 2% increased Damage with Ambushing Skills',
+      'Notable Passive Skills in Radius also grant 3% increased Cooldown Recovery Rate for throwing Traps',
+      'Small Passive Skills in Radius also grant 2% increased Impale Magnitude',
+      'Notable Passive Skills in Radius also grant 3% Surpassing chance to extract an additional Impale',
+      'Small Passive Skills in Radius also grant Shades have 2% increased maximum Life',
+      'Small Passive Skills in Radius also grant 2% increased Shade duration',
+      'Notable Passive Skills in Radius also grant Hazards have 3% Surpassing Chance to Rearm',
+      'Small Passive Skills in Radius also grant Fragment Skills deal 2% increased Damage',
+      'Notable Passive Skills in Radius also grant Sand Disks have 3% increased Area of Effect',
+      'Notable Passive Skills in Radius also grant 3% increased Sand Disk Travel Distance',
+      'Notable Passive Skills in Radius also grant 3% Surpassing Chance to create an additional Fissure',
+      'Notable Passive Skills in Radius also grant 1% of Damage taken Recouped as Life',
+      'Notable Passive Skills in Radius also grant 1% of Damage taken Recouped as Mana',
+      'Notable Passive Skills in Radius also grant 1% increased maximum Mana',
+      'Notable Passive Skills in Radius also grant 1% increased maximum Life',
+      'Notable Passive Skills in Radius also grant 2% increased Global Armour, Evasion and Energy Shield',
+      'Notable Passive Skills in Radius also grant 1% of Damage is taken from Mana before Life',
+      'Notable Passive Skills in Radius also grant Regenerate 0.1% of maximum Life per second',
+      'Notable Passive Skills in Radius also grant 2% increased Mana Cost Efficiency',
+      'Notable Passive Skills in Radius also grant Hits have 3% reduced Critical Hit Chance against you',
+      'Notable Passive Skills in Radius also grant Mana Flasks gain 0.1 charges per Second',
+      'Notable Passive Skills in Radius also grant Life Flasks gain 0.1 charges per Second',
+      'Notable Passive Skills in Radius also grant Charms gain 0.1 charges per Second',
+    ];
+    for (const en of lines) {
+      const text = localizeStatLine(en, locale, 'poe2');
+      expect(text, en).not.toMatch(/[A-Za-z\[\]|]/);
+      expect(text.match(/\d+(?:\.\d+)?/g), en).toEqual(en.match(/\d+(?:\.\d+)?/g));
+    }
+  });
+});
+
 const officialPassiveNames = [
   ['Trarthan Ingenuity', '特拉特斯匠心', '塔萨奇巧'],
   ['Arcane Archery', '奥法箭术', '奥术箭术'],

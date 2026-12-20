@@ -30,7 +30,7 @@ import {
   resolvePoe2RuneNameToEn,
   resolveCanonicalPassiveNodeId,
 } from '@webpob/data';
-import { normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
+import { normalizeStatLineToPoe2En, toSimplifiedZh, UNSCALABLE_VALUE_SUFFIX } from '@webpob/i18n';
 import { buildItemViaCanonicalPipeline } from '../canonicalItemBuilder.js';
 import { isImportedDamageSkill } from '../characterImporter.js';
 import { parseCatalystQualityProperty } from '../itemParser.js';
@@ -401,7 +401,8 @@ function extractModLines(
     }
     // Run normalizeStatLineToEn on the raw WeGame string FIRST so embedded English keys like
     // "[DeliriumAnoint_Paragon|典范]" and "[LegacyOfBismuth|灰岩] 继承" are preserved before bracket stripping.
-    let en = normalizeStatLineToEn(raw);
+    const tagged = UNSCALABLE_VALUE_SUFFIX.test(raw) ? '{unscalable}' + raw : raw;
+    const en = normalizeStatLineToEn(tagged);
     if (!en) continue;
     for (let single of splitAndJoinWeGameLines(en)) {
       if (notableEnByNorm && /^Allocates\s+/i.test(single)) {

@@ -13,6 +13,47 @@ const pools = [
 
 // Keep display and clipboard wording together, including the distinct player and enemy gains.
 const templates: StatTemplate[] = [
+  // Time-Lost jewel grants also appear as standalone stats in the item picker.
+  [
+    '{0}% increased Critical Hit Chance with Daggers',
+    '匕首攻击的暴击率提高 {0}%',
+    '增加{0}%匕首的暴擊率',
+  ],
+  [
+    'Shades have {0}% increased maximum Life',
+    '幽影生命上限提高 {0}%',
+    '增加{0}%幽影最大生命',
+  ],
+  [
+    '{0}% increased Shade duration',
+    '幽影持续时间提高 {0}%',
+    '增加{0}%幽影持續時間',
+  ],
+  [
+    'Hazards have {0}% Surpassing Chance to Rearm',
+    '危害有 {0}% 溢出几率重新武装',
+    '危險有{0}%滿溢機率再次武裝',
+  ],
+  [
+    'Fragment Skills deal {0}% increased Damage',
+    '碎片技能的伤害提高 {0}%',
+    '增加{0}%碎片技能的傷害',
+  ],
+  [
+    'Sand Disks have {0}% increased Area of Effect',
+    '沙盘的效果区域提高 {0}%',
+    '沙盤增加{0}%範圍效果',
+  ],
+  [
+    '{0}% increased Sand Disk Travel Distance',
+    '沙盘移动距离提高 {0}%',
+    '增加{0}%沙盤的移動距離',
+  ],
+  [
+    '{0}% Surpassing Chance to create an additional Fissure',
+    '有 {0}% 溢出几率额外产生一条裂缝',
+    '{0}%滿溢機率創造一個額外裂縫',
+  ],
   [
     'Chaos Resistance of Enemies in your Presence is 0',
     '你在场范围内敌人的混沌抗性为 0',
