@@ -12,6 +12,7 @@ import {
   adviseLiveNextStep,
   analyzeOptimalItemLevels,
   buildRouteDecisionTree,
+  POE2_CRAFT_FORMULA_RECIPES,
   applyCraftAction,
   computePoolProbabilities,
   buildCraftDataContext,
@@ -1183,6 +1184,78 @@ describe('PoE 2 conditional crafting routes', () => {
       promoteSkillPlusOneViaBreach: true,
     };
     expect(solveCraftingRoutes(ilvl64Goal, ctx).feasible).toBe(false);
+
+    // 4. Higher jewellery catalyst price must never pick a cheaper jewel-only catalyst (R3-P1-1)
+    const priceyReaver = {
+      ...DEFAULT_CRAFT_PRICES,
+      materials: { ...DEFAULT_CRAFT_PRICES.materials, ReaverCatalyst: 3 },
+    };
+    const priceyReport = solveCraftingRoutes({ ...goal, startingItem: breach.nextState }, ctx, priceyReaver);
+    const priceyCurrent = priceyReport.routes.find((r) => r.strategyId === 'current_item_start')!;
+    expect(priceyCurrent.policy.breachPromotion?.catalystId).toBe('ReaverCatalyst');
+    expect(priceyCurrent.expectedCostEx).toBe(24);
+    const priceyAdvice = adviseLiveNextStep(breach.nextState, priceyCurrent, goal, ctx);
+    expect(priceyAdvice.recommendedSpec?.action).toEqual({ kind: 'catalyst', id: 'ReaverCatalyst', amount: 40 });
+    expect(validateCraftAction(breach.nextState, priceyAdvice.recommendedSpec!.action!, [], ctx).valid).toBe(true);
+  });
+
+  it('accounts for mandatory Breach finishing catalysts at 1.0x even when rollouts truncate (R3-P2-1)', () => {
+    const doubleFracRecipe = POE2_CRAFT_FORMULA_RECIPES.find((r) => r.id === 'amulet-double-fracture-plus4-crit')!;
+    const doubleFracReport = solveCraftingRoutes({
+      baseName: doubleFracRecipe.baseName,
+      itemLevel: doubleFracRecipe.recommendedIlvl,
+      targets: doubleFracRecipe.plannerTargets,
+      promoteSkillPlusOneViaBreach: doubleFracRecipe.promoteSkillPlusOneViaBreach,
+    }, ctx);
+    const budget = doubleFracReport.routes.find((r) => r.strategyId === 'budget_progressive')!;
+    const budgetCat = budget.shoppingList.find((m) => m.materialId === 'SibilantCatalyst');
+    expect(budgetCat?.expectedCount).toBeCloseTo(8, 2);
+
+    const fiveTargetGoal = {
+      baseName: 'Crimson Amulet',
+      itemLevel: 82,
+      targets: [
+        { side: 'S' as const, group: 'GlobalIncreaseSpellSkillGemLevel', maxTierRank: 1 },
+        { side: 'S' as const, group: 'CriticalStrikeChance', maxTierRank: 1 },
+        { side: 'P' as const, group: 'BaseSpirit', maxTierRank: 1 },
+        { side: 'P' as const, group: 'IncreasedLife', maxTierRank: 1 },
+        { side: 'S' as const, group: 'IncreasedCastSpeed', maxTierRank: 1 },
+      ],
+      promoteSkillPlusOneViaBreach: true,
+    };
+    const fiveReport = solveCraftingRoutes(fiveTargetGoal, ctx);
+    const fiveBudget = fiveReport.routes.find((r) => r.strategyId === 'budget_progressive')!;
+    expect(fiveBudget.shoppingList.find((m) => m.materialId === 'SibilantCatalyst')?.expectedCount).toBeCloseTo(8, 2);
+    expect(fiveBudget.shoppingList.find((m) => m.materialId === 'CurrencyCorruptedEssenceBreach')?.expectedCount ?? 0).toBeLessThanOrEqual(1.001);
+    const preFrac = fiveReport.routes.find((r) => r.strategyId === 'pre_fractured')!;
+    expect(preFrac.shoppingList.find((m) => m.materialId === 'SibilantCatalyst')?.expectedCount ?? 0).toBeGreaterThanOrEqual(8);
+    expect(preFrac.shoppingList.find((m) => m.materialId === 'CurrencyCorruptedEssenceBreach')?.expectedCount ?? 0).toBeCloseTo(1, 2);
+  });
+
+  it('displays the upgraded Forgemark target tier in checklist targetMeta labels (R3-P2-2)', () => {
+    const sceptre = POE2_CRAFT_FORMULA_RECIPES.find((r) => r.id === 'weapon-sceptre-ilvl35-minion')!;
+    const sceptreRoute = solveCraftingRoutes({
+      baseName: sceptre.baseName,
+      itemLevel: sceptre.recommendedIlvl,
+      targets: sceptre.plannerTargets,
+    }, ctx).routes[0]!;
+    const sceptreMeta = sceptreRoute.policy.targetMeta[0]!;
+    expect(sceptreMeta.upgradingForgemark).toBe(true);
+    expect(sceptreMeta.labelEn).toContain('+3');
+    expect(sceptreMeta.labelZh).toContain('+3');
+    expect(sceptreMeta.labelZhTw).toContain('+3');
+
+    const helmet = POE2_CRAFT_FORMULA_RECIPES.find((r) => r.id === 'helmet-ilvl35-minion-upgrade')!;
+    const helmetRoute = solveCraftingRoutes({
+      baseName: helmet.baseName,
+      itemLevel: helmet.recommendedIlvl,
+      targets: helmet.plannerTargets,
+    }, ctx).routes[0]!;
+    const helmetMeta = helmetRoute.policy.targetMeta[0]!;
+    expect(helmetMeta.upgradingForgemark).toBe(true);
+    expect(helmetMeta.labelEn).toContain('+2');
+    expect(helmetMeta.labelZh).toContain('+2');
+    expect(helmetMeta.labelZhTw).toContain('+2');
   });
 
   it('preserves the 4-lock-1 split and the following permanent Breach phase', () => {

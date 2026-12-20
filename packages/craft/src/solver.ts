@@ -719,14 +719,8 @@ export function resolveBreachSkillPromotion(
     const skillTags = (plusThreeTier.mod.tags ?? []).filter(Boolean);
     if (skillTags.length === 0) continue;
     const matchingCats = ctx.meta.catalysts
-      .filter((c) => c.matchTags.some((tag) => skillTags.includes(tag)))
-      .sort((a, b) => {
-        const costDiff = getMaterialPriceEx(a.id, prices, ctx) - getMaterialPriceEx(b.id, prices, ctx);
-        if (Math.abs(costDiff) > 1e-6) return costDiff;
-        const aStandard = a.id.startsWith('CurrencyJewelQuality') ? 1 : 0;
-        const bStandard = b.id.startsWith('CurrencyJewelQuality') ? 1 : 0;
-        return aStandard - bStandard;
-      });
+      .filter((c) => c.targetCategory !== 'jewel' && c.matchTags.some((tag) => skillTags.includes(tag)))
+      .sort((a, b) => getMaterialPriceEx(a.id, prices, ctx) - getMaterialPriceEx(b.id, prices, ctx));
     const cat = matchingCats[0];
     if (!cat) continue;
     return {
@@ -749,7 +743,9 @@ export function getMatchingCatalystQuality(
 ): number {
   if (state.catalystQuality <= 0) return 0;
   const activeCat = state.catalystId
-    ? ctx.meta.catalysts.find((c) => c.id === state.catalystId)
+    ? ctx.meta.catalysts.find(
+        (c) => c.id === state.catalystId && (c.targetCategory === 'jewel') === (state.itemClass === 'Jewel'),
+      )
     : undefined;
   const activeTags = activeCat
     ? activeCat.matchTags
@@ -1018,6 +1014,24 @@ function analyzeGoalPool(
         }
         if (!lv && naturalSource(t) && !t.groups && bestTier?.tierRank === t.maxTierRank + 1) {
           upgradingMarkId = upgrades.find((m) => !m.sideRestriction || m.sideRestriction === t.side)?.id;
+          if (upgradingMarkId) {
+            const fullProbe = { ...refState, itemLevel: 100 };
+            const fullPool = computePoolProbabilities(fullProbe, primaryCtx, {
+              pool: primaryPool,
+              minLevel: 0,
+              ignoreSlotCapacity: true,
+            });
+            const fullGrps = t.side === 'P' ? fullPool.prefixGroups : fullPool.suffixGroups;
+            const upgradedTier = fullGrps
+              .find((g) => g.group === t.group)
+              ?.tiers.find((tier) => tier.tierRank === t.maxTierRank);
+            if (upgradedTier) {
+              const upgradedLines = cleanModPreview(upgradedTier.mod);
+              sampleEn = upgradedLines.en;
+              sampleZh = upgradedLines.zh;
+              sampleZhTw = upgradedLines.zhTw;
+            }
+          }
         }
         for (const tier of hitGrp.tiers) {
           if (tier.tierRank <= t.maxTierRank + Number(!!upgradingMarkId)) {
@@ -3276,7 +3290,7 @@ function simulatePolicyDistribution(
   avgActions: number;
   shoppingList: ShoppingListEntry[];
 } {
-  const { startIdx, states, bestActionByIdx } = solved;
+  const { startIdx, states, stateByKey, bestActionByIdx } = solved;
   const rng = createSeededRng(20260412);
   const costs: number[] = [];
   const maxSteps = 4000;
@@ -3288,6 +3302,30 @@ function simulatePolicyDistribution(
   const stateVisits = new Float64Array(states.length);
   const aggTailVisits = new Float64Array(states.length);
 
+  const promotedGoalIdx = stateByKey.get('PROMOTED_GOAL')?.idx ?? -1;
+  const isMandatoryFinishState = (idx: number): boolean => {
+    if (promotedGoalIdx < 0) return false;
+    const act = bestActionByIdx[idx];
+    return Boolean(act && act.transitions.length === 1 && act.transitions[0]!.toIdx === promotedGoalIdx);
+  };
+  let mandatoryFinishAct: MdpCandidateAction | undefined;
+  if (promotedGoalIdx >= 0 && startIdx !== promotedGoalIdx) {
+    if (isMandatoryFinishState(startIdx)) {
+      mandatoryFinishAct = bestActionByIdx[startIdx] ?? undefined;
+    } else {
+      for (let i = 0; i < states.length; i++) {
+        if (isMandatoryFinishState(i)) {
+          mandatoryFinishAct = bestActionByIdx[i] ?? undefined;
+          break;
+        }
+      }
+    }
+  }
+  const mandatoryFinishCost = mandatoryFinishAct
+    ? mandatoryFinishAct.spec.attemptCostEx + mandatoryFinishAct.expectedExtraCostEx
+    : 0;
+  let mandatoryFinishObservedSteps = 0;
+
   for (let t = 0; t < trials; t++) {
     let cur = startIdx;
     let cost = initialBaseCostEx;
@@ -3297,8 +3335,13 @@ function simulatePolicyDistribution(
     while (steps < maxSteps && !states[cur]!.complete) {
       const act = bestActionByIdx[cur];
       if (!act) break;
-      stateVisits[cur] = (stateVisits[cur] ?? 0) + 1;
-      if (steps >= tailStart) trialTailVisits.set(cur, (trialTailVisits.get(cur) ?? 0) + 1);
+      const isFinish = isMandatoryFinishState(cur);
+      if (isFinish) {
+        mandatoryFinishObservedSteps += 1;
+      } else {
+        stateVisits[cur] = (stateVisits[cur] ?? 0) + 1;
+        if (steps >= tailStart) trialTailVisits.set(cur, (trialTailVisits.get(cur) ?? 0) + 1);
+      }
       steps += 1;
       cost += act.spec.attemptCostEx + act.expectedExtraCostEx;
       const trs = act.transitions;
@@ -3324,7 +3367,7 @@ function simulatePolicyDistribution(
       const remaining = solved.V[cur] ?? 0;
       if (Number.isFinite(remaining)) {
         cost += remaining;
-        residualCost += remaining;
+        residualCost += Math.max(0, remaining - mandatoryFinishCost);
       }
       aggTailSteps += Math.max(0, steps - tailStart);
       for (const [idx, cnt] of trialTailVisits) {
@@ -3357,6 +3400,12 @@ function simulatePolicyDistribution(
       aggMats.set(mId, (aggMats.get(mId) ?? 0) + cnt * visits);
     }
   }
+  // Account for mandatory 1-time post-affix finishing actions (e.g. Breach +4 Catalysts) exactly 1.0x per craft.
+  if (mandatoryFinishAct) {
+    for (const [mId, cnt] of Object.entries(mandatoryFinishAct.spec.materialsPerAttempt)) {
+      aggMats.set(mId, (aggMats.get(mId) ?? 0) + cnt * trials);
+    }
+  }
 
   costs.sort((a, b) => a - b);
   let p50 = costs[Math.floor(costs.length * 0.5)] ?? initialBaseCostEx;
@@ -3381,10 +3430,11 @@ function simulatePolicyDistribution(
     .filter((x) => x.expectedCount >= 0.05)
     .sort((a, b) => b.totalCostEx - a.totalCostEx);
 
+  const missingFinishSteps = mandatoryFinishAct ? Math.max(0, trials - mandatoryFinishObservedSteps) : 0;
   return {
     p50CostEx: p50,
     p90CostEx: p90,
-    avgActions: (totalActions + aggTailSteps * tailScale) / trials,
+    avgActions: (totalActions + missingFinishSteps + aggTailSteps * tailScale) / trials,
     shoppingList,
   };
 }

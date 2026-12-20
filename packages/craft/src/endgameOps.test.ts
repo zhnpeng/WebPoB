@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { formatItemToPobText, parseItemText } from '@webpob/codec';
 import { registerBaseItems, registerCraftMeta, registerItemMods } from '@webpob/data';
 import {
   applyCraftAction, buildCraftDataContext, computePoolProbabilities, createBlankCraftingItem,
@@ -407,5 +408,47 @@ describe('Recombinator', () => {
     const reimportedBow = importCoreItemToCrafting(plainExportedBow, ctx);
     expect(reimportedBow.lockedRunes).toEqual(['Passion of Aldur']);
     expect(validateCraftAction(reimportedBow, remove, [], ctx).reasonCode).toBe('rune_irreversible');
+  });
+
+  it('applies matching 40% catalyst scaling once in core explicits and preserves +4 across PoB text round-trip (R3-P1-2)', () => {
+    const cases = [
+      { modId: 'GlobalMeleeSkillGemLevel3', catId: 'ReaverCatalyst', raw: '+3 to Level of all Melee Skills', promoted: '+4 to Level of all Melee Skills' },
+      { modId: 'GlobalSpellGemsLevel3', catId: 'SibilantCatalyst', raw: '+3 to Level of all Spell Skills', promoted: '+4 to Level of all Spell Skills' },
+      { modId: 'GlobalMinionSpellSkillGemLevel3', catId: 'NecroticCatalyst', raw: '+3 to Level of all Minion Skills', promoted: '+4 to Level of all Minion Skills' },
+    ] as const;
+
+    for (const tc of cases) {
+      const amulet = rare('Crimson Amulet');
+      amulet.suffixes.push(instantiateRolledMod(ctx.modById.get(tc.modId)!, 'S', () => 0, { tierRank: 1 }));
+      amulet.prefixes.push(instantiateRolledMod(ctx.modById.get('EssenceBreach')!, 'P', () => 0, { isCrafted: true, isFractured: true }));
+      const catalyzed = apply(amulet, { kind: 'catalyst', id: tc.catId, amount: 40 });
+      expect(catalyzed.ok).toBe(true);
+      // Workbench raw state keeps unscaled +3 roll
+      expect(catalyzed.nextState.suffixes[0]!.enLines).toEqual([tc.raw]);
+
+      // Exported core item applies matching 40% catalyst exactly once -> +4
+      const exported = exportCraftingItemToCore(catalyzed.nextState);
+      expect(exported.explicits).toContain(tc.promoted);
+      expect(exported.explicits).not.toContain(tc.raw);
+
+      // PoB text round-trip must keep +4 (neither drop back to +3 nor double-scale to +5)
+      const pobText = formatItemToPobText(exported, 'poe2');
+      const parsed = parseItemText(pobText, undefined, 'poe2', { preserveCraftTags: true })!;
+      expect(parsed.explicits.some((l) => l.includes(tc.promoted))).toBe(true);
+      expect(parsed.explicits.some((l) => l.includes('+5 to Level'))).toBe(false);
+
+      // Re-importing plain parsed item (no craftState) recovers raw +3 on the workbench, and re-export yields +4
+      const reimported = importCoreItemToCrafting(parsed, ctx);
+      const skillAffix = reimported.suffixes.find((a) => a.modId === tc.modId);
+      expect(skillAffix?.enLines).toEqual([tc.raw]);
+      expect(reimported.catalystId).toBe(tc.catId);
+      expect(reimported.catalystQuality).toBe(40);
+      expect(exportCraftingItemToCore(reimported).explicits).toContain(tc.promoted);
+
+      // Non-matching 40% FleshCatalyst must leave the +3 skill line unscaled at +3
+      const wrongCat = apply(amulet, { kind: 'catalyst', id: 'FleshCatalyst', amount: 40 });
+      expect(wrongCat.ok).toBe(true);
+      expect(exportCraftingItemToCore(wrongCat.nextState).explicits).toContain(tc.raw);
+    }
   });
 });
