@@ -156,7 +156,11 @@ if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {
           getGemsForGame('poe2') === POE2_GEMS || !getGemsForGame('poe2').length || !bases) {
           throw new Error('Required Maxroll PoE 2 planner catalogs unavailable');
         }
-        const build = await fetchMaxrollPoe2PlannerBuild(input, proxy);
+        const build = await fetchMaxrollPoe2PlannerBuild(input, proxy, {
+          ensureTreeVersion: async (treeVersion) => {
+            await loadOfficialTree('poe2', treeVersion, '/data');
+          },
+        });
         self.postMessage({ id, ok: true, build, game: 'poe2' } satisfies ImportBuildSuccess);
         return;
       }

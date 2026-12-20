@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.54",
+    "date": "2026-12-20",
+    "notes": {
+      "zh-CN": [
+        "补全 PoE 2 1.0 失落珠宝（失落的红玉／翡翠／蓝玉／宝钻）完整词条库，新增「范围内的小型天赋效果提高 (16-24)%」「范围内的核心天赋效果提高 (16-24)%」等锻造／效果词条、全部 1.0 新增半径词条与渎灵半径词条。珠宝工坊现支持搜索筛选（可直接搜「锻造」「CoW」「效果提高」）、自由配置 1–4 条词缀与自定义数值，大范围升级也会同步附带小型天赋减效词条。",
+        "修复游戏内复制粘贴与导入含「— 数值不可调整」及带区间数值（如「24 (16-24)%」）的失落珠宝词条时丢失或数值错位的问题，并补齐中英文「范围内的小型／核心天赋效果提高／降低」双向翻译与半径计算生效；在装备页选中珠宝孔时点击「送入模拟做装台」现在会直接载入当前珠宝，模拟做装器也修复了 202 条失落珠宝词条的半径前缀、稀有珠宝 2 前 2 后上限及普通珠宝渎灵词条隔离。",
+        "修复 Maxroll PoE 2 旧赛季（0.5）构筑链接导入时误用 1.0 天赋树导致节点断连的问题，导入时会自动识别并加载对应版本的天赋树。"
+      ],
+      "zh-TW": [
+        "補齊 PoE 2 1.0 失落珠寶（失落的紅玉／翠綠／藍玉／寶鑽）完整詞綴庫，新增「範圍內的小型天賦效果提高 (16-24)%」「範圍內的核心天賦效果提高 (16-24)%」等鍛造／效果詞綴、全部 1.0 新增半徑詞綴與瀆靈半徑詞綴。珠寶工坊現支援搜尋篩選（可直接搜尋「鍛造」「CoW」「效果提高」）、自由配置 1–4 條詞綴與自訂數值，大範圍升級亦會同步附帶小型天賦減效詞綴。",
+        "修正遊戲內複製貼上與匯入含「— 數值不可調整」及附區間數值（如「24 (16-24)%」）的失落珠寶詞綴時遺失或數值錯位的問題，並補齊中英文「範圍內的小型／核心天賦效果提高／降低」雙向翻譯與半徑計算生效；在裝備頁選取珠寶插槽時點擊「送入模擬做裝台」現會直接載入目前珠寶，模擬做裝器也修復了 202 條失落珠寶詞綴的半徑前綴、稀有珠寶 2 前 2 後上限與一般珠寶瀆靈詞綴隔離。",
+        "修正 Maxroll PoE 2 舊賽季（0.5）流派連結匯入時誤用 1.0 天賦樹導致節點斷連的問題，匯入時會自動識別並載入對應版本的天賦樹。"
+      ],
+      "en": [
+        "Completed the PoE 2 1.0 Time-Lost Jewel modifier catalog (Ruby, Emerald, Sapphire, and Diamond), adding forged/effect suffixes such as \"(16-24)% increased Effect of Small/Notable Passive Skills in Radius\", all new 1.0 radius grants, and Desecrated radius mods. The Jewel Workshop now supports trilingual search, 1–4 editable affixes with custom roll values, and automatic reduced-effect pairing on Large radius upgrades.",
+        "Fixed importing and pasting PoE 2 jewels containing \"— Unscalable Value\" (and Chinese equivalents) or spaced roll ranges such as \"24 (16-24)%\", added full calculation support for both increased and reduced passive effect in radius, fixed \"Send to Crafting Simulator\" in the Items tab to load the selected socketed jewel, and restored radius grant prefixes, 2P/2S rare jewel limits, and clean desecration pools in the Crafting Simulator.",
+        "Fixed Maxroll PoE 2 Planner imports for legacy 0.5 builds so they automatically load the matching 0.5 passive tree instead of forcing the 1.0 tree."
+      ]
+    }
+  },
+  {
     "version": "0.9.53",
     "date": "2026-12-20",
     "notes": {

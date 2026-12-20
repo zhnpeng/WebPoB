@@ -60,5 +60,7 @@ export async function loadAndFetchMaxrollPoe2Planner(
     );
   }
 
-  return fetchMaxrollPoe2PlannerBuild(rawUrl, proxyUrl);
+  return fetchMaxrollPoe2PlannerBuild(rawUrl, proxyUrl, {
+    ensureTreeVersion: (treeVersion) => loaders.ensureOfficialDataLoaded('poe2', treeVersion),
+  });
 }

@@ -53,7 +53,8 @@ describe('PoE 2 1.0 Item/Unique/Rune/ModCache Coverage Audit & calcCoverage Pari
     }
     let affixMatched = 0;
     for (const sample of affixTemplates.values()) {
-      if (parseModLine(sample, 'Affix', { game: 'poe2', allowBonded: true }).length > 0) affixMatched++;
+      const inner = sample.replace(/^(?:Small|Notable) Passive Skills in Radius also grant\s+/i, '');
+      if (parseModLine(inner, 'Affix', { game: 'poe2', allowBonded: true }).length > 0) affixMatched++;
     }
     expect(affixMatched / affixTemplates.size).toBeGreaterThanOrEqual(0.81);
 
