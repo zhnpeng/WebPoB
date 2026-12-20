@@ -34,7 +34,7 @@ import { CraftMaterialIcon } from './CraftMaterialIcon';
 
 import {
   formatCraftText,
-  getApplicableCatalysts,
+  getRoutePlannerEditableMaterials,
   getCraftItemIconSpec,
   getCraftMaterialLabel,
   listCraftGuideGoalGroups,
@@ -245,17 +245,7 @@ export function CraftingRoutePlannerModal({
   }, [report, selectedStrategyId]);
 
   const selectedBaseClass = ctx.bases[baseName]?.itemClass ?? ctx.bases[baseName]?.itemType ?? '';
-  const extraPriceMaterials = [
-    ...(ctx.meta.marks ?? []),
-    ...ctx.meta.omens.filter((omen) => [
-      'OmenofSinistralAlchemy', 'OmenofDextralAlchemy', 'OmenofSinistralCoronation', 'OmenofDextralCoronation',
-      'OmenofGreaterAnnulment', 'OmenoftheBlessed', 'OmenofSanctification', 'OmenofPutrefaction', 'OmenofCorruption',
-      'OmenofGreaterExaltation', 'OmenofSinistralNecromancy', 'OmenofDextralNecromancy', 'OmenofAbyssalEchoes',
-    ].includes(omen.id)),
-    ...ctx.meta.bones.filter((bone) => ['PreservedCollarbone', 'AncientCollarbone'].includes(bone.id)),
-    ...getApplicableCatalysts(selectedBaseClass, ctx.meta.catalysts),
-  ];
-  const editableMaterials = [...KEY_EDITABLE_MATERIALS, ...extraPriceMaterials.filter((m) => !KEY_EDITABLE_MATERIALS.some((old) => old.id === m.id))];
+  const editableMaterials = getRoutePlannerEditableMaterials(selectedBaseClass, ctx, KEY_EDITABLE_MATERIALS);
 
   if (!open) return null;
 

@@ -294,6 +294,7 @@ function alloyReplacements(state: CraftingItemState, mod: CompactItemModEntry, c
   const hasSpace = side === 'P' ? state.prefixes.length < caps.maxPrefixes : state.suffixes.length < caps.maxSuffixes;
   const victims = getRemovableAffixes(state, { side: removeSide }).filter((a) =>
     (!atCap || a.isCrafted) && (a.side === side || hasSpace)
+    && !getExistingModGroups(state, a.uid).has(mod.g)
     && evaluateModSpawnTag(mod, getActiveItemTags(state, ctx, a.uid)).canSpawn);
   return { atCap, side, victims };
 }
@@ -307,6 +308,30 @@ function markMatchesItem(def: CraftMarkDef, state: CraftingItemState): boolean {
     case 'amulet_belt': return state.itemClass === 'Amulet' || state.itemClass === 'Belt';
     case 'jewellery': return state.itemClass === 'Ring' || state.itemClass === 'Amulet';
   }
+}
+
+function canReceiveMark(aff: CraftedAffixInstance, mark: CraftMarkDef): boolean {
+  return !aff.isFractured && !aff.forgemark && !aff.isBloodforged && aff.pool !== 'bloodforged'
+    && (!mark.sideRestriction || aff.side === mark.sideRestriction)
+    && (mark.kind !== 'bloodmark' || aff.side === 'S');
+}
+
+function markMaxItemLevel(mark: CraftMarkDef): number {
+  return mark.maxItemLevel ?? (mark.kind === 'upgrading_forgemark' ? 35 : Infinity);
+}
+
+/** Without a data context only structural eligibility can be checked. */
+export function getEligibleMarkTargets(
+  state: CraftingItemState, mark: CraftMarkDef, ctx?: CraftDataContext,
+): CraftedAffixInstance[] {
+  if (state.destroyed || state.corrupted || state.sanctified || state.pendingDesecration || state.pendingDesecrations?.length
+    || (state.rarity !== 'MAGIC' && state.rarity !== 'RARE') || !markMatchesItem(mark, state)
+    || state.itemLevel < mark.minLevel || state.itemLevel > markMaxItemLevel(mark)) return [];
+  const all = [...state.prefixes, ...state.suffixes];
+  if (all.some((a) => a.isFractured || (mark.kind === 'bloodmark' && a.forgemark?.kind === 'bloodmark'))) return [];
+  return all.filter((aff) => canReceiveMark(aff, mark)
+    && (mark.kind !== 'upgrading_forgemark' || !aff.isCrafted)
+    && (!ctx || validateCraftAction(state, { kind: 'mark', id: mark.id, targetUid: aff.uid }, [], ctx).valid));
 }
 
 function upgradeTier(affix: CraftedAffixInstance, state: CraftingItemState, ctx: CraftDataContext): CompactItemModEntry | undefined {
@@ -418,7 +443,7 @@ export function validateCraftAction(
 
   // Block other actions while an unrevealed Desecrated modifier is waiting to be revealed
   if (
-    state.pendingDesecration &&
+    (state.pendingDesecration || (action.kind === 'mark' && state.pendingDesecrations?.length)) &&
     action.kind !== 'reveal' &&
     action.kind !== 'reroll_reveal' &&
     action.kind !== 'pick_reveal'
@@ -597,11 +622,13 @@ export function validateCraftAction(
     if (!def || !markMatchesItem(def, state)) return failValidation('mark_target', 'Mark does not support this item class.', '印记不适用于此物品分类。', '印記不適用於此物品分類。');
     if (state.rarity !== 'MAGIC' && state.rarity !== 'RARE') return failValidation('magic_or_rare', 'Marks require a Magic or Rare item.', '印记只能用于魔法或稀有物品。', '印記只能用於魔法或稀有物品。');
     if (all.some((a) => a.isFractured)) return failValidation('already_fractured', 'Cannot mark a fractured item.', '无法标记已分裂的物品。', '無法標記已分裂的物品。');
-    if (!target || target.isFractured || target.forgemark || (def.sideRestriction && def.sideRestriction !== target.side))
+    if (!target || !canReceiveMark(target, def))
       return failValidation('invalid_mark_affix', 'Affix cannot receive this mark.', '该词缀无法接受此印记。', '該詞綴無法接受此印記。');
     if (state.itemLevel < def.minLevel) return failValidation('ilvl_too_low', 'Item level is below the mark minimum.', '物品等级低于印记要求。', '物品等級低於印記要求。');
-    if (def.kind === 'upgrading_forgemark' && (state.itemLevel > (def.maxItemLevel ?? 35) || !upgradeTier(target, state, ctx)))
+    if (def.kind === 'upgrading_forgemark' && (state.itemLevel > markMaxItemLevel(def) || !upgradeTier(target, state, ctx)))
       return failValidation('no_upgrade', 'No eligible higher tier or item level exceeds the mark limit.', '没有可用的更高阶词缀，或物品等级超过上限。', '沒有可用的更高階詞綴，或物品等級超過上限。');
+    if (state.itemLevel > markMaxItemLevel(def))
+      return failValidation('ilvl_too_high', 'Item level exceeds the mark limit.', '物品等级超过印记上限。', '物品等級超過印記上限。');
     if (def.kind === 'bloodmark' && all.some((a) => a.forgemark?.kind === 'bloodmark'))
       return failValidation('bloodmark_limit', 'Only one Bloodmark is allowed.', '最多只能有一个鲜血印记。', '最多只能有一個鮮血印記。');
     const preview = { ...target, forgemark: { markId: def.id, kind: def.kind, minLevel: def.minLevel, bloodforgedFaction: def.bloodforgedFaction } };
@@ -620,8 +647,7 @@ export function validateCraftAction(
     const mod = ctx.modById.get(action.modId);
     const omens = getMatchingOmens('perfect_essence', activeOmenIds, ctx).filter((o) => o.removeSide);
     const invalidTarget = () => failValidation('alloy_target', 'No legal Alloy replacement on this Rare item.', '该稀有物品无法合法替换合金词缀。', '該稀有物品無法合法替換合金詞綴。');
-    if (state.rarity !== 'RARE' || !mod || mod.lv > state.itemLevel || !modBelongsToPool(mod, 'alloy')
-      || getExistingModGroups(state).has(mod.g)) return invalidTarget();
+    if (state.rarity !== 'RARE' || !mod || mod.lv > state.itemLevel || !modBelongsToPool(mod, 'alloy')) return invalidTarget();
     const { atCap, victims } = alloyReplacements(state, mod, ctx, omens[0]?.removeSide);
     if (!victims.length) {
       if (atCap) return failValidation('crafted_cap', 'Item has reached its crafted modifier limit.', '当前装备的工艺词缀数量已达上限。', '當前裝備的工藝詞綴數量已達上限。');

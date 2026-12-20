@@ -53,6 +53,7 @@ import {
   computePoolProbabilities,
   createBlankCraftingItem,
   exportCraftingItemToCore,
+  getActiveItemTags,
   getAffixCapacities,
   getExistingModCategoryTags,
   importCoreItemToCrafting,
@@ -1237,7 +1238,7 @@ export function CraftingSimulatorTab() {
   const allAffixes = [...craftState.prefixes, ...craftState.suffixes];
   const marks = ctx.meta.marks ?? [];
   const selectedMark = marks.find((mark) => mark.id === selectedMarkId);
-  const markTargets = selectedMark ? getEligibleMarkTargets(craftState, selectedMark) : [];
+  const markTargets = selectedMark ? getEligibleMarkTargets(craftState, selectedMark, ctx) : [];
   const markTarget = markTargets.find((aff) => aff.uid === selectedMarkTargetUid) ?? markTargets[0];
   const markAction: CraftActionPayload | null = selectedMark && markTarget
     ? { kind: 'mark', id: selectedMark.id, targetUid: markTarget.uid } : null;
@@ -1245,8 +1246,7 @@ export function CraftingSimulatorTab() {
   const reforgeCheck = validateCraftAction(craftState, { kind: 'reforge_marks' }, activeOmenIds, ctx);
   const validationReason = (check: ReturnType<typeof validateCraftAction> | null) => formatCraftText(
     (locale === 'en' ? check?.reasonEn : locale === 'zh-TW' ? check?.reasonZhTw : check?.reasonZh) ?? '', locale);
-  const baseEntry = ctx.bases[craftState.baseName];
-  const alloyTags = new Set([...(baseEntry?.tags ?? baseEntry?.craftTags ?? []), 'default', ...allAffixes.flatMap((aff) => aff.addsTags ?? [])]);
+  const alloyTags = getActiveItemTags(craftState, ctx);
   const alloys = ctx.mods.filter((mod) => modBelongsToPool(mod, 'alloy') && mod.lv <= craftState.itemLevel && evaluateModSpawnTag(mod, alloyTags).canSpawn);
   const transforms = (ctx.meta.verisiumTransforms ?? {})[craftState.baseName] ?? [];
   const stateBadges = getItemStateBadges(craftState, locale);

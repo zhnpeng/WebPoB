@@ -20,6 +20,7 @@ import {
   buildCraftDataContext,
   createBlankCraftingItem,
   instantiateRolledMod,
+  validateCraftAction,
   type CraftDataContext,
 } from '@webpob/craft';
 import {
@@ -32,6 +33,7 @@ import {
   getApplicableCatalysts,
   getCatalystMaxCap,
   getEligibleMarkTargets,
+  getRoutePlannerEditableMaterials,
   getCraftItemIconSpec,
   getCraftMaterialLabel,
   getCraftModLines,
@@ -299,6 +301,31 @@ describe('PoE 2 1.0 Crafting Guide & Live Effect Inspector', () => {
     expect(getAffixStateBadges({ ...aff, isMarkOfAbyssalLord: false, group: 'MarkOfTheAbyssalLord' }, locale)).toHaveLength(4);
   });
 
+  it.each(['Ring', 'Jewel', 'Wand'])('lists unique trilingual prices for all route materials applicable to %s', (baseClass) => {
+    const { marks, omens, bones, fluxes, catalysts } = ctx.meta;
+    const key = { ...omens[0]!, en: 'Preferred omen label' };
+    const materials = getRoutePlannerEditableMaterials(baseClass, ctx, [key, key]);
+    expect(materials[0]).toEqual(key);
+    expect(materials[1]).toEqual({
+      id: 'alloy:default', zh: '维里西姆合金（均价）', en: 'Verisium Alloy (avg)', zhTw: '維里西姆合金（均價）',
+    });
+    const ids = materials.map((m) => m.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    const expected = [...(marks ?? []), ...omens, ...bones, ...fluxes, ...getApplicableCatalysts(baseClass, catalysts)];
+    expect(new Set(ids)).toEqual(new Set(['alloy:default', ...expected.map((m) => m.id)]));
+    expect(ids).toEqual(expect.arrayContaining([
+      'OmenofSinistralAnnulment', 'OmenofDextralAnnulment', 'OmenoftheLiege', 'OmenoftheSovereign',
+      'OmenoftheBlackblooded', 'OmenofHomogenisingCoronation', 'OmenofHomogenisingExaltation',
+    ]));
+    for (const { en, zh, zhTw } of materials) {
+      expect(en).toMatch(/[a-z]/i);
+      expect(zh).toMatch(/[\u3400-\u9fff]/);
+      expect(zhTw).toMatch(/[\u3400-\u9fff]/);
+      expect([en, zh, zhTw].join(' ')).not.toMatch(/\[[^\]]+\|[^\]]+\]/);
+    }
+    expect(getRoutePlannerEditableMaterials(baseClass, ctx, materials)).toEqual(materials);
+  });
+
   it('filters Refined Catalysts for Jewels and defaults legacy catalysts to jewellery only', () => {
     const ordinary = ctx.meta.catalysts[0]!;
     const refined: CraftCatalystDef = { ...ordinary, id: 'refined', targetCategory: 'jewel' };
@@ -347,6 +374,32 @@ describe('PoE 2 1.0 Crafting Guide & Live Effect Inspector', () => {
     expect(getEligibleMarkTargets({ ...item, itemLevel: 36 }, makeMark('upgrading_forgemark'))).toEqual([]);
     expect(getEligibleMarkTargets(item, { ...makeMark(), minLevel: 36 })).toEqual([]);
     expect(getEligibleMarkTargets(item, { ...makeMark('bloodmark'), sideRestriction: 'P' })).toEqual([]);
+  });
+
+  it('excludes unfractured Bloodforged suffixes from the picker and mark action', () => {
+    const item = makeRare();
+    const suffix = item.suffixes[0]!;
+    suffix.isBloodforged = true;
+    const mark = ctx.meta.marks!.find((m) => m.kind === 'forgemark' && m.targetGroup === 'weapon')!;
+    const action = { kind: 'mark', id: mark.id, targetUid: suffix.uid } as const;
+    expect(validateCraftAction(item, action, [], ctx).reasonCode).toBe('invalid_mark_affix');
+    expect(getEligibleMarkTargets(item, mark)).not.toContain(suffix);
+    expect(getEligibleMarkTargets(item, mark, ctx)).not.toContain(suffix);
+  });
+
+  it('uses tier availability for upgrading marks and always excludes crafted affixes', () => {
+    const item = { ...makeRare(), itemLevel: 35 };
+    const mark = ctx.meta.marks!.find((m) => m.kind === 'upgrading_forgemark' && m.targetGroup === 'weapon')!;
+    const low = item.prefixes[0]!;
+    const top = item.suffixes[0]!;
+    const mods = [makeMod('prefix', 'item', 'P'), { ...makeMod('higher', 'item', 'P'), g: low.group, lv: 20 },
+      makeMod('suffix', 'item')];
+    const testCtx = { ...ctx, mods, modById: new Map(mods.map((m) => [m.id, m])) };
+    expect(getEligibleMarkTargets(item, mark)).toEqual([low, top]);
+    expect(getEligibleMarkTargets(item, mark, testCtx)).toEqual([low]);
+    low.isCrafted = true;
+    expect(getEligibleMarkTargets(item, mark)).toEqual([top]);
+    expect(getEligibleMarkTargets(item, mark, testCtx)).toEqual([]);
   });
 
   it('offers only structurally eligible mark targets and handles optional metadata safely', () => {

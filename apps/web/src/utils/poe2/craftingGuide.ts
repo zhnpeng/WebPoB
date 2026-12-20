@@ -12,6 +12,7 @@ import type {
 } from '@webpob/data';
 import { evaluateModSpawnTag, lookupBaseNameZh, lookupBaseNameZhTw, modBelongsToPool } from '@webpob/data';
 import {
+  getEligibleMarkTargets,
   listAvailableGoalGroups,
   type AvailableGoalGroupOption,
   validateCraftAction,
@@ -594,9 +595,7 @@ export function buildMaterialInspectorDetail(
   if (ref.kind === 'mark') {
     const mark = (ctx.meta.marks ?? []).find((m) => m.id === ref.id);
     if (!mark) return null;
-    const target = ref.targetUid ?? getEligibleMarkTargets(state, mark).find((aff) =>
-      validateCraftAction(state, { kind: 'mark', id: mark.id, targetUid: aff.uid }, activeOmenIds, ctx).valid,
-    )?.uid;
+    const target = ref.targetUid ?? getEligibleMarkTargets(state, mark, ctx)[0]?.uid;
     const check = target ? validateCraftAction(state, { kind: 'mark', id: mark.id, targetUid: target }, activeOmenIds, ctx) : null;
     const guide = getCraftingSystemGuide(mark.kind, locale);
     return {
@@ -911,24 +910,28 @@ export function getApplicableCatalysts(itemClass: string, catalysts: readonly Cr
     : (itemClass === 'Ring' || itemClass === 'Amulet') && (cat.targetCategory ?? 'jewellery') === 'jewellery');
 }
 
-/** Structural eligibility for the target picker; engine validation remains authoritative for actions. */
-export function getEligibleMarkTargets(state: CraftingItemState, mark: CraftMarkDef): CraftedAffixInstance[] {
-  if (state.destroyed || state.corrupted || state.sanctified || (state.rarity !== 'MAGIC' && state.rarity !== 'RARE') || state.pendingDesecration || state.pendingDesecrations?.length) return [];
-  const maxItemLevel = mark.maxItemLevel ?? (mark.kind === 'upgrading_forgemark' ? 35 : Infinity);
-  if (state.itemLevel < mark.minLevel || state.itemLevel > maxItemLevel) return [];
-  const allAffixes = [...state.prefixes, ...state.suffixes];
-  if (allAffixes.some((aff) => aff.isFractured)) return [];
-  if (mark.kind === 'bloodmark' && allAffixes.some((aff) => aff.forgemark?.kind === 'bloodmark')) return [];
-  const cls = state.itemClass;
-  const matches = mark.targetGroup === 'jewel' ? cls === 'Jewel'
-    : mark.targetGroup === 'jewellery' ? (cls === 'Ring' || cls === 'Amulet')
-      : mark.targetGroup === 'amulet_belt' ? (cls === 'Amulet' || cls === 'Belt')
-        : mark.targetGroup === 'armour' ? (['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Shield', 'Buckler', 'Focus'].includes(cls) || (mark.kind !== 'bloodmark' && cls === 'Belt'))
-          : ['Wand', 'Sceptre', 'Staff', 'Warstaff', 'Quarterstaff', 'Trap', 'Bow', 'Crossbow', 'Spear', 'One Hand Mace', 'Two Hand Mace', 'One Hand Sword', 'Two Hand Sword', 'One Hand Axe', 'Two Hand Axe', 'Dagger', 'Claw', 'Flail', 'Talisman', 'Quiver'].includes(cls);
-  if (!matches) return [];
-  return allAffixes.filter((aff) =>
-    !aff.isFractured && !aff.forgemark && !aff.isBloodforged && aff.pool !== 'bloodforged' &&
-    (!mark.sideRestriction || aff.side === mark.sideRestriction) && (mark.kind !== 'bloodmark' || aff.side === 'S'));
+export { getEligibleMarkTargets };
+
+export function getRoutePlannerEditableMaterials(
+  baseClass: string,
+  ctx: CraftDataContext,
+  keyMaterials: ReadonlyArray<{ id: string; zh: string; en: string; zhTw: string }>,
+) {
+  const materials = [
+    ...keyMaterials,
+    { id: 'alloy:default', zh: '维里西姆合金（均价）', en: 'Verisium Alloy (avg)', zhTw: '維里西姆合金（均價）' },
+    ...(ctx.meta.marks ?? []),
+    ...ctx.meta.omens,
+    ...ctx.meta.bones,
+    ...ctx.meta.fluxes,
+    ...getApplicableCatalysts(baseClass, ctx.meta.catalysts),
+  ];
+  const seen = new Set<string>();
+  return materials.filter(({ id }) => {
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
 }
 
 /** One catalog lookup for workbench consumption, route steps, and the shopping list. */
