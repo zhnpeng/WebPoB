@@ -140,6 +140,54 @@ describe('@webpob/craft/solver — Compressed-State MDP Crafting Route Solver (P
       materialsPerAttempt: { __white_base__: 1 },
     });
 
+    // Round 8 P2 regressions:
+    // 1. Pre-fractured route honors `materials.__fractured_base__` override consistently in cost, list & subtitles,
+    //    and off-graph advice names the required fractured target instead of telling players to reset to Normal.
+    const overrideFracPrices = {
+      ...DEFAULT_CRAFT_PRICES,
+      whiteBaseCost: 5,
+      fracturedBaseCost: 37,
+      materials: { ...DEFAULT_CRAFT_PRICES.materials, __fractured_base__: 47 },
+    };
+    const overrideFracRoute = solveCraftingRoutes(goal, ctx, overrideFracPrices).routes.find((r) => r.strategyId === 'pre_fractured')!;
+    const overrideFracSum = overrideFracRoute.shoppingList.reduce((sum, m) => sum + m.totalCostEx, 0);
+    expect(overrideFracSum / overrideFracRoute.expectedCostEx).toBeCloseTo(1, 3);
+    expect(overrideFracRoute.subtitleEn).toContain('(47 Ex)');
+    expect(overrideFracRoute.subtitleZh).toContain('47 Ex');
+    expect(overrideFracRoute.subtitleZhTw).toContain('47 Ex');
+    const fracOffGraphAdvice = adviseLiveNextStep(offGraphAmu, overrideFracRoute, goal, ctx);
+    expect(fracOffGraphAdvice.recommendedSpec).toMatchObject({
+      kind: 'reset_base',
+      attemptCostEx: 47,
+      materialsPerAttempt: { __fractured_base__: 1 },
+    });
+    expect(fracOffGraphAdvice.recommendedSpec?.labelEn).not.toContain('Normal');
+    expect(fracOffGraphAdvice.recommendedSpec?.labelEn).toContain('Chaos Resistance');
+    expect(fracOffGraphAdvice.headlineZh).toContain('混沌抗性');
+    expect(fracOffGraphAdvice.headlineZhTw).toContain('混沌抗性');
+
+    // 2. Missed bench reveal reset uses actual whiteBaseCost (not hardcoded 0 Ex)
+    const markGoal = {
+      baseName: 'Crimson Amulet',
+      itemLevel: 82,
+      targets: [
+        { side: 'P' as const, group: 'IncreasedLife', maxTierRank: 1 },
+        { side: 'P' as const, group: 'BaseSpirit', maxTierRank: 1 },
+      ],
+    };
+    const markPrices = {
+      ...DEFAULT_CRAFT_PRICES,
+      whiteBaseCost: 5,
+      materials: { ...DEFAULT_CRAFT_PRICES.materials, ConquerorsReforgeJewelleryHigh: 10 },
+    };
+    const markOpt = solveCraftingRoutes(markGoal, ctx, markPrices).routes.find((r) => r.strategyId === 'optimal_mdp')!;
+    const markMissAdvice = adviseLiveNextStep(offGraphAmu, markOpt, markGoal, ctx);
+    expect(markMissAdvice.recommendedSpec).toMatchObject({
+      kind: 'reset_base',
+      attemptCostEx: 5,
+      materialsPerAttempt: { __white_base__: 1 },
+    });
+
     // Simulate a live workbench item that already hit T1 Life + T1 Cold Resistance:
     // Live Next-Step Advisor should immediately recommend 100% deterministic `VoidFlux`!
     const amulet = createBlankCraftingItem('Crimson Amulet', ctx, {

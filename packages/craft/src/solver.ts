@@ -4072,18 +4072,19 @@ export function solveCraftingRoutes(
         });
       }
 
+      const fracBaseCost = getMaterialPriceEx('__fractured_base__', prices, ctx);
       const fracRoute = buildRouteFromSolved(
         'pre_fractured',
         fracSolved,
-        prices.fracturedBaseCost,
+        fracBaseCost,
         '__fractured_base__',
         {
           titleEn: `Pre-Fractured Base Route (Lock "${hardest.labelEn}")`,
           titleZh: `市集单分裂底材路线（预锁最难词缀）`,
           titleZhTw: `市集單分裂基底路線（預鎖最難詞綴）`,
-          subtitleEn: `Starts from a bought base with fractured ${hardest.labelEn} (${prices.fracturedBaseCost} Ex)`,
-          subtitleZh: `直接购入锁死「${hardest.labelZh}」的分裂底材（按 ${prices.fracturedBaseCost} Ex 计价），大幅降低脸黑方差`,
-          subtitleZhTw: `直接購入鎖死「${hardest.labelZhTw}」的分裂基底（按 ${prices.fracturedBaseCost} Ex 計價），大幅降低臉黑變異`,
+          subtitleEn: `Starts from a bought base with fractured ${hardest.labelEn} (${fracBaseCost} Ex)`,
+          subtitleZh: `直接购入锁死「${hardest.labelZh}」的分裂底材（按 ${fracBaseCost} Ex 计价），大幅降低脸黑方差`,
+          subtitleZhTw: `直接購入鎖死「${hardest.labelZhTw}」的分裂基底（按 ${fracBaseCost} Ex 計價），大幅降低臉黑變異`,
           fracturedTargetIndex: hardest.index,
           fracturedBreakEvenEx: breakEven,
           extraInsights: fracInsights,
@@ -4548,7 +4549,10 @@ export function adviseLiveNextStep(
       goalCompleted: false, matchedTargetIndices, missingTargetIndices,
       expectedRemainingCostEx: route.expectedCostEx, stepProgressProb: 1,
       recommendedSpec: {
-        kind: 'reset_base', omenIds: [], attemptCostEx: 0, materialsPerAttempt: { __white_base__: 1 },
+        kind: 'reset_base',
+        omenIds: [],
+        attemptCostEx: getMaterialPriceEx('__white_base__', prices, _ctx),
+        materialsPerAttempt: { __white_base__: 1 },
         labelEn: 'Restart after a missed bench reveal', labelZh: '重铸台未全中，换新底材重来', labelZhTw: '重鑄台未全中，換新基底重來',
       },
       headlineEn: 'Restart the bounded mark route', headlineZh: '重启铭刻路线', headlineZhTw: '重啟銘刻路線',
@@ -4908,7 +4912,11 @@ export function adviseLiveNextStep(
   }
 
   if (!spec) {
-    const resetMatId = route.policy.fracturedTargetIdx >= 0 ? '__fractured_base__' : '__white_base__';
+    const fracMeta =
+      route.policy.fracturedTargetIdx >= 0
+        ? route.policy.targetMeta[route.policy.fracturedTargetIdx]
+        : undefined;
+    const resetMatId = fracMeta ? '__fractured_base__' : '__white_base__';
     return {
       goalCompleted: false,
       matchedTargetIndices,
@@ -4920,13 +4928,25 @@ export function adviseLiveNextStep(
         omenIds: [],
         attemptCostEx: getMaterialPriceEx(resetMatId, prices, _ctx),
         materialsPerAttempt: { [resetMatId]: 1 },
-        labelEn: 'Reset Base to Normal to start route',
-        labelZh: '点击顶部【重置白装】从路线第 1 步开始跟练',
-        labelZhTw: '點擊頂部【重置白裝】從路線第 1 步開始跟練',
+        labelEn: fracMeta
+          ? `Use a base with fractured "${fracMeta.labelEn}" to start route`
+          : 'Reset Base to Normal to start route',
+        labelZh: fracMeta
+          ? `换用带分裂锁「${fracMeta.labelZh}」的底材开始跟练`
+          : '点击顶部【重置白装】从路线第 1 步开始跟练',
+        labelZhTw: fracMeta
+          ? `換用帶分裂鎖「${fracMeta.labelZhTw}」的基底開始跟練`
+          : '點擊頂部【重置白裝】從路線第 1 步開始跟練',
       },
-      headlineEn: 'Reset item to a clean Normal base to begin this route',
-      headlineZh: '当前盘面不在该路线状态图中（例如缺少预分裂词缀），建议重置底材重新起手',
-      headlineZhTw: '目前盤面不在該路線狀態圖中（例如缺少預分裂詞綴），建議重置基底重新起手',
+      headlineEn: fracMeta
+        ? `Start from a base with fractured "${fracMeta.labelEn}" to follow this route`
+        : 'Reset item to a clean Normal base to begin this route',
+      headlineZh: fracMeta
+        ? `当前底材缺少此路线要求的预分裂词缀「${fracMeta.labelZh}」，请换用对应分裂底材起手`
+        : '当前盘面不在该路线状态图中，建议重置白装底材重新起手',
+      headlineZhTw: fracMeta
+        ? `目前基底缺少此路線要求的預分裂詞綴「${fracMeta.labelZhTw}」，請換用對應分裂基底起手`
+        : '目前盤面不在該路線狀態圖中，建議重置普通基底重新起手',
       detailEn: `Matched ${matchedTargetIndices.length}/${targets.length} targets.`,
       detailZh: `当前已命中 ${matchedTargetIndices.length}/${targets.length} 条目标词缀。`,
       detailZhTw: `目前已命中 ${matchedTargetIndices.length}/${targets.length} 條目標詞綴。`,
