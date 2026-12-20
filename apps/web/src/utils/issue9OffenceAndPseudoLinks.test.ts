@@ -237,7 +237,7 @@ describe('Issue #9 Offence Telemetry, Gloves Pseudo-Links, Projectiles & Enemy D
     expect(localizeBreakdownSource('Ascendancy: Deadeye', 'zh-TW')).toBe('昇華: Deadeye');
     expect(localizeBreakdownSource('Class: Ranger', 'zh-CN')).toBe('职业: Ranger');
     expect(localizeBreakdownSource('Config: Shock', 'zh-CN')).toBe('配置: 感电');
-    expect(localizeBreakdownSource('Pantheon: Soul of Solaris', 'zh-CN')).toBe('万神殿: Soul of Solaris');
+    expect(localizeBreakdownSource('Pantheon: Soul of Solaris', 'zh-CN')).toBe('万神殿: 日耀女神之魂');
     expect(localizeBreakdownSource('Tree: [Critical|暴击几率] Mastery [Physical]', 'zh-CN')).toBe(
       '天赋: 暴击几率 Mastery [物理]',
     );

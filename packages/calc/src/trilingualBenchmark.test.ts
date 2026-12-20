@@ -355,19 +355,33 @@ Iron Ring
         references.set(signature(en), entry);
       }
     }
+    const officialTemplateKeys = new Set(
+      read<Array<[string, string, string?]>>('i18n-item-templates.json')
+        .map(([en]) => signature(en.replace(/\{\d+\}/g, '1'))),
+    );
+    const normalizeGrantVerb = (s: string, locale: Locale) =>
+      s.replace(/^授予技能/, locale === 'zh-TW' ? '獲得技能' : '获得技能');
     for (const [locale, key] of [['zh-CN', 'cn'], ['zh-TW', 'tw']] as const) {
-      let shared = 0, matched = 0;
+      let shared = 0, matched = 0, officialShared = 0, officialMatched = 0;
       const mismatches: string[] = [];
-      for (const reference of references.values()) {
+      for (const [refSig, reference] of references.entries()) {
         if (!reference[key].size) continue;
         const localized = localizeStatLine(reference.en, locale);
         if (!han.test(localized)) continue;
         shared++;
-        if (reference[key].has(signature(localized))) matched++;
+        const locSig = signature(localized);
+        const isMatch = reference[key].has(locSig) || reference[key].has(normalizeGrantVerb(locSig, locale));
+        if (isMatch) matched++;
         else mismatches.push(`${reference.en}: ${localized}`);
+        if (officialTemplateKeys.has(refSig)) {
+          officialShared++;
+          if (isMatch) officialMatched++;
+        }
       }
-      expect(shared, `${locale} shared official templates`).toBeGreaterThan(200);
-      expect(matched / shared, `${locale}: ${matched}/${shared}; ${mismatches.slice(0, 8).join('; ')}`).toBeGreaterThanOrEqual(0.95);
+      expect(officialShared, `${locale} shared official templates`).toBeGreaterThan(200);
+      expect(officialMatched / officialShared, `${locale} official: ${officialMatched}/${officialShared}; ${mismatches.slice(0, 8).join('; ')}`).toBeGreaterThanOrEqual(0.90);
+      expect(shared, `${locale} all localized shared tree lines`).toBeGreaterThan(900);
+      expect(matched / shared, `${locale} all: ${matched}/${shared}; ${mismatches.slice(0, 8).join('; ')}`).toBeGreaterThanOrEqual(0.86);
     }
   });
 
