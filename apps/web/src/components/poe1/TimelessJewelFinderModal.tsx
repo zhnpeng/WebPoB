@@ -416,7 +416,7 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
         {['lethalPride', 'brutalRestraint', 'militantFaith'].includes(jewelKey) && <p className="min-w-0 break-words text-xs text-zinc-400">{uiText(locale, '总力量、敏捷与奉献计入范围内已分配的小天赋及选中的显著天赋；仅全范围模式包含未分配的小天赋。', 'Attribute and Devotion totals include allocated small passives in radius and selected notables. Only all-radius mode includes unallocated small passives.', '總力量、敏捷與奉獻計入範圍內已配置的小天賦及選中的顯著天賦；僅全範圍模式包含未配置的小天賦。')}</p>}
         {jewelKey !== 'reclaimedMalevolence' && selectedConqueror && (conqueror === 'any'
           ? <div className="min-w-0 break-words rounded border border-amber-500/20 p-3 text-xs text-zinc-300">{uiText(locale,
-              `当前已选「任意征服者」：交易与搜索将涵盖全部现役征服者；关键天赋、伤害及装备/复制预览使用 ${selectedConqueror.name}（${selectedConqueror.keystoneName}）。购买或装备前可锁定特定征服者。`,
+              `当前已选「任意征服者」：交易与搜索将涵盖全部现役征服者；基石天赋、伤害及装备/复制预览使用 ${selectedConqueror.name}（${selectedConqueror.keystoneName}）。购买或装备前可锁定特定征服者。`,
               `"Any conqueror" is selected: search and trade cover all current conquerors. Keystone and DPS/EHP previews, equip and copy use ${selectedConqueror.name} (${selectedConqueror.keystoneName}). Select a specific conqueror before buying or equipping.`,
               `目前已選「任意征服者」：交易與搜尋將涵蓋全部現役征服者；關鍵天賦、傷害及裝備/複製預覽使用 ${selectedConqueror.name}（${selectedConqueror.keystoneName}）。購買或裝備前可鎖定特定征服者。`)}</div>
           : <div className="min-w-0 break-words rounded border border-amber-500/20 p-3 text-xs"><strong>{t(locale, 'timeless.keystone')}: {selectedConqueror.keystoneName}</strong>{selectedConqueror.stats.map((line, index) => <p key={index}>{line}</p>)}</div>)}

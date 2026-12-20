@@ -391,6 +391,27 @@ it("maintains single-source parity with runtime getConquerorKeystoneSpec for all
   }
 });
 
+it.each([
+  ['Strength of Blood', '血之力量', '血之力量'],
+  ['Tempered by War', '战火淬炼', '戰火淬煉'],
+  ['Chainbreaker', '破链者', '破鏈者'],
+  ['Second Sight', '第二视界', '第二視界'],
+  ['Transcendence', '超脱', '超脫'],
+  ['Power of Purpose', '信念之力', '信念之力'],
+  ['Supreme Decadence', '极致奢靡', '極致奢靡'],
+  ['Supreme Grandstanding', '极致炫耀', '極致炫耀'],
+  ['Supreme Ostentation', '极致浮夸', '極致浮誇'],
+  ['Black Scythe Training', '黑镰的训练', '黑鐮的訓練'],
+  ['Celestial Mathematics', '星界算术', '星界算術'],
+  ['The Unbreaking Circle', '不破之环', '不破之環'],
+  ['Overwhelming Hate', '压倒性仇恨', '壓倒性仇恨'],
+  ['Weighted Exchange', '权重交换', '權重交換'],
+] as const)('uses canonical conqueror keystone labels for %s', (en, zh, zhTw) => {
+  const resolved = resolvePoe1TimelessPassiveNameZh(en);
+  expect(resolved).toBe(zh);
+  expect(toTraditionalZh(resolved!)).toBe(zhTw);
+});
+
 it('resolves replacement names from the tree and conqueror catalog before text fallback', () => {
   const index = new Map([['strength of blood', '版本天赋']]);
   expect(resolvePoe1TimelessPassiveNameZh('Strength of Blood', index)).toBe('版本天赋');

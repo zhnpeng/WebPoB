@@ -797,7 +797,7 @@ export function GemSearchPicker({
             <div data-testid="gem-picker-class-bar" className="flex flex-wrap items-center gap-1 min-w-0 max-w-full">
               {classOptions.map((opt) => {
                 const isCurrentClass = opt.id !== 'all' && opt.id === build.classId;
-                const currentClassTitle = uiText(locale, '当前构筑职业', 'Current build class', '目前構築職業');
+                const currentClassTitle = uiText(locale, '当前构筑职业', 'Current build class', '目前流派職業');
                 return (
                   <button
                     key={opt.id}
@@ -2132,7 +2132,7 @@ export function SkillsTab() {
                               )}
                             </div>
                             {statLines.length > 0 && (
-                              <div className="text-[11px] text-zinc-400 truncate">
+                              <div className="text-[11px] text-zinc-400 break-words">
                                 {statLines.join(' · ')}
                               </div>
                             )}

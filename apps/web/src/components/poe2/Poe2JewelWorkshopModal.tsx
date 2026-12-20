@@ -447,7 +447,7 @@ type Conqueror = { jewel: string; conqueror: string; name: string; stats: string
 const conquerorZh: Record<string, string> = { Vorana: '沃拉娜', Medved: '梅德伟德', Olroth: '奥尔罗斯', Amanamu: '阿曼纳姆', Kulemak: '库勒马克', Kurgal: '库尔加尔', Tecrod: '特克罗德', Ulaman: '乌拉曼' };
 export const POE2_WORKSHOP_KEYSTONE_NAMES: Record<string, { zh: string; zhTw: string }> = {
   kalguur_keystone_1: { zh: '黑镰的训练', zhTw: toTraditionalZh('黑镰训练') },
-  kalguur_keystone_2: { zh: '循证的训诫', zhTw: toTraditionalZh('循环教诲') },
+  kalguur_keystone_2: { zh: '循证的训诫', zhTw: '循環教義' },
   kalguur_keystone_3: { zh: '骑士信条', zhTw: '騎士信條' },
   abyss_keystone_1: { zh: '血肉牺牲', zhTw: '血肉獻祭' },
   abyss_keystone_2: { zh: '忠诚牺牲', zhTw: '忠誠獻祭' },

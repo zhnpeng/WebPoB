@@ -9,6 +9,7 @@ import {
   formatSupportStatusBadge,
   formatSupportStatusTooltip,
 } from '../utils/skillSupportCompatibility';
+import { formatSkillGroupLabel } from '../utils/buildDisplayLabels';
 import { resolveGemArchetypeBadge } from '../utils/gemSearch';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { GemIcon } from './GemIcon';
@@ -171,7 +172,7 @@ export function GemEngravingPanel({ build, gemsCatalog, locale, query, onQueryCh
                 <select data-testid={ids.targetGroupSelect} value={targetGroupId} className="block mt-1 w-full min-w-0 max-w-full rounded border border-zinc-600 bg-[#111725] px-2 py-2 text-xs text-zinc-200" onChange={event => updateSelection({ targetGroupId: event.target.value })}>
                   <option value={GEM_ENGRAVING_NEW_GROUP_ID}>{uiText(locale, '+ 新建独立技能组', '+ New independent skill group', '+ 新建獨立技能組')}</option>
                   {build.skills.map((group, i) => {
-                    const baseLabel = group.label || uiText(locale, `技能组 ${i + 1}`, `Skill Group ${i + 1}`, `技能組 ${i + 1}`);
+                    const baseLabel = formatSkillGroupLabel(group.label, i + 1, locale);
                     const status = groupSupportStatusById?.get(group.id);
                     const badge = status ? formatSupportStatusBadge(status, locale, 'picker') : null;
                     return <option key={group.id} value={group.id}>{badge ? `${baseLabel} (${badge})` : baseLabel}</option>;

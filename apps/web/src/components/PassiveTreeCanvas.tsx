@@ -70,6 +70,7 @@ import {
 import {
   findShortestPathToNode,
   getAllClusterNotables,
+  type ClusterNotableDef,
   getAscendancyStartNodeId,
   getBloodlineById,
   getClassesForGame,
@@ -284,6 +285,36 @@ export function formatPassiveEffectStats(
       ? fallbackClusterStat(text, locale)
       : text;
   });
+}
+
+// Older cluster catalogs omit these names even when the corresponding stats exist.
+const clusterNameFallbacks: Record<string, [string, string]> = {
+  'Disciple of Kitava': ['奇塔弗门徒', '奇塔弗之律'],
+  Kineticism: ['万物皆动', '動力學'],
+  'Lone Messenger': ['独行使者', '孤獨信使'],
+  "Nature's Patience": ['造化自然', '自然之耐'],
+  Pitfighter: ['深渊斗士', '地獄鬥士'],
+  'Secrets of Suffering': ['苦难秘辛', '磨難秘辛'],
+  "Veteran's Awareness": ['百战老兵', '老鳥意識'],
+};
+
+function clusterLabel(en: string, zh: string | undefined, zhTw: string | undefined, locale: Locale): string {
+  const fallback = clusterNameFallbacks[en];
+  return localizeText({ en, zh: zh || fallback?.[0] || en, zhTw: zhTw || fallback?.[1] }, locale);
+}
+
+export function formatClusterNotable(n: ClusterNotableDef, locale: Locale) {
+  const label = clusterLabel(n.en, n.zh, n.zhTw, locale);
+  const stats = formatPassiveEffectStats({ stats: n.st, statsZh: n.sz, statsZhTw: n.szTw }, locale, 'poe1');
+  const searchText = [label, ...stats, n.en, n.zh, n.zhTw, ...n.st, ...(n.sz ?? []), ...(n.szTw ?? [])].join(' ').toLowerCase();
+  return { en: n.en, label, stats, searchText };
+}
+
+export function formatTimelessNodeTitle(name: PassiveNode['name'], ann: TimelessNodeAnnotation, locale: Locale): string {
+  if (ann.mode === 'add') return localizeText(name, locale);
+  if (locale === 'en') return ann.newNameEn || name.en;
+  if (ann.newNameZh) return locale === 'zh-TW' ? toTraditionalZh(ann.newNameZh) : ann.newNameZh;
+  return localizeText(name, locale);
 }
 
 /** Display-only lines shared by the desktop tooltip and mobile inspector. */
@@ -1006,7 +1037,7 @@ export function PassiveTreeCanvas() {
             locale,
             '基石与珠宝插槽仅限通用天赋点分配',
             'Keystones & Jewel Sockets require Shared points',
-            '基石與珠寶插槽僅限共用天賦點配置',
+            '關鍵天賦與珠寶插槽僅限共用天賦點配置',
           )}
         </div>
       );
@@ -2089,19 +2120,12 @@ export function PassiveTreeCanvas() {
     };
   }, [build.game, build.classId, build.ascendancyId, locale]);
 
-  const clusterNotableLabelByEn = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const notable of getAllClusterNotables()) {
-      const label =
-        locale === 'zh-TW' && (notable.zhTw || notable.zh)
-          ? notable.zhTw || toTraditionalZh(notable.zh!)
-          : locale === 'zh-CN' && notable.zh
-            ? notable.zh
-            : notable.en;
-      map.set(notable.en, label);
-    }
-    return map;
-  }, [locale]);
+  const clusterPickerOpen = jewelModalNodeId !== null && jewelModalTab === 'cluster' && build.game === 'poe1';
+  const clusterNotables = useMemo(() => {
+    if (!clusterPickerOpen) return [];
+    return getAllClusterNotables().map(n => formatClusterNotable(n, locale));
+  }, [clusterPickerOpen, locale, treeRevision]);
+  const clusterQuery = clusterNotableSearch.trim().toLowerCase();
 
   const exportTreePng = useCallback(() => {
     const srcCanvas = canvasRef.current;
@@ -2957,9 +2981,7 @@ export function PassiveTreeCanvas() {
         );
         const labelRadius = spritePlan?.frame ? r * spritePlan.frameDiameterScale : r;
         pendingLabels.push({
-          text: timelessAnn?.mode === 'replace'
-            ? formatTimelessNewName(timelessAnn) ?? localizeText(node.name, locale)
-            : localizeText(node.name, locale),
+          text: timelessAnn ? formatTimelessNodeTitle(node.name, timelessAnn, locale) : localizeText(node.name, locale),
           x: node.x,
           y: node.y + labelRadius + 4 * invZoom,
           font: `${node.kind === 'keystone' || node.kind === 'start' ? '700' : '600'} ${fontPx}px sans-serif`,
@@ -3133,12 +3155,7 @@ export function PassiveTreeCanvas() {
           ctx.textAlign = 'center';
           ctx.textBaseline = 'top';
           ctx.fillStyle = cn.allocated || isClusterHovered ? '#fde68a' : '#9ca7c2';
-          const label =
-            locale === 'zh-TW' && cn.nameZh
-              ? toTraditionalZh(cn.nameZh)
-              : locale === 'zh-CN' && cn.nameZh
-                ? cn.nameZh
-                : cn.name;
+          const label = clusterLabel(cn.name, cn.nameZh, cn.nameZhTw, locale);
           ctx.fillText(label, cn.x, cn.y + cr + 4 * invZoom);
         }
       }
@@ -3659,7 +3676,11 @@ export function PassiveTreeCanvas() {
     const cluster = clusterNodeById.get(nodeId);
     return cluster ? {
       id: cluster.id, kind: cluster.kind,
-      name: { en: cluster.name, zh: cluster.nameZh ?? cluster.name, zhTw: cluster.nameZhTw },
+      name: {
+        en: cluster.name,
+        zh: clusterLabel(cluster.name, cluster.nameZh, cluster.nameZhTw, 'zh-CN'),
+        zhTw: clusterLabel(cluster.name, cluster.nameZh, cluster.nameZhTw, 'zh-TW'),
+      },
       stats: cluster.stats, statsZh: cluster.statsZh,
       statsZhTw: cluster.statsZhTw,
       x: cluster.x, y: cluster.y, adjacent: [],
@@ -3693,27 +3714,7 @@ export function PassiveTreeCanvas() {
     return ann.jewelName;
   };
 
-  const formatTimelessNewName = (ann: TimelessNodeAnnotation): string | undefined => {
-    if (locale === 'zh-TW') {
-      if (ann.newNameZh) return toTraditionalZh(ann.newNameZh);
-      return ann.newNameEn ? `永恆替換天賦（${ann.newNameEn}）` : undefined;
-    }
-    if (locale === 'zh-CN') {
-      if (ann.newNameZh) return ann.newNameZh;
-      return ann.newNameEn ? `永恒替换天赋（${ann.newNameEn}）` : undefined;
-    }
-    return ann.newNameEn;
-  };
-
-  const formatTimelessStats = (ann: TimelessNodeAnnotation): string[] => {
-    if (locale === 'zh-TW' && ann.statsZh && ann.statsZh.length > 0) {
-      return ann.statsZh.map((s) => toTraditionalZh(s));
-    }
-    if (locale === 'zh-CN' && ann.statsZh && ann.statsZh.length > 0) {
-      return ann.statsZh;
-    }
-    return ann.stats.map((s) => localizeStatLine(s, locale, build.game));
-  };
+  const formatTimelessStats = (ann: TimelessNodeAnnotation) => formatPassiveEffectStats(ann, locale, build.game);
 
   const getDisplayStats = (node: PassiveNode): string[] => {
     const choice = effectiveAttributeChoice(node);
@@ -3734,7 +3735,7 @@ export function PassiveTreeCanvas() {
         ? getSelectedPassiveVariantEffect(node, build.tree.masteryEffects?.[node.id])
         : undefined;
     const title = isTimelessReplace
-      ? (formatTimelessNewName(timelessAnn) ?? localizeText(node.name, locale))
+      ? formatTimelessNodeTitle(node.name, timelessAnn, locale)
       : override
         ? overrideLabel(override, locale)
         : selectedVariant
@@ -4310,7 +4311,7 @@ export function PassiveTreeCanvas() {
             }}
             aria-label={uiText(locale, '热力图', 'Power', '熱力圖')}
             title={
-              uiText(locale, '后台 Web Worker 计算高收益大点热力图（橙=DPS / 蓝=EHP）', 'Background Web Worker Node Power Heatmap (Orange=DPS / Blue=EHP)')
+              uiText(locale, '后台 Web Worker 计算高收益大点热力图（橙=DPS / 蓝=EHP）', 'Background Web Worker Node Power Heatmap (Orange=DPS / Blue=EHP)', '背景 Web Worker 計算高收益核心天賦熱力圖（橙=DPS / 藍=EHP）')
             }
             className={`flex h-[30px] min-w-[30px] justify-center items-center gap-1 px-1.5 2xl:px-2 rounded border text-xs cursor-pointer transition whitespace-nowrap shrink-0 ${
               heatmapEnabled
@@ -5022,7 +5023,7 @@ export function PassiveTreeCanvas() {
                       : 'bg-[#121623] border-[#262d40] text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
-                  {uiText(locale, '永恒珠宝 (军团基石)', 'Timeless Jewels', '永恆珠寶 (軍團基石)')}
+                  {uiText(locale, '永恒珠宝 (军团基石)', 'Timeless Jewels', '永恆珠寶 (軍團關鍵天賦)')}
                 </button>
                 <button
                   type="button"
@@ -5089,7 +5090,7 @@ export function PassiveTreeCanvas() {
               <div className="space-y-2 text-xs">
                 <button type="button" data-testid="jewel-modal-open-timeless-btn" onClick={() => { setFinderSocket(jewelModalNodeId); setJewelModalNodeId(null); }} className="max-w-full rounded border border-amber-500/40 px-3 py-2 text-amber-200">{t(locale, 'timeless.open')}</button>
                 <div className="text-[11px] text-zinc-400">
-                  {uiText(locale, '选择经典军团永恒珠宝与征服者核心基石（直接生效于当前计算）:', 'Choose an iconic Timeless Jewel & Conqueror Keystone (applies live to calculations):')}
+                  {uiText(locale, '选择经典军团永恒珠宝与征服者核心基石（直接生效于当前计算）:', 'Choose an iconic Timeless Jewel & Conqueror Keystone (applies live to calculations):', '選擇經典軍團永恆珠寶與征服者關鍵天賦（直接生效於當前計算）:')}
                 </div>
                 <div className="space-y-1.5 max-h-72 overflow-y-auto">
                   {[
@@ -5275,7 +5276,7 @@ export function PassiveTreeCanvas() {
                         key={name}
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[11px]"
                       >
-                        {clusterNotableLabelByEn.get(name) ?? name}
+                        {clusterNotables.find(n => n.en === name)?.label ?? name}
                         <button
                           type="button"
                           onClick={() =>
@@ -5305,14 +5306,8 @@ export function PassiveTreeCanvas() {
                     className="pob-input w-full rounded px-2.5 py-1.5 text-xs"
                   />
                   <div className="max-h-40 overflow-y-auto space-y-1">
-                    {getAllClusterNotables()
-                      .filter((n) => {
-                        const q = clusterNotableSearch.trim().toLowerCase();
-                        if (!q) return true;
-                        return `${n.en} ${n.zh ?? ''} ${n.zhTw ?? ''} ${n.st.join(' ')} ${(n.sz ?? []).join(' ')} ${(n.szTw ?? []).join(' ')}`
-                          .toLowerCase()
-                          .includes(q);
-                      })
+                    {clusterNotables
+                      .filter(n => n.searchText.includes(clusterQuery))
                       .slice(0, 30)
                       .map((n) => {
                         const picked = clusterSelectedNotables.includes(n.en);
@@ -5336,21 +5331,10 @@ export function PassiveTreeCanvas() {
                             }`}
                           >
                             <div className="font-semibold text-amber-200">
-                              {locale === 'zh-TW' && (n.zhTw || n.zh)
-                                ? n.zhTw || toTraditionalZh(n.zh!)
-                                : locale === 'zh-CN' && n.zh
-                                  ? n.zh
-                                  : n.en}
+                              {n.label}
                             </div>
-                            <div className="text-[10px] text-indigo-200/80 truncate">
-                              {(locale === 'zh-TW' && n.szTw
-                                ? n.szTw
-                                : locale === 'zh-TW' && n.sz
-                                  ? n.sz.map((s) => toTraditionalZh(s))
-                                  : locale === 'zh-CN' && n.sz
-                                    ? n.sz
-                                    : n.st
-                              ).join(' · ')}
+                            <div className="text-[10px] text-indigo-200/80 break-words">
+                              {n.stats.join(' · ')}
                             </div>
                           </button>
                         );
@@ -5617,11 +5601,7 @@ export function PassiveTreeCanvas() {
           <div className="flex items-center justify-between gap-2 border-b border-[#262d40] pb-1.5 mb-2">
             <div className="min-w-0">
               <div className="font-bold text-amber-200 text-sm truncate">
-                {locale === 'zh-TW'
-                  ? hoveredClusterNode.nameZhTw ?? toTraditionalZh(hoveredClusterNode.nameZh ?? hoveredClusterNode.name)
-                  : locale === 'zh-CN' && hoveredClusterNode.nameZh
-                    ? hoveredClusterNode.nameZh
-                    : hoveredClusterNode.name}
+                {clusterLabel(hoveredClusterNode.name, hoveredClusterNode.nameZh, hoveredClusterNode.nameZhTw, locale)}
               </div>
             </div>
             <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40 shrink-0">

@@ -3,7 +3,7 @@ import { KeywordFlag, ModFlag } from '@webpob/core';
 import { localizeStatLine, localizeText, toSimplifiedZh, toTraditionalZh, uiText } from '@webpob/i18n';
 import type { GemEngravingSubCategory } from './gemEngravingContract';
 import { gemMatchesClassFilter, getGemClassFilterOptions, searchGemsCatalog } from './gemSearch';
-import { getLocalizedGemStatLines, localizeGemTag } from './skillsDpsAndSpectre';
+import { getLocalizedGemStatLines, localizeGemStatLine, localizeGemTag } from './skillsDpsAndSpectre';
 
 export const cleanGemText = (text?: string, locale?: Locale): string => (text ?? '')
   .replace(/<[^>]+>\{([^{}]*)\}/g, '$1')
@@ -272,7 +272,7 @@ export function buildGemDetailViewModel(gem: GemDefinition, previewLevel: number
   }
   // Prefer exact-level lines. Never append the level-20 values to another preview.
   const localizedStats = lvStats?.stats?.length
-    ? lvStats.stats.map(line => cleanGemText(localizeStatLine(line, locale, gem.game), locale))
+    ? lvStats.stats.map(line => cleanGemText(localizeGemStatLine(line, locale, gem.game), locale))
     : getLocalizedGemStatLines(gem, locale).map(line => cleanGemText(line, locale));
   const safeStats = localizedStats.filter(line => line && safeLocalized(line, locale));
   // Keep only safely localized stat lines; if none translate, prefer exact-level

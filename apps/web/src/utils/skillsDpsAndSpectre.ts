@@ -1083,11 +1083,12 @@ export function localizeGemTag(tag: string, locale: Locale): string {
   if (locale === 'en') {
     switch (tag.toLowerCase()) {
       case 'active_blocking': return 'Active Blocking';
+      case 'grants_active_skill': return 'Grants Active Skill';
       case 'low_max_level': return 'Low maximum level';
       case 'random_element': return 'Random element';
       case 'golem': case 'blink': case 'blessing': case 'pact':
         return tag.charAt(0).toUpperCase() + tag.slice(1);
-      default: return tag;
+      default: return tag.includes('_') ? tag.split('_').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ') : tag;
     }
   }
   const pair = GEM_TAG_ZH_LABELS[tag.trim().toLowerCase()];
@@ -1097,19 +1098,47 @@ export function localizeGemTag(tag: string, locale: Locale): string {
 
 export const importedSpectreName = { en: 'Imported Spectre', zh: '已导入的灵体', zhTw: '已匯入的幽魂' };
 
-export function getLocalizedGemStatLines(gem: GemDefinition, locale: Locale, game: GameId = gem.game): string[] {
-  if (locale === 'en') {
-    return gem.stats.map((s) => localizeStatLine(s, 'en', game));
+// Some PoE 1 gems supply only the short, unprefixed mechanic in the catalog.
+export function localizeGemStatLine(line: string, locale: Locale, game: GameId): string {
+  const text = localizeStatLine(line, locale, game);
+  if (game !== 'poe1' || locale === 'en' || /[\u3400-\u9fff]/.test(text)) return text;
+  const tw = locale === 'zh-TW';
+  const chains = /^Chains \+(\d+) times?$/i.exec(text);
+  if (chains) return tw ? `連鎖 +${chains[1]} 次` : `连锁 +${chains[1]} 次`;
+  const repeats = /^Repeats (\d+) additional times?$/i.exec(text);
+  if (repeats) return tw ? `額外重複 ${repeats[1]} 次` : `额外重复 ${repeats[1]} 次`;
+  const repeatDamage = /^(\d+)% more Damage on (First|Second|Third) Repeat$/i.exec(text);
+  if (repeatDamage) {
+    const index = ['first', 'second', 'third'].indexOf(repeatDamage[2]!.toLowerCase()) + 1;
+    return tw ? `第 ${index} 次重複造成 ${repeatDamage[1]}% 更多傷害` : `第 ${index} 次重复时伤害总增 ${repeatDamage[1]}%`;
   }
-  const rawList =
-    locale === 'zh-TW' && gem.statsZhTw?.length
-      ? gem.statsZhTw
-      : gem.statsZh?.length
-        ? gem.statsZh
-        : gem.stats;
-  // Localized exports can omit trailing mechanics. Retain each omitted index,
-  // using the stat translator where available and English as a last resort.
-  return [...new Set([...rawList, ...gem.stats.slice(rawList.length)]
-    .map((s) => localizeStatLine(s, locale, game))
-    .filter(Boolean))];
+  const curse = /^Cursed enemies take (\d+)% increased Physical Damage$/i.exec(text);
+  if (curse) return tw ? `被詛咒的敵人承受的物理傷害增加 ${curse[1]}%` : `被诅咒的敌人受到的物理伤害提高 ${curse[1]}%`;
+  const damage = /^(\d+)% (more|less) (Maximum|Minimum|Minion) Damage$/.exec(text);
+  if (damage) {
+    const kind = damage[3] === 'Maximum' ? '最大' : damage[3] === 'Minimum' ? '最小' : tw ? '召喚物' : '召唤生物';
+    return tw ? `${damage[1]}% ${damage[2] === 'more' ? '更多' : '更少'}${kind}傷害` : `${kind}伤害${damage[2] === 'more' ? '总增' : '总降'} ${damage[1]}%`;
+  }
+  const disabled = /^Deal no (Fire|Cold|Lightning|Chaos) Damage$/.exec(text);
+  if (disabled) {
+    const kind = { Fire: '火焰', Cold: tw ? '冰冷' : '冰霜', Lightning: tw ? '閃電' : '闪电', Chaos: '混沌' }[disabled[1]!];
+    return tw ? `無法造成${kind}傷害` : `无法造成${kind}伤害`;
+  }
+  const projectiles = /^Fires (\d+) additional Projectiles?$/i.exec(text);
+  if (projectiles) return tw ? `額外發射 ${projectiles[1]} 個投射物` : `额外发射 ${projectiles[1]} 个投射物`;
+  if (text === 'Projectiles Fork') return '投射物分裂';
+  return text;
+}
+
+export function getLocalizedGemStatLines(gem: GemDefinition, locale: Locale, game: GameId = gem.game): string[] {
+  if (locale === 'en') return gem.stats.map(line => localizeStatLine(line, locale, game));
+  // Keep indices intact when a pack has holes or repeats the English source.
+  const lines = gem.stats.map((line, index) => {
+    const tw = locale === 'zh-TW' && gem.statsZhTw?.[index];
+    const cn = gem.statsZh?.[index];
+    if (tw && /[\u3400-\u9fff]/.test(tw)) return localizeStatLine(tw, locale, game);
+    if (cn && /[\u3400-\u9fff]/.test(cn)) return localizeStatLine(cn, locale, game);
+    return localizeGemStatLine(line, locale, game);
+  });
+  return [...new Set(lines.filter(Boolean))];
 }

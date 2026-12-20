@@ -211,7 +211,7 @@ describe('SkillsTab class filter UI', () => {
     props.locale = locale; open();
     expect(byId('gem-picker-input').props.placeholder).toBe(uiText(locale,
       '+ 选择主动技能（名称 / 职业 / 标签）...', '+ Select active skill gem (name / class / tag)...', '+ 選擇主動技能（名稱 / 職業 / 標籤）...'));
-    expect(byId('gem-picker-class-Sorceress').props.title).toContain(uiText(locale, '当前构筑职业', 'Current build class', '目前構築職業'));
+    expect(byId('gem-picker-class-Sorceress').props.title).toContain(uiText(locale, '当前构筑职业', 'Current build class', '目前流派職業'));
     expect(text(byId('gem-picker-archetype-badge'))).toBe(`T3 · ${uiText(locale, '长矛', 'Spear', '長矛')}`);
     expect(byId('gem-picker-archetype-badge').props.className).toContain('max-w-full');
     click('gem-picker-class-Ranger');

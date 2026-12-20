@@ -532,7 +532,7 @@ describe('PoE 2 1.0 class filters and localized skill details', () => {
 });
 
 it.each([
-  ['active_blocking', '主动格挡', '主動格擋'],
+  ['active_blocking', '主动格挡', '主動格擋', 'Active Blocking'],
   ['ammunition', '弹药', '彈藥'],
   ['bone', '骸骨', '骨'],
   ['command', '号令', '號令'],
@@ -540,7 +540,9 @@ it.each([
   ['detonator', '引爆', '引爆器'],
   ['dexterity', '敏捷', '敏捷'],
   ['fragment', '碎片', '碎片'],
-  ['grants_active_skill', '赋予技能', '賦予技能'],
+  ['grants_active_skill', '赋予技能', '賦予技能', 'Grants Active Skill'],
+  ['low_max_level', '等级上限较低', '等級上限較低', 'Low maximum level'],
+  ['random_element', '随机元素', '隨機元素', 'Random element'],
   ['hazard', '危害', '危險'],
   ['intelligence', '智慧', '智慧'],
   ['lineage', '血脉', '族裔'],
@@ -559,8 +561,8 @@ it.each([
   ['undead', '亡灵', '不死族'],
   ['wind', '疾风', '疾風'],
   ['wolf', '狼人', '狼人'],
-])('localizes gem tag %s with official CN/TW labels', (tag, cn, tw) => {
-  expect(localizeGemTag(tag!, 'en')).toBe(tag === 'active_blocking' ? 'Active Blocking' : tag);
+])('localizes gem tag %s with official CN/TW labels', (tag, cn, tw, en = tag) => {
+  expect(localizeGemTag(tag!, 'en')).toBe(en);
   expect(localizeGemTag(tag!, 'zh-CN')).toBe(cn);
   expect(localizeGemTag(tag!, 'zh-TW')).toBe(tw);
 });

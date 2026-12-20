@@ -643,7 +643,8 @@ export function resolvePoe1TimelessPassiveNameZh(
   treeNameIndex?: Map<string, string>,
 ): string | undefined {
   const trimmed = nameEn?.trim();
-  if (!trimmed) return undefined;
+  // Addition descriptors identify LUT rows, never replacement passive names.
+  if (!trimmed || /^(?:Notable \d+$|Add\s)/i.test(trimmed)) return undefined;
   if (HAS_CJK_RE.test(trimmed)) return trimmed;
   const key = trimmed.toLowerCase();
   const known = treeNameIndex?.get(key) ?? keystoneNamesZh.get(key) ?? POE1_TIMELESS_PASSIVE_NAME_ZH[key];
@@ -813,6 +814,13 @@ export function buildPoe1TimelessNodeAnnotations(
       }
 
       const hit = lutLookup?.lookupNode?.(parsed.jewelType, parsed.seed, node.id, socketNodeId) ?? null;
+
+      // These jewels normally replace the passive. Respect an explicit addition
+      // from the lookup without promoting its internal descriptor to a title.
+      if (hit?.mode === 'add' && (parsed.jewelType === 'Glorious Vanity' || parsed.jewelType === 'Elegant Hubris')) {
+        if (hit.stats.length) map.set(node.id, { ...baseMeta, mode: 'add', stats: [...hit.stats] });
+        continue;
+      }
 
       if (parsed.jewelType === 'Glorious Vanity') {
         if (hit && hit.stats.length > 0) {
