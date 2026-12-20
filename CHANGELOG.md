@@ -1,3 +1,7 @@
+## v0.9.52 - 2026-12-20
+
+- PoE 2 official in-game .build planner bidirectional export/import, fix Issue #43 Gas Cloud 0 DPS, fix Issue #42 2H Sword Slash / granted skill dedup / importer & sidebar 0-DPS switch, and support percent-encoded #pob= URL hashes
+
 ## v0.9.51 - 2026-12-19
 
 - Sync upstream PoB2 1871953..2e216b1: 1.0 passive tree & Weapon Masteries, Flicker Strike, 1.0 skills/supports/Corrupted Blood, 1.0 uniques/Wildwood Empowerments & 15% Light Stun
