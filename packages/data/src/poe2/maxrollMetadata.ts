@@ -68,6 +68,7 @@ function cleanDisplay(text: string): string {
   return text
     .replace(/<[a-z_]+>\{([^}]+)\}/gi, '$1')
     .replace(/\[(?:[^\]|]+\|)?([^\]]+)\]/g, '$1')
+    .replace(/^Recover -(\d+(?:\.\d+)?)% of maximum (Life|Mana) on Kill$/gm, 'Lose $1% of maximum $2 on Kill')
     .replace(/\+\s*-/g, '-');
 }
 
@@ -85,6 +86,22 @@ function substituteIndexedTemplate(template: string, values: number[]): string {
     values[Number(index)] === undefined ? token : String(values[Number(index)])));
   return line.replace(/\bHas (-?\d+(?:\.\d+)?) Charm Slot\b/g, (text, value: string) =>
     Number(value) === 1 ? text : `${text}s`);
+}
+
+// The compact templates omit GGG's divide_by_one_hundred handler. Keep totals
+// and residuals in raw units, converting each roll only when substituting it.
+function displayValue(key: string, value: number): number {
+  return /(?:^|_)permyriad(?:_|$)/.test(key) ? value / 100 : value;
+}
+
+// The compact index omits these rolls when there is no matching craft tier.
+function leechTemplate(key: string): string | undefined {
+  const match = /^(base|local)_(life|mana)_leech_from_(physical|elemental|fire|cold|lightning|chaos)(_attack)?_damage_permyriad$/.exec(key);
+  if (!match) return undefined;
+  const [, scope, resource, damage, attack] = match;
+  const type = damage!.replace(/^./, letter => letter.toUpperCase());
+  const verb = scope === 'local' ? 'Leeches' : 'Leech';
+  return `${verb} {0}% of ${type}${attack ? ' Attack' : ''} Damage as ${resource === 'life' ? 'Life' : 'Mana'}`;
 }
 
 /** Convert Maxroll's mod groups first, then resolve unconsumed stat pairs and singles. */
@@ -124,7 +141,7 @@ export function formatPoe2StatMapToModLines(
     }
     const count = (template.match(CRAFT_PLACEHOLDER) ?? []).length;
     if (!entries.length || count !== entries.length || !entries.every(([, value]) => Number.isFinite(value))) continue;
-    emitMod(substituteCraftModTemplate(template, ordered.map(([, value]) => value)));
+    emitMod(substituteCraftModTemplate(template, ordered.map(([key, value]) => displayValue(key, value))));
     for (const [key, value] of entries) {
       consumedKeys.add(key);
       consumedSum[key] = (consumedSum[key] ?? 0) + value;
@@ -146,15 +163,17 @@ export function formatPoe2StatMapToModLines(
   for (const [pair, template] of Object.entries(metadataIndex?.rangeStats ?? {})) {
     const [min, max] = pair.split('|');
     if (!min || !max || !available(min) || !available(max)) continue;
-    emitFallback(substituteIndexedTemplate(template, [remaining[min]!, remaining[max]!]));
+    emitFallback(substituteIndexedTemplate(template, [
+      displayValue(min, remaining[min]!), displayValue(max, remaining[max]!),
+    ]));
     emittedPairs.add(min);
     emittedPairs.add(max);
   }
   for (const [key, value] of Object.entries(remaining)) {
     if (!available(key)) continue;
-    const template = metadataIndex?.singleStats[key];
+    const template = metadataIndex?.singleStats[key] ?? leechTemplate(key);
     if (template === undefined || (value === 0 && !template.includes('{0}'))) continue;
-    emitFallback(substituteIndexedTemplate(template, [value]));
+    emitFallback(substituteIndexedTemplate(template, [displayValue(key, value)]));
   }
   return lines;
 }

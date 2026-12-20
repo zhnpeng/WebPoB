@@ -2,10 +2,11 @@ import fs from 'node:fs';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { GemDefinition, Item, PassiveNode, PassiveTreeData } from '@webpob/core';
 import {
-  registerBaseItems, registerCraftMods, registerPoe2MetadataIndex, registerTreeData,
-  registerUniques, resolveCharacterDefaultEnemyConfig, setLatestTreeVersion, setRegisteredGems,
+  registerBaseItems, registerCraftMods, registerLocaleOverlay, registerPoe2MetadataIndex, registerTreeData,
+  registerUniques, resolveCharacterDefaultEnemyConfig, setLatestTreeVersion, setRegisteredGems, type CompactUniquesPayload,
 } from '@webpob/data';
 import { buildToPobXml, xmlToBuild } from '../pobCode.js';
+import { exportBuildToPoe2BuildPlanner } from './poe2BuildPlanner.js';
 import {
   MaxrollPlannerImportError, extractMaxrollPoe2PlannerId, fetchMaxrollPoe2PlannerBuild,
   isMaxrollPoe2PlannerUrl, parseMaxrollPoe2Planner, resolveMaxrollPoe2TreeVersion,
@@ -40,6 +41,9 @@ function gem(id: string, name: string, altIds: string[], extra: Partial<GemDefin
   };
 }
 
+const readCatalog = (file: string) =>
+  JSON.parse(fs.readFileSync(new URL(`../../../../apps/web/public/data/poe2-${file}.json`, import.meta.url), 'utf8'));
+
 beforeAll(() => {
   registerTreeData(tree);
   setLatestTreeVersion('poe2', '1_0');
@@ -57,7 +61,10 @@ beforeAll(() => {
     'Iron Cuirass': { a: [50, 0, 0, 0] },
     Ruby: {},
   } });
-  registerUniques({ game: 'poe2', count: 1, uniques: [
+  registerLocaleOverlay('poe2', 'zh-TW', readCatalog('i18n-zh-TW'));
+  const catalog: CompactUniquesPayload = readCatalog('uniques');
+  registerUniques({ game: 'poe2', count: catalog.count + 1, uniques: [
+    ...catalog.uniques,
     { en: 'Example Blade', zh: '示例之刃', b: 'Claymore', s: 'Weapon 1', e: ['20% increased Physical Damage'] },
   ] });
 });
@@ -157,6 +164,24 @@ describe('Maxroll PoE 2 planner URLs', () => {
 });
 
 describe('Maxroll PoE 2 planner conversion', () => {
+  it('preserves skill group weapon sets through PoB XML, including set 3 and unbound skills', () => {
+    const bindings = [{ weaponSet: 1 }, { weaponSet: 2 }, { weaponSet: 3 }, { weaponSets: [1, 3] }, {}];
+    const skills = bindings.map(binding => ({ ...binding, gems: [{ id: 'SkillGemCyclone' }] }));
+    const build = parseMaxrollPoe2Planner({ profiles: [{ skills: { steps: [{ skills }] } }] });
+    const expected = [[1], [2], [3], [1, 3], [1, 2, 3]];
+    expect(build.skills.map(group => group.weaponSets)).toEqual(expected);
+    expect(xmlToBuild(buildToPobXml(build)).skills.map(group => group.weaponSets)).toEqual(expected);
+  });
+
+  it('normalizes lists and masks and defaults malformed or absent bindings to all sets', () => {
+    const values = [[3, 1, 3], '2', ' 3, 2 ', 4, 5, '6', '0b011', null, 0, [], 8, -1, 1.5, '2x', '0b000'];
+    const skills = values.map(weaponSet => ({ weaponSet, gems: [{ id: 'SkillGemCyclone' }] }));
+    const build = parseMaxrollPoe2Planner({ profiles: [{ skills: { steps: [{ skills }] } }] });
+    const sets = build.skills.map(group => group.weaponSets);
+    expect(sets.slice(0, 7)).toEqual([[1, 3], [2], [2, 3], [3], [1, 3], [2, 3], [1, 2]]);
+    for (const binding of sets.slice(7)) expect(binding).toEqual([1, 2, 3]);
+  });
+
   it('preserves profiles, variants, allocation order and valid attribute choices', () => {
     const build = parseMaxrollPoe2Planner(planner(), { resolvers });
     expect(build).toMatchObject({ game: 'poe2', classId: 'Duelist', ascendancyId: 'Knight', level: 30,
@@ -399,11 +424,60 @@ describe('fetchMaxrollPoe2PlannerBuild', () => {
     }
   });
 
+  it('resolves visual IDs in either name field and exports localized Offhand3 hints without raw IDs', () => {
+    registerPoe2MetadataIndex(readCatalog('metadata-index'));
+    const build = parseMaxrollPoe2Planner({
+      profiles: [{ equipment: { variants: [{ items: { Offhand3: 1, Belt: 2, Weapon2: 3 } }] } }],
+      items: {
+        1: { base: 'Metadata/Items/Armours/Shields/FourShieldStrDex1', unique: 'FourUniqueShieldStrDex1', rarity: 'unique',
+          stats: { explicit: {
+            'recover_%_maximum_life_on_kill': -1, 'recover_%_maximum_mana_on_kill': -1, 'skill_effect_duration_+%': 50,
+          } } },
+        2: { name: 'FourUniqueBelt18__' },
+        3: { unique: 'FourUniqueOneHandSword1c' },
+      },
+    });
+    const shield = build.items[build.equipped['Weapon 2 Set 3']!]!;
+    expect(shield).toMatchObject({
+      name: "Arvil's Wheel", baseName: 'Hardwood Targe', rarity: 'UNIQUE', nameZh: '阿维尔之轮', nameZhTw: '阿瓦爾之輪',
+      explicits: ['Lose 1% of maximum Life on Kill', 'Lose 1% of maximum Mana on Kill', '50% increased Skill Effect Duration'],
+    });
+    expect(build.items[build.equipped.Belt!]).toMatchObject({ name: 'Headhunter', rarity: 'UNIQUE' });
+    expect(build.items[build.equipped['Weapon 1 Swap']!]?.name).toBe('Greentusk');
+    expect(buildToPobXml(build)).not.toContain('FourUnique');
+    for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
+      const exported = exportBuildToPoe2BuildPlanner(build, { locale });
+      const slot = exported.file.inventory_slots?.find(entry => entry.inventory_id === 'Offhand3');
+      expect(slot?.unique_name).toBe("Arvil's Wheel");
+      expect(slot?.additional_text).toContain({ en: shield.name, 'zh-CN': shield.nameZh, 'zh-TW': shield.nameZhTw }[locale]);
+      expect(exported.json).not.toContain('FourUnique');
+      expect(exported.warnings.map(warning => warning.code)).not.toContain('unknown_unique_item');
+    }
+  });
+
+  it('imports rare glove and ring leech rolls once in display units through XML', () => {
+    registerPoe2MetadataIndex(readCatalog('metadata-index'));
+    registerCraftMods(readCatalog('craft-mods'));
+    const life = { base_life_leech_from_physical_attack_damage_permyriad: 802 };
+    const mana = { base_mana_leech_from_physical_attack_damage_permyriad: 690 };
+    const build = parseMaxrollPoe2Planner({
+      profiles: [{ equipment: { variants: [{ items: { Gloves: 1, Ring: 2 } }] } }],
+      items: {
+        1: { base: 'Armours/Gloves/FourGlovesStr6Endgame', name: 'Test Grip', rarity: 'rare',
+          stats: { explicit: life }, mods: { explicit: { LifeLeech4: life } } },
+        2: { base: 'Rings/FourRing9', name: 'Test Band', rarity: 'rare',
+          stats: { explicit: mana }, mods: { explicit: { ManaLeech3: mana } } },
+      },
+    });
+    for (const result of [build, xmlToBuild(buildToPobXml(build))]) {
+      expect(result.items[result.equipped.Gloves!]?.explicits).toEqual(['Leech 8.02% of Physical Attack Damage as Life']);
+      expect(result.items[result.equipped['Ring 1']!]?.explicits).toEqual(['Leech 6.9% of Physical Attack Damage as Mana']);
+    }
+  });
+
   it('uses shipped PoE 2 metadata index and craft mods by default and maps 2H default sword attack', () => {
-    const metadataPath = new URL('../../../../apps/web/public/data/poe2-metadata-index.json', import.meta.url);
-    const craftModsPath = new URL('../../../../apps/web/public/data/poe2-craft-mods.json', import.meta.url);
-    registerPoe2MetadataIndex(JSON.parse(fs.readFileSync(metadataPath, 'utf8')));
-    registerCraftMods(JSON.parse(fs.readFileSync(craftModsPath, 'utf8')));
+    registerPoe2MetadataIndex(readCatalog('metadata-index'));
+    registerCraftMods(readCatalog('craft-mods'));
 
     const build = parseMaxrollPoe2Planner({
       id: 'default_meta_case',

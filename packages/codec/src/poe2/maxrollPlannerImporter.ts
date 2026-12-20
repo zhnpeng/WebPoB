@@ -5,7 +5,7 @@ import type {
 import {
   createDefaultConfig, findSpectreCompanionEntry, formatPoe2StatMapToModLines, getAscendancyStartNodeId, getBaseItemStats,
   getGemsForGame, getPoe2MetadataIndex, getSelectedPassiveVariantEffect, getTreeForGame,
-  getUniquesForGame, normalizeAscendancyTreeKey, resolveCanonicalPassiveNodeId,
+  getUniquesForGame, lookupUniqueNameByStableId, normalizeAscendancyTreeKey, resolveCanonicalPassiveNodeId,
   resolveCharacterDefaultEnemyConfig, resolveGemFromPobRef,
   resolvePassiveNodeForClass, resolvePoe2MetadataBaseName,
 } from '@webpob/data';
@@ -46,6 +46,8 @@ export interface MaxrollPoe2Profile {
       skills?: Array<{
         name?: string;
         enabled?: boolean;
+        weaponSet?: number | number[] | string | null;
+        weaponSets?: number[];
         gems?: Array<{
           id?: string;
           name?: string;
@@ -275,6 +277,7 @@ function formatCommonStats(stats: Record<string, number> | undefined, mods?: Rec
   };
   return Object.entries(flat).flatMap(([stat, value]) => {
     if (!Number.isFinite(value)) return [];
+    if (stat.includes('_permyriad')) return formatPoe2StatMapToModLines({ [stat]: value });
     const label = labels[stat];
     if (label) return [`${value >= 0 ? '+' : ''}${value}${stat.endsWith('%') ? '%' : ''} to ${label}`];
     const increased: Record<string, string> = {
@@ -296,15 +299,30 @@ type PlannerItem = Item & {
   mutatedMods: string[];
 };
 
+// Maxroll can send a visual identity in either name field, with no display name.
+// Only supplement the shared stable-ID table with verified identities.
+const MAXROLL_UNIQUE_NAMES = new Map([
+  ['FourUniqueShieldStrDex1', "Arvil's Wheel"],
+  ['FourUniqueOneHandSword1c', 'Greentusk'],
+]);
+
+function resolveUniqueId(value?: string): string | undefined {
+  const id = value?.trim().split('/').pop()?.replace(/_+$/, '');
+  return id && (lookupUniqueNameByStableId(id, 'poe2') ?? MAXROLL_UNIQUE_NAMES.get(id));
+}
+
 function convertItem(raw: MaxrollPoe2RawItem, id: string, slot: EquipmentSlotId | 'Any', resolvers?: MaxrollPoe2PlannerResolvers): Item {
   const resolveName = (path: string): string =>
     resolvers?.resolveBaseName?.(path) || resolvePoe2MetadataBaseName(path) || metadataName(path);
   const format = resolvers?.formatStats
     ?? (getPoe2MetadataIndex() ? formatPoe2StatMapToModLines : formatCommonStats);
   const section = (key: StatSection): string[] => format(raw.stats?.[key], raw.mods?.[key]);
-  const unique = raw.unique || raw.rarity?.toLowerCase() === 'unique'
+  const stableName = resolveUniqueId(raw.unique) || resolveUniqueId(raw.name);
+  const isUnique = Boolean(stableName || raw.unique || raw.rarity?.toLowerCase() === 'unique');
+  const unique = isUnique
     ? getUniquesForGame('poe2').find(entry => [raw.name, raw.unique].some(name =>
       name && [entry.en, entry.zh, entry.zhTw].some(candidate => candidate?.toLowerCase() === name.toLowerCase())))
+      ?? (stableName ? getUniquesForGame('poe2').find(entry => entry.en === stableName) : undefined)
     : undefined;
   const baseName = unique?.b || resolveName(raw.base || raw.name || 'Unknown Item');
   const quality = raw.quality ?? 0;
@@ -479,7 +497,7 @@ function convertItem(raw: MaxrollPoe2RawItem, id: string, slot: EquipmentSlotId 
     .filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
     .map(resolveName);
   const sockets = rawSockets.length ? Array(rawSockets.length).fill('S').join(' ') : undefined;
-  const rarity: ItemRarity = raw.unique || raw.rarity?.toLowerCase() === 'unique' ? 'UNIQUE'
+  const rarity: ItemRarity = isUnique ? 'UNIQUE'
     : raw.rarity?.toLowerCase() === 'rare' ? 'RARE' : raw.rarity?.toLowerCase() === 'magic' ? 'MAGIC' : 'NORMAL';
   const catalyst = raw.catalyst ?? props?.catalyst;
   const catalystQuality = raw.catalystQuality ?? props?.catalystQuality;
@@ -514,7 +532,7 @@ function convertItem(raw: MaxrollPoe2RawItem, id: string, slot: EquipmentSlotId 
     game: 'poe2',
     id,
     rarity,
-    name: unique?.en || raw.name || raw.unique || baseName,
+    name: unique?.en || stableName || raw.name || raw.unique || baseName,
     ...(unique?.zh ? { nameZh: unique.zh } : {}),
     ...(unique?.zhTw ? { nameZhTw: unique.zhTw } : {}),
     baseName,
@@ -830,6 +848,25 @@ function extractMaxrollPrefixedMonster(raw?: string): { kind: 'spectre' | 'compa
   return undefined;
 }
 
+function skillWeaponSets(value: unknown): WeaponSetId[] {
+  const all: WeaponSetId[] = [1, 2, 3];
+  if (typeof value === 'string') {
+    const text = value.trim();
+    if (/^0b[01]{1,3}$/i.test(text) && Number(text)) return all.filter(id => Number(text) & (1 << (id - 1)));
+    if (/^[1-3](?:\s*,\s*[1-3])+$/.test(text)) value = text.split(',').map(Number);
+    else if (/^[1-7]$/.test(text)) value = Number(text);
+  }
+  if (Array.isArray(value)) {
+    return value.length && value.every(id => all.includes(id)) ? all.filter(id => value.includes(id)) : all;
+  }
+  // Maxroll's scalar 3 selects the third set. Only 4–7 unambiguously encode masks.
+  if (value === 1 || value === 2 || value === 3) return [value];
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 4 && value <= 7) {
+    return all.filter(id => value & (1 << (id - 1)));
+  }
+  return all;
+}
+
 function convertSkills(step: NonNullable<NonNullable<MaxrollPoe2Profile['skills']>['steps']>[number],
   prefix: string, lookup: Map<string, GemDefinition>,
   ascendancyGrants: AscendancyGrantedSkill[] = []): { skills: SkillGroup[]; mainSkillGroupId: string } {
@@ -899,7 +936,7 @@ function convertSkills(step: NonNullable<NonNullable<MaxrollPoe2Profile['skills'
     if (!gems.length) continue;
     skills.push({
       id: `${prefix}_${index}`, label: raw.name || lookup.get(gems[0]!.gemId.toLowerCase())?.name.en || 'Skill',
-      enabled: raw.enabled !== false, weaponSets: [1, 2, 3], gems,
+      enabled: raw.enabled !== false, weaponSets: skillWeaponSets(raw.weaponSets ?? raw.weaponSet), gems,
     });
   }
   const existingGemIds = new Set(skills.flatMap(group => group.gems.map(gem => gem.gemId)));

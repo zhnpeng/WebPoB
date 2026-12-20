@@ -105,6 +105,41 @@ describe('craft template lookup and substitution', () => {
 });
 
 describe('Maxroll stat formatting priority', () => {
+  it.each([
+    ['base_life_leech_from_physical_attack_damage_permyriad', 802, 'Leech 8.02% of Physical Attack Damage as Life'],
+    ['base_mana_leech_from_physical_attack_damage_permyriad', 690, 'Leech 6.9% of Physical Attack Damage as Mana'],
+    ['base_life_leech_from_elemental_damage_permyriad', 500, 'Leech 5% of Elemental Damage as Life'],
+    ['base_mana_leech_from_elemental_attack_damage_permyriad', 125, 'Leech 1.25% of Elemental Attack Damage as Mana'],
+    ['local_life_leech_from_physical_damage_permyriad', 801, 'Leeches 8.01% of Physical Damage as Life'],
+    ['local_mana_leech_from_physical_damage_permyriad', 1, 'Leeches 0.01% of Physical Damage as Mana'],
+    ['base_life_leech_amount_+%', 15, '15% increased amount of Life Leeched'],
+  ] as const)('formats %s without a craft tier', (key, raw, expected) => {
+    const stats = { [key]: raw };
+    expect(formatPoe2StatMapToModLines(stats)).toEqual([expected]);
+    expect(formatPoe2StatMapToModLines(undefined, { UnknownMod: stats })).toEqual([expected]);
+  });
+
+  it('subtracts consumed craft rolls in raw units before scaling each residual', () => {
+    const key = 'base_life_leech_from_physical_attack_damage_permyriad';
+    expect(formatPoe2StatMapToModLines({ [key]: 1302 }, { LifeLeech4: { [key]: 802 } })).toEqual([
+      'Leech 8.02% of Physical Attack Damage as Life', 'Leech 5% of Physical Attack Damage as Life',
+    ]);
+  });
+
+  it('scales only permyriad tokens in indexed single and paired templates, including conditional IDs', () => {
+    const life = 'base_life_leech_from_physical_attack_damage_permyriad_on_opening_strike';
+    const mana = 'base_mana_leech_from_physical_attack_damage_permyriad';
+    registerPoe2MetadataIndex({
+      ...index,
+      singleStats: { [life]: 'Opening Blows Leech {0}% of Physical Attack Damage as Life' },
+      rangeStats: { [`base_maximum_mana|${mana}`]: '+{0} to maximum Mana\nLeech {1}% of Physical Attack Damage as Mana' },
+    });
+    expect(formatPoe2StatMapToModLines({ [life]: 3000, [mana]: 690, base_maximum_mana: 120 })).toEqual([
+      '+120 to maximum Mana', 'Leech 6.9% of Physical Attack Damage as Mana',
+      'Opening Blows Leech 30% of Physical Attack Damage as Life',
+    ]);
+  });
+
   it('uses real craft templates first and consumes stat keys before fallback', () => {
     const stats = { base_maximum_life: 52, 'local_physical_damage_+%': 45 };
     expect(formatPoe2StatMapToModLines(stats, {
