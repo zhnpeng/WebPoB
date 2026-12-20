@@ -11,11 +11,13 @@ import {
   registerBaseItems,
   registerClassesData,
   registerGemsData,
+  registerLocaleOverlay,
   registerTreeData,
   registerUniques,
   setLatestTreeVersion,
   type CompactGemsPayload,
   type CompactTreePayload,
+  type LocaleOverlayPack,
 } from '@webpob/data';
 import { POE2_ALL_ASCENDANCY_META } from './exportMetadata.js';
 import {
@@ -98,6 +100,9 @@ beforeAll(() => {
   const rawClasses = JSON.parse(
     fs.readFileSync(path.join(DATA_DIR, 'poe2-classes.json'), 'utf8'),
   ) as { classes: CharacterClassDef[] };
+  const rawTwOverlay = JSON.parse(
+    fs.readFileSync(path.join(DATA_DIR, 'poe2-i18n-zh-TW.json'), 'utf8'),
+  ) as LocaleOverlayPack;
 
   registerTreeData(hydrateCompactTree(rawTree10));
   registerTreeData(hydrateCompactTree(rawTree05));
@@ -106,6 +111,7 @@ beforeAll(() => {
   registerUniques(rawUniques);
   registerBaseItems(rawBases);
   registerClassesData('poe2', rawClasses.classes);
+  registerLocaleOverlay('poe2', 'zh-TW', rawTwOverlay);
 
   tree10SidSet = new Set(rawTree10.nodes.map((n) => n.sid).filter((s): s is string => Boolean(s)));
   tree05SidSet = new Set(rawTree05.nodes.map((n) => n.sid).filter((s): s is string => Boolean(s)));
@@ -1136,5 +1142,470 @@ describe('Export whitelist, edge cases, and lossless round-trip', () => {
         { id: 'Metadata/Items/Gems/SkillGemComet', additional_text: 'Level 20' },
       ]);
     }
+  });
+
+  it('localizes English-imported uniques, rare bases, flasks, charms, jewels, and runes across zh-CN / zh-TW / en while keeping unique_name English', () => {
+    const base = createSyntheticPoe2Build();
+    const greentusk: Item = {
+      id: 'item_greentusk',
+      name: 'Greentusk',
+      baseName: 'Sanctuary Sword',
+      rarity: 'UNIQUE',
+      slotType: 'Weapon 1',
+      quality: 20,
+      runes: ['Iron Rune', 'Legacy of Greentusk'],
+      implicits: ['Grants Skill: Parry', 'Parried lasts for an additional +1 second'],
+      explicits: [
+        'Adds 10 to 17 Physical Damage',
+        '12% increased Attack Speed',
+        '+15 to Dexterity',
+        'Engage applies Parried on Hit while in Off-hand',
+        'Hits do not remove the Parried Debuff while in your Main Hand',
+        'All Hits count as Consuming the Parried Debuff while in your Main Hand',
+      ],
+    };
+    const rareHelm: Item = {
+      id: 'item_rare_helm',
+      name: 'Example Greathelm',
+      baseName: 'Masked Greathelm',
+      rarity: 'RARE',
+      slotType: 'Helmet',
+      quality: 20,
+      implicits: [],
+      explicits: ['+30 to maximum Life', '+36% to Fire Resistance'],
+    };
+    const magicFlask: Item = {
+      id: 'item_magic_flask',
+      name: 'Ultimate Life Flask',
+      baseName: 'Ultimate Life Flask',
+      rarity: 'MAGIC',
+      slotType: 'Flask 1',
+      quality: 20,
+      implicits: [],
+      explicits: ['Gains 0.15 Charges per Second'],
+    };
+    const magicCharm: Item = {
+      id: 'item_magic_charm',
+      name: 'Thawing Charm',
+      baseName: 'Thawing Charm',
+      rarity: 'MAGIC',
+      slotType: 'Charm 1',
+      quality: 0,
+      implicits: [],
+      explicits: ['21% chance to gain a Charge when you are Hit'],
+    };
+    const uniqueCharm: Item = {
+      id: 'item_unique_charm',
+      name: 'Sanguis Heroum',
+      baseName: 'Staunching Charm',
+      rarity: 'UNIQUE',
+      slotType: 'Charm 2',
+      quality: 0,
+      variant: 2,
+      implicits: [],
+      explicits: [
+        '{variant:1}+10 to Strength',
+        '{variant:2}Gains 0.17 Charges per Second',
+        '[Parried|被招架] lasts 10% longer',
+      ],
+    };
+
+    const localizedBuild: Build = {
+      ...base,
+      items: {
+        ...base.items,
+        [greentusk.id]: greentusk,
+        [rareHelm.id]: rareHelm,
+        [magicFlask.id]: magicFlask,
+        [magicCharm.id]: magicCharm,
+        [uniqueCharm.id]: uniqueCharm,
+      },
+      equipped: {
+        'Weapon 1': greentusk.id,
+        Helmet: rareHelm.id,
+        'Flask 1': magicFlask.id,
+        'Charm 1': magicCharm.id,
+        'Charm 2': uniqueCharm.id,
+      },
+    };
+
+    // zh-CN: zero English title/base/rune bleed, while unique_name stays English for PoE 2 client icon matching
+    const cn = exportBuildToPoe2BuildPlanner(localizedBuild, { locale: 'zh-CN' });
+    const cnSlots = cn.file.inventory_slots ?? [];
+    const cnWeapon = cnSlots.find((s) => s.inventory_id === 'Weapon1');
+    const cnHelm = cnSlots.find((s) => s.inventory_id === 'Helm1');
+    const cnFlask = cnSlots.find((s) => s.inventory_id === 'Flask1' && s.slot_x === 0);
+    const cnCharm1 = cnSlots.find((s) => s.inventory_id === 'Flask1' && s.slot_x === 2);
+    const cnCharm2 = cnSlots.find((s) => s.inventory_id === 'Flask1' && s.slot_x === 3);
+    const cnJewelNode = (cn.file.passives ?? []).find(
+      (p) => typeof p === 'object' && p.id === 'jewel_slot1986',
+    );
+
+    expect(cnWeapon?.unique_name).toBe('Greentusk');
+    expect(cnWeapon?.additional_text).toContain('<orange>{翠绿獠牙 (庇护之剑)}');
+    expect(cnWeapon?.additional_text).toContain('符文：钢铁符文, 翠绿獠牙之遗产');
+    expect(cnWeapon?.additional_text).toContain('装备在副手时，迅猛突刺击中时会施加被招架');
+    expect(cnWeapon?.additional_text).not.toContain('Greentusk');
+    expect(cnWeapon?.additional_text).not.toContain('Sanctuary Sword');
+    expect(cnWeapon?.additional_text).not.toContain('Iron Rune');
+
+    expect(cnHelm?.additional_text).toContain('<gold>{蒙面巨盔}');
+    expect(cnHelm?.additional_text).not.toContain('Example Greathelm');
+    expect(cnHelm?.additional_text).not.toContain('Masked Greathelm');
+
+    expect(cnFlask?.additional_text).toContain('<blue>{终极生命药剂}');
+    expect(cnFlask?.additional_text).not.toContain('Ultimate Life Flask');
+
+    expect(cnCharm1?.additional_text).toContain('<blue>{融冰咒符}');
+    expect(cnCharm1?.additional_text).not.toContain('Thawing Charm');
+
+    expect(cnCharm2?.unique_name).toBe('Sanguis Heroum');
+    expect(cnCharm2?.additional_text).toContain('<orange>{英雄血液 (止血咒符)}');
+    // Variant 1 excluded, variant 2 included, PoE 2 link markup stripped
+    expect(cnCharm2?.additional_text).not.toContain('+10 力量');
+    expect(cnCharm2?.additional_text).toContain('0.17');
+    expect(cnCharm2?.additional_text).not.toContain('[Parried|被招架]');
+
+    expect(typeof cnJewelNode === 'object' ? cnJewelNode.unique_name : '').toBe('Heart of the Well');
+    expect(typeof cnJewelNode === 'object' ? cnJewelNode.additional_text : '').toContain('<orange>{泉井之心 (宝钻)}');
+
+    // zh-TW: official Traditional titles, bases, and runes
+    const tw = exportBuildToPoe2BuildPlanner(localizedBuild, { locale: 'zh-TW' });
+    const twSlots = tw.file.inventory_slots ?? [];
+    const twWeapon = twSlots.find((s) => s.inventory_id === 'Weapon1');
+    const twHelm = twSlots.find((s) => s.inventory_id === 'Helm1');
+    const twFlask = twSlots.find((s) => s.inventory_id === 'Flask1' && s.slot_x === 0);
+    const twCharm1 = twSlots.find((s) => s.inventory_id === 'Flask1' && s.slot_x === 2);
+    const twCharm2 = twSlots.find((s) => s.inventory_id === 'Flask1' && s.slot_x === 3);
+    const twJewelNode = (tw.file.passives ?? []).find(
+      (p) => typeof p === 'object' && p.id === 'jewel_slot1986',
+    );
+
+    expect(twWeapon?.unique_name).toBe('Greentusk');
+    expect(twWeapon?.additional_text).toContain('<orange>{綠獠牙 (聖域之劍)}');
+    expect(twWeapon?.additional_text).toContain('符文：鋼鐵符文, 傳承．綠獠牙');
+    expect(twWeapon?.additional_text).not.toContain('Greentusk');
+    expect(twHelm?.additional_text).toContain('<gold>{假面巨盔}');
+    expect(twFlask?.additional_text).toContain('<blue>{終極生命藥劑}');
+    expect(twCharm1?.additional_text).toContain('<blue>{解凍護符}');
+    expect(twCharm2?.unique_name).toBe('Sanguis Heroum');
+    expect(twCharm2?.additional_text).toContain('<orange>{嗜血英雄 (止血護符)}');
+    expect(typeof twJewelNode === 'object' ? twJewelNode.unique_name : '').toBe('Heart of the Well');
+    expect(typeof twJewelNode === 'object' ? twJewelNode.additional_text : '').toContain('<orange>{水井之心 (寶鑽)}');
+
+    // en: canonical English titles, bases, and runes preserved
+    const en = exportBuildToPoe2BuildPlanner(localizedBuild, { locale: 'en' });
+    const enSlots = en.file.inventory_slots ?? [];
+    const enWeapon = enSlots.find((s) => s.inventory_id === 'Weapon1');
+    const enHelm = enSlots.find((s) => s.inventory_id === 'Helm1');
+    expect(enWeapon?.additional_text).toContain('<orange>{Greentusk (Sanctuary Sword)}');
+    expect(enWeapon?.additional_text).toContain('Runes: Iron Rune, Legacy of Greentusk');
+    expect(enHelm?.additional_text).toContain('<gold>{Example Greathelm (Masked Greathelm)}');
+
+    // Round-trip: localized zh-CN and zh-TW exports still re-import exact canonical uniques & socketed jewels
+    for (const exportedJson of [cn.json, tw.json]) {
+      const roundTripped = importBuildFromPoe2BuildPlanner(exportedJson);
+      const rtWeaponId = roundTripped.build.equipped['Weapon 1'];
+      const rtCharm2Id = roundTripped.build.equipped['Charm 2'];
+      const rtJewelId = Object.values(roundTripped.build.tree.socketedJewels ?? {})[0];
+      expect(rtWeaponId ? roundTripped.build.items[rtWeaponId]?.name : '').toBe('Greentusk');
+      expect(rtCharm2Id ? roundTripped.build.items[rtCharm2Id]?.name : '').toBe('Sanguis Heroum');
+      expect(rtJewelId ? roundTripped.build.items[rtJewelId]?.name : '').toBe('Heart of the Well');
+    }
+  });
+
+  it('disambiguates colliding Chinese uniques, prevents cross-locale CN/TW leaks, handles empty bases, affixed magic items, and selectedVariant multiline mods', () => {
+    const base = createSyntheticPoe2Build();
+    const items: Record<string, Item> = {
+      ...base.items,
+      u_nightfall: {
+        id: 'u_nightfall',
+        name: '夜临',
+        baseName: 'Glacial Fortress',
+        rarity: 'UNIQUE',
+        slotType: 'Weapon 2',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+      },
+      u_darkness: {
+        id: 'u_darkness',
+        name: '夜临',
+        baseName: 'Fine Belt',
+        rarity: 'UNIQUE',
+        slotType: 'Belt',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+      },
+      u_atziri_spear: {
+        id: 'u_atziri_spear',
+        name: '阿兹里的蔑视',
+        baseName: 'Pronged Spear',
+        rarity: 'UNIQUE',
+        slotType: 'Weapon 1',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+      },
+      u_atziri_helm: {
+        id: 'u_atziri_helm',
+        name: '阿兹里的蔑视',
+        baseName: 'Gold Circlet',
+        rarity: 'UNIQUE',
+        slotType: 'Helmet',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+      },
+      u_deathrattle: {
+        id: 'u_deathrattle',
+        name: '死亡之聲',
+        nameZh: '死亡之聲',
+        baseName: 'Twig Focus',
+        baseNameZh: '枝條法器',
+        rarity: 'UNIQUE',
+        slotType: 'Weapon 2 Swap',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+      },
+      u_death_articulated: {
+        id: 'u_death_articulated',
+        name: '死亡之聲',
+        nameZh: '死亡之聲',
+        baseName: 'Ornate Gauntlets',
+        baseNameZh: '華麗護手',
+        rarity: 'UNIQUE',
+        slotType: 'Gloves',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+      },
+      u_tw_greentusk: {
+        id: 'u_tw_greentusk',
+        name: '綠獠牙',
+        nameZh: '綠獠牙',
+        baseName: 'Sanctuary Sword',
+        baseNameZh: '聖域之劍',
+        rarity: 'UNIQUE',
+        slotType: 'Weapon 1 Swap',
+        quality: 0,
+        runes: ['鋼鐵符文', '傳承．綠獠牙'],
+        implicits: [],
+        explicits: [],
+      },
+      u_empty_base_greentusk: {
+        id: 'u_empty_base_greentusk',
+        name: 'Greentusk',
+        baseName: '',
+        rarity: 'UNIQUE',
+        slotType: 'Weapon 1 Set 3',
+        quality: 0,
+        selectedVariant: 2,
+        implicits: [],
+        explicits: ['{variant:1}+10 to Strength\n{variant:2}+25 to Dexterity'],
+      },
+      n_cn_sword: {
+        id: 'n_cn_sword',
+        name: '庇护之剑',
+        baseName: 'Sanctuary Sword',
+        rarity: 'NORMAL',
+        slotType: 'Weapon 2 Set 3',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+      },
+      r_cn_helm: {
+        id: 'r_cn_helm',
+        name: '血怒之冠',
+        baseName: 'Masked Greathelm',
+        rarity: 'RARE',
+        slotType: 'Body Armour',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+      },
+      m_affixed_en_flask: {
+        id: 'm_affixed_en_flask',
+        name: 'Seething Ultimate Life Flask of Staunching',
+        baseName: 'Ultimate Life Flask',
+        rarity: 'MAGIC',
+        slotType: 'Flask 1',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+      },
+      m_cn_charm: {
+        id: 'm_cn_charm',
+        name: '融冰咒符',
+        nameZh: '融冰咒符',
+        baseName: 'Thawing Charm',
+        rarity: 'MAGIC',
+        slotType: 'Charm 1',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+      },
+      m_tw_charm: {
+        id: 'm_tw_charm',
+        name: '解凍護符',
+        nameZh: '解凍護符',
+        baseName: 'Thawing Charm',
+        baseNameZh: '解凍護符',
+        rarity: 'MAGIC',
+        slotType: 'Charm 2',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+      },
+      m_empty_base_cn_charm: {
+        id: 'm_empty_base_cn_charm',
+        name: '融冰咒符',
+        baseName: '',
+        rarity: 'MAGIC',
+        slotType: 'Charm 3',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+      },
+      m_affixed_cn_boots: {
+        id: 'm_affixed_cn_boots',
+        name: '充能的融冰咒符',
+        baseName: 'Thawing Charm',
+        rarity: 'MAGIC',
+        slotType: 'Boots',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+      },
+      j_tw_well: {
+        id: 'j_tw_well',
+        name: '水井之心',
+        nameZh: '水井之心',
+        baseName: '寶鑽',
+        baseNameZh: '寶鑽',
+        rarity: 'UNIQUE',
+        slotType: 'Any',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+      },
+    };
+
+    const jewelSocketNodeId = Number(Object.keys(base.tree.socketedJewels ?? {})[0]);
+    const edgeBuild: Build = {
+      ...base,
+      items,
+      equipped: {
+        'Weapon 1': 'u_atziri_spear',
+        'Weapon 2': 'u_nightfall',
+        'Weapon 1 Swap': 'u_tw_greentusk',
+        'Weapon 2 Swap': 'u_deathrattle',
+        'Weapon 1 Set 3': 'u_empty_base_greentusk',
+        'Weapon 2 Set 3': 'n_cn_sword',
+        Helmet: 'u_atziri_helm',
+        'Body Armour': 'r_cn_helm',
+        Gloves: 'u_death_articulated',
+        Boots: 'm_affixed_cn_boots',
+        Belt: 'u_darkness',
+        'Flask 1': 'm_affixed_en_flask',
+        'Charm 1': 'm_cn_charm',
+        'Charm 2': 'm_tw_charm',
+        'Charm 3': 'm_empty_base_cn_charm',
+      },
+      tree: {
+        ...base.tree,
+        socketedJewels: {
+          [jewelSocketNodeId]: 'j_tw_well',
+        },
+      },
+    };
+
+    const cn = exportBuildToPoe2BuildPlanner(edgeBuild, { locale: 'zh-CN' });
+    const tw = exportBuildToPoe2BuildPlanner(edgeBuild, { locale: 'zh-TW' });
+    const en = exportBuildToPoe2BuildPlanner(edgeBuild, { locale: 'en' });
+
+    const findSlot = (
+      res: ReturnType<typeof exportBuildToPoe2BuildPlanner>,
+      invId: string,
+      slotX = 0,
+    ) => (res.file.inventory_slots ?? []).find((s) => s.inventory_id === invId && (s.slot_x ?? 0) === slotX);
+
+    // 1. Colliding Chinese uniques disambiguated by base across inventory_slots
+    expect(findSlot(cn, 'Offhand1')?.unique_name).toBe('Nightfall');
+    expect(findSlot(cn, 'Belt1')?.unique_name).toBe('Darkness Enthroned');
+    expect(findSlot(cn, 'Weapon1')?.unique_name).toBe("Atziri's Contempt");
+    expect(findSlot(cn, 'Helm1')?.unique_name).toBe("Atziri's Disdain");
+    expect(findSlot(cn, 'Offhand2')?.unique_name).toBe('Deathrattle');
+    expect(findSlot(cn, 'Gloves1')?.unique_name).toBe('Death Articulated');
+
+    expect(findSlot(tw, 'Offhand1')?.additional_text).toContain('<orange>{夜墜 (冰川堡壘)}');
+    expect(findSlot(tw, 'Belt1')?.additional_text).toContain('<orange>{夜惡降臨 (精良腰帶)}');
+    expect(findSlot(tw, 'Weapon1')?.additional_text).toContain('<orange>{阿茲里的輕視 (尖叉長矛)}');
+    expect(findSlot(tw, 'Helm1')?.additional_text).toContain('<orange>{阿茲里的蔑視 (黃金頭環)}');
+    expect(findSlot(cn, 'Offhand2')?.additional_text).toContain('<orange>{逝亡呢喃 (');
+    expect(findSlot(cn, 'Offhand2')?.additional_text).not.toContain('死亡之聲');
+    expect(findSlot(cn, 'Gloves1')?.additional_text).toContain('<orange>{死神铰链 (');
+    expect(findSlot(cn, 'Gloves1')?.additional_text).not.toContain('死亡之聲');
+    expect(findSlot(en, 'Offhand2')?.additional_text).toContain('<orange>{Deathrattle (Twig Focus)}');
+    expect(findSlot(en, 'Gloves1')?.additional_text).toContain('<orange>{Death Articulated (Ornate Gauntlets)}');
+
+    // Socketed jewel imported from zh-TW resolves canonical EN unique_name & localizes cleanly
+    const cnJewel = (cn.file.passives ?? []).find((p) => typeof p === 'object' && p.id === 'jewel_slot1986');
+    const enJewel = (en.file.passives ?? []).find((p) => typeof p === 'object' && p.id === 'jewel_slot1986');
+    expect(typeof cnJewel === 'object' ? cnJewel.unique_name : '').toBe('Heart of the Well');
+    expect(typeof cnJewel === 'object' ? cnJewel.additional_text : '').toContain('<orange>{泉井之心 (宝钻)}');
+    expect(typeof enJewel === 'object' ? enJewel.additional_text : '').toContain('<orange>{Heart of the Well (Diamond)}');
+
+    // 2. Cross-locale CN <-> TW <-> EN imports without leaks or duplicate bases
+    expect(findSlot(tw, 'Flask1', 2)?.additional_text).toBe('<blue>{解凍護符}');
+    expect(findSlot(en, 'Flask1', 2)?.additional_text).toBe('<blue>{Thawing Charm}');
+    expect(findSlot(cn, 'Flask1', 3)?.additional_text).toBe('<blue>{融冰咒符}');
+    expect(findSlot(tw, 'Offhand3')?.additional_text).toBe('<silver>{聖域之劍}');
+    expect(findSlot(en, 'Offhand3')?.additional_text).toBe('<silver>{Sanctuary Sword}');
+
+    // TW-imported unique + runes exported to zh-CN / en without TW bleed
+    expect(findSlot(cn, 'Weapon2')?.unique_name).toBe('Greentusk');
+    expect(findSlot(cn, 'Weapon2')?.additional_text).toContain('<orange>{翠绿獠牙 (庇护之剑)}');
+    expect(findSlot(cn, 'Weapon2')?.additional_text).toContain('符文：钢铁符文, 翠绿獠牙之遗产');
+    expect(findSlot(cn, 'Weapon2')?.additional_text).not.toContain('綠獠牙');
+    expect(findSlot(en, 'Weapon2')?.additional_text).toContain('<orange>{Greentusk (Sanctuary Sword)}');
+    expect(findSlot(en, 'Weapon2')?.additional_text).toContain('Runes: Iron Rune, Legacy of Greentusk');
+
+    // CN-imported rare exported to en does not leak CJK
+    expect(findSlot(en, 'BodyArmour1')?.additional_text).toBe('<gold>{Masked Greathelm}');
+    expect(findSlot(cn, 'BodyArmour1')?.additional_text).toBe('<gold>{血怒之冠 (蒙面巨盔)}');
+    expect(findSlot(tw, 'BodyArmour1')?.additional_text).toBe('<gold>{血怒之冠 (假面巨盔)}');
+
+    // 3. Empty baseName edge cases
+    expect(findSlot(en, 'Flask1', 4)?.additional_text).toBe('<blue>{Thawing Charm}');
+    expect(findSlot(tw, 'Flask1', 4)?.additional_text).toBe('<blue>{解凍護符}');
+    expect(findSlot(tw, 'Weapon3')?.additional_text).toContain('<orange>{綠獠牙 (聖域之劍)}');
+    expect(findSlot(tw, 'Weapon3')?.additional_text).not.toContain('庇護之劍');
+    expect(findSlot(en, 'Weapon3')?.additional_text).toContain('<orange>{Greentusk (Sanctuary Sword)}');
+
+    // 4. Affixed magic items avoid redundant parenthetical base
+    expect(findSlot(cn, 'Flask1', 0)?.additional_text).toBe('<blue>{终极生命药剂}');
+    expect(findSlot(tw, 'Flask1', 0)?.additional_text).toBe('<blue>{終極生命藥劑}');
+    expect(findSlot(en, 'Flask1', 0)?.additional_text).toBe('<blue>{Seething Ultimate Life Flask of Staunching}');
+    expect(findSlot(cn, 'Boots1')?.additional_text).toBe('<blue>{充能的融冰咒符}');
+
+    // 5. selectedVariant (without variant) + multiline {variant:...} mod entry
+    expect(findSlot(en, 'Weapon3')?.additional_text).not.toContain('+10 to Strength');
+    expect(findSlot(en, 'Weapon3')?.additional_text).toContain('+25 to Dexterity');
+    expect(findSlot(cn, 'Weapon3')?.additional_text).not.toContain('力量');
+    expect(findSlot(cn, 'Weapon3')?.additional_text).toContain('25');
+
+    // 6. Round-trip preserves disambiguated colliding uniques & jewel
+    const rt = importBuildFromPoe2BuildPlanner(cn.json);
+    expect(rt.build.items[rt.build.equipped['Weapon 2']!]?.name).toBe('Nightfall');
+    expect(rt.build.items[rt.build.equipped['Belt']!]?.name).toBe('Darkness Enthroned');
+    expect(rt.build.items[rt.build.equipped['Weapon 1']!]?.name).toBe("Atziri's Contempt");
+    expect(rt.build.items[rt.build.equipped['Helmet']!]?.name).toBe("Atziri's Disdain");
+    expect(rt.build.items[rt.build.equipped['Weapon 2 Swap']!]?.name).toBe('Deathrattle');
+    expect(rt.build.items[rt.build.equipped['Gloves']!]?.name).toBe('Death Articulated');
+    const rtJewelId = Object.values(rt.build.tree.socketedJewels ?? {})[0];
+    expect(rtJewelId ? rt.build.items[rtJewelId]?.name : '').toBe('Heart of the Well');
   });
 });

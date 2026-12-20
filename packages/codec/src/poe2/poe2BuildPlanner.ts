@@ -1,19 +1,20 @@
-import type {
-  Build,
-  EquipmentSlotId,
-  GemDefinition,
-  GemInstance,
-  Item,
-  ItemRarity,
-  ItemSetSpec,
-  Locale,
-  LocalizedText,
-  PassiveNode,
-  PassiveTreeData,
-  SkillGroup,
-  SkillSetSpec,
-  SkippedGemDiagnostic,
-  TreeSpec,
+import {
+  isVariantActiveForItem,
+  type Build,
+  type EquipmentSlotId,
+  type GemDefinition,
+  type GemInstance,
+  type Item,
+  type ItemRarity,
+  type ItemSetSpec,
+  type Locale,
+  type LocalizedText,
+  type PassiveNode,
+  type PassiveTreeData,
+  type SkillGroup,
+  type SkillSetSpec,
+  type SkippedGemDiagnostic,
+  type TreeSpec,
 } from '@webpob/core';
 import {
   createDefaultConfig,
@@ -22,19 +23,26 @@ import {
   getClassesForGame,
   getGemById,
   getLoadedTreeVersions,
+  getLocalizedBaseName,
+  getLocalizedUniqueName,
   getSelectedPassiveVariantEffect,
   getTreeForGame,
   getUniquesForGame,
   hasOfficialTreeLoaded,
+  lookupPoe2LegacyRuneName,
   lookupUniqueNameEnFromZh,
   lookupUniqueNameZh,
   lookupUniqueNameZhTw,
+  lookupUniqueOfficialBaseZh,
+  POE2_RUNE_ZH_CN_NAMES,
+  resolveBaseItemName,
   resolveCanonicalPassiveNodeId,
   resolveCharacterDefaultEnemyConfig,
   resolveGemFromPobRef,
+  resolvePoe2RuneNameToEn,
   type CompactUniqueEntry,
 } from '@webpob/data';
-import { localizeStatLine, toSimplifiedZh } from '@webpob/i18n';
+import { localizeStatLine, toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
 import { buildItemViaCanonicalPipeline } from '../canonicalItemBuilder.js';
 import {
   POE2_ALL_ASCENDANCY_META,
@@ -297,12 +305,27 @@ export function sanitizePoe2BuildPlannerFilename(name: string): string {
   return `${stem}.build`;
 }
 
+const HAS_CJK_RE = /[\u3400-\u9fff]/;
+
 function sanitizeSegmentForGggMarkup(text: string): string {
   return text
     .replace(/\r\n?/g, '\n')
     .replace(POB_INLINE_MOD_TAG_RE, '')
+    .replace(/\[([^\]|]+)\|([^\]]+)\]/g, '$2')
+    .replace(/\[([^\]]+)\]/g, '$1')
     .replace(/[{}]/g, '')
     .trim();
+}
+
+function resolveCanonicalUniqueEn(item: Item): string | undefined {
+  if (item.rarity !== 'UNIQUE') return undefined;
+  const rawName = item.name?.trim() || '';
+  if (!rawName) return undefined;
+  if (!HAS_CJK_RE.test(rawName)) return rawName;
+
+  const baseHint =
+    item.baseName?.trim() || item.baseNameZh?.trim() || item.baseNameZhTw?.trim() || undefined;
+  return lookupUniqueNameEnFromZh(rawName, 'poe2', baseHint) ?? rawName;
 }
 
 function resolveAscendancyFlexible(
@@ -499,33 +522,255 @@ function formatAttributeOverrideNote(attr: 'str' | 'dex' | 'int', locale: Locale
   return 'Allocate Intelligence';
 }
 
+function resolvePlannerBaseName(item: Item, locale: Locale, canonicalUniqueEn?: string): string {
+  const rawBase = item.baseName?.trim() || '';
+  const catalogUniqueBaseEn =
+    !rawBase && item.rarity === 'UNIQUE' && canonicalUniqueEn
+      ? findPoe2UniqueByName(canonicalUniqueEn)?.b?.trim() || ''
+      : '';
+  const candidateForResolve =
+    rawBase ||
+    catalogUniqueBaseEn ||
+    (item.rarity === 'NORMAL' || item.rarity === 'MAGIC' ? item.name?.trim() || '' : '');
+  const resolvedEnBase = candidateForResolve
+    ? resolveBaseItemName(candidateForResolve, 'poe2') ?? candidateForResolve
+    : '';
+
+  if (locale === 'en') {
+    if (!candidateForResolve) return '';
+    return HAS_CJK_RE.test(candidateForResolve) ? resolvedEnBase : candidateForResolve;
+  }
+
+  if (locale === 'zh-CN') {
+    // Prefer official zh-CN catalog lookup before item.baseNameZh (which may hold zh-TW text from TW paste).
+    if (resolvedEnBase) {
+      const fromDict = getLocalizedBaseName(resolvedEnBase, 'zh-CN', 'poe2');
+      if (HAS_CJK_RE.test(fromDict)) return fromDict;
+    }
+    if (rawBase && rawBase !== resolvedEnBase) {
+      const fromRaw = getLocalizedBaseName(rawBase, 'zh-CN', 'poe2');
+      if (HAS_CJK_RE.test(fromRaw)) return fromRaw;
+    }
+    if (item.baseNameZh?.trim() && HAS_CJK_RE.test(item.baseNameZh)) {
+      return toSimplifiedZh(item.baseNameZh.trim());
+    }
+    if (item.rarity === 'UNIQUE' && canonicalUniqueEn) {
+      const uniqueBaseZh = lookupUniqueOfficialBaseZh(canonicalUniqueEn, 'poe2');
+      if (uniqueBaseZh && HAS_CJK_RE.test(uniqueBaseZh)) return toSimplifiedZh(uniqueBaseZh);
+    }
+    return rawBase ? (HAS_CJK_RE.test(rawBase) ? toSimplifiedZh(rawBase) : rawBase) : '';
+  }
+
+  // zh-TW
+  if (item.baseNameZhTw?.trim() && HAS_CJK_RE.test(item.baseNameZhTw)) {
+    return item.baseNameZhTw.trim();
+  }
+  if (resolvedEnBase) {
+    const fromTw = getLocalizedBaseName(resolvedEnBase, 'zh-TW', 'poe2', item.baseNameZh?.trim());
+    if (HAS_CJK_RE.test(fromTw)) return fromTw;
+  }
+  if (rawBase && rawBase !== resolvedEnBase) {
+    const fromRawTw = getLocalizedBaseName(rawBase, 'zh-TW', 'poe2', item.baseNameZh?.trim());
+    if (HAS_CJK_RE.test(fromRawTw)) return fromRawTw;
+  }
+  if (item.baseNameZh?.trim() && HAS_CJK_RE.test(item.baseNameZh)) {
+    return toTraditionalZh(item.baseNameZh.trim());
+  }
+  if (item.rarity === 'UNIQUE' && canonicalUniqueEn) {
+    const uniqueBaseZh = lookupUniqueOfficialBaseZh(canonicalUniqueEn, 'poe2');
+    if (uniqueBaseZh && HAS_CJK_RE.test(uniqueBaseZh)) return toTraditionalZh(uniqueBaseZh);
+  }
+  return rawBase ? (HAS_CJK_RE.test(rawBase) ? toTraditionalZh(rawBase) : rawBase) : '';
+}
+
+function isUnaffixedCjkBaseName(
+  candidate: string,
+  enBase: string,
+  cleanBase: string,
+): boolean {
+  const trimmed = candidate.trim();
+  if (!trimmed || !HAS_CJK_RE.test(trimmed)) return true;
+  if (toSimplifiedZh(trimmed) === toSimplifiedZh(cleanBase)) return true;
+  if (enBase) {
+    const cnBase = getLocalizedBaseName(enBase, 'zh-CN', 'poe2');
+    const twBase = getLocalizedBaseName(enBase, 'zh-TW', 'poe2');
+    if (
+      (HAS_CJK_RE.test(cnBase) && toSimplifiedZh(trimmed) === toSimplifiedZh(cnBase)) ||
+      (HAS_CJK_RE.test(twBase) && trimmed === twBase)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function resolvePlannerTitle(item: Item, locale: Locale): string {
+  const rawName = item.name?.trim() || '';
+  const rawBase = item.baseName?.trim() || '';
+  const canonicalUniqueEn = resolveCanonicalUniqueEn(item);
+
+  const cleanBase = sanitizeSegmentForGggMarkup(
+    resolvePlannerBaseName(item, locale, canonicalUniqueEn),
+  );
+  const hasCjkBase = HAS_CJK_RE.test(cleanBase);
+  const enBaseForMagic =
+    resolveBaseItemName(rawBase || rawName, 'poe2') ?? (rawBase || rawName);
+
+  let resolvedName = rawName;
+  if (item.rarity === 'UNIQUE') {
+    if (locale === 'en') {
+      resolvedName = canonicalUniqueEn || rawName;
+    } else if (locale === 'zh-CN') {
+      // Prefer official zh-CN catalog lookup before item.nameZh (which may hold zh-TW text from TW paste).
+      const cnUnique = canonicalUniqueEn
+        ? getLocalizedUniqueName(canonicalUniqueEn, 'zh-CN', 'poe2')
+        : '';
+      if (cnUnique && HAS_CJK_RE.test(cnUnique)) {
+        resolvedName = cnUnique;
+      } else if (item.nameZh?.trim() && HAS_CJK_RE.test(item.nameZh)) {
+        resolvedName = toSimplifiedZh(item.nameZh.trim());
+      } else if (HAS_CJK_RE.test(rawName)) {
+        resolvedName = toSimplifiedZh(rawName);
+      }
+    } else {
+      // zh-TW
+      if (item.nameZhTw?.trim() && HAS_CJK_RE.test(item.nameZhTw)) {
+        resolvedName = item.nameZhTw.trim();
+      } else if (canonicalUniqueEn) {
+        const twUnique = getLocalizedUniqueName(
+          canonicalUniqueEn,
+          'zh-TW',
+          'poe2',
+          item.nameZh?.trim(),
+        );
+        if (HAS_CJK_RE.test(twUnique)) {
+          resolvedName = twUnique;
+        } else if (item.nameZh?.trim() && HAS_CJK_RE.test(item.nameZh)) {
+          resolvedName = toTraditionalZh(item.nameZh.trim());
+        } else if (HAS_CJK_RE.test(rawName)) {
+          resolvedName = toTraditionalZh(rawName);
+        }
+      } else if (item.nameZh?.trim() && HAS_CJK_RE.test(item.nameZh)) {
+        resolvedName = toTraditionalZh(item.nameZh.trim());
+      } else if (HAS_CJK_RE.test(rawName)) {
+        resolvedName = toTraditionalZh(rawName);
+      }
+    }
+  } else if (item.rarity === 'NORMAL') {
+    if (cleanBase) {
+      resolvedName = cleanBase;
+    } else if (locale === 'zh-CN' && HAS_CJK_RE.test(rawName)) {
+      resolvedName = toSimplifiedZh(rawName);
+    } else if (locale === 'zh-TW' && HAS_CJK_RE.test(rawName)) {
+      resolvedName = toTraditionalZh(rawName);
+    }
+  } else if (item.rarity === 'MAGIC') {
+    if (locale === 'en') {
+      if (HAS_CJK_RE.test(rawName) && cleanBase && !HAS_CJK_RE.test(cleanBase)) {
+        resolvedName = cleanBase;
+      }
+    } else if (locale === 'zh-CN') {
+      const cjkCandidate =
+        item.nameZh?.trim() && HAS_CJK_RE.test(item.nameZh)
+          ? item.nameZh.trim()
+          : HAS_CJK_RE.test(rawName)
+            ? rawName
+            : '';
+      if (hasCjkBase && isUnaffixedCjkBaseName(cjkCandidate, enBaseForMagic, cleanBase)) {
+        resolvedName = cleanBase;
+      } else if (cjkCandidate) {
+        resolvedName = toSimplifiedZh(cjkCandidate);
+      } else if (hasCjkBase) {
+        resolvedName = cleanBase;
+      }
+    } else {
+      // zh-TW
+      const cjkCandidate =
+        item.nameZhTw?.trim() && HAS_CJK_RE.test(item.nameZhTw)
+          ? item.nameZhTw.trim()
+          : item.nameZh?.trim() && HAS_CJK_RE.test(item.nameZh)
+            ? item.nameZh.trim()
+            : HAS_CJK_RE.test(rawName)
+              ? rawName
+              : '';
+      if (hasCjkBase && isUnaffixedCjkBaseName(cjkCandidate, enBaseForMagic, cleanBase)) {
+        resolvedName = cleanBase;
+      } else if (cjkCandidate) {
+        resolvedName = toTraditionalZh(cjkCandidate);
+      } else if (hasCjkBase) {
+        resolvedName = cleanBase;
+      }
+    }
+  } else {
+    // RARE (or unknown)
+    if (locale === 'en') {
+      if (HAS_CJK_RE.test(rawName) && cleanBase && !HAS_CJK_RE.test(cleanBase)) {
+        resolvedName = cleanBase;
+      }
+    } else if (locale === 'zh-CN') {
+      if (item.nameZh?.trim() && HAS_CJK_RE.test(item.nameZh)) {
+        resolvedName = toSimplifiedZh(item.nameZh.trim());
+      } else if (HAS_CJK_RE.test(rawName)) {
+        resolvedName = toSimplifiedZh(rawName);
+      } else if (hasCjkBase) {
+        resolvedName = cleanBase;
+      }
+    } else if (locale === 'zh-TW') {
+      if (item.nameZhTw?.trim() && HAS_CJK_RE.test(item.nameZhTw)) {
+        resolvedName = item.nameZhTw.trim();
+      } else if (item.nameZh?.trim() && HAS_CJK_RE.test(item.nameZh)) {
+        resolvedName = toTraditionalZh(item.nameZh.trim());
+      } else if (HAS_CJK_RE.test(rawName)) {
+        resolvedName = toTraditionalZh(rawName);
+      } else if (hasCjkBase) {
+        resolvedName = cleanBase;
+      }
+    }
+  }
+
+  const cleanName = sanitizeSegmentForGggMarkup(resolvedName || cleanBase || 'Item');
+  const shouldOmitParentheticalBase =
+    !cleanBase ||
+    cleanBase.toLowerCase() === cleanName.toLowerCase() ||
+    (item.rarity === 'MAGIC' && cleanName.toLowerCase().includes(cleanBase.toLowerCase()));
+  return shouldOmitParentheticalBase ? cleanName : `${cleanName} (${cleanBase})`;
+}
+
+function resolvePlannerRuneName(rawRune: string, locale: Locale): string {
+  const clean = sanitizeSegmentForGggMarkup(rawRune);
+  if (!clean) return '';
+  const canonicalEn = resolvePoe2RuneNameToEn(clean) || clean;
+  if (locale === 'en') return canonicalEn;
+
+  const exactCn = Object.hasOwn(POE2_RUNE_ZH_CN_NAMES, canonicalEn)
+    ? POE2_RUNE_ZH_CN_NAMES[canonicalEn]
+    : undefined;
+  if (locale === 'zh-CN') {
+    if (exactCn) return exactCn;
+    const legacyCn = lookupPoe2LegacyRuneName(canonicalEn, 'zh-CN');
+    if (legacyCn) return legacyCn;
+    const baseCn = getLocalizedBaseName(canonicalEn, 'zh-CN', 'poe2');
+    if (HAS_CJK_RE.test(baseCn)) return baseCn;
+    return HAS_CJK_RE.test(clean) ? toSimplifiedZh(clean) : clean;
+  }
+
+  // zh-TW
+  const legacyTw = lookupPoe2LegacyRuneName(canonicalEn, 'zh-TW');
+  if (legacyTw) return legacyTw;
+  const baseTw = getLocalizedBaseName(canonicalEn, 'zh-TW', 'poe2', exactCn);
+  if (HAS_CJK_RE.test(baseTw)) return baseTw;
+  if (exactCn) return toTraditionalZh(exactCn);
+  return HAS_CJK_RE.test(clean) ? toTraditionalZh(clean) : clean;
+}
+
 function formatItemHintAdditionalText(item: Item, locale: Locale): string {
   const color = RARITY_COLOR_TAG[item.rarity] ?? 'silver';
-  const displayName =
-    locale === 'zh-CN'
-      ? item.nameZh || item.name
-      : locale === 'zh-TW'
-        ? item.nameZhTw || item.nameZh || item.name
-        : item.name;
-  const displayBase =
-    locale === 'zh-CN'
-      ? item.baseNameZh || item.baseName
-      : locale === 'zh-TW'
-        ? item.baseNameZhTw || item.baseNameZh || item.baseName
-        : item.baseName;
-
-  const cleanName = sanitizeSegmentForGggMarkup(displayName || displayBase || 'Item');
-  const cleanBase = sanitizeSegmentForGggMarkup(displayBase || '');
-  const titleText =
-    cleanBase && cleanBase.toLowerCase() !== cleanName.toLowerCase()
-      ? `${cleanName} (${cleanBase})`
-      : cleanName;
-
+  const titleText = resolvePlannerTitle(item, locale);
   const lines: string[] = [`<${color}>{${titleText}}`];
 
   if (item.runes && item.runes.length > 0) {
     const cleanRunes = item.runes
-      .map((r) => sanitizeSegmentForGggMarkup(r))
+      .map((r) => resolvePlannerRuneName(r, locale))
       .filter(Boolean);
     if (cleanRunes.length > 0) {
       const runePrefix = locale === 'zh-CN' ? '符文：' : locale === 'zh-TW' ? '符文：' : 'Runes: ';
@@ -533,15 +778,20 @@ function formatItemHintAdditionalText(item: Item, locale: Locale): string {
     }
   }
 
+  const activeVariant = item.variant ?? item.selectedVariant;
   const modLines: string[] = [];
-  for (const rawLine of [...(item.implicits ?? []), ...(item.explicits ?? [])]) {
-    const preClean = sanitizeSegmentForGggMarkup(rawLine);
-    if (!preClean) continue;
-    const cleanLine =
-      locale === 'en'
-        ? preClean
-        : sanitizeSegmentForGggMarkup(localizeStatLine(preClean, locale, 'poe2'));
-    if (cleanLine) modLines.push(cleanLine);
+  for (const rawEntry of [...(item.implicits ?? []), ...(item.explicits ?? [])]) {
+    if (typeof rawEntry !== 'string') continue;
+    for (const rawLine of rawEntry.split(/\r?\n/)) {
+      if (!isVariantActiveForItem(rawLine, activeVariant)) continue;
+      const preClean = sanitizeSegmentForGggMarkup(rawLine);
+      if (!preClean) continue;
+      const cleanLine =
+        locale === 'en'
+          ? preClean
+          : sanitizeSegmentForGggMarkup(localizeStatLine(preClean, locale, 'poe2'));
+      if (cleanLine) modLines.push(cleanLine);
+    }
   }
   if (modLines.length > 0) {
     lines.push(`<grey>{${modLines.join('\n')}}`);
@@ -680,10 +930,7 @@ export function exportBuildToPoe2BuildPlanner(
     if (socketedItemId) {
       const jewelItem = build.items[socketedItemId];
       if (jewelItem) {
-        const rawUnique = jewelItem.name.trim();
-        if (jewelItem.rarity === 'UNIQUE' && rawUnique) {
-          uniqueName = lookupUniqueNameEnFromZh(rawUnique, 'poe2') ?? rawUnique;
-        }
+        uniqueName = resolveCanonicalUniqueEn(jewelItem);
         noteParts.push(formatItemHintAdditionalText(jewelItem, locale));
       }
     }
@@ -802,11 +1049,7 @@ export function exportBuildToPoe2BuildPlanner(
       const item = build.items[itemId];
       if (!item) continue;
 
-      const rawUnique = item.name.trim();
-      const uniqueName =
-        item.rarity === 'UNIQUE' && rawUnique
-          ? lookupUniqueNameEnFromZh(rawUnique, 'poe2') ?? rawUnique
-          : undefined;
+      const uniqueName = resolveCanonicalUniqueEn(item);
 
       inventorySlots.push({
         inventory_id: mapping.inventory_id,

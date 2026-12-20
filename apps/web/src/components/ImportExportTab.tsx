@@ -82,6 +82,7 @@ export function ImportExportTab() {
     ensureOfficialDataLoaded,
     ensureBuildCodecDataLoaded,
     ensureSecondaryDataLoaded,
+    ensureLocaleOverlayLoaded,
   } = useWebPobStore();
 
   const [importInput, setImportInput] = useState('');
@@ -217,6 +218,7 @@ export function ImportExportTab() {
       ensureOfficialDataLoaded('poe2', treeVersion || 'latest'),
       ensureBuildCodecDataLoaded('poe2'),
       ensureSecondaryDataLoaded('poe2'),
+      Promise.resolve(ensureLocaleOverlayLoaded('poe2', locale)).catch(() => undefined),
     ]);
   };
 
