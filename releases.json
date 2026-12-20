@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.55",
+      "tag": "v0.9.55",
+      "commit": "264a87b2",
+      "deploymentId": "9d485f2b-7635-40e8-914b-9af820aeae0e",
+      "previewUrl": "https://9d485f2b.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Unify PoE 2 Weapon Set I/II/III passive tree and UI colors to match in-game Red/Green/Blue (Shared Gold), and localize PoE 2 .build planner item tooltips, uniques, bases, flasks, charms, jewels, and runes across zh-CN/zh-TW/en",
+      "status": "active",
+      "deployedAt": "2026-12-20T09:27:17.689Z"
+    },
+    {
       "version": "0.9.54",
       "tag": "v0.9.54",
       "commit": "022179d",
@@ -11,7 +22,7 @@
       "previewUrl": "https://fae9b410.webpob.pages.dev",
       "branch": "main",
       "notes": "Complete PoE 2 1.0 Time-Lost Jewel forged/radius mod catalog (168 workshop mods, 202 crafting grant prefixes, 2P/2S rare caps, Large compound handoff), fix CN/TW/EN unscalable & spaced-range parsing, add signed radius effect calc with LuaJIT golden parity, and route legacy Maxroll 0.5 builds to tree 0_5",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-20T08:18:25.707Z"
     },
     {
@@ -1213,5 +1224,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-20T08:18:25.707Z"
+  "updatedAt": "2026-12-20T09:27:17.689Z"
 }
