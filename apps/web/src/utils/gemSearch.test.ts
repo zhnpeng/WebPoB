@@ -532,7 +532,7 @@ describe('PoE 2 1.0 class filters and localized skill details', () => {
 });
 
 it.each([
-  ['active_blocking', '主动格挡', '格擋'],
+  ['active_blocking', '主动格挡', '主動格擋'],
   ['ammunition', '弹药', '彈藥'],
   ['bone', '骸骨', '骨'],
   ['command', '号令', '號令'],
@@ -560,7 +560,7 @@ it.each([
   ['wind', '疾风', '疾風'],
   ['wolf', '狼人', '狼人'],
 ])('localizes gem tag %s with official CN/TW labels', (tag, cn, tw) => {
-  expect(localizeGemTag(tag!, 'en')).toBe(tag);
+  expect(localizeGemTag(tag!, 'en')).toBe(tag === 'active_blocking' ? 'Active Blocking' : tag);
   expect(localizeGemTag(tag!, 'zh-CN')).toBe(cn);
   expect(localizeGemTag(tag!, 'zh-TW')).toBe(tw);
 });
