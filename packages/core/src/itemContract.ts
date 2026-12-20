@@ -50,29 +50,45 @@ export function isDesecratedModLine(line: string): boolean {
 }
 
 /**
- * Checks whether a modifier line's `{variant:1,2}` tag (if still present) matches `activeVariant`.
+ * Checks whether a modifier line's `{variant:1,2}` tag (if still present) matches `activeVariant`
+ * (either a single variant index or a list of active grouped variant indices).
  * Lines without `{variant:...}` or items without an `activeVariant` always return `true`.
  */
-export function isVariantActiveForItem(rawLine: string, activeVariant?: number): boolean {
+export function isVariantActiveForItem(
+  rawLine: string,
+  activeVariant?: number | readonly number[],
+): boolean {
   if (typeof rawLine !== 'string') return false;
-  if (activeVariant === undefined || !Number.isFinite(activeVariant)) return true;
+  const activeList = Array.isArray(activeVariant)
+    ? activeVariant.filter((num): num is number => typeof num === 'number' && Number.isFinite(num))
+    : typeof activeVariant === 'number' && Number.isFinite(activeVariant)
+      ? [activeVariant]
+      : [];
+  if (activeList.length === 0) return true;
   const match = rawLine.match(VARIANT_TAG_RE);
   if (!match?.[1]) return true;
   const variants = match[1]
     .split(',')
     .map((part) => Number(part.trim()))
     .filter((num) => Number.isFinite(num));
-  return variants.length === 0 || variants.includes(activeVariant);
+  return variants.length === 0 || variants.some((v) => activeList.includes(v));
 }
 
 /**
  * Extracts clean, active modifier lines from an item's implicits, explicits, or both:
  * 1. Splits multi-line strings safely.
- * 2. Filters out inactive `{variant:...}` lines when `item.variant` is defined.
+ * 2. Filters out inactive `{variant:...}` lines when `item.variant` / `item.selectedVariant` / `item.variantAlts` is defined.
  * 3. Strips all `{...}` PoB metadata tags via `stripItemModTags`.
  */
 export function getCleanItemModLines(
-  item: (Pick<Item, 'implicits' | 'explicits'> & { variant?: number }) | null | undefined,
+  item:
+    | (Pick<Item, 'implicits' | 'explicits'> & {
+        variant?: number;
+        selectedVariant?: number;
+        variantAlts?: readonly number[];
+      })
+    | null
+    | undefined,
   section: 'implicits' | 'explicits' | 'all' = 'all',
 ): string[] {
   if (!item) return [];
@@ -84,11 +100,23 @@ export function getCleanItemModLines(
       : section === 'explicits'
         ? safeExplicits
         : [...safeImplicits, ...safeExplicits];
+  const primaryVariant = item.selectedVariant ?? item.variant;
+  const activeVariants: number[] = [];
+  if (typeof primaryVariant === 'number' && Number.isFinite(primaryVariant)) {
+    activeVariants.push(primaryVariant);
+  }
+  if (Array.isArray(item.variantAlts)) {
+    for (const v of item.variantAlts) {
+      if (typeof v === 'number' && Number.isFinite(v) && !activeVariants.includes(v)) {
+        activeVariants.push(v);
+      }
+    }
+  }
   const out: string[] = [];
   for (const rawEntry of rawList) {
     if (typeof rawEntry !== 'string') continue;
     for (const rawLine of rawEntry.split(/\r?\n/)) {
-      if (!isVariantActiveForItem(rawLine, item.variant)) continue;
+      if (!isVariantActiveForItem(rawLine, activeVariants.length > 0 ? activeVariants : undefined)) continue;
       const clean = stripItemModTags(rawLine);
       if (clean) out.push(clean);
     }
@@ -102,7 +130,7 @@ export function getCleanItemModLines(
  */
 export function getDisplayItemModEntries(
   lines: readonly string[],
-  activeVariant?: number,
+  activeVariant?: number | readonly number[],
 ): DisplayItemModEntry[] {
   if (!Array.isArray(lines)) return [];
   const out: DisplayItemModEntry[] = [];

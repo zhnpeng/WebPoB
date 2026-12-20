@@ -188,6 +188,8 @@ export interface Mod {
    * multi-attribute stat line so `moreOmni` collapses siblings without collapsing distinct lines.
    */
   omniGroupId?: number;
+  /** Optional passive tree node ID (canonical or cluster bitfield ID) for breakdown-to-tree navigation (#2834). */
+  sourceNodeId?: number;
 }
 
 export type PassiveNodeKind = 'start' | 'small' | 'notable' | 'keystone' | 'mastery' | 'jewel';
@@ -646,6 +648,10 @@ export interface Item {
   variant?: number;
   /** Selected unique variant index when specified in PoB item text (`Selected Variant: N`). */
   selectedVariant?: number;
+  /** Additional grouped unique variant indices (PoB `Has Alt Variant` / `Selected Alt Variant: N` for #2726). */
+  variantAlts?: number[];
+  /** Optional source league label (e.g. `Conquerors of Wraeclast`, #2966). */
+  league?: string;
   /**
    * Whether `armourStats` / `weaponStats` already include local modifiers & quality
    * (true for in-game Ctrl+C clipboard text; false for PoB XML `<Item>` & Unique catalog).
@@ -739,6 +745,10 @@ export interface BuildConfig {
   hollowBellsTriggerDps?: boolean;
   /** PoE 2 1.0+ Martyr of the First Edict (+1 permanent normal passive skill point; defaults to active at Lv.65+ on 1.0+ trees). */
   poe2MartyrPassivePoint?: boolean;
+  /** PoE 2 Blazing Critical independent buff state (separate from generic Crit Recently, #2932). */
+  conditionBlazingCritical?: boolean;
+  /** PoE 2 broken boss faces count imported from character quest stats (`# broken boss faces`, #2951). */
+  configBossFaceBroken?: number;
   /** Free-form custom modifiers (supports both English and Chinese lines!). */
   customMods: string;
   /** Generic PoB `<ConfigSet><Input>` key-value map for Condition/Multiplier resolution. */
@@ -890,7 +900,7 @@ export interface StatBreakdownRow {
   incPct: number;
   moreMultiplier: number;
   total: number;
-  sources: Array<{ source: string; type: ModType; value: number | string }>;
+  sources: Array<{ source: string; type: ModType; value: number | string; nodeId?: number }>;
 }
 
 export interface ItemGrantedSupportSummary {
