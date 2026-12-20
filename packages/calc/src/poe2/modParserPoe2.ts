@@ -1,6 +1,8 @@
 import { KeywordFlag, ModFlag, type Mod, type ModTag, type ModType } from '@webpob/core';
 import { parseModCompositional } from '../compositionalModParser.js';
 import { parseConditionalSuffix } from '../modTagEval.js';
+import { POE2_SYNC_2779_MOD_RULES } from './poe2Sync2779ModRules.js';
+import { POE2_SYNC_2873_MOD_RULES } from './poe2Sync2873ModRules.js';
 
 export interface Poe2ParserRule {
   pattern: RegExp;
@@ -251,6 +253,8 @@ function withThisWeapon(mod: Mod): Mod {
 }
 
 export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
+  ...POE2_SYNC_2779_MOD_RULES,
+  ...POE2_SYNC_2873_MOD_RULES,
   // PoB 2 1.0 uniques (#2876). Keep the conditional rules ahead of generic
   // damage, penetration and granted-skill parsing so their scopes survive.
   { pattern: /^Charms cannot be used$/i,
