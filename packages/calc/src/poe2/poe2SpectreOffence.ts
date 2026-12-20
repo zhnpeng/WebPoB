@@ -8,6 +8,7 @@ import {
   DAMAGE_TYPES,
   KeywordFlag,
   ModFlag,
+  isSlotActiveForWeaponSet,
 } from '@webpob/core';
 import {
   findSpectreCompanionEntry,
@@ -792,4 +793,48 @@ export function resolvePoe2PersistentUndeadMinionTypes(
     }),
   }));
   return resolvePoe2PersistentMinionTypes(undeadGroups, activeWeaponSet, lookup);
+}
+
+/** Active undead minion count for per-Undead-Minion scaling (e.g. Bonemeld), distinct from Muster's unique types. */
+export function resolvePoe2ActiveUndeadMinionCount(
+  groups: SkillGroup[],
+  activeWeaponSet: WeaponSetId,
+  lookup: (id: string) => GemDefinition | undefined,
+): number {
+  let total = 0;
+  for (const group of groups) {
+    if (!group.enabled) continue;
+    if (group.weaponSets?.length && !group.weaponSets.includes(activeWeaponSet)) continue;
+    if (group.slot && !isSlotActiveForWeaponSet(group.slot, activeWeaponSet)) continue;
+    for (const gem of group.gems) {
+      if (!gem.enabled) continue;
+      const effectiveGemId = resolveBoundPoe2SummonGemId(gem) ?? gem.gemId;
+      const def = lookup(effectiveGemId) ?? lookup(gem.gemId);
+      if (def?.category !== 'active') continue;
+      const types = def.skillTypes ?? [];
+      if (!types.includes('Minion') || !types.includes('CreatesUndeadMinion')) continue;
+      if (isPoe2SpectreOrCompanionGemId(gem.gemId)) {
+        const rawId = gem.skillMinion?.trim();
+        const hasExplicitId = Boolean(rawId && !/^(?:none|nil)$/i.test(rawId));
+        if (!hasExplicitId) {
+          const byName = gem.nameSpec?.trim()
+            ? findSpectreCompanionEntry('poe2', undefined, gem.nameSpec)
+            : undefined;
+          if (!byName) continue;
+        }
+        if (isPoe2DisallowedNonBeastCompanion(gem)) continue;
+        if (
+          rawId?.startsWith('Metadata/Monsters/') &&
+          !resolvePoe2MinionProfile(gem, def.minionBase)
+        ) {
+          continue;
+        }
+      }
+      const rawCount = gem.count === undefined ? 1 : Number(gem.count);
+      if (Number.isFinite(rawCount) && rawCount > 0) {
+        total += Math.floor(rawCount);
+      }
+    }
+  }
+  return total;
 }

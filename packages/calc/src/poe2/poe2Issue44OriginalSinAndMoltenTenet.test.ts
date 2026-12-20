@@ -240,18 +240,44 @@ describe('Issue #44 — reservation and equipment modifiers', () => {
     expect(equipped.defence.life - empty.defence.life).toBe(84); // 5% campaign increase
   });
 
-  it('uses distinct active persistent undead types for armour, block and gained damage', () => {
+  it('scales armour, block and gained damage by active undead minion count while preserving Muster type count', () => {
     const b = ringBuild('poe2_spark');
-    b.config.customMods = ['+200 to Spirit', '+1% Chance to Block per Undead Minion',
+    b.config.customMods = ['+550 to Spirit', '+1% Chance to Block per Undead Minion',
       '+50 to Armour per Undead Minion', 'Gain 5% of Damage as Chaos Damage per Undead Minion'].join('\n');
-    addSkill(b, 'poe2_skeletalwarrior', 3);
-    addSkill(b, 'poe2_skeletalsniper');
-    const active = defenceWithContext(b);
-    expect(active.multipliers.PersistentUndeadMinionTypes).toBe(2);
-    expect(active.defence).toMatchObject({ blockChance: 2, armour: 100 });
-    expect(active.db.sum('BASE', 'DamageGainAsChaos')).toBe(10);
+
+    const empty = calculateBuild(b);
+    expect(empty.defence).toMatchObject({ blockChance: 0, armour: 0 });
+    const baseDps = empty.offence.totalDps;
+
+    addSkill(b, 'poe2_skeletalsniper', 0);
+    const zero = calculateBuild(b);
+    expect(zero.defence).toMatchObject({ blockChance: 0, armour: 0 });
+    expect(zero.offence.totalDps).toBeCloseTo(baseDps, 2);
+
+    b.skills.at(-1)!.gems[0]!.count = 1;
+    const one = calculateBuild(b);
+    expect(one.defence).toMatchObject({ blockChance: 1, armour: 50 });
+    expect(one.offence.totalDps).toBeCloseTo(baseDps * 1.05, 1);
+
+    b.skills.at(-1)!.gems[0]!.count = 3;
+    const three = calculateBuild(b);
+    expect(three.defence).toMatchObject({ blockChance: 3, armour: 150 });
+    expect(three.offence.totalDps).toBeCloseTo(baseDps * 1.15, 1);
+
+    // Mixed group: 3 Skeletal Snipers + 2 Skeletal Warriors -> 5 active undead minions, 2 distinct Muster types.
+    addSkill(b, 'poe2_skeletalwarrior', 2);
+    const mixedCtx = defenceWithContext(b);
+    expect(mixedCtx.multipliers.ActiveUndeadMinion).toBe(5);
+    expect(mixedCtx.multipliers.PersistentUndeadMinionTypes).toBe(2);
+    expect(mixedCtx.defence).toMatchObject({ blockChance: 5, armour: 250 });
+    expect(mixedCtx.db.sum('BASE', 'DamageGainAsChaos')).toBe(25);
+    expect(calculateBuild(b).offence.totalDps).toBeCloseTo(baseDps * 1.25, 1);
+
+    // Disabling the Skeletal Warrior group leaves 3 active Skeletal Snipers.
     b.skills.at(-1)!.enabled = false;
-    expect(calculateBuild(b).defence).toMatchObject({ blockChance: 1, armour: 50 });
+    const afterDisable = calculateBuild(b);
+    expect(afterDisable.defence).toMatchObject({ blockChance: 3, armour: 150 });
+    expect(afterDisable.offence.totalDps).toBeCloseTo(baseDps * 1.15, 1);
   });
 });
 

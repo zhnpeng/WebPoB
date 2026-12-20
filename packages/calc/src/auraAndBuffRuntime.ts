@@ -42,7 +42,7 @@ import {
   normalizeName,
   stripPobTags,
 } from './reservationHelpers.js';
-import { resolvePoe2PersistentUndeadMinionTypes } from './minionOffenceEngine.js';
+import { resolvePoe2ActiveUndeadMinionCount, resolvePoe2PersistentUndeadMinionTypes } from './minionOffenceEngine.js';
 import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
 import { canSupportActiveSkill } from './supportCompatibility.js';
 import { meetsPoe2SkillWeaponRequirement, spiritSkillAvailability } from './poe2/spiritReservation.js';
@@ -2192,8 +2192,11 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
       enemyDb.addMod(mkMod('Multiplier:ChaosDebuff', 'BASE', 1, `Skill Debuff: ${id}`));
     }
     const undeadTypes = resolvePoe2PersistentUndeadMinionTypes(build.skills, build.activeWeaponSet, id => lookupGem('poe2', id));
+    const undeadCount = resolvePoe2ActiveUndeadMinionCount(build.skills, build.activeWeaponSet, id => lookupGem('poe2', id));
     playerDb.setMultiplier('PersistentUndeadMinionTypes', undeadTypes);
     minionDb.setMultiplier('PersistentUndeadMinionTypes', undeadTypes);
+    playerDb.setMultiplier('ActiveUndeadMinion', undeadCount);
+    minionDb.setMultiplier('ActiveUndeadMinion', undeadCount);
   }
 
   // Summon Spectral Tiger stack count & tree/item trigger synthesis (Huntleader node 35011 / Farrul's Chase)

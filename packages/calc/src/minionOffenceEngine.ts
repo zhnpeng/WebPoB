@@ -48,6 +48,7 @@ import {
   hasConfiguredPoe2Companion,
   resolvePoe2PersistentMinionTypes,
   resolvePoe2PersistentUndeadMinionTypes,
+  resolvePoe2ActiveUndeadMinionCount,
 } from './poe2/poe2SpectreOffence.js';
 
 export {
@@ -61,6 +62,7 @@ export {
   hasConfiguredPoe2Companion,
   resolvePoe2PersistentMinionTypes,
   resolvePoe2PersistentUndeadMinionTypes,
+  resolvePoe2ActiveUndeadMinionCount,
 };
 
 export interface MinionOffenceInput {

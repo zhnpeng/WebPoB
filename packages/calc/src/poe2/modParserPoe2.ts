@@ -6448,15 +6448,15 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   },
   {
     pattern: /^\+(\d+)% Chance to Block per Undead Minion$/i,
-    build: (m, src) => [{ ...mkMod('BlockChance', 'BASE', Number(m[1]), src), tags: [{ type: 'Multiplier', var: 'PersistentUndeadMinionTypes' }] }],
+    build: (m, src) => [{ ...mkMod('BlockChance', 'BASE', Number(m[1]), src), tags: [{ type: 'Multiplier', var: 'ActiveUndeadMinion' }] }],
   },
   {
     pattern: /^\+(\d+) to Armour per Undead Minion$/i,
-    build: (m, src) => [{ ...mkMod('Armour', 'BASE', Number(m[1]), src), tags: [{ type: 'Multiplier', var: 'PersistentUndeadMinionTypes' }] }],
+    build: (m, src) => [{ ...mkMod('Armour', 'BASE', Number(m[1]), src), tags: [{ type: 'Multiplier', var: 'ActiveUndeadMinion' }] }],
   },
   {
     pattern: /^Gain (\d+)% of Damage as (?:Extra )?(Physical|Fire|Cold|Lightning|Chaos) Damage per Undead Minion$/i,
-    build: (m, src) => [{ ...mkMod(`DamageGainAs${capFirst(m[2]!)}`, 'BASE', Number(m[1]), src), tags: [{ type: 'Multiplier', var: 'PersistentUndeadMinionTypes' }] }],
+    build: (m, src) => [{ ...mkMod(`DamageGainAs${capFirst(m[2]!)}`, 'BASE', Number(m[1]), src), tags: [{ type: 'Multiplier', var: 'ActiveUndeadMinion' }] }],
   },
   {
     pattern: /^\+(\d+)% to Block chance per (\d+)% of maximum Mana you have$/i,
