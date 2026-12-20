@@ -14,6 +14,8 @@ import {
   createBlankCraftingItem,
   DEFAULT_CRAFT_PRICES,
   extractTargetsFromItemState,
+  getMaterialPriceEx,
+  validateCraftAction,
   instantiateRolledMod,
   listAvailableGoalGroups,
   solveCraftingRoutes,
@@ -222,7 +224,7 @@ function tinySolverContext(mods: CraftDataContext['mods']): CraftDataContext {
   };
 }
 
-function solverMod(id: string, side: 'P' | 'S', level = 1, pool: 'item' | 'bloodforged' | 'desecrated' | 'jewel' = 'item', group = id): CraftDataContext['mods'][number] {
+function solverMod(id: string, side: 'P' | 'S', level = 1, pool: 'item' | 'bloodforged' | 'desecrated' | 'jewel' | 'alloy' = 'item', group = id): CraftDataContext['mods'][number] {
   return { id, p: pool, t: side, lv: level, g: group, s: ['+(1-10) to maximum Life'], w: { default: 1 }, tags: ['life'] };
 }
 
@@ -232,6 +234,163 @@ function cheapPrices(overrides: Record<string, number> = {}) {
     materials: { ...DEFAULT_CRAFT_PRICES.materials, ...overrides },
   };
 }
+
+describe('PoE 2 1.0 smart crafting', () => {
+  const base = { baseName: 'Crimson Amulet', itemLevel: 82 };
+  const rare = (data: CraftDataContext) => createBlankCraftingItem(base.baseName, data, { itemLevel: 82, rarity: 'RARE' });
+  const mark = () => ctx.meta.marks!.find((entry) => entry.id === 'ConquerorsReforgeJewellery')!;
+
+  it('prices every mark and omen explicitly and supports both Alloy price keys', () => {
+    expect(ctx.meta.marks).toHaveLength(18);
+    for (const { id } of [...ctx.meta.marks!, ...ctx.meta.omens]) {
+      expect(DEFAULT_CRAFT_PRICES.materials[id], id).toBeGreaterThan(1);
+    }
+    expect(DEFAULT_CRAFT_PRICES.materials.CurrencyCorrupt).toBe(3);
+    const data = tinySolverContext([solverMod('Metal', 'P', 1, 'alloy')]);
+    expect(getMaterialPriceEx('Metal', DEFAULT_CRAFT_PRICES, data)).toBe(40);
+    expect(getMaterialPriceEx('alloy:Metal', { ...DEFAULT_CRAFT_PRICES, materials: {} })).toBe(40);
+    expect(getMaterialPriceEx('alloy:Metal', cheapPrices({ 'alloy:default': 17 }))).toBe(17);
+    expect(getMaterialPriceEx('alloy:Metal', cheapPrices({ 'alloy:Metal': 9 }))).toBe(9);
+  });
+
+  it('shares one crafted slot across two cheap Perfect Essences and honors a live crafted affix', () => {
+    const swaps = ['First', 'Second'].map((group) => ({
+      ...solverMod(group + 'Mod', 'P', 1, 'item', group), p: 'essence' as const, t: 'E' as const,
+    }));
+    const data = tinySolverContext([...swaps, solverMod('Carrier', 'S'), solverMod('Other', 'P'),
+      solverMod('Natural', 'P', 1, 'item', 'First')]);
+    data.essences = swaps.map((mod) => ({
+      id: mod.g, en: mod.g, type: 'Test', tier: 'perfect', lv: 1, mods: { Amulet: mod.id },
+    }));
+    data.essenceById = new Map(data.essences.map((e) => [e.id, e]));
+    const goal = { ...base, targets: swaps.map((m) => ({ side: 'P' as const, group: m.g, maxTierRank: 1 })) };
+    const prices = cheapPrices({ First: 0.001, Second: 0.001 });
+    const route = solveCraftingRoutes(goal, data, prices).routes.find((r) => r.strategyId === 'optimal_mdp')!;
+    expect(route.steps.filter((s) => s.actionSpec.action?.kind === 'essence')).toHaveLength(1);
+    expect(route.policy.stateActionByKey.get('R:1:0:1:0')?.action).toEqual({ kind: 'essence', id: 'Second' });
+    for (const [key, spec] of route.policy.stateActionByKey) {
+      if (key.includes(':c1')) expect(spec.action?.kind).not.toBe('essence');
+    }
+    const state = rare(data);
+    state.prefixes.push(instantiateRolledMod(swaps[0]!, 'P', () => 0.5, { isCrafted: true }));
+    state.suffixes.push(instantiateRolledMod(data.modById.get('Carrier')!, 'S', () => 0.5));
+    const advice = adviseLiveNextStep(state, route, goal, data);
+    expect(advice.recommendedSpec?.action?.kind).not.toBe('essence');
+    expect(advice.expectedRemainingCostEx).toBe(route.policy.stateValueByKey.get('R:1:0:1:0:c1'));
+    const exclusive = goal.targets.map((t) => ({ ...t, sourcePool: 'essence' as const }));
+    expect(solveCraftingRoutes({ ...base, targets: exclusive }, data, prices).feasible).toBe(false);
+  });
+
+  it('executes an Alloy finish on the opposite side and preserves the Alloy source on extraction', () => {
+    const alloy = solverMod('Metal', 'S', 20, 'alloy');
+    const data = tinySolverContext([solverMod('Keep', 'S'), solverMod('Carrier', 'P'), alloy,
+      solverMod('TooHigh', 'S', 90, 'alloy', 'Metal'), solverMod('Ordinary', 'S', 1, 'item', 'Metal')]);
+    const goal = { ...base, targets: [
+      { side: 'S' as const, group: 'Keep', maxTierRank: 1 },
+      { side: 'S' as const, group: 'Metal', maxTierRank: 1, sourcePool: 'alloy' as const },
+    ] };
+    const report = solveCraftingRoutes(goal, data, cheapPrices({ 'alloy:Metal': 1, OmenofSinistralCrystallisation: 0.001 }));
+    expect(report.feasible).toBe(true);
+    const route = report.routes.find((r) => r.strategyId === 'optimal_mdp')!;
+    expect(route.steps.some((s) => s.actionSpec.action?.kind === 'alloy')).toBe(true);
+    const state = rare(data);
+    state.suffixes.push(instantiateRolledMod(data.modById.get('Keep')!, 'S', () => 0.5));
+    state.prefixes.push(instantiateRolledMod(data.modById.get('Carrier')!, 'P', () => 0.5));
+    const spec = adviseLiveNextStep(state, route, goal, data).recommendedSpec!;
+    expect(spec.action).toEqual({ kind: 'alloy', modId: 'Metal' });
+    expect(spec.materialsPerAttempt).toEqual({ 'alloy:Metal': 1, OmenofSinistralCrystallisation: 1 });
+    expect(validateCraftAction(state, spec.action!, spec.omenIds, data).valid).toBe(true);
+    state.suffixes.push(instantiateRolledMod(data.modById.get('Ordinary')!, 'S', () => 0.5));
+    expect(adviseLiveNextStep(state, route, goal, data).goalCompleted).toBe(false);
+    state.suffixes[1] = instantiateRolledMod(alloy, 'S', () => 0.5, { isCrafted: true });
+    expect(adviseLiveNextStep(state, route, goal, data).goalCompleted).toBe(true);
+    expect(extractTargetsFromItemState(state, data)[2]?.sourcePool).toBe('alloy');
+  });
+
+  it('wipes missed Desecration with the cheapest eligible Forgemark and resolves its UID', () => {
+    const data = tinySolverContext([solverMod('Keep', 'S'), solverMod('Junk', 'P'),
+      solverMod('Abyss', 'P', 1, 'desecrated'), solverMod('Miss', 'P', 1, 'desecrated')]);
+    data.meta.marks = [{ ...mark(), id: 'Capped', maxItemLevel: 35 }, mark()];
+    data.meta.bones = [{ ...ctx.meta.bones[0]!, id: 'Bone', targetGroup: 'accessory', minLevel: 0, maxItemLevel: undefined }];
+    const goal = { ...base, targets: [
+      { side: 'S' as const, group: 'Keep', maxTierRank: 1 },
+      { side: 'P' as const, group: 'Abyss', maxTierRank: 1, sourcePool: 'desecrated' as const },
+    ] };
+    const prices = { ...cheapPrices({ Bone: 1, OmenofLight: 1680, OrbofAnnulment: 200, Capped: 1,
+      ChaosOrb: 200, GreaterChaosOrb: 200, PerfectChaosOrb: 200 }), whiteBaseCost: 1000 };
+    const route = solveCraftingRoutes(goal, data, prices).routes.find((r) => r.strategyId === 'optimal_mdp')!;
+    const state = rare(data);
+    state.suffixes.push(instantiateRolledMod(data.modById.get('Keep')!, 'S', () => 0.5));
+    state.prefixes.push(instantiateRolledMod(data.modById.get('Miss')!, 'P', () => 0.5, { isDesecrated: true }));
+    const spec = adviseLiveNextStep(state, route, goal, data).recommendedSpec!;
+    expect(spec.action).toEqual({ kind: 'mark', id: mark().id, targetUid: state.prefixes[0]!.uid });
+    expect(spec.attemptCostEx).toBe(80);
+    expect(spec.omenIds).toEqual([]);
+    expect(route.policy.stateActionByKey.get('R:1:1:0:1')?.action).toMatchObject({ targetUid: '__desecrated__' });
+    expect(route.policy.stateValueByKey.get('R:1:1:0:1')).toBeCloseTo(route.policy.stateValueByKey.get('R:1:1:0:0')! + 80);
+  });
+
+  it('uses a single Perfect Exalt to roll both open slots sequentially', () => {
+    const data = tinySolverContext([
+      solverMod('A', 'P', 70), solverMod('B', 'P', 70),
+      solverMod('LowA', 'P', 1, 'item', 'A'), solverMod('LowB', 'P', 1, 'item', 'B'),
+      solverMod('Other', 'S'),
+    ]);
+    const goal = { ...base, targets: ['A', 'B'].map((group) => ({ side: 'P' as const, group, maxTierRank: 1 })) };
+    const prices = { ...cheapPrices({
+      ExaltedOrb: 500, GreaterExaltedOrb: 500, PerfectExaltedOrb: 35, OmenofGreaterExaltation: 1,
+      ChaosOrb: 500, GreaterChaosOrb: 500, PerfectChaosOrb: 500, OrbofAnnulment: 500,
+    }), whiteBaseCost: 1000 };
+    const route = solveCraftingRoutes(goal, data, prices).routes.find((r) => r.strategyId === 'optimal_mdp')!;
+    const key = 'R:0:1:3:0';
+    const spec = route.policy.stateActionByKey.get(key)!;
+    expect(spec.action).toEqual({ kind: 'currency', id: 'PerfectExaltedOrb' });
+    expect(spec.omenIds).toEqual(['OmenofGreaterExaltation']);
+    expect(route.policy.stateValueByKey.get(key)).toBeCloseTo(36);
+    expect(route.policy.stateActionByKey.get('R:1:1:3:0')?.omenIds).not.toContain('OmenofGreaterExaltation');
+  });
+
+  it('prepares eight Catalysts on a 40% base for Catalysing Greater Exaltation', () => {
+    const data = tinySolverContext([solverMod('Goal', 'P', 60),
+      { ...solverMod('Junk', 'P', 60), tags: ['mana'] }, solverMod('Other', 'S')]);
+    data.bases = { ...data.bases, [base.baseName]: { ...data.bases[base.baseName]!, implicit: '+20% to Maximum Quality' } };
+    data.meta.catalysts = [{ ...ctx.meta.catalysts[0]!, id: 'Cat', matchTags: ['life'], targetCategory: 'jewellery' }];
+    const goal = { ...base, targets: [{ side: 'P' as const, group: 'Goal', maxTierRank: 1 }] };
+    const prices = { ...cheapPrices({
+      ExaltedOrb: 500, PerfectExaltedOrb: 500, GreaterExaltedOrb: 1, OmenofCatalysingExaltation: 0.01, Cat: 0.001,
+    }), whiteBaseCost: 1000 };
+    const route = solveCraftingRoutes(goal, data, prices).routes.find((r) => r.strategyId === 'optimal_mdp')!;
+    const spec = route.policy.stateActionByKey.get('R:0:0:3:0')!;
+    expect(spec.action).toEqual({ kind: 'currency', id: 'GreaterExaltedOrb' });
+    expect(spec.materialsPerAttempt.Cat).toBe(8);
+    expect(route.policy.stateProgressProbByKey.get('R:0:0:3:0')).toBeCloseTo(5 / 6);
+    const state = rare(data);
+    state.suffixes = Array.from({ length: 3 }, () => instantiateRolledMod(data.modById.get('Other')!, 'S', () => 0.5));
+    state.catalystId = 'Cat';
+    state.catalystQuality = 20;
+    const advice = adviseLiveNextStep(state, route, goal, data);
+    expect(advice.recommendedSpec?.action).toEqual({ kind: 'catalyst', id: 'Cat', amount: 20 });
+    expect(advice.recommendedSpec?.materialsPerAttempt.Cat).toBe(4);
+  });
+
+  it('sums acceptable tiers, excludes the kept group and marks only the remaining carrier', () => {
+    const data = tinySolverContext([solverMod('Keep', 'P'), solverMod('High', 'P', 70, 'item', 'Goal'),
+      solverMod('Low', 'P', 60, 'item', 'Goal'), solverMod('Carrier', 'P'), solverMod('Other', 'S')]);
+    data.meta.marks = [{ ...mark(), id: 'Capped', maxItemLevel: 35 }, mark()];
+    const goal = { ...base, targets: [
+      { side: 'P' as const, group: 'Keep', maxTierRank: 1 },
+      { side: 'P' as const, group: 'Goal', maxTierRank: 2 },
+    ] };
+    const prices = cheapPrices({ Capped: 0, [mark().id]: 0.0001 });
+    const route = solveCraftingRoutes(goal, data, prices).routes.find((r) => r.strategyId === 'optimal_mdp')!;
+    const state = rare(data);
+    state.prefixes = ['Keep', 'Carrier'].map((id) => ({ ...instantiateRolledMod(data.modById.get(id)!, 'P', () => 0.5), uid: id }));
+    const advice = adviseLiveNextStep(state, route, goal, data);
+    expect(advice.recommendedSpec?.markPlan).toEqual([{ markId: mark().id, side: 'P', targetIndex: 1 }]);
+    expect(advice.recommendedSpec?.action).toEqual({ kind: 'mark', id: mark().id, targetUid: 'Carrier' });
+    expect(advice.stepProgressProb).toBeCloseTo(2 / 3);
+  });
+});
 
 describe('PoE 2 1.0 bounded MDP regressions', () => {
   it('evaluates directed Coronation and uses the cheaper side-specific Regal policy', () => {
