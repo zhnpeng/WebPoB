@@ -7,6 +7,7 @@ import { splitModDBIntoActorBuses } from '../actorBusRuntime.js';
 import { runCalcDefence } from '../calcDefence.js';
 import { runCalcSetup } from '../calcSetup.js';
 import { mergeModDbInto } from '../calcSharedHelpers.js';
+import { convertDamage, DMG_BIT } from '../damageConversion.js';
 import { calculateBuild } from '../engine.js';
 import { discoverGrantedSkills } from '../grantedSkills.js';
 import { resolveItemEffectiveStats } from '../localItem.js';
@@ -466,6 +467,67 @@ describe('Issue #44 — Original Sin', () => {
     expect(calculateBuild(b).offence.poisonDps).toBeCloseTo(originalSin.oracle.TotalPoisonDPS!, 2);
     b.config.rawInputs.enemyDistance = 90;
     expect(calculateBuild(b).offence.poisonDps).toBeCloseTo(originalSin.oracle.TotalPoisonDPS! * 1.34, 2);
+  });
+});
+
+describe('Issue #47 — Original Sin and Molten Tenet', () => {
+  const grenade = snapshots.find(s => s.id === 'poe2_v1_original_sin_molten_tenet_gain')!;
+  const playerGain = 'Gain 10% of Physical Damage as Extra Fire Damage';
+
+  it('converts weapon and skill Fire to Chaos before gaining Fire from the remaining Physical', () => {
+    const b = xmlToBuild(grenade.xml);
+    const { damageByType } = calculateBuild(b).offence;
+    expect(grenade.oracle.KernelPhysicalToChaos).toBe(0.8);
+    for (const type of ['Physical', 'Fire', 'Chaos'] as const) {
+      expect(damageByType[type]).toMatchObject({
+        min: grenade.oracle[type + 'Min'], max: grenade.oracle[type + 'Max'],
+      });
+    }
+    expect(damageByType.Fire.average).toBeCloseTo(damageByType.Physical.average / 10, 2);
+    const belt = b.items[b.equipped.Belt!]!;
+    belt.explicits = belt.explicits.filter(line => line !== playerGain);
+    expect(calculateBuild(b).offence.damageByType).toMatchObject({
+      Physical: damageByType.Physical, Fire: { average: 0 }, Chaos: damageByType.Chaos,
+    });
+  });
+
+  it('keeps Gas Cloud poison unchanged and separates the enemy gain inside Presence', () => {
+    const b = xmlToBuild(grenade.xml);
+    b.skills[0]!.gems = [{ instanceId: 'gas', gemId: 'poe2_toxicgrenade', level: 20, quality: 0,
+      enabled: true, statSetIndex: 2 }];
+    b.config.rawInputs!.enemyDistance = 20;
+    b.config.customMods += '\nTargets can be affected by +1 of your Poisons at the same time';
+    const belt = b.items[b.equipped.Belt!]!;
+    expect(belt.explicits).toContain(enemyGain);
+    // LuaJIT Gas Cloud with 100 flat Fire on the crossbow, before and after removing only the player's gain.
+    const gas = calculateBuild(b).offence;
+    expect(gas.damageByType.Fire).toMatchObject({ min: 41, max: 96 });
+    expect(gas.damageByType.Chaos).toMatchObject({ min: 779, max: 779 });
+    expect(gas.poisonDps).toBeCloseTo(292.9, 2);
+    belt.explicits = belt.explicits.filter(line => line !== playerGain);
+    const control = calculateBuild(b).offence;
+    expect(control.damageByType.Fire.average).toBe(0);
+    expect(control.damageByType.Chaos).toEqual(gas.damageByType.Chaos);
+    expect(control.poisonDps).toBe(gas.poisonDps);
+  });
+
+  it.each(['Fire', 'Cold', 'Lightning'] as const)('applies global and skill %s gains to converted bases once', type => {
+    const base = { Physical: 100, Fire: 100, Cold: 0, Lightning: 0, Chaos: 0 };
+    const stats: Record<string, number> = { ElementalDamageConvertToChaos: 100 };
+    for (const prefix of ['', 'Skill']) {
+      for (const source of ['', 'Physical', 'Elemental', 'NonChaos']) {
+        stats[prefix + source + 'DamageGainAs' + type] = 10;
+      }
+    }
+    const { packets, poe2GainPackets } = convertDamage({
+      game: 'poe2', baseMin: base, baseMax: base,
+      sum: names => [names].flat().reduce((total, name) => total + (stats[name] ?? 0), 0),
+    });
+    // Each pass gains 20 generic + 10 Physical + 10 non-Chaos. No Elemental base remains.
+    expect(packets.Chaos.get(DMG_BIT.Chaos)).toEqual([100, 100]);
+    expect(packets.Fire.size).toBe(0);
+    expect(poe2GainPackets[type].get(DMG_BIT[type])).toEqual([80, 80]);
+    expect(poe2GainPackets.Chaos.size).toBe(0);
   });
 });
 

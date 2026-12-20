@@ -9212,4 +9212,60 @@ Never deal Critical Hits
   </ConfigSet></Config>
 </PathOfBuilding2>`,
   },
+  // Original Sin converts both the weapon's Fire and Explosive Grenade's skill conversion.
+  // Molten Tenet then gains Fire from the remaining 20% Physical outside Presence.
+  {
+    id: 'poe2_v1_original_sin_molten_tenet_gain',
+    title: 'PoE 2 1.0 — Original Sin and Molten Tenet on Explosive Grenade',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Warrior" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="6" classInternalId="6" ascendClassId="0" nodes="47175,9654,14354,17386,34570,46213,48343,49123,49308,55625"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+    <Gem gemId="Metadata/Items/Gems/SkillGemExplosiveGrenade" skillId="ExplosiveGrenadePlayer" nameSpec="Explosive Grenade" level="20" quality="0" enabled="true"/>
+  </Skill></SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Crossbow
+Trarthan Cannon
+Implicits: 0
+Adds 100 to 100 Fire Damage
+    </Item>
+    <Item id="2">
+Rarity: UNIQUE
+Molten Tenet
+Plate Belt
+Implicits: 2
++160 to Armour
+Has 1 Charm Slot
+Gain 10% of Physical Damage as Extra Fire Damage
++15 to Strength
++38% to Fire Resistance
++38% of Armour also applies to Fire Damage
+Enemies in your Presence Gain 10% of their Physical Damage as Extra Fire Damage
+10% of Fire Damage prevented Recouped as Life
+    </Item>
+    <Item id="3">
+Rarity: UNIQUE
+Original Sin
+Amethyst Ring
+Implicits: 1
++10% to Chaos Resistance
+100% of Elemental Damage Converted to Chaos Damage
++20% to Chaos Resistance
+Chaos Resistance of Enemies in your Presence is 0
+    </Item>
+    <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/><Slot name="Belt" itemId="2"/><Slot name="Ring 1" itemId="3"/></ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyDistance" number="90"/>
+    <Input name="enemyFireResist" number="0"/>
+    <Input name="enemyChaosResist" number="0"/>
+    <Input name="enemyArmour" number="0"/>
+    <Input name="customMods" string="Your Hits can&apos;t be Evaded
+Never deal Critical Hits"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
 );
