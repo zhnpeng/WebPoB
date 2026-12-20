@@ -7062,7 +7062,7 @@ The Effect of Chill on you is reversed
 <PathOfBuilding2>
   <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="E2E: PoE2 Fox Idol &amp; Sierran"/>
   <Tree activeSpec="1">
-    <Spec title="Tree" treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="0" nodes="54447,42253"/>
+    <Spec title="Tree" treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="0" nodes="54447,33824,42253"/>
   </Tree>
   <Skills activeSkillSet="1" defaultGemQuality="0">
     <SkillSet id="1">

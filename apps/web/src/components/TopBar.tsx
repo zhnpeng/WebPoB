@@ -378,7 +378,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
   const betaBadge = Object.values(experiments).some(Boolean) ? (
     <button data-testid="active-experiments-badge" type="button" onClick={onOpenLabs}
       title={uiText(locale, '实验功能', 'Experimental Labs', '實驗功能')}
-      className="shrink-0 rounded border border-amber-500/50 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">{t(locale, 'craft.experimentalTag')}</button>
+      className="shrink-0 rounded border border-amber-500/50 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">{uiText(locale, '实验', 'Beta', '實驗')}</button>
   ) : null;
   return (
     <header className="h-12 shrink-0 border-b border-[#252b3d] bg-[#10131c] px-2.5 md:px-3 xl:px-4 flex items-center justify-between gap-2 md:gap-2.5 select-none relative z-30">
@@ -968,7 +968,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
       {/* Center: Build Meta (Name, Class, Ascendancy, Level, PoE 2 Weapon Set) */}
       <div
         data-testid="topbar-build-meta"
-        className="flex-1 flex items-center gap-1.5 xl:gap-2 overflow-x-auto min-w-0"
+        className="flex-1 flex items-center gap-1 min-[1536px]:gap-2 overflow-x-auto min-w-0"
       >
         <input
           type="text"
@@ -981,7 +981,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
             setEditingBuildName((cur) => (cur ? { ...cur, value: next } : cur));
             setBuildMeta({ name: next });
           }}
-          className="pob-input rounded px-2 py-1 text-xs font-medium min-w-[80px] max-w-[168px] min-[1680px]:max-w-[216px] flex-1"
+          className="pob-input rounded px-1.5 min-[1536px]:px-2 py-1 text-xs font-medium min-w-[48px] max-w-[144px] min-[1536px]:max-w-[168px] min-[1680px]:max-w-[216px] flex-1"
           aria-label={uiText(locale, '构筑名称', 'Build Name', '流派名稱')}
         />
 
@@ -989,7 +989,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
           testId="topbar-class-select"
           ariaLabel={t(locale, 'topbar.class')}
           prefixLabel={t(locale, 'topbar.class')}
-          prefixClassName="hidden min-[1360px]:inline text-zinc-400 hover:text-zinc-200"
+          prefixClassName="hidden min-[1536px]:inline text-zinc-400 hover:text-zinc-200"
           value={build.classId}
           options={classOptions}
           onChange={(classId) => setBuildMeta({ classId })}
@@ -1039,7 +1039,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
             onChange={(e) =>
               setBuildMeta({ level: Math.max(1, Math.min(100, Number(e.target.value) || 1)) })
             }
-            className="pob-input rounded px-1.5 py-1 text-xs w-11 min-[1680px]:w-12 text-center shrink-0"
+            className="pob-input rounded px-1 py-1 text-xs w-10 min-[1536px]:w-11 min-[1680px]:w-12 text-center shrink-0"
           />
         </div>
 
