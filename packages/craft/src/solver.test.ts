@@ -1227,9 +1227,19 @@ describe('PoE 2 conditional crafting routes', () => {
     const fiveBudget = fiveReport.routes.find((r) => r.strategyId === 'budget_progressive')!;
     expect(fiveBudget.shoppingList.find((m) => m.materialId === 'SibilantCatalyst')?.expectedCount).toBeCloseTo(8, 2);
     expect(fiveBudget.shoppingList.find((m) => m.materialId === 'CurrencyCorruptedEssenceBreach')?.expectedCount ?? 0).toBeLessThanOrEqual(1.001);
+    const fiveBudgetSum = fiveBudget.shoppingList.reduce((sum, m) => sum + m.totalCostEx, 0);
+    expect(fiveBudgetSum / fiveBudget.expectedCostEx).toBeCloseTo(1, 3);
+    const fiveBudgetPricey = solveCraftingRoutes(fiveTargetGoal, ctx, {
+      ...DEFAULT_CRAFT_PRICES,
+      materials: { ...DEFAULT_CRAFT_PRICES.materials, SibilantCatalyst: 3 },
+    }).routes.find((r) => r.strategyId === 'budget_progressive')!;
+    expect(fiveBudgetPricey.expectedCostEx - fiveBudget.expectedCostEx).toBeCloseTo(8, 2);
+    expect(fiveBudgetPricey.expectedTotalActions).toBeCloseTo(fiveBudget.expectedTotalActions, 4);
     const preFrac = fiveReport.routes.find((r) => r.strategyId === 'pre_fractured')!;
     expect(preFrac.shoppingList.find((m) => m.materialId === 'SibilantCatalyst')?.expectedCount ?? 0).toBeGreaterThanOrEqual(8);
     expect(preFrac.shoppingList.find((m) => m.materialId === 'CurrencyCorruptedEssenceBreach')?.expectedCount ?? 0).toBeCloseTo(1, 2);
+    const preFracSum = preFrac.shoppingList.reduce((sum, m) => sum + m.totalCostEx, 0);
+    expect(preFracSum / preFrac.expectedCostEx).toBeCloseTo(1, 3);
   });
 
   it('displays the upgraded Forgemark target tier in checklist targetMeta labels (R3-P2-2)', () => {

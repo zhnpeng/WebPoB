@@ -742,14 +742,23 @@ export function getMatchingCatalystQuality(
   ctx: CraftDataContext,
 ): number {
   if (state.catalystQuality <= 0) return 0;
-  const activeCat = state.catalystId
-    ? ctx.meta.catalysts.find(
-        (c) => c.id === state.catalystId && (c.targetCategory === 'jewel') === (state.itemClass === 'Jewel'),
-      )
-    : undefined;
-  const activeTags = activeCat
-    ? activeCat.matchTags
-    : state.catalystTag
+  const isJewel = state.itemClass === 'Jewel';
+  if (state.catalystId) {
+    const activeCat = ctx.meta.catalysts.find(
+      (c) => c.id === state.catalystId && (c.targetCategory === 'jewel') === isJewel,
+    );
+    if (!activeCat) return 0;
+    return activeCat.matchTags.some((tag) => skillTags.includes(tag)) ? state.catalystQuality : 0;
+  }
+  if (!state.catalystTag || /^refined\b/i.test(state.catalystTag.trim())) return 0;
+  const byTag = ctx.meta.catalysts.find(
+    (c) =>
+      (c.targetCategory === 'jewel') === isJewel &&
+      c.qualityTag.toLowerCase() === state.catalystTag!.toLowerCase(),
+  );
+  const activeTags = byTag
+    ? byTag.matchTags
+    : isJewel || state.itemClass === 'Amulet' || state.itemClass === 'Ring'
       ? [state.catalystTag]
       : [];
   return activeTags.some((tag) => skillTags.includes(tag)) ? state.catalystQuality : 0;
@@ -1761,6 +1770,7 @@ function solveMdpForStrategy(
   stateByKey: Map<string, AbstractMdpState>;
   bestActionByIdx: Array<MdpCandidateAction | null>;
   V: Float64Array;
+  converged: boolean;
 } {
   const maxCrafted = bundle.targets.some((tm) => tm.swapEssences.length || tm.alloyOptions.length)
     ? getAffixCapacities(bundle.refState).maxCrafted : 0;
@@ -2965,19 +2975,150 @@ function solveMdpForStrategy(
   return evaluatePolicy(states, stateByKey, actionsByState, startState, goalMask);
 }
 
+/** Solves A * X = B in place for n x n row-major A and k right-hand side columns via partial-pivot Gaussian elimination. */
+function solveDenseLinearSystem(A: Float64Array, rhsCols: Float64Array[], n: number): boolean {
+  for (let col = 0; col < n; col++) {
+    let pivotRow = col;
+    let maxAbs = Math.abs(A[col * n + col]!);
+    for (let r = col + 1; r < n; r++) {
+      const v = Math.abs(A[r * n + col]!);
+      if (v > maxAbs) {
+        maxAbs = v;
+        pivotRow = r;
+      }
+    }
+    if (!Number.isFinite(maxAbs) || maxAbs < 1e-14) return false;
+    if (pivotRow !== col) {
+      for (let c = col; c < n; c++) {
+        const tmp = A[col * n + c]!;
+        A[col * n + c] = A[pivotRow * n + c]!;
+        A[pivotRow * n + c] = tmp;
+      }
+      for (const b of rhsCols) {
+        const tmp = b[col]!;
+        b[col] = b[pivotRow]!;
+        b[pivotRow] = tmp;
+      }
+    }
+    const diag = A[col * n + col]!;
+    for (let r = col + 1; r < n; r++) {
+      const factor = A[r * n + col]! / diag;
+      if (factor === 0) continue;
+      A[r * n + col] = 0;
+      const rowOff = r * n;
+      const colOff = col * n;
+      for (let c = col + 1; c < n; c++) {
+        A[rowOff + c] = A[rowOff + c]! - factor * A[colOff + c]!;
+      }
+      for (const b of rhsCols) {
+        b[r] = b[r]! - factor * b[col]!;
+      }
+    }
+  }
+  for (let r = n - 1; r >= 0; r--) {
+    const diag = A[r * n + r]!;
+    const rowOff = r * n;
+    for (const b of rhsCols) {
+      let sum = b[r]!;
+      for (let c = r + 1; c < n; c++) {
+        sum -= A[rowOff + c]! * b[c]!;
+      }
+      b[r] = sum / diag;
+    }
+  }
+  return true;
+}
+
+/** Computes exact expected visits per reachable non-complete state via (I - P_inner^T) u = p_start. */
+function solveExactExpectedVisits(
+  states: AbstractMdpState[],
+  bestActionByIdx: Array<MdpCandidateAction | null>,
+  startIdx: number,
+): Float64Array | null {
+  if (states[startIdx]?.complete) return new Float64Array(states.length);
+  const visited = new Uint8Array(states.length);
+  const queue: number[] = [startIdx];
+  visited[startIdx] = 1;
+  for (let head = 0; head < queue.length; head++) {
+    const cur = queue[head]!;
+    const act = bestActionByIdx[cur];
+    if (!act) continue;
+    for (const tr of act.transitions) {
+      if (!states[tr.toIdx]!.complete && !visited[tr.toIdx]) {
+        visited[tr.toIdx] = 1;
+        queue.push(tr.toIdx);
+      }
+    }
+  }
+  const inner = queue.filter((idx) => idx !== startIdx);
+  const m = inner.length;
+  if (m > 500) return null;
+  const visits = new Float64Array(states.length);
+  const startAct = bestActionByIdx[startIdx];
+  if (!startAct) return null;
+  if (m === 0) {
+    let g0 = 0;
+    for (const tr of startAct.transitions) {
+      if (states[tr.toIdx]!.complete) g0 += tr.prob;
+    }
+    if (g0 <= 0) return null;
+    visits[startIdx] = 1 / g0;
+    return visits;
+  }
+  const posOf = new Int32Array(states.length).fill(-1);
+  for (let r = 0; r < m; r++) posOf[inner[r]!] = r;
+  const AT = new Float64Array(m * m);
+  const rhsU = new Float64Array(m);
+  for (let r = 0; r < m; r++) AT[r * m + r] = 1;
+  let pStartComplete = 0;
+  for (const tr of startAct.transitions) {
+    if (states[tr.toIdx]!.complete) {
+      pStartComplete += tr.prob;
+    } else {
+      const p = posOf[tr.toIdx]!;
+      if (p >= 0) rhsU[p] = rhsU[p]! + tr.prob;
+    }
+  }
+  const pToComplete = new Float64Array(m);
+  for (let col = 0; col < m; col++) {
+    const act = bestActionByIdx[inner[col]!];
+    if (!act) return null;
+    for (const tr of act.transitions) {
+      if (states[tr.toIdx]!.complete) {
+        pToComplete[col] = pToComplete[col]! + tr.prob;
+      } else {
+        const row = posOf[tr.toIdx]!;
+        if (row >= 0) AT[row * m + col] = AT[row * m + col]! - tr.prob;
+      }
+    }
+  }
+  if (!solveDenseLinearSystem(AT, [rhsU], m)) return null;
+  let g0 = pStartComplete;
+  for (let r = 0; r < m; r++) {
+    if (!Number.isFinite(rhsU[r]!) || rhsU[r]! < -1e-6) return null;
+    g0 += Math.max(0, rhsU[r]!) * pToComplete[r]!;
+  }
+  if (!Number.isFinite(g0) || g0 <= 0) return null;
+  visits[startIdx] = 1 / g0;
+  for (let r = 0; r < m; r++) {
+    visits[inner[r]!] = Math.max(0, rhsU[r]!) / g0;
+  }
+  return visits;
+}
+
 function evaluatePolicy(
   states: AbstractMdpState[], stateByKey: Map<string, AbstractMdpState>,
   actionsByState: MdpCandidateAction[][], startState: AbstractMdpState, goalMask: number,
 ) {
-  // Exact Renewal-Accelerated Howard Policy Iteration:
-  // Cutting transitions into `startState.idx` expresses every state as `V[i] = C[i] + R[i] * V[startIdx]`,
-  // eliminating slow `reset_base` cycles completely and solving `V[startIdx] = c0 / (1 - r0)` in closed form!
+  // Exact Renewal-Accelerated Howard Policy Iteration using complementary goal-absorption
+  // probability G[i] = P(complete before returning to start) to eliminate cancellation in 1 - R,
+  // backed by direct dense linear solves on reachable subgraphs whenever iterative evaluation is slow.
   const N = states.length;
   const V = new Float64Array(N);
   const C = new Float64Array(N);
-  const R = new Float64Array(N);
+  const G = new Float64Array(N);
   const bestActionByIdx: Array<MdpCandidateAction | null> = new Array(N).fill(null);
-  const INF = 1e13;
+  const INF = 1e15;
 
   // Initial admissible policy bootstrap: progress cleanly when 0 junk, reset when bricked
   for (let i = N - 1; i >= 0; i--) {
@@ -2997,82 +3138,269 @@ function evaluatePolicy(
     V[i] = 1e7;
   }
 
-  for (let outer = 0; outer < 14; outer++) {
-    // 1. Policy Evaluation via Renewal Decomposition `V[i] = C[i] + R[i] * V[startIdx]`
-    // Initialize `C` from above (pessimistic) so high-self-loop recovery cycles never look artificially cheap!
-    for (let i = 0; i < N; i++) {
-      if (i === startState.idx || states[i]!.complete) {
-        C[i] = 0;
-        R[i] = i === startState.idx ? 1 : 0;
-      } else {
-        C[i] = outer === 0 ? 1e6 : Math.min(1e7, C[i]!);
+  let converged = false;
+  const revAdj: number[][] = Array.from({ length: N }, () => []);
+  const canExit = new Uint8Array(N);
+  const canReachComplete = new Uint8Array(N);
+  const canReachStart = new Uint8Array(N);
+  const bfsQueue = new Int32Array(N);
+
+  const solveSubsetExact = (subset: number[]): boolean => {
+    const m = subset.length;
+    if (m === 0) return true;
+    if (m > 500) return false;
+    const posOf = new Int32Array(N).fill(-1);
+    for (let r = 0; r < m; r++) posOf[subset[r]!] = r;
+    const A = new Float64Array(m * m);
+    const rhsC = new Float64Array(m);
+    const rhsG = new Float64Array(m);
+    for (let r = 0; r < m; r++) {
+      const i = subset[r]!;
+      const act = bestActionByIdx[i];
+      if (!act) return false;
+      A[r * m + r] = 1;
+      rhsC[r] = act.spec.attemptCostEx + act.expectedExtraCostEx;
+      for (const tr of act.transitions) {
+        if (states[tr.toIdx]!.complete) {
+          rhsG[r] = rhsG[r]! + tr.prob;
+        } else if (tr.toIdx !== startState.idx) {
+          const c = posOf[tr.toIdx]!;
+          if (c >= 0) {
+            A[r * m + c] = A[r * m + c]! - tr.prob;
+          } else if (canExit[tr.toIdx]) {
+            rhsC[r] = rhsC[r]! + tr.prob * C[tr.toIdx]!;
+            rhsG[r] = rhsG[r]! + tr.prob * G[tr.toIdx]!;
+          }
+        }
       }
     }
+    if (!solveDenseLinearSystem(A, [rhsC, rhsG], m)) return false;
+    for (let r = 0; r < m; r++) {
+      const i = subset[r]!;
+      if (!Number.isFinite(rhsC[r]!) || !Number.isFinite(rhsG[r]!)) return false;
+      C[i] = Math.max(0, rhsC[r]!);
+      G[i] = Math.min(1, Math.max(0, rhsG[r]!));
+    }
+    return true;
+  };
 
-    for (let evalIter = 0; evalIter < 260; evalIter++) {
-      let maxDiff = 0;
+  const solveReachableExact = (): boolean => {
+    if (states[startState.idx]!.complete) return true;
+    // Collect all active (canExit) non-start non-complete states; if compact (<= 420), solve the
+    // ENTIRE graph exactly so even unreachable candidate states have zero evaluation lag!
+    const allActive: number[] = [];
+    for (let i = 0; i < N; i++) {
+      if (i !== startState.idx && !states[i]!.complete && canExit[i] && bestActionByIdx[i]) {
+        allActive.push(i);
+      }
+    }
+    if (allActive.length <= 420) {
+      return solveSubsetExact(allActive);
+    }
+    const visited = new Uint8Array(N);
+    const reach: number[] = [startState.idx];
+    visited[startState.idx] = 1;
+    for (let head = 0; head < reach.length; head++) {
+      const cur = reach[head]!;
+      const act = bestActionByIdx[cur];
+      if (!act) return false;
+      for (const tr of act.transitions) {
+        if (!states[tr.toIdx]!.complete && !visited[tr.toIdx]) {
+          visited[tr.toIdx] = 1;
+          reach.push(tr.toIdx);
+        }
+      }
+    }
+    for (const idx of reach) {
+      if (idx !== startState.idx && !canExit[idx]) {
+        V[startState.idx] = INF;
+        return true;
+      }
+    }
+    const inner = reach.filter((idx) => idx !== startState.idx);
+    if (!solveSubsetExact(inner)) return false;
+    // Propagate exact reachable values outward to non-reachable active states so Policy Improvement stays accurate
+    for (let prop = 0; prop < 80; prop++) {
+      let propDiff = 0;
       for (let i = N - 1; i >= 0; i--) {
-        if (i === startState.idx || states[i]!.complete) continue;
+        if (visited[i] || states[i]!.complete || !canExit[i]) continue;
         const act = bestActionByIdx[i];
         if (!act) continue;
         let cRhs = act.spec.attemptCostEx + act.expectedExtraCostEx;
-        let rRhs = 0;
+        let gRhs = 0;
+        let selfP = 0;
+        for (const tr of act.transitions) {
+          if (tr.toIdx === i) selfP += tr.prob;
+          else if (tr.toIdx !== startState.idx) {
+            cRhs += tr.prob * C[tr.toIdx]!;
+            gRhs += tr.prob * G[tr.toIdx]!;
+          }
+        }
+        if (selfP < 0.999999) {
+          const nextC = Math.min(INF, cRhs / (1 - selfP));
+          const nextG = Math.min(1, Math.max(0, gRhs / (1 - selfP)));
+          const diff = Math.max(
+            Math.abs(nextC - C[i]!) / Math.max(1, Math.abs(nextC)),
+            Math.abs(nextG - G[i]!) / Math.max(1e-12, Math.abs(nextG)),
+          );
+          if (diff > propDiff) propDiff = diff;
+          C[i] = nextC;
+          G[i] = nextG;
+        }
+      }
+      if (propDiff < 1e-8) break;
+    }
+    return true;
+  };
+
+  const recomputeReachability = () => {
+    for (let i = 0; i < N; i++) revAdj[i]!.length = 0;
+    for (let i = 0; i < N; i++) {
+      if (states[i]!.complete) continue;
+      const act = bestActionByIdx[i];
+      if (!act) continue;
+      for (const tr of act.transitions) {
+        if (tr.prob > 0) revAdj[tr.toIdx]!.push(i);
+      }
+    }
+    const markBackward = (out: Uint8Array, seeds: number[], stopAtStart: boolean) => {
+      out.fill(0);
+      let head = 0;
+      let tail = 0;
+      for (const s of seeds) {
+        if (!out[s]) {
+          out[s] = 1;
+          bfsQueue[tail++] = s;
+        }
+      }
+      while (head < tail) {
+        const cur = bfsQueue[head++]!;
+        for (const prev of revAdj[cur]!) {
+          if (stopAtStart && prev === startState.idx) continue;
+          if (!out[prev]) {
+            out[prev] = 1;
+            bfsQueue[tail++] = prev;
+          }
+        }
+      }
+    };
+    const completeSeeds: number[] = [];
+    for (let i = 0; i < N; i++) {
+      if (states[i]!.complete) completeSeeds.push(i);
+    }
+    markBackward(canReachComplete, completeSeeds, true);
+    markBackward(canReachStart, [startState.idx], true);
+    for (let i = 0; i < N; i++) {
+      canExit[i] = canReachComplete[i] || canReachStart[i] ? 1 : 0;
+    }
+  };
+
+  for (let outer = 0; outer < 24; outer++) {
+    // 0. Backward reachability under current policy to isolate trapped cycles immediately
+    recomputeReachability();
+
+    // 1. Policy Evaluation via Renewal Decomposition `V[i] = C[i] + (1 - G[i]) * V[startIdx]`
+    // Reset C and G cleanly on each policy change so stale costs from expensive earlier policies never linger.
+    for (let i = 0; i < N; i++) {
+      if (states[i]!.complete) {
+        C[i] = 0;
+        G[i] = 1;
+      } else if (i === startState.idx) {
+        C[i] = 0;
+        G[i] = 0;
+      } else if (!canExit[i]) {
+        C[i] = INF;
+        G[i] = 0;
+      } else {
+        C[i] = 0;
+        G[i] = 0;
+      }
+    }
+
+    let maxDiff = 0;
+    for (let evalIter = 0; evalIter < 320; evalIter++) {
+      maxDiff = 0;
+      for (let i = N - 1; i >= 0; i--) {
+        if (i === startState.idx || states[i]!.complete || !canExit[i]) continue;
+        const act = bestActionByIdx[i];
+        if (!act) continue;
+        let cRhs = act.spec.attemptCostEx + act.expectedExtraCostEx;
+        let gRhs = 0;
         let selfP = 0;
         for (const tr of act.transitions) {
           if (tr.toIdx === i) {
             selfP += tr.prob;
-          } else if (tr.toIdx === startState.idx) {
-            rRhs += tr.prob;
-          } else {
+          } else if (tr.toIdx !== startState.idx) {
             cRhs += tr.prob * C[tr.toIdx]!;
-            rRhs += tr.prob * R[tr.toIdx]!;
+            gRhs += tr.prob * G[tr.toIdx]!;
           }
         }
         if (selfP < 0.999999) {
           const denom = 1 - selfP;
-          const nextC = cRhs / denom;
-          const nextR = Math.min(1, rRhs / denom);
-          const diff = Math.abs(nextC - C[i]!) + Math.abs(nextR - R[i]!) * 1000;
+          const nextC = Math.min(INF, cRhs / denom);
+          const nextG = Math.min(1, Math.max(0, gRhs / denom));
+          const cRel = Math.abs(nextC - C[i]!) / Math.max(1, Math.abs(nextC));
+          const gRel = Math.abs(nextG - G[i]!) / Math.max(1e-12, Math.abs(nextG));
+          const diff = Math.max(cRel, gRel);
           if (diff > maxDiff) maxDiff = diff;
           C[i] = nextC;
-          R[i] = nextR;
+          G[i] = nextG;
         } else {
           C[i] = INF;
-          R[i] = 0;
+          G[i] = 0;
         }
       }
-      if (maxDiff < 1e-5) break;
+      if (maxDiff < 1e-9) break;
     }
 
-    // Closed-form solution at `startState.idx`
-    const startAct = bestActionByIdx[startState.idx];
-    let V0 = INF;
-    if (startAct) {
-      let c0 = startAct.spec.attemptCostEx + startAct.expectedExtraCostEx;
-      let r0 = 0;
-      for (const tr of startAct.transitions) {
-        if (tr.toIdx === startState.idx) {
-          r0 += tr.prob;
+    let exactSolved = false;
+    if (maxDiff >= 1e-8) {
+      exactSolved = solveReachableExact();
+    }
+
+    // Closed-form exact solution at `startState.idx` (zero cancellation via g0)
+    const applyRenewalValues = () => {
+      const sAct = bestActionByIdx[startState.idx];
+      let v0 = INF;
+      if (states[startState.idx]!.complete) {
+        v0 = 0;
+      } else if (sAct) {
+        let c0 = sAct.spec.attemptCostEx + sAct.expectedExtraCostEx;
+        let g0 = 0;
+        let hitsDeadEnd = false;
+        for (const tr of sAct.transitions) {
+          if (states[tr.toIdx]!.complete) {
+            g0 += tr.prob;
+          } else if (tr.toIdx !== startState.idx) {
+            if (!canExit[tr.toIdx]) {
+              hitsDeadEnd = true;
+              break;
+            }
+            c0 += tr.prob * C[tr.toIdx]!;
+            g0 += tr.prob * G[tr.toIdx]!;
+          }
+        }
+        if (!hitsDeadEnd && g0 > 0 && Number.isFinite(c0) && c0 < INF) {
+          v0 = Math.min(INF, c0 / g0);
+        }
+      }
+      V[startState.idx] = v0;
+      for (let i = 0; i < N; i++) {
+        if (i === startState.idx) continue;
+        if (states[i]!.complete) {
+          V[i] = 0;
+        } else if (!canExit[i]) {
+          V[i] = INF;
+        } else if (!canReachStart[i]) {
+          V[i] = canReachComplete[i] ? Math.min(INF, C[i]!) : INF;
         } else {
-          c0 += tr.prob * C[tr.toIdx]!;
-          r0 += tr.prob * R[tr.toIdx]!;
+          V[i] = v0 < INF ? Math.min(INF, C[i]! + Math.max(0, 1 - G[i]!) * v0) : INF;
         }
       }
-      if (r0 < 0.99999999) {
-        V0 = c0 / (1 - r0);
-      }
-    }
-    V[startState.idx] = V0;
-    for (let i = 0; i < N; i++) {
-      if (i === startState.idx) continue;
-      if (states[i]!.complete) {
-        V[i] = 0;
-      } else {
-        V[i] = Math.min(INF, C[i]! + R[i]! * V0);
-      }
-    }
+    };
+    applyRenewalValues();
 
-    // 2. Policy Improvement across all states
+    // 2. Policy Improvement across all states (tolerance strictly looser than evaluation tolerance to prevent jitter)
     let policyChanged = false;
     for (let i = N - 1; i >= 0; i--) {
       const st = states[i]!;
@@ -3080,6 +3408,7 @@ function evaluatePolicy(
       const cands = actionsByState[i]!;
       let bestVal = V[i]!;
       let bestAct: MdpCandidateAction | null = bestActionByIdx[i] ?? null;
+      const tol = Math.max(1e-5, Math.abs(bestVal) * 1e-7);
       for (const act of cands) {
         let rhs = act.spec.attemptCostEx + act.expectedExtraCostEx;
         let selfP = 0;
@@ -3087,8 +3416,8 @@ function evaluatePolicy(
           if (tr.toIdx === i) selfP += tr.prob;
           else rhs += tr.prob * V[tr.toIdx]!;
         }
-        const q = selfP < 0.999999 ? rhs / (1 - selfP) : INF;
-        if (q + 1e-5 < bestVal) {
+        const q = selfP < 0.999999 ? Math.min(INF, rhs / (1 - selfP)) : INF;
+        if (q + tol < bestVal) {
           bestVal = q;
           bestAct = act;
         }
@@ -3099,7 +3428,18 @@ function evaluatePolicy(
         V[i] = bestVal;
       }
     }
-    if (!policyChanged && outer >= 1) break;
+    if ((!policyChanged && outer >= 1) || outer === 23) {
+      // Final exact linear pass on reachable subgraph guarantees machine-precision V[startIdx]
+      if (policyChanged) {
+        recomputeReachability();
+        exactSolved = solveReachableExact();
+      } else if (!exactSolved) {
+        exactSolved = solveReachableExact();
+      }
+      if (exactSolved) applyRenewalValues();
+      converged = exactSolved || (!policyChanged && maxDiff < 1e-6);
+      break;
+    }
   }
 
   return {
@@ -3110,6 +3450,7 @@ function evaluatePolicy(
     stateByKey,
     bestActionByIdx,
     V,
+    converged,
   };
 }
 
@@ -3379,7 +3720,53 @@ function simulatePolicyDistribution(
   }
 
   const analyticalExpected = initialBaseCostEx + (solved.V[startIdx] ?? 0);
-  // Extrapolate ONLY repeating tail-loop visits from truncated trials so permanent 1-shot steps never exceed 1.0.
+  const exactVisits = solveExactExpectedVisits(states, bestActionByIdx, startIdx);
+
+  costs.sort((a, b) => a - b);
+  let p50 = costs[Math.floor(costs.length * 0.5)] ?? initialBaseCostEx;
+  let p90 = costs[Math.floor(costs.length * 0.9)] ?? p50;
+  // For very rare routes that exceed the bounded rollout, estimate tail budgets from the geometric law.
+  if (analyticalExpected > p90 * 1.35 || truncatedCount > 0) {
+    p50 = Math.max(p50, analyticalExpected * Math.LN2);
+    p90 = Math.max(p90, analyticalExpected * Math.LN10);
+  }
+
+  if (exactVisits) {
+    const exactMats = new Map<string, number>();
+    if (initialMatId) exactMats.set(initialMatId, 1);
+    let exactAvgActions = 0;
+    for (let i = 0; i < states.length; i++) {
+      const visits = exactVisits[i] ?? 0;
+      if (visits <= 0) continue;
+      exactAvgActions += visits;
+      const act = bestActionByIdx[i];
+      if (!act) continue;
+      for (const [mId, cnt] of Object.entries(act.spec.materialsPerAttempt)) {
+        exactMats.set(mId, (exactMats.get(mId) ?? 0) + cnt * visits);
+      }
+    }
+    const shoppingList: ShoppingListEntry[] = Array.from(exactMats.entries())
+      .map(([materialId, expectedCount]) => {
+        const unitCostEx = getMaterialPriceEx(materialId, prices, ctx);
+        return {
+          materialId,
+          expectedCount,
+          unitCostEx,
+          totalCostEx: expectedCount * unitCostEx,
+        };
+      })
+      .filter((x) => x.expectedCount >= 0.05)
+      .sort((a, b) => b.totalCostEx - a.totalCostEx);
+    return {
+      p50CostEx: p50,
+      p90CostEx: p90,
+      avgActions: exactAvgActions,
+      shoppingList,
+    };
+  }
+
+  // Fallback when reachable state space exceeds dense solve cap (> 500 states):
+  // extrapolate ONLY repeating tail-loop visits from truncated trials so permanent 1-shot steps never exceed 1.0.
   let tailCost = 0;
   for (let i = 0; i < states.length; i++) {
     const tv = aggTailVisits[i] ?? 0;
@@ -3405,15 +3792,6 @@ function simulatePolicyDistribution(
     for (const [mId, cnt] of Object.entries(mandatoryFinishAct.spec.materialsPerAttempt)) {
       aggMats.set(mId, (aggMats.get(mId) ?? 0) + cnt * trials);
     }
-  }
-
-  costs.sort((a, b) => a - b);
-  let p50 = costs[Math.floor(costs.length * 0.5)] ?? initialBaseCostEx;
-  let p90 = costs[Math.floor(costs.length * 0.9)] ?? p50;
-  // For very rare routes that exceed the bounded rollout, estimate tail budgets from the geometric law.
-  if (analyticalExpected > p90 * 1.35 || truncatedCount > 0) {
-    p50 = Math.max(p50, analyticalExpected * Math.LN2);
-    p90 = Math.max(p90, analyticalExpected * Math.LN10);
   }
 
   const shoppingList: ShoppingListEntry[] = Array.from(aggMats.entries())
@@ -3499,7 +3877,7 @@ export function solveCraftingRoutes(
     },
   ): SolvedCraftRoute | null => {
     const rawExpected = solved.V[solved.startIdx]!;
-    if (!Number.isFinite(rawExpected) || rawExpected >= 1e9) return null;
+    if (!solved.converged || !Number.isFinite(rawExpected) || rawExpected >= 1e9) return null;
     const expectedCostEx = baseStartupCost + rawExpected;
     const { steps, progressProbByKey } = buildGoldenPathSteps(solved, bundle);
     if (steps.length === 0 && !solved.states[solved.startIdx]?.complete) return null;

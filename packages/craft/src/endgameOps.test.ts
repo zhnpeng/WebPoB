@@ -3,9 +3,9 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { formatItemToPobText, parseItemText } from '@webpob/codec';
 import { registerBaseItems, registerCraftMeta, registerItemMods } from '@webpob/data';
 import {
-  applyCraftAction, buildCraftDataContext, computePoolProbabilities, createBlankCraftingItem,
-  exportCraftingItemToCore, getActiveItemTags, getAffixCapacities, getCatalystMaxQuality,
-  importCoreItemToCrafting, instantiateRolledMod, validateCraftAction,
+  adviseLiveNextStep, applyCraftAction, buildCraftDataContext, computePoolProbabilities, createBlankCraftingItem,
+  exportCraftingItemToCore, getActiveItemTags, getAffixCapacities, getCatalystMaxQuality, getMatchingCatalystQuality,
+  importCoreItemToCrafting, instantiateRolledMod, solveCraftingRoutes, validateCraftAction,
   type CraftActionPayload, type CraftDataContext, type CraftingItemState, type RecombineInput,
 } from './index.js';
 import {
@@ -450,5 +450,76 @@ describe('Recombinator', () => {
       expect(wrongCat.ok).toBe(true);
       expect(exportCraftingItemToCore(wrongCat.nextState).explicits).toContain(tc.raw);
     }
+  });
+
+  it('round-trips decimal rolls, scaled literals, Breach Essence, base-eligible casts and rejects Refined Reaver on jewellery (R4)', () => {
+    // 1. 40% Flesh LifeRegeneration2: 2.1 -> 2.9 -> raw 2.1 -> 2.9 (no drift to 3 -> 4)
+    const regenAmulet = rare('Crimson Amulet');
+    regenAmulet.prefixes.push(instantiateRolledMod(ctx.modById.get('EssenceBreach')!, 'P', () => 0, { isCrafted: true, isFractured: true }));
+    regenAmulet.suffixes.push(instantiateRolledMod(ctx.modById.get('LifeRegeneration2')!, 'S', () => 0, { explicitRolls: [2.1] }));
+    const regenCat = apply(regenAmulet, { kind: 'catalyst', id: 'FleshCatalyst', amount: 40 }).nextState;
+    const regenExp1 = exportCraftingItemToCore(regenCat);
+    expect(regenExp1.explicits).toContain('2.9 Life Regeneration per second');
+    const regenParsed = parseItemText(formatItemToPobText(regenExp1, 'poe2'), undefined, 'poe2', { preserveCraftTags: true })!;
+    const regenImp = importCoreItemToCrafting(regenParsed, ctx);
+    expect(regenImp.suffixes[0]).toMatchObject({ modId: 'LifeRegeneration2', rolls: [2.1] });
+    expect(exportCraftingItemToCore(regenImp).explicits).toContain('2.9 Life Regeneration per second');
+
+    // 2. 40% Xoph AddedFireDamage1 on Gold Ring: 1-3 -> 1-4 -> raw 1-3 -> 1-4 (scaled literal preserved)
+    const fireRing = rare('Gold Ring');
+    fireRing.prefixes.push(instantiateRolledMod(ctx.modById.get('EssenceBreach')!, 'P', () => 0, { isCrafted: true, isFractured: true }));
+    fireRing.prefixes.push(instantiateRolledMod(ctx.modById.get('AddedFireDamage1')!, 'P', () => 0, { explicitRolls: [1] }));
+    const fireCat = apply(fireRing, { kind: 'catalyst', id: 'XophsCatalyst', amount: 40 }).nextState;
+    const fireExp1 = exportCraftingItemToCore(fireCat);
+    expect(fireExp1.explicits).toContain('Adds 1 to 4 Fire damage to Attacks');
+    const fireParsed = parseItemText(formatItemToPobText(fireExp1, 'poe2'), undefined, 'poe2', { preserveCraftTags: true })!;
+    const fireImp = importCoreItemToCrafting(fireParsed, ctx);
+    expect(fireImp.prefixes.find((a) => a.modId === 'AddedFireDamage1')?.rolls).toEqual([1]);
+    expect(exportCraftingItemToCore(fireImp).explicits).toContain('Adds 1 to 4 Fire damage to Attacks');
+
+    // 3. Plain import of completed fractured +3 Melee + Breach + 40% Reaver preserves EssenceBreach and stays complete (0 Ex)
+    const meleeAmulet = rare('Crimson Amulet');
+    meleeAmulet.suffixes.push(instantiateRolledMod(ctx.modById.get('GlobalMeleeSkillGemLevel3')!, 'S', () => 0, { isFractured: true, tierRank: 1 }));
+    meleeAmulet.prefixes.push(instantiateRolledMod(ctx.modById.get('EssenceBreach')!, 'P', () => 0, { isCrafted: true, isFractured: true }));
+    const meleeDone = apply(meleeAmulet, { kind: 'catalyst', id: 'ReaverCatalyst', amount: 40 }).nextState;
+    const meleeParsed = parseItemText(formatItemToPobText(exportCraftingItemToCore(meleeDone), 'poe2'), undefined, 'poe2', { preserveCraftTags: true })!;
+    const meleeImp = importCoreItemToCrafting(meleeParsed, ctx);
+    expect(meleeImp.prefixes.some((a) => a.modId === 'EssenceBreach' && a.group === 'LocalMaximumQuality' && a.isFractured && a.isCrafted)).toBe(true);
+    const meleeGoal = {
+      baseName: 'Crimson Amulet',
+      itemLevel: 82,
+      targets: [{ side: 'S' as const, group: 'GlobalIncreaseMeleeSkillGemLevel', maxTierRank: 1 }],
+      promoteSkillPlusOneViaBreach: true,
+      startingItem: meleeImp,
+    };
+    const meleeCur = solveCraftingRoutes(meleeGoal, ctx).routes.find((r) => r.strategyId === 'current_item_start')!;
+    expect(meleeCur.expectedCostEx).toBe(0);
+    expect(adviseLiveNextStep(meleeImp, meleeCur, meleeGoal, ctx).goalCompleted).toBe(true);
+
+    // 4. Reject Refined Reaver (jewel-only catalyst) on Ring/Amulet even when attack tag is present
+    const fakeAmu = rare('Crimson Amulet');
+    fakeAmu.catalystId = 'CurrencyJewelQualityAttack';
+    fakeAmu.catalystTag = 'attack';
+    fakeAmu.catalystQuality = 40;
+    fakeAmu.suffixes.push(instantiateRolledMod(ctx.modById.get('GlobalMeleeSkillGemLevel3')!, 'S', () => 0));
+    expect(getMatchingCatalystQuality(fakeAmu, ['attack'], ctx)).toBe(0);
+    expect(exportCraftingItemToCore(fakeAmu).explicits).toContain('+3 to Level of all Melee Skills');
+    const refinedParsed = parseItemText(
+      'Rarity: Rare\nTest Amulet\nCrimson Amulet\nCatalyst: Refined Reaver\nCatalystQuality: 40\nItem Level: 82\n--------\n+3 to Level of all Melee Skills',
+      undefined,
+      'poe2',
+      { preserveCraftTags: true },
+    )!;
+    const refinedImp = importCoreItemToCrafting(refinedParsed, ctx);
+    expect(refinedImp.catalystId).toBeUndefined();
+    expect(refinedImp.catalystQuality).toBe(0);
+
+    // 5. Base eligibility: 10% CastSpeedJewellery1 with 20% Sibilant must never match glove-only AlloyCastSpeedGloves1
+    const castAmu = rare('Crimson Amulet');
+    castAmu.suffixes.push(instantiateRolledMod(ctx.modById.get('CastSpeedJewellery1')!, 'S', () => 0, { explicitRolls: [9] }));
+    const castCat = apply(castAmu, { kind: 'catalyst', id: 'SibilantCatalyst', amount: 20 }).nextState;
+    const castParsed = parseItemText(formatItemToPobText(exportCraftingItemToCore(castCat), 'poe2'), undefined, 'poe2', { preserveCraftTags: true })!;
+    const castImp = importCoreItemToCrafting(castParsed, ctx);
+    expect(castImp.suffixes[0]).toMatchObject({ modId: 'CastSpeedJewellery1', rolls: [9] });
   });
 });
