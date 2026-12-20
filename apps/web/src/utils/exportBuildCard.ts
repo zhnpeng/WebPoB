@@ -377,15 +377,16 @@ function extractPassivePreview(
       }
     }
 
-    const set: BuildCardPassivePreview['nodes'][number]['set'] = isAsc
-      ? 'asc'
-      : ws1Set.has(id) && !mainSet.has(id)
+    const set: BuildCardPassivePreview['nodes'][number]['set'] =
+      ws1Set.has(id) && !mainSet.has(id)
         ? 'ws1'
         : ws2Set.has(id) && !mainSet.has(id)
           ? 'ws2'
           : ws3Set.has(id) && !mainSet.has(id)
             ? 'ws3'
-            : 'main';
+            : isAsc
+              ? 'asc'
+              : 'main';
 
     const kind: BuildCardPassivePreview['nodes'][number]['kind'] =
       node.kind === 'keystone'
@@ -476,14 +477,14 @@ function extractPassivePreview(
       if (seenEdges.has(key)) continue;
       seenEdges.add(key);
       const edgeKind =
-        pn.set === 'asc' || target.set === 'asc'
-          ? 'asc'
-          : pn.set === 'ws1' || target.set === 'ws1'
-            ? 'ws1'
-            : pn.set === 'ws2' || target.set === 'ws2'
-              ? 'ws2'
-              : pn.set === 'ws3' || target.set === 'ws3'
-                ? 'ws3'
+        pn.set === 'ws1' || target.set === 'ws1'
+          ? 'ws1'
+          : pn.set === 'ws2' || target.set === 'ws2'
+            ? 'ws2'
+            : pn.set === 'ws3' || target.set === 'ws3'
+              ? 'ws3'
+              : pn.set === 'asc' || target.set === 'asc'
+                ? 'asc'
                 : 'main';
       edges.push({
         x1: pn.x,

@@ -943,7 +943,10 @@ export function PassiveTreeCanvas() {
   const orderBadgePill = (nodeId: number) => {
     const badge = showAllocationOrder ? allocationOrderBadges.get(nodeId) : undefined;
     if (!badge) return null;
-    const colors = ALLOCATION_ORDER_COLORS[badge.kind];
+    const colorKey = badge.weaponSet ? (`set${badge.weaponSet}` as const) : badge.kind;
+    const colors = ALLOCATION_ORDER_COLORS[colorKey];
+    const wsRoman =
+      colorKey === 'set1' ? 'I' : colorKey === 'set2' ? 'II' : colorKey === 'set3' ? 'III' : null;
     return <span data-testid="tree-node-order-badge"
       className="inline-flex items-center gap-1 rounded-full border bg-[#0a0d16] px-2 py-0.5 text-[11px] font-bold tabular-nums"
       style={{ borderColor: colors.border, color: colors.text }}>
@@ -952,7 +955,7 @@ export function PassiveTreeCanvas() {
         : badge.kind === 'bloodline'
           ? uiText(locale, `血脉顺序 ${badge.label}`, `Bloodline ${badge.label}`, `血脈順序 ${badge.label}`)
           : uiText(locale, `加点顺序 #${badge.label}`, `Order #${badge.label}`, `點法順序 #${badge.label}`)}
-      {(badge.kind === 'set1' || badge.kind === 'set2' || badge.kind === 'set3') && <span className="opacity-70">{badge.kind === 'set1' ? 'I' : badge.kind === 'set2' ? 'II' : 'III'}</span>}
+      {wsRoman && <span className="opacity-70">{wsRoman}</span>}
     </span>;
   };
 
@@ -3133,7 +3136,7 @@ export function PassiveTreeCanvas() {
         const by = y - r * 0.72;
         const width = Math.max(17 * invZoom, ctx.measureText(badge.label).width + 8 * invZoom);
         const height = fontPx + 5 * invZoom;
-        const colors = ALLOCATION_ORDER_COLORS[badge.kind];
+        const colors = ALLOCATION_ORDER_COLORS[badge.weaponSet ? (`set${badge.weaponSet}` as const) : badge.kind];
         ctx.beginPath();
         ctx.roundRect(bx - width / 2, by - height / 2, width, height, height / 2);
         ctx.fillStyle = 'rgba(10, 13, 22, 0.92)';

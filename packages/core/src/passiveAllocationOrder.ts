@@ -9,6 +9,8 @@ export interface AllocationOrderBadge {
   label: string;
   /** Visual category used to color-code Shared vs WS1 vs WS2 vs WS3 vs Ascendancy vs Bloodline badges. */
   kind: AllocationOrderBadgeKind;
+  /** Explicit PoE 2 weapon set for weapon-set-only ascendancy leaves (e.g. Master at Arms Weapon Masteries). */
+  weaponSet?: 1 | 2 | 3;
 }
 
 export interface ReconcileSpecAllocationOrderInput {
@@ -417,7 +419,21 @@ export function buildAllocationOrderBadgeMap(
       badges.set(nodeId, { step: bloodlineStep, label: `B${bloodlineStep}`, kind: 'bloodline' });
     } else {
       ascStep++;
-      badges.set(nodeId, { step: ascStep, label: `A${ascStep}`, kind: 'asc' });
+      const weaponSet: 1 | 2 | 3 | undefined = sharedSet.has(nodeId)
+        ? undefined
+        : ws1Set.has(nodeId)
+          ? 1
+          : ws2Set.has(nodeId)
+            ? 2
+            : ws3Set.has(nodeId)
+              ? 3
+              : undefined;
+      badges.set(
+        nodeId,
+        weaponSet
+          ? { step: ascStep, label: `A${ascStep}`, kind: 'asc', weaponSet }
+          : { step: ascStep, label: `A${ascStep}`, kind: 'asc' },
+      );
     }
   }
 

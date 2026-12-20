@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { Build, Locale, PassiveTreeData } from '@webpob/core';
+import { buildAllocationOrderBadgeMap, type Build, type Locale, type PassiveTreeData } from '@webpob/core';
 import {
   getAscendancyStartNodeId,
   hydrateCompactTree,
@@ -13,6 +13,7 @@ import {
 import { calculateBuild, computeNodePower, computeNodePowerBatch, resolveActiveAlternateClassStartIds } from '@webpob/calc';
 import { computePoe2PassivePoints } from './poe2PassivePoints';
 import { createEmptyCalcOutput } from '../emptyCalcOutput';
+import { buildCardViewModel } from '../exportBuildCard';
 
 const hooks = vi.hoisted(() => ({ slots: [] as unknown[], idx: 0, refs: [] as Array<{ current: unknown }>, refIdx: 0 }));
 
@@ -193,6 +194,37 @@ describe('PoE 2 free ascendancy & multiple-choice option store + tooltip behavio
     expect(computePoe2PassivePoints(after, tree10)).toMatchObject({
       ascendancyUsed: 2, normalUsed: 0, weaponSet1Used: 0, weaponSet2Used: 0, weaponSet3Used: 0,
     });
+
+    // Allocation-order badges keep ascendancy A-numbering while tagging explicit weapon-set membership
+    const orderBadges = buildAllocationOrderBadgeMap(tree10, after.tree, [50986], [62386]);
+    expect(orderBadges.get(34463)).toEqual({ step: 1, label: 'A1', kind: 'asc' });
+    expect(orderBadges.get(50042)).toEqual({ step: 2, label: 'A2', kind: 'asc' });
+    expect(orderBadges.get(8478)).toEqual({ step: 3, label: 'A3', kind: 'asc', weaponSet: 1 });
+    expect(orderBadges.get(13437)).toEqual({ step: 4, label: 'A4', kind: 'asc', weaponSet: 2 });
+    expect(orderBadges.get(18262)).toEqual({ step: 5, label: 'A5', kind: 'asc', weaponSet: 3 });
+
+    // Build card passive preview prioritizes explicit weapon-set membership over generic ascendancy color
+    const card = buildCardViewModel(after, createEmptyCalcOutput(after), 'zh-CN');
+    const cardNodes = new Map(card.passivePreview.nodes.map((node) => [node.id, node]));
+    expect(cardNodes.get(34463)?.set).toBe('asc');
+    expect(cardNodes.get(50042)?.set).toBe('asc');
+    expect(cardNodes.get(8478)?.set).toBe('ws1');
+    expect(cardNodes.get(13437)?.set).toBe('ws2');
+    expect(cardNodes.get(18262)?.set).toBe('ws3');
+    const edgeKindFor = (aId: number, bId: number) => {
+      const a = tree10.nodes[aId]!;
+      const b = tree10.nodes[bId]!;
+      return card.passivePreview.edges.find(
+        (e) =>
+          (e.x1 === a.x && e.y1 === a.y && e.x2 === b.x && e.y2 === b.y) ||
+          (e.x1 === b.x && e.y1 === b.y && e.x2 === a.x && e.y2 === a.y),
+      )?.kind;
+    };
+    expect(edgeKindFor(62386, 34463)).toBe('asc');
+    expect(edgeKindFor(34463, 50042)).toBe('asc');
+    expect(edgeKindFor(50042, 8478)).toBe('ws1');
+    expect(edgeKindFor(50042, 13437)).toBe('ws2');
+    expect(edgeKindFor(50042, 18262)).toBe('ws3');
   });
 
   it('prunes historical 0_5 Warrior-start normal branch when switching Path of the Warrior (57253) to Path of the Sorceress (12795)', () => {

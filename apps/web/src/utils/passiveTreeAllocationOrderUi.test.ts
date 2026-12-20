@@ -333,6 +333,57 @@ describe('allocation order canvas drawing', () => {
     const map = exposeMetrics().getAllocationOrderMap();
     expect(map[7]).toMatchObject({ step: 4, kind: 'set3', label: '4' });
   });
+  it('draws weapon-set ascendancy badges in red, green and blue while keeping ordinary ascendancy gold', () => {
+    const build = seed('poe2', [1, 10, 11]);
+    tree.nodes[11]!.adjacent.push(12, 13, 14);
+    tree.nodes[12] = { ...tree.nodes[11]!, id: 12, x: 2400, y: 0, adjacent: [11] };
+    tree.nodes[13] = { ...tree.nodes[11]!, id: 13, x: 2600, y: 0, adjacent: [11] };
+    tree.nodes[14] = { ...tree.nodes[11]!, id: 14, x: 2800, y: 0, adjacent: [11] };
+    store.setState({
+      showAllocationOrder: true,
+      build: {
+        ...build,
+        activeWeaponSet: 3,
+        tree: {
+          ...build.tree,
+          allocatedNodeIds: [1, 10, 11],
+          weaponSet1NodeIds: [12],
+          weaponSet2NodeIds: [13],
+          weaponSet3NodeIds: [14],
+          ascendancyAllocationOrder: [11, 12, 13, 14],
+        },
+      },
+    });
+    const drawn: Array<{ label: string; text: unknown; border: unknown }> = [];
+    let border: unknown;
+    const ctx = new Proxy({} as Record<string, unknown>, { get: (state, key: string) => {
+      if (key === 'fillText') return (label: string) => { drawn.push({ label, text: state.fillStyle, border }); };
+      if (key === 'stroke') return () => { border = state.strokeStyle; };
+      if (key === 'measureText') return (label: string) => ({ width: label.length * 100 });
+      if (key.startsWith('create')) return () => ({ addColorStop: () => {} });
+      return state[key] ?? (() => {});
+    } });
+    const view = render();
+    find(view, el => el.type === 'canvas')!.props.ref.current = {
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 3000, height: 3000 }), getContext: () => ctx,
+    };
+    view.props.ref.current = { clientWidth: 3000, clientHeight: 3000 };
+    vi.stubGlobal('window', { devicePixelRatio: 1 });
+    hooks.effects.find(effect => effect.run.toString().includes('pendingOrderBadges'))!.run();
+    expect(drawn).toEqual(expect.arrayContaining([
+      { label: 'A1', text: '#fde68a', border: '#fbbf24' },
+      { label: 'A2', text: '#fee2e2', border: '#f87171' },
+      { label: 'A3', text: '#dcfce7', border: '#4ade80' },
+      { label: 'A4', text: '#dbeafe', border: '#60a5fa' },
+    ]));
+    const metrics = exposeMetrics();
+    metrics.inspectNode(13);
+    const pill = byId(render(), 'tree-node-order-badge');
+    const pillHtml = renderToStaticMarkup(pill);
+    expect(pillHtml).toContain('Ascendancy A3');
+    expect(pillHtml).toContain('II');
+    expect(pill.props.style).toEqual({ borderColor: '#4ade80', color: '#dcfce7' });
+  });
   it('draws every step near the tree and declutters overview while retaining milestones and important nodes', () => {
     seed('poe1', [1, 2, 3, 4, 5, 6, 7, 10, 11, 20, 21]);
     for (let id = 100; id <= 105; id++) {

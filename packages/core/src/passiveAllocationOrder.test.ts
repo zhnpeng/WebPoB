@@ -159,6 +159,30 @@ describe('passive allocation order: weapon sets and ascendancies', () => {
     expect(reconcile(tree, value).allocationOrder).toEqual([2, 3, 5, 4]);
   });
 
+  it('preserves ascendancy A-numbering while tagging weapon-set-only ascendancy leaves with weaponSet', () => {
+    const tree = graph([[1, 2], [10, 11], [11, 12], [12, 13], [12, 14], [12, 15]], [
+      node(10, { kind: 'start', ascendancyId: 'MasterAtArms' }),
+      node(11, { ascendancyId: 'MasterAtArms' }),
+      node(12, { kind: 'notable', ascendancyId: 'MasterAtArms' }),
+      node(13, { ascendancyId: 'MasterAtArms' }),
+      node(14, { ascendancyId: 'MasterAtArms' }),
+      node(15, { ascendancyId: 'MasterAtArms' }),
+    ]);
+    const value = spec([1, 10, 11, 12], {
+      weaponSet1NodeIds: [13],
+      weaponSet2NodeIds: [14],
+      weaponSet3NodeIds: [15],
+      ascendancyAllocationOrder: [11, 12, 13, 14, 15],
+    });
+    expect([...buildAllocationOrderBadgeMap(tree, value, [1], [10])]).toEqual([
+      [11, { step: 1, label: 'A1', kind: 'asc' }],
+      [12, { step: 2, label: 'A2', kind: 'asc' }],
+      [13, { step: 3, label: 'A3', kind: 'asc', weaponSet: 1 }],
+      [14, { step: 4, label: 'A4', kind: 'asc', weaponSet: 2 }],
+      [15, { step: 5, label: 'A5', kind: 'asc', weaponSet: 3 }],
+    ]);
+  });
+
   it('gives shared membership precedence when a node is also in a weapon set', () => {
     const tree = graph([[1, 2], [2, 3]]);
     const value = spec([1, 2], { weaponSet1NodeIds: [2], weaponSet2NodeIds: [3] });
