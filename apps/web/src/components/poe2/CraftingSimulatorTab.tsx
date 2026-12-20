@@ -79,6 +79,7 @@ import {
   getItemStateBadges,
   getEligibleMarkTargets,
   getApplicableCatalysts,
+  getCatalystMaxCap,
   getCraftMaterialLabel,
   getCraftingSystemGuide,
   buildActiveOmensSummary,
@@ -329,6 +330,7 @@ export function CraftingSimulatorTab() {
   const [selectedMarkTargetUid, setSelectedMarkTargetUid] = useState('');
 
   const [materialTab, setMaterialTab] = useState<MaterialTabId>('currency');
+  const [catalystAmount, setCatalystAmount] = useState<number | 'max'>('max');
   const [essenceTierFilter, setEssenceTierFilter] = useState<'upgrade' | 'replace'>('upgrade');
   const [essenceSearch, setEssenceSearch] = useState('');
   const [mobilePane, setMobilePane] = useState<MobilePaneId>('item');
@@ -1154,6 +1156,7 @@ export function CraftingSimulatorTab() {
       setMaterialTab('catalyst_flux');
     }
 
+    // Marks, reforging and alloys have separate panels. Preserve the live target UID and every paired Omen.
     const res = applyCraftAction(craftState, spec.action, spec.omenIds, ctx);
     if (!res.ok) {
       setActiveOmenIds(spec.omenIds);
@@ -1187,6 +1190,9 @@ export function CraftingSimulatorTab() {
   }
 
   const capacities = getAffixCapacities(craftState);
+  const catalystMaxCap = getCatalystMaxCap(craftState);
+  const applicableCatalysts = getApplicableCatalysts(craftState.itemClass, ctx.meta.catalysts);
+  const catalystStep = catalystAmount === 'max' || catalystAmount >= catalystMaxCap ? 'max' : catalystAmount;
   const inspectorDetail = buildMaterialInspectorDetail(
     inspectedMaterial,
     craftState,
@@ -2126,16 +2132,30 @@ export function CraftingSimulatorTab() {
 
                 <div className="border-t border-[#22283a] pt-2">
                   <div className="text-[11px] font-semibold text-cyan-200 mb-1.5">
-                    {craftState.itemClass === 'Jewel' ? t(locale, 'craft.refinedCatalysts') : uiText(locale, '饰品催化剂（配合催化崇高预兆提高权重）', 'Jewellery Catalysts (+20% Quality)', '飾品催化劑（配合催化崇高預兆提高權重）')}
+                    {craftState.itemClass === 'Jewel' ? t(locale, 'craft.refinedCatalysts') : uiText(locale, '饰品催化剂', 'Jewellery Catalysts', '飾品催化劑')}
                   </div>
+                  {applicableCatalysts.length > 0 && (
+                    <label className="mb-1.5 flex flex-wrap items-center gap-2 text-[11px] text-cyan-100">
+                      <span>{uiText(locale, '品质', 'Quality', '品質')} {craftState.catalystQuality}/{catalystMaxCap}%</span>
+                      <select
+                        data-testid="craft-catalyst-amount"
+                        className="min-w-0 rounded border border-cyan-400/30 bg-[#131826] px-1.5 py-1"
+                        value={catalystStep}
+                        onChange={(e) => setCatalystAmount(e.target.value === 'max' ? 'max' : Number(e.target.value))}
+                      >
+                        <option value="max">{uiText(locale, '加至上限', 'Fill to cap', '加至上限')}</option>
+                        {Array.from({ length: catalystMaxCap / 5 - 1 }, (_, i) => (
+                          <option key={i} value={(i + 1) * 5}>+{(i + 1) * 5}%</option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
                   <div className="grid grid-cols-6 gap-0.5 sm:gap-1" data-testid="craft-catalyst-grid">
-                    {getApplicableCatalysts(craftState.itemClass, ctx.meta.catalysts).map((cat) => {
-                      const check = validateCraftAction(
-                        craftState,
-                        { kind: 'catalyst', id: cat.id, amount: 20 },
-                        activeOmenIds,
-                        ctx,
-                      );
+                    {applicableCatalysts.map((cat) => {
+                      const action: CraftActionPayload = {
+                        kind: 'catalyst', id: cat.id, amount: catalystStep === 'max' ? catalystMaxCap : catalystStep,
+                      };
+                      const check = validateCraftAction(craftState, action, activeOmenIds, ctx);
                       const name = formatCraftText(
                         locale === 'en' ? cat.en : locale === 'zh-TW' ? cat.zhTw : cat.zh,
                         locale,
@@ -2156,7 +2176,7 @@ export function CraftingSimulatorTab() {
                           onClick={() => {
                             setInspectedMaterial({ kind: 'catalyst', id: cat.id });
                             if (inspectOnlyMode || !check.valid) return;
-                            handleActionClick({ kind: 'catalyst', id: cat.id, amount: 20 });
+                            handleActionClick(action);
                           }}
                           className={`group relative h-[52px] sm:h-[56px] rounded-md border transition flex items-center justify-center min-w-0 ${
                             check.valid
@@ -2425,7 +2445,7 @@ export function CraftingSimulatorTab() {
                 )}
                 {craftState.catalystQuality > 0 && (
                   <span className="text-cyan-300 font-mono">
-                    +{craftState.catalystQuality}% {formatCatalystQualityLabel(craftState.catalystTag ?? '', locale)}
+                    +{craftState.catalystQuality}/{catalystMaxCap}% {formatCatalystQualityLabel(craftState.catalystTag ?? '', locale)}
                   </span>
                 )}
                 {craftState.socketCount > 0 && (

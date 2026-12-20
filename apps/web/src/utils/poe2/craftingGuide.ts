@@ -167,19 +167,29 @@ export function formatCatalystQualityLabel(qualityTag: string, locale: Locale): 
   return uiText(locale, hit[0], hit[1], hit[2]);
 }
 
-export function getCatalystDescription(cat: CraftCatalystDef, locale: Locale): string {
+export function getCatalystMaxCap(state: CraftingItemState): number {
+  const raisesCap = (line: string) => /Maximum Quality/i.test(line);
+  const implicits = state.implicits.filter(raisesCap).length;
+  const explicits = [...state.prefixes, ...state.suffixes].filter((aff) =>
+    (!aff.forgemark || aff.forgemark.kind === 'upgrading_forgemark') &&
+    (aff.group === 'LocalMaximumQuality' || aff.enLines.some(raisesCap)),
+  ).length;
+  return 20 + 20 * (implicits + explicits);
+}
+
+export function getCatalystDescription(cat: CraftCatalystDef, locale: Locale, cap = 20): string {
   const tagName = formatCatalystQualityLabel(cat.qualityTag, locale);
   if (cat.targetCategory === 'jewel') return uiText(
     locale,
-    `为珠宝添加 +20%「${tagName}」；${getCraftingSystemGuide('refined_catalysts', locale).hint}`,
-    `Adds +20% ${tagName} Quality to Jewels. ${getCraftingSystemGuide('refined_catalysts', locale).hint}`,
-    `為珠寶添加 +20%「${tagName}」；${getCraftingSystemGuide('refined_catalysts', locale).hint}`,
+    `为珠宝添加「${tagName}」，上限 ${cap}%。${getCraftingSystemGuide('refined_catalysts', locale).hint}`,
+    `Adds ${tagName} Quality to Jewels up to ${cap}%. ${getCraftingSystemGuide('refined_catalysts', locale).hint}`,
+    `為珠寶添加「${tagName}」，上限 ${cap}%。${getCraftingSystemGuide('refined_catalysts', locale).hint}`,
   );
   return uiText(
     locale,
-    `为戒指或项链打满 +20%「${tagName}」；配合【催化崇高预兆】使用崇高石时消耗该品质，使匹配词缀出货权重提升至 3.0 倍（每 1% 品质 +10% 权重）。`,
-    `Adds +20% ${tagName} Quality to a Ring or Amulet. Consumed by Omen of Catalysing Exaltation for +10% matching modifier spawn weight per 1% Quality (3.0x at 20%).`,
-    `為戒指或項鍊打滿 +20%「${tagName}」；配合【催化崇高預兆】使用崇高石時消耗該品質，使匹配詞綴出貨權重提升至 3.0 倍（每 1% 品質 +10% 權重）。`,
+    `为戒指或项链添加「${tagName}」，上限 ${cap}%。催化崇高预兆会消耗该品质，每 1% 品质提高 10% 匹配词缀权重。`,
+    `Adds ${tagName} Quality to a Ring or Amulet up to ${cap}%. Omen of Catalysing Exaltation consumes this Quality for +10% matching modifier weight per 1% Quality.`,
+    `為戒指或項鍊添加「${tagName}」，上限 ${cap}%。催化崇高預兆會消耗該品質，每 1% 品質提高 10% 匹配詞綴權重。`,
   );
 }
 
@@ -297,9 +307,9 @@ export function getOmenTriggerAndBrief(
         briefEffect: uiText(locale, '催化品质加权', 'Catalyst boost', '催化品質加權'),
         proTip: uiText(
           locale,
-          '先给戒指/项链打满 +20% 对应催化剂，再开此预兆点完美崇高石，目标标签权重变为 3.0 倍。',
+          '先给戒指/项链添加 20% 对应催化品质，再开此预兆点完美崇高石，目标标签权重变为 3.0 倍。',
           'Apply +20% Catalyst to Ring/Amulet first, then Perfect Exalt with this Omen for 3.0x tag weight.',
-          '先給戒指/項鍊打滿 +20% 對應催化劑，再開此預兆點完美崇高石，目標標籤權重變為 3.0 倍。',
+          '先給戒指/項鍊添加 20% 對應催化品質，再開此預兆點完美崇高石，目標標籤權重變為 3.0 倍。',
         ),
       };
     case 'OmenofWhittling':
@@ -786,7 +796,8 @@ export function buildMaterialInspectorDetail(
   if (ref.kind === 'catalyst') {
     const cat = ctx.meta.catalysts.find((c) => c.id === ref.id);
     if (!cat) return null;
-    const check = validateCraftAction(state, { kind: 'catalyst', id: cat.id, amount: 20 }, activeOmenIds, ctx);
+    const cap = getCatalystMaxCap(state);
+    const check = validateCraftAction(state, { kind: 'catalyst', id: cat.id, amount: cap }, activeOmenIds, ctx);
     const name = formatCraftText(locale === 'en' ? cat.en : locale === 'zh-TW' ? cat.zhTw : cat.zh, locale);
     const reason = formatCraftText((locale === 'en' ? check.reasonEn : locale === 'zh-TW' ? check.reasonZhTw : check.reasonZh) ?? '', locale);
 
@@ -794,8 +805,8 @@ export function buildMaterialInspectorDetail(
       ref,
       name,
       categoryLabel: uiText(locale, cat.targetCategory === 'jewel' ? '精炼催化剂' : '饰品催化剂', cat.targetCategory === 'jewel' ? 'Refined Catalyst' : 'Jewellery Catalyst', cat.targetCategory === 'jewel' ? '精煉催化劑' : '飾品催化劑'),
-      triggerOrTierBadge: `${formatCatalystQualityLabel(cat.qualityTag, locale)} (+20%)`,
-      description: getCatalystDescription(cat, locale),
+      triggerOrTierBadge: `${formatCatalystQualityLabel(cat.qualityTag, locale)} (${state.catalystId === cat.id ? state.catalystQuality : 0}/${cap}%)`,
+      description: getCatalystDescription(cat, locale, cap),
       ...(!check.valid && reason ? { disabledReason: reason } : {}),
       isValidAction: check.valid,
     };
@@ -902,8 +913,9 @@ export function getApplicableCatalysts(itemClass: string, catalysts: readonly Cr
 
 /** Structural eligibility for the target picker; engine validation remains authoritative for actions. */
 export function getEligibleMarkTargets(state: CraftingItemState, mark: CraftMarkDef): CraftedAffixInstance[] {
-  if (state.destroyed || state.corrupted || state.sanctified || state.rarity !== 'RARE' || state.pendingDesecration || state.pendingDesecrations?.length) return [];
-  if (mark.maxItemLevel !== undefined && state.itemLevel > mark.maxItemLevel) return [];
+  if (state.destroyed || state.corrupted || state.sanctified || (state.rarity !== 'MAGIC' && state.rarity !== 'RARE') || state.pendingDesecration || state.pendingDesecrations?.length) return [];
+  const maxItemLevel = mark.maxItemLevel ?? (mark.kind === 'upgrading_forgemark' ? 35 : Infinity);
+  if (state.itemLevel < mark.minLevel || state.itemLevel > maxItemLevel) return [];
   const allAffixes = [...state.prefixes, ...state.suffixes];
   if (allAffixes.some((aff) => aff.isFractured)) return [];
   if (mark.kind === 'bloodmark' && allAffixes.some((aff) => aff.forgemark?.kind === 'bloodmark')) return [];
@@ -915,7 +927,7 @@ export function getEligibleMarkTargets(state: CraftingItemState, mark: CraftMark
           : ['Wand', 'Sceptre', 'Staff', 'Warstaff', 'Quarterstaff', 'Trap', 'Bow', 'Crossbow', 'Spear', 'One Hand Mace', 'Two Hand Mace', 'One Hand Sword', 'Two Hand Sword', 'One Hand Axe', 'Two Hand Axe', 'Dagger', 'Claw', 'Flail', 'Talisman', 'Quiver'].includes(cls);
   if (!matches) return [];
   return allAffixes.filter((aff) =>
-    !aff.isFractured && !aff.isDesecrated && !aff.forgemark && !aff.isBloodforged && aff.pool !== 'bloodforged' &&
+    !aff.isFractured && !aff.forgemark && !aff.isBloodforged && aff.pool !== 'bloodforged' &&
     (!mark.sideRestriction || aff.side === mark.sideRestriction) && (mark.kind !== 'bloodmark' || aff.side === 'S'));
 }
 
@@ -951,19 +963,19 @@ export function getCraftModLines(mod: CompactItemModEntry, locale: Locale): stri
 type GuideCopy = readonly [title: string, description: string, hint: string];
 const SYSTEM_GUIDES = {
   forgemark: [
-    ['熔炉印记', '选择征服者印记，再选择可修改的词缀。印记暂不揭示结果；在重铸台执行「重铸揭示印记」后才会重掷被标记的词缀。', '检查底材类别、物等、前后缀限制；破溃、渎灵或已标记词缀不能再次标记。'],
-    ['Forgemarks', 'Choose a Conqueror mark and an eligible modifier. Marking does not reveal the result: use Reforge Marks at the Reforging Bench to reroll marked modifiers.', 'Check the base category, item level and side restriction. Fractured, Desecrated and already marked modifiers are ineligible.'],
-    ['熔爐印記', '選擇征服者印記，再選擇可修改的詞綴。印記暫不揭示結果；在重鑄台執行「重鑄揭示印記」後才會重擲被標記的詞綴。', '檢查基底類別、物等、前後綴限制；分裂、褻瀆或已標記詞綴不能再次標記。'],
+    ['熔炉印记', '可标记魔法或稀有物品的词缀。标记渎灵词缀会立即清除渎灵标签，无需重铸或光明预兆即可再次渎灵。在重铸台揭示印记时才会重掷词缀。', '重铸后魔法物品仍为魔法物品。检查底材、物等和前后缀限制。破溃或已标记的词缀不可选。'],
+    ['Forgemarks', 'Mark a modifier on a Magic or Rare item. Marking a Desecrated modifier immediately clears its tag, so you can Desecrate again without reforging or using an Omen of Light. Reveal the mark at the Reforging Bench to reroll the modifier.', 'Magic items stay Magic after reforging. Check the base, item level and modifier side. Fractured or already marked modifiers are ineligible.'],
+    ['熔爐印記', '可標記魔法或稀有物品的詞綴。標記褻瀆詞綴會立即清除褻瀆標籤，無需重鑄或光明之兆即可再次褻瀆。在重鑄台揭示印記時才會重擲詞綴。', '重鑄後魔法物品仍為魔法物品。檢查基底、物等和前後綴限制。分裂或已標記的詞綴不可選。'],
   ],
   upgrading_forgemark: [
-    ['升阶熔炉印记', '升阶熔炉印记在重铸台揭示时提升目标词缀的阶级；它不是立即增加一条新词缀。', '选择仍可升阶的词缀；已达最高阶时不能保证进一步提升。'],
-    ['Upgrading Forgemarks', 'An Upgrading Forgemark upgrades the targeted modifier tier when revealed at the Reforging Bench; it does not immediately add a modifier.', 'Choose a modifier with an available higher tier; a top-tier modifier cannot be guaranteed another upgrade.'],
-    ['升階熔爐印記', '升階熔爐印記在重鑄台揭示時提升目標詞綴的階級；它不是立即增加一條新詞綴。', '選擇仍可升階的詞綴；已達最高階時不能保證進一步提升。'],
+    ['升阶熔炉印记', '可在物品等级 ≤ 35 的魔法或稀有物品上标记可升阶的词缀，包括渎灵词缀。在重铸台揭示时，词缀可升至超出当前物品等级限制的阶级。', '重铸后魔法物品仍为魔法物品。破溃、已标记或已达最高阶的词缀不可选。'],
+    ['Upgrading Forgemarks', 'On a Magic or Rare item (item level ≤ 35), mark an upgradable modifier, including a Desecrated one. The Reforging Bench can raise its tier beyond the usual item level limit.', 'Magic items stay Magic after reforging. Fractured, already marked or top-tier modifiers are ineligible.'],
+    ['升階熔爐印記', '可在物品等級 ≤ 35 的魔法或稀有物品上標記可升階的詞綴，包括褻瀆詞綴。在重鑄台揭示時，詞綴可升至超出目前物品等級限制的階級。', '重鑄後魔法物品仍為魔法物品。分裂、已標記或已達最高階的詞綴不可選。'],
   ],
   bloodmark: [
-    ['鲜血印记与鲜血词缀', '鲜血印记标记符合条件的后缀，在重铸台揭示对应阵营的鲜血词缀。鲜血池按均权模拟，不能当作实测掉落概率。', '检查印记的装备类别、后缀与阵营限制；已生成的鲜血词缀不能重复标记。'],
-    ['Bloodmarks & Bloodforged', 'Bloodmarks target eligible suffixes and reveal faction-specific Bloodforged modifiers at the Reforging Bench. Bloodforged pools use uniform simulation weights, not measured drop odds.', 'Check item category, suffix and faction restrictions. Existing Bloodforged modifiers cannot be marked again.'],
-    ['鮮血印記與鮮血詞綴', '鮮血印記標記符合條件的後綴，在重鑄台揭示對應陣營的鮮血詞綴。鮮血池按均權模擬，不能當作實測掉落機率。', '檢查印記的裝備類別、後綴與陣營限制；已生成的鮮血詞綴不能重複標記。'],
+    ['鲜血印记与鲜血词缀', '可标记魔法或稀有物品的一条后缀。标记渎灵后缀会立即清除渎灵标签，无需重铸或光明预兆即可再次渎灵。在重铸台揭示对应阵营的鲜血词缀。', '重铸后魔法物品仍为魔法物品。破溃、已标记或鲜血词缀不可选。鲜血词缀按均权模拟，实际概率未知。'],
+    ['Bloodmarks & Bloodforged', 'Mark one suffix on a Magic or Rare item. Marking a Desecrated suffix immediately clears its tag, so you can Desecrate again without reforging or using an Omen of Light. Reveal a faction-specific Bloodforged suffix at the Reforging Bench.', 'Magic items stay Magic after reforging. Fractured, already marked or Bloodforged modifiers are ineligible. The simulator assumes equal Bloodforged weights. Actual odds are unknown.'],
+    ['鮮血印記與鮮血詞綴', '可標記魔法或稀有物品的一條後綴。標記褻瀆後綴會立即清除褻瀆標籤，無需重鑄或光明之兆即可再次褻瀆。在重鑄台揭示對應陣營的鮮血詞綴。', '重鑄後魔法物品仍為魔法物品。分裂、已標記或鮮血詞綴不可選。鮮血詞綴按均權模擬，實際機率未知。'],
   ],
   refined_catalysts: [
     ['精炼催化剂（珠宝）', '精炼催化剂用于珠宝，提升对应标签词缀的品质；普通饰品催化剂用于戒指和项链。模拟器会按类别自动筛选。', '更换催化剂类型会改变品质标签；先检查品质上限与腐化状态，再决定是否消耗材料。'],
@@ -996,19 +1008,19 @@ const SYSTEM_GUIDES = {
     ['聖化預兆', '配合神聖石聖化物品，各條詞綴分別獲得 0.78–1.22 倍的聖化係數；卡片顯示已聖化與各詞綴係數。', '聖化可能降低數值，也會限制後續工藝；完成其他製作後再考慮。'],
   ],
   putrefaction: [
-    ['腐败预兆', '配合瓦尔宝珠腐化并加入多条待揭示的渎灵词缀；按顺序在灵魂之井完成揭示。', '这是普通单条渎灵限制的例外；腐化之后，常规工艺与揭示的允许条件不同。'],
-    ['Putrefaction', 'Use with a Vaal Orb to corrupt and add multiple pending Desecrated modifiers. Resolve their reveals in order at the Well of Souls.', 'This is an exception to ordinary single-mod Desecration. Corrupted items have different permissions for normal crafting and reveals.'],
-    ['腐敗預兆', '配合瓦爾寶珠腐化並加入多條待揭示的褻瀆詞綴；按順序在靈魂之井完成揭示。', '這是普通單條褻瀆限制的例外；腐化之後，常規工藝與揭示的允許條件不同。'],
+    ['腐烂预兆', '使用深渊骸骨进行渎灵时触发，腐化物品并将未破溃的词缀替换为最多六条待揭示的渎灵词缀。', '腐化后仍可在灵魂之井依次揭示这些词缀。请先完成其他常规工艺。'],
+    ['Omen of Putrefaction', 'Triggers with Abyssal Desecration Bones. Corrupts the item and replaces unfractured modifiers with up to six unrevealed Desecrated modifiers.', 'You can still reveal these modifiers in order at the Well of Souls after corruption. Finish other ordinary crafting first.'],
+    ['腐敗之兆', '使用深淵骸骨進行褻瀆時觸發，腐化物品並將未分裂的詞綴替換為最多六條待揭示的褻瀆詞綴。', '腐化後仍可在靈魂之井依次揭示這些詞綴。請先完成其他常規工藝。'],
   ],
   corruption: [
     ['腐化预兆', '随瓦尔宝珠触发，移除「无变化」这一结果；并不保证得到想要的腐化基底词缀。', '仍可能出现其他不利结果；腐化前先完成品质、印记与其他工艺。'],
     ['Corruption', 'Triggers with a Vaal Orb and removes the do-nothing outcome. It does not guarantee a desired corrupted implicit.', 'Other unwanted outcomes remain possible. Complete quality, marks and other crafting before corrupting.'],
-    ['腐化預兆', '隨瓦爾寶珠觸發，移除「無變化」這一結果；並不保證得到想要的腐化固定詞綴。', '仍可能出現其他不利結果；腐化前先完成品質、印記與其他工藝。'],
+    ['腐化之兆', '隨瓦爾寶珠觸發，移除「無變化」這一結果；並不保證得到想要的腐化固定詞綴。', '仍可能出現其他不利結果；腐化前先完成品質、印記與其他工藝。'],
   ],
   vaal: [
-    ['瓦尔宝珠', '腐化物品，可能改变词缀或获得腐化基底词缀；结果不是必定增强。可搭配腐化预兆或腐败预兆。', '腐化通常会锁定常规制作；检查所有待揭示状态，完成其他工艺后再使用。'],
-    ['Vaal Orb', 'Corrupts an item, potentially changing modifiers or granting corrupted implicits; an upgrade is not guaranteed. Can pair with Corruption or Putrefaction Omens.', 'Corruption usually locks ordinary crafting. Resolve pending reveals and finish other crafting first.'],
-    ['瓦爾寶珠', '腐化物品，可能改變詞綴或獲得腐化固定詞綴；結果不是必定增強。可搭配腐化預兆或腐敗預兆。', '腐化通常會鎖定常規製作；檢查所有待揭示狀態，完成其他工藝後再使用。'],
+    ['瓦尔宝珠', '腐化物品，可能改变词缀或获得腐化基底词缀；结果不是必定增强。可搭配腐化预兆。', '腐化通常会锁定常规制作；检查所有待揭示状态，完成其他工艺后再使用。'],
+    ['Vaal Orb', 'Corrupts an item, potentially changing modifiers or granting corrupted implicits; an upgrade is not guaranteed. Can pair with the Omen of Corruption.', 'Corruption usually locks ordinary crafting. Resolve pending reveals and finish other crafting first.'],
+    ['瓦爾寶珠', '腐化物品，可能改變詞綴或獲得腐化固定詞綴；結果不是必定增強。可搭配腐化之兆。', '腐化通常會鎖定常規製作；檢查所有待揭示狀態，完成其他工藝後再使用。'],
   ],
   runeforging: [
     ['合金与维金符文锻造', '合金以专属词缀替换可移除词缀，可联动结晶预兆控制移除侧。维金符文锻造仅展示当前底材可转换的目标底材。', '检查合金适用标签、互斥词缀族与空位；底材转换会改变可用工艺，不能任选任意底材。'],
@@ -1016,9 +1028,9 @@ const SYSTEM_GUIDES = {
     ['合金與維里西姆符文鍛造', '合金以專屬詞綴替換可移除詞綴，可連動結晶預兆控制移除側。維里西姆符文鍛造僅展示目前基底可轉換的目標基底。', '檢查合金適用標籤、互斥詞綴族與空位；基底轉換會改變可用工藝，不能任選任意基底。'],
   ],
   desecration: [
-    ['满词缀物品渎灵', '普通渎灵通常保留一条渎灵词缀；满词缀物品可通过替换可移除词缀进行渎灵，再于灵魂之井三选一揭示。腐败预兆与不稳定渎灵另有例外。', '词缀已满不等于必定失败；检查目标侧是否有可替换词缀、骸骨类别与等级，以及待揭示队列。'],
+    ['满词缀物品渎灵', '普通渎灵通常保留一条渎灵词缀；满词缀物品可通过替换可移除词缀进行渎灵，再于灵魂之井三选一揭示。腐烂预兆与不稳定渎灵另有例外。', '词缀已满不等于必定失败；检查目标侧是否有可替换词缀、骸骨类别与等级，以及待揭示队列。'],
     ['Full-item Desecration', 'Ordinary Desecration normally allows one Desecrated modifier. A full item can replace an eligible modifier, then reveal one of three options at the Well of Souls. Putrefaction and Unstable Desecration have separate exceptions.', 'A full item is not automatically ineligible. Check replaceable modifiers on the target side, bone category and level, and the pending reveal queue.'],
-    ['滿詞綴物品褻瀆', '普通褻瀆通常保留一條褻瀆詞綴；滿詞綴物品可透過替換可移除詞綴進行褻瀆，再於靈魂之井三選一揭示。腐敗預兆與不穩定褻瀆另有例外。', '詞綴已滿不等於必定失敗；檢查目標側是否有可替換詞綴、骸骨類別與等級，以及待揭示佇列。'],
+    ['滿詞綴物品褻瀆', '普通褻瀆通常保留一條褻瀆詞綴；滿詞綴物品可透過替換可移除詞綴進行褻瀆，再於靈魂之井三選一揭示。腐敗之兆與不穩定褻瀆另有例外。', '詞綴已滿不等於必定失敗；檢查目標側是否有可替換詞綴、骸骨類別與等級，以及待揭示佇列。'],
   ],
   abyssal_lord: [
     ['深渊领主印记', '深渊专属精髓赋予深渊领主印记。之后以渎灵替换该印记，可获得更高阶的揭示结果。', '它是特殊词缀，不等同于征服者熔炉印记；使用匹配装备类别的骸骨。'],

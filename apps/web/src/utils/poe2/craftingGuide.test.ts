@@ -30,6 +30,7 @@ import {
   getAffixStateBadges,
   getItemStateBadges,
   getApplicableCatalysts,
+  getCatalystMaxCap,
   getEligibleMarkTargets,
   getCraftItemIconSpec,
   getCraftMaterialLabel,
@@ -229,7 +230,7 @@ describe('PoE 2 1.0 Crafting Guide & Live Effect Inspector', () => {
       ['OmenofSinistralAlchemy', 'alchemy', 'P'], ['OmenofDextralAlchemy', 'alchemy', 'S'],
       ['OmenofSinistralCoronation', 'regal', 'P'], ['OmenofDextralCoronation', 'regal', 'S'],
       ['OmenofGreaterAnnulment', 'annul', undefined], ['OmenoftheBlessed', 'divine', undefined],
-      ['OmenofSanctification', 'divine', undefined], ['OmenofPutrefaction', 'vaal', undefined],
+      ['OmenofSanctification', 'divine', undefined], ['OmenofPutrefaction', 'desecrate', undefined],
       ['OmenofCorruption', 'vaal', undefined],
     ] as const;
     for (const [id, operation, side] of definitions) {
@@ -237,12 +238,39 @@ describe('PoE 2 1.0 Crafting Guide & Live Effect Inspector', () => {
       expect(info.proTip?.length).toBeGreaterThan(20);
       expect(info.briefEffect).not.toContain(id);
       if (side) expect(info.briefEffect).toContain(locale === 'en' ? side === 'P' ? operation === 'alchemy' ? 'prefixes' : 'Prefix' : operation === 'alchemy' ? 'suffixes' : 'Suffix' : side === 'P' ? locale === 'zh-CN' ? '前缀' : '前綴' : locale === 'zh-CN' ? '后缀' : '後綴');
-      const trigger = operation === 'vaal' ? locale === 'en' ? 'Vaal Orb' : locale === 'zh-CN' ? '瓦尔宝珠' : '瓦爾寶珠'
+      const trigger = operation === 'desecrate' ? locale === 'en' ? 'Desecrate' : locale === 'zh-CN' ? '深渊骸骨' : '深淵骸骨'
+        : operation === 'vaal' ? locale === 'en' ? 'Vaal Orb' : locale === 'zh-CN' ? '瓦尔宝珠' : '瓦爾寶珠'
         : operation === 'divine' ? locale === 'en' ? 'Divine' : locale === 'zh-CN' ? '神圣石' : '神聖石'
           : operation === 'regal' ? locale === 'en' ? 'Regal' : '富豪石'
             : operation === 'alchemy' ? locale === 'en' ? 'Alchemy' : locale === 'zh-CN' ? '点金石' : '點金石'
               : locale === 'en' ? 'Annul' : locale === 'zh-CN' ? '剥离石' : '剝離石';
       expect(info.triggerLabel).toBe(trigger);
+    }
+  });
+
+  it.each(locales)('pairs Putrefaction with Abyssal bones and Corruption with Vaal Orbs in %s', (locale) => {
+    const guide = getCraftingSystemGuide('putrefaction', locale);
+    expect(guide.description).toMatch(locale === 'en' ? /Abyssal Desecration Bones/ : locale === 'zh-CN' ? /深渊骸骨.*渎灵/ : /深淵骸骨.*褻瀆/);
+    expect(guide.description + guide.hint).not.toMatch(/Vaal Orb|瓦尔宝珠|瓦爾寶珠|\[[^\]]+\|/);
+    const vaal = getCraftingSystemGuide('vaal', locale);
+    expect(vaal.description).toMatch(/Omen of Corruption|腐化预兆|腐化之兆/);
+    expect(vaal.description).not.toMatch(/Putrefaction|腐败预兆|腐烂预兆|腐敗/);
+  });
+
+  it.each(locales)('explains mark eligibility, immediate tag removal and tier limits in %s', (locale) => {
+    for (const kind of ['forgemark', 'upgrading_forgemark', 'bloodmark'] as const) {
+      const { description, hint } = getCraftingSystemGuide(kind, locale);
+      expect(description).toContain(locale === 'en' ? 'Magic or Rare' : '魔法或稀有');
+      expect(description).toContain(locale === 'en' ? 'Desecrated' : locale === 'zh-CN' ? '渎灵' : '褻瀆');
+      expect(hint).toMatch(/stay Magic|仍为魔法|仍為魔法/);
+      expect(hint).toMatch(/Fractured.*already marked|破溃.*已标记|分裂.*已標記/);
+      if (kind === 'upgrading_forgemark') {
+        expect(description).toContain('≤ 35');
+        expect(description).toMatch(/beyond the usual item level|超出.*物品等/);
+      } else {
+        expect(description).toMatch(/immediately clears|立即清除/);
+        expect(description).toMatch(/without reforging.*Omen of Light|无需重铸或光明预兆|無需重鑄或光明之兆/);
+      }
     }
   });
 
@@ -287,18 +315,55 @@ describe('PoE 2 1.0 Crafting Guide & Live Effect Inspector', () => {
     }
   });
 
+  it('stacks Breach ring and essence quality once each and ignores unrevealed replacements', () => {
+    const item = { ...makeRare(), itemClass: 'Amulet', implicits: [] };
+    const line = '+20% to Maximum Quality';
+    const essence = { ...item.prefixes[0]!, group: 'LocalMaximumQuality', enLines: [line] };
+    expect(getCatalystMaxCap(item)).toBe(20);
+    expect(getCatalystMaxCap({ ...item, prefixes: [essence] })).toBe(40);
+    expect(getCatalystMaxCap({ ...item, prefixes: [{ ...essence, enLines: [] }] })).toBe(40);
+    expect(getCatalystMaxCap({ ...item, suffixes: [{ ...item.suffixes[0]!, enLines: [line.toLowerCase()] }] })).toBe(40);
+    const ring = { ...item, itemClass: 'Ring', implicits: [line], prefixes: [essence] };
+    expect(getCatalystMaxCap(ring)).toBe(60);
+    for (const kind of ['forgemark', 'bloodmark', 'upgrading_forgemark'] as const) {
+      const marked = { ...essence, forgemark: { markId: 'test', kind, minLevel: 0 } };
+      expect(getCatalystMaxCap({ ...ring, prefixes: [marked] })).toBe(kind === 'upgrading_forgemark' ? 60 : 40);
+    }
+    for (const locale of locales) {
+      const cat = ctx.meta.catalysts[0]!;
+      const detail = buildMaterialInspectorDetail({ kind: 'catalyst', id: cat.id }, ring, [], ctx, locale);
+      expect(detail?.triggerOrTierBadge).toContain('0/60%');
+      expect(detail?.description).toContain('60%');
+    }
+  });
+
+  it.each(['MAGIC', 'RARE'] as const)('allows eligible Desecrated targets on %s items', (rarity) => {
+    const base = makeRare();
+    const suffix = { ...base.suffixes[0]!, isDesecrated: true };
+    const item = { ...base, rarity, itemLevel: 35, suffixes: [suffix] };
+    for (const kind of ['forgemark', 'upgrading_forgemark', 'bloodmark'] as const) {
+      expect(getEligibleMarkTargets(item, makeMark(kind))).toContain(suffix);
+    }
+    expect(getEligibleMarkTargets({ ...item, itemLevel: 36 }, makeMark('upgrading_forgemark'))).toEqual([]);
+    expect(getEligibleMarkTargets(item, { ...makeMark(), minLevel: 36 })).toEqual([]);
+    expect(getEligibleMarkTargets(item, { ...makeMark('bloodmark'), sideRestriction: 'P' })).toEqual([]);
+  });
+
   it('offers only structurally eligible mark targets and handles optional metadata safely', () => {
     const item = makeRare();
     const mark = makeMark();
     expect(getEligibleMarkTargets(item, mark)).toHaveLength(2);
     expect(getEligibleMarkTargets(item, { ...mark, sideRestriction: 'P' }).map((a) => a.uid)).toEqual([item.prefixes[0]!.uid]);
     expect(getEligibleMarkTargets(item, makeMark('bloodmark')).map((a) => a.side)).toEqual(['S']);
-    for (const override of [{ corrupted: true }, { destroyed: true }, { sanctified: true }, { rarity: 'MAGIC' as const }]) expect(getEligibleMarkTargets({ ...item, ...override }, mark)).toEqual([]);
+    for (const override of [{ corrupted: true }, { destroyed: true }, { sanctified: true }, { rarity: 'NORMAL' as const }]) expect(getEligibleMarkTargets({ ...item, ...override }, mark)).toEqual([]);
     expect(getEligibleMarkTargets(item, { ...mark, maxItemLevel: 81 })).toEqual([]);
     expect(getEligibleMarkTargets(item, { ...mark, targetGroup: 'jewel' })).toEqual([]);
-    const blocked = { ...item, prefixes: [{ ...item.prefixes[0]!, isFractured: true }], suffixes: [{ ...item.suffixes[0]!, forgemark: { markId: 'test', kind: 'forgemark' as const, minLevel: 0 } }] };
-    expect(getEligibleMarkTargets(blocked, mark)).toEqual([]);
-    for (const affOverride of [{ isDesecrated: true }, { isBloodforged: true }, { pool: 'bloodforged' as const }]) expect(getEligibleMarkTargets({ ...item, prefixes: [], suffixes: [{ ...item.suffixes[0]!, ...affOverride }] }, mark)).toEqual([]);
+    for (const affOverride of [
+      { isFractured: true }, { forgemark: { markId: 'test', kind: 'forgemark' as const, minLevel: 0 } },
+      { isBloodforged: true }, { pool: 'bloodforged' as const },
+    ]) {
+      expect(getEligibleMarkTargets({ ...item, prefixes: [], suffixes: [{ ...item.suffixes[0]!, ...affOverride }] }, mark)).toEqual([]);
+    }
     const partial = { ...ctx, meta: { ...ctx.meta, marks: undefined, verisiumTransforms: undefined } };
     for (const locale of locales) {
       expect(buildMaterialInspectorDetail({ kind: 'mark', id: mark.id }, item, [], partial, locale)).toBeNull();
