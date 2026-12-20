@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Hammer, Route, Search, TriangleAlert, X } from 'lucide-react';
 import type { Locale } from '@webpob/core';
-import type {
-  CraftDataContext, CraftFormulaArchetype, CraftFormulaBudgetTier, CraftFormulaRecipe, CraftFormulaSlot,
+import {
+  filterFormulaRecipes,
+  type CraftDataContext, type CraftFormulaArchetype, type CraftFormulaBudgetTier, type CraftFormulaRecipe, type CraftFormulaSlot,
 } from '@webpob/craft';
-import { filterFormulaRecipes } from '../../../../../packages/craft/src/recipes';
 import { lookupBaseNameZh, lookupBaseNameZhTw } from '@webpob/data';
 import { toTraditionalZh, uiText } from '@webpob/i18n';
 import { getCraftItemIconSpec, getCraftMaterialLabel } from '../../utils/poe2/craftingGuide';
@@ -79,8 +79,10 @@ export function CraftingFormulaBookModal({
   useEffect(() => {
     const node = dialog.current;
     if (!open || !node) return;
-    node.showModal();
-    return () => node.close();
+    if (!node.open) node.showModal();
+    return () => {
+      if (node.open) node.close();
+    };
   }, [open]);
 
   if (!open) return null;

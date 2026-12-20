@@ -35,7 +35,7 @@ export type CraftedCoreItem = Item & {
   catalystId?: string;
   corruptedImplicits?: string[];
   craftState?: Pick<CraftingItemState, 'implicits' | 'prefixes' | 'suffixes' | 'pendingDesecration' | 'pendingDesecrations'
-    | 'unstableDesecrationCount' | 'destroyed'>;
+    | 'unstableDesecrationCount' | 'destroyed' | 'anoint' | 'lockedRunes'>;
 };
 
 function copyAffix(affix: CraftedAffixInstance): CraftedAffixInstance {
@@ -418,6 +418,22 @@ export function importCoreItemToCrafting(
     }
   }
 
+  if (!extended.craftState) {
+    const remainingImplicits: string[] = [];
+    for (const line of blank.implicits) {
+      const m = stripItemModTags(line).match(/^Allocates\s+(.+)$/i);
+      if (m && !blank.anoint) {
+        const name = m[1]!.trim();
+        blank.anoint = { passiveId: '', en: name, zh: name, zhTw: name };
+      } else {
+        remainingImplicits.push(line);
+      }
+    }
+    blank.implicits = remainingImplicits;
+    const locked = blank.runes.filter((r) => /(Passion|Breath|Ire|Betrayal) of Aldur/i.test(r));
+    if (locked.length > 0) blank.lockedRunes = locked;
+  }
+
   if (extended.craftState) {
     const saved = extended.craftState;
     blank.implicits = [...saved.implicits];
@@ -426,6 +442,8 @@ export function importCoreItemToCrafting(
     blank.pendingDesecration = saved.pendingDesecration ? copyPending(saved.pendingDesecration) : undefined;
     blank.pendingDesecrations = saved.pendingDesecrations?.map(copyPending);
     blank.unstableDesecrationCount = saved.unstableDesecrationCount; blank.destroyed = saved.destroyed;
+    blank.anoint = saved.anoint ? { ...saved.anoint } : undefined;
+    blank.lockedRunes = saved.lockedRunes ? [...saved.lockedRunes] : undefined;
     const bonuses = parseImplicitAffixBonuses(blank.implicits);
     blank.prefixLimitBonus = bonuses.prefixBonus; blank.suffixLimitBonus = bonuses.suffixBonus;
   }
@@ -509,7 +527,9 @@ export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreI
     implicits: state.destroyed
       ? []
       : [
-          ...state.implicits,
+          ...(state.anoint
+            ? state.implicits.filter((line) => !/^Allocates\s+/i.test(stripItemModTags(line)))
+            : state.implicits),
           ...(state.anoint ? [`Allocates ${state.anoint.en}`] : []),
           ...(state.corruptedImplicits ?? []),
         ],
@@ -518,7 +538,9 @@ export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreI
     craftState: { implicits: [...state.implicits], prefixes: state.prefixes.map(copyAffix), suffixes: state.suffixes.map(copyAffix),
       pendingDesecration: state.pendingDesecration ? { ...state.pendingDesecration, revealedChoices: state.pendingDesecration.revealedChoices?.map(copyAffix) } : undefined,
       pendingDesecrations: state.pendingDesecrations?.map((p) => ({ ...p, revealedChoices: p.revealedChoices?.map(copyAffix) })),
-      unstableDesecrationCount: state.unstableDesecrationCount, destroyed: state.destroyed },
+      unstableDesecrationCount: state.unstableDesecrationCount, destroyed: state.destroyed,
+      ...(state.anoint ? { anoint: { ...state.anoint } } : {}),
+      ...(state.lockedRunes?.length ? { lockedRunes: [...state.lockedRunes] } : {}) },
     explicits,
     ...(state.corrupted || state.destroyed ? { corrupted: true } : {}),
     localStatsPrecomputed: false,

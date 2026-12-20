@@ -3,7 +3,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { registerBaseItems, registerCraftMeta, registerItemMods } from '@webpob/data';
 import {
   applyCraftAction, buildCraftDataContext, computePoolProbabilities, createBlankCraftingItem,
-  getActiveItemTags, getAffixCapacities, getCatalystMaxQuality, instantiateRolledMod, validateCraftAction,
+  exportCraftingItemToCore, getActiveItemTags, getAffixCapacities, getCatalystMaxQuality,
+  importCoreItemToCrafting, instantiateRolledMod, validateCraftAction,
   type CraftActionPayload, type CraftDataContext, type CraftingItemState, type RecombineInput,
 } from './index.js';
 import {
@@ -311,5 +312,28 @@ describe('Recombinator', () => {
     expect(failure).toMatchObject({ ok: true, succeeded: false, logEn: 'Recombination failed — both items were destroyed!' });
     expect(failure.resultItem).toBeUndefined();
     expect(input).toEqual(before);
+  });
+
+  it('round-trips anoints and locked Aldur runes through itemBridge without duplicate Allocates lines', () => {
+    const amulet = rare('Crimson Amulet');
+    amulet.implicits = ['25% increased Life Regeneration rate', 'Allocates Old Notable'];
+    const anointed = apply(amulet, { kind: 'anoint', passiveId: '101', en: 'Pure Power', zh: '纯粹力量', zhTw: '純粹力量' }).nextState;
+    const exported = exportCraftingItemToCore(anointed);
+    expect(exported.implicits.filter((l) => /^Allocates\s+/i.test(l))).toEqual(['Allocates Pure Power']);
+    const reimported = importCoreItemToCrafting(exported, ctx);
+    expect(reimported.anoint).toMatchObject({ passiveId: '101', en: 'Pure Power', zh: '纯粹力量', zhTw: '純粹力量' });
+    const { craftState: _discardAmulet, ...plainExported } = exported;
+    const plainImported = importCoreItemToCrafting(plainExported, ctx);
+    expect(plainImported.anoint?.en).toBe('Pure Power');
+    expect(plainImported.implicits.some((l) => /^Allocates\s+/i.test(l))).toBe(false);
+
+    const bow = rare('Warmonger Bow');
+    bow.socketCount = 1;
+    const withAldur = apply(bow, socket('Passion of Aldur')).nextState;
+    const exportedBow = exportCraftingItemToCore(withAldur);
+    const { craftState: _discardBow, ...plainExportedBow } = exportedBow;
+    const reimportedBow = importCoreItemToCrafting(plainExportedBow, ctx);
+    expect(reimportedBow.lockedRunes).toEqual(['Passion of Aldur']);
+    expect(validateCraftAction(reimportedBow, remove, [], ctx).reasonCode).toBe('rune_irreversible');
   });
 });

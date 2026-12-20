@@ -43,6 +43,7 @@ describe.each(recipes)('$id', r => {
   it('creates a legal starter at the requested ilvl with base-relative tier ranks', () => {
     expect(bases.bases[baseName]).toBeDefined();
     expect(ctx.bases[baseName]).toBeDefined();
+    expect(bases.bases[baseName]?.rq?.[0] ?? 0).toBeLessThanOrEqual(itemLevel);
     expect(itemLevel).toBeGreaterThanOrEqual(r.ilvlRange[0]);
     expect(itemLevel).toBeLessThanOrEqual(r.ilvlRange[1]);
     const item = createFormulaStarterItem(r, ctx);

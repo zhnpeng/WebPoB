@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { ChevronDown, LockKeyhole, Wrench } from 'lucide-react';
 import type { Locale } from '@webpob/core';
 import {
-  getAffixCapacities, resolveDesecrationTargetGroup, validateCraftAction,
+  baseQualityCap, getAffixCapacities, resolveDesecrationTargetGroup, validateCraftAction,
   type CraftActionPayload, type CraftDataContext, type CraftingItemState, type CraftRuneDef,
   type HinekoraPreviewOutcome, type RecombineExecutionResult, type RecombineInput, type RecombinePreview,
 } from '@webpob/craft';
@@ -28,6 +28,7 @@ export interface CraftingEndgameToolsPanelProps {
   applicableRunes: readonly CraftRuneDef[];
   anointOptions: readonly CraftAnointOption[];
   onApplyAction: (action: CraftActionPayload) => void;
+  onExecuteHinekora?: (outcome: HinekoraPreviewOutcome, seed: number) => void;
   onPreviewHinekora: (seed: number) => HinekoraPreviewOutcome[];
   onPreviewRecombine: (input: RecombineInput) => RecombinePreview;
   onExecuteRecombine: (input: RecombineInput) => RecombineExecutionResult;
@@ -156,7 +157,7 @@ const risks = {
   brick: ['text-rose-300 bg-rose-400/10', '可能报废', 'Brick risk', '可能報廢'],
 } as const;
 
-function HinekoraTools({ locale, craftState, onPreviewHinekora, onApplyAction }: Props) {
+function HinekoraTools({ locale, craftState, onPreviewHinekora, onApplyAction, onExecuteHinekora }: Props) {
   const [seed, setSeed] = useState(1);
   const [preview, setPreview] = useState<{ item: CraftingItemState; paths: HinekoraPreviewOutcome[] }>();
   const paths = preview?.item === craftState ? preview.paths : undefined;
@@ -182,7 +183,11 @@ function HinekoraTools({ locale, craftState, onPreviewHinekora, onApplyAction }:
               </div>
               <p className="flex-1 text-slate-300">{localizedCraftText(locale, path.summaryEn, path.summaryZh, path.summaryZhTw)}</p>
               <button type="button" className={primary} disabled={!path.valid}
-                onClick={() => { setPreview(undefined); onApplyAction(path.actionPayload); }}>
+                onClick={() => {
+                  setPreview(undefined);
+                  if (onExecuteHinekora) onExecuteHinekora(path, seed);
+                  else onApplyAction(path.actionPayload);
+                }}>
                 {path.valid ? uiText(locale, '执行此路', 'Execute this path', '執行此路徑')
                   : uiText(locale, '不可用', 'Unavailable', '無法使用')}
               </button>
@@ -231,9 +236,14 @@ function VaalAnointTools({ locale, craftState: item, ctx, onApplyAction, anointO
     <section data-testid="craft-endgame-vaal-anoint" className={columns}>
       <div className={card}>
         <h4 className="font-semibold text-amber-200">{uiText(locale, '瓦尔助能装置', 'Vaal Infuser', '瓦爾助能裝置')}</h4>
-        <p>{uiText(locale, '当前品质', 'Current quality', '目前品質')} {item.quality}%</p>
-        <p className={getVaalInfuserRiskTier(item.quality) === 'high' ? 'text-rose-300' : 'text-amber-300'}>
-          {uiText(locale, '品质越高，腐化风险越大。', 'Corruption risk rises with quality.', '品質越高，腐化風險越大。')}
+        <p>{uiText(locale, '当前品质', 'Current quality', '目前品質')} {item.quality}% / {baseQualityCap(item, 30)}%</p>
+        <p className={item.quality >= 27 ? 'text-rose-300' : 'text-amber-300'}>
+          {uiText(
+            locale,
+            item.quality < 24 ? '当前腐化风险约 15%（品质越高风险越高）。' : item.quality < 27 ? '当前腐化风险约 25%（中风险）。' : '当前腐化风险约 35%（高风险，请谨慎冲击）。',
+            item.quality < 24 ? 'Corruption risk ~15% (rises with quality).' : item.quality < 27 ? 'Corruption risk ~25% (medium risk).' : 'Corruption risk ~35% (high risk).',
+            item.quality < 24 ? '目前腐化風險約 15%（品質越高風險越高）。' : item.quality < 27 ? '目前腐化風險約 25%（中風險）。' : '目前腐化風險約 35%（高風險，請謹慎衝擊）。',
+          )}
         </p>
         {reason && <p className="text-slate-300">{reason}</p>}
         <button className={primary} type="button" disabled={!!reason} onClick={() => onApplyAction({ kind: 'vaal_infuser' })}>

@@ -35,12 +35,15 @@ import {
   evaluateModSpawnTag,
   modBelongsToPool,
   getCraftMetaForGame,
+  getTreeForGame,
   loadOfficialBaseItems,
   loadOfficialCraftMeta,
   loadOfficialItemMods,
   loadOfficialPoe2Runes,
   lookupBaseNameZh,
   lookupBaseNameZhTw,
+  lookupPoe2LegacyRuneName,
+  POE2_RUNE_ZH_CN_NAMES,
   type CompactEssenceEntry,
   type CompactItemModEntry,
 } from '@webpob/data';
@@ -52,12 +55,19 @@ import {
   buildCraftDataContext,
   computePoolProbabilities,
   createBlankCraftingItem,
+  createFormulaStarterItem,
+  createHinekoraRng,
+  executeRecombine,
   exportCraftingItemToCore,
   getActiveItemTags,
   getAffixCapacities,
+  getApplicableCraftRunes,
   getExistingModCategoryTags,
   importCoreItemToCrafting,
   instantiateRolledMod,
+  POE2_CRAFT_FORMULA_RECIPES,
+  previewHinekoraOutcomes,
+  previewRecombine,
   resolveEssenceModIdForItem,
   resolvePrimaryModPool,
   stripPoe2Markup,
@@ -66,13 +76,21 @@ import {
   type CraftActionPayload,
   type CraftDataContext,
   type CraftedAffixInstance,
+  type CraftFormulaRecipe,
   type CraftingItemState,
   type CraftRouteGoal,
+  type HinekoraPreviewOutcome,
+  type RecombineInput,
   type SolvedCraftRoute,
 } from '@webpob/craft';
-import { getSlotLabel, localizeStatLine, toTraditionalZh, t, uiText } from '@webpob/i18n';
+import { getSlotLabel, localizeStatLine, localizeText, toTraditionalZh, t, uiText } from '@webpob/i18n';
 import { useWebPobStore, weaponComparisonSlot } from '../../store/useWebPobStore';
 import { calculateBatchInWorker, calculateBuildInWorker } from '../../workers/calcWorkerClient';
+import {
+  isAnointRecipeAllowedForTree,
+  loadAnointRecipes,
+  type AnointRecipes,
+} from '../../utils/anointPlanner';
 import {
   formatCraftText,
   formatMarkKindLabel,
@@ -93,6 +111,8 @@ import {
   type InspectableMaterialRef,
 } from '../../utils/poe2/craftingGuide';
 import { ItemIcon } from '../ItemIcon';
+import { CraftingEndgameToolsPanel, type CraftAnointOption } from './CraftingEndgameToolsPanel';
+import { CraftingFormulaBookModal } from './CraftingFormulaBookModal';
 import { CraftingReferenceModal } from './CraftingReferenceModal';
 import { CraftingRoutePlannerModal } from './CraftingRoutePlannerModal';
 import { CraftMaterialIcon } from './CraftMaterialIcon';
@@ -295,6 +315,7 @@ export function CraftingSimulatorTab() {
     build,
     calc,
     addItem,
+    treeRevision,
     craftHandoff,
     clearCraftHandoff,
   } = useWebPobStore();
@@ -346,6 +367,9 @@ export function CraftingSimulatorTab() {
   const [pasteText, setPasteText] = useState('');
   const [guideModalOpen, setGuideModalOpen] = useState(false);
   const [routeModalOpen, setRouteModalOpen] = useState(false);
+  const [formulaModalOpen, setFormulaModalOpen] = useState(false);
+  const [plannerInitialRecipe, setPlannerInitialRecipe] = useState<CraftFormulaRecipe | null>(null);
+  const [anointRecipes, setAnointRecipes] = useState<AnointRecipes | null>(null);
   const [guidedSession, setGuidedSession] = useState<{
     goal: CraftRouteGoal;
     route: SolvedCraftRoute;
@@ -400,6 +424,42 @@ export function CraftingSimulatorTab() {
       cancelled = true;
     };
   }, [ctx]);
+
+  // Lazily load PoE 2 anoint recipes when crafting an Amulet
+  useEffect(() => {
+    if (craftState?.itemClass !== 'Amulet' || anointRecipes) return;
+    let active = true;
+    void loadAnointRecipes('poe2')
+      .then((recipes) => {
+        if (active) setAnointRecipes(recipes);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [craftState?.itemClass, anointRecipes]);
+
+  const anointOptions = useMemo<CraftAnointOption[]>(() => {
+    if (!anointRecipes) return [];
+    const tree = getTreeForGame('poe2', build.tree.treeVersion);
+    if (!tree) return [];
+    const list: CraftAnointOption[] = [];
+    for (const [nodeId, oils] of Object.entries(anointRecipes)) {
+      const numericId = Number(nodeId);
+      const node = tree.nodes[numericId];
+      if (!node || node.isClassOptionShadow || !isAnointRecipeAllowedForTree(numericId, tree)) continue;
+      const en = node.name.en;
+      const zh = localizeText(node.name, 'zh-CN') || en;
+      const zhTw = localizeText(node.name, 'zh-TW') || toTraditionalZh(zh);
+      list.push({ passiveId: nodeId, en, zh, zhTw, oils: [...oils] });
+    }
+    return list.sort((a, b) => a.en.localeCompare(b.en));
+  }, [anointRecipes, build.tree.treeVersion, treeRevision]);
+
+  const applicableEndgameRunes = useMemo(
+    () => (craftState ? getApplicableCraftRunes(craftState.itemClass) : []),
+    [craftState?.itemClass],
+  );
 
   const pickDefaultBaseForSlot = useCallback(
     (slot: EquipmentSlotId, dataCtx: CraftDataContext): string => {
@@ -1111,8 +1171,9 @@ export function CraftingSimulatorTab() {
       setItemLevelInput(goal.itemLevel);
       setGuidedSession({ goal, route });
       setRouteModalOpen(false);
+      setPlannerInitialRecipe(null);
       setActiveOmenIds([]);
-      if (prepareStartingBase) {
+      if (prepareStartingBase && route.strategyId !== 'current_item_start') {
         const fresh = buildGuidedStartingBase(goal, route);
         if (fresh) {
           commitNextState(fresh, {
@@ -1124,6 +1185,94 @@ export function CraftingSimulatorTab() {
       }
     },
     [ctx, buildGuidedStartingBase, commitNextState],
+  );
+
+  const handleLoadFormulaStarter = useCallback(
+    (recipe: CraftFormulaRecipe) => {
+      if (!ctx) return;
+      const slotMap: Record<CraftFormulaRecipe['slot'], EquipmentSlotId> = {
+        Amulet: 'Amulet',
+        Ring: 'Ring 1',
+        Weapon: inferSlot('Weapon 1'),
+        Boots: 'Boots',
+        Helmet: 'Helmet',
+      };
+      const starter = createFormulaStarterItem(recipe, ctx);
+      const nextSlot = slotMap[recipe.slot];
+      starter.slotType = nextSlot;
+      setTargetSlot(nextSlot);
+      setBaseCategory('slot');
+      setSelectedBaseName(starter.baseName);
+      setItemLevelInput(starter.itemLevel);
+      setGuidedSession(null);
+      setActiveOmenIds([]);
+      setFormulaModalOpen(false);
+      commitNextState(starter, {
+        en: `Loaded Formula Starter: ${recipe.titleEn}`,
+        zh: `已载入公式化起手底材：${recipe.titleZh}`,
+        zhTw: `已載入公式化起手基底：${recipe.titleZhTw}`,
+      });
+      setStatusBanner({
+        ok: true,
+        text: uiText(
+          locale,
+          `已载入「${recipe.titleZh}」起手胚子（iLvl ${recipe.recommendedIlvl}），可直接开始模拟操作。`,
+          `Loaded "${recipe.titleEn}" starter (iLvl ${recipe.recommendedIlvl}) onto workbench.`,
+          `已載入「${recipe.titleZhTw}」起手胚子（iLvl ${recipe.recommendedIlvl}），可直接開始模擬操作。`,
+        ),
+      });
+    },
+    [ctx, inferSlot, commitNextState, locale],
+  );
+
+  const handleOpenFormulaInPlanner = useCallback((recipe: CraftFormulaRecipe) => {
+    setPlannerInitialRecipe(recipe);
+    setFormulaModalOpen(false);
+    setRouteModalOpen(true);
+  }, []);
+
+  const handleExecuteHinekora = useCallback(
+    (outcome: HinekoraPreviewOutcome, seed: number) => {
+      if (!ctx || !craftState) return;
+      const rng = createHinekoraRng(seed, outcome.actionId);
+      const res = applyCraftAction(craftState, outcome.actionPayload, activeOmenIds, ctx, rng);
+      if (!res.ok) {
+        const msg = locale === 'en' ? res.logEn : locale === 'zh-TW' ? res.logZhTw : res.logZh;
+        setStatusBanner({ ok: false, text: msg });
+        return;
+      }
+      setStatusBanner(null);
+      setActiveOmenIds(res.remainingOmenIds);
+      commitNextState(
+        res.nextState,
+        { en: res.logEn, zh: res.logZh, zhTw: res.logZhTw },
+        res.consumedMaterials,
+      );
+    },
+    [ctx, craftState, activeOmenIds, locale, commitNextState],
+  );
+
+  const handleLoadRecombinedItem = useCallback(
+    (nextItem: CraftingItemState) => {
+      setGuidedSession(null);
+      setSelectedBaseName(nextItem.baseName);
+      setItemLevelInput(nextItem.itemLevel);
+      setStatusBanner({
+        ok: true,
+        text: uiText(
+          locale,
+          '已将重组产物载入工作台，可继续后续做装。',
+          'Loaded recombined item onto workbench.',
+          '已將重組產物載入工作台，可繼續後續做裝。',
+        ),
+      });
+      commitNextState(nextItem, {
+        en: 'Loaded Recombined Item onto workbench',
+        zh: '已将重组产物载入工作台',
+        zhTw: '已將重組產物載入工作台',
+      });
+    },
+    [locale, commitNextState],
   );
 
   const handleExecuteGuidedStep = useCallback(() => {
@@ -1317,12 +1466,25 @@ export function CraftingSimulatorTab() {
             <button
               type="button"
               data-testid="craft-route-open-btn"
-              onClick={() => setRouteModalOpen(true)}
+              onClick={() => {
+                setPlannerInitialRecipe(null);
+                setRouteModalOpen(true);
+              }}
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-bold bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/55 text-emerald-200 cursor-pointer"
               title={uiText(locale, '勾选目标词缀或粘贴市集成品，自动推导最优做装路线与期望造价', 'Select target affixes or paste an item to solve the optimal crafting route & cost', '勾選目標詞綴或貼上市集成品，自動推導最優做裝路線與期望造價')}
             >
               <Compass className="w-3.5 h-3.5" />
               <span>{uiText(locale, '智能做装路线', 'Optimal Route', '智慧做裝路線')}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="craft-formula-book-btn"
+              onClick={() => setFormulaModalOpen(true)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-bold bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/55 text-amber-200 cursor-pointer"
+              title={uiText(locale, '按部位、职业流派与预算筛选 1.0 实战公式化做装宝典，一键载入底材或导入智能路线', 'Browse 16 PoE 2 1.0 formula guides by slot, build archetype & budget', '依部位、職業流派與預算篩選 1.0 實戰公式化做裝寶典，一鍵載入基底或匯入智慧路線')}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{uiText(locale, '1.0 公式化做装宝典', '1.0 Formula Book', '1.0 公式化做裝寶典')}</span>
             </button>
             <button
               type="button"
@@ -2288,6 +2450,21 @@ export function CraftingSimulatorTab() {
               })}
             </details>}
 
+            {/* Phase 2 Endgame Workbench Tools (Runes/Aldur, Hinekora Preview, Vaal Infuser & Anoint, Recombinator) */}
+            <CraftingEndgameToolsPanel
+              locale={locale}
+              ctx={ctx}
+              craftState={craftState}
+              applicableRunes={applicableEndgameRunes}
+              anointOptions={anointOptions}
+              onApplyAction={(action) => handleActionClick(action)}
+              onExecuteHinekora={handleExecuteHinekora}
+              onPreviewHinekora={(seed) => previewHinekoraOutcomes(craftState, ctx, seed, activeOmenIds)}
+              onPreviewRecombine={(input: RecombineInput) => previewRecombine(input, ctx)}
+              onExecuteRecombine={(input: RecombineInput) => executeRecombine(input, ctx, Math.random)}
+              onLoadRecombinedItem={handleLoadRecombinedItem}
+            />
+
             {/* Steering Omens Shelf */}
             <div className="border-t border-[#23293c] pt-2.5 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -2520,6 +2697,58 @@ export function CraftingSimulatorTab() {
                     ) : null}
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* Anointed Passive (Amulets) */}
+            {craftState.anoint && (
+              <div
+                data-testid="craft-item-anoint"
+                className="border-t border-amber-400/25 pt-2 text-center text-xs text-amber-200"
+              >
+                <span className="break-words">
+                  {uiText(
+                    locale,
+                    `涂油配置：${craftState.anoint.zh || craftState.anoint.en}`,
+                    `Allocates ${craftState.anoint.en}`,
+                    `塗油配置：${craftState.anoint.zhTw || toTraditionalZh(craftState.anoint.zh || craftState.anoint.en)}`,
+                  )}
+                </span>
+              </div>
+            )}
+
+            {/* Socketed Runes / Soul Cores */}
+            {craftState.runes.length > 0 && (
+              <div
+                data-testid="craft-item-runes"
+                className="border-t border-cyan-400/25 pt-2 text-center text-xs text-cyan-200 space-y-1"
+              >
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                  {craftState.runes.map((runeName, idx) => {
+                    const locked = craftState.lockedRunes?.includes(runeName) ?? false;
+                    const zh =
+                      POE2_RUNE_ZH_CN_NAMES[runeName] ??
+                      lookupPoe2LegacyRuneName(runeName, 'zh-CN') ??
+                      runeName;
+                    const zhTw =
+                      lookupPoe2LegacyRuneName(runeName, 'zh-TW') ?? toTraditionalZh(zh);
+                    const label =
+                      locale === 'en' ? runeName : locale === 'zh-TW' ? zhTw : zh;
+                    return (
+                      <span
+                        key={`${runeName}-${idx}`}
+                        className="inline-flex items-center gap-1 rounded border border-cyan-400/35 bg-cyan-950/35 px-1.5 py-0.5 text-[10px]"
+                      >
+                        <span>{label}</span>
+                        {locked && (
+                          <span className="text-[9px] text-rose-300 font-semibold">
+                            {uiText(locale, '不可拆卸', 'Locked', '不可拆卸')}
+                          </span>
+                        )}
+                      </span>
+                    );
+                  })}
+                </div>
               </div>
             )}
 
@@ -3125,13 +3354,33 @@ export function CraftingSimulatorTab() {
         onToggleOmen={(omenId) => setActiveOmenIds((prev) => toggleActiveOmen(prev, omenId, ctx))}
       />
 
+      {/* PoE 2 1.0 Formula Crafting Handbook Modal */}
+      <CraftingFormulaBookModal
+        open={formulaModalOpen}
+        onClose={() => setFormulaModalOpen(false)}
+        locale={locale}
+        ctx={ctx}
+        recipes={POE2_CRAFT_FORMULA_RECIPES}
+        onLoadStarterIntoWorkbench={handleLoadFormulaStarter}
+        onOpenRecipeInPlanner={handleOpenFormulaInPlanner}
+      />
+
       {/* MDP Optimal Crafting Route Solver & Reverse-Craft Modal */}
       <CraftingRoutePlannerModal
         open={routeModalOpen}
-        onClose={() => setRouteModalOpen(false)}
+        onClose={() => {
+          setRouteModalOpen(false);
+          setPlannerInitialRecipe(null);
+        }}
         locale={locale}
         ctx={ctx}
         currentWorkbenchItem={craftState}
+        initialRecipe={plannerInitialRecipe}
+        onOpenFormulaBook={() => {
+          setRouteModalOpen(false);
+          setPlannerInitialRecipe(null);
+          setFormulaModalOpen(true);
+        }}
         onStartGuidedRoute={handleStartGuidedRoute}
       />
 
