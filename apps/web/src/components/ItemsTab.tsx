@@ -190,6 +190,10 @@ export function matchesUniqueSlotFilter(
   return false;
 }
 
+export function resolveCraftingItem(socket: Pick<BuildJewelSocketEntry, 'item'> | null, equipped?: Item | null) {
+  return socket?.item ?? equipped ?? null;
+}
+
 export function ItemsTab() {
   const [anointOpen, setAnointOpen] = useState(false);
   const closeAnoint = useCallback(() => setAnointOpen(false), []);
@@ -1350,7 +1354,7 @@ export function ItemsTab() {
                 type="button"
                 data-testid="send-to-crafting-bench-btn"
                 className="inline-flex items-center gap-1.5 rounded border border-emerald-500/50 bg-emerald-500/10 hover:bg-emerald-500/20 px-3 py-2 text-xs font-semibold text-emerald-200 cursor-pointer transition"
-                onClick={() => openCraftingBench(selectedSlot, equippedItem ?? null)}
+                onClick={() => openCraftingBench(selectedSlot, resolveCraftingItem(activeJewelEntry, equippedItem))}
               >
                 <Hammer className="w-3.5 h-3.5 shrink-0" />
                 <span>{uiText(locale, '送入模拟做装台', 'Craft in Simulator', '送入模擬做裝台')}</span>
