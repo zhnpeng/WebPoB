@@ -76,7 +76,7 @@ export interface FeedbackSubmitResult {
   retryAfterSec?: number;
 }
 
-export const MAX_FEEDBACK_IMAGES = 3;
+export const MAX_FEEDBACK_IMAGES = 6;
 export const MAX_COMPRESSED_IMAGE_BYTES = Math.floor(1.2 * 1024 * 1024);
 export const MIN_FEEDBACK_DESCRIPTION_LEN = 5;
 export const MAX_FEEDBACK_DESCRIPTION_LEN = 4000;
@@ -684,6 +684,13 @@ export function formatFeedbackErrorMessage(
         '安全校验未通过，请刷新弹窗后重试。',
         'Security verification failed. Please retry.',
         '安全驗證未通過，請重新開啟彈窗後重試。',
+      );
+    case 'too_many_images':
+      return uiText(
+        locale,
+        `最多只能附带 ${MAX_FEEDBACK_IMAGES} 张截图。`,
+        `Up to ${MAX_FEEDBACK_IMAGES} screenshots allowed.`,
+        `最多只能附帶 ${MAX_FEEDBACK_IMAGES} 張截圖。`,
       );
     case 'image_too_large':
       return uiText(

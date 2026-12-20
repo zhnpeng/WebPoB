@@ -583,16 +583,9 @@ export function FeedbackModal({
       if (!list.length) return;
       setErrorMsg(null);
       const remaining = MAX_FEEDBACK_IMAGES - attachments.length;
-      if (remaining <= 0) {
-        setErrorMsg(
-          uiText(
-            locale,
-            `最多只能附带 ${MAX_FEEDBACK_IMAGES} 张截图。`,
-            `Up to ${MAX_FEEDBACK_IMAGES} screenshots allowed.`,
-            `最多只能附帶 ${MAX_FEEDBACK_IMAGES} 張截圖。`,
-          ),
-        );
-        return;
+      if (list.length > remaining) {
+        setErrorMsg(formatFeedbackErrorMessage('too_many_images', locale));
+        if (remaining <= 0) return;
       }
 
       setCompressing(true);
@@ -1011,7 +1004,7 @@ export function FeedbackModal({
                       `附帶截圖（選填，最多 ${MAX_FEEDBACK_IMAGES} 張，支援 Ctrl+V）`,
                     )}
                   </span>
-                  <span className="text-[10px] text-zinc-500">
+                  <span className="shrink-0 text-[10px] text-zinc-500">
                     {attachments.length} / {MAX_FEEDBACK_IMAGES}
                   </span>
                 </div>
@@ -1063,7 +1056,7 @@ export function FeedbackModal({
                   </div>
 
                   {attachments.length > 0 && (
-                    <div className="mt-2 grid grid-cols-3 gap-2">
+                    <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
                       {attachments.map((att) => (
                         <div
                           key={att.id}

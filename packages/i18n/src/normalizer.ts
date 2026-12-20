@@ -1,4 +1,5 @@
 import type { GameId, Locale } from '@webpob/core';
+import { POE2_STAT_TEMPLATES } from './poe2/statTemplates.js';
 import { toSimplifiedZh, toTraditionalZh } from './traditional.js';
 import {
   INITIAL_OFFICIAL_ITEM_TEMPLATES,
@@ -1162,6 +1163,17 @@ function clientTemplateKey(text: string): string {
     .replace(/[+-]?\([+-]?[\d.]+-[+-]?[\d.]+\)/g, '#')
     .replace(/[+-]?\{\d+\}|[+-]?\d+(?:\.\d+)?/g, '#')
     .replace(/\s+/g, '');
+}
+
+// Current PoE 2 item text takes priority over older shared descriptions, even
+// before the optional client dictionary loads. Keep legacy paste forms below.
+const poe2English = new Map<string, OfficialItemRule & { tw: string }>();
+const poe2Chinese = new Map<string, OfficialItemRule>();
+for (const [en, cn, tw] of POE2_STAT_TEMPLATES) {
+  const rule = { en, cn, tw };
+  poe2English.set(clientTemplateKey(en), rule);
+  poe2Chinese.set(clientTemplateKey(toSimplifiedZh(cn)), rule);
+  poe2Chinese.set(clientTemplateKey(toSimplifiedZh(tw)), rule);
 }
 
 const officialEnglish = new Map<string, OfficialItemRule[]>();
@@ -5358,6 +5370,13 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
     if (name) return wrapBonded(requiredClass ? `Requires Class ${name}` : name);
   }
   if (game !== 'poe1') {
+    const stat = poe2Chinese.get(clientTemplateKey(normalized));
+    if (stat) {
+      for (const compiled of [getRuleChinese(stat), getRuleTraditional(stat)]) {
+        const match = normalized.match(compiled.pattern);
+        if (match) return wrapBonded(canonicalClientEnglish(formatClientTemplate(stat.en, compiled, match)));
+      }
+    }
     for (const rule of POE2_V1_RUNE_TEMPLATES) {
       for (const compiled of [getRuleChinese(rule), getRuleTraditional(rule)]) {
         const match = normalized.match(compiled.pattern);
@@ -5648,6 +5667,13 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
       if (match) return prefix + rule.toTw(...match);
     }
   }
+  const key = clientTemplateKey(body);
+  const stat = game !== 'poe1' && poe2English.get(key);
+  if (stat) {
+    const compiled = getRuleEnglish(stat);
+    const match = body.match(compiled.pattern);
+    if (match) return prefix + formatClientTemplate(locale === 'zh-TW' ? stat.tw : stat.cn, compiled, match);
+  }
   const runeBody = canonicalPoe2RuneLine(body);
   for (const rule of POE2_V1_RUNE_TEMPLATES) {
     const compiled = getRuleEnglish(rule);
@@ -5678,7 +5704,7 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
       return `${prefix}可以从${cnClass}的起点配置天赋${isPassiveSkills ? '技能' : ''}`;
     }
   }
-  for (const rule of officialEnglish.get(clientTemplateKey(body)) ?? []) {
+  for (const rule of officialEnglish.get(key) ?? []) {
     const compiledEn = getRuleEnglish(rule);
     const match = body.match(compiledEn.pattern);
     if (match) {

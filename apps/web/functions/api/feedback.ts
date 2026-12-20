@@ -72,13 +72,13 @@ const VALID_LOCALES = new Set(['en', 'zh-CN', 'zh-TW'] as const);
 const VALID_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const DATA_URL_RE = /^data:image\/(?:png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=\s]+)$/i;
 
-const MAX_BODY_BYTES = 6 * 1024 * 1024; // 6 MiB total JSON payload
+const MAX_BODY_BYTES = 12 * 1024 * 1024; // Six 1.2 MiB screenshots use ~9.6 MiB after base64 encoding.
 const BODY_READ_TIMEOUT_MS = 12_000;
 const TURNSTILE_TIMEOUT_MS = 8_000;
 const GITHUB_TIMEOUT_MS = 12_000;
 const TELEGRAM_TIMEOUT_MS = 8_000;
 const R2_OP_TIMEOUT_MS = 8_000;
-const MAX_IMAGES = 3;
+const MAX_IMAGES = 6;
 const MAX_IMAGE_BYTES = 1.5 * 1024 * 1024; // 1.5 MiB per decoded screenshot
 const MAX_IMAGE_BASE64_CHARS = Math.ceil((MAX_IMAGE_BYTES * 4) / 3) + 64;
 const MAX_DESCRIPTION_LEN = 4000;
@@ -549,7 +549,7 @@ export async function onRequest(context: FeedbackFunctionContext): Promise<Respo
     return jsonResponse({ ok: false, code: 'forbidden_origin' }, 403);
   }
 
-  // Cheap pre-read rate & global budget check before reading a 6 MiB body
+  // Cheap rate & global budget check before reading the request body
   const clientIp = extractClientIp(request, env);
   const preRl = checkPreReadBudget(clientIp, Date.now(), env);
   if (!preRl.allowed) {

@@ -22,7 +22,7 @@ import {
   type PublicFeedbackBoardItem,
 } from './feedbackClient';
 import { FeedbackBoardView, FeedbackModal } from '../components/FeedbackModal';
-import { useWebPobStore } from '../store/useWebPobStore';
+import * as webStore from '../store/useWebPobStore';
 import {
   __getFeedbackRateBucketCountForTests,
   __resetFeedbackRateLimitForTests,
@@ -208,6 +208,9 @@ describe('feedbackClient (native feedback sanitization & API client)', () => {
     expect(formatFeedbackErrorMessage('rate_limited', 'zh-CN', 15)).toContain('15 秒');
     expect(formatFeedbackErrorMessage('rate_limited', 'en', 15)).toContain('15s');
     expect(formatFeedbackErrorMessage('feedback_not_configured', 'zh-TW')).toContain('複製脫敏診斷資訊');
+    expect(formatFeedbackErrorMessage('too_many_images', 'zh-CN')).toContain('6 张截图');
+    expect(formatFeedbackErrorMessage('too_many_images', 'zh-TW')).toContain('6 張截圖');
+    expect(formatFeedbackErrorMessage('too_many_images', 'en')).toContain('6 screenshots');
   });
 
   it('submits sanitized payloads and handles 201 / 429 / 503 responses gracefully', async () => {
@@ -309,8 +312,45 @@ describe('Cloudflare Pages Functions: /api/feedback & /api/feedback-media', () =
       turnstileEnabled: false,
       mediaEnabled: true,
       globalQuotaEnabled: false,
-      maxImages: 3,
+      maxImages: 6,
     });
+  });
+
+  it('accepts and stores six screenshots for three comparison pairs', async () => {
+    const { env, r2 } = makeEnv();
+    globalThis.fetch = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(JSON.stringify({ number: 44 }), { status: 201 }),
+    );
+    const res = await feedbackOnRequest({
+      request: makeRequest({
+        category: 'calc',
+        description: 'Three pairs of comparison screenshots',
+        images: Array(6).fill(VALID_PNG_DATA_URL),
+      }),
+      env,
+      waitUntil: () => undefined,
+    });
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({ ok: true, imagesUploaded: 6 });
+    expect(r2.store.size).toBe(6);
+  });
+
+  it('rejects seven screenshots before storing images or creating a ticket', async () => {
+    const { env, r2 } = makeEnv();
+    globalThis.fetch = vi.fn<typeof fetch>();
+    const res = await feedbackOnRequest({
+      request: makeRequest({
+        category: 'calc',
+        description: 'One screenshot over the limit',
+        images: Array(7).fill(VALID_PNG_DATA_URL),
+      }),
+      env,
+      waitUntil: () => undefined,
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ ok: false, code: 'too_many_images' });
+    expect(r2.store.size).toBe(0);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
   it('silently swallows honeypot submissions with zero R2 / GitHub / Telegram calls', async () => {
@@ -474,7 +514,7 @@ describe('Cloudflare Pages Functions: /api/feedback & /api/feedback-media', () =
     expect(mediaExpired.status).toBe(403);
   });
 
-  it('safely fences Markdown description/metadata (SEC-05), cleans up R2 orphans on GitHub failure (SEC-08), rejects chunked >6MiB streams (SEC-03), and enforces LRU cap (SEC-04)', async () => {
+  it('safely fences Markdown description/metadata (SEC-05), cleans up R2 orphans on GitHub failure (SEC-08), rejects chunked >12MiB streams (SEC-03), and enforces LRU cap (SEC-04)', async () => {
     const { env, r2 } = makeEnv({ FEEDBACK_TELEGRAM_BOT_TOKEN: '', FEEDBACK_TELEGRAM_CHAT_ID: '' });
 
     // SEC-05: fence breakout attempt + Markdown table pipe + @mention
@@ -585,7 +625,7 @@ describe('Cloudflare Pages Functions: /api/feedback & /api/feedback-media', () =
     expect(stalledCancelled).toBe(true);
     expect(abortCtrl.signal.aborted).toBe(true);
 
-    // SEC-03: streaming request WITHOUT Content-Length exceeding 6 MiB aborts early with 413
+    // SEC-03: streaming request WITHOUT Content-Length exceeding 12 MiB aborts early with 413
     const chunk = new Uint8Array(1024 * 1024).fill(65); // 1 MiB chunk
     let emitted = 0;
     let streamCancelled = false;
@@ -619,9 +659,11 @@ describe('Cloudflare Pages Functions: /api/feedback & /api/feedback-media', () =
       waitUntil: () => undefined,
     });
     expect(streamRes.status).toBe(413);
+    expect(await streamRes.json()).toEqual({ ok: false, code: 'payload_too_large' });
     expect(streamCancelled).toBe(true);
-    // Aborted right after crossing 6 MiB (+1 highWaterMark prefetch), far below 20 MiB
-    expect(emitted).toBeLessThan(10);
+    // Reject the 13th MiB, allowing one additional chunk of stream prefetch.
+    expect(emitted).toBeGreaterThanOrEqual(13);
+    expect(emitted).toBeLessThanOrEqual(14);
 
     // B3 / SEC-04: fail-closed saturation at 2000 active buckets (never evicts active IPs) + global budget
     __resetFeedbackRateLimitForTests();
@@ -1334,7 +1376,9 @@ describe('feedback board client state, ticket tracking, and trilingual UI render
   });
 
   it('renders FeedbackModal tabs and FeedbackBoardView cleanly across zh-CN, zh-TW, and en', () => {
-    const prevLocale = useWebPobStore.getState().locale;
+    // Server rendering reads Zustand's initial snapshot even after setState.
+    const state = webStore.useWebPobStore.getState();
+    const store = vi.spyOn(webStore, 'useWebPobStore');
     const sampleItems: PublicFeedbackBoardItem[] = [
       {
         ticketId: 'FB-2',
@@ -1362,7 +1406,7 @@ describe('feedback board client state, ticket tracking, and trilingual UI render
 
     try {
       for (const locale of ['zh-CN', 'zh-TW', 'en'] as const) {
-        useWebPobStore.setState({ locale });
+        store.mockReturnValue({ ...state, locale });
         const modalHtml = renderToStaticMarkup(
           createElement(FeedbackModal, {
             open: true,
@@ -1398,22 +1442,25 @@ describe('feedback board client state, ticket tracking, and trilingual UI render
         expect(boardHtml).toContain('2026-12-06');
 
         if (locale === 'zh-CN') {
+          expect(modalHtml).toContain('最多 6 张');
           expect(boardHtml).toContain('我提交的');
           expect(boardHtml).toContain('已修复');
           expect(boardHtml).toContain('古灵全局品质未生效');
         } else if (locale === 'zh-TW') {
+          expect(modalHtml).toContain('最多 6 張');
           expect(boardHtml).toContain('我提交的');
           expect(boardHtml).toContain('已修復');
           expect(boardHtml).toContain('古靈全域品質未生效');
           expect(boardHtml).toContain('審核歸類');
         } else {
+          expect(modalHtml).toContain('max 6,');
           expect(boardHtml).toContain('Mine');
           expect(boardHtml).toContain('Fixed');
           expect(boardHtml).toContain('Gemling global quality not applied');
         }
       }
     } finally {
-      useWebPobStore.setState({ locale: prevLocale });
+      store.mockRestore();
     }
   });
 
