@@ -544,7 +544,8 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     });
   } else if (speedMeta?.triggerKind && speedMeta.triggerRate !== undefined) {
     const trigLabelEn = speedMeta.triggerLabel ?? 'Triggered Skill';
-    const trigRateStr = round2(speed).toFixed(2);
+    const trigValue = speed > 0 && speed < 0.01 ? speed : round2(speed);
+    const trigRateStr = speed > 0 && speed < 0.01 ? String(speed) : trigValue.toFixed(2);
     const trigZh = speedMeta.triggerLabelZh ?? trigLabelEn;
     const trigZhTw = speedMeta.triggerLabelZhTw ?? trigZh;
     rows.push({
@@ -556,10 +557,10 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       note: `Replacement Trigger Rate: ${trigRateStr} /s (${trigLabelEn} replaces self-cast cadence)`,
       noteZh: `触发频率替代主动施法：${trigRateStr} /s（由「${trigZh}」决定触发节奏）`,
       noteZhTw: `觸發頻率替代主動施放：${trigRateStr} /s（由「${trigZhTw}」決定觸發節奏）`,
-      base: round2(speed),
+      base: trigValue,
       incPct: 0,
       moreMultiplier: 1,
-      total: round2(speed),
+      total: trigValue,
       sources: [
         {
           source: `Trigger Rate: ${trigLabelEn}`,

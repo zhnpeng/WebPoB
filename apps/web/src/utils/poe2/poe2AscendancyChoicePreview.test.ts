@@ -54,9 +54,13 @@ const crusade: PassiveNode = {
 };
 const choiceNodes = [shippedTree.nodes[635]!, shippedTree.nodes[16433]!, shippedTree.nodes[57141]!, crusade];
 const header = { en: 'Available options:', 'zh-CN': '可选效果：', 'zh-TW': '可選效果：' };
+const cleanPoe2Markup = (line: string) =>
+  line.replace(/\[(?:[^|\]]+\|)([^\]]+)\]/g, '$1').replace(/\[([A-Za-z][A-Za-z0-9_]*)\]/g, '$1');
 const lines = (node: Pick<PassiveNode, 'stats' | 'statsZh' | 'statsZhTw'>, locale: Locale) => {
-  const stats = locale === 'en' ? node.stats
-    : locale === 'zh-TW' ? node.statsZhTw ?? node.statsZh ?? node.stats : node.statsZh ?? node.stats;
+  if (locale === 'zh-TW' && node.statsZhTw) {
+    return node.statsZhTw.flatMap(line => cleanPoe2Markup(line).split('\n'));
+  }
+  const stats = locale === 'en' ? node.stats : node.statsZh ?? node.stats;
   return stats.flatMap(line => localizeStatLine(line, locale).split('\n'));
 };
 

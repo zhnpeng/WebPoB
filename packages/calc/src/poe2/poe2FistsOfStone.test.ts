@@ -110,12 +110,17 @@ describe('PoE 2 Hand Wraps per two player levels (PoB2 #2771)', () => {
   });
 
   it.each(['zh-CN', 'zh-TW'] as Locale[])('displays per-level defences in %s and round trips for export', locale => {
-    const lines = localized[locale === 'zh-CN' ? 1 : 2]!;
+    const displayed = locale === 'zh-CN'
+      ? ['玩家每升 2 级，此物品的闪避值 +2', '玩家每升 2 级，此物品的能量护盾上限 +1', '玩家每升 2 级，此物品的符文结界上限 +1']
+      : ['玩家每升 2 級，此物品的閃避值 +2', '玩家每升 2 級，此物品的能量護盾上限 +1', '玩家每升 2 級，此物品的符文結界上限 +1'];
+    const legacyLines = localized[locale === 'zh-CN' ? 1 : 2]!;
     for (const [index, stat] of ['Evasion Rating', 'maximum Energy Shield', 'maximum Runic Ward'].entries()) {
       const amount = index === 0 ? 2 : 1;
       const en = `Has +${amount} to ${stat} per 2 player levels`;
-      expect(localizeStatLine(en, locale, 'poe2')).toBe(lines[index + 1]);
-      expect(normalizeStatLineToPoe2En(lines[index + 1]!, { item: true, target: 'export' }))
+      expect(localizeStatLine(en, locale, 'poe2')).toBe(displayed[index]);
+      expect(normalizeStatLineToPoe2En(displayed[index]!, { item: true, target: 'export' }))
+        .toBe(`{unscalable}${en}`);
+      expect(normalizeStatLineToPoe2En(legacyLines[index + 1]!, { item: true, target: 'export' }))
         .toBe(`{unscalable}${en}`);
       expect(normalizeStatLineToPoe2En(`{unscalable}${en}`, { item: true, target: 'export' }))
         .toBe(`{unscalable}${en}`);

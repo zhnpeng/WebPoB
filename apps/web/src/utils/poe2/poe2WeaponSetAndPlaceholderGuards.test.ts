@@ -212,7 +212,7 @@ describe('PoE 2 weapon-set global-node & blank Warband placeholder guards', () =
     for (const [locale, expected] of [
       ['zh-CN', '基石与珠宝插槽仅限通用天赋点分配'],
       ['en', 'Keystones &amp; Jewel Sockets require Shared points'],
-      ['zh-TW', '基石與珠寶插槽僅限共用天賦點配置'],
+      ['zh-TW', '關鍵天賦與珠寶插槽僅限共用天賦點配置'],
     ] as [Locale, string][]) {
       hooks.slots.length = 0;
       hooks.refs.length = 0;

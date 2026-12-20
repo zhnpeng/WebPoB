@@ -3265,7 +3265,7 @@ export function computeGroupOffence(
         kwFlags,
         isAttack,
         activeNameLower,
-        speed: displaySpeed,
+        speed: build.game === 'poe2' && release ? release.speed : displaySpeed,
         baseSpeed: displaySpeed > 0 ? speedBreakdownMeta.effectiveBaseSpeed : 0,
         speedBreakdownMeta: isPoe1InstantBuffDisplayZeroSpeed
           ? {
@@ -3277,7 +3277,16 @@ export function computeGroupOffence(
               triggerRate: undefined,
               zeroSpeedReason: 'instant_buff',
             }
-          : speedBreakdownMeta,
+          : build.game === 'poe2' && release
+            ? {
+                ...speedBreakdownMeta,
+                triggerKind: 'poe2_meta',
+                triggerRate: release.speed,
+                triggerLabel: 'Plague Bearer Discharge',
+                triggerLabelZh: '瘟疫使者释放',
+                triggerLabelZhTw: '病疫之難釋放',
+              }
+            : speedBreakdownMeta,
         hitChance,
         ...(accuracyRating !== undefined ? { accuracyRating } : {}),
         ...(effectiveEnemyEvasion !== undefined ? { enemyEvasion: effectiveEnemyEvasion } : {}),

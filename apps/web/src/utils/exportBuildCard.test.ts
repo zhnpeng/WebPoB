@@ -345,11 +345,14 @@ describe('Technical gem names in build cards', () => {
     const [active, linked] = build.skills[0]!.gems;
     active!.gemId = 'poe1_fireball';
     linked!.gemId = 'poe1_supporttriggerfirespellonhit';
-    expect(buildCardViewModel(build, calc, locale).mainSkillGems[1]).toMatchObject({ name: support, gemId: linked!.gemId });
-    expect(buildSummaryToMarkdown(build, calc, locale)).toContain(' + ' + support);
+    const expectedTriggerSupport = locale === 'en' ? support : locale === 'zh-CN' ? '击中时触发火焰法术' : '擊中時觸發火焰法術';
+    expect(buildCardViewModel(build, calc, locale).mainSkillGems[1]).toMatchObject({ name: expectedTriggerSupport, gemId: linked!.gemId });
+    expect(buildSummaryToMarkdown(build, calc, locale)).toContain(' + ' + expectedTriggerSupport);
     expect(buildSummaryToMarkdown(build, calc, locale)).not.toContain('SupportTriggerFireSpellOnHit');
     linked!.nameSpec = 'Imported Support';
-    expect(buildCardViewModel(build, calc, locale).mainSkillGems[1]?.name).toBe('Imported');
+    expect(buildCardViewModel(build, calc, locale).mainSkillGems[1]?.name).toBe(
+      locale === 'en' ? 'Imported' : expectedTriggerSupport,
+    );
 
     const missing = makeMinimalBuild();
     const gem = missing.skills[0]!.gems[1]!;
