@@ -1,0 +1,440 @@
+import { applyCraftAction, validateCraftAction } from './operations.js';
+import {
+  computePoolProbabilities,
+  getAffixCapacities,
+  resolveCalibratedWeight,
+  resolveDesecrationTargetGroup,
+  resolveRecombBaseCategory,
+} from './poolResolver.js';
+import { instantiateRolledMod, stripPoe2Markup } from './rolls.js';
+import { createSeededRng } from './types.js';
+import type {
+  CraftActionPayload,
+  CraftDataContext,
+  CraftedAffixInstance,
+  CraftExecutionResult,
+  CraftingItemState,
+  CraftRng,
+  CraftRuneDef,
+  CraftRuneSlotCategory,
+  CraftValidationResult,
+  HinekoraPreviewActionId,
+  HinekoraPreviewOutcome,
+  RecombineExecutionResult,
+  RecombineInput,
+  RecombinePreview,
+} from './types.js';
+
+export const CRAFT_RUNE_CATALOG: readonly CraftRuneDef[] = [
+  {
+    id: 'AstridsCreativity', en: "Astrid's Creativity", zh: '阿斯特丽德的创造', zhTw: '阿斯特麗德的創造',
+    category: 'craft_rule', classes: ['armour', 'caster', 'weapon'], limit: 1,
+    effectEn: '+1 Crafted Modifier', effectZh: '可额外拥有 1 个工艺词缀', effectZhTw: '可額外擁有 1 個工藝詞綴',
+  },
+  {
+    id: 'SerlesTriumph', en: "Serle's Triumph", zh: '瑟尔的凯旋', zhTw: '瑟爾的凱旋',
+    category: 'craft_rule', classes: ['armour', 'caster', 'weapon'], limit: 1,
+    effectEn: '+1 Suffix Modifier allowed', effectZh: '可额外拥有 1 个后缀', effectZhTw: '可額外擁有 1 個後綴',
+  },
+  {
+    id: 'ThrudsMight', en: "Thrud's Might", zh: '斯鲁德的神力', zhTw: '斯魯德的神力',
+    category: 'craft_rule', classes: ['weapon', 'caster'], limit: 1,
+    effectEn: 'Can roll Destruction modifiers', effectZh: '可生成毁灭词缀', effectZhTw: '可生成毀滅詞綴',
+  },
+  {
+    id: 'LegacyOfSerlesGrit', en: "Legacy of Serle's Grit", zh: '瑟尔的坚毅遗泽', zhTw: '瑟爾的堅毅遺澤',
+    category: 'craft_rule', classes: ['one_hand_mace'], limit: 1,
+    effectEn: 'Maximum Quality is 40%', effectZh: '品质上限为 40%', effectZhTw: '品質上限為 40%',
+  },
+  {
+    id: 'PassionOfAldur', en: 'Passion of Aldur', zh: '奥杜尔之热情', zhTw: '奧杜爾之熱情',
+    category: 'elemental_convert', classes: ['weapon', 'caster'], irreversible: true,
+    effectEn: 'Converts Cold and Lightning modifiers to equivalent Fire modifiers',
+    effectZh: '将冰霜和闪电词缀转为同阶火焰词缀', effectZhTw: '將冰冷和閃電詞綴轉為同階火焰詞綴',
+  },
+  {
+    id: 'BreathOfAldur', en: 'Breath of Aldur', zh: '奥杜尔之呼吸', zhTw: '奧杜爾之呼吸',
+    category: 'elemental_convert', classes: ['weapon', 'caster'], irreversible: true,
+    effectEn: 'Converts Fire and Lightning modifiers to equivalent Cold modifiers',
+    effectZh: '将火焰和闪电词缀转为同阶冰霜词缀', effectZhTw: '將火焰和閃電詞綴轉為同階冰冷詞綴',
+  },
+  {
+    id: 'IreOfAldur', en: 'Ire of Aldur', zh: '奥杜尔之忿怒', zhTw: '奧杜爾之忿怒',
+    category: 'elemental_convert', classes: ['weapon', 'caster'], irreversible: true,
+    effectEn: 'Converts Fire and Cold modifiers to equivalent Lightning modifiers',
+    effectZh: '将火焰和冰霜词缀转为同阶闪电词缀', effectZhTw: '將火焰和冰冷詞綴轉為同階閃電詞綴',
+  },
+  {
+    id: 'BetrayalOfAldur', en: 'Betrayal of Aldur', zh: '奥杜尔之背叛', zhTw: '奧杜爾之背叛',
+    category: 'elemental_convert', classes: ['weapon', 'caster'], irreversible: true,
+    effectEn: 'Converts Fire, Cold and Lightning modifiers to equivalent Chaos modifiers where available',
+    effectZh: '将火焰、冰霜和闪电词缀转为对应的混沌词缀（若有）', effectZhTw: '將火焰、冰冷和閃電詞綴轉為對應的混沌詞綴（若有）',
+  },
+  {
+    id: 'PerfectIronRune', en: 'Perfect Iron Rune', zh: '完美钢铁符文', zhTw: '完美鋼鐵符文',
+    category: 'combat', classes: ['weapon', 'armour'],
+    effectEn: '20% increased Physical Damage or Armour, Evasion and Energy Shield',
+    effectZh: '物理伤害或护甲、闪避和能量护盾提高 20%', effectZhTw: '物理傷害或護甲、閃避和能量護盾提高 20%',
+  },
+  {
+    id: 'GreaterIronRune', en: 'Greater Iron Rune', zh: '高阶钢铁符文', zhTw: '高階鋼鐵符文',
+    category: 'combat', classes: ['weapon', 'armour'],
+    effectEn: '18% increased Physical Damage or Armour, Evasion and Energy Shield',
+    effectZh: '物理伤害或护甲、闪避和能量护盾提高 18%', effectZhTw: '物理傷害或護甲、閃避和能量護盾提高 18%',
+  },
+  {
+    id: 'PerfectVisionRune', en: 'Perfect Vision Rune', zh: '完美洞察符文', zhTw: '完美洞察符文',
+    category: 'combat', classes: ['weapon', 'caster', 'armour'],
+    effectEn: '+150 Accuracy, 28% increased Spell Critical Hit Chance or 20% increased Life and Mana Recovery from Flasks',
+    effectZh: '+150 命中值、法术暴击率提高 28% 或药剂的生命和魔力回复量提高 20%',
+    effectZhTw: '+150 命中值、法術暴擊率提高 28% 或藥劑的生命和魔力回復量提高 20%',
+  },
+  {
+    id: 'PerfectDesertRune', en: 'Perfect Desert Rune', zh: '完美沙漠符文', zhTw: '完美沙漠符文',
+    category: 'combat', classes: ['weapon', 'armour'],
+    effectEn: 'Adds 17 to 20 Fire Damage or +22% to Fire Resistance',
+    effectZh: '附加 17 至 20 点火焰伤害或 +22% 火焰抗性', effectZhTw: '附加 17 至 20 點火焰傷害或 +22% 火焰抗性',
+  },
+  {
+    id: 'PerfectGlacialRune', en: 'Perfect Glacial Rune', zh: '完美冰川符文', zhTw: '完美冰川符文',
+    category: 'combat', classes: ['weapon', 'armour'],
+    effectEn: 'Adds 16 to 20 Cold Damage or +22% to Cold Resistance',
+    effectZh: '附加 16 至 20 点冰霜伤害或 +22% 冰霜抗性', effectZhTw: '附加 16 至 20 點冰冷傷害或 +22% 冰冷抗性',
+  },
+  {
+    id: 'PerfectStormRune', en: 'Perfect Storm Rune', zh: '完美风暴符文', zhTw: '完美風暴符文',
+    category: 'combat', classes: ['weapon', 'armour'],
+    effectEn: 'Adds 1 to 40 Lightning Damage or +22% to Lightning Resistance',
+    effectZh: '附加 1 至 40 点闪电伤害或 +22% 闪电抗性', effectZhTw: '附加 1 至 40 點閃電傷害或 +22% 閃電抗性',
+  },
+];
+
+function runeSlots(itemClass: string): CraftRuneSlotCategory[] {
+  if (itemClass === 'One Hand Mace') return ['one_hand_mace', 'weapon'];
+  if (['Wand', 'Staff', 'Sceptre'].includes(itemClass)) return ['caster'];
+  if (itemClass === 'Quiver') return [];
+  const group = resolveDesecrationTargetGroup(itemClass);
+  return group === 'weapon' || group === 'armour' ? [group] : [];
+}
+
+export function getApplicableCraftRunes(itemClass: string): CraftRuneDef[] {
+  const slots = runeSlots(itemClass);
+  return CRAFT_RUNE_CATALOG.filter((r) => r.classes.some((c) => slots.includes(c)));
+}
+
+const ALDUR_TARGETS = new Map([
+  ['Passion of Aldur', 'Fire'], ['Breath of Aldur', 'Cold'],
+  ['Ire of Aldur', 'Lightning'], ['Betrayal of Aldur', 'Chaos'],
+]);
+
+function allAffixes(state: CraftingItemState): CraftedAffixInstance[] {
+  return [...state.prefixes, ...state.suffixes];
+}
+
+/** Exclude the source's own blocking tags, then match within its pool and side. */
+export function convertElementalAffixesForAldurRune(
+  state: CraftingItemState, runeName: string, ctx: CraftDataContext, rng: CraftRng,
+): CraftingItemState {
+  const target = ALDUR_TARGETS.get(runeName);
+  if (!target) return state;
+  const next = structuredClone(state);
+  next.runes.push(runeName);
+  (next.lockedRunes ??= []).push(runeName);
+  for (const aff of allAffixes(next)) {
+    const source = /Cold|Fire|Lightning/.exec(aff.group)?.[0] ?? /Cold|Fire|Lightning/.exec(aff.modId)?.[0];
+    if (!source || source === target) continue;
+    const group = aff.group.replaceAll(source, target);
+    const id = aff.modId.replaceAll(source, target).replace(/_$/, '');
+    const report = computePoolProbabilities(next, ctx, {
+      pool: aff.pool, excludeUid: aff.uid, ignoreSlotCapacity: true, allowedSides: [aff.side],
+    });
+    const tiers = (aff.side === 'P' ? report.prefixGroups : report.suffixGroups).flatMap((g) => g.tiers);
+    const rank = aff.tierRank ?? tiers.find((t) => t.mod.id === aff.modId)?.tierRank;
+    const candidates = tiers.filter(({ mod }) =>
+      (group !== aff.group && mod.g === group) || (aff.modId.includes(source) && mod.id.replace(/_$/, '') === id));
+    const match = candidates.find((t) => t.mod.id.replace(/_$/, '') === id)
+      ?? candidates.find((t) => t.tierRank === rank)
+      ?? candidates.sort((a, b) => Math.abs(a.mod.lv - aff.level) - Math.abs(b.mod.lv - aff.level))[0];
+    if (!match || allAffixes(next).some((a) => a !== aff && a.group === match.mod.g)) continue;
+
+    const converted = instantiateRolledMod(match.mod, aff.side, rng, {
+      tierRank: match.tierRank, isFractured: aff.isFractured, isCrafted: aff.isCrafted, isDesecrated: aff.isDesecrated,
+    });
+    converted.uid = aff.uid;
+    converted.pool = aff.pool;
+    if (aff.forgemark) converted.forgemark = aff.forgemark;
+    const side = aff.side === 'P' ? next.prefixes : next.suffixes;
+    side[side.indexOf(aff)] = converted;
+  }
+  return next;
+}
+
+type EndgameAction = Extract<CraftActionPayload, { kind: 'socket_rune' | 'unsocket_rune' | 'anoint' | 'vaal_infuser' }>;
+
+export function isEndgameAction(action: CraftActionPayload): action is EndgameAction {
+  return action.kind === 'socket_rune' || action.kind === 'unsocket_rune'
+    || action.kind === 'anoint' || action.kind === 'vaal_infuser';
+}
+
+export function baseQualityCap(state: CraftingItemState, ordinaryCap = 20): number {
+  return state.runes.some((r) => /Legacy of Serle's Grit/i.test(r)) ? 40 : ordinaryCap;
+}
+
+function runeDef(name: string): CraftRuneDef | undefined {
+  const normalized = stripPoe2Markup(name).trim().toLowerCase();
+  return CRAFT_RUNE_CATALOG.find((r) => r.en.toLowerCase() === normalized);
+}
+
+/** Called after the common item and reveal guards in validateCraftAction. */
+export function validateEndgameAction(state: CraftingItemState, action: EndgameAction): CraftValidationResult {
+  const fail = (reasonCode: string, reasonEn: string, reasonZh: string, reasonZhTw: string) =>
+    ({ valid: false, reasonCode, reasonEn, reasonZh, reasonZhTw, consumedOmenIds: [] });
+  switch (action.kind) {
+    case 'socket_rune': {
+      if (state.runes.length >= state.socketCount)
+        return fail('no_open_socket', 'No open socket.', '没有空插槽。', '沒有空插槽。');
+      const def = runeDef(action.runeName);
+      if (def && !getApplicableCraftRunes(state.itemClass).includes(def))
+        return fail('rune_class_mismatch', 'This rune does not fit this item class.', '该符文不适用于此类物品。', '該符文不適用於此類物品。');
+      if (def?.limit === 1 && state.runes.some((r) => runeDef(r) === def))
+        return fail('rune_limit', 'Only one of this rune is allowed.', '此符文只能镶嵌一个。', '此符文只能鑲嵌一個。');
+      break;
+    }
+    case 'unsocket_rune': {
+      const rune = state.runes[action.index];
+      if (!Number.isInteger(action.index) || rune === undefined)
+        return fail('invalid_rune_index', 'Invalid rune index.', '无效的符文位置。', '無效的符文位置。');
+      if (state.lockedRunes?.includes(rune) || runeDef(rune)?.irreversible)
+        return fail('rune_irreversible', 'Aldur runes cannot be removed once socketed!', '奥杜尔符文镶嵌后无法取下！', '奧杜爾符文鑲嵌後無法取下！');
+      const runes = state.runes.filter((_, i) => i !== action.index);
+      const caps = getAffixCapacities({ ...state, runes });
+      if (/Serle's Triumph/i.test(rune) && state.suffixes.length > caps.maxSuffixes)
+        return fail('suffix_cap_exceeded', 'Remove an excess suffix first.', '请先移除多余的后缀。', '請先移除多餘的後綴。');
+      if (/Astrid's Creativity/i.test(rune) && allAffixes(state).filter((a) => a.isCrafted).length > caps.maxCrafted)
+        return fail('crafted_cap_exceeded', 'Remove an excess crafted modifier first.', '请先移除多余的工艺词缀。', '請先移除多餘的工藝詞綴。');
+      break;
+    }
+    case 'anoint':
+      if (state.itemClass !== 'Amulet')
+        return fail('amulet_only', 'Only amulets can be anointed.', '只能为项链涂油。', '只能為項鍊塗油。');
+      break;
+    case 'vaal_infuser':
+      if (!runeSlots(state.itemClass).length)
+        return fail('quality_target', 'Requires a weapon or armour.', '仅适用于武器或护甲。', '僅適用於武器或護甲。');
+      if (state.quality < 20)
+        return fail('quality_too_low', 'Requires at least 20% Quality.', '需要至少 20% 品质。', '需要至少 20% 品質。');
+      if (state.quality >= baseQualityCap(state, 30))
+        return fail('quality_cap', 'Quality is at its limit.', '品质已达上限。', '品質已達上限。');
+  }
+  return { valid: true, consumedOmenIds: [] };
+}
+
+type ActionChanges = Omit<CraftExecutionResult, 'ok' | 'validation' | 'remainingOmenIds'>;
+
+export function applyEndgameAction(
+  state: CraftingItemState, action: EndgameAction, ctx: CraftDataContext, rng: CraftRng,
+): ActionChanges {
+  const next = structuredClone(state);
+  const consumedMaterials: Record<string, number> = {};
+  const result = (logEn: string, logZh: string, logZhTw: string): ActionChanges => ({
+    nextState: next, consumedMaterials, addedAffixes: [], removedAffixes: [], logEn, logZh, logZhTw,
+  });
+  switch (action.kind) {
+    case 'socket_rune': {
+      const def = runeDef(action.runeName);
+      const name = def?.en ?? stripPoe2Markup(action.runeName).trim();
+      consumedMaterials[def?.id ?? name] = 1;
+      const changes = result(`Socketed ${name}.`, def ? `已镶嵌${def.zh}。` : '已镶嵌符文。', def ? `已鑲嵌${def.zhTw}。` : '已鑲嵌符文。');
+      if (def?.irreversible) {
+        changes.nextState = convertElementalAffixesForAldurRune(state, name, ctx, rng);
+        const before = allAffixes(next);
+        allAffixes(changes.nextState).forEach((aff, i) => {
+          if (aff.modId !== before[i]!.modId) {
+            changes.removedAffixes.push(before[i]!);
+            changes.addedAffixes.push(aff);
+          }
+        });
+      } else next.runes.push(name);
+      return changes;
+    }
+    case 'unsocket_rune': {
+      const name = next.runes.splice(action.index, 1)[0]!;
+      const def = runeDef(name);
+      return result(`Removed ${stripPoe2Markup(name)}.`, `已取下${def?.zh ?? '符文'}。`, `已取下${def?.zhTw ?? '符文'}。`);
+    }
+    case 'anoint': {
+      const { passiveId, en, zh, zhTw, oils } = action;
+      next.anoint = { passiveId, en: stripPoe2Markup(en), zh: stripPoe2Markup(zh), zhTw: stripPoe2Markup(zhTw), oils: oils?.slice() };
+      for (const oil of oils ?? []) consumedMaterials[oil] = (consumedMaterials[oil] ?? 0) + 1;
+      return result(`Allocates ${next.anoint.en}.`, `已配置「${next.anoint.zh}」。`, `已配置「${next.anoint.zhTw}」。`);
+    }
+    case 'vaal_infuser': {
+      consumedMaterials.VaalInfuser = 1;
+      const risk = state.quality < 24 ? 0.15 : state.quality < 27 ? 0.25 : 0.35;
+      if (rng() < risk) {
+        next.corrupted = true;
+        return result('Infusion failed. The item is corrupted.', '助能失败，物品已腐化。', '助能失敗，物品已腐化。');
+      }
+      next.quality = Math.min(baseQualityCap(state, 30), state.quality + 1 + Math.floor(rng() * 3));
+      return result(`Quality increased to ${next.quality}%.`, `品质提升至 ${next.quality}%。`, `品質提升至 ${next.quality}%。`);
+    }
+  }
+}
+
+const LOCK_ACTIONS: Record<HinekoraPreviewActionId, string> = {
+  fracture: 'FracturingOrb', vaal: 'CurrencyCorrupt', vaal_infuser: 'VaalInfuser',
+  chaos: 'ChaosOrb', greater_chaos: 'GreaterChaosOrb', perfect_chaos: 'PerfectChaosOrb',
+  annul: 'OrbofAnnulment', exalt: 'ExaltedOrb', greater_exalt: 'GreaterExaltedOrb',
+  perfect_exalt: 'PerfectExaltedOrb', divine: 'DivineOrb',
+};
+
+/** Stable across menu reordering, invalid actions and different draw counts per action. */
+export function createHinekoraRng(seed: number, actionId: HinekoraPreviewActionId): CraftRng {
+  let subSeed = seed >>> 0;
+  for (const char of actionId) subSeed = Math.imul(subSeed ^ char.charCodeAt(0), 16777619);
+  return createSeededRng(subSeed);
+}
+
+function previewRisk(
+  state: CraftingItemState, actionId: HinekoraPreviewActionId, result: CraftExecutionResult,
+): HinekoraPreviewOutcome['risk'] {
+  const { nextState: next, removedAffixes, addedAffixes } = result;
+  const valuable = (a: CraftedAffixInstance) => a.tierRank != null ? a.tierRank <= 2 : a.level >= 75;
+  const lost = removedAffixes.some(valuable);
+  const corruptionGain = next.corruptedImplicits?.length || next.socketCount > state.socketCount || addedAffixes.length;
+  if (next.destroyed || (next.corrupted && (lost || !corruptionGain))) return 'brick';
+  const removed = removedAffixes[0];
+  const added = addedAffixes[0];
+  if (!next.corrupted && removed && added && removed.group === added.group && added.level > removed.level) return 'safe';
+  if (lost) return 'high';
+  if (next.corrupted) return 'medium';
+  if (next.quality > state.quality || (!removedAffixes.length && addedAffixes.length)) return 'safe';
+  if (actionId === 'fracture' && allAffixes(next).some((a) => a.isFractured && valuable(a))) return 'safe';
+  return 'medium';
+}
+
+export function previewHinekoraOutcomes(
+  state: CraftingItemState, ctx: CraftDataContext, seed: number, activeOmenIds: readonly string[] = [],
+): HinekoraPreviewOutcome[] {
+  return (Object.keys(LOCK_ACTIONS) as HinekoraPreviewActionId[]).map((actionId): HinekoraPreviewOutcome => {
+    const id = LOCK_ACTIONS[actionId];
+    const actionPayload: CraftActionPayload = actionId === 'vaal_infuser' ? { kind: 'vaal_infuser' } : { kind: 'currency', id };
+    const label = actionId === 'vaal_infuser'
+      ? { en: 'Vaal Infuser', zh: '瓦尔助能装置', zhTw: '瓦爾助能裝置' }
+      : ctx.meta.currencies.find((c) => c.id === id);
+    const base = {
+      actionId, actionPayload, labelEn: label?.en ?? 'Unavailable currency',
+      labelZh: label?.zh ?? '通货不可用', labelZhTw: label?.zhTw ?? '通貨不可用',
+    };
+    const item = structuredClone(state);
+    const validation = validateCraftAction(item, actionPayload, activeOmenIds, ctx);
+    if (!validation.valid) return {
+      ...base, valid: false, risk: 'medium', summaryEn: validation.reasonEn!,
+      summaryZh: validation.reasonZh!, summaryZhTw: validation.reasonZhTw!,
+    };
+    const result = applyCraftAction(item, actionPayload, activeOmenIds, ctx, createHinekoraRng(seed, actionId));
+    // The normal engine allocates transient UIDs from a process-wide counter.
+    // Keep inherited UIDs intact and give new rolls reproducible preview identities.
+    result.addedAffixes.forEach((aff, i) => { aff.uid = `lock_${seed}_${actionId}_${i}_${aff.modId}`; });
+    return {
+      ...base, valid: result.ok, nextState: result.nextState, risk: previewRisk(state, actionId, result),
+      summaryEn: stripPoe2Markup(result.logEn), summaryZh: stripPoe2Markup(result.logZh),
+      summaryZhTw: stripPoe2Markup(result.logZhTw),
+    };
+  });
+}
+
+function selectedAffixes(item: CraftingItemState, uids: string[]): CraftedAffixInstance[] {
+  return allAffixes(item).filter((a) => uids.includes(a.uid));
+}
+
+/**
+ * Estimated per-modifier survival. At level 82 the factor is about 0.42–0.49
+ * (18–24% for two), versus 0.62–0.70 around level 42. Apply calibrated
+ * category weights with diminishing returns so rare mods still have a chance.
+ */
+function survivalFactor(aff: CraftedAffixInstance, base: CraftingItemState, ctx: CraftDataContext): number {
+  const mod = ctx.modById.get(aff.modId);
+  const normal = ctx.meta.defaultNormalWeight;
+  const weight = mod ? resolveCalibratedWeight(mod, aff.tierRank ?? 1, ctx, resolveRecombBaseCategory(base, ctx)).weight : normal;
+  const relativeWeight = Math.max(0, weight) / Math.max(1, normal);
+  const factor = 0.85 - 0.44 * aff.level / 82 + 0.16 * relativeWeight / (1 + relativeWeight);
+  return Math.max(0.01, Math.min(0.99, factor));
+}
+
+function recombinePlan(input: RecombineInput, ctx: CraftDataContext) {
+  const { itemA, itemB, selectedAUids, selectedBUids } = input;
+  const base = input.chosenBase === 'B' ? itemB : itemA;
+  const fromA = selectedAffixes(itemA, selectedAUids);
+  const fromB = selectedAffixes(itemB, selectedBUids);
+  const selected = [...fromA, ...fromB];
+  const prefixCount = selected.filter((a) => a.side === 'P').length;
+  const suffixCount = selected.length - prefixCount;
+  const preview: RecombinePreview = {
+    valid: false, successProbability: 0, selectedCount: selected.length, prefixCount, suffixCount,
+    expectedCostNoteEn: 'Estimated chance. Each attempt consumes both items.',
+    expectedCostNoteZh: '成功率为估算值，每次尝试消耗两件物品。',
+    expectedCostNoteZhTw: '成功率為估算值，每次嘗試消耗兩件物品。',
+  };
+  const invalid = (reasonEn: string, reasonZh: string, reasonZhTw: string) =>
+    ({ preview: { ...preview, reasonEn, reasonZh, reasonZhTw }, base, selected });
+  if ([itemA, itemB].some((s) => s.destroyed || s.corrupted || s.sanctified || s.pendingDesecration || s.pendingDesecrations?.length))
+    return invalid('Both items must be modifiable and fully revealed.', '两件物品都必须可修改且已完全揭露。', '兩件物品都必須可修改且已完全揭露。');
+  if (itemA.itemClass !== itemB.itemClass)
+    return invalid('Both items must be of the same class.', '两件物品必须属于同一类别。', '兩件物品必須屬於同一類別。');
+  if (!fromA.length || !fromB.length || fromA.length !== selectedAUids.length || fromB.length !== selectedBUids.length)
+    return invalid('Select at least one distinct modifier from each item.', '请从每件物品上各选至少一个不同的词缀。', '請從每件物品上各選至少一個不同的詞綴。');
+  if (new Set(selected.map((a) => a.group)).size !== selected.length)
+    return invalid('Selected modifiers share a family.', '所选词缀属于同一词缀组。', '所選詞綴屬於同一詞綴組。');
+  if (selected.filter((a) => a.isFractured).length > 1)
+    return invalid('Only one fractured modifier can be selected.', '只能选择一个分裂词缀。', '只能選擇一個分裂詞綴。');
+  const caps = getAffixCapacities({ ...base, rarity: 'RARE' });
+  if (prefixCount > caps.maxPrefixes || suffixCount > caps.maxSuffixes)
+    return invalid('Too many prefixes or suffixes for this base.', '前缀或后缀超出底材上限。', '前綴或後綴超出基底上限。');
+  if (selected.filter((a) => a.isCrafted).length > caps.maxCrafted)
+    return invalid('Too many crafted modifiers.', '工艺词缀超出上限。', '工藝詞綴超出上限。');
+
+  preview.valid = true;
+  preview.successProbability = selected.reduce((p, aff) => p * survivalFactor(aff, base, ctx), 1);
+  return { preview, base, selected };
+}
+
+export function previewRecombine(input: RecombineInput, ctx: CraftDataContext): RecombinePreview {
+  return recombinePlan(input, ctx).preview;
+}
+
+export function executeRecombine(input: RecombineInput, ctx: CraftDataContext, rng: CraftRng): RecombineExecutionResult {
+  const { preview, base, selected } = recombinePlan(input, ctx);
+  const { successProbability } = preview;
+  if (!preview.valid) return {
+    ok: false, succeeded: false, successProbability,
+    logEn: preview.reasonEn!, logZh: preview.reasonZh!, logZhTw: preview.reasonZhTw!,
+  };
+  if (rng() >= successProbability) return {
+    ok: true, succeeded: false, successProbability,
+    logEn: 'Recombination failed — both items were destroyed!',
+    logZh: '重组失败，两件物品均已摧毁！', logZhTw: '重組失敗，兩件物品均已摧毀！',
+  };
+
+  // Keep the chosen base's sockets and runes, since they determine the validated capacities.
+  const resultItem: CraftingItemState = {
+    id: `recombined_${input.itemA.id}_${input.itemB.id}`, name: `Crafted ${base.baseName}`,
+    baseName: base.baseName, itemClass: base.itemClass, subType: base.subType, slotType: base.slotType,
+    rarity: 'RARE', itemLevel: Math.floor((input.itemA.itemLevel + input.itemB.itemLevel) / 2),
+    quality: base.quality, catalystQuality: 0, socketLimit: base.socketLimit, socketCount: base.socketCount,
+    runes: base.runes.slice(), lockedRunes: base.lockedRunes?.slice(), implicits: base.implicits.slice(),
+    prefixLimitBonus: base.prefixLimitBonus, suffixLimitBonus: base.suffixLimitBonus, craftedLimitBonus: base.craftedLimitBonus,
+    prefixes: [], suffixes: [],
+  };
+  const used = new Set<string>();
+  for (const aff of structuredClone(selected)) {
+    while (used.has(aff.uid)) aff.uid += '_B';
+    used.add(aff.uid);
+    (aff.side === 'P' ? resultItem.prefixes : resultItem.suffixes).push(aff);
+  }
+  return {
+    ok: true, succeeded: true, successProbability, resultItem,
+    logEn: 'Recombination succeeded. All selected modifiers were retained.',
+    logZh: '重组成功，已保留所有选中的词缀。', logZhTw: '重組成功，已保留所有選中的詞綴。',
+  };
+}
