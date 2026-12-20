@@ -1,3 +1,7 @@
+## v0.9.53 - 2026-12-20
+
+- Sync PoE 2 1.0 unique catalog (506 entries incl. Original Sin & Molten Tenet), fix Presence DoT actor context, typed elemental armour, prevented Fire recoup & per-Undead-Minion scaling, and raise feedback screenshot limit to 6
+
 ## v0.9.52 - 2026-12-20
 
 - PoE 2 official in-game .build planner bidirectional export/import, fix Issue #43 Gas Cloud 0 DPS, fix Issue #42 2H Sword Slash / granted skill dedup / importer & sidebar 0-DPS switch, and support percent-encoded #pob= URL hashes
