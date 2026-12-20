@@ -143,4 +143,38 @@ describe('PoE 2 character affixes', () => {
       variant: 1, variantAlts: [2, 3, 4, 5, 6], league: 'Conquerors of Wraeclast',
     });
   });
+
+  it('matches fixed-minimum flat damage endpoints regardless of key order', () => {
+    for (const stats of [
+      { attack_minimum_added_lightning_damage: 1, attack_maximum_added_lightning_damage: 20 },
+      { attack_maximum_added_lightning_damage: 20, attack_minimum_added_lightning_damage: 1 },
+      { attack_maximum_added_lightning_damage: 20 },
+    ]) {
+      const ring = importRing({ mods: { explicit: [{ id: 'AddedLightningDamage3', stats }] } });
+      expect(ring.explicits).toEqual(['Adds 1 to 20 Lightning damage to Attacks']);
+    }
+  });
+
+  it('uses current 30% Bloodmarked Opening Blows leech and avoids duplicating unflagged descriptions', () => {
+    const openingId = {
+      id: 'ConquerorsAmuletOpeningStrikeLeech1',
+      stats: { base_life_leech_from_physical_attack_damage_permyriad_on_opening_strike: 3000 },
+    };
+    const expectedLine = 'Opening Blows Leech 30% of Physical Attack Damage as Life';
+    for (const extra of [
+      { explicitMods: [expectedLine], mods: { explicit: [openingId] } },
+      { explicitMods: [expectedLine], mods: { fractured: [openingId] } },
+      { mods: { fractured: [openingId] } },
+    ]) {
+      const build = importBuild({ inventoryId: 'Amulet', typeLine: 'Gold Amulet', ...extra });
+      const amulet = build.items.ggg_ring!;
+      const shared = Object.values(xmlToBuild(buildToPobXml(build)).items)[0]!;
+      for (const item of [amulet, shared]) {
+        expect(item.explicits).toEqual([expectedLine]);
+        expect(item.modLines).toContainEqual(expect.objectContaining({
+          line: expectedLine, fractured: true, modTags: ['conquerors_vampire_mod'],
+        }));
+      }
+    }
+  });
 });

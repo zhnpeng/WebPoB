@@ -562,9 +562,13 @@ function displayAffixValue(key: string, raw: unknown, line: string): number | un
 }
 
 // The order of keys in a GGG stats object is unrelated to display order.
-function matchesAffixStat(key: string, line: string, index: number): boolean {
-  if (/\bAdds\b.*\bto\b/i.test(line)) return key.includes(index === 0 ? 'minimum' : 'maximum');
-  if (key.includes('permyriad')) return /^Leech /i.test(line);
+function matchesAffixStat(key: string, line: string, offset: number): boolean {
+  const addsTo = /\bAdds\b.*?\bto\b/i.exec(line);
+  if (addsTo) {
+    const isMax = offset >= addsTo.index + addsTo[0].length;
+    return key.includes(isMax ? 'maximum' : 'minimum');
+  }
+  if (key.includes('permyriad')) return /\bLeech\b/i.test(line);
   if (key.includes('%') !== line.includes('%')) return false;
   const stat = key.replace('physical_damage_reduction_rating', 'armour');
   const terms = new Set(line.toLowerCase().match(/[a-z]+/g));
@@ -575,11 +579,9 @@ function rollAffixLines(templates: string[], stats: unknown): (string | undefine
   const entries = isRecord(stats) || Array.isArray(stats) ? Object.entries(stats) : [];
   const positional = Array.isArray(stats) || (entries.length === 1 && templates.join('\n').match(AFFIX_RANGE)?.length === 1);
   return templates.map(line => {
-    let index = 0;
     let valid = true;
-    const rolled = line.replace(AFFIX_RANGE, (range, low, high) => {
-      const candidates = positional ? entries.slice(0, 1) : entries.filter(([key]) => matchesAffixStat(key, line, index));
-      index++;
+    const rolled = line.replace(AFFIX_RANGE, (range, low, high, offset: number) => {
+      const candidates = positional ? entries.slice(0, 1) : entries.filter(([key]) => matchesAffixStat(key, line, offset));
       const stat = candidates.length === 1 ? candidates[0] : undefined;
       if (stat) {
         entries.splice(entries.indexOf(stat), 1);
@@ -598,9 +600,31 @@ function affixShape(line: string): string {
 }
 
 interface AffixLine {
+  bucket: ModBucketKey;
   template: string;
   rolled?: string;
   tags: readonly string[];
+}
+
+const EXPLICIT_FAMILY_BUCKETS: readonly ModBucketKey[] = [
+  'explicitMods',
+  'fracturedMods',
+  'craftedMods',
+  'desecratedMods',
+  'mutatedMods',
+];
+
+function formatTaggedDescription(line: string, tags: readonly string[], catalystTags?: readonly string[]): string {
+  if (!tags.length) return line;
+  const fixed = tags.some(tag => catalystTags?.includes(tag)) ? '{unscalable}' : '';
+  return fixed + '{tags:' + tags.join(',') + '}' + line;
+}
+
+function matchAffixCandidate(line: string, candidates: AffixLine[]): AffixLine | undefined {
+  const shape = affixShape(line);
+  const matches = candidates.filter(candidate => affixShape(candidate.template) === shape);
+  const exact = matches.filter(candidate => candidate.rolled === line);
+  return matches.length === 1 ? matches[0] : exact.length === 1 ? exact[0] : undefined;
 }
 
 function resolvePoe2AffixIds(
@@ -618,8 +642,13 @@ function resolvePoe2AffixIds(
       const tier = family?.tiers.find(t => t.id === id);
       const stats = entry.stats ?? entry.values;
       const implicit = getImplicitModById('poe2', id);
-      let template = mod?.s.join('\n') ?? tier?.template ?? implicit?.template;
-      const tags = mod?.tags?.length ? mod.tags : family?.modTags ?? implicit?.tags ?? [];
+      const preferCraftTier = family?.pool === 'bloodmarked' || Boolean(tier?.fractured);
+      let template = (preferCraftTier ? tier?.template : undefined) ?? mod?.s.join('\n') ?? tier?.template ?? implicit?.template;
+      const tags = (preferCraftTier && family?.modTags?.length ? family.modTags : undefined)
+        ?? (mod?.tags?.length ? mod.tags : undefined)
+        ?? family?.modTags
+        ?? implicit?.tags
+        ?? [];
       if (!template && isRecord(stats)) {
         // Anointments reference a passive rather than a craftable affix.
         const passive = stats.mod_granted_passive_hash_essence ?? stats.mod_granted_passive_hash;
@@ -633,35 +662,95 @@ function resolvePoe2AffixIds(
         /^(?:implicit|enchant|rune|crafted|fractured|desecrated|mutated)$/.test(group)
           ? group + 'Mods' as ModBucketKey : 'explicitMods';
       const lines = buckets.get(bucket) ?? [];
-      templates.forEach((template, i) => lines.push({ template, rolled: rolled[i], tags }));
+      templates.forEach((tpl, i) => lines.push({ bucket, template: tpl, rolled: rolled[i], tags }));
       buckets.set(bucket, lines);
     }
   }
 
-  // GGG descriptions already include quality. Only attach tags to unambiguous
-  // matches, preserving the supplied text even for missing or unfamiliar stats.
+  // Reconcile non-explicit buckets (implicit/enchant/rune) strictly within their own bucket.
   for (const [bucket, lines] of buckets) {
+    if (EXPLICIT_FAMILY_BUCKETS.includes(bucket)) continue;
     const supplied = descriptions[bucket];
     const remaining = [...lines];
     const tagged = supplied.map(line => {
-      const shape = affixShape(line);
-      const matches = remaining.filter(candidate => affixShape(candidate.template) === shape);
-      const exact = matches.filter(candidate => candidate.rolled === line);
-      const match = matches.length === 1 ? matches[0] : exact.length === 1 ? exact[0] : undefined;
+      const match = matchAffixCandidate(line, remaining);
       if (!match) return line;
       remaining.splice(remaining.indexOf(match), 1);
-      const { tags } = match;
-      const fixed = tags.some(tag => catalystTags?.includes(tag)) ? '{unscalable}' : '';
-      return tags.length ? fixed + '{tags:' + tags.join(',') + '}' + line : line;
+      return formatTaggedDescription(line, match.tags, catalystTags);
     });
-    // ImportTab.canBuildModLinesFromIds checks coverage. Even equal counts
-    // can mask a missing description, so require a match for every line.
     if (lines.length - remaining.length === supplied.length) {
       for (const { rolled, tags } of remaining) {
         if (rolled) tagged.push((tags.length ? '{tags:' + tags.join(',') + '}' : '') + rolled);
       }
     }
     descriptions[bucket] = tagged;
+  }
+
+  // Reconcile explicit-family buckets (explicit/fractured/crafted/desecrated/mutated) together
+  // so unflagged explicitMods descriptions match fractured/crafted IDs once without duplicating.
+  const explicitLines = EXPLICIT_FAMILY_BUCKETS.flatMap(b => buckets.get(b) ?? []);
+  if (explicitLines.length === 0) return;
+
+  const remainingByBucket = new Map<ModBucketKey, AffixLine[]>(
+    EXPLICIT_FAMILY_BUCKETS.map(b => [b, [...(buckets.get(b) ?? [])]]),
+  );
+  let totalSupplied = 0;
+  let totalMatched = 0;
+
+  // Pass 1: match already-bucketed non-explicit lines (fractured/crafted/desecrated/mutated) within their own bucket.
+  for (const bucket of EXPLICIT_FAMILY_BUCKETS) {
+    if (bucket === 'explicitMods') continue;
+    const supplied = descriptions[bucket];
+    totalSupplied += supplied.length;
+    const pool = remainingByBucket.get(bucket)!;
+    descriptions[bucket] = supplied.map(line => {
+      const match = matchAffixCandidate(line, pool);
+      if (!match) return line;
+      pool.splice(pool.indexOf(match), 1);
+      totalMatched++;
+      return formatTaggedDescription(line, match.tags, catalystTags);
+    });
+  }
+
+  // Pass 2: match supplied explicitMods against remaining explicitMods IDs first,
+  // then against remaining fractured/crafted/desecrated/mutated IDs (moving the line into that provenance bucket).
+  const suppliedExplicit = descriptions.explicitMods;
+  totalSupplied += suppliedExplicit.length;
+  const keptExplicit: string[] = [];
+  for (const line of suppliedExplicit) {
+    const ownPool = remainingByBucket.get('explicitMods')!;
+    const ownMatch = matchAffixCandidate(line, ownPool);
+    if (ownMatch) {
+      ownPool.splice(ownPool.indexOf(ownMatch), 1);
+      totalMatched++;
+      keptExplicit.push(formatTaggedDescription(line, ownMatch.tags, catalystTags));
+      continue;
+    }
+    const crossPool = EXPLICIT_FAMILY_BUCKETS
+      .filter(b => b !== 'explicitMods')
+      .flatMap(b => remainingByBucket.get(b)!);
+    const crossMatch = matchAffixCandidate(line, crossPool);
+    if (crossMatch) {
+      const targetPool = remainingByBucket.get(crossMatch.bucket)!;
+      targetPool.splice(targetPool.indexOf(crossMatch), 1);
+      totalMatched++;
+      descriptions[crossMatch.bucket].push(formatTaggedDescription(line, crossMatch.tags, catalystTags));
+      continue;
+    }
+    keptExplicit.push(line);
+  }
+  descriptions.explicitMods = keptExplicit;
+
+  // Append remaining rolled ID lines only when every supplied explicit-family description was accounted for
+  // (covers pure ID-only items where totalSupplied === 0 and complete sets, without dropping partial descriptions).
+  if (totalMatched === totalSupplied) {
+    for (const bucket of EXPLICIT_FAMILY_BUCKETS) {
+      for (const { rolled, tags } of remainingByBucket.get(bucket)!) {
+        if (rolled) {
+          descriptions[bucket].push((tags.length ? '{tags:' + tags.join(',') + '}' : '') + rolled);
+        }
+      }
+    }
   }
 }
 
