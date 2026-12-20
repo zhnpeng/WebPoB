@@ -762,7 +762,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   },
   {
     pattern: /^(\d+)% Surpassing chance for (Slam|Mace Slam|Shapeshift Slam) Skills( you use yourself)? to cause an Aftershock$/i,
-    build: (m, src) => [{ ...mkMod('AftershockSurpassingChance', 'BASE', Number(m[1]), src, /^Mace/i.test(m[2]!) ? ModFlag.Mace : 0), tags: [{ type: 'SkillType', skillType: 'Slam' }, ...(/^Shapeshift/i.test(m[2]!) ? [{ type: 'SkillType' as const, skillType: 'Shapeshift' }] : []), ...(m[3] ? [{ type: 'Condition' as const, var: 'UsedByYou' }] : [])] }],
+    build: (m, src) => [{ ...mkMod('AftershockSurpassingChance', 'BASE', Number(m[1]), src, /^Mace/i.test(m[2]!) ? ModFlag.Mace : 0), tags: [{ type: 'SkillType', skillType: 'Slam' }, ...(/^Shapeshift/i.test(m[2]!) ? [{ type: 'SkillType' as const, skillType: 'Shapeshift' }] : [])] }],
   },
   { pattern: /^(Traps|Hazards) have (\d+)% Surpassing Chance to Rearm$/i,
     build: (m, src) => [mkMod(`${/^Trap/i.test(m[1]!) ? 'Trap' : 'Hazard'}RearmSurpassingChance`, 'BASE', Number(m[2]), src)] },
@@ -5825,7 +5825,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   // =========================================================================
   {
     pattern: /^Skills have \+(\d+) to Limit$/i,
-    build: (m, src) => [mkMod('AdditionalCooldownUses', 'BASE', Number(m[1]), src)],
+    build: (m, src) => [mkMod('SkillLimit', 'BASE', Number(m[1]), src)],
   },
   {
     pattern: /^\+(\d+) to Limit for ([A-Za-z ]+?) Skills$/i,
@@ -5836,14 +5836,14 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
         lower === 'elemental'
           ? { type: 'SkillType', skillType: 'Fire', skillTypeList: ['Fire', 'Cold', 'Lightning'] }
           : { type: 'SkillType', skillType: capFirst(tag) };
-      return [{ ...mkMod('AdditionalCooldownUses', 'BASE', Number(m[1]), src), tags: [skillTag] }];
+      return [{ ...mkMod('SkillLimit', 'BASE', Number(m[1]), src), tags: [skillTag] }];
     },
   },
   {
     pattern: /^([A-Za-z ]+?) Skills have \+(\d+) to Limit(?: of Minions summoned)?$/i,
     build: (m, src) => {
       const tag = m[1]!.trim();
-      const stat = /Minions summoned$/i.test(m[0]!) ? 'ActiveMinionLimit' : 'AdditionalCooldownUses';
+      const stat = /Minions summoned$/i.test(m[0]!) ? 'ActiveMinionLimit' : 'SkillLimit';
       return [{ ...mkMod(stat, 'BASE', Number(m[2]), src), tags: [{ type: 'SkillType', skillType: capFirst(tag) }] }];
     },
   },
@@ -6593,7 +6593,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   {
     pattern: /^(\d+)% Surpassing chance for Empowered Slams to cause an Aftershock$/i,
     build: (m, src) => [{ ...mkMod('AftershockChance', 'BASE', Number(m[1]), src),
-      tags: [{ type: 'SkillType', skillType: 'Slam' }, { type: 'Condition', var: 'EmpoweredAttack' }] }],
+      tags: [{ type: 'SkillType', skillType: 'Slam' }, { type: 'Condition', var: 'EmpoweredAttack|Empowered' }] }],
   },
   {
     pattern: /^Slam Skills you use yourself cause an additional Aftershock$/i,

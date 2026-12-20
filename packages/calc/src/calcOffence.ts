@@ -1,5 +1,6 @@
 import { applyModTagEval, evaluateModTags } from './modTagEval.js';
 import { resolvePoe2PersistentUndeadMinionTypes } from './minionOffenceEngine.js';
+import { curseTiming, curseTriggerRate, migratePoe2SkillLimits, slamAftershock, type CurseTiming } from './poe2/poe2Sync2535AftershockAndTriggers.js';
 import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
 import { computePoe2EvisceratePreDamage, computePoe2SacrificialFlameHit } from './poe2/poe2Sync2822Skills.js';
 import { isPoe2MetaGemDefinition } from './multiPartAndMetaRuntime.js';
@@ -221,7 +222,7 @@ export function computeGroupOffence(
   includeBreakdowns = false,
   evaluatingRelicTrigger = false,
   decaySummary?: Poe2DecaySummary,
-): { offence: CalcOffenceOutput; activeCount: number; groupStackingDps?: number; fullDpsComponents?: FullDpsGroupComponents; attackHitRate?: number; attackUseRate?: number; attackCritRate?: number; bellTriggerRate?: number; triggerSourceRates?: Poe2TriggerSourceRates } {
+): { offence: CalcOffenceOutput; activeCount: number; groupStackingDps?: number; fullDpsComponents?: FullDpsGroupComponents; attackHitRate?: number; attackUseRate?: number; attackCritRate?: number; bellTriggerRate?: number; triggerSourceRates?: Poe2TriggerSourceRates; curseTiming?: CurseTiming } {
   const emptyRanges: Record<DamageType, DamageRange> = {
     Physical: { min: 0, max: 0, average: 0 },
     Lightning: { min: 0, max: 0, average: 0 },
@@ -330,6 +331,7 @@ export function computeGroupOffence(
   }
   const activeBaseQuality = chosenActiveInst?.quality ?? 0;
   if (build.game === 'poe2') {
+    migratePoe2SkillLimits(skillDb, supportEffectiveLevels, id => getGemById('poe2', id));
     primePoe2ChaosDebuffs(skillDb, groupEnemyDb, baseBuses.enemyDb, activeDef.id);
     // ActorCondition tags (e.g. Corrupted Cry's penalty against Uniques) query
     // the enemy actor directly, independently of player condition aliases.
@@ -349,6 +351,9 @@ export function computeGroupOffence(
     ...(activeLevelEntry?.skillData ?? {}),
     ...(usePartOverride && resolvedPartStats ? resolvedPartStats.skillData : {}),
   };
+  const earthquakeAftershock = build.game === 'poe2' && activeDef.id === 'poe2_earthquake' &&
+    resolvedPartStats?.partIndex === 2;
+  if (earthquakeAftershock) mergedActiveSkillData.showAverage = false;
   const isParryWithoutShield =
     build.game === 'poe2' &&
     activeDef.id === 'poe2_parry' &&
@@ -2503,6 +2508,26 @@ export function computeGroupOffence(
     }
   }
 
+  const hexblastRate = () => {
+    let fastest = 0;
+    for (const group of build.skills) {
+      if (!group.enabled || (group.weaponSets?.length && !group.weaponSets.includes(build.activeWeaponSet)) ||
+          !isSlotActiveForWeaponSet(group.slot, build.activeWeaponSet, build.game) ||
+          group.gems.some(g => g.enabled && isPoe2MetaGemDefinition(getGemById('poe2', g.gemId)))) continue;
+      const candidates = enumerateGroupActiveSkills('poe2', group, id => getGemById('poe2', id));
+      for (const [index, candidate] of candidates.entries()) {
+        if (candidate.def.id !== 'poe2_hexblast' || candidate.supportInstanceId) continue;
+        const hex = computeGroupOffence(build, baseBuses, _defence, { ...group, mainActiveSkillIndex: index + 1 },
+          uniqueGearResult, activePowerCharges, squireBridgedSupports, preUniqueRes, postUniqueRes, expandPoe2LocalRunes);
+        if (hex.offence.triggerRate === undefined) fastest = Math.max(fastest, hex.triggerSourceRates?.useRate ?? 0);
+      }
+    }
+    return fastest;
+  };
+  // Keep source selection, cycle detection and cooldown caps in the generic
+  // support handler. Only the event rate differs from the curse's cast rate.
+  const curseTrigger = build.game === 'poe2' &&
+    (activeSkillData?.doomBlastOnCurseRemoved || activeSkillData?.frogOnCursedGround);
   const resolveCadence = (weaponBaseCrit = 0, enemyCritBonus = 0, hasDiamondShrine = false) => computeSkillCadence({
     effectiveSkillTypeSet, activeDef, isNonWeaponAttack, build,
     isUnarmedConcoction, forceMainHand, mainWeaponStats, isDualWield,
@@ -2512,7 +2537,15 @@ export function computeGroupOffence(
     isAttack, expandPoe2LocalRunes, mainSlotLabel, compatibleSupportNames,
     postUniqueRes, specialSkillDmg, activeNameLower, proxyKwFlags,
     mainGroup, linkedSnipe, linkedSnipeStages, activeCandidates,
-    computeGroupOffence, baseBuses, _defence, uniqueGearResult,
+    computeGroupOffence: !curseTrigger ? computeGroupOffence : (...args) => {
+      const source = computeGroupOffence(...args);
+      if (source.triggerSourceRates && source.curseTiming) {
+        source.triggerSourceRates.useRate = curseTriggerRate(source.curseTiming, source.triggerSourceRates.useRate,
+          Boolean(activeSkillData?.frogOnCursedGround), build.config, hexblastRate);
+      }
+      return source;
+    },
+    baseBuses, _defence, uniqueGearResult,
     activePowerCharges, squireBridgedSupports, preUniqueRes, triggerAttackDef,
     groupEnemyDb, weaponBaseCrit, enemyCritBonus, hasDiamondShrine,
     poe2MetaResolution, supportCandidates, socketedRules, groupMinionDb,
@@ -2661,6 +2694,12 @@ export function computeGroupOffence(
 
   if (build.game === 'poe2' && typeof activeSkillData?.maxHitRatePerEnemy === 'number' && activeSkillData.maxHitRatePerEnemy > 0) {
     hitRateForDps = Math.min(hitRateForDps, 1 / activeSkillData.maxHitRatePerEnemy);
+  }
+  if (build.game === 'poe2' && effectiveSkillTypeSet.has('slam')) {
+    const aftershock = slamAftershock(skillDb, flags, kwFlags, activeDef.id === 'poe2_earthquake',
+      resolvedPartStats?.partIndex ?? 1, activeLevel, activeQuality);
+    dpsMult *= aftershock.effect;
+    if (aftershock.cap !== undefined) hitRateForDps = Math.min(hitRateForDps, aftershock.cap);
   }
   const avgHitWithCrit = effectiveCanHit
     ? build.game === 'poe2'
@@ -3436,6 +3475,8 @@ export function computeGroupOffence(
       reservationDpsMult,
     },
     ...(sustainedFocus ? { bellTriggerRate: speedExact } : {}),
+    ...(build.game === 'poe2' && effectiveSkillTypeSet.has('appliescurse')
+      ? { curseTiming: curseTiming(skillDb, flags, kwFlags, activeSkillData, compatibleSupportNames) } : {}),
     triggerSourceRates: { hitRate: triggerHitRate, useRate: speedExact, critChance },
     attackHitRate: isAttack ? triggerHitRate : 0,
     attackUseRate: isAttack && !isTrapSkill && !isMineSkill && !effectiveSkillTypeSet.has('totem') &&

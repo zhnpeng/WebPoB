@@ -2470,14 +2470,14 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
 
       // Limits & Crossbow / Weapon Utility
       expect(p2('Skills have +1 to Limit')).toEqual([
-        expect.objectContaining({ name: 'AdditionalCooldownUses', type: 'BASE', value: 1 }),
+        expect.objectContaining({ name: 'SkillLimit', type: 'BASE', value: 1 }),
       ]);
       expect(p2('+2 to Limit for Elemental Skills')).toEqual([
-        expect.objectContaining({ name: 'AdditionalCooldownUses', type: 'BASE', value: 2 }),
+        expect.objectContaining({ name: 'SkillLimit', type: 'BASE', value: 2 }),
       ]);
       expect(p2('Storm Skills have +1 to Limit')).toEqual([
         expect.objectContaining({
-          name: 'AdditionalCooldownUses',
+          name: 'SkillLimit',
           type: 'BASE',
           value: 1,
           tags: [{ type: 'SkillType', skillType: 'Storm' }],
@@ -2485,7 +2485,7 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
       ]);
       expect(p2('Fissure Skills have +1 to Limit')).toEqual([
         expect.objectContaining({
-          name: 'AdditionalCooldownUses',
+          name: 'SkillLimit',
           type: 'BASE',
           value: 1,
           tags: [{ type: 'SkillType', skillType: 'Fissure' }],

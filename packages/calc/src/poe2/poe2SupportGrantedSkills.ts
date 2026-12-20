@@ -276,7 +276,9 @@ const SUPPORT_EFFECTS: Record<string, SupportEffectMetadata> = {
     damageType: 'Chaos',
     damageByLevel: [[10, 18], [13, 24], [18, 33], [23, 43], [29, 54], [36, 67], [44, 82], [53, 98], [63, 117], [75, 138], [88, 163], [102, 190], [119, 222], [139, 257], [160, 298], [185, 344], [214, 397], [246, 457], [283, 526], [325, 604], [374, 694], [429, 798], [493, 916], [566, 1052], [651, 1208], [748, 1389], [859, 1596], [989, 1836], [1138, 2113], [1310, 2433], [1510, 2805], [1742, 3236], [2012, 3736], [2326, 4319], [2691, 4997], [3117, 5789], [3615, 6714], [4198, 7796], [4880, 9063], [5681, 10551]],
     triggerOnCrit: false,
-    allowTriggered: true,
+    allowTriggered: false,
+    triggerOnUse: true,
+    skillData: { doomBlastOnCurseRemoved: true },
   },
   TriggeredExplosiveGrowthPlayerTwo: {
     supportContext: "spell",

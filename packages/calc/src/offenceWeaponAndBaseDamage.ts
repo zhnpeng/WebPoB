@@ -243,7 +243,15 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
       const cmodsList = activeLevelEntry?.compiledMods ?? activeDef.compiledMods ?? [];
       // All damaging ShieldSkill entries carry authoritative off-hand base data.
       // Utility shield skills must not acquire fabricated weapon damage.
-      if (chunks15 > 1) {
+      if (build.game === 'poe2' && activeDef.id === 'poe2_parry') {
+        // ParryPlayer uses a single PerStat list over the combined local defences.
+        // Weapon and Buckler Parry do not receive the Shield damage stat.
+        if (activeWeapons.off && !/\bbuckler\b/i.test(activeWeapons.off.baseName)) {
+          const chunks = Math.floor(shieldArmEva / 5);
+          baseMin.Physical += 3 * chunks * atkMult;
+          baseMax.Physical += 4 * chunks * atkMult;
+        }
+      } else if (chunks15 > 1) {
         const per15Min = cmodsList.find(
           (m) =>
             m.name === 'PhysicalMin' &&
