@@ -506,7 +506,13 @@ export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreI
           catalystQuality: state.catalystQuality,
         }
       : {}),
-    implicits: state.destroyed ? [] : [...state.implicits, ...(state.corruptedImplicits ?? [])],
+    implicits: state.destroyed
+      ? []
+      : [
+          ...state.implicits,
+          ...(state.anoint ? [`Allocates ${state.anoint.en}`] : []),
+          ...(state.corruptedImplicits ?? []),
+        ],
     ...(!state.destroyed && state.corruptedImplicits ? { corruptedImplicits: [...state.corruptedImplicits] } : {}),
     ...(state.sanctified ? { sanctified: true } : {}),
     craftState: { implicits: [...state.implicits], prefixes: state.prefixes.map(copyAffix), suffixes: state.suffixes.map(copyAffix),
