@@ -115,10 +115,30 @@ describe('@webpob/craft/solver — Compressed-State MDP Crafting Route Solver (P
     expect(optListSum / optRoute.expectedCostEx).toBeCloseTo(1, 2);
 
     // Zero white-base cost must keep exact parity between expectedCostEx and shoppingList total (R6-P2-2)
-    const zeroBaseReport = solveCraftingRoutes(goal, ctx, { ...DEFAULT_CRAFT_PRICES, whiteBaseCost: 0 });
+    // and fallback off-graph reset advice must use actual base price & material key (R7-P2-2)
+    const zeroBasePrices = { ...DEFAULT_CRAFT_PRICES, whiteBaseCost: 0 };
+    const zeroBaseReport = solveCraftingRoutes(goal, ctx, zeroBasePrices);
     const zeroBaseOpt = zeroBaseReport.routes.find((r) => r.strategyId === 'optimal_mdp')!;
     const zeroBaseSum = zeroBaseOpt.shoppingList.reduce((sum, m) => sum + m.totalCostEx, 0);
     expect(zeroBaseSum / zeroBaseOpt.expectedCostEx).toBeCloseTo(1, 3);
+
+    const fiveBasePrices = { ...DEFAULT_CRAFT_PRICES, whiteBaseCost: 5 };
+    const fiveBaseOpt = solveCraftingRoutes(goal, ctx, fiveBasePrices).routes.find((r) => r.strategyId === 'optimal_mdp')!;
+    const offGraphAmu = createBlankCraftingItem('Crimson Amulet', ctx, { itemLevel: 82, rarity: 'RARE' });
+    const fracLife = ctx.mods
+      .filter((m) => m.p === 'item' && m.t === 'P' && m.g === 'IncreasedLife' && m.lv <= 82)
+      .sort((a, b) => b.lv - a.lv)[0]!;
+    offGraphAmu.prefixes.push(instantiateRolledMod(fracLife, 'P', () => 0.5, { tierRank: 1, isFractured: true }));
+    expect(adviseLiveNextStep(offGraphAmu, zeroBaseOpt, goal, ctx).recommendedSpec).toMatchObject({
+      kind: 'reset_base',
+      attemptCostEx: 0,
+      materialsPerAttempt: { __white_base__: 1 },
+    });
+    expect(adviseLiveNextStep(offGraphAmu, fiveBaseOpt, goal, ctx).recommendedSpec).toMatchObject({
+      kind: 'reset_base',
+      attemptCostEx: 5,
+      materialsPerAttempt: { __white_base__: 1 },
+    });
 
     // Simulate a live workbench item that already hit T1 Life + T1 Cold Resistance:
     // Live Next-Step Advisor should immediately recommend 100% deterministic `VoidFlux`!

@@ -560,6 +560,30 @@ describe('Recombinator', () => {
     expect(partialCatImp.catalystQuality).toBe(0);
     expect(exportCraftingItemToCore(partialCatImp).explicits).toContain('+3 to Level of all Melee Skills');
 
+    // 7. Jewel Refined catalysts round-trip cleanly via canonical PoB stems and simplified zhTw aliases (R7-P2-1)
+    const ruby = rare('Ruby');
+    ruby.prefixes.push(instantiateRolledMod(ctx.modById.get('JewelAttackDamage')!, 'P', () => 0, { explicitRolls: [10] }));
+    const rubyCat = apply(ruby, { kind: 'catalyst', id: 'CurrencyJewelQualityAttack', amount: 20 }).nextState;
+    const rubyExp1 = exportCraftingItemToCore(rubyCat);
+    expect(rubyExp1.explicits).toContain('12% increased Attack Damage');
+    const rubyParsed = parseItemText(formatItemToPobText(rubyExp1, 'poe2'), undefined, 'poe2', { preserveCraftTags: true })!;
+    const rubyImp = importCoreItemToCrafting(rubyParsed, ctx);
+    expect(rubyImp.catalystId).toBe('CurrencyJewelQualityAttack');
+    expect(rubyImp.catalystQuality).toBe(20);
+    expect(rubyImp.prefixes[0]).toMatchObject({ modId: 'JewelAttackDamage', rolls: [10] });
+    expect(exportCraftingItemToCore(rubyImp).explicits).toContain('12% increased Attack Damage');
+
+    const rubyZhParsed = parseItemText(
+      'Rarity: RARE\nTest Ruby\nRuby\nCatalyst: 精制掠夺催化剂\nCatalystQuality: 20\nItemLevel: 82\nImplicits: 0\n12% increased Attack Damage',
+      undefined,
+      'poe2',
+      { preserveCraftTags: true },
+    )!;
+    const rubyZhImp = importCoreItemToCrafting(rubyZhParsed, ctx);
+    expect(rubyZhImp.catalystId).toBe('CurrencyJewelQualityAttack');
+    expect(rubyZhImp.catalystQuality).toBe(20);
+    expect(rubyZhImp.prefixes[0]).toMatchObject({ modId: 'JewelAttackDamage', rolls: [10] });
+
     // 5. Base eligibility: 10% CastSpeedJewellery1 with 20% Sibilant must never match glove-only AlloyCastSpeedGloves1
     const castAmu = rare('Crimson Amulet');
     castAmu.suffixes.push(instantiateRolledMod(ctx.modById.get('CastSpeedJewellery1')!, 'S', () => 0, { explicitRolls: [9] }));

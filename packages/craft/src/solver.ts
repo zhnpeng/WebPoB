@@ -4908,6 +4908,7 @@ export function adviseLiveNextStep(
   }
 
   if (!spec) {
+    const resetMatId = route.policy.fracturedTargetIdx >= 0 ? '__fractured_base__' : '__white_base__';
     return {
       goalCompleted: false,
       matchedTargetIndices,
@@ -4917,8 +4918,8 @@ export function adviseLiveNextStep(
       recommendedSpec: {
         kind: 'reset_base',
         omenIds: [],
-        attemptCostEx: 1,
-        materialsPerAttempt: {},
+        attemptCostEx: getMaterialPriceEx(resetMatId, prices, _ctx),
+        materialsPerAttempt: { [resetMatId]: 1 },
         labelEn: 'Reset Base to Normal to start route',
         labelZh: '点击顶部【重置白装】从路线第 1 步开始跟练',
         labelZhTw: '點擊頂部【重置白裝】從路線第 1 步開始跟練',

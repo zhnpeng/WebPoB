@@ -7,7 +7,7 @@ import {
   type Item,
   type ItemModLine,
 } from '@webpob/core';
-import { formatItemToPobText } from '@webpob/codec';
+import { canonicalizePoe2Catalyst, formatItemToPobText } from '@webpob/codec';
 import {
   evaluateModSpawnTag,
   getBaseItemStats,
@@ -452,6 +452,8 @@ export function importCoreItemToCrafting(
   const extended = item as CraftedCoreItem;
   if (item.catalyst && item.catalystQuality) {
     const lower = item.catalyst.toLowerCase().replace(/\s+modifiers$/i, '').trim();
+    const canonLower = canonicalizePoe2Catalyst(item.catalyst).toLowerCase().trim();
+    const tradLower = toTraditionalZh(lower);
     const isJewel = blank.itemClass === 'Jewel';
     const isJewellery = blank.itemClass === 'Amulet' || blank.itemClass === 'Ring';
     const isRefinedName = /^refined\b/.test(lower);
@@ -459,16 +461,32 @@ export function importCoreItemToCrafting(
       const enLower = c.en.toLowerCase().trim();
       const stem = enLower.replace(/\s+catalyst$/i, '').trim();
       const plainStem = stem.replace(/'s\b/g, '').trim();
+      const canonicalTag = canonicalizePoe2Catalyst(c.qualityTag).toLowerCase().trim();
       const aliases = new Set<string>([
         c.id.toLowerCase(),
         c.qualityTag.toLowerCase(),
+        canonicalTag,
         enLower,
         stem,
         plainStem,
       ]);
-      if (c.zh) aliases.add(c.zh.toLowerCase().trim());
-      if (c.zhTw) aliases.add(c.zhTw.toLowerCase().trim());
-      return aliases.has(lower);
+      if (isJewel) {
+        const bare = stem.replace(/^refined\s+/i, '').trim();
+        aliases.add(bare);
+        aliases.add(bare.replace(/'s\b/g, '').trim());
+        aliases.add(`${bare} catalyst`);
+      }
+      if (c.zh) {
+        const zhLower = c.zh.toLowerCase().trim();
+        aliases.add(zhLower);
+        aliases.add(toTraditionalZh(zhLower));
+      }
+      if (c.zhTw) {
+        const twLower = c.zhTw.toLowerCase().trim();
+        aliases.add(twLower);
+        aliases.add(toTraditionalZh(twLower));
+      }
+      return aliases.has(lower) || aliases.has(canonLower) || aliases.has(tradLower);
     };
     const matchedCat =
       !isJewel && !isJewellery
