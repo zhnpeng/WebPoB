@@ -1112,7 +1112,7 @@ export function ConfigTab() {
                     [
                       ['enemyFireResist', uiText(locale, '火抗 %', 'Fire Res %', '火抗 %')],
                       ['enemyColdResist', uiText(locale, '冰抗 %', 'Cold Res %', '冰抗 %')],
-                      ['enemyLightningResist', uiText(locale, '电抗 %', 'Light Res %', '電抗 %')],
+                      ['enemyLightningResist', uiText(locale, '电抗 %', 'Ltng. Res %', '電抗 %')],
                       ['enemyChaosResist', uiText(locale, '混抗 %', 'Chaos Res %', '混抗 %')],
                     ] as const
                   )

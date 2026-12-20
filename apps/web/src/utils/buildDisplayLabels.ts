@@ -132,19 +132,16 @@ export function formatDefaultBuildName(
   locale: Locale,
 ): string {
   const trimmed = name?.trim() ?? '';
-  if (locale === 'en') {
-    return trimmed || classId || 'Build';
-  }
-
   if (!trimmed) {
-    const fallbackClass = findLocalizedClassOrAscendancy(classId, game, locale);
-    return fallbackClass ?? (classId || uiText(locale, '构筑', 'Build', '構築'));
+    return findLocalizedClassOrAscendancy(classId, game, locale)
+      ?? uiText(locale, '未知职业', 'Unknown Class', '未知職業');
   }
+  if (locale === 'en') return trimmed;
 
   const newBuildMatch = NEW_POE_BUILD_RE.exec(trimmed);
   if (newBuildMatch) {
     const ver = newBuildMatch[1]!;
-    return uiText(locale, `新建 PoE ${ver} 构筑`, `New PoE ${ver} Build`, `新建 PoE ${ver} 構築`);
+    return uiText(locale, `新建 PoE ${ver} 构筑`, `New PoE ${ver} Build`, `新建 PoE ${ver} 流派`);
   }
 
   const exactClassOrAsc = findLocalizedClassOrAscendancy(trimmed, game, locale);

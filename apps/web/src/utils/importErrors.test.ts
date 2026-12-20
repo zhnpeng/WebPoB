@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { MaxrollPlannerImportError, RemoteBuildFetchError } from '@webpob/codec';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { SkippedGemsNotice } from '../components/poe2/Poe2BuildPlannerPanel';
+import { readFileSync } from 'node:fs';
+import { registerGemsData, registerLocaleOverlay } from '@webpob/data';
+import { importBuildFromPoe2BuildPlanner, MaxrollPlannerImportError, RemoteBuildFetchError } from '@webpob/codec';
 import { formatRemoteImportError, skippedGemLabel } from './importErrors';
 
 describe('formatRemoteImportError', () => {
@@ -204,6 +209,53 @@ describe('Safe import diagnostics', () => {
       const label = skippedGemLabel({ name: 'SkillGemExample', kind }, locale, 'poe2');
       expect(label).not.toContain('SkillGemExample');
       expect(label).toMatch(locale === 'en' ? /Unrecognized/ : /寶石|宝石/);
+    }
+  });
+});
+
+describe('Skipped planner gems', () => {
+  it('reformats retained diagnostics and known parent names in the active locale', () => {
+    const data = (key: string) => JSON.parse(readFileSync(new URL('../../public/data/poe2-' + key + '.json', import.meta.url), 'utf8'));
+    registerGemsData('poe2', data('gems'));
+    registerLocaleOverlay('poe2', 'zh-TW', data('i18n-zh-TW'));
+    const planner = {
+      name: 'Test',
+      skills: ['SkillGemExample', { id: 'Metadata/Items/Gems/SkillGemEarthquake', support_skills: ['SupportGemExample'] }],
+    };
+    const labels = {
+      en: ['Unrecognized active gem', 'Unrecognized support gem (Earthquake)'],
+      'zh-CN': ['未识别的主动技能宝石', '未识别的辅助宝石 (震地)'],
+      'zh-TW': ['無法辨識的主動技能寶石', '無法辨識的輔助寶石 (震地)'],
+    };
+    const locales = ['en', 'zh-CN', 'zh-TW'] as const;
+    for (const locale of locales) {
+      const { diagnostics } = importBuildFromPoe2BuildPlanner(planner, { locale });
+      for (const active of locales) {
+        for (const testId of ['import-skipped-gems', undefined]) {
+          const html = renderToStaticMarkup(createElement(SkippedGemsNotice, {
+            testId, game: 'poe2', planner: true, skippedGems: diagnostics.skippedGems, locale: active,
+          }));
+          for (const label of labels[active]) expect(html).toContain(label);
+          expect(html).not.toMatch(/SkillGemExample|SupportGemExample/);
+        }
+        for (const fromPlanner of [false, true]) {
+          expect(diagnostics.skippedGems.map(gem => skippedGemLabel(gem, active, 'poe2', fromPlanner))).toEqual(labels[active]);
+        }
+      }
+    }
+    expect(skippedGemLabel({ name: '無法辨識的主動技能寶石', kind: 'active' }, 'en', 'poe2')).toBe(labels.en[0]);
+    expect(skippedGemLabel({ name: '無法辨識的輔助寶石', kind: 'support', parentSkillName: 'Earthquake' }, 'en', 'poe2')).toBe(labels.en[1]);
+  });
+
+  it('keeps ordinary character names and hides planner identifiers', () => {
+    const gem = { name: 'Imported Support', kind: 'support' } as const;
+    expect(skippedGemLabel(gem, 'en', 'poe2')).toBe('Imported Support');
+    expect(skippedGemLabel(gem, 'en', 'poe2', true)).toBe('Unrecognized support gem');
+  });
+
+  it('uses 流派 for Traditional Chinese Maxroll diagnostics', () => {
+    for (const code of ['MAXROLL_PLANNER_UNSUPPORTED_GAME', 'MAXROLL_PLANNER_CATALOG_UNAVAILABLE'] as const) {
+      expect(formatRemoteImportError(new MaxrollPlannerImportError(code, 'test'), 'zh-TW')).toContain('流派');
     }
   });
 });

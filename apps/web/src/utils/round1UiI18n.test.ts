@@ -11,6 +11,7 @@ import { formatPassiveEffectStats, formatPassiveNodeDisplayStats } from '../comp
 import { createItemModFormatter } from '../components/ItemsTab';
 import { formatModTemplateLines } from '../components/poe2/CraftingSimulatorTab';
 import { synthesizePoE1ClusterSubgraphs } from './poe1/clusterSubgraphLayout';
+import { formatDefaultBuildName } from './buildDisplayLabels';
 import { getLocalizedGemStatLines, importedSpectreName, localizeGemTag } from './skillsDpsAndSpectre';
 
 const data = (file: string) => JSON.parse(readFileSync(new URL('../../public/data/' + file + '.json', import.meta.url), 'utf8'));
@@ -85,6 +86,9 @@ it('displays localized tags, imported spectres and game-specific stat fallbacks'
     expect(localizeGemTag(tag, 'en')).not.toContain('_');
     for (const locale of locales) expect(localizeGemTag(tag, locale)).not.toBe('技能');
   }
+  expect(localizeGemTag('Active_blocking', 'en')).toBe('Active Blocking');
+  expect(localizeGemTag('active_blocking', 'zh-CN')).toBe('主动格挡');
+  expect(localizeGemTag('active_blocking', 'zh-TW')).toBe('主動格擋');
   expect(localizeGemTag('cold', 'zh-TW')).toBe('冰冷');
   expect(localizeText(importedSpectreName, 'zh-TW')).toBe('已匯入的幽魂');
   const gem: GemDefinition = {
@@ -96,5 +100,14 @@ it('displays localized tags, imported spectres and game-specific stat fallbacks'
   for (const locale of locales) {
     const lines = getLocalizedGemStatLines(gem, locale);
     expect(lines[1]).toBe(localizeStatLine(gem.stats[1]!, locale, 'poe2'));
+  }
+});
+
+it.each([
+  ['en', 'Unknown Class'], ['zh-CN', '未知职业'], ['zh-TW', '未知職業'],
+] as const)('uses a localized class fallback only for unnamed builds in %s', (locale, fallback) => {
+  for (const game of ['poe1', 'poe2'] as const) {
+    expect(formatDefaultBuildName('', 'MissingClass', game, locale)).toBe(fallback);
+    expect(formatDefaultBuildName('MissingClass', 'MissingClass', game, locale)).toBe('MissingClass');
   }
 });

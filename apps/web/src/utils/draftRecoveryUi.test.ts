@@ -368,7 +368,7 @@ describe('Draft recovery pure label helpers across zh-CN, zh-TW, and en', () => 
     expect(formatDraftItemCount(7, 'en')).toBe('7 items');
 
     expect(formatBuildDisplayName({ name: 'New PoE 2 Build', classId: 'Sorceress', game: 'poe2' }, 'zh-CN')).toBe('新建 PoE 2 构筑');
-    expect(formatBuildDisplayName({ name: 'New PoE 2 Build', classId: 'Sorceress', game: 'poe2' }, 'zh-TW')).toBe('新建 PoE 2 構築');
+    expect(formatBuildDisplayName({ name: 'New PoE 2 Build', classId: 'Sorceress', game: 'poe2' }, 'zh-TW')).toBe('新建 PoE 2 流派');
     expect(formatBuildDisplayName({ name: 'New PoE 2 Build', classId: 'Sorceress', game: 'poe2' }, 'en')).toBe('New PoE 2 Build');
 
     for (const locale of ALL_LOCALES) {

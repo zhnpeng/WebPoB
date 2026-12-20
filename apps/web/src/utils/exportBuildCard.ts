@@ -191,6 +191,12 @@ function escapeMarkdownInline(raw: string): string {
     .trim();
 }
 
+function isGemDisplayName(value: string | undefined | false): value is string {
+  if (!value || !value.trim()) return false;
+  const name = value.trim();
+  return !/^(?:SkillGem|SupportGem)|[\\/_]/i.test(name) && !/^Support[A-Z][A-Za-z0-9]*$/.test(name);
+}
+
 function extractMainSkillGems(
   build: Build,
   calc: CalcOutput,
@@ -234,9 +240,10 @@ function extractMainSkillGems(
       def && localizeText(def.name, locale),
       i === 0 && localizeText(calc.offence.mainSkillName, locale),
       inst.nameSpec,
-    ].find((name): name is string => !!name && !!name.trim() && !/^(?:poe[12]_|SkillGem|SupportGem|Metadata\/)/i.test(name.trim()))
-      ?? uiText(locale, '未知宝石', 'Unknown gem', '未知寶石');
-    const cleanName = isSupport ? rawName.replace(/\s+Support$/i, '') : rawName;
+    ].find(isGemDisplayName)?.trim();
+    const cleanName = isSupport
+      ? rawName?.replace(/\s+Support$/i, '') ?? uiText(locale, '未知辅助宝石', 'Unknown Support', '未知輔助寶石')
+      : rawName ?? uiText(locale, '未知技能', 'Unknown Skill', '未知技能');
     const effLevel =
       i === 0 && calc.offence.mainSkillLevel !== undefined
         ? calc.offence.mainSkillLevel
@@ -614,6 +621,7 @@ export function buildCardViewModel(
     locale,
     catalogs?.gemIconCatalog ?? null,
   );
+  const mainSkillName = localizeText(o.mainSkillName, locale);
   const { items: highlightedItems, areUniques } = extractHighlightedItems(
     build,
     locale,
@@ -637,7 +645,9 @@ export function buildCardViewModel(
     ascendancyLabel: ascLabel,
     level: build.level,
     activeWeaponSet: build.activeWeaponSet,
-    mainSkillName: localizeText(o.mainSkillName, locale),
+    mainSkillName: isGemDisplayName(mainSkillName)
+      ? mainSkillName
+      : mainSkillGems[0]?.name ?? uiText(locale, '未知技能', 'Unknown Skill', '未知技能'),
     mainSkillLevel: o.mainSkillLevel,
     mainSkillQuality: o.mainSkillQuality,
     headlineKind,

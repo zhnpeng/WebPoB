@@ -120,9 +120,9 @@ describe('buildDisplayLabels — display-only default name formatters', () => {
 
     // New build defaults
     expect(formatDefaultBuildName('New PoE 1 Build', 'Witch', 'poe1', 'zh-CN')).toBe('新建 PoE 1 构筑');
-    expect(formatDefaultBuildName('New PoE 1 Build', 'Witch', 'poe1', 'zh-TW')).toBe('新建 PoE 1 構築');
+    expect(formatDefaultBuildName('New PoE 1 Build', 'Witch', 'poe1', 'zh-TW')).toBe('新建 PoE 1 流派');
     expect(formatDefaultBuildName('New PoE 2 Build', 'Sorceress', 'poe2', 'zh-CN')).toBe('新建 PoE 2 构筑');
-    expect(formatDefaultBuildName('New PoE 2 Build', 'Sorceress', 'poe2', 'zh-TW')).toBe('新建 PoE 2 構築');
+    expect(formatDefaultBuildName('New PoE 2 Build', 'Sorceress', 'poe2', 'zh-TW')).toBe('新建 PoE 2 流派');
 
     // Custom player names MUST remain untouched
     expect(formatDefaultBuildName('云吞机S6', 'Shadow', 'poe2', 'zh-CN')).toBe('云吞机S6');

@@ -17,7 +17,7 @@ import {
   getUniquesForGame,
   resolveBaseItemName,
 } from '@webpob/data';
-import { getSlotLabel, localizeText, toTraditionalZh, uiText } from '@webpob/i18n';
+import { getSlotLabel, localizeText, UI_MESSAGES, toTraditionalZh, uiText } from '@webpob/i18n';
 import { resolveLocalizedItemDisplay } from './itemDisplayName';
 
 export interface BreakdownSourceContext {
@@ -216,6 +216,8 @@ const ITEM_NAME_PROVENANCE_PREFIX_RE =
   /^(?:Item|Socketed|Flask|PoE 2 Rune|Unique) \([^)]+\):\s*|^(?:Unique|Animate Guardian|Guardian):\s*/;
 
 const QUALIFIER_TAG_LABELS: Record<string, [string, string, string]> = {
+  'strength requirements': ['力量需求', 'Strength Requirements', '力量需求'],
+  'essence of virtue': ['美德精华', 'Essence of Virtue', '美德精髓'],
   'projectile speed': ['投射物速度', 'Projectile Speed', '投射物速度'],
   'attack speed': ['攻击速度', 'Attack Speed', '攻擊速度'],
   'cast speed': ['施法速度', 'Cast Speed', '施放速度'],
@@ -278,7 +280,27 @@ const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string]> = {
   'amulet effect': ['项链效果', 'Amulet Effect', '項鍊效果'],
   'gloves effect': ['手套效果', 'Gloves Effect', '手套效果'],
   'boots effect': ['鞋履效果', 'Boots Effect', '鞋履效果'],
+  'soul of the brine king': ['惊海之王之魂', 'Soul of the Brine King', '驚海之王之魂'],
+  'soul of lunaris': ['月影女神之魂', 'Soul of Lunaris', '月影女神之魂'],
+  'soul of solaris': ['日耀女神之魂', 'Soul of Solaris', '日耀女神之魂'],
+  'soul of arakaali': ['暗影女皇之魂', 'Soul of Arakaali', '暗影女皇之魂'],
+  'soul of abberath': ['艾贝拉斯之魂', 'Soul of Abberath', '艾貝拉斯之魂'],
+  'soul of gruthkul': ['格鲁斯寇之魂', 'Soul of Gruthkul', '格魯斯寇之魂'],
+  'soul of yugul': ['伊果之魂', 'Soul of Yugul', '伊果之魂'],
+  'soul of shakari': ['沙卡丽之魂', 'Soul of Shakari', '沙卡麗之魂'],
   'soul of tukohama': ['图克哈玛之魂', 'Soul of Tukohama', '圖克哈瑪之魂'],
+  'soul of ralakesh': ['芮勒盖许之魂', 'Soul of Ralakesh', '芮勒蓋許之魂'],
+  'soul of garukhan': ['绝望之母之魂', 'Soul of Garukhan', '絕望之母之魂'],
+  'soul of ryslatha': ['瑞斯拉萨之魂', 'Soul of Ryslatha', '瑞斯拉薩之魂'],
+  'repeat per repeat damage': ['重复施法逐次增伤', 'Repeat Per Repeat Damage', '重複施法逐次增傷'],
+  'scorched ground': ['焦灼地面', 'Scorched Ground', '焦灼地面'],
+  'heavy armour': ['重甲', 'Heavy Armour', '重甲'],
+  'unholy might': ['邪恶之力', 'Unholy Might', '邪惡之力'],
+  'virtuous barrier': ['美德壁垒', 'Virtuous Barrier', '高尚禦盾'],
+  'tattoo of the ramako archer': ['雷默科弓箭手纹身', 'Tattoo of the Ramako Archer', '雷默科弓箭手紋身'],
+  'tattoo of the hinekora warrior': ['希娜蔻拉战士纹身', 'Tattoo of the Hinekora Warrior', '希娜蔻拉戰士紋身'],
+  'runegraft of the fortress': ['堡垒符文嫁接', 'Runegraft of the Fortress', '堡壘符文嫁接'],
+  'force of darkness': ['黑暗之力', 'Force of Darkness', '黑暗之力'],
   'oak': ['欧克', 'Oak', '歐克'],
   'alira': ['阿莉亚', 'Alira', '阿莉亞'],
   'kraityn': ['克雷顿', 'Kraityn', '克雷頓'],
@@ -606,6 +628,15 @@ export function localizeItemNameIfKnown(
   // Try official unique dictionary, then base item dictionary
   const uniqueHit = lookupUniqueWithTwFallback(trimmed, locale, effectiveGame);
   if (uniqueHit !== trimmed) return uniqueHit;
+  if (effectiveGame === 'poe1' && locale !== 'en') {
+    if (trimmed.startsWith('Foulborn ')) {
+      const base = trimmed.slice('Foulborn '.length);
+      const localized = lookupUniqueWithTwFallback(base, locale, effectiveGame);
+      if (localized !== base) return uiText(locale, '秽生', 'Foulborn ', '穢生') + localized;
+    }
+    if (trimmed === 'Bound By Destiny') return uiText(locale, '命运束缚', trimmed, '命運束縛');
+    if (trimmed === "Greater Skeletal Warrior's Leg") return uiText(locale, '高阶骷髅战士之腿', trimmed, '高階骷髏戰士之腿');
+  }
   const baseHit = lookupBaseWithTwFallback(trimmed, locale, effectiveGame);
   if (baseHit !== trimmed) return baseHit;
 
@@ -1099,7 +1130,8 @@ function peelTrailingProvenanceSuffixes(
         : exposure ? uiText(locale, `基础 ${exposure[1]}`, text, `基礎 ${exposure[1]}`)
         : undefined;
       if (local) {
-        localizedSuffixes.unshift(` (${local})`);
+        const compact = /^(Strength Requirements|Essence of Virtue)$/i.test(text);
+        localizedSuffixes.unshift(compact ? `（${local}）` : ` (${local})`);
         core = core.slice(0, qualifier.index).trimEnd();
         continue;
       }
@@ -1109,6 +1141,12 @@ function peelTrailingProvenanceSuffixes(
 
   return { core, suffix: localizedSuffixes.join('') };
 }
+
+const timelessNames = new Map<string, keyof typeof UI_MESSAGES.en>(
+  (Object.keys(UI_MESSAGES.en) as (keyof typeof UI_MESSAGES.en)[])
+    .filter(key => /^timeless\.(jewel|conqueror)\./.test(key))
+    .map(key => [UI_MESSAGES.en[key], key]),
+);
 
 function localizeCoreSource(
   core: string,
@@ -1312,6 +1350,16 @@ function localizeCoreSource(
     return `${uiText(locale, '珠宝', 'Jewel', '珠寶')}: ${locJewel}`;
   }
 
+  const split = core.match(/^Split Personality \((\d+), dist=(\d+)\)$/);
+  if (split) return `人格分裂 (${split[1]}, ${uiText(locale, '距离', 'dist', '距離')}=${split[2]})`;
+
+  const timeless = core.match(/^Timeless Jewel \((.+) (\d+), ([^)]+)\)$/);
+  if (timeless) {
+    const label = uiText(locale, '永恒珠宝', 'Timeless Jewel', '永恆珠寶');
+    const jewel = timelessNames.get(timeless[1]!);
+    const conqueror = timelessNames.get(timeless[3]!);
+    return `${label} (${jewel ? UI_MESSAGES[locale][jewel] : timeless[1]} ${timeless[2]}, ${conqueror ? UI_MESSAGES[locale][conqueror] : timeless[3]})`;
+  }
   if (core.startsWith('Timeless Jewel (')) {
     return core.replace(
       /^Timeless Jewel \(/,

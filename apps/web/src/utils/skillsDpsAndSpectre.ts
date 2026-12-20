@@ -990,7 +990,7 @@ export function searchSpectreCompanionCatalog(
 }
 
 const GEM_TAG_ZH_LABELS: Readonly<Record<string, [zhCn: string, zhTw: string]>> = {
-  active_blocking: ['主动格挡', '格擋'],
+  active_blocking: ['主动格挡', '主動格擋'],
   ammunition: ['弹药', '彈藥'],
   bone: ['骸骨', '骨'],
   command: ['号令', '號令'],
@@ -1082,6 +1082,7 @@ const GEM_TAG_ZH_LABELS: Readonly<Record<string, [zhCn: string, zhTw: string]>> 
 export function localizeGemTag(tag: string, locale: Locale): string {
   if (locale === 'en') {
     switch (tag.toLowerCase()) {
+      case 'active_blocking': return 'Active Blocking';
       case 'low_max_level': return 'Low maximum level';
       case 'random_element': return 'Random element';
       case 'golem': case 'blink': case 'blessing': case 'pact':

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { registerGemsData } from '@webpob/data';
 import { describe, expect, it } from 'vitest';
 import type { Build, CalcOutput } from '@webpob/core';
 import {
@@ -307,9 +309,9 @@ describe('exportBuildCard', () => {
 });
 
 it.each([
-  ['en', 'Unknown Class', 'Unknown gem', 'PATH OF EXILE', 'Lightning'],
-  ['zh-CN', '未知职业', '未知宝石', '流放之路', '闪电'],
-  ['zh-TW', '未知職業', '未知寶石', '流亡黯道', '閃電'],
+  ['en', 'Unknown Class', 'Unknown Support', 'PATH OF EXILE', 'Lightning'],
+  ['zh-CN', '未知职业', '未知辅助宝石', '流放之路', '闪电'],
+  ['zh-TW', '未知職業', '未知輔助寶石', '流亡黯道', '閃電'],
 ] as const)('keeps unknown class and gem identifiers out of %s card and Markdown', (locale, label, gem, title, lightning) => {
   const build = makeMinimalBuild({ classId: 'MissingClass', ascendancyId: 'MissingAsc' });
   const secondary = build.skills[0]!.gems[1]!;
@@ -328,4 +330,39 @@ it.each([
   expect(md).not.toMatch(/MissingClass|MissingAsc|SkillGem|poe2_/);
   secondary.nameSpec = 'Imported Support';
   expect(buildCardViewModel(build, calc, locale).mainSkillGems[1]?.name).toBe('Imported');
+});
+
+describe('Technical gem names in build cards', () => {
+  it.each([
+    ['en', 'Unknown Support', 'Unknown Skill'],
+    ['zh-CN', '未知辅助宝石', '未知技能'],
+    ['zh-TW', '未知輔助寶石', '未知技能'],
+  ] as const)('filters catalog, calculated and imported IDs while keeping icon keys in %s', (locale, support, skill) => {
+    registerGemsData('poe1', JSON.parse(readFileSync(new URL('../../public/data/poe1-gems.json', import.meta.url), 'utf8')));
+    const calc = makeMinimalCalc();
+    const build = makeMinimalBuild({ game: 'poe1' });
+    build.tree.treeVersion = '3_30';
+    const [active, linked] = build.skills[0]!.gems;
+    active!.gemId = 'poe1_fireball';
+    linked!.gemId = 'poe1_supporttriggerfirespellonhit';
+    expect(buildCardViewModel(build, calc, locale).mainSkillGems[1]).toMatchObject({ name: support, gemId: linked!.gemId });
+    expect(buildSummaryToMarkdown(build, calc, locale)).toContain(' + ' + support);
+    expect(buildSummaryToMarkdown(build, calc, locale)).not.toContain('SupportTriggerFireSpellOnHit');
+    linked!.nameSpec = 'Imported Support';
+    expect(buildCardViewModel(build, calc, locale).mainSkillGems[1]?.name).toBe('Imported');
+
+    const missing = makeMinimalBuild();
+    const gem = missing.skills[0]!.gems[1]!;
+    gem.gemId = 'poe2_missing';
+    for (const id of ['SupportExampleUnavailable', 'SupportGemExample', 'Metadata/Example', 'Example_Unavailable']) {
+      gem.nameSpec = gem.skillIdAttr = id;
+      expect(buildCardViewModel(missing, calc, locale).mainSkillGems[1]).toMatchObject({ name: support, gemId: gem.gemId });
+      expect(buildSummaryToMarkdown(missing, calc, locale)).toContain(' + ' + support);
+      expect(buildSummaryToMarkdown(missing, calc, locale)).not.toContain(id);
+    }
+    missing.skills[0]!.gems[0]!.gemId = 'poe2_missing_active';
+    calc.offence.mainSkillName = { en: 'SkillGemExample', zh: 'SkillGemExample' };
+    expect(buildCardViewModel(missing, calc, locale).mainSkillName).toBe(skill);
+    expect(buildSummaryToMarkdown(missing, calc, locale)).not.toContain('SkillGemExample');
+  });
 });

@@ -1,8 +1,11 @@
 import { createElement, isValidElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createEmptyBuild } from '@webpob/data';
-import { calculateBuild } from '@webpob/calc';
+import { readFileSync } from 'node:fs';
+import { t } from '@webpob/i18n';
+import { LabsModal } from '../components/LabsModal';
+import { createEmptyBuild, hydrateCompactTree, registerTreeData } from '@webpob/data';
+import { calculateBuild, runCalcSetup } from '@webpob/calc';
 import { levelingTemplate, notesClassLabel } from '../components/NotesTab';
 import { CalcsTab } from '../components/CalcsTab';
 import { ConfigTab } from '../components/ConfigTab';
@@ -33,6 +36,39 @@ describe('Localized configuration and notes', () => {
       .toBe({ en: 'Unknown Class', 'zh-CN': '未知职业', 'zh-TW': '未知職業' }[locale]);
   });
 
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('uses the shared experimental badge in %s', locale => {
+    state.store = { locale, experiments: {} };
+    const html = renderToStaticMarkup(createElement(LabsModal, { onClose: vi.fn() }));
+    expect(html).toContain('>' + t(locale, 'craft.experimentalTag') + '</span>');
+  });
+
+  it('explains and indexes Exposure with and without Mastermind of Discord', () => {
+    registerTreeData(hydrateCompactTree(JSON.parse(readFileSync(new URL('../../public/data/poe1-tree-3_30.json', import.meta.url), 'utf8'))));
+    const build = createEmptyBuild('poe1');
+    build.tree.treeVersion = '3_30';
+    build.classId = 'Witch';
+    build.ascendancyId = 'Elementalist';
+    build.config.enemyFireExposure = build.config.enemyColdExposure = build.config.enemyLightningExposure = true;
+    for (const allocated of [false, true]) {
+      build.tree.allocatedNodeIds = allocated ? [61259] : [];
+      const { db } = runCalcSetup(build);
+      const { byId } = analyzeConfigRelevance(build, null, { relevantOnly: false });
+      for (const element of ['Fire', 'Cold', 'Lightning'] as const) {
+        const source = db.calcStat(`Enemy${element}Resist`).sources.find(s => s.source === `${element} Exposure`);
+        expect(source?.value).toBe(allocated ? -35 : -10);
+        const ctrl = byId[`enemy${element}Exposure`]!;
+        expect(ctrl.labelEn).toContain('base -10%, -35% with Mastermind of Discord');
+        expect(ctrl.labelZhCn).toContain('基础 -10%（点出混沌天才升华 -35%）');
+        expect(ctrl.labelZhTw).toContain('基礎 -10%（點出混沌天才昇華 -35%）');
+        for (const [locale, label] of [['en', ctrl.labelEn], ['zh-CN', ctrl.labelZhCn], ['zh-TW', ctrl.labelZhTw]] as const) {
+          state.query = label;
+          state.store = { build, locale, calc: null };
+          expect(renderToStaticMarkup(createElement(ConfigTab))).toContain(label);
+        }
+      }
+    }
+  });
+
   it.each([['完美海军军官', 'spectre'], ['幻化守卫', 'ag']])('counts the panel for %s', (query, id) => {
     const build = createEmptyBuild('poe1');
     state.query = query;
@@ -53,6 +89,7 @@ describe('Localized configuration and notes', () => {
     for (const [id, options] of Object.entries(configOptions)) {
       if (byId[id]) for (const [, ...labels] of options) for (const label of labels) check(id, label);
     }
+    check('enemyLightningResist', 'Ltng. Res %');
     check('playerChilled', '配合冬织');
     check('playerChilled', 'Self–Chill／Winterweave');
     check('enemyChilled', 'Enemy is Chilled');

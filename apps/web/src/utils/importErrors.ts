@@ -2,14 +2,20 @@ import type { GameId, Locale, SkippedGemDiagnostic } from '@webpob/core';
 import { findGemByName } from '@webpob/data';
 import { localizeText, uiText } from '@webpob/i18n';
 
+const unrecognizedGemNames = new Set([
+  'Unrecognized active gem', 'Unrecognized support gem',
+  '未识别的主动技能宝石', '未识别的辅助宝石',
+  '未識別的主動技能寶石', '未識別的輔助寶石',
+  '無法辨識的主動技能寶石', '無法辨識的輔助寶石',
+]);
+
 export function skippedGemLabel(gem: SkippedGemDiagnostic, locale: Locale, game: GameId, planner = false): string {
-  if (!planner && gem.name && !/(?:^SkillGem|^SupportGem|^poe[12]_|[\\/]|^[A-Z][a-z]+[A-Z]\w*$)/.test(gem.name)) {
+  if (!planner && gem.name && !unrecognizedGemNames.has(gem.name.trim()) && !/(?:^SkillGem|^SupportGem|^poe[12]_|[\\/]|^[A-Z][a-z]+[A-Z]\w*$)/.test(gem.name)) {
     return gem.name;
   }
-  if (gem.kind === 'active') {
-    return uiText(locale, '未识别的主动技能宝石', 'Unrecognized active gem', '無法辨識的主動技能寶石');
-  }
-  const label = uiText(locale, '未识别的辅助宝石', 'Unrecognized support gem', '無法辨識的輔助寶石');
+  const label = gem.kind === 'active'
+    ? uiText(locale, '未识别的主动技能宝石', 'Unrecognized active gem', '無法辨識的主動技能寶石')
+    : uiText(locale, '未识别的辅助宝石', 'Unrecognized support gem', '無法辨識的輔助寶石');
   const parent = gem.parentSkillName && findGemByName(game, gem.parentSkillName);
   return parent ? `${label} (${localizeText(parent.name, locale)})` : label;
 }
@@ -178,7 +184,7 @@ export function formatRemoteImportError(err: unknown, locale: Locale): string {
       locale,
       '该 Maxroll Planner 链接不是 PoE 2 构筑，暂不支持直接导入。',
       'This Maxroll Planner link is not a PoE 2 build and is not supported for direct import.',
-      '該 Maxroll Planner 連結不是 PoE 2 構築，暫不支援直接匯入。',
+      '該 Maxroll Planner 連結不是 PoE 2 流派，暫不支援直接匯入。',
     );
   }
   if (code === 'MAXROLL_PLANNER_CATALOG_UNAVAILABLE') {
@@ -186,7 +192,7 @@ export function formatRemoteImportError(err: unknown, locale: Locale): string {
       locale,
       'PoE 2 基础数据或元数据索引加载失败，已中止导入以避免残缺构筑，请刷新后重试。',
       'Required PoE 2 data or metadata index failed to load. Import was aborted to avoid an incomplete build; please refresh and try again.',
-      'PoE 2 基礎資料或中繼資料索引載入失敗，已中止匯入以避免殘缺構築，請重新整理後重試。',
+      'PoE 2 基礎資料或中繼資料索引載入失敗，已中止匯入以避免殘缺流派，請重新整理後重試。',
     );
   }
 
@@ -245,7 +251,7 @@ export function formatRemoteImportError(err: unknown, locale: Locale): string {
       locale,
       '构筑数据超过允许的最大体积或节点数量限制，已中止解析。',
       'Build payload exceeds the maximum allowed size or element count limit and was rejected.',
-      '構築資料超過允許的最大體積或節點數量限制，已中止解析。',
+      '流派資料超過允許的最大體積或節點數量限制，已中止解析。',
     );
   }
   if (/At least one character JSON payload is required/i.test(rawMessage)) {

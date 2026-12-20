@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { uiText } from '@webpob/i18n';
+import { t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { EXPERIMENT_REGISTRY, experimentIds, type ExperimentId } from '../utils/experiments';
 
@@ -87,7 +87,7 @@ export function LabsModal({ onClose }: { onClose: () => void }) {
                     <h3 className="font-semibold text-sm break-words">
                       {definition.title[locale]}
                     </h3>
-                    <span className="inline-block text-[10px] text-amber-200 mt-1">Beta</span>
+                    <span className="inline-block text-[10px] text-amber-200 mt-1">{t(locale, 'craft.experimentalTag')}</span>
                   </div>
                   <button
                     type="button"

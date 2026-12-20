@@ -423,6 +423,33 @@ describe('Composite modifier sources', () => {
     registerGemsData('poe1', JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-gems.json'), 'utf8')));
   });
 
+  it.each([
+    ['poe1', 'Pantheon: Soul of Lunaris', '万神殿: 月影女神之魂', '萬神殿: 月影女神之魂'],
+    ['poe1', 'Repeat Per Repeat Damage (Average)', '重复施法逐次增伤 (平均)', '重複施法逐次增傷 (平均)'],
+    ['poe1', 'Scorched Ground (Enemy Res)', '焦灼地面（敌人抗性）', '焦灼地面（敵人抗性）'],
+    ['poe2', 'Tree: Heavy Armour (Strength Requirements)', '天赋: 重甲（力量需求）', '天賦: 重甲（力量需求）'],
+    ['poe2', 'Unholy Might [Extra Chaos]', '邪恶之力 [额外混沌]', '邪惡之力 [額外混沌]'],
+    ['poe2', 'Skill: Virtuous Barrier (Essence of Virtue)', '主动技能: 美德壁垒（美德精华）', '主動技能: 高尚禦盾（美德精髓）'],
+    ['poe1', 'Cluster Small (6910): Rapture Star', '星团小点: Rapture Star', '星團小點: Rapture Star'],
+  ] as const)('renders %s source %s with its qualifier', (game, source, cn, tw) => {
+    expect(localizeBreakdownSource(source, 'zh-CN', game)).toBe(cn);
+    expect(localizeBreakdownSource(source, 'zh-TW', game)).toBe(tw);
+    expect(localizeBreakdownSource(source, 'en', game)).toBe(source);
+  });
+
+  it.each(['zh-CN', 'zh-TW'] as const)('localizes remaining gods and fixed fixture names in %s', locale => {
+    const gods = ['the Brine King', 'Solaris', 'Arakaali', 'Abberath', 'Gruthkul', 'Yugul', 'Shakari', 'Tukohama', 'Ralakesh', 'Garukhan', 'Ryslatha'];
+    for (const source of [
+      ...gods.map(god => 'Pantheon: Soul of ' + god),
+      'Tree: Tattoo of the Ramako Archer', 'Tree: Tattoo of the Hinekora Warrior', 'Tree: Runegraft of the Fortress',
+      'Anoint: Force of Darkness', 'Timeless Jewel (Lethal Pride 15537, Kaom)', 'Timeless Jewel (Lethal Pride 15676, Akoya)',
+      'Split Personality (46393, dist=51)', 'Item (Weapon 1): Foulborn Tulfall', 'Jewel (44169): Bound By Destiny',
+      "Item (Leg): Greater Skeletal Warrior's Leg [Implicit] [Cold]",
+    ]) {
+      expect(localizeBreakdownSource(source, locale, 'poe1'), source).not.toMatch(/[a-z]/i);
+    }
+  });
+
   it.each(['zh-CN', 'zh-TW'] as const)('localizes mechanics and preserves generated names in %s', locale => {
     for (const source of ['The Light of Meaning (48768): The Light of Meaning', 'Might of the Meek (6230): Might of the Meek',
       'Spell Damage Applies to Attacks', 'Uptime Scaled Pact of Lycia', 'Dual Wielding (Doubled)']) {

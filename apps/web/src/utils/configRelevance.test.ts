@@ -1016,7 +1016,7 @@ describe('PoE 2 Boosted and Empowered skill config controls', () => {
 
 describe('ConfigTab & configRelevance Chinese label hygiene', () => {
   const redundantEnglishParentheticalRe =
-    /\((?:Power Charges|Frenzy Charges|Endurance Charges|Frozen|Chilled|Ignited|Bleeding|Poisoned|Cursed|Maimed|Crushed|Scorched|Brittle|Electrocuted|Full Life|Armour|Evasion|Fire Res %|Cold Res %|Light Res %|Chaos Res %|Consecrated Ground|Flask Effect|Leeched Recently|Killed Recently|Crit Recently|Warcry Recently|Have Totem|Channelling|Brand Attached|Banner Planted|Summoned Minions|Point Blank|Far Shot|Rage|Fortify|Guard Skill|Major|Minor|Trinity|Mountain's Teachings|Combo|Elusive|Sigil of Power|None|PoB 完整[对對][齐齊]|Spirit & Charge Mechanics|Martial Artist)\b/;
+    /\((?:Power Charges|Frenzy Charges|Endurance Charges|Frozen|Chilled|Ignited|Bleeding|Poisoned|Cursed|Maimed|Crushed|Scorched|Brittle|Electrocuted|Full Life|Armour|Evasion|Fire Res %|Cold Res %|Ltng\. Res %|Chaos Res %|Consecrated Ground|Flask Effect|Leeched Recently|Killed Recently|Crit Recently|Warcry Recently|Have Totem|Channelling|Brand Attached|Banner Planted|Summoned Minions|Point Blank|Far Shot|Rage|Fortify|Guard Skill|Major|Minor|Trinity|Mountain's Teachings|Combo|Elusive|Sigil of Power|None|PoB 完整[对對][齐齊]|Spirit & Charge Mechanics|Martial Artist)\b/;
 
   it.each(['poe1', 'poe2'] as const)(
     'strips redundant parenthetical English translations from %s zh-CN and zh-TW descriptors while keeping English search working',

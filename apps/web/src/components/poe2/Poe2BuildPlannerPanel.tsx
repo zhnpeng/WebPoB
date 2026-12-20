@@ -413,6 +413,34 @@ export function formatPoe2BuildPlannerActionError(
   );
 }
 
+export function SkippedGemsNotice({ skippedGems, locale, testId, game, planner = false }: {
+  planner?: boolean;
+  game: 'poe1' | 'poe2';
+  skippedGems: SkippedGemDiagnostic[];
+  locale: Locale;
+  testId?: string;
+}) {
+  if (skippedGems.length === 0) return null;
+  return (
+    <div role="status" data-testid={testId} className="min-w-0 max-w-full rounded border border-amber-400/40 bg-amber-500/10 p-3 text-xs text-amber-200 break-words [overflow-wrap:anywhere]">
+      <p>{uiText(locale,
+        `导入成功，但跳过了 ${skippedGems.length} 颗无法识别的宝石：`,
+        `Import succeeded, but ${skippedGems.length} unrecognized gem${skippedGems.length === 1 ? ' was' : 's were'} skipped:`,
+        `匯入成功，但略過了 ${skippedGems.length} 顆無法識別的寶石：`,
+      )}</p>
+      <ul className="mt-1 list-disc ps-4 space-y-1">
+        {skippedGems.map((gem, index) => {
+          const count = gem.skippedSupportCount ?? 0;
+          const suffix = gem.kind === 'active' && count > 0
+            ? uiText(locale, `（含 ${count} 颗已镶嵌辅助宝石）`, ` (and ${count} socketed support${count === 1 ? '' : 's'})`, `（含 ${count} 顆已鑲嵌輔助寶石）`)
+            : '';
+          return <li key={index}>{skippedGemLabel(gem, locale, game, planner)}{suffix}</li>;
+        })}
+      </ul>
+    </div>
+  );
+}
+
 export function Poe2BuildPlannerPanel({
   locale,
   build,
@@ -568,10 +596,10 @@ export function Poe2BuildPlannerPanel({
       }
 
       await ensurePoe2DataReady('latest');
-      let result: Poe2BuildPlannerImportResult = importBuildFromPoe2BuildPlanner(rawText);
+      let result: Poe2BuildPlannerImportResult = importBuildFromPoe2BuildPlanner(rawText, { locale });
       if (result.diagnostics.skippedPassives.length > 0) {
         await ensurePoe2DataReady('0_5');
-        result = importBuildFromPoe2BuildPlanner(rawText);
+        result = importBuildFromPoe2BuildPlanner(rawText, { locale });
       }
       await onImportBuild(result.build);
       setNameInput(result.build.name);
@@ -805,41 +833,7 @@ export function Poe2BuildPlannerPanel({
         </div>
       )}
 
-      {status?.ok && skippedGems.length > 0 && (
-        <div
-          role="status"
-          className="min-w-0 max-w-full rounded border border-amber-400/40 bg-amber-500/10 p-3 text-xs text-amber-200 break-words [overflow-wrap:anywhere]"
-        >
-          <p>
-            {uiText(
-              locale,
-              `导入成功，但跳过了 ${skippedGems.length} 颗无法识别的宝石：`,
-              `Import succeeded, but ${skippedGems.length} unrecognized gem${skippedGems.length === 1 ? ' was' : 's were'} skipped:`,
-              `匯入成功，但略過了 ${skippedGems.length} 顆無法識別的寶石：`,
-            )}
-          </p>
-          <ul className="mt-1 list-disc ps-4 space-y-1">
-            {skippedGems.map((gem, idx) => {
-              const count = gem.skippedSupportCount ?? 0;
-              const suffix =
-                gem.kind === 'active' && count > 0
-                  ? uiText(
-                      locale,
-                      `（含 ${count} 颗已镶嵌辅助宝石）`,
-                      ` (and ${count} socketed support${count === 1 ? '' : 's'})`,
-                      `（含 ${count} 顆已鑲嵌輔助寶石）`,
-                    )
-                  : '';
-              return (
-                <li key={idx}>
-                  {skippedGemLabel(gem, locale, 'poe2', true)}
-                  {suffix}
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      )}
+      {status?.ok && <SkippedGemsNotice game="poe2" planner skippedGems={skippedGems} locale={locale} />}
 
       {/* Collapsible In-Game Usage Guide */}
       <details

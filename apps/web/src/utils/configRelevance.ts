@@ -892,7 +892,7 @@ export function analyzeConfigRelevance(
     labelEn: 'Enemy Lightning Resistance %',
     labelZhCn: '敌人闪电抗性 %',
     labelZhTw: '敵人閃電抗性 %',
-    keywords: ['lightning resist', 'light res', 'enemy resist', '雷抗', '电抗', '閃電抗性'],
+    keywords: ['lightning resist', 'light res', 'Ltng. Res %', 'enemy resist', '雷抗', '电抗', '閃電抗性'],
     mechanicallyRelevant: sig.dealsDamage.Lightning,
     isCustomized: isEnemyElementalResistCustomized(build.game, cfg, 'enemyLightningResist'),
   });
@@ -1175,10 +1175,10 @@ export function analyzeConfigRelevance(
   pushControl({
     id: 'enemyFireExposure',
     section: 'buffsAndAilments',
-    labelEn: build.game === 'poe2' ? 'Fire Exposure (-20%)' : 'Fire Exposure (-10% / Elementalist -35%)',
-    labelZhCn: build.game === 'poe2' ? '火焰曝露 (-20%)' : '火焰曝露 (-10% / 元素使 -35%)',
-    labelZhTw: build.game === 'poe2' ? '火焰曝露 (-20%)' : '火焰曝露 (-10% / 元素使 -35%)',
-    keywords: ['fire exposure', 'wave of conviction', 'elementalist', '火焰曝露', '火焰曝光'],
+    labelEn: build.game === 'poe2' ? 'Fire Exposure (-20%)' : 'Fire Exposure (base -10%, -35% with Mastermind of Discord)',
+    labelZhCn: build.game === 'poe2' ? '火焰曝露 (-20%)' : '火焰曝露 基础 -10%（点出混沌天才升华 -35%）',
+    labelZhTw: build.game === 'poe2' ? '火焰曝露 (-20%)' : '火焰曝露 基礎 -10%（點出混沌天才昇華 -35%）',
+    keywords: ['fire exposure', ...(build.game === 'poe1' ? ['elementalist', '元素使'] : []), 'wave of conviction', '火焰曝露', '火焰曝光'],
     mechanicallyRelevant:
       sig.dealsDamage.Fire &&
       (build.game === 'poe1' || /\bexposure\b|frost bomb|primal strikes|曝露|曝光/.test(sig.corpus)),
@@ -1188,10 +1188,10 @@ export function analyzeConfigRelevance(
   pushControl({
     id: 'enemyColdExposure',
     section: 'buffsAndAilments',
-    labelEn: build.game === 'poe2' ? 'Cold Exposure (-20%)' : 'Cold Exposure (-10% / Elementalist -35%)',
-    labelZhCn: build.game === 'poe2' ? '冰霜曝露 (-20%)' : '冰霜曝露 (-10% / 元素使 -35%)',
-    labelZhTw: build.game === 'poe2' ? '冰冷曝露 (-20%)' : '冰冷曝露 (-10% / 元素使 -35%)',
-    keywords: ['cold exposure', 'frost bomb', 'hydrosphere', '冰霜曝露', '冰冷曝露'],
+    labelEn: build.game === 'poe2' ? 'Cold Exposure (-20%)' : 'Cold Exposure (base -10%, -35% with Mastermind of Discord)',
+    labelZhCn: build.game === 'poe2' ? '冰霜曝露 (-20%)' : '冰霜曝露 基础 -10%（点出混沌天才升华 -35%）',
+    labelZhTw: build.game === 'poe2' ? '冰冷曝露 (-20%)' : '冰冷曝露 基礎 -10%（點出混沌天才昇華 -35%）',
+    keywords: ['cold exposure', ...(build.game === 'poe1' ? ['elementalist', '元素使'] : []), 'frost bomb', 'hydrosphere', '冰霜曝露', '冰冷曝露'],
     mechanicallyRelevant:
       sig.dealsDamage.Cold &&
       (build.game === 'poe1' || /\bexposure\b|frost bomb|primal strikes|曝露|曝光/.test(sig.corpus)),
@@ -1201,10 +1201,10 @@ export function analyzeConfigRelevance(
   pushControl({
     id: 'enemyLightningExposure',
     section: 'buffsAndAilments',
-    labelEn: build.game === 'poe2' ? 'Lightning Exposure (-20%)' : 'Lightning Exposure (-10% / Elementalist -35%)',
-    labelZhCn: build.game === 'poe2' ? '闪电曝露 (-20%)' : '闪电曝露 (-10% / 元素使 -35%)',
-    labelZhTw: build.game === 'poe2' ? '閃電曝露 (-20%)' : '閃電曝露 (-10% / 元素使 -35%)',
-    keywords: ['lightning exposure', 'wave of conviction', 'hydrosphere', '闪电曝露', '閃電曝露'],
+    labelEn: build.game === 'poe2' ? 'Lightning Exposure (-20%)' : 'Lightning Exposure (base -10%, -35% with Mastermind of Discord)',
+    labelZhCn: build.game === 'poe2' ? '闪电曝露 (-20%)' : '闪电曝露 基础 -10%（点出混沌天才升华 -35%）',
+    labelZhTw: build.game === 'poe2' ? '閃電曝露 (-20%)' : '閃電曝露 基礎 -10%（點出混沌天才昇華 -35%）',
+    keywords: ['lightning exposure', ...(build.game === 'poe1' ? ['elementalist', '元素使'] : []), 'wave of conviction', 'hydrosphere', '闪电曝露', '閃電曝露'],
     mechanicallyRelevant:
       sig.dealsDamage.Lightning &&
       (build.game === 'poe1' || /\bexposure\b|frost bomb|primal strikes|曝露|曝光/.test(sig.corpus)),

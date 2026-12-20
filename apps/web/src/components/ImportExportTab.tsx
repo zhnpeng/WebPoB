@@ -35,42 +35,16 @@ import type { Build, Locale, SkippedGemDiagnostic } from '@webpob/core';
 import { t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { importBuildInWorker } from '../workers/importPobWorkerClient';
-import { formatRemoteImportError, skippedGemLabel } from '../utils/importErrors';
+import { formatRemoteImportError } from '../utils/importErrors';
 import { loadAndFetchMaxrollPoe2Planner } from '../utils/poe2/importMaxrollPlanner';
 import { formatCharacterImportError, getPoe2InternationalImportGuidance } from '../utils/characterImportErrorText';
 import {
   formatPoe2BuildPlannerImportStatus,
   Poe2BuildPlannerPanel,
+  SkippedGemsNotice,
 } from './poe2/Poe2BuildPlannerPanel';
 
 import { CURATED_PRESETS, PRESET_XML, type CuratedPresetMeta } from '../data/curatedPresets';
-
-function SkippedGemsNotice({ skippedGems, locale, testId, game }: {
-  game: 'poe1' | 'poe2';
-  skippedGems: SkippedGemDiagnostic[];
-  locale: Locale;
-  testId: string;
-}) {
-  if (skippedGems.length === 0) return null;
-  return (
-    <div role="status" data-testid={testId} className="min-w-0 max-w-full rounded border border-amber-400/40 bg-amber-500/10 p-3 text-xs text-amber-200 break-words [overflow-wrap:anywhere]">
-      <p>{uiText(locale,
-        `导入成功，但跳过了 ${skippedGems.length} 颗无法识别的宝石：`,
-        `Import succeeded, but ${skippedGems.length} unrecognized gem${skippedGems.length === 1 ? ' was' : 's were'} skipped:`,
-        `匯入成功，但略過了 ${skippedGems.length} 顆無法識別的寶石：`,
-      )}</p>
-      <ul className="mt-1 list-disc ps-4 space-y-1">
-        {skippedGems.map((gem, index) => {
-          const count = gem.skippedSupportCount ?? 0;
-          const suffix = gem.kind === 'active' && count > 0
-            ? uiText(locale, `（含 ${count} 颗已镶嵌辅助宝石）`, ` (and ${count} socketed support${count === 1 ? '' : 's'})`, `（含 ${count} 顆已鑲嵌輔助寶石）`)
-            : '';
-          return <li key={index}>{skippedGemLabel(gem, locale, game)}{suffix}</li>;
-        })}
-      </ul>
-    </div>
-  );
-}
 
 export function ImportExportTab() {
   const {
@@ -91,7 +65,7 @@ export function ImportExportTab() {
   const [copied, setCopied] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  const [importSkippedGems, setImportSkippedGems] = useState<SkippedGemDiagnostic[]>([]);
+  const [importNotice, setImportNotice] = useState<{ skippedGems: SkippedGemDiagnostic[]; planner: boolean } | null>(null);
   const [loading, setLoading] = useState(false);
 
   // Curated Build Presets Gallery
@@ -224,18 +198,18 @@ export function ImportExportTab() {
     if (!raw) return;
     setLoading(true);
     setMessage(null);
-    setImportSkippedGems([]);
+    setImportNotice(null);
     try {
       if (isPoe2BuildPlannerJson(raw)) {
         await ensurePoe2DataReady('latest');
-        let result = importBuildFromPoe2BuildPlanner(raw);
+        let result = importBuildFromPoe2BuildPlanner(raw, { locale });
         if (result.diagnostics.skippedPassives.length > 0) {
           await ensurePoe2DataReady('0_5');
-          result = importBuildFromPoe2BuildPlanner(raw);
+          result = importBuildFromPoe2BuildPlanner(raw, { locale });
         }
         const { build: imported, diagnostics } = result;
         await replaceBuild(imported, { autoPickBestSkill: true });
-        setImportSkippedGems(diagnostics.skippedGems);
+        setImportNotice({ skippedGems: diagnostics.skippedGems, planner: true });
         setMessage({
           ok: true,
           text: formatPoe2BuildPlannerImportStatus(imported.name, diagnostics, locale),
@@ -255,7 +229,7 @@ export function ImportExportTab() {
         ]);
         const { build: imported, skippedGems } = await fetchWeGamePoe2BuildWithDiagnostics(raw, effectiveProxy);
         await replaceBuild(imported, { autoPickBestSkill: true, reconcileCharacterSkills: true });
-        setImportSkippedGems(skippedGems);
+        setImportNotice({ skippedGems, planner: false });
         setMessage({
           ok: true,
           text:
@@ -506,7 +480,7 @@ export function ImportExportTab() {
             {message.text}
           </div>
         )}
-        {message?.ok && <SkippedGemsNotice game={build.game} skippedGems={importSkippedGems} locale={locale} testId="import-skipped-gems" />}
+        {message?.ok && importNotice && <SkippedGemsNotice game="poe2" {...importNotice} locale={locale} testId="import-skipped-gems" />}
       </div>
 
       {/* PoE 2 In-Game Build Planner (.build) */}
