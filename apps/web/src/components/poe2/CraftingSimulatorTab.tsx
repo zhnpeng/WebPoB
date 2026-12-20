@@ -53,6 +53,7 @@ import {
   computePoolProbabilities,
   createBlankCraftingItem,
   exportCraftingItemToCore,
+  getActiveItemTags,
   getAffixCapacities,
   getExistingModCategoryTags,
   importCoreItemToCrafting,
@@ -79,6 +80,7 @@ import {
   getItemStateBadges,
   getEligibleMarkTargets,
   getApplicableCatalysts,
+  getCatalystMaxCap,
   getCraftMaterialLabel,
   getCraftingSystemGuide,
   buildActiveOmensSummary,
@@ -333,6 +335,7 @@ export function CraftingSimulatorTab() {
   const [selectedMarkTargetUid, setSelectedMarkTargetUid] = useState('');
 
   const [materialTab, setMaterialTab] = useState<MaterialTabId>('currency');
+  const [catalystAmount, setCatalystAmount] = useState<number | 'max'>('max');
   const [essenceTierFilter, setEssenceTierFilter] = useState<'upgrade' | 'replace'>('upgrade');
   const [essenceSearch, setEssenceSearch] = useState('');
   const [mobilePane, setMobilePane] = useState<MobilePaneId>('item');
@@ -1134,6 +1137,23 @@ export function CraftingSimulatorTab() {
     if (!spec) return;
 
     if (spec.kind === 'reset_base') {
+      if ((spec.materialsPerAttempt.OrbofAnnulment ?? 0) > 0) {
+        setMaterialTab('currency');
+        const res = applyCraftAction(craftState, { kind: 'currency', id: 'OrbofAnnulment' }, [], ctx);
+        if (!res.ok) {
+          const msg = locale === 'en' ? res.logEn : locale === 'zh-TW' ? res.logZhTw : res.logZh;
+          setStatusBanner({ ok: false, text: msg });
+          return;
+        }
+        setStatusBanner(null);
+        setActiveOmenIds(res.remainingOmenIds);
+        commitNextState(
+          res.nextState,
+          { en: res.logEn, zh: res.logZh, zhTw: res.logZhTw },
+          res.consumedMaterials,
+        );
+        return;
+      }
       const fresh = buildGuidedStartingBase(guidedSession.goal, guidedSession.route);
       if (fresh) {
         setActiveOmenIds([]);
@@ -1158,6 +1178,7 @@ export function CraftingSimulatorTab() {
       setMaterialTab('catalyst_flux');
     }
 
+    // Marks, reforging and alloys have separate panels. Preserve the live target UID and every paired Omen.
     const res = applyCraftAction(craftState, spec.action, spec.omenIds, ctx);
     if (!res.ok) {
       setActiveOmenIds(spec.omenIds);
@@ -1191,6 +1212,9 @@ export function CraftingSimulatorTab() {
   }
 
   const capacities = getAffixCapacities(craftState);
+  const catalystMaxCap = getCatalystMaxCap(craftState);
+  const applicableCatalysts = getApplicableCatalysts(craftState.itemClass, ctx.meta.catalysts);
+  const catalystStep = catalystAmount === 'max' || catalystAmount >= catalystMaxCap ? 'max' : catalystAmount;
   const inspectorDetail = buildMaterialInspectorDetail(
     inspectedMaterial,
     craftState,
@@ -1235,7 +1259,7 @@ export function CraftingSimulatorTab() {
   const allAffixes = [...craftState.prefixes, ...craftState.suffixes];
   const marks = ctx.meta.marks ?? [];
   const selectedMark = marks.find((mark) => mark.id === selectedMarkId);
-  const markTargets = selectedMark ? getEligibleMarkTargets(craftState, selectedMark) : [];
+  const markTargets = selectedMark ? getEligibleMarkTargets(craftState, selectedMark, ctx) : [];
   const markTarget = markTargets.find((aff) => aff.uid === selectedMarkTargetUid) ?? markTargets[0];
   const markAction: CraftActionPayload | null = selectedMark && markTarget
     ? { kind: 'mark', id: selectedMark.id, targetUid: markTarget.uid } : null;
@@ -1243,8 +1267,7 @@ export function CraftingSimulatorTab() {
   const reforgeCheck = validateCraftAction(craftState, { kind: 'reforge_marks' }, activeOmenIds, ctx);
   const validationReason = (check: ReturnType<typeof validateCraftAction> | null) => formatCraftText(
     (locale === 'en' ? check?.reasonEn : locale === 'zh-TW' ? check?.reasonZhTw : check?.reasonZh) ?? '', locale);
-  const baseEntry = ctx.bases[craftState.baseName];
-  const alloyTags = new Set([...(baseEntry?.tags ?? baseEntry?.craftTags ?? []), 'default', ...allAffixes.flatMap((aff) => aff.addsTags ?? [])]);
+  const alloyTags = getActiveItemTags(craftState, ctx);
   const alloys = ctx.mods.filter((mod) => modBelongsToPool(mod, 'alloy') && mod.lv <= craftState.itemLevel && evaluateModSpawnTag(mod, alloyTags).canSpawn);
   const transforms = (ctx.meta.verisiumTransforms ?? {})[craftState.baseName] ?? [];
   const stateBadges = getItemStateBadges(craftState, locale);
@@ -2130,16 +2153,30 @@ export function CraftingSimulatorTab() {
 
                 <div className="border-t border-[#22283a] pt-2">
                   <div className="text-[11px] font-semibold text-cyan-200 mb-1.5">
-                    {craftState.itemClass === 'Jewel' ? t(locale, 'craft.refinedCatalysts') : uiText(locale, '饰品催化剂（配合催化崇高预兆提高权重）', 'Jewellery Catalysts (+20% Quality)', '飾品催化劑（配合催化崇高預兆提高權重）')}
+                    {craftState.itemClass === 'Jewel' ? t(locale, 'craft.refinedCatalysts') : uiText(locale, '饰品催化剂', 'Jewellery Catalysts', '飾品催化劑')}
                   </div>
+                  {applicableCatalysts.length > 0 && (
+                    <label className="mb-1.5 flex flex-wrap items-center gap-2 text-[11px] text-cyan-100">
+                      <span>{uiText(locale, '品质', 'Quality', '品質')} {craftState.catalystQuality}/{catalystMaxCap}%</span>
+                      <select
+                        data-testid="craft-catalyst-amount"
+                        className="min-w-0 rounded border border-cyan-400/30 bg-[#131826] px-1.5 py-1"
+                        value={catalystStep}
+                        onChange={(e) => setCatalystAmount(e.target.value === 'max' ? 'max' : Number(e.target.value))}
+                      >
+                        <option value="max">{uiText(locale, '加至上限', 'Fill to cap', '加至上限')}</option>
+                        {Array.from({ length: catalystMaxCap / 5 - 1 }, (_, i) => (
+                          <option key={i} value={(i + 1) * 5}>+{(i + 1) * 5}%</option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
                   <div className="grid grid-cols-6 gap-0.5 sm:gap-1" data-testid="craft-catalyst-grid">
-                    {getApplicableCatalysts(craftState.itemClass, ctx.meta.catalysts).map((cat) => {
-                      const check = validateCraftAction(
-                        craftState,
-                        { kind: 'catalyst', id: cat.id, amount: 20 },
-                        activeOmenIds,
-                        ctx,
-                      );
+                    {applicableCatalysts.map((cat) => {
+                      const action: CraftActionPayload = {
+                        kind: 'catalyst', id: cat.id, amount: catalystStep === 'max' ? catalystMaxCap : catalystStep,
+                      };
+                      const check = validateCraftAction(craftState, action, activeOmenIds, ctx);
                       const name = formatCraftText(
                         locale === 'en' ? cat.en : locale === 'zh-TW' ? cat.zhTw : cat.zh,
                         locale,
@@ -2160,7 +2197,7 @@ export function CraftingSimulatorTab() {
                           onClick={() => {
                             setInspectedMaterial({ kind: 'catalyst', id: cat.id });
                             if (inspectOnlyMode || !check.valid) return;
-                            handleActionClick({ kind: 'catalyst', id: cat.id, amount: 20 });
+                            handleActionClick(action);
                           }}
                           className={`group relative h-[52px] sm:h-[56px] rounded-md border transition flex items-center justify-center min-w-0 ${
                             check.valid
@@ -2189,7 +2226,7 @@ export function CraftingSimulatorTab() {
                 <select data-testid="craft-mark-select" className="block w-full min-w-0 max-w-full rounded bg-[#131826] border border-rose-400/30 p-1.5 text-xs" value={selectedMark?.id ?? ''}
                   onChange={(e) => { setSelectedMarkId(e.target.value); setSelectedMarkTargetUid(''); setInspectedMaterial({ kind: 'mark', id: e.target.value }); }}>
                   <option value="">{uiText(locale, '选择印记', 'Choose a mark', '選擇印記')}</option>
-                  {marks.map((mark) => <option key={mark.id} value={mark.id} disabled={getEligibleMarkTargets(craftState, mark).length === 0}>
+                  {marks.map((mark) => <option key={mark.id} value={mark.id} disabled={getEligibleMarkTargets(craftState, mark, ctx).length === 0}>
                     {formatCraftText(locale === 'en' ? mark.en : locale === 'zh-TW' ? mark.zhTw : mark.zh, locale)} · {formatMarkKindLabel(mark.kind, locale)}
                   </option>)}
                 </select>
@@ -2429,7 +2466,7 @@ export function CraftingSimulatorTab() {
                 )}
                 {craftState.catalystQuality > 0 && (
                   <span className="text-cyan-300 font-mono">
-                    +{craftState.catalystQuality}% {formatCatalystQualityLabel(craftState.catalystTag ?? '', locale)}
+                    +{craftState.catalystQuality}/{catalystMaxCap}% {formatCatalystQualityLabel(craftState.catalystTag ?? '', locale)}
                   </span>
                 )}
                 {craftState.socketCount > 0 && (

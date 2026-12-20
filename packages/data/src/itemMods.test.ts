@@ -286,5 +286,19 @@ describe('PoE 2 1.0 crafting data contracts', () => {
     const ringPrefixes = filterItemMods({ pool: 'item', type: 'P', weightTags: ['ring'], maxLevel: 82 });
     expect(ringPrefixes.length).toBeGreaterThan(30);
     expect(ringPrefixes.every((m) => m.t === 'P' && m.lv <= 82 && (m.w.ring ?? 0) > 0)).toBe(true);
+
+    // Verified 1.0 Verisium Alloy base eligibility (46 active Alloy mods + 5 unreferenced zero-weight rows)
+    const activeAlloys = payload.mods.filter((m) => m.p === 'alloy' && Object.keys(m.w).length > 0);
+    expect(activeAlloys).toHaveLength(46);
+    const ringWard = getItemModById('AlloyMaximumRunicWard1')!;
+    expect(evaluateModSpawnTag(ringWard, ['ring', 'default']).canSpawn).toBe(true);
+    expect(evaluateModSpawnTag(ringWard, ['armour', 'body_armour', 'ring', 'default']).canSpawn).toBe(false);
+    const wandSpell = getItemModById('AlloySpellLevelManaHybrid1')!;
+    expect(evaluateModSpawnTag(wandSpell, ['wand', 'onehand', 'default']).canSpawn).toBe(true);
+    expect(evaluateModSpawnTag(wandSpell, ['focus', 'armour', 'default']).canSpawn).toBe(false);
+    const weaponAug = getItemModById('AlloyEffectOfSocketedAugments1')!;
+    expect(evaluateModSpawnTag(weaponAug, ['wand', 'onehand', 'default']).canSpawn).toBe(true);
+    expect(evaluateModSpawnTag(weaponAug, ['bow', 'weapon', 'default']).canSpawn).toBe(true);
+    expect(evaluateModSpawnTag(weaponAug, ['claw', 'weapon', 'default']).canSpawn).toBe(false);
   });
 });

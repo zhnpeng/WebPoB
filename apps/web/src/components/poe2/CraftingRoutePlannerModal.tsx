@@ -19,6 +19,7 @@ import {
   DEFAULT_CRAFT_PRICES,
   extractTargetsFromItemState,
   getAffixCapacities,
+  getMaterialPriceEx,
   importCoreItemToCrafting,
   solveCraftingRoutes,
   type CraftDataContext,
@@ -34,7 +35,7 @@ import { CraftMaterialIcon } from './CraftMaterialIcon';
 
 import {
   formatCraftText,
-  getApplicableCatalysts,
+  getRoutePlannerEditableMaterials,
   getCraftItemIconSpec,
   getCraftMaterialLabel,
   listCraftGuideGoalGroups,
@@ -245,12 +246,7 @@ export function CraftingRoutePlannerModal({
   }, [report, selectedStrategyId]);
 
   const selectedBaseClass = ctx.bases[baseName]?.itemClass ?? ctx.bases[baseName]?.itemType ?? '';
-  const extraPriceMaterials = [
-    ...(ctx.meta.marks ?? []),
-    ...ctx.meta.omens.filter((omen) => ['OmenofSinistralAlchemy', 'OmenofDextralAlchemy', 'OmenofSinistralCoronation', 'OmenofDextralCoronation', 'OmenofGreaterAnnulment', 'OmenoftheBlessed', 'OmenofSanctification', 'OmenofPutrefaction', 'OmenofCorruption'].includes(omen.id)),
-    ...getApplicableCatalysts(selectedBaseClass, ctx.meta.catalysts),
-  ];
-  const editableMaterials = [...KEY_EDITABLE_MATERIALS, ...extraPriceMaterials.filter((m) => !KEY_EDITABLE_MATERIALS.some((old) => old.id === m.id))];
+  const editableMaterials = getRoutePlannerEditableMaterials(selectedBaseClass, ctx, KEY_EDITABLE_MATERIALS);
 
   if (!open) return null;
 
@@ -554,7 +550,7 @@ export function CraftingRoutePlannerModal({
                   />
                 </label>
                 {editableMaterials.map((item) => (
-                  <label key={item.id} className="space-y-0.5">
+                  <label key={item.id} className="min-w-0 space-y-0.5">
                     <span className="text-[10px] text-zinc-400 flex items-center gap-1 min-w-0">
                       <CraftMaterialIcon materialId={item.id} size={16} />
                       <span className="truncate">{formatCraftText(locale === 'en' ? item.en : locale === 'zh-TW' ? item.zhTw : item.zh, locale)}</span>
@@ -563,7 +559,7 @@ export function CraftingRoutePlannerModal({
                       type="number"
                       min={0}
                       step="0.5"
-                      value={prices.materials[item.id] ?? 0}
+                      value={getMaterialPriceEx(item.id, prices, ctx)}
                       onChange={(e) => {
                         const val = Math.max(0, Number(e.target.value) || 0);
                         updatePriceField((p) => ({

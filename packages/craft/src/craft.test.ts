@@ -17,7 +17,10 @@ import {
   createBlankCraftingItem,
   createSeededRng,
   exportCraftingItemToCore,
+  getActiveItemTags,
   getAffixCapacities,
+  getCatalystMaxQuality,
+  getEligibleMarkTargets,
   importCoreItemToCrafting,
   inferSlotTypeFromItemClass,
   instantiateRolledMod,
@@ -54,6 +57,39 @@ beforeAll(() => {
 });
 
 describe('@webpob/craft — PoE 2 1.0 Crafting Engine & Official Data Contract', () => {
+  it.each([
+    ['AlloyMaximumRunicWard1', 'Gold Ring', true],
+    ['AlloyMaximumRunicWard1', 'Grasping Mail', false],
+    ['AlloySpellLevelManaHybrid1', 'Attuned Wand', true],
+    ['AlloySpellLevelManaHybrid1', 'Twig Focus', false],
+    ['AlloyEffectOfSocketedAugments1', 'Attuned Wand', true],
+    ['AlloyEffectOfSocketedAugments1', 'Crude Bow', true],
+    ['AlloyEffectOfSocketedAugments1', 'Gold Ring', false],
+    ['AlloyEffectOfSocketedAugments1', 'Crude Claw', false],
+    ['AlloyFlaskChargesPerSecond1', 'Gold Ring', false],
+  ] as const)('checks shipped %s on a Rare %s (eligible = %s)', (modId, baseName, eligible) => {
+    expect(ctx.bases[baseName]).toBeDefined();
+    expect(ctx.modById.get(modId)?.p).toBe('alloy');
+    const item = createBlankCraftingItem(baseName, ctx, { rarity: 'RARE', itemLevel: 82 });
+    if (baseName === 'Grasping Mail') {
+      expect(item.itemClass).toBe('Body Armour');
+      expect(getActiveItemTags(item, ctx).has('ring')).toBe(true);
+    }
+    const prefix = computePoolProbabilities(item, ctx).prefixGroups[0]!.tiers[0]!.mod;
+    item.prefixes.push(instantiateRolledMod(prefix, 'P', () => 0.5));
+    const action = { kind: 'alloy', modId } as const;
+    const check = validateCraftAction(item, action, [], ctx);
+    expect(check.valid).toBe(eligible);
+    if (!eligible) {
+      expect(check.reasonCode).toBe('alloy_target');
+      return;
+    }
+    const result = applyCraftAction(item, action, [], ctx, () => 0.5);
+    expect(result.ok).toBe(true);
+    expect(result.removedAffixes).toEqual(item.prefixes);
+    expect(result.addedAffixes).toMatchObject([{ modId, pool: 'alloy', isCrafted: true }]);
+  });
+
   it('enforces first-match-wins 0-weight exclusions so pure STR armour never rolls Energy Shield %', () => {
     const strBody = createBlankCraftingItem('Rusted Cuirass', ctx, {
       itemLevel: 82,
@@ -772,19 +808,32 @@ describe('PoE 2 1.0 crafting mechanism regressions (F01–F09, P1-1, P2-1)', () 
     }
   });
 
-  it('F02 counts and selects only fracturable mods and forbids existing fractures or forgemarks', () => {
+  it('F02 requires four modifiers and forbids existing fractures or forgemarks', () => {
     const { testCtx, item, add } = fixture();
-    add('P0'); add('P1'); add('S0'); const des = add('S1', { isDesecrated: true });
+    add('P0'); add('P1'); add('S0');
     const action = currency('FracturingOrb');
-    expect(validateCraftAction(item, action, [], testCtx).valid).toBe(false);
-    add('P2');
+    expect(validateCraftAction(item, action, [], testCtx).reasonCode).toBe('fracture_count');
+    add('S1');
     const result = applyCraftAction(item, action, [], testCtx, () => 0.999);
-    expect(result.ok).toBe(true); expect(result.nextState.suffixes.find((a) => a.uid === des.uid)?.isFractured).not.toBe(true);
+    expect(result.ok).toBe(true);
     expect([...result.nextState.prefixes, ...result.nextState.suffixes].filter((a) => a.isFractured)).toHaveLength(1);
     item.prefixes[0]!.forgemark = { markId: 'forge', kind: 'forgemark', minLevel: 0 };
     expect(validateCraftAction(item, action, [], testCtx).valid).toBe(false);
     delete item.prefixes[0]!.forgemark; item.prefixes[0]!.isFractured = true;
     expect(validateCraftAction(item, action, [], testCtx).valid).toBe(false);
+  });
+
+  it('B7 blocks Fracturing Orb even with four ordinary modifiers alongside a Desecrated one', () => {
+    const { testCtx, item, add } = fixture();
+    add('P0'); add('P1'); add('S0'); add('S1'); add('dS0', { isDesecrated: true });
+    const result = applyCraftAction(item, currency('FracturingOrb'), [], testCtx, () => 0);
+    expect(result.ok).toBe(false);
+    expect(result.validation).toMatchObject({
+      reasonCode: 'desecrated_blocks_fracture',
+      reasonEn: 'Fracturing Orb cannot be used on items with a Desecrated modifier.',
+      reasonZh: '破溃宝珠不能用于带有深渊亵渎词缀的物品。',
+      reasonZhTw: '破潰寶珠不能用於帶有深淵褻瀆詞綴的物品。',
+    });
   });
 
   it.each([undefined, 'OmenofSinistralNecromancy', 'OmenofDextralNecromancy'])('F04 desecrates full items respecting eligible replacement sides (%s)', (omen) => {
@@ -967,21 +1016,119 @@ describe('PoE 2 1.0 crafting mechanism regressions (F01–F09, P1-1, P2-1)', () 
     expect(item.prefixes[0]?.forgemark).toBeUndefined();
     const reforge = applyCraftAction(two.nextState, { kind: 'reforge_marks' }, [], testCtx, () => 0);
     expect(reforge.ok).toBe(true); expect(reforge.addedAffixes).toHaveLength(2);
+    expect(reforge.nextState.rarity).toBe('RARE');
     expect(reforge.addedAffixes.every((a) => a.isFractured && !a.forgemark && a.pool === 'item')).toBe(true);
     expect(new Set(reforge.addedAffixes.map((a) => a.group)).size).toBe(2);
     expect(validateCraftAction(reforge.nextState, { kind: 'mark', id: 'forge', targetUid: reforge.addedAffixes[0]!.uid }, [], testCtx).valid).toBe(false);
   });
 
-  it('F01 checks rare/class/side/level limits and fractured/desecrated/already-marked targets', () => {
+  it('F01 allows Magic and Desecrated targets while enforcing rarity, class, side, level and lock rules', () => {
     const { testCtx, item, add } = fixture(); const aff = add('P0'); const action = { kind: 'mark', id: 'forge', targetUid: aff.uid } as const;
-    expect(validateCraftAction({ ...item, rarity: 'MAGIC' }, action, [], testCtx).valid).toBe(false);
+    expect(validateCraftAction({ ...item, rarity: 'NORMAL' }, action, [], testCtx)).toMatchObject({
+      valid: false, reasonEn: 'Marks require a Magic or Rare item.',
+      reasonZh: '印记只能用于魔法或稀有物品。', reasonZhTw: '印記只能用於魔法或稀有物品。',
+    });
+    expect(validateCraftAction({ ...item, rarity: 'MAGIC' }, action, [], testCtx).valid).toBe(true);
+    expect(validateCraftAction({ ...item, prefixes: [{ ...aff, isDesecrated: true }] }, action, [], testCtx).valid).toBe(true);
     for (const id of ['missing', 'weaponmark', 'jewelmark', 'beltmark', 'bloodmark']) expect(validateCraftAction(item, { ...action, id }, [], testCtx).valid).toBe(false);
     expect(validateCraftAction(item, { ...action, targetUid: 'missing' }, [], testCtx).valid).toBe(false);
-    for (const flags of [{ isFractured: true }, { isDesecrated: true }, { forgemark: { markId: 'forge', kind: 'forgemark' as const, minLevel: 0 } }]) {
+    for (const flags of [{ isFractured: true }, { forgemark: { markId: 'forge', kind: 'forgemark' as const, minLevel: 0 } }]) {
       expect(validateCraftAction({ ...item, prefixes: [{ ...aff, ...flags }] }, action, [], testCtx).valid).toBe(false);
     }
     expect(validateCraftAction({ ...item, itemLevel: 34 }, { ...action, id: 'forge35' }, [], testCtx).valid).toBe(false);
     expect(validateCraftAction(item, { kind: 'reforge_marks' }, [], testCtx).valid).toBe(false);
+  });
+
+  it.each(['forge', 'bloodmark'])('B1 keeps Magic rarity through %s, bench, Annulment and Perfect Augmentation', (id) => {
+    const { testCtx, item, add } = fixture([mod('highPrefix', 'P', 'High', 75)]);
+    item.rarity = 'MAGIC';
+    const prefix = add('P0');
+    const suffix = add('S0');
+    const marked = applyCraftAction(item, { kind: 'mark', id, targetUid: suffix.uid }, [], testCtx, () => 0);
+    expect(marked.ok).toBe(true);
+    const bench = applyCraftAction(marked.nextState, { kind: 'reforge_marks' }, [], testCtx, () => 0);
+    expect(bench.nextState.rarity).toBe('MAGIC');
+    expect(bench.addedAffixes[0]).toMatchObject({ side: 'S', isFractured: true, pool: id === 'forge' ? 'item' : 'bloodforged' });
+    const annul = applyCraftAction(bench.nextState, currency('OrbofAnnulment'), [], testCtx, () => 0.99);
+    expect(annul.removedAffixes[0]?.uid).toBe(prefix.uid);
+    const aug = applyCraftAction(annul.nextState, currency('PerfectOrbofAugmentation'), [], testCtx, () => 0);
+    expect(aug.ok).toBe(true);
+    expect(aug.nextState.rarity).toBe('MAGIC');
+    expect(aug.nextState.suffixes).toEqual(bench.addedAffixes);
+  });
+
+  it.each(['forge', 'bloodmark'])('B2–B3 %s clears Desecration immediately so a Bone can replace the mark on a full Rare', (id) => {
+    const { testCtx, item, add } = fixture();
+    add('P0'); add('P1'); add('P2'); add('S0'); add('S1');
+    const target = add('dS0', { isDesecrated: true });
+    const bone = { kind: 'bone', id: 'bone' } as const;
+    expect(validateCraftAction(item, bone, [], testCtx).valid).toBe(false);
+    const marked = applyCraftAction(item, { kind: 'mark', id, targetUid: target.uid }, [], testCtx, () => 0);
+    expect(marked.ok).toBe(true);
+    expect(marked.nextState.suffixes[2]?.isDesecrated).not.toBe(true);
+    expect(target.isDesecrated).toBe(true);
+    const replaced = applyCraftAction(marked.nextState, bone, [], testCtx, () => 0.99);
+    expect(replaced.removedAffixes[0]).toMatchObject({ uid: target.uid, forgemark: { markId: id } });
+    expect(replaced.nextState.pendingDesecration?.side).toBe('S');
+  });
+
+  it.each(['forge', 'bloodmark'])('B3 Whittling treats an unrevealed %s as level zero with or without Erasure', (id) => {
+    const { testCtx, item, add } = fixture();
+    add('P0'); add('S0');
+    const target = add('Fire', { level: 80 });
+    const marked = applyCraftAction(item, { kind: 'mark', id, targetUid: target.uid }, [], testCtx, () => 0);
+    expect(marked.ok).toBe(true);
+    for (const omens of [['OmenofWhittling'], ['OmenofWhittling', 'OmenofDextralErasure']]) {
+      const chaos = applyCraftAction(marked.nextState, currency('ChaosOrb'), omens, testCtx, () => 0);
+      expect(chaos.removedAffixes[0]?.uid).toBe(target.uid);
+      expect(chaos.addedAffixes).toHaveLength(1);
+    }
+    const otherSide = applyCraftAction(marked.nextState, currency('ChaosOrb'), ['OmenofWhittling', 'OmenofSinistralErasure'], testCtx, () => 0);
+    expect(otherSide.removedAffixes[0]?.side).toBe('P');
+  });
+
+  it('B3 Annulment, Alloys and high Essences can remove an unrevealed mark', () => {
+    const { testCtx, item, add } = fixture([ctx.modById.get('EssenceIncreasedManaPercent1')!, ctx.modById.get('EssenceBreach')!]);
+    const target = add('S0');
+    const marked = applyCraftAction(item, { kind: 'mark', id: 'bloodmark', targetUid: target.uid }, [], testCtx, () => 0);
+    expect(marked.ok).toBe(true);
+    for (const action of [currency('OrbofAnnulment'), { kind: 'alloy', modId: 'alloy' },
+      { kind: 'essence', id: 'CurrencyPerfectEssenceMana' }, { kind: 'essence', id: 'CurrencyCorruptedEssenceBreach' }] as const) {
+      const result = applyCraftAction(marked.nextState, action, [], testCtx, () => 0);
+      expect(result.removedAffixes[0]?.uid).toBe(target.uid);
+    }
+  });
+
+  it('rejects either representation of unfractured Bloodforged affixes and enforces suffix-only Bloodmarks', () => {
+    const { testCtx, item, add } = fixture();
+    const forge = testCtx.meta.marks!.find((m) => m.id === 'forge')!;
+    const flagged = add('S0', { isBloodforged: true });
+    const pooled = add('blood', { isBloodforged: false });
+    for (const aff of [flagged, pooled]) {
+      expect(validateCraftAction(item, { kind: 'mark', id: forge.id, targetUid: aff.uid }, [], testCtx).reasonCode).toBe('invalid_mark_affix');
+    }
+    expect(getEligibleMarkTargets(item, forge)).toEqual([]);
+    expect(getEligibleMarkTargets(item, forge, testCtx)).toEqual([]);
+    const prefix = add('P0');
+    const bloodmark = testCtx.meta.marks!.find((m) => m.id === 'bloodmark')!;
+    delete bloodmark.sideRestriction;
+    expect(validateCraftAction(item, { kind: 'mark', id: bloodmark.id, targetUid: prefix.uid }, [], testCtx).reasonCode).toBe('invalid_mark_affix');
+    expect(getEligibleMarkTargets(item, bloodmark)).toEqual([]);
+  });
+
+  it('filters crafted and top-tier upgrade targets and checks the replacement pool when data is available', () => {
+    const { testCtx, item, add } = fixture([mod('higher', 'P', 'P0', 20)]);
+    const upgrade = testCtx.meta.marks!.find((m) => m.id === 'upgrade')!;
+    item.itemLevel = 35;
+    const low = add('P0');
+    const best = add('S0');
+    expect(getEligibleMarkTargets(item, upgrade)).toEqual([low, best]);
+    expect(getEligibleMarkTargets(item, upgrade, testCtx)).toEqual([low]);
+    low.isCrafted = true;
+    expect(getEligibleMarkTargets(item, upgrade)).toEqual([best]);
+    expect(getEligibleMarkTargets(item, upgrade, testCtx)).toEqual([]);
+    const forge = testCtx.meta.marks!.find((m) => m.id === 'forge')!;
+    expect(getEligibleMarkTargets(item, forge, { ...testCtx, mods: [] })).toEqual([]);
   });
 
   it('F01 upgrading Forgemark picks the next higher eligible tier and rolls fresh values', () => {
@@ -993,6 +1140,38 @@ describe('PoE 2 1.0 crafting mechanism regressions (F01–F09, P1-1, P2-1)', () 
     expect(reforge.addedAffixes[0]).toMatchObject({ modId: 'tierNext', tierRank: 2, isFractured: true, rolls: [10] });
     expect(validateCraftAction({ ...item, itemLevel: 36 }, { kind: 'mark', id: 'upgrade', targetUid: old.uid }, [], testCtx).valid).toBe(false);
     expect(validateCraftAction({ ...item, prefixes: [{ ...old, modId: 'tierBest', level: 30 }] }, { kind: 'mark', id: 'upgrade', targetUid: old.uid }, [], testCtx).valid).toBe(false);
+  });
+
+  it.each(['item', 'essence'] as const)('B4 upgrades a level 7 Magic %s modifier to its next natural tier above item level', (pool) => {
+    const { testCtx, item, add } = fixture([
+      mod('low', 'P', 'Upgrade', 7, pool), mod('next', 'P', 'Upgrade', 41), mod('best', 'P', 'Upgrade', 70),
+    ]);
+    item.itemLevel = 7;
+    item.rarity = 'MAGIC';
+    const target = add('low');
+    const action = { kind: 'mark', id: 'upgrade', targetUid: target.uid } as const;
+    const marked = applyCraftAction(item, action, [], testCtx, () => 0);
+    expect(marked.ok).toBe(true);
+    const bench = applyCraftAction(marked.nextState, { kind: 'reforge_marks' }, [], testCtx, () => 0);
+    expect(bench.nextState.rarity).toBe('MAGIC');
+    expect(bench.addedAffixes[0]).toMatchObject({ modId: 'next', level: 41, isFractured: true });
+    target.isCrafted = true;
+    expect(validateCraftAction(item, action, [], testCtx).reasonCode).toBe('no_upgrade');
+  });
+
+  it('B2–B4 upgrading marks retain Desecration and level until the bench fractures the new tier', () => {
+    const { testCtx, item, add } = fixture([mod('higher', 'S', 'dS0', 41, 'desecrated')]);
+    item.itemLevel = 35;
+    const target = add('dS0', { level: 30, isDesecrated: true });
+    const lower = add('S0');
+    const marked = applyCraftAction(item, { kind: 'mark', id: 'upgrade', targetUid: target.uid }, [], testCtx, () => 0);
+    expect(marked.ok).toBe(true);
+    expect(marked.nextState.suffixes[0]?.isDesecrated).toBe(true);
+    const chaos = applyCraftAction(marked.nextState, currency('ChaosOrb'), ['OmenofWhittling'], testCtx, () => 0);
+    expect(chaos.removedAffixes[0]?.uid).toBe(lower.uid);
+    const bench = applyCraftAction(marked.nextState, { kind: 'reforge_marks' }, [], testCtx, () => 0);
+    expect(bench.addedAffixes[0]).toMatchObject({ modId: 'higher', isFractured: true });
+    expect(bench.addedAffixes[0]?.isDesecrated).not.toBe(true);
   });
 
   it('F01 Bloodmark replaces one suffix with a Fractured Bloodforged modifier and enforces one mark', () => {
@@ -1017,12 +1196,95 @@ describe('PoE 2 1.0 crafting mechanism regressions (F01–F09, P1-1, P2-1)', () 
     expect(result.ok).toBe(true); expect(new Set(result.addedAffixes.map((a) => a.group)).size).toBe(2);
   });
 
+  it.each([['Crimson Amulet', 40], ['Breach Ring', 60]] as const)('B5 Breach Essence adds a permanent crafted fracture and raises %s quality to %i', (base, cap) => {
+    const item = createBlankCraftingItem(base, ctx, { itemLevel: 82, rarity: 'RARE' });
+    const life = ctx.modById.get('IncreasedLife5')!;
+    item.prefixes.push(instantiateRolledMod(life, 'P', () => 0));
+    expect(getCatalystMaxQuality(item)).toBe(cap - 20);
+    const breach = applyCraftAction(item, { kind: 'essence', id: 'CurrencyCorruptedEssenceBreach' }, [], ctx, () => 0);
+    const affix = breach.addedAffixes[0]!;
+    expect(affix).toMatchObject({ side: 'P', isCrafted: true, isFractured: true, enLines: ['+20% to Maximum Quality'] });
+    expect(getCatalystMaxQuality(breach.nextState)).toBe(cap);
+    const mark = { kind: 'mark', id: 'ConquerorsReforgeJewelleryLow', targetUid: affix.uid } as const;
+    expect(validateCraftAction(breach.nextState, mark, [], ctx).reasonCode).toBe('already_fractured');
+    for (const id of ['OrbofAnnulment', 'ChaosOrb']) {
+      expect(validateCraftAction(breach.nextState, currency(id), [], ctx).reasonCode).toBe('no_removable');
+    }
+    const catalyst = { kind: 'catalyst', id: 'FleshCatalyst', amount: 34 } as const;
+    const partial = applyCraftAction(breach.nextState, catalyst, [], ctx, () => 0);
+    expect(partial.nextState.catalystQuality).toBe(34);
+    const full = applyCraftAction(partial.nextState, catalyst, [], ctx, () => 0);
+    expect(full.nextState.catalystQuality).toBe(cap);
+    expect(validateCraftAction(full.nextState, catalyst, [], ctx).reasonCode).toBe('quality_cap');
+  });
+
+  it('B5 counts each quality implicit and active explicit once, ignoring replacement marks', () => {
+    const { item, add } = fixture();
+    item.implicits = ['+20% to Maximum Quality', '+20% to maximum quality'];
+    const group = add('P0', { group: 'LocalMaximumQuality' });
+    const text = add('S0', { enLines: ['Maximum Quality', 'Maximum Quality'] });
+    expect(getCatalystMaxQuality(item)).toBe(100);
+    group.forgemark = { kind: 'forgemark', markId: 'forge', minLevel: 0 };
+    text.forgemark = { kind: 'bloodmark', markId: 'bloodmark', minLevel: 0 };
+    expect(getCatalystMaxQuality(item)).toBe(60);
+    group.forgemark = { kind: 'upgrading_forgemark', markId: 'upgrade', minLevel: 0 };
+    expect(getCatalystMaxQuality(item)).toBe(80);
+  });
+
+  it('Alloy must replace the ordinary affix in its group, even with other removable affixes', () => {
+    const { testCtx, item, add } = fixture([mod('ordinary', 'P', 'Alloy')]);
+    add('P0');
+    const match = add('ordinary');
+    add('S0');
+    const action = { kind: 'alloy', modId: 'alloy' } as const;
+    for (const roll of [0, 0.5, 0.99]) {
+      const result = applyCraftAction(item, action, [], testCtx, () => roll);
+      expect(result.ok).toBe(true);
+      expect(result.removedAffixes).toEqual([match]);
+      expect(result.addedAffixes).toMatchObject([{ group: 'Alloy', isCrafted: true }]);
+    }
+    expect(validateCraftAction(item, action, ['OmenofDextralCrystallisation'], testCtx).reasonCode).toBe('alloy_target');
+    match.isFractured = true;
+    expect(validateCraftAction(item, action, [], testCtx).reasonCode).toBe('alloy_target');
+  });
+
+  it('B6 at the crafted cap Alloy must replace a removable crafted modifier on the permitted side', () => {
+    const { testCtx, item, add } = fixture();
+    add('P0');
+    const crafted = add('S0', { isCrafted: true });
+    const action = { kind: 'alloy', modId: 'alloy' } as const;
+    expect(validateCraftAction(item, action, ['OmenofSinistralCrystallisation'], testCtx).reasonCode).toBe('crafted_cap');
+    const result = applyCraftAction(item, action, [], testCtx, () => 0);
+    expect(result.ok).toBe(true);
+    expect(result.removedAffixes[0]?.uid).toBe(crafted.uid);
+    expect(result.addedAffixes[0]).toMatchObject({ pool: 'alloy', isCrafted: true });
+    crafted.isFractured = true;
+    expect(validateCraftAction(item, action, [], testCtx).reasonCode).toBe('crafted_cap');
+  });
+
+  it("B6 Astrid's Creativity allows a second crafted modifier but prevents a third", () => {
+    const { testCtx, item, add } = fixture([mod('another', 'P', 'Another', 1, 'alloy')]);
+    item.runes.push("Astrid's Creativity");
+    add('P0', { isCrafted: true, isFractured: true });
+    add('S0'); add('S1');
+    const first = applyCraftAction(item, { kind: 'alloy', modId: 'alloy' }, [], testCtx, () => 0);
+    expect(first.nextState.prefixes.filter((a) => a.isCrafted)).toHaveLength(2);
+    const action = { kind: 'alloy', modId: 'another' } as const;
+    expect(validateCraftAction(first.nextState, action, ['OmenofDextralCrystallisation'], testCtx).reasonCode).toBe('crafted_cap');
+    const second = applyCraftAction(first.nextState, action, [], testCtx, () => 0.99);
+    expect(second.removedAffixes[0]?.modId).toBe('alloy');
+    expect(second.nextState.prefixes.filter((a) => a.isCrafted)).toHaveLength(2);
+  });
+
   it.each(['OmenofSinistralCrystallisation', 'OmenofDextralCrystallisation'])('F06 Alloy respects crystallisation removal sides (%s)', (omen) => {
     const { testCtx, item, add } = fixture(); add('P0', { isFractured: true }); add('P1'); add('S0');
     const result = applyCraftAction(item, { kind: 'alloy', modId: 'alloy' }, [omen], testCtx, () => 0);
     expect(result.ok).toBe(true); expect(result.removedAffixes[0]?.side).toBe(omen.includes('Sinistral') ? 'P' : 'S');
     expect(result.addedAffixes[0]?.pool).toBe('alloy'); expect(result.remainingOmenIds).toEqual([]);
-    expect(validateCraftAction(result.nextState, { kind: 'alloy', modId: 'alloy' }, [], testCtx).valid).toBe(false);
+    const repeat = applyCraftAction(result.nextState, { kind: 'alloy', modId: 'alloy' }, [], testCtx, () => 0.99);
+    expect(repeat.ok).toBe(true);
+    expect(repeat.removedAffixes).toEqual(result.addedAffixes);
+    expect(repeat.nextState.prefixes.filter((a) => a.isCrafted)).toHaveLength(1);
   });
 
   it('F06 Alloy removes blocker tags before checking eligibility and rejects wrong pools and Magic items', () => {
