@@ -1,6 +1,6 @@
 # AGENTS.md — `WebPoB` Engineering, Privacy, Testing & Release Standard
 
-This document is binding for all AI Agents (Codex, Claude, Antigravity, Orca Workers) operating in the public `WebPoB` repository. Private data extraction, staging QA ops, and internal procedures live in the maintainer runbook outside this repo.
+This document is binding for all AI Agents (Codex, Antigravity, Orca Workers) operating in the public `WebPoB` repository. Private data extraction, staging QA ops, and internal procedures live in the maintainer runbook outside this repo.
 
 ---
 
