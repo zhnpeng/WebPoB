@@ -26,7 +26,10 @@ const state = vi.hoisted(() => ({
 }));
 
 const catalog = vi.hoisted(() => ({ uniques: [] as CompactUniqueEntry[] }));
-vi.mock('../store/useWebPobStore', () => ({ useWebPobStore: () => state }));
+vi.mock('../store/useWebPobStore', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../store/useWebPobStore')>(),
+  useWebPobStore: () => state,
+}));
 vi.mock('@webpob/calc/localItem', () => import('../../../../packages/calc/src/localItem'));
 vi.mock('@webpob/data', async (importOriginal) => ({
   ...await importOriginal<typeof import('@webpob/data')>(),
