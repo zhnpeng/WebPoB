@@ -117,27 +117,6 @@ interface CraftingRoutePlannerModalProps {
   ) => void;
 }
 
-const KEY_EDITABLE_MATERIALS: Array<{ id: string; zh: string; en: string; zhTw: string }> = [
-  { id: 'PerfectExaltedOrb', zh: '完美崇高石', en: 'Perfect Exalted Orb', zhTw: '完美崇高石' },
-  { id: 'GreaterExaltedOrb', zh: '高阶崇高石', en: 'Greater Exalted Orb', zhTw: '高階崇高石' },
-  { id: 'PerfectChaosOrb', zh: '完美混沌石', en: 'Perfect Chaos Orb', zhTw: '完美混沌石' },
-  { id: 'GreaterChaosOrb', zh: '高阶混沌石', en: 'Greater Chaos Orb', zhTw: '高階混沌石' },
-  { id: 'PerfectRegalOrb', zh: '完美富豪石', en: 'Perfect Regal Orb', zhTw: '完美富豪石' },
-  { id: 'OrbofAnnulment', zh: '剥离石', en: 'Orb of Annulment', zhTw: '剝離石' },
-  { id: 'OmenofWhittling', zh: '消减预兆', en: 'Omen of Whittling', zhTw: '削切預兆' },
-  { id: 'OmenofSinistralErasure', zh: '左旋消抹预兆', en: 'Omen of Sinistral Erasure', zhTw: '左旋消抹預兆' },
-  { id: 'OmenofDextralErasure', zh: '右旋消抹预兆', en: 'Omen of Dextral Erasure', zhTw: '右旋消抹預兆' },
-  { id: 'OmenofSinistralExaltation', zh: '左旋崇高预兆', en: 'Omen of Sinistral Exaltation', zhTw: '左旋崇高預兆' },
-  { id: 'OmenofDextralExaltation', zh: '右旋崇高预兆', en: 'Omen of Dextral Exaltation', zhTw: '右旋崇高預兆' },
-  { id: 'OmenofCatalysingExaltation', zh: '催化崇高预兆', en: 'Omen of Catalysing Exaltation', zhTw: '催化崇高預兆' },
-  { id: 'OmenofLight', zh: '光明预兆', en: 'Omen of Light', zhTw: '光明預兆' },
-  { id: 'OmenofSinistralCrystallisation', zh: '左旋结晶预兆', en: 'Sinistral Crystallisation', zhTw: '左旋結晶預兆' },
-  { id: 'OmenofDextralCrystallisation', zh: '右旋结晶预兆', en: 'Dextral Crystallisation', zhTw: '右旋結晶預兆' },
-  { id: 'essence:greater', zh: '高阶精髓（均价）', en: 'Greater Essence (avg)', zhTw: '高階精髓（均價）' },
-  { id: 'essence:perfect', zh: '完美精髓（均价）', en: 'Perfect Essence (avg)', zhTw: '完美精髓（均價）' },
-  { id: 'VoidFlux', zh: '虚空溶剂', en: 'Void Flux', zhTw: '虛空溶劑' },
-];
-
 export function CraftingRoutePlannerModal({
   open,
   onClose,
@@ -246,7 +225,7 @@ export function CraftingRoutePlannerModal({
   }, [report, selectedStrategyId]);
 
   const selectedBaseClass = ctx.bases[baseName]?.itemClass ?? ctx.bases[baseName]?.itemType ?? '';
-  const editableMaterials = getRoutePlannerEditableMaterials(selectedBaseClass, ctx, KEY_EDITABLE_MATERIALS);
+  const editableMaterials = getRoutePlannerEditableMaterials(selectedBaseClass, ctx, locale);
 
   if (!open) return null;
 
@@ -496,9 +475,9 @@ export function CraftingRoutePlannerModal({
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
-                <label className="space-y-0.5">
-                  <span className="text-[10px] text-amber-300 block truncate">
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2">
+                <label className="min-w-0 flex flex-col justify-between gap-1">
+                  <span className="text-[10px] text-amber-300 whitespace-normal break-words leading-tight">
                     {uiText(locale, '1 神圣石 = ? Ex', '1 Divine = ? Ex', '1 神聖石 = ? Ex')}
                   </span>
                   <input
@@ -514,8 +493,8 @@ export function CraftingRoutePlannerModal({
                     className="pob-input w-full rounded px-2 py-1 text-xs font-mono"
                   />
                 </label>
-                <label className="space-y-0.5">
-                  <span className="text-[10px] text-zinc-300 block truncate">
+                <label className="min-w-0 flex flex-col justify-between gap-1">
+                  <span className="text-[10px] text-zinc-300 whitespace-normal break-words leading-tight">
                     {uiText(locale, '白装底材单价 (Ex)', 'White Base (Ex)', '白裝基底單價 (Ex)')}
                   </span>
                   <input
@@ -532,8 +511,8 @@ export function CraftingRoutePlannerModal({
                     className="pob-input w-full rounded px-2 py-1 text-xs font-mono"
                   />
                 </label>
-                <label className="space-y-0.5">
-                  <span className="text-[10px] text-emerald-300 block truncate">
+                <label className="min-w-0 flex flex-col justify-between gap-1">
+                  <span className="text-[10px] text-emerald-300 whitespace-normal break-words leading-tight">
                     {uiText(locale, '单破溃底材价 (Ex)', 'Fractured Base (Ex)', '單分裂基底價 (Ex)')}
                   </span>
                   <input
@@ -550,10 +529,10 @@ export function CraftingRoutePlannerModal({
                   />
                 </label>
                 {editableMaterials.map((item) => (
-                  <label key={item.id} className="min-w-0 space-y-0.5">
+                  <label key={item.id} className="min-w-0 flex flex-col justify-between gap-1">
                     <span className="text-[10px] text-zinc-400 flex items-center gap-1 min-w-0">
                       <CraftMaterialIcon materialId={item.id} size={16} />
-                      <span className="truncate">{formatCraftText(locale === 'en' ? item.en : locale === 'zh-TW' ? item.zhTw : item.zh, locale)}</span>
+                      <span className="min-w-0 whitespace-normal break-words leading-tight">{item.label}</span>
                     </span>
                     <input
                       type="number"

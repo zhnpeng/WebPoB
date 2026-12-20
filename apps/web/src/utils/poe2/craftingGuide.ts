@@ -10,7 +10,7 @@ import type {
   CompactItemModEntry,
   CraftOmenDef,
 } from '@webpob/data';
-import { evaluateModSpawnTag, lookupBaseNameZh, lookupBaseNameZhTw, modBelongsToPool } from '@webpob/data';
+import { evaluateModSpawnTag, getCraftMetaForGame, lookupBaseNameZh, lookupBaseNameZhTw, modBelongsToPool } from '@webpob/data';
 import {
   getEligibleMarkTargets,
   listAvailableGoalGroups,
@@ -178,7 +178,14 @@ export function getCatalystMaxCap(state: CraftingItemState): number {
   return 20 + 20 * (implicits + explicits);
 }
 
-export function getCatalystDescription(cat: CraftCatalystDef, locale: Locale, cap = 20): string {
+function omenNames(locale: Locale, omens = getCraftMetaForGame('poe2')?.omens) {
+  return (id: string) => {
+    const entry = omens?.find(omen => omen.id === id);
+    return entry ? uiText(locale, entry.zh, entry.en, entry.zhTw) : uiText(locale, '预兆', 'Omen', '預兆');
+  };
+}
+
+export function getCatalystDescription(cat: CraftCatalystDef, locale: Locale, cap = 20, omens?: CraftOmenDef[]): string {
   const tagName = formatCatalystQualityLabel(cat.qualityTag, locale);
   if (cat.targetCategory === 'jewel') return uiText(
     locale,
@@ -186,11 +193,12 @@ export function getCatalystDescription(cat: CraftCatalystDef, locale: Locale, ca
     `Adds ${tagName} Quality to Jewels up to ${cap}%. ${getCraftingSystemGuide('refined_catalysts', locale).hint}`,
     `為珠寶添加「${tagName}」，上限 ${cap}%。${getCraftingSystemGuide('refined_catalysts', locale).hint}`,
   );
+  const catalystOmen = omenNames(locale, omens)('OmenofCatalysingExaltation');
   return uiText(
     locale,
-    `为戒指或项链添加「${tagName}」，上限 ${cap}%。催化崇高预兆会消耗该品质，每 1% 品质提高 10% 匹配词缀权重。`,
-    `Adds ${tagName} Quality to a Ring or Amulet up to ${cap}%. Omen of Catalysing Exaltation consumes this Quality for +10% matching modifier weight per 1% Quality.`,
-    `為戒指或項鍊添加「${tagName}」，上限 ${cap}%。催化崇高預兆會消耗該品質，每 1% 品質提高 10% 匹配詞綴權重。`,
+    `为戒指或项链添加「${tagName}」，上限 ${cap}%。${catalystOmen}会消耗该品质，每 1% 品质提高 10% 匹配词缀权重。`,
+    `Adds ${tagName} Quality to a Ring or Amulet up to ${cap}%. ${catalystOmen} consumes this Quality for +10% matching modifier weight per 1% Quality.`,
+    `為戒指或項鍊添加「${tagName}」，上限 ${cap}%。${catalystOmen}會消耗該品質，每 1% 品質提高 10% 匹配詞綴權重。`,
   );
 }
 
@@ -251,6 +259,7 @@ export function formatOmenOperationTrigger(operation: CraftOmenDef['operation'],
 export function getOmenTriggerAndBrief(
   omen: CraftOmenDef,
   locale: Locale,
+  omens?: CraftOmenDef[],
 ): { triggerLabel: string; briefEffect: string; proTip?: string } {
   const triggerLabel = formatOmenOperationTrigger(omen.operation, locale);
   const systemId = NEW_OMEN_GUIDES[omen.id];
@@ -268,6 +277,7 @@ export function getOmenTriggerAndBrief(
     };
   }
 
+  const omenName = omenNames(locale, omens);
   switch (omen.id) {
     case 'OmenofSinistralExaltation':
       return {
@@ -275,9 +285,9 @@ export function getOmenTriggerAndBrief(
         briefEffect: uiText(locale, '仅加【前缀】', 'Add Prefix only', '僅加【前綴】'),
         proTip: uiText(
           locale,
-          '口诀：左旋 = 前缀；可与【强效崇高预兆】【催化崇高预兆】同时激活叠加。',
-          'Mnemonic: Sinistral = Prefix. Stacks orthogonally with Greater & Catalysing Exaltation.',
-          '口訣：左旋 = 前綴；可與【強效崇高預兆】【催化崇高預兆】同時啟用疊加。',
+          `口诀：左旋 = 前缀；可与【${omenName('OmenofGreaterExaltation')}】【${omenName('OmenofCatalysingExaltation')}】同时激活叠加。`,
+          `Mnemonic: Sinistral = Prefix. Stacks orthogonally with ${omenName('OmenofGreaterExaltation')} and ${omenName('OmenofCatalysingExaltation')}.`,
+          `口訣：左旋 = 前綴；可與【${omenName('OmenofGreaterExaltation')}】【${omenName('OmenofCatalysingExaltation')}】同時啟用疊加。`,
         ),
       };
     case 'OmenofDextralExaltation':
@@ -286,9 +296,9 @@ export function getOmenTriggerAndBrief(
         briefEffect: uiText(locale, '仅加【后缀】', 'Add Suffix only', '僅加【後綴】'),
         proTip: uiText(
           locale,
-          '口诀：右旋 = 后缀；可与【强效崇高预兆】【催化崇高预兆】同时激活叠加。',
-          'Mnemonic: Dextral = Suffix. Stacks orthogonally with Greater & Catalysing Exaltation.',
-          '口訣：右旋 = 後綴；可與【強效崇高預兆】【催化崇高預兆】同時啟用疊加。',
+          `口诀：右旋 = 后缀；可与【${omenName('OmenofGreaterExaltation')}】【${omenName('OmenofCatalysingExaltation')}】同时激活叠加。`,
+          `Mnemonic: Dextral = Suffix. Stacks orthogonally with ${omenName('OmenofGreaterExaltation')} and ${omenName('OmenofCatalysingExaltation')}.`,
+          `口訣：右旋 = 後綴；可與【${omenName('OmenofGreaterExaltation')}】【${omenName('OmenofCatalysingExaltation')}】同時啟用疊加。`,
         ),
       };
     case 'OmenofGreaterExaltation':
@@ -297,9 +307,9 @@ export function getOmenTriggerAndBrief(
         briefEffect: uiText(locale, '一次连加 2 条', 'Add 2 mods', '一次連加 2 條'),
         proTip: uiText(
           locale,
-          '一颗完美崇高石同时掷出 2 条 Lv≥50 高阶词缀，配合左/右旋崇高可一次填满单侧 2 空位。',
-          'Lets 1 Perfect Exalted Orb roll 2 Lv≥50 mods at once; pair with Sinistral/Dextral to fill 2 prefix/suffix slots.',
-          '一顆完美崇高石同時擲出 2 條 Lv≥50 高階詞綴，配合左/右旋崇高可一次填滿單側 2 空位。',
+          `一颗完美崇高石同时掷出 2 条 Lv≥50 高阶词缀，配合${omenName('OmenofSinistralExaltation')}／${omenName('OmenofDextralExaltation')}可一次填满单侧 2 空位。`,
+          `Lets 1 Perfect Exalted Orb roll 2 Lv≥50 mods at once; pair with ${omenName('OmenofSinistralExaltation')} or ${omenName('OmenofDextralExaltation')} to fill 2 prefix/suffix slots.`,
+          `一顆完美崇高石同時擲出 2 條 Lv≥50 高階詞綴，配合${omenName('OmenofSinistralExaltation')}／${omenName('OmenofDextralExaltation')}可一次填滿單側 2 空位。`,
         ),
       };
     case 'OmenofCatalysingExaltation':
@@ -319,9 +329,9 @@ export function getOmenTriggerAndBrief(
         briefEffect: uiText(locale, '必拆最低级词缀', 'Snipe lowest Lv', '必拆最低級詞綴'),
         proTip: uiText(
           locale,
-          '终局修装核心：不拆高阶 T1 词缀，精准狙击需求等级（Lv.）最低的废词；可与【左旋/右旋消抹预兆】叠加只拆前/后缀最低级！',
-          'Endgame staple: protects high-level T1 mods and deterministically removes the lowest-level mod. Stacks with Sinistral/Dextral Erasure!',
-          '終局修裝核心：不拆高階 T1 詞綴，精準狙擊需求等級（Lv.）最低的廢詞；可與【左旋/右旋消抹預兆】疊加只拆前/後綴最低級！',
+          `终局修装核心：不拆高阶 T1 词缀，精准狙击需求等级（Lv.）最低的废词；可与【${omenName('OmenofSinistralErasure')}／${omenName('OmenofDextralErasure')}】叠加只拆前/后缀最低级！`,
+          `Endgame staple: protects high-level T1 mods and deterministically removes the lowest-level mod. Stacks with ${omenName('OmenofSinistralErasure')} or ${omenName('OmenofDextralErasure')}!`,
+          `終局修裝核心：不拆高階 T1 詞綴，精準狙擊需求等級（Lv.）最低的廢詞；可與【${omenName('OmenofSinistralErasure')}／${omenName('OmenofDextralErasure')}】疊加只拆前/後綴最低級！`,
         ),
       };
     case 'OmenofSinistralErasure':
@@ -330,9 +340,9 @@ export function getOmenTriggerAndBrief(
         briefEffect: uiText(locale, '仅拆【前缀】', 'Remove Prefix', '僅拆【前綴】'),
         proTip: uiText(
           locale,
-          '锁死完美后缀不动，用高阶/完美混沌石洗前缀；可与【消减预兆】同时激活。',
-          'Protects finished Suffixes while Chaos rolling; stacks with Omen of Whittling.',
-          '鎖死完美後綴不動，用高階/完美混沌石洗前綴；可與【削切預兆】同時啟用。',
+          `锁死完美后缀不动，用高阶/完美混沌石洗前缀；可与【${omenName('OmenofWhittling')}】同时激活。`,
+          `Protects finished Suffixes while Chaos rolling; stacks with ${omenName('OmenofWhittling')}.`,
+          `鎖死完美後綴不動，用高階/完美混沌石洗前綴；可與【${omenName('OmenofWhittling')}】同時啟用。`,
         ),
       };
     case 'OmenofDextralErasure':
@@ -341,9 +351,9 @@ export function getOmenTriggerAndBrief(
         briefEffect: uiText(locale, '仅拆【后缀】', 'Remove Suffix', '僅拆【後綴】'),
         proTip: uiText(
           locale,
-          '锁死完美前缀不动，用高阶/完美混沌石洗后缀；可与【消减预兆】同时激活。',
-          'Protects finished Prefixes while Chaos rolling; stacks with Omen of Whittling.',
-          '鎖死完美前綴不動，用高階/完美混沌石洗後綴；可與【削切預兆】同時啟用。',
+          `锁死完美前缀不动，用高阶/完美混沌石洗后缀；可与【${omenName('OmenofWhittling')}】同时激活。`,
+          `Protects finished Prefixes while Chaos rolling; stacks with ${omenName('OmenofWhittling')}.`,
+          `鎖死完美前綴不動，用高階/完美混沌石洗後綴；可與【${omenName('OmenofWhittling')}】同時啟用。`,
         ),
       };
     case 'OmenofSinistralAnnulment':
@@ -352,9 +362,9 @@ export function getOmenTriggerAndBrief(
         briefEffect: uiText(locale, '仅拆【前缀】', 'Annul Prefix', '僅拆【前綴】'),
         proTip: uiText(
           locale,
-          '使用剥离石时 100% 保护所有后缀不被误删；可与【光明预兆】叠加。',
-          '100% protects all Suffixes when using an Orb of Annulment; stacks with Omen of Light.',
-          '使用剝離石時 100% 保護所有後綴不被誤刪；可與【光明預兆】疊加。',
+          `使用剥离石时 100% 保护所有后缀不被误删；可与【${omenName('OmenofLight')}】叠加。`,
+          `100% protects all Suffixes when using an Orb of Annulment; stacks with ${omenName('OmenofLight')}.`,
+          `使用剝離石時 100% 保護所有後綴不被誤刪；可與【${omenName('OmenofLight')}】疊加。`,
         ),
       };
     case 'OmenofDextralAnnulment':
@@ -363,9 +373,9 @@ export function getOmenTriggerAndBrief(
         briefEffect: uiText(locale, '仅拆【后缀】', 'Annul Suffix', '僅拆【後綴】'),
         proTip: uiText(
           locale,
-          '使用剥离石时 100% 保护所有前缀不被误删；可与【光明预兆】叠加。',
-          '100% protects all Prefixes when using an Orb of Annulment; stacks with Omen of Light.',
-          '使用剝離石時 100% 保護所有前綴不被誤刪；可與【光明預兆】疊加。',
+          `使用剥离石时 100% 保护所有前缀不被误删；可与【${omenName('OmenofLight')}】叠加。`,
+          `100% protects all Prefixes when using an Orb of Annulment; stacks with ${omenName('OmenofLight')}.`,
+          `使用剝離石時 100% 保護所有前綴不被誤刪；可與【${omenName('OmenofLight')}】疊加。`,
         ),
       };
     case 'OmenofLight':
@@ -374,9 +384,9 @@ export function getOmenTriggerAndBrief(
         briefEffect: uiText(locale, '仅拆渎灵词缀', 'Annul Abyss mod', '僅拆褻瀆詞綴'),
         proTip: uiText(
           locale,
-          '灵魂之井三选一没揭露到心仪深渊词缀时，开【光明预兆】+【剥离石】可零风险无损擦除渎灵词缀重做！',
-          'Missed your Well of Souls reveal? Omen of Light + Annulment safely wipes ONLY the Desecrated mod so you can retry!',
-          '靈魂之井三選一沒揭露到心儀深淵詞綴時，開【光明預兆】+【剝離石】可零風險無損擦除褻瀆詞綴重做！',
+          `灵魂之井三选一没揭露到心仪深渊词缀时，开【${omenName('OmenofLight')}】+【剥离石】可零风险无损擦除渎灵词缀重做！`,
+          `Missed your Well of Souls reveal? ${omenName('OmenofLight')} + Annulment safely wipes ONLY the Desecrated mod so you can retry!`,
+          `靈魂之井三選一沒揭露到心儀深淵詞綴時，開【${omenName('OmenofLight')}】+【剝離石】可零風險無損擦除褻瀆詞綴重做！`,
         ),
       };
     case 'OmenofSinistralCrystallisation':
@@ -531,7 +541,7 @@ function formatAffixPreviewLine(aff: CraftedAffixInstance, locale: Locale): stri
   return `[${sideLabel}·Lv.${aff.level}] ${formatCraftText(lines[0] ?? uiText(locale, '词缀译文待补充', 'Modifier description unavailable', '詞綴譯文待補充'), locale)}`;
 }
 
-function getCurrencyProTip(cur: CraftCurrencyDef, locale: Locale): string | undefined {
+function getCurrencyProTip(cur: CraftCurrencyDef, locale: Locale, omenName: (id: string) => string): string | undefined {
   if (cur.operation === 'vaal') {
     const guide = getCraftingSystemGuide('vaal', locale);
     return `${guide.description} ${guide.hint}`;
@@ -555,25 +565,25 @@ function getCurrencyProTip(cur: CraftCurrencyDef, locale: Locale): string | unde
   if (cur.operation === 'chaos') {
     return uiText(
       locale,
-      '可联动预兆：【消减预兆】（必拆最低级）+【左旋/右旋消抹预兆】（仅拆前/后缀）。',
-      'Pairs with Omens: Omen of Whittling (lowest Lv) + Sinistral/Dextral Erasure (Prefix/Suffix only).',
-      '可連動預兆：【削切預兆】（必拆最低級）+【左旋/右旋消抹預兆】（僅拆前/後綴）。',
+      `可联动预兆：【${omenName('OmenofWhittling')}】（必拆最低级）+【${omenName('OmenofSinistralErasure')}／${omenName('OmenofDextralErasure')}】（仅拆前/后缀）。`,
+      `Pairs with Omens: ${omenName('OmenofWhittling')} (lowest Lv) + ${omenName('OmenofSinistralErasure')} or ${omenName('OmenofDextralErasure')} (Prefix/Suffix only).`,
+      `可連動預兆：【${omenName('OmenofWhittling')}】（必拆最低級）+【${omenName('OmenofSinistralErasure')}／${omenName('OmenofDextralErasure')}】（僅拆前/後綴）。`,
     );
   }
   if (cur.operation === 'exalt') {
     return uiText(
       locale,
-      '可联动预兆：【左/右旋崇高】（定向前/后缀）+【强效崇高】（连加 2 条）+【催化崇高】（饰品标签加权）。',
-      'Pairs with Omens: Sinistral/Dextral (side) + Greater (+2 mods) + Catalysing Exaltation (tag weight).',
-      '可連動預兆：【左/右旋崇高】（定向前/後綴）+【強效崇高】（連加 2 條）+【催化崇高】（飾品標籤加權）。',
+      `可联动预兆：【${omenName('OmenofSinistralExaltation')}／${omenName('OmenofDextralExaltation')}】（定向前/后缀）+【${omenName('OmenofGreaterExaltation')}】（连加 2 条）+【${omenName('OmenofCatalysingExaltation')}】（饰品标签加权）。`,
+      `Pairs with Omens: ${omenName('OmenofSinistralExaltation')} or ${omenName('OmenofDextralExaltation')} (side) + ${omenName('OmenofGreaterExaltation')} (+2 mods) + ${omenName('OmenofCatalysingExaltation')} (tag weight).`,
+      `可連動預兆：【${omenName('OmenofSinistralExaltation')}／${omenName('OmenofDextralExaltation')}】（定向前/後綴）+【${omenName('OmenofGreaterExaltation')}】（連加 2 條）+【${omenName('OmenofCatalysingExaltation')}】（飾品標籤加權）。`,
     );
   }
   if (cur.operation === 'annul') {
     return uiText(
       locale,
-      '可联动预兆：【左/右旋剥离预兆】（仅拆前/后缀）+【光明预兆】（仅无损擦除深渊渎灵词缀）。',
-      'Pairs with Omens: Sinistral/Dextral Annulment (side) + Omen of Light (Desecrated mod only).',
-      '可連動預兆：【左/右旋剝離預兆】（僅拆前/後綴）+【光明預兆】（僅無損擦除深淵褻瀆詞綴）。',
+      `可联动预兆：【${omenName('OmenofSinistralAnnulment')}／${omenName('OmenofDextralAnnulment')}】（仅拆前/后缀）+【${omenName('OmenofLight')}】（仅无损擦除深渊渎灵词缀）。`,
+      `Pairs with Omens: ${omenName('OmenofSinistralAnnulment')} or ${omenName('OmenofDextralAnnulment')} (side) + ${omenName('OmenofLight')} (Desecrated mod only).`,
+      `可連動預兆：【${omenName('OmenofSinistralAnnulment')}／${omenName('OmenofDextralAnnulment')}】（僅拆前/後綴）+【${omenName('OmenofLight')}】（僅無損擦除深淵褻瀆詞綴）。`,
     );
   }
   return undefined;
@@ -586,11 +596,7 @@ export function buildMaterialInspectorDetail(
   ctx: CraftDataContext,
   locale: Locale,
 ): MaterialInspectorDetail | null {
-  const omenNameById = (id: string): string => {
-    const o = ctx.meta.omens.find((x) => x.id === id);
-    if (!o) return id;
-    return formatCraftText(locale === 'en' ? o.en : locale === 'zh-TW' ? o.zhTw : o.zh, locale);
-  };
+  const omenName = omenNames(locale, ctx.meta.omens);
 
   if (ref.kind === 'mark') {
     const mark = (ctx.meta.marks ?? []).find((m) => m.id === ref.id);
@@ -618,7 +624,7 @@ export function buildMaterialInspectorDetail(
     const name = formatCraftText(locale === 'en' ? cur.en : locale === 'zh-TW' ? cur.zhTw : cur.zh, locale);
     const description = formatCraftText(locale === 'en' ? cur.descEn : locale === 'zh-TW' ? cur.descZhTw : cur.descZh, locale);
     const reason = formatCraftText((locale === 'en' ? check.reasonEn : locale === 'zh-TW' ? check.reasonZhTw : check.reasonZh) ?? '', locale);
-    const consumedNames = check.consumedOmenIds.map(omenNameById);
+    const consumedNames = check.consumedOmenIds.map(omenName);
     const whittlingActive =
       cur.operation === 'chaos' && activeOmenIds.includes('OmenofWhittling');
     const whittlingTargets = whittlingActive
@@ -634,7 +640,7 @@ export function buildMaterialInspectorDetail(
           ? `${getCurrencyBriefTag(cur, locale)} · Lv≥${cur.minLevel}`
           : getCurrencyBriefTag(cur, locale),
       description,
-      proTip: getCurrencyProTip(cur, locale),
+      proTip: getCurrencyProTip(cur, locale, omenName),
       ...(consumedNames.length > 0
         ? {
             synergyText: uiText(
@@ -657,7 +663,7 @@ export function buildMaterialInspectorDetail(
     const isActive = activeOmenIds.includes(omen.id);
     const name = formatCraftText(locale === 'en' ? omen.en : locale === 'zh-TW' ? omen.zhTw : omen.zh, locale);
     const description = formatCraftText(locale === 'en' ? omen.descEn : locale === 'zh-TW' ? omen.descZhTw : omen.descZh, locale);
-    const { triggerLabel, briefEffect, proTip } = getOmenTriggerAndBrief(omen, locale);
+    const { triggerLabel, briefEffect, proTip } = getOmenTriggerAndBrief(omen, locale, ctx.meta.omens);
     const whittlingTargets =
       omen.id === 'OmenofWhittling'
         ? findWhittlingTargetAffixes(state, activeOmenIds, ctx).map((a) => formatAffixPreviewLine(a, locale))
@@ -723,7 +729,7 @@ export function buildMaterialInspectorDetail(
           `Upgrades a Magic item to a Rare item, preserving existing Magic mods and guaranteeing ${modEffectEn || 'its Essence modifier'}.`,
           `將魔法（藍裝）物品升級為稀有（黃裝）物品，保留原有藍裝詞綴並必定新增${modEffectZh}。`,
         );
-    const consumedNames = check.consumedOmenIds.map(omenNameById);
+    const consumedNames = check.consumedOmenIds.map(omenName);
 
     return {
       ref,
@@ -734,9 +740,9 @@ export function buildMaterialInspectorDetail(
       proTip: isReplace
         ? uiText(
             locale,
-            '可配合【左旋结晶预兆】或【右旋结晶预兆】定向献祭前/后缀，100% 保护另一侧词缀！',
-            'Pair with Omen of Sinistral / Dextral Crystallisation to choose whether a Prefix or Suffix is removed!',
-            '可配合【左旋結晶預兆】或【右旋結晶預兆】定向獻祭前/後綴，100% 保護另一側詞綴！',
+            `可配合【${omenName('OmenofSinistralCrystallisation')}】或【${omenName('OmenofDextralCrystallisation')}】定向献祭前/后缀，100% 保护另一侧词缀！`,
+            `Pair with ${omenName('OmenofSinistralCrystallisation')} or ${omenName('OmenofDextralCrystallisation')} to choose whether a Prefix or Suffix is removed!`,
+            `可配合【${omenName('OmenofSinistralCrystallisation')}】或【${omenName('OmenofDextralCrystallisation')}】定向獻祭前/後綴，100% 保護另一側詞綴！`,
           )
         : uiText(
             locale,
@@ -766,7 +772,7 @@ export function buildMaterialInspectorDetail(
     const name = formatCraftText(locale === 'en' ? bone.en : locale === 'zh-TW' ? bone.zhTw : bone.zh, locale);
     const description = formatCraftText(locale === 'en' ? bone.descEn : locale === 'zh-TW' ? bone.descZhTw : bone.descZh, locale);
     const reason = formatCraftText((locale === 'en' ? check.reasonEn : locale === 'zh-TW' ? check.reasonZhTw : check.reasonZh) ?? '', locale);
-    const consumedNames = check.consumedOmenIds.map(omenNameById);
+    const consumedNames = check.consumedOmenIds.map(omenName);
 
     return {
       ref,
@@ -805,7 +811,7 @@ export function buildMaterialInspectorDetail(
       name,
       categoryLabel: uiText(locale, cat.targetCategory === 'jewel' ? '精炼催化剂' : '饰品催化剂', cat.targetCategory === 'jewel' ? 'Refined Catalyst' : 'Jewellery Catalyst', cat.targetCategory === 'jewel' ? '精煉催化劑' : '飾品催化劑'),
       triggerOrTierBadge: `${formatCatalystQualityLabel(cat.qualityTag, locale)} (${state.catalystId === cat.id ? state.catalystQuality : 0}/${cap}%)`,
-      description: getCatalystDescription(cat, locale, cap),
+      description: getCatalystDescription(cat, locale, cap, ctx.meta.omens),
       ...(!check.valid && reason ? { disabledReason: reason } : {}),
       isValidAction: check.valid,
     };
@@ -868,12 +874,12 @@ export function buildActiveOmensSummary(
   return { items, whittlingTargets };
 }
 
-/** Clean data-supplied text as well as UI copy; never display PoE link markup or legacy CN terms. */
+/** Clean localized copy. Convert CN fallbacks only where the source locale is known. */
 export function formatCraftText(text: string, locale: Locale): string {
   const clean = stripPoe2Markup(text);
   return locale === 'zh-CN'
     ? clean.replace(/分裂石|分裂宝珠|破溃石|破裂石/g, '破溃宝珠').replace(/亵渎/g, '渎灵').replace(/分裂/g, '破溃').replace(/之兆/g, '预兆')
-    : locale === 'zh-TW' ? toTraditionalZh(clean) : clean;
+    : clean;
 }
 
 export function formatMarkKindLabel(kind: CraftMarkDef['kind'], locale: Locale): string {
@@ -912,31 +918,33 @@ export function getApplicableCatalysts(itemClass: string, catalysts: readonly Cr
 
 export { getEligibleMarkTargets };
 
-export function getRoutePlannerEditableMaterials(
-  baseClass: string,
-  ctx: CraftDataContext,
-  keyMaterials: ReadonlyArray<{ id: string; zh: string; en: string; zhTw: string }>,
-) {
+const AVERAGE_PRICES = [
+  { id: 'essence:greater', zh: '高阶精髓（均价）', en: 'Greater Essence (avg)', zhTw: '高階精髓（均價）' },
+  { id: 'essence:perfect', zh: '完美精髓（均价）', en: 'Perfect Essence (avg)', zhTw: '完美精髓（均價）' },
+  { id: 'alloy:default', zh: '维里西姆合金（均价）', en: 'Verisium Alloy (avg)', zhTw: '維里西姆合金（均價）' },
+];
+
+const EDITABLE_CURRENCIES = [
+  'PerfectExaltedOrb', 'GreaterExaltedOrb', 'PerfectChaosOrb', 'GreaterChaosOrb', 'PerfectRegalOrb', 'OrbofAnnulment',
+];
+
+export function getRoutePlannerEditableMaterials(baseClass: string, ctx: CraftDataContext, locale: Locale) {
+  const { currencies, omens, marks, bones, fluxes, catalysts } = ctx.meta;
   const materials = [
-    ...keyMaterials,
-    { id: 'alloy:default', zh: '维里西姆合金（均价）', en: 'Verisium Alloy (avg)', zhTw: '維里西姆合金（均價）' },
-    ...(ctx.meta.marks ?? []),
-    ...ctx.meta.omens,
-    ...ctx.meta.bones,
-    ...ctx.meta.fluxes,
-    ...getApplicableCatalysts(baseClass, ctx.meta.catalysts),
+    ...EDITABLE_CURRENCIES.flatMap(id => currencies.filter(cur => cur.id === id)),
+    ...omens,
+    ...AVERAGE_PRICES,
+    ...(marks ?? []),
+    ...bones,
+    ...fluxes,
+    ...getApplicableCatalysts(baseClass, catalysts),
   ];
-  const seen = new Set<string>();
-  return materials.filter(({ id }) => {
-    if (seen.has(id)) return false;
-    seen.add(id);
-    return true;
-  });
+  return materials.map(({ id, zh, en, zhTw }) => ({ id, label: uiText(locale, zh, en, zhTw) }));
 }
 
 /** One catalog lookup for workbench consumption, route steps, and the shopping list. */
 export function getCraftMaterialLabel(id: string, ctx: CraftDataContext, locale: Locale): string {
-  const material = [...ctx.meta.currencies, ...ctx.meta.omens, ...ctx.meta.bones, ...ctx.meta.catalysts, ...ctx.meta.fluxes, ...(ctx.meta.marks ?? [])].find((m) => m.id === id);
+  const material = [...AVERAGE_PRICES, ...ctx.meta.currencies, ...ctx.meta.omens, ...ctx.meta.bones, ...ctx.meta.catalysts, ...ctx.meta.fluxes, ...(ctx.meta.marks ?? [])].find((m) => m.id === id);
   if (material) return formatCraftText(locale === 'en' ? material.en : locale === 'zh-TW' ? material.zhTw : material.zh, locale);
   const essence = ctx.essenceById.get(id);
   if (essence) {
@@ -959,7 +967,7 @@ export function getCraftMaterialLabel(id: string, ctx: CraftDataContext, locale:
 }
 
 export function getCraftModLines(mod: CompactItemModEntry, locale: Locale): string[] {
-  const lines = locale === 'en' ? mod.s : locale === 'zh-TW' ? mod.stw ?? mod.sz : mod.sz;
+  const lines = locale === 'en' ? mod.s : locale === 'zh-TW' ? mod.stw ?? mod.sz?.map(line => toTraditionalZh(line)) : mod.sz;
   return (lines?.length ? lines : [uiText(locale, '词缀译文待补充', 'Modifier description unavailable', '詞綴譯文待補充')]).map((line) => formatCraftText(line, locale));
 }
 

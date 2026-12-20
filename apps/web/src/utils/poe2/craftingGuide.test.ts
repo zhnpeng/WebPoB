@@ -305,27 +305,52 @@ describe('PoE 2 1.0 Crafting Guide & Live Effect Inspector', () => {
 
   it.each(['Ring', 'Jewel', 'Wand'])('lists unique trilingual prices for all route materials applicable to %s', (baseClass) => {
     const { marks, omens, bones, fluxes, catalysts } = ctx.meta;
-    const key = { ...omens[0]!, en: 'Preferred omen label' };
-    const materials = getRoutePlannerEditableMaterials(baseClass, ctx, [key, key]);
-    expect(materials[0]).toEqual(key);
-    expect(materials[1]).toEqual({
-      id: 'alloy:default', zh: '维里西姆合金（均价）', en: 'Verisium Alloy (avg)', zhTw: '維里西姆合金（均價）',
-    });
+    const materials = getRoutePlannerEditableMaterials(baseClass, ctx, 'en');
     const ids = materials.map((m) => m.id);
     expect(new Set(ids).size).toBe(ids.length);
     const expected = [...(marks ?? []), ...omens, ...bones, ...fluxes, ...getApplicableCatalysts(baseClass, catalysts)];
-    expect(new Set(ids)).toEqual(new Set(['alloy:default', ...expected.map((m) => m.id)]));
+    expect(new Set(ids)).toEqual(new Set([
+      'PerfectExaltedOrb', 'GreaterExaltedOrb', 'PerfectChaosOrb', 'GreaterChaosOrb', 'PerfectRegalOrb', 'OrbofAnnulment',
+      'essence:greater', 'essence:perfect', 'alloy:default', ...expected.map((m) => m.id),
+    ]));
     expect(ids).toEqual(expect.arrayContaining([
       'OmenofSinistralAnnulment', 'OmenofDextralAnnulment', 'OmenoftheLiege', 'OmenoftheSovereign',
       'OmenoftheBlackblooded', 'OmenofHomogenisingCoronation', 'OmenofHomogenisingExaltation',
     ]));
-    for (const { en, zh, zhTw } of materials) {
-      expect(en).toMatch(/[a-z]/i);
-      expect(zh).toMatch(/[\u3400-\u9fff]/);
-      expect(zhTw).toMatch(/[\u3400-\u9fff]/);
-      expect([en, zh, zhTw].join(' ')).not.toMatch(/\[[^\]]+\|[^\]]+\]/);
+    for (const locale of locales) {
+      for (const { label } of getRoutePlannerEditableMaterials(baseClass, ctx, locale)) {
+        expect(label).toMatch(locale === 'en' ? /[a-z]/i : /[\u3400-\u9fff]/);
+        expect(label).not.toMatch(/\[[^\]]+\|[^\]]+\]/);
+      }
     }
-    expect(getRoutePlannerEditableMaterials(baseClass, ctx, materials)).toEqual(materials);
+  });
+
+  it.each(locales)('uses exact catalog names for every priced Omen and Mark in %s', locale => {
+    const field = locale === 'en' ? 'en' : locale === 'zh-TW' ? 'zhTw' : 'zh';
+    const prices = new Map(getRoutePlannerEditableMaterials('Ring', ctx, locale).map(row => [row.id, row.label]));
+    const alloy = { en: 'Verisium Alloy (avg)', zh: '维里西姆合金（均价）', zhTw: '維里西姆合金（均價）' };
+    expect(prices.get('alloy:default')).toBe(alloy[field]);
+    expect(getCraftMaterialLabel('alloy:default', ctx, locale)).toBe(alloy[field]);
+    const { omens, marks = [] } = ctx.meta;
+    expect(omens).toHaveLength(29);
+    expect(marks).toHaveLength(18);
+    for (const entry of [...omens, ...marks]) {
+      expect(prices.get(entry.id), entry.id).toBe(entry[field]);
+      expect(getCraftMaterialLabel(entry.id, ctx, locale), entry.id).toBe(entry[field]);
+    }
+    const catalyst = ctx.meta.catalysts.find(cat => cat.targetCategory !== 'jewel')!;
+    const description = getCatalystDescription(catalyst, locale);
+    expect(description).toContain(omens.find(o => o.id === 'OmenofCatalysingExaltation')![field]);
+    const tips = omens.map(omen => getOmenTriggerAndBrief(omen, locale).proTip);
+    const currencyTips = ctx.meta.currencies.map(({ id }) =>
+      buildMaterialInspectorDetail({ kind: 'currency', id }, makeRare(), [], ctx, locale)?.proTip);
+    const guide = [description, ...tips, ...currencyTips].join(' ');
+    for (const id of ['OmenofWhittling', 'OmenofLight', 'OmenofSinistralErasure', 'OmenofDextralErasure',
+      'OmenofSinistralExaltation', 'OmenofDextralExaltation', 'OmenofGreaterExaltation']) {
+      expect(guide, id).toContain(prices.get(id)!);
+    }
+    if (locale === 'zh-CN') expect(guide).not.toContain('之兆');
+    if (locale === 'zh-TW') expect([...prices.values(), guide].join(' ')).not.toMatch(/維裏西姆|削切預兆|催化崇高預兆|光明預兆/);
   });
 
   it('filters Refined Catalysts for Jewels and defaults legacy catalysts to jewellery only', () => {
@@ -453,7 +478,9 @@ describe('PoE 2 1.0 Crafting Guide & Live Effect Inspector', () => {
     expect(formatCraftText('[Life|Life]', 'en')).toBe('Life');
     expect(formatCraftText('分裂石', 'zh-CN')).toBe('破溃宝珠');
     expect(formatCraftText('[Desecrated|褻瀆]', 'zh-TW')).toBe('褻瀆');
-    expect(formatCraftText('鲜血词缀', 'zh-TW')).toBe('鮮血詞綴');
+    expect(formatCraftText('維里西姆合金', 'zh-TW')).toBe('維里西姆合金');
+    const cnOnly = { ...makeMod('test', 'alloy'), stw: undefined, sz: ['鲜血词缀'] };
+    expect(getCraftModLines(cnOnly, 'zh-TW')).toEqual(['鮮血詞綴']);
   });
 
   it('includes eligible Bloodforged suffixes and Alloy modifiers with their real source pools', () => {
@@ -605,7 +632,7 @@ describe('PoE 2 1.0 Crafting Guide & Live Effect Inspector', () => {
 
   it('prices every editable route-planner material consistently with solver defaults (no 0 Ex catalysts) and passes ctx to every mark-target check in CraftingSimulatorTab', () => {
     for (const baseClass of ['Ring', 'Jewel']) {
-      const items = getRoutePlannerEditableMaterials(baseClass, ctx, []);
+      const items = getRoutePlannerEditableMaterials(baseClass, ctx, 'en');
       const catalysts = getApplicableCatalysts(baseClass, ctx.meta.catalysts);
       expect(catalysts.length).toBeGreaterThan(0);
       for (const cat of catalysts) {

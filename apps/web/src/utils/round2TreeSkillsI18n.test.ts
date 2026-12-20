@@ -4,12 +4,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import type { GemDefinition } from '@webpob/core';
 import {
-  applyLocaleOverlayToClusters, createEmptyBuild, registerLocaleOverlay,
+  applyLocaleOverlayToClusters, createEmptyBuild, hydrateCompactTree, registerLocaleOverlay,
   type CompactClusterNotablesPayload,
 } from '@webpob/data';
 import { localizeStatLine } from '@webpob/i18n';
 import { GemEngravingPanel } from '../components/GemEngravingPanel';
-import { formatClusterNotable, formatPassiveEffectStats, formatTimelessNodeTitle } from '../components/PassiveTreeCanvas';
+import { formatClusterNotable, formatPassiveEffectStats, formatPassiveNodeDisplayStats, formatTimelessNodeTitle } from '../components/PassiveTreeCanvas';
 import { buildGemDetailViewModel } from './gemEngravingModel';
 import { getLocalizedGemStatLines, localizeGemTag } from './skillsDpsAndSpectre';
 import { resolvePoe1TimelessPassiveNameZh } from './poe1/poe1TimelessNodeTooltip';
@@ -104,6 +104,15 @@ it('keeps all 308 cluster names and 710 stat positions searchable before and aft
       expect(count).toBe(710);
     }
   }
+});
+
+it.each(['3_28', '3_30'])('preserves Bastion of Elements allocation wording in the TW tooltip on %s', version => {
+  registerLocaleOverlay('poe1', 'zh-TW', data('poe1-i18n-zh-TW'));
+  const node = hydrateCompactTree(data('poe1-tree-' + version)).nodes[4917]!;
+  const lines = formatPassiveNodeDisplayStats(node, 'zh-TW', 'poe1');
+  expect(lines).toContain('配置時觸發等級 20 的始祖聖盾');
+  expect(lines).toContain('每個配置的核心天賦使始祖聖盾可以承受 75 元素傷害');
+  expect(lines.join(' ')).not.toMatch(/設定時|每個設定的/);
 });
 
 it('retains the passive title and displays localized effects for Timeless additions', () => {

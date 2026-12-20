@@ -330,12 +330,20 @@ export function formatPassiveNodeDisplayStats(
     );
     return formatPassiveEffectStats(matched ?? { stats: selectedChoice.split('\n') }, locale, game);
   }
+  const formatLine = (line: string, en: string | undefined, tw: string | undefined) => {
+    if (locale === 'zh-TW' && tw) {
+      // The overlay already uses game terminology (配置 means allocation here).
+      const clean = tw.replace(/\[(?:[^|\]\r\n]+\|)?([^\]\r\n]+)\]/g, '$1');
+      if (/\p{Script=Han}/u.test(clean) && !/[a-z]/i.test(clean)) return clean;
+    }
+    const text = isChineseLocale(locale) && !/[\u4e00-\u9fff]/.test(line) ? en ?? line : line;
+    return localizeStatLine(text, locale, game);
+  };
   const formatLocalizedStatLines = (stats: string[], statsZh?: string[], statsZhTw?: string[]): string[] => {
     const localized = locale === 'zh-TW' && statsZhTw?.length ? statsZhTw
       : isChineseLocale(locale) && statsZh?.length ? statsZh : stats;
     return localized.flatMap((line, index) => {
-      const text = isChineseLocale(locale) && !/[\u4e00-\u9fff]/.test(line) ? stats[index] ?? line : line;
-      return localizeStatLine(text, locale, game).split('\n').map(part => part.trim()).filter(Boolean);
+      return formatLine(line, stats[index], statsZhTw?.[index]).split('\n').map(part => part.trim()).filter(Boolean);
     });
   };
   const baseLines = formatLocalizedStatLines(node.stats, node.statsZh, node.statsZhTw);
@@ -357,8 +365,7 @@ export function formatPassiveNodeDisplayStats(
         if (enParts.length > 0 && enParts.every(part => normalizedBaseEn.has(part))) continue;
       }
       const line = localized[index]!;
-      const text = isChineseLocale(locale) && !/[\u4e00-\u9fff]/.test(line) ? enRaw ?? line : line;
-      for (const part of localizeStatLine(text, locale, game).split('\n').map(p => p.trim()).filter(Boolean)) {
+      for (const part of formatLine(line, enRaw, effect.statsZhTw?.[index]).split('\n').map(p => p.trim()).filter(Boolean)) {
         if (!normalizedBase.has(stripBullet(part)) && !out.includes(part)) out.push(part);
       }
     }

@@ -4,19 +4,19 @@
     "date": "2026-12-20",
     "notes": {
       "zh-CN": [
-        "模拟做装与智能做装全面升级至 PoE 2 1.0 真实机制：补齐 46 条维里西姆合金底材规则与同族置换支持；支持蓝装铭刻、征服者印记免光明之兆清除渎灵、裂隙精髓永久破溃与 40%／60% 催化剂上限、强效崇高双词缀规划及已分裂装备就地剥离领航；价格抽屉同步覆盖全部 29 种预兆、18 种征服者印记、深渊骨与默认催化剂定价。",
-        "完成全站 PoE 1 与 PoE 2 简中／繁中／英文三语一致性深度治理：补齐 PoE 2 血印词缀预览、全部当前传奇词缀与变体标签、遗产与基底固有词缀、宝石属性摘要及游戏内 BD 规划器装备／药剂提示；同步补齐 PoE 1 官方传奇库预览、星团珠宝大点名与词缀、专精与星团悬浮、符纹嫁接、万神殿及计算明细来源展示。",
-        "修复多项跨语言与双游体验细节：配置页区分 PoE 1 与 PoE 2 低血说明并对齐搜索关键词与防护技能／暴露数值描述；笔记页练级模板按 PoE 1 与 PoE 2 独立拆分为对应章节与抗性惩罚；修复简中粘贴装备底材消歧、PoE 1 宝石授予逆向导入与多版本天赋树繁中对齐，并优化移动端装备汇总抗性筛选与做装路线标题排版。"
+        "PoE 2 1.0 模拟做装现支持在魔法装备上铭刻。用征服者印记标记渎灵词缀即可清除渎灵，无需光明预兆。46 种维里西姆合金会按底材筛选，并支持同族置换。做装路线会考虑裂隙精髓造成的永久破溃、40% 或 60% 的催化剂品质上限、强效崇高预兆一次添加两条词缀，以及在已破溃装备上直接剥离词缀。物价表可设置 29 种预兆、18 种征服者印记、深渊骸骨、合金和催化剂的价格。",
+        "补全了 PoE 2 鲜血印记词缀预览、传奇装备词缀和变体名称、遗产装备与底材固有词缀、宝石属性摘要和游戏内 BD 规划器的装备与药剂提示。PoE 1 的传奇装备预览、星团珠宝大点、专精提示、符纹嫁接、万神殿和计算明细中的来源也有了更完整的中文翻译。",
+        "配置页现在分别说明两款游戏的低血条件、防护技能和曝露效果，可直接搜索「曝露」。笔记页的练级模板会按游戏列出章节和抗性惩罚。修复了粘贴简中装备时的底材识别、PoE 1 宝石授予技能的导入和部分繁中天赋说明。手机上更容易查看装备汇总的抗性筛选和做装路线物价表。"
       ],
       "zh-TW": [
-        "模擬做裝與智慧做裝全面升級至 PoE 2 1.0 真實機制：補齊 46 條維里西姆合金基底規則與同族置換支援；支援藍裝銘刻、征服者印記免光明預兆清除褻瀆、裂隙精髓永久破裂與 40%／60% 催化劑上限、強效崇高雙詞綴規劃及已破裂裝備就地剝離領航；價格抽屜同步涵蓋全部 29 種預兆、18 種征服者印記、深淵骨與預設催化劑定價。",
-        "完成全站 PoE 1 與 PoE 2 簡中／繁中／英文三語一致性深度治理：補齊 PoE 2 血印詞綴預覽、全部目前傳奇詞綴與變體標籤、遺產與基底固定詞綴、寶石屬性摘要及遊戲內流派規劃器裝備／藥劑提示；同步補齊 PoE 1 官方傳奇庫預覽、星團珠寶核心天賦名與詞綴、專精與星團懸浮、符紋嫁接、萬神殿及計算明細來源展示，並統一繁中「流派」「冰冷」「閃避值」「關鍵天賦」「核心天賦」官方用語。",
-        "修正多項跨語言與雙遊體驗細節：設定頁區分 PoE 1 與 PoE 2 低血說明並對齊搜尋關鍵字與防護技能／暴露數值描述；筆記頁練級範本依 PoE 1 與 PoE 2 獨立拆分為對應章節與抗性懲罰；修正簡中貼上裝備基底消歧、PoE 1 寶石賦予逆向匯入與多版本天賦樹繁中對齊，並最佳化行動端裝備彙總抗性篩選與做裝路線標題排版。"
+        "PoE 2 1.0 模擬做裝現可在魔法裝備上銘刻。用征服者印記標記褻瀆詞綴即可清除褻瀆，無需光明之兆。46 種維里西姆合金會依基底篩選，並支援同族置換。做裝路線會考量裂隙精髓造成的永久破裂、40% 或 60% 的催化劑品質上限、大幅提升之兆一次新增兩條詞綴，以及在已破裂裝備上直接剝離詞綴。物價表可設定 29 種預兆、18 種征服者印記、深淵骸骨、合金和催化劑的價格。",
+        "補齊 PoE 2 鮮血印記詞綴預覽、傳奇裝備詞綴和變體名稱、遺產裝備與基底固定詞綴、寶石屬性摘要和遊戲內流派規劃器的裝備與藥劑提示。PoE 1 的傳奇裝備預覽、星團珠寶核心天賦、專精提示、符紋嫁接、萬神殿和計算明細中的來源也有了更完整的中文翻譯。統一使用「流派」「冰冷」「閃避值」「關鍵天賦」「核心天賦」等用語。",
+        "設定頁現在分別說明兩款遊戲的低血條件、防護技能和曝露效果，可直接搜尋「曝露」。筆記頁的練級範本會依遊戲列出章節和抗性懲罰。修正貼上簡中裝備時的基底辨識、PoE 1 寶石賦予技能的匯入和部分繁中天賦說明。手機上更容易查看裝備彙總的抗性篩選和做裝路線物價表。"
       ],
       "en": [
-        "Upgraded PoE 2 1.0 Crafting Simulator & Smart Route Planner to match live 1.0 mechanics: added verified base eligibility for all 46 Verisium Alloys with same-family replacement, Magic-item and Desecration-clearing Conqueror marks, permanent Breach Essence fractures with 40%/60% Catalyst caps, Greater Exaltation double-slam modeling, in-place Annulment cleanup for fractured items, and complete Omen, Mark, Abyssal Bone, and Catalyst pricing parity.",
-        "Completed a three-round English / Simplified Chinese / Traditional Chinese localization parity pass across PoE 1 and PoE 2: eliminated English leaks across PoE 2 Bloodmarked previews, current unique modifiers and variant captions, legacy/base implicits, gem stat summaries, and in-game Build Planner hints, plus PoE 1 Unique Database previews, cluster notables and stats, mastery/cluster tooltips, Runegrafts, Pantheon, and Calcs breakdown sources.",
-        "Polished cross-game and trilingual UX: separated PoE 1 vs PoE 2 Low Life config copy and leveling templates, aligned config search keywords with visible labels and exposure/guard descriptions, fixed Chinese clipboard base disambiguation and dynamic skill-grant round-trips, aligned Traditional Chinese official terminology, and prevented mobile clipping in Gear Totals trade filters and the Crafting Route Planner header."
+        "In the PoE 2 1.0 Crafting Simulator, you can now mark Magic items and clear Desecration by marking a Desecrated modifier without an Omen of Light. The simulator filters 46 Verisium Alloys by base and supports same-family replacements. Routes account for permanent Breach Essence fractures, 40% or 60% Catalyst Quality caps, adding two modifiers with an Omen of Greater Exaltation, and using Annulment on fractured items. You can set prices for 29 Omens, 18 Conqueror Marks, Abyssal Bones, Alloys and Catalysts.",
+        "Added Chinese translations for PoE 2 Bloodmark previews, unique modifiers and variants, legacy and base implicits, gem summaries, and equipment and flask hints in the in-game Build Planner. PoE 1 translations now cover more unique item previews, cluster jewel notables, mastery tooltips, Runegrafts, Pantheon powers and modifier sources in Calcs.",
+        "Configuration now explains Low Life, Guard skills and Exposure for each game, and search recognizes the displayed labels. Leveling templates in Notes now follow each campaign and its resistance penalties. Fixed base identification for items pasted in Simplified Chinese, imports of skills granted by PoE 1 gems and several Traditional Chinese passive descriptions. Gear Totals resistance filters and crafting route prices are easier to read on mobile."
       ]
     }
   },
