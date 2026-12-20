@@ -165,7 +165,7 @@ describe('ItemsTab equipment artwork integration', () => {
       for (const title of ['Unique & Rare Presets', '暗金 / 稀有装备预设库', '傳奇 / 稀有裝備預設庫']) {
         expect(html).not.toContain(title);
       }
-      expect(html).toContain(uiText(locale, '官方传奇暗金库', 'Official Unique Database'));
+      expect(html).toContain(uiText(locale, '官方传奇库', 'Official Unique Database'));
       expect(html).toContain(t(locale, 'items.pasteTitle'));
       expect(html).toContain('Ctrl+C');
       expect(elements().some((element) => element.type === 'textarea')).toBe(true);
@@ -313,7 +313,7 @@ describe('ItemsTab equipment artwork integration', () => {
         ehpDelta: 0, ehpDeltaPct: 0, lifeDelta: 0, esDelta: 0,
       }]);
       renderTab();
-      const buttonLabel = uiText(locale, '计算最优暗金', 'Rank Best Uniques');
+      const buttonLabel = uiText(locale, '计算最优传奇', 'Rank Best Uniques');
       click(elements().find((element) => element.type === 'button' && element.props.children === buttonLabel)!);
       renderTab();
       await Promise.resolve();

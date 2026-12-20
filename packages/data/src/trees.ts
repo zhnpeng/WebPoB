@@ -1,4 +1,5 @@
-import type { GameId, PassiveNode, PassiveNodeVariantEffect, PassiveTreeData } from '@webpob/core';
+import type { GameId, Locale, PassiveNode, PassiveNodeVariantEffect, PassiveTreeData } from '@webpob/core';
+import { registerNotableNameLookup, toTraditionalZh } from '@webpob/i18n';
 import { getBloodlineById } from './bloodlineAscendancies.js';
 import { resolveCanonicalPassiveNodeId } from './treeLoader.js';
 
@@ -371,6 +372,57 @@ const getTreeBucket = (game: GameId): Map<string, PassiveTreeData> => {
   const bucket = registeredOfficialTrees[game];
   return bucket instanceof Map ? bucket : new Map<string, PassiveTreeData>();
 };
+
+const HAS_CJK_NODE_NAME_RE = /[\u3400-\u9fff]/;
+const treeNotableIndexCache = new WeakMap<PassiveTreeData, Map<string, PassiveNode>>();
+
+function getTreeNotableIndex(tree: PassiveTreeData): Map<string, PassiveNode> {
+  let cached = treeNotableIndexCache.get(tree);
+  if (cached) return cached;
+  cached = new Map<string, PassiveNode>();
+  for (const node of Object.values(tree.nodes)) {
+    const key = node.name.en?.trim().toLowerCase();
+    if (!key) continue;
+    const prev = cached.get(key);
+    // Prefer notable/keystone over generic small nodes if names collide.
+    if (!prev || ((node.kind === 'notable' || node.kind === 'keystone') && prev.kind !== 'notable' && prev.kind !== 'keystone')) {
+      cached.set(key, node);
+    }
+  }
+  treeNotableIndexCache.set(tree, cached);
+  return cached;
+}
+
+function lookupLocalizedNotableName(game: GameId, name: string, locale: Locale): string | undefined {
+  const key = name.trim().toLowerCase();
+  if (!key) return undefined;
+  const bucket = getTreeBucket(game);
+  const candidates: PassiveTreeData[] = [];
+  const latestKey = latestTreeVersion[game] ? normalizeTreeVersion(latestTreeVersion[game]) : '';
+  if (latestKey) {
+    const latest = bucket.get(latestKey);
+    if (latest) candidates.push(latest);
+  }
+  for (const tree of bucket.values()) {
+    if (!candidates.includes(tree)) candidates.push(tree);
+  }
+  for (const tree of candidates) {
+    const node = getTreeNotableIndex(tree).get(key);
+    if (!node) continue;
+    const zhTw = node.name.zhTw?.trim();
+    const zh = node.name.zh?.trim();
+    if (locale === 'zh-TW') {
+      if (zhTw && HAS_CJK_NODE_NAME_RE.test(zhTw)) return zhTw;
+      if (zh && HAS_CJK_NODE_NAME_RE.test(zh)) return toTraditionalZh(zh);
+    } else if (zh && HAS_CJK_NODE_NAME_RE.test(zh)) {
+      return zh;
+    }
+  }
+  return undefined;
+}
+
+registerNotableNameLookup('poe1', (name, locale) => lookupLocalizedNotableName('poe1', name, locale));
+registerNotableNameLookup('poe2', (name, locale) => lookupLocalizedNotableName('poe2', name, locale));
 
 /**
  * Returns true when an official full tree is loaded for `game`. When `treeVersion`

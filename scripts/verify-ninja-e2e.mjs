@@ -2490,7 +2490,7 @@ async function verifyTimelessTradeE2E(port, viewport, builds) {
 
 async function setMobileMenu(cdp, viewport, open) {
   if (!viewport.mobile) return;
-  const locator = `document.querySelector('header button[aria-expanded][aria-label="打开菜单"], header button[aria-expanded][aria-label="打開菜單"], header button[aria-expanded][aria-label="打開選單"], header button[aria-expanded][aria-label="Open menu"]')`;
+  const locator = `document.querySelector('header button[aria-expanded][aria-label="打开菜单"], header button[aria-expanded][aria-label="打開菜單"], header button[aria-expanded][aria-label="打開選單"], header button[aria-expanded][aria-label="開啟選單"], header button[aria-expanded][aria-label="Open menu"]')`;
   const expanded = await cdp.evaluate(`(${locator})?.getAttribute('aria-expanded')`);
   if (expanded == null) throw new Error('Mobile menu toggle missing');
   if ((expanded === 'true') !== open) await cdpClick(cdp, viewport, locator, open ? 'Open mobile menu' : 'Close mobile menu');

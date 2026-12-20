@@ -1,4 +1,5 @@
-import { KeywordFlag, ModFlag, type GameId, type GemDefinition } from '@webpob/core';
+import { KeywordFlag, ModFlag, type GameId, type GemDefinition, type Locale } from '@webpob/core';
+import { registerGemNameLookup, toTraditionalZh } from '@webpob/i18n';
 import { POE1_SPECTRE_CATALOG, findSpectreCompanionEntry } from './spectreCatalog.js';
 import { getLatestTreeVersion, normalizeTreeVersion } from './trees.js';
 
@@ -1208,6 +1209,24 @@ export function findGemByName(game: GameId, name: string): GemDefinition | undef
   // Fallback for zh-TW locale overlays applied after registration.
   return getGemsForGame(game).find((g) => g.name.zhTw?.toLowerCase().trim() === lower);
 }
+
+const HAS_CJK_CHAR_RE = /[\u3400-\u9fff]/;
+
+function lookupLocalizedGemName(game: GameId, name: string, locale: Locale): string | undefined {
+  const gem = findGemByName(game, name);
+  if (!gem) return undefined;
+  const zhTw = gem.name.zhTw?.trim();
+  const zh = gem.name.zh?.trim();
+  if (locale === 'zh-TW') {
+    if (zhTw && HAS_CJK_CHAR_RE.test(zhTw)) return zhTw;
+    if (zh && HAS_CJK_CHAR_RE.test(zh)) return toTraditionalZh(zh);
+    return undefined;
+  }
+  return zh && HAS_CJK_CHAR_RE.test(zh) ? zh : undefined;
+}
+
+registerGemNameLookup('poe1', (name, locale) => lookupLocalizedGemName('poe1', name, locale));
+registerGemNameLookup('poe2', (name, locale) => lookupLocalizedGemName('poe2', name, locale));
 
 export interface PobGemRef {
   gemId?: string;

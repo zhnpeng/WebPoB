@@ -251,7 +251,7 @@ describe('Draft recovery pure label helpers across zh-CN, zh-TW, and en', () => 
         expect(idleTip).toContain('本地草稿快照 2 份');
         expect(idleTip).not.toContain('已自动保存');
       } else if (locale === 'zh-TW') {
-        expect(idleTip).toContain('編輯構築後將自動儲存');
+        expect(idleTip).toContain('編輯流派後將自動儲存');
         expect(idleTip).toContain('本地草稿快照 2 份');
         expect(idleTip).not.toContain('已自動儲存');
       } else {
