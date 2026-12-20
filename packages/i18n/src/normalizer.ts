@@ -5352,7 +5352,9 @@ function lookupNotable(
   game?: GameId,
   options?: NotableNameLookupOptions,
 ): string | undefined {
-  const registered = game && notableLookups[game]?.(name, locale, options);
+  const registered = game
+    ? notableLookups[game]?.(name, locale, options)
+    : notableLookups.poe1?.(name, locale, options) ?? notableLookups.poe2?.(name, locale, options);
   if (registered) return registered;
   if (game === 'poe2') return undefined;
   const entry = POE1_NOTABLES.find(([en, cn, tw]) => locale === 'en'
@@ -5564,10 +5566,10 @@ function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | unde
     const skill = POE2_JEWEL_SKILL_TO_EN.get(grantedSkill[2]!);
     if (skill) return 'Grants Skill: ' + (grantedSkill[1] ? 'Level ' + grantedSkill[1] + ' ' : '') + skill;
   }
-  const skillLevel = zh.match(/^所有【?([^】]+?)】?技能的?等级\s*\+(\d+)$/);
-  if (skillLevel) {
-    const name = POE2_JEWEL_SKILL_TO_EN.get(skillLevel[1]!);
-    if (name) return `+${skillLevel[2]} to Level of all ${name} Skills`;
+  const skillLevel = zh.match(/^所有(【?)([^】]+?)】?技能(的?)等级\s*\+(\d+)$/);
+  if (skillLevel && (skillLevel[2] !== '闪电' || Boolean(skillLevel[1] || skillLevel[3]))) {
+    const name = POE2_JEWEL_SKILL_TO_EN.get(skillLevel[2]!);
+    if (name) return `+${skillLevel[4]} to Level of all ${name} Skills`;
   }
   const anoint = zh.match(/^(?:配置|分配|已配置|涂油[:：])\s*(.+)$/);
   if (anoint) {
@@ -6103,11 +6105,16 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
     const grant = gemLookups[game] && cleaned.match(/^授予技能[：:]\s*(?:等[级級]\s*(\d+|\(\d+-\d+\))\s+)?(.+)$/);
     const skill = grant && gemLookups[game]?.(grant[2]!, 'en');
     if (grant && skill) return wrapBonded('Grants Skill: ' + (grant[1] ? 'Level ' + grant[1] + ' ' : '') + skill);
-    const allocation = notableLookups[game] && cleaned.match(/^(配置|分配|已配置|設定|设定)\s*(.+)$/);
-    const allocationOptions: NotableNameLookupOptions | undefined = allocation?.[1] === '設定'
+  }
+  const allocation = cleaned.match(/^(配置|分配|已配置|設定|设定)\s*(.+)$/);
+  if (allocation) {
+    const allocationOptions: NotableNameLookupOptions | undefined = allocation[1] === '設定'
       ? { sourceLocale: 'zh-TW' }
       : undefined;
-    const notable = allocation && notableLookups[game]?.(allocation[2]!, 'en', allocationOptions);
+    const notable = game
+      ? notableLookups[game]?.(allocation[2]!, 'en', allocationOptions)
+      : notableLookups.poe1?.(allocation[2]!, 'en', allocationOptions)
+        ?? notableLookups.poe2?.(allocation[2]!, 'en', allocationOptions);
     if (notable) return wrapBonded('Allocates ' + notable);
   }
   const jewel = normalizePoe2Jewel(cleaned, game);
@@ -6322,7 +6329,7 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
         ? lookupNotable(rawNotable, 'en', game, { preferAscendancy: true, sourceLocale })
         : undefined)
       ?? matchedEntity?.[0]
-      ?? rawNotable;
+      ?? rawOriginalNotable;
     return wrapBonded(
       `Allocates ${resolved} if you have the matching modifier on Forbidden ${partner}`,
     );

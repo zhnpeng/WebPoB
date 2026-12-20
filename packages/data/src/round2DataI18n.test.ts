@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, it } from 'vitest';
 import { localizeStatLine, localizeText, normalizeStatLineToEn, toTraditionalZh } from '@webpob/i18n';
+import { registerBaseItems, resolveBaseItemName, type CompactBaseItemsPayload } from './baseItems.js';
 import type { CompactClusterNotablesPayload } from './clusters.js';
 import { registerLocaleOverlay, type LocaleOverlayPack } from './localeOverlay.js';
 import { hydrateCompactTree, registerGemsData, type CompactGemsPayload, type CompactTreePayload } from './treeLoader.js';
@@ -185,4 +186,13 @@ it('preserves PoE 1 notable identity for TW 設定 allocations and CN/TW Forbidd
     .toBe('Allocates Knife in the Back if you have the matching modifier on Forbidden Flame');
   expect(normalizeStatLineToEn('若禁斷之肉上有相符的詞綴，則配置 背中之刃', 'poe1'))
     .toBe('Allocates Knife in the Back if you have the matching modifier on Forbidden Flesh');
+  // Game-omitted callers (e.g. generic item re-parse) also resolve TW Forbidden/anoint names cleanly.
+  expect(normalizeStatLineToEn('若禁斷之肉上有相符的詞綴，則配置 神話災難'))
+    .toBe('Allocates Bane of Legends if you have the matching modifier on Forbidden Flesh');
+  expect(normalizeStatLineToEn('配置 監視')).toBe('Allocates Surveillance');
+
+  // PoE 2 Sceptre legacy CN suffix "节杖" resolves alongside canonical "权杖".
+  registerBaseItems(read<CompactBaseItemsPayload>('poe2-bases'));
+  expect(resolveBaseItemName('预兆节杖', 'poe2', '节杖')).toBe('Omen Sceptre');
+  expect(resolveBaseItemName('预兆权杖', 'poe2', '权杖')).toBe('Omen Sceptre');
 });

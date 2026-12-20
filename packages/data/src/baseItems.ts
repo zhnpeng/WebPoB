@@ -1324,11 +1324,13 @@ export function resolveBaseItemName(
   };
   const simplified = toSimplifiedZh(name);
   const charmName = simplified.replace(/护符/g, '咒符');
+  const sceptreName = game === 'poe2' ? simplified.replace(/节杖/g, '权杖') : simplified;
   const exactBuckets: Array<readonly [string[] | undefined, string]> = [
     [exactTwBaseNames[game].get(name), name],
     [exactCnBaseNames[game].get(name), name],
     [exactCnBaseNames[game].get(simplified), simplified],
     [exactCnBaseNames[game].get(charmName), charmName],
+    [exactCnBaseNames[game].get(sceptreName), sceptreName],
     [simplifiedTwBaseNames[game].get(simplified), simplified],
   ];
   const hint = itemClassHint && normalizeClass(itemClassHint);

@@ -188,4 +188,12 @@ describe('PoE 1 Timeless keystones', () => {
     expect(normalizeStatLineToEn(twSingular, 'poe2')).toBe(singular);
     expect(normalizeStatLineToEn(twPlural, 'poe2')).toBe(plural);
   });
+
+  it('keeps "+N to Level of all Lightning Skills" distinct from Lightning Bolt skill grants in CN and TW', () => {
+    for (const [locale, text] of [['zh-CN', '所有闪电技能等级 +3'], ['zh-TW', '所有閃電技能等級 +3']] as const) {
+      expect(normalizeStatLineToEn(text, 'poe2'), locale).toBe('+3 to Level of all Lightning Skills');
+      expect(normalizeStatLineToEn(text), locale).toBe('+3 to Level of all Lightning Skills');
+    }
+    expect(normalizeStatLineToEn('授予技能：等级 10 闪电', 'poe2')).toBe('Grants Skill: Level 10 Lightning Bolt');
+  });
 });

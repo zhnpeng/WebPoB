@@ -314,7 +314,7 @@ export function inspectSlotItemAuraModifiers(slotItem: Item | undefined): {
       localReservationEfficiencyPct += Number(mEff[1]);
     }
     const mSup = line.match(
-      /^Socketed Gems are Supported by Level (\d+) (Generosity|Awakened Generosity|Arrogance|Eternal Blessing|Divine Blessing|Guardian'?s Blessing|Enlighten|Empower)$/i,
+      /^Socketed Gems are Supported by Level (\d+) (Generosity|Awakened Generosity|Arrogance|Eternal Blessing|Divine Blessing|Guardian'?s Blessing|Enlighten|Empower)(?:\s+Support)?$/i,
     );
     if (mSup) {
       itemGrantedSupports.push({ name: mSup[2]!, level: Number(mSup[1]) });
