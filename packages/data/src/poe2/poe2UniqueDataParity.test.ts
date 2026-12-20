@@ -85,6 +85,22 @@ describe('PoE 2 1.0 unique data parity', () => {
     ]);
   });
 
+  it('preserves source league, grouped selections and legacy bases independently', () => {
+    expect(unique('Bonemeld').league).toBe('Conquerors of Wraeclast');
+    expect(unique('The Unborn Lich').variantGroups).toEqual({ 1: 2, 2: 9, 3: 13, 4: 14 });
+    expect(unique('Byrnabas').variantGroups).toEqual({ 1: 1 });
+    expect(unique('The Watcher in the Dark').variant).toBe(1);
+    expect(instantiateUniqueItem('poe2', unique("Pale Sovereign's Demand"))).toMatchObject({
+      variant: 13, variantAlts: [51, 98], league: 'Conquerors of Wraeclast',
+      explicits: ['Grants Lesser Agility Affinity', 'Grants Moderate Marksman Affinity'],
+    });
+    const belt = payload.uniques.find(u => u.en === 'Midnight Braid' && u.b === 'Linen Belt')!;
+    const legacy = instantiateUniqueItem('poe2', belt, 0, 'Pre 1.0.0');
+    expect(legacy.baseName).toBe('Rawhide Belt');
+    expect(legacy.implicits[0]).toContain('Life Recovery');
+    expect(belt.i!.join(' ')).toContain('Mana Recovery');
+  });
+
   it('keeps only Current Olroth and Wulfsbane version lines', () => {
     expect(unique("Olroth's Resolve").e).toEqual([
       '125% increased Charges per use',

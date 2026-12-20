@@ -4,7 +4,15 @@ import { getBaseItemStats, resolveBaseItemName } from './baseItems.js';
 import { applyLocaleOverlayToUniques, getLocaleOverlay } from './localeOverlay.js';
 import { fetchVersionedDataJson, loadDataManifest } from './manifestResolver.js';
 
-export interface CompactUniqueVariant {
+interface UniqueSelection {
+  variant?: number;
+  variantGroups?: Record<string, number>;
+  variantAlts?: number[];
+  modTags?: Record<string, string>;
+}
+
+export interface CompactUniqueVariant extends UniqueSelection {
+  b?: string;
   id: string;
   en: string;
   zh?: string;
@@ -13,7 +21,12 @@ export interface CompactUniqueVariant {
   e: string[];
 }
 
-export interface CompactUniqueEntry {
+export type UniqueItemTemplate = CompactUniqueEntry;
+
+export interface CompactUniqueEntry extends UniqueSelection {
+  league?: string;
+  variantNames?: string[];
+  legacyVersions?: CompactUniqueVariant[];
   en: string;
   zh?: string;
   zhTw?: string;
@@ -312,19 +325,21 @@ export function instantiateUniqueItem(
   variantId?: string,
 ): Item {
   const slotType = (entry.s === 'Jewel' ? 'Any' : entry.s) as EquipmentSlotId | 'Any';
-  const matchedVariant =
-    variantId && entry.variants
-      ? entry.variants.find((v) => v.id.toLowerCase() === variantId.toLowerCase())
-      : undefined;
-  const implicits = (matchedVariant?.i ?? entry.i ?? []).filter(isUniqueModifier);
+  const legacy = entry.legacyVersions?.find(v => v.id === variantId || v.en === variantId);
+  const matchedVariant = legacy ?? entry.variants?.find(v => v.id.toLowerCase() === variantId?.toLowerCase());
+  const selection = matchedVariant ?? entry;
+  const variant = selection.variant ?? (matchedVariant && !legacy ? entry.variants!.indexOf(matchedVariant) + 1 : undefined);
+  const variantAlts = selection.variantAlts;
+  const baseName = matchedVariant?.b ?? entry.b;
+  const implicits = (legacy ? legacy.i ?? [] : matchedVariant?.i ?? entry.i ?? []).filter(isUniqueModifier);
   const explicits = (matchedVariant?.e ?? entry.e ?? []).filter(isUniqueModifier);
-  const base = getBaseItemStats(entry.b, 0, game);
-  if (game === 'poe2' && base && (base.weapon || /Shield|Buckler|Targe|Defender/i.test(base.itemType ?? ''))) {
+  const base = getBaseItemStats(baseName, 0, game);
+  if (!legacy && game === 'poe2' && base && (base.weapon || /Shield|Buckler|Targe|Defender/i.test(base.itemType ?? ''))) {
     // Uniques inherit innate weapon/shield skills even when their catalog or variant omits them.
     const skillKey = (line: string) => stripItemModTags(line).replace(/^Grants Skill:\s*(?:Level\s+(?:\d+|\(\d+-\d+\))\s+)?/i, '').trim().toLowerCase();
     const existing = new Set(implicits.flatMap(line => line.split(/\\n|\r?\n/))
       .filter(line => /^Grants Skill:/i.test(stripItemModTags(line))).map(skillKey));
-    const activeVariant = matchedVariant ? entry.variants!.indexOf(matchedVariant) + 1 : undefined;
+    const activeVariant = variant ? [variant, ...(variantAlts ?? [])] : undefined;
     for (const line of base.implicit?.split(/\\n|\r?\n/) ?? []) {
       if (!isVariantActiveForItem(line, activeVariant)) continue;
       const clean = stripItemModTags(line);
@@ -349,7 +364,7 @@ export function instantiateUniqueItem(
       ? [
           'Rarity: UNIQUE',
           entry.en,
-          entry.b,
+          baseName,
           ...rawMetaLines,
           `Implicits: ${implicits.length}`,
           ...implicits,
@@ -363,16 +378,19 @@ export function instantiateUniqueItem(
     name: entry.en,
     nameZh: entry.zh,
     nameZhTw: entry.zhTw,
-    baseName: entry.b,
-    baseNameZh: entry.bz,
-    baseNameZhTw: entry.bzTw,
+    baseName,
+    baseNameZh: baseName === entry.b ? entry.bz : uniqueBaseEnToZh[game].get(baseName.toLowerCase()),
+    baseNameZhTw: baseName === entry.b ? entry.bzTw : uniqueBaseEnToZhTw[game].get(baseName.toLowerCase()),
+    ...(entry.league ? { league: entry.league } : {}),
+    ...(selection.modTags ? { modLines: [...implicits, ...explicits].map((line, i) => ({
+      line, bucket: i < implicits.length ? 'implicit' as const : 'explicit' as const,
+      modTags: selection.modTags?.[line]?.split(','),
+    })) } : {}),
     rarity: 'UNIQUE',
     slotType,
     quality: slotType === 'Amulet' || slotType === 'Ring 1' || slotType === 'Belt' || slotType === 'Flask 1' || slotType.startsWith('Charm ') || entry.s === 'Jewel' ? 0 : quality,
-    ...(matchedVariant ? {
-      variant: entry.variants!.indexOf(matchedVariant) + 1,
-      selectedVariant: entry.variants!.indexOf(matchedVariant) + 1,
-    } : {}),
+    ...(variant ? { variant, selectedVariant: variant } : {}),
+    ...(variantAlts ? { variantAlts: [...variantAlts] } : {}),
     ...(socketTokens.length > 0 ? { sockets: entry.sk!.trim(), socketCount: socketTokens.length } : {}),
     armourStats: base?.armour ? { ...base.armour } : undefined,
     weaponStats: base?.weapon ? { ...base.weapon } : undefined,

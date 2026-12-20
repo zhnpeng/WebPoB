@@ -107,6 +107,10 @@ function parseGrantedSkillLine(rawLine: string): { skillName: string; level: num
 }
 
 function resolveGrantedGem(game: Build['game'], skillName: string): GemDefinition | undefined {
+  if (game === 'poe2' && /^Load /i.test(skillName)) {
+    const ammo = getGemById(game, skillName.slice(5));
+    if (ammo?.altIds?.some(id => id.endsWith('AmmoPlayer'))) return ammo;
+  }
   const direct = resolveGemFromPobRef(game, { nameSpec: skillName }) ?? getGemById(game, skillName);
   if (direct && direct.category !== 'support') return direct;
   const lower = skillName.trim().toLowerCase();
@@ -153,9 +157,11 @@ export function discoverGrantedSkills(
   const candidates: GrantedSkillCandidate[] = [];
   const seenKeys = new Set<string>();
   const thirdSetUnlocked = build.activeWeaponSet === 3 || hasPoe2AdditionalWeaponSet(build);
+  const selections = (item: Build['items'][string]) =>
+    [item.selectedVariant ?? item.variant, ...(item.variantAlts ?? [])].filter((v): v is number => v !== undefined);
   const activeItemLines = (item: Build['items'][string]) => [...item.implicits, ...item.explicits]
     .flatMap(line => line.replace(/\\n/g, '\n').split(/\r?\n/))
-    .filter(line => isVariantActiveForItem(line, item.selectedVariant ?? item.variant));
+    .filter(line => isVariantActiveForItem(line, selections(item)));
   const shieldSkillsDisabledSets = new Set<WeaponSetId>();
   if (build.game === 'poe2') {
     for (const [slot, itemId] of Object.entries(build.equipped)) {
@@ -215,7 +221,8 @@ export function discoverGrantedSkills(
       ? itemType === 'Dagger' ? 'ParryDaggerPlayer' : itemType === 'One Hand Sword' ? 'ParrySwordPlayer'
         : itemType === 'Two Hand Sword' ? 'ParrySwordTwoHandPlayer' : 'ParryPlayer'
       : ({ 'Raise Shield': 'ShieldBlockPlayer', 'Spear Throw': 'SpearThrowPlayer',
-        'Shrapnel Trap': 'ShrapnelTrapPlayer' } as Record<string, string>)[skillNameRaw]) : undefined;
+        'Shrapnel Trap': 'ShrapnelTrapPlayer' } as Record<string, string>)[skillNameRaw] ?? gem?.altIds?.find(id =>
+          /^Load /i.test(skillNameRaw) ? id.endsWith('AmmoPlayer') : /Player$/.test(id))) : undefined;
     const alreadyLinkedGroupId = findExistingGroupId(sourceTag, skillNameRaw, gem, slot, sourceNodeId);
     let weaponSets: WeaponSetId[] | undefined;
     if (build.game === 'poe2') {
@@ -285,10 +292,10 @@ export function discoverGrantedSkills(
         : base?.itemType === 'Spear' ? ['Spear Throw']
         : ['Dagger', 'One Hand Sword', 'Two Hand Sword'].includes(base?.itemType ?? '') ? ['Parry'] : [];
       const hasEquipmentReplacement = lines.some(line => equipmentSkills.includes(parseGrantedSkillLine(line)?.skillName ?? ''));
-      const selectedVariant = item.selectedVariant ?? item.variant;
+      const selectedVariants = selections(item);
       for (const line of baseImplicit?.replace(/\\n/g, '\n').split(/\r?\n/) ?? []) {
         const variants = line.match(/\{variant:([^}]+)\}/i)?.[1];
-        if (variants && !variants.split(',').some(value => Number(value.trim()) === selectedVariant)) continue;
+        if (variants && !variants.split(',').some(value => selectedVariants.includes(Number(value.trim())))) continue;
         if (hasEquipmentReplacement && equipmentSkills.includes(parseGrantedSkillLine(line)?.skillName ?? '')) continue;
         if (/^Grants\s+Skill:/i.test(cleanLine(line))) lines.push(line);
       }

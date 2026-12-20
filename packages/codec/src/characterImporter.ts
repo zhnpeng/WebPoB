@@ -17,6 +17,9 @@ import {
   findGemByName,
   getBaseItemStats,
   getClassesForGame,
+  getItemModById,
+  getImplicitModById,
+  getCraftModsForGame,
   getGemsForGame,
   getTreeForGame,
   resolveBaseItemName,
@@ -91,6 +94,7 @@ export interface GggRawItem {
   duplicated?: boolean | number | string;
   is_mirrored?: boolean | number | string;
   sockets?: GggRawSocket[];
+  mods?: unknown;
   implicitMods?: unknown;
   explicitMods?: unknown;
   craftedMods?: unknown;
@@ -538,6 +542,52 @@ function resolveSlot(raw: GggRawItem): EquipmentSlotId | undefined {
   return INVENTORY_TO_SLOT[inv];
 }
 
+// GGG's stats are unscaled. Never combine a partially reconstructed item
+// with scaled descriptions, or Catalyst quality would be applied twice.
+function resolvePoe2AffixIds(groups: unknown): BucketedGggMods | undefined {
+  if (!isRecord(groups)) return;
+  const out = createEmptyBucketedMods();
+  let resolved = false;
+  for (const [group, entries] of Object.entries(groups)) {
+    if (!Array.isArray(entries)) return;
+    for (const entry of entries) {
+      if (!isRecord(entry) || typeof entry.id !== 'string') return;
+      const id = entry.id;
+      const mod = getItemModById(id);
+      const family = getCraftModsForGame('poe2').find(f => f.tiers.some(t => t.id === id));
+      const tier = family?.tiers.find(t => t.id === id);
+      const stats = entry.stats ?? entry.values;
+      const values = isRecord(stats) || Array.isArray(stats) ? Object.entries(stats) : [];
+      // Do not rely on JSON key order for independently rolled added damage.
+      const low = values.findIndex(([key]) => key.includes('minimum'));
+      const high = values.findIndex(([key]) => key.includes('maximum'));
+      if (low > high && high >= 0) [values[low], values[high]] = [values[high]!, values[low]!];
+      const rolls = values.map(([, value]) => Number(value));
+      if (!rolls.every(Number.isFinite)) return;
+      const implicit = getImplicitModById('poe2', id);
+      let template = mod?.s.join('\n') ?? tier?.template ?? implicit?.template;
+      const tags = mod?.tags?.length ? mod.tags : family?.modTags ?? implicit?.tags ?? [];
+      if (!template && isRecord(stats)) {
+        // Anointments reference a passive rather than a craftable affix.
+        const passive = stats.mod_granted_passive_hash_essence ?? stats.mod_granted_passive_hash;
+        const notable = typeof passive === 'number' && getTreeForGame('poe2').nodes[Number(passive)];
+        if (notable) template = 'Allocates ' + notable.name.en;
+      }
+      if (!template) return;
+      let index = 0;
+      const rolled = template.replace(/\(-?\d+(?:\.\d+)?--?\d+(?:\.\d+)?\)/g, () => String(rolls[index++]));
+      if (index > rolls.length) return;
+      const bucket = tier?.fractured ? 'fracturedMods' :
+        /^(?:implicit|enchant|rune|crafted|fractured|desecrated|mutated)$/.test(group)
+          ? group + 'Mods' as ModBucketKey : 'explicitMods';
+      const prefix = tags.length ? '{tags:' + tags.join(',') + '}' : '';
+      for (const line of rolled.split('\n')) out[bucket].push(prefix + line);
+      resolved = true;
+    }
+  }
+  return resolved ? out : undefined;
+}
+
 function convertRawItem(
   raw: GggRawItem,
   game: GameId,
@@ -574,6 +624,14 @@ function convertRawItem(
   collectFlaggedMods(raw.scourgeMods, 'explicitMods', mods, game);
   collectFlaggedMods(raw.crucibleMods, 'explicitMods', mods, game);
   collectFlaggedMods(raw.craftedMods, 'craftedMods', mods, game);
+  if (game === 'poe2') {
+    const fromIds = resolvePoe2AffixIds(raw.mods);
+    if (fromIds) {
+      for (const key of Object.keys(fromIds) as (keyof BucketedGggMods)[]) {
+        if (key !== 'corrupted' && fromIds[key].length) mods[key] = fromIds[key];
+      }
+    }
+  }
 
   // Extract socketed Runes / Soul Cores / Idols and equipment-socketed Jewels
   // (works for both PoE 2 OAuth `equipment[].socketedItems` and legacy character payloads).

@@ -6,6 +6,7 @@ import { fetchVersionedDataJson, loadDataManifest } from './manifestResolver.js'
 export type CraftModPoolId =
   | 'base'
   | 'abyss'
+  | 'bloodmarked'
   | 'breach'
   | 'essence'
   | 'crafted'
@@ -23,6 +24,7 @@ export interface CraftModTier {
   ilvl: number;
   /** Stat template lines joined by '\n' if multi-line. */
   template: string;
+  fractured?: boolean;
   /** Zero-based template lines that continue the preceding stat sentence. */
   softWraps?: readonly number[];
   /** Optional affix name (e.g. "of the Titan", "Tyrannical"). */
@@ -54,6 +56,7 @@ export interface CompactCraftModsPayload {
   game: GameId;
   version: string;
   families: CraftModFamily[];
+  implicitMods?: Record<string, { template: string; tags: string[] }>;
 }
 
 export interface MatchedCraftAffix {
@@ -69,7 +72,7 @@ export const OFFICIAL_CRAFT_MODS_FILES: Record<GameId, string> = {
   poe2: 'poe2-craft-mods.json',
 };
 
-const POE2_POOLS: readonly CraftModPoolId[] = ['base', 'abyss', 'breach', 'essence', 'corrupted'];
+const POE2_POOLS: readonly CraftModPoolId[] = ['base', 'abyss', 'breach', 'essence', 'bloodmarked', 'corrupted'];
 const POE1_POOLS: readonly CraftModPoolId[] = ['base', 'crafted', 'essence', 'influence', 'corrupted'];
 
 export function getAvailablePoolsForGame(game: GameId): readonly CraftModPoolId[] {
@@ -82,10 +85,18 @@ const dynamicCraftMods: Record<GameId, CraftModFamily[]> = {
 };
 const loadedCraftModsFlag: Partial<Record<GameId, boolean>> = {};
 const craftModsLoadPromises: Partial<Record<GameId, Promise<number>>> = {};
+const implicitMods: Partial<Record<GameId, CompactCraftModsPayload['implicitMods']>> = {};
+
+export function getImplicitModById(game: GameId, id: string) {
+  const entries = implicitMods[game];
+  return entries && Object.hasOwn(entries, id) ? entries[id] : undefined;
+}
+
 const craftModTemplates: Partial<Record<GameId, Map<string, string>>> = {};
 
 export function registerCraftMods(payload: CompactCraftModsPayload): number {
   dynamicCraftMods[payload.game] = Array.isArray(payload.families) ? payload.families : [];
+  implicitMods[payload.game] = payload.implicitMods;
   delete craftModTemplates[payload.game];
   loadedCraftModsFlag[payload.game] = true;
   return dynamicCraftMods[payload.game].length;

@@ -258,6 +258,11 @@ Implicits: 5
   ], { cwd: dir });
   expect(JSON.parse(await fs.readFile(targets.uniques, 'utf8')).uniques).toEqual([{
     en: 'Test Belt', b: 'Plate Belt', s: 'Belt', sk: 'S S',
+    variant: 2, variantGroups: { '1': 2 }, variantNames: ['First', 'Second', 'Third'],
+    legacyVersions: [{
+      id: 'version-1', en: 'Pre 1.0.0', b: 'Old Belt', sk: 'S S', variant: 1, variantGroups: { '1': 1 },
+      i: ['+100 to Armour', 'Has 1 Charm Slot'], e: ['+5% to Maximum Fire Resistance', '+37% to Fire Resistance'],
+    }],
     i: ['+160 to Armour', 'Has 2 Charm Slot'],
     e: ['+15 to Strength', '+37% to Fire Resistance', '+38% of Armour also applies to Fire Damage'],
   }]);

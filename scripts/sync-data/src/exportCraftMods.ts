@@ -70,10 +70,17 @@ async function exportGame(game: GameId): Promise<void> {
   const bases = await readBases(dir, game);
   const explicit = await readTable(dir, game === 'poe1' ? 'ModExplicit.lua' : 'ModItem.lua');
   const veiled = await readTable(dir, 'ModVeiled.lua');
+  // Implicits share the character affix ID protocol but are never selectable
+  // prefix/suffix families, so keep them in a separate lookup.
+  const exclusive = game === 'poe2' ? await readTable(dir, 'ModItemExclusive.lua') : {};
+  const implicitMods = Object.fromEntries(Object.entries(exclusive)
+    .filter(([id, mod]) => id.includes('Implicit') && templateOf(mod))
+    .map(([id, mod]) => [id, { template: templateOf(mod), tags: list(mod.modTags) }]));
+  const bloodmarked = game === 'poe2' ? await readTable(dir, 'ModBloodmarked.lua') : {};
   const corrupted = await readTable(dir, 'ModCorrupted.lua');
   const essence = await readTable(dir, 'Essence.lua');
   const master = game === 'poe1' ? await readTable(dir, 'ModMaster.lua') : {};
-  const allMods = [...Object.values(explicit), ...Object.values(veiled), ...Object.values(corrupted), ...Object.values(master)] as Lua[];
+  const allMods = [...Object.values(explicit), ...Object.values(veiled), ...Object.values(corrupted), ...Object.values(master), ...Object.values(bloodmarked)] as Lua[];
   const referenced = new Set(allMods.flatMap(m => list(m.weightKey)));
   const keepTag = (tag: string) => tag !== 'default' && (!/(?:_basetype$|^demigods$|^not_for_sale$|^atlas_base_type$)/.test(tag) || referenced.has(tag));
   const craftable = (base: Lua) => wearableTypes.has(base.type) && !base.hidden
@@ -122,7 +129,7 @@ async function exportGame(game: GameId): Promise<void> {
   }
   payload.bases = Object.fromEntries(Object.entries(payload.bases).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
   payload.count = Object.keys(payload.bases).length;
-  await fs.writeFile(baseFile, JSON.stringify(payload) + '\n');
+  if (!process.argv.includes('--mods-only')) await fs.writeFile(baseFile, JSON.stringify(payload) + '\n');
 
   const weights = (mod: Lua, mode: 'normal' | 'influence' = 'normal'): { wk: string[]; ek: string[] }[] => {
     const keys = list(mod.weightKey), values = mod.weightVal ?? [];
@@ -178,7 +185,7 @@ async function exportGame(game: GameId): Promise<void> {
     const group = String(mod.group ?? id);
     const key = `${pool}:${kind}:${group}:${signature(template)}`;
     const family = groups.get(key) ?? { pool, kind, group, rows: [] };
-    family.rows.push({ tier: { id, tier: 0, ilvl, template, ...(softWraps.length ? { softWraps } : {}),
+    family.rows.push({ tier: { id, tier: 0, ilvl, template, ...(pool === 'bloodmarked' ? { fractured: true } : {}), ...(softWraps.length ? { softWraps } : {}),
       ...(mod.affix ? { affix: mod.affix } : {}) }, wk: sorted(wk), ek: sorted(ek), tags: list(mod.modTags) });
     groups.set(key, family);
   };
@@ -188,6 +195,11 @@ async function exportGame(game: GameId): Promise<void> {
     if (game === 'poe1') for (const { wk, ek } of inf) add(id, mod, 'influence', wk, ek);
     if (/^Essence/i.test(id) || (game === 'poe1' && (/delve/i.test(id) || inf.length))) continue;
     for (const { wk, ek } of weights(mod)) add(id, mod, 'base', wk, ek);
+  }
+  for (const [id, mod] of Object.entries(bloodmarked) as [string, Lua][]) {
+    // Puppet Master uses the US spelling in the upstream weight table.
+    const weightKey = list(mod.weightKey).map(key => key === 'scepter' ? 'sceptre' : key);
+    for (const { wk, ek } of weights({ ...mod, weightKey })) add(id, mod, 'bloodmarked', wk, ek);
   }
   for (const [id, mod] of Object.entries(veiled) as [string, Lua][]) {
     if (!['Prefix', 'Suffix'].includes(mod.type)) continue;
@@ -270,7 +282,7 @@ async function exportGame(game: GameId): Promise<void> {
     families.sort((a, b) => a.id.localeCompare(b.id));
   }
   const finalFamilies = families;
-  await fs.writeFile(path.join(OUTPUT_DIR, `${game}-craft-mods.json`), JSON.stringify({ game, version: game === 'poe1' ? '3_30' : '1_0', families: finalFamilies }) + '\n');
+  await fs.writeFile(path.join(OUTPUT_DIR, `${game}-craft-mods.json`), JSON.stringify({ game, version: game === 'poe1' ? '3_30' : '1_0', families: finalFamilies, ...(game === 'poe2' ? { implicitMods } : {}) }) + '\n');
   console.log(game, JSON.stringify(Object.fromEntries(sorted(finalFamilies.map(f => f.pool)).map(pool => [pool, {
     families: finalFamilies.filter(f => f.pool === pool).length,
     tiers: finalFamilies.filter(f => f.pool === pool).reduce((n, f) => n + f.tiers.length, 0),

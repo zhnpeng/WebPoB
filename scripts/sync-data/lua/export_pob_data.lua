@@ -972,75 +972,140 @@ if outUniquesPath then
         end
         if #lines >= 2 then
           -- Versions and functional variants are independent selection axes.
-          local variantCount, versionCount = 0, 0
-          local selectedVariants = {}
+          local variants, versions, selected, groups = {}, {}, {}, {}
+          local name, league = stripTags(lines[1])
           for _, l in ipairs(lines) do
-            if l:match("^Variant:") then variantCount = variantCount + 1 end
-            if l:match("^Version:") then versionCount = versionCount + 1 end
-            if isPoe2 and l:match("^Selected.*Variant.*:") then
-              -- In "Selected Variant Group: group=variant" only the RHS is a variant.
-              local selection = l:match("=%s*(.+)$") or l:match(":%s*(.+)$") or ""
-              for num in selection:gmatch("%d+") do
-                table.insert(selectedVariants, tonumber(num))
+            local variant = l:match("^Variant:%s*(.+)")
+            if variant then table.insert(variants, variant) end
+            local version = l:match("^Version:%s*(.+)")
+            if version then table.insert(versions, version) end
+            if isPoe2 then
+              league = l:match("^League:%s*(.+)") or league
+              local group, choice = l:match("^Selected Variant Group:%s*(%d+)%s*=%s*(%d+)")
+              if group then groups[tonumber(group)] = tonumber(choice)
+              elseif l:match("^Selected Variant:") or l:match("^Selected Alt Variant") then
+                table.insert(selected, tonumber(l:match(":%s*(%d+)")))
               end
             end
           end
-          local pickVar = variantCount > 0 and variantCount or 1
-          local pickVer = versionCount > 0 and versionCount or 1
-          local function selectedLineMatches(line)
-            if not versionMatches(line, pickVer) then return false end
-            if #selectedVariants == 0 then return variantMatches(line, pickVar) end
-            for _, selected in ipairs(selectedVariants) do
-              if variantMatches(line, selected) then return true end
-            end
-            return false
-          end
-          local name = stripTags(lines[1])
-          local baseName = nil
-          local sockets = nil
-          local impCount, rawModIdx = 0, 0
-          local imps, exps = {}, {}
-          for i = 2, #lines do
-            local l = lines[i]
-            local strippedLine = stripTags(l)
-            local socketVal = strippedLine:match("^Sockets:%s*(.+)$")
-            local isMeta = l:match("^Variant:") or l:match("^Version:") or l:match("^League:") or l:match("^Source:") or l:match("^Requires") or l:match("^Selected") or l:match("^Has Alt") or l:match("^Upgrade") or l:match("^LevelReq:") or socketVal ~= nil or l:match("^Limited") or l:match("^Radius:") or l:match("^Item Level:") or l:match("^Quality:") or l == "Corrupted" or l == "Elder Item" or l == "Shaper Item" or l == "Historic" or l == "Synthesised Item" or l == "Fractured Item" or l == "Mirrored" or l == "Searing Exarch Item" or l == "Eater of Worlds Item" or l == "Crusader Item" or l == "Hunter Item" or l == "Redeemer Item" or l == "Warlord Item" or l:match("^Implicit Modifier") or l:match("^Prefix Modifier") or l:match("^Suffix Modifier")
-            if l:match("^Allow Duplicate Variants:") or l:match("^Base Type Id:") or l:match("^Crafted:") then isMeta = true end
-            if isPoe2 and strippedLine == "Desecration makes this item unstable" then isMeta = true end
-            if socketVal and selectedLineMatches(l) then
-              sockets = socketVal:match("^%s*(.-)%s*$")
-            elseif l:match("^Implicits:%s*(%d+)") then
-              impCount = tonumber(l:match("^Implicits:%s*(%d+)")) or 0
-              rawModIdx = 0
-            elseif not baseName and not isMeta then
-              if selectedLineMatches(l) then
-                baseName = stripTags(l)
+          local function template(pickVer)
+            local choices, activeGroups, tags = {}, {}, {}
+            for _, n in ipairs(selected) do table.insert(choices, n) end
+            -- Only select options eligible for this version. A single option may
+            -- be shared by several groups, but cannot fill two slots by default.
+            if isPoe2 then
+              local eligible, used = {}, {}
+              for _, line in ipairs(lines) do
+                if versionMatches(line, pickVer) then
+                  for g in (line:match("{group:([^}]+)}") or ""):gmatch("%d+") do
+                    local id = tonumber(g)
+                    eligible[id] = eligible[id] or {}
+                    for v in (line:match("{variant:([^}]+)}") or ""):gmatch("%d+") do
+                      eligible[id][tonumber(v)] = true
+                    end
+                  end
+                end
               end
-            elseif baseName and not isMeta then
-              -- Implicits counts raw lines across all versions and variants,
-              -- including the ones excluded from the selected template.
-              rawModIdx = rawModIdx + 1
-              if selectedLineMatches(l) then
-                local clean = resolveRollMidpoint(stripTags(l))
-                local isCleanedMeta = clean == "Corrupted" or clean == "Elder Item" or clean == "Shaper Item" or clean == "Historic" or clean == "Synthesised Item" or clean == "Fractured Item" or clean == "Mirrored" or clean == "Searing Exarch Item" or clean == "Eater of Worlds Item" or clean == "Crusader Item" or clean == "Hunter Item" or clean == "Redeemer Item" or clean == "Warlord Item" or clean:match("^Version:")
-                if #clean > 0 and not isCleanedMeta then
-                  appendModifier(rawModIdx <= impCount and imps or exps, clean)
+              local ids = {}
+              for id in pairs(eligible) do table.insert(ids, id) end
+              table.sort(ids)
+              for _, id in ipairs(ids) do
+                local choice = groups[id]
+                if not eligible[id][choice] or used[choice] then
+                  choice = nil
+                  for v = 1, #variants do
+                    if eligible[id][v] and not used[v] then choice = v break end
+                  end
+                end
+                if choice then
+                  activeGroups[tostring(id)] = choice
+                  used[choice] = true
+                  table.insert(choices, choice)
                 end
               end
             end
-          end
+            local function selectedLineMatches(line)
+              if not versionMatches(line, pickVer) then return false end
+              local group = isPoe2 and line:match("{group:([^}]+)}")
+              if group then
+                for id in group:gmatch("%d+") do
+                  if variantMatches(line, activeGroups[id]) then return true end
+                end
+                return false
+              end
+              if #choices == 0 then return variantMatches(line, math.max(1, #variants)) end
+              for _, choice in ipairs(choices) do
+                if variantMatches(line, choice) then return true end
+              end
+              return false
+            end
+            local baseName = nil
+            local sockets = nil
+            local impCount, rawModIdx = 0, 0
+            local imps, exps = {}, {}
+            for i = 2, #lines do
+              local l = lines[i]
+              local strippedLine = stripTags(l)
+              local socketVal = strippedLine:match("^Sockets:%s*(.+)$")
+              local isMeta = l:match("^Variant:") or l:match("^Version:") or l:match("^League:") or l:match("^Source:") or l:match("^Requires") or l:match("^Selected") or l:match("^Has Alt") or l:match("^Upgrade") or l:match("^LevelReq:") or socketVal ~= nil or l:match("^Limited") or l:match("^Radius:") or l:match("^Item Level:") or l:match("^Quality:") or l == "Corrupted" or l == "Elder Item" or l == "Shaper Item" or l == "Historic" or l == "Synthesised Item" or l == "Fractured Item" or l == "Mirrored" or l == "Searing Exarch Item" or l == "Eater of Worlds Item" or l == "Crusader Item" or l == "Hunter Item" or l == "Redeemer Item" or l == "Warlord Item" or l:match("^Implicit Modifier") or l:match("^Prefix Modifier") or l:match("^Suffix Modifier")
+              if l:match("^Allow Duplicate Variants:") or l:match("^Base Type Id:") or l:match("^Crafted:") then isMeta = true end
+              if isPoe2 and strippedLine == "Desecration makes this item unstable" then isMeta = true end
+              if socketVal and selectedLineMatches(l) then
+                sockets = socketVal:match("^%s*(.-)%s*$")
+              elseif l:match("^Implicits:%s*(%d+)") then
+                impCount = tonumber(l:match("^Implicits:%s*(%d+)")) or 0
+                rawModIdx = 0
+              elseif not baseName and not isMeta then
+                if selectedLineMatches(l) then
+                  baseName = stripTags(l)
+                end
+              elseif baseName and not isMeta then
+                -- Implicits counts raw lines across all versions and variants,
+                -- including the ones excluded from the selected template.
+                rawModIdx = rawModIdx + 1
+                if selectedLineMatches(l) then
+                  local clean = resolveRollMidpoint(stripTags(l))
+                  local isCleanedMeta = clean == "Corrupted" or clean == "Elder Item" or clean == "Shaper Item" or clean == "Historic" or clean == "Synthesised Item" or clean == "Fractured Item" or clean == "Mirrored" or clean == "Searing Exarch Item" or clean == "Eater of Worlds Item" or clean == "Crusader Item" or clean == "Hunter Item" or clean == "Redeemer Item" or clean == "Warlord Item" or clean:match("^Version:")
+                  if #clean > 0 and not isCleanedMeta then
+                    local bucket = rawModIdx <= impCount and imps or exps
+                    appendModifier(bucket, clean)
+                    local modTags = isPoe2 and l:match("{tags:([^}]+)}")
+                    if modTags then tags[bucket[#bucket]] = modTags end
+                  end
+                end
+              end
+            end
 
-          local key = baseName and (isPoe2 and name .. "|" .. baseName or name)
-          if #name > 0 and baseName and #baseName > 0 and not seenUnique[key] then
-            seenUnique[key] = true
+            if not baseName or #baseName == 0 then return end
             local entry = {
-              en = name,
-              b = baseName,
-              s = isPoe2 and cat == "flask" and baseName:match(" Charm$") and "Charm 1" or slot,
-              e = exps,
+              b = baseName, e = exps, sk = sockets,
+              i = #imps > 0 and imps or nil,
+              modTags = next(tags) and tags or nil,
+              variantGroups = next(activeGroups) and activeGroups or nil,
             }
-            if #imps > 0 then entry.i = imps end
-            if sockets and #sockets > 0 then entry.sk = sockets end
+            if isPoe2 and #variants > 0 then
+              entry.variant = choices[1] or #variants
+              if #choices > 1 then entry.variantAlts = { unpack(choices, 2) } end
+            end
+            return entry
+          end
+          local entry = template(math.max(1, #versions))
+          local key = entry and (isPoe2 and name .. "|" .. entry.b or name)
+          if #name > 0 and entry and not seenUnique[key] then
+            seenUnique[key] = true
+            entry.en, entry.league = name, league
+            entry.s = isPoe2 and cat == "flask" and entry.b:match(" Charm$") and "Charm 1" or slot
+            if isPoe2 and #variants > 0 then entry.variantNames = variants end
+            if isPoe2 and #versions > 1 then
+              entry.legacyVersions = {}
+              for i = 1, #versions - 1 do
+                local legacy = template(i)
+                if legacy then
+                  legacy.en, legacy.id = versions[i], "version-" .. i
+                  table.insert(entry.legacyVersions, legacy)
+                end
+              end
+            end
             table.insert(uniquesOut, entry)
           end
         end

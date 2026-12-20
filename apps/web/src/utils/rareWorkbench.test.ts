@@ -5,6 +5,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { buildToPobXml, formatItemToPobText, parseItemText, xmlToBuild } from '@webpob/codec';
 import { discoverGrantedSkills, resolveItemEffectiveStats } from '@webpob/calc';
+import { matchPoe2TradeSiteStat } from './poe2/poe2TradeSiteStats';
 import * as data from '@webpob/data';
 import type { EquipmentSlotId, GameId, Item, Locale } from '@webpob/core';
 import { localizeStatLine, registerOfficialItemTemplates } from '@webpob/i18n';
@@ -204,13 +205,30 @@ function buildLoadedItem(item: Item, slot: EquipmentSlotId, game: GameId) {
 }
 
 describe('workbench pools and localization', () => {
+  it.each([
+    ['Opening Blows Leech 30% of Physical Attack Damage as Life', '2352969338'],
+    ['Physical Spell Hits inflict Bleeding', '860496443'],
+    ['Always Poison on Hit with Attacks', '3954735777'],
+    ['Critical Strikes have Culling Strike', '2996445420'],
+  ])('selects %s as fractured and maps the verified trade IDs', (line, hash) => {
+    const payload: data.CompactCraftModsPayload = JSON.parse(readFileSync(
+      new URL('../../public/data/poe2-craft-mods.json', import.meta.url), 'utf8',
+    ));
+    const family = payload.families.find(f => f.pool === 'bloodmarked' && f.tiers[0]?.template === line);
+    expect(family).toBeDefined();
+    expect(createActiveAffixFromFamily(family!, 0, 50).fractured).toBe(true);
+    for (const origin of ['explicit', 'fractured'] as const) {
+      expect(matchPoe2TradeSiteStat(line, origin)?.statId).toBe(origin + '.stat_' + hash);
+    }
+  });
   it('offers game-specific explicit pools with corruption kept separate', () => {
-    expect(getExplicitPoolsForGame('poe2')).toEqual(['base', 'abyss', 'breach', 'essence']);
+    expect(getExplicitPoolsForGame('poe2')).toEqual(['base', 'abyss', 'breach', 'essence', 'bloodmarked']);
     expect(getExplicitPoolsForGame('poe1')).toEqual(['base', 'crafted', 'essence', 'influence']);
   });
   it.each<[CraftModPoolId | 'all', string, string, string]>([
     ['all', 'All Pools', '全部词缀池', '全部詞綴池'],
     ['base', 'Base', '基础词缀', '基礎詞綴'],
+    ['bloodmarked', 'Bloodmarked', '血印词缀', '血印詞綴'],
     ['abyss', 'Abyss', '深渊词缀', '深淵詞綴'],
     ['breach', 'Breach', '裂隙词缀', '裂隙詞綴'],
     ['essence', 'Essence', '精华词缀', '精華詞綴'],

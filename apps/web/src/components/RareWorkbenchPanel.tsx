@@ -78,6 +78,7 @@ type Picker = { kind: CraftModKind; index: number };
 type Pool = CraftModPoolId | 'all';
 const poolColors: Record<CraftModPoolId, string> = {
   base: 'text-zinc-400 border-zinc-600/40',
+  bloodmarked: 'text-red-300 border-red-400/40',
   abyss: 'text-purple-300 border-purple-400/40',
   breach: 'text-fuchsia-300 border-fuchsia-400/40',
   essence: 'text-cyan-300 border-cyan-400/40',

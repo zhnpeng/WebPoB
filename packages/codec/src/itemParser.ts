@@ -528,6 +528,8 @@ export function parseItemText(
   let selectedBaseVariant: number | undefined;
   let selectedVariantFromText: number | undefined;
   const selectedAltVariantsFromText: number[] = [];
+  let league: string | undefined;
+  const altNames = ['', 'Two', 'Three', 'Four', 'Five'];
   const variantGroupSelections = new Map<number, number>();
   // groupId -> variantId -> Set of eligible versions (0 = all versions)
   const variantGroups = new Map<number, Map<number, Set<number>>>();
@@ -685,11 +687,17 @@ export function parseItemText(
       selectedVariantFromText = Number(selVariantMatch[1]);
       continue;
     }
+    const sourceLeague = line.match(/^League\s*[:：]\s*(.+)$/i);
+    if (sourceLeague) league = sourceLeague[1];
     const selAltVariantMatch = line.match(
-      /^Selected Alt Variant(?:\s+(?:Two|Three|Four|Five))?\s*[:：]\s*(\d+)$/i,
+      /^(Selected|Has) Alt Variant\s*(Two|Three|Four|Five|[2-5])?\s*[:：]\s*(\d+|true|false)$/i,
     );
     if (selAltVariantMatch) {
-      selectedAltVariantsFromText.push(Number(selAltVariantMatch[1]));
+      const index = selAltVariantMatch[2] ?? '';
+      const slot = Number(index) ? Number(index) - 1 : altNames.findIndex(n => n.toLowerCase() === index.toLowerCase());
+      if (selAltVariantMatch[1]!.toLowerCase() === 'selected' && Number(selAltVariantMatch[3]) > 0) {
+        selectedAltVariantsFromText[slot] = Number(selAltVariantMatch[3]);
+      }
       continue;
     }
     const selVersionMatch = line.match(/^Selected Version\s*[:：]\s*(\d+)$/i);
@@ -788,12 +796,14 @@ export function parseItemText(
   }
 
   // Resolve active unique variants (PoB `<Item variant="...">` / `Selected Variant: N` / `Variant:` list)
+  const groupChoices = [...variantGroupSelections].sort(([a], [b]) => a - b).map(([, value]) => value);
   const resolvedPrimaryVariant =
     options?.variant ??
-    selectedVariantFromText ??
+    selectedVariantFromText ?? groupChoices[0] ??
     (variantListCount > 0 ? variantListCount : undefined);
   const resolvedAltVariants =
-    options?.variantAlts ?? selectedAltVariantsFromText;
+    options?.variantAlts ?? (selectedAltVariantsFromText.length
+      ? selectedAltVariantsFromText.filter(Number.isFinite) : groupChoices.slice(1));
   const selectedVariantList: number[] = [];
   if (resolvedPrimaryVariant !== undefined && Number.isFinite(resolvedPrimaryVariant)) {
     selectedVariantList.push(resolvedPrimaryVariant);
@@ -976,7 +986,7 @@ export function parseItemText(
 
     // PoB Variant / Version / Runeforging Base Variant headers (already processed in pre-scan)
     if (
-      /^(?:Variant|Version|Base Variant|Base Type Id|Selected Variant|Selected Alt Variant(?:\s+(?:Two|Three|Four|Five))?|Selected Version|Selected Variant Group|Selected Base Variant|Allow Duplicate Variants)\s*[:：]/i.test(
+      /^(?:Variant|Version|Base Variant|Base Type Id|Selected Variant|Selected Alt Variant(?:\s*(?:Two|Three|Four|Five|[2-5]))?|Selected Version|Selected Variant Group|Selected Base Variant|Allow Duplicate Variants)\s*[:：]/i.test(
         line,
       )
     ) {
@@ -1040,7 +1050,7 @@ export function parseItemText(
       /^Requires\s*(?::|Level\b|(?:\d+\s+)?(?:Str|Dex|Int|Strength|Dexterity|Intelligence)\b)/i.test(line) ||
       /^(?:范围|範圍|半径|半徑)\s*[:：]/.test(line) ||
       /^(?:Unique ID|Requirements|需求|Item Level|物品等级|需求等级|Note|备注|Weapon Range|攻击范围|Limited to|仅限|Radius|影响范围|ArmourBasePercentile|EvasionBasePercentile|EnergyShieldBasePercentile|WardBasePercentile|<ModRange\b)/i.test(line) ||
-      /^(?:Rune|符文|Crafted|Prefix|Suffix|League|Source|Upgrade|Unreleased|Catalyst|CatalystQuality|Cluster Jewel Skill|Cluster Jewel Node Count|Talisman Tier|Memory Strands|Graftblood|Intangibility|Charm Slots|Has Alt Variant(?:\s+(?:Two|Three|Four|Five))?|Allow Duplicate Variants|Has Variants|Selected Variants)\s*[:：]/i.test(line) ||
+      /^(?:Rune|符文|Crafted|Prefix|Suffix|League|Source|Upgrade|Unreleased|Catalyst|CatalystQuality|Cluster Jewel Skill|Cluster Jewel Node Count|Talisman Tier|Memory Strands|Graftblood|Intangibility|Charm Slots|Has Alt Variant(?:\s*(?:Two|Three|Four|Five|[2-5]))?|Allow Duplicate Variants|Has Variants|Selected Variants)\s*[:：]/i.test(line) ||
       /^(?:Str|Dex|Int|Strength|Dexterity|Intelligence|力量|敏捷|智慧|Class|职业)\s*[:：]\s*\d+/i.test(line) ||
       /^(?:Unidentified|未鉴定|未鑑定|Split|已分裂|Historic|Foulborn Unique|Foil Unique(?:\s*\([^)]*\))?|Synthesised Item|追忆物品|追憶物品|Fractured Item|分裂物品|破溃物品|破潰物品|Searing Exarch Item|Eater of Worlds Item|Shaper Item|Elder Item|Crusader Item|Hunter Item|Redeemer Item|Warlord Item)$/i.test(line)
     ) {
@@ -1889,6 +1899,8 @@ export function parseItemText(
     ...(doubleCorrupted ? { doubleCorrupted: true } : {}),
     ...(sanctified ? { sanctified: true } : {}),
     ...(mirrored ? { mirrored: true } : {}),
+    ...(league ? { league } : {}),
+    ...(resolvedAltVariants.length ? { variantAlts: resolvedAltVariants } : {}),
     ...(resolvedPrimaryVariant !== undefined ? { variant: resolvedPrimaryVariant } : {}),
     ...(selectedVariantFromText !== undefined ? { selectedVariant: selectedVariantFromText } : {}),
     localStatsPrecomputed,
@@ -1967,6 +1979,8 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
       if (ml.desecrated) t += '{desecrated}';
       if (ml.mutated) t += '{mutated}';
       if (ml.unscalable) t += '{unscalable}';
+      // Catalyst values in the flat arrays are already scaled.
+      if (game === 'poe2' && ml.modTags?.length && !item.catalystQuality) t += '{tags:' + ml.modTags.join(',') + '}';
       const key = modLineTagKey(ml.line);
       const q = modLineTagQueues.get(key) ?? [];
       q.push(t);
@@ -2026,6 +2040,16 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
     canonicalBase
   ) {
     lines.push(canonicalBase);
+  }
+  if (game === 'poe2') {
+    if (item.league) lines.push('League: ' + item.league);
+    if (item.variantAlts?.length) {
+      lines.push('Selected Variant: ' + (item.selectedVariant ?? item.variant ?? 1));
+      item.variantAlts.forEach((v, i) => {
+        const suffix = ['', ' Two', ' Three', ' Four', ' Five'][i] ?? '';
+        lines.push('Has Alt Variant' + suffix + ': true', 'Selected Alt Variant' + suffix + ': ' + v);
+      });
+    }
   }
   if (item.quality > 0) {
     lines.push(`Quality: ${item.quality}`);

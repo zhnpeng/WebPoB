@@ -21,6 +21,7 @@ import {
   scaleModLineByMultiplier,
 } from './equipmentAndFlasks.js';
 import { isKalandrasTouch } from './calcSharedHelpers.js';
+import { countAffinityTags } from './poe2/poe2Sync2854Affinity.js';
 import type { ModDB } from './modDb.js';
 import { parseModLines, type ParseModOptions } from './modParser.js';
 import { parseSocketedGemBonuses, resolveGemBonuses, resolveSupportGemLevelBonus } from './gemBonus.js';
@@ -665,6 +666,12 @@ export function evaluatePreStatBuildEnablingUniques(
     ...ctx.equippedItems,
     ...(ctx.socketedJewels ?? []).map((item, i) => ({ slot: `Jewel ${i + 1}`, item })),
   ];
+
+  if (ctx.game === 'poe2') {
+    for (const [tag, count] of countAffinityTags(ctx.equippedItems.map(({ item }) => item))) {
+      db.setMultiplier('AffinityItem' + tag, count);
+    }
+  }
 
   let crystallisedOmniscienceActive = false;
   let omniResDivisor = 15;
@@ -2393,6 +2400,12 @@ export function applyPoolConversionsAndKeystones(
   const finalArmour = Math.round(db.calcStat('Armour').total);
   const finalEvasion = Math.round(db.calcStat('Evasion').total);
   const finalWard = Math.round(db.calcStat('Ward').total);
+  // Static flask preview assumes full Ward at expiry. Losing current Ward
+  // does not reduce maximum Ward. The Guard evaluator handles replacement/caps.
+  if (ctx.game === 'poe2' && finalWard > 0 && !db.flag('FlasksDoNotApplyToPlayer')) {
+    const percent = db.sum('BASE', 'GuardFromWardOnFlaskEnd');
+    if (percent > 0) db.addMod(mkMod('GuardAbsorbLimit', 'MAX', Math.floor(finalWard * percent / 100), 'Flask: Runic Ward'));
+  }
   const finalChaosResMax =
     db.override('ChaosResistMax') ?? Math.round(db.sum('BASE', 'ChaosResistMax'));
   const finalChaosRes =

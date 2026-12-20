@@ -1520,6 +1520,10 @@ for (const [template, origins] of POE2_TRADE_STAT_TEMPLATES) {
 
 /** Match only verified origin IDs; never manufacture a prefix for an unsupported origin. */
 export function matchPoe2TradeSiteStat(canonicalEn: string, origin: AffixOrigin): Poe2TradeStatMatch | null {
+  // Bloodmarked's guaranteed poison shares the numeric chance trade stat.
+  if (/^Always Poison on Hit with Attacks$/i.test(canonicalEn) && (origin === 'fractured' || origin === 'explicit')) {
+    return matchPoe2TradeSiteStat('100% chance to Poison on Hit with Attacks', origin);
+  }
   if (origin === 'enchant') {
     const anoint = matchPoe2AllocatesNotable(canonicalEn);
     if (anoint) return anoint;

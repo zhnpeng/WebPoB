@@ -1819,7 +1819,9 @@ const COMMON_PRE_RULES: ParserRule[] = [
   },
   {
     pattern: /^Critical Strikes(?: with (Daggers|Claws|Swords|Axes|Maces|Bows|Wands|Staves|Attacks|Spells))? have Culling Strike$/i,
-    build: (m, src) => {
+    build: (m, src, opts) => {
+      // PoE 2's unqualified wording refers specifically to Strike skills.
+      if (opts?.game === 'poe2' && !m[1]) return [];
       const scope = (m[1] ?? '').toLowerCase();
       const fl =
         scope === 'daggers'

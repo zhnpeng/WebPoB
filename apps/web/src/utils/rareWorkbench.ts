@@ -446,6 +446,7 @@ export function getCraftPoolLabel(
   const labels = {
     all: ['全部词缀池', 'All Pools', '全部詞綴池'],
     base: ['基础词缀', 'Base', '基礎詞綴'],
+    bloodmarked: ['血印词缀', 'Bloodmarked', '血印詞綴'],
     abyss: ['深渊词缀', 'Abyss', '深淵詞綴'],
     breach: ['裂隙词缀', 'Breach', '裂隙詞綴'],
     essence: ['精华词缀', 'Essence', '精華詞綴'],
@@ -493,6 +494,7 @@ export function createActiveAffixFromFamily(
     affixName: tier.affix,
     roll: clampRollPct(roll),
     crafted: family.pool === 'crafted',
+    ...(tier.fractured ? { fractured: true } : {}),
   };
 }
 
@@ -507,7 +509,7 @@ export function switchAffixTier(
     ...createActiveAffixFromFamily(family, index, affix.roll),
     crafted: affix.crafted,
     desecrated: affix.desecrated,
-    fractured: affix.fractured,
+    fractured: family.tiers[index]?.fractured || affix.fractured,
   };
 }
 
