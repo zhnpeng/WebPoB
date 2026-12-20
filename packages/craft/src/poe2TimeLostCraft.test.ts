@@ -157,4 +157,32 @@ describe('PoE 2 Time-Lost jewels (#45)', () => {
       '25% reduced Effect of Small Passive Skills in Radius',
     ]);
   });
+
+  it('requires in-bounds rolls for compound matching so shields keep separate affixes and armour matches the exact hybrid tier', () => {
+    const shield = importCoreItemToCrafting({
+      id: 'aged-tower-shield',
+      name: 'Test Shield',
+      baseName: 'Aged Tower Shield',
+      slotType: 'Weapon 2',
+      rarity: 'RARE',
+      quality: 0,
+      implicits: [],
+      explicits: ['101% increased Armour', '+254 to Stun Threshold'],
+    }, ctx);
+    expect(shield.prefixes.map(p => p.modId)).toEqual(['LocalIncreasedPhysicalDamageReductionRatingPercent8_']);
+    expect(shield.suffixes.map(s => s.modId)).toEqual(['StunThreshold10']);
+
+    const mail = importCoreItemToCrafting({
+      id: 'ancestral-mail',
+      name: 'Test Mail',
+      baseName: 'Ancestral Mail',
+      slotType: 'Body Armour',
+      rarity: 'RARE',
+      quality: 0,
+      implicits: [],
+      explicits: ['+150 to Armour', '+142 to Evasion Rating'],
+    }, ctx);
+    expect(mail.prefixes.map(p => p.modId)).toEqual(['LocalBaseArmourAndEvasionRating8']);
+    expect(mail.suffixes).toEqual([]);
+  });
 });
