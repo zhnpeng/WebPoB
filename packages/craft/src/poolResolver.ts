@@ -248,6 +248,7 @@ export function getActiveItemTags(state: CraftingItemState, ctx: CraftDataContex
   if (tags.size === 1 && clsLower) {
     tags.add(clsLower);
   }
+  if (state.runes.some((r) => /Thrud's Might/i.test(r))) tags.add('destruction');
 
   for (const imp of state.implicits) {
     if (/Can roll Ring Modifiers/i.test(imp)) tags.add('ring');

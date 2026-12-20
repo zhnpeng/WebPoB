@@ -2,9 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  BookOpen,
   ClipboardPaste,
   Coins,
   Compass,
+  GitBranch,
+  ListOrdered,
   Plus,
   RotateCcw,
   Search,
@@ -16,13 +19,19 @@ import type { Locale } from '@webpob/core';
 import { parseItemText } from '@webpob/codec';
 import { getCraftMetaForGame, lookupBaseNameZh, lookupBaseNameZhTw } from '@webpob/data';
 import {
+  analyzeOptimalItemLevels,
+  buildRouteDecisionTree,
+  createBlankCraftingItem,
   DEFAULT_CRAFT_PRICES,
   extractTargetsFromItemState,
   getAffixCapacities,
   getMaterialPriceEx,
   importCoreItemToCrafting,
+  resolveBreachSkillPromotion,
   solveCraftingRoutes,
   type CraftDataContext,
+  type CraftFlexibleTargetGroup,
+  type CraftFormulaRecipe,
   type CraftingItemState,
   type CraftPriceTable,
   type CraftRouteGoal,
@@ -32,6 +41,7 @@ import {
 import { t as translate, toTraditionalZh, uiText } from '@webpob/i18n';
 import { ItemIcon } from '../ItemIcon';
 import { CraftMaterialIcon } from './CraftMaterialIcon';
+import { CraftingDecisionTreeView } from './CraftingDecisionTreeView';
 
 import {
   formatCraftText,
@@ -110,6 +120,8 @@ interface CraftingRoutePlannerModalProps {
   locale: Locale;
   ctx: CraftDataContext;
   currentWorkbenchItem: CraftingItemState;
+  initialRecipe?: CraftFormulaRecipe | null;
+  onOpenFormulaBook?: () => void;
   onStartGuidedRoute: (
     goal: CraftRouteGoal,
     route: SolvedCraftRoute,
@@ -123,6 +135,8 @@ export function CraftingRoutePlannerModal({
   locale,
   ctx,
   currentWorkbenchItem,
+  initialRecipe,
+  onOpenFormulaBook,
   onStartGuidedRoute,
 }: CraftingRoutePlannerModalProps) {
   const [baseName, setBaseName] = useState<string>(currentWorkbenchItem.baseName);
@@ -130,6 +144,12 @@ export function CraftingRoutePlannerModal({
   const [targets, setTargets] = useState<CraftTargetAffix[]>(() =>
     extractTargetsFromItemState(currentWorkbenchItem, ctx),
   );
+  const [flexibleGroups, setFlexibleGroups] = useState<CraftFlexibleTargetGroup[]>([]);
+  const [useCurrentItemAsStart, setUseCurrentItemAsStart] = useState<boolean>(false);
+  const [marketPriceInput, setMarketPriceInput] = useState<string>('');
+  const [marketPriceUnit, setMarketPriceUnit] = useState<'ex' | 'div'>('ex');
+  const [promoteSkillPlusOneViaBreach, setPromoteSkillPlusOneViaBreach] = useState<boolean>(false);
+  const [routeViewMode, setRouteViewMode] = useState<'steps' | 'tree'>('steps');
 
   const [pickerSide, setPickerSide] = useState<'ALL' | 'P' | 'S'>('ALL');
   const [pickerSearch, setPickerSearch] = useState('');
@@ -142,72 +162,157 @@ export function CraftingRoutePlannerModal({
   const [selectedStrategyId, setSelectedStrategyId] = useState<string | null>(null);
   const [prepareCleanStart, setPrepareCleanStart] = useState<boolean>(true);
 
-  // Sync base when modal opens if current goal list is empty
+  // Sync base and targets when modal opens (either from a Formula Book recipe or the workbench)
   useEffect(() => {
     if (!open) return;
+    setPrices(loadSavedCraftPrices());
+    setSelectedStrategyId(null);
+    setRouteViewMode('steps');
+    setFlexibleGroups([]);
+    setPromoteSkillPlusOneViaBreach(false);
+    setUseCurrentItemAsStart(false);
+
+    if (initialRecipe) {
+      setBaseName(initialRecipe.baseName);
+      setItemLevel(initialRecipe.recommendedIlvl);
+      setPromoteSkillPlusOneViaBreach(Boolean(initialRecipe.promoteSkillPlusOneViaBreach));
+      const groups = listCraftGuideGoalGroups(
+        initialRecipe.baseName,
+        initialRecipe.recommendedIlvl,
+        ctx,
+      );
+      const enriched: CraftTargetAffix[] = initialRecipe.plannerTargets.map((target) => {
+        const match =
+          groups.find(
+            (g) =>
+              g.side === target.side &&
+              g.group === target.group &&
+              (!target.sourcePool ||
+                (g.origin === 'normal'
+                  ? (ctx.modById.get(g.bestModId)?.p ?? 'item')
+                  : g.origin) === target.sourcePool),
+          ) ?? groups.find((g) => g.side === target.side && g.group === target.group);
+        return {
+          ...target,
+          sampleEn: match?.sampleEn ?? target.group,
+          sampleZh: match?.sampleZh ?? target.group,
+          sampleZhTw: match?.sampleZhTw ?? match?.sampleZh ?? target.group,
+        };
+      });
+      setTargets(enriched);
+      return;
+    }
+
     setBaseName(currentWorkbenchItem.baseName);
     setItemLevel(currentWorkbenchItem.itemLevel);
     const extracted = extractTargetsFromItemState(currentWorkbenchItem, ctx);
     if (extracted.length > 0) {
       setTargets(extracted);
+      return;
     }
-  }, [open, currentWorkbenchItem, ctx]);
+
+    // Seed 3 sensible default targets when opened on a blank white item so users see an instant route demo
+    const groups = listCraftGuideGoalGroups(
+      currentWorkbenchItem.baseName,
+      currentWorkbenchItem.itemLevel,
+      ctx,
+    );
+    const p1 = groups.find((g) => g.side === 'P' && g.origin === 'normal');
+    const s1 = groups.find((g) => g.side === 'S' && g.origin === 'normal');
+    const s2 = groups.find(
+      (g) => g.side === 'S' && g.origin === 'normal' && g.group !== s1?.group,
+    );
+    const seeded: CraftTargetAffix[] = [];
+    for (const grp of [p1, s1, s2]) {
+      if (!grp) continue;
+      seeded.push({
+        side: grp.side,
+        group: grp.group,
+        maxTierRank: Math.min(2, grp.totalTiers),
+        sampleEn: grp.sampleEn,
+        sampleZh: grp.sampleZh,
+        sampleZhTw: grp.sampleZhTw,
+      });
+    }
+    setTargets(seeded);
+  }, [open, initialRecipe, currentWorkbenchItem, ctx]);
 
   const availableGroups = useMemo(
     () => (open ? listCraftGuideGoalGroups(baseName, itemLevel, ctx) : []),
     [open, baseName, itemLevel, ctx],
   );
 
-  // Seed 3 sensible default targets when opened on a blank white item so users see an instant route demo
-  useEffect(() => {
-    if (!open || targets.length > 0 || availableGroups.length === 0) return;
-    const p1 = availableGroups.find((g) => g.side === 'P' && g.origin === 'normal');
-    const s1 = availableGroups.find((g) => g.side === 'S' && g.origin === 'normal');
-    const s2 = availableGroups.find(
-      (g) => g.side === 'S' && g.origin === 'normal' && g.group !== s1?.group,
-    );
-    const seeded: CraftTargetAffix[] = [];
-    if (p1) {
-      seeded.push({
-        side: 'P',
-        group: p1.group,
-        maxTierRank: Math.min(2, p1.totalTiers),
-        sampleEn: p1.sampleEn,
-        sampleZh: p1.sampleZh,
-        sampleZhTw: p1.sampleZhTw,
-      });
-    }
-    if (s1) {
-      seeded.push({
-        side: 'S',
-        group: s1.group,
-        maxTierRank: Math.min(2, s1.totalTiers),
-        sampleEn: s1.sampleEn,
-        sampleZh: s1.sampleZh,
-        sampleZhTw: s1.sampleZhTw,
-      });
-    }
-    if (s2) {
-      seeded.push({
-        side: 'S',
-        group: s2.group,
-        maxTierRank: Math.min(2, s2.totalTiers),
-        sampleEn: s2.sampleEn,
-        sampleZh: s2.sampleZh,
-        sampleZhTw: s2.sampleZhTw,
-      });
-    }
-    if (seeded.length > 0) setTargets(seeded);
-  }, [open, targets.length, availableGroups]);
+  const selectedBaseClass = ctx.bases[baseName]?.itemClass ?? ctx.bases[baseName]?.itemType ?? '';
+  const editableMaterials = getRoutePlannerEditableMaterials(selectedBaseClass, ctx, locale);
+
+  const pCount = targets.filter((t) => t.side === 'P').length;
+  const sCount = targets.filter((t) => t.side === 'S').length;
+  const flexPCount = flexibleGroups.filter((g) => g.side === 'P').length;
+  const flexSCount = flexibleGroups.filter((g) => g.side === 'S').length;
+
+  const benchMatchesGoalBase = currentWorkbenchItem.baseName === baseName && currentWorkbenchItem.itemLevel === itemLevel;
+  const canUseCurrentItemAsStart =
+    benchMatchesGoalBase &&
+    currentWorkbenchItem.prefixes.length + currentWorkbenchItem.suffixes.length > 0 &&
+    !currentWorkbenchItem.corrupted &&
+    !currentWorkbenchItem.sanctified;
 
   const capacities = useMemo(() => {
-    const dummy = { ...currentWorkbenchItem, baseName, rarity: 'RARE' as const };
-    return getAffixCapacities(dummy);
-  }, [currentWorkbenchItem, baseName]);
+    const base = useCurrentItemAsStart && canUseCurrentItemAsStart
+      ? { ...currentWorkbenchItem, rarity: 'RARE' as const }
+      : createBlankCraftingItem(baseName, ctx, { itemLevel, rarity: 'RARE' });
+    return getAffixCapacities(base);
+  }, [useCurrentItemAsStart, canUseCurrentItemAsStart, currentWorkbenchItem, baseName, itemLevel, ctx]);
+
+  const canPromoteBreach = useMemo(
+    () =>
+      Boolean(resolveBreachSkillPromotion(baseName, itemLevel, targets, ctx, prices)) &&
+      (targets.some((t) => t.group === 'LocalMaximumQuality') ||
+        pCount + flexPCount < capacities.maxPrefixes),
+    [baseName, itemLevel, targets, ctx, prices, pCount, flexPCount, capacities.maxPrefixes],
+  );
+
+  const effectivePromoteBreach = promoteSkillPlusOneViaBreach && canPromoteBreach;
+
+  const marketFinishedPriceEx = useMemo(() => {
+    const parsed = Number(marketPriceInput);
+    if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
+    return marketPriceUnit === 'div' ? parsed * prices.divineToExalt : parsed;
+  }, [marketPriceInput, marketPriceUnit, prices.divineToExalt]);
 
   const goal: CraftRouteGoal = useMemo(
-    () => ({ baseName, itemLevel, targets }),
-    [baseName, itemLevel, targets],
+    () => ({
+      baseName,
+      itemLevel,
+      targets,
+      ...(useCurrentItemAsStart && canUseCurrentItemAsStart
+        ? { startingItem: currentWorkbenchItem }
+        : {}),
+      ...(flexibleGroups.length > 0 ? { flexibleGroups } : {}),
+      ...(marketFinishedPriceEx !== undefined ? { marketFinishedPriceEx } : {}),
+      ...(effectivePromoteBreach ? { promoteSkillPlusOneViaBreach: true } : {}),
+    }),
+    [
+      baseName,
+      itemLevel,
+      targets,
+      useCurrentItemAsStart,
+      canUseCurrentItemAsStart,
+      currentWorkbenchItem,
+      flexibleGroups,
+      marketFinishedPriceEx,
+      effectivePromoteBreach,
+    ],
+  );
+
+  const ilvlReport = useMemo(
+    () => open && (targets.length > 0 || flexibleGroups.length > 0)
+      ? analyzeOptimalItemLevels(baseName, itemLevel, targets, ctx, {
+          flexibleGroups,
+          promoteSkillPlusOneViaBreach: effectivePromoteBreach,
+        })
+      : null,
+    [open, baseName, itemLevel, targets, ctx, flexibleGroups, effectivePromoteBreach],
   );
 
   const report = useMemo(
@@ -224,13 +329,77 @@ export function CraftingRoutePlannerModal({
     );
   }, [report, selectedStrategyId]);
 
-  const selectedBaseClass = ctx.bases[baseName]?.itemClass ?? ctx.bases[baseName]?.itemType ?? '';
-  const editableMaterials = getRoutePlannerEditableMaterials(selectedBaseClass, ctx, locale);
+  const decisionTree = useMemo(
+    () =>
+      open && activeRoute && routeViewMode === 'tree'
+        ? buildRouteDecisionTree(activeRoute, goal, ctx)
+        : null,
+    [open, activeRoute, routeViewMode, goal, ctx],
+  );
+
+  const flexiblePresets = useMemo<CraftFlexibleTargetGroup[]>(() => {
+    if (!open || availableGroups.length === 0) return [];
+    const bySide = (side: 'P' | 'S') =>
+      new Set(availableGroups.filter((g) => g.side === side && g.origin === 'normal').map((g) => g.group));
+    const pSet = bySide('P');
+    const sSet = bySide('S');
+    const presets: CraftFlexibleTargetGroup[] = [];
+    const eleRes = ['FireResistance', 'ColdResistance', 'LightningResistance'].filter(
+      (g) => sSet.has(g) && !targets.some((t) => t.side === 'S' && t.group === g),
+    );
+    if (eleRes.length >= 2) {
+      presets.push({
+        id: 'flex_any_ele_res',
+        side: 'S',
+        groups: eleRes,
+        minCount: 1,
+        maxTierRank: 2,
+        labelEn: 'Any Elemental Resistance (Fire / Cold / Lightning)',
+        labelZh: '任意元素抗性（火 / 冰 / 电）',
+        labelZhTw: '任意元素抗性（火 / 冰 / 電）',
+      });
+    }
+    const attrs = ['Strength', 'Dexterity', 'Intelligence'].filter(
+      (g) => sSet.has(g) && !targets.some((t) => t.side === 'S' && t.group === g),
+    );
+    if (attrs.length >= 2) {
+      presets.push({
+        id: 'flex_any_attr',
+        side: 'S',
+        groups: attrs,
+        minCount: 1,
+        maxTierRank: 2,
+        labelEn: 'Any Attribute (STR / DEX / INT)',
+        labelZh: '任意核心属性（力 / 敏 / 智）',
+        labelZhTw: '任意核心屬性（力 / 敏 / 智）',
+      });
+    }
+    const defs = [
+      'IncreasedLife',
+      'LocalEnergyShield',
+      'LocalEnergyShieldPercent',
+      'LocalPhysicalDamageReductionRating',
+      'LocalEvasionRating',
+    ].filter((g) => pSet.has(g) && !targets.some((t) => t.side === 'P' && t.group === g));
+    if (defs.length >= 2) {
+      presets.push({
+        id: 'flex_any_defence',
+        side: 'P',
+        groups: defs,
+        minCount: 1,
+        maxTierRank: 2,
+        labelEn: 'Any Core Defence Prefix (Life / ES / AR / EV)',
+        labelZh: '任意防御前缀（生命 / 护盾 / 护甲 / 闪避）',
+        labelZhTw: '任意防禦前綴（生命 / 護盾 / 護甲 / 閃避）',
+      });
+    }
+    return presets;
+  }, [open, availableGroups, targets]);
 
   if (!open) return null;
 
-  const pCount = targets.filter((t) => t.side === 'P').length;
-  const sCount = targets.filter((t) => t.side === 'S').length;
+  const totalPCount = pCount + flexPCount + (effectivePromoteBreach && !targets.some((t) => t.group === 'LocalMaximumQuality') ? 1 : 0);
+  const totalSCount = sCount + flexSCount;
 
   const filteredPickerGroups = availableGroups.filter((g) => {
     if (pickerSide !== 'ALL' && g.side !== pickerSide) return false;
@@ -241,8 +410,8 @@ export function CraftingRoutePlannerModal({
   });
 
   const handleAddTarget = (grp: (typeof availableGroups)[number]) => {
-    if (grp.side === 'P' && pCount >= capacities.maxPrefixes) return;
-    if (grp.side === 'S' && sCount >= capacities.maxSuffixes) return;
+    if (grp.side === 'P' && totalPCount >= capacities.maxPrefixes) return;
+    if (grp.side === 'S' && totalSCount >= capacities.maxSuffixes) return;
     setTargets((prev) => [
       ...prev,
       {
@@ -255,6 +424,13 @@ export function CraftingRoutePlannerModal({
         sampleZhTw: grp.sampleZhTw,
       },
     ]);
+  };
+
+  const handleAddFlexibleGroup = (preset: CraftFlexibleTargetGroup) => {
+    if (flexibleGroups.some((g) => g.id === preset.id)) return;
+    if (preset.side === 'P' && totalPCount >= capacities.maxPrefixes) return;
+    if (preset.side === 'S' && totalSCount >= capacities.maxSuffixes) return;
+    setFlexibleGroups((prev) => [...prev, preset]);
   };
 
   const handleReversePasteExtract = () => {
@@ -289,6 +465,9 @@ export function CraftingRoutePlannerModal({
     setBaseName(imported.baseName);
     setItemLevel(imported.itemLevel);
     setTargets(extracted);
+    setFlexibleGroups([]);
+    setUseCurrentItemAsStart(false);
+    setPromoteSkillPlusOneViaBreach(false);
     setReverseError(null);
     setReversePasteOpen(false);
     setReversePasteText('');
@@ -348,6 +527,17 @@ export function CraftingRoutePlannerModal({
             )}
           </p>
           <div className="flex flex-wrap items-center gap-1.5">
+            {onOpenFormulaBook && (
+              <button
+                type="button"
+                data-testid="craft-route-open-formula-btn"
+                onClick={onOpenFormulaBook}
+                className="inline-flex max-w-full flex-wrap items-center gap-1 break-words px-2.5 py-1 rounded text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/45 text-amber-200 cursor-pointer"
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>{uiText(locale, '1.0 公式化宝典', 'Formula Book', '1.0 公式化寶典')}</span>
+              </button>
+            )}
             <button
               type="button"
               data-testid="craft-route-reverse-open-btn"
@@ -365,6 +555,9 @@ export function CraftingRoutePlannerModal({
                   setBaseName(currentWorkbenchItem.baseName);
                   setItemLevel(currentWorkbenchItem.itemLevel);
                   setTargets(extracted);
+                  setFlexibleGroups([]);
+                  setUseCurrentItemAsStart(false);
+                  setPromoteSkillPlusOneViaBreach(false);
                 }
               }}
               className="inline-flex max-w-full flex-wrap items-center gap-1 break-words px-2.5 py-1 rounded text-xs bg-[#171d2e] hover:bg-[#1f273d] border border-[#2c3550] text-zinc-200 cursor-pointer"
@@ -587,21 +780,204 @@ export function CraftingRoutePlannerModal({
                   </div>
                 </div>
 
+                {/* Smart ilvl Breakpoint Optimizer */}
+                {ilvlReport && (
+                  <div
+                    data-testid="craft-route-ilvl-optimizer"
+                    className="rounded-md border border-emerald-500/30 bg-[#0d1421] p-2 space-y-1.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="text-[11px] font-semibold text-emerald-200">
+                        {uiText(locale, '智能卡物等分析', 'Smart iLvl Optimizer', '智慧卡物等分析')}
+                      </span>
+                      {ilvlReport.recommendedIlvl !== itemLevel && (
+                        <button
+                          type="button"
+                          data-testid="craft-route-apply-recommended-ilvl"
+                          onClick={() => setItemLevel(ilvlReport.recommendedIlvl)}
+                          className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-100 cursor-pointer"
+                        >
+                          {uiText(
+                            locale,
+                            `应用推荐 iLvl ${ilvlReport.recommendedIlvl}`,
+                            `Apply iLvl ${ilvlReport.recommendedIlvl}`,
+                            `套用推薦 iLvl ${ilvlReport.recommendedIlvl}`,
+                          )}
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-[10px] text-zinc-300 break-words leading-relaxed">
+                      {formatCraftText(
+                        locale === 'en'
+                          ? ilvlReport.summaryEn
+                          : locale === 'zh-TW'
+                            ? ilvlReport.summaryZhTw
+                            : ilvlReport.summaryZh,
+                        locale,
+                      )}
+                    </p>
+                    <div className="flex flex-wrap gap-1">
+                      {ilvlReport.breakpoints.map((bp) => {
+                        const active = bp.itemLevel === itemLevel;
+                        return (
+                          <button
+                            key={bp.itemLevel}
+                            type="button"
+                            onClick={() => setItemLevel(bp.itemLevel)}
+                            title={formatCraftText(
+                              locale === 'en' ? bp.noteEn : locale === 'zh-TW' ? bp.noteZhTw : bp.noteZh,
+                              locale,
+                            )}
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-mono border cursor-pointer transition ${
+                              active
+                                ? 'bg-emerald-500/25 border-emerald-400 text-emerald-100 font-bold'
+                                : bp.isRecommended
+                                  ? 'bg-amber-500/15 border-amber-400/55 text-amber-200'
+                                  : bp.feasible
+                                    ? 'bg-[#151c2d] border-[#29334d] text-zinc-300 hover:border-zinc-500'
+                                    : 'bg-[#10131d] border-[#1f2638] text-zinc-500 opacity-65'
+                            }`}
+                          >
+                            {bp.isRecommended ? '★' : ''}
+                            {bp.itemLevel}
+                            {bp.usesUpgradingForgemark
+                              ? uiText(locale, '·升阶', '·Up', '·升階')
+                              : bp.feasible && bp.targetWeightPct > 0
+                                ? ` (${bp.targetWeightPct.toFixed(1)}%)`
+                                : ''}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {(() => {
+                      const activeBp = ilvlReport.breakpoints.find((b) => b.itemLevel === itemLevel);
+                      if (!activeBp) return null;
+                      const tools =
+                        locale === 'en'
+                          ? activeBp.unlockedCheapToolsEn
+                          : locale === 'zh-TW'
+                            ? activeBp.unlockedCheapToolsZhTw
+                            : activeBp.unlockedCheapToolsZh;
+                      const excluded =
+                        locale === 'en'
+                          ? activeBp.excludedHighlightsEn
+                          : locale === 'zh-TW'
+                            ? activeBp.excludedHighlightsZhTw
+                            : activeBp.excludedHighlightsZh;
+                      if (tools.length === 0 && excluded.length === 0) return null;
+                      return (
+                        <div className="space-y-1 pt-0.5">
+                          {tools.length > 0 && (
+                            <div className="flex flex-wrap gap-1">
+                              {tools.map((tool, i) => (
+                                <span
+                                  key={i}
+                                  className="px-1.5 py-0.5 rounded text-[10px] bg-sky-500/15 border border-sky-400/35 text-sky-200 break-words"
+                                >
+                                  {formatCraftText(tool, locale)}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          {excluded.length > 0 && (
+                            <div className="text-[10px] text-zinc-400 break-words">
+                              {uiText(locale, '已屏蔽高物等干扰：', 'Excluded pollutants: ', '已排除高物等干擾：')}
+                              {excluded.map((h) => formatCraftText(h, locale)).join(' · ')}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
+
+                {/* Phase 1 Strategy Modifiers: Starting Base, Market Price & Breach +4 */}
+                <div className="rounded-md border border-[#242d44] bg-[#0e1320] p-2 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[10px] text-zinc-400">
+                      {uiText(locale, '市集成品参考价（防上头止损对比）', 'Finished Market Price (Buy vs Craft)', '市集成品參考價（停損對比）')}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="number"
+                        min={0}
+                        step="1"
+                        data-testid="craft-route-market-price-input"
+                        value={marketPriceInput}
+                        onChange={(e) => setMarketPriceInput(e.target.value)}
+                        placeholder={uiText(locale, '可选', 'Opt.', '可選')}
+                        className="pob-input w-20 rounded px-1.5 py-0.5 text-[11px] font-mono text-right"
+                      />
+                      <select
+                        value={marketPriceUnit}
+                        onChange={(e) => setMarketPriceUnit(e.target.value as 'ex' | 'div')}
+                        className="pob-input rounded px-1 py-0.5 text-[10px] font-mono"
+                      >
+                        <option value="ex">Ex</option>
+                        <option value="div">Div</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {canUseCurrentItemAsStart && (
+                    <label className="flex items-start gap-1.5 text-[11px] text-sky-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        data-testid="craft-route-use-current-item-checkbox"
+                        checked={useCurrentItemAsStart}
+                        onChange={(e) => setUseCurrentItemAsStart(e.target.checked)}
+                        className="mt-0.5 rounded"
+                      />
+                      <span className="break-words">
+                        {uiText(
+                          locale,
+                          '以当前工作台半成品为起点规划（并计算半成品底材止盈线）',
+                          'Solve from current workbench semi-finished item (+ break-even value)',
+                          '以目前工作台半成品為起點規劃（並計算半成品基底停利線）',
+                        )}
+                      </span>
+                    </label>
+                  )}
+
+                  {canPromoteBreach && (
+                    <label className="flex items-start gap-1.5 text-[11px] text-purple-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        data-testid="craft-route-breach-promote-checkbox"
+                        checked={promoteSkillPlusOneViaBreach}
+                        onChange={(e) => setPromoteSkillPlusOneViaBreach(e.target.checked)}
+                        className="mt-0.5 rounded"
+                      />
+                      <span className="break-words">
+                        {uiText(
+                          locale,
+                          '裂隙品质 +34% 进位 +4 技能（自动加入裂隙品质前缀并联动品质催化）',
+                          'Promote +3 → +4 Skills via Breach Essence (+34% Catalyst Quality)',
+                          '裂隙品質 +34% 進位 +4 技能（自動加入裂隙品質前綴並聯動品質催化）',
+                        )}
+                      </span>
+                    </label>
+                  )}
+                </div>
+
                 {/* Selected Target Affixes */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-[11px] text-zinc-400">
                     <span>
                       {uiText(
                         locale,
-                        `已选目标词缀（前 ${pCount}/${capacities.maxPrefixes} · 后 ${sCount}/${capacities.maxSuffixes}）`,
-                        `Target Affixes (P ${pCount}/${capacities.maxPrefixes} · S ${sCount}/${capacities.maxSuffixes})`,
-                        `已選目標詞綴（前 ${pCount}/${capacities.maxPrefixes} · 後 ${sCount}/${capacities.maxSuffixes}）`,
+                        `已选目标词缀（前 ${totalPCount}/${capacities.maxPrefixes} · 后 ${totalSCount}/${capacities.maxSuffixes}）`,
+                        `Target Affixes (P ${totalPCount}/${capacities.maxPrefixes} · S ${totalSCount}/${capacities.maxSuffixes})`,
+                        `已選目標詞綴（前 ${totalPCount}/${capacities.maxPrefixes} · 後 ${totalSCount}/${capacities.maxSuffixes}）`,
                       )}
                     </span>
-                    {targets.length > 0 && (
+                    {(targets.length > 0 || flexibleGroups.length > 0) && (
                       <button
                         type="button"
-                        onClick={() => setTargets([])}
+                        onClick={() => {
+                          setTargets([]);
+                          setFlexibleGroups([]);
+                        }}
                         className="text-[11px] text-zinc-400 hover:text-rose-300 cursor-pointer"
                       >
                         {uiText(locale, '清空目标', 'Clear All', '清空目標')}
@@ -705,6 +1081,99 @@ export function CraftingRoutePlannerModal({
                       })}
                     </div>
                   )}
+                  {/* Flexible Target Group Pills & Selected Flexible Groups */}
+                  {(flexibleGroups.length > 0 || flexiblePresets.length > 0) && (
+                    <div className="space-y-1.5 pt-1">
+                      {flexibleGroups.map((flex) => (
+                        <div
+                          key={flex.id}
+                          data-testid={`craft-route-flex-${flex.id}`}
+                          className="rounded border border-purple-400/40 bg-purple-950/20 px-2.5 py-1.5 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span
+                                className={`px-1 rounded text-[9px] font-mono font-bold ${
+                                  flex.side === 'P'
+                                    ? 'bg-sky-500/20 text-sky-200'
+                                    : 'bg-amber-500/20 text-amber-200'
+                                }`}
+                              >
+                                {flex.side === 'P'
+                                  ? uiText(locale, '前缀', 'P', '前綴')
+                                  : uiText(locale, '后缀', 'S', '後綴')}
+                              </span>
+                              <span className="px-1 rounded text-[9px] bg-purple-500/20 text-purple-200">
+                                {uiText(locale, '柔性等效目标', 'Flexible Group', '彈性等效目標')}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-purple-100 break-words">
+                              {formatCraftText(
+                                locale === 'en' ? flex.labelEn : locale === 'zh-TW' ? flex.labelZhTw : flex.labelZh,
+                                locale,
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <select
+                              value={flex.maxTierRank}
+                              onChange={(e) => {
+                                const nextRank = Number(e.target.value);
+                                setFlexibleGroups((prev) =>
+                                  prev.map((g) => (g.id === flex.id ? { ...g, maxTierRank: nextRank } : g)),
+                                );
+                              }}
+                              className="pob-input rounded px-1.5 py-0.5 text-[11px] font-mono"
+                            >
+                              <option value={1}>T1</option>
+                              <option value={2}>≤T2</option>
+                              <option value={3}>≤T3</option>
+                              <option value={99}>{uiText(locale, '不限阶', 'Any T', '不限階')}</option>
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFlexibleGroups((prev) => prev.filter((g) => g.id !== flex.id))
+                              }
+                              className="p-1 rounded text-zinc-400 hover:text-rose-400 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                      {flexiblePresets.some((p) => !flexibleGroups.some((g) => g.id === p.id)) && (
+                        <div className="flex flex-wrap gap-1">
+                          {flexiblePresets
+                            .filter((p) => !flexibleGroups.some((g) => g.id === p.id))
+                            .map((preset) => {
+                              const sideFull =
+                                (preset.side === 'P' && totalPCount >= capacities.maxPrefixes) ||
+                                (preset.side === 'S' && totalSCount >= capacities.maxSuffixes);
+                              return (
+                                <button
+                                  key={preset.id}
+                                  type="button"
+                                  disabled={sideFull}
+                                  onClick={() => handleAddFlexibleGroup(preset)}
+                                  className="px-2 py-0.5 rounded text-[10px] border border-purple-400/35 bg-purple-500/10 hover:bg-purple-500/20 disabled:opacity-40 text-purple-200 cursor-pointer disabled:cursor-not-allowed"
+                                >
+                                  +{' '}
+                                  {formatCraftText(
+                                    locale === 'en'
+                                      ? preset.labelEn
+                                      : locale === 'zh-TW'
+                                        ? preset.labelZhTw
+                                        : preset.labelZh,
+                                    locale,
+                                  )}
+                                </button>
+                              );
+                            })}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Add More Target Modifiers Picker */}
@@ -743,8 +1212,8 @@ export function CraftingRoutePlannerModal({
                   <div className="max-h-56 overflow-y-auto space-y-1 pr-0.5">
                     {filteredPickerGroups.slice(0, 80).map((grp) => {
                       const sideFull =
-                        (grp.side === 'P' && pCount >= capacities.maxPrefixes) ||
-                        (grp.side === 'S' && sCount >= capacities.maxSuffixes);
+                        (grp.side === 'P' && totalPCount >= capacities.maxPrefixes) ||
+                        (grp.side === 'S' && totalSCount >= capacities.maxSuffixes);
                       const text =
                         locale === 'en'
                           ? grp.sampleEn
@@ -828,8 +1297,56 @@ export function CraftingRoutePlannerModal({
                 </div>
               ) : (
                 <>
+                  {/* Buy-vs-Craft / Semi-Finished Break-Even Alerts */}
+                  {report.buyVsCraftAlert && routeViewMode === 'steps' && (
+                    <div
+                      data-testid="craft-route-buy-vs-craft-alert"
+                      className={`rounded-lg border p-2.5 flex items-start gap-2 text-[11px] ${
+                        report.buyVsCraftAlert.shouldBuy || report.buyVsCraftAlert.lightWipeWarning
+                          ? 'border-rose-400/50 bg-rose-950/30 text-rose-100'
+                          : 'border-emerald-400/45 bg-emerald-950/25 text-emerald-100'
+                      }`}
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span className="break-words">
+                        {formatCraftText(
+                          locale === 'en'
+                            ? report.buyVsCraftAlert.en
+                            : locale === 'zh-TW'
+                              ? report.buyVsCraftAlert.zhTw
+                              : report.buyVsCraftAlert.zh,
+                          locale,
+                        )}
+                      </span>
+                    </div>
+                  )}
+
+                  {report.semiFinishedBreakEvenEx !== undefined && (
+                    <div
+                      data-testid="craft-route-semifinished-breakeven"
+                      className="rounded-lg border border-sky-400/40 bg-sky-950/25 px-2.5 py-1.5 text-[11px] text-sky-100 flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <span>
+                        {uiText(
+                          locale,
+                          '半成品底材止盈价（市集同胚价低于此值建议直接买半成品起手）：',
+                          'Semi-finished base break-even price (buy base if listed below):',
+                          '半成品基底停利價（市集同胚價低於此值建議直接買半成品起手）：',
+                        )}
+                      </span>
+                      <span className="font-mono font-bold text-amber-300">
+                        ≤ {formatExAndDiv(report.semiFinishedBreakEvenEx, prices.divineToExalt)}
+                      </span>
+                    </div>
+                  )}
+
                   {/* Route Strategy Cards Comparison */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2" data-testid="craft-route-cards">
+                  <div
+                    className={`grid grid-cols-1 gap-2 ${
+                      report.routes.length > 3 ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
+                    }`}
+                    data-testid="craft-route-cards"
+                  >
                     {report.routes.map((route) => {
                       const selected = route.strategyId === activeRoute.strategyId;
                       const title =
@@ -900,11 +1417,11 @@ export function CraftingRoutePlannerModal({
                     </div>
                   )}
 
-                  {/* Step-by-Step Roadmap */}
+                  {/* Step-by-Step Roadmap / Conditional Decision Tree */}
                   <div className="rounded-lg border border-[#262f46] bg-[#121724] p-3 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <div className="font-bold text-emerald-200">
+                      <div className="min-w-0 flex-1">
+                        <div className="font-bold text-emerald-200 break-words">
                           {formatCraftText(
                             locale === 'en'
                               ? activeRoute.titleEn
@@ -914,7 +1431,7 @@ export function CraftingRoutePlannerModal({
                             locale,
                           )}
                         </div>
-                        <div className="text-[11px] text-zinc-400">
+                        <div className="text-[11px] text-zinc-400 break-words">
                           {formatCraftText(
                             locale === 'en'
                               ? activeRoute.subtitleEn
@@ -925,8 +1442,45 @@ export function CraftingRoutePlannerModal({
                           )}
                         </div>
                       </div>
+                      <div className="inline-flex rounded border border-[#28314b] bg-[#0c101a] p-0.5 text-[11px] shrink-0">
+                        <button
+                          type="button"
+                          data-testid="craft-route-view-steps-btn"
+                          onClick={() => setRouteViewMode('steps')}
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded cursor-pointer ${
+                            routeViewMode === 'steps'
+                              ? 'bg-emerald-500/25 text-emerald-200 font-semibold'
+                              : 'text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          <ListOrdered className="w-3 h-3" />
+                          <span>{uiText(locale, '步骤清单', 'Steps', '步驟清單')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="craft-route-view-tree-btn"
+                          onClick={() => setRouteViewMode('tree')}
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded cursor-pointer ${
+                            routeViewMode === 'tree'
+                              ? 'bg-amber-500/25 text-amber-200 font-semibold'
+                              : 'text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          <GitBranch className="w-3 h-3" />
+                          <span>{uiText(locale, '条件决策树', 'Decision Tree', '條件決策樹')}</span>
+                        </button>
+                      </div>
                     </div>
 
+                    {routeViewMode === 'tree' && decisionTree ? (
+                      <CraftingDecisionTreeView
+                        root={decisionTree}
+                        locale={locale}
+                        ctx={ctx}
+                        divineToExalt={prices.divineToExalt}
+                        buyVsCraftAlert={report.buyVsCraftAlert}
+                      />
+                    ) : (
                     <div className="space-y-2" data-testid="craft-route-steps">
                       {activeRoute.steps.map((step) => {
                         const phase =
@@ -991,6 +1545,7 @@ export function CraftingRoutePlannerModal({
                         );
                       })}
                     </div>
+                    )}
 
                     {/* Expected Currency Shopping List */}
                     <div className="border-t border-[#22293d] pt-2 space-y-1.5">
@@ -1026,29 +1581,48 @@ export function CraftingRoutePlannerModal({
 
         {/* Footer CTA: Load onto Live Workbench for Guided Practice */}
         <div className="px-4 py-2.5 border-t border-[#242c42] bg-[#101522] flex flex-wrap items-center justify-between gap-2">
-          <label className="flex items-center gap-1.5 text-xs text-zinc-300 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={prepareCleanStart}
-              onChange={(e) => setPrepareCleanStart(e.target.checked)}
-              className="rounded"
-            />
-            <span>
-              {activeRoute?.fracturedTargetIndex !== undefined
-                ? uiText(
-                    locale,
-                    '载入时自动准备带该「预破溃核心词缀」的起始底材',
-                    'Prepare starting base with the Pre-Fractured target affix locked',
-                    '載入時自動準備帶該「預分裂核心詞綴」的起始基底',
-                  )
-                : uiText(
-                    locale,
-                    '载入时自动重置为对应干净白装底材从第 1 步开始跟练（不勾选则保留当前半成品直接领航）',
-                    'Reset bench to clean starting base (uncheck to guide current in-progress item directly)',
-                    '載入時自動重置為對應乾淨白裝基底從第 1 步開始跟練（不勾選則保留目前半成品直接領航）',
-                  )}
-            </span>
-          </label>
+          {activeRoute?.strategyId === 'current_item_start' ? (
+            <div className="text-xs text-sky-200">
+              {uiText(
+                locale,
+                '已选中「当前半成品起手」方案：载入后将直接保留工作台当前装备并开始实时领航。',
+                'Current-item route selected: your live workbench item will be preserved for direct guidance.',
+                '已選中「目前半成品起手」方案：載入後將直接保留工作台目前裝備並開始即時領航。',
+              )}
+            </div>
+          ) : (
+            <label className="flex items-center gap-1.5 text-xs text-zinc-300">
+              <input
+                type="checkbox"
+                checked={!benchMatchesGoalBase || prepareCleanStart}
+                disabled={!benchMatchesGoalBase}
+                onChange={(e) => setPrepareCleanStart(e.target.checked)}
+                className="rounded"
+              />
+              <span>
+                {!benchMatchesGoalBase
+                  ? uiText(
+                      locale,
+                      '工作台当前底材或物等与路线不同，载入时将自动切换至目标底材。',
+                      'The workbench base or item level differs from the route. Loading will switch to the target base and item level.',
+                      '工作台目前的基底或物等與路線不同，載入時將自動切換至目標基底。',
+                    )
+                  : activeRoute?.fracturedTargetIndex !== undefined
+                  ? uiText(
+                      locale,
+                      '载入时自动准备带该「预破溃核心词缀」的起始底材',
+                      'Prepare starting base with the Pre-Fractured target affix locked',
+                      '載入時自動準備帶該「預分裂核心詞綴」的起始基底',
+                    )
+                  : uiText(
+                      locale,
+                      '载入时自动重置为对应干净白装底材从第 1 步开始跟练（不勾选则保留当前半成品直接领航）',
+                      'Reset bench to clean starting base (uncheck to guide current in-progress item directly)',
+                      '載入時自動重置為對應乾淨白裝基底從第 1 步開始跟練（不勾選則保留目前半成品直接領航）',
+                    )}
+              </span>
+            </label>
+          )}
 
           <div className="flex items-center gap-2 ml-auto">
             <button
@@ -1064,7 +1638,11 @@ export function CraftingRoutePlannerModal({
               disabled={!report?.feasible || !activeRoute}
               onClick={() => {
                 if (!activeRoute) return;
-                onStartGuidedRoute(goal, activeRoute, prepareCleanStart);
+                onStartGuidedRoute(
+                  goal,
+                  activeRoute,
+                  activeRoute.strategyId === 'current_item_start' ? false : (!benchMatchesGoalBase || prepareCleanStart),
+                );
               }}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded text-xs font-bold bg-emerald-600/35 hover:bg-emerald-600/50 disabled:opacity-40 border border-emerald-400/70 text-emerald-100 cursor-pointer disabled:cursor-not-allowed"
             >

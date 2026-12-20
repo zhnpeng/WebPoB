@@ -1,0 +1,455 @@
+import { useMemo, useState } from 'react';
+import { ChevronDown, LockKeyhole, Wrench } from 'lucide-react';
+import type { Locale } from '@webpob/core';
+import {
+  baseQualityCap, getAffixCapacities, resolveDesecrationTargetGroup, validateCraftAction,
+  type CraftActionPayload, type CraftDataContext, type CraftingItemState, type CraftRuneDef,
+  type HinekoraPreviewOutcome, type RecombineExecutionResult, type RecombineInput, type RecombinePreview,
+} from '@webpob/craft';
+import {
+  lookupBaseNameZh, lookupBaseNameZhTw, lookupPoe2LegacyRuneName, POE2_RUNE_ZH_CN_NAMES,
+} from '@webpob/data';
+import { uiText } from '@webpob/i18n';
+import { anointReagents } from '../../utils/anointPlanner';
+import { localizedCraftText } from './CraftingDecisionTreeView';
+
+export interface CraftAnointOption {
+  passiveId: string;
+  en: string;
+  zh: string;
+  zhTw: string;
+  oils: string[];
+}
+
+export interface CraftingEndgameToolsPanelProps {
+  locale: Locale;
+  ctx: CraftDataContext;
+  craftState: CraftingItemState;
+  activeOmenIds?: readonly string[];
+  applicableRunes: readonly CraftRuneDef[];
+  anointOptions: readonly CraftAnointOption[];
+  onApplyAction: (action: CraftActionPayload) => void;
+  onExecuteHinekora?: (outcome: HinekoraPreviewOutcome, seed: number) => void;
+  onPreviewHinekora: (seed: number) => HinekoraPreviewOutcome[];
+  onPreviewRecombine: (input: RecombineInput) => RecombinePreview;
+  onExecuteRecombine: (input: RecombineInput) => RecombineExecutionResult;
+  onLoadRecombinedItem: (item: CraftingItemState) => void;
+}
+
+type Props = CraftingEndgameToolsPanelProps;
+const button = 'min-w-0 max-w-full rounded-md border border-white/15 bg-white/5 px-3 py-2 font-medium hover:border-amber-400/60 disabled:cursor-not-allowed disabled:opacity-40';
+const primary = `${button} bg-amber-400/10 text-amber-200`;
+const field = 'min-w-0 w-full rounded-md border border-white/15 bg-[#0b101b] px-3 py-2 text-slate-100';
+const card = 'min-w-0 space-y-2 rounded-lg border border-white/10 bg-[#141b2a] p-3';
+const error = 'rounded-md border border-rose-400/40 bg-rose-950/50 p-2 text-rose-200';
+const columns = 'grid min-w-0 gap-2 grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))]';
+
+function nameOf(locale: Locale, value: Pick<CraftAnointOption, 'en' | 'zh' | 'zhTw'>) {
+  return localizedCraftText(locale, value.en, value.zh, value.zhTw);
+}
+
+function matches(query: string, fields: string[]) {
+  const text = fields.join(' ').replace(/激活/g, '啟用').toLowerCase();
+  return query.trim().replace(/激活/g, '啟用').toLowerCase().split(/\s+/).every(term => text.includes(term));
+}
+
+export function filterAnointOptions(options: readonly CraftAnointOption[], query: string) {
+  if (!query.trim()) return options;
+  return options.filter(option => matches(query, [
+    option.en, option.zh, option.zhTw,
+    ...option.oils.flatMap(id => {
+      const oil = anointReagents[id];
+      return oil ? [oil.en, oil['zh-CN'], oil['zh-TW']] : [id];
+    }),
+  ]));
+}
+
+export function groupCraftRunesByCategory(runes: readonly CraftRuneDef[], query = '') {
+  const groups: Record<CraftRuneDef['category'], CraftRuneDef[]> = {
+    craft_rule: [], elemental_convert: [], combat: [],
+  };
+  for (const rune of runes) {
+    if (matches(query, [rune.en, rune.zh, rune.zhTw, rune.effectEn, rune.effectZh, rune.effectZhTw])) {
+      groups[rune.category].push(rune);
+    }
+  }
+  return groups;
+}
+
+export function RuneTools({ locale, ctx, craftState: item, applicableRunes, onApplyAction }: Props) {
+  const [query, setQuery] = useState('');
+  const { maxCrafted, maxSuffixes } = getAffixCapacities(item);
+  const groups = groupCraftRunesByCategory(applicableRunes, query);
+  const headings = {
+    craft_rule: uiText(locale, '工艺规则', 'Crafting rules', '工藝規則'),
+    elemental_convert: uiText(locale, '元素转换', 'Elemental conversion', '元素轉換'),
+    combat: uiText(locale, '战斗', 'Combat', '戰鬥'),
+  };
+  const search = uiText(locale, '搜索符文名称或效果', 'Search rune names or effects', '搜尋符文名稱或效果');
+  const frozen = item.sanctified || item.corrupted || item.destroyed || !!item.pendingDesecration;
+  const full = item.runes.length >= item.socketCount;
+  return (
+    <section data-testid="craft-endgame-runes" className="min-w-0 space-y-3">
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-sky-200 tabular-nums">
+        <span>{uiText(locale, '已用插槽', 'Sockets used', '已用插槽')} {item.runes.length} / {item.socketCount}</span>
+        <span>{uiText(locale, '工艺词缀上限', 'Max crafted modifiers', '工藝詞綴上限')} {maxCrafted}</span>
+        <span>{uiText(locale, '后缀上限', 'Max suffixes', '後綴上限')} {maxSuffixes}</span>
+      </div>
+      {item.runes.map((id, index) => {
+        const rune = applicableRunes.find(r => r.en === id || r.id === id);
+        const locked = item.lockedRunes?.some(key => key === id || key === rune?.id || key === rune?.en) || rune?.irreversible;
+        const check = validateCraftAction(item, { kind: 'unsocket_rune', index }, [], ctx);
+        const lowersCap = item.quality > 30 && baseQualityCap(item, 30) >
+          baseQualityCap({ ...item, runes: item.runes.filter((_, i) => i !== index) }, 30);
+        const reason = !check.valid
+          ? localizedCraftText(locale, check.reasonEn, check.reasonZh, check.reasonZhTw)
+          : lowersCap ? uiText(locale, '品质超过 30% 时无法拆卸。', 'Cannot unsocket above 30% quality.', '品質超過 30% 時無法拆卸。') : '';
+        const label = rune ? nameOf(locale, rune) : localizedCraftText(locale, id,
+          POE2_RUNE_ZH_CN_NAMES[id] ?? lookupPoe2LegacyRuneName(id, 'zh-CN'), lookupPoe2LegacyRuneName(id, 'zh-TW'));
+        return (
+          <div key={index} className="flex flex-wrap items-center justify-between gap-2 rounded bg-white/5 p-2">
+            <span>{label}</span>
+            {locked ? (
+              <span className="inline-flex items-center gap-1 rounded bg-rose-950 px-2 py-1 text-rose-200">
+                <LockKeyhole size={13} />{uiText(locale, '不可拆卸', 'Irreversible', '不可拆卸')}
+              </span>
+            ) : (
+              <button type="button" className={button} disabled={frozen || !check.valid || lowersCap}
+                onClick={() => onApplyAction({ kind: 'unsocket_rune', index })}>
+                {uiText(locale, '拆卸', 'Unsocket', '拆卸')}
+              </button>
+            )}
+            {!locked && reason && <p className="w-full text-rose-200">{reason}</p>}
+          </div>
+        );
+      })}
+      {full && <p className="text-amber-200">{uiText(locale, '没有空闲插槽。', 'No free sockets.', '沒有空閒插槽。')}</p>}
+      <input type="search" className={field} aria-label={search} placeholder={search} value={query}
+        onChange={event => setQuery(event.target.value)} />
+      <div className="max-h-96 space-y-3 overflow-y-auto">
+        {(Object.keys(groups) as CraftRuneDef['category'][]).map(category => groups[category].length > 0 && (
+          <div key={category} className="space-y-2">
+            <h4 className="font-semibold text-slate-400">{headings[category]}</h4>
+            {groups[category].map(rune => {
+              const atLimit = rune.limit !== undefined &&
+                item.runes.filter(id => id === rune.id || id === rune.en).length >= rune.limit;
+              return (
+                <div key={rune.id} className={card}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <strong>{nameOf(locale, rune)}</strong>
+                    <button type="button" className={primary} disabled={frozen || full || atLimit}
+                      onClick={() => onApplyAction({ kind: 'socket_rune', runeName: rune.en })}>
+                      {atLimit ? uiText(locale, '已达上限', 'Limit reached', '已達上限') : uiText(locale, '镶嵌', 'Socket', '鑲嵌')}
+                    </button>
+                  </div>
+                  <p className="text-slate-300">{localizedCraftText(locale, rune.effectEn, rune.effectZh, rune.effectZhTw)}</p>
+                  {rune.irreversible && <p className="text-amber-300">
+                    {uiText(locale, '镶嵌后不可拆卸。', 'Irreversible once socketed.', '鑲嵌後不可拆卸。')}
+                  </p>}
+                </div>
+              );
+            })}
+          </div>
+        ))}
+        {Object.values(groups).every(group => !group.length) &&
+          <p>{uiText(locale, '没有匹配的符文。', 'No matching runes.', '沒有符合的符文。')}</p>}
+      </div>
+    </section>
+  );
+}
+
+const risks = {
+  safe: ['text-emerald-300 bg-emerald-400/10', '安全', 'Safe', '安全'],
+  medium: ['text-sky-300 bg-sky-400/10', '中风险', 'Medium', '中風險'],
+  high: ['text-amber-300 bg-amber-400/10', '高风险', 'High', '高風險'],
+  brick: ['text-rose-300 bg-rose-400/10', '可能报废', 'Brick risk', '可能報廢'],
+} as const;
+
+type HinekoraPreviewKey = { item: CraftingItemState; omenKey: string; seed: number };
+
+function omenKeyFor(ids: readonly string[] = []) {
+  return [...ids].sort().join(',');
+}
+
+export function isHinekoraPreviewFresh(
+  preview: HinekoraPreviewKey | undefined, item: CraftingItemState, activeOmenIds: readonly string[] | undefined, seed: number,
+) {
+  return preview?.item === item && preview.omenKey === omenKeyFor(activeOmenIds) && preview.seed === seed;
+}
+
+function HinekoraTools({ locale, craftState, activeOmenIds = [], onPreviewHinekora, onApplyAction, onExecuteHinekora }: Props) {
+  const [seed, setSeed] = useState(1);
+  const [preview, setPreview] = useState<HinekoraPreviewKey & { paths: HinekoraPreviewOutcome[] }>();
+  const paths = isHinekoraPreviewFresh(preview, craftState, activeOmenIds, seed) ? preview?.paths : undefined;
+  return (
+    <section data-testid="craft-endgame-hinekora" className="min-w-0 space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className={primary} onClick={() => setPreview({
+          item: craftState, omenKey: omenKeyFor(activeOmenIds), seed, paths: onPreviewHinekora(seed),
+        })}>
+          {uiText(locale, '预览下一手多路结果', 'Preview next actions', '預覽下一步的各種結果')}
+        </button>
+        <button type="button" className={button} onClick={() => { setSeed(s => s + 1); setPreview(undefined); }}>
+          {uiText(locale, '刷新发辫种子', 'Refresh seed', '重設髮辮種子')}
+        </button>
+        <span className="text-slate-400">{uiText(locale, '种子', 'Seed', '種子')} {seed}</span>
+      </div>
+      <div className={columns} aria-live="polite">
+        {paths?.map(path => {
+          const [color, zh, en, tw] = risks[path.risk];
+          return (
+            <article key={path.actionId} className={`${card} flex flex-col`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <strong>{localizedCraftText(locale, path.labelEn, path.labelZh, path.labelZhTw)}</strong>
+                <span className={`rounded-full px-2 py-1 ${color}`}>{uiText(locale, zh, en, tw)}</span>
+              </div>
+              <p className="flex-1 text-slate-300">{localizedCraftText(locale, path.summaryEn, path.summaryZh, path.summaryZhTw)}</p>
+              <button type="button" className={primary} disabled={!path.valid}
+                onClick={() => {
+                  setPreview(undefined);
+                  if (onExecuteHinekora) onExecuteHinekora(path, seed);
+                  else onApplyAction(path.actionPayload);
+                }}>
+                {path.valid ? uiText(locale, '执行此路', 'Execute this path', '執行此路徑')
+                  : uiText(locale, '不可用', 'Unavailable', '無法使用')}
+              </button>
+            </article>
+          );
+        })}
+        {paths?.length === 0 && <p>{uiText(locale, '暂无预览。', 'No previews available.', '暫無預覽。')}</p>}
+      </div>
+    </section>
+  );
+}
+
+export function getVaalInfuserRiskTier(quality: number) {
+  if (quality < 20) return 'ineligible';
+  if (quality >= 30) return 'capped';
+  return quality >= 25 ? 'high' : 'medium';
+}
+
+function infuserReason(item: CraftingItemState, ctx: CraftDataContext, locale: Locale) {
+  const validation = validateCraftAction(item, { kind: 'vaal_infuser' }, [], ctx);
+  if (validation.valid) return '';
+  if (validation.reasonCode !== 'unsupported_action') {
+    return localizedCraftText(locale, validation.reasonEn, validation.reasonZh, validation.reasonZhTw);
+  }
+  // Standalone workbenches may supply the action via callback before the engine supports it.
+  const group = resolveDesecrationTargetGroup(item.itemClass);
+  if ((group !== 'weapon' && group !== 'armour') || item.itemClass === 'Quiver') {
+    return uiText(locale, '仅适用于武器和护甲。', 'Requires a weapon or armour.', '僅適用於武器和防具。');
+  }
+  const tier = getVaalInfuserRiskTier(item.quality);
+  if (tier === 'ineligible') return uiText(locale, '品质至少需要 20%。', 'Requires at least 20% quality.', '品質至少需要 20%。');
+  if (tier === 'capped') return uiText(locale, '品质已达上限。', 'Quality is capped.', '品質已達上限。');
+  return '';
+}
+
+function VaalAnointTools({ locale, craftState: item, ctx, onApplyAction, anointOptions }: Props) {
+  const [query, setQuery] = useState('');
+  const [selectedId, setSelectedId] = useState('');
+  const options = useMemo(() => filterAnointOptions(anointOptions, query), [anointOptions, query]);
+  const selected = options.find(option => option.passiveId === selectedId);
+  const reason = infuserReason(item, ctx, locale);
+  const amulet = item.itemClass === 'Amulet';
+  const canAnoint = amulet && !item.sanctified && !item.corrupted && !item.destroyed && !item.pendingDesecration;
+  const search = uiText(locale, '搜索天赋或涂油材料', 'Search passives or oils', '搜尋天賦或塗油材料');
+  return (
+    <section data-testid="craft-endgame-vaal-anoint" className={columns}>
+      <div className={card}>
+        <h4 className="font-semibold text-amber-200">{uiText(locale, '瓦尔助能装置', 'Vaal Infuser', '瓦爾助能裝置')}</h4>
+        <p>{uiText(locale, '当前品质', 'Current quality', '目前品質')} {item.quality}% / {baseQualityCap(item, 30)}%</p>
+        <p className={item.quality >= 27 ? 'text-rose-300' : 'text-amber-300'}>
+          {uiText(
+            locale,
+            item.quality < 24 ? '当前腐化风险约 15%（品质越高风险越高）。' : item.quality < 27 ? '当前腐化风险约 25%（中风险）。' : '当前腐化风险约 35%（高风险，请谨慎冲击）。',
+            item.quality < 24 ? 'Corruption risk ~15% (rises with quality).' : item.quality < 27 ? 'Corruption risk ~25% (medium risk).' : 'Corruption risk ~35% (high risk).',
+            item.quality < 24 ? '目前腐化風險約 15%（品質越高風險越高）。' : item.quality < 27 ? '目前腐化風險約 25%（中風險）。' : '目前腐化風險約 35%（高風險，請謹慎衝擊）。',
+          )}
+        </p>
+        {reason && <p className="text-slate-300">{reason}</p>}
+        <button className={primary} type="button" disabled={!!reason} onClick={() => onApplyAction({ kind: 'vaal_infuser' })}>
+          {uiText(locale, '使用瓦尔助能装置', 'Use Vaal Infuser', '使用瓦爾助能裝置')}
+        </button>
+      </div>
+      <div className={card}>
+        <h4 className="font-semibold text-amber-200">{uiText(locale, '项链涂油', 'Amulet anoint', '項鍊塗油')}</h4>
+        {item.anoint && <p className="rounded bg-emerald-500/10 p-2 text-emerald-200">
+          {uiText(locale, '当前涂油', 'Current anoint', '目前塗油')} · {nameOf(locale, item.anoint)}
+        </p>}
+        {item.sanctified ? (
+          <p role="alert" className={error}>
+            {uiText(locale, '已圣化装备不可涂油！', 'Sanctified amulets cannot be anointed!', '已聖化裝備不可塗油！')}
+          </p>
+        ) : !amulet ? (
+          <p>{uiText(locale, '请先选择项链。', 'Select an amulet first.', '請先選擇項鍊。')}</p>
+        ) : !canAnoint && <p className={error}>
+          {uiText(locale, '当前项链无法修改。', 'This amulet cannot be modified.', '目前的項鍊無法修改。')}
+        </p>}
+        {amulet && (
+          <>
+            <input type="search" className={field} aria-label={search} placeholder={search} value={query}
+              onChange={event => { setQuery(event.target.value); setSelectedId(''); }} />
+            <select className={field} aria-label={uiText(locale, '选择天赋', 'Choose a passive', '選擇天賦')}
+              value={selected?.passiveId ?? ''} onChange={event => setSelectedId(event.target.value)}>
+              <option value="">{options.length ? uiText(locale, '选择天赋', 'Choose a passive', '選擇天賦')
+                : uiText(locale, '未找到天赋', 'No passives found', '找不到天賦')}</option>
+              {options.map(option => <option key={option.passiveId} value={option.passiveId}>
+                {nameOf(locale, option)}
+              </option>)}
+            </select>
+            {selected && <ul className="flex flex-wrap gap-1">
+              {selected.oils.map((id, index) => <li key={index} className="rounded bg-white/5 px-2 py-1 text-sky-200">
+                {localizedCraftText(locale, anointReagents[id]?.[locale] ?? id)}
+              </li>)}
+            </ul>}
+            <button type="button" className={primary} disabled={!canAnoint || !selected}
+              onClick={() => selected && onApplyAction({ ...selected, kind: 'anoint' })}>
+              {uiText(locale, '应用涂油', 'Apply Anoint', '套用塗油')}
+            </button>
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
+type Side = 'A' | 'B';
+type Donor = { item: CraftingItemState; selected: string[] };
+
+export function areRecombineDonorsDistinct(a: CraftingItemState, b: CraftingItemState) {
+  return !a.id || a.id !== b.id;
+}
+
+export function Recombinator({ locale, ctx, craftState, onPreviewRecombine, onExecuteRecombine, onLoadRecombinedItem }: Props) {
+  const [donors, setDonors] = useState<Partial<Record<Side, Donor>>>({});
+  const [chosenBase, setChosenBase] = useState<Side>('A');
+  const [result, setResult] = useState<RecombineExecutionResult>();
+  const { A, B } = donors;
+  const sameItem = Boolean(A && B && !areRecombineDonorsDistinct(A.item, B.item));
+  const input = useMemo<RecombineInput | undefined>(() => A && B && !sameItem ? {
+    itemA: A.item, itemB: B.item, selectedAUids: A.selected, selectedBUids: B.selected, chosenBase,
+  } : undefined, [A, B, sameItem, chosenBase]);
+  const preview = useMemo(() => input && onPreviewRecombine(input), [input, onPreviewRecombine]);
+
+  function update(side: Side, donor?: Donor) {
+    setDonors(previous => ({ ...previous, [side]: donor }));
+    setResult(undefined);
+  }
+
+  function execute() {
+    if (!input || !preview?.valid) return;
+    const res = onExecuteRecombine(input);
+    if (res.ok) setDonors({});
+    setResult(res);
+    if (res.ok && res.succeeded && res.resultItem) onLoadRecombinedItem(res.resultItem);
+  }
+
+  function donorCard(side: Side) {
+    const donor = donors[side];
+    const item = donor?.item;
+    const base = item?.baseName ?? '';
+    const extra = ctx.meta.extraBases?.[base];
+    const affixes = item ? [...item.prefixes, ...item.suffixes] : [];
+    return (
+      <div className={card}>
+        <div className="flex flex-wrap items-center justify-between gap-1">
+          <button type="button" className={button}
+            onClick={() => update(side, { item: structuredClone(craftState), selected: [] })}>
+            {uiText(locale, '设为底材', 'Set as item', '設為基底')} {side}
+          </button>
+          <button type="button" className={button} disabled={!item} onClick={() => update(side)}>
+            {uiText(locale, '清空', 'Clear', '清除')} {side}
+          </button>
+        </div>
+        {item && donor && (
+          <>
+            <h4 className="font-semibold text-sky-200">
+              {localizedCraftText(locale, base, lookupBaseNameZh(base, 'poe2') ?? extra?.zh,
+                lookupBaseNameZhTw(base, 'poe2') ?? extra?.zhTw)} · {uiText(locale, '物等', 'Item level', '物等')} {item.itemLevel}
+            </h4>
+            {!affixes.length && <p>{uiText(locale, '无词缀', 'No modifiers', '無詞綴')}</p>}
+            {affixes.map(affix => (
+              <label key={affix.uid} className="flex cursor-pointer items-start gap-2 rounded bg-white/5 p-2">
+                <input type="checkbox" className="mt-1 shrink-0 accent-amber-400" checked={donor.selected.includes(affix.uid)}
+                  onChange={event => update(side, { item, selected: event.target.checked
+                    ? [...donor.selected, affix.uid] : donor.selected.filter(uid => uid !== affix.uid) })} />
+                <span className="min-w-0">
+                  <span className="text-slate-400">
+                    {affix.side === 'P' ? uiText(locale, '前缀', 'Prefix', '前綴') : uiText(locale, '后缀', 'Suffix', '後綴')}
+                  </span> · {localizedCraftText(locale, affix.enLines.join(' / '), affix.zhLines.join(' / '), affix.zhTwLines.join(' / '))}
+                </span>
+              </label>
+            ))}
+          </>
+        )}
+        <button type="button" aria-pressed={chosenBase === side} className={`${button} aria-pressed:border-amber-400 aria-pressed:text-amber-200`}
+          onClick={() => { setChosenBase(side); setResult(undefined); }}>
+          {uiText(locale, '保留底材', 'Keep base', '保留基底')} {side}
+        </button>
+      </div>
+    );
+  }
+
+  const chance = (preview?.successProbability ?? 0) * 100;
+  const chanceLabel = uiText(locale, '成功率', 'Success chance', '成功率');
+  return (
+    <section data-testid="craft-endgame-recombinator" className="min-w-0 space-y-3">
+      <p className="text-slate-300">{uiText(locale, '依次从工作台保存两件底材，再勾选要保留的词缀。',
+        'Save two items from the workbench, then select the modifiers to keep.', '依序從工作台儲存兩件基底，再勾選要保留的詞綴。')}</p>
+      <div className={columns}>{donorCard('A')}{donorCard('B')}</div>
+      {sameItem && <p role="alert" className={error}>{uiText(locale,
+        '重组需要两件不同的物品，请更换其中一件底材。',
+        'Recombination requires two distinct items. Replace one of the donors.',
+        '重組需要兩件不同的物品，請更換其中一件基底。')}</p>}
+      {preview && <div aria-live="polite" className="space-y-1">
+        <p className="font-semibold tabular-nums text-emerald-300">{chanceLabel} {chance.toFixed(1)}%</p>
+        <progress aria-label={chanceLabel} className="block h-2 w-full accent-emerald-400" value={chance} max={100} />
+        {preview.valid
+          ? <p>{localizedCraftText(locale, preview.expectedCostNoteEn, preview.expectedCostNoteZh, preview.expectedCostNoteZhTw)}</p>
+          : <p className={error}>{localizedCraftText(locale, preview.reasonEn, preview.reasonZh, preview.reasonZhTw) ||
+            uiText(locale, '无法重组所选词缀。', 'Cannot recombine these modifiers.', '無法重組所選詞綴。')}</p>}
+      </div>}
+      <button type="button" className={primary} disabled={!preview?.valid} onClick={execute}>
+        {uiText(locale, '执行重组', 'Recombine', '執行重組')}
+      </button>
+      {result && <p role="status" className={result.ok && result.succeeded ? 'rounded-md bg-emerald-950 p-2 text-emerald-200' : error}>
+        {localizedCraftText(locale, result.logEn, result.logZh, result.logZhTw)}
+      </p>}
+    </section>
+  );
+}
+
+const tabs = [
+  ['符文/灵魂核心', 'Runes & Soul Cores', '符文/靈魂核心', RuneTools],
+  ['辛格拉的发辫', "Hinekora's Lock", '辛格拉的髮辮', HinekoraTools],
+  ['瓦尔助能 & 涂油', 'Vaal Infuser & Anoint', '瓦爾助能與塗油', VaalAnointTools],
+  ['双底材重组器', 'Two-item Recombinator', '雙基底重組器', Recombinator],
+] as const;
+
+export function CraftingEndgameToolsPanel(props: Props) {
+  const [tab, setTab] = useState(0);
+  const title = uiText(props.locale, '终局工艺工具', 'Endgame crafting tools', '終局工藝工具');
+  return (
+    <details data-testid="craft-endgame-tools-panel"
+      className="group min-w-0 max-w-full overflow-x-hidden break-words rounded-lg border border-white/10 bg-[#0d1320] text-xs leading-relaxed text-slate-200 [overflow-wrap:anywhere] sm:text-sm">
+      <summary className="flex cursor-pointer items-center gap-2 p-3 font-semibold text-amber-200">
+        <Wrench size={16} />{title}<ChevronDown size={16} className="ml-auto group-open:rotate-180" />
+      </summary>
+      <div className="min-w-0 space-y-3 px-3 pb-3">
+        <div role="group" aria-label={title} className="grid grid-cols-2 gap-1 lg:grid-cols-4">
+          {tabs.map(([zh, en, tw], index) => (
+            <button key={en} type="button" aria-pressed={tab === index} onClick={() => setTab(index)}
+              className={`${button} aria-pressed:border-amber-400/60 aria-pressed:bg-amber-400/10 aria-pressed:text-amber-200`}>
+              {uiText(props.locale, zh, en, tw)}
+            </button>
+          ))}
+        </div>
+        {/* Keep donor snapshots and previews while switching tools. */}
+        {tabs.map(([, en, , Tool], index) => (
+          <div key={en} hidden={tab !== index}><Tool {...props} /></div>
+        ))}
+      </div>
+    </details>
+  );
+}

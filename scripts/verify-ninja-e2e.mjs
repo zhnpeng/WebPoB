@@ -8249,14 +8249,40 @@ async function verifyPoe2CraftingSimulator(port, viewport) {
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-guide-close-btn"]')`, 'Close Crafting Guide modal');
     await sleep(150);
 
-    // Open MDP Route Planner modal & check disclaimer + zero overflow
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-route-open-btn"]')`, 'Open MDP Route Planner modal');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-route-planner-modal"]') && document.querySelector('[data-testid="craft-route-disclaimer"]'))`, 'MDP Route Planner modal & disclaimer rendered');
+    // Open 1.0 Formula Crafting Handbook modal, verify 16 formulas, load starter, and import into Planner
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-formula-book-btn"]')`, 'Open 1.0 Formula Book modal');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-formula-book-modal"][open]') && document.querySelector('[data-testid="formula-load-workbench"]') && document.querySelector('[data-testid="formula-open-planner"]'))`, 'Formula Book modal rendered');
+    const formulaText = await cdp.evaluate(`document.querySelector('[data-testid="craft-formula-book-modal"]')?.innerText || ''`);
+    assert(formulaText.includes('公式化做装宝典') && !/\[[^\]|]+\|[^\]]+\]/.test(formulaText), 'Formula Book missing CN copy or leaked raw PoE 2 markup');
+    await checkOverflow('formula book modal');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="formula-load-workbench"]')`, 'Load first Formula starter into workbench');
+    await waitForBrowser(cdp, `!document.querySelector('[data-testid="craft-formula-book-modal"]')`, 'Formula Book closed after starter load');
+    await checkOverflow('after formula starter load');
+
+    // Open Endgame Workbench Tools panel (Runes, Hinekora, Vaal Infuser & Anoint, Recombinator)
+    if (viewport.mobile) {
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-mobile-pane-materials"]')`, 'Switch mobile crafting pane to Materials for Endgame Tools');
+      await sleep(120);
+    }
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-endgame-tools-panel"] > summary')`, 'Expand Endgame Workbench Tools panel');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-endgame-tools-panel"][open]'))`, 'Endgame Workbench Tools expanded');
+    await checkOverflow('endgame tools panel');
+
+    // Reopen Formula Book and import recipe into MDP Route Planner (verifies Smart ilvl Optimizer + Decision Tree view)
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-formula-book-btn"]')`, 'Reopen Formula Book modal');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="formula-open-planner"]'))`, 'Formula Book planner button ready');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="formula-open-planner"]')`, 'Import formula into MDP Route Planner');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-route-planner-modal"]') && document.querySelector('[data-testid="craft-route-disclaimer"]') && document.querySelector('[data-testid="craft-route-ilvl-optimizer"]') && document.querySelector('[data-testid="craft-route-view-tree-btn"]'))`, 'MDP Route Planner modal, disclaimer, smart ilvl optimizer & decision tree toggle rendered');
     await checkOverflow('route planner modal');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-route-view-tree-btn"]')`, 'Switch Route Planner to Conditional Decision Tree view');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-decision-tree"]'))`, 'Conditional Decision Tree rendered');
+    const treeText = await cdp.evaluate(`document.querySelector('[data-testid="craft-decision-tree"]')?.innerText || ''`);
+    assert(treeText.length > 10 && !/\[[^\]|]+\|[^\]]+\]/.test(treeText), 'Decision Tree missing content or leaked raw markup');
+    await checkOverflow('route planner decision tree');
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-route-close-btn"]')`, 'Close MDP Route Planner modal');
     await sleep(150);
 
-    return { marksReforged: true, guideVerified: true, routeModalVerified: true };
+    return { marksReforged: true, guideVerified: true, formulaBookVerified: true, endgameToolsVerified: true, routeModalVerified: true, decisionTreeVerified: true };
   });
 }
 

@@ -5,8 +5,9 @@ import {
   stripItemModTags,
   type EquipmentSlotId,
   type Item,
+  type ItemModLine,
 } from '@webpob/core';
-import { formatItemToPobText } from '@webpob/codec';
+import { canonicalizePoe2Catalyst, formatItemToPobText } from '@webpob/codec';
 import {
   evaluateModSpawnTag,
   getBaseItemStats,
@@ -23,9 +24,10 @@ import { localizeStatLine, normalizeStatLineToEn, toTraditionalZh } from '@webpo
 import {
   buildBaseTierRankMap,
   parseImplicitAffixBonuses,
+  resolveEssenceModIdForItem,
   resolvePrimaryModPool,
 } from './poolResolver.js';
-import { instantiateRolledMod, makeAffixUid, stripPoe2Markup } from './rolls.js';
+import { applyRollsToTemplateLines, instantiateRolledMod, makeAffixUid, stripPoe2Markup } from './rolls.js';
 import type { CraftDataContext, CraftedAffixInstance, CraftingItemState } from './types.js';
 
 /** Optional bridge metadata keeps compound rolls and pending crafting state lossless.
@@ -35,8 +37,12 @@ export type CraftedCoreItem = Item & {
   catalystId?: string;
   corruptedImplicits?: string[];
   craftState?: Pick<CraftingItemState, 'implicits' | 'prefixes' | 'suffixes' | 'pendingDesecration' | 'pendingDesecrations'
-    | 'unstableDesecrationCount' | 'destroyed'>;
+    | 'unstableDesecrationCount' | 'destroyed' | 'anoint' | 'lockedRunes'>;
 };
+
+function copyAnoint(anoint: NonNullable<CraftingItemState['anoint']>) {
+  return { ...anoint, ...(anoint.oils ? { oils: [...anoint.oils] } : {}) };
+}
 
 function copyAffix(affix: CraftedAffixInstance): CraftedAffixInstance {
   return { ...affix, rolls: [...affix.rolls], enLines: [...affix.enLines], zhLines: [...affix.zhLines], zhTwLines: [...affix.zhTwLines],
@@ -181,38 +187,234 @@ export function createBlankCraftingItem(
   };
 }
 
-function buildTemplateRegex(templateLine: string): { re: RegExp; bounds: Array<[number, number]> } {
-  const bounds: Array<[number, number]> = [];
-  const escaped = templateLine
+const TEMPLATE_RANGE_RE = /([+-]?)\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)/g;
+
+interface TemplateRangeSpec {
+  sign: string;
+  lo: number;
+  hi: number;
+  decimals: number;
+}
+
+function decimalsOfNumStr(numStr: string): number {
+  const dot = numStr.indexOf('.');
+  return dot === -1 ? 0 : numStr.length - dot - 1;
+}
+
+function formatRollForVerification(val: number, sign: string, decimals: number): string {
+  const formatted = decimals <= 0 ? String(Math.round(val)) : val.toFixed(decimals).replace(/\.?0+$/, '');
+  if (sign === '+') return val >= 0 ? `+${formatted}` : formatted;
+  if (sign === '-') return val >= 0 ? `-${formatted}` : formatted;
+  return formatted;
+}
+
+function buildTemplateRegex(
+  templateLine: string,
+  catalystMult = 1,
+): { re: RegExp; bounds: TemplateRangeSpec[] } {
+  const cleaned = stripPoe2Markup(templateLine);
+  const bounds: TemplateRangeSpec[] = [];
+  const sentinelized = cleaned.replace(
+    TEMPLATE_RANGE_RE,
+    (_m, sign: string, a: string, b: string) => {
+      const idx = bounds.length;
+      const numA = Number(a);
+      const numB = Number(b);
+      bounds.push({
+        sign,
+        lo: Math.min(numA, numB),
+        hi: Math.max(numA, numB),
+        decimals: Math.max(decimalsOfNumStr(a), decimalsOfNumStr(b)),
+      });
+      const alpha = String.fromCharCode(65 + (idx % 26)) + String.fromCharCode(65 + Math.floor(idx / 26));
+      return `__RNG${alpha}__`;
+    },
+  );
+  const prepared = catalystMult !== 1
+    ? scaleStatLineByCatalyst(sentinelized, catalystMult)
+    : sentinelized;
+  const escaped = prepared
     .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    .replace(/\\\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\\\)/g, (_m, a: string, b: string) => {
-      const lo = Math.min(Number(a), Number(b));
-      const hi = Math.max(Number(a), Number(b));
-      bounds.push([lo, hi]);
-      return '(-?\\d+(?:\\.\\d+)?)';
-    });
+    .replace(/__RNG[A-Z]{2}__/g, '([+-]?\\d+(?:\\.\\d+)?)');
   return { re: new RegExp(`^${escaped}$`, 'i'), bounds };
+}
+
+function scaleStatLineByCatalyst(line: string, mult: number): string {
+  if (mult === 1) return line;
+  return line.replace(
+    /([+-]?)(\d+(?:\.\d+)?)/g,
+    (full, sign: string, numStr: string, offset: number, src: string) => {
+      const before = src.slice(Math.max(0, offset - 20), offset);
+      const after = src.slice(offset + full.length, offset + full.length + 14);
+      if (
+        /\b(?:per|every|up to|for|within|over|last|past|at least|at most|maximum of)\s+$/i.test(before) ||
+        /^\s*(?:seconds?|metres?|meters?|stacks?|times?|enemies|allies)\b/i.test(after)
+      ) {
+        return full;
+      }
+      const dec = numStr.includes('.') ? numStr.length - numStr.indexOf('.') - 1 : 0;
+      const factor = Math.pow(10, dec);
+      const raw = Number(numStr) * (sign === '-' ? -1 : 1);
+      const scaled = Math.trunc(raw * mult * factor + Math.sign(raw) * 1e-9) / factor;
+      const absStr = dec > 0 ? Math.abs(scaled).toFixed(dec).replace(/\.?0+$/, '') : String(Math.abs(scaled));
+      if (scaled < 0) return `-${absStr}`;
+      return sign === '+' && scaled > 0 ? `+${absStr}` : absStr;
+    },
+  );
+}
+
+function resolveCatalystMatchTags(
+  state: Pick<CraftingItemState, 'catalystId' | 'catalystTag' | 'catalystQuality' | 'itemClass'>,
+  ctx?: CraftDataContext,
+): { matchTags: readonly string[]; mult: number } {
+  if (!state.catalystQuality || state.catalystQuality <= 0) return { matchTags: [], mult: 1 };
+  const isJewel = state.itemClass === 'Jewel';
+  const isJewellery = state.itemClass === 'Amulet' || state.itemClass === 'Ring';
+  if (!isJewel && !isJewellery) return { matchTags: [], mult: 1 };
+  const metaCats = ctx?.meta.catalysts ?? getCraftMetaForGame('poe2')?.catalysts ?? [];
+  if (state.catalystId) {
+    const cat = metaCats.find((c) => c.id === state.catalystId && (c.targetCategory === 'jewel') === isJewel);
+    if (!cat) return { matchTags: [], mult: 1 };
+    return {
+      matchTags: cat.matchTags,
+      mult: cat.matchTags.length > 0 ? 1 + state.catalystQuality / 100 : 1,
+    };
+  }
+  if (!state.catalystTag || /^refined\b/i.test(state.catalystTag.trim())) {
+    return { matchTags: [], mult: 1 };
+  }
+  const cat = metaCats.find(
+    (c) =>
+      (c.targetCategory === 'jewel') === isJewel &&
+      c.qualityTag.toLowerCase() === state.catalystTag!.toLowerCase(),
+  );
+  const matchTags = cat?.matchTags ?? [state.catalystTag];
+  return {
+    matchTags,
+    mult: matchTags.length > 0 ? 1 + state.catalystQuality / 100 : 1,
+  };
+}
+
+function unscaleBoundForwardVerified(
+  observedToken: string,
+  bound: TemplateRangeSpec,
+  mult: number,
+): number | null {
+  const observedNum = Number(observedToken);
+  if (!Number.isFinite(observedNum)) return null;
+  const negDisplay = bound.sign === '-' && bound.lo >= 0;
+  const targetVal = negDisplay ? -observedNum : observedNum;
+  if (mult === 1) {
+    return targetVal >= bound.lo - 1e-6 && targetVal <= bound.hi + 1e-6 ? targetVal : null;
+  }
+  const scaledLo = Math.min(bound.lo * mult, bound.hi * mult) - 2;
+  const scaledHi = Math.max(bound.lo * mult, bound.hi * mult) + 2;
+  if (targetVal < scaledLo || targetVal > scaledHi) return null;
+  const factor = Math.pow(10, bound.decimals);
+  const loSteps = Math.round(bound.lo * factor);
+  const hiSteps = Math.round(bound.hi * factor);
+  const estSteps = Math.round((targetVal / mult) * factor);
+  const seen = new Set<number>();
+  const tryCandidate = (raw: number): boolean => {
+    if (raw < bound.lo - 1e-9 || raw > bound.hi + 1e-9) return false;
+    const formatted = formatRollForVerification(raw, bound.sign, bound.decimals);
+    const forward = scaleStatLineByCatalyst(formatted, mult);
+    return forward === observedToken || Math.abs(Number(forward) - observedNum) < 1e-9;
+  };
+  // Search precision ticks around the inverse first, preferring the closest valid tick
+  const candidates: number[] = [];
+  const startStep = Math.max(loSteps, estSteps - 4);
+  const endStep = Math.min(hiSteps, estSteps + 4);
+  for (let k = startStep; k <= endStep; k++) {
+    if (!seen.has(k)) {
+      seen.add(k);
+      candidates.push(k / factor);
+    }
+  }
+  // When a decimal range rolls an exact integer (e.g. 3 in (2.1-3)), trailing zeros strip to
+  // 0 decimals before scaling, so check nearby integer values inside [lo, hi] as well.
+  if (bound.decimals > 0) {
+    const approxMin = Math.floor(Math.min(targetVal / mult, (targetVal - 1) / mult)) - 1;
+    const approxMax = Math.ceil(Math.max(targetVal / mult, (targetVal + 1) / mult)) + 1;
+    const intLo = Math.max(Math.ceil(bound.lo - 1e-9), approxMin);
+    const intHi = Math.min(Math.floor(bound.hi + 1e-9), approxMax);
+    for (let iv = intLo; iv <= intHi; iv++) {
+      const k = Math.round(iv * factor);
+      if (k >= loSteps && k <= hiSteps && !seen.has(k)) {
+        seen.add(k);
+        candidates.push(iv);
+      }
+    }
+  }
+  const observedIsInt = !observedToken.includes('.');
+  candidates.sort((a, b) => {
+    if (observedIsInt && Number.isInteger(a) !== Number.isInteger(b)) {
+      return Number.isInteger(a) ? -1 : 1;
+    }
+    return Math.abs(a - targetVal / mult) - Math.abs(b - targetVal / mult);
+  });
+  for (const raw of candidates) {
+    if (tryCandidate(raw)) return raw;
+  }
+  return null;
+}
+
+function matchTemplateLine(
+  cleanEnLine: string,
+  templateLine: string,
+  catalystMult = 1,
+): { rolls: number[]; inBounds: boolean } | null {
+  const { re, bounds } = buildTemplateRegex(templateLine, catalystMult);
+  const m = cleanEnLine.match(re);
+  if (!m) return null;
+  if (bounds.length === 0) return { rolls: [], inBounds: true };
+  const tokens = m.slice(1);
+  if (catalystMult !== 1) {
+    const recovered: number[] = [];
+    for (let idx = 0; idx < bounds.length; idx++) {
+      const raw = unscaleBoundForwardVerified(tokens[idx]!, bounds[idx]!, catalystMult);
+      if (raw === null) return null;
+      recovered.push(raw);
+    }
+    const rendered = applyRollsToTemplateLines([templateLine], recovered)[0] ?? '';
+    const forwardLine = scaleStatLineByCatalyst(rendered, catalystMult);
+    if (forwardLine.toLowerCase() !== cleanEnLine.toLowerCase()) return null;
+    return { rolls: recovered, inBounds: true };
+  }
+  const rolls = tokens.map((tok, idx) => {
+    const num = Number(tok);
+    const b = bounds[idx]!;
+    return b.sign === '-' && b.lo >= 0 ? -num : num;
+  });
+  const inBounds = rolls.every((val, idx) => {
+    const b = bounds[idx]!;
+    return val >= b.lo - 1e-6 && val <= b.hi + 1e-6;
+  });
+  return { rolls, inBounds };
 }
 
 function matchSingleLineToMod(
   cleanEnLine: string,
   candidates: readonly CompactItemModEntry[],
+  catalystScale?: { matchTags: readonly string[]; mult: number },
 ): { mod: CompactItemModEntry; rolls: number[] } | null {
   let fallbackShapeMatch: { mod: CompactItemModEntry; rolls: number[] } | null = null;
+  if (catalystScale && catalystScale.mult !== 1) {
+    for (const mod of candidates) {
+      if (mod.s.length !== 1) continue;
+      if (!mod.tags?.some((tag) => catalystScale.matchTags.includes(tag))) continue;
+      const hit = matchTemplateLine(cleanEnLine, mod.s[0]!, catalystScale.mult);
+      if (hit?.inBounds) return { mod, rolls: hit.rolls };
+    }
+  }
   for (const mod of candidates) {
     if (mod.s.length !== 1) continue;
-    const { re, bounds } = buildTemplateRegex(mod.s[0]!);
-    const m = cleanEnLine.match(re);
-    if (!m) continue;
-    const nums = m.slice(1).map((x) => Number(x));
-    const inBounds = nums.every((val, idx) => {
-      const b = bounds[idx];
-      return b ? val >= b[0] - 1e-6 && val <= b[1] + 1e-6 : true;
-    });
-    if (inBounds) {
-      return { mod, rolls: nums };
+    const hit = matchTemplateLine(cleanEnLine, mod.s[0]!, 1);
+    if (!hit) continue;
+    if (hit.inBounds) {
+      return { mod, rolls: hit.rolls };
     }
-    fallbackShapeMatch = { mod, rolls: nums };
+    fallbackShapeMatch ??= { mod, rolls: hit.rolls };
   }
   return fallbackShapeMatch;
 }
@@ -249,19 +451,53 @@ export function importCoreItemToCrafting(
   }
   const extended = item as CraftedCoreItem;
   if (item.catalyst && item.catalystQuality) {
-    const lower = item.catalyst.toLowerCase();
+    const lower = item.catalyst.toLowerCase().replace(/\s+modifiers$/i, '').trim();
+    const canonLower = canonicalizePoe2Catalyst(item.catalyst).toLowerCase().trim();
+    const tradLower = toTraditionalZh(lower);
     const isJewel = blank.itemClass === 'Jewel';
+    const isJewellery = blank.itemClass === 'Amulet' || blank.itemClass === 'Ring';
+    const isRefinedName = /^refined\b/.test(lower);
+    const matchesExactCatalystAlias = (c: CraftDataContext['meta']['catalysts'][number]): boolean => {
+      const enLower = c.en.toLowerCase().trim();
+      const stem = enLower.replace(/\s+catalyst$/i, '').trim();
+      const plainStem = stem.replace(/'s\b/g, '').trim();
+      const canonicalTag = canonicalizePoe2Catalyst(c.qualityTag).toLowerCase().trim();
+      const aliases = new Set<string>([
+        c.id.toLowerCase(),
+        c.qualityTag.toLowerCase(),
+        canonicalTag,
+        enLower,
+        stem,
+        plainStem,
+      ]);
+      if (isJewel) {
+        const bare = stem.replace(/^refined\s+/i, '').trim();
+        aliases.add(bare);
+        aliases.add(bare.replace(/'s\b/g, '').trim());
+        aliases.add(`${bare} catalyst`);
+      }
+      if (c.zh) {
+        const zhLower = c.zh.toLowerCase().trim();
+        aliases.add(zhLower);
+        aliases.add(toTraditionalZh(zhLower));
+      }
+      if (c.zhTw) {
+        const twLower = c.zhTw.toLowerCase().trim();
+        aliases.add(twLower);
+        aliases.add(toTraditionalZh(twLower));
+      }
+      return aliases.has(lower) || aliases.has(canonLower) || aliases.has(tradLower);
+    };
     const matchedCat =
-      (extended.catalystId
-        ? ctx.meta.catalysts.find((c) => c.id === extended.catalystId && (c.targetCategory === 'jewel') === isJewel)
-        : undefined) ??
-      ctx.meta.catalysts.find(
-        (c) => (c.targetCategory === 'jewel') === isJewel &&
-          (c.qualityTag.toLowerCase() === lower || c.en.toLowerCase().includes(lower)),
-      ) ??
-      ctx.meta.catalysts.find(
-        (c) => c.qualityTag.toLowerCase() === lower || c.en.toLowerCase().includes(lower),
-      );
+      !isJewel && !isJewellery
+        ? undefined
+        : extended.catalystId
+          ? ctx.meta.catalysts.find((c) => c.id === extended.catalystId && (c.targetCategory === 'jewel') === isJewel)
+          : isRefinedName && !isJewel
+            ? undefined
+            : ctx.meta.catalysts.find(
+                (c) => (c.targetCategory === 'jewel') === isJewel && matchesExactCatalystAlias(c),
+              );
     if (matchedCat) {
       blank.catalystId = matchedCat.id;
       blank.catalystTag = matchedCat.qualityTag;
@@ -287,11 +523,25 @@ export function importCoreItemToCrafting(
   const baseTags = new Set<string>(baseTagList);
   baseTags.add('default');
   const tierRankMap = buildBaseTierRankMap(pool, baseTags, ctx);
+  const essenceEligibleIds = new Set<string>();
+  for (const ess of ctx.essences) {
+    const modId = resolveEssenceModIdForItem(ess, blank.itemClass, blank.subType, baseTags);
+    if (modId) essenceEligibleIds.add(modId);
+  }
   const eligibleBaseMods = ctx.mods.filter(
     (m) =>
-      (modBelongsToPool(m, pool) || ['desecrated', 'essence', 'alloy', 'bloodforged'].includes(m.p)) &&
-      (!modBelongsToPool(m, pool) || evaluateModSpawnTag(m, baseTags).canSpawn),
+      essenceEligibleIds.has(m.id) ||
+      ((modBelongsToPool(m, pool) || ['desecrated', 'alloy', 'bloodforged'].includes(m.p)) &&
+        evaluateModSpawnTag(m, baseTags).canSpawn),
   );
+  const naturalBaseMods = eligibleBaseMods.filter((m) => modBelongsToPool(m, pool) && evaluateModSpawnTag(m, baseTags).canSpawn);
+  const essenceAndAlloyMods = eligibleBaseMods.filter((m) => essenceEligibleIds.has(m.id) || m.p === 'alloy');
+  const desecratedBaseMods = eligibleBaseMods.filter((m) => m.p === 'desecrated');
+  const bloodforgedBaseMods = eligibleBaseMods.filter((m) => m.p === 'bloodforged');
+  const orderedNaturalFirst = [
+    ...naturalBaseMods,
+    ...eligibleBaseMods.filter((m) => !naturalBaseMods.includes(m)),
+  ];
 
   const parsedExplicits = item.explicits
     .map((rawExp) => {
@@ -307,30 +557,28 @@ export function importCoreItemToCrafting(
     })
     .filter((entry) => Boolean(entry.cleanEn));
 
+  const importCatScale = resolveCatalystMatchTags(blank, ctx);
   const consumed = new Set<number>();
-  const compoundCandidates = eligibleBaseMods.filter((m) => m.s.length > 1);
+  const compoundCandidates = orderedNaturalFirst.filter((m) => m.s.length > 1);
   for (const mod of compoundCandidates) {
+    const modMatchesCat =
+      importCatScale.mult !== 1 &&
+      Boolean(mod.tags?.some((tag) => importCatScale.matchTags.includes(tag)));
     const matchedIndices: number[] = [];
     const matchedRolls: number[] = [];
     let allMatched = true;
     for (const template of mod.s) {
-      const { re, bounds } = buildTemplateRegex(template);
       let bestIdx = -1;
       let bestNums: number[] = [];
       for (let idx = 0; idx < parsedExplicits.length; idx++) {
         if (consumed.has(idx) || matchedIndices.includes(idx)) continue;
-        const m = parsedExplicits[idx]!.cleanEn.match(re);
-        if (!m) continue;
-        const nums = m.slice(1).map((x) => Number(x));
-        // Require every numeric roll of a compound mod to lie strictly within the tier's
-        // bounds so separate single-line affixes are never collapsed into an illegal hybrid.
-        const inBounds = nums.every((val, nIdx) => {
-          const b = bounds[nIdx];
-          return b ? val >= b[0] - 1e-6 && val <= b[1] + 1e-6 : true;
-        });
-        if (!inBounds) continue;
+        const cleanEn = parsedExplicits[idx]!.cleanEn;
+        const hit =
+          (modMatchesCat ? matchTemplateLine(cleanEn, template, importCatScale.mult) : null) ??
+          matchTemplateLine(cleanEn, template, 1);
+        if (!hit || !hit.inBounds) continue;
         bestIdx = idx;
-        bestNums = nums;
+        bestNums = hit.rolls;
         break;
       }
       if (bestIdx === -1) {
@@ -356,10 +604,11 @@ export function importCoreItemToCrafting(
     }
     for (const idx of matchedIndices) consumed.add(idx);
     const side: 'P' | 'S' = mod.t === 'S' ? 'S' : 'P';
+    const isEssenceExclusive = essenceEligibleIds.has(mod.id) && !evaluateModSpawnTag(mod, baseTags).canSpawn;
     const inst = instantiateRolledMod(mod, side, Math.random, {
       tierRank: tierRankMap.get(mod.id),
       isFractured: firstEntry.isFractured,
-      isCrafted: matchedEntries.some((e) => e.isCrafted),
+      isCrafted: matchedEntries.some((e) => e.isCrafted) || isEssenceExclusive || mod.p === 'alloy',
       isDesecrated: firstEntry.isDesecrated || mod.p === 'desecrated',
       explicitRolls: matchedRolls,
     });
@@ -374,14 +623,22 @@ export function importCoreItemToCrafting(
   for (let idx = 0; idx < parsedExplicits.length; idx++) {
     if (consumed.has(idx)) continue;
     const { cleanEn, isFractured, isCrafted, isDesecrated, isBloodforged, mark, markedSide } = parsedExplicits[idx]!;
+    const preferredPool = isDesecrated
+      ? [...desecratedBaseMods, ...orderedNaturalFirst.filter((m) => m.p !== 'desecrated')]
+      : isBloodforged
+        ? [...bloodforgedBaseMods, ...orderedNaturalFirst.filter((m) => m.p !== 'bloodforged')]
+        : isCrafted
+          ? [...essenceAndAlloyMods, ...orderedNaturalFirst.filter((m) => !essenceAndAlloyMods.includes(m))]
+          : orderedNaturalFirst;
 
-    const matched = matchSingleLineToMod(cleanEn, eligibleBaseMods);
+    const matched = matchSingleLineToMod(cleanEn, preferredPool, importCatScale);
     if (matched) {
       const side: 'P' | 'S' = matched.mod.t === 'S' ? 'S' : 'P';
+      const isEssenceExclusive = essenceEligibleIds.has(matched.mod.id) && !evaluateModSpawnTag(matched.mod, baseTags).canSpawn;
       const inst = instantiateRolledMod(matched.mod, side, Math.random, {
         tierRank: tierRankMap.get(matched.mod.id),
         isFractured,
-        isCrafted,
+        isCrafted: isCrafted || isEssenceExclusive || matched.mod.p === 'alloy',
         isDesecrated: isDesecrated || matched.mod.p === 'desecrated',
         explicitRolls: matched.rolls,
       });
@@ -418,6 +675,22 @@ export function importCoreItemToCrafting(
     }
   }
 
+  if (!extended.craftState) {
+    const remainingImplicits: string[] = [];
+    for (const line of blank.implicits) {
+      const m = stripItemModTags(line).match(/^Allocates\s+(.+)$/i);
+      if (m && !blank.anoint) {
+        const name = m[1]!.trim();
+        blank.anoint = { passiveId: '', en: name, zh: name, zhTw: name };
+      } else {
+        remainingImplicits.push(line);
+      }
+    }
+    blank.implicits = remainingImplicits;
+    const locked = blank.runes.filter((r) => /(Passion|Breath|Ire|Betrayal) of Aldur/i.test(r));
+    if (locked.length > 0) blank.lockedRunes = locked;
+  }
+
   if (extended.craftState) {
     const saved = extended.craftState;
     blank.implicits = [...saved.implicits];
@@ -426,6 +699,8 @@ export function importCoreItemToCrafting(
     blank.pendingDesecration = saved.pendingDesecration ? copyPending(saved.pendingDesecration) : undefined;
     blank.pendingDesecrations = saved.pendingDesecrations?.map(copyPending);
     blank.unstableDesecrationCount = saved.unstableDesecrationCount; blank.destroyed = saved.destroyed;
+    blank.anoint = saved.anoint ? copyAnoint(saved.anoint) : undefined;
+    blank.lockedRunes = saved.lockedRunes ? [...saved.lockedRunes] : undefined;
     const bonuses = parseImplicitAffixBonuses(blank.implicits);
     blank.prefixLimitBonus = bonuses.prefixBonus; blank.suffixLimitBonus = bonuses.suffixBonus;
   }
@@ -451,6 +726,9 @@ export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreI
     (baseZh ? toTraditionalZh(baseZh) : undefined);
 
   const explicits: string[] = [];
+  const modLines: ItemModLine[] = [];
+  const { matchTags: exportCatTags, mult: exportCatMult } = resolveCatalystMatchTags(state);
+  const allPoe2Mods = exportCatMult !== 1 ? getItemModsForGame('poe2') : [];
   if (!state.destroyed) {
     for (const aff of [...state.prefixes, ...state.suffixes]) {
       let prefixTag = '';
@@ -460,10 +738,32 @@ export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreI
       if (aff.isBloodforged) prefixTag += '{bloodforged}';
       if (aff.forgemark) prefixTag += `{forgemark:${aff.forgemark.markId}}{forgemarkside:${aff.side}}`;
       // Replacement marks suppress the former stat until the bench reveals a new one.
-      const lines = aff.forgemark && aff.forgemark.kind !== 'upgrading_forgemark'
-        ? [aff.forgemark.kind === 'bloodmark' ? 'Has an unrevealed Bloodmark' : 'Has an unrevealed Forgemark'] : aff.enLines;
-      for (const line of lines) {
-        explicits.push(`${prefixTag}${line}`);
+      const isReplacementMark = Boolean(aff.forgemark && aff.forgemark.kind !== 'upgrading_forgemark');
+      const rawLines = isReplacementMark
+        ? [aff.forgemark!.kind === 'bloodmark' ? 'Has an unrevealed Bloodmark' : 'Has an unrevealed Forgemark']
+        : aff.enLines;
+      const affTags =
+        aff.modTags && aff.modTags.length > 0
+          ? aff.modTags
+          : allPoe2Mods.find((m) => m.id === aff.modId)?.tags ?? [];
+      const shouldScale =
+        !isReplacementMark &&
+        exportCatMult !== 1 &&
+        affTags.some((tag) => exportCatTags.includes(tag));
+      for (const rawLine of rawLines) {
+        const effectiveLine = shouldScale ? scaleStatLineByCatalyst(rawLine, exportCatMult) : rawLine;
+        explicits.push(`${prefixTag}${effectiveLine}`);
+        if (!isReplacementMark) {
+          modLines.push({
+            line: effectiveLine,
+            bucket: 'explicit',
+            ...(aff.isFractured ? { fractured: true } : {}),
+            ...(aff.isCrafted ? { crafted: true } : {}),
+            ...(aff.isDesecrated ? { desecrated: true } : {}),
+            ...(shouldScale ? { unscalable: true } : {}),
+            ...(affTags.length > 0 ? { modTags: [...affTags] } : {}),
+          });
+        }
       }
     }
   }
@@ -499,21 +799,32 @@ export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreI
           filledSocketCount: Math.min(effectiveSocketCount, state.runes.length),
         }
       : {}),
-    ...(!state.destroyed && state.catalystTag && state.catalystQuality > 0
+    ...(!state.destroyed && exportCatTags.length > 0 && state.catalystTag && state.catalystQuality > 0
       ? {
           catalyst: state.catalystTag,
           ...(state.catalystId ? { catalystId: state.catalystId } : {}),
           catalystQuality: state.catalystQuality,
         }
       : {}),
-    implicits: state.destroyed ? [] : [...state.implicits, ...(state.corruptedImplicits ?? [])],
+    implicits: state.destroyed
+      ? []
+      : [
+          ...(state.anoint
+            ? state.implicits.filter((line) => !/^Allocates\s+/i.test(stripItemModTags(line)))
+            : state.implicits),
+          ...(state.anoint ? [`Allocates ${state.anoint.en}`] : []),
+          ...(state.corruptedImplicits ?? []),
+        ],
     ...(!state.destroyed && state.corruptedImplicits ? { corruptedImplicits: [...state.corruptedImplicits] } : {}),
     ...(state.sanctified ? { sanctified: true } : {}),
     craftState: { implicits: [...state.implicits], prefixes: state.prefixes.map(copyAffix), suffixes: state.suffixes.map(copyAffix),
       pendingDesecration: state.pendingDesecration ? { ...state.pendingDesecration, revealedChoices: state.pendingDesecration.revealedChoices?.map(copyAffix) } : undefined,
       pendingDesecrations: state.pendingDesecrations?.map((p) => ({ ...p, revealedChoices: p.revealedChoices?.map(copyAffix) })),
-      unstableDesecrationCount: state.unstableDesecrationCount, destroyed: state.destroyed },
+      unstableDesecrationCount: state.unstableDesecrationCount, destroyed: state.destroyed,
+      ...(state.anoint ? { anoint: copyAnoint(state.anoint) } : {}),
+      ...(state.lockedRunes?.length ? { lockedRunes: [...state.lockedRunes] } : {}) },
     explicits,
+    ...(modLines.length > 0 ? { modLines } : {}),
     ...(state.corrupted || state.destroyed ? { corrupted: true } : {}),
     localStatsPrecomputed: false,
   };

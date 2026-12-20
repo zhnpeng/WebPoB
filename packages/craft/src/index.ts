@@ -2,5 +2,8 @@ export * from './types.js';
 export * from './rolls.js';
 export * from './poolResolver.js';
 export * from './operations.js';
+export * from './endgameOps.js';
 export * from './itemBridge.js';
+export * from './ilvlOptimizer.js';
+export * from './recipes.js';
 export * from './solver.js';

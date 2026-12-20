@@ -802,6 +802,7 @@ describe('PoE 2 1.0 crafting mechanism regressions (F01–F09, P1-1, P2-1)', () 
   it.each(['destroyed', 'corrupted', 'sanctified'] as const)('blocks every modifying action on %s items without consuming anything', (flag) => {
     const { testCtx, item, add } = fixture(); add('P0'); item[flag] = true;
     const actions: import('./types.js').CraftActionPayload[] = [currency('ExaltedOrb'), { kind: 'bone', id: 'bone' },
+      { kind: 'socket_rune', runeName: "Thrud's Might" }, { kind: 'unsocket_rune', index: 0 }, { kind: 'vaal_infuser' },
       { kind: 'mark', id: 'forge', targetUid: item.prefixes[0]!.uid }, { kind: 'reforge_marks' }, { kind: 'alloy', modId: 'alloy' },
       { kind: 'verisium', targetBaseName: 'Transformed' }, { kind: 'catalyst', id: 'ordinaryCat' }, { kind: 'flux', id: 'VoidFlux' },
       { kind: 'essence', id: 'CurrencyCorruptedEssenceAbyss' }, { kind: 'reveal' }, { kind: 'reroll_reveal' }, { kind: 'pick_reveal', choiceIndex: 0 }];
@@ -1268,11 +1269,15 @@ describe('PoE 2 1.0 crafting mechanism regressions (F01–F09, P1-1, P2-1)', () 
 
   it("B6 Astrid's Creativity allows a second crafted modifier but prevents a third", () => {
     const { testCtx, item, add } = fixture([mod('another', 'P', 'Another', 1, 'alloy')]);
-    item.runes.push("Astrid's Creativity");
+    item.itemClass = 'Bow';
+    item.socketCount = item.socketLimit = 2;
     add('P0', { isCrafted: true, isFractured: true });
     add('S0'); add('S1');
-    const first = applyCraftAction(item, { kind: 'alloy', modId: 'alloy' }, [], testCtx, () => 0);
+    const socketed = applyCraftAction(item, { kind: 'socket_rune', runeName: "Astrid's Creativity" }, [], testCtx);
+    expect(socketed.ok).toBe(true);
+    const first = applyCraftAction(socketed.nextState, { kind: 'alloy', modId: 'alloy' }, [], testCtx, () => 0);
     expect(first.nextState.prefixes.filter((a) => a.isCrafted)).toHaveLength(2);
+    expect(validateCraftAction(first.nextState, { kind: 'unsocket_rune', index: 0 }, [], testCtx).reasonCode).toBe('crafted_cap_exceeded');
     const action = { kind: 'alloy', modId: 'another' } as const;
     expect(validateCraftAction(first.nextState, action, ['OmenofDextralCrystallisation'], testCtx).reasonCode).toBe('crafted_cap');
     const second = applyCraftAction(first.nextState, action, [], testCtx, () => 0.99);

@@ -92,6 +92,16 @@ export interface CraftingItemState {
   socketLimit: number;
   socketCount: number;
   runes: string[];
+  /** Irreversible runes (e.g. Aldur elemental conversion runes) that cannot be removed once socketed. */
+  lockedRunes?: string[];
+  /** Optional Amulet Anoint notable allocation (`Allocates <Notable>`). */
+  anoint?: {
+    passiveId: string;
+    en: string;
+    zh: string;
+    zhTw: string;
+    oils?: string[];
+  };
   implicits: string[];
   prefixes: CraftedAffixInstance[];
   suffixes: CraftedAffixInstance[];
@@ -158,7 +168,11 @@ export type CraftActionPayload =
   | { kind: 'mark'; id: string; targetUid: string }
   | { kind: 'reforge_marks' }
   | { kind: 'alloy'; modId: string }
-  | { kind: 'verisium'; targetBaseName: string };
+  | { kind: 'verisium'; targetBaseName: string }
+  | { kind: 'socket_rune'; runeName: string }
+  | { kind: 'unsocket_rune'; index: number }
+  | { kind: 'anoint'; passiveId: string; en: string; zh: string; zhTw: string; oils?: string[] }
+  | { kind: 'vaal_infuser' };
 
 export interface CraftValidationResult {
   valid: boolean;
@@ -182,4 +196,220 @@ export interface CraftExecutionResult {
   addedAffixes: CraftedAffixInstance[];
   removedAffixes: CraftedAffixInstance[];
   consumedMaterials: Record<string, number>;
+}
+
+/* ========================= Phase 1 & Phase 2 Shared Contracts ========================= */
+
+export type CraftRuneSlotCategory = 'weapon' | 'caster' | 'armour' | 'one_hand_mace';
+
+export interface CraftRuneDef {
+  id: string;
+  en: string;
+  zh: string;
+  zhTw: string;
+  classes: CraftRuneSlotCategory[];
+  effectEn: string;
+  effectZh: string;
+  effectZhTw: string;
+  irreversible?: boolean;
+  limit?: number;
+  category: 'craft_rule' | 'elemental_convert' | 'combat';
+}
+
+export type HinekoraPreviewActionId =
+  | 'fracture'
+  | 'vaal'
+  | 'vaal_infuser'
+  | 'chaos'
+  | 'greater_chaos'
+  | 'perfect_chaos'
+  | 'annul'
+  | 'exalt'
+  | 'greater_exalt'
+  | 'perfect_exalt'
+  | 'divine';
+
+export interface HinekoraPreviewOutcome {
+  actionId: HinekoraPreviewActionId;
+  labelEn: string;
+  labelZh: string;
+  labelZhTw: string;
+  valid: boolean;
+  risk: 'safe' | 'medium' | 'high' | 'brick';
+  summaryEn: string;
+  summaryZh: string;
+  summaryZhTw: string;
+  nextState?: CraftingItemState;
+  actionPayload: CraftActionPayload;
+}
+
+export interface RecombineInput {
+  itemA: CraftingItemState;
+  itemB: CraftingItemState;
+  selectedAUids: string[];
+  selectedBUids: string[];
+  chosenBase?: 'A' | 'B';
+}
+
+export interface RecombinePreview {
+  valid: boolean;
+  reasonEn?: string;
+  reasonZh?: string;
+  reasonZhTw?: string;
+  successProbability: number;
+  expectedCostNoteEn: string;
+  expectedCostNoteZh: string;
+  expectedCostNoteZhTw: string;
+  selectedCount: number;
+  prefixCount: number;
+  suffixCount: number;
+}
+
+export interface RecombineExecutionResult {
+  ok: boolean;
+  succeeded: boolean;
+  successProbability: number;
+  resultItem?: CraftingItemState;
+  logEn: string;
+  logZh: string;
+  logZhTw: string;
+}
+
+export interface CraftFlexibleTargetGroup {
+  id: string;
+  side: 'P' | 'S';
+  groups: string[];
+  minCount: number;
+  maxTierRank: number;
+  labelEn: string;
+  labelZh: string;
+  labelZhTw: string;
+}
+
+export interface IlvlBreakpointAnalysis {
+  itemLevel: number;
+  feasible: boolean;
+  usesUpgradingForgemark: boolean;
+  targetWeightPct: number;
+  relativeEfficiencyVs82: number;
+  excludedPollutantCount: number;
+  excludedHighlightsEn: string[];
+  excludedHighlightsZh: string[];
+  excludedHighlightsZhTw: string[];
+  unlockedCheapToolsEn: string[];
+  unlockedCheapToolsZh: string[];
+  unlockedCheapToolsZhTw: string[];
+  isRecommended: boolean;
+  noteEn: string;
+  noteZh: string;
+  noteZhTw: string;
+}
+
+export interface IlvlOptimizationReport {
+  baseName: string;
+  currentIlvl: number;
+  recommendedIlvl: number;
+  summaryEn: string;
+  summaryZh: string;
+  summaryZhTw: string;
+  breakpoints: IlvlBreakpointAnalysis[];
+}
+
+export interface CraftDecisionTreeBranch {
+  id: string;
+  outcome: 'hit' | 'partial' | 'miss' | 'stop_loss';
+  probability: number;
+  labelEn: string;
+  labelZh: string;
+  labelZhTw: string;
+  nextNode?: CraftDecisionTreeNode;
+}
+
+export interface CraftDecisionTreeNode {
+  id: string;
+  stateKey: string;
+  depth: number;
+  titleEn: string;
+  titleZh: string;
+  titleZhTw: string;
+  actionLabelEn: string;
+  actionLabelZh: string;
+  actionLabelZhTw: string;
+  actionKind?: string;
+  materialIds: string[];
+  attemptCostEx: number;
+  expectedRemainingCostEx: number;
+  isGoal?: boolean;
+  stopLossWarningEn?: string;
+  stopLossWarningZh?: string;
+  stopLossWarningZhTw?: string;
+  branches: CraftDecisionTreeBranch[];
+}
+
+export type CraftFormulaSlot = 'Amulet' | 'Ring' | 'Weapon' | 'Boots' | 'Helmet';
+export type CraftFormulaArchetype = 'all' | 'caster' | 'melee' | 'bow_crossbow' | 'minion' | 'es_defense';
+export type CraftFormulaBudgetTier = 'starter' | 'midgame' | 'endgame';
+
+export interface CraftFormulaStep {
+  stepNo: number;
+  phase: 'base' | 'prefix' | 'suffix' | 'desecrate' | 'mark' | 'finish';
+  titleEn: string;
+  titleZh: string;
+  titleZhTw: string;
+  detailEn: string;
+  detailZh: string;
+  detailZhTw: string;
+  branchNoteEn?: string;
+  branchNoteZh?: string;
+  branchNoteZhTw?: string;
+  materialIds?: string[];
+}
+
+export interface CraftFormulaStarterModSpec {
+  modId: string;
+  side: 'P' | 'S';
+  isFractured?: boolean;
+  isCrafted?: boolean;
+  isDesecrated?: boolean;
+}
+
+export interface CraftFormulaRecipe {
+  id: string;
+  slot: CraftFormulaSlot;
+  baseName: string;
+  recommendedIlvl: number;
+  ilvlRange: [number, number];
+  starterRarity: 'NORMAL' | 'MAGIC' | 'RARE';
+  starterMods: CraftFormulaStarterModSpec[];
+  starterSockets?: number;
+  starterRunes?: string[];
+  budgetTier: CraftFormulaBudgetTier;
+  estimatedCostEn: string;
+  estimatedCostZh: string;
+  estimatedCostZhTw: string;
+  applicableArchetypes: CraftFormulaArchetype[];
+  applicableBuildsEn: string;
+  applicableBuildsZh: string;
+  applicableBuildsZhTw: string;
+  titleEn: string;
+  titleZh: string;
+  titleZhTw: string;
+  summaryEn: string;
+  summaryZh: string;
+  summaryZhTw: string;
+  startingBaseGuideEn: string;
+  startingBaseGuideZh: string;
+  startingBaseGuideZhTw: string;
+  steps: CraftFormulaStep[];
+  stopLossWarningsEn: string[];
+  stopLossWarningsZh: string[];
+  stopLossWarningsZhTw: string[];
+  plannerTargets: Array<{
+    side: 'P' | 'S';
+    group: string;
+    maxTierRank: number;
+    sourcePool?: ItemModPoolId;
+  }>;
+  promoteSkillPlusOneViaBreach?: boolean;
+  tags: string[];
 }

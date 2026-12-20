@@ -1,5 +1,6 @@
 import { evaluateModSpawnTag, modBelongsToPool, type CompactEssenceEntry, type CompactItemModEntry, type CraftMarkDef, type CraftOmenDef } from '@webpob/data';
 import { toTraditionalZh } from '@webpob/i18n';
+import { applyEndgameAction, baseQualityCap, isEndgameAction, validateEndgameAction } from './endgameOps.js';
 import {
   buildBaseTierRankMap,
   computePoolProbabilities,
@@ -37,6 +38,8 @@ function cloneItemState(state: CraftingItemState): CraftingItemState {
   });
   return {
     ...state, runes: [...state.runes], implicits: [...state.implicits],
+    lockedRunes: state.lockedRunes?.slice(),
+    anoint: state.anoint && { ...state.anoint, oils: state.anoint.oils?.slice() },
     corruptedImplicits: state.corruptedImplicits ? [...state.corruptedImplicits] : undefined,
     prefixes: state.prefixes.map(cloneAffix), suffixes: state.suffixes.map(cloneAffix),
     pendingDesecration: state.pendingDesecration ? copyPending(state.pendingDesecration) : undefined,
@@ -436,6 +439,10 @@ export function validateCraftAction(
 ): CraftValidationResult {
   const isReveal = action.kind === 'reveal' || action.kind === 'reroll_reveal' || action.kind === 'pick_reveal';
   if (state.destroyed) return failValidation('destroyed', 'Destroyed items cannot be modified.', '已摧毁的物品无法修改。', '已摧毀的物品無法修改。');
+  if (action.kind === 'anoint') {
+    if (state.sanctified) return failValidation('sanctified_no_anoint', 'Sanctified items cannot be anointed!', '已圣化的物品无法涂油！', '已聖化的物品無法塗油！');
+    if (state.corrupted) return failValidation('corrupted_no_anoint', 'Corrupted items cannot be anointed!', '已腐化的物品无法涂油！', '已腐化的物品無法塗油！');
+  }
   if (state.sanctified) return failValidation('sanctified', 'Sanctified items cannot be modified.', '已圣化的物品无法修改。', '已聖化的物品無法修改。');
   if (state.corrupted && !(isReveal && state.pendingDesecration)) {
     return failValidation('corrupted', 'Corrupted items cannot be modified.', '已腐化的装备无法继续修改。', '已腐化的裝備無法繼續修改。');
@@ -443,7 +450,7 @@ export function validateCraftAction(
 
   // Block other actions while an unrevealed Desecrated modifier is waiting to be revealed
   if (
-    (state.pendingDesecration || (action.kind === 'mark' && state.pendingDesecrations?.length)) &&
+    (state.pendingDesecration || ((action.kind === 'mark' || isEndgameAction(action)) && state.pendingDesecrations?.length)) &&
     action.kind !== 'reveal' &&
     action.kind !== 'reroll_reveal' &&
     action.kind !== 'pick_reveal'
@@ -456,6 +463,7 @@ export function validateCraftAction(
     );
   }
 
+  if (isEndgameAction(action)) return validateEndgameAction(state, action);
   const caps = getAffixCapacities(state);
 
   if (action.kind === 'reveal') {
@@ -838,8 +846,9 @@ export function validateCraftAction(
       if (state.itemClass === 'Ring' || state.itemClass === 'Amulet' || state.itemClass === 'Belt' || state.itemClass === 'Jewel') {
         return failValidation('no_base_quality', 'Use Catalysts for Rings and Amulets.', '饰品请使用催化剂提升品质。', '飾品請使用催化劑提升品質。');
       }
-      if (state.quality >= 20) {
-        return failValidation('quality_cap', 'Quality is already at 20%.', '基础品质已达 20%。', '基礎品質已達 20%。');
+      const cap = baseQualityCap(state);
+      if (state.quality >= cap) {
+        return failValidation('quality_cap', `Quality is already at ${cap}%.`, `基础品质已达 ${cap}%。`, `基礎品質已達 ${cap}%。`);
       }
       return { valid: true, consumedOmenIds: [] };
     }
@@ -889,6 +898,9 @@ export function applyCraftAction(
     };
   }
 
+  if (isEndgameAction(action)) {
+    return { ok: true, validation, remainingOmenIds: [...activeOmenIds], ...applyEndgameAction(state, action, ctx, rng) };
+  }
   const next = cloneItemState(state);
   const consumedSet = new Set(validation.consumedOmenIds);
   const remainingOmenIds = activeOmenIds.filter((id) => !consumedSet.has(id));
@@ -1463,18 +1475,17 @@ export function applyCraftAction(
     }
     case 'quality': {
       const prevQuality = next.quality;
-      const addedQuality = Math.max(0, 20 - prevQuality);
-      next.quality = 20;
-      const unitsUsed = Math.max(1, addedQuality);
+      next.quality = baseQualityCap(next);
+      const unitsUsed = Math.max(1, next.quality - prevQuality);
       consumedMaterials[cur.id] = unitsUsed;
       return {
         ok: true,
         nextState: next,
         validation,
         remainingOmenIds,
-        logEn: `${cur.en} ×${unitsUsed}: base Quality raised from ${prevQuality}% to 20%.`,
-        logZh: `${cur.zh} ×${unitsUsed}：基础品质从 ${prevQuality}% 提升至 20%。`,
-        logZhTw: `${cur.zhTw} ×${unitsUsed}：基礎品質從 ${prevQuality}% 提升至 20%。`,
+        logEn: `${cur.en} ×${unitsUsed}: base Quality raised from ${prevQuality}% to ${next.quality}%.`,
+        logZh: `${cur.zh} ×${unitsUsed}：基础品质从 ${prevQuality}% 提升至 ${next.quality}%。`,
+        logZhTw: `${cur.zhTw} ×${unitsUsed}：基礎品質從 ${prevQuality}% 提升至 ${next.quality}%。`,
         addedAffixes,
         removedAffixes,
         consumedMaterials,
