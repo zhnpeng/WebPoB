@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.9.55",
+    "date": "2026-12-20",
+    "notes": {
+      "zh-CN": [
+        "统一 PoE 2 天赋树与全站界面的武器组天赋配色，与游戏内保持一致：通用天赋保持金色，武器组 I 改为红色、武器组 II 改为绿色、武器组 III 改为蓝色，同步覆盖天赋树连线与节点外环、加点序号徽标、天赋点数栏、顶部栏与纸娃娃武器组切换、技能武器组标签、侧边栏点数统计、天赋树对比及战报卡片。"
+      ],
+      "zh-TW": [
+        "統一 PoE 2 天賦樹與全站介面的武器組天賦配色，與遊戲內保持一致：通用天賦維持金色，武器組 I 改為紅色、武器組 II 改為綠色、武器組 III 改為藍色，同步涵蓋天賦樹連線與節點外環、點數順序徽章、天賦點數列、頂部列與紙娃娃武器組切換、技能武器組標籤、側邊欄點數統計、天賦樹對比及戰報卡片。"
+      ],
+      "en": [
+        "Unified PoE 2 Weapon Set passive colors across the passive tree and UI to match in-game conventions: Shared passives remain gold, Weapon Set I is now red, Weapon Set II is green, and Weapon Set III is blue across tree connectors, node rings, allocation order badges, passive point bars, top bar and paperdoll weapon switchers, skill weapon-set toggles, sidebar point breakdowns, spec comparisons, and build cards."
+      ]
+    }
+  },
+  {
     "version": "0.9.54",
     "date": "2026-12-20",
     "notes": {
