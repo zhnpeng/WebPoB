@@ -1,5 +1,5 @@
 import type { GameId, Locale } from '@webpob/core';
-import { POE2_STAT_TEMPLATES } from './poe2/statTemplates.js';
+import { POE2_CATALOG_TEMPLATES, POE2_STAT_TEMPLATES } from './poe2/statTemplates.js';
 import { toSimplifiedZh, toTraditionalZh } from './traditional.js';
 import {
   INITIAL_OFFICIAL_ITEM_TEMPLATES,
@@ -1165,15 +1165,131 @@ function clientTemplateKey(text: string): string {
     .replace(/\s+/g, '');
 }
 
-// Current PoE 2 item text takes priority over older shared descriptions, even
-// before the optional client dictionary loads. Keep legacy paste forms below.
+// PoE 1 masteries, cluster passives and equipment used before catalog registration.
+const POE1_STAT_TEMPLATES: ReadonlyArray<readonly [string, string, string]> = [
+  ["Recover {0}% of Energy Shield when you Kill a Cursed Enemy", "击败被诅咒的敌人时恢复 {0}% 能量护盾", "擊殺被詛咒的敵人時回復 {0}% 能量護盾"],
+  ["You and nearby Allies Regenerate {0}% of Life per second", "你和周围友军每秒再生 {0}% 生命", "你和附近友方每秒再生 {0}% 生命"],
+  ["Unattached Brands gain {0}% increased Brand Attachment Range per second, up to a maximum of {1}%", "未附着的烙印每秒使烙印附着范围提高 {0}%，最多提高 {1}%", "未附著的烙印每秒增加 {0}% 烙印附著範圍，最多增加 {1}%"],
+  ["Unattached Brands gain {0}% increased Brand Attachment Range per", "未附着的烙印每秒使烙印附着范围提高 {0}%，", "未附著的烙印每秒增加 {0}% 烙印附著範圍，"],
+  ["second, up to a maximum of {0}%", "每秒累积，最多提高 {0}%", "每秒累積，最多增加 {0}%"],
+  ["Socketed Gems are Supported by Level {0} Ice Bite Support", "插槽内的宝石受到 {0} 级霜咬辅助", "插槽中寶石受到等級 {0} 的霜咬輔助"],
+  ["Socketed Gems are Supported by Level {0} Blasphemy Support", "插槽内的宝石受到 {0} 级诅咒光环辅助", "插槽中寶石受到等級 {0} 的詛咒光環輔助"],
+  ["Socketed Gems are Supported by Level {0} Cold to Fire Support", "插槽内的宝石受到 {0} 级寒冰转烈焰辅助", "插槽中寶石受到等級 {0} 的寒冰轉烈焰輔助"],
+  ["Socketed Gems are Supported by Level {0} Chance to Flee Support", "插槽内的宝石受到 {0} 级几率逃跑辅助", "插槽中寶石受到等級 {0} 的機率逃跑輔助"],
+  ["Gain {0}% of Physical Attack Damage as Extra Fire Damage", "获得等同于攻击物理伤害 {0}% 的额外火焰伤害", "獲得等同於攻擊物理傷害 {0}% 的額外火焰傷害"],
+  ["-{0}% to Item Rarity", "物品稀有度 -{0}%", "物品稀有度 -{0}%"],
+  ["+{0}% to Rarity of Items Dropped by Frozen Enemies", "被冰冻的敌人掉落的物品稀有度 +{0}%", "被冰凍的敵人掉落的物品稀有度 +{0}%"],
+  ["Regenerate {0} Life per second if you have at least {1} Maximum Energy Shield", "若能量护盾上限至少为 {1}，每秒再生 {0} 点生命", "若最大能量護盾至少為 {1}，每秒再生 {0} 點生命"],
+  ["{0}% increased Attack and Cast Speed while Channelling", "持续吟唱时攻击和施法速度提高 {0}%", "引導時攻擊與施放速度增加 {0}%"],
+  ["Enemies you Curse are Unnerved", "你诅咒的敌人受到胆怯效果", "你詛咒的敵人受到膽怯效果"],
+  ["You have Culling Strike against Cursed Enemies", "你对被诅咒的敌人具有终结效果", "你對被詛咒的敵人具有撲殺效果"],
+  ["Mace, Sceptre or Staff Attacks deal {0}% increased Damage with Hits and Ailments", "锤、短杖或长杖攻击的击中和异常状态伤害提高 {0}%", "錘、權杖或長杖攻擊的擊中和異常狀態傷害增加 {0}%"],
+  ["{0}% increased Brand Damage", "烙印伤害提高 {0}%", "烙印傷害增加 {0}%"],
+  ["Axe or Sword Attacks deal {0}% increased Damage with Ailments", "斧或剑攻击的异常状态伤害提高 {0}%", "斧或劍攻擊的異常狀態傷害增加 {0}%"],
+  ["{0}% increased Physical Damage with Axes or Swords", "使用斧或剑时物理伤害提高 {0}%", "使用斧或劍時物理傷害增加 {0}%"],
+  ["{0}% increased Movement Speed while holding a Shield", "持盾时移动速度提高 {0}%", "持盾時移動速度增加 {0}%"],
+  ["{0}% chance to Freeze, Shock and Ignite while affected by a Herald", "受到捷光环影响时，有 {0}% 的几率造成冰冻、感电和点燃", "受到捷光環影響時，有 {0}% 的機率造成冰凍、感電和點燃"],
+  ["{0}% increased Elemental Damage while affected by a Herald", "受到捷光环影响时元素伤害提高 {0}%", "受到捷光環影響時元素傷害增加 {0}%"],
+  ["{0}% increased Fortification Duration", "护体持续时间延长 {0}%", "護體持續時間增加 {0}%"],
+  ["{0}% increased Damage with Attack Skills while Fortified", "拥有护体时攻击技能伤害提高 {0}%", "擁有護體時攻擊技能傷害增加 {0}%"],
+  ["Fortifying Hits grant {0}% increased Fortification", "提供护体的击中给予的护体层数提高 {0}%", "提供護體的擊中給予的護體層數增加 {0}%"],
+  ["Totems Regenerate {0}% of Life per second", "图腾每秒再生 {0}% 生命", "圖騰每秒再生 {0}% 生命"],
+  ["Gain Arcane Surge when you Summon a Totem", "召唤图腾时获得秘术增强", "召喚圖騰時獲得秘能波動"],
+  ["Spells cast by Totems deal {0}% increased Damage", "图腾施放的法术伤害提高 {0}%", "圖騰施放的法術傷害增加 {0}%"],
+  ["Totems gain +{0}% to Chaos Resistance", "图腾的混沌抗性 +{0}%", "圖騰的混沌抗性 +{0}%"],
+  ["{0}% increased Totem Placement range", "图腾放置范围提高 {0}%", "圖騰放置範圍增加 {0}%"],
+  ['Can socket a Medium/Small Cluster Jewel or standard Jewel', '可镶嵌中型或小型星团珠宝或普通珠宝', '可鑲嵌中型或小型星團珠寶或一般珠寶'],
+  ['Can socket a Small Cluster Jewel or standard Jewel', '可镶嵌小型星团珠宝或普通珠宝', '可鑲嵌小型星團珠寶或一般珠寶'],
+  ["{0}% increased maximum Life if there are no Life Modifiers on Equipped Body Armour", "若装备的胸甲没有生命词缀，生命上限提高 {0}%", "若裝備的胸甲沒有生命詞綴，最大生命增加 {0}%"],
+  ["+{0}% Chance to Block Attack Damage per {1}% Chance to Block on Equipped Shield", "装备的盾牌每有 {1}% 格挡几率，攻击伤害格挡几率 +{0}%", "裝備的盾牌每有 {1}% 格擋機率，攻擊傷害格擋機率 +{0}%"],
+  ["+{0}% Chance to Block Spell Damage per {1}% Chance to Block Attack Damage", "每有 {1}% 攻击伤害格挡几率，法术伤害格挡几率 +{0}%", "每有 {1}% 攻擊傷害格擋機率，法術傷害格擋機率 +{0}%"],
+  ["{0}% increased Physical Damage with Skills that Cost Life", "消耗生命的技能的物理伤害提高 {0}%", "消耗生命的技能的物理傷害增加 {0}%"],
+  ["{0}% increased Damage per Summoned Golem", "每召唤一个魔像，伤害提高 {0}%", "每召喚一個魔像，傷害增加 {0}%"],
+  ["Golems have {0}% increased Maximum Life", "魔像的生命上限提高 {0}%", "魔像的最大生命增加 {0}%"],
+  ["{0}% more Damage while there is at most one Rare or Unique Enemy nearby", "周围最多有一个稀有或传奇敌人时，伤害总增 {0}%", "附近至多有一個稀有或傳奇敵人時，造成 {0}% 更多傷害"],
+  ["{0}% less Damage taken while there are at least two Rare or Unique Enemies nearby", "周围至少有两个稀有或传奇敌人时，受到的伤害总降 {0}%", "附近至少有兩個稀有或傳奇敵人時，承受 {0}% 更少傷害"],
+  ["+{0}% to Critical Strike Multiplier against Unique Enemies", "对传奇敌人的暴击伤害加成 +{0}%", "對傳奇敵人的暴擊加成 +{0}%"],
+  ["{0}% increased Damage per Endurance, Frenzy or Power Charge", "每个耐力球、狂怒球或暴击球使伤害提高 {0}%", "每個耐力球、狂怒球或暴擊球使傷害增加 {0}%"],
+  ["{0}% of Elemental Damage Leeched as Life", "将元素伤害的 {0}% 偷取为生命", "將元素傷害的 {0}% 偷取為生命"],
+  ["Freezes you inflict spread to other Enemies within {0} metres", "你施加的冰冻扩散至 {0} 米内的其他敌人", "你施加的冰凍擴散至 {0} 米內的其他敵人"],
+  ["{0}% increased Area of Effect if you've Killed at least {1} Enemies Recently", "若你近期击败了至少 {1} 个敌人，效果区域提高 {0}%", "若你近期擊殺了至少 {1} 個敵人，範圍效果增加 {0}%"],
+  ["{0}% increased Area of Effect per Power Charge, up to a maximum of {1}%", "每个暴击球使效果区域提高 {0}%，最多提高 {1}%", "每個暴擊球使範圍效果增加 {0}%，最多增加 {1}%"],
+  ["{0}% increased Attack Speed per Enemy in Close Range", "近距离内每个敌人使攻击速度提高 {0}%", "近距離內每個敵人使攻擊速度增加 {0}%"],
+  ["+{0} Armour per {1} Strength", "每 {1} 点力量使护甲 +{0}", "每 {1} 點力量使護甲 +{0}"],
+  ["Staff Attacks deal {0}% increased Damage with Hits and Ailments", "长杖攻击的击中和异常状态伤害提高 {0}%", "長杖攻擊的擊中和異常狀態傷害增加 {0}%"],
+  ["Mace or Sceptre Attacks deal {0}% increased Damage with Hits and Ailments", "锤或短杖攻击的击中和异常状态伤害提高 {0}%", "錘或權杖攻擊的擊中與異常狀態傷害增加 {0}%"],
+  ["{0}% increased Damage with Maces, Sceptres or Staves", "使用锤、短杖或长杖时伤害提高 {0}%", "使用錘、權杖或長杖時傷害增加 {0}%"],
+  ["Melee Hits with Maces, Sceptres or Staves Fortify for {0} seconds", "使用锤、短杖或长杖近战击中时获得护体，持续 {0} 秒", "使用錘、權杖或長杖近戰擊中時獲得護體，持續 {0} 秒"],
+  ["{0}% increased Damage with Ailments from Attack Skills", "攻击技能造成的异常状态伤害提高 {0}%", "攻擊技能造成的異常狀態傷害增加 {0}%"],
+  ["Added Small Passive Skills grant: Staff Attacks deal {0}% increased Damage with Hits and Ailments", "增加的小型天赋赋予：长杖攻击的击中和异常状态伤害提高 {0}%", "增加的小型天賦賦予：長杖攻擊的擊中和異常狀態傷害增加 {0}%"],
+  ["Added Small Passive Skills grant: Mace or Sceptre Attacks deal {0}% increased Damage with Hits and Ailments", "增加的小型天赋赋予：锤或短杖攻击的击中和异常状态伤害提高 {0}%", "新增的小型天賦給予：錘或權杖攻擊的擊中與異常狀態傷害增加 {0}%"],
+  ["Increases and reductions to Maximum Mana also apply to Shock Effect at {0}% of their value", "魔力上限的提高和降低也以其数值的 {0}% 作用于感电效果", "最大魔力的增加和減少也以其數值的 {0}% 作用於感電效果"],
+  ["Spells which can gain Intensity have +{0} to maximum Intensity", "可以获得法术凝聚的法术的凝聚层数上限 +{0}", "可以獲得強化的法術最大強化層數 +{0}"],
+  ["{0}% chance to gain Arcane Surge when you Hit a Unique enemy", "击中传奇敌人时有 {0}% 的几率获得秘术增强", "擊中傳奇敵人時有 {0}% 機率獲得秘能波動"],
+  ["Regenerate {0}% of Energy Shield per second if you've Cursed an Enemy Recently", "若你近期诅咒过敌人，每秒再生 {0}% 能量护盾", "若你近期詛咒過敵人，每秒再生 {0}% 能量護盾"],
+  ["{0}% increased Effect of Arcane Surge on you per Hypnotic Eye Jewel affecting you, up to a maximum of {1}%", "每个影响你的催眠之眼珠宝使你身上的秘术增强效果提高 {0}%，最多提高 {1}%", "每個影響你的催眠之眼珠寶使你身上的秘能波動效果增加 {0}%，最多增加 {1}%"],
+  ["Non-Curse Aura Skills have {0}% increased Duration", "非诅咒光环技能的持续时间延长 {0}%", "非詛咒光環技能的持續時間增加 {0}%"],
+  ["{0}% increased Energy Shield from Equipped Helmet", "从装备的头盔获得的能量护盾提高 {0}%", "從裝備的頭盔獲得的能量護盾增加 {0}%"],
+  ["{0}% increased Main Hand Critical Strike Chance per Murderous Eye Jewel affecting you, up to a maximum of {1}%", "每个影响你的凶残之眼珠宝使主手暴击率提高 {0}%，最多提高 {1}%", "每個影響你的凶殘之眼珠寶使主手暴擊率增加 {0}%，最多增加 {1}%"],
+  ["+{0}% to Off Hand Critical Strike Multiplier per Murderous Eye Jewel affecting you, up to a maximum of +{1}%", "每个影响你的凶残之眼珠宝使副手暴击伤害加成 +{0}%，最多 +{1}%", "每個影響你的凶殘之眼珠寶使副手暴擊加成 +{0}%，最多 +{1}%"],
+  ["Your Critical Strikes do not deal extra Damage", "你的暴击不造成额外伤害", "你的暴擊不造成額外傷害"],
+  ["{0}% increased Stun and Block Recovery nearby Enemies take {1}% increased Elemental Damage", "晕眩和格挡回复提高 {0}%，周围敌人受到的元素伤害提高 {1}%", "暈眩和格擋回復增加 {0}%，周圍敵人受到的元素傷害增加 {1}%"],
+  ["{0}% increased Movement Speed nearby Enemies are Scorched", "移动速度提高 {0}%，周围敌人被烧灼", "移動速度增加 {0}%，周圍敵人被燒灼"],
+  ["You and nearby Allies deal {0} to {1} additional Cold Damage", "你和周围友军附加 {0} 至 {1} 点冰霜伤害", "你和周圍友方附加 {0} 至 {1} 點冰冷傷害"],
+  ["Blind you inflict is permanent", "你施加的致盲永久生效", "你施加的致盲永久生效"],
+  ["Gain a random Shrine Buff for {0} seconds when you Blind a non-Blinded Rare or Unique Enemy", "致盲未被致盲的稀有或传奇敌人时，获得随机神龛增益，持续 {0} 秒", "致盲未被致盲的稀有或傳奇敵人時，獲得隨機神殿增益，持續 {0} 秒"],
+  ["Attacks with this Weapon have {0}% chance to deal Triple Damage", "使用此武器攻击时有 {0}% 的几率造成三倍伤害", "使用此武器攻擊時有 {0}% 的機率造成三倍傷害"],
+  ["{0}% increased Charge Duration", "充能球持续时间延长 {0}%", "充能球持續時間增加 {0}%"],
+  ["Inherent Attack Speed bonus from Dual Wielding is doubled while wielding two Claws", "双持爪时，双持固有的攻击速度加成翻倍", "雙持爪時，雙持固有的攻擊速度加成翻倍"],
+  ["{0}% chance to gain a Frenzy Charge when you Hit your Marked Enemy", "击中你标记的敌人时有 {0}% 的几率获得一个狂怒球", "擊中你標記的敵人時有 {0}% 的機率獲得一個狂怒球"],
+  ["-{0} to Accuracy Rating per Level", "每级命中值 -{0}", "每級命中值 -{0}"],
+  ["Each Mine applies {0}% increased Damage taken to Enemies within {1} metres", "每个地雷使 {1} 米内敌人受到的伤害提高 {0}%", "每個地雷使 {1} 米內敵人受到的傷害增加 {0}%"],
+  ["{0}% chance when you Kill a Scorched Enemy to Burn Each surrounding Enemy for {1} seconds, dealing {2}% of the Killed Enemy's Life as Fire Damage per second", "你击败烧灼的敌人时有 {0}% 的几率使周围所有敌人燃烧 {1} 秒，每秒造成被击败敌人 {2}% 生命的火焰伤害", "你擊殺燒灼的敵人時有 {0}% 的機率使周圍所有敵人燃燒 {1} 秒，每秒造成被擊殺敵人 {2}% 生命的火焰傷害"],
+  ["Crafted: true", "已工艺制作：是", "已工藝製作：是"],
+  ["This item can be anointed by Cassia", "卡西娅可为此物品涂油", "卡西亞可以為此物品塗油"],
+  ["Gore Footprints", "血腥足迹", "血腥足跡"],
+  ["Far Shot", "远射", "遠射"],
+  ["Can have a second Enchantment Modifier", "可以拥有第二条附魔词缀", "可以擁有第二條附魔詞綴"],
+  ["Crucible Passive Skill Tree is removed if this Modifier is removed", "移除此词缀会移除熔炉天赋树", "移除此詞綴會移除熔爐天賦樹"],
+  ["Notable Passive Skills in Radius are Transformed to", "范围内的核心天赋转化为", "範圍內的核心天賦轉化為"],
+  ["Survival", "生存", "生存"],
+  ["+{0} to Level of Socketed Golem Gems", "插槽内的魔像宝石等级 +{0}", "插槽內的魔像寶石等級 +{0}"],
+  ["{0}% increased Global Damage", "全局伤害提高 {0}%", "全局傷害增加 {0}%"],
+  ["Talisman Tier: {0}", "魔符阶级：{0}", "魔符階級：{0}"],
+  ["{0}% of Damage Leeched as Life on Critical Strike", "暴击时将伤害的 {0}% 偷取为生命", "暴擊時將傷害的 {0}% 偷取為生命"],
+  ["{0}% increased Global Critical Strike Chance per Level", "每级使全局暴击率提高 {0}%", "每級使全局暴擊率增加 {0}%"],
+  ["Counts as Dual Wielding", "视为双持", "視為雙持"],
+  ["+{0}% to all Elemental Resistances while you have at least {1} Strength", "至少拥有 {1} 点力量时，所有元素抗性 +{0}%", "至少擁有 {1} 點力量時，所有元素抗性 +{0}%"],
+  ["Chaos Damage taken does not bypass Energy Shield", "受到的混沌伤害不会穿透能量护盾", "受到的混沌傷害不會穿透能量護盾"],
+  ["+{0} metres to Melee Strike Range with Unarmed Attacks", "空手攻击的近战打击距离 +{0} 米", "空手攻擊的近戰打擊距離 +{0} 米"],
+  ["{0}% chance to be inflicted with Bleeding when Hit by an Attack", "被攻击击中时有 {0}% 的几率流血", "被攻擊擊中時有 {0}% 的機率流血"],
+  ["When you Kill an Ignited Enemy, inflict an equivalent Ignite on each Enemy within {0} metres", "击败被点燃的敌人时，对 {0} 米内的每个敌人施加等效的点燃", "擊殺被點燃的敵人時，對 {0} 米內的每個敵人施加等效的點燃"],
+  ["You have Onslaught while not on Low Mana", "非低魔时获得猛攻", "非低魔時獲得猛攻"],
+  ["{0}% increased Movement Speed while Ignited", "被点燃时移动速度提高 {0}%", "被點燃時移動速度增加 {0}%"],
+  ["You have Phasing if you've Killed Recently", "若近期击败过敌人，则获得迷踪", "若近期有擊殺，則獲得迷蹤"],
+  ["Celestial Footprints", "星空足迹", "星空足跡"],
+  ["{0}% reduced Projectile Speed", "投射物速度降低 {0}%", "投射物速度減少 {0}%"],
+  ["Your Chaos Damage can Shock", "你的混沌伤害可以造成感电", "你的混沌傷害可以造成感電"],
+  ["Can be modified while Corrupted", "已腐化时仍可修改", "已汙染時仍可修改"],
+  ["Can have up to {0} Implicit Modifiers while Item has this Modifier", "物品拥有此词缀时最多可以拥有 {0} 条基底词缀", "物品擁有此詞綴時最多可以擁有 {0} 條基底詞綴"],
+];
+
+// These catalog templates already use the exact English stored in PoB.
+const catalogEnglish = new Set([...POE1_STAT_TEMPLATES, ...POE2_CATALOG_TEMPLATES].map(([en]) => en));
+const poe1English = new Map<string, OfficialItemRule & { tw: string }>();
+const poe1Chinese = new Map<string, OfficialItemRule>();
 const poe2English = new Map<string, OfficialItemRule & { tw: string }>();
 const poe2Chinese = new Map<string, OfficialItemRule>();
-for (const [en, cn, tw] of POE2_STAT_TEMPLATES) {
-  const rule = { en, cn, tw };
-  poe2English.set(clientTemplateKey(en), rule);
-  poe2Chinese.set(clientTemplateKey(toSimplifiedZh(cn)), rule);
-  poe2Chinese.set(clientTemplateKey(toSimplifiedZh(tw)), rule);
+for (const [templates, english, chinese] of [
+  [POE1_STAT_TEMPLATES, poe1English, poe1Chinese],
+  [POE2_STAT_TEMPLATES, poe2English, poe2Chinese],
+] as const) {
+  for (const [en, cn, tw] of templates) {
+    const rule = { en, cn, tw };
+    english.set(clientTemplateKey(en), rule);
+    chinese.set(clientTemplateKey(toSimplifiedZh(cn)), rule);
+    chinese.set(clientTemplateKey(toSimplifiedZh(tw)), rule);
+  }
 }
 
 const officialEnglish = new Map<string, OfficialItemRule[]>();
@@ -4153,6 +4269,10 @@ export const POE2_JEWEL_SKILLS: ReadonlyArray<readonly [string, string, string]>
   ["Cull The Weak", "终结弱者", "撲殺弱者"],
   ["Curse on Block", "格挡时施放诅咒", "格擋時詛咒"],
   ["Dark Effigy", "黑暗塑像", "黑暗雕像"],
+  ["Compose Requiem", "谱写镇魂曲", "譜寫安魂曲"],
+  ["Imminent Doom", "末日迫近", "緊迫厄運"],
+  ["Loyalty", "忠诚", "忠誠"],
+  ["Blazing Critical", "炽烈绝杀", "燃焰暴擊"],
   ["Decompose", "降解", "分解"],
   ["Defiance Banner", "抗争战旗", "反抗之旗"],
   ["Demon Form", "走火入魔", "惡魔變身"],
@@ -4689,7 +4809,63 @@ export const POE2_JEWEL_SKILLS: ReadonlyArray<readonly [string, string, string]>
 ];
 
 // Passive names have a separate namespace: skill translations can differ for the same English name.
+type NameLookup = (name: string, target: Locale) => string | undefined;
+const gemLookups: Partial<Record<GameId, NameLookup>> = {};
+const notableLookups: Partial<Record<GameId, NameLookup>> = {};
+
+/** Resolve English or localized names into the requested locale, including 'en' for paste. */
+export function registerGemNameLookup(game: GameId, lookup: NameLookup | undefined): void {
+  gemLookups[game] = lookup;
+}
+
+/** Register the active tree's notable names. Pass undefined to restore built-in names. */
+export function registerNotableNameLookup(game: GameId, lookup: NameLookup | undefined): void {
+  notableLookups[game] = lookup;
+}
+
+const POE1_NOTABLES: ReadonlyArray<readonly [string, string, string]> = [
+  ["Acrimony", "尖刻", "尖酸刻薄"],
+  ["As The Mountain", "稳若泰山", "宛如神山"],
+  ["Bastion Breaker", "破壁者", "破壘者"],
+  ["Disciple of the Slaughter", "冷血门徒", "屠宰者之使徒"],
+  ["Disciple of the Unyielding", "不屈门徒", "不屈之徒"],
+  ["Force of Darkness", "黑暗之力", "黑暗之力"],
+  ["High Voltage", "高压", "高壓伏特"],
+  ["Knife in the Back", "背刺", "背中之刃"],
+  ["Overcharge", "强化聚能", "強化聚能"],
+  ["Sanctuary", "至圣所", "庇護聖所"],
+  ["Veteran's Wrath", "老兵之怒", "老兵的暴怒"],
+];
+
+function lookupNotable(name: string, locale: Locale, game?: GameId): string | undefined {
+  const registered = game && notableLookups[game]?.(name, locale);
+  if (registered) return registered;
+  if (game === 'poe2') return undefined;
+  const entry = POE1_NOTABLES.find(([en, cn, tw]) => locale === 'en'
+    ? cn === name || toSimplifiedZh(tw) === name
+    : en.toLowerCase() === name.toLowerCase());
+  return entry?.[locale === 'en' ? 0 : locale === 'zh-TW' ? 2 : 1];
+}
+
 const POE2_PASSIVE_NOTABLES: ReadonlyArray<readonly [string, string, string]> = [
+  ["Legacy of Jade", "青玉传承", "青玉傳承"],
+  ["Arcane Intensity", "秘术激荡", "秘能強化"],
+  ["Barbaric Strength", "蛮族之力", "野蠻力量"],
+  ["Beastial Skin", "猛兽之肤", "野獸皮膚"],
+  ["Crushing Verdict", "倾力裁决", "毀滅裁決"],
+  ["Easy Going", "随和", "好相處"],
+  ["Efficient Inscriptions", "高效铭文", "高效銘文"],
+  ["Engineered Blaze", "匠造烈焰", "工匠之焰"],
+  ["Escalating Mayhem", "混乱四起", "升溫混亂"],
+  ["Heavy Frost", "深厚霜寒", "厚重冰霜"],
+  ["Jack of all Trades", "万事通", "萬事通"],
+  ["Overflowing Power", "泛滥神力", "力量滿溢"],
+  ["Pure Power", "纯粹力量", "純粹電能"],
+  ["Shatter Palm", "溃裂掌", "粉碎之掌"],
+  ["Stormkeeper", "雷霆守护者", "蒼雷看守者"],
+  ["Subterfuge Mask", "诡计面纱", "欺詐面具"],
+  ["Thaumaturgic Generator", "奇术发生器", "奇術發生器"],
+  ["Zarokh's Gift", "扎洛卡之赠", "扎洛卡之贈"],
   ["Mirage Deadeye","蜃影神射","幻影銳眼"],
   ["Crushing Fear","碾碎恐惧","恐懼碾壓"],
   ["Elemental Surge","元素涌动","元素湧動"],
@@ -4869,10 +5045,10 @@ function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | unde
   const keystone = POE2_JEWEL_KEYSTONE_TO_EN.get(zh);
   if (keystone && game !== 'poe1' && (game === 'poe2' || zh !== '心灵升华')) return keystone;
   if (zh === '混沌接种' || zh === '混沌接種') return 'Chaos Inoculation';
-  const grantedSkill = zh.match(/^授予技能[：:]\s*等级\s*(\d+)\s+(.+)$/);
+  const grantedSkill = zh.match(/^授予技能[：:]\s*(?:等级\s*(\d+|\(\d+-\d+\))\s+)?(.+)$/);
   if (grantedSkill) {
     const skill = POE2_JEWEL_SKILL_TO_EN.get(grantedSkill[2]!);
-    if (skill) return `Grants Skill: Level ${grantedSkill[1]} ${skill}`;
+    if (skill) return 'Grants Skill: ' + (grantedSkill[1] ? 'Level ' + grantedSkill[1] + ' ' : '') + skill;
   }
   const skillLevel = zh.match(/^所有【?([^】]+?)】?技能的?等级\s*\+(\d+)$/);
   if (skillLevel) {
@@ -4882,7 +5058,7 @@ function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | unde
   const anoint = zh.match(/^(?:配置|分配|已配置|涂油[:：])\s*(.+)$/);
   if (anoint) {
     const entity = ITEM_ENTITY_NAMES.find(([, cn, tw]) => [cn, tw].some(name => name && toSimplifiedZh(name) === anoint[1]));
-    const notable = POE2_PASSIVE_TO_EN.get(anoint[1]!);
+    const notable = lookupNotable(anoint[1]!, 'en', game) ?? POE2_PASSIVE_TO_EN.get(anoint[1]!);
     return `Allocates ${notable ?? entity?.[0] ?? anoint[1]}`;
   }
   const tribute = zh.match(/^(.*?)当你(?:拥有|有)至少\s*(\d+)\s*点?(?:贡品|贡礼)时$/);
@@ -4933,18 +5109,22 @@ function localizePoe2Jewel(line: string, locale: Locale, game?: GameId): string 
   const resolveCanonicalPoe2SkillEn = (raw: string): string =>
     LEGACY_POE2_SKILL_EN_ALIASES[raw.trim().toLowerCase()] ?? raw;
   const fromNothing = line.match(/^Passives in radius of (.+) can be Allocated without being connected to your tree$/i);
-  const grantedSkill = line.match(/^Grants Skill: Level (\d+) (.+)$/i);
+  const grantedSkill = line.match(/^Grants Skill:\s*(?:Level (\d+|\(\d+-\d+\)) )?(.+)$/i);
   if (grantedSkill) {
-    const canonicalSkillEn = resolveCanonicalPoe2SkillEn(grantedSkill[2]!);
-    const skill = POE2_JEWEL_SKILLS.find(([en]) => en.toLowerCase() === canonicalSkillEn.toLowerCase());
-    if (skill) {
-      // Keep Ice Fragments distinct from Ice Shards (both are 寒冰碎片 in TW) for round-trip fidelity.
-      const twSkillName = skill[0] === 'Ice Fragments' ? '冰霜碎片' : skill[2];
-      return tw ? `授予技能：等級 ${grantedSkill[1]} ${twSkillName}` : `授予技能：等级 ${grantedSkill[1]} ${skill[1]}`;
-    }
+    const name = resolveCanonicalPoe2SkillEn(grantedSkill[2]!);
+    const skill = POE2_JEWEL_SKILLS.find(([en]) => en.toLowerCase() === name.toLowerCase());
+    // The TW catalog shares 寒冰碎片 between Ice Fragments and Ice Shards.
+    const localized = tw && skill?.[0] === 'Ice Fragments' ? '冰霜碎片'
+      : (game && gemLookups[game]?.(name, locale)) ?? skill?.[tw ? 2 : 1];
+    const level = grantedSkill[1] ? (tw ? '等級 ' : '等级 ') + grantedSkill[1] + ' ' : '';
+    if (localized) return '授予技能：' + level + localized;
   }
   const skillLevel = line.match(/^\+(\d+) to Level of all (.+) Skills$/i);
   const anoint = line.match(/^Allocates (.+)$/i);
+  if (anoint) {
+    const localized = lookupNotable(anoint[1]!, locale, game);
+    if (localized) return '配置 ' + localized;
+  }
   const name = fromNothing?.[1] ?? (skillLevel ? resolveCanonicalPoe2SkillEn(skillLevel[2]!) : undefined) ?? anoint?.[1] ?? line;
   const searchPool = skillLevel
     ? POE2_JEWEL_SKILLS
@@ -5323,14 +5503,30 @@ function canonicalPoe2RuneLine(line: string): string {
     .replace(/Channelling$/i, 'Channeling');
 }
 
+// The item parser may repeat a rune prefix on its wrapped second half.
+function cleanBondedContinuation(body: string): string {
+  return body.replace(/^(?:(?:Bonded|羁绊|羈絆)\s*[:：]\s*)+/i, '')
+    .replace(/(to gain an)\s+Bonded:\s*(additional Elemental Infusion of the same type)$/i, '$1 $2')
+    .trim();
+}
+
 export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): string {
   if (typeof rawLine !== 'string') return '';
   if (rawLine.length > MAX_STAT_LINE_CHARS) return rawLine;
-  if (typeof rawLine !== 'string') return '';
   // Preserve English keys embedded in PoE 2 / WeGame inline markup before stripping brackets:
   // e.g. "配置 [DeliriumAnoint_Paragon|典范]" -> "Allocates Paragon"
   // e.g. "[LegacyOfBismuth|灰岩] 继承" -> "Legacy of Bismuth"
-  const rawTrimmed = interpolatePobRanges(rawLine.replace(UNSCALABLE_VALUE_SUFFIX, '')).trim();
+  const raw = rawLine.replace(UNSCALABLE_VALUE_SUFFIX, '').trim();
+  // Try independent lines before flattening a wrapped sentence.
+  if (raw.includes('\n') && /[\u3400-\u9fff]/.test(raw)) {
+    const lines = raw.split(/\r?\n/).map(line => normalizeStatLineToEn(line, game));
+    if (lines.every(line => !/[\u3400-\u9fff]/.test(line))) return lines.join('\n');
+  }
+  // Preview ranges are part of the translated text. Explicit PoB rolls still interpolate.
+  const preview = game !== 'poe1' && raw.includes('(') && !raw.includes('{') && /[\u3400-\u9fff]/.test(raw)
+    && (catalogEnglish.has(poe2Chinese.get(clientTemplateKey(toSimplifiedZh(raw)))?.en ?? '')
+      || /^(授予|获得|獲得)技能/.test(raw));
+  const rawTrimmed = preview ? raw : interpolatePobRanges(raw);
   // Preserve the original importer alias for explicitly keyed WeGame markup.
   // The PoE 2 adapter converts this alias back to Critical Damage Bonus.
   const keyedCritical = rawTrimmed.match(/^\[CriticalDamageBonus\|[^\]]+\](?:提高|增加)\s*(\d+)%$/i);
@@ -5371,7 +5567,7 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
   // activates Bonded modifiers ONLY for Shaman ascendancy characters.
   const bondedMatch = preCleaned.match(/^(?:Bonded|羁绊|羈絆)\s*[：:]\s*(.+)$/i);
   const isBonded = Boolean(bondedMatch);
-  const cleaned = bondedMatch ? bondedMatch[1]!.trim() : preCleaned;
+  const cleaned = bondedMatch ? cleanBondedContinuation(bondedMatch[1]!) : preCleaned;
   if (!cleaned) return '';
 
   const wrapBonded = (en: string) => (isBonded ? `Bonded: ${en}` : en);
@@ -5381,6 +5577,15 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
     return wrapBonded(cleaned);
   }
 
+  // A registered catalog can distinguish aliases that fold to the same simplified name.
+  if (game) {
+    const grant = gemLookups[game] && cleaned.match(/^授予技能[：:]\s*(?:等[级級]\s*(\d+|\(\d+-\d+\))\s+)?(.+)$/);
+    const skill = grant && gemLookups[game]?.(grant[2]!, 'en');
+    if (grant && skill) return wrapBonded('Grants Skill: ' + (grant[1] ? 'Level ' + grant[1] + ' ' : '') + skill);
+    const allocation = notableLookups[game] && cleaned.match(/^(?:配置|分配|已配置)\s*(.+)$/);
+    const notable = allocation && notableLookups[game]?.(allocation[1]!, 'en');
+    if (notable) return wrapBonded('Allocates ' + notable);
+  }
   const jewel = normalizePoe2Jewel(cleaned, game);
   if (jewel) return wrapBonded(jewel);
 
@@ -5392,14 +5597,21 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
     const name = POE2_CN_ENTITY_TO_EN.get(requiredClass?.[1] ?? normalized);
     if (name) return wrapBonded(requiredClass ? `Requires Class ${name}` : name);
   }
-  if (game !== 'poe1') {
-    const stat = poe2Chinese.get(clientTemplateKey(normalized));
-    if (stat) {
-      for (const compiled of [getRuleChinese(stat), getRuleTraditional(stat)]) {
-        const match = normalized.match(compiled.pattern);
-        if (match) return wrapBonded(canonicalClientEnglish(formatClientTemplate(stat.en, compiled, match)));
-      }
+  const statKey = clientTemplateKey(normalized);
+  const stat = (game !== 'poe1' ? poe2Chinese.get(statKey) : undefined)
+    ?? (game !== 'poe2' ? poe1Chinese.get(statKey) : undefined);
+  if (stat) {
+    for (const compiled of [getRuleChinese(stat), getRuleTraditional(stat)]) {
+      const match = normalized.match(compiled.pattern);
+      if (!match) continue;
+      const english = formatClientTemplate(stat.en, compiled, match);
+      if (!catalogEnglish.has(stat.en)) return wrapBonded(canonicalClientEnglish(english));
+      return wrapBonded(english
+        .replace(/^Fires 1 additional Projectiles$/, 'Fires 1 additional Projectile')
+        .replace(/^(Chains \+1|Repeats 1 additional) times$/, '$1 time'));
     }
+  }
+  if (game !== 'poe1') {
     for (const rule of POE2_V1_RUNE_TEMPLATES) {
       for (const compiled of [getRuleChinese(rule), getRuleTraditional(rule)]) {
         const match = normalized.match(compiled.pattern);
@@ -5576,7 +5788,7 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
       [pair[1], pair[2]].some((loc) => loc && toSimplifiedZh(loc) === rawNotable),
     );
     return wrapBonded(
-      `Allocates ${matchedEntity ? matchedEntity[0] : rawNotable} if you have the matching modifier on Forbidden ${partner}`,
+      `Allocates ${lookupNotable(rawNotable, 'en', game) ?? matchedEntity?.[0] ?? rawNotable} if you have the matching modifier on Forbidden ${partner}`,
     );
   }
   const namedItem = translateItemName(normalized, true);
@@ -5650,7 +5862,7 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
     .replace(/<[a-z_]+>\{([^}]+)\}/gi, '$1')
     .replace(/\{(?:tags|range|crafted|fractured|implicit|enchant|rune|desecrated|scourge|mutated|variant|custom|radius|corrupted)[^}]*\}/gi, '')
     .replace(/\[(?:[^|\]\r\n]+\|)?([^\]\r\n]+)\]/g, '$1');
-  if (locale === 'en') return clean;
+  if (locale === 'en') return clean.replace(/^Bonded:\s*(.+)$/i, (_, body: string) => 'Bonded: ' + cleanBondedContinuation(body));
   if (/\r?\n/.test(clean)) {
     // Lua descriptions can wrap one sentence or list several independent stats.
     const joined = localizeStatLine(clean.replace(/\s+/g, ' '), locale, game);
@@ -5661,8 +5873,8 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
     return locale === 'zh-TW' ? toTraditionalZh(clean) : clean;
   }
   const trimmed = clean.trim().replace(/\s+/g, ' ');
-  const bondedMatch = trimmed.match(/^Bonded:\s*(.+)$/i);
-  const body = bondedMatch ? bondedMatch[1]!.trim() : trimmed;
+  const bondedMatch = trimmed.match(/^(?:Bonded|羁绊|羈絆)\s*[:：]\s*(.+)$/i);
+  const body = bondedMatch ? cleanBondedContinuation(bondedMatch[1]!) : trimmed;
   const prefix = bondedMatch ? (locale === 'zh-TW' ? '羈絆：' : '羁绊：') : '';
   if (/^Has no Energy Shield$/i.test(body)) {
     return prefix + (locale === 'zh-TW' ? '沒有能量護盾' : '没有能量护盾');
@@ -5682,11 +5894,14 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
       if (match) return prefix + rule.toTw(...match);
     }
   }
-  const key = clientTemplateKey(body);
-  const stat = game !== 'poe1' && poe2English.get(key);
+  const plural = body.replace(/^Fires 1 additional Projectile$/i, 'Fires 1 additional Projectiles')
+    .replace(/^(Chains \+1|Repeats 1 additional) time$/i, '$1 times');
+  const key = clientTemplateKey(plural);
+  const stat = (game !== 'poe1' ? poe2English.get(key) : undefined)
+    ?? (game !== 'poe2' ? poe1English.get(key) : undefined);
   if (stat) {
     const compiled = getRuleEnglish(stat);
-    const match = body.match(compiled.pattern);
+    const match = plural.match(compiled.pattern);
     if (match) return prefix + formatClientTemplate(locale === 'zh-TW' ? stat.tw : stat.cn, compiled, match);
   }
   const runeBody = canonicalPoe2RuneLine(body);
@@ -5767,11 +5982,11 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
     const notableEn = forbiddenEn[1]!.trim();
     const partner = forbiddenEn[2]!.toLowerCase();
     const matchedEntity = ITEM_ENTITY_NAMES.find((pair) => pair[0].toLowerCase() === notableEn.toLowerCase());
-    const localizedNotable = matchedEntity
+    const localizedNotable = lookupNotable(notableEn, locale, game) ?? (matchedEntity
       ? locale === 'zh-TW'
         ? (matchedEntity[2] ?? toTraditionalZh(matchedEntity[1]))
         : matchedEntity[1]
-      : notableEn;
+      : notableEn);
     if (locale === 'zh-TW') {
       const partnerTw = partner === 'flesh' ? '禁斷之肉' : '禁斷之火';
       return `${prefix}若${partnerTw}上有相符的詞綴，則配置 ${localizedNotable}`;
@@ -5781,7 +5996,7 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
   }
   const translated = translateItemName(body, false, locale);
   if (translated) return prefix + translated;
-  const original = bondedMatch ? clean.trim().replace(/^Bonded:\s*/i, '') : clean.trim();
+  const original = bondedMatch ? body : clean.trim();
   return `${prefix}${locale === 'zh-TW' ? toTraditionalZh(original) : original}`;
 }
 

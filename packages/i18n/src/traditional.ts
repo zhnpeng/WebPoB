@@ -16,7 +16,11 @@ const CN_TO_TW_PHRASES: ReadonlyArray<readonly [string, string]> = [
   ['能量护盾充能速度', '能量護盾充能率'], ['召唤生物', '召喚物'], ['伙伴', '夥伴'],
   ['提高', '增加'],
   ['降低', '減少'],
-  ['冰霜', '冰冷'],
+  ['冰霜伤害', '冰冷傷害'], ['冰霜抗性', '冰冷抗性'], ['冰霜穿透', '冰冷穿透'],
+  ['冰霜涌动', '冰冷湧動'], ['冰霜曝露', '冰冷曝露'],
+  ['只读', '唯讀'], ['眩晕', '暈眩'], ['底材', '基底'],
+  ['剪贴板', '剪貼簿'], ['后台模拟', '背景模擬'], ['打开菜单', '開啟選單'],
+  ['构筑体检诊断', '流派診斷'], ['构筑', '流派'], ['爆伤', '暴擊加成'],
   ['几率', '機率'],
   ['法术伤害压制', '法術壓抑'],
   ['法术压制', '法術壓抑'],
@@ -226,6 +230,8 @@ for (const pair of EXTRA_T2S_TOKEN_LIST) {
  */
 export function toTraditionalZh(input: string): string {
   if (!input) return input;
+  if (input === '基石') return '關鍵天賦';
+  if (input === '大点') return '核心天賦';
   let out = input;
   for (const [cn, tw] of cnToTwPhrases) {
     if (out.includes(cn)) {
