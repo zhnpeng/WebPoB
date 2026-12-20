@@ -421,6 +421,12 @@ describe('PoE 2 1.0 smart crafting', () => {
     expect(afterMark.expectedRemainingCostEx).toBeCloseTo(beforeMark.expectedRemainingCostEx - markPrice, 6);
     expect(validateCraftAction(marked.nextState, spec.action!, spec.omenIds, ctx).valid).toBe(true);
     expect(marked.nextState.suffixes[0]?.forgemark).toBeUndefined();
+    // Zero-priced reused Bloodmark must still be removed from bench materialsPerAttempt.
+    const freeRoute = solveCraftingRoutes(goal, ctx, cheapPrices({ [id]: 0, ReforgingBench: 0 })).routes[0]!;
+    const freeSpec = adviseLiveNextStep(marked.nextState, freeRoute, goal, ctx).recommendedSpec!;
+    expect(freeSpec.action).toEqual({ kind: 'reforge_marks' });
+    expect(freeSpec.materialsPerAttempt[id]).toBeUndefined();
+    expect(freeSpec.attemptCostEx).toBe(0);
     const conflicting = { ...marked.nextState, suffixes: marked.nextState.suffixes.map((a) =>
       a.forgemark ? { ...a, forgemark: { ...a.forgemark, markId: 'ConquerorsReforgeKarui' } } : a) };
     expect(adviseLiveNextStep(conflicting, route, goal, ctx).recommendedSpec?.kind).toBe('reset_base');
@@ -473,6 +479,15 @@ describe('PoE 2 1.0 smart crafting', () => {
     expect(cleaned.removedAffixes.map((a) => a.uid)).toEqual([t5Life.uid]);
     expect(cleaned.nextState.suffixes.some((a) => a.isFractured && a.group === 'GlobalIncreaseMeleeSkillGemLevel')).toBe(true);
     expect(cleaned.nextState.prefixes.some((a) => a.isFractured && a.group === 'LocalMaximumQuality')).toBe(true);
+    // If T5 Life is also fractured (`no_removable`), advice must report blocked instead of `reset_base` rebuilding the base.
+    const allFractured = {
+      ...breeched.nextState,
+      prefixes: [...breeched.nextState.prefixes, { ...t5Life, isFractured: true }],
+    };
+    const blocked = adviseLiveNextStep(allFractured, route, goal, ctx);
+    expect(blocked.goalCompleted).toBe(false);
+    expect(blocked.recommendedSpec).toBeNull();
+    expect(blocked.stepProgressProb).toBe(0);
   });
 
   it('does not complete a natural T1 +2 MaximumElementalInfusion Wand target using +1 AlloyMaximumElementalInfusions1', () => {
@@ -509,6 +524,16 @@ describe('PoE 2 1.0 smart crafting', () => {
     const wand = createBlankCraftingItem('Attuned Wand', ctx, { itemLevel: 82, rarity: 'RARE' });
     wand.suffixes.push(instantiateRolledMod(ctx.modById.get('AlloyMaximumElementalInfusions1')!, 'S', () => 0, { isCrafted: true, tierRank: 1 }));
     expect(adviseLiveNextStep(wand, alloyRoute, alloyGoal, ctx).goalCompleted).toBe(true);
+
+    // At ilvl 78 (below natural T1 +2 lv 79), an omitted-source T1 MaximumElementalInfusion target must NOT fall back to +1 Alloy.
+    const ilvl78Goal = {
+      baseName: 'Attuned Wand',
+      itemLevel: 78,
+      targets: [{ side: 'S' as const, group: 'MaximumElementalInfusion', maxTierRank: 1 }],
+    };
+    const ilvl78Report = solveCraftingRoutes(ilvl78Goal, ctx, cheapPrices({ 'alloy:AlloyMaximumElementalInfusions1': 0.01 }));
+    expect(ilvl78Report.feasible).toBe(false);
+    expect(ilvl78Report.routes.flatMap((r) => r.steps).some((s) => s.actionSpec.action?.kind === 'alloy')).toBe(false);
   });
 
   it('wipes missed Desecration with the cheapest eligible Forgemark and resolves its UID', () => {

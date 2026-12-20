@@ -1133,20 +1133,22 @@ export function CraftingSimulatorTab() {
     if (!spec) return;
 
     if (spec.kind === 'reset_base') {
-      if ((spec.materialsPerAttempt.OrbofAnnulment ?? 0) > 0 &&
-          [...craftState.prefixes, ...craftState.suffixes].some((a) => !a.isFractured)) {
+      if ((spec.materialsPerAttempt.OrbofAnnulment ?? 0) > 0) {
         setMaterialTab('currency');
         const res = applyCraftAction(craftState, { kind: 'currency', id: 'OrbofAnnulment' }, [], ctx);
-        if (res.ok) {
-          setStatusBanner(null);
-          setActiveOmenIds(res.remainingOmenIds);
-          commitNextState(
-            res.nextState,
-            { en: res.logEn, zh: res.logZh, zhTw: res.logZhTw },
-            res.consumedMaterials,
-          );
+        if (!res.ok) {
+          const msg = locale === 'en' ? res.logEn : locale === 'zh-TW' ? res.logZhTw : res.logZh;
+          setStatusBanner({ ok: false, text: msg });
           return;
         }
+        setStatusBanner(null);
+        setActiveOmenIds(res.remainingOmenIds);
+        commitNextState(
+          res.nextState,
+          { en: res.logEn, zh: res.logZh, zhTw: res.logZhTw },
+          res.consumedMaterials,
+        );
+        return;
       }
       const fresh = buildGuidedStartingBase(guidedSession.goal, guidedSession.route);
       if (fresh) {

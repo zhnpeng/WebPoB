@@ -829,8 +829,17 @@ function analyzeGoalPool(
       }
     }
 
+    const hasNaturalFamily =
+      naturalFamilyWeight[0] > 0 ||
+      ctx.mods.some(
+        (m) =>
+          modBelongsToPool(m, primaryPool) &&
+          m.t === t.side &&
+          m.g === t.group &&
+          evaluateModSpawnTag(m, baseTags).canSpawn,
+      );
     const alloyOptions: AnalyzedTargetMeta['alloyOptions'] = [];
-    if (t.sourcePool === 'alloy' || (!t.sourcePool && naturalAcceptWeight[0] === 0)) {
+    if (t.sourcePool === 'alloy' || (!t.sourcePool && !hasNaturalFamily)) {
       for (const mod of alloys) {
         if (mod.g !== t.group || inferSide(mod) !== t.side) continue;
         const lines = cleanModPreview(mod);
@@ -3552,6 +3561,21 @@ export function adviseLiveNextStep(
             : '剝離石（清空非分裂詞綴，保留已分裂詞綴）',
       };
       progProb = 1;
+    } else {
+      return {
+        goalCompleted: false,
+        matchedTargetIndices,
+        missingTargetIndices,
+        expectedRemainingCostEx: 0,
+        stepProgressProb: 0,
+        recommendedSpec: null,
+        headlineEn: 'Cannot clean up this item — no removable modifiers remain',
+        headlineZh: '当前装备无法继续剥离清理：没有可移除的非分裂词缀',
+        headlineZhTw: '目前裝備無法繼續剝離清理：沒有可移除的非分裂詞綴',
+        detailEn: 'Orb of Annulment cannot remove fractured modifiers. Use a new base to continue.',
+        detailZh: '剥离石无法移除已分裂词缀，请更换新底材继续制作。',
+        detailZhTw: '剝離石無法移除已分裂詞綴，請更換新基底繼續製作。',
+      };
     }
   }
   // Safety guard on live `aff.level`: if `spec` recommends `OmenofWhittling`, verify that the actual lowest-level
@@ -3660,9 +3684,11 @@ export function adviseLiveNextStep(
     }
     if (spec) {
       let paidMarkCost = 0;
+      let reusedMarkCount = 0;
       const nextMaterials = { ...spec.materialsPerAttempt };
       for (const { affix, entry } of carriers) {
         if (!affix?.forgemark) continue;
+        reusedMarkCount += 1;
         paidMarkCost += getMaterialPriceEx(entry.markId, prices, _ctx);
         const remainingCount = (nextMaterials[entry.markId] ?? 0) - 1;
         if (remainingCount > 0) nextMaterials[entry.markId] = remainingCount;
@@ -3674,7 +3700,7 @@ export function adviseLiveNextStep(
       spec = {
         ...spec,
         action: nextMark ?? { kind: 'reforge_marks' },
-        ...(paidMarkCost > 0
+        ...(reusedMarkCount > 0
           ? {
               attemptCostEx: Math.max(0, spec.attemptCostEx - paidMarkCost),
               materialsPerAttempt: nextMaterials,
