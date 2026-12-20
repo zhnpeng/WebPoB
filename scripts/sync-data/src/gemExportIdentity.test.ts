@@ -6,14 +6,16 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { instantiateUniqueItem } from '@webpob/data';
-import { enrichExportedUniques, type RawLuaUniqueEntry } from './exportFromLua.js';
+import { instantiateUniqueItem, type CompactUniquesPayload } from '@webpob/data';
+import { enrichExportedUniques, indexPreviousUniques, type RawLuaUniqueEntry } from './exportFromLua.js';
 import { indexExportedLuaGems, resolveExportedLuaGemRecord } from './gemExportIdentity.js';
 import { POE2_TARGET_UPSTREAM_COMMIT, resolveLuaCacheDir, runProtectedLuaExport } from './exportGuard.js';
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const CACHE = resolveLuaCacheDir(ROOT);
+const POE2_UNIQUES_FILE = path.join(ROOT, 'apps/web/public/data/poe2-uniques.json');
+const POE2_UNIQUES_1_0 = 'c9d287746a765aebc0a5622a3b639bc5e3294d99';
 const normal = { en: 'Lightning Bolt', gemId: 'Metadata/Items/Gems/SkillGemLightningBolt', grantedEffectId: 'LightningBoltPlayer', ct: 0.85 };
 const breach = { en: 'Lightning Bolt', gemId: 'Metadata/Items/Gems/SkillGemUniqueBreachLightningBolt', grantedEffectId: 'UniqueBreachLightningBoltPlayer', ct: 0.85, cd: 0.5 };
 const spark = { en: 'Spark', gemId: 'SkillGemSpark', grantedEffectId: 'SparkPlayer' };
@@ -80,17 +82,115 @@ describe('Lua export skill identity', () => {
   });
 });
 
+describe('PoE 2 unique catalog enrichment', () => {
+  it('preserves every base, variant, jewel restriction, locale hint and generated item offline', async () => {
+    const { uniques } = JSON.parse(await fs.readFile(POE2_UNIQUES_FILE, 'utf8')) as CompactUniquesPayload;
+    const special = new Set([
+      'From Nothing', 'Against the Darkness', 'Prism of Belief', 'Megalomaniac', 'Flesh Crucible', 'Heart of the Well',
+    ]);
+    const raw = uniques
+      .filter(u => !special.has(u.en) && !(u.en === 'Pragmatism' && u.b === 'Explorer Armour'))
+      .map(({ en, b, s, sk, i, e }) => ({ en, b, s, sk, i, e }))
+      .reverse();
+    const previous = indexPreviousUniques(uniques);
+    const { enrichedUniques, zhUniqueHits } = enrichExportedUniques(raw, new Map(), previous);
+    expect(enrichedUniques.filter(u => u.en === 'Grand Spectrum').map(u => [u.b, u.bz, u.bzTw])).toEqual([
+      ['Ruby', '红玉', '紅玉'], ['Emerald', '翡翠', '翠綠'], ['Sapphire', '蓝玉', '藍玉'],
+    ]);
+    expect(enrichedUniques.filter(u => u.en === 'Pragmatism').map(u => [u.b, u.zhTw])).toEqual([
+      ['Maji Platemail', '務實主義'], ['Explorer Armour', undefined],
+    ]);
+    expect(enrichedUniques.filter(u => special.has(u.en))).toHaveLength(special.size);
+    expect(enrichedUniques.filter(u => u.variants)).toHaveLength(12);
+    expect(enrichedUniques.find(u => u.en === "Pale Sovereign's Demand")).toMatchObject({
+      limit: 1, corrupted: false, zhTw: '蒼白君主的號令', bzTw: '寶鑽',
+    });
+    expect(zhUniqueHits).toBe(uniques.length);
+    expect(enrichedUniques).toEqual(uniques);
+  });
+
+  it('refreshes modifiers while keeping curated names and retiring only confirmed replacements', () => {
+    const old = {
+      en: 'Test', b: 'Ruby', s: 'Jewel', zh: '测试', zhTw: '測試', bz: '红玉', bzTw: '紅玉',
+      limit: 1, corrupted: true, variants: [{ id: '1', en: 'First', e: ['Old effect'] }],
+      i: ['Old implicit'], e: ['Old effect'], sk: 'S S',
+    };
+    const previous = indexPreviousUniques([
+      old,
+      { en: 'Infernoclasp', b: 'Plate Belt', s: 'Belt', e: [] },
+      { en: 'Midnight Braid', b: 'Rawhide Belt', s: 'Belt', e: [] },
+      { en: 'Kingsguard', b: 'Full Plate', s: 'Body Armour', e: [] },
+    ]);
+    const fresh = { en: 'Test', b: 'Ruby', s: 'Jewel', e: ['New effect'] };
+    const belt = { en: 'Molten Tenet', b: 'Plate Belt', s: 'Belt', e: ['New implicit split'], i: ['+160 to Armour'] };
+    const braid = { en: 'Midnight Braid', b: 'Linen Belt', s: 'Belt', e: [] };
+    const dict = new Map([['Test', '其他'], ['Ruby', '其他底材'], ['Molten Tenet', '熔火信条']]);
+    const { enrichedUniques } = enrichExportedUniques([fresh, belt, braid], dict, previous);
+    expect(enrichedUniques.map(u => u.en)).toEqual(['Test', 'Kingsguard', 'Molten Tenet', 'Midnight Braid']);
+    expect(enrichedUniques[0]).toEqual({
+      ...fresh, zh: old.zh, zhTw: old.zhTw, bz: old.bz, bzTw: old.bzTw,
+      limit: 1, corrupted: true, variants: old.variants,
+    });
+    expect(enrichedUniques[2]).toEqual({ ...belt, zh: '熔火信条' });
+    expect(enrichedUniques[3]).toEqual(braid);
+    expect(previous.get('Test||Ruby')?.e).toEqual(['Old effect']);
+    // An older category list must not resurrect a renamed item alongside its replacement.
+    const legacy = previous.get('Infernoclasp||Plate Belt')!;
+    expect(enrichExportedUniques([legacy], dict, indexPreviousUniques([belt])).enrichedUniques).toEqual([belt]);
+    expect(enrichExportedUniques([fresh], dict, previous, 'poe1').enrichedUniques).toEqual([
+      { ...fresh, zh: '其他', bz: '其他底材' },
+    ]);
+  });
+});
+
+async function archivePoe2(dir: string, commit: string) {
+  const archive = path.join(dir, 'upstream.tar');
+  await execFileAsync('git', ['archive', '--format=tar', `--output=${archive}`, commit, 'src', 'runtime'], {
+    cwd: path.join(CACHE, 'upstream-pob2'),
+  });
+  await execFileAsync('tar', ['-xf', archive, '-C', dir]);
+  await fs.unlink(archive);
+}
+
 // Bare CI may omit the optional upstream/tool cache; a partial cache must fail.
 describe.skipIf(!existsSync(CACHE))('real LuaJIT deterministic skill identity', () => {
+  it('reproduces the shipped 1.0 unique catalog after a fresh Lua export', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'webpob-unique-identity-'));
+    try {
+      await archivePoe2(dir, POE2_UNIQUES_1_0);
+      const targetPaths = { bases: path.join(dir, 'bases.json'), gems: path.join(dir, 'gems.json'), uniques: path.join(dir, 'uniques.json') };
+      await runProtectedLuaExport({
+        game: 'poe2', luajitBin: path.join(CACHE, 'luajit-src/src/luajit'),
+        luaScript: path.join(ROOT, 'scripts/sync-data/lua/export_pob_data.lua'),
+        upstreamSrc: path.join(dir, 'src'), clibsDir: path.join(CACHE, 'clibs'), targetPaths,
+        validation: { requireExactGemKeyCount: true },
+      });
+      const raw = JSON.parse(await fs.readFile(targetPaths.uniques, 'utf8')) as CompactUniquesPayload;
+      expect(raw.uniques.filter(u => u.en === 'Grand Spectrum').map(u => u.b)).toEqual(['Ruby', 'Emerald', 'Sapphire']);
+      expect(raw.uniques.find(u => u.en === "Olroth's Resolve")?.e).toEqual([
+        '125% increased Charges per use',
+        'Lose 50% of current Runic Ward when Effect ends to gain 200% of that amount as Guard for 10 seconds',
+      ]);
+      expect(raw.uniques.find(u => u.en === "Viper's Pledge")?.i).toEqual([
+        'Grants Skill: Level 10 Blood Sacrifice',
+        'Ambushing Hits with this Weapon inflict Corrupted Blood on Hit equal to 29% of Damage dealt',
+      ]);
+      const shipped = await fs.readFile(POE2_UNIQUES_FILE, 'utf8');
+      const catalog = JSON.parse(shipped) as CompactUniquesPayload;
+      const { enrichedUniques } = enrichExportedUniques(raw.uniques, new Map(), indexPreviousUniques(catalog.uniques));
+      expect(enrichedUniques).toHaveLength(506);
+      expect(enrichedUniques).toEqual(catalog.uniques);
+      const exported = JSON.stringify({ game: 'poe2', count: enrichedUniques.length, uniques: enrichedUniques });
+      expect(exported === shipped, 'repeat sync must preserve the manifest hash').toBe(true);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   it('exports both Lightning Bolt IDs and exact unique counts on four consecutive runs', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'webpob-gem-identity-'));
     try {
-      const archive = path.join(dir, 'upstream.tar');
-      await execFileAsync('git', ['archive', '--format=tar', `--output=${archive}`, POE2_TARGET_UPSTREAM_COMMIT, 'src', 'runtime'], {
-        cwd: path.join(CACHE, 'upstream-pob2'),
-      });
-      await execFileAsync('tar', ['-xf', archive, '-C', dir]);
-      await fs.unlink(archive);
+      await archivePoe2(dir, POE2_TARGET_UPSTREAM_COMMIT);
       const targetPaths = { bases: path.join(dir, 'bases.json'), gems: path.join(dir, 'gems.json'), uniques: path.join(dir, 'uniques.json') };
       const catalog = JSON.parse(await fs.readFile(path.join(ROOT, 'apps/web/public/data/poe2-gems.json'), 'utf8'));
       let expectedKeys: string[] | undefined;

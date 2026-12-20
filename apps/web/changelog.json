@@ -4,19 +4,19 @@
     "date": "2026-12-20",
     "notes": {
       "zh-CN": [
-        "全面同步 PoE 2 1.0 全量传奇装备词条与中文译名（共 506 件）：补齐「原初之罪」1.0 词条「你在场范围内敌人的混沌抗性为 0」，更新「熔火信条（嵌板腰带）」（原狱焰之握）及全部 1.0 新增/重做传奇装备的固有与明确词缀，修复多版本传奇装备固有词缀错位问题，并保留旧版装备名称的兼容导入与识别。",
-        "修复多项 PoE 2 1.0 传奇装备词缀的计算生效问题：修复在场敌人条件在持续伤害与中毒计算中丢失导致「原初之罪」敌人混沌抗性归零未对毒伤生效的缺陷，修复「护甲同样作用于火焰/冰霜/闪电伤害」在防御承伤计算中未生效的问题，并补齐「熔火信条」的在场敌人获得额外火焰伤害、避免的火焰伤害吸纳为生命以及数十条 1.0 传奇词缀的计算与中英粘贴识别。",
-        "优化反馈弹窗附带截图体验：将单次反馈的截图上传数量上限从 3 张调整为偶数 6 张（方便玩家成对上传最多 3 组游戏内与计算器对照截图），并同步优化桌面端与移动端的多图预览布局。"
+        "PoE 2 传奇装备目录现已收录 506 件装备。更新了 1.0 新增和重做装备的中文词缀，包括「原初之罪」和「熔火信条」（原「狱焰之握」），并修复了部分装备的固有词缀错位问题。旧版名称仍可用于导入。",
+        "修复了「原初之罪」对中毒和混沌持续伤害的计算。在场范围内敌人的混沌抗性现在会按 0 计算。防御计算也会计入适用于火焰、冰霜或闪电伤害的护甲，以及「熔火信条」使在场敌人获得的额外火焰伤害。",
+        "每次反馈可附带的截图从 3 张增加到 6 张，方便上传 3 组游戏内与计算器的对照截图。桌面端和移动端的多图预览布局也已调整。"
       ],
       "zh-TW": [
-        "全面同步 PoE 2 1.0 全量傳奇裝備詞綴與中文譯名（共 506 件）：補齊「原初之罪」1.0 詞綴「在你存在範圍內的敵人混沌抗性為 0」，更新「熔火信條（板甲腰帶）」（原獄焰之握）及全部 1.0 新增／重做傳奇裝備的固定與明確詞綴，修復多版本傳奇裝備固定詞綴錯位問題，並保留舊版裝備名稱的相容匯入與辨識。",
-        "修復多項 PoE 2 1.0 傳奇裝備詞綴的計算生效問題：修復在場敵人條件於持續傷害與中毒計算中遺失導致「原初之罪」敵人混沌抗性歸零未對毒傷生效的缺陷，修復「護甲也套用於火焰／冰冷／閃電傷害」於防禦承傷計算中未生效的問題，並補齊「熔火信條」的在場敵人獲得額外火焰傷害、防止的火焰傷害回復為生命以及數十條 1.0 傳奇詞綴的計算與中英貼上辨識。",
-        "最佳化回饋視窗附帶截圖體驗：將單次回饋的截圖上傳數量上限由 3 張調整為偶數 6 張（方便玩家成對上傳最多 3 組遊戲內與計算器對照截圖），並同步最佳化桌面端與行動端的多圖預覽排版。"
+        "PoE 2 傳奇裝備目錄現已收錄 506 件裝備。更新了 1.0 新增和重製裝備的中文詞綴，包括「原罪」和「熔火信條」（原「獄焰之握」），並修復了部分裝備的固定詞綴錯位問題。匯入時仍可使用舊版名稱。",
+        "修正了「原罪」對中毒和混沌持續傷害的計算。你存在範圍內的敵人混沌抗性現在會以 0 計算。防禦計算也會納入套用於火焰、冰冷或閃電傷害的護甲，以及「熔火信條」讓存在範圍內的敵人獲得的額外火焰傷害。",
+        "每次回饋可附加的截圖從 3 張增加至 6 張，方便上傳 3 組遊戲內與計算器的對照截圖。桌面版和行動版的多圖預覽排版也已調整。"
       ],
       "en": [
-        "Synced the full PoE 2 1.0 unique item catalog (506 entries) with complete trilingual localization: updated Original Sin with 'Chaos Resistance of Enemies in your Presence is 0', updated Molten Tenet (Plate Belt, renamed from Infernoclasp) and all reworked/new 1.0 uniques, fixed multi-version unique implicit slicing, and preserved historical name aliases for older builds.",
-        "Fixed PoE 2 1.0 unique modifier calculation and localization: fixed enemy Presence conditions being lost during Poison and Chaos DoT evaluation so Original Sin's zero enemy Chaos Resistance applies to both hits and Poison, fixed typed elemental Armour modifiers ('+% of Armour also applies to Fire/Cold/Lightning Damage') in defence mitigation, added Molten Tenet's enemy extra Fire damage in Presence and prevented Fire damage recouped as Life, and expanded 1.0 unique modifier parsing and localized clipboard normalization.",
-        "Increased the feedback modal screenshot attachment limit from 3 to an even 6 (supporting up to 3 side-by-side in-game vs calculator comparison pairs) with updated backend limits and responsive preview layout."
+        "The PoE 2 catalog now includes 506 unique items. Updated modifiers and Chinese translations for new and reworked 1.0 uniques, including Original Sin and Molten Tenet (formerly Infernoclasp). Fixed misplaced implicit modifiers on some items and kept support for importing older item names.",
+        "Fixed Poison and Chaos damage over time calculations for Original Sin. Enemies in your Presence now count as having 0 Chaos Resistance. Defence calculations also account for Armour that applies to Fire, Cold or Lightning damage and the extra Fire damage Molten Tenet grants to enemies in your Presence.",
+        "You can now attach up to 6 screenshots per feedback report, up from 3. The updated desktop and mobile previews make it easier to compare three pairs of in-game and calculator screenshots."
       ]
     }
   },

@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { CompactUniqueEntry, CompactUniquesPayload } from '../../../packages/data/src/uniques.js';
 import { parseTranslationCsv } from './csvParser.js';
 import { runProtectedLuaExport, resolveLuaCacheDir } from './exportGuard.js';
 import { indexExportedLuaGems, resolveExportedLuaGemRecord, type ExportedLuaGemRecord } from './gemExportIdentity.js';
@@ -120,38 +121,104 @@ async function fetchClusterZhDict(): Promise<{ dn: Map<string, string>; sd: Map<
   return { dn, sd };
 }
 
-export interface RawLuaUniqueEntry {
-  en: string;
-  b: string;
-  s: string;
-  sk?: string;
-  i?: string[];
-  e: string[];
+export type RawLuaUniqueEntry = Pick<CompactUniqueEntry, 'en' | 'b' | 's' | 'sk' | 'i' | 'e'>;
+
+function uniqueKey({ en, b }: Pick<RawLuaUniqueEntry, 'en' | 'b'>): string {
+  return `${en}||${b}`;
+}
+
+export function indexPreviousUniques(uniques: readonly CompactUniqueEntry[]) {
+  return new Map(uniques.map(u => [uniqueKey(u), u]));
+}
+
+// Only retire an old identity when its replacement is in the merged catalog.
+// A second base alone is insufficient evidence (e.g. both Pragmatism bases).
+const POE2_REPLACEMENTS = new Map([
+  ['Infernoclasp||Plate Belt', 'Molten Tenet||Plate Belt'],
+  ['Kingsguard||Full Plate', 'The Biting Gale||Full Plate'],
+  ['The Dancing Mirage||Wayfarer Jacket', 'Vow of Naoma||Wayfarer Jacket'],
+  ["Aerisvane's Wings||Burnished Gauntlets", 'Pledge of Absolution||Burnished Gauntlets'],
+  ['Horns of Bynden||Rusted Greathelm', 'Horns of Brynden||Rusted Greathelm'],
+  ['Midnight Braid||Rawhide Belt', 'Midnight Braid||Linen Belt'],
+  ['Umbilicus Immortalis||Linen Belt', 'Umbilicus Immortalis||Rawhide Belt'],
+  ['Silks of Veneration||Enlightened Robe', 'Silks of Veneration||Arcane Raiment'],
+  ['Irongrasp||Vagabond Armour', 'Irongrasp||Knight Armour'],
+  ["Zerphi's Serape||Scalper's Jacket", "Zerphi's Serape||Reckoner Jacket"],
+  ['Beetlebite||Velour Shoes', 'Beetlebite||Threaded Shoes'],
+  ['Killjoy||Linen Wraps', 'Killjoy||Buckled Wraps'],
+  ['Nightfall||Fortress Tower Shield', 'Nightfall||Glacial Fortress'],
+]);
+
+// Keep the catalog's verified trade bases when matching these upstream aliases.
+const POE2_TRADE_BASES = new Map([
+  ['Nebuloch||Execratus Hammer', 'Brigand Mace'],
+  ['Prism Guardian||Intricate Crest Shield', 'Sectarian Crest Shield'],
+]);
+
+function preserveDisplayRolls(lines: string[], previous?: string[]): string[] {
+  if (!previous) return lines;
+  // Match only the same skill/seed description. The raw exporter uses the
+  // midpoint for level 1–20 skills and Timeless seeds, unlike curated previews.
+  const key = (line: string) => line.toLowerCase().replace(/charm slots$/, 'charm slot');
+  return lines.map((line, i) => {
+    const prior = previous[i];
+    if (!prior) return line;
+    if (line.startsWith('Grants Skill: Level 10 ') &&
+        line === prior.replace(/^Grants Skill: Level \d+ /, 'Grants Skill: Level 10 ')) return prior;
+    if (line.startsWith('Glorifying the defilement of ') &&
+        line.replace(/\d+/, '#') === prior.replace(/\d+/, '#')) return prior;
+    return key(prior) === key(line) ? prior : line;
+  });
+}
+
+function selectedExplicits(lines: string[], previous?: CompactUniqueEntry): string[] {
+  const current = preserveDisplayRolls(lines, previous?.e);
+  if (!previous?.variants || current.length !== previous.e.length) return current;
+  const { variants, e } = previous;
+  // Keep a curated default (including its order) only while the new lines
+  // are all known variant choices. A new or changed modifier must still win.
+  const hasDefault = variants.some(v => v.e.length === e.length && v.e.every((line, i) => line === e[i]));
+  return hasDefault && current.every(line => variants.some(v => v.e.includes(line))) ? e : current;
 }
 
 export function enrichExportedUniques(
   uniques: ReadonlyArray<RawLuaUniqueEntry>,
   zhDict: ReadonlyMap<string, string>,
-  prevUniqueZh: ReadonlyMap<string, { zh?: string; bz?: string }>,
+  previous: ReadonlyMap<string, CompactUniqueEntry>,
+  game: 'poe1' | 'poe2' = 'poe2',
 ) {
-  let zhUniqueHits = 0;
-  const enrichedUniques = uniques.map((u) => {
-    const prev = prevUniqueZh.get(u.en);
-    const zh = zhDict.get(u.en) ?? prev?.zh;
-    const bzh = zhDict.get(u.b) ?? prev?.bz;
-    if (zh) zhUniqueHits++;
-    const sk = typeof u.sk === 'string' && u.sk.trim().length > 0 ? u.sk.trim() : undefined;
-    return {
-      en: u.en,
+  const poe2 = game === 'poe2';
+  // Seed in catalog order so the generated and special items outside the
+  // flat Lua categories, and legacy bases, retain their position and metadata.
+  const merged = new Map(poe2 ? previous : []);
+  for (const u of uniques) {
+    const alias = poe2 && POE2_TRADE_BASES.get(uniqueKey(u));
+    const b = alias && previous.has(uniqueKey({ en: u.en, b: alias })) ? alias : u.b;
+    const key = uniqueKey({ en: u.en, b });
+    const prev = previous.get(key);
+    const zh = poe2 ? prev?.zh ?? zhDict.get(u.en) : zhDict.get(u.en) ?? prev?.zh;
+    const bz = poe2 ? prev?.bz ?? zhDict.get(b) : zhDict.get(b) ?? prev?.bz;
+    const entry: CompactUniqueEntry = {
+      ...(poe2 ? prev : undefined),
+      ...u,
       ...(zh ? { zh } : {}),
-      b: u.b,
-      ...(bzh ? { bz: bzh } : {}),
-      s: u.s,
-      ...(sk ? { sk } : {}),
-      ...(Array.isArray(u.i) && u.i.length > 0 ? { i: u.i } : {}),
-      e: Array.isArray(u.e) ? u.e : [],
+      b,
+      ...(bz ? { bz } : {}),
+      e: selectedExplicits(Array.isArray(u.e) ? u.e : [], poe2 ? prev : undefined),
     };
-  });
+    if (typeof u.sk === 'string' && u.sk.trim()) entry.sk = u.sk.trim();
+    else delete entry.sk;
+    if (Array.isArray(u.i) && u.i.length) entry.i = preserveDisplayRolls(u.i, poe2 ? prev?.i : undefined);
+    else delete entry.i;
+    merged.set(key, entry);
+  }
+  if (poe2) {
+    for (const [old, replacement] of POE2_REPLACEMENTS) {
+      if (merged.has(replacement)) merged.delete(old);
+    }
+  }
+  const enrichedUniques = [...merged.values()];
+  const zhUniqueHits = enrichedUniques.filter(u => u.zh).length;
   return { enrichedUniques, zhUniqueHits };
 }
 
@@ -162,20 +229,17 @@ async function runGameExport(game: 'poe1' | 'poe2') {
   );
   const outBases = path.join(PUBLIC_DATA_DIR, `${game}-bases.json`);
   const tmpGems = path.join(CACHE_DIR, `${game}-gems-lua.json`);
+  const tmpUniques = path.join(CACHE_DIR, `${game}-uniques-lua.json`);
   const outUniques = path.join(PUBLIC_DATA_DIR, `${game}-uniques.json`);
   const outClusters = game === 'poe1' ? path.join(PUBLIC_DATA_DIR, 'poe1-clusters.json') : '';
 
-  // Snapshot existing unique ZH translations so offline runs never lose translations
-  const prevUniqueZh = new Map<string, { zh?: string; bz?: string }>();
+  // Never replace a curated file with a partial raw export on a read failure.
+  let previous = new Map<string, CompactUniqueEntry>();
   try {
-    const prevUniques = JSON.parse(await fs.readFile(outUniques, 'utf-8')) as {
-      uniques?: Array<{ en?: string; zh?: string; bz?: string }>;
-    };
-    for (const u of prevUniques.uniques ?? []) {
-      if (u.en && (u.zh || u.bz)) prevUniqueZh.set(u.en, { zh: u.zh, bz: u.bz });
-    }
-  } catch {
-    // ignore if missing
+    const catalog = JSON.parse(await fs.readFile(outUniques, 'utf-8')) as CompactUniquesPayload;
+    previous = indexPreviousUniques(catalog.uniques);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
 
   console.log(`\n=== Exporting ${game.toUpperCase()} Bases, Uniques, Clusters & Official Skill Tables via LuaJIT ===`);
@@ -192,7 +256,7 @@ async function runGameExport(game: 'poe1' | 'poe2') {
     targetPaths: {
       bases: outBases,
       gems: tmpGems,
-      uniques: outUniques,
+      uniques: tmpUniques,
       ...(outClusters ? { clusters: outClusters } : {}),
     },
     validation: { requireExactGemKeyCount: true },
@@ -229,13 +293,13 @@ async function runGameExport(game: 'poe1' | 'poe2') {
     console.log(`  ✓ Enriched ${zhClHits}/${rawCl.count} PoE 1 Cluster Jewel notables with ZH names`);
   }
 
-  // Enrich exported Uniques with Chinese names & base names from PoeCharm
-  const rawUniques = JSON.parse(await fs.readFile(outUniques, 'utf-8')) as {
+  // Publish only the enriched catalog. Raw Lua records omit curated metadata.
+  const rawUniques = JSON.parse(await fs.readFile(tmpUniques, 'utf-8')) as {
     game: 'poe1' | 'poe2';
     count: number;
     uniques: RawLuaUniqueEntry[];
   };
-  const { enrichedUniques, zhUniqueHits } = enrichExportedUniques(rawUniques.uniques, zhDict, prevUniqueZh);
+  const { enrichedUniques, zhUniqueHits } = enrichExportedUniques(rawUniques.uniques, zhDict, previous, game);
   await fs.writeFile(
     outUniques,
     JSON.stringify({ game, count: enrichedUniques.length, uniques: enrichedUniques }),

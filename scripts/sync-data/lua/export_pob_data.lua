@@ -925,6 +925,32 @@ if outUniquesPath then
     return s:match("^%s*(.-)%s*$")
   end
 
+  -- Some PoE 2 descriptions wrap mid-sentence, including inside the raw
+  -- implicit count. Join only within a bucket, after version/variant filtering.
+  local wrapWords = {
+    among = true, every = true, Reserved = true, also = true, alternately = true,
+    ["not"] = true, Skills = true, count = true, that = true, you = true,
+    maximum = true, when = true,
+  }
+  local function appendModifier(mods, line)
+    local prev = mods[#mods]
+    if isPoe2 and prev then
+      local continuation = (line:match("^[%l%d]") and (prev:match(" to gain$") or prev:match(" to$")))
+        or (line:match("^%l") and wrapWords[prev:match("(%a+)$")])
+        or (prev:match(" other$") and line:match("^Enemies "))
+        or (prev:match(" on$") and line:match("^Hit "))
+        or (prev:match(" with$") and line:match("^Fully "))
+        or (prev:match(", you$") and line:match("^Sacrifice "))
+        or (prev:match(" Physical$") and line:match("^Damage "))
+        or (prev:match(" nearby$") and line:match("^Minion "))
+      if continuation then
+        mods[#mods] = prev .. " " .. line
+        return
+      end
+    end
+    table.insert(mods, line)
+  end
+
   local uniquesOut = {}
   local seenUnique = {}
   local catKeys = {}
@@ -980,6 +1006,7 @@ if outUniquesPath then
             local socketVal = strippedLine:match("^Sockets:%s*(.+)$")
             local isMeta = l:match("^Variant:") or l:match("^Version:") or l:match("^League:") or l:match("^Source:") or l:match("^Requires") or l:match("^Selected") or l:match("^Has Alt") or l:match("^Upgrade") or l:match("^LevelReq:") or socketVal ~= nil or l:match("^Limited") or l:match("^Radius:") or l:match("^Item Level:") or l:match("^Quality:") or l == "Corrupted" or l == "Elder Item" or l == "Shaper Item" or l == "Historic" or l == "Synthesised Item" or l == "Fractured Item" or l == "Mirrored" or l == "Searing Exarch Item" or l == "Eater of Worlds Item" or l == "Crusader Item" or l == "Hunter Item" or l == "Redeemer Item" or l == "Warlord Item" or l:match("^Implicit Modifier") or l:match("^Prefix Modifier") or l:match("^Suffix Modifier")
             if l:match("^Allow Duplicate Variants:") or l:match("^Base Type Id:") or l:match("^Crafted:") then isMeta = true end
+            if isPoe2 and strippedLine == "Desecration makes this item unstable" then isMeta = true end
             if socketVal and selectedLineMatches(l) then
               sockets = socketVal:match("^%s*(.-)%s*$")
             elseif l:match("^Implicits:%s*(%d+)") then
@@ -997,18 +1024,19 @@ if outUniquesPath then
                 local clean = resolveRollMidpoint(stripTags(l))
                 local isCleanedMeta = clean == "Corrupted" or clean == "Elder Item" or clean == "Shaper Item" or clean == "Historic" or clean == "Synthesised Item" or clean == "Fractured Item" or clean == "Mirrored" or clean == "Searing Exarch Item" or clean == "Eater of Worlds Item" or clean == "Crusader Item" or clean == "Hunter Item" or clean == "Redeemer Item" or clean == "Warlord Item" or clean:match("^Version:")
                 if #clean > 0 and not isCleanedMeta then
-                  table.insert(rawModIdx <= impCount and imps or exps, clean)
+                  appendModifier(rawModIdx <= impCount and imps or exps, clean)
                 end
               end
             end
           end
 
-          if name and #name > 0 and baseName and #baseName > 0 and not seenUnique[name] then
-            seenUnique[name] = true
+          local key = baseName and (isPoe2 and name .. "|" .. baseName or name)
+          if #name > 0 and baseName and #baseName > 0 and not seenUnique[key] then
+            seenUnique[key] = true
             local entry = {
               en = name,
               b = baseName,
-              s = slot,
+              s = isPoe2 and cat == "flask" and baseName:match(" Charm$") and "Charm 1" or slot,
               e = exps,
             }
             if #imps > 0 then entry.i = imps end

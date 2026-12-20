@@ -1,7 +1,120 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { localizeStatLine, normalizeStatLineToEn, normalizeStatLineToPoe2En } from '../normalizer.js';
+import { localizeStatLine, normalizeStatLineToEn, normalizeStatLineToPoe2En, registerOfficialItemTemplates } from '../normalizer.js';
+import { POE2_STAT_TEMPLATES } from './statTemplates.js';
 
 const importItem = (line: string) => normalizeStatLineToPoe2En(line, { target: 'import', item: true });
+
+describe('PoE 2 1.0 unique descriptions', () => {
+  // Exercise both the picker and comparison drawer against the actual item data.
+  // Pin the affected items so deleting a translation cannot shrink the test set.
+  const updated = new Set([
+    'Aegis Aurora', "Ako's Answer", "Alpha's Howl", 'Ancestral Arbalest', 'Apron of Emiran', 'Ashcaller',
+    'Ashrend', "Atziri's Splendour", 'Beetlebite', 'Belly of the Beast', "Belmund's Bandolier",
+    "Belmund's Bane", 'Birth of Fury', 'Blood Price', 'Bloodbarrier', 'Blueflame Bracers', 'Bluetongue',
+    'Bonemeld', 'Bones of Ullr', 'Briskwrap', 'Bristleboar', 'Byrnabas', 'Caged Mammoth', 'Candlemaker',
+    'Carnage Heart', 'Corona of the Red Sun', "Coward's Legacy", 'Cradle of Blood', 'Cursecarver',
+    "Death's Hand", "Death's Harp", 'Deathblow', 'Deathrattle', "Doedre's Tenure", "Doryani's Prototype",
+    'Dreadroar', "Dreamer's Benediction", 'Dusk Vigil', 'Dustbloom', 'Earthbound', 'Edge of Confluence',
+    "Edyrn's Tusks", 'Effigy of Cruelty', 'Elevore', 'Elysium', "Empire's Grasp", "Enezun's Charge",
+    "Ervig's Cane", 'Ezomyte Peak', 'Fellflight', 'Fidelio', 'Font of Power', 'Gloomform', 'Grasp of Undeath',
+    'Greentusk', 'Guiding Palm of the Eye', 'Guiding Palm of the Heart', 'Guiding Palm of the Mind',
+    'Hand of Weeping Black', 'Hateforge', 'Hiltless', "Hinekora's Sight", "Hinekora's Will",
+    'Horns of Brynden', 'Icetomb', 'Idle Hands', 'Igniferis', 'Irongrasp', "Kaom's Roots", 'Keelhaul',
+    'Keeper of the Arc', 'Killjoy', 'Legionstride', 'Lifesprig', 'Ligurium Talisman', 'Liminal Coil', 'Makoto',
+    "Meginord's Girdle", 'Midnight Braid', 'Molten Tenet', 'Myris Uxor', 'Nebuloch', 'Nightfall', 'Nighthowl',
+    'Nightscale', 'Nightwalker', "Obern's Bastion", "Olroth's Resolve", 'Original Sin',
+    "Pale Sovereign's Demand", 'Palm of the Dreamer', 'Penance', 'Pledge of Absolution', 'Powertread',
+    "Quatl's Molt", 'Radiant Grief', 'Rathpith Globe', 'Redbeak', 'Redblade Banner', 'Redflare Conduit',
+    'Reins of the Lord', 'Riptide', 'Rondel of Fragility', 'Sable Edge', 'Sacred Flame', 'Sands of Silk',
+    'Sanguine Diviner', 'Sanguis Heroum', 'Screamcatcher', "Serpent's Egg", "Seske's Spoon",
+    'Seven-League Step', 'Shattered Moon', "Shavronne's Satchel", 'Shiversting', 'Siegebreaker',
+    'Silks of Veneration', 'Sire of Shards', "Solerai's Radiance", 'Sorrowshroud', 'Spinehail', 'Stalwart Ode',
+    'Stone of Lazhwar', 'Surefooted Sigil', "Taryn's Shiver", 'The Biting Gale', 'The Celestial Brace',
+    'The Eternal Spark', 'The Everlasting Gaze', 'The Fallen Formation', 'The Flame of Hope',
+    'The Hallowed Monarch', 'The Honoured Dead', 'The Infinite Pursuit', 'The Knight-errant', 'The Leviathan',
+    "The Master's Reach", 'The Pandemonius', 'The Sands of Time', 'The Searing Touch', 'The Sentry',
+    'The Thaumic Draw', 'The Unborn Lich', 'The Wanderer', 'The Watcher in the Dark', 'The Wicked Quill',
+    'Thunderstep', 'Tidebreaker', 'Titanrot Cataphract', 'Torchoak Step', 'Treefingers',
+    'Umbilicus Immortalis', 'Venopuncture', 'Vile Communion', "Viper's Pledge", "Voll's Protector",
+    'Vow of Naoma', 'Windscream', "Winter's Bite", "Xoph's Blood", "Zerphi's Serape",
+  ]);
+  const data = path.resolve(__dirname, '../../../../apps/web/public/data');
+  const catalog = JSON.parse(readFileSync(path.join(data, 'poe2-uniques.json'), 'utf8')) as {
+    uniques: Array<{ en: string; i?: string[]; e: string[] }>;
+  };
+  const items = catalog.uniques.filter(item => updated.has(item.en));
+
+  it.each(['zh-CN', 'zh-TW'] as const)('renders all modifiers on the updated items in %s', locale => {
+    registerOfficialItemTemplates(JSON.parse(readFileSync(path.join(data, 'i18n-item-templates.json'), 'utf8')));
+    expect(new Set(items.map(item => item.en))).toEqual(updated);
+    const leaks: string[] = [];
+    for (const item of items) {
+      for (const line of [...(item.i ?? []), ...item.e]) {
+        for (const game of ['poe2', undefined] as const) {
+          const text = localizeStatLine(line, locale, game);
+          if (!/\p{Script=Han}/u.test(text) || /[a-z\[\]|{}]/i.test(text)) {
+            leaks.push(`${item.en} (${game ?? 'drawer'}): ${line} → ${text}`);
+          }
+        }
+      }
+    }
+    expect(leaks).toEqual([]);
+  });
+
+  it.each(['zh-CN', 'zh-TW'] as const)('preserves indexed rolls and subjects on %s clipboard import', locale => {
+    // Distinct values catch switched rolls even when the catalog has equal values.
+    const roll = (line: string) => line.replace(/\{(\d+)\}/g, (_, index) => String(11 + Number(index)));
+    for (const [en, cn, tw] of POE2_STAT_TEMPLATES) {
+      const text = localizeStatLine(roll(en), locale, 'poe2');
+      expect(text, en).toBe(roll(locale === 'zh-CN' ? cn : tw));
+      expect(importItem(text), text).toBe(roll(en));
+    }
+  });
+
+  it.each([
+    [
+      'Lose 50% of current [RunicWard|Runic Ward] when Effect ends to gain\n200% of that amount as [Guard] for 10 seconds',
+      '效果结束时失去当前符文结界的 50%，获得等同于损失量 200% 的护卫，持续 10 秒',
+      '效果結束時失去目前符文結界的 50%，獲得等同於失去量 200% 的守護，持續 10 秒',
+    ],
+    ['Has No [Spirit]', '没有精魂', '沒有精魂'],
+    [
+      'Skills have 33% chance to not expend their Cooldowns when used',
+      '使用技能时有 33% 的几率不消耗冷却次数',
+      '使用技能時有33%機率不消耗其冷卻時間',
+    ],
+    [
+      '33% chance for [Recoup|Recouped] Life or Mana to have 1000% increased Recoup Speed',
+      '有 33% 的几率使生命或魔力的吸纳速度提高 1000%',
+      '回復的生命或魔力有 33% 機率使回復速度增加 1000%',
+    ],
+    [
+      '+(2-5)% to Block chance per 10% of maximum Mana you have',
+      '当前魔力每达到魔力上限的 10%，格挡几率 +(2-5)%',
+      '目前魔力每達最大魔力的 10%，格擋機率 +(2-5)%',
+    ],
+    [
+      'Gain Redblade Ferocity for 8 seconds when your Warcry counts at least 20 Power',
+      '当你的战吼计入至少 20 点威力值时，获得红刃狂暴，持续 8 秒',
+      '當你的戰吼視為擁有至少20強度時，獲得紅刃殘惡，持續8秒',
+    ],
+    [
+      'Grants Skill: Level 10 Lightless Stalker',
+      '获得技能：等级 10 暗光潜行者',
+      '獲得技能：等級 10 黯光懼靈',
+    ],
+    [
+      'Grants Skill: Level 10 Dancing Mirages',
+      '授予技能：等级 10 蜃景之舞',
+      '授予技能：等級 10 舞砂影',
+    ],
+  ])('keeps the game wording and rolls for %s', (en, cn, tw) => {
+    expect(localizeStatLine(en, 'zh-CN', 'poe2')).toBe(cn);
+    expect(localizeStatLine(en, 'zh-TW', 'poe2')).toBe(tw);
+  });
+});
 
 describe('Original Sin and Molten Tenet modifier text', () => {
   it.each([
