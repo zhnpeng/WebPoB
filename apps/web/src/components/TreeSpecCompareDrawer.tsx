@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Build, CalcOutput, Locale, TreeSpec } from '@webpob/core';
 import { uiText } from '@webpob/i18n';
 import { getDesktopTreeTopDrawerClass } from '../utils/passiveTreeLayout';
+import { POE2_WEAPON_SET_PALETTE } from '../utils/poe2/weaponSetPalette';
 import { formatTreeSpecTitle } from '../utils/buildDisplayLabels';
 import { calculateBuildInWorker } from '../workers/calcWorkerClient';
 import {
@@ -124,10 +125,13 @@ export function TreeSpecCompareDrawer({
         </div>
         {build.game === 'poe2' && (
           <div className="text-zinc-400 mb-2">
-            {text('武器组 1 / 2 变更', 'Weapon Sets 1 / 2 Changes')}: {diff.ws1ChangedCount} /{' '}
-            {diff.ws2ChangedCount}
+            {text('武器组 1 / 2 变更', 'Weapon Sets 1 / 2 Changes')}:{' '}
+            <span className={POE2_WEAPON_SET_PALETTE.set1.diffTextClass}>{diff.ws1ChangedCount}</span> /{' '}
+            <span className={POE2_WEAPON_SET_PALETTE.set2.diffTextClass}>{diff.ws2ChangedCount}</span>
             {(diff.ws3ChangedCount > 0 || (build.tree.weaponSet3NodeIds?.length ?? 0) > 0 || (baseline.weaponSet3NodeIds?.length ?? 0) > 0) && (
-              <span className="text-emerald-300"> · {locale === 'zh-TW' ? '武器組 III 變更' : text('武器组 III 变更', 'Weapon Set III Changes')}: {diff.ws3ChangedCount}</span>
+              <> · {locale === 'zh-TW' ? '武器組 III 變更' : text('武器组 III 变更', 'Weapon Set III Changes')}:{' '}
+                <span className={POE2_WEAPON_SET_PALETTE.set3.diffTextClass}>{diff.ws3ChangedCount}</span>
+              </>
             )}
           </div>
         )}

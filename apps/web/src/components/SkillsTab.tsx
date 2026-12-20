@@ -75,6 +75,7 @@ import {
   localizePoe2SpectreSkillName,
   resolveDisplayedPoe2SpectreSkillIndex,
 } from '../utils/poe2/poe2SpectrePicker';
+import { getPoe2WeaponSetTokens } from '../utils/poe2/weaponSetPalette';
 import {
   analyzeSkillGroupSupportStatus,
   formatSupportStatusBadge,
@@ -1901,10 +1902,7 @@ export function SkillsTab() {
                             onClick={() => toggleWeaponSet(group.id, group.weaponSets, ws)}
                             className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${
                               active
-                                ? ws === 1
-                                  ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/40'
-                                  : ws === 2 ? 'bg-fuchsia-500/25 text-fuchsia-200 border border-fuchsia-400/40'
-                                    : 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40'
+                                ? `border ${getPoe2WeaponSetTokens(ws).pillActiveClass}`
                                 : 'bg-[#0b0d14] text-zinc-500 border border-[#252b3d]'
                             }`}
                           >

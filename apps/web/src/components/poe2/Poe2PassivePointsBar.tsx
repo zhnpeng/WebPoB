@@ -1,6 +1,7 @@
 import { getWeaponSetRomanLabel, type Locale, type TreePaintMode, type WeaponSetId } from '@webpob/core';
 import { t } from '@webpob/i18n';
 import type { Poe2PassivePointSummary } from '../../utils/poe2/poe2PassivePoints';
+import { POE2_WEAPON_SET_PALETTE } from '../../utils/poe2/weaponSetPalette';
 
 export type Poe2TreePaintMode = TreePaintMode;
 export type Poe2PassivePointsBarVariant = 'desktop' | 'mobile-strip' | 'mobile-drawer';
@@ -15,7 +16,7 @@ export interface Poe2PassivePointsBarProps {
   onFocusAscendancy?: () => void;
 }
 
-const OVER_CAP_PILL_CLASS = 'bg-rose-500/25 text-rose-200 border-rose-500/60';
+const OVER_CAP_PILL_CLASS = 'bg-rose-500/25 text-rose-200 border-rose-500/60 border-dashed ring-1 ring-amber-300/70';
 
 function romanWeaponSet(set: WeaponSetId): 'I' | 'II' | 'III' {
   return getWeaponSetRomanLabel(set);
@@ -183,19 +184,15 @@ function pillToneClass(
   drawerIdleBg: boolean,
 ): string {
   if (overCap) {
-    return `${OVER_CAP_PILL_CLASS}${active ? ' ring-1 ring-rose-300/60 font-semibold' : ' hover:bg-rose-500/30'}`;
+    return `${OVER_CAP_PILL_CLASS} ${active ? 'font-semibold' : 'hover:bg-rose-500/30'}`;
   }
   if (active) {
     if (mode === 'shared') return 'bg-amber-500/25 text-amber-200 border-amber-500/40';
-    if (mode === 'set1') return 'bg-cyan-500/25 text-cyan-200 border-cyan-400/40';
-    if (mode === 'set3') return 'bg-emerald-500/25 text-emerald-200 border-emerald-400/40';
-    return 'bg-fuchsia-500/25 text-fuchsia-200 border-fuchsia-400/40';
+    return POE2_WEAPON_SET_PALETTE[mode].pillActiveClass;
   }
   const idleBase = drawerIdleBg ? 'bg-[#141824] text-zinc-300 border-transparent' : 'text-zinc-300 border-transparent';
-  if (mode === 'set1') return `${idleBase} hover:bg-[#1a2033] hover:text-cyan-200`;
-  if (mode === 'set3') return `${idleBase} hover:bg-[#1a2033] hover:text-emerald-200`;
-  if (mode === 'set2') return `${idleBase} hover:bg-[#1a2033] hover:text-fuchsia-200`;
-  return `${idleBase} hover:bg-[#1a2033] hover:text-amber-100`;
+  const hover = mode === 'shared' ? 'hover:text-amber-100' : POE2_WEAPON_SET_PALETTE[mode].pillIdleHoverClass;
+  return `${idleBase} hover:bg-[#1a2033] ${hover}`;
 }
 
 export function Poe2PassivePointsBar({

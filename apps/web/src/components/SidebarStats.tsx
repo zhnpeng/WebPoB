@@ -7,9 +7,12 @@ import { useWebPobStore } from '../store/useWebPobStore';
 import { getDemandedSpirit } from '../utils/combatControls';
 import { computePoe2PassivePoints } from '../utils/poe2/poe2PassivePoints';
 import { formatPoe2SelfHitTooltip } from '../utils/poe2/poe2SelfHitTooltip';
+import { POE2_WEAPON_SET_PALETTE } from '../utils/poe2/weaponSetPalette';
 import { findZeroDpsMainSkillSwitchCandidate, pickBestDpsSkillForActiveWeaponSet } from '../utils/skillsDpsAndSpectre';
 import { formatPoe2PassivePointsTooltip } from './poe2/Poe2PassivePointsBar';
 import { useBuildInspector } from './BuildInspector';
+
+const WEAPON_SET_OVER_CAP_CLASS = 'text-rose-300 font-bold underline decoration-amber-300/80';
 
 function fmtNum(n: number): string {
   return Math.round(n).toLocaleString();
@@ -699,16 +702,16 @@ export function SidebarStats() {
             </span>
             <span className="text-[10px] font-normal text-zinc-400">
               (
-              <span className={poe2Points.isWeaponSet1OverCap ? 'text-rose-300 font-semibold' : 'text-cyan-300/90'}>
+              <span className={poe2Points.isWeaponSet1OverCap ? WEAPON_SET_OVER_CAP_CLASS : POE2_WEAPON_SET_PALETTE.set1.sidebarTextClass}>
                 I:{poe2Points.weaponSet1Used}/{poe2Points.weaponSetBudget}
               </span>
               <span className="text-zinc-500"> / </span>
-              <span className={poe2Points.isWeaponSet2OverCap ? 'text-rose-300 font-semibold' : 'text-fuchsia-300/90'}>
+              <span className={poe2Points.isWeaponSet2OverCap ? WEAPON_SET_OVER_CAP_CLASS : POE2_WEAPON_SET_PALETTE.set2.sidebarTextClass}>
                 II:{poe2Points.weaponSet2Used}/{poe2Points.weaponSetBudget}
               </span>
               {(poe2Points.hasThirdWeaponSet || poe2Points.weaponSet3Used > 0) && <>
                 <span className="text-zinc-500"> / </span>
-                <span className={poe2Points.isWeaponSet3OverCap ? 'text-rose-300 font-semibold' : 'text-emerald-300/90'}>
+                <span className={poe2Points.isWeaponSet3OverCap ? WEAPON_SET_OVER_CAP_CLASS : POE2_WEAPON_SET_PALETTE.set3.sidebarTextClass}>
                   III:{poe2Points.weaponSet3Used}/{poe2Points.weaponSetBudget}
                 </span>
               </>}

@@ -22,6 +22,7 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { GitHubStarButton } from './GitHubStarButton';
 import { TopBarSelect, type TopBarSelectOption } from './TopBarSelect';
 import { getPoe2ClassesForTree } from '../utils/poe2/poe2TreeCompatibility';
+import { getPoe2WeaponSetTokens } from '../utils/poe2/weaponSetPalette';
 import { formatDefaultBuildName } from '../utils/buildDisplayLabels';
 
 const BuildLibraryModal = lazyWithRetry(() =>
@@ -691,10 +692,8 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                       aria-label={`${t(locale, 'topbar.weaponSet')} ${getWeaponSetRomanLabel(ws)}`}
                       onClick={() => setBuildMeta({ activeWeaponSet: ws })}
                       className={`px-2 py-0.5 text-xs rounded font-semibold cursor-pointer ${build.activeWeaponSet === ws
-                        ? ws === 1 ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/40'
-                          : ws === 2 ? 'bg-fuchsia-500/25 text-fuchsia-200 border border-fuchsia-400/40'
-                            : 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40'
-                        : 'text-zinc-400 hover:text-emerald-200'}`}>
+                        ? `border ${getPoe2WeaponSetTokens(ws).pillActiveClass}`
+                        : `text-zinc-400 ${getPoe2WeaponSetTokens(ws).pillIdleHoverClass}`}`}>
                       {uiText(locale, '武器组', 'Set', '武器組')} {getWeaponSetRomanLabel(ws)}
                     </button>
                   ))}
@@ -1057,10 +1056,8 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                 title={`${t(locale, 'topbar.weaponSet')} ${getWeaponSetRomanLabel(ws)}`}
                 onClick={() => setBuildMeta({ activeWeaponSet: ws })}
                 className={`px-1.5 min-[1680px]:px-2 py-0.5 text-xs rounded font-semibold cursor-pointer ${build.activeWeaponSet === ws
-                  ? ws === 1 ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/40'
-                    : ws === 2 ? 'bg-fuchsia-500/25 text-fuchsia-200 border border-fuchsia-400/40'
-                      : 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40'
-                  : 'text-zinc-400 hover:text-emerald-200'}`}>
+                  ? `border ${getPoe2WeaponSetTokens(ws).pillActiveClass}`
+                  : `text-zinc-400 ${getPoe2WeaponSetTokens(ws).pillIdleHoverClass}`}`}>
                 {getWeaponSetRomanLabel(ws)}
               </button>
             ))}

@@ -6,6 +6,7 @@ import { resolveItemEffectiveStats } from '@webpob/calc/localItem';
 import { getSlotLabel, localizeStatLine, uiText } from '@webpob/i18n';
 import type { EquipmentPaperdollProps } from '../utils/itemIconContract';
 import { resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
+import { getPoe2WeaponSetTokens } from '../utils/poe2/weaponSetPalette';
 import { formatItemCatalystQualityLine } from '../utils/rareWorkbench';
 import { ItemIcon } from './ItemIcon';
 
@@ -213,7 +214,9 @@ export function EquipmentPaperdoll({ build, locale, equipmentSlots, selectedSlot
       {hasSwap && <div className="flex shrink-0 gap-0.5" aria-label={uiText(locale, '武器组', 'Weapon set', '武器組')}>
         {(hasThirdWeaponSetState(build) ? [1, 2, 3] as const : [1, 2] as const).map(set => <button key={set} type="button" data-testid={`paperdoll-weapon-set-${set}`} aria-pressed={build.activeWeaponSet === set}
           aria-label={`${uiText(locale, '武器组', 'Weapon set', '武器組')} ${getWeaponSetRomanLabel(set)}`} onClick={() => { setHover(null); onSwitchWeaponSet?.(set); }} disabled={!onSwitchWeaponSet}
-          className={`h-6 min-w-6 rounded border px-1 text-[10px] ${build.activeWeaponSet === set ? set === 3 ? 'bg-emerald-500/25 text-emerald-200 border-emerald-400/40' : set === 2 ? 'bg-fuchsia-500/25 text-fuchsia-200 border-fuchsia-400/40' : 'bg-cyan-500/25 text-cyan-200 border-cyan-400/40' : 'border-[#252c40] text-zinc-500'}`}>{getWeaponSetRomanLabel(set)}</button>)}
+          className={`h-6 min-w-6 rounded border px-1 text-[10px] ${build.activeWeaponSet === set
+            ? getPoe2WeaponSetTokens(set).pillActiveClass
+            : `border-[#252c40] text-zinc-500 ${getPoe2WeaponSetTokens(set).pillIdleHoverClass}`}`}>{getWeaponSetRomanLabel(set)}</button>)}
       </div>}
       <button type="button" data-testid="paperdoll-collapse-toggle" aria-expanded={expanded} aria-label={expanded ? uiText(locale, '收起装备', 'Collapse equipment', '收起裝備') : uiText(locale, '展开装备', 'Expand equipment', '展開裝備')}
         onClick={() => { setHover(null); setExpanded(value => !value); }} className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-zinc-400 hover:bg-[#1a2132]">

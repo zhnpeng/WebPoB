@@ -199,6 +199,7 @@ describe('Poe2PassivePointsBar & formatPoe2PassivePointsTooltip', () => {
     expect(htmlZh).toMatch(/data-testid="poe2-points-normal"[^>]*aria-pressed="false"/);
     expect(htmlZh).toMatch(/data-testid="poe2-points-set1"[^>]*aria-pressed="false"/);
     expect(htmlZh).toMatch(/data-testid="poe2-points-set2"[^>]*aria-pressed="true"/);
+    expect(htmlZh).toContain('bg-green-500/25 text-green-200 border-green-400/45');
 
     const htmlEn = renderBar({ variant: 'desktop', locale: 'en', paintMode: 'shared' });
     expect(htmlEn).toContain('Shared');
@@ -206,12 +207,22 @@ describe('Poe2PassivePointsBar & formatPoe2PassivePointsTooltip', () => {
     expect(htmlEn).toContain('Set II');
     expect(htmlEn).toContain('108/113');
     expect(htmlEn).toMatch(/data-testid="poe2-points-normal"[^>]*aria-pressed="true"/);
+    expect(htmlEn).toContain('bg-amber-500/25 text-amber-200 border-amber-500/40');
 
     const htmlTw = renderBar({ variant: 'desktop', locale: 'zh-TW', paintMode: 'set1' });
     expect(htmlTw).toContain('共用');
     expect(htmlTw).toContain('武器1');
     expect(htmlTw).toContain('武器2');
     expect(htmlTw).toMatch(/data-testid="poe2-points-set1"[^>]*aria-pressed="true"/);
+    expect(htmlTw).toContain('bg-red-500/25 text-red-200 border-red-400/45');
+    expect(htmlTw).not.toContain('border-dashed');
+  });
+
+  it('matches each idle weapon set hover color to its active color', () => {
+    const html = renderBar({ summary: { ...BASE_SUMMARY, hasThirdWeaponSet: true } });
+    expect(html).toMatch(/data-testid="poe2-points-set1"[^>]*hover:text-red-200/);
+    expect(html).toMatch(/data-testid="poe2-points-set2"[^>]*hover:text-green-200/);
+    expect(html).toMatch(/data-testid="poe2-points-set3"[^>]*hover:text-blue-200/);
   });
 
   it('renders mobile-strip variant with overflow-safe layout and optional ascendancy badge + over-cap styling', () => {
@@ -236,6 +247,8 @@ describe('Poe2PassivePointsBar & formatPoe2PassivePointsTooltip', () => {
     expect(html).toContain('9/8');
     expect(html).toContain('bg-rose-500/25 text-rose-200 border-rose-500/60');
     expect(html).toMatch(/data-testid="mobile-poe2-points-set1"[^>]*aria-pressed="true"/);
+    expect(html).toMatch(/data-testid="mobile-poe2-points-set1"[^>]*border-dashed ring-1 ring-amber-300\/70/);
+    expect(html).not.toContain('bg-red-500/25');
 
     // Hide ascendancy badge when ascendancyUsed === 0 and showAscendancyBadge is false
     const noAscHtml = renderBar({
@@ -271,11 +284,11 @@ describe('Weapon Set III passive points', () => {
     expect(renderBar()).not.toContain('points-set3');
     expect(formatPoe2PassivePointsTooltip(BASE_SUMMARY, 'en')).not.toContain('III');
   });
-  it.each(['desktop', 'mobile-strip', 'mobile-drawer'] as const)('renders the locked Set III testid and emerald selection in %s', variant => {
+  it.each(['desktop', 'mobile-strip', 'mobile-drawer'] as const)('renders the locked Set III testid and blue selection in %s', variant => {
     const prefix = variant === 'desktop' ? 'poe2' : variant === 'mobile-strip' ? 'poe2-mobile-strip' : 'poe2-mobile-drawer';
     const html = renderBar({ variant, paintMode: 'set3', summary: { ...BASE_SUMMARY, hasThirdWeaponSet: true, weaponSet3Used: 12 } });
     expect(html).toContain('data-testid="' + prefix + '-points-set3" aria-pressed="true"');
-    expect(html).toContain('bg-emerald-500/25 text-emerald-200 border-emerald-400/40');
+    expect(html).toContain('bg-blue-500/25 text-blue-200 border-blue-400/45');
     expect(html).toContain('12/24');
     expect(renderBar({ variant, summary: { ...BASE_SUMMARY, weaponSet3Used: 1 } })).toContain('points-set3');
     expect(renderBar({ variant, paintMode: 'set3' })).toContain('points-set3');
@@ -283,6 +296,7 @@ describe('Weapon Set III passive points', () => {
   it('marks Set III over-cap on both the pill and bar', () => {
     const html = renderBar({ summary: { ...BASE_SUMMARY, weaponSet3Used: 25, isWeaponSet3OverCap: true } });
     expect(html).toMatch(/data-testid="poe2-points-set3"[^>]*bg-rose-500\/25/);
+    expect(html).toMatch(/data-testid="poe2-points-set3"[^>]*border-dashed ring-1 ring-amber-300\/70/);
     expect(html).toContain('border-rose-500/50');
   });
   it.each<Locale>(['en', 'zh-CN', 'zh-TW'])('lists all spare sets and Set III usage and warnings in %s', locale => {
