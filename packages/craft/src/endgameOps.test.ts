@@ -8,7 +8,8 @@ import {
   type CraftActionPayload, type CraftDataContext, type CraftingItemState, type RecombineInput,
 } from './index.js';
 import {
-  CRAFT_RUNE_CATALOG, createHinekoraRng, executeRecombine, getApplicableCraftRunes,
+  CRAFT_RUNE_CATALOG, baseQualityCap, convertElementalAffixesForAldurRune,
+  createHinekoraRng, executeRecombine, getApplicableCraftRunes,
   previewHinekoraOutcomes, previewRecombine,
 } from './endgameOps.js';
 
@@ -54,6 +55,53 @@ describe('Rune sockets and dynamic pools', () => {
       expect(getApplicableCraftRunes(cls).map((r) => r.en)).not.toContain("Thrud's Might");
     }
     expect(getApplicableCraftRunes('One Hand Mace')).toHaveLength(14);
+  });
+
+  it.each(CRAFT_RUNE_CATALOG.filter(r => r.category !== 'combat'))('resolves $en by ID and name', rune => {
+    const aldur = rune.category === 'elemental_convert';
+    const item = rare(aldur ? 'Attuned Wand' : 'Akoyan Club');
+    if (aldur) {
+      const element = rune.id === 'PassionOfAldur' ? 'Cold' : 'Fire';
+      const mod = ctx.modById.get(`Global${element}SpellGemsLevelWeaponPrefix4`)!;
+      item.prefixes.push(instantiateRolledMod(mod, 'P', () => 0.5));
+    }
+    const alias = rune.id.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
+    for (const name of [rune.id, rune.en, alias]) {
+      const incompatible = { ...rare('Gold Ring'), socketCount: 1 };
+      expect(apply(incompatible, socket(name)).validation.reasonCode).toBe('rune_class_mismatch');
+      const result = apply(item, socket(name));
+      expect(result.ok).toBe(true);
+      expect(result.consumedMaterials).toEqual({ [rune.id]: 1 });
+      const next = result.nextState;
+      expect(next.runes).toEqual([rune.en]);
+      if (aldur) {
+        expect(result.addedAffixes).toHaveLength(1);
+        expect(next.lockedRunes).toEqual([rune.en]);
+        expect(apply(next, remove).validation.reasonCode).toBe('rune_irreversible');
+        expect(convertElementalAffixesForAldurRune(item, name, ctx, () => 0.5)).toEqual(next);
+      } else {
+        expect(apply({ ...next, socketCount: 2 }, socket(name)).validation.reasonCode).toBe('rune_limit');
+        expect(getAffixCapacities(next)).toMatchObject({
+          maxCrafted: rune.id === 'AstridsCreativity' ? 2 : 1,
+          maxSuffixes: rune.id === 'SerlesTriumph' ? 4 : 3,
+        });
+        expect(getActiveItemTags(next, ctx).has('destruction')).toBe(rune.id === 'ThrudsMight');
+        expect(baseQualityCap(next)).toBe(rune.id === 'LegacyOfSerlesGrit' ? 40 : 20);
+        expect(apply({ ...next, runes: [name] }, remove).logEn).toBe(`Removed ${rune.en}.`);
+      }
+    }
+  });
+
+  it.each(["Legacy of Serle's Grit", 'LegacyOfSerlesGrit', 'legacy_of_serles_grit'])('keeps %s socketed above 30%% quality', name => {
+    const mace = { ...rare('Akoyan Club'), runes: [name] };
+    for (const quality of [31, 40]) {
+      const result = apply({ ...mace, quality }, remove);
+      expect(result.validation.reasonCode).toBe('quality_cap_exceeded');
+      expect(result.nextState.runes).toEqual([name]);
+    }
+    for (const quality of [20, 30]) {
+      expect(apply({ ...mace, quality }, remove).nextState).toMatchObject({ quality, runes: [] });
+    }
   });
 
   it('rejects occupied sockets, duplicate limited runes, invalid indices, pending reveals and incompatible classes', () => {
@@ -144,6 +192,16 @@ describe('Rune sockets and dynamic pools', () => {
 });
 
 describe('Anoint and quality', () => {
+  it('isolates anoint oils on both sides of the item bridge', () => {
+    const item = rare('Crimson Amulet');
+    item.anoint = { passiveId: '1', en: 'Power', zh: '力量', zhTw: '力量', oils: ['a', 'b'] };
+    const exported = exportCraftingItemToCore(item);
+    const imported = importCoreItemToCrafting(exported, ctx);
+    exported.craftState!.anoint!.oils!.push('c');
+    expect(item.anoint.oils).toEqual(['a', 'b']);
+    expect(imported.anoint?.oils).toEqual(['a', 'b']);
+  });
+
   it('replaces anoint data, copies oils and respects special guards', () => {
     const item = rare('Crimson Amulet');
     const action = { kind: 'anoint' as const, passiveId: '1', en: 'Power', zh: '力量', zhTw: '力量', oils: ['a', 'a', 'b'] };
@@ -241,6 +299,20 @@ function pair(): RecombineInput {
 }
 
 describe('Recombinator', () => {
+  it('rejects a single donor, shared item IDs and overlapping modifier IDs before rolling', () => {
+    const input = pair();
+    const { itemA, itemB } = input;
+    const reject = (bad: RecombineInput) => {
+      expect(previewRecombine(bad, ctx)).toMatchObject({ valid: false, successProbability: 0 });
+      expect(executeRecombine(bad, ctx, () => { throw new Error('Unexpected RNG'); }).ok).toBe(false);
+    };
+    reject({ ...input, itemB: { ...itemB, id: itemA.id } });
+    itemA.id = '';
+    reject({ ...input, itemB: itemA, selectedBUids: [itemA.prefixes[1]!.uid] });
+    itemB.suffixes[0]!.uid = input.selectedAUids[0]!;
+    reject({ ...input, selectedBUids: [...input.selectedAUids] });
+  });
+
   it('rejects locked items, invalid selections, group conflicts and excess modifiers without rolling', () => {
     const input = pair();
     const { itemA, itemB } = input;

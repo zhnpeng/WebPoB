@@ -135,11 +135,12 @@ function allAffixes(state: CraftingItemState): CraftedAffixInstance[] {
 export function convertElementalAffixesForAldurRune(
   state: CraftingItemState, runeName: string, ctx: CraftDataContext, rng: CraftRng,
 ): CraftingItemState {
-  const target = ALDUR_TARGETS.get(runeName);
+  const name = runeDef(runeName)?.en ?? runeName;
+  const target = ALDUR_TARGETS.get(name);
   if (!target) return state;
   const next = structuredClone(state);
-  next.runes.push(runeName);
-  (next.lockedRunes ??= []).push(runeName);
+  next.runes.push(name);
+  (next.lockedRunes ??= []).push(name);
   for (const aff of allAffixes(next)) {
     const source = /Cold|Fire|Lightning/.exec(aff.group)?.[0] ?? /Cold|Fire|Lightning/.exec(aff.modId)?.[0];
     if (!source || source === target) continue;
@@ -177,12 +178,14 @@ export function isEndgameAction(action: CraftActionPayload): action is EndgameAc
 }
 
 export function baseQualityCap(state: CraftingItemState, ordinaryCap = 20): number {
-  return state.runes.some((r) => /Legacy of Serle's Grit/i.test(r)) ? 40 : ordinaryCap;
+  return state.runes.some((r) => /Legacy of Serle's Grit/i.test(runeDef(r)?.en ?? r)) ? 40 : ordinaryCap;
 }
 
 function runeDef(name: string): CraftRuneDef | undefined {
   const normalized = stripPoe2Markup(name).trim().toLowerCase();
-  return CRAFT_RUNE_CATALOG.find((r) => r.en.toLowerCase() === normalized);
+  // Accept snake_case aliases for the catalog's PascalCase IDs.
+  const id = normalized.replaceAll('_', '');
+  return CRAFT_RUNE_CATALOG.find((r) => r.id.toLowerCase() === id || r.en.toLowerCase() === normalized);
 }
 
 /** Called after the common item and reveal guards in validateCraftAction. */
@@ -201,12 +204,16 @@ export function validateEndgameAction(state: CraftingItemState, action: EndgameA
       break;
     }
     case 'unsocket_rune': {
-      const rune = state.runes[action.index];
-      if (!Number.isInteger(action.index) || rune === undefined)
+      const stored = state.runes[action.index];
+      if (!Number.isInteger(action.index) || stored === undefined)
         return fail('invalid_rune_index', 'Invalid rune index.', '无效的符文位置。', '無效的符文位置。');
-      if (state.lockedRunes?.includes(rune) || runeDef(rune)?.irreversible)
+      const def = runeDef(stored);
+      const rune = def?.en ?? stored;
+      if (def?.irreversible || state.lockedRunes?.some((r) => (runeDef(r)?.en ?? r) === rune))
         return fail('rune_irreversible', 'Aldur runes cannot be removed once socketed!', '奥杜尔符文镶嵌后无法取下！', '奧杜爾符文鑲嵌後無法取下！');
       const runes = state.runes.filter((_, i) => i !== action.index);
+      if (/Legacy of Serle's Grit/i.test(rune) && state.quality > baseQualityCap({ ...state, runes }, 30))
+        return fail('quality_cap_exceeded', 'Cannot remove while quality exceeds 30%.', '品质超过 30% 时无法取下该符文。', '品質超過 30% 時無法取下該符文。');
       const caps = getAffixCapacities({ ...state, runes });
       if (/Serle's Triumph/i.test(rune) && state.suffixes.length > caps.maxSuffixes)
         return fail('suffix_cap_exceeded', 'Remove an excess suffix first.', '请先移除多余的后缀。', '請先移除多餘的後綴。');
@@ -260,7 +267,7 @@ export function applyEndgameAction(
     case 'unsocket_rune': {
       const name = next.runes.splice(action.index, 1)[0]!;
       const def = runeDef(name);
-      return result(`Removed ${stripPoe2Markup(name)}.`, `已取下${def?.zh ?? '符文'}。`, `已取下${def?.zhTw ?? '符文'}。`);
+      return result(`Removed ${def?.en ?? stripPoe2Markup(name)}.`, `已取下${def?.zh ?? '符文'}。`, `已取下${def?.zhTw ?? '符文'}。`);
     }
     case 'anoint': {
       const { passiveId, en, zh, zhTw, oils } = action;
@@ -378,11 +385,14 @@ function recombinePlan(input: RecombineInput, ctx: CraftDataContext) {
   };
   const invalid = (reasonEn: string, reasonZh: string, reasonZhTw: string) =>
     ({ preview: { ...preview, reasonEn, reasonZh, reasonZhTw }, base, selected });
+  if (itemA === itemB || (itemA.id && itemA.id === itemB.id))
+    return invalid('Choose two distinct items to recombine.', '请选择两件不同的装备进行重组。', '請選擇兩件不同的裝備進行重組。');
   if ([itemA, itemB].some((s) => s.destroyed || s.corrupted || s.sanctified || s.pendingDesecration || s.pendingDesecrations?.length))
     return invalid('Both items must be modifiable and fully revealed.', '两件物品都必须可修改且已完全揭露。', '兩件物品都必須可修改且已完全揭露。');
   if (itemA.itemClass !== itemB.itemClass)
     return invalid('Both items must be of the same class.', '两件物品必须属于同一类别。', '兩件物品必須屬於同一類別。');
-  if (!fromA.length || !fromB.length || fromA.length !== selectedAUids.length || fromB.length !== selectedBUids.length)
+  if (!fromA.length || !fromB.length || fromA.length !== selectedAUids.length || fromB.length !== selectedBUids.length
+    || selectedAUids.some((uid) => selectedBUids.includes(uid)))
     return invalid('Select at least one distinct modifier from each item.', '请从每件物品上各选至少一个不同的词缀。', '請從每件物品上各選至少一個不同的詞綴。');
   if (new Set(selected.map((a) => a.group)).size !== selected.length)
     return invalid('Selected modifiers share a family.', '所选词缀属于同一词缀组。', '所選詞綴屬於同一詞綴組。');

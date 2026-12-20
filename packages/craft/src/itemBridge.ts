@@ -38,6 +38,10 @@ export type CraftedCoreItem = Item & {
     | 'unstableDesecrationCount' | 'destroyed' | 'anoint' | 'lockedRunes'>;
 };
 
+function copyAnoint(anoint: NonNullable<CraftingItemState['anoint']>) {
+  return { ...anoint, ...(anoint.oils ? { oils: [...anoint.oils] } : {}) };
+}
+
 function copyAffix(affix: CraftedAffixInstance): CraftedAffixInstance {
   return { ...affix, rolls: [...affix.rolls], enLines: [...affix.enLines], zhLines: [...affix.zhLines], zhTwLines: [...affix.zhTwLines],
     addsTags: affix.addsTags ? [...affix.addsTags] : undefined, modTags: affix.modTags ? [...affix.modTags] : undefined,
@@ -442,7 +446,7 @@ export function importCoreItemToCrafting(
     blank.pendingDesecration = saved.pendingDesecration ? copyPending(saved.pendingDesecration) : undefined;
     blank.pendingDesecrations = saved.pendingDesecrations?.map(copyPending);
     blank.unstableDesecrationCount = saved.unstableDesecrationCount; blank.destroyed = saved.destroyed;
-    blank.anoint = saved.anoint ? { ...saved.anoint } : undefined;
+    blank.anoint = saved.anoint ? copyAnoint(saved.anoint) : undefined;
     blank.lockedRunes = saved.lockedRunes ? [...saved.lockedRunes] : undefined;
     const bonuses = parseImplicitAffixBonuses(blank.implicits);
     blank.prefixLimitBonus = bonuses.prefixBonus; blank.suffixLimitBonus = bonuses.suffixBonus;
@@ -539,7 +543,7 @@ export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreI
       pendingDesecration: state.pendingDesecration ? { ...state.pendingDesecration, revealedChoices: state.pendingDesecration.revealedChoices?.map(copyAffix) } : undefined,
       pendingDesecrations: state.pendingDesecrations?.map((p) => ({ ...p, revealedChoices: p.revealedChoices?.map(copyAffix) })),
       unstableDesecrationCount: state.unstableDesecrationCount, destroyed: state.destroyed,
-      ...(state.anoint ? { anoint: { ...state.anoint } } : {}),
+      ...(state.anoint ? { anoint: copyAnoint(state.anoint) } : {}),
       ...(state.lockedRunes?.length ? { lockedRunes: [...state.lockedRunes] } : {}) },
     explicits,
     ...(state.corrupted || state.destroyed ? { corrupted: true } : {}),

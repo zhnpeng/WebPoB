@@ -5,8 +5,8 @@ import {
   type CompactBaseItemsPayload, type CompactItemModsPayload, type CraftMetaPayload,
 } from '@webpob/data';
 import {
-  buildCraftDataContext, computePoolProbabilities, createBlankCraftingItem,
-  getAffixCapacities, solveCraftingRoutes, type CraftDataContext,
+  applyCraftAction, buildCraftDataContext, computePoolProbabilities, createBlankCraftingItem,
+  getAffixCapacities, resolveEssenceConcreteMod, solveCraftingRoutes, type CraftDataContext,
 } from './index.js';
 import {
   POE2_CRAFT_FORMULA_RECIPES as recipes, createFormulaStarterItem, filterFormulaRecipes,
@@ -74,6 +74,14 @@ describe.each(recipes)('$id', r => {
     const pool = computePoolProbabilities({ ...blank, itemLevel }, ctx);
     expect(r.plannerTargets.length).toBeGreaterThan(0);
     for (const t of r.plannerTargets) {
+      if (t.sourcePool === 'essence') {
+        const available = ctx.essences.some(essence => {
+          const resolved = resolveEssenceConcreteMod(essence, blank, ctx);
+          return resolved?.side === t.side && resolved.mod.g === t.group;
+        });
+        expect(available, t.group).toBe(true);
+        continue;
+      }
       expect(ctx.mods.some(m => m.t === t.side && m.g === t.group)).toBe(true);
       const group = [...pool.prefixGroups, ...pool.suffixGroups].find(g => g.group === t.group && g.side === t.side);
       expect(group?.tiers.some(tier => tier.tierRank <= t.maxTierRank), t.group).toBe(true);
@@ -106,6 +114,28 @@ describe.each(recipes)('$id', r => {
     }
     expect(JSON.stringify(r)).not.toMatch(/\[[^\]]*\|[^\]]*\]|BV[1][a-z0-9]+|https?:|@|视频|作者|up主|creator|频道|頻道/i);
   });
+});
+
+it('converts the Aldur crossbow starter from T1 cold to T1 fire and locks the rune', () => {
+  const recipe = recipes.find(r => r.id === 'weapon-crossbow-aldur-fire')!;
+  const starter = createFormulaStarterItem(recipe, ctx);
+  const result = applyCraftAction(starter, { kind: 'socket_rune', runeName: 'Passion of Aldur' }, [], ctx, () => 0.5);
+  expect(result.ok).toBe(true);
+  expect(result.removedAffixes).toMatchObject([{ group: 'LocalColdDamage', tierRank: 1 }]);
+  expect(result.addedAffixes).toMatchObject([{ group: 'LocalFireDamage', tierRank: 1 }]);
+  expect(result.nextState.lockedRunes).toContain('Passion of Aldur');
+  expect(recipe.plannerTargets.map(t => t.group)).toEqual([
+    'LocalFireDamage', 'IncreasedWeaponElementalDamagePercent', 'LocalCriticalStrikeMultiplier',
+  ]);
+});
+
+it('plans the 60% Breach Ring with an essence quality prefix and two resistances', () => {
+  const recipe = recipes.find(r => r.id === 'ring-breach-60q-ward-alloy')!;
+  const { baseName, recommendedIlvl: itemLevel, plannerTargets: targets } = recipe;
+  expect(targets).toContainEqual({ side: 'P', group: 'LocalMaximumQuality', maxTierRank: 1, sourcePool: 'essence' });
+  expect(targets.filter(t => t.side === 'S').map(t => t.group)).toEqual(['ColdResistance', 'FireResistance']);
+  const result = solveCraftingRoutes({ baseName, itemLevel, targets }, ctx);
+  expect(result.feasible, result.infeasibleReasonEn).toBe(true);
 });
 
 it('copies socketed starter runes without mutating the recipe', () => {
