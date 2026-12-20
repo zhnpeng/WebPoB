@@ -269,6 +269,8 @@ function resolveCatalystMatchTags(
 ): { matchTags: readonly string[]; mult: number } {
   if (!state.catalystQuality || state.catalystQuality <= 0) return { matchTags: [], mult: 1 };
   const isJewel = state.itemClass === 'Jewel';
+  const isJewellery = state.itemClass === 'Amulet' || state.itemClass === 'Ring';
+  if (!isJewel && !isJewellery) return { matchTags: [], mult: 1 };
   const metaCats = ctx?.meta.catalysts ?? getCraftMetaForGame('poe2')?.catalysts ?? [];
   if (state.catalystId) {
     const cat = metaCats.find((c) => c.id === state.catalystId && (c.targetCategory === 'jewel') === isJewel);
@@ -286,9 +288,7 @@ function resolveCatalystMatchTags(
       (c.targetCategory === 'jewel') === isJewel &&
       c.qualityTag.toLowerCase() === state.catalystTag!.toLowerCase(),
   );
-  const matchTags =
-    cat?.matchTags ??
-    (isJewel || state.itemClass === 'Amulet' || state.itemClass === 'Ring' ? [state.catalystTag] : []);
+  const matchTags = cat?.matchTags ?? [state.catalystTag];
   return {
     matchTags,
     mult: matchTags.length > 0 ? 1 + state.catalystQuality / 100 : 1,
@@ -307,6 +307,9 @@ function unscaleBoundForwardVerified(
   if (mult === 1) {
     return targetVal >= bound.lo - 1e-6 && targetVal <= bound.hi + 1e-6 ? targetVal : null;
   }
+  const scaledLo = Math.min(bound.lo * mult, bound.hi * mult) - 2;
+  const scaledHi = Math.max(bound.lo * mult, bound.hi * mult) + 2;
+  if (targetVal < scaledLo || targetVal > scaledHi) return null;
   const factor = Math.pow(10, bound.decimals);
   const loSteps = Math.round(bound.lo * factor);
   const hiSteps = Math.round(bound.hi * factor);
@@ -318,7 +321,7 @@ function unscaleBoundForwardVerified(
     const forward = scaleStatLineByCatalyst(formatted, mult);
     return forward === observedToken || Math.abs(Number(forward) - observedNum) < 1e-9;
   };
-  // Search precision ticks around the inverse first, preferring the smallest valid tick
+  // Search precision ticks around the inverse first, preferring the closest valid tick
   const candidates: number[] = [];
   const startStep = Math.max(loSteps, estSteps - 4);
   const endStep = Math.min(hiSteps, estSteps + 4);
@@ -331,9 +334,11 @@ function unscaleBoundForwardVerified(
   // When a decimal range rolls an exact integer (e.g. 3 in (2.1-3)), trailing zeros strip to
   // 0 decimals before scaling, so check nearby integer values inside [lo, hi] as well.
   if (bound.decimals > 0) {
-    const intLo = Math.max(Math.ceil(bound.lo - 1e-9), Math.floor(targetVal / mult) - 1);
-    const intHi = Math.min(Math.floor(bound.hi + 1e-9), Math.ceil((Math.abs(targetVal) + 1) / mult) * (targetVal < 0 ? -1 : 1) + 1);
-    for (let iv = Math.min(intLo, intHi); iv <= Math.max(intLo, intHi); iv++) {
+    const approxMin = Math.floor(Math.min(targetVal / mult, (targetVal - 1) / mult)) - 1;
+    const approxMax = Math.ceil(Math.max(targetVal / mult, (targetVal + 1) / mult)) + 1;
+    const intLo = Math.max(Math.ceil(bound.lo - 1e-9), approxMin);
+    const intHi = Math.min(Math.floor(bound.hi + 1e-9), approxMax);
+    for (let iv = intLo; iv <= intHi; iv++) {
       const k = Math.round(iv * factor);
       if (k >= loSteps && k <= hiSteps && !seen.has(k)) {
         seen.add(k);
@@ -442,16 +447,20 @@ export function importCoreItemToCrafting(
   if (item.catalyst && item.catalystQuality) {
     const lower = item.catalyst.toLowerCase().trim();
     const isJewel = blank.itemClass === 'Jewel';
+    const isJewellery = blank.itemClass === 'Amulet' || blank.itemClass === 'Ring';
     const isRefinedName = /^refined\b/.test(lower);
-    const matchedCat = extended.catalystId
-      ? ctx.meta.catalysts.find((c) => c.id === extended.catalystId && (c.targetCategory === 'jewel') === isJewel)
-      : isRefinedName && !isJewel
+    const matchedCat =
+      !isJewel && !isJewellery
         ? undefined
-        : ctx.meta.catalysts.find(
-            (c) =>
-              (c.targetCategory === 'jewel') === isJewel &&
-              (c.qualityTag.toLowerCase() === lower || c.en.toLowerCase().includes(lower)),
-          );
+        : extended.catalystId
+          ? ctx.meta.catalysts.find((c) => c.id === extended.catalystId && (c.targetCategory === 'jewel') === isJewel)
+          : isRefinedName && !isJewel
+            ? undefined
+            : ctx.meta.catalysts.find(
+                (c) =>
+                  (c.targetCategory === 'jewel') === isJewel &&
+                  (c.qualityTag.toLowerCase() === lower || c.en.toLowerCase().includes(lower)),
+              );
     if (matchedCat) {
       blank.catalystId = matchedCat.id;
       blank.catalystTag = matchedCat.qualityTag;
@@ -753,7 +762,7 @@ export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreI
           filledSocketCount: Math.min(effectiveSocketCount, state.runes.length),
         }
       : {}),
-    ...(!state.destroyed && state.catalystTag && state.catalystQuality > 0
+    ...(!state.destroyed && exportCatTags.length > 0 && state.catalystTag && state.catalystQuality > 0
       ? {
           catalyst: state.catalystTag,
           ...(state.catalystId ? { catalystId: state.catalystId } : {}),

@@ -108,6 +108,11 @@ describe('@webpob/craft/solver — Compressed-State MDP Crafting Route Solver (P
     expect(report.feasible).toBe(true);
     const best = report.routes[0]!;
     expect(best.insights.some((ins) => ins.zh.includes('抗性溶剂捷径'))).toBe(true);
+    const optRoute = report.routes.find((r) => r.strategyId === 'optimal_mdp')!;
+    const fluxEntry = optRoute.shoppingList.find((m) => m.materialId === 'VoidFlux');
+    expect(fluxEntry?.expectedCount ?? 0).toBeGreaterThan(0);
+    const optListSum = optRoute.shoppingList.reduce((sum, m) => sum + m.totalCostEx, 0);
+    expect(optListSum / optRoute.expectedCostEx).toBeCloseTo(1, 2);
 
     // Simulate a live workbench item that already hit T1 Life + T1 Cold Resistance:
     // Live Next-Step Advisor should immediately recommend 100% deterministic `VoidFlux`!

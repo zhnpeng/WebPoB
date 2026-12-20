@@ -496,23 +496,45 @@ describe('Recombinator', () => {
     expect(meleeCur.expectedCostEx).toBe(0);
     expect(adviseLiveNextStep(meleeImp, meleeCur, meleeGoal, ctx).goalCompleted).toBe(true);
 
-    // 4. Reject Refined Reaver (jewel-only catalyst) on Ring/Amulet even when attack tag is present
+    // 4. Reject Refined Reaver (jewel-only catalyst) on Ring/Amulet AND any catalyst on non-jewellery/non-jewel bases (R4/R5)
     const fakeAmu = rare('Crimson Amulet');
     fakeAmu.catalystId = 'CurrencyJewelQualityAttack';
     fakeAmu.catalystTag = 'attack';
     fakeAmu.catalystQuality = 40;
     fakeAmu.suffixes.push(instantiateRolledMod(ctx.modById.get('GlobalMeleeSkillGemLevel3')!, 'S', () => 0));
     expect(getMatchingCatalystQuality(fakeAmu, ['attack'], ctx)).toBe(0);
-    expect(exportCraftingItemToCore(fakeAmu).explicits).toContain('+3 to Level of all Melee Skills');
+    const fakeExported = exportCraftingItemToCore(fakeAmu);
+    expect(fakeExported.catalyst).toBeUndefined();
+    expect(fakeExported.catalystQuality).toBeUndefined();
+    expect(fakeExported.explicits).toContain('+3 to Level of all Melee Skills');
+    const fakeReparsed = parseItemText(formatItemToPobText(fakeExported, 'poe2'), undefined, 'poe2', { preserveCraftTags: true })!;
+    const fakeReimp = importCoreItemToCrafting(fakeReparsed, ctx);
+    expect(fakeReimp.catalystId).toBeUndefined();
+    expect(exportCraftingItemToCore(fakeReimp).explicits).toContain('+3 to Level of all Melee Skills');
+
     const refinedParsed = parseItemText(
-      'Rarity: Rare\nTest Amulet\nCrimson Amulet\nCatalyst: Refined Reaver\nCatalystQuality: 40\nItem Level: 82\n--------\n+3 to Level of all Melee Skills',
+      'Rarity: RARE\nTest Amulet\nCrimson Amulet\nCatalyst: Refined Reaver\nCatalystQuality: 40\nItemLevel: 82\nImplicits: 0\n+3 to Level of all Melee Skills',
       undefined,
       'poe2',
       { preserveCraftTags: true },
     )!;
+    expect(refinedParsed.catalyst).toBe('Refined Reaver');
+    expect(refinedParsed.catalystQuality).toBe(40);
     const refinedImp = importCoreItemToCrafting(refinedParsed, ctx);
     expect(refinedImp.catalystId).toBeUndefined();
     expect(refinedImp.catalystQuality).toBe(0);
+
+    const wandCatParsed = parseItemText(
+      'Rarity: RARE\nTest Wand\nAttuned Wand\nCatalyst: Sibilant\nCatalystQuality: 20\nItemLevel: 82\nImplicits: 0\n+3 to Level of all Spell Skills',
+      undefined,
+      'poe2',
+      { preserveCraftTags: true },
+    )!;
+    expect(wandCatParsed.catalyst).toBe('Sibilant');
+    expect(wandCatParsed.catalystQuality).toBe(20);
+    const wandCatImp = importCoreItemToCrafting(wandCatParsed, ctx);
+    expect(wandCatImp.catalystId).toBeUndefined();
+    expect(wandCatImp.catalystQuality).toBe(0);
 
     // 5. Base eligibility: 10% CastSpeedJewellery1 with 20% Sibilant must never match glove-only AlloyCastSpeedGloves1
     const castAmu = rare('Crimson Amulet');
@@ -521,5 +543,16 @@ describe('Recombinator', () => {
     const castParsed = parseItemText(formatItemToPobText(exportCraftingItemToCore(castCat), 'poe2'), undefined, 'poe2', { preserveCraftTags: true })!;
     const castImp = importCoreItemToCrafting(castParsed, ctx);
     expect(castImp.suffixes[0]).toMatchObject({ modId: 'CastSpeedJewellery1', rolls: [9] });
+
+    // 6. Out-of-range huge decimal values must stay O(1) bounded during catalyst inversion (R5-P1)
+    const hugeParsed = parseItemText(
+      'Rarity: RARE\nTest Amulet\nCrimson Amulet\nCatalyst: Flesh\nCatalystQuality: 40\nItemLevel: 82\nImplicits: 0\n9999999 Life Regeneration per second',
+      undefined,
+      'poe2',
+      { preserveCraftTags: true },
+    )!;
+    const t0 = performance.now();
+    importCoreItemToCrafting(hugeParsed, ctx);
+    expect(performance.now() - t0).toBeLessThan(25);
   });
 });

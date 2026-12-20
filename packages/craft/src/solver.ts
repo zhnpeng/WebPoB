@@ -743,6 +743,8 @@ export function getMatchingCatalystQuality(
 ): number {
   if (state.catalystQuality <= 0) return 0;
   const isJewel = state.itemClass === 'Jewel';
+  const isJewellery = state.itemClass === 'Amulet' || state.itemClass === 'Ring';
+  if (!isJewel && !isJewellery) return 0;
   if (state.catalystId) {
     const activeCat = ctx.meta.catalysts.find(
       (c) => c.id === state.catalystId && (c.targetCategory === 'jewel') === isJewel,
@@ -756,11 +758,7 @@ export function getMatchingCatalystQuality(
       (c.targetCategory === 'jewel') === isJewel &&
       c.qualityTag.toLowerCase() === state.catalystTag!.toLowerCase(),
   );
-  const activeTags = byTag
-    ? byTag.matchTags
-    : isJewel || state.itemClass === 'Amulet' || state.itemClass === 'Ring'
-      ? [state.catalystTag]
-      : [];
+  const activeTags = byTag ? byTag.matchTags : [state.catalystTag];
   return activeTags.some((tag) => skillTags.includes(tag)) ? state.catalystQuality : 0;
 }
 
@@ -1561,8 +1559,10 @@ interface MdpTransition {
 
 interface MdpCandidateAction {
   spec: CraftSolverActionSpec;
-  /** Extra expected material cost embedded inside sub-transitions (e.g. Flux conversion on hit). */
+  /** Extra expected material cost embedded inside sub-transitions (e.g. Flux conversion on hit, reset base on miss). */
   expectedExtraCostEx: number;
+  /** Expected conditional materials corresponding to `expectedExtraCostEx` (per action attempt). */
+  expectedExtraMaterials?: Record<string, number>;
   transitions: MdpTransition[];
 }
 
@@ -1608,7 +1608,7 @@ function computeSingleRollOutcomesUncached(
     blockTopJunkSide?: 'P' | 'S';
   },
 ): {
-  targetHits: Array<{ targetIdx: number; prob: number; fluxCost?: number }>;
+  targetHits: Array<{ targetIdx: number; prob: number; fluxCost?: number; fluxId?: string; fluxProb?: number }>;
   junkPProb: number;
   junkSProb: number;
   valid: boolean;
@@ -1691,7 +1691,7 @@ function computeSingleRollOutcomesUncached(
     return { targetHits: [], junkPProb: 0, junkSProb: 0, valid: false };
   }
 
-  const targetHits: Array<{ targetIdx: number; prob: number; fluxCost?: number }> = [];
+  const targetHits: Array<{ targetIdx: number; prob: number; fluxCost?: number; fluxId?: string; fluxProb?: number }> = [];
   let sumTargetP = 0;
   for (const tw of pData.sideTargetWeights) {
     if (tw.hitW > 0) {
@@ -1710,6 +1710,7 @@ function computeSingleRollOutcomesUncached(
         targetIdx: tw.idx,
         prob: directProb + fluxProb,
         fluxCost: fluxProb * (tw.fluxRef?.costEx ?? 0),
+        ...(fluxProb > 0 && tw.fluxRef ? { fluxId: tw.fluxRef.fluxId, fluxProb } : {}),
       });
       sumTargetS += directProb + fluxProb;
     }
@@ -1921,7 +1922,11 @@ function solveMdpForStrategy(
 
   // The outcome cache already keys rolls by mask, junk counts and all roll options.
   // Chaos variants and second Exalt rolls often visit the same intermediate state.
-  type RollTransitions = { transitions: MdpTransition[]; extraFluxCost: number };
+  type RollTransitions = {
+    transitions: MdpTransition[];
+    extraFluxCost: number;
+    extraFluxMaterials?: Record<string, number>;
+  };
   const rollTransitions = new Map<string, WeakMap<ReturnType<typeof computeSingleRollOutcomes>, RollTransitions>>();
   const makeRollTransitions = (
     nextRarity: 'M' | 'R',
@@ -1940,6 +1945,7 @@ function solveMdpForStrategy(
     if (cached) return cached;
     const raw: MdpTransition[] = [];
     let extraFluxCost = 0;
+    let extraFluxMaterials: Record<string, number> | undefined;
     const rollState = (mask: number, p: number, s: number) => findState(
       encodeStateKey(nextRarity, mask, p, s, desVal, st.crafted) + (st.blockSide && desVal === 1 ? ':b' + st.blockSide : ''));
     for (const hit of outcomes.targetHits) {
@@ -1947,6 +1953,10 @@ function solveMdpForStrategy(
       if (nextSt) {
         raw.push({ toIdx: nextSt.idx, prob: hit.prob });
         extraFluxCost += hit.fluxCost ?? 0;
+        if (hit.fluxId && hit.fluxProb && hit.fluxProb > 0) {
+          extraFluxMaterials ??= {};
+          extraFluxMaterials[hit.fluxId] = (extraFluxMaterials[hit.fluxId] ?? 0) + hit.fluxProb;
+        }
       }
     }
     if (outcomes.junkPProb > 0) {
@@ -1957,7 +1967,11 @@ function solveMdpForStrategy(
       const nextSt = rollState(st.mask, st.jp, st.js + 1);
       if (nextSt) raw.push({ toIdx: nextSt.idx, prob: outcomes.junkSProb });
     }
-    const result = { transitions: mergeTransitions(raw), extraFluxCost };
+    const result: RollTransitions = {
+      transitions: mergeTransitions(raw),
+      extraFluxCost,
+      ...(extraFluxMaterials ? { extraFluxMaterials } : {}),
+    };
     cache.set(outcomes, result);
     return result;
   };
@@ -2189,7 +2203,7 @@ function solveMdpForStrategy(
           allowFluxShortcut: true,
         });
         if (!out.valid) continue;
-        const { transitions, extraFluxCost } = makeRollTransitions('M', st, out, 0);
+        const { transitions, extraFluxCost, extraFluxMaterials } = makeRollTransitions('M', st, out, 0);
         if (transitions.length === 0) continue;
         const cost = getMaterialPriceEx(orbId, prices, ctx);
         candList.push({
@@ -2204,6 +2218,7 @@ function solveMdpForStrategy(
             labelZhTw: info.zhTw,
           },
           expectedExtraCostEx: extraFluxCost,
+          ...(extraFluxMaterials ? { expectedExtraMaterials: extraFluxMaterials } : {}),
           transitions,
         });
       }
@@ -2229,7 +2244,7 @@ function solveMdpForStrategy(
             allowFluxShortcut: true,
           });
           if (!out.valid) continue;
-          const { transitions, extraFluxCost } = makeRollTransitions('M', st, out, 0);
+          const { transitions, extraFluxCost, extraFluxMaterials } = makeRollTransitions('M', st, out, 0);
           if (transitions.length === 0) continue;
           const cost = getMaterialPriceEx(orbId, prices, ctx);
           candList.push({
@@ -2244,6 +2259,7 @@ function solveMdpForStrategy(
               labelZhTw: info.zhTw,
             },
             expectedExtraCostEx: extraFluxCost,
+            ...(extraFluxMaterials ? { expectedExtraMaterials: extraFluxMaterials } : {}),
             transitions,
           });
         }
@@ -2290,7 +2306,7 @@ function solveMdpForStrategy(
           const out = computeSingleRollOutcomes(bundle, st.mask, st.jp, st.js, info.minLv,
             mode.side ? [mode.side] : ['P', 'S'], { allowFluxShortcut: true });
           if (!out.valid) continue;
-          const { transitions, extraFluxCost } = makeRollTransitions('R', st, out, 0);
+          const { transitions, extraFluxCost, extraFluxMaterials } = makeRollTransitions('R', st, out, 0);
           if (!transitions.length) continue;
           const cost = getMaterialPriceEx(orbId, prices, ctx) +
             (mode.omenId ? getMaterialPriceEx(mode.omenId, prices, ctx) : 0);
@@ -2303,7 +2319,10 @@ function solveMdpForStrategy(
               labelEn: omen ? `${omen.en} → ${info.en}` : info.en,
               labelZh: omen ? `${omen.zh} → ${info.zh}` : info.zh,
               labelZhTw: omen ? `${omen.zhTw} → ${info.zhTw}` : info.zhTw,
-            }, expectedExtraCostEx: extraFluxCost, transitions,
+            },
+            expectedExtraCostEx: extraFluxCost,
+            ...(extraFluxMaterials ? { expectedExtraMaterials: extraFluxMaterials } : {}),
+            transitions,
           });
         }
       }
@@ -2328,6 +2347,7 @@ function solveMdpForStrategy(
           labelZhTw: `破潰寶珠 · 25% 機率鎖定「${primary.labelZhTw}」`,
         },
         expectedExtraCostEx: 0.75 * resetBaseCost,
+        expectedExtraMaterials: cfg.fracturedTargetIdx >= 0 ? { OrbofAnnulment: 1.5 } : { __white_base__: 0.75 },
         transitions: [{ toIdx: success.idx, prob: 0.25 }, { toIdx: startState.idx, prob: 0.75 }],
       });
     }
@@ -2342,12 +2362,16 @@ function solveMdpForStrategy(
     if (markMacro && st.jp >= markMacro.pCount && st.js >= markMacro.sCount) {
       const success = stateByKey.get(phaseKey(encodeStateKey('R', st.mask ? goalMask : markLockedMask,
         st.jp - markMacro.pCount, st.js - markMacro.sCount, 0, st.crafted), st.mask ? 0 : markLockedMask));
+      const missProb = 1 - markMacro.hitProbability;
       if (success) candList.push({
         spec: markMacro.spec,
-        expectedExtraCostEx: (1 - markMacro.hitProbability) * resetBaseCost,
+        expectedExtraCostEx: missProb * resetBaseCost,
+        ...(missProb > 0
+          ? { expectedExtraMaterials: cfg.fracturedTargetIdx >= 0 ? { OrbofAnnulment: 2 * missProb } : { __white_base__: missProb } }
+          : {}),
         transitions: [
           { toIdx: success.idx, prob: markMacro.hitProbability },
-          { toIdx: startState.idx, prob: 1 - markMacro.hitProbability },
+          { toIdx: startState.idx, prob: missProb },
         ].filter((t) => t.prob > 0),
       });
     }
@@ -2393,10 +2417,11 @@ function solveMdpForStrategy(
               allowFluxShortcut: true,
             });
             if (!out.valid) continue;
-            let { transitions, extraFluxCost } = makeRollTransitions('R', st, out);
+            let { transitions, extraFluxCost, extraFluxMaterials } = makeRollTransitions('R', st, out);
             if (transitions.length === 0) continue;
             if (double) {
               const raw: MdpTransition[] = [];
+              let combinedExtraMats = extraFluxMaterials ? { ...extraFluxMaterials } : undefined;
               for (const first of transitions) {
                 const mid = states[first.toIdx]!;
                 const second = computeSingleRollOutcomes(bundle, mid.mask, mid.jp, mid.js, info.minLv, sm.sides,
@@ -2407,8 +2432,15 @@ function solveMdpForStrategy(
                 }
                 const next = makeRollTransitions('R', mid, second);
                 extraFluxCost += first.prob * next.extraFluxCost;
+                if (next.extraFluxMaterials) {
+                  combinedExtraMats ??= {};
+                  for (const [mId, cnt] of Object.entries(next.extraFluxMaterials)) {
+                    combinedExtraMats[mId] = (combinedExtraMats[mId] ?? 0) + first.prob * cnt;
+                  }
+                }
                 for (const tr of next.transitions) raw.push({ toIdx: tr.toIdx, prob: first.prob * tr.prob });
               }
+              extraFluxMaterials = combinedExtraMats;
               transitions = mergeTransitions(raw);
             }
 
@@ -2462,6 +2494,7 @@ function solveMdpForStrategy(
                     : info.zhTw,
               },
               expectedExtraCostEx: extraFluxCost,
+              ...(extraFluxMaterials ? { expectedExtraMaterials: extraFluxMaterials } : {}),
               transitions,
             });
           }
@@ -2886,6 +2919,8 @@ function solveMdpForStrategy(
           if (cm.whittling && (!nonFracHitOnChecked.length ||
               pRemoveJunk <= junkChecked / (junkChecked + nonFracHitOnChecked.length))) continue;
           const raw: MdpTransition[] = [];
+          let chaosExtraFluxCost = 0;
+          let chaosExtraFluxMats: Record<string, number> | undefined;
           // Case 1: Junk removed (split across junkP / junkS), followed by 1 new roll at `info.minLv`
           if (pRemoveJunk > 0) {
             for (const remSide of ['P', 'S'] as const) {
@@ -2905,12 +2940,19 @@ function solveMdpForStrategy(
                 { allowFluxShortcut: true },
               );
               if (!rollOut.valid) continue;
-              const { transitions: subTrans } = makeRollTransitions(
+              const { transitions: subTrans, extraFluxCost: subFluxCost, extraFluxMaterials: subFluxMats } = makeRollTransitions(
                 'R',
                 { ...st, jp: midJp, js: midJs, des: midDes, crafted: craftedAfterRemoval(st, st.mask, midJp, midJs) },
                 rollOut,
                 midDes,
               );
+              chaosExtraFluxCost += branchProb * subFluxCost;
+              if (subFluxMats) {
+                chaosExtraFluxMats ??= {};
+                for (const [mId, cnt] of Object.entries(subFluxMats)) {
+                  chaosExtraFluxMats[mId] = (chaosExtraFluxMats[mId] ?? 0) + branchProb * cnt;
+                }
+              }
               for (const sub of subTrans) {
                 raw.push({ toIdx: sub.toIdx, prob: branchProb * sub.prob });
               }
@@ -2965,7 +3007,10 @@ function solveMdpForStrategy(
             chaosSpecs.set(specKey, spec);
           }
           candList.push({
-            spec, expectedExtraCostEx: 0, transitions,
+            spec,
+            expectedExtraCostEx: chaosExtraFluxCost,
+            ...(chaosExtraFluxMats ? { expectedExtraMaterials: chaosExtraFluxMats } : {}),
+            transitions,
           });
         }
       }
@@ -3744,6 +3789,11 @@ function simulatePolicyDistribution(
       for (const [mId, cnt] of Object.entries(act.spec.materialsPerAttempt)) {
         exactMats.set(mId, (exactMats.get(mId) ?? 0) + cnt * visits);
       }
+      if (act.expectedExtraMaterials) {
+        for (const [mId, cnt] of Object.entries(act.expectedExtraMaterials)) {
+          exactMats.set(mId, (exactMats.get(mId) ?? 0) + cnt * visits);
+        }
+      }
     }
     const shoppingList: ShoppingListEntry[] = Array.from(exactMats.entries())
       .map(([materialId, expectedCount]) => {
@@ -3755,7 +3805,7 @@ function simulatePolicyDistribution(
           totalCostEx: expectedCount * unitCostEx,
         };
       })
-      .filter((x) => x.expectedCount >= 0.05)
+      .filter((x) => x.expectedCount >= 0.05 || x.totalCostEx >= 0.05)
       .sort((a, b) => b.totalCostEx - a.totalCostEx);
     return {
       p50CostEx: p50,
@@ -3786,6 +3836,11 @@ function simulatePolicyDistribution(
     for (const [mId, cnt] of Object.entries(act.spec.materialsPerAttempt)) {
       aggMats.set(mId, (aggMats.get(mId) ?? 0) + cnt * visits);
     }
+    if (act.expectedExtraMaterials) {
+      for (const [mId, cnt] of Object.entries(act.expectedExtraMaterials)) {
+        aggMats.set(mId, (aggMats.get(mId) ?? 0) + cnt * visits);
+      }
+    }
   }
   // Account for mandatory 1-time post-affix finishing actions (e.g. Breach +4 Catalysts) exactly 1.0x per craft.
   if (mandatoryFinishAct) {
@@ -3805,7 +3860,7 @@ function simulatePolicyDistribution(
         totalCostEx: expectedCount * unitCostEx,
       };
     })
-    .filter((x) => x.expectedCount >= 0.05)
+    .filter((x) => x.expectedCount >= 0.05 || x.totalCostEx >= 0.05)
     .sort((a, b) => b.totalCostEx - a.totalCostEx);
 
   const missingFinishSteps = mandatoryFinishAct ? Math.max(0, trials - mandatoryFinishObservedSteps) : 0;
