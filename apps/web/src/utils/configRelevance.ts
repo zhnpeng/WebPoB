@@ -1607,7 +1607,7 @@ export function analyzeConfigRelevance(
     mechanicallyRelevant: build.skills.some(group => group.enabled && group.gems.some(gem =>
       gem.enabled && (/^(?:poe2_|SkillGem)?BlazingCriticalSupport$/i.test(gem.gemId) ||
         /^(?:Blazing Critical(?: Support)?|炽烈绝杀|燃焰暴擊)$/i.test(gem.nameSpec ?? '')))),
-    isCustomized: Boolean(cfg.conditionBlazingCritical),
+    isCustomized: Boolean(cfg.conditionBlazingCritical ?? raw.conditionBlazingCritical),
   });
 
   pushControl({

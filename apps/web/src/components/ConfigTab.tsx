@@ -2584,7 +2584,7 @@ export function ConfigTab() {
                 <input
                   type="checkbox"
                   data-testid="config-conditionBlazingCritical"
-                  checked={Boolean(cfg.conditionBlazingCritical)}
+                  checked={Boolean(cfg.conditionBlazingCritical ?? raw.conditionBlazingCritical)}
                   onChange={e => updateConfig({ conditionBlazingCritical: e.target.checked })}
                   className="accent-sky-400 shrink-0"
                 />

@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.56",
+    "date": "2026-12-20",
+    "notes": {
+      "zh-CN": [
+        "修复并补全多项 PoE 2 1.0 技能与机制计算：猛击余震支持超 100% 概率倍率与「震地」尖刺地面频率上限；「末日迫近」现可按诅咒到期、替换、诅咒地面及技能上限正确计算触发频率；「酸性灵药」毒气云腐坏中毒、「剧毒增生」菌囊爆炸缩放与「瘟疫使者」充能释放均已生效；补齐盾牌「招架」按护甲／闪避加成的物理伤害、「忠诚」多伙伴分摊上限、「炽烈绝杀」独立配置开关，以及敌人印记与诅咒状态独立判定。",
+        "补全 PoE 2 1.0 传奇装备的新版授予技能解析、多组变体与「欧罗什的决心」新旧版本支持，新增「苍白王谕」按装备词缀标签计件的亲和度加成，并修复角色导入仅含词缀编号时的稀有装备解析；稀有装备做装台新增「血印词缀」词池与对应交易筛选映射。",
+        "计算明细（Calcs）中的天赋树词条来源现支持直接点击并跳转居中定位至对应天赋节点（含星团珠宝节点）；同步优化武器组 I／II／III 副手装备的词缀排序与模拟做装预览，并对齐 PoE 2 升级阶段的剧情天赋点里程碑。"
+      ],
+      "zh-TW": [
+        "修正並補齊多項 PoE 2 1.0 技能與機制計算：猛擊餘震支援超過 100% 機率倍率與「震地」尖刺地面頻率上限；「緊迫厄運」現可依詛咒到期、替換、詛咒地面及技能上限正確計算觸發頻率；「酸性靈藥」毒氣雲腐壞中毒、「毒素植栽」菌囊爆炸縮放與「病疫之難」充能釋放皆已生效；補齊盾牌「招架」依護甲／閃避加成的物理傷害、「忠誠」多夥伴分攤上限、「燃焰暴擊」獨立配置開關，以及敵人印記與詛咒狀態獨立判定。",
+        "補齊 PoE 2 1.0 傳奇裝備的新版授予技能解析、多組變體與「奧爾羅斯的決心」新舊版本支援，新增「蒼白君主的號令」依裝備詞綴標籤計件的親和度加成，並修正角色匯入僅含詞綴編號時的稀有裝備解析；稀有裝備做裝台新增「血印詞綴」詞池與對應交易篩選映射。",
+        "計算明細（Calcs）中的天賦樹詞綴來源現支援直接點擊並跳轉置中定位至對應天賦節點（含星團珠寶節點）；同步最佳化武器組 I／II／III 副手裝備的詞綴排序與模擬做裝預覽，並對齊 PoE 2 升級階段的劇情天賦點里程碑。"
+      ],
+      "en": [
+        "Fixed and expanded PoE 2 1.0 skill and combat calculations: Slam aftershocks now scale past 100% with Earthquake Jagged Ground rate capping; Imminent Doom trigger rates now compute across expiry, replacement, Cursed Ground, and independent skill limits; Acidic Concoction Necrotic Poison, Toxic Growth pustule explosion scaling, and Plague Bearer nova calculation are now active; added Shield Parry armour/evasion flat physical damage, Loyalty multi-companion redirection capping, an independent Blazing Critical config toggle, and separate Enemy Marked vs Cursed conditions.",
+        "Completed PoE 2 1.0 unique item granted skill resolution, multi-group variants, source league metadata, and both 1.0 and legacy Olroth's Resolve handling; added Pale Sovereign's Demand affix-tag Affinity scaling and character import support for affix-ID-only rare items; added the Bloodmarked modifier pool to the rare crafting workbench with matching trade stat mappings.",
+        "Passive tree modifier sources in the Calcs breakdown are now clickable and jump directly to the exact passive or cluster node on the tree; improved offhand modifier sorting and Crafting Simulator previews across Weapon Sets I/II/III and aligned PoE 2 leveling campaign passive-point milestones."
+      ]
+    }
+  },
+  {
     "version": "0.9.55",
     "date": "2026-12-20",
     "notes": {

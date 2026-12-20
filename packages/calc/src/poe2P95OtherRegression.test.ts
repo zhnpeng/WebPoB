@@ -49,6 +49,7 @@ describe('PoE 2 curse priority and added spell damage', () => {
   it('retains Blazing Critical from the alternate set while its independent buff is enabled', () => {
     const build = xmlToBuild(snapshots.find(s => s.id === 'poe2_p95_other_twister_whirlwind_and_recent_hits')!.xml);
     const withBuff = calculateBuild(build).offence.damageByType.Fire.average;
+    build.config.conditionBlazingCritical = false;
     build.config.rawInputs!.conditionBlazingCritical = false;
     expect(withBuff).toBeGreaterThan(0);
     expect(calculateBuild(build).offence.damageByType.Fire.average).toBe(0);
