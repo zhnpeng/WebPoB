@@ -1248,7 +1248,7 @@ function resolveUnambiguousEnglishGemName(
     // Disambiguate base gem vs transfigured variants (e.g. Vaal Fireball vs Vaal Fireball of Radiation)
     // when all colliding entries share the same base English prefix.
     const nonTransfigured = pool.filter(
-      candidate => !/(?:alt[xy]|_alt[xy])$/i.test(candidate.id) && !/\bof\b/i.test(candidate.name.en),
+      candidate => !/(?:alt[xy]|_alt[xy])$/i.test(candidate.id),
     );
     const baseNames = [...new Set(
       nonTransfigured

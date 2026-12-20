@@ -5,7 +5,7 @@ import { localizeStatLine, localizeText, normalizeStatLineToEn, toTraditionalZh 
 import type { CompactClusterNotablesPayload } from './clusters.js';
 import { registerLocaleOverlay, type LocaleOverlayPack } from './localeOverlay.js';
 import { hydrateCompactTree, registerGemsData, type CompactGemsPayload, type CompactTreePayload } from './treeLoader.js';
-import { registerTreeData } from './trees.js';
+import { registerTreeData, setLatestTreeVersion } from './trees.js';
 import type { CompactUniquesPayload } from './uniques.js';
 
 function read<T>(file: string): T {
@@ -126,6 +126,26 @@ it('matches the PoE 2 workshop captions while retaining English conqueror names'
   expect(variants.map(v => [v.en, v.zh, v.zhTw])).toEqual(
     Object.entries(labels).map(([en, zh]) => [en, zh, toTraditionalZh(zh)]),
   );
+});
+
+it.each([
+  ['poe1', '3_30', '劇毒之牙', 'Poisonous Fangs'],
+  ['poe2', '1_0', '永續實踐', 'Sustainable Practices'],
+] as const)('recognizes the %s Items tab allocation prefix before converting the notable name', (game, version, tw, en) => {
+  registerTreeData(hydrateCompactTree(read<CompactTreePayload>(game + '-tree-' + version)));
+  setLatestTreeVersion(game, version);
+  registerLocaleOverlay(game, 'zh-TW', read<LocaleOverlayPack>(game + '-i18n-zh-TW'));
+  for (const prefix of ['設定', '设定']) {
+    expect(normalizeStatLineToEn(prefix + ' ' + tw, game)).toBe('Allocates ' + en);
+  }
+});
+
+it('recognizes a base gem containing "of" when its transfigured variants share the CN name', () => {
+  registerGemsData('poe1', read<CompactGemsPayload>('poe1-gems'));
+  const en = 'Grants Level 18 Vaal Rain of Arrows';
+  const display = localizeStatLine(en, 'zh-CN', 'poe1');
+  expect(display).toBe('获得 18 级瓦尔：箭雨');
+  expect(normalizeStatLineToEn(display, 'poe1')).toBe(en);
 });
 
 it('round-trips dynamic PoE 1 gem grants and supports through registered catalogs and TW overlay', () => {

@@ -6055,7 +6055,7 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
     .replace(/^\{[^}]+\}\s*/g, '')
     .replace(/\{[^}]+\}/g, '')
     .replace(
-      /[（(]\s*(?:已增强|已增強|未满足|未滿足|基底|固有|固定|工艺|工藝|附魔|符文|分裂|破溃|破潰|已锁定|已鎖定|锁定|鎖定|[亵褻][渎瀆]|渎灵|瀆靈|深渊|深淵|已腐化|已污染|已汙染|变异|變異)\s*[）)]/g,
+      /[（(]\s*(?:已增强|已增強|未满足|未滿足|基底|固有|固定|工艺|工藝|附魔|符文|分裂|破溃|破潰|已锁定|已鎖定|锁定|鎖定|[亵褻][渎瀆]|渎灵|瀆靈|深渊|深淵|已腐化|已污染|已汙染|变异|變異)\s*[）)](?!辅助|輔助)/g,
       '',
     )
     .replace(
@@ -6090,7 +6090,7 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
     const grant = gemLookups[game] && cleaned.match(/^授予技能[：:]\s*(?:等[级級]\s*(\d+|\(\d+-\d+\))\s+)?(.+)$/);
     const skill = grant && gemLookups[game]?.(grant[2]!, 'en');
     if (grant && skill) return wrapBonded('Grants Skill: ' + (grant[1] ? 'Level ' + grant[1] + ' ' : '') + skill);
-    const allocation = notableLookups[game] && cleaned.match(/^(?:配置|分配|已配置)\s*(.+)$/);
+    const allocation = notableLookups[game] && cleaned.match(/^(?:配置|分配|已配置|設定|设定)\s*(.+)$/);
     const notable = allocation && notableLookups[game]?.(allocation[1]!, 'en');
     if (notable) return wrapBonded('Allocates ' + notable);
   }

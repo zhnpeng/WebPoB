@@ -80,12 +80,14 @@ describe('PoE 1 gem summaries and unique equipment', () => {
     const gems = [
       { en: 'Example', 'zh-CN': '示例技能', 'zh-TW': '範例技能' },
       { en: 'Example Link', 'zh-CN': '示例（辅）', 'zh-TW': '範例輔助' },
+      { en: 'Trigger Craft', 'zh-CN': '使用技能时触发法术（工艺）', 'zh-TW': '使用技能時觸發法術（工藝）' },
       { en: "Witchhunter's Pyre", 'zh-CN': '猎巫人之柴堆', 'zh-TW': toTraditionalZh('猎巫人之柴堆') },
     ];
     registerGemNameLookup('poe1', (name, locale) => gems.find(gem => Object.values(gem).includes(name))?.[locale]);
     try {
       roundTrip('Grants Level 18 Example', 'poe1');
       roundTrip('Socketed Gems are Supported by Level 17 Example Link Support', 'poe1');
+      roundTrip('Socketed Gems are Supported by Level 18 Trigger Craft Support', 'poe1');
       roundTrip("Grants Level 20 Witchhunter's Pyre", 'poe1');
       expect(localizeStatLine('Grants Level 18 Example', 'zh-TW', 'poe2')).toBe('Grants Level 18 Example');
     } finally {

@@ -3773,6 +3773,7 @@ export function adviseLiveNextStep(
       remCost = Math.max(0, remCost - paidCost);
     }
     if (catDef && missingQ > 0) {
+      const omenZhTw = _ctx.meta.omens.find((o) => o.id === 'OmenofCatalysingExaltation')?.zhTw ?? '催化喜悅之兆';
       return {
         goalCompleted: false,
         matchedTargetIndices,
@@ -3787,11 +3788,11 @@ export function adviseLiveNextStep(
           materialsPerAttempt: { [catDef.id]: neededUnits },
           labelEn: `Apply ${catDef.en} (×${neededUnits} → +${maxQ}% Quality) first`,
           labelZh: `先打满 +${maxQ}%【${catDef.zh}】（×${neededUnits}，为催化崇高 ${multiplier} 倍权重蓄力）`,
-          labelZhTw: `先打滿 +${maxQ}%【${catDef.zhTw}】（×${neededUnits}，為催化崇高 ${multiplier} 倍權重蓄力）`,
+          labelZhTw: `先打滿 +${maxQ}%【${catDef.zhTw}】（×${neededUnits}，為${omenZhTw} ${multiplier} 倍權重蓄力）`,
         },
         headlineEn: `Prep Step: Apply ${catDef.en} (×${neededUnits} → +${maxQ}% Quality) before Exalting`,
         headlineZh: `前置准备：先打满 +${maxQ}%【${catDef.zh}】（×${neededUnits}），再触发催化崇高预兆`,
-        headlineZhTw: `前置準備：先打滿 +${maxQ}%【${catDef.zhTw}】（×${neededUnits}），再觸發催化崇高預兆`,
+        headlineZhTw: `前置準備：先打滿 +${maxQ}%【${catDef.zhTw}】（×${neededUnits}），再觸發${omenZhTw}`,
         detailEn: `Catalysing Exaltation consumes +${maxQ}% Catalyst Quality for ${multiplier}× matching tag weight.`,
         detailZh: `满 ${maxQ}% 催化剂品质可令下一步崇高石的目标词缀权重提升至 ${multiplier} 倍。`,
         detailZhTw: `滿 ${maxQ}% 催化劑品質可令下一步崇高石的目標詞綴權重提升至 ${multiplier} 倍。`,

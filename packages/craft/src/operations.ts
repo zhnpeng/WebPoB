@@ -721,7 +721,7 @@ export function validateCraftAction(
       const homog = omens.some((o) => o.homogenising);
 
       if (catOmen && state.catalystQuality <= 0) {
-        return failValidation('omen_needs_catalyst', 'Omen of Catalysing Exaltation requires Catalyst Quality on the item.', '催化崇高之兆要求戒指或项链上拥有催化剂品质。', '催化崇高之兆要求戒指或項鍊上擁有催化劑品質。');
+        return failValidation('omen_needs_catalyst', 'Omen of Catalysing Exaltation requires Catalyst Quality on the item.', '催化崇高之兆要求戒指或项链上拥有催化剂品质。', `${catOmen.zhTw}要求戒指或項鍊上擁有催化劑品質。`);
       }
       const neededSlots = countOmen?.addCount ?? 1;
       const openP = Math.max(0, caps.maxPrefixes - state.prefixes.length);
@@ -810,7 +810,7 @@ export function validateCraftAction(
       }
       const all = [...state.prefixes, ...state.suffixes];
       if (all.some((a) => a.isDesecrated)) {
-        return failValidation('desecrated_blocks_fracture', 'Fracturing Orb cannot be used on items with a Desecrated modifier.', '破溃宝珠不能用于带有深渊亵渎词缀的物品。', '破潰寶珠不能用於帶有深淵褻瀆詞綴的物品。');
+        return failValidation('desecrated_blocks_fracture', 'Fracturing Orb cannot be used on items with a Desecrated modifier.', '破溃宝珠不能用于带有深渊亵渎词缀的物品。', `${cur.zhTw}不能用於帶有深淵褻瀆詞綴的物品。`);
       }
       if (all.some((a) => a.isFractured || a.forgemark)) {
         return failValidation('already_fractured', 'Item already has a Fractured modifier.', '当前物品已经有一条分裂锁定词缀。', '當前物品已經有一條分裂鎖定詞綴。');

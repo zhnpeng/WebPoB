@@ -244,6 +244,10 @@ describe('@webpob/craft — PoE 2 1.0 Crafting Engine & Official Data Contract',
     expect(swapped).toHaveLength(3);
 
     let ring = createBlankCraftingItem('Ruby Ring', ctx, { itemLevel: 82, rarity: 'RARE' });
+    expect(validateCraftAction(ring, { kind: 'currency', id: 'ExaltedOrb' }, activeOmens, ctx)).toMatchObject({
+      reasonCode: 'omen_needs_catalyst',
+      reasonZhTw: '催化喜悅之兆要求戒指或項鍊上擁有催化劑品質。',
+    });
     const catRes = applyCraftAction(ring, { kind: 'catalyst', id: 'FleshCatalyst', amount: 20 }, [], ctx, rng);
     expect(catRes.ok).toBe(true);
     ring = catRes.nextState;
@@ -832,7 +836,7 @@ describe('PoE 2 1.0 crafting mechanism regressions (F01–F09, P1-1, P2-1)', () 
       reasonCode: 'desecrated_blocks_fracture',
       reasonEn: 'Fracturing Orb cannot be used on items with a Desecrated modifier.',
       reasonZh: '破溃宝珠不能用于带有深渊亵渎词缀的物品。',
-      reasonZhTw: '破潰寶珠不能用於帶有深淵褻瀆詞綴的物品。',
+      reasonZhTw: '破裂石不能用於帶有深淵褻瀆詞綴的物品。',
     });
   });
 

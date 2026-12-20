@@ -938,6 +938,8 @@ export function parseItemText(
   let inReminderBlock = false;
   let pendingAdvancedHeader: AdvancedModHeaderMeta | undefined;
   const rawCollectedSections: RawCollectedSection[] = [{ entries: [], hasAdvancedModHeader: false }];
+  // Catalog lookups need the original TW grammar and spelling, including after PoB tags.
+  const catalogModStart = /^(?:\{[^}]+\}\s*)*(?:授予技能[：:]|獲得等級|此物品插槽中的寶石受到等級|已配置|配置|分配|設定|设定)/;
 
   for (const rawLine of bodyLines) {
     if (rawLine === '__SEC__') {
@@ -1283,9 +1285,7 @@ export function parseItemText(
 
     // Preserve section boundaries here; clipboard flavour is handled after grouping.
     const isImplicitTag = /\((?:implicit|enchant|rune)\)|(?:（|\()(?:基底|固有|固定|附魔|符文)(?:）|\))/i.test(line);
-    // Preserve exact catalog spellings until the stat normalizer has looked up
-    // grants and allocations. Simplifying a TW name can lose its identity.
-    const modText = /^(?:\{[^}]+\}\s*)*(?:授予技能[：:]|(?:已配置|配置|分配)\s*)/.test(line) ? rawLine : line;
+    const modText = catalogModStart.test(rawLine) ? rawLine : line;
     const collectedEntry: RawCollectedLine = pendingAdvancedHeader
       ? { rawLine: modText, headerMeta: pendingAdvancedHeader }
       : { rawLine: modText };
@@ -1362,7 +1362,8 @@ export function parseItemText(
     const isEnchant = /\{enchant\}|[（(](?:enchant|附魔)[）)]/i.test(rawLine) || Boolean(headerMeta?.enchant);
     const isImplicitFlag = /\{implicit\}|[（(](?:implicit|基底|固有|固定)[）)]/i.test(rawLine) || Boolean(headerMeta?.implicit);
     const isBuffFlag = /\{buff\}/i.test(rawLine);
-    const isCrafted = /\{crafted\}|[（(](?:crafted|工艺|工藝)[）)]/i.test(rawLine) || Boolean(headerMeta?.crafted);
+    // In Trigger Craft, （工藝） is part of the support name, not a provenance tag.
+    const isCrafted = /\{crafted\}|[（(](?:crafted|工艺|工藝)[）)](?!辅助|輔助)/i.test(rawLine) || Boolean(headerMeta?.crafted);
     const isFractured =
       /\{fractured\}|[（(](?:fractured|分裂|破溃|破潰|已锁定|已鎖定|锁定|鎖定)[）)]/i.test(rawLine) ||
       Boolean(headerMeta?.fractured);
@@ -1498,7 +1499,7 @@ export function parseItemText(
       .replace(/<[a-z_]+>\{([^}]+)\}/gi, '$1')
       .replace(/\{[^}]+\}/g, '')
       .replace(
-        /\s*[（(]\s*(?:fractured|分裂|破溃|破潰|已锁定|已鎖定|锁定|鎖定|crafted|工艺|工藝|desecrated|渎灵|瀆靈|亵渎|褻瀆|褻渎|深渊|深淵|mutated|变异|變異|implicit|enchant|rune|基底|固有|固定|附魔|符文)\s*[）)]/gi,
+        /\s*[（(]\s*(?:fractured|分裂|破溃|破潰|已锁定|已鎖定|锁定|鎖定|crafted|工艺|工藝|desecrated|渎灵|瀆靈|亵渎|褻瀆|褻渎|深渊|深淵|mutated|变异|變異|implicit|enchant|rune|基底|固有|固定|附魔|符文)\s*[）)](?!辅助|輔助)/gi,
         '',
       )
       .trim();
@@ -1548,7 +1549,7 @@ export function parseItemText(
   const cjkDanglingEndRe =
     /(?:[，、]|(?:每有|每|若|当|当你|使|为|的|与|和|及|或|并|并使|以|由|对|向|于|在|至|到|从|被|将|把|额外获得一个|的几率))$/;
   const cjkNewModStartRe =
-    /^(?:[+-]|Grants\s+Skill:|Allocates\s|Requires\s|获得技能|赋予技能|配置|分配|限定|已腐化|已污染|已复制|已圣化)/i;
+    /^(?:[+-]|Grants\s+Skill:|Allocates\s|Requires\s|获得技能|赋予技能|限定|已腐化|已污染|已复制|已圣化)/i;
   const isCjkOrPunct = (ch: string): boolean => /[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/.test(ch);
   const shouldMergeBodies = (prevBody: string, curBody: string): { merge: boolean; space: string } => {
     if (!curBody) return { merge: false, space: ' ' };
@@ -1571,6 +1572,7 @@ export function parseItemText(
     if (
       !trimmedLine ||
       trimmedLine.startsWith('<') ||
+      catalogModStart.test(trimmedLine) ||
       /^(?:Corrupted|Twice Corrupted|Mirrored|Sanctified|Split|Unidentified|Fractured|Synthesised|Grants\s+Skill:|Allocates\s)/i.test(
         trimmedLine,
       )

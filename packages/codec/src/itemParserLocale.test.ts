@@ -11,10 +11,8 @@ beforeAll(() => {
     ));
     registerBaseItems(read('bases'));
     registerUniques(read('uniques'));
-    if (game === 'poe2') {
-      registerTreeData(hydrateCompactTree(read('tree-1_0')));
-      registerGemsData(game, read('gems'));
-    }
+    registerTreeData(hydrateCompactTree(read(game === 'poe1' ? 'tree-3_30' : 'tree-1_0')));
+    registerGemsData(game, read('gems'));
     registerLocaleOverlay(game, 'zh-TW', read('i18n-zh-TW'));
   }
 });
@@ -36,6 +34,24 @@ it('preserves exact TW catalog names until allocation and skill lookup', () => {
   const item = parseItemText(text, 'a', 'poe2')!;
   expect(item.explicits).toEqual(['Allocates Sustainable Practices', 'Grants Skill: Level 11 Crushing Fear']);
   expect(formatItemToPobText(item, 'poe2')).not.toMatch(/\p{Script=Han}/u);
+});
+
+it.each([
+  ['poe1', '此物品插槽中的寶石受到等級 12 的受傷時施放輔助', 'Socketed Gems are Supported by Level 12 Cast when Damage Taken Support'],
+  ['poe1', '此物品插槽中的寶石受到等級 18 的快速攻擊輔助', 'Socketed Gems are Supported by Level 18 Faster Attacks Support'],
+  ['poe1', '此物品插槽中的寶石受到等級 12 的護體輔助', 'Socketed Gems are Supported by Level 12 Fortify Support'],
+  ['poe1', '此物品插槽中的寶石受到等級 18 的衝擊波輔助', 'Socketed Gems are Supported by Level 18 Shockwave Support'],
+  ['poe1', '此物品插槽中的寶石受到等級 18 的使用技能時觸發法術（工藝）輔助', 'Socketed Gems are Supported by Level 18 Trigger Craft Support'],
+  ['poe1', '獲得等級 18 的瓦爾．火球', 'Grants Level 18 Vaal Fireball'],
+  ['poe1', '獲得等級 18 的原能護盾', 'Grants Level 18 Primal Aegis'],
+  ['poe1', '獲得等級 18 的凝冰守護', 'Grants Level 18 Cold Aegis'],
+  ['poe1', '設定 劇毒之牙', 'Allocates Poisonous Fangs'],
+  ['poe2', '設定 永續實踐', 'Allocates Sustainable Practices'],
+] as const)('parses and exports %s TW clipboard modifier %s in English', (game, display, english) => {
+  const text = ['Rarity: RARE', 'Test', 'Gold Amulet', 'Implicits: 0', display].join('\n');
+  const item = parseItemText(text, 'x', game)!;
+  expect(item.explicits).toEqual([english]);
+  expect(formatItemToPobText(item, game).split('\n').at(-1)).toBe(english);
 });
 
 it.each(['异色鞋', '異色鞋'])('selects %s by defenses or implicit resistances', label => {
