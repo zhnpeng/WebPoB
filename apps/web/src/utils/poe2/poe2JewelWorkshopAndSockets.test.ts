@@ -74,7 +74,7 @@ function fixture() {
 }
 
 describe('PoE 2 jewel catalog, workshop contracts and sockets', () => {
-  it('publishes all nine tagged bases and all fifteen complete unique jewel entries', () => {
+  it('publishes all nine tagged bases and all sixteen complete unique jewel entries', () => {
     const bases = read('poe2-bases.json');
     const overlay = read('poe2-i18n-zh-TW.json');
     for (const name of ['Ruby', 'Emerald', 'Sapphire', 'Diamond', 'Time-Lost Ruby', 'Time-Lost Emerald', 'Time-Lost Sapphire', 'Time-Lost Diamond', 'Timeless Jewel']) {
@@ -84,7 +84,7 @@ describe('PoE 2 jewel catalog, workshop contracts and sockets', () => {
     }
     expect(bases.count).toBe(Object.keys(bases.bases).length);
     const jewels = read('poe2-uniques.json').uniques.filter((u: { s: string }) => u.s === 'Jewel');
-    expect(jewels).toHaveLength(15);
+    expect(jewels).toHaveLength(16);
     for (const entry of jewels) {
       expect(entry.zhTw).toBeTruthy(); expect(entry.bzTw).toBeTruthy();
       expect(entry.limit).toBe(entry.en === 'Grand Spectrum' ? 3 : 1);

@@ -33,10 +33,10 @@ function unique(name: string) {
 }
 
 describe('PoB2 unique shield innate skills', () => {
-  it('ships all 30 upstream shield grants and preserves every explicit variant implicit', () => {
-    expect(shields).toHaveLength(30);
+  it('ships all 31 upstream shield grants and preserves every explicit variant implicit', () => {
+    expect(shields).toHaveLength(31);
     expect(shields.filter(entry => entry.i?.includes('Grants Skill: Raise Shield'))).toHaveLength(18);
-    expect(shields.filter(entry => entry.i?.includes('Grants Skill: Parry'))).toHaveLength(12);
+    expect(shields.filter(entry => entry.i?.includes('Grants Skill: Parry'))).toHaveLength(13);
     for (const entry of shields) {
       const innate = getBaseItemStats(entry.b, 0, 'poe2')!.implicit!
         .split(/\\n|\r?\n/).find(line => /^Grants Skill: (Raise Shield|Parry)$/.test(line))!;

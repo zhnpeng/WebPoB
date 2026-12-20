@@ -88,8 +88,7 @@ describe('PoE 2 1.0 unique data parity', () => {
   it('keeps only Current Olroth and Wulfsbane version lines', () => {
     expect(unique("Olroth's Resolve").e).toEqual([
       '125% increased Charges per use',
-      'Regenerate 3.8% of maximum Runic Ward per second during Effect',
-      'Gain Guard equal to Current Runic Ward for 10 seconds when Effect ends',
+      'Lose 50% of current Runic Ward when Effect ends to gain 200% of that amount as Guard for 10 seconds',
     ]);
     expect(unique("Olroth's Resolve").e.join('\n')).not.toMatch(/Instant Recovery|Excess Life Recovery/);
     expect(unique('Wulfsbane').e).toContain('Intimidate Enemies on Block for 8 seconds');

@@ -148,18 +148,27 @@ describe('unique display/import round trips', () => {
     }
   });
 
-  it('ships Chinese names and base hints that round trip before the locale overlay loads', () => {
+  it('ships Chinese names and base hints that round trip before and after the locale overlay loads', () => {
     const payload = read<CompactUniquesPayload>('poe2-uniques.json');
     const overlay = read<LocaleOverlayPack>('poe2-i18n-zh-TW.json');
     registerLocaleOverlay('poe2', 'zh-TW', { ...overlay, bases: {}, uniques: {} });
     try {
       registerUniques(payload);
       for (const item of payload.uniques) {
-        for (const field of ['zh', 'zhTw', 'bz', 'bzTw'] as const) {
+        for (const field of ['zh', 'bz', 'bzTw'] as const) {
           expect(item[field], item.en + ' ' + field).toMatch(/[\u3400-\u9fff]/);
         }
         expect(lookupUniqueNameEnFromZh(item.zh!, 'poe2', item.bz), item.en).toBe(item.en);
-        expect(lookupUniqueNameEnFromZh(item.zhTw!, 'poe2', item.bzTw), item.en).toBe(item.en);
+        if (item.zhTw) {
+          expect(item.zhTw, item.en + ' zhTw').toMatch(/[\u3400-\u9fff]/);
+          expect(lookupUniqueNameEnFromZh(item.zhTw, 'poe2', item.bzTw), item.en).toBe(item.en);
+        }
+      }
+      registerLocaleOverlay('poe2', 'zh-TW', overlay);
+      for (const item of payload.uniques) {
+        const twName = item.zhTw ?? overlay.uniques[item.en];
+        expect(twName, item.en + ' twName').toMatch(/[\u3400-\u9fff]/);
+        expect(lookupUniqueNameEnFromZh(twName!, 'poe2', item.bzTw), item.en).toBe(item.en);
       }
     } finally {
       registerLocaleOverlay('poe2', 'zh-TW', overlay);

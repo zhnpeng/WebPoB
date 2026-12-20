@@ -6396,4 +6396,301 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
       },
     ],
   },
+  // PoE 2 1.0 unique catalog modifiers (#2726)
+  {
+    pattern: /^Allocates (.+)$/i,
+    build: (m, src) => [mkMod('AllocatesNotable', 'LIST', m[1]!.trim(), src)],
+  },
+  {
+    pattern: /^(\d+)% (increased|reduced) Experience gain(?:ed)?(?: per (\d+) Player levels)?$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [
+        {
+          ...mkMod('ExperienceGain', type, value, src),
+          ...(m[3] ? { tags: [{ type: 'PerStat', stat: 'Level', div: Number(m[3]) }] } : {}),
+        },
+      ];
+    },
+  },
+  {
+    pattern: /^(\d+)% of Damage taken during effect Recouped as (Life|Mana|Energy Shield)$/i,
+    build: (m, src) => {
+      const pool = m[2]!.toLowerCase() === 'energy shield' ? 'EnergyShield' : capFirst(m[2]!);
+      return [{ ...mkMod(`${pool}Recoup`, 'BASE', Number(m[1]), src), tags: [{ type: 'Condition', var: 'UsingFlask' }] }];
+    },
+  },
+  {
+    pattern: /^(\d+)% of (Physical|Fire|Cold|Lightning|Chaos) damage you prevent when Hit Recouped as Life and Mana(?: during effect)?$/i,
+    build: (m, src) => {
+      const dmgType = capFirst(m[2]!);
+      const val = Number(m[1]);
+      const tags: ModTag[] = /during effect$/i.test(m[0]!) ? [{ type: 'Condition', var: 'UsingFlask' }] : [];
+      return [
+        { ...mkMod(`${dmgType}DamagePreventedLifeRecoup`, 'BASE', val, src), ...(tags.length ? { tags } : {}) },
+        { ...mkMod(`${dmgType}DamagePreventedManaRecoup`, 'BASE', val, src), ...(tags.length ? { tags } : {}) },
+      ];
+    },
+  },
+  {
+    pattern: /^(\d+)% of damage taken from enemies with an Open Weakness Recouped as Life$/i,
+    build: (m, src) => [{ ...mkMod('LifeRecoup', 'BASE', Number(m[1]), src), tags: [enemyCondition('OpenWeakness')] }],
+  },
+  {
+    pattern: /^Damage Blocked is Recouped as (Life|Mana|Energy Shield)$/i,
+    build: (m, src) => {
+      const pool = m[1]!.toLowerCase() === 'energy shield' ? 'EnergyShield' : capFirst(m[1]!);
+      return [mkMod(`BlockedDamageRecoupedAs${pool}`, 'FLAG', true, src)];
+    },
+  },
+  {
+    pattern: /^\+(\d+)% Chance to Block per Undead Minion$/i,
+    build: (m, src) => [{ ...mkMod('BlockChance', 'BASE', Number(m[1]), src), tags: [{ type: 'Multiplier', var: 'UndeadMinion' }] }],
+  },
+  {
+    pattern: /^\+(\d+) to Armour per Undead Minion$/i,
+    build: (m, src) => [{ ...mkMod('Armour', 'BASE', Number(m[1]), src), tags: [{ type: 'Multiplier', var: 'UndeadMinion' }] }],
+  },
+  {
+    pattern: /^Gain (\d+)% of Damage as (?:Extra )?(Physical|Fire|Cold|Lightning|Chaos) Damage per Undead Minion$/i,
+    build: (m, src) => [{ ...mkMod(`DamageGainAs${capFirst(m[2]!)}`, 'BASE', Number(m[1]), src), tags: [{ type: 'Multiplier', var: 'UndeadMinion' }] }],
+  },
+  {
+    pattern: /^\+(\d+)% to Block chance per (\d+)% of maximum Mana you have$/i,
+    build: (m, src) => [{ ...mkMod('BlockChance', 'BASE', Number(m[1]), src), tags: [{ type: 'PerStat', stat: 'ManaPercent', div: Number(m[2]) }] }],
+  },
+  {
+    pattern: /^Allies in your Presence have Block Chance equal to yours$/i,
+    build: (_, src) => [mkMod('AlliesShareBlockChance', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^No Movement Speed Penalty from Blocking Skills$/i,
+    build: (_, src) => [mkMod('NoBlockMovementSpeedPenalty', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Stun Threshold is Doubled while Blocking$/i,
+    build: (_, src) => [{ ...mkMod('StunThreshold', 'MORE', 100, src), tags: [{ type: 'Condition', var: 'Blocking' }] }],
+  },
+  {
+    pattern: /^Gain Fortified when you Block a Hit(?: while .+)?$/i,
+    build: (_, src) => [mkMod('Condition:CanBeFortified', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Intimidate [Ee]nemies (?:on Block for \d+ seconds|when they Hit you)$/i,
+    build: (_, src) => [mkMod('EnemyIntimidateChance', 'BASE', 100, src)],
+  },
+  {
+    pattern: /^Recover Energy Shield equal to (\d+(?:\.\d+)?)% of Armour over \d+ seconds when you Block$/i,
+    build: (m, src) => [mkMod('EsRecoveryOnBlockPctArmour', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Breaks? (\d+) Armour on Hit$/i,
+    build: (m, src) => [mkMod('BreakArmourOnHit', 'BASE', Number(m[1]), src, ModFlag.Hit)],
+  },
+  {
+    pattern: /^Critical Hits Break (\d+) Armour$/i,
+    build: (m, src) => [{ ...mkMod('BreakArmourOnHit', 'BASE', Number(m[1]), src, ModFlag.Hit), tags: [{ type: 'Condition', var: 'CriticalStrike' }] }],
+  },
+  {
+    pattern: /^Your Armour cannot be Broken$/i,
+    build: (_, src) => [mkMod('ArmourCannotBeBroken', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Damage over Time bypasses your Energy Shield$/i,
+    build: (_, src) => [mkMod('DotBypassesEnergyShield', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Excess Life Recovery from Leech is applied to Energy Shield$/i,
+    build: (_, src) => [mkMod('ExcessLifeLeechToEnergyShield', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Gain Deflection Rating equal to (\d+)% of Missing Armour$/i,
+    build: (m, src) => [mkMod('DeflectionFromMissingArmourPct', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Energy Shield Recharge (?:starts on use|starts when you use a Mana Flask|is not interrupted by Damage if Recharge began Recently)$/i,
+    build: (m, src) => [mkMod(/not interrupted/i.test(m[0]!) ? 'EnergyShieldRechargeUninterruptible' : 'EnergyShieldRechargeStartsOnUse', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^\+(\d+) to maximum Life per Charm$/i,
+    build: (m, src) => [{ ...mkMod('Life', 'BASE', Number(m[1]), src), tags: [{ type: 'Multiplier', var: 'EquippedCharm' }] }],
+  },
+  {
+    pattern: /^(\d+)% increased Spell Damage per (\d+) Unreserved Spirit$/i,
+    build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Spell), tags: [{ type: 'PerStat', stat: 'SpiritUnreserved', div: Number(m[2]) }] }],
+  },
+  {
+    pattern: /^(\d+)% increased Mana Regeneration Rate per (\d+) Reserved Spirit$/i,
+    build: (m, src) => [{ ...mkMod('ManaRegen', 'INC', Number(m[1]), src), tags: [{ type: 'PerStat', stat: 'SpiritReserved', div: Number(m[2]) }] }],
+  },
+  {
+    pattern: /^(\d+)% increased Life Regeneration rate per Soul$/i,
+    build: (m, src) => [{ ...mkMod('LifeRegen', 'INC', Number(m[1]), src), tags: [{ type: 'Multiplier', var: 'Soul' }] }],
+  },
+  {
+    pattern: /^Gain Arcane Surge when you use a Mana Flask$/i,
+    build: (_, src) => [mkMod('Condition:CanHaveArcaneSurge', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Gain Tailwind on Critical Hit(?:, no more than once per second)?$/i,
+    build: (_, src) => [mkMod('Condition:CanHaveTailwind', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Has No Spirit$/i,
+    build: (_, src) => [mkMod('Spirit', 'OVERRIDE', 0, src)],
+  },
+  {
+    pattern: /^No Mana Recovery$/i,
+    build: (_, src) => [mkMod('NoManaRecovery', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Flasks do not recover Life$/i,
+    build: (_, src) => [mkMod('FlasksDoNotRecoverLife', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Requires no charge to use$/i,
+    build: (_, src) => [mkMod('FlaskRequiresNoCharges', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Cannot be Used manually$/i,
+    build: (_, src) => [mkMod('FlaskCannotBeUsedManually', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^(\d+)% increased Rarity of Items Dropped by Enemies killed with a Critical Hit$/i,
+    build: (m, src) => [{ ...mkMod('LootRarity', 'INC', Number(m[1]), src), tags: [{ type: 'Condition', var: 'CriticalStrike' }] }],
+  },
+  {
+    pattern: /^(\d+)% chance to Aggravate Bleeding on Hit$/i,
+    build: (m, src) => [mkMod('AggravateBleedChance', 'BASE', Number(m[1]), src, ModFlag.Hit)],
+  },
+  {
+    pattern: /^Aggravate Bleeding on (?:Enemies when they Enter your Presence|targets you Critically Hit with Attacks|targets you Freeze)$/i,
+    build: (_, src) => [mkMod('AggravateBleed', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^(\d+)% increased Freeze Buildup inflicted on Parried targets$/i,
+    build: (m, src) => [{ ...mkMod('FreezeBuildup', 'INC', Number(m[1]), src), tags: [enemyCondition('Parried')] }],
+  },
+  {
+    pattern: /^(\d+)% Surpassing chance for Empowered Slams to cause an Aftershock$/i,
+    build: (m, src) => [mkMod('AftershockChance', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Slam Skills you use yourself cause an additional Aftershock$/i,
+    build: (_, src) => [mkMod('AftershockChance', 'BASE', 100, src)],
+  },
+  {
+    pattern: /^Bolts Pierce (\d+) additional targets?$/i,
+    build: (m, src) => [mkMod('PierceCount', 'BASE', Number(m[1]), src, ModFlag.Crossbow)],
+  },
+  {
+    pattern: /^Lightning Skills Chain \+(\d+) times?$/i,
+    build: (m, src) => [mkMod('ChainCount', 'BASE', Number(m[1]), src, 0, KeywordFlag.Lightning)],
+  },
+  {
+    pattern: /^Projectile Attacks Chain an additional time$/i,
+    build: (_, src) => [mkMod('ChainCount', 'BASE', 1, src, ModFlag.Attack | ModFlag.Projectile)],
+  },
+  {
+    pattern: /^Critical Hits Impale$/i,
+    build: (_, src) => [{ ...mkMod('ImpaleChance', 'BASE', 100, src, ModFlag.Hit), tags: [{ type: 'Condition', var: 'CriticalStrike' }] }],
+  },
+  {
+    pattern: /^Hits with this Weapon Impale(?: Frozen Enemies)? (\d+) times?$/i,
+    build: (m, src) => [{ ...mkMod('ImpaleHits', 'BASE', Number(m[1]), src, ModFlag.Hit), ...(/Frozen/i.test(m[0]!) ? { tags: [enemyCondition('Frozen')] } : {}) }],
+  },
+  {
+    pattern: /^(\d+)% of Non-(Fire|Cold|Lightning) Damage is taken as (Fire|Cold|Lightning|Chaos) damage$/i,
+    build: (m, src) => {
+      const excluded = capFirst(m[2]!);
+      const target = capFirst(m[3]!);
+      const val = Number(m[1]);
+      return (['Physical', 'Fire', 'Cold', 'Lightning', 'Chaos'] as const)
+        .filter((dt) => dt !== excluded && dt !== target)
+        .map((dt) => mkMod(`${dt}DamageTakenAs${target}`, 'BASE', val, src));
+    },
+  },
+  {
+    pattern: /^(\d+)% increased Reservation Efficiency of Remnant Skills$/i,
+    build: (m, src) => [mkMod('ReservationEfficiency', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% of Melee Physical Damage taken reflected to Attacker$/i,
+    build: (m, src) => [mkMod('MeleePhysicalDamageReflected', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Blind (?:Chilled enemies on Hit|Targets when you Poison them)$/i,
+    build: (_, src) => [mkMod('BlindChance', 'BASE', 100, src)],
+  },
+  {
+    pattern: /^Inflict (Fire|Cold|Lightning) Exposure on Critical Hit$/i,
+    build: (m, src) => [mkMod(`${capFirst(m[1]!)}ExposureOnCrit`, 'FLAG', true, src)],
+  },
+  {
+    pattern: /^You are Cursed with ([A-Za-z ]+)$/i,
+    build: (m, src) => [mkMod('SelfCursedWith', 'LIST', m[1]!.trim(), src)],
+  },
+  {
+    pattern: /^(\d+)% chance for Spell Damage with Critical Hits to be Lucky$/i,
+    build: (m, src) => [mkMod('SpellCritDamageLuckyChance', 'BASE', Number(m[1]), src, ModFlag.Spell)],
+  },
+  {
+    pattern: /^(\d+)% reduced Critical Spell Damage Bonus per Critical Hit you've dealt with Spells Recently$/i,
+    build: (m, src) => [{ ...mkMod('CritMultiplier', 'INC', -Number(m[1]), src, ModFlag.Spell), tags: [{ type: 'Multiplier', var: 'SpellCritsRecently' }] }],
+  },
+  {
+    pattern: /^(\d+) to (\d+) added Physical Thorns damage per Runic Plate$/i,
+    build: (m, src) => [
+      { ...mkMod('ThornsPhysicalMin', 'BASE', Number(m[1]), src), tags: [{ type: 'Multiplier', var: 'RunicPlate' }] },
+      { ...mkMod('ThornsPhysicalMax', 'BASE', Number(m[2]), src), tags: [{ type: 'Multiplier', var: 'RunicPlate' }] },
+    ],
+  },
+  {
+    pattern: /^(\d+)% chance to deal your Thorns Damage to Enemies you Hit with Melee Attacks$/i,
+    build: (m, src) => [mkMod('ThornsOnMeleeHitChance', 'BASE', Number(m[1]), src, ModFlag.Melee)],
+  },
+  {
+    pattern: /^You have (Divine Strikes while your Armour is Fully Broken|Executioner)$/i,
+    build: (m, src) => [mkMod(/Executioner/i.test(m[1]!) ? 'Condition:Executioner' : 'Condition:DivineStrikesWhenArmourBroken', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Enemies in your Presence have double Power$/i,
+    build: (_, src) => [mkMod('EnemyDoublePowerInPresence', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Gain (\d+) (?:Life|Mana) Flask Charges when you Consume a Corpse$/i,
+    build: (m, src) => [mkMod('FlaskChargesOnConsumeCorpse', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% chance when you Reload an empty clip for that Crossbow skill to not expend Ammunition for \d+ seconds$/i,
+    build: (m, src) => [mkMod('ChanceToNotConsumeAmmo', 'BASE', Number(m[1]), src, ModFlag.Crossbow)],
+  },
+  {
+    pattern: /^Ammunition Skills load (\d+)% increased number of Bolts$/i,
+    build: (m, src) => [mkMod('CrossbowLoadedBolts', 'INC', Number(m[1]), src, ModFlag.Crossbow)],
+  },
+  {
+    pattern: /^Skills have (\d+)% chance to not expend their Cooldowns when used$/i,
+    build: (m, src) => [mkMod('CooldownNotExpendedChance', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Increases and Reductions to Light Radius also apply to Ignite Magnitude$/i,
+    build: (_, src) => [mkMod('LightRadiusAppliesToIgniteMagnitude', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Ignites you inflict deal Damage (\d+)% faster per Ignite you have inflicted Recently, up to a maximum of (\d+)%$/i,
+    build: (m, src) => [{ ...mkMod('IgniteFaster', 'INC', Number(m[1]), src), tags: [{ type: 'Multiplier', var: 'IgnitesRecently', limit: Number(m[2]), limitTotal: true }] }],
+  },
+  {
+    pattern: /^(\d+)% increased Desecrated Modifier magnitudes$/i,
+    build: (m, src) => [mkMod('DesecratedModifierMagnitude', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Skills which create Bells have \+(\d+) to Limit$/i,
+    build: (m, src) => [mkMod('BellLimit', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Prevent \+(\d+)% of Damage from Deflected Hits(?: while .+)?$/i,
+    build: (m, src) => [mkMod('DeflectDamagePrevented', 'BASE', Number(m[1]), src)],
+  },
 ];
