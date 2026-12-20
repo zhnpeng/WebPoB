@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.54",
+      "tag": "v0.9.54",
+      "commit": "022179d",
+      "deploymentId": "fae9b410-4550-49cc-96b2-94a4ec6d8505",
+      "previewUrl": "https://fae9b410.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Complete PoE 2 1.0 Time-Lost Jewel forged/radius mod catalog (168 workshop mods, 202 crafting grant prefixes, 2P/2S rare caps, Large compound handoff), fix CN/TW/EN unscalable & spaced-range parsing, add signed radius effect calc with LuaJIT golden parity, and route legacy Maxroll 0.5 builds to tree 0_5",
+      "status": "active",
+      "deployedAt": "2026-12-20T08:18:25.707Z"
+    },
+    {
       "version": "0.9.53",
       "tag": "v0.9.53",
       "commit": "79e4731",
@@ -11,7 +22,7 @@
       "previewUrl": "https://7b4a166c.webpob.pages.dev",
       "branch": "main",
       "notes": "Sync PoE 2 1.0 unique catalog (506 entries incl. Original Sin & Molten Tenet), fix Presence DoT actor context, typed elemental armour, prevented Fire recoup & per-Undead-Minion scaling, and raise feedback screenshot limit to 6",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-20T06:09:10.220Z"
     },
     {
@@ -1202,5 +1213,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-20T06:09:10.220Z"
+  "updatedAt": "2026-12-20T08:18:25.707Z"
 }
