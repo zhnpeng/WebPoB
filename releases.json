@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.52",
+      "tag": "v0.9.52",
+      "commit": "81e6434",
+      "deploymentId": "62fc8736-3b61-48c9-b966-7532d3f12738",
+      "previewUrl": "https://62fc8736.webpob.pages.dev",
+      "branch": "main",
+      "notes": "PoE 2 official in-game .build planner bidirectional export/import, fix Issue #43 Gas Cloud 0 DPS, fix Issue #42 2H Sword Slash / granted skill dedup / importer & sidebar 0-DPS switch, and support percent-encoded #pob= URL hashes",
+      "status": "active",
+      "deployedAt": "2026-12-20T02:13:16.293Z"
+    },
+    {
       "version": "0.9.51",
       "tag": "v0.9.51",
       "commit": "9e6d57f",
@@ -11,7 +22,7 @@
       "previewUrl": "https://7baab7d2.webpob.pages.dev",
       "branch": "main",
       "notes": "Sync upstream PoB2 1871953..2e216b1: 1.0 passive tree & Weapon Masteries, Flicker Strike, 1.0 skills/supports/Corrupted Blood, 1.0 uniques/Wildwood Empowerments & 15% Light Stun",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-19T14:37:46.254Z"
     },
     {
@@ -1180,5 +1191,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-19T14:37:46.254Z"
+  "updatedAt": "2026-12-20T02:13:16.293Z"
 }
