@@ -120,4 +120,30 @@ describe('PKZIP', () => {
     }
     expect(() => readZipArchive(patched)).toThrow(/Duplicate/);
   });
+
+  it('rejects Unicode NFC/NFD case-folded duplicate paths on read (É.xml and e+combining acute)', () => {
+    // 'É.xml' = [0xC3, 0x89, '.xml'] (6 bytes), 'e\u0301.xml' = [0x65, 0xCC, 0x81, '.xml'] (7 bytes)
+    // Build with distinct same-byte-length placeholders 'xx.xml' (6 bytes) and 'yyy.xml' (7 bytes), then patch UTF-8 bytes
+    const nfcBytes = new TextEncoder().encode('\u00C9.xml');
+    const nfdBytes = new TextEncoder().encode('e\u0301.xml');
+    expect(nfcBytes.length).toBe(6);
+    expect(nfdBytes.length).toBe(7);
+    const raw = createZipArchive([
+      { path: 'xx.xml', data: 'one' },
+      { path: 'yyy.xml', data: 'two' },
+    ]);
+    const patched = raw.slice();
+    const replaceAll = (needle: Uint8Array, replacement: Uint8Array) => {
+      for (let i = 0; i <= patched.length - needle.length; i++) {
+        let match = true;
+        for (let j = 0; j < needle.length; j++) {
+          if (patched[i + j] !== needle[j]) { match = false; break; }
+        }
+        if (match) patched.set(replacement, i);
+      }
+    };
+    replaceAll(new TextEncoder().encode('xx.xml'), nfcBytes);
+    replaceAll(new TextEncoder().encode('yyy.xml'), nfdBytes);
+    expect(() => readZipArchive(patched)).toThrow(/Duplicate/);
+  });
 });

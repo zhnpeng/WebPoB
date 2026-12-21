@@ -219,7 +219,7 @@ export function readZipArchive(bytes: Uint8Array, limits: ZipReadLimits = {}): Z
       throw new Error('Mismatched ZIP local header');
     }
     if (path.endsWith('/') || /(?:^|\/)(?:__MACOSX\/|\.DS_Store$|\._)/i.test(path)) continue;
-    const pathKey = path.toLowerCase();
+    const pathKey = path.normalize().toLowerCase();
     if (seenPaths.has(pathKey)) throw new Error('Duplicate ZIP entry path');
     seenPaths.add(pathKey);
     if (output.length >= maxFiles) throw new Error('ZIP exceeds maxFiles');

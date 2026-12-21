@@ -549,14 +549,20 @@ function migrateFallbackToDb(db: IDBDatabase): Promise<SavedBuildRecord[] | null
   });
 }
 
-export async function listSavedBuilds(): Promise<SavedBuildRecord[]> {
+export async function listSavedBuilds(opts?: { strict?: boolean }): Promise<SavedBuildRecord[]> {
   const db = await openDb();
   if (!db) {
+    if (opts?.strict && typeof indexedDB !== 'undefined') {
+      throw new Error('Local database unavailable');
+    }
     return mergeSavedRecords([], readFallback());
   }
   try {
     const idbRows = await readAllFromDb(db);
     if (idbRows === null) {
+      if (opts?.strict) {
+        throw new Error('Local database unavailable');
+      }
       return mergeSavedRecords([], readFallback());
     }
     const fallbackRows = readFallback();

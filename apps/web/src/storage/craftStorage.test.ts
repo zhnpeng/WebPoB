@@ -231,6 +231,27 @@ describe('saved craft plans', () => {
     };
     expect(validateAndNormalizeCraftPlanRecord(malformedBench)).toBeNull();
 
+    // revealedChoices with non-array addsTags or modTags or invalid forgemark is rejected cleanly
+    const badAddsTags = {
+      ...plan,
+      mode: 'workbench' as const,
+      workbenchState: {
+        ...state,
+        pendingDesecration: {
+          boneId: 'GnawedJawbone',
+          side: 'P' as const,
+          minLevel: 70,
+          rerollsRemaining: 1,
+          revealedChoices: [{
+            uid: 'a1', modId: 'm1', pool: 'item', side: 'P', group: 'Life', level: 1,
+            rolls: [10], enLines: ['+10 Life'], zhLines: ['+10 生命'], zhTwLines: ['+10 生命'],
+            addsTags: { broken: true },
+          }],
+        },
+      },
+    };
+    expect(validateAndNormalizeCraftPlanRecord(badAddsTags)).toBeNull();
+
     // Separate names with identical content produce distinct fingerprints
     expect(computeCraftPlanFingerprint({ ...plan, name: 'Plan A' }))
       .not.toBe(computeCraftPlanFingerprint({ ...plan, name: 'Plan B' }));

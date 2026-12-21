@@ -182,10 +182,25 @@ function slot(x: unknown): x is EquipmentSlotId {
   return nonempty(x) && /^(?:(?:Squire )?(?:Weapon [12]|Helmet|Body Armour|Gloves|Boots)|Weapon [12] (?:Swap|Set 3)|Amulet|Ring [123]|Prospero's Coin [12]|Belt|Graft [12]|Head|Body|Arm|Leg|Flask [1-5]|Charm [1-6])$/.test(x);
 }
 
+const BLOODFORGED_FACTIONS = new Set(['karui', 'ezomyte', 'maraketh', 'vampire']);
+
+function validForgemark(x: unknown): boolean {
+  return isObject(x) && nonempty(x.markId)
+    && (x.kind === 'forgemark' || x.kind === 'upgrading_forgemark' || x.kind === 'bloodmark')
+    && finite(x.minLevel)
+    && (x.bloodforgedFaction === undefined || (typeof x.bloodforgedFaction === 'string' && BLOODFORGED_FACTIONS.has(x.bloodforgedFaction)));
+}
+
 function validAffixList(list: unknown): boolean {
   return Array.isArray(list) && list.every(a => isObject(a)
     && Array.isArray(a.rolls) && a.rolls.every(finite)
-    && strings(a.enLines) && strings(a.zhLines) && strings(a.zhTwLines));
+    && strings(a.enLines) && strings(a.zhLines) && strings(a.zhTwLines)
+    && (a.addsTags === undefined || strings(a.addsTags))
+    && (a.modTags === undefined || strings(a.modTags))
+    && (a.forgemark === undefined || validForgemark(a.forgemark))
+    && (a.sanctifiedMultiplier === undefined || finite(a.sanctifiedMultiplier))
+    && (a.tierRank === undefined || finite(a.tierRank))
+    && (a.affixName === undefined || typeof a.affixName === 'string'));
 }
 
 function validPendingDesecration(x: unknown): boolean {
@@ -360,10 +375,14 @@ function close(db: IDBDatabase): void {
 }
 
 function openDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
   return new Promise(resolve => {
     let settled = false;
     const finish = (db: IDBDatabase | null) => {
-      if (settled && db) close(db);
+      if (settled) {
+        if (db) close(db);
+        return;
+      }
       settled = true;
       clearTimeout(timer);
       resolve(db);
@@ -380,6 +399,10 @@ function openDb(): Promise<IDBDatabase | null> {
         }
       };
       req.onsuccess = () => {
+        if (settled) {
+          close(req.result);
+          return;
+        }
         req.result.onversionchange = () => close(req.result);
         finish(req.result);
       };
@@ -443,8 +466,11 @@ function readPlans(cleanup?: SavedCraftPlanRecord[]) {
   });
 }
 
-export async function listSavedCraftPlans(): Promise<SavedCraftPlanRecord[]> {
+export async function listSavedCraftPlans(opts?: { strict?: boolean }): Promise<SavedCraftPlanRecord[]> {
   let rows = await readPlans();
+  if (rows === null && opts?.strict && typeof indexedDB !== 'undefined') {
+    throw new Error('Local database unavailable');
+  }
   // Keep the readable library even if the subsequent migration hits a quota error.
   if (rows && fallbacks().length) {
     const cleanup: SavedCraftPlanRecord[] = [];

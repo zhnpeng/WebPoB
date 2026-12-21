@@ -300,7 +300,104 @@ describe('portable backups', () => {
     } as unknown as File);
     const partialCollected = await collectFilesFromFileList([lazyFile('one.xml'), lazyFile('two.xml'), lazyFile('three.xml')], { signal: abortCtrl.signal });
     expect(reads).toBe(1);
-    expect(partialCollected).toHaveLength(1);
+    expect(partialCollected).toHaveLength(0);
+  });
+
+  it('enforces single-read IDB failure, restorable export size caps, Alpha/alpha & missing build.name, header-cancel abort, and shared fingerprint ref-counts', async () => {
+    const base = record('poe1');
+
+    // 1. Single-read strict IDB failure rejects export (no double-open TOCTOU) and does NOT mark backup complete
+    const closeSpy = vi.fn();
+    vi.stubGlobal('indexedDB', {
+      open: () => {
+        const req: Record<string, unknown> = {};
+        queueMicrotask(() => {
+          req.result = {
+            close: closeSpy,
+            objectStoreNames: { contains: () => true },
+            transaction: () => {
+              const tx: Record<string, unknown> = {
+                objectStore: () => {
+                  const getAllReq: Record<string, unknown> = {};
+                  queueMicrotask(() => (getAllReq.onerror as (() => void) | undefined)?.());
+                  return { getAll: () => getAllReq };
+                },
+                abort: vi.fn(),
+              };
+              queueMicrotask(() => (tx.onerror as (() => void) | undefined)?.());
+              return tx;
+            },
+          };
+          (req.onsuccess as (() => void) | undefined)?.();
+        });
+        return req;
+      },
+    });
+    await expect(exportFullBackupZip()).rejects.toThrow(/database unavailable/i);
+    expect(closeSpy).toHaveBeenCalled();
+    expect(readLastBackupAt()).toBeNull();
+    vi.stubGlobal('indexedDB', undefined);
+
+    // 2. Oversized single build (> 8 MiB) refuses to emit un-restorable backup ZIP
+    localStorage.clear();
+    const hugeBuild: SavedBuildRecord = {
+      ...base,
+      id: 'huge_1',
+      name: 'Huge',
+      build: { ...base.build, id: 'huge_1', name: 'Huge', notes: 'x'.repeat(MAX_SINGLE_IMPORT_FILE_BYTES + 1024) },
+    };
+    await saveBuildRecord(hugeBuild);
+    await expect(exportFullBackupZip()).rejects.toThrow(/8 MiB/);
+
+    // 3. Distinct case names (Alpha vs alpha) + legacy record lacking build.name all survive without crashing
+    localStorage.clear();
+    const alphaUpper: SavedBuildRecord = { ...base, id: 'a1', name: 'Alpha', build: { ...base.build, id: 'a1', name: 'Alpha' } };
+    const alphaLower: SavedBuildRecord = { ...base, id: 'a2', name: 'alpha', build: { ...base.build, id: 'a2', name: 'alpha' } };
+    const noBuildName: SavedBuildRecord = {
+      ...base,
+      id: 'a3',
+      name: 'NoInnerName',
+      build: { ...base.build, id: 'a3', name: undefined as unknown as string },
+    };
+    await saveBuildRecord(alphaUpper);
+    await saveBuildRecord(alphaLower);
+    await saveBuildRecord(noBuildName);
+    const caseZip = await exportFullBackupZip();
+    localStorage.clear();
+    const caseRes = await importFilesBatch([{ name: caseZip.filename, bytes: caseZip.bytes }]);
+    expect(caseRes).toMatchObject({ buildsAdded: 3, buildsFailed: 0 });
+    expect((await listSavedBuilds()).map(b => b.name).sort()).toEqual(['Alpha', 'NoInnerName', 'alpha']);
+
+    // 4. Aborting during 4-byte ZIP header inspection skips full arrayBuffer read
+    const hdrCtrl = new AbortController();
+    const fullReadSpy = vi.fn(async () => new Uint8Array(10).buffer);
+    const bigZipFile = {
+      name: 'ten-mb.zip',
+      size: 10 * 1024 * 1024,
+      webkitRelativePath: 'ten-mb.zip',
+      slice: () => ({
+        arrayBuffer: async () => {
+          hdrCtrl.abort();
+          return new Uint8Array([0x50, 0x4b, 3, 4]).buffer;
+        },
+      }),
+      arrayBuffer: fullReadSpy,
+    } as unknown as File;
+    expect(await collectFilesFromFileList([bigZipFile], { signal: hdrCtrl.signal })).toEqual([]);
+    expect(fullReadSpy).not.toHaveBeenCalled();
+
+    // 5. Renaming ONE of two plans that share an identical fingerprint preserves the remaining plan's fingerprint
+    localStorage.clear();
+    const dup1: SavedCraftPlanRecord = { ...plan, id: 'dup_1', name: 'Shared', updatedAt: 10 };
+    const dup2: SavedCraftPlanRecord = { ...plan, id: 'dup_2', name: 'Shared', updatedAt: 10 };
+    await saveCraftPlanRecord(dup1);
+    await saveCraftPlanRecord(dup2);
+    const renamedDup1: SavedCraftPlanRecord = { ...dup1, name: 'Renamed', updatedAt: 20 };
+    const thirdCopy: SavedCraftPlanRecord = { ...plan, id: 'dup_3', name: 'Shared', updatedAt: 30 };
+    const multiPlanJson = JSON.stringify({ format: 'webpob-craft-plans-v1', plans: [renamedDup1, thirdCopy] });
+    const refRes = await importFilesBatch([textFile('plans.craft.json', multiPlanJson)]);
+    expect(refRes).toMatchObject({ craftPlansAdded: 1, craftPlansSkippedDuplicate: 1 });
+    expect((await listSavedCraftPlans()).map(p => p.id).sort()).toEqual(['dup_1', 'dup_2']);
   });
 
   it('detects optional storage support, denial and usage', async () => {
