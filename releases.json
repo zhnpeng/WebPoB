@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.62",
+      "tag": "v0.9.62",
+      "commit": "5b979cd4",
+      "deploymentId": "2dca41a0-a111-48e6-ace6-7fb841472019",
+      "previewUrl": "https://2dca41a0.webpob.pages.dev",
+      "branch": "main",
+      "notes": "PoE 2 1.0 Desecration base+Abyss combined pool & UI/solver support (#54); PoE 2 item-triggered skill character import & support binding (#2979); multi-effect Plasma Blast stage and Poison Trap hit fixes",
+      "status": "active",
+      "deployedAt": "2026-12-21T09:03:43.242Z"
+    },
+    {
       "version": "0.9.61",
       "tag": "v0.9.61",
       "commit": "a5493480",
@@ -11,7 +22,7 @@
       "previewUrl": "https://aa6b6eb5.webpob.pages.dev",
       "branch": "main",
       "notes": "Fix PoE 2 multi-effect support gem compatibility across 129 active gems including Plague Bearer, and add Knight Summon Squire 6-slot equipment, Build Stash, export guidance, and isolated Squire calculations",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-21T05:42:47.697Z"
     },
     {
@@ -1290,5 +1301,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-21T05:42:47.697Z"
+  "updatedAt": "2026-12-21T09:03:43.242Z"
 }
