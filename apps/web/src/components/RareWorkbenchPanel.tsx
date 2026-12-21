@@ -45,6 +45,7 @@ import {
   MAX_WORKBENCH_AFFIX_SLOTS,
   removeWorkbenchSlot,
   resolveWorkbenchBaseEntry,
+  selectWorkbenchCatalyst,
   setSlotAffix,
   shouldHydrateWorkbenchDefaults,
   switchAffixTier,
@@ -101,7 +102,7 @@ function cleanState(
     baseName: '',
     quality: 20,
     catalyst: '',
-    catalystQuality: 20,
+    catalystQuality: 0,
     prefixes,
     suffixes,
     corruptedImplicit: null,
@@ -1389,12 +1390,10 @@ export function RareWorkbenchPanel({
                 value={draft.catalyst}
                 aria-label={text('选择催化剂', 'Select Catalyst')}
                 className={`${inputClass} flex-1`}
-                onChange={(event) =>
-                  setDraft((previous) => ({
-                    ...previous,
-                    catalyst: event.target.value,
-                  }))
-                }
+                onChange={(event) => {
+                  const catalyst = event.target.value;
+                  setDraft(previous => ({ ...previous, ...selectWorkbenchCatalyst(previous, catalyst) }));
+                }}
               >
                 {WORKBENCH_CATALYSTS.map((catalyst) => (
                   <option key={catalyst.id} value={catalyst.id}>

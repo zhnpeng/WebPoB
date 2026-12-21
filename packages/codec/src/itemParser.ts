@@ -570,6 +570,16 @@ function parseAllDamageRanges(val: string): Array<[number, number]> {
   return ranges;
 }
 
+/** Use resolved lines only. Inactive variant lines remain in rawText. */
+export function inferPoe2AugmentSockets(item: Pick<Item, 'implicits' | 'explicits'>): number | undefined {
+  let count: number | undefined;
+  for (const line of [...item.implicits, ...item.explicits]) {
+    const match = line.match(/^Has (\d+) Augment Sockets?$/i);
+    if (match) count = Math.min(6, (count ?? 0) + Number(match[1]));
+  }
+  return count;
+}
+
 /**
  * Parses both English and Chinese Path of Exile 1/2 in-game `Ctrl+C` item text
  * as well as Path of Building XML `<Item>` text blocks into a normalized `Item`.
@@ -874,6 +884,12 @@ export function parseItemText(
     };
     const usedVariants = new Set<number>();
     const sortedGroupIds = [...variantGroups.keys()].sort((a, b) => a - b);
+    // Old share codes store one primary and ordered alts even for newly grouped items.
+    const saved = [options?.variant ?? selectedVariantFromText, ...(options?.variantAlts ?? selectedAltVariantsFromText)];
+    sortedGroupIds.forEach((gid, index) => {
+      const id = saved[index];
+      if (id !== undefined && isGroupOptionEligible(gid, id)) variantGroupSelections.set(gid, id);
+    });
     const needsSelection: number[] = [];
     for (const gid of sortedGroupIds) {
       const existing = variantGroupSelections.get(gid);
@@ -899,11 +915,11 @@ export function parseItemText(
   // Resolve active unique variants (PoB `<Item variant="...">` / `Selected Variant: N` / `Variant:` list)
   const groupChoices = [...variantGroupSelections].sort(([a], [b]) => a - b).map(([, value]) => value);
   const resolvedPrimaryVariant =
-    options?.variant ??
+    (variantGroups.size ? groupChoices[0] : undefined) ?? options?.variant ??
     selectedVariantFromText ?? groupChoices[0] ??
     (variantListCount > 0 ? variantListCount : undefined);
   const resolvedAltVariants =
-    options?.variantAlts ?? (selectedAltVariantsFromText.length
+    variantGroups.size ? groupChoices.slice(1) : options?.variantAlts ?? (selectedAltVariantsFromText.length
       ? selectedAltVariantsFromText.filter(Number.isFinite) : groupChoices.slice(1));
   const selectedVariantList: number[] = [];
   if (resolvedPrimaryVariant !== undefined && Number.isFinite(resolvedPrimaryVariant)) {
@@ -1046,7 +1062,7 @@ export function parseItemText(
     const catalystMatch = line.match(/^Catalyst\s*[:：]\s*(.+)$/i);
     if (catalystMatch) {
       const catName = catalystMatch[1]!.trim();
-      if (catName) {
+      if (catName && catName !== '0') {
         catalyst = game === 'poe2' ? canonicalizePoe2Catalyst(catName) : catName;
       }
       continue;
@@ -1300,6 +1316,7 @@ export function parseItemText(
   }
 
   // Default catalystQuality to 20 when Catalyst is set without explicit CatalystQuality (upstream PoB2 Item.lua:41-43)
+  if (!catalyst) catalystQuality = undefined;
   if (catalyst && catalystQuality === undefined) {
     catalystQuality = 20;
   }
@@ -1913,6 +1930,11 @@ export function parseItemText(
     armourStats.blockChance = officialBase.armour.blockChance;
   }
 
+  if (game === 'poe2' && socketCount === undefined && jewelSocketCount === undefined) {
+    // Keep sockets unset so an empty inferred count never becomes a fixed Sockets header.
+    socketCount = inferPoe2AugmentSockets({ implicits, explicits });
+    if (socketCount === undefined && /\{variant:[^}]+\}.*Has \d+ Augment Sockets?/i.test(trimmed)) socketCount = 0;
+  }
   if (game === 'poe2' && runes.length === 0 && socketCount && hasSeparators) {
     const pastedRunes = rawTaggedImplicits
       .filter((e) => isRuneLine(e.rawLine))
@@ -2090,6 +2112,22 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
   });
   const canonicalImplicits = canonicalMods(rawImplicits);
   const canonicalExplicits = canonicalMods(rawExplicits);
+  // Preserve the selectable rows, including the empty Greater Affinity option.
+  // Flattening to the current mods makes subsequent variant changes ineffective.
+  const rawLines = game === 'poe2' && item.variant ? item.rawText?.split(/\r?\n/).map(line => line.trim()) ?? [] : [];
+  const variantLabels = rawLines.filter(line => /^Variant: /i.test(line));
+  const hasAffinityGroups = variantLabels.includes('Variant: No Greater Affinity') && item.variantAlts?.length === 2;
+  const variantRows = rawLines.filter(line => /^\{variant:\d+\}Has \d+ Augment Sockets?$/i.test(line));
+  if (hasAffinityGroups) {
+    // Legacy codes list the same ordered names but lack group tags on their mods.
+    variantLabels.forEach((label, index) => {
+      const affinity = label.slice('Variant: '.length);
+      const group = affinity.startsWith('Lesser ') ? 1 : affinity.startsWith('Moderate ') ? 2 : 3;
+      const grant = affinity === 'No Greater Affinity' ? '' : 'Grants ' + affinity;
+      variantRows.push('{variant:' + (index + 1) + '}{group:' + group + '}' + grant);
+    });
+  }
+  const variantMods = new Set(variantRows.map(line => line.replace(/\{[^}]+\}/g, '')));
   const lines: string[] = [];
   lines.push(`Rarity: ${safeRarity}`);
   const preservePoe2MagicName =
@@ -2113,7 +2151,13 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
   }
   if (game === 'poe2') {
     if (item.league) lines.push('League: ' + item.league);
-    if (item.variantAlts?.length) {
+    if (variantRows.length) lines.push(...variantLabels);
+    if (item.variant && (hasAffinityGroups || /^Selected Variant Group:/im.test(item.rawText ?? ''))) {
+      [item.variant, ...(item.variantAlts ?? [])].forEach((id, index) =>
+        lines.push('Selected Variant Group: ' + (index + 1) + '=' + id));
+    } else if (variantRows.length && !item.variantAlts?.length) {
+      lines.push('Selected Variant: ' + item.variant);
+    } else if (item.variantAlts?.length) {
       lines.push('Selected Variant: ' + (item.selectedVariant ?? item.variant ?? 1));
       item.variantAlts.forEach((v, i) => {
         const suffix = ['', ' Two', ' Three', ' Four', ' Five'][i] ?? '';
@@ -2127,7 +2171,7 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
   if (item.catalyst) {
     lines.push(`Catalyst: ${game === 'poe2' ? canonicalizePoe2Catalyst(item.catalyst) : item.catalyst}`);
   }
-  if (item.catalystQuality !== undefined && item.catalystQuality > 0) {
+  if (item.catalyst && item.catalystQuality !== undefined && item.catalystQuality > 0) {
     lines.push(`CatalystQuality: ${item.catalystQuality}`);
   }
   if (game === 'poe2') {
@@ -2143,7 +2187,7 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
       existingJ,
       item.jewelSocketCount && item.jewelSocketCount > 0 ? Math.trunc(item.jewelSocketCount) : 0,
     );
-    const targetS = existingS > 0 ? existingS : safeRunes.length;
+    const targetS = existingS > 0 ? existingS : safeRunes.length ? Math.max(item.socketCount ?? 0, safeRunes.length) : 0;
     if (targetS > 0 || targetJ > 0) {
       const mergedTokens =
         rawTokens.length > 0
@@ -2262,8 +2306,9 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
     lines.push(imp);
   }
   for (const exp of canonicalExplicits) {
-    lines.push(exp);
+    if (!variantMods.has(exp)) lines.push(exp);
   }
+  lines.push(...variantRows);
   if (item.mirrored) {
     lines.push('Mirrored');
   }

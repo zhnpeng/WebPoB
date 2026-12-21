@@ -2,6 +2,7 @@ import type { ArmourBaseStats, GameId, Item, WeaponBaseStats } from '@webpob/cor
 import { getBaseItemStats, getPoe2RunesData, resolvePoe2RuneNameToEn } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { normalizeWeaponType } from './offenceUpgrade.js';
+export { POE2_RECOVERY_FLASK_BASES } from './poe2/poe2GuardAndFlasks.js';
 
 export interface ResolvedItemStats {
   armourStats?: ArmourBaseStats;

@@ -254,6 +254,13 @@ function getCatalystModifierLabel(catalyst: string, locale: Locale): string {
   return catalyst.trim() || 'Catalyst';
 }
 
+export function selectWorkbenchCatalyst(
+  previous: Pick<LoadedWorkbenchState, 'catalyst' | 'catalystQuality'>,
+  catalyst: string,
+) {
+  return { catalyst, catalystQuality: catalyst ? (previous.catalyst ? previous.catalystQuality : 20) : 0 };
+}
+
 export function formatItemCatalystQualityLine(catalyst: string, catalystQuality: number, locale: Locale): string {
   const label = getCatalystModifierLabel(catalyst, locale);
   return locale === 'en'
@@ -1708,7 +1715,7 @@ export function loadEquippedItemIntoWorkbench(
     baseName: item.baseName,
     quality: item.quality,
     catalyst: item.catalyst ?? '',
-    catalystQuality: item.catalystQuality ?? 0,
+    catalystQuality: item.catalyst ? item.catalystQuality ?? 0 : 0,
     prefixes: Array.from({ length: limits.prefixes }, () => null),
     suffixes: Array.from({ length: limits.suffixes }, () => null),
     corruptedImplicit: null,

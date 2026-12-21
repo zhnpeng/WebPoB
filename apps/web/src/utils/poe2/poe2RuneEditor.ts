@@ -1,3 +1,4 @@
+import { inferPoe2AugmentSockets } from '@webpob/codec';
 import { isOffHandWeaponSlot, isMainHandWeaponSlot } from '@webpob/core';
 import type { EquipmentSlotId, Item, Locale, Poe2RunesDataset } from '@webpob/core';
 import { getBaseItemStats, getLocaleOverlay, getLocalizedBaseName, getLocalizedUniqueName, lookupPoe2LegacyRuneName, POE2_RUNE_ZH_CN_NAMES, lookupUniqueNameZh, getPoe2RunesData, resolvePoe2RuneNameToEn } from '@webpob/data';
@@ -902,7 +903,7 @@ export function getPoe2RuneSocketCapacity(
   const isTwoHand = weapon?.twoHanded
     ?? /\b(?:bow|crossbow|quarterstaff|warstaff|two hand|staff|staves)\b/i.test(typeHint);
   const defaultCap = slot === 'Body Armour' || isTwoHand ? 2 : 1;
-  const currentSockets = Math.max(explicitS || defaultCap, currentRunes.length);
+  const currentSockets = Math.max(explicitS || (inferPoe2AugmentSockets(item) ?? item.socketCount ?? defaultCap), currentRunes.length);
   const maxSockets = Math.max(currentSockets, slot === 'Body Armour' || isTwoHand ? 3 : 2);
   return { currentSockets, maxSockets };
 }
@@ -1293,7 +1294,7 @@ export function applyPoe2RunesToItem(
   const existingTokens = item.sockets ? item.sockets.split(/[\s-]+/).filter(Boolean) : [];
   const nonSTokens = existingTokens.filter((t) => !/^S$/i.test(t));
   const existingSCount = existingTokens.length - nonSTokens.length;
-  const targetSCount = Math.max(existingSCount, nextRunes.length);
+  const targetSCount = Math.max(existingSCount || (nextRunes.length ? inferPoe2AugmentSockets(item) ?? 0 : 0), nextRunes.length);
   const allTokens = [...Array<string>(targetSCount).fill('S'), ...nonSTokens];
   const nextSockets = allTokens.length > 0 ? allTokens.join(' ') : item.sockets;
   const nextSocketCount = allTokens.length > 0 ? allTokens.length : item.socketCount;

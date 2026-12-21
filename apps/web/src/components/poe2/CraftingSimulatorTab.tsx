@@ -49,6 +49,7 @@ import {
   type CompactItemModEntry,
 } from '@webpob/data';
 import { formatItemToPobText, parseItemText } from '@webpob/codec';
+import { POE2_CHARM_BASE_BUFFS, POE2_RECOVERY_FLASK_BASES } from '@webpob/calc';
 import { resolveItemEffectiveStats, type ResolvedItemStats } from '@webpob/calc/localItem';
 import {
   adviseLiveNextStep,
@@ -277,6 +278,53 @@ function formatBaseDisplayName(baseName: string, locale: Locale): string {
     );
   }
   return lookupBaseNameZh(baseName, 'poe2') ?? extra?.zh ?? baseName;
+}
+
+// The stat catalog also contains longer immunity descriptions that do not match
+// the short standalone buffs supplied by charm bases.
+const charmSearchAliases: Record<string, string> = {
+  'Thawing Charm': '免疫冰冻 免疫冰凍 免疫凍結',
+  'Staunching Charm': '免疫流血',
+  'Antidote Charm': '免疫中毒',
+  'Dousing Charm': '免疫点燃 免疫點燃',
+  'Grounding Charm': '免疫感电 免疫感電',
+  'Stone Charm': '无法被晕眩 無法被暈眩 免疫晕眩 免疫暈眩',
+  'Silver Charm': '速度不受减速影响 速度不受緩速影響',
+  'Cleansing Charm': '免疫诅咒 免疫詛咒',
+};
+
+/** Build once per catalog/locale so typing never repeats stat translation. */
+export function indexCraftBases(ctx: CraftDataContext, locale: Locale) {
+  return searchCraftBases(ctx, locale, '', () => true, Infinity).map(result => {
+    const { enName, entry, itemClass } = result;
+    const extra = ctx.meta.extraBases?.[enName];
+    const zh = lookupBaseNameZh(enName, 'poe2') ?? extra?.zh ?? '';
+    const tw = lookupBaseNameZhTw(enName, 'poe2') ?? extra?.zhTw ?? toTraditionalZh(zh);
+    const level = entry.req?.level ?? entry.requirements?.level ?? 0;
+    const terms = [enName, zh, tw, charmSearchAliases[enName], itemClass, formatItemClassLabel(itemClass, 'zh-CN'),
+      formatItemClassLabel(itemClass, 'zh-TW'), `Level ${level} 等级 等級`];
+    for (const raw of [entry.implicit, ...(POE2_CHARM_BASE_BUFFS[enName] ?? [])]) {
+      if (!raw) continue;
+      for (const line of stripPoe2Markup(raw).split('\n')) {
+        terms.push(line, localizeStatLine(line, 'zh-CN', 'poe2'), localizeStatLine(line, 'zh-TW', 'poe2'));
+      }
+    }
+    const flask = POE2_RECOVERY_FLASK_BASES[enName];
+    if (flask) {
+      const life = /Life Flask/i.test(enName);
+      terms.push(`Recovers ${flask.recovery} ${life ? 'Life' : 'Mana'} over ${flask.duration} seconds`,
+        `在 ${flask.duration} 秒内恢复 ${flask.recovery} 点${life ? '生命' : '魔力'}`,
+        `在 ${flask.duration} 秒內恢復 ${flask.recovery} 點${life ? '生命' : '魔力'}`);
+    }
+    return { result, level, text: terms.join(' ').toLowerCase() };
+  }).sort((a, b) => a.result.displayName.localeCompare(b.result.displayName, locale) || b.level - a.level);
+}
+
+export function filterCraftBases(index: ReturnType<typeof indexCraftBases>, query: string, inScope: (cls: string) => boolean) {
+  const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return index.filter(({ result, text }) =>
+    tokens.length ? tokens.every(token => text.includes(token)) : inScope(result.itemClass),
+  ).slice(0, 120).map(({ result }) => ({ ...result, inCurrentScope: inScope(result.itemClass) }));
 }
 
 export function formatModTemplateLines(mod: CompactItemModEntry, locale: Locale): string[] {
@@ -659,17 +707,10 @@ export function CraftingSimulatorTab() {
     [ctx, craftState, activeOmenIds, locale, commitNextState],
   );
 
-  // Filtered base options (empty query scopes to category/slot; non-empty query searches globally by name or class)
-  const filteredBases = useMemo(() => {
-    if (!ctx) return [];
-    return searchCraftBases(
-      ctx,
-      locale,
-      baseSearch,
-      (cls) => categoryMatchesItemClass(baseCategory, cls, targetSlot),
-      120,
-    );
-  }, [ctx, locale, baseCategory, targetSlot, baseSearch]);
+  const baseIndex = useMemo(() => ctx ? indexCraftBases(ctx, locale) : [], [ctx, locale]);
+  const filteredBases = useMemo(() => filterCraftBases(baseIndex, baseSearch,
+    cls => categoryMatchesItemClass(baseCategory, cls, targetSlot)),
+  [baseIndex, baseCategory, targetSlot, baseSearch]);
 
   useEffect(() => {
     setBaseHighlightIdx(0);

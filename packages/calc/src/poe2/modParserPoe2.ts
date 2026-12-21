@@ -256,6 +256,44 @@ function withThisWeapon(mod: Mod): Mod {
 export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   ...POE2_SYNC_2779_MOD_RULES,
   ...POE2_SYNC_2873_MOD_RULES,
+  // Item wording with narrower scope than the generic damage and resource rules.
+  { pattern: /^Equipment has no Attribute Requirements$/i,
+    build: (_, src) => [mkMod('GlobalItemAttributeRequirements', 'MORE', -100, src)] },
+  { pattern: /^Skill Gems have no Attribute Requirements$/i,
+    build: (_, src) => [mkMod('GlobalGemAttributeRequirements', 'MORE', -100, src)] },
+  { pattern: /^Life Recovery from Flasks is instant$/i,
+    build: (_, src) => [mkMod('LifeFlaskInstantRecovery', 'BASE', 100, src)] },
+  { pattern: /^Has (\d+) Augment Sockets?$/i,
+    build: (m, src) => [{ ...mkMod('SocketCount', 'BASE', Number(m[1]), src), localItem: true }] },
+  { pattern: /^Unaffected by Bleeding$/i,
+    build: (_, src) => [mkMod('SelfBleedEffect', 'MORE', -100, src)] },
+  { pattern: /^\+(\d+)% to Maximum Elemental Resistances( while you have a Totem)?$/i,
+    build: (m, src) => [{ ...mkMod('ElementalResistMax', 'BASE', Number(m[1]), src),
+      ...(m[2] ? { tags: [{ type: 'Condition' as const, var: 'HaveTotem' }] } : {}) }] },
+  { pattern: /^(\d+)% (increased|reduced) Damage with Shield Skills(?: per (\d+)% Chance to Block Attack Damage)?$/i,
+    build: (m, src) => [{ ...mkMod('Damage', 'INC', signedVal(m[1]!, m[2]!).value, src),
+      tags: [{ type: 'SkillType', skillType: 'ShieldSkill' },
+        ...(m[3] ? [{ type: 'PerStat' as const, stat: 'BlockChance', div: Number(m[3]) }] : [])] }] },
+  { pattern: /^(\d+)% (increased|reduced) (Mana Cost|Cost|Reservation) Efficiency of (Skills used by Totems|Totem Skills|Curses|Channelling Skills)$/i,
+    build: (m, src) => {
+      const name = /^mana/i.test(m[3]!) ? 'ManaCostEfficiency' : /^cost/i.test(m[3]!) ? 'CostEfficiency' : 'ReservationEfficiency';
+      const scope = m[4]!;
+      const keyword = /totem/i.test(scope) ? KeywordFlag.Totem : /^curses/i.test(scope) ? KeywordFlag.Curse : 0;
+      return [{ ...mkMod(name, 'INC', signedVal(m[1]!, m[2]!).value, src, 0, keyword),
+        ...(!keyword ? { tags: [{ type: 'SkillType' as const, skillType: 'Channel' }] } : {}) }];
+    } },
+  { pattern: /^(\d+)% Global chance to Blind Enemies on Hit$/i,
+    build: (m, src) => [mkMod('BlindChance', 'BASE', Number(m[1]), src)] },
+  { pattern: /^Minions revive (\d+)% slower$/i,
+    build: (m, src) => [mkMod('MinionRevivalSpeed', 'INC', -Number(m[1]), src)] },
+  { pattern: /^Attacks fire (\d+) additional Projectiles?$/i,
+    build: (m, src) => [mkMod('ProjectileCount', 'BASE', Number(m[1]), src, ModFlag.Attack)] },
+  { pattern: /^(Lose|Recover) (\d+)% of (?:maximum )?(Mana|Energy Shield) on Kill$/i,
+    build: (m, src) => {
+      const stat = /^mana$/i.test(m[3]!) ? 'Mana' : 'EnergyShield';
+      return [{ ...mkMod(stat + 'OnKill', 'BASE', /^lose$/i.test(m[1]!) ? -1 : 1, src),
+        tags: [{ type: 'PercentStat', stat, percent: Number(m[2]) }] }];
+    } },
   // PoB 2 1.0 uniques (#2876). Keep the conditional rules ahead of generic
   // damage, penetration and granted-skill parsing so their scopes survive.
   { pattern: /^Charms cannot be used$/i,
@@ -785,8 +823,6 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [{ ...mkMod('Armour', 'INC', Number(m[1]), src), tags: [{ type: 'Condition', var: 'Bleeding' }] }] },
   { pattern: /^Skills which require Glory generate (\d+) Glory every (\d+) seconds$/i,
     build: (m, src) => [mkMod('GloryGeneration', 'BASE', Number(m[1]) / Number(m[2]), src)] },
-  { pattern: /^(\d+)% increased Mana Cost Efficiency of Skills used by Totems$/i,
-    build: (m, src) => [mkMod('ManaCostEfficiency', 'INC', Number(m[1]), src, 0, KeywordFlag.Totem)] },
   { pattern: /^Martial Weapons have (\d+)% (reduced|increased) Attribute Requirements$/i,
     build: (m, src) => [mkMod('GlobalWeaponAttributeRequirements', 'INC', /^reduced$/i.test(m[2]!) ? -Number(m[1]) : Number(m[1]), src)] },
   { pattern: /^Triple attribute requirements of martial weapons$/i,
@@ -2339,8 +2375,8 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     ],
   },
   {
-    pattern: /^(\d+)% increased Reservation Efficiency of Skills which create Undead Minions$/i,
-    build: (m, src) => [{ ...mkMod('ReservationEfficiency', 'INC', Number(m[1]), src),
+    pattern: /^(\d+)% (increased|reduced) Reservation Efficiency of Skills which create Undead Minions$/i,
+    build: (m, src) => [{ ...mkMod('ReservationEfficiency', 'INC', signedVal(m[1]!, m[2]!).value, src),
       tags: [{ type: 'SkillType' as const, skillType: 'CreatesUndeadMinion' }] }],
   },
   {

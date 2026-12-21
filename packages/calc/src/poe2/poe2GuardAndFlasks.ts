@@ -26,6 +26,8 @@ export const POE2_RECOVERY_FLASK_BASES: Readonly<Record<string, { recovery: numb
 };
 
 export interface Poe2GuardResult {
+  /** Active life flask recovery per use, before any excess is converted to Guard. */
+  lifeFlaskRecovery: { instant: number; overTime: number };
   guardPool: number;
   maxGuardCap: number;
   capSource: 'life' | 'energyShield';
@@ -55,6 +57,7 @@ function flaskRecovery(item: Item, resource: 'Life' | 'Mana'): number {
 
 /** PoE 2 Guard sources replace one another, and absorb hits before the other pools. */
 export function evaluatePoe2Guard(build: Build, db: ModDB, life: number, energyShield: number): Poe2GuardResult {
+  const lifeFlaskRecovery = { instant: 0, overTime: 0 };
   const sources: Poe2GuardResult['sources'] = [];
   const manual = build.config.guardAmount ?? (typeof build.config.rawInputs?.guardAmount === 'number'
     ? build.config.rawInputs.guardAmount : Number(build.config.rawInputs?.guardAmount) || 0);
@@ -91,17 +94,25 @@ export function evaluatePoe2Guard(build: Build, db: ModDB, life: number, energyS
           }
         }
       }
-      if (maxPercent <= 0) continue;
-      // Recovery rate changes the speed, never the total recovery amount.
+      if (kind !== 'Life' && maxPercent <= 0) continue;
+      // Duration scales only the gradual part. Instant recovery replaces that share.
       const globalRecoveryMult = (1 + db.sum('INC', [`Flask${kind}Recovery`, 'FlaskRecovery']) / 100) *
-        db.more(`Flask${kind}Recovery`) * db.more('FlaskRecovery') *
-        Math.max(0.1, 1 + db.sum('INC', 'FlaskDuration') / 100);
-      const value = flaskRecovery(item, kind) * globalRecoveryMult * maxPercent / 100;
+        db.more(`Flask${kind}Recovery`) * db.more('FlaskRecovery');
+      const base = flaskRecovery(item, kind) * globalRecoveryMult;
+      const instantShare = kind === 'Life' ? Math.max(0, Math.min(1,
+        db.sum('BASE', ['LifeFlaskInstantRecovery', 'FlaskInstantRecovery', 'FlaskInstantRecoveryPct']) / 100)) : 0;
+      const instant = base * instantShare;
+      const overTime = base * (1 - instantShare) * Math.max(0.1, 1 + db.sum('INC', 'FlaskDuration') / 100);
+      if (kind === 'Life') {
+        lifeFlaskRecovery.instant += instant;
+        lifeFlaskRecovery.overTime += overTime;
+      }
+      const value = (instant + overTime) * maxPercent / 100;
       if (value > 0) sources.push({ source: item.name || item.baseName, type: 'MAX', value });
     }
   }
   const capSource = db.flag('GuardMaximumBasedOnEnergyShield') ? 'energyShield' : 'life';
   const maxGuardCap = 2 * (capSource === 'energyShield' ? energyShield : life);
   const rawMaxSource = Math.max(0, ...sources.map(source => source.value));
-  return { guardPool: Math.floor(Math.min(rawMaxSource, maxGuardCap) + 1e-9), maxGuardCap, capSource, rawMaxSource, sources };
+  return { guardPool: Math.floor(Math.min(rawMaxSource, maxGuardCap) + 1e-9), maxGuardCap, capSource, rawMaxSource, sources, lifeFlaskRecovery };
 }
