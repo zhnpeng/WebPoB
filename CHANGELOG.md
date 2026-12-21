@@ -1,3 +1,7 @@
+## v0.9.58 - 2026-12-21
+
+- PoE 2 1.0 Formula Crafting Book (16 recipes), Smart Route Planner & Endgame Tools; PoE 2 1.0 off-hand Sceptre equipping & caster Staff handedness fixes (#48); Maxroll PoE 2 skill weapon sets, unique ID lookup, and leech scaling fixes
+
 ## v0.9.57 - 2026-12-20
 
 - Trilingual EN/zh-CN/zh-TW localization parity across PoE 1 & PoE 2, PoE 2 1.0 Crafting Simulator Phase 0 (Magic Forgemarks, Desecration clearing, 46 base-filtered Verisium Alloys, route & pricing updates), and Issue #47 regression coverage
