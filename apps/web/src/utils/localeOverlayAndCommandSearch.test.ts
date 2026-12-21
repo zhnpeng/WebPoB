@@ -10,8 +10,10 @@ import {
 } from '@webpob/data';
 import { localizeStatLine, toSimplifiedZh, uiText } from '@webpob/i18n';
 import { matchesCommandPaletteQuery } from '../components/CommandPaletteModal';
+import { matchesUniqueSlotFilter } from '../components/ItemsTab';
 import { anointCandidates, matchesAnointSearch, type AnointRecipes } from './anointPlanner';
 import { isPublicGem, resolveEngravingCatalogView } from './gemEngravingModel';
+import { canOfferUniqueOffHand, matchesUniqueLibrarySearch } from './itemSlotRules';
 import { buildPassiveSearchIndex, filterPassiveSearchIndex } from './passiveTreeSearch';
 import { searchGemsCatalog } from './gemSearch';
 
@@ -100,7 +102,17 @@ describe('async locale overlay memo invalidation', () => {
       const searchIndex = treeSearchIndex({ ...common, visibleNodes, buildPassiveSearchIndex, overrideLabel: () => '' });
       return {
         nodes: treeSearch({ ...common, searchIndex, searchQuery: '高效獵殺', filterPassiveSearchIndex }),
-        uniques: uniqueSearch({ ...common, officialUniques, uniqueSearch: '阿基斯的信標', uniqueSlotFilter: 'ALL', canWield2HIn1H: false, POE2_SPLIT_PERSONALITY_VARIANTS: [] }),
+        uniques: uniqueSearch({
+          ...common,
+          officialUniques,
+          uniqueSearch: '阿基斯的信標',
+          uniqueSlotFilter: 'ALL',
+          canWield2HIn1H: false,
+          canOfferUniqueOffHand,
+          matchesUniqueSlotFilter,
+          matchesUniqueLibrarySearch,
+          POE2_SPLIT_PERSONALITY_VARIANTS: [],
+        }),
         gems: gemSearch({ ...common, gemsCatalog: gems, query: '疾速施法 I', state: { classFilter: 'all', subCategory: 'all' }, resolveEngravingCatalogView }).items,
         picker: pickerSearch({ ...common, gemsCatalog: gems, effectiveQuery: '疾速施法 I', category: 'all', effectiveClassFilter: 'all', hasActiveGem: true, sortByDps: false, searchGemsCatalog, isPublicGem }).items,
         anoints: anointSearch({ ...common, candidates, recipes, query: '高效獵殺', matchesAnointSearch }),
