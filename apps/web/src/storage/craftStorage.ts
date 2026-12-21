@@ -183,11 +183,19 @@ function slot(x: unknown): x is EquipmentSlotId {
 }
 
 const BLOODFORGED_FACTIONS = new Set(['karui', 'ezomyte', 'maraketh', 'vampire']);
+const VALID_MOD_POOLS = new Set([
+  'item', 'corrupted', 'desecrated', 'bloodforged', 'jewel',
+  'flask', 'charm', 'essence', 'alloy', 'limb',
+]);
+
+function intRange(x: unknown, min: number, max: number): x is number {
+  return typeof x === 'number' && Number.isSafeInteger(x) && x >= min && x <= max;
+}
 
 function validForgemark(x: unknown): boolean {
   return isObject(x) && nonempty(x.markId)
     && (x.kind === 'forgemark' || x.kind === 'upgrading_forgemark' || x.kind === 'bloodmark')
-    && finite(x.minLevel)
+    && intRange(x.minLevel, 0, 100)
     && (x.bloodforgedFaction === undefined || (typeof x.bloodforgedFaction === 'string' && BLOODFORGED_FACTIONS.has(x.bloodforgedFaction)));
 }
 
@@ -199,27 +207,30 @@ function optStr(x: unknown): boolean {
   return x === undefined || typeof x === 'string';
 }
 
-function validAffixList(list: unknown): boolean {
-  return Array.isArray(list) && list.every(a => isObject(a)
-    && nonempty(a.uid) && nonempty(a.modId) && nonempty(a.pool)
-    && (a.side === 'P' || a.side === 'S') && nonempty(a.group) && finite(a.level)
+function validAffixList(list: unknown, expectedSide?: 'P' | 'S'): boolean {
+  return Array.isArray(list) && list.length <= 12 && list.every(a => isObject(a)
+    && nonempty(a.uid) && nonempty(a.modId)
+    && typeof a.pool === 'string' && VALID_MOD_POOLS.has(a.pool)
+    && (expectedSide ? a.side === expectedSide : (a.side === 'P' || a.side === 'S'))
+    && nonempty(a.group) && intRange(a.level, 0, 100)
     && Array.isArray(a.rolls) && a.rolls.every(finite)
     && strings(a.enLines) && strings(a.zhLines) && strings(a.zhTwLines)
     && (a.addsTags === undefined || strings(a.addsTags))
     && (a.modTags === undefined || strings(a.modTags))
     && (a.forgemark === undefined || validForgemark(a.forgemark))
     && (a.sanctifiedMultiplier === undefined || finite(a.sanctifiedMultiplier))
-    && (a.tierRank === undefined || finite(a.tierRank))
+    && (a.tierRank === undefined || intRange(a.tierRank, 1, 99))
     && optStr(a.affixName)
     && optBool(a.isFractured) && optBool(a.isDesecrated) && optBool(a.isCrafted)
     && optBool(a.isBloodforged) && optBool(a.isMarkOfAbyssalLord));
 }
 
 function validPendingDesecration(x: unknown): boolean {
-  return isObject(x) && nonempty(x.boneId) && (x.side === 'P' || x.side === 'S')
-    && finite(x.minLevel) && finite(x.rerollsRemaining)
-    && (x.desecrationTag === undefined || typeof x.desecrationTag === 'string')
-    && (x.revealedChoices === undefined || validAffixList(x.revealedChoices));
+  const side = x && isObject(x) && (x.side === 'P' || x.side === 'S') ? x.side : null;
+  return isObject(x) && nonempty(x.boneId) && side !== null
+    && intRange(x.minLevel, 0, 100) && intRange(x.rerollsRemaining, 0, 20)
+    && optStr(x.desecrationTag) && optBool(x.upgradedFromMark)
+    && (x.revealedChoices === undefined || validAffixList(x.revealedChoices, side));
 }
 
 function validAnoint(x: unknown): boolean {
@@ -232,15 +243,16 @@ function validItem(x: unknown): x is CraftingItemState {
   return isObject(x) && nonempty(x.id) && typeof x.name === 'string'
     && nonempty(x.baseName) && nonempty(x.itemClass) && optStr(x.subType)
     && (x.slotType === 'Any' || slot(x.slotType))
-    && finite(x.itemLevel)
+    && intRange(x.itemLevel, 1, 100)
     && (x.rarity === 'NORMAL' || x.rarity === 'MAGIC' || x.rarity === 'RARE')
-    && finite(x.quality) && finite(x.catalystQuality)
-    && finite(x.socketLimit) && finite(x.socketCount)
-    && finite(x.prefixLimitBonus) && finite(x.suffixLimitBonus) && finite(x.craftedLimitBonus)
+    && intRange(x.quality, 0, 100) && intRange(x.catalystQuality, 0, 100)
+    && intRange(x.socketLimit, 0, 12) && intRange(x.socketCount, 0, 12)
+    && intRange(x.prefixLimitBonus, -6, 6) && intRange(x.suffixLimitBonus, -6, 6) && intRange(x.craftedLimitBonus, -6, 6)
     && optStr(x.catalystId) && optStr(x.catalystTag)
     && optBool(x.corrupted) && optBool(x.sanctified) && optBool(x.destroyed)
-    && (x.unstableDesecrationCount === undefined || finite(x.unstableDesecrationCount))
-    && validAffixList(x.prefixes) && validAffixList(x.suffixes) && strings(x.implicits) && strings(x.runes)
+    && (x.unstableDesecrationCount === undefined || intRange(x.unstableDesecrationCount, 0, 100))
+    && validAffixList(x.prefixes, 'P') && validAffixList(x.suffixes, 'S')
+    && strings(x.implicits) && strings(x.runes) && x.runes.length <= 12
     && (x.lockedRunes === undefined || strings(x.lockedRunes))
     && (x.corruptedImplicits === undefined || strings(x.corruptedImplicits))
     && (x.anoint === undefined || validAnoint(x.anoint))
@@ -250,9 +262,10 @@ function validItem(x: unknown): x is CraftingItemState {
 }
 
 function validGoal(x: unknown): x is CraftRouteGoal {
-  return isObject(x) && nonempty(x.baseName) && finite(x.itemLevel)
+  return isObject(x) && nonempty(x.baseName) && intRange(x.itemLevel, 1, 100)
     && Array.isArray(x.targets) && x.targets.every(t => isObject(t)
-      && (t.side === 'P' || t.side === 'S') && nonempty(t.group) && finite(t.maxTierRank))
+      && (t.side === 'P' || t.side === 'S') && nonempty(t.group) && finite(t.maxTierRank)
+      && (t.sourcePool === undefined || (typeof t.sourcePool === 'string' && VALID_MOD_POOLS.has(t.sourcePool))))
     && (x.startingItem === undefined || validItem(x.startingItem))
     && (x.flexibleGroups === undefined || (Array.isArray(x.flexibleGroups)
       && x.flexibleGroups.every(g => isObject(g) && strings(g.groups) && finite(g.minCount) && finite(g.maxTierRank))));

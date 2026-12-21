@@ -266,6 +266,25 @@ describe('saved craft plans', () => {
     expect(validateAndNormalizeCraftPlanRecord({
       ...plan, mode: 'workbench', workbenchState: { ...state, prefixes: [validAffix] },
     })).not.toBeNull();
+    // Bounded socketCount, pool enum, matching side, and boolean upgradedFromMark
+    expect(validateAndNormalizeCraftPlanRecord({
+      ...plan, mode: 'workbench', workbenchState: { ...state, socketCount: 4294967296 },
+    })).toBeNull();
+    expect(validateAndNormalizeCraftPlanRecord({
+      ...plan, mode: 'workbench', workbenchState: { ...state, prefixes: [{ ...validAffix, pool: 'invalid' }] },
+    })).toBeNull();
+    expect(validateAndNormalizeCraftPlanRecord({
+      ...plan, mode: 'workbench', workbenchState: { ...state, prefixes: [{ ...validAffix, side: 'S' }] },
+    })).toBeNull();
+    expect(validateAndNormalizeCraftPlanRecord({
+      ...plan, mode: 'workbench', workbenchState: {
+        ...state,
+        pendingDesecration: {
+          boneId: 'GnawedJawbone', side: 'P', minLevel: 70, rerollsRemaining: 1,
+          upgradedFromMark: 'false',
+        },
+      },
+    })).toBeNull();
 
     // Separate names with identical content produce distinct fingerprints
     expect(computeCraftPlanFingerprint({ ...plan, name: 'Plan A' }))

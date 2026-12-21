@@ -570,7 +570,7 @@ export async function listSavedBuilds(opts?: { strict?: boolean }): Promise<Save
       return mergeSavedRecords([], readFallback());
     }
     if (opts?.strict) {
-      return mergeSavedRecords(idbRows, capturedFallback);
+      return mergeSavedRecords(capturedFallback, idbRows);
     }
     const fallbackRows = readFallback();
     if (fallbackRows.length === 0) {

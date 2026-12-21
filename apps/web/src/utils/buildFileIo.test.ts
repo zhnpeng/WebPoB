@@ -403,9 +403,9 @@ describe('portable backups', () => {
     localStorage.clear();
     await saveBuildRecord({ ...base, id: 'fb_build', name: 'FallbackBuild' });
     await saveCraftPlanRecord({ ...plan, id: 'fb_plan', name: 'FallbackPlan' });
-    // Case A: tx aborts AFTER getAll.onsuccess -> exportFullBackupZip MUST reject (never resolve before tx.oncomplete)
-    vi.stubGlobal('indexedDB', {
-      open: () => {
+    // Case A: tx aborts AFTER getAll.onsuccess on builds DB alone (includeCraftPlans: false) AND craft DB alone
+    const makeSingleAbortIdb = (abortDbName: string) => ({
+      open: (name: string) => {
         const req: Record<string, unknown> = {};
         queueMicrotask(() => {
           req.result = {
@@ -417,7 +417,10 @@ describe('portable backups', () => {
                   const getAllReq: Record<string, unknown> = { result: [] };
                   queueMicrotask(() => {
                     (getAllReq.onsuccess as (() => void) | undefined)?.();
-                    queueMicrotask(() => (tx.onabort as (() => void) | undefined)?.());
+                    queueMicrotask(() => {
+                      if (name === abortDbName) (tx.onabort as (() => void) | undefined)?.();
+                      else (tx.oncomplete as (() => void) | undefined)?.();
+                    });
                   });
                   return { getAll: () => getAllReq };
                 },
@@ -431,10 +434,14 @@ describe('portable backups', () => {
         return req;
       },
     });
-    await expect(exportFullBackupZip()).rejects.toThrow(/database unavailable/i);
-    // Case B: single readonly getAll succeeds with fallback present -> does NOT open a second readwrite migration tx, merges both IDB + captured fallback cleanly
+    vi.stubGlobal('indexedDB', makeSingleAbortIdb('webpob_library_v1'));
+    await expect(exportFullBackupZip({ includeCraftPlans: false })).rejects.toThrow(/database unavailable/i);
+    vi.stubGlobal('indexedDB', makeSingleAbortIdb('webpob_craft_v1'));
+    await expect(exportFullBackupZip({ includeCraftPlans: true })).rejects.toThrow(/database unavailable/i);
+    // Case B: single readonly getAll succeeds with fallback present -> no migration tx, fallback wins equal-timestamp tie (matching normal migration)
     let txCount = 0;
     const idbBuild: SavedBuildRecord = { ...base, id: 'idb_build', name: 'IdbBuild' };
+    const tiedIdbBuild: SavedBuildRecord = { ...base, id: 'fb_build', name: 'StaleIdbTied', updatedAt: base.updatedAt };
     const idbPlan: SavedCraftPlanRecord = { ...plan, id: 'idb_plan', name: 'IdbPlan' };
     vi.stubGlobal('indexedDB', {
       open: (name: string) => {
@@ -449,7 +456,7 @@ describe('portable backups', () => {
               const tx: Record<string, unknown> = {
                 objectStore: () => {
                   const getAllReq: Record<string, unknown> = {
-                    result: name === 'webpob_library_v1' ? [idbBuild] : [idbPlan],
+                    result: name === 'webpob_library_v1' ? [idbBuild, tiedIdbBuild] : [idbPlan],
                   };
                   queueMicrotask(() => {
                     (getAllReq.onsuccess as (() => void) | undefined)?.();
@@ -470,6 +477,10 @@ describe('portable backups', () => {
     const strictExport = await exportFullBackupZip();
     expect(txCount).toBe(2); // exactly 1 readonly tx for builds + 1 readonly tx for craft plans (no migration tx)
     expect(strictExport).toMatchObject({ buildCount: 2, craftPlanCount: 2 });
+    const exportedManifest = JSON.parse(new TextDecoder().decode(
+      readZipArchive(strictExport.bytes).find(e => e.path === 'manifest.json')!.data,
+    ));
+    expect(exportedManifest.builds.find((b: { id: string }) => b.id === 'fb_build')?.name).toBe('FallbackBuild');
     vi.stubGlobal('indexedDB', undefined);
   });
 
