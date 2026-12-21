@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.9.60",
+    "date": "2026-12-21",
+    "notes": {
+      "zh-CN": [
+        "配置页新增「处于移动状态」勾选开关与「处于静止状态时间（秒）」输入框（同时支持 PoE 1 与 PoE 2），构筑点选移动或静止触发类天赋与装备词缀（如「枪林弹雨」「飞身残影」「以太流动」「非凡矫健」等）时将自动在相关配置中显示，也可通过配置搜索或「显示全部」随时切换，并随分享码完整导入导出。",
+        "修复 PoE 2 天赋「非凡矫健」的移动时命中值加成及变形时命中值加成在未满足条件时被无条件生效的问题，现仅在对应状态激活时计入命中与伤害计算。"
+      ],
+      "zh-TW": [
+        "設定頁新增「處於移動狀態」勾選開關與「處於靜止狀態時間（秒）」輸入框（同時支援 PoE 1 與 PoE 2），流派配置移動或靜止觸發類天賦與裝備詞綴（如「隨興掃射」「無影行蹤」「以太湧流」「出奇靈巧」等）時將自動於相關設定中顯示，亦可透過設定搜尋或「顯示全部」隨時切換，並隨分享碼完整匯入匯出。",
+        "修正 PoE 2 天賦「出奇靈巧」的移動時命中值加成與變形狀態命中值加成在未滿足條件時被無條件生效的問題，現僅於對應狀態啟用時納入命中與傷害計算。"
+      ],
+      "en": [
+        "Added independent \"Are you always moving?\" checkbox and \"Time spent stationary (s)\" input to Configuration for both PoE 1 and PoE 2. Builds using moving or stationary passives and item modifiers (such as Spray and Pray, Blurred Motion, Ether Flow, and Unexpected Finesse) automatically surface these controls in Relevant Only mode, with full search, Show All, and PoB share-code round-trip support.",
+        "Fixed PoE 2 accuracy modifiers gated on moving (Unexpected Finesse) and Shapeshifted states applying unconditionally; they now activate only when the matching condition is active."
+      ]
+    }
+  },
+  {
     "version": "0.9.59",
     "date": "2026-12-21",
     "notes": {
