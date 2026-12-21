@@ -26,6 +26,7 @@ import {
   type PassiveTreeData,
 } from '@webpob/core';
 import { getBaseItemStats, getGemById } from '@webpob/data';
+import { findBarePoe2Keystone } from './jewelAndTreeSetup.js';
 import { normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { applyPreStatAscendancyMechanics } from './ascendancyMods.js';
 import {
@@ -606,6 +607,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       const out: string[] = [];
       for (const line of lines) {
         const clean = line.replace(/\{[^}]*\}/g, '').trim();
+        if (findBarePoe2Keystone(tree, clean)) continue;
         if (/\bwhile in (?:your )?Off[-\s]Hand\b/i.test(clean) && !isOffHandSlot) continue;
         if (/\bwhile in (?:your )?Main[-\s]Hand\b/i.test(clean) && !isMainHandSlot) continue;
         out.push(line.replace(/\s+while in (?:your )?(?:Main|Off)[-\s]Hand\b/gi, '').trim());

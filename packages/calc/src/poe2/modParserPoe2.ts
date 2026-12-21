@@ -825,8 +825,6 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('GloryGeneration', 'BASE', Number(m[1]) / Number(m[2]), src)] },
   { pattern: /^Martial Weapons have (\d+)% (reduced|increased) Attribute Requirements$/i,
     build: (m, src) => [mkMod('GlobalWeaponAttributeRequirements', 'INC', /^reduced$/i.test(m[2]!) ? -Number(m[1]) : Number(m[1]), src)] },
-  { pattern: /^Triple attribute requirements of martial weapons$/i,
-    build: (_, src) => [mkMod('GlobalWeaponAttributeRequirements', 'MORE', 200, src)] },
   { pattern: /^(-?\d+(?:\.\d+)?)% (increased|reduced|less|more) effects? of Rage$/i,
     build: (m, src) => {
       const { type, value } = signedVal(m[1]!, m[2]!);
@@ -2155,6 +2153,10 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   },
 
   // Giant's Blood
+  {
+    pattern: /^Ignore Strength Requirements of main hand Weapon$/i,
+    build: (_, src) => [mkMod('IgnoreMainHandWeaponStrReq', 'FLAG', true, src)],
+  },
   {
     pattern: /^You can wield Two-Handed Axes, Maces and Swords in one hand$/i,
     build: (_, src) => [mkMod('GiantsBlood', 'FLAG', true, src)],

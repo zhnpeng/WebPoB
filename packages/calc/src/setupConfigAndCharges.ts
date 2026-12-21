@@ -3,6 +3,7 @@ import type { BuildConfig, SkillGroup, WeaponBaseStats } from '@webpob/core';
 import type { AuraAndWatchersEyeResult } from './clusterAndReservation.js';
 import { collectEquippedPoe2Charms, type ActiveCharmEvaluation, type ActiveFlaskEvaluation } from './equipmentAndFlasks.js';
 import {
+  getBaseWeaponSlotName,
   isSlotActiveForWeaponSet,
   isOffHandWeaponSlot,
   isMainHandWeaponSlot,
@@ -1121,10 +1122,11 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   const globalWeaponAttrReqMult = Math.max(0,
     (1 + (db.sum('INC', 'GlobalWeaponAttributeRequirements') +
       db.sum('INC', 'MartialWeaponAttributeRequirements') + db.sum('INC', 'AttributeRequirements')) / 100) *
-      db.more('GlobalWeaponAttributeRequirements') * itemAttrReqMore);
+      db.more('GlobalWeaponAttributeRequirements') * db.more('MartialWeaponAttrReq') * itemAttrReqMore);
   db.setStat('GlobalItemAttributeRequirements', attrReqMult);
   db.setStat('GlobalWeaponAttributeRequirements', globalWeaponAttrReqMult);
   if (build.game === 'poe2') {
+    const ignoreMainHandStr = db.flag('IgnoreMainHandWeaponStrReq');
     for (const { slot, item } of nonFlaskEquippedForUniques) {
       if (!isWeaponSlot(slot)) continue;
       const base = getBaseItemStats(item.baseName, 0, build.game);
@@ -1135,13 +1137,15 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       const martial = base?.itemType ? martialType.test(base.itemType)
         : /^(?:Sword|Axe|Mace|Bow|Claw|Crossbow|Dagger|Quarterstaff|Spear|Talisman|Trap)$/i.test(weaponType);
       const mult = martial ? globalWeaponAttrReqMult : attrReqMult;
+      const canonicalSlot = getBaseWeaponSlotName(slot);
       const rq = slotAttrReqs[slot];
       if (!rq) continue;
       for (const [stat, value] of [['Str', rq.str], ['Dex', rq.dex], ['Int', rq.int]] as const) {
-        const requirement = Math.floor(value * mult);
+        const requirement = stat === 'Str' && ignoreMainHandStr && isMainHandWeaponSlot(slot)
+          ? 0 : Math.floor(value * mult);
         db.setStat(`${stat}RequirementsOn${slot}`, requirement);
         // Active swap weapons also supply the actor's canonical weapon slots.
-        if (slot.endsWith(' Swap')) db.setStat(`${stat}RequirementsOn${slot.replace(' Swap', '')}`, requirement);
+        if (slot !== canonicalSlot) db.setStat(`${stat}RequirementsOn${canonicalSlot}`, requirement);
       }
     }
   }

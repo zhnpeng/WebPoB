@@ -66,6 +66,111 @@ import { resolveActiveTreeNodes } from './setupTreeCollection.js';
 import { prunePoe2OrphanAllocations } from './poe2/jewelAndTreePoe2.js';
 import { computePoe1HitEnemyResistance } from './offenceCritAndMitigation.js';
 
+describe("PoE 2 Treefingers Giant's Blood 2H + Shield (#55)", () => {
+  const dataDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../apps/web/public/data');
+  const tree = hydrateCompactTree(JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-tree-1_0.json'), 'utf8')));
+  beforeAll(() => {
+    registerTreeData(tree);
+    registerGemsData('poe2', JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-gems.json'), 'utf8')));
+    registerBaseItems(JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-bases.json'), 'utf8')));
+  });
+
+  function warrior(set: 1 | 2 | 3 = 1) {
+    const build = createEmptyBuild('poe2');
+    build.classId = 'Warrior';
+    build.level = 90;
+    build.activeWeaponSet = set;
+    build.tree.treeVersion = tree.version;
+    // Explicit Gembloom Skull reward keeps the legacy campaign Life bonus out of the fixture.
+    build.tree.allocatedNodeIds = [47175, 46213];
+    build.config.customMods = "Your Hits can't be Evaded\n+9 to Strength";
+    const { main, off } = getWeaponSlotsForSet(set);
+    const mace = parseItemText('Rarity: UNIQUE\nMarohi Erqi\nTotemic Greatclub\nRequires: 100 Str, 10 Dex\nImplicits: 0\n650% increased Physical Damage\n35% reduced Attack Speed', 'mace', 'poe2')!;
+    const shield = parseItemText("Rarity: UNIQUE\nChernobog's Pillar\nBlacksteel Tower Shield\nRequires: 86 Str\nImplicits: 0\n125% increased Armour\nGain 1% of damage as Fire damage per 1% Chance to Block\n+35% to Fire Resistance\n+26% to Chaos Resistance", 'shield', 'poe2')!;
+    const gloves = parseItemText("Rarity: UNIQUE\nTreefingers\nRiveted Mitts\nRequires: 20 Str\nImplicits: 0\nIgnore Strength Requirements of main hand Weapon\nGiant's Blood", 'gloves', 'poe2')!;
+    build.items = { [mace.id]: mace, [shield.id]: shield, [gloves.id]: gloves };
+    build.equipped = { [main]: mace.id, [off]: shield.id, Gloves: gloves.id };
+    build.mainSkillGroupId = 'strike';
+    build.skills = [{ id: 'strike', label: 'Mace Strike', enabled: true, gems: [{
+      instanceId: 'mace', gemId: 'poe2_playerdefault1hmace', skillIdAttr: 'Melee2HMacePlayer',
+      level: 20, quality: 0, enabled: true,
+    }] }];
+    return { build, gloves, main, off };
+  }
+
+  it('applies the whole keystone once and removes shield bonuses and Fire gain when unequipped', () => {
+    const { build } = warrior();
+    const { db, allAllocatedNodeDefs } = runCalcSetup(build);
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(true);
+    expect(canWieldTwoHandedMartialInOneHand(build, allAllocatedNodeDefs)).toBe(true);
+    expect(db.entriesByPrefix('GiantsBlood').flatMap(([, mods]) => mods)).toHaveLength(1);
+    expect(db.flag('StrLifeHalved')).toBe(true);
+    expect(db.more('MartialWeaponAttrReq')).toBe(3);
+    const equipped = calculateBuild(build);
+    expect(equipped.defence).toMatchObject({ str: 24, life: 1120, armour: 470, blockChance: 26, fireResist: -25, chaosResist: 26 });
+    expect(equipped.offence.damageByType.Fire.average).toBeGreaterThan(0);
+
+    delete build.equipped.Gloves;
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(false);
+    const bare = calculateBuild(build);
+    expect(bare.defence).toMatchObject({ str: 24, life: 1144, armour: 0, blockChance: 0, fireResist: -60, chaosResist: 0 });
+    expect(bare.offence.damageByType.Fire.average).toBe(0);
+  });
+
+  it.each([1, 2, 3] as const)('waives only main-hand Strength on weapon set %i', set => {
+    const { build, gloves, main, off } = warrior(set);
+    const stats = runCalcSetup(build).db.getEvalContext().stats;
+    expect(stats[`StrRequirementsOn${main}`]).toBe(0);
+    expect(stats['StrRequirementsOnWeapon 1']).toBe(0);
+    expect(stats[`DexRequirementsOn${main}`]).toBe(30);
+    expect(stats[`StrRequirementsOn${off}`]).toBe(86);
+    expect(stats.StrRequirementsOnGloves).toBe(20);
+    gloves.explicits = ['巨人之血'];
+    expect(runCalcSetup(build).db.getEvalContext().stats[`StrRequirementsOn${main}`]).toBe(300);
+    expect(calculateBuild(build).defence.blockChance).toBe(26);
+  });
+
+  it.each(["Giant's Blood", '巨人之血'])('grants %s from Flesh Crucible only on an active socket', name => {
+    const { build, gloves } = warrior();
+    delete build.equipped.Gloves;
+    const jewel = parseItemText('Rarity: UNIQUE\nFlesh Crucible\nRuby\nImplicits: 0\n' + name, 'jewel', 'poe2')!;
+    build.items[jewel.id] = jewel;
+    build.tree.socketedJewels = { 26725: jewel.id };
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(false);
+    const path = findShortestPathToNode(tree, new Set([47175]), 26725);
+    build.tree.weaponSet2NodeIds = path;
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(false);
+    expect(calculateBuild(build).defence.blockChance).toBe(0);
+    build.tree.weaponSet2NodeIds = [];
+    build.tree.weaponSet1NodeIds = path;
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(true);
+    expect(calculateBuild(build).defence.blockChance).toBe(26);
+    expect(runCalcSetup(build).db.more('MartialWeaponAttrReq')).toBe(3);
+    build.equipped.Gloves = gloves.id;
+    expect(runCalcSetup(build).db.more('MartialWeaponAttrReq')).toBe(3);
+  });
+
+  it('honours selected and alternate variants on implicit keystone lines', () => {
+    const { build, gloves } = warrior();
+    gloves.explicits = [];
+    gloves.implicits = ["{variant:2}Giant's Blood"];
+    gloves.selectedVariant = 1;
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(false);
+    expect(calculateBuild(build).defence.blockChance).toBe(0);
+    expect(runCalcSetup(build).db.flag('GiantsBlood')).toBe(false);
+    gloves.variantAlts = [2];
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(true);
+    expect(calculateBuild(build).defence.life).toBe(1120);
+  });
+
+  it.each(['Allocates Giant’s Blood', '配置巨人之血', '分配 巨人之血'])('recognises custom modifier %s', line => {
+    const { build } = warrior();
+    delete build.equipped.Gloves;
+    build.config.customMods += '\n' + line;
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(true);
+  });
+});
+
 describe('PoE 2 grant and ailment regressions', () => {
   it('grants only the selected concoction while the Pathfinder branch is connected', () => {
     const tree = hydrateCompactTree(JSON.parse(fs.readFileSync(

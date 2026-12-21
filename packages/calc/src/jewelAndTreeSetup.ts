@@ -5,6 +5,7 @@ import {
   isProsperoCoinSlot,
   POE2_EXTRA_RING_SLOT,
   hasPoe2ExtraRingSlotUnlock,
+  getCleanItemModLines,
   getInactiveWeaponSetNodeIds,
   isSlotActiveForWeaponSet,
   ModFlag,
@@ -153,6 +154,7 @@ function getActiveEquippedItemsForAnoints(build: Build): Item[] {
 
   for (const [slot, itemId] of Object.entries(build.equipped)) {
     if (!itemId) continue;
+    if (build.game === 'poe2' && /^(Flask|Charm) /.test(slot)) continue;
     if (build.game === 'poe2' && isProsperoCoinSlot(slot) && !hasPoe2ProsperosCoins(build)) continue;
     if (build.game === 'poe2' && slot === POE2_EXTRA_RING_SLOT && !hasPoe2ExtraRingSlotUnlock(build)) continue;
     if (build.game === 'poe2' && !isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game)) continue;
@@ -300,6 +302,26 @@ function normalizeRadiusLabel(raw: string): JewelRadiusLabel {
 // ---------------------------------------------------------------------------
 // 1. Anoints (`Allocates <Notable>`) & Forbidden Flame / Flesh Pairs
 // ---------------------------------------------------------------------------
+
+// Both grant collection and item parsing must agree on which lines the tree owns.
+const keystonesByTree = new WeakMap<PassiveTreeData, Map<string, PassiveNode>>();
+
+export function findBarePoe2Keystone(tree: PassiveTreeData, cleanLine: string): PassiveNode | undefined {
+  if (tree.game !== 'poe2') return undefined;
+  let byName = keystonesByTree.get(tree);
+  if (!byName) {
+    byName = new Map();
+    for (const node of Object.values(tree.nodes)) {
+      if (node.kind !== 'keystone' || node.ascendancyId) continue;
+      for (const name of [node.name.en, node.name.zh, node.name.zhTw]) {
+        const key = name?.trim().toLowerCase();
+        if (key && !byName.has(key)) byName.set(key, node);
+      }
+    }
+    keystonesByTree.set(tree, byName);
+  }
+  return byName.get(cleanLine.trim().toLowerCase());
+}
 
 /**
  * Collects all passive notable nodes granted by:
@@ -667,8 +689,7 @@ const POE1_OFF_TREE_NOTABLES: Readonly<
   const grantedNodeIds = new Set<number>();
   const result: PassiveNode[] = [];
 
-  const grantNotable = (name: string, preferAscendancy: boolean) => {
-    const node = lookupNode(name, preferAscendancy);
+  const grantNode = (node: PassiveNode | undefined) => {
     if (!node) return;
     if (activeTreeNodes.has(node.id)) return;
     if (grantedNodeIds.has(node.id)) return;
@@ -680,8 +701,8 @@ const POE1_OFF_TREE_NOTABLES: Readonly<
   const flameNotables = new Set<string>();
   const fleshNotables = new Set<string>();
 
-  const scanItemLines = (item: Item, isSocketedJewel: boolean) => {
-    const allLines = [...item.implicits, ...item.explicits];
+  const scanItemLines = (item: Item) => {
+    const allLines = tree.game === 'poe2' ? getCleanItemModLines(item) : [...item.implicits, ...item.explicits];
     const baseClass = getClassesForGame(build.game).find(c => c.id.toLowerCase() === build.classId?.toLowerCase());
     const classNames = [build.classId, baseClass?.name.en, baseClass?.name.zh, baseClass?.name.zhTw]
       .filter(Boolean).map(name => name!.toLowerCase());
@@ -692,6 +713,11 @@ const POE1_OFF_TREE_NOTABLES: Readonly<
         return !required || classNames.includes(required[1]!.trim().toLowerCase());
       });
     for (const rawLine of allLines) {
+      const keystone = findBarePoe2Keystone(tree, rawLine);
+      if (keystone) {
+        grantNode(keystone);
+        continue;
+      }
       const line = stripPobTags(rawLine);
       if (!line) continue;
 
@@ -734,23 +760,12 @@ const POE1_OFF_TREE_NOTABLES: Readonly<
         continue;
       }
 
-      if (
-        tree.game === 'poe2' &&
-        (isSocketedJewel || parseModLines([line], 'KeystoneProbe', { game: 'poe2' }).length === 0)
-      ) {
-        const keystone = Object.values(tree.nodes).find(node => node.kind === 'keystone' && !node.ascendancyId && [node.name.en, node.name.zh, node.name.zhTw].some(name => name?.trim().toLowerCase() === line.toLowerCase()));
-        if (keystone && !activeTreeNodes.has(keystone.id) && !grantedNodeIds.has(keystone.id)) {
-          grantedNodeIds.add(keystone.id);
-          result.push(keystone);
-        }
-      }
-
       // Standard anoint / Megalomaniac line: "Allocates <NotableName>"
       const mAlloc = line.match(build.game === 'poe1' ? /^(?:Allocates|Adds)\s+(.+)$/i : /^Allocates\s+(.+)$/i);
       if (mAlloc && !(build.game === 'poe1' && Object.keys(tree.nodes).length > 50 && isClusterJewelItem(item))) {
         const notableName = mAlloc[1]!.trim();
         if (notableName) {
-          grantNotable(notableName, false);
+          grantNode(lookupNode(notableName, false));
         }
       }
     }
@@ -758,19 +773,19 @@ const POE1_OFF_TREE_NOTABLES: Readonly<
 
   // Scan all active equipped items
   for (const item of getActiveEquippedItemsForAnoints(build)) {
-    scanItemLines(item, false);
+    scanItemLines(item);
   }
 
   // Scan all active socketed jewels (including Voices / virtual sockets)
   const activeJewels = resolveActiveSocketedJewels(build, tree, activeTreeNodes);
   for (const { jewel } of activeJewels) {
-    scanItemLines(jewel, true);
+    scanItemLines(jewel);
   }
 
   // Grant any matched Forbidden Flame + Forbidden Flesh ascendancy notables once
   for (const notableKey of flameNotables) {
     if (fleshNotables.has(notableKey)) {
-      grantNotable(notableKey, true);
+      grantNode(lookupNode(notableKey, true));
     }
   }
 

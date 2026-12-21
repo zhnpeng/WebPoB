@@ -6,6 +6,8 @@ import { hasPoe2ProsperosCoins } from './poe2/prosperosCoins.js';
  */
 import {
   hasPoe2ExtraRingSlotUnlock,
+  getCleanItemModLines,
+  stripItemModTags,
   isProsperoCoinSlot,
   isPoe2SquireSlot,
   POE2_EXTRA_RING_SLOT,
@@ -28,6 +30,7 @@ import { getBaseItemStats, getRuleset, getTreeForGame } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { ModDB } from './modDb.js';
 import { parseModLine } from './modParser.js';
+import { resolveActiveSocketedJewels } from './jewelAndTreeSetup.js';
 
 export function getActiveEquippedItems(build: Build): Array<{ slot: EquipmentSlotId; item: Item }> {
   const result: Array<{ slot: EquipmentSlotId; item: Item }> = [];
@@ -96,6 +99,13 @@ export function getActiveEquippedItems(build: Build): Array<{ slot: EquipmentSlo
 
 const TWO_HANDED_IN_ONE_HAND_MOD_RE =
   /You can wield Two-Handed Axes, Maces and Swords in one hand|可以[单單]手[装裝][备備][双雙]手斧、[双雙]手[锤錘]和[双雙]手[剑劍]/i;
+const GIANTS_BLOOD_MOD_RE = /^(?:Allocates\s+|配置\s*|分配\s*)?(?:Giant['’]?s\s+Blood|巨人之血)$/i;
+
+function grantsTwoHandedInOneHand(line: string): boolean {
+  const clean = stripItemModTags(line);
+  return GIANTS_BLOOD_MOD_RE.test(clean) || TWO_HANDED_IN_ONE_HAND_MOD_RE.test(clean);
+}
+
 const CANT_USE_BODY_ARMOUR_MOD_RE =
   /Can't use (?:Body|Chest) armour|[无無]法(?:使用|[装裝][备備])(?:胸甲|身体[护護]甲)/i;
 const CANT_USE_HELMET_MOD_RE =
@@ -120,39 +130,26 @@ export function canWieldTwoHandedMartialInOneHand(
   allocatedNodes?: PassiveNode[],
 ): boolean {
   if (build.game !== 'poe2') return false;
-  const nodes = allocatedNodes ?? (() => {
-    const tree = getTreeForGame(build.game, build.tree.treeVersion);
-    const out: PassiveNode[] = [];
-    const seen = new Set<number>();
-    const activeSetNodes =
-      getWeaponSetNodeIds(build.tree, build.activeWeaponSet);
-    for (const id of [...build.tree.allocatedNodeIds, ...activeSetNodes]) {
-      if (seen.has(id)) continue;
-      seen.add(id);
-      const node = tree.nodes[id];
-      if (node) out.push(node);
-    }
-    return out;
-  })();
-
-  if (
-    nodes.some(
-      (n) =>
-        n.name.en.trim().toLowerCase() === "giant's blood" ||
-        n.stats.some((s) => TWO_HANDED_IN_ONE_HAND_MOD_RE.test(s)),
-    )
-  ) {
-    return true;
-  }
+  const tree = getTreeForGame(build.game, build.tree.treeVersion);
+  const activeIds = new Set(allocatedNodes ? allocatedNodes.map(node => node.id) :
+    [...build.tree.allocatedNodeIds, ...getWeaponSetNodeIds(build.tree, build.activeWeaponSet)]);
+  const nodes = allocatedNodes ?? Array.from(activeIds, id => tree.nodes[id]);
+  if (nodes.some(node => node && (
+    [node.name.en, node.name.zh, node.name.zhTw].some(name => name && GIANTS_BLOOD_MOD_RE.test(name.trim())) ||
+    node.stats.some(grantsTwoHandedInOneHand)
+  ))) return true;
 
   for (const { slot, item } of getActiveEquippedItems(build)) {
     if (slot.startsWith('Flask ') || slot.startsWith('Charm ')) continue;
-    if (isBringerOfRainItem(item)) return true;
-    if ([...item.implicits, ...item.explicits].some((line) => TWO_HANDED_IN_ONE_HAND_MOD_RE.test(line))) {
-      return true;
-    }
+    if (isBringerOfRainItem(item) || getCleanItemModLines(item).some(grantsTwoHandedInOneHand)) return true;
   }
-  return false;
+  // Only run the full socket/unique-limit checks when a candidate jewel is present.
+  for (const [socket, itemId] of Object.entries(build.tree.socketedJewels ?? {})) {
+    const nodeId = Number(socket);
+    if (!activeIds.has(nodeId) || !getCleanItemModLines(build.items[itemId]).some(grantsTwoHandedInOneHand)) continue;
+    if (resolveActiveSocketedJewels(build, tree, activeIds).some(entry => entry.nodeId === nodeId)) return true;
+  }
+  return Boolean(build.config?.customMods?.split(/\r?\n/).some(grantsTwoHandedInOneHand));
 }
 
 export interface WeaponHandedness {

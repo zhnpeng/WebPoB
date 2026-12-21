@@ -8833,6 +8833,59 @@ Grants Skill: Parry
 </PathOfBuilding2>`,
   },
   {
+    id: 'poe2_v1_treefingers_giants_blood_2h_shield',
+    title: "PoE 2 1.0 — Treefingers grants Giant's Blood for Marohi Erqi and Chernobog's Pillar",
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Warrior" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="6" classInternalId="6" ascendClassId="0" nodes="47175,46213"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Mace Strike">
+        <Gem skillId="Melee2HMacePlayer" nameSpec="Mace Strike" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+Marohi Erqi
+Totemic Greatclub
+Implicits: 0
+650% increased Physical Damage
+35% reduced Attack Speed
+    </Item>
+    <Item id="2">
+Rarity: UNIQUE
+Chernobog's Pillar
+Blacksteel Tower Shield
+Implicits: 0
+125% increased Armour
+Gain 1% of damage as Fire damage per 1% Chance to Block
++35% to Fire Resistance
++26% to Chaos Resistance
+    </Item>
+    <Item id="3">
+Rarity: UNIQUE
+Treefingers
+Riveted Mitts
+Implicits: 0
+Ignore Strength Requirements of main hand Weapon
+Giant's Blood
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Weapon 2" itemId="2"/>
+      <Slot name="Gloves" itemId="3"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="Your Hits can't be Evaded
++9 to Strength"/></ConfigSet></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
     id: 'poe2_v1_dual_wield_mace_strike_alternating',
     title: 'PoE 2 1.0 — Dual-Wield Mace Strike Alternating Hands (+30% attack speed, single hit per attack)',
     game: 'poe2',
