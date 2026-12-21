@@ -302,6 +302,8 @@ export interface PoolQueryOptions {
   homogenisingTags?: ReadonlySet<string>;
   /** Require specific desecration boss tag (`amanamu_mod` | `ulaman_mod` | `kurgal_mod`). */
   requiredDesecrationTag?: string;
+  /** List only Abyss-exclusive modifiers, e.g. when classifying solver goals. */
+  desecratedExclusiveOnly?: boolean;
   bloodforgedFaction?: 'karui' | 'ezomyte' | 'maraketh' | 'vampire';
   /** Ignore current prefix/suffix slot fullness (useful for browsing full Modifier Encyclopedia). */
   ignoreSlotCapacity?: boolean;
@@ -462,7 +464,9 @@ export function computePoolProbabilities(
 ): PoolProbabilityReport {
   const baseEntry = ctx.bases[state.baseName];
   const baseTagList = baseEntry?.tags ?? baseEntry?.craftTags ?? [];
-  const pool = opts.pool ?? resolvePrimaryModPool(state.itemClass, baseTagList);
+  const primaryPool = resolvePrimaryModPool(state.itemClass, baseTagList);
+  const pool = opts.pool ?? primaryPool;
+  const includeBasePool = pool === 'desecrated' && !opts.desecratedExclusiveOnly && !opts.requiredDesecrationTag;
   const minLv = opts.minLevel ?? 0;
   const maxLv = Math.min(opts.maxLevel ?? state.itemLevel, state.itemLevel);
   const capacities = getAffixCapacities(state);
@@ -503,13 +507,16 @@ export function computePoolProbabilities(
     activeTags.add(`bloodforged_${opts.bloodforgedFaction}`);
   }
 
-  const baseOnlyTags = new Set<string>(baseTagList);
-  baseOnlyTags.add('default');
+  // Shared families compete in one draw, but each source has its own absolute tier ranks.
+  const primaryBaseOnlyTags = new Set<string>(baseTagList).add('default');
+  const primaryTierRankMap = includeBasePool ? buildBaseTierRankMap(primaryPool, primaryBaseOnlyTags, ctx) : undefined;
+  let baseOnlyTags = primaryBaseOnlyTags;
   if (pool === 'desecrated' || pool === 'bloodforged') {
-    for (const t of activeTags) baseOnlyTags.add(t);
+    baseOnlyTags = new Set([...primaryBaseOnlyTags, ...activeTags]);
   }
   const tierRankMap = buildBaseTierRankMap(pool, baseOnlyTags, ctx);
-  const recombBaseCategory = pool === 'item' ? resolveRecombBaseCategory(state, ctx) : null;
+  const recombBaseCategory = pool === 'item' || (includeBasePool && primaryPool === 'item')
+    ? resolveRecombBaseCategory(state, ctx) : null;
   const existingGroups = opts.ignoreSlotCapacity
     ? new Set<string>()
     : getExistingModGroups(state, opts.excludeUid);
@@ -517,22 +524,14 @@ export function computePoolProbabilities(
   const catTags = opts.catalystMatchTags && opts.catalystMatchTags.length > 0 ? new Set(opts.catalystMatchTags) : null;
   const catMult = opts.catalystMultiplier && opts.catalystMultiplier > 1 ? opts.catalystMultiplier : 1;
 
-  interface RawCandidate {
-    mod: CompactItemModEntry;
-    side: 'P' | 'S';
-    tierRank: number;
-    baseWeight: number;
-    effectiveWeight: number;
-    confidence: ModWeightConfidence;
-  }
-
   const candidates: RawCandidate[] = [];
 
   // BetterCurrencyMinimumLevel keeps the best eligible tier of families that
   // would otherwise disappear entirely. Establish eligibility before applying it.
   const factions = ['karui', 'ezomyte', 'maraketh', 'vampire'];
   const eligible = ctx.mods.filter((mod) => {
-    if (!modBelongsToPool(mod, pool) || (mod.t !== 'P' && mod.t !== 'S') || mod.lv > maxLv
+    if (!modBelongsToPool(mod, pool) && !(includeBasePool && modBelongsToPool(mod, primaryPool))) return false;
+    if ((mod.t !== 'P' && mod.t !== 'S') || mod.lv > maxLv
       || !evaluateModSpawnTag(mod, activeTags).canSpawn) return false;
     if (pool === 'bloodforged' && opts.bloodforgedFaction) {
       const factionTags = [...(mod.tags ?? []), ...Object.keys(mod.w), ...(mod.wk ?? []).map(([tag]) => tag)];
@@ -553,7 +552,8 @@ export function computePoolProbabilities(
     if (minLv > 0 && mod.lv < minLv && mod.lv !== highestByFamily.get(mod.g)) continue;
     if (mod.g && existingGroups.has(mod.g)) continue;
 
-    const tierRank = tierRankMap.get(mod.id) ?? 1;
+    const ranks = primaryTierRankMap && mod.p !== 'desecrated' ? primaryTierRankMap : tierRankMap;
+    const tierRank = ranks.get(mod.id) ?? 1;
     const { weight: baseWeight, confidence } = pool === 'bloodforged'
       ? { weight: 1000, confidence: 'bloodforged_uniform' as const }
       : resolveCalibratedWeight(mod, tierRank, ctx, recombBaseCategory);
@@ -573,6 +573,13 @@ export function computePoolProbabilities(
     });
   }
 
+  return buildPoolReport(pool, candidates);
+}
+
+type RawCandidate = Omit<CandidateTierProbability, 'probability' | 'subProbability'>;
+
+/** Rebuild groups and all conditional probabilities from the surviving tiers. */
+export function buildPoolReport(pool: ItemModPoolId, candidates: RawCandidate[]): PoolProbabilityReport {
   const totalWeight = candidates.reduce((acc, c) => acc + c.effectiveWeight, 0);
   const prefixWeight = candidates.filter((c) => c.side === 'P').reduce((acc, c) => acc + c.effectiveWeight, 0);
   const suffixWeight = candidates.filter((c) => c.side === 'S').reduce((acc, c) => acc + c.effectiveWeight, 0);

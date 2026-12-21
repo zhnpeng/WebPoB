@@ -56,6 +56,143 @@ beforeAll(() => {
   ctx = built;
 });
 
+describe('PoE 2 Well of Souls combined reveals (#54)', () => {
+  const rare = (name: string) => createBlankCraftingItem(name, ctx, { rarity: 'RARE', itemLevel: 82 });
+  const tiers = (report: ReturnType<typeof computePoolProbabilities>) =>
+    [...report.prefixGroups, ...report.suffixGroups].flatMap((g) => g.tiers);
+
+  it.each([
+    ['Crude Bow', 'PreservedJawbone', 'item'],
+    ['Rusted Cuirass', 'PreservedRib', 'item'],
+    ['Gold Ring', 'PreservedCollarbone', 'item'],
+    ['Rawhide Belt', 'PreservedCollarbone', 'item'],
+    ['Sapphire', 'PreservedCranium', 'jewel'],
+  ])('combines both sources on %s with %s while preserving absolute ranks and weights', (name, id, pool) => {
+    const item = rare(name);
+    const normal = computePoolProbabilities(item, ctx);
+    const abyss = computePoolProbabilities(item, ctx, { pool: 'desecrated', desecratedExclusiveOnly: true });
+    const combined = computePoolProbabilities(item, ctx, { pool: 'desecrated' });
+    expect(normal.pool).toBe(pool);
+    expect(normal.totalWeight).toBeGreaterThan(0);
+    expect(abyss.totalWeight).toBeGreaterThan(0);
+    expect(combined.totalWeight).toBe(normal.totalWeight + abyss.totalWeight);
+    const byId = new Map(tiers(combined).map((t) => [t.mod.id, t]));
+    for (const t of [...tiers(normal), ...tiers(abyss)]) {
+      const actual = byId.get(t.mod.id)!;
+      expect([actual.tierRank, actual.baseWeight, actual.confidence]).toEqual([t.tierRank, t.baseWeight, t.confidence]);
+      expect(actual.mod.lv).toBeLessThanOrEqual(item.itemLevel);
+      expect(actual.probability).toBeCloseTo(t.baseWeight / combined.totalWeight, 10);
+    }
+    expect(tiers(abyss).every((t) => t.mod.p === 'desecrated' && t.baseWeight === 1000 &&
+      t.confidence === 'desecrated_uniform')).toBe(true);
+
+    // Aim at the midpoint of one tier from each source on its eligible side.
+    for (const source of [pool, 'desecrated']) {
+      const target = tiers(combined).find((t) => t.mod.p === source)!;
+      const prepared = applyCraftAction(item, { kind: 'bone', id }, [], ctx, () => target.side === 'P' ? 0 : 0.999);
+      expect(prepared.nextState.pendingDesecration?.side).toBe(target.side);
+      const side = tiers(combined).filter((t) => t.side === target.side);
+      const prior = side.slice(0, side.indexOf(target)).reduce((sum, t) => sum + t.effectiveWeight, 0);
+      const weight = target.side === 'P' ? combined.prefixWeight : combined.suffixWeight;
+      const reveal = applyCraftAction(prepared.nextState, { kind: 'reveal' }, [], ctx,
+        () => (prior + target.effectiveWeight / 2) / weight);
+      const choices = reveal.nextState.pendingDesecration!.revealedChoices!;
+      expect(new Set(choices.map((aff) => aff.group)).size).toBe(3);
+      expect(choices[0]).toMatchObject({ modId: target.mod.id, isDesecrated: true, pool: source });
+    }
+  });
+
+  it.each([['Crude Bow', 'AncientJawbone'], ['Rawhide Belt', 'AncientCollarbone']])(
+    'applies the Ancient cutoff and best eligible tier fallback to %s', (name, id) => {
+      const item = { ...rare(name), itemLevel: 45 };
+      const prepared = applyCraftAction(item, { kind: 'bone', id }, [], ctx, () => 0);
+      const minLevel = prepared.nextState.pendingDesecration!.minLevel;
+      expect(minLevel).toBe(40);
+      const full = tiers(computePoolProbabilities(item, ctx, { pool: 'desecrated' }));
+      const ancient = tiers(computePoolProbabilities(item, ctx, { pool: 'desecrated', minLevel }));
+      const expected = full.filter(({ mod }) => mod.lv >= 40 ||
+        !full.some((t) => t.mod.g === mod.g && t.mod.lv > mod.lv));
+      expect(new Set(ancient.map((t) => t.mod.id))).toEqual(new Set(expected.map((t) => t.mod.id)));
+      expect(ancient.some((t) => t.mod.p === 'item' && t.mod.lv < 40)).toBe(true);
+      expect(ancient.every((t) => t.mod.lv <= 45)).toBe(true);
+      expect(ancient.length).toBeLessThan(full.length);
+    });
+
+  it.each([
+    ['OmenoftheLiege', 'amanamu_mod'],
+    ['OmenoftheSovereign', 'ulaman_mod'],
+    ['OmenoftheBlackblooded', 'kurgal_mod'],
+  ])('limits %s to the matching Lich', (omen, tag) => {
+    const item = rare('Gold Ring');
+    const bone = applyCraftAction(item, { kind: 'bone', id: 'PreservedCollarbone' }, [omen], ctx, () => 0);
+    expect(bone.nextState.pendingDesecration?.desecrationTag).toBe(tag);
+    const pool = tiers(computePoolProbabilities(item, ctx, { pool: 'desecrated', requiredDesecrationTag: tag }));
+    expect(pool.length).toBeGreaterThan(0);
+    expect(pool.every(({ mod }) => mod.p === 'desecrated' && mod.tags?.includes(tag))).toBe(true);
+    const reveal = applyCraftAction(bone.nextState, { kind: 'reveal' }, [], ctx, () => 0);
+    expect(reveal.nextState.pendingDesecration!.revealedChoices!.every((a) => a.pool === 'desecrated' &&
+      pool.some((t) => t.mod.id === a.modId))).toBe(true);
+  });
+
+  it.each([['OmenofSinistralNecromancy', 'P'], ['OmenofDextralNecromancy', 'S']] as const)(
+    'keeps both sources on the side selected by %s and excludes occupied families', (omen, side) => {
+      const item = rare('Rawhide Belt');
+      const pool = computePoolProbabilities(item, ctx, { pool: 'desecrated', allowedSides: [side] });
+      expect(new Set(tiers(pool).map((t) => t.mod.p))).toEqual(new Set(['item', 'desecrated']));
+      expect(tiers(pool).every((t) => t.side === side)).toBe(true);
+      const family = side === 'P' ? 'IncreasedLife' : 'ManaRegeneration';
+      const occupied = tiers(pool).find((t) => t.mod.g === family && t.mod.p === 'item')!;
+      (side === 'P' ? item.prefixes : item.suffixes).push(instantiateRolledMod(occupied.mod, side, () => 0));
+      expect(tiers(computePoolProbabilities(item, ctx, { pool: 'desecrated' })).some((t) => t.mod.g === family)).toBe(false);
+      const bone = applyCraftAction(item, { kind: 'bone', id: 'PreservedCollarbone' }, [omen], ctx, () => 0.5);
+      const reveal = applyCraftAction(bone.nextState, { kind: 'reveal' }, [], ctx, () => 0);
+      const choices = reveal.nextState.pendingDesecration!.revealedChoices!;
+      expect(choices.every((a) => a.side === side && a.group !== family)).toBe(true);
+      expect(new Set(choices.map((a) => a.group)).size).toBe(3);
+    });
+
+  it('retains Desecrated slot rules and export tags for a base roll after Abyssal Echoes', () => {
+    const item = rare('Gold Ring');
+    const bone = { kind: 'bone', id: 'PreservedCollarbone' } as const;
+    const prepared = applyCraftAction(item, bone, [], ctx, () => 0);
+    const reveal = applyCraftAction(prepared.nextState, { kind: 'reveal' }, ['OmenofAbyssalEchoes'], ctx, () => 0.8);
+    const reroll = applyCraftAction(reveal.nextState, { kind: 'reroll_reveal' }, [], ctx, () => 0);
+    const choices = reroll.nextState.pendingDesecration!.revealedChoices!;
+    expect(choices.every((a) => a.isDesecrated)).toBe(true);
+    expect(new Set(choices.map((a) => a.group)).size).toBe(3);
+    const choiceIndex = choices.findIndex((a) => a.pool === 'item');
+    expect(choiceIndex).toBeGreaterThanOrEqual(0);
+    const pick = applyCraftAction(reroll.nextState, { kind: 'pick_reveal', choiceIndex }, [], ctx, () => 0);
+    expect(pick.addedAffixes).toMatchObject([{ pool: 'item', isDesecrated: true }]);
+    const next = pick.nextState;
+    expect(exportCraftingItemToCore(next).explicits[0]).toContain('{desecrated}');
+    expect(validateCraftAction(next, bone, [], ctx).reasonCode).toBe('already_desecrated');
+    expect(validateCraftAction(next, { kind: 'currency', id: 'FracturingOrb' }, [], ctx).reasonCode)
+      .toBe('desecrated_blocks_fracture');
+    const annul = applyCraftAction(next, { kind: 'currency', id: 'OrbofAnnulment' }, ['OmenofLight'], ctx, () => 0);
+    expect(annul.removedAffixes).toEqual(pick.addedAffixes);
+    expect(validateCraftAction(annul.nextState, bone, [], ctx).valid).toBe(true);
+  });
+
+  it('fills the Putrefaction queue from both pools without repeating families', () => {
+    const rng = createSeededRng(54);
+    let state = applyCraftAction(rare('Gold Ring'), { kind: 'bone', id: 'PreservedCollarbone' },
+      ['OmenofPutrefaction'], ctx, rng).nextState;
+    expect(state.corrupted).toBe(true);
+    for (let i = 0; i < 6; i++) {
+      const reveal = applyCraftAction(state, { kind: 'reveal' }, [], ctx, rng);
+      const choices = reveal.nextState.pendingDesecration!.revealedChoices!;
+      expect(new Set(choices.map((a) => a.group)).size).toBe(3);
+      state = applyCraftAction(reveal.nextState, { kind: 'pick_reveal', choiceIndex: 0 }, [], ctx, rng).nextState;
+    }
+    const affixes = [...state.prefixes, ...state.suffixes];
+    expect(new Set(affixes.map((a) => a.group)).size).toBe(6);
+    expect(new Set(affixes.map((a) => a.pool))).toEqual(new Set(['item', 'desecrated']));
+    expect(affixes.every((a) => a.isDesecrated)).toBe(true);
+    expect(state.pendingDesecration).toBeUndefined();
+  });
+});
+
 describe('@webpob/craft — PoE 2 1.0 Crafting Engine & Official Data Contract', () => {
   it.each([
     ['AlloyMaximumRunicWard1', 'Gold Ring', true],

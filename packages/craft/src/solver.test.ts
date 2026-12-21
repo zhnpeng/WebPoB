@@ -1142,12 +1142,54 @@ describe('PoE 2 conditional crafting routes', () => {
     }
   });
 
+  it('plans a Well reveal for ordinary goals without counting them as exclusive (#54)', () => {
+    const data = tinySolverContext([solverMod('Keep', 'S'), solverMod('Goal', 'P'), solverMod('Heavy', 'P'),
+      solverMod('Exclusive', 'P', 1, 'desecrated')]);
+    data.meta.bones = bones();
+    data.meta.modWeights = { Goal: 1, Heavy: 10000 };
+    const groups = listAvailableGoalGroups(base.baseName, base.itemLevel, data);
+    expect(groups.find((g) => g.group === 'Goal')?.origin).toBe('normal');
+    expect(groups.find((g) => g.group === 'Exclusive')?.origin).toBe('desecrated');
+    const goal = { ...base, targets: [suffix('Keep'), prefix('Goal')] };
+    const prices = cheapPrices({ Bone: 0.001, OmenofSinistralNecromancy: 0.001 });
+    const route = solveCraftingRoutes(goal, data, prices).routes.find((r) => r.strategyId === 'optimal_mdp')!;
+    expect(route.policy.targetMeta.every((t) => t.canRollNaturally && t.canRollDesecrated)).toBe(true);
+    expect(route.policy.stateActionByKey.get('R:1:0:0:0')).toMatchObject({
+      kind: 'craft_action', action: { kind: 'bone', id: 'Bone' },
+    });
+    expect(route.policy.transitionsByKey!.get('R:1:0:0:0')).toEqual([{ key: 'R:3:0:0:2', prob: 1 }]);
+  });
+
+  it('counts only exclusive tiers in a shared family and selects the right live choice (#54)', () => {
+    const regular = solverMod('Regular', 'S', 70, 'item', 'ManaRegeneration');
+    const exclusive = solverMod('Exclusive', 'S', 65, 'desecrated', 'ManaRegeneration');
+    const data = tinySolverContext([solverMod('Keep', 'P'), regular, exclusive]);
+    data.meta.bones = bones();
+    data.meta.modWeights = { Regular: 3000 };
+    const goal = { ...base, targets: [prefix('Keep'), { ...suffix('ManaRegeneration'), sourcePool: 'desecrated' as const }] };
+    const prices = { ...cheapPrices({ Bone: 1, OmenofDextralNecromancy: 0.01, OmenofAbyssalEchoes: 10000,
+      OmenofLight: 1, OrbofAnnulment: 1 }), whiteBaseCost: 1000 };
+    const route = solveCraftingRoutes(goal, data, prices).routes.find((r) => r.strategyId === 'optimal_mdp')!;
+    expect(route.policy.targetMeta[1]).toMatchObject({ canRollNaturally: false, canRollDesecrated: true });
+    const edges = route.policy.transitionsByKey!.get('R:1:0:0:0')!;
+    expect(edges.find((edge) => edge.key === 'R:3:0:0:2')?.prob).toBeCloseTo(0.25);
+    const state = rare(data);
+    state.prefixes.push(instantiateRolledMod(data.modById.get('Keep')!, 'P', () => 0));
+    const baseAffix = instantiateRolledMod(regular, 'S', () => 0, { isDesecrated: true });
+    state.suffixes.push(baseAffix);
+    expect(extractTargetsFromItemState(state, data)[1]?.sourcePool).toBe('item');
+    expect(adviseLiveNextStep(state, route, goal, data).goalCompleted).toBe(false);
+    state.suffixes = [instantiateRolledMod(exclusive, 'S', () => 0, { isDesecrated: true })];
+    expect(adviseLiveNextStep(state, route, goal, data).goalCompleted).toBe(true);
+  });
+
   it('uses a directed Desecration to remove a heavy family from the Exalt denominator', () => {
     const data = tinySolverContext([solverMod('Goal', 'P'), solverMod('Heavy', 'P'), solverMod('Keep', 'S'),
-      solverMod('Block', 'P', 1, 'desecrated', 'Heavy')]);
+      // Heavy exists only in the base pool. Directly hitting the item tier is rare.
+      solverMod('OtherGoal', 'P', 1, 'desecrated', 'Goal')]);
     data.meta.modWeights = { Goal: 1, Heavy: 10000, Keep: 1000 };
     data.meta.bones = bones();
-    const goal = { ...base, targets: [suffix('Keep'), prefix('Goal')] };
+    const goal = { ...base, targets: [suffix('Keep'), { ...prefix('Goal'), sourcePool: 'item' as const }] };
     const prices = cheapPrices({ Bone: 0.001, OmenofSinistralNecromancy: 0.001, ExaltedOrb: 0.01 });
     const route = solveCraftingRoutes(goal, data, prices).routes.find((r) => r.strategyId === 'optimal_mdp')!;
     const key = 'R:1:0:0:0';
@@ -1160,10 +1202,12 @@ describe('PoE 2 conditional crafting routes', () => {
 
   it('branches to unblocked junk when the three choices miss the blocker', () => {
     const data = tinySolverContext([solverMod('Goal', 'P'), solverMod('Heavy', 'P'), solverMod('Keep', 'S'),
-      ...['Heavy', 'A', 'B', 'C'].map((group) => solverMod('Reveal' + group, 'P', 1, 'desecrated', group))]);
-    data.meta.modWeights = { Goal: 1, Heavy: 10000, Keep: 1000 };
+      // Give all four families weight 1001 to preserve the exact 3/4 blocker probability.
+      solverMod('A', 'P'), solverMod('B', 'P'),
+      ...['Goal', 'A', 'B'].map((group) => solverMod('Reveal' + group, 'P', 1, 'desecrated', group))]);
+    data.meta.modWeights = { Goal: 1, A: 1, B: 1, Heavy: 1001, Keep: 1000 };
     data.meta.bones = bones();
-    const goal = { ...base, targets: [suffix('Keep'), prefix('Goal')] };
+    const goal = { ...base, targets: [suffix('Keep'), { ...prefix('Goal'), sourcePool: 'item' as const }] };
     const prices = cheapPrices({ Bone: 0.001, OmenofSinistralNecromancy: 0.001, ExaltedOrb: 0.01,
       OmenofLight: 0.001, OrbofAnnulment: 0.001 });
     const route = solveCraftingRoutes(goal, data, prices).routes.find((r) => r.strategyId === 'optimal_mdp')!;

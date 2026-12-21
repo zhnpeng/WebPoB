@@ -3,6 +3,7 @@ import { toTraditionalZh } from '@webpob/i18n';
 import { applyEndgameAction, baseQualityCap, isEndgameAction, validateEndgameAction } from './endgameOps.js';
 import {
   buildBaseTierRankMap,
+  buildPoolReport,
   computePoolProbabilities,
   getAffixCapacities,
   getActiveItemTags,
@@ -419,11 +420,12 @@ function revealReport(state: CraftingItemState, ctx: CraftDataContext) {
     pool: 'desecrated', allowedSides: [pending.side], minLevel: pending.minLevel,
     requiredDesecrationTag: pending.desecrationTag });
   if (pending.upgradedFromMark) {
-    for (const group of [...report.prefixGroups, ...report.suffixGroups]) {
+    const retained = [...report.prefixGroups, ...report.suffixGroups].flatMap((group) => {
       const levels = [...new Set(group.tiers.map((t) => t.mod.lv))].sort((a, b) => b - a);
       const cutoff = levels[Math.ceil(levels.length / 2) - 1] ?? 0;
-      group.tiers = group.tiers.filter((t) => t.mod.lv >= cutoff);
-    }
+      return group.tiers.filter((t) => t.mod.lv >= cutoff);
+    });
+    return buildPoolReport(report.pool, retained);
   }
   return report;
 }

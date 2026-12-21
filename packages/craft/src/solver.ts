@@ -386,7 +386,7 @@ export function extractTargetsFromItemState(
       side: aff.side,
       group: aff.group,
       maxTierRank: aff.tierRank && aff.tierRank > 0 ? aff.tierRank : 1,
-      sourcePool: aff.isDesecrated ? 'desecrated' : aff.isCrafted && aff.pool !== 'alloy' ? 'essence' : aff.pool,
+      sourcePool: aff.isCrafted && aff.pool !== 'alloy' ? 'essence' : aff.pool,
       sampleEn: aff.enLines.join(' / '),
       sampleZh: aff.zhLines.join(' / '),
       sampleZhTw: aff.zhTwLines.join(' / '),
@@ -477,6 +477,7 @@ export function listAvailableGoalGroups(
   if (resolveDesecrationTargetGroup(ref.itemClass)) {
     const desReport = computePoolProbabilities(ref, ctx, {
       pool: 'desecrated',
+      desecratedExclusiveOnly: true,
       minLevel: 0,
       ignoreSlotCapacity: true,
     });
@@ -1231,17 +1232,20 @@ function analyzeGoalPool(
   // Analyze Abyssal Desecration options for this base (fast pre-check first)
   const desecrateOptions: AnalyzedDesecrateOption[] = [];
   const desGroup = resolveDesecrationTargetGroup(refState.itemClass);
-  const desCtx: CraftDataContext = {
-    ...ctx,
-    mods: ctx.mods.filter((m) => m.p === 'desecrated'),
+  // Side omens select a side without changing its conditional tier weights.
+  const revealReports = new Map<string, ReturnType<typeof computePoolProbabilities>>();
+  const revealFor = (minLevel: number, requiredDesecrationTag?: string) => {
+    const key = `${minLevel}:${requiredDesecrationTag ?? ''}`;
+    let report = revealReports.get(key);
+    if (!report) {
+      report = computePoolProbabilities(refState, ctx, {
+        pool: 'desecrated', minLevel, requiredDesecrationTag, ignoreSlotCapacity: true,
+      });
+      revealReports.set(key, report);
+    }
+    return report;
   };
-  const baseDesecrateProbe = desGroup
-    ? computePoolProbabilities(refState, desCtx, {
-        pool: 'desecrated',
-        minLevel: 0,
-        ignoreSlotCapacity: true,
-      })
-    : null;
+  const baseDesecrateProbe = desGroup ? revealFor(0) : null;
   const blockers: GoalAnalysisBundle['blockers'] = {};
   for (const side of ['P', 'S'] as const) {
     const top = sideStats[side][0].topBlocker;
@@ -1251,7 +1255,7 @@ function analyzeGoalPool(
     const family = groups.find((g) => g.group === top.group);
     if (!family) continue; // A reveal can only block a family it actually offers.
     const bone = ctx.meta.bones.filter((b) => b.targetGroup === desGroup && b.minLevel <= goal.itemLevel &&
-      goal.itemLevel <= (b.maxItemLevel ?? Infinity) && family.tiers.some((tier) => tier.mod.lv >= b.minLevel))
+      goal.itemLevel <= (b.maxItemLevel ?? Infinity))
       .sort((a, b) => getMaterialPriceEx(a.id, prices, ctx) - getMaterialPriceEx(b.id, prices, ctx))[0];
     const omen = ctx.meta.omens.find((o) => o.id === (side === 'P' ? 'OmenofSinistralNecromancy' : 'OmenofDextralNecromancy'));
     if (!bone || !omen) continue;
@@ -1263,9 +1267,7 @@ function analyzeGoalPool(
       labelZh: `${omen.zh} + ${bone.zh} · 主动渎灵屏蔽「${top.zh}」`,
       labelZhTw: `${omen.zhTw} + ${bone.zhTw} · 主動褻瀆屏蔽「${top.zhTw}」`,
     };
-    const reveal = computePoolProbabilities(refState, desCtx, {
-      pool: 'desecrated', minLevel: bone.minLevel, allowedSides: [side], ignoreSlotCapacity: true,
-    });
+    const reveal = revealFor(bone.minLevel);
     const choices = side === 'P' ? reveal.prefixGroups : reveal.suffixGroups;
     const weight = choices.find((g) => g.group === spec.blockerGroup)?.totalWeight ?? 0;
     const single = computeThreeChoiceRevealHitProb(weight, weight,
@@ -1290,7 +1292,7 @@ function analyzeGoalPool(
     );
     const bossOmens: Array<{ id?: string; tag?: string }> = [{ id: undefined, tag: undefined }];
     const targetNeedsBossMod = analyzedTargets.some((tm) =>
-      desCtx.mods.some(
+      ctx.mods.some(
         (m) =>
           m.p === 'desecrated' &&
           m.t === tm.target.side &&
@@ -1314,38 +1316,28 @@ function analyzeGoalPool(
 
     for (const bone of validBones) {
       for (const boss of bossOmens) {
+        const rep = revealFor(bone.minLevel, boss.tag);
+        if (rep.totalWeight <= 0) continue;
         for (const sideOpt of sideOmens) {
-          const rep = computePoolProbabilities(refState, desCtx, {
-            pool: 'desecrated',
-            minLevel: bone.minLevel,
-            allowedSides: sideOpt.side ? [sideOpt.side] : ['P', 'S'],
-            requiredDesecrationTag: boss.tag,
-            ignoreSlotCapacity: true,
-          });
-          if (rep.totalWeight <= 0) continue;
-
-          const allDesGroups = [...rep.prefixGroups, ...rep.suffixGroups];
           const hitProbSingle = new Map<number, number>();
           for (const tm of analyzedTargets) {
-            if (tm.upgradingForgemark || tm.target.groups || (tm.target.sourcePool && tm.target.sourcePool !== 'desecrated')) continue;
-            const matchGrp = allDesGroups.find(
-              (g) => g.side === tm.target.side && g.group === tm.target.group,
-            );
+            if (tm.upgradingForgemark || tm.target.groups || (sideOpt.side && sideOpt.side !== tm.target.side)) continue;
+            const groups = tm.target.side === 'P' ? rep.prefixGroups : rep.suffixGroups;
+            const matchGrp = groups.find((g) => g.group === tm.target.group);
             if (!matchGrp) continue;
-            let wHit = 0;
-            for (const tier of matchGrp.tiers) {
-              if (tier.tierRank <= tm.target.maxTierRank) wHit += tier.effectiveWeight;
-            }
-            if (wHit <= 0) continue;
+            const hits = matchGrp.tiers.filter((tier) => tier.tierRank <= tm.target.maxTierRank &&
+              (!tm.target.sourcePool || tier.mod.p === tm.target.sourcePool));
+            if (!hits.length) continue;
+            const wHit = hits.reduce((sum, tier) => sum + tier.effectiveWeight, 0);
             tm.canRollDesecrated = true;
-            if (!tm.target.sampleZh && tm.naturalAcceptWeight[0] === 0 && matchGrp.tiers[0]) {
-              const lines = cleanModPreview(matchGrp.tiers[0].mod);
+            if (!tm.target.sampleZh && tm.naturalAcceptWeight[0] === 0) {
+              const lines = cleanModPreview(hits[0]!.mod);
               tm.labelEn = lines.en;
               tm.labelZh = lines.zh;
               tm.labelZhTw = lines.zhTw;
             }
-            const otherWeights = allDesGroups
-              .filter((g) => g.side === matchGrp.side && g.group !== matchGrp.group)
+            const otherWeights = groups
+              .filter((g) => g.group !== matchGrp.group)
               .map((g) => g.totalWeight);
             const p3 = computeThreeChoiceRevealHitProb(wHit, matchGrp.totalWeight, otherWeights);
             if (p3 > 0) hitProbSingle.set(tm.index, p3);
@@ -1382,8 +1374,8 @@ function analyzeGoalPool(
               sideOmenId: sideOpt.id,
               useEchoes,
               hitProbByTarget: hitMap,
-              sideProbP: rep.prefixProbability,
-              sideProbS: rep.suffixProbability,
+              sideProbP: sideOpt.side ? Number(sideOpt.side === 'P') : rep.prefixProbability,
+              sideProbS: sideOpt.side ? Number(sideOpt.side === 'S') : rep.suffixProbability,
               attemptCostEx: cost,
               materials: mats,
             });
@@ -2079,6 +2071,7 @@ function solveMdpForStrategy(
   const qualityBoostMask = bundle.targets.reduce((mask, tm) =>
     tm.target.group === 'LocalMaximumQuality' ? mask | (1 << tm.index) : mask, 0);
   const hasGreaterExaltation = ctx.meta.omens.some((o) => o.id === 'OmenofGreaterExaltation');
+  const revealSpecs = new Map<AnalyzedDesecrateOption, CraftSolverActionSpec>();
   const chaosSpecs = new Map<string, CraftSolverActionSpec>();
   let alchemyDistribution: MdpTransition[] | undefined;
 
@@ -2659,38 +2652,28 @@ function solveMdpForStrategy(
         const transitions = mergeTransitions(raw);
         if (!transitions.length) continue;
 
-        const omenIds = [
-          ...(desOpt.sideOmenId ? [desOpt.sideOmenId] : []),
-          ...(desOpt.bossOmenId ? [desOpt.bossOmenId] : []),
-          ...(desOpt.useEchoes ? ['OmenofAbyssalEchoes'] : []),
-        ];
-        const oZh = omenIds.map((id) => omenName(id).zh);
-        const oEn = omenIds.map((id) => omenName(id).en);
-        const oTw = omenIds.map((id) => omenName(id).zhTw);
-
-        candList.push({
-          spec: {
+        let spec = revealSpecs.get(desOpt);
+        if (!spec) {
+          const omenIds = [
+            ...(desOpt.sideOmenId ? [desOpt.sideOmenId] : []),
+            ...(desOpt.bossOmenId ? [desOpt.bossOmenId] : []),
+            ...(desOpt.useEchoes ? ['OmenofAbyssalEchoes'] : []),
+          ];
+          const label = (lang: 'en' | 'zh' | 'zhTw') =>
+            omenIds.length ? omenIds.map((id) => omenName(id)[lang]).join(' + ') + ' → ' : '';
+          spec = {
             kind: 'craft_action',
             action: { kind: 'bone', id: desOpt.boneId },
             omenIds,
             attemptCostEx: desOpt.attemptCostEx,
             materialsPerAttempt: desOpt.materials,
-            labelEn:
-              oEn.length > 0
-                ? `${oEn.join(' + ')} → ${desOpt.boneEn} + Reveal`
-                : `${desOpt.boneEn} + Well of Souls Reveal`,
-            labelZh:
-              oZh.length > 0
-                ? `${oZh.join(' + ')} → ${desOpt.boneZh} + 灵魂之井揭露`
-                : `${desOpt.boneZh} + 灵魂之井揭露`,
-            labelZhTw:
-              oTw.length > 0
-                ? `${oTw.join(' + ')} → ${desOpt.boneZhTw} + 靈魂之井揭露`
-                : `${desOpt.boneZhTw} + 靈魂之井揭露`,
-          },
-          expectedExtraCostEx: 0,
-          transitions,
-        });
+            labelEn: label('en') + desOpt.boneEn + (omenIds.length ? ' + Reveal' : ' + Well of Souls Reveal'),
+            labelZh: label('zh') + desOpt.boneZh + ' + 灵魂之井揭露',
+            labelZhTw: label('zhTw') + desOpt.boneZhTw + ' + 靈魂之井揭露',
+          };
+          revealSpecs.set(desOpt, spec);
+        }
+        candList.push({ spec, expectedExtraCostEx: 0, transitions });
       }
     }
 
@@ -3074,6 +3057,46 @@ function solveDenseLinearSystem(A: Float64Array, rhsCols: Float64Array[], n: num
   return true;
 }
 
+/**
+ * Mixed reveals add a Desecrated state for every ordinary target. Tarjan's
+ * algorithm returns mutually dependent policy states in dependency order.
+ * Exclude the restart state so independent phases stay in separate systems.
+ */
+function policyComponents(
+  actions: Array<MdpCandidateAction | null>, active: Uint8Array, start: number,
+): number[][] {
+  const index = new Int32Array(actions.length);
+  const low = new Int32Array(actions.length);
+  const stack: number[] = [];
+  const components: number[][] = [];
+  let serial = 0;
+  const visit = (i: number) => {
+    index[i] = low[i] = ++serial;
+    stack.push(i);
+    for (const { toIdx: j } of actions[i]!.transitions) {
+      if (j === start || !active[j] || !actions[j]) continue;
+      if (!index[j]) {
+        visit(j);
+        low[i] = Math.min(low[i]!, low[j]!);
+      } else if (index[j]! > 0) {
+        low[i] = Math.min(low[i]!, index[j]!);
+      }
+    }
+    if (low[i] !== index[i]) return;
+    const component: number[] = [];
+    do {
+      const node = stack.pop()!;
+      index[node] = -1;
+      component.push(node);
+    } while (index[i] !== -1);
+    components.push(component);
+  };
+  for (let i = 0; i < actions.length; i++) {
+    if (!index[i] && i !== start && active[i] && actions[i]) visit(i);
+  }
+  return components;
+}
+
 /** Computes exact expected visits per reachable non-complete state via (I - P_inner^T) u = p_start. */
 function solveExactExpectedVisits(
   states: AbstractMdpState[],
@@ -3095,59 +3118,47 @@ function solveExactExpectedVisits(
       }
     }
   }
-  const inner = queue.filter((idx) => idx !== startIdx);
-  const m = inner.length;
-  if (m > 500) return null;
+  // Propagate expected visits forward through each component until completion
+  // or restart. Normalizing by completion probability includes all retries.
   const visits = new Float64Array(states.length);
-  const startAct = bestActionByIdx[startIdx];
-  if (!startAct) return null;
-  if (m === 0) {
-    let g0 = 0;
-    for (const tr of startAct.transitions) {
-      if (states[tr.toIdx]!.complete) g0 += tr.prob;
+  const pos = new Int32Array(states.length).fill(-1);
+  let completion = 0;
+  const propagate = (i: number) => {
+    for (const { toIdx, prob } of bestActionByIdx[i]!.transitions) {
+      if (states[toIdx]!.complete) completion += visits[i]! * prob;
+      else if (toIdx !== startIdx && pos[toIdx] === -1) visits[toIdx]! += visits[i]! * prob;
     }
-    if (g0 <= 0) return null;
-    visits[startIdx] = 1 / g0;
-    return visits;
-  }
-  const posOf = new Int32Array(states.length).fill(-1);
-  for (let r = 0; r < m; r++) posOf[inner[r]!] = r;
-  const AT = new Float64Array(m * m);
-  const rhsU = new Float64Array(m);
-  for (let r = 0; r < m; r++) AT[r * m + r] = 1;
-  let pStartComplete = 0;
-  for (const tr of startAct.transitions) {
-    if (states[tr.toIdx]!.complete) {
-      pStartComplete += tr.prob;
-    } else {
-      const p = posOf[tr.toIdx]!;
-      if (p >= 0) rhsU[p] = rhsU[p]! + tr.prob;
-    }
-  }
-  const pToComplete = new Float64Array(m);
-  for (let col = 0; col < m; col++) {
-    const act = bestActionByIdx[inner[col]!];
-    if (!act) return null;
-    for (const tr of act.transitions) {
-      if (states[tr.toIdx]!.complete) {
-        pToComplete[col] = pToComplete[col]! + tr.prob;
-      } else {
-        const row = posOf[tr.toIdx]!;
-        if (row >= 0) AT[row * m + col] = AT[row * m + col]! - tr.prob;
+  };
+  if (!bestActionByIdx[startIdx]) return null;
+  visits[startIdx] = 1;
+  propagate(startIdx);
+  for (const component of policyComponents(bestActionByIdx, visited, startIdx).reverse()) {
+    const m = component.length;
+    if (m > 500) return null;
+    const matrix = new Float64Array(m * m);
+    const rhs = new Float64Array(m);
+    component.forEach((i, col) => {
+      pos[i] = col;
+      matrix[col * m + col] = 1;
+      rhs[col] = visits[i]!;
+    });
+    component.forEach((i, col) => {
+      for (const { toIdx, prob } of bestActionByIdx[i]!.transitions) {
+        const row = pos[toIdx]!;
+        if (row >= 0) matrix[row * m + col]! -= prob;
       }
+    });
+    if (!solveDenseLinearSystem(matrix, [rhs], m)) return null;
+    for (const i of component) {
+      const count = rhs[pos[i]!]!;
+      if (!Number.isFinite(count) || count < -1e-6) return null;
+      visits[i] = Math.max(0, count);
+      propagate(i);
     }
+    for (const i of component) pos[i] = -1;
   }
-  if (!solveDenseLinearSystem(AT, [rhsU], m)) return null;
-  let g0 = pStartComplete;
-  for (let r = 0; r < m; r++) {
-    if (!Number.isFinite(rhsU[r]!) || rhsU[r]! < -1e-6) return null;
-    g0 += Math.max(0, rhsU[r]!) * pToComplete[r]!;
-  }
-  if (!Number.isFinite(g0) || g0 <= 0) return null;
-  visits[startIdx] = 1 / g0;
-  for (let r = 0; r < m; r++) {
-    visits[inner[r]!] = Math.max(0, rhsU[r]!) / g0;
-  }
+  if (!Number.isFinite(completion) || completion <= 0) return null;
+  for (const i of queue) visits[i]! /= completion;
   return visits;
 }
 
@@ -3157,7 +3168,7 @@ function evaluatePolicy(
 ) {
   // Exact Renewal-Accelerated Howard Policy Iteration using complementary goal-absorption
   // probability G[i] = P(complete before returning to start) to eliminate cancellation in 1 - R,
-  // backed by direct dense linear solves on reachable subgraphs whenever iterative evaluation is slow.
+  // solving each strongly connected component directly where its size permits.
   const N = states.length;
   const V = new Float64Array(N);
   const C = new Float64Array(N);
@@ -3212,7 +3223,7 @@ function evaluatePolicy(
           const c = posOf[tr.toIdx]!;
           if (c >= 0) {
             A[r * m + c] = A[r * m + c]! - tr.prob;
-          } else if (canExit[tr.toIdx]) {
+          } else {
             rhsC[r] = rhsC[r]! + tr.prob * C[tr.toIdx]!;
             rhsG[r] = rhsG[r]! + tr.prob * G[tr.toIdx]!;
           }
@@ -3229,71 +3240,27 @@ function evaluatePolicy(
     return true;
   };
 
-  const solveReachableExact = (): boolean => {
-    if (states[startState.idx]!.complete) return true;
-    // Collect all active (canExit) non-start non-complete states; if compact (<= 420), solve the
-    // ENTIRE graph exactly so even unreachable candidate states have zero evaluation lag!
-    const allActive: number[] = [];
-    for (let i = 0; i < N; i++) {
-      if (i !== startState.idx && !states[i]!.complete && canExit[i] && bestActionByIdx[i]) {
-        allActive.push(i);
+  const solveComponents = (): boolean => {
+    for (const component of policyComponents(bestActionByIdx, canExit, startState.idx)) {
+      if (component.length > 1) {
+        if (!solveSubsetExact(component)) return false;
+        continue;
       }
-    }
-    if (allActive.length <= 420) {
-      return solveSubsetExact(allActive);
-    }
-    const visited = new Uint8Array(N);
-    const reach: number[] = [startState.idx];
-    visited[startState.idx] = 1;
-    for (let head = 0; head < reach.length; head++) {
-      const cur = reach[head]!;
-      const act = bestActionByIdx[cur];
-      if (!act) return false;
-      for (const tr of act.transitions) {
-        if (!states[tr.toIdx]!.complete && !visited[tr.toIdx]) {
-          visited[tr.toIdx] = 1;
-          reach.push(tr.toIdx);
+      const i = component[0]!;
+      const act = bestActionByIdx[i]!;
+      let cost = act.spec.attemptCostEx + act.expectedExtraCostEx;
+      let goal = 0;
+      let denom = 1;
+      for (const { toIdx: j, prob } of act.transitions) {
+        if (j === i) denom -= prob;
+        else if (j !== startState.idx) {
+          cost += prob * C[j]!;
+          goal += prob * G[j]!;
         }
       }
-    }
-    for (const idx of reach) {
-      if (idx !== startState.idx && !canExit[idx]) {
-        V[startState.idx] = INF;
-        return true;
-      }
-    }
-    const inner = reach.filter((idx) => idx !== startState.idx);
-    if (!solveSubsetExact(inner)) return false;
-    // Propagate exact reachable values outward to non-reachable active states so Policy Improvement stays accurate
-    for (let prop = 0; prop < 80; prop++) {
-      let propDiff = 0;
-      for (let i = N - 1; i >= 0; i--) {
-        if (visited[i] || states[i]!.complete || !canExit[i]) continue;
-        const act = bestActionByIdx[i];
-        if (!act) continue;
-        let cRhs = act.spec.attemptCostEx + act.expectedExtraCostEx;
-        let gRhs = 0;
-        let selfP = 0;
-        for (const tr of act.transitions) {
-          if (tr.toIdx === i) selfP += tr.prob;
-          else if (tr.toIdx !== startState.idx) {
-            cRhs += tr.prob * C[tr.toIdx]!;
-            gRhs += tr.prob * G[tr.toIdx]!;
-          }
-        }
-        if (selfP < 0.999999) {
-          const nextC = Math.min(INF, cRhs / (1 - selfP));
-          const nextG = Math.min(1, Math.max(0, gRhs / (1 - selfP)));
-          const diff = Math.max(
-            Math.abs(nextC - C[i]!) / Math.max(1, Math.abs(nextC)),
-            Math.abs(nextG - G[i]!) / Math.max(1e-12, Math.abs(nextG)),
-          );
-          if (diff > propDiff) propDiff = diff;
-          C[i] = nextC;
-          G[i] = nextG;
-        }
-      }
-      if (propDiff < 1e-8) break;
+      if (denom <= 0) return false;
+      C[i] = Math.min(INF, cost / denom);
+      G[i] = Math.min(1, goal / denom);
     }
     return true;
   };
@@ -3363,7 +3330,8 @@ function evaluatePolicy(
     }
 
     let maxDiff = 0;
-    for (let evalIter = 0; evalIter < 320; evalIter++) {
+    let exactSolved = solveComponents();
+    for (let evalIter = 0; !exactSolved && evalIter < 320; evalIter++) {
       maxDiff = 0;
       for (let i = N - 1; i >= 0; i--) {
         if (i === startState.idx || states[i]!.complete || !canExit[i]) continue;
@@ -3396,11 +3364,6 @@ function evaluatePolicy(
         }
       }
       if (maxDiff < 1e-9) break;
-    }
-
-    let exactSolved = false;
-    if (maxDiff >= 1e-8) {
-      exactSolved = solveReachableExact();
     }
 
     // Closed-form exact solution at `startState.idx` (zero cancellation via g0)
@@ -3474,14 +3437,12 @@ function evaluatePolicy(
       }
     }
     if ((!policyChanged && outer >= 1) || outer === 23) {
-      // Final exact linear pass on reachable subgraph guarantees machine-precision V[startIdx]
+      // Re-evaluate only when the final improvement changed the policy.
       if (policyChanged) {
         recomputeReachability();
-        exactSolved = solveReachableExact();
-      } else if (!exactSolved) {
-        exactSolved = solveReachableExact();
+        exactSolved = solveComponents();
+        if (exactSolved) applyRenewalValues();
       }
-      if (exactSolved) applyRenewalValues();
       converged = exactSolved || (!policyChanged && maxDiff < 1e-6);
       break;
     }
@@ -3679,6 +3640,25 @@ function simulatePolicyDistribution(
   const { startIdx, states, stateByKey, bestActionByIdx } = solved;
   const rng = createSeededRng(20260412);
   const costs: number[] = [];
+  const exactVisits = solveExactExpectedVisits(states, bestActionByIdx, startIdx);
+  // Cache cumulative thresholds for the repeated seeded draws. Each trial
+  // consumes the same RNG sequence, including deterministic one-edge steps.
+  const stepCost = new Float64Array(states.length);
+  const offsets = new Int32Array(states.length + 1);
+  const destinations: number[] = [];
+  const thresholds: number[] = [];
+  for (let i = 0; i < states.length; i++) {
+    const action = bestActionByIdx[i];
+    offsets[i] = destinations.length;
+    if (!action || states[i]!.complete) continue;
+    stepCost[i] = action.spec.attemptCostEx + action.expectedExtraCostEx;
+    let cumulative = 0;
+    for (const tr of action.transitions) {
+      destinations.push(tr.toIdx);
+      thresholds.push(cumulative += tr.prob);
+    }
+  }
+  offsets[states.length] = destinations.length;
   const maxSteps = 4000;
   const tailStart = Math.floor(maxSteps / 2);
   let truncatedCount = 0;
@@ -3718,35 +3698,25 @@ function simulatePolicyDistribution(
     let steps = 0;
     const trialTailVisits = new Map<number, number>();
 
-    while (steps < maxSteps && !states[cur]!.complete) {
-      const act = bestActionByIdx[cur];
-      if (!act) break;
-      const isFinish = isMandatoryFinishState(cur);
-      if (isFinish) {
-        mandatoryFinishObservedSteps += 1;
-      } else {
-        stateVisits[cur] = (stateVisits[cur] ?? 0) + 1;
-        if (steps >= tailStart) trialTailVisits.set(cur, (trialTailVisits.get(cur) ?? 0) + 1);
-      }
-      steps += 1;
-      cost += act.spec.attemptCostEx + act.expectedExtraCostEx;
-      const trs = act.transitions;
-      if (trs.length === 1) {
-        cur = trs[0]!.toIdx;
-        continue;
-      }
-      const r = rng();
-      let acc = 0;
-      let picked = trs[trs.length - 1]!.toIdx;
-      for (let k = 0; k < trs.length; k++) {
-        const tr = trs[k]!;
-        acc += tr.prob;
-        if (r <= acc) {
-          picked = tr.toIdx;
-          break;
+    while (steps < maxSteps) {
+      let edge = offsets[cur]!;
+      const last = offsets[cur + 1]! - 1;
+      if (edge > last) break;
+      if (!exactVisits) {
+        if (isMandatoryFinishState(cur)) {
+          mandatoryFinishObservedSteps += 1;
+        } else {
+          stateVisits[cur]! += 1;
+          if (steps >= tailStart) trialTailVisits.set(cur, (trialTailVisits.get(cur) ?? 0) + 1);
         }
       }
-      cur = picked;
+      steps += 1;
+      cost += stepCost[cur]!;
+      if (edge < last) {
+        const r = rng();
+        while (edge < last && r > thresholds[edge]!) edge++;
+      }
+      cur = destinations[edge]!;
     }
     if (!states[cur]!.complete) {
       truncatedCount++;
@@ -3765,7 +3735,6 @@ function simulatePolicyDistribution(
   }
 
   const analyticalExpected = initialBaseCostEx + (solved.V[startIdx] ?? 0);
-  const exactVisits = solveExactExpectedVisits(states, bestActionByIdx, startIdx);
 
   costs.sort((a, b) => a - b);
   let p50 = costs[Math.floor(costs.length * 0.5)] ?? initialBaseCostEx;
@@ -3815,7 +3784,7 @@ function simulatePolicyDistribution(
     };
   }
 
-  // Fallback when reachable state space exceeds dense solve cap (> 500 states):
+  // Fallback when a policy component exceeds the dense solve cap (> 500 states):
   // extrapolate ONLY repeating tail-loop visits from truncated trials so permanent 1-shot steps never exceed 1.0.
   let tailCost = 0;
   for (let i = 0; i < states.length; i++) {
@@ -4203,7 +4172,8 @@ function doesAffixMatchTarget(
   if (aff.side !== target.side || !(tm?.target.groups?.includes(aff.group) ?? (aff.group === target.group))) return false;
   if (aff.forgemark && aff.forgemark.kind !== 'upgrading_forgemark') return false;
   if (target.sourcePool === 'bloodforged' && !aff.isBloodforged && aff.pool !== 'bloodforged') return false;
-  if (target.sourcePool === 'desecrated' && !aff.isDesecrated && aff.pool !== 'desecrated') return false;
+  if (target.sourcePool === 'desecrated' && aff.pool !== 'desecrated') return false;
+  if ((target.sourcePool === 'item' || target.sourcePool === 'jewel') && aff.pool === 'desecrated') return false;
   if (target.sourcePool === 'alloy') {
     if (aff.pool !== 'alloy') return false;
   } else if (aff.pool === 'alloy') {
