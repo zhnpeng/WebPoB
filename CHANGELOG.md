@@ -1,3 +1,7 @@
+## v0.9.62 - 2026-12-21
+
+- PoE 2 1.0 Desecration base+Abyss combined pool & UI/solver support (#54); PoE 2 item-triggered skill character import & support binding (#2979); multi-effect Plasma Blast stage and Poison Trap hit fixes
+
 ## v0.9.61 - 2026-12-21
 
 - Fix PoE 2 multi-effect support gem compatibility across 129 active gems including Plague Bearer, and add Knight Summon Squire 6-slot equipment, Build Stash, export guidance, and isolated Squire calculations
