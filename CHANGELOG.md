@@ -1,3 +1,7 @@
+## v0.9.61 - 2026-12-21
+
+- Fix PoE 2 multi-effect support gem compatibility across 129 active gems including Plague Bearer, and add Knight Summon Squire 6-slot equipment, Build Stash, export guidance, and isolated Squire calculations
+
 ## v0.9.60 - 2026-12-21
 
 - Add independent Moving and Stationary configuration controls for PoE 1 and PoE 2, and fix PoE 2 moving/shapeshifted accuracy condition parsing
