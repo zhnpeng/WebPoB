@@ -220,6 +220,10 @@ export function showGemStageCount(def: GemDefinition, gem: GemInstance, group?: 
     // base weapon timing; actual staged skills retain Channel/Stage metadata or explicit IDs.
     (def.compiledMods ?? []).some(mod => mod.name === 'TotalAttackTime' && Number(mod.value) > 0) ||
     (def.skillTypes ?? []).some(type => /Channel|Stage/i.test(type)) ||
+    Boolean(
+      def.skillTypes?.includes('CrossbowAmmoSkill') &&
+      (def.additionalSkillTypeSets ?? []).some(set => set.skillTypes.some(type => /Channel|Stage/i.test(type))),
+    ) ||
     /blade flurry|scourge arrow|incinerate|divine ire|flameblast|storm burst|winter orb|bv|blade vortex|reap|exsanguinate/i.test(def.name.en)
   );
 }

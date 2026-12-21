@@ -493,7 +493,11 @@ export function resolveActiveSkillPartAndStats(
     }
     // Poison Trap and Release Toxins export their cloud as the default set.
     // Its fake hit must not suppress the explosion's real hit.
-    if (gemDef.skillTypes?.includes('CreatesGasCloud') && parts[0]?.skillData?.fakeHit) {
+    if (
+      (gemDef.skillTypes?.includes('CreatesGasCloud') ||
+        gemDef.additionalSkillTypeSets?.some(set => set.skillTypes.includes('CreatesGasCloud'))) &&
+      parts[0]?.skillData?.fakeHit
+    ) {
       skillData.fakeHit = partLevelEntry?.skillData?.fakeHit ?? selectedPart.skillData?.fakeHit ?? false;
     }
   }
