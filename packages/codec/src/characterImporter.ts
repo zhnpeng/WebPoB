@@ -11,7 +11,7 @@ import type {
   SkippedGemDiagnostic,
   WeaponSetId,
 } from '@webpob/core';
-import { isPoe2SquireSlot, isSlotActiveForWeaponSet, type Poe2SquireSlotId } from '@webpob/core';
+import { getWeaponSetForSlot, isPoe2SquireSlot, isSlotActiveForWeaponSet, type Poe2SquireSlotId } from '@webpob/core';
 import {
   createDefaultConfig,
   findGemByName,
@@ -452,6 +452,10 @@ function parseGggSockets(
   };
 }
 
+function findGggGem(game: GameId, name: string): GemDefinition | undefined {
+  return findGemByName(game, name) ?? findGemByName(game, toSimplifiedZh(name));
+}
+
 function extractGggGrantedSkills(raw: GggRawItem, game: GameId): ItemGrantedSkillRef[] {
   const out: ItemGrantedSkillRef[] = [];
   const seen = new Set<string>();
@@ -464,7 +468,7 @@ function extractGggGrantedSkills(raw: GggRawItem, game: GameId): ItemGrantedSkil
     const level = mLvl?.[1] ? Math.max(1, Math.min(40, Math.trunc(Number(mLvl[1])))) : 20;
     const rawSkillName = (mLvl?.[2] ?? cleaned).replace(/\s*(?:Skill|技能)$/i, '').trim();
     if (!rawSkillName) return;
-    const gem = findGemByName(game, rawSkillName) ?? findGemByName(game, toSimplifiedZh(rawSkillName));
+    const gem = findGggGem(game, rawSkillName);
     const name = gem?.name.en ?? rawSkillName;
     const key = name.toLowerCase();
     if (seen.has(key)) return;
@@ -993,7 +997,54 @@ interface EquipmentSkillVariant {
   skillId: string;
   slot: EquipmentSlotId;
   item: Item;
-  weaponSet: WeaponSetId;
+  weaponSet?: WeaponSetId;
+}
+
+interface ItemTriggeredVariant extends EquipmentSkillVariant {
+  gemId: string;
+}
+
+function itemTriggeredSkillId(gem: GemDefinition): string | undefined {
+  const ids = gem.altIds?.filter(id => /Player$/.test(id) && !/^(?:SkillGem|PlayerDefault)/.test(id));
+  if (!ids?.length) return undefined;
+  // A gem with several player effects (e.g. Storm Caster) identifies its primary one by metadata path.
+  const gameStem = gem.gameId?.split('/').at(-1)?.replace(/^SkillGem/, '');
+  const gemStem = gem.id.replace(/^poe2_/, '').replace(/_/g, '').toLowerCase();
+  return ids.find(id => id === `${gameStem}Player`) ??
+    ids.find(id => id.toLowerCase() === `${gemStem}player`) ?? ids[0];
+}
+
+function collectItemTriggeredGrants(items: Build['items'], equipped: Build['equipped']) {
+  const grants = new Map<string, ItemTriggeredVariant | 'ambiguous'>();
+  for (const [slot, itemId] of Object.entries(equipped) as [EquipmentSlotId, string][]) {
+    const item = items[itemId];
+    if (!item || isPoe2SquireSlot(slot)) continue;
+    const names = item.grantedSkills?.map(grant => grant.name) ?? [];
+    const baseImplicit = getBaseItemStats(item.baseName, 0, 'poe2')?.implicit;
+    for (const text of [...item.implicits, ...item.explicits, baseImplicit ?? '']) {
+      for (const line of text.split(/\\n|\r?\n/)) {
+        const clean = cleanGggName(line);
+        const name = clean.match(/^Grants Skill:\s*(?:Level \d+\s+)?(.+)$/i)?.[1] ??
+          clean.match(/^Grants Level \d+\s+(.+) Skill$/i)?.[1];
+        if (name) names.push(name);
+      }
+    }
+    // The same grant can appear in grantedSkills, mod lines and the base, even in different locales.
+    const seen = new Set<string>();
+    for (const name of names) {
+      const gem = findGggGem('poe2', cleanGggName(name));
+      if (!gem?.uniqueTriggered) continue;
+      const key = gem.name.en.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const skillId = itemTriggeredSkillId(gem);
+      if (!skillId) continue;
+      grants.set(key, grants.has(key) ? 'ambiguous' : {
+        name: gem.name.en, gemId: gem.id, skillId, slot, item, weaponSet: getWeaponSetForSlot(slot) ?? undefined,
+      });
+    }
+  }
+  return grants;
 }
 
 function equipmentSkillVariants(items: Build['items'], equipped: Build['equipped']): EquipmentSkillVariant[] {
@@ -1388,14 +1439,16 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
   const skills: SkillGroup[] = [];
   const skippedGems: SkippedGemDiagnostic[] = [];
   const gemsCatalog = getGemsForGame(game);
+  let itemTriggeredGrants: Map<string, ItemTriggeredVariant | 'ambiguous'> | undefined;
 
   const matchGemId = (gemName: string): string | undefined => {
     const clean = cleanGggName(gemName).replace(/\s+Support$/i, '').toLowerCase();
     if (!clean) return undefined;
-    const cleanSimplified = toSimplifiedZh(clean);
     if (oauthCharacter) {
-      return (findGemByName(game, clean) ?? findGemByName(game, cleanSimplified))?.id;
+      const gem = findGggGem(game, clean);
+      return game === 'poe2' && gem?.uniqueTriggered ? undefined : gem?.id;
     }
+    const cleanSimplified = toSimplifiedZh(clean);
     const found = gemsCatalog.find(
       (g) =>
         g.name.en.replace(/\s+Support$/i, '').toLowerCase() === clean ||
@@ -1422,7 +1475,21 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
     for (const [gemIndex, rawGem] of rawGems.entries()) {
       if (!rawGem || typeof rawGem !== 'object') continue;
       if (oauthCharacter && gemIndex > 0 && !gems.length) continue;
-      const gemId = matchGemId(cleanGggName(rawGem.baseType)) ?? matchGemId(cleanGggName(rawGem.typeLine));
+      const baseType = cleanGggName(rawGem.baseType);
+      const typeLine = cleanGggName(rawGem.typeLine);
+      let gemId = matchGemId(baseType) ?? matchGemId(typeLine);
+      if (!gemId && itemTriggeredGrants && gemIndex === 0 && !rawGem.support) {
+        for (const name of [typeLine, baseType]) {
+          const gem = findGggGem('poe2', name);
+          if (!gem?.uniqueTriggered) continue;
+          const grant = itemTriggeredGrants.get(gem.name.en.toLowerCase());
+          if (!grant || grant === 'ambiguous') continue;
+          gemId = grant.gemId;
+          variant = grant;
+          slot = grant.slot;
+          break;
+        }
+      }
       if (!gemId) {
         const name = displayName(rawGem);
         if (oauthCharacter && gemIndex === 0) {
@@ -1452,7 +1519,8 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
       label: slot ? `${slot} (${label})` : label,
       enabled: true,
       slot,
-      ...(variant ? { weaponSets: [variant.weaponSet], source: `Item:${slot}:${variant.item.name || variant.item.baseName}` } : {}),
+      ...(variant ? { source: `Item:${slot}:${variant.item.name || variant.item.baseName}` } : {}),
+      ...(variant?.weaponSet !== undefined ? { weaponSets: [variant.weaponSet] } : {}),
       gems,
     });
   };
@@ -1524,6 +1592,7 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
   }
 
   const rawSkills = Array.isArray(oauthCharacter?.skills) ? oauthCharacter.skills : [];
+  if (game === 'poe2' && rawSkills.length) itemTriggeredGrants = collectItemTriggeredGrants(items, equipped);
   const variants = game === 'poe2' ? equipmentSkillVariants(items, equipped) : [];
   const matches = new Map<GggRawItem, EquipmentSkillVariant>();
   const takeVariant = (rawSkill: GggRawItem, required?: string) => {

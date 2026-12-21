@@ -11,7 +11,7 @@ type DiscoverGrantedSkills = (build: Build, opts?: { includeInactive?: boolean }
 }>;
 let discoverGrantedSkills: DiscoverGrantedSkills;
 import {
-  parseCharacterJsonToBuild, reconcileCharacterImportSkills,
+  parseCharacterJsonToBuild, parseCharacterJsonToBuildWithDiagnostics, reconcileCharacterImportSkills,
   type GggRawItem, type GggPassiveSkillsResponse,
 } from '../characterImporter.js';
 import { buildToPobXml, xmlToBuild } from '../pobCode.js';
@@ -231,6 +231,136 @@ describe('sync43 equipment skill import (#2761)', () => {
     const merged = reconcileCharacterImportSkills(character([skill('Parry', 'Targe'), skill('Parry', 'Buckler')], gear), original);
     expect(merged.skills.find(g => g.id === merged.mainSkillGroupId)).toMatchObject({ slot: 'Weapon 2 Swap', enabled: false });
     expect(merged.skills.find(g => g.slot === 'Weapon 2')?.enabled).toBe(true);
+  });
+});
+
+describe('item-triggered skill import (#2979)', () => {
+  const belt: GggRawItem = {
+    ...item('Plate Belt', 'Belt'), name: "Solerai's Radiance", frameType: 3,
+    grantedSkills: [{ name: 'Grants Skill', values: [['Level 19 Blazing Glare', 25]] }],
+  };
+  const tidebreaker = (inventoryId: string): GggRawItem => ({
+    ...item('Pointed Maul', inventoryId), name: 'Tidebreaker', frameType: 3,
+    implicitMods: ['Grants Skill: Level 10 Anchor Drop'],
+  });
+  const glare: GggRawItem = {
+    ...skill('Blazing Glare'),
+    properties: [{ name: 'Level', values: [['19']] }, { name: 'Quality', values: [['+12%']] }],
+    socketedItems: ['Cooldown Recovery II', 'Elemental Discharge', 'Execute III', 'Elemental Penetration']
+      .map(baseType => ({ baseType, support: true })),
+  };
+  const importSkills = (skills: GggRawItem[], gear: GggRawItem[]) =>
+    parseCharacterJsonToBuildWithDiagnostics({ game: 'poe2', itemsJson: {
+      character: { class: 'Warrior', level: 90, equipment: gear, skills },
+    } });
+
+  it('keeps the belt grant and its four links through reimport and XML round-trip', () => {
+    const spark: GggRawItem = { ...skill('Spark'), properties: [{ name: 'Level', values: [['20']] }] };
+    const { build, skippedGems } = importSkills([glare, spark], [belt]);
+    expect(skippedGems).toEqual([]);
+    expect(build.skills).toHaveLength(2);
+    expect(build.skills[1]!.gems[0]).toMatchObject({ gemId: 'poe2_spark', level: 20 });
+    expect(build.skills[1]!.gems[0]!.fromItem).toBeUndefined();
+    expect(build.skills[1]!.slot).toBeUndefined();
+    expect(build.skills[0]).not.toHaveProperty('weaponSets');
+
+    const incoming = character([spark, { ...glare, socketedItems: [] }], [belt]);
+    const merged = reconcileCharacterImportSkills(incoming, build);
+    for (const current of [build, merged, roundTrip(build)]) {
+      const groups = current.skills.filter(g => g.gems[0]?.skillIdAttr === 'BlazingGlarePlayer');
+      expect(groups).toHaveLength(1);
+      const group = groups[0]!;
+      expect(group).toMatchObject({ slot: 'Belt', source: "Item:Belt:Solerai's Radiance" });
+      expect(group.weaponSets ?? [1, 2, 3]).toEqual([1, 2, 3]);
+      expect(group.gems[0]).toMatchObject({
+        gemId: 'poe2_blazingglare', fromItem: true, level: 19, quality: 12,
+      });
+      expect(group.gems.slice(1).map(g => g.gemId)).toEqual([
+        'poe2_cooldownrecoverysupporttwo', 'poe2_elementaldischarge',
+        'poe2_executesupportthree', 'poe2_elementalpenetrationsupport',
+      ]);
+      expect(discoverGrantedSkills(current).filter(g => g.skillNameRaw === 'Blazing Glare'))
+        .toEqual([expect.objectContaining({ alreadyLinkedGroupId: group.id })]);
+    }
+  });
+
+  it.each([0, 4])('diagnoses missing grants and skips the entire group with %i supports', count => {
+    const active = { ...glare, socketedItems: glare.socketedItems!.slice(0, count) };
+    const { build, skippedGems } = importSkills([active, skill('Spark')], []);
+    expect(build.skills).toMatchObject([{ gems: [{ gemId: 'poe2_spark' }] }]);
+    expect(skippedGems).toEqual([{ name: 'Blazing Glare', kind: 'active', skippedSupportCount: count, slot: undefined }]);
+  });
+
+  it('rejects ambiguous grants across equipped weapon sets', () => {
+    const { build, skippedGems } = importSkills([skill('Anchor Drop', undefined, true)],
+      [tidebreaker('Weapon'), tidebreaker('Weapon2')]);
+    expect(build.skills.map(g => g.gems[0]?.gemId)).not.toContain('poe2_anchordrop');
+    expect(skippedGems).toEqual([{ name: 'Anchor Drop', kind: 'active', skippedSupportCount: 1, slot: undefined }]);
+  });
+
+  it('binds Anchor Drop to the granting swap weapon', () => {
+    const build = character([skill('Anchor Drop')], [tidebreaker('Weapon2')]);
+    expect(build.skills[0]).toMatchObject({
+      slot: 'Weapon 1 Swap', weaponSets: [2], source: 'Item:Weapon 1 Swap:Tidebreaker',
+      gems: [{ gemId: 'poe2_anchordrop', skillIdAttr: 'AnchorDropPlayer', fromItem: true }],
+    });
+  });
+
+  it.each(['炽燃怒视', '怒炎之視'])('matches %s on either skill name field', name => {
+    for (const raw of [skill(name), { baseType: name }]) {
+      expect(character([raw], [belt]).skills[0]).toMatchObject({
+        slot: 'Belt', gems: [{ skillIdAttr: 'BlazingGlarePlayer', fromItem: true }],
+      });
+    }
+  });
+
+  it('never binds an item trigger as a support or a support flagged as the first gem', () => {
+    const support = { ...skill('Blazing Glare'), support: true };
+    const { build, skippedGems } = importSkills([{ ...skill('Spark'), socketedItems: [support] }, support], [belt]);
+    expect(build.skills).toMatchObject([{ gems: [{ gemId: 'poe2_spark' }] }]);
+    expect(skippedGems).toMatchObject([
+      { name: 'Blazing Glare', kind: 'support', parentSkillName: 'Spark' },
+      { name: 'Blazing Glare', kind: 'active', skippedSupportCount: 0 },
+    ]);
+  });
+
+  it('ignores Squire grants and keeps ordinary and ascendancy skills independent of equipment', () => {
+    const gear = [
+      { ...item('Iron Ring', 'Ring'), explicitMods: ['Grants Skill: Lightning Bolt', 'Grants Skill: Elemental Storm'] },
+      { ...item('Iron Hat', 'SquireHelm'), grantedSkills: belt.grantedSkills },
+    ];
+    const { build, skippedGems } = importSkills([skill('Lightning Bolt'), skill('Elemental Storm'), glare], gear);
+    expect(build.skills.map(g => g.gems[0]?.gemId)).toEqual(['poe2_lightningbolt', 'poe2_ascendancyelementalstorm']);
+    for (const group of build.skills) {
+      expect(group.gems[0]!.fromItem).toBeUndefined();
+      expect(group.slot).toBeUndefined();
+    }
+    expect(skippedGems).toMatchObject([{ name: 'Blazing Glare', kind: 'active' }]);
+  });
+
+  it('resolves player effects for explicit grants with alternate IDs and multiple variants', () => {
+    const gear = { ...item('Plate Belt', 'Belt'), explicitMods: [
+      'Grants Level 10 Molten Shower Skill', 'Grants Skill: Storm Caster',
+    ] };
+    const build = character([skill('Molten Shower'), skill('Storm Caster')], [gear]);
+    expect(build.skills.map(g => g.gems[0]?.skillIdAttr))
+      .toEqual(['TriggeredMoltenShowerPlayer', 'ByrnabasTornadoColdPlayer']);
+  });
+
+  it('reads base-only grants and deduplicates localized copies on the same item', () => {
+    const mock = vi.spyOn(data, 'getBaseItemStats').mockReturnValue({
+      itemType: 'Belt', implicit: '+10 to Strength\\nGrants Skill: Level 19 [BlazingGlare|Blazing Glare]',
+    });
+    try {
+      const base = item('Plate Belt', 'Belt');
+      for (const gear of [base, { ...base, implicitMods: ['Grants Skill: 怒炎之視'] }]) {
+        expect(character([skill('Blazing Glare')], [gear]).skills[0]).toMatchObject({
+          slot: 'Belt', gems: [{ skillIdAttr: 'BlazingGlarePlayer', fromItem: true }],
+        });
+      }
+    } finally {
+      mock.mockRestore();
+    }
   });
 });
 
