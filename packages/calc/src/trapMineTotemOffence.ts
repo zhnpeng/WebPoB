@@ -250,6 +250,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     weaponModFlags, activeLevel, hollowBellInput,
   } = input;
   const isTrapSkill =
+    (build.game === 'poe2' && (effectiveSkillTypeSet.has('throwstrap') || effectiveSkillTypeSet.has('triggeredbytrap'))) ||
     effectiveSkillTypeSet.has('trap') ||
     effectiveSkillTypeSet.has('trapped') ||
     activeDef.tags.some((t) => t.toLowerCase() === 'trap');
@@ -295,10 +296,15 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     activeDef.attackSpeedMultiplier ??
     sdataAtkSpeedMult;
   // The compact loader supplies a neutral 1.0 even when the gem has no explicit ASM.
-  const resolvedAtkSpeedMult = isDualWieldMaceStrike &&
+  const gemAtkSpeedMult = isDualWieldMaceStrike &&
     (explicitAtkSpeedMult === undefined || explicitAtkSpeedMult === 1) && activeSkillData?.attackSpeedMultiplier === undefined
     ? 1.3
     : explicitAtkSpeedMult ?? 1;
+  // The skill's own final is additive with the gem multiplier, before scaling
+  // both weapon time and additional attack time. Support MORE stays separate.
+  const resolvedAtkSpeedMult = build.game === 'poe2'
+    ? Math.max(0.05, gemAtkSpeedMult + Number(activeSkillData?.attackSpeedFinal ?? 0) / 100)
+    : gemAtkSpeedMult;
   const additionalAttackTimeScaled = hasAdditionalAttackTime
     ? rawAdditionalAttackTime / Math.max(0.05, resolvedAtkSpeedMult)
     : 0;

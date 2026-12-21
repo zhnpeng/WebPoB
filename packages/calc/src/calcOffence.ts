@@ -87,7 +87,99 @@ import {
 } from './skillActorRuntime.js';
 import type { PostPoolUniqueResult, PreStatUniqueResult } from './uniqueMechanicsRuntime.js';
 
+interface AverageLeech {
+  resource: 'Life' | 'Mana' | 'EnergyShield';
+  source: 'trap' | 'mine' | 'twoHand' | 'weapon' | 'skill';
+  main: number;
+  off?: number;
+  instant: number;
+  duration: number;
+  rate: number;
+  perHit: number;
+  onHit: number;
+}
+
+// PoB 2 monsterLeechResistanceTable, basis points starting at enemy level 31.
+const leechResistance = [
+  248, 638, 987, 1416, 1835, 2246, 2634, 3013, 3384, 3742, 4077, 4405, 4717, 5022, 5307,
+  5453, 5601, 5749, 5892, 6038, 6178, 6314, 6453, 6586, 6718, 6848, 6973, 7097, 7218, 7336,
+  7453, 7565, 7674, 7781, 7884, 8003, 8119, 8227, 8332, 8432, 8528, 8619, 8706, 8789, 8867,
+  8942, 9013, 9080, 9144, 9204, 9262, 9316, 9367, 9415, 9460, 9502, 9542, 9579, 9613, 9645,
+  9675, 9703, 9729, 9752, 9775, 9795, 9814, 9831, 9847, 9861,
+];
+
+type LeechHand = { db: ModDB; flags: number; hit: ReturnType<typeof computeOffenceCriticalHit> };
+
+// Average display models one use. Instant recovery has no per-second component.
+// Simultaneous hits sum instant amounts but only the strongest ongoing instance applies.
+function averageLeech(
+  db: ModDB, enemy: ModDB, hands: LeechHand[], kw: number, enemyLevel: number,
+  source: AverageLeech['source'], simultaneous: boolean, combined: boolean,
+): AverageLeech[] {
+  const out: AverageLeech[] = [];
+  const resist = (leechResistance[Math.min(enemyLevel, 100) - 31] ?? 0) / 10000;
+  const flags = hands[0]!.flags;
+  const mult = (names: string | string[]) =>
+    Math.max(0, 1 + db.sum('INC', names, flags, kw) / 100) * db.more(names, flags, kw);
+  for (const resource of ['Life', 'Mana', 'EnergyShield'] as const) {
+    if (db.flag('CannotGain' + resource, flags, kw)) continue;
+    const prefix = resource === 'EnergyShield' ? 'Es' : resource;
+    const blocked = db.flag('CannotLeech' + resource, flags, kw) || enemy.flag('CannotLeech' + resource + 'FromSelf');
+    const rolls = hands.map(({ db: hand, flags: f, hit }) => {
+      const dmg = hit.damageByType;
+      const mod = hit.effectiveCritMultiplier * hit.doubleDamageMult;
+      const total = DAMAGE_TYPES.reduce((sum, dt) => sum + (dmg[dt].min + dmg[dt].max) / 2, 0);
+      let amount = 0, spread = 0;
+      if (!blocked && total > 0) {
+        const generic = hand.sum('BASE', ['Damage' + resource + 'Leech', 'DamageLeech'], f, kw);
+        // The PoE 2 parser emits LifeLeech / ManaLeech / EsLeech for physical leech.
+        const phys = hand.sum('BASE', prefix + 'Leech', f, kw);
+        for (const dt of DAMAGE_TYPES) {
+          const ele = dt === 'Fire' || dt === 'Cold' || dt === 'Lightning';
+          const pct = generic + hand.sum('BASE', dt + 'Damage' + resource + 'Leech', f, kw)
+            + (ele ? hand.sum('BASE', 'ElementalDamage' + resource + 'Leech', f, kw) : 0)
+            + (dt === 'Physical' || hand.flag(resource + 'LeechFrom' + dt + 'Damage', f, kw) ||
+              (ele && hand.flag(resource + 'LeechFromElementalDamage', f, kw)) ? phys : 0);
+          amount += (dmg[dt].min + dmg[dt].max) / 2 * pct / 100;
+          spread += (dmg[dt].max - dmg[dt].min) * pct / 100;
+        }
+      }
+      const scale = total > 0 ? Math.min(mod, 40000 / total) : 0;
+      return { amount: amount * scale, spread: spread * scale, damage: total * mod };
+    });
+    const main = rolls[0]!.amount;
+    const off = rolls[1]?.amount;
+    let avg = main, ongoing = main;
+    if (off !== undefined) {
+      if (combined) {
+        const [a, b] = [rolls[0]!.damage, rolls[1]!.damage];
+        avg = ongoing = (main * Math.max(1, a / 40000) + off * Math.max(1, b / 40000)) / Math.max(1, (a + b) / 40000);
+      } else if (simultaneous) {
+        avg = main + off;
+        // Two pooled rolls take the 2/3 point of the averaged range.
+        const pooled = avg / 2 + (rolls[0]!.spread + rolls[1]!.spread) / 12;
+        ongoing = Math.max(main, off, main && off ? pooled : 0);
+      } else {
+        avg = ongoing = (main + off) / 2;
+      }
+    }
+    const onHit = db.sum('BASE', resource + 'OnHit', flags, kw);
+    if (!(avg > 0 || onHit > 0)) continue;
+    const instantFraction = db.flag('Instant' + resource + 'Leech', flags, kw) ? 1 : Math.min(1, Math.max(0,
+      db.sum('BASE', ['Instant' + resource + 'Leech', prefix + 'InstantLeechPct', 'InstantLeechPct'], flags, kw) / 100));
+    const scale = mult(resource + 'LeechAmount') * (1 - resist);
+    const instant = avg * instantFraction * scale;
+    const duration = 1 / Math.max(0.01, mult([resource + 'LeechRate', resource + 'LeechSpeed']));
+    const recovery = db.flag('UnaffectedByNonInstant' + resource + 'Leech', flags, kw)
+      ? 0 : mult([resource + 'RecoveryRate', 'RecoveryRate']);
+    const overTime = ongoing * (1 - instantFraction) * scale * recovery;
+    out.push({ resource, source, main, off, instant, duration, rate: overTime / duration, perHit: instant + overTime, onHit });
+  }
+  return out;
+}
+
 export interface MainSkillLeechMeta {
+  average?: AverageLeech[];
   rawLifeLeechPerSec: number;
   rawEsLeechPerSec: number;
   instantLifeLeechPct: number;
@@ -383,6 +475,15 @@ export function computeGroupOffence(
   }
   const activeSkillData: Record<string, number | boolean | string> | undefined =
     Object.keys(mergedActiveSkillData).length > 0 ? mergedActiveSkillData : undefined;
+  // The compact trap definition holds the damaging effect and its separate
+  // throw. PoB lists the damage first and the non-damaging throw second.
+  if (build.game === 'poe2' && activeSkillData && effectiveSkillTypeSet.has('throwstrap') &&
+      ((!mainGroup.mainActiveSkillIndex && chosenActiveInst?.skillIdAttr?.endsWith('ThrowPlayer')) ||
+       (mainGroup.mainActiveSkillIndex === 2 && mainGroup.gems.filter(g => g.enabled &&
+         getGemById('poe2', g.gemId)?.category === 'active').length === 1))) {
+    activeSkillData.noDirectHit = true;
+    activeSkillData.showAverage = false;
+  }
   if (build.game === 'poe2' && (activeDef.id === 'poe2_pinnacleofpower' ||
     (activeDef.id === 'poe2_winddancer' && (chosenActiveInst?.statSetIndex ?? mainGroup.statSetIndex ?? 1) === 1))) {
     const disabled = computeGroupOffence(build, baseBuses, _defence, undefined);
@@ -924,7 +1025,8 @@ export function computeGroupOffence(
       (effectiveSkillTypeSet.has('usedbytotem') || effectiveSkillTypeSet.has('summonstotem')))
       ? KeywordFlag.Totem
       : 0) |
-    (effectiveSkillTypeSet.has('trap') || effectiveSkillTypeSet.has('trapped')
+    (effectiveSkillTypeSet.has('trap') || effectiveSkillTypeSet.has('trapped') ||
+      (build.game === 'poe2' && (effectiveSkillTypeSet.has('throwstrap') || effectiveSkillTypeSet.has('triggeredbytrap')))
       ? KeywordFlag.Trap
       : 0) |
     (effectiveSkillTypeSet.has('mine') || effectiveSkillTypeSet.has('remotemined')
@@ -948,6 +1050,34 @@ export function computeGroupOffence(
        isMartialArtistSkill(activeDef, 'poe2_hollowresonance', 'HollowResonancePlayer'))) {
     skillDb.addMod({ name: 'Damage', type: 'MORE', value: 15, flags: ModFlag.Attack,
       keywordFlags: 0, source: 'Way of the Mountain' });
+  }
+  if (build.game === 'poe2' && activeSkillData?.consumeFreezeDamage &&
+      (build.config.rawInputs?.conditionEnemyFrozen || skillDb.getEvalContext().conditions.EnemyFrozen ||
+       groupEnemyDb.getEvalContext().conditions.Frozen)) {
+    skillDb.addMod({ name: 'Damage', type: 'MORE', value: Number(activeSkillData.consumeFreezeDamage),
+      flags: 0, keywordFlags: 0, source: activeDef.name.en });
+  }
+  const shards = Number(build.config.rawInputs?.jaggedEdgeShards ?? 0);
+  if (build.game === 'poe2' && isAttack && (flags & ModFlag.Melee) && shards > 0) {
+    // Only the strongest enabled copy of the persistent buff applies.
+    let level = 0;
+    for (const group of build.skills) {
+      if (!group.enabled || (group.weaponSets?.length && !group.weaponSets.includes(build.activeWeaponSet)) ||
+          !isSlotActiveForWeaponSet(group.slot, build.activeWeaponSet, build.game)) continue;
+      for (const gem of group.gems) {
+        if (gem.enabled && gem.gemId === 'poe2_jaggededge') level = Math.max(level, gem.level);
+      }
+    }
+    const buff = level > 0 && getGemById('poe2', 'poe2_jaggededge');
+    if (buff) {
+      const effectiveLevel = level + resolveGemBonuses(buff, baseBuses.playerDb, []).levelBonus;
+      const stats = resolveGemLevelEntry(buff, effectiveLevel)?.skillData ?? buff.skillData;
+      const count = Math.min(Math.floor(shards), Number(stats?.jaggedEdgeShardsLimit ?? 0));
+      for (const bound of ['Min', 'Max']) {
+        skillDb.addMod({ name: `Physical${bound}`, type: 'BASE', value: count * Number(stats?.[`jaggedEdge${bound}`] ?? 0),
+          flags: ModFlag.Melee, keywordFlags: 0, source: buff.name.en });
+      }
+    }
   }
   if (build.game === 'poe2' && activeSkillData?.warcryDamageAppliesToSkill) {
     const damageMods = skillDb.entriesByPrefix('Damage').find(([name]) => name === 'Damage')?.[1] ?? [];
@@ -1247,9 +1377,10 @@ export function computeGroupOffence(
       source: "Wind Serpent's Fury alternate quality",
     });
   }
-  const projCount =
-    addProjAsChains || skillDb.flag('NoAdditionalProjectiles', flags, kwFlags) ||
-    skillDb.flag('SingleProjectile', flags, kwFlags)
+  const projCount = build.game === 'poe2' && activeSkillData?.fixedProjectileCount
+    ? 1 + Number(activeSkillData.extraBaseProjectiles ?? 0)
+    : addProjAsChains || skillDb.flag('NoAdditionalProjectiles', flags, kwFlags) ||
+      skillDb.flag('SingleProjectile', flags, kwFlags)
       ? 1
       : Math.max(1, Math.floor((1 + rawExtraProj) * skillDb.more('ProjectileCount', flags, kwFlags)));
   skillDb.setStat('ProjectileCount', projCount);
@@ -2085,7 +2216,7 @@ export function computeGroupOffence(
   const minionRevivalTime = computePoe2MinionRevivalTime(build.game, activeDef, skillDb, flags, kwFlags);
 
   // Step A: Base Min/Max per DamageType before conversion
-  const computeOffenceBaseDamageResult = computeOffenceBaseDamage({
+  const baseInput = {
     isNonWeaponAttack,
     build, isAttack, isDualWield, mainWeaponStats,
     offWeaponStats, skillDb, flags, kwFlags,
@@ -2096,7 +2227,8 @@ export function computeGroupOffence(
     groupEnemyDb, compatibleSupportNames, mainGroup, _defence,
     postUniqueRes, activePowerCharges, xmlExplicitStages, supportCandidates,
     baseBuses, socketedRules, supportEffectiveLevels,
-  });
+  };
+  const computeOffenceBaseDamageResult = computeOffenceBaseDamage(baseInput);
   let {
     isShieldOffHandAttack, offHandSetMin, isUnarmedConcoction, linkedSupportNames,
     specialSkillDmg, packets, forceMainHand, offHandAttackTimeMs,
@@ -2633,7 +2765,7 @@ export function computeGroupOffence(
   }
 
   // Step E: Crit Chance & Crit Multiplier (PoE 1 additive CritMulti vs PoE 2 scaled CritDamageBonus + Lucky/Bifurcated)
-  const critHitResult = computeOffenceCriticalHit({
+  const critInput = {
     skillDb, flags, kwFlags, build,
     groupEnemyDb, isAttack, mainWeaponStats, isShieldOffHandAttack,
     activeSkillData, offHandSetMin, isNonWeaponAttack, activeDef,
@@ -2645,7 +2777,8 @@ export function computeGroupOffence(
     enemyGlobalDmgTakenInc, enemyGlobalDmgTakenMore, poe1FistOfWarHitEffect, curseFireRes,
     curseColdRes, postUniqueRes, curseLightRes, uniqueGearResult,
     preUniqueRes, curseChaosRes,
-  });
+  };
+  const critHitResult = computeOffenceCriticalHit(critInput);
   let {
     weaponBaseCrit, enemyCritBonus, hasDiamondShrine, totalAvgHit,
     effectiveCritMultiplier, doubleDamageMult, critChance, preMitigationHitByType,
@@ -3317,10 +3450,34 @@ export function computeGroupOffence(
       if (typeof source.value === 'number' && source.value >= 1e9) source.value = '∞';
     }
   }
-  const isProxySkillForLeech = isTrapSkill || isMineSkill || effectiveSkillTypeSet.has('totem');
+  const isProxySkillForLeech = (build.game === 'poe1' && (isTrapSkill || isMineSkill)) || effectiveSkillTypeSet.has('totem');
   let rawLifeLeechPerSec = 0;
   let rawEsLeechPerSec = 0;
-  if (hitDps > 0) {
+  let average: AverageLeech[] | undefined;
+  if (build.game === 'poe2' && showAverage && !isProxySkillForLeech && !isFakeHitPoe2 && effectiveCanHit) {
+    let hands: LeechHand[] = [{ db: skillDb, flags, hit: critHitResult }];
+    if (isAttack && isDualWield && mainWeaponStats && offWeaponStats && !forceMainHand) {
+      // Reuse the same conversion and mitigation paths with each hand's own
+      // damage, conditions and weapon flags. Keep the combined hit untouched.
+      hands = [mainWeaponStats, offWeaponStats].map((weapon, index) => {
+        const db = skillDb.clone();
+        db.setCondition('MainHandAttack', index === 0);
+        db.setCondition('OffHandAttack', index === 1);
+        const handWeaponFlags = weaponTypeToModFlags(weapon.weaponType, weapon.twoHanded);
+        const handFlags = (flags & ~weaponModFlags) | handWeaponFlags;
+        const hand = { skillDb: db, flags: handFlags, isDualWield: false, mainWeaponStats: weapon,
+          weaponStats: weapon, offWeaponStats: undefined, groupEnemyDb: groupEnemyDb.clone() };
+        const base = computeOffenceBaseDamage({ ...baseInput, ...hand });
+        const hit = computeOffenceCriticalHit({ ...critInput, ...hand, packets: base.packets,
+          weaponModFlags: handWeaponFlags, specialSkillDmg: base.specialSkillDmg,
+          hitChance: handHitChances?.[index] ?? hitChance });
+        return { db, flags: handFlags, hit };
+      });
+    }
+    average = averageLeech(skillDb, groupEnemyDb, hands, kwFlags, build.config.enemyLevel,
+      isTrapSkill ? 'trap' : isMineSkill ? 'mine' : !isAttack ? 'skill' : weaponStats?.twoHanded ? 'twoHand' : 'weapon',
+      Boolean(activeSkillData?.doubleHitsWhenDualWielding), Boolean(activeSkillData?.combinesHitsWhenDualWielding));
+  } else if (effectiveHitDps > 0) {
     const totalAvgHitByType = DAMAGE_TYPES.reduce(
       (sum, dt) => sum + (damageByType[dt].min + damageByType[dt].max) * 0.5,
       0,
@@ -3474,6 +3631,7 @@ export function computeGroupOffence(
       ...(resolvedLifeCost > 0 ? { lifeCost: resolvedLifeCost } : {}),
     };
   mainSkillLeechMetaByOffence.set(offenceOutput, {
+    average,
     rawLifeLeechPerSec,
     rawEsLeechPerSec,
     instantLifeLeechPct,
@@ -3508,7 +3666,8 @@ export function computeGroupOffence(
     ...(sustainedFocus ? { bellTriggerRate: speedExact } : {}),
     ...(build.game === 'poe2' && effectiveSkillTypeSet.has('appliescurse')
       ? { curseTiming: curseTiming(skillDb, flags, kwFlags, activeSkillData, compatibleSupportNames) } : {}),
-    triggerSourceRates: { hitRate: triggerHitRate, useRate: speedExact, critChance },
+    triggerSourceRates: { hitRate: triggerHitRate,
+      useRate: build.game === 'poe2' && activeSkillData?.channelPercentOfAttackTime ? hitRateForDps : speedExact, critChance },
     attackHitRate: isAttack ? triggerHitRate : 0,
     attackUseRate: isAttack && !isTrapSkill && !isMineSkill && !effectiveSkillTypeSet.has('totem') &&
       triggerRate === undefined ? hitRateForDps : 0,

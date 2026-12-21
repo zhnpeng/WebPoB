@@ -561,6 +561,29 @@ local function extractLevelSnapshot(ge, ss, level)
   if isPoe2 and ge.support and type(lvl.manaMultiplier) == "number" then
     out.sdata = { manaMultiplier = lvl.manaMultiplier }
   end
+  if isPoe2 then
+    -- Compact flags use WebPoB's bit layout (Hit = 4, Ignite = 131072).
+    local hit = stats["support_stronger_ignites_hit_damage_+%_final"]
+    local ignite = stats["support_stronger_ignites_ignite_effect_+%_final"]
+    if hit and ignite then
+      out.cmods = {
+        { n = "Damage", t = "MORE", f = 4, v = hit },
+        { n = "AilmentMagnitude", t = "MORE", k = 131072, v = ignite },
+      }
+    end
+    if stats["skill_buff_grants_maximum_jagged_edges_+"] then
+      out.sdata = {
+        jaggedEdgeShardsLimit = stats["skill_buff_grants_maximum_jagged_edges_+"],
+        jaggedEdgeMin = stats.skill_buff_grants_jagged_edge_melee_attack_minimum_added_physical_damage,
+        jaggedEdgeMax = stats.skill_buff_grants_jagged_edge_melee_attack_maximum_added_physical_damage,
+      }
+    end
+    local freeze = stats["active_skill_consume_enemy_freeze_to_gain_damage_+%_final"]
+    if freeze then
+      out.sdata = out.sdata or {}
+      out.sdata.consumeFreezeDamage = freeze
+    end
+  end
 
   -- Base spell damage
   local dmg = {}
@@ -664,7 +687,11 @@ local function extractLevelSnapshot(ge, ss, level)
           -- evaluated at each level just like damage, with the map's units.
           if type(m) == "table" and m.name == "SkillData" and type(m.value) == "table" and type(m.value.key) == "string" then
             local val = m.value.value
-            if val == nil then val = sv / (mapEntry.div or 1) end
+            if val == nil then
+              val = sv / (mapEntry.div or 1)
+              -- base_number_of_projectiles includes the implicit first projectile.
+              if isPoe2 and m.value.key == "extraBaseProjectiles" then val = val + (mapEntry.base or 0) end
+            end
             if type(val) == "number" or type(val) == "boolean" then
               out.sdata = out.sdata or {}
               out.sdata[m.value.key] = val
@@ -773,7 +800,38 @@ for _, gemKey in ipairs(gemKeys) do
           rec.sdata = {}
           for k, v in pairs(ge.skillData) do rec.sdata[k] = v end
         end
-        if ge.statSets and #ge.statSets > 1 then rec.statSets = ge.statSets end
+        if lv20.cmods then rec.cmods = lv20.cmods end
+        local partEffect = ge
+        if isPoe2 and ge.skillTypes and ge.skillTypes[SkillType.ThrowsTrap] then
+          for _, id in ipairs(additional) do
+            local triggered = data.skills[id]
+            if triggered and triggered.skillTypes and triggered.skillTypes[SkillType.TriggeredByTrap] then
+              partEffect = triggered
+              break
+            end
+          end
+        end
+        if partEffect.statSets and #partEffect.statSets > 1 then
+          -- Retain evaluated part data alongside the raw stat sets. In particular,
+          -- a secondary projectile count must never be inherited by the primary.
+          rec.statSets = {}
+          for i, part in ipairs(partEffect.statSets) do
+            local exported = {}
+            for k, v in pairs(part) do exported[k] = v end
+            local snapshot = partEffect == ge and i == 1 and lv20 or extractLevelSnapshot(partEffect, part, targetLv)
+            if snapshot and snapshot.sdata then
+              exported.sdata = snapshot.sdata
+              if snapshot.sdata.consumeFreezeDamage then
+                exported.ls = {}
+                for L in ipairs(part.levels) do
+                  local snap = extractLevelSnapshot(partEffect, part, L)
+                  if snap then exported.ls[tostring(L)] = { sdata = snap.sdata } end
+                end
+              end
+            end
+            rec.statSets[i] = exported
+          end
+        end
         if ge.castTime and ge.castTime > 0 then rec.ct = ge.castTime end
         local cd = (lvl20 and lvl20.cooldown) or (ssLvl20 and ssLvl20.cooldown)
         if cd and cd > 0 then rec.cd = cd end
@@ -788,7 +846,7 @@ for _, gemKey in ipairs(gemKeys) do
         if crit and crit > 0 then rec.cc = crit end
         if lvl20 and lvl20.attackSpeedMultiplier and lvl20.attackSpeedMultiplier ~= 0 then
           rec.asm = math.floor((1 + lvl20.attackSpeedMultiplier / 100) * 1000 + 0.5) / 1000
-        elseif stats20 and stats20["active_skill_attack_speed_+%_final"] and stats20["active_skill_attack_speed_+%_final"] ~= 0 then
+        elseif not isPoe2 and stats20 and stats20["active_skill_attack_speed_+%_final"] and stats20["active_skill_attack_speed_+%_final"] ~= 0 then
           rec.asm = math.floor((1 + stats20["active_skill_attack_speed_+%_final"] / 100) * 1000 + 0.5) / 1000
         end
         if lvl20 and lvl20.manaReservationPercent and lvl20.manaReservationPercent > 0 then
@@ -827,7 +885,12 @@ for _, gemKey in ipairs(gemKeys) do
         -- Multi-level scaling snapshots
         local ls = {}
         local lsCount = 0
-        for _, L in ipairs(SAMPLE_LEVELS) do
+        local levels = SAMPLE_LEVELS
+        if rec.sdata and rec.sdata.jaggedEdgeShardsLimit then
+          levels = {}
+          for L in ipairs(ge.levels) do table.insert(levels, L) end
+        end
+        for _, L in ipairs(levels) do
           if ge.levels and ge.levels[L] and L ~= targetLv then
             local snap = extractLevelSnapshot(ge, ss, L)
             if snap and (snap.bd or snap.am or snap.st or snap.sdata) then

@@ -75,6 +75,40 @@ export function assembleCalcOutput(
 
   // Leech rates are capped by the standard PoE maximum recovery per second; instant leech bypasses non-instant suppression.
   const leechMeta = getMainSkillLeechMeta(offence);
+  const averageLeechRows: StatBreakdownRow[] = [];
+  for (const leech of leechMeta?.average ?? []) {
+    const { resource, source, main, off, instant, duration, rate, perHit, onHit } = leech;
+    const [en, zh, tw] = {
+      Life: ['Life', '生命', '生命'], Mana: ['Mana', '魔力', '魔力'],
+      EnergyShield: ['ES', '能量护盾', '能量護盾'],
+    }[resource] as [string, string, string];
+    const [origin, originZh, originTw] = {
+      trap: ['Trap', '陷阱', '陷阱'], mine: ['Mine', '地雷', '地雷'],
+      twoHand: ['Two-handed weapon', '双手武器', '雙手武器'],
+      weapon: ['Main hand', '主手', '主手'], skill: ['Skill', '技能', '技能'],
+    }[source] as [string, string, string];
+    const row = (label: string, labelZh: string, labelZhTw: string, value: number): StatBreakdownRow => ({
+      label: en + ' ' + label, labelZh: zh + labelZh, labelZhTw: tw + labelZhTw,
+      category: 'defence', base: value, incPct: 0, moreMultiplier: 1, total: value, sources: [],
+    });
+    if (main > 0 || off) {
+      averageLeechRows.push(row('Leech Base · ' + origin, '偷取基础值 · ' + originZh, '偷取基礎值 · ' + originTw, main));
+      if (off !== undefined) averageLeechRows.push(row('Leech Base · Off hand', '偷取基础值 · 副手', '偷取基礎值 · 副手', off));
+      averageLeechRows.push({
+        ...row('Leech Rate', '偷取速率', '偷取速率', rate), unit: '/s',
+        base: perHit - instant, moreMultiplier: 1 / duration,
+        note: `Over-time recovery over ${duration.toFixed(2)} s. Instant leech is counted per use.`,
+        noteZh: `持续恢复时间为 ${duration.toFixed(2)} 秒。立即偷取按每次使用计算。`,
+        noteZhTw: `持續恢復時間為 ${duration.toFixed(2)} 秒。立即偷取按每次使用計算。`,
+      });
+      if (resource === 'Life') defence.lifeLeechRate = rate;
+      if (resource === 'EnergyShield') defence.esLeechRate = rate;
+      if (instant > 0) averageLeechRows.push(row('Instant Leech per Use', '每次使用立即偷取', '每次使用立即偷取', instant));
+      averageLeechRows.push(row('Leech per Hit', '每次击中偷取', '每次擊中偷取', perHit));
+    }
+    if (onHit > 0) averageLeechRows.push(row('Gain on Hit', '击中回复', '擊中回復', onHit),
+      row('Recovery per Hit', '每次击中总回复', '每次擊中總回復', perHit + onHit));
+  }
   const fallbackSkillFlags =
     offence.skillType === 'Attack'
       ? ModFlag.Attack | ModFlag.Hit
@@ -335,10 +369,11 @@ export function assembleCalcOutput(
       note: `Base delay: ${rechargeDelayBase.toFixed(1)}s; divided by faster start modifier.`,
       noteZh: `基础延迟：${rechargeDelayBase.toFixed(1)} 秒；除以充能提前修正。`,
       noteZhTw: `基礎延遲：${rechargeDelayBase.toFixed(1)} 秒；除以充能提前修正。` },
-    ...((defence.esLeechRate ?? 0) > 0 ? [{ label: 'ES Leech Rate', labelZh: '能量护盾偷取速率', labelZhTw: '能量護盾偷取速率', category: 'defence' as const, unit: '/s' as const, ...db.calcStat('EsLeech'), total: defence.esLeechRate! }] : []),
+    ...(!leechMeta?.average && (defence.esLeechRate ?? 0) > 0 ? [{ label: 'ES Leech Rate', labelZh: '能量护盾偷取速率', labelZhTw: '能量護盾偷取速率', category: 'defence' as const, unit: '/s' as const, ...db.calcStat('EsLeech'), total: defence.esLeechRate! }] : []),
   ] : [];
   const charmSlots = db.calcStat('CharmSlots');
   const defenceRows: StatBreakdownRow[] = [
+    ...averageLeechRows,
     ...(build.game === 'poe2' && (charmSlots.base > 0 || charmSlots.total > 0)
       ? [{ label: 'Charm Limit', labelZh: '咒符栏位上限', labelZhTw: '護符欄位上限',
           category: 'defence' as const, ...charmSlots }] : []),

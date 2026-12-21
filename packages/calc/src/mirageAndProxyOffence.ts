@@ -299,6 +299,8 @@ export function computeProxySequence(input: ProxySequenceInput): ProxySequenceRe
     hitRateForDps = 1 / Math.max(rawHitTime, minChan);
   } else if (
     build.game === 'poe2' &&
+    // Only these three upstream pre-calculation hooks copy channel end
+    // duration to hitTimeMultiplier. Other channels use their own cadence.
     ['snipe', 'gathering storm', 'perfect strike'].includes(activeNameLower) &&
     typeof activeSkillData?.channelPercentOfAttackTime === 'number' &&
     activeSkillData.channelPercentOfAttackTime > 0 &&
