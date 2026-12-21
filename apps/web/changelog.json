@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.61",
+    "date": "2026-12-21",
+    "notes": {
+      "zh-CN": [
+        "修复 PoE 2 1.0 瘟疫使者及全量多段／伴生主动技能的辅助宝石匹配池缺陷：前后端现按主技能与伴生技能独立判定兼容关系（不混入主光环的持续限制），瘟疫使者链接星界投射、迸发之疫、处决 II、混沌专精、物理专精、活力 I／II、吞灵 I 等辅助宝石不再误报「不兼容当前技能」，且辅助选择器与技能计算（含迸发之疫触发子技能与精魂保留）同步生效；同时补齐 160 颗辅助宝石的召唤物类型忽略规则及释放辅助的类型约束。",
+        "PoE 2 1.0 骑士升华「召唤侍从」新增完整 6 槽侍从装备系统（侍从主手／副手／头盔／胸甲／手套／鞋子），支持在装备纸娃娃与技能栏快捷查看、穿戴与替换，自动校验非魔符近战战技武器与双手武器副手占位，并提供独立的侍从武器／属性与连携技能伤害计算（不污染角色自身面板）。",
+        "装备页升级为通用「构筑暂存箱（未装备物品）」列表：由于游戏官方角色导出数据暂未包含侍从槽位绑定，导入构筑中的未挂载装备（如「囚神杵」等）现可直接展示并支持一键装备给侍从或角色，同时在侍从空槽时提供清晰引导并随分享码完整保存。"
+      ],
+      "zh-TW": [
+        "修正 PoE 2 1.0 病疫之難與全量多段／伴生主動技能的輔助寶石匹配池缺陷：前後端現依主技能與伴生技能獨立判定相容性（不混入主光環的持續限制），病疫之難串聯星空投影、爆裂瘟疫、處刑 II、混沌專精、物理專精、活力 I／II、食人 I 等輔助寶石不再誤報「與目前技能不相容」，輔助選擇器與技能計算（含爆裂瘟疫觸發子技能與精魂保留）同步生效；同時補齊 160 顆輔助寶石的召喚物類型忽略規則與釋放輔助的類型限制。",
+        "PoE 2 1.0 騎士昇華「召喚侍從」新增完整 6 格侍從裝備系統（侍從主手／副手／頭盔／胸甲／手套／鞋子），支援於裝備紙娃娃與技能頁快捷檢視、穿戴與替換，自動驗證非魔符近戰戰技武器與雙手武器副手佔位，並提供獨立的侍從武器／屬性與串聯技能傷害計算（不影響角色自身面板）。",
+        "裝備頁升級為通用「流派暫存箱（未裝備物品）」清單：因遊戲官方角色匯出資料暫未包含侍從欄位綁定，匯入流派中的未掛載裝備（如「囚神杵」等）現可直接顯示並支援一鍵裝備給侍從或角色，同時於侍從空槽時提供清晰引導並隨分享碼完整保存。"
+      ],
+      "en": [
+        "Fixed PoE 2 1.0 support gem compatibility for Plague Bearer and 129 multi-effect active skills: both the Skills UI and calculation engine now evaluate each granted effect independently (without mixing Persistent aura exclusions into damaging secondary skills), so Astral Projection, Bursting Plague, Execute II, Chaos Mastery, Physical Mastery, Vitality I/II, and Cannibalism I are properly compatible on Plague Bearer with full support-granted skill and Spirit reservation calculations; also synced ignoreMinionTypes on 160 supports, cannotBeSupported, and Unleash skill-type rules.",
+        "Added a full 6-slot Squire Equipment system for the PoE 2 1.0 Knight ascendancy (Summon Squire: Weapon 1/2, Helmet, Body Armour, Gloves, Boots) with dedicated paperdoll and Skills tab shortcut, non-Talisman melee martial weapon and two-hand offhand validation, and isolated Squire weapon/attribute combat calculations that never pollute player stats.",
+        "Upgraded the Items tab with a general Build Stash (Unequipped Items) panel so unbound items in imported builds (such as Pillar of the Caged God when game character exports omit Squire slot bindings) are immediately visible with one-click Equip to Squire actions, clear export-gap guidance, and full WebPoB share-code persistence."
+      ]
+    }
+  },
+  {
     "version": "0.9.60",
     "date": "2026-12-21",
     "notes": {

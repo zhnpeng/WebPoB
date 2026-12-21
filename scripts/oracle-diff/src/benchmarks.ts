@@ -72,6 +72,15 @@ ${weapon}
     benchmark('plague_bearer_nova', 'Plague Bearer nova charged by Gas Arrow',
       skill('<Gem gemId="Metadata/Items/Gems/SkillGemPlagueBearer" skillId="PlagueBearerPlayer" nameSpec="Plague Bearer" enabled="true" level="20" quality="20"/>', 2) + gas,
       '', 'Warmonger Bow'),
+    benchmark('plague_bearer_multi_effect_supports', 'Plague Bearer linked with Astral Projection, Bursting Plague, Execute II, Chaos Mastery, Vitality I and Cannibalism I',
+      skill(`<Gem gemId="Metadata/Items/Gems/SkillGemPlagueBearer" skillId="PlagueBearerPlayer" nameSpec="Plague Bearer" enabled="true" level="20" quality="20"/>
+    <Gem gemId="Metadata/Items/Gem/SupportGemAstralProjection" skillId="SupportAstralProjectionPlayer" nameSpec="Astral Projection" enabled="true" level="1" quality="0"/>
+    <Gem gemId="Metadata/Items/Gems/SupportGemBurstingPlague" skillId="SupportBurstingPlaguePlayer" nameSpec="Bursting Plague" enabled="true" level="1" quality="0"/>
+    <Gem gemId="Metadata/Items/Gems/SupportGemExecuteTwo" skillId="SupportExecutePlayerTwo" nameSpec="Execute II" enabled="true" level="1" quality="0"/>
+    <Gem gemId="Metadata/Items/Gems/SupportGemChaosMastery" skillId="SupportChaosMasteryPlayer" nameSpec="Chaos Mastery" enabled="true" level="1" quality="0"/>
+    <Gem gemId="Metadata/Items/Gems/SupportGemVitality" skillId="SupportVitalityPlayer" nameSpec="Vitality I" enabled="true" level="1" quality="0"/>
+    <Gem gemId="Metadata/Items/Gems/SupportGemCannibalism" skillId="SupportCannibalismPlayer" nameSpec="Cannibalism I" enabled="true" level="1" quality="0"/>`, 2) + gas,
+      '', 'Warmonger Bow'),
     benchmark('loyalty_two_companions', 'Loyalty on Cerberic Bat alongside an unsupported Guardian Turtle',
       skill(spark) + companion(bat, true) + companion(turtle, false),
       `<Input name="enemyPhysicalDamage" number="100"/><Input name="enemyFireDamage" number="0"/><Input name="enemyColdDamage" number="0"/>

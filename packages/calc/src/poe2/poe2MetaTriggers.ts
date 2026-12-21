@@ -230,7 +230,9 @@ export function resolvePoe2EnergyTrigger(input: {
 }): Poe2EnergyResult {
   const { meta, payloads } = input;
   const db = input.db?.clone() ?? new ModDB();
-  const skillTypes = Object.fromEntries((meta.def.skillTypes ?? []).map(t => [t, true]));
+  const skillTypes: Record<string, boolean> = Object.fromEntries((meta.def.skillTypes ?? []).map(t => [t, true]));
+  if (skillTypes.TriggersOtherSkill) skillTypes.Triggers = true;
+  if (skillTypes.Triggers) skillTypes.TriggersOtherSkill = true;
   db.setEvalContext({ ...db.getEvalContext(), skillTypes });
   db.setCondition('DodgeRolledRecently', true);
   for (const { def, inst } of [meta, ...(input.supports ?? [])]) {

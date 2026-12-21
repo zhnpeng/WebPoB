@@ -1146,7 +1146,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
   const usedTemporaryMinionSkill =
     (mainTags.has('minion') || mainTypes.has('minion') || mainTypes.has('createsminion')) &&
     (mainTypes.has('duration') || (build.game === 'poe2' && mainTags.has('duration'))) &&
-    !['triggered', 'trapped', 'remotemined', 'summonstotem', 'permanentminion', 'persistent', 'hasreservation'].some(
+    !['triggered', 'trapped', 'triggeredbytrap', 'remotemined', 'summonstotem', 'permanentminion', 'persistent', 'hasreservation'].some(
       (type) => mainTypes.has(type),
     ) &&
     !['herald', 'aura', 'persistent', 'totem', 'trap', 'mine', 'trigger'].some((tag) => mainTags.has(tag));

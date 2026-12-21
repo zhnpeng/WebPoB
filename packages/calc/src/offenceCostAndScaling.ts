@@ -862,7 +862,7 @@ export function computeSkillResourceCosts(input: {
   const isPoe2TriggeredTrapDetonation =
     build.game === 'poe2' &&
     effectiveSkillTypeSet.has('triggered') &&
-    effectiveSkillTypeSet.has('trapped');
+    (effectiveSkillTypeSet.has('trapped') || effectiveSkillTypeSet.has('triggeredbytrap'));
   const baseManaTotal = isPoe2TriggeredTrapDetonation
     ? 0
     : levelScaledMana + skillDb.sum('BASE', 'ManaCostBase', flags, kwFlags);
