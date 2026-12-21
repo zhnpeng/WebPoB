@@ -263,12 +263,19 @@ function validItem(x: unknown): x is CraftingItemState {
 
 function validGoal(x: unknown): x is CraftRouteGoal {
   return isObject(x) && nonempty(x.baseName) && intRange(x.itemLevel, 1, 100)
-    && Array.isArray(x.targets) && x.targets.every(t => isObject(t)
-      && (t.side === 'P' || t.side === 'S') && nonempty(t.group) && finite(t.maxTierRank)
-      && (t.sourcePool === undefined || (typeof t.sourcePool === 'string' && VALID_MOD_POOLS.has(t.sourcePool))))
+    && optBool(x.allowLegacyOmens) && optBool(x.promoteSkillPlusOneViaBreach)
+    && (x.marketFinishedPriceEx === undefined || validPrice(x.marketFinishedPriceEx))
+    && Array.isArray(x.targets) && x.targets.length <= 12 && x.targets.every(t => isObject(t)
+      && (t.side === 'P' || t.side === 'S') && nonempty(t.group) && intRange(t.maxTierRank, 1, 99)
+      && (t.sourcePool === undefined || (typeof t.sourcePool === 'string' && VALID_MOD_POOLS.has(t.sourcePool)))
+      && optStr(t.sampleEn) && optStr(t.sampleZh) && optStr(t.sampleZhTw))
     && (x.startingItem === undefined || validItem(x.startingItem))
-    && (x.flexibleGroups === undefined || (Array.isArray(x.flexibleGroups)
-      && x.flexibleGroups.every(g => isObject(g) && strings(g.groups) && finite(g.minCount) && finite(g.maxTierRank))));
+    && (x.flexibleGroups === undefined || (Array.isArray(x.flexibleGroups) && x.flexibleGroups.length <= 12
+      && x.flexibleGroups.every(g => isObject(g)
+        && nonempty(g.id) && (g.side === 'P' || g.side === 'S')
+        && strings(g.groups) && g.groups.length > 0
+        && intRange(g.minCount, 1, 6) && intRange(g.maxTierRank, 1, 99)
+        && typeof g.labelEn === 'string' && typeof g.labelZh === 'string' && typeof g.labelZhTw === 'string')));
 }
 
 function strategy(x: unknown): x is RouteStrategyId {
@@ -291,7 +298,7 @@ function guidedRef(x: unknown): PersistedGuidedSessionRef | null | undefined {
 
 export function validateCraftWorkbenchDraft(raw: unknown): CraftWorkbenchDraftSnapshot | null {
   if (!isObject(raw) || raw.version !== 1 || !finite(raw.updatedAt) || !slot(raw.targetSlot)
-    || !nonempty(raw.selectedBaseName) || !finite(raw.itemLevelInput) || !validItem(raw.craftState)
+    || !nonempty(raw.selectedBaseName) || !intRange(raw.itemLevelInput, 1, 100) || !validItem(raw.craftState)
     || !strings(raw.activeOmenIds) || !counts(raw.consumption)
     || !Array.isArray(raw.historyPast) || !Array.isArray(raw.craftLogs)) return null;
   const historyPast = raw.historyPast.slice(-CRAFT_DRAFT_MAX_HISTORY).filter(validItem);
@@ -329,7 +336,7 @@ export function validateAndNormalizeCraftPlanRecord(
   raw: unknown, opts?: { allowDefaultTimestamps?: boolean },
 ): SavedCraftPlanRecord | null {
   if (!isObject(raw) || !nonempty(raw.id) || !nonempty(raw.name) || !nonempty(raw.baseName)
-    || !finite(raw.itemLevel) || (raw.slot !== 'Any' && !slot(raw.slot))
+    || !intRange(raw.itemLevel, 1, 100) || (raw.slot !== 'Any' && !slot(raw.slot))
     || (raw.mode !== 'route' && raw.mode !== 'workbench')) return null;
   const updatedAt = raw.updatedAt === undefined && opts?.allowDefaultTimestamps ? Date.now() : raw.updatedAt;
   const createdAt = raw.createdAt === undefined && opts?.allowDefaultTimestamps ? updatedAt : raw.createdAt;

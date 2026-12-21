@@ -285,6 +285,34 @@ describe('saved craft plans', () => {
         },
       },
     })).toBeNull();
+    // Route goal target sample strings, flexibleGroup labels/side/id, and top-level itemLevel bounds
+    expect(validateAndNormalizeCraftPlanRecord({
+      ...plan,
+      goal: {
+        ...goal,
+        targets: [{ side: 'P', group: 'IncreasedLife', maxTierRank: 1, sampleEn: {} }],
+      },
+    })).toBeNull();
+    expect(validateAndNormalizeCraftPlanRecord({
+      ...plan,
+      goal: {
+        ...goal,
+        flexibleGroups: [{ id: 'f1', side: 'S', groups: ['FireResistance'], minCount: 1, maxTierRank: 1 }],
+      },
+    })).toBeNull();
+    expect(validateAndNormalizeCraftPlanRecord({
+      ...plan,
+      goal: {
+        ...goal,
+        flexibleGroups: [{
+          id: 'f1', side: 'S', groups: ['FireResistance'], minCount: 1, maxTierRank: 1,
+          labelEn: 'Res', labelZh: '抗性', labelZhTw: '抗性',
+        }],
+      },
+    })).not.toBeNull();
+    expect(validateAndNormalizeCraftPlanRecord({
+      ...plan, mode: 'workbench', itemLevel: 4294967296, workbenchState: state,
+    })).toBeNull();
 
     // Separate names with identical content produce distinct fingerprints
     expect(computeCraftPlanFingerprint({ ...plan, name: 'Plan A' }))
