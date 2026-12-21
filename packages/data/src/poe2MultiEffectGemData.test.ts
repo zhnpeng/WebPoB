@@ -23,6 +23,25 @@ describe('PoE 2 support compatibility in the official gem catalog', () => {
     ]));
   });
 
+  it('keeps primary active skillTypes clean from secondary Triggered/TriggeredByTrap pollution', () => {
+    const ancestral = byId.get('poe2_ancestralcry')!;
+    expect(ancestral.skillTypes).toContain('Area');
+    expect(ancestral.skillTypes).toContain('Warcry');
+    expect(ancestral.skillTypes).not.toContain('Triggered');
+    expect(ancestral.additionalSkillTypeSets?.some(e => e.skillTypes.includes('Triggered'))).toBe(true);
+
+    const clusterTrap = byId.get('poe2_clustertrap')!;
+    expect(clusterTrap.skillTypes).toContain('ThrowsTrap');
+    expect(clusterTrap.skillTypes).not.toContain('TriggeredByTrap');
+    expect(clusterTrap.additionalSkillTypeSets?.some(e =>
+      e.skillTypes.includes('Triggered') && e.skillTypes.includes('TriggeredByTrap'),
+    )).toBe(true);
+
+    const warBanner = byId.get('poe2_warbanner')!;
+    expect(warBanner.skillTypes).not.toContain('Triggered');
+    expect(warBanner.additionalSkillTypeSets?.length).toBeGreaterThan(0);
+  });
+
   it('hydrates additional active effects including their own minion types', () => {
     const multi = gems.filter(gem => gem.category === 'active' && gem.additionalSkillTypeSets?.length);
     expect(multi.length).toBeGreaterThanOrEqual(100);

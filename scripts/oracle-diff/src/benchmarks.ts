@@ -81,6 +81,49 @@ ${weapon}
     <Gem gemId="Metadata/Items/Gems/SupportGemVitality" skillId="SupportVitalityPlayer" nameSpec="Vitality I" enabled="true" level="1" quality="0"/>
     <Gem gemId="Metadata/Items/Gems/SupportGemCannibalism" skillId="SupportCannibalismPlayer" nameSpec="Cannibalism I" enabled="true" level="1" quality="0"/>`, 2) + gas,
       '', 'Warmonger Bow'),
+    // Upstream PoB2 fe64d19f does not implement Squire equipment slots or Squire combat calculations yet;
+    // this golden locks player defence/Spirit/attribute parity with Summon Squire & an unbound Pillar of the Caged God,
+    // while packages/calc/src/poe2/poe2SquireRuntime.test.ts locks WebPoB's 6-slot Squire equipment & attack scaling.
+    {
+      id: 'poe2_v1_knight_squire_player_isolation',
+      title: 'PoE 2 1.0 — Knight Summon Squire player Spirit and defence isolation with unbound Pillar of the Caged God',
+      game: 'poe2',
+      xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Duelist" ascendClassName="Knight" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="3" ascendClassId="2" nodes="50986,52006,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" enabled="true" level="20" quality="0"/>
+    </Skill>
+    <Skill enabled="true" mainActiveSkill="1" source="Tree:52006" set1="true" set2="true">
+      <Gem skillId="SquireCompanionPlayer" nameSpec="Summon Squire" enabled="true" level="20" quality="0"/>
+      <Gem gemId="Metadata/Items/Gems/SkillGemWhirlingAssault" skillId="WhirlingAssaultPlayer" nameSpec="Whirling Assault" enabled="true" level="20" quality="0"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Sceptre
+Chronal Sceptre
+Implicits: 0
+    </Item>
+    <Item id="2">
+Rarity: UNIQUE
+Pillar of the Caged God
+Long Quarterstaff
+Implicits: 0
+16% increased Melee Strike Range with this weapon
+1% increased Area of Effect for Attacks per 10 Intelligence
+1% increased Attack Speed per 10 Dexterity
+12% increased Weapon Damage per 10 Strength
+    </Item>
+    <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyLevel" number="82"/></ConfigSet></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+    },
     benchmark('loyalty_two_companions', 'Loyalty on Cerberic Bat alongside an unsupported Guardian Turtle',
       skill(spark) + companion(bat, true) + companion(turtle, false),
       `<Input name="enemyPhysicalDamage" number="100"/><Input name="enemyFireDamage" number="0"/><Input name="enemyColdDamage" number="0"/>

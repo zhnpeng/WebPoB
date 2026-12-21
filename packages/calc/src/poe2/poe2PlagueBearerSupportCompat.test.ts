@@ -128,4 +128,21 @@ describe('Plague Bearer independent support targets', () => {
     build.skills[0]!.gems[0]!.level = 1;
     expect(evaluateSpiritReservations(build, new ModDB(), 200).total).toBe(50 + 20 + 15);
   });
+
+  it('matches Expanse on official catalog Ancestral Cry without primary Triggered pollution', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { getGemsForGame } = await import('@webpob/data');
+    const catalog = JSON.parse(
+      readFileSync(new URL('../../../../apps/web/public/data/poe2-gems.json', import.meta.url), 'utf8'),
+    );
+    registerGemsData('poe2', catalog);
+    const gems = getGemsForGame('poe2');
+    const ancestral = gems.find(g => g.id === 'poe2_ancestralcry')!;
+    const expanse = gems.find(g => g.name.en === 'Expanse')!;
+    expect(ancestral).toBeDefined();
+    expect(expanse).toBeDefined();
+    expect(ancestral.skillTypes).not.toContain('Triggered');
+    expect(canSupportActiveSkill(expanse, ancestral)).toBe(true);
+    expect(resolveCompatibleSupports(ancestral, [expanse]).compatible.map(g => g.id)).toEqual([expanse.id]);
+  });
 });

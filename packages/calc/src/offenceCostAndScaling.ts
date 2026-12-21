@@ -859,10 +859,15 @@ export function computeSkillResourceCosts(input: {
   }
 
   // Unified upstream PoB 1 & PoB 2 resource cost pipeline (`CalcOffence.lua:2215-2342`)
+  const hasSecondaryTriggeredTrapDetonation = (activeDef.additionalSkillTypeSets ?? []).some((profile) => {
+    const types = new Set(profile.skillTypes.map((t) => t.toLowerCase()));
+    return types.has('triggered') && (types.has('trapped') || types.has('triggeredbytrap'));
+  });
   const isPoe2TriggeredTrapDetonation =
     build.game === 'poe2' &&
-    effectiveSkillTypeSet.has('triggered') &&
-    (effectiveSkillTypeSet.has('trapped') || effectiveSkillTypeSet.has('triggeredbytrap'));
+    ((effectiveSkillTypeSet.has('triggered') &&
+      (effectiveSkillTypeSet.has('trapped') || effectiveSkillTypeSet.has('triggeredbytrap'))) ||
+      (effectiveSkillTypeSet.has('throwstrap') && hasSecondaryTriggeredTrapDetonation));
   const baseManaTotal = isPoe2TriggeredTrapDetonation
     ? 0
     : levelScaledMana + skillDb.sum('BASE', 'ManaCostBase', flags, kwFlags);
