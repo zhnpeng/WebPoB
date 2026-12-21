@@ -4,6 +4,7 @@ import {
   KeywordFlag,
   ModFlag,
   type Mod,
+  type CompiledGemMod,
 } from '@webpob/core';
 import {
   findSpectreCompanionEntry,
@@ -186,7 +187,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
     if (build.game === 'poe2' && isBannerAura) {
       const planted = Boolean(playerDb.getEvalContext().conditions.BannerPlanted || build.config.rawInputs?.bannerPlanted);
       playerDb.setCondition('BannerPlanted', planted);
-      minionDb.setCondition('BannerPlanted', planted);
+      // Planting is a condition on the owner. Receivers need no BannerPlanted state.
     }
     const isStormblastMine = build.game === 'poe1' && lowerAuraName === 'stormblast mine';
     const mineCount = isStormblastMine ? Math.max(0, gemInst.mineCount ?? 0) : 1;
@@ -433,6 +434,31 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
             );
           })
         : rawCombinedMods;
+    if (build.game === 'poe2' && isBannerAura) {
+      // Older exports carry the planting condition on individual modifiers and omit
+      // the new stat mappings. Prefer compiled values when the catalog supplies them.
+      const planted = playerDb.getEvalContext().conditions.BannerPlanted;
+      const effects: CompiledGemMod[] = (compiledMods ?? []).filter(m => m.target === 'player')
+        .map(m => ({ ...m, tags: m.tags?.filter(t => t.type !== 'Condition' || t.var !== 'BannerPlanted') }));
+      const addEffect = (name: string, type: 'BASE' | 'INC' | 'MORE', value: number, flags = 0) => {
+        if (value && !effects.some(m => m.name === name)) {
+          effects.push({ name, type, value, flags, keywordFlags: 0, target: 'player' });
+        }
+      };
+      if (lowerAuraName === 'war banner') {
+        addEffect('Damage', 'MORE', 25, ModFlag.Attack);
+        addEffect('Accuracy', 'INC', 50);
+        addEffect('Speed', 'INC', 25, ModFlag.Attack);
+      } else if (lowerAuraName === 'dread banner') {
+        addEffect('AilmentThreshold', 'MORE', 60);
+        addEffect('ElementalResistMax', 'BASE', 4);
+      }
+      addEffect('ElementalResist', 'BASE', playerDb.sum('BASE', 'BannerBonusAllEleResist'));
+      addEffect('LifeRegenPercent', 'BASE', playerDb.sum('BASE', 'BannerBonusLifeRegenPercent'));
+      compiledMods = planted ? effects.flatMap(m => /^ElementalResist(Max)?$/.test(m.name)
+        ? ['Fire', 'Cold', 'Lightning'].map(element => ({ ...m, name: m.name.replace('Elemental', element) }))
+        : [m]) : [];
+    }
     if (build.game === 'poe2' && lowerAuraName === 'charged staff' && compiledMods) {
       const group = build.skills.find((group) => group.gems.includes(gemInst));
       let linkedEffect = 0;
@@ -615,11 +641,12 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
     if (affectedByPhrecia) blockedFromPlayerBy.push('The Hand of Phrecia');
     if (isEnemyOnlyAura) blockedFromPlayerBy.push('EnemyOnlyAura');
 
-    const appliesToPlayer = isOfferingBuff && build.game === 'poe1' ? playerDb.flag('OfferingsAffectPlayer') : isAura
+    const inactiveBanner = build.game === 'poe2' && isBannerAura && !playerDb.getEvalContext().conditions.BannerPlanted;
+    const appliesToPlayer = inactiveBanner ? false : isOfferingBuff && build.game === 'poe1' ? playerDb.flag('OfferingsAffectPlayer') : isAura
       ? !affectedByGenerosity && !affectedByPhrecia && !isEnemyOnlyAura
       : true;
     const appliesToMinions =
-      (isOfferingBuff && build.game === 'poe1') || (isAura && !isEnemyOnlyAura && !supremeEgo &&
+      (isOfferingBuff && build.game === 'poe1') || (isAura && !inactiveBanner && !isEnemyOnlyAura && !supremeEgo &&
         (!auraRestrict.onlyYouAndLinked || (build.game === 'poe1' && build.config.rawInputs?.linkedToMinion === true)));
     const offeringEffectMult = Math.max(0, 1 + (qualOfferingBuffEffInc + playerDb.sum('INC', 'OfferingEffect')) / 100);
 
@@ -1225,6 +1252,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       zeroedByBlessing,
       playerMods,
       minionMods,
+      ...(build.game === 'poe2' && isBannerAura ? { partyMods: minionMods.map(m => ({ ...m, source: `Party (Aura): ${def.name.en}` })) } : {}),
     });
   };
 

@@ -62,6 +62,16 @@ function reservationLevel(def: GemDefinition, level: number): { spiritReservatio
   return key !== undefined ? data[key]! : {};
 }
 
+/** Item-granted armies start at their desired free count. Explicit counts always win. */
+export function grantedMinionDefault(def: GemDefinition, level: number): number | undefined {
+  if (!def.skillTypes?.includes('MultipleReservation')) return undefined;
+  const free = reservationLevel(def, level).minionFreeSpiritCount ??
+    def.compiledMods?.find(m => m.name === 'MinionFreeSpiritCount')?.value;
+  if (typeof free !== 'number' || free <= 0) return undefined;
+  const desired = def.skillData?.skill_desired_initial_amount ?? free;
+  return Math.min(free, Number(desired));
+}
+
 function levelEntry(def: GemDefinition, level: number) {
   if (level === 20) return undefined;
   return def.levelScaling?.[level];
@@ -255,7 +265,8 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
       const reservationMods = (mods: typeof def.compiledMods) => (mods ?? []).filter(m =>
         /^(?:SpiritReserved|Reserved|SpiritReservationEfficiency|ReservationEfficiency|ReservationMultiplier|ExtraSpirit|MinionFreeSpiritCount|LifeReservePercentPerSpirit)$/.test(m.name));
       const inject = (mods: typeof def.compiledMods) => injectCompiledGemMods(skillDb, new ModDB(), new ModDB(), reservationMods(mods), 'Spirit Reservation', { game: 'poe2' });
-      inject(levelData?.compiledMods ?? def.compiledMods);
+      const baseMods = levelData?.compiledMods ?? def.compiledMods;
+      inject(baseMods?.filter(m => m.name !== 'MinionFreeSpiritCount'));
       let supportSpirit = 0;
       let supportMultiplier = 1;
       let supportLevelBonus = 0;
@@ -286,8 +297,12 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
       level = Math.min(40, Math.max(1, level + supportLevelBonus));
       inject(def.qualityCompiledMods?.map(m => typeof m.value === 'number' ? { ...m, value: Math.trunc(m.value * quality + 1e-9) } : m));
       const reservationData = reservationLevel(def, level);
+      // Level tables and compiled modifiers describe the same free minions.
+      if (reservationData.minionFreeSpiritCount === undefined) inject(baseMods?.filter(m => m.name === 'MinionFreeSpiritCount'));
+      const defaultCount = gem.fromItem || group.source?.startsWith('Item:') || skillData.requiresItemSource
+        ? grantedMinionDefault(def, level) : undefined;
       const freeBase = gem.noReservation === true || gem.spiritReservationOverride === 0 ||
-        gem.noReservation === undefined && Boolean(gem.fromItem || group.source?.startsWith('Item:'));
+        gem.noReservation === undefined && defaultCount === undefined && Boolean(gem.fromItem || group.source?.startsWith('Item:'));
       let baseFlat = freeBase ? 0 : (gem.spiritReservationOverride ?? Number(reservationData.spiritReservationFlat ?? skillData.spiritReservationFlat ?? def.spiritReservation ?? 0));
       let basePercent = freeBase ? 0 : Number(skillData.spiritReservationPercent ?? 0);
       if (companion && !freeBase) { baseFlat = 0; basePercent = monster!.companion!; }
@@ -298,7 +313,7 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
           !getGemById('poe2', g.gemId)?.tags.includes('mark')).length;
       }
       baseFlat += supportSpirit + skillDb.sum('BASE', 'ExtraSpirit');
-      const count = types.has('MultipleReservation') || spectre || totem ? Math.max(0, gem.count ?? 1) : 1;
+      const count = types.has('MultipleReservation') || spectre || totem ? Math.max(0, gem.count ?? defaultCount ?? 1) : 1;
       const freeCount = skillDb.sum('BASE', 'MinionFreeSpiritCount') + (reservationData.minionFreeSpiritCount ?? 0);
       const multiplier = Math.floor(supportMultiplier * (1 + (reservationData.reservationMultiplier ?? 0) / 100) * skillDb.more('ReservationMultiplier') * 10000 + 1e-8) / 10000;
       const flags = def.modFlags ?? 0;

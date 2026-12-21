@@ -178,6 +178,7 @@ export function CalcsTab() {
   const inspect = useBuildInspector();
   const { offence, defence } = calc;
   const [breakdownFilter, setBreakdownFilter] = useState<'all' | 'offence' | 'defence'>('all');
+  const [breakdownSearch, setBreakdownSearch] = useState('');
   const [selectedLabel, setSelectedLabel] = useState<string>('');
   const [sourceTypeFilter, setSourceTypeFilter] = useState<'all' | ModType>('all');
   const [sourceCategoryFilter, setSourceCategoryFilter] = useState<'all' | BreakdownSourceCategory>('all');
@@ -434,25 +435,6 @@ export function CalcsTab() {
     progressionDpsValues.length > 0 &&
     Math.max(...progressionDpsValues) - Math.min(...progressionDpsValues) < 1;
 
-  const filteredBreakdowns = useMemo(() => {
-    if (breakdownFilter === 'all') return calc.breakdowns;
-    return calc.breakdowns.filter((row) =>
-      breakdownFilter === 'offence' ? row.category === 'offence' : row.category !== 'offence',
-    );
-  }, [calc.breakdowns, breakdownFilter]);
-  const offenceBreakdownCount = useMemo(
-    () => calc.breakdowns.filter((r) => r.category === 'offence').length,
-    [calc.breakdowns],
-  );
-  const defenceBreakdownCount = calc.breakdowns.length - offenceBreakdownCount;
-  const selectedRow =
-    selectedLabel ? filteredBreakdowns.find((r) => r.label === selectedLabel) : filteredBreakdowns[0];
-
-  useEffect(() => {
-    setSourceTypeFilter('all');
-    setSourceCategoryFilter('all');
-  }, [selectedRow?.label]);
-
   const sourceLabelContext = useMemo(() => {
     void treeRevision;
     void locale;
@@ -464,6 +446,28 @@ export function CalcsTab() {
     };
   }, [build, treeRevision, locale]);
 
+  const query = breakdownSearch.trim().toLowerCase();
+  const matches = useMemo(() => {
+    if (!query) return calc.breakdowns;
+    return calc.breakdowns.filter(row =>
+      [row.label, row.labelZh, row.labelZhTw, row.note, row.noteZh, row.noteZhTw]
+        .some(text => text?.toLowerCase().includes(query)) ||
+      row.sources.some(s => s.source.toLowerCase().includes(query) ||
+        localizeBreakdownSource(s.source, locale, build.game, sourceLabelContext).toLowerCase().includes(query)),
+    );
+  }, [calc.breakdowns, query, locale, build.game, sourceLabelContext]);
+  const filteredBreakdowns = breakdownFilter === 'all' ? matches : matches.filter(row =>
+    breakdownFilter === 'offence' ? row.category === 'offence' : row.category !== 'offence');
+  const offenceBreakdownCount = matches.filter(r => r.category === 'offence').length;
+  const defenceBreakdownCount = matches.length - offenceBreakdownCount;
+  const selectedRow =
+    filteredBreakdowns.find((r) => r.label === selectedLabel) ?? filteredBreakdowns[0];
+
+  useEffect(() => {
+    setSourceTypeFilter('all');
+    setSourceCategoryFilter('all');
+  }, [selectedRow?.label]);
+
   const jumpToBreakdownRow = (predicate: (label: string) => boolean) => {
     const target = calc.breakdowns.find((r) => predicate(r.label));
     if (!target) return;
@@ -472,6 +476,7 @@ export function CalcsTab() {
     } else if (breakdownFilter === 'offence' && target.category !== 'offence') {
       setBreakdownFilter('all');
     }
+    setBreakdownSearch('');
     setSelectedLabel(target.label);
     breakdownSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   };
@@ -975,16 +980,28 @@ export function CalcsTab() {
             <span className="text-xs font-bold text-amber-200">
               {uiText(locale, '进攻与防御明细', 'Offence & Defence Breakdowns', '進攻與防禦明細')}
             </span>
-            <div className="inline-flex items-center gap-1 rounded border border-[#2a3147] bg-[#0c0e15] p-0.5 text-[11px]">
+            <input
+              type="search"
+              data-testid="calcs-search"
+              aria-label={uiText(locale, '搜索计算明细', 'Search breakdowns', '搜尋計算明細')}
+              placeholder={uiText(locale, '搜索属性或来源', 'Search stats or sources', '搜尋屬性或來源')}
+              value={breakdownSearch}
+              onChange={event => {
+                setBreakdownSearch(event.target.value);
+                setBreakdownFilter('all');
+              }}
+              className="min-w-0 w-full rounded border border-[#343d56] bg-[#0c0e15] px-2 py-1.5 text-xs text-zinc-100 focus:border-amber-400 focus:outline-none"
+            />
+            <div className="inline-flex max-w-full flex-wrap items-center gap-1 rounded border border-[#2a3147] bg-[#0c0e15] p-0.5 text-[11px]">
               {(
                 [
                   {
                     id: 'all' as const,
                     label: uiText(
                       locale,
-                      `全部 (${calc.breakdowns.length})`,
-                      `All (${calc.breakdowns.length})`,
-                      `全部 (${calc.breakdowns.length})`,
+                      `全部 (${matches.length})`,
+                      `All (${matches.length})`,
+                      `全部 (${matches.length})`,
                     ),
                   },
                   {
@@ -1011,8 +1028,11 @@ export function CalcsTab() {
                   key={tab.id}
                   type="button"
                   data-testid={`breakdown-filter-${tab.id}`}
+                  aria-pressed={breakdownFilter === tab.id}
+                  data-search-match={Boolean(query && (tab.id === 'all' ? matches.length
+                    : tab.id === 'offence' ? offenceBreakdownCount : defenceBreakdownCount))}
                   onClick={() => setBreakdownFilter(tab.id)}
-                  className={`px-2 py-0.5 rounded font-medium cursor-pointer transition ${
+                  className={`px-2 py-0.5 rounded font-medium cursor-pointer transition data-[search-match=true]:text-amber-200 data-[search-match=true]:ring-1 data-[search-match=true]:ring-inset data-[search-match=true]:ring-amber-400/70 ${
                     breakdownFilter === tab.id
                       ? 'bg-amber-500/25 text-amber-200 border border-amber-400/40'
                       : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
@@ -1036,6 +1056,11 @@ export function CalcsTab() {
                 </tr>
               </thead>
               <tbody className="font-mono">
+                {filteredBreakdowns.length === 0 && query && (
+                  <tr><td colSpan={5} className="py-3 text-center font-sans text-zinc-400">
+                    {uiText(locale, '未找到匹配的明细', 'No matching breakdowns', '找不到符合的明細')}
+                  </td></tr>
+                )}
                 {filteredBreakdowns.map((row) => {
                   const isSelected = selectedRow?.label === row.label;
                   return (

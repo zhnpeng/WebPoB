@@ -34,6 +34,7 @@ type BreakdownCore = Omit<StatBreakdownRow, 'label' | 'labelZh'>;
 
 export interface CalcDefenceResult {
   defence: Omit<CalcDefenceOutput, 'charmEmpowerments'> & Partial<RechargeOutput> & {
+    lifeReserved: number;
     selfStunChance?: number;
     charmEmpowerments?: ActiveCharmEmpowerment[];
   };
@@ -236,6 +237,20 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     nightgripWardChaosPct,
   } = setup;
 
+  // Bare custom keystones use the legacy parser. On the 1.0 tree replace that
+  // shorthand with the current trigger and incoming critical damage penalty.
+  if (build.game === 'poe2' && build.tree.treeVersion === '1_0' && /^Pain Attunement\s*$/im.test(cfg.customMods ?? '')) {
+    const source = 'Custom Modifiers';
+    for (const name of ['CritDamageBonusLowLifeMore', 'CritDamageBonusFullLifeMore']) {
+      const legacy = db.calcStat(name).sources.find(s => s.source === source);
+      if (legacy) db.addMod({ name, type: 'BASE', value: -Number(legacy.value), flags: 0, keywordFlags: 0, source });
+    }
+    if (!db.flag('PainAttunement')) {
+      db.addMod({ name: 'Damage', type: 'MORE', value: 20, source: 'Pain Attunement', flags: 0, keywordFlags: 0,
+        tags: [{ type: 'Condition', var: 'HitByEnemyOnLowLifeInPast8Seconds' }] });
+      db.addMod({ name: 'CritExtraDamageTaken', type: 'MORE', value: 50, source: 'Pain Attunement', flags: 0, keywordFlags: 0 });
+    }
+  }
   const charmEmpowerments = build.game === 'poe2' ? applyPoe2CharmEmpowerments(build, db) : undefined;
   if (build.game === 'poe2') {
     applyPoe2SocketedMultipliers(build, db, nonFlaskEquippedForUniques);
@@ -801,7 +816,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const manaResEff = Math.max(-90, db.sum('INC', 'ManaReservationEfficiency') + genericResEff);
   const lifeResEff = Math.max(-90, db.sum('INC', 'LifeReservationEfficiency') + genericResEff);
   let totalLifeReservedFlat = 0;
-  if (life > 1) {
+  const ciLife = build.game === 'poe2' && life === 1 && db.flag('ChaosInoculation');
+  if (ciLife) db.setCondition('LowLife', false);
+  if (life > 1 || ciLife) {
     let totalLifeReservedBaseFlat = 0;
     let totalLifeReservedPct = 0;
     for (const res of auraEval.lifeReservations) {
@@ -1844,6 +1861,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         }
       : {}),
     life,
+    lifeReserved: lifeReservedForStats,
     lifeUnreserved,
     lifeRegen,
     energyShield,
@@ -1907,10 +1925,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   // Automatic LowLife (<= 50% PoE 1 / <= 35% PoE 2) & FullLife derived from unreserved Life
   const isCiFinal = keystonePoolResult.chaosInoculation || db.flag('ChaosInoculation');
   const lowLifeFrac = build.game === 'poe2' ? 0.35 : 0.5;
-  const derivedLowLife =
+  const derivedLowLife = !ciLife && (
     Boolean(cfg.conditionLowLife) ||
     db.flag('Condition:LowLife') ||
-    (!isCiFinal && defence.life > 0 && defence.lifeUnreserved <= defence.life * lowLifeFrac + 1e-6);
+    (!isCiFinal && defence.life > 0 && defence.lifeUnreserved <= defence.life * lowLifeFrac + 1e-6));
   const derivedFullLife =
     Boolean(cfg.conditionFullLife) ||
     Boolean(cfg.rawInputs?.conditionFullLife) ||
@@ -1918,6 +1936,12 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     isCiFinal;
   db.setCondition('LowLife', derivedLowLife);
   db.setCondition('FullLife', derivedFullLife);
+  if (build.game === 'poe2') {
+    // Explicit eight-second trigger state survives recovery. Otherwise use PoB's recent-hit approximation.
+    const recentHit = db.getEvalContext().conditions.BeenHitRecently ?? cfg.rawInputs?.conditionBeenHitRecently;
+    const triggered = cfg.rawInputs?.conditionHitByEnemyOnLowLifeInPast8Seconds ?? (derivedLowLife && recentHit);
+    db.setCondition('HitByEnemyOnLowLifeInPast8Seconds', !ciLife && Boolean(triggered));
+  }
   if (build.game === 'poe1') {
     const canLeechEsOnFull = db.flag('CanLeechEnergyShieldOnFullEnergyShield');
     if ((db.flag('CanLeechLifeOnFullLife') || db.flag('Overleech')) && !db.flag('GhostReaver')) {
@@ -1979,8 +2003,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   if (
     build.game === 'poe2' &&
     !cfg.rawInputs?.buffUnholyMight &&
-    (db.flag('Poe2UnholyMight') || db.flag('Condition:UnholyMight')) &&
-    !(db.flag('Poe2UnholyMight') && derivedLowMana)
+    (db.flag('Condition:UnholyMight') || (db.flag('Poe2UnholyMight') && !derivedLowMana))
   ) {
     db.addMod({
       name: 'DamageGainAsChaos',
@@ -2589,7 +2612,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     : clamp((db.override('enemyCritChance') ?? inputNumber('enemyCritChance', 5)) *
       (1 + (db.sum('INC', 'EnemyCritChance') + auraEnemyDb.sum('INC', 'CritChance')) / 100) * (1 - evadeForCrit), 0, 100) / 100;
   const enemyCritDamage = Math.max(0, (inputNumber('enemyCritDamage', 30) + auraEnemyDb.sum('BASE', 'CritMultiplier')) *
-    (isPoe1 ? 1 : 1 + auraEnemyDb.sum('INC', 'CritMultiplier', ModFlag.Hit) / 100)) / 100;
+    (isPoe1 ? 1 : (1 + auraEnemyDb.sum('INC', 'CritMultiplier', ModFlag.Hit) / 100) *
+      auraEnemyDb.more('CritMultiplier', ModFlag.Hit))) / 100;
   const critExtraReductionBase = db.sum('BASE', [
     'ReduceCritExtraDamage',
     'CritExtraDamageReduction',
@@ -2602,6 +2626,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     (db.flag(['NoCritExtraDamage', 'CritImmune']) ? 0 : critExtraTakenIncMult * db.more('CritExtraDamageTaken'));
   const unmitigatedDamage = incoming.map((hit, i) => hit * (enemyDamageMults[i] ?? 1));
   const enemyCritEffect = 1 + effectiveCritChance * (enemyCriticalMultiplier - 1);
+  if (!isPoe1) db.setStat('EnemyCritEffect', enemyCritEffect);
   if (!isPoe1) {
     // Defence runs before the offence actor split. Overlay equipment gains on
     // the enemy bus without injecting a second copy into the later aura merge.

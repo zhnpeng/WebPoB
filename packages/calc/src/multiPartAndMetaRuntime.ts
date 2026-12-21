@@ -1,3 +1,4 @@
+import { damageRestrictionFlags } from './poe2/poe2V027Track3Mods.js';
 import {
   getWeaponSetForSlot,
   DAMAGE_TYPES,
@@ -442,6 +443,26 @@ export function resolveActiveSkillPartAndStats(
     ...(selectedPart?.skillData ?? {}),
     ...(partLevelEntry?.skillData ?? {}),
   };
+  if (game === 'poe2') {
+    // Restriction stats belong to the selected stat set, not the whole skill.
+    const stats = selectedPart ? { ...selectedPart.skillData, ...partLevelEntry?.skillData } : skillData;
+    const wrapper = gemDef.id === 'poe2_rollingslam' && selectedPart === parts[0] && explicitPartIdx === 1;
+    const all = wrapper || stats.base_deal_no_damage || stats.CannotDealDamage;
+    const dot = stats.base_deal_no_damage_over_time || stats.CannotDealDot;
+    if (all || dot) {
+      compiledMods.push({ name: all ? 'CannotDealDamage' : 'CannotDealDot', type: 'FLAG', value: true, flags: 0, keywordFlags: 0 });
+    }
+    // Preserve the original skill flags and conditional tags on every expanded gate.
+    for (const mod of compiledMods.slice()) {
+      if (mod.type !== 'FLAG' || !mod.value) continue;
+      const blocksAll = ['DealNoDamage', 'CannotDealDamage', 'base_deal_no_damage'].includes(mod.name);
+      if (!blocksAll && !['DealNoDamageOverTime', 'CannotDealDot', 'base_deal_no_damage_over_time'].includes(mod.name)) continue;
+      for (const name of damageRestrictionFlags(blocksAll)) {
+        if (name !== mod.name) compiledMods.push({ ...mod, name });
+      }
+    }
+  }
+
   if (
     game === 'poe2' &&
     gemDef.id === 'poe2_rollingslam' &&

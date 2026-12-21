@@ -127,6 +127,8 @@ export interface EvaluatedAuraEntry {
   zeroedByBlessing: boolean;
   playerMods: Mod[];
   minionMods: Mod[];
+  /** Ally effects ready for import, with caster conditions already evaluated. */
+  partyMods?: Mod[];
 }
 
 export interface WatchersEyeEvaluatedLine {
@@ -1443,6 +1445,23 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     if (!inactiveSigilOnlyMode) {
       for (const itemSup of slotAuraInfo.itemGrantedSupports) {
         applySupportByName(itemSup.name, itemSup.level, 0);
+      }
+    }
+
+    if (build.game === 'poe2' && !inactiveSigilOnlyMode) {
+      const inputs = build.config.rawInputs;
+      const commanded = inputs?.conditionUsedCommandSkillRecently ?? inputs?.conditionCommand ?? inputs?.commandActive;
+      const linked = group.gems.some(gem => gem.enabled && gem.gemId === 'poe2_kurgalsleashsupport');
+      if (commanded && (linked || playerDb.flag('UnholyMightOnCommand'))) {
+        for (const gem of group.gems) {
+          if (!gem.enabled) continue;
+          const active = lookupGem('poe2', gem.gemId);
+          if (active?.category !== 'active' ||
+              !active.skillTypes?.some(type => type === 'CommandsMinions' || type === 'CommandableMinion')) continue;
+          const buff = { type: 'FLAG' as const, value: true, flags: 0, keywordFlags: 0, source: "Kurgal's Leash" };
+          playerDb.addMod({ ...buff, name: 'Condition:UnholyMight' });
+          minionDb.addMod({ ...buff, name: 'CommandUnholyMight:' + gem.instanceId });
+        }
       }
     }
 

@@ -14,7 +14,7 @@ import {
   type ModType,
   type StatBreakdownRow,
 } from '@webpob/core';
-import type { ModDB } from './modDb.js';
+import { ModDB } from './modDb.js';
 import type { OffenceCriticalHitResult } from './offenceCritAndMitigation.js';
 import type { SpeedBreakdownMeta } from './trapMineTotemOffence.js';
 
@@ -140,6 +140,47 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
   } = input;
 
   const rows: StatBreakdownRow[] = [];
+  if (build.game === 'poe2') {
+    const labels: Record<string, [string, string, string]> = {
+      Physical: ['Physical', '物理', '物理'], Fire: ['Fire', '火焰', '火焰'], Cold: ['Cold', '冰霜', '冰冷'],
+      Lightning: ['Lightning', '闪电', '閃電'], Chaos: ['Chaos', '混沌', '混沌'], Elemental: ['Elemental', '元素', '元素'],
+    };
+    const restrictions = new Map<string, StatBreakdownRow>();
+    const allSources = new Set<string>();
+    // Query each flag independently so an inactive conditional restriction cannot borrow
+    // another modifier's active state. Collapse the per-type expansion of all damage.
+    for (const prefix of ['CannotDeal', 'DealNo']) {
+      for (const [name, mods] of skillDb.entriesByPrefix(prefix)) {
+        if (!skillDb.flag(name, flags, kwFlags)) continue;
+        const kind = name.slice(prefix.length);
+        const non = kind.startsWith('Non');
+        const type = labels[non ? kind.slice(3) : kind];
+        const dot = /^(Dot|DamageOverTime)$/i.test(kind);
+        if (!type && !dot && kind !== 'Damage') continue;
+        const [en, zh, tw] = type
+          ? [`${non ? 'Non-' : ''}${type[0]} Damage`, `${non ? '非' : ''}${type[1]}伤害`, `${non ? '非' : ''}${type[2]}傷害`]
+          : dot ? ['Damage over Time', '持续伤害', '持續傷害'] : ['Damage', '伤害', '傷害'];
+        const label = 'Cannot Deal ' + en;
+        for (const mod of mods) {
+          if (allSources.has(mod.source)) continue;
+          const probe = new ModDB();
+          probe.setEvalContext(skillDb.getEvalContext());
+          probe.addMod(mod);
+          if (!probe.flag(name, flags, kwFlags)) continue;
+          if (kind === 'Damage') allSources.add(mod.source);
+          const row: StatBreakdownRow = restrictions.get(label) ?? {
+            label, labelZh: '无法造成' + zh, labelZhTw: '無法造成' + tw, category: 'offence', unit: 'count',
+            base: 0, incPct: 0, moreMultiplier: 1, total: 0, sources: [],
+          };
+          if (!row.sources.some(s => s.source === mod.source && s.nodeId === mod.sourceNodeId)) {
+            row.sources.push({ type: 'FLAG', source: mod.source, value: '✓', nodeId: mod.sourceNodeId });
+          }
+          restrictions.set(label, row);
+        }
+      }
+    }
+    rows.push(...restrictions.values());
+  }
   const domType = critResult.dominantDamageType;
   const domStats =
     critResult.dominantPacketStatNames.length > 0

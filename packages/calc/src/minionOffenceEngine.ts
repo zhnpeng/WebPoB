@@ -34,6 +34,7 @@ import {
 } from './ailmentAndDotEngine.js';
 import { convertDamage, addDamagePacket } from './damageConversion.js';
 import { ModDB } from './modDb.js';
+import { grantedMinionDefault } from './poe2/spiritReservation.js';
 import { computePoe2CritMultiplier } from './offenceUpgrade.js';
 import {
   POE2_MINION_DAMAGE,
@@ -79,7 +80,7 @@ export interface MinionOffenceInput {
   /** Successful hits per second from the selected player attack. */
   relicTriggerHitRate?: number;
   /** Optional GemInstance (`count`, `level`, `spiritReservationOverride`). */
-  gemInst?: Partial<Pick<GemInstance, 'gemId' | 'count' | 'level' | 'quality' | 'spiritReservationOverride' | 'skillMinion' | 'skillMinionSkill' | 'nameSpec'>>;
+  gemInst?: Partial<Pick<GemInstance, 'gemId' | 'instanceId' | 'fromItem' | 'count' | 'level' | 'quality' | 'spiritReservationOverride' | 'skillMinion' | 'skillMinionSkill' | 'nameSpec'>>;
   mainWeaponStats?: WeaponBaseStats;
   persistentMinionTypes?: number;
   persistentUndeadMinionTypes?: number;
@@ -184,6 +185,15 @@ export function resolveActiveMinionCount(input: Pick<
   'game' | 'minionBase' | 'playerDb' | 'minionDb' | 'gemInst' | 'explicitCount' | 'spiritReserved'
 >): number {
   const explicit = input.explicitCount ?? input.gemInst?.count;
+  if (input.game === 'poe2' && input.gemInst?.gemId) {
+    const def = getGemById('poe2', input.gemInst.gemId);
+    if (def && (def.skillData?.requiresItemSource || input.gemInst.fromItem)) {
+      const granted = grantedMinionDefault(def, input.gemInst.level ?? 20);
+      if (granted !== undefined && (explicit !== undefined || !input.spiritReserved)) {
+        return Math.max(1, Math.floor(explicit ?? granted));
+      }
+    }
+  }
   if (explicit !== undefined && explicit > 1) {
     return Math.max(1, Math.floor(explicit));
   }
@@ -277,6 +287,21 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
   const baseLevel = minionBase.baseLevel ?? 20;
   // Upstream PoB1 `Data/Minions.lua` + `Data/Skills/minion.lua` profile overrides for core summoned minions
   const gemIdLower = (input.gemInst?.gemId ?? '').toLowerCase();
+  const hiddenMonster = game === 'poe2' && (minionDb.flag('HiddenMonster') ||
+    /artillerysquad|tacticianminion|summonartillerydaemon|supportingfire/i.test(gemIdLower) ||
+    /^(TacticianMinion|Artillery Squad|Supporting Fire)$/i.test(input.gemInst?.skillMinion ?? input.gemInst?.nameSpec ?? ''));
+  if (hiddenMonster) {
+    // Filter this actor's clone only. Ordinary minions can share the original bus.
+    for (const [, mods] of minionDb.entriesByPrefix('')) {
+      for (let i = mods.length - 1; i >= 0; --i) {
+        const mod = mods[i]!;
+        if (/\[Minion Aura\]|^Party \(Aura\):|^Presence:|^Aura:/.test(mod.source) ||
+            mod.tags?.some(t => t.type === 'Condition' && /^(?:InPresence|InPlayerPresence)$/.test(t.var))) {
+          mods.splice(i, 1);
+        }
+      }
+    }
+  }
   const isPoe1HolyRelic =
     game === 'poe1' &&
     (gemIdLower === 'poe1_summonholyrelic' ||
@@ -370,7 +395,9 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
     const playerDb = input.playerDb?.clone();
     if (input.enemyMarked !== undefined) playerDb?.setCondition('EnemyMarked', input.enemyMarked);
     // Necromantic Conduit grants the same scaled Unholy Might buff to allies.
-    if (input.minionUnholyMight || playerDb?.flag('Poe2UnholyMight') && !playerDb.getEvalContext().conditions.LowMana) {
+    const commandMight = input.gemInst?.instanceId && minionDb.flag('CommandUnholyMight:' + input.gemInst.instanceId);
+    const conduit = !hiddenMonster && playerDb?.flag('Poe2UnholyMight') && !playerDb.getEvalContext().conditions.LowMana;
+    if (input.minionUnholyMight || commandMight || conduit) {
       const effect = Math.max(0, 1 + (playerDb?.sum('INC', 'UnholyMightEffect') ?? 0) / 100);
       minionDb.addMod({ name: 'DamageGainAsChaos', type: 'BASE', value: 30 * effect, flags: 0, keywordFlags: 0, source: 'Parent: Unholy Might' });
     }
