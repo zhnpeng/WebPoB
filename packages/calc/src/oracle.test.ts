@@ -242,6 +242,14 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite', () => {
         runCalcDefence(build, setup);
         expect(Math.round(setup.db.calcStat('Accuracy', ModFlag.Attack).total)).toBe(o.Accuracy);
       }
+      if (snap.id === 'poe2_v1_condition_moving' || snap.id === 'poe2_v1_condition_moving_off') {
+        expect(build.config.rawInputs?.conditionMoving).toBe(snap.id === 'poe2_v1_condition_moving');
+        expect(out.offence.accuracyRating).toBe(o.Accuracy);
+        expect(out.offence.hitChance).toBe(o.HitChance);
+        expect(out.defence.evasion).toBe(o.Evasion);
+        expectWithinPct(out.defence.manaRegen, o.ManaRegen!, 0.5, 0);
+        expectWithinPct(out.offence.totalDps, o.CombinedDPS!, 0.5, 0);
+      }
       if (snap.id === 'poe2_kernel_f3a_global_conversion_single_pass') {
         expect(o.KernelPhysicalToLightning).toBe(0.5);
         expect(o.KernelPhysicalToCold).toBe(0);

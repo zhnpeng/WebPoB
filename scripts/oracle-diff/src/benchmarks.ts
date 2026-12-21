@@ -9494,3 +9494,42 @@ Never deal Critical Hits"/>
 </PathOfBuilding2>`,
   },
 );
+
+// Both engines prune disconnected passives. Keep the Mercenary paths to
+// Unexpected Finesse, Spray and Pray, Blurred Motion and Ether Flow, respectively.
+const movementNodes = [
+  '50986,59915,7741,42500,59881,54417,49657,63526,48635,21755,56608,56978,64665,51847,33974,31189',
+  '21274,39298,38814,17118,18923,24922,17077,51463,4364,23736',
+  '34201,20952,17702,51048,49231,5049,11153,42177',
+  '38463,30657,24786,24287,34015,48116,2582,27705,48773,15671,14267,30808,15775,722,31765,59538,47976,14446,61403,48736,3251,10131,33345,61923,16256',
+  campaignNodes,
+].join(',');
+for (const moving of [false, true]) {
+  ORACLE_BENCHMARKS.push({
+    id: moving ? 'poe2_v1_condition_moving' : 'poe2_v1_condition_moving_off',
+    title: `PoE 2 1.0 — Sword Slash with movement passives (moving ${moving ? 'on' : 'off'})`,
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Mercenary" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="9" classInternalId="9" ascendClassId="0" nodes="${movementNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem skillId="Melee2HSwordPlayer" nameSpec="Sword Slash" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: NORMAL
+Flamberge
+    </Item>
+    <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="conditionMoving" boolean="${moving}"/>
+    <Input name="customMods" string="+1000 to Evasion Rating"/>
+    <Input name="enemyEvasion" number="3000"/>
+    <Input name="enemyArmour" number="0"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  });
+}

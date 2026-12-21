@@ -715,6 +715,127 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       return build;
     }
 
+    describe('Moving and stationary conditions', () => {
+      const etherFlow = [
+        'No inherent Mana Regeneration', 'Regenerate 100 Mana per second',
+        '50% increased Mana Regeneration Rate while moving',
+        '25% reduced Mana Regeneration Rate while stationary',
+      ];
+
+      it('tags PoE 2 accuracy conditions without changing weapon-specific rules', () => {
+        const accuracy = (value: number, suffix: string) =>
+          parseModLine(`${value}% increased Accuracy Rating ${suffix}`, 'Test', { game: 'poe2' });
+        for (const [value, suffix, condition] of [
+          [30, 'while moving', 'Moving'],
+          [10, 'while Shapeshifted', 'Shapeshifted'],
+          [20, 'while Shapeshifted', 'Shapeshifted'],
+        ] as const) {
+          expect(accuracy(value, suffix)).toMatchObject([{
+            name: 'Accuracy', type: 'INC', value, tags: [{ type: 'Condition', var: condition }],
+          }]);
+        }
+        for (const [suffix, flags] of [
+          ['with Bows', ModFlag.Attack | ModFlag.Bow],
+          ['with Quarterstaves', 0], ['with Melee Weapons', 0], ['with Spears', 0],
+          ['with One Handed Melee Weapons', ModFlag.Attack | ModFlag.WeaponMelee | ModFlag.Weapon1H],
+          ['with Two Handed Melee Weapons', ModFlag.Attack | ModFlag.WeaponMelee | ModFlag.Weapon2H],
+          ['while Dual Wielding', ModFlag.Attack], ['while holding a Shield', ModFlag.Attack],
+          ['while wielding a Staff', ModFlag.Attack],
+        ] as const) {
+          const mods = accuracy(15, suffix);
+          expect(mods, suffix).toMatchObject([{ name: 'Accuracy', type: 'INC', value: 15, flags }]);
+          expect(mods[0]?.tags, suffix).toBeUndefined();
+        }
+      });
+
+      it('applies PoE 2 movement bonuses to attack and defence while keeping the skill penalty unconditional', () => {
+        const build = isolatedBuild('poe2', true);
+        build.config.customMods = [
+          '+1000 to Evasion Rating', 'Gain Deflection Rating equal to 10% of Evasion Rating',
+          'Regenerate 100 Life per second',
+        ].join('\n');
+        const base = calculateBuild(build);
+        build.config.customMods += '\n' + [
+          '50% increased Attack Damage while moving', // Spray and Pray
+          '20% reduced Accuracy Rating while moving',
+          '30% increased Accuracy Rating while moving', // Unexpected Finesse
+          '30% increased Evasion Rating while moving', // Blurred Motion
+          '20% increased Deflection Rating while moving', // The Quick Fox
+          '20% increased Life Regeneration Rate while moving', // Titan's Determination
+          ...etherFlow,
+          '5% reduced Movement Speed Penalty from using Skills while moving',
+        ].join('\n');
+        for (const moving of [undefined, false, true]) {
+          build.config.rawInputs = moving === undefined ? {} : { conditionMoving: moving };
+          const { offence, defence, breakdowns } = calculateBuild(build);
+          const { db } = runCalcSetup(build);
+          const row = (label: string) => breakdowns.find(r => r.label === label);
+          expect(offence.hitDps).toBeCloseTo(base.offence.hitDps * (moving ? 1.5 : 1), 1);
+          expect(offence.accuracyRating).toBe(Math.floor(base.offence.accuracyRating! * (moving ? 1.1 : 1)));
+          expect(defence.evasion).toBe(Math.round(base.defence.evasion * (moving ? 1.3 : 1)));
+          expect(defence.deflectionRating).toBe(Math.round(defence.evasion * (moving ? 0.12 : 0.1)));
+          expect(defence.lifeRegen).toBe(moving ? 120 : 100);
+          expect(defence.manaRegen).toBe(moving ? 150 : 100);
+          expect(row('Cold Damage Scaling')?.incPct).toBe(moving ? 50 : 0);
+          expect(row('Accuracy Rating')).toMatchObject({ incPct: moving ? 10 : 0, total: offence.accuracyRating });
+          expect(row('Evasion Rating')).toMatchObject({ incPct: moving ? 30 : 0, total: defence.evasion });
+          expect(row('Life Regeneration')).toMatchObject({ incPct: moving ? 20 : 0, total: defence.lifeRegen });
+          // These two stats expose their source breakdown through ModDB.
+          expect(db.calcStat('DeflectionRating').incPct).toBe(moving ? 20 : 0);
+          expect(db.calcStat('ManaRegen').incPct).toBe(moving ? 50 : 0);
+          expect(db.sum('INC', 'MovementSpeedPenalty')).toBe(-5);
+        }
+      });
+
+      it.each([3, undefined])('keeps PoE 2 stationary effects independent of moving with %s seconds', seconds => {
+        const build = isolatedBuild('poe2', true);
+        build.config.customMods = [
+          ...etherFlow,
+          'Regenerate 1% of maximum Life per second while stationary', // Stand Ground
+          'You have Consecrated Ground around you while stationary', // Gifts from Above
+        ].join('\n');
+        const base = calculateBuild(build).defence;
+        expect(base.lifeRegen).toBe(0);
+        expect(runCalcSetup(build).db.getEvalContext().conditions.OnConsecratedGround).toBeFalsy();
+        for (const conditionMoving of [false, true]) {
+          build.config.rawInputs = { conditionMoving, conditionStationary: true,
+            ...(seconds === undefined ? {} : { multiplierStationarySeconds: seconds }) };
+          const { db } = runCalcSetup(build);
+          const { defence } = calculateBuild(build);
+          expect(db.getEvalContext().conditions.OnConsecratedGround).toBe(true);
+          expect(db.sum('INC', 'ManaRegen')).toBe(conditionMoving ? 25 : -25);
+          expect(defence.manaRegen).toBe(conditionMoving ? 125 : 75);
+          expect(defence.lifeRegen).toBeCloseTo(base.life / 100, 1);
+        }
+      });
+
+      it('applies PoE 2 shapeshifted accuracy only in animal form', () => {
+        const build = isolatedBuild('poe2', true);
+        const base = calculateBuild(build).offence.accuracyRating!;
+        build.config.customMods = '20% increased Accuracy Rating while Shapeshifted';
+        expect(calculateBuild(build).offence.accuracyRating).toBe(base);
+        build.config.rawInputs = { conditionShapeshiftToAnimal: true };
+        const out = calculateBuild(build);
+        expect(out.offence.accuracyRating).toBe(Math.floor(base * 1.2));
+        expect(out.breakdowns.find(r => r.label === 'Accuracy Rating')?.incPct).toBe(20);
+      });
+
+      it('scales PoE 1 armour independently with movement, stationary and stationary seconds', () => {
+        const build = isolatedBuild('poe1');
+        build.config.customMods = [
+          '+1000 to Armour', '20% increased Armour while moving', '30% increased Armour while stationary',
+          "5% increased Armour per second you've been stationary",
+        ].join('\n');
+        expect(calculateBuild(build).defence.armour).toBe(1000);
+        build.config.rawInputs = { conditionMoving: true };
+        expect(calculateBuild(build).defence.armour).toBe(1200);
+        build.config.rawInputs = { conditionStationary: true, multiplierStationarySeconds: 4 };
+        expect(calculateBuild(build).defence.armour).toBe(1500);
+        build.config.rawInputs.conditionMoving = true;
+        expect(calculateBuild(build).defence.armour).toBe(1700);
+      });
+    });
+
     function normalize(line: string, game: 'poe1' | 'poe2'): string {
       return game === 'poe2' ? normalizeStatLineToPoe2En(line, { target: 'import', item: true }) : normalizeStatLineToEn(line);
     }

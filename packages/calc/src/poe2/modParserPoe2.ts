@@ -4043,7 +4043,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('ExtraProjectileChance', 'BASE', Number(m[1]), src, ModFlag.Projectile)],
   },
   {
-    pattern: /^(\d+)% increased Accuracy Rating (?:with .+|while .+)$/i,
+    pattern: /^(\d+)% increased Accuracy Rating with .+$/i,
     build: (m, src) => [mkMod('Accuracy', 'INC', Number(m[1]), src)],
   },
   {

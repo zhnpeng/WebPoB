@@ -11,6 +11,29 @@ import {
 } from '@webpob/data';
 import { buildToPobXml, encodeBuildToPobCode, importBuildFromCode, xmlToBuild } from './index.js';
 
+describe.each([['poe1', 'PathOfBuilding'], ['poe2', 'PathOfBuilding2']])('%s movement config', (game, root) => {
+  it.each([
+    [true, 'number="3"', true, 3],
+    [false, 'number="0"', false, 0],
+    [true, 'boolean="true"', true, undefined],
+  ] as const)('preserves moving=%s and stationary %s in XML and share codes', (moving, input, stationary, seconds) => {
+    const movingXml = `<Input name="conditionMoving" boolean="${moving}" />`;
+    const stationaryXml = `<Input name="conditionStationary" ${input} />`;
+    const build = xmlToBuild(`<${root}><Build className="Ranger" /><Config>${movingXml}${stationaryXml}</Config></${root}>`);
+    const xml = buildToPobXml(build);
+    expect(xml).toContain(movingXml);
+    expect(xml).toContain(stationaryXml);
+    expect(xml.match(/name="conditionStationary"/g)).toHaveLength(1);
+    expect(xml).not.toContain('name="multiplierStationarySeconds"');
+    for (const restored of [build, xmlToBuild(xml), importBuildFromCode(encodeBuildToPobCode(build)).build]) {
+      expect(restored.game).toBe(game);
+      expect(restored.config.rawInputs?.conditionMoving).toBe(moving);
+      expect(restored.config.rawInputs?.conditionStationary).toBe(stationary);
+      expect(restored.config.rawInputs?.multiplierStationarySeconds).toBe(seconds);
+    }
+  });
+});
+
 describe('PoE 2 Withered and Hazard config round-trips', () => {
   it.each([0, 4, 10])('round-trips %i Withered stacks from you and Hazard inputs without duplicate XML inputs', stacks => {
     const build = createSamplePoe2Build();
