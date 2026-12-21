@@ -137,6 +137,7 @@ export interface SkillGemDef
     | 'requireSkillTypes'
     | 'excludeSkillTypes'
     | 'addSkillTypes'
+    | 'additionalSkillTypeSets'
     | 'compiledMods'
     | 'qualityCompiledMods'
     | 'skillData'
@@ -156,6 +157,15 @@ export interface SkillGemDef
   ignoreMinionTypes?: boolean;
   /** When true, support can only link to socketed skill gems and NOT item-granted skills (e.g. Empower / Enhance / Enlighten). */
   supportGemsOnly?: boolean;
+  /** When true, this active granted effect cannot be supported by any support gem. */
+  cannotBeSupported?: boolean;
+  /** Independent compatibility profiles for multi-effect active gems (logical OR across profiles, never unioned). */
+  additionalSkillTypeSets?: ReadonlyArray<{
+    id?: string;
+    skillTypes: readonly string[];
+    minionSkillTypes?: readonly string[];
+    cannotBeSupported?: boolean;
+  }>;
   /** True if this active skill is granted by an item rather than a socketed gem. */
   fromItem?: boolean;
   /** Pre-compiled `SkillStatMap` modifiers for zero-regex injection. */

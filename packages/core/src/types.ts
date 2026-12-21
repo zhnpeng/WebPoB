@@ -63,7 +63,13 @@ export type EquipmentSlotId =
   | 'Charm 3'
   | 'Charm 4'
   | 'Charm 5'
-  | 'Charm 6';
+  | 'Charm 6'
+  | 'Squire Weapon 1'
+  | 'Squire Weapon 2'
+  | 'Squire Helmet'
+  | 'Squire Body Armour'
+  | 'Squire Gloves'
+  | 'Squire Boots';
 
 export type ModType = 'BASE' | 'INC' | 'MORE' | 'OVERRIDE' | 'FLAG' | 'LIST' | 'MAX';
 
@@ -479,6 +485,23 @@ export interface GemDefinition {
    * secondary active skills (e.g. Mana Flare, Fan The Flames I/II, Cloud Of Vipers).
    */
   additionalGrantedEffectIds?: string[];
+  /**
+   * Per-additional-active-effect `SkillType` compatibility profiles for multi-effect PoE 2 active
+   * gems (e.g. Plague Bearer -> PlagueBearerNovaPlayer). Evaluated independently from primary
+   * `skillTypes` (logical OR across profiles, never unioned).
+   */
+  additionalSkillTypeSets?: Array<{
+    id?: string;
+    skillTypes: string[];
+    minionSkillTypes?: string[];
+    cannotBeSupported?: boolean;
+  }>;
+  /** When true, support ignores `minionSkillTypes` during RPN matching. */
+  ignoreMinionTypes?: boolean;
+  /** When true, support can only link to socketed skill gems and not item-granted skills. */
+  supportGemsOnly?: boolean;
+  /** When true, this active granted effect cannot be supported by any support gem. */
+  cannotBeSupported?: boolean;
 }
 
 export interface GemInstance {

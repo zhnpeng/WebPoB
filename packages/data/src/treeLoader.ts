@@ -188,6 +188,10 @@ export interface CompactGemEntry {
   hit?: boolean;
   supportContext?: 'attack' | 'spell';
   additionalGrantedEffectIds?: string[];
+  astypes?: Array<{ id?: string; st: string[]; mst?: string[]; cbs?: number | boolean }>;
+  imt?: number | boolean;
+  sgo?: number | boolean;
+  cbs?: number | boolean;
 }
 
 export interface CompactGemsPayload {
@@ -2119,6 +2123,19 @@ function synthesizeGemDefinition(
     ...(Array.isArray(entry.additionalGrantedEffectIds) && entry.additionalGrantedEffectIds.length > 0
       ? { additionalGrantedEffectIds: [...entry.additionalGrantedEffectIds] }
       : {}),
+    ...(Array.isArray(entry.astypes) && entry.astypes.length > 0
+      ? {
+          additionalSkillTypeSets: entry.astypes.map((profile) => ({
+            ...(profile.id ? { id: profile.id } : {}),
+            skillTypes: [...profile.st],
+            ...(Array.isArray(profile.mst) && profile.mst.length > 0 ? { minionSkillTypes: [...profile.mst] } : {}),
+            ...(profile.cbs ? { cannotBeSupported: true } : {}),
+          })),
+        }
+      : {}),
+    ...(entry.imt ? { ignoreMinionTypes: true } : {}),
+    ...(entry.sgo ? { supportGemsOnly: true } : {}),
+    ...(entry.cbs ? { cannotBeSupported: true } : {}),
     ...(entry.attr ? { attrWeights: [entry.attr[0], entry.attr[1], entry.attr[2]] as [number, number, number] } : {}),
     ...(entry.tier !== undefined && entry.tier > 0 ? { uncutTier: entry.tier } : {}),
     ...(entry.gtype ? { gemType: entry.gtype } : {}),

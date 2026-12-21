@@ -971,6 +971,12 @@ export const SLOT_LABELS: Record<EquipmentSlotId, { en: string; zh: string; zhTw
   'Charm 4': { en: 'Charm 4', zh: '咒符 4', zhTw: '護符 4' },
   'Charm 5': { en: 'Charm 5', zh: '咒符 5', zhTw: '護符 5' },
   'Charm 6': { en: 'Charm 6', zh: '咒符 6', zhTw: '護符 6' },
+  'Squire Weapon 1': { en: 'Squire: Weapon 1', zh: '侍从 · 主手武器', zhTw: '侍從 · 主手武器' },
+  'Squire Weapon 2': { en: 'Squire: Offhand / Shield', zh: '侍从 · 副手 / 盾牌', zhTw: '侍從 · 副手 / 盾牌' },
+  'Squire Helmet': { en: 'Squire: Helmet', zh: '侍从 · 头盔', zhTw: '侍從 · 頭盔' },
+  'Squire Body Armour': { en: 'Squire: Body Armour', zh: '侍从 · 胸甲', zhTw: '侍從 · 胸甲' },
+  'Squire Gloves': { en: 'Squire: Gloves', zh: '侍从 · 手套', zhTw: '侍從 · 手套' },
+  'Squire Boots': { en: 'Squire: Boots', zh: '侍从 · 鞋子', zhTw: '侍從 · 鞋子' },
 };
 
 export const DAMAGE_TYPE_LABELS: Record<string, { en: string; zh: string; zhTw: string }> = {
