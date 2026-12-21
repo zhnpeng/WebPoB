@@ -1,8 +1,9 @@
 import { localizeText, uiText } from '@webpob/i18n';
 import { getClassesForGame } from '@webpob/data';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type DragEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   Copy,
   Download,
   FolderOpen,
@@ -18,8 +19,6 @@ import type { Build, GameId, Locale } from '@webpob/core';
 import { useWebPobStore } from '../store/useWebPobStore';
 import {
   deleteSavedBuild,
-  exportLibraryJson,
-  importLibraryJsonDetailed,
   listSavedBuilds,
   type SavedBuildRecord,
 } from '../storage/buildLibrary';
@@ -31,6 +30,12 @@ import {
   type DraftSnapshotReason,
   type DraftSnapshotRecord,
 } from '../storage/draftAutosave';
+import { encodeBuildToPobCode } from '@webpob/codec';
+import {
+  collectFilesFromDataTransfer, collectFilesFromFileList, downloadFullBackupZip, downloadSingleBuildXml,
+  getStoragePersistenceInfo, importFilesBatch, parseSingleBuildFileForActiveLoad, shouldShowBackupReminder,
+  type BatchFileImportSummary, type BatchFileImportProgress, type ImportInputFile,
+} from '../utils/buildFileIo';
 import { formatDefaultBuildName } from '../utils/buildDisplayLabels';
 
 export type BuildLibraryModalTab = 'saved' | 'drafts';
@@ -39,6 +44,7 @@ export interface BuildLibraryModalProps {
   open: boolean;
   onClose: () => void;
   initialTab?: BuildLibraryModalTab;
+  highlightBuildId?: string | null;
   /** Optional initial snapshots for deterministic SSR/unit tests. */
   initialDraftSnapshots?: DraftSnapshotRecord[];
   /** Optional initial saved build records for deterministic SSR/unit tests. */
@@ -257,10 +263,182 @@ export function formatDraftStorageWarningNotice(
   );
 }
 
+export function formatBatchImportSummary(result: BatchFileImportSummary, locale: Locale): string {
+  const { buildsAdded, buildsUpdated, buildsSkippedDuplicate, craftPlansAdded, craftPlansSkippedDuplicate,
+    craftPricesRestored, ignoredFiles, cancelled, buildsFailed, craftPlansFailed } = result;
+  const failed = buildsFailed + craftPlansFailed;
+  return uiText(locale,
+    `${cancelled ? '已取消' : '导入完成'} · BD 新增 ${buildsAdded}，更新 ${buildsUpdated}，跳过重复 ${buildsSkippedDuplicate} · 做装方案新增 ${craftPlansAdded}，跳过重复 ${craftPlansSkippedDuplicate} · 价格${craftPricesRestored ? '已恢复' : '未更改'} · 忽略文件 ${ignoredFiles} · 失败 ${failed}`,
+    `${cancelled ? 'Cancelled' : 'Import complete'} · Builds added ${buildsAdded}, updated ${buildsUpdated}, duplicates skipped ${buildsSkippedDuplicate} · Crafting plans added ${craftPlansAdded}, duplicates skipped ${craftPlansSkippedDuplicate} · Prices ${craftPricesRestored ? 'restored' : 'unchanged'} · Files ignored ${ignoredFiles} · Failed ${failed}`,
+    `${cancelled ? '已取消' : '匯入完成'} · BD 新增 ${buildsAdded}，更新 ${buildsUpdated}，略過重複 ${buildsSkippedDuplicate} · 做裝方案新增 ${craftPlansAdded}，略過重複 ${craftPlansSkippedDuplicate} · 價格${craftPricesRestored ? '已還原' : '未變更'} · 忽略檔案 ${ignoredFiles} · 失敗 ${failed}`,
+  );
+}
+
+export function shouldOpenSingleFile(files: ImportInputFile[], folder: boolean): files is [ImportInputFile] {
+  return !folder && files.length === 1 && !files[0]!.path?.includes('/') && /\.(xml|build|txt)$/i.test(files[0]!.name);
+}
+
+async function ensureGameData(game: GameId, treeVersion = 'latest') {
+  const store = useWebPobStore.getState();
+  await Promise.all([
+    store.ensureOfficialDataLoaded(game, treeVersion),
+    store.ensureBuildCodecDataLoaded(game),
+    store.ensureSecondaryDataLoaded(game),
+  ]);
+}
+
+// Both panes use the same drop handling, file pickers, cancellation and restore report.
+// Only the import tab can open an individual file directly in the editor.
+export function useBuildFileImport(locale: Locale, destination: 'editor' | 'library', disabled = false) {
+  const editor = destination === 'editor';
+  const filesRef = useRef<HTMLInputElement>(null);
+  const folderRef = useRef<HTMLInputElement>(null);
+  const controller = useRef<AbortController | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [progress, setProgress] = useState<BatchFileImportProgress | null>(null);
+  const [summary, setSummary] = useState<BatchFileImportSummary | null>(null);
+  const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null);
+  useEffect(() => () => controller.current?.abort(), []);
+
+  async function runImport(source: File[] | DataTransfer | SavedBuildRecord, folder = false) {
+    if (disabled || controller.current) return;
+    const task = new AbortController();
+    controller.current = task;
+    const { signal } = task;
+    const store = useWebPobStore.getState();
+    const guard = {
+      expectedMutationSeq: store.getBuildMutationSeq(),
+      expectedSessionEpoch: store.buildSessionEpoch,
+      isCancelled: () => signal.aborted,
+    };
+    setProgress({ processed: 0, total: Array.isArray(source) ? source.length : 0, currentFile: '' });
+    setMessage(null);
+    setSummary(null);
+    try {
+      let build: Build;
+      if ('build' in source) {
+        build = source.build;
+        await ensureGameData(build.game, build.tree.treeVersion);
+      } else {
+        const files = await (Array.isArray(source)
+          ? collectFilesFromFileList(source, { signal })
+          : collectFilesFromDataTransfer(source, { signal }));
+        if (signal.aborted) return;
+        if (!editor || !shouldOpenSingleFile(files, folder)) {
+          const result = await importFilesBatch(files, { locale, ensureGameData, signal, onProgress: setProgress });
+          setSummary(result);
+          return;
+        }
+        build = (await parseSingleBuildFileForActiveLoad(files[0], { locale, ensureGameData })).build;
+      }
+      if (signal.aborted) return;
+      const ok = await store.replaceBuild(build, { ...guard, autoPickBestSkill: true });
+      setMessage({ ok, text: ok
+        ? uiText(locale, `已载入「${build.name}」到编辑器`, `Opened “${build.name}” in the editor`, `已載入「${build.name}」到編輯器`)
+        : uiText(locale, '未能载入，已保留当前编辑。', 'Could not load the build. Current edits were kept.', '無法載入，已保留目前編輯。') });
+    } catch {
+      setMessage({ ok: false, text: uiText(locale,
+        '导入失败，请检查文件格式和浏览器存储空间。', 'Import failed. Check the file format and browser storage space.',
+        '匯入失敗，請檢查檔案格式和瀏覽器儲存空間。') });
+    } finally {
+      controller.current = null;
+      setProgress(null);
+      void store.refreshSavedBuildCount();
+    }
+  }
+
+  function pick(input: HTMLInputElement, folder: boolean) {
+    const files = Array.from(input.files ?? []);
+    input.value = '';
+    if (files.length) void runImport(files, folder);
+  }
+
+  const dropHandlers = {
+    onDragOver(event: DragEvent) {
+      if (!event.dataTransfer.types.includes('Files')) return;
+      event.preventDefault();
+      if (!disabled && !progress) setDragging(true);
+    },
+    onDragLeave(event: DragEvent) {
+      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+    },
+    onDrop(event: DragEvent) {
+      if (!event.dataTransfer.types.includes('Files')) return;
+      event.preventDefault();
+      setDragging(false);
+      void runImport(event.dataTransfer);
+    },
+  };
+  const overlay = dragging && (
+    <div className="absolute inset-0 z-10 pointer-events-none grid place-items-center rounded-lg border-2 border-dashed border-amber-400 bg-amber-950/90 text-amber-100 text-sm">
+      {uiText(locale, '松开以导入文件或文件夹', 'Drop files or folders to import', '放開以匯入檔案或資料夾')}
+    </div>
+  );
+  const buttonClass = 'inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] text-emerald-200 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 cursor-pointer disabled:opacity-50';
+  const buttons = (
+    <>
+      <input ref={filesRef} type="file" multiple accept=".xml,.build,.zip,.json,.txt" hidden
+        onChange={e => pick(e.currentTarget, false)} />
+      <input ref={folderRef} type="file" multiple {...{ webkitdirectory: '' }} hidden
+        onChange={e => pick(e.currentTarget, true)} />
+      <button type="button" data-testid={editor ? 'import-select-files-btn' : 'library-import-files-btn'}
+        disabled={disabled || !!progress} onClick={() => filesRef.current?.click()} className={buttonClass}>
+        <Upload className="w-3 h-3" />
+        {editor ? uiText(locale, '选择本地文件 / ZIP', 'Choose Files / ZIP', '選擇本地檔案 / ZIP')
+          : uiText(locale, '导入文件 / ZIP', 'Import Files / ZIP', '匯入檔案 / ZIP')}
+      </button>
+      <button type="button" data-testid={editor ? 'import-select-folder-btn' : 'library-import-folder-btn'}
+        disabled={disabled || !!progress} onClick={() => folderRef.current?.click()} className={buttonClass}>
+        <FolderOpen className="w-3 h-3" />
+        {uiText(locale, '导入 PoB 文件夹', 'Import PoB Folder', '匯入 PoB 資料夾')}
+      </button>
+    </>
+  );
+  const first = summary?.firstImportedBuild;
+  const report = (
+    <>
+      {progress && (
+        <div className="flex items-center gap-2 text-xs text-amber-200">
+          <progress className="w-16 shrink-0" value={progress.total ? progress.processed : undefined} max={progress.total || 1} />
+          <span className="truncate flex-1" role="status">
+            {progress.total ? `${progress.processed} / ${progress.total} · ${progress.currentFile}` : uiText(locale, '正在读取…', 'Reading…', '正在讀取…')}
+          </span>
+          <button type="button" className="underline cursor-pointer" onClick={() => controller.current?.abort()}>
+            {uiText(locale, '取消', 'Cancel', '取消')}
+          </button>
+        </div>
+      )}
+      {message && (
+        <div role="status" className={`text-xs [overflow-wrap:anywhere] ${message.ok ? 'text-emerald-300' : 'text-rose-300'}`}>{message.text}</div>
+      )}
+      {summary && (
+        <div role="status" className={`text-xs [overflow-wrap:anywhere] ${summary.cancelled || summary.errors.length ? 'text-amber-200' : 'text-emerald-300'}`}>
+          {formatBatchImportSummary(summary, locale)}
+          {summary.errors.length > 0 && <div>{summary.errors.slice(0, 3).map(error => error.file).join(' · ')}</div>}
+          {editor && (
+            <div className="mt-1 flex flex-wrap gap-2">
+              <button type="button" className="underline cursor-pointer" onClick={() => useWebPobStore.getState().openBuildLibraryModal('saved')}>
+                {uiText(locale, '打开 BD 库查看', 'Open Library', '開啟 BD 庫查看')}
+              </button>
+              {first && (
+                <button type="button" className="underline cursor-pointer truncate" onClick={() => void runImport(first)}>
+                  {uiText(locale, '载入', 'Load', '載入')} · {first.name}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
+  return { dropHandlers, overlay, buttons, report, busy: !!progress, summary };
+}
+
 export function BuildLibraryModal({
   open,
   onClose,
   initialTab = 'saved',
+  highlightBuildId,
   initialDraftSnapshots,
   initialSavedRecords,
 }: BuildLibraryModalProps) {
@@ -296,7 +474,16 @@ export function BuildLibraryModal({
   const [loadingDrafts, setLoadingDrafts] = useState(false);
   const [confirmDeleteBuildId, setConfirmDeleteBuildId] = useState<string | null>(null);
   const [confirmClearDrafts, setConfirmClearDrafts] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [persistent, setPersistent] = useState(false);
+  const [reminderDismissed, setReminderDismissed] = useState(() => {
+    try { return sessionStorage.getItem('webpob.backupReminderDismissed') === '1'; }
+    catch { return false; }
+  });
+  const [exporting, setExporting] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [manualCode, setManualCode] = useState('');
+  const [highlight, setHighlight] = useState(highlightBuildId);
+  const highlightedRow = useRef<HTMLDivElement>(null);
   const prevOpenRef = useRef(open);
   const openRef = useRef(open);
   const restoreTicketRef = useRef(0);
@@ -306,6 +493,38 @@ export function BuildLibraryModal({
   const hasInitialSavedRef = useRef((initialSavedRecords?.length ?? 0) > 0);
   const hasInitialDraftsRef = useRef((initialDraftSnapshots?.length ?? 0) > 0);
   const isBusyLoadingOrRestoring = loadingBuildId !== null || restoringDraftId !== null;
+
+  const fileImport = useBuildFileImport(locale, 'library', isBusyLoadingOrRestoring || exporting);
+
+  useEffect(() => {
+    if (!open) return;
+    let current = true;
+    void getStoragePersistenceInfo().then(info => {
+      if (current) setPersistent(info.persisted === true);
+    });
+    return () => { current = false; };
+  }, [open, libraryRevision]);
+
+  useEffect(() => {
+    if (!copiedId) return;
+    const timer = window.setTimeout(() => setCopiedId(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copiedId]);
+
+  useEffect(() => {
+    if (!open) return;
+    setActiveView(initialTab);
+    setHighlight(highlightBuildId);
+    if (highlightBuildId) setFilter('all');
+  }, [open, initialTab, highlightBuildId]);
+
+  const hasHighlightedRow = !!highlight && records.some(r => r.id === highlight && (filter === 'all' || r.game === filter));
+  useEffect(() => {
+    if (!open || activeView !== 'saved' || !hasHighlightedRow) return;
+    highlightedRow.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    const timer = window.setTimeout(() => setHighlight(null), 3000);
+    return () => window.clearTimeout(timer);
+  }, [open, activeView, highlight, hasHighlightedRow]);
 
   const refresh = useCallback(async (showSpinner = false) => {
     const seq = ++refreshSeqRef.current;
@@ -320,6 +539,11 @@ export function BuildLibraryModal({
       }
     }
   }, []);
+
+  useEffect(() => {
+    if (fileImport.busy) setStatusNotice(null);
+    if (fileImport.summary) void refresh();
+  }, [fileImport.busy, fileImport.summary, refresh]);
 
   const refreshDrafts = useCallback(async (showSpinner = false) => {
     const seq = ++refreshDraftsSeqRef.current;
@@ -503,6 +727,7 @@ export function BuildLibraryModal({
 
   const handleDelete = async (id: string) => {
     const res: unknown = await deleteSavedBuild(id);
+    void useWebPobStore.getState().refreshSavedBuildCount();
     const ok = res !== false;
     setConfirmDeleteBuildId(null);
     await refresh();
@@ -519,83 +744,45 @@ export function BuildLibraryModal({
     }
   };
 
+  const exportFailed = () => setStatusNotice({
+    tone: 'error',
+    text: uiText(locale, '导出失败，请重试。', 'Export failed. Please try again.', '匯出失敗，請重試。'),
+  });
+
   const handleExportBackup = async () => {
-    const json = await exportLibraryJson();
-    let exportedCount = records.length;
+    setExporting(true);
     try {
-      const parsed = JSON.parse(json) as { count?: unknown; records?: unknown };
-      if (typeof parsed.count === 'number' && Number.isFinite(parsed.count)) {
-        exportedCount = parsed.count;
-      } else if (Array.isArray(parsed.records)) {
-        exportedCount = parsed.records.length;
-      }
-    } catch {
-      // fallback to current records length
-    }
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `webpob-library-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    setStatusNotice({
-      tone: 'success',
-      text: uiText(
-        locale,
-        `已导出 ${exportedCount} 套 BD 备份 (.json)`,
-        `Exported ${exportedCount} builds backup (.json)`,
-        `已匯出 ${exportedCount} 套 BD 備份 (.json)`,
-      ),
-    });
+      const { buildCount, craftPlanCount } = await downloadFullBackupZip({ includeCraftPlans: true });
+      setReminderDismissed(true);
+      setStatusNotice({
+        tone: 'success',
+        text: uiText(locale,
+          `已导出 ${buildCount} 套 BD 和 ${craftPlanCount} 个做装方案。解压后可用桌面版 PoB 打开 .xml 文件。`,
+          `Exported ${buildCount} builds and ${craftPlanCount} crafting plans. Extract the .xml files to open them in desktop PoB.`,
+          `已匯出 ${buildCount} 套 BD 和 ${craftPlanCount} 個做裝方案。解壓縮後可用桌面版 PoB 開啟 .xml 檔案。`),
+      });
+    } catch { exportFailed(); }
+    finally { setExporting(false); }
   };
 
-  const handleImportBackup = async (file: File) => {
+  const handleDownload = (rec: SavedBuildRecord) => {
     try {
-      const text = await file.text();
-      const res = await importLibraryJsonDetailed(text);
-      await refresh();
-      if (res.imported === 0 && res.failed > 0) {
-        setStatusNotice({
-          tone: 'error',
-          text: uiText(
-            locale,
-            `导入失败：浏览器本地存储不可用或已满（失败 ${res.failed} 套${res.skipped > 0 ? `，跳过 ${res.skipped} 套无效记录` : ''}）。`,
-            `Import failed: browser storage is unavailable or full (${res.failed} failed${res.skipped > 0 ? `, ${res.skipped} invalid skipped` : ''}).`,
-            `匯入失敗：瀏覽器本地儲存無法寫入或已滿（失敗 ${res.failed} 套${res.skipped > 0 ? `，略過 ${res.skipped} 套無效紀錄` : ''}）。`,
-          ),
-        });
-      } else if (res.failed > 0 || res.skipped > 0) {
-        setStatusNotice({
-          tone: 'warning',
-          text: uiText(
-            locale,
-            `成功导入 ${res.imported} 套，跳过 ${res.skipped} 套无效记录，失败 ${res.failed} 套`,
-            `Imported ${res.imported} ${res.imported === 1 ? 'build' : 'builds'}, skipped ${res.skipped} invalid, ${res.failed} failed`,
-            `成功匯入 ${res.imported} 套，略過 ${res.skipped} 套無效紀錄，失敗 ${res.failed} 套`,
-          ),
-        });
-      } else {
-        setStatusNotice({
-          tone: 'success',
-          text: uiText(
-            locale,
-            `已从备份文件导入 ${res.imported} 套 BD`,
-            `Imported ${res.imported} builds from backup file`,
-            `已從備份檔案匯入 ${res.imported} 套 BD`,
-          ),
-        });
-      }
+      const name = downloadSingleBuildXml(rec.build, rec.name);
+      setStatusNotice({ tone: 'success', text: uiText(locale, `已导出 ${name}`, `Exported ${name}`, `已匯出 ${name}`) });
+    } catch { exportFailed(); }
+  };
+
+  const handleCopy = async (rec: SavedBuildRecord) => {
+    setManualCode('');
+    setCopiedId(null);
+    let code = '';
+    try {
+      code = encodeBuildToPobCode(rec.build);
+      await navigator.clipboard.writeText(code);
+      setCopiedId(rec.id);
     } catch {
-      setStatusNotice({
-        tone: 'error',
-        text: uiText(
-          locale,
-          '导入失败：备份 JSON 格式无效',
-          'Import failed: invalid backup JSON format',
-          '匯入失敗：備份 JSON 格式無效',
-        ),
-      });
+      if (code) setManualCode(code);
+      else exportFailed();
     }
   };
 
@@ -744,8 +931,10 @@ export function BuildLibraryModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="build-library-modal-title"
-        className="pob-panel rounded-lg w-full max-w-2xl max-h-[85vh] flex flex-col border-amber-500/40 shadow-2xl overflow-hidden min-w-0"
+        {...(activeView === 'saved' ? fileImport.dropHandlers : {})}
+        className="relative pob-panel rounded-lg w-full max-w-2xl max-h-[85vh] flex flex-col border-amber-500/40 shadow-2xl overflow-hidden min-w-0"
       >
+        {activeView === 'saved' && fileImport.overlay}
         {/* Header */}
         <div className="px-4 py-3 border-b border-[#252b3d] flex items-center justify-between gap-2 bg-[#121622]">
           <div className="flex items-center gap-2 text-amber-200 font-bold text-sm min-w-0">
@@ -827,7 +1016,7 @@ export function BuildLibraryModal({
         {statusNotice && (
           <div
             role={statusNotice.tone === 'error' ? 'alert' : 'status'}
-            className={`px-4 py-1.5 border-b text-[11px] ${
+            className={`px-4 py-1.5 border-b [overflow-wrap:anywhere] text-[11px] ${
               statusNotice.tone === 'error'
                 ? 'bg-rose-950/50 border-rose-500/40 text-rose-200'
                 : statusNotice.tone === 'warning'
@@ -840,7 +1029,32 @@ export function BuildLibraryModal({
         )}
 
         {activeView === 'saved' ? (
-          <>
+          <div className="min-h-0 overflow-y-auto">
+            <div data-testid="library-storage-notice" className="px-4 py-2 text-[11px] leading-relaxed text-zinc-300 border-b border-[#252b3d]">
+              {uiText(locale,
+                'BD 离线保存在当前浏览器的本地数据库中，不会上传到服务器。清除网站数据或关闭无痕窗口会丢失记录，换设备也无法访问。请导出 .zip 备份，或用桌面版 Path of Building 打开 .xml。',
+                'Builds stay offline in this browser’s local database. Nothing is uploaded to a server. Clearing site data or closing a private window deletes local records. They do not sync across devices. Back up with .zip or open .xml in desktop Path of Building.',
+                'BD 離線儲存在目前瀏覽器的本地資料庫中，不會上傳到伺服器。清除網站資料或關閉無痕視窗會遺失紀錄，換裝置也無法存取。請匯出 .zip 備份，或用桌面版 Path of Building 開啟 .xml。')}
+              <span className={persistent ? 'text-emerald-300' : 'text-zinc-400'}>
+                {' · '}{persistent ? uiText(locale, '持久存储已开启', 'Persistent storage active', '持久儲存已啟用')
+                  : uiText(locale, '常规浏览器存储', 'Standard browser storage', '一般瀏覽器儲存')}
+              </span>
+            </div>
+            {!reminderDismissed && shouldShowBackupReminder(records.length) && (
+              <div data-testid="library-backup-reminder" className="flex flex-wrap items-center gap-2 px-4 py-2 bg-amber-500/10 text-amber-200 text-xs">
+                <span className="flex-1">{uiText(locale, '建议每 30 天备份一次。', 'Back up your library every 30 days.', '建議每 30 天備份一次。')}</span>
+                <button type="button" disabled={exporting || fileImport.busy} onClick={handleExportBackup} className="underline cursor-pointer">
+                  {uiText(locale, '立即导出 .zip', 'Export .zip now', '立即匯出 .zip')}
+                </button>
+                <button type="button" aria-label={uiText(locale, '暂不提醒', 'Dismiss reminder', '暫不提醒')}
+                  className="cursor-pointer" onClick={() => {
+                    setReminderDismissed(true);
+                    try { sessionStorage.setItem('webpob.backupReminderDismissed', '1'); } catch { /* storage unavailable */ }
+                  }}>
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
             {/* Save Current Bar */}
             <div className="px-4 py-3 border-b border-[#252b3d] bg-[#0e111a] flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
@@ -895,39 +1109,29 @@ export function BuildLibraryModal({
                   </button>
                 ))}
               </div>
-              <div className="flex items-center gap-1.5">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".json,application/json"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void handleImportBackup(f);
-                    e.target.value = '';
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => void handleExportBackup()}
-                  className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-sky-200 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 cursor-pointer"
-                >
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button type="button" data-testid="library-export-zip-btn"
+                  disabled={exporting || fileImport.busy} onClick={handleExportBackup}
+                  className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-sky-200 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 cursor-pointer disabled:opacity-50">
                   <Download className="w-3 h-3" />
-                  {uiText(locale, '导出备份', 'Export JSON', '匯出備份')}
+                  {uiText(locale, '导出全部 (.zip)', 'Export All (.zip)', '匯出全部 (.zip)')}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-emerald-200 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 cursor-pointer"
-                >
-                  <Upload className="w-3 h-3" />
-                  {uiText(locale, '导入备份', 'Import JSON', '匯入備份')}
-                </button>
+                {fileImport.buttons}
+              </div>
+              <div className="w-full space-y-1">
+                {fileImport.report}
+                {manualCode && (
+                  <label className="block text-amber-300">
+                    {uiText(locale, '无法访问剪贴板，请手动复制。', 'Clipboard unavailable. Copy the code below.', '無法存取剪貼簿，請手動複製。')}
+                    <textarea readOnly autoFocus rows={2} value={manualCode} onFocus={e => e.currentTarget.select()}
+                      className="w-full pob-input font-mono break-all" />
+                  </label>
+                )}
               </div>
             </div>
 
             {/* Saved Builds List */}
-            <div className="flex-1 overflow-y-auto px-4 pb-4 space-y-2">
+            <div className="px-4 pb-4 space-y-2">
               {loadingSaved && records.length === 0 ? (
                 <div className="py-10 flex items-center justify-center gap-2 text-xs text-zinc-400">
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" aria-hidden="true" />
@@ -948,7 +1152,10 @@ export function BuildLibraryModal({
                   return (
                   <div
                     key={rec.id}
-                    className="rounded-md bg-[#111521] border border-[#252c40] px-3 py-2.5 flex items-center justify-between gap-3 hover:border-amber-500/40 transition"
+                    ref={highlight === rec.id ? highlightedRow : undefined}
+                    className={`rounded-md bg-[#111521] border px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 transition ${
+                      highlight === rec.id ? 'border-emerald-400' : 'border-[#252c40] hover:border-amber-500/40'
+                    }`}
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 min-w-0">
@@ -964,6 +1171,11 @@ export function BuildLibraryModal({
                         <span className="text-xs font-semibold text-zinc-100 truncate">
                           {rec.name}
                         </span>
+                        {highlight === rec.id && (
+                          <span className="shrink-0 rounded px-1 bg-emerald-500/15 text-emerald-300 text-[10px]">
+                            {uiText(locale, '刚刚保存', 'Just saved', '剛剛儲存')}
+                          </span>
+                        )}
                       </div>
                       <div className="text-[11px] text-zinc-400 font-mono mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
                         <span>
@@ -986,7 +1198,17 @@ export function BuildLibraryModal({
                         {updatedLabel && <span className="text-zinc-500">{updatedLabel}</span>}
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
+                      <button type="button" data-testid="saved-build-download-xml-btn" onClick={() => handleDownload(rec)}
+                        aria-label={uiText(locale, '下载 .xml', 'Download .xml', '下載 .xml')}
+                        className="flex items-center gap-1 p-1.5 text-xs text-sky-200 hover:bg-sky-500/15 rounded cursor-pointer">
+                        <Download className="w-3.5 h-3.5" /> .xml
+                      </button>
+                      <button type="button" data-testid="saved-build-copy-code-btn" onClick={() => void handleCopy(rec)}
+                        className="flex items-center gap-1 p-1.5 text-xs text-zinc-300 hover:bg-zinc-500/15 rounded cursor-pointer">
+                        {copiedId === rec.id ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
+                        {uiText(locale, '复制 PoB 码', 'Copy PoB Code', '複製 PoB 碼')}
+                      </button>
                       <button
                         type="button"
                         data-testid="saved-build-load-btn"
@@ -1032,7 +1254,7 @@ export function BuildLibraryModal({
                 })
               )}
             </div>
-          </>
+          </div>
         ) : (
           <>
             {/* Auto-Saved Drafts Header & Actions */}

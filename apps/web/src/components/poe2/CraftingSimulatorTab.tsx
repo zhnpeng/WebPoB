@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -10,6 +10,8 @@ import {
   Copy,
   Eye,
   Flame,
+  FolderOpen,
+  Save,
   Hammer,
   Info,
   Loader2,
@@ -72,6 +74,7 @@ import {
   previewRecombine,
   resolveEssenceModIdForItem,
   resolvePrimaryModPool,
+  solveCraftingRoutes,
   stripPoe2Markup,
   toggleActiveOmen,
   validateCraftAction,
@@ -125,7 +128,12 @@ import { ItemIcon } from '../ItemIcon';
 import { CraftingEndgameToolsPanel, type CraftAnointOption } from './CraftingEndgameToolsPanel';
 import { CraftingFormulaBookModal } from './CraftingFormulaBookModal';
 import { CraftingReferenceModal } from './CraftingReferenceModal';
-import { CraftingRoutePlannerModal } from './CraftingRoutePlannerModal';
+import {
+  clearCraftWorkbenchDraft, createCraftPlanId, listSavedCraftPlans, readCraftWorkbenchDraft,
+  saveCraftPlanRecord, subscribeCraftPlansChanged, writeCraftWorkbenchDraft, CRAFT_DRAFT_MAX_LOGS,
+  type CraftWorkbenchDraftSnapshot, type PersistedGuidedSessionRef, type SavedCraftPlanRecord,
+} from '../../storage/craftStorage';
+import { CraftingRoutePlannerModal, loadSavedCraftPrices, summarizeCraftRoute } from './CraftingRoutePlannerModal';
 import { CraftMaterialIcon } from './CraftMaterialIcon';
 
 const CRAFTABLE_SLOTS: EquipmentSlotId[] = [
@@ -439,6 +447,63 @@ export function createGuidedBase(goal: CraftRouteGoal, route: SolvedCraftRoute, 
   return fresh;
 }
 
+type GuidedSession = { goal: CraftRouteGoal; route: SolvedCraftRoute };
+type Draft = Omit<CraftWorkbenchDraftSnapshot, 'version' | 'updatedAt'>;
+
+export function toPersistedGuidedSessionRef(session: GuidedSession | null): PersistedGuidedSessionRef | null {
+  if (!session) return null;
+  const { goal, route } = session;
+  const prices = route.policy.prices ?? loadSavedCraftPrices();
+  return { goal, strategyId: route.strategyId, routeSummary: summarizeCraftRoute(route, prices.divineToExalt) };
+}
+
+function solveSavedRoute(goal: CraftRouteGoal, ctx: CraftDataContext, strategyId?: SolvedCraftRoute['strategyId']) {
+  const { routes } = solveCraftingRoutes(goal, ctx, loadSavedCraftPrices());
+  return routes.find(r => r.strategyId === strategyId) ?? routes.find(r => r.recommended) ?? routes[0];
+}
+
+export function restoreGuidedSession(ref: Draft['guidedSession'], item: CraftingItemState, ctx: CraftDataContext): GuidedSession | null {
+  if (!ref || !isGuidedSessionCompatible(ref, item)) return null;
+  try {
+    const route = solveSavedRoute(ref.goal, ctx, ref.strategyId);
+    return route ? { goal: ref.goal, route } : null;
+  } catch {
+    // A removed mod or obsolete strategy must not prevent recovery of the item.
+    return null;
+  }
+}
+
+export function bootstrapWorkbench(
+  ctx: CraftDataContext, handoff: { slot: EquipmentSlotId; item: Item | null } | null,
+  slot: EquipmentSlotId, equipped: Item | undefined, defaultBase: (slot: EquipmentSlotId, ctx: CraftDataContext) => string,
+): Draft {
+  if (!handoff) {
+    const draft = readCraftWorkbenchDraft();
+    if (draft && Object.hasOwn(ctx.bases, draft.craftState.baseName)) return draft;
+    if (draft) clearCraftWorkbenchDraft();
+  }
+  const targetSlot = handoff?.slot ?? slot;
+  const source = handoff ? handoff.item : equipped;
+  const craftState = source && source.rarity !== 'UNIQUE' && (handoff || Object.hasOwn(ctx.bases, source.baseName))
+    ? importCoreItemToCrafting(source, ctx)
+    : createBlankCraftingItem(defaultBase(targetSlot, ctx), ctx, { itemLevel: 82, slotType: targetSlot });
+  return {
+    targetSlot, craftState, selectedBaseName: craftState.baseName, itemLevelInput: craftState.itemLevel,
+    historyPast: [], activeOmenIds: [], consumption: {}, craftLogs: [], guidedSession: null,
+  };
+}
+
+export function bindCraftDraftFlush(flush: () => void) {
+  const onVisibilityChange = () => { if (document.visibilityState === 'hidden') flush(); };
+  window.addEventListener('pagehide', flush);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  return () => {
+    window.removeEventListener('pagehide', flush);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    flush();
+  };
+}
+
 export function CraftingSimulatorTab() {
   const {
     locale,
@@ -498,13 +563,22 @@ export function CraftingSimulatorTab() {
   const [guideModalOpen, setGuideModalOpen] = useState(false);
   const [routeModalOpen, setRouteModalOpen] = useState(false);
   const [formulaModalOpen, setFormulaModalOpen] = useState(false);
+  const [formulaModalTab, setFormulaModalTab] = useState<'official' | 'saved'>('official');
+  const [plannerInitialSavedPlan, setPlannerInitialSavedPlan] = useState<SavedCraftPlanRecord | null>(null);
+  const [savedPlans, setSavedPlans] = useState<SavedCraftPlanRecord[]>([]);
+  const [saveName, setSaveName] = useState<string | null>(null);
+  const [saveNote, setSaveNote] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [draftFailed, setDraftFailed] = useState(false);
+  const refreshSavedPlans = useCallback(async () => setSavedPlans(await listSavedCraftPlans()), []);
+  useEffect(() => {
+    void refreshSavedPlans();
+    return subscribeCraftPlansChanged(() => { void refreshSavedPlans(); });
+  }, [refreshSavedPlans]);
   const [plannerInitialRecipe, setPlannerInitialRecipe] = useState<CraftFormulaRecipe | null>(null);
   const [anointRecipes, setAnointRecipes] = useState<AnointRecipes | null>(null);
   const [anointTreeLoaded, setAnointTreeLoaded] = useState(0);
-  const [guidedSession, setGuidedSession] = useState<{
-    goal: CraftRouteGoal;
-    route: SolvedCraftRoute;
-  } | null>(null);
+  const [guidedSession, setGuidedSession] = useState<GuidedSession | null>(null);
   const [inspectedMaterial, setInspectedMaterial] = useState<InspectableMaterialRef>({
     kind: 'currency',
     id: 'OrbofTransmutation',
@@ -611,44 +685,44 @@ export function CraftingSimulatorTab() {
 
   // Consume handoff from ItemsTab or bootstrap initial item once `ctx` is ready
   useEffect(() => {
-    if (!ctx) return;
-    if (craftHandoff) {
-      const slot = craftHandoff.slot;
-      const incoming = craftHandoff.item;
-      clearCraftHandoff();
-      setTargetSlot(slot);
-      setBaseCategory('slot');
-      setHistoryPast([]);
-      setHistoryFuture([]);
-      setActiveOmenIds([]);
-      if (incoming && incoming.rarity !== 'UNIQUE') {
-        const imported = importCoreItemToCrafting(incoming, ctx);
-        setSelectedBaseName(imported.baseName);
-        setItemLevelInput(imported.itemLevel);
-        setCraftState(imported);
-      } else {
-        const defaultBase = pickDefaultBaseForSlot(slot, ctx);
-        setSelectedBaseName(defaultBase);
-        setCraftState(createBlankCraftingItem(defaultBase, ctx, { itemLevel: 82, slotType: slot }));
-      }
-      return;
-    }
-
-    if (!craftState) {
-      const equippedId = build.equipped[targetSlot];
-      const equipped = equippedId ? build.items[equippedId] : undefined;
-      if (equipped && equipped.rarity !== 'UNIQUE' && ctx.bases[equipped.baseName]) {
-        const imported = importCoreItemToCrafting(equipped, ctx);
-        setSelectedBaseName(imported.baseName);
-        setItemLevelInput(imported.itemLevel);
-        setCraftState(imported);
-      } else {
-        const defaultBase = pickDefaultBaseForSlot(targetSlot, ctx);
-        setSelectedBaseName(defaultBase);
-        setCraftState(createBlankCraftingItem(defaultBase, ctx, { itemLevel: 82, slotType: targetSlot }));
-      }
-    }
+    if (!ctx || (craftState && !craftHandoff)) return;
+    const equippedId = build.equipped[targetSlot];
+    const draft = bootstrapWorkbench(ctx, craftHandoff, targetSlot, equippedId ? build.items[equippedId] : undefined, pickDefaultBaseForSlot);
+    if (craftHandoff) clearCraftHandoff();
+    setTargetSlot(draft.targetSlot);
+    setBaseCategory('slot');
+    setSelectedBaseName(draft.selectedBaseName);
+    setItemLevelInput(draft.itemLevelInput);
+    setCraftState(draft.craftState);
+    setHistoryPast(draft.historyPast);
+    setHistoryFuture([]);
+    setActiveOmenIds(draft.activeOmenIds);
+    setConsumption(draft.consumption);
+    setCraftLogs(draft.craftLogs);
+    setGuidedSession(restoreGuidedSession(draft.guidedSession, draft.craftState, ctx));
   }, [ctx, craftHandoff, clearCraftHandoff, craftState, build.equipped, build.items, targetSlot, pickDefaultBaseForSlot]);
+
+  // Capture only committed renders. Keep the last pending write available until teardown.
+  const latestDraftRef = useRef<Draft | null>(null);
+  const flushDraft = useCallback(() => {
+    if (!latestDraftRef.current) return;
+    const ok = writeCraftWorkbenchDraft(latestDraftRef.current);
+    if (ok) latestDraftRef.current = null;
+    setDraftFailed(!ok);
+  }, []);
+  useLayoutEffect(() => {
+    if (!ctx || !craftState || craftHandoff) return;
+    latestDraftRef.current = {
+      targetSlot, selectedBaseName, itemLevelInput, craftState, activeOmenIds, consumption,
+      // Bench logs are newest first, whereas storage trims from the beginning.
+      craftLogs: craftLogs.slice(0, CRAFT_DRAFT_MAX_LOGS), historyPast,
+      guidedSession: toPersistedGuidedSessionRef(guidedSession),
+    };
+    const timer = window.setTimeout(flushDraft, 700);
+    return () => window.clearTimeout(timer);
+  }, [ctx, craftHandoff, targetSlot, selectedBaseName, itemLevelInput, craftState, activeOmenIds,
+    consumption, craftLogs, historyPast, guidedSession, flushDraft]);
+  useLayoutEffect(() => bindCraftDraftFlush(flushDraft), [flushDraft]);
 
   const commitNextState = useCallback(
     (
@@ -1238,7 +1312,12 @@ export function CraftingSimulatorTab() {
     (goal: CraftRouteGoal, route: SolvedCraftRoute, prepareStartingBase: boolean) => {
       if (!ctx) return;
       const baseMatches = Boolean(craftState && craftState.baseName === goal.baseName && craftState.itemLevel === goal.itemLevel);
-      if ((prepareStartingBase || !baseMatches) && route.strategyId !== 'current_item_start') {
+      if (route.strategyId === 'current_item_start' && goal.startingItem && goal.startingItem !== craftState) {
+        commitNextState(goal.startingItem);
+        setHistoryFuture([]);
+        setConsumption(plannerInitialSavedPlan?.consumption ?? {});
+        if (goal.startingItem.slotType !== 'Any') setTargetSlot(goal.startingItem.slotType);
+      } else if ((prepareStartingBase || !baseMatches) && route.strategyId !== 'current_item_start') {
         const fresh = buildGuidedStartingBase(goal, route);
         if (!fresh) {
           setStatusBanner({ ok: false, text: uiText(locale,
@@ -1259,7 +1338,7 @@ export function CraftingSimulatorTab() {
       setPlannerInitialRecipe(null);
       setActiveOmenIds([]);
     },
-    [ctx, craftState, buildGuidedStartingBase, commitNextState, locale],
+    [ctx, craftState, buildGuidedStartingBase, commitNextState, locale, plannerInitialSavedPlan],
   );
 
   const handleLoadFormulaStarter = useCallback(
@@ -1301,6 +1380,7 @@ export function CraftingSimulatorTab() {
   );
 
   const handleOpenFormulaInPlanner = useCallback((recipe: CraftFormulaRecipe) => {
+    setPlannerInitialSavedPlan(null);
     setPlannerInitialRecipe(recipe);
     setFormulaModalOpen(false);
     setRouteModalOpen(true);
@@ -1436,6 +1516,78 @@ export function CraftingSimulatorTab() {
     );
   }
 
+  const saveWorkbench = async () => {
+    if (!saveName?.trim() || saving) return;
+    setSaving(true);
+    const name = saveName.trim();
+    const now = Date.now();
+    const ref = toPersistedGuidedSessionRef(guidedSession);
+    const result = await saveCraftPlanRecord({
+      id: createCraftPlanId(now), mode: 'workbench', name, note: saveNote.trim() || undefined,
+      baseName: craftState.baseName, itemLevel: craftState.itemLevel, slot: targetSlot,
+      createdAt: now, updatedAt: now, workbenchState: craftState, consumption,
+      guidedSession: ref, goal: ref?.goal, routeSummary: ref?.routeSummary,
+    });
+    setSaving(false);
+    if (!result.ok) {
+      setStatusBanner({ ok: false, text: uiText(locale, '保存失败，请检查浏览器存储空间。', 'Save failed. Check browser storage.', '儲存失敗，請檢查瀏覽器儲存空間。') });
+      return;
+    }
+    setSaveName(null);
+    setStatusBanner({ ok: true, text: uiText(locale, `已保存做装方案「${name}」到本地，可在「我的方案」随时载入。`,
+      `Saved “${name}” locally. Load it anytime from My Plans.`, `已儲存做裝方案「${name}」到本機，可在「我的方案」隨時載入。`) });
+    await refreshSavedPlans();
+  };
+
+  const loadError = () => {
+    setFormulaModalOpen(false);
+    setStatusBanner({ ok: false, text: uiText(locale, '无法载入方案，请检查底材和路线目标。',
+      'Unable to load this plan. Check the base and route targets.', '無法載入方案，請檢查基底和路線目標。') });
+  };
+
+  const handleLoadSavedPlanIntoWorkbench = (plan: SavedCraftPlanRecord) => {
+    const slot = plan.slot !== 'Any' && craftableSlots.includes(plan.slot) ? plan.slot : undefined;
+    let item: CraftingItemState;
+    let session: GuidedSession | null;
+    try {
+      if (plan.mode === 'workbench' && plan.workbenchState && Object.hasOwn(ctx.bases, plan.workbenchState.baseName)) {
+        item = plan.workbenchState;
+        session = restoreGuidedSession(plan.guidedSession, item, ctx);
+      } else if (plan.goal && Object.hasOwn(ctx.bases, plan.baseName) && plan.goal.baseName === plan.baseName) {
+        const goal = plan.goal;
+        const route = solveSavedRoute(goal, ctx, plan.routeSummary?.strategyId);
+        if (!route) return loadError();
+        const starter = route.strategyId === 'current_item_start' ? goal.startingItem : createGuidedBase(goal, route, ctx);
+        if (!starter || !isGuidedSessionCompatible({ goal }, starter)) return loadError();
+        item = slot && slotMatchesItemClass(slot, starter.itemClass) ? { ...starter, slotType: slot } : starter;
+        session = { goal, route };
+      } else return loadError();
+    } catch { return loadError(); }
+    if (slot && (plan.mode === 'workbench' || slotMatchesItemClass(slot, item.itemClass))) setTargetSlot(slot);
+    else if (plan.mode === 'route' && item.slotType !== 'Any') setTargetSlot(inferSlot(item.slotType));
+    setCraftState(item);
+    setSelectedBaseName(item.baseName);
+    setItemLevelInput(item.itemLevel);
+    setGuidedSession(session);
+    setActiveOmenIds([]);
+    setConsumption(plan.consumption ?? {});
+    setHistoryPast([]);
+    setHistoryFuture([]);
+    setCraftLogs([]);
+    setFormulaModalOpen(false);
+    setSaveName(null);
+    setMobilePane('item');
+    setStatusBanner({ ok: true, text: uiText(locale, `已载入方案「${plan.name}」。`, `Loaded “${plan.name}”.`, `已載入方案「${plan.name}」。`) });
+  };
+
+  const handleOpenSavedPlanInPlanner = (plan: SavedCraftPlanRecord) => {
+    if (!Object.hasOwn(ctx.bases, plan.goal?.baseName ?? plan.baseName)) return loadError();
+    setPlannerInitialRecipe(null);
+    setPlannerInitialSavedPlan(plan);
+    setFormulaModalOpen(false);
+    setRouteModalOpen(true);
+  };
+
   const capacities = getAffixCapacities(craftState);
   const catalystMaxCap = getCatalystMaxCap(craftState);
   const applicableCatalysts = getApplicableCatalysts(craftState.itemClass, ctx.meta.catalysts);
@@ -1549,6 +1701,7 @@ export function CraftingSimulatorTab() {
               type="button"
               data-testid="craft-route-open-btn"
               onClick={() => {
+                setPlannerInitialSavedPlan(null);
                 setPlannerInitialRecipe(null);
                 setRouteModalOpen(true);
               }}
@@ -1561,12 +1714,28 @@ export function CraftingSimulatorTab() {
             <button
               type="button"
               data-testid="craft-formula-book-btn"
-              onClick={() => setFormulaModalOpen(true)}
+              onClick={() => { setFormulaModalTab('official'); setFormulaModalOpen(true); }}
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-bold bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/55 text-amber-200 cursor-pointer"
               title={uiText(locale, '按部位、职业流派与预算筛选 1.0 实战公式化做装宝典，一键载入底材或导入智能路线', 'Browse 16 PoE 2 1.0 formula guides by slot, build archetype & budget', '依部位、職業流派與預算篩選 1.0 實戰公式化做裝寶典，一鍵載入基底或匯入智慧路線')}
             >
               <Sparkles className="w-3.5 h-3.5" />
               <span>{uiText(locale, '1.0 公式化做装宝典', '1.0 Formula Book', '1.0 公式化做裝寶典')}</span>
+            </button>
+            <button type="button" data-testid="craft-save-plan-btn" aria-expanded={saveName !== null}
+              onClick={() => {
+                const route = guidedSession?.route;
+                const title = route ? uiText(locale, route.titleZh, route.titleEn, route.titleZhTw) : '';
+                setSaveName(saveName === null ? [formatBaseDisplayName(craftState.baseName, locale), `iLvl ${craftState.itemLevel}`, title].filter(Boolean).join(' · ') : null);
+                setSaveNote('');
+              }}
+              className="inline-flex items-center gap-1 rounded border border-sky-400/50 bg-sky-500/15 px-2.5 py-1 text-xs font-semibold text-sky-200 hover:bg-sky-500/25">
+              <Save size={14} />{uiText(locale, '保存做装方案', 'Save Plan', '儲存做裝方案')}
+            </button>
+            <button type="button" data-testid="craft-my-plans-btn"
+              onClick={() => { setFormulaModalTab('saved'); setFormulaModalOpen(true); }}
+              className="inline-flex items-center gap-1 rounded border border-sky-400/40 bg-sky-500/10 px-2.5 py-1 text-xs font-semibold text-sky-200 hover:bg-sky-500/20">
+              <FolderOpen size={14} />{uiText(locale, '我的方案', 'My Plans', '我的方案')}
+              {savedPlans.length > 0 && <span data-testid="craft-my-plans-count" className="rounded-full bg-sky-400/20 px-1.5 tabular-nums">{savedPlans.length}</span>}
             </button>
             <button
               type="button"
@@ -1597,6 +1766,26 @@ export function CraftingSimulatorTab() {
             </button>
           </div>
         </div>
+
+        {saveName !== null && (
+          <form data-testid="craft-save-plan-dialog" onSubmit={event => { event.preventDefault(); void saveWorkbench(); }}
+            className="flex min-w-0 flex-wrap items-center gap-2 rounded border border-sky-400/30 bg-sky-950/25 p-2 text-xs">
+            <input autoFocus value={saveName} maxLength={120} data-testid="craft-save-plan-name" onChange={e => setSaveName(e.target.value)}
+              aria-label={uiText(locale, '方案名称', 'Plan name', '方案名稱')}
+              className="min-w-0 flex-1 basis-60 rounded border border-slate-600 bg-black/25 p-2" />
+            <input value={saveNote} maxLength={240} data-testid="craft-save-plan-note" onChange={e => setSaveNote(e.target.value)}
+              placeholder={uiText(locale, '备注（可选）', 'Optional note', '備註（選填）')}
+              className="min-w-0 flex-1 basis-44 rounded border border-slate-600 bg-black/25 p-2" />
+            <button type="submit" disabled={saving || !saveName.trim()} data-testid="craft-save-plan-confirm-btn"
+              className="rounded bg-emerald-700 px-3 py-2 text-white disabled:opacity-40">
+              {uiText(locale, '确认保存', 'Confirm Save', '確認儲存')}
+            </button>
+            <button type="button" className="p-2" onClick={() => setSaveName(null)}>{uiText(locale, '取消', 'Cancel', '取消')}</button>
+          </form>
+        )}
+        {draftFailed && <p role="alert" className="text-xs text-red-300">
+          {uiText(locale, '未能自动保存工作台，请检查浏览器存储空间。', 'Workbench autosave failed. Check browser storage.', '未能自動儲存工作台，請檢查瀏覽器儲存空間。')}
+        </p>}
 
         {/* Experimental Feature & Disclaimer Notice */}
         <div
@@ -3496,6 +3685,11 @@ export function CraftingSimulatorTab() {
       {/* PoE 2 1.0 Formula Crafting Handbook Modal */}
       <CraftingFormulaBookModal
         open={formulaModalOpen}
+        initialTab={formulaModalTab}
+        savedPlans={savedPlans}
+        onRefreshSavedPlans={refreshSavedPlans}
+        onLoadSavedPlanIntoWorkbench={handleLoadSavedPlanIntoWorkbench}
+        onOpenSavedPlanInPlanner={handleOpenSavedPlanInPlanner}
         onClose={() => setFormulaModalOpen(false)}
         locale={locale}
         ctx={ctx}
@@ -3515,9 +3709,13 @@ export function CraftingSimulatorTab() {
         ctx={ctx}
         currentWorkbenchItem={craftState}
         initialRecipe={plannerInitialRecipe}
+        initialSavedPlan={plannerInitialSavedPlan}
+        targetSlot={targetSlot}
+        onSavedPlansChanged={refreshSavedPlans}
         onOpenFormulaBook={() => {
           setRouteModalOpen(false);
           setPlannerInitialRecipe(null);
+          setFormulaModalTab('official');
           setFormulaModalOpen(true);
         }}
         onStartGuidedRoute={handleStartGuidedRoute}

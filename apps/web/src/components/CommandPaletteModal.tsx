@@ -43,6 +43,27 @@ interface PaletteCommand {
   run: () => void | Promise<void>;
 }
 
+export function libraryCommands(openLibrary: (tab: 'saved' | 'drafts') => void): PaletteCommand[] {
+  return [
+    {
+      id: 'build.openLibrary',
+      group: 'Build Actions',
+      labelEn: 'Open Local Build Library',
+      labelZh: '打开本地 BD 库',
+      keywords: ['library', 'saved', 'builds', 'xml', 'zip', 'backup', 'bd库', '保存', '备份', '本地', '儲存', '備份', 'bd庫'],
+      run: () => openLibrary('saved'),
+    },
+    {
+      id: 'build.openDrafts',
+      group: 'Build Actions',
+      labelEn: 'View Auto-Saved Drafts',
+      labelZh: '查看自动保存草稿',
+      keywords: ['draft', 'autosave', 'history', 'recover', '草稿', '自动保存', '恢复', '历史', '自動儲存', '還原', '歷史'],
+      run: () => openLibrary('drafts'),
+    },
+  ];
+}
+
 const GROUP_ORDER: CommandGroup[] = ['Navigation', 'Build Actions', 'Export & Share', 'Language & Help'];
 
 const GROUP_LABELS: Record<CommandGroup, { en: string; zh: string }> = {
@@ -168,6 +189,7 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
     setBuildMeta,
     loadSampleBuild,
     createNewBuild,
+    openBuildLibraryModal,
     saveCurrentBuildToLibrary,
   } = useWebPobStore();
 
@@ -253,6 +275,7 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
           }
         },
       },
+      ...libraryCommands(openBuildLibraryModal),
       {
         id: 'build.undo',
         group: 'Build Actions',
@@ -450,6 +473,7 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
     oneLineStats,
     onOpenLabs,
     redo,
+    openBuildLibraryModal,
     saveCurrentBuildToLibrary,
     setActiveTab,
     setBuildMeta,

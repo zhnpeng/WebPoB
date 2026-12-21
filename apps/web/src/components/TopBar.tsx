@@ -1,4 +1,5 @@
 import { getWeaponSetRomanLabel, hasThirdWeaponSetState } from '@webpob/core';
+import { createPortal } from 'react-dom';
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Check, ChevronDown, Download, FileText, FolderOpen, Globe, History, Image as ImageIcon, Link2, Menu, MessageSquarePlus, MoreHorizontal, PlusCircle, Redo2, RotateCcw, Save, Search, Sparkles, Swords, Undo2, X } from 'lucide-react';
 import type { Locale } from '@webpob/core';
@@ -192,11 +193,26 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
     autosaveSnapshotCount,
     autosaveIdbConfirmed,
     autosaveTabSessionOk,
+    savedBuildCount,
+    libraryModalRequest,
+    clearBuildLibraryModalRequest,
     lastManualSavedAt,
     saveCurrentBuildToLibrary,
   } = useWebPobStore();
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [libraryInitialTab, setLibraryInitialTab] = useState<'saved' | 'drafts'>('saved');
+  const [libraryHighlightBuildId, setLibraryHighlightBuildId] = useState<string>();
+  const closeLibraryModal = () => {
+    setLibraryOpen(false);
+    setLibraryHighlightBuildId(undefined);
+  };
+  useEffect(() => {
+    if (!libraryModalRequest) return;
+    setLibraryInitialTab(libraryModalRequest.tab);
+    setLibraryHighlightBuildId(libraryModalRequest.highlightBuildId);
+    setLibraryOpen(true);
+    clearBuildLibraryModalRequest();
+  }, [libraryModalRequest, clearBuildLibraryModalRequest]);
   const [justManualSaved, setJustManualSaved] = useState(false);
   useEffect(() => {
     if (!lastManualSavedAt) return;
@@ -722,6 +738,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
               </button>
               <button
                 type="button"
+                data-testid="mobile-library-btn"
                 onClick={() => {
                   setMobileMenuOpen(false);
                   openLibraryModal('saved');
@@ -730,6 +747,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
               >
                 <FolderOpen className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                 <span className="truncate">{uiText(locale, '本地 BD 库', 'Saved Builds', '本地 BD 庫')}</span>
+                {savedBuildCount > 0 && <span className="ml-auto px-1 rounded bg-amber-500/20 text-amber-200 font-mono text-[10px]">{savedBuildCount}</span>}
               </button>
               {onOpenCommandPalette && (
                 <button
@@ -933,7 +951,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
           <div className="h-7 w-7 rounded-md bg-gradient-to-br from-amber-500/30 to-amber-900/50 border border-amber-500/50 flex items-center justify-center text-amber-300 shadow-inner shrink-0">
             <Swords className="w-4 h-4" />
           </div>
-          <div className="text-sm font-bold tracking-wide text-amber-200 leading-tight whitespace-nowrap">
+          <div className="hidden min-[1500px]:block text-sm font-bold tracking-wide text-amber-200 leading-tight whitespace-nowrap">
             {t(locale, 'app.title')}
           </div>
         </div>
@@ -1066,7 +1084,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
       </div>
 
       {/* Right: Streamlined 4-Cluster Action Bar */}
-      <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+      <div className="flex items-center gap-1 min-[1500px]:gap-1.5 shrink-0 whitespace-nowrap">
         {/* Cluster 1: Quick Editor Tools (Search + Undo/Redo) */}
         <div className="flex items-center rounded bg-[#0a0c12] p-0.5 border border-[#252b3d] shrink-0">
           {onOpenCommandPalette && (
@@ -1187,11 +1205,13 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
               </>
             ) : autosaveIsIdle ? (
               <>
+                <History className="w-3 h-3 shrink-0 opacity-80" aria-hidden="true" />
                 <span className="h-2 w-2 rounded-full bg-zinc-400/70 shrink-0" aria-hidden="true" />
                 <span className="sr-only">{autosaveLabel}</span>
               </>
             ) : (
               <>
+                <History className="w-3 h-3 shrink-0 opacity-80" aria-hidden="true" />
                 <span className="h-2 w-2 rounded-full bg-emerald-400 shrink-0" aria-hidden="true" />
                 <span className="sr-only">{autosaveLabel}</span>
               </>
@@ -1201,12 +1221,20 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
 
         <button
           type="button"
+          data-testid="topbar-library-btn"
           onClick={() => openLibraryModal('saved')}
           title={uiText(locale, '本地 BD 库', 'Saved Builds', '本地 BD 庫')}
-          className="flex items-center gap-1 rounded px-2 py-1 text-xs text-zinc-200 bg-[#1a1f2e] hover:bg-[#242b3f] border border-[#2c3348] transition cursor-pointer shrink-0"
+          className={`flex items-center gap-1 rounded px-1.5 py-1 text-xs border transition cursor-pointer shrink-0 text-zinc-200 hover:bg-amber-500/20 ${
+            justManualSaved
+              ? 'border-amber-400/70 bg-amber-500/15 shadow-[0_0_10px_rgba(245,158,11,0.22)]'
+              : 'bg-[#1a1f2e] border-[#2c3348]'
+          }`}
         >
           <FolderOpen className="w-3.5 h-3.5 text-amber-300" />
-          <span className="hidden min-[1360px]:inline">{uiText(locale, 'BD库', 'Builds', 'BD庫')}</span>
+          <span className="hidden min-[1024px]:inline">{uiText(locale, 'BD库', 'Builds', 'BD庫')}</span>
+          {savedBuildCount > 0 && (
+            <span data-testid="topbar-library-count" className="px-1 rounded bg-amber-500/20 text-amber-200 font-mono text-[10px] tabular-nums">{savedBuildCount}</span>
+          )}
         </button>
         <button
           type="button"
@@ -1480,7 +1508,8 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
         )}
       </div>
       </div>
-      {libraryOpen && (
+      {/* The header is hidden in tree focus mode, but shortcuts can still open the library. */}
+      {libraryOpen && createPortal(
         <div className="fixed inset-0 z-50 pointer-events-none flex items-center justify-center [&>*]:pointer-events-auto">
           <ErrorBoundary
             scope="panel"
@@ -1489,18 +1518,20 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
             game={build.game}
             buildName={build.name}
             resetKeys={[libraryOpen, libraryInitialTab]}
-            onDismiss={() => setLibraryOpen(false)}
+            onDismiss={closeLibraryModal}
             onResetBuild={() => loadSampleBuild(build.game)}
           >
             <Suspense fallback={null}>
               <BuildLibraryModal
                 open={libraryOpen}
                 initialTab={libraryInitialTab}
-                onClose={() => setLibraryOpen(false)}
+                highlightBuildId={libraryHighlightBuildId}
+                onClose={closeLibraryModal}
               />
             </Suspense>
           </ErrorBoundary>
-        </div>
+        </div>,
+        document.body,
       )}
       {feedbackOpen && (
         <div className="fixed inset-0 z-[100] pointer-events-none flex items-center justify-center [&>*]:pointer-events-auto">

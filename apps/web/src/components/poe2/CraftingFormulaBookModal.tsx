@@ -5,17 +5,33 @@ import {
   filterFormulaRecipes,
   type CraftDataContext, type CraftFormulaArchetype, type CraftFormulaBudgetTier, type CraftFormulaRecipe, type CraftFormulaSlot,
 } from '@webpob/craft';
-import { lookupBaseNameZh, lookupBaseNameZhTw } from '@webpob/data';
-import { toTraditionalZh, uiText } from '@webpob/i18n';
+import { sanitizeArchiveFilename } from '@webpob/codec';
+import { stripPoe2Markup } from '@webpob/craft';
+import {
+  computeCraftPlanFingerprint, createCraftPlanId, deleteSavedCraftPlan, exportCraftPlanToJson,
+  listSavedCraftPlans, parseCraftPlansFromJson, renameSavedCraftPlan, saveCraftPlanRecord,
+  type SavedCraftPlanRecord,
+} from '../../storage/craftStorage';
+import { triggerBlobDownload } from '../../utils/buildFileIo';
+import { formatBaseName as baseLabel, formatExAndDiv } from './CraftingRoutePlannerModal';
+import { uiText } from '@webpob/i18n';
 import { getCraftItemIconSpec, getCraftMaterialLabel } from '../../utils/poe2/craftingGuide';
 import { ItemIcon } from '../ItemIcon';
 import { CraftMaterialIcon } from './CraftMaterialIcon';
 
-export interface CraftingFormulaBookModalProps {
-  open: boolean;
-  onClose: () => void;
+interface SavedPlansProps {
   locale: Locale;
   ctx: CraftDataContext;
+  savedPlans?: readonly SavedCraftPlanRecord[];
+  onRefreshSavedPlans?: () => Promise<void> | void;
+  onLoadSavedPlanIntoWorkbench?: (plan: SavedCraftPlanRecord) => void;
+  onOpenSavedPlanInPlanner?: (plan: SavedCraftPlanRecord) => void;
+}
+
+export interface CraftingFormulaBookModalProps extends SavedPlansProps {
+  initialTab?: 'official' | 'saved';
+  open: boolean;
+  onClose: () => void;
   recipes: readonly CraftFormulaRecipe[];
   onLoadStarterIntoWorkbench: (recipe: CraftFormulaRecipe) => void;
   onOpenRecipeInPlanner: (recipe: CraftFormulaRecipe) => void;
@@ -48,10 +64,201 @@ const budgetStyle = {
   endgame: 'bg-purple-400/10 text-purple-200',
 };
 
-function baseLabel(name: string, locale: Locale) {
-  if (locale === 'en') return name;
-  const simplified = lookupBaseNameZh(name, 'poe2') ?? name;
-  return locale === 'zh-TW' ? lookupBaseNameZhTw(name, 'poe2') ?? toTraditionalZh(simplified) : simplified;
+const actionStyle = 'rounded border border-slate-600 px-2.5 py-1.5 hover:bg-slate-700/60 disabled:opacity-50';
+
+export async function importCraftPlansWithDedup(
+  text: string,
+): Promise<{ total: number; imported: number; skippedDuplicate: number }> {
+  const plans = parseCraftPlansFromJson(text);
+  if (!plans.length) return { total: 0, imported: 0, skippedDuplicate: 0 };
+  const existing = await listSavedCraftPlans();
+  const seen = new Set(existing.map(computeCraftPlanFingerprint));
+  let imported = 0;
+  let skippedDuplicate = 0;
+  for (const plan of plans) {
+    const fingerprint = computeCraftPlanFingerprint(plan);
+    if (seen.has(fingerprint)) {
+      skippedDuplicate++;
+      continue;
+    }
+    // Always import a copy so an external ID cannot overwrite a local plan.
+    const now = Date.now();
+    const result = await saveCraftPlanRecord({ ...plan, id: createCraftPlanId(now), createdAt: now, updatedAt: now });
+    if (result.ok) {
+      seen.add(fingerprint);
+      imported++;
+    }
+  }
+  return { total: plans.length, imported, skippedDuplicate };
+}
+
+function SavedPlansPanel({
+  locale, ctx, savedPlans = [], onRefreshSavedPlans, onLoadSavedPlanIntoWorkbench, onOpenSavedPlanInPlanner,
+}: SavedPlansProps) {
+  const text = (cn: string, en: string, tw: string) => uiText(locale, cn, en, tw);
+  const file = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState('');
+  const [notice, setNotice] = useState('');
+  const [edit, setEdit] = useState<{ id: string; name: string } | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const needle = query.trim().toLowerCase();
+  const matches = savedPlans.filter(plan => !needle ||
+    [plan.name, plan.note, plan.baseName, baseLabel(plan.baseName, 'zh-CN'), baseLabel(plan.baseName, 'zh-TW')]
+      .some(value => value?.toLowerCase().includes(needle)));
+  const failure = text('操作失败，请检查文件或浏览器存储空间。', 'Operation failed. Check the file or browser storage.', '操作失敗，請檢查檔案或瀏覽器儲存空間。');
+  const cancel = text('取消', 'Cancel', '取消');
+  const search = text('搜索名称、底材或备注', 'Search name, base or note', '搜尋名稱、基底或備註');
+
+  async function update(action: () => Promise<string | null>) {
+    setBusy(true);
+    setNotice('');
+    try {
+      const message = await action();
+      setNotice(message ?? failure);
+      if (message) {
+        setEdit(null);
+        setDeleting(null);
+        await onRefreshSavedPlans?.();
+      }
+    } catch {
+      setNotice(failure);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function importFile(input: File) {
+    const { total, imported: count, skippedDuplicate: skipped } = await importCraftPlansWithDedup(await input.text());
+    if (!total) return text('文件中未找到有效方案。', 'No valid plans in this file.', '檔案中未找到有效方案。');
+    setQuery('');
+    if (count === 0 && skipped > 0) {
+      return text(
+        `已跳过 ${skipped} 个重复方案`,
+        `Skipped ${skipped} duplicate ${skipped === 1 ? 'plan' : 'plans'}`,
+        `已略過 ${skipped} 個重複方案`,
+      );
+    }
+    if (count > 0 && skipped > 0) {
+      return text(
+        `已导入 ${count} 个方案，跳过 ${skipped} 个重复方案`,
+        `Imported ${count} ${count === 1 ? 'plan' : 'plans'}, skipped ${skipped} duplicate`,
+        `已匯入 ${count} 個方案，略過 ${skipped} 個重複方案`,
+      );
+    }
+    return count ? text(`已导入 ${count}/${total} 个方案`, `Imported ${count}/${total} plans`, `已匯入 ${count}/${total} 個方案`) : null;
+  }
+
+  function download(plan: SavedCraftPlanRecord) {
+    try {
+      triggerBlobDownload(exportCraftPlanToJson(plan), 'application/json;charset=utf-8',
+        sanitizeArchiveFilename(plan.name, 'craft-plan') + '.craft.json');
+    } catch { setNotice(failure); }
+  }
+
+  return (
+    <section data-testid="craft-saved-plans-panel" className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3 text-xs sm:p-5">
+      <p className="leading-relaxed text-slate-400">{text(
+        '方案保存在当前浏览器中，已包含在本地配装库的 .zip 备份中，也可单独导出为 .craft.json。',
+        'Plans stay in this browser and are included in Local Build Library .zip backups. Export any plan as a .craft.json file.',
+        '方案儲存在目前的瀏覽器中，已包含在本機配裝庫的 .zip 備份中，也可單獨匯出為 .craft.json。')}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <input type="search" data-testid="craft-saved-plans-search" value={query} onChange={e => setQuery(e.target.value)}
+          placeholder={search} aria-label={search} className="min-w-0 flex-1 basis-52 rounded border border-slate-600 bg-black/25 p-2 text-sm" />
+        <input hidden ref={file} type="file" accept=".json,.craft.json,application/json" onChange={event => {
+          const input = event.target.files?.[0];
+          event.target.value = '';
+          if (input) void update(() => importFile(input));
+        }} />
+        <button type="button" disabled={busy} className={actionStyle} data-testid="craft-plan-import-btn" onClick={() => file.current?.click()}>
+          {text('导入 .craft.json', 'Import .craft.json', '匯入 .craft.json')}
+        </button>
+      </div>
+      <p role="status" className="text-amber-200">{notice}</p>
+      {!matches.length && <p className="p-6 text-center text-sm text-slate-300">{savedPlans.length
+        ? text('没有匹配的方案', 'No matching plans', '沒有符合的方案')
+        : text('在工作台或智能做装路线中点击「保存做装方案」，即可在这里载入。',
+          'Choose Save Plan on the workbench or in the route planner to keep a plan here.',
+          '在工作台或智慧做裝路線中點選「儲存做裝方案」，即可在這裡載入。')}</p>}
+      {matches.map(plan => {
+        const item = plan.workbenchState;
+        const cost = plan.routeSummary;
+        const label = stripPoe2Markup(baseLabel(plan.baseName, locale));
+        const targetCount = (plan.goal?.targets.length ?? 0) + (plan.goal?.flexibleGroups?.length ?? 0);
+        return (
+          <article key={plan.id} data-testid="craft-saved-plan-card"
+            className="min-w-0 space-y-3 rounded-lg border border-slate-700 bg-[#181e2a] p-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="shrink-0 rounded bg-black/25 p-1">
+                <ItemIcon game="poe2" item={{ baseName: plan.baseName, rarity: item?.rarity ?? 'NORMAL' }}
+                  slotHint={getCraftItemIconSpec(ctx.bases[plan.baseName]?.itemClass).slotHint}
+                  variant="slot" width={46} height={58} label={label} />
+              </div>
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  {plan.mode === 'workbench'
+                    ? <span className="rounded bg-emerald-400/10 px-2 py-1 text-emerald-200">{text('半成品存档', 'Workbench Save', '半成品存檔')}</span>
+                    : <span className="rounded bg-amber-400/10 px-2 py-1 text-amber-200">{text('路线方案', 'Route Plan', '路線方案')}</span>}
+                  <span className="text-slate-400">{new Date(plan.updatedAt).toLocaleString(locale)}</span>
+                </div>
+                {edit?.id === plan.id ? (
+                  <form className="flex flex-wrap gap-2" onSubmit={event => {
+                    event.preventDefault();
+                    void update(async () => await renameSavedCraftPlan(plan.id, edit.name)
+                      ? text('已重命名', 'Plan renamed', '已重新命名') : null);
+                  }}>
+                    <input autoFocus data-testid="craft-plan-rename-input" value={edit.name} maxLength={120}
+                      aria-label={text('方案名称', 'Plan name', '方案名稱')} onChange={e => setEdit({ id: plan.id, name: e.target.value })}
+                      className="min-w-0 flex-1 basis-40 rounded bg-black/30 p-2" />
+                    <button type="submit" data-testid="craft-plan-rename-confirm-btn" disabled={busy || !edit.name.trim()} className={actionStyle}>
+                      {text('保存', 'Save', '儲存')}
+                    </button>
+                    <button type="button" onClick={() => setEdit(null)}>{cancel}</button>
+                  </form>
+                ) : <h3 className="text-sm font-bold text-slate-100">{stripPoe2Markup(plan.name)}</h3>}
+                <p>{label} · iLvl {plan.itemLevel} · {item
+                  ? `${item.prefixes.length} ${text('前缀', 'prefixes', '前綴')} · ${item.suffixes.length} ${text('后缀', 'suffixes', '後綴')}`
+                  : `${targetCount} ${text('个目标', 'targets', '個目標')}`}
+                  {cost && <span className="text-amber-200"> · {text('预计', 'Est.', '預估')} {formatExAndDiv(cost.expectedCostEx, cost.divineToExalt)}</span>}
+                </p>
+                {plan.note && <p className="line-clamp-2 text-slate-400">{stripPoe2Markup(plan.note)}</p>}
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className={actionStyle + ' text-emerald-200'} data-testid="craft-plan-load-bench-btn"
+                disabled={!onLoadSavedPlanIntoWorkbench} onClick={() => onLoadSavedPlanIntoWorkbench?.(plan)}>
+                {text('载入工作台', 'Load to Bench', '載入工作台')}
+              </button>
+              {(plan.goal || item) && <button type="button" className={actionStyle + ' text-sky-200'} data-testid="craft-plan-open-planner-btn"
+                disabled={!onOpenSavedPlanInPlanner} onClick={() => onOpenSavedPlanInPlanner?.(plan)}>
+                {text('打开智能路线', 'Open in Planner', '開啟智慧路線')}
+              </button>}
+              <button type="button" className={actionStyle} data-testid="craft-plan-export-btn" onClick={() => download(plan)}>
+                {text('导出 .craft.json', 'Export', '匯出')}
+              </button>
+              <button type="button" className={actionStyle} data-testid="craft-plan-rename-btn" disabled={busy}
+                onClick={() => { setEdit({ id: plan.id, name: plan.name }); setDeleting(null); }}>
+                {text('重命名', 'Rename', '重新命名')}
+              </button>
+              {deleting === plan.id ? (
+                <>
+                  <button type="button" disabled={busy} data-testid="craft-plan-delete-confirm-btn" className={actionStyle + ' bg-red-900/60'}
+                    onClick={() => void update(async () => await deleteSavedCraftPlan(plan.id)
+                      ? text('已删除方案', 'Plan deleted', '已刪除方案') : null)}>
+                    {text('确认删除', 'Confirm Delete', '確認刪除')}
+                  </button>
+                  <button type="button" onClick={() => setDeleting(null)}>{cancel}</button>
+                </>
+              ) : <button type="button" className={actionStyle + ' text-red-300'} data-testid="craft-plan-delete-btn" disabled={busy}
+                onClick={() => { setDeleting(plan.id); setEdit(null); }}>
+                {text('删除', 'Delete', '刪除')}
+              </button>}
+            </div>
+          </article>
+        );
+      })}
+    </section>
+  );
 }
 
 function materialLabel(id: string, ctx: CraftDataContext, locale: Locale) {
@@ -64,7 +271,10 @@ function materialLabel(id: string, ctx: CraftDataContext, locale: Locale) {
 
 export function CraftingFormulaBookModal({
   open, onClose, locale, ctx, recipes, onLoadStarterIntoWorkbench, onOpenRecipeInPlanner,
+  initialTab = 'official', savedPlans = [], onRefreshSavedPlans, onLoadSavedPlanIntoWorkbench, onOpenSavedPlanInPlanner,
 }: CraftingFormulaBookModalProps) {
+  const [activeTab, setActiveTab] = useState(initialTab);
+  useEffect(() => { if (open) setActiveTab(initialTab); }, [open, initialTab]);
   const dialog = useRef<HTMLDialogElement>(null);
   const detail = useRef<HTMLElement>(null);
   const [slot, setSlot] = useState<CraftFormulaSlot | 'ALL'>('ALL');
@@ -136,11 +346,26 @@ export function CraftingFormulaBookModal({
             {text('PoE 2 1.0 公式化做装宝典', 'PoE 2 1.0 Formula Crafting Handbook', 'PoE 2 1.0 公式化做裝寶典')}
           </h2>
           <span aria-live="polite" className="shrink-0 rounded-full bg-amber-300/10 px-2 py-1 text-xs tabular-nums text-amber-200">
-            {matches.length}/{recipes.length}
+            {activeTab === 'official' ? `${matches.length}/${recipes.length}` : savedPlans.length}
           </span>
           <button type="button" aria-label={text('关闭', 'Close')} onClick={onClose}
             className="ml-auto shrink-0 rounded p-2 text-slate-300 hover:bg-white/10"><X size={20} /></button>
         </header>
+        <div className="grid shrink-0 grid-cols-2 border-b border-slate-700 text-xs font-semibold sm:text-sm">
+          {(['official', 'saved'] as const).map(tab => (
+            <button key={tab} type="button" data-testid={`formula-tab-${tab}`} aria-pressed={activeTab === tab}
+              onClick={() => setActiveTab(tab)}
+              className="border-b-2 border-transparent px-1 py-3 text-slate-300 hover:bg-white/5 aria-pressed:border-amber-300 aria-pressed:bg-amber-300/5 aria-pressed:text-amber-100">
+              {tab === 'official'
+                ? `${text('官方公式宝典', 'Official Formulas', '官方公式寶典')} (${recipes.length})`
+                : `${text('我的做装方案', 'My Craft Plans', '我的做裝方案')} (${savedPlans.length})`}
+            </button>
+          ))}
+        </div>
+        {activeTab === 'saved' ? (
+          <SavedPlansPanel locale={locale} ctx={ctx} savedPlans={savedPlans} onRefreshSavedPlans={onRefreshSavedPlans}
+            onLoadSavedPlanIntoWorkbench={onLoadSavedPlanIntoWorkbench} onOpenSavedPlanInPlanner={onOpenSavedPlanInPlanner} />
+        ) : (
         <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain lg:flex lg:flex-col lg:overflow-hidden">
           <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 border-b border-slate-700/60 p-3 lg:shrink-0 lg:px-5">
             <div className="min-w-0 space-y-2">
@@ -244,6 +469,7 @@ export function CraftingFormulaBookModal({
             </div>
           )}
         </div>
+        )}
       </div>
     </dialog>
   );
