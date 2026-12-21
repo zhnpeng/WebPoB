@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.9.58",
   "description": "Open-source bilingual (EN/ZH) pure-TypeScript Web port of Path of Building for Path of Exile 1 & 2",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "packageManager": "pnpm@10.32.1",
   "scripts": {
     "dev": "pnpm --filter @webpob/web dev",

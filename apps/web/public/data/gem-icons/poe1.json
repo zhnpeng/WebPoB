@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "game": "poe1",
-  "attribution": "Game artwork © Grinding Gear Games. Explicit gem/artwork mappings and image copies from PoEDB (poedb.tw / poe2db.tw), a community game-data mirror. Artwork is not licensed under this repository’s MIT license.",
+  "attribution": "Game artwork © Grinding Gear Games. Explicit gem/artwork mappings and image copies from PoEDB (poedb.tw / poe2db.tw), a community game-data mirror. Artwork is not licensed under this repository’s Apache-2.0 license.",
   "sources": [
     {
       "url": "https://poedb.tw/us/Skill_Gems",

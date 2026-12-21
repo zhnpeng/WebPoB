@@ -1,7 +1,7 @@
 # Equipment and item artwork
 
 Game artwork is copyright **Grinding Gear Games**. These images are separate
-from the repository's MIT-licensed code. PoEDB and `web.poecdn.com` serve the
+from the repository's Apache-2.0-licensed code. PoEDB and `web.poecdn.com` serve the
 official game artwork owned by Grinding Gear Games.
 
 The optional [PoE 1 catalog](poe1.json) and [PoE 2 catalog](poe2.json) map

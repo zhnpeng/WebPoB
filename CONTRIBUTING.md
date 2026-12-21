@@ -28,3 +28,9 @@ pnpm typecheck
 - Zero TypeScript errors (`pnpm typecheck`)
 - Bilingual strings updated in both `en` and `zh-CN` catalogs when adding UI text
 - New calculation rules include unit tests covering both PoE 1 and/or PoE 2 where applicable
+
+## Licensing of Contributions / 贡献授权说明
+
+WebPoB is licensed under the [Apache License, Version 2.0](./LICENSE) (see [NOTICE](./NOTICE)). Under Section 5 of Apache-2.0, unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in WebPoB is licensed under the Apache License, Version 2.0, without any additional terms or conditions.
+
+WebPoB 采用 [Apache License 2.0](./LICENSE) 开源（详见 [NOTICE](./NOTICE)）。根据 Apache-2.0 第 5 条，除非另有明确声明，你向本项目提交的 Pull Request 将自动按 Apache License 2.0 授权并入项目，无需额外签署 CLA。

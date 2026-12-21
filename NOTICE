@@ -1,0 +1,53 @@
+WebPoB
+Copyright 2026 WebPoB Contributors
+
+This product is developed as part of the WebPoB project:
+- Repository: https://github.com/zhnpeng/webpob
+- Live App:   https://webpob.pages.dev
+
+========================================================================
+License & Redistribution Notice (Apache License 2.0)
+========================================================================
+
+WebPoB is licensed under the Apache License, Version 2.0
+(SPDX: Apache-2.0). See the LICENSE file for the full license text.
+
+Per Section 4(d) of the Apache License, Version 2.0, any redistribution
+or derivative work must retain this NOTICE file and prominently state
+any changes made to modified files (Section 4(b)).
+
+Per Section 6 of the Apache License, Version 2.0, this license does not
+grant permission to use the trade names, trademarks, service marks, or
+product names of WebPoB (including implying official endorsement),
+except as required for reasonable and customary use in describing the
+origin of the Work and reproducing the content of this NOTICE file.
+
+========================================================================
+Prior MIT Releases & Upstream / Community Attribution
+========================================================================
+
+1. Prior Releases:
+   Versions of WebPoB published prior to the Apache-2.0 license
+   transition were originally released under the MIT License and remain
+   available under the MIT License at those historical commits/tags.
+
+2. Upstream Path of Building Projects (MIT License):
+   WebPoB's calculation semantics, XML/code formats, and reference
+   benchmarks are inspired by and verified against the MIT-licensed
+   PathOfBuilding and PathOfBuilding-PoE2 community projects:
+   - https://github.com/PathOfBuildingCommunity/PathOfBuilding
+   - https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2
+
+3. Prior Community Contributions (MIT License):
+   Community contributions submitted under the MIT License prior to the
+   Apache-2.0 transition (including PR #1 adding poe2db.tw share-link
+   support) remain MIT-compatible within this work.
+
+========================================================================
+Game Assets & Intellectual Property Disclaimer
+========================================================================
+
+Path of Exile, Path of Exile 2, and all associated game artwork, gem
+icons, passive tree imagery, item art, and game-world assets are
+copyright (c) Grinding Gear Games. Game artwork and official assets are
+NOT licensed under WebPoB's Apache-2.0 code license.

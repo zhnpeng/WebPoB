@@ -4,7 +4,7 @@
 
 **开源、免安装、在浏览器中查看和编辑《流放之路 1 & 2》Path of Building 构筑。**
 
-**简体中文** · [English](./README.md) · [在线应用](https://webpob.pages.dev/?lang=zh-CN) · [MIT License](./LICENSE)
+**简体中文** · [English](./README.md) · [在线应用](https://webpob.pages.dev/?lang=zh-CN) · [Apache-2.0 License](./LICENSE)
 
 </div>
 
@@ -102,4 +102,6 @@ pnpm release:deploy -- --bump patch --notes "Concise public release notes" --aut
 
 欢迎提交带最小 PoB 码或分享链接的问题、翻译改进和 PR，详见 [CONTRIBUTING.md](./CONTRIBUTING.md)。公开导出前请检查其中的个人账号与角色信息。
 
-基于 [MIT](./LICENSE) 开源，感谢上游 Path of Building、游戏数据与本地化社区。
+本项目采用 [Apache License 2.0](./LICENSE) 协议开源（衍生品保留署名要求、商标边界、上游 MIT 归属与 GGG 游戏素材版权声明详见 [NOTICE](./NOTICE)）。
+
+感谢上游 Path of Building、游戏数据与本地化社区。

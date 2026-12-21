@@ -6,7 +6,7 @@ This document is binding for all AI Agents (Codex, Antigravity, Orca Workers) op
 
 ## 1. Repository Architecture & Boundaries
 
-`WebPoB` is a **public MIT open-source, zero-backend, bilingual (EN / ZH-CN) Path of Building web viewer & calculation engine** supporting both **Path of Exile 1** and **Path of Exile 2**.
+`WebPoB` is a **public Apache-2.0 open-source, zero-backend, bilingual (EN / ZH-CN) Path of Building web viewer & calculation engine** supporting both **Path of Exile 1** and **Path of Exile 2**.
 
 | Path | Responsibility |
 | :--- | :--- |

@@ -3,7 +3,7 @@
  * canonical IDs. Run: pnpm exec tsx scripts/sync-data/src/exportGemIcons.ts
  * Optional: --source-dir <HTML cache> --data-dir <data> --output <gem-icons>.
  * WEBPOB_GEM_ICON_SOURCES supplies a source cache; portable defaults use .cache.
- * Artwork remains copyright Grinding Gear Games, separate from the MIT code.
+ * Artwork remains copyright Grinding Gear Games, separate from the Apache-2.0 code.
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -194,7 +194,7 @@ export async function exportGemIcons(options: { sourceDir: string; dataDir: stri
     const sources: SourceIcon[] = [];
     const catalog: IconCatalog = {
       schemaVersion: 1, game,
-      attribution: 'Game artwork © Grinding Gear Games. Explicit gem/artwork mappings and image copies from PoEDB (poedb.tw / poe2db.tw), a community game-data mirror. Artwork is not licensed under this repository’s MIT license.',
+      attribution: 'Game artwork © Grinding Gear Games. Explicit gem/artwork mappings and image copies from PoEDB (poedb.tw / poe2db.tw), a community game-data mirror. Artwork is not licensed under this repository’s Apache-2.0 license.',
       sources: [], icons: {}, assets: {},
       coverage: { active: { mapped: 0, total: 0, unmapped: [] }, support: { mapped: 0, total: 0, unmapped: [] } }, failures: [],
       bundledCompatibility: { active: { mapped: 0, total: 0, unmapped: [] }, support: { mapped: 0, total: 0, unmapped: [] } },

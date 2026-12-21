@@ -4,7 +4,7 @@
 
 **Open-source Path of Building viewer and planner in the browser for Path of Exile 1 and Path of Exile 2.**
 
-[简体中文](./README.zh-CN.md) · **English** · [Live app](https://webpob.pages.dev/?lang=en) · [MIT License](./LICENSE)
+[简体中文](./README.zh-CN.md) · **English** · [Live app](https://webpob.pages.dev/?lang=en) · [Apache-2.0 License](./LICENSE)
 
 </div>
 
@@ -102,4 +102,6 @@ Review smoke results and generated records in [docs/DEPLOY_LOG.md](./docs/DEPLOY
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md). Bug reports with a minimal PoB code or share link, translation improvements and PRs are welcome. Review exported builds before publishing personal account/character details.
 
-Licensed under [MIT](./LICENSE). Thanks to the upstream Path of Building projects and the game-data and localization communities.
+Licensed under the [Apache License, Version 2.0](./LICENSE) (see [NOTICE](./NOTICE) for required attribution notices, trademark boundaries, upstream MIT attributions, and Grinding Gear Games game-asset disclaimers).
+
+Thanks to the upstream Path of Building projects and the game-data and localization communities.

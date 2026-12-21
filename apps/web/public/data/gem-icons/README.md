@@ -1,7 +1,7 @@
 # Gem and skill artwork
 
 Game artwork is copyright **Grinding Gear Games**. These images are separate
-from the repository's MIT-licensed code. PoEDB is a community mirror of the
+from the repository's Apache-2.0-licensed code. PoEDB is a community mirror of the
 official game artwork, not its creator.
 
 The optional [PoE 1 catalog](poe1.json) and [PoE 2 catalog](poe2.json) map
