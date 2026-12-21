@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.65",
+      "tag": "v0.9.65",
+      "commit": "8830d3b7",
+      "deploymentId": "df0ce2c0-11a3-4d49-a909-7a0c4c5a1703",
+      "previewUrl": "https://df0ce2c0.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Temporarily disable XML/ZIP/folder import-export UI and restore local JSON library backup (v0.9.65)",
+      "status": "active",
+      "deployedAt": "2026-12-21T14:30:31.205Z"
+    },
+    {
       "version": "0.9.64",
       "tag": "v0.9.64",
       "commit": "599164b4",
@@ -11,7 +22,7 @@
       "previewUrl": "https://4ca76a41.webpob.pages.dev",
       "branch": "main",
       "notes": "Transparent local build saving, standard XML/ZIP/folder interoperability, and PoE 2 1.0 Crafting Simulator auto-draft & My Craft Plans library (Issue #53)",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-21T14:04:36.031Z"
     },
     {
@@ -1323,5 +1334,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-21T14:04:36.031Z"
+  "updatedAt": "2026-12-21T14:30:31.205Z"
 }
