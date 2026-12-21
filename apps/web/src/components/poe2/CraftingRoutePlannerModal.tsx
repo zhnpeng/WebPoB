@@ -10,12 +10,13 @@ import {
   ListOrdered,
   Plus,
   RotateCcw,
+  Save,
   Search,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
-import type { Locale } from '@webpob/core';
+import type { EquipmentSlotId, Locale } from '@webpob/core';
 import { parseItemText } from '@webpob/codec';
 import { getCraftMetaForGame, lookupBaseNameZh, lookupBaseNameZhTw } from '@webpob/data';
 import {
@@ -51,44 +52,18 @@ import {
   listCraftGuideGoalGroups,
 } from '../../utils/poe2/craftingGuide';
 
-const PRICE_STORAGE_KEY = 'webpob.craftPrices.v1';
+import {
+  createCraftPlanId, loadSavedCraftPricesFromStorage, saveCraftPlanRecord, saveCraftPricesToStorage,
+  type SavedCraftPlanRecord, type SavedCraftRouteSummary,
+} from '../../storage/craftStorage';
 
-export function loadSavedCraftPrices(): CraftPriceTable {
-  if (typeof window === 'undefined') return DEFAULT_CRAFT_PRICES;
-  try {
-    const raw = window.localStorage.getItem(PRICE_STORAGE_KEY);
-    if (!raw) return DEFAULT_CRAFT_PRICES;
-    const parsed = JSON.parse(raw) as Partial<CraftPriceTable>;
-    return {
-      divineToExalt:
-        typeof parsed.divineToExalt === 'number' && parsed.divineToExalt > 0
-          ? parsed.divineToExalt
-          : DEFAULT_CRAFT_PRICES.divineToExalt,
-      whiteBaseCost:
-        typeof parsed.whiteBaseCost === 'number' && parsed.whiteBaseCost >= 0
-          ? parsed.whiteBaseCost
-          : DEFAULT_CRAFT_PRICES.whiteBaseCost,
-      fracturedBaseCost:
-        typeof parsed.fracturedBaseCost === 'number' && parsed.fracturedBaseCost >= 0
-          ? parsed.fracturedBaseCost
-          : DEFAULT_CRAFT_PRICES.fracturedBaseCost,
-      materials: {
-        ...DEFAULT_CRAFT_PRICES.materials,
-        ...(parsed.materials ?? {}),
-      },
-    };
-  } catch {
-    return DEFAULT_CRAFT_PRICES;
-  }
-}
+export const loadSavedCraftPrices = loadSavedCraftPricesFromStorage;
 
-function saveCraftPrices(prices: CraftPriceTable): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(PRICE_STORAGE_KEY, JSON.stringify(prices));
-  } catch {
-    // Ignore storage quota errors
-  }
+export function summarizeCraftRoute(
+  { strategyId, titleEn, titleZh, titleZhTw, expectedCostEx }: SolvedCraftRoute,
+  divineToExalt: number,
+): SavedCraftRouteSummary {
+  return { strategyId, titleEn, titleZh, titleZhTw, expectedCostEx, divineToExalt };
 }
 
 export function formatExAndDiv(costEx: number, divineToExalt: number): string {
@@ -101,7 +76,7 @@ export function formatExAndDiv(costEx: number, divineToExalt: number): string {
   return `${roundedEx.toLocaleString()} Ex`;
 }
 
-function formatBaseName(baseName: string, locale: Locale): string {
+export function formatBaseName(baseName: string, locale: Locale): string {
   if (locale === 'en') return baseName;
   const extra = getCraftMetaForGame('poe2')?.extraBases?.[baseName];
   if (locale === 'zh-TW') {
@@ -121,6 +96,9 @@ interface CraftingRoutePlannerModalProps {
   ctx: CraftDataContext;
   currentWorkbenchItem: CraftingItemState;
   initialRecipe?: CraftFormulaRecipe | null;
+  initialSavedPlan?: SavedCraftPlanRecord | null;
+  targetSlot?: EquipmentSlotId | 'Any';
+  onSavedPlansChanged?: () => void | Promise<void>;
   onOpenFormulaBook?: () => void;
   onStartGuidedRoute: (
     goal: CraftRouteGoal,
@@ -134,21 +112,45 @@ export function CraftingRoutePlannerModal({
   onClose,
   locale,
   ctx,
-  currentWorkbenchItem,
+  currentWorkbenchItem: bench,
   initialRecipe,
+  initialSavedPlan,
+  targetSlot = 'Any',
+  onSavedPlansChanged,
   onOpenFormulaBook,
   onStartGuidedRoute,
 }: CraftingRoutePlannerModalProps) {
-  const [baseName, setBaseName] = useState<string>(currentWorkbenchItem.baseName);
-  const [itemLevel, setItemLevel] = useState<number>(currentWorkbenchItem.itemLevel);
-  const [targets, setTargets] = useState<CraftTargetAffix[]>(() =>
-    extractTargetsFromItemState(currentWorkbenchItem, ctx),
-  );
-  const [flexibleGroups, setFlexibleGroups] = useState<CraftFlexibleTargetGroup[]>([]);
-  const [useCurrentItemAsStart, setUseCurrentItemAsStart] = useState<boolean>(false);
-  const [marketPriceInput, setMarketPriceInput] = useState<string>('');
+  const plan = !initialRecipe && open ? initialSavedPlan : null;
+  const saved = plan?.goal;
+  const currentWorkbenchItem = saved?.startingItem ?? plan?.workbenchState ?? bench;
+  const initialBase = initialRecipe?.baseName ?? saved?.baseName ?? plan?.baseName ?? currentWorkbenchItem.baseName;
+  const initialLevel = initialRecipe?.recommendedIlvl ?? saved?.itemLevel ?? plan?.itemLevel ?? currentWorkbenchItem.itemLevel;
+  const initialTargets = useMemo(() => {
+    const source = initialRecipe?.plannerTargets ?? saved?.targets;
+    if (!source) return extractTargetsFromItemState(currentWorkbenchItem, ctx);
+    const groups = listCraftGuideGoalGroups(initialBase, initialLevel, ctx);
+    return source.map((target: CraftTargetAffix) => {
+      const match = groups.find(g => g.side === target.side && g.group === target.group &&
+        (!target.sourcePool || (g.origin === 'normal' ? (ctx.modById.get(g.bestModId)?.p ?? 'item') : g.origin) === target.sourcePool))
+        ?? groups.find(g => g.side === target.side && g.group === target.group);
+      return {
+        ...target,
+        sampleEn: target.sampleEn ?? match?.sampleEn ?? target.group,
+        sampleZh: target.sampleZh ?? match?.sampleZh ?? target.group,
+        sampleZhTw: target.sampleZhTw ?? match?.sampleZhTw ?? target.sampleZh ?? match?.sampleZh ?? target.group,
+      };
+    });
+  }, [initialRecipe, saved, currentWorkbenchItem, ctx, initialBase, initialLevel]);
+  const initialPrice = Number.isFinite(saved?.marketFinishedPriceEx) ? String(saved?.marketFinishedPriceEx) : '';
+  const initialPromotion = Boolean((initialRecipe ?? saved)?.promoteSkillPlusOneViaBreach);
+  const [baseName, setBaseName] = useState(initialBase);
+  const [itemLevel, setItemLevel] = useState(initialLevel);
+  const [targets, setTargets] = useState<CraftTargetAffix[]>(initialTargets);
+  const [flexibleGroups, setFlexibleGroups] = useState<CraftFlexibleTargetGroup[]>(saved?.flexibleGroups ?? []);
+  const [useCurrentItemAsStart, setUseCurrentItemAsStart] = useState(Boolean(saved?.startingItem));
+  const [marketPriceInput, setMarketPriceInput] = useState(initialPrice);
   const [marketPriceUnit, setMarketPriceUnit] = useState<'ex' | 'div'>('ex');
-  const [promoteSkillPlusOneViaBreach, setPromoteSkillPlusOneViaBreach] = useState<boolean>(false);
+  const [promoteSkillPlusOneViaBreach, setPromoteSkillPlusOneViaBreach] = useState(initialPromotion);
   const [routeViewMode, setRouteViewMode] = useState<'steps' | 'tree'>('steps');
 
   const [pickerSide, setPickerSide] = useState<'ALL' | 'P' | 'S'>('ALL');
@@ -159,55 +161,30 @@ export function CraftingRoutePlannerModal({
 
   const [priceDrawerOpen, setPriceDrawerOpen] = useState(false);
   const [prices, setPrices] = useState<CraftPriceTable>(() => loadSavedCraftPrices());
-  const [selectedStrategyId, setSelectedStrategyId] = useState<string | null>(null);
+  const [selectedStrategyId, setSelectedStrategyId] = useState<string | null>(plan?.routeSummary?.strategyId ?? null);
+  const [saveName, setSaveName] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveResult, setSaveResult] = useState<boolean | null>(null);
   const [prepareCleanStart, setPrepareCleanStart] = useState<boolean>(true);
 
   // Sync base and targets when modal opens (either from a Formula Book recipe or the workbench)
   useEffect(() => {
     if (!open) return;
     setPrices(loadSavedCraftPrices());
-    setSelectedStrategyId(null);
+    setSelectedStrategyId(plan?.routeSummary?.strategyId ?? null);
     setRouteViewMode('steps');
-    setFlexibleGroups([]);
-    setPromoteSkillPlusOneViaBreach(false);
-    setUseCurrentItemAsStart(false);
-
-    if (initialRecipe) {
-      setBaseName(initialRecipe.baseName);
-      setItemLevel(initialRecipe.recommendedIlvl);
-      setPromoteSkillPlusOneViaBreach(Boolean(initialRecipe.promoteSkillPlusOneViaBreach));
-      const groups = listCraftGuideGoalGroups(
-        initialRecipe.baseName,
-        initialRecipe.recommendedIlvl,
-        ctx,
-      );
-      const enriched: CraftTargetAffix[] = initialRecipe.plannerTargets.map((target) => {
-        const match =
-          groups.find(
-            (g) =>
-              g.side === target.side &&
-              g.group === target.group &&
-              (!target.sourcePool ||
-                (g.origin === 'normal'
-                  ? (ctx.modById.get(g.bestModId)?.p ?? 'item')
-                  : g.origin) === target.sourcePool),
-          ) ?? groups.find((g) => g.side === target.side && g.group === target.group);
-        return {
-          ...target,
-          sampleEn: match?.sampleEn ?? target.group,
-          sampleZh: match?.sampleZh ?? target.group,
-          sampleZhTw: match?.sampleZhTw ?? match?.sampleZh ?? target.group,
-        };
-      });
-      setTargets(enriched);
-      return;
-    }
-
-    setBaseName(currentWorkbenchItem.baseName);
-    setItemLevel(currentWorkbenchItem.itemLevel);
-    const extracted = extractTargetsFromItemState(currentWorkbenchItem, ctx);
-    if (extracted.length > 0) {
-      setTargets(extracted);
+    setFlexibleGroups(saved?.flexibleGroups ?? []);
+    setPromoteSkillPlusOneViaBreach(initialPromotion);
+    setUseCurrentItemAsStart(Boolean(saved?.startingItem));
+    setMarketPriceUnit('ex');
+    setMarketPriceInput(initialPrice);
+    setSaveName(null);
+    setSaveResult(null);
+    setPrepareCleanStart(true);
+    setBaseName(initialBase);
+    setItemLevel(initialLevel);
+    if (initialRecipe || plan || initialTargets.length) {
+      setTargets(initialTargets);
       return;
     }
 
@@ -235,7 +212,7 @@ export function CraftingRoutePlannerModal({
       });
     }
     setTargets(seeded);
-  }, [open, initialRecipe, currentWorkbenchItem, ctx]);
+  }, [open, initialRecipe, plan, saved, initialPromotion, initialPrice, initialBase, initialLevel, initialTargets, currentWorkbenchItem, ctx]);
 
   const availableGroups = useMemo(
     () => (open ? listCraftGuideGoalGroups(baseName, itemLevel, ctx) : []),
@@ -324,10 +301,28 @@ export function CraftingRoutePlannerModal({
     if (!report || report.routes.length === 0) return null;
     return (
       report.routes.find((r) => r.strategyId === selectedStrategyId) ??
-      report.routes[0] ??
+      report.routes.find(r => r.recommended) ?? report.routes[0] ??
       null
     );
   }, [report, selectedStrategyId]);
+
+  const hasTargets = targets.length > 0 || flexibleGroups.length > 0;
+  async function saveRoute() {
+    if (!saveName?.trim() || !hasTargets || saving) return;
+    setSaving(true);
+    const now = Date.now();
+    const result = await saveCraftPlanRecord({
+      id: createCraftPlanId(now), name: saveName.trim(), mode: 'route', baseName, itemLevel,
+      slot: targetSlot, createdAt: now, updatedAt: now, goal,
+      routeSummary: activeRoute ? summarizeCraftRoute(activeRoute, prices.divineToExalt) : undefined,
+    });
+    setSaving(false);
+    setSaveResult(result.ok);
+    if (result.ok) {
+      setSaveName(null);
+      await onSavedPlansChanged?.();
+    }
+  }
 
   const decisionTree = useMemo(
     () =>
@@ -486,7 +481,7 @@ export function CraftingRoutePlannerModal({
   const updatePriceField = (updater: (prev: CraftPriceTable) => CraftPriceTable) => {
     setPrices((prev) => {
       const next = updater(prev);
-      saveCraftPrices(next);
+      saveCraftPricesToStorage(next);
       return next;
     });
   };
@@ -1624,13 +1619,42 @@ export function CraftingRoutePlannerModal({
             </label>
           )}
 
-          <div className="flex items-center gap-2 ml-auto">
+          {saveResult !== null && (
+            <span role="status" className={saveResult ? 'text-xs text-emerald-200' : 'text-xs text-red-200'}>
+              {saveResult ? uiText(locale, '已保存至「我的做装方案」', 'Saved to My Craft Plans', '已儲存至「我的做裝方案」')
+                : uiText(locale, '保存失败，请检查浏览器存储空间。', 'Save failed. Check browser storage.', '儲存失敗，請檢查瀏覽器儲存空間。')}
+            </span>
+          )}
+          {saveName !== null && (
+            <form className="flex w-full min-w-0 flex-wrap items-center gap-2 text-xs"
+              onSubmit={event => { event.preventDefault(); void saveRoute(); }}>
+              <input autoFocus data-testid="craft-route-save-plan-name" maxLength={120}
+                aria-label={uiText(locale, '方案名称', 'Plan name', '方案名稱')}
+                value={saveName} onChange={e => setSaveName(e.target.value)}
+                className="min-w-0 flex-1 rounded border border-slate-600 bg-black/30 p-2" />
+              <button type="submit" data-testid="craft-route-save-plan-confirm-btn"
+                disabled={saving || !saveName.trim() || !hasTargets}
+                className="rounded bg-emerald-700 px-3 py-2 text-white disabled:opacity-40">
+                {uiText(locale, '确认保存', 'Confirm Save', '確認儲存')}
+              </button>
+              <button type="button" onClick={() => setSaveName(null)}>{uiText(locale, '取消', 'Cancel', '取消')}</button>
+            </form>
+          )}
+          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
             <button
               type="button"
               onClick={onClose}
               className="px-3 py-1.5 rounded text-xs bg-[#171d2d] border border-[#2a334d] text-zinc-300 cursor-pointer"
             >
               {uiText(locale, '关闭', 'Close', '關閉')}
+            </button>
+            <button type="button" data-testid="craft-route-save-plan-btn" disabled={!hasTargets}
+              onClick={() => {
+                setSaveResult(null);
+                setSaveName(saveName === null ? `${formatBaseName(baseName, locale)} · iLvl ${itemLevel} · ${targets.length + flexibleGroups.length} ${uiText(locale, '个目标', 'targets', '個目標')}` : null);
+              }}
+              className="inline-flex items-center gap-1 rounded border border-sky-400/50 bg-sky-500/15 px-3 py-1.5 text-xs text-sky-100 disabled:opacity-40">
+              <Save size={14} />{uiText(locale, '保存做装方案', 'Save Plan', '儲存做裝方案')}
             </button>
             <button
               type="button"
