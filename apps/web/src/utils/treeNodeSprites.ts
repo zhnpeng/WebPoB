@@ -26,6 +26,8 @@ export interface TreeNodeSpriteManifest {
   nodeIcons: Record<string, string>;
   /** Optional per-tree-version icon overrides for reused historical node IDs (e.g. PoE 2 `0_5`). */
   versionNodeIcons?: Record<string, Record<string, string>>;
+  variantEffectIcons?: Record<string, string>;
+  questChoiceNumbers?: Record<string, SpriteRect>;
   masteryIcons?: Record<string, { i: string; c: string; a: string }>;
   frames: Record<string, SpriteRect>;
   jewelArt?: Record<string, SpriteRect>;
@@ -82,6 +84,9 @@ export interface SpriteDrawSlice {
 export interface NodeSpriteDrawPlan {
   icon?: SpriteDrawSlice;
   frame?: SpriteDrawSlice;
+  frameBelowIcon?: boolean;
+  badge?: SpriteDrawSlice;
+  badgeDiameterScale?: number;
   jewel?: SpriteDrawSlice;
   iconRadiusScale: number;
   frameDiameterScale: number;
@@ -158,10 +163,18 @@ function resolveSlice(
  */
 export function resolveNodeFrameKey(
   manifest: TreeNodeSpriteManifest,
-  node: Pick<PassiveNode, 'kind' | 'ascendancyId'>,
+  node: Pick<PassiveNode, 'kind' | 'ascendancyId' | 'isQuestReward' | 'variantEffects'>,
   state: NodeVisualState,
 ): string | null {
   if (node.kind === 'start' || node.kind === 'mastery') return null;
+
+  if (manifest.game === 'poe2' && node.isQuestReward) {
+    if (state === 'unallocated' && node.variantEffects?.length && manifest.frames.questChoice_unallocated) {
+      return 'questChoice_unallocated';
+    }
+    const key = `quest_${state}`;
+    return manifest.frames[key] ? key : null;
+  }
 
   if (node.ascendancyId) {
     const tier = node.kind === 'notable' || node.kind === 'keystone' ? 'ascLarge' : 'ascSmall';
@@ -217,7 +230,7 @@ export function resolveSocketedJewelArtKey(
  */
 export function getNodeSpriteScales(
   game: GameId,
-  node: Pick<PassiveNode, 'kind' | 'ascendancyId'>,
+  node: Pick<PassiveNode, 'kind' | 'ascendancyId' | 'isQuestReward'>,
 ): { iconRadiusScale: number; frameDiameterScale: number; jewelDiameterScale: number } {
   if (node.kind === 'mastery') {
     return { iconRadiusScale: 1.18, frameDiameterScale: 1, jewelDiameterScale: 1 };
@@ -238,6 +251,10 @@ export function getNodeSpriteScales(
       default:
         return { iconRadiusScale: 0.94, frameDiameterScale: 1.44, jewelDiameterScale: 1 };
     }
+  }
+  if (node.isQuestReward) {
+    // Match upstream PoB2 PassiveTree.lua quest proportions (icon 72 / overlay 80 = 0.90).
+    return { iconRadiusScale: 1.33, frameDiameterScale: 1.48, jewelDiameterScale: 1 };
   }
   // PoE 2 calibrated to BC7 cropped frames (normal 102px, notable/jewel 151px, keystone 217px, asc 168/216px)
   if (node.ascendancyId) {
@@ -264,7 +281,8 @@ export function getNodeSpriteScales(
 export function resolveNodeSpriteDrawPlan(params: {
   manifest: TreeNodeSpriteManifest | null;
   treeVersion: string;
-  node: Pick<PassiveNode, 'id' | 'kind' | 'ascendancyId'>;
+  node: Pick<PassiveNode, 'id' | 'kind' | 'ascendancyId' | 'isQuestReward' | 'variantEffects'>;
+  selectedVariantEffectId?: string | number;
   state: NodeVisualState;
   /** Replaced passives have effective art unavailable in the base-tree catalog. */
   replaced?: boolean;
@@ -303,9 +321,22 @@ export function resolveNodeSpriteDrawPlan(params: {
     return { frame, jewel, ...scales };
   }
 
-  const iconId = (manifest.game === 'poe2' && params.attributeChoice
-    ? resolvePoe2AttributeChoiceIconIds(manifest, params.treeNodes)[params.attributeChoice]
-    : undefined) ?? manifest.versionNodeIcons?.[treeVersion]?.[String(node.id)] ?? manifest.nodeIcons[String(node.id)];
+  const isQuest = manifest.game === 'poe2' && node.isQuestReward;
+  let overrideIcon: string | undefined;
+  let badge: SpriteDrawSlice | undefined;
+  if (isQuest) {
+    if (state === 'allocated' && params.selectedVariantEffectId !== undefined) {
+      const effectId = String(params.selectedVariantEffectId);
+      const index = node.variantEffects?.findIndex(effect => String(effect.id) === effectId) ?? -1;
+      if (index >= 0) {
+        overrideIcon = manifest.variantEffectIcons?.[effectId];
+        badge = resolveSlice(manifest, manifest.questChoiceNumbers?.[String(index + 1)], onSheetReady);
+      }
+    }
+  } else if (manifest.game === 'poe2' && params.attributeChoice) {
+    overrideIcon = resolvePoe2AttributeChoiceIconIds(manifest, params.treeNodes)[params.attributeChoice];
+  }
+  const iconId = overrideIcon ?? manifest.versionNodeIcons?.[treeVersion]?.[String(node.id)] ?? manifest.nodeIcons[String(node.id)];
   const iconRect =
     iconId !== undefined
       ? state === 'allocated'
@@ -316,6 +347,7 @@ export function resolveNodeSpriteDrawPlan(params: {
 
   // Keep a complete vector node while either required sheet is loading or unavailable.
   if (!icon || !frame) return null;
+  if (isQuest) return { icon, frame, ...scales, frameBelowIcon: true, badge, badgeDiameterScale: 0.72 };
   return { icon, frame, ...scales };
 }
 

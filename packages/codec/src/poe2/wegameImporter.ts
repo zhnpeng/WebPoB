@@ -7,7 +7,6 @@ import type {
   Item,
   ItemGrantedSkillRef,
   ItemRarity,
-  PassiveNodeVariantEffect,
   SkillGroup,
   SkippedGemDiagnostic,
   WeaponBaseStats,
@@ -39,6 +38,10 @@ import {
   inferClassAndAscendancyFromNodes,
   isDisconnectedWrongStartNode,
   matchPassiveVariantEffect,
+  normalizeQuestStat,
+  parseBrokenBossFaces,
+  questOverrideExplicitStats,
+  questOverrideFallbackStats,
   POE2_CLASS_ZH_ALIASES,
   POE2_V1_JEWEL_SLOTS,
 } from './exportMetadata.js';
@@ -149,7 +152,7 @@ export interface WeGameRawEquipment {
 }
 
 export interface WeGameSkillOverride {
-  id?: string;
+  id?: string | number;
   name?: string;
   grantedSkill?: string;
   grantedStrength?: number;
@@ -924,29 +927,27 @@ export function parseWeGamePoe2BuildWithDiagnostics(
   const masteryEffects: Record<number, string> = {};
   const attributeOverrides: Record<number, 'str' | 'dex' | 'int'> = {};
   const nodeOverrides: Record<number, { name?: string; stats: string[] }> = {};
-  const matchWeGameVariantEffect = (
-    options: readonly PassiveNodeVariantEffect[] | undefined,
-    ov: WeGameSkillOverride,
-    ovNormalizedStats: readonly string[],
-  ): PassiveNodeVariantEffect | undefined =>
-    matchPassiveVariantEffect(options, {
-      id: ov.id,
-      name: cleanWeGameMarkup(ov.name ?? ''),
-      grantedSkill: ov.grantedSkill,
-      statLists: [ov.stats ?? [], ovNormalizedStats],
-    });
 
   for (const [rawNodeId, ov] of Object.entries(rawTree?.skill_overrides ?? {})) {
     if (!/^\d+$/.test(rawNodeId) || !ov) continue;
     const nodeId = resolveCanonicalPassiveNodeId(tree, Number(rawNodeId));
-    const ovId = (ov.id ?? '').toLowerCase();
-    const ovStats = (ov.stats ?? []).map((s) => normalizeStatLineToEn(s)).filter(Boolean);
-    const options = tree.nodes[nodeId]?.variantEffects;
-    const matched = matchWeGameVariantEffect(options, ov, ovStats);
+    const node = tree.nodes[nodeId];
+    const ovId = String(ov.id ?? '').toLowerCase();
+    const rawOvStats = (ov.stats ?? []).filter((line): line is string => typeof line === 'string');
+    const ovStats = node?.isQuestReward
+      ? questOverrideExplicitStats(ov)
+      : rawOvStats.map(normalizeStatLineToEn).filter(Boolean);
+    const matched = matchPassiveVariantEffect(node?.variantEffects, {
+      id: ov.id,
+      name: cleanWeGameMarkup(ov.name),
+      grantedSkill: ov.grantedSkill,
+      statLists: [rawOvStats, ovStats],
+      ...(node?.isQuestReward && ovStats.length === 0 ? { fallbackStatLists: [questOverrideFallbackStats(ov)] } : {}),
+    });
     if (matched) {
       masteryEffects[nodeId] = String(matched.id);
-      if (tree.nodes[nodeId]?.isQuestReward) continue;
     }
+    if (node?.isQuestReward) continue;
     if (
       (ov.grantedStrength && ov.grantedStrength > 0) ||
       ovId.includes('generic_attribute_strength') ||
@@ -1927,7 +1928,11 @@ export function parseWeGamePoe2BuildWithDiagnostics(
       ...refSkills.map((s) => `- ${s.name}: ${Number(s.total_dps).toLocaleString('en-US')}`),
     );
   }
-  const questStats = (rawTree?.quest_stats ?? []).map((q) => cleanWeGameMarkup(q)).filter(Boolean);
+  const questStats = (rawTree?.quest_stats ?? [])
+    .filter((q): q is string => typeof q === 'string')
+    .flatMap((q) => q.split(/\r?\n/))
+    .map((q) => cleanWeGameMarkup(q))
+    .filter(Boolean);
   if (questStats.length > 0) {
     noteLines.push('', 'Quest / Permanent Bonuses:', ...questStats.map((q) => `- ${q}`));
   }
@@ -1939,63 +1944,75 @@ export function parseWeGamePoe2BuildWithDiagnostics(
   // already built into POE2_RULESET (+100 Spirit, +20 Life, +5% inc Life, +5% inc Mana,
   // and Act 1-3 +10% Fire/Cold/Lightning Res baked into net -50% endgameResistPenalty).
   const applicableQuestStats: string[] = [];
+  let configBossFaceBroken: number | undefined;
   const rewardStats = [...hashSet].flatMap(id => {
     const node = tree.nodes[id];
     if (!node?.isQuestReward) return [];
     return node.variantEffects?.find(effect => String(effect.id) === masteryEffects[id])?.stats ?? node.stats;
   });
-  for (const rawQ of rawTree?.quest_stats ?? []) {
-    const enQ = normalizeStatLineToEn(rawQ);
-    if (!enQ || /毁面首领|咒符栏|BrokenFace|Charm Slot/i.test(enQ)) continue;
-    if (rewardStats.length) {
-      // The character API can aggregate multiple rewards into a single line.
-      const match = enQ.match(/^([+]?)(\d+)(.*)$/);
-      if (match) {
-        const included = rewardStats.reduce((sum, stat) => {
-          const parts = stat.match(/^\+?(\d+)(.*)$/);
-          return parts && parts[2]!.toLowerCase() === match[3]!.toLowerCase() ? sum + Number(parts[1]) : sum;
-        }, 0);
-        const remaining = Number(match[2]) - included;
-        if (remaining > 0) applicableQuestStats.push(match[1] + String(remaining) + match[3]);
-      } else if (!rewardStats.includes(enQ)) applicableQuestStats.push(enQ);
-      continue;
+  for (const rawEntry of rawTree?.quest_stats ?? []) {
+    if (typeof rawEntry !== 'string') continue;
+    for (const rawQ of rawEntry.split(/\r?\n/)) {
+      const trimmedQ = rawQ.trim();
+      if (!trimmedQ) continue;
+      const enQ = normalizeQuestStat(trimmedQ);
+      const count = parseBrokenBossFaces(trimmedQ) ?? parseBrokenBossFaces(enQ);
+      if (count !== undefined) {
+        configBossFaceBroken = count;
+        continue;
+      }
+      if (!enQ || /毁面首领|毀面首領|咒符栏|護符欄|BrokenFace|Broken Boss Faces?|Charm Slot/i.test(enQ)) continue;
+      if (rewardStats.length) {
+        // The character API can aggregate multiple rewards into a single line.
+        const match = enQ.match(/^([+]?)(\d+)(.*)$/);
+        if (match) {
+          const included = rewardStats.reduce((sum, stat) => {
+            const parts = stat.match(/^\+?(\d+)(.*)$/);
+            return parts && parts[2]!.toLowerCase() === match[3]!.toLowerCase() ? sum + Number(parts[1]) : sum;
+          }, 0);
+          const remaining = Number(match[2]) - included;
+          if (remaining > 0) applicableQuestStats.push(match[1] + String(remaining) + match[3]);
+        } else if (!rewardStats.includes(enQ)) applicableQuestStats.push(enQ);
+        continue;
+      }
+      const mSpirit = enQ.match(/^\+?(\d+)\s+to Spirit$/i);
+      if (mSpirit) {
+        const delta = Number(mSpirit[1]) - 100;
+        if (delta !== 0) applicableQuestStats.push(`${delta > 0 ? '+' : ''}${delta} to Spirit`);
+        continue;
+      }
+      const mFlatLife = enQ.match(/^\+?(\d+)\s+to maximum Life$/i);
+      if (mFlatLife) {
+        const delta = Number(mFlatLife[1]) - 20;
+        if (delta > 0) applicableQuestStats.push(`+${delta} to maximum Life`);
+        continue;
+      }
+      const mIncLife = enQ.match(/^(\d+)% increased maximum Life$/i);
+      if (mIncLife) {
+        const delta = Number(mIncLife[1]) - 5;
+        if (delta > 0) applicableQuestStats.push(`${delta}% increased maximum Life`);
+        continue;
+      }
+      const mIncMana = enQ.match(/^(\d+)% increased maximum Mana$/i);
+      if (mIncMana) {
+        const delta = Number(mIncMana[1]) - 5;
+        if (delta > 0) applicableQuestStats.push(`${delta}% increased maximum Mana`);
+        continue;
+      }
+      const mEleRes = enQ.match(/^\+?(\d+)% to (Fire|Cold|Lightning) Resistance$/i);
+      if (mEleRes) {
+        const delta = Number(mEleRes[1]) - 10;
+        if (delta !== 0) applicableQuestStats.push(`${delta > 0 ? '+' : ''}${delta}% to ${mEleRes[2]} Resistance`);
+        continue;
+      }
+      applicableQuestStats.push(enQ);
     }
-    const mSpirit = enQ.match(/^\+?(\d+)\s+to Spirit$/i);
-    if (mSpirit) {
-      const delta = Number(mSpirit[1]) - 100;
-      if (delta !== 0) applicableQuestStats.push(`${delta > 0 ? '+' : ''}${delta} to Spirit`);
-      continue;
-    }
-    const mFlatLife = enQ.match(/^\+?(\d+)\s+to maximum Life$/i);
-    if (mFlatLife) {
-      const delta = Number(mFlatLife[1]) - 20;
-      if (delta > 0) applicableQuestStats.push(`+${delta} to maximum Life`);
-      continue;
-    }
-    const mIncLife = enQ.match(/^(\d+)% increased maximum Life$/i);
-    if (mIncLife) {
-      const delta = Number(mIncLife[1]) - 5;
-      if (delta > 0) applicableQuestStats.push(`${delta}% increased maximum Life`);
-      continue;
-    }
-    const mIncMana = enQ.match(/^(\d+)% increased maximum Mana$/i);
-    if (mIncMana) {
-      const delta = Number(mIncMana[1]) - 5;
-      if (delta > 0) applicableQuestStats.push(`${delta}% increased maximum Mana`);
-      continue;
-    }
-    const mEleRes = enQ.match(/^\+?(\d+)% to (Fire|Cold|Lightning) Resistance$/i);
-    if (mEleRes) {
-      const delta = Number(mEleRes[1]) - 10;
-      if (delta !== 0) applicableQuestStats.push(`${delta > 0 ? '+' : ''}${delta}% to ${mEleRes[2]} Resistance`);
-      continue;
-    }
-    applicableQuestStats.push(enQ);
   }
   const allCustomMods = [...applicableQuestStats, ...extraJewelMods];
   const config = {
     ...createDefaultConfig(),
     ...resolveCharacterDefaultEnemyConfig(game, level),
+    ...(configBossFaceBroken !== undefined ? { configBossFaceBroken } : {}),
     ...(allCustomMods.length > 0 ? { customMods: allCustomMods.join('\n') } : {}),
   };
 

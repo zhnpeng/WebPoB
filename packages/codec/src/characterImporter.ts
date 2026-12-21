@@ -35,6 +35,9 @@ import {
   inferClassAndAscendancyFromNodes,
   isDisconnectedWrongStartNode,
   matchPassiveVariantEffect,
+  parseBrokenBossFaces,
+  questOverrideExplicitStats,
+  questOverrideFallbackStats,
   POE2_CLASS_ZH_ALIASES,
   POE2_V1_JEWEL_SLOTS,
 } from './poe2/exportMetadata.js';
@@ -118,8 +121,9 @@ export interface GggPassiveSkillsResponse {
   hashes?: Array<number | string>;
   hashes_ex?: Array<number | string>;
   mastery_effects?: Record<string, number>;
+  quest_stats?: string[];
   skill_overrides?: Record<string, {
-    id?: string; name?: string; grantedStrength?: number; grantedDexterity?: number;
+    id?: string | number; name?: string; grantedSkill?: string; grantedStrength?: number; grantedDexterity?: number;
     grantedIntelligence?: number; stats?: string[];
   }>;
   items?: GggRawItem[];
@@ -1427,18 +1431,26 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
     if (!/^\d+$/.test(rawNodeId) || !override) continue;
     const nodeId = resolveCanonicalPassiveNodeId(tree, Number(rawNodeId));
     const node = tree.nodes[nodeId];
-    const stats = (override.stats ?? []).map(line => normalizeStatLineToPoe2En(line, { target: 'import' }));
+    const rawStats = (override.stats ?? []).filter((line): line is string => typeof line === 'string');
+    const stats = node?.isQuestReward
+      ? questOverrideExplicitStats(override)
+      : rawStats.map(line => normalizeStatLineToPoe2En(line, { target: 'import' }));
     const matched = matchPassiveVariantEffect(node?.variantEffects, {
       id: override.id,
       name: cleanGggName(override.name),
-      statLists: [override.stats ?? [], stats],
+      grantedSkill: override.grantedSkill,
+      statLists: [rawStats, stats],
+      ...(node?.isQuestReward && stats.length === 0 ? { fallbackStatLists: [questOverrideFallbackStats(override)] } : {}),
     });
-    if (matched) masteryEffects[nodeId] = String(matched.id);
+    if (matched) {
+      masteryEffects[nodeId] = String(matched.id);
+    }
+    if (node?.isQuestReward) continue;
     for (const [attribute, field, stat] of [
       ['str', 'grantedStrength', 'Strength'], ['dex', 'grantedDexterity', 'Dexterity'],
       ['int', 'grantedIntelligence', 'Intelligence'],
     ] as const) {
-      if ((override[field] ?? 0) > 0 || override.id?.toLowerCase().includes(`generic_attribute_${stat.toLowerCase()}`) ||
+      if ((override[field] ?? 0) > 0 || String(override.id ?? '').toLowerCase().includes(`generic_attribute_${stat.toLowerCase()}`) ||
           stats.some(line => new RegExp(`^\\+\\d+ to ${stat}$`, 'i').test(line))) {
         attributeOverrides[nodeId] = attribute;
         break;
@@ -1713,6 +1725,17 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
       ? charMeta.league.trim()
       : 'Standard';
 
+  let configBossFaceBroken: number | undefined;
+  if (game === 'poe2' && Array.isArray(passives?.quest_stats)) {
+    for (const rawEntry of passives.quest_stats) {
+      if (typeof rawEntry !== 'string') continue;
+      for (const line of rawEntry.split(/\r?\n/)) {
+        const count = parseBrokenBossFaces(line);
+        if (count !== undefined) configBossFaceBroken = count;
+      }
+    }
+  }
+
   const build: Build = {
     id: `char_${Date.now()}`,
     name: buildName,
@@ -1741,6 +1764,7 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
     config: {
       ...createDefaultConfig(),
       ...resolveCharacterDefaultEnemyConfig(game, level),
+      ...(configBossFaceBroken !== undefined ? { configBossFaceBroken } : {}),
     },
     notes: `Imported from GGG/Tencent Character Profile (${leagueLabel}).` + (skippedGems.length > 0
       ? `\nSkipped unrecognized gems (${skippedGems.length}): ${skippedGems.map((gem) =>

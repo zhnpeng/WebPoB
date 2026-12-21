@@ -1,5 +1,5 @@
 import type { CharacterClassDef, PassiveNodeVariantEffect, PassiveTreeData } from '@webpob/core';
-import { toSimplifiedZh } from '@webpob/i18n';
+import { normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
 
 /**
  * Official PoB 2 0.5 tree.lua class indices (`classes[1..8]`) & internal integer IDs (`integerId`).
@@ -257,6 +257,81 @@ export function inferClassAndAscendancyFromNodes(
   return best ? { classId: best.classId, ascendancyId: best.ascendancyId } : undefined;
 }
 
+// Only consult aliases for effects actually offered by the imported node.
+const questAliases: Partial<Record<number, { flag?: string; names?: string[] }>> = {
+  53229: { flag: 'QuestFlagRewardPassiveMedallionHyenaActive', names: ['烈日部族遗物'] },
+  59392: { names: ['卡巴拉部族遗物'] },
+  51539: { flag: 'QuestFlagRewardPassiveSnakeLadyPotionUsed1', names: ['岩石之蛇毒饮剂'] },
+  1322: { flag: 'QuestFlagRewardPassiveSnakeLadyPotionUsed2' },
+  28411: { flag: 'QuestFlagRewardPassiveTattoo3Used', names: ['努葛玛呼的力量文身'] },
+  29191: { flag: 'QuestFlagRewardPassiveTattoo2Used', names: ['塔萨里奥的智慧文身'] },
+  27836: { flag: 'QuestFlagRewardPassiveTattoo1Used', names: ['塔赫亚的敏捷文身'] },
+  53541: { flag: 'QuestFlagRewardPassiveAct4KaomTotemUsed', names: ['岗姆的训诫', '冈姆的训诫'] },
+  28333: { names: ['拉奇亚塔的训诫', '拉奇塔的训诫'] },
+  37114: { flag: 'QuestFlagRewardPassiveJusticeScaleActive1_' },
+};
+
+// Campaign descriptions differ between the character API and the passive tree.
+const questStatRules: [RegExp, string][] = [
+  [/^\+(\d+)\s*咒符栏$/, '+$1 Charm Slot'],
+  [/^咒符效果的?持续时间(?:延长|提高|增加)\s*([+-]?\d+(?:\.\d+)?)%$/, '$1% increased Charm Effect Duration'],
+  [/^(?:获得的?)?咒符充能(?:获取量)?(?:提高|增加)\s*([+-]?\d+(?:\.\d+)?)%$/, '$1% increased Charm Charges gained'],
+  [/^魔力(?:回复|恢复|再生)(?:速度|率)(?:加快|提高|增加)\s*([+-]?\d+(?:\.\d+)?)%$/, '$1% increased Mana Regeneration Rate'],
+  [/^药剂的生命(?:回复|恢复)量?(?:提高|增加)\s*([+-]?\d+(?:\.\d+)?)%$/, '$1% increased Life Recovery from Flasks'],
+  [/^药剂的魔力(?:回复|恢复)量?(?:提高|增加)\s*([+-]?\d+(?:\.\d+)?)%$/, '$1% increased Mana Recovery from Flasks'],
+  [/^元素异常状态(?:门槛|阈值)(?:提高|增加)\s*(\d+)%$/, '$1% increased Elemental Ailment Threshold'],
+  [/^(?:额外\s*)?\+?(\d+)%\s*的?护甲(?:也|同样)?(?:作用|套用)于元素伤害$/, '+$1% of Armour also applies to Elemental Damage'],
+  [/^获得(?:等同|相当)于闪避值?\s*(\d+)%\s*的偏(?:斜|转)值$/, 'Gain Deflection Rating equal to $1% of Evasion Rating'],
+  [/^能量护盾充能提(?:前|早)\s*(\d+)%\s*开始$/, '$1% faster start of Energy Shield Recharge'],
+];
+
+export function normalizeQuestStat(line: string): string {
+  const en = normalizeStatLineToPoe2En(line, { target: 'import', item: true });
+  if (!/[\u4e00-\u9fff]/.test(en)) return en;
+  const simplified = toSimplifiedZh(en);
+  for (const [pattern, replacement] of questStatRules) {
+    if (pattern.test(simplified)) return simplified.replace(pattern, replacement);
+  }
+  return en;
+}
+
+export function questOverrideExplicitStats(override: {
+  stats?: readonly unknown[];
+}): string[] {
+  return (override.stats ?? [])
+    .filter((line): line is string => typeof line === 'string')
+    .flatMap(line => line.split(/\r?\n/))
+    .map(normalizeQuestStat)
+    .filter(Boolean);
+}
+
+export function questOverrideFallbackStats(override: {
+  grantedStrength?: number; grantedDexterity?: number; grantedIntelligence?: number;
+}): string[] {
+  const stats: string[] = [];
+  for (const [attribute, value] of [
+    ['Strength', override.grantedStrength], ['Dexterity', override.grantedDexterity], ['Intelligence', override.grantedIntelligence],
+  ] as const) {
+    if (value && value > 0) stats.push('+' + value + ' to ' + attribute);
+  }
+  return stats;
+}
+
+export function questOverrideStats(override: {
+  stats?: readonly unknown[]; grantedStrength?: number; grantedDexterity?: number; grantedIntelligence?: number;
+}): string[] {
+  const explicit = questOverrideExplicitStats(override);
+  return explicit.length ? explicit : questOverrideFallbackStats(override);
+}
+
+export function parseBrokenBossFaces(line: unknown): number | undefined {
+  if (typeof line !== 'string') return undefined;
+  const match = line.trim().match(/^(\d+)\s*(?:[个個]\s*)?(?:\[BrokenFace\|[^\]]+\]|Broken\s+Boss\s+Faces?|毁面首领|毀面首領)$/i);
+  if (!match) return undefined;
+  const count = Number(match[1]);
+  return Number.isSafeInteger(count) ? count : undefined;
+}
+
 function normalizeVariantLine(text: string): string {
   return text
     .replace(/<[a-z_]+>\{([^}]+)\}/gi, '$1')
@@ -270,10 +345,11 @@ function normalizeVariantLine(text: string): string {
     .toLowerCase();
 }
 
-function splitVariantLines(lines: readonly string[]): { raw: Set<string>; sim: Set<string> } {
+function splitVariantLines(lines: readonly unknown[]): { raw: Set<string>; sim: Set<string> } {
   const raw = new Set<string>();
   const sim = new Set<string>();
   for (const entry of lines) {
+    if (typeof entry !== 'string') continue;
     for (const part of entry.split(/\r?\n/)) {
       const cleaned = normalizeVariantLine(part);
       if (!cleaned) continue;
@@ -286,9 +362,10 @@ function splitVariantLines(lines: readonly string[]): { raw: Set<string>; sim: S
 
 /**
  * Shared PoE 2 multi-choice passive variant matcher across PoB XML, WeGame, and GGG/OAuth importers.
- * Resolution order: exact `id` -> unique localized `name` (EN/ZH-CN/ZH-TW + Simplified) ->
- * unique `grantedSkill` token match -> unique stat-line set/subset match ->
- * unique distinguishing stat-line match (splitting embedded newlines and stripping markup).
+ * Resolution order: exact ID or quest flag -> unique explicit stat-line set/subset/distinguishing match
+ * (narrowed by ambiguous multi-match name when applicable, splitting embedded newlines and stripping markup) ->
+ * unique localized name or alias -> unique `grantedSkill` token match ->
+ * fallback synthesized stat lists (only when no explicit stat lines were provided).
  */
 export function matchPassiveVariantEffect(
   variantEffects: readonly PassiveNodeVariantEffect[] | undefined,
@@ -296,14 +373,15 @@ export function matchPassiveVariantEffect(
     id?: string | number;
     name?: string;
     grantedSkill?: string;
-    statLists?: ReadonlyArray<readonly string[]>;
+    statLists?: ReadonlyArray<readonly unknown[]>;
+    fallbackStatLists?: ReadonlyArray<readonly unknown[]>;
   },
 ): PassiveNodeVariantEffect | undefined {
   if (!variantEffects?.length) return undefined;
 
   const rawId = override.id !== undefined ? String(override.id).trim() : '';
   if (rawId) {
-    const byId = variantEffects.find((effect) => String(effect.id) === rawId);
+    const byId = variantEffects.find((effect) => String(effect.id) === rawId || questAliases[effect.id]?.flag === rawId);
     if (byId) return byId;
   }
 
@@ -311,17 +389,95 @@ export function matchPassiveVariantEffect(
   const simName = rawName ? toSimplifiedZh(rawName).toLowerCase() : '';
   const nameMatches = rawName
     ? variantEffects.filter((effect) =>
-        [effect.name.en, effect.name.zh, effect.name.zhTw].some((candidate) => {
+        [effect.name.en, effect.name.zh, effect.name.zhTw, ...questAliases[effect.id]?.names ?? []].some((candidate) => {
           const norm = candidate ? normalizeVariantLine(candidate) : '';
           return Boolean(norm) && (norm === rawName || toSimplifiedZh(norm).toLowerCase() === simName);
         }),
       )
     : [];
+  const candidates = nameMatches.length > 1 ? nameMatches : variantEffects;
+
+  const matchByStatLists = (
+    lists: ReadonlyArray<{ raw: Set<string>; sim: Set<string> }>,
+  ): PassiveNodeVariantEffect | undefined => {
+    if (lists.length === 0) return undefined;
+    const effectLineSets = (effect: PassiveNodeVariantEffect) =>
+      [effect.stats, effect.statsZh, effect.statsZhTw]
+        .filter((arr): arr is string[] => Array.isArray(arr) && arr.length > 0)
+        .map((arr) => splitVariantLines(arr))
+        .filter((sets) => sets.raw.size > 0);
+
+    const isSetEqual = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
+      a.size === b.size && [...a].every((item) => b.has(item));
+    const isSubset = (sub: ReadonlySet<string>, sup: ReadonlySet<string>): boolean =>
+      sub.size > 0 && [...sub].every((item) => sup.has(item));
+
+    for (const { raw: ovRawSet, sim: ovSimSet } of lists) {
+      const exactMatches = candidates.filter((effect) =>
+        effectLineSets(effect).some(
+          ({ raw, sim }) => isSetEqual(ovRawSet, raw) || isSetEqual(ovSimSet, sim),
+        ),
+      );
+      if (exactMatches.length === 1) return exactMatches[0];
+
+      const ovSubsetMatches = candidates.filter((effect) =>
+        effectLineSets(effect).some(
+          ({ raw, sim }) => isSubset(ovRawSet, raw) || isSubset(ovSimSet, sim),
+        ),
+      );
+      if (ovSubsetMatches.length === 1) return ovSubsetMatches[0];
+
+      const effSubsetMatches = candidates.filter((effect) =>
+        effectLineSets(effect).some(
+          ({ raw, sim }) => isSubset(raw, ovRawSet) || isSubset(sim, ovSimSet),
+        ),
+      );
+      if (effSubsetMatches.length === 1) return effSubsetMatches[0];
+    }
+
+    if (candidates.length > 1) {
+      const candidateSets = candidates.map((effect) => {
+        const raw = new Set<string>();
+        const sim = new Set<string>();
+        for (const sets of effectLineSets(effect)) {
+          for (const line of sets.raw) raw.add(line);
+          for (const line of sets.sim) sim.add(line);
+        }
+        return { effect, raw, sim };
+      });
+
+      const uniqueRawLines = new Set<string>();
+      const uniqueSimLines = new Set<string>();
+      for (const { raw, sim } of lists) {
+        for (const line of raw) uniqueRawLines.add(line);
+        for (const line of sim) uniqueSimLines.add(line);
+      }
+
+      const distinguished = new Set<PassiveNodeVariantEffect>();
+      for (const line of uniqueRawLines) {
+        const matching = candidateSets.filter((c) => c.raw.has(line));
+        if (matching.length === 1) distinguished.add(matching[0]!.effect);
+      }
+      for (const line of uniqueSimLines) {
+        const matching = candidateSets.filter((c) => c.sim.has(line));
+        if (matching.length === 1) distinguished.add(matching[0]!.effect);
+      }
+      if (distinguished.size === 1) {
+        return [...distinguished][0];
+      }
+    }
+    return undefined;
+  };
+
+  const statLists = (override.statLists ?? [])
+    .map((list) => splitVariantLines(list))
+    .filter((sets) => sets.raw.size > 0);
+  const byExplicitStats = matchByStatLists(statLists);
+  if (byExplicitStats) return byExplicitStats;
+
   if (nameMatches.length === 1) {
     return nameMatches[0];
   }
-
-  const candidates = nameMatches.length > 1 ? nameMatches : variantEffects;
 
   const rawGrantedSkill = override.grantedSkill?.trim() ?? '';
   if (rawGrantedSkill && candidates.length > 1) {
@@ -344,75 +500,12 @@ export function matchPassiveVariantEffect(
     }
   }
 
-  const statLists = (override.statLists ?? [])
-    .map((list) => splitVariantLines(list))
-    .filter((sets) => sets.raw.size > 0);
-  if (statLists.length === 0) return undefined;
-
-  const effectLineSets = (effect: PassiveNodeVariantEffect) =>
-    [effect.stats, effect.statsZh, effect.statsZhTw]
-      .filter((arr): arr is string[] => Array.isArray(arr) && arr.length > 0)
-      .map((arr) => splitVariantLines(arr))
+  if (statLists.length === 0) {
+    const fallbackStatLists = (override.fallbackStatLists ?? [])
+      .map((list) => splitVariantLines(list))
       .filter((sets) => sets.raw.size > 0);
-
-  const isSetEqual = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
-    a.size === b.size && [...a].every((item) => b.has(item));
-  const isSubset = (sub: ReadonlySet<string>, sup: ReadonlySet<string>): boolean =>
-    sub.size > 0 && [...sub].every((item) => sup.has(item));
-
-  for (const { raw: ovRawSet, sim: ovSimSet } of statLists) {
-    const exactMatches = candidates.filter((effect) =>
-      effectLineSets(effect).some(
-        ({ raw, sim }) => isSetEqual(ovRawSet, raw) || isSetEqual(ovSimSet, sim),
-      ),
-    );
-    if (exactMatches.length === 1) return exactMatches[0];
-
-    const ovSubsetMatches = candidates.filter((effect) =>
-      effectLineSets(effect).some(
-        ({ raw, sim }) => isSubset(ovRawSet, raw) || isSubset(ovSimSet, sim),
-      ),
-    );
-    if (ovSubsetMatches.length === 1) return ovSubsetMatches[0];
-
-    const effSubsetMatches = candidates.filter((effect) =>
-      effectLineSets(effect).some(
-        ({ raw, sim }) => isSubset(raw, ovRawSet) || isSubset(sim, ovSimSet),
-      ),
-    );
-    if (effSubsetMatches.length === 1) return effSubsetMatches[0];
-  }
-
-  if (candidates.length > 1) {
-    const candidateSets = candidates.map((effect) => {
-      const raw = new Set<string>();
-      const sim = new Set<string>();
-      for (const sets of effectLineSets(effect)) {
-        for (const line of sets.raw) raw.add(line);
-        for (const line of sets.sim) sim.add(line);
-      }
-      return { effect, raw, sim };
-    });
-
-    const uniqueRawLines = new Set<string>();
-    const uniqueSimLines = new Set<string>();
-    for (const { raw, sim } of statLists) {
-      for (const line of raw) uniqueRawLines.add(line);
-      for (const line of sim) uniqueSimLines.add(line);
-    }
-
-    const distinguished = new Set<PassiveNodeVariantEffect>();
-    for (const line of uniqueRawLines) {
-      const matching = candidateSets.filter((c) => c.raw.has(line));
-      if (matching.length === 1) distinguished.add(matching[0]!.effect);
-    }
-    for (const line of uniqueSimLines) {
-      const matching = candidateSets.filter((c) => c.sim.has(line));
-      if (matching.length === 1) distinguished.add(matching[0]!.effect);
-    }
-    if (distinguished.size === 1) {
-      return [...distinguished][0];
-    }
+    const byFallbackStats = matchByStatLists(fallbackStatLists);
+    if (byFallbackStats) return byFallbackStats;
   }
 
   return undefined;

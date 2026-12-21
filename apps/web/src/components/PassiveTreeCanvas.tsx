@@ -120,6 +120,7 @@ import {
   loadTreeNodeSprites,
   resolveNodeSpriteDrawPlan,
   type NodeVisualState,
+  type SpriteDrawSlice,
   type TreeNodeSpriteManifest,
   type AttributeChoice,
 } from '../utils/treeNodeSprites';
@@ -2690,6 +2691,7 @@ export function PassiveTreeCanvas() {
             replaced: timelessAnn?.mode === 'replace' || Boolean(build.tree.nodeOverrides?.[node.id]),
             node,
             attributeChoice: chosenAttr,
+            selectedVariantEffectId: node.isQuestReward && isAllocatedNode ? build.tree.masteryEffects[node.id] : undefined,
             treeNodes: tree.nodes,
             state: visualState,
             masteryConnected: connectedMasterySet.has(node.id),
@@ -2709,7 +2711,41 @@ export function PassiveTreeCanvas() {
           ctx.restore();
         }
 
-        if (node.kind === 'mastery' && spritePlan.icon) {
+        if (spritePlan.frameBelowIcon && spritePlan.frame && spritePlan.icon) {
+          // Quest icons have transparent edges and sit on top of a solid disc.
+          const drawLayer = (slice: SpriteDrawSlice, scale: number, offset = 0) => {
+            const { image, sx, sy, sw, sh } = slice;
+            const w = 2 * r * scale;
+            const h = w * (sh / sw);
+            ctx.drawImage(image, sx, sy, sw, sh, node.x + offset - w / 2, node.y + offset - h / 2, w, h);
+          };
+          drawLayer(spritePlan.frame, spritePlan.frameDiameterScale);
+          drawLayer(spritePlan.icon, spritePlan.iconRadiusScale);
+          if (isAllocatedNode) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(node.x, node.y, r * spritePlan.frameDiameterScale * 0.98, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(243, 204, 130, 0.72)';
+            ctx.lineWidth = Math.max(4, 1.5 * invZoom);
+            ctx.stroke();
+            ctx.restore();
+          }
+          if (spritePlan.badge && spritePlan.badgeDiameterScale) {
+            // Place the golden choice number cleanly at the lower-right corner of the disc.
+            drawLayer(spritePlan.badge, spritePlan.badgeDiameterScale, 0.82 * r);
+          }
+          if (node.isQuestReward && isAllocatedNode && node.variantEffects?.length &&
+              !getSelectedPassiveVariantEffect(node, build.tree.masteryEffects[node.id])) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(node.x, node.y, r * spritePlan.frameDiameterScale + 4 * invZoom, 0, Math.PI * 2);
+            ctx.setLineDash([4 * invZoom, 3 * invZoom]);
+            ctx.strokeStyle = 'rgba(251, 191, 36, 0.9)';
+            ctx.lineWidth = Math.max(4, 1.7 * invZoom);
+            ctx.stroke();
+            ctx.restore();
+          }
+        } else if (node.kind === 'mastery' && spritePlan.icon) {
           const ic = spritePlan.icon;
           const mSize = 2 * r * spritePlan.iconRadiusScale;
           ctx.drawImage(ic.image, ic.sx, ic.sy, ic.sw, ic.sh, node.x - mSize / 2, node.y - mSize / 2, mSize, mSize);
@@ -2797,7 +2833,9 @@ export function PassiveTreeCanvas() {
           ctx.lineWidth = Math.max(7, (activeSet ? 2.2 : 1.3) * invZoom);
           ctx.stroke();
         } else if (isPreview || isHovered) {
-          const accentR = r * (spritePlan.frameDiameterScale * 0.52);
+          const accentR = spritePlan.frameBelowIcon
+            ? r * spritePlan.frameDiameterScale
+            : r * (spritePlan.frameDiameterScale * 0.52);
           ctx.beginPath();
           ctx.arc(node.x, node.y, accentR, 0, Math.PI * 2);
           ctx.strokeStyle = isPreview ? 'rgba(251, 191, 36, 0.92)' : 'rgba(243, 204, 130, 0.85)';
