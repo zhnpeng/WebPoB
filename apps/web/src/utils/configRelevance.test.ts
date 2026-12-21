@@ -1,6 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { createElement, isValidElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Build, CalcOutput, Locale } from '@webpob/core';
 import {
   createEmptyBuild,
@@ -8,6 +9,7 @@ import {
   getGemById,
   getSampleBuild,
   getTreeForGame,
+  hydrateCompactTree,
   registerTreeData,
 } from '@webpob/data';
 import { calculateBuild } from '@webpob/calc';
@@ -28,6 +30,152 @@ const mockStore = vi.hoisted(() => ({
 vi.mock('../store/useWebPobStore', () => ({
   useWebPobStore: () => mockStore,
 }));
+
+function findInputByTestId(node: ReactNode, testId: string): Record<string, unknown> | undefined {
+  if (Array.isArray(node)) return node.map((child) => findInputByTestId(child, testId)).find(Boolean);
+  if (!isValidElement<Record<string, unknown>>(node)) return undefined;
+  return node.props['data-testid'] === testId
+    ? node.props
+    : findInputByTestId(node.props.children as ReactNode, testId);
+}
+
+describe('Moving and stationary player conditions', () => {
+  const version = '999_2';
+  beforeAll(() => {
+    const url = new URL('../../public/data/poe2-tree-1_0.json', import.meta.url);
+    const tree = hydrateCompactTree(JSON.parse(readFileSync(url, 'utf8')));
+    registerTreeData({ ...tree, version, isOfficialFull: false });
+  });
+
+  function withPassive(id: number) {
+    const build = createEmptyBuild('poe2');
+    build.tree.treeVersion = version;
+    build.tree.allocatedNodeIds = [id];
+    return build;
+  }
+
+  it.each([
+    [23736, 'Spray and Pray', true, false],
+    [16256, 'Ether Flow', true, true],
+    [6304, 'Stand Ground', false, true],
+    [1448, 'Bond of the Cat', false, false],
+    [61991, 'Running Assault', false, false],
+  ] as const)('detects player conditions for #%i %s', (id, name, moving, stationary) => {
+    expect(getTreeForGame('poe2', version).nodes[id]?.name.en).toBe(name);
+    const { byId } = analyzeConfigRelevance(withPassive(id), null, { relevantOnly: true });
+    expect(byId.conditionMoving).toMatchObject({
+      section: 'buffsAndAilments', relevant: moving, visible: moving, isCustomized: false,
+    });
+    expect(byId.conditionStationary).toMatchObject({
+      section: 'buffsAndAilments', relevant: stationary, visible: stationary, isCustomized: false,
+    });
+  });
+
+  it('ignores skill movement penalties and stationary grenades, but retains separate player mods', () => {
+    const build = createEmptyBuild('poe2');
+    build.config.adhesiveGrenadesStationary = 2;
+    build.config.customMods = [
+      '5% reduced Movement Speed Penalty from using Fire Skills while moving',
+      '移動時使用冰霜技能的移動速度懲罰降低 5%',
+    ].join('\n');
+    const { byId } = analyzeConfigRelevance(build, null);
+    expect(byId.adhesiveGrenadesStationary?.visible).toBe(true);
+    expect(byId.conditionMoving?.relevant).toBe(false);
+    expect(byId.conditionStationary?.relevant).toBe(false);
+    build.config.customMods += '\n移動時攻擊傷害提高 15%\n靜止時每秒回復 1% 生命';
+    const updated = analyzeConfigRelevance(build, null);
+    expect(updated.byId.conditionMoving?.relevant).toBe(true);
+    expect(updated.byId.conditionStationary?.relevant).toBe(true);
+  });
+
+  it('surfaces PoE 1 movement modifiers and Tukohama independently', () => {
+    const build = createEmptyBuild('poe1');
+    build.config.customMods = '20% increased Evasion Rating while you are moving';
+    const { byId } = analyzeConfigRelevance(build, null);
+    expect(byId.conditionMoving).toMatchObject({ relevant: true, visible: true });
+    expect(byId.conditionStationary?.visible).toBe(false);
+    build.config.customMods = '';
+    build.config.pantheonMinor = 'Tukohama';
+    const pantheon = analyzeConfigRelevance(build, null);
+    expect(pantheon.byId.conditionMoving?.visible).toBe(false);
+    expect(pantheon.byId.conditionStationary).toMatchObject({ relevant: true, visible: true });
+  });
+
+  it('only surfaces the imported condition when the build has no related modifiers', () => {
+    const build = createEmptyBuild('poe2');
+    build.config.rawInputs = { conditionMoving: true, multiplierStationarySeconds: 0 };
+    const moving = analyzeConfigRelevance(build, null).byId;
+    expect(moving.conditionMoving).toMatchObject({ visible: true, isCustomized: true });
+    expect(moving.conditionStationary).toMatchObject({ visible: false, isCustomized: false });
+    build.config.rawInputs = { conditionMoving: false, multiplierStationarySeconds: 0.5 };
+    const stationary = analyzeConfigRelevance(build, null).byId;
+    expect(stationary.conditionMoving).toMatchObject({ visible: false, isCustomized: false });
+    expect(stationary.conditionStationary).toMatchObject({ visible: true, isCustomized: true });
+  });
+
+  it('finds both controls through Show All or trilingual search without making penalties relevant', () => {
+    const build = withPassive(1448);
+    const all = analyzeConfigRelevance(build, null, { relevantOnly: false });
+    for (const [key, queries] of [
+      ['conditionMoving', ['moving', 'while moving', 'conditionMoving', '处于移动状态', '移动', '處於移動狀態', '保持移動']],
+      ['conditionStationary', ['time spent stationary', 'while stationary', 'conditionStationary', '静止时间', '站立', '處於靜止狀態']],
+    ] as const) {
+      expect(all.byId[key]).toMatchObject({ relevant: false, visible: true });
+      for (const searchQuery of queries) {
+        const result = analyzeConfigRelevance(build, null, { relevantOnly: true, searchQuery });
+        expect(result.byId[key], searchQuery).toMatchObject({ relevant: false, visible: true, matchesSearch: true });
+        expect(result.visibleCount, searchQuery).toBe(1);
+      }
+    }
+  });
+
+  it.each([
+    ['en', 'Are you always moving?', 'Time spent stationary (s)'],
+    ['zh-CN', '处于移动状态', '处于静止状态时间（秒）'],
+    ['zh-TW', '處於移動狀態', '處於靜止狀態時間（秒）'],
+  ] as const)('renders customized controls and legacy stationary seconds in %s', (locale, moving, stationary) => {
+    const build = createEmptyBuild('poe2');
+    build.config.rawInputs = { conditionMoving: true, conditionStationary: true };
+    const { byId } = analyzeConfigRelevance(build, null);
+    expect(byId.conditionMoving).toMatchObject({ visible: true, isCustomized: true });
+    expect(byId.conditionStationary).toMatchObject({ visible: true, isCustomized: true });
+    mockStore.build = build;
+    mockStore.locale = locale;
+    mockStore.calc = calculateBuild(build);
+    const html = renderToStaticMarkup(createElement(ConfigTab));
+    expect(html).toContain(moving);
+    expect(html).toContain(stationary);
+    expect(html).toMatch(/data-testid="config-conditionMoving"[^>]*checked=""/);
+    expect(html).toMatch(/min="0" step="any" data-testid="config-conditionStationary"[^>]*value="1"/);
+  });
+
+  it.each(['poe1', 'poe2'] as const)('updates both stationary inputs and preserves independent settings in %s', game => {
+    const build = createEmptyBuild(game);
+    const raw = Object.freeze({ conditionMoving: true, multiplierStationarySeconds: 3, enemyDistance: 20 });
+    build.config.rawInputs = raw;
+    expect(analyzeConfigRelevance(build, null).byId.conditionStationary).toMatchObject({ visible: true, isCustomized: true });
+    mockStore.build = build;
+    mockStore.locale = 'en';
+    mockStore.calc = calculateBuild(build);
+    mockStore.updateConfig.mockClear();
+    mockStore.transformBuild.mockClear();
+    let rendered: ReactNode;
+    function Probe() { rendered = ConfigTab(); return rendered; }
+    renderToStaticMarkup(createElement(Probe));
+    const moving = findInputByTestId(rendered, 'config-conditionMoving')!;
+    const stationary = findInputByTestId(rendered, 'config-conditionStationary')!;
+    expect(stationary.value).toBe(3);
+    (moving.onChange as (e: { target: { checked: boolean } }) => void)({ target: { checked: false } });
+    const transform = mockStore.transformBuild.mock.lastCall![0] as (cur: Build) => Build;
+    expect(transform(build).config.rawInputs).toEqual({ ...raw, conditionMoving: false });
+    for (const [value, seconds] of [['0.5', 0.5], ['0', 0], ['-2', 0], ['', 0], ['Infinity', 0]] as const) {
+      (stationary.onChange as (e: { target: { value: string } }) => void)({ target: { value } });
+      expect(mockStore.updateConfig.mock.lastCall?.[0]).toEqual({
+        rawInputs: { ...raw, multiplierStationarySeconds: seconds, conditionStationary: seconds > 0 },
+      });
+    }
+  });
+});
 
 describe('PoE 2 Pain Attunement triggered buff control', () => {
   const key = 'conditionHitByEnemyOnLowLifeInPast8Seconds';
@@ -813,14 +961,6 @@ describe('PoE 2 Boosted and Empowered skill config controls', () => {
         },
       },
     });
-  }
-
-  function findInputByTestId(node: ReactNode, testId: string): Record<string, unknown> | undefined {
-    if (Array.isArray(node)) return node.map((child) => findInputByTestId(child, testId)).find(Boolean);
-    if (!isValidElement<Record<string, unknown>>(node)) return undefined;
-    return node.props['data-testid'] === testId
-      ? node.props
-      : findInputByTestId(node.props.children as ReactNode, testId);
   }
 
   it('surfaces conditionBoosted for Boosted Skills nodes in weaponSet1NodeIds regardless of active weapon set', () => {

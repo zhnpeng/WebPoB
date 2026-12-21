@@ -56,6 +56,9 @@ export function ConfigTab() {
 
   const cfg = build.config;
   const raw = cfg.rawInputs ?? {};
+  const stationarySeconds = typeof raw.multiplierStationarySeconds === 'number' && Number.isFinite(raw.multiplierStationarySeconds)
+    ? raw.multiplierStationarySeconds
+    : (raw.conditionStationary ? 1 : 0);
   const hasPoe2V1Resources = build.game === 'poe2' && (
     Number.parseInt(build.tree.treeVersion, 10) >= 1 ||
     cfg.stance !== undefined || cfg.conditionSurrounded !== undefined ||
@@ -1379,6 +1382,35 @@ export function ConfigTab() {
                     '處於滿魔力狀態 (>90% 魔力・觸發極盛等)',
                   )}
                 </span>
+              </label>
+            )}
+
+            {isVisible('conditionMoving') && (
+              <label className="flex min-w-0 items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid="config-conditionMoving"
+                  checked={Boolean(raw.conditionMoving)}
+                  onChange={e => setRawBool('conditionMoving', e.target.checked)}
+                  className="accent-sky-400 shrink-0"
+                />
+                <span className="min-w-0 break-words">{controlLabel('conditionMoving')}</span>
+              </label>
+            )}
+
+            {isVisible('conditionStationary') && (
+              <label className="flex min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 break-words">{controlLabel('conditionStationary')}</span>
+                <input type="number" min={0} step="any" data-testid="config-conditionStationary"
+                  value={stationarySeconds}
+                  onChange={e => {
+                    const value = Number(e.target.value);
+                    const seconds = Number.isFinite(value) ? Math.max(0, value) : 0;
+                    updateConfig({
+                      rawInputs: { ...raw, multiplierStationarySeconds: seconds, conditionStationary: seconds > 0 },
+                    });
+                  }}
+                  className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
               </label>
             )}
 

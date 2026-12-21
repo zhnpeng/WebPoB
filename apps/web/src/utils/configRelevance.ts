@@ -547,6 +547,7 @@ export function analyzeConfigRelevance(
     labelZhCn: string;
     labelZhTw: string;
     keywords?: readonly string[];
+    showOnSearch?: boolean;
     mechanicallyRelevant: boolean;
     isCustomized: boolean;
   }) => {
@@ -557,7 +558,8 @@ export function analyzeConfigRelevance(
       [def.labelEn, def.labelZhCn, def.labelZhTw, ...keywords],
       searchQuery,
     );
-    const visible = (!relevantOnly || relevant) && matchesSearch;
+    const showOnSearch = def.showOnSearch === true && /[\p{L}\p{N}]/u.test(searchQuery);
+    const visible = matchesSearch && (!relevantOnly || relevant || showOnSearch);
     controls.push({
       id: def.id,
       section: def.section,
@@ -1062,6 +1064,43 @@ export function analyzeConfigRelevance(
     keywords: ['full mana', 'zenith', '90%', 'mana', '满魔力', '滿魔力', '天顶', '極盛'],
     mechanicallyRelevant: sig.hasFullManaCondition,
     isCustomized: Boolean(raw.conditionFullMana),
+  });
+
+  // Skill movement penalties are unconditional. Their Chinese text starts with “移动时使用技能”.
+  const movingCorpus = sig.corpus
+    .replace(/movement speed penalty from using [^\n]*skills while moving/gi, '')
+    .replace(/(?:移动时)?使用[^\n]*技能[^\n]*移动速度惩罚/g, '')
+    .replace(/(?:移動時)?使用[^\n]*技能[^\n]*移動速度懲罰/g, '');
+  pushControl({
+    id: 'conditionMoving',
+    section: 'buffsAndAilments',
+    labelEn: 'Are you always moving?',
+    labelZhCn: '处于移动状态',
+    labelZhTw: '處於移動狀態',
+    keywords: [
+      'moving', 'while moving', 'always moving', 'conditionMoving',
+      '移动', '移动时', '处于移动状态', '保持移动', '移動', '移動時', '處於移動狀態', '保持移動',
+    ],
+    showOnSearch: true,
+    mechanicallyRelevant: /\bwhile\s+(?:you\s+are\s+)?moving\b|移动时|移動時/i.test(movingCorpus),
+    isCustomized: Boolean(raw.conditionMoving),
+  });
+
+  pushControl({
+    id: 'conditionStationary',
+    section: 'buffsAndAilments',
+    labelEn: 'Time spent stationary (s)',
+    labelZhCn: '处于静止状态时间（秒）',
+    labelZhTw: '處於靜止狀態時間（秒）',
+    keywords: [
+      'stationary', 'while stationary', 'time spent stationary', 'conditionStationary',
+      '静止', '静止时', '静止时间', '处于静止状态', '站立', '靜止', '靜止時', '靜止時間', '處於靜止狀態',
+    ],
+    showOnSearch: true,
+    mechanicallyRelevant: /\bwhile\s+(?:you\s+are\s+)?stationary\b|\bper second while stationary\b|静止时|靜止時|静止状态|靜止狀態/i.test(sig.corpus) ||
+      cfg.pantheonMinor === 'Tukohama',
+    isCustomized: (typeof raw.multiplierStationarySeconds === 'number' && raw.multiplierStationarySeconds > 0) ||
+      Boolean(raw.conditionStationary),
   });
 
   pushControl({
