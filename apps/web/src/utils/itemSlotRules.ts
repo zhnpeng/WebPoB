@@ -24,15 +24,19 @@ import {
   type Item,
   type Locale,
   type PassiveNode,
+  type PassiveTreeData,
 } from '@webpob/core';
 import { baseMatchesEquipmentSlot, getBaseItemStats, getRuleset, getTreeForGame } from '@webpob/data';
 import { normalizeStatLineToPoe2En, toTraditionalZh, uiText } from '@webpob/i18n';
+import { canSocketPoe2JewelInNode, POE2_VOICES_SINISTER_SOCKET_IDS } from './poe2/poe2JewelSockets';
 
 const TWO_HANDED_IN_ONE_HAND_MOD_RE =
   /You can wield Two-Handed Axes, Maces and Swords in one hand|可以[单單]手[装裝][备備][双雙]手斧、[双雙]手[锤錘]和[双雙]手[剑劍]/i;
-const GIANTS_BLOOD_MOD_RE = /^(?:Allocates\s+|配置\s*|分配\s*)?(?:Giant['’]?s\s+Blood|巨人之血)$/i;
+const GIANTS_BLOOD_MOD_RE = /^(?:Allocates\s+|配置\s*|分配\s*)?(?:Giant'?s\s+Blood|巨人之血)$/i;
 const CANT_USE_BODY_ARMOUR_MOD_RE =
-  /Can't use (?:Body|Chest) armour|[无無]法使用胸甲/i;
+  /Can't use (?:Body|Chest) armour|[无無]法(?:使用|[装裝][备備])(?:胸甲|身体[护護]甲)/i;
+const CANT_USE_HELMET_MOD_RE =
+  /Can't use Helmets?|[无無]法(?:使用|[装裝][备備])(?:头盔|[头頭]部[护護]甲)/i;
 const BRINGER_OF_RAIN_NAME_RE = /^(?:the\s+)?bringer of rain$|^祭[礼禮]之雨$/i;
 
 function isBringerOfRainItem(item: Item): boolean {
@@ -44,12 +48,7 @@ function isBringerOfRainItem(item: Item): boolean {
 }
 
 function grantsTwoHandedInOneHand(line: string): boolean {
-  return TWO_HANDED_IN_ONE_HAND_MOD_RE.test(line) || GIANTS_BLOOD_MOD_RE.test(line);
-}
-
-function itemGrantsTwoHandedInOneHand(item: Item): boolean {
-  // getCleanItemModLines checks isVariantActiveForItem before stripping PoB tags.
-  return isBringerOfRainItem(item) || getCleanItemModLines(item).some(grantsTwoHandedInOneHand);
+  return TWO_HANDED_IN_ONE_HAND_MOD_RE.test(line) || GIANTS_BLOOD_MOD_RE.test(line.replace(/’/g, "'"));
 }
 
 function customModLines(build: Build): string[] {
@@ -83,6 +82,110 @@ export function getEffectiveEquippedItems(build: Build): Array<{ slot: Equipment
   return result;
 }
 
+function playerEquipmentMods(build: Build) {
+  const { main, off } = getWeaponSlotsForSet(build.activeWeaponSet);
+  const mainItem = build.items[build.equipped[main] ?? ''];
+  // The off hand cannot supply the permission needed to wield it beside a two-hander.
+  const excludeOffHand = build.game === 'poe2' && resolveItemWeaponHandedness(mainItem, build.game)?.twoHanded;
+  return getEffectiveEquippedItems(build)
+    .filter(({ slot }) => !isPoe2SquireSlot(slot) && !slot.startsWith('Flask ') && !slot.startsWith('Charm ') &&
+      !(excludeOffHand && slot === off))
+    // getCleanItemModLines checks isVariantActiveForItem before stripping PoB tags.
+    .map(({ slot, item }) => ({ slot, item, lines: getCleanItemModLines(item) }));
+}
+
+export function hasCantUseBodyArmour(build: Build, equipment = playerEquipmentMods(build)): boolean {
+  if (build.config?.rawInputs?.ignoreItemDisablers === true) return false;
+  return equipment.some(({ slot, item, lines }) => slot !== 'Body Armour' &&
+    (isBringerOfRainItem(item) || lines.some(line => CANT_USE_BODY_ARMOUR_MOD_RE.test(line))));
+}
+
+export function hasCantUseHelmet(
+  build: Build,
+  allocatedNodes: readonly PassiveNode[],
+  equipment = playerEquipmentMods(build),
+): boolean {
+  if (build.config?.rawInputs?.ignoreItemDisablers === true) return false;
+  return allocatedNodes.some(node => node.stats.some(line => CANT_USE_HELMET_MOD_RE.test(line))) ||
+    equipment.some(({ slot, lines }) => slot !== 'Helmet' && lines.some(line => CANT_USE_HELMET_MOD_RE.test(line)));
+}
+
+// Keep aliases and implicit limits aligned with calc's filterPoe2LimitedJewels.
+const FLESH_CRUCIBLE = /^(?:Flesh Crucible|血肉玄炉|血肉熔炉|血肉熔爐)$/i;
+const GRAND_SPECTRUM = /^(?:Grand Spectrum|聚光之石)$/i;
+const VOICES = /^(?:Voices|天神之音)$/i;
+const LIMITED_JEWEL_GROUPS = [
+  /^(?:The Adorned|浮华|浮華)$/i, /^(?:Controlled Metamorphosis|可控变形|可控變形)$/i,
+  /^(?:Split Personality|人格分裂)$/i, VOICES, /^(?:Against the Darkness|抗衡黑暗|抗击黑暗)$/i,
+  /^(?:From Nothing|无根之源|無根之源|从无到有|從無到有|无中生有|無中生有)$/i, /^(?:Prism of Belief|信念的棱镜|信念的稜鏡)$/i,
+  /^(?:Megalomaniac|妄想症)$/i, FLESH_CRUCIBLE, /^(?:Heart of the Well|泉井之心|深井之心)$/i, GRAND_SPECTRUM,
+];
+
+function filterLimitedJewels<T extends { nodeId: number; jewel: Item }>(entries: T[]) {
+  const counts = new Map<RegExp | string, number>();
+  return entries.sort((a, b) => a.nodeId - b.nodeId).filter(({ jewel }) => {
+    const name = jewel.name.trim();
+    const group = LIMITED_JEWEL_GROUPS.find(pattern => pattern.test(name));
+    const explicit = group ? undefined : [...jewel.implicits, ...jewel.explicits, jewel.rawText ?? ''].join('\n')
+      .match(/(?:Limited to|仅限|僅限)\s*[:：]\s*(\d+)(?![^\n]*Historic)/i);
+    if (!group && !explicit) return true;
+    const limit = group === GRAND_SPECTRUM ? 3 : explicit ? Number(explicit[1]) : 1;
+    const key = group ?? name.toLowerCase();
+    const count = counts.get(key) ?? 0;
+    counts.set(key, count + 1);
+    return count < limit;
+  });
+}
+
+function grantsZarokhGift(item: Item): boolean {
+  return [...item.implicits, ...item.explicits, ...(item.rawText ?? '').split(/\r?\n/)].some(line =>
+    /^(?:Allocates|配置|涂油\s*[:：]|塗油\s*[:：]|已涂油|已塗油)\s*(?:Zarokh['’]?s\s+Gift|扎洛卡之[赠贈])|(?:Zarokh['’]?s\s+Gift|扎洛卡之[赠贈])\s*[:：]\s*(?:涂油|塗油)$/i.test(stripItemModTags(line)));
+}
+
+function socketedJewelGrantsTwoHandedInOneHand(
+  build: Build,
+  tree: PassiveTreeData,
+  activeIds: ReadonlySet<number>,
+  equipment: ReturnType<typeof playerEquipmentMods>,
+): boolean {
+  const entries = Object.entries(build.tree.socketedJewels ?? {}).flatMap(([id, itemId]) => {
+    const nodeId = Number(id);
+    const jewel = build.items[itemId];
+    if (!jewel || !Number.isFinite(nodeId) || nodeId <= 0 || !activeIds.has(nodeId)) return [];
+    return [{ nodeId, jewel, grants: getCleanItemModLines(jewel).some(grantsTwoHandedInOneHand) }];
+  });
+  if (!entries.some(entry => entry.grants)) return false;
+
+  const voicesPresent = Object.values(build.items).some(item => VOICES.test(item.name));
+  const virtual = (id: number) => voicesPresent && !tree.nodes[id];
+  // Reject impossible placements before counting limits, even on imported items missing unique rarity.
+  const limited = filterLimitedJewels(entries.filter(({ nodeId, jewel }) => {
+    const item = FLESH_CRUCIBLE.test(jewel.name.trim()) ? { ...jewel, rarity: 'UNIQUE' as const } : jewel;
+    if (!canSocketPoe2JewelInNode(nodeId, item, tree)) return false;
+    const node = tree.nodes[nodeId] as (PassiveNode & { sinister?: boolean; isSinister?: boolean }) | undefined;
+    const sinister = virtual(nodeId) || node?.sinister || node?.isSinister ||
+      (node && [node.name.en, ...node.stats].some(line => /^Sinister Jewel Socket$/i.test(line.trim())));
+    return !sinister || (item.rarity !== 'UNIQUE' && String(item.rarity) !== 'RELIC');
+  }));
+
+  const zarokhSocket = limited.some(entry => entry.nodeId === 11184) ? 11184 : 3367;
+  const zarokhActive = () => activeIds.has(11184) || equipment.some(({ item }) => grantsZarokhGift(item)) ||
+    limited.some(({ nodeId, jewel }) => nodeId !== 17788 && nodeId !== 3367 && tree.nodes[nodeId] && grantsZarokhGift(jewel));
+
+  // As in resolveActiveSocketedJewels, named Voices sockets take priority over virtual ones.
+  const voicesOrder: readonly number[] = POE2_VOICES_SINISTER_SOCKET_IDS;
+  const count = limited.flatMap(({ jewel }) => [...jewel.implicits, ...jewel.explicits]).reduce((sum, line) =>
+    sum + Number(stripItemModTags(line).match(/^Allocates (\d+) Sinister Jewel sockets?$/i)?.[1] ?? 0), 0);
+  const allowed = voicesOrder.slice(0, count);
+  let remaining = allowed.length - limited.filter(({ nodeId }) => allowed.includes(nodeId)).length;
+  return limited.some(({ nodeId, grants }) => {
+    if (nodeId === 11184 || nodeId === 3367) return grants && nodeId === zarokhSocket && zarokhActive();
+    if (voicesOrder.includes(nodeId)) return grants && allowed.includes(nodeId);
+    if (!virtual(nodeId)) return grants;
+    return remaining-- > 0 && grants;
+  });
+}
+
 /**
  * Lightweight UI slot-constraint check matching `@webpob/calc` Giant's Blood /
  * Bringer of Rain rules without importing the full calculation engine on the main thread.
@@ -93,17 +196,8 @@ export function canWieldTwoHandedMartialInOneHand(
 ): boolean {
   if (build.game !== 'poe2') return false;
   const activeIds = new Set([...build.tree.allocatedNodeIds, ...getWeaponSetNodeIds(build.tree, build.activeWeaponSet)]);
-  const nodes =
-    allocatedNodes ??
-    (() => {
-      const tree = getTreeForGame(build.game, build.tree.treeVersion);
-      const out: PassiveNode[] = [];
-      for (const id of activeIds) {
-        const node = tree.nodes[id];
-        if (node) out.push(node);
-      }
-      return out;
-    })();
+  const tree = getTreeForGame(build.game, build.tree.treeVersion);
+  const nodes = allocatedNodes ?? [...activeIds].flatMap(id => tree.nodes[id] ? [tree.nodes[id]!] : []);
 
   if (
     nodes.some(
@@ -115,16 +209,15 @@ export function canWieldTwoHandedMartialInOneHand(
     return true;
   }
 
-  for (const { slot, item } of getEffectiveEquippedItems(build)) {
-    if (slot.startsWith('Flask ') || slot.startsWith('Charm ')) continue;
-    if (itemGrantsTwoHandedInOneHand(item)) return true;
-  }
-  for (const [nodeId, itemId] of Object.entries(build.tree.socketedJewels ?? {})) {
-    if (!activeIds.has(Number(nodeId))) continue;
-    const jewel = build.items[itemId];
-    if (jewel && itemGrantsTwoHandedInOneHand(jewel)) return true;
-  }
-  return customModLines(build).some(grantsTwoHandedInOneHand);
+  const equipment = playerEquipmentMods(build);
+  const activeEquipment = equipment.filter(({ slot }) => {
+    if (slot === 'Body Armour') return !hasCantUseBodyArmour(build, equipment);
+    if (slot === 'Helmet') return !hasCantUseHelmet(build, nodes, equipment);
+    return true;
+  });
+  return activeEquipment.some(({ item, lines }) => isBringerOfRainItem(item) || lines.some(grantsTwoHandedInOneHand)) ||
+    customModLines(build).some(grantsTwoHandedInOneHand) ||
+    socketedJewelGrantsTwoHandedInOneHand(build, tree, activeIds, activeEquipment);
 }
 
 export interface WeaponHandedness {
@@ -269,17 +362,6 @@ export function resolveSceptreEquipSlot(build: Build, item: Item, preferredSlot:
   if (preferredSlot === off) return off;
   if (build.equipped[main] && !build.equipped[off] && validatePoe2OffHandSlot(build, item, off).valid) return off;
   return main;
-}
-
-export function hasCantUseBodyArmour(build: Build): boolean {
-  for (const { slot, item } of getEffectiveEquippedItems(build)) {
-    if (slot === 'Body Armour' || slot.startsWith('Flask ') || slot.startsWith('Charm ')) continue;
-    if (isBringerOfRainItem(item)) return true;
-    if (getCleanItemModLines(item).some((line) => CANT_USE_BODY_ARMOUR_MOD_RE.test(line))) {
-      return true;
-    }
-  }
-  return false;
 }
 
 /** Validate the paired main hand, including inactive swap slots, without loading calc. */

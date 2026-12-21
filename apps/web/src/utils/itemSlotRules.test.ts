@@ -136,7 +136,54 @@ describe("PoE 2 Giant's Blood from equipment, jewels and custom modifiers (#55)"
     expect(canWieldTwoHandedMartialInOneHand(build)).toBe(true);
   });
 
-  it.each(["Giant's Blood", '巨人之血'])('uses Flesh Crucible granting %s only in allocated sockets of the requested set', line => {
+  it('keeps Squire Treefingers separate from player equipment', () => {
+    const build = addItemToBuild(createEmptyBuild('poe2'), mace, 'Weapon 1');
+    build.items[gloves.id] = gloves;
+    build.equipped['Squire Gloves'] = gloves.id;
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(false);
+    expect(validatePoe2OffHandSlot(build, shield, 'Weapon 2').valid).toBe(false);
+  });
+
+  it.each(['Helmet', 'Body Armour'] as const)('ignores grants on disabled %s and respects variant and config overrides', slot => {
+    const build = addItemToBuild(createEmptyBuild('poe2'), mace, 'Weapon 1');
+    const armour: Item = { ...gloves, name: 'Test Armour', slotType: slot };
+    const ring: Item = {
+      id: 'ring', name: 'Test Ring', baseName: 'Iron Ring', rarity: 'RARE', slotType: 'Ring 1',
+      quality: 0, selectedVariant: 1, implicits: [`{variant:2}Can't use ${slot}`], explicits: [],
+    };
+    const equipped = addItemToBuild(addItemToBuild(build, armour, slot), ring, 'Ring 1');
+    expect(canWieldTwoHandedMartialInOneHand(equipped)).toBe(true);
+    ring.variantAlts = [2];
+    expect(canWieldTwoHandedMartialInOneHand(equipped)).toBe(false);
+    expect(validatePoe2OffHandSlot(equipped, shield, 'Weapon 2').valid).toBe(false);
+    equipped.config.rawInputs = { ignoreItemDisablers: true };
+    expect(canWieldTwoHandedMartialInOneHand(equipped)).toBe(true);
+  });
+
+  it('honors a helmet disabler on the active tree', () => {
+    const build = addItemToBuild(createEmptyBuild('poe2'), { ...gloves, name: 'Test Helmet' }, 'Helmet');
+    const node: PassiveNode = {
+      id: 99997, kind: 'keystone', name: { en: 'Test', zh: '测试' },
+      x: 0, y: 0, adjacent: [], stats: ["Can't use Helmets"],
+    };
+    expect(canWieldTwoHandedMartialInOneHand(build, [node])).toBe(false);
+    expect(canWieldTwoHandedMartialInOneHand(build, [])).toBe(true);
+  });
+
+  it.each([1, 2, 3] as const)('prevents the shield from authorizing its own pairing with Marohi in set %i', set => {
+    const { main, off } = getWeaponSlotsForSet(set);
+    const grantingShield = { ...shield, explicits: ["Giant's Blood"] };
+    const build = addItemToBuild(createEmptyBuild('poe2'), grantingShield, off);
+    build.activeWeaponSet = set;
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(true);
+    build.items[mace.id] = mace;
+    build.equipped[main] = mace.id;
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(false);
+    expect(validatePoe2OffHandSlot(build, grantingShield, off).valid).toBe(false);
+    expect(reconcilePoe2MainHandOffHand(build, main, build.equipped)[off]).toBeUndefined();
+  });
+
+  it.each(["Giant's Blood", '巨人之血', 'Allocates Giant’s Blood'])('uses Flesh Crucible granting %s only in allocated sockets of the requested set', line => {
     const build = addItemToBuild(createEmptyBuild('poe2'), mace, 'Weapon 1 Set 3');
     build.items[jewel.id] = { ...jewel, explicits: [line] };
     build.tree.socketedJewels = { 99999: jewel.id };
@@ -148,6 +195,84 @@ describe("PoE 2 Giant's Blood from equipment, jewels and custom modifiers (#55)"
     build.tree.weaponSet3NodeIds = [];
     expect(validatePoe2OffHandSlot(build, shield, 'Weapon 2 Set 3').valid).toBe(false);
     build.tree.allocatedNodeIds = [99999];
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(true);
+  });
+
+  it.each([11184, 3367, 62152, 26178, 23960, 39087, 17788])('excludes Flesh Crucible from restricted socket %i', nodeId => {
+    const build = addItemToBuild(createEmptyBuild('poe2'), mace, 'Weapon 1');
+    build.items[jewel.id] = jewel;
+    build.tree.allocatedNodeIds = [nodeId];
+    build.tree.socketedJewels = { [nodeId]: jewel.id };
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(false);
+    expect(validatePoe2OffHandSlot(build, shield, 'Weapon 2').valid).toBe(false);
+    build.items[jewel.id] = { ...jewel, rarity: 'RARE' };
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(false);
+  });
+
+  it('checks tree-defined Sinister sockets and the active Voices socket count', () => {
+    const build = createEmptyBuild('poe2');
+    const socket: PassiveNode = {
+      id: 15484, kind: 'jewel', name: { en: 'Jewel Socket', zh: '珠宝插槽' },
+      x: 0, y: 0, adjacent: [], stats: [],
+    };
+    build.tree.treeVersion = 'sinister-slot-regression';
+    registerTreeData({
+      game: 'poe2', version: build.tree.treeVersion, classStartNodeIds: {},
+      nodes: { 15484: socket, 26725: { ...socket, id: 26725, stats: ['Sinister Jewel Socket'] } },
+    });
+    build.items[jewel.id] = jewel;
+    build.tree.allocatedNodeIds = [15484, 26725, 99999, 23960];
+    build.tree.socketedJewels = { 26725: jewel.id };
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(false);
+    build.items.voices = { ...jewel, id: 'voices', name: 'Voices', rawText: '', explicits: ['Allocates 2 Sinister Jewel sockets'] };
+    build.tree.socketedJewels = { 15484: 'voices', 99999: jewel.id };
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(false);
+    build.items.basic = { ...jewel, id: 'basic', rarity: 'RARE', name: 'Test Jewel', rawText: '' };
+    build.tree.socketedJewels = { 15484: 'voices', 23960: 'basic' };
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(false);
+    build.items.voices.explicits = ['Allocates 3 Sinister Jewel sockets'];
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(true);
+  });
+
+  it('prefers the active Zarokh socket over its legacy alias', () => {
+    const build = createEmptyBuild('poe2');
+    build.items.basic = { ...jewel, id: 'basic', rarity: 'RARE', name: 'Test Jewel', rawText: '' };
+    build.items.other = { ...build.items.basic, id: 'other', explicits: [] };
+    build.tree.allocatedNodeIds = [3367];
+    build.tree.socketedJewels = { 3367: 'basic' };
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(false);
+    build.tree.allocatedNodeIds.push(11184);
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(true);
+    build.tree.socketedJewels[11184] = 'other';
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(false);
+  });
+
+  it('counts only eligible Flesh Crucibles in socket order even without explicit limits', () => {
+    const build = addItemToBuild(createEmptyBuild('poe2'), mace, 'Weapon 1');
+    const first = { ...jewel, id: 'first', implicits: [], explicits: ['Vaal Pact'], rawText: '' };
+    build.items[first.id] = first;
+    build.items[jewel.id] = { ...jewel, implicits: [], rawText: '' };
+    build.tree.allocatedNodeIds = [26725, 15484];
+    build.tree.socketedJewels = { 26725: jewel.id, 15484: first.id };
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(false);
+    expect(validatePoe2OffHandSlot(build, shield, 'Weapon 2').valid).toBe(false);
+    build.tree.allocatedNodeIds = [26725, 11184];
+    build.tree.weaponSet2NodeIds = [15484];
+    build.tree.socketedJewels[11184] = first.id;
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(true);
+    expect(canWieldTwoHandedMartialInOneHand({ ...build, activeWeaponSet: 2 })).toBe(false);
+  });
+
+  it('applies explicit limits across matching names before checking grant lines', () => {
+    const build = createEmptyBuild('poe2');
+    const limited = { ...jewel, name: 'Test Jewel', implicits: [], rawText: 'Limited to: 2' };
+    build.items[limited.id] = limited;
+    build.items.a = { ...limited, id: 'a', explicits: [] };
+    build.items.b = { ...limited, id: 'b', explicits: [] };
+    build.tree.allocatedNodeIds = [15484, 26725, 99999];
+    build.tree.socketedJewels = { 15484: 'a', 26725: 'b', 99999: limited.id };
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(false);
+    delete build.tree.socketedJewels[15484];
     expect(canWieldTwoHandedMartialInOneHand(build)).toBe(true);
   });
 
