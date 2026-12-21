@@ -469,7 +469,7 @@ export function ItemsTab() {
       if (!matchesUniqueSlotFilter(u.s, uniqueSlotFilter, allowOff)) continue;
       if (q) {
         const variants = u.variants ?? (build.game === 'poe2' && u.en === 'Split Personality' ? POE2_SPLIT_PERSONALITY_VARIANTS.map(v => ({ ...v, e: [v.explicit] })) : []);
-        const hay = `${u.en} ${u.zh ?? ''} ${u.zhTw ?? (locale === 'zh-TW' && u.zh ? toTraditionalZh(u.zh) : '')} ${u.b} ${u.bz ?? ''} ${u.bzTw ?? ''} ${u.e.join(' ')} ${variants.map(v => `${v.en} ${v.zh ?? ''} ${v.zhTw ?? ''} ${v.e.join(' ')}`).join(' ')}`.toLowerCase();
+        const hay = `${u.en} ${u.zh ?? ''} ${u.zhTw ?? ''} ${u.zh ? toTraditionalZh(u.zh) : ''} ${u.b} ${u.bz ?? ''} ${u.bzTw ?? ''} ${u.bz ? toTraditionalZh(u.bz) : ''} ${u.e.join(' ')} ${variants.map(v => `${v.en} ${v.zh ?? ''} ${v.zhTw ?? ''} ${v.zh ? toTraditionalZh(v.zh) : ''} ${v.e.join(' ')}`).join(' ')}`.toLowerCase();
         if (!hay.includes(q)) continue;
       }
       list.push(u);

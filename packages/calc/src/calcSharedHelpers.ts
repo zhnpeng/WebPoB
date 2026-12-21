@@ -23,7 +23,7 @@ import {
   type Item,
   type PassiveNode,
 } from '@webpob/core';
-import { getRuleset, getTreeForGame } from '@webpob/data';
+import { getBaseItemStats, getRuleset, getTreeForGame } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { ModDB } from './modDb.js';
 import { parseModLine } from './modParser.js';
@@ -151,6 +151,69 @@ export function canWieldTwoHandedMartialInOneHand(
     }
   }
   return false;
+}
+
+export interface WeaponHandedness {
+  weaponType?: string;
+  twoHanded: boolean;
+}
+
+/**
+ * Resolves weapon type and handedness even for PoE 2 caster weapons (such as
+ * Staves, Wands, and Sceptres) whose base catalog entries omit attack stats.
+ */
+export function resolveItemWeaponHandedness(
+  item: Item | undefined,
+  game: GameId,
+  resolvedWeapon?: { weaponType?: string; twoHanded?: boolean },
+): WeaponHandedness | undefined {
+  if (!item) return undefined;
+  const base = getBaseItemStats(item.baseName, 0, game);
+  const ws = resolvedWeapon ?? item.weaponStats ?? base?.weapon;
+  if (ws) {
+    return { weaponType: ws.weaponType, twoHanded: Boolean(ws.twoHanded) };
+  }
+  const itemType = base?.itemType;
+  const craftTags = base?.craftTags ?? [];
+  const hasTwoHandTag = craftTags.includes('twohand') || craftTags.includes('two_hand_weapon');
+  if (itemType === 'Staff' || itemType === 'Warstaff' || itemType === 'Quarterstaff') {
+    return { weaponType: 'Staff', twoHanded: true };
+  }
+  if (itemType === 'Talisman') {
+    return { weaponType: 'Talisman', twoHanded: true };
+  }
+  if (itemType === 'Bow' || itemType === 'Crossbow') {
+    return { weaponType: itemType, twoHanded: true };
+  }
+  if (itemType && /^Two Hand /i.test(itemType)) {
+    const normalized = itemType.replace(/^Two Hand /i, '').trim();
+    return { weaponType: normalized || itemType, twoHanded: true };
+  }
+  if (hasTwoHandTag) {
+    return { weaponType: itemType, twoHanded: true };
+  }
+  if (
+    itemType === 'Sceptre' ||
+    itemType === 'Wand' ||
+    itemType === 'Spear' ||
+    itemType === 'Flail' ||
+    itemType === 'Claw' ||
+    itemType === 'Dagger' ||
+    (itemType && /^One Hand /i.test(itemType))
+  ) {
+    const normalized = itemType.replace(/^One Hand /i, '').trim();
+    return { weaponType: normalized || itemType, twoHanded: false };
+  }
+  if (!base) {
+    const bn = item.baseName ?? '';
+    if (/\b(?:quarterstaff|warstaff|staff)\b/i.test(bn)) return { weaponType: 'Staff', twoHanded: true };
+    if (/\btalisman\b/i.test(bn)) return { weaponType: 'Talisman', twoHanded: true };
+    if (/\bcrossbow\b/i.test(bn)) return { weaponType: 'Crossbow', twoHanded: true };
+    if (/\bbow\b/i.test(bn)) return { weaponType: 'Bow', twoHanded: true };
+    if (/\bsceptre\b|[权權节節]杖/i.test(bn)) return { weaponType: 'Sceptre', twoHanded: false };
+    if (/\bwand\b/i.test(bn)) return { weaponType: 'Wand', twoHanded: false };
+  }
+  return undefined;
 }
 
 /**

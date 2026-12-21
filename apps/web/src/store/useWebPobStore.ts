@@ -73,6 +73,7 @@ import {
   type BestDpsSkillSelection,
 } from '@webpob/calc';
 import { addItemToBuild, normalizeActiveBuildSets, socketJewelInBuild } from '../utils/itemBuildTransition';
+import { reconcilePoe2MainHandOffHand } from '../utils/itemSlotRules';
 import { createEmptyCalcOutput } from '../utils/emptyCalcOutput';
 import { calculateBuildInWorker, pickBestSkillInWorker, warmCalcWorker } from '../workers/calcWorkerClient';
 import { withPassiveNodeOverride, type PassiveNodeOverride } from '../utils/poe1/tattooEditor';
@@ -2962,7 +2963,12 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
 
     equipItem: (slot, itemId) => {
       const cur = get().build;
-      commitBuild({ ...cur, equipped: { ...cur.equipped, [slot as EquipmentSlotId]: itemId } });
+      const targetSlot = slot as EquipmentSlotId;
+      const nextEquipped = reconcilePoe2MainHandOffHand(cur, targetSlot, {
+        ...cur.equipped,
+        [targetSlot]: itemId,
+      });
+      commitBuild({ ...cur, equipped: nextEquipped });
     },
 
     unequipSlot: (slot) => {

@@ -1,4 +1,5 @@
 import {
+  isMainHandWeaponSlot,
   isOffHandWeaponSlot,
   getWeaponSetNodeIds,
   getWeaponSetForSlot,
@@ -105,6 +106,69 @@ export function canWieldTwoHandedMartialInOneHand(
   return false;
 }
 
+export interface WeaponHandedness {
+  weaponType?: string;
+  twoHanded: boolean;
+}
+
+/**
+ * Resolves weapon type and handedness from weapon stats, base catalog type/tags,
+ * or base-name fallback so PoE 2 caster Staves (which omit attack panels) are
+ * always treated as two-handed.
+ */
+export function resolveItemWeaponHandedness(
+  item: Item | undefined,
+  game: GameId,
+): WeaponHandedness | undefined {
+  if (!item) return undefined;
+  const base = getBaseItemStats(item.baseName, 0, game);
+  const ws = item.weaponStats ?? base?.weapon;
+  if (ws) {
+    return { weaponType: ws.weaponType, twoHanded: Boolean(ws.twoHanded) };
+  }
+  const itemType = base?.itemType;
+  const craftTags = base?.craftTags ?? [];
+  const hasTwoHandTag = craftTags.includes('twohand') || craftTags.includes('two_hand_weapon');
+  if (itemType === 'Staff' || itemType === 'Warstaff' || itemType === 'Quarterstaff') {
+    return { weaponType: 'Staff', twoHanded: true };
+  }
+  if (itemType === 'Talisman') {
+    return { weaponType: 'Talisman', twoHanded: true };
+  }
+  if (itemType === 'Bow' || itemType === 'Crossbow') {
+    return { weaponType: itemType, twoHanded: true };
+  }
+  if (itemType && /^Two Hand /i.test(itemType)) {
+    const normalized = itemType.replace(/^Two Hand /i, '').trim();
+    return { weaponType: normalized || itemType, twoHanded: true };
+  }
+  if (hasTwoHandTag) {
+    return { weaponType: itemType, twoHanded: true };
+  }
+  if (
+    itemType === 'Sceptre' ||
+    itemType === 'Wand' ||
+    itemType === 'Spear' ||
+    itemType === 'Flail' ||
+    itemType === 'Claw' ||
+    itemType === 'Dagger' ||
+    (itemType && /^One Hand /i.test(itemType))
+  ) {
+    const normalized = itemType.replace(/^One Hand /i, '').trim();
+    return { weaponType: normalized || itemType, twoHanded: false };
+  }
+  if (!base) {
+    const bn = item.baseName ?? '';
+    if (/\b(?:quarterstaff|warstaff|staff)\b/i.test(bn)) return { weaponType: 'Staff', twoHanded: true };
+    if (/\btalisman\b/i.test(bn)) return { weaponType: 'Talisman', twoHanded: true };
+    if (/\bcrossbow\b/i.test(bn)) return { weaponType: 'Crossbow', twoHanded: true };
+    if (/\bbow\b/i.test(bn)) return { weaponType: 'Bow', twoHanded: true };
+    if (/\bsceptre\b|[权權节節]杖/i.test(bn)) return { weaponType: 'Sceptre', twoHanded: false };
+    if (/\bwand\b/i.test(bn)) return { weaponType: 'Wand', twoHanded: false };
+  }
+  return undefined;
+}
+
 export function canWieldWeaponInOneHand(
   weaponStats: { weaponType?: string; twoHanded?: boolean } | undefined,
   canWield2HIn1H: boolean,
@@ -177,11 +241,12 @@ export function validatePoe2OffHandSlot(
     customModLines.some(line => modifier.test(line));
   const mainSlot = getWeaponSlotsForSet(getWeaponSetForSlot(slot) ?? 1).main;
   const main = build.items[build.equipped[mainSlot] ?? ''];
-  const mainStats = main && (main.weaponStats ?? getBaseItemStats(main.baseName, 0, 'poe2')?.weapon);
-  const mainType = mainStats?.weaponType;
+  const mainHandedness = resolveItemWeaponHandedness(main, 'poe2');
+  const offHandedness = resolveItemWeaponHandedness(item, 'poe2');
+  const mainType = mainHandedness?.weaponType;
   const mainIsBow = mainType === 'Bow' || (!mainType && /\bbow\b/i.test(main?.baseName ?? ''));
   const offIsSceptre = isPoe2Sceptre(build.game, item.baseName);
-  const offIsWand = !offIsSceptre && (item.weaponStats?.weaponType === 'Wand' || /\bwand\b/i.test(item.baseName));
+  const offIsWand = !offIsSceptre && (offHandedness?.weaponType === 'Wand' || /\bwand\b/i.test(item.baseName));
   const offIsQuiver = /\bquiver\b/i.test(item.baseName);
   if (mainIsBow) {
     if (offIsQuiver) return { valid: true };
@@ -205,9 +270,35 @@ export function validatePoe2OffHandSlot(
   // PoB2 ItemsTab accepts a Sceptre beside any one-handed base, including
   // another Sceptre. It is independent of the dual-wield weapon restriction.
   const valid = !offIsQuiver &&
-    (!mainStats || canWieldWeaponInOneHand(mainStats, canWield2H)) &&
-    (offIsSceptre || !item.weaponStats || canWieldWeaponInOneHand(item.weaponStats, canWield2H));
+    (!mainHandedness || canWieldWeaponInOneHand(mainHandedness, canWield2H)) &&
+    (offIsSceptre || !offHandedness || canWieldWeaponInOneHand(offHandedness, canWield2H));
   return valid ? { valid: true } : { valid: false, reason: uiText(locale,
     '此副手装备与主手武器不兼容。', 'This off-hand item is incompatible with the main-hand weapon.',
     '此副手裝備與主手武器不相容。') };
+}
+
+/**
+ * Unequips an incompatible paired off-hand item in the same PoE 2 weapon set
+ * when equipping a two-handed main-hand weapon (reverse equip order).
+ */
+export function reconcilePoe2MainHandOffHand(
+  build: Build,
+  slot: EquipmentSlotId,
+  equipped: Partial<Record<EquipmentSlotId, string>>,
+  allocatedNodes?: PassiveNode[],
+): Partial<Record<EquipmentSlotId, string>> {
+  if (build.game !== 'poe2' || !isMainHandWeaponSlot(slot)) return equipped;
+  const set = getWeaponSetForSlot(slot) ?? 1;
+  const { off } = getWeaponSlotsForSet(set);
+  const offId = equipped[off];
+  if (!offId) return equipped;
+  const offItem = build.items[offId];
+  if (!offItem) return equipped;
+  const probeBuild: Build = { ...build, equipped };
+  if (validatePoe2OffHandSlot(probeBuild, offItem, off, 'en', allocatedNodes).valid) {
+    return equipped;
+  }
+  const cleaned = { ...equipped };
+  delete cleaned[off];
+  return cleaned;
 }

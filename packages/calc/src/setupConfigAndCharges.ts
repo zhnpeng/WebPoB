@@ -16,7 +16,7 @@ import {
   type PassiveTreeData,
 } from '@webpob/core';
 import { getBaseItemStats, getGemById } from '@webpob/data';
-import { injectChargeScaling, resolveGemLevelEntry } from './calcSharedHelpers.js';
+import { injectChargeScaling, resolveGemLevelEntry, resolveItemWeaponHandedness } from './calcSharedHelpers.js';
 import { type SpecialUniqueGearResult } from './equipmentAndFlasks.js';
 import { applyMountainsTeachings } from './poe2/martialArtistRuntime.js';
 import { primePoe2DarkWhispers, primePoe2SkillConfig } from './poe2/poe2Sync2822Skills.js';
@@ -771,7 +771,8 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   if (isBloodMageAsc || db.flag('BloodMagic') || db.sum('BASE', 'ManaCostConvertToLife') > 0) {
     db.setCondition('SpellCostsLife', true);
   }
-  const mainOccupiesBothHands = Boolean(mainWeaponResolved?.twoHanded && !mainFitsOneHand);
+  const mainWeaponHandedness = resolveItemWeaponHandedness(activeWeapons.main, build.game, mainWeaponResolved);
+  const mainOccupiesBothHands = Boolean(mainWeaponHandedness?.twoHanded && !mainFitsOneHand);
   const offHandEmpty = !activeWeapons.off && !usingShield && focusLocalEs === 0 && !mainOccupiesBothHands;
   db.setCondition('OffHandIsEmpty', offHandEmpty);
   // Automatic PoB CalcPerform combat conditions derived from main skill group (active + linked totem/meta supports)

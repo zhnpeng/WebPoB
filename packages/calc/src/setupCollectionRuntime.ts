@@ -9,6 +9,8 @@ import type {
 import type { ActiveCharmEvaluation, ActiveFlaskEvaluation } from './equipmentAndFlasks.js';
 import {
   getBaseWeaponSlotName,
+  getWeaponSetForSlot,
+  getWeaponSlotsForSet,
   isSlotActiveForWeaponSet,
   isOffHandWeaponSlot,
   isMainHandWeaponSlot,
@@ -32,6 +34,7 @@ import {
   expandPerSocketFilledMods,
   getActiveEquippedItems,
   isKalandrasTouch,
+  resolveItemWeaponHandedness,
   weaponTypeToModFlags,
 } from './calcSharedHelpers.js';
 import {
@@ -220,6 +223,11 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
   let yndasStandWardPct = 0;
   let yndasStandReplacesBodyDef = false;
   let nightgripWardChaosPct = 0;
+  const pairedMainSlot = getWeaponSlotsForSet(
+    build.game === 'poe2' ? (getWeaponSetForSlot(offWeaponSlot) ?? build.activeWeaponSet) : 1,
+  ).main;
+  const pairedMainItem = build.items[build.equipped[pairedMainSlot] ?? ''];
+  const mainWeaponHandedness = resolveItemWeaponHandedness(pairedMainItem, build.game, mainWeaponResolved);
   for (const { slot, item: rawItem } of equippedItems) {
     if (cantUseBodyArmour && slot === 'Body Armour') {
       // Disabled by items such as The Bringer of Rain ("Can't use Body Armour" / "Can't use Chest armour")
@@ -229,16 +237,16 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       // Disabled by keystones/items such as Dance with Death ("Can't use Helmets")
       continue;
     }
-    // Two-handed main-hand weapons disable incompatible off-hand equipment.
-    if (slot === offWeaponSlot && mainWeaponResolved && !mainFitsOneHand) {
+    // Two-handed main-hand weapons (including PoE 2 caster Staves without attack stats) disable incompatible off-hand equipment.
+    if (slot === offWeaponSlot && mainWeaponHandedness && !mainFitsOneHand) {
       const offIsQuiver = /quiver/i.test(rawItem.baseName);
-      const lordAllowsSceptre = build.game === 'poe2' && mainWeaponResolved.weaponType === 'Talisman' &&
+      const lordAllowsSceptre = build.game === 'poe2' && mainWeaponHandedness.weaponType === 'Talisman' &&
         db.flag('LordOfTheWilds') && /Sceptre/i.test(rawItem.baseName) && rawItem.rarity !== 'UNIQUE';
-      const instrumentsAllowsFocus = build.game === 'poe2' && mainWeaponResolved.weaponType === 'Staff' &&
+      const instrumentsAllowsFocus = build.game === 'poe2' && mainWeaponHandedness.weaponType === 'Staff' &&
         /Focus/i.test(rawItem.baseName) && allAllocatedNodeDefs.some(node => node.name.en === 'Instruments of Power');
-      const arcaneArcheryAllowsWand = arcaneArcheryActive && mainWeaponResolved.weaponType === 'Bow' &&
+      const arcaneArcheryAllowsWand = arcaneArcheryActive && mainWeaponHandedness.weaponType === 'Bow' &&
         (rawItem.weaponStats?.weaponType === 'Wand' || /\bwand\b/i.test(rawItem.baseName));
-      if (!(mainWeaponResolved.weaponType === 'Bow' && offIsQuiver) && !lordAllowsSceptre && !instrumentsAllowsFocus && !arcaneArcheryAllowsWand) {
+      if (!(mainWeaponHandedness.weaponType === 'Bow' && offIsQuiver) && !lordAllowsSceptre && !instrumentsAllowsFocus && !arcaneArcheryAllowsWand) {
         continue;
       }
     }

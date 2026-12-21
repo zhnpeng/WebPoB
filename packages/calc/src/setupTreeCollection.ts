@@ -44,6 +44,7 @@ import { computeSmallPassiveEffectMultiplier, scaleSmallPassiveMods } from './as
 import {
   canWieldTwoHandedMartialInOneHand,
   canWieldWeaponInOneHand,
+  resolveItemWeaponHandedness,
   getActiveWeapons,
   hasCantUseBodyArmour,
   hasCantUseHelmet,
@@ -1041,7 +1042,8 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   const offWeaponResolved = activeWeapons.off
     ? resolveItemEffectiveStats(expandPoe2LocalRunes(offWeaponSlot, activeWeapons.off), build.game).weaponStats
     : undefined;
-  const mainFitsOneHand = canWieldWeaponInOneHand(mainWeaponResolved, canWield2HIn1H);
+  const mainWeaponHandedness = resolveItemWeaponHandedness(activeWeapons.main, build.game, mainWeaponResolved);
+  const mainFitsOneHand = canWieldWeaponInOneHand(mainWeaponHandedness, canWield2HIn1H);
   const offFitsOneHand = canWieldWeaponInOneHand(offWeaponResolved, canWield2HIn1H);
   const isDualWielding = Boolean(
     mainWeaponResolved &&

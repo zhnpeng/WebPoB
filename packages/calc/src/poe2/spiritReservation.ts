@@ -17,7 +17,11 @@ import reservationLevels from './poe2ReservationLevels.json';
 import alternateQuality from './poe2ReservationQuality.json';
 import { getPoe2SkillWeaponTypes } from '../multiPartAndMetaRuntime.js';
 import { countPoe2EquipmentAugments } from '../localItem.js';
-import { canWieldTwoHandedMartialInOneHand, getActiveEquippedItems } from '../calcSharedHelpers.js';
+import {
+  canWieldTwoHandedMartialInOneHand,
+  getActiveEquippedItems,
+  resolveItemWeaponHandedness,
+} from '../calcSharedHelpers.js';
 
 const reservationDefaultSets = new WeakMap<Build, WeaponSetId>();
 export function setReservationDefaultWeaponSet(build: Build, set: WeaponSetId): void {
@@ -125,13 +129,30 @@ export function meetsPoe2SkillWeaponRequirement(
     if (!itemId || !build.items[itemId] || !isSlotActiveForWeaponSet(group.slot, weaponSet, 'poe2')) return false;
     if (sourceId && sourceId !== group.slot && sourceId !== itemId && !itemId.endsWith(`_${sourceId}`)) return false;
     if (isOffHandWeaponSlot(group.slot)) {
-      const mainSlot = getWeaponSlotsForSet(getWeaponSetForSlot(group.slot) ?? weaponSet).main;
+      const targetSet = getWeaponSetForSlot(group.slot) ?? weaponSet;
+      const mainSlot = getWeaponSlotsForSet(targetSet).main;
       const main = build.items[build.equipped[mainSlot] ?? ''];
       const item = build.items[itemId];
-      const martialInOneHand = main?.weaponStats && ['Axe', 'Mace', 'Sword'].includes(main.weaponStats.weaponType) && canWieldTwoHandedMartialInOneHand(build);
-      const lord = main?.weaponStats?.weaponType === 'Talisman' && db?.flag('LordOfTheWilds') &&
+      const mainHandedness = resolveItemWeaponHandedness(main, 'poe2');
+      const martialInOneHand = Boolean(
+        mainHandedness?.weaponType &&
+        ['Axe', 'Mace', 'Sword'].includes(mainHandedness.weaponType) &&
+        canWieldTwoHandedMartialInOneHand({ ...build, activeWeaponSet: targetSet }),
+      );
+      const lord = mainHandedness?.weaponType === 'Talisman' && db?.flag('LordOfTheWilds') &&
         item?.rarity !== 'UNIQUE' && /Sceptre/i.test(item?.baseName ?? '');
-      if (main?.weaponStats?.twoHanded && !martialInOneHand && !lord) return false;
+      const instruments = mainHandedness?.weaponType === 'Staff' && /Focus/i.test(item?.baseName ?? '') && (() => {
+        const tree = getTreeForGame('poe2', build.tree.treeVersion);
+        const setNodeIds = getWeaponSetNodeIds(build.tree, targetSet);
+        const allIds = [...build.tree.allocatedNodeIds, ...setNodeIds];
+        if (allIds.some(id => tree.nodes[id]?.name.en.trim().toLowerCase() === 'instruments of power')) return true;
+        return (build.config.customMods ?? '').split(/\r?\n/).some(line => /You can equip a Focus while wielding a Staff/i.test(line));
+      })();
+      const arcaneArchery = mainHandedness?.weaponType === 'Bow' &&
+        (item?.weaponStats?.weaponType === 'Wand' || /\bwand\b/i.test(item?.baseName ?? '')) &&
+        Boolean(db?.flag('CanEquipWandWithBow') || (build.config.customMods ?? '').split(/\r?\n/).some(line => /You can equip a Wand while wielding a Bow/i.test(line)));
+      const bowQuiver = mainHandedness?.weaponType === 'Bow' && /\bquiver\b/i.test(item?.baseName ?? '');
+      if (mainHandedness?.twoHanded && !martialInOneHand && !lord && !instruments && !arcaneArchery && !bowQuiver) return false;
     }
   }
   const requirements = getPoe2SkillWeaponTypes(def, gem.skillIdAttr);

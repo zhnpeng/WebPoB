@@ -5,6 +5,7 @@ import { pruneInvalidJumpNodes } from './passiveJumpAlloc';
 import { isHistoricTimelessJewel, isPoe2SplitPersonalityJewel } from '@webpob/calc';
 import { canSocketPoe2JewelInNode } from './poe2/poe2JewelSockets';
 import { autoAllocateSocketedClusterSubgraph, isClusterJewelItem, pruneDisconnectedClusterSubgraphNodes } from './poe1/clusterSubgraphLayout';
+import { reconcilePoe2MainHandOffHand } from './itemSlotRules';
 
 /** Existing store commit normalization, shared with captured candidate previews. */
 export function normalizeActiveBuildSets(rawNext: Build): Build {
@@ -39,7 +40,10 @@ export function normalizeActiveBuildSets(rawNext: Build): Build {
 export function addItemToBuild(cur: Build, item: Item, autoEquipSlot?: EquipmentSlotId | string): Build {
   const nextItems = { ...cur.items, [item.id]: item };
   const targetSlot = autoEquipSlot as EquipmentSlotId | undefined;
-  const nextEquipped = targetSlot ? { ...cur.equipped, [targetSlot]: item.id } : cur.equipped;
+  const rawEquipped = targetSlot ? { ...cur.equipped, [targetSlot]: item.id } : cur.equipped;
+  const nextEquipped = targetSlot
+    ? reconcilePoe2MainHandOffHand({ ...cur, items: nextItems }, targetSlot, rawEquipped)
+    : rawEquipped;
   const nextFlasks =
     targetSlot && targetSlot.startsWith('Flask ')
       ? { ...(cur.activeFlaskSlots ?? {}), [targetSlot]: true }

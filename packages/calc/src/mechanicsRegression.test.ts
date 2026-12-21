@@ -12426,4 +12426,132 @@ describe('PoE 2 structured passive version mechanism and historical LuaJIT parit
     expect(resolveActiveTreeNodes(viridiSevered, tree).has(28272)).toBe(false);
     expect(calculateBuild(viridiBridged).offence.totalDps).toBeGreaterThan(calculateBuild(viridiSevered).offence.totalDps);
   });
+
+  it('suppresses off-hand Sceptre Spirit, mods, and granted Purity of Fire beside a real catalog PoE 2 caster Staff across all 3 weapon sets while preserving Spear+Sceptre and Staff+Focus with Instruments of Power', () => {
+    const read = <T,>(rel: string): T => JSON.parse(fs.readFileSync(new URL(rel, import.meta.url), 'utf8')) as T;
+    registerBaseItems(read<CompactBaseItemsPayload>('../../../apps/web/public/data/poe2-bases.json'));
+    registerGemsData('poe2', read<CompactGemsPayload>('../../../apps/web/public/data/poe2-gems.json'));
+
+    const duskVigil: Item = {
+      id: 'dusk_vigil',
+      name: 'Dusk Vigil',
+      baseName: 'Ashen Staff',
+      rarity: 'UNIQUE',
+      slotType: 'Weapon 1',
+      quality: 0,
+      implicits: ['Grants Skill: Level 10 Firebolt', 'Grants Skill: Level 10 Ember Fusillade'],
+      explicits: ['Gain 40% of Damage as Extra Fire Damage', '55% more Spell Damage'],
+    };
+    const sacredFlame: Item = {
+      id: 'sacred_flame',
+      name: 'Sacred Flame',
+      baseName: 'Shrine Sceptre',
+      rarity: 'UNIQUE',
+      slotType: 'Weapon 1',
+      quality: 0,
+      implicits: ['Grants Skill: Level 10 Purity of Fire'],
+      explicits: [
+        '50% reduced Spirit',
+        'Gain 50% of Damage as Extra Fire Damage',
+      ],
+    };
+    const huntingSpear: Item = {
+      id: 'hunting_spear',
+      name: 'Chainsting',
+      baseName: 'Hunting Spear',
+      rarity: 'UNIQUE',
+      slotType: 'Weapon 1',
+      quality: 0,
+      implicits: [],
+      explicits: [],
+    };
+    const crystalFocus: Item = {
+      id: 'crystal_focus',
+      name: 'Crystal Focus',
+      baseName: 'Crystal Focus',
+      rarity: 'RARE',
+      slotType: 'Weapon 2',
+      quality: 0,
+      armourStats: { energyShield: 100 },
+      implicits: [],
+      explicits: [],
+    };
+
+    const base = createSamplePoe2Build();
+    for (const set of [1, 2, 3] as const) {
+      const mainSlot = set === 1 ? 'Weapon 1' : set === 2 ? 'Weapon 1 Swap' : 'Weapon 1 Set 3';
+      const offSlot = set === 1 ? 'Weapon 2' : set === 2 ? 'Weapon 2 Swap' : 'Weapon 2 Set 3';
+
+      const staffOnly: Build = {
+        ...base,
+        activeWeaponSet: set,
+        items: { [duskVigil.id]: duskVigil },
+        equipped: { [mainSlot]: duskVigil.id },
+        skills: [
+          {
+            id: 'sg_spell',
+            label: 'Spark',
+            enabled: true,
+            gems: [{ instanceId: 'g_spark', gemId: 'poe2_spark', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_spell',
+      };
+      const staffOnlyOut = calculateBuild(staffOnly);
+
+      const invalidPair: Build = {
+        ...staffOnly,
+        items: { [duskVigil.id]: duskVigil, [sacredFlame.id]: sacredFlame },
+        equipped: { [mainSlot]: duskVigil.id, [offSlot]: sacredFlame.id },
+      };
+      const invalidPairOut = calculateBuild(invalidPair);
+
+      const invalidSetup = runCalcSetup(invalidPair);
+      expect(invalidPairOut.defence.spirit).toBe(staffOnlyOut.defence.spirit);
+      expect(invalidPairOut.defence.fireResist).toBe(staffOnlyOut.defence.fireResist);
+      expect(invalidPairOut.offence.totalDps).toBeCloseTo(staffOnlyOut.offence.totalDps, 4);
+      expect(
+        Array.from(invalidSetup.auraEval.activeAurasAll).some((a) => /purity of fire/i.test(a)),
+      ).toBe(false);
+      expect(invalidSetup.db.getEvalContext().conditions.OffHandIsEmpty).toBe(false);
+
+      // Control: one-handed Hunting Spear + off-hand Sacred Flame retains +50 Spirit and +31% Fire Res.
+      const validPair: Build = {
+        ...staffOnly,
+        items: { [huntingSpear.id]: huntingSpear, [sacredFlame.id]: sacredFlame },
+        equipped: { [mainSlot]: huntingSpear.id, [offSlot]: sacredFlame.id },
+      };
+      const validPairOut = calculateBuild(validPair);
+      const validSetup = runCalcSetup(validPair);
+      expect(validPairOut.defence.spirit).toBe(staffOnlyOut.defence.spirit + 50);
+      expect(validPairOut.defence.fireResist).toBe(staffOnlyOut.defence.fireResist + 31);
+      expect(
+        Array.from(validSetup.auraEval.activeAurasAll).some((a) => /purity of fire/i.test(a)),
+      ).toBe(true);
+    }
+
+    // Valid exception: real catalog Ashen Staff + Crystal Focus retains Focus ES when Instruments of Power is allocated.
+    const poe2Tree = getTreeForGame('poe2', base.tree.treeVersion);
+    const instrumentsNode = Object.values(poe2Tree.nodes).find(
+      (n) => n.name.en.trim().toLowerCase() === 'instruments of power',
+    );
+    if (instrumentsNode) {
+      const staffFocusNoKeystone: Build = {
+        ...base,
+        activeWeaponSet: 1,
+        items: { [duskVigil.id]: duskVigil, [crystalFocus.id]: crystalFocus },
+        equipped: { 'Weapon 1': duskVigil.id, 'Weapon 2': crystalFocus.id },
+      };
+      const staffFocusWithKeystone: Build = {
+        ...staffFocusNoKeystone,
+        tree: {
+          ...staffFocusNoKeystone.tree,
+          allocatedNodeIds: [...staffFocusNoKeystone.tree.allocatedNodeIds, instrumentsNode.id],
+        },
+      };
+      const noKeystoneOut = calculateBuild(staffFocusNoKeystone);
+      const withKeystoneOut = calculateBuild(staffFocusWithKeystone);
+      expect(withKeystoneOut.defence.energyShield).toBeGreaterThan(noKeystoneOut.defence.energyShield);
+    }
+  });
 });

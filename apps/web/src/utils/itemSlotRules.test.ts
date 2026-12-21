@@ -1,12 +1,16 @@
+import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { createEmptyBuild, registerTreeData } from '@webpob/data';
+import { createEmptyBuild, registerBaseItems, registerTreeData, type CompactBaseItemsPayload } from '@webpob/data';
 import { getWeaponSlotsForSet, type Item, type PassiveNode } from '@webpob/core';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
+import { addItemToBuild } from './itemBuildTransition';
 import { candidateFitsSlot } from './tradeCandidate';
 import {
   canWieldTwoHandedMartialInOneHand,
   canWieldWeaponInOneHand,
   hasCantUseBodyArmour,
+  reconcilePoe2MainHandOffHand,
+  resolveItemWeaponHandedness,
   resolveSceptreEquipSlot,
   selectedWeaponPair,
   validatePoe2OffHandSlot,
@@ -181,5 +185,135 @@ describe('PoE 2 Sceptre placement', () => {
     build.equipped['Weapon 1'] = spear.id;
     expect(resolveSceptreEquipSlot(build, sceptre, 'Weapon 1')).toBe('Weapon 1');
     expect(candidateFitsSlot(sceptre, undefined, 'Weapon 2', 'poe1', false, build)).toBe(false);
+  });
+
+  it('rejects real catalog PoE 2 caster Staves beside Sceptres across all 3 sets, preserves Focus/Wand rules, and reconciles reverse equip order', () => {
+    registerBaseItems(
+      JSON.parse(
+        fs.readFileSync(new URL('../../public/data/poe2-bases.json', import.meta.url), 'utf8'),
+      ) as CompactBaseItemsPayload,
+    );
+    const duskVigil: Item = {
+      id: 'dusk_vigil',
+      name: 'Dusk Vigil',
+      baseName: 'Ashen Staff',
+      rarity: 'UNIQUE',
+      slotType: 'Weapon 1',
+      quality: 0,
+      implicits: ['Grants Skill: Level 10 Firebolt', 'Grants Skill: Level 10 Ember Fusillade'],
+      explicits: ['Gain 40% of Damage as Extra Fire Damage', '55% more Spell Damage'],
+    };
+    const sacredFlame: Item = {
+      id: 'sacred_flame',
+      name: 'Sacred Flame',
+      baseName: 'Shrine Sceptre',
+      rarity: 'UNIQUE',
+      slotType: 'Weapon 1',
+      quality: 0,
+      implicits: ['Grants Skill: Level 10 Purity of Fire'],
+      explicits: ['50% reduced Spirit', 'Gain 50% of Damage as Extra Fire Damage'],
+    };
+    const focus: Item = {
+      id: 'crystal_focus',
+      name: 'Crystal Focus',
+      baseName: 'Crystal Focus',
+      rarity: 'RARE',
+      slotType: 'Weapon 2',
+      quality: 0,
+      armourStats: { energyShield: 100 },
+      implicits: [],
+      explicits: [],
+    };
+    const wand: Item = {
+      id: 'withered_wand',
+      name: 'Withered Wand',
+      baseName: 'Withered Wand',
+      rarity: 'RARE',
+      slotType: 'Weapon 1',
+      quality: 0,
+      implicits: [],
+      explicits: [],
+    };
+    const giant: PassiveNode = {
+      id: 1,
+      name: { en: "Giant's Blood", zh: '巨人之血' },
+      kind: 'keystone',
+      x: 0,
+      y: 0,
+      adjacent: [],
+      stats: [],
+    };
+    const instruments: PassiveNode = {
+      id: 2,
+      name: { en: 'Instruments of Power', zh: '力量之器' },
+      kind: 'keystone',
+      x: 0,
+      y: 0,
+      adjacent: [],
+      stats: ['You can equip a Focus while wielding a Staff'],
+    };
+
+    expect(resolveItemWeaponHandedness(duskVigil, 'poe2')).toEqual({ weaponType: 'Staff', twoHanded: true });
+    expect(resolveItemWeaponHandedness(sacredFlame, 'poe2')).toEqual({ weaponType: 'Sceptre', twoHanded: false });
+    expect(resolveItemWeaponHandedness(wand, 'poe2')).toEqual({ weaponType: 'Wand', twoHanded: false });
+
+    for (const set of [1, 2, 3] as const) {
+      const { main, off } = getWeaponSlotsForSet(set);
+      const build = createEmptyBuild('poe2');
+      build.activeWeaponSet = set;
+      build.items = { [duskVigil.id]: duskVigil, [sacredFlame.id]: sacredFlame, [focus.id]: focus, [wand.id]: wand };
+      build.equipped = { [main]: duskVigil.id };
+
+      // Staff + Sceptre rejected in every locale, even with Giant's Blood.
+      const enCheck = validatePoe2OffHandSlot(build, sacredFlame, off, 'en', [giant]);
+      const zhCheck = validatePoe2OffHandSlot(build, sacredFlame, off, 'zh-CN', [giant]);
+      const twCheck = validatePoe2OffHandSlot(build, sacredFlame, off, 'zh-TW', [giant]);
+      expect(enCheck.valid).toBe(false);
+      expect(enCheck.reason).toContain('incompatible');
+      expect(zhCheck.valid).toBe(false);
+      expect(zhCheck.reason).toContain('不兼容');
+      expect(twCheck.valid).toBe(false);
+      expect(twCheck.reason).toContain('不相容');
+      expect(resolveSceptreEquipSlot(build, sacredFlame, main)).toBe(main);
+      expect(resolveSceptreEquipSlot(build, sacredFlame, off)).toBe(off);
+      expect(candidateFitsSlot(sacredFlame, undefined, off, 'poe2', false, build)).toBe(false);
+
+      // Staff + Focus requires Instruments of Power.
+      expect(validatePoe2OffHandSlot(build, focus, off, 'en', []).valid).toBe(false);
+      expect(validatePoe2OffHandSlot(build, focus, off, 'en', [instruments]).valid).toBe(true);
+
+      // One-handed caster Wand (also without attack stats) remains compatible with off-hand Sceptre.
+      const wandBuild = { ...build, equipped: { [main]: wand.id } };
+      expect(validatePoe2OffHandSlot(wandBuild, sacredFlame, off, 'en', []).valid).toBe(true);
+
+      // Reverse equip order: equipping Sacred Flame in off-hand first, then Dusk Vigil in main-hand
+      // automatically unequips Sacred Flame in that set while keeping it in build.items.
+      const reverseStart = createEmptyBuild('poe2');
+      reverseStart.activeWeaponSet = set;
+      reverseStart.items = { [sacredFlame.id]: sacredFlame, [spear.id]: spear };
+      reverseStart.equipped = { [off]: sacredFlame.id };
+      const afterStaffAdd = addItemToBuild(reverseStart, duskVigil, main);
+      expect(afterStaffAdd.equipped[main]).toBe(duskVigil.id);
+      expect(afterStaffAdd.equipped[off]).toBeUndefined();
+      expect(afterStaffAdd.items[sacredFlame.id]).toBeDefined();
+
+      // Equipping a one-handed Spear into main-hand preserves the pre-equipped Sacred Flame.
+      const afterSpearEquip = reconcilePoe2MainHandOffHand(
+        reverseStart,
+        main,
+        { ...reverseStart.equipped, [main]: spear.id },
+        [],
+      );
+      expect(afterSpearEquip[main]).toBe(spear.id);
+      expect(afterSpearEquip[off]).toBe(sacredFlame.id);
+    }
+
+    // Equipping a Staff in Set I must NOT disturb a Sceptre equipped in Set II.
+    const crossSet = createEmptyBuild('poe2');
+    crossSet.items = { [sacredFlame.id]: sacredFlame };
+    crossSet.equipped = { 'Weapon 2 Swap': sacredFlame.id };
+    const afterSet1Staff = addItemToBuild(crossSet, duskVigil, 'Weapon 1');
+    expect(afterSet1Staff.equipped['Weapon 1']).toBe(duskVigil.id);
+    expect(afterSet1Staff.equipped['Weapon 2 Swap']).toBe(sacredFlame.id);
   });
 });
