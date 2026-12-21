@@ -1,3 +1,7 @@
+## v0.9.60 - 2026-12-21
+
+- Add independent Moving and Stationary configuration controls for PoE 1 and PoE 2, and fix PoE 2 moving/shapeshifted accuracy condition parsing
+
 ## v0.9.59 - 2026-12-21
 
 - PoE 2 1.0 campaign quest passives, 6-slot charms & empty-slot fix, skill/ailment/CI/banner/item calculation updates, crafting & Calcs search improvements, and Apache-2.0 license migration
