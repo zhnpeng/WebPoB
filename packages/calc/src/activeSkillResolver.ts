@@ -45,6 +45,7 @@ import {
   type ActorModBuses,
 } from './skillActorRuntime.js';
 import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
+import { resolveSquireAttack } from './poe2/squireRuntime.js';
 
 const DYNAMIC_INHERIT_SKILL_TYPE_RE = /^(?:DynamicDamageTag|InheritDamageTag)$/i;
 const DYNAMIC_INHERIT_STAT_RE =
@@ -1990,6 +1991,19 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       (c) => c.inst !== chosen.inst && (c.def.modFlags & ModFlag.Attack) !== 0,
     );
     triggerAttackDef = companionAtk?.def;
+    if (poe2MetaResolution?.isSquireMeta && poe2MetaResolution.metaDef && poe2MetaResolution.metaGem &&
+        poe2MetaResolution.payloadActives.some(({ inst }) => inst.instanceId === chosen.inst.instanceId)) {
+      const bonus = resolveGemBonuses(poe2MetaResolution.metaDef, baseBuses.playerDb, socketedRules);
+      const minionBase = resolveSquireAttack({
+        build, meta: poe2MetaResolution, level: Math.max(1, poe2MetaResolution.metaGem.level + bonus.levelBonus),
+        active: activeDef, activeLevel, part: resolvedPartStats, player: _defence,
+        playerDb: baseBuses.playerDb, skillDb, minionDb: groupMinionDb,
+      });
+      // The summoner owns the wrapper, the minion profile owns the attack.
+      // Preserve the original payload for support matching and skill selection.
+      activeDef = { ...activeDef, modFlags: activeDef.modFlags & ~ModFlag.Attack, minionBase };
+      triggerAttackDef = undefined;
+    }
   }
   return {
     activeCount, activeDef, activeLevel, resolvedPartStats,

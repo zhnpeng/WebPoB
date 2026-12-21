@@ -11,7 +11,7 @@ import type {
   SkippedGemDiagnostic,
   WeaponSetId,
 } from '@webpob/core';
-import { isSlotActiveForWeaponSet } from '@webpob/core';
+import { isPoe2SquireSlot, isSlotActiveForWeaponSet, type Poe2SquireSlotId } from '@webpob/core';
 import {
   createDefaultConfig,
   findGemByName,
@@ -528,6 +528,27 @@ export function extractModStrings(input: unknown, depth = 0): string[] {
     }
   }
   return [];
+}
+
+// Both character APIs may expose the PoB display name or a compact inventory ID.
+export function resolveSquireInventorySlot(id?: string | null): Poe2SquireSlotId | undefined {
+  switch (id?.replace(/[\s_-]/g, '').toLowerCase()) {
+    case 'squireweapon': case 'squireweapon1': case 'squiremainhand': return 'Squire Weapon 1';
+    case 'squireweapon2': case 'squireoffhand': return 'Squire Weapon 2';
+    case 'squirehelm': case 'squirehelmet': return 'Squire Helmet';
+    case 'squirebodyarmour': case 'squirebodyarmor': return 'Squire Body Armour';
+    case 'squiregloves': return 'Squire Gloves';
+    case 'squireboots': return 'Squire Boots';
+  }
+}
+
+/** Retain gear in future equipment slots, without importing ordinary inventory contents. */
+export function isUnmappedPoe2Equipment(id: string | null | undefined, item: Pick<Item, 'baseName' | 'weaponStats' | 'armourStats'>): boolean {
+  if (!id?.trim() || /inventory|stash|backpack|jewel|flask|charm|socket|rucksack|cursor/i.test(id)) return false;
+  const base = getBaseItemStats(item.baseName, 0, 'poe2');
+  return Boolean(item.weaponStats || item.armourStats || base?.weapon || base?.armour ||
+    /^(?:Helmet|Body Armour|Boots|Gloves|Shield|Focus|Sceptre|Staff|Wand)$/.test(base?.itemType ?? '') ||
+    /\b(?:Quarterstaff|Sword|Axe|Mace|Spear|Dagger|Claw|Flail|Bow|Crossbow|Sceptre|Staff|Wand|Helmet|Gloves|Boots|Shield|Body Armour)$/i.test(item.baseName));
 }
 
 function resolveSlot(raw: GggRawItem): EquipmentSlotId | undefined {
@@ -1440,14 +1461,18 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
   for (const rawItem of Array.isArray(equipment) ? equipment : []) {
     if (!hasItemIdentity(rawItem)) continue;
     idx++;
-    const slot = oauthCharacter ? resolveOAuthSlot(rawItem, equipped) : resolveSlot(rawItem);
-    if (!slot) continue;
+    const slot = (game === 'poe2' ? resolveSquireInventorySlot(rawItem.inventoryId) : undefined) ??
+      (oauthCharacter ? resolveOAuthSlot(rawItem, equipped) : resolveSlot(rawItem));
+    if (!slot && game !== 'poe2') continue;
     const item = convertRawItem(rawItem, game, idx, slot);
+    if (!slot && !isUnmappedPoe2Equipment(rawItem.inventoryId, item)) continue;
     if (items[item.id]) {
       item.id = `${item.id}_${idx}`;
     }
     items[item.id] = item;
+    if (!slot) continue;
     equipped[slot] = item.id;
+    if (isPoe2SquireSlot(slot)) continue;
     if (slot.startsWith('Flask ') || slot.startsWith('Charm ')) {
       activeFlaskSlots[slot] = true;
     }

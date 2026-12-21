@@ -13,7 +13,7 @@ import type {
   WeaponBaseStats,
   WeaponSetId,
 } from '@webpob/core';
-import { getWeaponSetForSlot } from '@webpob/core';
+import { getPoe2SquireBaseSlot, getWeaponSetForSlot, isPoe2SquireSlot } from '@webpob/core';
 import {
   createDefaultConfig,
   findSpectreCompanionEntry,
@@ -32,7 +32,7 @@ import {
 } from '@webpob/data';
 import { normalizeStatLineToPoe2En, toSimplifiedZh, UNSCALABLE_VALUE_SUFFIX } from '@webpob/i18n';
 import { buildItemViaCanonicalPipeline } from '../canonicalItemBuilder.js';
-import { isImportedDamageSkill } from '../characterImporter.js';
+import { isImportedDamageSkill, isUnmappedPoe2Equipment, resolveSquireInventorySlot } from '../characterImporter.js';
 import { parseCatalystQualityProperty } from '../itemParser.js';
 import { RemoteBuildFetchError } from '../pobCode.js';
 import {
@@ -1135,13 +1135,13 @@ export function parseWeGamePoe2BuildWithDiagnostics(
         slot = nextFreeSlot(['Flask 1', 'Flask 2'], usedFlaskSlots);
       }
     } else if (rawEq.inventoryId) {
-      slot = WEGAME_INVENTORY_TO_SLOT[rawEq.inventoryId];
+      slot = resolveSquireInventorySlot(rawEq.inventoryId) ?? WEGAME_INVENTORY_TO_SLOT[rawEq.inventoryId];
     }
-    if (!slot) continue;
 
+    const bucket = slotToUniqueBucket(getPoe2SquireBaseSlot(slot) ?? slot ?? '');
     const matchedUnique =
-      rarity === 'UNIQUE' ? uniqueZhBySlot.get(`${rawNameZh}::${slotToUniqueBucket(slot)}`)
-        ?? uniqueZhBySlot.get(`${toSimplifiedZh(rawNameZh)}::${slotToUniqueBucket(slot)}`) : undefined;
+      rarity === 'UNIQUE' ? uniqueZhBySlot.get(`${rawNameZh}::${bucket}`)
+        ?? uniqueZhBySlot.get(`${toSimplifiedZh(rawNameZh)}::${bucket}`) : undefined;
     const canonicalBase =
       matchedUnique?.baseEn ??
       resolveCanonicalBaseZh(rawBaseZh) ??
@@ -1167,6 +1167,7 @@ export function parseWeGamePoe2BuildWithDiagnostics(
         }
       : fallbackStats?.armour;
     const localStatsPrecomputed = Boolean(parsedProps.weapon || parsedProps.armour);
+    if (!slot && !isUnmappedPoe2Equipment(rawEq.inventoryId, { baseName, weaponStats, armourStats })) continue;
 
     const hasPrecomputedSpiritProp = Boolean(parsedProps.spirit && parsedProps.spirit > 0);
     const isSceptreBase = /\bSceptre\b/i.test(baseName) || /权杖|權杖/.test(rawBaseZh);
@@ -1262,7 +1263,7 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     if (weaponSet === 1) ws1SpiritBonus += itemFlatSpirit;
     else if (weaponSet === 2) ws2SpiritBonus += itemFlatSpirit;
     else if (weaponSet === 3) ws3SpiritBonus += itemFlatSpirit;
-    else sharedSpiritBonus += itemFlatSpirit;
+    else if (slot && !isPoe2SquireSlot(slot)) sharedSpiritBonus += itemFlatSpirit;
 
     // Extract item-granted skills (both for weapon-set scoping AND preserving `Grants Skill:` on item/XML)
     const itemGrantedSkills: ItemGrantedSkillRef[] = [];
@@ -1333,7 +1334,7 @@ export function parseWeGamePoe2BuildWithDiagnostics(
       ...(rawNameZh !== name ? { nameZh: rawNameZh } : {}),
       baseName,
       ...(rawBaseZh !== baseName ? { baseNameZh: rawBaseZh } : {}),
-      slotType: slot,
+      slotType: slot ?? 'Any',
       quality: parsedProps.quality,
       ...(parsedProps.catalyst ? { catalyst: parsedProps.catalyst } : {}),
       ...(parsedProps.catalystQuality ? { catalystQuality: parsedProps.catalystQuality } : {}),
@@ -1363,6 +1364,7 @@ export function parseWeGamePoe2BuildWithDiagnostics(
       armourStats,
       localStatsPrecomputed,
     });
+    if (!slot) continue;
     equipped[slot] = id;
     if (slot.startsWith('Flask ') || slot.startsWith('Charm ')) {
       activeFlaskSlots[slot] = true;

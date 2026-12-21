@@ -7,6 +7,7 @@ import { hasPoe2ProsperosCoins } from './poe2/prosperosCoins.js';
 import {
   hasPoe2ExtraRingSlotUnlock,
   isProsperoCoinSlot,
+  isPoe2SquireSlot,
   POE2_EXTRA_RING_SLOT,
   POE2_PROSPERO_COIN_SLOTS,
   getWeaponSetNodeIds,
@@ -46,6 +47,7 @@ export function getActiveEquippedItems(build: Build): Array<{ slot: EquipmentSlo
     }
   }
   for (const slot of slots) {
+    if (isPoe2SquireSlot(slot)) continue;
     if (build.game === 'poe2' && isProsperoCoinSlot(slot) && !coinsEnabled) continue;
     if (build.game === 'poe2' && slot === POE2_EXTRA_RING_SLOT && !ring3Enabled) continue;
     // Empty active weapon sets remain unarmed; other sets never supply fallback gear.

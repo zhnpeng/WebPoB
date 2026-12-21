@@ -9,6 +9,7 @@ import {
   KeywordFlag,
   ModFlag,
   isSlotActiveForWeaponSet,
+  isPoe2SquireGem,
 } from '@webpob/core';
 import {
   findSpectreCompanionEntry,
@@ -705,6 +706,7 @@ export function hasConfiguredPoe2Companion(
       (!group.weaponSets?.length || group.weaponSets.includes(activeWeaponSet)) &&
       group.gems.some((gem) => {
         if (!gem.enabled) return false;
+        if (isPoe2SquireGem(gem)) return true;
         const def = lookup(gem.gemId);
         const isTameBeast = gem.gemId === 'poe2_tamebeast';
         const isCompanionGem = isPoe2CompanionGemId(gem.gemId);

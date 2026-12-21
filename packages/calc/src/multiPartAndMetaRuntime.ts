@@ -1,6 +1,7 @@
 import { damageRestrictionFlags } from './poe2/poe2V027Track3Mods.js';
 import {
   getWeaponSetForSlot,
+  isPoe2SquireGem,
   DAMAGE_TYPES,
   KeywordFlag,
   ModFlag,
@@ -821,6 +822,7 @@ export interface Poe2MetaGemResolution {
   isMetaGroup: boolean;
   /** True when the meta wrapper is PoE 2 `Spell Totem` (`SummonMetaTotemSpellTotemPlayer` / `SupportMetaTotemSpellTotemPlayer`). */
   isSpellTotemMeta?: boolean;
+  isSquireMeta?: boolean;
   metaGem?: GemInstance;
   metaDef?: GemDefinition;
   payloadActives: Array<{ inst: GemInstance; def: GemDefinition }>;
@@ -832,6 +834,11 @@ export interface Poe2MetaGemResolution {
   addedSkillTypes?: string[];
   estimatedTriggerRate: number;
   energy?: Poe2EnergyResult;
+}
+
+function isSquireCompanionMetaDef(def: GemDefinition): boolean {
+  return isPoe2SquireGem({ gemId: def.id, nameSpec: def.name.en }) ||
+    Boolean(def.altIds?.some(skillId => isPoe2SquireGem({ skillId })));
 }
 
 function isSpellTotemMetaDef(def: GemDefinition): boolean {
@@ -930,6 +937,7 @@ export function resolvePoe2MetaGemGroup(
     if (
       !metaGem &&
       (isPoe2MetaGemDefinition(def) ||
+        isSquireCompanionMetaDef(def) ||
         isSpellTotemMetaDef(def) ||
         isMortarCannonMetaDef(def) ||
         isHollowFormMetaDef(def) ||
@@ -950,6 +958,18 @@ export function resolvePoe2MetaGemGroup(
     };
   }
 
+  const routedSupports = resolved.filter(({ inst, def }) => inst !== metaGem && def.category === 'support');
+  // Only socketed skills count, including marks and warcries which may otherwise
+  // be classified as buffs. Zero means no rate override, just as for Spell Totem.
+  if (isSquireCompanionMetaDef(metaDef)) {
+    return {
+      isMetaGroup: true, isSquireMeta: true, metaGem, metaDef, routedSupports,
+      payloadActives: resolved.filter(({ inst, def }) => inst !== metaGem && def.category === 'active' &&
+        (def.skillTypes ?? def.tags).some(type => /^(Attack|Warcry|Mark)$/i.test(type))),
+      estimatedTriggerRate: 0,
+    };
+  }
+
   const isSpellTotem = isSpellTotemMetaDef(metaDef);
   const isMortarCannon = isMortarCannonMetaDef(metaDef);
   const isHollowForm = isHollowFormMetaDef(metaDef);
@@ -960,7 +980,6 @@ export function resolvePoe2MetaGemGroup(
     inst !== metaGem && !isSpellTotemMetaDef(def) && !isMortarCannonMetaDef(def) &&
     !isHollowFormMetaDef(def) && !isMirageDeadeyeMetaDef(def) && !isMirageArcherMetaDef(def) &&
     !isAncestralWarriorTotemMetaDef(def));
-  const routedSupports = resolved.filter(({ inst, def }) => inst !== metaGem && def.category === 'support');
 
   const energy = resolvePoe2EnergyTrigger({ ...energyContext, meta: { inst: metaGem, def: metaDef },
     payloads: payloadActives.map(({ inst, def }) => ({ inst, def })),

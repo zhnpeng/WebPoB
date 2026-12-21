@@ -1,15 +1,78 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { Build, GameId, TreeSpec } from '@webpob/core';
+import { POE2_SQUIRE_SLOTS, type Build, type GameId, type TreeSpec } from '@webpob/core';
 import {
   createSamplePoe1Build,
   createSamplePoe2Build,
   resolveDefaultEnemyDefences,
   getTreeForGame,
   hydrateCompactTree,
+  registerGemsData,
   registerTreeData,
 } from '@webpob/data';
-import { buildToPobXml, encodeBuildToPobCode, importBuildFromCode, xmlToBuild } from './index.js';
+import {
+  buildToPobXml, encodeBuildToPobCode, importBuildFromCode, parseCharacterJsonToBuild,
+  parseWeGamePoe2Build, xmlToBuild,
+} from './index.js';
+
+describe('PoE 2 Squire equipment preservation', () => {
+  beforeAll(() => registerGemsData('poe2', JSON.parse(readFileSync(
+    new URL('../../../apps/web/public/data/poe2-gems.json', import.meta.url), 'utf8'))));
+  it('round-trips six Squire slots alongside all three player weapon sets', () => {
+    const slots = ['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap',
+      'Weapon 1 Set 3', 'Weapon 2 Set 3', ...POE2_SQUIRE_SLOTS] as const;
+    const build = createSamplePoe2Build();
+    build.items = {};
+    build.equipped = {};
+    build.itemSets = undefined;
+    slots.forEach((slot, index) => {
+      const id = String(index + 1);
+      build.items[id] = { id, name: `Test Gear ${index}`, rarity: 'RARE', slotType: slot,
+        baseName: slot.includes('Weapon') ? 'Long Quarterstaff' : slot.slice(7),
+        quality: 0, implicits: [], explicits: ['+10 to Strength'] };
+      build.equipped[slot] = id;
+    });
+    for (const restored of [xmlToBuild(buildToPobXml(build)), importBuildFromCode(encodeBuildToPobCode(build)).build]) {
+      slots.forEach((slot, index) => {
+        expect(restored.items[restored.equipped[slot]!]!.name).toBe(`Test Gear ${index}`);
+      });
+    }
+  });
+
+  it('keeps an unbound Pillar from item 18 alongside Summon Squire', () => {
+    const build = xmlToBuild(`<PathOfBuilding2><Build className="Warrior" />
+      <Skills><Skill enabled="true"><Gem nameSpec="Summon Squire" skillId="SquireCompanionPlayer" level="20" /></Skill></Skills>
+      <Items><Item id="18">Rarity: UNIQUE
+Pillar of the Caged God
+Long Quarterstaff
+Implicits: 0
+12% increased Weapon Damage per 10 Strength</Item></Items></PathOfBuilding2>`);
+    expect(build.items.imp_item_18?.name).toBe('Pillar of the Caged God');
+    // The serializer assigns consecutive numeric IDs to all items.
+    for (const restored of [build, importBuildFromCode(encodeBuildToPobCode(build)).build]) {
+      const pillar = Object.values(restored.items).find(item => item.name === 'Pillar of the Caged God');
+      expect(pillar?.baseName).toBe('Long Quarterstaff');
+      expect(Object.values(restored.equipped)).not.toContain(pillar!.id);
+      expect(restored.skills[0]?.gems[0]?.gemId).toBe('poe2_summonsquire');
+    }
+  });
+
+  it.each(['GGG', 'WeGame'])('binds %s aliases and preserves only unmapped wearable items', api => {
+    const items = ['SquireWeapon', 'SquireOffhand', 'SquireHelm', 'SquireBodyArmour', 'SquireGloves',
+      'SquireBoots', 'FutureEquipment', 'MainInventory', 'Stash', 'Backpack', 'FutureCurrency'].map((inventoryId, i) => ({
+      inventoryId, name: `Test Gear ${i}`, frameType: 2,
+      baseType: ['Long Quarterstaff', 'Shield', 'Helmet', 'Body Armour', 'Gloves', 'Boots'][i] ??
+        (i === 10 ? 'Chaos Orb' : 'Long Quarterstaff'),
+    }));
+    const build = api === 'GGG'
+      ? parseCharacterJsonToBuild({ game: 'poe2', itemsJson: { items, character: { class: 'Warrior' } } })
+      : parseWeGamePoe2Build({ equipments: { equipments: items } });
+    POE2_SQUIRE_SLOTS.forEach((slot, i) => expect(build.items[build.equipped[slot]!]!.name).toBe(`Test Gear ${i}`));
+    expect(Object.values(build.items)).toHaveLength(7);
+    expect(Object.values(build.items).filter(item => !Object.values(build.equipped).includes(item.id))
+      .map(item => item.name)).toEqual(['Test Gear 6']);
+  });
+});
 
 describe.each([['poe1', 'PathOfBuilding'], ['poe2', 'PathOfBuilding2']])('%s movement config', (game, root) => {
   it.each([
