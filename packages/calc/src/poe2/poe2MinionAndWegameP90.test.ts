@@ -227,7 +227,7 @@ describe('PoE 2 minion parent bonuses', () => {
 
   it('uses the selected Djinn command skill types when checking supports', () => {
     const active: GemDefinition = { id: 'poe2_ascendancysummonsanddjinn', name: { en: 'Synthetic Djinn', zh: '测试巨灵' }, game: 'poe2', category: 'active', color: 'blue', tags: ['minion', 'persistent'], modFlags: 0, keywordFlags: 0, stats: [], skillTypes: ['Minion', 'Persistent'], minionSkillTypes: ['Spell', 'Channel', 'Physical', 'Damage'], minionBase: base };
-    const support: GemDefinition = { ...active, id: 'non-channel-support', category: 'support', tags: ['support'], requireSkillTypes: ['Damage'], excludeSkillTypes: ['Channel'], minionBase: undefined, minionSkillTypes: undefined };
+    const support: GemDefinition = { ...active, id: 'area-support', category: 'support', tags: ['support'], requireSkillTypes: ['Area'], minionBase: undefined, minionSkillTypes: undefined };
     expect(resolveCompatibleSupports(active, [support]).compatible).toHaveLength(0);
     expect(resolveCompatibleSupports(active, [support], { activeInstance: { skillMinionSkill: 2 } }).compatible).toHaveLength(1);
   });

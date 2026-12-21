@@ -36,11 +36,13 @@ export function poisonSecondary(def: GemDefinition): GemDefinition | undefined {
   const nova = def.id === 'poe2_plaguebearer';
   if (!nova && def.id !== 'poe2_toxicdomain') return;
   const id = nova ? 'PlagueBearerNovaPlayer' : 'ToxicDomainPustulePlayer';
-  const skillTypes = nova ? ['Area', 'Nova', 'Physical', 'Chaos', 'Hit'] :
+  const profile = def.additionalSkillTypeSets?.find(effect => effect.id === id);
+  const skillTypes = nova ? ['Area', 'UsableWhileMoving', 'Nova', 'Physical', 'Chaos', 'Hit', 'UsableWhileShapeshifted'] :
     ['Attack', 'Area', 'Hit', 'Plant', 'Physical', 'Chaos', 'Duration', 'NoAttackOrCastTime'];
   return {
     game: 'poe2', id: 'poe2_' + id.toLowerCase(), altIds: [id], category: 'active', color: def.color,
     name: nova ? def.name : { en: 'Toxic Pustule', zh: '剧毒脓疱', zhTw: '劇毒膿皰' },
+    cannotBeSupported: profile?.cannotBeSupported, minionSkillTypes: profile?.minionSkillTypes,
     skillTypes, tags: skillTypes.map(t => t.toLowerCase()), stats: [], compiledMods: [poison],
     modFlags: ModFlag.Hit | ModFlag.Area | (nova ? 0 : ModFlag.Attack), keywordFlags: 0,
     manaCost: 0, castTime: 1, baseCritChance: 0, cooldown: 0,

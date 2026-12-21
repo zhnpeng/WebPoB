@@ -299,7 +299,7 @@ export function canSupportByTagFallback(
 ): boolean {
   const supTags = toNormalizedSkillTypeSet(support.tags);
   const supName = support.name.en.trim().toLowerCase();
-  const isMinion = activeTypes.has('minion') || Boolean(active.minionBase);
+  const isMinion = activeTypes.has('minion') || Boolean(active.minionBase && minionTypes.size);
   const isSpell = activeTypes.has('spell');
   const isAttack = activeTypes.has('attack');
 
@@ -398,8 +398,23 @@ export interface CanSupportOptions {
   effectiveSkillTypes?: SkillTypeSetInput;
   /** Override effective minion SkillTypes. */
   effectiveMinionSkillTypes?: SkillTypeSetInput;
+  /** Supportability of an explicitly selected effect, independent of the primary effect. */
+  cannotBeSupported?: boolean;
   /** Override whether the active skill is item-granted (blocks `supportGemsOnly` supports). */
   activeIsFromItem?: boolean;
+}
+
+type ActiveSkillProfile = NonNullable<SkillGemDef['additionalSkillTypeSets']>[number];
+
+/** The gem's own effect and each additional granted effect are separate support targets. */
+export function getActiveSkillCompatibilityProfiles(active: SkillGemDef): ActiveSkillProfile[] {
+  return [{
+    id: active.id,
+    skillTypes: active.skillTypes?.length ? active.skillTypes : [...extractActiveSkillTypes(active)],
+    minionSkillTypes: active.minionSkillTypes?.length || !active.minionBase
+      ? active.minionSkillTypes : [...extractMinionSkillTypes(active)],
+    cannotBeSupported: active.cannotBeSupported,
+  }, ...(active.additionalSkillTypeSets ?? [])];
 }
 
 /**
@@ -421,6 +436,19 @@ export function canSupportActiveSkill(
     return false;
   }
 
+  if (opts.effectiveSkillTypes === undefined && active.additionalSkillTypeSets?.length) {
+    return getActiveSkillCompatibilityProfiles(active).some((profile, index) =>
+      canSupportProfile(support, active, index === 0 ? opts : {
+        effectiveSkillTypes: profile.skillTypes,
+        effectiveMinionSkillTypes: profile.minionSkillTypes ?? [],
+        cannotBeSupported: Boolean(profile.cannotBeSupported),
+      }));
+  }
+  return canSupportProfile(support, active, opts);
+}
+
+function canSupportProfile(support: SkillGemDef, active: SkillGemDef, opts: CanSupportOptions): boolean {
+  if (opts.cannotBeSupported ?? active.cannotBeSupported) return false;
   const activeTypes = opts.effectiveSkillTypes
     ? toNormalizedSkillTypeSet(opts.effectiveSkillTypes)
     : extractActiveSkillTypes(active);
@@ -428,7 +456,7 @@ export function canSupportActiveSkill(
   // DoT alone is insufficient, but mixed hit/DoT skills still support hit modifiers.
   if (active.game === 'poe2' && (activeTypes.has('damage') || activeTypes.has('crossbowammoskill'))) activeTypes.add('hit');
   if (active.game === 'poe2' && activeTypes.has('hit')) activeTypes.add('damage');
-  const minionTypes = opts.effectiveMinionSkillTypes
+  const minionTypes = support.ignoreMinionTypes ? new Set<string>() : opts.effectiveMinionSkillTypes
     ? toNormalizedSkillTypeSet(opts.effectiveMinionSkillTypes)
     : extractMinionSkillTypes(active);
   if (active.game === 'poe2' && minionTypes.has('damage')) minionTypes.add('hit');
@@ -461,16 +489,15 @@ export function canSupportActiveSkill(
     return true;
   }
 
-  const effectiveMinionCheck = support.ignoreMinionTypes ? undefined : minionTypes;
-
   if (support.requireSkillTypes && support.requireSkillTypes.length > 0) {
-    if (!doesTypeExpressionMatch(support.requireSkillTypes, activeTypes, effectiveMinionCheck)) {
+    if (!doesTypeExpressionMatch(support.requireSkillTypes, activeTypes, minionTypes)) {
       return false;
     }
   }
 
   if (support.excludeSkillTypes && support.excludeSkillTypes.length > 0) {
-    if (doesTypeExpressionMatch(support.excludeSkillTypes, activeTypes, effectiveMinionCheck)) {
+    // CalcTools checks exclusions against the active effect alone, even for minion skills.
+    if (doesTypeExpressionMatch(support.excludeSkillTypes, activeTypes)) {
       return false;
     }
   }
@@ -486,13 +513,18 @@ export interface SupportGroupEntry {
 
 export type SupportCandidateInput = SkillGemDef | SupportGroupEntry;
 
-export interface ResolveSupportsOptions {
+export interface ResolveSupportsOptions extends CanSupportOptions {
   /** Selected minion skill, which can have different support types from the default actor skill. */
   activeInstance?: MinionOffenceInput['gemInst'];
-  /** Whether the active skill is granted by an item rather than a socketed gem. */
-  activeIsFromItem?: boolean;
   /** Additional SkillTypes injected externally (e.g. from item/ascendancy). */
   extraSkillTypes?: readonly string[];
+}
+
+export interface EffectiveSkillTypeProfile {
+  id?: string;
+  effectiveSkillTypes: Set<string>;
+  effectiveMinionSkillTypes: Set<string>;
+  cannotBeSupported: boolean;
 }
 
 export interface CompatibleSupportsResult<T extends SupportCandidateInput = SkillGemDef> {
@@ -500,6 +532,8 @@ export interface CompatibleSupportsResult<T extends SupportCandidateInput = Skil
   compatible: T[];
   /** Enabled supports rejected by `supportGemsOnly`, `requireSkillTypes`, `excludeSkillTypes`, or fallback rules. */
   rejected: Array<{ entry: T; reason: string }>;
+  /** Pass-1 results for picker and disabled socket checks, primary effect first. */
+  effectiveSkillTypeProfiles: EffectiveSkillTypeProfile[];
   /** Final active `SkillType` set (base types + Pass-1 `addSkillTypes`). */
   effectiveSkillTypes: Set<string>;
   /** Final minion `SkillType` set. */
@@ -520,137 +554,115 @@ export function unwrapSupportGem(item: SupportCandidateInput): { gem: SkillGemDe
   return { gem: item, enabled: true };
 }
 
-/**
- * Two-pass PoB support group compatibility resolver (`CalcActiveSkill.lua`):
- *
- * - **Pass 1**: Applies `addSkillTypes` from enabled supports whose `requireSkillTypes`
- *   (and `excludeSkillTypes`) match (fixed-point loop so chained type adders work; e.g.
- *   `Spell Totem`, `High-Impact Mine`, `Trap`, `Cast On Critical Strike`, `Arcanist Brand`, `Blasphemy`).
- * - **Pass 2**: Filters all enabled supports against the augmented `effectiveSkillTypes`
- *   using `requireSkillTypes`, `excludeSkillTypes`, and `supportGemsOnly` — ensuring a
- *   Pass-1 adder never falsely excludes itself via its own `addSkillTypes` while still
- *   blocking incompatible peers (e.g. `Spell Echo` blocked after `Spell Totem` adds `Totem`,
- *   and `Multiple Totems` unlocked!).
- */
-export function resolveCompatibleSupports<T extends SupportCandidateInput>(
-  active: SkillGemDef,
-  supports: readonly T[],
-  opts: ResolveSupportsOptions = {},
-): CompatibleSupportsResult<T> {
-  const baseSkillTypes = extractActiveSkillTypes(active);
-  if (opts.extraSkillTypes) {
-    for (const t of opts.extraSkillTypes) {
-      const n = normalizeSkillTypeToken(t);
-      if (n) baseSkillTypes.add(n);
-    }
-  }
-  const effectiveSkillTypes = new Set<string>(baseSkillTypes);
+function selectedMinionTypes(active: SkillGemDef, opts: ResolveSupportsOptions): Set<string> {
+  if (opts.effectiveMinionSkillTypes) return toNormalizedSkillTypeSet(opts.effectiveMinionSkillTypes);
   const selectedMinion = active.game === 'poe2' && opts.activeInstance
     ? resolvePoe2MinionProfile({ ...opts.activeInstance, gemId: active.id }, active.minionBase)
     : undefined;
   const poe1SelectedSpectre = active.game === 'poe1' && opts.activeInstance
     ? findSpectreCompanionEntry('poe1', opts.activeInstance.skillMinion, opts.activeInstance.nameSpec)
     : undefined;
-  const effectiveMinionSkillTypes = selectedMinion?.minionSkillTypes
+  return selectedMinion?.minionSkillTypes
     ? toNormalizedSkillTypeSet(selectedMinion.minionSkillTypes)
     : poe1SelectedSpectre
       ? toNormalizedSkillTypeSet(poe1SelectedSpectre.minionSkillTypes)
       : extractMinionSkillTypes(active);
-  const addedSkillTypes = new Set<string>();
-  const activeFromItem = opts.activeIsFromItem ?? Boolean(active.fromItem);
+}
 
-  const unwrapped = supports.map((entry) => ({
-    entry,
-    ...unwrapSupportGem(entry),
-  }));
-
-  // Pass 1: fixed-point application of `addSkillTypes` from matching supports
-  const pass1Accepted = new Map<number, Set<string>>();
-  let changed = true;
-  let guard = 0;
-  while (changed && guard <= unwrapped.length) {
-    changed = false;
-    guard++;
-    for (let i = 0; i < unwrapped.length; i++) {
-      if (pass1Accepted.has(i)) continue;
-      const item = unwrapped[i]!;
-      if (!item.enabled || item.gem.category !== 'support') continue;
-
-      const toAdd = inferLegacyAddSkillTypes(item.gem);
-      if (toAdd.length === 0) continue;
-
-      if (
-        canSupportActiveSkill(item.gem, active, {
-          effectiveSkillTypes,
-          effectiveMinionSkillTypes,
-          activeIsFromItem: activeFromItem,
-        })
-      ) {
-        const addedByThis = new Set<string>();
-        for (const rawType of toAdd) {
-          const norm = normalizeSkillTypeToken(rawType);
-          if (!norm) continue;
-          if (!effectiveSkillTypes.has(norm)) {
-            effectiveSkillTypes.add(norm);
-            addedSkillTypes.add(norm);
-            addedByThis.add(norm);
-          }
+/** Pass 1 keeps each effect's type additions and their sources independent. */
+export function computeEffectiveSkillTypeProfiles(
+  active: SkillGemDef,
+  supports: readonly SupportCandidateInput[],
+  opts: ResolveSupportsOptions = {},
+) {
+  const enabledAdders = supports.flatMap((entry, index) => {
+    const { gem, enabled } = unwrapSupportGem(entry);
+    if (!enabled || gem.category !== 'support') return [];
+    const additions = inferLegacyAddSkillTypes(gem);
+    return additions.length ? [{ index, gem, additions }] : [];
+  });
+  const profiles = getActiveSkillCompatibilityProfiles(active);
+  const targets = opts.effectiveSkillTypes === undefined ? profiles : profiles.slice(0, 1);
+  const extraTypes = toNormalizedSkillTypeSet(opts.extraSkillTypes);
+  return targets.map((profile, effectIndex) => {
+    const primary = effectIndex === 0;
+    const effectiveSkillTypes = primary && opts.effectiveSkillTypes === undefined
+      ? extractActiveSkillTypes(active)
+      : toNormalizedSkillTypeSet(opts.effectiveSkillTypes ?? profile.skillTypes);
+    for (const type of extraTypes) effectiveSkillTypes.add(type);
+    const effectiveMinionSkillTypes = primary
+      ? selectedMinionTypes(active, opts)
+      : toNormalizedSkillTypeSet(profile.minionSkillTypes);
+    const effect: EffectiveSkillTypeProfile = {
+      id: profile.id,
+      effectiveSkillTypes,
+      effectiveMinionSkillTypes,
+      cannotBeSupported: (primary ? opts.cannotBeSupported : undefined) ?? profile.cannotBeSupported ?? false,
+    };
+    const addedSkillTypes = new Set<string>();
+    const addedBySupport = new Map<number, Set<string>>();
+    // Each adder can apply only once. Repeat for dependencies in reverse socket order.
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const { index, gem, additions } of enabledAdders) {
+        if (addedBySupport.has(index) || !canSupportActiveSkill(gem, active, {
+          ...effect, activeIsFromItem: opts.activeIsFromItem,
+        })) continue;
+        const own = new Set<string>();
+        addedBySupport.set(index, own);
+        for (const type of toNormalizedSkillTypeSet(additions)) {
+          if (effectiveSkillTypes.has(type)) continue;
+          effectiveSkillTypes.add(type);
+          addedSkillTypes.add(type);
+          own.add(type);
+          changed = true;
         }
-        pass1Accepted.set(i, addedByThis);
-        changed = true;
       }
     }
-  }
+    return { ...effect, addedSkillTypes, addedBySupport };
+  });
+}
 
-  // Pass 2: filter all enabled supports against the augmented skill type set
+/** Pass 2 accepts a support once if any independently augmented effect accepts it. */
+export function resolveCompatibleSupports<T extends SupportCandidateInput>(
+  active: SkillGemDef,
+  supports: readonly T[],
+  opts: ResolveSupportsOptions = {},
+): CompatibleSupportsResult<T> {
+  const profiles = computeEffectiveSkillTypeProfiles(active, supports, opts);
+  const activeIsFromItem = opts.activeIsFromItem ?? Boolean(active.fromItem);
   const compatible: T[] = [];
   const rejected: Array<{ entry: T; reason: string }> = [];
 
-  for (let i = 0; i < unwrapped.length; i++) {
-    const item = unwrapped[i]!;
-    if (!item.enabled) continue;
-    if (item.gem.category !== 'support') {
-      rejected.push({ entry: item.entry, reason: 'not_a_support' });
+  for (const [index, entry] of supports.entries()) {
+    const { gem, enabled } = unwrapSupportGem(entry);
+    if (!enabled) continue;
+    if (gem.category !== 'support') {
+      rejected.push({ entry, reason: 'not_a_support' });
       continue;
     }
-
-    if (item.gem.supportGemsOnly && activeFromItem) {
-      rejected.push({ entry: item.entry, reason: 'support_gems_only' });
+    if (gem.supportGemsOnly && activeIsFromItem) {
+      rejected.push({ entry, reason: 'support_gems_only' });
       continue;
     }
-
-    // For Pass-1 adders, evaluate against types without the types exclusively added by this support itself
-    // so e.g. Spell Totem (adds 'Totem' and excludes 'Totem') does not self-exclude.
-    let checkTypes = effectiveSkillTypes;
-    if (pass1Accepted.has(i)) {
-      const ownAdded = pass1Accepted.get(i)!;
-      if (ownAdded.size > 0) {
-        checkTypes = new Set<string>(baseSkillTypes);
-        for (const [otherIdx, otherAdded] of pass1Accepted.entries()) {
-          if (otherIdx === i) continue;
-          for (const t of otherAdded) checkTypes.add(t);
-        }
+    const ok = profiles.some(profile => {
+      // A support such as Spell Totem must not exclude itself via its own added types.
+      const own = profile.addedBySupport.get(index);
+      let effectiveSkillTypes = profile.effectiveSkillTypes;
+      if (own?.size) {
+        effectiveSkillTypes = new Set(effectiveSkillTypes);
+        for (const type of own) effectiveSkillTypes.delete(type);
       }
-    }
-
-    const ok = canSupportActiveSkill(item.gem, active, {
-      effectiveSkillTypes: checkTypes,
-      effectiveMinionSkillTypes,
-      activeIsFromItem: activeFromItem,
+      return canSupportActiveSkill(gem, active, { ...profile, effectiveSkillTypes, activeIsFromItem });
     });
-
-    if (ok) {
-      compatible.push(item.entry);
-    } else {
-      rejected.push({ entry: item.entry, reason: 'skill_type_mismatch' });
-    }
+    if (ok) compatible.push(entry);
+    else rejected.push({ entry, reason: 'skill_type_mismatch' });
   }
 
+  const { effectiveSkillTypes, effectiveMinionSkillTypes, addedSkillTypes } = profiles[0]!;
   return {
-    compatible,
-    rejected,
-    effectiveSkillTypes,
-    effectiveMinionSkillTypes,
-    addedSkillTypes,
+    compatible, rejected, effectiveSkillTypeProfiles: profiles,
+    effectiveSkillTypes, effectiveMinionSkillTypes, addedSkillTypes,
   };
 }

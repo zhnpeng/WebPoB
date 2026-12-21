@@ -125,6 +125,67 @@ beforeEach(() => {
 });
 
 describe('skillSupportCompatibility — PoE 2 & PoE 1 rules', () => {
+  it.each([true, false])('checks Plague Bearer sockets (enabled=%s) and picker against both effects', enabled => {
+    const plague: GemDefinition = {
+      ...poe2Gems.find(g => g.name.en === 'Plague Bearer')!,
+      additionalSkillTypeSets: [{
+        id: 'PlagueBearerNovaPlayer',
+        skillTypes: ['Area', 'UsableWhileMoving', 'Nova', 'Physical', 'Chaos', 'Hit', 'UsableWhileShapeshifted'],
+      }],
+    };
+    const allowed = [
+      'Astral Projection', 'Bursting Plague', 'Execute II', 'Chaos Mastery', 'Physical Mastery',
+      'Vitality I', 'Vitality II', 'Cannibalism I', 'Efficiency I', 'Efficiency II', 'Momentum', 'Hourglass',
+    ].map(name => poe2Gems.find(g => g.name.en === name)!);
+    const blocked = ['Spell', 'Projectile'].map(type =>
+      mkGem(type, { category: 'support', requireSkillTypes: [type] }));
+    const build = createEmptyBuild('poe2');
+    // Test tiers in separate sockets so duplicate-family checks don't mask compatibility.
+    for (const candidate of [...allowed, ...blocked]) {
+      const group = {
+        id: 'plague', label: '', enabled: true, gems: [
+          { instanceId: 'active', gemId: plague.id, enabled: true, level: 20, quality: 0 },
+          { instanceId: 'row', gemId: candidate.id, enabled, level: 1, quality: 0 },
+        ],
+      };
+      build.skills = [group];
+      const analysis = analyzeSkillGroupSupportStatus(build, group, [plague, candidate], 'zh-CN');
+      const ok = allowed.includes(candidate);
+      const expected = { ok, typeCompatible: ok, kind: ok ? 'compatible' : 'skill_type_mismatch' };
+      expect(analysis.socketedStatusByInstanceId.get('row'), candidate.id).toMatchObject(expected);
+      expect(analysis.evaluateCandidate(candidate, 'row'), candidate.id).toMatchObject(expected);
+    }
+  });
+
+  it('keeps added types, minion types and blocked effects separate for disabled sockets and picker', () => {
+    const active = mkGem('active', {
+      skillTypes: ['Persistent'], cannotBeSupported: true,
+      additionalSkillTypeSets: [
+        { skillTypes: ['Nova'], minionSkillTypes: ['Hit'] },
+        { skillTypes: ['Bow'], cannotBeSupported: true },
+      ],
+    });
+    const adder = mkGem('adder', { category: 'support', requireSkillTypes: ['Nova'], addSkillTypes: ['Area'] });
+    const hit = mkGem('hit', { category: 'support', requireSkillTypes: ['Hit', 'Area', 'AND'] });
+    const blocked = [
+      { ...hit, id: 'ignore', ignoreMinionTypes: true },
+      mkGem('bow', { category: 'support', requireSkillTypes: ['Bow'] }),
+      mkGem('buff', { category: 'support', requireSkillTypes: ['Persistent'] }),
+    ];
+    const catalog = [active, adder, hit, ...blocked];
+    const build = createEmptyBuild('poe2');
+    const group = { id: 'g', label: '', enabled: true, gems: catalog.map(({ id }, index) => ({
+      instanceId: id, gemId: id, enabled: index < 2, level: 1, quality: 0,
+    })) };
+    build.skills = [group];
+    const analysis = analyzeSkillGroupSupportStatus(build, group, catalog, 'en');
+    for (const gem of [hit, ...blocked]) {
+      expect(analysis.socketedStatusByInstanceId.get(gem.id)?.ok).toBe(gem === hit);
+      expect(analysis.evaluateCandidate(gem).ok).toBe(gem === hit);
+    }
+    expect(analysis.evaluateCandidate(hit, 'adder').ok).toBe(false);
+  });
+
   it('detects incompatible real PoE 2 supports, same-family tiered duplicates, and Lineage 1-per-character conflicts', () => {
     const spark = poe2Gems.find((g) => g.name.en === 'Spark')!;
     const rapid1 = poe2Gems.find((g) => g.name.en === 'Rapid Attacks I')!;

@@ -61,6 +61,7 @@ const TWISTED_PACT_AMOUNT_BY_LEVEL = [
 ];
 
 const FALLBACK_SUPPORT_GRANTED_EFFECTS: Record<string, readonly string[]> = {
+  SupportBurstingPlaguePlayer: ['PlagueBurstPlayer'],
   SupportPoisonSporesPlayer: ['TriggeredPoisonSporesPustulePlayer'],
   SupportBloodNovaPlayer: ['TriggeredBloodNovaPlayer'],
   SupportElementalDischargePlayer: ['TriggeredElementalDischargePlayer'],
@@ -103,6 +104,14 @@ function barbsEffect(tier: 'I' | 'II' | 'III'): SupportEffectMetadata {
 /** Explicit secondary-effect contract from PoB2 Data/Skills/sup_*.lua.
  * IDs are opaque: FanTheFlamesPlayer is an attack despite lacking an Attack suffix. */
 const SUPPORT_EFFECTS: Record<string, SupportEffectMetadata> = {
+  PlagueBurstPlayer: {
+    customName: { en: 'Plague Burst', zh: '疫源爆发', zhTw: '疫源爆發' },
+    skillTypes: ['Triggerable', 'Triggered', 'InbuiltTrigger', 'Hit', 'SkillGrantedBySupport',
+      'Area', 'Physical', 'Chaos', 'AttackInPlace', 'Cooldown'],
+    castTime: 1, cooldown: 0.1, baseCritChance: 5, radius: 18,
+    triggerOnCrit: false, allowTriggered: true,
+    compiledMods: [{ name: 'CannotPoison', type: 'FLAG', value: true, flags: 0, keywordFlags: 0 }],
+  },
   TriggeredPoisonSporesPustulePlayer: poisonSpores,
   TriggeredBloodNovaPlayer: {
     customName: { en: 'Blood Nova', zh: '鲜血新星', zhTw: '鮮血新星' },
@@ -665,8 +674,10 @@ export function enumerateGroupActiveSkills(game: GameId, group: SkillGroup,
     }
   }
   const supports = resolved.filter(({ def }) => def.category === 'support');
+  // Include the gem's own secondary effects, but keep support-granted effects for pass 2.
+  const activeEffects = out.filter(active => !active.supportInstanceId && !active.def.supportContext);
   for (const support of supports) {
-    const supported = actives.filter(active => canSupportActiveSkill(support.def, active.def,
+    const supported = activeEffects.filter(active => canSupportActiveSkill(support.def, active.def,
       { activeIsFromItem: Boolean(active.inst.fromItem), effectiveSkillTypes: [
         ...(active.def.skillTypes ?? active.def.tags),
         ...(active.def.modFlags & ModFlag.Hit ? ['Hit'] : []),
@@ -676,7 +687,8 @@ export function enumerateGroupActiveSkills(game: GameId, group: SkillGroup,
       spell: supported.some(({ def }) => Boolean(def.modFlags & ModFlag.Spell)) };
     const effects = resolvePoe2SupportGrantedEffects(support.def, lookup);
     const legacy = effects.length === 0 ? getPoe2SecondaryGrantedEffect(support.def, lookup) : undefined;
-    if (supported.length === 0 && effects.some(def => def.altIds?.includes('TriggeredDecayingHexPlayer'))) continue;
+    if (supported.length === 0 && effects.some(def =>
+      def.altIds?.includes('TriggeredDecayingHexPlayer') || def.altIds?.includes('PlagueBurstPlayer'))) continue;
     for (const { def } of prunePoe2SupportContexts([...effects, ...(legacy ? [legacy] : [])].map(def => ({ def })), contexts)) {
       const parent = supported.find(({ def: active }) => !def.supportContext ||
         Boolean(active.modFlags & (def.supportContext === 'attack' ? ModFlag.Attack : ModFlag.Spell)));

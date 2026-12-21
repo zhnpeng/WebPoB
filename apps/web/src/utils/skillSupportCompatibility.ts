@@ -5,6 +5,7 @@ import {
   parseSupportFamily,
   resolveBoundPoe2SummonGemId,
   resolveCompatibleSupports,
+  type CompatibleSupportsResult,
   type SkillGemDef,
 } from '@webpob/calc';
 import { localizeText, uiText } from '@webpob/i18n';
@@ -35,10 +36,14 @@ interface ActiveContext {
   instance: GemInstance;
   def: GemDefinition;
   activeIsFromItem: boolean;
-  effectiveSkillTypes: Set<string>;
-  effectiveMinionSkillTypes: Set<string>;
+  effectiveSkillTypeProfiles: CompatibleSupportsResult['effectiveSkillTypeProfiles'];
   compatibleInstanceIds: Set<string>;
   rejectedReasons: Map<string, string>;
+}
+
+function matchesAnyEffect(support: GemDefinition, ctx: ActiveContext): boolean {
+  return ctx.effectiveSkillTypeProfiles.some(profile =>
+    canSupportActiveSkill(support, ctx.def, { ...profile, activeIsFromItem: ctx.activeIsFromItem }));
 }
 
 export interface SkillGroupSupportAnalysis {
@@ -189,8 +194,7 @@ export function analyzeSkillGroupSupportStatus(
         instance: active.instance,
         def: active.def,
         activeIsFromItem,
-        effectiveSkillTypes: resolution.effectiveSkillTypes,
-        effectiveMinionSkillTypes: resolution.effectiveMinionSkillTypes,
+        effectiveSkillTypeProfiles: resolution.effectiveSkillTypeProfiles,
         compatibleInstanceIds,
         rejectedReasons,
       };
@@ -214,11 +218,7 @@ export function analyzeSkillGroupSupportStatus(
           allFromItemBlocked = false;
         }
       } else {
-        compat = canSupportActiveSkill(entry.def, ctx.def, {
-          effectiveSkillTypes: ctx.effectiveSkillTypes,
-          effectiveMinionSkillTypes: ctx.effectiveMinionSkillTypes,
-          activeIsFromItem: ctx.activeIsFromItem,
-        });
+        compat = matchesAnyEffect(entry.def, ctx);
         if (!compat && !((entry.def as SkillGemDef).supportGemsOnly && ctx.activeIsFromItem)) {
           allFromItemBlocked = false;
         }
@@ -336,11 +336,7 @@ export function analyzeSkillGroupSupportStatus(
       let anyCompatible = false;
       let allFromItemBlocked = true;
       for (const ctx of contexts) {
-        const ok = canSupportActiveSkill(candidate, ctx.def, {
-          effectiveSkillTypes: ctx.effectiveSkillTypes,
-          effectiveMinionSkillTypes: ctx.effectiveMinionSkillTypes,
-          activeIsFromItem: ctx.activeIsFromItem,
-        });
+        const ok = matchesAnyEffect(candidate, ctx);
         if (ok) {
           anyCompatible = true;
           break;

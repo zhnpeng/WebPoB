@@ -10,7 +10,7 @@ import { findSpectreCompanionEntry, getBaseItemStats, getGemById, getPoe2Spectre
 import { normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { ModDB } from '../modDb.js';
 import { resolveGemBonuses, parseSocketedGemBonuses } from '../gemBonus.js';
-import { canSupportActiveSkill, injectCompiledGemMods } from '../skillActorRuntime.js';
+import { resolveCompatibleSupports, injectCompiledGemMods } from '../skillActorRuntime.js';
 // Monster reservations: upstream PoB2 1.0 (d6633d64), Data/Spectres.lua.
 // Skill level tables and alternate quality stats: PoB2 v0.26.0 (3d6df1a6).
 import monsterReservations from './poe2MonsterReservations.json';
@@ -228,6 +228,10 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
   let lifePercent = 0;
   for (const group of build.skills) {
     if (!group.enabled) continue;
+    const supports = group.gems.flatMap(instance => {
+      const gem = instance.enabled && getGemById('poe2', instance.gemId);
+      return gem && gem.category === 'support' ? [{ gem, instance }] : [];
+    });
     for (const gem of group.gems) {
       if (!gem.enabled) continue;
       const effectiveGemId = resolveBoundPoe2SummonGemId(gem) ?? gem.gemId;
@@ -271,10 +275,11 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
       let supportMultiplier = 1;
       let supportLevelBonus = 0;
       const supportFamilies = new Set<string>();
-      for (const support of group.gems) {
-        if (!support.enabled) continue;
-        const supportDef = getGemById('poe2', support.gemId);
-        if (supportDef?.category !== 'support' || !canSupportActiveSkill(supportDef, def, { activeIsFromItem: Boolean(gem.fromItem) })) continue;
+      // Reservation and supported gem levels apply once per gem, even when several effects qualify.
+      const { compatible } = resolveCompatibleSupports(def, supports, {
+        activeInstance: gem, activeIsFromItem: Boolean(gem.fromItem || group.source?.startsWith('Item:')),
+      });
+      for (const { gem: supportDef, instance: support } of compatible) {
         const family = supportDef.name.en.replace(/\s+(?:I|II|III|IV|V)$/, '');
         if (supportFamilies.has(family)) continue;
         supportFamilies.add(family);
