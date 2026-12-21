@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.60",
+      "tag": "v0.9.60",
+      "commit": "d72fd5ff",
+      "deploymentId": "65ea8146-ad32-45f9-839b-9a2c256ba6f8",
+      "previewUrl": "https://65ea8146.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Add independent Moving and Stationary configuration controls for PoE 1 and PoE 2, and fix PoE 2 moving/shapeshifted accuracy condition parsing",
+      "status": "active",
+      "deployedAt": "2026-12-21T04:17:49.738Z"
+    },
+    {
       "version": "0.9.59",
       "tag": "v0.9.59",
       "commit": "6c7de646",
@@ -11,7 +22,7 @@
       "previewUrl": "https://6e10a5fb.webpob.pages.dev",
       "branch": "main",
       "notes": "PoE 2 1.0 campaign quest passives, 6-slot charms & empty-slot fix, skill/ailment/CI/banner/item calculation updates, crafting & Calcs search improvements, and Apache-2.0 license migration",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-21T02:54:11.287Z"
     },
     {
@@ -1268,5 +1279,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-21T02:54:11.287Z"
+  "updatedAt": "2026-12-21T04:17:49.738Z"
 }
