@@ -502,6 +502,11 @@ export interface GemDefinition {
   supportGemsOnly?: boolean;
   /** When true, this active granted effect cannot be supported by any support gem. */
   cannotBeSupported?: boolean;
+  /**
+   * Mirrors PoE 2 `gem.uniqueTriggered`. Upstream excludes item-granted `InbuiltTrigger`
+   * skills from ordinary gem name lookup unless an equipped item grants them.
+   */
+  uniqueTriggered?: boolean;
 }
 
 export interface GemInstance {

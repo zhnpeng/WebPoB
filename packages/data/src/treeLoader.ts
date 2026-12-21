@@ -192,6 +192,7 @@ export interface CompactGemEntry {
   imt?: number | boolean;
   sgo?: number | boolean;
   cbs?: number | boolean;
+  ut?: number | boolean;
 }
 
 export interface CompactGemsPayload {
@@ -2136,6 +2137,7 @@ function synthesizeGemDefinition(
     ...(entry.imt ? { ignoreMinionTypes: true } : {}),
     ...(entry.sgo ? { supportGemsOnly: true } : {}),
     ...(entry.cbs ? { cannotBeSupported: true } : {}),
+    ...(entry.ut ? { uniqueTriggered: true } : {}),
     ...(entry.attr ? { attrWeights: [entry.attr[0], entry.attr[1], entry.attr[2]] as [number, number, number] } : {}),
     ...(entry.tier !== undefined && entry.tier > 0 ? { uncutTier: entry.tier } : {}),
     ...(entry.gtype ? { gemType: entry.gtype } : {}),

@@ -1026,7 +1026,7 @@ function buildGemLookupIndex(game: GameId, gems: GemDefinition[]): GemLookupInde
   };
 
   const grantedSkill = (gem: GemDefinition): boolean => Boolean(
-    gem.skillData?.fromItem || gem.skillData?.fromTree ||
+    gem.uniqueTriggered || gem.skillData?.fromItem || gem.skillData?.fromTree ||
     gem.altIds?.some(id => /^(?:SkillGemStaff|Unique)|fromItem|fromTree/i.test(id)),
   );
 
