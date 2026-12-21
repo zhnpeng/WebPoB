@@ -1,3 +1,7 @@
+## v0.9.59 - 2026-12-21
+
+- PoE 2 1.0 campaign quest passives, 6-slot charms & empty-slot fix, skill/ailment/CI/banner/item calculation updates, crafting & Calcs search improvements, and Apache-2.0 license migration
+
 ## v0.9.58 - 2026-12-21
 
 - PoE 2 1.0 Formula Crafting Book (16 recipes), Smart Route Planner & Endgame Tools; PoE 2 1.0 off-hand Sceptre equipping & caster Staff handedness fixes (#48); Maxroll PoE 2 skill weapon sets, unique ID lookup, and leech scaling fixes
