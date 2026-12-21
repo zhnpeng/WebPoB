@@ -394,6 +394,48 @@ describe('item-triggered skill import (#2979)', () => {
   });
 });
 
+describe('1.0 character campaign rewards', () => {
+  it.each([
+    ['60 [BrokenFace|Broken Boss Faces]', 60], ['59 个[BrokenFace|毁面首领]', 59],
+    ['23 個毀面首領', 23], ['1 Broken Boss Face', 1], ['0 毁面首领', 0],
+  ] as const)('imports %s into the boss config and preserves it through XML', (line, count) => {
+    const build = character([], [], { quest_stats: [line, '+1 Charm Slot'] });
+    expect(build.config.configBossFaceBroken).toBe(count);
+    expect(build.config.customMods ?? '').toBe('');
+    expect(roundTrip(build).config.configBossFaceBroken).toBe(count);
+  });
+
+  it('ignores missing or invalid boss counts', () => {
+    expect(character([], []).config.configBossFaceBroken).toBeUndefined();
+    expect(character([], [], { quest_stats: ['-1 Broken Boss Faces', '2.5 毁面首领'] }).config.configBossFaceBroken).toBeUndefined();
+  });
+
+  it('uses granted attributes for quest tattoos and keeps ordinary travel choices separate', () => {
+    const { tree } = character([], [], { hashes: [7855, 61559, 30762, 100], skill_overrides: {
+      7855: { grantedStrength: 5 }, 61559: { grantedIntelligence: 5, stats: [] },
+      30762: { grantedDexterity: 5 }, 100: { grantedDexterity: 5 },
+    } });
+    expect(tree.masteryEffects).toEqual({ 7855: '28411', 61559: '29191', 30762: '27836' });
+    expect(tree.attributeOverrides).toEqual({ 100: 'dex' });
+  });
+
+  it('resolves all English, CN and TW quest stats even with unknown override IDs', () => {
+    const nodes = Object.values(getTreeForGame('poe2').nodes).filter(n => n.isQuestReward && n.variantEffects);
+    expect(nodes).toHaveLength(7);
+    for (const node of nodes) {
+      for (const effect of node.variantEffects!) {
+        for (const stats of [effect.stats, effect.statsZh, effect.statsZhTw]) {
+          const { tree } = character([], [], { hashes: [node.id], skill_overrides: {
+            [node.id]: { id: 'UnknownFlag', stats },
+          } });
+          expect(tree.masteryEffects[node.id]).toBe(String(effect.id));
+          expect(tree.attributeOverrides).toBeUndefined();
+        }
+      }
+    }
+  });
+});
+
 describe('sync43 ascendancy choice import (#2818)', () => {
   it('imports Master at Arms variants and preserves dependent nodes on XML roundtrip and reimport', () => {
     const build = character([], [], { hashes: [635, 52449], skill_overrides: { '635': { name: ' Forge of the Molten One ' } } }, 'Master at Arms');

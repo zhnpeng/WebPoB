@@ -7,7 +7,6 @@ import type {
   Item,
   ItemGrantedSkillRef,
   ItemRarity,
-  PassiveNodeVariantEffect,
   SkillGroup,
   SkippedGemDiagnostic,
   WeaponBaseStats,
@@ -39,6 +38,9 @@ import {
   inferClassAndAscendancyFromNodes,
   isDisconnectedWrongStartNode,
   matchPassiveVariantEffect,
+  normalizeQuestStat,
+  parseBrokenBossFaces,
+  questOverrideStats,
   POE2_CLASS_ZH_ALIASES,
   POE2_V1_JEWEL_SLOTS,
 } from './exportMetadata.js';
@@ -149,7 +151,7 @@ export interface WeGameRawEquipment {
 }
 
 export interface WeGameSkillOverride {
-  id?: string;
+  id?: string | number;
   name?: string;
   grantedSkill?: string;
   grantedStrength?: number;
@@ -924,28 +926,22 @@ export function parseWeGamePoe2BuildWithDiagnostics(
   const masteryEffects: Record<number, string> = {};
   const attributeOverrides: Record<number, 'str' | 'dex' | 'int'> = {};
   const nodeOverrides: Record<number, { name?: string; stats: string[] }> = {};
-  const matchWeGameVariantEffect = (
-    options: readonly PassiveNodeVariantEffect[] | undefined,
-    ov: WeGameSkillOverride,
-    ovNormalizedStats: readonly string[],
-  ): PassiveNodeVariantEffect | undefined =>
-    matchPassiveVariantEffect(options, {
-      id: ov.id,
-      name: cleanWeGameMarkup(ov.name ?? ''),
-      grantedSkill: ov.grantedSkill,
-      statLists: [ov.stats ?? [], ovNormalizedStats],
-    });
 
   for (const [rawNodeId, ov] of Object.entries(rawTree?.skill_overrides ?? {})) {
     if (!/^\d+$/.test(rawNodeId) || !ov) continue;
     const nodeId = resolveCanonicalPassiveNodeId(tree, Number(rawNodeId));
-    const ovId = (ov.id ?? '').toLowerCase();
-    const ovStats = (ov.stats ?? []).map((s) => normalizeStatLineToEn(s)).filter(Boolean);
-    const options = tree.nodes[nodeId]?.variantEffects;
-    const matched = matchWeGameVariantEffect(options, ov, ovStats);
+    const node = tree.nodes[nodeId];
+    const ovId = String(ov.id ?? '').toLowerCase();
+    const ovStats = node?.isQuestReward ? questOverrideStats(ov) : (ov.stats ?? []).map(normalizeStatLineToEn).filter(Boolean);
+    const matched = matchPassiveVariantEffect(node?.variantEffects, {
+      id: ov.id,
+      name: cleanWeGameMarkup(ov.name),
+      grantedSkill: ov.grantedSkill,
+      statLists: [ov.stats ?? [], ovStats],
+    });
     if (matched) {
       masteryEffects[nodeId] = String(matched.id);
-      if (tree.nodes[nodeId]?.isQuestReward) continue;
+      if (node?.isQuestReward) continue;
     }
     if (
       (ov.grantedStrength && ov.grantedStrength > 0) ||
@@ -1939,14 +1935,20 @@ export function parseWeGamePoe2BuildWithDiagnostics(
   // already built into POE2_RULESET (+100 Spirit, +20 Life, +5% inc Life, +5% inc Mana,
   // and Act 1-3 +10% Fire/Cold/Lightning Res baked into net -50% endgameResistPenalty).
   const applicableQuestStats: string[] = [];
+  let configBossFaceBroken: number | undefined;
   const rewardStats = [...hashSet].flatMap(id => {
     const node = tree.nodes[id];
     if (!node?.isQuestReward) return [];
     return node.variantEffects?.find(effect => String(effect.id) === masteryEffects[id])?.stats ?? node.stats;
   });
   for (const rawQ of rawTree?.quest_stats ?? []) {
-    const enQ = normalizeStatLineToEn(rawQ);
-    if (!enQ || /毁面首领|咒符栏|BrokenFace|Charm Slot/i.test(enQ)) continue;
+    const enQ = normalizeQuestStat(rawQ);
+    const count = parseBrokenBossFaces(rawQ) ?? parseBrokenBossFaces(enQ);
+    if (count !== undefined) {
+      configBossFaceBroken = count;
+      continue;
+    }
+    if (!enQ || /毁面首领|毀面首領|咒符栏|護符欄|BrokenFace|Broken Boss Faces?|Charm Slot/i.test(enQ)) continue;
     if (rewardStats.length) {
       // The character API can aggregate multiple rewards into a single line.
       const match = enQ.match(/^([+]?)(\d+)(.*)$/);
@@ -1996,6 +1998,7 @@ export function parseWeGamePoe2BuildWithDiagnostics(
   const config = {
     ...createDefaultConfig(),
     ...resolveCharacterDefaultEnemyConfig(game, level),
+    ...(configBossFaceBroken !== undefined ? { configBossFaceBroken } : {}),
     ...(allCustomMods.length > 0 ? { customMods: allCustomMods.join('\n') } : {}),
   };
 

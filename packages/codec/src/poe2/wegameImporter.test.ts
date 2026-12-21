@@ -14,6 +14,7 @@ import {
   parseWeGamePoe2Build,
   parseWeGamePoe2BuildWithDiagnostics,
   type WeGamePoe2Bundle,
+  type WeGameSkillOverride,
 } from './wegameImporter.js';
 import { buildToPobXml, RemoteBuildFetchError, xmlToBuild } from '../pobCode.js';
 import { parseCharacterJsonToBuild } from '../characterImporter.js';
@@ -30,6 +31,76 @@ beforeAll(() => {
   if (fs.existsSync(gemsPath)) {
     registerGemsData('poe2', JSON.parse(fs.readFileSync(gemsPath, 'utf8')));
   }
+});
+
+describe('WeGame 1.0 campaign rewards', () => {
+  beforeAll(() => {
+    registerTreeData(hydrateCompactTree(JSON.parse(fs.readFileSync(
+      new URL('../../../../apps/web/public/data/poe2-tree-1_0.json', import.meta.url), 'utf8',
+    ))));
+    setLatestTreeVersion('poe2', '1_0');
+    return () => setLatestTreeVersion('poe2', '0_5');
+  });
+
+  const rewards: [number, string, WeGameSkillOverride][] = [
+    [22820, '59392', { name: '卡巴拉部族遗物', stats: ['[Charm|咒符]栏 +1', '咒符充能获取量提高 30%'] }],
+    [22820, '53229', { id: 'QuestFlagRewardPassiveMedallionHyenaActive', name: '烈日部族遗物',
+      stats: ['[Charm|咒符]效果的持续时间延长 30%', '[Charm|咒符]栏 +1'] }],
+    [52660, '51539', { id: 'QuestFlagRewardPassiveSnakeLadyPotionUsed1', name: '岩石之蛇毒饮剂',
+      stats: ['[StunThreshold|晕眩阈值]提高 25%'] }],
+    [52660, '1322', { id: 'QuestFlagRewardPassiveSnakeLadyPotionUsed2', stats: ['[ElementalAilment|元素异常状态]阈值提高 30%'] }],
+    [52660, '23584', { stats: ['[Mana|魔力]回复速度加快 25%'] }],
+    [7855, '28411', { id: 'QuestFlagRewardPassiveTattoo3Used', name: '努葛玛呼的力量文身',
+      grantedStrength: 5, stats: ['+5 [Strength|力量]'] }],
+    [7855, '47471', { stats: ['+5% [Resistances|火焰抗性]'] }],
+    [61559, '29191', { id: 'QuestFlagRewardPassiveTattoo2Used', name: '塔萨里奥的智慧文身',
+      grantedIntelligence: 5, stats: ['+5 [Intelligence|智慧]'] }],
+    [61559, '37405', { stats: ['[Resistances|冰冷抗性] +5%'] }],
+    [30762, '27836', { id: 'QuestFlagRewardPassiveTattoo1Used', name: '塔赫亚的敏捷文身',
+      grantedDexterity: 5, stats: ['+5 [Dexterity|敏捷]'] }],
+    [30762, '24890', { stats: ['+5% 闪电抗性'] }],
+    [61963, '53541', { id: 'QuestFlagRewardPassiveAct4KaomTotemUsed', name: '岗姆的训诫',
+      stats: ['[Armour|护甲]，[Evasion|闪避]与[EnergyShield|能量护盾]提高 30%'] }],
+    [61963, '28333', { name: '拉奇亚塔的训诫', stats: [
+      '额外 +15% 的[Armour|护甲]同样作用于元素伤害', '获得相当于[Evade|闪避] 12% 的偏转值', '[EnergyShield|能量护盾]充能提前 12% 开始',
+    ] }],
+    [64768, '37114', { id: 'QuestFlagRewardPassiveJusticeScaleActive1_', name: '正义女神', stats: ['[Flask|药剂]的生命回复提高 30%'] }],
+    [64768, '57480', { name: '正义女神', stats: ['[Flask|药剂]的魔力回复提高 30%'] }],
+  ];
+
+  it.each(rewards)('selects %i / %s from Tencent overrides and from stats alone', (node, effect, override) => {
+    for (const choice of [override, { id: 'UnknownFlag', stats: override.stats }]) {
+      const { tree, config } = parseWeGamePoe2Build({ talentTree: { talent_tree: {
+        hashes: [node], skill_overrides: { [node]: choice }, quest_stats: override.stats,
+      } } });
+      expect(tree.masteryEffects[node]).toBe(effect);
+      expect(tree.nodeOverrides?.[node]).toBeUndefined();
+      expect(tree.attributeOverrides?.[node]).toBeUndefined();
+      expect(config.customMods ?? '').toBe('');
+    }
+  });
+
+  it('matches attribute tattoos with only granted values', () => {
+    const { tree } = parseWeGamePoe2Build({ talentTree: { talent_tree: {
+      hashes: [7855, 61559, 30762], skill_overrides: {
+        7855: { grantedStrength: 5 }, 61559: { grantedIntelligence: 5, stats: [] }, 30762: { grantedDexterity: 5 },
+      },
+    } } });
+    expect(tree.masteryEffects).toEqual({ 7855: '28411', 61559: '29191', 30762: '27836' });
+    expect(tree.attributeOverrides).toBeUndefined();
+    expect(tree.nodeOverrides).toBeUndefined();
+  });
+
+  it.each([
+    ['60 [BrokenFace|Broken Boss Faces]', 60], ['59 个[BrokenFace|毁面首领]', 59],
+    ['58 毀面首領', 58], ['57 毁面首领', 57], ['0 Broken Boss Faces', 0],
+  ] as const)('stores %s in config and keeps only unrelated mods', (line, count) => {
+    const { config } = parseWeGamePoe2Build({ talentTree: { talent_tree: {
+      quest_stats: [line, '+1 Charm Slot', '+1 護符欄', '+5 to Strength'],
+    } } });
+    expect(config.configBossFaceBroken).toBe(count);
+    expect(config.customMods).toBe('+5 to Strength');
+  });
 });
 
 describe('WeGame skipped-gem diagnostics', () => {
