@@ -766,7 +766,7 @@ end
 -- PoE 2 reuses enum values for renamed types. The reverse lookup built by
 -- pairs() can return either alias, so prefer the 1.0 names on both sides.
 local poe2TypeNames = {}
-if isPoe2 then
+if isPoe2 and type(SkillType) == "table" then
   for _, name in ipairs({ "Hit", "ShieldSkill", "Strike", "TriggersOtherSkill", "TriggeredByTrap" }) do
     if SkillType[name] then poe2TypeNames[SkillType[name]] = name end
   end
