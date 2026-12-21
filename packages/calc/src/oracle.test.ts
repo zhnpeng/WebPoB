@@ -293,7 +293,7 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite', () => {
       // Tight <= 1 integer match on Life, Mana, Energy Shield, Armour, Evasion, Elemental Resists
       expectWithinPct(out.defence.life, o.Life!, 0.1, 1);
       if (o.Life === 1 && o.LifeUnreserved === 0) {
-        expect(Math.round(out.defence.lifeUnreserved)).toBe(0);
+        expect(out.defence.lifeUnreserved).toBe(0);
       }
       if (snap.id === 'poe2_v027_quest_gembloom_charm_empty') {
         const setupCtx = runCalcSetup(build).db.getEvalContext();

@@ -2329,11 +2329,11 @@ export function xmlToBuild(xml: string): Build {
         const parsedGroupCount = parsePositiveIntAttr(attrs.groupCount);
         const primaryIsPoe2Granted =
           game === 'poe2' && (Boolean(gems[0]!.fromItem) || Boolean(attrs.source && /^Item:/i.test(attrs.source)));
-        if (
-          parsedGroupCount !== undefined &&
-          gems[0]!.count === undefined &&
-          ((parsedGroupCount > 1 && gems.length === 1) || (primaryIsPoe2Granted && parsedGroupCount >= 1))
-        ) {
+        if (primaryIsPoe2Granted && parsedGroupCount !== undefined && parsedGroupCount >= 1) {
+          // Upstream PoB2 serializes granted army size on <Skill groupCount="..."> alongside default <Gem count="1"/>.
+          // Explicit groupCount takes precedence over the gem's default count.
+          gems[0]!.count = parsedGroupCount;
+        } else if (parsedGroupCount !== undefined && parsedGroupCount > 1 && gems.length === 1 && gems[0]!.count === undefined) {
           gems[0]!.count = parsedGroupCount;
         }
         let weaponSets = parseSkillWeaponSets(attrs, game);

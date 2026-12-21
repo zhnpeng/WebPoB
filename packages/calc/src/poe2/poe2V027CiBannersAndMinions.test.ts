@@ -196,15 +196,15 @@ describe('PoB2 v0.27 banners and minions', () => {
     expect(minion(new ModDB(), active).activeCount).toBe(count ?? 2);
   });
 
-  it('preserves explicit Rattling Sceptre count=1 across XML import/export while absent count defaults to 2 (#2941)', () => {
-    const makeXml = (countAttrs: string) => `<?xml version="1.0" encoding="UTF-8"?>
+  it('preserves explicit Rattling Sceptre groupCount (1/1, 2/1, 3/1) across XML import/export while absent count defaults to 2 (#2941)', () => {
+    const makeXml = (groupAttrs: string, gemCountAttr = '') => `<?xml version="1.0" encoding="UTF-8"?>
 <PathOfBuilding2>
   <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
   <Tree activeSpec="1"><Spec title="Witch" treeVersion="1_0" classId="3" classInternalId="3" ascendClassId="0" nodes="54447,46213"/></Tree>
   <Skills activeSkillSet="1" defaultGemQuality="0">
     <SkillSet id="1">
-      <Skill enabled="true" slot="Weapon 1" source="Item:1:Rattling Sceptre" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true"${countAttrs} label="Skeletal Warrior">
-        <Gem gemId="Metadata/Items/Gems/SkillGemSkeletalWarrior" skillId="SkeletalWarriorPlayer" nameSpec="Skeletal Warrior" level="10" quality="0" enabled="true" fromItem="true"${countAttrs.includes('groupCount="1"') ? ' count="1"' : ''}/>
+      <Skill enabled="true" slot="Weapon 1" source="Item:1:Rattling Sceptre" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true"${groupAttrs} label="Skeletal Warrior">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSkeletalWarrior" skillId="SummonSkeletalWarriorsPlayer" nameSpec="Skeletal Warrior" level="10" quality="0" enabled="true" fromItem="true"${gemCountAttr}/>
       </Skill>
     </SkillSet>
   </Skills>
@@ -225,13 +225,24 @@ Grants Skill: Level 10 Skeletal Warrior Minion
     expect(defaultBuild.skills[0]!.gems[0]!.count).toBeUndefined();
     expect(evaluateSpiritReservations(defaultBuild, new ModDB(), 100).entries[0]).toMatchObject({ count: 2, freeCount: 2, reserved: 0 });
 
-    // Explicit groupCount="1" / count="1" survives import, export, and re-import.
-    const explicitOne = xmlToBuild(makeXml(' groupCount="1"'));
-    expect(explicitOne.skills[0]!.gems[0]!.count).toBe(1);
-    expect(evaluateSpiritReservations(explicitOne, new ModDB(), 100).entries[0]).toMatchObject({ count: 1, freeCount: 2, reserved: 0 });
-    const roundTripped = xmlToBuild(buildToPobXml(explicitOne));
-    expect(roundTripped.skills[0]!.gems[0]!.count).toBe(1);
-    expect(evaluateSpiritReservations(roundTripped, new ModDB(), 100).entries[0]).toMatchObject({ count: 1, freeCount: 2, reserved: 0 });
+    // Upstream SkillsTab saves groupCount="1"/"2"/"3" alongside default gem count="1":
+    // explicit groupCount MUST take precedence over default gem count="1" across round trips.
+    for (const expectedCount of [1, 2, 3] as const) {
+      const imported = xmlToBuild(makeXml(` groupCount="${expectedCount}"`, ' count="1"'));
+      expect(imported.skills[0]!.gems[0]!.count).toBe(expectedCount);
+      expect(evaluateSpiritReservations(imported, new ModDB(), 200).entries[0]).toMatchObject({
+        count: expectedCount,
+        freeCount: 2,
+      });
+      const exportedXml = buildToPobXml(imported);
+      expect(exportedXml).toContain(`groupCount="${expectedCount}"`);
+      const roundTripped = xmlToBuild(exportedXml);
+      expect(roundTripped.skills[0]!.gems[0]!.count).toBe(expectedCount);
+      expect(evaluateSpiritReservations(roundTripped, new ModDB(), 200).entries[0]).toMatchObject({
+        count: expectedCount,
+        freeCount: 2,
+      });
+    }
   });
 
   it('activates Kurgal’s Leash Unholy Might on ordinary upstream XML with empty ConfigSet while honoring commandActive=false (#2888)', () => {
