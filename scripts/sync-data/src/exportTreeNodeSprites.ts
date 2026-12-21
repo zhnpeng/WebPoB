@@ -580,6 +580,64 @@ function readRgbaDdsSheet(filePath: string, entries: Record<string, number | num
   return out;
 }
 
+export function validateBc7Crop(
+  key: string,
+  crop: readonly [number, number, number, number],
+  sheetWidth: number,
+  sheetHeight: number,
+): void {
+  const [cx, cy, cw, ch] = crop;
+  if (
+    !Number.isSafeInteger(cx) ||
+    !Number.isSafeInteger(cy) ||
+    !Number.isSafeInteger(cw) ||
+    !Number.isSafeInteger(ch) ||
+    cx < 0 ||
+    cy < 0 ||
+    cw <= 0 ||
+    ch <= 0 ||
+    cx + cw > sheetWidth ||
+    cy + ch > sheetHeight
+  ) {
+    throw new Error(
+      `Invalid BC7 crop [${cx}, ${cy}, ${cw}, ${ch}] for ${key} within ${sheetWidth}x${sheetHeight}`,
+    );
+  }
+}
+
+function validateDdsCoordEntry(
+  sheetFile: string,
+  key: string,
+  rawEntry: number | number[] | undefined,
+): void {
+  const dimMatch = sheetFile.match(/_(\d+)_(\d+)_BC7\.dds\.zst$/i);
+  const maxW = dimMatch ? Number(dimMatch[1]) : undefined;
+  const maxH = dimMatch ? Number(dimMatch[2]) : undefined;
+  if (typeof rawEntry === 'number') {
+    if (!Number.isSafeInteger(rawEntry) || rawEntry < 1) {
+      throw new Error(`Invalid BC7 slice index ${String(rawEntry)} for ${key} in ${sheetFile}`);
+    }
+    return;
+  }
+  if (Array.isArray(rawEntry) && rawEntry.length >= 5) {
+    const [cx, cy, cw, ch, sliceIdx] = rawEntry;
+    if (typeof sliceIdx !== 'number' || !Number.isSafeInteger(sliceIdx) || sliceIdx < 1) {
+      throw new Error(`Invalid BC7 slice index ${String(sliceIdx)} for ${key} in ${sheetFile}`);
+    }
+    if (
+      typeof cx !== 'number' ||
+      typeof cy !== 'number' ||
+      typeof cw !== 'number' ||
+      typeof ch !== 'number'
+    ) {
+      throw new Error(`Invalid BC7 crop coordinates for ${key} in ${sheetFile}`);
+    }
+    validateBc7Crop(key, [cx, cy, cw, ch], maxW ?? Number.MAX_SAFE_INTEGER, maxH ?? Number.MAX_SAFE_INTEGER);
+    return;
+  }
+  throw new Error(`Invalid BC7 ddsCoords entry for ${key} in ${sheetFile}`);
+}
+
 function readBc7Sheet(
   filePath: string,
   entries: Record<string, number | number[]>,
@@ -610,16 +668,18 @@ function readBc7Sheet(
       crop = [rawEntry[0]!, rawEntry[1]!, rawEntry[2]!, rawEntry[3]!];
       sliceIdx = rawEntry[4]!;
     }
-    if (typeof sliceIdx !== 'number' || sliceIdx < 1 || sliceIdx > arraySize) continue;
+    if (typeof sliceIdx !== 'number' || !Number.isSafeInteger(sliceIdx) || sliceIdx < 1 || sliceIdx > arraySize) continue;
+    if (crop) {
+      validateBc7Crop(key, crop, width, height);
+    }
     const start = 148 + (sliceIdx - 1) * perSlice;
     fs.writeFileSync(tmpDds, Buffer.concat([hdr, buf.subarray(start, start + mip0Bytes)]));
     execFileSync('sips', ['-s', 'format', 'png', tmpDds, '--out', tmpPng], { stdio: 'ignore' });
     let decoded = decodeImageViaFfmpeg(tmpPng);
     if (crop) {
+      validateBc7Crop(key, crop, decoded.width, decoded.height);
       const [cx, cy, cw, ch] = crop;
-      if (cx >= 0 && cy >= 0 && cx + cw <= decoded.width && cy + ch <= decoded.height && cw > 0 && ch > 0) {
-        decoded = cropRgba(decoded, cx, cy, cw, ch);
-      }
+      decoded = cropRgba(decoded, cx, cy, cw, ch);
     }
     out.set(key, decoded);
   }
@@ -669,6 +729,9 @@ function validatePoe2QuestRewardTree(rawTree: RawPoe2Tree): QuestRewardExportPla
   if (icons.length !== 24) {
     throw new Error(`Expected 24 quest icons, got ${icons.length}`);
   }
+  for (const key of icons) {
+    validateDdsCoordEntry(QUEST_REWARD_SKILLS_SHEET, key, skillsCoords[key]);
+  }
   const discs = {
     quest_allocated: QUEST_REWARD_BASE + 'bonusbgbuttonhover.dds',
     quest_canAllocate: QUEST_REWARD_BASE + 'bonusbgbuttonnormal.dds',
@@ -682,6 +745,7 @@ function validatePoe2QuestRewardTree(rawTree: RawPoe2Tree): QuestRewardExportPla
     if (discCoords[key] === undefined) {
       throw new Error(`Missing quest disc coord ${key} in ${QUEST_REWARD_DISCS_SHEET}`);
     }
+    validateDdsCoordEntry(QUEST_REWARD_DISCS_SHEET, key, discCoords[key]);
   }
   const numbers = ['1', '2', '3'];
   const numberCoords = ddsCoords[QUEST_REWARD_NUMBERS_SHEET];
@@ -689,9 +753,11 @@ function validatePoe2QuestRewardTree(rawTree: RawPoe2Tree): QuestRewardExportPla
     throw new Error(`Missing ddsCoords entry for ${QUEST_REWARD_NUMBERS_SHEET}`);
   }
   for (const n of numbers) {
-    if (numberCoords['GoldenNumber' + n] === undefined) {
-      throw new Error(`Missing quest choice badge GoldenNumber${n} in ${QUEST_REWARD_NUMBERS_SHEET}`);
+    const badgeKey = 'GoldenNumber' + n;
+    if (numberCoords[badgeKey] === undefined) {
+      throw new Error(`Missing quest choice badge ${badgeKey} in ${QUEST_REWARD_NUMBERS_SHEET}`);
     }
+    validateDdsCoordEntry(QUEST_REWARD_NUMBERS_SHEET, badgeKey, numberCoords[badgeKey]);
   }
 
   const iconIds = new Map<string, string>();
@@ -759,7 +825,7 @@ function applyPoe2QuestRewards(
   manifest: TreeNodeSpriteManifest,
   plan: QuestRewardExportPlan,
   packed: ReturnType<typeof shelfPack>,
-  outDataDir: string,
+  stageSheetPath: string,
 ): number {
   for (const [index, key] of plan.icons.entries()) {
     const id = `qr_${index}`;
@@ -772,7 +838,28 @@ function applyPoe2QuestRewards(
   manifest.frames.questChoice_unallocated = manifest.frames.quest_canAllocate!;
   manifest.questChoiceNumbers = Object.fromEntries(plan.numbers.map((n) => [n, packed.rects['GoldenNumber' + n]!]));
   manifest.sheets.questRewards = 'sprites/poe2-quest-rewards.png';
-  return encodeRgba(packed.rgba, packed.width, packed.height, path.join(outDataDir, manifest.sheets.questRewards), 'png');
+  return encodeRgba(packed.rgba, packed.width, packed.height, stageSheetPath, 'png');
+}
+
+/**
+ * Stages encoded sheets and manifest JSON inside a sibling temporary directory on the same
+ * filesystem, then atomically renames every sheet and finally the manifest into place.
+ */
+export function publishStagedSpriteOutputs<T>(
+  outSpritesDir: string,
+  stage: (stageDir: string) => { moves: Array<{ stagedPath: string; finalPath: string }>; result: T },
+): T {
+  fs.mkdirSync(outSpritesDir, { recursive: true });
+  const stageDir = fs.mkdtempSync(path.join(outSpritesDir, '.stage-'));
+  try {
+    const { moves, result } = stage(stageDir);
+    for (const { stagedPath, finalPath } of moves) {
+      fs.renameSync(stagedPath, finalPath);
+    }
+    return result;
+  } finally {
+    fs.rmSync(stageDir, { recursive: true, force: true });
+  }
 }
 
 export function exportPoe2(options?: {
@@ -1028,50 +1115,62 @@ export function exportPoe2(options?: {
     // 4. Decode and pack PoE 2 1_0 campaign quest reward icons, discs, and choice numbers before publishing any files.
     const questPacked = questPlan ? packPoe2QuestRewards(treeDir, treeJson, questPlan, tmpDir) : null;
 
-    fs.mkdirSync(outSpritesDir, { recursive: true });
-    const actBytes = encodeRgba(activePacked.rgba, activePacked.width, activePacked.height, path.join(outDataDir, activeSheetRel), 'jpg');
-    const inactBytes = encodeRgba(inactivePacked.rgba, inactivePacked.width, inactivePacked.height, path.join(outDataDir, inactiveSheetRel), 'jpg');
-    const framesBytes = encodeRgba(
-      framesPacked.rgba,
-      framesPacked.width,
-      framesPacked.height,
-      path.join(outDataDir, framesSheetRel),
-      'png',
-    );
-    const poe2OilsBytes = encodeRgba(
-      poe2OilsPacked.rgba,
-      poe2OilsPacked.width,
-      poe2OilsPacked.height,
-      path.join(outDataDir, poe2OilSheetRel),
-      'png',
-    );
-
-    const manifest: TreeNodeSpriteManifest = {
-      schemaVersion: 1,
-      game: 'poe2',
-      treeVersion,
-      supportedVersions: legacyTreeJson ? [treeVersion, legacyVersion] : [treeVersion],
-      sheets: {
-        active: activeSheetRel,
-        inactive: inactiveSheetRel,
-        frames: framesSheetRel,
-        oils: poe2OilSheetRel,
-      },
-      activeIcons: activePacked.rects,
-      inactiveIcons: inactivePacked.rects,
-      nodeIcons,
-      ...(Object.keys(versionNodeIcons).length > 0 ? { versionNodeIcons } : {}),
-      frames,
-      jewelArt,
-      oilArt: poe2OilsPacked.rects,
-      oilSheetSize: { w: poe2OilsPacked.width, h: poe2OilsPacked.height },
-    };
-    const questBytes = questPlan && questPacked
-      ? applyPoe2QuestRewards(manifest, questPlan, questPacked.packed, outDataDir)
-      : null;
-
     const manifestPath = path.join(outSpritesDir, 'poe2-tree-sprites.json');
-    fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+    const { actBytes, inactBytes, framesBytes, poe2OilsBytes, questBytes } = publishStagedSpriteOutputs(
+      outSpritesDir,
+      (stageDir) => {
+        const stagedActive = path.join(stageDir, path.basename(activeSheetRel));
+        const stagedInactive = path.join(stageDir, path.basename(inactiveSheetRel));
+        const stagedFrames = path.join(stageDir, path.basename(framesSheetRel));
+        const stagedOils = path.join(stageDir, path.basename(poe2OilSheetRel));
+        const stagedManifest = path.join(stageDir, 'poe2-tree-sprites.json');
+
+        const actB = encodeRgba(activePacked.rgba, activePacked.width, activePacked.height, stagedActive, 'jpg');
+        const inactB = encodeRgba(inactivePacked.rgba, inactivePacked.width, inactivePacked.height, stagedInactive, 'jpg');
+        const framesB = encodeRgba(framesPacked.rgba, framesPacked.width, framesPacked.height, stagedFrames, 'png');
+        const oilsB = encodeRgba(poe2OilsPacked.rgba, poe2OilsPacked.width, poe2OilsPacked.height, stagedOils, 'png');
+
+        const manifest: TreeNodeSpriteManifest = {
+          schemaVersion: 1,
+          game: 'poe2',
+          treeVersion,
+          supportedVersions: legacyTreeJson ? [treeVersion, legacyVersion] : [treeVersion],
+          sheets: {
+            active: activeSheetRel,
+            inactive: inactiveSheetRel,
+            frames: framesSheetRel,
+            oils: poe2OilSheetRel,
+          },
+          activeIcons: activePacked.rects,
+          inactiveIcons: inactivePacked.rects,
+          nodeIcons,
+          ...(Object.keys(versionNodeIcons).length > 0 ? { versionNodeIcons } : {}),
+          frames,
+          jewelArt,
+          oilArt: poe2OilsPacked.rects,
+          oilSheetSize: { w: poe2OilsPacked.width, h: poe2OilsPacked.height },
+        };
+        const moves = [
+          { stagedPath: stagedActive, finalPath: path.join(outDataDir, activeSheetRel) },
+          { stagedPath: stagedInactive, finalPath: path.join(outDataDir, inactiveSheetRel) },
+          { stagedPath: stagedFrames, finalPath: path.join(outDataDir, framesSheetRel) },
+          { stagedPath: stagedOils, finalPath: path.join(outDataDir, poe2OilSheetRel) },
+        ];
+        let questB: number | null = null;
+        if (questPlan && questPacked) {
+          const stagedQuest = path.join(stageDir, 'poe2-quest-rewards.png');
+          questB = applyPoe2QuestRewards(manifest, questPlan, questPacked.packed, stagedQuest);
+          moves.push({ stagedPath: stagedQuest, finalPath: path.join(outDataDir, manifest.sheets.questRewards!) });
+        }
+        fs.writeFileSync(stagedManifest, JSON.stringify(manifest));
+        // Always commit the manifest last so readers never see a manifest referencing missing sheets.
+        moves.push({ stagedPath: stagedManifest, finalPath: manifestPath });
+        return {
+          moves,
+          result: { actBytes: actB, inactBytes: inactB, framesBytes: framesB, poe2OilsBytes: oilsB, questBytes: questB },
+        };
+      },
+    );
 
     console.log(`PoE 2 (${treeVersion}) sprite export complete:`);
     console.log(`  skills active:   ${(actBytes / 1024).toFixed(1)} kB (${activePacked.width}x${activePacked.height}, ${activePackItems.length} icons)`);
@@ -1091,7 +1190,8 @@ export function exportPoe2(options?: {
 export function exportPoe2QuestRewards(options?: { oracleRoot?: string; outDataDir?: string }): void {
   const oracleRoot = options?.oracleRoot ? path.resolve(options.oracleRoot) : ORACLE_ROOT;
   const outDataDir = options?.outDataDir ? path.resolve(options.outDataDir) : OUT_DATA;
-  const manifestPath = path.join(outDataDir, 'sprites', 'poe2-tree-sprites.json');
+  const outSpritesDir = path.join(outDataDir, 'sprites');
+  const manifestPath = path.join(outSpritesDir, 'poe2-tree-sprites.json');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as TreeNodeSpriteManifest;
   if (manifest.game !== 'poe2' || manifest.treeVersion !== '1_0') {
     throw new Error('Quest artwork requires the PoE 2 1_0 sprite catalog');
@@ -1102,8 +1202,19 @@ export function exportPoe2QuestRewards(options?: { oracleRoot?: string; outDataD
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'webpob-poe2-quests-'));
   try {
     const { itemsCount, packed } = packPoe2QuestRewards(treeDir, rawTree, plan, tmpDir);
-    const bytes = applyPoe2QuestRewards(manifest, plan, packed, outDataDir);
-    fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+    const bytes = publishStagedSpriteOutputs(outSpritesDir, (stageDir) => {
+      const stagedQuest = path.join(stageDir, 'poe2-quest-rewards.png');
+      const stagedManifest = path.join(stageDir, 'poe2-tree-sprites.json');
+      const questBytes = applyPoe2QuestRewards(manifest, plan, packed, stagedQuest);
+      fs.writeFileSync(stagedManifest, JSON.stringify(manifest));
+      return {
+        moves: [
+          { stagedPath: stagedQuest, finalPath: path.join(outDataDir, manifest.sheets.questRewards!) },
+          { stagedPath: stagedManifest, finalPath: manifestPath },
+        ],
+        result: questBytes,
+      };
+    });
     console.log(`PoE 2 quest rewards: ${itemsCount} sprites, ${packed.width}x${packed.height}, ${bytes} bytes`);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

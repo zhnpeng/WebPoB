@@ -2,25 +2,30 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { exportPoe2, exportPoe2QuestRewards } from './exportTreeNodeSprites.js';
+import {
+  exportPoe2,
+  exportPoe2QuestRewards,
+  publishStagedSpriteOutputs,
+  validateBc7Crop,
+} from './exportTreeNodeSprites.js';
 
 const tmpDirs: string[] = [];
 const BASE = 'art/textures/interface/2d/2dart/uiimages/ingame/passivetree/';
 
-function defaultDdsCoords(): Record<string, Record<string, number>> {
+function defaultDdsCoords(): Record<string, Record<string, number | number[]>> {
   return {
     'skills_168_168_BC7.dds.zst': Object.fromEntries(
-      Array.from({ length: 24 }, (_, idx) => [`${BASE}bonusicons/icon_${idx}.dds`, idx]),
+      Array.from({ length: 24 }, (_, idx) => [`${BASE}bonusicons/icon_${idx}.dds`, [0, 0, 159, 159, idx + 1]]),
     ),
     'group-background_188_188_BC7.dds.zst': {
-      [`${BASE}bonusbgbuttonhover.dds`]: 0,
-      [`${BASE}bonusbgbuttonnormal.dds`]: 1,
-      [`${BASE}bonusbg.dds`]: 2,
+      [`${BASE}bonusbgbuttonhover.dds`]: [0, 0, 179, 179, 1],
+      [`${BASE}bonusbgbuttonnormal.dds`]: [0, 0, 179, 179, 2],
+      [`${BASE}bonusbg.dds`]: [0, 0, 179, 179, 3],
     },
     'group-background_108_108_BC7.dds.zst': {
-      GoldenNumber1: 0,
-      GoldenNumber2: 1,
-      GoldenNumber3: 2,
+      GoldenNumber1: [0, 0, 99, 99, 1],
+      GoldenNumber2: [0, 0, 99, 99, 2],
+      GoldenNumber3: [0, 0, 99, 99, 3],
     },
   };
 }
@@ -28,7 +33,7 @@ function defaultDdsCoords(): Record<string, Record<string, number>> {
 function makeFixture(opts: {
   treeVersion?: string;
   nodes?: Record<string, unknown>;
-  ddsCoords?: Record<string, Record<string, number>>;
+  ddsCoords?: Record<string, Record<string, number | number[]>>;
 }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'webpob-quest-export-test-'));
   tmpDirs.push(dir);
@@ -62,7 +67,7 @@ function makeFixture(opts: {
     }),
   );
 
-  return { oracleRoot: dir, outDataDir, manifestPath, originalManifestText };
+  return { oracleRoot: dir, outDataDir, spritesDir, manifestPath, originalManifestText };
 }
 
 afterEach(() => {
@@ -71,7 +76,7 @@ afterEach(() => {
   }
 });
 
-describe('exportPoe2 & exportPoe2QuestRewards fail-fast validation', () => {
+describe('exportPoe2 & exportPoe2QuestRewards fail-fast validation and atomic publishing', () => {
   it('rejects non-1_0 sprite catalogs without modifying the manifest', () => {
     const { oracleRoot, outDataDir, manifestPath, originalManifestText } = makeFixture({ treeVersion: '0_5' });
     expect(() => exportPoe2QuestRewards({ oracleRoot, outDataDir })).toThrow(/1_0 sprite catalog/);
@@ -112,6 +117,30 @@ describe('exportPoe2 & exportPoe2QuestRewards fail-fast validation', () => {
     expect(fs.existsSync(path.join(outDataDir, 'sprites/poe2-quest-rewards.png'))).toBe(false);
   });
 
+  it('rejects out-of-bounds or non-positive BC7 crops in both metadata validation and slice decoding', () => {
+    const badCoords = defaultDdsCoords();
+    badCoords['skills_168_168_BC7.dds.zst']![`${BASE}bonusicons/icon_0.dds`] = [0, 0, 999, 159, 1];
+    const { oracleRoot, outDataDir, manifestPath, originalManifestText } = makeFixture({
+      nodes: {
+        '7855': {
+          skill: 7855,
+          isQuestReward: true,
+          icon: `${BASE}bonusicons/icon_0.dds`,
+          options: [{ effectId: 47471, icon: `${BASE}bonusicons/icon_1.dds` }],
+        },
+      },
+      ddsCoords: badCoords,
+    });
+    expect(() => exportPoe2QuestRewards({ oracleRoot, outDataDir })).toThrow(/Invalid BC7 crop/);
+    expect(() => exportPoe2({ oracleRoot, outDataDir })).toThrow(/Invalid BC7 crop/);
+    expect(fs.readFileSync(manifestPath, 'utf8')).toBe(originalManifestText);
+
+    expect(() => validateBc7Crop('test', [0, 0, 999, 159], 168, 168)).toThrow(/Invalid BC7 crop/);
+    expect(() => validateBc7Crop('test', [-1, 0, 159, 159], 168, 168)).toThrow(/Invalid BC7 crop/);
+    expect(() => validateBc7Crop('test', [0, 0, 0, 159], 168, 168)).toThrow(/Invalid BC7 crop/);
+    expect(() => validateBc7Crop('test', [0, 0, 159, 159], 168, 168)).not.toThrow();
+  });
+
   it('validates quest reward icons before exportPoe2 overwrites the existing manifest', () => {
     const { oracleRoot, outDataDir, manifestPath, originalManifestText } = makeFixture({
       nodes: {
@@ -124,9 +153,44 @@ describe('exportPoe2 & exportPoe2QuestRewards fail-fast validation', () => {
       },
     });
     expect(() => exportPoe2({ oracleRoot, outDataDir })).toThrow(/Unknown quest icon/);
-    // Existing manifest (with questRewards) must remain untouched when quest validation fails.
     expect(fs.readFileSync(manifestPath, 'utf8')).toBe(originalManifestText);
     expect(fs.existsSync(path.join(outDataDir, 'sprites/poe2-skills-active.jpg'))).toBe(false);
+  });
+
+  it('preserves live sprite files and manifest when staged encoding fails partway and cleans staging dirs', () => {
+    const { spritesDir, manifestPath, originalManifestText } = makeFixture({});
+    const liveSheet = path.join(spritesDir, 'poe2-skills-active.jpg');
+    fs.writeFileSync(liveSheet, 'original-live-sheet');
+
+    expect(() =>
+      publishStagedSpriteOutputs(spritesDir, (stageDir) => {
+        const stagedSheet = path.join(stageDir, 'poe2-skills-active.jpg');
+        fs.writeFileSync(stagedSheet, 'new-sheet-bytes');
+        throw new Error('Simulated quest PNG encode failure');
+      }),
+    ).toThrow(/Simulated quest PNG encode failure/);
+
+    expect(fs.readFileSync(liveSheet, 'utf8')).toBe('original-live-sheet');
+    expect(fs.readFileSync(manifestPath, 'utf8')).toBe(originalManifestText);
+    expect(fs.readdirSync(spritesDir).filter((name) => name.startsWith('.stage-'))).toEqual([]);
+
+    const result = publishStagedSpriteOutputs(spritesDir, (stageDir) => {
+      const stagedSheet = path.join(stageDir, 'poe2-skills-active.jpg');
+      const stagedManifest = path.join(stageDir, 'poe2-tree-sprites.json');
+      fs.writeFileSync(stagedSheet, 'committed-sheet-bytes');
+      fs.writeFileSync(stagedManifest, '{"committed":true}');
+      return {
+        moves: [
+          { stagedPath: stagedSheet, finalPath: liveSheet },
+          { stagedPath: stagedManifest, finalPath: manifestPath },
+        ],
+        result: 42,
+      };
+    });
+    expect(result).toBe(42);
+    expect(fs.readFileSync(liveSheet, 'utf8')).toBe('committed-sheet-bytes');
+    expect(fs.readFileSync(manifestPath, 'utf8')).toBe('{"committed":true}');
+    expect(fs.readdirSync(spritesDir).filter((name) => name.startsWith('.stage-'))).toEqual([]);
   });
 
   it('keeps default exportPoe2 targeting 1_0 with atomic quest rewards inclusion', () => {
