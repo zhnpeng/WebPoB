@@ -2121,7 +2121,7 @@ Reserves 25% of Life
   },
   {
     id: 'poe2_v027_quest_gembloom_charm_empty',
-    title: 'PoE 2 1.0 — Gembloom Skull quest node (46213, +30 Spirit) & inactive Ruby Charm occupies slot (#2970, #2958)',
+    title: 'PoE 2 1.0 — Gembloom Skull quest node (46213, +30 Spirit) & inactive Ruby Charm occupies 1 of 2 belt slots (+40 Spirit, #2970, #2958)',
     game: 'poe2',
     xml: `<?xml version="1.0" encoding="UTF-8"?>
 <PathOfBuilding2>
@@ -2148,11 +2148,45 @@ Test Bow
 Warmonger Bow
 Implicits: 0
     </Item>
+    <Item id="3">
+Rarity: NORMAL
+Rawhide Belt
+Implicits: 1
+Has 2 Charm Slots
+    </Item>
     <ItemSet id="1">
       <Slot name="Weapon 1" itemId="2"/>
+      <Slot name="Belt" itemId="3"/>
       <Slot name="Charm 1" itemId="1" active="false"/>
     </ItemSet>
   </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="+40 to Spirit for each of your empty Charm slots"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v027_kurgals_leash_sniper',
+    title: 'PoE 2 1.0 — Skeletal Sniper with Kurgal’s Leash grants Unholy Might on ordinary upstream XML (#2888)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 Kurgal's Leash Sniper"/>
+  <Tree activeSpec="1">
+    <Spec title="Sorceress" treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447,46213,14354,55625"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Skeletal Sniper">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSkeletalSniper" skillId="SkeletalSniperPlayer" nameSpec="Skeletal Sniper" variantId="SkeletalSniper" level="10" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemKurgalsLeash" skillId="SupportKurgalsLeashPlayer" nameSpec="Kurgal's Leash" variantId="SupportKurgalsLeash" level="1" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
   <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
   <Notes/>
 </PathOfBuilding2>`,

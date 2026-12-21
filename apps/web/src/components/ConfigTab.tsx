@@ -2440,7 +2440,7 @@ export function ConfigTab() {
               </label>
             )}
 
-            {build.game === 'poe1' && isVisible('bannerPlanted') && (
+            {isVisible('bannerPlanted') && (
               <label className="flex min-w-0 items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
@@ -2452,7 +2452,7 @@ export function ConfigTab() {
                   {uiText(
                     locale,
                     '战旗已插下',
-                    'Banner Planted (Max Valour)',
+                    build.game === 'poe2' ? 'Banner Planted' : 'Banner Planted (Max Valour)',
                     '戰旗已插下',
                   )}
                 </span>

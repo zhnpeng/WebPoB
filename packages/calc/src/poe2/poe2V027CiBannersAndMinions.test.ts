@@ -4,6 +4,7 @@ import { ModFlag, type Build, type GemInstance } from '@webpob/core';
 import {
   createEmptyBuild, getGemById, hydrateCompactTree, registerGemsData, registerTreeData,
 } from '@webpob/data';
+import { buildToPobXml, xmlToBuild } from '@webpob/codec';
 import { runCalcSetup } from '../calcSetup.js';
 import { runCalcDefence } from '../calcDefence.js';
 import { calculateBuild } from '../engine.js';
@@ -193,5 +194,90 @@ describe('PoB2 v0.27 banners and minions', () => {
     expect(evaluateSpiritReservations(b, new ModDB(), 100).entries[0])
       .toMatchObject({ count: count ?? 2, freeCount: 2, reserved: 0, activeInWeaponSet: true });
     expect(minion(new ModDB(), active).activeCount).toBe(count ?? 2);
+  });
+
+  it('preserves explicit Rattling Sceptre count=1 across XML import/export while absent count defaults to 2 (#2941)', () => {
+    const makeXml = (countAttrs: string) => `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec title="Witch" treeVersion="1_0" classId="3" classInternalId="3" ascendClassId="0" nodes="54447,46213"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" slot="Weapon 1" source="Item:1:Rattling Sceptre" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true"${countAttrs} label="Skeletal Warrior">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSkeletalWarrior" skillId="SkeletalWarriorPlayer" nameSpec="Skeletal Warrior" level="10" quality="0" enabled="true" fromItem="true"${countAttrs.includes('groupCount="1"') ? ' count="1"' : ''}/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: NORMAL
+Rattling Sceptre
+Implicits: 1
+Grants Skill: Level 10 Skeletal Warrior Minion
+    </Item>
+    <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+</PathOfBuilding2>`;
+
+    // Absent count defaults to 2 free Skeletal Warriors.
+    const defaultBuild = xmlToBuild(makeXml(''));
+    expect(defaultBuild.skills[0]!.gems[0]!.count).toBeUndefined();
+    expect(evaluateSpiritReservations(defaultBuild, new ModDB(), 100).entries[0]).toMatchObject({ count: 2, freeCount: 2, reserved: 0 });
+
+    // Explicit groupCount="1" / count="1" survives import, export, and re-import.
+    const explicitOne = xmlToBuild(makeXml(' groupCount="1"'));
+    expect(explicitOne.skills[0]!.gems[0]!.count).toBe(1);
+    expect(evaluateSpiritReservations(explicitOne, new ModDB(), 100).entries[0]).toMatchObject({ count: 1, freeCount: 2, reserved: 0 });
+    const roundTripped = xmlToBuild(buildToPobXml(explicitOne));
+    expect(roundTripped.skills[0]!.gems[0]!.count).toBe(1);
+    expect(evaluateSpiritReservations(roundTripped, new ModDB(), 100).entries[0]).toMatchObject({ count: 1, freeCount: 2, reserved: 0 });
+  });
+
+  it('activates Kurgal’s Leash Unholy Might on ordinary upstream XML with empty ConfigSet while honoring commandActive=false (#2888)', () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec title="Sorceress" treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447,46213,14354,55625"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Skeletal Sniper">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSkeletalSniper" skillId="SkeletalSniperPlayer" nameSpec="Skeletal Sniper" level="10" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemKurgalsLeash" skillId="SupportKurgalsLeashPlayer" nameSpec="Kurgal's Leash" level="1" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+</PathOfBuilding2>`;
+    const parsed = xmlToBuild(xml);
+    const setupDefault = runCalcSetup(parsed);
+    runCalcDefence(parsed, setupDefault);
+    expect(setupDefault.db.sum('BASE', 'DamageGainAsChaos')).toBe(30);
+    const defaultMinionDps = minion(setupDefault.auraMinionDb, parsed.skills[0]!.gems[0]!).total.hitDps;
+    expect(defaultMinionDps).toBeGreaterThan(20);
+
+    // Explicit commandActive=false disables Kurgal's Leash.
+    const disabled = { ...parsed, config: { ...parsed.config, rawInputs: { commandActive: false } } };
+    const setupDisabled = runCalcSetup(disabled);
+    runCalcDefence(disabled, setupDisabled);
+    expect(setupDisabled.db.sum('BASE', 'DamageGainAsChaos')).toBe(0);
+    expect(minion(setupDisabled.auraMinionDb, disabled.skills[0]!.gems[0]!).total.hitDps).toBeLessThan(defaultMinionDps);
+  });
+
+  it('forwards imported PoE 2 Party (Aura) banner modifiers to ordinary minions while excluding Artillery Squad (#2807)', () => {
+    const b = build('poe2_skeletalwarrior');
+    b.config.importedPartyMods = [
+      { name: 'FireResist', type: 'BASE', value: 25, flags: 0, keywordFlags: 0, source: 'Party (Aura): War Banner' },
+      { name: 'Speed', type: 'INC', value: 25, flags: ModFlag.Attack, keywordFlags: 0, source: 'Party (Aura): War Banner' },
+    ];
+    const baselineSetup = runCalcSetup(build('poe2_skeletalwarrior'));
+    const setup = runCalcSetup(b);
+    expect(setup.db.sum('BASE', 'FireResist') - baselineSetup.db.sum('BASE', 'FireResist')).toBe(25);
+    expect(setup.auraMinionDb.sum('BASE', 'FireResist')).toBe(25);
+    const normal = gem('poe2_skeletalwarrior');
+    const hidden = gem('poe2_supportingfire');
+    expect(minion(setup.auraMinionDb, normal).total.hitDps).toBeGreaterThan(minion(new ModDB(), normal).total.hitDps);
+    expect(minion(setup.auraMinionDb, hidden).total.hitDps).toBe(minion(new ModDB(), hidden).total.hitDps);
   });
 });

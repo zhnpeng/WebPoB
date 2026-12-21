@@ -1748,8 +1748,7 @@ export function analyzeConfigRelevance(
   pushControl({
     id: 'bannerPlanted',
     section: 'buffsAndAilments',
-    game: 'poe1',
-    labelEn: 'Banner Planted (Max Valour)',
+    labelEn: build.game === 'poe2' ? 'Banner Planted' : 'Banner Planted (Max Valour)',
     labelZhCn: '战旗已插下',
     labelZhTw: '戰旗已插下',
     keywords: ['banner', 'war banner', 'dread banner', 'defiance banner', '战旗', '戰旗'],

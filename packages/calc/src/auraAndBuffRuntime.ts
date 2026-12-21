@@ -1450,7 +1450,9 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
 
     if (build.game === 'poe2' && !inactiveSigilOnlyMode) {
       const inputs = build.config.rawInputs;
-      const commanded = inputs?.conditionUsedCommandSkillRecently ?? inputs?.conditionCommand ?? inputs?.commandActive;
+      const explicitCommanded = inputs?.conditionUsedCommandSkillRecently ?? inputs?.conditionCommand ?? inputs?.commandActive;
+      // Upstream #2888 applies Kurgal's Leash Unholy Might on commandable minion groups by default unless explicitly disabled.
+      const commanded = explicitCommanded !== false;
       const linked = group.gems.some(gem => gem.enabled && gem.gemId === 'poe2_kurgalsleashsupport');
       if (commanded && (linked || playerDb.flag('UnholyMightOnCommand'))) {
         for (const gem of group.gems) {

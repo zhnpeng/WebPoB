@@ -816,8 +816,12 @@ export function buildToPobXml(build: Build): string {
           ? ` statSetIndex="${group.statSetIndex}" statSetIndexCalcs="${group.statSetIndex}"`
           : '';
       const groupSourceAttr = group.source ? ` source="${escapeXml(group.source)}"` : '';
+      const groupCountAttr =
+        build.game === 'poe2' && Boolean(group.source?.startsWith('Item:')) && group.gems[0]?.count !== undefined && group.gems[0].count >= 1
+          ? ` groupCount="${group.gems[0].count}"`
+          : '';
       lines.push(
-        `      <Skill enabled="${group.enabled}" mainActiveSkill="${mainActive}" mainActiveSkillCalcs="${mainActive}"${fullDpsAttr}${groupPartAttr}${groupStatSetAttr}${groupSourceAttr} label="${escapeXml(group.label)}"${slotAttr}${wsAttr}${poe2SetAttrs}>`,
+        `      <Skill enabled="${group.enabled}" mainActiveSkill="${mainActive}" mainActiveSkillCalcs="${mainActive}"${fullDpsAttr}${groupPartAttr}${groupStatSetAttr}${groupSourceAttr}${groupCountAttr} label="${escapeXml(group.label)}"${slotAttr}${wsAttr}${poe2SetAttrs}>`,
       );
       for (const gem of group.gems) {
         const def = gemsCatalog.find((g) => g.id === gem.gemId);
@@ -843,7 +847,9 @@ export function buildToPobXml(build: Build): string {
             : def
               ? def.name.en.replace(/\s+Support$/i, '')
               : gem.gemId);
-        const countAttr = (gem.count && gem.count > 1 ? ` count="${gem.count}"` : '') +
+        const isPoe2GrantedGem =
+          build.game === 'poe2' && (Boolean(gem.fromItem) || Boolean(group.source?.startsWith('Item:')));
+        const countAttr = (gem.count !== undefined && (gem.count > 1 || (isPoe2GrantedGem && gem.count === 1)) ? ` count="${gem.count}"` : '') +
           (gem.noReservation !== undefined ? ` noReservation="${gem.noReservation}"` : '');
         const gemPartAttr =
           gem.skillPart !== undefined && gem.skillPart >= 1
@@ -2185,7 +2191,14 @@ export function xmlToBuild(xml: string): Build {
               ? { skillMinionItemSet: gAttrs.skillMinionItemSet } : {}),
             ...(gAttrs.nameSpec ? { nameSpec: gAttrs.nameSpec } : {}),
             ...(gAttrs.skillId && gAttrs.skillId !== 'nil' ? { skillIdAttr: gAttrs.skillId } : {}),
-            ...(Number.isFinite(parsedCount) && parsedCount > 1 ? { count: Math.round(parsedCount) } : {}),
+            ...(gAttrs.count !== undefined &&
+              Number.isFinite(parsedCount) &&
+              (parsedCount > 1 ||
+                (game === 'poe2' &&
+                  parsedCount === 1 &&
+                  (gAttrs.fromItem === 'true' || (gems.length === 0 && Boolean(attrs.source && /^Item:/i.test(attrs.source))))))
+              ? { count: Math.round(parsedCount) }
+              : {}),
             ...(gemSkillPart !== undefined ? { skillPart: gemSkillPart } : {}),
             ...(gemStatSetIndex !== undefined ? { statSetIndex: gemStatSetIndex } : {}),
             ...(gemStageCount !== undefined ? { stageCount: gemStageCount } : {}),
@@ -2314,7 +2327,13 @@ export function xmlToBuild(xml: string): Build {
       }
       if (gems.length > 0) {
         const parsedGroupCount = parsePositiveIntAttr(attrs.groupCount);
-        if (parsedGroupCount !== undefined && parsedGroupCount > 1 && gems.length === 1 && !gems[0]!.count) {
+        const primaryIsPoe2Granted =
+          game === 'poe2' && (Boolean(gems[0]!.fromItem) || Boolean(attrs.source && /^Item:/i.test(attrs.source)));
+        if (
+          parsedGroupCount !== undefined &&
+          gems[0]!.count === undefined &&
+          ((parsedGroupCount > 1 && gems.length === 1) || (primaryIsPoe2Granted && parsedGroupCount >= 1))
+        ) {
           gems[0]!.count = parsedGroupCount;
         }
         let weaponSets = parseSkillWeaponSets(attrs, game);
