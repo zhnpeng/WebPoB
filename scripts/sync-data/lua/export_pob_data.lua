@@ -44,7 +44,9 @@ local function escapeStr(s)
   return s:gsub('\\', '\\\\'):gsub('"', '\\"'):gsub('\n', '\\n'):gsub('\r', '\\r'):gsub('\t', '\\t')
 end
 
+local emptyArray = {}
 local function toJson(val)
+  if val == emptyArray then return "[]" end
   local t = type(val)
   if t == "nil" then return "null" end
   if t == "boolean" then return val and "true" or "false" end
@@ -761,6 +763,60 @@ local function extractLevelSnapshot(ge, ss, level)
   return out, stats, lvl, ssLvl
 end
 
+-- PoE 2 reuses enum values for renamed types. The reverse lookup built by
+-- pairs() can return either alias, so prefer the 1.0 names on both sides.
+local poe2TypeNames = {}
+if isPoe2 then
+  for _, name in ipairs({ "Hit", "ShieldSkill", "Strike", "TriggersOtherSkill", "TriggeredByTrap" }) do
+    if SkillType[name] then poe2TypeNames[SkillType[name]] = name end
+  end
+end
+
+local function typeNames(types, ordered)
+  if not types then return nil end
+  local names = {}
+  if ordered then
+    -- Support expressions are postfix programs. Preserve order and repeats.
+    for _, id in ipairs(types) do
+      names[#names + 1] = assert(poe2TypeNames[id] or SkillTypeName[id])
+    end
+  else
+    for id, enabled in pairs(types) do
+      if enabled then names[#names + 1] = assert(poe2TypeNames[id] or SkillTypeName[id]) end
+    end
+    table.sort(names)
+  end
+  if #names > 0 then return names end
+end
+
+local function exportPoe2Compatibility(rec, ge, additional)
+  rec.stypes = typeNames(ge.skillTypes)
+  rec.mstypes = typeNames(ge.minionSkillTypes)
+  rec.reqTypes = typeNames(ge.requireSkillTypes, true)
+  rec.excTypes = typeNames(ge.excludeSkillTypes, true)
+  rec.addTypes = typeNames(ge.addSkillTypes, true)
+  if ge.support then
+    if ge.ignoreMinionTypes then rec.imt = 1 end
+    if ge.supportGemsOnly then rec.sgo = 1 end
+    return
+  end
+  if ge.cannotBeSupported then rec.cbs = 1 end
+  -- A type excluded on one effect must not disqualify a different effect.
+  for _, id in ipairs(additional) do
+    local effect = data.skills[id]
+    if effect and not effect.support and not effect.hideFromSideBar and effect.statSets and effect.statSets[1] then
+      local st = typeNames(effect.skillTypes)
+      local mst = typeNames(effect.minionSkillTypes)
+      local cbs = effect.cannotBeSupported and 1 or nil
+      if cbs ~= rec.cbs or table.concat(st or {}, ",") ~= table.concat(rec.stypes or {}, ",")
+          or table.concat(mst or {}, ",") ~= table.concat(rec.mstypes or {}, ",") then
+        rec.astypes = rec.astypes or {}
+        table.insert(rec.astypes, { id = id, st = st or emptyArray, mst = mst, cbs = cbs })
+      end
+    end
+  end
+end
+
 -- 3. Export Enriched Official Gems
 local gemsOut = {}
 local gemKeys = {}
@@ -784,10 +840,6 @@ for _, gemKey in ipairs(gemKeys) do
           sup = ge.support and 1 or 0,
         }
         -- Preserve structured PoE2 metadata needed by the web contract.
-        if ge.skillTypes then rec.stypes = ge.skillTypes end
-        if ge.requireSkillTypes then rec.reqTypes = ge.requireSkillTypes end
-        if ge.excludeSkillTypes then rec.excTypes = ge.excludeSkillTypes end
-        if ge.addSkillTypes then rec.addTypes = ge.addSkillTypes end
         if ge.supportContext then rec.supportContext = ge.supportContext end
         local additional = {}
         for k, v in pairs(g) do
@@ -796,6 +848,14 @@ for _, gemKey in ipairs(gemKeys) do
         if g.secondaryGrantedEffectId then table.insert(additional, g.secondaryGrantedEffectId) end
         table.sort(additional)
         if #additional > 0 then rec.additionalGrantedEffectIds = additional end
+        if isPoe2 then
+          exportPoe2Compatibility(rec, ge, additional)
+        else
+          rec.stypes = ge.skillTypes
+          rec.reqTypes = ge.requireSkillTypes
+          rec.excTypes = ge.excludeSkillTypes
+          rec.addTypes = ge.addSkillTypes
+        end
         if ge.skillData then
           rec.sdata = {}
           for k, v in pairs(ge.skillData) do rec.sdata[k] = v end

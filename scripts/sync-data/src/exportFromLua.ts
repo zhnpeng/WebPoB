@@ -352,6 +352,14 @@ async function runGameExport(game: 'poe1' | 'poe2') {
     if (lua.st !== undefined && lua.st.length > 0) enriched.st = lua.st;
     if (lua.qs !== undefined) enriched.qs = lua.qs;
     if (lua.ls !== undefined) enriched.ls = lua.ls;
+    if (game === 'poe2') {
+      // These sparse fields disappear when the upstream effect no longer qualifies.
+      for (const key of ['astypes', 'imt', 'sgo', 'cbs']) {
+        if (lua[key] !== undefined) enriched[key] = lua[key];
+        else delete enriched[key];
+      }
+      if (lua.mstypes !== undefined) enriched.mstypes = lua.mstypes;
+    }
     for (const key of ['cmods', 'qmods', 'stypes', 'reqTypes', 'addTypes', 'excTypes', 'parts', 'altIds', 'supportContext', 'additionalGrantedEffectIds', 'zhTw', 'desc', 'descZh', 'descZhTw', 'cls', 'tier', 'attr', 'statSets', 'gid']) {
       if (lua[key] !== undefined) enriched[key] = lua[key];
     }
@@ -359,6 +367,7 @@ async function runGameExport(game: 'poe1' | 'poe2') {
   });
 
   const outPayload = {
+    ...existing,
     game,
     count: mergedGems.length,
     gems: mergedGems,
