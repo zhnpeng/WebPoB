@@ -1142,6 +1142,76 @@ describe('PoE 2 conditional crafting routes', () => {
     }
   });
 
+  function fivePrefixReveal(prices: Record<string, number> = {}) {
+    const data = tinySolverContext([...'ABCDE'].map((group) => solverMod(group, 'P')).concat(solverMod('Keep', 'S')));
+    data.meta.bones = bones();
+    const goal = { ...base, targets: [prefix('B'), prefix('A')] };
+    const report = solveCraftingRoutes(goal, data, cheapPrices({ Bone: 0.001, OmenofSinistralNecromancy: 0.001, ...prices }));
+    const route = report.routes.find((r) => r.strategyId === 'optimal_mdp')!;
+    return { data, goal, route, policy: route.policy };
+  }
+
+  it('excludes B from both the directed reveal and the unforced side weights when B is present', () => {
+    const key = 'R:1:0:0:0';
+    const { policy } = fivePrefixReveal();
+    expect(policy.stateActionByKey.get(key)).toMatchObject({
+      action: { kind: 'bone', id: 'Bone' }, omenIds: ['OmenofSinistralNecromancy'],
+    });
+    const edges = policy.transitionsByKey!.get(key)!;
+    expect(edges).toHaveLength(2);
+    expect(edges.find((e) => e.key === 'R:3:0:0:2')?.prob).toBeCloseTo(3 / 4, 12);
+    expect(edges.find((e) => e.key.startsWith('R:1:1:0:1'))?.prob).toBeCloseTo(1 / 4, 12);
+
+    const unforced = fivePrefixReveal({ OmenofSinistralNecromancy: 500 }).policy;
+    expect(unforced.stateActionByKey.get(key)?.omenIds).toEqual([]);
+    const mixed = unforced.transitionsByKey!.get(key)!;
+    expect(mixed.find((e) => e.key === 'R:1:0:1:1')?.prob).toBeCloseTo(1 / 5, 12);
+    expect(mixed.find((e) => e.key === 'R:3:0:0:2')?.prob).toBeCloseTo(4 / 5 * 3 / 4, 12);
+  });
+
+  it.each([false, true])('picks the first wanted family after removing B from a full side (Echoes %s)', (echoes) => {
+    const { policy, data, goal, route } = fivePrefixReveal({ OmenofAbyssalEchoes: echoes ? 0.00001 : 100 });
+    const key = 'R:1:2:0:0';
+    const spec = policy.stateActionByKey.get(key)!;
+    expect(spec.action).toEqual({ kind: 'bone', id: 'Bone' });
+    expect(spec.omenIds.includes('OmenofAbyssalEchoes')).toBe(echoes);
+    const edges = policy.transitionsByKey!.get(key)!;
+    // One of three victims is B. Its removal restores all five families.
+    // The three destinations below can only be reached via that victim.
+    const givenBRemoved = (to: string) => edges.find((edge) => edge.key === to)!.prob * 3;
+    const hit = 0.45 * (echoes ? 1.1 : 1);
+    expect(givenBRemoved('R:1:2:0:2')).toBeCloseTo(hit, 12);
+    expect(givenBRemoved('R:2:2:0:2')).toBeCloseTo(hit, 12);
+    expect(givenBRemoved('R:0:3:0:1')).toBeCloseTo(echoes ? 0.01 : 0.10, 12);
+    expect(edges.reduce((sum, e) => sum + e.prob, 0)).toBeCloseTo(1, 12);
+
+    const revealedChoices = ['C', 'A', 'B'].map((g) =>
+      instantiateRolledMod(data.modById.get(g)!, 'P', () => 0, { isDesecrated: true }));
+    const advice = adviseLiveNextStep({ ...rare(data), pendingDesecration: {
+      side: 'P', boneId: 'Bone', minLevel: 0, revealedChoices, rerollsRemaining: echoes ? 1 : 0,
+    } }, route, goal, data);
+    expect(advice.recommendedRevealChoiceIndex).toBe(1);
+  });
+
+  it('takes a wanted reveal ahead of an earlier blocker and only blocks on a target miss', () => {
+    const { policy, data, goal, route } = fivePrefixReveal();
+    const key = 'R:1:0:0:0';
+    const spec = policy.stateActionByKey.get(key)!;
+    expect(spec.kind).toBe('desecrate_block');
+    const edges = policy.transitionsByKey!.get(key)!;
+    // All three unwanted families appear together exactly when A misses.
+    expect(edges.find((e) => e.key === 'R:1:1:0:1:bP')?.prob).toBeCloseTo(1 / 4, 12);
+    expect(policy.stateProgressProbByKey.get(key)).toBeCloseTo(1, 12);
+    const state = rare(data);
+    state.prefixes.push(instantiateRolledMod(data.modById.get('B')!, 'P', () => 0));
+    const revealedChoices = [spec.blockerGroup!, 'A', 'D'].map((g) =>
+      instantiateRolledMod(data.modById.get(g)!, 'P', () => 0, { isDesecrated: true }));
+    const advice = adviseLiveNextStep({ ...state, pendingDesecration: {
+      side: 'P', boneId: 'Bone', minLevel: 0, revealedChoices, rerollsRemaining: 0,
+    } }, route, goal, data);
+    expect(advice.recommendedRevealChoiceIndex).toBe(1);
+  });
+
   it('plans a Well reveal for ordinary goals without counting them as exclusive (#54)', () => {
     const data = tinySolverContext([solverMod('Keep', 'S'), solverMod('Goal', 'P'), solverMod('Heavy', 'P'),
       solverMod('Exclusive', 'P', 1, 'desecrated')]);
@@ -1214,11 +1284,15 @@ describe('PoE 2 conditional crafting routes', () => {
     const key = 'R:1:0:0:0';
     expect(route.policy.stateActionByKey.get(key)?.kind).toBe('desecrate_block');
     const edges = route.policy.transitionsByKey!.get(key)!;
-    expect(edges.map((e) => e.key)).toEqual(['R:1:1:0:1:bP', 'R:1:1:0:1']);
-    expect(edges[0]!.prob).toBeCloseTo(0.75);
-    expect(route.policy.stateProgressProbByKey.get(key)).toBeCloseTo(0.75);
-    expect(edges[1]!.prob).toBeCloseTo(0.25);
-    expect(edges[0]!.prob + edges[1]!.prob).toBe(1);
+    // Heavy appears 3/4 of the time. Half the sets contain both Heavy
+    // and Goal, whose item tier wins over Heavy with probability 1/1001.
+    const hit = 0.75 / 1001;
+    const block = 0.75 - 0.5 / 1001;
+    expect(edges.find((e) => e.key === 'R:3:0:0:2')?.prob).toBeCloseTo(hit, 12);
+    expect(edges.find((e) => e.key === 'R:1:1:0:1:bP')?.prob).toBeCloseTo(block, 12);
+    expect(edges.find((e) => e.key === 'R:1:1:0:1')?.prob).toBeCloseTo(1 - hit - block, 12);
+    expect(route.policy.stateProgressProbByKey.get(key)).toBeCloseTo(hit + block, 12);
+    expect(edges.reduce((sum, e) => sum + e.prob, 0)).toBeCloseTo(1, 12);
   });
 
   it('charges for Crimson Copper and guides the real T3 → T2 mark and bench sequence', () => {

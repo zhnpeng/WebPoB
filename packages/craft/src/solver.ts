@@ -24,6 +24,7 @@ import {
   type CraftDataContext,
   type CraftedAffixInstance,
   type CraftingItemState,
+  type MotherAffixGroup,
 } from './types.js';
 
 /* ========================= Price Table & Target Goal Types ========================= */
@@ -530,13 +531,10 @@ interface AnalyzedDesecrateOption {
   boneEn: string;
   boneZh: string;
   boneZhTw: string;
-  minLevel: number;
   bossOmenId?: string;
   sideOmenId?: string;
   useEchoes: boolean;
-  hitProbByTarget: Map<number, number>;
-  sideProbP: number;
-  sideProbS: number;
+  reveal: Record<'P' | 'S', RevealSide>;
   attemptCostEx: number;
   materials: Record<string, number>;
 }
@@ -602,7 +600,7 @@ interface GoalAnalysisBundle {
   targets: AnalyzedTargetMeta[];
   sideStats: Record<'P' | 'S', Record<CutoffLevel, PrecomputedSideCutoffStats>>;
   desecrateOptions: AnalyzedDesecrateOption[];
-  blockers?: Partial<Record<'P' | 'S', { spec: CraftSolverActionSpec; probability: number }>>;
+  blockers?: Partial<Record<'P' | 'S', { spec: CraftSolverActionSpec; reveal: RevealSide }>>;
   breachPromotion?: BreachSkillPromotionSpec;
   feasible: boolean;
   infeasibleReason?: { en: string; zh: string; zhTw: string };
@@ -611,45 +609,130 @@ interface GoalAnalysisBundle {
   markMacros?: Map<number, { spec: CraftSolverActionSpec; hitProbability: number; pCount: number; sCount: number } | undefined>;
 }
 
-/**
- * Exact 3-choice weighted draw probability without replacement across distinct MotherAffixGroups:
- * Probability that target group `G` (group weight `Wg`, total pool weight `W`) is among the 3 revealed groups,
- * multiplied by `Whit / Wg` (conditional probability that the rolled tier inside `G` meets `maxTierRank`).
- */
-function computeThreeChoiceRevealHitProb(
-  wHit: number,
-  wGroup: number,
-  otherGroupWeights: readonly number[],
-): number {
-  if (wHit <= 0 || wGroup <= 0) return 0;
-  const tierCond = Math.min(1, wHit / wGroup);
-  const totalW = wGroup + otherGroupWeights.reduce((acc, v) => acc + v, 0);
-  if (totalW <= 0) return 0;
-  if (otherGroupWeights.length < 2) return tierCond;
+interface RevealDistribution {
+  weight: number;
+  hits: Array<{ index: number; prob: number }>;
+  block: number;
+  miss: number;
+}
 
-  // Choice 1 hits G directly:
-  let pGroup = wGroup / totalW;
+interface RevealFamily {
+  occupiedBy: number;
+  weight: number;
+  hits: Array<{ index: number; weight: number }>;
+  missWeight: number;
+  blocker: boolean;
+}
 
-  // Choice 1 hits A != G, Choice 2 hits G, or Choice 1 hits A, Choice 2 hits B, Choice 3 hits G:
-  // Exact 2nd + 3rd draw summation (fast O(M^2) where M <= ~35 desecrated groups -> < 1,200 iterations):
-  const m = otherGroupWeights.length;
-  for (let i = 0; i < m; i++) {
-    const wi = otherGroupWeights[i]!;
-    const p1 = wi / totalW;
-    const rem1 = totalW - wi;
-    if (rem1 <= 0) continue;
-    // Hit G on 2nd draw
-    pGroup += p1 * (wGroup / rem1);
-    // Miss G on 2nd draw (pick j != i), hit G on 3rd draw
-    for (let j = 0; j < m; j++) {
-      if (j === i) continue;
-      const wj = otherGroupWeights[j]!;
-      const rem2 = rem1 - wj;
-      if (rem2 <= 0) continue;
-      pGroup += p1 * (wj / rem1) * (wGroup / rem2);
+interface RevealSide {
+  hasTarget: boolean;
+  hasBlocker: boolean;
+  distribution: (mask: number, echoes: boolean, blocking?: boolean) => RevealDistribution;
+}
+
+function computeThreeChoiceReveal(pool: RevealFamily[], targetCount: number, blocking: boolean): RevealDistribution {
+  const weight = pool.reduce((sum, f) => sum + f.weight, 0);
+  const wanted = pool.filter((f) => f.hits.length);
+  const blockerFamily = blocking ? pool.find((f) => f.blocker) : undefined;
+  const hits = new Float64Array(targetCount);
+  let block = 0;
+  let miss = 0;
+
+  // Live advice takes the first matching choice in draw order. Only expand
+  // misses on draws 1 and 2. On the final draw all other misses can be
+  // summed at once, keeping the work quadratic in the number of families.
+  function draw(prob: number, remaining: number, first?: RevealFamily, second?: RevealFamily) {
+    const scale = prob / remaining;
+    let missWeight = remaining;
+    for (const family of wanted) {
+      if (family === first || family === second) continue;
+      for (const hit of family.hits) {
+        hits[hit.index]! += scale * hit.weight;
+        missWeight -= hit.weight;
+      }
+    }
+    if (!missWeight) return;
+    if (second || pool.length === 1 || (first && pool.length === 2)) {
+      // A blocker is only picked if every choice missed the targets.
+      const blockWeight = !blockerFamily ? 0 : blockerFamily === first || blockerFamily === second
+        ? missWeight : blockerFamily.missWeight;
+      block += scale * blockWeight;
+      miss += scale * (missWeight - blockWeight);
+      return;
+    }
+    for (const family of pool) {
+      if (family === first || !family.missWeight) continue;
+      // Even a rejected tier removes its whole family from later draws.
+      draw(scale * family.missWeight, remaining - family.weight, first ?? family, first ? family : undefined);
     }
   }
-  return Math.min(1, Math.max(0, pGroup * tierCond));
+  if (weight && (wanted.length || blockerFamily)) draw(1, weight);
+  else miss = 1;
+  const result: RevealDistribution = { weight, hits: [], block, miss };
+  hits.forEach((prob, index) => {
+    if (prob > 0) result.hits.push({ index, prob });
+  });
+  return result;
+}
+
+/** Each side is drawn separately, after choosing the side or removing a victim.
+ * Bones and omens with identical pools share the same per-mask distributions. */
+function analyzeRevealSide(groups: MotherAffixGroup[], targets: AnalyzedTargetMeta[], blocker?: string): RevealSide {
+  const families: RevealFamily[] = groups.map((group) => {
+    let occupiedBy = 0;
+    const hits: RevealFamily['hits'] = [];
+    let unclaimed = group.tiers;
+    let missWeight = group.totalWeight;
+    for (const tm of targets) {
+      if (tm.target.group !== group.group || tm.target.groups) continue;
+      occupiedBy |= 1 << tm.index;
+      if (tm.upgradingForgemark || tm.target.side !== group.side) continue;
+      // A tier matching overlapping requests can fill only the first one.
+      const tiers = unclaimed.filter((tier) => tier.tierRank <= tm.target.maxTierRank &&
+        (!tm.target.sourcePool || tier.mod.p === tm.target.sourcePool));
+      if (!tiers.length) continue;
+      tm.canRollDesecrated = true;
+      if (!tm.target.sampleZh && tm.naturalAcceptWeight[0] === 0) {
+        const lines = cleanModPreview(tiers[0]!.mod);
+        tm.labelEn = lines.en;
+        tm.labelZh = lines.zh;
+        tm.labelZhTw = lines.zhTw;
+      }
+      const weight = tiers.reduce((sum, tier) => sum + tier.effectiveWeight, 0);
+      hits.push({ index: tm.index, weight });
+      missWeight -= weight;
+      unclaimed = missWeight ? unclaimed.filter((tier) => !tiers.includes(tier)) : [];
+    }
+    return { occupiedBy, weight: group.totalWeight, hits, missWeight, blocker: group.group === blocker };
+  });
+  const relevantMask = families.reduce((mask, f) => mask | f.occupiedBy, 0);
+  const cache = new Map<number, RevealDistribution>();
+  const distribution = (mask: number, echoes: boolean, blocking = false): RevealDistribution => {
+    const key = (mask & relevantMask) * 4 + Number(echoes) * 2 + Number(blocking);
+    const cached = cache.get(key);
+    if (cached) return cached;
+    if (echoes) {
+      const first = distribution(mask, false, blocking);
+      const scale = 1 + first.miss;
+      const result = {
+        weight: first.weight,
+        hits: first.hits.map(({ index, prob }) => ({ index, prob: prob * scale })),
+        block: first.block * scale, miss: first.miss ** 2,
+      };
+      cache.set(key, result);
+      return result;
+    }
+
+    const pool = families.filter((f) => !(f.occupiedBy & mask));
+    const result = computeThreeChoiceReveal(pool, targets.length, blocking);
+    cache.set(key, result);
+    return result;
+  };
+  return {
+    hasTarget: families.some((f) => f.hits.length),
+    hasBlocker: families.some((f) => f.blocker && f.missWeight),
+    distribution,
+  };
 }
 
 function extractFirstMaxNumber(line: string): number {
@@ -1232,28 +1315,29 @@ function analyzeGoalPool(
   // Analyze Abyssal Desecration options for this base (fast pre-check first)
   const desecrateOptions: AnalyzedDesecrateOption[] = [];
   const desGroup = resolveDesecrationTargetGroup(refState.itemClass);
-  // Side omens select a side without changing its conditional tier weights.
-  const revealReports = new Map<string, ReturnType<typeof computePoolProbabilities>>();
+  // Side omens select from the same conditional pools. Only the cutoff and
+  // boss tag change the underlying family and tier weights.
+  const revealReports = new Map<string, AnalyzedDesecrateOption['reveal']>();
   const revealFor = (minLevel: number, requiredDesecrationTag?: string) => {
     const key = `${minLevel}:${requiredDesecrationTag ?? ''}`;
-    let report = revealReports.get(key);
-    if (!report) {
-      report = computePoolProbabilities(refState, ctx, {
+    let reveal = revealReports.get(key);
+    if (!reveal) {
+      const report = computePoolProbabilities(refState, ctx, {
         pool: 'desecrated', minLevel, requiredDesecrationTag, ignoreSlotCapacity: true,
       });
-      revealReports.set(key, report);
+      reveal = {
+        P: analyzeRevealSide(report.prefixGroups, analyzedTargets, sideStats.P[0].topBlocker?.group),
+        S: analyzeRevealSide(report.suffixGroups, analyzedTargets, sideStats.S[0].topBlocker?.group),
+      };
+      revealReports.set(key, reveal);
     }
-    return report;
+    return reveal;
   };
-  const baseDesecrateProbe = desGroup ? revealFor(0) : null;
   const blockers: GoalAnalysisBundle['blockers'] = {};
   for (const side of ['P', 'S'] as const) {
     const top = sideStats[side][0].topBlocker;
-    if (!top || top.shareOfNonTarget < 0.12 || !baseDesecrateProbe ||
+    if (!desGroup || !top || top.shareOfNonTarget < 0.12 ||
         !analyzedTargets.some((t) => t.target.side === side && t.canRollNaturally)) continue;
-    const groups = side === 'P' ? baseDesecrateProbe.prefixGroups : baseDesecrateProbe.suffixGroups;
-    const family = groups.find((g) => g.group === top.group);
-    if (!family) continue; // A reveal can only block a family it actually offers.
     const bone = ctx.meta.bones.filter((b) => b.targetGroup === desGroup && b.minLevel <= goal.itemLevel &&
       goal.itemLevel <= (b.maxItemLevel ?? Infinity))
       .sort((a, b) => getMaterialPriceEx(a.id, prices, ctx) - getMaterialPriceEx(b.id, prices, ctx))[0];
@@ -1267,23 +1351,10 @@ function analyzeGoalPool(
       labelZh: `${omen.zh} + ${bone.zh} · 主动渎灵屏蔽「${top.zh}」`,
       labelZhTw: `${omen.zhTw} + ${bone.zhTw} · 主動褻瀆屏蔽「${top.zhTw}」`,
     };
-    const reveal = revealFor(bone.minLevel);
-    const choices = side === 'P' ? reveal.prefixGroups : reveal.suffixGroups;
-    const weight = choices.find((g) => g.group === spec.blockerGroup)?.totalWeight ?? 0;
-    const single = computeThreeChoiceRevealHitProb(weight, weight,
-      choices.filter((g) => g.group !== spec.blockerGroup).map((g) => g.totalWeight));
-    const probability = spec.omenIds.includes('OmenofAbyssalEchoes') ? 1 - (1 - single) ** 2 : single;
-    if (probability > 0) blockers[side] = { spec, probability };
+    const reveal = revealFor(bone.minLevel)[side];
+    if (reveal.hasBlocker) blockers[side] = { spec, reveal };
   }
-  const hasAnyDesecrateTarget = Boolean(
-    baseDesecrateProbe &&
-      analyzedTargets.some((tm) =>
-        [...baseDesecrateProbe.prefixGroups, ...baseDesecrateProbe.suffixGroups].some(
-          (g) => g.side === tm.target.side && g.group === tm.target.group,
-        ),
-      ),
-  );
-  if (desGroup && hasAnyDesecrateTarget) {
+  if (desGroup) {
     const validBones = ctx.meta.bones.filter(
       (b) =>
         b.targetGroup === desGroup &&
@@ -1316,35 +1387,9 @@ function analyzeGoalPool(
 
     for (const bone of validBones) {
       for (const boss of bossOmens) {
-        const rep = revealFor(bone.minLevel, boss.tag);
-        if (rep.totalWeight <= 0) continue;
+        const reveal = revealFor(bone.minLevel, boss.tag);
         for (const sideOpt of sideOmens) {
-          const hitProbSingle = new Map<number, number>();
-          for (const tm of analyzedTargets) {
-            if (tm.upgradingForgemark || tm.target.groups || (sideOpt.side && sideOpt.side !== tm.target.side)) continue;
-            const groups = tm.target.side === 'P' ? rep.prefixGroups : rep.suffixGroups;
-            const matchGrp = groups.find((g) => g.group === tm.target.group);
-            if (!matchGrp) continue;
-            const hits = matchGrp.tiers.filter((tier) => tier.tierRank <= tm.target.maxTierRank &&
-              (!tm.target.sourcePool || tier.mod.p === tm.target.sourcePool));
-            if (!hits.length) continue;
-            const wHit = hits.reduce((sum, tier) => sum + tier.effectiveWeight, 0);
-            tm.canRollDesecrated = true;
-            if (!tm.target.sampleZh && tm.naturalAcceptWeight[0] === 0) {
-              const lines = cleanModPreview(hits[0]!.mod);
-              tm.labelEn = lines.en;
-              tm.labelZh = lines.zh;
-              tm.labelZhTw = lines.zhTw;
-            }
-            const otherWeights = groups
-              .filter((g) => g.group !== matchGrp.group)
-              .map((g) => g.totalWeight);
-            const p3 = computeThreeChoiceRevealHitProb(wHit, matchGrp.totalWeight, otherWeights);
-            if (p3 > 0) hitProbSingle.set(tm.index, p3);
-          }
-
-          if (hitProbSingle.size === 0) continue;
-
+          if (sideOpt.side ? !reveal[sideOpt.side].hasTarget : !reveal.P.hasTarget && !reveal.S.hasTarget) continue;
           for (const useEchoes of [false, true]) {
             const mats: Record<string, number> = { [bone.id]: 1 };
             let cost = getMaterialPriceEx(bone.id, prices, ctx);
@@ -1360,22 +1405,15 @@ function analyzeGoalPool(
               mats['OmenofAbyssalEchoes'] = 1;
               cost += getMaterialPriceEx('OmenofAbyssalEchoes', prices, ctx);
             }
-            const hitMap = new Map<number, number>();
-            for (const [tIdx, p] of hitProbSingle.entries()) {
-              hitMap.set(tIdx, useEchoes ? 1 - (1 - p) * (1 - p) : p);
-            }
             desecrateOptions.push({
               boneId: bone.id,
               boneEn: bone.en,
               boneZh: bone.zh,
               boneZhTw: bone.zhTw,
-              minLevel: bone.minLevel,
+              reveal,
               bossOmenId: boss.id,
               sideOmenId: sideOpt.id,
               useEchoes,
-              hitProbByTarget: hitMap,
-              sideProbP: sideOpt.side ? Number(sideOpt.side === 'P') : rep.prefixProbability,
-              sideProbS: sideOpt.side ? Number(sideOpt.side === 'S') : rep.suffixProbability,
               attemptCostEx: cost,
               materials: mats,
             });
@@ -2589,63 +2627,63 @@ function solveMdpForStrategy(
         const blocker = bundle.blockers?.[side];
         if (!blocker || !(side === 'P' ? openP : openS) ||
             !bundle.targets.some((tm) => tm.canRollNaturally && tm.target.side === side && !(st.mask & (1 << tm.index)))) continue;
-        const { spec, probability } = blocker;
+        const { spec, reveal } = blocker;
+        const result = reveal.distribution(st.mask, false, true);
+        if (!result.block) continue;
         const key = encodeStateKey('R', st.mask, st.jp + Number(side === 'P'), st.js + Number(side === 'S'), 1, st.crafted);
         const next = findState(key + ':b' + side);
         const miss = findState(key);
         if (!next || !miss) continue;
-        const transitions = [{ toIdx: next.idx, prob: probability }];
-        if (probability < 1) transitions.push({ toIdx: miss.idx, prob: 1 - probability });
+        const transitions = [{ toIdx: next.idx, prob: result.block }];
+        if (result.miss) transitions.push({ toIdx: miss.idx, prob: result.miss });
+        for (const hit of result.hits) {
+          const dst = findState(encodeStateKey('R', st.mask | (1 << hit.index), st.jp, st.js, 2, st.crafted));
+          if (dst) transitions.push({ toIdx: dst.idx, prob: hit.prob });
+        }
         candList.push({ spec, expectedExtraCostEx: 0, transitions });
       }
       for (const desOpt of bundle.desecrateOptions) {
         if (!cfg.allowHighEndOmens && (desOpt.bossOmenId || desOpt.useEchoes)) continue;
         const forcedSide = desOpt.sideOmenId === 'OmenofSinistralNecromancy' ? 'P'
           : desOpt.sideOmenId === 'OmenofDextralNecromancy' ? 'S' : undefined;
-        const sides: Array<'P' | 'S'> = forcedSide ? [forcedSide] : ['P', 'S'];
-        const openSides = sides.filter((side) => side === 'P' ? openP > 0 : openS > 0);
-        const preparation: Array<{ state: AbstractMdpState; side: 'P' | 'S'; prob: number }> = [];
-        if (openSides.length) {
-          const sum = openSides.reduce((v, side) => v + (side === 'P' ? desOpt.sideProbP : desOpt.sideProbS), 0);
-          for (const side of openSides) {
-            const weight = side === 'P' ? desOpt.sideProbP : desOpt.sideProbS;
-            if (weight > 0 && sum > 0) preparation.push({ state: st, side, prob: weight / sum });
-          }
-        } else {
-          const removableTargets = bundle.targets.filter((tm) =>
-            (st.mask & (1 << tm.index)) !== 0 && (st.lockedMask & (1 << tm.index)) === 0 &&
-            (!forcedSide || tm.target.side === forcedSide) && (tm.target.side === 'P' ? desOpt.sideProbP > 0 : desOpt.sideProbS > 0));
-          const junkP = forcedSide === 'S' || !desOpt.sideProbP ? 0 : st.jp;
-          const junkS = forcedSide === 'P' || !desOpt.sideProbS ? 0 : st.js;
-          const count = junkP + junkS + removableTargets.length;
-          const addPreparation = (mask: number, jp: number, js: number, side: 'P' | 'S', prob: number) => {
+        const preparation: Array<{ state: AbstractMdpState; side: 'P' | 'S'; result: RevealDistribution; weight: number }> = [];
+        const prepare = (state: AbstractMdpState, side: 'P' | 'S', victims?: number) => {
+          if (forcedSide && forcedSide !== side) return;
+          const result = desOpt.reveal[side].distribution(state.mask, desOpt.useEchoes);
+          if (result.weight) preparation.push({ state, side, result, weight: victims ?? result.weight });
+        };
+        if (openP) prepare(st, 'P');
+        if (openS) prepare(st, 'S');
+        if (!preparation.length) {
+          // The workbench chooses uniformly among victims that leave a nonempty
+          // pool. Removing a target makes its family eligible again.
+          const remove = (mask: number, jp: number, js: number, side: 'P' | 'S', count: number) => {
             const next = findState(encodeStateKey('R', mask, jp, js, 0, craftedAfterRemoval(st, mask, jp, js)));
-            if (next && prob > 0) preparation.push({ state: next, side, prob });
+            if (next) prepare(next, side, count);
           };
-          if (count > 0) {
-            if (junkP) addPreparation(st.mask, st.jp - 1, st.js, 'P', junkP / count);
-            if (junkS) addPreparation(st.mask, st.jp, st.js - 1, 'S', junkS / count);
-            for (const tm of removableTargets) addPreparation(st.mask & ~(1 << tm.index), st.jp, st.js, tm.target.side, 1 / count);
+          if (st.jp) remove(st.mask, st.jp - 1, st.js, 'P', st.jp);
+          if (st.js) remove(st.mask, st.jp, st.js - 1, 'S', st.js);
+          for (const tm of bundle.targets) {
+            const bit = 1 << tm.index;
+            if ((st.mask & bit) && !(st.lockedMask & bit)) remove(st.mask & ~bit, st.jp, st.js, tm.target.side, 1);
           }
         }
         const raw: MdpTransition[] = [];
         let anyMissingHit = false;
-        for (const prep of preparation) {
-          let remaining = 1;
-          for (const [tIdx, pHit] of desOpt.hitProbByTarget) {
-            if ((prep.state.mask & (1 << tIdx)) !== 0 || bundle.targets[tIdx]!.target.side !== prep.side) continue;
-            const probability = Math.min(remaining, pHit);
-            const next = findState(encodeStateKey('R', prep.state.mask | (1 << tIdx), prep.state.jp, prep.state.js, 2, prep.state.crafted));
-            if (next && probability > 0) {
+        const total = preparation.reduce((sum, prep) => sum + prep.weight, 0);
+        for (const { state, side, result, weight } of preparation) {
+          const prob = weight / total;
+          for (const hit of result.hits) {
+            const next = findState(encodeStateKey('R', state.mask | (1 << hit.index), state.jp, state.js, 2, state.crafted));
+            if (next) {
               anyMissingHit = true;
-              raw.push({ toIdx: next.idx, prob: prep.prob * probability });
-              remaining -= probability;
+              raw.push({ toIdx: next.idx, prob: prob * hit.prob });
             }
           }
-          if (remaining > 0) {
-            const miss = findState(encodeStateKey('R', prep.state.mask,
-              prep.state.jp + (prep.side === 'P' ? 1 : 0), prep.state.js + (prep.side === 'S' ? 1 : 0), 1, prep.state.crafted));
-            if (miss) raw.push({ toIdx: miss.idx, prob: prep.prob * remaining });
+          if (result.miss) {
+            const miss = findState(encodeStateKey('R', state.mask,
+              state.jp + Number(side === 'P'), state.js + Number(side === 'S'), 1, state.crafted));
+            if (miss) raw.push({ toIdx: miss.idx, prob: prob * result.miss });
           }
         }
         if (!anyMissingHit) continue;
@@ -3492,7 +3530,7 @@ function buildGoldenPathSteps(
     let progP = 0;
     for (const tr of act.transitions) {
       const dst = states[tr.toIdx]!;
-      if (act.spec.blockerGroup ? dst.blockSide : dst.complete || popcount(dst.mask) > curHits || V[tr.toIdx]! < V[i]! - 1e-3) {
+      if (act.spec.blockerGroup ? dst.blockSide || popcount(dst.mask) > curHits : dst.complete || popcount(dst.mask) > curHits || V[tr.toIdx]! < V[i]! - 1e-3) {
         progP += tr.prob;
       }
     }
@@ -3523,7 +3561,7 @@ function buildGoldenPathSteps(
     for (const tr of act.transitions) {
       const dst = states[tr.toIdx]!;
       const dstHits = popcount(dst.mask);
-      const improves = act.spec.blockerGroup ? !!dst.blockSide : hasTargetAdvance
+      const improves = act.spec.blockerGroup ? !!dst.blockSide || dstHits > curHits : hasTargetAdvance
         ? dstHits > curHits
         : (dst.complete || V[tr.toIdx]! < V[curIdx]! - 1e-3) && dst.idx !== startIdx;
       if (improves) {
@@ -4993,7 +5031,7 @@ export function buildRouteDecisionTree(
       const improved = (policy.stateProgressProbByKey.get(key) ?? 0) > 0 &&
         (policy.stateValueByKey.get(edge.key) ?? Infinity) < remaining;
       const outcome = stopLoss(edge.key) ? 'stop_loss' : edge.key === 'PROMOTED_GOAL' || (nextMask === goalMask && !policy.stateActionByKey.has(edge.key)) || locked ? 'hit'
-        : spec.blockerGroup ? (edge.key.includes(':b') ? 'partial' : 'miss')
+        : spec.blockerGroup ? (hits.length || edge.key.includes(':b') ? 'partial' : 'miss')
         : hits.length || (improved && nextMask === mask && spec.kind !== 'reset_base') ? 'partial' : 'miss';
       const labels = outcome === 'stop_loss' ? ['Review stop-loss', '评估止损', '評估停損']
         : locked ? ['Fractured target', '目标已锁定', '目標已鎖定']
