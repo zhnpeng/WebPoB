@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.62",
+    "date": "2026-12-21",
+    "notes": {
+      "zh-CN": [
+        "修复 PoE 2 1.0 模拟做装中深渊渎灵仅出现渎灵专属词缀的问题：常规使用颚骨、肋骨、锁骨与颅骨在灵魂之井揭露时，现已同步纳入对应底材合法的基础显性词缀池与渎灵专属词缀池，并完整遵循物品等级、前后缀空位、词缀组互斥、校准权重与光明预兆／深渊回响预兆等机制；启用领主预兆、至高预兆或黑血预兆时仍严格限定为对应深渊领主专属词缀。",
+        "做装模拟器的灵魂之井三选一面板与渎灵词缀概率视图新增「基础词缀／渎灵专属」来源标注与领主预兆生效提示，智能做装规划器亦同步支持通过渎灵揭露与挡词策略获取常规基础目标词缀。",
+        "修复 PoE 2 1.0 角色导入时装备触发类技能（如「索瑞的辉光」腰带授予的「炽燃怒视」等）未关联授予装备或丢失已链接辅助宝石的问题：现按已装备物品自动绑定槽位、来源与全部辅助宝石并避免技能页重复提示，未穿戴对应授予装备或存在同名装备歧义时将跳过导入并记录提示。"
+      ],
+      "zh-TW": [
+        "修正 PoE 2 1.0 模擬做裝中深淵褻瀆僅出現褻瀆專屬詞綴的問題：常規使用顎骨、肋骨、鎖骨與顱骨於靈魂之井揭露時，現已同步納入對應基底合法的基礎顯性詞綴池與褻瀆專屬詞綴池，並完整遵循物品等級、前後綴空位、詞綴組互斥、校準權重與光明之兆／深淵迴響之兆等機制；啟用諸侯之兆、領主之兆或黑血者之兆時仍嚴格限定為對應深淵領主專屬詞綴。",
+        "做裝模擬器的靈魂之井三選一面板與褻瀆詞綴機率檢視新增「基礎詞綴／褻瀆專屬」來源標註與領主預兆生效提示，智慧做裝規劃器亦同步支援透過褻瀆揭露與墊詞策略取得常規基礎目標詞綴。",
+        "修正 PoE 2 1.0 角色匯入時裝備觸發類技能（如「索拉萊的輝耀」腰帶賦予的「怒炎之視」等）未關聯賦予裝備或遺失已連結輔助寶石的問題：現依已裝備物品自動綁定欄位、來源與全部輔助寶石並避免技能頁重複提示，未穿戴對應賦予裝備或存在同名裝備歧義時將跳過匯入並記錄提示。"
+      ],
+      "en": [
+        "Fixed PoE 2 1.0 Crafting Simulator Desecration reveals only offering exclusive Abyss modifiers: regular Jawbone, Rib, Collarbone, and Cranium reveals at the Well of Souls now draw from both the base explicit modifier pool and the exclusive Desecrated pool while respecting item level, open prefix/suffix slots, modifier-group mutual exclusion, calibrated weights, Omen of Light, and Omen of Abyssal Echoes; activating Omen of the Liege, Omen of the Sovereign, or Omen of the Blackblooded still restricts the pool exclusively to that Lich's modifiers.",
+        "Added Base Mod vs Abyss Exclusive origin badges and Lich Omen pool banners to the Well of Souls 3-choice picker and Desecration probability panel, and updated the smart crafting route planner to evaluate and block regular base targets through Desecration.",
+        "Fixed PoE 2 1.0 character imports failing to bind item-triggered skills (such as Blazing Glare granted by Solerai's Radiance) to their granting equipment with socketed support gems: unambiguous equipped grants now bind slot, item source, and ordered supports without duplicate Skills tab prompts, while missing or ambiguous grants are safely skipped with import diagnostics."
+      ]
+    }
+  },
+  {
     "version": "0.9.61",
     "date": "2026-12-21",
     "notes": {
