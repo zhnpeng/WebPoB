@@ -25,6 +25,7 @@ import {
 import { t, type MessageKey, uiText } from '@webpob/i18n';
 import { installDraftAutosaveLifecycle, useWebPobStore, type ActiveTab } from './store/useWebPobStore';
 import { importBuildInWorker } from './workers/importPobWorkerClient';
+import { downloadSingleBuildXml } from './utils/buildFileIo';
 import { TopBar } from './components/TopBar';
 import { SidebarStats } from './components/SidebarStats';
 import { PassiveTreeCanvas } from './components/PassiveTreeCanvas';
@@ -185,7 +186,7 @@ export function formatRecoverableDraftTimestamp(savedAt: unknown, locale: Locale
 export { formatStaleAssetBannerMessage };
 
 export function App() {
-  const { locale, activeTab, setActiveTab, switchGame, treeFocusMode, setTreeFocusMode, toggleTreeFocusMode, buildSessionEpoch, build, calc, calcReady, dataLoading, ensureOfficialDataLoaded, ensureBuildCodecDataLoaded, ensureSecondaryDataLoaded, replaceBuild, loadSampleBuild, saveCurrentBuildToLibrary, lastManualSavedAt, lastManualSavedName, lastManualSaveError, clearManualSaveError, recoverableDraft, acceptRecoverableDraft, dismissRecoverableDraft, undo, redo } =
+  const { locale, activeTab, setActiveTab, switchGame, treeFocusMode, setTreeFocusMode, toggleTreeFocusMode, buildSessionEpoch, build, calc, calcReady, dataLoading, ensureOfficialDataLoaded, ensureBuildCodecDataLoaded, ensureSecondaryDataLoaded, replaceBuild, loadSampleBuild, saveCurrentBuildToLibrary, lastManualSavedAt, lastManualSavedName, lastManualSavedId, savedBuildCount, openBuildLibraryModal, lastManualSaveError, clearManualSaveError, recoverableDraft, acceptRecoverableDraft, dismissRecoverableDraft, undo, redo } =
     useWebPobStore();
   const visibleNavTabs = useMemo(() => {
     if (build.game !== 'poe2') return NAV_TABS;
@@ -225,15 +226,31 @@ export function App() {
     };
   }, []);
   const [manualSaveToast, setManualSaveToast] = useState<string | null>(null);
+  const [toastHovered, setToastHovered] = useState(false);
+  const [toastFocused, setToastFocused] = useState(false);
+  const toastRemaining = useRef(4500);
   const [manualSaveErrorToast, setManualSaveErrorToast] = useState<string | null>(null);
   const urlImportGenRef = useRef(0);
   useEffect(() => {
     if (!lastManualSavedAt || !lastManualSavedName) return;
     setManualSaveErrorToast(null);
     setManualSaveToast(lastManualSavedName);
-    const timer = window.setTimeout(() => setManualSaveToast(null), 2200);
-    return () => window.clearTimeout(timer);
+    toastRemaining.current = 4500;
   }, [lastManualSavedAt, lastManualSavedName]);
+  useEffect(() => {
+    if (!manualSaveToast) {
+      setToastHovered(false);
+      setToastFocused(false);
+      return;
+    }
+    if (toastHovered || toastFocused) return;
+    const start = Date.now();
+    const timer = window.setTimeout(() => setManualSaveToast(null), toastRemaining.current);
+    return () => {
+      window.clearTimeout(timer);
+      toastRemaining.current -= Date.now() - start;
+    };
+  }, [manualSaveToast, lastManualSavedAt, toastHovered, toastFocused]);
   useEffect(() => {
     if (!lastManualSaveError) return;
     setManualSaveToast(null);
@@ -285,6 +302,7 @@ export function App() {
       const s = useWebPobStore.getState();
       return {
         locale: s.locale,
+        savedBuildCount: s.savedBuildCount,
         experiments: { ...s.experiments },
         activeTab: s.activeTab,
         showAllocationOrder: s.showAllocationOrder,
@@ -978,14 +996,42 @@ export function App() {
                 role="status"
                 aria-live="polite"
                 data-testid="manual-save-toast"
-                className="absolute top-12 right-2 md:top-3 md:right-3 z-50 rounded-md bg-emerald-950/95 border border-emerald-400/60 px-3 py-1.5 text-xs font-medium text-emerald-100 shadow-lg pointer-events-none"
+                onMouseEnter={() => setToastHovered(true)}
+                onMouseLeave={() => setToastHovered(false)}
+                onFocus={() => setToastFocused(true)}
+                onBlur={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget)) setToastFocused(false);
+                }}
+                className="absolute top-12 left-2 right-2 md:left-auto md:top-3 md:right-3 md:max-w-lg z-50 rounded-md bg-emerald-950/95 border border-emerald-400/60 px-3 py-2 text-xs font-medium text-emerald-100 shadow-lg"
               >
-                {uiText(
-                  locale,
-                  `已保存「${manualSaveToast}」到本地 BD 库`,
-                  `Saved "${manualSaveToast}" to local build library`,
-                  `已儲存「${manualSaveToast}」到本地 BD 庫`,
-                )}
+                <div className="flex gap-2 items-start">
+                  <span className="min-w-0 [overflow-wrap:anywhere]">
+                    {uiText(locale,
+                      `已存入当前浏览器「本地 BD 库」${savedBuildCount ? `（共 ${savedBuildCount} 套）` : ''}`,
+                      `Saved to browser Local Build Library${savedBuildCount ? ` (${savedBuildCount} total)` : ''}`,
+                      `已存入目前瀏覽器「本地 BD 庫」${savedBuildCount ? `（共 ${savedBuildCount} 套）` : ''}`,
+                    )} · {manualSaveToast}
+                  </span>
+                  <button type="button" aria-label={uiText(locale, '关闭', 'Close', '關閉')}
+                    className="ml-auto shrink-0 cursor-pointer" onClick={() => setManualSaveToast(null)}>
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button type="button" data-testid="manual-save-toast-open-library"
+                    className="px-2 py-1 rounded bg-emerald-400/20 hover:bg-emerald-400/30 cursor-pointer"
+                    onClick={() => {
+                      setManualSaveToast(null);
+                      openBuildLibraryModal('saved', lastManualSavedId ?? undefined);
+                    }}>
+                    {uiText(locale, '查看 BD 库', 'Open Library', '查看 BD 庫')}
+                  </button>
+                  <button type="button" data-testid="manual-save-toast-download-xml"
+                    className="px-2 py-1 rounded border border-emerald-500/40 hover:bg-emerald-400/20 cursor-pointer"
+                    onClick={() => downloadSingleBuildXml(build, manualSaveToast)}>
+                    {uiText(locale, '下载 .xml', 'Download .xml', '下載 .xml')}
+                  </button>
+                </div>
               </div>
             )}
             {manualSaveErrorToast && (

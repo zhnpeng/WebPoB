@@ -112,7 +112,8 @@ import {
   type DraftSnapshotRecord,
 } from '../storage/draftAutosave';
 import { registerDraftFlushHook } from '../utils/lazyWithRetry';
-import { saveBuildRecord, type SaveBuildRecordResult, type SavedBuildRecord } from '../storage/buildLibrary';
+import { requestPersistentStorage } from '../utils/buildFileIo';
+import { listSavedBuilds, saveBuildRecord, type SaveBuildRecordResult, type SavedBuildRecord } from '../storage/buildLibrary';
 
 if (import.meta.env.VITE_DATA_CDN_BASE && import.meta.env.MODE !== 'test') {
   configureDataCdnBase(import.meta.env.VITE_DATA_CDN_BASE);
@@ -201,6 +202,12 @@ interface WebPobState {
   lastManualSavedName: string | null;
   lastManualSaveError: string | null;
   libraryRevision: number;
+  savedBuildCount: number;
+  lastManualSavedId: string | null;
+  libraryModalRequest: { tab: 'saved' | 'drafts'; highlightBuildId?: string; nonce: number } | null;
+  refreshSavedBuildCount: () => Promise<void>;
+  openBuildLibraryModal: (tab?: 'saved' | 'drafts', highlightBuildId?: string) => void;
+  clearBuildLibraryModalRequest: () => void;
 
   // Actions
   getBuildMutationSeq: () => number;
@@ -341,6 +348,20 @@ function isCurrentBuildUntouchedStarter(build: Build): boolean {
           },
         ];
   return candidates.some((candidate) => isUntouchedStarterBuild(build, candidate));
+}
+
+let savedCountRequest = 0;
+let persistenceRequested = false;
+
+function requestLibraryPersistenceOnce() {
+  if (persistenceRequested) return;
+  persistenceRequested = true;
+  const key = 'webpob.libraryPersistenceRequested';
+  try {
+    if (sessionStorage.getItem(key)) return;
+    sessionStorage.setItem(key, '1');
+  } catch { /* Session storage may be disabled. */ }
+  void requestPersistentStorage().catch(() => undefined);
 }
 
 function localizeManualSaveError(rawError: string | undefined, locale: Locale): string {
@@ -1386,6 +1407,20 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     lastManualSavedName: null,
     lastManualSaveError: null,
     libraryRevision: 0,
+    savedBuildCount: 0,
+    lastManualSavedId: null,
+    libraryModalRequest: null,
+    refreshSavedBuildCount: async () => {
+      const request = ++savedCountRequest;
+      try {
+        const records = await listSavedBuilds();
+        if (request === savedCountRequest) set({ savedBuildCount: records.length });
+      } catch { /* Keep the last known count when storage is unavailable. */ }
+    },
+    openBuildLibraryModal: (tab, highlightBuildId) => set({
+      libraryModalRequest: { tab: tab ?? 'saved', highlightBuildId, nonce: Date.now() + Math.random() },
+    }),
+    clearBuildLibraryModalRequest: () => set({ libraryModalRequest: null }),
 
     getBuildMutationSeq: () => buildMutationSeq,
 
@@ -1578,9 +1613,12 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         set((state) => ({
           lastManualSavedAt: now,
           lastManualSavedName: record.name,
+          lastManualSavedId: record.id,
           lastManualSaveError: null,
           libraryRevision: state.libraryRevision + 1,
         }));
+        void get().refreshSavedBuildCount();
+        requestLibraryPersistenceOnce();
         const snapRes = await saveSnapshotAndSyncCount(savedBuild, 'manual', locale, {
           skipLatestSlot: asNewCopy,
         });
@@ -3382,6 +3420,7 @@ export function installDraftAutosaveLifecycle(): () => void {
   draftAutosaveLifecycleRefs += 1;
 
   if (!draftAutosaveLifecycleTeardown) {
+    void useWebPobStore.getState().refreshSavedBuildCount();
     void useWebPobStore.getState().refreshAutosaveSnapshotCount();
     void checkRecoverableIdbDraft();
 
