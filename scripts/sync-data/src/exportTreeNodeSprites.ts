@@ -28,6 +28,8 @@ interface TreeNodeSpriteManifest {
   activeIcons: Record<string, SpriteRect>;
   inactiveIcons: Record<string, SpriteRect>;
   nodeIcons: Record<string, string>;
+  variantEffectIcons?: Record<string, string>;
+  questChoiceNumbers?: Record<string, SpriteRect>;
   masteryIcons?: Record<string, { i: string; c: string; a: string }>;
   frames: Record<string, SpriteRect>;
   jewelArt?: Record<string, SpriteRect>;
@@ -894,7 +896,87 @@ function exportPoe2(): void {
   }
 }
 
+/** Augment the versioned catalog without regenerating the legacy BC1/JPEG sheets. */
+export function exportPoe2QuestRewards(): void {
+  const manifestPath = path.join(OUT_SPRITES, 'poe2-tree-sprites.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as TreeNodeSpriteManifest;
+  if (manifest.game !== 'poe2' || manifest.treeVersion !== '1_0') {
+    throw new Error('Quest artwork requires the PoE 2 1_0 sprite catalog');
+  }
+  const treeDir = path.join(ORACLE_ROOT, '.cache/upstream-pob2/src/TreeData/1_0');
+  const { nodes, ddsCoords } = JSON.parse(fs.readFileSync(path.join(treeDir, 'tree.json'), 'utf8')) as {
+    nodes: Record<string, {
+      skill: number;
+      isQuestReward?: boolean;
+      icon: string;
+      options?: { effectId: number; icon: string }[];
+    }>;
+    ddsCoords: Record<string, Record<string, number | number[]>>;
+  };
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'webpob-poe2-quests-'));
+  try {
+    const items: PackItem[] = [];
+    const packSheet = (file: string, keys: string[], size: number) => {
+      const images = readBc7Sheet(path.join(treeDir, file), ddsCoords[file]!, keys, tmpDir);
+      for (const id of keys) {
+        const img = images.get(id);
+        if (!img) throw new Error(`Missing quest sprite ${id} in ${file}`);
+        const rgba = resizeBilinear(img.rgba, img.width, img.height, size, size);
+        items.push({ id, width: size, height: size, rgba });
+      }
+    };
+
+    const base = 'art/textures/interface/2d/2dart/uiimages/ingame/passivetree/';
+    const skills = 'skills_168_168_BC7.dds.zst';
+    const icons = Object.keys(ddsCoords[skills]!).filter(key => key.startsWith(base + 'bonusicons/')).sort();
+    if (icons.length !== 24) throw new Error(`Expected 24 quest icons, got ${icons.length}`);
+    packSheet(skills, icons, 72);
+    // The disabled BC7 sheet is identical. Dim RGB only so the disc shows through.
+    items.push(...items.map(item => ({ ...item, id: 'dim:' + item.id, rgba: desaturateAndDim(item.rgba) })));
+    const discs = {
+      quest_allocated: base + 'bonusbgbuttonhover.dds',
+      quest_canAllocate: base + 'bonusbgbuttonnormal.dds',
+      quest_unallocated: base + 'bonusbg.dds',
+    };
+    packSheet('group-background_188_188_BC7.dds.zst', Object.values(discs), 84);
+    const numbers = ['1', '2', '3'];
+    packSheet('group-background_108_108_BC7.dds.zst', numbers.map(n => 'GoldenNumber' + n), 48);
+
+    const packed = shelfPack(items, 'questRewards', 640);
+    const iconIds = new Map<string, string>();
+    for (const [index, key] of icons.entries()) {
+      const id = `qr_${index}`;
+      iconIds.set(key, id);
+      manifest.activeIcons[id] = packed.rects[key]!;
+      manifest.inactiveIcons[id] = packed.rects['dim:' + key]!;
+    }
+    const iconId = (key: string) => {
+      const id = iconIds.get(key.toLowerCase());
+      if (!id) throw new Error(`Unknown quest icon ${key}`);
+      return id;
+    };
+    manifest.variantEffectIcons = {};
+    for (const node of Object.values(nodes)) {
+      if (!node.isQuestReward) continue;
+      manifest.nodeIcons[String(node.skill)] = iconId(node.icon);
+      for (const option of node.options ?? []) {
+        manifest.variantEffectIcons[String(option.effectId)] = iconId(option.icon);
+      }
+    }
+    for (const [key, disc] of Object.entries(discs)) manifest.frames[key] = packed.rects[disc]!;
+    manifest.frames.questChoice_unallocated = manifest.frames.quest_canAllocate!;
+    manifest.questChoiceNumbers = Object.fromEntries(numbers.map(n => [n, packed.rects['GoldenNumber' + n]!]));
+    manifest.sheets.questRewards = 'sprites/poe2-quest-rewards.png';
+    const bytes = encodeRgba(packed.rgba, packed.width, packed.height, path.join(OUT_DATA, manifest.sheets.questRewards), 'png');
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+    console.log(`PoE 2 quest rewards: ${items.length} sprites, ${packed.width}x${packed.height}, ${bytes} bytes`);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 function main() {
+  if (process.argv.includes('--poe2-quest-rewards')) return exportPoe2QuestRewards();
   exportPoe1();
   exportPoe2();
 }

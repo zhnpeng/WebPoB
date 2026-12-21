@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +13,7 @@ import {
   resolveNodeSpriteDrawPlan,
   resolvePoe2AttributeChoiceIconIds,
   resolveSocketedJewelArtKey,
+  type SpriteRect,
   type TreeNodeSpriteManifest,
 } from './treeNodeSprites';
 
@@ -27,6 +29,98 @@ function readManifest(game: 'poe1' | 'poe2'): TreeNodeSpriteManifest {
 
 describe('Official Passive Tree Node Sprite Manifests (PoE 1 & PoE 2)', () => {
   beforeEach(() => vi.resetAllMocks());
+
+  describe('PoE 2 1_0 campaign rewards', () => {
+    const manifest = readManifest('poe2');
+    const tree = hydrateCompactTree(JSON.parse(fs.readFileSync(path.join(PUBLIC_DATA, 'poe2-tree-1_0.json'), 'utf8')) as CompactTreePayload);
+    const rewards = Object.values(tree.nodes).filter(node => node.isQuestReward);
+    const image = {} as HTMLImageElement;
+    const slice = ({ x, y, w, h }: SpriteRect) => ({ image, sx: x, sy: y, sw: w, sh: h });
+    beforeEach(() => {
+      vi.mocked(getCachedArtImage).mockImplementation(url => url === '/data/sprites/poe2-quest-rewards.png' ? image : null);
+    });
+
+    it('ships a hashed RGBA sheet with 48 icons, three distinct discs and three numbers', () => {
+      const file = 'sprites/poe2-quest-rewards.png';
+      expect(manifest.sheets.questRewards).toBe(file);
+      const png = fs.readFileSync(path.join(PUBLIC_DATA, file));
+      const { hashes } = JSON.parse(fs.readFileSync(path.join(PUBLIC_DATA, 'manifest.json'), 'utf8'));
+      expect(hashes[file]).toBe(createHash('sha256').update(png).digest('hex').slice(0, 10));
+      expect(png.subarray(1, 4).toString()).toBe('PNG');
+      expect(png[25]).toBe(6); // IHDR color type RGBA
+      const positions = new Set<string>();
+      const check = (rect: SpriteRect, size: number) => {
+        expect(rect).toMatchObject({ s: 'questRewards', w: size, h: size });
+        expect(rect.x + size).toBeLessThanOrEqual(png.readUInt32BE(16));
+        expect(rect.y + size).toBeLessThanOrEqual(png.readUInt32BE(20));
+        positions.add(`${rect.x},${rect.y}`);
+      };
+      for (let i = 0; i < 24; i++) {
+        check(manifest.activeIcons[`qr_${i}`]!, 72);
+        check(manifest.inactiveIcons[`qr_${i}`]!, 72);
+      }
+      for (const state of ['allocated', 'canAllocate', 'unallocated']) check(manifest.frames[`quest_${state}`]!, 84);
+      expect(manifest.frames.questChoice_unallocated).toEqual(manifest.frames.quest_canAllocate);
+      for (const number of ['1', '2', '3']) check(manifest.questChoiceNumbers![number]!, 48);
+      expect(positions.size).toBe(54);
+    });
+
+    it('draws each of the 19 base icons over the appropriate disc in every allocation state', () => {
+      expect(rewards).toHaveLength(19);
+      for (const node of rewards) {
+        const id = manifest.nodeIcons[node.id]!;
+        expect(id).toMatch(/^qr_\d+$/);
+        for (const state of ['allocated', 'canAllocate', 'unallocated'] as const) {
+          const key = state === 'unallocated' && node.variantEffects?.length ? 'questChoice_unallocated' : `quest_${state}`;
+          expect(resolveNodeFrameKey(manifest, node, state)).toBe(key);
+          const icons = state === 'allocated' ? manifest.activeIcons : manifest.inactiveIcons;
+          const plan = resolveNodeSpriteDrawPlan({ manifest, treeVersion: tree.version, node, state });
+          expect(plan).toMatchObject({
+            frameBelowIcon: true, frameDiameterScale: 1.48, iconRadiusScale: 0.66,
+            frame: slice(manifest.frames[key]!), icon: slice(icons[id]!),
+          });
+          expect(plan?.badge).toBeUndefined();
+        }
+      }
+    });
+
+    it('uses the selected artwork and one-based golden badge for all 15 choices on seven rewards', () => {
+      const choices = rewards.filter(node => node.variantEffects?.length);
+      expect(choices).toHaveLength(7);
+      expect(Object.keys(manifest.variantEffectIcons!)).toHaveLength(15);
+      // Clan Relics (left/right), Venom Draught (red/green/blue), Goddess of Justice (right/left).
+      const variants: Record<number, string> = {
+        59392: 'qr_4', 53229: 'qr_5', 51539: 'qr_11', 1322: 'qr_10', 23584: 'qr_9', 37114: 'qr_15', 57480: 'qr_14',
+      };
+      for (const node of choices) {
+        for (const [index, effect] of node.variantEffects!.entries()) {
+          const id = variants[effect.id] ?? manifest.nodeIcons[node.id]!;
+          expect(manifest.variantEffectIcons![effect.id]).toBe(id);
+          const params = { manifest, treeVersion: tree.version, node, selectedVariantEffectId: index ? String(effect.id) : effect.id };
+          expect(resolveNodeSpriteDrawPlan({ ...params, state: 'allocated' })).toMatchObject({
+            icon: slice(manifest.activeIcons[id]!), badge: slice(manifest.questChoiceNumbers![index + 1]!), badgeDiameterScale: 0.78,
+          });
+          for (const state of ['canAllocate', 'unallocated'] as const) {
+            const plan = resolveNodeSpriteDrawPlan({ ...params, state });
+            expect(plan?.badge).toBeUndefined();
+            expect(plan?.icon).toEqual(slice(manifest.inactiveIcons[manifest.nodeIcons[node.id]!]!));
+          }
+        }
+      }
+    });
+
+    it('keeps the base art for unknown choices and falls back cleanly for unavailable sprites', () => {
+      const node = tree.nodes[52660]!;
+      const params = { manifest, node, treeVersion: tree.version, state: 'allocated' as const, selectedVariantEffectId: 'unknown' };
+      const plan = resolveNodeSpriteDrawPlan(params);
+      expect(plan?.icon).toEqual(slice(manifest.activeIcons[manifest.nodeIcons[node.id]!]!));
+      expect(plan?.badge).toBeUndefined();
+      expect(resolveNodeSpriteDrawPlan({ ...params, replaced: true })).toBeNull();
+      expect(resolveNodeSpriteDrawPlan({ ...params, treeVersion: '0_4' })).toBeNull();
+      vi.mocked(getCachedArtImage).mockReturnValue(null);
+      expect(resolveNodeSpriteDrawPlan(params)).toBeNull();
+    });
+  });
 
   it('discovers and caches official attribute sprites with manifest-specific fallbacks', () => {
     const manifest = readManifest('poe2');

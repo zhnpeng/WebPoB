@@ -120,6 +120,7 @@ import {
   loadTreeNodeSprites,
   resolveNodeSpriteDrawPlan,
   type NodeVisualState,
+  type SpriteDrawSlice,
   type TreeNodeSpriteManifest,
   type AttributeChoice,
 } from '../utils/treeNodeSprites';
@@ -2690,6 +2691,7 @@ export function PassiveTreeCanvas() {
             replaced: timelessAnn?.mode === 'replace' || Boolean(build.tree.nodeOverrides?.[node.id]),
             node,
             attributeChoice: chosenAttr,
+            selectedVariantEffectId: node.isQuestReward && isAllocatedNode ? build.tree.masteryEffects[node.id] : undefined,
             treeNodes: tree.nodes,
             state: visualState,
             masteryConnected: connectedMasterySet.has(node.id),
@@ -2709,7 +2711,32 @@ export function PassiveTreeCanvas() {
           ctx.restore();
         }
 
-        if (node.kind === 'mastery' && spritePlan.icon) {
+        if (spritePlan.frameBelowIcon && spritePlan.frame && spritePlan.icon) {
+          // Quest icons have transparent edges and sit on top of a solid disc.
+          const drawLayer = (slice: SpriteDrawSlice, scale: number, offset = 0) => {
+            const { image, sx, sy, sw, sh } = slice;
+            const w = 2 * r * scale;
+            const h = w * (sh / sw);
+            ctx.drawImage(image, sx, sy, sw, sh, node.x + offset - w / 2, node.y + offset - h / 2, w, h);
+          };
+          drawLayer(spritePlan.frame, spritePlan.frameDiameterScale);
+          drawLayer(spritePlan.icon, spritePlan.iconRadiusScale);
+          if (spritePlan.badge && spritePlan.badgeDiameterScale) {
+            // Keep the selected potion or relic visible beside its number.
+            drawLayer(spritePlan.badge, spritePlan.badgeDiameterScale, 0.48 * r);
+          }
+          if (node.isQuestReward && isAllocatedNode && node.variantEffects?.length &&
+              !getSelectedPassiveVariantEffect(node, build.tree.masteryEffects[node.id])) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(node.x, node.y, r * spritePlan.frameDiameterScale + 2 * invZoom, 0, Math.PI * 2);
+            ctx.setLineDash([4 * invZoom, 3 * invZoom]);
+            ctx.strokeStyle = 'rgba(251, 191, 36, 0.9)';
+            ctx.lineWidth = Math.max(3, 1.6 * invZoom);
+            ctx.stroke();
+            ctx.restore();
+          }
+        } else if (node.kind === 'mastery' && spritePlan.icon) {
           const ic = spritePlan.icon;
           const mSize = 2 * r * spritePlan.iconRadiusScale;
           ctx.drawImage(ic.image, ic.sx, ic.sy, ic.sw, ic.sh, node.x - mSize / 2, node.y - mSize / 2, mSize, mSize);
