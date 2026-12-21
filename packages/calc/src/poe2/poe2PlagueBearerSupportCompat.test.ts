@@ -144,5 +144,15 @@ describe('Plague Bearer independent support targets', () => {
     expect(ancestral.skillTypes).not.toContain('Triggered');
     expect(canSupportActiveSkill(expanse, ancestral)).toBe(true);
     expect(resolveCompatibleSupports(ancestral, [expanse]).compatible.map(g => g.id)).toEqual([expanse.id]);
+
+    const stormCaster = gems.find(g => g.id === 'poe2_stormcaster')!;
+    const coldMastery = gems.find(g => g.name.en === 'Cold Mastery')!;
+    const lightningMastery = gems.find(g => g.name.en === 'Lightning Mastery')!;
+    expect(stormCaster.skillTypes).toContain('Cold');
+    expect(stormCaster.skillTypes).not.toContain('Lightning');
+    expect(canSupportActiveSkill(coldMastery, stormCaster)).toBe(true);
+    expect(canSupportActiveSkill(lightningMastery, stormCaster)).toBe(false);
+    expect(resolveCompatibleSupports(stormCaster, [coldMastery, lightningMastery]).compatible.map(g => g.id))
+      .toEqual([coldMastery.id]);
   });
 });
