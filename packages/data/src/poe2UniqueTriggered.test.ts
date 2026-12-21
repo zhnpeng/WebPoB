@@ -14,6 +14,14 @@ it('hydrates item-granted InbuiltTrigger skills from the PoE 2 catalog', () => {
   }
 });
 
+it('hydrates canonical effect IDs for every item-triggered skill', () => {
+  const triggered = getGemsForGame('poe2').filter(gem => gem.uniqueTriggered);
+  expect(triggered).toHaveLength(24);
+  for (const gem of triggered) expect(gem.grantedEffectId, gem.id).toMatch(/\S/);
+  expect(getGemById('poe2', 'poe2_engulfindarkness')?.grantedEffectId)
+    .toBe('EngulfedInDarknessFromHitWithChaosSkillsPlayer');
+});
+
 it('leaves ordinary gems and ascendancy triggers unflagged', () => {
   for (const id of [
     'poe2_spark', 'poe2_emberfusillade', 'poe2_corpsecloud', 'poe2_lightningbolt',

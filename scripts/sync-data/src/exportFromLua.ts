@@ -354,7 +354,7 @@ async function runGameExport(game: 'poe1' | 'poe2') {
     if (lua.ls !== undefined) enriched.ls = lua.ls;
     if (game === 'poe2') {
       // These sparse fields disappear when the upstream effect no longer qualifies.
-      for (const key of ['astypes', 'imt', 'sgo', 'cbs', 'ut']) {
+      for (const key of ['astypes', 'imt', 'sgo', 'cbs', 'ut', 'geid']) {
         if (lua[key] !== undefined) enriched[key] = lua[key];
         else delete enriched[key];
       }

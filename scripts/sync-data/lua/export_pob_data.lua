@@ -849,7 +849,10 @@ for _, gemKey in ipairs(gemKeys) do
         table.sort(additional)
         if #additional > 0 then rec.additionalGrantedEffectIds = additional end
         if isPoe2 then
-          if g.uniqueTriggered then rec.ut = 1 end
+          if g.uniqueTriggered then
+            rec.ut = 1
+            rec.geid = g.grantedEffectId
+          end
           exportPoe2Compatibility(rec, ge, additional)
         else
           rec.stypes = ge.skillTypes

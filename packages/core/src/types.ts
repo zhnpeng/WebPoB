@@ -507,6 +507,8 @@ export interface GemDefinition {
    * skills from ordinary gem name lookup unless an equipped item grants them.
    */
   uniqueTriggered?: boolean;
+  /** Canonical upstream PoB `grantedEffectId`, e.g. `EngulfedInDarknessFromHitWithChaosSkillsPlayer`. */
+  grantedEffectId?: string;
 }
 
 export interface GemInstance {

@@ -301,6 +301,15 @@ function normalizeGggModLine(rawLine: string, game: GameId): string {
     .trim();
   if (!cleaned) return '';
   if (game === 'poe2') {
+    // Item parsing simplifies Traditional Chinese, which can lose the catalog spelling of a skill.
+    const grant = /\p{Script=Han}/u.test(cleaned) && parseGggGrantedSkill(cleaned, 'modifier');
+    if (grant) {
+      const gem = findGggGem(game, grant.name);
+      if (gem?.uniqueTriggered) {
+        const level = grant.level === undefined ? '' : `Level ${grant.level} `;
+        return `Grants Skill: ${level}${gem.name.en}`;
+      }
+    }
     const tagged = UNSCALABLE_VALUE_SUFFIX.test(cleaned) ? '{unscalable}' + cleaned : cleaned;
     const normalized = normalizeStatLineToPoe2En(tagged, { target: 'import', item: true });
     return normalized.replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1').trim();
@@ -456,24 +465,30 @@ function findGggGem(game: GameId, name: string): GemDefinition | undefined {
   return findGemByName(game, name) ?? findGemByName(game, toSimplifiedZh(name));
 }
 
+function parseGggGrantedSkill(rawText: string, source: 'value' | 'modifier') {
+  const text = cleanGggName(rawText);
+  // Structured grant values can omit the prefix. Ordinary modifiers must explicitly grant a skill.
+  const grant = text.match(/^(?:Grants\s+Skill\b|获得技能|獲得技能|赋予技能|賦予技能)\s*[:：]?\s*(.+)$/i)?.[1] ??
+    text.match(/^Grants\s+(Level\s+\d+\s+.+)\s+Skill$/i)?.[1] ??
+    (source === 'value' ? text : undefined);
+  if (!grant) return undefined;
+  const mLvl = grant.match(/^(?:Level|等级|等級)\s*(\d+)\s+(.+)$/i);
+  const level = mLvl?.[1] ? Number(mLvl[1]) : undefined;
+  const name = (mLvl?.[2] ?? grant).replace(/\s*(?:Skill|技能)$/i, '').trim();
+  return name ? { name, level } : undefined;
+}
+
 function extractGggGrantedSkills(raw: GggRawItem, game: GameId): ItemGrantedSkillRef[] {
   const out: ItemGrantedSkillRef[] = [];
   const seen = new Set<string>();
   const pushFromText = (rawText: string) => {
-    const cleaned = cleanGggName(rawText)
-      .replace(/^(?:Grants\s+Skill|获得技能|獲得技能|赋予技能|賦予技能)\s*[:：]\s*/i, '')
-      .trim();
-    if (!cleaned) return;
-    const mLvl = cleaned.match(/^(?:Level|等级|等級)\s*(\d+)\s+(.+)$/i);
-    const level = mLvl?.[1] ? Math.max(1, Math.min(40, Math.trunc(Number(mLvl[1])))) : 20;
-    const rawSkillName = (mLvl?.[2] ?? cleaned).replace(/\s*(?:Skill|技能)$/i, '').trim();
-    if (!rawSkillName) return;
-    const gem = findGggGem(game, rawSkillName);
-    const name = gem?.name.en ?? rawSkillName;
+    const grant = parseGggGrantedSkill(rawText, 'value');
+    if (!grant) return;
+    const name = findGggGem(game, grant.name)?.name.en ?? grant.name;
     const key = name.toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);
-    out.push({ name, level });
+    out.push({ name, level: Math.max(1, Math.min(40, grant.level ?? 20)) });
   };
   for (const entry of Array.isArray(raw.grantedSkills) ? raw.grantedSkills : []) {
     if (typeof entry === 'string') {
@@ -1005,6 +1020,7 @@ interface ItemTriggeredVariant extends EquipmentSkillVariant {
 }
 
 function itemTriggeredSkillId(gem: GemDefinition): string | undefined {
+  if (gem.grantedEffectId) return gem.grantedEffectId;
   const ids = gem.altIds?.filter(id => /Player$/.test(id) && !/^(?:SkillGem|PlayerDefault)/.test(id));
   if (!ids?.length) return undefined;
   // A gem with several player effects (e.g. Storm Caster) identifies its primary one by metadata path.
@@ -1023,10 +1039,8 @@ function collectItemTriggeredGrants(items: Build['items'], equipped: Build['equi
     const baseImplicit = getBaseItemStats(item.baseName, 0, 'poe2')?.implicit;
     for (const text of [...item.implicits, ...item.explicits, baseImplicit ?? '']) {
       for (const line of text.split(/\\n|\r?\n/)) {
-        const clean = cleanGggName(line);
-        const name = clean.match(/^Grants Skill:\s*(?:Level \d+\s+)?(.+)$/i)?.[1] ??
-          clean.match(/^Grants Level \d+\s+(.+) Skill$/i)?.[1];
-        if (name) names.push(name);
+        const grant = parseGggGrantedSkill(line, 'modifier');
+        if (grant) names.push(grant.name);
       }
     }
     // The same grant can appear in grantedSkills, mod lines and the base, even in different locales.

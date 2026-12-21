@@ -338,6 +338,32 @@ describe('item-triggered skill import (#2979)', () => {
     expect(skippedGems).toMatchObject([{ name: 'Blazing Glare', kind: 'active' }]);
   });
 
+  it('exports the canonical effect ID for Engulf in Darkness', () => {
+    const gear = { ...item('Plate Belt', 'Belt'), explicitMods: ['Grants Skill: Level 19 Engulf in Darkness'] };
+    const { build, skippedGems } = importSkills([skill('Engulf in Darkness')], [gear]);
+    expect(skippedGems).toEqual([]);
+    expect(build.skills).toMatchObject([{
+      slot: 'Belt', gems: [{
+        gemId: 'poe2_engulfindarkness', skillIdAttr: 'EngulfedInDarknessFromHitWithChaosSkillsPlayer', fromItem: true,
+      }],
+    }]);
+    expect(buildToPobXml(build)).toContain('skillId="EngulfedInDarknessFromHitWithChaosSkillsPlayer"');
+  });
+
+  it.each([
+    ['炽燃怒视', { implicitMods: ['获得技能：等级 19 炽燃怒视'] }],
+    ['怒炎之視', { explicitMods: ['賦予技能：等級 19 怒炎之視'] }],
+    ['Blazing Glare', {
+      implicitMods: ['Grants Skill: Level 19 Blazing Glare'], explicitMods: ['获得技能：等级 19 炽燃怒视'],
+    }],
+  ] as const)('binds %s once from belt modifiers alone', (name, mods) => {
+    const { build, skippedGems } = importSkills([skill(name)], [{ ...item('Plate Belt', 'Belt'), ...mods }]);
+    expect(skippedGems).toEqual([]);
+    expect(build.skills).toMatchObject([{
+      slot: 'Belt', gems: [{ gemId: 'poe2_blazingglare', skillIdAttr: 'BlazingGlarePlayer', fromItem: true }],
+    }]);
+  });
+
   it('resolves player effects for explicit grants with alternate IDs and multiple variants', () => {
     const gear = { ...item('Plate Belt', 'Belt'), explicitMods: [
       'Grants Level 10 Molten Shower Skill', 'Grants Skill: Storm Caster',
@@ -347,9 +373,13 @@ describe('item-triggered skill import (#2979)', () => {
       .toEqual(['TriggeredMoltenShowerPlayer', 'ByrnabasTornadoColdPlayer']);
   });
 
-  it('reads base-only grants and deduplicates localized copies on the same item', () => {
+  it.each([
+    'Grants Skill: Level 19 [BlazingGlare|Blazing Glare]',
+    '獲得技能 等級 19 怒炎之視',
+    '赋予技能: 等级 19 炽燃怒视',
+  ])('reads and deduplicates a base grant on the same item: %s', line => {
     const mock = vi.spyOn(data, 'getBaseItemStats').mockReturnValue({
-      itemType: 'Belt', implicit: '+10 to Strength\\nGrants Skill: Level 19 [BlazingGlare|Blazing Glare]',
+      itemType: 'Belt', implicit: `+10 to Strength\\n${line}`,
     });
     try {
       const base = item('Plate Belt', 'Belt');
