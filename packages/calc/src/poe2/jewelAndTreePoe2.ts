@@ -584,11 +584,11 @@ export function evaluatePoe2FromNothingJewel(params: Poe2FromNothingEvalParams):
 /** Apply limits before any socket effects, anoints, radius grants or jump allocation. */
 export function filterPoe2LimitedJewels<T extends { nodeId: number; jewel: Item }>(entries: readonly T[]): T[] {
   const groups = [
-    /^(?:The Adorned|浮华|浮華)$/i, /^(?:Controlled Metamorphosis|可控变形|可控變形)$/i,
-    /^(?:Split Personality|人格分裂)$/i, /^(?:Voices|天神之音)$/i, /^(?:Against the Darkness|抗衡黑暗|抗击黑暗)$/i,
-    /^(?:From Nothing|无根之源|無根之源|从无到有|從無到有|无中生有|無中生有)$/i, /^(?:Prism of Belief|信念的棱镜|信念的稜鏡)$/i,
-    /^(?:Megalomaniac|妄想症)$/i, /^(?:Flesh Crucible|血肉玄炉|血肉熔炉|血肉熔爐)$/i, /^(?:Heart of the Well|泉井之心|深井之心)$/i,
-    /^(?:Grand Spectrum|聚光之石)$/i,
+    /^(?:The Adorned|浮华|浮華|朝氣之靈|朝气之灵)$/i, /^(?:Controlled Metamorphosis|可控变形|可控變形|受控的蛻變|受控的蜕变)$/i,
+    /^(?:Split Personality|人格分裂)$/i, /^(?:Voices|天神之音|嗓音)$/i, /^(?:Against the Darkness|抗衡黑暗|抗击黑暗|力抗黑暗)$/i,
+    /^(?:From Nothing|无根之源|無根之源|从无到有|從無到有|无中生有|無中生有)$/i, /^(?:Prism of Belief|信念的棱镜|信念的稜鏡|信仰棱鏡|信仰棱镜)$/i,
+    /^(?:Megalomaniac|妄想症)$/i, /^(?:Flesh Crucible|血肉玄炉|血肉玄爐|血肉熔炉|血肉熔爐|血肉坩堝|血肉坩埚)$/i, /^(?:Heart of the Well|泉井之心|深井之心|水井之心)$/i,
+    /^(?:Grand Spectrum|聚光之石|巨光譜|巨光谱)$/i,
   ];
   const counts = new Map<string, number>();
   return [...entries].sort((a, b) => a.nodeId - b.nodeId).filter(({ jewel }) => {

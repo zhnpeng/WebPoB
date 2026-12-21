@@ -247,19 +247,30 @@ describe("PoE 2 Giant's Blood from equipment, jewels and custom modifiers (#55)"
     expect(canWieldTwoHandedMartialInOneHand(build)).toBe(false);
   });
 
-  it('counts only eligible Flesh Crucibles in socket order even without explicit limits', () => {
+  it.each([
+    ['Flesh Crucible', 'Flesh Crucible', false],
+    ['血肉玄炉', '血肉玄炉', false],
+    ['血肉坩堝', '血肉坩堝', false],
+    ['血肉坩堝', '血肉坩堝', true],
+    ['Flesh Crucible', '血肉坩堝', false],
+    ['Flesh Crucible', '血肉坩堝', true],
+    ['血肉玄炉', '血肉坩堝', true],
+  ] as const)('counts only eligible Flesh Crucibles across localized aliases (%s / %s, explicitLimit=%s)', (firstName, secondName, explicitLimit) => {
     const build = addItemToBuild(createEmptyBuild('poe2'), mace, 'Weapon 1');
-    const first = { ...jewel, id: 'first', implicits: [], explicits: ['Vaal Pact'], rawText: '' };
+    const rawLimit = explicitLimit ? 'Limited to: 1' : '';
+    const first = { ...jewel, id: 'first', name: firstName, implicits: [], explicits: ['Vaal Pact'], rawText: rawLimit };
+    const second = { ...jewel, name: secondName, implicits: [], rawText: rawLimit };
     build.items[first.id] = first;
-    build.items[jewel.id] = { ...jewel, implicits: [], rawText: '' };
+    build.items[second.id] = second;
     build.tree.allocatedNodeIds = [26725, 15484];
-    build.tree.socketedJewels = { 26725: jewel.id, 15484: first.id };
+    build.tree.socketedJewels = { 26725: second.id, 15484: first.id };
     expect(canWieldTwoHandedMartialInOneHand(build)).toBe(false);
     expect(validatePoe2OffHandSlot(build, shield, 'Weapon 2').valid).toBe(false);
     build.tree.allocatedNodeIds = [26725, 11184];
     build.tree.weaponSet2NodeIds = [15484];
     build.tree.socketedJewels[11184] = first.id;
     expect(canWieldTwoHandedMartialInOneHand(build)).toBe(true);
+    expect(validatePoe2OffHandSlot(build, shield, 'Weapon 2').valid).toBe(true);
     expect(canWieldTwoHandedMartialInOneHand({ ...build, activeWeaponSet: 2 })).toBe(false);
   });
 

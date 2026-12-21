@@ -268,19 +268,39 @@ describe("PoE 2 Treefingers Giant's Blood 2H + Shield (#55)", () => {
     expect(calculateBuild(build).defence.mana).toBe(0);
   });
 
-  it('honours the Flesh Crucible limit before granting weapon permission', () => {
+  it.each([
+    ['Flesh Crucible', 'Flesh Crucible', true],
+    ['Flesh Crucible', 'Flesh Crucible', false],
+    ['血肉玄炉', '血肉玄炉', false],
+    ['血肉坩堝', '血肉坩堝', true],
+    ['血肉坩堝', '血肉坩堝', false],
+    ['Flesh Crucible', '血肉坩堝', true],
+    ['Flesh Crucible', '血肉坩堝', false],
+    ['血肉玄炉', '血肉坩堝', true],
+  ] as const)('honours the Flesh Crucible limit across %s / %s (explicitLimit=%s) before granting weapon permission', (firstName, secondName, explicitLimit) => {
     const { build } = warrior();
     delete build.equipped.Gloves;
-    for (const [id, name] of [[15484, 'Vaal Pact'], [26725, 'Giant’s Blood']] as const) {
+    const limitLine = explicitLimit ? 'Limited to: 1\n' : '';
+    for (const [id, itemName, keystone] of [[15484, firstName, 'Vaal Pact'], [26725, secondName, 'Giant’s Blood']] as const) {
       build.tree.allocatedNodeIds.push(...findShortestPathToNode(tree, new Set([47175]), id));
-      build.items[id] = parseItemText('Rarity: UNIQUE\nFlesh Crucible\nRuby\nLimited to: 1\nImplicits: 0\n' + name, String(id), 'poe2')!;
+      build.items[id] = parseItemText(`Rarity: UNIQUE\n${itemName}\nDiamond\n${limitLine}Implicits: 0\n${keystone}`, String(id), 'poe2')!;
     }
     build.tree.socketedJewels = { 15484: '15484', 26725: '26725' };
     expect(canWieldTwoHandedMartialInOneHand(build)).toBe(false);
-    expect(calculateBuild(build).defence.blockChance).toBe(0);
+    const dupSetup = runCalcSetup(build);
+    expect(dupSetup.db.more('MartialWeaponAttrReq')).toBe(1);
+    expect(dupSetup.db.entriesByPrefix('GiantsBlood').flatMap(([, mods]) => mods)).toHaveLength(0);
+    const dupOut = calculateBuild(build);
+    expect(dupOut.defence.blockChance).toBe(0);
+    expect(dupOut.defence.life).toBe(1144);
+
     delete build.tree.socketedJewels[15484];
     expect(canWieldTwoHandedMartialInOneHand(build)).toBe(true);
-    expect(calculateBuild(build).defence.blockChance).toBe(26);
+    const singleSetup = runCalcSetup(build);
+    expect(singleSetup.db.more('MartialWeaponAttrReq')).toBe(3);
+    const singleOut = calculateBuild(build);
+    expect(singleOut.defence.blockChance).toBe(26);
+    expect(singleOut.defence.life).toBe(1120);
   });
 
   it.each([11184, 3367, 62152, 26178, 23960, 39087])('rejects Flesh Crucible in special socket %i', id => {

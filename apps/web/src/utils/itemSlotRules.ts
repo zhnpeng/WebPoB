@@ -111,14 +111,14 @@ export function hasCantUseHelmet(
 }
 
 // Keep aliases and implicit limits aligned with calc's filterPoe2LimitedJewels.
-const FLESH_CRUCIBLE = /^(?:Flesh Crucible|血肉玄炉|血肉熔炉|血肉熔爐)$/i;
-const GRAND_SPECTRUM = /^(?:Grand Spectrum|聚光之石)$/i;
-const VOICES = /^(?:Voices|天神之音)$/i;
+const FLESH_CRUCIBLE = /^(?:Flesh Crucible|血肉玄炉|血肉玄爐|血肉熔炉|血肉熔爐|血肉坩堝|血肉坩埚)$/i;
+const GRAND_SPECTRUM = /^(?:Grand Spectrum|聚光之石|巨光譜|巨光谱)$/i;
+const VOICES = /^(?:Voices|天神之音|嗓音)$/i;
 const LIMITED_JEWEL_GROUPS = [
-  /^(?:The Adorned|浮华|浮華)$/i, /^(?:Controlled Metamorphosis|可控变形|可控變形)$/i,
-  /^(?:Split Personality|人格分裂)$/i, VOICES, /^(?:Against the Darkness|抗衡黑暗|抗击黑暗)$/i,
-  /^(?:From Nothing|无根之源|無根之源|从无到有|從無到有|无中生有|無中生有)$/i, /^(?:Prism of Belief|信念的棱镜|信念的稜鏡)$/i,
-  /^(?:Megalomaniac|妄想症)$/i, FLESH_CRUCIBLE, /^(?:Heart of the Well|泉井之心|深井之心)$/i, GRAND_SPECTRUM,
+  /^(?:The Adorned|浮华|浮華|朝氣之靈|朝气之灵)$/i, /^(?:Controlled Metamorphosis|可控变形|可控變形|受控的蛻變|受控的蜕变)$/i,
+  /^(?:Split Personality|人格分裂)$/i, VOICES, /^(?:Against the Darkness|抗衡黑暗|抗击黑暗|力抗黑暗)$/i,
+  /^(?:From Nothing|无根之源|無根之源|从无到有|從無到有|无中生有|無中生有)$/i, /^(?:Prism of Belief|信念的棱镜|信念的稜鏡|信仰棱鏡|信仰棱镜)$/i,
+  /^(?:Megalomaniac|妄想症)$/i, FLESH_CRUCIBLE, /^(?:Heart of the Well|泉井之心|深井之心|水井之心)$/i, GRAND_SPECTRUM,
 ];
 
 function filterLimitedJewels<T extends { nodeId: number; jewel: Item }>(entries: T[]) {
