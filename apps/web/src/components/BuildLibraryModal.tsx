@@ -321,8 +321,8 @@ export function useBuildFileImport(locale: Locale, destination: 'editor' | 'libr
         await ensureGameData(build.game, build.tree.treeVersion);
       } else {
         const files = await (Array.isArray(source)
-          ? collectFilesFromFileList(source)
-          : collectFilesFromDataTransfer(source));
+          ? collectFilesFromFileList(source, { signal })
+          : collectFilesFromDataTransfer(source, { signal }));
         if (signal.aborted) return;
         if (!editor || !shouldOpenSingleFile(files, folder)) {
           const result = await importFilesBatch(files, { locale, ensureGameData, signal, onProgress: setProgress });

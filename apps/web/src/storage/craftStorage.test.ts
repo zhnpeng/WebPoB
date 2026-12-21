@@ -130,8 +130,9 @@ describe('saved craft plans', () => {
       .toEqual([plan, second]);
     expect(parseCraftPlansFromJson('bad')).toEqual([]);
     expect(computeCraftPlanFingerprint(plan)).toBe(computeCraftPlanFingerprint({
-      ...plan, id: 'copy', updatedAt: 5, name: 'new', goal: { targets: [], ...{ baseName: goal.baseName, itemLevel: 82 } },
+      ...plan, id: 'copy', updatedAt: 5, name: ' test ', goal: { targets: [], ...{ baseName: goal.baseName, itemLevel: 82 } },
     }));
+    expect(computeCraftPlanFingerprint(plan)).not.toBe(computeCraftPlanFingerprint({ ...plan, name: 'new' }));
     expect(computeCraftPlanFingerprint(plan)).not.toBe(computeCraftPlanFingerprint(second));
   });
 
@@ -192,15 +193,53 @@ describe('saved craft plans', () => {
     expect(abort).toHaveBeenCalled();
   });
 
-  it('notifies subscribers when craft plans are saved or deleted', async () => {
+  it('notifies subscribers only when craft plans are actually saved or deleted, strips prototype key, rejects malformed pendingDesecration, and deletes fallback when IDB open throws', async () => {
     const listener = vi.fn();
     const unsub = subscribeCraftPlansChanged(listener);
+    // Deleting missing ID does not notify
+    expect(await deleteSavedCraftPlan('missing-id')).toBe(true);
+    expect(listener).toHaveBeenCalledTimes(0);
+
     await saveCraftPlanRecord(plan);
     expect(listener).toHaveBeenCalledTimes(1);
     await deleteSavedCraftPlan(plan.id);
     expect(listener).toHaveBeenCalledTimes(2);
     unsub();
-    await saveCraftPlanRecord(plan);
-    expect(listener).toHaveBeenCalledTimes(2);
+
+    // Reserved 'prototype' key is stripped from material prices
+    const poisoned = JSON.parse('{"divineToExalt":100,"materials":{"prototype":99,"constructor":88,"ExaltedOrb":2}}');
+    const importedPrices = importCraftPricesPayload({ format: CRAFT_PRICES_JSON_FORMAT, prices: poisoned });
+    expect(importedPrices.ok).toBe(true);
+    const loadedPrices = loadSavedCraftPricesFromStorage();
+    expect(Object.prototype.hasOwnProperty.call(loadedPrices.materials, 'prototype')).toBe(false);
+    expect(loadedPrices.materials.ExaltedOrb).toBe(2);
+
+    // Non-array pendingDesecration.revealedChoices is rejected cleanly
+    const malformedBench = {
+      ...plan,
+      mode: 'workbench' as const,
+      workbenchState: {
+        ...state,
+        pendingDesecration: {
+          boneId: 'GnawedJawbone',
+          side: 'P' as const,
+          minLevel: 70,
+          rerollsRemaining: 1,
+          revealedChoices: 'not-an-array',
+        },
+      },
+    };
+    expect(validateAndNormalizeCraftPlanRecord(malformedBench)).toBeNull();
+
+    // Separate names with identical content produce distinct fingerprints
+    expect(computeCraftPlanFingerprint({ ...plan, name: 'Plan A' }))
+      .not.toBe(computeCraftPlanFingerprint({ ...plan, name: 'Plan B' }));
+
+    // Delete removes localStorage fallback copy even when indexedDB.open throws
+    vi.stubGlobal('indexedDB', { open() { throw new Error('disabled'); } });
+    expect((await saveCraftPlanRecord(plan)).storage).toBe('localStorage');
+    expect(await deleteSavedCraftPlan(plan.id)).toBe(true);
+    expect(await listSavedCraftPlans()).toEqual([]);
+    expect(await deleteSavedCraftPlan('nonexistent-when-idb-broken')).toBe(false);
   });
 });

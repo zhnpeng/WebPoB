@@ -189,6 +189,7 @@ export function readZipArchive(bytes: Uint8Array, limits: ZipReadLimits = {}): Z
   if (pos + size !== end) throw new Error('Invalid ZIP central directory bounds');
 
   const output: ZipEntryOutput[] = [];
+  const seenPaths = new Set<string>();
   let total = 0;
   const checkSize = (length: number) => {
     if (length > maxFileBytes) throw new Error('ZIP entry exceeds maxFileBytes');
@@ -218,6 +219,9 @@ export function readZipArchive(bytes: Uint8Array, limits: ZipReadLimits = {}): Z
       throw new Error('Mismatched ZIP local header');
     }
     if (path.endsWith('/') || /(?:^|\/)(?:__MACOSX\/|\.DS_Store$|\._)/i.test(path)) continue;
+    const pathKey = path.toLowerCase();
+    if (seenPaths.has(pathKey)) throw new Error('Duplicate ZIP entry path');
+    seenPaths.add(pathKey);
     if (output.length >= maxFiles) throw new Error('ZIP exceeds maxFiles');
     checkSize(uncompressedSize);
     // Bit 3 permits a data descriptor in place of local sizes and CRC.

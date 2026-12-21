@@ -197,4 +197,21 @@ describe('import routing and command search', () => {
     command.run();
     expect(open).toHaveBeenCalledWith(tab);
   });
+
+  it('snapshots lastManualSavedBuild at save time so post-save edits do not alter toast XML export', async () => {
+    store.setState({
+      build: { ...createEmptyBuild('poe1'), id: 'draft-snap', name: 'Snapshot A', level: 88 },
+      lastManualSavedBuild: null,
+    });
+    const saved = await store.getState().saveCurrentBuildToLibrary();
+    expect(saved.ok).toBe(true);
+    // Edit the live build after saving
+    store.getState().setBuildMeta({ name: 'Edited B', level: 99 });
+    const state = store.getState();
+    expect(state.build.name).toBe('Edited B');
+    expect(state.build.level).toBe(99);
+    expect(state.lastManualSavedName).toBe('Snapshot A');
+    expect(state.lastManualSavedBuild?.name).toBe('Snapshot A');
+    expect(state.lastManualSavedBuild?.level).toBe(88);
+  });
 });

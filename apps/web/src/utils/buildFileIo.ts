@@ -1,11 +1,12 @@
 import type { Build, GameId, Locale } from '@webpob/core';
+import { createDefaultConfig } from '@webpob/data';
 import {
   buildToPobXml, createZipArchive, decodePobCodeToXml, importBuildFromCode,
   importBuildFromPoe2BuildPlanner, isPoe2BuildPlannerJson, makeUniqueArchivePath,
   readZipArchive, sanitizeArchiveFilename, type ZipEntryInput,
 } from '@webpob/codec';
 import {
-  listSavedBuilds, saveBuildRecord, validateAndNormalizeSavedBuildRecord, type SavedBuildRecord,
+  IDB_OPEN_TIMEOUT_MS, listSavedBuilds, saveBuildRecord, validateAndNormalizeSavedBuildRecord, type SavedBuildRecord,
 } from '../storage/buildLibrary';
 import {
   CRAFT_PLAN_JSON_FORMAT, CRAFT_PLANS_JSON_FORMAT, CRAFT_PRICES_JSON_FORMAT,
@@ -19,6 +20,7 @@ export const LAST_BACKUP_AT_KEY = 'webpob.lastBackupAt.v1';
 export const BACKUP_REMINDER_INTERVAL_MS = 30 * 24 * 60 * 60 * 1000;
 export const MAX_SINGLE_IMPORT_FILE_BYTES = 8 * 1024 * 1024;
 export const MAX_ZIP_IMPORT_FILE_BYTES = 64 * 1024 * 1024;
+export const MAX_BACKUP_ZIP_FILES = 4096;
 
 export interface BackupZipManifestBuildEntry {
   id: string;
@@ -118,8 +120,68 @@ export function buildRecordToXmlFilename(name: string): string {
   return sanitizeArchiveFilename(name) + '.xml';
 }
 
+function normalizeBuildForXml(build: Build): Build {
+  if (build.config && typeof build.config === 'object') return build;
+  return { ...build, config: createDefaultConfig() };
+}
+
+function probeIdbReadable(dbName: string, storeName: string): Promise<boolean> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(true);
+  return new Promise(resolve => {
+    let settled = false;
+    let openedDb: IDBDatabase | null = null;
+    const finish = (ok: boolean, db?: IDBDatabase | null) => {
+      const target = db ?? openedDb;
+      if (target) {
+        openedDb = null;
+        try { target.close(); } catch { /* ignore */ }
+      }
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(false), IDB_OPEN_TIMEOUT_MS);
+    try {
+      const req = indexedDB.open(dbName, 1);
+      req.onupgradeneeded = () => {
+        try {
+          if (!req.result.objectStoreNames.contains(storeName)) {
+            req.result.createObjectStore(storeName, { keyPath: 'id' });
+          }
+        } catch {
+          try { req.transaction?.abort(); } catch { /* ignore */ }
+          finish(false, req.result);
+        }
+      };
+      req.onsuccess = () => {
+        try {
+          const db = req.result;
+          openedDb = db;
+          if (!db.objectStoreNames.contains(storeName)) {
+            finish(false, db);
+            return;
+          }
+          const tx = db.transaction(storeName, 'readonly');
+          const getAllReq = tx.objectStore(storeName).getAll();
+          getAllReq.onerror = () => finish(false, db);
+          tx.onerror = () => finish(false, db);
+          tx.onabort = () => finish(false, db);
+          tx.oncomplete = () => finish(true, db);
+        } catch {
+          finish(false, req.result);
+        }
+      };
+      req.onerror = () => finish(false);
+      req.onblocked = () => finish(false);
+    } catch {
+      finish(false);
+    }
+  });
+}
+
 export function exportBuildToXmlBytes(build: Build): Uint8Array {
-  return encoder.encode(buildToPobXml(build));
+  return encoder.encode(buildToPobXml(normalizeBuildForXml(build)));
 }
 
 export function triggerBlobDownload(data: Uint8Array | string, mimeType: string, filename: string): void {
@@ -155,6 +217,13 @@ interface BackupOptions {
 export async function exportFullBackupZip(opts: BackupOptions = {}): Promise<ExportFullBackupZipResult> {
   const now = opts.now ?? new Date();
   const includeCraft = opts.includeCraftPlans !== false;
+  const [buildsIdbOk, craftIdbOk] = await Promise.all([
+    probeIdbReadable('webpob_library_v1', 'builds'),
+    includeCraft ? probeIdbReadable('webpob_craft_v1', 'plans') : Promise.resolve(true),
+  ]);
+  if (!buildsIdbOk || !craftIdbOk) {
+    throw new Error('Local database unavailable for full backup export');
+  }
   const [records, plans] = await Promise.all([listSavedBuilds(), includeCraft ? listSavedCraftPlans() : []]);
   const hasCraftPrices = includeCraft && hasCustomCraftPricesInStorage();
   const manifest: BackupZipManifest = {
@@ -165,7 +234,7 @@ export async function exportFullBackupZip(opts: BackupOptions = {}): Promise<Exp
   const paths = new Set<string>();
   for (const { build, ...metadata } of records) {
     const path = makeUniqueArchivePath(metadata.game, metadata.name, '.xml', paths);
-    entries.push({ path, data: buildToPobXml(build), mtime: now });
+    entries.push({ path, data: buildToPobXml(normalizeBuildForXml(build)), mtime: now });
     manifest.builds.push({ ...metadata, path });
   }
   for (const plan of plans) {
@@ -187,7 +256,9 @@ export async function exportFullBackupZip(opts: BackupOptions = {}): Promise<Exp
 export async function downloadFullBackupZip(opts?: BackupOptions): Promise<Omit<ExportFullBackupZipResult, 'bytes'>> {
   const { bytes, ...info } = await exportFullBackupZip(opts);
   triggerBlobDownload(bytes, 'application/zip', info.filename);
-  markBackupCompleted(opts?.now?.getTime());
+  if (info.buildCount > 0 || info.craftPlanCount > 0 || info.hasCraftPrices) {
+    markBackupCompleted(opts?.now?.getTime());
+  }
   return info;
 }
 
@@ -214,34 +285,65 @@ async function collect(file: File, path?: string): Promise<ImportInputFile> {
   return input;
 }
 
-export async function collectFilesFromFileList(fileList: FileList | readonly File[]): Promise<ImportInputFile[]> {
+export async function collectFilesFromFileList(
+  fileList: FileList | readonly File[],
+  opts?: { signal?: AbortSignal },
+): Promise<ImportInputFile[]> {
   const result: ImportInputFile[] = [];
-  for (const file of Array.from(fileList)) result.push(await collect(file));
+  for (const file of Array.from(fileList)) {
+    if (opts?.signal?.aborted) break;
+    result.push(await collect(file));
+  }
   return result;
 }
 
-export async function collectFilesFromDataTransfer(dataTransfer: DataTransfer): Promise<ImportInputFile[]> {
+export async function collectFilesFromDataTransfer(
+  dataTransfer: DataTransfer,
+  opts?: { signal?: AbortSignal },
+): Promise<ImportInputFile[]> {
   // Capture entries synchronously while the drop event's data store is still readable.
   const items = Array.from(dataTransfer.items ?? []).filter(item => item.kind === 'file');
   const roots = items.map(item => item.webkitGetAsEntry?.() ?? item.getAsFile());
-  if (!roots.some(Boolean)) return collectFilesFromFileList(dataTransfer.files);
+  if (!roots.some(Boolean)) return collectFilesFromFileList(dataTransfer.files, opts);
   const result: ImportInputFile[] = [];
+  const pushUnreadable = (path: string, fallbackName: string) => {
+    const cleanPath = path || fallbackName || 'unknown';
+    const name = cleanPath.split('/').pop() || fallbackName || 'unknown';
+    const input: ImportInputFile = { name, path: cleanPath, bytes: new Uint8Array() };
+    readErrors.set(input, 'Unable to read file');
+    result.push(input);
+  };
   async function walk(entry: FileSystemEntry): Promise<void> {
+    if (opts?.signal?.aborted) return;
     const path = entry.fullPath.replace(/^\/+/, '');
     if (entry.isFile) {
-      const file = await new Promise<File>((ok, fail) => (entry as FileSystemFileEntry).file(ok, fail));
-      result.push(await collect(file, path));
+      try {
+        const file = await new Promise<File>((ok, fail) => (entry as FileSystemFileEntry).file(ok, fail));
+        if (opts?.signal?.aborted) return;
+        result.push(await collect(file, path));
+      } catch {
+        pushUnreadable(path, entry.name);
+      }
     } else if (entry.isDirectory) {
-      const reader = (entry as FileSystemDirectoryEntry).createReader();
-      // Chromium returns at most 100 entries per call.
-      for (;;) {
-        const children = await new Promise<FileSystemEntry[]>((ok, fail) => reader.readEntries(ok, fail));
-        if (!children.length) break;
-        for (const child of children) await walk(child);
+      try {
+        const reader = (entry as FileSystemDirectoryEntry).createReader();
+        // Chromium returns at most 100 entries per call.
+        for (;;) {
+          if (opts?.signal?.aborted) return;
+          const children = await new Promise<FileSystemEntry[]>((ok, fail) => reader.readEntries(ok, fail));
+          if (!children.length) break;
+          for (const child of children) {
+            if (opts?.signal?.aborted) return;
+            await walk(child);
+          }
+        }
+      } catch {
+        pushUnreadable(path, entry.name);
       }
     }
   }
   for (const root of roots) {
+    if (opts?.signal?.aborted) break;
     if (!root) continue;
     if ('fullPath' in root) await walk(root);
     else result.push(await collect(root));
@@ -250,11 +352,13 @@ export async function collectFilesFromDataTransfer(dataTransfer: DataTransfer): 
 }
 
 export function computeBuildContentFingerprint(build: Build): string {
-  // Desktop XML ignores transient IDs. Legacy partial records may lack export-only fields.
-  try { return buildToPobXml({ ...build, name: '' }); }
+  // Desktop XML ignores transient IDs and filename-derived names. Include normalized name so
+  // separately named equal-content builds stay distinct while exact re-imports deduplicate.
+  const nameKey = `${build.game}:${build.name.trim().toLowerCase()}\n`;
+  try { return nameKey + buildToPobXml(normalizeBuildForXml({ ...build, name: '' })); }
   catch {
     const { id, name, ...content } = build;
-    return JSON.stringify(content);
+    return nameKey + JSON.stringify(content);
   }
 }
 
@@ -397,8 +501,9 @@ export async function importFilesBatch(
       if (!rows.length) fail(path, 'Invalid craft plan', true);
       for (const row of rows) {
         if (cancelled()) break;
+        const existing = existingCraftPlansById.get(row.id);
         const fingerprint = computeCraftPlanFingerprint(row);
-        if (existingCraftPlansById.has(row.id) || existingCraftPlanFingerprints.has(fingerprint)) {
+        if (existing ? existing.updatedAt >= row.updatedAt : existingCraftPlanFingerprints.has(fingerprint)) {
           result.craftPlansSkippedDuplicate++;
           continue;
         }
@@ -406,6 +511,9 @@ export async function importFilesBatch(
         if (!saved.ok) {
           fail(path, saved.error ?? 'Unable to save craft plan', true);
           continue;
+        }
+        if (existing) {
+          existingCraftPlanFingerprints.delete(computeCraftPlanFingerprint(existing));
         }
         existingCraftPlansById.set(row.id, row);
         existingCraftPlanFingerprints.add(fingerprint);
@@ -418,7 +526,7 @@ export async function importFilesBatch(
     for (const entry of records) {
       if (cancelled()) break;
       const row = validateAndNormalizeSavedBuildRecord(entry, { allowDefaultUpdatedAt: true });
-      if (row) await saveBuild(row, path);
+      if (row) await saveBuild({ ...row, build: normalizeBuildForXml(row.build) }, path);
       else fail(path, 'Invalid library build record');
     }
     return true;
@@ -474,7 +582,10 @@ export async function importFilesBatch(
     let entries;
     try {
       checkSize(file, true);
-      entries = readZipArchive(file.bytes, { maxFileBytes: MAX_SINGLE_IMPORT_FILE_BYTES });
+      entries = readZipArchive(file.bytes, {
+        maxFiles: MAX_BACKUP_ZIP_FILES,
+        maxFileBytes: MAX_SINGLE_IMPORT_FILE_BYTES,
+      });
     } catch (error) {
       const path = file.path || file.name;
       fail(path, error instanceof Error ? error.message : String(error));

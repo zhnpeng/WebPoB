@@ -15,7 +15,7 @@ import {
 import {
   bindCraftDraftFlush, bootstrapWorkbench, restoreGuidedSession, toPersistedGuidedSessionRef,
 } from '../../components/poe2/CraftingSimulatorTab';
-import { CraftingFormulaBookModal } from '../../components/poe2/CraftingFormulaBookModal';
+import { CraftingFormulaBookModal, importCraftPlansWithDedup } from '../../components/poe2/CraftingFormulaBookModal';
 import { CraftingRoutePlannerModal, loadSavedCraftPrices } from '../../components/poe2/CraftingRoutePlannerModal';
 
 let ctx: CraftDataContext;
@@ -202,5 +202,14 @@ describe('Smart route planner saves', () => {
     expect(record).toMatchObject({ mode: 'route', slot: 'Amulet', goal, routeSummary: { strategyId: guidedSession.strategyId } });
     expect(record!.goal!.targets[0]!.sampleZh).toMatch(/[\u4e00-\u9fff]/);
     expect(parseCraftPlansFromJson(exportCraftPlanToJson(record!))[0]).toEqual(record);
+  });
+
+  it('deduplicates repeated identical .craft.json imports in My Craft Plans', async () => {
+    const json = exportCraftPlanToJson(plan);
+    const first = await importCraftPlansWithDedup(json);
+    expect(first).toEqual({ total: 1, imported: 1, skippedDuplicate: 0 });
+    const second = await importCraftPlansWithDedup(json);
+    expect(second).toEqual({ total: 1, imported: 0, skippedDuplicate: 1 });
+    expect(await listSavedCraftPlans()).toHaveLength(1);
   });
 });

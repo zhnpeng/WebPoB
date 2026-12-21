@@ -104,4 +104,20 @@ describe('PKZIP', () => {
     expect(makeUniqueArchivePath('x', 'TEST', '.xml', used)).toBe('x/TEST (3).xml');
     expect(() => createZipArchive([...used, 'x/test.xml'].map(path => ({ path, data: '' })))).toThrow(/Duplicate/);
   });
+
+  it('rejects case-insensitive duplicate paths on read (a.xml and A.xml)', () => {
+    const bytes = createZipArchive([
+      { path: 'a.xml', data: 'one' },
+      { path: 'b.xml', data: 'two' },
+    ]);
+    // Patch 'b.xml' -> 'A.xml' in both local header and central directory (same byte length, CRC unchanged)
+    const text = new TextDecoder('latin1').decode(bytes);
+    const patched = bytes.slice();
+    let idx = text.indexOf('b.xml');
+    while (idx !== -1) {
+      patched[idx] = 'A'.charCodeAt(0);
+      idx = text.indexOf('b.xml', idx + 1);
+    }
+    expect(() => readZipArchive(patched)).toThrow(/Duplicate/);
+  });
 });

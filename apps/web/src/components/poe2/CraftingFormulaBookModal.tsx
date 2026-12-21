@@ -8,8 +8,9 @@ import {
 import { sanitizeArchiveFilename } from '@webpob/codec';
 import { stripPoe2Markup } from '@webpob/craft';
 import {
-  createCraftPlanId, deleteSavedCraftPlan, exportCraftPlanToJson, parseCraftPlansFromJson,
-  renameSavedCraftPlan, saveCraftPlanRecord, type SavedCraftPlanRecord,
+  computeCraftPlanFingerprint, createCraftPlanId, deleteSavedCraftPlan, exportCraftPlanToJson,
+  listSavedCraftPlans, parseCraftPlansFromJson, renameSavedCraftPlan, saveCraftPlanRecord,
+  type SavedCraftPlanRecord,
 } from '../../storage/craftStorage';
 import { triggerBlobDownload } from '../../utils/buildFileIo';
 import { formatBaseName as baseLabel, formatExAndDiv } from './CraftingRoutePlannerModal';
@@ -65,6 +66,32 @@ const budgetStyle = {
 
 const actionStyle = 'rounded border border-slate-600 px-2.5 py-1.5 hover:bg-slate-700/60 disabled:opacity-50';
 
+export async function importCraftPlansWithDedup(
+  text: string,
+): Promise<{ total: number; imported: number; skippedDuplicate: number }> {
+  const plans = parseCraftPlansFromJson(text);
+  if (!plans.length) return { total: 0, imported: 0, skippedDuplicate: 0 };
+  const existing = await listSavedCraftPlans();
+  const seen = new Set(existing.map(computeCraftPlanFingerprint));
+  let imported = 0;
+  let skippedDuplicate = 0;
+  for (const plan of plans) {
+    const fingerprint = computeCraftPlanFingerprint(plan);
+    if (seen.has(fingerprint)) {
+      skippedDuplicate++;
+      continue;
+    }
+    // Always import a copy so an external ID cannot overwrite a local plan.
+    const now = Date.now();
+    const result = await saveCraftPlanRecord({ ...plan, id: createCraftPlanId(now), createdAt: now, updatedAt: now });
+    if (result.ok) {
+      seen.add(fingerprint);
+      imported++;
+    }
+  }
+  return { total: plans.length, imported, skippedDuplicate };
+}
+
 function SavedPlansPanel({
   locale, ctx, savedPlans = [], onRefreshSavedPlans, onLoadSavedPlanIntoWorkbench, onOpenSavedPlanInPlanner,
 }: SavedPlansProps) {
@@ -102,17 +129,24 @@ function SavedPlansPanel({
   }
 
   async function importFile(input: File) {
-    const plans = parseCraftPlansFromJson(await input.text());
-    if (!plans.length) return text('文件中未找到有效方案。', 'No valid plans in this file.', '檔案中未找到有效方案。');
-    let count = 0;
-    for (const plan of plans) {
-      // Always import a copy so an external ID cannot overwrite a local plan.
-      const now = Date.now();
-      const result = await saveCraftPlanRecord({ ...plan, id: createCraftPlanId(now), createdAt: now, updatedAt: now });
-      if (result.ok) count++;
-    }
+    const { total, imported: count, skippedDuplicate: skipped } = await importCraftPlansWithDedup(await input.text());
+    if (!total) return text('文件中未找到有效方案。', 'No valid plans in this file.', '檔案中未找到有效方案。');
     setQuery('');
-    return count ? text(`已导入 ${count}/${plans.length} 个方案`, `Imported ${count}/${plans.length} plans`, `已匯入 ${count}/${plans.length} 個方案`) : null;
+    if (count === 0 && skipped > 0) {
+      return text(
+        `已跳过 ${skipped} 个重复方案`,
+        `Skipped ${skipped} duplicate ${skipped === 1 ? 'plan' : 'plans'}`,
+        `已略過 ${skipped} 個重複方案`,
+      );
+    }
+    if (count > 0 && skipped > 0) {
+      return text(
+        `已导入 ${count} 个方案，跳过 ${skipped} 个重复方案`,
+        `Imported ${count} ${count === 1 ? 'plan' : 'plans'}, skipped ${skipped} duplicate`,
+        `已匯入 ${count} 個方案，略過 ${skipped} 個重複方案`,
+      );
+    }
+    return count ? text(`已导入 ${count}/${total} 个方案`, `Imported ${count}/${total} plans`, `已匯入 ${count}/${total} 個方案`) : null;
   }
 
   function download(plan: SavedCraftPlanRecord) {

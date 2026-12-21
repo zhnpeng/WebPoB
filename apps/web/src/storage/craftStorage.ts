@@ -116,10 +116,12 @@ function validPrice(x: unknown): x is number {
   return finite(x) && x >= 0;
 }
 
+const RESERVED_MATERIAL_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 function materialPrices(x: unknown): Record<string, number> {
   if (!isObject(x)) return {};
   const entries = Object.entries(x).filter(([key, value]) =>
-    nonempty(key) && !Object.hasOwn(Object.prototype, key) && validPrice(value));
+    nonempty(key) && !RESERVED_MATERIAL_KEYS.has(key) && !Object.hasOwn(Object.prototype, key) && validPrice(value));
   return Object.fromEntries(entries) as Record<string, number>;
 }
 
@@ -180,13 +182,35 @@ function slot(x: unknown): x is EquipmentSlotId {
   return nonempty(x) && /^(?:(?:Squire )?(?:Weapon [12]|Helmet|Body Armour|Gloves|Boots)|Weapon [12] (?:Swap|Set 3)|Amulet|Ring [123]|Prospero's Coin [12]|Belt|Graft [12]|Head|Body|Arm|Leg|Flask [1-5]|Charm [1-6])$/.test(x);
 }
 
-function validItem(x: unknown): x is CraftingItemState {
-  const affixes = (list: unknown) => Array.isArray(list) && list.every(a => isObject(a)
+function validAffixList(list: unknown): boolean {
+  return Array.isArray(list) && list.every(a => isObject(a)
     && Array.isArray(a.rolls) && a.rolls.every(finite)
     && strings(a.enLines) && strings(a.zhLines) && strings(a.zhTwLines));
+}
+
+function validPendingDesecration(x: unknown): boolean {
+  return isObject(x) && nonempty(x.boneId) && (x.side === 'P' || x.side === 'S')
+    && finite(x.minLevel) && finite(x.rerollsRemaining)
+    && (x.desecrationTag === undefined || typeof x.desecrationTag === 'string')
+    && (x.revealedChoices === undefined || validAffixList(x.revealedChoices));
+}
+
+function validAnoint(x: unknown): boolean {
+  return isObject(x) && nonempty(x.passiveId)
+    && typeof x.en === 'string' && typeof x.zh === 'string' && typeof x.zhTw === 'string'
+    && (x.oils === undefined || strings(x.oils));
+}
+
+function validItem(x: unknown): x is CraftingItemState {
   return isObject(x) && nonempty(x.baseName) && nonempty(x.itemClass) && finite(x.itemLevel)
     && (x.rarity === 'NORMAL' || x.rarity === 'MAGIC' || x.rarity === 'RARE')
-    && affixes(x.prefixes) && affixes(x.suffixes) && strings(x.implicits) && strings(x.runes);
+    && validAffixList(x.prefixes) && validAffixList(x.suffixes) && strings(x.implicits) && strings(x.runes)
+    && (x.lockedRunes === undefined || strings(x.lockedRunes))
+    && (x.corruptedImplicits === undefined || strings(x.corruptedImplicits))
+    && (x.anoint === undefined || validAnoint(x.anoint))
+    && (x.pendingDesecration === undefined || validPendingDesecration(x.pendingDesecration))
+    && (x.pendingDesecrations === undefined
+      || (Array.isArray(x.pendingDesecrations) && x.pendingDesecrations.every(validPendingDesecration)));
 }
 
 function validGoal(x: unknown): x is CraftRouteGoal {
@@ -292,8 +316,9 @@ export function parseCraftPlansPayload(raw: unknown): SavedCraftPlanRecord[] {
 }
 
 export function computeCraftPlanFingerprint(plan: SavedCraftPlanRecord): string {
-  const { id, name, createdAt, updatedAt, ...content } = plan;
-  return JSON.stringify(content, (_, value: unknown) => isObject(value)
+  const { id, createdAt, updatedAt, ...content } = plan;
+  const normalized = { ...content, name: plan.name.trim() };
+  return JSON.stringify(normalized, (_, value: unknown) => isObject(value)
     ? Object.fromEntries(Object.keys(value).sort().map(k => [k, value[k]])) : value);
 }
 
@@ -485,16 +510,49 @@ export async function saveCraftPlanRecord(record: SavedCraftPlanRecord): Promise
 }
 
 export async function deleteSavedCraftPlan(id: string): Promise<boolean> {
-  const through = fallback(id)?.updatedAt ?? -Infinity;
+  const existingFallback = fallback(id);
+  const through = existingFallback?.updatedAt ?? -Infinity;
+  let existedInIdb = false;
   if (typeof indexedDB !== 'undefined') {
-    const deleted = await transact<boolean>('readwrite', (store, done) => {
-      store.delete(id);
-      done(true);
+    const db = await openDb();
+    if (!db) {
+      if (!existingFallback) return false;
+      const removed = removeFallback(id, through);
+      if (removed) notifyCraftPlansChanged();
+      return removed;
+    }
+    const deleted = await new Promise<{ existed: boolean } | null>(resolve => {
+      let tx: IDBTransaction | undefined;
+      let existed = false;
+      let settled = false;
+      const finish = (result: { existed: boolean } | null) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        close(db);
+        resolve(result);
+      };
+      const timer = setTimeout(() => {
+        finish(null);
+        try { tx?.abort(); } catch { /* already finished */ }
+      }, CRAFT_IDB_TX_TIMEOUT_MS);
+      try {
+        tx = db.transaction(STORE, 'readwrite');
+        tx.onerror = tx.onabort = () => finish(null);
+        tx.oncomplete = () => finish({ existed });
+        const store = tx.objectStore(STORE);
+        const getReq = store.get(id);
+        getReq.onsuccess = () => {
+          existed = getReq.result !== undefined;
+          store.delete(id);
+        };
+      } catch { finish(null); }
     });
     if (!deleted) return false;
+    existedInIdb = deleted.existed;
   }
   const removed = removeFallback(id, through);
-  if (removed) notifyCraftPlansChanged();
+  if (removed && (existedInIdb || existingFallback !== null)) notifyCraftPlansChanged();
   return removed;
 }
 

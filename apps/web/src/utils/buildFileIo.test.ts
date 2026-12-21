@@ -172,19 +172,135 @@ describe('portable backups', () => {
     expect(partial.errors).toHaveLength(1);
   });
 
-  it('only marks completion on download, and requests a backup after 30 days with 3 builds', async () => {
+  it('only marks completion on non-empty download, refuses broken IDB export, and requests a backup after 30 days with 3 builds', async () => {
     expect(shouldShowBackupReminder(2)).toBe(false);
     expect(shouldShowBackupReminder(3)).toBe(true);
     const link = { click: vi.fn(), remove: vi.fn() };
     vi.stubGlobal('document', { createElement: () => link, body: { appendChild: vi.fn() } });
     vi.useFakeTimers();
+    // Empty library download must NOT mark backup completed
+    await downloadFullBackupZip({ now: new Date(500) });
+    expect(readLastBackupAt()).toBeNull();
+    // Non-empty library download marks completion
+    await saveBuildRecord(record('poe1'));
     await downloadFullBackupZip({ now: new Date(1000) });
     expect(link.click).toHaveBeenCalled();
     expect(readLastBackupAt()).toBe(1000);
     vi.runAllTimers();
+    // Failed IDB open must reject full backup export and leave lastBackupAt untouched
+    vi.stubGlobal('indexedDB', { open() { throw new Error('idb-failed'); } });
+    await expect(downloadFullBackupZip({ now: new Date(1500) })).rejects.toThrow(/database unavailable/i);
+    expect(readLastBackupAt()).toBe(1000);
+    vi.stubGlobal('indexedDB', undefined);
     markBackupCompleted(2000);
     expect(shouldShowBackupReminder(3, 3000)).toBe(false);
     expect(shouldShowBackupReminder(3, 3000 + BACKUP_REMINDER_INTERVAL_MS)).toBe(true);
+  });
+
+  it('restores separately named equal-content builds and plans, updates newer same-ID plan renames, handles missing config, exports/restores 500+ builds, and isolates folder read errors and cancellation', async () => {
+    // 1. Two separately named equal-content builds + two separately named equal-content plans
+    const base = record('poe1');
+    const buildA: SavedBuildRecord = { ...base, id: 'b_a', name: 'Alpha', build: { ...base.build, id: 'b_a', name: 'Alpha' } };
+    const buildB: SavedBuildRecord = { ...base, id: 'b_b', name: 'Beta', build: { ...base.build, id: 'b_b', name: 'Beta' } };
+    // Legacy record missing config must not crash full export
+    const legacyNoConfig: SavedBuildRecord = {
+      ...base,
+      id: 'b_legacy',
+      name: 'Legacy',
+      build: { ...base.build, id: 'b_legacy', name: 'Legacy', config: undefined as unknown as typeof base.build.config },
+    };
+    const planA: SavedCraftPlanRecord = { ...plan, id: 'p_a', name: 'Plan Alpha' };
+    const planB: SavedCraftPlanRecord = { ...plan, id: 'p_b', name: 'Plan Beta' };
+    await saveBuildRecord(buildA);
+    await saveBuildRecord(buildB);
+    await saveBuildRecord(legacyNoConfig);
+    await saveCraftPlanRecord(planA);
+    await saveCraftPlanRecord(planB);
+
+    const backup = await exportFullBackupZip();
+    expect(backup).toMatchObject({ buildCount: 3, craftPlanCount: 2 });
+    localStorage.clear();
+    const restored = await importFilesBatch([{ name: backup.filename, bytes: backup.bytes }]);
+    expect(restored).toMatchObject({ buildsAdded: 3, craftPlansAdded: 2, buildsFailed: 0, craftPlansFailed: 0 });
+    expect((await listSavedBuilds()).map(b => b.name).sort()).toEqual(['Alpha', 'Beta', 'Legacy']);
+    expect((await listSavedCraftPlans()).map(p => p.name).sort()).toEqual(['Plan Alpha', 'Plan Beta']);
+
+    // Newer same-ID craft plan rename updates cleanly in batch restore
+    const renamedPlanA: SavedCraftPlanRecord = { ...planA, name: 'Plan Alpha Renamed', updatedAt: planA.updatedAt + 100 };
+    const updateRes = await importFilesBatch([textFile('rename.craft.json', exportCraftPlanToJson(renamedPlanA))]);
+    expect(updateRes).toMatchObject({ craftPlansAdded: 1, craftPlansSkippedDuplicate: 0 });
+    expect((await listSavedCraftPlans()).find(p => p.id === 'p_a')?.name).toBe('Plan Alpha Renamed');
+
+    // 2. 500 builds + manifest (501 ZIP entries) exports and restores cleanly
+    localStorage.clear();
+    const entries = Array.from({ length: 500 }, (_, i) => {
+      const b = { ...base.build, id: `bulk_${i}`, name: `Bulk ${i}` };
+      return {
+        path: `poe1/Bulk ${i}.xml`,
+        data: exportBuildToXmlBytes(b),
+      };
+    });
+    entries.push({
+      path: 'manifest.json',
+      data: new TextEncoder().encode(JSON.stringify({
+        format: BACKUP_ZIP_MANIFEST_FORMAT,
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        builds: Array.from({ length: 500 }, (_, i) => ({
+          id: `bulk_${i}`,
+          name: `Bulk ${i}`,
+          game: 'poe1',
+          classId: base.classId,
+          ascendancyId: base.ascendancyId,
+          level: base.level,
+          dps: 0,
+          life: 100,
+          energyShield: 0,
+          updatedAt: 100 + i,
+          path: `poe1/Bulk ${i}.xml`,
+        })),
+        craftPlans: [],
+        hasCraftPrices: false,
+      })),
+    });
+    const bulkZip = createZipArchive(entries);
+    const bulkRes = await importFilesBatch([{ name: 'bulk-500.zip', bytes: bulkZip }]);
+    expect(bulkRes).toMatchObject({ buildsAdded: 500, buildsFailed: 0 });
+
+    // 3. One unreadable child in dropped folder does not abort sibling files
+    const goodFile = new File([new Uint8Array(exportBuildToXmlBytes(buildA.build))], 'good.xml');
+    const folderChildren = [
+      { isFile: true, name: 'broken.xml', fullPath: '/folder/broken.xml', file: (_ok: unknown, fail: (e: Error) => void) => fail(new Error('unreadable')) },
+      { isFile: true, name: 'good.xml', fullPath: '/folder/good.xml', file: (ok: (f: File) => void) => ok(goodFile) },
+    ];
+    let drained = false;
+    const rootDir = {
+      fullPath: '/folder', isDirectory: true, name: 'folder',
+      createReader: () => ({ readEntries: (ok: (e: unknown[]) => void) => { ok(drained ? [] : folderChildren); drained = true; } }),
+    };
+    const collected = await collectFilesFromDataTransfer({ items: [{ kind: 'file', webkitGetAsEntry: () => rootDir }] } as unknown as DataTransfer);
+    expect(collected).toHaveLength(2);
+    expect(collected.map(c => c.path)).toEqual(['folder/broken.xml', 'folder/good.xml']);
+    localStorage.clear();
+    const dropRes = await importFilesBatch(collected);
+    expect(dropRes).toMatchObject({ buildsAdded: 1, buildsFailed: 1 });
+
+    // 4. Cancellation stops file collection immediately before reading remaining files
+    const abortCtrl = new AbortController();
+    let reads = 0;
+    const lazyFile = (name: string) => ({
+      name,
+      size: 4,
+      webkitRelativePath: name,
+      arrayBuffer: async () => {
+        reads++;
+        abortCtrl.abort();
+        return new Uint8Array([1, 2, 3, 4]).buffer;
+      },
+    } as unknown as File);
+    const partialCollected = await collectFilesFromFileList([lazyFile('one.xml'), lazyFile('two.xml'), lazyFile('three.xml')], { signal: abortCtrl.signal });
+    expect(reads).toBe(1);
+    expect(partialCollected).toHaveLength(1);
   });
 
   it('detects optional storage support, denial and usage', async () => {

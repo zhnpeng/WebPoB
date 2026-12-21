@@ -204,6 +204,7 @@ interface WebPobState {
   libraryRevision: number;
   savedBuildCount: number;
   lastManualSavedId: string | null;
+  lastManualSavedBuild: Build | null;
   libraryModalRequest: { tab: 'saved' | 'drafts'; highlightBuildId?: string; nonce: number } | null;
   refreshSavedBuildCount: () => Promise<void>;
   openBuildLibraryModal: (tab?: 'saved' | 'drafts', highlightBuildId?: string) => void;
@@ -1409,6 +1410,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     libraryRevision: 0,
     savedBuildCount: 0,
     lastManualSavedId: null,
+    lastManualSavedBuild: null,
     libraryModalRequest: null,
     refreshSavedBuildCount: async () => {
       const request = ++savedCountRequest;
@@ -1614,6 +1616,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           lastManualSavedAt: now,
           lastManualSavedName: record.name,
           lastManualSavedId: record.id,
+          lastManualSavedBuild: savedBuild,
           lastManualSaveError: null,
           libraryRevision: state.libraryRevision + 1,
         }));

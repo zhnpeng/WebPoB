@@ -467,14 +467,6 @@ export function ImportExportTab() {
             )}
           </span>
         </div>
-        <div className="flex flex-wrap gap-2">{fileImport.buttons}</div>
-        <p className="text-[11px] text-zinc-400">
-          {uiText(locale,
-            '选择或拖入单个 .xml、.build 或 .txt 直接载入。多文件、文件夹及 .zip / .json 备份将导入本地 BD 库。',
-            'Choose or drop one .xml, .build or .txt to open it here. Multiple files, folders and .zip / .json backups go to your Local Build Library.',
-            '選擇或拖入單個 .xml、.build 或 .txt 直接載入。多個檔案、資料夾及 .zip / .json 備份將匯入本地 BD 庫。')}
-        </p>
-        {fileImport.report}
         <textarea
           rows={3}
           ref={importTextareaRef}
@@ -514,6 +506,16 @@ export function ImportExportTab() {
           </div>
         )}
         {message?.ok && importNotice && <SkippedGemsNotice game="poe2" {...importNotice} locale={locale} testId="import-skipped-gems" />}
+        <div className="border-t border-[#22283a] pt-3 space-y-2">
+          <div className="flex flex-wrap gap-2">{fileImport.buttons}</div>
+          <p className="text-[11px] text-zinc-400">
+            {uiText(locale,
+              '选择或拖入单个 .xml、.build 或 .txt 直接载入。多文件、文件夹及 .zip / .json 备份将导入本地 BD 库。',
+              'Choose or drop one .xml, .build or .txt to open it here. Multiple files, folders and .zip / .json backups go to your Local Build Library.',
+              '選擇或拖入單個 .xml、.build 或 .txt 直接載入。多個檔案、資料夾及 .zip / .json 備份將匯入本地 BD 庫。')}
+          </p>
+          {fileImport.report}
+        </div>
       </div>
 
       {/* PoE 2 In-Game Build Planner (.build) */}
