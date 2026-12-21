@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.9.65",
+    "date": "2026-12-21",
+    "notes": {
+      "zh-CN": [
+        "暂时隐藏并停用 .xml / .zip 及文件夹导入导出入口，本地 BD 库恢复为 .json 备份导出与导入；同时完整保留保存成功提示与 BD 库定位高亮、顶栏 BD 库数量徽章、每行一键复制 PoB 分享码，以及 PoE 2 1.0 模拟做装自动草稿与「我的做装方案」库。"
+      ],
+      "zh-TW": [
+        "暫時隱藏並停用 .xml / .zip 及資料夾匯入匯出入口，本地 BD 庫恢復為 .json 備份匯出與匯入；同時完整保留儲存成功提示與 BD 庫定位反白、頂欄 BD 庫數量徽章、每列一鍵複製 PoB 分享碼，以及 PoE 2 1.0 模擬做裝自動草稿與「我的做裝方案」庫。"
+      ],
+      "en": [
+        "Temporarily disabled .xml, .zip, and folder import/export controls and restored .json backup export/import in the Local Build Library, while keeping interactive save toasts, Build Library highlighting and top-bar count badge, one-click Copy PoB Code per row, and PoE 2 1.0 Crafting Simulator auto-drafts and My Craft Plans."
+      ]
+    }
+  },
+  {
     "version": "0.9.64",
     "date": "2026-12-21",
     "notes": {

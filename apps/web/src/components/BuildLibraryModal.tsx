@@ -19,6 +19,8 @@ import type { Build, GameId, Locale } from '@webpob/core';
 import { useWebPobStore } from '../store/useWebPobStore';
 import {
   deleteSavedBuild,
+  exportLibraryJson,
+  importLibraryJsonDetailed,
   listSavedBuilds,
   type SavedBuildRecord,
 } from '../storage/buildLibrary';
@@ -32,8 +34,8 @@ import {
 } from '../storage/draftAutosave';
 import { encodeBuildToPobCode } from '@webpob/codec';
 import {
-  collectFilesFromDataTransfer, collectFilesFromFileList, downloadFullBackupZip, downloadSingleBuildXml,
-  getStoragePersistenceInfo, importFilesBatch, parseSingleBuildFileForActiveLoad, shouldShowBackupReminder,
+  collectFilesFromDataTransfer, collectFilesFromFileList,
+  getStoragePersistenceInfo, importFilesBatch, markBackupCompleted, parseSingleBuildFileForActiveLoad, shouldShowBackupReminder,
   type BatchFileImportSummary, type BatchFileImportProgress, type ImportInputFile,
 } from '../utils/buildFileIo';
 import { formatDefaultBuildName } from '../utils/buildDisplayLabels';
@@ -479,11 +481,11 @@ export function BuildLibraryModal({
     try { return sessionStorage.getItem('webpob.backupReminderDismissed') === '1'; }
     catch { return false; }
   });
-  const [exporting, setExporting] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [manualCode, setManualCode] = useState('');
   const [highlight, setHighlight] = useState(highlightBuildId);
   const highlightedRow = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const prevOpenRef = useRef(open);
   const openRef = useRef(open);
   const restoreTicketRef = useRef(0);
@@ -493,8 +495,6 @@ export function BuildLibraryModal({
   const hasInitialSavedRef = useRef((initialSavedRecords?.length ?? 0) > 0);
   const hasInitialDraftsRef = useRef((initialDraftSnapshots?.length ?? 0) > 0);
   const isBusyLoadingOrRestoring = loadingBuildId !== null || restoringDraftId !== null;
-
-  const fileImport = useBuildFileImport(locale, 'library', isBusyLoadingOrRestoring || exporting);
 
   useEffect(() => {
     if (!open) return;
@@ -539,11 +539,6 @@ export function BuildLibraryModal({
       }
     }
   }, []);
-
-  useEffect(() => {
-    if (fileImport.busy) setStatusNotice(null);
-    if (fileImport.summary) void refresh();
-  }, [fileImport.busy, fileImport.summary, refresh]);
 
   const refreshDrafts = useCallback(async (showSpinner = false) => {
     const seq = ++refreshDraftsSeqRef.current;
@@ -750,26 +745,90 @@ export function BuildLibraryModal({
   });
 
   const handleExportBackup = async () => {
-    setExporting(true);
     try {
-      const { buildCount, craftPlanCount } = await downloadFullBackupZip({ includeCraftPlans: true });
+      const json = await exportLibraryJson();
+      let exportedCount = records.length;
+      try {
+        const parsed = JSON.parse(json) as { count?: unknown; records?: unknown };
+        if (typeof parsed.count === 'number' && Number.isFinite(parsed.count)) {
+          exportedCount = parsed.count;
+        } else if (Array.isArray(parsed.records)) {
+          exportedCount = parsed.records.length;
+        }
+      } catch {
+        // fallback to current records length
+      }
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `webpob-library-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      if (exportedCount > 0) markBackupCompleted();
       setReminderDismissed(true);
       setStatusNotice({
         tone: 'success',
-        text: uiText(locale,
-          `已导出 ${buildCount} 套 BD 和 ${craftPlanCount} 个做装方案。解压后可用桌面版 PoB 打开 .xml 文件。`,
-          `Exported ${buildCount} builds and ${craftPlanCount} crafting plans. Extract the .xml files to open them in desktop PoB.`,
-          `已匯出 ${buildCount} 套 BD 和 ${craftPlanCount} 個做裝方案。解壓縮後可用桌面版 PoB 開啟 .xml 檔案。`),
+        text: uiText(
+          locale,
+          `已导出 ${exportedCount} 套 BD 备份 (.json)`,
+          `Exported ${exportedCount} builds backup (.json)`,
+          `已匯出 ${exportedCount} 套 BD 備份 (.json)`,
+        ),
       });
-    } catch { exportFailed(); }
-    finally { setExporting(false); }
+    } catch {
+      exportFailed();
+    }
   };
 
-  const handleDownload = (rec: SavedBuildRecord) => {
+  const handleImportBackup = async (file: File) => {
     try {
-      const name = downloadSingleBuildXml(rec.build, rec.name);
-      setStatusNotice({ tone: 'success', text: uiText(locale, `已导出 ${name}`, `Exported ${name}`, `已匯出 ${name}`) });
-    } catch { exportFailed(); }
+      const text = await file.text();
+      const res = await importLibraryJsonDetailed(text);
+      void useWebPobStore.getState().refreshSavedBuildCount();
+      await refresh();
+      if (res.imported === 0 && res.failed > 0) {
+        setStatusNotice({
+          tone: 'error',
+          text: uiText(
+            locale,
+            `导入失败：浏览器本地存储不可用或已满（失败 ${res.failed} 套${res.skipped > 0 ? `，跳过 ${res.skipped} 套无效记录` : ''}）。`,
+            `Import failed: browser storage is unavailable or full (${res.failed} failed${res.skipped > 0 ? `, ${res.skipped} invalid skipped` : ''}).`,
+            `匯入失敗：瀏覽器本地儲存無法寫入或已滿（失敗 ${res.failed} 套${res.skipped > 0 ? `，略過 ${res.skipped} 套無效紀錄` : ''}）。`,
+          ),
+        });
+      } else if (res.failed > 0 || res.skipped > 0) {
+        setStatusNotice({
+          tone: 'warning',
+          text: uiText(
+            locale,
+            `成功导入 ${res.imported} 套，跳过 ${res.skipped} 套无效记录，失败 ${res.failed} 套`,
+            `Imported ${res.imported} ${res.imported === 1 ? 'build' : 'builds'}, skipped ${res.skipped} invalid, ${res.failed} failed`,
+            `成功匯入 ${res.imported} 套，略過 ${res.skipped} 套無效紀錄，失敗 ${res.failed} 套`,
+          ),
+        });
+      } else {
+        setStatusNotice({
+          tone: 'success',
+          text: uiText(
+            locale,
+            `已从备份文件导入 ${res.imported} 套 BD`,
+            `Imported ${res.imported} builds from backup file`,
+            `已從備份檔案匯入 ${res.imported} 套 BD`,
+          ),
+        });
+      }
+    } catch {
+      setStatusNotice({
+        tone: 'error',
+        text: uiText(
+          locale,
+          '导入失败：备份 JSON 格式无效',
+          'Import failed: invalid backup JSON format',
+          '匯入失敗：備份 JSON 格式無效',
+        ),
+      });
+    }
   };
 
   const handleCopy = async (rec: SavedBuildRecord) => {
@@ -931,10 +990,8 @@ export function BuildLibraryModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="build-library-modal-title"
-        {...(activeView === 'saved' ? fileImport.dropHandlers : {})}
         className="relative pob-panel rounded-lg w-full max-w-2xl max-h-[85vh] flex flex-col border-amber-500/40 shadow-2xl overflow-hidden min-w-0"
       >
-        {activeView === 'saved' && fileImport.overlay}
         {/* Header */}
         <div className="px-4 py-3 border-b border-[#252b3d] flex items-center justify-between gap-2 bg-[#121622]">
           <div className="flex items-center gap-2 text-amber-200 font-bold text-sm min-w-0">
@@ -1032,9 +1089,9 @@ export function BuildLibraryModal({
           <div className="min-h-0 overflow-y-auto">
             <div data-testid="library-storage-notice" className="px-4 py-2 text-[11px] leading-relaxed text-zinc-300 border-b border-[#252b3d]">
               {uiText(locale,
-                'BD 离线保存在当前浏览器的本地数据库中，不会上传到服务器。清除网站数据或关闭无痕窗口会丢失记录，换设备也无法访问。请导出 .zip 备份，或用桌面版 Path of Building 打开 .xml。',
-                'Builds stay offline in this browser’s local database. Nothing is uploaded to a server. Clearing site data or closing a private window deletes local records. They do not sync across devices. Back up with .zip or open .xml in desktop Path of Building.',
-                'BD 離線儲存在目前瀏覽器的本地資料庫中，不會上傳到伺服器。清除網站資料或關閉無痕視窗會遺失紀錄，換裝置也無法存取。請匯出 .zip 備份，或用桌面版 Path of Building 開啟 .xml。')}
+                'BD 离线保存在当前浏览器的本地数据库中，不会上传到服务器。清除网站数据或关闭无痕窗口会丢失记录，换设备也无法访问。建议定期导出 .json 备份，或复制 PoB 码跨设备分享。',
+                'Builds stay offline in this browser’s local database. Nothing is uploaded to a server. Clearing site data or closing a private window deletes local records. They do not sync across devices. Back up regularly with .json or copy a PoB code to share across devices.',
+                'BD 離線儲存在目前瀏覽器的本地資料庫中，不會上傳到伺服器。清除網站資料或關閉無痕視窗會遺失紀錄，換裝置也無法存取。建議定期匯出 .json 備份，或複製 PoB 碼跨裝置分享。')}
               <span className={persistent ? 'text-emerald-300' : 'text-zinc-400'}>
                 {' · '}{persistent ? uiText(locale, '持久存储已开启', 'Persistent storage active', '持久儲存已啟用')
                   : uiText(locale, '常规浏览器存储', 'Standard browser storage', '一般瀏覽器儲存')}
@@ -1043,8 +1100,8 @@ export function BuildLibraryModal({
             {!reminderDismissed && shouldShowBackupReminder(records.length) && (
               <div data-testid="library-backup-reminder" className="flex flex-wrap items-center gap-2 px-4 py-2 bg-amber-500/10 text-amber-200 text-xs">
                 <span className="flex-1">{uiText(locale, '建议每 30 天备份一次。', 'Back up your library every 30 days.', '建議每 30 天備份一次。')}</span>
-                <button type="button" disabled={exporting || fileImport.busy} onClick={handleExportBackup} className="underline cursor-pointer">
-                  {uiText(locale, '立即导出 .zip', 'Export .zip now', '立即匯出 .zip')}
+                <button type="button" onClick={() => void handleExportBackup()} className="underline cursor-pointer">
+                  {uiText(locale, '立即导出备份', 'Export backup now', '立即匯出備份')}
                 </button>
                 <button type="button" aria-label={uiText(locale, '暂不提醒', 'Dismiss reminder', '暫不提醒')}
                   className="cursor-pointer" onClick={() => {
@@ -1110,24 +1167,45 @@ export function BuildLibraryModal({
                 ))}
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
-                <button type="button" data-testid="library-export-zip-btn"
-                  disabled={exporting || fileImport.busy} onClick={handleExportBackup}
-                  className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-sky-200 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 cursor-pointer disabled:opacity-50">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleImportBackup(f);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  data-testid="library-export-json-btn"
+                  onClick={() => void handleExportBackup()}
+                  className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-sky-200 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 cursor-pointer"
+                >
                   <Download className="w-3 h-3" />
-                  {uiText(locale, '导出全部 (.zip)', 'Export All (.zip)', '匯出全部 (.zip)')}
+                  {uiText(locale, '导出备份', 'Export JSON', '匯出備份')}
                 </button>
-                {fileImport.buttons}
+                <button
+                  type="button"
+                  data-testid="library-import-json-btn"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-emerald-200 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 cursor-pointer"
+                >
+                  <Upload className="w-3 h-3" />
+                  {uiText(locale, '导入备份', 'Import JSON', '匯入備份')}
+                </button>
               </div>
-              <div className="w-full space-y-1">
-                {fileImport.report}
-                {manualCode && (
+              {manualCode && (
+                <div className="w-full space-y-1">
                   <label className="block text-amber-300">
                     {uiText(locale, '无法访问剪贴板，请手动复制。', 'Clipboard unavailable. Copy the code below.', '無法存取剪貼簿，請手動複製。')}
                     <textarea readOnly autoFocus rows={2} value={manualCode} onFocus={e => e.currentTarget.select()}
                       className="w-full pob-input font-mono break-all" />
                   </label>
-                )}
-              </div>
+                </div>
+              )}
             </div>
 
             {/* Saved Builds List */}
@@ -1199,11 +1277,6 @@ export function BuildLibraryModal({
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
-                      <button type="button" data-testid="saved-build-download-xml-btn" onClick={() => handleDownload(rec)}
-                        aria-label={uiText(locale, '下载 .xml', 'Download .xml', '下載 .xml')}
-                        className="flex items-center gap-1 p-1.5 text-xs text-sky-200 hover:bg-sky-500/15 rounded cursor-pointer">
-                        <Download className="w-3.5 h-3.5" /> .xml
-                      </button>
                       <button type="button" data-testid="saved-build-copy-code-btn" onClick={() => void handleCopy(rec)}
                         className="flex items-center gap-1 p-1.5 text-xs text-zinc-300 hover:bg-zinc-500/15 rounded cursor-pointer">
                         {copiedId === rec.id ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}

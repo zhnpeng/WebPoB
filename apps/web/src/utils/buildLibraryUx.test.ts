@@ -109,17 +109,20 @@ function renderLibrary(count = 3) {
 
 describe('local library entry points and data boundaries', () => {
   it.each([
-    ['zh-CN', '当前浏览器的本地数据库', '无痕', '导出全部 (.zip)', '导入 PoB 文件夹', '刚刚保存', '复制 PoB 码', 'BD库', '下载 .xml'],
-    ['zh-TW', '目前瀏覽器的本地資料庫', '無痕', '匯出全部 (.zip)', '匯入 PoB 資料夾', '剛剛儲存', '複製 PoB 碼', 'BD庫', '下載 .xml'],
-    ['en', 'this browser’s local database', 'private window', 'Export All (.zip)', 'Import PoB Folder', 'Just saved', 'Copy PoB Code', 'Builds', 'Download .xml'],
-  ] as const)('localizes and highlights only the requested build in %s', (locale, notice, privateMode, zip, folder, badge, code, title, xml) => {
+    ['zh-CN', '当前浏览器的本地数据库', '无痕', '导出备份', '导入备份', '刚刚保存', '复制 PoB 码', 'BD库'],
+    ['zh-TW', '目前瀏覽器的本地資料庫', '無痕', '匯出備份', '匯入備份', '剛剛儲存', '複製 PoB 碼', 'BD庫'],
+    ['en', 'this browser’s local database', 'private window', 'Export JSON', 'Import JSON', 'Just saved', 'Copy PoB Code', 'Builds'],
+  ] as const)('localizes and highlights only the requested build in %s while keeping XML/ZIP UI disabled', (locale, notice, privateMode, expJson, impJson, badge, code, title) => {
     store.setState({ locale, savedBuildCount: 3, autosaveStatus: 'saved', build: records[1]!.build });
     const html = renderLibrary();
-    for (const text of [notice, privateMode, zip, folder, badge, code, xml, 'Path of Building']) expect(html).toContain(text);
-    for (const id of ['library-storage-notice', 'library-backup-reminder', 'library-export-zip-btn', 'library-import-files-btn', 'library-import-folder-btn']) {
+    for (const text of [notice, privateMode, expJson, impJson, badge, code]) expect(html).toContain(text);
+    for (const id of ['library-storage-notice', 'library-backup-reminder', 'library-export-json-btn', 'library-import-json-btn']) {
       expect(html).toContain(`data-testid="${id}"`);
     }
-    for (const action of ['load', 'delete', 'download-xml', 'copy-code']) {
+    for (const hiddenId of ['library-export-zip-btn', 'library-import-files-btn', 'library-import-folder-btn', 'saved-build-download-xml-btn']) {
+      expect(html).not.toContain(`data-testid="${hiddenId}"`);
+    }
+    for (const action of ['load', 'delete', 'copy-code']) {
       expect(html.split(`data-testid="saved-build-${action}-btn"`)).toHaveLength(4);
     }
     expect(html.split(badge)).toHaveLength(2);
@@ -131,14 +134,13 @@ describe('local library entry points and data boundaries', () => {
     expect(button).toMatch(/data-testid="topbar-library-count"[^>]*>3</);
     expect(bar).toMatch(/data-testid="autosave-status-btn"[^>]*><svg[^>]*lucide-history/);
     const tab = renderToStaticMarkup(createElement(ImportExportTab));
-    for (const id of ['import-tab-open-library-btn', 'import-select-files-btn', 'import-select-folder-btn', 'export-download-xml-btn']) {
-      expect(tab).toContain(`data-testid="${id}"`);
+    expect(tab).toContain('data-testid="import-tab-open-library-btn"');
+    for (const hiddenId of ['import-select-files-btn', 'import-select-folder-btn', 'export-download-xml-btn']) {
+      expect(tab).not.toContain(`data-testid="${hiddenId}"`);
     }
-    expect(tab).toContain(folder);
-    expect(tab.split(xml)).toHaveLength(3);
     for (const markup of [tab, html]) {
-      expect(markup).toContain('webkitdirectory=""');
-      expect(markup).toContain('accept=".xml,.build,.zip,.json,.txt"');
+      expect(markup).not.toContain('webkitdirectory');
+      expect(markup).not.toContain('.xml,.build,.zip');
     }
   });
 

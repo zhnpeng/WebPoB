@@ -1027,15 +1027,6 @@ export function App() {
                     }}>
                     {uiText(locale, '查看 BD 库', 'Open Library', '查看 BD 庫')}
                   </button>
-                  <button type="button" data-testid="manual-save-toast-download-xml"
-                    className="px-2 py-1 rounded border border-emerald-500/40 hover:bg-emerald-400/20 cursor-pointer"
-                    onClick={() => {
-                      const snapshot = manualSaveToast.build;
-                      const snapshotName = manualSaveToast.name;
-                      void import('./utils/buildFileIo').then(({ downloadSingleBuildXml }) => downloadSingleBuildXml(snapshot, snapshotName));
-                    }}>
-                    {uiText(locale, '下载 .xml', 'Download .xml', '下載 .xml')}
-                  </button>
                 </div>
               </div>
             )}

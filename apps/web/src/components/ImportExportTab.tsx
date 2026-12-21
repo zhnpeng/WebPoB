@@ -34,8 +34,6 @@ import {
 import type { Build, Locale, SkippedGemDiagnostic } from '@webpob/core';
 import { t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
-import { useBuildFileImport } from './BuildLibraryModal';
-import { downloadSingleBuildXml } from '../utils/buildFileIo';
 import { importBuildInWorker } from '../workers/importPobWorkerClient';
 import { formatRemoteImportError } from '../utils/importErrors';
 import { loadAndFetchMaxrollPoe2Planner } from '../utils/poe2/importMaxrollPlanner';
@@ -76,7 +74,6 @@ export function ImportExportTab() {
   } | null>(null);
   const [importNotice, setImportNotice] = useState<{ skippedGems: SkippedGemDiagnostic[]; planner: boolean } | null>(null);
   const [loading, setLoading] = useState(false);
-  const fileImport = useBuildFileImport(locale, 'editor', loading);
 
   // Curated Build Presets Gallery
   const [presetFilter, setPresetFilter] = useState<'all' | 'poe1' | 'poe2'>('all');
@@ -416,11 +413,6 @@ export function ImportExportTab() {
             {t(locale, 'import.shareCode')}
           </h3>
           <div className="flex flex-wrap items-center gap-2">
-            <button type="button" data-testid="export-download-xml-btn" onClick={() => downloadSingleBuildXml(build)}
-              className="flex items-center gap-1.5 px-3 py-1 rounded text-xs font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-500/40 cursor-pointer">
-              <Download className="w-3.5 h-3.5" />
-              {uiText(locale, '下载 .xml', 'Download .xml', '下載 .xml')}
-            </button>
             <button
               type="button"
               onClick={() => void copyExport('url')}
@@ -451,8 +443,7 @@ export function ImportExportTab() {
       </div>
 
       {/* Import Code / URL */}
-      <div {...fileImport.dropHandlers} className="relative pob-panel rounded-lg p-4 space-y-3">
-        {fileImport.overlay}
+      <div className="pob-panel rounded-lg p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
             <Download className="w-4 h-4" />
@@ -491,7 +482,7 @@ export function ImportExportTab() {
           </div>
           <button
             type="button"
-            disabled={loading || fileImport.busy}
+            disabled={loading}
             onClick={handleImport}
             className="px-4 py-1.5 rounded text-xs font-semibold bg-amber-500/25 hover:bg-amber-500/35 text-amber-200 border border-amber-500/50 cursor-pointer disabled:opacity-50"
           >
@@ -506,16 +497,6 @@ export function ImportExportTab() {
           </div>
         )}
         {message?.ok && importNotice && <SkippedGemsNotice game="poe2" {...importNotice} locale={locale} testId="import-skipped-gems" />}
-        <div className="border-t border-[#22283a] pt-3 space-y-2">
-          <div className="flex flex-wrap gap-2">{fileImport.buttons}</div>
-          <p className="text-[11px] text-zinc-400">
-            {uiText(locale,
-              '选择或拖入单个 .xml、.build 或 .txt 直接载入。多文件、文件夹及 .zip / .json 备份将导入本地 BD 库。',
-              'Choose or drop one .xml, .build or .txt to open it here. Multiple files, folders and .zip / .json backups go to your Local Build Library.',
-              '選擇或拖入單個 .xml、.build 或 .txt 直接載入。多個檔案、資料夾及 .zip / .json 備份將匯入本地 BD 庫。')}
-          </p>
-          {fileImport.report}
-        </div>
       </div>
 
       {/* PoE 2 In-Game Build Planner (.build) */}
@@ -898,11 +879,6 @@ export function ImportExportTab() {
             {uiText(locale, '查看 / 复制 PoB XML 源码', 'Inspect Raw PoB XML')}
           </button>
           <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-zinc-400">
-            <button type="button" onClick={() => downloadSingleBuildXml(build)}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded font-sans text-emerald-200 border border-emerald-500/40 cursor-pointer">
-              <Download className="w-3 h-3" />
-              {uiText(locale, '下载 .xml', 'Download .xml', '下載 .xml')}
-            </button>
             <span>{uiText(locale, `${xmlLineCount} 行`, `${xmlLineCount} lines`)}</span>
             <span className="text-zinc-600">·</span>
             <span>

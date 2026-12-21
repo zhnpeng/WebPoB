@@ -159,9 +159,9 @@ function SavedPlansPanel({
   return (
     <section data-testid="craft-saved-plans-panel" className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3 text-xs sm:p-5">
       <p className="leading-relaxed text-slate-400">{text(
-        '方案保存在当前浏览器中，已包含在本地配装库的 .zip 备份中，也可单独导出为 .craft.json。',
-        'Plans stay in this browser and are included in Local Build Library .zip backups. Export any plan as a .craft.json file.',
-        '方案儲存在目前的瀏覽器中，已包含在本機配裝庫的 .zip 備份中，也可單獨匯出為 .craft.json。')}</p>
+        '方案保存在当前浏览器中，可随时单独导出或导入 .craft.json 文件备份。',
+        'Plans stay in this browser. Export or import any plan as a .craft.json file.',
+        '方案儲存在目前的瀏覽器中，可隨時單獨匯出或匯入 .craft.json 檔案備份。')}</p>
       <div className="flex flex-wrap items-center gap-2">
         <input type="search" data-testid="craft-saved-plans-search" value={query} onChange={e => setQuery(e.target.value)}
           placeholder={search} aria-label={search} className="min-w-0 flex-1 basis-52 rounded border border-slate-600 bg-black/25 p-2 text-sm" />
