@@ -153,6 +153,28 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
         ))) ||
     earlyCustomModLines.some(line => /^You can equip a Wand while wielding a Bow$/i.test(line))
   );
+  const instrumentsOfPowerActive = build.game === 'poe2' && (
+    db.flag('CanEquipFocusWithStaff') ||
+    allAllocatedNodeDefs.some(node =>
+      node.name.en.trim().toLowerCase() === 'instruments of power' ||
+      (node.stats ?? [])
+        .flatMap(rawLine => rawLine.split(/\r?\n/))
+        .some(line => /^You can equip a Focus while wielding a Staff$/i.test(
+          normalizeStatLineToPoe2En(line).replace(/\{[^}]*\}/g, '').trim(),
+        ))) ||
+    earlyCustomModLines.some(line => /^You can equip a Focus while wielding a Staff$/i.test(line))
+  );
+  const lordOfTheWildsActive = build.game === 'poe2' && (
+    db.flag('LordOfTheWilds') ||
+    allAllocatedNodeDefs.some(node =>
+      node.name.en.trim().toLowerCase() === 'lord of the wilds' ||
+      (node.stats ?? [])
+        .flatMap(rawLine => rawLine.split(/\r?\n/))
+        .some(line => /^You can equip a non-Unique Sceptre while wielding a Talisman$/i.test(
+          normalizeStatLineToPoe2En(line).replace(/\{[^}]*\}/g, '').trim(),
+        ))) ||
+    earlyCustomModLines.some(line => /^You can equip a non-Unique Sceptre while wielding a Talisman$/i.test(line))
+  );
   // PoE 2 Shaman ascendancy ("Shaman" / 萨满) unlocks Bonded ("Bonded:" / "羁绊：") modifiers on all items.
   // Items with "gain the benefits of their Bonded modifiers" unlock Bonded modifiers locally on that item only.
   // Per PoB2 CalcSetup.lua:1143 (`canUseBonded = nodesModsList:Flag(nil, "CanUseBonded")`), global Bonded
@@ -240,10 +262,10 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     // Two-handed main-hand weapons (including PoE 2 caster Staves without attack stats) disable incompatible off-hand equipment.
     if (slot === offWeaponSlot && mainWeaponHandedness && !mainFitsOneHand) {
       const offIsQuiver = /quiver/i.test(rawItem.baseName);
-      const lordAllowsSceptre = build.game === 'poe2' && mainWeaponHandedness.weaponType === 'Talisman' &&
-        db.flag('LordOfTheWilds') && /Sceptre/i.test(rawItem.baseName) && rawItem.rarity !== 'UNIQUE';
-      const instrumentsAllowsFocus = build.game === 'poe2' && mainWeaponHandedness.weaponType === 'Staff' &&
-        /Focus/i.test(rawItem.baseName) && allAllocatedNodeDefs.some(node => node.name.en === 'Instruments of Power');
+      const lordAllowsSceptre = lordOfTheWildsActive && mainWeaponHandedness.weaponType === 'Talisman' &&
+        /Sceptre/i.test(rawItem.baseName) && rawItem.rarity !== 'UNIQUE';
+      const instrumentsAllowsFocus = instrumentsOfPowerActive && mainWeaponHandedness.weaponType === 'Staff' &&
+        /Focus/i.test(rawItem.baseName);
       const arcaneArcheryAllowsWand = arcaneArcheryActive && mainWeaponHandedness.weaponType === 'Bow' &&
         (rawItem.weaponStats?.weaponType === 'Wand' || /\bwand\b/i.test(rawItem.baseName));
       if (!(mainWeaponHandedness.weaponType === 'Bow' && offIsQuiver) && !lordAllowsSceptre && !instrumentsAllowsFocus && !arcaneArcheryAllowsWand) {

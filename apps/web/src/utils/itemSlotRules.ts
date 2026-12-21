@@ -19,7 +19,7 @@ import {
   type PassiveNode,
 } from '@webpob/core';
 import { getBaseItemStats, getRuleset, getTreeForGame } from '@webpob/data';
-import { normalizeStatLineToPoe2En, uiText } from '@webpob/i18n';
+import { normalizeStatLineToPoe2En, toTraditionalZh, uiText } from '@webpob/i18n';
 
 const TWO_HANDED_IN_ONE_HAND_MOD_RE =
   /You can wield Two-Handed Axes, Maces and Swords in one hand|可以[单單]手[装裝][备備][双雙]手斧、[双雙]手[锤錘]和[双雙]手[剑劍]/i;
@@ -301,4 +301,28 @@ export function reconcilePoe2MainHandOffHand(
   const cleaned = { ...equipped };
   delete cleaned[off];
   return cleaned;
+}
+
+/**
+ * Matches a Unique Library search query across EN, zh-CN, official zh-TW, and
+ * Traditional-converted zh-CN aliases so both official TW names (e.g. 神聖烈焰)
+ * and converted CN spellings (e.g. 神聖之火) find the item.
+ */
+export function matchesUniqueLibrarySearch(
+  entry: {
+    en: string;
+    zh?: string;
+    zhTw?: string;
+    b: string;
+    bz?: string;
+    bzTw?: string;
+    e: readonly string[];
+  },
+  query: string,
+  variants: ReadonlyArray<{ en: string; zh?: string; zhTw?: string; e: readonly string[] }> = [],
+): boolean {
+  const q = query.trim().toLowerCase().replace(/^(?:暗金|传奇|傳奇)\s*/, '');
+  if (!q) return true;
+  const hay = `${entry.en} ${entry.zh ?? ''} ${entry.zhTw ?? ''} ${entry.zh ? toTraditionalZh(entry.zh) : ''} ${entry.b} ${entry.bz ?? ''} ${entry.bzTw ?? ''} ${entry.bz ? toTraditionalZh(entry.bz) : ''} ${entry.e.join(' ')} ${variants.map(v => `${v.en} ${v.zh ?? ''} ${v.zhTw ?? ''} ${v.zh ? toTraditionalZh(v.zh) : ''} ${v.e.join(' ')}`).join(' ')}`.toLowerCase();
+  return hay.includes(q);
 }

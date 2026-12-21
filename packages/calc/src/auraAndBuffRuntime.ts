@@ -23,6 +23,8 @@ import {
   type WeaponSetId,
 } from '@webpob/core';
 import { getGemById, getPoe2RunesData, getTreeForGame, resolveGemFromPobRef } from '@webpob/data';
+import { normalizeStatLineToPoe2En } from '@webpob/i18n';
+import { canWieldTwoHandedMartialInOneHand, resolveItemWeaponHandedness } from './calcSharedHelpers.js';
 import {
   collectExtraSocketedEquipment,
   evaluatePoe2MagebloodLegacies,
@@ -693,41 +695,68 @@ export function buildInactiveWeaponSetGemBonusDb(
   const mainSourceItem = build.equipped[mainSlot] ? build.items[build.equipped[mainSlot]!] : undefined;
   const offSourceItem = build.equipped[offSlot] ? build.items[build.equipped[offSlot]!] : undefined;
 
-  let hasInstrumentsOfPower = false;
-  if (build.game === 'poe2' && mainSourceItem?.weaponStats?.twoHanded && offSourceItem && /Focus/i.test(offSourceItem.baseName)) {
+  const mainHandedness = resolveItemWeaponHandedness(mainSourceItem, build.game);
+  const customModLines = build.game === 'poe2'
+    ? (build.config.customMods ?? '')
+      .split(/\r?\n/)
+      .map(line => normalizeStatLineToPoe2En(line).replace(/\{[^}]*\}/g, '').trim())
+      .filter(Boolean)
+    : [];
+  const sourceTreeNodeDefs = (() => {
+    if (build.game !== 'poe2' || !mainHandedness?.twoHanded || !offSourceItem) return [];
     const tree = getTreeForGame('poe2', build.tree.treeVersion);
     const sourceTreeNodes = new Set<number>([
       ...build.tree.allocatedNodeIds,
       ...getWeaponSetNodeIds(build.tree, sourceWeaponSet),
     ]);
-    for (const nodeId of sourceTreeNodes) {
-      if (tree.nodes[nodeId]?.name.en === 'Instruments of Power') {
-        hasInstrumentsOfPower = true;
-        break;
-      }
-    }
-  }
+    return [...sourceTreeNodes].flatMap(id => (tree.nodes[id] ? [tree.nodes[id]!] : []));
+  })();
+  const hasSourcePermission = (keystoneName: string, modRe: RegExp): boolean =>
+    sourceTreeNodeDefs.some(node =>
+      node.name.en.trim().toLowerCase() === keystoneName ||
+      (node.stats ?? [])
+        .flatMap(rawLine => rawLine.split(/\r?\n/))
+        .some(line => modRe.test(normalizeStatLineToPoe2En(line).replace(/\{[^}]*\}/g, '').trim())),
+    ) ||
+    customModLines.some(line => modRe.test(line));
 
   const allowOffHandWithTwoHander = (() => {
-    if (!mainSourceItem?.weaponStats?.twoHanded || !offSourceItem) return true;
-    const weaponType = mainSourceItem.weaponStats.weaponType;
+    if (!mainHandedness?.twoHanded || !offSourceItem) return true;
+    const weaponType = mainHandedness.weaponType;
     if (weaponType === 'Bow' && /quiver/i.test(offSourceItem.baseName)) return true;
     if (
-      playerDb.flag('GiantsBlood') &&
-      (weaponType === 'Axe' || weaponType === 'Mace' || weaponType === 'Sword')
+      (weaponType === 'Axe' || weaponType === 'Mace' || weaponType === 'Sword') &&
+      (playerDb.flag('GiantsBlood') ||
+        canWieldTwoHandedMartialInOneHand({ ...build, activeWeaponSet: sourceWeaponSet }, sourceTreeNodeDefs))
     ) {
       return true;
     }
     if (
       build.game === 'poe2' &&
       weaponType === 'Talisman' &&
-      playerDb.flag('LordOfTheWilds') &&
       /Sceptre/i.test(offSourceItem.baseName) &&
-      offSourceItem.rarity !== 'UNIQUE'
+      offSourceItem.rarity !== 'UNIQUE' &&
+      (playerDb.flag('LordOfTheWilds') ||
+        hasSourcePermission('lord of the wilds', /^You can equip a non-Unique Sceptre while wielding a Talisman$/i))
     ) {
       return true;
     }
-    if (build.game === 'poe2' && weaponType === 'Staff' && /Focus/i.test(offSourceItem.baseName) && hasInstrumentsOfPower) {
+    if (
+      build.game === 'poe2' &&
+      weaponType === 'Staff' &&
+      /Focus/i.test(offSourceItem.baseName) &&
+      (playerDb.flag('CanEquipFocusWithStaff') ||
+        hasSourcePermission('instruments of power', /^You can equip a Focus while wielding a Staff$/i))
+    ) {
+      return true;
+    }
+    if (
+      build.game === 'poe2' &&
+      weaponType === 'Bow' &&
+      (offSourceItem.weaponStats?.weaponType === 'Wand' || /\bwand\b/i.test(offSourceItem.baseName)) &&
+      (playerDb.flag('ArcaneArchery') ||
+        hasSourcePermission('arcane archery', /^You can equip a Wand while wielding a Bow$/i))
+    ) {
       return true;
     }
     return false;

@@ -2016,6 +2016,58 @@ Enemies in your Presence Resist Elemental Damage based on their Lowest Resistanc
 </PathOfBuilding2>`,
   },
   {
+    id: 'poe2_staff_offhand_sacred_flame',
+    title: 'PoE 2 1.0 — Dusk Vigil (Ashen Staff) suppresses invalid off-hand Sacred Flame Spirit, mods, and Purity of Fire',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 Sorceress Dusk Vigil + Invalid Offhand Sacred Flame"/>
+  <Tree activeSpec="1">
+    <Spec title="Sorceress" treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Spark">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+Dusk Vigil
+Ashen Staff
+Implicits: 2
+Grants Skill: Level 10 Firebolt
+Grants Skill: Level 10 Ember Fusillade
+Gain 40% of Damage as Extra Fire Damage
+55% more Spell Damage
+Gain 7 Life per enemy killed
+25% increased Mana Regeneration Rate
+Trigger Ember Fusillade Skill on casting a Spell
+    </Item>
+    <Item id="2">
+Rarity: UNIQUE
+Sacred Flame
+Shrine Sceptre
+Implicits: 1
+Grants Skill: Level 1 Purity of Fire
+50% reduced Spirit
+Gain 50% of Damage as Extra Fire Damage
+Allies in your Presence Regenerate 2% of their Maximum Life per second
+Allies in your Presence Gain 25% of Damage as Extra Fire Damage
+Enemies in your Presence Resist Elemental Damage based on their Lowest Resistance
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Weapon 2" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
     id: 'poe2_druid_volcano_fire_spell',
     title: 'PoE 2 — Lv.90 Druid Volcano (Fire Spell, 8% Base Crit) + Rare Resistance Ring',
     game: 'poe2',

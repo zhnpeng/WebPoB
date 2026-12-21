@@ -7,6 +7,7 @@ import {
   type SpiritReservationEntry, type WeaponSetId,
 } from '@webpob/core';
 import { findSpectreCompanionEntry, getBaseItemStats, getGemById, getPoe2SpectreMonsterData, getTreeForGame } from '@webpob/data';
+import { normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { ModDB } from '../modDb.js';
 import { resolveGemBonuses, parseSocketedGemBonuses } from '../gemBonus.js';
 import { canSupportActiveSkill, injectCompiledGemMods } from '../skillActorRuntime.js';
@@ -139,18 +140,24 @@ export function meetsPoe2SkillWeaponRequirement(
         ['Axe', 'Mace', 'Sword'].includes(mainHandedness.weaponType) &&
         canWieldTwoHandedMartialInOneHand({ ...build, activeWeaponSet: targetSet }),
       );
-      const lord = mainHandedness?.weaponType === 'Talisman' && db?.flag('LordOfTheWilds') &&
-        item?.rarity !== 'UNIQUE' && /Sceptre/i.test(item?.baseName ?? '');
+      const normalizedCustomLines = (build.config.customMods ?? '')
+        .split(/\r?\n/)
+        .map(line => normalizeStatLineToPoe2En(line).replace(/\{[^}]*\}/g, '').trim())
+        .filter(Boolean);
+      const lord = mainHandedness?.weaponType === 'Talisman' &&
+        item?.rarity !== 'UNIQUE' && /Sceptre/i.test(item?.baseName ?? '') &&
+        Boolean(db?.flag('LordOfTheWilds') || normalizedCustomLines.some(line => /You can equip a non-Unique Sceptre while wielding a Talisman/i.test(line)));
       const instruments = mainHandedness?.weaponType === 'Staff' && /Focus/i.test(item?.baseName ?? '') && (() => {
+        if (db?.flag('CanEquipFocusWithStaff')) return true;
         const tree = getTreeForGame('poe2', build.tree.treeVersion);
         const setNodeIds = getWeaponSetNodeIds(build.tree, targetSet);
         const allIds = [...build.tree.allocatedNodeIds, ...setNodeIds];
         if (allIds.some(id => tree.nodes[id]?.name.en.trim().toLowerCase() === 'instruments of power')) return true;
-        return (build.config.customMods ?? '').split(/\r?\n/).some(line => /You can equip a Focus while wielding a Staff/i.test(line));
+        return normalizedCustomLines.some(line => /You can equip a Focus while wielding a Staff/i.test(line));
       })();
       const arcaneArchery = mainHandedness?.weaponType === 'Bow' &&
         (item?.weaponStats?.weaponType === 'Wand' || /\bwand\b/i.test(item?.baseName ?? '')) &&
-        Boolean(db?.flag('CanEquipWandWithBow') || (build.config.customMods ?? '').split(/\r?\n/).some(line => /You can equip a Wand while wielding a Bow/i.test(line)));
+        Boolean(db?.flag('ArcaneArchery') || db?.flag('CanEquipWandWithBow') || normalizedCustomLines.some(line => /You can equip a Wand while wielding a Bow/i.test(line)));
       const bowQuiver = mainHandedness?.weaponType === 'Bow' && /\bquiver\b/i.test(item?.baseName ?? '');
       if (mainHandedness?.twoHanded && !martialInOneHand && !lord && !instruments && !arcaneArchery && !bowQuiver) return false;
     }

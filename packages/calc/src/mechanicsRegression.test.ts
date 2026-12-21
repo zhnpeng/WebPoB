@@ -12530,18 +12530,42 @@ describe('PoE 2 structured passive version mechanism and historical LuaJIT parit
       ).toBe(true);
     }
 
-    // Valid exception: real catalog Ashen Staff + Crystal Focus retains Focus ES when Instruments of Power is allocated.
+    // Valid exception: real catalog Ashen Staff + Crystal Focus retains Focus ES/Life when either
+    // the Instruments of Power node OR the custom modifier "You can equip a Focus while wielding a Staff"
+    // is present, and suppresses both ES and Life without permission.
+    const focusWithLife: Item = {
+      ...crystalFocus,
+      explicits: ['+70 to maximum Life'],
+    };
+    const staffFocusNoKeystone: Build = {
+      ...base,
+      activeWeaponSet: 1,
+      items: { [duskVigil.id]: duskVigil, [focusWithLife.id]: focusWithLife },
+      equipped: { 'Weapon 1': duskVigil.id, 'Weapon 2': focusWithLife.id },
+    };
+    const staffOnlyLifeEs = calculateBuild({
+      ...staffFocusNoKeystone,
+      equipped: { 'Weapon 1': duskVigil.id },
+    });
+    const noKeystoneOut = calculateBuild(staffFocusNoKeystone);
+    expect(noKeystoneOut.defence.energyShield).toBe(staffOnlyLifeEs.defence.energyShield);
+    expect(noKeystoneOut.defence.life).toBe(staffOnlyLifeEs.defence.life);
+
+    const customPermOut = calculateBuild({
+      ...staffFocusNoKeystone,
+      config: {
+        ...staffFocusNoKeystone.config,
+        customMods: 'You can equip a Focus while wielding a Staff',
+      },
+    });
+    expect(customPermOut.defence.energyShield).toBeGreaterThan(noKeystoneOut.defence.energyShield);
+    expect(customPermOut.defence.life).toBeGreaterThan(noKeystoneOut.defence.life);
+
     const poe2Tree = getTreeForGame('poe2', base.tree.treeVersion);
     const instrumentsNode = Object.values(poe2Tree.nodes).find(
       (n) => n.name.en.trim().toLowerCase() === 'instruments of power',
     );
     if (instrumentsNode) {
-      const staffFocusNoKeystone: Build = {
-        ...base,
-        activeWeaponSet: 1,
-        items: { [duskVigil.id]: duskVigil, [crystalFocus.id]: crystalFocus },
-        equipped: { 'Weapon 1': duskVigil.id, 'Weapon 2': crystalFocus.id },
-      };
       const staffFocusWithKeystone: Build = {
         ...staffFocusNoKeystone,
         tree: {
@@ -12549,9 +12573,117 @@ describe('PoE 2 structured passive version mechanism and historical LuaJIT parit
           allocatedNodeIds: [...staffFocusNoKeystone.tree.allocatedNodeIds, instrumentsNode.id],
         },
       };
-      const noKeystoneOut = calculateBuild(staffFocusNoKeystone);
       const withKeystoneOut = calculateBuild(staffFocusWithKeystone);
+      // Instruments of Power also applies "50% reduced bonuses gained from Equipped Focus",
+      // so Life increases above the no-permission baseline while staying below the pure custom-mod full bonus.
       expect(withKeystoneOut.defence.energyShield).toBeGreaterThan(noKeystoneOut.defence.energyShield);
+      expect(withKeystoneOut.defence.life).toBeGreaterThan(noKeystoneOut.defence.life);
+      expect(withKeystoneOut.defence.life).toBeLessThan(customPermOut.defence.life);
     }
+
+    // Cross-set inactive Staff regression: an invalid off-hand (+2 Spell Skill Levels) paired with
+    // a real catalog caster Staff (Chiming Staff granting Sigil of Power) in inactive Weapon Set II
+    // must NOT raise Sigil of Power gem level or Comet DPS while Weapon Set I is active;
+    // granting Instruments of Power on Focus allows it, while Shrine Sceptre stays rejected.
+    const siphoningWand: Item = {
+      id: 'siphoning_wand',
+      name: 'Siphoning Wand',
+      baseName: 'Siphoning Wand',
+      rarity: 'NORMAL',
+      slotType: 'Weapon 1',
+      quality: 0,
+      implicits: [],
+      explicits: [],
+    };
+    const chimingStaff: Item = {
+      id: 'chiming_staff',
+      name: 'Chiming Staff',
+      baseName: 'Chiming Staff',
+      rarity: 'NORMAL',
+      slotType: 'Weapon 1 Swap',
+      quality: 0,
+      implicits: ['Grants Skill: Level 19 Sigil of Power'],
+      explicits: [],
+    };
+    const plusTwoFocus: Item = {
+      id: 'plus_two_focus',
+      name: 'Spell Focus',
+      baseName: 'Crystal Focus',
+      rarity: 'RARE',
+      slotType: 'Weapon 2 Swap',
+      quality: 0,
+      implicits: [],
+      explicits: ['+2 to Level of all Spell Skills'],
+    };
+    const plusTwoSceptre: Item = {
+      id: 'plus_two_sceptre',
+      name: 'Spell Sceptre',
+      baseName: 'Shrine Sceptre',
+      rarity: 'RARE',
+      slotType: 'Weapon 2 Swap',
+      quality: 0,
+      implicits: [],
+      explicits: ['+2 to Level of all Spell Skills'],
+    };
+    const crossSetBase: Build = {
+      ...base,
+      activeWeaponSet: 1,
+      tree: { ...base.tree, allocatedNodeIds: [], weaponSet1NodeIds: [], weaponSet2NodeIds: [], weaponSet3NodeIds: [] },
+      items: { [siphoningWand.id]: siphoningWand, [chimingStaff.id]: chimingStaff },
+      equipped: { 'Weapon 1': siphoningWand.id, 'Weapon 1 Swap': chimingStaff.id },
+      config: {
+        ...base.config,
+        rawInputs: { ...(base.config.rawInputs ?? {}), sigilOfPowerStages: 4, conditionSigilOfPower: true },
+      },
+      skills: [
+        {
+          id: 'sg_comet',
+          label: 'Comet',
+          enabled: true,
+          weaponSets: [1, 2],
+          gems: [{ instanceId: 'g_comet', gemId: 'poe2_comet', level: 20, quality: 0, enabled: true }],
+        },
+        {
+          id: 'sg_sigil',
+          label: 'Sigil of Power',
+          enabled: true,
+          slot: 'Weapon 1 Swap',
+          source: `Item:${chimingStaff.id}:Sigil of Power`,
+          weaponSets: [2],
+          gems: [{ instanceId: 'g_sigil', gemId: 'poe2_sigilofpower', level: 19, quality: 0, enabled: true, fromItem: true }],
+        },
+      ],
+      mainSkillGroupId: 'sg_comet',
+    };
+    const crossSetBaselineDps = calculateBuild(crossSetBase).offence.totalDps;
+    const crossSetInvalidFocusDps = calculateBuild({
+      ...crossSetBase,
+      items: { ...crossSetBase.items, [plusTwoFocus.id]: plusTwoFocus },
+      equipped: { ...crossSetBase.equipped, 'Weapon 2 Swap': plusTwoFocus.id },
+    }).offence.totalDps;
+    const crossSetInvalidSceptreDps = calculateBuild({
+      ...crossSetBase,
+      items: { ...crossSetBase.items, [plusTwoSceptre.id]: plusTwoSceptre },
+      equipped: { ...crossSetBase.equipped, 'Weapon 2 Swap': plusTwoSceptre.id },
+    }).offence.totalDps;
+    expect(crossSetInvalidFocusDps).toBeCloseTo(crossSetBaselineDps, 4);
+    expect(crossSetInvalidSceptreDps).toBeCloseTo(crossSetBaselineDps, 4);
+
+    // With custom Staff+Focus permission, the inactive Set II Focus legally boosts Sigil of Power,
+    // while Set II Shrine Sceptre remains suppressed.
+    const crossSetValidFocusDps = calculateBuild({
+      ...crossSetBase,
+      items: { ...crossSetBase.items, [plusTwoFocus.id]: plusTwoFocus },
+      equipped: { ...crossSetBase.equipped, 'Weapon 2 Swap': plusTwoFocus.id },
+      config: { ...crossSetBase.config, customMods: 'You can equip a Focus while wielding a Staff' },
+    }).offence.totalDps;
+    const crossSetStillInvalidSceptreDps = calculateBuild({
+      ...crossSetBase,
+      items: { ...crossSetBase.items, [plusTwoSceptre.id]: plusTwoSceptre },
+      equipped: { ...crossSetBase.equipped, 'Weapon 2 Swap': plusTwoSceptre.id },
+      config: { ...crossSetBase.config, customMods: 'You can equip a Focus while wielding a Staff' },
+    }).offence.totalDps;
+    expect(crossSetValidFocusDps).toBeGreaterThan(crossSetBaselineDps);
+    expect(crossSetStillInvalidSceptreDps).toBeCloseTo(crossSetBaselineDps, 4);
   });
 });

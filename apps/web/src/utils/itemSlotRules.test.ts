@@ -9,6 +9,7 @@ import {
   canWieldTwoHandedMartialInOneHand,
   canWieldWeaponInOneHand,
   hasCantUseBodyArmour,
+  matchesUniqueLibrarySearch,
   reconcilePoe2MainHandOffHand,
   resolveItemWeaponHandedness,
   resolveSceptreEquipSlot,
@@ -315,5 +316,23 @@ describe('PoE 2 Sceptre placement', () => {
     const afterSet1Staff = addItemToBuild(crossSet, duskVigil, 'Weapon 1');
     expect(afterSet1Staff.equipped['Weapon 1']).toBe(duskVigil.id);
     expect(afterSet1Staff.equipped['Weapon 2 Swap']).toBe(sacredFlame.id);
+  });
+
+  it('matches PoE 2 Unique Library queries for both official zh-TW names and Traditional-converted zh-CN aliases', () => {
+    const uniquesPayload = JSON.parse(
+      fs.readFileSync(new URL('../../public/data/poe2-uniques.json', import.meta.url), 'utf8'),
+    ) as {
+      uniques: Array<{ en: string; zh?: string; zhTw?: string; b: string; bz?: string; bzTw?: string; e: string[] }>;
+    };
+    const sacredFlameEntry = uniquesPayload.uniques.find((u) => u.en === 'Sacred Flame');
+    expect(sacredFlameEntry).toBeDefined();
+    // Simulate shipped TW overlay enriching zhTw to official TW name 神聖烈焰 while zh stays 神圣之火.
+    const enrichedSacredFlame = { ...sacredFlameEntry!, zhTw: '神聖烈焰' };
+    expect(matchesUniqueLibrarySearch(enrichedSacredFlame, '神聖烈焰')).toBe(true);
+    expect(matchesUniqueLibrarySearch(enrichedSacredFlame, '神聖之火')).toBe(true);
+    expect(matchesUniqueLibrarySearch(enrichedSacredFlame, '神圣之火')).toBe(true);
+    expect(matchesUniqueLibrarySearch(enrichedSacredFlame, 'Sacred Flame')).toBe(true);
+    expect(matchesUniqueLibrarySearch(enrichedSacredFlame, '神殿權杖')).toBe(true);
+    expect(matchesUniqueLibrarySearch(enrichedSacredFlame, '聖地權杖')).toBe(true);
   });
 });

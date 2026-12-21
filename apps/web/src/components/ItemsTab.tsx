@@ -53,6 +53,7 @@ import {
   resolveSceptreEquipSlot,
   selectedWeaponPair,
   hasCantUseBodyArmour,
+  matchesUniqueLibrarySearch,
   validatePoe2OffHandSlot,
 } from '../utils/itemSlotRules';
 import { detectParentItemSubSockets, type ItemSubSocketInfo } from '../utils/itemSubSockets';
@@ -469,8 +470,7 @@ export function ItemsTab() {
       if (!matchesUniqueSlotFilter(u.s, uniqueSlotFilter, allowOff)) continue;
       if (q) {
         const variants = u.variants ?? (build.game === 'poe2' && u.en === 'Split Personality' ? POE2_SPLIT_PERSONALITY_VARIANTS.map(v => ({ ...v, e: [v.explicit] })) : []);
-        const hay = `${u.en} ${u.zh ?? ''} ${u.zhTw ?? ''} ${u.zh ? toTraditionalZh(u.zh) : ''} ${u.b} ${u.bz ?? ''} ${u.bzTw ?? ''} ${u.bz ? toTraditionalZh(u.bz) : ''} ${u.e.join(' ')} ${variants.map(v => `${v.en} ${v.zh ?? ''} ${v.zhTw ?? ''} ${v.zh ? toTraditionalZh(v.zh) : ''} ${v.e.join(' ')}`).join(' ')}`.toLowerCase();
-        if (!hay.includes(q)) continue;
+        if (!matchesUniqueLibrarySearch(u, q, variants)) continue;
       }
       list.push(u);
       if (list.length >= 60) break;
