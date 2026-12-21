@@ -1,3 +1,7 @@
+## v0.9.65 - 2026-12-21
+
+- Temporarily disable XML/ZIP/folder import-export UI and restore local JSON library backup (v0.9.65)
+
 ## v0.9.64 - 2026-12-21
 
 - Transparent local build saving, standard XML/ZIP/folder interoperability, and PoE 2 1.0 Crafting Simulator auto-draft & My Craft Plans library (Issue #53)
