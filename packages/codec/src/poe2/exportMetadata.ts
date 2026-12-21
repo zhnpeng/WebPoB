@@ -295,17 +295,33 @@ export function normalizeQuestStat(line: string): string {
   return en;
 }
 
-export function questOverrideStats(override: {
-  stats?: string[]; grantedStrength?: number; grantedDexterity?: number; grantedIntelligence?: number;
+export function questOverrideExplicitStats(override: {
+  stats?: readonly unknown[];
 }): string[] {
-  const stats = (override.stats ?? []).flatMap(line => line.split(/\r?\n/)).map(normalizeQuestStat).filter(Boolean);
-  if (stats.length) return stats;
+  return (override.stats ?? [])
+    .filter((line): line is string => typeof line === 'string')
+    .flatMap(line => line.split(/\r?\n/))
+    .map(normalizeQuestStat)
+    .filter(Boolean);
+}
+
+export function questOverrideFallbackStats(override: {
+  grantedStrength?: number; grantedDexterity?: number; grantedIntelligence?: number;
+}): string[] {
+  const stats: string[] = [];
   for (const [attribute, value] of [
     ['Strength', override.grantedStrength], ['Dexterity', override.grantedDexterity], ['Intelligence', override.grantedIntelligence],
   ] as const) {
     if (value && value > 0) stats.push('+' + value + ' to ' + attribute);
   }
   return stats;
+}
+
+export function questOverrideStats(override: {
+  stats?: readonly unknown[]; grantedStrength?: number; grantedDexterity?: number; grantedIntelligence?: number;
+}): string[] {
+  const explicit = questOverrideExplicitStats(override);
+  return explicit.length ? explicit : questOverrideFallbackStats(override);
 }
 
 export function parseBrokenBossFaces(line: unknown): number | undefined {
@@ -329,10 +345,11 @@ function normalizeVariantLine(text: string): string {
     .toLowerCase();
 }
 
-function splitVariantLines(lines: readonly string[]): { raw: Set<string>; sim: Set<string> } {
+function splitVariantLines(lines: readonly unknown[]): { raw: Set<string>; sim: Set<string> } {
   const raw = new Set<string>();
   const sim = new Set<string>();
   for (const entry of lines) {
+    if (typeof entry !== 'string') continue;
     for (const part of entry.split(/\r?\n/)) {
       const cleaned = normalizeVariantLine(part);
       if (!cleaned) continue;
@@ -345,9 +362,10 @@ function splitVariantLines(lines: readonly string[]): { raw: Set<string>; sim: S
 
 /**
  * Shared PoE 2 multi-choice passive variant matcher across PoB XML, WeGame, and GGG/OAuth importers.
- * Resolution order: exact ID or quest flag -> unique stat-line set/subset/distinguishing match
+ * Resolution order: exact ID or quest flag -> unique explicit stat-line set/subset/distinguishing match
  * (narrowed by ambiguous multi-match name when applicable, splitting embedded newlines and stripping markup) ->
- * unique localized name or alias -> unique `grantedSkill` token match.
+ * unique localized name or alias -> unique `grantedSkill` token match ->
+ * fallback synthesized stat lists (only when no explicit stat lines were provided).
  */
 export function matchPassiveVariantEffect(
   variantEffects: readonly PassiveNodeVariantEffect[] | undefined,
@@ -355,7 +373,8 @@ export function matchPassiveVariantEffect(
     id?: string | number;
     name?: string;
     grantedSkill?: string;
-    statLists?: ReadonlyArray<readonly string[]>;
+    statLists?: ReadonlyArray<readonly unknown[]>;
+    fallbackStatLists?: ReadonlyArray<readonly unknown[]>;
   },
 ): PassiveNodeVariantEffect | undefined {
   if (!variantEffects?.length) return undefined;
@@ -378,10 +397,10 @@ export function matchPassiveVariantEffect(
     : [];
   const candidates = nameMatches.length > 1 ? nameMatches : variantEffects;
 
-  const statLists = (override.statLists ?? [])
-    .map((list) => splitVariantLines(list))
-    .filter((sets) => sets.raw.size > 0);
-  if (statLists.length > 0) {
+  const matchByStatLists = (
+    lists: ReadonlyArray<{ raw: Set<string>; sim: Set<string> }>,
+  ): PassiveNodeVariantEffect | undefined => {
+    if (lists.length === 0) return undefined;
     const effectLineSets = (effect: PassiveNodeVariantEffect) =>
       [effect.stats, effect.statsZh, effect.statsZhTw]
         .filter((arr): arr is string[] => Array.isArray(arr) && arr.length > 0)
@@ -393,7 +412,7 @@ export function matchPassiveVariantEffect(
     const isSubset = (sub: ReadonlySet<string>, sup: ReadonlySet<string>): boolean =>
       sub.size > 0 && [...sub].every((item) => sup.has(item));
 
-    for (const { raw: ovRawSet, sim: ovSimSet } of statLists) {
+    for (const { raw: ovRawSet, sim: ovSimSet } of lists) {
       const exactMatches = candidates.filter((effect) =>
         effectLineSets(effect).some(
           ({ raw, sim }) => isSetEqual(ovRawSet, raw) || isSetEqual(ovSimSet, sim),
@@ -429,7 +448,7 @@ export function matchPassiveVariantEffect(
 
       const uniqueRawLines = new Set<string>();
       const uniqueSimLines = new Set<string>();
-      for (const { raw, sim } of statLists) {
+      for (const { raw, sim } of lists) {
         for (const line of raw) uniqueRawLines.add(line);
         for (const line of sim) uniqueSimLines.add(line);
       }
@@ -447,7 +466,14 @@ export function matchPassiveVariantEffect(
         return [...distinguished][0];
       }
     }
-  }
+    return undefined;
+  };
+
+  const statLists = (override.statLists ?? [])
+    .map((list) => splitVariantLines(list))
+    .filter((sets) => sets.raw.size > 0);
+  const byExplicitStats = matchByStatLists(statLists);
+  if (byExplicitStats) return byExplicitStats;
 
   if (nameMatches.length === 1) {
     return nameMatches[0];
@@ -472,6 +498,14 @@ export function matchPassiveVariantEffect(
       );
       if (grantMatches.length === 1) return grantMatches[0];
     }
+  }
+
+  if (statLists.length === 0) {
+    const fallbackStatLists = (override.fallbackStatLists ?? [])
+      .map((list) => splitVariantLines(list))
+      .filter((sets) => sets.raw.size > 0);
+    const byFallbackStats = matchByStatLists(fallbackStatLists);
+    if (byFallbackStats) return byFallbackStats;
   }
 
   return undefined;

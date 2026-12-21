@@ -2,9 +2,28 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { exportPoe2QuestRewards } from './exportTreeNodeSprites.js';
+import { exportPoe2, exportPoe2QuestRewards } from './exportTreeNodeSprites.js';
 
 const tmpDirs: string[] = [];
+const BASE = 'art/textures/interface/2d/2dart/uiimages/ingame/passivetree/';
+
+function defaultDdsCoords(): Record<string, Record<string, number>> {
+  return {
+    'skills_168_168_BC7.dds.zst': Object.fromEntries(
+      Array.from({ length: 24 }, (_, idx) => [`${BASE}bonusicons/icon_${idx}.dds`, idx]),
+    ),
+    'group-background_188_188_BC7.dds.zst': {
+      [`${BASE}bonusbgbuttonhover.dds`]: 0,
+      [`${BASE}bonusbgbuttonnormal.dds`]: 1,
+      [`${BASE}bonusbg.dds`]: 2,
+    },
+    'group-background_108_108_BC7.dds.zst': {
+      GoldenNumber1: 0,
+      GoldenNumber2: 1,
+      GoldenNumber3: 2,
+    },
+  };
+}
 
 function makeFixture(opts: {
   treeVersion?: string;
@@ -24,25 +43,22 @@ function makeFixture(opts: {
     game: 'poe2',
     treeVersion: opts.treeVersion ?? '1_0',
     supportedVersions: ['1_0', '0_5'],
-    sheets: { active: 'sprites/poe2-skills-active.jpg' },
+    sheets: { active: 'sprites/poe2-skills-active.jpg', questRewards: 'sprites/poe2-quest-rewards.png' },
     activeIcons: {},
     inactiveIcons: {},
     nodeIcons: { '100': '0' },
+    variantEffectIcons: { '47471': 'qr_0' },
     frames: {},
   };
   const manifestPath = path.join(spritesDir, 'poe2-tree-sprites.json');
   const originalManifestText = JSON.stringify(manifest);
   fs.writeFileSync(manifestPath, originalManifestText);
 
-  const base = 'art/textures/interface/2d/2dart/uiimages/ingame/passivetree/';
-  const defaultBonusIcons = Object.fromEntries(
-    Array.from({ length: 24 }, (_, idx) => [`${base}bonusicons/icon_${idx}.dds`, idx]),
-  );
   fs.writeFileSync(
     path.join(treeDir, 'tree.json'),
     JSON.stringify({
       nodes: opts.nodes ?? {},
-      ddsCoords: opts.ddsCoords ?? { 'skills_168_168_BC7.dds.zst': defaultBonusIcons },
+      ddsCoords: opts.ddsCoords ?? defaultDdsCoords(),
     }),
   );
 
@@ -55,7 +71,7 @@ afterEach(() => {
   }
 });
 
-describe('exportPoe2QuestRewards fail-fast validation', () => {
+describe('exportPoe2 & exportPoe2QuestRewards fail-fast validation', () => {
   it('rejects non-1_0 sprite catalogs without modifying the manifest', () => {
     const { oracleRoot, outDataDir, manifestPath, originalManifestText } = makeFixture({ treeVersion: '0_5' });
     expect(() => exportPoe2QuestRewards({ oracleRoot, outDataDir })).toThrow(/1_0 sprite catalog/);
@@ -70,10 +86,9 @@ describe('exportPoe2QuestRewards fail-fast validation', () => {
   });
 
   it('rejects quest reward trees with zero variant options before writing outputs', () => {
-    const base = 'art/textures/interface/2d/2dart/uiimages/ingame/passivetree/';
     const { oracleRoot, outDataDir, manifestPath, originalManifestText } = makeFixture({
       nodes: {
-        '7855': { skill: 7855, isQuestReward: true, icon: `${base}bonusicons/icon_0.dds` },
+        '7855': { skill: 7855, isQuestReward: true, icon: `${BASE}bonusicons/icon_0.dds` },
       },
     });
     expect(() => exportPoe2QuestRewards({ oracleRoot, outDataDir })).toThrow(/zero quest reward variant options/);
@@ -81,9 +96,43 @@ describe('exportPoe2QuestRewards fail-fast validation', () => {
     expect(fs.existsSync(path.join(outDataDir, 'sprites/poe2-quest-rewards.png'))).toBe(false);
   });
 
-  it('keeps default exportPoe2 targeting 1_0 and chained with exportPoe2QuestRewards', () => {
+  it('rejects quest options missing a valid integer effectId instead of publishing an undefined key', () => {
+    const { oracleRoot, outDataDir, manifestPath, originalManifestText } = makeFixture({
+      nodes: {
+        '7855': {
+          skill: 7855,
+          isQuestReward: true,
+          icon: `${BASE}bonusicons/icon_0.dds`,
+          options: [{ icon: `${BASE}bonusicons/icon_1.dds` }],
+        },
+      },
+    });
+    expect(() => exportPoe2QuestRewards({ oracleRoot, outDataDir })).toThrow(/Invalid quest option effectId/);
+    expect(fs.readFileSync(manifestPath, 'utf8')).toBe(originalManifestText);
+    expect(fs.existsSync(path.join(outDataDir, 'sprites/poe2-quest-rewards.png'))).toBe(false);
+  });
+
+  it('validates quest reward icons before exportPoe2 overwrites the existing manifest', () => {
+    const { oracleRoot, outDataDir, manifestPath, originalManifestText } = makeFixture({
+      nodes: {
+        '7855': {
+          skill: 7855,
+          isQuestReward: true,
+          icon: `${BASE}bonusicons/missing_icon.dds`,
+          options: [{ effectId: 47471, icon: `${BASE}bonusicons/icon_1.dds` }],
+        },
+      },
+    });
+    expect(() => exportPoe2({ oracleRoot, outDataDir })).toThrow(/Unknown quest icon/);
+    // Existing manifest (with questRewards) must remain untouched when quest validation fails.
+    expect(fs.readFileSync(manifestPath, 'utf8')).toBe(originalManifestText);
+    expect(fs.existsSync(path.join(outDataDir, 'sprites/poe2-skills-active.jpg'))).toBe(false);
+  });
+
+  it('keeps default exportPoe2 targeting 1_0 with atomic quest rewards inclusion', () => {
     const src = fs.readFileSync(new URL('./exportTreeNodeSprites.ts', import.meta.url), 'utf8');
     expect(src).toMatch(/export function exportPoe2[\s\S]*?const treeVersion = '1_0';/);
-    expect(src).toMatch(/exportPoe2\(\);\s*exportPoe2QuestRewards\(\);/);
+    expect(src).toMatch(/const includeQuestRewards = options\?\.includeQuestRewards \?\? true;/);
+    expect(src).toMatch(/function main\(\)\s*\{[\s\S]*?exportPoe1\(\);\s*exportPoe2\(\);\s*\}/);
   });
 });

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createEmptyBuild, getTreeForGame, hydrateCompactTree, registerTreeData, type CompactTreePayload } from '@webpob/data';
-import { matchPassiveVariantEffect, normalizeQuestStat, parseBrokenBossFaces } from './exportMetadata.js';
+import { matchPassiveVariantEffect, normalizeQuestStat, parseBrokenBossFaces, questOverrideStats } from './exportMetadata.js';
 import { buildToPobXml, decodePobCodeToXml, encodeBuildToPobCode, xmlToBuild } from '../pobCode.js';
 
 beforeAll(() => {
@@ -46,6 +46,23 @@ describe('1.0 campaign choice metadata', () => {
         statLists: [['+5% to Fire Resistance']],
       })?.id,
     ).toBe(47471);
+    expect(
+      matchPassiveVariantEffect(choices(7855), {
+        name: 'Fire Tattoo of Ngamahu',
+        fallbackStatLists: [['+5 to Strength']],
+      })?.id,
+    ).toBe(47471);
+    expect(
+      matchPassiveVariantEffect(choices(7855), {
+        fallbackStatLists: [['+5 to Strength']],
+      })?.id,
+    ).toBe(28411);
+    expect(
+      matchPassiveVariantEffect(choices(7855), {
+        statLists: [[null]],
+      }),
+    ).toBeUndefined();
+    expect(questOverrideStats({ stats: [null] })).toEqual([]);
     expect(matchPassiveVariantEffect(choices(64768), { name: '正义女神' })).toBeUndefined();
     expect(matchPassiveVariantEffect(choices(22820), { statLists: [['+1 Charm Slot']] })).toBeUndefined();
     expect(matchPassiveVariantEffect(choices(52660), { id: 'QuestFlagRewardPassiveMedallionHyenaActive' })).toBeUndefined();

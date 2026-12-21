@@ -156,6 +156,35 @@ describe('WeGame 1.0 campaign rewards', () => {
     });
     expect(multiline.config.configBossFaceBroken).toBe(60);
     expect(multiline.config.customMods).toBe('+5 to Strength');
+
+    // Explicit name beats synthesized grantedStrength fallback when stats are absent, and [null] stats never throw.
+    const namedWithGrantedAttr = parseWeGamePoe2Build({
+      talentTree: {
+        talent_tree: {
+          hashes: [7855],
+          skill_overrides: {
+            '7855': { name: 'Fire Tattoo of Ngamahu', grantedStrength: 5 },
+          },
+          quest_stats: ['+5% to Fire Resistance'],
+        },
+      },
+    });
+    expect(namedWithGrantedAttr.tree.masteryEffects[7855]).toBe('47471');
+    expect(namedWithGrantedAttr.config.customMods ?? '').toBe('');
+
+    const nullOverrideStat = parseWeGamePoe2Build({
+      talentTree: {
+        talent_tree: {
+          hashes: [7855],
+          skill_overrides: {
+            '7855': { stats: [null as unknown as string] },
+          },
+        },
+      },
+    });
+    expect(nullOverrideStat.tree.masteryEffects[7855]).toBeUndefined();
+    expect(nullOverrideStat.tree.attributeOverrides).toBeUndefined();
+    expect(nullOverrideStat.tree.nodeOverrides).toBeUndefined();
   });
 });
 

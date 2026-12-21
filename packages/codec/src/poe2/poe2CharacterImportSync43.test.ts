@@ -414,21 +414,34 @@ describe('1.0 character campaign rewards', () => {
     expect(multiline.config.configBossFaceBroken).toBe(60);
   });
 
-  it('never leaks unmatched quest overrides into attributeOverrides', () => {
-    const { tree } = character([], [], {
+  it('keeps explicit tattoo name over grantedStrength fallback, ignores [null] stats, and never leaks unmatched quest overrides', () => {
+    const named = character([], [], {
+      hashes: [7855],
+      skill_overrides: {
+        7855: { name: 'Fire Tattoo of Ngamahu', grantedStrength: 5 },
+      },
+    });
+    expect(named.tree.masteryEffects[7855]).toBe('47471');
+    expect(named.tree.attributeOverrides).toBeUndefined();
+
+    const nullStats = character([], [], {
+      hashes: [7855],
+      skill_overrides: {
+        7855: { stats: [null as unknown as string] },
+      },
+    });
+    expect(nullStats.tree.masteryEffects[7855]).toBeUndefined();
+    expect(nullStats.tree.attributeOverrides).toBeUndefined();
+
+    const unmatched = character([], [], {
       hashes: [7855],
       skill_overrides: {
         7855: { grantedStrength: 5, stats: ['+5% to Cold Resistance'] },
       },
     });
-    expect(tree.masteryEffects[7855]).toBeUndefined();
-    expect(tree.attributeOverrides).toBeUndefined();
-    expect(buildToPobXml(character([], [], {
-      hashes: [7855],
-      skill_overrides: {
-        7855: { grantedStrength: 5, stats: ['+5% to Cold Resistance'] },
-      },
-    }))).not.toContain('nodeId="7855"');
+    expect(unmatched.tree.masteryEffects[7855]).toBeUndefined();
+    expect(unmatched.tree.attributeOverrides).toBeUndefined();
+    expect(buildToPobXml(unmatched)).not.toContain('nodeId="7855"');
   });
 
   it('uses granted attributes for quest tattoos and keeps ordinary travel choices separate', () => {

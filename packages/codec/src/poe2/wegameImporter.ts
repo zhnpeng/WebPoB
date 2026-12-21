@@ -40,7 +40,8 @@ import {
   matchPassiveVariantEffect,
   normalizeQuestStat,
   parseBrokenBossFaces,
-  questOverrideStats,
+  questOverrideExplicitStats,
+  questOverrideFallbackStats,
   POE2_CLASS_ZH_ALIASES,
   POE2_V1_JEWEL_SLOTS,
 } from './exportMetadata.js';
@@ -932,12 +933,16 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     const nodeId = resolveCanonicalPassiveNodeId(tree, Number(rawNodeId));
     const node = tree.nodes[nodeId];
     const ovId = String(ov.id ?? '').toLowerCase();
-    const ovStats = node?.isQuestReward ? questOverrideStats(ov) : (ov.stats ?? []).map(normalizeStatLineToEn).filter(Boolean);
+    const rawOvStats = (ov.stats ?? []).filter((line): line is string => typeof line === 'string');
+    const ovStats = node?.isQuestReward
+      ? questOverrideExplicitStats(ov)
+      : rawOvStats.map(normalizeStatLineToEn).filter(Boolean);
     const matched = matchPassiveVariantEffect(node?.variantEffects, {
       id: ov.id,
       name: cleanWeGameMarkup(ov.name),
       grantedSkill: ov.grantedSkill,
-      statLists: [ov.stats ?? [], ovStats],
+      statLists: [rawOvStats, ovStats],
+      ...(node?.isQuestReward && ovStats.length === 0 ? { fallbackStatLists: [questOverrideFallbackStats(ov)] } : {}),
     });
     if (matched) {
       masteryEffects[nodeId] = String(matched.id);
