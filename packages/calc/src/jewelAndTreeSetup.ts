@@ -168,7 +168,10 @@ function getActiveEquippedItemsForAnoints(
   const { main, off } = getWeaponSlotsForSet(build.game === 'poe2' ? build.activeWeaponSet : 1);
   const mainHand = resolveItemWeaponHandedness(build.items[build.equipped[main] ?? ''], build.game);
   const canWield2H = !!mainHand?.twoHanded && canWieldTwoHandedMartialInOneHand(build, nodes, activeJewels);
-  for (const { slot, item } of getActiveEquippedItems(build)) {
+  const activeBySlot = new Map(getActiveEquippedItems(build).map(({ slot, item }) => [slot, item]));
+  for (const slot of Object.keys(build.equipped) as Array<keyof Build['equipped']>) {
+    const item = activeBySlot.get(slot);
+    if (!item) continue;
     if (slot.startsWith('Flask ') || slot.startsWith('Charm ')) continue;
     if ((slot === 'Body Armour' && cantUseBody) || (slot === 'Helmet' && cantUseHelmet)) continue;
     if (slot === off && mainHand?.twoHanded && !canWieldWeaponInOneHand(mainHand, canWield2H) &&

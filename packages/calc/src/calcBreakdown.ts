@@ -256,7 +256,7 @@ export function assembleCalcOutput(
     ...(!rechargeDisabled && Math.abs(esRecoveryRateMod - 1) > 1e-4
       ? [{ source: 'ES Recovery Rate Total', type: 'MORE' as const, value: (esRecoveryRateMod - 1) * 100 }]
       : []),
-    ...(rechargeDisabled && energyShield > 0
+    ...(rechargeDisabled
       ? [{ source: rechargeAppliesToLife ? 'Eternal Youth (Redirected to Life)' : 'Energy Shield Recharge Disabled', type: 'MORE' as const, value: -100 }]
       : []),
   ];
@@ -324,7 +324,7 @@ export function assembleCalcOutput(
     ...(!esRegenDisabled && build.game !== 'poe2' && Math.abs(esRecoveryRateMod - 1) > 1e-4
       ? [{ source: 'ES Recovery Rate Total', type: 'MORE' as const, value: (esRecoveryRateMod - 1) * 100 }]
       : []),
-    ...(esRegenDisabled && energyShield > 0
+    ...(esRegenDisabled
       ? [{ source: 'Energy Shield Regeneration Disabled', type: 'MORE' as const, value: -100 }]
       : []),
   ];

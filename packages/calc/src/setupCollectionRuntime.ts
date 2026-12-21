@@ -1475,6 +1475,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
         [candidate.name.en, candidate.name.zh, candidate.name.zhTw].some(name => name?.trim().toLowerCase() === target));
       if (!node || existingNodeIds.has(node.id)) continue;
       existingNodeIds.add(node.id);
+      allAllocatedNodeDefs.push(node);
       const allocStats = node.stats.flatMap(s => s.split(/\r?\n/)).map(s => s.trim()).filter(Boolean);
       const source = `Custom Modifiers (Allocates ${node.name.en})`;
       db.addMods(parseModLines(allocStats, source, { game: build.game }));
