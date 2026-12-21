@@ -398,6 +398,79 @@ describe('portable backups', () => {
     const refRes = await importFilesBatch([textFile('plans.craft.json', multiPlanJson)]);
     expect(refRes).toMatchObject({ craftPlansAdded: 1, craftPlansSkippedDuplicate: 1 });
     expect((await listSavedCraftPlans()).map(p => p.id).sort()).toEqual(['dup_1', 'dup_2']);
+
+    // 6. Strict backup aborts cleanly when tx aborts AFTER getAll.onsuccess, and skips second-read migration when fallback rows exist
+    localStorage.clear();
+    await saveBuildRecord({ ...base, id: 'fb_build', name: 'FallbackBuild' });
+    await saveCraftPlanRecord({ ...plan, id: 'fb_plan', name: 'FallbackPlan' });
+    // Case A: tx aborts AFTER getAll.onsuccess -> exportFullBackupZip MUST reject (never resolve before tx.oncomplete)
+    vi.stubGlobal('indexedDB', {
+      open: () => {
+        const req: Record<string, unknown> = {};
+        queueMicrotask(() => {
+          req.result = {
+            close: vi.fn(),
+            objectStoreNames: { contains: () => true },
+            transaction: () => {
+              const tx: Record<string, unknown> = {
+                objectStore: () => {
+                  const getAllReq: Record<string, unknown> = { result: [] };
+                  queueMicrotask(() => {
+                    (getAllReq.onsuccess as (() => void) | undefined)?.();
+                    queueMicrotask(() => (tx.onabort as (() => void) | undefined)?.());
+                  });
+                  return { getAll: () => getAllReq };
+                },
+                abort: vi.fn(),
+              };
+              return tx;
+            },
+          };
+          (req.onsuccess as (() => void) | undefined)?.();
+        });
+        return req;
+      },
+    });
+    await expect(exportFullBackupZip()).rejects.toThrow(/database unavailable/i);
+    // Case B: single readonly getAll succeeds with fallback present -> does NOT open a second readwrite migration tx, merges both IDB + captured fallback cleanly
+    let txCount = 0;
+    const idbBuild: SavedBuildRecord = { ...base, id: 'idb_build', name: 'IdbBuild' };
+    const idbPlan: SavedCraftPlanRecord = { ...plan, id: 'idb_plan', name: 'IdbPlan' };
+    vi.stubGlobal('indexedDB', {
+      open: (name: string) => {
+        const req: Record<string, unknown> = {};
+        queueMicrotask(() => {
+          req.result = {
+            close: vi.fn(),
+            objectStoreNames: { contains: () => true },
+            transaction: (_store: string, mode: string) => {
+              txCount++;
+              expect(mode).toBe('readonly');
+              const tx: Record<string, unknown> = {
+                objectStore: () => {
+                  const getAllReq: Record<string, unknown> = {
+                    result: name === 'webpob_library_v1' ? [idbBuild] : [idbPlan],
+                  };
+                  queueMicrotask(() => {
+                    (getAllReq.onsuccess as (() => void) | undefined)?.();
+                    queueMicrotask(() => (tx.oncomplete as (() => void) | undefined)?.());
+                  });
+                  return { getAll: () => getAllReq };
+                },
+                abort: vi.fn(),
+              };
+              return tx;
+            },
+          };
+          (req.onsuccess as (() => void) | undefined)?.();
+        });
+        return req;
+      },
+    });
+    const strictExport = await exportFullBackupZip();
+    expect(txCount).toBe(2); // exactly 1 readonly tx for builds + 1 readonly tx for craft plans (no migration tx)
+    expect(strictExport).toMatchObject({ buildCount: 2, craftPlanCount: 2 });
+    vi.stubGlobal('indexedDB', undefined);
   });
 
   it('detects optional storage support, denial and usage', async () => {

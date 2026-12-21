@@ -439,19 +439,21 @@ function readAllFromDb(db: IDBDatabase): Promise<SavedBuildRecord[] | null> {
       }
       finish(null);
     }, IDB_TX_TIMEOUT_MS);
+    let validRows: SavedBuildRecord[] | null = null;
     try {
       tx = db.transaction(STORE_NAME, 'readonly');
       const req = tx.objectStore(STORE_NAME).getAll();
       req.onsuccess = () => {
         try {
           const rawRows = Array.isArray(req.result) ? req.result : [];
-          const validRows: SavedBuildRecord[] = [];
+          const rows: SavedBuildRecord[] = [];
           for (const rawRow of rawRows) {
             const normalized = validateAndNormalizeSavedBuildRecord(rawRow);
-            if (normalized) validRows.push(normalized);
+            if (normalized) rows.push(normalized);
           }
-          finish(validRows);
+          validRows = rows;
         } catch {
+          validRows = null;
           try {
             tx?.abort();
           } catch {
@@ -461,6 +463,7 @@ function readAllFromDb(db: IDBDatabase): Promise<SavedBuildRecord[] | null> {
         }
       };
       req.onerror = () => finish(null);
+      tx.oncomplete = () => finish(validRows);
       tx.onabort = () => finish(null);
       tx.onerror = () => finish(null);
     } catch {
@@ -550,12 +553,13 @@ function migrateFallbackToDb(db: IDBDatabase): Promise<SavedBuildRecord[] | null
 }
 
 export async function listSavedBuilds(opts?: { strict?: boolean }): Promise<SavedBuildRecord[]> {
+  const capturedFallback = readFallback();
   const db = await openDb();
   if (!db) {
     if (opts?.strict && typeof indexedDB !== 'undefined') {
       throw new Error('Local database unavailable');
     }
-    return mergeSavedRecords([], readFallback());
+    return mergeSavedRecords([], capturedFallback);
   }
   try {
     const idbRows = await readAllFromDb(db);
@@ -564,6 +568,9 @@ export async function listSavedBuilds(opts?: { strict?: boolean }): Promise<Save
         throw new Error('Local database unavailable');
       }
       return mergeSavedRecords([], readFallback());
+    }
+    if (opts?.strict) {
+      return mergeSavedRecords(idbRows, capturedFallback);
     }
     const fallbackRows = readFallback();
     if (fallbackRows.length === 0) {

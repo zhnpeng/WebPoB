@@ -252,6 +252,21 @@ describe('saved craft plans', () => {
     };
     expect(validateAndNormalizeCraftPlanRecord(badAddsTags)).toBeNull();
 
+    // Non-numeric affix level or non-string modId in prefixes/suffixes is rejected cleanly
+    const validAffix = {
+      uid: 'a1', modId: 'm1', pool: 'item', side: 'P' as const, group: 'Fire', level: 10,
+      rolls: [10], enLines: ['+10 Fire'], zhLines: ['+10 火焰'], zhTwLines: ['+10 火焰'],
+    };
+    expect(validateAndNormalizeCraftPlanRecord({
+      ...plan, mode: 'workbench', workbenchState: { ...state, prefixes: [{ ...validAffix, level: {} }] },
+    })).toBeNull();
+    expect(validateAndNormalizeCraftPlanRecord({
+      ...plan, mode: 'workbench', workbenchState: { ...state, prefixes: [{ ...validAffix, modId: {} }] },
+    })).toBeNull();
+    expect(validateAndNormalizeCraftPlanRecord({
+      ...plan, mode: 'workbench', workbenchState: { ...state, prefixes: [validAffix] },
+    })).not.toBeNull();
+
     // Separate names with identical content produce distinct fingerprints
     expect(computeCraftPlanFingerprint({ ...plan, name: 'Plan A' }))
       .not.toBe(computeCraftPlanFingerprint({ ...plan, name: 'Plan B' }));

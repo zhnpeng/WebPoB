@@ -191,8 +191,18 @@ function validForgemark(x: unknown): boolean {
     && (x.bloodforgedFaction === undefined || (typeof x.bloodforgedFaction === 'string' && BLOODFORGED_FACTIONS.has(x.bloodforgedFaction)));
 }
 
+function optBool(x: unknown): boolean {
+  return x === undefined || typeof x === 'boolean';
+}
+
+function optStr(x: unknown): boolean {
+  return x === undefined || typeof x === 'string';
+}
+
 function validAffixList(list: unknown): boolean {
   return Array.isArray(list) && list.every(a => isObject(a)
+    && nonempty(a.uid) && nonempty(a.modId) && nonempty(a.pool)
+    && (a.side === 'P' || a.side === 'S') && nonempty(a.group) && finite(a.level)
     && Array.isArray(a.rolls) && a.rolls.every(finite)
     && strings(a.enLines) && strings(a.zhLines) && strings(a.zhTwLines)
     && (a.addsTags === undefined || strings(a.addsTags))
@@ -200,7 +210,9 @@ function validAffixList(list: unknown): boolean {
     && (a.forgemark === undefined || validForgemark(a.forgemark))
     && (a.sanctifiedMultiplier === undefined || finite(a.sanctifiedMultiplier))
     && (a.tierRank === undefined || finite(a.tierRank))
-    && (a.affixName === undefined || typeof a.affixName === 'string'));
+    && optStr(a.affixName)
+    && optBool(a.isFractured) && optBool(a.isDesecrated) && optBool(a.isCrafted)
+    && optBool(a.isBloodforged) && optBool(a.isMarkOfAbyssalLord));
 }
 
 function validPendingDesecration(x: unknown): boolean {
@@ -217,8 +229,17 @@ function validAnoint(x: unknown): boolean {
 }
 
 function validItem(x: unknown): x is CraftingItemState {
-  return isObject(x) && nonempty(x.baseName) && nonempty(x.itemClass) && finite(x.itemLevel)
+  return isObject(x) && nonempty(x.id) && typeof x.name === 'string'
+    && nonempty(x.baseName) && nonempty(x.itemClass) && optStr(x.subType)
+    && (x.slotType === 'Any' || slot(x.slotType))
+    && finite(x.itemLevel)
     && (x.rarity === 'NORMAL' || x.rarity === 'MAGIC' || x.rarity === 'RARE')
+    && finite(x.quality) && finite(x.catalystQuality)
+    && finite(x.socketLimit) && finite(x.socketCount)
+    && finite(x.prefixLimitBonus) && finite(x.suffixLimitBonus) && finite(x.craftedLimitBonus)
+    && optStr(x.catalystId) && optStr(x.catalystTag)
+    && optBool(x.corrupted) && optBool(x.sanctified) && optBool(x.destroyed)
+    && (x.unstableDesecrationCount === undefined || finite(x.unstableDesecrationCount))
     && validAffixList(x.prefixes) && validAffixList(x.suffixes) && strings(x.implicits) && strings(x.runes)
     && (x.lockedRunes === undefined || strings(x.lockedRunes))
     && (x.corruptedImplicits === undefined || strings(x.corruptedImplicits))
@@ -467,9 +488,18 @@ function readPlans(cleanup?: SavedCraftPlanRecord[]) {
 }
 
 export async function listSavedCraftPlans(opts?: { strict?: boolean }): Promise<SavedCraftPlanRecord[]> {
+  const capturedFallbacks = fallbacks();
   let rows = await readPlans();
   if (rows === null && opts?.strict && typeof indexedDB !== 'undefined') {
     throw new Error('Local database unavailable');
+  }
+  if (opts?.strict) {
+    const byId = rows ?? new Map<string, SavedCraftPlanRecord>();
+    for (const row of capturedFallbacks) {
+      const existing = byId.get(row.id);
+      if (!existing || existing.updatedAt <= row.updatedAt) byId.set(row.id, row);
+    }
+    return [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt);
   }
   // Keep the readable library even if the subsequent migration hits a quota error.
   if (rows && fallbacks().length) {
