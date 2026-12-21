@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.58",
+      "tag": "v0.9.58",
+      "commit": "182c3a15",
+      "deploymentId": "d2b4d7dc-31b3-4128-ae75-ab5910b86c03",
+      "previewUrl": "https://d2b4d7dc.webpob.pages.dev",
+      "branch": "main",
+      "notes": "PoE 2 1.0 Formula Crafting Book (16 recipes), Smart Route Planner & Endgame Tools; PoE 2 1.0 off-hand Sceptre equipping & caster Staff handedness fixes (#48); Maxroll PoE 2 skill weapon sets, unique ID lookup, and leech scaling fixes",
+      "status": "active",
+      "deployedAt": "2026-12-21T00:53:12.000Z"
+    },
+    {
       "version": "0.9.57",
       "tag": "v0.9.57",
       "commit": "0083fe9e",
@@ -11,7 +22,7 @@
       "previewUrl": "https://5266a2ca.webpob.pages.dev",
       "branch": "main",
       "notes": "Trilingual EN/zh-CN/zh-TW localization parity across PoE 1 & PoE 2, PoE 2 1.0 Crafting Simulator Phase 0 (Magic Forgemarks, Desecration clearing, 46 base-filtered Verisium Alloys, route & pricing updates), and Issue #47 regression coverage",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-20T23:44:06.134Z"
     },
     {
