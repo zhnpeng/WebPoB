@@ -114,6 +114,13 @@ import {
   searchCraftBases,
   type InspectableMaterialRef,
 } from '../../utils/poe2/craftingGuide';
+import {
+  classifyDesecrationChoiceOrigin,
+  classifyDesecrationGroupOrigin,
+  getDesecrationOriginLabel,
+  getDesecrationPoolBannerText,
+  type DesecrationModOrigin,
+} from '../../utils/poe2/desecrationUiHelpers';
 import { ItemIcon } from '../ItemIcon';
 import { CraftingEndgameToolsPanel, type CraftAnointOption } from './CraftingEndgameToolsPanel';
 import { CraftingFormulaBookModal } from './CraftingFormulaBookModal';
@@ -340,6 +347,28 @@ export function formatModTemplateLines(mod: CompactItemModEntry, locale: Locale)
     if (locale === 'zh-TW' && cn) return [toTraditionalZh(stripPoe2Markup(cn))];
     return [formatCraftText(localizeStatLine(line, locale, 'poe2'), locale)];
   });
+}
+
+const ORIGIN_BADGE_COLORS = {
+  abyss: 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200',
+  base: 'bg-sky-500/15 border-sky-400/40 text-sky-200',
+  mixed: 'bg-violet-500/20 border-violet-400/50 text-violet-200',
+};
+
+function DesecrationOriginBadge({ origin, locale, compact = false, testId }: {
+  origin: DesecrationModOrigin;
+  locale: Locale;
+  compact?: boolean;
+  testId?: string;
+}) {
+  return (
+    <span
+      data-testid={testId}
+      className={`shrink-0 rounded-full border px-1.5 text-[10px] font-semibold leading-4 ${ORIGIN_BADGE_COLORS[origin]}`}
+    >
+      {getDesecrationOriginLabel(origin, locale, compact)}
+    </span>
+  );
 }
 
 function formatAffixLines(aff: CraftedAffixInstance, locale: Locale): string[] {
@@ -933,6 +962,9 @@ export function CraftingSimulatorTab() {
   }, [craftState, isSlotCompatible, comparison, targetSlot, locale]);
 
   // Live Candidate Pool & Probability Report
+  const activeBossOmenTag = poolViewMode === 'desecrated'
+    ? ctx?.meta.omens.find(o => activeOmenIds.includes(o.id) && o.desecrationTag)?.desecrationTag
+    : undefined;
   const poolReport = useMemo(() => {
     if (!ctx || !craftState) return null;
     const activePool =
@@ -965,11 +997,6 @@ export function CraftingSimulatorTab() {
       }
     }
 
-    const bossOmenTag =
-      poolViewMode === 'desecrated'
-        ? ctx.meta.omens.find((o) => activeOmenIds.includes(o.id) && o.desecrationTag)?.desecrationTag
-        : undefined;
-
     // Preview as Rare if item is currently Normal so users can still inspect full pool
     const previewState =
       craftState.rarity === 'NORMAL'
@@ -984,11 +1011,11 @@ export function CraftingSimulatorTab() {
         ? { catalystMatchTags: catDef.matchTags, catalystMultiplier: catMult }
         : {}),
       ...(homogActive ? { homogenisingTags: getExistingModCategoryTags(craftState) } : {}),
-      ...(bossOmenTag ? { requiredDesecrationTag: bossOmenTag } : {}),
+      ...(activeBossOmenTag ? { requiredDesecrationTag: activeBossOmenTag } : {}),
       ignoreSlotCapacity:
         previewState.prefixes.length >= 3 && previewState.suffixes.length >= 3,
     });
-  }, [ctx, craftState, poolViewMode, poolSideFilter, poolMinLevel, activeOmenIds]);
+  }, [ctx, craftState, poolViewMode, poolSideFilter, poolMinLevel, activeOmenIds, activeBossOmenTag]);
 
   const filteredPoolGroups = useMemo(() => {
     if (!poolReport) return [];
@@ -1029,7 +1056,7 @@ export function CraftingSimulatorTab() {
           const batch = filteredPoolGroups.slice(i, i + 12).map(group => {
             const { mod, tierRank } = group.tiers[0]!;
             const affix = instantiateRolledMod(mod, group.side, () => 0.5, {
-              tierRank, isDesecrated: mod.p === 'desecrated',
+              tierRank, isDesecrated: poolViewMode === 'desecrated' || mod.p === 'desecrated',
             });
             const draft = exportCraftingItemToCore({
               ...craftState, slotType: comparison.slot,
@@ -1047,7 +1074,7 @@ export function CraftingSimulatorTab() {
       }
     }, 150);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [sortStat, exportedCoreItem, craftState, isSlotCompatible, comparison, filteredPoolGroups, locale]);
+  }, [sortStat, exportedCoreItem, craftState, isSlotCompatible, comparison, filteredPoolGroups, poolViewMode, locale]);
   const visiblePoolGroups = useMemo(() => {
     const score = (g: typeof filteredPoolGroups[number]) => poolDeltas[g.side + ':' + g.group] ?? 0;
     return sortStat ? [...filteredPoolGroups].sort((a, b) => score(b) - score(a)) : filteredPoolGroups;
@@ -1149,7 +1176,7 @@ export function CraftingSimulatorTab() {
       }
       const inst = instantiateRolledMod(mod, side, Math.random, {
         tierRank,
-        isDesecrated: mod.p === 'desecrated',
+        isDesecrated: poolViewMode === 'desecrated' || mod.p === 'desecrated',
       });
       const finalState: CraftingItemState = {
         ...upgraded,
@@ -1163,7 +1190,7 @@ export function CraftingSimulatorTab() {
         zhTw: `手動指定添加 T${tierRank}：${inst.zhTwLines[0]}`,
       });
     },
-    [craftState, locale, commitNextState],
+    [craftState, locale, commitNextState, poolViewMode],
   );
 
   const handleEquipToBuild = useCallback(() => {
@@ -3057,8 +3084,13 @@ export function CraftingSimulatorTab() {
                             : 'border-emerald-500/45'
                         }`}
                       >
-                        <div className="text-xs font-semibold text-emerald-100 break-words flex items-center justify-between gap-2">
-                          <span>{formatAffixLines(choice, locale).join(' / ')}</span>
+                        <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs font-semibold text-emerald-100">
+                          <DesecrationOriginBadge
+                            testId={`craft-reveal-choice-origin-${idx}`}
+                            origin={classifyDesecrationChoiceOrigin(choice.pool)}
+                            locale={locale}
+                          />
+                          <span className="min-w-0 flex-1 break-words">{formatAffixLines(choice, locale).join(' / ')}</span>
                           {isGuidedHit && (
                             <span className="px-1.5 py-0.2 rounded text-[10px] bg-amber-500/25 border border-amber-400 text-amber-200 shrink-0">
                               ★ {uiText(locale, '跟练目标', 'Target Hit', '跟練目標')}
@@ -3331,6 +3363,16 @@ export function CraftingSimulatorTab() {
               </div>
             )}
 
+            {poolViewMode === 'desecrated' && (
+              <div
+                data-testid="craft-desecration-pool-banner"
+                className="flex min-w-0 items-start gap-1.5 rounded border border-emerald-400/30 bg-emerald-950/30 px-2.5 py-2 text-[11px] leading-4 text-emerald-100"
+              >
+                <Info className="mt-0.5 h-3 w-3 shrink-0" />
+                <span className="min-w-0 break-words">{getDesecrationPoolBannerText(activeBossOmenTag, locale)}</span>
+              </div>
+            )}
+
             {/* Mother Affix Groups List */}
             <div className="max-h-[480px] overflow-y-auto space-y-1 pr-0.5" data-testid="craft-pool-list">
               {visiblePoolGroups.length === 0 ? (
@@ -3376,6 +3418,13 @@ export function CraftingSimulatorTab() {
                             <span className="text-[10px] text-zinc-400 font-mono">
                               {grp.tiers.length} {uiText(locale, '阶', 'tiers', '階')}
                             </span>
+                            {poolViewMode === 'desecrated' && (
+                              <DesecrationOriginBadge
+                                origin={classifyDesecrationGroupOrigin(grp.tiers.map(t => t.mod.p))}
+                                locale={locale}
+                                compact
+                              />
+                            )}
                           </div>
                           <div className="text-xs text-zinc-100 break-words">{repText}</div>
                         </div>
@@ -3396,6 +3445,13 @@ export function CraftingSimulatorTab() {
                                   <span className="font-mono text-[10px] text-zinc-400">
                                     Lv.{tier.mod.lv}
                                   </span>
+                                  {poolViewMode === 'desecrated' && (
+                                    <DesecrationOriginBadge
+                                      origin={classifyDesecrationChoiceOrigin(tier.mod.p)}
+                                      locale={locale}
+                                      compact
+                                    />
+                                  )}
                                 </div>
                                 <div className="text-zinc-200 break-words">
                                   {formatModTemplateLines(tier.mod, locale).join(' / ')}
