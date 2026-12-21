@@ -294,8 +294,9 @@ describe('PoE 2 1.0 charm slots', () => {
     expect(runCalcSetup(build).db.getEvalContext().stats.EmptyCharms).toBe(0);
     build.activeFlaskSlots['Charm 4'] = false;
     delete build.equipped['Charm 5'];
-    expect(runCalcSetup(build).db.getEvalContext().stats.EmptyCharms).toBe(2);
+    // PoB2 #2958: inactive equipped charms still occupy their slot; only unequipped slots count as empty.
+    expect(runCalcSetup(build).db.getEvalContext().stats.EmptyCharms).toBe(1);
     build.config.customMods = 'Cannot use Charms';
-    expect(runCalcSetup(build).db.getEvalContext().stats.EmptyCharms).toBe(0);
+    expect(runCalcSetup(build).db.getEvalContext().stats.EmptyCharms).toBe(1);
   });
 });

@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { KeywordFlag, ModFlag } from '@webpob/core';
-import { createEmptyBuild, registerGemsData } from '@webpob/data';
+import { createEmptyBuild, registerBaseItems, registerGemsData, type CompactBaseItemsPayload } from '@webpob/data';
+import { runCalcSetup } from '../calcSetup.js';
 import { discoverGrantedSkills } from '../grantedSkills.js';
 import { resolveItemEffectiveStats } from '../localItem.js';
 import { ModDB } from '../modDb.js';
@@ -20,6 +21,43 @@ describe('PoE 2 equipment and recovery', () => {
     expect(db.flag('NoAttributeRequirements')).toBe(false);
     db.addMods(parse('Skill Gems have no Attribute Requirements'));
     expect(db.more('GlobalGemAttributeRequirements')).toBe(0);
+
+    // End-to-end setupConfigAndCharges verification: The Vertex zeroes all equipment attribute requirements.
+    registerBaseItems(
+      JSON.parse(
+        readFileSync(new URL('../../../../apps/web/public/data/poe2-bases.json', import.meta.url), 'utf8'),
+      ) as CompactBaseItemsPayload,
+    );
+    const build = createEmptyBuild('poe2');
+    build.items.chest = {
+      id: 'chest',
+      name: 'Abyssal Cuirass',
+      baseName: 'Abyssal Cuirass',
+      rarity: 'NORMAL',
+      slotType: 'Body Armour',
+      quality: 0,
+      implicits: [],
+      explicits: [],
+    };
+    build.items.vertex = {
+      id: 'vertex',
+      name: 'The Vertex',
+      baseName: 'Tribal Mask',
+      rarity: 'UNIQUE',
+      slotType: 'Helmet',
+      quality: 0,
+      implicits: [],
+      explicits: ['Equipment has no Attribute Requirements'],
+    };
+    build.equipped['Body Armour'] = 'chest';
+    const baseSetup = runCalcSetup(build);
+    expect(baseSetup.db.getEvalContext().stats['StrRequirementsOnBody Armour']).toBeGreaterThan(0);
+    build.equipped.Helmet = 'vertex';
+    const vertexSetup = runCalcSetup(build);
+    expect(vertexSetup.db.getEvalContext().stats.GlobalItemAttributeRequirements).toBe(0);
+    expect(vertexSetup.db.getEvalContext().stats.GlobalWeaponAttributeRequirements).toBe(0);
+    expect(vertexSetup.db.getEvalContext().stats['StrRequirementsOnBody Armour']).toBe(0);
+    expect(vertexSetup.db.more('GlobalGemAttributeRequirements')).toBe(1);
   });
 
   it('Belly of the Beast replaces gradual recovery and leaves only one Guard grant', () => {

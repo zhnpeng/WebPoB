@@ -19,12 +19,17 @@ describe('PoE 2 isFreeAllocate & isMultipleChoice / isMultipleChoiceOption tree 
     const tree = loadHydratedTree('poe2-tree-1_0.json');
     const nodes = Object.values(tree.nodes);
 
-    const freeIds = nodes.filter((n) => n.isFreeAllocate).map((n) => n.id).sort((a, b) => a - b);
+    const freeIds = nodes.filter((n) => n.isFreeAllocate && !n.isQuestReward).map((n) => n.id).sort((a, b) => a - b);
+    const questRewardIds = nodes.filter((n) => n.isQuestReward).map((n) => n.id).sort((a, b) => a - b);
     const mcIds = nodes.filter((n) => n.isMultipleChoice).map((n) => n.id).sort((a, b) => a - b);
     const mcoIds = nodes.filter((n) => n.isMultipleChoiceOption).map((n) => n.id).sort((a, b) => a - b);
 
     // 7 Master at Arms Weapon Masteries + Sanguimancy (8415) + Smith's Masterwork (9988) + Sacred Unity (28254)
     expect(freeIds).toEqual([8415, 8478, 9988, 13437, 18262, 18378, 28254, 32805, 46444, 49122]);
+    // 19 PoB2 v0.27.0 campaign quest reward nodes (#2970)
+    expect(questRewardIds).toHaveLength(19);
+    expect(questRewardIds).toContain(46213); // Gembloom Skull
+    expect(questRewardIds).toContain(52660); // Venom Draught
     // Master at Arms Traditions of Combat (34566)
     expect(mcIds).toEqual([34566]);
     // Maraketh (37), Vaal (1718), Karui (49874) Artefacts

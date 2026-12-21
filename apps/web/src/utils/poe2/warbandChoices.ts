@@ -6,7 +6,7 @@ export function selectWarbandChoice(build: Build, tree: PassiveTreeData, parentI
   const parent = tree.nodes[parentId];
   if (build.game !== 'poe2' || !parent?.variantEffects ||
       build.tree.treeVersion.replace(/\./g, '_') !== tree.version.replace(/\./g, '_') ||
-      normalizeAscendancyTreeKey(parent.ascendancyId) !== normalizeAscendancyTreeKey(build.ascendancyId) ||
+      (!parent.isQuestReward && normalizeAscendancyTreeKey(parent.ascendancyId) !== normalizeAscendancyTreeKey(build.ascendancyId)) ||
       !build.tree.allocatedNodeIds.includes(parentId) ||
       (value !== '' && !getSelectedPassiveVariantEffect(parent, value))) return build;
   const masteryEffects = { ...build.tree.masteryEffects };

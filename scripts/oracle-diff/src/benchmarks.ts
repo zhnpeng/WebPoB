@@ -2068,6 +2068,96 @@ Enemies in your Presence Resist Elemental Damage based on their Lowest Resistanc
 </PathOfBuilding2>`,
   },
   {
+    id: 'poe2_v027_searing_flame_fireball',
+    title: 'PoE 2 1.0 — Lv.20 Fireball linked with Searing Flame III (60% hit damage, 2.5x ignite magnitude, #2946)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 Searing Flame III Fireball"/>
+  <Tree activeSpec="1">
+    <Spec title="Sorceress" treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447,46213"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Fireball">
+        <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="FireballPlayer" nameSpec="Fireball" variantId="Fireball" level="20" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemSearingFlameIII" skillId="SupportSearingFlamePlayerThree" nameSpec="Searing Flame III" variantId="SupportSearingFlameThree" level="1" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v027_ci_lowlife_reservation',
+    title: 'PoE 2 1.0 — Chaos Inoculation with 25% life reservation reserves 1/0 life without triggering Low Life (#2960)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 CI Life Reservation"/>
+  <Tree activeSpec="1">
+    <Spec title="Sorceress" treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447,46213"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Fireball">
+        <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="FireballPlayer" nameSpec="Fireball" variantId="Fireball" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="Maximum Life is 1
+Immune to Chaos Damage and Bleeding
+Reserves 25% of Life
+100% increased Damage when on Low Life"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v027_quest_gembloom_charm_empty',
+    title: 'PoE 2 1.0 — Gembloom Skull quest node (46213, +30 Spirit) & inactive Ruby Charm occupies slot (#2970, #2958)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 Quest Gembloom &amp; Charm"/>
+  <Tree activeSpec="1">
+    <Spec title="Ranger" treeVersion="1_0" classId="2" classInternalId="2" ascendClassId="0" nodes="50459,46213"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Ice Shot">
+        <Gem gemId="Metadata/Items/Gems/SkillGemIceShot" skillId="IceShotPlayer" nameSpec="Ice Shot" variantId="IceShot" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: NORMAL
+Ruby Charm
+Implicits: 0
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Test Bow
+Warmonger Bow
+Implicits: 0
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="2"/>
+      <Slot name="Charm 1" itemId="1" active="false"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
     id: 'poe2_druid_volcano_fire_spell',
     title: 'PoE 2 — Lv.90 Druid Volcano (Fire Spell, 8% Base Crit) + Rare Resistance Ring',
     game: 'poe2',

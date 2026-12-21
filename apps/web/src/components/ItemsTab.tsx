@@ -152,6 +152,7 @@ const UNIQUE_SLOT_FILTERS = [
   'Ring 1',
   'Belt',
   'Flask 1',
+  'Charm 1',
   'Jewel',
 ] as const;
 
@@ -191,6 +192,7 @@ export function matchesUniqueSlotFilter(
   if (slotFilter === 'ALL') return true;
   if (entrySlot === slotFilter) return true;
   if (isRingEquipmentSlot(slotFilter) && isRingEquipmentSlot(entrySlot)) return true;
+  if (slotFilter.startsWith('Charm ') && entrySlot.startsWith('Charm ')) return true;
   if (slotFilter === 'Weapon 2' && entrySlot === 'Weapon 1' && allowWeaponInOffhand) return true;
   return false;
 }
@@ -2109,13 +2111,15 @@ export function ItemsTab() {
                 onChange={(e) => setUniqueSlotFilter(e.target.value as (typeof UNIQUE_SLOT_FILTERS)[number])}
                 className="pob-input rounded px-2 py-1 text-xs"
               >
-                {UNIQUE_SLOT_FILTERS.map((sf) => (
+                {UNIQUE_SLOT_FILTERS.filter((sf) => build.game === 'poe2' || sf !== 'Charm 1').map((sf) => (
                   <option key={sf} value={sf}>
                     {sf === 'ALL'
                       ? uiText(locale, '全部部位', 'All Slots')
-                      : sf === 'Jewel'
-                        ? uiText(locale, '珠宝', 'Jewel')
-                        : getSlotLabel(locale, sf)}
+                      : sf === 'Charm 1'
+                        ? uiText(locale, '护符', 'Charm', '護符')
+                        : sf === 'Jewel'
+                          ? uiText(locale, '珠宝', 'Jewel')
+                          : getSlotLabel(locale, sf)}
                   </option>
                 ))}
               </select>

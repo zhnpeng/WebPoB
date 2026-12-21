@@ -1116,11 +1116,12 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   db.setStat('ArmourEvasionOnWeapon 2', shieldLocalArmour + shieldLocalEvasion);
   db.setStat('EnergyShieldOnWeapon 2', shieldLocalEs + focusLocalEs);
   applyMountainsTeachings(build, db);
-  const attrReqMult = Math.max(0, 1 + db.sum('INC', 'AttributeRequirements') / 100);
+  const itemAttrReqMore = build.game === 'poe2' ? db.more('GlobalItemAttributeRequirements') : 1;
+  const attrReqMult = Math.max(0, (1 + db.sum('INC', 'AttributeRequirements') / 100) * itemAttrReqMore);
   const globalWeaponAttrReqMult = Math.max(0,
     (1 + (db.sum('INC', 'GlobalWeaponAttributeRequirements') +
       db.sum('INC', 'MartialWeaponAttributeRequirements') + db.sum('INC', 'AttributeRequirements')) / 100) *
-      db.more('GlobalWeaponAttributeRequirements'));
+      db.more('GlobalWeaponAttributeRequirements') * itemAttrReqMore);
   db.setStat('GlobalItemAttributeRequirements', attrReqMult);
   db.setStat('GlobalWeaponAttributeRequirements', globalWeaponAttrReqMult);
   if (build.game === 'poe2') {
