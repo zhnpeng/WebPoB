@@ -33,16 +33,6 @@ export function applyPoe2CharmEmpowerments(build: Build, db: ModDB): ActiveCharm
   if (!disabled && !source) return undefined;
   const equipped = collectEquippedPoe2Charms(build);
   if (disabled) {
-    // Setup suppresses normal charm buffs with a zero activation limit. The
-    // number of available sockets is independent of that activation limit.
-    const cap = /^0[_.]/.test(build.tree.treeVersion ?? '') ? 3 : 6;
-    const beltFallback = build.equipped.Belt && !db.calcStat('CharmSlots').sources
-      .some(mod => mod.source.startsWith('Item (Belt):')) ? 1 : 0;
-    const limit = db.override('CharmLimit') ?? db.override('CharmSlots') ??
-      (db.sum('BASE', ['CharmLimit', 'CharmSlots']) + beltFallback + Number(build.config.rawInputs?.__questCharmSlots ?? 0));
-    const empty = Math.max(0, Math.min(cap, limit) - equipped.length);
-    db.setStat('EmptyCharms', empty);
-    db.setMultiplier('EmptyCharmSlot', empty);
     db.setCondition('UsingCharm', false);
     db.setCondition('ActiveCharm', false);
     for (const { item } of equipped) {

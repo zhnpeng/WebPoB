@@ -1,7 +1,7 @@
 /** Combat configuration, charge limits, Rage and late actor aliases. */
 import type { BuildConfig, SkillGroup, WeaponBaseStats } from '@webpob/core';
 import type { AuraAndWatchersEyeResult } from './clusterAndReservation.js';
-import type { ActiveCharmEvaluation, ActiveFlaskEvaluation } from './equipmentAndFlasks.js';
+import { collectEquippedPoe2Charms, type ActiveCharmEvaluation, type ActiveFlaskEvaluation } from './equipmentAndFlasks.js';
 import {
   isSlotActiveForWeaponSet,
   isOffHandWeaponSlot,
@@ -1309,32 +1309,26 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       }
     }
     const maxCharmCap = /^0[_.]/.test(build.tree.treeVersion || '') ? 3 : 6;
-    const cannotUseCharms =
-      db.flag('CannotUseCharms') ||
-      db.override('CharmLimit') === 0 ||
-      db.override('CharmSlots') === 0;
     const explicitCharmOverride = db.override('CharmLimit') ?? db.override('CharmSlots');
     const questCharms = Number(cfg.rawInputs?.__questCharmSlots ?? 0);
     const dbCharmSlots = db.sum('BASE', ['CharmSlots', 'CharmLimit']);
-    const resolvedCharmSlots = Math.max(beltCharmSlots + passiveCharmSlots, dbCharmSlots) + questCharms;
-    const totalCharmSlots = cannotUseCharms
-      ? 0
-      : Math.min(maxCharmCap, Math.max(0, explicitCharmOverride !== null ? explicitCharmOverride : resolvedCharmSlots));
-    const activeCharms = charmEval
-      ? charmEval.activeSlots.length
-      : (['Charm 1', 'Charm 2', 'Charm 3', 'Charm 4', 'Charm 5', 'Charm 6'] as const).filter(
-          (s) => Boolean(build.activeFlaskSlots?.[s] && build.equipped[s]),
-        ).length;
-    const emptyCharmCount = Math.max(0, totalCharmSlots - activeCharms);
+    const beltFallback = beltCharmSlots && !db.calcStat('CharmSlots').sources
+      .some(mod => mod.source.startsWith('Item (Belt):')) ? beltCharmSlots : 0;
+    const resolvedCharmSlots = Math.max(beltCharmSlots + passiveCharmSlots, dbCharmSlots + beltFallback) + questCharms;
+    const totalCharmSlots = Math.min(maxCharmCap, Math.max(0, explicitCharmOverride ?? resolvedCharmSlots));
+    const equipped = collectEquippedPoe2Charms(build);
+    const activeCharms = charmEval?.activeSlots.length ?? equipped.filter(({ slot }) => build.activeFlaskSlots?.[slot]).length;
+    const emptyCharmCount = Math.max(0, totalCharmSlots - equipped.length);
+    db.setStat('CharmLimit', totalCharmSlots);
     db.setStat('EmptyCharms', emptyCharmCount);
     db.setMultiplier('EmptyCharmSlot', emptyCharmCount);
     // The generic raw-input pass in calcSetup runs first. Resolve aliases here
     // so the canonical checkbox, including explicit false, has final precedence.
-    const usingCharm = cfg.rawInputs?.conditionUsingCharm === true ||
+    const usingCharm = !db.flag('CannotUseCharms') && (cfg.rawInputs?.conditionUsingCharm === true ||
       (cfg.rawInputs?.conditionUsingCharm !== false && (
         cfg.rawInputs?.conditionActiveCharm === true ||
         (activeCharms > 0 && cfg.rawInputs?.conditionActiveCharm !== false)
-      ));
+      )));
     db.setCondition('UsingCharm', usingCharm);
     db.setCondition('ActiveCharm', usingCharm);
   }

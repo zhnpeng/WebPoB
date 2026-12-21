@@ -39,6 +39,9 @@ export interface CompactTreeNode {
   vr?: { e: number; n: number };
   hc?: true;
   ows?: true;
+  qr?: true;
+  tw?: string;
+  stz?: string[];
   id: number;
   /** Compact GGG `PassiveSkills.Id` (`stringId`) for PoE 2 BuildPlanner `.build` import/export. */
   sid?: string;
@@ -866,7 +869,7 @@ export function hydrateCompactTree(payload: CompactTreePayload): PassiveTreeData
     nodes[cn.id] = {
       id: cn.id,
       ...(cn.sid ? { stringId: cn.sid } : {}),
-      name: { en: cn.en, zh: cn.zh ?? cn.en },
+      name: { en: cn.en, zh: cn.zh ?? cn.en, ...(cn.tw ? { zhTw: cn.tw } : {}) },
       kind: KIND_MAP[cn.k],
       x: cn.x,
       y: cn.y,
@@ -890,6 +893,8 @@ export function hydrateCompactTree(payload: CompactTreePayload): PassiveTreeData
       ...(cn.vr ? { variantRequirement: { effectId: cn.vr.e, nodeId: cn.vr.n } } : {}),
       ...(cn.hc ? { isHideConnection: true } : {}),
       ...(cn.ows ? { isOnlyWeaponSet: true } : {}),
+      ...(cn.qr ? { isQuestReward: true } : {}),
+      ...(cn.stz ? { statsZhTw: cn.stz } : {}),
       ...(cn.fa ? { isFreeAllocate: true } : {}),
       ...(cn.mc ? { isMultipleChoice: true } : {}),
       ...(cn.mco ? { isMultipleChoiceOption: true } : {}),

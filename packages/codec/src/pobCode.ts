@@ -1250,7 +1250,19 @@ export function buildToPobXml(build: Build): string {
       lines.push(`      <Input name="${escapeXml(name)}" string="${escapeXml(entry.value)}" />`);
     }
   }
-  const customMods = poe2 ? normalizeStatLineToPoe2En(cfg.customMods) : cfg.customMods;
+  let customMods = poe2 ? normalizeStatLineToPoe2En(cfg.customMods) : cfg.customMods;
+  if (poe2 && cfg.rawInputs) {
+    // The original quest inputs above reproduce these lines on reimport.
+    const lines = customMods.split(/\r?\n/);
+    for (const [key, value] of Object.entries(cfg.rawInputs)) {
+      if (!/^__questMods\d+$/.test(key) || typeof value !== 'string') continue;
+      for (const line of value.split('\n')) {
+        const index = lines.lastIndexOf(line);
+        if (index >= 0) lines.splice(index, 1);
+      }
+    }
+    customMods = lines.join('\n');
+  }
   const overrideMods = poe2 ? exportPoe2NodeOverrideMods(build) : [];
   if (customMods.trim() || overrideMods.length) {
     lines.push(`      <Input name="customMods" string="${escapeXml([customMods, ...overrideMods].filter(Boolean).join('\n'))}" />`);
@@ -2534,6 +2546,20 @@ export function xmlToBuild(xml: string): Build {
   let explicitEnemyChaosRes = false;
   let explicitEnemyArmour = false;
   let explicitEnemyEvasion = false;
+  // Quest config predates detached passives. Resolve by area as well as
+  // choice name, including cold XML imports before the tree is available.
+  const rewardKeys: [number, RegExp][] = [
+    [34570, /clearfell|winter wolf/i], [46213, /freythorn|gembloom/i], [17386, /ogham manor|candlemass/i],
+    [22820, /valley of the titans|medallion|clan relic/i], [49308, /spires of deshar|garukhan/i],
+    [14354, /azak bog|gemrot/i], [52660, /venom/i], [49123, /jiquani|flame core/i],
+    [9654, /silent hall/i], [61963, /tribal medicine|karui lesson/i], [30762, /tawhoa/i],
+    [61559, /tasalio/i], [7855, /ngamahu/i], [64768, /abandoned prison|goddess of justice/i],
+    [48343, /khari crossing|mysterious vial/i], [55625, /kriar village|gemcrust/i],
+    [7753, /uhtred/i], [44745, /vorana/i], [57906, /medved/i],
+  ];
+  const rewards = new Set(game === 'poe2' && !/^0[_.]/.test(activeTreeSpec.treeVersion)
+    ? activeTreeSpec.allocatedNodeIds : []);
+  const explicitRewards = rewardKeys.some(([id]) => rewards.has(id));
   const questCustomModLines: string[] = [...activeSpecPhreciaModLines];
   const rawInputs: Record<string, boolean | number | string> = {};
   const spectreIdSet = new Set<string>();
@@ -2658,6 +2684,12 @@ export function xmlToBuild(xml: string): Build {
     // PoE 2 campaign quest rewards stored as <Input name="quest..." boolean="false"|string="..."/>
     // Skip legacy PoE 2 v0.1 Cruel difficulty quest rewards (removed in PoB 2 v0.3+/v0.5 Data/QuestRewards.lua)
     if (game === 'poe2' && key && /^quest/i.test(key) && !/^questAct\d+Cruel/i.test(key)) {
+      const rewardId = rewardKeys.find(([id, name]) => name.test(key) || key.includes(String(id)))?.[0];
+      if (rewardId && !/^0[_.]/.test(activeTreeSpec.treeVersion)) {
+        rawInputs[key] = attrs.string ?? (attrs.boolean === 'true');
+        if (rewards.has(rewardId) || (explicitRewards && attrs.boolean !== undefined)) continue;
+      }
+      const start = questCustomModLines.length;
       if (attrs.boolean === 'false') {
         if (/clearfell/i.test(key)) questCustomModLines.push('-10% to Cold Resistance');
         else if (/freythorn|azak bog/i.test(key)) questCustomModLines.push('-30 to Spirit');
@@ -2688,6 +2720,11 @@ export function xmlToBuild(xml: string): Build {
           }
           questCustomModLines.push(ql);
         }
+      }
+      // Remember which visible custom lines came from config. A later tree
+      // edit can then supersede the reward without removing user-entered mods.
+      if (rewardId && key in rawInputs && questCustomModLines.length > start) {
+        rawInputs['__questMods' + rewardId] = questCustomModLines.slice(start).join('\n');
       }
     }
     if (key === 'bandit' && attrs.string) {

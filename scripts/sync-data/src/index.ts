@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { POE2_DISTILLED_ANOINT_NOTABLES } from '../../../packages/data/src/treeLoader.js';
+import { POE2_DISTILLED_ANOINT_NOTABLES, type CompactTreeNode, type CompactTreePayload } from '../../../packages/data/src/treeLoader.js';
 import { parseLuaTable } from './luaParser.js';
 import { classifyGemClasses } from './enrichGemArchetypes.js';
 import {
@@ -69,36 +69,6 @@ async function fetchText(url: string, cacheFile?: string): Promise<string> {
     }
   }
   throw lastErr;
-}
-
-interface CompactTreeNode {
-  uc?: { asc?: string; n: number[] };
-  id: number;
-  sid?: string;
-  en: string;
-  zh?: string;
-  k: 's' | 'n' | 'K' | 'M' | 'J' | 'S'; // small, notable, Keystone, Mastery, Jewel, Start
-  x: number;
-  y: number;
-  g?: number; // group id
-  o?: number; // orbit
-  r?: number; // orbit radius
-  a?: number; // angle (radians, 4 decimals)
-  st?: string[]; // EN stats
-  sz?: string[]; // ZH stats
-  adj: number[]; // adjacent node ids
-  cs?: string; // classStartId
-  asc?: string; // ascendancyName
-  me?: Array<{ id: number; st: string[]; sz?: string[] }>; // mastery effects
-}
-
-interface CompactTreePayload {
-  game: 'poe1' | 'poe2';
-  version: string;
-  bounds: { minX: number; maxX: number; minY: number; maxY: number };
-  classStartNodeIds: Record<string, number>;
-  groups: Record<number, { x: number; y: number }>;
-  nodes: CompactTreeNode[];
 }
 
 interface NameDict {
@@ -643,7 +613,48 @@ async function fetchPoeCharmRows(repo: 'PoeCharm' | 'PoeCharm2', file: string): 
   return parseTranslationCsvRows(text);
 }
 
+// Merge only detached rewards into the localized 1.0 export. The legacy 0.5
+// generator filters disconnected nodes and does not export variant choices.
+async function syncPoe2QuestRewards(input?: string): Promise<void> {
+  const raw = JSON.parse(input ? await fs.readFile(input, 'utf8') : await fetchText(
+    'https://raw.githubusercontent.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/dev/src/TreeData/1_0/tree.json',
+  )) as {
+    groups: Array<{ x: number; y: number }>;
+    nodes: Record<string, {
+      skill: number; name: string; stringId: string; stats: string[]; group: number;
+      isQuestReward?: boolean; isFreeAllocate?: boolean; isMultipleChoice?: boolean; isMultipleChoiceOption?: boolean;
+      options?: { effectId: number; name: string; stats: string[] }[];
+    }>;
+  };
+  const file = path.join(PUBLIC_DATA_DIR, 'poe2-tree-1_0.json');
+  const tree: CompactTreePayload = JSON.parse(await fs.readFile(file, 'utf8'));
+  const byId = new Map(tree.nodes.map(n => [n.id, n]));
+  const rewards = Object.values(raw.nodes).filter(n => n.isQuestReward);
+  if (!rewards.length) throw new Error('Missing PoE 2 quest rewards');
+  for (const n of rewards) {
+    const old = byId.get(n.skill);
+    const group = raw.groups[n.group - 1]!;
+    const coords = { x: Math.round(group.x), y: Math.round(group.y) };
+    tree.groups[n.group] = coords;
+    byId.set(n.skill, {
+      ...old, id: n.skill, sid: n.stringId, en: n.name, k: 's', ...coords, g: n.group, o: 0,
+      st: n.stats, adj: [], qr: true,
+      ...(n.isFreeAllocate ? { fa: true } : {}),
+      ...(n.isMultipleChoice ? { mc: true } : {}),
+      ...(n.isMultipleChoiceOption ? { mco: true } : {}),
+      ...(n.options ? { ve: n.options.map(option => ({
+        ...old?.ve?.find(effect => effect.id === option.effectId),
+        id: option.effectId, en: option.name, st: option.stats,
+      })) } : {}),
+    });
+  }
+  tree.nodes = [...byId.values()];
+  await fs.writeFile(file, JSON.stringify(tree));
+}
+
 async function main() {
+  const questIndex = process.argv.indexOf('--poe2-quests');
+  if (questIndex !== -1) return syncPoe2QuestRewards(process.argv[questIndex + 1]);
   console.log('=== WebPoB Upstream Official Data & ZH Dictionary Sync (poedb.tw / PoeCharm) ===');
 
   // Fetch full PoeCharm / PoeCharm2 zh-rCN dictionaries (cached in .cache/poecharm)
@@ -710,6 +721,7 @@ async function main() {
 
   await syncPoe1Tree(poe1Dn, poe1StatTranslator);
   await syncPoe2Tree(poe2Dn, poe2StatTranslator);
+  await syncPoe2QuestRewards();
   await syncGems(
     'poe1',
     'https://raw.githubusercontent.com/PathOfBuildingCommunity/PathOfBuilding/master/src/Data/Gems.lua',

@@ -124,14 +124,6 @@ export function resolveActiveTreeNodes(build: Build, tree: PassiveTreeData): Set
   const activeTreeNodes = new Set<number>(
     build.tree.allocatedNodeIds.map((id) => resolveCanonicalPassiveNodeId(tree, id)),
   );
-  // Disconnected 1.0 quest flags are already represented by campaign defaults
-  // and legacy quest inputs. Keep their IDs in the saved spec only.
-  if (build.game === 'poe2') {
-    for (const id of activeTreeNodes) {
-      const node = tree.nodes[id];
-      if (node?.stringId?.startsWith('QuestFlagRewardPassive') && !node.adjacent.length) activeTreeNodes.delete(id);
-    }
-  }
   for (const cid of build.tree.clusterNodeIds ?? []) {
     activeTreeNodes.add(resolveCanonicalPassiveNodeId(tree, cid));
   }
@@ -147,6 +139,13 @@ export function resolveActiveTreeNodes(build: Build, tree: PassiveTreeData): Set
     prunePoe2OrphanAllocations(build, tree, activeTreeNodes);
   }
   if (build.game === 'poe2') {
+    // Quest rewards are independent roots. Older exports without the flag
+    // still rely on the built-in campaign bonuses.
+    for (const id of build.tree.allocatedNodeIds) {
+      const node = tree.nodes[id];
+      if (node?.isQuestReward) activeTreeNodes.add(id);
+      else if (node?.stringId?.startsWith('QuestFlagRewardPassive') && !node.adjacent.length) activeTreeNodes.delete(id);
+    }
     // Partial legacy fixtures preserve unrooted ascendancy nodes without a
     // selected choice, while any variant selection or unlock requires a real path.
     let unlockCandidates = activeTreeNodes;
@@ -154,7 +153,7 @@ export function resolveActiveTreeNodes(build: Build, tree: PassiveTreeData): Set
       const reachable = resolveActiveTreeReachability(build, tree).reachable;
       unlockCandidates = new Set(activeTreeNodes);
       for (const id of activeTreeNodes) {
-        if (tree.nodes[id]?.variantEffects?.length && !reachable.has(id)) {
+        if (tree.nodes[id]?.variantEffects?.length && !tree.nodes[id]?.isQuestReward && !reachable.has(id)) {
           unlockCandidates.delete(id);
           if (build.tree.masteryEffects?.[id]) activeTreeNodes.delete(id);
         }
@@ -209,7 +208,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   const tree = getTreeForGame(build.game, build.tree.treeVersion);
   const db = new ModDB();
   const warnings: CalcOutput['warnings'] = [];
-  const cfg = build.config;
+  let cfg = build.config;
   const poe2RunesDataset = build.game === 'poe2' ? getPoe2RunesData() : null;
   const expandPoe2LocalRunes = (slot: string, rawInItem: Item): Item => {
     if (build.game !== 'poe2') return rawInItem;
@@ -224,6 +223,29 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
       : item;
   };
 
+  const activeTreeNodes = resolveActiveTreeNodes(build, tree);
+  // A spec with explicit rewards describes campaign progress itself. Legacy
+  // specs assume all fixed rewards and may subtract individual ones via config.
+  const explicitRewards = build.game === 'poe2' && [...activeTreeNodes].some(id => tree.nodes[id]?.isQuestReward);
+
+  if (explicitRewards && cfg.rawInputs) {
+    // Only remove lines identified by the importer. Identical user-entered
+    // modifiers remain valid even if the reward was allocated after import.
+    const lines = cfg.customMods.split(/\r?\n/);
+    for (const [key, value] of Object.entries(cfg.rawInputs)) {
+      const id = key.match(/^__questMods(\d+)$/)?.[1];
+      if (!id || typeof value !== 'string') continue;
+      if (!activeTreeNodes.has(Number(id)) && !/^(-|5% reduced maximum)/.test(value)) continue;
+      for (const line of value.split('\n')) {
+        const index = lines.lastIndexOf(line);
+        if (index >= 0) lines.splice(index, 1);
+      }
+    }
+    const rawInputs = { ...cfg.rawInputs };
+    if (activeTreeNodes.has(22820)) delete rawInputs.__questCharmSlots;
+    cfg = { ...cfg, customMods: lines.join('\n'), rawInputs };
+  }
+
   // 1. Character base stats & level scaling
   db.setMultiplier('Level', build.level);
   db.addMod({ name: 'Str', type: 'BASE', value: classDef.baseStr, flags: 0, keywordFlags: 0, source: `Class: ${classDef.name.en}` });
@@ -233,12 +255,12 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   db.addMod({
     name: 'Life',
     type: 'BASE',
-    value: ruleset.baseLife + build.level * ruleset.lifePerLevel + ruleset.campaignLifeFlat,
+    value: ruleset.baseLife + build.level * ruleset.lifePerLevel + (explicitRewards ? 0 : ruleset.campaignLifeFlat),
     flags: 0,
     keywordFlags: 0,
     source: `Level ${build.level}`,
   });
-  if (ruleset.campaignLifeIncPct > 0) {
+  if (!explicitRewards && ruleset.campaignLifeIncPct > 0) {
     db.addMod({
       name: 'Life',
       type: 'INC',
@@ -256,7 +278,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     keywordFlags: 0,
     source: `Level ${build.level}`,
   });
-  if (ruleset.campaignManaIncPct > 0) {
+  if (!explicitRewards && ruleset.campaignManaIncPct > 0) {
     db.addMod({
       name: 'Mana',
       type: 'INC',
@@ -282,7 +304,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     keywordFlags: 0,
     source: `Level ${build.level}`,
   });
-  if (ruleset.supportsSpirit) {
+  if (!explicitRewards && ruleset.supportsSpirit) {
     db.addMod({
       name: 'Spirit',
       type: 'BASE',
@@ -305,9 +327,11 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     db.addMod({ name: 'FireResist', type: 'BASE', value: -60, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
     db.addMod({ name: 'ColdResist', type: 'BASE', value: -60, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
     db.addMod({ name: 'LightningResist', type: 'BASE', value: -60, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
-    db.addMod({ name: 'FireResist', type: 'BASE', value: 10, flags: 0, keywordFlags: 0, source: 'Campaign Quest: Fire' });
-    db.addMod({ name: 'ColdResist', type: 'BASE', value: 10, flags: 0, keywordFlags: 0, source: 'Campaign Quest: Cold' });
-    db.addMod({ name: 'LightningResist', type: 'BASE', value: 10, flags: 0, keywordFlags: 0, source: 'Campaign Quest: Lightning' });
+    if (!explicitRewards) {
+      db.addMod({ name: 'FireResist', type: 'BASE', value: 10, flags: 0, keywordFlags: 0, source: 'Campaign Quest: Fire' });
+      db.addMod({ name: 'ColdResist', type: 'BASE', value: 10, flags: 0, keywordFlags: 0, source: 'Campaign Quest: Cold' });
+      db.addMod({ name: 'LightningResist', type: 'BASE', value: 10, flags: 0, keywordFlags: 0, source: 'Campaign Quest: Lightning' });
+    }
   } else {
     const elePenalty = build.game === 'poe1' ? poe1ResistPenalty : ruleset.endgameResistPenalty;
     if (elePenalty !== 0) {
@@ -342,7 +366,6 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   }
 
   // 2. Passive Skill Tree (Shared + PoE 1 cluster subgraph IDs + PoE 2 active weapon set nodes + Anoints + Jewels + Radius/Tattoos)
-  const activeTreeNodes = resolveActiveTreeNodes(build, tree);
   const anointNodes = collectAllocatedAnointNodes(build, tree, activeTreeNodes);
   const activeSocketedJewels = filterActiveHistoricJewels(resolveActiveSocketedJewels(build, tree, activeTreeNodes), build.game);
   const allJewelItems = activeSocketedJewels.map((j) => j.jewel);
@@ -461,7 +484,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
       .filter((n): n is NonNullable<typeof n> => Boolean(n)),
     ...anointNodes.filter((node) => build.game !== 'poe1' || !suppressedPassiveNodeIds.has(node.id)),
   ];
-  const smallPassiveMult = computeSmallPassiveEffectMultiplier(allAllocatedNodeDefs);
+  const smallPassiveMult = computeSmallPassiveEffectMultiplier(allAllocatedNodeDefs.filter(node => !node.isQuestReward));
 
   const attrOverrides = build.tree.attributeOverrides ?? {};
   const nodeOverrides = hydratedNodeOverrides;
@@ -634,7 +657,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
       /^\+\d+\s+to\s+(?:Strength|Dexterity|Intelligence|any Attribute)$/i.test(effectiveStats[0]!.trim());
     // PoE 2 Titan Hulking Form scales attribute travel nodes too (+5 -> +7, +8 -> +12)
     const isRegularSmall =
-      node.kind === 'small' && !node.ascendancyId && (build.game === 'poe2' || !isAttributeTravelSmall);
+      node.kind === 'small' && !node.isQuestReward && !node.ascendancyId && (build.game === 'poe2' || !isAttributeTravelSmall);
     const treeMods = isRegularSmall && !replacedRadiusStats && smallPassiveMult !== 1
         ? scaleSmallPassiveMods(parsedNodeMods, smallPassiveMult)
         : parsedNodeMods;
@@ -986,7 +1009,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     if (
       entry.isPreConquestEffectDelta &&
       entry.nodeId !== undefined &&
-      (suppressedPassiveNodeIds.has(entry.nodeId) || (build.game === 'poe1' && timelessEval.conqueredNodeIds.has(entry.nodeId)))
+      (tree.nodes[entry.nodeId]?.isQuestReward || suppressedPassiveNodeIds.has(entry.nodeId) || (build.game === 'poe1' && timelessEval.conqueredNodeIds.has(entry.nodeId)))
     ) {
       continue;
     }

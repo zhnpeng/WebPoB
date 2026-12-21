@@ -943,7 +943,10 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     const ovStats = (ov.stats ?? []).map((s) => normalizeStatLineToEn(s)).filter(Boolean);
     const options = tree.nodes[nodeId]?.variantEffects;
     const matched = matchWeGameVariantEffect(options, ov, ovStats);
-    if (matched) masteryEffects[nodeId] = String(matched.id);
+    if (matched) {
+      masteryEffects[nodeId] = String(matched.id);
+      if (tree.nodes[nodeId]?.isQuestReward) continue;
+    }
     if (
       (ov.grantedStrength && ov.grantedStrength > 0) ||
       ovId.includes('generic_attribute_strength') ||
@@ -1934,9 +1937,27 @@ export function parseWeGamePoe2BuildWithDiagnostics(
   // already built into POE2_RULESET (+100 Spirit, +20 Life, +5% inc Life, +5% inc Mana,
   // and Act 1-3 +10% Fire/Cold/Lightning Res baked into net -50% endgameResistPenalty).
   const applicableQuestStats: string[] = [];
+  const rewardStats = [...hashSet].flatMap(id => {
+    const node = tree.nodes[id];
+    if (!node?.isQuestReward) return [];
+    return node.variantEffects?.find(effect => String(effect.id) === masteryEffects[id])?.stats ?? node.stats;
+  });
   for (const rawQ of rawTree?.quest_stats ?? []) {
     const enQ = normalizeStatLineToEn(rawQ);
     if (!enQ || /毁面首领|咒符栏|BrokenFace|Charm Slot/i.test(enQ)) continue;
+    if (rewardStats.length) {
+      // The character API can aggregate multiple rewards into a single line.
+      const match = enQ.match(/^([+]?)(\d+)(.*)$/);
+      if (match) {
+        const included = rewardStats.reduce((sum, stat) => {
+          const parts = stat.match(/^\+?(\d+)(.*)$/);
+          return parts && parts[2]!.toLowerCase() === match[3]!.toLowerCase() ? sum + Number(parts[1]) : sum;
+        }, 0);
+        const remaining = Number(match[2]) - included;
+        if (remaining > 0) applicableQuestStats.push(match[1] + String(remaining) + match[3]);
+      } else if (!rewardStats.includes(enQ)) applicableQuestStats.push(enQ);
+      continue;
+    }
     const mSpirit = enQ.match(/^\+?(\d+)\s+to Spirit$/i);
     if (mSpirit) {
       const delta = Number(mSpirit[1]) - 100;

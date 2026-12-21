@@ -854,10 +854,14 @@ const CHARM_SLOTS: readonly EquipmentSlotId[] = [
 export function collectEquippedPoe2Charms(build: Build): Array<{ slot: EquipmentSlotId; item: Item }> {
   if (build.game !== 'poe2') return [];
   const equipped = [];
+  const seen = new Set<string>();
   for (const slot of CHARM_SLOTS) {
     const id = build.equipped[slot];
     const item = id && build.items[id];
-    if (item) equipped.push({ slot, item });
+    if (item && !seen.has(item.id)) {
+      seen.add(item.id);
+      equipped.push({ slot, item });
+    }
   }
   return equipped;
 }

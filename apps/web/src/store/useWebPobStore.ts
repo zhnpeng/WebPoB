@@ -12,6 +12,7 @@ import {
   poe2TreeCompatibilityError,
   withPoe2DefaultTree,
 } from '../utils/poe2/poe2TreeCompatibility';
+import { reconcilePoe2CharmSlots } from '../utils/poe2/poe2PassivePoints';
 import { reconcilePoe2Unlocks } from '../utils/poe2/poe2UnlockTransition';
 import type {
   Build,
@@ -1202,7 +1203,9 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       reconciled, getTreeForGame(reconciled.game, reconciled.tree.treeVersion),
       { force: get().showAllocationOrder },
     );
-    const nextBuild = reconcileGrantedSkillGroups(normalizeActiveBuildSets(migrateLegacyWeaponSet3Build(ordered).build));
+    const withCharms = ordered.game === 'poe2' && !/^0[_.]/.test(ordered.tree.treeVersion)
+      ? reconcilePoe2CharmSlots(prevBuild, ordered, getTreeForGame('poe2', ordered.tree.treeVersion)) : ordered;
+    const nextBuild = reconcileGrantedSkillGroups(normalizeActiveBuildSets(migrateLegacyWeaponSet3Build(withCharms).build));
     const isStarterBackgroundHydration =
       Boolean(opts?.backgroundHydration) &&
       get().past.length === 0 &&
@@ -2492,6 +2495,20 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const clickedNode = tree.nodes[nodeId];
       if (clickedNode?.kind === 'start') return;
       const isCurrentlyAllocated = canonicalShared.includes(nodeId);
+      if (cur.game === 'poe2' && clickedNode?.isQuestReward) {
+        // Detached rewards are shared even when a weapon set is being painted.
+        if (isCurrentlyAllocated) {
+          get().unallocatePassiveNode(nodeId);
+          return;
+        }
+        const first = clickedNode.variantEffects?.[0];
+        void commitBuild({ ...canonicalCur, tree: {
+          ...canonicalCur.tree,
+          allocatedNodeIds: [...canonicalShared, nodeId],
+          masteryEffects: first ? { ...cur.tree.masteryEffects, [nodeId]: String(first.id) } : cur.tree.masteryEffects,
+        } }, { coalesceCalc: true });
+        return;
+      }
       const effectiveMode = reconcileTreePaintMode(mode, canonicalCur);
       const isWeaponSetPaint =
         cur.game === 'poe2' && effectiveMode !== 'shared' &&

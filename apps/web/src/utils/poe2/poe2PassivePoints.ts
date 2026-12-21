@@ -1,7 +1,9 @@
 import {
   ADDITIONAL_WEAPON_SET_MOD_RE,
   hasThirdWeaponSetState,
+  getWeaponSetNodeIds,
   type Build,
+  type EquipmentSlotId,
   type PassiveTreeData,
   type WeaponSetId,
 } from '@webpob/core';
@@ -130,7 +132,7 @@ export function computePoe2PassivePoints(build: Build, tree: PassiveTreeData): P
   for (const rawId of build.tree.allocatedNodeIds ?? []) {
     const id = resolveCanonicalPassiveNodeId(tree, rawId);
     const node = tree.nodes[id];
-    if (node?.stringId?.startsWith('QuestFlagRewardPassive') && !node.adjacent.length) continue;
+    if (node?.isQuestReward || (node?.stringId?.startsWith('QuestFlagRewardPassive') && !node.adjacent.length)) continue;
     if (!node || id === startNodeId || node.kind === 'start' || node.isClassOptionShadow) {
       continue;
     }
@@ -158,6 +160,7 @@ export function computePoe2PassivePoints(build: Build, tree: PassiveTreeData): P
       id === ascStartNodeId ||
       node.kind === 'start' ||
       node.isClassOptionShadow ||
+      node.isFreeAllocate || node.isQuestReward ||
       node.ascendancyId ||
       sharedNormalSet.has(id)
     ) {
@@ -177,6 +180,7 @@ export function computePoe2PassivePoints(build: Build, tree: PassiveTreeData): P
       id === ascStartNodeId ||
       node.kind === 'start' ||
       node.isClassOptionShadow ||
+      node.isFreeAllocate || node.isQuestReward ||
       node.ascendancyId ||
       sharedNormalSet.has(id)
     ) {
@@ -196,6 +200,7 @@ export function computePoe2PassivePoints(build: Build, tree: PassiveTreeData): P
       id === ascStartNodeId ||
       node.kind === 'start' ||
       node.isClassOptionShadow ||
+      node.isFreeAllocate || node.isQuestReward ||
       node.ascendancyId ||
       sharedNormalSet.has(id)
     ) {
@@ -325,4 +330,69 @@ export function computePoe2PassivePoints(build: Build, tree: PassiveTreeData): P
     isAscendancyOverCap,
     isAnyOverCap,
   };
+}
+
+// Local draft metadata follows undo/redo and item-set switches. Only the
+// normal equipped map is exported as slots to PoB.
+type CharmOverflow = Partial<Record<EquipmentSlotId, { id: string; active: boolean }>>;
+type CharmDraft = Build & { charmOverflow?: Record<string, CharmOverflow> };
+const charmSlots = ['Charm 1', 'Charm 2', 'Charm 3', 'Charm 4', 'Charm 5', 'Charm 6'] as const;
+
+function charmCapacity(build: Build, tree: PassiveTreeData): number {
+  const belt = build.equipped.Belt && build.items[build.equipped.Belt];
+  let slots = 0;
+  const count = (lines: readonly string[]) => {
+    for (const line of lines) {
+      const match = line.replace(/\{[^}]*\}/g, '').trim().match(/^(Has |\+)(\d+) Charm Slots?$/i);
+      if (match) slots = match[1] === '+' ? slots + Number(match[2]) : Math.max(slots, Number(match[2]));
+    }
+  };
+  if (belt) {
+    count([...belt.implicits, ...belt.explicits]);
+    slots ||= belt.charmSlots || Number(belt.rawText?.match(/^\s*Charm Slots\s*:\s*(\d+)/im)?.[1]) || 1;
+  }
+  for (const id of new Set([...build.tree.allocatedNodeIds, ...getWeaponSetNodeIds(build.tree, build.activeWeaponSet)])) {
+    const node = tree.nodes[id];
+    if (node) count(getSelectedPassiveVariantEffect(node, build.tree.masteryEffects[id])?.stats ?? node.stats);
+  }
+  count(build.config.customMods.split(/\r?\n/));
+  const legacySlots = build.tree.allocatedNodeIds.includes(22820) ? 0 : Number(build.config.rawInputs?.__questCharmSlots ?? 0);
+  return Math.min(6, slots + legacySlots);
+}
+
+export function reconcilePoe2CharmSlots(previous: Build, next: CharmDraft, tree: PassiveTreeData): CharmDraft {
+  const setId = (b: Build) => b.itemSets?.[b.activeItemSetIndex ?? 0]?.id ?? '1';
+  const key = setId(next);
+  const saved = next.charmOverflow?.[key];
+  if (!saved && !charmSlots.some(slot => next.equipped[slot])) return next;
+  const limit = charmCapacity(next, tree);
+  // The first three slots remain available for planning until capacity drops.
+  const dropped = previous.id === next.id && setId(previous) === key && charmCapacity(previous, tree) > limit;
+  const keep = dropped ? limit : Math.max(3, limit);
+  const equipped = { ...next.equipped };
+  const activeFlaskSlots = { ...next.activeFlaskSlots };
+  const overflow = { ...saved };
+  let changed = false;
+  for (const [index, slot] of charmSlots.entries()) {
+    const itemId = equipped[slot];
+    const old = overflow[slot];
+    if (itemId && index >= keep) {
+      overflow[slot] = { id: itemId, active: !!activeFlaskSlots[slot] };
+      delete equipped[slot];
+      delete activeFlaskSlots[slot];
+      changed = true;
+    } else if (old && (index < limit || itemId || !next.items[old.id])) {
+      if (!itemId && next.items[old.id] && !Object.values(equipped).includes(old.id)) {
+        equipped[slot] = old.id;
+        activeFlaskSlots[slot] = old.active;
+      }
+      delete overflow[slot];
+      changed = true;
+    }
+  }
+  if (!changed) return next;
+  const charmOverflow = { ...next.charmOverflow };
+  if (Object.keys(overflow).length) charmOverflow[key] = overflow;
+  else delete charmOverflow[key];
+  return { ...next, equipped, activeFlaskSlots, charmOverflow };
 }

@@ -179,6 +179,9 @@ const EXPORT_SLOT_MAP: ReadonlyArray<{
   { slot: 'Charm 1', inventory_id: 'Flask1', slot_x: 2 },
   { slot: 'Charm 2', inventory_id: 'Flask1', slot_x: 3 },
   { slot: 'Charm 3', inventory_id: 'Flask1', slot_x: 4 },
+  { slot: 'Charm 4', inventory_id: 'Flask1', slot_x: 5 },
+  { slot: 'Charm 5', inventory_id: 'Flask1', slot_x: 6 },
+  { slot: 'Charm 6', inventory_id: 'Flask1', slot_x: 7 },
 ];
 
 const FALLBACK_BASE_BY_SLOT: Readonly<Partial<Record<EquipmentSlotId | 'Any', string>>> = {
@@ -947,7 +950,12 @@ export function exportBuildToPoe2BuildPlanner(
             : locale === 'zh-TW'
               ? selectedVariant.name.zhTw || selectedVariant.name.zh || selectedVariant.name.en
               : selectedVariant.name.en;
-        const safeVariant = sanitizeSegmentForGggMarkup(variantLabel);
+        // Goddess of Justice has two identically named options. Use the
+        // localized stat as the portable option hint in this case.
+        const ambiguous = node.variantEffects.some(effect =>
+          effect.id !== selectedVariant.id && effect.name.en === selectedVariant.name.en);
+        const stats = locale === 'zh-CN' ? selectedVariant.statsZh : locale === 'zh-TW' ? selectedVariant.statsZhTw : undefined;
+        const safeVariant = sanitizeSegmentForGggMarkup(ambiguous ? (stats ?? selectedVariant.stats).join(' / ') : variantLabel);
         if (safeVariant) {
           const optionPrefix =
             locale === 'zh-CN' ? '选项：' : locale === 'zh-TW' ? '選項：' : 'Option: ';
@@ -1668,6 +1676,8 @@ function resolvePlannerInventorySlot(
       if (x === 3) return 'Charm 2';
       if (x === 4) return 'Charm 3';
       if (x === 5) return 'Charm 4';
+      if (x === 6) return 'Charm 5';
+      if (x === 7) return 'Charm 6';
       return 'Flask 1';
     case 'flask2':
       return 'Flask 2';
