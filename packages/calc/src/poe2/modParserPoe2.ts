@@ -3,6 +3,7 @@ import { parseModCompositional } from '../compositionalModParser.js';
 import { parseConditionalSuffix } from '../modTagEval.js';
 import { POE2_SYNC_2779_MOD_RULES } from './poe2Sync2779ModRules.js';
 import { POE2_SYNC_2873_MOD_RULES } from './poe2Sync2873ModRules.js';
+import { POE2_V027_TRACK3_RULES } from './poe2V027Track3Mods.js';
 
 export interface Poe2ParserRule {
   pattern: RegExp;
@@ -6718,4 +6719,5 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [{ ...mkMod('DeflectDamagePrevented', 'BASE', Number(m[1]), src),
       ...(m[2] ? { tags: [{ type: 'Condition', var: 'HasMagicBarrier' }] } : {}) }],
   },
+  ...POE2_V027_TRACK3_RULES,
 ];

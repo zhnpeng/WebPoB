@@ -232,6 +232,8 @@ export interface PassiveNode {
   isHideConnection?: boolean;
   /** True when this node can only be allocated in a weapon-set allocation mode (PoE 2 Weapon Masteries `isOnlyWeaponSet`). */
   isOnlyWeaponSet?: boolean;
+  /** True when this node represents a PoE 2 campaign quest reward passive (`isQuestReward`: free allocation, excluded from passive effect multipliers). */
+  isQuestReward?: boolean;
   id: number;
   /** Official GGG passive string identifier (`PassiveSkills.Id`, e.g. `chill_and_freeze6`) used by PoE 2 `.build` files. */
   stringId?: string;
