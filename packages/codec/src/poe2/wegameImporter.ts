@@ -941,8 +941,8 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     });
     if (matched) {
       masteryEffects[nodeId] = String(matched.id);
-      if (node?.isQuestReward) continue;
     }
+    if (node?.isQuestReward) continue;
     if (
       (ov.grantedStrength && ov.grantedStrength > 0) ||
       ovId.includes('generic_attribute_strength') ||
@@ -1923,7 +1923,11 @@ export function parseWeGamePoe2BuildWithDiagnostics(
       ...refSkills.map((s) => `- ${s.name}: ${Number(s.total_dps).toLocaleString('en-US')}`),
     );
   }
-  const questStats = (rawTree?.quest_stats ?? []).map((q) => cleanWeGameMarkup(q)).filter(Boolean);
+  const questStats = (rawTree?.quest_stats ?? [])
+    .filter((q): q is string => typeof q === 'string')
+    .flatMap((q) => q.split(/\r?\n/))
+    .map((q) => cleanWeGameMarkup(q))
+    .filter(Boolean);
   if (questStats.length > 0) {
     noteLines.push('', 'Quest / Permanent Bonuses:', ...questStats.map((q) => `- ${q}`));
   }
@@ -1941,58 +1945,63 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     if (!node?.isQuestReward) return [];
     return node.variantEffects?.find(effect => String(effect.id) === masteryEffects[id])?.stats ?? node.stats;
   });
-  for (const rawQ of rawTree?.quest_stats ?? []) {
-    const enQ = normalizeQuestStat(rawQ);
-    const count = parseBrokenBossFaces(rawQ) ?? parseBrokenBossFaces(enQ);
-    if (count !== undefined) {
-      configBossFaceBroken = count;
-      continue;
+  for (const rawEntry of rawTree?.quest_stats ?? []) {
+    if (typeof rawEntry !== 'string') continue;
+    for (const rawQ of rawEntry.split(/\r?\n/)) {
+      const trimmedQ = rawQ.trim();
+      if (!trimmedQ) continue;
+      const enQ = normalizeQuestStat(trimmedQ);
+      const count = parseBrokenBossFaces(trimmedQ) ?? parseBrokenBossFaces(enQ);
+      if (count !== undefined) {
+        configBossFaceBroken = count;
+        continue;
+      }
+      if (!enQ || /毁面首领|毀面首領|咒符栏|護符欄|BrokenFace|Broken Boss Faces?|Charm Slot/i.test(enQ)) continue;
+      if (rewardStats.length) {
+        // The character API can aggregate multiple rewards into a single line.
+        const match = enQ.match(/^([+]?)(\d+)(.*)$/);
+        if (match) {
+          const included = rewardStats.reduce((sum, stat) => {
+            const parts = stat.match(/^\+?(\d+)(.*)$/);
+            return parts && parts[2]!.toLowerCase() === match[3]!.toLowerCase() ? sum + Number(parts[1]) : sum;
+          }, 0);
+          const remaining = Number(match[2]) - included;
+          if (remaining > 0) applicableQuestStats.push(match[1] + String(remaining) + match[3]);
+        } else if (!rewardStats.includes(enQ)) applicableQuestStats.push(enQ);
+        continue;
+      }
+      const mSpirit = enQ.match(/^\+?(\d+)\s+to Spirit$/i);
+      if (mSpirit) {
+        const delta = Number(mSpirit[1]) - 100;
+        if (delta !== 0) applicableQuestStats.push(`${delta > 0 ? '+' : ''}${delta} to Spirit`);
+        continue;
+      }
+      const mFlatLife = enQ.match(/^\+?(\d+)\s+to maximum Life$/i);
+      if (mFlatLife) {
+        const delta = Number(mFlatLife[1]) - 20;
+        if (delta > 0) applicableQuestStats.push(`+${delta} to maximum Life`);
+        continue;
+      }
+      const mIncLife = enQ.match(/^(\d+)% increased maximum Life$/i);
+      if (mIncLife) {
+        const delta = Number(mIncLife[1]) - 5;
+        if (delta > 0) applicableQuestStats.push(`${delta}% increased maximum Life`);
+        continue;
+      }
+      const mIncMana = enQ.match(/^(\d+)% increased maximum Mana$/i);
+      if (mIncMana) {
+        const delta = Number(mIncMana[1]) - 5;
+        if (delta > 0) applicableQuestStats.push(`${delta}% increased maximum Mana`);
+        continue;
+      }
+      const mEleRes = enQ.match(/^\+?(\d+)% to (Fire|Cold|Lightning) Resistance$/i);
+      if (mEleRes) {
+        const delta = Number(mEleRes[1]) - 10;
+        if (delta !== 0) applicableQuestStats.push(`${delta > 0 ? '+' : ''}${delta}% to ${mEleRes[2]} Resistance`);
+        continue;
+      }
+      applicableQuestStats.push(enQ);
     }
-    if (!enQ || /毁面首领|毀面首領|咒符栏|護符欄|BrokenFace|Broken Boss Faces?|Charm Slot/i.test(enQ)) continue;
-    if (rewardStats.length) {
-      // The character API can aggregate multiple rewards into a single line.
-      const match = enQ.match(/^([+]?)(\d+)(.*)$/);
-      if (match) {
-        const included = rewardStats.reduce((sum, stat) => {
-          const parts = stat.match(/^\+?(\d+)(.*)$/);
-          return parts && parts[2]!.toLowerCase() === match[3]!.toLowerCase() ? sum + Number(parts[1]) : sum;
-        }, 0);
-        const remaining = Number(match[2]) - included;
-        if (remaining > 0) applicableQuestStats.push(match[1] + String(remaining) + match[3]);
-      } else if (!rewardStats.includes(enQ)) applicableQuestStats.push(enQ);
-      continue;
-    }
-    const mSpirit = enQ.match(/^\+?(\d+)\s+to Spirit$/i);
-    if (mSpirit) {
-      const delta = Number(mSpirit[1]) - 100;
-      if (delta !== 0) applicableQuestStats.push(`${delta > 0 ? '+' : ''}${delta} to Spirit`);
-      continue;
-    }
-    const mFlatLife = enQ.match(/^\+?(\d+)\s+to maximum Life$/i);
-    if (mFlatLife) {
-      const delta = Number(mFlatLife[1]) - 20;
-      if (delta > 0) applicableQuestStats.push(`+${delta} to maximum Life`);
-      continue;
-    }
-    const mIncLife = enQ.match(/^(\d+)% increased maximum Life$/i);
-    if (mIncLife) {
-      const delta = Number(mIncLife[1]) - 5;
-      if (delta > 0) applicableQuestStats.push(`${delta}% increased maximum Life`);
-      continue;
-    }
-    const mIncMana = enQ.match(/^(\d+)% increased maximum Mana$/i);
-    if (mIncMana) {
-      const delta = Number(mIncMana[1]) - 5;
-      if (delta > 0) applicableQuestStats.push(`${delta}% increased maximum Mana`);
-      continue;
-    }
-    const mEleRes = enQ.match(/^\+?(\d+)% to (Fire|Cold|Lightning) Resistance$/i);
-    if (mEleRes) {
-      const delta = Number(mEleRes[1]) - 10;
-      if (delta !== 0) applicableQuestStats.push(`${delta > 0 ? '+' : ''}${delta}% to ${mEleRes[2]} Resistance`);
-      continue;
-    }
-    applicableQuestStats.push(enQ);
   }
   const allCustomMods = [...applicableQuestStats, ...extraJewelMods];
   const config = {

@@ -327,9 +327,11 @@ export function resolveNodeSpriteDrawPlan(params: {
   if (isQuest) {
     if (state === 'allocated' && params.selectedVariantEffectId !== undefined) {
       const effectId = String(params.selectedVariantEffectId);
-      overrideIcon = manifest.variantEffectIcons?.[effectId];
       const index = node.variantEffects?.findIndex(effect => String(effect.id) === effectId) ?? -1;
-      if (index >= 0) badge = resolveSlice(manifest, manifest.questChoiceNumbers?.[String(index + 1)], onSheetReady);
+      if (index >= 0) {
+        overrideIcon = manifest.variantEffectIcons?.[effectId];
+        badge = resolveSlice(manifest, manifest.questChoiceNumbers?.[String(index + 1)], onSheetReady);
+      }
     }
   } else if (manifest.game === 'poe2' && params.attributeChoice) {
     overrideIcon = resolvePoe2AttributeChoiceIconIds(manifest, params.treeNodes)[params.attributeChoice];

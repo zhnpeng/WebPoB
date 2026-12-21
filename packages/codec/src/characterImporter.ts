@@ -1440,8 +1440,8 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
     });
     if (matched) {
       masteryEffects[nodeId] = String(matched.id);
-      if (node?.isQuestReward) continue;
     }
+    if (node?.isQuestReward) continue;
     for (const [attribute, field, stat] of [
       ['str', 'grantedStrength', 'Strength'], ['dex', 'grantedDexterity', 'Dexterity'],
       ['int', 'grantedIntelligence', 'Intelligence'],
@@ -1723,9 +1723,12 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
 
   let configBossFaceBroken: number | undefined;
   if (game === 'poe2' && Array.isArray(passives?.quest_stats)) {
-    for (const line of passives.quest_stats) {
-      const count = parseBrokenBossFaces(line);
-      if (count !== undefined) configBossFaceBroken = count;
+    for (const rawEntry of passives.quest_stats) {
+      if (typeof rawEntry !== 'string') continue;
+      for (const line of rawEntry.split(/\r?\n/)) {
+        const count = parseBrokenBossFaces(line);
+        if (count !== undefined) configBossFaceBroken = count;
+      }
     }
   }
 

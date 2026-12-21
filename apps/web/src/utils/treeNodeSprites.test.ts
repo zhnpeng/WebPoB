@@ -109,12 +109,23 @@ describe('Official Passive Tree Node Sprite Manifests (PoE 1 & PoE 2)', () => {
       }
     });
 
-    it('keeps the base art for unknown choices and falls back cleanly for unavailable sprites', () => {
+    it('keeps the base art for unknown or foreign choices and falls back cleanly for unavailable sprites', () => {
       const node = tree.nodes[52660]!;
       const params = { manifest, node, treeVersion: tree.version, state: 'allocated' as const, selectedVariantEffectId: 'unknown' };
       const plan = resolveNodeSpriteDrawPlan(params);
       expect(plan?.icon).toEqual(slice(manifest.activeIcons[manifest.nodeIcons[node.id]!]!));
       expect(plan?.badge).toBeUndefined();
+      // Foreign variant effect ID from another quest node (51539 belongs to 52660, not 7855) must not swap 7855's icon.
+      const tattooNode = tree.nodes[7855]!;
+      const foreignPlan = resolveNodeSpriteDrawPlan({
+        manifest,
+        node: tattooNode,
+        treeVersion: tree.version,
+        state: 'allocated',
+        selectedVariantEffectId: 51539,
+      });
+      expect(foreignPlan?.icon).toEqual(slice(manifest.activeIcons[manifest.nodeIcons[tattooNode.id]!]!));
+      expect(foreignPlan?.badge).toBeUndefined();
       expect(resolveNodeSpriteDrawPlan({ ...params, replaced: true })).toBeNull();
       expect(resolveNodeSpriteDrawPlan({ ...params, treeVersion: '0_4' })).toBeNull();
       vi.mocked(getCachedArtImage).mockReturnValue(null);

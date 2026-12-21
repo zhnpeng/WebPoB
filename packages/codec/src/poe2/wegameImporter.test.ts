@@ -101,6 +101,62 @@ describe('WeGame 1.0 campaign rewards', () => {
     expect(config.configBossFaceBroken).toBe(count);
     expect(config.customMods).toBe('+5 to Strength');
   });
+
+  it('prefers explicit quest stats over contradictory names, isolates unmatched quest overrides, and splits multiline quest_stats', () => {
+    const contradictory = parseWeGamePoe2Build({
+      talentTree: {
+        talent_tree: {
+          hashes: [7855],
+          skill_overrides: {
+            '7855': { name: '努葛玛呼的力量文身', stats: ['+5% to Fire Resistance'] },
+          },
+          quest_stats: ['+5% to Fire Resistance'],
+        },
+      },
+    });
+    expect(contradictory.tree.masteryEffects[7855]).toBe('47471');
+    expect(contradictory.config.customMods ?? '').toBe('');
+
+    const unmatchedAttr = parseWeGamePoe2Build({
+      talentTree: {
+        talent_tree: {
+          hashes: [7855],
+          skill_overrides: {
+            '7855': { grantedStrength: 5, stats: ['+5% to Cold Resistance'] },
+          },
+        },
+      },
+    });
+    expect(unmatchedAttr.tree.masteryEffects[7855]).toBeUndefined();
+    expect(unmatchedAttr.tree.attributeOverrides).toBeUndefined();
+    expect(unmatchedAttr.tree.nodeOverrides).toBeUndefined();
+    expect(buildToPobXml(unmatchedAttr)).not.toContain('nodeId="7855"');
+
+    const unmatchedUnknown = parseWeGamePoe2Build({
+      talentTree: {
+        talent_tree: {
+          hashes: [7855],
+          skill_overrides: {
+            '7855': { stats: ['未知'] },
+          },
+        },
+      },
+    });
+    expect(unmatchedUnknown.tree.masteryEffects[7855]).toBeUndefined();
+    expect(unmatchedUnknown.tree.attributeOverrides).toBeUndefined();
+    expect(unmatchedUnknown.tree.nodeOverrides).toBeUndefined();
+    expect(buildToPobXml(unmatchedUnknown)).not.toContain('nodeId="7855"');
+
+    const multiline = parseWeGamePoe2Build({
+      talentTree: {
+        talent_tree: {
+          quest_stats: ['60 Broken Boss Faces\n+5 to Strength', null as unknown as string],
+        },
+      },
+    });
+    expect(multiline.config.configBossFaceBroken).toBe(60);
+    expect(multiline.config.customMods).toBe('+5 to Strength');
+  });
 });
 
 describe('WeGame skipped-gem diagnostics', () => {

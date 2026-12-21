@@ -308,7 +308,8 @@ export function questOverrideStats(override: {
   return stats;
 }
 
-export function parseBrokenBossFaces(line: string): number | undefined {
+export function parseBrokenBossFaces(line: unknown): number | undefined {
+  if (typeof line !== 'string') return undefined;
   const match = line.trim().match(/^(\d+)\s*(?:[个個]\s*)?(?:\[BrokenFace\|[^\]]+\]|Broken\s+Boss\s+Faces?|毁面首领|毀面首領)$/i);
   if (!match) return undefined;
   const count = Number(match[1]);
@@ -344,9 +345,9 @@ function splitVariantLines(lines: readonly string[]): { raw: Set<string>; sim: S
 
 /**
  * Shared PoE 2 multi-choice passive variant matcher across PoB XML, WeGame, and GGG/OAuth importers.
- * Resolution order: exact ID or quest flag -> unique localized name or alias ->
- * unique `grantedSkill` token match -> unique stat-line set/subset match ->
- * unique distinguishing stat-line match (splitting embedded newlines and stripping markup).
+ * Resolution order: exact ID or quest flag -> unique stat-line set/subset/distinguishing match
+ * (narrowed by ambiguous multi-match name when applicable, splitting embedded newlines and stripping markup) ->
+ * unique localized name or alias -> unique `grantedSkill` token match.
  */
 export function matchPassiveVariantEffect(
   variantEffects: readonly PassiveNodeVariantEffect[] | undefined,
@@ -375,11 +376,82 @@ export function matchPassiveVariantEffect(
         }),
       )
     : [];
+  const candidates = nameMatches.length > 1 ? nameMatches : variantEffects;
+
+  const statLists = (override.statLists ?? [])
+    .map((list) => splitVariantLines(list))
+    .filter((sets) => sets.raw.size > 0);
+  if (statLists.length > 0) {
+    const effectLineSets = (effect: PassiveNodeVariantEffect) =>
+      [effect.stats, effect.statsZh, effect.statsZhTw]
+        .filter((arr): arr is string[] => Array.isArray(arr) && arr.length > 0)
+        .map((arr) => splitVariantLines(arr))
+        .filter((sets) => sets.raw.size > 0);
+
+    const isSetEqual = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
+      a.size === b.size && [...a].every((item) => b.has(item));
+    const isSubset = (sub: ReadonlySet<string>, sup: ReadonlySet<string>): boolean =>
+      sub.size > 0 && [...sub].every((item) => sup.has(item));
+
+    for (const { raw: ovRawSet, sim: ovSimSet } of statLists) {
+      const exactMatches = candidates.filter((effect) =>
+        effectLineSets(effect).some(
+          ({ raw, sim }) => isSetEqual(ovRawSet, raw) || isSetEqual(ovSimSet, sim),
+        ),
+      );
+      if (exactMatches.length === 1) return exactMatches[0];
+
+      const ovSubsetMatches = candidates.filter((effect) =>
+        effectLineSets(effect).some(
+          ({ raw, sim }) => isSubset(ovRawSet, raw) || isSubset(ovSimSet, sim),
+        ),
+      );
+      if (ovSubsetMatches.length === 1) return ovSubsetMatches[0];
+
+      const effSubsetMatches = candidates.filter((effect) =>
+        effectLineSets(effect).some(
+          ({ raw, sim }) => isSubset(raw, ovRawSet) || isSubset(sim, ovSimSet),
+        ),
+      );
+      if (effSubsetMatches.length === 1) return effSubsetMatches[0];
+    }
+
+    if (candidates.length > 1) {
+      const candidateSets = candidates.map((effect) => {
+        const raw = new Set<string>();
+        const sim = new Set<string>();
+        for (const sets of effectLineSets(effect)) {
+          for (const line of sets.raw) raw.add(line);
+          for (const line of sets.sim) sim.add(line);
+        }
+        return { effect, raw, sim };
+      });
+
+      const uniqueRawLines = new Set<string>();
+      const uniqueSimLines = new Set<string>();
+      for (const { raw, sim } of statLists) {
+        for (const line of raw) uniqueRawLines.add(line);
+        for (const line of sim) uniqueSimLines.add(line);
+      }
+
+      const distinguished = new Set<PassiveNodeVariantEffect>();
+      for (const line of uniqueRawLines) {
+        const matching = candidateSets.filter((c) => c.raw.has(line));
+        if (matching.length === 1) distinguished.add(matching[0]!.effect);
+      }
+      for (const line of uniqueSimLines) {
+        const matching = candidateSets.filter((c) => c.sim.has(line));
+        if (matching.length === 1) distinguished.add(matching[0]!.effect);
+      }
+      if (distinguished.size === 1) {
+        return [...distinguished][0];
+      }
+    }
+  }
+
   if (nameMatches.length === 1) {
     return nameMatches[0];
   }
-
-  const candidates = nameMatches.length > 1 ? nameMatches : variantEffects;
 
   const rawGrantedSkill = override.grantedSkill?.trim() ?? '';
   if (rawGrantedSkill && candidates.length > 1) {
@@ -399,77 +471,6 @@ export function matchPassiveVariantEffect(
         ),
       );
       if (grantMatches.length === 1) return grantMatches[0];
-    }
-  }
-
-  const statLists = (override.statLists ?? [])
-    .map((list) => splitVariantLines(list))
-    .filter((sets) => sets.raw.size > 0);
-  if (statLists.length === 0) return undefined;
-
-  const effectLineSets = (effect: PassiveNodeVariantEffect) =>
-    [effect.stats, effect.statsZh, effect.statsZhTw]
-      .filter((arr): arr is string[] => Array.isArray(arr) && arr.length > 0)
-      .map((arr) => splitVariantLines(arr))
-      .filter((sets) => sets.raw.size > 0);
-
-  const isSetEqual = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
-    a.size === b.size && [...a].every((item) => b.has(item));
-  const isSubset = (sub: ReadonlySet<string>, sup: ReadonlySet<string>): boolean =>
-    sub.size > 0 && [...sub].every((item) => sup.has(item));
-
-  for (const { raw: ovRawSet, sim: ovSimSet } of statLists) {
-    const exactMatches = candidates.filter((effect) =>
-      effectLineSets(effect).some(
-        ({ raw, sim }) => isSetEqual(ovRawSet, raw) || isSetEqual(ovSimSet, sim),
-      ),
-    );
-    if (exactMatches.length === 1) return exactMatches[0];
-
-    const ovSubsetMatches = candidates.filter((effect) =>
-      effectLineSets(effect).some(
-        ({ raw, sim }) => isSubset(ovRawSet, raw) || isSubset(ovSimSet, sim),
-      ),
-    );
-    if (ovSubsetMatches.length === 1) return ovSubsetMatches[0];
-
-    const effSubsetMatches = candidates.filter((effect) =>
-      effectLineSets(effect).some(
-        ({ raw, sim }) => isSubset(raw, ovRawSet) || isSubset(sim, ovSimSet),
-      ),
-    );
-    if (effSubsetMatches.length === 1) return effSubsetMatches[0];
-  }
-
-  if (candidates.length > 1) {
-    const candidateSets = candidates.map((effect) => {
-      const raw = new Set<string>();
-      const sim = new Set<string>();
-      for (const sets of effectLineSets(effect)) {
-        for (const line of sets.raw) raw.add(line);
-        for (const line of sets.sim) sim.add(line);
-      }
-      return { effect, raw, sim };
-    });
-
-    const uniqueRawLines = new Set<string>();
-    const uniqueSimLines = new Set<string>();
-    for (const { raw, sim } of statLists) {
-      for (const line of raw) uniqueRawLines.add(line);
-      for (const line of sim) uniqueSimLines.add(line);
-    }
-
-    const distinguished = new Set<PassiveNodeVariantEffect>();
-    for (const line of uniqueRawLines) {
-      const matching = candidateSets.filter((c) => c.raw.has(line));
-      if (matching.length === 1) distinguished.add(matching[0]!.effect);
-    }
-    for (const line of uniqueSimLines) {
-      const matching = candidateSets.filter((c) => c.sim.has(line));
-      if (matching.length === 1) distinguished.add(matching[0]!.effect);
-    }
-    if (distinguished.size === 1) {
-      return [...distinguished][0];
     }
   }
 

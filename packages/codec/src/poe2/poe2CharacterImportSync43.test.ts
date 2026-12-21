@@ -405,9 +405,30 @@ describe('1.0 character campaign rewards', () => {
     expect(roundTrip(build).config.configBossFaceBroken).toBe(count);
   });
 
-  it('ignores missing or invalid boss counts', () => {
+  it('ignores missing or invalid boss counts and handles multiline or non-string quest_stats entries', () => {
     expect(character([], []).config.configBossFaceBroken).toBeUndefined();
     expect(character([], [], { quest_stats: ['-1 Broken Boss Faces', '2.5 毁面首领'] }).config.configBossFaceBroken).toBeUndefined();
+    const multiline = character([], [], {
+      quest_stats: ['60 Broken Boss Faces\n+5 to Strength', null as unknown as string],
+    });
+    expect(multiline.config.configBossFaceBroken).toBe(60);
+  });
+
+  it('never leaks unmatched quest overrides into attributeOverrides', () => {
+    const { tree } = character([], [], {
+      hashes: [7855],
+      skill_overrides: {
+        7855: { grantedStrength: 5, stats: ['+5% to Cold Resistance'] },
+      },
+    });
+    expect(tree.masteryEffects[7855]).toBeUndefined();
+    expect(tree.attributeOverrides).toBeUndefined();
+    expect(buildToPobXml(character([], [], {
+      hashes: [7855],
+      skill_overrides: {
+        7855: { grantedStrength: 5, stats: ['+5% to Cold Resistance'] },
+      },
+    }))).not.toContain('nodeId="7855"');
   });
 
   it('uses granted attributes for quest tattoos and keeps ordinary travel choices separate', () => {

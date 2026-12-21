@@ -24,10 +24,12 @@ interface TreeNodeSpriteManifest {
   schemaVersion: 1;
   game: 'poe1' | 'poe2';
   treeVersion: string;
+  supportedVersions?: string[];
   sheets: Record<string, string>;
   activeIcons: Record<string, SpriteRect>;
   inactiveIcons: Record<string, SpriteRect>;
   nodeIcons: Record<string, string>;
+  versionNodeIcons?: Record<string, Record<string, string>>;
   variantEffectIcons?: Record<string, string>;
   questChoiceNumbers?: Record<string, SpriteRect>;
   masteryIcons?: Record<string, { i: string; c: string; a: string }>;
@@ -624,15 +626,25 @@ function readBc7Sheet(
   return out;
 }
 
-function exportPoe2(): void {
-  const treeVersion = '0_5';
-  const treeDir = path.join(ORACLE_ROOT, '.cache/upstream-pob2/src/TreeData', treeVersion);
-  const treeJson = JSON.parse(fs.readFileSync(path.join(treeDir, 'tree.json'), 'utf8')) as {
+export function exportPoe2(options?: { oracleRoot?: string; outDataDir?: string }): void {
+  const oracleRoot = options?.oracleRoot ? path.resolve(options.oracleRoot) : ORACLE_ROOT;
+  const outDataDir = options?.outDataDir ? path.resolve(options.outDataDir) : OUT_DATA;
+  const outSpritesDir = path.join(outDataDir, 'sprites');
+  fs.mkdirSync(outSpritesDir, { recursive: true });
+  const treeVersion = '1_0';
+  const legacyVersion = '0_5';
+  const treeDir = path.join(oracleRoot, '.cache/upstream-pob2/src/TreeData', treeVersion);
+  const legacyDir = path.join(oracleRoot, '.cache/upstream-pob2/src/TreeData', legacyVersion);
+  type RawPoe2Tree = {
     nodes: Record<string, { skill?: number; icon?: string; isNotable?: boolean; isKeystone?: boolean; ascendancyName?: string }>;
     ddsCoords: Record<string, Record<string, number | number[]>>;
   };
+  const treeJson = JSON.parse(fs.readFileSync(path.join(treeDir, 'tree.json'), 'utf8')) as RawPoe2Tree;
+  const legacyTreeJson = fs.existsSync(path.join(legacyDir, 'tree.json'))
+    ? (JSON.parse(fs.readFileSync(path.join(legacyDir, 'tree.json'), 'utf8')) as RawPoe2Tree)
+    : null;
 
-  // 1. Decode active & disabled PoE 2 BC1 skill icon sheets.
+  // 1. Decode active & disabled PoE 2 BC1 skill icon sheets (1_0 first, plus any 0_5-only icons).
   const activePairs: Array<{ active: string; disabled?: string; cellSize: number }> = [
     { active: 'skills_128_128_BC1.dds.zst', disabled: 'skills-disabled_128_128_BC1.dds.zst', cellSize: 64 },
     { active: 'skills_172_172_BC1.dds.zst', disabled: 'skills-disabled_172_172_BC1.dds.zst', cellSize: 64 },
@@ -647,30 +659,34 @@ function exportPoe2(): void {
   const iconKeyToId = new Map<string, string>();
   let nextId = 0;
 
-  for (const spec of activePairs) {
-    const activePath = path.join(treeDir, spec.active);
-    if (!fs.existsSync(activePath)) continue;
-    const activeMap = readBc1Sheet(activePath, treeJson.ddsCoords[spec.active] ?? {});
-    const disabledMap =
-      spec.disabled && fs.existsSync(path.join(treeDir, spec.disabled))
-        ? readBc1Sheet(path.join(treeDir, spec.disabled), treeJson.ddsCoords[spec.disabled] ?? {})
-        : new Map<string, RgbaImage>();
+  const packBc1Version = (srcDir: string, srcTree: RawPoe2Tree) => {
+    for (const spec of activePairs) {
+      const activePath = path.join(srcDir, spec.active);
+      if (!fs.existsSync(activePath)) continue;
+      const activeMap = readBc1Sheet(activePath, srcTree.ddsCoords[spec.active] ?? {});
+      const disabledMap =
+        spec.disabled && fs.existsSync(path.join(srcDir, spec.disabled))
+          ? readBc1Sheet(path.join(srcDir, spec.disabled), srcTree.ddsCoords[spec.disabled] ?? {})
+          : new Map<string, RgbaImage>();
 
-    for (const [iconKey, img] of activeMap.entries()) {
-      const normKey = iconKey.toLowerCase();
-      if (iconKeyToId.has(normKey)) continue;
-      const id = String(nextId++);
-      iconKeyToId.set(normKey, id);
-      const actResized = resizeBilinear(img.rgba, img.width, img.height, spec.cellSize, spec.cellSize);
-      activePackItems.push({ id, width: spec.cellSize, height: spec.cellSize, rgba: actResized });
+      for (const [iconKey, img] of activeMap.entries()) {
+        const normKey = iconKey.toLowerCase();
+        if (iconKeyToId.has(normKey)) continue;
+        const id = String(nextId++);
+        iconKeyToId.set(normKey, id);
+        const actResized = resizeBilinear(img.rgba, img.width, img.height, spec.cellSize, spec.cellSize);
+        activePackItems.push({ id, width: spec.cellSize, height: spec.cellSize, rgba: actResized });
 
-      const disImg = disabledMap.get(iconKey);
-      const disResized = disImg
-        ? resizeBilinear(disImg.rgba, disImg.width, disImg.height, spec.cellSize, spec.cellSize)
-        : desaturateAndDim(actResized);
-      inactivePackItems.push({ id, width: spec.cellSize, height: spec.cellSize, rgba: disResized });
+        const disImg = disabledMap.get(iconKey);
+        const disResized = disImg
+          ? resizeBilinear(disImg.rgba, disImg.width, disImg.height, spec.cellSize, spec.cellSize)
+          : desaturateAndDim(actResized);
+        inactivePackItems.push({ id, width: spec.cellSize, height: spec.cellSize, rgba: disResized });
+      }
     }
-  }
+  };
+  packBc1Version(treeDir, treeJson);
+  if (legacyTreeJson) packBc1Version(legacyDir, legacyTreeJson);
 
   const activeSheetRel = 'sprites/poe2-skills-active.jpg';
   const inactiveSheetRel = 'sprites/poe2-skills-inactive.jpg';
@@ -678,10 +694,10 @@ function exportPoe2(): void {
 
   const activePacked = shelfPack(activePackItems, 'active', 1536, 0);
   const inactivePacked = shelfPack(inactivePackItems, 'inactive', 1536, 0);
-  const actBytes = encodeRgba(activePacked.rgba, activePacked.width, activePacked.height, path.join(OUT_DATA, activeSheetRel), 'jpg');
-  const inactBytes = encodeRgba(inactivePacked.rgba, inactivePacked.width, inactivePacked.height, path.join(OUT_DATA, inactiveSheetRel), 'jpg');
+  const actBytes = encodeRgba(activePacked.rgba, activePacked.width, activePacked.height, path.join(outDataDir, activeSheetRel), 'jpg');
+  const inactBytes = encodeRgba(inactivePacked.rgba, inactivePacked.width, inactivePacked.height, path.join(outDataDir, inactiveSheetRel), 'jpg');
 
-  // Map every PoE 2 node skill ID -> short icon ID.
+  // Map every PoE 2 1_0 node skill ID -> short icon ID, plus 0_5 version delta for reused IDs.
   const nodeIcons: Record<string, string> = {};
   let totalWithIcon = 0;
   let matchedNodes = 0;
@@ -693,6 +709,18 @@ function exportPoe2(): void {
       nodeIcons[String(node.skill)] = iconId;
       matchedNodes++;
     }
+  }
+  const versionNodeIcons: Record<string, Record<string, string>> = {};
+  if (legacyTreeJson) {
+    const legacyDelta: Record<string, string> = {};
+    for (const node of Object.values(legacyTreeJson.nodes)) {
+      if (!node || typeof node.skill !== 'number' || !node.icon) continue;
+      const iconId = iconKeyToId.get(node.icon.toLowerCase());
+      if (iconId !== undefined && nodeIcons[String(node.skill)] !== iconId) {
+        legacyDelta[String(node.skill)] = iconId;
+      }
+    }
+    if (Object.keys(legacyDelta).length > 0) versionNodeIcons[legacyVersion] = legacyDelta;
   }
 
   // 2. Decode PoE 2 official BC7 node frames + deduplicated Ascendancy frames + socketed jewel art.
@@ -829,7 +857,7 @@ function exportPoe2(): void {
       framesPacked.rgba,
       framesPacked.width,
       framesPacked.height,
-      path.join(OUT_DATA, framesSheetRel),
+      path.join(outDataDir, framesSheetRel),
       'png',
     );
 
@@ -859,7 +887,7 @@ function exportPoe2(): void {
       poe2OilsPacked.rgba,
       poe2OilsPacked.width,
       poe2OilsPacked.height,
-      path.join(OUT_DATA, poe2OilSheetRel),
+      path.join(outDataDir, poe2OilSheetRel),
       'png',
     );
 
@@ -867,6 +895,7 @@ function exportPoe2(): void {
       schemaVersion: 1,
       game: 'poe2',
       treeVersion,
+      supportedVersions: legacyTreeJson ? [treeVersion, legacyVersion] : [treeVersion],
       sheets: {
         active: activeSheetRel,
         inactive: inactiveSheetRel,
@@ -876,13 +905,14 @@ function exportPoe2(): void {
       activeIcons: activePacked.rects,
       inactiveIcons: inactivePacked.rects,
       nodeIcons,
+      ...(Object.keys(versionNodeIcons).length > 0 ? { versionNodeIcons } : {}),
       frames,
       jewelArt,
       oilArt: poe2OilsPacked.rects,
       oilSheetSize: { w: poe2OilsPacked.width, h: poe2OilsPacked.height },
     };
 
-    const manifestPath = path.join(OUT_SPRITES, 'poe2-tree-sprites.json');
+    const manifestPath = path.join(outSpritesDir, 'poe2-tree-sprites.json');
     fs.writeFileSync(manifestPath, JSON.stringify(manifest));
 
     console.log(`PoE 2 (${treeVersion}) sprite export complete:`);
@@ -897,13 +927,15 @@ function exportPoe2(): void {
 }
 
 /** Augment the versioned catalog without regenerating the legacy BC1/JPEG sheets. */
-export function exportPoe2QuestRewards(): void {
-  const manifestPath = path.join(OUT_SPRITES, 'poe2-tree-sprites.json');
+export function exportPoe2QuestRewards(options?: { oracleRoot?: string; outDataDir?: string }): void {
+  const oracleRoot = options?.oracleRoot ? path.resolve(options.oracleRoot) : ORACLE_ROOT;
+  const outDataDir = options?.outDataDir ? path.resolve(options.outDataDir) : OUT_DATA;
+  const manifestPath = path.join(outDataDir, 'sprites', 'poe2-tree-sprites.json');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as TreeNodeSpriteManifest;
   if (manifest.game !== 'poe2' || manifest.treeVersion !== '1_0') {
     throw new Error('Quest artwork requires the PoE 2 1_0 sprite catalog');
   }
-  const treeDir = path.join(ORACLE_ROOT, '.cache/upstream-pob2/src/TreeData/1_0');
+  const treeDir = path.join(oracleRoot, '.cache/upstream-pob2/src/TreeData/1_0');
   const { nodes, ddsCoords } = JSON.parse(fs.readFileSync(path.join(treeDir, 'tree.json'), 'utf8')) as {
     nodes: Record<string, {
       skill: number;
@@ -917,7 +949,9 @@ export function exportPoe2QuestRewards(): void {
   try {
     const items: PackItem[] = [];
     const packSheet = (file: string, keys: string[], size: number) => {
-      const images = readBc7Sheet(path.join(treeDir, file), ddsCoords[file]!, keys, tmpDir);
+      const coords = ddsCoords[file];
+      if (!coords) throw new Error(`Missing ddsCoords entry for ${file}`);
+      const images = readBc7Sheet(path.join(treeDir, file), coords, keys, tmpDir);
       for (const id of keys) {
         const img = images.get(id);
         if (!img) throw new Error(`Missing quest sprite ${id} in ${file}`);
@@ -928,8 +962,33 @@ export function exportPoe2QuestRewards(): void {
 
     const base = 'art/textures/interface/2d/2dart/uiimages/ingame/passivetree/';
     const skills = 'skills_168_168_BC7.dds.zst';
-    const icons = Object.keys(ddsCoords[skills]!).filter(key => key.startsWith(base + 'bonusicons/')).sort();
+    const rewardNodes = Object.values(nodes).filter((node) => Boolean(node?.isQuestReward));
+    if (rewardNodes.length === 0) {
+      throw new Error('Upstream PoE 2 1_0 tree.json contains zero isQuestReward nodes');
+    }
+    const icons = Object.keys(ddsCoords[skills] ?? {}).filter(key => key.startsWith(base + 'bonusicons/')).sort();
     if (icons.length !== 24) throw new Error(`Expected 24 quest icons, got ${icons.length}`);
+    const iconIds = new Map<string, string>();
+    for (const [index, key] of icons.entries()) {
+      iconIds.set(key.toLowerCase(), `qr_${index}`);
+    }
+    const iconId = (key: string | undefined) => {
+      const id = typeof key === 'string' ? iconIds.get(key.toLowerCase()) : undefined;
+      if (!id) throw new Error(`Unknown quest icon ${String(key)}`);
+      return id;
+    };
+    const nextVariantEffectIcons: Record<string, string> = {};
+    const nextQuestNodeIcons: Record<string, string> = {};
+    for (const node of rewardNodes) {
+      nextQuestNodeIcons[String(node.skill)] = iconId(node.icon);
+      for (const option of node.options ?? []) {
+        nextVariantEffectIcons[String(option.effectId)] = iconId(option.icon);
+      }
+    }
+    if (Object.keys(nextVariantEffectIcons).length === 0) {
+      throw new Error('Upstream PoE 2 1_0 tree.json contains zero quest reward variant options');
+    }
+
     packSheet(skills, icons, 72);
     // The disabled BC7 sheet is identical. Dim RGB only so the disc shows through.
     items.push(...items.map(item => ({ ...item, id: 'dim:' + item.id, rgba: desaturateAndDim(item.rgba) })));
@@ -943,31 +1002,18 @@ export function exportPoe2QuestRewards(): void {
     packSheet('group-background_108_108_BC7.dds.zst', numbers.map(n => 'GoldenNumber' + n), 48);
 
     const packed = shelfPack(items, 'questRewards', 640);
-    const iconIds = new Map<string, string>();
     for (const [index, key] of icons.entries()) {
       const id = `qr_${index}`;
-      iconIds.set(key, id);
       manifest.activeIcons[id] = packed.rects[key]!;
       manifest.inactiveIcons[id] = packed.rects['dim:' + key]!;
     }
-    const iconId = (key: string) => {
-      const id = iconIds.get(key.toLowerCase());
-      if (!id) throw new Error(`Unknown quest icon ${key}`);
-      return id;
-    };
-    manifest.variantEffectIcons = {};
-    for (const node of Object.values(nodes)) {
-      if (!node.isQuestReward) continue;
-      manifest.nodeIcons[String(node.skill)] = iconId(node.icon);
-      for (const option of node.options ?? []) {
-        manifest.variantEffectIcons[String(option.effectId)] = iconId(option.icon);
-      }
-    }
+    Object.assign(manifest.nodeIcons, nextQuestNodeIcons);
+    manifest.variantEffectIcons = nextVariantEffectIcons;
     for (const [key, disc] of Object.entries(discs)) manifest.frames[key] = packed.rects[disc]!;
     manifest.frames.questChoice_unallocated = manifest.frames.quest_canAllocate!;
     manifest.questChoiceNumbers = Object.fromEntries(numbers.map(n => [n, packed.rects['GoldenNumber' + n]!]));
     manifest.sheets.questRewards = 'sprites/poe2-quest-rewards.png';
-    const bytes = encodeRgba(packed.rgba, packed.width, packed.height, path.join(OUT_DATA, manifest.sheets.questRewards), 'png');
+    const bytes = encodeRgba(packed.rgba, packed.width, packed.height, path.join(outDataDir, manifest.sheets.questRewards), 'png');
     fs.writeFileSync(manifestPath, JSON.stringify(manifest));
     console.log(`PoE 2 quest rewards: ${items.length} sprites, ${packed.width}x${packed.height}, ${bytes} bytes`);
   } finally {
@@ -979,6 +1025,7 @@ function main() {
   if (process.argv.includes('--poe2-quest-rewards')) return exportPoe2QuestRewards();
   exportPoe1();
   exportPoe2();
+  exportPoe2QuestRewards();
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
