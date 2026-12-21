@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.9.66",
+    "date": "2026-12-21",
+    "notes": {
+      "zh-CN": [
+        "PoE 2 1.0 天赋树剧情奖励全面升级官方图标与分支角标：全部 19 个剧情奖励节点现已渲染实体底盘与官方透明图标（已点亮显示金色外框）；7 个多选剧情奖励（涵盖部族遗物、蛇毒饮剂、文身、训诫、正义女神等共 15 个分支）会根据所选分支自动切换专属图标并在右下角展示金色 1／2／3 编号角标，已点亮但未选择分支时显示琥珀色虚线提醒环。",
+        "修复国服 WeGame 及角色导入时部分 PoE 2 1.0 多选剧情奖励（如「烈日部族遗物」「卡巴拉部族遗物」「岩石之蛇毒饮剂」等）未能自动匹配对应分支或重复写入自定义词缀的问题；同时新增自动解析「毁面首领」计数至配置面板并随分享码完整往返。"
+      ],
+      "zh-TW": [
+        "PoE 2 1.0 天賦樹劇情獎勵全面升級官方圖示與分支角標：全部 19 個劇情獎勵節點現已渲染實體底盤與官方透明圖示（已配置顯示金色外框）；7 個多選劇情獎勵（涵蓋部族遺物、毒液藥劑、紋身、訓誡、正義女神等共 15 個分支）會依所選分支自動切換專屬圖示並於右下角展示金色 1／2／3 編號角標，已配置但尚未選擇分支時顯示琥珀色虛線提醒環。",
+        "修正國服 WeGame 與角色匯入時部分 PoE 2 1.0 多選劇情獎勵未能自動對應分支或重複寫入自訂詞綴的問題；同時新增自動解析「毀面首領」計數至設定頁並隨分享碼完整往返。"
+      ],
+      "en": [
+        "Upgraded all 19 PoE 2 1.0 campaign quest reward nodes on the passive tree with official solid medallions and crisp transparent icons (with gold allocated rims); all 7 multi-choice quest rewards (15 branches total, including Clan Relics, Venom Draughts, Tattoos, Pillars, and Scales of Justice) now switch to branch-specific icons with gold 1/2/3 choice badges and highlight allocated-but-unselected nodes with an amber dashed ring.",
+        "Fixed PoE 2 1.0 character imports (including WeGame and official imports) failing to match multi-choice quest reward branches or duplicating already-allocated quest stats into Custom Modifiers; also added automatic parsing of Broken Boss Faces counts into Configuration with full share-code round-trip persistence."
+      ]
+    }
+  },
+  {
     "version": "0.9.65",
     "date": "2026-12-21",
     "notes": {
