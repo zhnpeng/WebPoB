@@ -791,3 +791,12 @@ export async function importLibraryJsonDetailed(jsonStr: string): Promise<Import
 export async function importLibraryJson(jsonStr: string): Promise<number> {
   return (await importLibraryJsonDetailed(jsonStr)).imported;
 }
+
+export async function requestPersistentStorage(): Promise<'persisted' | 'not-persisted' | 'unsupported'> {
+  try {
+    if (!globalThis.navigator?.storage?.persist) return 'unsupported';
+    return await navigator.storage.persist() ? 'persisted' : 'not-persisted';
+  } catch {
+    return 'not-persisted';
+  }
+}

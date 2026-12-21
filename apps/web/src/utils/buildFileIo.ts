@@ -6,8 +6,9 @@ import {
   readZipArchive, sanitizeArchiveFilename, type ZipEntryInput,
 } from '@webpob/codec';
 import {
-  listSavedBuilds, saveBuildRecord, validateAndNormalizeSavedBuildRecord, type SavedBuildRecord,
+  listSavedBuilds, requestPersistentStorage, saveBuildRecord, validateAndNormalizeSavedBuildRecord, type SavedBuildRecord,
 } from '../storage/buildLibrary';
+export { requestPersistentStorage };
 import {
   CRAFT_PLAN_JSON_FORMAT, CRAFT_PLANS_JSON_FORMAT, CRAFT_PRICES_JSON_FORMAT,
   computeCraftPlanFingerprint, exportCraftPlanToJson, exportCraftPricesPayload,
@@ -609,13 +610,6 @@ export function shouldShowBackupReminder(savedCount: number, now = Date.now()): 
   if (savedCount < 3) return false;
   const last = readLastBackupAt();
   return last === null || now - last >= BACKUP_REMINDER_INTERVAL_MS;
-}
-
-export async function requestPersistentStorage(): Promise<'persisted' | 'not-persisted' | 'unsupported'> {
-  try {
-    if (!globalThis.navigator?.storage?.persist) return 'unsupported';
-    return await navigator.storage.persist() ? 'persisted' : 'not-persisted';
-  } catch { return 'not-persisted'; }
 }
 
 export async function getStoragePersistenceInfo(): Promise<StoragePersistenceInfo> {

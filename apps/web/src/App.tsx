@@ -25,7 +25,6 @@ import {
 import { t, type MessageKey, uiText } from '@webpob/i18n';
 import { installDraftAutosaveLifecycle, useWebPobStore, type ActiveTab } from './store/useWebPobStore';
 import { importBuildInWorker } from './workers/importPobWorkerClient';
-import { downloadSingleBuildXml } from './utils/buildFileIo';
 import { TopBar } from './components/TopBar';
 import { SidebarStats } from './components/SidebarStats';
 import { PassiveTreeCanvas } from './components/PassiveTreeCanvas';
@@ -1030,7 +1029,11 @@ export function App() {
                   </button>
                   <button type="button" data-testid="manual-save-toast-download-xml"
                     className="px-2 py-1 rounded border border-emerald-500/40 hover:bg-emerald-400/20 cursor-pointer"
-                    onClick={() => downloadSingleBuildXml(manualSaveToast.build, manualSaveToast.name)}>
+                    onClick={() => {
+                      const snapshot = manualSaveToast.build;
+                      const snapshotName = manualSaveToast.name;
+                      void import('./utils/buildFileIo').then(({ downloadSingleBuildXml }) => downloadSingleBuildXml(snapshot, snapshotName));
+                    }}>
                     {uiText(locale, '下载 .xml', 'Download .xml', '下載 .xml')}
                   </button>
                 </div>

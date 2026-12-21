@@ -112,8 +112,7 @@ import {
   type DraftSnapshotRecord,
 } from '../storage/draftAutosave';
 import { registerDraftFlushHook } from '../utils/lazyWithRetry';
-import { requestPersistentStorage } from '../utils/buildFileIo';
-import { listSavedBuilds, saveBuildRecord, type SaveBuildRecordResult, type SavedBuildRecord } from '../storage/buildLibrary';
+import { listSavedBuilds, requestPersistentStorage, saveBuildRecord, type SaveBuildRecordResult, type SavedBuildRecord } from '../storage/buildLibrary';
 
 if (import.meta.env.VITE_DATA_CDN_BASE && import.meta.env.MODE !== 'test') {
   configureDataCdnBase(import.meta.env.VITE_DATA_CDN_BASE);
