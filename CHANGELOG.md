@@ -1,3 +1,7 @@
+## v0.9.64 - 2026-12-21
+
+- Transparent local build saving, standard XML/ZIP/folder interoperability, and PoE 2 1.0 Crafting Simulator auto-draft & My Craft Plans library (Issue #53)
+
 ## v0.9.63 - 2026-12-21
 
 - Fix PoE 2 1.0 item- and jewel-granted Giant's Blood 2H+off-hand equipment validation and calculation (Treefingers / Flesh Crucible, Issue #55)
