@@ -64,7 +64,6 @@ import {
   getActiveItemTags,
   getAffixCapacities,
   getApplicableCraftRunes,
-  getExistingModCategoryTags,
   importCoreItemToCrafting,
   instantiateRolledMod,
   isBreachSkillPromotionComplete,
@@ -119,6 +118,7 @@ import {
   classifyDesecrationGroupOrigin,
   getDesecrationOriginLabel,
   getDesecrationPoolBannerText,
+  resolveCraftPoolPreview,
   type DesecrationModOrigin,
 } from '../../utils/poe2/desecrationUiHelpers';
 import { ItemIcon } from '../ItemIcon';
@@ -656,6 +656,10 @@ export function CraftingSimulatorTab() {
       log?: { en: string; zh: string; zhTw: string },
       usedMaterials?: Record<string, number>,
     ) => {
+      if (next.pendingDesecration && !next.pendingDesecration.revealedChoices) {
+        setPoolViewMode('desecrated');
+        setPoolMinLevel(next.pendingDesecration.minLevel);
+      }
       setCraftState((prev) => {
         if (prev) {
           setHistoryPast((p) => [...p.slice(-49), prev]);
@@ -962,67 +966,17 @@ export function CraftingSimulatorTab() {
   }, [craftState, isSlotCompatible, comparison, targetSlot, locale]);
 
   // Live Candidate Pool & Probability Report
-  const activeBossOmenTag = poolViewMode === 'desecrated'
-    ? ctx?.meta.omens.find(o => activeOmenIds.includes(o.id) && o.desecrationTag)?.desecrationTag
-    : undefined;
-  const poolReport = useMemo(() => {
+  const poolPreview = useMemo(() => {
     if (!ctx || !craftState) return null;
-    const activePool =
-      poolViewMode === 'normal' ? resolvePrimaryModPool(craftState.itemClass) : poolViewMode;
-    const catOmenActive = activeOmenIds.includes('OmenofCatalysingExaltation');
-    const catDef = craftState.catalystId
-      ? ctx.meta.catalysts.find((c) => c.id === craftState.catalystId)
-      : undefined;
-    const catMult =
-      catOmenActive && catDef && craftState.catalystQuality > 0
-        ? 1 + craftState.catalystQuality * 0.1
-        : 1;
-    const homogActive =
-      activeOmenIds.includes('OmenofHomogenisingExaltation') ||
-      activeOmenIds.includes('OmenofHomogenisingCoronation');
-
-    let forcedSides: Array<'P' | 'S'> =
-      poolSideFilter === 'ALL' ? ['P', 'S'] : [poolSideFilter];
-    if (poolSideFilter === 'ALL') {
-      if (
-        (poolViewMode === 'normal' && activeOmenIds.includes('OmenofSinistralExaltation')) ||
-        (poolViewMode === 'desecrated' && activeOmenIds.includes('OmenofSinistralNecromancy'))
-      ) {
-        forcedSides = ['P'];
-      } else if (
-        (poolViewMode === 'normal' && activeOmenIds.includes('OmenofDextralExaltation')) ||
-        (poolViewMode === 'desecrated' && activeOmenIds.includes('OmenofDextralNecromancy'))
-      ) {
-        forcedSides = ['S'];
-      }
-    }
-
-    // Preview as Rare if item is currently Normal so users can still inspect full pool
-    const previewState =
-      craftState.rarity === 'NORMAL'
-        ? { ...craftState, rarity: 'RARE' as const }
-        : craftState;
-
-    return computePoolProbabilities(previewState, ctx, {
-      pool: activePool,
-      allowedSides: forcedSides,
-      minLevel: poolMinLevel,
-      ...(catMult > 1 && catDef
-        ? { catalystMatchTags: catDef.matchTags, catalystMultiplier: catMult }
-        : {}),
-      ...(homogActive ? { homogenisingTags: getExistingModCategoryTags(craftState) } : {}),
-      ...(activeBossOmenTag ? { requiredDesecrationTag: activeBossOmenTag } : {}),
-      ignoreSlotCapacity:
-        previewState.prefixes.length >= 3 && previewState.suffixes.length >= 3,
-    });
-  }, [ctx, craftState, poolViewMode, poolSideFilter, poolMinLevel, activeOmenIds, activeBossOmenTag]);
+    return resolveCraftPoolPreview(craftState, activeOmenIds, ctx, poolViewMode, poolSideFilter, poolMinLevel);
+  }, [ctx, craftState, poolViewMode, poolSideFilter, poolMinLevel, activeOmenIds]);
+  const activeBossOmenTag = poolPreview?.query.requiredDesecrationTag;
+  const poolReport = poolPreview?.report;
+  const pendingPool = poolViewMode === 'desecrated' ? craftState?.pendingDesecration : undefined;
 
   const filteredPoolGroups = useMemo(() => {
     if (!poolReport) return [];
-    const merged = [
-      ...(poolSideFilter !== 'S' ? poolReport.prefixGroups : []),
-      ...(poolSideFilter !== 'P' ? poolReport.suffixGroups : []),
-    ];
+    const merged = [...poolReport.prefixGroups, ...poolReport.suffixGroups];
     const q = poolSearch.trim().toLowerCase();
     if (!q) return merged;
     return merged.filter((g) => {
@@ -1035,7 +989,7 @@ export function CraftingSimulatorTab() {
         );
       });
     });
-  }, [poolReport, poolSideFilter, poolSearch, locale]);
+  }, [poolReport, poolSearch, locale]);
 
   // Rank the best available tier at its midpoint roll, relative to the
   // current draft. Keep the default probability order until a stat is chosen.
@@ -2225,7 +2179,7 @@ export function CraftingSimulatorTab() {
                       aria-disabled={!check.valid}
                       onMouseEnter={(e) => {
                         showMaterialHover({ kind: 'currency', id: cur.id }, e.currentTarget);
-                        if (cur.minLevel >= 0 && ['transmute', 'augment', 'regal', 'exalt', 'chaos'].includes(cur.operation)) {
+                        if (!craftState.pendingDesecration && cur.minLevel >= 0 && ['transmute', 'augment', 'regal', 'exalt', 'chaos'].includes(cur.operation)) {
                           setPoolViewMode('normal');
                           setPoolMinLevel(cur.minLevel);
                         }
@@ -2382,7 +2336,7 @@ export function CraftingSimulatorTab() {
                       onMouseEnter={(e) => {
                         showMaterialHover({ kind: 'bone', id: bone.id }, e.currentTarget);
                         setPoolViewMode('desecrated');
-                        setPoolMinLevel(bone.minLevel);
+                        if (!craftState.pendingDesecration) setPoolMinLevel(bone.minLevel);
                       }}
                       onMouseLeave={hideMaterialHover}
                       onFocus={(e) => showMaterialHover({ kind: 'bone', id: bone.id }, e.currentTarget)}
@@ -3295,8 +3249,9 @@ export function CraftingSimulatorTab() {
                     key={sideId}
                     type="button"
                     onClick={() => setPoolSideFilter(sideId)}
-                    className={`px-2 py-0.5 rounded cursor-pointer ${
-                      poolSideFilter === sideId ? 'bg-sky-500/25 text-sky-200 font-semibold' : 'text-zinc-400'
+                    disabled={!!pendingPool}
+                    className={`px-2 py-0.5 rounded cursor-pointer disabled:cursor-default ${
+                      (pendingPool?.side ?? poolSideFilter) === sideId ? 'bg-sky-500/25 text-sky-200 font-semibold' : 'text-zinc-400'
                     }`}
                   >
                     {formatCraftText(label, locale)}
@@ -3305,7 +3260,7 @@ export function CraftingSimulatorTab() {
               </div>
 
               <select
-                value={poolMinLevel}
+                value={poolPreview?.query.minLevel ?? poolMinLevel}
                 onChange={(e) => setPoolMinLevel(Number(e.target.value))}
                 className="pob-input rounded px-1.5 py-1 text-[11px]"
                 title={uiText(locale, '预览最低词缀等级截断（对应高阶/完美通货）', 'Minimum Modifier Level cutoff preview', '預覽最低詞綴等級截斷（對應高階/完美通貨）')}

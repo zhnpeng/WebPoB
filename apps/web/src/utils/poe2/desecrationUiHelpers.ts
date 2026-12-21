@@ -1,5 +1,84 @@
 import type { Locale } from '@webpob/core';
+import {
+  buildPoolReport,
+  computePoolProbabilities,
+  getExistingModCategoryTags,
+  resolvePrimaryModPool,
+  type CraftDataContext,
+  type CraftingItemState,
+  type PoolProbabilityReport,
+  type PoolQueryOptions,
+} from '@webpob/craft';
 import { uiText } from '@webpob/i18n';
+
+/** Match revealReport's cutoff by distinct level, including every tier tied at the cutoff. */
+export function applyMarkUpgradeFilterToReport(report: PoolProbabilityReport, upgradedFromMark = false) {
+  if (!upgradedFromMark) return report;
+  const retained = [...report.prefixGroups, ...report.suffixGroups].flatMap(group => {
+    const levels = [...new Set(group.tiers.map(t => t.mod.lv))].sort((a, b) => b - a);
+    const cutoff = levels[Math.ceil(levels.length / 2) - 1] ?? 0;
+    return group.tiers.filter(t => t.mod.lv >= cutoff);
+  });
+  return buildPoolReport(report.pool, retained);
+}
+
+export function resolveCraftPoolPreview(
+  craftState: CraftingItemState,
+  activeOmenIds: readonly string[],
+  ctx: CraftDataContext,
+  poolViewMode: 'normal' | 'desecrated' | 'bloodforged' | 'alloy',
+  poolSideFilter: 'ALL' | 'P' | 'S',
+  poolMinLevel: number,
+) {
+  const pending = poolViewMode === 'desecrated' ? craftState.pendingDesecration : undefined;
+  // Normal items can still browse the Rare pool. Only free the current reveal's reserved slot.
+  const previewState: CraftingItemState = {
+    ...craftState,
+    rarity: craftState.rarity === 'NORMAL' ? 'RARE' : craftState.rarity,
+    pendingDesecration: pending ? undefined : craftState.pendingDesecration,
+  };
+  const query: PoolQueryOptions = {
+    pool: poolViewMode === 'normal' ? resolvePrimaryModPool(craftState.itemClass) : poolViewMode,
+    allowedSides: poolSideFilter === 'ALL' ? ['P', 'S'] : [poolSideFilter],
+    minLevel: poolMinLevel,
+  };
+  if (pending) {
+    // The Bone already consumed its Omens. Later toggles belong to the next craft.
+    query.requiredDesecrationTag = pending.desecrationTag;
+    query.allowedSides = [pending.side];
+    query.minLevel = Math.max(poolMinLevel, pending.minLevel);
+  } else {
+    if (poolViewMode === 'desecrated') {
+      query.requiredDesecrationTag = ctx.meta.omens.find(o => activeOmenIds.includes(o.id) && o.desecrationTag)?.desecrationTag;
+    }
+    if (poolSideFilter === 'ALL') {
+      if (
+        (poolViewMode === 'normal' && activeOmenIds.includes('OmenofSinistralExaltation')) ||
+        (poolViewMode === 'desecrated' && activeOmenIds.includes('OmenofSinistralNecromancy'))
+      ) {
+        query.allowedSides = ['P'];
+      } else if (
+        (poolViewMode === 'normal' && activeOmenIds.includes('OmenofDextralExaltation')) ||
+        (poolViewMode === 'desecrated' && activeOmenIds.includes('OmenofDextralNecromancy'))
+      ) {
+        query.allowedSides = ['S'];
+      }
+    }
+    if (activeOmenIds.includes('OmenofCatalysingExaltation') && craftState.catalystQuality > 0) {
+      const catalyst = ctx.meta.catalysts.find(c => c.id === craftState.catalystId);
+      if (catalyst) {
+        query.catalystMatchTags = catalyst.matchTags;
+        query.catalystMultiplier = 1 + craftState.catalystQuality * 0.1;
+      }
+    }
+    if (activeOmenIds.includes('OmenofHomogenisingExaltation') || activeOmenIds.includes('OmenofHomogenisingCoronation')) {
+      query.homogenisingTags = getExistingModCategoryTags(craftState);
+    }
+    query.ignoreSlotCapacity = previewState.prefixes.length >= 3 && previewState.suffixes.length >= 3;
+  }
+  const report = computePoolProbabilities(previewState, ctx, query);
+  return { previewState, query, report: applyMarkUpgradeFilterToReport(report, pending?.upgradedFromMark) };
+}
 
 export type DesecrationModOrigin = 'abyss' | 'base' | 'mixed';
 
