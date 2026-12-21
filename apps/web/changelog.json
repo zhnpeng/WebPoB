@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.64",
+    "date": "2026-12-21",
+    "notes": {
+      "zh-CN": [
+        "全面升级本地 BD 保存体验与可发现性：保存成功提示现支持悬停暂停，清晰说明「已存入当前浏览器本地 BD 库（共 N 套）」并提供「查看 BD 库」（自动定位高亮刚保存构筑）与「下载 .xml」快捷按钮；顶栏「BD库」按钮在中大屏（1024px+）直接显示文字与数量徽章，导入/导出页与 Ctrl+K 命令面板亦同步新增直达入口，BD 库顶部展示浏览器本地存储说明、持久存储状态与定期备份提醒。",
+        "新增标准 .xml / .zip / 文件夹全链路文件互通：支持单构筑一键导出 .xml 文件与每行快捷复制分享码、一键导出全库 .zip 备份包（按 PoE 1 / PoE 2 分目录归档并同步打包模拟做装方案与通货价格），以及多选 .xml、导入 .zip 备份包、选择本地 Builds 文件夹或直接拖拽目录批量导入（自动去重、同名新版本更新、支持取消并兼容旧版 .json 备份）。",
+        "PoE 2 1.0 模拟做装新增工作台自动草稿与「我的做装方案」库：切换页签或刷新页面后自动保留当前半成品装备、词缀消耗、撤销历史、操作日志与领航路线不再丢失；「1.0 公式化做装宝典」升级为双标签页（官方公式宝典 + 我的做装方案），支持保存半成品存档与智能做装路线、搜索、一键载入工作台或智能路线、重命名、单方案 .craft.json 导出导入，并随全库 .zip 一并备份恢复。"
+      ],
+      "zh-TW": [
+        "全面升級本機流派保存體驗與可發現性：保存成功提示現支援游標懸停暫停，清楚標示「已存入目前瀏覽器本機流派庫（共 N 套）」並提供「檢視流派庫」（自動定位反白剛保存流派）與「下載 .xml」快捷按鈕；頂欄「流派庫」按鈕於 1024px 以上螢幕直接顯示文字與數量徽章，匯入/匯出頁與 Ctrl+K 指令面板亦同步新增直達入口，流派庫頂部顯示瀏覽器本機儲存說明、持久儲存狀態與定期備份提醒。",
+        "新增標準 .xml / .zip / 資料夾全鏈路檔案互通：支援單一流派一鍵匯出 .xml 檔案與每列快捷複製分享碼、一鍵匯出全庫 .zip 備份包（依 PoE 1 / PoE 2 分目錄歸檔並同步打包模擬做裝方案與通貨價格），以及多選 .xml、匯入 .zip 備份包、選擇本機 Builds 資料夾或直接拖曳目錄批次匯入（自動去重、同名新版本更新、支援取消並相容舊版 .json 備份）。",
+        "PoE 2 1.0 模擬做裝新增工作台自動草稿與「我的做裝方案」庫：切換分頁或重新整理頁面後自動保留目前半成品裝備、詞綴消耗、復原歷史、操作日誌與領航路線不再遺失；「1.0 公式化做裝寶典」升級為雙分頁（官方公式寶典 + 我的做裝方案），支援保存半成品存檔與智慧做裝路線、搜尋、一鍵載入工作台或智慧路線、重新命名、單方案 .craft.json 匯出匯入，並隨全庫 .zip 一併備份還原。"
+      ],
+      "en": [
+        "Upgraded local build saving visibility and discoverability: save confirmations stay interactive (pausing on hover/focus), clearly state that builds are stored in the browser's Local Build Library with total count, and offer one-click View Build Library (highlighting the newly saved entry) and Download .xml actions; the top bar Library button shows its label and live count badge from 1024px+, Import/Export and Ctrl+K command palette add direct shortcuts, and the Build Library header shows storage boundaries, persistent storage status, and gentle backup reminders.",
+        "Added full .xml, .zip, and folder interoperability: export any individual build as a standard .xml file or copy its share code per row, export a full-library .zip backup (organizing PoE 1 and PoE 2 builds alongside crafting plans and currency prices), and batch-import via multi-file .xml selection, .zip archives, local Builds folders, or directory drag-and-drop with deduplication, update detection, cancellation, and legacy .json backup compatibility.",
+        "Added PoE 2 1.0 Crafting Simulator auto-draft persistence and My Craft Plans library: switching tabs or refreshing no longer loses your work-in-progress item, currency spend, undo history, crafting log, or active planner guidance; the 1.0 Crafting Formula Book now features Official Formulas and My Craft Plans tabs supporting saved workbench snapshots and smart routes, search, one-click load, inline rename, .craft.json import/export, and full .zip backup sync."
+      ]
+    }
+  },
+  {
     "version": "0.9.63",
     "date": "2026-12-21",
     "notes": {
