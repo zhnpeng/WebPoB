@@ -489,8 +489,8 @@ describe('PoE 2 1.0 multi-choice ascendancy <Override dn="..."> matrix (EN / ZH-
 
     let totalOptionLocaleCases = 0;
     for (const node of variantNodes) {
-      const ascendancyId = node.ascendancyId!;
-      const classId = ascToClass.get(ascendancyId)!;
+      const ascendancyId = node.ascendancyId ?? 'None';
+      const classId = (node.ascendancyId ? ascToClass.get(node.ascendancyId) : undefined) ?? 'Sorceress';
       const startId = tree10.classStartNodeIds[classId]!;
 
       for (const effect of node.variantEffects!) {
@@ -541,7 +541,7 @@ ${lc.stats.map((line) => `          ${escapeXmlText(line)}`).join('\n')}
           // 2. parseWeGamePoe2Build with skill_overrides[id] = { name, stats }
           const fromWeGame = parseWeGamePoe2Build({
             roleInfo: {
-              role: { name: 'SyntheticVariantWG', level: 90, class_name: ascendancyId },
+              role: { name: 'SyntheticVariantWG', level: 90, class_name: node.ascendancyId ?? classId },
             },
             talentTree: {
               talent_tree: {

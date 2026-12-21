@@ -173,7 +173,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
             base: 0, incPct: 0, moreMultiplier: 1, total: 0, sources: [],
           };
           if (!row.sources.some(s => s.source === mod.source && s.nodeId === mod.sourceNodeId)) {
-            row.sources.push({ type: 'FLAG', source: mod.source, value: '✓', nodeId: mod.sourceNodeId });
+            row.sources.push({ type: 'FLAG', source: mod.source, value: 1, nodeId: mod.sourceNodeId });
           }
           restrictions.set(label, row);
         }

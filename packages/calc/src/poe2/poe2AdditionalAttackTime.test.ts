@@ -27,7 +27,8 @@ function attack(gemId: string, mainAps: number, offAps?: number, increased = 0):
     build.equipped['Weapon 2'] = 'off';
   }
   build.skills = [{ id: 'main', label: 'Regression', enabled: true, gems: [
-    { instanceId: 'active', gemId, enabled: true, level: 20, quality: 0, skillPart: 1 },
+    // PoB2 #2973: Rolling Slam statSet[1] is a no-damage wrapper; First Slam (part 2) deals the melee hit.
+    { instanceId: 'active', gemId, enabled: true, level: 20, quality: 0, skillPart: gemId === 'poe2_rollingslam' ? 2 : 1 },
   ] }];
   build.mainSkillGroupId = 'main';
   build.config.enemyArmour = 0;
