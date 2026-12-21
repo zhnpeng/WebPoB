@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.64",
+      "tag": "v0.9.64",
+      "commit": "599164b4",
+      "deploymentId": "4ca76a41-d47e-4240-aac3-22c91834f26b",
+      "previewUrl": "https://4ca76a41.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Transparent local build saving, standard XML/ZIP/folder interoperability, and PoE 2 1.0 Crafting Simulator auto-draft & My Craft Plans library (Issue #53)",
+      "status": "active",
+      "deployedAt": "2026-12-21T14:04:36.031Z"
+    },
+    {
       "version": "0.9.63",
       "tag": "v0.9.63",
       "commit": "ae851012",
@@ -11,7 +22,7 @@
       "previewUrl": "https://925bcf4e.webpob.pages.dev",
       "branch": "main",
       "notes": "Fix PoE 2 1.0 item- and jewel-granted Giant's Blood 2H+off-hand equipment validation and calculation (Treefingers / Flesh Crucible, Issue #55)",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-21T12:10:25.361Z"
     },
     {
@@ -1312,5 +1323,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-21T12:10:25.361Z"
+  "updatedAt": "2026-12-21T14:04:36.031Z"
 }
