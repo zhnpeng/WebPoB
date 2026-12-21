@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.9.63",
+    "date": "2026-12-21",
+    "notes": {
+      "zh-CN": [
+        "修复 PoE 2 1.0 穿戴传奇手套「树之指」或镶嵌赋予「巨人之血」的传奇珠宝（如「血肉玄炉」）后，仍无法单手同时装备双手斧／锤／剑与盾牌（如「尔奇的巨灵之锤」+「五芒屏障」）的问题：前后端装备槽位校验、武器栏切换与数值计算现完整识别来自装备与珠宝的「巨人之血」基石效果（含力量生命减半及「树之指」忽略主手武器力量需求），卸下「树之指」且无其他单手持双手机制来源时仍自动保持双手武器与副手互斥校验与禁用提示。"
+      ],
+      "zh-TW": [
+        "修正 PoE 2 1.0 穿戴傳奇手套「樹木之指」或鑲嵌賦予「巨人之血」的傳奇珠寶（如「血肉坩堝」）後，仍無法單手同時裝備雙手斧／錘／劍與盾牌（如「爾奇的巨靈之錘」+「五芒屏障」）的問題：前後端裝備欄位驗證、武器欄切換與數值計算現完整識別來自裝備與珠寶的「巨人之血」核心天賦效果（含力量生命減半及「樹木之指」忽略主手武器力量需求），卸下「樹木之指」且無其他單手持雙手機制來源時仍自動維持雙手武器與副手互斥驗證與停用提示。"
+      ],
+      "en": [
+        "Fixed PoE 2 1.0 builds wearing Treefingers gloves or socketing a jewel granting Giant's Blood (such as Flesh Crucible) being blocked from equipping Two-Handed Axes, Maces, or Swords alongside a shield or off-hand (for example Marohi Erqi with Chernobog's Pillar): both Items tab validation and the calculation engine now apply full item- and jewel-granted Giant's Blood keystone rules (including halved Strength life and Treefingers ignoring main-hand weapon Strength requirements), while restoring normal two-handed off-hand restrictions and disabled-slot indicators when unequipped."
+      ]
+    }
+  },
+  {
     "version": "0.9.62",
     "date": "2026-12-21",
     "notes": {
