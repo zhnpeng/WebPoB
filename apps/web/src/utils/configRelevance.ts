@@ -1097,7 +1097,8 @@ export function analyzeConfigRelevance(
       '静止', '静止时', '静止时间', '处于静止状态', '站立', '靜止', '靜止時', '靜止時間', '處於靜止狀態',
     ],
     showOnSearch: true,
-    mechanicallyRelevant: /\bwhile\s+(?:you\s+are\s+)?stationary\b|\bper second while stationary\b|静止时|靜止時|静止状态|靜止狀態/i.test(sig.corpus) ||
+    mechanicallyRelevant:
+      /\bwhile\s+(?:you\s+are\s+)?stationary\b|\bper\s+second\s+you(?:'ve|\s+have)\s+been\s+stationary\b|静止时|靜止時|静止状态|靜止狀態|静止不动时|靜止不動時|站立时|站立時|每静止一秒|每靜止一秒|根据你站立的时间|根據你站立的時間/i.test(sig.corpus) ||
       cfg.pantheonMinor === 'Tukohama',
     isCustomized: (typeof raw.multiplierStationarySeconds === 'number' && raw.multiplierStationarySeconds > 0) ||
       Boolean(raw.conditionStationary),

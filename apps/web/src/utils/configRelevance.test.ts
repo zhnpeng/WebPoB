@@ -101,6 +101,47 @@ describe('Moving and stationary player conditions', () => {
     expect(pantheon.byId.conditionStationary).toMatchObject({ relevant: true, visible: true });
   });
 
+  it('surfaces conditionStationary for PoE 1 Armour Mastery (59936) and standalone zh-TW stationary text', () => {
+    const masteryBuild = createEmptyBuild('poe1');
+    masteryBuild.tree.treeVersion = '3_30';
+    masteryBuild.tree.allocatedNodeIds = [45358];
+    masteryBuild.tree.masteryEffects = {
+      45358: "20% increased Armour per second you've been stationary, up to a maximum of 100%",
+    };
+    const masteryRel = analyzeConfigRelevance(masteryBuild, null, { relevantOnly: true }).byId;
+    expect(masteryRel.conditionStationary).toMatchObject({
+      relevant: true,
+      visible: true,
+      isCustomized: false,
+    });
+    expect(masteryRel.conditionMoving).toMatchObject({
+      relevant: false,
+      visible: false,
+    });
+
+    for (const line of [
+      '站立時減少25%魔力回復率',
+      '站立時，每秒回復1%生命',
+      '靜止不動時增加15%的生命回復率',
+      '每静止一秒获得 20% 护甲提高',
+      '根據你站立的時間每秒提高 20% 護甲',
+      '10% increased Area of Effect per second you have been stationary',
+    ]) {
+      const textBuild = createEmptyBuild('poe2');
+      textBuild.config.customMods = line;
+      const rel = analyzeConfigRelevance(textBuild, null, { relevantOnly: true }).byId;
+      expect(rel.conditionStationary, line).toMatchObject({
+        relevant: true,
+        visible: true,
+        isCustomized: false,
+      });
+      expect(rel.conditionMoving, line).toMatchObject({
+        relevant: false,
+        visible: false,
+      });
+    }
+  });
+
   it('only surfaces the imported condition when the build has no related modifiers', () => {
     const build = createEmptyBuild('poe2');
     build.config.rawInputs = { conditionMoving: true, multiplierStationarySeconds: 0 };
