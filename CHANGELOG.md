@@ -1,3 +1,7 @@
+## v0.9.63 - 2026-12-21
+
+- Fix PoE 2 1.0 item- and jewel-granted Giant's Blood 2H+off-hand equipment validation and calculation (Treefingers / Flesh Crucible, Issue #55)
+
 ## v0.9.62 - 2026-12-21
 
 - PoE 2 1.0 Desecration base+Abyss combined pool & UI/solver support (#54); PoE 2 item-triggered skill character import & support binding (#2979); multi-effect Plasma Blast stage and Poison Trap hit fixes
