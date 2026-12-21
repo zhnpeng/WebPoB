@@ -437,6 +437,25 @@ export async function listSavedCraftPlans(): Promise<SavedCraftPlanRecord[]> {
   return [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
+const craftPlanListeners = new Set<() => void>();
+
+export function subscribeCraftPlansChanged(listener: () => void): () => void {
+  craftPlanListeners.add(listener);
+  return () => {
+    craftPlanListeners.delete(listener);
+  };
+}
+
+function notifyCraftPlansChanged(): void {
+  for (const listener of craftPlanListeners) {
+    try {
+      listener();
+    } catch {
+      // isolate subscriber errors
+    }
+  }
+}
+
 export async function saveCraftPlanRecord(record: SavedCraftPlanRecord): Promise<SaveCraftPlanResult> {
   const row = validateAndNormalizeCraftPlanRecord(record);
   if (!row) return { ok: false, storage: 'none', error: 'Invalid craft plan' };
@@ -455,11 +474,14 @@ export async function saveCraftPlanRecord(record: SavedCraftPlanRecord): Promise
   }
   if (saved) {
     removeFallback(row.id, row.updatedAt);
+    notifyCraftPlansChanged();
     return { ok: true, storage: 'idb' };
   }
-  return write(PREFIX + row.id, row)
-    ? { ok: true, storage: 'localStorage' }
-    : { ok: false, storage: 'none', error: 'Craft plan storage unavailable' };
+  if (write(PREFIX + row.id, row)) {
+    notifyCraftPlansChanged();
+    return { ok: true, storage: 'localStorage' };
+  }
+  return { ok: false, storage: 'none', error: 'Craft plan storage unavailable' };
 }
 
 export async function deleteSavedCraftPlan(id: string): Promise<boolean> {
@@ -471,7 +493,9 @@ export async function deleteSavedCraftPlan(id: string): Promise<boolean> {
     });
     if (!deleted) return false;
   }
-  return removeFallback(id, through);
+  const removed = removeFallback(id, through);
+  if (removed) notifyCraftPlansChanged();
+  return removed;
 }
 
 export async function renameSavedCraftPlan(id: string, nextName: string): Promise<SavedCraftPlanRecord | null> {

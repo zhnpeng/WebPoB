@@ -7,7 +7,7 @@ import {
   exportCraftPlanToJson, exportCraftPricesPayload, hasCustomCraftPricesInStorage,
   importCraftPricesPayload, listSavedCraftPlans, loadSavedCraftPricesFromStorage,
   parseCraftPlansFromJson, readCraftWorkbenchDraft, renameSavedCraftPlan, saveCraftPlanRecord,
-  saveCraftPricesToStorage, validateAndNormalizeCraftPlanRecord, writeCraftWorkbenchDraft,
+  saveCraftPricesToStorage, subscribeCraftPlansChanged, validateAndNormalizeCraftPlanRecord, writeCraftWorkbenchDraft,
   type SavedCraftPlanRecord,
 } from './craftStorage';
 
@@ -190,5 +190,17 @@ describe('saved craft plans', () => {
     await vi.advanceTimersByTimeAsync(CRAFT_IDB_TX_TIMEOUT_MS);
     expect((await next).storage).toBe('localStorage');
     expect(abort).toHaveBeenCalled();
+  });
+
+  it('notifies subscribers when craft plans are saved or deleted', async () => {
+    const listener = vi.fn();
+    const unsub = subscribeCraftPlansChanged(listener);
+    await saveCraftPlanRecord(plan);
+    expect(listener).toHaveBeenCalledTimes(1);
+    await deleteSavedCraftPlan(plan.id);
+    expect(listener).toHaveBeenCalledTimes(2);
+    unsub();
+    await saveCraftPlanRecord(plan);
+    expect(listener).toHaveBeenCalledTimes(2);
   });
 });

@@ -130,7 +130,7 @@ import { CraftingFormulaBookModal } from './CraftingFormulaBookModal';
 import { CraftingReferenceModal } from './CraftingReferenceModal';
 import {
   clearCraftWorkbenchDraft, createCraftPlanId, listSavedCraftPlans, readCraftWorkbenchDraft,
-  saveCraftPlanRecord, writeCraftWorkbenchDraft, CRAFT_DRAFT_MAX_LOGS,
+  saveCraftPlanRecord, subscribeCraftPlansChanged, writeCraftWorkbenchDraft, CRAFT_DRAFT_MAX_LOGS,
   type CraftWorkbenchDraftSnapshot, type PersistedGuidedSessionRef, type SavedCraftPlanRecord,
 } from '../../storage/craftStorage';
 import { CraftingRoutePlannerModal, loadSavedCraftPrices, summarizeCraftRoute } from './CraftingRoutePlannerModal';
@@ -571,7 +571,10 @@ export function CraftingSimulatorTab() {
   const [saving, setSaving] = useState(false);
   const [draftFailed, setDraftFailed] = useState(false);
   const refreshSavedPlans = useCallback(async () => setSavedPlans(await listSavedCraftPlans()), []);
-  useEffect(() => { void refreshSavedPlans(); }, [refreshSavedPlans]);
+  useEffect(() => {
+    void refreshSavedPlans();
+    return subscribeCraftPlansChanged(() => { void refreshSavedPlans(); });
+  }, [refreshSavedPlans]);
   const [plannerInitialRecipe, setPlannerInitialRecipe] = useState<CraftFormulaRecipe | null>(null);
   const [anointRecipes, setAnointRecipes] = useState<AnointRecipes | null>(null);
   const [anointTreeLoaded, setAnointTreeLoaded] = useState(0);
