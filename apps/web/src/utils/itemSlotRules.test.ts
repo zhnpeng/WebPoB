@@ -1,13 +1,19 @@
 import fs from 'node:fs';
-import { describe, expect, it } from 'vitest';
-import { createEmptyBuild, registerBaseItems, registerTreeData, type CompactBaseItemsPayload } from '@webpob/data';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { buildToPobXml, xmlToBuild } from '@webpob/codec';
+import {
+  createEmptyBuild, instantiateUniqueItem, registerBaseItems, registerTreeData,
+  type CompactBaseItemsPayload, type CompactUniqueEntry,
+} from '@webpob/data';
 import { getWeaponSlotsForSet, type Item, type PassiveNode } from '@webpob/core';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
-import { addItemToBuild } from './itemBuildTransition';
+import { addItemToBuild, normalizeActiveBuildSets } from './itemBuildTransition';
 import { candidateFitsSlot } from './tradeCandidate';
 import {
+  canOfferUniqueOffHand,
   canWieldTwoHandedMartialInOneHand,
   canWieldWeaponInOneHand,
+  getDisabledPoe2OffHands,
   hasCantUseBodyArmour,
   matchesUniqueLibrarySearch,
   reconcilePoe2MainHandOffHand,
@@ -65,6 +71,110 @@ describe('emptyCalcOutput & itemSlotRules (main-thread lightweight helpers)', ()
     };
     expect(canWieldTwoHandedMartialInOneHand(withBringer, [])).toBe(true);
     expect(hasCantUseBodyArmour(withBringer)).toBe(true);
+  });
+});
+
+describe("PoE 2 Giant's Blood from equipment, jewels and custom modifiers (#55)", () => {
+  let gloves: Item;
+  let mace: Item;
+  let shield: Item;
+  let jewel: Item;
+
+  beforeAll(() => {
+    registerBaseItems(JSON.parse(
+      fs.readFileSync(new URL('../../public/data/poe2-bases.json', import.meta.url), 'utf8'),
+    ) as CompactBaseItemsPayload);
+    const { uniques } = JSON.parse(
+      fs.readFileSync(new URL('../../public/data/poe2-uniques.json', import.meta.url), 'utf8'),
+    ) as { uniques: CompactUniqueEntry[] };
+    const unique = (name: string) => instantiateUniqueItem('poe2', uniques.find(u => u.en === name)!);
+    gloves = { ...unique('Treefingers'), nameZhTw: '樹木之指' };
+    mace = { ...unique('Marohi Erqi'), nameZhTw: '爾奇的巨靈之錘' };
+    shield = { ...unique("Chernobog's Pillar"), nameZhTw: '五芒屏障' };
+    jewel = { ...unique('Flesh Crucible'), explicits: ["Giant's Blood"] };
+  });
+
+  it.each([1, 2, 3] as const)('supports either equip order and flags glove removal in set %i', set => {
+    const { main, off } = getWeaponSlotsForSet(set);
+    const build = addItemToBuild(createEmptyBuild('poe2'), gloves, 'Gloves');
+    const withMace = addItemToBuild(build, mace, main);
+    expect(canWieldTwoHandedMartialInOneHand(withMace)).toBe(true);
+    expect(canOfferUniqueOffHand('poe2', 'Totemic Greatclub', true)).toBe(true);
+    expect(validatePoe2OffHandSlot(withMace, shield, off, 'zh-TW')).toEqual({ valid: true });
+    const paired = addItemToBuild(withMace, shield, off);
+    expect(getDisabledPoe2OffHands(paired, 'zh-TW')).toEqual({});
+    const shieldFirst = addItemToBuild(build, shield, off);
+    expect(addItemToBuild(shieldFirst, mace, main).equipped).toEqual(paired.equipped);
+
+    delete paired.equipped.Gloves;
+    expect(canWieldTwoHandedMartialInOneHand(paired)).toBe(false);
+    expect(validatePoe2OffHandSlot(paired, shield, off, 'zh-TW').valid).toBe(false);
+    expect(getDisabledPoe2OffHands(paired, 'zh-TW')).toEqual({ [off]: '此副手裝備與主手武器不相容。' });
+    expect(paired.equipped[off]).toBe(shield.id);
+    expect(getDisabledPoe2OffHands(addItemToBuild(paired, gloves, 'Gloves'), 'zh-TW')).toEqual({});
+    const cleaned = reconcilePoe2MainHandOffHand(paired, main, paired.equipped);
+    expect(cleaned[off]).toBeUndefined();
+    expect(getDisabledPoe2OffHands({ ...paired, equipped: cleaned }, 'en')).toEqual({});
+  });
+
+  it.each(["Giant's Blood", '巨人之血', '配置 巨人之血', '分配巨人之血', 'Allocates Giant’s Blood',
+    'You can wield Two-Handed Axes, Maces and Swords in one hand',
+  ])('recognizes %s on gloves and in normalized custom lines', line => {
+    const build = addItemToBuild(createEmptyBuild('poe2'), mace, 'Weapon 1');
+    const equipped = addItemToBuild(build, { ...gloves, explicits: [line] }, 'Gloves');
+    expect(canWieldTwoHandedMartialInOneHand(equipped)).toBe(true);
+    build.config.customMods = '+10 to Strength\r\n{custom} ' + line + '  ';
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(true);
+    expect(validatePoe2OffHandSlot(build, shield, 'Weapon 2').valid).toBe(true);
+  });
+
+  it('ignores inactive variants and checks active grouped variants on implicit lines', () => {
+    const variant = { ...gloves, selectedVariant: 1, explicits: ["{variant:2}Giant's Blood"] };
+    const build = addItemToBuild(createEmptyBuild('poe2'), variant, 'Gloves');
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(false);
+    build.items[variant.id] = { ...variant, variantAlts: [2], implicits: variant.explicits, explicits: [] };
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(true);
+  });
+
+  it.each(["Giant's Blood", '巨人之血'])('uses Flesh Crucible granting %s only in allocated sockets of the requested set', line => {
+    const build = addItemToBuild(createEmptyBuild('poe2'), mace, 'Weapon 1 Set 3');
+    build.items[jewel.id] = { ...jewel, explicits: [line] };
+    build.tree.socketedJewels = { 99999: jewel.id };
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(false);
+    build.tree.weaponSet3NodeIds = [99999];
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(false);
+    expect(validatePoe2OffHandSlot(build, shield, 'Weapon 2 Set 3').valid).toBe(true);
+    expect(canWieldTwoHandedMartialInOneHand({ ...build, activeWeaponSet: 3 })).toBe(true);
+    build.tree.weaponSet3NodeIds = [];
+    expect(validatePoe2OffHandSlot(build, shield, 'Weapon 2 Set 3').valid).toBe(false);
+    build.tree.allocatedNodeIds = [99999];
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(true);
+  });
+
+  it.each(['Adherent Bow', 'Ashen Staff', 'Aegis Quarterstaff', 'Alpha Talisman'])(
+    'keeps %s incompatible with a Tower Shield even with Treefingers', baseName => {
+      const build = addItemToBuild(createEmptyBuild('poe2'), gloves, 'Gloves');
+      const main = { ...mace, name: baseName, baseName, weaponStats: undefined };
+      const equipped = addItemToBuild(build, main, 'Weapon 1');
+      expect(validatePoe2OffHandSlot(equipped, shield, 'Weapon 2').valid).toBe(false);
+      if (baseName === 'Ashen Staff') {
+        const focus = { ...shield, baseName: 'Crystal Focus' };
+        expect(validatePoe2OffHandSlot(equipped, focus, 'Weapon 2').valid).toBe(false);
+      }
+    },
+  );
+
+  it('preserves the three unique items and the permission through PoB XML export and import', () => {
+    const build = addItemToBuild(createEmptyBuild('poe2'), gloves, 'Gloves');
+    const paired = addItemToBuild(addItemToBuild(build, mace, 'Weapon 1'), shield, 'Weapon 2');
+    const imported = xmlToBuild(buildToPobXml(normalizeActiveBuildSets(paired)));
+    expect(imported.items[imported.equipped.Gloves!]?.explicits).toContain("Giant's Blood");
+    expect(imported.items[imported.equipped['Weapon 1']!]?.name).toBe(mace.name);
+    const off = imported.items[imported.equipped['Weapon 2']!]!;
+    expect(off.name).toBe(shield.name);
+    expect(validatePoe2OffHandSlot(imported, off, 'Weapon 2', 'zh-TW')).toEqual({ valid: true });
+    delete imported.equipped.Gloves;
+    expect(validatePoe2OffHandSlot(imported, off, 'Weapon 2').valid).toBe(false);
   });
 });
 

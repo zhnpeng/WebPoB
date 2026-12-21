@@ -1,4 +1,5 @@
 import {
+  ALL_WEAPON_SETS,
   getPoe2SquireBaseSlot,
   hasPoe2SquireUiState,
   isPoe2SquireSlot,
@@ -12,6 +13,7 @@ import {
   isSlotActiveForWeaponSet,
   POE2_WEAPON_SET_3_SLOTS,
   getCleanItemModLines,
+  stripItemModTags,
   hasProsperosBladeUnlock,
   POE2_PROSPERO_COIN_SLOTS,
   hasPoe2ExtraRingSlotUnlock,
@@ -28,6 +30,7 @@ import { normalizeStatLineToPoe2En, toTraditionalZh, uiText } from '@webpob/i18n
 
 const TWO_HANDED_IN_ONE_HAND_MOD_RE =
   /You can wield Two-Handed Axes, Maces and Swords in one hand|可以[单單]手[装裝][备備][双雙]手斧、[双雙]手[锤錘]和[双雙]手[剑劍]/i;
+const GIANTS_BLOOD_MOD_RE = /^(?:Allocates\s+|配置\s*|分配\s*)?(?:Giant['’]?s\s+Blood|巨人之血)$/i;
 const CANT_USE_BODY_ARMOUR_MOD_RE =
   /Can't use (?:Body|Chest) armour|[无無]法使用胸甲/i;
 const BRINGER_OF_RAIN_NAME_RE = /^(?:the\s+)?bringer of rain$|^祭[礼禮]之雨$/i;
@@ -38,6 +41,21 @@ function isBringerOfRainItem(item: Item): boolean {
     Boolean(item.nameZh && BRINGER_OF_RAIN_NAME_RE.test(item.nameZh.trim())) ||
     Boolean(item.nameZhTw && BRINGER_OF_RAIN_NAME_RE.test(item.nameZhTw.trim()))
   );
+}
+
+function grantsTwoHandedInOneHand(line: string): boolean {
+  return TWO_HANDED_IN_ONE_HAND_MOD_RE.test(line) || GIANTS_BLOOD_MOD_RE.test(line);
+}
+
+function itemGrantsTwoHandedInOneHand(item: Item): boolean {
+  // getCleanItemModLines checks isVariantActiveForItem before stripping PoB tags.
+  return isBringerOfRainItem(item) || getCleanItemModLines(item).some(grantsTwoHandedInOneHand);
+}
+
+function customModLines(build: Build): string[] {
+  return (build.config?.customMods ?? '').split(/\r?\n/)
+    .map(line => stripItemModTags(normalizeStatLineToPoe2En(line)))
+    .filter(Boolean);
 }
 
 export function getEffectiveEquippedItems(build: Build): Array<{ slot: EquipmentSlotId; item: Item }> {
@@ -74,17 +92,13 @@ export function canWieldTwoHandedMartialInOneHand(
   allocatedNodes?: PassiveNode[],
 ): boolean {
   if (build.game !== 'poe2') return false;
+  const activeIds = new Set([...build.tree.allocatedNodeIds, ...getWeaponSetNodeIds(build.tree, build.activeWeaponSet)]);
   const nodes =
     allocatedNodes ??
     (() => {
       const tree = getTreeForGame(build.game, build.tree.treeVersion);
       const out: PassiveNode[] = [];
-      const seen = new Set<number>();
-      const activeSetNodes =
-        getWeaponSetNodeIds(build.tree, build.activeWeaponSet);
-      for (const id of [...build.tree.allocatedNodeIds, ...activeSetNodes]) {
-        if (seen.has(id)) continue;
-        seen.add(id);
+      for (const id of activeIds) {
         const node = tree.nodes[id];
         if (node) out.push(node);
       }
@@ -103,12 +117,14 @@ export function canWieldTwoHandedMartialInOneHand(
 
   for (const { slot, item } of getEffectiveEquippedItems(build)) {
     if (slot.startsWith('Flask ') || slot.startsWith('Charm ')) continue;
-    if (isBringerOfRainItem(item)) return true;
-    if (getCleanItemModLines(item).some((line) => TWO_HANDED_IN_ONE_HAND_MOD_RE.test(line))) {
-      return true;
-    }
+    if (itemGrantsTwoHandedInOneHand(item)) return true;
   }
-  return false;
+  for (const [nodeId, itemId] of Object.entries(build.tree.socketedJewels ?? {})) {
+    if (!activeIds.has(Number(nodeId))) continue;
+    const jewel = build.items[itemId];
+    if (jewel && itemGrantsTwoHandedInOneHand(jewel)) return true;
+  }
+  return customModLines(build).some(grantsTwoHandedInOneHand);
 }
 
 export interface WeaponHandedness {
@@ -286,13 +302,9 @@ export function validatePoe2OffHandSlot(
   const weaponSetNodes = getWeaponSetNodeIds(build.tree, getWeaponSetForSlot(slot) ?? 1);
   const nodes = allocatedNodes ?? [...new Set([...build.tree.allocatedNodeIds, ...weaponSetNodes])]
     .flatMap(id => tree?.nodes[id] ? [tree.nodes[id]!] : []);
-  const customModLines = (build.config.customMods ?? '')
-    .split(/\r?\n/)
-    .map(line => normalizeStatLineToPoe2En(line).replace(/\{[^}]*\}/g, '').trim())
-    .filter(Boolean);
   const hasPermission = (name: string, modifier: RegExp): boolean =>
     nodes.some(node => node.name.en.trim().toLowerCase() === name || node.stats.some(line => modifier.test(line))) ||
-    customModLines.some(line => modifier.test(line));
+    customModLines(build).some(line => modifier.test(line));
   const mainSlot = getWeaponSlotsForSet(getWeaponSetForSlot(slot) ?? 1).main;
   const main = build.items[build.equipped[mainSlot] ?? ''];
   const mainHandedness = resolveItemWeaponHandedness(main, 'poe2');
@@ -329,6 +341,21 @@ export function validatePoe2OffHandSlot(
   return valid ? { valid: true } : { valid: false, reason: uiText(locale,
     '此副手装备与主手武器不兼容。', 'This off-hand item is incompatible with the main-hand weapon.',
     '此副手裝備與主手武器不相容。') };
+}
+
+/** Losing a permission flags the equipped off-hand without removing it during a gear swap. */
+export function getDisabledPoe2OffHands(build: Build, locale: Locale): Partial<Record<EquipmentSlotId, string>> {
+  const disabled: Partial<Record<EquipmentSlotId, string>> = {};
+  if (build.game !== 'poe2') return disabled;
+  for (const set of ALL_WEAPON_SETS) {
+    const { off } = getWeaponSlotsForSet(set);
+    const itemId = build.equipped[off];
+    const item = itemId && build.items[itemId];
+    if (!item) continue;
+    const { valid, reason } = validatePoe2OffHandSlot(build, item, off, locale);
+    if (!valid && reason) disabled[off] = reason;
+  }
+  return disabled;
 }
 
 /**

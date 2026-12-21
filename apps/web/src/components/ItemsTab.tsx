@@ -56,6 +56,7 @@ import {
   canWieldWeaponInOneHand,
   canOfferUniqueOffHand,
   fitsSquireSlot,
+  getDisabledPoe2OffHands,
   inferCompatibleSquireSlot,
   isSquireOffhandDisabled,
   isPoe2Sceptre,
@@ -425,6 +426,7 @@ export function ItemsTab() {
   const cantUseBodyArmour = useMemo(() => hasCantUseBodyArmour(build), [build]);
 
   const disabledSlots = useMemo<Partial<Record<EquipmentSlotId, string>>>(() => ({
+    ...getDisabledPoe2OffHands(build, locale),
     ...(blockedOffhand ? { 'Squire Weapon 2': uiText(locale,
       '侍从正使用双手武器', 'Squire is using a two-handed weapon', '侍從正使用雙手武器') } : {}),
     ...(cantUseBodyArmour ? { 'Body Armour': uiText(locale, '祭礼之雨已禁用', 'Disabled by Bringer of Rain', '祭禮之雨已禁用') } : {}),
@@ -446,7 +448,7 @@ export function ItemsTab() {
           uiText(locale, '需分配「普洛斯彼罗之刃」天赋', "Requires Prospero's Blade passive", '需配置「普洛斯彼羅之刃」天賦'),
         ]),
     ),
-  }), [cantUseBodyArmour, build, equipmentSlots, locale, blockedOffhand]);
+  }), [cantUseBodyArmour, build, equipmentSlots, locale, blockedOffhand, treeRevision]);
 
   const tree = useMemo(() => {
     void treeRevision;
