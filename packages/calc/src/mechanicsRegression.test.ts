@@ -85,7 +85,7 @@ describe("PoE 2 Treefingers Giant's Blood 2H + Shield (#55)", () => {
     build.tree.allocatedNodeIds = [47175, 46213];
     build.config.customMods = "Your Hits can't be Evaded\n+9 to Strength";
     const { main, off } = getWeaponSlotsForSet(set);
-    const mace = parseItemText('Rarity: UNIQUE\nMarohi Erqi\nTotemic Greatclub\nRequires: 100 Str, 10 Dex\nImplicits: 0\n650% increased Physical Damage\n35% reduced Attack Speed', 'mace', 'poe2')!;
+    const mace = parseItemText('Rarity: UNIQUE\nMarohi Erqi\nTotemic Greatclub\nRequires: 100 Str, 10 Dex, 5 Int\nImplicits: 0\n650% increased Physical Damage\n35% reduced Attack Speed', 'mace', 'poe2')!;
     const shield = parseItemText("Rarity: UNIQUE\nChernobog's Pillar\nBlacksteel Tower Shield\nRequires: 86 Str\nImplicits: 0\n125% increased Armour\nGain 1% of damage as Fire damage per 1% Chance to Block\n+35% to Fire Resistance\n+26% to Chaos Resistance", 'shield', 'poe2')!;
     const gloves = parseItemText("Rarity: UNIQUE\nTreefingers\nRiveted Mitts\nRequires: 20 Str\nImplicits: 0\nIgnore Strength Requirements of main hand Weapon\nGiant's Blood", 'gloves', 'poe2')!;
     build.items = { [mace.id]: mace, [shield.id]: shield, [gloves.id]: gloves };
@@ -123,6 +123,7 @@ describe("PoE 2 Treefingers Giant's Blood 2H + Shield (#55)", () => {
     expect(stats[`StrRequirementsOn${main}`]).toBe(0);
     expect(stats['StrRequirementsOnWeapon 1']).toBe(0);
     expect(stats[`DexRequirementsOn${main}`]).toBe(30);
+    expect(stats[`IntRequirementsOn${main}`]).toBe(15);
     expect(stats[`StrRequirementsOn${off}`]).toBe(86);
     expect(stats.StrRequirementsOnGloves).toBe(20);
     gloves.explicits = ['巨人之血'];
@@ -146,6 +147,8 @@ describe("PoE 2 Treefingers Giant's Blood 2H + Shield (#55)", () => {
     expect(canWieldTwoHandedMartialInOneHand(build)).toBe(true);
     expect(calculateBuild(build).defence.blockChance).toBe(26);
     expect(runCalcSetup(build).db.more('MartialWeaponAttrReq')).toBe(3);
+    build.config.customMods += '\nAllocates Giant’s Blood';
+    expect(runCalcSetup(build).db.more('MartialWeaponAttrReq')).toBe(3);
     build.equipped.Gloves = gloves.id;
     expect(runCalcSetup(build).db.more('MartialWeaponAttrReq')).toBe(3);
   });
@@ -163,11 +166,131 @@ describe("PoE 2 Treefingers Giant's Blood 2H + Shield (#55)", () => {
     expect(calculateBuild(build).defence.life).toBe(1120);
   });
 
-  it.each(['Allocates Giant’s Blood', '配置巨人之血', '分配 巨人之血'])('recognises custom modifier %s', line => {
+  function expectGiantsBlood(build: Build, waiveStrength: boolean) {
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(true);
+    expect(calculateBuild(build).defence).toMatchObject({ blockChance: 26, life: 1120 });
+    const { db } = runCalcSetup(build);
+    expect(db.entriesByPrefix('GiantsBlood').flatMap(([, mods]) => mods)).toHaveLength(1);
+    expect(db.more('MartialWeaponAttrReq')).toBe(3);
+    expect(db.getEvalContext().stats).toMatchObject({
+      'StrRequirementsOnWeapon 1': waiveStrength ? 0 : 300,
+      'DexRequirementsOnWeapon 1': 30,
+      'IntRequirementsOnWeapon 1': 15,
+    });
+  }
+
+  it.each(["Giant's Blood", '巨人之血', 'Allocates Giant’s Blood', "Allocates Giant's Blood", '配置巨人之血', '分配 巨人之血'])(
+    'applies custom %s once with or without Treefingers', line => {
+      const { build } = warrior();
+      build.config.customMods += '\n' + line;
+      expectGiantsBlood(build, true);
+      delete build.equipped.Gloves;
+      expectGiantsBlood(build, false);
+    },
+  );
+
+  it.each(['Allocates Giant’s Blood', 'Giant’s Blood'])('grants the full keystone from item line %s', line => {
+    const { build, gloves } = warrior();
+    gloves.explicits = [line];
+    expectGiantsBlood(build, false);
+  });
+
+  function expectNoGiantsBlood(build: Build) {
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(false);
+    expect(calculateBuild(build).defence).toMatchObject({ life: 1144, blockChance: 0 });
+    const { db } = runCalcSetup(build);
+    expect(db.more('MartialWeaponAttrReq')).toBe(1);
+    expect(db.getEvalContext().stats['StrRequirementsOnWeapon 1']).toBe(100);
+  }
+
+  it('keeps the Knight’s Squire Gloves separate from player grants and requirements', () => {
+    const { build, gloves } = warrior();
+    build.ascendancyId = 'Knight';
+    delete build.equipped.Gloves;
+    build.equipped['Squire Gloves'] = gloves.id;
+    expectNoGiantsBlood(build);
+  });
+
+  it("removes Geofri's Sanctuary keystone effects when The Bringer of Rain disables the chest", () => {
     const { build } = warrior();
     delete build.equipped.Gloves;
-    build.config.customMods += '\n' + line;
+    build.items.chest = parseItemText("Rarity: UNIQUE\nGeofri's Sanctuary\nRevered Vestments\nImplicits: 0\nZealot's Oath", 'chest', 'poe2')!;
+    build.items.helm = parseItemText("Rarity: UNIQUE\nThe Bringer of Rain\nDecorated Helm\nImplicits: 0\nCan't use Body Armour", 'helm', 'poe2')!;
+    build.equipped['Body Armour'] = 'chest';
+    const active = runCalcSetup(build).db;
+    build.equipped.Helmet = 'helm';
+    const disabled = runCalcSetup(build).db;
+    for (const flag of ['ZealotsOath', 'NoEsRecharge']) {
+      expect(active.entriesByPrefix(flag).flatMap(([, mods]) => mods)).toHaveLength(1);
+      expect(disabled.entriesByPrefix(flag).flatMap(([, mods]) => mods)).toHaveLength(0);
+    }
+  });
+
+  it.each(['Helmet', 'Body Armour'] as const)('respects variant-dependent disabling of %s', slot => {
+    const { build } = warrior();
+    delete build.equipped.Gloves;
+    const base = slot === 'Helmet' ? 'Decorated Helm' : 'Revered Vestments';
+    build.items.gear = parseItemText(`Rarity: RARE\nTest Gear\n${base}\nImplicits: 0\nGiant's Blood\n+100 to maximum Life`, 'gear', 'poe2')!;
+    build.equipped[slot] = 'gear';
+    const ring = parseItemText('Rarity: RARE\nTest Ring\nIron Ring\nImplicits: 0', 'ring', 'poe2')!;
+    ring.explicits = ["{variant:2}Can't use " + slot];
+    build.items.ring = ring;
+    build.equipped['Ring 1'] = 'ring';
+    ring.selectedVariant = 1;
+    expect(calculateBuild(build).defence).toMatchObject({ life: 1220, blockChance: 26 });
+    ring.variantAlts = [2];
+    expectNoGiantsBlood(build);
+  });
+
+  it('prevents an incompatible shield from granting Blood Magic or enabling itself', () => {
+    const { build } = warrior(3);
+    delete build.equipped.Gloves;
+    build.items.shield!.explicits = ['Blood Magic'];
+    expect(calculateBuild(build).defence).toMatchObject({ mana: 404, blockChance: 0 });
+    build.items.shield!.explicits.push("Giant's Blood");
+    expectNoGiantsBlood(build);
+  });
+
+  it.each([
+    ['Crude Bow', 'Fire Quiver', ''],
+    ['Crude Bow', 'Withered Wand', 'You can equip a Wand while wielding a Bow'],
+    ['Ashen Staff', 'Crystal Focus', 'You can equip a Focus while wielding a Staff'],
+    ['Lumbering Talisman', 'Shrine Sceptre', 'You can equip a non-Unique Sceptre while wielding a Talisman'],
+  ])('keeps compatible off-hand keystones for %s and %s', (mainBase, offBase, permission) => {
+    const { build } = warrior(2);
+    delete build.equipped.Gloves;
+    build.items.mace = parseItemText(`Rarity: RARE\nTest Main\n${mainBase}\nImplicits: 0`, 'mace', 'poe2')!;
+    build.items.shield = parseItemText(`Rarity: RARE\nTest Off\n${offBase}\nImplicits: 0\nBlood Magic`, 'shield', 'poe2')!;
+    if (permission) {
+      expect(calculateBuild(build).defence.mana).toBe(404);
+      build.config.customMods += '\n' + permission;
+    }
+    expect(calculateBuild(build).defence.mana).toBe(0);
+  });
+
+  it('honours the Flesh Crucible limit before granting weapon permission', () => {
+    const { build } = warrior();
+    delete build.equipped.Gloves;
+    for (const [id, name] of [[15484, 'Vaal Pact'], [26725, 'Giant’s Blood']] as const) {
+      build.tree.allocatedNodeIds.push(...findShortestPathToNode(tree, new Set([47175]), id));
+      build.items[id] = parseItemText('Rarity: UNIQUE\nFlesh Crucible\nRuby\nLimited to: 1\nImplicits: 0\n' + name, String(id), 'poe2')!;
+    }
+    build.tree.socketedJewels = { 15484: '15484', 26725: '26725' };
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(false);
+    expect(calculateBuild(build).defence.blockChance).toBe(0);
+    delete build.tree.socketedJewels[15484];
     expect(canWieldTwoHandedMartialInOneHand(build)).toBe(true);
+    expect(calculateBuild(build).defence.blockChance).toBe(26);
+  });
+
+  it.each([11184, 3367, 62152, 26178, 23960, 39087])('rejects Flesh Crucible in special socket %i', id => {
+    const { build } = warrior();
+    delete build.equipped.Gloves;
+    build.tree.allocatedNodeIds.push(id);
+    build.items.jewel = parseItemText("Rarity: UNIQUE\nFlesh Crucible\nRuby\nImplicits: 0\nGiant's Blood", 'jewel', 'poe2')!;
+    build.tree.socketedJewels = { [id]: 'jewel' };
+    expect(canWieldTwoHandedMartialInOneHand(build)).toBe(false);
+    expect(calculateBuild(build).defence.blockChance).toBe(0);
   });
 });
 

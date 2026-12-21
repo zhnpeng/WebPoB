@@ -56,6 +56,7 @@ import {
 } from './clusterAndReservation.js';
 import {
   collectAllocatedAnointNodes,
+  findBarePoe2Keystone,
   evaluateRadiusAndDistanceJewels,
   getSocketJewelEffectPct,
   prunePoe2OrphanAllocations,
@@ -366,8 +367,9 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   }
 
   // 2. Passive Skill Tree (Shared + PoE 1 cluster subgraph IDs + PoE 2 active weapon set nodes + Anoints + Jewels + Radius/Tattoos)
-  const anointNodes = collectAllocatedAnointNodes(build, tree, activeTreeNodes);
-  const activeSocketedJewels = filterActiveHistoricJewels(resolveActiveSocketedJewels(build, tree, activeTreeNodes), build.game);
+  const socketedJewels = resolveActiveSocketedJewels(build, tree, activeTreeNodes);
+  const anointNodes = collectAllocatedAnointNodes(build, tree, activeTreeNodes, socketedJewels);
+  const activeSocketedJewels = filterActiveHistoricJewels(socketedJewels, build.game);
   const allJewelItems = activeSocketedJewels.map((j) => j.jewel);
   const clusterEval =
     build.game === 'poe1'
@@ -958,7 +960,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     const scaled = scaleJewelModLines(jewel, allJewelItems, build.game, socketEffectPct);
     const isGrandSpectrumLine = (l: string): boolean =>
       build.game === 'poe2' && /\bper\s+(?:socketed\s+)?Grand\s+Spectrum$/i.test(l.replace(/\{[^}]*\}/g, '').trim());
-    const bareKeystone = (line: string): boolean => build.game === 'poe2' && Object.values(tree.nodes).some(node => node.kind === 'keystone' && !node.ascendancyId && [node.name.en, node.name.zh, node.name.zhTw].some(name => name?.trim().toLowerCase() === line.replace(/\{[^}]*\}/g, '').trim().toLowerCase()));
+    const bareKeystone = (line: string) => findBarePoe2Keystone(tree, line.replace(/\{[^}]*\}/g, ''));
     const normalizeJewelLines = (lines: readonly string[]): string[] =>
       build.game === 'poe2'
         ? lines.flatMap((l) => normalizeStatLineToPoe2En(l, { target: 'import' }).split(/\r?\n/))
@@ -1054,7 +1056,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   if (hollowPalmActive) {
     db.setCondition('HollowPalm', true);
   }
-  const canWield2HIn1H = canWieldTwoHandedMartialInOneHand(build, allAllocatedNodeDefs);
+  const canWield2HIn1H = canWieldTwoHandedMartialInOneHand(build, allAllocatedNodeDefs, activeSocketedJewels);
   const cantUseBodyArmour = hasCantUseBodyArmour(build);
   const cantUseHelmet = hasCantUseHelmet(build, allAllocatedNodeDefs, db);
   const mainWeaponSlot = getWeaponSlotsForSet(build.game === 'poe2' ? build.activeWeaponSet : 1).main;

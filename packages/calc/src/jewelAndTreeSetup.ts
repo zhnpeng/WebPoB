@@ -1,13 +1,19 @@
-import { hasPoe2ProsperosCoins } from './poe2/prosperosCoins.js';
+import {
+  allowsTwoHandedOffHand,
+  canWieldTwoHandedMartialInOneHand,
+  canWieldWeaponInOneHand,
+  getActiveEquippedItems,
+  hasCantUseBodyArmour,
+  hasCantUseHelmet,
+  normalizeApostrophes,
+  resolveItemWeaponHandedness,
+} from './calcSharedHelpers.js';
 import { filterPoe2LimitedJewels, getPoe2TimeLostRadiusScale, resolvePoe2JewelRadiusLabel } from './poe2/jewelAndTreePoe2.js';
 import { computeSmallPassiveEffectMultiplier } from './ascendancyMods.js';
 import {
-  isProsperoCoinSlot,
-  POE2_EXTRA_RING_SLOT,
-  hasPoe2ExtraRingSlotUnlock,
+  getWeaponSlotsForSet,
   getCleanItemModLines,
   getInactiveWeaponSetNodeIds,
-  isSlotActiveForWeaponSet,
   ModFlag,
   type Build,
   type GameId,
@@ -149,17 +155,25 @@ function isItemCorrupted(item: Item): boolean {
   return false;
 }
 
-function getActiveEquippedItemsForAnoints(build: Build): Item[] {
+function getActiveEquippedItemsForAnoints(
+  build: Build,
+  tree: PassiveTreeData,
+  activeTreeNodes: ReadonlySet<number>,
+  activeJewels: readonly { jewel: Item }[],
+): Item[] {
   const items: Item[] = [];
-
-  for (const [slot, itemId] of Object.entries(build.equipped)) {
-    if (!itemId) continue;
-    if (build.game === 'poe2' && /^(Flask|Charm) /.test(slot)) continue;
-    if (build.game === 'poe2' && isProsperoCoinSlot(slot) && !hasPoe2ProsperosCoins(build)) continue;
-    if (build.game === 'poe2' && slot === POE2_EXTRA_RING_SLOT && !hasPoe2ExtraRingSlotUnlock(build)) continue;
-    if (build.game === 'poe2' && !isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game)) continue;
-    const item = build.items[itemId];
-    if (item) items.push(item);
+  const nodes = Array.from(activeTreeNodes, id => tree.nodes[id]).filter((n): n is PassiveNode => !!n);
+  const cantUseBody = hasCantUseBodyArmour(build);
+  const cantUseHelmet = hasCantUseHelmet(build, nodes);
+  const { main, off } = getWeaponSlotsForSet(build.game === 'poe2' ? build.activeWeaponSet : 1);
+  const mainHand = resolveItemWeaponHandedness(build.items[build.equipped[main] ?? ''], build.game);
+  const canWield2H = !!mainHand?.twoHanded && canWieldTwoHandedMartialInOneHand(build, nodes, activeJewels);
+  for (const { slot, item } of getActiveEquippedItems(build)) {
+    if (slot.startsWith('Flask ') || slot.startsWith('Charm ')) continue;
+    if ((slot === 'Body Armour' && cantUseBody) || (slot === 'Helmet' && cantUseHelmet)) continue;
+    if (slot === off && mainHand?.twoHanded && !canWieldWeaponInOneHand(mainHand, canWield2H) &&
+        !allowsTwoHandedOffHand(build, mainHand, item, nodes)) continue;
+    items.push(item);
   }
   return items;
 }
@@ -320,7 +334,7 @@ export function findBarePoe2Keystone(tree: PassiveTreeData, cleanLine: string): 
     }
     keystonesByTree.set(tree, byName);
   }
-  return byName.get(cleanLine.trim().toLowerCase());
+  return byName.get(normalizeApostrophes(cleanLine).trim().toLowerCase());
 }
 
 /**
@@ -336,6 +350,7 @@ export function collectAllocatedAnointNodes(
   build: Build,
   tree: PassiveTreeData,
   activeTreeNodes: Set<number>,
+  activeJewels = resolveActiveSocketedJewels(build, tree, activeTreeNodes),
 ): PassiveNode[] {
   // Lazily build case-insensitive name lookup over tree nodes (EN + localized ZH/ZHTW)
   // so builds without anoints skip scanning all ~5k tree nodes on every calculation.
@@ -718,7 +733,7 @@ const POE1_OFF_TREE_NOTABLES: Readonly<
         grantNode(keystone);
         continue;
       }
-      const line = stripPobTags(rawLine);
+      const line = normalizeApostrophes(stripPobTags(rawLine));
       if (!line) continue;
 
       // Ignore Voices / jewel socket allocation lines: "Allocates 2 Sinister Jewel sockets"
@@ -761,7 +776,7 @@ const POE1_OFF_TREE_NOTABLES: Readonly<
       }
 
       // Standard anoint / Megalomaniac line: "Allocates <NotableName>"
-      const mAlloc = line.match(build.game === 'poe1' ? /^(?:Allocates|Adds)\s+(.+)$/i : /^Allocates\s+(.+)$/i);
+      const mAlloc = line.match(build.game === 'poe1' ? /^(?:Allocates|Adds)\s+(.+)$/i : /^(?:Allocates\s+|配置\s*|分配\s*)(.+)$/i);
       if (mAlloc && !(build.game === 'poe1' && Object.keys(tree.nodes).length > 50 && isClusterJewelItem(item))) {
         const notableName = mAlloc[1]!.trim();
         if (notableName) {
@@ -772,12 +787,11 @@ const POE1_OFF_TREE_NOTABLES: Readonly<
   };
 
   // Scan all active equipped items
-  for (const item of getActiveEquippedItemsForAnoints(build)) {
+  for (const item of getActiveEquippedItemsForAnoints(build, tree, activeTreeNodes, activeJewels)) {
     scanItemLines(item);
   }
 
   // Scan all active socketed jewels (including Voices / virtual sockets)
-  const activeJewels = resolveActiveSocketedJewels(build, tree, activeTreeNodes);
   for (const { jewel } of activeJewels) {
     scanItemLines(jewel);
   }
@@ -853,11 +867,8 @@ function isPoe2ZarokhGiftAllocated(
 ): boolean {
   if (build.game !== 'poe2') return false;
   if (activeTreeNodes.has(11184)) return true;
-  for (const item of getActiveEquippedItemsForAnoints(build)) {
-    if (itemAllocatesPoe2ZarokhGift(item)) return true;
-  }
   const socketed = build.tree.socketedJewels;
-  if (!socketed) return false;
+  if (!socketed?.[11184] && !socketed?.[3367]) return false;
   const activeRegularJewels: Array<{ nodeId: number; jewel: Item }> = [];
   for (const [nodeIdStr, itemId] of Object.entries(socketed)) {
     const nodeId = Number(nodeIdStr);
@@ -867,10 +878,10 @@ function isPoe2ZarokhGiftAllocated(
     const jewel = build.items[itemId];
     if (jewel) activeRegularJewels.push({ nodeId, jewel });
   }
-  for (const { jewel } of filterPoe2LimitedJewels(activeRegularJewels)) {
-    if (itemAllocatesPoe2ZarokhGift(jewel)) return true;
-  }
-  return false;
+  // Do not resolve sockets recursively while deciding whether Zarokh's socket exists.
+  const regular = filterPoe2LimitedJewels(activeRegularJewels);
+  return regular.some(({ jewel }) => itemAllocatesPoe2ZarokhGift(jewel)) ||
+    getActiveEquippedItemsForAnoints(build, tree, activeTreeNodes, regular).some(itemAllocatesPoe2ZarokhGift);
 }
 
 export function resolveActiveSocketedJewels(

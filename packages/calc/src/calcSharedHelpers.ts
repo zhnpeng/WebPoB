@@ -27,7 +27,7 @@ import {
   type PassiveNode,
 } from '@webpob/core';
 import { getBaseItemStats, getRuleset, getTreeForGame } from '@webpob/data';
-import { normalizeStatLineToEn } from '@webpob/i18n';
+import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { ModDB } from './modDb.js';
 import { parseModLine } from './modParser.js';
 import { resolveActiveSocketedJewels } from './jewelAndTreeSetup.js';
@@ -101,8 +101,12 @@ const TWO_HANDED_IN_ONE_HAND_MOD_RE =
   /You can wield Two-Handed Axes, Maces and Swords in one hand|可以[单單]手[装裝][备備][双雙]手斧、[双雙]手[锤錘]和[双雙]手[剑劍]/i;
 const GIANTS_BLOOD_MOD_RE = /^(?:Allocates\s+|配置\s*|分配\s*)?(?:Giant['’]?s\s+Blood|巨人之血)$/i;
 
+export function normalizeApostrophes(s: string): string {
+  return s.replace(/[’‘`]/g, "'");
+}
+
 function grantsTwoHandedInOneHand(line: string): boolean {
-  const clean = stripItemModTags(line);
+  const clean = normalizeApostrophes(stripItemModTags(line));
   return GIANTS_BLOOD_MOD_RE.test(clean) || TWO_HANDED_IN_ONE_HAND_MOD_RE.test(clean);
 }
 
@@ -127,34 +131,70 @@ export function isBringerOfRainItem(item: Item): boolean {
  */
 export function canWieldTwoHandedMartialInOneHand(
   build: Build,
-  allocatedNodes?: PassiveNode[],
+  allocatedNodes?: readonly PassiveNode[],
+  activeJewels?: readonly { jewel: Item }[],
 ): boolean {
   if (build.game !== 'poe2') return false;
   const tree = getTreeForGame(build.game, build.tree.treeVersion);
   const activeIds = new Set(allocatedNodes ? allocatedNodes.map(node => node.id) :
     [...build.tree.allocatedNodeIds, ...getWeaponSetNodeIds(build.tree, build.activeWeaponSet)]);
-  const nodes = allocatedNodes ?? Array.from(activeIds, id => tree.nodes[id]);
-  if (nodes.some(node => node && (
-    [node.name.en, node.name.zh, node.name.zhTw].some(name => name && GIANTS_BLOOD_MOD_RE.test(name.trim())) ||
+  const nodes = allocatedNodes ?? Array.from(activeIds, id => tree.nodes[id]).filter((n): n is PassiveNode => !!n);
+  if (nodes.some(node =>
+    [node.name.en, node.name.zh, node.name.zhTw].some(name => name && GIANTS_BLOOD_MOD_RE.test(normalizeApostrophes(name).trim())) ||
     node.stats.some(grantsTwoHandedInOneHand)
-  ))) return true;
+  )) return true;
 
+  const cantUseBody = hasCantUseBodyArmour(build);
+  const cantUseHelmet = hasCantUseHelmet(build, nodes);
+  const { main, off } = getWeaponSlotsForSet(build.activeWeaponSet);
+  const mainHandedness = resolveItemWeaponHandedness(build.items[build.equipped[main] ?? ''], 'poe2');
   for (const { slot, item } of getActiveEquippedItems(build)) {
     if (slot.startsWith('Flask ') || slot.startsWith('Charm ')) continue;
+    if ((slot === 'Body Armour' && cantUseBody) || (slot === 'Helmet' && cantUseHelmet)) continue;
+    // The off hand cannot grant the permission needed to equip itself.
+    if (slot === off && mainHandedness?.twoHanded) continue;
     if (isBringerOfRainItem(item) || getCleanItemModLines(item).some(grantsTwoHandedInOneHand)) return true;
   }
-  // Only run the full socket/unique-limit checks when a candidate jewel is present.
-  for (const [socket, itemId] of Object.entries(build.tree.socketedJewels ?? {})) {
-    const nodeId = Number(socket);
-    if (!activeIds.has(nodeId) || !getCleanItemModLines(build.items[itemId]).some(grantsTwoHandedInOneHand)) continue;
-    if (resolveActiveSocketedJewels(build, tree, activeIds).some(entry => entry.nodeId === nodeId)) return true;
-  }
-  return Boolean(build.config?.customMods?.split(/\r?\n/).some(grantsTwoHandedInOneHand));
+  if (build.config?.customMods?.split(/\r?\n/).some(grantsTwoHandedInOneHand)) return true;
+  // Standalone calls need full socket resolution only if a jewel could grant permission.
+  if (!activeJewels && !Object.values(build.tree.socketedJewels ?? {}).some(id =>
+    getCleanItemModLines(build.items[id]).some(grantsTwoHandedInOneHand))) return false;
+  const jewels = activeJewels ?? resolveActiveSocketedJewels(build, tree, activeIds);
+  return jewels.some(({ jewel }) => getCleanItemModLines(jewel).some(grantsTwoHandedInOneHand));
 }
 
 export interface WeaponHandedness {
   weaponType?: string;
   twoHanded: boolean;
+}
+
+/** Shared by early passive grants and the later equipment pass with a populated ModDB. */
+export function allowsTwoHandedOffHand(
+  build: Build,
+  main: WeaponHandedness,
+  off: Item,
+  nodes: readonly PassiveNode[],
+  db?: ModDB,
+): boolean {
+  if (main.weaponType === 'Bow' && /quiver/i.test(off.baseName)) return true;
+  if (build.game !== 'poe2') return false;
+  const enabled = (flag: string, name: string, pattern: RegExp): boolean => {
+    const matches = (line: string) => pattern.test(stripItemModTags(normalizeStatLineToPoe2En(line)));
+    return Boolean(db?.flag(flag) ||
+      nodes.some(node => node.name.en.trim().toLowerCase() === name ||
+        node.stats.some(raw => raw.split(/\r?\n/).some(matches))) ||
+      build.config?.customMods?.split(/\r?\n/).some(matches));
+  };
+  if (main.weaponType === 'Bow' && (off.weaponStats?.weaponType === 'Wand' || /\bwand\b/i.test(off.baseName))) {
+    return enabled('ArcaneArchery', 'arcane archery', /^You can equip a Wand while wielding a Bow$/i);
+  }
+  if (main.weaponType === 'Staff' && /Focus/i.test(off.baseName)) {
+    return enabled('CanEquipFocusWithStaff', 'instruments of power', /^You can equip a Focus while wielding a Staff$/i);
+  }
+  if (main.weaponType === 'Talisman' && /Sceptre/i.test(off.baseName) && off.rarity !== 'UNIQUE') {
+    return enabled('LordOfTheWilds', 'lord of the wilds', /^You can equip a non-Unique Sceptre while wielding a Talisman$/i);
+  }
+  return false;
 }
 
 /**
@@ -241,7 +281,7 @@ export function hasCantUseBodyArmour(build: Build): boolean {
   for (const { slot, item } of getActiveEquippedItems(build)) {
     if (slot === 'Body Armour' || slot.startsWith('Flask ') || slot.startsWith('Charm ')) continue;
     if (isBringerOfRainItem(item)) return true;
-    if ([...item.implicits, ...item.explicits].some((line) => CANT_USE_BODY_ARMOUR_MOD_RE.test(line))) {
+    if (getCleanItemModLines(item).some(line => CANT_USE_BODY_ARMOUR_MOD_RE.test(normalizeApostrophes(line)))) {
       return true;
     }
   }
@@ -264,7 +304,7 @@ export function hasCantUseHelmet(
   }
   for (const { slot, item } of getActiveEquippedItems(build)) {
     if (slot === 'Helmet' || slot.startsWith('Flask ') || slot.startsWith('Charm ')) continue;
-    if ([...item.implicits, ...item.explicits].some((line) => CANT_USE_HELMET_MOD_RE.test(line))) {
+    if (getCleanItemModLines(item).some(line => CANT_USE_HELMET_MOD_RE.test(normalizeApostrophes(line)))) {
       return true;
     }
   }

@@ -30,6 +30,8 @@ import { findBarePoe2Keystone } from './jewelAndTreeSetup.js';
 import { normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { applyPreStatAscendancyMechanics } from './ascendancyMods.js';
 import {
+  allowsTwoHandedOffHand,
+  normalizeApostrophes,
   countFilledSockets,
   expandPerPlayerLevelMods,
   expandPerSocketFilledMods,
@@ -142,40 +144,6 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     else acc.inc += dir === 'reduced' ? -n : n;
     return acc;
   }, { inc: 0, more: 1 });
-  // Equipment is collected before every passive special case and customMods have been applied.
-  // Accept the semantic flag, allocated modifier text, and customMods during that early pass.
-  const arcaneArcheryActive = build.game === 'poe2' && (
-    db.flag('ArcaneArchery') ||
-    allAllocatedNodeDefs.some(node =>
-      (node.stats ?? [])
-        .flatMap(rawLine => rawLine.split(/\r?\n/))
-        .some(line => /^You can equip a Wand while wielding a Bow$/i.test(
-          normalizeStatLineToPoe2En(line).replace(/\{[^}]*\}/g, '').trim(),
-        ))) ||
-    earlyCustomModLines.some(line => /^You can equip a Wand while wielding a Bow$/i.test(line))
-  );
-  const instrumentsOfPowerActive = build.game === 'poe2' && (
-    db.flag('CanEquipFocusWithStaff') ||
-    allAllocatedNodeDefs.some(node =>
-      node.name.en.trim().toLowerCase() === 'instruments of power' ||
-      (node.stats ?? [])
-        .flatMap(rawLine => rawLine.split(/\r?\n/))
-        .some(line => /^You can equip a Focus while wielding a Staff$/i.test(
-          normalizeStatLineToPoe2En(line).replace(/\{[^}]*\}/g, '').trim(),
-        ))) ||
-    earlyCustomModLines.some(line => /^You can equip a Focus while wielding a Staff$/i.test(line))
-  );
-  const lordOfTheWildsActive = build.game === 'poe2' && (
-    db.flag('LordOfTheWilds') ||
-    allAllocatedNodeDefs.some(node =>
-      node.name.en.trim().toLowerCase() === 'lord of the wilds' ||
-      (node.stats ?? [])
-        .flatMap(rawLine => rawLine.split(/\r?\n/))
-        .some(line => /^You can equip a non-Unique Sceptre while wielding a Talisman$/i.test(
-          normalizeStatLineToPoe2En(line).replace(/\{[^}]*\}/g, '').trim(),
-        ))) ||
-    earlyCustomModLines.some(line => /^You can equip a non-Unique Sceptre while wielding a Talisman$/i.test(line))
-  );
   // PoE 2 Shaman ascendancy ("Shaman" / 萨满) unlocks Bonded ("Bonded:" / "羁绊：") modifiers on all items.
   // Items with "gain the benefits of their Bonded modifiers" unlock Bonded modifiers locally on that item only.
   // Per PoB2 CalcSetup.lua:1143 (`canUseBonded = nodesModsList:Flag(nil, "CanUseBonded")`), global Bonded
@@ -261,17 +229,9 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       continue;
     }
     // Two-handed main-hand weapons (including PoE 2 caster Staves without attack stats) disable incompatible off-hand equipment.
-    if (slot === offWeaponSlot && mainWeaponHandedness && !mainFitsOneHand) {
-      const offIsQuiver = /quiver/i.test(rawItem.baseName);
-      const lordAllowsSceptre = lordOfTheWildsActive && mainWeaponHandedness.weaponType === 'Talisman' &&
-        /Sceptre/i.test(rawItem.baseName) && rawItem.rarity !== 'UNIQUE';
-      const instrumentsAllowsFocus = instrumentsOfPowerActive && mainWeaponHandedness.weaponType === 'Staff' &&
-        /Focus/i.test(rawItem.baseName);
-      const arcaneArcheryAllowsWand = arcaneArcheryActive && mainWeaponHandedness.weaponType === 'Bow' &&
-        (rawItem.weaponStats?.weaponType === 'Wand' || /\bwand\b/i.test(rawItem.baseName));
-      if (!(mainWeaponHandedness.weaponType === 'Bow' && offIsQuiver) && !lordAllowsSceptre && !instrumentsAllowsFocus && !arcaneArcheryAllowsWand) {
-        continue;
-      }
+    if (slot === offWeaponSlot && mainWeaponHandedness && !mainFitsOneHand &&
+        !allowsTwoHandedOffHand(build, mainWeaponHandedness, rawItem, allAllocatedNodeDefs, db)) {
+      continue;
     }
     if (slot.startsWith('Flask ')) {
       // Flasks are evaluated after equipment & tree via `evaluateActiveFlasks` (supports Mageblood & FlaskEffect scaling)
@@ -1464,12 +1424,14 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
   }
 
   // Parse & apply Custom Modifiers BEFORE keystone pool conversions, auras, and Pain Attunement (62dfba0)
-  const customModLines = cfg.customMods
+  const customModLines = normalizeApostrophes(cfg.customMods)
     .split(/\r?\n/)
     .flatMap((line) => (build.game === 'poe2' ? normalizeStatLineToPoe2En(line, { target: 'import' }) : line).split(/\r?\n/))
     .map((l) => l.trim())
     .filter((l) => Boolean(l) && !l.startsWith('#') && !l.startsWith('//') && !l.startsWith('--'));
-  const parsedCustomAffixMods = parseModLines(customModLines, 'Custom Modifiers', { game: build.game }).map((m) => {
+  // The tree supplies the full keystone effect. Parsing its name as an affix can also emit a partial flag.
+  const customAffixLines = customModLines.filter(line => !findBarePoe2Keystone(tree, line));
+  const parsedCustomAffixMods = parseModLines(customAffixLines, 'Custom Modifiers', { game: build.game }).map((m) => {
     const mGainCase = m.name.match(/^((?:Physical|Fire|Cold|Lightning|Elemental|NonChaos)?DamageGainAs)(physical|fire|cold|lightning|chaos)$/);
     if (mGainCase) {
       const dstCap = mGainCase[2]!.charAt(0).toUpperCase() + mGainCase[2]!.slice(1);
@@ -1503,34 +1465,21 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     }
   }
   // Custom modifier shorthand: "Allocates <Notable>" + "X% increased/reduced Defences" (global Armour, Evasion, Energy Shield)
-  const customAllocatedNodeIds = new Set<number>();
+  const existingNodeIds = new Set([...activeTreeNodes, ...allAllocatedNodeDefs.map(node => node.id)]);
   for (const cl of customModLines) {
-    const mAlloc = cl.match(/^Allocates\s+(.+)$/i);
-    if (mAlloc) {
-      const targetLower = mAlloc[1]!.trim().toLowerCase();
-      for (const node of Object.values(tree.nodes)) {
-        if (
-          node.name.en.trim().toLowerCase() === targetLower &&
-          !activeTreeNodes.has(node.id) &&
-          !customAllocatedNodeIds.has(node.id)
-        ) {
-          customAllocatedNodeIds.add(node.id);
-          const allocStats = (node.stats ?? []).flatMap((s) => s.split(/\r?\n/)).map((s) => s.trim()).filter(Boolean);
-          if (allocStats.length > 0) {
-            db.addMods(parseModLines(allocStats, `Custom Modifiers (Allocates ${node.name.en})`, { game: build.game }));
-            if (allocStats.some((s) => /Enemies .* are Covered in Ash/i.test(s))) {
-              db.addMod({
-                name: 'EnemyCoveredInAshAuto',
-                type: 'FLAG',
-                value: true,
-                flags: 0,
-                keywordFlags: 0,
-                source: `Custom Modifiers (Allocates ${node.name.en})`,
-              });
-            }
-          }
-          break;
-        }
+    const mAlloc = cl.match(/^(?:Allocates\s+|配置\s*|分配\s*)(.+)$/i);
+    const bareKeystone = findBarePoe2Keystone(tree, cl);
+    if (mAlloc || bareKeystone) {
+      const target = mAlloc?.[1]?.trim().toLowerCase();
+      const node = bareKeystone ?? Object.values(tree.nodes).find(candidate =>
+        [candidate.name.en, candidate.name.zh, candidate.name.zhTw].some(name => name?.trim().toLowerCase() === target));
+      if (!node || existingNodeIds.has(node.id)) continue;
+      existingNodeIds.add(node.id);
+      const allocStats = node.stats.flatMap(s => s.split(/\r?\n/)).map(s => s.trim()).filter(Boolean);
+      const source = `Custom Modifiers (Allocates ${node.name.en})`;
+      db.addMods(parseModLines(allocStats, source, { game: build.game }));
+      if (allocStats.some(s => /Enemies .* are Covered in Ash/i.test(s))) {
+        db.addMod({ name: 'EnemyCoveredInAshAuto', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source });
       }
       continue;
     }
