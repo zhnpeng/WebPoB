@@ -1,4 +1,9 @@
 import {
+  getPoe2SquireBaseSlot,
+  hasPoe2SquireUiState,
+  isPoe2SquireSlot,
+  POE2_SQUIRE_SLOTS,
+  type Poe2SquireSlotId,
   isMainHandWeaponSlot,
   isOffHandWeaponSlot,
   getWeaponSetNodeIds,
@@ -18,7 +23,7 @@ import {
   type Locale,
   type PassiveNode,
 } from '@webpob/core';
-import { getBaseItemStats, getRuleset, getTreeForGame } from '@webpob/data';
+import { baseMatchesEquipmentSlot, getBaseItemStats, getRuleset, getTreeForGame } from '@webpob/data';
 import { normalizeStatLineToPoe2En, toTraditionalZh, uiText } from '@webpob/i18n';
 
 const TWO_HANDED_IN_ONE_HAND_MOD_RE =
@@ -169,6 +174,48 @@ export function resolveItemWeaponHandedness(
   return undefined;
 }
 
+type SquireCandidate = Pick<Item, 'baseName' | 'weaponStats'> & { slotType?: string };
+
+// Quarterstaves have "Staff" attack stats. Prefer the catalogue's actual base
+// type, including for a unique library row that has no rolled stats yet.
+function squireItemType(item: SquireCandidate) {
+  const base = getBaseItemStats(item.baseName, 0, 'poe2');
+  const type = base?.itemType ??
+    item.baseName.match(/\b(?:Quarterstaff|Shield|Buckler|Talisman|Sceptre|Staff|Wand|Bow|Crossbow|Quiver|Focus)$/i)?.[0] ??
+    item.weaponStats?.weaponType ?? base?.weapon?.weaponType ??
+    item.baseName.match(/\b(?:(?:One|Two) Hand(?:ed)? )?(?:Sword|Axe|Mace|Spear|Dagger|Claw|Flail)$/i)?.[0];
+  const twoHanded = /^(?:Quarterstaff|Two Hand)/i.test(type ?? '') ||
+    Boolean(base?.weapon?.twoHanded || item.weaponStats?.twoHanded);
+  return { type, twoHanded, base };
+}
+
+export function fitsSquireSlot(item: SquireCandidate, slot: Poe2SquireSlotId, metadata = squireItemType(item)): boolean {
+  const { type, twoHanded, base } = metadata;
+  if (slot === 'Squire Weapon 1' || slot === 'Squire Weapon 2') {
+    if (/^(Shield|Buckler)$/i.test(type ?? '')) return slot === 'Squire Weapon 2';
+    const martial = /^(?:(?:(?:One|Two) Hand(?:ed)? )?(?:Sword|Axe|Mace)|Quarterstaff|Spear|Dagger|Claw|Flail)$/i;
+    return martial.test(type ?? '') && (slot === 'Squire Weapon 1' || !twoHanded);
+  }
+  const playerSlot = getPoe2SquireBaseSlot(slot)!;
+  if (type) return type === playerSlot;
+  return (getPoe2SquireBaseSlot(item.slotType) ?? item.slotType) === playerSlot ||
+    baseMatchesEquipmentSlot(playerSlot, base ?? {}, 'poe2', item.baseName);
+}
+
+export function isSquireOffhandDisabled(equipped: Build['equipped'], items: Build['items']): boolean {
+  const main = items[equipped['Squire Weapon 1'] ?? ''];
+  return !!main && squireItemType(main).twoHanded;
+}
+
+export function inferCompatibleSquireSlot(
+  item: Item, equipped: Build['equipped'], items: Build['items'],
+): Poe2SquireSlotId | undefined {
+  const metadata = squireItemType(item);
+  const compatible = POE2_SQUIRE_SLOTS.filter(slot => fitsSquireSlot(item, slot, metadata) &&
+    (slot !== 'Squire Weapon 2' || !isSquireOffhandDisabled(equipped, items)));
+  return compatible.find(slot => !equipped[slot]) ?? compatible[0];
+}
+
 export function canWieldWeaponInOneHand(
   weaponStats: { weaponType?: string; twoHanded?: boolean } | undefined,
   canWield2HIn1H: boolean,
@@ -227,6 +274,13 @@ export function validatePoe2OffHandSlot(
   locale: Locale = 'en',
   allocatedNodes?: PassiveNode[],
 ): { valid: boolean; reason?: string } {
+  if (isPoe2SquireSlot(slot)) {
+    const blocked = slot === 'Squire Weapon 2' && isSquireOffhandDisabled(build.equipped, build.items);
+    return hasPoe2SquireUiState(build) && !blocked && fitsSquireSlot(item, slot)
+      ? { valid: true }
+      : { valid: false, reason: uiText(locale, '此物品无法装备到该侍从槽位。',
+        'This item cannot be equipped in that Squire slot.', '此物品無法裝備到該侍從欄位。') };
+  }
   if (build.game !== 'poe2' || !isOffHandWeaponSlot(slot)) return { valid: true };
   const tree = allocatedNodes ? undefined : getTreeForGame(build.game, build.tree.treeVersion);
   const weaponSetNodes = getWeaponSetNodeIds(build.tree, getWeaponSetForSlot(slot) ?? 1);
@@ -287,6 +341,12 @@ export function reconcilePoe2MainHandOffHand(
   equipped: Partial<Record<EquipmentSlotId, string>>,
   allocatedNodes?: PassiveNode[],
 ): Partial<Record<EquipmentSlotId, string>> {
+  if (build.game === 'poe2' && slot === 'Squire Weapon 1' && equipped['Squire Weapon 2'] &&
+      isSquireOffhandDisabled(equipped, build.items)) {
+    const cleaned = { ...equipped };
+    delete cleaned['Squire Weapon 2'];
+    return cleaned;
+  }
   if (build.game !== 'poe2' || !isMainHandWeaponSlot(slot)) return equipped;
   const set = getWeaponSetForSlot(slot) ?? 1;
   const { off } = getWeaponSlotsForSet(set);

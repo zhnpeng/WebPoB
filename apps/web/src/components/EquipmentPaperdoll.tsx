@@ -1,4 +1,7 @@
-import { POE2_WEAPON_SET_3_SLOTS, getWeaponSlotsForSet, getWeaponSetRomanLabel, hasThirdWeaponSetState } from '@webpob/core';
+import { POE2_WEAPON_SET_3_SLOTS, getWeaponSlotsForSet, getWeaponSetRomanLabel, hasThirdWeaponSetState,
+  POE2_SQUIRE_SLOTS, hasPoe2SquireUiState, isPoe2SquireSlot, getPoe2SquireBaseSlot } from '@webpob/core';
+import { getEquipmentSlotGroupLabel } from '../utils/itemSlotGroups';
+import { isSquireOffhandDisabled } from '../utils/itemSlotRules';
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { getDisplayItemModEntries, type EquipmentSlotId, type GameId, type Item, type Locale } from '@webpob/core';
@@ -168,8 +171,16 @@ export function EquipmentPaperdoll({ build, locale, equipmentSlots, selectedSlot
   );
   const supplies = equipmentSlots.filter(slot => /^(Flask|Charm) /.test(slot));
   const wickermanActive = isPoe1WickermanActive(build);
-  const extras = equipmentSlots.filter(slot => !standardSlots.has(slot) && !supplies.includes(slot) && !POE1_WICKERMAN_SLOTS.includes(slot));
-  const availableSlots = [...new Set([...equipmentSlots.filter(slot => !POE1_WICKERMAN_SLOTS.includes(slot)), ...(hasThirdWeaponSetState(build) ? POE2_WEAPON_SET_3_SLOTS : []), ...(wickermanActive ? POE1_WICKERMAN_SLOTS : [])])];
+  const squireActive = hasPoe2SquireUiState(build);
+  const squireCount = POE2_SQUIRE_SLOTS.filter(slot => itemAt(slot)).length;
+  const squireTwoHanded = squireActive && isSquireOffhandDisabled(build.equipped, build.items);
+  const playerSlots = equipmentSlots.filter(slot => !POE1_WICKERMAN_SLOTS.includes(slot) && !isPoe2SquireSlot(slot));
+  const extras = playerSlots.filter(slot => !standardSlots.has(slot) && !supplies.includes(slot));
+  const availableSlots = [...new Set([...playerSlots,
+    ...(hasThirdWeaponSetState(build) ? POE2_WEAPON_SET_3_SLOTS : []),
+    ...(wickermanActive ? POE1_WICKERMAN_SLOTS : []),
+    ...(squireActive ? POE2_SQUIRE_SLOTS : []),
+  ])];
   const visibleSlots = availableSlots.filter(slot => !slot.startsWith('Weapon ') || slot === mainWeaponSlot || slot === offWeaponSlot);
   const count = visibleSlots.filter(slot => itemAt(slot)).length;
   const enter = (event: MouseEvent<HTMLElement>, item?: Item) => {
@@ -180,26 +191,29 @@ export function EquipmentPaperdoll({ build, locale, equipmentSlots, selectedSlot
   const slotCell = (slot: EquipmentSlotId, width: number, height: number, extraClass = '') => {
     if (!availableSlots.includes(slot)) return null;
     const item = itemAt(slot);
-    const ghost = slot === offWeaponSlot && !item && mainWeaponTwoHanded ? mainWeapon : undefined;
+    const blocked = slot === 'Squire Weapon 2' && squireTwoHanded && !item;
+    const ghost = blocked ? itemAt('Squire Weapon 1') :
+      slot === offWeaponSlot && !item && mainWeaponTwoHanded ? mainWeapon : undefined;
     const selected = selectedJewelSocketId === null && !selectedSubSocketKey && selectedSlot === slot;
     const disabledReason = disabledSlots?.[slot];
-    const disabled = Boolean(disabledReason);
+    const disabled = blocked || Boolean(disabledReason);
     const localizedDisabledReason = disabledReason ? localizedText(disabledReason, locale) : '';
     const supply = supplies.includes(slot);
     const active = Boolean(build.activeFlaskSlots?.[slot]);
     const slotLabel = getSlotLabel(locale, slot);
-    const compactLabel = POE1_WICKERMAN_SLOTS.includes(slot) ? slotLabel.replace(/^.*?(?: · |: )/, '') : slotLabel;
+    const compactLabel = POE1_WICKERMAN_SLOTS.includes(slot) || isPoe2SquireSlot(slot) ? slotLabel.replace(/^.*?(?: · |: )/, '') : slotLabel;
     const display = item ? resolveLocalizedItemDisplay(item, locale, build.game) : null;
     const title = display ? localizedText(display.listTitle, locale, slotLabel) : uiText(locale, '空槽位', 'Empty slot', '空槽位');
     const disabledLabel = uiText(locale, '已禁用', 'Disabled', '已停用');
     const disabledSuffix = localizedDisabledReason ? ` (${localizedDisabledReason})` : '';
     return <div key={slot} className={`relative min-w-0 ${extraClass}`}>
       <button type="button" data-testid={`paperdoll-slot-${slot}`} aria-pressed={selected}
+        disabled={blocked}
         aria-label={`${slotLabel}: ${title}${disabled ? ` · ${disabledLabel}${disabledSuffix}` : ''}`}
         title={disabled ? `${slotLabel} · ${disabledLabel}${disabledSuffix}` : `${slotLabel}: ${title}`}
         onClick={() => onSelectSlot(slot)} onMouseEnter={event => enter(event, item)} onMouseLeave={() => setHover(null)} onBlur={() => setHover(null)}
         className={`relative flex h-full w-full min-w-0 flex-col items-center justify-center gap-0.5 overflow-hidden rounded border px-0.5 py-1 transition-colors hover:bg-[#171d2b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${selected ? 'ring-2 ring-amber-400/90 bg-[#171d2b]' : 'bg-[#0b0f19]'} ${disabled ? 'border-rose-500/70' : 'border-[#252c40]'}`}>
-        <ItemIcon game={build.game} item={item ?? ghost} slotHint={slot} variant="slot" width={width} height={height} decorative className={ghost ? 'opacity-30 grayscale' : ''} />
+        <ItemIcon game={build.game} item={item ?? ghost} slotHint={getPoe2SquireBaseSlot(slot) ?? slot} variant="slot" width={width} height={height} decorative className={ghost ? 'opacity-30 grayscale' : ''} />
         <span className="block w-full truncate text-center text-[9px] leading-3 text-zinc-400">{compactLabel}</span>
         {supply && <span data-active={active} title={active ? uiText(locale, '已启用', 'Active', '已啟用') : uiText(locale, '未启用', 'Inactive', '未啟用')} className={`absolute bottom-1 right-1 h-1.5 w-1.5 rounded-full ${active ? 'bg-emerald-400' : 'bg-zinc-600'}`} />}
         {disabled && <span className="absolute left-0.5 top-0.5 rounded bg-rose-950 px-1 text-[8px] text-rose-300">{disabledLabel}</span>}
@@ -244,6 +258,19 @@ export function EquipmentPaperdoll({ build, locale, equipmentSlots, selectedSlot
         <div className="grid w-full min-w-0 grid-cols-4 gap-1">{POE1_WICKERMAN_SLOTS.map(slot => slotCell(slot, 32, 36))}</div>
       </section>}
       <div className="grid w-full grid-cols-3 items-end gap-1.5">{slotCell('Gloves', 52, 54)}{slotCell('Belt', 58, 38)}{slotCell('Boots', 52, 54)}</div>
+      {squireActive && <section data-testid="poe2-squire-paperdoll" className="min-w-0 space-y-1.5 rounded border border-[#364058] p-1.5">
+        <h4 className="text-xs text-amber-200">{getEquipmentSlotGroupLabel('squire', locale)} <span className="text-zinc-400">{squireCount}/6</span></h4>
+        {squireCount === 0 && <p data-testid="poe2-squire-empty-hint" className="break-words rounded bg-sky-950/50 p-2 text-[11px] leading-relaxed text-sky-200">
+          {uiText(locale,
+            'GGG 和国服官方角色导出暂不含侍从装备。可在此手动装备、粘贴物品或从下方「构筑暂存箱」一键穿戴，装备会随 WebPoB 分享码保存。',
+            'GGG and WeGame character exports omit Squire gear. Equip or paste items here, or equip from the Build Stash below. WebPoB share codes save this gear.',
+            'GGG 和中國大陸官方角色匯出暫不含侍從裝備。可在此手動裝備、貼上物品或從下方「流派暫存箱」一鍵穿戴，裝備會隨 WebPoB 分享碼儲存。')}
+        </p>}
+        <div className="grid min-w-0 grid-cols-3 gap-1">
+          {slotCell('Squire Weapon 1', 44, 54)}{slotCell('Squire Helmet', 44, 54)}{slotCell('Squire Weapon 2', 44, 54)}
+          {slotCell('Squire Gloves', 44, 48)}{slotCell('Squire Body Armour', 44, 48)}{slotCell('Squire Boots', 44, 48)}
+        </div>
+      </section>}
       {supplies.length > 0 && <div className="grid w-full grid-cols-5 gap-1 border-t border-[#1e2538] pt-1.5">{supplies.map(slot => slotCell(slot, 38, 52))}</div>}
       {Boolean(jewelEntries?.length) && <div className="flex flex-wrap items-center gap-1 border-t border-[#1e2538] pt-1.5" aria-label={uiText(locale, '珠宝', 'Jewels', '珠寶')}>
         {jewelEntries!.map(entry => {

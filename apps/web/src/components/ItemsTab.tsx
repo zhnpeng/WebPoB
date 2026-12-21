@@ -1,5 +1,10 @@
 import {
   getWeaponSlotsForSet,
+  getPoe2SquireBaseSlot,
+  hasPoe2SquireUiState,
+  isPoe2SquireSlot,
+  POE2_SQUIRE_SLOTS,
+  type Poe2SquireSlotId,
   isMainHandWeaponSlot,
   isSlotActiveForWeaponSet,
   POE2_WEAPON_SET_3_SLOTS,
@@ -43,12 +48,16 @@ import {
   isMeaningfulTraditionalName,
   localizedVariantCaption,
   resolveLocalizedItemDisplay,
+  resolveLocalizedBaseName,
   type TradeRealm,
 } from '../utils/itemDisplayName';
 import {
   canWieldTwoHandedMartialInOneHand,
   canWieldWeaponInOneHand,
   canOfferUniqueOffHand,
+  fitsSquireSlot,
+  inferCompatibleSquireSlot,
+  isSquireOffhandDisabled,
   isPoe2Sceptre,
   resolveSceptreEquipSlot,
   selectedWeaponPair,
@@ -68,7 +77,7 @@ import {
   parseClusterJewelVisualMeta,
 } from '../utils/poe1/clusterSubgraphLayout';
 import { canSocketPoe2JewelInNode, isJewelItem, listBuildJewelSocketEntries, type BuildJewelSocketEntry } from '../utils/jewelSockets';
-import { formatCatalystBadgeText, formatItemCatalystQualityLine } from '../utils/rareWorkbench';
+import { buildCraftedRareItem, formatCatalystBadgeText, formatItemCatalystQualityLine } from '../utils/rareWorkbench';
 import {
   applyBaseImplicitVariantToItem,
   applyUniqueVariantToItem,
@@ -163,6 +172,7 @@ const SLOT_GROUP_ICONS = {
   flasks: FlaskConical,
   charms: Star,
   grafts: Sprout,
+  squire: Shield,
 } satisfies Record<EquipmentSlotGroupId, typeof Swords>;
 
 export function isRingEquipmentSlot(slot: string): slot is 'Ring 1' | 'Ring 2' | 'Ring 3' {
@@ -222,6 +232,82 @@ export function createItemModFormatter(tree: PassiveTreeData, game: GameId, loca
   };
 }
 
+export function getBuildStashItems(build: Build) {
+  const bound = new Set([...Object.values(build.equipped), ...Object.values(build.tree.socketedJewels ?? {})]);
+  const showSquire = hasPoe2SquireUiState(build);
+  return Object.values(build.items).filter(item => !bound.has(item.id)).map(item => ({
+    item,
+    target: showSquire ? inferCompatibleSquireSlot(item, build.equipped, build.items) : undefined,
+  }));
+}
+
+// Gear in an inactive loadout may be equipped here, but deleting it would
+// leave a dangling reference when switching back to that loadout.
+function canRemoveItem(build: Build, id: string, slot?: Poe2SquireSlotId) {
+  return (!slot || build.equipped[slot] === id) &&
+    !Object.entries(build.equipped).some(([key, value]) => key !== slot && value === id) &&
+    !Object.values(build.tree.socketedJewels ?? {}).includes(id) &&
+    !build.itemSets?.some((set, index) => index !== (build.activeItemSetIndex ?? 0) && Object.values(set.equipped).includes(id)) &&
+    !build.treeSpecs?.some(spec => Object.values(spec.socketedJewels ?? {}).includes(id));
+}
+
+export function removeBuildItem(build: Build, id: string, slot?: Poe2SquireSlotId): Build {
+  if (!canRemoveItem(build, id, slot)) return build;
+  const items = { ...build.items };
+  const equipped = { ...build.equipped };
+  delete items[id];
+  if (slot) delete equipped[slot];
+  return { ...build, items, equipped };
+}
+
+// The player workbench writes to the slot it uses for base filtering. Keep
+// the item's ordinary base slot separate from its Squire destination here.
+function SquireWorkbench({ slot, bases, item, locale, disabled, onEquip }: {
+  slot: Poe2SquireSlotId;
+  bases: ReturnType<typeof listBaseItemsForGame>;
+  item?: Item;
+  locale: Locale;
+  disabled: boolean;
+  onEquip: (item: Item) => void;
+}) {
+  const options = useMemo(() => bases.filter(({ name }) => fitsSquireSlot({ baseName: name }, slot)), [bases, slot]);
+  const [baseName, setBaseName] = useState('');
+  const [quality, setQuality] = useState(20);
+  const [mods, setMods] = useState('');
+  const base = options.find(option => option.name === baseName) ?? options[0];
+  const loadable = item && options.some(option => option.name === item.baseName);
+  return <fieldset disabled={disabled} className="pob-panel min-w-0 space-y-3 rounded-lg p-3 text-xs disabled:opacity-50">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="font-semibold text-amber-200">{uiText(locale, '稀有装备制作台', 'Rare Workbench', '稀有裝備製作台')}</h3>
+      {item && loadable && <button type="button" data-testid="load-equipped-to-workbench-btn" className="rounded bg-amber-500/15 px-2 py-1 text-amber-200"
+        onClick={() => { setBaseName(item.baseName); setQuality(item.quality); setMods(item.explicits.join('\n')); }}>
+        {uiText(locale, '载入制作台', 'Edit in Bench', '載入製作台')}
+      </button>}
+    </div>
+    <label className="block">{getSlotLabel(locale, slot)}
+      <select className="pob-input mt-1 block w-full min-w-0 truncate rounded p-2" value={base?.name ?? ''} onChange={event => setBaseName(event.target.value)}>
+        {options.map(({ name }) => <option key={name} value={name}>{resolveLocalizedBaseName(name, locale, 'poe2')}</option>)}
+      </select>
+    </label>
+    <label className="block">{uiText(locale, '品质', 'Quality', '品質')} %
+      <input className="pob-input ml-2 w-16 rounded p-1" type="number" min={0} max={30} value={quality} onChange={event => setQuality(Number(event.target.value))} />
+    </label>
+    <label className="block">{uiText(locale, '自定义词缀（每行一条）', 'Custom modifiers (one per line)', '自訂詞綴（每行一條）')}
+      <textarea className="pob-input mt-1 block w-full rounded p-2" rows={5} value={mods} onChange={event => setMods(event.target.value)} />
+    </label>
+    <button type="button" data-testid="workbench-equip-btn" disabled={!base} className="rounded bg-yellow-500/20 px-3 py-1.5 text-yellow-200 disabled:opacity-40"
+      onClick={() => {
+        if (!base) return;
+        const weapon = fitsSquireSlot({ baseName: base.name }, 'Squire Weapon 1');
+        onEquip(buildCraftedRareItem({ baseName: base.name, baseEntry: base.entry,
+          slot: weapon ? 'Weapon 1' : getPoe2SquireBaseSlot(slot)!, quality, affixes: [],
+          preservedCustomExplicits: mods.split(/\r?\n/).map(line => line.trim()).filter(Boolean) }));
+      }}>
+      {uiText(locale, '制作并装备', 'Craft & Equip', '製作並裝備')}
+    </button>
+  </fieldset>;
+}
+
 export function ItemsTab() {
   const [anointOpen, setAnointOpen] = useState(false);
   const closeAnoint = useCallback(() => setAnointOpen(false), []);
@@ -232,6 +318,7 @@ export function ItemsTab() {
     treeRevision,
     buildSessionEpoch,
     addItem,
+    transformBuild,
     updateItem,
     equipItem,
     unequipSlot,
@@ -300,6 +387,10 @@ export function ItemsTab() {
   }, [build.game, buildSessionEpoch]);
 
   const ruleset = getRuleset(build.game);
+  const showSquire = hasPoe2SquireUiState(build);
+  const squireSlot = showSquire && isPoe2SquireSlot(selectedSlot) && selectedJewelSocketId === null
+    ? selectedSlot : undefined;
+  const blockedOffhand = showSquire && isSquireOffhandDisabled(build.equipped, build.items);
   const equipmentSlots = useMemo(() => {
     // These imported slots are optional and are absent from the default rulesets.
     const optionalSlots: EquipmentSlotId[] = ['Ring 3', 'Graft 1', 'Graft 2'];
@@ -307,16 +398,17 @@ export function ItemsTab() {
       ...ruleset.equipmentSlots.filter(slot => !POE2_WEAPON_SET_3_SLOTS.includes(slot) || hasThirdWeaponSetState(build)),
       ...(hasThirdWeaponSetState(build) ? POE2_WEAPON_SET_3_SLOTS : []),
       ...(hasExtraRingSlotUiState(build) ? [POE2_EXTRA_RING_SLOT] : []),
+      ...(showSquire ? POE2_SQUIRE_SLOTS : []),
       ...(hasProsperosCoinsUiState(build) ? POE2_PROSPERO_COIN_SLOTS : []),
       ...(isPoe1WickermanActive(build) ? POE1_WICKERMAN_SLOTS : []),
       ...optionalSlots.filter((slot) => Boolean(build.equipped[slot])),
     ])];
-  }, [ruleset.equipmentSlots, build]);
+  }, [ruleset.equipmentSlots, build, showSquire]);
   useEffect(() => {
     setSelectedSlot((slot) => equipmentSlots.includes(slot) ? slot : 'Weapon 1');
   }, [equipmentSlots]);
   const slotGroups = useMemo(() => [
-    ...groupEquipmentSlots(equipmentSlots.filter(slot => !POE1_WICKERMAN_SLOTS.includes(slot))),
+    ...groupEquipmentSlots(equipmentSlots.filter(slot => !POE1_WICKERMAN_SLOTS.includes(slot)), build),
     ...(isPoe1WickermanActive(build) ? [{ id: 'wickerman' as const, slots: [...POE1_WICKERMAN_SLOTS] }] : []),
   ], [equipmentSlots, build]);
 
@@ -333,6 +425,8 @@ export function ItemsTab() {
   const cantUseBodyArmour = useMemo(() => hasCantUseBodyArmour(build), [build]);
 
   const disabledSlots = useMemo<Partial<Record<EquipmentSlotId, string>>>(() => ({
+    ...(blockedOffhand ? { 'Squire Weapon 2': uiText(locale,
+      '侍从正使用双手武器', 'Squire is using a two-handed weapon', '侍從正使用雙手武器') } : {}),
     ...(cantUseBodyArmour ? { 'Body Armour': uiText(locale, '祭礼之雨已禁用', 'Disabled by Bringer of Rain', '祭禮之雨已禁用') } : {}),
     ...(build.game === 'poe2' && equipmentSlots.includes(POE2_EXTRA_RING_SLOT) && !hasPoe2ExtraRingSlotUnlock(build)
       ? {
@@ -352,7 +446,7 @@ export function ItemsTab() {
           uiText(locale, '需分配「普洛斯彼罗之刃」天赋', "Requires Prospero's Blade passive", '需配置「普洛斯彼羅之刃」天賦'),
         ]),
     ),
-  }), [cantUseBodyArmour, build, equipmentSlots, locale]);
+  }), [cantUseBodyArmour, build, equipmentSlots, locale, blockedOffhand]);
 
   const tree = useMemo(() => {
     void treeRevision;
@@ -411,7 +505,12 @@ export function ItemsTab() {
     item: Item,
     preferredSlot: EquipmentSlotId,
   ): EquipmentSlotId => {
-    const { slotType: itemSlotType, weaponStats } = item;
+    if (isPoe2SquireSlot(preferredSlot)) {
+      if (squireSlot) return squireSlot;
+      preferredSlot = getWeaponSlotsForSet(build.activeWeaponSet).main;
+    }
+    const itemSlotType = getPoe2SquireBaseSlot(item.slotType) ?? item.slotType;
+    const { weaponStats } = item;
     if (isPoe2Sceptre(build.game, item.baseName)) return resolveSceptreEquipSlot(build, item, preferredSlot);
     if (build.game === 'poe1' && itemSlotType !== 'Any' && POE1_WICKERMAN_SLOTS.includes(itemSlotType)) {
       return itemSlotType;
@@ -450,18 +549,24 @@ export function ItemsTab() {
   };
 
   const rejectInvalidOffHand = (item: Item, slot: EquipmentSlotId): boolean => {
-    if (!isOffHandWeaponSlot(slot)) return false;
+    if (!isOffHandWeaponSlot(slot) && !isPoe2SquireSlot(slot)) return false;
     const result = validatePoe2OffHandSlot(build, item, slot, locale);
     if (result.valid) return false;
     setStatusMsg({ ok: false, text: result.reason! });
     return true;
   };
 
-  const storedSceptres = useMemo(() => {
-    if (build.game !== 'poe2') return [];
-    const equipped = new Set(Object.values(build.equipped));
-    return Object.values(build.items).filter(item => !equipped.has(item.id) && isPoe2Sceptre(build.game, item.baseName));
-  }, [build.game, build.equipped, build.items]);
+  const stash = useMemo(() => getBuildStashItems(build), [build]);
+  const equipFromStash = (item: Item, slot: EquipmentSlotId) => {
+    if (rejectInvalidOffHand(item, slot)) return;
+    equipItem(slot, item.id);
+    if ((slot.startsWith('Flask ') || slot.startsWith('Charm ')) && !build.activeFlaskSlots?.[slot]) {
+      toggleFlaskActive(slot);
+    }
+    setSelectedSlot(slot);
+    setSelectedJewelSocketId(null);
+    setSelectedSubSocketKey(null);
+  };
 
   const filteredUniques = useMemo(() => {
     const q = uniqueSearch.trim().toLowerCase().replace(/^(?:暗金|传奇|傳奇)\s*/, '');
@@ -469,7 +574,10 @@ export function ItemsTab() {
     for (const u of officialUniques) {
       const allowOff = uniqueSlotFilter === 'Weapon 2' && u.s === 'Weapon 1' &&
         canOfferUniqueOffHand(build.game, u.b, canWield2HIn1H);
-      if (!matchesUniqueSlotFilter(u.s, uniqueSlotFilter, allowOff)) continue;
+      if (squireSlot) {
+        if ((squireSlot === 'Squire Weapon 2' && blockedOffhand) ||
+            !fitsSquireSlot({ baseName: u.b, slotType: u.s }, squireSlot)) continue;
+      } else if (!matchesUniqueSlotFilter(u.s, uniqueSlotFilter, allowOff)) continue;
       if (q) {
         const variants = u.variants ?? (build.game === 'poe2' && u.en === 'Split Personality' ? POE2_SPLIT_PERSONALITY_VARIANTS.map(v => ({ ...v, e: [v.explicit] })) : []);
         if (!matchesUniqueLibrarySearch(u, q, variants)) continue;
@@ -478,7 +586,7 @@ export function ItemsTab() {
       if (list.length >= 60) break;
     }
     return list;
-  }, [officialUniques, uniqueSearch, uniqueSlotFilter, build.game, canWield2HIn1H, treeRevision, locale]);
+  }, [officialUniques, uniqueSearch, uniqueSlotFilter, build.game, canWield2HIn1H, treeRevision, locale, squireSlot, blockedOffhand]);
 
   const handleParse = (autoEquip: boolean) => {
     const parsed = parseItemText(pasteText, undefined, build.game);
@@ -489,6 +597,7 @@ export function ItemsTab() {
 
     const beforeCalc = calc;
     const parsedIsJewel = isJewelItem(parsed, build.game);
+    if (autoEquip && parsedIsJewel && squireSlot && rejectInvalidOffHand(parsed, squireSlot)) return;
     let targetSlot: EquipmentSlotId | undefined;
     let targetJewelEntry: BuildJewelSocketEntry | undefined;
 
@@ -632,7 +741,7 @@ export function ItemsTab() {
     }
     const charmItem = entry.s === 'Charm 1' || item.slotType.startsWith('Charm ');
     const targetSlot =
-      explicitSlot ?? (charmItem
+      squireSlot ?? explicitSlot ?? (charmItem
         ? ((['Charm 1', 'Charm 2', 'Charm 3', 'Charm 4', 'Charm 5', 'Charm 6'] as EquipmentSlotId[])
             .find((slot) => !build.equipped[slot]) ?? 'Charm 1')
         : resolveTargetEquipSlot(item, uniqueSlotFilter === 'Weapon 2' && isPoe2Sceptre(build.game, item.baseName)
@@ -715,7 +824,7 @@ export function ItemsTab() {
 
   const [rankedUniqueUpgrades, setRankedUniqueUpgrades] = useState<RankedUniqueUpgrade[]>([]);
   useEffect(() => {
-    if (!advisorOpen) {
+    if (!advisorOpen || squireSlot) {
       setRankedUniqueUpgrades([]);
       return;
     }
@@ -730,7 +839,7 @@ export function ItemsTab() {
     return () => {
       cancelled = true;
     };
-  }, [advisorOpen, build, selectedSlot, advisorSort, treeRevision, locale]);
+  }, [advisorOpen, build, selectedSlot, advisorSort, treeRevision, locale, squireSlot]);
 
   const itemSets = useMemo(
     () =>
@@ -989,7 +1098,9 @@ export function ItemsTab() {
               <div key={slot} className="space-y-1">
                 <div
                   data-testid={`equipment-slot-${slot}`}
+                  aria-disabled={slot === 'Squire Weapon 2' && blockedOffhand && !item}
                   onClick={() => {
+                    if (slot === 'Squire Weapon 2' && blockedOffhand && !item) return;
                     setSelectedSlot(slot);
                     setSelectedSubSocketKey(null);
                     setSelectedJewelSocketId(null);
@@ -998,7 +1109,7 @@ export function ItemsTab() {
                     isSelected ? 'ring-1 ring-amber-500/70 bg-[#191e2c]' : 'hover:bg-[#171b27]'
                   }`}
                 >
-                  <ItemIcon game={build.game} item={item} slotHint={slot} size="sm" decorative />
+                  <ItemIcon game={build.game} item={item} slotHint={getPoe2SquireBaseSlot(slot) ?? slot} size="sm" decorative />
                   <div className="min-w-0 flex-1 basis-28">
                     <div className="text-[11px] text-zinc-400 flex items-center gap-1.5 flex-wrap">
                       <span>{getSlotLabel(locale, slot)}</span>
@@ -1046,7 +1157,7 @@ export function ItemsTab() {
                   </div>
                   {item && (
                     <div className="flex flex-wrap items-center gap-1 shrink-0 max-w-full">
-                      <button
+                      {!isPoe2SquireSlot(slot) && <button
                         type="button"
                         data-testid={`equipment-compare-${slot}`}
                         onClick={(e) => {
@@ -1061,7 +1172,7 @@ export function ItemsTab() {
                       >
                         <GitCompareArrows className="w-3 h-3" />
                         {uiText(locale, '对比 / 编辑', 'Compare / Edit')}
-                      </button>
+                      </button>}
                       {slot.startsWith('Flask ') && (
                         <button
                           type="button"
@@ -1342,6 +1453,64 @@ export function ItemsTab() {
           />
         )}
 
+        {stash.length > 0 && (
+          <section data-testid="build-stash-items" className="pob-panel min-w-0 space-y-2 rounded-lg p-3">
+            <h3 className="text-xs font-semibold text-amber-200">
+              {uiText(locale, '构筑暂存箱（未装备物品）', 'Build Stash (Unequipped Items)', '流派暫存箱（未裝備物品）')} · {stash.length}
+            </h3>
+            <div className="max-h-64 space-y-2 overflow-y-auto">
+              {stash.map(({ item, target }) => {
+                const jewel = isJewelItem(item, build.game);
+                const socket = jewel ? findCompatibleTargetJewelSocket(item) : undefined;
+                const pair = selectedWeaponPair(build, selectedSlot);
+                const preferredSlot = isPoe2SquireSlot(selectedSlot) ? pair.main : selectedSlot;
+                const playerSlot = resolveTargetEquipSlot(item, preferredSlot);
+                const removable = canRemoveItem(build, item.id);
+                return <div key={item.id} className="flex min-w-0 flex-wrap items-center gap-2 rounded bg-[#101521] p-2 text-xs">
+                  <ItemIcon game={build.game} item={item} size="sm" decorative />
+                  <details className="min-w-0 flex-1 basis-40 [overflow-wrap:anywhere]">
+                    <summary className="cursor-pointer text-zinc-200">{displayInfo(item).listTitle}
+                      <span className="ml-2 text-sky-300">{uiText(locale, '查看', 'Inspect', '查看')}</span>
+                    </summary>
+                    <div className="mt-1 text-zinc-400">{displayBase(item)}</div>
+                    {getDisplayItemModEntries([...item.implicits, ...item.explicits], item.variant ?? item.selectedVariant)
+                      .map((entry, index) => <div className="text-blue-300" key={index}>{formatItemMod(entry.text)}</div>)}
+                  </details>
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    {target && <button type="button" data-testid={`stash-equip-squire-${item.id}`}
+                      className="rounded border border-amber-500/50 bg-amber-500/20 px-2 py-1 text-amber-200"
+                      title={getSlotLabel(locale, target)} onClick={() => equipFromStash(item, target)}>
+                      {uiText(locale, '装备给侍从', 'Equip to Squire', '裝備給侍從')}
+                    </button>}
+                    {jewel ? <button type="button" disabled={!socket} className="rounded bg-sky-500/15 px-2 py-1 text-sky-200 disabled:opacity-40"
+                      onClick={() => {
+                        if (!socket) return;
+                        socketJewel(socket.nodeId, item);
+                        setSelectedJewelSocketId(socket.nodeId);
+                        setSelectedSubSocketKey(null);
+                      }}>{uiText(locale, '插入珠宝', 'Socket Jewel', '插入珠寶')}</button>
+                    : isPoe2Sceptre(build.game, item.baseName) ? (['main', 'off'] as const).map(hand => (
+                      <button type="button" key={hand} className="rounded px-2 py-1 bg-amber-500/15 text-amber-200"
+                        onClick={() => equipFromStash(item, pair[hand])}>
+                        {hand === 'main' ? uiText(locale, '主手', 'Main', '主手') : uiText(locale, '副手', 'Off', '副手')}
+                      </button>
+                    )) : <button type="button" title={getSlotLabel(locale, playerSlot)} disabled={!!disabledSlots[playerSlot]}
+                      className="rounded bg-sky-500/15 px-2 py-1 text-sky-200 disabled:opacity-40"
+                      onClick={() => equipFromStash(item, playerSlot)}>
+                      {uiText(locale, '装备给角色', 'Equip to Player', '裝備給角色')}
+                    </button>}
+                    <button type="button" disabled={!removable} className="rounded px-2 py-1 text-rose-300 disabled:opacity-40"
+                      title={removable ? undefined : uiText(locale, '其他配装或天赋树正在使用', 'Used in another item set or tree', '其他配裝或天賦樹正在使用')}
+                      onClick={() => transformBuild(cur => removeBuildItem(cur, item.id))}>
+                      {uiText(locale, '移除', 'Remove', '移除')}
+                    </button>
+                  </div>
+                </div>;
+              })}
+            </div>
+          </section>
+        )}
+
         {/* Selected Slot Item Tooltip Card */}
         <div
           data-testid="items-workspace-split"
@@ -1353,7 +1522,7 @@ export function ItemsTab() {
         <div className="pob-panel rounded-lg p-3 min-w-0 break-words">
           {tradeWeightedOpen && (
             <Suspense fallback={null}>
-              <TradeWeightedSumModal selectedSlot={selectedSlot} onClose={closeTradeWeighted} />
+              <TradeWeightedSumModal selectedSlot={getPoe2SquireBaseSlot(selectedSlot) ?? selectedSlot} onClose={closeTradeWeighted} />
             </Suspense>
           )}
           {rareTradeTarget && (
@@ -1386,7 +1555,7 @@ export function ItemsTab() {
               {locale === 'zh-TW' ? '智慧淘裝 (加權)' : uiText(locale, '智能淘装 (加权)', 'Trade (Weighted)')}
             </button>
             {build.game === 'poe2' && <button type="button" data-testid="open-poe2-jewel-workshop-btn" onClick={() => setPoe2WorkshopOpen(true)} className="rounded border border-purple-500/50 px-3 py-2 text-xs text-purple-200">{uiText(locale, '特殊珠宝工坊', 'Jewel Workshop', '特殊珠寶工坊')}</button>}
-            {build.game === 'poe2' && (
+            {build.game === 'poe2' && !squireSlot && (
               <button
                 type="button"
                 data-testid="send-to-crafting-bench-btn"
@@ -1658,7 +1827,15 @@ export function ItemsTab() {
                   {disabledSlots[selectedSlot]}
                 </span>
               )}
-              <button
+              {squireSlot ? equippedItem && <>
+                <button type="button" className="rounded bg-zinc-800 px-2 py-1 text-xs" onClick={() => unequipSlot(squireSlot)}>
+                  {uiText(locale, '卸下', 'Unequip', '卸下')}
+                </button>
+                {canRemoveItem(build, equippedItem.id, squireSlot) && <button type="button" className="rounded bg-rose-950 px-2 py-1 text-xs text-rose-200"
+                  onClick={() => transformBuild(cur => removeBuildItem(cur, equippedItem.id, squireSlot))}>
+                  {uiText(locale, '删除', 'Delete', '刪除')}
+                </button>}
+              </> : <button
                 type="button"
                 data-testid="equipment-compare-active"
                 onClick={() => setCompareSlot(selectedSlot)}
@@ -1667,8 +1844,8 @@ export function ItemsTab() {
               >
                 <GitCompareArrows className="w-3 h-3" />
                 {uiText(locale, '对比 / 编辑', 'Compare / Edit')}
-              </button>
-              {equippedItem && isCraftableEquipmentSlot(selectedSlot) && (
+              </button>}
+              {!squireSlot && equippedItem && isCraftableEquipmentSlot(selectedSlot) && (
                 <button
                   type="button"
                   data-testid="load-equipped-to-workbench-btn"
@@ -1724,9 +1901,9 @@ export function ItemsTab() {
                           item: equippedItem,
                           game: build.game,
                           realm: tradeRealm,
-                          affixes: extractItemTradeAffixes(equippedItem, build.game, '80', selectedSlot),
+                          affixes: extractItemTradeAffixes(equippedItem, build.game, '80', getPoe2SquireBaseSlot(selectedSlot) ?? selectedSlot),
                           restrictBaseType: true,
-                          slotOverride: selectedSlot,
+                          slotOverride: getPoe2SquireBaseSlot(selectedSlot) ?? selectedSlot,
                         }).tradeUrl
                       : buildItemTradeSearchUrl(equippedItem, build.game, {
                           realm: tradeRealm,
@@ -1735,7 +1912,7 @@ export function ItemsTab() {
                   onClick={(e) => {
                     if (equippedItem.rarity === 'RARE' || equippedItem.rarity === 'MAGIC') {
                       e.preventDefault();
-                      setRareTradeTarget({ item: equippedItem, slot: selectedSlot });
+                      setRareTradeTarget({ item: equippedItem, slot: getPoe2SquireBaseSlot(selectedSlot) ?? selectedSlot });
                     }
                   }}
                   target="_blank"
@@ -1936,7 +2113,10 @@ export function ItemsTab() {
         {/* Upgraded Prefix / Suffix Rare Item Crafting Workbench */}
         {!activeJewelEntry && isCraftableEquipmentSlot(selectedSlot) && (
           <div className="xl:col-span-7 min-w-0">
-            <RareWorkbenchPanel
+            {squireSlot ? <SquireWorkbench key={squireSlot} slot={squireSlot} bases={allBases} locale={locale}
+              item={equippedItem} disabled={!!disabledSlots[squireSlot]}
+              onEquip={item => { if (!rejectInvalidOffHand(item, squireSlot)) addItem(item, squireSlot); }} />
+            : <RareWorkbenchPanel
               selectedSlot={selectedSlot}
               allBases={allBases}
               equippedItem={equippedItem}
@@ -1956,13 +2136,13 @@ export function ItemsTab() {
                   ),
                 });
               }}
-            />
+            />}
           </div>
         )}
         </div>
 
         {/* Smart Unique Upgrade Advisor (live DPS/EHP ranking for selected slot) */}
-        <div className="pob-panel rounded-lg p-4 space-y-3 border-emerald-500/30 min-w-0">
+        {!squireSlot && <div className="pob-panel rounded-lg p-4 space-y-3 border-emerald-500/30 min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
               <TrendingUp className="w-4 h-4" />
@@ -2085,7 +2265,7 @@ export function ItemsTab() {
               </div>
             )
           )}
-        </div>
+        </div>}
 
         {/* Official Bilingual Unique Item Browser (1,304 PoE 1 / 427 PoE 2 Uniques) */}
         <div className="pob-panel rounded-lg p-4 space-y-3 min-w-0">
@@ -2106,7 +2286,7 @@ export function ItemsTab() {
                   className="pob-input rounded pl-7 pr-2 py-1 text-xs w-52 max-w-full"
                 />
               </div>
-              <select
+              {squireSlot ? <span className="text-xs text-amber-200">{getSlotLabel(locale, squireSlot)}</span> : <select
                 value={uniqueSlotFilter}
                 onChange={(e) => setUniqueSlotFilter(e.target.value as (typeof UNIQUE_SLOT_FILTERS)[number])}
                 className="pob-input rounded px-2 py-1 text-xs"
@@ -2122,7 +2302,7 @@ export function ItemsTab() {
                           : getSlotLabel(locale, sf)}
                   </option>
                 ))}
-              </select>
+              </select>}
             </div>
           </div>
 
@@ -2168,7 +2348,7 @@ export function ItemsTab() {
                         ? uiText(locale, '添加', 'Add')
                         : t(locale, 'items.equip')}
                     </button>
-                    {u.s === 'Weapon 1' &&
+                    {!squireSlot && u.s === 'Weapon 1' &&
                       canOfferUniqueOffHand(build.game, u.b, canWield2HIn1H) && (
                         <button
                           type="button"
@@ -2211,28 +2391,6 @@ export function ItemsTab() {
             )}
           </div>
         </div>
-
-        {storedSceptres.length > 0 && (
-          <div className="pob-panel rounded-lg p-4 space-y-2 min-w-0">
-            <h3 className="text-xs font-bold text-amber-200">{uiText(locale, '库存权杖', 'Stored Sceptres', '庫存權杖')}</h3>
-            {storedSceptres.map(item => (
-              <div key={item.id} className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="min-w-0 flex-1 truncate">{displayName(item)}</span>
-                {(['main', 'off'] as const).map(hand => (
-                  <button type="button" key={hand} className="rounded px-2 py-1 bg-amber-500/15 text-amber-200"
-                    onClick={() => {
-                      const slot = selectedWeaponPair(build, selectedSlot)[hand];
-                      if (rejectInvalidOffHand(item, slot)) return;
-                      equipItem(slot, item.id);
-                      setSelectedSlot(slot);
-                    }}>
-                    {hand === 'main' ? uiText(locale, '主手', 'Main', '主手') : uiText(locale, '副手', 'Off', '副手')}
-                  </button>
-                ))}
-              </div>
-            ))}
-          </div>
-        )}
 
         {/* Bilingual Ctrl+C Item Text Parser */}
         <div className="pob-panel rounded-lg p-4 space-y-3 min-w-0">

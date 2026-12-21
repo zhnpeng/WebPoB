@@ -1,4 +1,5 @@
-import { getWeaponSetRomanLabel, hasThirdWeaponSetState } from '@webpob/core';
+import { getWeaponSetRomanLabel, hasThirdWeaponSetState, isPoe2SquireGem } from '@webpob/core';
+import { getEquipmentSlotGroupLabel } from '../utils/itemSlotGroups';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { isPublicGem, resolveGemPresetTarget, type SkillGroupGemPreset } from '../utils/gemEngravingModel';
@@ -1164,6 +1165,7 @@ export function SkillsTab() {
     calc,
     treeRevision,
     setMainSkillGroup,
+    setActiveTab,
     addSkillGroup,
     addGrantedSkillGroup,
     removeSkillGroup,
@@ -1179,6 +1181,7 @@ export function SkillsTab() {
     autoPickBestDpsSkill,
   } = useWebPobStore();
 
+  const squireWeapon = build.items[build.equipped['Squire Weapon 1'] ?? ''];
   const spiritRows = useMemo(() => buildSpiritSkillRows(build, calc), [build, calc, treeRevision]);
 
   const skillSets =
@@ -2023,6 +2026,18 @@ export function SkillsTab() {
                 ))}
               </div>
 
+              {build.game === 'poe2' && group.gems.some(isPoe2SquireGem) && (
+                <div data-testid="skills-squire-gear-summary" className="flex min-w-0 flex-wrap items-center gap-2 rounded border border-[#364058] bg-[#101521] p-2 text-xs">
+                  <span className="min-w-0 flex-1 basis-32 break-words text-zinc-300">
+                    {getSlotLabel(locale, 'Squire Weapon 1')} · {squireWeapon
+                      ? resolveLocalizedItemDisplay(squireWeapon, locale, build.game).listTitle
+                      : uiText(locale, '未装备', 'Empty', '未裝備')}
+                  </span>
+                  <button type="button" className="rounded bg-amber-500/15 px-2 py-1 text-amber-200" onClick={() => setActiveTab('items')}>
+                    {getEquipmentSlotGroupLabel('squire', locale)} →
+                  </button>
+                </div>
+              )}
               {/* Gems List */}
               <div className="space-y-1.5">
                 {group.gems.map((gemInst) => {
