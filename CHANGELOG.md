@@ -1,3 +1,7 @@
+## v0.9.66 - 2026-12-21
+
+- PoE 2 1.0 official campaign quest reward icons, multi-choice branch badges, character import matching, and Broken Boss Faces parsing
+
 ## v0.9.65 - 2026-12-21
 
 - Temporarily disable XML/ZIP/folder import-export UI and restore local JSON library backup (v0.9.65)
