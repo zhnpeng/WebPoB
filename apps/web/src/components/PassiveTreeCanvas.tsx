@@ -2721,18 +2721,27 @@ export function PassiveTreeCanvas() {
           };
           drawLayer(spritePlan.frame, spritePlan.frameDiameterScale);
           drawLayer(spritePlan.icon, spritePlan.iconRadiusScale);
+          if (isAllocatedNode) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(node.x, node.y, r * spritePlan.frameDiameterScale * 0.98, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(243, 204, 130, 0.72)';
+            ctx.lineWidth = Math.max(4, 1.5 * invZoom);
+            ctx.stroke();
+            ctx.restore();
+          }
           if (spritePlan.badge && spritePlan.badgeDiameterScale) {
-            // Keep the selected potion or relic visible beside its number.
-            drawLayer(spritePlan.badge, spritePlan.badgeDiameterScale, 0.48 * r);
+            // Place the golden choice number cleanly at the lower-right corner of the disc.
+            drawLayer(spritePlan.badge, spritePlan.badgeDiameterScale, 0.82 * r);
           }
           if (node.isQuestReward && isAllocatedNode && node.variantEffects?.length &&
               !getSelectedPassiveVariantEffect(node, build.tree.masteryEffects[node.id])) {
             ctx.save();
             ctx.beginPath();
-            ctx.arc(node.x, node.y, r * spritePlan.frameDiameterScale + 2 * invZoom, 0, Math.PI * 2);
+            ctx.arc(node.x, node.y, r * spritePlan.frameDiameterScale + 4 * invZoom, 0, Math.PI * 2);
             ctx.setLineDash([4 * invZoom, 3 * invZoom]);
             ctx.strokeStyle = 'rgba(251, 191, 36, 0.9)';
-            ctx.lineWidth = Math.max(3, 1.6 * invZoom);
+            ctx.lineWidth = Math.max(4, 1.7 * invZoom);
             ctx.stroke();
             ctx.restore();
           }
@@ -2824,7 +2833,9 @@ export function PassiveTreeCanvas() {
           ctx.lineWidth = Math.max(7, (activeSet ? 2.2 : 1.3) * invZoom);
           ctx.stroke();
         } else if (isPreview || isHovered) {
-          const accentR = r * (spritePlan.frameDiameterScale * 0.52);
+          const accentR = spritePlan.frameBelowIcon
+            ? r * spritePlan.frameDiameterScale
+            : r * (spritePlan.frameDiameterScale * 0.52);
           ctx.beginPath();
           ctx.arc(node.x, node.y, accentR, 0, Math.PI * 2);
           ctx.strokeStyle = isPreview ? 'rgba(251, 191, 36, 0.92)' : 'rgba(243, 204, 130, 0.85)';

@@ -76,7 +76,7 @@ describe('Official Passive Tree Node Sprite Manifests (PoE 1 & PoE 2)', () => {
           const icons = state === 'allocated' ? manifest.activeIcons : manifest.inactiveIcons;
           const plan = resolveNodeSpriteDrawPlan({ manifest, treeVersion: tree.version, node, state });
           expect(plan).toMatchObject({
-            frameBelowIcon: true, frameDiameterScale: 1.48, iconRadiusScale: 0.66,
+            frameBelowIcon: true, frameDiameterScale: 1.48, iconRadiusScale: 1.33,
             frame: slice(manifest.frames[key]!), icon: slice(icons[id]!),
           });
           expect(plan?.badge).toBeUndefined();
@@ -98,7 +98,7 @@ describe('Official Passive Tree Node Sprite Manifests (PoE 1 & PoE 2)', () => {
           expect(manifest.variantEffectIcons![effect.id]).toBe(id);
           const params = { manifest, treeVersion: tree.version, node, selectedVariantEffectId: index ? String(effect.id) : effect.id };
           expect(resolveNodeSpriteDrawPlan({ ...params, state: 'allocated' })).toMatchObject({
-            icon: slice(manifest.activeIcons[id]!), badge: slice(manifest.questChoiceNumbers![index + 1]!), badgeDiameterScale: 0.78,
+            icon: slice(manifest.activeIcons[id]!), badge: slice(manifest.questChoiceNumbers![index + 1]!), badgeDiameterScale: 0.72,
           });
           for (const state of ['canAllocate', 'unallocated'] as const) {
             const plan = resolveNodeSpriteDrawPlan({ ...params, state });

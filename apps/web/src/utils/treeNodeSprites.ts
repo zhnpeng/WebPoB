@@ -253,7 +253,8 @@ export function getNodeSpriteScales(
     }
   }
   if (node.isQuestReward) {
-    return { iconRadiusScale: 0.66, frameDiameterScale: 1.48, jewelDiameterScale: 1 };
+    // Match upstream PoB2 PassiveTree.lua quest proportions (icon 72 / overlay 80 = 0.90).
+    return { iconRadiusScale: 1.33, frameDiameterScale: 1.48, jewelDiameterScale: 1 };
   }
   // PoE 2 calibrated to BC7 cropped frames (normal 102px, notable/jewel 151px, keystone 217px, asc 168/216px)
   if (node.ascendancyId) {
@@ -344,7 +345,7 @@ export function resolveNodeSpriteDrawPlan(params: {
 
   // Keep a complete vector node while either required sheet is loading or unavailable.
   if (!icon || !frame) return null;
-  if (isQuest) return { icon, frame, ...scales, frameBelowIcon: true, badge, badgeDiameterScale: 0.78 };
+  if (isQuest) return { icon, frame, ...scales, frameBelowIcon: true, badge, badgeDiameterScale: 0.72 };
   return { icon, frame, ...scales };
 }
 
