@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.67",
+      "tag": "v0.9.67",
+      "commit": "1774d7dc",
+      "deploymentId": "0fbbc3fe-70d2-4f36-a0e1-35970affc198",
+      "previewUrl": "https://0fbbc3fe.webpob.pages.dev",
+      "branch": "main",
+      "notes": "PoE 2 in-game Skills UI alignment (Game View, horizontal 1+5 sockets, Support Gem Capacity, Gemcutting) and PoE 2 .build Build Overview & Per-Slot Gear Notes editor",
+      "status": "active",
+      "deployedAt": "2026-12-22T02:29:01.604Z"
+    },
+    {
       "version": "0.9.66",
       "tag": "v0.9.66",
       "commit": "fe6b85ab",
@@ -11,7 +22,7 @@
       "previewUrl": "https://91d058da.webpob.pages.dev",
       "branch": "main",
       "notes": "PoE 2 1.0 official campaign quest reward icons, multi-choice branch badges, character import matching, and Broken Boss Faces parsing",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-21T16:14:13.089Z"
     },
     {
@@ -1345,5 +1356,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-21T16:14:13.089Z"
+  "updatedAt": "2026-12-22T02:29:01.604Z"
 }
