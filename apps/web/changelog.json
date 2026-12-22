@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.9.67",
+    "date": "2026-12-22",
+    "notes": {
+      "zh-CN": [
+        "PoE 2 技能页面全面升级为游戏内风格「游戏视图」（默认开启，支持在顶部随时一键切回「经典列表」）：顶部新增与游戏一致的「辅助宝石上限：力量／敏捷／智慧（已用／上限）」属性容量与精魂保留总览；每条技能采用双层横向卡片——上排整合主技能图标、等级与品质、武器组 I／II／III、实时伤害胶囊（点击展开详情与宝石微调抽屉）及精魂持续技能菱形开关，下排还原横向 1 主技能 + 5 圆形辅助宝石孔位轨道，支持点击空孔快捷新增、悬停查看游戏风格技能宝石卡片及不兼容红框提醒；「宝石切割」面板同步升级暗金配色、已装备等级标识与「已装备」快捷筛选。",
+        "PoE 2 游戏内构筑规划器（.build）新增「构筑说明」与「逐装备备注」编辑功能：支持在导入／导出页为构筑撰写总览说明，并为任意装备、药剂与护符槽位补充必选词缀、可妥协属性与过渡平替备注，内置快捷高亮标签、一键模板与暗色游戏内悬浮提示实时预览，并随本地 BD 库与分享码无损保存。"
+      ],
+      "zh-TW": [
+        "PoE 2 技能頁面全面升級為遊戲內風格「遊戲視圖」（預設開啟，支援在頂部隨時一鍵切回「經典列表」）：頂部新增與遊戲一致的「輔助寶石上限：力量／敏捷／智慧（已用／上限）」屬性容量與精魂保留總覽；每條技能採用雙層橫向卡片——上排整合主技能圖示、等級與品質、武器組 I／II／III、即時傷害膠囊（點擊展開詳情與寶石微調抽屜）及精魂持續技能菱形開關，下排還原橫向 1 主技能 + 5 圓形輔助寶石孔位軌道，支援點擊空孔快捷新增、懸停檢視遊戲風格技能寶石卡片及不相容紅框提醒；「寶石切割」面板同步升級暗金配色、已裝備等級標記與「已裝備」快捷篩選。",
+        "PoE 2 遊戲內構築規劃器（.build）新增「構築說明」與「逐裝備備註」編輯功能：支援在匯入／匯出頁為構築撰寫總覽說明，並為任意裝備、藥劑與護符欄位補充必選詞綴、可妥協屬性與過渡平替備註，內建快捷高亮標籤、一鍵範本與暗色遊戲內懸浮提示即時預覽，並隨本機流派庫與分享碼無損保存。"
+      ],
+      "en": [
+        "Redesigned the PoE 2 Skills tab to match the in-game Skills panel (enabled by default as Game View, with a one-click Classic List switcher): added the in-game Support Gem Capacity bar (Strength / Dexterity / Intelligence used vs. cap) alongside Spirit reservation summary, compact two-tier skill cards with inline level/quality, Weapon Set I/II/III pills, an expandable damage readout drawer, persistent Spirit diamond toggles, and a horizontal 1-primary + 5-circular support socket rail with click-to-add empty sockets, hover game-style gem tooltips, and incompatibility rings; PoE 2 Gemcutting also gained antique-gold styling, equipped level badges, and an Equipped filter.",
+        "Added Build Overview and Per-Slot Gear Notes editing for PoE 2 In-Game Build Planner (.build) files under Import / Export: write overview guides and must-have, acceptable compromise, or budget swap notes for any equipment, flask, or charm slot with quick highlight tags, a one-click template, live in-game tooltip previews, and lossless persistence across Local Build Library and share codes."
+      ]
+    }
+  },
+  {
     "version": "0.9.66",
     "date": "2026-12-21",
     "notes": {
