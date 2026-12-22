@@ -30,7 +30,10 @@ function isAttrNameChar(code: number): boolean {
     (code >= 48 && code <= 57) || // 0-9
     code === 95 || // _
     code === 58 || // :
-    code === 45 // -
+    code === 45 || // -
+    code === 46 || // .
+    code === 0xb7 ||
+    code >= 0xc0
   );
 }
 
@@ -52,8 +55,16 @@ export function parseAttributes(tagHeader: string): Record<string, string> {
   let count = 0;
 
   while (i < len) {
-    // Advance to the start of the next candidate attribute name
+    // Advance to the start of the next candidate attribute name, skipping any stray quoted strings
     while (i < len && !isAttrNameChar(tagHeader.charCodeAt(i))) {
+      const chCode = tagHeader.charCodeAt(i);
+      if (chCode === 34 || chCode === 39) {
+        const close = tagHeader.indexOf(chCode === 34 ? '"' : "'", i + 1);
+        if (close !== -1) {
+          i = close + 1;
+          continue;
+        }
+      }
       i++;
     }
     if (i >= len) break;
@@ -77,13 +88,18 @@ export function parseAttributes(tagHeader: string): Record<string, string> {
     while (i < len && isAsciiWhitespace(tagHeader.charCodeAt(i))) {
       i++;
     }
-    if (i >= len || tagHeader.charCodeAt(i) !== 34 /* '"' */) {
+    if (i >= len) {
       continue;
     }
-    i++; // consume opening '"'
+    const quoteCode = tagHeader.charCodeAt(i);
+    if (quoteCode !== 34 /* '"' */ && quoteCode !== 39 /* "'" */) {
+      continue;
+    }
+    const quoteChar = quoteCode === 34 ? '"' : "'";
+    i++; // consume opening quote
 
     const valStart = i;
-    const closeQuote = tagHeader.indexOf('"', valStart);
+    const closeQuote = tagHeader.indexOf(quoteChar, valStart);
     if (closeQuote === -1) {
       throw new Error('Malformed XML tag header: unterminated attribute quote.');
     }

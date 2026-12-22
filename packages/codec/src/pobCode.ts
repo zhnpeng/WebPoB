@@ -1573,20 +1573,58 @@ function unwrapXmlTextContent(raw: string): string {
   return out;
 }
 
+const XML_OPEN_NAME_RE = /<([\p{L}_:][\p{L}\p{N}_:.-]*)/uy;
+const XML_CLOSE_TAG_RE = /<\/([\p{L}_:][\p{L}\p{N}_:.-]*)\s*>/uy;
+
+function matchXmlCloseTag(src: string, lt: number): { tagLower: string; nextIndex: number } | null {
+  XML_CLOSE_TAG_RE.lastIndex = lt;
+  const match = XML_CLOSE_TAG_RE.exec(src);
+  if (!match) return null;
+  return { tagLower: match[1]!.toLowerCase(), nextIndex: XML_CLOSE_TAG_RE.lastIndex };
+}
+
+function pushXmlTagStack(stack: string[], counts: Map<string, number>, tagLower: string): void {
+  stack.push(tagLower);
+  counts.set(tagLower, (counts.get(tagLower) ?? 0) + 1);
+}
+
+function popXmlTagStack(stack: string[], counts: Map<string, number>, closeTagLower: string): boolean {
+  if (!counts.get(closeTagLower)) return false;
+  while (stack.length > 0) {
+    const popped = stack.pop()!;
+    const remaining = (counts.get(popped) ?? 1) - 1;
+    if (remaining <= 0) {
+      counts.delete(popped);
+    } else {
+      counts.set(popped, remaining);
+    }
+    if (popped === closeTagLower) return true;
+  }
+  return false;
+}
+
 /**
- * Quote-aware XML opening tag scanner so `>` or `/>` inside quoted attribute values
- * (e.g. `name="A > B"` or `label="A /> B"`) never terminate or misclassify a tag.
+ * Quote-aware O(n) XML opening tag scanner so `>` or `/>` inside single- or double-quoted
+ * attribute values (e.g. `name="A > B"` or `name='A /> B'`) never terminate or misclassify
+ * a tag, while unquoted `<` aborts immediately to avoid quadratic rescanning on malformed input.
  */
 function readXmlOpenTag(
   src: string,
   lt: number,
 ): { tagName: string; tagLower: string; attrText: string; selfClosing: boolean; nextIndex: number } | null {
-  const nameMatch = /^<([A-Za-z][A-Za-z0-9:_-]*)/.exec(src.slice(lt));
+  XML_OPEN_NAME_RE.lastIndex = lt;
+  const nameMatch = XML_OPEN_NAME_RE.exec(src);
   if (!nameMatch) return null;
   const tagName = nameMatch[1]!;
-  let pos = lt + nameMatch[0].length;
-  // Require tag name boundary (whitespace, '/', or '>').
-  if (pos < src.length && !/[\s/>]/.test(src[pos]!)) return null;
+  let pos = XML_OPEN_NAME_RE.lastIndex;
+  // Require XML tag name boundary (whitespace, '>', or '/>').
+  if (pos >= src.length) return null;
+  const boundary = src[pos]!;
+  if (boundary === '/') {
+    if (src[pos + 1] !== '>') return null;
+  } else if (!/[\s>]/.test(boundary)) {
+    return null;
+  }
 
   const attrStart = pos;
   let quote: '"' | "'" | null = null;
@@ -1602,16 +1640,12 @@ function readXmlOpenTag(
       pos += 1;
       continue;
     }
+    if (ch === '<') {
+      return null;
+    }
     if (ch === '>') {
-      let attrEnd = pos;
-      let selfClosing = false;
-      while (attrEnd > attrStart && /\s/.test(src[attrEnd - 1]!)) {
-        attrEnd -= 1;
-      }
-      if (attrEnd > attrStart && src[attrEnd - 1] === '/') {
-        selfClosing = true;
-        attrEnd -= 1;
-      }
+      const selfClosing = pos > attrStart && src[pos - 1] === '/';
+      const attrEnd = selfClosing ? pos - 1 : pos;
       return {
         tagName,
         tagLower: tagName.toLowerCase(),
@@ -1641,13 +1675,57 @@ function skipXmlSpecial(src: string, lt: number): number | null {
   return null;
 }
 
+function findMatchingXmlClose(
+  src: string,
+  startIndex: number,
+  openTagLower: string,
+): { contentEnd: number; nextIndex: number } | null {
+  const stack: string[] = [];
+  const counts = new Map<string, number>();
+  pushXmlTagStack(stack, counts, openTagLower);
+  let j = startIndex;
+  while (j < src.length) {
+    const nextLt = src.indexOf('<', j);
+    if (nextLt === -1) return null;
+    const skipped = skipXmlSpecial(src, nextLt);
+    if (skipped !== null) {
+      j = skipped;
+      continue;
+    }
+    if (src.startsWith('</', nextLt)) {
+      const close = matchXmlCloseTag(src, nextLt);
+      if (!close) {
+        j = nextLt + 2;
+        continue;
+      }
+      popXmlTagStack(stack, counts, close.tagLower);
+      if (stack.length === 0) {
+        return { contentEnd: nextLt, nextIndex: close.nextIndex };
+      }
+      j = close.nextIndex;
+      continue;
+    }
+    const nested = readXmlOpenTag(src, nextLt);
+    if (!nested) {
+      j = nextLt + 1;
+      continue;
+    }
+    if (!nested.selfClosing) {
+      pushXmlTagStack(stack, counts, nested.tagLower);
+    }
+    j = nested.nextIndex;
+  }
+  return null;
+}
+
 /**
- * Locates a direct root child `<WebPoBPlanner ...>...</WebPoBPlanner>` element (`depth === 1`)
- * using quote-aware tag scanning while tracking nesting depth and consistently skipping
+ * Locates a direct root child `<WebPoBPlanner ...>...</WebPoBPlanner>` element (`stack.length === 1`)
+ * using quote-aware tag scanning while tracking element nesting and consistently skipping
  * processing instructions (`<?...?>`), comments (`<!--...-->`), and `<![CDATA[...]]>` blocks.
  */
 function findRootWebPoBPlannerXml(xml: string): { attrText: string; body: string } | null {
-  let depth = 0;
+  const stack: string[] = [];
+  const counts = new Map<string, number>();
   let i = 0;
   while (i < xml.length) {
     const lt = xml.indexOf('<', i);
@@ -1658,13 +1736,13 @@ function findRootWebPoBPlannerXml(xml: string): { attrText: string; body: string
       continue;
     }
     if (xml.startsWith('</', lt)) {
-      const closeMatch = /^<\/([A-Za-z][A-Za-z0-9:_-]*)\s*>/.exec(xml.slice(lt));
-      if (!closeMatch) {
+      const close = matchXmlCloseTag(xml, lt);
+      if (!close) {
         i = lt + 2;
         continue;
       }
-      depth = Math.max(0, depth - 1);
-      i = lt + closeMatch[0].length;
+      popXmlTagStack(stack, counts, close.tagLower);
+      i = close.nextIndex;
       continue;
     }
     const open = readXmlOpenTag(xml, lt);
@@ -1673,45 +1751,15 @@ function findRootWebPoBPlannerXml(xml: string): { attrText: string; body: string
       continue;
     }
 
-    if (depth === 1 && open.tagLower === 'webpobplanner') {
+    if (stack.length === 1 && open.tagLower === 'webpobplanner') {
       if (open.selfClosing) return { attrText: open.attrText, body: '' };
-      let innerDepth = 1;
-      let j = open.nextIndex;
-      while (j < xml.length) {
-        const nextLt = xml.indexOf('<', j);
-        if (nextLt === -1) return null;
-        const innerSkipped = skipXmlSpecial(xml, nextLt);
-        if (innerSkipped !== null) {
-          j = innerSkipped;
-          continue;
-        }
-        if (xml.startsWith('</', nextLt)) {
-          const closeMatch = /^<\/([A-Za-z][A-Za-z0-9:_-]*)\s*>/.exec(xml.slice(nextLt));
-          if (!closeMatch) {
-            j = nextLt + 2;
-            continue;
-          }
-          innerDepth -= 1;
-          if (innerDepth === 0) {
-            return closeMatch[1]!.toLowerCase() === 'webpobplanner'
-              ? { attrText: open.attrText, body: xml.slice(open.nextIndex, nextLt) }
-              : null;
-          }
-          j = nextLt + closeMatch[0].length;
-          continue;
-        }
-        const nestedOpen = readXmlOpenTag(xml, nextLt);
-        if (!nestedOpen) {
-          j = nextLt + 1;
-          continue;
-        }
-        if (!nestedOpen.selfClosing) innerDepth += 1;
-        j = nestedOpen.nextIndex;
-      }
-      return null;
+      const matched = findMatchingXmlClose(xml, open.nextIndex, 'webpobplanner');
+      return matched ? { attrText: open.attrText, body: xml.slice(open.nextIndex, matched.contentEnd) } : null;
     }
 
-    if (!open.selfClosing) depth += 1;
+    if (!open.selfClosing) {
+      pushXmlTagStack(stack, counts, open.tagLower);
+    }
     i = open.nextIndex;
   }
   return null;
@@ -1735,8 +1783,8 @@ function parsePoe2PlannerXml(xml: string): Build['poe2Planner'] {
       continue;
     }
     if (body.startsWith('</', lt)) {
-      const closeMatch = /^<\/([A-Za-z][A-Za-z0-9:_-]*)\s*>/.exec(body.slice(lt));
-      i = closeMatch ? lt + closeMatch[0].length : lt + 2;
+      const close = matchXmlCloseTag(body, lt);
+      i = close ? close.nextIndex : lt + 2;
       continue;
     }
     const open = readXmlOpenTag(body, lt);
@@ -1748,74 +1796,20 @@ function parsePoe2PlannerXml(xml: string): Build['poe2Planner'] {
       i = open.nextIndex;
       continue;
     }
-    if (open.tagLower !== 'description' && open.tagLower !== 'slotnote') {
-      // Skip unknown child element subtrees cleanly without reading their nested elements.
-      let subDepth = 1;
-      let j = open.nextIndex;
-      while (j < body.length && subDepth > 0) {
-        const nextLt = body.indexOf('<', j);
-        if (nextLt === -1) {
-          j = body.length;
-          break;
-        }
-        const innerSkipped = skipXmlSpecial(body, nextLt);
-        if (innerSkipped !== null) {
-          j = innerSkipped;
-          continue;
-        }
-        if (body.startsWith('</', nextLt)) {
-          const closeMatch = /^<\/([A-Za-z][A-Za-z0-9:_-]*)\s*>/.exec(body.slice(nextLt));
-          if (closeMatch) {
-            subDepth -= 1;
-            j = nextLt + closeMatch[0].length;
-          } else {
-            j = nextLt + 2;
-          }
-          continue;
-        }
-        const nested = readXmlOpenTag(body, nextLt);
-        if (nested) {
-          if (!nested.selfClosing) subDepth += 1;
-          j = nested.nextIndex;
-        } else {
-          j = nextLt + 1;
-        }
-      }
-      i = j;
-      continue;
-    }
-
-    const closeRe = new RegExp(`^<\\/${open.tagLower}\\s*>`, 'i');
-    let j = open.nextIndex;
-    let endOfClose = -1;
-    let contentEnd = -1;
-    while (j < body.length) {
-      const nextLt = body.indexOf('<', j);
-      if (nextLt === -1) break;
-      const innerSkipped = skipXmlSpecial(body, nextLt);
-      if (innerSkipped !== null) {
-        j = innerSkipped;
-        continue;
-      }
-      const closeMatch = closeRe.exec(body.slice(nextLt));
-      if (closeMatch) {
-        contentEnd = nextLt;
-        endOfClose = nextLt + closeMatch[0].length;
-        break;
-      }
-      j = nextLt + 1;
-    }
-    if (contentEnd === -1) break;
-    const content = unwrapXmlTextContent(body.slice(open.nextIndex, contentEnd));
+    const matched = findMatchingXmlClose(body, open.nextIndex, open.tagLower);
+    if (!matched) break;
     if (open.tagLower === 'description') {
-      description = content;
-    } else if (open.tagLower === 'slotnote' && content) {
-      const { slot, mode } = parseAttributes(open.attrText);
-      if (isValidPoe2PlannerSlot(slot)) {
-        slotNotes[slot] = { text: content, mode };
+      description = unwrapXmlTextContent(body.slice(open.nextIndex, matched.contentEnd));
+    } else if (open.tagLower === 'slotnote') {
+      const content = unwrapXmlTextContent(body.slice(open.nextIndex, matched.contentEnd));
+      if (content) {
+        const { slot, mode } = parseAttributes(open.attrText);
+        if (isValidPoe2PlannerSlot(slot)) {
+          slotNotes[slot] = { text: content, mode };
+        }
       }
     }
-    i = endOfClose;
+    i = matched.nextIndex;
   }
 
   return sanitizePoe2BuildPlannerMetadata({

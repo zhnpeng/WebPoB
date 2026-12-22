@@ -69,8 +69,14 @@ describe('codec security hardening (B1: SEC-01 & SEC-09)', () => {
     const tooManyAttrs = Array.from({ length: MAX_ATTRS_PER_TAG + 1 }, (_, i) => `k${i}="v${i}"`).join(' ');
     expect(() => parseAttributes(tooManyAttrs)).toThrow(/exceeds maximum allowed attribute count/i);
 
-    // Unterminated quote throws explicitly
+    // Unterminated quote throws explicitly (both double and single quotes)
     expect(() => parseAttributes('id="1" title="unclosed')).toThrow(/unterminated attribute quote/i);
+    expect(() => parseAttributes("id='1' title='unclosed")).toThrow(/unterminated attribute quote/i);
+    expect(parseAttributes(`name="Real" hint='name="Fake"' single='A /> B'`)).toEqual({
+      name: 'Real',
+      hint: 'name="Fake"',
+      single: 'A /> B',
+    });
   });
 
   it('enforces explicit XML element count budgets (Items, ItemSets, Specs, SkillSets, Spectres, Config Inputs) and O(1) Set deduplication', () => {

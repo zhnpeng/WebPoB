@@ -826,4 +826,46 @@ describe('recoverItemModSourceTagQueues PoE 2 1.0 CN tags', () => {
     expect(JSON.stringify(decoded.poe2Planner)).not.toContain('\uFFFD');
     expect(JSON.stringify(decoded.poe2Planner)).not.toContain('<gold>');
   });
+
+  it('handles single-quoted planner attributes, underscore/colon wrappers, nested Description tags, and linear-time malformed input', () => {
+    const singleQuoted = xmlToBuild(`<PathOfBuilding2>
+      <Build/>
+      <WebPoBPlanner name='A /> B'><SlotNote slot='Helmet'>keep</SlotNote></WebPoBPlanner>
+    </PathOfBuilding2>`);
+    expect(singleQuoted.poe2Planner).toEqual({
+      name: 'A /> B',
+      slotNotes: { Helmet: { text: 'keep' } },
+    });
+
+    const singleQuoteSpoof = xmlToBuild(`<PathOfBuilding2>
+      <Build/>
+      <WebPoBPlanner name="Real" hint='name="Fake"'/>
+    </PathOfBuilding2>`);
+    expect(singleQuoteSpoof.poe2Planner).toEqual({ name: 'Real' });
+
+    const underscoreWrapper = xmlToBuild(`<PathOfBuilding2>
+      <Build/>
+      <_Ext><WebPoBPlanner name="Fake"/></_Ext>
+      <:ns.wrap><WebPoBPlanner name="Fake2"/></:ns.wrap>
+      <WebPoBPlanner name="Real"/>
+    </PathOfBuilding2>`);
+    expect(underscoreWrapper.poe2Planner).toEqual({ name: 'Real' });
+
+    const nestedDescription = xmlToBuild(`<PathOfBuilding2>
+      <Build/>
+      <WebPoBPlanner>
+        <Description><Description>x</Description><SlotNote slot="Helmet">Fake</SlotNote></Description>
+        <SlotNote slot="Boots">Real</SlotNote>
+      </WebPoBPlanner>
+    </PathOfBuilding2>`);
+    expect(nestedDescription.poe2Planner?.slotNotes).toEqual({
+      Boots: { text: 'Real' },
+    });
+
+    const startMs = performance.now();
+    const malformed = xmlToBuild('<PathOfBuilding2><Build/>' + '<A '.repeat(8_000));
+    const elapsedMs = performance.now() - startMs;
+    expect(malformed.poe2Planner).toBeUndefined();
+    expect(elapsedMs).toBeLessThan(200);
+  });
 });
