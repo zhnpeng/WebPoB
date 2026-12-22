@@ -27,6 +27,56 @@ import { isPoe2MetaGemDefinition, resolveEffectiveBuffGemLevel } from './multiPa
 import { resolveEffectiveChargesAndRage } from './offenceUpgrade.js';
 import { hasConfiguredPoe2Companion } from './skillActorRuntime.js';
 
+/** Evaluate after equipment, charges and other sources of immunity have been collected. */
+export function applyPlayerStress(build: Build, db: ModDB) {
+  const raw = build.config.rawInputs ?? {};
+  const enabled = (value: unknown) => value === true || value === 'true' || Number(value) > 0;
+  const add = (name: string, type: 'BASE' | 'INC', value: number, source: string) => {
+    if (value && Number.isFinite(value)) db.addMod({ name, type, value, source, flags: 0, keywordFlags: 0 });
+  };
+  const shockMult = db.flag(['ShockImmune', 'UnaffectedByShock']) ||
+    db.sum('BASE', ['AvoidShock', 'AvoidAllElementalAilments', 'AvoidElementalAilments', 'AvoidAilments']) >= 100
+    ? 0 : Math.max(0, 1 + db.sum('INC', ['ShockEffectOnSelf', 'AilmentEffectOnSelf']) / 100);
+  if (enabled(raw.conditionShocked) || enabled(raw.simPlayerShocked)) {
+    const magnitude = [raw.simPlayerShockVal, raw.conditionShockedVal].find(
+      (v): v is number => typeof v === 'number' && Number.isFinite(v)) ?? (build.game === 'poe1' ? 15 : 20);
+    add('DamageTaken', 'INC', Math.max(0, Math.min(100, magnitude)) * shockMult, 'Config: Player Shocked');
+  }
+  const curseMult = db.flag(['Hexproof', 'UnaffectedByCurses']) ? 0 :
+    Math.max(0, (1 + db.sum('INC', 'CurseEffectOnSelf') / 100) * db.more('CurseEffectOnSelf'));
+  const curse = (id: string, stat: string, amount: number, type: 'BASE' | 'INC' = 'BASE') => {
+    if (raw.simPlayerCurse === id || enabled(raw['playerCursedWith' + id])) {
+      add(stat, type, Math.round(amount * curseMult * 10) / 10, 'Config: ' + id.replace(/([a-z])([A-Z])/g, '$1 $2'));
+    }
+  };
+  curse('Vulnerability', 'PhysicalDamageTaken', 30, 'INC');
+  for (const element of ['Fire', 'Cold', 'Lightning']) curse('ElementalWeakness', element + 'Resist', -30);
+  curse('Flammability', 'FireResist', -36);
+  curse('Frostbite', 'ColdResist', -36);
+  curse('Conductivity', 'LightningResist', -36);
+  curse('Despair', 'ChaosResist', -30);
+  curse('Despair', 'DotDamageTaken', 15, 'INC');
+  // PoB can supply a gem level instead of a toggle. Retain its dedicated action-speed cap.
+  const level = raw.playerCursedWithTemporalChains;
+  const temporal = build.game === 'poe1' && typeof level === 'number' && level > 0
+    ? getGemById('poe1', 'poe1_temporalchains') : undefined;
+  const slow = temporal && (resolveGemLevelEntry(temporal, Number(level))?.compiledMods ?? temporal.compiledMods ?? [])
+    .find(mod => mod.name === 'TemporalChainsActionSpeed' &&
+      mod.tags?.some(tag => tag.type === 'Condition' && tag.var === 'RareOrUnique' && tag.neg));
+  if (typeof slow?.value === 'number') {
+    add('TemporalChainsActionSpeed', 'INC', Math.ceil(slow.value * 0.5 * curseMult), 'Temporal Chains on Self');
+  } else {
+    curse('TemporalChains', 'ActionSpeed', -15, 'INC');
+  }
+  const penalty = raw.simMapMinusMaxRes;
+  if (typeof penalty === 'number' && penalty > 0 && Number.isFinite(penalty)) {
+    for (const element of ['Fire', 'Cold', 'Lightning', 'Chaos']) {
+      add(element + 'ResistMax', 'BASE', -Math.min(40, penalty), 'Config: Map -Max Resistances');
+    }
+  }
+  return { shockMult, curseMult };
+}
+
 /** Share PoE 2 config interpretation across setup, skill conditions and hit mitigation. */
 export function resolvePoe2ArmourBreak(
   build: Build, db: ModDB, enemyDb: ModDB, flags = 0, keywordFlags = 0,
@@ -1027,16 +1077,6 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     db.addMod({ name: attackShrines ? 'ActionSpeed' : 'Speed', type: 'INC', value: pct, flags: attackShrines ? 0 : ModFlag.Attack, keywordFlags: 0, source: 'Acceleration Shrine' });
     if (!attackShrines) db.addMod({ name: 'Speed', type: 'INC', value: pct, flags: ModFlag.Spell, keywordFlags: 0, source: 'Acceleration Shrine' });
     db.addMod({ name: 'ProjectileSpeed', type: 'INC', value: Math.floor(80 * shrineEffMult + 1e-9), flags: 0, keywordFlags: 0, source: 'Acceleration Shrine' });
-  }
-  if (attackShrines && Number(cfg.rawInputs?.playerCursedWithTemporalChains ?? 0) > 0) {
-    const temporal = getGemById('poe1', 'poe1_temporalchains');
-    const level = Number(cfg.rawInputs?.playerCursedWithTemporalChains);
-    const mods = temporal ? resolveGemLevelEntry(temporal, level)?.compiledMods ?? temporal.compiledMods ?? [] : [];
-    const slow = mods.find((mod) => mod.name === 'TemporalChainsActionSpeed' &&
-      mod.tags?.some((tag) => tag.type === 'Condition' && tag.var === 'RareOrUnique' && tag.neg));
-    if (typeof slow?.value === 'number') db.addMod({ name: 'TemporalChainsActionSpeed', type: 'INC',
-      value: Math.ceil(slow.value * 0.5 * Math.max(0, 1 + db.sum('INC', 'CurseEffectOnSelf') / 100)),
-      flags: 0, keywordFlags: 0, source: 'Temporal Chains on Self' });
   }
   if (attackShrines && cfg.rawInputs?.buffEchoingShrine) {
     db.addMod({ name: 'Speed', type: 'MORE', value: Math.floor(100 * shrineEffMult),

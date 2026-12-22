@@ -13,10 +13,34 @@ import {
   type ItemGrantedSupportSummary,
   type ModType,
   type StatBreakdownRow,
+  type StatBreakdownFormulaStep,
 } from '@webpob/core';
 import { ModDB } from './modDb.js';
 import type { OffenceCriticalHitResult } from './offenceCritAndMitigation.js';
 import type { SpeedBreakdownMeta } from './trapMineTotemOffence.js';
+
+export function formulaStep(id: string, label: string, labelZh: string, labelZhTw: string,
+  value: string | number, op?: StatBreakdownFormulaStep['op']): StatBreakdownFormulaStep {
+  return { id, label, labelZh, labelZhTw, value: typeof value === 'string' ? value : String(+value.toFixed(4)), op };
+}
+
+export function scalingSteps(row: StatBreakdownRow): StatBreakdownFormulaStep[] {
+  const steps = [formulaStep('base', 'Base', '基础', '基礎', row.base)];
+  if (row.incPct) steps.push(formulaStep('inc', 'Increased / Reduced', '提高与降低', '增加與減少',
+    Math.max(row.section === 'offence_speed' ? 0.05 : 0, 1 + row.incPct / 100), '×'));
+  if (row.moreMultiplier !== 1) steps.push(formulaStep('more', 'More / Less', '总增与总降', '更多與更少', row.moreMultiplier, '×'));
+  for (const source of row.sources) {
+    if (source.source === 'Cooldown Cap') steps.push(formulaStep('cap', 'Cooldown Cap', '冷却上限', '冷卻上限', source.value, '→'));
+    if (source.source === 'Crossbow Reload Cycle' && source.type === 'FLAG') {
+      steps.push(formulaStep('reload', 'Reload', '装填', '裝填', source.value, '→'));
+    }
+    if (/^(?:Life After Conversion|(?:Evasion|Armour|Energy Shield) After Equipment Modifiers|Energy Shield Regeneration Overflow)/.test(source.source)) {
+      steps.push(formulaStep('adjust', 'Adjustment', '调整', '調整', source.value, '+'));
+    }
+  }
+  steps.push(formulaStep('total', 'Total', '合计', '合計', row.total, '='));
+  return steps;
+}
 
 /** Attach the build-wide Decay accounting after main-skill selection. */
 export function appendDecayBreakdowns(offence: CalcOffenceOutput, summary: Poe2DecaySummary): void {
@@ -26,7 +50,7 @@ export function appendDecayBreakdowns(offence: CalcOffenceOutput, summary: Poe2D
   const rows = offence.offenceBreakdowns ??= [];
   const row = (label: string, labelZh: string, labelZhTw: string, total: number,
     sources: StatBreakdownRow['sources'], unit: StatBreakdownRow['unit'] = '/s'): StatBreakdownRow => ({
-    label, labelZh, labelZhTw, category: 'offence', unit, base: total, incPct: 0,
+    label, labelZh, labelZhTw, category: 'offence', section: 'offence_ailment', unit, base: total, incPct: 0,
     moreMultiplier: 1, total, sources,
   });
   if ((offence.decayInflicted ?? 0) > 0) rows.push(row('Decay Inflicted', '施加腐朽', '施加腐朽',
@@ -169,7 +193,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
           if (!probe.flag(name, flags, kwFlags)) continue;
           if (kind === 'Damage') allSources.add(mod.source);
           const row: StatBreakdownRow = restrictions.get(label) ?? {
-            label, labelZh: '无法造成' + zh, labelZhTw: '無法造成' + tw, category: 'offence', unit: 'count',
+            label, labelZh: '无法造成' + zh, labelZhTw: '無法造成' + tw, category: 'offence', section: 'offence_hit', unit: 'count',
             base: 0, incPct: 0, moreMultiplier: 1, total: 0, sources: [],
           };
           if (!row.sources.some(s => s.source === mod.source && s.nodeId === mod.sourceNodeId)) {
@@ -220,7 +244,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     label: domLabelEn,
     labelZh: domLabelZh,
     labelZhTw: domLabelZhTw,
-    category: 'offence',
+    category: 'offence', section: 'offence_hit',
     unit: 'x',
     note: `Total multiplier ×${dmgTotalMult.toFixed(2)} (+${Math.round(dmgScaleEval.incPct)}% inc × ${dmgScaleEval.moreMultiplier.toFixed(2)} more)`,
     noteZh: `综合伤害倍率 ×${dmgTotalMult.toFixed(2)}（提高 ${Math.round(dmgScaleEval.incPct)}% × 总增 ${dmgScaleEval.moreMultiplier.toFixed(2)}）`,
@@ -325,7 +349,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       label: 'Base & Added Damage',
       labelZh: '基础与附加点伤',
       labelZhTw: '基礎與附加點傷',
-      category: 'offence',
+      category: 'offence', section: 'offence_hit',
       unit: '',
       ...(hasEffNote
         ? {
@@ -407,7 +431,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       label: 'Conversion & Gain as Extra',
       labelZh: '伤害转换与额外附加',
       labelZhTw: '傷害轉換與額外附加',
-      category: 'offence',
+      category: 'offence', section: 'offence_hit',
       unit: 'count',
       note: perPairSummaryEn.join(' · '),
       noteZh: perPairSummaryZh.join(' · '),
@@ -572,7 +596,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       label: speedLabelEn,
       labelZh: speedLabelZh,
       labelZhTw: speedLabelZhTw,
-      category: 'offence',
+      category: 'offence', section: 'offence_speed',
       unit: '/s',
       note: noteEn,
       noteZh: noteZh,
@@ -593,7 +617,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       label: speedLabelEn,
       labelZh: speedLabelZh,
       labelZhTw: speedLabelZhTw,
-      category: 'offence',
+      category: 'offence', section: 'offence_speed',
       unit: '/s',
       note: `Replacement Trigger Rate: ${trigRateStr} /s (${trigLabelEn} replaces self-cast cadence)`,
       noteZh: `触发频率替代主动施法：${trigRateStr} /s（由「${trigZh}」决定触发节奏）`,
@@ -647,7 +671,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       label: speedLabelEn,
       labelZh: speedLabelZh,
       labelZhTw: speedLabelZhTw,
-      category: 'offence',
+      category: 'offence', section: 'offence_speed',
       unit: '/s',
       note: hfNoteEn.join(' · '),
       noteZh: hfNoteZh.join(' · '),
@@ -1006,7 +1030,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       label: speedLabelEn,
       labelZh: speedLabelZh,
       labelZhTw: speedLabelZhTw,
-      category: 'offence',
+      category: 'offence', section: 'offence_speed',
       unit: '/s',
       ...(speedNoteEn.length > 0
         ? {
@@ -1064,9 +1088,17 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
   }
   rows.push({
     label: 'Critical Strike Chance',
+    formulaSteps: [
+      formulaStep('base', 'Base', '基础', '基礎', critResult.baseCritChance + '%'),
+      formulaStep('inc', 'Increased / Reduced', '提高与降低', '增加與減少', 1 + critResult.critIncPct / 100, '×'),
+      formulaStep('more', 'More / Less', '总增与总降', '更多與更少', critResult.critMoreMult, '×'),
+      formulaStep('sheet', 'Sheet Chance', '面板几率', '面板機率', round2(critResult.preEffectiveCritChance) + '%', '→'),
+      ...(hasHitCritGap ? [formulaStep('confirm', 'Hit Chance', '命中率', '命中率', hitChance + '%', isLinearHitCrit ? '×' : '→')] : []),
+      formulaStep('effective', 'Effective Chance', '实际几率', '實際機率', round2(critResult.critChance) + '%', '='),
+    ],
     labelZh: '暴击几率',
     labelZhTw: '暴擊機率',
-    category: 'offence',
+    category: 'offence', section: 'offence_crit',
     unit: '%',
     ...(enemyCritChance ? { note: enemyCritNote.trim(), noteZh: enemyCritNoteZh.trim(), noteZhTw: enemyCritNoteZhTw.trim() } : {}),
     ...(hasHitCritGap
@@ -1104,7 +1136,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     label: 'Critical Strike Multiplier',
     labelZh: '暴击伤害加成',
     labelZhTw: '暴擊加成',
-    category: 'offence',
+    category: 'offence', section: 'offence_crit',
     unit: '%',
     base: round1(critMultiEval.base),
     incPct: round1(critMultiEval.incPct),
@@ -1122,7 +1154,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       label: 'Accuracy Rating',
       labelZh: '命中值',
       labelZhTw: '命中值',
-      category: 'offence',
+      category: 'offence', section: 'offence_crit',
       unit: '',
       note: cannotBeEvaded
         ? 'Hits cannot be Evaded (100% Hit Chance)'
@@ -1169,7 +1201,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       label: 'Projectile Count',
       labelZh: '投射物数量',
       labelZhTw: '投射物數量',
-      category: 'offence',
+      category: 'offence', section: 'offence_speed',
       unit: '',
       ...(secondaryProjectileCount && secondaryProjectileCount > 0
         ? {
@@ -1192,7 +1224,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       label: 'Secondary Projectiles',
       labelZh: '次级投射物数量',
       labelZhTw: '次級投射物數量',
-      category: 'offence',
+      category: 'offence', section: 'offence_speed',
       unit: '',
       base: Math.round(secEval.base) || secondaryProjectileCount,
       incPct: 0,
@@ -1285,8 +1317,13 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       label: `${domType} Penetration & Enemy Res`,
       labelZh: `${DAMAGE_TYPE_ZH[domType].zh}穿透与减抗`,
       labelZhTw: `${DAMAGE_TYPE_ZH[domType].zhTw}穿透與減抗`,
-      category: 'offence',
+      category: 'offence', section: 'offence_hit',
       unit: '%',
+      formulaSteps: [
+        formulaStep('res', 'Enemy Resistance', '敌人抗性', '敵人抗性', cappedEnemyRes + '%'),
+        formulaStep('pen', 'Penetration', '穿透', '穿透', penVal + '%', '−'),
+        formulaStep('effective', 'Effective Resistance', '实际抗性', '實際抗性', effRes + '%', Math.abs(cappedEnemyRes - penVal - effRes) < 0.1 ? '=' : '→'),
+      ],
       note: resNoteEn,
       noteZh: resNoteZh,
       noteZhTw: resNoteZhTw,
@@ -1318,9 +1355,14 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     const totalTakenPct = round1(((1 + domTakenInc / 100) * domTakenMore - 1) * 100);
     rows.push({
       label: 'Enemy Damage Taken',
+      formulaSteps: [
+        formulaStep('add', 'Additive', '加算倍率', '加算倍率', 1 + domTakenInc / 100),
+        formulaStep('more', 'Multiplicative', '乘算倍率', '乘算倍率', domTakenMore, '×'),
+        formulaStep('delta', 'Change', '变化', '變化', totalTakenPct + '%', '→'),
+      ],
       labelZh: '敌人承受伤害提高',
       labelZhTw: '敵人承受傷害增加',
-      category: 'offence',
+      category: 'offence', section: 'offence_hit',
       unit: '%',
       base: 0,
       incPct: round1(domTakenInc),
@@ -1339,9 +1381,14 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     );
     rows.push({
       label: 'Double Damage Chance',
+      formulaSteps: [
+        formulaStep('double', 'Double Damage', '双倍伤害', '雙倍傷害', round1(critResult.doubleDamageChance) + '%'),
+        formulaStep('triple', 'Triple Damage', '三倍伤害', '三倍傷害', round1(critResult.tripleDamageChance) + '%'),
+        formulaStep('expected', 'Damage Multiplier', '伤害倍率', '傷害倍率', critResult.doubleDamageMult, '→'),
+      ],
       labelZh: '双倍伤害几率',
       labelZhTw: '雙倍傷害機率',
-      category: 'offence',
+      category: 'offence', section: 'offence_hit',
       unit: '%',
       note: `Damage Multiplier ×${critResult.doubleDamageMult.toFixed(2)}`,
       noteZh: `综合伤害倍率 ×${critResult.doubleDamageMult.toFixed(2)}`,
@@ -1381,5 +1428,6 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     ...(appliedItemSupports.length > 0 ? { itemGrantedSupports: appliedItemSupports } : {}),
   };
 
+  for (const row of rows) row.formulaSteps ??= scalingSteps(row);
   return { offenceBreakdowns: rows, offenceSummary };
 }

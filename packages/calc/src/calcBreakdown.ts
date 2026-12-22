@@ -12,6 +12,8 @@ import {
   type NodePowerDelta,
   type PassiveTreeData,
   type StatBreakdownRow,
+  type StatBreakdownSectionId,
+  type StatBreakdownFormulaStep,
 } from '@webpob/core';
 import {
   findMutuallyExclusiveMultipleChoiceOptionIds,
@@ -28,11 +30,275 @@ import type { CalcSetupResult } from './calcSetup.js';
 import type { CalcDefenceResult } from './calcDefence.js';
 import { calculateBuild, prepareBuildOffenceRunner, arePreparedNodeModsSafe, canReusePassiveNodeStats } from './engine.js';
 import { calcActionSpeedMod } from './calcSharedHelpers.js';
+import { formulaStep as step, scalingSteps } from './offenceBreakdown.js';
 import { getMainSkillLeechMeta } from './calcOffence.js';
 import { parseModLines } from './modParser.js';
 import { resolveActiveAlternateClassStartIds } from './alternateClassStart.js';
 import { prunePoe2OrphanAllocations } from './poe2/jewelAndTreePoe2.js';
 import { collectBuildModCoverage } from './calcCoverage.js';
+
+type Sources = StatBreakdownRow['sources'];
+const resultStep = (value: number) => step('total', 'Total', '合计', '合計', value, '=');
+const reservedSteps = (max: number, reserved: number, available: number) => [
+  step('max', 'Maximum', '最大值', '最大值', max),
+  step('reserved', 'Reserved', '已保留', '已保留', reserved, '−'),
+  step('free', 'Unreserved', '未保留', '未保留', available, '='),
+];
+
+// Staged results have already applied their individual scaling buckets. Keep their
+// evaluated contributors for inspection without applying INC or MORE a second time.
+function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefenceResult,
+  offence: CalcOffenceOutput, offenceRows: StatBreakdownRow[], defenceRows: StatBreakdownRow[]) {
+  const { db, ruleset } = setup;
+  const { defence: d } = def;
+  const ctx = db.getEvalContext();
+  const sim = d.mitigationBreakdown;
+  const sources = (names: readonly string[], flags = 0): Sources => db.calcStat(names, flags).sources
+    .filter(s => s.type !== 'MAX' && s.type !== 'LIST')
+    .map(s => s.type === 'INC' || s.type === 'MORE'
+      ? { ...s, type: 'FLAG', value: (Number(s.value) > 0 ? '+' : '') + s.value + '%' }
+      : s.source === 'Campaign Penalty' ? { ...s, source: 'Base' } : s);
+  const add = (section: StatBreakdownSectionId, label: string, labelZh: string, labelZhTw: string,
+    total: number, unit: StatBreakdownRow['unit'], contributors: Sources, steps: StatBreakdownFormulaStep[] = [], base = total) => {
+    const category = section.startsWith('offence_') ? 'offence' : 'defence';
+    const target = category === 'offence' ? offenceRows : defenceRows;
+    target.push({ category, section, label, labelZh, labelZhTw, total, unit,
+      base, incPct: 0, moreMultiplier: 1, sources: contributors,
+      formulaSteps: steps.some(s => s.op === '=') ? steps : [...steps, resultStep(total)] });
+  };
+
+  const skillFlags = offence.skillType === 'Attack' ? ModFlag.Attack : offence.skillType === 'Spell' ? ModFlag.Spell : 0;
+  if (offence.averageHit > 0) {
+    const average = Object.values(offence.damageByType).reduce((sum, range) => sum + range.average, 0);
+    add('offence_hit', 'Average Hit Damage', '单次平均击中伤害', '單次平均擊中傷害', offence.averageHit, '',
+      sources(['Damage', 'CritMultiplier', 'DoubleDamageChance', 'TripleDamageChance'], skillFlags | ModFlag.Hit), [
+        step('hit', 'Average before Crit', '暴击前平均伤害', '暴擊前平均傷害', average),
+        step('crit', 'Effective Crit Multiplier', '实际暴击倍率', '實際暴擊倍率', offence.effectiveCritMultiplier, '×'),
+        step('double', 'Double / Triple Damage', '双倍与三倍伤害', '雙倍與三倍傷害', offence.offenceSummary?.doubleDamageMult ?? 1, '×'),
+      ]);
+  }
+  if (offence.skillType === 'Attack') add('offence_crit', 'Attack Hit Chance (%)', '攻击命中率 (%)', '攻擊命中率 (%)',
+    offence.hitChance, '%', sources(['Accuracy', 'HitChance'], skillFlags), [
+      step('accuracy', 'Accuracy', '命中值', '命中值', offence.accuracyRating ?? 0),
+      step('enemy', 'Enemy Evasion', '敌人闪避值', '敵人閃避值', offence.enemyEvasion ?? build.config.enemyEvasion, '→'),
+    ]);
+  if ((offence.areaOfEffectMod ?? 1) !== 1) {
+    const area = db.calcStat('AreaOfEffect', skillFlags);
+    add('offence_speed', 'Area of Effect Multiplier', '范围效果倍率', '範圍效果倍率', offence.areaOfEffectMod!, 'x',
+      sources(['AreaOfEffect'], skillFlags), [
+        step('inc', 'Increased Area', '范围提高', '範圍增加', 1 + area.incPct / 100),
+        step('more', 'More Area', '范围总增', '更多範圍', area.moreMultiplier, '×'),
+      ]);
+  }
+  for (const [name, zh, tw, rate, stats] of [
+    ['Ignite', '点燃', '點燃', offence.igniteDps, ['IgniteDamage', 'FireDotMultiplier', 'FireDamage']],
+    ['Bleed', '流血', '流血', offence.bleedDps, ['BleedDamage', 'BleedingDamage', 'PhysicalDotMultiplier']],
+    ['Poison', '中毒', '中毒', offence.poisonDps, ['PoisonDamage', 'ChaosDotMultiplier', 'ChaosDamage']],
+    ['Impale', '穿刺', '穿刺', offence.impaleDps, ['ImpaleEffect', 'ImpaleChance', 'ImpaleDamage']],
+  ] as const) {
+    if (!rate || rate <= 0) continue;
+    const names = name === 'Impale' ? stats : [...stats, 'DamageOverTimeMultiplier', 'DamageOverTime'];
+    const mods = db.calcStat(names, skillFlags);
+    add('offence_ailment', name + ' DPS', zh + '每秒伤害', tw + '每秒傷害', rate, '/s', sources(names, skillFlags), [
+      step('inc', 'Increased Damage', '伤害提高', '傷害增加', mods.incPct + '%'),
+      step('more', 'More Damage', '伤害总增倍率', '更多傷害倍率', mods.moreMultiplier, '→'),
+      step('rate', 'Damage per Second', '每秒伤害', '每秒傷害', rate, '='),
+    ]);
+  }
+  for (const [name, zh, cost, perSec] of [
+    ['Mana', '魔力', offence.manaCost, offence.manaPerSecond],
+    ['Life', '生命', offence.lifeCost, offence.lifePerSecond],
+  ] as const) {
+    if (!cost || cost <= 0) continue;
+    add('offence_cost', 'Skill ' + name + ' Cost', '技能' + zh + '消耗', '技能' + zh + '消耗', cost, '',
+      sources([name + 'Cost', 'Cost'], skillFlags), [
+        step('cost', 'Cost per Use', '每次消耗', '每次消耗', cost),
+        step('rate', 'Uses per Second', '每秒使用次数', '每秒使用次數', offence.speed, '×'),
+        step('perSec', 'Cost per Second', '每秒消耗', '每秒消耗', perSec ?? cost * offence.speed, '='),
+      ]);
+  }
+
+  add('res_life', 'Unreserved Life', '未保留生命', '未保留生命', d.lifeUnreserved, '',
+    sources(['LifeReserved', 'LifeReservationEfficiency']), reservedSteps(d.life, d.lifeReserved, d.lifeUnreserved));
+  add('res_mana', 'Unreserved Mana', '未保留魔力', '未保留魔力', d.manaUnreserved, '',
+    sources(['ManaReserved', 'ManaReservationEfficiency']), reservedSteps(d.mana, d.manaReserved ?? 0, d.manaUnreserved));
+  const basePct = db.flag('NoInherentManaRegen') ? 0 : build.game === 'poe2' ? 4 : 1.75;
+  const regenPct = basePct + db.sum('BASE', 'ManaRegenPercent');
+  const recovery = ['ManaRecoveryRate', 'RecoveryRate'];
+  const regen = db.calcStat(build.game === 'poe2' ? ['ManaRegen', ...recovery] : 'ManaRegen');
+  const manaRecovery = build.game === 'poe2' ? 1 : Math.max(0, 1 + db.sum('INC', recovery) / 100) * db.more(recovery);
+  add('res_mana', 'Mana Regeneration', '每秒魔力回复', '每秒魔力回復', d.manaRegen, '/s',
+    [{ source: 'Base', type: 'BASE', value: basePct + '%' }, ...sources(['ManaRegen', 'ManaRegenPercent', ...recovery])], [
+      step('percent', 'From Mana', '魔力百分比', '魔力百分比', d.mana + ' × ' + regenPct + '%'),
+      step('flat', 'Flat Regen', '固定回复', '固定回復', db.sum('BASE', 'ManaRegen'), '+'),
+      step('scaling', 'Regen Multiplier', '回复倍率', '回復倍率', Math.max(0, 1 + regen.incPct / 100) * regen.moreMultiplier, '×'),
+      step('recovery', 'Recovery Rate', '回复速率', '回復速率', manaRecovery, '×'),
+    ]);
+  for (const [name, zh, tw, section, pct, stat] of [
+    ['Life', '生命', '生命', 'res_life', d.lifeRecoupPct, 'Life'],
+    ['Mana', '魔力', '魔力', 'res_mana', d.manaRecoupPct, 'Mana'],
+    ['ES', '能量护盾', '能量護盾', 'res_es', d.esRecoupPct, 'EnergyShield'],
+  ] as const) {
+    if (pct && pct > 0) add(section, name + ' Recoup (%)', zh + '吸纳补偿 (%)', tw + '吸納補償 (%)', pct, '%',
+      sources([stat + 'Recoup', 'DamageRecoupedAs' + stat]));
+  }
+  if (d.poe1GuardPool) add('res_ward_guard', 'Guard', '护卫', '防衛', d.poe1GuardPool, '',
+    [{ source: 'Skill: ' + (build.config.activeGuardSkill ?? 'Guard'), type: 'BASE', value: d.poe1GuardPool }],
+    [step('absorb', 'Absorption', '吸收比例', '吸收比例', d.poe1GuardAbsorbPct + '%')]);
+
+  const damageNames = {
+    Physical: ['物理', '物理'], Fire: ['火焰', '火焰'], Cold: ['冰霜', '冰冷'],
+    Lightning: ['闪电', '閃電'], Chaos: ['混沌', '混沌'],
+  } as const;
+  for (const [name, value, max, over] of [
+    ['Fire', d.fireResist, d.fireMaxResist, d.fireResistOvercap],
+    ['Cold', d.coldResist, d.coldMaxResist, d.coldResistOvercap],
+    ['Lightning', d.lightningResist, d.lightningMaxResist, d.lightningResistOvercap],
+    ['Chaos', d.chaosResist, d.chaosMaxResist, d.chaosResistOvercap],
+  ] as const) {
+    const [zh, tw] = damageNames[name];
+    const stat = name + 'Resist';
+    const uncapped = ctx.stats['Uncapped' + stat] ?? value + over;
+    add('def_resist', name + ' Resistance (%)', zh + '抗性 (%)', tw + '抗性 (%)', value, '%',
+      sources(name === 'Chaos' ? [stat] : [stat, 'ElementalResist']), [
+        step('raw', 'Uncapped', '未封顶', '未封頂', uncapped + '%'),
+        step('cap', 'Maximum', '上限', '上限', max + '%', '→'),
+        step('effective', 'Effective', '实际抗性', '實際抗性', value + '%', '='),
+        step('over', 'Overcap', '超额抗性', '超額抗性', over + '%'),
+      ], uncapped);
+    add('def_resist', 'Maximum ' + name + ' Resistance (%)', zh + '抗性上限 (%)', tw + '抗性上限 (%)', max, '%',
+      sources([stat + 'Max', 'AllMaxResist', 'AllResistMaxOverride']), [
+        step('base', 'Base', '基础', '基礎', ruleset.defaultMaxResist + '%'),
+        step('raw', 'Before Cap', '封顶前', '封頂前', db.sum('BASE', stat + 'Max') + '%', '→'),
+        step('cap', 'Hard Cap', '最高上限', '最高上限', '90%', '→'),
+      ], db.sum('BASE', stat + 'Max'));
+  }
+  const phys = sim?.byType[0];
+  const simulated = Number(build.config.rawInputs?.enemyPhysicalDamage) > 0 && !!phys?.afterShift;
+  const extra = db.sum('BASE', 'PhysDamageReduction');
+  const endurance = phys?.additionalDrSources.filter(s => /^Endurance Charges/.test(s.source)).reduce((n, s) => n + s.value, 0) ?? 0;
+  add('def_armour', 'Physical Damage Reduction (%)', '物理伤害减免 (%)', '物理傷害減免 (%)', d.physDamageReduction, '%',
+    sources(['Armour', 'PhysDamageReduction']), [
+      step('hit', 'Reference Hit', '参考击中', '參考擊中', simulated ? phys!.afterShift : 1500),
+      step('armour', 'Armour Reduction', '护甲减免', '護甲減免', (simulated ? phys!.armourDrPct : def.referenceArmourDrPct) + '%', '→'),
+      step('charges', 'Endurance Charges', '耐力球', '耐力球', endurance + '%', '+'),
+      step('extra', 'Additional Reduction', '额外减免', '額外減免', (extra - endurance) + '%', '+'),
+      step('cap', 'Cap', '上限', '上限', '90%', '→'),
+      step('overwhelm', 'Overwhelm', '压制物理减免', '壓制物理減免', (simulated ? phys!.enemyOverwhelmPct : 0) + '%', '−'),
+    ]);
+  add('def_evasion', 'Evade Chance (%)', '闪避几率 (%)', '閃避機率 (%)', d.evadeChance, '%',
+    sources(['Evasion', 'EvadeChance']), [
+      step('evasion', 'Evasion', '闪避值', '閃避值', d.evasion),
+      step('accuracy', 'Enemy Accuracy', '敌人命中值', '敵人命中值', d.enemyAccuracy ?? 0, '→'),
+    ]);
+  if (d.deflectionRating || d.deflectChance) add('def_evasion', 'Deflection (%)', '偏斜 (%)', '偏斜 (%)',
+    d.deflectChance ?? 0, '%', sources(['DeflectionRating', 'EvasionGainAsDeflection', 'ArmourGainAsDeflection']), [
+      step('rating', 'Rating', '偏斜值', '偏斜值', d.deflectionRating ?? 0),
+      step('effect', 'Effect', '效果', '效果', d.deflectEffectPct + '%'),
+    ]);
+  if (d.attackDodgeChance) add('def_evasion', 'Attack Dodge Chance (%)', '攻击躲避几率 (%)', '攻擊躲避機率 (%)',
+    d.attackDodgeChance, '%', sources(['AttackDodgeChance']));
+  if (d.spellDodgeChance) add('def_evasion', 'Spell Dodge Chance (%)', '法术躲避几率 (%)', '法術躲避機率 (%)',
+    d.spellDodgeChance, '%', sources(['SpellDodgeChance']));
+  for (const [name, zh, tw, value, raw, cap, stats] of [
+    ['Attack', '攻击', '攻擊', d.blockChance, def.rawAttackBlock, d.maxBlockChance, ['BlockChance', 'BlockChanceMax']],
+    ['Spell', '法术', '法術', d.spellBlockChance, def.rawSpellBlock, d.maxSpellBlockChance,
+      ['SpellBlockChance', 'SpellBlockChanceMax', ...(build.game === 'poe2' ? ['BlockChance', 'BlockChanceMax'] : [])]],
+  ] as const) {
+    const mods = sources(stats);
+    if (name === 'Spell' && !value && !mods.length) continue;
+    add('def_block_suppress', name + ' Block Chance (%)', zh + '格挡率 (%)', tw + '格擋率 (%)', value, '%', mods, [
+      step('raw', 'Uncapped', '未封顶', '未封頂', raw + '%'),
+      step('cap', 'Maximum Block', '格挡上限', '格擋上限', cap + '%', '→'),
+    ], raw);
+  }
+  if (ruleset.supportsSpellSuppression || d.spellSuppressionChance) {
+    add('def_block_suppress', 'Spell Suppression Chance (%)', '法术压制率 (%)', '法術壓抑率 (%)',
+      d.spellSuppressionChance, '%', sources(['SpellSuppressionChance', 'SpellSuppressionEffect']), [
+        step('raw', 'Uncapped', '未封顶', '未封頂', db.sum('BASE', 'SpellSuppressionChance') + '%'),
+        step('effect', 'Suppression Effect', '压制效果', '壓抑效果', d.spellSuppressionEffectPct + '%'),
+      ], db.sum('BASE', 'SpellSuppressionChance'));
+  }
+  for (const [name, zh, tw, enabled, maximum] of [
+    ['Endurance', '耐力球', '耐力球', build.config.useEnduranceCharges, d.maxEnduranceCharges],
+    ['Frenzy', '狂怒球', '狂怒球', build.config.useFrenzyCharges, d.maxFrenzyCharges],
+    ['Power', '暴击球', '暴擊球', build.config.usePowerCharges, d.maxPowerCharges],
+    ['Rage', '怒火', '怒火', build.config.rage, d.maxRage],
+  ] as const) {
+    const rage = name === 'Rage';
+    const value = ctx.multipliers[rage ? name : name + 'Charge'] ?? 0;
+    if (!enabled && !value && (rage || (maximum ?? 3) <= 3)) continue;
+    add('def_charges_flasks', rage ? name : name + ' Charges', zh + '上限与当前', tw + '上限與目前', value, 'count',
+      sources(rage ? ['MaximumRage'] : ['Max' + name + 'Charges', 'Min' + name + 'Charges']), [
+        step('max', 'Maximum', '上限', '上限', maximum ?? 0),
+        step('current', 'Current', '当前', '目前', value, '='),
+      ]);
+  }
+
+  const elemental = ['AvoidAilments', 'AvoidElementalAilments', 'AvoidAllElementalAilments'];
+  for (const [name, zh, tw, value, stats] of [
+    ['Elemental Ailment', '元素异常', '元素異常', Math.min(100, db.sum('BASE', elemental)), elemental],
+    ['Ignite', '点燃', '點燃', d.igniteAvoidChance, ['AvoidIgnite', ...elemental]],
+    ['Shock', '感电', '感電', d.shockAvoidChance ?? 0, ['AvoidShock', ...elemental]],
+    ['Chill & Freeze', '冰缓和冻结', '冰緩與冰凍', Math.min(d.chillAvoidChance ?? 0, d.freezeAvoidChance ?? 0), ['AvoidChill', 'AvoidFreeze', ...elemental]],
+    ['Bleed', '流血', '流血', d.bleedAvoidChance, ['AvoidBleed', 'AvoidBleeding', 'AvoidAilments']],
+    ['Poison', '中毒', '中毒', d.poisonAvoidChance, ['AvoidPoison', 'AvoidAilments']],
+    ['Stun', '晕眩', '暈眩', d.stunAvoidChance, ['AvoidStun']],
+  ] as const) {
+    if (!value && !['Shock', 'Stun', 'Ignite', 'Chill & Freeze', 'Elemental Ailment'].includes(name)) continue;
+    const stages = name === 'Chill & Freeze' ? [
+      step('chill', 'Chill', '冰缓', '冰緩', (d.chillAvoidChance ?? 0) + '%'),
+      step('freeze', 'Freeze', '冻结', '冰凍', (d.freezeAvoidChance ?? 0) + '%'),
+    ] : [step('base', 'Before Immunity', '免疫前', '免疫前', db.sum('BASE', stats) + '%')];
+    add('def_ailments_stun', name + ' Avoidance (%)', '避免' + zh + '几率 (%)', '避免' + tw + '機率 (%)',
+      value ?? 0, '%', sources(stats), stages);
+  }
+  if (d.stunThreshold) add('def_ailments_stun', 'Stun Threshold', '晕眩门槛', '暈眩門檻',
+    d.stunThreshold, '', sources(['StunThreshold']));
+  for (const [name, zh, tw, value, stats] of [
+    ['Curse', '诅咒', '詛咒', d.curseEffectOnSelfPct, ['CurseEffectOnSelf']],
+    ['Shock', '感电', '感電', d.shockEffectOnSelfPct, ['ShockEffectOnSelf', 'AilmentEffectOnSelf']],
+  ] as const) {
+    add('def_ailments_stun', name + ' Effect on Self (%)', '自身受到的' + zh + '效果 (%)', '自身受到的' + tw + '效果 (%)',
+      value ?? 100, '%', sources(stats), [
+        step('base', 'Base', '基础', '基礎', '100%'),
+        step('inc', 'Effect Modifier', '效果修正', '效果修正', db.sum('INC', stats) + '%', '+'),
+        step('more', 'Effect Multiplier', '效果倍率', '效果倍率', name === 'Shock' ? 1 : db.more(stats), '×'),
+      ]);
+  }
+
+  if (!sim) return;
+  const pools = sim.pools;
+  add('def_damage_taken', 'Effective Hit Pool', '有效生命池', '有效生命池', d.effectiveHitPool, '',
+    sources(['DamageTaken', 'DamageTakenWhenHit', 'BlockChance', 'SpellBlockChance', 'SpellSuppressionChance', 'DamageTakenFromManaBeforeLife']), [
+      step('pool', 'Life + ES', '生命与能量护盾', '生命與能量護盾', pools.lifeBefore + pools.esBefore),
+      step('mitigation', 'Mitigation', '减伤', '減傷', sim.overallMitigationPct + '%', '→'),
+      step('avoidance', 'Avoidance', '避免承伤', '避免承傷', sim.enemyMissChancePct + '%', '→'),
+      step('hits', 'Expected Hits', '预计击中次数', '預計擊中次數', sim.expectedHitsBeforeDeath ?? 0, '→'),
+    ]);
+  for (const row of sim.byType) {
+    const name = row.damageType;
+    const [zh, tw] = damageNames[name];
+    const contributors: Sources = [...row.additionalDrSources, ...row.additiveTakenSources,
+      ...row.shiftedOut.flatMap(shift => shift.sources)].map(s => ({ source: s.source, type: 'FLAG', value: s.value + '%' }));
+    for (const factor of row.multiplicativeFactors) {
+      contributors.push({ source: factor.source ?? 'Config: ' + factor.labelEn, type: 'FLAG', value: '×' + factor.multiplier });
+    }
+    add('def_damage_taken', name + ' Max Hit', '最大' + zh + '单次承伤', '最大' + tw + '單次承傷',
+      row.maxHitTaken, '', contributors, [
+        ...(row.formulaSteps ?? []).map(s => ({ ...s, id: 'hit_' + s.id })),
+        step('maxHit', 'Non-Crit Threshold', '非暴击承伤上限', '非暴擊承傷上限', row.maxHitTaken, '→'),
+      ]);
+    const dotNames = ['DamageTaken', name + 'DamageTaken', 'DotDamageTaken', name + 'DotDamageTaken',
+      'DamageTakenOverTime', name + 'DamageTakenOverTime', ...(name !== 'Chaos' && name !== 'Physical'
+        ? ['ElementalDamageTaken', 'ElementalDotDamageTaken', 'ElementalDamageTakenOverTime'] : [])];
+    add('def_damage_taken', name + ' DoT Pool', zh + '持续伤害承受池', tw + '持續傷害承受池',
+      row.dotEhp, '', sources(dotNames), [
+        step('pool', 'Usable Pool', '可用资源', '可用資源', def.dotPools[name]),
+        step('taken', 'DoT Taken Multiplier', '持续承伤倍率', '持續承傷倍率', row.dotTakenMult, row.dotTakenMult ? '÷' : '→'),
+      ]);
+  }
+}
 
 export function assembleCalcOutput(
   build: Build,
@@ -89,6 +355,7 @@ export function assembleCalcOutput(
     }[source] as [string, string, string];
     const row = (label: string, labelZh: string, labelZhTw: string, value: number): StatBreakdownRow => ({
       label: en + ' ' + label, labelZh: zh + labelZh, labelZhTw: tw + labelZhTw,
+      section: resource === 'Life' ? 'res_life' : resource === 'Mana' ? 'res_mana' : 'res_es',
       category: 'defence', base: value, incPct: 0, moreMultiplier: 1, total: value, sources: [],
     });
     if (main > 0 || off) {
@@ -97,6 +364,7 @@ export function assembleCalcOutput(
       averageLeechRows.push({
         ...row('Leech Rate', '偷取速率', '偷取速率', rate), unit: '/s',
         base: perHit - instant, moreMultiplier: 1 / duration,
+        sources: [{ source: 'Base', type: 'MORE', value: (1 / duration - 1) * 100 }],
         note: `Over-time recovery over ${duration.toFixed(2)} s. Instant leech is counted per use.`,
         noteZh: `持续恢复时间为 ${duration.toFixed(2)} 秒。立即偷取按每次使用计算。`,
         noteZhTw: `持續恢復時間為 ${duration.toFixed(2)} 秒。立即偷取按每次使用計算。`,
@@ -115,6 +383,7 @@ export function assembleCalcOutput(
       : offence.skillType === 'Spell'
         ? ModFlag.Spell | ModFlag.Hit
         : 0;
+  const leechSteps: StatBreakdownFormulaStep[] = [];
   const rawLifeLeech =
     leechMeta !== undefined
       ? leechMeta.rawLifeLeechPerSec
@@ -145,6 +414,12 @@ export function assembleCalcOutput(
       ? 0
       : Math.min(nonInstantRaw, capLifeLeech);
     const totalLifeLeech = nonInstantGainPerSec + instantGainPerSec;
+    leechSteps.push(
+      step('raw', 'Over Time', '持续偷取', '持續偷取', nonInstantRaw),
+      step('cap', 'Recovery Cap', '回复上限', '回復上限', capLifeLeech, '→'),
+      step('instant', 'Instant Leech', '立即偷取', '立即偷取', instantGainPerSec, '+'),
+      resultStep(totalLifeLeech),
+    );
     if (totalLifeLeech > 0) {
       defence.lifeLeechRate =
         totalLifeLeech < 1 ? Math.round(totalLifeLeech * 100) / 100 : Math.round(totalLifeLeech);
@@ -374,6 +649,12 @@ export function assembleCalcOutput(
   const charmSlots = db.calcStat('CharmSlots');
   const defenceRows: StatBreakdownRow[] = [
     ...averageLeechRows,
+    ...(!leechMeta?.average && defence.lifeLeechRate ? [{
+      label: 'Life Leech Rate', labelZh: '生命偷取速率', labelZhTw: '生命偷取速率', category: 'defence' as const,
+      section: 'res_life' as const, unit: '/s' as const, base: defence.lifeLeechRate, incPct: 0, moreMultiplier: 1,
+      total: defence.lifeLeechRate, sources: db.calcStat('LifeLeech', fallbackSkillFlags).sources
+        .map(s => ({ ...s, type: 'FLAG' as const })), formulaSteps: leechSteps,
+    }] : []),
     ...(build.game === 'poe2' && (charmSlots.base > 0 || charmSlots.total > 0)
       ? [{ label: 'Charm Limit', labelZh: '咒符栏位上限', labelZhTw: '護符欄位上限',
           category: 'defence' as const, ...charmSlots }] : []),
@@ -460,7 +741,25 @@ export function assembleCalcOutput(
         ]
       : []),
   ];
+  for (const row of defenceRows) {
+    if (row.label === 'Spirit') row.formulaSteps = reservedSteps(spirit, defence.spiritReserved, defence.spiritUnreserved);
+    if (row.label === 'Nightguard') row.formulaSteps = reservedSteps(nightguardPool, nightguardReserved, nightguardUnreserved);
+    if (row.label === 'Guard' && poe2Guard) row.formulaSteps = [
+      step('cap', 'Guard Cap', '护卫上限', '防衛上限', poe2Guard.maxGuardCap), resultStep(row.total),
+    ];
+    row.section ??= row.label.startsWith('ES ') || row.label === 'Maximum Energy Shield' ? 'res_es'
+      : ['Maximum Life', 'Life Regeneration'].includes(row.label) ? 'res_life'
+      : ['Maximum Mana', 'Mind Over Matter (%)'].includes(row.label) ? 'res_mana'
+      : ['Ward', 'Guard', 'Nightguard', 'Charm Limit', 'Spirit'].includes(row.label) ? 'res_ward_guard'
+      : row.label === 'Armour' ? 'def_armour'
+      : ['Evasion Rating', 'Movement Speed (%)'].includes(row.label) ? 'def_evasion' : 'res_attributes';
+  }
+  appendWorkbenchRows(build, setup, def, offence, offenceRows, defenceRows);
   const breakdowns: StatBreakdownRow[] = [...offenceRows, ...defenceRows];
+  for (const row of breakdowns) {
+    row.section ??= 'offence_hit';
+    row.formulaSteps ??= scalingSteps(row);
+  }
   // Avoid duplicating breakdown arrays inside `offence` once assembled into `CalcOutput.breakdowns`
   const cleanOffence: CalcOffenceOutput = offence.offenceBreakdowns
     ? { ...offence, offenceBreakdowns: undefined }

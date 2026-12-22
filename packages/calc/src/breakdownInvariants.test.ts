@@ -11,6 +11,9 @@ const allowedTypes = ['BASE', 'INC', 'MORE', 'OVERRIDE', 'FLAG'];
 // These totals display a staged result or a chance, count, or delta rather than a
 // scaled base. Their source buckets are still checked where they represent INC/MORE.
 const stagedTotals = new Set([
+  'Fire Resistance (%)', 'Cold Resistance (%)', 'Lightning Resistance (%)', 'Chaos Resistance (%)',
+  'Maximum Fire Resistance (%)', 'Maximum Cold Resistance (%)', 'Maximum Lightning Resistance (%)', 'Maximum Chaos Resistance (%)',
+  'Attack Block Chance (%)', 'Spell Block Chance (%)', 'Spell Suppression Chance (%)',
   'Critical Strike Chance', 'Critical Strike Multiplier', 'Conversion & Gain as Extra',
   'Enemy Damage Taken', 'Double Damage Chance', 'Omniscience', 'ES Leech Rate',
 ]);

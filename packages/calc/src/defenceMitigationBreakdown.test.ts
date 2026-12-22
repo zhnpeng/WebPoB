@@ -3,6 +3,7 @@ import {
   buildEnemyHitConfigPatchFromPreset, findBossSkillPreset, type BuildConfig, type GameId, type Mod,
 } from '@webpob/core';
 import { createEmptyBuild, getRuleset } from '@webpob/data';
+import { calculateBuild } from './index.js';
 import { runCalcSetup } from './calcSetup.js';
 import { runCalcDefence } from './calcDefence.js';
 
@@ -25,7 +26,7 @@ function simulate(game: GameId, config: Partial<BuildConfig>, mods: Mod[] = [], 
   setup.db.addMods([mod('Life', 4000, 'OVERRIDE'), ...mods]);
   const ruleset = armourFormulaFactor ? { ...setup.ruleset, armourFormulaFactor } : setup.ruleset;
   const defence = runCalcDefence(build, { ...setup, ruleset }).defence;
-  return { defence, summary: defence.mitigationBreakdown! };
+  return { db: setup.db, defence, summary: defence.mitigationBreakdown! };
 }
 
 const preset = (id: string) => buildEnemyHitConfigPatchFromPreset(undefined, findBossSkillPreset('poe1', id)!);
@@ -266,5 +267,149 @@ describe('Incoming hit and per-type mitigation', () => {
     expect(Number.isFinite(extreme.summary.totalMitigatedDamage)).toBe(true);
     const serialized = JSON.stringify(extreme.summary);
     expect(serialized).not.toContain(':null');
+  });
+});
+describe('Survive Lab stress inputs', () => {
+  it.each(['poe1', 'poe2'] as const)('scales self-shock and respects immunity and avoidance in %s', game => {
+    const rawInputs = { ...physical(1000), simPlayerShocked: true, simPlayerShockVal: 30 };
+    expect(simulate(game, { rawInputs: { ...physical(1000), conditionShocked: true } })
+      .summary.byType[0]!.additiveTakenIncPct).toBe(game === 'poe1' ? 15 : 20);
+    const scaled = simulate(game, { rawInputs }, [mod('ShockEffectOnSelf', 50, 'INC'), mod('AilmentEffectOnSelf', -10, 'INC')]);
+    expect(scaled.summary.byType[0]).toMatchObject({
+      additiveTakenSources: [{ source: 'Config: Player Shocked', value: 42 }], finalTaken: 1420,
+    });
+    for (const immunity of [mod('UnaffectedByShock', true, 'FLAG'), mod('ShockImmune', true, 'FLAG'),
+      mod('AvoidShock', 100), mod('AvoidAllElementalAilments', 100)]) {
+      expect(simulate(game, { rawInputs }, [immunity]).summary.byType[0]!.finalTaken).toBe(1000);
+    }
+    expect(simulate(game, { rawInputs: { ...rawInputs, simPlayerShockVal: 0 } }).summary.byType[0]!.finalTaken).toBe(1000);
+  });
+
+  it('combines distinct self-curses once each without requiring a shrine and respects Hexproof', () => {
+    const rawInputs = { ...physical(1000), simPlayerCurse: 'Vulnerability', playerCursedWithVulnerability: true,
+      playerCursedWithTemporalChains: true, playerCursedWithDespair: true, playerCursedWithElementalWeakness: true };
+    const mods = [mod('CurseEffectOnSelf', -50, 'INC'), mod('CurseEffectOnSelf', 20, 'MORE')];
+    const { summary, db, defence } = simulate('poe1', { rawInputs }, mods);
+    const baseline = simulate('poe1', {}).defence;
+    expect(summary.byType[0]!.finalTaken).toBe(1180);
+    expect(summary.byType[0]!.dotTakenMult).toBeCloseTo(1.27);
+    expect(db.sum('INC', 'ActionSpeed')).toBe(-9);
+    expect(defence.fireResist).toBe(baseline.fireResist - 18);
+    expect(defence.chaosResist).toBe(baseline.chaosResist - 18);
+    for (const name of ['Hexproof', 'UnaffectedByCurses']) {
+      const immune = simulate('poe1', { rawInputs }, [...mods, mod(name, true, 'FLAG')]);
+      expect(immune.summary.byType[0]!.finalTaken).toBe(1000);
+      expect(immune.db.sum('INC', 'ActionSpeed')).toBe(0);
+      expect(immune.defence.fireResist).toBe(baseline.fireResist);
+    }
+  });
+
+  it('applies capped map penalties and splits extra damage before shifting', () => {
+    const { defence, summary } = simulate('poe1', { rawInputs: { ...physical(900),
+      simMapMinusMaxRes: 60, simMapPhysAsExtraEle: 100 } }, [mod('PhysicalDamageTakenAsFire', 50)]);
+    expect([defence.fireMaxResist, defence.coldMaxResist, defence.lightningMaxResist, defence.chaosMaxResist])
+      .toEqual([35, 35, 35, 35]);
+    expect(summary.byType.map(row => row.incomingRaw)).toEqual([900, 300, 300, 300, 0]);
+    expect(summary.byType[1]!.afterShift).toBe(750);
+  });
+
+  it.each([['Min', 7817, 850], ['Average', 8686, 1000], ['Max', 9555, 1150]] as const)(
+    'uses the %s preset range until a player customizes the hit', (enemyHitRollMode, expected, custom) => {
+      const rawInputs = { ...preset('shaper_ball').rawInputs, enemyHitRollMode };
+      expect(simulate('poe1', { rawInputs }).summary).toMatchObject({ totalIncomingRaw: expected, isCustomHit: false });
+      expect(simulate('poe1', { rawInputs: { ...rawInputs, enemyColdDamage: 1000 } }).summary)
+        .toMatchObject({ totalIncomingRaw: custom, isCustomHit: true });
+    });
+
+  it('solves the Always Crit threshold separately and preserves the non-crit baseline', () => {
+    const run = (enemyHitCritMode: string, enemyCritChance = 25) => simulate('poe1', { rawInputs: {
+      ...physical(1000), enemyHitCritMode, enemyCritChance, enemyCritDamage: 30, simEnemyCritChanceInc: 100,
+      simEnemyCritMultiBonus: 20, enemyDamageType: 'Spell',
+    } }, [mod('CritExtraDamageReduction', 50), mod('DamageTakenFromCrit', 20, 'MORE')]).summary;
+    expect(run('Average')).toMatchObject({ enemyCritEffect: 1.125, totalMitigatedDamage: 1250 });
+    expect(run('Never').byType[0]).toMatchObject({ finalTaken: 1000, effectiveMaxHitTaken: 4000, multiplicativeFactors: [] });
+    expect(run('Always').byType[0]).toMatchObject({ finalTaken: 1500, effectiveMaxHitTaken: 2667, maxHitTaken: 4000 });
+    expect(run('Always', 0).enemyCritEffect).toBe(1);
+  });
+
+  it.each([50, 100])('bypasses block and %i%% suppression for Sirus Meteor', chance => {
+    const baseline = simulate('poe1', preset('sirus_meteor')).summary;
+    const { summary } = simulate('poe1', preset('sirus_meteor'),
+      [mod('SpellBlockChance', 70), mod('SpellSuppressionChance', chance)]);
+    expect(summary.avoidanceSummary).toMatchObject({ cannotBeBlocked: true, cannotBeSuppressed: true, blockPct: 0, suppressPct: 0 });
+    expect(summary.byType.some(row => row.multiplicativeFactors.some(f => f.id === 'spell_suppression'))).toBe(false);
+    expect(summary.totalMitigatedDamage).toBe(baseline.totalMitigatedDamage);
+    expect(summary.expectedHitsBeforeDeath).toBe(baseline.expectedHitsBeforeDeath);
+  });
+
+  it('separates partial block, full block and suppression from the deterministic hit', () => {
+    const rawInputs = { ...physical(1000), enemyDamageType: 'Spell', enemyHitIntervalSec: 0.5 };
+    const mods = [mod('SpellBlockChance', 50), mod('SpellSuppressionChance', 50)];
+    expect(simulate('poe1', { rawInputs }, mods).summary).toMatchObject({
+      enemyMissChancePct: 50, unmitigatedDamagePct: 40, expectedHitsBeforeDeath: 10, timeBeforeDeathSec: 5,
+    });
+    expect(simulate('poe1', { rawInputs }, [...mods, mod('DamageTakenFromBlockedHits', 50)]).summary)
+      .toMatchObject({ enemyMissChancePct: 0, unmitigatedDamagePct: 60 });
+  });
+
+  it('carries Ward, Guard, ES, mana and life through four Shaper Balls, stopping on death', () => {
+    const rawInputs = { ...preset('shaper_ball').rawInputs, enemyHitCount: 4 };
+    const mods = [mod('ColdResist', 200), mod('SpellSuppressionChance', 100), mod('Ward', 1000),
+      mod('EnergyShield', 1500, 'OVERRIDE'), mod('Mana', 1000, 'OVERRIDE'), mod('DamageTakenFromManaBeforeLife', 30),
+      mod('LifeRegen', 1000), mod('EnergyShieldRegen', 1000), mod('ManaRegen', 500)];
+    const run = (enemyHitIncludeRecovery: boolean) => simulate('poe1', {
+      rawInputs: { ...rawInputs, enemyHitIncludeRecovery }, activeGuardSkill: 'Steelskin',
+    }, mods).summary;
+    const burst = run(false);
+    expect(burst).toMatchObject({ survivesSingleHit: true, survivesAllHits: false, hitsSurvived: 3, hitIntervalSec: 0.35 });
+    const [first, second, third, last] = burst.multiHitSteps!;
+    expect(first!.wardRemaining).toBe(0);
+    expect(first!.guardRemaining).toBeCloseTo(1084.94);
+    expect(first!.esRemaining).toBeCloseTo(1018.26);
+    expect(second!.guardRemaining).toBe(0);
+    expect(second!.esRemaining).toBe(0);
+    expect(third!.manaRemaining).toBeLessThan(second!.manaRemaining);
+    expect(last!.lifeRemaining).toBe(0);
+    const recovered = run(true);
+    expect(recovered).toMatchObject({ survivesAllHits: true, hitsSurvived: 4 });
+    expect(recovered.expectedHitsBeforeDeath!).toBeGreaterThan(burst.expectedHitsBeforeDeath!);
+    const lethal = simulate('poe1', { rawInputs }).summary;
+    expect(lethal.multiHitSteps).toHaveLength(1);
+  });
+
+  it.each(['poe1', 'poe2'] as const)('exposes inspectable %s rows and keeps Total DPS unmapped', game => {
+    const build = createEmptyBuild(game);
+    build.config.rawInputs = { ...physical(500), simPlayerShocked: true, simMapMinusMaxRes: 10 };
+    const { breakdowns, defence } = calculateBuild(build);
+    for (const row of breakdowns) {
+      expect(row.section, row.label).toBeTruthy();
+      expect(row.formulaSteps?.length, row.label).toBeGreaterThan(0);
+      for (const part of row.formulaSteps!) {
+        expect(part.value).not.toMatch(/undefined|Infinity|NaN/);
+        expect(part.labelZh).toBeTruthy();
+        expect(part.labelZhTw).toBeTruthy();
+      }
+    }
+    const find = (label: string) => breakdowns.find(row => row.label === label);
+    expect(find('Total DPS')).toBeUndefined();
+    expect(find('Effective Hit Pool')).toMatchObject({ total: defence.effectiveHitPool, section: 'def_damage_taken' });
+    expect(find('Maximum Fire Resistance (%)')?.sources).toContainEqual(
+      expect.objectContaining({ source: 'Config: Map -Max Resistances', value: -10 }));
+    expect(find('Physical Max Hit')?.sources).toContainEqual(
+      expect.objectContaining({ type: 'FLAG', source: 'Config: Player Shocked' }));
+    for (const name of order) {
+      expect(find(name + ' Max Hit')?.total).toBe(defence.mitigationBreakdown!.byType.find(row => row.damageType === name)!.maxHitTaken);
+      expect(find(name + ' DoT Pool')).toBeDefined();
+    }
+  });
+
+  it('spends whole-hit Nightguard, restores Ward after cooldown and caps burst length', () => {
+    const rawInputs = { ...physical(100), enemyHitCount: 30, enemyHitIntervalSec: 2 };
+    const night = simulate('poe2', { rawInputs }, [mod('Nightguard', 250), mod('NightguardAbsorbsDamage', true, 'FLAG')]).summary;
+    expect(night.multiHitSteps).toHaveLength(20);
+    expect(night.multiHitSteps!.slice(0, 3).map(s => s.nightguardReservedOnHit)).toEqual([100, 100, 0]);
+    expect(night.pools.nightguardRemaining).toBe(50);
+    const ward = simulate('poe1', { rawInputs }, [mod('Ward', 100)]).summary;
+    expect(ward.multiHitSteps!.slice(0, 3).map(s => s.lifeRemaining)).toEqual([4000, 3900, 3900]);
   });
 });

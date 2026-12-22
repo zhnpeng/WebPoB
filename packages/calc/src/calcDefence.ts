@@ -14,11 +14,12 @@ import {
  *   Resistances & Caps, Max Hit, EHP, and post-pool build-enabling unique effects.
  */
 import {
-  ENEMY_HIT_RAW_INPUT_KEYS, findBossSkillPreset, KeywordFlag, ModFlag, type Build, type CalcDefenceOutput, type StatBreakdownRow,
+  ENEMY_HIT_RAW_INPUT_KEYS, findBossSkillPreset, resolvePresetDamageForRollMode, type MultiHitSimulationStep, KeywordFlag, ModFlag, type Build, type CalcDefenceOutput, type StatBreakdownRow,
   type DefenceHitSimulationSummary, type DefenceDamageTypeBreakdown, type DefenceMitigationSourceEntry,
   type DefenceMultiplicativeFactor, type DefenceDamageType, type EnemyDamageCategory,
 } from '@webpob/core';
 import { getGameRuntimeConstants, getGemById } from '@webpob/data';
+import { applyPlayerStress } from './setupConfigAndCharges.js';
 import type { ModDB } from './modDb.js';
 import { resolveGemBonuses } from './gemBonus.js';
 import { countPoe2EquipmentAugments } from './localItem.js';
@@ -69,6 +70,10 @@ export interface CalcDefenceResult {
   moveSpeedEval: BreakdownCore;
   momPct: number;
   lifeRecoveryRateMod: number;
+  rawAttackBlock: number;
+  rawSpellBlock: number;
+  referenceArmourDrPct: number;
+  dotPools: Record<DefenceDamageType, number>;
   poe2Guard?: Poe2GuardResult;
 }
 
@@ -258,6 +263,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     effEnemyDist,
     nightgripWardChaosPct,
   } = setup;
+
+  const { shockMult, curseMult } = applyPlayerStress(build, db);
 
   // Bare custom keystones use the legacy parser. On the 1.0 tree replace that
   // shorthand with the current trigger and incoming critical damage penalty.
@@ -1860,7 +1867,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const chillImmune = db.flag('ChillImmune');
   const ailmentAvoid = (name: string, immune: boolean): number => immune
     ? 100
-    : clamp(db.sum('BASE', [name, 'AvoidAilments', 'AvoidElementalAilments']), 0, 100);
+    : clamp(db.sum('BASE', [name, 'AvoidAilments', 'AvoidElementalAilments', 'AvoidAllElementalAilments']), 0, 100);
   const igniteAvoidChance = ailmentAvoid('AvoidIgnite', igniteImmune);
   const shockAvoidChance = ailmentAvoid('AvoidShock', shockImmune);
   const chillAvoidChance = ailmentAvoid('AvoidChill', chillImmune);
@@ -1871,7 +1878,30 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     db.setStat('LifeRecharge', recharge.lifeRecharge);
     db.setStat('EnergyShieldRecharge', recharge.esRecharge);
   }
+  const degen = (stat: string, pool: number) => Math.max(0,
+    (db.sum('BASE', stat) + pool * db.sum('BASE', stat + 'Percent') / 100) *
+    Math.max(0, 1 + db.sum('INC', stat) / 100) * db.more(stat));
+  const lifeDegen = degen('LifeDegen', life);
+  const esDegen = degen('EnergyShieldDegen', energyShield);
+  const freezeImmune = db.flag('FreezeImmune');
+  const bleedImmune = db.flag(['BleedImmune', 'BleedingImmune']);
+  const poisonImmune = db.flag('PoisonImmune');
+  const stunImmune = db.flag(['StunImmune', 'CannotBeStunned', 'CannotBeLightStunned']);
   const defence: CalcDefenceResult['defence'] = {
+    lifeReservedPct: life ? roundHit(100 * (life - lifeUnreserved) / life) : 0,
+    manaReserved: mana - manaUnreserved, manaReservedPct: mana ? roundHit(100 * (mana - manaUnreserved) / mana) : 0,
+    lifeDegen, esDegen, netLifeRegen: (db.flag('UnaffectedByLifeRegen') ? 0 : lifeRegen) - lifeDegen,
+    netEsRegen: esRegen - esDegen,
+    enemyAccuracy: enemyAcc, deflectEffectPct: deflectEffect,
+    maxBlockChance: maxAttackBlock, maxSpellBlockChance: maxSpellBlock,
+    freezeImmune, freezeAvoidChance: ailmentAvoid('AvoidFreeze', freezeImmune),
+    bleedImmune, bleedAvoidChance: bleedImmune ? 100 : clamp(db.sum('BASE', ['AvoidBleed', 'AvoidBleeding', 'AvoidAilments']), 0, 100),
+    poisonImmune, poisonAvoidChance: poisonImmune ? 100 : clamp(db.sum('BASE', ['AvoidPoison', 'AvoidAilments']), 0, 100),
+    corruptedBloodImmune: db.flag(['CorruptedBloodImmune', 'CannotBeInflictedWithCorruptedBlood']),
+    stunImmune, stunAvoidChance: stunImmune ? 100 : clamp(db.sum('BASE', 'AvoidStun'), 0, 100),
+    curseEffectOnSelfPct: roundHit(curseMult * 100), shockEffectOnSelfPct: roundHit(shockMult * 100),
+    maxEnduranceCharges: maxEndurance, maxPowerCharges: maxPower, maxFrenzyCharges: maxFrenzy,
+    maxRage: db.getEvalContext().multipliers.RageMax ?? 30,
     str,
     dex,
     int,
@@ -2213,18 +2243,22 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const boss = activeBossPreset?.isUber ||
       ((rawConfig.enemyIsBoss === 'Uber' || rawConfig.__enemyIsUber === true) && cfg.enemyIsBoss === 'Pinnacle')
     ? 'Uber'
-    : cfg.enemyIsBoss;
+    : activeBossPreset?.enemyIsBoss ?? cfg.enemyIsBoss;
   const uber = boss === 'Uber';
   const pinnacle = boss === 'Pinnacle' || uber;
   const enemyPen = uber ? 8 : pinnacle ? 3 : 0;
   const isPoe1 = build.game === 'poe1';
   const categories = ['Melee', 'Projectile', 'Spell', 'SpellProjectile'] as const;
-  const category: EnemyDamageCategory = categories.find(value => value === rawConfig.enemyDamageType) ?? 'Average';
+  const requestedCategory = rawConfig.enemyDamageType ?? activeBossPreset?.enemyDamageType;
+  const category: EnemyDamageCategory = categories.find(value => value === requestedCategory) ?? 'Average';
+  const cannotBeEvaded = !!activeBossPreset?.cannotBeEvaded || auraEnemyDb.flag('CannotBeEvaded');
+  const cannotBeBlocked = !!activeBossPreset?.cannotBeBlocked || auraEnemyDb.flag('CannotBeBlocked');
+  const cannotBeSuppressed = !!activeBossPreset?.cannotBeSuppressed || auraEnemyDb.flag('CannotBeSuppressed');
   const spellShare = category === 'Spell' || category === 'SpellProjectile' ? 1
     : category === 'Average' ? 0.5 : 0;
   const windDancerTaken = windDancer ? 1 + (hitByAttackRecently ? 0.2 : -0.2) * (1 - spellShare) : 1;
   const suppressionEffect = clamp((isPoe1 ? 40 : 50) + db.sum('BASE', 'SpellSuppressionEffect'), 0, 100) / 100;
-  const guaranteedSuppress = spellSuppressionChance === 100 ? 1 - spellShare * suppressionEffect : 1;
+  const guaranteedSuppress = !cannotBeSuppressed && spellSuppressionChance === 100 ? 1 - spellShare * suppressionEffect : 1;
   const shiftStats = (from: DefenceDamageType, to: DefenceDamageType) =>
     [from + 'DamageTakenAs' + to, (from === 'Physical' ? 'Phys' : from) + 'TakenAs' + to];
   const conversion = types.map((from, i) => {
@@ -2278,6 +2312,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       guardPool = guardLimit;
     }
   }
+  if (isPoe1 && guardPool > 0) {
+    defence.poe1GuardPool = guardPool;
+    defence.poe1GuardAbsorbPct = guardRate * 100;
+  }
   const immortalCallPhysical = guardGem?.gemId === 'poe1_immortalcall' ? 1 + guardValue('PhysicalDamageTaken') / 100 : 1;
   const immortalCallElemental = guardGem?.gemId === 'poe1_immortalcall' ? 1 + guardValue('ElementalDamageTaken') / 100 : 1;
   const explicitShadeFlag =
@@ -2328,7 +2366,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const type = types[i]!;
     const elemental = i > 0 && i < 4;
     const ignoreRes = db.flag('SelfIgnore' + type + 'Resistance') || (i === 1 && db.flag('DoryanisPrototype'));
-    const penetration = i === 0 || ignoreRes ? 0 : inputNumber('enemy' + type + 'Pen', elemental ? enemyPen : 0);
+    const penetration = i === 0 || ignoreRes ? 0 : inputNumber('enemy' + type + 'Pen',
+      (type !== 'Physical' ? activeBossPreset?.penetration?.[type] : undefined) ?? (elemental ? enemyPen : 0));
     const rawRes = ignoreRes ? 0 : resistances[i]!;
     const effectiveResist = isPoe1
       ? rawRes - penetration
@@ -2346,7 +2385,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     ];
     const baseTypeDr = i === 0 ? flatPdr : db.sum('BASE', drStats);
     const reduction = clamp(armourReduction + baseTypeDr / 100, 0, 0.9);
-    const overwhelm = i === 0 ? inputNumber('enemyPhysicalOverwhelm', 0) / 100 : 0;
+    const overwhelm = i === 0 ? inputNumber('enemyPhysicalOverwhelm', activeBossPreset?.penetration?.PhysicalOverwhelm ?? 0) / 100 : 0;
     const names = [
       'DamageTaken',
       'DamageTakenWhenHit',
@@ -2391,11 +2430,14 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     db.setStat('LifeLossLostPerSecondPct', delayedLifeLossPct / 4);
   }
   const recoupAmount = db.more('RecoupRecoveryAmount') * (1 + db.sum('INC', 'RecoupRecoveryAmount') / 100);
-  const lifeRecoup = db.sum('BASE', 'LifeRecoup');
-  const manaRecoup = db.sum('BASE', 'ManaRecoup') + (db.flag('AddLifeRecoupToManaRecoup') ? lifeRecoup : 0);
+  const lifeRecoup = db.sum('BASE', ['LifeRecoup', 'DamageRecoupedAsLife']);
+  const manaRecoup = db.sum('BASE', ['ManaRecoup', 'DamageRecoupedAsMana']) + (db.flag('AddLifeRecoupToManaRecoup') ? lifeRecoup : 0);
+  defence.lifeRecoupPct = lifeRecoup;
+  defence.manaRecoupPct = manaRecoup;
+  defence.esRecoupPct = db.sum('BASE', ['EnergyShieldRecoup', 'DamageRecoupedAsEnergyShield']);
   db.setStat('LifeRecoupRecoveryPct', lifeRecoup * recoupAmount);
   db.setStat('ManaRecoupRecoveryPct', manaRecoup * recoupAmount);
-  db.setStat('EnergyShieldRecoupRecoveryPct', db.sum('BASE', 'EnergyShieldRecoup') * recoupAmount);
+  db.setStat('EnergyShieldRecoupRecoveryPct', defence.esRecoupPct * recoupAmount);
   const lowLifeLossMult = 1 - clamp(db.sum('BASE', 'LifeLossBelowHalfPrevented'), 0, 100) / 100;
   const halfLife = defence.life * 0.5;
   const recoverableLifeAsDamage = (amount: number) => (
@@ -2416,7 +2458,16 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
 
   // Pool depletion follows the incoming damage split. Chaos bypass and Corrupted Soul
   // can exhaust life while some shield remains. PoE 2 chaos consumes double ES.
-  const depletePools = (damage: readonly number[], hits: number, allowNightguard = true) => {
+  const initialPools = {
+    wardRemaining: wardPool, guardRemaining: guardPool, manaRemaining: defence.manaUnreserved,
+    lifeRemaining: lifePool, esRemaining: defence.energyShield, nightguardRemaining: nightguardUnreserved,
+    darknessRemaining: legacyDarknessAbsorbPool,
+  };
+  const depletePools = (damage: readonly number[], hits: number, allowNightguard = true, state = initialPools) => {
+    const { wardRemaining: wardPool, guardRemaining: guardPool, lifeRemaining: lifePool,
+      nightguardRemaining: nightguardUnreserved, darknessRemaining: legacyDarknessAbsorbPool } = state;
+    const esProtectingLife = eldritchBattery ? 0 : state.esRemaining;
+    const esProtectingMana = eldritchBattery ? state.esRemaining : 0;
     const perHit = damage.reduce((sum, value) => sum + value, 0);
     let wardAbsorbed = 0;
     if (isPoe1 && hits > 0 && wardPool > 0 && perHit > 0) {
@@ -2454,7 +2505,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       lifeAndManaDamage += amount - absorbed;
     }
     const manaEsSpent = esProtectingMana - manaEs;
-    const manaSpent = Math.min(defence.manaUnreserved, Math.max(0, lifeAndManaDamage * momPct / 100 - manaEsSpent));
+    const manaSpent = Math.min(state.manaRemaining, Math.max(0, lifeAndManaDamage * momPct / 100 - manaEsSpent));
     const immediateLoss = (lifeAndManaDamage - manaEsSpent - manaSpent) * lifeLossMult;
     const aboveHalf = Math.max(0, lifePool - halfLife);
     const lifeLoss = Math.min(aboveHalf, immediateLoss) + Math.max(0, immediateLoss - aboveHalf) * lowLifeLossMult;
@@ -2465,10 +2516,13 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       esLost + (lifeLoss - runicWardLoss) <= nightguardUnreserved + 1e-9;
     return {
       lifeAndManaDamage, lifeLoss, nightguard,
+      darknessRemaining: Math.max(0, legacyDarknessAbsorbPool - afterGuard),
+      nightguardRemaining: nightguard ? Math.max(0, nightguardUnreserved - esLost - lifeLoss + runicWardLoss)
+        : nightguardUnreserved,
       wardRemaining: isPoe1 && wardAbsorbed > 0 && !persistentWard ? 0 : wardPool - runicWardLoss,
       guardRemaining: guardPool - (afterWard - afterGuard),
-      esRemaining: nightguard ? defence.energyShield : remainingEs + manaEs,
-      manaRemaining: defence.manaUnreserved - manaSpent,
+      esRemaining: nightguard ? state.esRemaining : remainingEs + manaEs,
+      manaRemaining: state.manaRemaining - manaSpent,
       lifeRemaining: nightguard ? lifePool : Math.max(0, lifePool - (lifeLoss - runicWardLoss)),
     };
   };
@@ -2494,7 +2548,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     return lower;
   };
   const nonCritTaken = db.more('NonCriticalStrikeDamageTaken');
-  const critTaken = db.more('CriticalStrikeDamageTaken');
+  const critTaken = db.more(['CriticalStrikeDamageTaken', 'DamageTakenFromCrit']) *
+    Math.max(0, 1 + db.sum('INC', ['CriticalStrikeDamageTaken', 'DamageTakenFromCrit']) / 100);
   // PoE 2 Hex MORE modifiers (notably Enfeeble's `Damage MORE -29`, PoB2 #2853) are injected
   // unscaled into `auraEnemyDb` by `reservationRuntime.ts` (`scaleMore: !isCurseOrMark`).
   // Apply PoE 2 curse-effect scaling (CurseEffect INC/MORE, quality, linked supports / Blasphemy,
@@ -2593,16 +2648,17 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     return Math.max(0, 1 + auraEnemyDb.sum('INC', names) / 100) * auraEnemyDb.more(names) * poe2EnfeebleDamageCorrection;
   };
   const enemyDamageMults = types.map((_, i) => enemyDamageMult(i));
-  const maxHits = types.map((_, i) => {
+  const solveMaxHit = (i: number, branchTaken: number, critMult: number) => {
     const rawMax = solve(hit =>
       survives(taken(types.map((_, j) => i === j ? hit : 0), guaranteedSuppress, true)
-        .map(damage => damage * nonCritTaken), 1));
-    const dmgMult = enemyDamageMults[i] ?? 1;
+        .map(damage => damage * branchTaken), 1));
+    const dmgMult = (enemyDamageMults[i] ?? 1) * critMult;
     // PoB 2 floors the single-type armour solution before enemy damage scaling.
     const maxHit = useTypedArmour(i) && appliedArmourByType[i]! > 0 && conversion[i]![i] === 1
       ? Math.floor(rawMax + 1e-9) : rawMax;
     return Math.round(dmgMult > 0 ? maxHit / dmgMult : maxHit);
-  });
+  };
+  const maxHits = types.map((_, i) => solveMaxHit(i, nonCritTaken, 1));
   defence.maxPhysHitTaken = maxHits[0]!;
   defence.maxLightningHitTaken = maxHits[1]!;
   defence.maxColdHitTaken = maxHits[2]!;
@@ -2610,8 +2666,22 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   defence.maxChaosHitTaken = maxHits[4]!;
   defence.maxEleHitTaken = Math.min(...maxHits.slice(1, 4));
 
-  const incoming = types.map((type, i) => clamp(inputNumber('enemy' + type + 'Damage',
-    normal && isPoe1 && i > 0 ? 0 : i === 4 ? Math.round(defaultDamage / (uber ? 4 : 2.5)) : defaultDamage), 0, 1e12));
+  const rollMode = rawConfig.enemyHitRollMode === 'Min' || rawConfig.enemyHitRollMode === 'Max'
+    ? rawConfig.enemyHitRollMode : 'Average';
+  const critMode = rawConfig.enemyHitCritMode === 'Never' || rawConfig.enemyHitCritMode === 'Always'
+    ? rawConfig.enemyHitCritMode : 'Average';
+  const rolled = activeBossPreset && types.every(type => {
+    const key = 'enemy' + type + 'Damage';
+    return rawConfig[key] === undefined || Number(rawConfig[key]) === activeBossPreset.damage[type];
+  }) ? resolvePresetDamageForRollMode(activeBossPreset, rollMode) : undefined;
+  const rollScale = rollMode === 'Min' ? 0.85 : rollMode === 'Max' ? 1.15 : 1;
+  const incoming = types.map((type, i) => {
+    const fallback = normal && isPoe1 && i > 0 ? 0 : i === 4 ? Math.round(defaultDamage / (uber ? 4 : 2.5)) : defaultDamage;
+    return rolled?.[type] ?? clamp(inputNumber('enemy' + type + 'Damage',
+      activeBossPreset?.damage[type] ?? fallback) * rollScale, 0, 1e12);
+  });
+  const extraElemental = incoming[0]! * clamp(inputNumber('simMapPhysAsExtraEle', 0), 0, 1e6) / 300;
+  for (let i = 1; i <= 3; i++) incoming[i]! += extraElemental;
   const categoryIndex = categories.findIndex(value => value === category);
   const projectileShare = category === 'Average' ? 0.5 : category === 'Projectile' || category === 'SpellProjectile' ? 1 : 0;
   const average = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
@@ -2625,7 +2695,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     if (isPoe1 && db.flag('Unexciting')) return chance ** 2 * (3 - 2 * chance);
     return rolls > 0 ? 1 - (1 - chance) ** (rolls + 1) : chance ** (1 - rolls);
   };
-  const blockRoll = (chance: number, stat: string) => auraEnemyDb.flag('CannotBeBlocked') ? 0
+  const blockRoll = (chance: number, stat: string) => cannotBeBlocked ? 0
     : luck(clamp(chance - auraEnemyDb.sum('BASE', 'reduceEnemyBlock'), 0, 100) / 100,
       db.flag([stat + 'IsLucky', 'BlockIsLucky', 'BlockChanceLucky']), db.flag(stat + 'IsUnlucky'));
   const projectileBlock = Math.min(maxAttackBlock, defence.blockChance + db.sum('BASE', 'ProjectileBlockChance'));
@@ -2640,7 +2710,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const blockChanceForHit = selected(effectiveBlock, effectiveBlock[0]!);
   const blockDamage = clamp(db.override('DamageTakenFromBlockedHits') ?? db.sum('BASE', ['DamageTakenFromBlockedHits', 'BlockEffect']), 0, 100) / 100;
   const blockMultiplier = 1 - blockChanceForHit * (1 - blockDamage);
-  const suppressionChanceForHit = auraEnemyDb.flag('CannotBeSuppressed') ? 0 : spellShare * luck(
+  const suppressionChanceForHit = cannotBeSuppressed ? 0 : spellShare * luck(
     clamp(spellSuppressionChance, 0, 100) / 100, db.flag(['SpellSuppressionChanceIsLucky', 'SpellSuppressionIsLucky']),
     db.flag('SpellSuppressionChanceIsUnlucky'));
   const suppressionMultiplier = 1 - suppressionChanceForHit * suppressionEffect;
@@ -2651,16 +2721,22 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const hasTypeAvoidance = avoidByType.some(chance => chance > 0);
   const dodge = (stat: string) => clamp(db.sum('BASE', stat + 'DodgeChance'), 0, 75) / 100;
   const evasionByCategory = [evadeChance, evadeFor('Projectile'), isPoe1 ? 0 : evadeFor('Spell'), isPoe1 ? 0 : evadeFor('SpellProjectile')]
-    .map(chance => chance / 100);
+    .map(chance => cannotBeEvaded ? 0 : chance / 100);
+  defence.attackDodgeChance = dodge('Attack') * 100;
+  defence.spellDodgeChance = dodge('Spell') * 100;
+  defence.blockEffectPct = roundHit((1 - blockDamage) * 100);
+  defence.spellSuppressionEffectPct = suppressionEffect * 100;
   const chanceToMiss = evasionByCategory.map((evade, index) => 1 - (1 - evade) *
     (1 - dodge(index < 2 ? 'Attack' : 'Spell')) * (1 - avoidAll) *
     (1 - (!hasTypeAvoidance && index % 2 === 1 ? avoidProjectile : 0)));
   const hitChance = 1 - selected(chanceToMiss, avoidAll) ** unlucky;
   const evadeForCrit = selected(evasionByCategory, 0) ** unlucky;
   const enemyCritChance = auraEnemyDb.flag('NeverCrit') ? 0 : auraEnemyDb.flag('AlwaysCrit') ? 1
-    : clamp((db.override('enemyCritChance') ?? inputNumber('enemyCritChance', 5)) *
+    : clamp((db.override('enemyCritChance') ?? inputNumber('enemyCritChance', activeBossPreset?.critChance ?? 5)) *
+      Math.max(0, 1 + inputNumber('simEnemyCritChanceInc', 0) / 100) *
       (1 + (db.sum('INC', 'EnemyCritChance') + auraEnemyDb.sum('INC', 'CritChance')) / 100) * (1 - evadeForCrit), 0, 100) / 100;
-  const enemyCritDamage = Math.max(0, (inputNumber('enemyCritDamage', 30) + auraEnemyDb.sum('BASE', 'CritMultiplier')) *
+  const enemyCritDamage = Math.max(0, (inputNumber('enemyCritDamage', activeBossPreset?.critDamageBonus ?? 30) +
+    inputNumber('simEnemyCritMultiBonus', 0) + auraEnemyDb.sum('BASE', 'CritMultiplier')) *
     (isPoe1 ? 1 : (1 + auraEnemyDb.sum('INC', 'CritMultiplier', ModFlag.Hit) / 100) *
       auraEnemyDb.more('CritMultiplier', ModFlag.Hit))) / 100;
   const critExtraReductionBase = db.sum('BASE', [
@@ -2668,11 +2744,12 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     'CritExtraDamageReduction',
     'CritDamageReduction',
   ]);
-  const critExtraTakenInc = db.sum('INC', 'CritExtraDamageTaken');
+  const critExtraTakenInc = db.sum('INC', ['CritExtraDamageTaken', 'EnemyCritExtraDamage']) - db.sum('INC', 'CritExtraDamageReduction');
   const critExtraTakenIncMult = Math.max(0, 1 + (critExtraTakenInc - critExtraReductionBase) / 100);
-  const effectiveCritChance = !isPoe1 && db.flag('EnemyUnluckyCrit') ? enemyCritChance ** 2 : enemyCritChance;
+  const effectiveCritChance = critMode === 'Never' ? 0 : critMode === 'Always' ? Number(enemyCritChance > 0)
+    : !isPoe1 && db.flag('EnemyUnluckyCrit') ? enemyCritChance ** 2 : enemyCritChance;
   const enemyCriticalMultiplier = 1 + enemyCritDamage *
-    (db.flag(['NoCritExtraDamage', 'CritImmune']) ? 0 : critExtraTakenIncMult * db.more('CritExtraDamageTaken'));
+    (db.flag(['NoCritExtraDamage', 'CritImmune']) ? 0 : critExtraTakenIncMult * db.more(['CritExtraDamageTaken', 'EnemyCritExtraDamage']));
   const unmitigatedDamage = incoming.map((hit, i) => hit * (enemyDamageMults[i] ?? 1));
   const enemyCritEffect = 1 + effectiveCritChance * (enemyCriticalMultiplier - 1);
   if (!isPoe1) db.setStat('EnemyCritEffect', enemyCritEffect);
@@ -2719,6 +2796,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const companionTaken = companionMultiplier(layers.reduce((sum, layer, i) =>
     sum + (shifted[i]! > 0 ? layer.damage : 0), 0));
   const displayOrder = [0, 3, 2, 1, 4] as const;
+  const dotPools = { Physical: 0, Fire: 0, Cold: 0, Lightning: 0, Chaos: 0 };
   const byType = displayOrder.map((i): DefenceDamageTypeBreakdown => {
     const type = types[i];
     const layer = layers[i]!;
@@ -2762,7 +2840,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         ? unblockedDamage[i]! / (layer.damage * companionTaken)
         : (1 - effectiveCritChance) * nonCritTaken + effectiveCritChance * critTaken)
       : 1;
-    factor('crit_branch_taken', critBranchMult, 'Crit / Non-Crit Taken', '暴击 / 非暴击承伤修正', '暴擊 / 非暴擊承傷修正');
+    if (critMode !== 'Never') factor('crit_branch_taken', critBranchMult, 'Crit / Non-Crit Taken', '暴击 / 非暴击承伤修正', '暴擊 / 非暴擊承傷修正');
 
     // DoT ignores hit-only defences, including penetration, overwhelm, armour, Ward and Guard.
     const dotNames = [
@@ -2786,12 +2864,25 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       return toLifeAndMana - manaSpent <= lifePool + 1e-9;
     };
     const dotPool = solve(dotPoolSurvives);
+    dotPools[type] = roundHit(dotPool);
     // Actual amounts include any separate crit/non-crit rolls and finite companion capacity.
     // A missing component uses unit damage at the reference armour DR, never added to the hit.
     const mult = shifted[i]! > 0
       ? singleHit[i]! / shifted[i]!
       : layer.damage * companionTaken * guaranteedSuppress * critBranchMult;
+    const more = multiplicativeFactors.reduce((value, factor) => value * factor.multiplier, 1);
     return {
+      formulaSteps: [
+        { id: 'raw', label: 'Raw Incoming', labelZh: '原始伤害', labelZhTw: '原始傷害', value: String(roundHit(enemyHit[i]!)) },
+        { id: 'shift', label: 'After Shift', labelZh: '转移后', labelZhTw: '轉移後', op: '→', value: String(roundHit(shifted[i]!)) },
+        { id: 'resist', label: 'After Resist', labelZh: '抗性倍率', labelZhTw: '抗性倍率', op: '×',
+          value: String(i === 4 && chaosImmune ? 0 : roundMult(Math.max(0, 1 - layer.effectiveResist / 100))) },
+        { id: 'dr', label: 'After Armour/DR', labelZh: '护甲与减伤倍率', labelZhTw: '護甲與減傷倍率', op: '×', value: String(roundMult(1 - layer.totalDr)) },
+        { id: 'additive', label: 'Additive Taken', labelZh: '承伤加算倍率', labelZhTw: '承傷加算倍率', op: '×', value: String(roundMult(Math.max(0, 1 + layer.additive / 100))) },
+        { id: 'more', label: 'Multiplicative', labelZh: '承伤乘算倍率', labelZhTw: '承傷乘算倍率', op: '×', value: String(roundMult(more)) },
+        { id: 'taken', label: 'Final Taken', labelZh: '最终承伤', labelZhTw: '最終承傷', op: '=', value: String(roundHit(singleHit[i]!)) },
+        { id: 'total', label: 'Total Mult', labelZh: '总倍率', labelZhTw: '總倍率', value: String(roundMult(mult)) },
+      ],
       damageType: type, incomingRaw: roundHit(enemyHit[i]!), afterShift: roundHit(shifted[i]!), shiftedOut,
       rawResistPct: layer.rawRes, enemyPenPct: layer.penetration, effectiveResistPct: layer.effectiveResist,
       appliedArmour: Math.round(layer.appliedArmour), armourDrPct: roundPct(layer.armourReduction * 100),
@@ -2799,6 +2890,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       enemyOverwhelmPct: layer.overwhelm * 100, totalDrPct: roundPct(layer.totalDr * 100),
       additiveTakenIncPct: roundPct(layer.additive), additiveTakenSources: mitigationSources(db, layer.names, 'INC'),
       multiplicativeFactors, totalTakenMult: roundMult(mult), finalTaken: roundHit(singleHit[i]!),
+      effectiveMaxHitTaken: critMode === 'Always' && effectiveCritChance > 0
+        ? solveMaxHit(i, critTaken, enemyCriticalMultiplier) : maxHits[i]!,
       maxHitTaken: maxHits[i]!, dotTakenMult: roundMult(dotMult),
       dotEhp: Math.round(Math.min(1e9, dotPool / Math.max(1e-6, dotMult))),
     };
@@ -2809,14 +2902,44 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     defence.physDamageReduction = shifted[0]! > 0 ? byType[0]!.totalDrPct
       : roundPct(hitLayers(0, clampedPhys, 1).totalDr * 100);
   }
-  const isCustomHit = category !== 'Average' || ENEMY_HIT_RAW_INPUT_KEYS.some(key =>
-    key !== 'enemyDamageType' && rawConfig[key] !== undefined);
+  const isCustomHit = !rolled && (category !== 'Average' || ENEMY_HIT_RAW_INPUT_KEYS.some(key =>
+    key !== 'enemyDamageType' && rawConfig[key] !== undefined));
   const presetId = typeof rawConfig.bossSkillPreset === 'string' && rawConfig.bossSkillPreset
     ? rawConfig.bossSkillPreset : isCustomHit ? 'custom' : 'default';
   const totalIncomingRaw = roundHit(byType.reduce((sum, row) => sum + row.incomingRaw, 0));
   const totalMitigatedDamage = roundHit(byType.reduce((sum, row) => sum + row.finalTaken, 0));
-  const { wardRemaining, guardRemaining, esRemaining, manaRemaining, lifeRemaining } = depletePools(singleHit, 1);
+  const hitCount = clamp(Math.trunc(inputNumber('enemyHitCount', 1)), 1, 20);
+  const hitIntervalSec = clamp(inputNumber('enemyHitIntervalSec', activeBossPreset?.hitIntervalSec ?? 1), 0, 1e6);
+  const includeInterHitRecovery = rawConfig.enemyHitIncludeRecovery === true;
+  const multiHitSteps: MultiHitSimulationStep[] = [];
+  let state = { ...initialPools };
+  let lastWardBreak = 0;
+  for (let hitIndex = 1; hitIndex <= hitCount; hitIndex++) {
+    if (hitIndex > 1 && includeInterHitRecovery) {
+      const recover = (remaining: number, maximum: number, regen: number) =>
+        Math.min(maximum, remaining + Math.max(0, regen) * hitIntervalSec);
+      state.lifeRemaining = recover(state.lifeRemaining, defence.lifeUnreserved, defence.netLifeRegen!);
+      state.esRemaining = recover(state.esRemaining, defence.energyShield, defence.netEsRegen!);
+      state.manaRemaining = recover(state.manaRemaining, defence.manaUnreserved, manaRegen);
+    }
+    if (lastWardBreak && (hitIndex - lastWardBreak) * hitIntervalSec >= (isPoe1 ? 4 : 2)) {
+      state.wardRemaining = wardPool;
+      lastWardBreak = 0;
+    }
+    const next = depletePools(singleHit, 1, true, state);
+    if (state.wardRemaining > 0 && !next.wardRemaining) lastWardBreak = hitIndex;
+    multiHitSteps.push({
+      hitIndex, incomingRaw: totalIncomingRaw, damageTaken: totalMitigatedDamage,
+      nightguardReservedOnHit: state.nightguardRemaining - next.nightguardRemaining,
+      wardRemaining: next.wardRemaining, guardRemaining: next.guardRemaining, esRemaining: next.esRemaining,
+      manaRemaining: next.manaRemaining, lifeRemaining: next.lifeRemaining, survived: next.lifeRemaining > 0,
+    });
+    state = next;
+    if (state.lifeRemaining <= 0) break;
+  }
+  const { wardRemaining, guardRemaining, esRemaining, manaRemaining, lifeRemaining } = state;
   const pools: DefenceHitSimulationSummary['pools'] = {
+    nightguardBefore: nightguardUnreserved, nightguardRemaining: state.nightguardRemaining,
     wardBefore: wardPool, wardRemaining, guardBefore: guardPool, guardRemaining,
     esBefore: defence.energyShield, esRemaining, manaBefore: defence.manaUnreserved, manaRemaining,
     lifeBefore: lifePool, lifeRemaining, lifeRemainingPct: lifePool > 0 ? lifeRemaining / lifePool * 100 : 0,
@@ -2825,7 +2948,17 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     category, isCustomHit, presetId, enemyCritEffect: roundMult(enemyCritEffect),
     byType, totalIncomingRaw, totalMitigatedDamage,
     overallMitigationPct: totalIncomingRaw > 0 ? roundPct((1 - totalMitigatedDamage / totalIncomingRaw) * 100) : 0,
-    pools, survivesSingleHit: lifeRemaining > 0,
+    rollMode, critMode, hitCount, hitIntervalSec, includeInterHitRecovery, multiHitSteps,
+    pools, survivesSingleHit: multiHitSteps[0]!.survived,
+    survivesAllHits: multiHitSteps.every(step => step.survived),
+    hitsSurvived: multiHitSteps.filter(step => step.survived).length,
+    avoidanceSummary: {
+      cannotBeBlocked, cannotBeEvaded, cannotBeSuppressed,
+      evadePct: roundHit(selected(evasionByCategory, 0) * 100),
+      dodgePct: roundHit((1 - spellShare) * defence.attackDodgeChance + spellShare * defence.spellDodgeChance),
+      blockPct: roundHit(blockChanceForHit * 100), suppressPct: roundHit(suppressionChanceForHit * 100), deflectPct: deflectChance,
+    },
+    enemyMissChancePct: roundHit((1 - hitChance * (blockDamage === 0 ? 1 - blockChanceForHit : 1)) * 100),
     weakestMaxHitType: byType.reduce((a, b) => a.maxHitTaken <= b.maxHitTaken ? a : b).damageType,
   };
 
@@ -2858,6 +2991,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const avoid = immune ? 100 : clamp(db.sum('BASE', 'AvoidStun'), 0, 100);
     const protectedByEs = defence.energyShield > totalTakenHit && !db.flag('EnergyShieldProtectsMana');
     const stunAvoidChance = protectedByEs ? 50 + avoid / 2 : avoid;
+    defence.stunAvoidChance = stunAvoidChance;
     defence.selfStunChance = computePoe2SelfStunChance(effectiveEnemyDamage, defence.stunThreshold!, stunAvoidChance);
     db.setStat('StunAvoidChance', stunAvoidChance);
     db.setStat('SelfStunChance', defence.selfStunChance);
@@ -2867,13 +3001,16 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const enemyTotal = incoming.reduce((sum, hit) => sum + hit, 0);
   const recoverOnHit = !rawConfig.DisableEHPGainOnBlock &&
     (!isPoe1 || survives(singleHit, 1));
-  const lifeGain = recoverOnHit && !db.flag(['CannotRecoverLifeOutsideLeech', 'CannotGainLife'])
-    ? db.sum('BASE', 'LifeOnBlock') * blockChanceForHit + db.sum('BASE', 'LifeOnSuppress') * suppressionChanceForHit : 0;
-  const manaGain = recoverOnHit ? db.sum('BASE', 'ManaOnBlock') * blockChanceForHit : 0;
-  const shieldGain = recoverOnHit ? (db.sum('BASE', 'EnergyShieldOnBlock') +
+  // EHP counts events after evasion and dodge. Include the expected wait
+  // through misses in the amount regenerated between events.
+  const regenWindow = includeInterHitRecovery && hitChance > 0 ? hitIntervalSec / hitChance : 0;
+  const lifeGain = Math.max(0, defence.netLifeRegen!) * regenWindow + (recoverOnHit && !db.flag(['CannotRecoverLifeOutsideLeech', 'CannotGainLife'])
+    ? db.sum('BASE', 'LifeOnBlock') * blockChanceForHit + db.sum('BASE', 'LifeOnSuppress') * suppressionChanceForHit : 0);
+  const manaGain = Math.max(0, manaRegen) * regenWindow + (recoverOnHit ? db.sum('BASE', 'ManaOnBlock') * blockChanceForHit : 0);
+  const shieldGain = Math.max(0, defence.netEsRegen!) * regenWindow + (recoverOnHit ? (db.sum('BASE', 'EnergyShieldOnBlock') +
     armour * db.sum('BASE', 'EsRecoverOnBlockPctArmour') / 100 +
     db.sum('BASE', ['EnergyShieldOnSpellBlock', 'EsRecoverOnSpellBlock']) * spellShare) * blockChanceForHit +
-    db.sum('BASE', 'EnergyShieldOnSuppress') * suppressionChanceForHit : 0;
+    db.sum('BASE', 'EnergyShieldOnSuppress') * suppressionChanceForHit : 0);
   const missingLifeGain = recoverOnHit ? db.sum('BASE', 'MissingLifeBeforeEnemyHit') / 100 : 0;
   const missingManaGain = recoverOnHit ? db.sum('BASE', 'MissingManaBeforeEnemyHit') / 100 : 0;
   const hasHitRecovery = Boolean(lifeGain || manaGain || shieldGain || missingLifeGain || missingManaGain);
@@ -3177,12 +3314,19 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const mitigatedHits = damage.every(hit => hit === 0) ? Infinity
     : nightguardAbsorbsDamage && nightguardUnreserved > 0 ? nightguardHits()
     : useDiscreteHitLoop ? recoveryHits() : solve(hits => survives(damage, hits));
+  const expectedDamage = damage.reduce((sum, hit) => sum + hit, 0) * hitChance;
+  const expectedHits = expectedDamage > 0 ? Math.min(9999, mitigatedHits / hitChance) : 9999;
+  defence.mitigationBreakdown.expectedHitsBeforeDeath = roundHit(expectedHits);
+  defence.mitigationBreakdown.timeBeforeDeathSec = roundHit(expectedHits * hitIntervalSec);
+  defence.mitigationBreakdown.unmitigatedDamagePct = totalIncomingRaw > 0 ? roundHit(100 * expectedDamage / totalIncomingRaw) : 0;
   defence.effectiveHitPool = enemyTotal === 0 ? 0
     : Math.round(Math.min(1e12, enemyTotal * mitigatedHits / Math.max(1e-12, hitChance)));
 
   return {
     defence,
     postUniqueRes,
+    rawAttackBlock, rawSpellBlock: rawSpellBlock + (isPoe1 ? 0 : blockChance),
+    referenceArmourDrPct: roundPct(armourMit), dotPools,
     str,
     dex,
     int,
