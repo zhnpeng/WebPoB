@@ -302,7 +302,7 @@ export const UI_MESSAGES = {
     'import.copy': 'Copy Code',
     'import.copied': 'Copied!',
     'import.pasteCodePlaceholder':
-      'Paste a PoB share code (eNq...), pobb.in / poe2db.tw / poe.ninja / maxroll.gg / Pastebin URL, or WeGame PoE 2 share URL...',
+      'Paste a PoB code from poe.ninja (Copy PoB code), a link (poe.ninja/poe2/pob/..., WebPoB, pobb.in, pob.codes, poe2db.tw, maxroll.gg, Pastebin, WeGame), or PoE 2 .build text.',
     'import.importBtn': 'Import Build',
     'import.proxyUrl': 'Optional CORS Proxy URL (for pobb.in / pastebin)',
     'import.xmlPreview': 'Decoded PoB XML Preview',
@@ -612,7 +612,7 @@ export const UI_MESSAGES = {
     'import.copy': '复制分享码',
     'import.copied': '已复制！',
     'import.pasteCodePlaceholder':
-      '粘贴 PoB 分享码（eNq...）、pobb.in / poe2db.tw / poe.ninja / maxroll.gg / Pastebin 链接，或 WeGame 降临助手角色分享链接...',
+      '粘贴从 poe.ninja 复制的 PoB 分享码（Copy PoB code）、分享链接（poe.ninja/poe2/pob/...、WebPoB、pobb.in、pob.codes、poe2db.tw、maxroll.gg、Pastebin、WeGame）或 PoE 2 .build 文本。',
     'import.importBtn': '导入 BD',
     'import.proxyUrl': '可选 CORS 代理地址（用于拉取 pobb.in / pastebin）',
     'import.xmlPreview': '解码后的 PoB XML 预览',
@@ -922,7 +922,7 @@ export const UI_MESSAGES = {
     'import.copy': '複製分享碼',
     'import.copied': '已複製！',
     'import.pasteCodePlaceholder':
-      '貼上 PoB 分享碼（eNq...）、pobb.in / poe2db.tw / poe.ninja / maxroll.gg / Pastebin 連結，或 WeGame 降臨助手角色分享連結...',
+      '貼上從 poe.ninja 複製的 PoB 分享碼（Copy PoB code）、分享連結（poe.ninja/poe2/pob/...、WebPoB、pobb.in、pob.codes、poe2db.tw、maxroll.gg、Pastebin、WeGame）或 PoE 2 .build 文字。',
     'import.importBtn': '匯入 BD',
     'import.proxyUrl': '選用 CORS 代理位址（用於拉取 pobb.in / pastebin）',
     'import.xmlPreview': '解碼後的 PoB XML 預覽',

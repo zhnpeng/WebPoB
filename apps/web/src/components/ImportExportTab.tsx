@@ -1,9 +1,10 @@
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BadgeCheck,
   Check,
   ChevronDown,
   ChevronRight,
+  ClipboardPaste,
   Copy,
   Download,
   FileCode2,
@@ -31,11 +32,12 @@ import {
   parsePoeNinjaCharacterUrl,
   type PoeRealm,
 } from '@webpob/codec';
-import type { Build, Locale, SkippedGemDiagnostic } from '@webpob/core';
+import type { Build, SkippedGemDiagnostic } from '@webpob/core';
 import { t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { importBuildInWorker } from '../workers/importPobWorkerClient';
 import { formatRemoteImportError } from '../utils/importErrors';
+import { classifyBuildImportInput, formatBuildImportKindBadge, normalizeBuildImportInput } from '../utils/importInputHelpers';
 import { loadAndFetchMaxrollPoe2Planner } from '../utils/poe2/importMaxrollPlanner';
 import { formatCharacterImportError, getPoe2InternationalImportGuidance } from '../utils/characterImportErrorText';
 import {
@@ -46,6 +48,12 @@ import {
 } from './poe2/Poe2BuildPlannerPanel';
 
 import { CURATED_PRESETS, PRESET_XML, type CuratedPresetMeta } from '../data/curatedPresets';
+
+const badgeStyles = {
+  amber: 'border-amber-500/35 bg-amber-500/10 text-amber-200',
+  emerald: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200',
+  sky: 'border-sky-500/35 bg-sky-500/10 text-sky-200',
+};
 
 export function ImportExportTab() {
   const {
@@ -65,7 +73,13 @@ export function ImportExportTab() {
     ensureLocaleOverlayLoaded,
   } = useWebPobStore();
 
+  const importFocusNonce = useWebPobStore((s) => (s as { importFocusNonce?: number }).importFocusNonce ?? 0);
   const [importInput, setImportInput] = useState('');
+  const [proxyOpen, setProxyOpen] = useState(() => Boolean(corsProxyUrl.trim()));
+  const importBadge = useMemo(() => {
+    const { kind, detail } = classifyBuildImportInput(importInput);
+    return formatBuildImportKindBadge(kind, locale, detail);
+  }, [importInput, locale]);
   const importTextareaRef = useRef<HTMLTextAreaElement>(null);
   const [copied, setCopied] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -109,14 +123,18 @@ export function ImportExportTab() {
     });
   }, [isPoe2, realm, accountName, characterName]);
 
-  const focusImportTextarea = () => {
+  const focusImportTextarea = useCallback(() => {
     const textarea = importTextareaRef.current;
     textarea?.focus({ preventScroll: true });
     textarea?.scrollIntoView({
       behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
       block: 'center',
     });
-  };
+  }, []);
+
+  useEffect(() => {
+    if (importFocusNonce > 0) focusImportTextarea();
+  }, [importFocusNonce, focusImportTextarea]);
 
   const shareCode = useMemo(() => encodeBuildToPobCode(build), [build]);
   const shareUrl = useMemo(() => {
@@ -202,8 +220,8 @@ export function ImportExportTab() {
     return replaceBuild(imported, { autoPickBestSkill: true });
   };
 
-  const handleImport = async () => {
-    const raw = importInput.trim();
+  const handleImport = async (overrideRaw?: string) => {
+    const raw = normalizeBuildImportInput(overrideRaw ?? importInput);
     if (!raw) return;
     setLoading(true);
     setMessage(null);
@@ -318,6 +336,32 @@ export function ImportExportTab() {
     }
   };
 
+  const handlePasteImport = async () => {
+    setLoading(true);
+    setMessage(null);
+    let pastedText: string;
+    try {
+      pastedText = await navigator.clipboard.readText();
+    } catch {
+      setMessage({
+        ok: false,
+        text: uiText(locale, '无法读取剪贴板，请手动粘贴后导入。', 'Clipboard access blocked. Paste the text manually, then import.', '無法讀取剪貼簿，請手動貼上後匯入。'),
+      });
+      return;
+    } finally {
+      setLoading(false);
+    }
+    if (!pastedText.trim()) {
+      setMessage({
+        ok: false,
+        text: uiText(locale, '剪贴板为空，请先复制分享码或链接。', 'Clipboard is empty. Copy a share code or link first.', '剪貼簿是空的，請先複製分享碼或連結。'),
+      });
+      return;
+    }
+    setImportInput(pastedText);
+    await handleImport(pastedText);
+  };
+
   const installCharacterBuild = async ({ build: imported, skippedGems }: ReturnType<typeof parseCharacterJsonToBuildWithDiagnostics>) => {
     await replaceBuild(imported, { autoPickBestSkill: true, reconcileCharacterSkills: true });
     setCharSkippedGems(skippedGems);
@@ -419,6 +463,128 @@ export function ImportExportTab() {
         </button>
       </div>
 
+      {/* Import Code / URL */}
+      <div className="pob-panel rounded-lg p-4 space-y-3 [overflow-wrap:anywhere]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 id="build-import-title" className="text-sm font-bold text-amber-300 flex items-center gap-1.5">
+            <Download className="w-4 h-4 shrink-0" />
+            {uiText(locale, '导入 PoB 分享码 / poe.ninja / 链接', 'Import PoB Code / poe.ninja / Link', '匯入 PoB 分享碼 / poe.ninja / 連結')}
+          </h3>
+          <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-200">
+            {uiText(locale, '支持', 'Supports', '支援')} PoE 1 / PoE 2 · PoB XML · .build
+          </span>
+        </div>
+        <div data-testid="poe-ninja-import-guide" className="rounded-md border border-sky-500/25 bg-sky-950/20 px-3 py-2 text-[11px] text-sky-100/90">
+          <h4 className="font-semibold text-sky-200">
+            {uiText(locale, '从 poe.ninja 导入 BD', 'Import a build from poe.ninja', '從 poe.ninja 匯入 BD')}
+          </h4>
+          <ol className="mt-1 list-decimal ps-4 space-y-0.5 marker:text-sky-300">
+            <li>{uiText(
+              locale,
+              '打开 poe.ninja（PoE 2 / PoE 1）任意角色 BD 页面。',
+              'Open any PoE 2 or PoE 1 character build on poe.ninja.',
+              '開啟 poe.ninja（PoE 2 / PoE 1）任一角色 BD 頁面。',
+            )}</li>
+            <li>
+              {uiText(locale, '点击页面中的「', 'Click ', '點擊頁面中的「')}
+              <strong className="text-sky-200">Copy PoB code</strong>
+              {uiText(
+                locale,
+                '」按钮，或复制 poe.ninja/poe2/pob/...、pobb.in/... 链接。',
+                ' on the page, or copy a poe.ninja/poe2/pob/... or pobb.in/... link.',
+                '」按鈕，或複製 poe.ninja/poe2/pob/...、pobb.in/... 連結。',
+              )}
+            </li>
+            <li>{uiText(
+              locale,
+              '粘贴到下方输入框，或点「粘贴并导入」。WebPoB 会自动识别 PoE 2 / PoE 1 与天赋树版本。',
+              'Paste below or click “Paste & Import”. WebPoB detects the game and passive tree version automatically.',
+              '貼到下方輸入框，或點「貼上並匯入」。WebPoB 會自動辨識 PoE 2 / PoE 1 與天賦樹版本。',
+            )}</li>
+          </ol>
+        </div>
+        <textarea
+          rows={5}
+          ref={importTextareaRef}
+          data-testid="main-build-import-input"
+          aria-labelledby="build-import-title"
+          aria-keyshortcuts="Control+Enter Meta+Enter"
+          spellCheck={false}
+          disabled={loading}
+          value={importInput}
+          onChange={(e) => { setImportInput(e.target.value); setMessage(null); }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              void handleImport();
+            }
+          }}
+          placeholder={t(locale, 'import.pasteCodePlaceholder')}
+          className="pob-input block w-full rounded p-2.5 text-xs font-mono"
+        />
+        {importBadge && (
+          <span
+            role="status"
+            data-testid="import-input-kind-badge"
+            className={`inline-block max-w-full rounded-xl border px-2 py-0.5 text-[11px] ${badgeStyles[importBadge.tone]}`}
+          >
+            {importBadge.text}
+          </span>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={loading || !importInput.trim()}
+            onClick={() => void handleImport()}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded text-xs font-semibold bg-amber-500/25 hover:bg-amber-500/35 text-amber-200 border border-amber-500/50 cursor-pointer disabled:opacity-50"
+          >
+            {loading && <LoaderCircle className="w-3.5 h-3.5 animate-spin" />}
+            {t(locale, 'import.importBtn')}
+          </button>
+          <button
+            type="button"
+            data-testid="import-paste-clipboard-btn"
+            disabled={loading}
+            onClick={() => void handlePasteImport()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded text-xs font-semibold bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 border border-sky-500/40 cursor-pointer disabled:opacity-50"
+          >
+            <ClipboardPaste className="w-3.5 h-3.5" />
+            {uiText(locale, '粘贴并导入', 'Paste & Import', '貼上並匯入')}
+          </button>
+          <kbd className="hidden sm:inline text-[11px] text-zinc-400">Ctrl/Cmd+Enter</kbd>
+          <button
+            type="button"
+            data-testid="import-proxy-toggle"
+            aria-expanded={proxyOpen}
+            onClick={() => setProxyOpen((open) => !open)}
+            className="inline-flex items-center gap-1 py-1 text-[11px] text-zinc-400 hover:text-zinc-200 cursor-pointer sm:ms-auto"
+          >
+            {proxyOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+            {uiText(locale, '高级：自定义 CORS 代理', 'Advanced: Custom CORS proxy', '進階：自訂 CORS 代理')}
+          </button>
+        </div>
+        {proxyOpen && (
+          <label className="flex flex-col gap-1.5 text-[11px] text-zinc-400">
+            {t(locale, 'import.proxyUrl')}
+            <input
+              type="text"
+              value={corsProxyUrl}
+              onChange={(e) => setCorsProxyUrl(e.target.value)}
+              placeholder="https://your-worker.workers.dev"
+              className="pob-input rounded px-2 py-1 text-xs w-full min-w-0"
+            />
+          </label>
+        )}
+        {message && (
+          <div role={message.ok ? 'status' : 'alert'} className={`text-xs break-words [overflow-wrap:anywhere] ${message.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
+            {message.plannerSummary
+              ? formatPoe2BuildPlannerImportStatus(message.plannerSummary.name, message.plannerSummary.diagnostics, locale)
+              : message.text}
+          </div>
+        )}
+        {message?.ok && importNotice && <SkippedGemsNotice game="poe2" {...importNotice} locale={locale} testId="import-skipped-gems" />}
+      </div>
+
       {/* Export Share Code */}
       <div className="pob-panel rounded-lg p-4 space-y-3">
         <div className="flex items-center justify-between flex-wrap gap-2">
@@ -454,63 +620,6 @@ export function ImportExportTab() {
           value={shareCode}
           className="pob-input w-full rounded p-2.5 text-[11px] font-mono text-zinc-300 break-all"
         />
-      </div>
-
-      {/* Import Code / URL */}
-      <div className="pob-panel rounded-lg p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
-            <Download className="w-4 h-4" />
-            {t(locale, 'import.importBtn')}
-          </h3>
-          <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-200 break-words [overflow-wrap:anywhere]">
-            {uiText(
-              locale,
-              '支持 PoB 码 · PoE 2 .build · pob.codes · pobb.in · poe2db.tw · poe.ninja · maxroll.gg · WeGame 降临助手国服分享链接',
-              'Supports PoB code · PoE 2 .build · pob.codes · pobb.in · poe2db.tw · poe.ninja · maxroll.gg · WeGame PoE 2 CN share links',
-              '支援 PoB 碼 · PoE 2 .build · pob.codes · pobb.in · poe2db.tw · poe.ninja · maxroll.gg · WeGame 降臨助手國服分享連結',
-            )}
-          </span>
-        </div>
-        <textarea
-          rows={3}
-          ref={importTextareaRef}
-          data-testid="main-build-import-input"
-          value={importInput}
-          onChange={(e) => setImportInput(e.target.value)}
-          placeholder={t(locale, 'import.pasteCodePlaceholder').replace(/maxroll\.gg(?! \/ pastebin)/i, 'maxroll.gg / Pastebin')}
-          className="pob-input w-full rounded p-2.5 text-xs font-mono"
-        />
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2 flex-1 min-w-0 w-full sm:w-auto">
-            <label className="text-[11px] text-zinc-400 shrink-0">
-              {t(locale, 'import.proxyUrl')}:
-            </label>
-            <input
-              type="text"
-              value={corsProxyUrl}
-              onChange={(e) => setCorsProxyUrl(e.target.value)}
-              placeholder="https://your-worker.workers.dev"
-              className="pob-input rounded px-2 py-1 text-xs w-full sm:flex-1 min-w-0"
-            />
-          </div>
-          <button
-            type="button"
-            disabled={loading}
-            onClick={handleImport}
-            className="px-4 py-1.5 rounded text-xs font-semibold bg-amber-500/25 hover:bg-amber-500/35 text-amber-200 border border-amber-500/50 cursor-pointer disabled:opacity-50"
-          >
-            {loading ? '...' : t(locale, 'import.importBtn')}
-          </button>
-        </div>
-        {message && (
-          <div className={`text-xs break-words [overflow-wrap:anywhere] ${message.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
-            {message.plannerSummary
-              ? formatPoe2BuildPlannerImportStatus(message.plannerSummary.name, message.plannerSummary.diagnostics, locale)
-              : message.text}
-          </div>
-        )}
-        {message?.ok && importNotice && <SkippedGemsNotice game="poe2" {...importNotice} locale={locale} testId="import-skipped-gems" />}
       </div>
 
       {/* PoE 2 In-Game Build Planner (.build) */}
