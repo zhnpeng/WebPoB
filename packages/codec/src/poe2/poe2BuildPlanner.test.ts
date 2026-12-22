@@ -2,7 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { POE2_PLANNER_MAX_TEXT_LENGTH, type Build, type CharacterClassDef, type Item } from '@webpob/core';
+import {
+  POE2_PLANNER_MAX_SLOT_TEXT_LENGTH,
+  POE2_PLANNER_MAX_TEXT_LENGTH,
+  type Build,
+  type CharacterClassDef,
+  type Item,
+} from '@webpob/core';
 import {
   createDefaultConfig,
   getGemById,
@@ -721,15 +727,17 @@ describe('Export whitelist, edge cases, and lossless round-trip', () => {
   });
 
   it('reserves room for closing tags when clamping long rich text', () => {
-    const long = '<red>{<b>{' + 'x'.repeat(POE2_PLANNER_MAX_TEXT_LENGTH);
-    const expected = long.slice(0, POE2_PLANNER_MAX_TEXT_LENGTH - 2) + '}}';
+    const longDesc = '<red>{<b>{' + 'x'.repeat(POE2_PLANNER_MAX_TEXT_LENGTH);
+    const expectedDesc = longDesc.slice(0, POE2_PLANNER_MAX_TEXT_LENGTH - 2) + '}}';
+    const longSlot = '<red>{<b>{' + 'x'.repeat(POE2_PLANNER_MAX_SLOT_TEXT_LENGTH);
+    const expectedSlot = longSlot.slice(0, POE2_PLANNER_MAX_SLOT_TEXT_LENGTH - 2) + '}}';
     const { build } = importBuildFromPoe2BuildPlanner({
-      name: 'Test', description: long,
-      inventory_slots: [{ inventory_id: 'Helm1', additional_text: long }],
+      name: 'Test', description: longDesc,
+      inventory_slots: [{ inventory_id: 'Helm1', additional_text: longSlot }],
     });
-    expect(build.poe2Planner?.description).toBe(expected);
-    expect(build.poe2Planner?.slotNotes?.Helmet?.text).toBe(expected);
-    expect(exportBuildToPoe2BuildPlanner(build, { description: long }).file.description).toBe(expected);
+    expect(build.poe2Planner?.description).toBe(expectedDesc);
+    expect(build.poe2Planner?.slotNotes?.Helmet?.text).toBe(expectedSlot);
+    expect(exportBuildToPoe2BuildPlanner(build, { description: longDesc }).file.description).toBe(expectedDesc);
   });
 
   it('rejects PoE 1 builds with a clear error', () => {
@@ -1782,17 +1790,66 @@ it.each(['zh-CN', 'zh-TW'] as const)('keeps technical IDs out of %s gem labels a
 
 it('truncates oversized descriptions and options.slotNotes cleanly without leaving broken tag prefixes', () => {
   const { build } = importBuildFromPoe2BuildPlanner({ name: 'Test', ascendancy: 'Stormweaver' });
-  const paddedPrefix = 'a'.repeat(3997);
-  const tagBoundaryText = `${paddedPrefix}<gold>{overflow}`;
+  const x3994 = 'x'.repeat(3994);
+  const tagBoundaryText = `${x3994}<gold>{X}`;
   const exported = exportBuildToPoe2BuildPlanner(build, {
     description: tagBoundaryText,
     slotNotes: {
-      'Ring 2': { text: tagBoundaryText, mode: 'replace' },
+      'Ring 2': { text: `${'a'.repeat(7994)}<gold>{X}`, mode: 'replace' },
     },
   });
-  expect(exported.file.description).toBe(paddedPrefix);
-  expect(exported.file.description!.length).toBeLessThanOrEqual(4000);
+  expect(exported.file.description).toBe(x3994);
+  expect(exported.file.description).not.toContain('<gold>');
   expect(exported.file.inventory_slots).toHaveLength(1);
-  expect(exported.file.inventory_slots![0]!.additional_text).toBe(paddedPrefix);
-  expect(exported.file.inventory_slots![0]!.additional_text!.length).toBeLessThanOrEqual(4000);
+  expect(exported.file.inventory_slots![0]!.additional_text).toBe('a'.repeat(7994));
+});
+
+it('preserves full 4000-char appended slot notes through export/import, stabilizes slot mode regardless of entry order, and strips [Key|Display] in name/author', () => {
+  const { build } = importBuildFromPoe2BuildPlanner({ name: '[Life|生命]电球', author: '作者[Mana|魔力]', ascendancy: 'Stormweaver' });
+  expect(build.name).toBe('生命电球');
+  expect(build.poe2Planner?.name).toBe('生命电球');
+  expect(build.poe2Planner?.author).toBe('作者魔力');
+
+  build.items.helm_rare = {
+    id: 'helm_rare',
+    name: 'Test Crown',
+    baseName: 'Gold Circlet',
+    rarity: 'RARE',
+    slotType: 'Helmet',
+    quality: 0,
+    implicits: [],
+    explicits: ['+80 to maximum Life'],
+  };
+  build.equipped.Helmet = 'helm_rare';
+  const maxNote = `${'n'.repeat(3995)}TAIL!`;
+  build.poe2Planner = {
+    ...build.poe2Planner,
+    slotNotes: { Helmet: { text: maxNote, mode: 'append' } },
+  };
+  const exported = exportBuildToPoe2BuildPlanner(build, { locale: 'en' });
+  const helmText = exported.file.inventory_slots?.find((s) => s.inventory_id === 'Helm1')?.additional_text ?? '';
+  expect(helmText.length).toBeGreaterThan(4000);
+  expect(helmText.endsWith('TAIL!')).toBe(true);
+  const reimported = importBuildFromPoe2BuildPlanner(exported.json, { locale: 'en' });
+  expect(reimported.build.poe2Planner?.slotNotes?.Helmet?.text).toBe(helmText);
+
+  // Order independence when a note-only Helm1 slot and a unique Helm1 slot appear separately.
+  const noteFirst = importBuildFromPoe2BuildPlanner({
+    name: 'OrderA',
+    ascendancy: 'Stormweaver',
+    inventory_slots: [
+      { inventory_id: 'Helm1', additional_text: '<gold>{【可妥协】}头盔备选' },
+      { inventory_id: 'Helm1', unique_name: "Atziri's Disdain" },
+    ],
+  });
+  const uniqueFirst = importBuildFromPoe2BuildPlanner({
+    name: 'OrderB',
+    ascendancy: 'Stormweaver',
+    inventory_slots: [
+      { inventory_id: 'Helm1', unique_name: "Atziri's Disdain" },
+      { inventory_id: 'Helm1', additional_text: '<gold>{【可妥协】}头盔备选' },
+    ],
+  });
+  expect(noteFirst.build.poe2Planner?.slotNotes?.Helmet).toEqual({ text: '<gold>{【可妥协】}头盔备选', mode: 'replace' });
+  expect(uniqueFirst.build.poe2Planner?.slotNotes?.Helmet).toEqual({ text: '<gold>{【可妥协】}头盔备选', mode: 'replace' });
 });

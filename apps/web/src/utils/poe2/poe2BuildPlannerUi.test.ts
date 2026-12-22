@@ -569,5 +569,28 @@ describe('PoE 2 In-Game Build Planner (.build) UI helpers & panel', () => {
       expect(html).toContain('data-testid="poe2-build-planner-slot-notes-toggle" aria-expanded="false"');
       expect(html).not.toContain('data-testid="poe2-build-planner-description-preview"');
     });
+
+    it('keeps lone-surrogate emojis intact when store truncates planner fields and checks rejected import guard', async () => {
+      const { useWebPobStore } = await import('../../store/useWebPobStore');
+      const base = createEmptyBuild('poe2');
+      await useWebPobStore.getState().replaceBuild(base, { skipBeforeReplaceBackup: true });
+      useWebPobStore.getState().updatePoe2PlannerMeta({
+        name: `${'x'.repeat(159)}🔥`,
+        description: `${'d'.repeat(3999)}🔥`,
+      });
+      useWebPobStore.getState().setPoe2PlannerSlotNote('Helmet', { text: `${'s'.repeat(3999)}🔥` });
+      const planner = useWebPobStore.getState().build.poe2Planner;
+      expect(planner?.name).toBe('x'.repeat(159));
+      expect(planner?.description).toBe('d'.repeat(3999));
+      expect(planner?.slotNotes?.Helmet?.text).toBe('s'.repeat(3999));
+
+      // Verify both ImportExportTab and Poe2BuildPlannerPanel check false returns from replaceBuild/onImportBuild.
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      const importTabSrc = fs.readFileSync(path.resolve(process.cwd(), 'apps/web/src/components/ImportExportTab.tsx'), 'utf8');
+      const panelSrc = fs.readFileSync(path.resolve(process.cwd(), 'apps/web/src/components/poe2/Poe2BuildPlannerPanel.tsx'), 'utf8');
+      expect(importTabSrc).toMatch(/return replaceBuild\(imported, \{ autoPickBestSkill: true \}\);/);
+      expect(panelSrc).toMatch(/const applied = await onImportBuild\(result\.build\);\s*if \(applied === false\)/);
+    });
   });
 });

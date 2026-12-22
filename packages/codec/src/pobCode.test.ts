@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   POE2_PLANNER_MAX_META_LENGTH,
+  POE2_PLANNER_MAX_SLOT_TEXT_LENGTH,
   POE2_PLANNER_MAX_TEXT_LENGTH,
   POE2_SQUIRE_SLOTS,
   type Build,
@@ -65,18 +66,20 @@ describe('PoE 2 planner metadata', () => {
 
   it('drops unknown and prototype slots, normalizes invalid modes and limits lengths', () => {
     const long = 'x'.repeat(POE2_PLANNER_MAX_TEXT_LENGTH + 1);
+    const longSlot = 'y'.repeat(POE2_PLANNER_MAX_SLOT_TEXT_LENGTH + 1);
     const build = xmlToBuild(`<PathOfBuilding2><Build className="Warrior" />
       <WebPoBPlanner name="${long}" author="${long}">
         <Description>${long}</Description>
         <SlotNote slot="Unknown">unknown</SlotNote>
         <SlotNote slot="__proto__">unsafe</SlotNote>
         <SlotNote slot="constructor">unsafe</SlotNote>
-        <SlotNote slot="Boots" mode="other">${long}</SlotNote>
+        <SlotNote slot="Boots" mode="other">${longSlot}</SlotNote>
       </WebPoBPlanner></PathOfBuilding2>`);
     const text = long.slice(0, POE2_PLANNER_MAX_TEXT_LENGTH);
+    const slotText = longSlot.slice(0, POE2_PLANNER_MAX_SLOT_TEXT_LENGTH);
     const label = long.slice(0, POE2_PLANNER_MAX_META_LENGTH);
     expect(build.poe2Planner).toStrictEqual({
-      name: label, author: label, description: text, slotNotes: { Boots: { text } },
+      name: label, author: label, description: text, slotNotes: { Boots: { text: slotText } },
     });
     expect(buildToPobXml(build)).toContain('<SlotNote slot="Boots" mode="prepend">');
   });
@@ -780,5 +783,39 @@ describe('recoverItemModSourceTagQueues PoE 2 1.0 CN tags', () => {
     );
     expect(queues.get('+30 to maximum life')).toEqual(['{fractured}']);
     expect(queues.get('+20 to strength')).toEqual(['{desecrated}']);
+  });
+
+  it('ignores spoofed WebPoBPlanner inside Notes CDATA and unwraps CDATA inside Description and SlotNote', () => {
+    const xml = `<PathOfBuilding2>
+      <Build level="90" className="Witch" ascendClassName="Stormweaver" />
+      <Tree><Spec treeVersion="1_0" nodes="" /></Tree>
+      <Notes><![CDATA[<WebPoBPlanner version="1" name="Fake"><Description>Spoofed</Description></WebPoBPlanner>]]></Notes>
+      <WebPoBPlanner version="1" name="Real" author="Author">
+        <Description><![CDATA[<gold>{Real overview & notes}]]></Description>
+        <SlotNote slot="Helmet" mode="append"><![CDATA[<red>{【必选】}优先抗性]]></SlotNote>
+      </WebPoBPlanner>
+    </PathOfBuilding2>`;
+    const parsed = xmlToBuild(xml);
+    expect(parsed.poe2Planner).toEqual({
+      name: 'Real',
+      author: 'Author',
+      description: '<gold>{Real overview & notes}',
+      slotNotes: {
+        Helmet: { text: '<red>{【必选】}优先抗性', mode: 'append' },
+      },
+    });
+    // Also verify emoji truncation through share code round-trip produces zero U+FFFD replacement chars.
+    const build = createSamplePoe2Build();
+    build.poe2Planner = {
+      name: `${'x'.repeat(159)}🔥`,
+      description: `${'d'.repeat(3999)}🔥`,
+      slotNotes: { Helmet: { text: `${'s'.repeat(7999)}🔥` } },
+    };
+    const code = encodeBuildToPobCode(build);
+    const decoded = importBuildFromCode(code).build;
+    expect(decoded.poe2Planner?.name).toBe('x'.repeat(159));
+    expect(decoded.poe2Planner?.description).toBe('d'.repeat(3999));
+    expect(decoded.poe2Planner?.slotNotes?.Helmet?.text).toBe('s'.repeat(7999));
+    expect(JSON.stringify(decoded.poe2Planner)).not.toContain('\uFFFD');
   });
 });

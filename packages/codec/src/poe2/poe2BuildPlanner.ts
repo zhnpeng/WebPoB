@@ -2,9 +2,11 @@ import {
   combinePoe2PlannerSlotHint,
   isValidPoe2PlannerSlot,
   isVariantActiveForItem,
+  POE2_PLANNER_MAX_SLOT_TEXT_LENGTH,
   POE2_PLANNER_MAX_TEXT_LENGTH,
   sanitizePoe2BuildPlannerMetadata,
-  sanitizePoe2BuildPlannerRichText,
+  stripPoe2ClientKeyMarkup,
+  truncatePoe2PlannerRichText,
   type Build,
   type EquipmentSlotId,
   type GemDefinition,
@@ -850,29 +852,8 @@ function isMetaGem(def: GemDefinition): boolean {
   );
 }
 
-function sanitizePlannerText(raw: string): string {
-  const text = sanitizePoe2BuildPlannerRichText(raw).trim();
-  if (text.length <= POE2_PLANNER_MAX_TEXT_LENGTH) return text;
-
-  // Only GGG tags retain braces after sanitization. Reserve room to close them at the limit.
-  let depth = 0;
-  let end = 0;
-  for (const char of text) {
-    const nextDepth = depth + (char === '{' ? 1 : char === '}' ? -1 : 0);
-    if (end + char.length + nextDepth > POE2_PLANNER_MAX_TEXT_LENGTH) break;
-    depth = nextDepth;
-    end += char.length;
-  }
-  let sliced = text.slice(0, end);
-  // Avoid cutting in the middle of an unclosed `<tag` prefix right before `{`.
-  const trailingTagStart = sliced.lastIndexOf('<');
-  if (trailingTagStart >= 0 && trailingTagStart > sliced.lastIndexOf('>')) {
-    const tail = sliced.slice(trailingTagStart);
-    if (/^<[a-zA-Z0-9_#(),\s-]*>?$/.test(tail)) {
-      sliced = sliced.slice(0, trailingTagStart);
-    }
-  }
-  return sliced + '}'.repeat(depth);
+function sanitizePlannerText(raw: string, maxLength = POE2_PLANNER_MAX_TEXT_LENGTH): string {
+  return truncatePoe2PlannerRichText(raw, maxLength);
 }
 
 /**
@@ -1126,7 +1107,7 @@ export function exportBuildToPoe2BuildPlanner(
         ? options.slotNotes[mapping.slot]
         : planner?.slotNotes?.[mapping.slot];
       const slotNote = rawSlotNote?.text
-        ? { ...rawSlotNote, text: sanitizePlannerText(rawSlotNote.text) }
+        ? { ...rawSlotNote, text: sanitizePlannerText(rawSlotNote.text, POE2_PLANNER_MAX_SLOT_TEXT_LENGTH) }
         : undefined;
       const itemId = build.equipped[mapping.slot];
       const item = itemId ? build.items[itemId] : undefined;
@@ -2153,7 +2134,7 @@ export function importBuildFromPoe2BuildPlanner(
 
   // Parse inventory slots & equipped uniques
   const equipped: Build['equipped'] = {};
-  const importedSlotNotes: Partial<Record<EquipmentSlotId, Poe2PlannerSlotNote>> = {};
+  const importedSlotTexts: Partial<Record<EquipmentSlotId, string>> = {};
   const slotHintLines: string[] = [];
   let equippedUniqueCount = 0;
   let slotHintCount = 0;
@@ -2220,9 +2201,8 @@ export function importBuildFromPoe2BuildPlanner(
 
     if (rawSlotText) {
       if (isValidPoe2PlannerSlot(slot)) {
-        const text = sanitizePlannerText(rawSlotText);
-        // A synthesized unique may already include the mods in the imported hint.
-        if (text) importedSlotNotes[slot] = { text, mode: equipped[slot] ? 'replace' : 'prepend' };
+        const text = sanitizePlannerText(rawSlotText, POE2_PLANNER_MAX_SLOT_TEXT_LENGTH);
+        if (text) importedSlotTexts[slot] = text;
       }
       const cleanedHint = stripPoe2BuildPlannerMarkup(rawSlotText).trim();
       if (cleanedHint) {
@@ -2232,20 +2212,29 @@ export function importBuildFromPoe2BuildPlanner(
     }
   }
 
+  // Resolve imported slot note mode after all active slots have been processed so entry order
+  // (e.g. a note-only Helm1 entry followed by a separate Helm1 unique entry) never changes the mode.
+  const importedSlotNotes: Partial<Record<EquipmentSlotId, Poe2PlannerSlotNote>> = {};
+  for (const [slot, text] of Object.entries(importedSlotTexts) as Array<[EquipmentSlotId, string]>) {
+    importedSlotNotes[slot] = { text, mode: equipped[slot] ? 'replace' : 'prepend' };
+  }
+
   // Compute effective build level
   const rawLevel = unifiedTargetLevel !== undefined ? unifiedTargetLevel : 90;
   const level = Math.max(1, Math.min(100, Math.trunc(rawLevel)));
 
   const plannerName =
     typeof file.name === 'string' && file.name.trim()
-      ? stripPoe2BuildPlannerMarkup(file.name).trim()
+      ? stripPoe2ClientKeyMarkup(stripPoe2BuildPlannerMarkup(file.name)).trim()
       : undefined;
-  const buildName = plannerName ?? 'PoE 2 BuildPlanner Import';
+  const buildName = plannerName || 'PoE 2 BuildPlanner Import';
+  const plannerAuthor =
+    typeof file.author === 'string' && file.author.trim()
+      ? stripPoe2ClientKeyMarkup(stripPoe2BuildPlannerMarkup(file.author)).trim()
+      : undefined;
   const poe2Planner = sanitizePoe2BuildPlannerMetadata({
-    name: plannerName,
-    author: typeof file.author === 'string' && file.author.trim()
-      ? stripPoe2BuildPlannerMarkup(file.author).trim()
-      : undefined,
+    name: plannerName || undefined,
+    author: plannerAuthor || undefined,
     description: typeof file.description === 'string' && file.description.trim()
       ? sanitizePlannerText(file.description)
       : undefined,
@@ -2255,8 +2244,8 @@ export function importBuildFromPoe2BuildPlanner(
   // Assemble clean notes
   const noteSections: string[] = [];
   const metaLines: string[] = [];
-  if (typeof file.author === 'string' && file.author.trim()) {
-    metaLines.push(`Author: ${stripPoe2BuildPlannerMarkup(file.author).trim()}`);
+  if (plannerAuthor) {
+    metaLines.push(`Author: ${plannerAuthor}`);
   }
   if (typeof file.link === 'string' && file.link.trim()) {
     metaLines.push(`Link: ${file.link.trim()}`);

@@ -8,6 +8,11 @@ import type {
 
 export const POE2_PLANNER_MAX_META_LENGTH = 160;
 export const POE2_PLANNER_MAX_TEXT_LENGTH = 4_000;
+/**
+ * Upper bound for combined/imported per-slot hints (e.g. an equipped item's auto-generated
+ * summary plus a full 4,000-char custom note) so `.build` export -> re-import stays lossless.
+ */
+export const POE2_PLANNER_MAX_SLOT_TEXT_LENGTH = 8_000;
 export const POE2_PLANNER_MAX_SLOT_NOTES = 32;
 
 /**
@@ -248,6 +253,88 @@ export function parsePoe2BuildPlannerRichText(raw: string): Poe2BuildPlannerRich
   return segments;
 }
 
+export function stripPoe2ClientKeyMarkup(text: string): string {
+  return text ? String(text).replace(POE2_CLIENT_KEY_MARKUP_RE, '$1') : '';
+}
+
+/**
+ * Truncates a string to at most `maxLength` UTF-16 code units without splitting a surrogate pair
+ * (never leaves a trailing lone high surrogate that UTF-8 encoding would turn into U+FFFD).
+ */
+export function sliceUtf16Safe(text: string, maxLength: number): string {
+  if (!text || maxLength <= 0) return '';
+  if (text.length <= maxLength) return text;
+  let end = maxLength;
+  const lastCode = text.charCodeAt(end - 1);
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+    end -= 1;
+  }
+  return text.slice(0, end);
+}
+
+/**
+ * Sanitizes and truncates PoE 2 BuildPlanner rich text to at most `maxLength` UTF-16 code units
+ * without splitting GGG `<tag>{` prefixes, leaving unbalanced braces, splitting surrogate pairs,
+ * or emitting empty trailing `<tag>{}` wrappers.
+ */
+export function truncatePoe2PlannerRichText(
+  raw: string,
+  maxLength = POE2_PLANNER_MAX_TEXT_LENGTH,
+): string {
+  const text = sanitizePoe2BuildPlannerRichText(raw).trim();
+  if (text.length <= maxLength) return text;
+  if (maxLength <= 0) return '';
+
+  const openTagStarts: number[] = [];
+  let out = '';
+  let i = 0;
+
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (ch === '<') {
+      const match = GGG_TAG_OPEN_RE.exec(text.slice(i));
+      if (match && normalizeAllowedGggTag(match[1]!)) {
+        const token = match[0];
+        const nextDepth = openTagStarts.length + 1;
+        // Require room for the opening tag, at least one content unit, and closing braces.
+        if (out.length + token.length + nextDepth > maxLength) break;
+        openTagStarts.push(out.length);
+        out += token;
+        i += token.length;
+        continue;
+      }
+    }
+    if (ch === '}' && openTagStarts.length > 0) {
+      const nextDepth = openTagStarts.length - 1;
+      if (out.length + 1 + nextDepth > maxLength) break;
+      openTagStarts.pop();
+      out += '}';
+      i += 1;
+      continue;
+    }
+    const cp = text.codePointAt(i)!;
+    const token = String.fromCodePoint(cp);
+    if (out.length + token.length + openTagStarts.length > maxLength) break;
+    out += token;
+    i += token.length;
+  }
+
+  // Drop any trailing open tags that received zero inner content before truncation.
+  while (openTagStarts.length > 0) {
+    const tagStart = openTagStarts[openTagStarts.length - 1]!;
+    const afterTag = out.slice(tagStart);
+    const match = GGG_TAG_OPEN_RE.exec(afterTag);
+    if (match && match[0].length === afterTag.length) {
+      out = out.slice(0, tagStart);
+      openTagStarts.pop();
+    } else {
+      break;
+    }
+  }
+
+  return out + '}'.repeat(openTagStarts.length);
+}
+
 /**
  * Combines an optional auto-generated item hint with an optional personalized per-slot note
  * using the single shared merge rule (`prepend` / `append` / `replace`) for both `.build` export and UI preview.
@@ -259,16 +346,21 @@ export function combinePoe2PlannerSlotHint(
   const cleanAuto = autoHint?.trim() ?? '';
   const cleanCustom = customNote?.text ? sanitizePoe2BuildPlannerRichText(customNote.text).trim() : '';
   if (!cleanCustom) return cleanAuto || undefined;
-  if (!cleanAuto) return cleanCustom;
+  if (!cleanAuto) return truncatePoe2PlannerRichText(cleanCustom, POE2_PLANNER_MAX_SLOT_TEXT_LENGTH);
   const mode = normalizePoe2PlannerSlotNoteMode(customNote?.mode);
-  if (mode === 'replace') return cleanCustom;
-  if (mode === 'append') return `${cleanAuto}\n\n${cleanCustom}`;
-  return `${cleanCustom}\n\n${cleanAuto}`;
+  const combined =
+    mode === 'replace'
+      ? cleanCustom
+      : mode === 'append'
+        ? `${cleanAuto}\n\n${cleanCustom}`
+        : `${cleanCustom}\n\n${cleanAuto}`;
+  return truncatePoe2PlannerRichText(combined, POE2_PLANNER_MAX_SLOT_TEXT_LENGTH);
 }
 
 /**
  * Validates and normalizes `Build.poe2Planner` metadata safely (drops unknown/prototype keys,
- * clamps lengths, and omits empty sections). Returns `undefined` when nothing meaningful remains.
+ * clamps lengths without splitting UTF-16 surrogates, and omits empty sections).
+ * Returns `undefined` when nothing meaningful remains.
  */
 export function sanitizePoe2BuildPlannerMetadata(raw: unknown): Poe2BuildPlannerMetadata | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
@@ -276,19 +368,27 @@ export function sanitizePoe2BuildPlannerMetadata(raw: unknown): Poe2BuildPlanner
   const next: Poe2BuildPlannerMetadata = {};
 
   if (typeof rec.name === 'string') {
-    const name = rec.name.replace(/\r\n?/g, ' ').trim().slice(0, POE2_PLANNER_MAX_META_LENGTH);
+    const name = sliceUtf16Safe(
+      stripPoe2ClientKeyMarkup(rec.name).replace(/\r\n?/g, ' ').trim(),
+      POE2_PLANNER_MAX_META_LENGTH,
+    ).trim();
     if (name) next.name = name;
   }
   if (typeof rec.author === 'string') {
-    const author = rec.author.replace(/\r\n?/g, ' ').trim().slice(0, POE2_PLANNER_MAX_META_LENGTH);
+    const author = sliceUtf16Safe(
+      stripPoe2ClientKeyMarkup(rec.author).replace(/\r\n?/g, ' ').trim(),
+      POE2_PLANNER_MAX_META_LENGTH,
+    ).trim();
     if (author) next.author = author;
   }
   if (typeof rec.description === 'string') {
-    const description = rec.description
-      .replace(/\r\n?/g, '\n')
-      .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '')
-      .trim()
-      .slice(0, POE2_PLANNER_MAX_TEXT_LENGTH);
+    const description = sliceUtf16Safe(
+      rec.description
+        .replace(/\r\n?/g, '\n')
+        .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '')
+        .trim(),
+      POE2_PLANNER_MAX_TEXT_LENGTH,
+    ).trim();
     if (description) next.description = description;
   }
   if (rec.slotNotes && typeof rec.slotNotes === 'object' && !Array.isArray(rec.slotNotes)) {
@@ -300,11 +400,13 @@ export function sanitizePoe2BuildPlannerMetadata(raw: unknown): Poe2BuildPlanner
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
       const entryRec = entry as Record<string, unknown>;
       if (typeof entryRec.text !== 'string') continue;
-      const text = entryRec.text
-        .replace(/\r\n?/g, '\n')
-        .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '')
-        .trim()
-        .slice(0, POE2_PLANNER_MAX_TEXT_LENGTH);
+      const text = sliceUtf16Safe(
+        entryRec.text
+          .replace(/\r\n?/g, '\n')
+          .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '')
+          .trim(),
+        POE2_PLANNER_MAX_SLOT_TEXT_LENGTH,
+      ).trim();
       if (!text) continue;
       const mode = normalizePoe2PlannerSlotNoteMode(entryRec.mode);
       cleanSlots[slotKey] = mode === 'prepend' ? { text } : { text, mode };

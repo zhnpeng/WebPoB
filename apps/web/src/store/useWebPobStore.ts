@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { reconcileCharacterImportSkills } from '@webpob/codec';
 import {
   POE2_PLANNER_MAX_META_LENGTH,
+  POE2_PLANNER_MAX_SLOT_TEXT_LENGTH,
   POE2_PLANNER_MAX_TEXT_LENGTH,
   getWeaponSetForSlot,
   getWeaponSlotsForSet,
@@ -11,6 +12,7 @@ import {
   isValidPoe2PlannerSlot,
   normalizePoe2PlannerSlotNoteMode,
   reconcileSpecAllocationOrder,
+  sliceUtf16Safe,
 } from '@webpob/core';
 import {
   buildPoe2StarterCandidates,
@@ -1716,7 +1718,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       for (const key of ['name', 'author', 'description'] as const) {
         if (!Object.hasOwn(patch, key)) continue;
         const limit = key === 'description' ? POE2_PLANNER_MAX_TEXT_LENGTH : POE2_PLANNER_MAX_META_LENGTH;
-        const value = patch[key]?.slice(0, limit) || undefined;
+        const raw = patch[key];
+        const value = raw ? sliceUtf16Safe(raw, limit) || undefined : undefined;
         if (planner[key] === value) continue;
         if (value) planner[key] = value;
         else delete planner[key];
@@ -1734,7 +1737,11 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         if (!previous) return;
         delete slotNotes[slot];
       } else {
-        const text = note.text.slice(0, POE2_PLANNER_MAX_TEXT_LENGTH);
+        const slotLimit = Math.min(
+          POE2_PLANNER_MAX_SLOT_TEXT_LENGTH,
+          Math.max(POE2_PLANNER_MAX_TEXT_LENGTH, previous?.text.length ?? 0),
+        );
+        const text = sliceUtf16Safe(note.text, slotLimit);
         const mode = normalizePoe2PlannerSlotNoteMode(note.mode);
         if (previous?.text === text && normalizePoe2PlannerSlotNoteMode(previous.mode) === mode) return;
         slotNotes[slot] = mode === 'prepend' ? { text } : { text, mode };

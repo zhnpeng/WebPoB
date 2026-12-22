@@ -4,6 +4,8 @@ import {
   parsePoe2BuildPlannerRichText,
   sanitizePoe2BuildPlannerMetadata,
   sanitizePoe2BuildPlannerRichText,
+  sliceUtf16Safe,
+  truncatePoe2PlannerRichText,
 } from './poe2Planner.js';
 
 describe('poe2Planner rich text & metadata helpers', () => {
@@ -62,5 +64,25 @@ describe('poe2Planner rich text & metadata helpers', () => {
       },
     });
     expect(sanitizePoe2BuildPlannerMetadata({ description: '   ', slotNotes: {} })).toBeUndefined();
+  });
+
+  it('truncates rich text and UTF-16 strings without leaving literal tags, empty wrappers, or lone surrogates', () => {
+    const x3994 = 'x'.repeat(3994);
+    expect(truncatePoe2PlannerRichText(`${x3994}<gold>{X}`, 4000)).toBe(x3994);
+    const x3992 = 'x'.repeat(3992);
+    expect(truncatePoe2PlannerRichText(`${x3992}<gold>{X}`, 4000)).toBe(x3992);
+    const x159Emoji = `${'x'.repeat(159)}🔥`;
+    expect(sliceUtf16Safe(x159Emoji, 160)).toBe('x'.repeat(159));
+    expect(sliceUtf16Safe(`${'x'.repeat(3999)}🔥`, 4000)).toBe('x'.repeat(3999));
+    const meta = sanitizePoe2BuildPlannerMetadata({
+      name: x159Emoji,
+      author: `${'a'.repeat(159)}🔥`,
+      description: `${'d'.repeat(3999)}🔥`,
+      slotNotes: { Helmet: { text: `${'s'.repeat(7999)}🔥` } },
+    });
+    expect(meta?.name).toBe('x'.repeat(159));
+    expect(meta?.author).toBe('a'.repeat(159));
+    expect(meta?.description).toBe('d'.repeat(3999));
+    expect(meta?.slotNotes?.Helmet?.text).toBe('s'.repeat(7999));
   });
 });

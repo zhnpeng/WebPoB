@@ -1532,24 +1532,167 @@ const PHRECIA_ALTERNATE_NODE_STATS: Readonly<Record<number, readonly string[]>> 
   3702: ['55% increased Cooldown Recovery Rate'],
 };
 
-function parsePoe2PlannerXml(xml: string): Build['poe2Planner'] {
-  const planner = xml.match(/<WebPoBPlanner\b([^<>]*?)(?:\/>|>([\s\S]*?)<\/WebPoBPlanner>)/i);
-  if (!planner) return undefined;
-  const { name, author } = parseAttributes(planner[1]!);
-  const body = planner[2] ?? '';
-  const description = body.match(/<Description>([\s\S]*?)<\/Description>/i)?.[1];
-  const slotNotes: Partial<Record<EquipmentSlotId, { text: string; mode?: string }>> = {};
-  for (const match of body.matchAll(/<SlotNote\s+([^<>]+?)(?:\/>|>([\s\S]*?)<\/SlotNote>)/gi)) {
-    if (!match[2]) continue;
-    const { slot, mode } = parseAttributes(match[1]!);
-    if (isValidPoe2PlannerSlot(slot)) {
-      slotNotes[slot] = { text: unescapeXml(match[2]), mode };
+function unwrapXmlTextContent(raw: string): string {
+  if (!raw) return '';
+  return raw.replace(/<!\[CDATA\[([\s\S]*?)\]\]>|([^<]+|<)/g, (_, cdata: string | undefined, text: string | undefined) =>
+    cdata !== undefined ? cdata : unescapeXml(text ?? ''),
+  );
+}
+
+/**
+ * Locates a top-level `<WebPoBPlanner ...>...</WebPoBPlanner>` element while skipping XML comments,
+ * `<![CDATA[...]]>` blocks, and non-planner sibling sections such as `<Notes>` so literal XML
+ * inside `<Notes><![CDATA[...]]></Notes>` can never spoof or shadow the real planner element.
+ */
+function findRootWebPoBPlannerXml(xml: string): { attrText: string; body: string } | null {
+  const skippedSections = new Set(['notes', 'items', 'skills', 'config', 'tree']);
+  let i = 0;
+  while (i < xml.length) {
+    const lt = xml.indexOf('<', i);
+    if (lt === -1) return null;
+    if (xml.startsWith('<!--', lt)) {
+      const end = xml.indexOf('-->', lt + 4);
+      if (end === -1) return null;
+      i = end + 3;
+      continue;
     }
+    if (xml.startsWith('<![CDATA[', lt)) {
+      const end = xml.indexOf(']]>', lt + 9);
+      if (end === -1) return null;
+      i = end + 3;
+      continue;
+    }
+    const openMatch = /^<([A-Za-z][A-Za-z0-9:_-]*)(\b[^<>]*?)(\/?)>/.exec(xml.slice(lt));
+    if (!openMatch) {
+      i = lt + 1;
+      continue;
+    }
+    const tagName = openMatch[1]!;
+    const tagLower = tagName.toLowerCase();
+    const attrText = openMatch[2]!;
+    const selfClosing = openMatch[3] === '/';
+    const afterOpen = lt + openMatch[0].length;
+
+    if (tagLower === 'webpobplanner') {
+      if (selfClosing) return { attrText, body: '' };
+      // Scan for matching </WebPoBPlanner> while skipping CDATA sections inside Description/SlotNote.
+      let j = afterOpen;
+      while (j < xml.length) {
+        const nextLt = xml.indexOf('<', j);
+        if (nextLt === -1) return null;
+        if (xml.startsWith('<![CDATA[', nextLt)) {
+          const cdataEnd = xml.indexOf(']]>', nextLt + 9);
+          if (cdataEnd === -1) return null;
+          j = cdataEnd + 3;
+          continue;
+        }
+        const closeMatch = /^<\/WebPoBPlanner\s*>/i.exec(xml.slice(nextLt));
+        if (closeMatch) {
+          return { attrText, body: xml.slice(afterOpen, nextLt) };
+        }
+        j = nextLt + 1;
+      }
+      return null;
+    }
+
+    if (!selfClosing && skippedSections.has(tagLower)) {
+      // Skip the entire section while honoring CDATA blocks inside it (e.g. <Notes><![CDATA[...]]></Notes>).
+      const closeRe = new RegExp(`^<\\/${tagName}\\s*>`, 'i');
+      let j = afterOpen;
+      while (j < xml.length) {
+        const nextLt = xml.indexOf('<', j);
+        if (nextLt === -1) return null;
+        if (xml.startsWith('<![CDATA[', nextLt)) {
+          const cdataEnd = xml.indexOf(']]>', nextLt + 9);
+          if (cdataEnd === -1) return null;
+          j = cdataEnd + 3;
+          continue;
+        }
+        const closeMatch = closeRe.exec(xml.slice(nextLt));
+        if (closeMatch) {
+          i = nextLt + closeMatch[0].length;
+          break;
+        }
+        j = nextLt + 1;
+      }
+      if (j >= xml.length) return null;
+      continue;
+    }
+
+    i = afterOpen;
   }
+  return null;
+}
+
+function parsePoe2PlannerXml(xml: string): Build['poe2Planner'] {
+  const planner = findRootWebPoBPlannerXml(xml);
+  if (!planner) return undefined;
+  const { name, author } = parseAttributes(planner.attrText);
+  const body = planner.body;
+  let description: string | undefined;
+  const slotNotes: Partial<Record<EquipmentSlotId, { text: string; mode?: string }>> = {};
+
+  let i = 0;
+  while (i < body.length) {
+    const lt = body.indexOf('<', i);
+    if (lt === -1) break;
+    if (body.startsWith('<!--', lt)) {
+      const end = body.indexOf('-->', lt + 4);
+      if (end === -1) break;
+      i = end + 3;
+      continue;
+    }
+    const openMatch = /^<(Description|SlotNote)\b([^<>]*?)(\/?)>/i.exec(body.slice(lt));
+    if (!openMatch) {
+      i = lt + 1;
+      continue;
+    }
+    const tag = openMatch[1]!.toLowerCase();
+    const attrs = openMatch[2]!;
+    const selfClosing = openMatch[3] === '/';
+    const afterOpen = lt + openMatch[0].length;
+    if (selfClosing) {
+      i = afterOpen;
+      continue;
+    }
+    const closeRe = new RegExp(`^<\\/${tag}\\s*>`, 'i');
+    let j = afterOpen;
+    let endOfClose = -1;
+    let contentEnd = -1;
+    while (j < body.length) {
+      const nextLt = body.indexOf('<', j);
+      if (nextLt === -1) break;
+      if (body.startsWith('<![CDATA[', nextLt)) {
+        const cdataEnd = body.indexOf(']]>', nextLt + 9);
+        if (cdataEnd === -1) break;
+        j = cdataEnd + 3;
+        continue;
+      }
+      const closeMatch = closeRe.exec(body.slice(nextLt));
+      if (closeMatch) {
+        contentEnd = nextLt;
+        endOfClose = nextLt + closeMatch[0].length;
+        break;
+      }
+      j = nextLt + 1;
+    }
+    if (contentEnd === -1) break;
+    const content = unwrapXmlTextContent(body.slice(afterOpen, contentEnd));
+    if (tag === 'description') {
+      description = content;
+    } else if (tag === 'slotnote' && content) {
+      const { slot, mode } = parseAttributes(attrs);
+      if (isValidPoe2PlannerSlot(slot)) {
+        slotNotes[slot] = { text: content, mode };
+      }
+    }
+    i = endOfClose;
+  }
+
   return sanitizePoe2BuildPlannerMetadata({
     name,
     author,
-    description: description && unescapeXml(description),
+    description,
     slotNotes,
   });
 }

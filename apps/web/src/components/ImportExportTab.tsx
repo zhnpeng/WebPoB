@@ -198,8 +198,8 @@ export function ImportExportTab() {
     ]);
   };
 
-  const handlePoe2BuildPlannerImport = async (imported: Build) => {
-    await replaceBuild(imported, { autoPickBestSkill: true });
+  const handlePoe2BuildPlannerImport = async (imported: Build): Promise<boolean> => {
+    return replaceBuild(imported, { autoPickBestSkill: true });
   };
 
   const handleImport = async () => {
@@ -217,7 +217,19 @@ export function ImportExportTab() {
           result = importBuildFromPoe2BuildPlanner(raw, { locale });
         }
         const { build: imported, diagnostics } = result;
-        await replaceBuild(imported, { autoPickBestSkill: true });
+        const applied = await replaceBuild(imported, { autoPickBestSkill: true });
+        if (!applied) {
+          setMessage({
+            ok: false,
+            text: uiText(
+              locale,
+              '未能替换当前构筑（本地草稿备份失败或操作已取消），原构筑保持不变。',
+              'Could not replace the current build (local draft backup failed or import was cancelled). Your current build was kept.',
+              '未能替換目前流派（本機草稿備份失敗或操作已取消），原流派維持不變。',
+            ),
+          });
+          return;
+        }
         setImportNotice({ skippedGems: diagnostics.skippedGems, planner: true });
         setMessage({
           ok: true,

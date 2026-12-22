@@ -11,6 +11,7 @@ import {
 } from '@webpob/codec';
 import {
   POE2_PLANNER_MAX_META_LENGTH,
+  POE2_PLANNER_MAX_SLOT_TEXT_LENGTH,
   POE2_PLANNER_MAX_TEXT_LENGTH,
   POE2_PLANNER_SLOTS,
   POE2_PLANNER_SLOT_NOTE_MODES,
@@ -38,7 +39,7 @@ export interface Poe2BuildPlannerPanelProps {
   shareUrl?: string;
   onUpdatePlannerMeta?: (patch: Partial<Pick<Poe2BuildPlannerMetadata, 'name' | 'author' | 'description'>>) => void;
   onSetPlannerSlotNote?: (slot: EquipmentSlotId, note: Poe2PlannerSlotNote | null) => void;
-  onImportBuild: (imported: Build) => Promise<void>;
+  onImportBuild: (imported: Build) => Promise<boolean | void>;
   ensurePoe2DataReady: (treeVersion?: string) => Promise<void>;
 }
 
@@ -502,6 +503,9 @@ function PlannerTextEditor({ locale, kind, label, value, onChange }: {
   const input = useRef<HTMLTextAreaElement>(null);
   const id = useId();
   const isNote = kind === 'slot-note';
+  const maxChars = isNote
+    ? Math.min(POE2_PLANNER_MAX_SLOT_TEXT_LENGTH, Math.max(POE2_PLANNER_MAX_TEXT_LENGTH, value.length))
+    : POE2_PLANNER_MAX_TEXT_LENGTH;
   const highlights = plannerHighlights(locale);
   if (!isNote) highlights.push({ tag: 'b', label: uiText(locale, '加粗', 'Bold', '粗體') });
 
@@ -511,7 +515,7 @@ function PlannerTextEditor({ locale, kind, label, value, onChange }: {
     const { selectionStart, selectionEnd } = field;
     const selected = value.slice(selectionStart, selectionEnd);
     const markup = rawTemplate ?? (tag === 'b' && selected ? `<b>{${selected}}` : `<${tag}>{${label}}`);
-    if (value.length + markup.length - (selectionEnd - selectionStart) > POE2_PLANNER_MAX_TEXT_LENGTH) return;
+    if (value.length + markup.length - (selectionEnd - selectionStart) > maxChars) return;
     field.setRangeText(markup, selectionStart, selectionEnd, 'end');
     field.focus();
     onChange(field.value);
@@ -521,7 +525,7 @@ function PlannerTextEditor({ locale, kind, label, value, onChange }: {
     <div className="min-w-0 space-y-1.5">
       <div className="flex flex-wrap items-center justify-between gap-1">
         <label htmlFor={id} className="text-[11px] font-medium text-zinc-300">{label}</label>
-        <span className="text-[10px] tabular-nums text-zinc-400">{value.length} / {POE2_PLANNER_MAX_TEXT_LENGTH}</span>
+        <span className="text-[10px] tabular-nums text-zinc-400">{value.length} / {maxChars}</span>
       </div>
       <div className="flex flex-wrap items-center gap-1">
         {highlights.map(({ tag, label }) => (
@@ -552,7 +556,7 @@ function PlannerTextEditor({ locale, kind, label, value, onChange }: {
         data-testid={`poe2-build-planner-${kind}-input`}
         className="pob-input block w-full min-w-0 resize-y rounded px-2.5 py-2 text-xs leading-relaxed"
         rows={isNote ? 5 : 3}
-        maxLength={POE2_PLANNER_MAX_TEXT_LENGTH}
+        maxLength={maxChars}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={isNote
@@ -922,7 +926,19 @@ export function Poe2BuildPlannerPanel({
         await ensurePoe2DataReady('0_5');
         result = importBuildFromPoe2BuildPlanner(rawText, { locale });
       }
-      await onImportBuild(result.build);
+      const applied = await onImportBuild(result.build);
+      if (applied === false) {
+        setStatus({
+          ok: false,
+          text: uiText(
+            locale,
+            '未能替换当前构筑（本地草稿备份失败或操作已取消），当前构筑与规划器备注保持不变。',
+            'Could not replace the current build (local draft backup failed or import was cancelled). Your current build and planner notes were kept intact.',
+            '未能替換目前流派（本機草稿備份失敗或操作已取消），目前流派與規劃器備註維持不變。',
+          ),
+        });
+        return;
+      }
       setNameInput(result.build.poe2Planner?.name ?? result.build.name);
       setAuthorInput(result.build.poe2Planner?.author ?? '');
       setDescriptionInput(result.build.poe2Planner?.description ?? '');
