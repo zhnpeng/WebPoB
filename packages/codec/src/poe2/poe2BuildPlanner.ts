@@ -11,6 +11,7 @@ import {
   type LocalizedText,
   type PassiveNode,
   type PassiveTreeData,
+  type Poe2PlannerSlotNote,
   type SkillGroup,
   type SkillSetSpec,
   type SkippedGemDiagnostic,
@@ -105,6 +106,8 @@ export interface Poe2BuildPlannerExportOptions {
   description?: string;
   includeItemHints?: boolean;
   locale?: Locale;
+  /** Optional per-slot guidance overrides (merged over `build.poe2Planner?.slotNotes`). */
+  slotNotes?: Partial<Record<EquipmentSlotId, Poe2PlannerSlotNote>>;
 }
 
 export interface Poe2BuildPlannerExportStats {
@@ -780,6 +783,10 @@ function resolvePlannerRuneName(rawRune: string, locale: Locale): string {
   if (HAS_CJK_RE.test(baseTw)) return baseTw;
   if (exactCn) return toTraditionalZh(exactCn);
   return HAS_CJK_RE.test(clean) ? toTraditionalZh(clean) : clean;
+}
+
+export function formatPoe2BuildPlannerItemHint(item: Item, locale: Locale): string {
+  return formatItemHintAdditionalText(item, locale);
 }
 
 function formatItemHintAdditionalText(item: Item, locale: Locale): string {

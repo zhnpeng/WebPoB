@@ -1,0 +1,66 @@
+import { describe, expect, it } from 'vitest';
+import {
+  combinePoe2PlannerSlotHint,
+  parsePoe2BuildPlannerRichText,
+  sanitizePoe2BuildPlannerMetadata,
+  sanitizePoe2BuildPlannerRichText,
+} from './poe2Planner.js';
+
+describe('poe2Planner rich text & metadata helpers', () => {
+  it('preserves balanced GGG markup, auto-closes unclosed tags, strips client [Key|Display], and escapes stray braces', () => {
+    expect(sanitizePoe2BuildPlannerRichText('<red>{【必选】}前缀物理点伤\r\n<gold>{【可妥协】}[Resistances|火焰抗性]可换属性')).toBe(
+      '<red>{【必选】}前缀物理点伤\n<gold>{【可妥协】}火焰抗性可换属性',
+    );
+    expect(sanitizePoe2BuildPlannerRichText('<b>{<red>{必选}} + {raw} + <blue>{未闭合')).toBe(
+      '<b>{<red>{必选}} + (raw) + <blue>{未闭合}',
+    );
+    expect(sanitizePoe2BuildPlannerRichText('unmatched } brace and <script>{alert}')).toBe(
+      'unmatched ) brace and <script>(alert)',
+    );
+    expect(sanitizePoe2BuildPlannerRichText('<rgb(200, 103, 110)>{Str} <#ff8800>{Fire}')).toBe(
+      '<rgb(200, 103, 110)>{Str} <#ff8800>{Fire}',
+    );
+  });
+
+  it('parses nested GGG markup into styled segments cleanly', () => {
+    const segs = parsePoe2BuildPlannerRichText('<red>{【必选】}<b>{<gold>{物理点伤}} 普通文本');
+    expect(segs).toEqual([
+      { text: '【必选】', color: 'red' },
+      { text: '物理点伤', color: 'gold', bold: true },
+      { text: ' 普通文本' },
+    ]);
+  });
+
+  it('combines auto item hint and custom slot note across prepend, append, replace, and empty item states', () => {
+    const auto = '<gold>{测试胸甲}\n<grey>{+100 生命}';
+    expect(combinePoe2PlannerSlotHint(auto, { text: '<gold>{【可妥协】}抗性可换敏捷' })).toBe(
+      '<gold>{【可妥协】}抗性可换敏捷\n\n<gold>{测试胸甲}\n<grey>{+100 生命}',
+    );
+    expect(combinePoe2PlannerSlotHint(auto, { text: '<blue>{【平替】}过渡用白袍', mode: 'append' })).toBe(
+      '<gold>{测试胸甲}\n<grey>{+100 生命}\n\n<blue>{【平替】}过渡用白袍',
+    );
+    expect(combinePoe2PlannerSlotHint(auto, { text: '<red>{【必选】}高精魂底材', mode: 'replace' })).toBe(
+      '<red>{【必选】}高精魂底材',
+    );
+    expect(combinePoe2PlannerSlotHint(undefined, { text: '<gold>{【可妥协】}任意补抗戒指' })).toBe(
+      '<gold>{【可妥协】}任意补抗戒指',
+    );
+    expect(combinePoe2PlannerSlotHint(auto, { text: '   ' })).toBe(auto);
+    expect(combinePoe2PlannerSlotHint(undefined, { text: '   ' })).toBeUndefined();
+  });
+
+  it('sanitizes Build.poe2Planner metadata while rejecting prototype keys and unknown slots', () => {
+    const raw = JSON.parse(
+      '{"name":"  电球开荒  ","author":" Tester ","description":" 核心思路 ","slotNotes":{"Body Armour":{"text":" 抗性可妥协 ","mode":"append"},"__proto__":{"text":"bad"},"InvalidSlot":{"text":"bad"},"Ring 1":{"text":"   "}}}',
+    );
+    expect(sanitizePoe2BuildPlannerMetadata(raw)).toEqual({
+      name: '电球开荒',
+      author: 'Tester',
+      description: '核心思路',
+      slotNotes: {
+        'Body Armour': { text: '抗性可妥协', mode: 'append' },
+      },
+    });
+    expect(sanitizePoe2BuildPlannerMetadata({ description: '   ', slotNotes: {} })).toBeUndefined();
+  });
+});
