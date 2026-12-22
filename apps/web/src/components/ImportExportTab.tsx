@@ -55,10 +55,13 @@ const badgeStyles = {
   sky: 'border-sky-500/35 bg-sky-500/10 text-sky-200',
 };
 
+let lastConsumedImportFocusNonce = 0;
+
 export function ImportExportTab() {
   const {
     locale,
     build,
+    importFocusNonce,
     savedBuildCount,
     openBuildLibraryModal,
     corsProxyUrl,
@@ -73,7 +76,6 @@ export function ImportExportTab() {
     ensureLocaleOverlayLoaded,
   } = useWebPobStore();
 
-  const importFocusNonce = useWebPobStore((s) => (s as { importFocusNonce?: number }).importFocusNonce ?? 0);
   const [importInput, setImportInput] = useState('');
   const [proxyOpen, setProxyOpen] = useState(() => Boolean(corsProxyUrl.trim()));
   const importBadge = useMemo(() => {
@@ -127,13 +129,16 @@ export function ImportExportTab() {
     const textarea = importTextareaRef.current;
     textarea?.focus({ preventScroll: true });
     textarea?.scrollIntoView({
-      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+      behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
       block: 'center',
     });
   }, []);
 
   useEffect(() => {
-    if (importFocusNonce > 0) focusImportTextarea();
+    if (importFocusNonce > 0 && importFocusNonce !== lastConsumedImportFocusNonce) {
+      lastConsumedImportFocusNonce = importFocusNonce;
+      focusImportTextarea();
+    }
   }, [importFocusNonce, focusImportTextarea]);
 
   const shareCode = useMemo(() => encodeBuildToPobCode(build), [build]);
