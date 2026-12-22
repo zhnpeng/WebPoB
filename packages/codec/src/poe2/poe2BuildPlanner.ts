@@ -2,9 +2,11 @@ import {
   combinePoe2PlannerSlotHint,
   isValidPoe2PlannerSlot,
   isVariantActiveForItem,
+  POE2_PLANNER_MAX_META_LENGTH,
   POE2_PLANNER_MAX_SLOT_TEXT_LENGTH,
   POE2_PLANNER_MAX_TEXT_LENGTH,
   sanitizePoe2BuildPlannerMetadata,
+  sliceUtf16Safe,
   stripPoe2ClientKeyMarkup,
   truncatePoe2PlannerRichText,
   type Build,
@@ -852,6 +854,14 @@ function isMetaGem(def: GemDefinition): boolean {
   );
 }
 
+function sanitizePlannerMetaLabel(raw: string | undefined): string {
+  if (!raw) return '';
+  return sliceUtf16Safe(
+    stripPoe2ClientKeyMarkup(raw).replace(/\r\n?/g, ' ').trim(),
+    POE2_PLANNER_MAX_META_LENGTH,
+  ).trim();
+}
+
 function sanitizePlannerText(raw: string, maxLength = POE2_PLANNER_MAX_TEXT_LENGTH): string {
   return truncatePoe2PlannerRichText(raw, maxLength);
 }
@@ -884,8 +894,13 @@ export function exportBuildToPoe2BuildPlanner(
     return id;
   };
   const planner = build.poe2Planner;
-  const name = options?.name?.trim() || planner?.name?.trim() || build.name?.trim() || 'WebPoB Build';
-  const author = (options?.author !== undefined ? options.author : planner?.author ?? '').trim() || undefined;
+  const name =
+    sanitizePlannerMetaLabel(options?.name) ||
+    sanitizePlannerMetaLabel(planner?.name) ||
+    sanitizePlannerMetaLabel(build.name) ||
+    'WebPoB Build';
+  const author =
+    sanitizePlannerMetaLabel(options?.author !== undefined ? options.author : planner?.author) || undefined;
   const link = (options?.link ?? '').trim() || undefined;
   const rawDesc = options?.description !== undefined ? options.description : planner?.description;
   const description = sanitizePlannerText(rawDesc ?? '');
@@ -2204,7 +2219,7 @@ export function importBuildFromPoe2BuildPlanner(
         const text = sanitizePlannerText(rawSlotText, POE2_PLANNER_MAX_SLOT_TEXT_LENGTH);
         if (text) importedSlotTexts[slot] = text;
       }
-      const cleanedHint = stripPoe2BuildPlannerMarkup(rawSlotText).trim();
+      const cleanedHint = stripPoe2ClientKeyMarkup(stripPoe2BuildPlannerMarkup(rawSlotText)).trim();
       if (cleanedHint) {
         slotHintCount += 1;
         slotHintLines.push(`[${slot ?? rawSlot.inventory_id}]\n${cleanedHint}`);
@@ -2254,7 +2269,7 @@ export function importBuildFromPoe2BuildPlanner(
     noteSections.push(metaLines.join('\n'));
   }
   if (typeof file.description === 'string' && file.description.trim()) {
-    const cleanDesc = stripPoe2BuildPlannerMarkup(file.description).trim();
+    const cleanDesc = stripPoe2ClientKeyMarkup(stripPoe2BuildPlannerMarkup(file.description)).trim();
     if (cleanDesc) noteSections.push(cleanDesc);
   }
   if (slotHintLines.length > 0) {

@@ -345,7 +345,9 @@ export function combinePoe2PlannerSlotHint(
 ): string | undefined {
   const cleanAuto = autoHint?.trim() ?? '';
   const cleanCustom = customNote?.text ? sanitizePoe2BuildPlannerRichText(customNote.text).trim() : '';
-  if (!cleanCustom) return cleanAuto || undefined;
+  if (!cleanCustom) {
+    return cleanAuto ? truncatePoe2PlannerRichText(cleanAuto, POE2_PLANNER_MAX_SLOT_TEXT_LENGTH) : undefined;
+  }
   if (!cleanAuto) return truncatePoe2PlannerRichText(cleanCustom, POE2_PLANNER_MAX_SLOT_TEXT_LENGTH);
   const mode = normalizePoe2PlannerSlotNoteMode(customNote?.mode);
   const combined =
@@ -382,13 +384,14 @@ export function sanitizePoe2BuildPlannerMetadata(raw: unknown): Poe2BuildPlanner
     if (author) next.author = author;
   }
   if (typeof rec.description === 'string') {
-    const description = sliceUtf16Safe(
-      rec.description
-        .replace(/\r\n?/g, '\n')
-        .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '')
-        .trim(),
-      POE2_PLANNER_MAX_TEXT_LENGTH,
-    ).trim();
+    const rawDesc = rec.description
+      .replace(/\r\n?/g, '\n')
+      .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '')
+      .trim();
+    const description =
+      rawDesc.length > POE2_PLANNER_MAX_TEXT_LENGTH
+        ? truncatePoe2PlannerRichText(rawDesc, POE2_PLANNER_MAX_TEXT_LENGTH)
+        : rawDesc;
     if (description) next.description = description;
   }
   if (rec.slotNotes && typeof rec.slotNotes === 'object' && !Array.isArray(rec.slotNotes)) {
@@ -400,13 +403,14 @@ export function sanitizePoe2BuildPlannerMetadata(raw: unknown): Poe2BuildPlanner
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
       const entryRec = entry as Record<string, unknown>;
       if (typeof entryRec.text !== 'string') continue;
-      const text = sliceUtf16Safe(
-        entryRec.text
-          .replace(/\r\n?/g, '\n')
-          .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '')
-          .trim(),
-        POE2_PLANNER_MAX_SLOT_TEXT_LENGTH,
-      ).trim();
+      const rawText = entryRec.text
+        .replace(/\r\n?/g, '\n')
+        .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '')
+        .trim();
+      const text =
+        rawText.length > POE2_PLANNER_MAX_SLOT_TEXT_LENGTH
+          ? truncatePoe2PlannerRichText(rawText, POE2_PLANNER_MAX_SLOT_TEXT_LENGTH)
+          : rawText;
       if (!text) continue;
       const mode = normalizePoe2PlannerSlotNoteMode(entryRec.mode);
       cleanSlots[slotKey] = mode === 'prepend' ? { text } : { text, mode };

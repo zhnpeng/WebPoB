@@ -785,11 +785,12 @@ describe('recoverItemModSourceTagQueues PoE 2 1.0 CN tags', () => {
     expect(queues.get('+20 to strength')).toEqual(['{desecrated}']);
   });
 
-  it('ignores spoofed WebPoBPlanner inside Notes CDATA and unwraps CDATA inside Description and SlotNote', () => {
+  it('ignores spoofed WebPoBPlanner inside Party, Notes comments, or Notes CDATA and truncates tags atomically on share-code round-trip', () => {
     const xml = `<PathOfBuilding2>
       <Build level="90" className="Witch" ascendClassName="Stormweaver" />
       <Tree><Spec treeVersion="1_0" nodes="" /></Tree>
-      <Notes><![CDATA[<WebPoBPlanner version="1" name="Fake"><Description>Spoofed</Description></WebPoBPlanner>]]></Notes>
+      <Party><WebPoBPlanner version="1" name="NestedFake" /></Party>
+      <Notes><!-- </Notes><WebPoBPlanner version="1" name="CommentFake" /> --><![CDATA[<WebPoBPlanner version="1" name="CdataFake"><Description>Spoofed</Description></WebPoBPlanner>]]></Notes>
       <WebPoBPlanner version="1" name="Real" author="Author">
         <Description><![CDATA[<gold>{Real overview & notes}]]></Description>
         <SlotNote slot="Helmet" mode="append"><![CDATA[<red>{【必选】}优先抗性]]></SlotNote>
@@ -804,18 +805,23 @@ describe('recoverItemModSourceTagQueues PoE 2 1.0 CN tags', () => {
         Helmet: { text: '<red>{【必选】}优先抗性', mode: 'append' },
       },
     });
-    // Also verify emoji truncation through share code round-trip produces zero U+FFFD replacement chars.
+    // Verify emoji and tag-boundary truncation through share code round-trip produces zero U+FFFD or literal <gold>.
     const build = createSamplePoe2Build();
     build.poe2Planner = {
       name: `${'x'.repeat(159)}🔥`,
-      description: `${'d'.repeat(3999)}🔥`,
-      slotNotes: { Helmet: { text: `${'s'.repeat(7999)}🔥` } },
+      description: `${'d'.repeat(3994)}<gold>{X}`,
+      slotNotes: {
+        Helmet: { text: `${'s'.repeat(7994)}<gold>{X}` },
+        Boots: { text: `${'b'.repeat(7999)}🔥` },
+      },
     };
     const code = encodeBuildToPobCode(build);
     const decoded = importBuildFromCode(code).build;
     expect(decoded.poe2Planner?.name).toBe('x'.repeat(159));
-    expect(decoded.poe2Planner?.description).toBe('d'.repeat(3999));
-    expect(decoded.poe2Planner?.slotNotes?.Helmet?.text).toBe('s'.repeat(7999));
+    expect(decoded.poe2Planner?.description).toBe('d'.repeat(3994));
+    expect(decoded.poe2Planner?.slotNotes?.Helmet?.text).toBe('s'.repeat(7994));
+    expect(decoded.poe2Planner?.slotNotes?.Boots?.text).toBe('b'.repeat(7999));
     expect(JSON.stringify(decoded.poe2Planner)).not.toContain('\uFFFD');
+    expect(JSON.stringify(decoded.poe2Planner)).not.toContain('<gold>');
   });
 });

@@ -84,5 +84,15 @@ describe('poe2Planner rich text & metadata helpers', () => {
     expect(meta?.author).toBe('a'.repeat(159));
     expect(meta?.description).toBe('d'.repeat(3999));
     expect(meta?.slotNotes?.Helmet?.text).toBe('s'.repeat(7999));
+
+    // Oversized rich-text tags in metadata and auto-only hints must truncate atomically.
+    const metaTags = sanitizePoe2BuildPlannerMetadata({
+      description: `${'x'.repeat(3994)}<gold>{X}`,
+      slotNotes: { Helmet: { text: `${'y'.repeat(7994)}<gold>{X}` } },
+    });
+    expect(metaTags?.description).toBe('x'.repeat(3994));
+    expect(metaTags?.slotNotes?.Helmet?.text).toBe('y'.repeat(7994));
+    const autoOnly = combinePoe2PlannerSlotHint('a'.repeat(8001), undefined);
+    expect(autoOnly).toBe('a'.repeat(8000));
   });
 });

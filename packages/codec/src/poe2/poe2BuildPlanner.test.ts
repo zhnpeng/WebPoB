@@ -1852,4 +1852,22 @@ it('preserves full 4000-char appended slot notes through export/import, stabiliz
   });
   expect(noteFirst.build.poe2Planner?.slotNotes?.Helmet).toEqual({ text: '<gold>{【可妥协】}头盔备选', mode: 'replace' });
   expect(uniqueFirst.build.poe2Planner?.slotNotes?.Helmet).toEqual({ text: '<gold>{【可妥协】}头盔备选', mode: 'replace' });
+
+  // Strip [Key|Display] in plain Notes and export name/author overrides, and cap auto-only hints to 8000.
+  const markupImport = importBuildFromPoe2BuildPlanner({
+    name: '[Life|生命]构筑',
+    author: '[Mana|魔力]作者',
+    description: '[Life|生命]越高越好',
+    ascendancy: 'Stormweaver',
+    inventory_slots: [{ inventory_id: 'Helm1', additional_text: '[Life|生命]与抗性优先' }],
+  });
+  expect(markupImport.build.notes).toContain('生命越高越好');
+  expect(markupImport.build.notes).toContain('生命与抗性优先');
+  expect(markupImport.build.notes).not.toContain('[Life|');
+  const overrideExport = exportBuildToPoe2BuildPlanner(markupImport.build, {
+    name: '[Life|生命]覆盖名',
+    author: '[Mana|魔力]覆盖作者',
+  });
+  expect(overrideExport.file.name).toBe('生命覆盖名');
+  expect(overrideExport.file.author).toBe('魔力覆盖作者');
 });
