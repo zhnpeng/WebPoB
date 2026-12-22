@@ -6,4 +6,5 @@ export * from './prosperosCoins.js';
 export * from './extraRingSlot.js';
 export * from './squireSlots.js';
 export * from './poe2Planner.js';
+export * from './bossSkillPresets.js';
 

@@ -1157,6 +1157,101 @@ export interface SpiritReservationEntry {
   inactiveReason?: 'inactive_weapon_set' | 'weapon_requirement' | 'no_reservation' | 'converted_to_life';
 }
 
+export type DefenceDamageType = 'Physical' | 'Fire' | 'Cold' | 'Lightning' | 'Chaos';
+
+export type EnemyDamageCategory = 'Average' | 'Melee' | 'Projectile' | 'Spell' | 'SpellProjectile';
+
+export interface DefenceMitigationSourceEntry {
+  source: string;
+  value: number;
+  type: 'BASE' | 'INC' | 'MORE' | 'OVERRIDE';
+  stat?: string;
+}
+
+export interface DefenceMultiplicativeFactor {
+  id: string;
+  labelEn: string;
+  labelZh: string;
+  labelZhTw: string;
+  multiplier: number;
+  pctDelta: number;
+  source?: string;
+}
+
+export interface DefenceDamageTypeBreakdown {
+  damageType: DefenceDamageType;
+  /** Raw incoming hit before Damage Taken As shifts (after enemy damage scaling & crit effect). */
+  incomingRaw: number;
+  /** Incoming hit after Damage Taken As shifts into/out of this type. */
+  afterShift: number;
+  /** Outgoing shifts from this type to other types (e.g. Phys -> Fire 40%). */
+  shiftedOut: Array<{
+    to: DefenceDamageType;
+    pct: number;
+    sources: DefenceMitigationSourceEntry[];
+  }>;
+  /** Effective resistance % after enemy penetration (0 for Physical). */
+  effectiveResistPct: number;
+  /** Raw resistance % before enemy penetration. */
+  rawResistPct: number;
+  /** Enemy penetration % applied to this type. */
+  enemyPenPct: number;
+  /** Effective Armour rating applied to this type. */
+  appliedArmour: number;
+  /** DR % specifically from Armour against this simulated hit size (0-90). */
+  armourDrPct: number;
+  /** Additive additional DR % (e.g. Endurance Charges, flat PDR, Ele DR). */
+  additionalDrPct: number;
+  /** Sources contributing to additive additional DR %. */
+  additionalDrSources: DefenceMitigationSourceEntry[];
+  /** Enemy Physical Overwhelm % subtracted from Phys DR. */
+  enemyOverwhelmPct: number;
+  /** Combined post-cap DR % after Overwhelm (0-90). */
+  totalDrPct: number;
+  /** Additive Increased / Reduced Damage Taken % bucket (summed additively). */
+  additiveTakenIncPct: number;
+  /** Sources inside the additive Increased / Reduced Damage Taken bucket. */
+  additiveTakenSources: DefenceMitigationSourceEntry[];
+  /** Independent multiplicative Less / More Damage Taken factors (each multiplies independently). */
+  multiplicativeFactors: DefenceMultiplicativeFactor[];
+  /** Combined post-shift taken multiplier for this type (0 = fully mitigated, 1 = unmitigated). */
+  totalTakenMult: number;
+  /** Post-mitigation hit damage of this type for the current simulated hit. */
+  finalTaken: number;
+  /** Maximum single hit of this original damage type that the character can survive. */
+  maxHitTaken: number;
+  /** DoT damage taken multiplier for this type. */
+  dotTakenMult: number;
+  /** Effective DoT pool against this type. */
+  dotEhp: number;
+}
+
+export interface DefenceHitSimulationSummary {
+  category: EnemyDamageCategory;
+  isCustomHit: boolean;
+  presetId: string;
+  totalIncomingRaw: number;
+  totalMitigatedDamage: number;
+  overallMitigationPct: number;
+  survivesSingleHit: boolean;
+  pools: {
+    wardBefore: number;
+    wardRemaining: number;
+    guardBefore: number;
+    guardRemaining: number;
+    esBefore: number;
+    esRemaining: number;
+    manaBefore: number;
+    manaRemaining: number;
+    lifeBefore: number;
+    lifeRemaining: number;
+    lifeRemainingPct: number;
+  };
+  weakestMaxHitType: DefenceDamageType;
+  /** Ordered: Physical, Fire, Cold, Lightning, Chaos. */
+  byType: DefenceDamageTypeBreakdown[];
+}
+
 export interface CalcDefenceOutput {
   str: number;
   dex: number;
@@ -1248,6 +1343,8 @@ export interface CalcDefenceOutput {
   igniteImmune?: boolean;
   shockImmune?: boolean;
   chillImmune?: boolean;
+  /** Per-damage-type layered mitigation breakdown and single-hit survival simulation. */
+  mitigationBreakdown?: DefenceHitSimulationSummary;
 }
 
 export type UnparsedModCategory = 'tree' | 'item' | 'jewel' | 'flask' | 'custom';
