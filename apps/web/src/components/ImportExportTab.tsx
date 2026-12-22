@@ -37,7 +37,15 @@ import { t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { importBuildInWorker } from '../workers/importPobWorkerClient';
 import { formatRemoteImportError } from '../utils/importErrors';
-import { classifyBuildImportInput, formatBuildImportKindBadge, normalizeBuildImportInput } from '../utils/importInputHelpers';
+import {
+  classifyBuildImportInput,
+  commitGuardedBuildImport,
+  createImportOpController,
+  formatBuildImportKindBadge,
+  formatImportReplaceRejectedMessage,
+  normalizeBuildImportInput,
+  type ImportOpGuard,
+} from '../utils/importInputHelpers';
 import { loadAndFetchMaxrollPoe2Planner } from '../utils/poe2/importMaxrollPlanner';
 import { formatCharacterImportError, getPoe2InternationalImportGuidance } from '../utils/characterImportErrorText';
 import {
@@ -56,6 +64,7 @@ const badgeStyles = {
 };
 
 let lastConsumedImportFocusNonce = 0;
+const importOpController = createImportOpController();
 
 export function ImportExportTab() {
   const {
@@ -83,6 +92,8 @@ export function ImportExportTab() {
     return formatBuildImportKindBadge(kind, locale, detail);
   }, [importInput, locale]);
   const importTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const mountedRef = useRef(true);
+  const activeImportOpRef = useRef<number | null>(null);
   const [copied, setCopied] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [message, setMessage] = useState<{
@@ -135,6 +146,15 @@ export function ImportExportTab() {
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      importOpController.invalidateIfActive(activeImportOpRef.current);
+      activeImportOpRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
     if (importFocusNonce > 0 && importFocusNonce !== lastConsumedImportFocusNonce) {
       lastConsumedImportFocusNonce = importFocusNonce;
       focusImportTextarea();
@@ -159,14 +179,31 @@ export function ImportExportTab() {
     if (!xml) return;
     setLoadingPresetId(preset.id);
     setPresetStatus(null);
+    const startState = useWebPobStore.getState();
+    const expectedMutationSeq = startState.getBuildMutationSeq();
+    const expectedSessionEpoch = startState.buildSessionEpoch;
     try {
       await Promise.all([
-        ensureOfficialDataLoaded(preset.game),
+        ensureOfficialDataLoaded(preset.game, 'latest', { forUrlImport: true }),
         ensureBuildCodecDataLoaded(preset.game),
         ensureSecondaryDataLoaded(preset.game),
       ]);
+      if (!mountedRef.current) return;
       const { build: imported } = importBuildFromCode(xml);
-      await replaceBuild(imported);
+      const applied = await replaceBuild(imported, {
+        expectedMutationSeq,
+        expectedSessionEpoch,
+        isCancelled: () => !mountedRef.current,
+      });
+      if (!mountedRef.current) return;
+      if (!applied) {
+        setPresetStatus({
+          ok: false,
+          presetId: preset.id,
+          text: formatImportReplaceRejectedMessage(locale),
+        });
+        return;
+      }
       setPresetStatus({
         ok: true,
         presetId: preset.id,
@@ -179,13 +216,14 @@ export function ImportExportTab() {
           ),
       });
     } catch (err) {
+      if (!mountedRef.current) return;
       setPresetStatus({
         ok: false,
         presetId: preset.id,
         text: `${uiText(locale, '模板加载失败', 'Failed to load preset', '範本載入失敗')} · ${formatRemoteImportError(err, locale)}`,
       });
     } finally {
-      setLoadingPresetId(null);
+      if (mountedRef.current) setLoadingPresetId(null);
     }
   };
 
@@ -214,7 +252,7 @@ export function ImportExportTab() {
 
   const ensurePoe2DataReady = async (treeVersion?: string) => {
     await Promise.all([
-      ensureOfficialDataLoaded('poe2', treeVersion || 'latest'),
+      ensureOfficialDataLoaded('poe2', treeVersion || 'latest', { forUrlImport: true }),
       ensureBuildCodecDataLoaded('poe2'),
       ensureSecondaryDataLoaded('poe2'),
       Promise.resolve(ensureLocaleOverlayLoaded('poe2', locale)).catch(() => undefined),
@@ -225,32 +263,46 @@ export function ImportExportTab() {
     return replaceBuild(imported, { autoPickBestSkill: true });
   };
 
-  const handleImport = async (overrideRaw?: string) => {
+  const handleImport = async (overrideRaw?: string, inheritedOp?: ImportOpGuard) => {
     const raw = normalizeBuildImportInput(overrideRaw ?? importInput);
-    if (!raw) return;
+    if (!raw) {
+      if (inheritedOp && mountedRef.current && activeImportOpRef.current === inheritedOp.opId) {
+        activeImportOpRef.current = null;
+        setLoading(false);
+      }
+      return;
+    }
+    const startState = useWebPobStore.getState();
+    const guard = inheritedOp ?? importOpController.begin(
+      startState.getBuildMutationSeq(),
+      startState.buildSessionEpoch,
+      () => mountedRef.current,
+    );
+    const { opId, isCancelled } = guard;
+    activeImportOpRef.current = opId;
+
     setLoading(true);
     setMessage(null);
     setImportNotice(null);
     try {
       if (isPoe2BuildPlannerJson(raw)) {
         await ensurePoe2DataReady('latest');
+        if (isCancelled()) return;
         let result = importBuildFromPoe2BuildPlanner(raw, { locale });
         if (result.diagnostics.skippedPassives.length > 0) {
           await ensurePoe2DataReady('0_5');
+          if (isCancelled()) return;
           result = importBuildFromPoe2BuildPlanner(raw, { locale });
         }
         const { build: imported, diagnostics } = result;
-        const applied = await replaceBuild(imported, { autoPickBestSkill: true });
-        if (!applied) {
-          setMessage({
-            ok: false,
-            text: uiText(
-              locale,
-              '未能替换当前构筑（本地草稿备份失败或操作已取消），原构筑保持不变。',
-              'Could not replace the current build (local draft backup failed or import was cancelled). Your current build was kept.',
-              '未能替換目前流派（本機草稿備份失敗或操作已取消），原流派維持不變。',
-            ),
-          });
+        const outcome = await commitGuardedBuildImport(
+          (opts) => replaceBuild(imported, opts),
+          guard,
+          { autoPickBestSkill: true },
+        );
+        if (outcome === 'cancelled') return;
+        if (outcome === 'rejected') {
+          setMessage({ ok: false, text: formatImportReplaceRejectedMessage(locale) });
           return;
         }
         setImportNotice({ skippedGems: diagnostics.skippedGems, planner: true });
@@ -268,12 +320,23 @@ export function ImportExportTab() {
         (typeof window !== 'undefined' ? `${window.location.origin}/api/proxy` : '');
       if (isWeGamePoe2ShareUrl(raw)) {
         await Promise.all([
-          ensureOfficialDataLoaded('poe2', 'latest'),
+          ensureOfficialDataLoaded('poe2', 'latest', { forUrlImport: true }),
           ensureBuildCodecDataLoaded('poe2'),
           ensureSecondaryDataLoaded('poe2'),
         ]);
+        if (isCancelled()) return;
         const { build: imported, skippedGems } = await fetchWeGamePoe2BuildWithDiagnostics(raw, effectiveProxy);
-        await replaceBuild(imported, { autoPickBestSkill: true, reconcileCharacterSkills: true });
+        if (isCancelled()) return;
+        const outcome = await commitGuardedBuildImport(
+          (opts) => replaceBuild(imported, opts),
+          guard,
+          { autoPickBestSkill: true, reconcileCharacterSkills: true },
+        );
+        if (outcome === 'cancelled') return;
+        if (outcome === 'rejected') {
+          setMessage({ ok: false, text: formatImportReplaceRejectedMessage(locale) });
+          return;
+        }
         setImportNotice({ skippedGems, planner: false });
         setMessage({
           ok: true,
@@ -286,11 +349,22 @@ export function ImportExportTab() {
 
       if (isMaxrollPoe2PlannerUrl(raw)) {
         const imported = await loadAndFetchMaxrollPoe2Planner(raw, effectiveProxy, {
-          ensureOfficialDataLoaded,
+          ensureOfficialDataLoaded: (game, treeVersion) =>
+            ensureOfficialDataLoaded(game, treeVersion, { forUrlImport: true }),
           ensureBuildCodecDataLoaded,
           ensureSecondaryDataLoaded,
         });
-        await replaceBuild(imported, { autoPickBestSkill: true });
+        if (isCancelled()) return;
+        const outcome = await commitGuardedBuildImport(
+          (opts) => replaceBuild(imported, opts),
+          guard,
+          { autoPickBestSkill: true },
+        );
+        if (outcome === 'cancelled') return;
+        if (outcome === 'rejected') {
+          setMessage({ ok: false, text: formatImportReplaceRejectedMessage(locale) });
+          return;
+        }
         setMessage({
           ok: true,
           text: uiText(
@@ -321,42 +395,71 @@ export function ImportExportTab() {
       let code = raw;
       if (/^https?:\/\//i.test(raw)) {
         code = await fetchRemoteBuildCode(raw, effectiveProxy);
+        if (isCancelled()) return;
       }
       const { build: imported, game: targetGame } = await importBuildInWorker(code);
+      if (isCancelled()) return;
       await Promise.all([
-        ensureOfficialDataLoaded(targetGame, imported.tree.treeVersion || 'latest'),
+        ensureOfficialDataLoaded(targetGame, imported.tree.treeVersion || 'latest', { forUrlImport: true }),
         ensureBuildCodecDataLoaded(targetGame),
         ensureSecondaryDataLoaded(targetGame),
       ]);
-      await replaceBuild(imported);
+      if (isCancelled()) return;
+      const outcome = await commitGuardedBuildImport(
+        (opts) => replaceBuild(imported, opts),
+        guard,
+        {},
+      );
+      if (outcome === 'cancelled') return;
+      if (outcome === 'rejected') {
+        setMessage({ ok: false, text: formatImportReplaceRejectedMessage(locale) });
+        return;
+      }
       setMessage({ ok: true, text: `${t(locale, 'import.success')} (${imported.name})` });
       setImportInput('');
     } catch (err) {
+      if (isCancelled()) return;
       setMessage({
         ok: false,
         text: `${t(locale, 'import.error')} ${formatRemoteImportError(err, locale)}`,
       });
     } finally {
-      setLoading(false);
+      if (mountedRef.current && activeImportOpRef.current === opId) {
+        activeImportOpRef.current = null;
+        setLoading(false);
+      }
     }
   };
 
   const handlePasteImport = async () => {
+    const startState = useWebPobStore.getState();
+    const guard = importOpController.begin(
+      startState.getBuildMutationSeq(),
+      startState.buildSessionEpoch,
+      () => mountedRef.current,
+    );
+    const { opId, isCancelled } = guard;
+    activeImportOpRef.current = opId;
+
     setLoading(true);
     setMessage(null);
     let pastedText: string;
     try {
       pastedText = await navigator.clipboard.readText();
     } catch {
+      if (isCancelled()) return;
+      activeImportOpRef.current = null;
+      setLoading(false);
       setMessage({
         ok: false,
         text: uiText(locale, '无法读取剪贴板，请手动粘贴后导入。', 'Clipboard access blocked. Paste the text manually, then import.', '無法讀取剪貼簿，請手動貼上後匯入。'),
       });
       return;
-    } finally {
-      setLoading(false);
     }
-    if (!pastedText.trim()) {
+    if (isCancelled()) return;
+    if (!normalizeBuildImportInput(pastedText)) {
+      activeImportOpRef.current = null;
+      setLoading(false);
       setMessage({
         ok: false,
         text: uiText(locale, '剪贴板为空，请先复制分享码或链接。', 'Clipboard is empty. Copy a share code or link first.', '剪貼簿是空的，請先複製分享碼或連結。'),
@@ -364,11 +467,20 @@ export function ImportExportTab() {
       return;
     }
     setImportInput(pastedText);
-    await handleImport(pastedText);
+    await handleImport(pastedText, guard);
   };
 
-  const installCharacterBuild = async ({ build: imported, skippedGems }: ReturnType<typeof parseCharacterJsonToBuildWithDiagnostics>) => {
-    await replaceBuild(imported, { autoPickBestSkill: true, reconcileCharacterSkills: true });
+  const installCharacterBuild = async ({ build: imported, skippedGems }: ReturnType<typeof parseCharacterJsonToBuildWithDiagnostics>): Promise<boolean> => {
+    const applied = await replaceBuild(imported, {
+      autoPickBestSkill: true,
+      reconcileCharacterSkills: true,
+      isCancelled: () => !mountedRef.current,
+    });
+    if (!mountedRef.current) return false;
+    if (!applied) {
+      setCharMsg({ ok: false, text: formatImportReplaceRejectedMessage(locale) });
+      return false;
+    }
     setCharSkippedGems(skippedGems);
     const passives = imported.tree.allocatedNodeIds.length;
     const items = Object.keys(imported.equipped).length;
@@ -381,6 +493,7 @@ export function ImportExportTab() {
         `已匯入角色 ${imported.name}（${passives} 點天賦 / ${items} 件裝備）`,
       ),
     });
+    return true;
   };
 
   const handleCharacterFetch = async () => {
@@ -436,7 +549,8 @@ export function ImportExportTab() {
             passivesJson: passivesJsonInput.trim() || undefined,
             itemsJson: itemsJsonInput.trim() || undefined,
           });
-      await installCharacterBuild(imported);
+      const applied = await installCharacterBuild(imported);
+      if (!applied) return;
       if (isPoe2) {
         setPoe2JsonInput('');
       } else {

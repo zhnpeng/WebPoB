@@ -12,6 +12,7 @@ import { decodeHashPobCode } from '../storage/draftAutosave';
 
 export type BuildImportInputKind =
   | 'empty'
+  | 'unknown'
   | 'webpob_url'
   | 'poe_ninja_character'
   | 'poe_ninja_pob'
@@ -22,6 +23,14 @@ export type BuildImportInputKind =
   | 'pob_xml'
   | 'pob_code'
   | 'remote_url';
+
+function isPlausiblePobCode(trimmed: string): boolean {
+  const compact = trimmed.replace(/[\r\n]+/g, '');
+  if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(compact)) return false;
+  // Standard zlib-compressed PoB codes begin with base64 "eJ" (0x78 header).
+  if (/^eJ[A-Za-z0-9+/_-]{6,}={0,2}$/.test(compact)) return true;
+  return compact.length >= 32 && /[A-Z]/.test(compact) && /[a-z]/.test(compact) && /[0-9+/_-]/.test(compact);
+}
 
 export function extractWebPobHashCode(raw: string): string | null {
   // Match the first fragment only. URLSearchParams would turn literal Base64 "+" into spaces.
@@ -54,7 +63,7 @@ export function classifyBuildImportInput(raw: string): { kind: BuildImportInputK
   if (resolveShareUrl(trimmed)) return { kind: isPoeNinjaUrl(trimmed) ? 'poe_ninja_pob' : 'pob_share_url' };
   if (/^https?:\/\//i.test(trimmed)) return { kind: 'remote_url' };
   if (/<PathOfBuilding2?\b|<Build\b/i.test(trimmed)) return { kind: 'pob_xml' };
-  return { kind: 'pob_code' };
+  return { kind: isPlausiblePobCode(trimmed) ? 'pob_code' : 'unknown' };
 }
 
 const badgeLabels = {
@@ -82,7 +91,7 @@ export function formatBuildImportKindBadge(
   locale: Locale,
   detail?: string,
 ): { text: string; tone: 'emerald' | 'sky' | 'amber' } | null {
-  if (kind === 'empty') return null;
+  if (kind === 'empty' || kind === 'unknown') return null;
   if (kind === 'poe_ninja_character') {
     const zhDetail = detail ? `（${detail}）` : '';
     return {
@@ -97,4 +106,60 @@ export function formatBuildImportKindBadge(
   }
   const [tone, zhCn, en, zhTw] = badgeLabels[kind];
   return { tone, text: uiText(locale, `已识别：${zhCn}`, `Detected: ${en}`, `已辨識：${zhTw}`) };
+}
+
+export interface ImportOpGuard {
+  opId: number;
+  expectedMutationSeq: number;
+  expectedSessionEpoch: number;
+  isCancelled: () => boolean;
+}
+
+export function createImportOpController() {
+  let latestOpId = 0;
+  return {
+    begin(expectedMutationSeq: number, expectedSessionEpoch: number, isMounted: () => boolean): ImportOpGuard {
+      const opId = ++latestOpId;
+      return {
+        opId,
+        expectedMutationSeq,
+        expectedSessionEpoch,
+        isCancelled: () => !isMounted() || opId !== latestOpId,
+      };
+    },
+    invalidateIfActive(opId: number | null): void {
+      if (opId !== null && opId === latestOpId) {
+        latestOpId += 1;
+      }
+    },
+  };
+}
+
+export function formatImportReplaceRejectedMessage(locale: Locale): string {
+  return uiText(
+    locale,
+    '未能替换当前构筑（本地草稿备份失败或操作已取消），原构筑保持不变。',
+    'Could not replace the current build (local draft backup failed or import was cancelled). Your current build was kept.',
+    '未能替換目前流派（本機草稿備份失敗或操作已取消），原流派維持不變。',
+  );
+}
+
+export async function commitGuardedBuildImport<TOptions extends {
+  expectedMutationSeq?: number;
+  expectedSessionEpoch?: number;
+  isCancelled?: () => boolean;
+}>(
+  replaceBuild: (options: TOptions) => Promise<boolean>,
+  guard: ImportOpGuard,
+  extraOptions: Omit<TOptions, 'expectedMutationSeq' | 'expectedSessionEpoch' | 'isCancelled'>,
+): Promise<'applied' | 'rejected' | 'cancelled'> {
+  if (guard.isCancelled()) return 'cancelled';
+  const applied = await replaceBuild({
+    ...extraOptions,
+    expectedMutationSeq: guard.expectedMutationSeq,
+    expectedSessionEpoch: guard.expectedSessionEpoch,
+    isCancelled: guard.isCancelled,
+  } as TOptions);
+  if (guard.isCancelled()) return 'cancelled';
+  return applied ? 'applied' : 'rejected';
 }

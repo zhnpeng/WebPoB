@@ -33,6 +33,31 @@ it('requests focus again even when the import tab is already active', () => {
   }
 });
 
+it('clears transient tree focus mode and pending node focus when jumping to import', () => {
+  useWebPobStore.getState().setActiveTab('tree');
+  useWebPobStore.getState().focusPassiveNode(12345);
+  useWebPobStore.getState().setTreeFocusMode(true);
+  expect(useWebPobStore.getState()).toMatchObject({
+    activeTab: 'tree',
+    treeFocusMode: true,
+    pendingFocusNodeId: 12345,
+  });
+
+  useWebPobStore.getState().openImportTab();
+  expect(useWebPobStore.getState()).toMatchObject({
+    activeTab: 'import',
+    treeFocusMode: false,
+    pendingFocusNodeId: null,
+    importFocusNonce: 1,
+  });
+
+  useWebPobStore.getState().setActiveTab('tree');
+  expect(useWebPobStore.getState()).toMatchObject({
+    activeTab: 'tree',
+    treeFocusMode: false,
+  });
+});
+
 describe.each(['poe1', 'poe2'] as const)('%s import entry points', game => {
   it.each([
     ['en', 'Import', 'Import PoB code / poe.ninja / pobb.in / WeGame build'],

@@ -7,8 +7,11 @@ import { ImportExportTab } from '../components/ImportExportTab';
 import { useWebPobStore as store } from '../store/useWebPobStore';
 import {
   classifyBuildImportInput,
+  commitGuardedBuildImport,
+  createImportOpController,
   extractWebPobHashCode,
   formatBuildImportKindBadge,
+  formatImportReplaceRejectedMessage,
   normalizeBuildImportInput,
 } from './importInputHelpers';
 
@@ -92,8 +95,95 @@ describe('live import recognition', () => {
     [character + '%', 'remote_url'],
     ['<PathOfBuilding/>', 'pob_xml'],
     ['<Build level="1"/>', 'pob_xml'],
-  ])('recognizes %s', (raw, kind) => {
+    ['eJy-abc_\r\n1234==', 'pob_code'],
+    ['hello world', 'unknown'],
+    ['我是一个测试', 'unknown'],
+    ['poe.ninja', 'unknown'],
+    ['pobb.in/abc', 'unknown'],
+    ['eJy', 'unknown'],
+    ['not_a_pob_code', 'unknown'],
+  ])('recognizes %s as %s', (raw, kind) => {
     expect(classifyBuildImportInput(raw).kind).toBe(kind);
+    if (kind === 'unknown') {
+      for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
+        expect(formatBuildImportKindBadge('unknown', locale)).toBeNull();
+      }
+    }
+  });
+
+  it.each(['poe1', 'poe2'] as const)('classifies real encoded %s PoB codes as pob_code', game => {
+    const code = encodeBuildToPobCode(createEmptyBuild(game));
+    expect(classifyBuildImportInput(code).kind).toBe('pob_code');
+    expect(classifyBuildImportInput(`${code.slice(0, 20)}\n${code.slice(20)}`).kind).toBe('pob_code');
+  });
+});
+
+describe('guarded async import operations', () => {
+  afterEach(() => store.setState(store.getInitialState(), true));
+
+  it('cancels a deferred operation after unmount or a newer import so stale clipboard reads never replace newer builds', async () => {
+    const controller = createImportOpController();
+    let mountedA = true;
+    const staleGuard = controller.begin(
+      store.getState().getBuildMutationSeq(),
+      store.getState().buildSessionEpoch,
+      () => mountedA,
+    );
+
+    // Panel A unmounts while clipboard read is pending, and Panel B completes a newer import.
+    mountedA = false;
+    controller.invalidateIfActive(staleGuard.opId);
+    expect(staleGuard.isCancelled()).toBe(true);
+
+    let mountedB = true;
+    const newerGuard = controller.begin(
+      store.getState().getBuildMutationSeq(),
+      store.getState().buildSessionEpoch,
+      () => mountedB,
+    );
+    const newerBuild = { ...createEmptyBuild('poe2'), id: 'newer-build', name: 'Newer 84-node Build' };
+    const staleBuild = { ...createEmptyBuild('poe2'), id: 'stale-build', name: 'Stale 36-node Build' };
+
+    const newerOutcome = await commitGuardedBuildImport(
+      (opts) => store.getState().replaceBuild(newerBuild, opts),
+      newerGuard,
+      { skipBeforeReplaceBackup: true },
+    );
+    expect(newerOutcome).toBe('applied');
+    expect(store.getState().build.name).toBe('Newer 84-node Build');
+
+    // Resolving the old deferred clipboard read must be cancelled and leave the newer build untouched.
+    const staleOutcome = await commitGuardedBuildImport(
+      (opts) => store.getState().replaceBuild(staleBuild, opts),
+      staleGuard,
+      { skipBeforeReplaceBackup: true },
+    );
+    expect(staleOutcome).toBe('cancelled');
+    expect(store.getState().build.name).toBe('Newer 84-node Build');
+
+    // Even if a stale guard stayed mounted, its expectedMutationSeq/expectedSessionEpoch rejects replacement.
+    const mountedStale = controller.begin(0, 0, () => mountedB);
+    const rejectedByEpoch = await commitGuardedBuildImport(
+      (opts) => store.getState().replaceBuild(staleBuild, opts),
+      mountedStale,
+      { skipBeforeReplaceBackup: true },
+    );
+    expect(rejectedByEpoch).toBe('rejected');
+    expect(store.getState().build.name).toBe('Newer 84-node Build');
+  });
+
+  it('reports rejected when replaceBuild returns false (e.g., draft backup failure) and localizes the warning', async () => {
+    const controller = createImportOpController();
+    const guard = controller.begin(0, 0, () => true);
+    const outcome = await commitGuardedBuildImport(
+      async () => false,
+      guard,
+      {},
+    );
+    expect(outcome).toBe('rejected');
+    expect(formatImportReplaceRejectedMessage('en')).toContain('Could not replace');
+    expect(formatImportReplaceRejectedMessage('zh-CN')).toContain('未能替换当前构筑');
+    expect(formatImportReplaceRejectedMessage('zh-TW')).toContain('未能替換目前流派');
   });
 });
 

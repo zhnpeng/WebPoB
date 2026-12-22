@@ -2106,7 +2106,13 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         pendingFocusNodeId: null,
         ...(activeTab !== 'tree' && state.treeFocusMode ? { treeFocusMode: false } : {}),
       })),
-    openImportTab: () => set((s) => ({ activeTab: 'import', importFocusNonce: s.importFocusNonce + 1 })),
+    openImportTab: () =>
+      set((state) => ({
+        activeTab: 'import',
+        pendingFocusNodeId: null,
+        ...(state.treeFocusMode ? { treeFocusMode: false } : {}),
+        importFocusNonce: state.importFocusNonce + 1,
+      })),
     openCraftingBench: (slot, item = null) => {
       if (get().build.game !== 'poe2') return;
       set((state) => ({
