@@ -44,7 +44,7 @@ const XML_NAME_START_CLASS =
 const XML_NAME_CHAR_CLASS =
   `${XML_NAME_START_CLASS}\\-.0-9\\u00B7\\u0300-\\u036F\\u203F-\\u2040`;
 const XML_OPEN_NAME_RE = new RegExp(`<([${XML_NAME_START_CLASS}][${XML_NAME_CHAR_CLASS}]*)`, 'uy');
-const XML_CLOSE_TAG_RE = new RegExp(`<\\/([${XML_NAME_START_CLASS}][${XML_NAME_CHAR_CLASS}]*)\\s*>`, 'uy');
+const XML_CLOSE_TAG_RE = new RegExp(`<\\/([${XML_NAME_START_CLASS}][${XML_NAME_CHAR_CLASS}]*)[ \\t\\r\\n]*>`, 'uy');
 
 export interface XmlOpenTagMatch {
   tagName: string;
@@ -123,7 +123,7 @@ export function readXmlOpenTag(src: string, lt: number): XmlOpenTagMatch | null 
   const boundary = src[pos]!;
   if (boundary === '/') {
     if (src[pos + 1] !== '>') return null;
-  } else if (!/[\s>]/.test(boundary)) {
+  } else if (!/[ \t\r\n>]/.test(boundary)) {
     return null;
   }
 

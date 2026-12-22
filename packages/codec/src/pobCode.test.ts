@@ -922,5 +922,23 @@ describe('recoverItemModSourceTagQueues PoE 2 1.0 CN tags', () => {
     expect(poe1QuotedGt.skillSets?.[0]?.title).toBe('Skills > 1');
     expect(poe1QuotedGt.skills[0]?.label).toBe('Main > DPS');
     expect(poe1QuotedGt.config.rawInputs?.enemyIsBoss).toBe('Pinnacle');
+
+    // XML 1.0 S-only tag boundaries (U+1680 / U+FEFF are NameChar, not XML whitespace; U+00A0 is not XML S)
+    // and linear-time rejection of unterminated closing tags repeating U+1680 / U+FEFF.
+    const unicodeBoundary = xmlToBuild(`<PathOfBuilding2>
+      <Build level="90"/>
+      <A\u1680B><WebPoBPlanner name="FakeOgham"/></A\u1680B>
+      <A\uFEFFB><WebPoBPlanner name="FakeBom"/></A\uFEFFB>
+      <WebPoBPlanner\u00A0name="FakeNbsp"/>
+      <WebPoBPlanner name="Real"/>
+    </PathOfBuilding2>`);
+    expect(unicodeBoundary.poe2Planner).toEqual({ name: 'Real' });
+
+    const closeStart = performance.now();
+    const malformedClose = xmlToBuild(
+      `<PathOfBuilding2><Build/>${'</A' + '\u1680'.repeat(20_000)}${'</B' + '\uFEFF'.repeat(20_000)}`,
+    );
+    expect(malformedClose.poe2Planner).toBeUndefined();
+    expect(performance.now() - closeStart).toBeLessThan(200);
   });
 });
