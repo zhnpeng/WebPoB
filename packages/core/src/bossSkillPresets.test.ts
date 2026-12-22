@@ -65,4 +65,22 @@ describe('bossSkillPresets & Survive Lab contract', () => {
       rawInputs: { unrelatedFlag: true },
     });
   });
+
+  it('preserves imported Uber enemyIsBoss flags when resetting stress-only or custom-hit controls without a preset', () => {
+    const importedUberRaw: Record<string, string | number | boolean> = {
+      enemyIsBoss: 'Uber',
+      __enemyIsUber: true,
+      simMapMinusMaxRes: 12,
+      simPlayerShocked: true,
+      simPlayerShockVal: 30,
+      enemyHitCount: 3,
+    };
+    const reset = buildEnemyHitConfigPatchFromPreset(importedUberRaw, null);
+    expect(reset).toEqual({
+      rawInputs: {
+        enemyIsBoss: 'Uber',
+        __enemyIsUber: true,
+      },
+    });
+  });
 });

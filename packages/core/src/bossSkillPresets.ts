@@ -999,7 +999,7 @@ export function buildEnemyHitConfigPatchFromPreset(
         if (prevRaw._prePresetRawEnemyIsBoss === 'Uber') nextRaw.__enemyIsUber = true;
         else delete nextRaw.__enemyIsUber;
       }
-    } else if (prevRaw.bossSkillPreset !== undefined || prevRaw.enemyIsBoss === 'Uber') {
+    } else if (prevRaw.bossSkillPreset !== undefined) {
       delete nextRaw.enemyIsBoss;
       delete nextRaw.__enemyIsUber;
     }
