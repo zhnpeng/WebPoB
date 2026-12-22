@@ -81,7 +81,7 @@ const NAV_TABS: Array<{ id: ActiveTab; en: string; zh: string; key: string; keyw
   { id: 'items', en: 'Items & Flasks', zh: '装备与药剂', key: '3', keywords: ['items', 'gear', 'flasks', '装备', '药剂'] },
   { id: 'calcs', en: 'Calcs & Breakdown', zh: '计算明细', key: '4', keywords: ['calcs', 'damage', 'defence', '计算', '伤害', '防御'] },
   { id: 'config', en: 'Configuration', zh: '配置', key: '5', keywords: ['config', 'settings', '配置', '设置'] },
-  { id: 'import', en: 'Import / Export', zh: '导入 / 导出', key: '6', keywords: ['import', 'export', 'pob', '导入', '导出'] },
+  { id: 'import', en: 'Import / Export', zh: '导入 / 导出', key: '6', keywords: ['import', 'export', 'pob', '导入', '导出', 'poe.ninja', 'ninja', 'pobb.in', 'wegame', '导入 pob', '匯入 pob'] },
   { id: 'notes', en: 'Notes', zh: '笔记', key: '7', keywords: ['notes', 'notes tab', '笔记'] },
 ];
 
@@ -185,6 +185,7 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
     redo,
     setLocale,
     setActiveTab,
+    openImportTab,
     switchGame,
     setBuildMeta,
     loadSampleBuild,
@@ -236,7 +237,6 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
   const oneLineStats = useTelemetryOneLiner(locale, build, calc);
 
   const commands = useMemo<PaletteCommand[]>(() => {
-    const navigate = (tab: ActiveTab) => () => setActiveTab(tab);
     const shareCode = () => encodeBuildToPobCode(build);
     const shareUrl = () => {
       const code = shareCode();
@@ -250,7 +250,7 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
       labelZh: `跳转到${tab.zh}`,
       keywords: [tab.en, tab.zh, tab.id, ...tab.keywords],
       shortcut: tab.key,
-      run: navigate(tab.id),
+      run: tab.id === 'import' ? openImportTab : () => setActiveTab(tab.id),
     }));
 
     list.push(
@@ -476,6 +476,7 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
     openBuildLibraryModal,
     saveCurrentBuildToLibrary,
     setActiveTab,
+    openImportTab,
     setBuildMeta,
     setLocale,
     switchGame,
@@ -516,6 +517,12 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
     async (command: PaletteCommand) => {
       if (command.disabled) return;
       try {
+        if (command.id === 'nav.import') {
+          // Let the palette restore its trigger's focus before requesting textarea focus.
+          onClose();
+          requestAnimationFrame(() => void command.run());
+          return;
+        }
         await command.run();
         if (command.keepOpen) return;
         if (command.feedbackEn || command.feedbackZh) {

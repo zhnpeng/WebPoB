@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { Download } from "lucide-react";
 import { analyzeBuildDiagnostics } from "@webpob/calc/diagnostics";
 import {
   findGemByName,
@@ -91,6 +92,7 @@ export function BuildOverview() {
     dataLoading,
     treeRevision,
     setActiveTab,
+    openImportTab,
   } = useWebPobStore();
   const ready = calcReady && !dataLoading;
   const inspect = useBuildInspector();
@@ -146,13 +148,24 @@ export function BuildOverview() {
                 : build.classId}
           </p>
         </div>
-        <button
-          type="button"
-          className="experience-button"
-          onClick={() => setActiveTab("compare")}
-        >
-          {uiText(locale, "对比参考构筑", "Compare reference", "對比參考流派")}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            data-testid="overview-import-btn"
+            className="experience-button text-amber-200"
+            onClick={openImportTab}
+          >
+            <Download className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            {uiText(locale, "导入 PoB / poe.ninja", "Import PoB / poe.ninja", "匯入 PoB / poe.ninja")}
+          </button>
+          <button
+            type="button"
+            className="experience-button"
+            onClick={() => setActiveTab("compare")}
+          >
+            {uiText(locale, "对比参考构筑", "Compare reference", "對比參考流派")}
+          </button>
+        </div>
       </header>
       <p
         className="text-xs text-zinc-400 break-words"

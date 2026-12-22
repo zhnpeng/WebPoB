@@ -184,6 +184,7 @@ interface WebPobState {
   resetExperiments: () => void;
   locale: Locale;
   activeTab: ActiveTab;
+  importFocusNonce: number;
   pendingFocusNodeId: number | null;
   focusPassiveNode: (nodeId: number) => void;
   craftHandoff: CraftBenchHandoff | null;
@@ -250,6 +251,7 @@ interface WebPobState {
   ensureLocaleOverlayLoaded: (game?: GameId, locale?: Locale) => Promise<void>;
   setLocale: (locale: Locale) => void;
   setActiveTab: (tab: ActiveTab) => void;
+  openImportTab: () => void;
   openCraftingBench: (slot: EquipmentSlotId, item?: Item | null) => void;
   clearCraftHandoff: () => void;
   setTreePaintMode: (mode: TreePaintMode) => void;
@@ -1381,6 +1383,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
   return {
     locale: initial.locale,
     activeTab: 'tree',
+    importFocusNonce: 0,
     pendingFocusNodeId: null,
     focusPassiveNode: (nodeId) => set({ activeTab: 'tree', pendingFocusNodeId: nodeId }),
     craftHandoff: null,
@@ -2103,6 +2106,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         pendingFocusNodeId: null,
         ...(activeTab !== 'tree' && state.treeFocusMode ? { treeFocusMode: false } : {}),
       })),
+    openImportTab: () => set((s) => ({ activeTab: 'import', importFocusNonce: s.importFocusNonce + 1 })),
     openCraftingBench: (slot, item = null) => {
       if (get().build.game !== 'poe2') return;
       set((state) => ({
