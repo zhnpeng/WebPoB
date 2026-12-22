@@ -1,8 +1,20 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { GameId, Locale, StatBreakdownRow, StatBreakdownSectionId } from '@webpob/core';
+import { calculateBuild } from '@webpob/calc';
+import { createEmptyBuild } from '@webpob/data';
+import { CalcsTab } from '../components/CalcsTab';
+import type { Build, CalcOutput, GameId, Locale, StatBreakdownRow, StatBreakdownSectionId } from '@webpob/core';
 import { CalcsSectionWorkbench, classifyStatBreakdownSection, SourceItem } from '../components/CalcsSectionWorkbench';
+
+const store = vi.hoisted(() => ({
+  build: undefined as unknown as Build,
+  calc: undefined as unknown as CalcOutput,
+  calcReady: true,
+  locale: 'zh-CN' as Locale,
+  setMainSkillGroup: vi.fn(),
+}));
+vi.mock('../store/useWebPobStore', () => ({ useWebPobStore: () => store }));
 
 const examples: Record<StatBreakdownSectionId, string[]> = {
   offence_hit: ['Base & Added Damage', 'Enemy Damage Taken', 'Fire Penetration & Enemy Res'],
@@ -63,6 +75,58 @@ function render(game: GameId, locale: Locale, primary: StatBreakdownRow) {
 }
 
 describe.each(['poe1', 'poe2'] as const)('Calcs workbench · %s', game => {
+  it('offers enabled active groups even when the exported main group only has supports', () => {
+    const build = createEmptyBuild(game);
+    const active = build.skills[0]!;
+    const gem = active.gems[0]!;
+    const support = { ...gem, instanceId: 'support', gemId: game === 'poe1' ? 'poe1_sup_spell_echo' : 'poe2_sup_considered_casting' };
+    gem.count = 4;
+    build.mainSkillGroupId = 'supports';
+    build.skills = [
+      { ...active, id: 'supports', gems: [support] },
+      active,
+      { ...active, id: 'disabled', enabled: false },
+      { ...active, id: 'inactive', gems: [{ ...gem, enabled: false }] },
+    ];
+    store.build = build;
+    store.calc = calculateBuild(build);
+    Object.assign(store.calc.offence, { totalDps: 40, fullDps: 160 });
+    const html = renderToStaticMarkup(createElement(CalcsTab));
+    const selector = html.match(/<select data-testid="calcs-skill-select"[^]*?<\/select>/)?.[0];
+    expect(selector).toContain(`value="${active.id}">${game === 'poe1' ? '电弧' : '电球'} ×4`);
+    expect(selector).not.toMatch(/value="(supports|disabled|inactive)"/);
+    expect(selector).toContain('value=""');
+    expect(html).toContain('全技能 Full DPS');
+    expect(html).toContain('id="calcs-damage-details" hidden=""');
+    expect(html).not.toMatch(/生命池构成|抗性上限与溢出/);
+    store.calc.offence.fullDps = 40;
+    expect(renderToStaticMarkup(createElement(CalcsTab))).not.toContain('全技能 Full DPS');
+  });
+
+  it('summarizes effective resistances in elemental order and keeps formulas in the inspector', () => {
+    const rows: StatBreakdownRow[] = [
+      ...['Maximum Fire', 'Chaos', 'Cold', 'Fire', 'Lightning'].map((name, index): StatBreakdownRow => ({
+        ...damage, label: name + ' Resistance (%)', unit: '%', category: 'defence', section: 'def_resist',
+        total: [90, -12, 65, 75, 80][index]!, sources: [],
+      })),
+      { ...damage, section: 'def_armour', category: 'defence', label: 'Physical Damage Reduction (%)', total: 30 },
+      { ...damage, section: 'def_armour', category: 'defence', label: 'Armour', total: 125067 },
+    ];
+    const html = renderToStaticMarkup(createElement(CalcsSectionWorkbench, {
+      game, rows, locale: 'en', hasCoverage: false, inspect: vi.fn(), setActiveTab: vi.fn(), focusPassiveNode: vi.fn(),
+    }));
+    const headers = Array.from(html.matchAll(/<h4>(.*?)<\/h4>/g), m => m[1]!.replace(/<[^>]+>/g, ''));
+    expect(headers).toEqual(['Resistances75%/65%/80%/-12%', 'Armour &amp; PDR125,067']);
+    const cards = html.split('data-testid="calcs-section-cards"')[1]!.split('<aside')[0]!;
+    expect(cards).toContain('xl:columns-2');
+    expect(cards).toContain('text-orange-400');
+    expect(cards).toContain('text-sky-400');
+    expect(cards).toContain('text-amber-300');
+    expect(cards).toContain('text-purple-400');
+    expect(cards).not.toMatch(/text-emerald-300|×1\.5|\(0\)/);
+    expect(html).toContain('× (1 + 20%) × 1.5');
+  });
+
   it.each(['en', 'zh-CN', 'zh-TW'] as const)('renders localized sections, algebra and provenance in %s', locale => {
     const html = render(game, locale, damage);
     for (const id of [

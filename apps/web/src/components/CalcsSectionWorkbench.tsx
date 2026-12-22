@@ -1,5 +1,5 @@
 import { useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
-import { ArrowDownWideNarrow, ArrowUp, ChevronDown, Crosshair, Layers, Search } from 'lucide-react';
+import { ArrowDownWideNarrow, ArrowUp, ChevronDown, ExternalLink, Layers, Search } from 'lucide-react';
 import {
   stripPoe2ClientKeyMarkup,
   type GameId,
@@ -92,7 +92,6 @@ const sections = {
 } as const satisfies Record<Section, [keyof typeof groupNames, string, string, string]>;
 
 const sectionIds = Object.keys(sections) as Section[];
-const dots = { offence: 'bg-amber-300', resources: 'bg-emerald-300', defence: 'bg-sky-300' };
 
 function sectionName(locale: Locale, id: Section) {
   const [, cn, en, tw] = sections[id];
@@ -114,6 +113,54 @@ function totalValue(row: StatBreakdownRow, locale: Locale) {
   return number.format(total) + (unit === '%' ? '%' : '');
 }
 
+const elementColors = {
+  Fire: 'text-orange-400',
+  Cold: 'text-sky-400',
+  Lightning: 'text-amber-300',
+  Chaos: 'text-purple-400',
+};
+
+function statColor(label: string) {
+  if (/\b(fire|ignite)\b/i.test(label)) return elementColors.Fire;
+  if (/\b(cold|freeze|chill)\b/i.test(label)) return elementColors.Cold;
+  if (/\b(lightning|shock)\b/i.test(label)) return elementColors.Lightning;
+  if (/\b(chaos|poison)\b/i.test(label)) return elementColors.Chaos;
+}
+
+const primaryStats: Partial<Record<Section, RegExp>> = {
+  offence_hit: /^Average Hit Damage$/,
+  offence_speed: /^(Attack|Cast) Speed$/,
+  offence_crit: /^Critical Strike Chance$/,
+  offence_ailment: / DPS$/,
+  res_life: /^Maximum Life$/,
+  res_mana: /^Maximum Mana$/,
+  res_es: /^Maximum Energy Shield$/,
+  def_armour: /^Armour$/,
+  def_evasion: /^Evasion Rating$/,
+  def_damage_taken: /^Effective Hit Pool$/,
+};
+
+function SectionSummary({ id, stats, locale }: { id: Section; stats: StatBreakdownRow[]; locale: Locale }) {
+  if (id === 'def_resist') {
+    const resistances = Object.keys(elementColors).flatMap(element => {
+      const stat = stats.find(row => row.label === element + ' Resistance (%)' || row.label === element + ' Resistance');
+      return stat ? [stat] : [];
+    });
+    if (resistances.length) return (
+      <span className="whitespace-nowrap text-slate-600">
+        {resistances.map((row, i) => (
+          <span key={row.label}>
+            {i > 0 && '/'}
+            <span className={statColor(row.label)} title={localizedLabel(locale, row)}>{number.format(row.total)}%</span>
+          </span>
+        ))}
+      </span>
+    );
+  }
+  const primary = stats.find(row => primaryStats[id]?.test(row.label)) ?? stats[0]!;
+  return <span title={localizedLabel(locale, primary)}>{totalValue(primary, locale)}</span>;
+}
+
 function FormulaBox({ row, locale }: { row: StatBreakdownRow; locale: Locale }) {
   const { base, incPct, moreMultiplier, formulaSteps } = row;
   const total = totalValue(row, locale);
@@ -122,33 +169,33 @@ function FormulaBox({ row, locale }: { row: StatBreakdownRow; locale: Locale }) 
   const adjusted = totalValue({ ...row, total: subtotal }, locale) !== total;
   const last = formulaSteps?.at(-1);
   return (
-    <div data-testid="calcs-formula-box" className="rounded-md border border-emerald-400/20 bg-emerald-400/5 p-2 text-xs text-zinc-200">
+    <div data-testid="calcs-formula-box" className="rounded border border-white/[0.07] bg-[#0a0d14] px-3 py-2 text-xs text-slate-400">
       {formulaSteps?.length ? (
         <ol className="space-y-1">
           {formulaSteps.map(step => (
-            <li key={step.id} className="grid grid-cols-[1rem_1fr_minmax(0,auto)] items-baseline gap-1">
-              <span className="font-mono text-emerald-300">{step.op}</span>
+            <li key={step.id} className={`grid grid-cols-[1rem_minmax(0,1fr)_minmax(0,auto)] items-baseline gap-1 ${step === last && step.op === '=' ? 'border-t border-white/[0.08] pt-1.5 font-semibold' : ''}`}>
+              <span className="font-mono text-sky-400">{step.op}</span>
               <span>{localizedLabel(locale, step)}</span>
-              <span className="text-right font-mono">{stripPoe2ClientKeyMarkup(localizeBreakdownValue(step.value, locale))}</span>
+              <span className="text-right font-mono tabular-nums text-slate-100">{stripPoe2ClientKeyMarkup(localizeBreakdownValue(step.value, locale))}</span>
             </li>
           ))}
           {last?.op !== '=' && (
-            <li className="flex justify-between gap-2 border-t border-emerald-400/20 pt-1 font-semibold text-emerald-200">
-              <span>= {uiText(locale, '总计', 'Total', '總計')}</span>
-              <span className="font-mono">{total}</span>
+            <li className="flex justify-between gap-2 border-t border-white/[0.08] pt-1.5 font-semibold text-slate-100">
+              <span><span className="font-mono text-sky-400">=</span> {uiText(locale, '总计', 'Total', '總計')}</span>
+              <span className="font-mono tabular-nums">{total}</span>
             </li>
           )}
         </ol>
       ) : row.unit === 'count' ? (
         <p className="font-mono leading-relaxed">
           {uiText(locale, '生效词缀条数', 'Active Modifiers', '生效詞綴條數')}
-          <strong className="text-emerald-200"> = {total}</strong>
+          <strong className="text-slate-100 tabular-nums"> = {total}</strong>
         </p>
       ) : (
         <p className="font-mono leading-relaxed">
           {uiText(locale, '基础', 'Base', '基礎')} {number.format(base)} × (1 + {number.format(incPct)}%) × {number.format(moreMultiplier)}
           {adjusted && <> = {number.format(subtotal)} → {uiText(locale, '最终值', 'Final value', '最終值')}</>}
-          <strong className="text-emerald-200"> = {total}</strong>
+          <strong className="text-slate-100 tabular-nums"> = {total}</strong>
         </p>
       )}
     </div>
@@ -194,7 +241,9 @@ function sourceSummary(sources: Source[]) {
   ].filter(Boolean).join(' · ');
 }
 
-const pill = 'inline-flex min-w-0 max-w-full items-center gap-1 rounded-md border border-[#30384e] bg-[#101420] px-2 py-1 text-[11px] leading-snug text-zinc-300 hover:border-amber-300/50 hover:text-amber-100 aria-pressed:border-amber-400/50 aria-pressed:bg-amber-400/10 aria-pressed:text-amber-200';
+const segmented = 'flex flex-wrap items-center rounded border border-white/[0.07] bg-[#0b0e14] p-0.5 empty:hidden';
+const segment = 'rounded-sm border border-transparent px-1.5 py-1 text-[11px] leading-tight text-slate-400 transition hover:text-slate-100 aria-pressed:border-sky-400/35 aria-pressed:bg-sky-500/20 aria-pressed:text-sky-200';
+const ghost = 'inline-flex items-center gap-1 rounded border border-white/[0.07] bg-white/[0.03] px-2 py-1 text-[11px] text-slate-400 transition hover:text-slate-100 aria-pressed:text-sky-200';
 
 type SourceProps = Pick<Props, 'game' | 'locale' | 'sourceContext' | 'focusPassiveNode' | 'setActiveTab'>;
 
@@ -208,31 +257,28 @@ export function SourceItem({ src, locale, game, sourceContext, focusPassiveNode,
     config: uiText(locale, '查看配置', 'Config', '查看設定'),
     tree: uiText(locale, '查看天赋', 'Tree', '查看天賦'),
   }[target.kind];
-  const badge = src.type === 'MORE' ? 'text-amber-200' : src.type === 'INC' ? 'text-sky-200'
-    : src.type === 'BASE' ? 'text-emerald-200' : 'text-violet-200';
+  const value = sourceValue(src, locale);
+  const tone = value.startsWith('-') ? 'text-rose-300' : src.type === 'MORE' ? 'text-sky-300' : 'text-slate-100';
   return (
-    <div data-testid="breakdown-source-item" className="flex min-w-0 flex-wrap items-center justify-between gap-1 rounded bg-[#0c0e15] px-2 py-1.5">
+    <div data-testid="breakdown-source-item" className="flex min-w-0 items-baseline justify-between gap-2 border-b border-white/[0.04] bg-transparent px-2 py-1.5 text-slate-300 hover:bg-white/[0.03]">
       {target ? (
         <button
           type="button"
           data-testid={`calcs-source-jump-${nodeId ?? target.kind}`}
           onClick={() => nodeId != null ? focusPassiveNode(nodeId) : setActiveTab(target.kind)}
-          className="min-w-0 flex-1 basis-32 text-left text-zinc-200 hover:text-amber-200 hover:underline"
+          className="min-w-0 flex-1 text-left hover:text-sky-200"
+          title={action ?? undefined}
         >
-          {label}
-          <span className="ml-1 inline-flex items-center gap-1 text-[10px] text-sky-300">
-            {nodeId != null && <Crosshair size={11} aria-hidden />}
-            {action} ↗
-          </span>
+          {label}<span className="ml-1 text-[10px] text-sky-400/70" aria-hidden>↗</span>
         </button>
       ) : (
-        <span className="min-w-0 flex-1 basis-32 text-zinc-200">{label}</span>
+        <span className="min-w-0 flex-1">{label}</span>
       )}
-      <span className="min-w-0 max-w-full text-right font-mono font-semibold text-amber-100">
-        <span className={`mr-1 rounded bg-white/5 px-1 font-sans text-[10px] ${badge}`}>
+      <span className={`max-w-[55%] text-right font-mono font-semibold tabular-nums ${tone}`}>
+        <span className="mr-1.5 font-sans text-[10px] font-normal text-slate-500">
           {localizeBreakdownModType(src.type, locale)}
         </span>
-        {sourceValue(src, locale)}
+        {value}
       </span>
     </div>
   );
@@ -259,11 +305,11 @@ function Provenance({ row, grouped, byImpact, ...props }: SourceProps & {
 
   return (
     <>
-      <div className="flex flex-wrap gap-1" data-testid="breakdown-source-type-filters">
+      <div className={segmented} data-testid="breakdown-source-type-filters">
         {(['all', ...typeOrder] as const).map(id => {
           const count = id === 'all' ? row.sources.length : counts.get(id);
           return !!count && (
-            <button type="button" key={id} className={pill} aria-pressed={id === type}
+            <button type="button" key={id} className={segment} aria-pressed={id === type}
               data-testid={`source-type-filter-${id.toLowerCase()}`}
               onClick={() => { setType(id); setOrigin('all'); }}>
               {id === 'all' ? uiText(locale, '全部类型', 'All Types', '全部類型') : localizeBreakdownModType(id, locale)} ({count})
@@ -272,29 +318,29 @@ function Provenance({ row, grouped, byImpact, ...props }: SourceProps & {
         })}
       </div>
       {groups.length > 1 && (
-        <div className="flex flex-wrap gap-1" data-testid="breakdown-source-category-filters">
-          <button type="button" data-testid="source-cat-filter-all" aria-pressed={!active} className={pill} onClick={() => setOrigin('all')}>
+        <div className={segmented} data-testid="breakdown-source-category-filters">
+          <button type="button" data-testid="source-cat-filter-all" aria-pressed={!active} className={segment} onClick={() => setOrigin('all')}>
             {uiText(locale, '全部来源', 'All Sources', '全部來源')} ({typed.length})
           </button>
           {groups.map(({ id, sources }) => (
-            <button type="button" key={id} data-testid={`source-cat-filter-${id}`} className={pill}
+            <button type="button" key={id} data-testid={`source-cat-filter-${id}`} className={segment}
               aria-pressed={origin === id} onClick={() => setOrigin(id)}>
               {uiText(locale, ...originNames[id])} ({sources.length})
             </button>
           ))}
         </div>
       )}
-      <div data-testid="breakdown-source-list" className="space-y-1 text-xs">
+      <div data-testid="breakdown-source-list" className="text-xs">
         {!row.sources.length && (
-          <p className="py-2 text-center text-zinc-400">
+          <p className="py-2 text-center text-slate-400">
             {uiText(locale, '无额外词缀来源', 'No additional modifiers', '無額外詞綴來源')}
           </p>
         )}
         {grouped ? (active ? [active] : groups).map(({ id, sources }) => (
-          <div key={id} className="space-y-1">
-            <h5 className="flex flex-wrap justify-between gap-1 pt-1 text-[11px] font-medium text-sky-200">
-              <span>{uiText(locale, ...originNames[id])} ({sources.length})</span>
-              <span className="font-mono text-zinc-300">{sourceSummary(sources)}</span>
+          <div key={id}>
+            <h5 className="flex flex-wrap justify-between gap-1 px-2 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              <span>{uiText(locale, ...originNames[id])} · {sources.length}</span>
+              <span className="font-mono tabular-nums text-slate-300">{sourceSummary(sources)}</span>
             </h5>
             {sources.map(item)}
           </div>
@@ -330,8 +376,8 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
   const offence = matches.filter(row => row.category === 'offence').length;
   const filters = [
     ['all', uiText(locale, '全部', 'All', '全部'), matches.length],
-    ['offence', uiText(locale, '伤害与进攻', 'Offence', '傷害與進攻'), offence],
-    ['defence', uiText(locale, '防御与属性', 'Defence', '防禦與屬性'), matches.length - offence],
+    ['offence', uiText(locale, '进攻', 'Offence', '進攻'), offence],
+    ['defence', uiText(locale, '防御', 'Defence', '防禦'), matches.length - offence],
   ] as const;
   const buckets = new Map<Section, StatBreakdownRow[]>();
   for (const row of matches) {
@@ -368,65 +414,63 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
   }));
 
   const jumps = [
-    ['calcs-sections', uiText(locale, '全景明细工作台', 'All Calcs Sections', '全景明細工作台')],
+    ['calcs-sections', uiText(locale, '分区明细', 'Sections', '分區明細')],
     ['calcs-survive-lab', uiText(locale, '首领幸存实验室', 'Boss Survive Lab', '首領生存實驗室')],
-    ['calcs-progression', uiText(locale, '成长与场景对比', 'Scaling & What-If', '成長與情境比較')],
+    ['calcs-progression', uiText(locale, '成长与推演', 'Scaling & What-If', '成長與推演')],
     ['calcs-mod-coverage', uiText(locale, '词缀覆盖率', 'Mod Coverage', '詞綴覆蓋率')],
   ] as const;
 
   return (
     <section className="min-w-0 max-w-full space-y-3 [overflow-wrap:anywhere]">
-      <header data-testid="calcs-workbench-header" className="pob-panel space-y-2 rounded-lg p-3">
-        <div className="flex flex-wrap gap-1.5">
+      <header data-testid="calcs-workbench-header" className="flex flex-wrap items-center gap-2 rounded-md border border-white/[0.07] bg-[#111622] p-2 text-xs">
+        <div className="flex max-w-full flex-wrap items-center">
           {jumps.map(([id, title]) => (
-            <button key={id} type="button" className={`${pill} first:text-amber-200 disabled:opacity-40`}
+            <button key={id} type="button" className="rounded-sm px-2 py-1.5 text-slate-400 first:text-sky-300 hover:bg-white/[0.04] hover:text-slate-100 disabled:opacity-40"
               disabled={id === 'calcs-mod-coverage' && !hasCoverage} onClick={() => scrollToId(id)}>
               {title}
             </button>
           ))}
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <label className="relative min-w-0 flex-1 basis-48">
-            <Search size={14} className="absolute left-2 top-2 text-zinc-400" aria-hidden />
-            <input type="search" data-testid="calcs-search" className="pob-input h-8 w-full min-w-0 rounded pl-7 text-xs"
-              aria-label={uiText(locale, '搜索计算明细', 'Search breakdowns', '搜尋計算明細')}
-              placeholder={uiText(locale, '搜索属性或来源', 'Search stats or sources', '搜尋屬性或來源')}
-              value={search} onChange={event => { setSearch(event.target.value); setFilter('all'); setCollapsed([]); }} />
-          </label>
+        <label className="relative min-w-0 flex-1 basis-40">
+          <Search size={14} className="absolute left-2 top-2 text-slate-500" aria-hidden />
+          <input type="search" data-testid="calcs-search" className="h-7 w-full min-w-0 rounded border border-white/[0.07] bg-[#0b0e14] pl-7 pr-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60"
+            aria-label={uiText(locale, '搜索计算明细', 'Search breakdowns', '搜尋計算明細')}
+            placeholder={uiText(locale, '搜索属性或来源', 'Search stats or sources', '搜尋屬性或來源')}
+            value={search} onChange={event => { setSearch(event.target.value); setFilter('all'); setCollapsed([]); }} />
+        </label>
+        <div className={segmented}>
           {filters.map(([id, title, count]) => (
             <button key={id} type="button" data-testid={`breakdown-filter-${id}`} aria-pressed={filter === id}
               data-search-match={Boolean(query && count)} onClick={() => { setFilter(id); setCollapsed([]); }}
-              className={`${pill} data-[search-match=true]:ring-1 data-[search-match=true]:ring-amber-400/70`}>
-              {title} ({count})
+              className={segment}>
+              {title} <span className="tabular-nums opacity-75">{count}</span>
             </button>
           ))}
-          <button type="button" className={pill} data-testid="calcs-toggle-all-sections" aria-expanded={expanded}
-            disabled={!ids.length} onClick={() => setCollapsed(expanded ? ids : [])}>
-            <Layers size={12} aria-hidden />
-            {expanded ? uiText(locale, '收起全部卡片', 'Collapse All Sections', '收合全部卡片')
-              : uiText(locale, '展开全部卡片', 'Expand All Sections', '展開全部卡片')}
-          </button>
         </div>
+        <button type="button" className={ghost} data-testid="calcs-toggle-all-sections" aria-expanded={expanded}
+          disabled={!ids.length} onClick={() => setCollapsed(expanded ? ids : [])}>
+          <Layers size={12} aria-hidden />
+          {expanded ? uiText(locale, '收起卡片', 'Collapse all', '收合卡片') : uiText(locale, '显示全部', 'Expand all', '顯示全部')}
+        </button>
       </header>
 
       <div id="calcs-sections" className="grid min-w-0 scroll-mt-3 grid-cols-1 gap-3 lg:grid-cols-12">
         <nav data-testid="calcs-section-nav" aria-label={jumps[0][1]}
-          className="min-w-0 max-w-full space-y-2 lg:sticky lg:top-3 lg:col-span-2 lg:max-h-[calc(100dvh-11rem)] lg:self-start lg:overflow-y-auto">
+          className="flex min-w-0 max-w-full overflow-x-auto lg:block lg:space-y-2 lg:sticky lg:top-3 lg:col-span-2 lg:max-h-[calc(100dvh-11rem)] lg:self-start lg:overflow-y-auto">
           {(Object.keys(groupNames) as (keyof typeof groupNames)[]).map(group => {
             const items = ids.filter(id => sections[id][0] === group);
             if (!items.length) return null;
             return (
-              <div key={group} className="flex flex-wrap items-center gap-1 lg:block lg:space-y-0.5">
-                <h3 className="flex items-center gap-1.5 px-1.5 py-1 text-[11px] font-bold uppercase tracking-wide text-zinc-300">
-                  <span className={`size-1.5 rounded-full ${dots[group]}`} />
+              <div key={group} className="flex shrink-0 items-center whitespace-nowrap lg:block lg:space-y-0.5 lg:whitespace-normal">
+                <h3 className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500 lg:pt-2">
                   {uiText(locale, ...groupNames[group])}
                 </h3>
                 {items.map(id => (
                   <button key={id} type="button" aria-pressed={selected === id}
-                    className={`${pill} justify-between text-left lg:w-full lg:border-transparent lg:bg-transparent lg:px-1.5`}
+                    className="flex items-center justify-between gap-1 rounded-sm px-2.5 py-1.5 text-left text-xs text-slate-400 transition hover:bg-white/[0.04] hover:text-slate-200 aria-pressed:border-l-2 aria-pressed:border-sky-400 aria-pressed:bg-sky-500/15 aria-pressed:font-medium aria-pressed:text-sky-200 lg:w-full"
                     onClick={() => reveal(buckets.get(id)![0]!)}>
                     {sectionName(locale, id)}
-                    <span className="font-mono text-zinc-400">{buckets.get(id)!.length}</span>
+                    <span className="text-[11px] tabular-nums text-slate-500">{buckets.get(id)!.length}</span>
                   </button>
                 ))}
               </div>
@@ -434,8 +478,8 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
           })}
         </nav>
 
-        <div data-testid="calcs-section-cards" className="min-w-0 space-y-2 lg:col-span-5">
-          {!ids.length && <p role="status" className="p-2 text-xs text-zinc-400">
+        <div data-testid="calcs-section-cards" className="min-w-0 gap-2.5 space-y-2.5 lg:col-span-6 xl:columns-2">
+          {!ids.length && <p role="status" className="p-2 text-xs text-slate-400">
             {uiText(locale, '未找到匹配的明细', 'No matching breakdowns', '找不到符合的明細')}
           </p>}
           {ids.map(id => {
@@ -443,42 +487,43 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
             const open = !collapsed.includes(id);
             const cardId = `calcs-section-card-${id}`;
             return (
-              <section key={id} id={cardId} data-testid={cardId} className="pob-panel min-w-0 scroll-mt-3 rounded-lg p-1">
+              <section key={id} id={cardId} data-testid={cardId} className="min-w-0 scroll-mt-3 break-inside-avoid overflow-hidden rounded-md border border-white/[0.07] bg-[#111622]">
                 <h4>
                   <button type="button" aria-expanded={open}
-                    className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-xs font-semibold text-zinc-200 hover:text-amber-200"
+                    className="flex w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 border-b border-white/[0.06] bg-[#161c2a] px-3 py-2 text-left text-xs font-semibold text-slate-100 hover:text-sky-200"
                     onClick={() => setCollapsed(open ? [...collapsed, id] : collapsed.filter(key => key !== id))}>
                     <ChevronDown size={14} className={open ? '' : '-rotate-90'} aria-hidden />
                     {sectionName(locale, id)}
-                    <span className="ml-auto font-mono text-[10px] text-zinc-400">{stats.length}</span>
+                    <span className="ml-auto font-mono text-xs font-semibold tabular-nums text-slate-200">
+                      <SectionSummary id={id} stats={stats} locale={locale} />
+                    </span>
                   </button>
                 </h4>
-                {open && stats.map(row => (
-                  <button key={row.label} type="button"
-                    data-testid={`breakdown-row-${row.category ?? 'defence'}`} data-selected={row === selectedRow}
-                    aria-pressed={row === selectedRow}
-                    className="flex w-full flex-wrap items-center justify-between gap-x-2 rounded border border-transparent px-2 py-1.5 text-left text-xs text-zinc-200 odd:bg-white/[0.02] hover:bg-white/5 data-[selected=true]:border-amber-400/60 data-[selected=true]:bg-amber-400/10"
-                    onClick={() => {
-                      select(row);
-                      if (!window.matchMedia('(min-width: 64rem)').matches) {
-                        requestAnimationFrame(() => inspector.current?.scrollIntoView({ block: 'start' }));
-                      }
-                    }}>
-                    <span className="flex min-w-0 flex-1 basis-32 items-center gap-1.5">
-                      <span className={`size-1.5 shrink-0 rounded-full ${dots[sections[id][0]]}`} />
-                      {localizedLabel(locale, row)}
-                      <span className="font-mono text-[10px] text-zinc-400">({row.sources.length})</span>
-                    </span>
-                    <span className="ml-auto min-w-0 text-right font-mono">
-                      <strong className={row === selectedRow ? 'text-amber-200' : 'text-emerald-300'}>{totalValue(row, locale)}</strong>
-                      {(row.incPct !== 0 || row.moreMultiplier !== 1) && (
-                        <span className="block text-[10px] text-zinc-400">
-                          {number.format(row.base)} / {signed.format(row.incPct)}% / ×{number.format(row.moreMultiplier)}
-                        </span>
-                      )}
-                    </span>
-                  </button>
-                ))}
+                {open && stats.map(row => {
+                  const color = statColor(row.label);
+                  const name = localizedLabel(locale, row);
+                  return (
+                    <button key={row.label} type="button"
+                      data-testid={`breakdown-row-${row.category ?? 'defence'}`} data-selected={row === selectedRow}
+                      aria-pressed={row === selectedRow}
+                      title={name}
+                      className="flex w-full items-center justify-between gap-2 border-t border-white/[0.04] px-3 py-1.5 text-left text-xs text-slate-300 transition hover:bg-white/[0.04] hover:text-slate-100 data-[selected=true]:bg-sky-500/12 data-[selected=true]:text-white data-[selected=true]:shadow-[inset_2px_0_0_#38bdf8]"
+                      onClick={() => {
+                        select(row);
+                        if (!window.matchMedia('(min-width: 64rem)').matches) {
+                          requestAnimationFrame(() => inspector.current?.scrollIntoView({ block: 'start' }));
+                        }
+                      }}>
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className={`truncate ${color ?? ''}`}>{name}</span>
+                        {row.sources.length > 0 && <span className="text-[10px] tabular-nums text-slate-600">{row.sources.length}</span>}
+                      </span>
+                      <strong className={`shrink-0 text-right font-mono font-semibold tabular-nums ${color ?? 'text-slate-100'}`}>
+                        {totalValue(row, locale)}
+                      </strong>
+                    </button>
+                  );
+                })}
               </section>
             );
           })}
@@ -486,36 +531,36 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
 
         {selectedRow && selected && (
           <aside ref={inspector} data-testid="calcs-source-inspector"
-            className="pob-panel min-w-0 scroll-mt-3 space-y-2 rounded-lg p-3 lg:sticky lg:top-3 lg:col-span-5 lg:max-h-[calc(100dvh-11rem)] lg:self-start lg:overflow-y-auto">
+            className="min-w-0 scroll-mt-3 space-y-2 rounded-md border border-white/[0.08] bg-[#0e131e] p-3.5 lg:sticky lg:top-3 lg:col-span-4 lg:max-h-[calc(100dvh-8rem)] lg:self-start lg:overflow-y-auto">
             <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
-              <span className="rounded bg-sky-400/10 px-1.5 py-1 text-sky-200">
+              <span className="text-[11px] text-sky-300/90">
                 {uiText(locale, ...groupNames[sections[selected][0]])} · {sectionName(locale, selected)}
               </span>
-              <button type="button" className={`${pill} lg:hidden`} onClick={() => reveal(selectedRow)}>
+              <button type="button" className={`${ghost} lg:hidden`} onClick={() => reveal(selectedRow)}>
                 <ArrowUp size={12} aria-hidden />{uiText(locale, '返回明细', 'Back to stat', '返回明細')}
               </button>
             </div>
-            <h3 className="flex flex-wrap items-baseline justify-between gap-x-2 text-sm font-semibold text-zinc-100">
+            <h3 className="flex flex-wrap items-baseline justify-between gap-x-2 text-sm font-semibold text-slate-100">
               {localizedLabel(locale, selectedRow)}
-              <span className="font-mono text-xl text-emerald-300">{totalValue(selectedRow, locale)}</span>
+              <span className="font-mono text-2xl font-bold tabular-nums text-white">{totalValue(selectedRow, locale)}</span>
             </h3>
             <div className="flex flex-wrap gap-1">
-              <button type="button" className={pill} data-testid="calcs-open-inspector" onClick={() => inspect(selectedRow.label)}>
-                {uiText(locale, '打开来源检查器', 'Open source inspector', '開啟來源檢查器')} ↗
+              <button type="button" className={ghost} data-testid="calcs-open-inspector" onClick={() => inspect(selectedRow.label)}>
+                <ExternalLink size={12} aria-hidden />{uiText(locale, '来源检查器', 'Inspector', '來源檢查器')}
               </button>
-              <button type="button" className={pill} data-testid="breakdown-sort-toggle" aria-pressed={byImpact}
+              <button type="button" className={ghost} data-testid="breakdown-sort-toggle" aria-pressed={byImpact}
                 onClick={() => setByImpact(!byImpact)}>
                 <ArrowDownWideNarrow size={12} aria-hidden />
                 {byImpact ? uiText(locale, '按贡献排序', 'By Impact', '按貢獻排序') : uiText(locale, '默认顺序', 'Default Order', '預設順序')}
               </button>
-              <button type="button" className={pill} data-testid="calcs-source-group-toggle" aria-pressed={grouped}
+              <button type="button" className={ghost} data-testid="calcs-source-group-toggle" aria-pressed={grouped}
                 onClick={() => setGrouped(!grouped)}>
                 {grouped ? uiText(locale, '分组视图', 'Grouped', '分組檢視') : uiText(locale, '平铺排序', 'Flat', '平鋪排序')}
               </button>
             </div>
             <FormulaBox row={selectedRow} locale={locale} />
             {(selectedRow.note || selectedRow.noteZh) && (
-              <p data-testid="breakdown-selected-note" className="border-l-2 border-amber-400/40 pl-2 text-[11px] leading-relaxed text-amber-100">
+              <p data-testid="breakdown-selected-note" className="border-l-2 border-sky-400/40 pl-2 text-[11px] leading-relaxed text-slate-400">
                 {stripPoe2ClientKeyMarkup(uiText(locale, selectedRow.noteZh ?? selectedRow.note ?? '',
                   selectedRow.note ?? selectedRow.noteZh ?? '', selectedRow.noteZhTw || undefined))}
               </p>

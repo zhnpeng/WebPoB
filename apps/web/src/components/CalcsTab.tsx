@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import {
   DAMAGE_TYPES,
+  stripPoe2ClientKeyMarkup,
   type Build,
   type CalcOutput,
   type DamageType,
@@ -23,7 +24,8 @@ import {
 } from '@webpob/core';
 import { lookupPoe1TattooStats } from '../../../../packages/calc/src/poe1/tattooPassivesData';
 import { overrideStatLabel, tattooOptions } from '../utils/poe1/tattooEditor';
-import { getTreeForGame } from '@webpob/data';
+import { enumerateGroupActiveSkills } from '@webpob/calc';
+import { getGemById, getTreeForGame } from '@webpob/data';
 import { DAMAGE_TYPE_LABELS, getSlotLabel, localizeStatLine, localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import {
@@ -42,8 +44,8 @@ import { calculateBatchInWorker } from '../workers/calcWorkerClient';
 const DMG_COLOR: Record<string, string> = {
   Physical: 'text-zinc-200',
   Fire: 'text-orange-400',
-  Cold: 'text-sky-300',
-  Lightning: 'text-yellow-300',
+  Cold: 'text-sky-400',
+  Lightning: 'text-amber-300',
   Chaos: 'text-purple-400',
 };
 
@@ -51,17 +53,12 @@ const DMG_SEGMENT_COLOR: Record<string, string> = {
   Physical: 'bg-zinc-300',
   Fire: 'bg-orange-500',
   Cold: 'bg-sky-400',
-  Lightning: 'bg-yellow-400',
+  Lightning: 'bg-amber-300',
   Chaos: 'bg-purple-500',
 };
 
-const DMG_PILL_COLOR: Record<string, string> = {
-  Physical: 'bg-zinc-300/15 border-zinc-300/40 text-zinc-200',
-  Fire: 'bg-orange-500/15 border-orange-500/40 text-orange-300',
-  Cold: 'bg-sky-400/15 border-sky-400/40 text-sky-300',
-  Lightning: 'bg-yellow-400/15 border-yellow-400/40 text-yellow-300',
-  Chaos: 'bg-purple-500/15 border-purple-500/40 text-purple-300',
-};
+const metricChip = 'flex items-baseline gap-1.5 rounded bg-[#0b0e14] px-2.5 py-1.5 text-slate-400 transition hover:bg-white/[0.06] hover:text-slate-100';
+const metricValue = 'font-mono font-semibold tabular-nums text-slate-100';
 
 const DAMAGE_COMPOSITION_ORDER: DamageType[] = [
   'Physical',
@@ -166,7 +163,7 @@ export function localizeTreeOverride(game: GameId, source: string, locale: Local
 
 export function CalcsTab() {
   const { epoch, current: currentEpoch } = useCalculationEpoch();
-  const { locale, build, calc, calcReady, calcError, dataLoading, treeRevision, setActiveTab, focusPassiveNode, updateConfig } = useWebPobStore();
+  const { locale, build, calc, calcReady, calcError, dataLoading, treeRevision, setActiveTab, focusPassiveNode, updateConfig, setMainSkillGroup } = useWebPobStore();
   const ready = calcReady && !dataLoading;
   // Keep the focused numeric field and scroll position across its own worker requests.
   const hitInputs = useRef<Build['config']['rawInputs']>(undefined);
@@ -466,407 +463,168 @@ export function CalcsTab() {
         ? DAMAGE_TYPE_LABELS[dt]?.zh ?? dt
         : DAMAGE_TYPE_LABELS[dt]?.en ?? dt;
 
-  const hitPoolSegments = useMemo(() => {
-    const pool = Math.max(1, defence.life + defence.energyShield + (defence.ward ?? 0));
-    return [
-      {
-        key: 'life',
-        label: uiText(locale, '生命', 'Life'),
-        value: defence.life,
-        pct: (defence.life / pool) * 100,
-        bar: 'bg-rose-500',
-        text: 'text-rose-300',
-      },
-      {
-        key: 'es',
-        label: uiText(locale, '能量护盾', 'Energy Shield'),
-        value: defence.energyShield,
-        pct: (defence.energyShield / pool) * 100,
-        bar: 'bg-sky-400',
-        text: 'text-sky-300',
-      },
-      ...((defence.ward ?? 0) > 0
-        ? [
-            {
-              key: 'ward',
-              label: uiText(locale, '结界', 'Ward'),
-              value: defence.ward!,
-              pct: (defence.ward! / pool) * 100,
-              bar: 'bg-violet-400',
-              text: 'text-violet-300',
-            },
-          ]
-        : []),
-    ];
-  }, [defence.life, defence.energyShield, defence.ward, locale]);
-
-  const mitigationMeters = useMemo(
-    () => [
-      {
-        key: 'pdr',
-        label: uiText(locale, '物理减伤', 'Phys Reduction'),
-        display: `${defence.physDamageReduction.toFixed(1)}%`,
-        pct: defence.physDamageReduction,
-        bar: 'bg-gradient-to-r from-amber-600 to-amber-300',
-      },
-      {
-        key: 'evade',
-        label: uiText(locale, '闪避几率', 'Evade Chance'),
-        display: `${defence.evadeChance.toFixed(1)}%`,
-        pct: defence.evadeChance,
-        bar: 'bg-gradient-to-r from-emerald-600 to-emerald-300',
-      },
-      {
-        key: 'block',
-        label: uiText(locale, '攻击格挡', 'Attack Block'),
-        display: `${defence.blockChance.toFixed(1)}%`,
-        pct: defence.blockChance,
-        bar: 'bg-gradient-to-r from-cyan-600 to-cyan-300',
-      },
-      {
-        key: 'spellBlock',
-        label: uiText(locale, '法术格挡', 'Spell Block'),
-        display: `${defence.spellBlockChance.toFixed(1)}%`,
-        pct: defence.spellBlockChance,
-        bar: 'bg-gradient-to-r from-sky-600 to-sky-300',
-      },
-      ...(build.game === 'poe1'
-        ? [
-            {
-              key: 'suppress',
-              label: uiText(locale, '法术压制', 'Spell Suppression'),
-              display: `${defence.spellSuppressionChance.toFixed(1)}%`,
-              pct: defence.spellSuppressionChance,
-              bar: 'bg-gradient-to-r from-teal-600 to-teal-300',
-            },
-          ]
-        : []),
-    ],
-    [defence, build.game, locale],
-  );
-
-  const resistancePills = useMemo(
-    () =>
-      (
-        [
-          ['Fire', uiText(locale, '火焰', 'Fire'), defence.fireResist, defence.fireMaxResist, defence.fireResistOvercap, 'bg-orange-500/15 border-orange-500/40 text-orange-300'],
-          ['Cold', uiText(locale, '冰霜', 'Cold', '冰冷'), defence.coldResist, defence.coldMaxResist, defence.coldResistOvercap, 'bg-sky-400/15 border-sky-400/40 text-sky-300'],
-          ['Lightning', uiText(locale, '闪电', 'Lightning'), defence.lightningResist, defence.lightningMaxResist, defence.lightningResistOvercap, 'bg-yellow-400/15 border-yellow-400/40 text-yellow-300'],
-          ['Chaos', uiText(locale, '混沌', 'Chaos'), defence.chaosResist, defence.chaosMaxResist, defence.chaosResistOvercap, 'bg-purple-500/15 border-purple-500/40 text-purple-300'],
-        ] as const
-      ).map(([key, label, current, max, overcap, tone]) => ({
-        key,
-        label,
-        current,
-        max,
-        overcap,
-        tone,
-        capped: current >= max,
-        deficit: max - current,
-      })),
-    [defence, locale],
-  );
+  const [showDamage, setShowDamage] = useState(false);
 
   if (!ready && !editingHit) return <div className="experience-page" data-testid="calcs-pending-view" aria-busy="true"><h2>{t(locale, 'calcs.title')}</h2><p>{t(locale, 'calcs.subtitle')}</p><p role="status">{uiText(locale, '等待当前数据与计算完成…', 'Waiting for current data and calculation…', '等待目前資料與計算完成…')}</p></div>;
 
+  const skills = build.skills.flatMap(group => {
+    if (!group.enabled) return [];
+    const actives = enumerateGroupActiveSkills(build.game, group,
+      id => getGemById(build.game, id, build.tree.treeVersion));
+    const active = actives[Math.max(0, Math.min(actives.length - 1, (group.mainActiveSkillIndex ?? 1) - 1))];
+    if (!active) return [];
+    const name = stripPoe2ClientKeyMarkup(localizeText(active.def.name, locale));
+    const count = active.inst.count ?? 1;
+    return [{ id: group.id, label: count > 1 ? `${name} ×${count}` : name }];
+  });
+  const currentSkill = skills.find(skill => skill.id === build.mainSkillGroupId);
+  const summary = offence.offenceSummary;
+  const supports = summary?.itemGrantedSupports?.filter(s => s.applied) ?? [];
+
   return (
-    <div className="h-full overflow-y-auto p-5 space-y-5">
-      <div>
-        <h2 className="text-base font-bold text-amber-200">{t(locale, 'calcs.title')}</h2>
-        <p className="text-xs text-zinc-400 mt-0.5">{t(locale, 'calcs.subtitle')}</p>
-      </div>
-
-      {/* Main Skill Damage Table */}
-      <div data-testid="calcs-main-skill-damage" className="pob-panel rounded-lg p-4">
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="text-xs font-bold text-amber-200 uppercase tracking-wider">
-            {t(locale, 'calcs.damageBreakdown')} — {localizeText(calc.offence.mainSkillName, locale)}
-            {calc.offence.mainSkillLevel !== undefined && (
-              <span className="ml-2 font-mono text-[11px] font-normal text-cyan-300 normal-case">
-                Lv.{calc.offence.mainSkillLevel}
-                {calc.offence.mainSkillBaseLevel !== undefined &&
-                  calc.offence.mainSkillLevel > calc.offence.mainSkillBaseLevel &&
-                  ` (+${calc.offence.mainSkillLevel - calc.offence.mainSkillBaseLevel})`}
-                {calc.offence.mainSkillQuality !== undefined && calc.offence.mainSkillQuality > 0
-                  ? ` · Q${calc.offence.mainSkillQuality}%${
-                      calc.offence.mainSkillBaseQuality !== undefined &&
-                      calc.offence.mainSkillQuality > calc.offence.mainSkillBaseQuality
-                        ? ` (+${calc.offence.mainSkillQuality - calc.offence.mainSkillBaseQuality}%)`
-                        : ''
-                    }`
-                  : ''}
-              </span>
-            )}
-          </h3>
-          <span className="text-xs font-mono text-amber-300">
-            {uiText(locale, '总 DPS：', 'Total DPS: ', '總 DPS：')}
-            {Math.round(calc.offence.totalDps).toLocaleString()}
-          </span>
-        </div>
-        {/* Damage Type Composition Bar */}
-        <div className="mb-3 space-y-1.5">
-          <div className="h-2.5 rounded-full overflow-hidden flex bg-[#0a0c12]">
-            {damageComposition.segments.map((segment) => (
-              <div
-                key={segment.type}
-                className={`h-full transition-all ${DMG_SEGMENT_COLOR[segment.type]}`}
+    <div className="h-full min-w-0 space-y-3 overflow-y-auto bg-[#0b0e14] p-2 text-slate-100 sm:p-3.5">
+      <h2 className="sr-only">{t(locale, 'calcs.title')}</h2>
+      <div data-testid="calcs-main-skill-damage" className="min-w-0 space-y-1.5 rounded-md border border-white/[0.07] bg-[#111622] px-3.5 py-2.5 text-xs text-slate-400">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <label className="flex min-w-0 max-w-full items-center gap-2">
+            <span className="shrink-0">{uiText(locale, '技能', 'Skill')}</span>
+            <select data-testid="calcs-skill-select" value={currentSkill?.id ?? ''}
+              disabled={!skills.length || !setMainSkillGroup}
+              onChange={event => setMainSkillGroup?.(event.target.value)}
+              className="h-7 min-w-0 max-w-56 truncate rounded border border-white/[0.08] bg-[#0b0e14] px-2 text-xs font-semibold text-slate-100 focus:border-sky-400">
+              {!currentSkill && (
+                <option value="" disabled>{stripPoe2ClientKeyMarkup(localizeText(offence.mainSkillName, locale))}</option>
+              )}
+              {skills.map(skill => <option key={skill.id} value={skill.id}>{skill.label}</option>)}
+            </select>
+          </label>
+          {offence.mainSkillLevel !== undefined && (
+            <span className="font-mono text-[11px] tabular-nums">
+              Lv.{offence.mainSkillLevel}
+              {offence.mainSkillBaseLevel !== undefined && offence.mainSkillLevel > offence.mainSkillBaseLevel &&
+                ` (+${offence.mainSkillLevel - offence.mainSkillBaseLevel})`}
+              {offence.mainSkillQuality !== undefined && ` · Q${offence.mainSkillQuality}%`}
+              {offence.mainSkillQuality !== undefined && offence.mainSkillBaseQuality !== undefined &&
+                offence.mainSkillQuality > offence.mainSkillBaseQuality &&
+                ` (+${offence.mainSkillQuality - offence.mainSkillBaseQuality}%)`}
+            </span>
+          )}
+          <div className="flex h-1.5 min-w-16 flex-1 basis-20 overflow-hidden rounded-sm bg-[#0b0e14]">
+            {damageComposition.segments.map(segment => (
+              <span key={segment.type} className={DMG_SEGMENT_COLOR[segment.type]}
                 style={{ width: `${segment.pct}%` }}
-                title={`${damageLabel(segment.type)} ${segment.pct.toFixed(1)}%`}
-              />
+                title={`${damageLabel(segment.type)} ${segment.pct.toFixed(1)}%`} />
             ))}
-            {damageComposition.segments.length === 0 && <div className="h-full w-full bg-[#1a2030]" />}
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {damageComposition.segments.map((segment) => (
-              <span
-                key={segment.type}
-                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-mono font-semibold ${DMG_PILL_COLOR[segment.type]}`}
-              >
-                <span className={`w-1.5 h-1.5 rounded-full ${DMG_SEGMENT_COLOR[segment.type]}`} />
-                {damageLabel(segment.type)} {segment.pct.toFixed(1)}%
-              </span>
-            ))}
-            {damageComposition.segments.length === 0 && (
-              <span className="text-[10px] text-zinc-500">
-                {uiText(locale, '无伤害数据', 'No damage data')}
-              </span>
-            )}
-            {damageComposition.segments.length > 0 && (
-              <span className="ml-auto text-[10px] font-mono text-zinc-500">
-                {uiText(locale, '平均击中', 'Avg Hit')}{' '}
-                {Math.round(damageComposition.total).toLocaleString()}
-              </span>
-            )}
-          </div>
+          <span className="flex items-baseline gap-1.5">
+            {uiText(locale, '总 DPS', 'Total DPS', '總 DPS')}
+            <strong className="font-mono text-base tabular-nums text-white">{Math.round(offence.totalDps).toLocaleString()}</strong>
+          </span>
+          {(offence.fullDps ?? 0) > offence.totalDps && (
+            <span className="rounded bg-sky-500/10 px-2 py-1 text-sky-200">
+              {uiText(locale, '全技能 Full DPS', 'Full DPS', '全技能 Full DPS')}{' '}
+              <strong className={metricValue}>{Math.round(offence.fullDps!).toLocaleString()}</strong>
+            </span>
+          )}
+          <button type="button" className="ml-auto inline-flex items-center gap-1 py-1 hover:text-slate-100"
+            aria-expanded={showDamage} aria-controls="calcs-damage-details" onClick={() => setShowDamage(!showDamage)}>
+            {showDamage ? uiText(locale, '收起伤害构成', 'Hide Details', '收起傷害構成')
+              : uiText(locale, '展开伤害构成', 'Skill Details', '展開傷害構成')}
+            <ChevronDown size={13} className={showDamage ? 'rotate-180' : ''} aria-hidden />
+          </button>
         </div>
-        <table className="w-full text-xs text-left">
-          <thead>
-            <tr className="border-b border-[#242a3c] text-zinc-400">
-              <th className="py-1.5">{t(locale, 'calcs.damageType')}</th>
-              <th className="py-1.5 text-right">{t(locale, 'calcs.min')}</th>
-              <th className="py-1.5 text-right">{t(locale, 'calcs.max')}</th>
-              <th className="py-1.5 text-right">{t(locale, 'calcs.avg')}</th>
-            </tr>
-          </thead>
-          <tbody className="font-mono">
-            {DAMAGE_TYPES.map((dt) => {
-              const range = calc.offence.damageByType[dt];
-              const label =
-                locale === 'zh-TW'
-      ? DAMAGE_TYPE_LABELS[dt]?.zhTw ?? dt
-      : locale === 'zh-CN'
-        ? DAMAGE_TYPE_LABELS[dt]?.zh ?? dt
-        : DAMAGE_TYPE_LABELS[dt]?.en ?? dt;
-              return (
-                <tr key={dt} className="border-b border-[#1c2130]">
-                  <td className={`py-1.5 font-sans font-semibold ${DMG_COLOR[dt]}`}>{label}</td>
-                  <td className="py-1.5 text-right text-zinc-300">{range.min.toLocaleString()}</td>
-                  <td className="py-1.5 text-right text-zinc-300">{range.max.toLocaleString()}</td>
-                  <td className="py-1.5 text-right font-bold text-zinc-100">{range.average.toLocaleString()}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
 
-        {/* Offence Multiplier Pipeline & Projectile / Item-Support Summary */}
-        {offence.offenceSummary && (
-          <div
-            data-testid="calcs-offence-summary"
-            className="mt-3 pt-3 border-t border-[#242a3c] space-y-2.5"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
-              <span className="uppercase tracking-wider text-zinc-400 font-semibold">
-                {uiText(
-                  locale,
-                  '核心增伤倍率与投射物总览',
-                  'Offence Multipliers & Projectile Summary',
-                  '核心增傷倍率與投射物總覽',
-                )}
-              </span>
-              <span className="text-zinc-500">
-                {uiText(
-                  locale,
-                  '点击卡片可直达对应词缀来源明细',
-                  'Click any card to inspect modifier sources',
-                  '點擊卡片可直達對應詞綴來源明細',
-                )}
-              </span>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs">
-              <button
-                type="button"
-                onClick={() => jumpToBreakdownRow((l) => /Damage Scaling/i.test(l))}
-                className="rounded bg-[#0c0e15] border border-[#1f2436] hover:border-amber-400/45 hover:bg-[#131826] px-2.5 py-1.5 min-w-0 text-left cursor-pointer transition"
-              >
-                <div className="text-[10px] text-zinc-400 truncate">
-                  {uiText(locale, '伤害提高 / 总增', 'Inc / More Dmg', '傷害提高 / 更多')}
-                </div>
-                <div className="font-mono font-bold text-amber-200 truncate">
-                  +{Math.round(offence.offenceSummary.dominantIncDamagePct)}% · ×
-                  {offence.offenceSummary.dominantMoreDamageMult.toFixed(2)}
-                </div>
+        {summary && (
+          <div data-testid="calcs-offence-summary" className="flex min-w-0 flex-wrap items-center gap-1 text-[11px] leading-tight">
+            <button type="button" className={metricChip} onClick={() => jumpToBreakdownRow(l => /Damage Scaling/i.test(l))}>
+              {uiText(locale, '增伤', 'Inc / More', '增傷')}
+              <span className={metricValue}>{summary.dominantIncDamagePct >= 0 && '+'}{Math.round(summary.dominantIncDamagePct)}% · ×{summary.dominantMoreDamageMult.toFixed(2)}</span>
+            </button>
+            <button type="button" className={metricChip} onClick={() => jumpToBreakdownRow(l => l === 'Critical Strike Chance')}>
+              {uiText(locale, '暴击', 'Crit', '暴擊')}
+              <span className={metricValue}>{summary.effectiveCritChance.toFixed(1)}%</span>
+            </button>
+            <button type="button" className={metricChip} onClick={() => jumpToBreakdownRow(l => l === 'Accuracy Rating')}>
+              {uiText(locale, '命中', 'Hit')}
+              <span className={metricValue}>{offence.hitChance}%</span>
+              {summary.cannotBeEvaded && uiText(locale, '必中', "Can't Evade", '必中')}
+            </button>
+            <button type="button" className={metricChip} onClick={() => jumpToBreakdownRow(l => l === 'Attack Speed' || l === 'Cast Speed')}>
+              {offence.skillType === 'Attack' ? uiText(locale, '攻速', 'Attack', '攻速') : uiText(locale, '施法', 'Cast')}
+              <span className={metricValue}>{offence.speed.toFixed(2)} /s</span>
+            </button>
+            {summary.projectileCount !== undefined && (
+              <button type="button" data-testid="calcs-projectile-card" className={metricChip}
+                onClick={() => jumpToBreakdownRow(l => l === 'Projectile Count')}>
+                {uiText(locale, '投射物', 'Projectiles')}
+                <span className={metricValue}>{summary.projectileCount}</span>
+                {(summary.secondaryProjectileCount ?? 0) > 0 &&
+                  uiText(locale, `每箭 ${summary.secondaryProjectileCount} 次级`, `${summary.secondaryProjectileCount} secondary`, `每箭 ${summary.secondaryProjectileCount} 次級`)}
               </button>
-              <button
-                type="button"
-                onClick={() => jumpToBreakdownRow((l) => l === 'Critical Strike Chance')}
-                className="rounded bg-[#0c0e15] border border-[#1f2436] hover:border-yellow-400/45 hover:bg-[#131826] px-2.5 py-1.5 min-w-0 text-left cursor-pointer transition"
-              >
-                <div className="text-[10px] text-zinc-400 truncate">
-                  {uiText(locale, '暴击率 (面板 / 有效)', 'Crit (Sheet / Eff)', '暴擊率 (面板 / 有效)')}
-                </div>
-                <div className="font-mono font-bold text-yellow-300 truncate">
-                  {offence.offenceSummary.effectiveCritChance.toFixed(1)}%
-                  {offence.hitChance < 100 &&
-                    Math.abs(
-                      offence.offenceSummary.preEffectiveCritChance -
-                        offence.offenceSummary.effectiveCritChance,
-                    ) >= 0.05 && (
-                      <span className="text-[10px] text-zinc-400 font-normal ml-1">
-                        ({uiText(locale, '面板', 'Sheet', '面板')}{' '}
-                        {offence.offenceSummary.preEffectiveCritChance.toFixed(0)}%)
-                      </span>
-                    )}
-                </div>
-                <div className="text-[10px] font-mono text-zinc-500 truncate">
-                  {uiText(locale, '暴伤', 'Multi', '暴傷')} {offence.critMultiplier}%
-                </div>
+            )}
+            {summary.dominantPenetrationPct !== undefined && (
+              <button type="button" className={metricChip} onClick={() => jumpToBreakdownRow(l => /Penetration & Enemy Res/i.test(l))}>
+                {uiText(locale, '穿透', 'Pen')}
+                <span className={metricValue}>{summary.dominantPenetrationPct}%</span>
               </button>
-              <button
-                type="button"
-                onClick={() => jumpToBreakdownRow((l) => l === 'Accuracy Rating')}
-                className="rounded bg-[#0c0e15] border border-[#1f2436] hover:border-cyan-400/45 hover:bg-[#131826] px-2.5 py-1.5 min-w-0 text-left cursor-pointer transition"
-              >
-                <div className="text-[10px] text-zinc-400 truncate">
-                  {uiText(locale, '命中率 / 命中值', 'Hit / Accuracy', '命中率 / 命中值')}
-                </div>
-                <div className="font-mono font-bold text-zinc-100 truncate">
-                  {offence.hitChance}%
-                  {offence.offenceSummary.cannotBeEvaded ? (
-                    <span className="text-[10px] text-emerald-300 font-normal ml-1">
-                      ({uiText(locale, '必中', "Can't Evade", '必中')})
-                    </span>
-                  ) : offence.offenceSummary.accuracyRating !== undefined ? (
-                    <span className="text-[10px] text-zinc-400 font-normal ml-1">
-                      ({offence.offenceSummary.accuracyRating.toLocaleString()})
-                    </span>
-                  ) : null}
-                </div>
-                {offence.offenceSummary.enemyEvasion !== undefined &&
-                  !offence.offenceSummary.cannotBeEvaded && (
-                    <div className="text-[10px] font-mono text-zinc-500 truncate">
-                      {uiText(locale, '敌闪', 'Eva', '敵閃')}{' '}
-                      {offence.offenceSummary.enemyEvasion.toLocaleString()}
-                    </div>
-                  )}
+            )}
+            {(summary.doubleDamageChance ?? 0) > 0 && (
+              <button type="button" className={metricChip} onClick={() => jumpToBreakdownRow(l => /Double|Damage Taken/i.test(l))}>
+                {uiText(locale, '双倍伤害', 'Double Dmg', '雙倍傷害')}
+                <span className={metricValue}>{summary.doubleDamageChance?.toFixed(1)}%</span>
               </button>
-              <button
-                type="button"
-                onClick={() => jumpToBreakdownRow((l) => l === 'Attack Speed' || l === 'Cast Speed')}
-                className="rounded bg-[#0c0e15] border border-[#1f2436] hover:border-sky-400/45 hover:bg-[#131826] px-2.5 py-1.5 min-w-0 text-left cursor-pointer transition"
-              >
-                <div className="text-[10px] text-zinc-400 truncate">
-                  {offence.skillType === 'Attack'
-                    ? uiText(locale, '攻击速度', 'Attack Speed', '攻擊速度')
-                    : uiText(locale, '施法速度', 'Cast Speed', '施放速度')}
-                </div>
-                <div className="font-mono font-bold text-sky-300 truncate">
-                  {offence.speed.toFixed(2)} /s
-                </div>
-              </button>
-              {offence.offenceSummary.projectileCount !== undefined && (
-                <button
-                  type="button"
-                  data-testid="calcs-projectile-card"
-                  onClick={() => jumpToBreakdownRow((l) => l === 'Projectile Count')}
-                  className="rounded bg-[#0c0e15] border border-cyan-500/35 hover:border-cyan-400/70 hover:bg-[#131826] px-2.5 py-1.5 min-w-0 text-left cursor-pointer transition"
-                >
-                  <div className="text-[10px] text-cyan-300/90 truncate">
-                    {uiText(locale, '投射物数量', 'Projectiles', '投射物數量')}
-                  </div>
-                  <div className="font-mono font-bold text-cyan-200 truncate">
-                    {offence.offenceSummary.projectileCount}
-                    {uiText(locale, ' 箭', ' proj', ' 箭')}
-                  </div>
-                  {(offence.offenceSummary.secondaryProjectileCount ?? 0) > 0 && (
-                    <div className="text-[10px] font-mono text-cyan-400/90 truncate">
-                      {uiText(
-                        locale,
-                        `每箭 ${offence.offenceSummary.secondaryProjectileCount} 次级`,
-                        `${offence.offenceSummary.secondaryProjectileCount} secondary`,
-                        `每箭 ${offence.offenceSummary.secondaryProjectileCount} 次級`,
-                      )}
-                    </div>
-                  )}
-                </button>
-              )}
-              {(offence.offenceSummary.dominantPenetrationPct !== undefined ||
-                (offence.offenceSummary.doubleDamageChance ?? 0) > 0) && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    jumpToBreakdownRow((l) =>
-                      offence.offenceSummary?.dominantPenetrationPct !== undefined
-                        ? /Penetration & Enemy Res/i.test(l)
-                        : /Double|Damage Taken/i.test(l),
-                    )
-                  }
-                  className="rounded bg-[#0c0e15] border border-[#1f2436] hover:border-emerald-400/45 hover:bg-[#131826] px-2.5 py-1.5 min-w-0 text-left cursor-pointer transition"
-                >
-                  <div className="text-[10px] text-zinc-400 truncate">
-                    {offence.offenceSummary.dominantPenetrationPct !== undefined
-                      ? uiText(locale, '抗性穿透 / 承伤', 'Pen / Taken', '抗性穿透 / 承傷')
-                      : uiText(locale, '双倍伤害', 'Double Dmg', '雙倍傷害')}
-                  </div>
-                  <div className="font-mono font-bold text-emerald-300 truncate">
-                    {offence.offenceSummary.dominantPenetrationPct !== undefined
-                      ? `${offence.offenceSummary.dominantPenetrationPct}% ${uiText(locale, '穿', 'Pen', '穿')}`
-                      : `${offence.offenceSummary.doubleDamageChance?.toFixed(1)}%`}
-                  </div>
-                  {(offence.offenceSummary.doubleDamageChance ?? 0) > 0 &&
-                  offence.offenceSummary.dominantPenetrationPct !== undefined ? (
-                    <div className="text-[10px] font-mono text-amber-300/90 truncate">
-                      {uiText(locale, '双倍', 'DD', '雙倍')}{' '}
-                      {offence.offenceSummary.doubleDamageChance!.toFixed(1)}%
-                    </div>
-                  ) : offence.offenceSummary.dominantEnemyDamageTakenPct !== undefined ? (
-                    <div className="text-[10px] font-mono text-zinc-400 truncate">
-                      {uiText(locale, '敌承伤', 'Taken', '敵承傷')} +
-                      {offence.offenceSummary.dominantEnemyDamageTakenPct}%
-                    </div>
-                  ) : null}
-                </button>
-              )}
-            </div>
-
-            {offence.offenceSummary.itemGrantedSupports &&
-              offence.offenceSummary.itemGrantedSupports.some((s) => s.applied) && (
-                <div
-                  data-testid="calcs-item-supports-banner"
-                  className="flex flex-wrap items-center gap-1.5 rounded border border-emerald-500/35 bg-emerald-950/20 px-2.5 py-1.5 text-[11px]"
-                >
-                  <span className="font-semibold text-emerald-300 shrink-0">
-                    {uiText(
-                      locale,
-                      `已计入装备自带辅助 (${getSlotLabel(locale, offence.offenceSummary.itemGrantedSupports[0]!.slot)})：`,
-                      `Active Item-Granted Supports (${getSlotLabel(locale, offence.offenceSummary.itemGrantedSupports[0]!.slot)}):`,
-                      `已計入裝備自帶輔助 (${getSlotLabel(locale, offence.offenceSummary.itemGrantedSupports[0]!.slot)})：`,
-                    )}
+            )}
+            {supports.length > 0 && (
+              <div data-testid="calcs-item-supports-banner" className="flex min-w-0 flex-wrap gap-x-2 rounded bg-[#0b0e14] px-2.5 py-1.5">
+                <span>{uiText(locale, '装备辅助', 'Item Supports', '裝備輔助')} ({getSlotLabel(locale, supports[0]!.slot)})</span>
+                {supports.map(s => (
+                  <span className="text-slate-200" key={`${s.gemId}-${s.level}`}>
+                    {stripPoe2ClientKeyMarkup(localizeText(s.name, locale))} Lv.{s.level}
                   </span>
-                  {offence.offenceSummary.itemGrantedSupports
-                    .filter((s) => s.applied)
-                    .map((s) => (
-                      <span
-                        key={`${s.gemId}-${s.level}`}
-                        className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-100"
-                      >
-                        {localizeText(s.name, locale)} Lv.{s.level}
-                      </span>
-                    ))}
-                </div>
-              )}
+                ))}
+              </div>
+            )}
           </div>
         )}
+
+        <div id="calcs-damage-details" hidden={!showDamage} className="space-y-2 border-t border-white/[0.07] pt-2">
+          <div className="flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
+            <span>{uiText(locale, '平均击中', 'Avg Hit')} {Math.round(damageComposition.total).toLocaleString()}</span>
+            {summary && <>
+              <span>{uiText(locale, '面板暴击', 'Sheet Crit', '面板暴擊')} {summary.preEffectiveCritChance.toFixed(1)}%</span>
+              <span>{uiText(locale, '暴伤', 'Crit Multi', '暴傷')} {offence.critMultiplier}%</span>
+              {summary.accuracyRating !== undefined && <span>{uiText(locale, '命中值', 'Accuracy')} {summary.accuracyRating.toLocaleString()}</span>}
+              {summary.enemyEvasion !== undefined && <span>{uiText(locale, '敌方闪避', 'Enemy Evasion')} {summary.enemyEvasion.toLocaleString()}</span>}
+              {summary.dominantEnemyDamageTakenPct !== undefined && <span>{uiText(locale, '敌方承伤', 'Enemy Damage Taken')} {summary.dominantEnemyDamageTakenPct}%</span>}
+            </>}
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-right tabular-nums">
+              <thead>
+                <tr>
+                  <th className="text-left">{t(locale, 'calcs.damageType')}</th>
+                  <th>{t(locale, 'calcs.min')}</th>
+                  <th>{t(locale, 'calcs.max')}</th>
+                  <th>{t(locale, 'calcs.avg')}</th>
+                </tr>
+              </thead>
+              <tbody className="font-mono text-slate-100">
+                {DAMAGE_TYPES.map(dt => {
+                  const range = offence.damageByType[dt];
+                  const pct = damageComposition.segments.find(s => s.type === dt)?.pct ?? 0;
+                  return (
+                    <tr key={dt} className="border-t border-white/[0.04]">
+                      <td className={`py-1 text-left font-sans ${DMG_COLOR[dt]}`}>{damageLabel(dt)} {pct.toFixed(1)}%</td>
+                      <td className="pl-2">{range.min.toLocaleString()}</td>
+                      <td className="pl-2">{range.max.toLocaleString()}</td>
+                      <td className="pl-2 font-semibold">{range.average.toLocaleString()}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
 
       <CalcsSectionWorkbench
@@ -881,137 +639,45 @@ export function CalcsTab() {
         hasCoverage={!!calc.coverage?.totalLines}
       />
 
-      {/* Defence & Mitigation Overview Dashboard */}
-      <div className="pob-panel rounded-lg p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#242a3c] pb-2">
-          <h3 className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
-            <ShieldCheck className="w-4 h-4 text-emerald-400" />
-            {uiText(locale, '防御与减伤全景', 'Defence & Mitigation Overview')}
+      <div id="calcs-survive-lab" className="min-w-0 scroll-mt-3 space-y-3">
+        <header className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="flex items-center gap-1.5 text-xs font-semibold text-slate-100">
+            <ShieldCheck className="size-4 text-sky-400" />
+            {uiText(locale, '防御与生存', 'Defence & Survival', '防禦與生存')}
           </h3>
-          <span className="text-[10px] font-mono text-emerald-300">
-            {uiText(locale, '有效生命池', 'EHP')} {defence.effectiveHitPool.toLocaleString()}
-          </span>
-        </div>
-
-        {/* Hit Pool Composition */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-zinc-400 font-semibold">
-            <span>{uiText(locale, '生命池构成', 'Hit Pool Composition')}</span>
-            <span className="font-mono normal-case tracking-normal text-zinc-300">
-              {hitPoolSegments
-                .reduce((sum, segment) => sum + segment.value, 0)
-                .toLocaleString()}
-            </span>
-          </div>
-          <div className="h-2.5 rounded-full overflow-hidden flex bg-[#0a0c12]">
-            {hitPoolSegments.map((segment) => (
-              <div
-                key={segment.key}
-                className={`h-full transition-all ${segment.bar}`}
-                style={{ width: `${segment.pct}%` }}
-                title={`${segment.label} ${segment.value.toLocaleString()}`}
-              />
-            ))}
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {hitPoolSegments.map((segment) => (
-              <span
-                key={segment.key}
-                className="inline-flex items-center gap-1 rounded-full bg-[#0c0e15] border border-[#252b3d] px-2 py-0.5 text-[10px] font-mono"
-              >
-                <span className={`w-1.5 h-1.5 rounded-full ${segment.bar}`} />
-                <span className="text-zinc-400">{segment.label}</span>
-                <span className={segment.text}>{segment.value.toLocaleString()}</span>
-                <span className="text-zinc-500">({segment.pct.toFixed(0)}%)</span>
-              </span>
-            ))}
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 border border-emerald-500/35 px-2 py-0.5 text-[10px] font-mono">
-              <span className="text-zinc-400">{uiText(locale, '有效血池', 'EHP', '有效血池')}</span>
-              <span className="text-emerald-300 font-semibold">
-                {defence.effectiveHitPool.toLocaleString()}
-              </span>
-            </span>
-          </div>
-        </div>
-
-        {(defence.energyShield > 0 || defence.esRegen !== 0 || (defence.esRecharge ?? 0) > 0) && (
-          <div data-testid="calcs-es-recovery-summary" className="grid grid-cols-1 sm:grid-cols-3 gap-2 min-w-0 border-t border-[#242a3c] pt-3">
-            {[
-              { label: uiText(locale, '护盾每秒再生', 'ES Regen', '護盾每秒再生'), metric: 'ES Regen', value: defence.esRegen },
-              { label: uiText(locale, '护盾充能速率', 'ES Recharge', '護盾充能速率'), metric: 'ES Recharge Rate', value: defence.esRecharge ?? 0, delay: defence.esRechargeDelay },
-              { label: uiText(locale, '护盾偷取速率', 'ES Leech Rate', '護盾偷取速率'), metric: 'ES Leech Rate', value: defence.esLeechRate ?? 0 },
-            ].map(({ label, metric, value, delay }) => (
-              <button key={metric} type="button" className="min-w-0 rounded border border-sky-400/20 bg-sky-400/5 px-2 py-1.5 text-left text-xs text-sky-300" onClick={() => { jumpToBreakdownRow(l => l === metric); inspect(metric); }}>
-                <span className="block truncate text-zinc-400">{label}</span>
-                <span className="font-mono break-words">{value > 0 ? '+' : ''}{value.toLocaleString()} /s{delay !== undefined ? ` (${delay}s)` : ''}</span>
-              </button>
-            ))}
-          </div>
-        )}
-
-        {/* Mitigation & Avoidance Meters */}
-        <div className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-[#242a3c] pt-3">
-          {mitigationMeters.map((meter) => (
-            <div key={meter.key} className="space-y-1">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="text-zinc-400 truncate">{meter.label}</span>
-                <span className="font-mono font-semibold text-zinc-100 shrink-0">{meter.display}</span>
-              </div>
-              <div className="h-1.5 w-full rounded-full bg-[#171c2b] overflow-hidden">
-                <div
-                  className={`h-full rounded-full transition-all ${meter.bar}`}
-                  style={{ width: `${Math.max(2, Math.min(100, meter.pct))}%` }}
-                />
-              </div>
+          {(defence.energyShield > 0 || defence.esRegen !== 0 || (defence.esRecharge ?? 0) > 0) && (
+            <div data-testid="calcs-es-recovery-summary" className="grid min-w-0 grid-cols-3 gap-1 text-[11px]">
+              {[
+                { label: uiText(locale, '护盾每秒再生', 'ES Regen', '護盾每秒再生'), metric: 'ES Regen', value: defence.esRegen },
+                { label: uiText(locale, '护盾充能速率', 'ES Recharge', '護盾充能速率'), metric: 'ES Recharge Rate', value: defence.esRecharge ?? 0, delay: defence.esRechargeDelay },
+                { label: uiText(locale, '护盾偷取速率', 'ES Leech Rate', '護盾偷取速率'), metric: 'ES Leech Rate', value: defence.esLeechRate ?? 0 },
+              ].map(({ label, metric, value, delay }) => (
+                <button key={metric} type="button" className="min-w-0 rounded bg-[#111622] px-2 py-1.5 text-left text-slate-100 hover:bg-sky-500/10" onClick={() => { jumpToBreakdownRow(l => l === metric); inspect(metric); }}>
+                  <span className="block truncate text-zinc-400">{label}</span>
+                  <span className="font-mono break-words">{value > 0 ? '+' : ''}{value.toLocaleString()} /s{delay !== undefined ? ` (${delay}s)` : ''}</span>
+                </button>
+              ))}
             </div>
-          ))}
-        </div>
-
-        <div id="calcs-survive-lab" className="min-w-0 scroll-mt-3">
-          <DefenceMitigationPanel
-            locale={locale}
-            build={build}
-            defence={defence}
-            sourceContext={sourceLabelContext}
-            pending={!ready}
-            onInspectMetric={metric => jumpToBreakdownRow(label => label === metric)}
-            updateConfig={patch => {
-              hitInputs.current = patch.rawInputs;
-              updateConfig(patch);
-            }}
-          />
-        </div>
-
-        {/* Resistance Cap & Overcap Pills */}
-        <div className="border-t border-[#242a3c] pt-3 space-y-1.5">
-          <div className="text-[10px] uppercase tracking-wider text-zinc-400 font-semibold">
-            {uiText(locale, '抗性上限与溢出', 'Resistance Cap & Overcap')}
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {resistancePills.map((pill) => (
-              <span
-                key={pill.key}
-                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-mono ${pill.tone}`}
-              >
-                <span className="font-semibold">{pill.label}</span>
-                <span className="text-zinc-100">
-                  {pill.current}/{pill.max}%
-                </span>
-                {pill.capped ? (
-                  <span className="text-emerald-400">+{pill.overcap}%</span>
-                ) : (
-                  <span className="text-rose-400">-{pill.deficit}%</span>
-                )}
-              </span>
-            ))}
-          </div>
-        </div>
+          )}
+        </header>
+        <DefenceMitigationPanel
+          locale={locale}
+          build={build}
+          defence={defence}
+          sourceContext={sourceLabelContext}
+          pending={!ready}
+          onInspectMetric={metric => jumpToBreakdownRow(label => label === metric)}
+          updateConfig={patch => {
+            hitInputs.current = patch.rawInputs;
+            updateConfig(patch);
+          }}
+        />
       </div>
 
       {/* Level & Main Gem Progression Scaling Curve */}
-      <div data-testid="calcs-progression" id="calcs-progression" className="pob-panel rounded-lg p-4 space-y-3">
+      <div data-testid="calcs-progression" id="calcs-progression" className="min-w-0 space-y-3 rounded-md border border-white/[0.07] bg-[#111622] p-3">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#242a3c] pb-2">
-          <h3 className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
+          <h3 className="text-xs font-semibold text-slate-100 flex items-center gap-1.5">
             <TrendingUp className="w-4 h-4 text-emerald-400" />
             {uiText(
               locale,
@@ -1026,7 +692,7 @@ export function CalcsTab() {
               onClick={() => setCurveMode('gem')}
               className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${
                 curveMode === 'gem'
-                  ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/40'
+                  ? 'bg-sky-500/20 text-sky-200 border border-sky-400/35'
                   : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
@@ -1037,7 +703,7 @@ export function CalcsTab() {
               onClick={() => setCurveMode('char')}
               className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${
                 curveMode === 'char'
-                  ? 'bg-amber-500/20 text-amber-200 border border-amber-500/40'
+                  ? 'bg-sky-500/20 text-sky-200 border border-sky-400/35'
                   : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
@@ -1063,14 +729,14 @@ export function CalcsTab() {
                 key={row.key}
                 className={`grid grid-cols-12 items-center gap-2 rounded px-2.5 py-1.5 text-xs font-mono ${
                   row.isCurrent
-                    ? 'bg-amber-500/15 border border-amber-500/45'
+                    ? 'bg-sky-500/10 border border-sky-400/35'
                     : 'bg-[#0c0e15] border border-[#1d2233]'
                 }`}
               >
                 <div className="col-span-2 flex items-center gap-1.5 font-semibold text-zinc-200">
                   <span>{row.displayLabel}</span>
                   {row.isCurrent && (
-                    <span className="text-[9px] px-1 py-0.2 rounded bg-amber-500/30 text-amber-200">
+                    <span className="text-[9px] px-1 py-0.2 rounded bg-sky-500/20 text-sky-200">
                       {uiText(locale, '当前', 'NOW', '目前')}
                     </span>
                   )}
@@ -1082,8 +748,8 @@ export function CalcsTab() {
                         useEhpBar
                           ? 'bg-gradient-to-r from-sky-600 to-cyan-300'
                           : row.isCurrent
-                          ? 'bg-gradient-to-r from-amber-500 to-yellow-300'
-                          : 'bg-gradient-to-r from-emerald-600 to-cyan-400'
+                          ? 'bg-gradient-to-r from-sky-500 to-sky-300'
+                          : 'bg-gradient-to-r from-slate-600 to-slate-400'
                       }`}
                       style={{ width: `${barWidth}%` }}
                     />
@@ -1138,9 +804,9 @@ export function CalcsTab() {
       </div>
 
       {/* Quick Combat Scenario & What-If Simulator */}
-      <div data-testid="calcs-scenarios" className="pob-panel rounded-lg p-4 space-y-3">
+      <div data-testid="calcs-scenarios" className="min-w-0 space-y-3 rounded-md border border-white/[0.07] bg-[#111622] p-3">
         <div className="flex items-center justify-between border-b border-[#242a3c] pb-2">
-          <h3 className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
+          <h3 className="text-xs font-semibold text-slate-100 flex items-center gap-1.5">
             <Zap className="w-4 h-4 text-amber-400" />
             {uiText(
               locale,
@@ -1315,7 +981,7 @@ export function CalcsTab() {
           <div
             data-testid="calcs-mod-coverage"
             id="calcs-mod-coverage"
-            className="pob-panel rounded-lg p-4 space-y-3"
+            className="min-w-0 space-y-3 rounded-md border border-white/[0.07] bg-[#111622] p-3"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#242a3c] pb-2">
               <div className="flex items-center gap-2 min-w-0">
@@ -1324,7 +990,7 @@ export function CalcsTab() {
                 ) : (
                   <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
                 )}
-                <h3 className="text-xs font-bold text-amber-200">
+                <h3 className="text-xs font-semibold text-slate-100">
                   {uiText(
                     locale,
                     '词缀解析覆盖率与未识别告警',
@@ -1341,7 +1007,7 @@ export function CalcsTab() {
                     <button
                       type="button"
                       onClick={handleCopyUnparsed}
-                      className="inline-flex items-center gap-1 rounded border border-[#2c3349] bg-[#101420] px-2 py-1 text-[11px] text-zinc-200 hover:border-amber-400/50 hover:text-amber-200 transition-colors"
+                      className="inline-flex items-center gap-1 rounded border border-[#2c3349] bg-[#101420] px-2 py-1 text-[11px] text-zinc-200 hover:border-sky-400/50 hover:text-sky-200 transition-colors"
                     >
                       {copiedUnparsed ? (
                         <Check className="w-3.5 h-3.5 text-emerald-400" />
@@ -1401,7 +1067,7 @@ export function CalcsTab() {
                     onClick={() => setUnparsedFilter('all')}
                     className={`rounded px-2 py-0.5 text-[11px] border transition-colors ${
                       activeFilter === 'all'
-                        ? 'bg-amber-500/20 border-amber-400/50 text-amber-200 font-semibold'
+                        ? 'bg-sky-500/20 border-sky-400/35 text-sky-200 font-semibold'
                         : 'bg-[#0c0e15] border-[#22283a] text-zinc-400 hover:text-zinc-200'
                     }`}
                   >
@@ -1418,7 +1084,7 @@ export function CalcsTab() {
                           onClick={() => setUnparsedFilter(cat)}
                           className={`rounded px-2 py-0.5 text-[11px] border transition-colors ${
                             activeFilter === cat
-                              ? 'bg-amber-500/20 border-amber-400/50 text-amber-200 font-semibold'
+                              ? 'bg-sky-500/20 border-sky-400/35 text-sky-200 font-semibold'
                               : 'bg-[#0c0e15] border-[#22283a] text-zinc-400 hover:text-zinc-200'
                           }`}
                         >
