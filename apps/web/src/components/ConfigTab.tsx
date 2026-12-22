@@ -1,6 +1,14 @@
 import { useMemo, useState } from 'react';
 import { Filter, Search, X } from 'lucide-react';
-import type { Build, BuildConfig } from '@webpob/core';
+import {
+  buildEnemyHitConfigPatchFromPreset,
+  ENEMY_HIT_RAW_INPUT_KEYS,
+  findBossSkillPreset,
+  getBossSkillPresetsForGame,
+  type Build,
+  type BuildConfig,
+  type Locale,
+} from '@webpob/core';
 import { isPoe2Pre1Tree, resolveDefaultEnemyDefences } from '@webpob/data';
 import { localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
@@ -47,6 +55,144 @@ const poe2BuriedBladesLabel = ['multiplierBuriedBladesInPresence', '存在范围
 function nonNegativeInteger(input: unknown): number {
   const value = Number(input);
   return Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : 0;
+}
+
+const hitTypes = [
+  ['Physical', '物理', '物理', 'text-zinc-200'],
+  ['Fire', '火焰', '火焰', 'text-orange-300'],
+  ['Cold', '冰冷', '冰冷', 'text-sky-300'],
+  ['Lightning', '闪电', '閃電', 'text-amber-300'],
+  ['Chaos', '混沌', '混沌', 'text-fuchsia-300'],
+] as const;
+
+const hitCategories = [
+  ['Average', '平均', 'Average', '平均'],
+  ['Melee', '近战攻击', 'Melee Attack', '近戰攻擊'],
+  ['Projectile', '投射物攻击', 'Projectile Attack', '投射物攻擊'],
+  ['Spell', '法术', 'Spell', '法術'],
+  ['SpellProjectile', '法术投射物', 'Spell Projectile', '法術投射物'],
+] as const;
+
+function EnemyHitSection({ build, locale, updateConfig }: {
+  build: Build;
+  locale: Locale;
+  updateConfig: (patch: Partial<BuildConfig>) => void;
+}) {
+  const raw = build.config.rawInputs ?? {};
+  const preset = findBossSkillPreset(build.game, String(raw.bossSkillPreset ?? ''));
+  const active = ENEMY_HIT_RAW_INPUT_KEYS.some(key =>
+    raw[key] != null && raw[key] !== '' && raw[key] !== 'default',
+  );
+  const [expanded, setExpanded] = useState(active);
+  const reset = () => updateConfig(buildEnemyHitConfigPatchFromPreset(raw, null));
+  const edit = (key: typeof ENEMY_HIT_RAW_INPUT_KEYS[number], value: string | number) => {
+    const rawInputs = { ...raw };
+    delete rawInputs.bossSkillPreset;
+    if (value === '') delete rawInputs[key];
+    else rawInputs[key] = value;
+    updateConfig({ rawInputs });
+  };
+
+  return (
+    <details
+      data-testid="config-enemy-hit-section"
+      open={expanded}
+      onToggle={event => setExpanded(event.currentTarget.open)}
+      className="min-w-0 rounded-md border border-[#303852] bg-[#101420] p-2"
+    >
+      <summary className="cursor-pointer font-medium text-amber-200">
+        {uiText(locale, '受击伤害与首领技能模拟', 'Incoming Hit & Boss Skill Simulation', '受擊傷害與首領技能模擬')}
+        {active && (
+          <span className="ml-1.5 inline-block rounded bg-emerald-400/10 px-1 text-[10px] text-emerald-300">
+            {uiText(locale, '已启用', 'Active', '已啟用')}
+          </span>
+        )}
+      </summary>
+      <div className="mt-2 space-y-2 text-zinc-300">
+        <label className="block">
+          {uiText(locale, '首领技能预设', 'Boss Skill Preset', '首領技能預設')}
+          <select
+            data-testid="config-boss-skill-preset"
+            className="pob-input mt-1 block w-full min-w-0 rounded px-1 py-1"
+            value={preset?.id ?? (active ? 'custom' : 'default')}
+            onChange={event => {
+              const next = findBossSkillPreset(build.game, event.target.value);
+              updateConfig(buildEnemyHitConfigPatchFromPreset(raw, next ?? null));
+            }}
+          >
+            <option value="default">
+              {uiText(locale, '默认敌人 (按等级与首领阶层)', 'Default Enemy (by level & boss tier)', '預設敵人 (按等級與首領階層)')}
+            </option>
+            {getBossSkillPresetsForGame(build.game).map(skill => {
+              const damage = hitTypes.filter(([type]) => skill.damage[type] > 0);
+              const total = damage.reduce((sum, [type]) => sum + skill.damage[type], 0);
+              const hint = damage.length === 1 && damage[0]
+                ? uiText(locale, damage[0][1], damage[0][0], damage[0][2])
+                : uiText(locale, '混合', 'Mixed', '混合');
+              return (
+                <option key={skill.id} value={skill.id}>
+                  {localizeText(skill.name, locale)} · {total.toLocaleString(locale)} {hint}
+                </option>
+              );
+            })}
+            {active && !preset && (
+              <option value="custom">{uiText(locale, '自定义来伤', 'Custom Hit', '自訂來傷')}</option>
+            )}
+          </select>
+        </label>
+        <label className="flex min-w-0 flex-wrap items-center justify-between gap-1">
+          {uiText(locale, '受击类型', 'Hit Category', '受擊類型')}
+          <select
+            data-testid="config-enemy-damage-type"
+            className="pob-input min-w-0 max-w-full rounded px-1 py-1"
+            value={String(raw.enemyDamageType ?? 'Average')}
+            onChange={event => edit('enemyDamageType', event.target.value)}
+          >
+            {hitCategories.map(([value, cn, en, tw]) => (
+              <option key={value} value={value}>{uiText(locale, cn, en, tw)}</option>
+            ))}
+          </select>
+        </label>
+        {(['hit', 'pen'] as const).map(group => (
+          <fieldset key={group} className="min-w-0">
+            <legend className="mb-1">
+              {group === 'hit'
+                ? uiText(locale, '单次受击伤害', 'Incoming Hit Damage', '單次受擊傷害')
+                : uiText(locale, '物理压制与抗性穿透 (%)', 'Physical Overwhelm & Resistance Penetration (%)', '物理壓制與抗性穿透 (%)')}
+            </legend>
+            <div className="grid grid-cols-5 gap-1">
+              {hitTypes.map(([type, cn, tw, color]) => {
+                const overwhelm = group === 'pen' && type === 'Physical';
+                const key = group === 'hit' ? `enemy${type}Damage` as const
+                  : type === 'Physical' ? 'enemyPhysicalOverwhelm' : `enemy${type}Pen` as const;
+                return (
+                  <label key={key} className={`min-w-0 text-center text-[10px] ${color}`}>
+                    {uiText(locale, cn, type, tw)}
+                    <input
+                      data-testid={`config-enemy-${group}-${overwhelm ? 'overwhelm' : type.toLowerCase()}`}
+                      type="number"
+                      min={0}
+                      step="any"
+                      placeholder="0"
+                      value={String(raw[key] ?? '')}
+                      onChange={event => edit(key, event.target.value === '' ? '' : Math.max(0, event.target.valueAsNumber))}
+                      className="pob-input block w-full min-w-0 rounded py-1 text-center font-mono text-xs [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+                    />
+                  </label>
+                );
+              })}
+            </div>
+          </fieldset>
+        ))}
+        {active && (
+          <button type="button" data-testid="config-enemy-hit-reset" onClick={reset}
+            className="cursor-pointer rounded border border-[#303852] px-2 py-1 hover:text-amber-200">
+            {uiText(locale, '重置受击设置', 'Reset Incoming Hit', '重設受擊設定')}
+          </button>
+        )}
+      </div>
+    </details>
+  );
 }
 
 export function ConfigTab() {
@@ -163,7 +309,15 @@ export function ConfigTab() {
       isVisible('hollowBellsTriggerDps'));
 
   const showCombatSection = relevance.sections.combat.visible;
-  const showEnemySection = relevance.sections.enemy.visible;
+  const showEnemyHit = matchesConfigSearchQuery([
+    'enemy incoming hit damage boss skill preset simulation penetration overwhelm shaper sirus maven',
+    '敌人 受击 来伤 伤害 首领技能模拟 预设 穿透 压制 塑界者 希鲁斯 释界',
+    ...ENEMY_HIT_RAW_INPUT_KEYS,
+    ...hitCategories.flat(),
+    ...hitTypes.flatMap(([type, cn, tw]) => [type, cn, tw]),
+    ...getBossSkillPresetsForGame(build.game).flatMap(({ name }) => [name.en, name.zh, name.zhTw ?? '']),
+  ], searchQuery);
+  const showEnemySection = relevance.sections.enemy.visible || showEnemyHit;
   const showBuffsSection = relevance.sections.buffsAndAilments.visible;
   const showCustomSection = relevance.sections.custom.visible;
 
@@ -258,10 +412,10 @@ export function ConfigTab() {
     return !relevantOnly || isRelevant;
   }, [build.game, poe1AgPresence.hasAny, poe1AgState, relevantOnly, searchQuery]);
 
-  const visiblePanels = Number(showPoe1SpectreBuffsSection) + Number(showPoe1AnimateGuardianSection);
+  const visiblePanels = Number(showPoe1SpectreBuffsSection) + Number(showPoe1AnimateGuardianSection) + Number(showEnemyHit);
   const visibleCount = relevance.visibleCount + visiblePoe2Controls.size + visiblePanels;
   const relevantCount = relevance.relevantCount + poe2Controls.length + visiblePanels;
-  const totalCount = relevance.totalCount + poe2Controls.length + (build.game === 'poe1' ? 2 : 0);
+  const totalCount = relevance.totalCount + poe2Controls.length + (build.game === 'poe1' ? 2 : 0) + 1;
   const countSummaryText = searchQuery.trim()
     ? uiText(
         locale,
@@ -1104,6 +1258,10 @@ export function ConfigTab() {
                     className="pob-input rounded w-20 shrink-0 px-2 py-1 text-center font-mono"
                   />
                 </div>
+              )}
+
+              {showEnemyHit && (
+                <EnemyHitSection key={build.id} build={build} locale={locale} updateConfig={updateConfig} />
               )}
 
               {(isVisible('enemyFireResist') ||

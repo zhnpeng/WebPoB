@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronRight, Copy, Sparkles } from 'lucide-react';
 import { analyzeBuildDiagnostics } from '@webpob/calc/diagnostics';
+import type { CalcDefenceOutput, Locale } from '@webpob/core';
 import { getClassesForGame, getTreeForGame } from '@webpob/data';
 import { localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
@@ -60,6 +61,42 @@ function StatRow({
         {value}
         {sub && <span className="text-[10px] text-zinc-500 font-normal ml-1">{sub}</span>}
       </span>
+    </div>
+  );
+}
+
+function MaxHitList({ defence, locale }: { defence: CalcDefenceOutput; locale: Locale }) {
+  const rows = [
+    { type: 'Physical', label: 'sidebar.maxPhysHit', value: defence.maxPhysHitTaken, color: 'text-zinc-200' },
+    { type: 'Fire', label: 'sidebar.maxFireHit', value: defence.maxFireHitTaken ?? defence.maxEleHitTaken, color: 'text-orange-300' },
+    { type: 'Cold', label: 'sidebar.maxColdHit', value: defence.maxColdHitTaken ?? defence.maxEleHitTaken, color: 'text-sky-300' },
+    { type: 'Lightning', label: 'sidebar.maxLightningHit', value: defence.maxLightningHitTaken ?? defence.maxEleHitTaken, color: 'text-amber-300' },
+    { type: 'Chaos', label: 'sidebar.maxChaosHit', value: defence.maxChaosHitTaken ?? 0, color: 'text-fuchsia-300' },
+  ] as const;
+  const minimum = Math.min(...rows.map(row => row.value).filter(value => value > 0));
+  const weakest = defence.mitigationBreakdown?.weakestMaxHitType ??
+    rows.find(row => row.value === minimum)?.type;
+
+  return (
+    <div data-testid="sidebar-max-hit-list" className="mt-1.5 min-w-0">
+      <h4 className="mb-0.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+        {t(locale, 'sidebar.maxHitTitle')}
+      </h4>
+      <dl className="text-xs leading-[1.125rem]">
+        {rows.map(({ type, label, value, color }) => (
+          <div key={type} className="flex min-w-0 items-center justify-between gap-1">
+            <dt className="flex min-w-0 flex-wrap items-center gap-x-1 text-zinc-400">
+              {t(locale, label)}
+              {type === weakest && (
+                <span data-testid="sidebar-weakest-max-hit" className="rounded bg-rose-400/10 px-1 text-[10px] leading-4 text-rose-300">
+                  {t(locale, 'sidebar.weakest')}
+                </span>
+              )}
+            </dt>
+            <dd className={`font-mono font-semibold tabular-nums ${color}`}>{fmtNum(value)}</dd>
+          </div>
+        ))}
+      </dl>
     </div>
   );
 }
@@ -584,8 +621,7 @@ export function SidebarStats() {
         <StatRow label={t(locale, 'sidebar.moveSpeed')} value={`${defence.movementSpeedPct - 100 >= 0 ? '+' : ''}${defence.movementSpeedPct - 100}%`} />
         <div className="border-t border-[#232838] mt-1.5 pt-1.5">
           <StatRow label={t(locale, 'sidebar.ehp')} value={fmtNum(defence.effectiveHitPool)} valueClass="text-emerald-300" onInspect={() => inspect('ehp')} inspectTestId="sidebar-inspect-ehp" inspectTitle={inspectTitle} />
-          <StatRow label={t(locale, 'sidebar.maxPhysHit')} value={fmtNum(defence.maxPhysHitTaken)} />
-          <StatRow label={t(locale, 'sidebar.maxEleHit')} value={fmtNum(defence.maxEleHitTaken)} />
+          <MaxHitList defence={defence} locale={locale} />
           {build.game === 'poe2' && (defence.selfStunChance ?? 0) > 0 && (
             <StatRow
               testId="sidebar-self-stun-chance-row"
