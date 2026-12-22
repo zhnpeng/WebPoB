@@ -43,6 +43,7 @@ import {
   createImportOpController,
   formatBuildImportKindBadge,
   formatImportReplaceRejectedMessage,
+  isCustomCorsProxyUrl,
   normalizeBuildImportInput,
   type ImportOpGuard,
 } from '../utils/importInputHelpers';
@@ -86,7 +87,7 @@ export function ImportExportTab() {
   } = useWebPobStore();
 
   const [importInput, setImportInput] = useState('');
-  const [proxyOpen, setProxyOpen] = useState(() => Boolean(corsProxyUrl.trim()));
+  const [proxyOpen, setProxyOpen] = useState(() => isCustomCorsProxyUrl(corsProxyUrl));
   const importBadge = useMemo(() => {
     const { kind, detail } = classifyBuildImportInput(importInput);
     return formatBuildImportKindBadge(kind, locale, detail);

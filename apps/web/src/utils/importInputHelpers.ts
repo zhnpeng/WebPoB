@@ -108,6 +108,14 @@ export function formatBuildImportKindBadge(
   return { tone, text: uiText(locale, `已识别：${zhCn}`, `Detected: ${en}`, `已辨識：${zhTw}`) };
 }
 
+export function isCustomCorsProxyUrl(corsProxyUrl: string, origin?: string): boolean {
+  const trimmed = corsProxyUrl.trim();
+  if (!trimmed) return false;
+  const effectiveOrigin = origin ?? (typeof window !== 'undefined' ? window.location.origin : '');
+  if (effectiveOrigin && trimmed === `${effectiveOrigin}/api/proxy`) return false;
+  return true;
+}
+
 export interface ImportOpGuard {
   opId: number;
   expectedMutationSeq: number;

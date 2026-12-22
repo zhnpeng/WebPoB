@@ -12,6 +12,7 @@ import {
   extractWebPobHashCode,
   formatBuildImportKindBadge,
   formatImportReplaceRejectedMessage,
+  isCustomCorsProxyUrl,
   normalizeBuildImportInput,
 } from './importInputHelpers';
 
@@ -216,10 +217,23 @@ describe('ImportExportTab', () => {
     }
   });
 
-  it('shows an existing custom proxy by default', () => {
-    store.setState({ corsProxyUrl: 'https://example.test/proxy' });
-    const html = renderToStaticMarkup(createElement(ImportExportTab));
-    expect(html).toContain('data-testid="import-proxy-toggle" aria-expanded="true"');
-    expect(html).toContain('value="https://example.test/proxy"');
+  it('keeps the built-in same-origin proxy collapsed by default while showing custom proxies', () => {
+    expect(isCustomCorsProxyUrl('', 'https://webpob.pages.dev')).toBe(false);
+    expect(isCustomCorsProxyUrl('https://webpob.pages.dev/api/proxy', 'https://webpob.pages.dev')).toBe(false);
+    expect(isCustomCorsProxyUrl('https://example.test/proxy', 'https://webpob.pages.dev')).toBe(true);
+
+    vi.stubGlobal('window', { location: { origin: 'https://webpob.pages.dev', pathname: '/' } });
+    try {
+      store.setState({ corsProxyUrl: 'https://webpob.pages.dev/api/proxy' });
+      const builtInHtml = renderToStaticMarkup(createElement(ImportExportTab));
+      expect(builtInHtml).toContain('data-testid="import-proxy-toggle" aria-expanded="false"');
+
+      store.setState({ corsProxyUrl: 'https://example.test/proxy' });
+      const customHtml = renderToStaticMarkup(createElement(ImportExportTab));
+      expect(customHtml).toContain('data-testid="import-proxy-toggle" aria-expanded="true"');
+      expect(customHtml).toContain('value="https://example.test/proxy"');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
