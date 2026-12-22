@@ -1534,15 +1534,117 @@ const PHRECIA_ALTERNATE_NODE_STATS: Readonly<Record<number, readonly string[]>> 
 
 function unwrapXmlTextContent(raw: string): string {
   if (!raw) return '';
-  return raw.replace(/<!\[CDATA\[([\s\S]*?)\]\]>|([^<]+|<)/g, (_, cdata: string | undefined, text: string | undefined) =>
-    cdata !== undefined ? cdata : unescapeXml(text ?? ''),
-  );
+  let out = '';
+  let i = 0;
+  while (i < raw.length) {
+    const lt = raw.indexOf('<', i);
+    if (lt === -1) {
+      out += unescapeXml(raw.slice(i));
+      break;
+    }
+    if (lt > i) {
+      out += unescapeXml(raw.slice(i, lt));
+    }
+    if (raw.startsWith('<![CDATA[', lt)) {
+      const end = raw.indexOf(']]>', lt + 9);
+      if (end === -1) {
+        out += unescapeXml(raw.slice(lt));
+        break;
+      }
+      out += raw.slice(lt + 9, end);
+      i = end + 3;
+      continue;
+    }
+    if (raw.startsWith('<!--', lt)) {
+      const end = raw.indexOf('-->', lt + 4);
+      if (end === -1) break;
+      i = end + 3;
+      continue;
+    }
+    if (raw.startsWith('<?', lt)) {
+      const end = raw.indexOf('?>', lt + 2);
+      if (end === -1) break;
+      i = end + 2;
+      continue;
+    }
+    out += '<';
+    i = lt + 1;
+  }
+  return out;
+}
+
+/**
+ * Quote-aware XML opening tag scanner so `>` or `/>` inside quoted attribute values
+ * (e.g. `name="A > B"` or `label="A /> B"`) never terminate or misclassify a tag.
+ */
+function readXmlOpenTag(
+  src: string,
+  lt: number,
+): { tagName: string; tagLower: string; attrText: string; selfClosing: boolean; nextIndex: number } | null {
+  const nameMatch = /^<([A-Za-z][A-Za-z0-9:_-]*)/.exec(src.slice(lt));
+  if (!nameMatch) return null;
+  const tagName = nameMatch[1]!;
+  let pos = lt + nameMatch[0].length;
+  // Require tag name boundary (whitespace, '/', or '>').
+  if (pos < src.length && !/[\s/>]/.test(src[pos]!)) return null;
+
+  const attrStart = pos;
+  let quote: '"' | "'" | null = null;
+  while (pos < src.length) {
+    const ch = src[pos]!;
+    if (quote) {
+      if (ch === quote) quote = null;
+      pos += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      pos += 1;
+      continue;
+    }
+    if (ch === '>') {
+      let attrEnd = pos;
+      let selfClosing = false;
+      while (attrEnd > attrStart && /\s/.test(src[attrEnd - 1]!)) {
+        attrEnd -= 1;
+      }
+      if (attrEnd > attrStart && src[attrEnd - 1] === '/') {
+        selfClosing = true;
+        attrEnd -= 1;
+      }
+      return {
+        tagName,
+        tagLower: tagName.toLowerCase(),
+        attrText: src.slice(attrStart, attrEnd),
+        selfClosing,
+        nextIndex: pos + 1,
+      };
+    }
+    pos += 1;
+  }
+  return null;
+}
+
+function skipXmlSpecial(src: string, lt: number): number | null {
+  if (src.startsWith('<!--', lt)) {
+    const end = src.indexOf('-->', lt + 4);
+    return end === -1 ? src.length : end + 3;
+  }
+  if (src.startsWith('<![CDATA[', lt)) {
+    const end = src.indexOf(']]>', lt + 9);
+    return end === -1 ? src.length : end + 3;
+  }
+  if (src.startsWith('<?', lt)) {
+    const end = src.indexOf('?>', lt + 2);
+    return end === -1 ? src.length : end + 2;
+  }
+  return null;
 }
 
 /**
  * Locates a direct root child `<WebPoBPlanner ...>...</WebPoBPlanner>` element (`depth === 1`)
- * while tracking XML nesting depth and consistently skipping XML declarations, comments (`<!--...-->`),
- * and `<![CDATA[...]]>` blocks so spoofed tags under `<Party>`, `<Notes>`, or comments never match.
+ * using quote-aware tag scanning while tracking nesting depth and consistently skipping
+ * processing instructions (`<?...?>`), comments (`<!--...-->`), and `<![CDATA[...]]>` blocks.
  */
 function findRootWebPoBPlannerXml(xml: string): { attrText: string; body: string } | null {
   let depth = 0;
@@ -1550,22 +1652,9 @@ function findRootWebPoBPlannerXml(xml: string): { attrText: string; body: string
   while (i < xml.length) {
     const lt = xml.indexOf('<', i);
     if (lt === -1) return null;
-    if (xml.startsWith('<!--', lt)) {
-      const end = xml.indexOf('-->', lt + 4);
-      if (end === -1) return null;
-      i = end + 3;
-      continue;
-    }
-    if (xml.startsWith('<![CDATA[', lt)) {
-      const end = xml.indexOf(']]>', lt + 9);
-      if (end === -1) return null;
-      i = end + 3;
-      continue;
-    }
-    if (xml.startsWith('<?', lt)) {
-      const end = xml.indexOf('?>', lt + 2);
-      if (end === -1) return null;
-      i = end + 2;
+    const skipped = skipXmlSpecial(xml, lt);
+    if (skipped !== null) {
+      i = skipped;
       continue;
     }
     if (xml.startsWith('</', lt)) {
@@ -1578,33 +1667,22 @@ function findRootWebPoBPlannerXml(xml: string): { attrText: string; body: string
       i = lt + closeMatch[0].length;
       continue;
     }
-    const openMatch = /^<([A-Za-z][A-Za-z0-9:_-]*)(\b[^<>]*?)(\/?)>/.exec(xml.slice(lt));
-    if (!openMatch) {
+    const open = readXmlOpenTag(xml, lt);
+    if (!open) {
       i = lt + 1;
       continue;
     }
-    const tagLower = openMatch[1]!.toLowerCase();
-    const attrText = openMatch[2]!;
-    const selfClosing = openMatch[3] === '/';
-    const afterOpen = lt + openMatch[0].length;
 
-    if (depth === 1 && tagLower === 'webpobplanner') {
-      if (selfClosing) return { attrText, body: '' };
+    if (depth === 1 && open.tagLower === 'webpobplanner') {
+      if (open.selfClosing) return { attrText: open.attrText, body: '' };
       let innerDepth = 1;
-      let j = afterOpen;
+      let j = open.nextIndex;
       while (j < xml.length) {
         const nextLt = xml.indexOf('<', j);
         if (nextLt === -1) return null;
-        if (xml.startsWith('<!--', nextLt)) {
-          const end = xml.indexOf('-->', nextLt + 4);
-          if (end === -1) return null;
-          j = end + 3;
-          continue;
-        }
-        if (xml.startsWith('<![CDATA[', nextLt)) {
-          const end = xml.indexOf(']]>', nextLt + 9);
-          if (end === -1) return null;
-          j = end + 3;
+        const innerSkipped = skipXmlSpecial(xml, nextLt);
+        if (innerSkipped !== null) {
+          j = innerSkipped;
           continue;
         }
         if (xml.startsWith('</', nextLt)) {
@@ -1616,25 +1694,25 @@ function findRootWebPoBPlannerXml(xml: string): { attrText: string; body: string
           innerDepth -= 1;
           if (innerDepth === 0) {
             return closeMatch[1]!.toLowerCase() === 'webpobplanner'
-              ? { attrText, body: xml.slice(afterOpen, nextLt) }
+              ? { attrText: open.attrText, body: xml.slice(open.nextIndex, nextLt) }
               : null;
           }
           j = nextLt + closeMatch[0].length;
           continue;
         }
-        const nestedOpen = /^<([A-Za-z][A-Za-z0-9:_-]*)\b[^<>]*?(\/?)>/.exec(xml.slice(nextLt));
+        const nestedOpen = readXmlOpenTag(xml, nextLt);
         if (!nestedOpen) {
           j = nextLt + 1;
           continue;
         }
-        if (nestedOpen[2] !== '/') innerDepth += 1;
-        j = nextLt + nestedOpen[0].length;
+        if (!nestedOpen.selfClosing) innerDepth += 1;
+        j = nestedOpen.nextIndex;
       }
       return null;
     }
 
-    if (!selfClosing) depth += 1;
-    i = afterOpen;
+    if (!open.selfClosing) depth += 1;
+    i = open.nextIndex;
   }
   return null;
 }
@@ -1651,48 +1729,72 @@ function parsePoe2PlannerXml(xml: string): Build['poe2Planner'] {
   while (i < body.length) {
     const lt = body.indexOf('<', i);
     if (lt === -1) break;
-    if (body.startsWith('<!--', lt)) {
-      const end = body.indexOf('-->', lt + 4);
-      if (end === -1) break;
-      i = end + 3;
+    const skipped = skipXmlSpecial(body, lt);
+    if (skipped !== null) {
+      i = skipped;
       continue;
     }
-    if (body.startsWith('<![CDATA[', lt)) {
-      const end = body.indexOf(']]>', lt + 9);
-      if (end === -1) break;
-      i = end + 3;
+    if (body.startsWith('</', lt)) {
+      const closeMatch = /^<\/([A-Za-z][A-Za-z0-9:_-]*)\s*>/.exec(body.slice(lt));
+      i = closeMatch ? lt + closeMatch[0].length : lt + 2;
       continue;
     }
-    const openMatch = /^<(Description|SlotNote)\b([^<>]*?)(\/?)>/i.exec(body.slice(lt));
-    if (!openMatch) {
+    const open = readXmlOpenTag(body, lt);
+    if (!open) {
       i = lt + 1;
       continue;
     }
-    const tag = openMatch[1]!.toLowerCase();
-    const attrs = openMatch[2]!;
-    const selfClosing = openMatch[3] === '/';
-    const afterOpen = lt + openMatch[0].length;
-    if (selfClosing) {
-      i = afterOpen;
+    if (open.selfClosing) {
+      i = open.nextIndex;
       continue;
     }
-    const closeRe = new RegExp(`^<\\/${tag}\\s*>`, 'i');
-    let j = afterOpen;
+    if (open.tagLower !== 'description' && open.tagLower !== 'slotnote') {
+      // Skip unknown child element subtrees cleanly without reading their nested elements.
+      let subDepth = 1;
+      let j = open.nextIndex;
+      while (j < body.length && subDepth > 0) {
+        const nextLt = body.indexOf('<', j);
+        if (nextLt === -1) {
+          j = body.length;
+          break;
+        }
+        const innerSkipped = skipXmlSpecial(body, nextLt);
+        if (innerSkipped !== null) {
+          j = innerSkipped;
+          continue;
+        }
+        if (body.startsWith('</', nextLt)) {
+          const closeMatch = /^<\/([A-Za-z][A-Za-z0-9:_-]*)\s*>/.exec(body.slice(nextLt));
+          if (closeMatch) {
+            subDepth -= 1;
+            j = nextLt + closeMatch[0].length;
+          } else {
+            j = nextLt + 2;
+          }
+          continue;
+        }
+        const nested = readXmlOpenTag(body, nextLt);
+        if (nested) {
+          if (!nested.selfClosing) subDepth += 1;
+          j = nested.nextIndex;
+        } else {
+          j = nextLt + 1;
+        }
+      }
+      i = j;
+      continue;
+    }
+
+    const closeRe = new RegExp(`^<\\/${open.tagLower}\\s*>`, 'i');
+    let j = open.nextIndex;
     let endOfClose = -1;
     let contentEnd = -1;
     while (j < body.length) {
       const nextLt = body.indexOf('<', j);
       if (nextLt === -1) break;
-      if (body.startsWith('<!--', nextLt)) {
-        const end = body.indexOf('-->', nextLt + 4);
-        if (end === -1) break;
-        j = end + 3;
-        continue;
-      }
-      if (body.startsWith('<![CDATA[', nextLt)) {
-        const cdataEnd = body.indexOf(']]>', nextLt + 9);
-        if (cdataEnd === -1) break;
-        j = cdataEnd + 3;
+      const innerSkipped = skipXmlSpecial(body, nextLt);
+      if (innerSkipped !== null) {
+        j = innerSkipped;
         continue;
       }
       const closeMatch = closeRe.exec(body.slice(nextLt));
@@ -1704,11 +1806,11 @@ function parsePoe2PlannerXml(xml: string): Build['poe2Planner'] {
       j = nextLt + 1;
     }
     if (contentEnd === -1) break;
-    const content = unwrapXmlTextContent(body.slice(afterOpen, contentEnd));
-    if (tag === 'description') {
+    const content = unwrapXmlTextContent(body.slice(open.nextIndex, contentEnd));
+    if (open.tagLower === 'description') {
       description = content;
-    } else if (tag === 'slotnote' && content) {
-      const { slot, mode } = parseAttributes(attrs);
+    } else if (open.tagLower === 'slotnote' && content) {
+      const { slot, mode } = parseAttributes(open.attrText);
       if (isValidPoe2PlannerSlot(slot)) {
         slotNotes[slot] = { text: content, mode };
       }

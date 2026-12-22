@@ -789,11 +789,13 @@ describe('recoverItemModSourceTagQueues PoE 2 1.0 CN tags', () => {
     const xml = `<PathOfBuilding2>
       <Build level="90" className="Witch" ascendClassName="Stormweaver" />
       <Tree><Spec treeVersion="1_0" nodes="" /></Tree>
-      <Party><WebPoBPlanner version="1" name="NestedFake" /></Party>
+      <Party><Member name="A > B"/><WebPoBPlanner version="1" name="NestedFake" /></Party>
+      <Extension label="A /> B"><WebPoBPlanner version="1" name="AttrSlashFake" /></Extension>
       <Notes><!-- </Notes><WebPoBPlanner version="1" name="CommentFake" /> --><![CDATA[<WebPoBPlanner version="1" name="CdataFake"><Description>Spoofed</Description></WebPoBPlanner>]]></Notes>
       <WebPoBPlanner version="1" name="Real" author="Author">
-        <Description><![CDATA[<gold>{Real overview & notes}]]></Description>
-        <SlotNote slot="Helmet" mode="append"><![CDATA[<red>{【必选】}优先抗性]]></SlotNote>
+        <Description><![CDATA[<gold>{Real overview & notes}]]><!-- inline comment --><?pi ignored?></Description>
+        <?info <Description>Other</Description>?>
+        <SlotNote slot="Helmet" mode="append"><![CDATA[<red>{【必选】}]]><!-- drop me -->优先抗性</SlotNote>
       </WebPoBPlanner>
     </PathOfBuilding2>`;
     const parsed = xmlToBuild(xml);
