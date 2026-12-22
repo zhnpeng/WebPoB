@@ -43,6 +43,7 @@ import {
 } from '../utils/breakdownSourceLabel';
 import { resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
 import { useBuildInspector } from './BuildInspector';
+import { DefenceMitigationPanel } from './DefenceMitigationPanel';
 import { useCalculationEpoch } from '../utils/useCalculationEpoch';
 import { calculateBatchInWorker } from '../workers/calcWorkerClient';
 
@@ -173,8 +174,14 @@ export function localizeTreeOverride(game: GameId, source: string, locale: Local
 
 export function CalcsTab() {
   const { epoch, current: currentEpoch } = useCalculationEpoch();
-  const { locale, build, calc, calcReady, dataLoading, treeRevision, setActiveTab, focusPassiveNode } = useWebPobStore();
+  const { locale, build, calc, calcReady, calcError, dataLoading, treeRevision, setActiveTab, focusPassiveNode, updateConfig } = useWebPobStore();
   const ready = calcReady && !dataLoading;
+  // Keep the focused numeric field and scroll position across its own worker requests.
+  const hitInputs = useRef<Build['config']['rawInputs']>(undefined);
+  const editingHit = !dataLoading && !calcError && hitInputs.current && hitInputs.current === build.config.rawInputs;
+  useEffect(() => {
+    if (ready) hitInputs.current = undefined;
+  }, [ready, calc]);
   const inspect = useBuildInspector();
   const { offence, defence } = calc;
   const [breakdownFilter, setBreakdownFilter] = useState<'all' | 'offence' | 'defence'>('all');
@@ -671,7 +678,7 @@ export function CalcsTab() {
     [defence, locale],
   );
 
-  if (!ready) return <div className="experience-page" data-testid="calcs-pending-view" aria-busy="true"><h2>{t(locale, 'calcs.title')}</h2><p>{t(locale, 'calcs.subtitle')}</p><p role="status">{uiText(locale, '等待当前数据与计算完成…', 'Waiting for current data and calculation…', '等待目前資料與計算完成…')}</p></div>;
+  if (!ready && !editingHit) return <div className="experience-page" data-testid="calcs-pending-view" aria-busy="true"><h2>{t(locale, 'calcs.title')}</h2><p>{t(locale, 'calcs.subtitle')}</p><p role="status">{uiText(locale, '等待当前数据与计算完成…', 'Waiting for current data and calculation…', '等待目前資料與計算完成…')}</p></div>;
 
   return (
     <div className="h-full overflow-y-auto p-5 space-y-5">
@@ -1383,31 +1390,19 @@ export function CalcsTab() {
               </div>
             </div>
           ))}
-          <div className="grid grid-cols-2 gap-2 col-span-2">
-            {(
-              [
-                [
-                  uiText(locale, '最大物理承受', 'Max Phys Hit'),
-                  defence.maxPhysHitTaken,
-                  'text-amber-200',
-                ],
-                [
-                  uiText(locale, '最大元素承受', 'Max Ele Hit'),
-                  defence.maxEleHitTaken,
-                  'text-sky-200',
-                ],
-              ] as const
-            ).map(([label, value, tone]) => (
-              <div
-                key={label}
-                className="rounded bg-[#0c0e15] border border-[#1f2436] px-2.5 py-1.5"
-              >
-                <div className="text-[10px] text-zinc-500">{label}</div>
-                <div className={`font-mono font-bold text-sm ${tone}`}>{value.toLocaleString()}</div>
-              </div>
-            ))}
-          </div>
         </div>
+
+        <DefenceMitigationPanel
+          locale={locale}
+          build={build}
+          defence={defence}
+          sourceContext={sourceLabelContext}
+          pending={!ready}
+          updateConfig={patch => {
+            hitInputs.current = patch.rawInputs;
+            updateConfig(patch);
+          }}
+        />
 
         {/* Resistance Cap & Overcap Pills */}
         <div className="border-t border-[#242a3c] pt-3 space-y-1.5">
