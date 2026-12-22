@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import type { DefenceDamageTypeBreakdown, DefenceHitSimulationSummary, Locale } from '@webpob/core';
+import type { CalcDefenceOutput, DefenceDamageTypeBreakdown, DefenceHitSimulationSummary, Locale } from '@webpob/core';
 import { calculateBuild } from '@webpob/calc';
 import { buildEnemyHitConfigPatchFromPreset, findBossSkillPreset, resolvePresetDamageForRollMode, SURVIVE_LAB_RAW_INPUT_KEYS } from '@webpob/core';
 import { classifyBreakdownSourceCategory, resolveBreakdownSourceTarget } from './breakdownSourceLabel';
@@ -84,18 +84,64 @@ describe('custom hit edits', () => {
 });
 
 describe.each(['poe1', 'poe2'] as const)('Calcs hit simulator · %s', game => {
-  function render(locale: Locale, mitigationBreakdown?: DefenceHitSimulationSummary, rawInputs = {}) {
+  function render(locale: Locale, mitigationBreakdown?: DefenceHitSimulationSummary, rawInputs = {}, pools: Partial<CalcDefenceOutput> = {}) {
     const build = createEmptyBuild(game);
     build.config.rawInputs = rawInputs;
-    const defence = { ...createEmptyCalcOutput(build).defence, maxPhysHitTaken: 3200, maxEleHitTaken: 5100, mitigationBreakdown };
+    const defence = { ...createEmptyCalcOutput(build).defence, maxPhysHitTaken: 3200, maxEleHitTaken: 5100, ...pools, mitigationBreakdown };
     const html = renderToStaticMarkup(createElement(DefenceMitigationPanel, { build, locale, defence, updateConfig: () => {} }));
     checkLocale(html, locale);
     return html;
   }
 
+  it.each(locales)('plots both recovery curves and the game-specific recharge delay in %s', locale => {
+    const pools = {
+      effectiveHitPool: 34217, life: 3000, lifeRegen: 900, netLifeRegen: 400, lifeRecharge: 100,
+      energyShield: 1000, esRegen: 100, netEsRegen: 0, esRecharge: 250,
+    };
+    const html = render(locale, simulation(), {}, pools);
+    expect(html).toContain('34,217');
+    expect(html).toContain({ en: 'Effective Hit Pool', 'zh-CN': '有效生命池', 'zh-TW': '有效生命池' }[locale]);
+    expect(html).toContain('data-testid="calcs-recovery-chart"');
+    expect(html).toContain('viewBox="0 0 600 150"');
+    expect(html).toContain('stroke="#f43f5e"');
+    expect(html).toContain('stroke="#38bdf8"');
+    const delay = game === 'poe1' ? 2 : 4;
+    const unit = locale === 'en' ? 's' : '秒';
+    const full = locale === 'en' ? 's to full' : locale === 'zh-CN' ? ' 秒回满' : ' 秒回滿';
+    expect(html).toContain(`${delay}${unit}`);
+    expect(html).toContain(`10${unit}`);
+    expect(html).toContain(`6.0${full}`);
+    expect(html).toContain(`${delay + 4}.0${full}`);
+    expect(html).toContain({ en: 'Recharge Starts', 'zh-CN': '开始充能', 'zh-TW': '開始充能' }[locale]);
+    const stalled = render(locale, simulation(), {}, { life: 100, netLifeRegen: -1 });
+    expect(stalled).toContain({ en: 'No net recovery', 'zh-CN': '无法回满', 'zh-TW': '無法回滿' }[locale]);
+    expect(stalled).not.toMatch(/calcs-recharge-start|NaN|Infinity/);
+    expect(render(locale, undefined, {}, pools)).not.toContain('calcs-recovery-chart');
+  });
+
+  it.each(locales)('renders an 84px gauge for every active pool including untouched mana in %s', locale => {
+    const summary = simulation();
+    Object.assign(summary.pools, { guardBefore: 100, wardBefore: 80, nightguardBefore: 200, nightguardRemaining: 75 });
+    const html = render(locale, summary);
+    expect(html.match(/width="84" height="84" viewBox="0 0 84 84"/g)).toHaveLength(6);
+    expect(html.match(/r="34"[^>]+stroke-width="6.5"/g)).toHaveLength(12);
+    expect(html).toContain('500 / 500 (100%)');
+    expect(html).toContain('75 / 200 (38%)');
+  });
+
   it.each(locales)('shows a Chieftain-style damage shift, survival and localized layer sources in %s', locale => {
     const summary = simulation();
     const html = render(locale, summary, { enemyPhysicalDamage: 10000, enemyDamageType: 'Melee' });
+    expect(html).toContain('data-testid="calcs-mitigation-sankey"');
+    expect(html).not.toContain('calcs-recovery-chart');
+    const flow = html.slice(html.indexOf('calcs-mitigation-sankey'), html.indexOf('calcs-mitigation-layers'));
+    expect(flow).toContain({ en: 'After Shifts', 'zh-CN': '转伤后', 'zh-TW': '轉傷後' }[locale]);
+    for (const target of ['physical', 'fire', 'lightning']) {
+      expect(flow).toMatch(new RegExp(`<path d="M[^"]+ C[^"]+C[^"]+Z"[^>]*data-testid="calcs-flow-physical-${target}"`));
+    }
+    expect(flow).not.toMatch(/NaN|Infinity|calcs-flow-physical-cold/);
+    expect(flow).toContain('-74.1%');
+    expect(flow).toContain('-85.0%');
     for (const type of types) {
       expect(html).toContain(`data-testid="calcs-mitigation-row-${type.toLowerCase()}"`);
       expect(html).toContain(`data-testid="calcs-custom-hit-${type.toLowerCase()}"`);
@@ -227,7 +273,7 @@ describe.each(['poe1', 'poe2'] as const)('Calcs hit simulator · %s', game => {
     expect(html).toContain('calcs-hit-simulator');
     expect(html).toContain(game === 'poe1' ? 'shaper_slam' : 'poe2_pinnacle_slam');
     expect(html).not.toContain(game === 'poe1' ? 'poe2_pinnacle_slam' : 'shaper_slam');
-    expect(html).not.toMatch(/calcs-hit-survival-banner|calcs-mitigation-layers|calcs-custom-hit-physical/);
+    expect(html).not.toMatch(/calcs-hit-survival-banner|calcs-mitigation-sankey|calcs-mitigation-layers|calcs-custom-hit-physical/);
   });
 
   it('keeps a preset compact, including when it sets explicit zero damage', () => {
@@ -236,7 +282,7 @@ describe.each(['poe1', 'poe2'] as const)('Calcs hit simulator · %s', game => {
     const html = render('en', summary, {
       bossSkillPreset: game === 'poe1' ? 'shaper_slam' : 'poe2_pinnacle_slam', enemyFireDamage: 0,
     });
-    expect(html).not.toMatch(/calcs-hit-survival-banner|calcs-custom-hit-physical/);
+    expect(html).not.toMatch(/calcs-hit-survival-banner|calcs-mitigation-sankey|calcs-custom-hit-physical/);
     expect(html).toContain('calcs-hit-reset-btn');
     expect(html).toContain('calcs-mitigation-layers');
   });
