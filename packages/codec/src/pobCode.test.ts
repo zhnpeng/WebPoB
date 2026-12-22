@@ -1,6 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { POE2_SQUIRE_SLOTS, type Build, type GameId, type TreeSpec } from '@webpob/core';
+import {
+  POE2_PLANNER_MAX_META_LENGTH,
+  POE2_PLANNER_MAX_TEXT_LENGTH,
+  POE2_SQUIRE_SLOTS,
+  type Build,
+  type GameId,
+  type TreeSpec,
+} from '@webpob/core';
 import {
   createSamplePoe1Build,
   createSamplePoe2Build,
@@ -14,6 +21,77 @@ import {
   buildToPobXml, encodeBuildToPobCode, importBuildFromCode, parseCharacterJsonToBuild,
   parseWeGamePoe2Build, xmlToBuild,
 } from './index.js';
+
+describe('PoE 2 planner metadata', () => {
+  it('round-trips escaped rich text in slot order through XML and share codes independently of Notes', () => {
+    const build = createSamplePoe2Build();
+    build.notes = 'Ordinary notes & <WebPoBPlanner />\nLeave "these" alone.';
+    build.poe2Planner = {
+      name: 'Knight & "Shield"',
+      author: "Tester's <guide> &amp;",
+      description: '<gold>{【可妥协】} & <b>{"生命"}>\nSecond line',
+      slotNotes: {
+        'Ring 1': { text: 'Use "resistance" & speed', mode: 'replace' },
+        'Body Armour': { text: '<red>{【必选】}\n+60 to Spirit', mode: 'append' },
+        Helmet: { text: 'Armour > 100 & cost < 10' },
+      },
+    };
+    const xml = buildToPobXml(build);
+    expect(xml).toContain([
+      '</Notes>',
+      '  <WebPoBPlanner version="1" name="Knight &amp; &quot;Shield&quot;" author="Tester&apos;s &lt;guide&gt; &amp;amp;">',
+      '    <Description>&lt;gold&gt;{【可妥协】} &amp; &lt;b&gt;{&quot;生命&quot;}&gt;\nSecond line</Description>',
+      '    <SlotNote slot="Helmet" mode="prepend">Armour &gt; 100 &amp; cost &lt; 10</SlotNote>',
+      '    <SlotNote slot="Body Armour" mode="append">&lt;red&gt;{【必选】}\n+60 to Spirit</SlotNote>',
+      '    <SlotNote slot="Ring 1" mode="replace">Use &quot;resistance&quot; &amp; speed</SlotNote>',
+      '  </WebPoBPlanner>',
+      '</PathOfBuilding2>',
+    ].join('\n'));
+    for (const restored of [xmlToBuild(xml), importBuildFromCode(encodeBuildToPobCode(build)).build]) {
+      expect(restored.poe2Planner).toStrictEqual(build.poe2Planner);
+      expect(restored.notes).toBe(build.notes);
+    }
+  });
+
+  it('accepts self-closing metadata and omits empty fields and sections', () => {
+    const build = xmlToBuild(`<PathOfBuilding2><Build className="Warrior" />
+      <WebPoBPlanner version="1" author="A &amp; B" /></PathOfBuilding2>`);
+    expect(build.poe2Planner).toEqual({ author: 'A & B' });
+    expect(buildToPobXml(build)).toContain('<WebPoBPlanner version="1" author="A &amp; B">\n  </WebPoBPlanner>');
+    build.poe2Planner = { name: ' ', author: '', description: ' ', slotNotes: { Helmet: { text: '' } } };
+    expect(buildToPobXml(build)).not.toContain('WebPoBPlanner');
+    expect(xmlToBuild('<PathOfBuilding2><WebPoBPlanner /></PathOfBuilding2>')).not.toHaveProperty('poe2Planner');
+  });
+
+  it('drops unknown and prototype slots, normalizes invalid modes and limits lengths', () => {
+    const long = 'x'.repeat(POE2_PLANNER_MAX_TEXT_LENGTH + 1);
+    const build = xmlToBuild(`<PathOfBuilding2><Build className="Warrior" />
+      <WebPoBPlanner name="${long}" author="${long}">
+        <Description>${long}</Description>
+        <SlotNote slot="Unknown">unknown</SlotNote>
+        <SlotNote slot="__proto__">unsafe</SlotNote>
+        <SlotNote slot="constructor">unsafe</SlotNote>
+        <SlotNote slot="Boots" mode="other">${long}</SlotNote>
+      </WebPoBPlanner></PathOfBuilding2>`);
+    const text = long.slice(0, POE2_PLANNER_MAX_TEXT_LENGTH);
+    const label = long.slice(0, POE2_PLANNER_MAX_META_LENGTH);
+    expect(build.poe2Planner).toStrictEqual({
+      name: label, author: label, description: text, slotNotes: { Boots: { text } },
+    });
+    expect(buildToPobXml(build)).toContain('<SlotNote slot="Boots" mode="prepend">');
+  });
+
+  it('ignores planner metadata in both directions for PoE 1', () => {
+    const build = createSamplePoe1Build();
+    build.poe2Planner = { description: 'Only PoE 2' };
+    expect(buildToPobXml(build)).not.toContain('WebPoBPlanner');
+    const restored = xmlToBuild(`<PathOfBuilding><Build className="Ranger" />
+      <Notes>Keep me</Notes><WebPoBPlanner name="Ignore" /></PathOfBuilding>`);
+    expect(restored.game).toBe('poe1');
+    expect(restored).not.toHaveProperty('poe2Planner');
+    expect(restored.notes).toBe('Keep me');
+  });
+});
 
 describe('PoE 2 Squire equipment preservation', () => {
   beforeAll(() => registerGemsData('poe2', JSON.parse(readFileSync(

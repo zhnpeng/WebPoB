@@ -16,6 +16,10 @@ import {
   KeywordFlag,
   ModFlag,
   POE1_NESTED_EXPANSION_SOCKET_IDS,
+  POE2_PLANNER_SLOTS,
+  isValidPoe2PlannerSlot,
+  normalizePoe2PlannerSlotNoteMode,
+  sanitizePoe2BuildPlannerMetadata,
   sanitizeOrderIdsForSpec,
   getWeaponSetNodeIds,
   getWeaponSetForSlot,
@@ -1278,6 +1282,23 @@ export function buildToPobXml(build: Build): string {
 
   // <Notes>
   lines.push(`  <Notes>${escapeXml(build.notes)}</Notes>`);
+  const plannerMeta = poe2 ? sanitizePoe2BuildPlannerMetadata(build.poe2Planner) : undefined;
+  if (plannerMeta) {
+    const attrs = ['version="1"'];
+    if (plannerMeta.name) attrs.push(`name="${escapeXml(plannerMeta.name)}"`);
+    if (plannerMeta.author) attrs.push(`author="${escapeXml(plannerMeta.author)}"`);
+    lines.push(`  <WebPoBPlanner ${attrs.join(' ')}>`);
+    if (plannerMeta.description) {
+      lines.push(`    <Description>${escapeXml(plannerMeta.description)}</Description>`);
+    }
+    for (const slot of POE2_PLANNER_SLOTS) {
+      const note = plannerMeta.slotNotes?.[slot];
+      if (!note) continue;
+      const mode = normalizePoe2PlannerSlotNoteMode(note.mode);
+      lines.push(`    <SlotNote slot="${escapeXml(slot)}" mode="${mode}">${escapeXml(note.text)}</SlotNote>`);
+    }
+    lines.push('  </WebPoBPlanner>');
+  }
   lines.push(`</${rootTag}>`);
   return lines.join('\n');
 }
@@ -1510,6 +1531,28 @@ const PHRECIA_ALTERNATE_NODE_STATS: Readonly<Record<number, readonly string[]>> 
   34822: ['100% increased Area of Effect of Hex Skills'],
   3702: ['55% increased Cooldown Recovery Rate'],
 };
+
+function parsePoe2PlannerXml(xml: string): Build['poe2Planner'] {
+  const planner = xml.match(/<WebPoBPlanner\b([^<>]*?)(?:\/>|>([\s\S]*?)<\/WebPoBPlanner>)/i);
+  if (!planner) return undefined;
+  const { name, author } = parseAttributes(planner[1]!);
+  const body = planner[2] ?? '';
+  const description = body.match(/<Description>([\s\S]*?)<\/Description>/i)?.[1];
+  const slotNotes: Partial<Record<EquipmentSlotId, { text: string; mode?: string }>> = {};
+  for (const match of body.matchAll(/<SlotNote\s+([^<>]+?)(?:\/>|>([\s\S]*?)<\/SlotNote>)/gi)) {
+    if (!match[2]) continue;
+    const { slot, mode } = parseAttributes(match[1]!);
+    if (isValidPoe2PlannerSlot(slot)) {
+      slotNotes[slot] = { text: unescapeXml(match[2]), mode };
+    }
+  }
+  return sanitizePoe2BuildPlannerMetadata({
+    name,
+    author,
+    description: description && unescapeXml(description),
+    slotNotes,
+  });
+}
 
 /**
  * Parses official Path of Building XML (PoE 1 or PoE 2) into a WebPoB `Build` object.
@@ -3226,6 +3269,7 @@ export function xmlToBuild(xml: string): Build {
   // Parse <Notes>
   const notesMatch = xml.match(/<Notes>([\s\S]*?)<\/Notes>/i);
   const notes = notesMatch ? unescapeXml(notesMatch[1]!).trim() : '';
+  const poe2Planner = game === 'poe2' ? parsePoe2PlannerXml(xml) : undefined;
 
   const secondaryAscendancyId =
     game === 'poe1'
@@ -3258,6 +3302,7 @@ export function xmlToBuild(xml: string): Build {
       : {}),
     config,
     notes,
+    ...(poe2Planner ? { poe2Planner } : {}),
   };
 }
 

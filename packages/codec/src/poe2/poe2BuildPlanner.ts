@@ -1,5 +1,10 @@
 import {
+  combinePoe2PlannerSlotHint,
+  isValidPoe2PlannerSlot,
   isVariantActiveForItem,
+  POE2_PLANNER_MAX_TEXT_LENGTH,
+  sanitizePoe2BuildPlannerMetadata,
+  sanitizePoe2BuildPlannerRichText,
   type Build,
   type EquipmentSlotId,
   type GemDefinition,
@@ -845,6 +850,22 @@ function isMetaGem(def: GemDefinition): boolean {
   );
 }
 
+function sanitizePlannerText(raw: string): string {
+  const text = sanitizePoe2BuildPlannerRichText(raw).trim();
+  if (text.length <= POE2_PLANNER_MAX_TEXT_LENGTH) return text;
+
+  // Only GGG tags retain braces after sanitization. Reserve room to close them at the limit.
+  let depth = 0;
+  let end = 0;
+  for (const char of text) {
+    const nextDepth = depth + (char === '{' ? 1 : char === '}' ? -1 : 0);
+    if (end + char.length + nextDepth > POE2_PLANNER_MAX_TEXT_LENGTH) break;
+    depth = nextDepth;
+    end += char.length;
+  }
+  return text.slice(0, end) + '}'.repeat(depth);
+}
+
 /**
  * Exports a PoE 2 `Build` into the official in-game PoE 2 BuildPlanner `.build` JSON format.
  */
@@ -872,10 +893,12 @@ export function exportBuildToPoe2BuildPlanner(
     }
     return id;
   };
-  const name = (options?.name ?? '').trim() || (build.name ?? '').trim() || 'WebPoB Build';
-  const author = (options?.author ?? '').trim() || undefined;
+  const planner = build.poe2Planner;
+  const name = options?.name?.trim() || planner?.name?.trim() || build.name?.trim() || 'WebPoB Build';
+  const author = (options?.author !== undefined ? options.author : planner?.author ?? '').trim() || undefined;
   const link = (options?.link ?? '').trim() || undefined;
-  const description = (options?.description ?? '').trim() || undefined;
+  const rawDesc = options?.description !== undefined ? options.description : planner?.description;
+  const description = sanitizePlannerText(rawDesc ?? '');
   const ascendancy = resolveAscendancyInternalId(build.ascendancyId);
   const includeItemHints = options?.includeItemHints !== false;
 
@@ -1090,19 +1113,23 @@ export function exportBuildToPoe2BuildPlanner(
   const inventorySlots: Poe2BuildPlannerInventorySlot[] = [];
   if (includeItemHints) {
     for (const mapping of EXPORT_SLOT_MAP) {
+      const slotNote = options?.slotNotes && Object.hasOwn(options.slotNotes, mapping.slot)
+        ? options.slotNotes[mapping.slot]
+        : planner?.slotNotes?.[mapping.slot];
       const itemId = build.equipped[mapping.slot];
-      if (!itemId) continue;
-      const item = build.items[itemId];
-      if (!item) continue;
+      const item = itemId ? build.items[itemId] : undefined;
+      const autoHint = item ? formatItemHintAdditionalText(item, locale) : undefined;
+      const additionalText = combinePoe2PlannerSlotHint(autoHint, slotNote);
+      if (!item && !additionalText) continue;
 
-      const uniqueName = exportUnique(item);
+      const uniqueName = item ? exportUnique(item) : undefined;
 
       inventorySlots.push({
         inventory_id: mapping.inventory_id,
         slot_x: mapping.slot_x,
         slot_y: 0,
         ...(uniqueName ? { unique_name: uniqueName } : {}),
-        additional_text: formatItemHintAdditionalText(item, locale),
+        ...(additionalText ? { additional_text: additionalText } : {}),
       });
     }
   }
@@ -2114,6 +2141,7 @@ export function importBuildFromPoe2BuildPlanner(
 
   // Parse inventory slots & equipped uniques
   const equipped: Build['equipped'] = {};
+  const importedSlotNotes: Partial<Record<EquipmentSlotId, Poe2PlannerSlotNote>> = {};
   const slotHintLines: string[] = [];
   let equippedUniqueCount = 0;
   let slotHintCount = 0;
@@ -2179,6 +2207,11 @@ export function importBuildFromPoe2BuildPlanner(
     }
 
     if (rawSlotText) {
+      if (isValidPoe2PlannerSlot(slot)) {
+        const text = sanitizePlannerText(rawSlotText);
+        // A synthesized unique may already include the mods in the imported hint.
+        if (text) importedSlotNotes[slot] = { text, mode: equipped[slot] ? 'replace' : 'prepend' };
+      }
       const cleanedHint = stripPoe2BuildPlannerMarkup(rawSlotText).trim();
       if (cleanedHint) {
         slotHintCount += 1;
@@ -2191,10 +2224,21 @@ export function importBuildFromPoe2BuildPlanner(
   const rawLevel = unifiedTargetLevel !== undefined ? unifiedTargetLevel : 90;
   const level = Math.max(1, Math.min(100, Math.trunc(rawLevel)));
 
-  const buildName =
+  const plannerName =
     typeof file.name === 'string' && file.name.trim()
       ? stripPoe2BuildPlannerMarkup(file.name).trim()
-      : 'PoE 2 BuildPlanner Import';
+      : undefined;
+  const buildName = plannerName ?? 'PoE 2 BuildPlanner Import';
+  const poe2Planner = sanitizePoe2BuildPlannerMetadata({
+    name: plannerName,
+    author: typeof file.author === 'string' && file.author.trim()
+      ? stripPoe2BuildPlannerMarkup(file.author).trim()
+      : undefined,
+    description: typeof file.description === 'string' && file.description.trim()
+      ? sanitizePlannerText(file.description)
+      : undefined,
+    slotNotes: importedSlotNotes,
+  });
 
   // Assemble clean notes
   const noteSections: string[] = [];
@@ -2291,6 +2335,7 @@ export function importBuildFromPoe2BuildPlanner(
       ...resolveCharacterDefaultEnemyConfig('poe2', level),
     },
     notes: noteSections.join('\n\n'),
+    ...(poe2Planner ? { poe2Planner } : {}),
   };
 
   return {
