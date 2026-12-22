@@ -1,3 +1,7 @@
+## v0.9.67 - 2026-12-22
+
+- PoE 2 in-game Skills UI alignment (Game View, horizontal 1+5 sockets, Support Gem Capacity, Gemcutting) and PoE 2 .build Build Overview & Per-Slot Gear Notes editor
+
 ## v0.9.66 - 2026-12-21
 
 - PoE 2 1.0 official campaign quest reward icons, multi-choice branch badges, character import matching, and Broken Boss Faces parsing
